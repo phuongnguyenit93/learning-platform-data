@@ -1,125 +1,125 @@
-# Chia công việc thành bước và nhóm bản ghi
+# Splitting Jobs into Stages and Record Chunks
 
-Trong một hệ thống **DATA_PROCESSING**, xử lý theo lô (*batch processing*) thường phải đọc một tập dữ liệu hữu hạn, chuẩn hóa, lọc, biến đổi, khử trùng lặp, join với dữ liệu tham chiếu, gom nhóm và tổng hợp trước khi công bố kết quả. Nếu viết tất cả trong một vòng lặp lớn, hệ thống có thể hoạt động với 100 bản ghi nhưng trở nên khó kiểm soát khi phải xử lý 100 triệu bản ghi, phục hồi sau lỗi hoặc phân phối công việc cho nhiều worker.
+In a **DATA_PROCESSING** system, *batch processing* typically has to read a finite dataset, normalize, filter, transform, deduplicate, join with reference data, group, and aggregate before publishing results. Putting everything inside one huge loop may work for 100 records, yet becomes hard to manage when handling 100 million records, recovering from failures, or distributing work across multiple workers.
 
-Hai kỹ thuật nền tảng là **chia công việc thành các bước có hợp đồng riêng** (*stages*) và **chia tập dữ liệu thành các nhóm bản ghi để xử lý theo phần** (*chunks*, *batches*, *partitions*). Chúng giải quyết hai câu hỏi khác nhau:
+Two foundational techniques are **splitting the job into stages with dedicated contracts** (*stages*) and **splitting the dataset into record groups for piece-by-piece processing** (*chunks*, *batches*, *partitions*). They answer two different questions:
 
-- **Chia thành bước:** Mỗi giai đoạn nhận gì, thực hiện phép xử lý nào, tạo đầu ra gì và khi nào được coi là hoàn tất?
-- **Chia thành nhóm bản ghi:** Một đơn vị thực thi xử lý bao nhiêu bản ghi, nhóm theo tiêu chí nào, chia tải ra sao và phục hồi phần bị lỗi thế nào?
+- **Splitting into stages:** What does each stage receive, what transformation does it perform, what output does it produce, and when is it considered complete?
+- **Splitting into record groups:** How many records does one execution unit process, by what criteria are they grouped, how is load balanced, and how is a failed part recovered?
 
-Bài thuộc chương **Xử lý theo lô** này thiết kế một batch pipeline có thể kiểm toán, minh họa bằng **Java Collections và Stream API**, rồi mở rộng sang lưu trữ trạng thái, cửa sổ thời gian, backpressure, retry, xử lý phân tán và kiểm chứng kết quả. Mục tiêu không chỉ tăng tốc độ mà còn giữ **đúng dữ liệu, đúng ngữ nghĩa, đúng phạm vi và đúng trạng thái commit**.
+This lesson in the **Batch Processing** chapter designs an auditable batch pipeline illustrated with **Java Collections and the Stream API**, then extends it to state storage, time windows, backpressure, retries, distributed execution, and result verification. The goal is not only higher speed, but preserving **data correctness, semantic correctness, scope correctness, and commit correctness**.
 
-## 1. Phân biệt stage, task, chunk, partition và một lần chạy
+## 1. Distinguishing Stage, Task, Chunk, Partition, and Run
 
-Những thuật ngữ này thường được dùng lẫn nhau nhưng có ý nghĩa kỹ thuật khác nhau.
+These terms are often used interchangeably, but carry distinct technical meanings.
 
-| Khái niệm | Đơn vị được chia | Ví dụ | Điều không nên suy ra |
+| Concept | Unit Being Divided | Example | What Not to Assume |
 |---|---|---|---|
-| **Stage/bước** | Một chức năng hoặc ranh giới phụ thuộc dữ liệu | Validate, transform, join, aggregate | Một stage không nhất thiết chỉ có một worker |
-| **Task/công việc thực thi** | Một đơn vị được scheduler giao cho worker | Xử lý chunk 07 ở stage validate | Một task không nhất thiết là một stage mới |
-| **Chunk/nhóm bản ghi** | Một phần hữu hạn của tập dữ liệu | 10.000 dòng của file đầu vào | Một chunk không nhất thiết là nhóm nghiệp vụ theo khóa |
-| **Partition/phân vùng** | Một phạm vi dữ liệu được phân theo quy tắc | `region=VN`, range ID, hash key | Một partition có thể chứa nhiều chunk |
-| **Batch run/lần chạy** | Toàn bộ một lần xử lý với snapshot và cấu hình cụ thể | Run `daily-2026-11-29-v1` | Một run có thể gồm nhiều stage, task và chunk |
-| **Micro-batch** | Đợt hữu hạn nhỏ được hình thành từ nguồn liên tục | Xử lý phần event nhận được trong 30 giây | Không tự đồng nghĩa event-time window |
+| **Stage** | A function or data dependency boundary | Validate, transform, join, aggregate | A stage does not necessarily have only one worker |
+| **Task** | An execution unit assigned by a scheduler to a worker | Process chunk 07 in the validate stage | A task is not necessarily a new stage |
+| **Chunk** | A finite slice of the dataset | 10,000 lines of an input file | A chunk is not necessarily a business key group |
+| **Partition** | A data range divided by a rule | `region=VN`, ID range, hash key | One partition can contain many chunks |
+| **Batch run** | One full execution with a specific snapshot and configuration | Run `daily-2026-11-29-v1` | One run can include many stages, tasks, and chunks |
+| **Micro-batch** | Small finite batch formed from a continuous source | Process events received within 30 seconds | Not automatically synonymous with an event-time window |
 
-Ví dụ một lần chạy có ba stage `VALIDATE → ENRICH → AGGREGATE`. Stage VALIDATE có thể phân chia thành 20 task, mỗi task đọc một chunk 50.000 dòng. Stage AGGREGATE có thể chạy 8 task theo key region. Như vậy một run gồm **nhiều bước**, và mỗi bước có thể gồm **nhiều đơn vị công việc**.
+For example, a run can have three stages `VALIDATE → ENRICH → AGGREGATE`. The VALIDATE stage may split into 20 tasks, each reading a 50,000-row chunk. The AGGREGATE stage may run 8 tasks keyed by region. Thus one run consists of **multiple stages**, and each stage can consist of **multiple units of work**.
 
-### Đầu vào hữu hạn không có nghĩa dữ liệu nguồn luôn bất biến
+### Finite Input Does Not Mean Source Data Is Always Immutable
 
-Batch chỉ có ý nghĩa rõ khi phạm vi đầu vào được xác định: một file đã chốt, một snapshot DB, một dải offset của broker hoặc một khoảng thời gian kèm cutoff. Nếu nguồn vẫn cập nhật trong lúc chia chunk, hai task có thể nhìn thấy hai phiên bản khác nhau của cùng dữ liệu. **Bước xác định snapshot là điều kiện nền tảng trước khi lập kế hoạch chia tải**.
+A batch only has clear meaning when the input scope is defined: a frozen file, a DB snapshot, a broker offset range, or a time interval with a cutoff. If the source keeps mutating while chunks are split, two tasks may see two different versions of the same data. **Determining the snapshot is a prerequisite before planning work division.**
 
-## 2. Tại sao nên tách pipeline thành các bước?
+## 2. Why Split a Pipeline into Stages?
 
-Một pipeline nghiệp vụ minh họa xử lý các dòng giao dịch:
+An illustrative business pipeline processing transaction lines:
 
 ~~~mermaid
 flowchart TD
-    A[Chốt phạm vi snapshot và manifest] --> B[Đọc và parse nguồn]
-    B --> C[Kiểm tra schema, định danh và thời gian]
-    C -->|Bản ghi lỗi| Q[Quarantine và reason code]
-    C --> D[Chuẩn hóa và lọc theo hợp đồng]
-    D --> E[Khử trùng lặp theo event ID]
-    E --> F[Join và làm giàu dữ liệu tham chiếu]
-    F --> G[Nhóm theo region và cộng doanh thu]
-    G --> H[Kiểm chứng count, checksum, chất lượng]
-    H --> I[Commit kết quả và checkpoint]
-    Q --> J[Commit nhánh lỗi]
+    A[Freeze snapshot scope and manifest] --> B[Read and parse source]
+    B --> C[Validate schema, identity, and timestamps]
+    C -->|Error records| Q[Quarantine and reason code]
+    C --> D[Normalize and filter per contract]
+    D --> E[Deduplicate by event ID]
+    E --> F[Join and enrich reference data]
+    F --> G[Group by region and sum revenue]
+    G --> H[Verify counts, checksums, quality]
+    H --> I[Commit results and checkpoint]
+    Q --> J[Commit error branch]
     J --> H
 ~~~
 
-Sơ đồ thể hiện **thứ tự logic**. Không nên hiểu rằng mỗi mũi tên đương nhiên tạo một file trung gian hoặc một lần đọc nguồn mới. Một số stage có thể được gộp thành một luồng xử lý liên tục; stage khác cần ranh giới vật lý vì shuffle, sort, lưu trung gian hoặc commit.
+The diagram shows **logical order**. Do not assume every arrow automatically creates an intermediate file or a new source read. Some stages can be fused into one continuous pass; others require physical boundaries for shuffling, sorting, intermediate persistence, or commit.
 
-Việc chia stage có những lợi ích:
+Splitting into stages provides these benefits:
 
-1. **Tách trách nhiệm:** validation không bị trộn với luật tính tiền; join không tự ý quyết định lỗi parse.
-2. **Kiểm tra cục bộ:** mỗi stage có hợp đồng input/output, metric và bất biến riêng.
-3. **Retry có giới hạn:** khi join lỗi do bảng tham chiếu, có thể không cần parse toàn bộ dữ liệu lại nếu đã có đầu ra chuẩn hóa bền vững.
-4. **Phân bổ tài nguyên:** parse có thể thiên CPU, join thiên I/O hoặc RAM, aggregate thiên state và shuffle.
-5. **Quan sát rõ ràng:** biết bản ghi bị loại ở bước nào thay vì chỉ thấy tổng đầu ra nhỏ hơn kỳ vọng.
-6. **Thay đổi có kiểm soát:** schema và policy version của một stage được quản lý độc lập, nhưng vẫn phải kiểm tra tương thích toàn pipeline.
+1. **Separation of concerns:** validation is not mixed with pricing rules; joins do not arbitrarily decide parse errors.
+2. **Local verification:** each stage has its own input/output contract, metrics, and invariants.
+3. **Scoped retries:** if a join fails due to a reference table, you may avoid reparsing all data when normalized output is durably saved.
+4. **Resource allocation:** parsing may be CPU-bound, joins I/O- or RAM-bound, aggregation state- and shuffle-bound.
+5. **Clear observability:** see which step dropped a record rather than only noticing that the final sum is lower than expected.
+6. **Controlled change:** a stage's schema and policy version are managed independently while still checking end-to-end compatibility.
 
-**Tách càng nhiều bước càng tốt** là một hiểu lầm. Mỗi ranh giới vật lý có thể phát sinh ghi/đọc file, serialization, network và chi phí điều phối. Chỉ tạo stage độc lập khi ranh giới đó giúp ích cho đúng đắn, song song hóa, lưu trạng thái, phục hồi hoặc khả năng vận hành.
+**"Split into as many steps as possible" is a misconception.** Each physical boundary can incur file reads/writes, serialization, network traffic, and coordination overhead. Create an independent stage only when the boundary helps correctness, parallelism, state management, recovery, or operability.
 
-## 3. Xác định hợp đồng cho từng bước
+## 3. Defining a Contract for Each Stage
 
-Một stage nên được mô tả như một phép biến đổi có **đầu vào, đầu ra, tiền điều kiện, hậu điều kiện và chính sách lỗi**.
+A stage should be described as a transformation with **inputs, outputs, preconditions, postconditions, and error policies**.
 
-| Stage | Đầu vào | Đầu ra | Bất biến/cần kiểm tra |
+| Stage | Input | Output | Invariants / Checks |
 |---|---|---|---|
-| `READ` | Snapshot có manifest | Record thô + source position | Đọc đúng phạm vi, không nhầm EOF với lỗi nguồn |
-| `VALIDATE` | Record thô | Record hợp lệ + record lỗi | `received = valid + invalid` nếu mỗi record được phân loại một lần |
-| `NORMALIZE` | Record hợp lệ | DTO chuẩn hóa | Đúng schema, đơn vị tiền/thời gian và timezone |
-| `DEDUP` | DTO có event ID | Unique event + duplicate/conflict | Không xóa các sự kiện khác nhau chỉ vì cùng entity ID |
-| `ENRICH` | Unique event + reference | Record làm giàu + unmatched/error | Cardinality theo join contract |
-| `AGGREGATE` | Fact đúng grain | Accumulator theo nhóm | Tổng/count và handling null, zero chính xác |
-| `PUBLISH` | Kết quả đã đối soát | Sink đã commit + metadata | Không đánh dấu hoàn tất trước khi ghi bền vững |
+| `READ` | Manifested snapshot | Raw records + source positions | Read exact scope; do not confuse EOF with source error |
+| `VALIDATE` | Raw records | Valid records + error records | `received = valid + invalid` if each record is classified once |
+| `NORMALIZE` | Valid records | Normalized DTOs | Valid schema, currency/time units, and timezone |
+| `DEDUP` | DTOs with event ID | Unique events + duplicates/conflicts | Do not drop distinct events merely for sharing an entity ID |
+| `ENRICH` | Unique events + reference | Enriched records + unmatched/errors | Cardinality matches join contract |
+| `AGGREGATE` | Correctly grained facts | Per-group accumulators | Exact sums/counts and proper null/zero handling |
+| `PUBLISH` | Reconciled results | Committed sink + metadata | Do not mark complete before durable write |
 
-Một **hợp đồng stage** tốt cần ghi:
+A good **stage contract** should specify:
 
-- **Schema và version**, trường required/optional, kiểu số, null và timestamp.
-- **Độ hạt bản ghi** (*grain*): một đơn, một dòng đơn, một event hay một cặp join?
-- **Thứ tự và cardinality:** một đầu vào tạo 0, 1 hay nhiều đầu ra; có cần giữ thứ tự không?
-- **Phạm vi trạng thái:** dedup key có hiệu lực trong chunk, toàn run hay xuyên nhiều run?
-- **Hành vi lỗi:** fail-fast, skip có ghi lý do, quarantine, retry có giới hạn hay dừng toàn run?
-- **Tiêu chí commit:** lúc nào dữ liệu đã đủ an toàn để chuyển sang stage sau?
-- **Lineage:** có giữ ID nguồn, chunk ID, policy version và thời điểm xử lý để truy vết không?
+- **Schema and version**, required/optional fields, numeric types, nulls, and timestamps.
+- **Record granularity** (*grain*): one order, one order line, one event, or one joined pair?
+- **Ordering and cardinality:** does one input yield 0, 1, or many outputs; must order be preserved?
+- **State scope:** does the dedup key apply within a chunk, across the run, or across runs?
+- **Error behavior:** fail-fast, skip with logged reason, quarantine, bounded retry, or halt entire run?
+- **Commit criteria:** when is data safe enough to pass to the next stage?
+- **Lineage:** retain source ID, chunk ID, policy version, and processing timestamp for traceability?
 
-Ví dụ `VALIDATE` có thể có `1000 received = 980 valid + 20 invalid`. Nhưng `ENRICH` sau một phép join một-nhiều có thể tạo 1.200 bản ghi từ 980 bản ghi; không dùng công thức bảo toàn số hàng nếu không xét **nhân bản hợp lệ do join**.
+For example, `VALIDATE` may satisfy `1000 received = 980 valid + 20 invalid`. Yet `ENRICH` after a one-to-many join might produce 1,200 records from 980 inputs; do not apply row-conservation formulas without accounting for **valid join expansion**.
 
-## 4. Chia nhóm bản ghi là quyết định về phạm vi công việc
+## 4. Splitting into Record Groups Is a Work-Scope Decision
 
-Một **chunk** là phần dữ liệu hữu hạn được trao cho một task. Có nhiều cách chia:
+A **chunk** is a finite portion of data handed to a task. There are several ways to split:
 
-| Chiến lược | Ví dụ | Ưu điểm | Rủi ro |
+| Strategy | Example | Pros | Risks |
 |---|---|---|---|
-| Theo **số lượng** | Mỗi chunk 10.000 dòng | Dễ điều tiết bộ nhớ khi bản ghi có kích thước gần nhau | Kích thước byte không đều, thiếu khóa phân chia ổn định |
-| Theo **số byte** | Chia file khoảng 64 MiB | Phù hợp file và giới hạn I/O | Không cắt giữa record; CSV multiline/JSON lớn phức tạp |
-| Theo **dải khóa** | `orderId ∈ [A,M)` | Có thể tái lập khi snapshot/key ổn định | Lệch phân bố, dữ liệu tập trung vào một dải |
-| Theo **hash key** | `hash(orderId) mod P` | Cùng khóa tới một partition, thuận lợi dedup/aggregate | Skew và thay đổi P ảnh hưởng phân vùng |
-| Theo **thời gian** | `[00:00,01:00)` | Thuận lợi báo cáo theo kỳ và dữ liệu có thời gian | Lệch tải theo giờ, late data, timezone/biên |
-| Theo **partition nguồn** | Mỗi file/DB partition/broker partition | Khớp cấu trúc nguồn | Partition lớn nhỏ không đồng đều |
-| Theo **khóa nghiệp vụ** | Tất cả dòng của một `orderId` cùng nhóm | Giữ ngữ cảnh cho phép tính theo đơn | Hot key, cần index hoặc repartition |
+| By **row count** | 10,000 lines per chunk | Easy to bound memory when record sizes are uniform | Uneven byte sizes; lacks stable partitioning key |
+| By **byte size** | Split file at ~64 MiB | Fits file and I/O limits | Must not split mid-record; multiline CSV/large JSON complex |
+| By **key range** | `orderId ∈ [A,M)` | Reproducible when snapshot/keys are stable | Distribution skew; data clustered in one range |
+| By **hash key** | `hash(orderId) mod P` | Same key lands in same partition; aids dedup/aggregate | Skew, and changing P affects partitioning |
+| By **time** | `[00:00,01:00)` | Convenient for period reports and time-series data | Hourly load skew, late data, timezone/boundary issues |
+| By **source partition** | Each file/DB partition/broker partition | Matches source layout | Partitions may vary wildly in size |
+| By **business key** | All lines of one `orderId` together | Preserves context for per-order calculations | Hot keys; requires indexing or repartitioning |
 
-Không có chiến lược tối ưu cho mọi stage. Stage parse có thể chia theo **file block**; stage khử trùng lặp cần grouping theo **event ID**; stage tổng hợp có thể repartition theo **region** để đưa cùng nhóm về cùng accumulator.
+No single strategy is optimal for every stage. Parsing can split by **file block**; deduplication needs grouping by **event ID**; aggregation can repartition by **region** to bring the same group to the same accumulator.
 
-### Chunk theo số lượng và partition theo khóa không tương đương
+### Count-Based Chunks and Key-Based Partitions Are Not Equivalent
 
-Nếu lấy mỗi 10.000 dòng liên tiếp làm một chunk, hai bản sao của cùng event có thể nằm ở **hai chunk khác nhau**. Một `HashSet` khởi tạo riêng trong từng chunk sẽ **không phát hiện trùng xuyên chunk**.
+If every 10,000 consecutive lines form a chunk, two copies of the same event may land in **two different chunks**. A `HashSet` initialized inside each chunk **will not detect cross-chunk duplicates**.
 
-Nếu nghiệp vụ yêu cầu khử trùng lặp toàn run, phải:
+If the business requires run-wide deduplication, you must:
 
-- có một bước dedup toàn cục trước khi chia theo chunk; hoặc
-- partition ổn định theo dedup key rồi dedup trong phạm vi owner state; hoặc
-- kiểm tra khóa ở kho chia sẻ/unique constraint bền vững; hoặc
-- xây dựng một bước merge/dedup sau các phần xử lý cục bộ, với idempotency tương ứng.
+- perform a global dedup step before count-based chunking; or
+- partition stably by the dedup key and deduplicate within owner state scope; or
+- check keys against a shared store/durable unique constraint; or
+- build a post-chunk merge/dedup step with matching idempotency.
 
-**Đơn vị điều tiết bộ nhớ không tự động là đơn vị đúng của phép toán nghiệp vụ**.
+**A memory-throttling unit is not automatically the right unit for a business operation.**
 
-## 5. Chốt snapshot và manifest trước khi chia công việc
+## 5. Freezing Snapshot and Manifest Before Splitting Work
 
-Giả sử dữ liệu có 2 triệu giao dịch. Nếu task 1 đọc đầu bảng khi có 2 triệu hàng, trong lúc task 2 đọc cuối bảng sau một đợt UPDATE/DELETE, kết quả có thể không phản ánh **bất kỳ snapshot nhất quán** nào.
+Suppose a dataset has 2 million transactions. If task 1 reads the beginning of the table when there are 2 million rows while task 2 reads the end after a batch of UPDATEs/DELETEs, the result may reflect **no consistent snapshot at all**.
 
-Một manifest minh họa:
+An illustrative manifest:
 
 ~~~yaml
 runId: sales-2026-11-29-v1
@@ -134,85 +134,85 @@ chunking:
 status: INPUT_FINALIZED
 ~~~
 
-Manifest trên chỉ là ví dụ về dữ liệu điều phối, **không phải một tệp được tạo trong nhiệm vụ này**. Trong production, cần thêm source locations, checksum, ranh giới/chỉ số của từng chunk, quyền truy cập và thông tin hoàn tất nguồn phù hợp.
+The manifest above is only an orchestration example, **not a file created in this task**. Production requires source locations, checksums, per-chunk bounds/indexes, access permissions, and source completion info.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Đảm bảo nguồn đã phát hành snapshot hợp lệ hoặc lấy snapshot isolation tương ứng.
-2. Ghi version hoặc transaction/snapshot ID có thể xác minh.
-3. Xác định phạm vi rõ: file list, range ID, thời gian `[start,end)` hoặc offset range.
-4. Lập danh sách chunk và định danh chunk không đổi qua retry.
-5. Cho phép scheduler chạy các chunk đã được chốt; không phân trang tùy tiện trên nguồn đang sửa nếu cần tái lập.
-6. Ghi kết quả, đối soát số bản ghi và commit metadata cho toàn run.
+1. Ensure the source has published a valid snapshot or acquire appropriate snapshot isolation.
+2. Record a verifiable version or transaction/snapshot ID.
+3. Define explicit bounds: file list, ID range, `[start,end)` time interval, or offset range.
+4. Generate a chunk list and chunk IDs invariant across retries.
+5. Let the scheduler execute the frozen chunks; do not arbitrarily paginate over a mutating source when reproducibility is needed.
+6. Write results, reconcile record counts, and commit metadata for the whole run.
 
-**Một danh sách 200 chunk được tạo từ kết quả `SELECT ... LIMIT/OFFSET` trên bảng luôn thay đổi không tự tạo snapshot.** Cần khóa phạm vi nguồn hoặc dùng API/transaction đọc nhất quán, và thiết kế lại khi không thể giữ snapshot lâu.
+**A list of 200 chunks generated from `SELECT ... LIMIT/OFFSET` on a constantly changing table does not create a snapshot.** Lock the source scope or use consistent-read APIs/transactions, and redesign when snapshots cannot be held long.
 
-## 6. Quy tắc ranh giới chunk: không trùng, không sót
+## 6. Chunk Boundary Rules: No Overlaps, No Gaps
 
-Với tập hữu hạn đã xác định thứ tự gồm N bản ghi, có thể chia theo chỉ số **nửa mở**:
+For an ordered finite set of N records, split using **half-open** index ranges:
 
 ~~~text
 Chunk 0: [0, 10000)
 Chunk 1: [10000, 20000)
 Chunk 2: [20000, 30000)
 ...
-Chunk cuối: [start, N)
+Last chunk: [start, N)
 ~~~
 
-Vì `end` không được bao gồm, hai chunk kề nhau không cùng sở hữu một chỉ số. Với `N=25001` và `chunkSize=10000`:
+Because `end` is exclusive, adjacent chunks never share ownership of an index. With `N=25001` and `chunkSize=10000`:
 
-| Chunk | Dải chỉ số | Số bản ghi |
+| Chunk | Index Range | Record Count |
 |---|---|---:|
-| 0 | `[0,10000)` | 10.000 |
-| 1 | `[10000,20000)` | 10.000 |
-| 2 | `[20000,25001)` | 5.001 |
-| Tổng | `[0,25001)` | **25.001** |
+| 0 | `[0,10000)` | 10,000 |
+| 1 | `[10000,20000)` | 10,000 |
+| 2 | `[20000,25001)` | 5,001 |
+| Total | `[0,25001)` | **25,001** |
 
-Bất biến khi chia **không chồng lấn**:
+Invariant for **non-overlapping** splits:
 
 ~~~text
 sum(chunk.inputCount) = inputCount
-mỗi chỉ số nguồn thuộc đúng một chunk
+every source index belongs to exactly one chunk
 ~~~
 
-Nếu nguồn được chia bằng thời gian, dùng chung quy ước `[start,end)`, timezone và độ chính xác. Với hệ phân tán, ranh giới còn cần **version**: thay đổi chiến lược phân chia giữa lúc retry có thể khiến một phần dữ liệu được xử lý lại hoặc bị bỏ sót nếu checkpoint cũ còn được sử dụng.
+If splitting by time, follow consistent `[start,end)`, timezone, and precision conventions. In distributed systems, boundaries also need a **version**: changing the split strategy during a retry can cause data to be reprocessed or skipped if old checkpoints remain in use.
 
-### Chunk ID cần ổn định
+### Chunk IDs Should Be Stable
 
-Một định danh tham khảo:
+A reference identifier:
 
 ~~~text
 chunkKey = (runId, sourceSnapshotId, partitionId, startOffset, endOffset)
 ~~~
 
-Không được chỉ dùng số thứ tự “chunk thứ 7” nếu tập nguồn có thể được chia khác khi restart. Cùng một chunk ID nên tương ứng **cùng một tập record**, cùng schema/policy và cùng expected count/checksum.
+Do not rely only on a sequence number like "chunk 7" if the source can be re-sliced differently on restart. The same chunk ID should correspond to the **same set of records**, same schema/policy, and same expected count/checksum.
 
-## 7. Chọn kích thước chunk: RAM, overhead và thời gian retry
+## 7. Choosing Chunk Size: RAM, Overhead, and Retry Cost
 
-**Chunk nhỏ:**
+**Small chunks:**
 
-- ít dữ liệu giữ trong bộ nhớ hơn;
-- retry nhanh và cô lập lỗi tốt;
-- scheduler có thể phân phối tải mịn hơn;
-- nhưng tăng số task, request, commit, metadata và file nhỏ.
+- less data held in memory;
+- fast retries and good fault isolation;
+- scheduler can distribute load more finely;
+- but increase task count, requests, commits, metadata, and small files.
 
-**Chunk lớn:**
+**Large chunks:**
 
-- giảm chi phí điều phối và số lần commit;
-- cho phép vectorized I/O hoặc ghi batch hiệu quả;
-- nhưng tăng bộ nhớ đỉnh, thời gian giữ transaction và phạm vi phải chạy lại khi lỗi.
+- reduce coordination overhead and commit count;
+- allow vectorized I/O or efficient batch writes;
+- but increase peak memory, transaction hold time, and rework scope on failure.
 
-Giả sử N = **1.000.000 record**, kích thước payload thô trung bình **512 byte**, mục tiêu **10.000 record/chunk**:
+Suppose N = **1,000,000 records**, average raw payload size **512 bytes**, target **10,000 records/chunk**:
 
 ~~~text
-Số chunk (lý tưởng): ceil(1.000.000 / 10.000) = 100
-Dữ liệu thô mỗi chunk: 10.000 × 512 = 5.120.000 byte ≈ 5,12 MB
-Dữ liệu thô toàn run: 512.000.000 byte ≈ 512 MB
+Chunk count (ideal): ceil(1,000,000 / 10,000) = 100
+Raw data per chunk: 10,000 × 512 = 5,120,000 bytes ≈ 5.12 MB
+Raw data entire run: 512,000,000 bytes ≈ 512 MB
 ~~~
 
-5,12 MB **không phải** lượng heap mà worker cần. Object Java, chuỗi, index, Map, join fanout, buffer serializer, JDBC batch, queue, GC và state của stage có thể làm chi phí thực tế lớn hơn nhiều. Với 4 worker, không nên chỉ nhân 5,12 MB với 4 rồi coi đó là toàn bộ RAM của cluster.
+5.12 MB is **not** the heap memory a worker needs. Java objects, strings, indexes, Maps, join fan-out, serializer buffers, JDBC batches, queues, GC, and stage state can make actual cost much larger. With 4 workers, do not simply multiply 5.12 MB by 4 and call that the cluster RAM budget.
 
-Một mô hình ước lượng đơn giản:
+A simple estimation model:
 
 ~~~text
 peakMemoryPerWorker
@@ -225,15 +225,15 @@ peakMemoryPerWorker
 totalChunks ≈ ceil(totalRecords / targetChunkRecords)
 ~~~
 
-Nếu chunk có một vài payload cực lớn, giới hạn **theo byte** hoặc cả **theo số dòng và byte** an toàn hơn chỉ dùng số dòng.
+If a chunk may contain a few huge payloads, bounding **by bytes** or **both row count and bytes** is safer than row count alone.
 
-### Tiêu chí thực nghiệm
+### Empirical Criteria
 
-Tối ưu chunk size dựa trên **p95/p99 task duration**, RAM đỉnh, throughput, tốc độ ghi sink, số lần retry, chi phí object storage và số file nhỏ. Không có con số “10.000 dòng luôn tối ưu”. Một batch 10.000 dòng JSON nhỏ và một batch 10.000 ảnh/log lớn là hai tải hoàn toàn khác.
+Optimize chunk size based on **p95/p99 task duration**, peak RAM, throughput, sink write speed, retry count, object storage cost, and small-file count. There is no universal "10,000 rows is always optimal." A batch of 10,000 tiny JSON lines and a batch of 10,000 large logs/images are completely different workloads.
 
-## 8. Java 17: chia List thành chunk mà không lệch chỉ số
+## 8. Java 17: Splitting a List into Chunks Without Off-by-One Errors
 
-Java Collections có thể minh họa chunking bằng `List.subList(start,end)`. Mẫu này giả định input là một `List` đã ổn định và không bị thay đổi trong lúc chạy:
+Java Collections can illustrate chunking with `List.subList(start,end)`. This pattern assumes the input is a stable `List` that is not mutated while running:
 
 ~~~java
 import java.util.ArrayList;
@@ -251,12 +251,12 @@ public final class ListChunks {
 
         List<List<T>> result = new ArrayList<>();
         for (int start = 0; start < input.size();) {
-            // Không cộng trực tiếp start + chunkSize khi có nguy cơ
-            // tràn int ở miền cực lớn.
+            // Avoid directly adding start + chunkSize where int overflow
+            // is possible at huge ranges.
             int end = start + Math.min(
                     chunkSize, input.size() - start);
 
-            // Tạo bản sao độc lập; subList đơn lẻ chỉ là view.
+            // Create an independent copy; subList alone is only a view.
             result.add(new ArrayList<>(input.subList(start, end)));
             start = end;
         }
@@ -273,50 +273,50 @@ public final class ListChunks {
 }
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- `subList(start,end)` có **end exclusive**, cùng quy tắc chia khoảng nửa mở.
-- `input.size()==0` tạo **0 chunk**; “không có chunk” chỉ hợp lệ khi snapshot đã được xác minh là rỗng.
-- `new ArrayList<>(...)` tạo bản sao để không phụ thuộc vào việc thay đổi List gốc; đổi lại cần thêm bộ nhớ.
-- Nếu chỉ cần xử lý tuần tự, **không nhất thiết tạo trước `List<List<T>>`**: có thể cắt và xử lý từng chunk rồi giải phóng buffer, giảm bộ nhớ giữ lại.
-- Với `ArrayList.subList`, view có thể giữ tham chiếu tới toàn List gốc, khiến bộ nhớ không được giải phóng nếu các view sống lâu.
-- `List.of(...)` không cho phần tử null; đây là hành vi của nguồn ví dụ, không phải ràng buộc chung của mọi List.
-- Nếu dataset quá lớn không thể nằm trong RAM, không nên `loadToList` chỉ để dùng phương thức trên; đọc từ file/DB theo iterator hoặc page có giới hạn mới là phương án thực tế.
+- `subList(start,end)` has **exclusive end**, matching the half-open interval rule.
+- `input.size()==0` produces **0 chunks**; "zero chunks" is only valid once the snapshot is verified empty.
+- `new ArrayList<>(...)` creates a copy so it does not depend on mutations to the original List; in return it allocates extra memory.
+- For sequential processing, **you do not need to materialize `List<List<T>>` upfront**: slice and process one chunk at a time and release buffers to reduce retained memory.
+- With `ArrayList.subList`, views hold references to the entire backing List, preventing garbage collection if views outlive the loop.
+- `List.of(...)` disallows null elements; that is a behavior of the example source, not a universal List rule.
+- If a dataset is too large to fit in RAM, do not call `loadToList` just to use this method; stream from files/DB via iterators or bounded pages in production.
 
-## 9. Ví dụ xuyên suốt: xử lý lô giao dịch theo chunk và tổng hợp vùng
+## 9. Running Example: Processing a Transaction Batch in Chunks and Aggregating by Region
 
-Bài toán:
+Problem statement:
 
-> Đọc một snapshot giao dịch đã chốt; mỗi dòng có `eventId`, `region`, `amountText`. Validate và chuẩn hóa, chia đầu vào thành chunk 3 dòng, cộng doanh thu theo vùng từ các dòng hợp lệ, đồng thời giữ reason cho dòng lỗi.
+> Read a frozen transaction snapshot; each row has `eventId`, `region`, `amountText`. Validate and normalize, split input into 3-row chunks, sum revenue by region from valid rows, and keep reasons for invalid rows.
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-- `eventId` bắt buộc, không null và không rỗng.
-- `region` bắt buộc, được `strip()` rồi viết hoa với `Locale.ROOT` theo **quy tắc nguồn giả định**; không tự áp dụng quy tắc đó cho mọi ID nghiệp vụ.
-- `amountText` được parse thành `BigDecimal`; tiền phải **không âm**. Giá trị `0` là hợp lệ.
-- Mỗi record hợp lệ đóng góp vào **một** region. Một record lỗi đi vào nhánh reject, không được âm thầm biến thành số 0.
-- **Đầu vào đã có event ID duy nhất** theo hợp đồng ví dụ; mã này chưa triển khai dedup xuyên chunk.
-- Kết quả mỗi chunk là một **partial aggregate**; cuối run mới merge thành tổng.
+- `eventId` is required, non-null and non-blank.
+- `region` is required, `strip()`ped and uppercased with `Locale.ROOT` per the **example source rules**; do not blindly apply that rule to every business ID.
+- `amountText` is parsed into `BigDecimal`; amounts must be **non-negative**. `0` is valid.
+- Each valid record contributes to **one** region. An invalid record goes to the reject branch and is never silently turned into 0.
+- **Input already has unique event IDs** under the example contract; this code does not implement cross-chunk dedup.
+- Each chunk's output is a **partial aggregate**; merged into totals at the end of the run.
 
-Dữ liệu mẫu gồm chín dòng:
+Nine sample rows:
 
-| eventId | region thô | amountText | Hành vi |
+| eventId | raw region | amountText | Behavior |
 |---|---|---|---|
-| E1 | VN | 100 | Chấp nhận |
-| E2 | SG | 50 | Chấp nhận |
-| E3 | VN | 40 | Chấp nhận |
-| E4 | chuỗi trắng | 10 | Reject: region không hợp lệ |
-| E5 | VN | -10 | Reject: amount âm |
-| E6 | VN | 0 | Chấp nhận: số 0 thực |
-| E7 | SG | 30.50 | Chấp nhận |
-| E8 | VN | abc | Reject: amount không parse được |
-| E9 | SG | 20 | Chấp nhận |
+| E1 | VN | 100 | Accept |
+| E2 | SG | 50 | Accept |
+| E3 | VN | 40 | Accept |
+| E4 | blank string | 10 | Reject: missing region |
+| E5 | VN | -10 | Reject: negative amount |
+| E6 | VN | 0 | Accept: genuine zero |
+| E7 | SG | 30.50 | Accept |
+| E8 | VN | abc | Reject: unparseable amount |
+| E9 | SG | 20 | Accept |
 
-Kết quả kỳ vọng: **9 đầu vào, 6 chấp nhận, 3 reject**; tổng phần hợp lệ: **VN=140**, **SG=100.50**.
+Expected result: **9 inputs, 6 accepted, 3 rejected**; valid totals: **VN=140**, **SG=100.50**.
 
-### Mã Java 17 hoàn chỉnh
+### Complete Java 17 Code
 
-Đặt chương trình sau trong `ChunkedSalesBatch.java`. Đây là ví dụ **in-memory tuần tự** để minh họa thuật toán, kiểm tra logic stage/chunk; ghi sink và checkpoint production sẽ được mô tả ở các mục sau.
+Put the following program in `ChunkedSalesBatch.java`. This is a **sequential in-memory** example to illustrate the algorithm and test stage/chunk logic; production sink writes and checkpointing are covered in later sections.
 
 ~~~java
 import java.math.BigDecimal;
@@ -417,7 +417,7 @@ public final class ChunkedSalesBatch {
         List<Reject> allRejects = new ArrayList<>();
         Map<String, BigDecimal> totals = new TreeMap<>();
 
-        // Từng subList là một view ngắn hạn của snapshot in-memory.
+        // Each subList is a short-lived view of the in-memory snapshot.
         for (int start = 0, chunkIndex = 0;
                 start < input.size(); chunkIndex++) {
 
@@ -460,7 +460,7 @@ public final class ChunkedSalesBatch {
 }
 ~~~
 
-Kết quả phần đếm và tổng:
+Count and total output:
 
 ~~~text
 Chunk 0 input=3 accepted=3 rejected=0
@@ -470,23 +470,23 @@ Batch input=9 accepted=6 rejected=3
 RevenueByRegion={SG=100.50, VN=140}
 ~~~
 
-Ba dòng reject tiếp theo có reason cho E4, E5, E8. Nội dung `toString()` của record `Reject` được Java sinh tự động, vì vậy không cần phụ thuộc vào định dạng cụ thể của dòng in để kiểm tra bất biến.
+Three reject lines follow with reasons for E4, E5, E8. The `toString()` output of the `Reject` record is auto-generated by Java, so invariant checks should not depend on exact print formatting.
 
-### Những điểm cần đọc kỹ trong ví dụ
+### Key Points to Examine in the Example
 
-1. Mỗi chunk được xử lý **một lượt**; `processChunk` trả partial aggregate và danh sách lỗi.
-2. Map theo `region` dùng `BigDecimal::add` để cộng chính xác số thập phân phù hợp miền ví dụ.
-3. Bản ghi có số tiền `0` vẫn tăng `acceptedCount`, phân biệt với lỗi parse hoặc giá trị thiếu.
-4. Bước merge tổng dùng phép cộng theo cùng khóa region; chunk nào rỗng không làm thay đổi tổng.
-5. `TreeMap` của kết quả cuối cho thứ tự hiển thị theo khóa; nó không quyết định cách phân nhóm nghiệp vụ.
-6. `totalInput = totalAccepted + totalRejected` chỉ đúng do mỗi đầu vào được phân loại vào **một** trong hai nhánh.
-7. Mã chưa lưu kết quả ra hệ thống bền vững, chưa có checkpoint, chống replay hoặc xử lý ghi đồng thời. **Không được coi ví dụ là exactly-once production pipeline**.
+1. Each chunk is processed in **one pass**; `processChunk` returns a partial aggregate and an error list.
+2. The `region` map uses `BigDecimal::add` for exact decimal addition suited to the example domain.
+3. A record with amount `0` still increments `acceptedCount`, distinct from parse errors or missing values.
+4. The final merge step uses addition under the same region key; an empty chunk leaves the total unchanged.
+5. `TreeMap` on the final result provides sorted key display order; it does not affect business grouping logic.
+6. `totalInput = totalAccepted + totalRejected` holds only because every input is classified into **one** of two branches.
+7. The code does not persist results to durable storage, nor does it have checkpoints, replay protection, or concurrent write handling. **Do not treat this example as an exactly-once production pipeline.**
 
-Với dữ liệu thật, trước khi cộng doanh thu phải quyết định **grain** (một giao dịch hay một dòng đơn), event ID, dedup, tiền tệ, schema version và phép join có thể làm nhân số bản ghi hay không.
+With real data, before summing revenue you must decide the **grain** (transaction vs. order line), event ID, dedup, currency, schema version, and whether joins can multiply records.
 
-## 10. Dùng Java Stream API trong từng chunk
+## 10. Using the Java Stream API Within Each Chunk
 
-Nếu dữ liệu đã được validate và chuyển sang DTO bất biến, Stream API giúp biểu diễn các thao tác rõ ràng. Ví dụ record:
+Once data has been validated and converted to immutable DTOs, the Stream API expresses operations cleanly. Example record:
 
 ~~~java
 import java.math.BigDecimal;
@@ -494,7 +494,7 @@ import java.math.BigDecimal;
 record Sale(String eventId, String region, BigDecimal amount) {}
 ~~~
 
-Một chunk chỉ chứa `Sale` hợp lệ có thể được tổng hợp:
+A chunk containing only valid `Sale` instances can be aggregated:
 
 ~~~java
 import java.math.BigDecimal;
@@ -510,9 +510,9 @@ Map<String, BigDecimal> partial = validSales.stream()
                         BigDecimal::add)));
 ~~~
 
-`validSales` trong đoạn minh họa là List/Collection đã validate; các field `region` và `amount` được giả định không null. `Collectors.groupingBy` **không chấp nhận khóa phân nhóm null** và việc cộng `BigDecimal` với null cũng không an toàn. Đừng đặt logic validation quan trọng vào một chuỗi `filter` làm bản ghi lỗi biến mất không có reason.
+`validSales` in this illustration is a validated List/Collection; `region` and `amount` are assumed non-null. `Collectors.groupingBy` **does not allow null grouping keys**, and adding `BigDecimal` with null is unsafe. Do not hide important validation inside a `filter` chain where invalid records vanish without a reason.
 
-### Mỗi chunk có Stream riêng
+### Each Chunk Gets Its Own Stream
 
 ~~~java
 for (List<Sale> chunk : chunks) {
@@ -523,65 +523,65 @@ for (List<Sale> chunk : chunks) {
 }
 ~~~
 
-Đây là hai traversal logic từ một Collection có thể đọc lại. Một **đối tượng `Stream` đã được tiêu thụ** thì không dùng lại:
+Those are two logical traversals of a rereadable Collection. A **consumed `Stream` object** cannot be reused:
 
 ~~~java
 var s = chunk.stream();
 long count = s.count();
 
-// Không làm:
+// Do not do:
 // s.map(Sale::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Nếu cần nhiều thống kê trong một lượt, có thể dùng custom collector/accumulator hoặc vòng lặp tường minh như ví dụ trước. Với file/database lớn, cần chú ý rằng `sorted()` và `groupingBy(...,toList())` có thể giữ rất nhiều dữ liệu dù chunk đang được chia nhỏ.
+To compute multiple statistics in a single pass, use a custom collector/accumulator or an explicit loop like in the earlier example. On large files/databases, note that `sorted()` and `groupingBy(...,toList())` can retain lots of data even when chunks are small.
 
-### Không dùng `parallelStream()` để thay thế điều phối chunk
+### Do Not Use `parallelStream()` to Replace Chunk Orchestration
 
-`parallelStream()` không tự tạo checkpoint, retry độc lập, giới hạn I/O hay exactly-once. Side effect như `seen.add(...)` trên `HashSet` dùng chung, ghi file hoặc cập nhật `HashMap` mutable từ nhiều thread có thể sai do tranh chấp. Nếu xử lý song song, nên dùng accumulator cục bộ/collector an toàn rồi combine theo quy tắc có tính kết hợp và kết quả xác định.
+`parallelStream()` does not create checkpoints, independent retries, I/O bounds, or exactly-once guarantees. Side effects like `seen.add(...)` on a shared `HashSet`, writing files, or updating a mutable `HashMap` across threads can break due to races. For parallel execution, use thread-local accumulators/safe collectors and combine via associative, deterministic rules.
 
-## 11. Chia theo chunk ảnh hưởng đến phép toán nào?
+## 11. Which Operations Are Affected by Chunking?
 
-Không phải phép toán nào cũng có thể tính độc lập theo chunk rồi ghép dễ dàng.
+Not every operation can be computed per chunk and merged trivially.
 
-| Phép toán | Có thể làm cục bộ theo chunk? | Cách ghép/giới hạn |
+| Operation | Local Per-Chunk Possible? | Merge Strategy / Limitation |
 |---|---|---|
-| `count` | Có | Cộng count |
-| `sum` | Có | Cộng partial sum theo khóa |
-| `min/max` | Có | Giữ cờ có giá trị, lấy min/max các partial hợp lệ |
-| `average` | Có | Ghép `sum + count`, **không** trung bình của averages |
-| Histogram bậc cố định | Có | Cộng từng bucket |
-| Top-K chính xác | Có trong điều kiện cùng total order | Thu top-K từng chunk rồi chọn K lần nữa; xử lý tie riêng |
-| `distinct` toàn run | Có thể tạo tập khóa cục bộ | Phải union/dedup khóa toàn cục, không chỉ cộng distinctCount |
-| Global sort | Có thể sort từng chunk | Cần merge toàn cục, không nối danh sách tùy tiện |
-| Join 1–N | Có thể index/partition từng phía | Cần bảo đảm đối tác cùng scope, kiểm soát fanout |
-| Sliding window | Có thể tạo partial | Một sự kiện có thể thuộc nhiều window theo chủ đích |
-| Median/percentile chính xác | Không thể chỉ ghép các median cục bộ | Cần dữ liệu hoặc cấu trúc/thuật toán tổng hợp phù hợp |
-| Phép tính phụ thuộc bản ghi trước | Không tùy tiện | Cần state truyền giữa chunk hoặc partition theo khóa |
+| `count` | Yes | Sum counts |
+| `sum` | Yes | Sum partial sums per key |
+| `min/max` | Yes | Keep non-empty flag; take min/max of valid partials |
+| `average` | Yes | Merge `sum + count`, **never** average of averages |
+| Fixed-bucket histogram | Yes | Add counts per bucket |
+| Exact Top-K | Yes under consistent total order | Collect per-chunk top-K then select top-K again; handle ties explicitly |
+| Run-wide `distinct` | Can collect local key sets | Must union/dedup keys globally, not sum local distinctCounts |
+| Global sort | Can sort each chunk | Requires global merge, cannot arbitrarily concatenate |
+| 1–N Join | Can index/partition each side | Ensure matching partners share scope; control fan-out |
+| Sliding window | Can build partials | One event can intentionally belong to multiple windows |
+| Exact median/percentile | Cannot merge local medians directly | Needs full data or suitable aggregation structures/algorithms |
+| Previous-record-dependent calculation | Not arbitrarily | Needs state carried across chunks or key partitioning |
 
-### Ví dụ sai về trung bình
+### Wrong Example with Averages
 
 ~~~text
 Chunk A: [10,20]    -> average = 15, count = 2
 Chunk B: [100]      -> average = 100, count = 1
 
-Sai:  (15 + 100) / 2 = 57.5
-Đúng: (10+20+100) / 3 = 43.333...
+Wrong:   (15 + 100) / 2 = 57.5
+Correct: (10+20+100) / 3 = 43.333...
 ~~~
 
-Với xử lý tiền hoặc điểm số yêu cầu chính xác, giữ `sum/count` với kiểu số phù hợp và làm tròn cuối theo chính sách. Không làm tròn từng partial average rồi đem cộng.
+For monetary or precision-critical scores, keep `sum/count` in appropriate numeric types and round only at the end per policy. Do not round partial averages and combine them.
 
-### Phụ thuộc thứ tự
+### Order Dependency
 
-Ví dụ cần tính số phiên đăng nhập theo sự kiện và gap 30 phút. Nếu cắt tập sự kiện theo từng 10.000 dòng mà không truyền **timestamp cuối của chunk trước**, một phiên kéo dài qua biên chunk có thể bị tách thành hai. Giải pháp là partition theo user/session và xử lý theo thứ tự, hoặc trao đổi state/merge session đúng ở ranh giới.
+Suppose you need to count login sessions from events using a 30-minute gap. Slicing events every 10,000 lines without passing the **last timestamp of the previous chunk** can split a session spanning a chunk boundary into two. The solution is partitioning by user/session and processing in order, or exchanging/merging session state across boundaries.
 
-**Không có gì trong số thứ tự chunk bảo đảm các record cùng một khóa nghiệp vụ nằm cùng chunk.**
+**Nothing in a chunk sequence number guarantees that records with the same business key reside in the same chunk.**
 
-## 12. Khi cần shuffle, sort hoặc repartition giữa các bước
+## 12. When Shuffling, Sorting, or Repartitioning Between Stages Is Needed
 
-Một pipeline phân tán có thể bắt đầu bằng chia chunk theo vị trí file để đọc nhanh, nhưng stage tổng hợp theo `customerId` lại yêu cầu mọi đóng góp cùng khách hàng được gom về cùng khóa.
+A distributed pipeline may start by chunking by file position for fast reads, while an aggregation stage by `customerId` requires all contributions for the same customer to land on the same key.
 
 ~~~text
-File chunks:                 Repartition theo customerId:
+File chunks:                 Repartition by customerId:
 
 Chunk 0: A, B, A   ───┐        Key A: A, A, A, ...
 Chunk 1: C, A, B   ───┼───>    Key B: B, B, ...
@@ -589,7 +589,7 @@ Chunk 2: D, D, C   ───┘        Key C: C, C, ...
                                Key D: D, D, ...
 ~~~
 
-Nếu phép tổng hợp kết hợp được, có thể chạy **local pre-aggregation** trước shuffle:
+If the aggregation is associative, you can run **local pre-aggregation** before the shuffle:
 
 ~~~text
 Chunk 0: A=2, B=1
@@ -597,25 +597,25 @@ Chunk 1: A=1, B=1, C=1
 Chunk 2: C=1, D=2
                  |
                  v
-Shuffle theo key → merge: A=3, B=2, C=2, D=2
+Shuffle by key → merge: A=3, B=2, C=2, D=2
 ~~~
 
-Cách này thường giảm dữ liệu truyền mạng so với gửi mọi record thô. Nhưng nếu phép toán cần **tất cả các sự kiện theo thứ tự**, một partial aggregate không đủ. Phải xác định phép toán có tính kết hợp, có cần thông tin thứ tự hoặc dùng dữ liệu gốc để xử lý đúng không.
+This typically cuts network traffic compared to sending every raw record. However, if an operation needs **all events in order**, a partial aggregate is insufficient. Determine whether the operation is associative, requires ordering info, or needs original records for correctness.
 
-### Sort-merge và global ordering
+### Sort-Merge and Global Ordering
 
-Mỗi chunk đã sort **không đồng nghĩa toàn dataset đã sort**. Có thể cần:
+Each chunk being sorted **does not make the whole dataset sorted**. You may need to:
 
-1. Sort từng chunk tạo run có thứ tự.
-2. Ghi run vào storage trung gian.
-3. Merge các run bằng cùng comparator và null policy.
-4. Kiểm tra tổng số bản ghi và thứ tự cuối.
+1. Sort each chunk to create sorted runs.
+2. Write runs to intermediate storage.
+3. Merge runs using the same comparator and null policy.
+4. Verify total record count and final ordering.
 
-Đó là ví dụ một stage vật lý có nhiều lượt I/O trên storage trung gian, dù nguồn gốc chỉ được đọc một lần. Phải tính chi phí spill/merge trong kế hoạch tài nguyên.
+That is an example where a physical stage performs multiple intermediate storage I/O passes even though the original source was read only once. Include spill/merge costs in resource planning.
 
-## 13. Batch manifest, trạng thái task và tái thực thi
+## 13. Batch Manifest, Task States, and Re-execution
 
-Một scheduler cần quản lý trạng thái của từng chunk. Một mô hình minh họa:
+A scheduler must track each chunk's state. Illustrative model:
 
 ~~~text
 PENDING -> RUNNING -> PREPARED -> COMMITTED
@@ -624,127 +624,127 @@ PENDING -> RUNNING -> PREPARED -> COMMITTED
                  -> FAILED / RETRY
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **PENDING:** chunk được định nghĩa, chưa giao worker.
-- **RUNNING:** worker đang xử lý một attempt, chưa có đầu ra commit.
-- **PREPARED:** dữ liệu tạm đã được tạo và kiểm tra, chưa được công bố.
-- **COMMITTED:** kết quả chunk đã được ghi bền vững theo giao thức hệ thống.
-- **FAILED:** attempt không thành công; chunk có thể được retry theo policy.
+- **PENDING:** chunk defined, not yet assigned to a worker.
+- **RUNNING:** worker is executing an attempt; no committed output yet.
+- **PREPARED:** temporary output written and verified, not yet published.
+- **COMMITTED:** chunk result durably written per system protocol.
+- **FAILED:** attempt unsuccessful; chunk may be retried per policy.
 
-Một task có thể chạy nhiều attempt, ví dụ `chunk-007/attempt-1` và `chunk-007/attempt-2`. **Attempt ID** phục vụ theo dõi lịch sử chạy; **chunk ID** phục vụ nhận diện một phạm vi dữ liệu đã chốt. Nếu hai attempt cùng ghi đầu ra, không được coi chúng là hai chunk khác nhau.
+A task may run multiple attempts, e.g., `chunk-007/attempt-1` and `chunk-007/attempt-2`. **Attempt ID** tracks execution history; **chunk ID** identifies a frozen data scope. If two attempts both write output, they must not be treated as two separate chunks.
 
-### Ranh giới commit cần dựa vào dữ liệu bền vững
+### Commit Boundaries Must Rely on Durable Data
 
-Quy trình khái niệm:
+Conceptual workflow:
 
-1. Worker đọc chunk từ snapshot và kiểm tra range/checksum.
-2. Parse, validate, transform; tạo phần đầu ra và side output.
-3. Ghi kết quả vào **staging** có định danh attempt.
-4. Xác minh expected count, checksum và schema.
-5. Thông qua coordinator/transaction/atomic promotion để **chọn một attempt** làm kết quả chính thức cho chunk.
-6. Ghi manifest `COMMITTED` và thông tin output theo cơ chế nhất quán.
-7. Chỉ khi **tất cả chunk cần thiết** và các stage phụ thuộc đã commit thì công bố toàn run hoàn tất.
+1. Worker reads chunk from snapshot and checks range/checksum.
+2. Parse, validate, transform; build main outputs and side outputs.
+3. Write results to **staging** tagged with attempt identity.
+4. Verify expected count, checksum, and schema.
+5. Via coordinator/transaction/atomic promotion, **select one attempt** as the official result for the chunk.
+6. Write manifest `COMMITTED` and output metadata consistently.
+7. Publish the entire run as complete only when **all required chunks** and dependent stages have committed.
 
-Đây là **một mô hình giao thức**, không phải bảo đảm mà bất kỳ lệnh ghi file/DB đơn lẻ nào cũng tự cung cấp. Nếu metadata và sink nằm ở hai hệ thống khác nhau, cần thiết kế transaction, conditional write hoặc chiến lược retry/idempotency để tránh đánh dấu `COMMITTED` nhưng output chưa tồn tại, hay ngược lại.
+This is a **protocol model**, not a guarantee automatically provided by any single file/DB write call. When metadata and sink reside in separate systems, design transactions, conditional writes, or retry/idempotency strategies so you never mark `COMMITTED` without existing output, or vice versa.
 
-## 14. Retry và idempotency: chạy lại chunk không được nhân kết quả
+## 14. Retries and Idempotency: Rerunning a Chunk Must Not Multiply Results
 
-Giả sử chunk 07 có 10.000 giao dịch; worker ghi xong partial sum rồi crash trước khi lưu checkpoint:
+Suppose chunk 07 has 10,000 transactions; the worker finishes writing the partial sum and crashes before saving the checkpoint:
 
 ~~~text
 Worker 1: process chunk 07 -> write sum +5000 -> crash
 Scheduler: retry chunk 07 -> write sum +5000
-Kết quả bị cộng +10000 dù dữ liệu chỉ có +5000
+Result adds +10000 even though data only had +5000
 ~~~
 
-Đây là lỗi phổ biến khi dùng thao tác `total = total + partialSum` trên một sink không có cơ chế idempotency.
+This is a common bug when running `total = total + partialSum` against a non-idempotent sink.
 
-### Các lựa chọn an toàn hơn
+### Safer Options
 
-| Cách ghi | Ý tưởng | Điều kiện |
+| Write Pattern | Idea | Condition |
 |---|---|---|
-| **Upsert theo chunk key** | Lưu `(runId,chunkId) -> partial result` | Sink có khóa duy nhất và quy tắc update phù hợp |
-| **Staging + atomic publish** | Mỗi attempt ghi riêng, coordinator chọn một | Có cơ chế commit/manifest nhất quán |
-| **Transactional sink** | Ghi dữ liệu và đánh dấu checkpoint cùng giao dịch | Hỗ trợ transaction hoặc protocol phối hợp |
-| **Event ID dedup** | Ghi mỗi event theo khóa bền vững | Duy trì version/tombstone và xử lý conflict |
-| **Recompute toàn bộ partition** | Thay kết quả partition thay vì cộng lại | Cùng snapshot, có khóa đích ổn định và atomic swap/upsert |
+| **Upsert by chunk key** | Store `(runId,chunkId) -> partial result` | Sink has unique key and appropriate update semantics |
+| **Staging + atomic publish** | Each attempt writes separately; coordinator picks one | Consistent commit/manifest mechanism |
+| **Transactional sink** | Write data and checkpoint mark in one transaction | Sink supports transactions or coordinated protocol |
+| **Event ID dedup** | Write each event under durable key | Maintain versions/tombstones and conflict checks |
+| **Recompute entire partition** | Replace partition output instead of adding | Same snapshot, stable target key, atomic swap/upsert |
 
-**Không** chỉ dựa vào một `HashSet` trong RAM để ngăn ghi trùng: restart hoặc worker khác không có lịch sử trong bộ nhớ đó. Cũng không chỉ lưu `chunkIndex=7` nếu chunk 7 trong hai run có nội dung khác nhau; khóa nên bao gồm **run/snapshot/policy** theo thiết kế.
+**Never** rely solely on an in-RAM `HashSet` to stop duplicate writes: restarts or other workers lack that in-memory history. Nor store only `chunkIndex=7` if chunk 7 across two runs has different content; keys should include **run/snapshot/policy** by design.
 
-### Kết quả đã commit nhưng checkpoint thất bại
+### Output Committed, Checkpoint Failed
 
-Có thể xảy ra:
+This can happen:
 
 ~~~text
-Ghi sink thành công
+Write sink succeeded
       |
       v
-Lưu checkpoint lỗi
+Save checkpoint failed
       |
       v
-Worker restart và xử lý lại chunk
+Worker restarts and reprocesses chunk
 ~~~
 
-Thiết kế phải an toàn khi chạy lại. Một sink **upsert với khóa ổn định** có thể cho kết quả cuối không nhân đôi. Nếu dùng phép cập nhật cộng dồn không có idempotency, retry gây lỗi dù code xử lý chunk đúng số học.
+The design must be rerun-safe. An **upsert with a stable key** yields a final result without doubling. Using non-idempotent additive updates makes retries break even when chunk arithmetic is spotless.
 
-### Checkpoint thành công trước khi sink commit
+### Checkpoint Saved Before Sink Commit
 
-Ngược lại, nếu scheduler đánh dấu chunk hoàn tất **trước** khi ghi đầu ra thành công, restart có thể bỏ qua chunk dù sink chưa có dữ liệu. Vì vậy checkpoint và commit phải được phối hợp bằng một giao thức có khả năng phục hồi; không tuyên bố an toàn chỉ vì gọi hai API liên tiếp theo đúng thứ tự trong code.
+Conversely, if the scheduler marks a chunk done **before** output writes succeed, a restart skips the chunk while the sink lacks the data. Thus checkpoints and commits must coordinate via a recoverable protocol; never claim safety just from calling two APIs sequentially in code.
 
-## 15. Khi chunk lỗi: fail, quarantine hay skip?
+## 15. When a Chunk Fails: Fail, Quarantine, or Skip?
 
-Không phải mọi lỗi đều có cùng phản ứng:
+Not every error warrants the same response:
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Type | Example | Handling |
 |---|---|---|
-| **Lỗi dữ liệu của một record** | `amount="abc"` | Quarantine record và giữ reason; có thể tiếp tục chunk |
-| **Lỗi thiếu khóa bắt buộc** | `eventId=null` | Quarantine, không dedup vào khóa null |
-| **Lỗi parse toàn file** | Encoding sai, header hỏng | Fail chunk/nguồn, không cố coi như file rỗng |
-| **Lỗi nguồn tạm thời** | DB timeout, HTTP 503 | Retry có giới hạn và backoff, không phân loại “không có dữ liệu” |
-| **Lỗi sink** | Không ghi được bảng kết quả | Không commit chunk trước khi xử lý an toàn |
-| **Sai checksum/snapshot** | Chunk đọc khác manifest | Fail, điều tra nguồn hoặc snapshot |
-| **Vượt RAM/dung lượng state** | Chunk quá lớn, join fanout | Backpressure, chia lại phù hợp hoặc fail có báo cáo |
-| **Lỗi nghiệp vụ nghiêm trọng** | Nhiều dòng cùng event ID nhưng amount mâu thuẫn | Quarantine conflict hoặc dừng toàn run theo hợp đồng |
+| **Single-record data error** | `amount="abc"` | Quarantine record with reason; chunk can continue |
+| **Missing required key** | `eventId=null` | Quarantine; do not dedup into null key |
+| **Whole-file parse error** | Wrong encoding, corrupt header | Fail chunk/source; do not treat as empty file |
+| **Transient source error** | DB timeout, HTTP 503 | Bounded retry with backoff; do not classify as "no data" |
+| **Sink error** | Cannot write output table | Do not commit chunk until handled safely |
+| **Checksum/snapshot mismatch** | Chunk read differs from manifest | Fail and investigate source or snapshot |
+| **RAM/state overflow** | Chunk too huge, join fan-out | Backpressure, re-slice properly, or fail with diagnostics |
+| **Severe business error** | Duplicate event ID with conflicting amounts | Quarantine conflict or halt entire run per contract |
 
-Khi bỏ qua một record lỗi để tiếp tục xử lý, phải bảo đảm đầu ra cuối **không bị hiểu là tổng đầy đủ** nếu giá trị lỗi thuộc nhóm cần tính doanh thu. Có thể công bố `PARTIAL` kèm `invalidCount`, hoặc fail toàn run nếu yêu cầu báo cáo chính xác tuyệt đối.
+When skipping a bad record to continue processing, ensure the final output **is not misinterpreted as a complete sum** if invalid items belonged to revenue. You can publish `PARTIAL` with `invalidCount`, or fail the entire run when strict accuracy is mandatory.
 
-Retry vô hạn trên lỗi parse **không có khả năng tự hồi phục** gây tốn tài nguyên và chặn các chunk khác. Nên phân biệt lỗi transient/retryable với lỗi dữ liệu/deterministic, có số lần retry, dead-letter/quarantine và ngưỡng chất lượng.
+Unbounded retries on **non-recoverable** parse errors waste resources and block other chunks. Separate transient/retryable errors from deterministic data errors, with retry caps, dead-letter/quarantine sinks, and quality thresholds.
 
-## 16. Đối soát dữ liệu qua các bước và chunk
+## 16. Reconciling Data Across Stages and Chunks
 
-Một pipeline xử lý đúng cần có **bất biến kiểm chứng** tương ứng với ngữ nghĩa từng bước.
+A sound pipeline needs **verification invariants** matching each step's semantics.
 
-### Stage chỉ phân loại đúng một nhánh
+### Stage Assigning Exactly One Branch
 
 ~~~text
 received_count = accepted_count + rejected_count
 
-Ví dụ: 9 = 6 + 3
+Example: 9 = 6 + 3
 ~~~
 
-Công thức đúng khi mỗi input nhận đúng một outcome. Nếu tách thêm `QUARANTINE`, `DUPLICATE` hoặc `CONFLICT`, phải đưa chúng vào đẳng thức.
+This holds when every input receives exactly one outcome. If you separate `QUARANTINE`, `DUPLICATE`, or `CONFLICT`, include them in the equation.
 
-### Stage có thể nhân dữ liệu
+### Stage Expanding Records
 
-Một đơn hàng có 3 line item có thể tạo 3 record sau `flatMap`:
+An order with 3 line items can yield 3 records after `flatMap`:
 
 ~~~text
 input_parent_count = 1
 output_line_count  = 3
 ~~~
 
-Không được dùng bất biến bảo toàn số hàng cho phép biến đổi 1–N. Thay vào đó giữ `parentId`, `lineId`, `parentCount` và `childCount`, cùng chính sách khi một cha không có con.
+Do not apply row-count conservation invariants to 1–N transforms. Track `parentId`, `lineId`, `parentCount`, and `childCount`, along with a policy for childless parents.
 
-### Join có thể nhân hoặc làm mất hàng
+### Join Expanding or Dropping Rows
 
-`INNER JOIN` với dữ liệu tham chiếu 1–N có thể tạo nhiều cặp. `LEFT JOIN` có thể giữ một hàng unmatched với cột phải null. Cần đo `matched_left_count`, `unmatched_left_count`, `join_pair_count`, số đối tác mỗi bản ghi và độ hạt của phép tổng hợp downstream.
+An `INNER JOIN` with 1–N reference data can yield multiple pairs. A `LEFT JOIN` can keep an unmatched row with null right-hand columns. Measure `matched_left_count`, `unmatched_left_count`, `join_pair_count`, match counts per record, and downstream aggregation granularity.
 
-### Tổng hợp giữ giá trị nhưng giảm số hàng
+### Aggregation Preserving Values While Reducing Row Counts
 
-Một triệu dòng giao dịch có thể trở thành 63 dòng tổng vùng. Khi đó `inputCount != outputCount` là **đúng**. Bất biến cần kiểm tra là tổng các đóng góp hợp lệ tương đương với tổng từ accumulator, có đối chiếu null, trùng lặp và bản ghi lỗi.
+One million transaction rows can become 63 regional summary rows. Here `inputCount != outputCount` is **expected**. The invariant to check is that the sum of valid contributions equals the sum across accumulators, reconciling nulls, duplicates, and error records.
 
-### Đối soát theo chunk và toàn run
+### Per-Chunk and Whole-Run Reconciliation
 
 ~~~text
 sum(chunk.inputCount) == run.inputCount
@@ -758,11 +758,11 @@ sum(chunk.regionRevenue[region])
     == run.regionRevenue[region]
 ~~~
 
-Các đẳng thức này giả định chunk không chồng lấn và mỗi chunk được commit đúng một lần **theo ngữ nghĩa của kết quả**. Nếu retry tạo hai attempt, không được cộng cả hai attempt vào tổng chính thức. Nếu dùng `double` hoặc tính song song theo thứ tự khác, cần xử lý sai số làm tròn; với `BigDecimal` phải thống nhất scale/policy tiền tệ và hành vi khi giá trị thiếu.
+These equations assume non-overlapping chunks and that each chunk is committed exactly once **in result semantics**. If retries create two attempts, never add both attempts into the official total. If using `double` or parallel evaluation in varying orders, address rounding drift; with `BigDecimal`, standardize currency scale/policy and missing-value behavior.
 
-## 17. Song song hóa chunk: giới hạn đồng thời và backpressure
+## 17. Parallelizing Chunks: Concurrency Limits and Backpressure
 
-Giả sử một run có 200 chunk, 8 worker và mỗi worker xử lý tối đa một chunk tại một thời điểm. Scheduler có thể giao khoảng 8 chunk đồng thời, sau khi worker hoàn tất mới giao chunk tiếp theo.
+Suppose a run has 200 chunks, 8 workers, and each worker handles at most one chunk at a time. The scheduler can dispatch ~8 chunks concurrently, assigning the next as a worker finishes.
 
 ~~~text
 Queue: C0 C1 C2 C3 ... C199
@@ -770,111 +770,111 @@ Queue: C0 C1 C2 C3 ... C199
         v  v  v  v
         W1 W2 W3 W4 ... W8
         |  |  |  |
-        +-- ghi partial result / commit ----+
+        +-- write partial result / commit ----+
                                            |
                                            v
-                                  Merge sau đủ chunk
+                                  Merge once all chunks finish
 ~~~
 
-Tăng số worker không bảo đảm throughput tăng tuyến tính. Có thể bị giới hạn bởi băng thông đọc nguồn, số connection DB, tốc độ sink, lock, state store, serialization hoặc shuffle.
+Adding workers does not guarantee linear throughput gains. You may hit bottlenecks in source read bandwidth, DB connection pools, sink speed, locks, state stores, serialization, or shuffles.
 
-### Giới hạn đồng thời nên có ở cả đầu vào và đầu ra
+### Concurrency Limits Belong on Both Input and Output
 
-- **Input concurrency:** bao nhiêu chunk đang tải dữ liệu từ DB/object storage?
-- **Processing concurrency:** bao nhiêu chunk cùng giữ object, buffer và state trong RAM?
-- **Output concurrency:** bao nhiêu writer/transaction đang ghi sink?
-- **Retry concurrency:** bao nhiêu task lỗi được phép retry cùng lúc?
-- **Quarantine concurrency:** nhánh lỗi có đủ sức ghi khi dữ liệu sai tăng đột biến?
+- **Input concurrency:** how many chunks are loading from DB/object storage?
+- **Processing concurrency:** how many chunks simultaneously hold objects, buffers, and state in RAM?
+- **Output concurrency:** how many writers/transactions are hitting the sink?
+- **Retry concurrency:** how many failed tasks may retry simultaneously?
+- **Quarantine concurrency:** can the error branch sustain spikes when dirty data surges?
 
-Nếu đọc nhanh hơn khả năng ghi, hàng đợi chunk/result tăng và có thể vượt bộ nhớ. Cần **bounded queues**, batch sizes có hạn, throttling, giới hạn connection và backpressure từ sink tới source. Không tự tăng kích thước chunk để chữa mọi vấn đề throughput.
+If reads outpace writes, chunk/result queues grow and can exceed memory. Use **bounded queues**, finite batch sizes, throttling, connection caps, and backpressure from sink to source. Never blindly raise chunk size to fix every throughput issue.
 
-### Tránh hot chunk
+### Avoiding Hot Chunks
 
-Một chunk chứa toàn bộ giao dịch của khách hàng cực lớn có thể lâu hơn các chunk khác nhiều lần. Scheduler nên theo dõi **tail latency** và skew, có khả năng chia nhỏ công việc khi phép toán cho phép. Nhưng không được cắt một nhóm cần state liên tục (ví dụ sessionization) mà không truyền/ghép state đúng.
+A chunk holding all transactions of a massive customer can take many times longer than other chunks. The scheduler should monitor **tail latency** and skew, splitting work when operations allow. Yet never slice a group needing contiguous state (such as sessionization) without properly transferring/merging state.
 
-## 18. Chia chunk trong hệ phân tán: local combine và global merge
+## 18. Chunking in Distributed Systems: Local Combine and Global Merge
 
-Một chiến lược thường dùng:
+A common pattern:
 
-1. **Map/parse/filter cục bộ** trên chunk.
-2. **Aggregate cục bộ** trên chunk với accumulator nhỏ.
-3. **Shuffle** các partial theo khóa nếu cần global grouping.
-4. **Merge accumulator** cùng khóa bằng hàm kết hợp đúng.
-5. **Validate** và ghi đầu ra final theo run/snapshot.
+1. **Map/parse/filter locally** per chunk.
+2. **Aggregate locally** on the chunk with small accumulators.
+3. **Shuffle** partials by key if global grouping is needed.
+4. **Merge accumulators** for the same key using a valid associative function.
+5. **Validate** and write final output by run/snapshot.
 
 ~~~mermaid
 flowchart LR
     C1[Chunk 1] --> A1[Local aggregate]
     C2[Chunk 2] --> A2[Local aggregate]
     C3[Chunk 3] --> A3[Local aggregate]
-    A1 --> S[Shuffle theo key]
+    A1 --> S[Shuffle by key]
     A2 --> S
     A3 --> S
     S --> M[Merge partials]
     M --> V[Validate & commit]
 ~~~
 
-Phép merge phải đúng với toán học và ngữ nghĩa dữ liệu:
+Merge functions must match both math and data semantics:
 
-- **Sum/count:** kết hợp được theo phép cộng, khi dữ liệu hợp lệ và không tính trùng.
-- **Average:** kết hợp `sum/count`, không kết hợp average đơn lẻ.
-- **Min/max:** cần cờ có giá trị vì tập rỗng không có min/max nghiệp vụ.
-- **Median exact:** không thể chỉ ghép median từng chunk.
-- **Distinct exact:** cần union khóa hoặc cơ chế toàn cục phù hợp, không cộng số distinct cục bộ.
-- **Stateful join:** phải có mọi ứng viên theo khóa và thời gian, không chỉ một partial count.
+- **Sum/count:** additive and associative when data is valid and non-duplicated.
+- **Average:** combine `sum/count`, never average standalone averages.
+- **Min/max:** retain a non-empty flag because empty sets have no business min/max.
+- **Exact median:** cannot simply combine per-chunk medians.
+- **Exact distinct:** requires key union or suitable global mechanism, not summing local distinct counts.
+- **Stateful join:** requires all candidates across keys and time, not just a partial count.
 
-### Hash partition cần nhất quán
+### Hash Partitioning Must Remain Consistent
 
-Nếu một event ID được hash vào worker A khi chạy đầu, sau đó đổi số partition mà không di chuyển/khôi phục state, event phát lại có thể được xem là mới ở worker B. Với checkpoint/rebalance, cần phiên bản partitioner và protocol chuyển state.
+If an event ID hashes to worker A on the initial run, and then partition counts change without migrating/restoring state, a replayed event may be seen as new on worker B. For checkpoints/rebalances, you need versioned partitioners and state transfer protocols.
 
-### Lưu ý tính xác định
+### Determinism Note
 
-Khi các chunk xử lý song song, thứ tự commit có thể là C3, C1, C2. Nếu yêu cầu chọn “bản đến đầu tiên”, kết quả có thể phụ thuộc timing scheduler. Cần thứ tự ổn định theo **source position, event time + tie-breaker hoặc version** thay vì thứ tự hoàn thành task.
+When chunks run in parallel, commit order might be C3, C1, C2. If business rules require picking "first arrival," results can vary with scheduler timing. Use a deterministic order based on **source position, event time + tie-breaker, or version** instead of task completion order.
 
-## 19. Batch và micro-batch trong streaming: điểm giống và khác
+## 19. Batch and Streaming Micro-Batches: Similarities and Differences
 
-Micro-batch nhận một phần dữ liệu hữu hạn từ luồng liên tục rồi xử lý như một batch nhỏ. Ví dụ mỗi đợt lấy offset `[1000,1500)` từ partition nguồn.
+A micro-batch pulls a finite slice of data from a continuous stream and processes it like a small batch. For instance, each wave takes offsets `[1000,1500)` from a source partition.
 
-Điểm giống batch:
+Similarities to batch:
 
-- mỗi micro-batch có một phạm vi dữ liệu đầu vào;
-- có thể chia thành stage và task;
-- có thể tính partial aggregate và commit theo phạm vi;
-- cần retry/idempotency nếu task hoặc sink lỗi.
+- each micro-batch has a bounded input range;
+- can be divided into stages and tasks;
+- can compute partial aggregates and commit by range;
+- needs retries/idempotency if a task or sink fails.
 
-Điểm khác:
+Differences:
 
-- **Nguồn liên tục chưa hoàn tất:** “đợt này không có record” không đồng nghĩa không còn event.
-- **Event time có thể khác processing time:** một micro-batch lúc 10:05 có thể chứa event phát sinh lúc 09:58.
-- **Watermark/allowed lateness:** cửa sổ 10:00–10:05 có thể được cập nhật từ nhiều micro-batch.
-- **State sống qua nhiều đợt:** dedup/join/windowed aggregation không thể khởi tạo state rỗng sau mỗi micro-batch nếu hợp đồng cần ghi nhớ sự kiện cũ.
-- **Latency SLA:** đợt quá lớn tăng độ trễ từ lúc nhận tới lúc phát kết quả.
+- **Continuous source never finishes:** "this wave has 0 records" does not mean no more events exist.
+- **Event time can differ from processing time:** a micro-batch at 10:05 may carry events from 09:58.
+- **Watermarks/allowed lateness:** window 10:00–10:05 may be updated across multiple micro-batches.
+- **State spans waves:** dedup/join/windowed aggregation cannot reinitialize empty state every micro-batch if the contract requires remembering prior events.
+- **Latency SLA:** overly large waves raise end-to-end delivery latency.
 
-Ví dụ một sự kiện ở event time 10:04:59 được đọc trong micro-batch processing time 10:10 vẫn thuộc cửa sổ event time `[10:00,10:05)` theo quy tắc membership, nhưng có thể bị xử lý như late event tùy watermark/policy. Không tự xếp nó vào cửa sổ 10:10 chỉ vì đợt nhận diễn ra lúc 10:10.
+For example, an event with event time 10:04:59 read in the 10:10 processing-time micro-batch still belongs to event-time window `[10:00,10:05)` by membership rules, though it may be treated as late depending on watermark/policy. Never place it in the 10:10 window merely because ingestion happened at 10:10.
 
-**Batch chunk và event-time window không phải một:** chunk giới hạn công việc tính toán; window mô tả phạm vi nghiệp vụ của sự kiện. Một cửa sổ có thể trải qua nhiều chunk/micro-batch, và một chunk có thể chứa nhiều cửa sổ.
+**A batch chunk and an event-time window are not the same:** a chunk bounds computational work; a window describes the business time scope of events. One window can span multiple chunks/micro-batches, and one chunk can span multiple windows.
 
-## 20. Khi có xử lý tăng dần, chunk phải có checkpoint theo phạm vi nguồn
+## 20. With Incremental Processing, Chunks Need Source-Range Checkpoints
 
-Batch chạy lại toàn snapshot và batch incremental là hai bài toán khác nhau.
+Full-snapshot batch reruns and incremental batches are two distinct problems.
 
-### Snapshot batch
+### Snapshot Batch
 
-Cùng `snapshotId` và cùng chunk range có thể được xử lý lại với đầu ra bất biến nếu policy giống nhau. Có thể ghi kết quả bằng khóa `(snapshotId,chunkId,policyVersion)`.
+The same `snapshotId` and same chunk range can be reprocessed with immutable output if policy matches. Results can be written under key `(snapshotId,chunkId,policyVersion)`.
 
-### Incremental batch
+### Incremental Batch
 
-Nguồn có thể liên tục thay đổi. Nếu dùng `updated_at` làm cursor, chunking theo timestamp phải xử lý:
+The source can mutate continuously. If using `updated_at` as a cursor, timestamp-based chunking must handle:
 
-- nhiều hàng có cùng timestamp;
-- transaction commit muộn nhưng timestamp cũ;
-- đồng hồ nguồn lệch;
-- hard delete không còn hàng để quét;
-- snapshot/cutoff và tính ổn định trong lúc phân trang.
+- multiple rows sharing the same timestamp;
+- transactions committing late with older timestamps;
+- source clock skew;
+- hard deletes leaving no row to scan;
+- snapshot/cutoff stability during pagination.
 
-Một composite cursor `(updated_at,id)` giúp phân trang trong snapshot ổn định, nhưng **không bảo đảm phát hiện mọi thay đổi đã commit**. Nếu yêu cầu bắt đủ INSERT/UPDATE/DELETE, cần nguồn change log/CDC hoặc một hợp đồng nguồn đủ mạnh; chunk phải dựa trên vị trí log/snapshot và checkpoint phù hợp.
+A composite cursor `(updated_at,id)` stabilizes pagination within a snapshot, yet **does not guarantee capturing all committed changes**. If capturing every INSERT/UPDATE/DELETE is required, use a CDC/change log source or strong source contract; chunks must rest on log/snapshot positions and matching checkpoints.
 
-Ví dụ chia nguồn log theo offset:
+Example splitting a log source by offset:
 
 ~~~text
 Partition P0:
@@ -883,11 +883,11 @@ Chunk B = [1000, 2000)
 Chunk C = [2000, 3000)
 ~~~
 
-Mỗi chunk theo offset có phạm vi nửa mở, nhưng offset chỉ có ý nghĩa trong **partition nguồn tương ứng**. Không ghép offset của hai partition thành một thứ tự toàn cục nếu nguồn không bảo đảm. Khi commit, cần lưu offset/position đã xử lý của từng partition, không chỉ `lastTimestamp`.
+Each offset chunk is half-open, yet offsets have meaning only within their **corresponding source partition**. Do not merge offsets from two partitions into a single global ordering unless the source guarantees it. On commit, persist processed positions per partition, not just `lastTimestamp`.
 
-## 21. Thiết kế đầu ra có thể kiểm toán và tái lập
+## 21. Designing Auditable and Reproducible Outputs
 
-Một output/manifest của chunk có thể lưu:
+A chunk's output/manifest can record:
 
 ~~~json
 {
@@ -906,133 +906,133 @@ Một output/manifest của chunk có thể lưu:
 }
 ~~~
 
-Đây là mẫu mô tả, không phải một định dạng bắt buộc. Chuỗi checksum chỉ là placeholder: hệ thống thật cần thuật toán, nội dung và quy tắc canonicalization rõ ràng. Khi cùng chunk có nhiều attempt, manifest chính thức chỉ chọn output được commit.
+This is an illustrative template, not a mandatory format. The checksum string is a placeholder: production systems need explicit algorithm, scope, and canonicalization rules. When a chunk has multiple attempts, the official manifest picks only the committed output.
 
-Nên lưu đầy đủ:
+Record completely:
 
-- ID và version của nguồn/snapshot.
-- Mã stage, chunk và attempt; phạm vi offset/range.
-- Input count, accepted, rejected, duplicate và cardinality sau transform/join nếu cần.
-- Checksum hoặc dấu vết xác nhận phiên bản dữ liệu; path đầu ra chính và side output.
-- Thời điểm bắt đầu, kết thúc, trạng thái retry và lỗi.
-- Phiên bản schema, normalization, join/aggregation và các ngưỡng chất lượng.
-- Tình trạng commit/quyền sở hữu chunk để hỗ trợ chạy lại và điều tra.
+- Source/snapshot ID and version.
+- Stage, chunk, and attempt IDs; offset/range bounds.
+- Input, accepted, rejected, and duplicate counts, plus post-transform/join cardinality if needed.
+- Checksum or data-version verification trace; primary and side output paths.
+- Start time, end time, retry status, and errors.
+- Schema, normalization, join/aggregation versions, and quality thresholds.
+- Commit status/chunk ownership to support reruns and investigation.
 
-### “Hoàn tất chunk” khác “hoàn tất run”
+### "Chunk Complete" Differs from "Run Complete"
 
-Run có thể chứa 200 chunk; 199 chunk COMMITTED và một chunk FAILED. Không được công bố báo cáo final bằng cách chỉ cộng 199 partial mà không ghi tình trạng thiếu. Có thể giữ kết quả sơ bộ `PARTIAL` và chính sách hiển thị, nhưng không gắn nhãn `COMPLETED` nếu yêu cầu đầy đủ.
+A run can have 200 chunks: 199 COMMITTED and one FAILED. Never publish a final report by summing 199 partials without recording the missing data. You may keep a `PARTIAL` preliminary result with display policies, but never mark it `COMPLETED` when completeness is required.
 
-## 22. Metric và cảnh báo vận hành
+## 22. Operational Metrics and Alerting
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `batch_runs_total{status}` | Số run theo trạng thái |
-| `batch_chunks_total{status}` | Số chunk đang chờ/chạy/commit/lỗi |
-| `batch_chunk_attempts_total` | Số attempt, gồm retry |
-| `batch_chunk_duration_seconds` | Độ trễ theo chunk, p50/p95/p99 |
-| `batch_chunk_input_records_total` | Tổng record được đọc |
-| `batch_chunk_accepted_records_total` | Record được xử lý hợp lệ |
-| `batch_chunk_rejected_records_total{reason}` | Record lỗi theo reason |
-| `batch_input_bytes_total` | Dữ liệu đọc từ nguồn |
-| `batch_intermediate_bytes_written_total` | Dữ liệu staging/shuffle/spill |
-| `batch_worker_memory_bytes` | RAM đang sử dụng |
-| `batch_backpressure_seconds_total` | Thời gian đợi do downstream chậm |
-| `batch_sink_write_latency_seconds` | Độ trễ commit output |
-| `batch_checkpoint_failures_total` | Lỗi checkpoint |
-| `batch_reconciliation_failures_total` | Lần kiểm tra bất biến không đạt |
-| `batch_chunk_skew_ratio` | Tỷ lệ thời gian/tải lớn nhất so với mức tham chiếu |
-| `batch_quarantine_backlog` | Số bản ghi lỗi chưa xử lý |
+| `batch_runs_total{status}` | Number of runs by status |
+| `batch_chunks_total{status}` | Chunks pending/running/committed/failed |
+| `batch_chunk_attempts_total` | Attempt count, including retries |
+| `batch_chunk_duration_seconds` | Per-chunk latency, p50/p95/p99 |
+| `batch_chunk_input_records_total` | Total records read |
+| `batch_chunk_accepted_records_total` | Validly processed records |
+| `batch_chunk_rejected_records_total{reason}` | Error records by reason |
+| `batch_input_bytes_total` | Data read from source |
+| `batch_intermediate_bytes_written_total` | Staging/shuffle/spill data |
+| `batch_worker_memory_bytes` | RAM in use |
+| `batch_backpressure_seconds_total` | Wait time due to slow downstream |
+| `batch_sink_write_latency_seconds` | Output commit latency |
+| `batch_checkpoint_failures_total` | Checkpoint failures |
+| `batch_reconciliation_failures_total` | Failed invariant checks |
+| `batch_chunk_skew_ratio` | Ratio of max task time/load to reference baseline |
+| `batch_quarantine_backlog` | Unprocessed error records |
 
-Nhãn metric phải có cardinality giới hạn, chẳng hạn stage, status, reason code và policy version. Không gắn từng `eventId`, `orderId`, ID khách hàng hoặc raw payload vào labels. Dữ liệu chi tiết dùng log/trace/audit có giới hạn truy cập.
+Metric labels must have bounded cardinality, such as stage, status, reason code, and policy version. Do not attach individual `eventId`, `orderId`, customer IDs, or raw payloads as labels. Detailed data belongs in access-controlled logs/traces/audit stores.
 
-Một cảnh báo “job vẫn RUNNING sau SLA” cần đủ thông tin để biết **chunk nào đang nghẽn**, có đang retry không, worker có quá RAM không và sink có quá tải không. Chỉ đếm số chunk còn lại không phản ánh khối lượng còn lại nếu phân bố dữ liệu lệch.
+An alert for "job still RUNNING past SLA" needs enough detail to see **which chunk is stuck**, whether retries are happening, whether workers are out of RAM, and whether the sink is overloaded. Counting remaining chunks alone misrepresents remaining work when data is skewed.
 
-## 23. Kiểm thử chia bước và chia chunk
+## 23. Testing Stage Splitting and Chunking
 
-| Trường hợp | Đầu vào hoặc tình huống | Kỳ vọng |
+| Case | Input or Scenario | Expected Behavior |
 |---|---|---|
-| Tập nguồn rỗng đã xác minh | Snapshot `N=0` | 0 chunk, kết quả rỗng/0 theo hợp đồng; hoàn tất nguồn được ghi rõ |
-| Chunk size = 1 | 7 record | 7 chunk, mỗi chunk 1 record |
-| Chunk size lớn hơn N | N=7, chunkSize=10 | Một chunk 7 record |
-| Chunk size bằng 0 hoặc âm | `chunkSize<=0` | Reject cấu hình, không lặp vô hạn |
-| N chia hết cho chunkSize | N=6, chunkSize=3 | Hai chunk đúng 3 record; không tạo chunk rỗng |
-| Chunk cuối không đầy | N=7, chunkSize=3 | 3+3+1 |
-| Biên chỉ số | Record ở vị trí 3 | Thuộc đúng chunk thứ hai nếu `[0,3),[3,6)` |
-| File UTF-8 có newline trong field | CSV quoted multiline | Không cắt giữa record |
-| Null/amount sai | `amount=null`, `"abc"` | Reject có reason, không tính như 0 |
-| Giá trị 0 hợp lệ | `amount="0"` | Accepted và góp tổng 0 |
-| Duplicate qua hai chunk | Cùng event ID ở chunk 0 và 3 | Dedup toàn run theo policy, không chỉ local |
-| Một cha nhiều con | `flatMap` 1 order thành 3 lines | Cardinality hợp lệ, không báo sai input=output |
-| Join một-nhiều | Một fact ghép 3 dimension rows | Kiểm soát nhân bản và grain trước sum |
-| Average giữa chunk | [10,20] và [100] | Ghép sum/count, không trung bình averages |
-| Global sort | Hai chunk đã sort | Merge cho thứ tự toàn cục |
-| Retry sau sink commit | Attempt 1 ghi xong rồi crash | Attempt 2 không làm nhân đôi |
-| Checkpoint trước sink | Crash giữa hai thao tác | Thiết kế không báo COMPLETED nếu output thiếu |
-| Hai worker cùng một chunk | Race/retry/speculative execution | Chỉ một attempt chính thức được commit |
-| Source snapshot đổi | Chunk đọc version khác manifest | Fail/restart theo chính sách |
-| Hot chunk | Một chunk 10× độ lớn trung bình | Không vượt ngân sách; xử lý skew |
-| Parallel aggregation | Thay thứ tự task hoàn thành | Cùng kết quả theo chính sách số học |
-| Chunk thất bại vĩnh viễn | 199/200 chunk commit | Run không được gắn FINAL hoàn chỉnh |
-| Micro-batch đến muộn | Event time cũ trong đợt xử lý mới | Gán đúng event-time window |
-| Worker rebalance | Key chuyển owner | State/checkpoint được phục hồi đúng |
-| Sink quarantine lỗi | Record sai đang cần ghi side output | Không đánh dấu chunk an toàn khi chưa commit đúng yêu cầu |
+| Verified empty source | Snapshot `N=0` | 0 chunks, empty/0 result per contract; source completion recorded |
+| Chunk size = 1 | 7 records | 7 chunks, 1 record each |
+| Chunk size larger than N | N=7, chunkSize=10 | One chunk of 7 records |
+| Chunk size zero or negative | `chunkSize<=0` | Reject config; no infinite loop |
+| N divisible by chunkSize | N=6, chunkSize=3 | Two chunks of exactly 3 records; no empty chunk |
+| Partial last chunk | N=7, chunkSize=3 | 3+3+1 |
+| Index boundary | Record at position 3 | Belongs strictly to second chunk under `[0,3),[3,6)` |
+| UTF-8 file with embedded newlines | Quoted multiline CSV | Does not split mid-record |
+| Null/bad amount | `amount=null`, `"abc"` | Reject with reason; never treat as 0 |
+| Valid zero amount | `amount="0"` | Accepted and adds 0 to sum |
+| Duplicate across two chunks | Same event ID in chunk 0 and 3 | Run-wide dedup per policy, not local-only |
+| One parent, many children | `flatMap` 1 order into 3 lines | Valid cardinality; do not falsely assert input=output |
+| One-to-many join | One fact matches 3 dimension rows | Control expansion and grain before summing |
+| Average across chunks | [10,20] and [100] | Merge sum/count, never average averages |
+| Global sort | Two sorted chunks | Merge into global order |
+| Retry after sink commit | Attempt 1 writes then crashes | Attempt 2 does not duplicate |
+| Checkpoint before sink | Crash between the two steps | Design never marks COMPLETED if output is missing |
+| Two workers on same chunk | Race/retry/speculative execution | Only one official attempt commits |
+| Source snapshot changed | Chunk reads different version than manifest | Fail/restart per policy |
+| Hot chunk | One chunk 10× average size | Stays within budget; handles skew |
+| Parallel aggregation | Permute task completion order | Identical results under arithmetic policy |
+| Permanent chunk failure | 199/200 chunks committed | Run not marked complete FINAL |
+| Late micro-batch | Old event time in newer wave | Assigned to correct event-time window |
+| Worker rebalance | Key ownership moves | State/checkpoint properly restored |
+| Quarantine sink failure | Bad records need side-output write | Do not mark chunk safe until committed as required |
 
-### Property-based test cho phạm vi chunk
+### Property-Based Test for Chunk Ranges
 
-Với mọi `N>=0` và `chunkSize>0`:
+For all `N>=0` and `chunkSize>0`:
 
 ~~~text
-allChunkRanges là các khoảng [start,end) hợp lệ
-start_0 = 0 nếu N>0
+allChunkRanges are valid [start,end) intervals
+start_0 = 0 if N>0
 end_i = start_(i+1)
-end_last = N nếu N>0
-mọi chỉ số k thuộc [0,N) xuất hiện đúng một lần
+end_last = N if N>0
+every index k in [0,N) appears exactly once
 sum(end_i - start_i) = N
 ~~~
 
-Nếu một file có **record ID** ổn định, có thể tạo snapshot thử rồi so tập ID nguồn với hợp tập ID của các chunk; phải so **multiset** nếu source có hai record khác nhau mang ID trùng và nhiệm vụ chưa dedup, để tránh một phép so tập vô tình che lỗi.
+If a file has stable **record IDs**, create a test snapshot and compare the source ID multiset against the union of chunk IDs; compare **multisets** if the source can hold two distinct records with duplicate IDs before dedup, so set comparison does not mask missing/duplicate bugs.
 
-## 24. Các lỗi thiết kế thường gặp
+## 24. Common Design Mistakes
 
-1. **Chia mọi việc thành những chunk N dòng mà bỏ qua khóa nghiệp vụ.** Dedup, join/session state có thể bị tách sai.
-2. **Dùng chunk size theo số record rồi coi RAM luôn có giới hạn.** Payload và fanout có thể rất khác nhau.
-3. **Tạo chunk trên bảng dữ liệu đang thay đổi mà không có snapshot.** Hai task có thể đọc chồng hoặc sót.
-4. **Phân trang bằng OFFSET trên nguồn bị insert/delete liên tục.** Thứ tự hàng dịch chuyển gây lỗi.
-5. **Dùng `subList` mà giữ view sống lâu.** Có thể giữ cả List gốc trong RAM.
-6. **Gộp stage validation và aggregate mà không giữ nhánh lỗi.** Tổng có thể thiếu dữ liệu không rõ lý do.
-7. **Cho rằng output count phải luôn bằng input count.** `flatMap`, join và aggregate thay đổi cardinality có chủ đích.
-8. **Cộng các trung bình cục bộ.** Sai khi số phần tử mỗi chunk khác nhau.
-9. **Cộng distinct count từng chunk.** Một key có thể xuất hiện ở nhiều chunk.
-10. **Cho rằng task chạy song song có thứ tự ổn định.** Kết quả “first wins” có thể khác theo race.
-11. **Đánh dấu chunk COMPLETED ngay khi xử lý trong RAM xong.** Sink có thể chưa commit.
-12. **Retry bằng thao tác `total += partial` không có idempotency.** Nhân đôi kết quả sau crash.
-13. **Không lưu snapshot/chunk/policy version.** Khó tái lập và so sánh các lần chạy.
-14. **Không đặt giới hạn retry hoặc concurrency.** Lỗi tạm thời gây nghẽn nguồn và sink.
-15. **Chỉ dùng `parallelStream()` thay cho scheduler.** Không có checkpoint, theo dõi chunk hoặc kiểm soát lỗi độc lập.
-16. **Nhầm micro-batch với event-time window.** Bản ghi đến muộn bị gán sai kỳ.
-17. **Tăng worker vô hạn khi sink là nút thắt.** Chỉ làm backlog và lỗi tài nguyên tăng.
-18. **Bỏ sót chunk lỗi rồi vẫn công bố run FINAL.** Báo cáo không đầy đủ.
-19. **Không phân biệt record lỗi deterministic với lỗi transient.** Retry vô hạn hoặc âm thầm drop.
-20. **Không kiểm tra cả dữ liệu đầu ra lẫn metadata commit.** Task có thể “thành công” trên log nhưng sink thực tế chưa đầy đủ.
+1. **Splitting everything into N-row chunks while ignoring business keys.** Dedup, join/session state can be split erroneously.
+2. **Sizing chunks by row count and assuming RAM is bounded.** Payloads and fan-out can vary dramatically.
+3. **Creating chunks on a mutating table without a snapshot.** Two tasks may read overlapping or missing data.
+4. **Paginating via OFFSET on a source with continuous inserts/deletes.** Shifting row positions cause errors.
+5. **Keeping long-lived views via `subList`.** Can pin the entire backing List in RAM.
+6. **Fusing validation and aggregation without preserving an error branch.** Totals drop records with no explanation.
+7. **Assuming output count must always equal input count.** `flatMap`, joins, and aggregations intentionally alter cardinality.
+8. **Summing local averages.** Wrong whenever chunk counts differ.
+9. **Summing per-chunk distinct counts.** One key can span multiple chunks.
+10. **Assuming parallel tasks complete in deterministic order.** "First wins" results can change due to races.
+11. **Marking a chunk COMPLETED right after in-RAM processing.** The sink may not have committed yet.
+12. **Retrying with non-idempotent `total += partial`.** Doubles results after crashes.
+13. **Not saving snapshot/chunk/policy versions.** Hard to reproduce and compare runs.
+14. **Omitting retry or concurrency limits.** Transient errors overwhelm source and sink.
+15. **Using `parallelStream()` alone instead of a scheduler.** Lacks checkpoints, chunk tracking, or per-chunk error control.
+16. **Confusing micro-batch with event-time window.** Late records get assigned to the wrong period.
+17. **Adding workers indefinitely when the sink is the bottleneck.** Only increases backlogs and resource errors.
+18. **Dropping failed chunks yet publishing FINAL run.** Incomplete reports.
+19. **Failing to separate deterministic data errors from transient errors.** Infinite retries or silent drops.
+20. **Not verifying both output data and commit metadata.** Tasks may appear "successful" in logs while the sink is incomplete.
 
-## 25. Checklist trước khi vận hành batch theo bước và nhóm bản ghi
+## 25. Pre-Launch Checklist for Staged and Chunked Batches
 
-- [ ] Đã xác định phạm vi batch hữu hạn, source snapshot/version và điều kiện EOF/completion.
-- [ ] Có sơ đồ stage/DAG với schema input/output, grain, cardinality và chính sách lỗi.
-- [ ] Đã phân biệt stage, task, chunk, partition, run và micro-batch.
-- [ ] Chọn tiêu chí chia chunk phù hợp: số bản ghi, byte, range, hash, time hoặc source partition.
-- [ ] Ranh giới chunk không chồng lấn ngoài ý muốn; dùng `[start,end)` và chunk ID ổn định.
-- [ ] Đã xem xét các phép cần cùng khóa hoặc state xuyên chunk như dedup, join, session và running aggregate.
-- [ ] Đã dự toán RAM, CPU, I/O, network/shuffle, spill, file nhỏ và độ trễ retry theo kích thước chunk.
-- [ ] Có giới hạn worker/task đồng thời, queue, retry và backpressure từ sink.
-- [ ] Java Stream/Collections được dùng đúng vòng đời, không chia sẻ mutable state thiếu đồng bộ.
-- [ ] Partial aggregate dùng phép merge đúng; average giữ sum/count và không cộng distinct count cục bộ.
-- [ ] Đã kiểm tra source snapshot nhất quán giữa các task, kể cả khi nguồn đổi trong lúc chạy.
-- [ ] Có manifest/staging/checkpoint/commit theo run, chunk và attempt; retry idempotent.
-- [ ] Có side output cho dữ liệu lỗi và quy tắc fail/quarantine minh bạch.
-- [ ] Có số liệu đối soát từng stage, từng chunk và toàn run, điều chỉnh theo cardinality.
-- [ ] Nếu xử lý incremental hoặc streaming micro-batch, đã phân biệt source position, event time, watermark và state retention.
-- [ ] Có test trường hợp rỗng, chunk biên, duplicate xuyên chunk, crash giữa commit/checkpoint, hot key, worker rebalance và sai số aggregate.
-- [ ] Chỉ công bố `COMPLETED/FINAL` khi tất cả kết quả cần thiết và metadata đã commit bền vững.
+- [ ] Defined finite batch scope, source snapshot/version, and EOF/completion conditions.
+- [ ] Created stage/DAG diagram with input/output schemas, grain, cardinality, and error policy.
+- [ ] Distinguished stage, task, chunk, partition, run, and micro-batch.
+- [ ] Chosen appropriate chunking criteria: record count, bytes, range, hash, time, or source partition.
+- [ ] Chunk boundaries do not overlap unintentionally; using `[start,end)` and stable chunk IDs.
+- [ ] Accounted for operations needing co-located keys or cross-chunk state such as dedup, joins, sessions, and running aggregates.
+- [ ] Budgeted RAM, CPU, I/O, network/shuffle, spill, small files, and retry latency by chunk size.
+- [ ] Bounded concurrent workers/tasks, queues, retries, and sink backpressure.
+- [ ] Java Streams/Collections respect lifecycles, sharing no unsynchronized mutable state.
+- [ ] Partial aggregates use valid merge operations; averages retain sum/count and distinct counts are never summed locally.
+- [ ] Verified source snapshot consistency across tasks even if the source mutates while running.
+- [ ] Implemented manifests/staging/checkpoints/commits by run, chunk, and attempt; retries are idempotent.
+- [ ] Built side outputs for error data and transparent fail/quarantine rules.
+- [ ] Collected reconciliation metrics per stage, chunk, and run, adjusted for cardinality.
+- [ ] For incremental or micro-batch streaming, distinguished source position, event time, watermark, and state retention.
+- [ ] Tested empty cases, boundary chunks, cross-chunk duplicates, crashes mid-commit/checkpoint, hot keys, worker rebalances, and aggregation accuracy.
+- [ ] Publish `COMPLETED/FINAL` only once all required results and metadata are durably committed.
 
-**Ghi nhớ:** **Chia thành bước** giúp xác định trách nhiệm, phụ thuộc, kiểm chứng và phục hồi; **chia thành nhóm bản ghi** giúp giới hạn tài nguyên và phân phối tải. Hai cách chia phải được phối hợp với cùng một **snapshot, grain, định danh, quy tắc merge, chính sách commit và bất biến đối soát**. Trong **DATA_PROCESSING**, một batch pipeline tốt không đơn thuần xử lý nhanh nhiều dòng, mà phải giữ được **tính đúng đắn qua retry, lỗi và chạy phân tán**, đồng thời có thể giải thích chính xác mỗi bản ghi đã đi qua những bước và chunk nào.
+**Remember:** **Splitting into stages** clarifies responsibilities, dependencies, verification, and recovery; **splitting into record chunks** bounds resources and distributes load. Both splits must align around the same **snapshot, grain, identities, merge rules, commit policy, and reconciliation invariants**. In **DATA_PROCESSING**, a solid batch pipeline does not merely process many rows quickly—it preserves **correctness across retries, failures, and distributed runs**, while explaining exactly which stages and chunks every record passed through.

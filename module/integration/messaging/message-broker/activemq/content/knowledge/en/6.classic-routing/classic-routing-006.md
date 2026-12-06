@@ -1,25 +1,25 @@
-# Advisory message và theo dõi thay đổi trên broker
+# Advisory messages and tracking changes on the broker
 
-> **Chương:** Định tuyến Classic  
-> **Phạm vi:** Apache ActiveMQ **Classic 5.x** trong học phần `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — giao tiếp bất đồng bộ bằng queue/topic, JMS, định tuyến, acknowledgment, transaction, redelivery, DLQ, bảo mật và giám sát broker. Bài này tập trung vào **advisory message** của Classic; tên topic, kiểu payload và XML dưới đây không được áp dụng nguyên xi cho ActiveMQ Artemis.
+> **Chapter:** Classic Routing  
+> **Scope:** Apache ActiveMQ **Classic 5.x** in the `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` module — asynchronous messaging with queues/topics, JMS, routing, acknowledgments, transactions, redelivery, DLQs, security, and broker monitoring. This lesson focuses on Classic **advisory messages**; the topic names, payload types, and XML below must not be applied verbatim to ActiveMQ Artemis.
 
-## 1. Vấn đề: biết lúc nào topology và hành vi broker thay đổi
+## 1. Problem: knowing when broker topology and behavior change
 
-Một dịch vụ Java gửi yêu cầu vào queue `orders.created`; một nhóm worker nhận và xử lý. Khi triển khai phiên bản worker mới, hệ thống giám sát muốn trả lời:
+A Java service sends requests to queue `orders.created`; a pool of workers receives and processes them. During a new worker rollout, the monitoring system wants to answer:
 
-- Có bao nhiêu consumer thực sự kết nối tới queue này? Consumer nào vừa đến hoặc vừa rời đi?
-- Producer nào vừa kết nối hoặc ngắt? Broker có vừa được tạo một destination mới?
-- Có dấu hiệu slow consumer, producer bị chặn vì tài nguyên, hoặc message hết hạn không?
-- Thông tin biến động tức thời này khác gì các con số được đọc qua JMX?
+- How many consumers are actually connected to this queue? Which consumer just arrived or just left?
+- Which producer just connected or disconnected? Did the broker just create a new destination?
+- Are there signs of slow consumers, producers blocked by resources, or expired messages?
+- How does this real-time change stream differ from counters read via JMX?
 
-ActiveMQ Classic có cơ chế **advisory message**: broker **phát thông điệp quản trị** lên những topic đặc biệt khi các sự kiện thích hợp xảy ra. Ứng dụng giám sát có thể tạo JMS consumer để nhận các thông điệp này giống cách đăng ký topic JMS thông thường.
+ActiveMQ Classic provides **advisory messages**: the broker **publishes administrative notifications** to special topics when relevant events occur. A monitoring application can attach a JMS consumer to receive these notifications just like subscribing to a normal JMS topic.
 
-Ví dụ một consumer bắt đầu nhận trên queue `orders.created`:
+Example of a consumer starting to listen on queue `orders.created`:
 
 ~~~text
 Order worker --createConsumer("orders.created")--> ActiveMQ Classic
                                                    |
-                                                   | broker phát thông điệp advisory
+                                                   | broker emits advisory message
                                                    v
                           ActiveMQ.Advisory.Consumer.Queue.orders.created
                                                    |
@@ -27,155 +27,155 @@ Order worker --createConsumer("orders.created")--> ActiveMQ Classic
                                         Monitoring JMS subscriber
                                                    |
                                                    v
-                               Log thay đổi / cập nhật view / phát cảnh báo
+                               Log changes / update view / trigger alert
 ~~~
 
-**Điểm phân biệt căn bản:** advisory là **thông báo về hoạt động và trạng thái broker**; nó không phải đơn hàng, không phải nghiệp vụ của queue `orders.created`, cũng không phải bản ghi audit bền vững mặc định. Consumer của advisory topic **không** lấy message nghiệp vụ ra khỏi `orders.created`.
+**Fundamental distinction:** an advisory is a **notification about broker activity and state**; it is not an order, not business data from `orders.created`, and not a durable audit log by default. A consumer of an advisory topic **does not** pull business messages out of `orders.created`.
 
-### Kết quả mong đợi sau bài
+### Expected outcomes after this lesson
 
-Bạn có thể:
+You will be able to:
 
-1. Xác định đúng advisory topic cho một loại sự kiện của **Classic**, phân biệt advisory liên quan connection, destination, consumer, producer và tình trạng message/consumer.
-2. Viết một JMS listener Java đọc payload đặc thù `ConsumerInfo`, `RemoveInfo`, `ProducerInfo`, `DestinationInfo` và `ConnectionInfo` khi có.
-3. Tạo một consumer/producer thử nghiệm và quan sát các advisory tương ứng; hiểu vì sao một số sự kiện có thể chưa xuất hiện.
-4. Bật/tắt và cấu hình **chọn lọc** advisory trong `activemq.xml` theo broker/destination policy.
-5. Kết hợp advisory với **JMX/metrics/log** để vận hành đáng tin cậy mà không nhầm sự kiện tức thời với nguồn sự thật lâu dài.
+1. Identify the right advisory topic for a **Classic** event type, distinguishing advisories for connections, destinations, consumers, producers, and message/consumer conditions.
+2. Write a Java JMS listener that reads Classic-specific payloads `ConsumerInfo`, `RemoveInfo`, `ProducerInfo`, `DestinationInfo`, and `ConnectionInfo` when present.
+3. Launch a test consumer/producer and observe the corresponding advisories; understand why some events might not appear yet.
+4. Enable/disable and **selectively** configure advisories in `activemq.xml` via broker/destination policies.
+5. Combine advisories with **JMX/metrics/logs** to operate reliably without mistaking transient events for a long-term source of truth.
 
-## 2. Cơ chế advisory của ActiveMQ Classic
+## 2. ActiveMQ Classic's advisory mechanism
 
-Trong Classic, broker có thể phát advisory lên các **topic thuộc namespace `ActiveMQ.Advisory.`**. Người nghe sử dụng JMS `Topic`, mặc dù đối tượng được quan sát có thể là một **queue**.
+In Classic, the broker can publish advisories to **topics under the `ActiveMQ.Advisory.` namespace**. Listeners use a JMS `Topic`, even when the observed target is a **queue**.
 
-Luồng khi worker kết nối:
+Flow when a worker connects:
 
-1. Java worker tạo connection/session, sau đó `createConsumer(queue)`.
-2. Broker đăng ký consumer và phát advisory về việc consumer xuất hiện, nếu tính năng tương ứng được bật.
-3. Advisory được gửi đến topic chuyên biệt, ví dụ `ActiveMQ.Advisory.Consumer.Queue.orders.created`.
-4. JMS subscriber nhận message và đọc phần **broker command/data structure**, thay vì giả định message là `TextMessage` hay JSON.
-5. Khi consumer được đóng hoặc kết nối rơi, broker có thể phát advisory mang thông tin **remove**.
+1. The Java worker creates a connection/session, then calls `createConsumer(queue)`.
+2. The broker registers the consumer and publishes an advisory about the consumer appearing, if the corresponding feature is enabled.
+3. The advisory is sent to a dedicated topic, such as `ActiveMQ.Advisory.Consumer.Queue.orders.created`.
+4. The JMS subscriber receives the message and inspects the **broker command/data structure**, rather than assuming the message is a `TextMessage` or JSON.
+5. When the consumer closes or the connection drops, the broker can emit an advisory carrying **remove** information.
 
-Loại message mà listener nhận thường là `org.apache.activemq.command.ActiveMQMessage`; thông tin sự kiện nằm trong `getDataStructure()`, chẳng hạn:
+The message delivered to the listener is typically `org.apache.activemq.command.ActiveMQMessage`; event details live in `getDataStructure()`, for example:
 
-- `ConsumerInfo`: có consumer mới được thêm.
-- `ProducerInfo`: có producer mới được thêm.
-- `ConnectionInfo`: có connection mới được thêm.
-- `DestinationInfo`: destination được thêm/xóa.
-- `RemoveInfo`: broker thông báo một đối tượng tương ứng đã bị xóa/đóng; cần xem **topic** đã đăng ký và **object ID** để biết loại đối tượng.
+- `ConsumerInfo`: a new consumer was added.
+- `ProducerInfo`: a new producer was added.
+- `ConnectionInfo`: a new connection was added.
+- `DestinationInfo`: a destination was added/removed.
+- `RemoveInfo`: the broker notifies that a corresponding object was removed/closed; check the **subscribed topic** and **object ID** to identify the object kind.
 
-Đây là **API/kiểu command của ActiveMQ Classic**, không phải payload được JMS chuẩn hóa. Một JMS provider khác hoặc một nhánh Artemis không bắt buộc sinh các lớp này.
+These are **ActiveMQ Classic API/command types**, not standardized JMS payloads. Another JMS provider or an Artemis branch is not required to produce these classes.
 
-### 2.1. Topic hệ thống và destination nghiệp vụ
+### 2.1. System topics vs business destinations
 
-| Vai trò | Ví dụ | Điểm cần nhớ |
+| Role | Example | Key point |
 |---|---|---|
-| Queue nghiệp vụ | `orders.created` | Worker nhận message công việc từ queue |
-| Advisory về consumer của queue | `ActiveMQ.Advisory.Consumer.Queue.orders.created` | Subscriber theo dõi consumer được thêm/bớt của queue |
-| Advisory về producer của queue | `ActiveMQ.Advisory.Producer.Queue.orders.created` | Subscriber theo dõi producer được thêm/bớt |
-| Advisory về connection | `ActiveMQ.Advisory.Connection` | Thông báo kết nối được tạo/loại bỏ, không riêng queue nào |
-| Advisory destination dạng queue | `ActiveMQ.Advisory.Queue` | Thông báo tạo/xóa queue |
-| Advisory destination dạng topic | `ActiveMQ.Advisory.Topic` | Thông báo tạo/xóa topic |
+| Business queue | `orders.created` | Workers consume job messages from the queue |
+| Queue consumer advisory | `ActiveMQ.Advisory.Consumer.Queue.orders.created` | Subscribers track consumers added/removed on the queue |
+| Queue producer advisory | `ActiveMQ.Advisory.Producer.Queue.orders.created` | Subscribers track producers added/removed |
+| Connection advisory | `ActiveMQ.Advisory.Connection` | Notifies connections created/removed, not specific to any queue |
+| Queue destination advisory | `ActiveMQ.Advisory.Queue` | Notifies queue creation/removal |
+| Topic destination advisory | `ActiveMQ.Advisory.Topic` | Notifies topic creation/removal |
 
-Một queue mang tên `orders.created` và topic advisory kết thúc bằng `orders.created` là **hai đích khác nhau**. Nếu subscribe nhầm `orders.created` như một topic nghiệp vụ, bạn sẽ không nhận được sự kiện thêm/bớt consumer của queue.
+A queue named `orders.created` and an advisory topic ending with `orders.created` are **two different destinations**. If you mistakenly subscribe to `orders.created` as a business topic, you will not receive queue consumer add/remove events.
 
-### 2.2. Các nhóm advisory thường gặp
+### 2.2. Common advisory categories
 
-| Loại biến động | Topic Classic thường gặp / cách chọn | Điều có thể suy ra |
+| Change type | Common Classic topic / selection method | What can be inferred |
 |---|---|---|
-| Connection được tạo/xóa | `ActiveMQ.Advisory.Connection` | Có thay đổi kết nối tại broker |
-| Consumer được thêm/xóa | `ActiveMQ.Advisory.Consumer.Queue.<queue>` hoặc `.Topic.<topic>` | Consumer của destination thay đổi |
-| Producer được thêm/xóa | `ActiveMQ.Advisory.Producer.Queue.<queue>` hoặc `.Topic.<topic>` | Producer của destination thay đổi |
-| Queue/topic tạo/xóa | `ActiveMQ.Advisory.Queue`, `ActiveMQ.Advisory.Topic` | Danh sách destination thay đổi |
-| Temporary destination | `ActiveMQ.Advisory.TempQueue`, `ActiveMQ.Advisory.TempTopic` | Temporary queue/topic được tạo hoặc xóa |
-| Slow consumer | `AdvisorySupport.getSlowConsumerAdvisoryTopic(destination)` | Broker phát hiện trường hợp thỏa điều kiện phát advisory theo policy/strategy |
-| Fast producer | `AdvisorySupport.getFastProducerAdvisoryTopic(destination)` | Producer bị xem là gây áp lực theo tiêu chí broker |
-| Message delivered/consumed | Các topic do `AdvisorySupport.getMessageDeliveredAdvisoryTopic(...)`, `getMessageConsumedAdvisoryTopic(...)` trả về | Sự kiện mức message, có thể rất nhiều |
-| Message expired / discarded / không có consumer | Các phương thức `AdvisorySupport` tương ứng, tùy loại policy | Sự kiện cụ thể khi broker kích hoạt chính sách |
+| Connection created/removed | `ActiveMQ.Advisory.Connection` | Connection state changed at the broker |
+| Consumer added/removed | `ActiveMQ.Advisory.Consumer.Queue.<queue>` or `.Topic.<topic>` | Destination's consumers changed |
+| Producer added/removed | `ActiveMQ.Advisory.Producer.Queue.<queue>` or `.Topic.<topic>` | Destination's producers changed |
+| Queue/topic created/removed | `ActiveMQ.Advisory.Queue`, `ActiveMQ.Advisory.Topic` | Destination inventory changed |
+| Temporary destinations | `ActiveMQ.Advisory.TempQueue`, `ActiveMQ.Advisory.TempTopic` | Temporary queue/topic created or removed |
+| Slow consumer | `AdvisorySupport.getSlowConsumerAdvisoryTopic(destination)` | Broker detected a case meeting advisory conditions per policy/strategy |
+| Fast producer | `AdvisorySupport.getFastProducerAdvisoryTopic(destination)` | Producer deemed to apply pressure by broker criteria |
+| Message delivered/consumed | Topics returned by `AdvisorySupport.getMessageDeliveredAdvisoryTopic(...)`, `getMessageConsumedAdvisoryTopic(...)` | Per-message events; volume can be very high |
+| Message expired / discarded / no consumer | Corresponding `AdvisorySupport` methods, depending on policy | Specific events when broker triggers policies |
 
-`<queue>` và `<topic>` là **chỗ điền tên destination**, không phải ký tự cần gõ vào JMS topic. Ví dụ tên queue là `orders.created` thì advisory consumer là `ActiveMQ.Advisory.Consumer.Queue.orders.created`.
+`<queue>` and `<topic>` are **placeholders for the destination name**, not literal characters to type into the JMS topic. For example, if the queue name is `orders.created`, the consumer advisory is `ActiveMQ.Advisory.Consumer.Queue.orders.created`.
 
-Với các advisory về tình trạng đặc biệt, **nên dùng lớp `org.apache.activemq.advisory.AdvisorySupport` của client Classic** để tạo đúng topic. Tránh ghép chuỗi thủ công cho mọi loại vì tiền tố/tên advisory không phải API JMS chuẩn; cần kiểm tra broker/client cùng dòng phiên bản.
+For special-condition advisories, **use `org.apache.activemq.advisory.AdvisorySupport` from the Classic client** to construct the exact topic. Avoid hand-concatenating strings for every type since advisory prefixes/names are not standard JMS API; verify matching broker/client major versions.
 
-### 2.3. Wildcard của Classic
+### 2.3. Classic wildcards
 
-Classic hỗ trợ wildcard trong tên destination topic theo quy tắc riêng:
+Classic supports wildcards in topic destination names under its own rules:
 
-- `*` phù hợp **một** thành phần tên phân cách bởi dấu chấm.
-- `>` phù hợp **một hoặc nhiều** thành phần ở phần còn lại của tên, được dùng ở cuối đường dẫn theo ngữ nghĩa wildcard của Classic.
+- `*` matches **one** dot-delimited name segment.
+- `>` matches **one or more** remaining segments in the name, placed at the end of the path per Classic wildcard semantics.
 
-Ví dụ subscriber có thể theo dõi consumer của các queue bắt đầu bằng `orders.` qua:
+For example, a subscriber can watch consumers across queues starting with `orders.` via:
 
 ~~~text
 ActiveMQ.Advisory.Consumer.Queue.orders.>
 ~~~
 
-Nhưng khi bài toán chỉ quan tâm `orders.created`, **đăng ký topic chính xác** sẽ tiết kiệm traffic và tránh rò rỉ thông tin về destination khác.
+However, when you only care about `orders.created`, **subscribing to the exact topic** saves traffic and prevents leaking information about other destinations.
 
-**Wildcard là tính năng định tuyến của ActiveMQ Classic, không phải quy tắc JMS chuẩn.** Không mặc định port cách viết này sang Artemis hay một broker khác.
+**Wildcards are an ActiveMQ Classic routing feature, not a standard JMS rule.** Do not assume this syntax ports as-is to Artemis or another broker.
 
-## 3. Advisory có thể nói gì và không thể nói gì?
+## 3. What advisories can tell you—and what they cannot
 
-Một sự kiện `ConsumerInfo` cho biết broker đã ghi nhận một consumer. Điều này **không chứng minh** consumer đó đang xử lý đúng nghiệp vụ, kết nối tới database khỏe mạnh, hoặc đã ack message.
+A `ConsumerInfo` event indicates the broker registered a consumer. It **does not prove** that consumer is executing business logic properly, has a healthy database connection, or has acknowledged messages.
 
-Tương tự:
+Similarly:
 
-- `ProducerInfo` thể hiện producer hiện diện, **không** đo số message được gửi thành công.
-- `DestinationInfo` thể hiện queue/topic được tạo hoặc xóa, **không** cho biết queue đang tồn bao nhiêu đơn hàng.
-- `RemoveInfo` cho biết broker loại một ID, **không** nhất thiết chứng minh nguyên nhân là deploy bình thường, timeout, crash hay mất mạng.
-- Advisory slow consumer thể hiện broker đã phát hiện theo tiêu chí của nó, **không** phải số liệu đầy đủ về độ trễ ứng dụng.
-- Message advisory về delivery/consumption phản ánh mốc xử lý tại broker/JMS, **không** đồng nghĩa giao dịch database hoặc HTTP bên ngoài đã commit.
+- `ProducerInfo` indicates a producer is present, **not** how many messages were sent successfully.
+- `DestinationInfo` indicates a queue/topic was created or removed, **not** how many orders are queued inside.
+- `RemoveInfo` indicates the broker removed an ID, **not** necessarily whether the cause was a clean deploy, timeout, crash, or network drop.
+- A slow-consumer advisory indicates the broker detected it by its own criteria, **not** a complete measurement of application latency.
+- Message advisories for delivery/consumption reflect broker/JMS milestones, **not** that an external database or HTTP transaction has committed.
 
-### 3.1. Event stream và state snapshot khác nhau
+### 3.1. Event streams differ from state snapshots
 
-Advisory là chuỗi thông báo thay đổi. Một số advisory có thể gửi thông tin về đối tượng đã tồn tại khi một subscriber mới kết nối, nhưng **đừng coi chuỗi advisory là snapshot nguyên tử, đầy đủ và bền vững**.
+Advisories are a stream of change notifications. Some advisories send info about already-existing objects when a new subscriber connects, yet **never treat an advisory stream as an atomic, complete, durable snapshot**.
 
-Tình huống: monitor mất kết nối 30 giây, hai worker xuất hiện rồi biến mất trong khoảng đó. Khi reconnect, monitor có thể không thấy đủ hai lần thay đổi để tái dựng chính xác lịch sử. Ngay cả khi có thông báo về trạng thái hiện tại, **lịch sử đã bỏ lỡ không mặc nhiên được phát lại** như Kafka log.
+Scenario: the monitor disconnects for 30 seconds while two workers appear and disappear during that window. Upon reconnect, the monitor might not receive both transitions needed to reconstruct history accurately. Even if current-state notifications are emitted, **missed history is not automatically replayed** like a Kafka log.
 
-Giải pháp đáng tin cậy:
+Reliable approach:
 
-1. Dùng **JMX** (hoặc cơ chế quản trị/metrics tương ứng) để lấy trạng thái hiện tại: queue, consumer count, producer count, queue size.
-2. Dùng **advisory** để biết thay đổi gần thời gian thực và kích hoạt refresh dữ liệu.
-3. **Đối soát định kỳ** toàn bộ snapshot; không chỉ cộng/trừ số lượng dựa trên từng advisory nhận được.
-4. Sau reconnect/failover, coi trạng thái cache là **chưa xác minh** cho đến khi đồng bộ lại với broker.
+1. Use **JMX** (or equivalent admin/metrics APIs) to fetch current state: queues, consumer counts, producer counts, queue sizes.
+2. Use **advisories** for near-real-time change awareness and to trigger data refreshes.
+3. **Periodically reconcile** the full snapshot; never only increment/decrement counters based solely on received advisories.
+4. After reconnect/failover, treat cached state as **unverified** until re-synchronized with the broker.
 
-Một thiết kế hợp lý là advisory trigger việc làm mới snapshot, còn số liệu snapshot quyết định cảnh báo:
+A sound architecture uses advisories to trigger snapshot refreshes while snapshot metrics drive alerts:
 
 ~~~mermaid
 flowchart LR
     A["ActiveMQ Classic broker"] -->|"Advisory topic"| E["Event listener"]
-    E -->|"Báo có biến động"| R["Refresh coordinator"]
+    E -->|"Signals change"| R["Refresh coordinator"]
     A -->|"JMX/current metrics"| R
     R --> S[("Current topology snapshot")]
     S --> D["Dashboard / alert"]
     T["Periodic reconciliation"] --> R
 ~~~
 
-Đừng dùng advisory như **audit log bắt buộc giữ trong nhiều tháng**. Nhu cầu audit cần một cơ chế ghi bền vững riêng (cơ sở dữ liệu, log có chính sách retention, hoặc event store phù hợp).
+Do not use advisories as a **mandatory multi-month audit log**. Audit requirements call for a dedicated durable store (database, retained logs, or an appropriate event store).
 
-## 4. Cấu hình ActiveMQ Classic: bật advisory và chọn mức chi tiết
+## 4. ActiveMQ Classic configuration: enabling advisories and choosing granularity
 
-### 4.1. Bật cơ chế advisory trên broker
+### 4.1. Enabling advisories on the broker
 
-Trong **`conf/activemq.xml` của ActiveMQ Classic**, phần `broker` có thuộc tính `advisorySupport`. Nhiều bản cài Classic bật advisory theo mặc định, nhưng bạn phải kiểm tra file và phiên bản đang chạy.
+In **ActiveMQ Classic's `conf/activemq.xml`**, the `broker` element has the `advisorySupport` attribute. Many Classic distributions enable advisories by default, but you must check your actual file and running version.
 
-Ví dụ phần tử broker (trích đoạn, **không phải tệp `activemq.xml` đầy đủ**):
+Example broker element (fragment, **not a full `activemq.xml` file**):
 
 ~~~xml
 <broker xmlns="http://activemq.apache.org/schema/core"
         brokerName="classic-lab"
         advisorySupport="true">
 
-    <!-- Các transportConnector, persistenceAdapter, plugins... đã có -->
+    <!-- Existing transportConnector, persistenceAdapter, plugins... -->
 
 </broker>
 ~~~
 
-Nếu `advisorySupport="false"`, đừng kỳ vọng nhận các advisory đã mô tả dù TCP/JMS messaging vẫn hoạt động. Ngược lại, **bật advisory không khiến mọi loại thông báo mức message tự phát sinh**: nhiều loại phải được bật chọn lọc ở destination policy.
+If `advisorySupport="false"`, do not expect the advisories described above even though TCP/JMS messaging still works. Conversely, **enabling advisories does not automatically emit every message-level notification**: many types must be enabled selectively in destination policies.
 
-Không thay thế cả phần tử `<broker>` hiện hữu bằng đoạn ví dụ; khi thực hành hãy thêm/điều chỉnh đúng thuộc tính trên cấu hình đang có. Thay cấu hình broker có thể cần restart theo quy trình của bản triển khai.
+Do not replace your entire existing `<broker>` element with this snippet; when practicing, add/adjust only the relevant attribute on your existing configuration. Changing broker config may require a restart according to your deployment procedure.
 
-### 4.2. Bật một số advisory theo destination policy
+### 4.2. Enabling specific advisories via destination policy
 
-Với các queue `orders.`, bạn có thể cấu hình thêm trong `<destinationPolicy>` hiện hữu:
+For `orders.` queues, you can add settings inside your existing `<destinationPolicy>`:
 
 ~~~xml
 <destinationPolicy>
@@ -191,35 +191,35 @@ Với các queue `orders.`, bạn có thể cấu hình thêm trong `<destinatio
 </destinationPolicy>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `queue="orders.>"`: policy áp dụng các queue phù hợp tên, chẳng hạn `orders.created`.
-- `advisoryForSlowConsumers="true"`: cho phép phát thông báo slow consumer khi broker xác định được tình trạng theo cơ chế/strategy thích hợp.
-- `advisoryWhenFull="true"`: phát advisory khi đích gặp điều kiện đầy tài nguyên theo chính sách broker.
-- Hai cờ `advisoryForConsumed` và `advisoryForDelivery` đặt `false` để không phát mỗi lần consume/deliver trong ví dụ giám sát topology. Nếu bật trên queue lưu lượng lớn, số lượng advisory có thể tăng theo từng message.
+- `queue="orders.>"`: policy applies to queues matching the name pattern, such as `orders.created`.
+- `advisoryForSlowConsumers="true"`: allows emitting slow-consumer notifications when the broker identifies the condition via the appropriate mechanism/strategy.
+- `advisoryWhenFull="true"`: emits advisories when a destination hits resource-full conditions per broker policy.
+- `advisoryForConsumed` and `advisoryForDelivery` are set to `false` to avoid emitting on every consume/deliver in a topology-monitoring setup. Enabling them on high-throughput queues can scale advisory volume per message.
 
-**Quan trọng:** đoạn trên là mẫu cấu hình chọn lọc. Nếu broker đã có `<destinationPolicy>`, `<policyMap>` hay `<policyEntry>` phù hợp, hãy **hợp nhất thuộc tính** vào mục hiện có, giữ nguyên các chính sách khác (memory, pending, dead letter, redelivery, dispatch...). Không tạo hai policy trùng phạm vi và ngầm cho rằng cả hai sẽ cùng áp dụng.
+**Important:** the snippet above is a selective example. If the broker already has `<destinationPolicy>`, `<policyMap>`, or a matching `<policyEntry>`, **merge attributes** into the existing entry while preserving other settings (memory, pending, dead letter, redelivery, dispatch...). Do not create two overlapping policies assuming both will apply together.
 
-Một số advisory như **slow consumer** chỉ xuất hiện nếu broker đã phát hiện điều kiện tương ứng; đơn thuần đặt cờ không làm phát sinh sự kiện tức thì. Cách phát hiện và chính sách cụ thể cần đối chiếu với phiên bản Classic thực tế.
+Some advisories such as **slow consumer** appear only when the broker detects the corresponding condition; setting the flag alone does not immediately generate events. Exact detection criteria and policies should be checked against your actual Classic version.
 
-### 4.3. Ảnh hưởng đến hiệu năng
+### 4.3. Performance impact
 
-Advisory có chi phí thực:
+Advisories carry real overhead:
 
-- Mỗi lần thay đổi producer/consumer/connection có thể tạo thêm message quản trị.
-- Với advisory mức message (`MessageDelivered`, `MessageConsumed`), tải quan sát có thể gần với **số message nghiệp vụ** nếu được bật rộng.
-- Subscriber giám sát chậm hoặc log quá nhiều có thể tự trở thành nguồn tải và che khuất tín hiệu quan trọng.
-- Broker có thể phải xử lý thêm topic, wildcard subscriber và serialization của command.
+- Every producer/consumer/connection change can generate additional administrative messages.
+- For message-level advisories (`MessageDelivered`, `MessageConsumed`), observed load can approach **business message volume** if broadly enabled.
+- A slow monitoring subscriber or excessive logging can itself become a load source and obscure critical signals.
+- The broker must handle additional topics, wildcard subscribers, and command serialization.
 
-Vì vậy nên **ưu tiên advisory về topology**, chỉ bật advisory mức message trong kiểm thử có mục tiêu, rồi dùng metric tổng hợp để đánh giá throughput/latency thường xuyên.
+Therefore **prefer topology advisories**, enable message-level advisories only in targeted diagnostics, and rely on aggregated metrics to evaluate steady-state throughput/latency.
 
-## 5. Thực hành Java: nhận advisory và giải mã sự kiện
+## 5. Java lab: receiving advisories and decoding events
 
-Bài thực hành dùng **ActiveMQ Classic 5.18.3** và JMS namespace **`javax.jms`**. Đây là một phiên bản ví dụ cố định, không phải tuyên bố bản mới nhất. Mã không dùng `jakarta.jms` và không dùng `artemis-jakarta-client`, vì đang làm việc với **Classic 5.x**.
+This lab uses **ActiveMQ Classic 5.18.3** and the **`javax.jms`** namespace. That is a fixed example version, not a claim of being the latest release. The code does not use `jakarta.jms` or `artemis-jakarta-client`, because it targets **Classic 5.x**.
 
-Bạn cần một broker Classic đang chạy, có TCP transport connector tương thích tại `tcp://127.0.0.1:61616`. Tài khoản và role phải đủ quyền kết nối, subscribe advisory topic, tạo consumer/producer tới queue `orders.created`. Dùng broker lab; không mở các advisory nhạy cảm công khai.
+You need a running Classic broker with a compatible TCP transport connector at `tcp://127.0.0.1:61616`. Accounts and roles must have permission to connect, subscribe to advisory topics, and create consumers/producers on queue `orders.created`. Use a lab broker; never expose sensitive advisories publicly.
 
-### 5.1. Dự án Maven độc lập
+### 5.1. Standalone Maven project
 
 ~~~text
 classic-advisory-lab/
@@ -270,17 +270,17 @@ classic-advisory-lab/
 </project>
 ~~~
 
-`activemq-client` cung cấp ActiveMQ client và các lớp command/advisory Classic cần dùng, cùng các dependency chuyển tiếp theo artifact. Nếu dự án thực đã có JMS API dependency thì phải kiểm tra dependency tree để tránh trộn không tương thích giữa `javax.jms` và `jakarta.jms`.
+`activemq-client` supplies the ActiveMQ client and Classic command/advisory classes along with transitive dependencies. If a real project already declares a JMS API dependency, check the dependency tree to avoid incompatible mixing of `javax.jms` and `jakarta.jms`.
 
-### 5.2. Một chương trình, ba chế độ: monitor / consumer / producer
+### 5.2. One program, three modes: monitor / consumer / producer
 
-Mục đích của ba chế độ:
+Purpose of the three modes:
 
-- **`monitor`:** subscribe các topic advisory, in ra loại sự kiện và ID liên quan.
-- **`consumer`:** mở một consumer trên queue `orders.created`, giữ kết nối đến khi bấm Enter, rồi đóng.
-- **`producer`:** mở một producer gắn với cùng queue, giữ đến khi bấm Enter, rồi đóng. Chế độ này chỉ tạo/đóng producer, **không gửi message nghiệp vụ**, để cô lập advisory lifecycle.
+- **`monitor`:** subscribes to advisory topics and prints event types and associated IDs.
+- **`consumer`:** opens a consumer on queue `orders.created`, stays connected until Enter is pressed, then closes.
+- **`producer`:** opens a producer attached to the same queue, holds until Enter, then closes. This mode only creates/closes the producer, **sending no business messages**, to isolate lifecycle advisories.
 
-Tạo file `src/main/java/lab/ClassicAdvisoryLab.java`:
+Create `src/main/java/lab/ClassicAdvisoryLab.java`:
 
 ~~~java
 package lab;
@@ -322,13 +322,13 @@ public final class ClassicAdvisoryLab {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
 
-        // Không ghi user/password cố định vào mã.
-        // Nếu broker lab không dùng authentication, bỏ trống cả hai biến.
+        // Do not hardcode user/password in source.
+        // If the lab broker has no authentication, leave both variables unset.
         String user = System.getenv("ACTIVEMQ_USER");
         String password = System.getenv("ACTIVEMQ_PASSWORD");
         if ((user == null) != (password == null)) {
             throw new IllegalArgumentException(
-                    "Cần đặt cả ACTIVEMQ_USER và ACTIVEMQ_PASSWORD");
+                    "Both ACTIVEMQ_USER and ACTIVEMQ_PASSWORD must be set");
         }
 
         Connection connection = user == null
@@ -343,7 +343,7 @@ public final class ClassicAdvisoryLab {
                 case "monitor":
                     monitor(session);
                     connection.start();
-                    waitForEnter("Đang nghe advisory. Bấm Enter để dừng.");
+                    waitForEnter("Listening for advisories. Press Enter to stop.");
                     break;
                 case "consumer":
                     runConsumer(session, connection);
@@ -353,12 +353,12 @@ public final class ClassicAdvisoryLab {
                     break;
                 default:
                     throw new IllegalArgumentException(
-                            "Mode phải là monitor, consumer hoặc producer");
+                            "Mode must be monitor, consumer, or producer");
             }
 
             session.close();
         } finally {
-            // javax.jms.Connection của Classic phải được đóng an toàn.
+            // Classic javax.jms.Connection must be closed cleanly.
             connection.close();
         }
     }
@@ -366,11 +366,11 @@ public final class ClassicAdvisoryLab {
     private static void monitor(Session session) throws JMSException {
         ActiveMQQueue queue = new ActiveMQQueue(DESTINATION);
 
-        // Dùng AdvisorySupport để xác định chính xác topic advisory.
+        // Use AdvisorySupport to build exact advisory topic names.
         Topic consumerTopic = AdvisorySupport.getConsumerAdvisoryTopic(queue);
         Topic producerTopic = AdvisorySupport.getProducerAdvisoryTopic(queue);
 
-        // Hai topic cấp broker, độc lập với queue orders.created.
+        // Two broker-level topics, independent of queue orders.created.
         Topic connectionTopic =
                 session.createTopic("ActiveMQ.Advisory.Connection");
         Topic queueDestinationTopic =
@@ -429,7 +429,7 @@ public final class ClassicAdvisoryLab {
             System.out.println(Instant.now()
                     + " topic=" + topic + " " + description);
         } catch (JMSException ex) {
-            System.err.println("Không đọc được advisory: " + ex.getMessage());
+            System.err.println("Failed to read advisory: " + ex.getMessage());
         }
     }
 
@@ -439,8 +439,8 @@ public final class ClassicAdvisoryLab {
         MessageConsumer consumer = session.createConsumer(queue);
 
         connection.start();
-        waitForEnter("Consumer đã mở trên " + DESTINATION
-                + ". Bấm Enter để đóng.");
+        waitForEnter("Consumer open on " + DESTINATION
+                + ". Press Enter to close.");
         consumer.close();
     }
 
@@ -450,8 +450,8 @@ public final class ClassicAdvisoryLab {
         MessageProducer producer = session.createProducer(queue);
 
         connection.start();
-        waitForEnter("Producer đã mở trên " + DESTINATION
-                + ". Bấm Enter để đóng.");
+        waitForEnter("Producer open on " + DESTINATION
+                + ". Press Enter to close.");
         producer.close();
     }
 
@@ -462,101 +462,101 @@ public final class ClassicAdvisoryLab {
 }
 ~~~
 
-**Những điểm quan trọng trong mã:**
+**Important points in the code:**
 
-1. `AdvisorySupport.getConsumerAdvisoryTopic(queue)` và `getProducerAdvisoryTopic(queue)` giúp tránh viết nhầm tên của các topic advisory theo queue.
-2. Connection advisory và destination advisory là topic **cấp broker**; chúng có thể mang sự kiện không chỉ riêng `orders.created`. Trong production, cần giới hạn phạm vi và không log dữ liệu nhạy cảm.
-3. `ActiveMQMessage.getDataStructure()` cho phép phân loại command. **`RemoveInfo` cần đọc trong bối cảnh topic**, vì `objectId` có thể đại diện consumer, producer hoặc connection. Đừng đọc một RemoveInfo rồi mặc định “một consumer vừa biến mất”.
-4. `DestinationInfo.getOperationType()` là giá trị lệnh nội bộ; để phân biệt add/remove, giải mã theo API/constant cùng phiên bản Classic. Đoạn in số nguyên để tránh đoán sai một giá trị tùy phiên bản.
-5. Listener chạy trên luồng callback JMS; nếu xử lý nặng, hãy chuyển thông tin tối thiểu vào bộ đệm giám sát hoặc queue nội bộ, không làm chậm vòng callback bằng thao tác database hay HTTP dài.
-6. `AUTO_ACKNOWLEDGE` chỉ xác nhận việc nhận advisory ở cấp JMS. Nó không đem lại lưu trữ audit; không dùng cơ chế này để kết luận một thay đổi đã được ghi bền trong hệ thống giám sát.
-7. Chương trình giữ kết nối đến khi bấm Enter để bạn **quan sát thời điểm add và remove**. Nếu chạy trong terminal không tương tác khiến stdin đóng ngay, các mode có thể kết thúc sớm; hãy chạy ở terminal có stdin thực.
+1. `AdvisorySupport.getConsumerAdvisoryTopic(queue)` and `getProducerAdvisoryTopic(queue)` prevent typos in per-queue advisory topic names.
+2. Connection advisories and destination advisories are **broker-wide** topics; they can carry events beyond just `orders.created`. In production, restrict scope and avoid logging sensitive details.
+3. `ActiveMQMessage.getDataStructure()` lets you classify commands. **`RemoveInfo` must be interpreted in the context of its topic**, because `objectId` can represent a consumer, producer, or connection. Do not read a `RemoveInfo` and assume “a consumer just vanished”.
+4. `DestinationInfo.getOperationType()` is an internal command value; to distinguish add vs remove, decode using the API/constants of your exact Classic version. The snippet prints the integer to avoid guessing a version-specific value.
+5. The listener executes on the JMS callback thread; for heavy work, push minimal metadata to a monitoring buffer or internal queue instead of blocking the callback loop with slow database or HTTP calls.
+6. `AUTO_ACKNOWLEDGE` only acknowledges receiving the advisory at the JMS layer. It provides no audit durability; do not treat it as proof a state change was durably recorded by your monitoring system.
+7. The program keeps the connection open until Enter is pressed so you can **observe both add and remove timing**. Running in a non-interactive terminal where stdin closes immediately can cause modes to exit early; run in a terminal with interactive stdin.
 
-### 5.3. Cấu hình kết nối khi broker có xác thực
+### 5.3. Connection configuration when the broker enforces authentication
 
-Các biến môi trường ví dụ trên **PowerShell**, dùng đúng account đã cấp trên broker lab:
+Example environment variables in **PowerShell**, using the account configured on the lab broker:
 
 ~~~powershell
 $env:ACTIVEMQ_URL = "tcp://127.0.0.1:61616"
 $env:ACTIVEMQ_USER = "monitor-lab"
-$env:ACTIVEMQ_PASSWORD = "<mat-khau-lab>"
+$env:ACTIVEMQ_PASSWORD = "<lab-password>"
 ~~~
 
-Các giá trị trong ngoặc chỉ là placeholder. Nếu broker không cần authentication, có thể không đặt cả `ACTIVEMQ_USER` và `ACTIVEMQ_PASSWORD`. Không commit mật khẩu vào source code, không in credential vào log. Trong sản xuất dùng secret manager, TLS và role riêng theo nhiệm vụ; script lab đặt biến trong session terminal chỉ nhằm đơn giản hóa minh họa.
+Values in angle brackets are placeholders. If the broker requires no authentication, leave both `ACTIVEMQ_USER` and `ACTIVEMQ_PASSWORD` unset. Never commit passwords to source code or print credentials to logs. In production, use a secret manager, TLS, and role-scoped credentials; setting session variables in the terminal is just to keep the lab simple.
 
-**Nhớ:** cùng một broker có thể cho quyền connect nhưng cấm `read` một advisory topic hoặc cấm `admin`/create trên destination nghiệp vụ. Quyền đọc advisory khác với quyền đọc message ở queue `orders.created`.
+**Remember:** the same broker can allow `connect` while denying `read` on an advisory topic or denying `admin`/create on business destinations. Permission to read advisories is separate from permission to read messages from `orders.created`.
 
-### 5.4. Biên dịch và chạy theo trình tự
+### 5.4. Compiling and running in sequence
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ~~~powershell
 mvn -q -DskipTests package
 ~~~
 
-Mở **ba terminal** tại cùng thư mục dự án. Đảm bảo các terminal có cùng cấu hình biến môi trường khi cần.
+Open **three terminals** in the same project directory. Ensure all terminals share the same environment variables if needed.
 
-**Terminal A:** chạy monitor trước, giữ nguyên:
+**Terminal A:** start `monitor` first and keep it running:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.ClassicAdvisoryLab" "-Dexec.args=monitor"
 ~~~
 
-Kỳ vọng monitor in tên bốn topic `WATCH ...`, ví dụ:
+Expected: monitor prints four `WATCH ...` lines, for example:
 
 ~~~text
 WATCH ActiveMQ.Advisory.Consumer.Queue.orders.created
 WATCH ActiveMQ.Advisory.Producer.Queue.orders.created
 WATCH ActiveMQ.Advisory.Connection
 WATCH ActiveMQ.Advisory.Queue
-Đang nghe advisory. Bấm Enter để dừng.
+Listening for advisories. Press Enter to stop.
 ~~~
 
-**Terminal B:** tạo consumer trên queue:
+**Terminal B:** create a consumer on the queue:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.ClassicAdvisoryLab" "-Dexec.args=consumer"
 ~~~
 
-Kỳ vọng terminal A có một sự kiện `CONSUMER_ADDED` với destination `orders.created`. Tùy thời điểm, A có thể nhận thêm `CONNECTION_ADDED` và `DESTINATION_CHANGE` nếu queue mới được tạo. Bấm Enter ở terminal B để đóng consumer: A có thể nhận `REMOVED objectId=...` trên advisory consumer, cùng thay đổi connection.
+Expected: Terminal A receives a `CONSUMER_ADDED` event with destination `orders.created`. Depending on timing, A may also receive `CONNECTION_ADDED` and `DESTINATION_CHANGE` if the queue was newly created. Press Enter in Terminal B to close the consumer: A should receive `REMOVED objectId=...` on the consumer advisory, along with connection changes.
 
-**Terminal C:** tạo producer trên cùng queue:
+**Terminal C:** create a producer on the same queue:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.ClassicAdvisoryLab" "-Dexec.args=producer"
 ~~~
 
-Kỳ vọng terminal A nhận `PRODUCER_ADDED` trên topic producer của `orders.created`. Bấm Enter ở C; quan sát `REMOVED` liên quan producer.
+Expected: Terminal A receives `PRODUCER_ADDED` on the producer topic for `orders.created`. Press Enter in C; observe `REMOVED` related to the producer.
 
-Cuối cùng bấm Enter ở A để đóng listener.
+Finally, press Enter in A to close the listener.
 
-### 5.5. Vì sao thứ tự và số lượng sự kiện có thể khác?
+### 5.5. Why event order and counts can vary
 
-Nếu queue đã tồn tại, việc mở consumer/producer **không** tạo thêm một `DestinationInfo` add mới. Nếu monitor vừa subscribe và broker phát thông tin hiện trạng theo cơ chế advisory, có thể xuất hiện một số sự kiện cho đối tượng đã có **trước khi chạy**. Thời gian dispatch, kết nối, cấu hình và client cũng ảnh hưởng thứ tự quan sát.
+If the queue already exists, opening a consumer/producer **does not** generate a new `DestinationInfo` add event. When the monitor first subscribes and the broker replays existing-state advisories, events for objects that already existed **before startup** may arrive. Dispatch timing, connection speed, config, and clients also affect observed ordering.
 
-**Đừng kiểm thử bằng số sự kiện cố định trên toàn bộ bốn topic.** Hãy kiểm tra quan hệ có ý nghĩa: B mở consumer mới → quan sát ConsumerInfo đúng queue/ID; B đóng → RemoveInfo tương ứng, nếu monitor kết nối liên tục và broker phát sự kiện. Tương tự với producer.
+**Do not assert a fixed total event count across all four topics in tests.** Assert meaningful relationships instead: B opens a new consumer → observe `ConsumerInfo` for the right queue/ID; B closes → observe matching `RemoveInfo`, assuming the monitor stayed connected and the broker emits those events. Same for producers.
 
-Chỉ để kiểm tra trạng thái hiện tại sau thao tác, đối chiếu thêm **consumer count/producer count** qua JMX hoặc giao diện quản trị broker.
+To verify current state after operations, also cross-check **consumer count/producer count** via JMX or the broker admin UI.
 
-## 6. Cách suy luận đúng từ dữ liệu advisory
+## 6. How to reason accurately from advisory data
 
-### 6.1. Đếm consumer mà không đếm nhầm
+### 6.1. Counting consumers without miscounting
 
-Một triển khai ngây thơ thường làm:
+A naive implementation often does:
 
 ~~~text
 on ConsumerInfo: consumerCount += 1
 on RemoveInfo:   consumerCount -= 1
 ~~~
 
-Cách này dễ sai vì:
-- Khi bắt đầu subscribe có thể nhận thông báo trạng thái hiện có.
-- Monitor mất kết nối có thể bỏ lỡ add/remove.
-- Một số thông điệp remove không cùng loại đối tượng nếu subscriber theo dõi nhiều topic.
-- Trong broker network/failover, các ID và sự kiện cần được phân biệt theo broker và vòng đời connection.
-- Thứ tự nhận trên nhiều topic không phải thứ tự giao dịch toàn hệ thống.
+This breaks easily because:
+- Subscribing can emit notifications for already-existing consumers.
+- Disconnecting the monitor can drop add/remove events.
+- Some remove messages represent different object types if subscribing to multiple topics.
+- In networks of brokers or failover setups, IDs and events must be qualified by broker identity and connection lifecycle.
+- Arrival order across multiple topics is not a global transactional order.
 
-Thay bằng một **tập ID được quan sát**, hoặc tốt hơn là dùng advisory chỉ làm tín hiệu làm mới số liệu broker:
+Use an **observed ID set** instead, or better yet, treat advisories strictly as triggers to refresh broker metrics:
 
 ~~~text
 consumerIdsByQueue["orders.created"] = set()
@@ -570,70 +570,70 @@ on reconnect:
     refresh JMX snapshot and reconcile
 ~~~
 
-Tập này vẫn chỉ là **cache quan sát**, không được xem là nguồn sự thật sau khi mất message. Khi cần đếm chính xác tại một thời điểm, dùng MBean/management API tương ứng và ghi rõ thời điểm snapshot.
+Even this set is only an **observed cache**, never an authoritative source of truth after message loss. When an exact point-in-time count is needed, query the corresponding MBean/management API and record the snapshot timestamp.
 
-### 6.2. Xử lý remove đúng loại
+### 6.2. Handling removals by exact type
 
-Nếu subscribe đồng thời `ActiveMQ.Advisory.Connection` và `ActiveMQ.Advisory.Consumer.Queue.orders.created`, `RemoveInfo` có thể xuất hiện trên cả hai. Hãy lưu metadata:
+If you subscribe to both `ActiveMQ.Advisory.Connection` and `ActiveMQ.Advisory.Consumer.Queue.orders.created`, `RemoveInfo` can arrive on both. Track metadata by topic:
 
-| Topic nhận được | `RemoveInfo.objectId` thường liên quan | Cách xử lý |
+| Receiving topic | `RemoveInfo.objectId` typically refers to | Handling |
 |---|---|---|
-| Consumer advisory | Consumer ID | Xóa consumer ID của destination tương ứng |
-| Producer advisory | Producer ID | Xóa producer ID tương ứng |
-| Connection advisory | Connection ID | Đánh dấu connection biến mất; kiểm tra các entity liên quan |
-| Destination advisory | Có thể mang `DestinationInfo` với loại thao tác remove | Đối chiếu tên destination và làm mới snapshot |
+| Consumer advisory | Consumer ID | Remove consumer ID for that destination |
+| Producer advisory | Producer ID | Remove producer ID for that destination |
+| Connection advisory | Connection ID | Mark connection gone; check associated entities |
+| Destination advisory | May carry `DestinationInfo` with remove op | Check destination name and refresh snapshot |
 
-Không suy ra “worker lỗi” chỉ từ `RemoveInfo`; worker có thể được dừng có chủ đích trong một rolling deployment. Muốn phân biệt crash và rolling update cần tương quan thêm **deployment event, process health, application log** và metrics.
+Never conclude “a worker crashed” from `RemoveInfo` alone; the worker may have been stopped intentionally during a rolling deployment. Distinguishing crashes from rolling updates requires correlating **deployment events, process health, application logs**, and metrics.
 
-### 6.3. Xử lý message lạ và tương thích phiên bản
+### 6.3. Handling unfamiliar messages and version compatibility
 
-Advisory không mặc nhiên là `TextMessage`. Mã nên:
+Advisories are not guaranteed to be `TextMessage`. Code should:
 
-- Kiểm tra `instanceof ActiveMQMessage` trước khi giải mã.
-- Kiểm tra `getDataStructure()` có null hoặc loại command không dự kiến.
-- Ghi log **loại, topic, ID**; không dump toàn bộ object nếu có thông tin nhận dạng hoặc dữ liệu nhạy cảm.
-- Giữ phần parser chịu được event mới/không biết; không throw làm listener chết trên một advisory không liên quan.
-- Test với **đúng bản broker và client** được sử dụng. Không coi contract command nội bộ là schema nghiệp vụ ổn định giữa mọi phiên bản.
+- Check `instanceof ActiveMQMessage` before decoding.
+- Check whether `getDataStructure()` is null or an unexpected command class.
+- Log **type, topic, and ID**; avoid dumping entire objects if they may contain identifiers or sensitive metadata.
+- Keep parsers resilient to new/unknown event classes; never throw and kill the listener on an unrelated advisory.
+- Test against **the exact broker and client versions** in use. Do not treat internal command contracts as a stable cross-version business schema.
 
-## 7. Theo dõi slow consumer, queue full và message-level advisory
+## 7. Tracking slow consumers, full queues, and message-level advisories
 
-Advisory về cấu trúc (connection/consumer/producer/destination) thường có lưu lượng thấp hơn advisory theo từng message. Khi muốn giám sát hiệu năng, cần phân biệt:
+Structural advisories (connections/consumers/producers/destinations) generally have much lower volume than per-message advisories. When monitoring performance, distinguish:
 
-| Loại tín hiệu | Câu hỏi nó giúp giải đáp | Điều kiện và giới hạn |
+| Signal type | Question it helps answer | Conditions and limits |
 |---|---|---|
-| Slow consumer advisory | Broker thấy consumer chậm theo cơ chế hiện có? | Phụ thuộc policy/strategy phát hiện; không phải mọi chậm trễ DB đều kích hoạt |
-| Full advisory | Broker gặp ngưỡng tài nguyên/flow control cho destination? | Cần cấu hình và đối chiếu resource usage, producer blocking |
-| Message delivered | Broker đã giao message cho consumer? | Không đồng nghĩa business transaction thành công |
-| Message consumed | Broker đã ghi nhận message được tiêu thụ? | Không thay thế số liệu xử lý thành công của ứng dụng |
-| Message expired | Message hết TTL theo broker? | Cần kiểm tra TTL, dead-letter/expiry handling và yêu cầu nghiệp vụ |
-| Discarded / no consumer | Có trường hợp broker loại thông điệp hoặc không có consumer tại thời điểm gửi? | Tùy loại destination, policy và điều kiện kích hoạt |
+| Slow consumer advisory | Did the broker mark a consumer slow by its criteria? | Depends on detection policy/strategy; not every DB slowdown triggers it |
+| Full advisory | Did the destination hit resource/flow-control thresholds? | Requires configuration and correlation with resource usage and producer blocking |
+| Message delivered | Did the broker dispatch the message to a consumer? | Does not mean the business transaction succeeded |
+| Message consumed | Did the broker record the message as consumed? | Does not replace application success metrics |
+| Message expired | Did the message exceed TTL according to the broker? | Check TTL, dead-letter/expiry handling, and business requirements |
+| Discarded / no consumer | Did the broker discard a message or find no consumer at send time? | Depends on destination type, policy, and trigger conditions |
 
-**Ví dụ:** một queue có `consumerCount=1` nhưng số message chờ tăng liên tục, độ tuổi message lâu nhất tăng và queue full advisory xuất hiện. Kết luận hợp lý là **năng lực tiêu thụ không theo kịp hoặc có tắc nghẽn**, chứ không kết luận “consumer chết”. Cần thêm queue depth, enqueue/dequeue rate, thread dump, thời gian xử lý và log ứng dụng.
+**Example:** a queue has `consumerCount=1`, yet pending message count climbs steadily, oldest message age rises, and queue-full advisories appear. The sound conclusion is **consumption capacity cannot keep up or is bottlenecked**, not “the consumer is dead”. Inspect queue depth, enqueue/dequeue rates, thread dumps, processing times, and application logs.
 
-### 7.1. Có nên bật advisory mỗi lần delivered/consumed?
+### 7.1. Should you enable advisories on every delivered/consumed message?
 
-Chỉ nên bật nếu mục tiêu quan sát cụ thể cần đến chúng, trong một phạm vi kiểm soát. Ví dụ queue nhận 5.000 message/s và bật hai loại advisory theo mỗi message có thể tạo thêm tải đáng kể lên broker và subscriber. Không được giả định mỗi message nghiệp vụ tương ứng chính xác hai sự kiện advisory trong mọi đường đi (retry, rollback, expiration và cấu hình có thể thay đổi điều này).
+Enable them only when a specific diagnostic objective requires them, within a controlled scope. For instance, a queue handling 5,000 messages/s with both per-message advisories enabled adds significant extra load to the broker and subscribers. Never assume every business message maps to exactly two advisory events along every path (retries, rollbacks, expirations, and config alter this).
 
-Để đo throughput thường xuyên, ưu tiên **JMX counters**, metrics exporter và sampling, cùng request correlation trong log ứng dụng. Advisory phù hợp để **phát hiện biến động** hơn là làm pipeline phân tích message-level lưu lượng cao.
+For routine throughput monitoring, prefer **JMX counters**, metrics exporters, sampling, and request correlation in application logs. Advisories are better suited for **detecting topology/state transitions** than serving as a high-volume message-level analytics pipeline.
 
-### 7.2. Nhận biết vấn đề redelivery/DLQ mà advisory không giải quyết
+### 7.2. Redelivery/DLQ issues that advisories do not solve
 
-Redelivery và DLQ nằm trong phạm vi vận hành cùng message broker, nhưng một advisory consumer add/remove **không** cho biết:
+Redelivery and DLQs belong to message broker operations, yet consumer add/remove advisories **do not** tell you:
 
-- Message đã được rollback bao nhiêu lần.
-- Nghiệp vụ đã xử lý thành công hay chưa.
-- Chính sách redelivery đã đưa message vào DLQ đúng lúc hay chưa.
+- How many times a message was rolled back.
+- Whether business processing succeeded.
+- Whether redelivery policies moved poison messages to the DLQ on schedule.
 
-Các vấn đề này cần theo dõi thêm `JMSXDeliveryCount` khi được provider cung cấp, queue DLQ, redelivery policy, application retry metric, trạng thái transaction và log theo correlation ID. Không dùng advisory thay thế chương trình xử lý lỗi nghiệp vụ.
+Those require monitoring `JMSXDeliveryCount` where provided, DLQ queues, redelivery policies, application retry metrics, transaction states, and correlation-ID logs. Never use advisories as a substitute for business error handling.
 
-## 8. Bảo mật advisory và quyền truy cập
+## 8. Securing advisories and access control
 
-Advisory có thể lộ **tên queue/topic nội bộ, connection ID, consumer/producer ID, cấu trúc topology và tín hiệu lỗi**. Tùy event/client, command còn có metadata không nên chia sẻ rộng. Vì vậy subscriber giám sát cần **nguyên tắc quyền tối thiểu**.
+Advisories can expose **internal queue/topic names, connection IDs, consumer/producer IDs, topology structure, and error signals**. Depending on the event/client, commands can contain metadata that should not be shared widely. Therefore monitoring subscribers must follow **least privilege**.
 
-Trong Classic, có thể áp dụng `authorizationPlugin` và các `authorizationEntry` để quản lý quyền `read` trên các advisory topic. Ví dụ một mục nằm **bên trong `<authorizationEntries>` đã được cấu hình**:
+In Classic, use `authorizationPlugin` and `authorizationEntry` rules to govern `read` permissions on advisory topics. Example entry placed **inside an already-configured `<authorizationEntries>`**:
 
 ~~~xml
-<!-- Chỉ là một entry minh họa, không phải cấu hình security hoàn chỉnh. -->
+<!-- Illustrative entry only, not a complete security configuration. -->
 <authorizationEntry
     topic="ActiveMQ.Advisory.Consumer.Queue.orders.created"
     read="observers,admins"
@@ -641,111 +641,111 @@ Trong Classic, có thể áp dụng `authorizationPlugin` và các `authorizatio
     admin="admins"/>
 ~~~
 
-Cần thiết kế toàn bộ policy phù hợp hệ thống: các client/framework có thể cần quyền đọc một số advisory cho cơ chế theo dõi động; nếu chặn nhầm sẽ phát sinh lỗi khó chẩn đoán. Nhiều loại subscription sử dụng wildcard cần quyền tương thích với wildcard. Broker-generated advisory không phải thao tác publish từ ứng dụng thông thường, nên kiểm tra cách broker kiểm soát permission khi áp dụng policy.
+Design the complete policy for your system: clients/frameworks may need read access to certain advisories for dynamic discovery/tracking; blocking those accidentally can cause hard-to-diagnose failures. Subscriptions using wildcards also require permissions compatible with wildcards. Broker-generated advisories are not standard application publishes, so verify how the broker checks permissions under your policy setup.
 
-Các nguyên tắc thực tế:
+Practical rules:
 
-1. Chỉ cho tài khoản monitor **đọc những advisory thực sự cần thiết**; không cấp quyền quản trị đầy đủ để dễ chạy demo.
-2. Dùng **TLS** khi message/credential đi qua mạng; không để OpenWire port công khai ra Internet.
-3. Không log toàn bộ `ConnectionInfo` hay command object; giới hạn tập trường theo nhu cầu và che thông tin nhạy cảm.
-4. Tách mật khẩu ứng dụng và mật khẩu quan sát, xoay vòng credential, giám sát lỗi authentication/authorization.
-5. Nếu đẩy advisory sang hệ thống khác, áp dụng retention và phân quyền ở đích; dữ liệu topology cũng cần quản trị truy cập.
+1. Grant monitoring accounts **read access only to necessary advisories**; never grant full admin rights merely for convenience.
+2. Use **TLS** when messages/credentials traverse networks; never expose OpenWire ports to the public Internet.
+3. Never log entire `ConnectionInfo` or command objects; extract only needed fields and mask sensitive values.
+4. Separate application credentials from monitoring credentials, rotate secrets, and monitor authentication/authorization failures.
+5. If forwarding advisories into external systems, enforce retention and access controls there as well; topology metadata requires access governance too.
 
-## 9. Kiểm thử và chẩn đoán
+## 9. Testing and diagnostics
 
-### 9.1. Kịch bản kiểm thử tối thiểu
+### 9.1. Minimum test plan
 
-| Bước | Thao tác | Kết quả cần quan sát |
+| Step | Action | Expected observation |
 |---|---|---|
-| 1 | Start broker Classic có `advisorySupport=true` | Không lỗi cấu hình/transport; broker nhận JMS |
-| 2 | Chạy mode `monitor` | Đăng ký được bốn topic, không lỗi permission |
-| 3 | Chạy mode `consumer` | Monitor thấy `ConsumerInfo` của `orders.created` |
-| 4 | Đóng consumer bằng Enter | Monitor nhận thông báo remove tương ứng nếu còn connected |
-| 5 | Chạy mode `producer` | Monitor thấy `ProducerInfo` của cùng queue |
-| 6 | Đóng producer | Monitor nhận remove producer theo điều kiện quan sát |
-| 7 | Tắt monitor, thay đổi consumer, bật monitor | Nhận diện khoảng trống quan sát, đối soát JMX; không giả định có đầy đủ lịch sử |
-| 8 | Xem JMX/console hiện trạng | Snapshot consumer count phù hợp kết quả thao tác hiện tại |
+| 1 | Start Classic broker with `advisorySupport=true` | No config/transport errors; broker accepts JMS |
+| 2 | Run `monitor` mode | Subscribes to all four topics without permission errors |
+| 3 | Run `consumer` mode | Monitor sees `ConsumerInfo` for `orders.created` |
+| 4 | Close consumer via Enter | Monitor receives corresponding remove notice if still connected |
+| 5 | Run `producer` mode | Monitor sees `ProducerInfo` for the same queue |
+| 6 | Close producer | Monitor receives producer remove notice as observed |
+| 7 | Stop monitor, change consumers, restart monitor | Recognize the observation gap and reconcile via JMX; do not assume complete history |
+| 8 | Check JMX/console current state | Consumer count snapshot matches current active state |
 
-### 9.2. Các lỗi thường gặp
+### 9.2. Common errors
 
-| Triệu chứng | Khả năng cao | Cách khoanh vùng |
+| Symptom | Likely cause | How to isolate |
 |---|---|---|
-| Java không kết nối được | Broker chưa nghe port, sai hostname, firewall hoặc TLS mismatch | Kiểm tra transport connector/port/log và client URL |
-| Kết nối được nhưng không subscribe được advisory | ACL thiếu `read` trên advisory topic | Kiểm tra role và authorization entries |
-| Monitor chạy nhưng không thấy consumer event | Sai topic (queue vs topic), sai destination, broker tắt advisory, hoặc sự kiện xảy ra trước khi subscribe | Log tên topic từ `AdvisorySupport`, bật monitor trước và thử lại |
-| Monitor thấy connection event nhưng không thấy consumer event | Connection đã mở, nhưng consumer chưa tạo đúng queue, thiếu quyền, hoặc đang nghe sai advisory topic | Xem log Java, queue name và quyền subscribe |
-| `ClassNotFoundException` / `NoClassDefFoundError` | Thiếu `activemq-client` hoặc trộn `javax.jms` với `jakarta.jms` | Kiểm tra `mvn dependency:tree` và import |
-| `RemoveInfo` không khớp kiểu đang đếm | Áp cùng logic cho consumer, producer và connection | Dùng topic nguồn và loại ID để phân biệt |
-| Dashboard đếm consumer âm hoặc lệch JMX | Missed/replayed advisory, reconnect hoặc snapshot không nguyên tử | Đánh dấu cache stale và đối soát trạng thái hiện tại |
-| Bật delivery/consumed advisory khiến broker nặng | Mỗi message thêm sự kiện giám sát | Tắt bớt mức message, chỉ bật theo phạm vi có mục tiêu, dùng JMX |
-| Sau restart mất lịch sử biến động | Advisory không phải event log bền vững | Dùng audit pipeline riêng nếu cần lưu sự kiện |
+| Java cannot connect | Broker not listening on port, wrong hostname, firewall, or TLS mismatch | Check transport connector/port/logs and client URL |
+| Connects fine but cannot subscribe to advisories | ACL missing `read` on advisory topic | Check roles and authorization entries |
+| Monitor runs yet sees no consumer events | Wrong topic (queue vs topic), wrong destination, broker disabled advisories, or event occurred before subscribing | Log topic names from `AdvisorySupport`, start monitor first, and retry |
+| Monitor sees connection events but no consumer events | Connection opened, yet consumer failed to create on queue, lacked permissions, or monitor listens on wrong advisory topic | Check Java logs, queue name, and subscribe permissions |
+| `ClassNotFoundException` / `NoClassDefFoundError` | Missing `activemq-client` or mixing `javax.jms` with `jakarta.jms` | Inspect `mvn dependency:tree` and imports |
+| `RemoveInfo` does not match the type being counted | Applying identical handling to consumers, producers, and connections | Use source topic and ID class to distinguish |
+| Dashboard shows negative consumer count or drifts from JMX | Missed/replayed advisories, reconnects, or non-atomic snapshots | Mark cache stale and reconcile current state |
+| Enabling delivery/consumed advisories overloads the broker | Every message emits monitoring events | Disable message-level advisories, enable narrowly if needed, use JMX |
+| Change history lost after restart | Advisories are not a durable event log | Use a dedicated audit pipeline when retention is needed |
 
-### 9.3. Ba phép thử lỗi nên làm trong môi trường lab
+### 9.3. Three fault tests worth running in the lab
 
-**Thử nghiệm A — Missed event:** khi monitor đang dừng, mở/đóng một consumer rồi mở monitor. Hệ giám sát không thể chắc chắn tái tạo toàn bộ trình tự sự kiện đã diễn ra trong thời gian offline. Hãy buộc hệ thống refresh current state từ JMX.
+**Test A — Missed event:** while the monitor is stopped, open and close a consumer, then restart the monitor. The monitoring system cannot reliably reconstruct the full sequence that happened offline. Force a current-state refresh from JMX.
 
-**Thử nghiệm B — Đóng connection bất thường:** thay vì bấm Enter, kết thúc hẳn tiến trình `consumer`. Broker có thể chỉ phát remove sau khi phát hiện connection đã mất (phụ thuộc network/transport inactivity timeout). Đừng xem chậm vài giây là chắc chắn không có sự kiện.
+**Test B — Abrupt connection termination:** instead of pressing Enter, kill the `consumer` process forcefully. The broker may emit remove only after detecting connection loss (depending on network/transport inactivity timeouts). Do not treat a few seconds' delay as proof no event will arrive.
 
-**Thử nghiệm C — Sai quyền:** dùng tài khoản có `connect` nhưng không có quyền `read` advisory topic. Kỳ vọng listener bị từ chối dù các tác vụ JMS khác có thể vẫn chạy. Sửa ACL theo nguyên tắc tối thiểu, không tắt authentication toàn broker.
+**Test C — Insufficient permissions:** use an account with `connect` permission but without `read` on the advisory topic. Expect the listener to be rejected even while other JMS operations may continue working. Fix the ACL following least privilege rather than disabling authentication broker-wide.
 
-## 10. Thiết kế giám sát production: advisory bổ trợ JMX và ứng dụng
+## 10. Designing production monitoring: advisories complementing JMX and apps
 
-Một kiến trúc giám sát bền vững tách rõ nguồn dữ liệu:
+A resilient monitoring architecture separates data sources clearly:
 
-| Nguồn | Phù hợp | Không nên giao trách nhiệm |
+| Source | Best suited for | Should not be responsible for |
 |---|---|---|
-| **Advisory topic** | Thông báo tức thời về connection, producer, consumer, destination và một số tình trạng đặc biệt | Lưu lịch sử đầy đủ, snapshot luôn đúng, chứng thực giao dịch nghiệp vụ |
-| **JMX / broker metrics** | Queue depth, consumer count, enqueue/dequeue rate, memory/store usage, trạng thái broker | Thay thế toàn bộ timeline sự kiện nếu chỉ lấy theo chu kỳ |
-| **Application metrics/log/traces** | Độ trễ xử lý, retry, lỗi DB/HTTP, correlation ID, thành công nghiệp vụ | Suy ra tất cả tình trạng nội bộ broker nếu không có dữ liệu broker |
-| **Audit/event store riêng** | Lưu dài hạn, đối soát trách nhiệm, replay theo thời gian | Thay thế các health signal thời gian thực nếu ingest chậm |
+| **Advisory topics** | Immediate notifications of connection, producer, consumer, destination, and selected operational events | Complete history storage, always-accurate snapshots, or verifying business transactions |
+| **JMX / broker metrics** | Queue depth, consumer count, enqueue/dequeue rates, memory/store usage, broker health | Replacing an event timeline when polled only periodically |
+| **Application metrics/logs/traces** | Processing latency, retries, DB/HTTP errors, correlation IDs, business success | Inferring internal broker state without broker telemetry |
+| **Dedicated audit/event store** | Long-term retention, accountability reconciliation, time-based replay | Replacing real-time health signals if ingestion lags |
 
-### 10.1. Quy tắc cảnh báo thực tế
+### 10.1. Practical alerting rule
 
-Ví dụ yêu cầu: **cảnh báo khi queue `orders.created` không có consumer liên tục năm phút và số message chờ đang tăng**.
+Example requirement: **alert when queue `orders.created` has zero consumers continuously for five minutes while pending messages are increasing**.
 
-Cách triển khai:
+Implementation approach:
 
-1. Listener nhận advisory consumer add/remove của queue và yêu cầu làm mới snapshot sớm.
-2. Hệ giám sát định kỳ lấy **ConsumerCount**, **QueueSize**, **EnqueueCount/DequeueCount** từ MBean của đúng broker/destination.
-3. Xác định điều kiện `ConsumerCount == 0` cùng queue backlog tăng trong cửa sổ thời gian, có xử lý dữ liệu thiếu và broker restart.
-4. Chỉ cảnh báo sau khi điều kiện kéo dài đủ thời gian và đã đối soát, tránh báo nhầm khi rolling deployment.
-5. Nếu cần phân biệt lỗi consumer với thay đổi theo kế hoạch, tương quan deployment event và health check ứng dụng.
+1. A listener receives queue consumer add/remove advisories and requests an early snapshot refresh.
+2. Monitoring periodically polls **ConsumerCount**, **QueueSize**, and **EnqueueCount/DequeueCount** from the MBean of the exact broker/destination.
+3. Evaluate `ConsumerCount == 0` together with growing backlog over the time window, accounting for missing polls and broker restarts.
+4. Trigger the alert only after the condition persists across the full duration and is verified, avoiding false alarms during rolling deployments.
+5. To distinguish consumer failures from planned changes, correlate deployment events and application health checks.
 
-Việc dùng advisory làm trigger giúp phản ứng sớm, còn số liệu JMX cung cấp trạng thái hiện tại cho điều kiện cảnh báo.
+Using advisories as a refresh trigger enables fast reaction, while JMX metrics provide authoritative current state for alerting rules.
 
-### 10.2. Những câu hỏi phải trả lời trước khi bật toàn broker
+### 10.2. Questions to answer before enabling broker-wide
 
-- Broker có **bao nhiêu destination, connection, producer và consumer**? Mỗi phút chúng biến động bao nhiêu lần?
-- Subscriber advisory đặt ở đâu và có giữ được kết nối khi failover không?
-- Có cần **lịch sử chính xác** hay chỉ trạng thái đang hoạt động? Nếu cần lịch sử, lưu bền bằng pipeline riêng.
-- Có quyền nào cho phép đọc advisory nhưng phải tránh lộ thông tin topology? Quyền có tương thích các client/framework hiện hữu không?
-- Mức sampling, retention và cảnh báo nào phù hợp, ai chịu trách nhiệm vận hành nếu subscriber chết?
-- Nếu chạy nhiều Classic broker qua network connector, nguồn dữ liệu được gắn **broker identity** như thế nào để tránh trộn ID và double count?
+- How many **destinations, connections, producers, and consumers** does the broker have? How often do they churn per minute?
+- Where does the advisory subscriber run, and how does it maintain connectivity across failover?
+- Do you need **exact history** or only current active state? If history is required, persist via a dedicated pipeline.
+- Which permissions allow reading advisories without leaking sensitive topology? Are those permissions compatible with existing clients/frameworks?
+- What sampling, retention, and alerting thresholds fit, and who owns operations if the subscriber dies?
+- When running multiple Classic brokers via network connectors, how is telemetry tagged with **broker identity** to avoid mixing IDs and double counting?
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Tình huống 1:** bạn subscribe `ActiveMQ.Advisory.Consumer.Queue.orders.created` và nhận `RemoveInfo`. Có thể kết luận message vừa bị xóa khỏi queue không?
+**Scenario 1:** you subscribe to `ActiveMQ.Advisory.Consumer.Queue.orders.created` and receive a `RemoveInfo`. Can you conclude a message was just removed from the queue?
 
-Không. `RemoveInfo` trong ngữ cảnh này nói về **consumer bị loại bỏ**, không phải dữ liệu nghiệp vụ bị tiêu thụ. Muốn biết message được ack/đưa DLQ, xem metrics và cơ chế xử lý message tương ứng.
+No. `RemoveInfo` in this context refers to **a consumer being removed**, not business data being consumed. To inspect message acks/DLQ moves, check queue metrics and message processing telemetry.
 
-**Tình huống 2:** monitor vừa khởi động, nhận `ConsumerInfo`, nhưng bạn chưa thấy worker mới nào deploy. Có chắc broker phát trùng không?
+**Scenario 2:** the monitor just started and received `ConsumerInfo`, yet no new worker was deployed. Did the broker necessarily send a duplicate?
 
-Không. Broker có thể gửi thông tin về consumer hiện hữu cho subscriber mới, hoặc consumer thực sự đã kết nối trước khi bạn bắt đầu quan sát. Đối soát trạng thái bằng JMX và kiểm tra ID/timestamp thay vì chỉ nhìn số lượng event.
+No. The broker can emit info for existing consumers to a newly attached subscriber, or a consumer legitimately connected before you started watching. Reconcile state via JMX and check IDs/timestamps rather than judging solely by event count.
 
-**Tình huống 3:** tại sao không bật `advisoryForDelivery=true` cho toàn bộ 10.000 queue để làm metrics mặc định?
+**Scenario 3:** why not turn on `advisoryForDelivery=true` across all 10,000 queues as default telemetry?
 
-Vì số advisory có thể tăng theo message delivery, tạo lưu lượng/CPU bổ sung đáng kể, và delivery tại broker không đại diện cho **thành công nghiệp vụ**. Dùng metrics tổng hợp trước, chỉ bật chi tiết khi có câu hỏi điều tra cụ thể.
+Because advisory volume scales with message deliveries, adding substantial traffic and CPU overhead, and broker-level delivery does not equate to **business success**. Prefer aggregate metrics first, enabling per-message advisories selectively for targeted investigations.
 
-**Tình huống 4:** một worker chết sau khi commit DB nhưng trước JMS ack. Có dựa vào advisory để biết và sửa trùng đơn hàng được không?
+**Scenario 4:** a worker dies after committing to the DB but before JMS ack. Can advisories tell you and fix the duplicate order?
 
-Không. Advisory về connection/consumer không chứa ràng buộc exactly-once của giao dịch DB. Cần **idempotency**, khóa xử lý theo event ID, redelivery policy, DLQ và kiểm soát transaction. Advisory có thể báo worker rời broker, nhưng không khôi phục tác dụng nghiệp vụ.
+No. Connection/consumer advisories do not enforce or track DB transaction atomicity. You need **idempotency**, event-ID processing locks, redelivery policies, DLQs, and transaction control. Advisories can report that a worker disconnected, not undo business side effects.
 
-**Tình huống 5:** bạn port nguyên listener trên sang Artemis. Tại sao có thể lỗi hoặc không nhận đúng message?
+**Scenario 5:** you port this exact listener to Artemis. Why might it fail or miss expected messages?
 
-Vì `AdvisorySupport`, các topic `ActiveMQ.Advisory.*` và `ConsumerInfo/RemoveInfo` là **cơ chế cụ thể của ActiveMQ Classic**, không phải chuẩn JMS. Artemis có mô hình address/queue/routing và cơ chế quản trị/notification riêng; cần thiết kế lại adapter quan sát cho broker đó.
+Because `AdvisorySupport`, `ActiveMQ.Advisory.*` topics, and `ConsumerInfo/RemoveInfo` are **ActiveMQ Classic-specific mechanisms**, not JMS standards. Artemis has its own address/queue/routing model and management/notification system; the monitoring adapter must be redesigned for that broker.
 
-## 12. Tổng kết theo đúng phạm vi advisory
+## 12. Summary within the scope of advisories
 
-**Advisory message** giúp theo dõi biến động của broker ActiveMQ Classic qua **JMS topic đặc biệt**: connection, producer, consumer, queue/topic và một số điều kiện vận hành. Listener phải hiểu **destination advisory**, kiểu payload **broker command**, vòng đời add/remove và chi phí phát sự kiện.
+**Advisory messages** help observe changes inside an ActiveMQ Classic broker through **special JMS topics**: connections, producers, consumers, queues/topics, and selected operational conditions. Listeners must understand **advisory destinations**, **broker command** payload types, add/remove lifecycles, and event generation overhead.
 
-Khi vận hành đáng tin cậy, hãy xem advisory là **tín hiệu thay đổi** để làm mới giám sát, **JMX** là nguồn snapshot hiện trạng, và **log/metrics nghiệp vụ** là nơi chứng minh công việc thành công hay thất bại. Giới hạn quyền đọc advisory, tránh log thông tin nhạy cảm, không bật advisory mức message đại trà, và luôn đối soát sau reconnect/failover.
+For reliable operations, treat advisories as **change signals** to refresh monitoring, **JMX** as the source for current-state snapshots, and **business logs/metrics** as proof of job success or failure. Restrict advisory read permissions, avoid logging sensitive data, avoid blanket message-level advisories, and always reconcile state after reconnects or failover.

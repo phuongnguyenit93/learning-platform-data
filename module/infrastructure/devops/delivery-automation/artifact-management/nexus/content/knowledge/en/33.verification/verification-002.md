@@ -1,25 +1,25 @@
-# Kiểm tra release bất biến và snapshot theo chính sách
+# Verifying Immutable Releases and Policy-Compliant Snapshots
 
-Trong chuỗi build và phát hành, cùng một tọa độ artifact phải có ý nghĩa ổn định đối với mọi máy build và môi trường triển khai. Một release đã được kiểm thử và đưa vào production cần tiếp tục trả về đúng nội dung đã phê duyệt. Ngược lại, một phiên bản SNAPSHOT thường đại diện cho trạng thái phát triển có thể thay đổi theo từng lần build.
+In a build and release chain, the same artifact coordinates must carry a consistent meaning across every build agent and deployment environment. A release that has been tested and promoted to production must continue returning the exact approved content. Conversely, a SNAPSHOT version typically represents an in-development state that can change across builds.
 
-Sonatype Nexus Repository hỗ trợ phân tách hai luồng này bằng Maven **Version Policy** và **Deployment Policy** trên hosted repository. Việc cấu hình đúng hai chính sách, quyền truy cập và quy trình CI/CD giúp ngăn ghi đè release, quản lý cập nhật SNAPSHOT có kiểm soát và giữ cho môi trường production chỉ nhận artifact đã được xác minh.
+Sonatype Nexus Repository supports separating these two streams through Maven **Version Policy** and **Deployment Policy** on hosted repositories. Configuring both policies, access permissions, and CI/CD workflows properly prevents overwriting releases, manages SNAPSHOT updates in a controlled manner, and ensures production environments only receive verified artifacts.
 
-Bài học này tập trung vào Maven repository trong Nexus Repository 3. Các khái niệm Version Policy và cách phân biệt release/SNAPSHOT ở đây không phải cấu hình chung cho npm hoặc Docker; các định dạng đó có quy tắc version và cơ chế ghi nhận riêng.
+This lesson focuses on Maven repositories in Nexus Repository 3. The Version Policy concepts and release/SNAPSHOT distinction covered here are not generic settings for npm or Docker; those formats have their own versioning rules and recording mechanisms.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao release cần bất biến còn SNAPSHOT được phép thay đổi.
-- Phân biệt Version Policy với Deployment Policy trong Nexus.
-- Cấu hình hosted repository cho release và snapshot theo mục đích sử dụng.
-- Kiểm tra artifact và dependency trước khi phát hành.
-- Thiết kế quy trình CI/CD để kiểm thử, xác minh và promote release.
-- Kiểm soát quyền ghi, quyền xóa và cleanup để bảo vệ artifact production.
+- Explain why releases must be immutable while SNAPSHOTs are allowed to change.
+- Distinguish Version Policy from Deployment Policy in Nexus.
+- Configure hosted repositories for releases and snapshots according to their intended use.
+- Verify artifacts and dependencies before releasing.
+- Design CI/CD workflows to test, verify, and promote releases.
+- Control write, delete, and cleanup permissions to protect production artifacts.
 
-## 1. Release và SNAPSHOT khác nhau như thế nào?
+## 1. How do Release and SNAPSHOT differ?
 
-### 1.1. Release là phiên bản ổn định
+### 1.1. Release is a stable version
 
-Một Maven release có version không kết thúc bằng hậu tố `-SNAPSHOT`, ví dụ:
+A Maven release has a version that does not end with the `-SNAPSHOT` suffix, for example:
 
 ~~~text
 com.acme:payment-api:2.4.0
@@ -27,105 +27,105 @@ com.acme:payment-api:2.4.1
 com.acme:payment-api:3.0.0
 ~~~
 
-Sau khi phát hành, cùng một tọa độ GAV (groupId, artifactId, version) phải luôn đại diện cho cùng một nội dung. Nếu `com.acme:payment-api:2.4.0` đã được kiểm thử và triển khai, lần tải tiếp theo phải nhận đúng JAR, POM và các metadata liên quan đã được phê duyệt.
+Once released, the same GAV coordinates (groupId, artifactId, version) must always represent the exact same content. If `com.acme:payment-api:2.4.0` has been tested and deployed, subsequent downloads must retrieve the exact approved JAR, POM, and associated metadata.
 
-Nếu một nhóm build tải `2.4.0` hôm nay nhưng ngày mai nhận một JAR khác với cùng tọa độ, khả năng tái lập build sẽ mất. Các hệ thống có thể tạo ra kết quả khác nhau dù POM không thay đổi. Việc điều tra sự cố cũng khó hơn vì version không còn chỉ ra duy nhất một bộ nội dung.
+If a build team downloads `2.4.0` today but receives a different JAR tomorrow for the same coordinates, build reproducibility is lost. Systems may produce different outputs even though the POM did not change. Incident investigation also becomes harder because the version no longer points to a single unique set of contents.
 
-Vì vậy, release cần một quy tắc bất biến: sau khi tọa độ đã được publish, không thay byte của artifact hoặc POM dưới cùng version. Nếu cần sửa lỗi, phát hành version mới, chẳng hạn `2.4.1`.
+Therefore, releases require an immutability rule: once coordinates are published, do not alter the bytes of the artifact or POM under the same version. If a fix is needed, release a new version, such as `2.4.1`.
 
-### 1.2. SNAPSHOT là phiên bản phát triển
+### 1.2. SNAPSHOT is a development version
 
-Một SNAPSHOT thường có hậu tố `-SNAPSHOT`, ví dụ:
+A SNAPSHOT typically carries the `-SNAPSHOT` suffix, for example:
 
 ~~~text
 com.acme:payment-api:2.5.0-SNAPSHOT
 ~~~
 
-Nó đại diện cho trạng thái đang phát triển. Nhiều lần build có thể publish cùng base version này khi mã nguồn thay đổi. Maven và repository manager dùng metadata để ánh xạ base version sang bản triển khai thực tế có timestamp và build number, ví dụ:
+It represents an active development state. Multiple builds can publish the same base version as source code changes. Maven and the repository manager use metadata to map the base version to an actual deployed build containing a timestamp and build number, for example:
 
 ~~~text
 payment-api-2.5.0-20261130.103015-4.jar
 payment-api-2.5.0-20261130.151822-5.jar
 ~~~
 
-Maven client vẫn khai báo dependency bằng `2.5.0-SNAPSHOT`; metadata giúp tìm bản SNAPSHOT mới nhất phù hợp. Do đó, SNAPSHOT không mang cam kết ổn định như release. Hai lần build ở hai thời điểm có thể nhận hai nội dung khác nhau dù chuỗi version trong POM giống nhau.
+Maven clients still declare the dependency as `2.5.0-SNAPSHOT`; metadata resolves the latest matching SNAPSHOT build. Consequently, SNAPSHOTs do not carry the stability guarantee of releases. Two builds run at different times may receive different contents even though the version string in the POM is identical.
 
-SNAPSHOT phù hợp cho tích hợp liên tục, kiểm thử giữa các nhánh phát triển hoặc chia sẻ bản build chưa phát hành. Không nên dùng SNAPSHOT làm dependency trực tiếp cho production nếu tổ chức yêu cầu khả năng tái lập và truy vết chính xác.
+SNAPSHOTs fit continuous integration, testing across development branches, or sharing unreleased builds. Avoid using SNAPSHOTs as direct production dependencies when the organization requires reproducibility and exact traceability.
 
-### 1.3. So sánh
+### 1.3. Comparison
 
-| Tiêu chí | Release | SNAPSHOT |
+| Criterion | Release | SNAPSHOT |
 |---|---|---|
-| Ví dụ version | `2.4.0` | `2.5.0-SNAPSHOT` |
-| Mục đích | Phát hành ổn định | Phát triển và kiểm thử liên tục |
-| Nội dung theo cùng tọa độ | Phải giữ nguyên | Có thể cập nhật qua các lần deploy |
-| Metadata Maven | Liệt kê phiên bản release | Theo dõi timestamp/build number và bản SNAPSHOT hiện tại |
-| Chính sách ghi | Chặn redeploy sau khi publish | Cho phép cập nhật theo quy trình snapshot |
-| Consumer phù hợp | Build tái lập, UAT đã chốt, production | Nhánh phát triển, CI và môi trường thử nghiệm |
+| Version example | `2.4.0` | `2.5.0-SNAPSHOT` |
+| Purpose | Stable release | Continuous development and testing |
+| Content for same coordinates | Must remain unchanged | Can update across deployments |
+| Maven metadata | Lists release versions | Tracks timestamp/build number and current SNAPSHOT |
+| Write policy | Block redeploy after publish | Allow updates per snapshot workflow |
+| Suitable consumers | Reproducible builds, locked UAT, production | Development branches, CI, and test environments |
 
-## 2. Phân biệt Version Policy và Deployment Policy
+## 2. Distinguishing Version Policy and Deployment Policy
 
-Hai chính sách này giải quyết hai câu hỏi khác nhau. Version Policy xác định repository chấp nhận loại version nào. Deployment Policy quyết định client có thể ghi component vào hosted repository ra sao.
+These two policies answer different questions. Version Policy determines what types of versions a repository accepts. Deployment Policy governs how clients can write components to a hosted repository.
 
 ### 2.1. Maven Version Policy
 
-Nexus Repository cung cấp ba lựa chọn:
+Nexus Repository provides three options:
 
-| Version Policy | Ý nghĩa | Ví dụ |
+| Version Policy | Meaning | Example |
 |---|---|---|
-| **Release** | Chỉ dành cho version release | `2.4.0` |
-| **Snapshot** | Dành cho version SNAPSHOT | `2.5.0-SNAPSHOT` |
-| **Mixed** | Chấp nhận cả release và SNAPSHOT | Cả hai dạng trên |
+| **Release** | Release versions only | `2.4.0` |
+| **Snapshot** | SNAPSHOT versions | `2.5.0-SNAPSHOT` |
+| **Mixed** | Accepts both release and SNAPSHOT | Both forms above |
 
-Version Policy là cấu hình Maven-specific. Nếu pipeline gửi `2.5.0-SNAPSHOT` vào hosted repository có policy Release, request có thể bị từ chối do version không phù hợp. Tương tự, một repository Snapshot không phải nơi nhận release version thông thường.
+Version Policy is a Maven-specific configuration. If a pipeline sends `2.5.0-SNAPSHOT` to a hosted repository with a Release policy, the request can be rejected due to a version mismatch. Similarly, a Snapshot repository is not the normal target for release versions.
 
-Có thể dùng Mixed khi thực sự cần chứa cả hai loại version trong một repository, nhưng cách này làm ranh giới giữa phát triển và phát hành kém rõ ràng hơn. Trong hệ thống có nhiều nhóm và nhiều cấp môi trường, tách repository Release và Snapshot thường giúp áp dụng quyền, cleanup và quy trình publish chính xác hơn.
+Mixed can be used when both version types truly belong in one repository, though it blurs the boundary between development and release. In systems with multiple teams and environment tiers, separating Release and Snapshot repositories usually makes permissions, cleanup, and publish workflows easier to enforce accurately.
 
 ### 2.2. Deployment Policy
 
-Deployment Policy điều khiển việc deploy component vào hosted repository:
+Deployment Policy controls component deployment into a hosted repository:
 
-| Deployment Policy | Hành vi |
+| Deployment Policy | Behavior |
 |---|---|
-| **Disable redeploy** | Mặc định. Một component chỉ được deploy một lần; lần deploy lại cùng component sẽ bị từ chối. |
-| **Allow redeploy** | Cho phép deploy và ghi đè component hiện có khi deploy lại cùng component. |
-| **Read-only** | Không cho phép deploy vào repository. |
+| **Disable redeploy** | Default. A component can only be deployed once; redeploying the same component is rejected. |
+| **Allow redeploy** | Allows deploying and overwriting an existing component when redeploying the same component. |
+| **Read-only** | Prohibits deploying to the repository. |
 
-Deployment Policy không thay thế Version Policy. Ví dụ, repository có Version Policy Release và Deployment Policy Allow redeploy vẫn chấp nhận loại version release nhưng cho phép ghi đè component đã tồn tại. Ngược lại, Version Policy Snapshot không tự quyết định component có được ghi đè hay không.
+Deployment Policy does not replace Version Policy. For example, a repository with Version Policy = Release and Deployment Policy = Allow redeploy still accepts release versions while permitting overwrites of existing components. Conversely, Version Policy = Snapshot does not itself determine whether a component can be overwritten.
 
-Đối với release, cấu hình phù hợp thường là **Version Policy = Release** và **Deployment Policy = Disable redeploy**. Sau khi hoàn tất promote, có thể chuyển repository production sang Read-only nếu quy trình phát hành yêu cầu khóa ghi.
+For releases, the appropriate configuration is usually **Version Policy = Release** and **Deployment Policy = Disable redeploy**. After promotion completes, a production repository can be switched to Read-only if the release workflow requires write-locking.
 
-Đối với snapshot, chọn Version Policy = Snapshot. Deployment Policy phải phản ánh cách pipeline hoạt động: nếu pipeline chỉ tạo các timestamped snapshot mới, không nên tự động bật ghi đè chỉ vì đây là SNAPSHOT. Chỉ dùng Allow redeploy khi quy trình thực sự cần ghi lại cùng component path, giới hạn quyền publisher và kiểm thử với Maven client cùng phiên bản Nexus đang vận hành.
+For snapshots, select Version Policy = Snapshot. Deployment Policy should reflect how the pipeline operates: if the pipeline only creates new timestamped snapshots, do not automatically enable overwrites just because it is a SNAPSHOT. Only use Allow redeploy when the workflow genuinely needs to overwrite the same component path, restrict publisher permissions, and test against the Maven client and Nexus version in operation.
 
-## 3. Thiết kế hosted repository cho release và snapshot
+## 3. Designing hosted repositories for releases and snapshots
 
-Một cách tổ chức thường dùng là tạo hai hosted repository Maven riêng:
+A common layout is creating two separate Maven hosted repositories:
 
-| Repository ví dụ | Version Policy | Deployment Policy khởi điểm | Mục đích |
+| Example repository | Version Policy | Starting Deployment Policy | Purpose |
 |---|---|---|---|
-| `maven-releases` | Release | Disable redeploy | Lưu release nội bộ đã được xác minh |
-| `maven-snapshots` | Snapshot | Disable redeploy hoặc Allow redeploy theo luồng publish | Lưu bản build đang phát triển |
+| `maven-releases` | Release | Disable redeploy | Store verified internal releases |
+| `maven-snapshots` | Snapshot | Disable redeploy or Allow redeploy per publish flow | Store in-development builds |
 
-Tên repository chỉ là ví dụ. Khi cấu hình trong môi trường thực tế, dùng tên và endpoint đã được quản trị viên thống nhất.
+Repository names are examples only. In real environments, use the names and endpoints agreed upon by administrators.
 
-### 3.1. Cấu hình trong Nexus
+### 3.1. Configuration in Nexus
 
-Thực hiện trên giao diện quản trị:
+Perform these steps in the administration UI:
 
-1. Mở **Settings → Repositories**.
-2. Chọn tạo hosted repository theo Maven 2 format hoặc mở repository cần chỉnh sửa.
-3. Đặt tên phân biệt rõ release và snapshot.
-4. Chọn Blob Store phù hợp.
-5. Chọn **Version Policy** là Release hoặc Snapshot.
-6. Chọn **Deployment Policy** theo quy trình publish.
-7. Giữ Layout Policy là Strict nếu client tuân thủ Maven repository layout chuẩn.
-8. Lưu repository và kiểm tra URL hiển thị.
+1. Open **Settings → Repositories**.
+2. Create a hosted repository using the Maven 2 format or open the repository to edit.
+3. Name it clearly to distinguish release and snapshot repositories.
+4. Select the appropriate Blob Store.
+5. Set **Version Policy** to Release or Snapshot.
+6. Set **Deployment Policy** according to the publish workflow.
+7. Keep Layout Policy as Strict if clients follow the standard Maven repository layout.
+8. Save the repository and verify the displayed URL.
 
-Với release repository, kiểm tra kỹ Deployment Policy đang là Disable redeploy. Với snapshot repository, ghi rõ ai được publish và trong trường hợp nào được phép redeploy.
+For the release repository, double-check that Deployment Policy is Disable redeploy. For the snapshot repository, document who is allowed to publish and under what circumstances redeploy is permitted.
 
-### 3.2. Cấu hình Maven deploy
+### 3.2. Maven deploy configuration
 
-Trong `pom.xml`, khai báo đích deploy riêng cho release và SNAPSHOT:
+In `pom.xml`, declare separate deployment targets for releases and SNAPSHOTs:
 
 ~~~xml
 <distributionManagement>
@@ -140,7 +140,7 @@ Trong `pom.xml`, khai báo đích deploy riêng cho release và SNAPSHOT:
 </distributionManagement>
 ~~~
 
-Trong `settings.xml`, khai báo thông tin xác thực có ID trùng với ID trong `distributionManagement`:
+In `settings.xml`, configure credentials whose IDs match the IDs in `distributionManagement`:
 
 ~~~xml
 <settings>
@@ -159,27 +159,27 @@ Trong `settings.xml`, khai báo thông tin xác thực có ID trùng với ID tr
 </settings>
 ~~~
 
-Credential được cấp qua secret của CI/CD. Không commit token hoặc mật khẩu vào Git, POM, log build hay file cấu hình được chia sẻ công khai. Có thể dùng tài khoản riêng cho publish snapshot và release để tách quyền.
+Provision credentials through CI/CD secrets. Do not commit tokens or passwords into Git, POMs, build logs, or publicly shared configuration files. Separate accounts can be used for snapshot and release publishing to isolate permissions.
 
-Maven chọn đích deploy dựa trên version của project: version kết thúc bằng `-SNAPSHOT` dùng `snapshotRepository`; version release dùng `repository`. Cần xác minh effective POM và log deploy nếu dự án có profile hoặc cấu hình kế thừa.
+Maven chooses the deployment target based on the project version: versions ending in `-SNAPSHOT` use `snapshotRepository`; release versions use `repository`. Verify the effective POM and deploy logs if the project uses profiles or inherited configuration.
 
-## 4. Quy trình kiểm chứng release trước khi publish
+## 4. Release verification workflow before publishing
 
-Không nên dùng thao tác deploy thành công làm bằng chứng duy nhất rằng release hợp lệ. Pipeline cần kiểm tra version, source, dependency, nội dung artifact và khả năng tải lại từ Nexus.
+A successful deploy command should not be treated as the sole proof of a valid release. The pipeline must verify the version, source, dependencies, artifact content, and ability to re-download from Nexus.
 
-### Bước 1: Chốt source và version
+### Step 1: Lock source and version
 
-- Build từ commit đã được review và merge.
-- Tạo tag source control tương ứng với version phát hành.
-- Xác nhận POM của tất cả module dùng version release, không còn hậu tố `-SNAPSHOT`.
-- Xác định version là duy nhất và chưa tồn tại trong release repository.
-- Ghi nhận commit hash, build ID và pipeline run ID.
+- Build from a reviewed and merged commit.
+- Create a source control tag matching the release version.
+- Confirm every module's POM uses a release version with no `-SNAPSHOT` suffix.
+- Verify the version is unique and does not already exist in the release repository.
+- Record commit hash, build ID, and pipeline run ID.
 
-Ví dụ, dự án chuẩn bị phát hành `2.4.0` từ nhánh đã chốt. Không publish `2.4.0` nếu source vẫn đang mang version `2.4.0-SNAPSHOT` hoặc còn dependency nội bộ SNAPSHOT ngoài chính sách cho phép.
+For example, if the project is preparing to release `2.4.0` from a finalized branch, do not publish `2.4.0` if source still carries `2.4.0-SNAPSHOT` or still references internal SNAPSHOT dependencies outside allowed policy.
 
-### Bước 2: Kiểm tra dependency
+### Step 2: Inspect dependencies
 
-Kiểm tra dependency tree và POM hiệu lực để phát hiện dependency SNAPSHOT hoặc repository không được phép:
+Inspect the dependency tree and effective POM to detect SNAPSHOT dependencies or disallowed repositories:
 
 ~~~bash
 mvn -B -ntp help:effective-pom
@@ -187,77 +187,77 @@ mvn -B -ntp dependency:tree
 mvn -B -ntp clean verify
 ~~~
 
-Lệnh `dependency:tree` giúp rà soát dependency mà project phân giải. Với multi-module hoặc profile khác nhau, cần chạy kiểm tra trong đúng profile và trên toàn bộ module. Cũng xem xét plugin và build extension được sử dụng trong pipeline.
+The `dependency:tree` command audits resolved project dependencies. For multi-module builds or projects with multiple profiles, run checks under the appropriate profiles across all modules. Also review plugins and build extensions used in the pipeline.
 
-Nếu chính sách production không chấp nhận dependency SNAPSHOT, pipeline phải thất bại khi phát hiện chúng. Maven Release Plugin cũng có bước kiểm tra các SNAPSHOT dependency trong quy trình prepare release; cấu hình và phiên bản plugin cần được quản lý thống nhất.
+If production policy prohibits SNAPSHOT dependencies, the pipeline must fail when they are detected. The Maven Release Plugin also checks for SNAPSHOT dependencies during its prepare release step; plugin configuration and versions should be managed consistently.
 
-### Bước 3: Publish vào repository phát hành
+### Step 3: Publish to the release repository
 
-Sau khi kiểm thử đạt, chạy deploy bằng credential chỉ có quyền publish vào repository release phù hợp:
+After tests pass, run deploy using credentials scoped only to the appropriate release repository:
 
 ~~~bash
 mvn -B -ntp deploy
 ~~~
 
-Trước khi chạy, xác nhận effective POM cho biết đích release là `maven-releases`. Không để pipeline release sử dụng token snapshot có quyền ghi rộng hoặc trỏ nhầm sang repository Mixed.
+Before running, confirm the effective POM points the release target to `maven-releases`. Never allow a release pipeline to use a snapshot token with broad write permissions or point accidentally to a Mixed repository.
 
-Nếu Nexus từ chối vì component đã tồn tại, dừng pipeline và kiểm tra version. Không đổi Deployment Policy sang Allow redeploy chỉ để vượt qua lỗi. Một version release đã có nội dung cần được xem là đã sử dụng; nếu nội dung mới khác, tạo version mới hoặc thực hiện quy trình sửa lỗi đã được phê duyệt.
+If Nexus rejects the upload because the component already exists, halt the pipeline and inspect the version. Do not change Deployment Policy to Allow redeploy just to bypass the error. A release version that already has content must be treated as consumed; if the new content differs, create a new version or follow an approved remediation process.
 
-### Bước 4: Tải lại và xác minh nội dung
+### Step 4: Re-download and verify content
 
-Sau khi deploy:
+After deploying:
 
-1. Mở component trong Nexus và xác nhận tọa độ GAV, repository và thời điểm publish.
-2. Tải POM và artifact qua endpoint mà consumer sẽ sử dụng.
-3. Tính SHA-256 của artifact vừa tải và so sánh với file đầu ra đã được pipeline tạo.
-4. Kiểm tra POM, classifier, extension và các file đi kèm.
-5. Chạy một build thử chỉ đọc từ endpoint release hoặc group production.
-6. Ghi lại hash, URL, version, commit hash và build ID trong báo cáo phát hành.
+1. Open the component in Nexus and verify GAV coordinates, repository, and publish timestamp.
+2. Download the POM and artifact through the endpoint consumers will use.
+3. Compute SHA-256 on the downloaded artifact and compare it with the output file produced by the pipeline.
+4. Check the POM, classifiers, extensions, and accompanying files.
+5. Run a test build reading only from the release endpoint or production group.
+6. Record the hash, URL, version, commit hash, and build ID in the release record.
 
-Ví dụ tính hash:
+Example hash calculation:
 
 ~~~bash
 sha256sum target/payment-api-2.4.0.jar
 sha256sum /tmp/payment-api-2.4.0.jar
 ~~~
 
-Hai giá trị cần trùng nhau. Nếu không trùng, giữ lại log và artifact ở cả hai phía, kiểm tra URL, proxy, group và nội dung đã publish trước khi cho phép triển khai.
+Both values must match. If they do not, preserve logs and artifacts on both sides, and inspect the URL, proxy, group, and published content before allowing deployment.
 
-## 5. Quy trình publish và quản lý SNAPSHOT
+## 5. SNAPSHOT publishing and management workflow
 
-Snapshot repository dành cho bản build phát triển. Pipeline thường publish sau khi commit được tích hợp và các kiểm thử cần thiết đã đạt.
+Snapshot repositories serve development builds. Pipelines typically publish after commits are integrated and required tests pass.
 
-### 5.1. Publish SNAPSHOT
+### 5.1. Publishing SNAPSHOTs
 
-Một version phát triển có thể khai báo:
+A development version can be declared as:
 
 ~~~xml
 <version>2.5.0-SNAPSHOT</version>
 ~~~
 
-Khi pipeline deploy, Maven tạo bản snapshot có timestamp/build number và cập nhật metadata. Consumer vẫn tham chiếu `2.5.0-SNAPSHOT`, nhưng nội dung có thể thay đổi sau lần publish tiếp theo.
+When the pipeline deploys, Maven generates a timestamped/build-numbered snapshot and updates metadata. Consumers still reference `2.5.0-SNAPSHOT`, though the underlying content may change on subsequent publishes.
 
-Các thực hành cần duy trì:
+Practices to maintain:
 
-- Dùng snapshot repository riêng, không dùng release repository.
-- Giới hạn quyền publish cho CI của nhánh phát triển hoặc nhóm được chỉ định.
-- Không dùng SNAPSHOT làm đầu vào production nếu yêu cầu phát hành đòi hỏi version bất biến.
-- Kiểm tra metadata và artifact timestamped sau khi deploy.
-- Dùng cleanup policy phù hợp để loại bỏ snapshot cũ theo tuổi hoặc vòng đời.
-- Tránh nhiều pipeline cùng ghi vào một SNAPSHOT nếu không có cơ chế điều phối.
+- Use a dedicated snapshot repository, not the release repository.
+- Restrict publish permissions to development branch CI or designated teams.
+- Do not use SNAPSHOTs as production inputs if release rules require immutable versions.
+- Verify metadata and timestamped artifacts after deploy.
+- Apply an appropriate cleanup policy to remove old snapshots by age or lifecycle.
+- Avoid multiple pipelines writing to the same SNAPSHOT concurrently without coordination.
 
-### 5.2. Cấu hình cập nhật của Maven client
+### 5.2. Maven client update settings
 
-Trong Maven repository policy, có thể bật hoặc tắt việc resolve release và snapshot riêng biệt. `updatePolicy` quy định thời điểm Maven kiểm tra cập nhật metadata:
+In Maven repository policies, release and snapshot resolution can be enabled or disabled separately. `updatePolicy` controls when Maven checks for metadata updates:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `always` | Kiểm tra mỗi lần cần resolve |
-| `daily` | Kiểm tra mỗi ngày (mặc định) |
-| `interval:X` | Kiểm tra theo chu kỳ X phút |
-| `never` | Không chủ động kiểm tra cập nhật theo policy |
+| `always` | Check on every resolution |
+| `daily` | Check once per day (default) |
+| `interval:X` | Check every X minutes |
+| `never` | Do not proactively check for updates per policy |
 
-Ví dụ profile dành cho snapshot:
+Example profile for snapshots:
 
 ~~~xml
 <repositories>
@@ -276,139 +276,138 @@ Ví dụ profile dành cho snapshot:
 </repositories>
 ~~~
 
-Cờ `-U` khi chạy Maven có thể buộc kiểm tra release bị thiếu và SNAPSHOT cập nhật trên remote:
+The `-U` flag when running Maven forces checking for missing releases and updated SNAPSHOTs on remotes:
 
 ~~~bash
 mvn -U -B -ntp verify
 ~~~
 
-Cần phân biệt updatePolicy của Maven client với cache age trên Nexus proxy. Maven kiểm tra lại không có nghĩa Nexus luôn truy vấn upstream ngay lập tức nếu proxy vẫn còn metadata hợp lệ trong cache.
+Distinguish Maven client `updatePolicy` from cache age on a Nexus proxy. Maven re-checking does not mean Nexus always queries upstream immediately if the proxy still holds valid metadata in cache.
 
-### 5.3. Retention cho SNAPSHOT
+### 5.3. Retention for SNAPSHOTs
 
-Snapshot repository có thể phát sinh nhiều timestamped build cho cùng base version. Nếu giữ tất cả vô thời hạn, dung lượng blob store sẽ tăng nhanh.
+Snapshot repositories can accumulate many timestamped builds for the same base version. Keeping all of them indefinitely causes blob store usage to grow rapidly.
 
-Hãy thiết kế cleanup policy theo nhu cầu:
+Design cleanup policies around actual needs:
 
-- Giữ các SNAPSHOT mới nhất cần cho nhánh phát triển đang hoạt động.
-- Xóa SNAPSHOT cũ hơn thời hạn mà team đã thống nhất.
-- Giữ các bản đang được UAT hoặc pipeline khác tham chiếu.
-- Không áp dụng chính sách xóa snapshot lên release repository.
-- Preview danh sách component bị ảnh hưởng trước khi chạy cleanup task.
+- Retain the latest SNAPSHOTs needed for active development branches.
+- Delete SNAPSHOTs older than the team-agreed retention window.
+- Retain builds currently referenced by UAT or other pipelines.
+- Never apply snapshot deletion policies to release repositories.
+- Preview affected components before running cleanup tasks.
 
-Cleanup là cơ chế quản lý vòng đời và dung lượng. Nó không thay thế Deployment Policy và cũng không chứng minh release đã bất biến.
+Cleanup is a lifecycle and capacity management mechanism. It does not replace Deployment Policy and does not prove releases are immutable.
 
-## 6. Tách môi trường bằng staging và promotion
+## 6. Isolating environments with staging and promotion
 
-Một quy trình release có thể dùng các hosted repository riêng cho từng giai đoạn:
+A release workflow can use dedicated hosted repositories per stage:
 
 ~~~mermaid
 flowchart LR
     C["CI build"] --> D["maven-dev-hosted"]
-    D --> T["Kiểm thử / xác minh"]
+    D --> T["Test / Verify"]
     T --> U["maven-uat-hosted"]
-    U --> P["Phê duyệt phát hành"]
+    U --> P["Release approval"]
     P --> R["maven-prod-hosted"]
     R --> G["maven-prod group"]
     G --> X["Consumer / Production"]
 ~~~
 
-Group repository cung cấp endpoint đọc cho từng môi trường. Hosted repository nhận artifact hoặc là nguồn đích của thao tác move/promotion. CI/CD điều phối kiểm thử, tag build và chuyển artifact khi các gate đạt.
+Group repositories provide read endpoints for each environment. Hosted repositories receive artifacts or serve as source/target of move/promotion operations. CI/CD orchestrates testing, build tagging, and moving artifacts once gates pass.
 
-Trong Nexus Repository, Staging/Build Promotion hỗ trợ di chuyển component giữa các hosted repository thông qua REST API và tag. Cần lưu ý:
+In Nexus Repository, Staging/Build Promotion supports moving components between hosted repositories via REST API and tags. Note:
 
-- Chỉ chuyển giữa repository có cùng Version Policy.
-- Không thể chuyển trực tiếp một SNAPSHOT từ repository Snapshot sang repository Release bằng staging move.
-- Nếu muốn phát hành từ một bản phát triển, phải tạo version release mới và thực hiện quy trình release từ source đã chốt.
-- Staging/Build Promotion chỉ khả dụng với các entitlement Nexus phù hợp; xác minh license và phiên bản đang sử dụng.
-- Quyền thực hiện move cần quyền xóa ở repository nguồn và quyền thêm ở repository đích.
+- Only move between repositories with the same Version Policy.
+- A SNAPSHOT cannot be moved directly from a Snapshot repository to a Release repository using staging move.
+- To release from a development build, create a new release version and execute the release workflow from locked source.
+- Staging/Build Promotion is available only with appropriate Nexus entitlements; verify your license and running version.
+- Executing a move requires delete permission on the source repository and add permission on the target repository.
 
-Với Maven, có thể dùng endpoint staging move:
+For Maven, the staging move endpoint can be used:
 
 ~~~text
 POST /service/rest/v1/staging/move/{repository}
 ~~~
 
-Pipeline nên chọn chính xác component hoặc tag build, kiểm tra phản hồi API và xác minh nội dung ở repository đích sau promotion. Không coi HTTP thành công là bằng chứng cuối cùng; cần đọc lại component và so sánh hash.
+Pipelines should target the exact component or build tag, check the API response, and verify content in the target repository after promotion. Do not treat an HTTP success status as final proof; read back the component and compare hashes.
 
-Sau khi release đã được promote vào production repository, có thể khóa ghi bằng Deployment Policy Read-only và chỉ cấp quyền đọc cho consumer. Việc chuyển sang Read-only cần phù hợp với quy trình vận hành và quyền quản trị của tổ chức.
+Once a release is promoted to the production repository, writes can be locked using Deployment Policy Read-only, granting only read permissions to consumers. Switching to Read-only must align with organizational operations and administrative permissions.
 
-## 7. Bảo vệ release khỏi ghi đè và xóa nhầm
+## 7. Protecting releases from overwrites and accidental deletion
 
-Disable redeploy giúp ngăn deploy lại cùng component, nhưng chưa phải toàn bộ cơ chế bảo vệ release.
+Disable redeploy prevents redeploying the same component, but it is not the entire release protection mechanism.
 
-### 7.1. Tách quyền publisher và consumer
+### 7.1. Separate publisher and consumer permissions
 
-Thiết kế role theo nhiệm vụ:
+Design roles around duties:
 
-| Vai trò | Quyền gợi ý |
+| Role | Suggested permissions |
 |---|---|
-| Developer | Đọc group và publish SNAPSHOT vào repository phát triển được chỉ định |
-| CI snapshot publisher | Deploy vào snapshot hosted; không xóa release |
-| CI release publisher | Deploy release theo pipeline được phê duyệt; không có quyền xóa component production |
-| Release manager | Thực hiện gate và promotion theo quy trình; có quyền bổ sung khi được phê duyệt |
-| Consumer | Chỉ đọc từ group hoặc repository production |
-| Repository administrator | Quản lý repository, policy và tác vụ; dùng tài khoản quản trị riêng |
+| Developer | Read group and publish SNAPSHOTs to designated development repositories |
+| CI snapshot publisher | Deploy to snapshot hosted; no release deletion |
+| CI release publisher | Deploy releases from approved pipelines; no permission to delete production components |
+| Release manager | Execute gates and promotions per workflow; additional approved permissions |
+| Consumer | Read-only from production groups or repositories |
+| Repository administrator | Manage repositories, policies, and tasks; use a dedicated admin account |
 
-Nguyên tắc quyền tối thiểu giúp giảm khả năng một token CI bị lộ có thể thay đổi hoặc xóa artifact đã phát hành. Tách credential theo repository và mục đích; luân chuyển token và theo dõi audit log.
+Least privilege reduces the blast radius if a CI token is leaked and could otherwise alter or delete released artifacts. Isolate credentials by repository and purpose; rotate tokens and monitor audit logs.
 
-### 7.2. Kiểm soát quyền xóa và cleanup
+### 7.2. Control delete permissions and cleanup
 
-Disable redeploy chỉ ngăn việc upload lại component đã có. Người có quyền delete hoặc tác vụ cleanup phù hợp vẫn có thể xóa artifact. Vì vậy:
+Disable redeploy only prevents re-uploading an existing component. Users with delete permissions or matching cleanup tasks can still remove artifacts. Therefore:
 
-- Hạn chế quyền delete trên release repository.
-- Không gắn cleanup policy xóa release đang được production sử dụng.
-- Preview cleanup policy và kiểm tra điều kiện giữ lại trước khi chạy.
-- Theo dõi audit log cho hành động deploy, delete, thay đổi repository và policy.
-- Duy trì backup và quy trình phục hồi theo yêu cầu lưu giữ artifact.
+- Restrict delete permissions on release repositories.
+- Do not attach cleanup policies that delete releases actively used in production.
+- Preview cleanup policies and verify retention criteria before execution.
+- Monitor audit logs for deploy, delete, repository, and policy changes.
+- Maintain backups and recovery procedures aligned with artifact retention requirements.
 
-Nếu tổ chức cần bảo vệ lâu dài các bản phát hành, cân nhắc kho lưu trữ hoặc bản sao bất biến ở tầng storage/backup theo chính sách quản trị dữ liệu.
+If the organization requires long-term protection for releases, consider archival storage or immutable copies at the storage/backup layer per data governance policy.
 
-## 8. Tình huống thường gặp và cách xử lý
+## 8. Common scenarios and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Deploy `2.4.0` lần thứ hai bị từ chối | Release repository đang Disable redeploy và version đã tồn tại | Kiểm tra nội dung đã publish; nếu cần sửa, tạo version mới. |
-| Deploy `2.5.0-SNAPSHOT` vào release repo bị từ chối | Version Policy Release không nhận SNAPSHOT | Sửa `distributionManagement` hoặc version dự án để dùng đúng snapshot repository. |
-| Deploy version release vào snapshot repo bị từ chối | Version Policy Snapshot không nhận release | Dùng release hosted repository đúng policy. |
-| Pipeline snapshot bị lỗi ghi component | Deployment Policy, quyền publisher hoặc xung đột deploy | Kiểm tra log deploy, version policy, deployment policy và việc nhiều pipeline ghi cùng tọa độ. |
-| Consumer production tải được SNAPSHOT | Group production có chứa snapshot repository hoặc POM production tham chiếu SNAPSHOT | Rà soát group membership, dependency tree và policy release gate. |
-| Release repository có component bị thay đổi | Allow redeploy, quyền upload rộng hoặc quy trình quản trị chưa chặt | Khóa ghi, kiểm tra audit log và hash, đánh giá phạm vi ảnh hưởng, phát hành version mới nếu cần. |
-| Release đã được publish nhưng biến mất | Quyền delete hoặc cleanup policy tác động tới component | Kiểm tra task log, audit log, cleanup preview và phương án restore. |
-| Staging move từ snapshot sang release thất bại | Hai repository khác Version Policy | Tạo version release mới từ source đã chốt; staging move giữa các repository cùng policy. |
+| Second deploy of `2.4.0` is rejected | Release repository has Disable redeploy and the version already exists | Inspect already-published content; if changes are needed, create a new version. |
+| Deploying `2.5.0-SNAPSHOT` to release repo is rejected | Version Policy Release rejects SNAPSHOTs | Fix `distributionManagement` or project version to target the snapshot repository. |
+| Deploying a release version to snapshot repo is rejected | Version Policy Snapshot rejects releases | Use a release hosted repository with matching policy. |
+| Snapshot pipeline fails writing component | Deployment Policy, publisher permissions, or deploy collision | Check deploy logs, version policy, deployment policy, and concurrent writes to identical coordinates. |
+| Production consumer downloads a SNAPSHOT | Production group includes a snapshot repo or production POM references a SNAPSHOT | Audit group membership, dependency tree, and release gate policies. |
+| Component in release repo was modified | Allow redeploy enabled, overly broad upload rights, or loose governance | Lock writes, inspect audit logs and hashes, assess impact, and release a new version if needed. |
+| Published release disappeared | Delete permissions or cleanup policy affected the component | Check task logs, audit logs, cleanup preview, and restore options. |
+| Staging move from snapshot to release fails | Source and target repositories have different Version Policies | Cut a new release version from locked source; perform staging moves only between repositories with matching policy. |
 
-## 9. Checklist kiểm chứng release và SNAPSHOT
+## 9. Release and SNAPSHOT verification checklist
 
-Trước khi cho phép pipeline sử dụng artifact, xác nhận các điểm sau.
+Before allowing pipelines to consume artifacts, confirm the following items.
 
 **Release**
 
-- [ ] POM của toàn bộ module dùng version không có hậu tố `-SNAPSHOT`.
-- [ ] Dependency production không chứa SNAPSHOT ngoài ngoại lệ được phê duyệt.
-- [ ] Release repository có Version Policy = Release.
-- [ ] Deployment Policy = Disable redeploy hoặc Read-only sau khi khóa phát hành.
-- [ ] Version chưa tồn tại hoặc đã được xác định rõ là bản phát hành duy nhất.
-- [ ] Artifact, POM, classifier và extension đã được tải lại và xác minh hash.
-- [ ] Commit hash, build ID, version và kết quả kiểm thử được lưu cùng release record.
-- [ ] Tài khoản CI không có quyền xóa artifact production.
+- [ ] Every module's POM uses a version without the `-SNAPSHOT` suffix.
+- [ ] Production dependencies contain no SNAPSHOTs outside approved exceptions.
+- [ ] Release repository has Version Policy = Release.
+- [ ] Deployment Policy = Disable redeploy or Read-only after locking the release.
+- [ ] Version does not yet exist or is confirmed as a unique release.
+- [ ] Artifact, POM, classifiers, and extensions have been re-downloaded and hash-verified.
+- [ ] Commit hash, build ID, version, and test results are stored with the release record.
+- [ ] CI accounts lack delete permissions on production artifacts.
 
 **SNAPSHOT**
 
-- [ ] POM dùng version kết thúc bằng `-SNAPSHOT`.
-- [ ] Snapshot repository có Version Policy = Snapshot.
-- [ ] Deployment Policy phù hợp với cách Maven deploy và nhu cầu cập nhật của nhóm.
-- [ ] Metadata timestamp/build number trỏ tới các asset tồn tại.
-- [ ] Maven client có updatePolicy phù hợp với yêu cầu freshness.
-- [ ] Cleanup policy giữ đủ các bản đang được CI/UAT sử dụng.
-- [ ] Production group và release gate không cho dependency SNAPSHOT đi vào phát hành.
+- [ ] POM uses a version ending in `-SNAPSHOT`.
+- [ ] Snapshot repository has Version Policy = Snapshot.
+- [ ] Deployment Policy aligns with Maven deploy behavior and team update needs.
+- [ ] Timestamp/build number metadata points to existing assets.
+- [ ] Maven client `updatePolicy` matches freshness requirements.
+- [ ] Cleanup policy retains builds still needed by CI/UAT.
+- [ ] Production groups and release gates block SNAPSHOT dependencies from entering releases.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [Sonatype: Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — release và snapshot repository, Version Policy, Maven layout và cách Maven xử lý SNAPSHOT.
-- [Sonatype: Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — Version Policy, Deployment Policy, Disable redeploy, Allow redeploy và Read-only.
-- [Sonatype: Staging](https://help.sonatype.com/en/staging.html) — quy trình staging, promotion, giới hạn chuyển giữa các repository có version policy khác nhau.
-- [Sonatype: Staging Concepts](https://help.sonatype.com/en/staging-concepts.html) — thiết kế lifecycle repository, tagging và promotion qua CI/CD.
-- [Apache Maven: Naming Conventions](https://maven.apache.org/guides/mini/guide-naming-conventions.html) — quy ước version và ý nghĩa của SNAPSHOT.
-- [Apache Maven: Settings Reference](https://maven.apache.org/settings.html) — repository release/snapshot, updatePolicy và checksumPolicy.
-- [Apache Maven Release Plugin: Prepare a Release](https://maven.apache.org/maven-release/maven-release-plugin/usage/prepare-release.html) — các bước chuẩn bị release, kiểm tra SNAPSHOT dependency, tag source và tăng version phát triển.
-
+- [Sonatype: Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — release and snapshot repositories, Version Policy, Maven layout, and how Maven handles SNAPSHOTs.
+- [Sonatype: Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — Version Policy, Deployment Policy, Disable redeploy, Allow redeploy, and Read-only.
+- [Sonatype: Staging](https://help.sonatype.com/en/staging.html) — staging workflow, promotion, and restrictions on moving between repositories with different version policies.
+- [Sonatype: Staging Concepts](https://help.sonatype.com/en/staging-concepts.html) — repository lifecycle design, tagging, and CI/CD promotion.
+- [Apache Maven: Naming Conventions](https://maven.apache.org/guides/mini/guide-naming-conventions.html) — versioning conventions and SNAPSHOT semantics.
+- [Apache Maven: Settings Reference](https://maven.apache.org/settings.html) — release/snapshot repositories, updatePolicy, and checksumPolicy.
+- [Apache Maven Release Plugin: Prepare a Release](https://maven.apache.org/maven-release/maven-release-plugin/usage/prepare-release.html) — release preparation steps, SNAPSHOT dependency checks, source tagging, and development version increments.

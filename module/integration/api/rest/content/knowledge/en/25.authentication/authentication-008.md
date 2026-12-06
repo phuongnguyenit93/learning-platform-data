@@ -1,41 +1,41 @@
-# Session cookie, stateless và lựa chọn quản lý phiên
+# Session Cookies, Stateless Auth, and Session Management Choices
 
-Một nền tảng có web, mobile và API đối tác. Browser tự gửi cookie, mobile dùng bearer token, backend có service identity. Mỗi mô hình có yêu cầu khác nhau về **CSRF, logout, revocation và scale**. Chọn stateless chỉ vì “dễ scale” có thể bỏ sót thu hồi token; dùng cookie mà tắt CSRF cũng nguy hiểm.
+A platform serves web, mobile, and partner APIs. Browsers automatically send cookies, mobile apps use bearer tokens, and backends hold service identities. Each model imposes different requirements for **CSRF, logout, revocation, and scaling**. Picking stateless auth merely because it is "easy to scale" can overlook token revocation; using cookies while disabling CSRF is equally dangerous.
 
-Bài thuộc chương **Xác thực** của **INTEGRATION_API_REST**, kết hợp quản lý phiên với REST HTTP, Java/Spring Security, phân quyền, xử lý lỗi và kiểm thử.
+This lesson belongs to the **Authentication** chapter of **INTEGRATION_API_REST**, combining session management with REST HTTP, Java/Spring Security, authorization, error handling, and testing.
 
-## 1. Mục tiêu và khái niệm nền tảng
+## 1. Objectives and Foundational Concepts
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **authentication**, **authorization**, **session**, **cookie**, **bearer token** và **stateless request handling**.
-2. Thiết kế luồng **Set-Cookie → Cookie → session lookup → logout**, hiểu thuộc tính **Secure, HttpOnly, SameSite, Path, Domain, Max-Age**.
-3. So sánh session tại server với **JWT access token tự xác minh**, **opaque token/introspection** và mô hình **BFF (Backend for Frontend)**.
-4. Đánh giá **CSRF, XSS, session fixation, hijacking, replay, token theft, logout và revocation** theo từng phương án.
-5. Cấu hình **Spring Security 6 / Spring Boot 3** cho REST API dùng session và API dùng bearer JWT, không trộn chính sách tùy tiện.
-6. Quyết định cách scale, quản lý TTL, đổi quyền, rotate/thu hồi credential, đồng thời kiểm thử HTTP/security và tình huống lỗi.
+1. Distinguish **authentication**, **authorization**, **session**, **cookie**, **bearer token**, and **stateless request handling**.
+2. Design **Set-Cookie → Cookie → session lookup → logout** flows, understanding **Secure, HttpOnly, SameSite, Path, Domain, Max-Age**.
+3. Compare server-side sessions with **self-validated JWT access tokens**, **opaque tokens/introspection**, and the **BFF (Backend for Frontend)** pattern.
+4. Evaluate **CSRF, XSS, session fixation, hijacking, replay, token theft, logout, and revocation** across approaches.
+5. Configure **Spring Security 6 / Spring Boot 3** for session-based REST APIs and bearer-JWT APIs without arbitrarily mixing policies.
+6. Decide how to scale, manage TTLs, propagate permission changes, and rotate/revoke credentials while testing HTTP/security and failure cases.
 
-**Xác thực** xác minh danh tính; **phân quyền** kiểm soát thao tác/resource. **Session** là trạng thái một lần đăng nhập; **cookie** là cơ chế browser lưu/gửi giá trị, có thể là session ID hoặc token.
+**Authentication** verifies identity; **authorization** controls operations/resources. A **session** is the state of a login instance; a **cookie** is the browser's mechanism for storing/sending a value, which may be a session ID or a token.
 
-**Stateless** nghĩa là không phải tra session login cho mỗi request, **không xóa** nhu cầu lưu resource, rate limit, refresh token, revocation hay quyền trong DB.
+**Stateless** means not looking up a login session on every request—it **does not eliminate** the need to store resources, rate limits, refresh tokens, revocations, or permissions in a DB.
 
-## 2. Quyết định trước khi chọn framework
+## 2. Decisions Before Picking a Framework
 
-| Tiêu chí | Cookie session phía server | Bearer JWT tự xác minh | Opaque bearer token |
+| Criterion | Server-Side Session Cookie | Self-Validated Bearer JWT | Opaque Bearer Token |
 |---|---|---|---|
-| Credential trong request | Cookie chứa session ID | Authorization: Bearer JWT | Authorization: Bearer chuỗi opaque |
-| Dữ liệu đăng nhập chủ yếu ở đâu? | Session store trên server | Claims trong token đã ký | Authorization server/store, kiểm qua introspection |
-| Kiểm tra mỗi request | Lookup session + policy | Chữ ký, issuer, audience, time, scopes + policy | Gọi introspection hoặc cache kết quả có TTL |
-| Thu hồi một login | Thường xóa/invalidate session | Khó thu hồi tức thì nếu chỉ tự xác minh | Thu hồi tại server cấp token, phụ thuộc cache |
-| Mở rộng nhiều instance | Shared session store hoặc định tuyến phù hợp | Verify cục bộ, quản lý key | Availability/introspection cache |
-| CSRF khi browser | Cần phòng vì cookie tự gửi | Bearer trong Authorization thường không tự gắn; xem lưu trữ | Tương tự bearer, trừ khi đặt opaque token trong cookie |
-| Rủi ro trộm credential | Session hijacking | Token replay đến hết hiệu lực | Token replay trước khi hết hạn/thu hồi |
-| Điểm mạnh | Logout/revocation rõ; phù hợp web | Ít session lookup; thích hợp API/mobile/service | Thu hồi trung tâm; có thể ẩn claims |
-| Chi phí | Session store/expiry/CSRF | Quản lý khóa, TTL, revocation và token leak | Introspection latency/cache/availability |
+| Credential in request | Cookie holding session ID | Authorization: Bearer JWT | Authorization: Bearer opaque string |
+| Where login data primarily lives | Server-side session store | Claims inside signed token | Authorization server/store, checked via introspection |
+| Per-request check | Session lookup + policy | Signature, issuer, audience, time, scopes + policy | Call introspection or TTL-cached result |
+| Revoking a login | Typically delete/invalidate session | Hard to revoke instantly if purely self-validated | Revoked at issuing server, subject to cache |
+| Multi-instance scaling | Shared session store or sticky routing | Local verification, key management | Availability/introspection cache |
+| Browser CSRF | Must defend because cookies auto-send | Bearer in Authorization normally does not auto-attach; check storage | Similar to bearer, unless opaque token is placed in a cookie |
+| Credential theft risk | Session hijacking | Token replay until expiration | Token replay until expiration/revocation |
+| Strengths | Clear logout/revocation; well suited for web | Fewer session lookups; well suited for API/mobile/service | Centralized revocation; can hide claims |
+| Costs | Session store/expiry/CSRF | Key management, TTL, revocation, and token leaks | Introspection latency/cache/availability |
 
-Web same-origin cần logout nhanh thường hợp cookie session/BFF; mobile/đối tác thường dùng OAuth2/OIDC bearer token; service-to-service dùng client credentials/mTLS. **Cookie người dùng không phải service identity**.
+Same-origin web apps needing fast logout often fit cookie sessions/BFF; mobile/partners typically use OAuth2/OIDC bearer tokens; service-to-service uses client credentials/mTLS. **A user cookie is not a service identity**.
 
-### 2.1. Sơ đồ hai hướng xác thực
+### 2.1. Diagram of the Two Authentication Approaches
 
 ~~~mermaid
 sequenceDiagram
@@ -43,27 +43,27 @@ sequenceDiagram
     participant API as Spring API
     participant S as Session store
     participant AS as Authorization server
-    B->>API: POST /login + credential + CSRF (khi cần)
-    API->>S: Tạo/rotate session ID
+    B->>API: POST /login + credential + CSRF (when needed)
+    API->>S: Create/rotate session ID
     API-->>B: Set-Cookie: __Host-session=...; Secure; HttpOnly
     B->>API: GET /v1/me + Cookie
     API->>S: Resolve session
     API-->>B: 200 / 401
-    Note over B,API: Hướng khác: client API gửi Authorization Bearer
+    Note over B,API: Alternative: API client sends Authorization Bearer
     B->>AS: OAuth2/OIDC authorization flow
-    AS-->>B: Access token qua client phù hợp
+    AS-->>B: Access token via appropriate client
     B->>API: GET /v1/me + Authorization: Bearer ...
-    API->>API: Validate token, quyền và tài nguyên
+    API->>API: Validate token, permissions, and resource
     API-->>B: 200 / 401 / 403
 ~~~
 
-Không tự triển khai OAuth2 login trong SPA; cân nhắc **Authorization Code + PKCE** hoặc BFF giữ token ở backend.
+Never hand-roll OAuth2 login inside an SPA; consider **Authorization Code + PKCE** or a BFF keeping tokens on the backend.
 
-## 3. HTTP cookie session: request có trạng thái ở server
+## 3. HTTP Session Cookies: Stateful Requests on the Server
 
-### 3.1. Login tạo session ID thay vì nhét hồ sơ vào cookie
+### 3.1. Login Creates a Session ID Instead of Stuffing a Profile into a Cookie
 
-Một phiên đăng nhập dựa trên form hoặc endpoint được bảo vệ hợp lệ có thể tạo session trên server rồi gửi:
+A form-based login or properly protected login endpoint can create a server session and return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -81,38 +81,38 @@ Cookie: __Host-session=s_very_random_opaque
 Accept: application/json
 ~~~
 
-Server tra session ID để lấy security context, rồi kiểm tra quyền. Cookie nên chứa **ID ngẫu nhiên có entropy cao**, không chứa mật khẩu/PII; **không đưa session ID vào URL/query**.
+The server looks up the session ID to retrieve the security context, then checks permissions. Cookies should hold a **high-entropy random ID**, never passwords or PII; **never put session IDs in URLs/queries**.
 
-Prefix **__Host-** cần **Secure, Path=/, không Domain**. Servlet thường dùng **JSESSIONID**; đổi tên phải cấu hình, không chỉ đổi ví dụ.
+The **__Host-** prefix requires **Secure, Path=/, and no Domain**. Servlets commonly use **JSESSIONID**; renaming requires configuration, not just changing the example.
 
-### 3.2. Các thuộc tính cookie không thay nhau
+### 3.2. Cookie Attributes Do Not Replace One Another
 
-| Thuộc tính | Tác dụng | Điều không bảo đảm |
+| Attribute | Effect | Does Not Guarantee |
 |---|---|---|
-| **Secure** | Browser chỉ gửi qua HTTPS (với ngoại lệ đặc thù môi trường) | Không chống XSS, CSRF hay server leak |
-| **HttpOnly** | JavaScript không đọc cookie qua document.cookie | XSS vẫn có thể gửi request bằng browser |
-| **SameSite=Strict** | Hạn chế gửi trong ngữ cảnh cross-site mạnh hơn | Có thể ảnh hưởng luồng chuyển trang/OIDC |
-| **SameSite=Lax** | Giảm một số CSRF, thường giữ điều hướng top-level an toàn | Không thay token CSRF cho thao tác đổi trạng thái |
-| **SameSite=None** | Cho phép gửi cross-site khi đủ điều kiện | Cần Secure, tăng nhu cầu chống CSRF/chính sách third-party cookies |
-| **Path** | Giới hạn đường dẫn gửi cookie | Không tạo ranh giới phân quyền an toàn |
-| **Domain** | Quy định host/subdomain nhận cookie | Mở rộng phạm vi có thể tăng rủi ro subdomain |
-| **Max-Age/Expires** | Thời gian browser giữ cookie | Không tự xóa session ở server hoặc hủy token |
+| **Secure** | Browser sends only over HTTPS (with environment-specific exceptions) | Does not prevent XSS, CSRF, or server leaks |
+| **HttpOnly** | JavaScript cannot read the cookie via document.cookie | XSS can still make the browser send requests |
+| **SameSite=Strict** | Stronger restriction on cross-site sending | Can break page redirects/OIDC flows |
+| **SameSite=Lax** | Mitigates some CSRF while usually keeping top-level navigation working | Does not replace CSRF tokens for state-changing actions |
+| **SameSite=None** | Allows cross-site sending when conditions are met | Requires Secure; increases need for CSRF defense/third-party cookie handling |
+| **Path** | Limits URL paths where cookie is sent | Does not create a secure authorization boundary |
+| **Domain** | Specifies hosts/subdomains receiving the cookie | Widening scope increases subdomain risk |
+| **Max-Age/Expires** | How long the browser keeps the cookie | Does not delete server sessions or revoke tokens |
 
-**SameSite khác same-origin**; origin khác nhau cùng site vẫn cần phân tích CORS/CSRF. Cross-site SSO/iframe cần kiểm thử browser và third-party-cookie policy.
+**SameSite differs from same-origin**; different origins on the same site still need CORS/CSRF analysis. Cross-site SSO/iframes must be tested against browsers and third-party-cookie policies.
 
-### 3.3. Cookie gửi tự động: nguồn gốc rủi ro CSRF
+### 3.3. Auto-Sent Cookies: Source of CSRF Risk
 
-Vì browser tự đính cookie, trang khác có thể kích hoạt thao tác ghi nếu thiếu CSRF protection. **POST /v1/payments** không an toàn chỉ nhờ cookie.
+Because browsers attach cookies automatically, another site can trigger write operations without CSRF protection. **POST /v1/payments** is not safe solely because it uses a cookie.
 
-Các lớp bảo vệ: **CSRF token**, SameSite, Origin/Referer, Fetch Metadata, GET/HEAD an toàn và CORS. Chọn theo mô hình browser/client thực tế.
+Defense layers include: **CSRF tokens**, SameSite, Origin/Referer, Fetch Metadata, safe GET/HEAD semantics, and CORS. Choose based on actual browser/client patterns.
 
-**CORS không thay CSRF**: browser có thể gửi request dù script không được đọc response.
+**CORS does not replace CSRF**: browsers can still send requests even when scripts cannot read the response.
 
-## 4. Vòng đời server-side session
+## 4. Server-Side Session Lifecycle
 
-### 4.1. Tạo phiên, thay ID và hết hạn
+### 4.1. Creation, ID Rotation, and Expiration
 
-Một session cần mô hình vòng đời rõ ràng:
+A session needs a clear lifecycle model:
 
 ~~~text
 ANONYMOUS -> AUTHENTICATED -> ACTIVE
@@ -122,27 +122,27 @@ ANONYMOUS -> AUTHENTICATED -> ACTIVE
                        |-> REPLACED (session rotation)
 ~~~
 
-- **Session fixation:** đổi ID sau login/nâng mức xác thực.
-- **Idle vs absolute timeout:** giới hạn cả thời gian nhàn rỗi và tuổi phiên tối đa nếu cần.
-- **Logout:** invalidate server session/security context và xóa cookie; xóa cookie **chưa thu hồi** ID bị đánh cắp.
-- **Concurrent sessions:** giới hạn thiết bị/phiên và hỗ trợ logout từng phiên/toàn bộ.
-- **Đổi mật khẩu, khóa tài khoản, thay vai trò:** hủy hoặc kiểm tra lại quyền trong phiên.
+- **Session fixation:** change the session ID after login or privilege elevation.
+- **Idle vs. absolute timeout:** bound both inactivity time and maximum session age where needed.
+- **Logout:** invalidate the server session/security context and clear the cookie; clearing the cookie alone **does not revoke** a stolen ID.
+- **Concurrent sessions:** cap devices/sessions and support single-session or global logout.
+- **Password change, account lock, role change:** revoke or re-evaluate permissions in active sessions.
 
-Session ID là **bearer credential**; không log nó. Login cần chống credential stuffing bằng rate limit, xác thực tăng cường và audit an toàn.
+Session IDs are **bearer credentials**; never log them. Login endpoints must defend against credential stuffing with rate limits, step-up authentication, and safe auditing.
 
-### 4.2. Stateful không đồng nghĩa dữ liệu người dùng nằm trong RAM một node
+### 4.2. Stateful Does Not Mean User Data Lives in One Node's RAM
 
-Khi có nhiều replica, session RAM cục bộ dễ mất hiệu lực khi request sang node khác. Có thể dùng:
+Across multiple replicas, in-memory local sessions break when requests hit another node. Options include:
 
-- **Shared store** Redis/Spring Session với TTL, HA và serializer phù hợp.
-- **Sticky sessions** nhưng cần failover, không thay revocation/độ bền.
-- **Stateless token** nếu phù hợp client và giới hạn thu hồi.
+- **Shared store** such as Redis/Spring Session with TTL, HA, and proper serialization.
+- **Sticky sessions**, which still need failover and do not replace revocation/durability.
+- **Stateless tokens** when suitable for the client and revocation constraints.
 
-Shared store là dependency: outage Redis có thể khiến session lookup thất bại. Đo lookup latency, TTL, active sessions và lỗi; không dùng session ID làm metric label.
+A shared store is a dependency: a Redis outage can break session lookups. Measure lookup latency, TTL, active sessions, and errors; never use session IDs as metric labels.
 
-## 5. Spring Security: cấu hình REST/web dùng session cookie
+## 5. Spring Security: Configuring Session-Cookie REST/Web Apps
 
-Ví dụ **Spring Boot 3 / Security 6 / Java 17** cho **form login stateful**, không phải endpoint JSON. Spring Security mặc định dùng trang đăng nhập và redirect; cần identity store thật.
+Example in **Spring Boot 3 / Security 6 / Java 17** for **stateful form login**, not a JSON endpoint. Spring Security uses a login page and redirects by default; a real identity store is required.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -176,11 +176,11 @@ class SessionSecurityConfig {
 }
 ~~~
 
-**IF_REQUIRED** tạo session khi cần; **changeSessionId()** chống fixation. **CSRF vẫn bật**; logout dùng POST + CSRF, không GET đổi trạng thái.
+**IF_REQUIRED** creates sessions when needed; **changeSessionId()** prevents fixation. **CSRF stays enabled**; logout uses POST + CSRF, not a state-changing GET.
 
-Form login mặc định dùng **302 redirect**. API muốn 401 JSON hoặc POST JSON session phải cấu hình **AuthenticationEntryPoint/SuccessHandler** và đúng **SecurityContextRepository, rotation, CSRF**; không chỉ lưu username vào HttpSession.
+Form login uses **302 redirects** by default. APIs wanting 401 JSON or POST JSON sessions must configure **AuthenticationEntryPoint/SuccessHandler** plus proper **SecurityContextRepository, rotation, and CSRF**—never just store a username in HttpSession.
 
-### 5.1. Thiết lập cookie trong Spring Boot
+### 5.1. Cookie Configuration in Spring Boot
 
 ~~~properties
 server.servlet.session.cookie.name=__Host-session
@@ -191,11 +191,11 @@ server.servlet.session.cookie.same-site=lax
 server.servlet.session.timeout=20m
 ~~~
 
-Giả định public **HTTPS**, không đặt cookie Domain theo prefix **__Host-**. Kiểm thử qua TLS-terminating proxy; cấu hình forwarded headers/trust chain phải đúng.
+Assumes public **HTTPS**, with no Domain attribute per **__Host-** prefix rules. Test behind TLS-terminating proxies; forwarded headers and trust chains must be configured accurately.
 
-**20 phút** là idle timeout, không phải absolute expiry. Spring Session Redis cần TTL/serializer/namespace đồng nhất; response tài khoản nên **Cache-Control: no-store**.
+**20 minutes** is an idle timeout, not an absolute expiry. Spring Session Redis requires consistent TTL/serialization/namespaces; account responses should carry **Cache-Control: no-store**.
 
-### 5.2. Kiểm tra quyền ở method và resource
+### 5.2. Method and Resource Permission Checks
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -218,15 +218,15 @@ public class OrderReader {
 }
 ~~~
 
-Mẫu cần **@EnableMethodSecurity**, repository/DTO/Actor và principal resolver. Authority kiểm tra chức năng, query theo tenant/owner chống **BOLA/IDOR**; vai trò thay đổi cần cập nhật quyền hoặc invalidate session.
+This pattern requires **@EnableMethodSecurity**, repository/DTO/`Actor` types, and a principal resolver. Authority checks the operation, while tenant/owner queries prevent **BOLA/IDOR**; role changes must refresh authorities or invalidate sessions.
 
-## 6. CSRF, session fixation và các nhầm lẫn bảo mật phổ biến
+## 6. CSRF, Session Fixation, and Common Security Misconceptions
 
-### 6.1. Vì sao HttpOnly + SameSite chưa đủ cho write API?
+### 6.1. Why `HttpOnly + SameSite` Is Not Enough for Write APIs
 
-**HttpOnly** không ngăn XSS gửi request cùng origin. **SameSite** không chặn mọi kịch bản same-site khác origin; cookie-backed POST/PUT/PATCH/DELETE cần CSRF protection.
+**HttpOnly** does not stop XSS from issuing same-origin requests. **SameSite** does not block every same-site cross-origin scenario; cookie-backed POST/PUT/PATCH/DELETE requests require CSRF protection.
 
-Một mô hình phổ biến: server tạo **CSRF token gắn với session**; form hoặc SPA gửi giá trị đó trong body/header; server xác minh token cho phương thức không an toàn. Ví dụ:
+A common pattern: the server issues a **session-bound CSRF token**; forms or SPAs send it in a body/header; the server validates it on unsafe methods. Example:
 
 ~~~http
 POST /v1/profile HTTP/1.1
@@ -238,30 +238,30 @@ X-CSRF-TOKEN: token-issued-for-this-session
 {"displayName":"An"}
 ~~~
 
-Với SPA, có thể cung cấp CSRF token qua endpoint GET cùng origin (sau xác thực hoặc theo thiết kế token), rồi giữ trong bộ nhớ client và gửi header. Nếu dùng **CookieCsrfTokenRepository.withHttpOnlyFalse()** cho SPA, token trong cookie sẽ đọc được bằng JavaScript theo thiết kế **nhưng session cookie vẫn phải HttpOnly**; cần tính đến Spring Security 6 **deferred CSRF token/BREACH masking** và cấu hình request handler tương thích, không chỉ copy một snippet. Một **XSS** nghiêm trọng vẫn có thể đọc CSRF token và thực hiện tác vụ trong quyền nạn nhân, nên **output encoding, CSP và XSS prevention** vẫn bắt buộc.
+For an SPA, the CSRF token can be served via a same-origin GET endpoint (after auth or per token design), kept in client memory, and sent in a header. If using **CookieCsrfTokenRepository.withHttpOnlyFalse()** for an SPA, that token cookie is readable by JavaScript by design, **while the session cookie must still stay HttpOnly**; account for Spring Security 6 **deferred CSRF tokens/BREACH masking** and matching request handlers rather than copying one snippet blindly. A severe **XSS** flaw can still read the CSRF token and act as the victim, so **output encoding, CSP, and XSS prevention** remain essential.
 
-**Origin/Referer validation** là lớp hỗ trợ, cần chính sách rõ về request thiếu header và proxy. **Content-Type: application/json** hoặc CORS preflight không được xem là chống CSRF tuyệt đối khi cùng ứng dụng có các endpoint/cơ chế gửi khác.
+**Origin/Referer validation** is an auxiliary layer requiring clear rules for missing headers and proxies. **Content-Type: application/json** or CORS preflight must not be treated as absolute CSRF protection when other endpoints or submission paths exist in the same app.
 
-### 6.2. Một số phản ví dụ cần tránh
+### 6.2. Anti-Patterns to Avoid
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Misconception | Why It Is Wrong | Right Approach |
 |---|---|---|
-| “Cookie có HttpOnly nên không có CSRF” | Browser vẫn tự gửi cookie | CSRF token + SameSite + kiểm tra origin |
-| “CORS chặn mọi request từ website xấu” | CORS chủ yếu điều khiển quyền đọc response của script | Đánh giá request thực, không tắt CSRF |
-| “Đã logout bằng xóa cookie thì token cũ chết” | Session tại server có thể còn | Invalidate server session và cookie |
-| “Cookie Secure chống XSS” | Secure chỉ giới hạn đường truyền | CSP, sanitize/output encoding, authz |
-| “Không đưa session ID vào response JSON thì không ai lấy được” | Cookie có thể bị lấy qua malware, proxy/log lỗi | HTTPS, HttpOnly, hạn TTL, tránh log |
-| “Session ID khó đoán nên không cần kiểm tra owner” | Caller hợp lệ vẫn có thể đoán resource ID khác | Kiểm tra quyền từng tài nguyên |
+| "The cookie is HttpOnly so CSRF cannot happen" | Browsers still auto-send the cookie | CSRF token + SameSite + origin checks |
+| "CORS blocks all requests from malicious sites" | CORS mainly governs script read access to responses | Validate actual requests; never disable CSRF |
+| "Logging out by deleting the cookie kills the old token" | Server-side session may remain active | Invalidate server session and clear cookie |
+| "Secure cookie prevents XSS" | Secure only restricts transport to HTTPS | CSP, sanitization/output encoding, authz |
+| "Keeping session IDs out of JSON responses prevents theft" | Malware or proxy/error logs can still expose cookies | HTTPS, HttpOnly, bounded TTL, no logging |
+| "Session IDs are hard to guess so owner checks aren't needed" | Valid callers can still guess other resource IDs | Enforce per-resource authorization |
 
-### 6.3. Cross-origin request có cookie
+### 6.3. Cross-Origin Requests with Cookies
 
-Nếu frontend khác origin gọi API cookie-based và muốn browser gửi cookie, **fetch** có thể cần cấu hình **credentials: include**. Server phải trả CORS cho **origin cụ thể được phép** cùng **Access-Control-Allow-Credentials: true**, không kết hợp wildcard Allow-Origin với credentials. Cần kiểm soát CSRF, SameSite và third-party-cookie policies độc lập; không phải mọi browser đều gửi cookie cross-site theo ý ứng dụng.
+If a cross-origin frontend calls a cookie-based API and needs browsers to send cookies, **fetch** may require **credentials: include**. The server must return CORS headers for an **explicit allowed origin** with **Access-Control-Allow-Credentials: true**, never combining a wildcard Allow-Origin with credentials. CSRF, SameSite, and third-party-cookie policies must be verified independently; not all browsers send cross-site cookies as expected.
 
-Ở kiến trúc có thể chọn **BFF same-origin**, frontend chỉ gọi backend cùng origin; BFF dùng session cookie bảo vệ browser và giữ OAuth access/refresh token ở server. Mô hình này giảm việc JavaScript trực tiếp giữ bearer token, nhưng **không loại bỏ** CSRF, XSS hay nhu cầu kiểm tra quyền ở BFF và API phía sau.
+Where a **same-origin BFF** is feasible, the frontend calls only a same-origin backend; the BFF uses a protected session cookie for the browser and keeps OAuth access/refresh tokens server-side. This avoids exposing bearer tokens directly to JavaScript, though it **does not eliminate** CSRF, XSS, or authorization checks in the BFF and downstream APIs.
 
-## 7. Stateless bearer access token trong REST API
+## 7. Stateless Bearer Access Tokens in REST APIs
 
-Một API mobile/đối tác thường nhận OAuth2 access token:
+Mobile/partner APIs commonly accept OAuth2 access tokens:
 
 ~~~http
 GET /v1/orders/o-918 HTTP/1.1
@@ -270,7 +270,7 @@ Authorization: Bearer eyJ...redacted...
 Accept: application/json
 ~~~
 
-Server không cần tra **HTTP session đăng nhập**, nhưng phải validate token: **signature/key**, thuật toán chấp nhận, **issuer**, **audience**, **exp/nbf**, scopes và các policy cần thiết. Không tin nội dung JWT chỉ vì base64 decode được; JWT **có chữ ký không đồng nghĩa được mã hóa**, nên không đặt PII hoặc secret trong claims.
+The server does not look up a **login HTTP session**, yet it must validate the token: **signature/key**, allowed algorithms, **issuer**, **audience**, **exp/nbf**, scopes, and required policies. Never trust JWT contents just because Base64 decoding succeeds; **signed does not mean encrypted**, so never store PII or secrets in claims.
 
 ### 7.1. Spring Security OAuth2 Resource Server
 
@@ -302,15 +302,15 @@ class StatelessApiSecurity {
 }
 ~~~
 
-Ví dụ này là cấu hình **cho một API riêng chỉ nhận bearer token qua Authorization**, không nhận cookie-based authentication để ghi dữ liệu, không dùng browser session. **Chỉ trong tiền đề đó** mới có thể tắt CSRF có chủ đích; nếu một endpoint vẫn nhận cookie tự gửi, cần đánh giá CSRF riêng. Nên có exception handling để API trả **401/403 + Problem Details** nhất quán, thay vì dựa vào HTML redirect login.
+This example is **for a dedicated API accepting only bearer tokens via Authorization**, using no cookie-based authentication for writes and no browser sessions. **Only under that premise** is disabling CSRF intentional; if any endpoint accepts auto-sent cookies, evaluate CSRF separately. Add exception handling so the API consistently returns **401/403 + Problem Details** rather than HTML login redirects.
 
 ~~~properties
 spring.security.oauth2.resourceserver.jwt.issuer-uri=https://identity.example.test/realms/shop
 ~~~
 
-Issuer discovery/JWKS cần TLS, availability, cache key và cấu hình đúng nhà phát hành. **Bắt buộc kiểm tra audience** cho API đích bằng validator tương ứng (ngoài các kiểm tra chuẩn của issuer/resource server, tùy cấu hình/phiên bản); không mặc nhiên một token ký đúng bởi issuer là token được cấp cho service này. Cần thu hẹp thuật toán/nguồn key tin cậy, không chấp nhận algorithm do attacker tự chọn hoặc ký JWT bằng shared secret hardcoded trong source.
+Issuer discovery/JWKS requires TLS, high availability, key caching, and exact issuer configuration. **Audience validation is mandatory** for the target API via a matching validator (in addition to standard issuer/resource-server checks, depending on version/config); never assume a token validly signed by the issuer was issued for this service. Restrict algorithms and trusted key sources; never accept attacker-chosen algorithms or sign JWTs with hardcoded shared secrets in source code.
 
-### 7.2. 401, 403 và trạng thái phiên
+### 7.2. 401, 403, and Session State
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -318,11 +318,11 @@ WWW-Authenticate: Bearer error="invalid_token"
 Cache-Control: no-store
 ~~~
 
-Nếu token không có, hết hạn, sai chữ ký, sai issuer/audience hoặc bị từ chối, API có thể trả **401** với **WWW-Authenticate** thích hợp. Token hợp lệ nhưng thiếu quyền thường là **403 Forbidden**; scope không đủ có thể được diễn đạt qua Bearer challenge theo chuẩn áp dụng. Đừng phản chiếu lý do quá chi tiết như danh sách user, trạng thái tài khoản riêng hoặc raw token vào response.
+When tokens are missing, expired, badly signed, have wrong issuer/audience, or are rejected, the API returns **401** with an appropriate **WWW-Authenticate** header. Valid tokens lacking permission typically return **403 Forbidden**; insufficient scopes can be communicated via the Bearer challenge per applicable standards. Never reflect overly detailed reasons like user lists, internal account state, or raw tokens in responses.
 
-**Session cookie API không nhất thiết phát Bearer challenge**; form-login mặc định có thể redirect **302** đến trang đăng nhập, trong khi REST API thường muốn **401 JSON**. Đây là quyết định hợp đồng theo **kiểu client**, không đơn giản là “Spring trả gì mặc định”.
+**Session-cookie APIs do not necessarily emit Bearer challenges**; default form-login redirects **302** to a login page, whereas REST APIs usually want **401 JSON**. This is a contract decision driven by **client type**, not simply "whatever Spring returns by default."
 
-### 7.3. Có JWT vẫn phải kiểm tra quyền theo tài nguyên
+### 7.3. Even with a JWT, Resource Permissions Must Still Be Checked
 
 ~~~java
 @GetMapping("/v1/orders/{id}")
@@ -338,30 +338,30 @@ public ResponseEntity<OrderView> get(
 }
 ~~~
 
-Đoạn controller minh họa cần imports, validator/resolvers và service cụ thể; **claims tenant/user phải được xác thực nguồn phát hành và semantics**, không lấy tenant từ query string. **SCOPE_orders:read** chỉ cấp quyền gọi loại operation; service phải lọc **tenant, chủ sở hữu và trạng thái** của đơn. Không xem “bearer token valid” là cho phép mọi order ID.
+This illustrative controller requires imports, validators/resolvers, and a concrete service; **tenant/user claims must have verified issuer origin and semantics**, never read tenant from a query string. **SCOPE_orders:read** only grants permission to invoke the operation category; the service must filter by **tenant, owner, and order state**. Never treat "bearer token valid" as access to every order ID.
 
-## 8. Logout, refresh token và thu hồi quyền trong hệ stateless
+## 8. Logout, Refresh Tokens, and Revocation in Stateless Systems
 
-Một JWT access token tự xác minh thường còn hợp lệ tới **exp** nếu chữ ký/claims đúng. Xóa token trên thiết bị **không bắt buộc vô hiệu hóa bản sao đã bị đánh cắp**. “Logout” của client và “revocation có hiệu lực ở mọi API node” là hai yêu cầu khác nhau.
+A self-validated JWT access token normally stays valid until **exp** if its signature and claims match. Deleting the token on a device **does not invalidate a stolen copy**. Client "logout" and "revocation effective across every API node" are two distinct requirements.
 
-| Giải pháp | Hiệu lực thu hồi | Đổi lại |
+| Solution | Revocation Effectiveness | Trade-Off |
 |---|---|---|
-| Access token **TTL ngắn** | Giới hạn cửa sổ replay, chưa thu hồi tức thời | Refresh thường xuyên hơn, clock skew |
-| **Denylist** theo jti/token hash | Có thể chặn trước exp khi mọi node tra danh sách | Lưu/tra trạng thái, availability và TTL |
-| **Token version** / session epoch theo user | Chặn token cũ sau khi đổi version nếu API kiểm tra | DB/cache lookup; không còn stateless hoàn toàn |
-| **Opaque token + introspection** | Authorization server có thể đánh dấu inactive | Độ trễ, cache và dependency |
-| **Key rotation** | Cần cho vòng đời khóa và sự cố phạm vi rộng | Có thể vô hiệu hóa nhiều token; rollout phức tạp |
-| **Giữ credential tại BFF** | Browser chỉ có session cookie, backend kiểm soát refresh | BFF/session store là stateful |
+| **Short TTL** access tokens | Bounds replay window; not instant revocation | More frequent refreshes, clock skew sensitivity |
+| **Denylist** by jti/token hash | Can block before exp if all nodes check the list | State storage/lookup, availability, and TTL management |
+| **Token version** / per-user session epoch | Blocks older tokens after version bumps if checked by API | DB/cache lookup; no longer purely stateless |
+| **Opaque token + introspection** | Authorization server can mark inactive | Latency, caching, and AS dependency |
+| **Key rotation** | Needed for key lifecycle and broad incidents | Can invalidate many tokens; complex rollout |
+| **Hold credentials in a BFF** | Browser holds only a session cookie; backend controls refresh | BFF/session store is stateful |
 
-**Refresh token** có tuổi thọ dài hơn access token và thường phải được giữ an toàn ở client phù hợp, có chính sách **rotation/reuse detection** và thu hồi theo thiết bị. Với public client/native app, dùng OAuth2/OIDC flow phù hợp cùng system browser/secure storage; không tự phát refresh token bằng một endpoint không kiểm soát. Với browser app, **BFF** có thể giữ refresh token ở backend; không mặc định lưu refresh token trong **localStorage** vì XSS có thể đọc được.
+**Refresh tokens** live longer than access tokens and must be kept securely on suitable clients with **rotation/reuse detection** and per-device revocation. Public clients/native apps should use appropriate OAuth2/OIDC flows with the system browser/secure OS storage; never mint refresh tokens via an unguarded custom endpoint. Browser apps can use a **BFF** to hold refresh tokens server-side; avoid storing refresh tokens in **localStorage** by default where XSS can read them.
 
-Nếu refresh token bị lấy cắp, rotation và phát hiện reuse giúp kích hoạt thu hồi token family theo chính sách. Mọi giải pháp vẫn phải xác định **logout một thiết bị** hay **logout tất cả**, cách tác động lên active access tokens và độ trễ chấp nhận của việc thu hồi.
+If a refresh token is stolen, rotation and reuse detection help trigger token-family revocation per policy. Every design must still specify **single-device logout** vs. **logout everywhere**, the impact on active access tokens, and the acceptable revocation lag.
 
-### 8.1. JWT ký hợp lệ nhưng quyền đã bị giảm
+### 8.1. Validly Signed JWT After Privileges Are Reduced
 
-Giả sử quyền ADMIN bị gỡ lúc 10:00, access token phát lúc 09:55 còn sống đến 10:10. Nếu API chỉ tin claim role trong JWT, quyền cũ có thể tiếp tục hiệu lực trong thời gian đó. Các lựa chọn: access token ngắn hạn, gọi hệ phân quyền tại request nhạy cảm, dùng token version hoặc denylist; chọn theo **yêu cầu thu hồi, độ trễ và tính sẵn sàng**. Đối với resource nhạy cảm, **scope token không thay resource authorization**.
+Suppose ADMIN privileges are revoked at 10:00, while an access token issued at 09:55 remains valid until 10:10. If the API trusts role claims inside the JWT alone, the old privilege remains active during that window. Options include short-lived access tokens, querying an authorization service on sensitive requests, token versions, or denylists—choose based on **revocation requirements, latency, and availability**. For sensitive resources, **token scopes never replace resource authorization**.
 
-### 8.2. Logout HTTP và cache
+### 8.2. Logout HTTP Semantics and Caching
 
 ~~~http
 POST /v1/session/logout HTTP/1.1
@@ -376,40 +376,40 @@ Set-Cookie: __Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ~~~
 
-Đây là **hợp đồng logout API tự thiết kế**, không phải response mặc định của Spring formLogin. Server phải invalidate phiên ở store **trước hoặc cùng luồng xử lý phù hợp**, và cookie xóa phải khớp **name/path/domain** với cookie đã đặt. **204 không có body**. Với bearer-only API, không giả định endpoint logout bằng cách xóa cookie có thể thu hồi mọi access token đã phát.
+This is a **custom-designed logout API contract**, not the default Spring formLogin response. The server must invalidate the session in the store **before or within the appropriate handler flow**, and the clearing cookie must match the **name/path/domain** of the original cookie. **204 has no body**. In bearer-only APIs, never assume a logout endpoint clearing cookies revokes all issued access tokens.
 
-## 9. Ma trận chọn phương án theo loại client
+## 9. Decision Matrix by Client Type
 
-| Bối cảnh | Phương án ưu tiên đánh giá | Câu hỏi phải trả lời |
+| Context | Preferred Option to Evaluate | Questions to Answer |
 |---|---|---|
-| Web same-origin, tài khoản người dùng | **Cookie session** | CSRF, fixation, idle/absolute TTL, logout, HA session store |
-| SPA có OAuth/OIDC | **BFF cookie session** hoặc Authorization Code + PKCE theo client | Token exposure, CORS, SameSite, callback và refresh |
-| Mobile/native | **OAuth2 access token** với secure storage | Refresh rotation, device logout, offline/revocation |
-| API đối tác | **Bearer token** theo chuẩn với audience/scope | Tenant scope, rotation, rate limit, token revocation |
+| Same-origin web, user accounts | **Cookie session** | CSRF, fixation, idle/absolute TTL, logout, HA session store |
+| SPA with OAuth/OIDC | **BFF cookie session** or Authorization Code + PKCE per client | Token exposure, CORS, SameSite, callbacks, and refresh |
+| Mobile/native | **OAuth2 access token** with secure storage | Refresh rotation, device logout, offline/revocation |
+| Partner API | Standard **Bearer token** with audience/scope | Tenant scope, rotation, rate limits, token revocation |
 | Service-to-service | **Client credentials/mTLS/workload identity** | Service identity, key/secret rotation, least privilege |
-| Cần thu hồi tức thời từng phiên | **Server session hoặc opaque/introspection** | Store latency, outage behavior, cache staleness |
-| Cần kiểm tra quyền ở từng bản ghi | Bất kỳ mô hình nào **+ domain authz** | BOLA, owner/tenant, caching, trạng thái resource |
+| Instant per-session revocation needed | **Server session or opaque/introspection** | Store latency, outage behavior, cache staleness |
+| Per-record permission checks needed | Any model **+ domain authz** | BOLA, owner/tenant, caching, resource state |
 
-**Không trộn hai nguồn danh tính trong một endpoint mà thiếu chính sách**: nếu vừa chấp nhận session cookie vừa chấp nhận Authorization bearer, cần quyết định credential nào được ưu tiên, CSRF có còn cần thiết, cách phân quyền và error handling. Một cách triển khai rõ hơn là **tách security filter chain theo nhóm route** hoặc tách BFF và API resource server thành các service độc lập.
+**Never mix two identity sources on one endpoint without a clear policy**: if an endpoint accepts both session cookies and Authorization bearer headers, decide credential precedence, whether CSRF is still needed, how authorization works, and error handling. A cleaner design is **separating security filter chains by route group** or splitting the BFF and API resource server into independent services.
 
-**Chọn stateful không đồng nghĩa không mở rộng được**, và **stateless không đồng nghĩa bảo mật hơn**. Chi phí lựa chọn nằm ở trải nghiệm client, yêu cầu logout/revocation và độ phức tạp vận hành, không chỉ số request mỗi giây.
+**Choosing stateful does not mean unscalable**, and **stateless does not mean more secure**. The trade-off lies in client experience, logout/revocation requirements, and operational complexity—not merely requests per second.
 
-## 10. Kiểm thử HTTP và bảo mật với Spring
+## 10. HTTP and Security Testing with Spring
 
-| Test | Session cookie | Bearer stateless |
+| Test | Session Cookie | Stateless Bearer |
 |---|---|---|
-| Request không credential | API 401 hoặc web redirect theo contract | 401 + WWW-Authenticate thích hợp |
-| Có credential hợp lệ | Resolve đúng session và user | Validate JWT issuer/audience/signature/time |
-| Thiếu quyền | 403 hoặc 404 che tài nguyên | 403 hoặc 404 che tài nguyên |
-| Cookie/JWT của tenant A truy cập B | Bị từ chối, không rò body/Link | Tương tự, kiểm tra service query |
-| POST thiếu CSRF | **403** với cookie session cần CSRF | Không áp dụng nếu bearer-only header và không có cookie auth |
-| Session fixation | ID đổi sau login | Không áp dụng session cookie, nhưng vẫn chống token theft |
-| Logout và replay | Session cũ không dùng lại được | Token cũ có thể dùng tới exp nếu chưa có revocation |
-| Expired session/token | Yêu cầu login lại | 401, refresh theo flow an toàn |
-| Nhiều replica / store outage | Fail-closed và error policy rõ | JWKS/identity dependency và key cache |
-| Cross-origin browser | CORS credentials + SameSite + CSRF | CORS cho Authorization, chống XSS/token leak |
+| Request without credentials | API 401 or web redirect per contract | 401 + appropriate WWW-Authenticate |
+| Valid credentials | Resolves right session and user | Validates JWT issuer/audience/signature/time |
+| Missing permissions | 403 or hiding 404 | 403 or hiding 404 |
+| Tenant A cookie/JWT accessing B | Rejected, no body/Link leak | Same, verify service query |
+| POST missing CSRF | **403** for cookie sessions needing CSRF | N/A if bearer-only header with no cookie auth |
+| Session fixation | ID changes after login | Session cookies N/A, still prevent token theft |
+| Logout and replay | Old session no longer usable | Old token may still work until exp without revocation |
+| Expired session/token | Requires re-login | 401, refresh via safe flow |
+| Multi-replica / store outage | Fail-closed with clear error policy | JWKS/identity dependency and key caching |
+| Cross-origin browser | CORS credentials + SameSite + CSRF | CORS for Authorization, XSS/token-leak defenses |
 
-Ví dụ **MockMvc + spring-security-test** kiểm tra CSRF cho form-login session chain ở mục 5:
+Example **MockMvc + spring-security-test** verifying CSRF for the form-login session chain in section 5:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -440,28 +440,28 @@ class SessionCsrfTest {
 }
 ~~~
 
-Mẫu test giả định Spring context/session chain được cấu hình, cần imports JUnit/Spring test. Test thứ hai kiểm tra luồng logout mặc định dạng redirect, **không chứng minh một JSON logout API đã được triển khai**. Test fixation cần login thật qua form, so sánh session ID trước/sau và kiểm tra ID cũ không còn dùng được.
+This test assumes the Spring context/session chain is configured and needs JUnit/Spring test imports. The second test verifies the default redirect-based logout flow, **not that a JSON logout API is implemented**. Fixation tests must perform a real form login, compare session IDs before/after, and verify the old ID no longer works.
 
-Với resource server, **MockMvc .with(jwt())** có thể kiểm tra authority/route nhưng **bỏ qua validation chữ ký/issuer thực** theo test support. Để xác minh crypto và policy, cần integration test với JWT ký bằng khóa test hợp lệ, **issuer/audience/JWKS giả lập**, token hết hạn, sai audience, sai signature và key rotation. Không lấy một unit test có mock Authentication làm bằng chứng xác thực production an toàn.
+For resource servers, **MockMvc .with(jwt())** can verify authorities/routes, yet **bypasses real signature/issuer validation** per test-support behavior. To prove crypto and policy enforcement, write integration tests using JWTs signed by valid test keys, **mock issuer/audience/JWKS**, expired tokens, wrong audiences, bad signatures, and key rotation. Never treat a unit test with a mock `Authentication` as proof of secure production authentication.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Một nền tảng đặt hàng có web admin cùng origin, mobile app và API đối tác. Web phải **logout tất cả thiết bị ngay sau khi tài khoản bị khóa**; mobile cho phép offline ngắn; đối tác dùng token có scope riêng. Hệ thống chạy bốn replica và có CDN trước API.
+An ordering platform has a same-origin admin web app, a mobile app, and a partner API. Web must **log out all devices immediately when an account is locked**; mobile permits brief offline usage; partners use tokens with dedicated scopes. The system runs four replicas behind a CDN.
 
-Hãy: **(1)** chọn mô hình cho từng client; **(2)** thiết kế Set-Cookie với Secure/HttpOnly/SameSite, TTL và invalidation; **(3)** nêu cách bảo vệ CSRF; **(4)** thiết kế JWT audience/scope/TTL và revocation khi khóa tài khoản; **(5)** xử lý GET/POST khi user A truy cập order B; **(6)** lập ít nhất sáu test security, bao gồm logout/replay và cross-origin.
+Do the following: **(1)** choose a model for each client; **(2)** design `Set-Cookie` with Secure/HttpOnly/SameSite, TTL, and invalidation; **(3)** describe CSRF protections; **(4)** design JWT audience/scope/TTL and revocation on account lock; **(5)** handle GET/POST when user A accesses order B; **(6)** list at least six security tests including logout/replay and cross-origin.
 
-**Gợi ý:** web dùng cookie session/BFF + shared session store và cơ chế hủy tất cả session theo user khi khóa; mobile dùng OAuth2/OIDC access token ngắn và refresh rotation với yêu cầu thu hồi rõ; đối tác dùng token riêng có audience/scope. Cả ba vẫn phải kiểm tra ownership/tenant, không trả data qua shared cache sai phạm vi. Xác định **độ trễ thu hồi** chấp nhận được thay vì hứa “JWT logout tức thì” khi API chỉ verify chữ ký offline.
+**Hints:** web uses cookie session/BFF + shared session store with per-user session revocation on lock; mobile uses short-lived OAuth2/OIDC access tokens and refresh rotation with explicit revocation requirements; partners use dedicated tokens with audience/scope. All three still check ownership/tenant and avoid leaking private data via shared caches. Specify an acceptable **revocation lag** rather than promising "instant JWT logout" when APIs only verify signatures offline.
 
-## 12. Checklist và tham khảo
+## 12. Checklist and References
 
-- [ ] Xác định loại client, ranh giới tin cậy, auth vs authz trước khi chọn session/token.
-- [ ] Cookie có Secure/HttpOnly/SameSite/Path, cookie prefix và HTTPS đúng triển khai.
-- [ ] Cookie-backed write có CSRF; ngăn session fixation/hijacking, logout invalidate server.
-- [ ] JWT kiểm tra signature, issuer, audience, time, scope; TTL và key rotation có policy.
-- [ ] Có kế hoạch thu hồi token, logout nhiều thiết bị, refresh rotation và đổi quyền.
-- [ ] Kiểm tra tenant/owner cho từng resource; 401/403/404 không rò thông tin.
-- [ ] Thử browser/proxy/CDN, CSRF, fixation, replay, expiry, cross-origin và multi-node.
+- [ ] Identify client type, trust boundaries, and auth vs. authz before picking sessions/tokens.
+- [ ] Cookies have Secure/HttpOnly/SameSite/Path, proper prefixes, and HTTPS in deployment.
+- [ ] Cookie-backed writes enforce CSRF; prevent session fixation/hijacking; logout invalidates server state.
+- [ ] JWTs verify signature, issuer, audience, timestamps, and scopes; TTL and key rotation have policies.
+- [ ] Plan token revocation, multi-device logout, refresh rotation, and privilege changes.
+- [ ] Check tenant/owner per resource; 401/403/404 leak no information.
+- [ ] Test browser/proxy/CDN, CSRF, fixation, replay, expiry, cross-origin, and multi-node behavior.
 
-Tham khảo: **Spring Security Servlet Authentication/Session Management**, https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html; **Spring Security CSRF**, https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html; **Spring OAuth2 Resource Server JWT**, https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html; **OWASP Session Management Cheat Sheet**, https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html; **OWASP CSRF Prevention Cheat Sheet**, https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html; **RFC 6750 Bearer Token Usage**, https://www.rfc-editor.org/rfc/rfc6750.html.
+References: **Spring Security Servlet Authentication/Session Management**, https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html; **Spring Security CSRF**, https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html; **Spring OAuth2 Resource Server JWT**, https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html; **OWASP Session Management Cheat Sheet**, https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html; **OWASP CSRF Prevention Cheat Sheet**, https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html; **RFC 6750 Bearer Token Usage**, https://www.rfc-editor.org/rfc/rfc6750.html.
 
-**Kết luận:** **Session cookie và stateless bearer token không đối lập về chất lượng bảo mật**; chúng phân bố trách nhiệm lưu trạng thái, CSRF và revocation khác nhau. Hãy chọn theo loại client, yêu cầu logout, ranh giới xác thực, khả năng vận hành và độ trễ thu hồi quyền, đồng thời luôn kiểm tra **authorization trên từng resource**.
+**Conclusion:** **Session cookies and stateless bearer tokens are not opposites in security quality**; they distribute state storage, CSRF, and revocation responsibilities differently. Choose based on client type, logout requirements, authentication boundaries, operational capability, and acceptable permission-revocation lag—and always enforce **per-resource authorization**.

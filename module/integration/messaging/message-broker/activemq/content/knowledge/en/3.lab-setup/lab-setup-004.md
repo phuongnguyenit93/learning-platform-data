@@ -1,23 +1,23 @@
-# Dựng ActiveMQ Classic và Artemis bằng Docker Compose với cổng và tài khoản tách biệt
+# Standing Up ActiveMQ Classic and Artemis with Docker Compose Using Isolated Ports and Credentials
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Bài thực hành trong chương **Môi trường thực hành** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ** hướng dẫn chạy đồng thời **Apache ActiveMQ Classic** và **Apache ActiveMQ Artemis** trên một máy bằng Docker Compose. Sau khi hoàn tất, bạn có thể gửi/nhận thông điệp Java/JMS, quan sát queue trên giao diện quản trị và lý giải cách tách cổng, tài khoản, dữ liệu cùng phạm vi kết nối của mỗi broker.
+This lab in the **Lab Setup** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ** guides you through running **Apache ActiveMQ Classic** and **Apache ActiveMQ Artemis** simultaneously on one machine using Docker Compose. Upon completion, you will be able to send and receive Java/JMS messages, inspect queues in the management consoles, and explain how to isolate ports, credentials, data, and connection scopes for each broker.
 
-Kết quả cần kiểm chứng:
+Outcomes to verify:
 
-1. Hai container **classic** và **artemis** cùng chạy trong một Compose project.
-2. Giao thức messaging của Classic lắng nghe ở **127.0.0.1:61616**; Artemis ở **127.0.0.1:61617** trên **máy host**. Bên trong container, cả hai vẫn có thể dùng cổng **61616**.
-3. Web console Classic là **http://127.0.0.1:8161/admin/**; Artemis là **http://127.0.0.1:8162/console**. Mỗi console dùng thông tin đăng nhập của broker tương ứng.
-4. Người dùng JMS của Classic và Artemis **khác nhau**, kết nối được đúng broker; thử sai mật khẩu phải bị từ chối khi cấu hình bảo mật đã áp dụng.
-5. Producer/consumer Java gửi và nhận một **TextMessage** qua **queue** trên từng broker.
-6. Dữ liệu broker được đặt trong **named volumes** để không mặc nhiên biến mất khi container được tạo lại, đồng thời biết cách xóa dữ liệu lab có chủ đích.
+1. Both **classic** and **artemis** containers run together in a single Compose project.
+2. Classic's messaging protocol listens on **127.0.0.1:61616**; Artemis listens on **127.0.0.1:61617** on the **host machine**. Inside each container, both can still use port **61616**.
+3. Classic's web console is at **http://127.0.0.1:8161/admin/**; Artemis's is at **http://127.0.0.1:8162/console**. Each console uses its corresponding broker's credentials.
+4. JMS users for Classic and Artemis are **different** and connect to the right broker; supplying an incorrect password must be rejected once security configuration applies.
+5. Java producers/consumers send and receive a **TextMessage** through a **queue** on each broker.
+6. Broker data is stored in **named volumes** so it does not disappear by default when containers are recreated, while also demonstrating how to remove lab data intentionally.
 
-### Sơ đồ cổng
+### Port Architecture Diagram
 
 ~~~mermaid
 flowchart LR
-    subgraph HOST["Máy host: 127.0.0.1"]
+    subgraph HOST["Host machine: 127.0.0.1"]
         JC["Java client Classic"]
         JA["Java client Artemis"]
         B1["Browser Classic"]
@@ -39,18 +39,18 @@ flowchart LR
     B2 -->|"host 8162 → 8161"| A
 ~~~
 
-| Hệ thống | Service DNS trong Compose | Cổng messaging nội bộ | Cổng messaging trên host | Console trên host | Tài khoản mẫu |
+| System | Compose service DNS | Internal messaging port | Host messaging port | Host console | Sample accounts |
 | --- | --- | ---: | ---: | --- | --- |
-| ActiveMQ Classic | **classic** | 61616 | **61616** | **8161** tại **/admin/** | **classic_app** cho JMS; **classic_ops** cho web |
-| ActiveMQ Artemis | **artemis** | 61616 | **61617** | **8162** tại **/console** | **artemis_app** cho bootstrap JMS và web |
+| ActiveMQ Classic | **classic** | 61616 | **61616** | **8161** at **/admin/** | **classic_app** for JMS; **classic_ops** for web |
+| ActiveMQ Artemis | **artemis** | 61616 | **61617** | **8162** at **/console** | **artemis_app** for bootstrap JMS and web |
 
-Đây là **hai broker độc lập**, không phải một cluster. Chúng không tự đồng bộ message, queue hoặc tài khoản. Một producer gửi tới Classic không khiến consumer chỉ kết nối Artemis nhận cùng message.
+These are **two independent brokers**, not a cluster. They do not automatically synchronize messages, queues, or accounts. A producer sending to Classic will not cause a consumer connected only to Artemis to receive that message.
 
-## 2. Điều kiện tiên quyết và quyết định kỹ thuật
+## 2. Prerequisites and Technical Decisions
 
-Bạn cần **Docker Engine** đang hoạt động, **Docker Compose v2** (lệnh **docker compose** có khoảng trắng), quyền chạy Docker, bốn cổng host chưa bị chiếm, và khoảng vài GB dung lượng đĩa trống cho image và journal của broker. Nếu chạy Java, cần thêm **JDK 17+** và **Maven**. Docker Desktop trên Windows/macOS hoặc Docker Engine trên Linux đều phù hợp với cấu hình mạng bên dưới.
+You need a running **Docker Engine**, **Docker Compose v2** (the **docker compose** command with a space), permissions to run Docker, four free host ports, and several GB of free disk space for images and broker journals. To run Java, you also need **JDK 17+** and **Maven**. Docker Desktop on Windows/macOS or Docker Engine on Linux both work with the network setup below.
 
-Kiểm tra công cụ:
+Check your tools:
 
 ~~~powershell
 docker version
@@ -59,18 +59,18 @@ java -version
 mvn -version
 ~~~
 
-Hướng dẫn dùng hai image công khai **apache/activemq-classic** và **apache/activemq-artemis**, ví dụ tag **latest** để trình bày cú pháp lab. **latest không phải một phiên bản bất biến**: sau khi pull ở hai thời điểm khác nhau, bản broker và hành vi mặc định có thể khác. Với dự án thực tế hoặc lab cần tái lập, thay bằng các **tag hoặc digest đã được xác minh cho đúng release**, đồng thời lưu lại phiên bản image, Java và client JMS được sử dụng.
+The guide uses two public images, **apache/activemq-classic** and **apache/activemq-artemis**, with the **latest** tag as an example to illustrate Compose syntax. **latest is not an immutable version**: pulling at two different times can result in different broker releases and default behaviors. For real projects or reproducible labs, replace it with **tags or digests verified for the exact release**, and record the image, Java, and JMS client versions used.
 
-Hai dòng broker không dùng một bộ cấu hình giống hệt nhau:
+The two broker lines do not share an identical configuration set:
 
-- **Classic** dùng các biến bootstrap của image như **ACTIVEMQ_CONNECTION_USER**, **ACTIVEMQ_CONNECTION_PASSWORD** và **ACTIVEMQ_WEB_USER**, **ACTIVEMQ_WEB_PASSWORD** để tạo thông tin đăng nhập kết nối và web.
-- **Artemis** dùng **ARTEMIS_USER**, **ARTEMIS_PASSWORD** và **ANONYMOUS_LOGIN** khi khởi tạo broker instance. Với cấu hình lab cơ bản, một user bootstrap Artemis có thể dùng cho cả JMS và console. Việc phân tách riêng tài khoản quản trị/ứng dụng **bên trong Artemis** cần cấu hình thêm user, role và quyền trong broker.
+- **Classic** uses image bootstrap variables such as **ACTIVEMQ_CONNECTION_USER**, **ACTIVEMQ_CONNECTION_PASSWORD**, **ACTIVEMQ_WEB_USER**, and **ACTIVEMQ_WEB_PASSWORD** to configure connection and web credentials.
+- **Artemis** uses **ARTEMIS_USER**, **ARTEMIS_PASSWORD**, and **ANONYMOUS_LOGIN** when initializing the broker instance. In a basic lab setup, one Artemis bootstrap user can work for both JMS and the console. Separating application and management accounts **inside Artemis** requires configuring additional users, roles, and permissions in the broker.
 
-Giá trị environment chỉ nên xem là giao diện bootstrap của **image đã chọn**. Nếu image/tag bạn sử dụng không hỗ trợ biến tương ứng hoặc broker đã có volume cấu hình cũ, cần kiểm tra tài liệu của đúng tag và trạng thái instance trước khi kết luận biến đã có hiệu lực.
+Environment values should only be treated as the bootstrap interface of the **selected image**. If your image/tag does not support those variables or the broker already has an existing configuration volume, check the documentation for that exact tag and the instance state before assuming variables took effect.
 
-## 3. Chuẩn bị cấu trúc lab và tài khoản
+## 3. Preparing the Lab Structure and Accounts
 
-Trên máy người học, tạo một thư mục mới, chẳng hạn **activemq-dual-lab**, chứa hai tệp được mô tả trong bài:
+On your machine, create a new directory, such as **activemq-dual-lab**, containing the two files described in this guide:
 
 ~~~text
 activemq-dual-lab/
@@ -78,9 +78,9 @@ activemq-dual-lab/
 └── .env
 ~~~
 
-Đoạn này là **hướng dẫn người học tự tạo file trong thư mục lab**; bản thân bài Markdown không yêu cầu sửa file nào khác trong repository khóa học.
+This section **instructs the learner to create files in their own lab directory**; the Markdown lesson itself does not require editing any other files in the course repository.
 
-Tạo **.env** cho Docker Compose, dùng ba bộ thông tin khác nhau. Các mật khẩu sau **chỉ là dữ liệu mẫu cho máy local** và phải thay trước khi sử dụng môi trường chia sẻ:
+Create **.env** for Docker Compose with three distinct credential sets. The following passwords **are sample data for a local machine only** and must be changed before use in any shared environment:
 
 ~~~dotenv
 CLASSIC_IMAGE=apache/activemq-classic:latest
@@ -96,17 +96,17 @@ ARTEMIS_USER=artemis_app
 ARTEMIS_PASSWORD=ArtemisLocal_61617_ChangeMe
 ~~~
 
-**Không commit .env chứa mật khẩu** vào Git, không gửi nội dung file lên ticket/chat và không dùng các mật khẩu ví dụ trên máy có người dùng khác. Có thể commit một **.env.example** chỉ có tên biến với giá trị placeholder. Với secret chứa ký tự đặc biệt (**#**, **$**, dấu cách), lưu ý quy tắc parse và interpolation của Docker Compose; kiểm thử trực tiếp bằng tài khoản được cấu hình, tránh tưởng mật khẩu đã đặt đúng khi bị biến đổi lúc parse.
+**Do not commit `.env` containing passwords** to Git, do not paste file contents into tickets/chat, and do not use sample passwords on multi-user machines. You may commit an **.env.example** with only variable names and placeholder values. For secrets containing special characters (**#**, **$**, spaces), keep Docker Compose's parsing and interpolation rules in mind; test logging in directly with the configured account rather than assuming a password was preserved verbatim during parsing.
 
-Tài khoản tách biệt ở đây được hiểu theo hai lớp:
+Account isolation here works at two layers:
 
-- **Giữa hai broker:** Classic dùng **classic_app**, Artemis dùng **artemis_app**; mật khẩu khác nhau và không chia sẻ cấu hình chứng thực.
-- **Trong Classic:** tài khoản dành cho kết nối JMS (**classic_app**) khác với tài khoản web (**classic_ops**).
-- **Trong Artemis:** ví dụ tối thiểu dùng một user bootstrap cho cả hai bề mặt. Để có **artemis_app** cho JMS và **artemis_ops** cho console, cần tạo hai user/role và giới hạn quyền với **artemis-users.properties**, **artemis-roles.properties** cùng chính sách security của broker. Không nên giả vờ chỉ thêm một biến environment là đạt yêu cầu này.
+- **Between the two brokers:** Classic uses **classic_app**, Artemis uses **artemis_app**; passwords differ and authentication stores are not shared.
+- **Within Classic:** the account for JMS connections (**classic_app**) is separate from the web account (**classic_ops**).
+- **Within Artemis:** the minimal example uses one bootstrap user for both surfaces. To have **artemis_app** for JMS and **artemis_ops** for the console, you must create two users/roles and restrict permissions using **artemis-users.properties**, **artemis-roles.properties**, and broker security policies. Do not pretend that simply adding an environment variable accomplishes this.
 
-## 4. Viết compose.yaml cho hai broker
+## 4. Writing `compose.yaml` for Both Brokers
 
-Tạo **compose.yaml**:
+Create **compose.yaml**:
 
 ~~~yaml
 name: activemq-dual-lab
@@ -152,31 +152,31 @@ volumes:
   artemis-data:
 ~~~
 
-Các cặp ánh xạ port có dạng **địa-chỉ-host:cổng-host:cổng-container**. Vì vậy **127.0.0.1:61617:61616** không đổi cấu hình connector bên trong Artemis thành 61617; nó chỉ công bố cổng 61616 của container qua 61617 trên máy host.
+Port mappings have the format **host-address:host-port:container-port**. Thus **127.0.0.1:61617:61616** does not change the connector configuration inside Artemis to 61617; it only publishes the container's port 61616 as 61617 on the host machine.
 
-Các điểm chủ ý của cấu hình:
+Notable points in the configuration:
 
-| Dòng Compose | Lý do |
+| Compose line | Rationale |
 | --- | --- |
-| **name: activemq-dual-lab** | Cho project và volumes tên dễ nhận diện khi dùng lệnh Compose |
-| **classic**, **artemis** | Hai service độc lập, có hostname DNS nội bộ tương ứng |
-| **127.0.0.1** trước cổng | Chỉ publish trên loopback của host, phù hợp máy cá nhân |
-| **ACTIVEMQ_CONNECTION_*** | Credential dành cho OpenWire/JMS client của Classic theo image được nêu |
-| **ACTIVEMQ_WEB_*** | Credential đăng nhập web console Classic theo image được nêu |
-| **ARTEMIS_USER/PASSWORD** | Bootstrap user Artemis trên instance mới |
-| **ANONYMOUS_LOGIN: "false"** | Yêu cầu không tự mở truy cập ẩn danh khi tạo Artemis instance |
-| **classic-data**, **artemis-data** | Hai nơi lưu dữ liệu tách biệt qua named volume |
-| **brokers** | Mạng bridge cho các container; cho phép truy cập bằng service name |
+| **name: activemq-dual-lab** | Gives the project and volumes easily recognizable names when running Compose commands |
+| **classic**, **artemis** | Two independent services with corresponding internal DNS hostnames |
+| **127.0.0.1** before ports | Publishes only on host loopback, appropriate for a personal machine |
+| **ACTIVEMQ_CONNECTION_*** | Credentials for Classic's OpenWire/JMS clients per the referenced image |
+| **ACTIVEMQ_WEB_*** | Login credentials for Classic's web console per the referenced image |
+| **ARTEMIS_USER/PASSWORD** | Bootstrap Artemis user on a new instance |
+| **ANONYMOUS_LOGIN: "false"** | Requests not enabling anonymous access when creating the Artemis instance |
+| **classic-data**, **artemis-data** | Two separate storage locations via named volumes |
+| **brokers** | Bridge network for containers; allows access by service name |
 
-Trong dòng image Classic, **/opt/apache-activemq/data** là đường dẫn dữ liệu quen thuộc của image Classic được sử dụng; ở Artemis, **/var/lib/artemis-instance** là nơi chứa instance đã khởi tạo. Đường dẫn container có thể thay đổi theo image/tag hoặc image tùy biến, nên kiểm tra release đang dùng trước khi quyết định layout lưu trữ lâu dài. Đừng mount trống đè lên thư mục cấu hình mà không biết startup script tạo broker instance như thế nào.
+In the Classic image line, **/opt/apache-activemq/data** is the familiar data path of the Classic image used; in Artemis, **/var/lib/artemis-instance** holds the initialized instance. Container paths can vary by image/tag or custom builds, so check your release before deciding on a long-term storage layout. Do not mount an empty directory over a configuration directory without knowing how the startup script creates the broker instance.
 
-**Tại sao không đặt container_name?** Docker Compose tự đặt tên container theo project/service và cung cấp DNS **classic**/**artemis** trong network. Không cố định container name giúp tránh xung đột khi chạy nhiều Compose project độc lập.
+**Why not set `container_name`?** Docker Compose automatically names containers based on project/service and provides **classic**/**artemis** DNS within the network. Not hardcoding container names avoids collisions when running multiple independent Compose projects.
 
-**Tại sao không thêm healthcheck ngay?** Image/tag có thể khác về **sh**, **curl**, **nc** hoặc lệnh CLI bên trong. Một healthcheck sao chép từ image khác dễ báo false-negative. Bài lab sử dụng kiểm tra socket, log, console và một vòng gửi/nhận JMS thực sự; đó là bằng chứng chức năng mạnh hơn chỉ thấy port đang mở.
+**Why not add a `healthcheck` immediately?** Images/tags may differ in whether **sh**, **curl**, **nc**, or CLI tools are present inside. A healthcheck copied from another image can easily produce false negatives. This lab verifies functionality via sockets, logs, consoles, and an actual JMS send/receive round-trip—stronger evidence than merely seeing an open port.
 
-## 5. Khởi động, xác minh cổng và giao diện
+## 5. Starting Up, Verifying Ports, and Checking the Consoles
 
-Mở terminal trong thư mục **activemq-dual-lab**:
+Open a terminal inside **activemq-dual-lab**:
 
 ~~~powershell
 docker compose config --quiet
@@ -185,22 +185,22 @@ docker compose up -d
 docker compose ps
 ~~~
 
-Lệnh **config --quiet** kiểm tra cú pháp và biến bắt buộc mà không in bản cấu hình đã nội suy (có thể chứa mật khẩu) lên màn hình. **pull** tải image theo tag; **up -d** tạo network, volumes và khởi động hai service. **ps** cho biết container và cổng được publish. Không khẳng định broker đã sẵn sàng ngay khi trạng thái container chuyển sang **Up**: quá trình khởi tạo broker/journal có thể vẫn đang diễn ra.
+**config --quiet** validates syntax and required variables without printing the interpolated configuration (which may include passwords) to the screen. **pull** fetches images by tag; **up -d** creates the network, volumes, and starts both services. **ps** displays containers and published ports. Do not assume a broker is ready the instant its container status turns **Up**: broker/journal initialization may still be running.
 
-Theo dõi log riêng từng service:
+Inspect logs per service:
 
 ~~~powershell
 docker compose logs --tail=100 classic
 docker compose logs --tail=100 artemis
 ~~~
 
-Khi cần xem trực tiếp log trong lúc khởi động:
+To follow logs live during startup:
 
 ~~~powershell
 docker compose logs -f --tail=50 artemis
 ~~~
 
-Dừng theo dõi bằng **Ctrl+C**; thao tác này không dừng container. Kiểm tra socket từ **PowerShell trên Windows**:
+Stop following with **Ctrl+C**; this does not stop the container. Check sockets from **Windows PowerShell**:
 
 ~~~powershell
 Test-NetConnection 127.0.0.1 -Port 61616
@@ -209,33 +209,33 @@ Test-NetConnection 127.0.0.1 -Port 8161
 Test-NetConnection 127.0.0.1 -Port 8162
 ~~~
 
-Nếu **TcpTestSucceeded = True**, cổng TCP có thể kết nối ở thời điểm kiểm tra. Kết quả đó **chưa chứng minh** JMS authentication, queue routing hoặc commit hoạt động; mục 7 và 8 sẽ kiểm tra những tầng này.
+If **TcpTestSucceeded = True**, the TCP port was reachable at the time of the check. That result **does not prove** JMS authentication, queue routing, or commit behavior work; sections 7 and 8 test those layers.
 
-Mở trình duyệt trên chính máy host:
+Open a browser on the host machine itself:
 
-- **Classic:** **http://127.0.0.1:8161/admin/**, đăng nhập **classic_ops** bằng **CLASSIC_WEB_PASSWORD**.
-- **Artemis:** **http://127.0.0.1:8162/console**, đăng nhập **artemis_app** bằng **ARTEMIS_PASSWORD**.
+- **Classic:** **http://127.0.0.1:8161/admin/**, log in as **classic_ops** with **CLASSIC_WEB_PASSWORD**.
+- **Artemis:** **http://127.0.0.1:8162/console**, log in as **artemis_app** with **ARTEMIS_PASSWORD**.
 
-Tùy phiên bản console, giao diện có thể tự chuyển hướng đến URL có dấu **/** cuối hoặc trang login khác; không lấy hình thức giao diện làm bằng chứng một giao thức JMS cụ thể đã sẵn sàng. Trên một số image cũ/tùy biến, console path và cách kích hoạt authentication khác nhau: kiểm tra log hoặc tài liệu tag tương ứng khi gặp HTTP 404/401.
+Depending on the console version, the UI may redirect to a URL with a trailing **/** or a different login page; do not take UI appearance as proof that a particular JMS protocol is ready. On some older or custom images, console paths and how authentication is triggered vary: check logs or release documentation if you encounter HTTP 404/401.
 
-### Host và container dùng endpoint khác nhau
+### Host and Containers Use Different Endpoints
 
-| Client đang chạy ở đâu? | Classic URL | Artemis URL |
+| Where is the client running? | Classic URL | Artemis URL |
 | --- | --- | --- |
-| Java chạy trực tiếp trên host | **tcp://127.0.0.1:61616** | **tcp://127.0.0.1:61617** |
-| Java chạy trong một service cùng network **brokers** | **tcp://classic:61616** | **tcp://artemis:61616** |
-| Máy khác trong mạng LAN | Không truy cập trực tiếp theo cấu hình mặc định | Không truy cập trực tiếp theo cấu hình mặc định |
+| Java running directly on the host | **tcp://127.0.0.1:61616** | **tcp://127.0.0.1:61617** |
+| Java running in a service on the **brokers** network | **tcp://classic:61616** | **tcp://artemis:61616** |
+| Another machine on the LAN | Not directly reachable under default config | Not directly reachable under default config |
 
-Đừng truyền **tcp://127.0.0.1:61617** cho ứng dụng đang chạy **trong container khác**: khi đó **127.0.0.1** là chính container ứng dụng, không phải host Docker. Dùng service DNS khi container ở cùng network. Để kết nối từ ngoài máy, cần thiết kế publish/TLS/firewall và xác thực phù hợp; bài lab chủ ý giữ cổng ở loopback.
+Do not pass **tcp://127.0.0.1:61617** to an application running **inside another container**: in that context, **127.0.0.1** is the application container itself, not the Docker host. Use the service DNS name when containers share a network. For external connections, design proper port publishing, TLS, firewalls, and authentication; this lab intentionally keeps ports bound to loopback.
 
-## 6. Kiểm tra Java/JMS với Artemis (Jakarta Messaging)
+## 6. Testing Java/JMS with Artemis (Jakarta Messaging)
 
-Artemis hỗ trợ nhiều giao thức; ví dụ này dùng Artemis JMS client với namespace **jakarta.jms**. Broker expose cổng 61616 trong container, còn Java chạy trên host dùng **61617**.
+Artemis supports multiple protocols; this example uses the Artemis JMS client with the **jakarta.jms** namespace. The broker exposes port 61616 inside its container, while Java on the host uses **61617**.
 
-Trong một **thư mục demo Java riêng** trên máy người học, tạo Maven project tối thiểu với **src/main/java/ArtemisProbe.java** và **pom.xml**. Ví dụ dependency theo một release tham chiếu; chọn lại phiên bản phù hợp với broker khi cần tái lập thực nghiệm:
+In a **separate Java demo directory** on your machine, create a minimal Maven project with **src/main/java/ArtemisProbe.java** and **pom.xml**. Dependencies follow a reference release; pick versions matching your broker when reproducing the experiment:
 
 ~~~xml
-<!-- pom.xml của dự án demo Artemis -->
+<!-- pom.xml for the Artemis demo project -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
@@ -272,7 +272,7 @@ Trong một **thư mục demo Java riêng** trên máy người học, tạo Mav
 </project>
 ~~~
 
-Lớp **ArtemisProbe.java** nhận tham số **send** hoặc **receive**; session dùng **SESSION_TRANSACTED**, nên chương trình phải **commit** sau khi gửi hoặc xử lý thành công. Message có **eventId** để đối chiếu trong log.
+The **ArtemisProbe.java** class accepts **send** or **receive**; the session uses **SESSION_TRANSACTED**, so the program must **commit** after sending or successfully processing. The message includes an **eventId** for tracking in logs.
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -334,8 +334,8 @@ public final class ArtemisProbe {
                     String eventId = message.getStringProperty("eventId");
                     String payload = ((TextMessage) message).getText();
 
-                    // Trong ứng dụng thật, commit database và idempotency
-                    // phải thành công trước khi commit JMS.
+                    // In a real application, database commit and idempotency
+                    // must succeed before committing JMS.
                     System.out.println("ARTEMIS RECEIVED " + eventId
                             + " payload=" + payload);
                     context.commit();
@@ -349,7 +349,7 @@ public final class ArtemisProbe {
 }
 ~~~
 
-Chạy **trong terminal dự án demo Java** trên host Windows (đặt mật khẩu đúng bằng giá trị ở **.env**, ví dụ dưới đây dùng credential lab):
+Run **in the Java demo project terminal** on the Windows host (set the password to match the value in **.env**; the example uses lab credentials):
 
 ~~~powershell
 $env:JMS_URL = "tcp://127.0.0.1:61617"
@@ -360,15 +360,15 @@ mvn -q compile exec:java "-Dexec.mainClass=ArtemisProbe" "-Dexec.args=send"
 mvn -q compile exec:java "-Dexec.mainClass=ArtemisProbe" "-Dexec.args=receive"
 ~~~
 
-Trên Linux/macOS, export các biến **JMS_URL**, **JMS_USER**, **JMS_PASSWORD** tương tự trước khi chạy hai lệnh Maven. Lưu ý Docker Compose tự đọc **.env** để tạo container, nhưng **không tự động đưa các biến đó vào shell** chạy Maven trên host.
+On Linux/macOS, export **JMS_URL**, **JMS_USER**, and **JMS_PASSWORD** similarly before running the two Maven commands. Note that Docker Compose reads **.env** to create containers, but **does not automatically export those variables into the host shell** running Maven.
 
-Kết quả kỳ vọng: **SENT** hiển thị một eventId, sau đó **RECEIVED** hiển thị đúng eventId và payload. Queue **lab.orders** được tạo tự động nếu broker/role cho phép auto-create; nếu tính năng này bị tắt, tạo address/queue với **ANYCAST** và cấp quyền gửi/tiêu thụ trước. Sau khi nhận và commit thành công, queue không còn message đó đang chờ.
+Expected output: **SENT** displays an eventId, and **RECEIVED** displays the same eventId and payload. Queue **lab.orders** is auto-created if the broker/role allows auto-create; if disabled, pre-create the address/queue with **ANYCAST** and grant send/consume permissions first. After successful receive and commit, that message is no longer pending in the queue.
 
-## 7. Kiểm tra Java/JMS với ActiveMQ Classic (javax.jms)
+## 7. Testing Java/JMS with ActiveMQ Classic (javax.jms)
 
-Với ActiveMQ Classic, dùng client **org.apache.activemq:activemq-client** và namespace **javax.jms** cho ví dụ này. Đây là **một project demo Maven khác**; không trộn classpath **javax.jms** với **jakarta.jms** như thể hai package tương đương.
+For ActiveMQ Classic, this example uses the **org.apache.activemq:activemq-client** client and the **javax.jms** namespace. This is **a separate Maven demo project**; do not mix **javax.jms** and **jakarta.jms** on the same classpath as if the two packages were interchangeable.
 
-Tạo Maven project Classic tương tự, nhưng thay dependency trong **pom.xml** bằng:
+Create a similar Classic Maven project, replacing the dependency in **pom.xml** with:
 
 ~~~xml
 <dependencies>
@@ -380,9 +380,9 @@ Tạo Maven project Classic tương tự, nhưng thay dependency trong **pom.xml
 </dependencies>
 ~~~
 
-Giữ lại cấu hình **maven.compiler.release=17**, plugin **maven-compiler-plugin** và **exec-maven-plugin** như POM đầy đủ ở mục 6. Nếu chọn một Classic release khác, chọn client tương thích, kiểm tra JDK tối thiểu và Javax/Jakarta API trên đúng dependency đang dùng.
+Keep **maven.compiler.release=17**, **maven-compiler-plugin**, and **exec-maven-plugin** as in the full POM in section 6. If choosing another Classic release, pick a compatible client and check the minimum JDK and Javax/Jakarta API on the exact dependency used.
 
-Lớp **ClassicProbe.java** dùng JMS 1.1-style API: **Connection → Session → Producer/Consumer**. So với **JMSContext** ở ví dụ Artemis, cách thao tác khác nhau nhưng ý nghĩa **commit/rollback** là như nhau.
+The **ClassicProbe.java** class uses the JMS 1.1-style API: **Connection → Session → Producer/Consumer**. Compared to **JMSContext** in the Artemis example, the API calls differ, but the meaning of **commit/rollback** is the same.
 
 ~~~java
 import javax.jms.Connection;
@@ -473,7 +473,7 @@ public final class ClassicProbe {
 }
 ~~~
 
-Chạy thử Classic trên host:
+Test Classic on the host:
 
 ~~~powershell
 $env:JMS_URL = "tcp://127.0.0.1:61616"
@@ -484,78 +484,78 @@ mvn -q compile exec:java "-Dexec.mainClass=ClassicProbe" "-Dexec.args=send"
 mvn -q compile exec:java "-Dexec.mainClass=ClassicProbe" "-Dexec.args=receive"
 ~~~
 
-Trong console Classic, tìm queue **lab.orders** và các chỉ số **enqueued/dequeued**, **queue size**, **consumer count** (tên field có thể khác theo giao diện). Khi test Artemis, queue có cùng tên **lab.orders** nhưng nằm trên **broker khác**; hai queue không dùng chung message.
+In the Classic console, find queue **lab.orders** and its **enqueued/dequeued**, **queue size**, and **consumer count** metrics (field names may vary by UI). When testing Artemis, the queue has the same name **lab.orders** but resides on a **different broker**; the two queues do not share messages.
 
-### Kiểm tra rằng credential và cổng thực sự bị tách
+### Verifying That Credentials and Ports Are Actually Isolated
 
-Sau khi cả hai bài probe thành công, thử **đổi JMS_USER thành user của broker còn lại**, giữ nguyên endpoint. Trong cấu hình bảo mật đúng, phiên đăng nhập phải thất bại. Sau đó phục hồi đúng user; không cần xóa hoặc tạo lại volume để thử sai credential.
+After both probes succeed, try **changing JMS_USER to the other broker's user** while keeping the endpoint unchanged. Under a proper security configuration, login must fail. Then restore the correct user; you do not need to delete or recreate volumes to test invalid credentials.
 
-Thử thêm các kiểm chứng sau:
+Try these additional checks:
 
-| Phép thử | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| ArtemisProbe tới **61617** với user Artemis | Kết nối và gửi/nhận thành công |
-| ClassicProbe tới **61616** với user Classic | Kết nối và gửi/nhận thành công |
-| ClassicProbe tới **61616** với user Artemis | Bị từ chối xác thực nếu tài khoản này không được tạo ở Classic |
-| ArtemisProbe tới **61617** với user Classic | Bị từ chối xác thực nếu tài khoản này không được tạo ở Artemis |
-| Dùng URL console Classic tại **8162** | Không ra console Classic, vì 8162 ánh xạ tới Artemis |
-| Dùng URL console Artemis tại **8161** | Không ra console Artemis, vì 8161 ánh xạ tới Classic |
+| ArtemisProbe to **61617** with Artemis user | Connects and sends/receives successfully |
+| ClassicProbe to **61616** with Classic user | Connects and sends/receives successfully |
+| ClassicProbe to **61616** with Artemis user | Rejected by authentication if that account was not created in Classic |
+| ArtemisProbe to **61617** with Classic user | Rejected by authentication if that account was not created in Artemis |
+| Opening Classic console URL on **8162** | Does not show Classic console, because 8162 maps to Artemis |
+| Opening Artemis console URL on **8161** | Does not show Artemis console, because 8161 maps to Classic |
 
-**Lưu ý giao thức:** Classic JMS client trên cổng Classic và Artemis JMS client trên cổng Artemis là cách thử dễ hiểu nhất. Hai broker có thể hỗ trợ nhiều giao thức, và Artemis thường có acceptor đa giao thức; không nên kết luận endpoint không hợp lệ chỉ vì chọn **sai library client** trong một phép thử.
+**Protocol note:** Classic JMS client on Classic's port and Artemis JMS client on Artemis's port are the clearest tests. Both brokers can support multiple protocols, and Artemis typically has a multi-protocol acceptor; do not conclude an endpoint is invalid merely because the **wrong client library** was chosen in a test.
 
-## 8. Dữ liệu lưu bền và vòng đời Docker Compose
+## 8. Persistent Data and Docker Compose Lifecycle
 
-Chạy thành công một thông điệp với **PERSISTENT** là bước đầu; để xem persistence qua restart, cần quan sát khi message **chưa được consumer xác nhận**.
+Successfully sending a **PERSISTENT** message is the first step; to observe persistence across restarts, watch what happens when a message **has not yet been acknowledged by a consumer**.
 
-Thí nghiệm:
+Experiment:
 
-1. Từ ứng dụng Java của một broker, chạy **send**.
-2. **Chưa chạy receive**; kiểm tra queue đang có message.
-3. Khởi động lại service tương ứng.
-4. Khi service ổn định, chạy **receive** và đối chiếu eventId.
+1. From one broker's Java app, run **send**.
+2. **Do not run receive yet**; check that the queue holds the message.
+3. Restart the corresponding service.
+4. Once the service stabilizes, run **receive** and verify the eventId.
 
-Ví dụ kiểm tra riêng Artemis:
+Example testing Artemis specifically:
 
 ~~~powershell
 docker compose restart artemis
 docker compose logs --tail=80 artemis
 ~~~
 
-Đợi broker khởi động lại, rồi dùng **ArtemisProbe receive**. Tương tự với **classic**. Message persistent vẫn có thể bị ảnh hưởng bởi TTL, policy, quota, cách storage đang cấu hình và cơ chế failover; trong lab dùng volume dữ liệu phù hợp, message chưa ack được kỳ vọng tồn tại qua restart bình thường.
+Wait for the broker to restart, then run **ArtemisProbe receive**. Do the same for **classic**. Persistent messages can still be affected by TTL, policies, quotas, storage configuration, and failover mechanisms; in a lab with proper data volumes, unacknowledged messages are expected to survive a normal restart.
 
-| Lệnh | Tác động | Dữ liệu volume |
+| Command | Effect | Volume data |
 | --- | --- | --- |
-| **docker compose stop** | Dừng service | Giữ nguyên |
-| **docker compose start** | Khởi động service đã tạo | Giữ nguyên |
-| **docker compose restart artemis** | Restart Artemis | Giữ nguyên |
-| **docker compose down** | Xóa container và network Compose | **Giữ named volumes** |
-| **docker compose up -d** sau down | Tạo lại container dùng lại volumes của project | Dữ liệu cũ có thể được dùng lại |
-| **docker compose down -v** | Xóa cả named volumes do project quản lý | **Xóa dữ liệu broker của lab** |
+| **docker compose stop** | Stops services | Preserved |
+| **docker compose start** | Starts already-created services | Preserved |
+| **docker compose restart artemis** | Restarts Artemis | Preserved |
+| **docker compose down** | Removes Compose containers and network | **Preserves named volumes** |
+| **docker compose up -d** after down | Recreates containers reusing project volumes | Previous data can be reused |
+| **docker compose down -v** | Also deletes project-managed named volumes | **Deletes lab broker data** |
 
-Chỉ chạy **down -v** khi chủ động muốn **reset toàn bộ** message, journal và Artemis instance trong lab. Lệnh này có tính phá hủy dữ liệu; tránh áp dụng cho broker có dữ liệu cần giữ.
+Run **down -v** only when intentionally resetting **all** messages, journals, and the Artemis instance in the lab. This command is destructive to data; avoid running it on brokers with data you need to keep.
 
-### Cảnh báo quan trọng: thay mật khẩu nhưng volume cũ vẫn tồn tại
+### Important Warning: Changing Passwords While the Old Volume Still Exists
 
-Artemis image thường dùng **ARTEMIS_USER/PASSWORD** ở bước tạo broker instance ban đầu. Khi instance đã nằm trong volume **artemis-data**, đổi **.env** rồi chạy **up -d** không bảo đảm user/password trong instance được cập nhật. Hãy kiểm tra security files của instance và quy trình quản trị tài khoản tương ứng với release.
+The Artemis image typically uses **ARTEMIS_USER/PASSWORD** during initial broker instance creation. Once the instance resides in the **artemis-data** volume, changing **.env** and running **up -d** does not guarantee the user/password inside the instance is updated. Inspect the instance's security files and the account management procedure for your release.
 
-Với môi trường học **không có dữ liệu cần giữ**, có thể reset instance qua **down -v** rồi tạo lại; với môi trường thực tế, cần **thay đổi user/role/secret trong broker** theo đúng cơ chế của sản phẩm, đồng bộ client credentials và kiểm tra quyền truy cập. Xóa data volume để đổi password không phải quy trình vận hành chấp nhận được.
+In a learning environment **with no data worth keeping**, you can reset the instance via **down -v** and recreate it; in real environments, **update users/roles/secrets inside the broker** using the product's proper mechanism, synchronize client credentials, and verify permissions. Deleting a data volume to change a password is not an acceptable operational procedure.
 
-## 9. Acknowledgment, transaction, redelivery và DLQ trong lab
+## 9. Acknowledgment, Transactions, Redelivery, and DLQ in the Lab
 
-Hai ứng dụng probe dùng **transacted JMS session**. Khi **commit** hoàn tất sau receive, broker xem message đã được tiêu thụ trong session đó. Nếu consumer nhận message nhưng **rollback**, hoặc chết trước **commit**, message có thể được phát lại theo chính sách redelivery. Đây là điểm thiết yếu của giao tiếp bất đồng bộ đáng tin cậy.
+Both probe applications use a **transacted JMS session**. When **commit** completes after receive, the broker considers the message consumed in that session. If the consumer receives a message and **rolls back**, or crashes before **commit**, the message can be redelivered according to redelivery policy. This is fundamental to reliable asynchronous messaging.
 
-Thử thực hành:
+Hands-on trial:
 
-1. Gửi một event vào **lab.orders**.
-2. Trong code consumer, thay dòng **commit** ở nhánh nhận bằng **rollback** cho lần thử đầu.
-3. Chạy receive thêm một lần và quan sát khả năng nhận lại cùng **eventId**.
-4. Khôi phục commit sau khi kiểm tra; nếu message liên tục lỗi, giới hạn số lần thử và cấu hình DLQ.
+1. Send an event to **lab.orders**.
+2. In the consumer code, replace the **commit** line in the receive branch with **rollback** for the first attempt.
+3. Run receive one more time and observe receiving the same **eventId** again.
+4. Restore commit after testing; if a message repeatedly fails, limit attempts and configure a DLQ.
 
-**Không kết luận exactly-once** chỉ vì sau một lần commit queue về 0. Nếu transaction database đã commit nhưng JMS commit bị mất kết nối, broker có thể gửi lại. Trong ứng dụng thật, dùng **eventId** ổn định và lưu trạng thái xử lý trong DB cùng transaction với side effect; khi redelivery, nhận ra sự kiện đã xử lý rồi commit JMS mà không trừ kho/ghi tiền thêm lần nữa.
+**Do not conclude exactly-once** merely because the queue returns to 0 after a single commit. If a database transaction commits but the JMS commit drops due to connection loss, the broker may redeliver. In real applications, use a stable **eventId** and record processed state in the DB within the same transaction as side effects; upon redelivery, recognize the event was already processed and commit JMS without deducting inventory or charging twice.
 
-### Cấu hình minh họa trên Artemis
+### Sample Configuration on Artemis
 
-Đoạn XML sau minh họa chính sách ở **broker.xml** của Artemis; **không tự có hiệu lực chỉ bằng việc dán vào compose.yaml**. Khi tùy chỉnh, đặt nó **bên trong phần address-settings hiện hữu** theo cấu trúc XML của broker instance và bảo đảm dead-letter address/queue phù hợp đã tồn tại hoặc được tự tạo theo policy:
+The XML snippet below illustrates policy in Artemis's **broker.xml**; it **does not take effect merely by pasting it into compose.yaml**. When customizing, place it **inside the existing address-settings section** matching the broker instance's XML structure and ensure the corresponding dead-letter address/queue exists or is auto-created per policy:
 
 ~~~xml
 <address-setting match="lab.#">
@@ -568,19 +568,19 @@ Thử thực hành:
 </address-setting>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **redelivery-delay = 2000**: giãn 2 giây trước retry trong trường hợp áp dụng.
-- **redelivery-multiplier = 2.0**, **max-redelivery-delay = 30000**: tăng delay theo cấp số nhân tới giới hạn 30 giây.
-- **max-delivery-attempts = 5**: giới hạn số lần giao thất bại trước khi áp dụng DLQ policy.
-- **dead-letter-address = DLQ**: địa chỉ nhận các message đạt điều kiện dead-letter.
-- **expiry-address = ExpiryQueue**: nơi xử lý message hết hạn, khác với lỗi nghiệp vụ.
+- **redelivery-delay = 2000**: wait 2 seconds before retrying where applicable.
+- **redelivery-multiplier = 2.0**, **max-redelivery-delay = 30000**: increase delay exponentially up to a 30-second cap.
+- **max-delivery-attempts = 5**: limit failed delivery attempts before applying DLQ policy.
+- **dead-letter-address = DLQ**: address receiving messages that meet dead-letter criteria.
+- **expiry-address = ExpiryQueue**: destination for expired messages, distinct from business failures.
 
-Muốn dùng DLQ/expiry thực tế, phải kiểm tra binding/routing queue tương ứng, security permission, cơ chế tự tạo destination và khả năng quan sát trong console. Đừng ép message lỗi vô hạn quay về queue chính.
+To actually use DLQ/expiry, verify bindings/queue routing, security permissions, destination auto-creation, and console visibility. Never force failing messages to loop indefinitely back to the main queue.
 
-### Cấu hình client redelivery với ActiveMQ Classic
+### Client Redelivery Configuration with ActiveMQ Classic
 
-Với Classic, ví dụ tùy chỉnh **client-side redelivery policy** như sau (đặt ở phía tạo **ActiveMQConnectionFactory** trước khi tạo Connection):
+With Classic, an example of configuring **client-side redelivery policy** (set on **ActiveMQConnectionFactory** before creating a Connection) is:
 
 ~~~java
 org.apache.activemq.RedeliveryPolicy policy =
@@ -591,94 +591,94 @@ policy.setBackOffMultiplier(2.0);
 policy.setMaximumRedeliveries(4);
 ~~~
 
-Classic còn có **dead-letter strategy** ở broker trong chính sách destination; việc queue DLQ nào được chọn phụ thuộc cấu hình broker. Cần hiểu ranh giới: cài policy trên client Classic không tương đương với việc chỉnh **address-settings** của Artemis và không tự biến Classic thành Artemis.
+Classic also has a broker-side **dead-letter strategy** in destination policies; which DLQ queue is chosen depends on broker configuration. Understand the boundary: setting a client policy on Classic is not equivalent to editing Artemis's **address-settings**, nor does it turn Classic into Artemis.
 
-## 10. Bảo mật: tách tài khoản là điều kiện cần, chưa đủ
+## 10. Security: Separating Accounts Is Necessary, Not Sufficient
 
-Đây là lab chạy trên máy cá nhân; cấu hình publish đến **127.0.0.1** hạn chế kết nối từ mạng ngoài. Trong hệ thống thật, cần thêm các lớp bảo vệ:
+This is a lab running on a personal machine; binding published ports to **127.0.0.1** limits external network connections. In real systems, additional protection layers are required:
 
-- **Xác thực:** không chấp nhận anonymous nếu nghiệp vụ yêu cầu; không dùng mật khẩu ví dụ; đặt secret qua cơ chế quản lý secret thích hợp.
-- **Phân quyền:** producer chỉ được send destination cần thiết, consumer chỉ được consume queue của mình; operator/admin có quyền quản trị riêng. Chính sách xác thực thành công không đồng nghĩa user có quyền trên mọi queue.
-- **TLS:** URL **tcp://** trong bài chưa mã hóa lưu lượng. Với môi trường nhiều máy, cấu hình connector/acceptor TLS và dùng client truststore/keystore tương ứng; console cũng nên dùng HTTPS sau reverse proxy hoặc security của broker.
-- **Quản lý console:** hạn chế nguồn truy cập console, bảo vệ endpoint quản trị, không publish console ra Internet chỉ với mật khẩu đơn giản.
-- **Secret trong Compose:** biến environment có thể lộ qua một số lệnh kiểm tra cấu hình hoặc quyền Docker; không in **docker compose config** đầy đủ vào log công khai. Cân nhắc Docker secrets/secret manager theo khả năng từng image ở production.
-- **Lưu trữ và audit:** volume bền vững không thay thế backup/restore, disk quota, giám sát journal/paging, alert DLQ, retention và chính sách xử lý message chứa dữ liệu nhạy cảm.
+- **Authentication:** disallow anonymous access if business requirements demand it; do not use sample passwords; supply secrets via an appropriate secret management mechanism.
+- **Authorization:** producers should only send to required destinations, consumers should only consume from their own queues; operators/admins have separate administrative permissions. Successful authentication does not imply a user has access to every queue.
+- **TLS:** the **tcp://** URLs in this guide do not encrypt traffic. In multi-host environments, configure TLS connectors/acceptors and matching client truststores/keystores; the console should also sit behind HTTPS via a reverse proxy or broker security.
+- **Console management:** restrict console access sources, protect management endpoints, and never expose the console to the Internet with a simple password.
+- **Secrets in Compose:** environment variables can be exposed through certain inspection commands or Docker permissions; do not print full **docker compose config** output to public logs. Consider Docker secrets or a secret manager based on image capabilities in production.
+- **Storage and auditing:** persistent volumes do not replace backup/restore, disk quotas, journal/paging monitoring, DLQ alerts, retention, and policies for handling sensitive message payloads.
 
-Để tách **console user và JMS user trong Artemis**, cấu hình thêm role với nhóm quyền **send**, **consume**, **browse**, **manage**, **create/delete address/queue** phù hợp; quyền **manage** đặc biệt cần hạn chế. Với Classic, phân tách **ACTIVEMQ_WEB_*** và **ACTIVEMQ_CONNECTION_*** là bước đầu, nhưng broker authorization theo queue/topic vẫn phải được thiết kế nếu nhiều ứng dụng chia sẻ broker.
+To separate **console users and JMS users in Artemis**, configure additional roles with appropriate **send**, **consume**, **browse**, **manage**, and **create/delete address/queue** permissions; **manage** in particular should be tightly restricted. With Classic, separating **ACTIVEMQ_WEB_*** and **ACTIVEMQ_CONNECTION_*** is a start, but broker authorization per queue/topic must still be designed when multiple applications share a broker.
 
-## 11. Khắc phục lỗi theo triệu chứng
+## 11. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Cách khoanh vùng |
+| Symptom | Possible cause | How to isolate |
 | --- | --- | --- |
-| **port is already allocated / bind failed** | Cổng host 61616/61617/8161/8162 đã bị chiếm | **docker compose ps**, kiểm tra ứng dụng đang dùng cổng; đổi **cổng host** ở trái dấu **:** rồi cập nhật JMS_URL |
-| Classic lên nhưng Artemis không lên | Image pull lỗi, instance/volume hoặc quyền ghi lỗi | **docker compose logs --tail=100 artemis**, kiểm tra đường dẫn volume và phiên bản image |
-| **connection refused** tới 61617 | Artemis chưa sẵn sàng, port mapping sai, Docker Engine chưa chạy | **docker compose ps**, **Test-NetConnection**, xem log startup |
-| **Authentication failed** | Sai user/password, env chưa áp dụng, instance Artemis dùng credential cũ | Đối chiếu **.env**, kiểm tra login đúng broker và lifecycle volume; không xóa dữ liệu khi chưa hiểu |
-| Console 401/403 | Sai tài khoản quản trị hoặc role không đủ quyền | Thử credential web của đúng broker và kiểm tra cấu hình role/security |
-| Console 404 | Sai path hoặc biến thể image khác | Thử **/admin/** (Classic) hoặc **/console** (Artemis), kiểm tra log và tài liệu release |
-| Java lỗi **ClassNotFound** hoặc **NoSuchMethod** | Classpath JMS sai, trộn javax/jakarta, dependency không tương thích | Tách hai Maven project và kiểm tra client artifact/phiên bản |
-| Producer send được nhưng consumer không nhận | Đọc nhầm broker, destination sai, message chưa commit, TTL đã hết, thiếu quyền | In **JMS_URL** (không in password), tên queue, eventId; xem queue depth/in-flight/expiry |
-| Restart xong mất message | Dùng non-persistent, message đã ack/expired, mapping volume sai | Kiểm tra delivery mode, trạng thái ack, retention và mount path |
-| Queue liên tục tăng | Không có consumer hoặc consumer chậm/bị lỗi, prefetch cao, DB nghẽn | Quan sát consumer count, queue depth, oldest-message age, redelivery và resource |
-| Message không vào DLQ | Chưa cấu hình DLQ/attempts, sai binding, policy mặc định khác giả định | Kiểm tra config broker thực tế, delivery count và destination của DLQ |
+| **port is already allocated / bind failed** | Host port 61616/61617/8161/8162 is occupied | **docker compose ps**, check apps using the port; change the **host port** to the left of **:** and update `JMS_URL` |
+| Classic starts but Artemis does not | Image pull error, instance/volume or write permission error | **docker compose logs --tail=100 artemis**, verify volume path and image version |
+| **connection refused** to 61617 | Artemis not ready, wrong port mapping, Docker Engine not running | **docker compose ps**, **Test-NetConnection**, inspect startup logs |
+| **Authentication failed** | Wrong user/password, env not applied, Artemis instance still using old credentials | Check **.env**, verify logging into the right broker and volume lifecycle; do not delete data prematurely |
+| Console 401/403 | Wrong admin account or role lacks permissions | Try web credentials for the right broker and inspect role/security configuration |
+| Console 404 | Wrong path or different image variant | Try **/admin/** (Classic) or **/console** (Artemis), check logs and release docs |
+| Java **ClassNotFound** or **NoSuchMethod** | Wrong JMS classpath, mixing javax/jakarta, incompatible dependencies | Separate the two Maven projects and check client artifacts/versions |
+| Producer sends successfully but consumer receives nothing | Reading wrong broker, wrong destination, uncommitted message, expired TTL, missing permissions | Print **JMS_URL** (never print password), queue name, eventId; inspect queue depth/in-flight/expiry |
+| Message lost after restart | Sent non-persistent, already acked/expired, wrong volume mapping | Check delivery mode, ack status, retention, and mount path |
+| Queue keeps growing | No consumer or slow/failing consumer, high prefetch, DB bottleneck | Observe consumer count, queue depth, oldest-message age, redelivery, and resources |
+| Message not entering DLQ | DLQ/attempts not configured, wrong binding, default policy differs from assumption | Inspect actual broker config, delivery count, and DLQ destination |
 
-Khi debug, luôn ghi rõ **broker nào**, **host hay container**, **cổng nào**, **user nào** (không ghi password), **queue/topic nào** và **eventId nào**. Những thông tin này thường chỉ ra nguyên nhân nhanh hơn việc thay đổi ngẫu nhiên cấu hình.
+When debugging, always note **which broker**, **host or container**, **which port**, **which user** (never record passwords), **which queue/topic**, and **which eventId**. These details typically pinpoint the cause faster than randomly changing configuration.
 
-### Ba lỗi dễ nhầm nhất
+### Three Most Common Pitfalls
 
-**Nhầm host port với container port:** trong Compose, **61617:61616** nghĩa là Java trên host dùng **61617**, Java trong cùng Docker network dùng **61616** với hostname **artemis**.
+**Confusing host port with container port:** in Compose, **61617:61616** means Java on the host uses **61617**, whereas Java on the same Docker network uses **61616** with hostname **artemis**.
 
-**Nhầm tài khoản JMS với tài khoản console:** Classic có thể cấp hai bộ credential riêng. Đăng nhập console thành công không chứng minh **classic_app** có quyền consume queue; phải thử với client JMS thực sự.
+**Confusing JMS accounts with console accounts:** Classic can provision two separate credential sets. Logging into the console successfully does not prove **classic_app** has permission to consume a queue; test with an actual JMS client.
 
-**Nhầm container up với message xử lý xong:** broker đang chạy chỉ cho biết tiến trình còn hoạt động. Hãy xác thực gửi, nhận, commit, idempotency và redelivery bằng bài thử đầu cuối.
+**Confusing container up with message processed:** a running broker only shows the process is alive. Verify end-to-end sending, receiving, committing, idempotency, and redelivery.
 
-## 12. Bài tập mở rộng và tiêu chí nghiệm thu
+## 12. Extension Exercises and Acceptance Criteria
 
-### Bài tập A — Gửi mỗi broker một thông điệp riêng
+### Exercise A — Send a Distinct Message to Each Broker
 
-Gửi **OrderPlaced:ORD-2002** tới Classic và **OrderPlaced:ORD-1001** tới Artemis. Mở cả hai console, xác nhận queue **lab.orders** xuất hiện trên từng broker. Nhận từng message với đúng ứng dụng. Giải thích vì sao eventId và queue name có thể giống nhau nhưng message không bị trộn giữa hai broker.
+Send **OrderPlaced:ORD-2002** to Classic and **OrderPlaced:ORD-1001** to Artemis. Open both consoles and confirm queue **lab.orders** appears on each broker. Receive each message with the matching application. Explain why the eventId and queue name can be identical while messages are not mixed between the two brokers.
 
-### Bài tập B — Thử sai mật khẩu
+### Exercise B — Test an Incorrect Password
 
-Đổi tạm **JMS_PASSWORD** trong shell thành mật khẩu của broker kia rồi thử **send**. Xác nhận client bị từ chối, ghi nhận lỗi ở log và khôi phục secret. Nếu vẫn gửi thành công, cần kiểm tra anonymous authentication, default account hoặc credential config còn cũ, không nên xem bài tập là đã đạt.
+Temporarily change **JMS_PASSWORD** in your shell to the other broker's password and try **send**. Confirm the client is rejected, record the error in logs, and restore the secret. If sending still succeeds, check anonymous authentication, default accounts, or stale credential configs; do not consider the exercise passed.
 
-### Bài tập C — Chứng minh persistence
+### Exercise C — Prove Persistence
 
-Gửi message ở mode **PERSISTENT**, đừng chạy receive, restart đúng broker rồi nhận lại. Nêu khác biệt giữa **docker compose restart**, **down** và **down -v**. Nếu kết quả khác kỳ vọng, kiểm tra journal/volume/TTL/policy thay vì tự động kết luận broker lỗi.
+Send a message in **PERSISTENT** mode, do not run receive, restart the right broker, and then receive it. State the differences between **docker compose restart**, **down**, and **down -v**. If results differ from expectations, check journals/volumes/TTL/policies rather than assuming a broker bug.
 
-### Bài tập D — Redelivery và DLQ
+### Exercise D — Redelivery and DLQ
 
-Sửa consumer để rollback một message cố định, cấu hình policy có retry delay và giới hạn attempts trên môi trường lab, quan sát **JMSRedelivered**/**JMSXDeliveryCount** khi provider cung cấp. Sau ngưỡng, kiểm tra DLQ và đề xuất thủ tục sửa dữ liệu/replay. Khi kiểm thử, tránh vòng lặp rollback quá nhanh làm đầy log hoặc CPU.
+Modify the consumer to roll back a specific message, configure a policy with retry delay and attempt limit in the lab environment, and observe **JMSRedelivered**/**JMSXDeliveryCount** where provided by the broker. After the threshold, inspect the DLQ and propose a data-fix/replay procedure. While testing, avoid tight rollback loops that flood logs or CPU.
 
-| Tiêu chí | Cách kiểm chứng | Đạt khi |
+| Criterion | How to verify | Passes when |
 | --- | --- | --- |
-| Hai broker chạy song song | **docker compose ps** và logs | Cả hai khởi động bình thường, không xung đột cổng |
-| Cổng tách biệt | Test-NetConnection và URL console | 61616/8161 trỏ Classic; 61617/8162 trỏ Artemis |
-| Credential tách biệt | Đăng nhập console và probe đúng/sai user | Đúng broker thành công; sai credential bị từ chối |
-| Messaging hoạt động | ArtemisProbe và ClassicProbe | Gửi và nhận được eventId/payload trên đúng queue |
-| JMS transaction hoạt động | Nhánh send/receive gọi commit | Message được ack sau xử lý thành công |
-| Persistence hoạt động | Gửi, restart, nhận lại | Message persistent chưa ack vẫn có thể nhận sau restart |
-| Biết ứng phó sự cố | Thử rollback và xem DLQ | Giải thích được redelivery, backoff và ngưỡng retry |
-| Hiểu giới hạn bảo mật | Kiểm tra endpoint localhost, TLS, role | Không đánh đồng user/password với phân quyền và mã hóa |
+| Both brokers run side by side | **docker compose ps** and logs | Both start cleanly with no port conflicts |
+| Isolated ports | Test-NetConnection and console URLs | 61616/8161 point to Classic; 61617/8162 point to Artemis |
+| Isolated credentials | Console login and valid/invalid user probes | Right broker succeeds; wrong credentials are rejected |
+| Messaging works | ArtemisProbe and ClassicProbe | EventId/payload sent and received on the right queue |
+| JMS transaction works | Send/receive branches call commit | Message acknowledged after successful processing |
+| Persistence works | Send, restart, receive again | Unacknowledged persistent message can still be received after restart |
+| Incident handling | Rollback test and DLQ inspection | Can explain redelivery, backoff, and retry threshold |
+| Understand security limits | Inspect localhost endpoints, TLS, roles | Does not equate username/password with authorization and encryption |
 
-## 13. Dừng lab và những điều cần ghi nhớ
+## 13. Stopping the Lab and Key Takeaways
 
-Dừng container nhưng giữ dữ liệu:
+Stop containers while keeping data:
 
 ~~~powershell
 docker compose stop
 ~~~
 
-Xóa container/network Compose, **giữ named volumes**:
+Remove Compose containers and network while **preserving named volumes**:
 
 ~~~powershell
 docker compose down
 ~~~
 
-Chỉ khi dữ liệu lab không còn cần thiết và muốn xóa hoàn toàn instance thử nghiệm:
+Only when lab data is no longer needed and you want to completely delete the test instances:
 
 ~~~powershell
 docker compose down -v
 ~~~
 
-Lab đã thiết lập **hai môi trường ActiveMQ tách biệt** để kiểm chứng **queue, routing, producer/consumer Java, JMS acknowledgment/transaction, redelivery/DLQ và bảo mật kết nối**. Hãy giữ rõ ba ranh giới: **port được publish trên host** khác với **port nội bộ container**; **credential của Classic** khác với **credential của Artemis**; và **broker đã nhận message** khác với **consumer đã xử lý và xác nhận thành công**. Khi chuyển từ thử nghiệm sang vận hành, cần bổ sung pin version, TLS, RBAC, kiểm thử failover, giám sát backlog/DLQ và kiểm soát side effect bằng idempotency.
+This lab established **two isolated ActiveMQ environments** to verify **queues, routing, Java producers/consumers, JMS acknowledgment/transactions, redelivery/DLQs, and connection security**. Keep three boundaries clear: **host-published ports** differ from **internal container ports**; **Classic credentials** differ from **Artemis credentials**; and **broker received the message** differs from **consumer processed and acknowledged successfully**. Moving from lab experiments to operations requires adding version pinning, TLS, RBAC, failover testing, backlog/DLQ monitoring, and side-effect control via idempotency.

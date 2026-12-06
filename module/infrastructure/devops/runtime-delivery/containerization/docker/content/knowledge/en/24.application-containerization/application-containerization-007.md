@@ -1,122 +1,122 @@
-# Phân biệt chế độ phát triển có gắn mã nguồn với image triển khai
+# Distinguishing Source-Mounted Development Mode from Deployment Images
 
-## 1. Cùng một ứng dụng, hai cách đưa mã vào container
+## 1. One Application, Two Ways to Put Code into a Container
 
-Khi container hóa ứng dụng, một câu hỏi nền tảng là: **container nhận mã nguồn từ đâu?** Trong quá trình phát triển, lập trình viên thường muốn sửa file ở IDE và thấy ứng dụng cập nhật ngay, không phải build lại image sau mỗi thay đổi. Khi triển khai, hệ thống lại cần một artifact được xây dựng, kiểm thử, version hóa và phát hành theo quy trình; source code trên máy người triển khai **không nên vô tình thay đổi hành vi của ứng dụng đang chạy**.
+When containerizing an application, a foundational question is: **where does the container get its source code?** During development, engineers want to edit a file in their IDE and see updates immediately without rebuilding an image on every keystroke. At deployment time, systems need a built, tested, versioned, and governed artifact; source files on a deployer's machine **must never accidentally alter running application behavior**.
 
-Hai mô hình thường gặp:
+Two common models emerge:
 
-- **Chế độ phát triển có gắn mã nguồn (development bind mount):** Mã nằm trên filesystem của máy phát triển, được gắn vào container tại runtime qua **bind mount**. Ứng dụng hoặc công cụ watcher/hot reload có thể đọc thay đổi từ host. Image thường đóng vai trò môi trường runtime + công cụ phát triển.
-- **Image triển khai (deployment image):** Mã ứng dụng/artifact đã được đưa **vào image trong giai đoạn build** bằng `COPY`/`ADD` hoặc lấy từ một build stage. Container được tạo từ image cụ thể; sửa source ngoài host **không tự sửa** filesystem image. Để thay version mã, cần build/publish image mới và thay container theo quy trình triển khai.
+- **Source-mounted development mode (development bind mount):** Code lives on the developer machine's filesystem and is mounted into the container at runtime via a **bind mount**. The app or a file watcher / hot reloader picks up host edits. The image mainly provides the runtime and development tooling.
+- **Deployment image:** Application code and compiled artifacts are baked **into the image at build time** using `COPY`/`ADD` or copied from a build stage. Containers run from that specific image; editing host source **never changes** the image's filesystem. To ship a new version, build and publish a new image, then replace containers through the deployment workflow.
 
-Sự khác biệt không phải “dev dùng Docker còn production không dùng Docker”; **cả hai đều chạy Docker**. Khác biệt nằm ở **nguồn cung cấp mã**, **thời điểm thay đổi có hiệu lực**, **khả năng tái lập** và **mức ràng buộc vào máy chủ**.
+The difference is not "dev uses Docker while production does not"; **both run Docker**. The difference lies in **where code originates**, **when changes take effect**, **reproducibility**, and **host coupling**.
 
 ```mermaid
 flowchart LR
-    subgraph Dev["Phát triển: bind source"]
-        HostCode["Host filesystem\nsrc/server.js"] -->|bind mount tại runtime| DevContainer["Dev container\nnode --watch"]
-        DevContainer --> App1["Ứng dụng dev"]
+    subgraph Dev["Development: bind source"]
+        HostCode["Host filesystem\nsrc/server.js"] -->|bind mount at runtime| DevContainer["Dev container\nnode --watch"]
+        DevContainer --> App1["Dev app"]
     end
-    subgraph Deploy["Triển khai: mã được đóng gói"]
-        Source["Source + Dockerfile"] -->|docker build| Image["Image có mã\nvà runtime"]
-        Image -->|push/pull hoặc local run| DeployContainer["Deploy container\nnode src/server.js"]
-        DeployContainer --> App2["Ứng dụng deploy"]
+    subgraph Deploy["Deployment: packaged code"]
+        Source["Source + Dockerfile"] -->|docker build| Image["Image with code\nand runtime"]
+        Image -->|push/pull or local run| DeployContainer["Deploy container\nnode src/server.js"]
+        DeployContainer --> App2["Deployed app"]
     end
 ```
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, chủ đề này kết nối Docker Engine, Dockerfile, BuildKit, image layers, volumes, networking và Compose. Hiểu đúng sẽ giúp bạn tối ưu vòng lặp phát triển, tránh deploy phụ thuộc vào source directory trên host, kiểm soát artifact/image provenance và chẩn đoán lỗi khi một mount vô tình che khuất mã đã build.
+In module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, this topic ties together Docker Engine, Dockerfiles, BuildKit, image layers, volumes, networking, and Compose. Mastering it streamlines your inner dev loop, prevents deployments from depending on host source folders, preserves image provenance, and helps diagnose mounts shadowing built artifacts.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích sự khác biệt giữa **bind-mount source at runtime** và **COPY source into image at build time**.
-2. Biết khi nào source thay đổi có hiệu lực ngay, khi nào cần reload/restart hoặc rebuild/recreate.
-3. Phân biệt **hot reload**, **file sync**, **image rebuild**, **container restart** và **container recreate**.
-4. Viết Dockerfile để tạo một image triển khai chứa ứng dụng và Compose file cho development có bind mount.
-5. Tự chạy lab cùng một HTTP service trong hai chế độ, chứng minh bằng HTTP response, `docker inspect` và build logs.
-6. Tránh bind mount vô tình che `node_modules`, compiled output hay cấu hình có sẵn trong image.
-7. Xử lý các lỗi permissions, đồng bộ file, file watcher, build cache, project path và remote Docker Engine.
-8. Thiết kế workflow phát triển–CI–deployment tách bạch, có kiểm soát secrets, dữ liệu bền vững, image tags/digests và rollback.
+1. Explain the difference between **bind-mounting source at runtime** and **`COPY`ing source into an image at build time**.
+2. Know when source edits take effect immediately versus when reload, restart, or rebuild/recreate is required.
+3. Distinguish **hot reload**, **file sync**, **image rebuild**, **container restart**, and **container recreation**.
+4. Write a Dockerfile producing a self-contained deployment image alongside a Compose file for bind-mounted development.
+5. Run a lab with one HTTP service in both modes, proving the difference via HTTP responses, `docker inspect`, and build logs.
+6. Prevent bind mounts from shadowing image-installed `node_modules`, compiled outputs, or configs.
+7. Troubleshoot permissions, file-sync delays, file watchers, build caches, project paths, and remote Docker Engines.
+8. Design a clean dev–CI–deployment workflow governing secrets, persistent state, tags/digests, and rollbacks.
 
-> **Phạm vi:** Ví dụ dùng Docker Engine với Linux containers, Docker Compose v2, Node.js 22 để có file watcher built-in và shell POSIX. Node.js chỉ đóng vai trò ví dụ dễ chạy; nguyên tắc tương tự cho Java/Spring Boot, Go, Python, .NET hoặc frontend bundlers. Không thực thi lệnh Docker trên host khi soạn bài; các bước dưới đây dành cho môi trường lab được phép.
+> **Scope:** Examples use Docker Engine with Linux containers, Docker Compose v2, Node.js 22 for its built-in file watcher, and POSIX shells. Node.js merely serves as an accessible runnable example; the same principles apply to Java/Spring Boot, Go, Python, .NET, and frontend bundlers. No Docker commands were run against the workspace host while authoring; run the steps below only in an authorized lab environment.
 
-## 2. So sánh hai mô hình bằng các thuộc tính vận hành
+## 2. Comparing the Two Models by Operational Properties
 
-| Thuộc tính | Development: gắn mã nguồn | Deployment: chạy image đã đóng gói |
+| Property | Development: Source Bind-Mounted | Deployment: Packaged Image |
 | --- | --- | --- |
-| Nguồn mã ứng dụng ở runtime | File/directory **trên host** qua bind mount | File/compiled artifact **bên trong image** |
-| Thời điểm đưa mã vào container | Lúc tạo container, qua `volumes`/`mounts` | Lúc `docker build` hoặc BuildKit build |
-| Sửa file trên máy phát triển | Container thường nhìn thấy file mới; app cần reload để nhận | Không ảnh hưởng code trong image đã build |
-| Cần build lại sau mỗi edit? | Thường **không**, nếu chỉ sửa file được bind và watcher hỗ trợ | **Có** để tạo release artifact mới |
-| Khả năng tái lập | Phụ thuộc trạng thái source trên host, watcher và runtime | Cao hơn khi image digest, config, architecture và dependencies được cố định |
-| Chia sẻ qua registry | Không thể push bind mount như một phần image | Image có thể tag/push/pull qua registry |
-| Điểm nhạy bảo mật | Host file access, source/secrets exposure qua mount, dev tools | Artifact provenance, vulnerability scanning, runtime privileges |
-| Mức phụ thuộc host filesystem | Cao: đường dẫn, permissions, tốc độ file sharing | Thường thấp với **mã ứng dụng**; volumes vẫn dùng cho dữ liệu |
-| Runtime command | Watch/reload/dev server, debugger theo nhu cầu | Foreground server hoặc compiled binary ổn định |
-| Debug | Mã từ IDE gắn trực tiếp; loop thay đổi nhanh | Bám vào image build, log/trace/metrics; thay code qua release mới |
-| Phù hợp | Máy cá nhân, devcontainer, một số integration test | CI release, staging, production, môi trường yêu cầu kiểm soát artifacts |
+| Runtime code source | Host files/directories via bind mount | Files/compiled artifacts **inside the image** |
+| When code enters container | At container creation via `volumes`/`mounts` | During `docker build` / BuildKit build |
+| Editing a host file | Container usually sees new file; app must reload to use it | Does not alter code inside already-built images |
+| Rebuild after every edit? | Usually **no**, for watched bound files | **Yes**, to produce a new release artifact |
+| Reproducibility | Depends on host source state, watcher, and runtime | Higher when image digest, config, arch, and dependencies are pinned |
+| Sharing via registry | Cannot push a bind mount as part of an image | Image can be tagged, pushed, and pulled via registries |
+| Security concerns | Host file access, source/secrets exposure via mounts, dev tools | Artifact provenance, vulnerability scanning, runtime privileges |
+| Host filesystem coupling | High: paths, permissions, file-sharing speed | Low for **application code**; volumes still hold durable data |
+| Runtime command | Watch/reload/dev server, debugger as needed | Foreground production server or compiled binary |
+| Debugging | Direct IDE edits; fast iteration loop | Tied to built image, logs/traces/metrics; code changes go through new releases |
+| Best suited for | Local machines, devcontainers, certain integration tests | CI releases, staging, production, governed environments |
 
-**Không phải mọi môi trường production đều bất biến tuyệt đối.** Container triển khai vẫn có thể dùng volumes cho dữ liệu, certificates, logs, config hoặc cache; biến môi trường/secrets cũng thay đổi theo deployment. Điểm cốt lõi ở đây là **mã ứng dụng được phát hành như một phần của image**, không phụ thuộc một thư mục source có thể thay tùy ý trên host.
+**Not everything in production is strictly immutable.** Deployed containers still mount volumes for data, certificates, logs, configs, or caches, and environment variables/secrets vary per target. The crucial point is that **application code is released as part of the image**, independent of mutable host source directories.
 
-### 2.1. Một thay đổi source đi theo đường nào?
+### 2.1. How Does a Source Edit Propagate?
 
-**Với bind mount:**
-
-```text
-Sửa src/server.js trên host
-  -> Docker bind mount làm nội dung mới xuất hiện tại /app/src/server.js
-  -> file watcher phát hiện thay đổi (nếu có)
-  -> watcher restart/reload process/module
-  -> request mới có thể trả phiên bản mã mới
-```
-
-**Với deployment image:**
+**With a bind mount:**
 
 ```text
-Sửa src/server.js trong repository
-  -> docker build / CI build lại artifact
-  -> build mới có image ID/digest tương ứng
-  -> push/pull hoặc chọn image mới
-  -> recreate/rollout container từ image mới
-  -> request tới instance mới chạy mã mới
+Edit src/server.js on host
+  -> Docker bind mount exposes updated file at /app/src/server.js
+  -> file watcher detects change (if running)
+  -> watcher restarts/reloads process or module
+  -> subsequent requests hit updated code
 ```
 
-Điều thường bị nhầm: **file bên trong bind mount thay đổi** chưa chắc application code đã được nạp lại. Một process Node/Python/Java có thể giữ mã cũ trong memory cho tới khi watcher reload, JVM hỗ trợ hotswap hoặc process được restart. `docker compose restart` cũng **không build image mới**, nhưng khi source được bind, restart có thể khiến process đọc lại file mới.
+**With a deployment image:**
 
-### 2.2. Bind mount không phải một image layer
+```text
+Edit src/server.js in repository
+  -> docker build / CI rebuilds artifact
+  -> new build produces corresponding image ID/digest
+  -> push/pull or select new image
+  -> recreate/roll out container from new image
+  -> requests to new instances run updated code
+```
 
-Một mount hoạt động trong **filesystem view của container đang chạy**. Nó không thay image trên đĩa và không tạo ra một layer image mới. Nếu chạy:
+Common confusion: **seeing a modified file inside a bind mount** does not mean running code has reloaded. Node, Python, or Java processes keep loaded modules in memory until a watcher reloads, JVM hotswap applies, or the process restarts. Likewise, `docker compose restart` **does not rebuild images**, though under a bind mount it can cause the process to reread modified host files.
+
+### 2.2. A Bind Mount Is Not an Image Layer
+
+A mount operates on **the running container's filesystem view**. It neither modifies the image on disk nor creates an image layer. If you inspect:
 
 ```bash
 docker image inspect myapp:dev
 docker inspect --format '{{json .Mounts}}' TEN_CONTAINER_ID
 ```
 
-thì `docker image inspect` mô tả image metadata, còn `.Mounts` thuộc container instance. Mã file host qua bind mount không tự được gửi lên registry khi `docker push myapp:dev`.
+`docker image inspect` describes image metadata, whereas `.Mounts` belongs to a container instance. Host files attached by bind mount are never uploaded when you `docker push myapp:dev`.
 
-Ngược lại, `COPY src/ /app/src/` trong Dockerfile đưa content vào build output. `docker image history` có thể giúp quan sát các build steps, nhưng để kiểm chứng mã thực tế nên đối chiếu build inputs, image digest/SBOM/provenance và chạy smoke test, không suy chỉ từ chuỗi history.
+Conversely, `COPY src/ /app/src/` in a Dockerfile bakes files into the build output. `docker image history` shows build steps, yet verifying actual code requires checking build inputs, image digests, SBOM/provenance, and running smoke tests rather than trusting history strings alone.
 
-### 2.3. “Không bind source” không có nghĩa “không mount gì cả”
+### 2.3. "Do Not Bind Source" Does Not Mean "Mount Nothing at All"
 
-Một deployment image có thể vẫn cần:
+A deployment container may still require:
 
-- Named volume tại `/var/lib/app` cho database, uploads hoặc state.
-- File secrets tại `/run/secrets` từ secret manager/Compose secrets.
-- Bind mount **chỉ đọc** cho một file cấu hình được quản trị nếu kiến trúc yêu cầu.
-- Tmpfs tại `/tmp` cho file tạm.
-- Network ports, env vars, logging, resource limits và healthchecks.
+- Named volumes at `/var/lib/app` for databases, uploads, or state.
+- Secret files at `/run/secrets` from a secret manager or Compose secrets.
+- **Read-only** bind mounts for externally managed config files when architecture dictates.
+- Tmpfs at `/tmp` for ephemeral scratch files.
+- Network ports, env vars, logging, resource limits, and healthchecks.
 
-Đừng gộp “source code” với “dữ liệu cần lưu”. **Không bake database data, private keys hoặc file upload người dùng vào image chỉ vì image triển khai cần độc lập source.**
+Never conflate "source code" with "persistent data." **Never bake database files, private keys, or user uploads into an image simply because deployment images avoid source bind mounts.**
 
-## 3. Development bind mount: file được nhìn thấy thế nào?
+## 3. Development Bind Mounts: How Files Become Visible
 
-### 3.1. Bind thư mục source bằng Docker CLI
+### 3.1. Bind-Mounting Source via Docker CLI
 
-Ví dụ container chạy Node.js, source trên máy phát triển ở `./src` và được mount vào `/app/src`:
+Suppose a Node.js container mounts host `./src` to `/app/src`:
 
 ```bash
-# Chỉ minh họa cú pháp; phải có ./src/server.js để chạy được.
+# Syntax illustration only; ./src/server.js must exist to run.
 docker run --rm \
   --name dev-sample \
   --mount type=bind,src="$PWD/src",dst=/app/src,readonly \
@@ -126,20 +126,20 @@ docker run --rm \
   node --watch src/server.js
 ```
 
-Ý nghĩa:
+Breakdown:
 
-- `--mount type=bind`: yêu cầu Docker gắn filesystem path của **Docker host**.
-- `src="$PWD/src"`: source directory trên host trong shell POSIX.
-- `dst=/app/src`: path mà process **bên trong container** đọc.
-- `readonly`: process trong container không thể ghi ngược qua mount; người dùng host vẫn sửa file từ IDE được.
-- `node --watch`: Node watcher được yêu cầu restart/reload process khi file được theo dõi thay đổi; khả năng bắt filesystem events phụ thuộc môi trường.
-- `-p 127.0.0.1:18086:8080`: publish từ host IPv4 loopback tới container port 8080, **không liên quan trực tiếp tới source mount**.
+- `--mount type=bind`: attaches a **Docker host** filesystem path.
+- `src="$PWD/src"`: host source directory in a POSIX shell.
+- `dst=/app/src`: path read **inside the container**.
+- `readonly`: prevents container processes from writing back to host files while your IDE edits normally.
+- `node --watch`: asks Node's watcher to restart/reload on watched file edits; filesystem event delivery depends on environment.
+- `-p 127.0.0.1:18086:8080`: binds host IPv4 loopback to container port 8080, **unrelated to source mounting**.
 
-Đây là **mẫu lệnh minh họa**, lab hoàn chỉnh dùng Compose ở các mục sau. Trên PowerShell/Windows, cách viết đường dẫn host khác và Docker Desktop có cơ chế chia sẻ folder/VM riêng. Với Docker daemon **remote**, `src` phải giải quyết được trên daemon host; không tự gửi source laptop sang server remote như `docker build` gửi build context.
+This is a **sample command**; the full lab uses Compose below. On PowerShell/Windows, host path syntax differs, and Docker Desktop adds VM folder sharing. With a **remote** Docker daemon, `src` resolves on the daemon host—unlike `docker build`, it does not upload laptop folders to the server.
 
-### 3.2. Host và container nhìn cùng một cây file, nhưng quyền khác nhau
+### 3.2. Host and Container See the Same Tree, Under Different Permissions
 
-Từ host:
+On the host:
 
 ```text
 project/
@@ -147,7 +147,7 @@ project/
     server.js
 ```
 
-Từ container có mount `./src:/app/src`:
+Inside the container with `./src:/app/src`:
 
 ```text
 /app/
@@ -155,20 +155,20 @@ Từ container có mount `./src:/app/src`:
     server.js
 ```
 
-Đọc nội dung file qua bind mount có thể gần như tức thì, nhưng thay đổi trên Docker Desktop qua file sharing/VM có thể có độ trễ hoặc cơ chế filesystem events khác native Linux. Một watcher không bắt thay đổi **không có nghĩa Docker đã copy mã vào image**; cần kiểm tra mount, process watcher và file contents.
+File edits via bind mounts can appear nearly instantly, though Docker Desktop VM sharing can introduce latency or differing filesystem notifications compared to native Linux. A watcher missing an event **does not mean Docker copied the code into an image**; inspect mounts, watcher status, and actual file contents.
 
-**Quyền thực thi:** Container user khác user trên host. Bind mount có thể bị `Permission denied` hoặc làm file do container tạo bị root-owned trên host. Trong development nên cân nhắc UID/GID mapping, container user không phải root và quyền filesystem phù hợp. Tránh giải pháp `chmod -R 777`, `privileged` hoặc mount cả thư mục cá nhân để “sửa nhanh”.
+**Permissions:** Container users differ from host users. Bind mounts can hit `Permission denied` or leave container-created host files owned by root. In development, align UID/GID mappings, run non-root container users, and set clean filesystem permissions. Avoid `chmod -R 777`, `--privileged`, or mounting your entire home directory "for convenience."
 
-### 3.3. Bind source có thể che khuất file đã COPY sẵn trong image
+### 3.3. Binding Source Shadows Files Already Copied into the Image
 
-Nếu Dockerfile đã có:
+If a Dockerfile has:
 
 ```dockerfile
 WORKDIR /app
 COPY src/ ./src/
 ```
 
-nhưng bạn khởi chạy container với:
+yet you start the container with:
 
 ```yaml
 services:
@@ -178,20 +178,20 @@ services:
       - "./src:/app/src"
 ```
 
-thì trong container **nội dung từ host `./src` che đường dẫn `/app/src` có sẵn trong image**. Không có phép merge “image source + host source” tự động.
+then inside the container **host `./src` completely shadows `/app/src` from the image**. There is no automatic merge of "image source + host source."
 
-Hệ quả:
+Consequences:
 
-- Image build đã có `/app/src/server.js` bản A, host `./src/server.js` bản B → process nhìn bản B khi mount có hiệu lực.
-- Host source thiếu file được image COPY → process có thể lỗi `MODULE_NOT_FOUND`/`FileNotFoundError`.
-- Mount nhầm thư mục project con vào path runtime → app đang chạy mã không giống artifact đã test.
-- Dùng `docker image inspect` để “kiểm tra mã đang chạy” có thể gây nhầm nếu runtime có bind mount source.
+- Image built with `/app/src/server.js` version A while host holds version B → process sees version B.
+- Host directory missing a file copied at build time → process fails with `MODULE_NOT_FOUND` / `FileNotFoundError`.
+- Mounting the wrong subdirectory onto the runtime path → app runs code different from the tested artifact.
+- Running `docker image inspect` to "verify running code" misleads you if a bind mount overrides it at runtime.
 
-Khi debugging, luôn kiểm tra **đường dẫn mà process thực sự đọc**, `docker inspect .Mounts` và lệnh chạy hiện tại.
+When debugging, inspect **the exact path read by the process**, `docker inspect .Mounts`, and the active launch command.
 
-### 3.4. Vì sao mount nguyên repository thường gây lỗi `node_modules`?
+### 3.4. Why Mounting the Entire Repository Breaks `node_modules`
 
-Một ứng dụng Node.js có `node_modules` được cài **bên trong image**:
+Suppose a Node.js app installs `node_modules` **inside the image**:
 
 ```dockerfile
 WORKDIR /app
@@ -200,7 +200,7 @@ RUN npm ci
 COPY . .
 ```
 
-Nếu Compose bind **toàn bộ source root**:
+If Compose mounts **the whole repo root**:
 
 ```yaml
 services:
@@ -210,40 +210,40 @@ services:
       - ".:/app"
 ```
 
-thì mount `.:/app` **che cả `/app/node_modules`** vốn đã cài trong image. Nếu host không có `node_modules`, ứng dụng lỗi thiếu module. Nếu host có modules từ macOS/Windows, native binaries có thể không tương thích Linux container.
+then `.:/app` **hides `/app/node_modules`** installed inside the image. If the host has no `node_modules`, module imports fail. If the host has macOS/Windows `node_modules`, native binaries fail inside a Linux container.
 
-Các chiến lược đúng tùy stack:
+Clean solutions by stack:
 
-1. **Chỉ mount thư mục cần sửa**, ví dụ `./src:/app/src:ro`, để `/app/node_modules` của image không bị che.
-2. Nếu bắt buộc mount root, quản lý `node_modules` bằng một named/anonymous volume riêng tại `/app/node_modules` và **cài dependencies trong đúng môi trường container**. Cẩn thận chuyện volume cũ giữ dependency stale khi lockfile đổi.
-3. Với công cụ hỗ trợ, dùng Compose `develop.watch` để sync riêng source files và rebuild khi lockfile/Dockerfile đổi; tránh bind rộng trong trường hợp không cần.
-4. Thiết kế Dockerfile dev riêng nếu cần compiler/debugger/hot-reload stack khác release.
+1. **Mount only editable source folders**, e.g., `./src:/app/src:ro`, leaving image `/app/node_modules` uncovered.
+2. If you must mount the root, isolate `/app/node_modules` in its own named/anonymous volume and **install dependencies inside the matching container environment** (watch out for stale volumes when lockfiles change).
+3. Where supported, use Compose `develop.watch` to sync source files selectively and trigger rebuilds on lockfile/Dockerfile edits rather than broad mounts.
+4. Use a dedicated dev Dockerfile target if compilers, debuggers, or hot-reload tools differ from release.
 
-Không nên dùng `npm install` không kiểm soát trên host rồi copy node_modules đó sang Linux deployment image. Ưu tiên lockfile và install bước build phù hợp với OS/CPU architecture.
+Avoid running `npm install` arbitrarily on macOS/Windows hosts and copying `node_modules` into Linux deployment images. Prefer lockfiles and in-build installation matching target OS/CPU architecture.
 
-### 3.5. Named volume dành cho state, không thay thế image phát hành
+### 3.5. Named Volumes Are for State, Not Releasing Code
 
-Với dev local, một named volume có thể giữ dữ liệu của database khi container recreate, trong khi source vẫn bind từ host. Với deployment, named volume vẫn có thể được dùng **như trước**. Hai cơ chế độc lập:
+In local dev, a named volume can preserve database state across container recreations while source is bind-mounted from the host. In deployment, named volumes continue serving **data state**. The two mechanisms are orthogonal:
 
 ```yaml
 services:
   app:
     image: example/app:1.0
     volumes:
-      - "./src:/app/src:ro"   # Development source
+      - "./src:/app/src:ro"     # Development source
       - "app-data:/var/lib/app" # Persistent state
 
 volumes:
   app-data:
 ```
 
-Ví dụ này chỉ minh họa mounts, không phải production service chạy được nguyên văn. Đừng vô ý xóa `app-data` bằng `docker compose down -v` khi chỉ muốn cập nhật source/image.
+This snippet illustrates mount separation rather than a runnable production service. Avoid accidentally wiping `app-data` with `docker compose down -v` when you only intended to update code or images.
 
-## 4. Image triển khai: đóng gói artifact trước khi chạy
+## 4. Deployment Images: Packaging Artifacts Before Running
 
-### 4.1. Image là kết quả build, không phải source folder được gắn vào runtime
+### 4.1. An Image Is a Build Output, Not a Runtime Source Folder
 
-Dockerfile có thể đóng gói source:
+A Dockerfile packages source directly:
 
 ```dockerfile
 FROM node:22-alpine
@@ -253,45 +253,45 @@ EXPOSE 8080
 CMD ["node", "src/server.js"]
 ```
 
-Khi thực hiện:
+When you run:
 
 ```bash
 docker build -t local/hello-web:1.0 .
 ```
 
-Docker/BuildKit đọc **build context** theo `.dockerignore`, thực hiện `COPY` để tạo image. Container từ image ấy chạy mã đã được đưa vào image tại thời điểm build. Sau khi build, việc sửa `./src/server.js` **trên host** không làm `local/hello-web:1.0` tự thay đổi.
+Docker/BuildKit reads the **build context** filtered by `.dockerignore` and executes `COPY` to assemble the image. Containers run the code baked in at build time. Editing `./src/server.js` **on the host** afterward never changes `local/hello-web:1.0`.
 
-Để dùng code mới: build lại image, gắn tag/digest phù hợp, áp dụng deploy/recreate theo pipeline. Lưu ý tag như `:1.0` có thể bị ghi đè và là tên mutable; **image digest** giúp chỉ đến nội dung cụ thể hơn.
+To ship updated code: rebuild the image, assign a new tag/digest, and roll out/recreate containers per your pipeline. Remember `:1.0` is mutable and can be overwritten; an **image digest** pins exact content.
 
-Một image tham chiếu bằng registry digest có dạng `registry.example.com/team/app@sha256:REPLACE_WITH_REAL_DIGEST` (chỉ là placeholder). Registry manifest/index digest dùng để pin nội dung được phân phối; giá trị `docker image inspect .Id` là image ID/config digest cục bộ và không nên mặc định bằng manifest digest (đặc biệt với multi-platform images). Khi phát hành phải lấy digest thật từ build/push/registry output, không tự suy từ tên tag.
+Registry digest references look like `registry.example.com/team/app@sha256:REPLACE_WITH_REAL_DIGEST` (placeholder). Registry manifest/index digests pin distributed artifacts; note that `docker image inspect .Id` shows the local config/image ID rather than the registry manifest digest (especially for multi-platform images). Record real digests from build/push/registry output instead of assuming tag names stay fixed.
 
-### 4.2. Workflow release điển hình
+### 4.2. Typical Release Workflow
 
 ```mermaid
 flowchart LR
     Git["Source commit + lockfile"] --> CI["Build & test\nDockerfile / BuildKit"]
     CI --> Image["Versioned image\nmanifest / digest"]
     Image --> Registry["Container registry"]
-    Registry --> Deploy["Deploy by digest\nhoặc tag có governance"]
-    Deploy --> Runtime["Container chạy\nimmutable app artifact"]
+    Registry --> Deploy["Deploy by digest\nor governed tag"]
+    Deploy --> Runtime["Container running\nimmutable app artifact"]
     Runtime --> Observe["Smoke test,\nlogs, metrics"]
 ```
 
-Các bước nên có:
+Essential steps:
 
-- Build từ source commit được chỉ định và dependency versions được khóa.
-- Kiểm thử đơn vị/tích hợp, kiểm tra container startup, port/healthcheck.
-- Quản trị base image updates, scan vulnerabilities, SBOM và provenance/signed artifacts khi tổ chức yêu cầu.
-- Tag theo release/commit và lưu manifest digest của image thực sự được triển khai.
-- Không mount thư mục source của developer vào deployment container.
-- Quản trị secrets/config/runtime resources ở deployment environment.
-- Xác minh rollout và có khả năng rollback về một image digest đã biết.
+- Build from an exact source commit with locked dependency versions.
+- Run unit/integration tests, container startup checks, and port/health probes.
+- Manage base image updates, vulnerability scans, SBOMs, and provenance/signatures where required.
+- Tag by release/commit and record the deployed manifest digest.
+- Never mount developer source folders into deployment containers.
+- Manage secrets, configs, and runtime limits in the deployment environment.
+- Verify rollouts and retain rollback paths to a known image digest.
 
-**Không đánh đồng `docker commit` container dev thành quy trình đóng gói chuẩn.** Một container đã chạy với bind mount không tự đưa nội dung mount vào image commit; việc snapshot tùy biến cũng làm mất tính tái lập source/Dockerfile. Release nên đi qua build pipeline.
+**Never treat `docker commit` on a dev container as a standard packaging workflow.** A container with bind mounts does not embed mounted contents into committed images, and manual snapshots break source/Dockerfile reproducibility. Releases belong in build pipelines.
 
-### 4.3. `COPY` và BuildKit cache
+### 4.3. `COPY` and BuildKit Caching
 
-Khi Dockerfile viết:
+When a Dockerfile orders instructions as:
 
 ```dockerfile
 COPY package.json package-lock.json ./
@@ -299,18 +299,18 @@ RUN npm ci --omit=dev
 COPY src/ ./src/
 ```
 
-BuildKit có thể tận dụng cache của bước cài dependency nếu lockfile không thay, trong khi code changes chỉ invalidates layer `COPY src` và các bước sau. Đặt thứ tự `COPY` đúng giúp build lại nhanh hơn.
+BuildKit reuses the cached dependency layer whenever lockfiles remain unchanged, invalidating only `COPY src` and later steps on code edits. Proper instruction ordering accelerates rebuilds.
 
-Ngược lại, bind mount source ở runtime **không tạo build cache layer** mỗi lần edit. Đây là hai cơ chế tối ưu khác nhau:
+By contrast, bind-mounting source at runtime **creates no build cache layers** on edits. These serve two distinct optimization goals:
 
-- **Dev loop:** tránh build lại khi sửa file.
-- **Release build:** dùng cache để build image mới nhanh hơn nhưng vẫn ra artifact có mã đã thay đổi.
+- **Dev loop:** skip rebuilding on source edits.
+- **Release build:** reuse layer caches to build updated immutable artifacts faster.
 
-### 4.4. Build context và `.dockerignore` là ranh giới bảo mật
+### 4.4. Build Context and `.dockerignore` Form a Security Boundary
 
-`docker build .` có thể gửi context gồm nhiều file lên builder. Không để credentials, private keys, cache nặng, local `node_modules`, Git history không cần thiết hoặc dữ liệu người dùng vô tình đi vào build context/image.
+`docker build .` ships the build context to the builder. Keep credentials, private keys, bloated caches, local `node_modules`, unnecessary Git history, and user data out of the context and image.
 
-Ví dụ `.dockerignore`:
+Example `.dockerignore`:
 
 ```dockerignore
 .git
@@ -324,36 +324,36 @@ tmp
 *.key
 ```
 
-Đây là danh sách minh họa; cần cân nhắc `dist` nếu build process thực sự dùng artifact precompiled từ host. Đừng vì muốn build nhanh mà loại bỏ file cần build. Với secrets trong build, dùng BuildKit secret mounts theo workflow được phê duyệt thay vì `ARG`/`ENV`/`COPY` chứa credentials.
+This list is illustrative; keep `dist` if a pipeline genuinely builds from precompiled host artifacts. Do not break valid builds while trimming context. For build-time secrets, use BuildKit secret mounts per approved policy instead of `ARG`/`ENV`/`COPY` credentials.
 
-### 4.5. Không mang dev server và debug tooling sang release nếu không cần
+### 4.5. Leave Dev Servers and Debug Tooling Out of Releases
 
-Trong development, watcher, debugger, test runner, source maps và live reload có thể rất hữu ích. Image triển khai nên:
+Watchers, debuggers, test runners, source maps, and live reloaders belong in development. Deployment images should:
 
-- Chạy **production command**, không bật `--watch`/hot reload không cần thiết.
-- Chỉ chứa runtime và dependencies cần thiết; multi-stage build phù hợp với app có bước compile.
-- Chạy process chính ở foreground và xử lý signals/graceful shutdown.
-- Sử dụng non-root user, giới hạn capabilities, mount filesystem read-only khi khả thi.
-- Không công bố debug port hoặc mount Docker socket.
-- Tách secrets khỏi image, không đóng gói `.env` với token thật.
-- Có healthcheck/metrics/logging thích hợp và được kiểm thử ở tài nguyên giới hạn.
+- Run the **production command**, without `--watch` or unneeded hot reloaders.
+- Ship only runtime dependencies, using multi-stage builds when compilation is required.
+- Run the main process in the foreground with signal handling and graceful shutdown.
+- Use a non-root user, drop excess capabilities, and use a read-only rootfs where feasible.
+- Avoid publishing debug ports or mounting the Docker socket.
+- Keep secrets out of the image (never bundle `.env` with real tokens).
+- Include healthchecks, metrics, logging, and testing under resource limits.
 
-Image deploy **không phải luôn nhỏ nhất có thể bằng mọi giá**: cần cân bằng bảo mật, khả năng debug vận hành, tương thích runtime và hiệu năng. Mục tiêu là image được kiểm soát, tái lập, không phụ thuộc máy phát triển.
+A deployment image **need not be minimal at all costs**: balance security, operational debuggability, runtime compatibility, and performance. Aim for a controlled, reproducible artifact decoupled from developer workstations.
 
-## 5. Lab chuẩn bị: cùng một ứng dụng HTTP cho cả hai chế độ
+## 5. Lab Setup: One HTTP Application in Both Modes
 
-Để so sánh công bằng, sử dụng **cùng một file source** với hai cấu hình runtime. Không cần cài NPM packages, database, extension native hay compiler. Mục tiêu là nhìn rõ **nguồn mã đang chạy**, không phải hiệu năng Node.js.
+To compare fairly, use **the exact same source file** across two runtime configurations. No NPM packages, databases, native extensions, or compilers are required—the goal is proving **where running code comes from**, not benchmarking Node.js.
 
-### 5.1. Điều kiện và cấu trúc thư mục
+### 5.1. Prerequisites and Directory Layout
 
-Điều kiện lab:
+Lab requirements:
 
-- Docker Engine được phép sử dụng, Linux containers, Compose v2 (`docker compose`).
-- Có thể pull `node:22-alpine` hoặc image đã được tổ chức cho phép.
-- Host ports `18086` và `18087` chưa có service khác dùng; nếu đã chiếm, đổi thành port lab trống.
-- Dùng một thư mục lab **mới**, không phải repository production hay nơi chứa secrets.
-- Có `curl` hoặc HTTP client tương đương trên Docker host/desktop host được hỗ trợ.
-- Không chạy trên production host. Docker daemon từ xa có semantics của host paths/localhost khác Docker Desktop/local Engine.
+- Authorized Docker Engine with Linux containers and Compose v2 (`docker compose`).
+- Ability to pull `node:22-alpine` or an organization-approved equivalent.
+- Host ports `18086` and `18087` free; if occupied, pick unused lab ports consistently.
+- A **new, empty** lab directory, never a production repository or secret-bearing folder.
+- `curl` or an equivalent HTTP client on the Docker host/desktop host.
+- Never run against production hosts. Remote Docker daemons interpret host bind paths and `localhost` differently from local Desktop/Engine.
 
 ```text
 source-vs-image-lab/
@@ -365,14 +365,14 @@ source-vs-image-lab/
 └── compose.deploy.yaml
 ```
 
-Trên shell POSIX, nếu thư mục chưa tồn tại:
+In a POSIX shell, if the directory does not exist yet:
 
 ```bash
 mkdir -p source-vs-image-lab/src
 cd source-vs-image-lab
 ```
 
-Tạo năm file theo nội dung dưới đây. Nếu thư mục đã chứa dữ liệu, chọn tên khác thay vì ghi đè. Các đoạn code là **mẫu để người học tự tạo trên host lab**, không phải nội dung đã được worker chạy.
+Create the five files below. If an existing folder holds data, pick a new name instead of overwriting. Code snippets are **templates for the learner to create on the lab host**, not pre-executed files.
 
 ### 5.2. File `src/server.js`
 
@@ -428,24 +428,24 @@ process.on("SIGTERM", () => {
 });
 ```
 
-Ứng dụng:
+Application behavior:
 
-- `GET /` trả JSON gồm `codeVersion` và `mode`.
-- `GET /health` trả `{"status":"ok"}` cho healthcheck.
-- Mọi request ghi một dòng log JSON lên stdout, không có credentials.
-- `CODE_VERSION` **nằm trong mã nguồn**, chủ ý dùng để thử thay đổi file từ `"code-v1"` sang `"code-v2"`.
-- `APP_MODE` được **đọc từ môi trường runtime**, dùng để phân biệt dev/deploy mà không thay source.
-- Listener `0.0.0.0:8080` nằm **trong container**; Compose sẽ publish riêng host ports.
-- Handler không đọc request body, không lưu file, không gọi dịch vụ bên ngoài và không có authentication. Vì vậy lab chỉ publish loopback, không dùng như API production.
+- `GET /` returns JSON containing `codeVersion` and `mode`.
+- `GET /health` returns `{"status":"ok"}` for healthchecks.
+- Every request prints one JSON log line to stdout with zero credentials.
+- `CODE_VERSION` lives **inside the source file**, deliberately used to test changing `"code-v1"` to `"code-v2"`.
+- `APP_MODE` is **read from runtime environment**, distinguishing dev vs. deploy without modifying code.
+- Listener `0.0.0.0:8080` sits **inside the container**; Compose maps separate host ports.
+- Handlers read no bodies, write no files, call no external services, and enforce no auth. Thus the lab binds host loopback only and must never be exposed as a production API.
 
-### 5.3. File `Dockerfile` cho image triển khai
+### 5.3. File `Dockerfile` for the Deployment Image
 
 ```dockerfile
 FROM node:22-alpine
 
 WORKDIR /app
 
-# Sao chép source vào image; container deploy không cần bind source.
+# Copy source into the image; deployment containers do not bind-mount source.
 COPY --chown=node:node src/ ./src/
 
 ENV NODE_ENV=production
@@ -455,17 +455,17 @@ EXPOSE 8080
 CMD ["node", "src/server.js"]
 ```
 
-Với app không có dependency từ NPM, image chỉ cần runtime Node và source. Các app thật cần dùng lockfile, `npm ci` và multi-stage build khi có bước transpile/compile; đây sẽ được thảo luận ở phần sau.
+With zero NPM dependencies, the image needs only the Node runtime and source code. Real apps use lockfiles, `npm ci`, and multi-stage builds for transpilation/compilation, discussed later.
 
-Ý nghĩa từng lệnh:
+Directives:
 
-- `FROM`: base image chứa Node runtime; trong CI release cần pin/tracking base digest và cập nhật bảo mật theo policy.
-- `WORKDIR`: đặt working directory trong image.
-- `COPY --chown=node:node`: đưa mã vào image **ngay khi build**, gán owner phù hợp cho user Node; không gắn live source.
-- `ENV NODE_ENV=production`: default runtime config của image; Compose có thể override biến runtime không nhạy cảm.
-- `USER node`: process không chạy root.
-- `EXPOSE 8080`: metadata mô tả container port; không tự publish host port.
-- `CMD`: chạy production mode bình thường, **không có `--watch`**.
+- `FROM`: base image providing Node runtime; CI releases should pin/track base digests and patch per policy.
+- `WORKDIR`: sets the container working directory.
+- `COPY --chown=node:node`: embeds code **at build time** owned by user `node`; no live host mount.
+- `ENV NODE_ENV=production`: non-sensitive runtime default; Compose can override non-sensitive vars.
+- `USER node`: avoids running as root.
+- `EXPOSE 8080`: port metadata only; does not publish a host port.
+- `CMD`: runs normal production mode, **without `--watch`**.
 
 ### 5.4. File `.dockerignore`
 
@@ -482,22 +482,22 @@ test-results
 *.key
 ```
 
-File này giúp tránh gửi dữ liệu cục bộ không cần thiết vào build context. Nó **không** tự áp dụng quy tắc ignore cho bind mount runtime; nếu trong dev bạn bind cả root repository, những file host bị .dockerignore loại khỏi build vẫn có thể hiện diện trong container qua mount.
+Prevents extraneous local files from entering the build context. It **does not** filter runtime bind mounts; if you bind-mount the repo root in dev, host files excluded by `.dockerignore` still appear inside the container.
 
-Đừng đặt thông tin bí mật trực tiếp vào Dockerfile `ARG`/`ENV`/`COPY`. Với build cần truy cập private registry/dependencies, dùng BuildKit secrets và cơ chế xác thực được cấp phép. Image deploy phải được scan/test trước khi publish.
+Never embed secrets in Dockerfile `ARG`/`ENV`/`COPY`. Use BuildKit secrets and authorized registry auth when builds need private packages, and scan/test deployment images before publishing.
 
-### 5.5. Hai biến quan sát để chứng minh khác biệt
+### 5.5. Two Independent Signals to Prove the Difference
 
-Bài lab cố tình dùng hai tín hiệu độc lập:
+The lab uses two separate signals intentionally:
 
-| Tín hiệu | Nguồn | Mong đợi |
+| Signal | Source | Expected Behavior |
 | --- | --- | --- |
-| `codeVersion` | Hằng `CODE_VERSION` **trong file source** | Dev đổi khi watcher nạp lại; deploy không đổi tới khi build image mới |
-| `mode` | Biến `APP_MODE` **trong Compose environment** | Dev trả `development`, deploy trả `production` |
+| `codeVersion` | Constant `CODE_VERSION` **in source file** | Dev updates when watcher reloads; deploy stays unchanged until rebuilt |
+| `mode` | Env var `APP_MODE` **in Compose env** | Dev returns `development`; deploy returns `production` |
 
-Như vậy, nếu chỉ khác `mode` nhưng `codeVersion` giống nhau, đó là thay đổi cấu hình môi trường chứ **chưa phải chứng cứ source code khác**. Nếu đổi `codeVersion` ở host, đối chiếu hai URLs sẽ cho biết code được lấy từ bind mount hay image.
+Thus seeing `mode` differ while `codeVersion` matches proves only differing runtime env, **not differing source code**. Updating `codeVersion` on the host and querying both URLs reveals whether code comes from the bind mount or the image.
 
-## 6. Compose cho development: gắn source và bật watcher
+## 6. Compose for Development: Bind Source and Enable Watcher
 
 ### 6.1. File `compose.dev.yaml`
 
@@ -528,20 +528,20 @@ services:
           create_host_path: false
 ```
 
-Đọc từng trường:
+Field breakdown:
 
-1. `image: node:22-alpine` chỉ là môi trường **runtime phát triển**; **không có bước `COPY src`** trong Compose dev này.
-2. `working_dir: /app` là directory khi process bắt đầu.
-3. `command: ["node", "--watch", "src/server.js"]` yêu cầu Node watcher để restart process khi nguồn file liên quan thay đổi.
-4. `user: node` giảm rủi ro process trong container có quyền root. Code chỉ cần đọc nên dùng `read_only: true` cho bind mount.
-5. `volumes[].source: ./src` là thư mục source từ host; `target: /app/src` là nơi app trong container đọc.
-6. `ports` bind IPv4 loopback trên Docker host; từ container khác cùng network cần dùng service name + **container port**.
-7. `init: true` hỗ trợ signal forwarding và reaping process, nhất là khi watch mode có child process.
-8. `APP_MODE` khác deployment là cấu hình process; **không xác định nguồn source**.
+1. `image: node:22-alpine` is solely the **development runtime**; **there is no `COPY src` step** in dev Compose.
+2. `working_dir: /app` sets the process working directory.
+3. `command: ["node", "--watch", "src/server.js"]` asks Node's watcher to restart when watched files change.
+4. `user: node` avoids root privileges; source only needs reading, so `read_only: true` protects the bind mount.
+5. `volumes[].source: ./src` maps host source to `/app/src` inside the container.
+6. `ports` publishes to Docker host IPv4 loopback; peers on the same network use service name + **container port**.
+7. `init: true` aids signal forwarding and process reaping, especially with watch child processes.
+8. `APP_MODE` configures runtime env; it **does not dictate source origin**.
 
-Cấu hình này là chế độ dev. Đừng đổi image deployment thành `node:22-alpine` + bind source trên production chỉ để tránh build image.
+This configuration is strictly for development. Never deploy `node:22-alpine` + bind-mounted source to production just to skip image builds.
 
-### 6.2. Kiểm tra rồi chạy service development
+### 6.2. Validate and Start the Development Service
 
 ```bash
 docker compose -f compose.dev.yaml config
@@ -552,31 +552,31 @@ docker compose -f compose.dev.yaml ps
 docker compose -f compose.dev.yaml logs --tail=30 app
 ```
 
-Kết quả mong đợi: process Node chạy với `--watch` và in log `listening`. Khi được phép pull image lần đầu, thời gian start có thể dài hơn.
+Expected: Node starts with `--watch` and logs `listening`. Pulling the image the first time may take longer.
 
-Kiểm tra trên Docker host tương ứng:
+Query on the matching Docker host:
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:18086/
 ```
 
-Kết quả JSON dự kiến:
+Expected JSON:
 
 ```json
 {"codeVersion":"code-v1","mode":"development"}
 ```
 
-**Quan trọng:** Với remote Docker Engine, bind source cần tồn tại trên **daemon host**. Khi dùng Docker Desktop, thư mục được chia sẻ qua cơ chế host–VM riêng; filesystem notifications có thể khác Linux host trực tiếp. Nếu `node --watch` không nhận thay đổi, kiểm tra file mount và watcher trước khi kết luận source được copy vào image.
+**Important:** With a remote Docker Engine, bound source must exist on the **daemon host**. On Docker Desktop, folder sharing through the VM can alter filesystem event notifications compared to native Linux. If `node --watch` misses edits, check the mount and watcher before blaming image caching.
 
-### 6.3. Inspect chứng minh có bind mount mã nguồn
+### 6.3. Inspect to Prove Source Is Bind-Mounted
 
-Lấy ID:
+Get the container ID:
 
 ```bash
 docker compose -f compose.dev.yaml ps -q app
 ```
 
-Dùng ID đó với:
+Inspect using that ID:
 
 ```bash
 docker inspect --format '{{json .Mounts}}' TEN_DEV_CONTAINER_ID
@@ -586,62 +586,62 @@ docker inspect --format \
   TEN_DEV_CONTAINER_ID
 ```
 
-Trong `.Mounts`, mong đợi có mount với:
+In `.Mounts`, expect:
 
 - `Type: bind`.
-- `Source` trỏ thư mục `src` trên Docker host (path có thể được nền tảng ánh xạ).
+- `Source` pointing to host `src` (platform path formatting may vary).
 - `Destination: /app/src`.
-- `RW: false` vì khai báo `read_only: true`.
+- `RW: false` matching `read_only: true`.
 
-`.Config.Cmd` cần thể hiện `node --watch src/server.js`. Kiểm tra **source mount** là bằng chứng quan trọng nhất rằng dev process nhìn mã từ host, không phải code được copy trong image dev.
+`.Config.Cmd` should show `node --watch src/server.js`. Checking **mounts** is the strongest proof that dev runs host files rather than baked-in image code.
 
-### 6.4. Sửa source khi dev service đang chạy
+### 6.4. Edit Source While the Dev Service Runs
 
-Trong IDE trên host, mở `src/server.js` và sửa **chính xác**:
+In your host IDE, open `src/server.js` and change **exact line**:
 
 ```javascript
 const CODE_VERSION = "code-v1";
 ```
 
-thành:
+to:
 
 ```javascript
 const CODE_VERSION = "code-v2";
 ```
 
-Lưu file. Nếu watcher phát hiện thay đổi, Node sẽ restart process ứng dụng; log có thể chứa thông báo restart và dòng `listening` với `code-v2`.
+Save the file. If the watcher detects the edit, Node restarts the process and logs a restart plus `listening` with `code-v2`.
 
 ```bash
 docker compose -f compose.dev.yaml logs --follow --tail=15 app
 ```
 
-Lệnh `logs --follow` là một luồng theo dõi; dùng `Ctrl+C` để thoát **chỉ lệnh log**, không dừng service. Trong terminal khác:
+`logs --follow` streams output; press `Ctrl+C` to exit **only the log stream**, leaving the service running. In another terminal:
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:18086/
 ```
 
-Nếu file watcher đã reload, output:
+If the watcher reloaded:
 
 ```json
 {"codeVersion":"code-v2","mode":"development"}
 ```
 
-**Nếu chưa đổi:** Chờ watcher, kiểm tra source file thật trong container và watcher output. Trên nền tảng không chuyển filesystem events đáng tin, có thể restart process/container dev có chủ đích:
+**If unchanged:** Wait briefly, inspect the file inside the container, and check watcher logs. On platforms where filesystem events do not cross cleanly, restart **only the dev container** intentionally:
 
 ```bash
 docker compose -f compose.dev.yaml restart app
 ```
 
-Sau restart, process đọc lại **file đang được bind** từ host, nên `codeVersion` có thể cập nhật mà không phải build image. Đây là fallback xác minh, **không chứng minh watcher tự hoạt động**. Hot reload của framework có thể có semantics khác `node --watch` (restart process, hot module replacement, class redefinition, v.v.).
+After restarting, the process rereads the **bind-mounted host file**, updating `codeVersion` without rebuilding any image. This fallback verifies the mount, **though it does not prove the watcher auto-triggers**. Framework hot reloaders can also differ from `node --watch` (full restart vs. HMR vs. class reload).
 
-### 6.5. Vì sao không dùng `docker compose up --build` cho mỗi edit?
+### 6.5. Why Avoid `docker compose up --build` on Every Edit?
 
-Trong Compose dev này không có `build:`; image `node:22-alpine` chỉ chứa Node runtime. Nói “build lại app khi sửa source” không có ý nghĩa nếu code **không được COPY vào image ấy**. Docker build image Node official sẽ không tự cập nhật thư mục trên host.
+This dev Compose file has no `build:` section; `node:22-alpine` holds only the Node runtime. "Rebuilding the app on source edits" makes no sense when code **is not copied into that image**. Building the official Node image would not change host source files.
 
-Nếu cần cài dependency/tool mới, cập nhật base runtime hoặc thay Dockerfile dev, khi đó bước build phù hợp có thể cần thiết. Nhưng **chỉ sửa `src/server.js`** trong lab thì watcher/restart process là đủ.
+Rebuilds are only needed when adding OS/runtime dependencies, updating the base runtime, or modifying a dev Dockerfile. For **edits to `src/server.js`**, watching or restarting the dev process suffices.
 
-## 7. Compose cho triển khai: chạy image chứa mã
+## 7. Compose for Deployment: Running an Image Containing Code
 
 ### 7.1. File `compose.deploy.yaml`
 
@@ -654,7 +654,7 @@ services:
       context: .
       dockerfile: Dockerfile
 
-    # Trong lab build locally; release thật nên dùng tag bất biến/digest.
+    # Built locally in lab; real releases should use immutable tags/digests.
     image: local/source-bind-demo:1.0
     init: true
 
@@ -665,7 +665,7 @@ services:
     ports:
       - "127.0.0.1:18087:8080"
 
-    # Code nằm trong image. Không mount ./src vào /app/src.
+    # Code lives in the image. Never mount ./src onto /app/src.
     read_only: true
     tmpfs:
       - /tmp
@@ -682,21 +682,21 @@ services:
       start_period: 5s
 ```
 
-Đây là cấu hình **lab mô phỏng triển khai**, không phải cấu hình production hoàn chỉnh. Nó build image locally để người học thấy sự khác biệt. Trong CI/CD thật, production host thường **pull image đã build/test/publish** từ registry, thay vì tự build tùy ý tại lúc triển khai.
+This is a **lab simulation of deployment**, not a complete production stack. It builds locally so you can observe the contrast. In real CI/CD, production hosts **pull pre-built, tested, published images** from a registry rather than building ad hoc during deployment.
 
-Các điểm then chốt:
+Key choices:
 
-- `build.context: .` và `Dockerfile` làm Compose tạo image có `COPY src/`.
-- `image: local/source-bind-demo:1.0` đặt tên/tag cho artifact local. Tag trong lab cố tình dùng lại để dễ thử; release thật cần chiến lược version/digest bất biến.
-- **Không có `volumes` gắn `./src`**. Code đang chạy ở `/app/src/server.js` là bản trong image.
-- `read_only: true` làm root filesystem của container read-only; `tmpfs: /tmp` dành cho file tạm nếu cần.
-- Dockerfile `USER node` nên process chạy non-root.
-- `command` mặc định từ Dockerfile là `node src/server.js`, **không bật watch mode**.
-- `healthcheck` dùng Node có sẵn trong image để gọi HTTP cổng **nội bộ** 8080; nó không dùng host port 18087 và không thay performance test.
+- `build.context: .` and `Dockerfile` build an image executing `COPY src/`.
+- `image: local/source-bind-demo:1.0` names the local artifact. Overwriting `:1.0` is convenient for the lab; production requires immutable versioning/digests.
+- **No `volumes` mounting `./src`.** `/app/src/server.js` comes strictly from the image.
+- `read_only: true` locks the container rootfs read-only; `tmpfs: /tmp` supplies scratch space if needed.
+- Dockerfile `USER node` runs non-root.
+- Default `command` from Dockerfile runs `node src/server.js` **without watch mode**.
+- `healthcheck` uses Node inside the image to probe **internal port** 8080 without touching host port 18087 or replacing performance tests.
 
-### 7.2. Build, chạy và kiểm tra image
+### 7.2. Build, Run, and Inspect the Image
 
-Trước khi build, nếu đã hoàn thành mục 6.4 thì source host hiện có `code-v2`. Để minh họa mốc khác nhau rõ ràng, hãy **tạm đưa `CODE_VERSION` về `"code-v1"`** trước khi build image lần đầu. Lab sẽ sửa thành `code-v2` lần nữa ở mục 8.
+Before building, if you completed Section 6.4, host source currently holds `code-v2`. To contrast clearly, **temporarily revert `CODE_VERSION` back to `"code-v1"`** before this initial image build. We will switch to `code-v2` again in Section 8.
 
 ```bash
 docker compose -f compose.deploy.yaml config
@@ -708,21 +708,21 @@ docker compose -f compose.deploy.yaml ps
 docker compose -f compose.deploy.yaml logs --tail=30 app
 ```
 
-Ở lab này, Compose build image (thường dùng BuildKit) rồi tạo deploy container. Kiểm tra từ đúng Docker host:
+Compose builds the image (via BuildKit) and starts the deploy container. Test on the Docker host:
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:18087/
 ```
 
-Kỳ vọng sau khi source đã về `code-v1`:
+Expected after reverting source to `code-v1`:
 
 ```json
 {"codeVersion":"code-v1","mode":"production"}
 ```
 
-Đối chiếu với dev port 18086. Hai Compose projects có tên riêng và host ports riêng nên có thể chạy cùng lúc trên một Docker host nếu đủ resources.
+Compare with dev on port 18086. Distinct Compose project names and host ports let both stacks run concurrently on one Docker host if resources allow.
 
-### 7.3. Kiểm tra image ID, container ID và mount configuration
+### 7.3. Inspect Image ID, Container ID, and Mounts
 
 ```bash
 docker image inspect --format '{{.Id}}' \
@@ -731,7 +731,7 @@ docker image inspect --format '{{.Id}}' \
 docker compose -f compose.deploy.yaml ps -q app
 ```
 
-Với container ID thật:
+Using the real container ID:
 
 ```bash
 docker inspect --format \
@@ -742,74 +742,74 @@ docker inspect --format '{{json .Mounts}}' \
   TEN_DEPLOY_CONTAINER_ID
 ```
 
-Trong deploy instance:
+In the deploy instance:
 
-- `.Image` là ID image mà container được tạo từ đó.
-- `.Config.Cmd` thường cho thấy `["node","src/server.js"]`, không có `--watch`.
-- `.Mounts` **không có bind source** trỏ `./src` hoặc `/app/src`. Có thể có tmpfs mount hoặc mount khác tùy cấu hình.
-- `docker image inspect` cho ID của image tag **tại thời điểm tra cứu**; nếu sau đó tag bị cập nhật, container cũ vẫn có thể tham chiếu ID cũ.
+- `.Image` matches the image ID used to create the container.
+- `.Config.Cmd` shows `["node","src/server.js"]` without `--watch`.
+- `.Mounts` contains **no source bind mount** for `./src` or `/app/src` (only tmpfs or configured state mounts).
+- `docker image inspect` reports the ID currently pointed to by that tag **at query time**; if the tag is later overwritten, running containers continue pointing to their original image ID.
 
-Đừng chỉ so tag `:1.0` vì tag là pointer có thể di chuyển; để xác minh release, lưu đúng image digest/id và deployment record.
+Never compare only tag strings like `:1.0`, since tags are movable pointers; record actual image digests/IDs in deployment records.
 
-### 7.4. Đừng chạy cả dev và deploy trên cùng một source tree mà quên state
+### 7.4. Never Share One Live Source Tree Across Dev and Deploy Without Tracking State
 
-Trong lab, dev source là live host file, deploy image được build từ source tại một thời điểm. Sau khi sửa host file để phục vụ dev, **deploy container không đổi** nếu chưa rebuild. Nhưng nếu bạn chạy `up -d --build` lại cho deploy, image có thể được build từ file mới và deployment thay đổi — đây chính là điều lab cần kiểm nghiệm.
+In this lab, dev reads live host files while deploy bakes a point-in-time snapshot. Editing host files does not affect an already-built deploy container, yet running `up -d --build` on deploy builds from whatever currently sits in the directory—the exact behavior this lab highlights.
 
-Trong dự án thật, nên tách rõ dev source workspace và immutable build context trong CI (theo commit/tag), không để deployment vô tình lấy những file chưa commit từ laptop của một người. Sử dụng image digest để ghi nhận artifact được phê duyệt.
+In real teams, separate developer workspaces from clean CI build contexts (pinned to Git commits/tags) so deployments never accidentally package uncommitted laptop edits. Pin deployments by image digest.
 
-## 8. Thí nghiệm quyết định: thay source nhưng không thay deployment image
+## 8. The Decisive Experiment: Change Source Without Changing the Deploy Image
 
-### 8.1. Đặt baseline đồng nhất
+### 8.1. Establish a Clean Baseline
 
-Để thử đúng một biến, trước hết xác nhận file `src/server.js` trên host đang có:
+To isolate one variable, first verify host `src/server.js` contains:
 
 ```javascript
 const CODE_VERSION = "code-v1";
 ```
 
-Sau đó chạy/cập nhật cả hai project theo hướng dẫn của mục 6 và mục 7, để chúng đều trả `code-v1`. Dùng `docker compose -f compose.dev.yaml restart app` nếu watcher đang có vấn đề.
+Ensure both stacks are updated per Sections 6 and 7 so both return `code-v1` (run `docker compose -f compose.dev.yaml restart app` if your watcher missed the revert).
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:18086/
 curl --fail --silent --show-error http://127.0.0.1:18087/
 ```
 
-Kỳ vọng baseline:
+Expected baseline:
 
 | Endpoint | `codeVersion` | `mode` |
 | --- | --- | --- |
 | Dev `127.0.0.1:18086` | `code-v1` | `development` |
 | Deploy `127.0.0.1:18087` | `code-v1` | `production` |
 
-Nếu không giống, kiểm tra file mã, image đã build, lệnh start, mount và Docker context. Không tiếp tục thí nghiệm nếu baseline chưa được xác định.
+If either differs, check source files, built images, commands, mounts, and Docker context. Do not proceed until the baseline matches.
 
-### 8.2. Chỉ sửa source trên host
+### 8.2. Edit Only Host Source
 
-Sửa `src/server.js` từ `code-v1` thành `code-v2` **một lần**, lưu file; **không chạy build, không recreate deploy container**.
+Change `src/server.js` from `code-v1` to `code-v2` **once** and save; **do not run build, and do not recreate the deploy container**.
 
-Trong dev, watcher có thể restart process. Nếu watcher không nhận events, restart **chỉ dev container** để xác nhận bản source được mount:
+In dev, the watcher restarts the process. If the watcher does not pick up host events, restart **only the dev container** to verify the bind mount:
 
 ```bash
 docker compose -f compose.dev.yaml restart app
 ```
 
-Quan sát:
+Observe both endpoints:
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:18086/
 curl --fail --silent --show-error http://127.0.0.1:18087/
 ```
 
-Kỳ vọng:
+Expected:
 
-| Endpoint | `codeVersion` sau khi host sửa file | Nguyên nhân |
+| Endpoint | `codeVersion` After Host Edit | Reason |
 | --- | --- | --- |
-| Dev `127.0.0.1:18086` | **`code-v2`** | App đọc source được bind từ host |
-| Deploy `127.0.0.1:18087` | **`code-v1`** | Container tiếp tục chạy code từ image build trước |
+| Dev `127.0.0.1:18086` | **`code-v2`** | App reads bind-mounted host source |
+| Deploy `127.0.0.1:18087` | **`code-v1`** | Container still runs code baked into the prior image |
 
-Đây là bằng chứng trực tiếp của sự khác biệt. Nếu deploy cũng đổi thành `code-v2` mà bạn **chưa** build/recreate, hãy kiểm tra xem deploy container có bind mount source ngoài ý muốn hoặc bạn đang gọi sai URL/project/host.
+This is direct proof of the separation. If deploy unexpectedly switched to `code-v2` without rebuilding/recreating, check whether deploy accidentally bind-mounts source or you queried the wrong URL/project/host.
 
-### 8.3. Restart deploy container: code có đổi không?
+### 8.3. Restarting the Deploy Container: Does Code Change?
 
 ```bash
 docker compose -f compose.deploy.yaml restart app
@@ -817,11 +817,11 @@ docker compose -f compose.deploy.yaml restart app
 curl --fail --silent --show-error http://127.0.0.1:18087/
 ```
 
-Kết quả vẫn nên là `code-v1`, vì `restart` chỉ chạy lại process từ **filesystem image cũ**; nó không nạp source host mới khi không có bind mount. Đây là điểm người học cần kiểm chứng: **restart không tương đương rebuild**.
+The output remains `code-v1`, because `restart` reruns the process against the **existing image filesystem** without pulling in host source edits when no bind mount exists. Key verification: **restart is not rebuild**.
 
-### 8.4. Build lại image và thay deploy container
+### 8.4. Rebuild the Image and Replace the Deploy Container
 
-Khi muốn deploy `code-v2`:
+To deploy `code-v2`:
 
 ```bash
 docker compose -f compose.deploy.yaml \
@@ -832,32 +832,32 @@ docker compose -f compose.deploy.yaml ps
 curl --fail --silent --show-error http://127.0.0.1:18087/
 ```
 
-Kỳ vọng:
+Expected:
 
 ```json
 {"codeVersion":"code-v2","mode":"production"}
 ```
 
-Các cờ trong lab:
+Flags in this lab:
 
-- `--build`: thực hiện build image theo Compose configuration trước/up.
-- `--force-recreate`: buộc thay container để chạy image/config mới.
-- Trong môi trường thật, không nên dùng force-recreate vô căn cứ vì có thể gián đoạn request; triển khai cần rolling/canary/health gate/rollback phù hợp.
-- Việc image tag `:1.0` trong lab được ghi đè **không phải** cách version hóa release được khuyến nghị.
+- `--build`: rebuilds the image per Compose configuration before starting.
+- `--force-recreate`: forces replacing the container to run the new image/config.
+- In production, avoid gratuitous `--force-recreate` that drops live requests; use rolling/canary rollouts, health gates, and rollbacks.
+- Overwriting `:1.0` in the lab is **not** recommended release versioning.
 
-### 8.5. Ma trận chứng cứ sau bốn thao tác
+### 8.5. Evidence Matrix Across Four Actions
 
-| Hành động | Dev source bind | Deploy image cũ |
+| Action | Dev (Bind-Mounted Source) | Deploy (Packaged Image) |
 | --- | --- | --- |
-| Sửa file host nhưng không reload process | File trong container đổi; process **có thể** chưa nhận | Không đổi |
-| Watcher phát hiện/restart dev process | Chạy mã host mới | Không đổi |
-| `docker compose ... restart app` của deploy | Không liên quan | Chạy lại mã từ image **cũ** |
-| Build image mới nhưng chưa replace deploy container | Không liên quan | Container **đang chạy** vẫn dùng image ID trước đó |
-| Recreate deploy container từ image mới | Không liên quan | Chạy code mới được đóng gói |
+| Edit host file without reloading process | File changes in container; process **may not** reflect it yet | Unchanged |
+| Watcher detects edit and restarts dev process | Serves updated host code | Unchanged |
+| `docker compose ... restart app` on deploy | Unrelated | Reruns code from **old** image |
+| Rebuild image without replacing deploy container | Unrelated | **Running** container still uses previous image ID |
+| Recreate deploy container from new image | Unrelated | Serves newly packaged code |
 
-Để kiểm tra chính xác, ghi **container ID và image ID trước/sau**. Việc tag mới trỏ image ID mới không làm container đã tạo tự chuyển sang image mới.
+To verify accurately, compare **container ID and image ID before and after**. Reassigning a tag to a new image ID does not switch already-running containers onto the new image.
 
-### 8.6. Dọn hai project lab đúng phạm vi
+### 8.6. Scoped Cleanup of Both Lab Projects
 
 ```bash
 docker compose -f compose.dev.yaml down
@@ -865,41 +865,41 @@ docker compose -f compose.dev.yaml down
 docker compose -f compose.deploy.yaml down
 ```
 
-Hai lệnh chỉ nhắm đến hai projects có `name:` riêng trong bài. **Không chạy `down -v` hoặc `docker system prune`**. Image local vẫn có thể tồn tại để bạn thử lại; việc xóa image cần kiểm tra nó không còn được container khác sử dụng.
+Both commands target only the two uniquely named lab projects. **Never run `down -v` or `docker system prune`.** Keep the local image if you want to re-run tests; before removing an image, verify no other containers use it.
 
-Không xóa thư mục source thật của ứng dụng. Source `src/server.js` được sửa thành `code-v2` là kết quả học tập, không phải file generated cần xóa cưỡng bức.
+Do not delete your real app source folder; having `src/server.js` updated to `code-v2` is part of the exercise, not generated trash.
 
-## 9. Bind mount, hot reload, Compose Watch và rebuild khác nhau thế nào?
+## 9. How Bind Mounts, Hot Reload, Compose Watch, and Rebuilds Differ
 
-Những cụm từ “đồng bộ mã”, “hot reload”, “restart” và “build lại Docker” không đồng nghĩa. Chúng hoạt động tại **những tầng khác nhau**:
+Terms like "code sync," "hot reload," "restart," and "Docker rebuild" are not interchangeable—they act at **different layers**:
 
-| Cơ chế | Kết quả thật sự | Có tạo image mới? |
+| Mechanism | Actual Effect | Creates New Image? |
 | --- | --- | --- |
-| Bind mount `./src:/app/src` | File trên host hiện diện tại runtime path trong container | Không |
-| File watcher, HMR, `node --watch` | Process/module được nạp lại khi phát hiện file thay đổi | Không |
-| Compose `develop.watch` với `sync` | Chuyển thay đổi từ host đến filesystem container có chọn lọc | Không nhất thiết |
-| `docker build` / BuildKit | Xây image/layers từ build context và Dockerfile | Có |
-| `docker compose restart` | Khởi động lại process trong **container hiện tại** | Không |
-| `docker compose up --force-recreate` | Thay container object từ image/config đã chọn | Không tự đảm bảo image vừa build |
+| Bind mount `./src:/app/src` | Host files appear at runtime container path | No |
+| File watcher, HMR, `node --watch` | Process/module reloads when file edits are detected | No |
+| Compose `develop.watch` (`sync`) | Selectively copies host edits into container filesystem | Not necessarily |
+| `docker build` / BuildKit | Builds image layers from context and Dockerfile | Yes |
+| `docker compose restart` | Restarts process inside **existing container** | No |
+| `docker compose up --force-recreate` | Replaces container object from chosen image/config | Does not itself ensure freshly built image |
 
-### 9.1. Hot reload là tính năng của runtime/framework
+### 9.1. Hot Reload Is a Runtime/Framework Feature
 
-Bind mount **chỉ đưa file vào filesystem view của container**. Process phải có cơ chế đọc lại file, hoặc một watcher restart process. Một số workflow phổ biến:
+A bind mount **merely surfaces files in the container's filesystem view**. The process still needs a mechanism to reload files or restart itself:
 
-| Stack | Công cụ dev | Hình thức image triển khai |
+| Stack | Dev Tooling | Deployment Image Form |
 | --- | --- | --- |
-| Node.js | `node --watch`, Vite HMR, nodemon | Node server/build `dist` đã test |
-| Python | Uvicorn `--reload`, Flask reloader | Server ASGI/WSGI không bật reload |
-| Java/Spring Boot | DevTools, IDE hotswap, watcher compiler | JAR/classes build bởi CI |
-| Go | File watcher compile lại binary | Binary được build cho OS/arch đích |
-| .NET | `dotnet watch` | Output từ `dotnet publish` trong runtime image |
-| Frontend | Vite/Webpack dev server | Static bundle được build trước |
+| Node.js | `node --watch`, Vite HMR, nodemon | Tested Node server / compiled `dist` |
+| Python | Uvicorn `--reload`, Flask reloader | ASGI/WSGI server without reloader |
+| Java/Spring Boot | DevTools, IDE hotswap, compiler watcher | CI-built JAR/classes |
+| Go | File watcher recompiling binary | Binary compiled for target OS/arch |
+| .NET | `dotnet watch` | `dotnet publish` output in runtime image |
+| Frontend | Vite/Webpack dev server | Pre-built static bundle |
 
-Không dùng dev server/watch mode như một biện pháp triển khai production mặc định: chúng thường có file watchers, quyền debug hoặc tài nguyên không cần thiết.
+Never use dev servers or watch modes as default production commands: they carry unnecessary watchers, debug privileges, and resource overhead.
 
-### 9.2. Compose Watch là một lựa chọn khác bind mount
+### 9.2. Compose Watch as an Alternative to Bind Mounts
 
-Một số Docker Compose v2 có `develop.watch`, ví dụ **mẫu kiến trúc**:
+Modern Docker Compose v2 offers `develop.watch`, shown here as an **architectural pattern**:
 
 ```yaml
 services:
@@ -915,36 +915,36 @@ services:
           path: ./Dockerfile
 ```
 
-Khi Compose version có hỗ trợ, workflow có thể dùng:
+Where supported by Compose:
 
 ```bash
 docker compose up --watch
 ```
 
-**Ví dụ không chạy độc lập nguyên văn** vì còn cần Dockerfile/source, quyền ghi vào `/app/src` và config đầy đủ. `sync` ghi vào filesystem container; không nên dùng đè lên `read_only: true` ở target chưa có chỗ ghi, hoặc kết hợp tùy tiện với bind mount cùng path.
+**Not runnable verbatim on its own**—it requires matching Dockerfile/source, write access to `/app/src`, and complete config. `sync` writes into the container filesystem, so avoid targeting a `read_only: true` rootfs without writable space or mixing arbitrarily with a bind mount on the same path.
 
-Compose Watch có thể hỗ trợ sync/rebuild/sync+restart tùy phiên bản. Kiểm tra `docker compose version` và `docker compose watch --help` trước khi chọn tính năng. Cả bind mount và watch đều là **công cụ development**, không thay thế bước tạo image release.
+Compose Watch supports `sync`, `rebuild`, and `sync+restart` depending on version; check `docker compose version` and `docker compose watch --help`. Both bind mounts and Compose Watch are **development tools**, never substitutes for building release images.
 
-### 9.3. Khi watcher không bắt thay đổi
+### 9.3. When a Watcher Misses File Edits
 
-1. Kiểm tra `docker inspect .Mounts`: có mount source đúng host path không?
-2. Kiểm tra file không nhạy cảm `/app/src/server.js` trong container: nội dung đã thành `code-v2` chưa?
-3. Đọc `docker compose -f compose.dev.yaml logs app`: watcher có log restart không?
-4. Gọi đúng host port, tắt client/browser caching nếu đang nhìn nội dung cũ.
-5. Restart **chỉ dev process/container** để xem file bind có được nạp lại không.
-6. Nếu bind file thay đổi nhưng watcher không phát hiện, xem polling hoặc Compose Watch; cần cân nhắc CPU/VM file sharing.
+1. Inspect `docker inspect .Mounts`: is the right host path mounted?
+2. Inspect the non-sensitive `/app/src/server.js` inside the container: did it update to `code-v2`?
+3. Check `docker compose -f compose.dev.yaml logs app`: did the watcher log a restart?
+4. Verify you hit the right host port with client/browser caching disabled.
+5. Restart **only the dev process/container** to verify whether the updated mounted file loads.
+6. If mounted files change yet watchers stay silent, check polling options or Compose Watch, weighing CPU and VM file-sharing overhead.
 
-Đừng nâng quyền Docker hoặc tắt security policy chỉ để fix file watcher.
+Never escalate Docker privileges or disable security policies just to fix a file watcher.
 
-### 9.4. Nếu source phải compile thì bind file không đủ
+### 9.4. When Source Must Compile, Binding Source Files Alone Is Insufficient
 
-Với TypeScript/Java/.NET/Go, source có thể khác **compiled artifact** mà process thực thi. Nếu process chạy `dist/server.js` nhưng bạn chỉ bind `src/server.ts`, file `dist` không tự cập nhật. Cần compiler watcher tạo lại output trong dev. Image triển khai phải nhận **artifact đã compile và test**; không mong runtime production tự biến source thành binary.
+For TypeScript, Java, .NET, or Go, source files differ from the **compiled artifact** executed by the runtime. If Node runs `dist/server.js` while you bind-mount only `src/server.ts`, `dist` never updates on its own. You need a compiler watcher regenerating outputs in dev, and deployment images must receive **compiled, tested artifacts** rather than expecting production containers to compile source on boot.
 
-## 10. Dependencies và ranh giới build-time so với runtime
+## 10. Dependencies and the Build-Time vs. Runtime Boundary
 
-### 10.1. Thay lockfile thường cần cài dependency, không chỉ hot reload
+### 10.1. Changing Lockfiles Requires Reinstalling Dependencies, Not Just Hot Reload
 
-Một app Node.js thực tế có `package.json` và `package-lock.json`. Ví dụ **Dockerfile minh họa cho app có npm build script**, không phải Dockerfile của lab không-dependency:
+Real Node.js apps use `package.json` and `package-lock.json`. Illustrative **multi-stage Dockerfile for an app with an npm build script** (distinct from our dependency-free lab):
 
 ```dockerfile
 FROM node:22-alpine AS build
@@ -964,64 +964,64 @@ USER node
 CMD ["node", "dist/server.js"]
 ```
 
-Khi thay `src`, cần biên dịch lại output; khi thay lockfile cần cài dependencies mới. Nếu bind toàn bộ root repository vào `/app` có thể **che `/app/node_modules`** đã build, gây lỗi hoặc làm Node đọc host modules khác OS. Giải pháp: mount chỉ `src`, hoặc quản trị node_modules volume và install deps trong container; không dựa vào host-installed native modules.
+Editing `src` requires recompiling output; changing lockfiles requires reinstalling dependencies. Bind-mounting the whole repo root onto `/app` **shadows `/app/node_modules`** built into the image, breaking imports or loading incompatible host native modules. Mount only `src` or isolate `node_modules` in a container-installed volume rather than relying on host native modules.
 
-### 10.2. Tách image dev target và runtime target
+### 10.2. Separating Dev and Runtime Targets
 
-Một Dockerfile nhiều stage có thể thiết kế targets:
+One multi-stage Dockerfile can define explicit targets:
 
-- `development`: toolchain, compiler, debugger, dependencies cho watch.
-- `build`: biên dịch/test output.
-- `runtime`: chỉ runtime và artifacts cần thiết, user non-root.
+- `development`: toolchain, compiler, debugger, and dev dependencies for watch mode.
+- `build`: compiles and tests outputs.
+- `runtime`: contains only runtime and required artifacts as a non-root user.
 
-Compose dev dùng `build.target: development` và bind source, CI dùng `target: runtime` để tạo image phát hành. Mục tiêu không phải “mọi công ty cần hai Dockerfiles”, mà là **không ép production image chứa toàn bộ dev tooling nếu không cần**.
+Dev Compose uses `build.target: development` plus bind-mounted source; CI builds `target: runtime` for release images. The goal is not forcing two Dockerfiles on every team, but **keeping dev tooling out of production images**.
 
-### 10.3. Cẩn thận khi merge Compose overrides
+### 10.3. Be Careful When Merging Compose Overrides
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml config
 ```
 
-Compose có quy tắc merge cho mappings và sequences. Đừng giả định file thứ hai **xóa hoàn toàn** bind mounts/ports của file đầu. Ví dụ nguy hiểm: base file có `volumes: ["./src:/app/src"]`, deploy override chỉ đổi `image: release`, kết quả cuối cùng vẫn còn mount source.
+Compose merges mappings and sequences according to specific rules. Never assume a second file **automatically strips** bind mounts or ports from the base file. Danger case: base Compose declares `volumes: ["./src:/app/src"]`, while a deploy override swaps only `image: release`—leaving the source bind mount active!
 
-**Bắt buộc kiểm tra** `docker compose config` sau merge, rồi `docker inspect .Mounts` trên container đã chạy. Lab dùng hai file độc lập để tránh nhầm merge rules.
+**Always verify** `docker compose config` after merging, followed by `docker inspect .Mounts` on running containers. This lab uses two separate files specifically to avoid accidental merge surprises.
 
-### 10.4. BuildKit cache và image digest có mục đích riêng
+### 10.4. BuildKit Cache and Image Digests Have Distinct Roles
 
-BuildKit có thể reuse layer `RUN npm ci` khi lockfile không đổi, giảm thời gian build release. Nhưng build cache không phải application runtime cache, không làm source host tự chuyển vào deploy image và không chứng minh artifact mới chứa đúng code.
+BuildKit reuses cached `RUN npm ci` layers when lockfiles stay unchanged, speeding up release builds. Yet build caches are not runtime caches, do not inject host source into deployment images, and do not guarantee an artifact contains the intended code.
 
-Nếu code deployment bất ngờ cũ, kiểm tra `COPY` path, `.dockerignore`, build context, target stage, tag/digest, build cache và container image ID. `--no-cache` chỉ là công cụ chẩn đoán trong trường hợp phù hợp, **không phải cách sửa thường trực** cho Dockerfile sai.
+If deployed code looks unexpectedly stale, inspect `COPY` paths, `.dockerignore`, build context, target stage, tag/digest, build cache, and container image ID. `--no-cache` is a diagnostic tool when warranted, **not a permanent bandage** for broken Dockerfiles.
 
-### 10.5. Artifact release phải gắn với revision
+### 10.5. Release Artifacts Must Link to Exact Revisions
 
-Hồ sơ release cần ít nhất:
+A release record should capture at least:
 
-| Nhóm | Bằng chứng |
+| Area | Evidence |
 | --- | --- |
-| Source | Git commit/tag, build context, tình trạng source đã commit |
-| Dependency | Lockfile version/hash, runtime package manager version |
-| Dockerfile | Build target, base image digest và build args không nhạy cảm |
-| Artifact | Image ID/manifest digest, registry path và platform |
-| Kiểm thử | Unit/integration/container smoke tests |
-| Governance | Scan/SBOM/provenance hoặc chữ ký nếu yêu cầu |
-| Deploy | Image digest thật, config revision, rollout và rollback record |
+| Source | Git commit/tag, build context, clean working tree status |
+| Dependencies | Lockfile version/hash, package manager version |
+| Dockerfile | Build target, base image digest, non-sensitive build args |
+| Artifact | Image ID/manifest digest, registry path, target platform |
+| Testing | Unit, integration, and container smoke tests |
+| Governance | Scans, SBOM, provenance, or signatures as required |
+| Deployment | Exact deployed image digest, config revision, rollout and rollback records |
 
-Tag `:1.0` trong lab có thể bị ghi đè để tiện so sánh; production nên phát hành **version mới/digest mới**, không tái sử dụng tag làm mất bằng chứng.
+Overwriting `:1.0` in a lab aids quick comparisons; production releases should publish **new immutable versions/digests** so audit trails stay intact.
 
-## 11. Mã nguồn, cấu hình, secrets và state là bốn vòng đời riêng
+## 11. Source Code, Configuration, Secrets, and State Have Four Lifecycles
 
-| Loại | Dev phù hợp | Deploy phù hợp |
+| Category | Suitable in Dev | Suitable in Deployment |
 | --- | --- | --- |
-| Source code | Bind/sync/watch | COPY/build artifact vào image |
-| Compiled outputs | Watcher tạo lại trong dev | CI build và COPY từ build stage |
-| Runtime libraries | Cài trong dev container/volume theo lockfile | Đóng gói trong image |
-| Non-secret config | `environment`, `env_file` | Runtime config đã review |
-| Credentials | Dev secrets tối thiểu | Secret manager/Compose secrets, rotation |
-| Persistent user data | Named volumes | Volumes/managed storage + backup |
-| Scratch/cache | Writable layer/tmpfs trong giới hạn | Tmpfs/cache tách source |
-| Logs | Console, Compose logs | Collector + retention/masking |
+| Source code | Bind / sync / watch | `COPY` / build artifact into image |
+| Compiled outputs | Rebuilt by dev watcher | Built in CI and `COPY`'d from build stage |
+| Runtime libraries | Installed in dev container/volume per lockfile | Packaged in image |
+| Non-secret config | `environment`, `env_file` | Reviewed runtime configuration |
+| Credentials | Minimal dev-only secrets | Secret manager / Compose secrets with rotation |
+| Persistent user data | Named volumes | Volumes / managed storage + backups |
+| Scratch / cache | Writable layer / bounded tmpfs | Tmpfs / cache separated from source |
+| Logs | Console, Compose logs | Collector + retention / masking |
 
-### 11.1. Deployment vẫn có thể dùng volume cho dữ liệu
+### 11.1. Deployments Still Mount Volumes for Data
 
 ```yaml
 services:
@@ -1036,44 +1036,44 @@ volumes:
   app-data:
 ```
 
-Image reference ở ví dụ là placeholder, không chạy nguyên văn. **Không bind `./src`** nhưng vẫn dùng named volume cho **state**. Nếu app ghi database/uploads vào writable container layer thay vì volume/storage bền vững, recreate có thể mất dữ liệu. Đừng nhầm dữ liệu bền vững với code được version hóa.
+This image reference is a placeholder, not runnable verbatim. **Never bind `./src`**, yet still attach named volumes for **state**. Writing databases or uploads into the writable layer loses data on container recreation. Never confuse persistent state with versioned application code.
 
-### 11.2. Thay ENV không phải thay mã nguồn
+### 11.2. Changing `ENV` Is Not Changing Source Code
 
-Thay `APP_MODE` ở Compose là thay **runtime configuration**. Biến môi trường được cấp cho container/process lúc start; thay file Compose thường cần recreate để hiệu lực, không chỉ `restart`. Thay `COPY`/Dockerfile hoặc source build-time thì cần build lại image để đóng gói artifact mới.
+Changing `APP_MODE` in Compose updates **runtime configuration**. Environment variables are captured at container creation; updating Compose normally requires recreating the container rather than `restart`. Editing `COPY`, Dockerfiles, or build-time source requires rebuilding the image to package a new artifact.
 
-Secrets không nên vào image qua `ARG`/`ENV`/`COPY`. Với runtime secrets, dùng file store/manager được phê duyệt, kiểm soát permissions và rotation. Không publish `docker inspect .Config.Env` nguyên vẹn khi có credentials.
+Never bake secrets into images via `ARG`/`ENV`/`COPY`. Use approved runtime secret stores/managers with tight permissions and rotation, and never publish raw `docker inspect .Config.Env` outputs containing credentials.
 
-### 11.3. Root filesystem read-only không loại bỏ nhu cầu lưu tạm
+### 11.3. Read-Only Root Filesystem Still Allows Dedicated Scratch/Data Mounts
 
-Trong Compose deploy lab, `read_only: true` đặt container root filesystem read-only; `tmpfs: /tmp` dành cho scratch khi ứng dụng cần. Nếu app cố ghi cache/log/upload vào `/app/src`, có thể lỗi `EROFS`. Nên:
+In the deploy Compose lab, `read_only: true` locks the root filesystem while `tmpfs: /tmp` supplies ephemeral scratch space. If an app attempts to write caches, logs, or uploads into `/app/src`, it fails with `EROFS`. Instead:
 
-- Ghi logs ra stdout/stderr.
-- Dùng tmpfs cho dữ liệu tạm.
-- Mount state volume tại thư mục nghiệp vụ riêng, với ownership phù hợp.
-- Chạy non-root và giới hạn quyền filesystem.
-- Không để app tự patch source code ở runtime.
+- Log to stdout/stderr.
+- Use tmpfs for temporary files.
+- Mount state volumes at dedicated business directories with proper ownership.
+- Run non-root with least-privilege filesystem permissions.
+- Never allow apps to patch their own source code at runtime.
 
-Read-only **bind mount** trong dev khác read-only **container rootfs** trong deploy. Dùng đúng trường cho từng mục đích.
+A read-only **bind mount** in dev differs from a read-only **container rootfs** in deployment; configure the matching field for each.
 
-## 12. Bảo mật và tính tái lập khi chuyển dev → deployment
+## 12. Security and Reproducibility from Dev to Deployment
 
-### 12.1. Source bind mount làm tăng bề mặt truy cập host
+### 12.1. Writable Source Bind Mounts Expand Host Exposure
 
-Một bind mount writable cho phép process trong container **ghi trực tiếp vào đường dẫn host tương ứng**. Nếu container bị khai thác, source/config trên host có thể bị sửa. Bind read-only giảm nguy cơ ghi qua mount nhưng **vẫn có thể để lộ dữ liệu nhạy cảm được mount**.
+A writable bind mount lets container processes **modify host files directly**. If compromised, the container can tamper with host source or config. Read-only binds block writes back to the host, yet **still expose whatever sensitive files reside in the mounted path**.
 
-Biện pháp:
+Safeguards:
 
-1. Chỉ mount thư mục/tệp tối thiểu cần thiết; tránh toàn bộ home directory.
-2. Dùng `read_only: true` cho source khi không cần container ghi.
-3. Không mount `~/.ssh`, `~/.aws`, private keys hoặc `/var/run/docker.sock` vào app container thông thường.
-4. Chạy non-root, kiểm tra UID/GID/SELinux và quyền truy cập file host.
-5. Nhớ `.dockerignore` bảo vệ **build context**, không loại file khỏi bind mount runtime.
-6. Không dùng `privileged` hoặc `chmod -R 777` để chữa vấn đề watcher/permissions.
+1. Mount only the narrowest required folder or file; never mount your entire home directory.
+2. Mark source mounts `read_only: true` when the container does not need to write.
+3. Never mount `~/.ssh`, `~/.aws`, private keys, or `/var/run/docker.sock` into ordinary app containers.
+4. Run non-root and align UID/GID, SELinux, and host file permissions.
+5. Remember `.dockerignore` guards **build context**, not runtime bind mounts.
+6. Never use `--privileged` or `chmod -R 777` to solve watcher or permission issues.
 
-### 12.2. Production bind source có thể làm sai artifact đã kiểm thử
+### 12.2. Source Bind Mounts in Production Undermine Tested Artifacts
 
-Ví dụ **cấu hình rủi ro**:
+Example of a **risky configuration**:
 
 ```yaml
 services:
@@ -1083,61 +1083,61 @@ services:
       - "/srv/source/api:/app:rw"
 ```
 
-Nếu `/srv/source/api` che mã đã có trong image, ứng dụng thực thi **file host**, không còn bảo đảm trùng artifact được scan/test ở CI. Một thay đổi host ngoài pipeline có thể làm mã deploy khác không qua build; server khác thiếu source path khiến deployment hỏng; container có thể ghi sửa code host khi mount writable.
+Because `/srv/source/api` shadows the image's code, the container runs **unverified host files** instead of the CI-scanned and tested artifact. Out-of-band host edits cause silent drift, hosts missing that folder fail to boot, and writable mounts let compromised containers alter host code.
 
-Đổi `:rw` thành `:ro` giúp giảm quyền ghi nhưng **không biến source host thành immutable image artifact**. Hãy loại source bind khỏi production và chỉ mount config/secrets/state được quản trị.
+Switching `:rw` to `:ro` blocks container writes without making host folders immutable image artifacts. Eliminate source bind mounts in production and mount only governed config, secrets, and state.
 
-### 12.3. Harden image deployment theo nhu cầu
+### 12.3. Hardening Deployment Images as Required
 
-- Image có source/artifact từ commit được kiểm chứng; pin/tag theo policy.
-- Multi-stage và production dependencies; tránh dev/debug tools nếu không cần.
-- Non-root user, process foreground, xử lý SIGTERM/graceful shutdown.
-- Không publish debugger/admin ports, chỉ mở host/network endpoints cần thiết.
-- Secrets không bake vào image, quyền mount/runtime ít nhất.
-- Rootfs read-only khi tương thích, tmpfs/volumes cho write paths.
-- Healthcheck, SLO observability, CPU/memory limits và alerts.
-- Kiểm soát supply chain: base updates, SBOM, scanning/provenance/signing khi cần.
-- Registry có policy push/pull/retention; rollback bằng image digest thực.
+- Build images from verified commits; tag and digest-pin per policy.
+- Use multi-stage builds with production dependencies only, dropping dev/debug tooling.
+- Run non-root in the foreground with `SIGTERM`/graceful shutdown support.
+- Close debugger/admin ports; expose only required host/network endpoints.
+- Keep secrets out of images with least-privilege runtime mounts.
+- Enable read-only rootfs where compatible, isolating tmpfs and volume write paths.
+- Configure healthchecks, SLO observability, CPU/memory limits, and alerts.
+- Enforce supply-chain controls: base patching, SBOMs, scanning, provenance, and signing where required.
+- Enforce registry push/pull/retention policies and roll back by real image digest.
 
-Không có bind mount source **không tự chứng minh** deployment an toàn hoặc tái lập tuyệt đối: host kernel, platform, env config, dependencies bên ngoài và persistent data vẫn ảnh hưởng behavior.
+Having zero source bind mounts **does not alone guarantee** security or absolute determinism: host kernels, platforms, env config, external services, and persistent data still affect runtime behavior.
 
-## 13. Chẩn đoán sai khác giữa dev bind source và deployment image
+## 13. Diagnosing Mismatches Between Dev Bind Source and Deployment Images
 
-Một ứng dụng “chạy trên máy dev nhưng lỗi khi deploy” không nhất thiết do Docker Engine. Nó có thể dùng **mã khác, dependencies khác, command khác, network khác hoặc state khác** giữa hai chế độ. Hãy điều tra theo thứ tự: **đúng project/container → source image hay mount → process/command → dependencies/config → network/storage → ứng dụng**.
+An app that "works on my laptop but breaks in deploy" rarely points to a Docker Engine bug. Usually **code, dependencies, commands, networks, or state** differ between modes. Troubleshoot in order: **right project/container → image vs. mount source → process/command → dependencies/config → network/storage → app logic**.
 
-### 13.1. Bảng triệu chứng và cách xác minh
+### 13.1. Symptom and Resolution Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra và xử lý |
+| Symptom | Likely Cause | Inspection and Fix |
 | --- | --- | --- |
-| Sửa `src/server.js`, dev response không đổi | Watcher không bắt events, file chưa được bind, app vẫn giữ module cũ | `docker inspect .Mounts`; kiểm tra file container; logs watcher; restart dev process |
-| Sửa source, dev đổi nhưng deploy vẫn cũ | **Đúng theo thiết kế image**: source host không thay image | Build image mới, recreate/rollout từ artifact mới |
-| Build lại image nhưng deploy response vẫn cũ | Container còn chạy image ID cũ, sai Compose project/tag/build target | So `docker image inspect .Id` và `docker inspect .Image`; kiểm tra rollout |
-| `docker compose restart` deploy không cập nhật mã | Restart không rebuild image | Build artifact mới rồi replace container |
-| `docker compose up --force-recreate` vẫn chạy code cũ | Tạo container từ image cũ, chưa rebuild/pull image mới | Xem `image:`/`build:`, build hoặc pull đúng artifact |
-| Image đã COPY file nhưng dev container không thấy | Bind mount tại cùng target **che file image** | `docker inspect .Mounts`, kiểm tra `Source`/`Destination` |
-| Mount toàn bộ root repo, lỗi `Cannot find module` | `/app/node_modules` trong image bị che | Chỉ bind `src`; cài dependencies trong container/volume riêng |
-| Dev trên macOS/Windows chạy, deploy Linux lỗi native module | Copy/mount `node_modules` hoặc binary build cho OS/arch khác | Build dependencies/binaries cho target Linux/platform trong CI |
-| `ENOENT` / file-not-found ở dev | Bind source path typo, file chưa tồn tại hoặc target sai | `docker compose config`, host path, `Mounts` và process working directory |
-| Bind file hóa thành directory | Short syntax tạo path thiếu thành directory trong một số trường hợp | Kiểm tra file source; dùng long syntax `create_host_path: false` khi hỗ trợ |
-| `Permission denied` khi dev ghi file | UID/GID/SELinux, mount `read_only` hoặc host FS permissions | Kiểm tra owner/policy; chỉ cấp đúng quyền cần |
-| `EROFS: read-only file system` ở deploy | App muốn ghi vào rootfs của image read-only | Tách scratch/tmpfs và persistent volume, log stdout |
-| Dev watcher dùng nhiều CPU | Polling liên tục hoặc file watcher theo dõi quá nhiều files | Thu hẹp watch paths, ignore artifacts, giảm polling |
-| Dev thấy file cũ trên Docker Desktop | File sharing/notification delay, watcher không nhận inode changes | Kiểm tra nội dung từ container, polling/Compose Watch, restart khi cần |
-| Compose `config` trông đúng nhưng container có bind source bất ngờ | Compose merge overrides còn `volumes` từ base | `docker compose -f ... config` cuối cùng + `docker inspect .Mounts` |
-| Docker CLI dùng remote daemon, bind path không tìm thấy | Source bind được xử lý trên **daemon host**, không tự gửi từ laptop | Kiểm tra Docker context và host path; dùng dev workflow phù hợp |
-| Dev HTTP mở được, deploy không mở được | Sai host port, app chỉ listen 127.0.0.1 trong container, health/startup | `docker compose ps`/`port`/logs, listener address |
-| `APP_MODE` đổi mà response chưa đổi | Environment process chưa được recreate hoặc app không đọc config | `docker compose config`, apply/recreate, xem value không nhạy cảm |
-| Source đổi nhưng trình duyệt vẫn hiện bản cũ | Browser/CDN/service worker cache hoặc request nhầm port | Kiểm tra `curl` trực tiếp, headers/cache, project/host |
-| `docker push` image dev nhưng server không có source mới | Source bind không được đóng gói vào image được push | Build release image chứa source qua COPY, push/pull digest |
-| Release dùng đúng digest nhưng vẫn khác behavior | Config/secrets/volume/kernel/arch/dependency ngoài khác | So runtime configuration và external dependencies |
-| File upload biến mất sau deployment recreate | Ghi trong writable container layer, không có persistent storage | Kiểm tra mount target, volume/backup policy |
-| Không thể revert code chỉ bằng restart | Image mới đã thay image cũ, restart dùng instance hiện tại | Redeploy artifact digest trước đó, kiểm tra data migration tương thích |
-| `COPY src` không đưa file vào image | Sai build context, `.dockerignore`, Dockerfile stage hoặc đường dẫn | Kiểm tra context, Dockerfile và build logs; xây artifact đúng |
-| Watcher restart làm mất request đang xử lý | Dev watch có restart semantics, chưa có graceful shutdown | Phù hợp dev; production tránh watcher, có shutdown/rollout policy |
+| Edited `src/server.js`, dev response unchanged | Watcher missed event, mount missing, or app caches old module | `docker inspect .Mounts`; check file in container; watcher logs; restart dev |
+| Edited source, dev updates while deploy stays old | **Working as designed**: host edits do not mutate images | Build new image and roll out/recreate from new artifact |
+| Rebuilt image, deploy response still old | Container still runs old image ID, wrong project/tag/target | Compare `docker image inspect .Id` with `docker inspect .Image`; check rollout |
+| `docker compose restart` on deploy ignores new code | Restart does not rebuild images | Build new artifact and replace container |
+| `docker compose up --force-recreate` still runs old code | Recreated from old image without rebuilding or pulling | Check `image:`/`build:`, rebuild or pull target artifact |
+| Image `COPY`'d file missing in dev container | Bind mount at same path **shadows image file** | `docker inspect .Mounts`, compare `Source`/`Destination` |
+| Mounted repo root, `Cannot find module` error | `/app/node_modules` inside image shadowed | Mount only `src`; install dependencies inside container/isolated volume |
+| Works on macOS/Windows dev, fails on Linux deploy | Host `node_modules` or native binaries built for wrong OS/arch | Build dependencies/binaries for target Linux platform in CI |
+| `ENOENT` / file-not-found in dev | Source path typo, missing host file, or wrong target | Check `docker compose config`, host path, `.Mounts`, working dir |
+| Bind-mounted file turns into a directory | Short mount syntax auto-created directory for missing path | Verify host file exists; use long syntax with `create_host_path: false` |
+| `Permission denied` writing files in dev | UID/GID/SELinux mismatch, `read_only` mount, or host FS perms | Inspect owner/policy; grant only minimum needed permissions |
+| `EROFS: read-only file system` in deploy | App tries to write into read-only image rootfs | Separate scratch tmpfs and persistent volumes; log to stdout |
+| Dev watcher spikes CPU | Aggressive polling or watching massive directories | Narrow watch paths, ignore build artifacts, reduce polling |
+| Dev sees stale file on Docker Desktop | Host–VM file-sharing delay or missed inode events | Verify file inside container, use polling/Compose Watch, or restart dev |
+| `compose config` looks clean, yet container has unexpected source bind | Merged override kept `volumes` from base file | Inspect merged `docker compose -f ... config` + `docker inspect .Mounts` |
+| Remote Docker CLI cannot find local bind path | Bind paths resolve on **daemon host**, not laptop | Check Docker context and daemon path; adopt remote-friendly dev flow |
+| Dev HTTP opens, deploy port unreachable | Wrong host port, container bound `127.0.0.1`, health/startup fail | Inspect `docker compose ps`/`port`/logs and listen address |
+| Changed `APP_MODE`, response unchanged | Container not recreated for new env or app ignores variable | Check `docker compose config`, recreate container, inspect non-secret value |
+| Source updated, browser still shows old output | Browser/CDN/service-worker cache or wrong port | Test directly with `curl`, check cache headers, verify project/host |
+| `docker push` dev image lacks new source on server | Bind-mounted source was never baked into pushed image | Build release image with `COPY`, push/pull by digest |
+| Same digest behaves differently across environments | Different config, secrets, volumes, kernels, arch, or external deps | Compare runtime configuration and external dependencies |
+| Uploaded files disappear after deploy recreate | Written to container writable layer instead of persistent storage | Verify mount target, volume, and backup policy |
+| `restart` cannot revert broken code | New image replaced old image; restart reuses current container | Redeploy prior image digest and verify schema compatibility |
+| `COPY src` omits files from image | Wrong build context, `.dockerignore` rule, stage, or path | Inspect context, Dockerfile, and build logs; rebuild cleanly |
+| Watcher restart drops in-flight dev requests | Dev watch kills/restarts without graceful drain | Normal for dev; avoid watchers in production and implement draining |
 
-### 13.2. Runbook kiểm tra mã **đang được chạy**
+### 13.2. Runbook to Verify Which Code Is Actually Running
 
-**Bước 1 — Xác minh context và service.**
+**Step 1 — Verify context and services.**
 
 ```bash
 docker context ls
@@ -1145,7 +1145,7 @@ docker compose -f compose.dev.yaml ps
 docker compose -f compose.deploy.yaml ps
 ```
 
-**Bước 2 — Ghi container ID và image ID.**
+**Step 2 — Capture container IDs and image ID.**
 
 ```bash
 docker compose -f compose.dev.yaml ps -q app
@@ -1155,7 +1155,7 @@ docker image inspect --format '{{.Id}}' \
   local/source-bind-demo:1.0
 ```
 
-**Bước 3 — Inspect nguồn mã tại runtime.** Với ID tương ứng:
+**Step 3 — Inspect runtime code origin.** Using the real ID:
 
 ```bash
 docker inspect --format \
@@ -1166,11 +1166,11 @@ docker inspect --format \
   '{{json .Mounts}}' TEN_CONTAINER_ID
 ```
 
-- Dev có `Type=bind`, `Destination=/app/src`, command `node --watch`.
-- Deploy **không có source bind**, command `node src/server.js`.
-- Nếu deploy có bind source ngoài mong đợi, **đây là lỗi kiến trúc deployment** cần sửa theo quy trình.
+- Dev should show `Type=bind`, `Destination=/app/src`, and `node --watch`.
+- Deploy should show **no source bind mount** and `node src/server.js`.
+- Finding an unexpected source bind mount on deploy is a **deployment architecture defect** to fix immediately.
 
-**Bước 4 — So HTTP output và logs.**
+**Step 4 — Compare HTTP output and logs.**
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:18086/
@@ -1180,154 +1180,154 @@ docker compose -f compose.dev.yaml logs --tail=50 app
 docker compose -f compose.deploy.yaml logs --tail=50 app
 ```
 
-**Bước 5 — Chỉ khi đã rõ nguyên nhân, chọn hành động thích hợp.** Nếu lỗi watcher, sửa watcher. Nếu image thiếu mã, rebuild/release. Nếu environment sai, recreate với env đúng. Nếu volume permissions sai, sửa owner/mount. Không dùng `docker system prune` hay `down -v` để “làm mới” mù quáng.
+**Step 5 — Act only after isolating the root cause.** Fix broken watchers, rebuild/release missing image code, recreate containers for updated env vars, or repair volume permissions. Never run `docker system prune` or `down -v` blindly to "reset everything."
 
-### 13.3. Phân biệt “container tạo lại” với “image đổi”
+### 13.3. Distinguishing "Recreated Container" from "Changed Image"
 
-Có hai trục độc lập:
+Two independent axes exist:
 
-| Image được chọn | Container hiện tại | Nhận xét |
+| Selected Image | Running Container | Interpretation |
 | --- | --- | --- |
-| Image ID cũ | Container ID cũ | Đang chạy phiên bản cũ |
-| Image ID cũ | Container ID mới | Recreate nhưng **mã không đổi** |
-| Image ID mới | Container ID cũ | Tag/image mới đã có nhưng instance **chưa rollout** |
-| Image ID mới | Container ID mới | Mã mới có thể chạy, cần smoke test xác nhận |
+| Old image ID | Old container ID | Still running old release |
+| Old image ID | New container ID | Recreated, **code unchanged** |
+| New image ID | Old container ID | New image/tag built, **not yet rolled out** |
+| New image ID | New container ID | New code likely running; confirm via smoke tests |
 
-Khi một image tag được gắn lại cho image ID mới, container cũ vẫn tham chiếu image ID mà nó được tạo từ đó. Vì vậy **tag string giống nhau không chứng minh hai container chạy cùng bytes** nếu tag đã thay đổi qua thời gian. Ghi digest và container ID thực tế.
+When a mutable tag is reassigned to a new image ID, older containers still point to the image ID they were created from. Thus **identical tag strings do not prove two containers run the same bytes** over time. Record exact digests and container IDs.
 
-## 14. Bài tập tình huống và câu hỏi ôn tập
+## 14. Scenario Exercises and Review Questions
 
-### 14.1. Tình huống A — Dev chỉnh mã, request cập nhật ngay
+### 14.1. Scenario A — Dev Edit Updates HTTP Response Immediately
 
-Compose dev mount `./src:/app/src:ro` và chạy `node --watch src/server.js`. Khi sửa một hàm HTTP, request tiếp theo trả dữ liệu mới.
+Dev Compose mounts `./src:/app/src:ro` and runs `node --watch src/server.js`. Editing an HTTP handler causes the next request to return updated output.
 
-**Yêu cầu:** Chỉ rõ bước nào do bind mount, bước nào do Node watcher. Nếu tắt watcher, file thay đổi có còn thấy trong container không? Ứng dụng có bắt buộc tự chạy mã mới không?
+**Task:** Separate what the bind mount does from what the Node watcher does. If the watcher is disabled, are file changes still visible inside the container? Does the running app automatically execute the new code?
 
-### 14.2. Tình huống B — Deploy vẫn chạy mã cũ sau khi host sửa source
+### 14.2. Scenario B — Deploy Keeps Running Old Code After Host Source Edits
 
-Deployment chạy image `app:1.0` đã build từ source `v1`, **không mount source**. Người vận hành sửa file host từ `v1` thành `v2` rồi chạy `docker compose restart app`.
+Deployment runs image `app:1.0` built from `v1` **without source mounts**. An operator edits host source from `v1` to `v2` and runs `docker compose restart app`.
 
-**Yêu cầu:** Giải thích vì sao response vẫn `v1`. Đề xuất workflow build image mới, lưu digest, rollout/recreate và smoke test theo SLO.
+**Task:** Explain why responses still return `v1`. Propose a proper workflow covering image rebuilds, digest tracking, rollout/recreation, and SLO smoke tests.
 
-### 14.3. Tình huống C — Source bind che dependency
+### 14.3. Scenario C — Source Bind Shadows Dependencies
 
-Image Node đã `npm ci` trong `/app/node_modules`. Compose dev gắn `.:/app`; sau khi chạy, `Cannot find module`.
+A Node image installed `npm ci` into `/app/node_modules`. Dev Compose mounts `.:/app`, triggering `Cannot find module`.
 
-**Yêu cầu:** Chỉ ra vì sao file bị che; so sánh giải pháp bind chỉ `./src` với giải pháp quản lý `node_modules` bằng volume riêng. Khi lockfile đổi, quy trình update dependencies nên như thế nào?
+**Task:** Explain why dependencies vanished; compare mounting only `./src` against isolating `node_modules` in a separate volume. How should dependency updates work when lockfiles change?
 
-### 14.4. Tình huống D — Image deploy có checksum đúng nhưng app khác nhau
+### 14.4. Scenario D — Same Image Checksum Behaves Differently
 
-Image có cùng digest ở staging và production. Production đọc `APP_MODE`, DB URL và secrets khác, data volume có schema cũ, đồng thời host kernel khác.
+Staging and production run the exact same image digest, yet production uses different `APP_MODE`, DB URLs, secrets, an older volume schema, and a different host kernel.
 
-**Yêu cầu:** Vì sao cùng image digest **không bảo đảm mọi request cho cùng kết quả**? Phân biệt artifact reproducibility với runtime configuration, data migration và dependency readiness.
+**Task:** Why doesn't an identical digest **guarantee identical responses across environments**? Distinguish artifact reproducibility from runtime config, data migrations, and dependency readiness.
 
-### 14.5. Tình huống E — Bind mount trong file override bị sót vào production
+### 14.5. Scenario E — Base Bind Mount Leaks into Production Override
 
-Base Compose có `volumes: ["./src:/app/src"]`. File deployment override image tag và ports nhưng không remove mount source. `docker compose config` cuối cùng vẫn thấy bind.
+Base Compose sets `volumes: ["./src:/app/src"]`. Production overrides `image` and `ports` without clearing `volumes`, so `docker compose config` still retains the bind mount.
 
-**Yêu cầu:** Xác định rủi ro khi source host che release image. Đề xuất tách Compose dev/deploy hoặc thay cấu hình base để production không có source bind; bắt buộc kiểm tra `docker inspect .Mounts`.
+**Task:** Identify the risks of host code shadowing release images. Propose splitting dev/deploy Compose files or stripping source mounts from base so production never binds source, verified via `docker inspect .Mounts`.
 
-### 14.6. Tình huống F — Application compile source thành dist
+### 14.6. Scenario F — Application Compiles Source into `dist`
 
-App TypeScript nhận file mới ở `/app/src` nhưng process Node chạy `/app/dist/server.js`; watcher chỉ nhìn `src` nhưng không compile.
+A TypeScript app receives edits in `/app/src`, yet Node executes `/app/dist/server.js`; the watcher watches `src` without compiling.
 
-**Yêu cầu:** Cần thêm bước build/watch compiler nào? Tại sao sửa source không làm output tự thay đổi? Với deploy, artifact nào nên được copy vào runtime image?
+**Task:** What compiler watch step is missing in dev? Why didn't saving `.ts` change runtime output? In deployment, which artifact should be copied into the runtime image?
 
-### 14.7. Tình huống G — Container production báo read-only filesystem
+### 14.7. Scenario G — Production Container Fails with Read-Only Filesystem
 
-API cố ghi file upload vào `/app/uploads` trong image rootfs `read_only: true`, gặp `EROFS`.
+An API tries to save uploaded files to `/app/uploads` inside a `read_only: true` rootfs and hits `EROFS`.
 
-**Yêu cầu:** Làm sao phân loại uploads là state, không phải source? Chọn volume/object storage và quyền UID/GID nào? Có nên bỏ read-only rootfs chỉ để làm request thành công mà không kiểm tra thiết kế data?
+**Task:** Explain why uploads are state rather than source. Choose appropriate volume/object storage and UID/GID permissions. Should you remove `read_only: true` just to pass uploads without revisiting data architecture?
 
-### 14.8. Tình huống H — Remote Docker Engine và dev bind path
+### 14.8. Scenario H — Remote Docker Engine and Dev Bind Paths
 
-CLI từ laptop kết nối Docker daemon trên server. `./src` trên laptop có file, nhưng bind source bên daemon host không tồn tại.
+A laptop CLI talks to a remote Docker daemon on a server. `./src` exists on the laptop, while the path does not exist on the daemon host.
 
-**Yêu cầu:** Giải thích khác biệt giữa Docker build context được CLI gửi cho builder và source path của runtime bind mount. Có nên mở mount quyền cao trên server để “thấy thư mục laptop” không? Nêu workflow devremote/CI thích hợp.
+**Task:** Contrast how Docker CLI sends build contexts versus how runtime bind mounts resolve on the daemon host. Should you open wide remote mounts just to expose laptop folders? Suggest clean remote-dev or CI workflows.
 
-### 14.9. Tình huống I — Rollback bằng tag nhưng mã không quay về
+### 14.9. Scenario I — Tag-Based Rollback Fails to Revert Code
 
-Release pipeline ghi đè tag `app:latest` mỗi lần publish. Sau sự cố, người vận hành redeploy cùng tag `latest` và nghĩ rằng đã trở về phiên bản trước.
+A release pipeline overwrites `app:latest` on every build. After an incident, an operator redeploys `app:latest` expecting to roll back.
 
-**Yêu cầu:** Vì sao tag mutable không phải version pin đáng tin? Sử dụng image digest hoặc tag immutable thế nào để rollback đúng artifact? Cần kiểm tra data/schema migration compatibility ra sao?
+**Task:** Why are mutable tags unreliable version pins? How do immutable tags or image digests ensure accurate artifact rollback, and what DB/schema compatibility checks are still required?
 
-### 14.10. Câu hỏi tự kiểm tra
+### 14.10. Self-Check Questions
 
-1. Bind mount source khác `COPY` trong Dockerfile ở **thời điểm** và **địa điểm** đưa code vào container thế nào?
-2. Sửa file host có tự thay đổi một image đã build không?
-3. Vì sao `docker push` một image dev **không** bao gồm source từ bind mount?
-4. File watcher/hot reload có phải chức năng tự động của Docker bind mount không?
-5. `node --watch` và HMR frontend có thể khác nhau về cách áp dụng thay đổi như thế nào?
-6. Dùng `docker compose restart` trên deploy container có build lại image không?
-7. `docker compose up -d --build --force-recreate` trong lab thay đổi những gì?
-8. Khi nào container mới vẫn chạy code cũ dù đã recreate?
-9. Vì sao phải so **image ID/digest** chứ không chỉ image tag?
-10. `docker inspect .Mounts` giúp kiểm chứng nguồn code tại runtime như thế nào?
-11. Bind `.:/app` có thể gây lỗi `node_modules` ra sao?
-12. Lockfile đổi có thể chỉ cần hot reload source hay phải cài lại dependencies?
-13. `.dockerignore` ngăn một file khỏi build context có tự ngăn file đó qua bind mount không?
-14. Vì sao `read_only: true` cho mount khác `read_only: true` cho root filesystem?
-15. Cần làm gì khi app deploy muốn ghi vào `/app/src`?
-16. Vì sao named volume cho database không mâu thuẫn với deployment image bất biến?
-17. `APP_MODE` là dữ liệu build-time hay runtime trong lab?
-18. Vì sao một deployment không nên dùng dev watcher/debug mode mặc định?
-19. Compose Watch `sync` khác bind mount và `rebuild` ở đâu?
-20. Khi bind source qua Docker Desktop, vì sao watcher có thể không nhận file events?
-21. Trong remote Docker context, bind source được đọc từ filesystem của máy nào?
-22. Khi build image, code có thể không xuất hiện vì `.dockerignore` hoặc build context sai như thế nào?
-23. Vì sao không nên bake secrets/private keys vào release image?
-24. Một source bind writable làm tăng rủi ro gì cho host workspace?
-25. Tại sao một deployment image còn cần healthcheck, metrics, secrets và volumes riêng?
-26. Multi-stage build giảm bề mặt runtime như thế nào?
-27. Vì sao rollback code có thể còn cần xem migration tương thích với database state?
-28. Khi cùng một digest chạy khác nhau giữa môi trường, cần kiểm tra những biến nào?
+1. How do bind-mounting source and Dockerfile `COPY` differ in **timing** and **location**?
+2. Does editing a host file automatically mutate a built image?
+3. Why does `docker push` on a dev image **omit** bind-mounted host files?
+4. Are file watching and hot reload automatic features of Docker bind mounts?
+5. How can `node --watch` and frontend HMR apply changes differently?
+6. Does `docker compose restart` on a deploy container rebuild its image?
+7. What does `docker compose up -d --build --force-recreate` change in the lab?
+8. When can a newly recreated container still run old code?
+9. Why compare **image IDs/digests** rather than image tags alone?
+10. How does `docker inspect .Mounts` prove where runtime code comes from?
+11. How does binding `.:/app` break `node_modules`?
+12. When a lockfile changes, is source hot-reload enough or must dependencies be reinstalled?
+13. Does excluding a file in `.dockerignore` keep it out of a runtime bind mount?
+14. Why does `read_only: true` on a mount differ from `read_only: true` on the root filesystem?
+15. What should you do if a deployed app tries to write into `/app/src`?
+16. Why don't named volumes for databases contradict immutable deployment images?
+17. Is `APP_MODE` build-time or runtime data in the lab?
+18. Why shouldn't production deployments run dev watchers or debug modes by default?
+19. How does Compose Watch `sync` differ from bind mounts and `rebuild`?
+20. Under Docker Desktop bind mounts, why can file watchers miss file events?
+21. In a remote Docker context, whose filesystem supplies bind-mounted source?
+22. During image builds, how can `.dockerignore` or a wrong context omit source files?
+23. Why keep secrets and private keys out of release images?
+24. What risk does a writable source bind mount introduce to the host workspace?
+25. Why does a deployment image still need healthchecks, metrics, secrets, and dedicated volumes?
+26. How do multi-stage builds shrink runtime attack surface?
+27. Why might rolling back code still require checking database schema/migration compatibility?
+28. When identical digests behave differently across environments, which variables should you inspect?
 
-## 15. Checklist phân biệt dev source mount với image triển khai
+## 15. Checklist: Development Source Mount vs. Deployment Image
 
-### 15.1. Chế độ phát triển
+### 15.1. Development Mode
 
-- [ ] Đúng Docker context, Compose project và thư mục source.
-- [ ] `docker compose config` cho thấy đúng `volumes` source→target.
-- [ ] Source host thật sự tồn tại và daemon có quyền truy cập.
-- [ ] `docker inspect .Mounts` hiển thị `Type=bind` ở code path mong đợi.
-- [ ] Mount source chỉ đọc khi không cần process ghi vào host.
-- [ ] User/UID/GID/SELinux permissions cho phép đọc mã mà không cần `privileged`.
-- [ ] Watcher/dev server được bật rõ ràng và chỉ dùng trong môi trường dev.
-- [ ] File thay đổi được container nhìn thấy, watcher/reload thực sự chạy.
-- [ ] Không bind nhầm toàn repo che dependencies, binaries hoặc config image.
-- [ ] Dependency install/build output có vòng đời rõ, không copy host native modules sang image Linux.
-- [ ] Ports debug/dev chỉ bind loopback và có policy nếu cần truy cập từ xa.
-- [ ] Không mount Docker socket, private SSH keys hoặc credentials không cần thiết.
+- [ ] Confirmed active Docker context, Compose project, and source directory.
+- [ ] `docker compose config` shows expected `volumes` source→target mappings.
+- [ ] Host source exists and is accessible to the Docker daemon.
+- [ ] `docker inspect .Mounts` confirms `Type=bind` at the intended code path.
+- [ ] Source mount is `read_only` whenever container writes are unneeded.
+- [ ] User/UID/GID/SELinux allow reading code without `--privileged`.
+- [ ] Watchers/dev servers are enabled intentionally and restricted to dev environments.
+- [ ] Edits appear inside the container and trigger watcher/reloader refreshes.
+- [ ] Not mounting the full repo root over image dependencies, binaries, or configs.
+- [ ] Dependency installs and compiled outputs stay isolated from incompatible host binaries.
+- [ ] Dev/debug ports bind loopback only, with access policies for remote use.
+- [ ] Never mounting the Docker socket, SSH keys, or unneeded credentials.
 
-### 15.2. Image triển khai
+### 15.2. Deployment Image
 
-- [ ] Dockerfile `COPY` hoặc copy build artifacts từ đúng source revision/CI build.
-- [ ] `.dockerignore` loại file không cần và secrets khỏi build context.
-- [ ] Dependencies được cài theo lockfile và target OS/architecture tương thích.
-- [ ] Build/push có record image ID/digest, provenance/SBOM/scan khi yêu cầu.
-- [ ] Deployment tham chiếu artifact được phê duyệt; không phụ thuộc source folder laptop/server.
-- [ ] `docker compose config` không có bind mount source ở deploy service.
-- [ ] `docker inspect .Mounts` thực tế xác nhận không có bind source.
-- [ ] `.Config.Cmd` thể hiện production command, không bật `--watch`/debugger.
-- [ ] Process chạy non-root, filesystem write paths và volumes được thiết kế.
-- [ ] Config/secrets được cung cấp qua runtime mechanism riêng, không bake vào image.
-- [ ] Ports, network, healthcheck, resource limits, logs và startup được kiểm chứng.
-- [ ] Khi thay source, build artifact mới và rollout/recreate container từ image mới.
-- [ ] Có smoke/integration tests, monitoring/alerts và rollback theo image digest.
-- [ ] Named volumes/database state được bảo toàn, có backup và migration policy.
+- [ ] Dockerfile `COPY`s source or built artifacts from a verified revision / CI build.
+- [ ] `.dockerignore` excludes clutter and secrets from the build context.
+- [ ] Dependencies installed from lockfiles matching target OS and architecture.
+- [ ] Build/push records image ID/digest plus provenance, SBOM, and scan results per policy.
+- [ ] Deployment references an approved artifact, independent of laptop/server source trees.
+- [ ] `docker compose config` contains zero source bind mounts on deploy services.
+- [ ] Actual `docker inspect .Mounts` confirms zero source bind mounts.
+- [ ] `.Config.Cmd` runs the production command without `--watch` or debuggers.
+- [ ] Non-root runtime user with explicit write paths and volumes designed.
+- [ ] Configs and secrets supplied via runtime mechanisms, never baked into images.
+- [ ] Ports, networks, healthchecks, resource limits, logs, and startup verified.
+- [ ] Source updates build fresh artifacts and roll out/recreate containers cleanly.
+- [ ] Smoke/integration tests, monitoring/alerts, and digest-based rollback in place.
+- [ ] Named volumes and database state preserved with backup and migration policies.
 
-### 15.3. Bảng quyết định cuối cùng
+### 15.3. Final Decision Table
 
-| Có thay đổi gì? | Ở development | Ở deployment |
+| What Changed? | In Development | In Deployment |
 | --- | --- | --- |
-| File source thuần mà runtime đọc trực tiếp | Bind/sync + reload/restart process khi cần | Build image mới rồi rollout |
-| Source cần compiler/transpiler | Compile/watch artifacts | CI build artifact, image mới |
-| Lockfile/dependencies | Install/build dev dependencies phù hợp | Build image mới có dependencies mới |
-| Dockerfile/base image | Rebuild dev image/target nếu được dùng | Build/test/publish image mới |
-| Runtime environment variables | Apply/recreate theo config | Apply/recreate theo release/config governance |
-| Config bind file | Reload/restart app tùy cơ chế | Update config có kiểm soát, không đổi source artifact |
-| Dữ liệu trong named volume | Tùy data workflow | Backup/migrate/retention, không bake vào image |
-| Host published port | Recreate container khi đổi bindings | Triển khai endpoint mới theo policy |
-| File watcher không bắt events | Kiểm tra bind, polling/Compose Watch, restart dev | Không bật watcher như cách deploy |
+| Plain source read directly by runtime | Bind/sync + reload/restart process as needed | Build new image and roll out |
+| Source needing compilation/transpilation | Compile/watch artifacts | CI builds artifact into new image |
+| Lockfile / dependencies | Install/build dev dependencies cleanly | Build new image with updated dependencies |
+| Dockerfile / base image | Rebuild dev image/target if used | Build, test, and publish new image |
+| Runtime environment variables | Apply/recreate per config | Apply/recreate under release/config governance |
+| Bind-mounted config file | Reload/restart app per mechanism | Controlled config update without changing code artifact |
+| Data in named volume | Per data workflow | Back up/migrate/retain; never bake into image |
+| Host published port | Recreate container for updated bindings | Deploy updated endpoint per policy |
+| Watcher missing file events | Check bind, polling/Compose Watch, restart dev | Never enable watchers as a deployment fix |
 
-**Ghi nhớ:** Development ưu tiên vòng lặp ngắn: **source trên host → bind/sync → watcher/reload → ứng dụng dev**. Triển khai ưu tiên artifact được kiểm soát: **source commit → build/test → image digest → rollout container mới**. Bind mount không tự tạo image layer; `COPY` vào image không tự theo dõi file host sau build; `restart` không thay thế `rebuild`. Hãy dùng `docker inspect .Mounts`, image ID/digest và kết quả HTTP smoke test để xác minh **mã đang chạy thật sự đến từ đâu**, đồng thời tách state/secrets khỏi code để có deployment an toàn và tái lập.
+**Key takeaway:** Development optimizes for tight feedback: **host source → bind/sync → watcher/reload → dev app**. Deployment optimizes for governed artifacts: **source commit → build/test → image digest → fresh container rollout**. Bind mounts create no image layers; image `COPY` does not track host edits post-build; `restart` never replaces `rebuild`. Verify **where running code really comes from** via `docker inspect .Mounts`, image IDs/digests, and HTTP smoke tests while keeping state and secrets separate from code for safe, reproducible deployments.

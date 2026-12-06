@@ -1,20 +1,20 @@
-# Kiểm tra quan hệ và cấu trúc đối tượng trước khi lưu trong JPA
+# Validating Relationships and Object Structures Before Saving in JPA
 
-Khi lưu dữ liệu bằng **Jakarta Persistence (JPA)**, một đối tượng thường không tồn tại độc lập. Nó có thể tham chiếu đến entity khác qua `@ManyToOne`, chứa danh sách con qua `@OneToMany`, dùng value objects qua `@Embedded` và có nhiều quy tắc nghiệp vụ trải rộng trên toàn bộ **đồ thị đối tượng** (*object graph*).
+When persisting data with **Jakarta Persistence (JPA)**, an object rarely exists in isolation. It may reference other entities via `@ManyToOne`, hold child collections via `@OneToMany`, embed value objects via `@Embedded`, and carry business rules spanning the entire **object graph**.
 
-Ví dụ, lệnh tạo một đơn hàng có thể trông hợp lệ khi nhìn riêng từng trường: mã khách hàng không rỗng, số lượng lớn hơn 0, giá không âm. Tuy nhiên, đối tượng vẫn có thể **không hợp lệ về cấu trúc** nếu dòng hàng trỏ tới một đơn khác, hai dòng trùng cùng sản phẩm khi chính sách không cho phép, sản phẩm thuộc tenant khác, khách hàng không tồn tại hoặc đơn hàng ở trạng thái `SUBMITTED` nhưng không có dòng nào.
+For example, a command to create an order may look valid when inspecting individual fields: customer ID is non-null, quantity exceeds 0, price is nonnegative. Yet the object can still be **structurally invalid** if an order line points to a different order, two lines repeat the same product when policy forbids it, a product belongs to a different tenant, the customer does not exist, or an order is in `SUBMITTED` status with zero lines.
 
-Do đó, kiểm tra trước khi lưu không thể chỉ dừng ở `@NotNull` trên vài thuộc tính đơn lẻ.
+Therefore, pre-save validation cannot stop at `@NotNull` on a few isolated attributes.
 
-> **Nguyên tắc chính:** Kiểm tra một object graph theo từng tầng: **hình dạng dữ liệu đầu vào → ràng buộc từng object → tính nhất quán của quan hệ → bất biến của aggregate → sự tồn tại/trạng thái trong database → ràng buộc giao dịch và tính đồng thời**. Mỗi tầng giải quyết một loại lỗi khác nhau; không một annotation nào thay thế tất cả.
+> **Core Principle:** Validate an object graph in layers: **input data shape → per-object constraints → relationship consistency → aggregate invariants → database existence and state → transactional and concurrency constraints**. Each layer catches a different class of error; no single annotation replaces them all.
 
-Bài học thuộc chương **Kiểm tra dữ liệu** trong module **Data Persistence Relational Access ORM JPA**. Nội dung sử dụng ví dụ `PurchaseOrder`, `OrderLine`, `Product` và `Customer` để trình bày cách xây dựng, kiểm tra và lưu graph đúng; phân biệt `@Valid` với JPA cascade; kiểm tra hai chiều, ownership, orphan removal, DTO, validation groups, custom validators, transaction, concurrency và cơ chế kiểm thử.
+This lesson belongs to the **Data Validation** chapter under **Data Persistence Relational Access ORM JPA**. It uses `PurchaseOrder`, `OrderLine`, `Product`, and `Customer` to cover constructing, validating, and persisting graphs cleanly; distinguishing `@Valid` from JPA cascades; bidirectional consistency, ownership, orphan removal, DTOs, validation groups, custom validators, transactions, concurrency, and testing strategies.
 
 ---
 
-## 1. “Cấu trúc đối tượng hợp lệ” nghĩa là gì?
+## 1. What Does "Valid Object Structure" Mean?
 
-Giả sử API nhận yêu cầu tạo đơn:
+Suppose an API receives an order creation request:
 
 ```json
 {
@@ -26,44 +26,44 @@ Giả sử API nhận yêu cầu tạo đơn:
 }
 ```
 
-Để lưu được một đơn hàng đúng, hệ thống cần xác nhận nhiều nhóm điều kiện.
+To save a valid order, the system must verify multiple categories of conditions.
 
-| Nhóm | Ví dụ câu hỏi | Nơi kiểm tra phù hợp |
+| Category | Example Questions | Appropriate Layer |
 | --- | --- | --- |
-| Input shape | `items` có null không, `quantity` có dương không? | DTO validation |
-| Field constraints | `reference` không rỗng, `unitPrice` không âm? | Bean Validation, domain constructors |
-| Quan hệ bắt buộc | Mỗi OrderLine có Product và PurchaseOrder chưa? | JPA mapping, Bean Validation |
-| Tính nhất quán hai chiều | `line.order == order` và `order.lines.contains(line)` cùng đúng? | Aggregate methods, graph validator |
-| Bất biến aggregate | `SUBMITTED` order phải có ít nhất một line? | Domain method/class-level validation |
-| Tồn tại dữ liệu | Customer#501, Product#101 có trong database? | Transactional service + FK |
-| Business eligibility | Customer bị khóa, Product ngừng bán, sai tenant? | Domain/application service |
-| Tính duy nhất | Mỗi sản phẩm có tối đa một dòng trong đơn? | Domain + DB unique constraint |
-| Đồng thời | Product vừa hết hàng hoặc bị thay giá sau khi kiểm tra? | Transactions, version/locking, atomic SQL |
-| Lưu trữ cuối cùng | Có bản ghi tham chiếu tới row không tồn tại? | Database FK/NOT NULL/CHECK |
+| Input shape | Is `items` null? Is `quantity` positive? | DTO validation |
+| Field constraints | Is `reference` non-blank? Is `unitPrice` nonnegative? | Bean Validation, domain constructors |
+| Mandatory relationships | Does each `OrderLine` have a `Product` and `PurchaseOrder`? | JPA mapping, Bean Validation |
+| Bidirectional consistency | Are `line.order == order` and `order.lines.contains(line)` both true? | Aggregate methods, graph validator |
+| Aggregate invariants | Does a `SUBMITTED` order have at least one line? | Domain methods / class-level validation |
+| Data existence | Do `Customer#501` and `Product#101` exist in the database? | Transactional service + FK |
+| Business eligibility | Is the Customer suspended, Product discontinued, or wrong tenant? | Domain / application service |
+| Uniqueness | Does each product appear at most once per order? | Domain + DB unique constraint |
+| Concurrency | Did the Product just go out of stock or change price after checking? | Transactions, version/locking, atomic SQL |
+| Final persistence | Can any record reference a nonexistent row? | Database FK / NOT NULL / CHECK |
 
-Một graph **hợp lệ ở Java** chưa chắc hợp lệ khi commit: transaction khác có thể thay đổi dữ liệu sau khi ứng dụng kiểm tra. Ngược lại, một graph **lưu được xuống database** chưa chắc đáp ứng toàn bộ nghiệp vụ nếu database không có mọi ràng buộc domain.
+A graph that is **valid in Java** is not guaranteed valid at commit: another transaction may change data after the application checks it. Conversely, a graph that **persists to the database** may still violate business rules if the database does not encode every domain constraint.
 
-### 1.1. Cấu trúc dữ liệu khác cú pháp dữ liệu
+### 1.1. Data Structure Differs from Data Syntax
 
-`@NotBlank` kiểm tra một chuỗi. Nó không thể tự khẳng định:
+`@NotBlank` validates a string. It cannot confirm:
 
-- Một `OrderLine` thuộc đúng `PurchaseOrder`.
-- Mỗi Product chỉ xuất hiện một lần.
-- Tổng tiền khớp các dòng.
-- Khách hàng và sản phẩm thuộc cùng tenant.
-- Đơn ở trạng thái hợp lệ trước thao tác submit.
+- An `OrderLine` belongs to the right `PurchaseOrder`.
+- Each `Product` appears only once.
+- Totals match the lines.
+- Customer and products belong to the same tenant.
+- The order is in a valid state before submitting.
 
-Những điều kiện này cần kiểm tra **quan hệ giữa các thuộc tính hoặc giữa các entities**.
+These conditions require validating **relationships between properties or between entities**.
 
-### 1.2. Kiểm tra sớm và bảo vệ muộn
+### 1.2. Early Validation and Late Protection
 
-Lý tưởng là phát hiện lỗi ngay khi tạo/cập nhật aggregate, trước khi gửi SQL. Nhưng **database constraint vẫn là lớp bảo vệ cuối cùng** đối với những điều kiện nó có thể biểu đạt, nhất là khi có nhiều writer hoặc request cạnh tranh.
+Ideally, errors owned by the application are caught when constructing or updating the aggregate before issuing SQL. Yet **database constraints remain the final guard** for expressible rules, especially under multiple writers or competing requests.
 
-Không lựa chọn “validate ở Java **hoặc** constraint ở DB”; phần lớn hệ thống cần **cả hai**.
+Do not choose between "validate in Java **or** constrain in the DB"; most systems need **both**.
 
-## 2. Mô hình ví dụ: đơn hàng và các quan hệ
+## 2. Example Model: Orders and Relationships
 
-Ta dùng graph:
+We use this graph:
 
 ```text
                    +--------------------+
@@ -99,25 +99,25 @@ Ta dùng graph:
                    +---------------------+
 ```
 
-**Nghiệp vụ giả định:**
+**Assumed Business Rules:**
 
-1. Mỗi PurchaseOrder thuộc đúng một Customer.
-2. PurchaseOrder có thể ở trạng thái `DRAFT` khi chưa có lines; `SUBMITTED` cần ít nhất một line.
-3. Mỗi OrderLine thuộc đúng một PurchaseOrder và tham chiếu một Product đang hợp lệ.
-4. Một Product chỉ được xuất hiện một lần trong cùng PurchaseOrder; nếu người dùng thêm lần nữa, nghiệp vụ gộp quantity hoặc từ chối.
-5. Product và Customer phải thuộc tenant của PurchaseOrder.
+1. Each `PurchaseOrder` belongs to exactly one `Customer`.
+2. `PurchaseOrder` may be in `DRAFT` status with no lines; `SUBMITTED` requires at least one line.
+3. Each `OrderLine` belongs to exactly one `PurchaseOrder` and references an eligible `Product`.
+4. A `Product` may appear only once per `PurchaseOrder`; adding it again either merges quantity or is rejected per policy.
+5. `Product` and `Customer` must belong to the `PurchaseOrder`'s tenant.
 6. `quantity >= 1`, `unitPrice >= 0`.
-7. Giá trên dòng là **snapshot giá tại thời điểm tạo đơn**, không tin giá do client tự gửi.
-8. Không cho sửa các dòng sau khi đơn đã SUBMITTED theo policy ví dụ.
-9. Xóa một OrderLine khỏi aggregate phải phù hợp `orphanRemoval` và transaction.
+7. The line price is a **price snapshot at order creation time**, never trusted from client input.
+8. Lines cannot be edited once the order is `SUBMITTED` under this example policy.
+9. Removing an `OrderLine` from the aggregate must align with `orphanRemoval` and transactions.
 
-Những giả định này tạo ra một ví dụ nhất quán để bàn về **kiểm tra cấu trúc trước khi persist**. Hệ thống khác có thể có quy tắc khác, chẳng hạn cho phép trùng Product theo lot/đơn vị tính.
+These assumptions form a coherent example for discussing **structural validation before persistence**. Other systems may have different policies, such as permitting duplicate `Product` lines by lot or unit of measure.
 
-## 3. Đừng bắt đầu bằng việc lưu DTO như entity
+## 3. Do Not Start by Persisting DTOs as Entities
 
-Một request DTO là dữ liệu từ ranh giới hệ thống; nó không phải một graph JPA đã hợp lệ.
+A request DTO represents boundary data; it is not a validated JPA graph.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.orders.api;
@@ -139,19 +139,19 @@ public record CreateOrderRequest(
 }
 ```
 
-Đây là **validation của request shape**:
+This is **request-shape validation**:
 
-- `customerId` phải được cung cấp.
-- `items` không rỗng.
-- Mỗi phần tử `items` không null.
-- Mỗi `productId` không null.
-- Mỗi `quantity` ít nhất 1.
+- `customerId` must be supplied.
+- `items` is non-empty.
+- Each element of `items` is non-null.
+- Each `productId` is non-null.
+- Each `quantity` is at least 1.
 
-Nó **không chứng minh** ID tương ứng tồn tại trong database hay Product đang active.
+It **does not prove** those IDs exist in the database or that the `Product` is active.
 
-### 3.1. Vì sao không bind JSON trực tiếp vào entity?
+### 3.1. Why Not Bind JSON Directly to Entities?
 
-Nếu HTTP request được deserialize trực tiếp thành `PurchaseOrder` hoặc `OrderLine`, client có thể cố gửi:
+If an HTTP request deserializes straight into `PurchaseOrder` or `OrderLine`, a client could send:
 
 ```json
 {
@@ -170,26 +170,26 @@ Nếu HTTP request được deserialize trực tiếp thành `PurchaseOrder` ho�
 }
 ```
 
-Rủi ro gồm:
+Risks include:
 
-- **Mass assignment:** client sửa field nội bộ không được phép.
-- Client giả mạo `version` hoặc `status`.
-- Client đưa ID child đã thuộc order khác.
-- Client gửi trạng thái quan hệ hai chiều không nhất quán.
-- Client tự quyết định giá thay vì server xác định.
-- `merge()` một graph detached không đầy đủ có thể dẫn tới hiệu ứng ngoài ý muốn.
+- **Mass assignment:** client alters unauthorized internal fields.
+- Client forges `version` or `status`.
+- Client passes a child ID belonging to another order.
+- Client sends inconsistent bidirectional relationships.
+- Client sets the price instead of the server determining it.
+- Calling `merge()` on an incomplete detached graph causes unintended side effects.
 
-Nên dùng **command/DTO có những field được phép nhận**, rồi xây dựng aggregate trong service.
+Use **command/DTO objects containing only permitted inputs**, then assemble the aggregate inside the service.
 
-### 3.2. Request validation là bước đầu, không phải kết luận
+### 3.2. Request Validation Is the First Step, Not the Final Verdict
 
-Một request đi qua `@Valid` có thể vẫn tham chiếu Product#101 đã bị xóa hoặc bị khóa. Những điều kiện liên quan tới DB phải được kiểm tra trong transaction theo nhu cầu.
+A request passing `@Valid` may still reference a deleted or deactivated `Product#101`. DB-dependent checks must execute inside the transaction as needed.
 
-## 4. Mapping JPA phải thể hiện đúng quan hệ
+## 4. JPA Mappings Must Accurately Express Relationships
 
-Ví dụ các entity dùng Jakarta Persistence và Jakarta Bean Validation. Các đoạn code được tách theo class và giả định chạy trên Java hỗ trợ `record` khi sử dụng request record.
+The following entities use Jakarta Persistence and Jakarta Bean Validation. Snippets are split by class and assume a Java version supporting `record` for request records.
 
-### 4.1. Customer
+### 4.1. `Customer`
 
 ```java
 package com.example.orders.domain;
@@ -227,7 +227,7 @@ public class Customer {
 }
 ```
 
-### 4.2. Product
+### 4.2. `Product`
 
 ```java
 package com.example.orders.domain;
@@ -286,9 +286,9 @@ public class Product {
 }
 ```
 
-Một Product là aggregate/đối tượng dữ liệu khác với Order. OrderLine **tham chiếu** Product, chứ không sở hữu lifecycle của Product; không đặt `CascadeType.REMOVE` từ OrderLine sang Product.
+A `Product` is a separate aggregate/data object from `Order`. `OrderLine` **references** `Product`; it does not own `Product`'s lifecycle. Do not place `CascadeType.REMOVE` from `OrderLine` to `Product`.
 
-### 4.3. OrderStatus
+### 4.3. `OrderStatus`
 
 ```java
 package com.example.orders.domain;
@@ -300,7 +300,7 @@ public enum OrderStatus {
 }
 ```
 
-### 4.4. PurchaseOrder — root aggregate
+### 4.4. `PurchaseOrder` — Aggregate Root
 
 ```java
 package com.example.orders.domain;
@@ -466,9 +466,9 @@ public class PurchaseOrder {
 }
 ```
 
-Các phương thức `addLine()`, `removeLine()` và `submit()` là **cổng thay đổi graph** thay vì để caller tự sửa List hay foreign key.
+Methods `addLine()`, `removeLine()`, and `submit()` serve as **gatekeepers for graph mutations** instead of letting callers modify the `List` or foreign keys directly.
 
-### 4.5. OrderLine — entity con
+### 4.5. `OrderLine` — Child Entity
 
 ```java
 package com.example.orders.domain;
@@ -555,11 +555,11 @@ public class OrderLine {
 }
 ```
 
-`OrderLine.order` là **owning side** của quan hệ `@OneToMany(mappedBy="order")`; cột `order_id` thuộc bảng `order_lines`.
+`OrderLine.order` is the **owning side** of `@OneToMany(mappedBy="order")`; the `order_id` column resides in `order_lines`.
 
-### 4.6. Mapping không thay thế toàn bộ kiểm tra nghiệp vụ
+### 4.6. Mappings Do Not Replace All Business Checks
 
-Ngay cả khi:
+Even with:
 
 ```java
 @ManyToOne(optional = false)
@@ -567,19 +567,19 @@ Ngay cả khi:
 private Product product;
 ```
 
-thì hệ thống vẫn cần xác định:
+the system must still determine:
 
-- Product có tồn tại không?
-- Có đúng tenant không?
-- Đang active không?
-- User có quyền chọn Product không?
-- Product có được phép bán theo rule thời điểm hiện tại không?
+- Does the `Product` exist?
+- Does it belong to the right tenant?
+- Is it active?
+- Is the user permitted to select that `Product`?
+- Is the `Product` eligible for sale under current time-dependent rules?
 
-Mapping mô tả quan hệ với JPA/database; nó không tự xác định đầy đủ eligibility của Product.
+Mappings describe the relationship for JPA and the database; they do not verify `Product` eligibility.
 
-## 5. Thứ tự xây dựng object graph trước khi persist
+## 5. Order of Constructing an Object Graph Before `persist`
 
-Một quy trình dễ kiểm soát:
+A clean, controllable sequence:
 
 ```text
 HTTP DTO
@@ -591,7 +591,7 @@ Validate request fields
 BEGIN TRANSACTION
    |
    v
-Resolve Customer và Products
+Resolve Customer and Products
    |
    v
 Check tenant / active / eligibility
@@ -612,27 +612,27 @@ em.persist(order)
 flush / commit
 ```
 
-### 5.1. Vì sao xây graph trước khi persist?
+### 5.1. Why Build the Graph Before Calling `persist`?
 
-Nó giúp phát hiện những lỗi **thuộc trách nhiệm ứng dụng** trước khi bắt đầu gửi INSERT hoặc để provider cascade vào một graph còn dang dở.
+It surfaces **application-owned errors** before issuing `INSERT`s or letting the provider cascade across a half-built graph.
 
-Ví dụ không nên:
+Avoid:
 
 ```java
 PurchaseOrder order = new PurchaseOrder(...);
 em.persist(order);
 
-// Sau đó mới bắt đầu gắn quan hệ theo cách tùy tiện
-// và kỳ vọng mọi bước đều luôn hợp lệ.
+// Attaching relationships piecemeal later
+// assuming every intermediate state is harmless.
 ```
 
-JPA có thể tự flush trước một query trong cùng transaction; với `GenerationType.IDENTITY`, persist có thể cần INSERT sớm để có ID. Vì vậy “sẽ bổ sung đủ field trước commit” không phải lúc nào cũng tránh được lỗi flush/constraint giữa chừng.
+JPA can auto-flush before a query in the same transaction; with `GenerationType.IDENTITY`, `persist` may execute `INSERT` early to obtain an ID. Thus "we will fill in the rest before commit" does not always avoid mid-transaction flush/constraint errors.
 
-### 5.2. Không nhất thiết phải có ID trước khi validate
+### 5.2. An ID Is Not Required Before Validation
 
-Một entity mới dùng `@GeneratedValue` thường có `id == null` trước khi lưu.
+A new entity using `@GeneratedValue` normally has `id == null` before saving.
 
-Không nên bắt buộc:
+Do not require:
 
 ```java
 if (order.getId() == null) {
@@ -640,18 +640,18 @@ if (order.getId() == null) {
 }
 ```
 
-cho một đơn hàng đang được tạo. Một graph **transient** có thể hợp lệ về domain trước khi được cấp ID. Chỉ kiểm tra ID trong những use case thực sự yêu cầu entity đã tồn tại.
+for an order being created. A **transient** graph can be domain-valid before receiving an ID. Require an ID only in use cases operating on already-persisted entities.
 
-## 6. Quan hệ hai chiều: cập nhật cả hai phía
+## 6. Bidirectional Relationships: Update Both Sides
 
-Với:
+With:
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines;
 ```
 
-và:
+and:
 
 ```java
 @ManyToOne
@@ -659,7 +659,7 @@ và:
 private PurchaseOrder order;
 ```
 
-ta có hai tham chiếu trong memory biểu diễn cùng một quan hệ:
+two in-memory references represent the same relationship:
 
 ```text
 PurchaseOrder.lines contains OrderLine#X
@@ -667,31 +667,31 @@ PurchaseOrder.lines contains OrderLine#X
 OrderLine#X.order == PurchaseOrder
 ```
 
-### 6.1. Lỗi: thêm vào collection nhưng không set owning side
+### 6.1. Mistake: Adding to the Collection Without Setting the Owning Side
 
-Sai:
+Wrong:
 
 ```java
 order.getLines().add(line);
-// line.order vẫn null.
+// line.order is still null.
 ```
 
-Ngay cả khi collection thay đổi, phía sở hữu FK vẫn thiếu reference. Provider có thể INSERT child với `order_id = NULL` hoặc xử lý quan hệ không như mong đợi, dẫn tới constraint violation.
+Even though the collection changed, the FK-owning side lacks the reference. The provider may INSERT the child with `order_id = NULL` or mismanage the association, causing constraint violations.
 
-### 6.2. Lỗi: chỉ set owning side, bỏ inverse side
+### 6.2. Mistake: Setting Only the Owning Side, Skipping the Inverse Side
 
-Sai ở mức object graph:
+Broken in the in-memory object graph:
 
 ```java
 line.setOrder(order);
-// order.lines vẫn không chứa line.
+// order.lines still does not contain line.
 ```
 
-Phía FK có thể đúng, nhưng object graph trong memory không còn nhất quán. Một service tính tổng từ `order.lines` có thể bỏ sót line dù `line.order` đã trỏ tới order.
+The FK side may be fine, yet the in-memory graph is inconsistent. A service computing totals from `order.lines` will miss `line` even though `line.order` points to `order`.
 
-### 6.3. Dùng một helper bảo đảm đồng bộ
+### 6.3. Use a Helper That Synchronizes Both Sides
 
-Mẫu:
+Pattern:
 
 ```java
 public void addLine(Product product, int quantity) {
@@ -705,19 +705,19 @@ public void addLine(Product product, int quantity) {
 }
 ```
 
-Constructor gắn `line.order = this`, rồi helper gắn line vào `order.lines`.
+The constructor sets `line.order = this`, and the helper adds `line` to `order.lines`.
 
-Tránh expose public setters cho cả hai phía nếu caller có thể phá invariant bằng việc gọi một phía riêng lẻ.
+Avoid exposing public setters on both sides if callers could break the invariant by calling only one side.
 
-### 6.4. Tại sao không chỉ rely on @Valid?
+### 6.4. Why Not Rely Solely on `@Valid`?
 
-`@Valid` có thể phát hiện `line.order == null` nếu OrderLine được validate theo graph và có `@NotNull`, nhưng **không tự thêm line vào List, không sửa FK ownership, và không tự kiểm tra equality `line.order == order`**.
+`@Valid` catches `line.order == null` if `OrderLine` is traversed and annotated with `@NotNull`, yet **it never adds `line` to the `List`, fixes FK ownership, or checks `line.order == order` equality**.
 
-Để kiểm tra đúng **tính nhất quán hai chiều**, cần helper/domain invariant hoặc custom graph validator.
+Verifying **bidirectional consistency** requires aggregate helpers/domain invariants or a custom graph validator.
 
-## 7. @Valid và CascadeType không cùng mục đích
+## 7. `@Valid` and `CascadeType` Do Not Serve the Same Purpose
 
-Đây là hai annotation dễ bị hiểu nhầm nhất.
+These two annotations are among the most frequently confused.
 
 ```java
 @Valid
@@ -728,24 +728,24 @@ Tránh expose public setters cho cả hai phía nếu caller có thể phá inva
 private List<OrderLine> lines;
 ```
 
-Trong đó:
+Here:
 
-- **`@Valid`** thuộc **Jakarta Bean Validation**, diễn đạt ý định kiểm tra ràng buộc trên object graph được tham chiếu khi có validation cascade tương ứng.
-- **`cascade = CascadeType.PERSIST`** thuộc **JPA**, diễn đạt ý định lan truyền thao tác persist tới những child entities liên quan.
+- **`@Valid`** belongs to **Jakarta Bean Validation**, instructing validation to cascade into the referenced object graph when validation runs.
+- **`cascade = CascadeType.PERSIST`** belongs to **JPA**, propagating the `persist` operation to related child entities.
 
-### 7.1. Bảng phân biệt
+### 7.1. Comparison Table
 
-| Trường hợp | `@Valid` | `CascadeType.PERSIST` |
+| Scenario | `@Valid` | `CascadeType.PERSIST` |
 | --- | --- | --- |
-| Kiểm tra `@Min(1)` trong OrderLine khi root được validate | Có thể có, theo validation traversal | Không phải chức năng chính |
-| Tự INSERT OrderLine mới khi persist PurchaseOrder | Không | Có, khi mapping và lifecycle phù hợp |
-| Tự sửa `line.order` | Không | Không |
-| Tự kiểm tra Product có tồn tại trong DB | Không | Không |
-| Tự xóa OrderLine bị bỏ khỏi List | Không | Không; cần xem `orphanRemoval`/remove |
-| Tự kiểm tra cùng tenant | Không, nếu không có constraint logic tương ứng | Không |
-| Lan truyền `merge()` | Không | `CascadeType.MERGE` là cơ chế riêng |
+| Checks `@Min(1)` on `OrderLine` when root is validated | Yes, per validation traversal | Not its primary function |
+| Auto-INSERTs new `OrderLine` when persisting `PurchaseOrder` | No | Yes, with proper mapping and lifecycle |
+| Automatically fixes `line.order` | No | No |
+| Automatically checks `Product` exists in the DB | No | No |
+| Automatically deletes an `OrderLine` removed from the `List` | No | No; see `orphanRemoval`/remove |
+| Automatically checks matching tenant | No, unless custom constraint logic exists | No |
+| Propagates `merge()` | No | `CascadeType.MERGE` is separate |
 
-### 7.2. Thiếu cascade dù @Valid vẫn có
+### 7.2. Missing Cascade Despite `@Valid`
 
 ```java
 @Valid
@@ -753,9 +753,9 @@ Trong đó:
 private List<OrderLine> lines;
 ```
 
-Có thể validate children thành công nhưng provider không được yêu cầu persist transient children cùng order. Kết quả có thể là children không được insert hoặc phát sinh exception tùy cách graph được quản lý.
+Children may validate cleanly, yet the provider is not told to persist transient children alongside the order—resulting in unpersisted children or exceptions depending on graph management.
 
-### 7.3. Có cascade dù thiếu @Valid
+### 7.3. Having Cascade Without `@Valid`
 
 ```java
 @OneToMany(
@@ -765,41 +765,41 @@ Có thể validate children thành công nhưng provider không được yêu c�
 private List<OrderLine> lines;
 ```
 
-JPA có thể persist children. Nhưng khi ứng dụng gọi `validator.validate(order)`, nếu không có `@Valid` tại đường dẫn thích hợp, các constraints của children **không tự được duyệt chỉ vì có cascade persist**.
+JPA can persist children. Yet when the application calls `validator.validate(order)`, without `@Valid` on the traversal path, child constraints **are not traversed automatically just because cascade persist is set**.
 
-**Hai cơ chế phải được thiết kế độc lập.**
+**Both mechanisms must be designed independently.**
 
-### 7.4. Tránh cascade từ OrderLine sang Product
+### 7.4. Avoid Cascading from `OrderLine` to `Product`
 
-Không dùng:
+Never write:
 
 ```java
 @ManyToOne(cascade = CascadeType.ALL)
 private Product product;
 ```
 
-nếu Product có lifecycle riêng và không thuộc sở hữu OrderLine. Khi remove OrderLine, cascade REMOVE tới Product có thể gây lỗi nặng hoặc xóa dữ liệu dùng chung.
+when `Product` has an independent lifecycle not owned by `OrderLine`. Removing an `OrderLine` with `CascadeType.REMOVE` to `Product` can fail badly or delete shared catalog data.
 
-Quan hệ tham chiếu và quan hệ sở hữu lifecycle là hai việc khác nhau.
+A reference relationship and lifecycle ownership are two different things.
 
-## 8. Jakarta Bean Validation trên entity fields
+## 8. Jakarta Bean Validation on Entity Fields
 
-Một số annotations phổ biến:
+Common annotations:
 
-| Constraint | Ý nghĩa |
+| Constraint | Meaning |
 | --- | --- |
-| `@NotNull` | Giá trị không được null |
-| `@NotBlank` | Chuỗi không null và có nội dung khác whitespace |
-| `@NotEmpty` | Chuỗi/collection/map/array không rỗng theo contract |
-| `@Size(min=..., max=...)` | Kích thước chuỗi/collection trong khoảng |
-| `@Min`, `@Max` | Ngưỡng số nguyên/số theo contract |
-| `@DecimalMin`, `@DecimalMax` | Ngưỡng số thập phân, phù hợp BigDecimal |
-| `@Positive`, `@PositiveOrZero` | Số dương hoặc không âm |
-| `@Pattern` | Kiểm tra biểu thức chính quy trên chuỗi |
-| `@Past`, `@Future` | Ràng buộc thời gian |
-| `@Valid` | Yêu cầu cascade validation vào giá trị liên quan |
+| `@NotNull` | Value must not be null |
+| `@NotBlank` | String is non-null and has non-whitespace content |
+| `@NotEmpty` | String/collection/map/array is non-empty per contract |
+| `@Size(min=..., max=...)` | String/collection size within bounds |
+| `@Min`, `@Max` | Integer/numeric thresholds per contract |
+| `@DecimalMin`, `@DecimalMax` | Decimal bounds, suited for `BigDecimal` |
+| `@Positive`, `@PositiveOrZero` | Strictly positive or nonnegative |
+| `@Pattern` | Regular expression check on strings |
+| `@Past`, `@Future` | Temporal constraints |
+| `@Valid` | Requests cascading validation into related value |
 
-### 8.1. @NotNull trên relationship
+### 8.1. `@NotNull` on a Relationship
 
 ```java
 @NotNull
@@ -808,24 +808,24 @@ Một số annotations phổ biến:
 private Customer customer;
 ```
 
-Có **ba lớp ý nghĩa**:
+There are **three distinct layers of meaning**:
 
-1. `@NotNull`: một Bean Validation constraint trên reference.
-2. `optional = false`: JPA metadata cho quan hệ không tùy chọn.
-3. `nullable = false`: metadata cho join column ở database/schema.
+1. `@NotNull`: Bean Validation constraint on the reference.
+2. `optional = false`: JPA metadata indicating a non-optional association.
+3. `nullable = false`: schema metadata on the join column.
 
-Không khẳng định ba annotation là bản sao hoàn toàn của nhau. Kết hợp chúng giúp biểu đạt intention ở nhiều tầng, nhưng **FK database** vẫn cần bảo đảm tham chiếu tới một row tồn tại.
+Do not treat the three as identical copies. Combining them expresses intent across layers, while the **DB FK** is still needed to ensure the referenced row exists.
 
-### 8.2. Giá trị primitive và null
+### 8.2. Primitives and Null
 
 ```java
 @Min(1)
 private int quantity;
 ```
 
-`int` không thể null; khi mới tạo, giá trị mặc định 0 sẽ không hợp lệ với `@Min(1)`.
+`int` cannot be null; on fresh instantiation, its default `0` fails `@Min(1)`.
 
-Nếu request dùng wrapper:
+If the request uses a boxed wrapper:
 
 ```java
 @NotNull
@@ -833,33 +833,33 @@ Nếu request dùng wrapper:
 private Integer quantity;
 ```
 
-thì vừa phát hiện missing value, vừa phát hiện số bé hơn 1. Chọn kiểu theo contract đầu vào và mapping entity phù hợp.
+it distinguishes missing values from values less than 1. Choose types matching the input contract and entity mapping.
 
-### 8.3. @NotBlank không áp cho Long ID
+### 8.3. Do Not Apply `@NotBlank` to `Long` IDs
 
-`@NotBlank` dành cho `CharSequence`. Đừng dùng nó trên `Long customerId`. Dùng `@NotNull` và nếu cần `@Positive` trên ID field thuộc DTO.
+`@NotBlank` is for `CharSequence`. Never put it on `Long customerId`. Use `@NotNull` (and `@Positive` if appropriate) on DTO ID fields.
 
-### 8.4. @Size không xác nhận nội dung child graph
+### 8.4. `@Size` Does Not Validate Child Graph Contents
 
 ```java
 @Size(min = 1)
 private List<OrderLine> lines;
 ```
 
-chỉ kiểm tra kích thước List. Nó không đảm bảo mỗi phần tử không null, line có Product hợp lệ hoặc `line.order` đúng owner.
+only checks `List` size. It does not check that elements are non-null, lines have valid `Product`s, or `line.order` matches the owner.
 
-Có thể kết hợp:
+You can combine:
 
 ```java
 @Valid
 private List<@NotNull @Valid OrderLine> lines;
 ```
 
-nhưng cũng phải hiểu các quy tắc validation traversal của Jakarta Validation, quan hệ JPA và các invariant phụ thuộc giữa các phần tử.
+while also understanding Jakarta Validation traversal rules, JPA associations, and cross-element invariants.
 
-## 9. Explicit Validator trước persist
+## 9. Explicit `Validator` Before `persist`
 
-Có thể validate một graph trước khi gọi `em.persist()` bằng Jakarta Validation:
+You can validate a graph before calling `em.persist()` using Jakarta Validation:
 
 ```java
 import jakarta.validation.ConstraintViolation;
@@ -878,7 +878,7 @@ if (!errors.isEmpty()) {
 }
 ```
 
-Trong Spring, `Validator` có thể được inject theo Jakarta Validation integration phù hợp. Trong Java SE, có thể tạo `ValidatorFactory`:
+In Spring, `Validator` is injected via Jakarta Validation integration. In Java SE, construct a `ValidatorFactory`:
 
 ```java
 import jakarta.validation.Validation;
@@ -890,47 +890,47 @@ try (ValidatorFactory factory =
 
     Validator validator = factory.getValidator();
 
-    // Validate object graph đã xây dựng hoàn chỉnh.
+    // Validate the fully constructed object graph.
     validator.validate(order);
 }
 ```
 
-### 9.1. Ưu điểm của explicit validation
+### 9.1. Advantages of Explicit Validation
 
-- Phát hiện field lỗi **trước thao tác SQL**.
-- Dễ chuyển violations thành lỗi API có cấu trúc.
-- Có thể chọn **validation groups** theo use case.
-- Có thể kiểm tra object còn transient, chưa có database ID.
-- Có thể gọi trong unit tests mà không cần khởi tạo EntityManager.
+- Surfaces field errors **before SQL operations**.
+- Easily maps violations to structured API errors.
+- Supports selecting **validation groups** per use case.
+- Can validate transient objects that have no database ID yet.
+- Can run in unit tests without starting an `EntityManager`.
 
-### 9.2. Những điều explicit Validator không tự làm
+### 9.2. What Explicit `Validator` Does Not Do Automatically
 
-Nó không tự:
+It does not:
 
-- Kiểm tra customerId/productId trong database.
-- Xác nhận uniqueness dưới tranh chấp đồng thời.
-- Sửa quan hệ hai chiều.
+- Verify `customerId`/`productId` exist in the database.
+- Guarantee uniqueness under concurrent contention.
+- Fix broken bidirectional associations.
 - Persist transient children.
-- Khóa database rows.
-- Commit transaction.
-- Thay thế database constraints.
+- Lock database rows.
+- Commit transactions.
+- Replace database constraints.
 
-Nên kết hợp explicit Bean Validation với domain checks và transaction logic.
+Combine explicit Bean Validation with domain checks and transaction logic.
 
-### 9.3. ConstraintViolationException có thể bị nhầm
+### 9.3. `ConstraintViolationException` Can Be Confused
 
-Hai exception khác nhau có tên tương tự:
+Two different exceptions share a similar name:
 
-- `jakarta.validation.ConstraintViolationException`: ràng buộc Bean Validation thất bại.
-- Các exception database/provider về constraint violation: lỗi unique, FK, check, not-null khi SQL chạy.
+- `jakarta.validation.ConstraintViolationException`: Bean Validation constraint failure.
+- Database/provider constraint violation exceptions: unique, FK, check, or not-null errors during SQL execution.
 
-Phải phân biệt nơi lỗi xảy ra và chuẩn hóa cách trả lỗi API; không bắt mọi exception có chuỗi “constraint violation” rồi giả định cùng nguyên nhân.
+Distinguish where each error originates and standardize API error mapping; never catch everything containing `"constraint violation"` and assume one cause.
 
-## 10. Tự động tích hợp Bean Validation với JPA lifecycle
+## 10. Automatic Integration of Bean Validation with the JPA Lifecycle
 
-Trong môi trường có Bean Validation provider được tích hợp và validation mode phù hợp, JPA có thể thực hiện Bean Validation khi xử lý các lifecycle events như **pre-persist** và **pre-update**.
+When a Bean Validation provider is integrated and a compatible validation mode is enabled, JPA can run Bean Validation at lifecycle events such as **pre-persist** and **pre-update**.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```xml
 <persistence-unit name="ordersPU">
@@ -938,37 +938,37 @@ Ví dụ cấu hình:
 </persistence-unit>
 ```
 
-Đoạn này là phần tử minh họa trong `persistence.xml`, không phải toàn bộ file.
+This is an illustrative snippet inside `persistence.xml`, not a complete configuration file.
 
-Các chế độ tổng quát:
+General modes:
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 | --- | --- |
-| `AUTO` | Kích hoạt tích hợp theo khả năng hiện diện của Bean Validation provider và semantics JPA |
-| `CALLBACK` | Yêu cầu tích hợp callback validation phù hợp; thiếu provider tương ứng có thể gây lỗi bootstrap |
-| `NONE` | Không sử dụng automatic Bean Validation lifecycle integration |
+| `AUTO` | Enables integration when a Bean Validation provider is present per JPA semantics |
+| `CALLBACK` | Requires callback validation integration; missing a provider fails bootstrap |
+| `NONE` | Disables automatic Bean Validation lifecycle integration |
 
-### 10.1. Phát hiện lỗi ở flush hoặc commit
+### 10.1. Detecting Errors at Flush or Commit
 
-Một đoạn:
+Snippet:
 
 ```java
 em.persist(order);
 
-// Provider có thể validate trong quá trình lifecycle.
+// Provider may validate during lifecycle processing.
 em.flush();
 
-// Commit vẫn là transaction boundary cuối cùng.
+// Commit remains the final transaction boundary.
 tx.commit();
 ```
 
-Nếu automatic validation thất bại, exception có thể xuất hiện khi persist/flush/commit tùy lifecycle/provider và thời điểm thực thi. **Không dựa vào một điểm ném lỗi duy nhất.**
+When automatic validation fails, exceptions can surface at persist, flush, or commit depending on lifecycle, provider, and execution timing. **Do not depend on a single line throwing.**
 
-### 10.2. Validation groups mặc định
+### 10.2. Default Validation Groups
 
-Automatic lifecycle validation thường áp dụng những nhóm theo cấu hình JPA; mặc định pre-persist và pre-update dùng `Default` group, còn pre-remove không tự thực hiện validation theo kiểu mặc định đó.
+Automatic lifecycle validation uses configured JPA groups; by default pre-persist and pre-update run the `Default` group, while pre-remove runs no validation by default.
 
-Các properties có thể cấu hình danh sách groups cho từng mốc, ví dụ:
+Properties configure group lists per lifecycle event, e.g.:
 
 ```properties
 jakarta.persistence.validation.group.pre-persist=\
@@ -978,34 +978,34 @@ jakarta.persistence.validation.group.pre-update=\
 com.example.orders.validation.SubmissionChecks
 ```
 
-Đây là ví dụ tên property theo Jakarta Persistence; phải cấu hình theo cách bootstrap/provider đang sử dụng và **chỉ đặt groups phù hợp toàn persistence unit**. Không nên áp `SubmissionChecks` cho mọi entity update nếu phần lớn cập nhật thuộc trạng thái DRAFT.
+These follow Jakarta Persistence property naming; configure per your bootstrap/provider setup and **only assign groups valid across the entire persistence unit**. Never apply `SubmissionChecks` to every entity update if most updates save `DRAFT`s.
 
-### 10.3. Không dựa vào automatic validation để kiểm tra mọi graph đang nằm trong DB
+### 10.3. Do Not Rely on Automatic Validation to Inspect Entire DB-Backed Graphs
 
-JPA/Bean Validation tích hợp có cơ chế quyết định thuộc tính nào được traverse, đặc biệt với lazy associations. Trên một managed entity đã được nạp, một collection `LAZY` chưa khởi tạo không nhất thiết được đi qua và validate toàn bộ theo cách người dùng tưởng tượng.
+JPA/Bean Validation integration uses traversability rules to decide what gets walked, especially for lazy associations. On a loaded managed entity, an uninitialized `LAZY` collection will not necessarily be fetched and validated in full as one might imagine.
 
-Nếu một nghiệp vụ yêu cầu chắc chắn xác minh **toàn bộ các lines của order**, hãy chủ động tải đúng dữ liệu và gọi một domain validator thích hợp trong transaction, thay vì giả định automatic flush validation sẽ duyệt mọi quan hệ tùy ý.
+When business logic requires verifying **all lines of an order**, explicitly load the required data and run an appropriate domain validator inside the transaction rather than expecting automatic flush validation to traverse arbitrary unloaded relations.
 
-## 11. Validation groups theo trạng thái DRAFT và SUBMITTED
+## 11. Validation Groups by Status: `DRAFT` vs. `SUBMITTED`
 
-Không phải một entity luôn phải đạt cùng bộ ràng buộc trong mọi trạng thái.
+An entity does not always obey the exact same constraints in every state.
 
-Ví dụ:
+For example:
 
-- Order ở `DRAFT` có thể chưa có lines.
-- Order ở `SUBMITTED` bắt buộc có ít nhất một line.
-- Một order draft có thể chưa có shipping address, nhưng submit bắt buộc phải có.
+- A `DRAFT` order may have zero lines.
+- A `SUBMITTED` order must have at least one line.
+- A draft order may omit a shipping address, whereas submission requires it.
 
-Nếu đặt:
+If you put:
 
 ```java
 @NotEmpty
 private List<OrderLine> lines;
 ```
 
-trên mọi order và để Default group kiểm tra khi persist, điều đó có thể **cấm cả DRAFT rỗng**, trái business contract.
+on all orders and validate `Default` on persist, it **forbids empty `DRAFT`s**, breaking the business contract.
 
-### 11.1. Định nghĩa group dùng khi submit
+### 11.1. Defining a Submission Group
 
 ```java
 package com.example.orders.validation;
@@ -1016,9 +1016,9 @@ public interface SubmissionChecks extends Default {
 }
 ```
 
-Group kế thừa `Default` trong ví dụ để những Default constraints cơ bản cũng được xét khi validate `SubmissionChecks`.
+Here the group extends `Default` so basic `Default` constraints are also evaluated when validating `SubmissionChecks`.
 
-### 11.2. Gắn constraint theo group
+### 11.2. Attaching the Constraint to the Group
 
 ```java
 import jakarta.validation.Valid;
@@ -1033,9 +1033,9 @@ import jakarta.validation.constraints.NotEmpty;
 private List<OrderLine> lines;
 ```
 
-Với code đầy đủ ở trên, thêm annotation này tại field `lines` trong `PurchaseOrder` và giữ các JPA mapping flags đã chọn.
+In the full entity above, add this annotation to `PurchaseOrder.lines` while keeping the chosen JPA mapping attributes.
 
-### 11.3. Explicit validate khi submit
+### 11.3. Explicit Validation on Submit
 
 ```java
 Set<ConstraintViolation<PurchaseOrder>> errors =
@@ -1048,9 +1048,9 @@ if (!errors.isEmpty()) {
 order.submit();
 ```
 
-Trong thiết kế thực tế, `order.submit()` có thể được gọi **trước** validation để xác lập trạng thái `SUBMITTED`, rồi validate group theo trạng thái đích trong cùng service trước flush.
+In practice, `order.submit()` may be invoked **before** validation to establish `SUBMITTED` state, followed by validating the target-state group in the same service prior to flush.
 
-Một trình tự rõ hơn:
+A clearer sequence:
 
 ```text
 Construct DRAFT graph
@@ -1064,21 +1064,21 @@ validator.validate(order, SubmissionChecks.class)
 persist/flush/commit
 ```
 
-Không chỉ đặt constraint theo `SubmissionChecks` rồi giả định JPA automatic validation ở `Default` luôn chạy group này.
+Never attach constraints to `SubmissionChecks` and assume JPA automatic `Default` validation runs that group.
 
-### 11.4. Không biến group thành workflow engine
+### 11.4. Do Not Turn Groups into a Workflow Engine
 
-Nếu có hàng chục trạng thái và nhóm ràng buộc chồng chéo, group model có thể trở nên khó hiểu. Những chuyển trạng thái phức tạp nên được đặt trong domain methods/services, Bean Validation hỗ trợ các field/rule checks đơn giản.
+With dozens of states and overlapping constraint groups, group hierarchies become hard to maintain. Complex transitions belong in domain methods and services, with Bean Validation assisting simpler field/rule checks.
 
-## 12. Class-level constraint cho bất biến nhiều thuộc tính
+## 12. Class-Level Constraints for Multi-Property Invariants
 
-Field-level annotations phù hợp ràng buộc độc lập. Nhưng một số quy tắc cần so sánh **nhiều fields**:
+Field-level annotations suit independent constraints. Some rules compare **multiple fields**:
 
-> Nếu Order đã SUBMITTED thì lines phải không rỗng, mỗi line phải trỏ về đúng order, và không được có hai lines cùng Product.
+> If `Order` is `SUBMITTED`, `lines` must be non-empty, each line must point back to this order, and no two lines may share the same `Product`.
 
-Có thể dùng **class-level custom constraint**.
+Use a **class-level custom constraint**.
 
-### 12.1. Annotation @ConsistentOrderGraph
+### 12.1. `@ConsistentOrderGraph` Annotation
 
 ```java
 package com.example.orders.validation;
@@ -1104,7 +1104,7 @@ public @interface ConsistentOrderGraph {
 }
 ```
 
-### 12.2. ConstraintValidator
+### 12.2. `ConstraintValidator`
 
 ```java
 package com.example.orders.validation;
@@ -1127,7 +1127,7 @@ public class ConsistentOrderGraphValidator
             ConstraintValidatorContext context) {
 
         if (order == null) {
-            // Null root được kiểm tra riêng bằng @NotNull.
+            // Null root is handled separately by @NotNull.
             return true;
         }
 
@@ -1163,7 +1163,7 @@ public class ConsistentOrderGraphValidator
 }
 ```
 
-Gắn lên PurchaseOrder:
+Attaching to `PurchaseOrder`:
 
 ```java
 @Entity
@@ -1173,33 +1173,33 @@ public class PurchaseOrder {
 }
 ```
 
-### 12.3. Giới hạn của validator này
+### 12.3. Limitations of This Validator
 
-Validator kiểm tra **graph đã có trong memory**. Nó không xác nhận:
+This validator checks the **in-memory graph**. It does not verify:
 
-- Product ID đang tồn tại trong database.
-- Product vẫn active ở thời điểm commit.
-- Cùng product/tenant hợp lệ.
-- Một writer khác không insert duplicate trong transaction cạnh tranh.
-- Collection lazy chưa được load có dữ liệu đầy đủ hay không.
+- That the `Product` ID exists in the database.
+- That the `Product` is still active at commit time.
+- Cross-entity tenant/eligibility rules.
+- That another writer did not insert a duplicate in a competing transaction.
+- Whether an unloaded lazy collection contains complete data.
 
-Nếu validator được gọi trên entity managed có collection LAZY chưa khởi tạo, việc duyệt collection có thể kích hoạt SQL/N+1 hoặc tác động performance đáng kể. Nên gọi validator này **chủ đích trên aggregate đã được nạp đúng phạm vi**, thay vì mặc định cho mọi update bất kể use case.
+If invoked on a managed entity with an uninitialized `LAZY` collection, iterating `lines` can trigger extra SQL/N+1 queries or notable overhead. Invoke this validator **deliberately on an appropriately loaded aggregate**, rather than blindly on every update regardless of use case.
 
-### 12.4. Tránh database query trong ConstraintValidator
+### 12.4. Avoid Database Queries Inside `ConstraintValidator`
 
-Không nên tiêm EntityManager vào custom validator rồi gọi SELECT cho từng line một cách ngầm định. Điều đó:
+Never inject `EntityManager` into a custom validator to issue `SELECT`s per line implicitly. Doing so:
 
-- Có thể tạo N+1.
-- Có thể bị gọi ngoài transaction mong muốn.
-- Phụ thuộc lifecycle/traversal của validator.
-- Không loại trừ race giữa SELECT và commit.
-- Gây khó dự đoán khi validation được framework kích hoạt tự động.
+- Triggers N+1 queries.
+- Can execute outside the intended transaction.
+- Depends on validator lifecycle/traversal order.
+- Cannot prevent races between `SELECT` and commit.
+- Makes framework-triggered automatic validation unpredictable.
 
-Các kiểm tra liên quan database nên được đặt ở transactional application service/domain repository với fetch plan rõ.
+Database-dependent checks belong in transactional application services and domain repositories with explicit fetch plans.
 
-### 12.5. Dùng context để chỉ ra đường dẫn lỗi
+### 12.5. Using `context` to Point to an Error Path
 
-Nếu cần cung cấp lỗi chi tiết ở trường `lines`:
+To attach a detailed error to the `lines` property:
 
 ```java
 context.disableDefaultConstraintViolation();
@@ -1213,17 +1213,17 @@ context.buildConstraintViolationWithTemplate(
 return false;
 ```
 
-Đây là cách tùy biến violation path trong Jakarta Validation; có thể thực hiện khi validator phát hiện rule failure.
+This customizes the violation path in Jakarta Validation when the validator detects a rule failure.
 
-## 13. Những chu trình tham chiếu trong graph
+## 13. Reference Cycles in Graphs
 
-JPA quan hệ hai chiều tạo chu trình:
+Bidirectional JPA associations form cycles:
 
 ```text
 Order -> lines -> OrderLine -> order -> Order -> ...
 ```
 
-Nếu tự viết hàm duyệt tất cả fields recursively mà không có quy tắc dừng:
+Writing a naive recursive traversal across all fields without cycle tracking:
 
 ```java
 validate(order.getLines());
@@ -1232,15 +1232,15 @@ validate(order.getLines());
 ...
 ```
 
-có thể gặp infinite recursion hoặc `StackOverflowError`.
+causes infinite recursion or `StackOverflowError`.
 
-### 13.1. Bean Validation có cơ chế xử lý object graph
+### 13.1. Bean Validation Handles Graph Cycles
 
-Jakarta Bean Validation có semantics cascade validation và tránh vòng lặp tham chiếu vô hạn trong một lượt validation; không nên tự thay thế bằng một hàm reflection đệ quy ngây thơ.
+Jakarta Bean Validation specifies cascaded validation with cycle tracking to avoid infinite reference loops within a single validation pass; never replace it with naive recursive reflection.
 
-### 13.2. Thiết kế hướng từ aggregate root xuống children
+### 13.2. Design Directionally from Aggregate Root to Children
 
-Với Order:
+For `Order`:
 
 ```text
 Validate PurchaseOrder root
@@ -1252,9 +1252,9 @@ Validate PurchaseOrder root
            +-- OrderLine constraints
 ```
 
-Không tự gắn `@Valid` lên mọi chiều của mọi quan hệ.
+Do not blindly place `@Valid` on both ends of every association.
 
-Ví dụ nên tránh nếu không có nhu cầu rõ:
+For instance, avoid adding:
 
 ```java
 @Valid
@@ -1262,11 +1262,11 @@ Ví dụ nên tránh nếu không có nhu cầu rõ:
 private PurchaseOrder order;
 ```
 
-trong OrderLine, đồng thời PurchaseOrder đã có `@Valid` trên lines. Mặc dù Bean Validation có cơ chế tránh cycle, việc cấu hình tràn lan vẫn có thể gây traversal phức tạp và tăng chi phí.
+on `OrderLine` while `PurchaseOrder` already has `@Valid` on `lines`. Even though Bean Validation prevents cycles, indiscriminate annotations complicate traversal and increase cost.
 
-### 13.3. Đường dẫn traversal là một quyết định kiến trúc
+### 13.3. Traversal Boundaries Are an Architectural Decision
 
-Nếu Product là aggregate riêng, OrderLine thường chỉ cần:
+When `Product` is a separate aggregate, `OrderLine` usually needs only:
 
 ```java
 @NotNull
@@ -1274,30 +1274,30 @@ Nếu Product là aggregate riêng, OrderLine thường chỉ cần:
 private Product product;
 ```
 
-Không tự cascade validate toàn bộ Product và những associations của Product mỗi lần Order được validate.
+Do not cascade-validate the entire `Product` and its associations every time an `Order` is validated.
 
-Product eligibility (tenant/active/price) là một **application/domain check chủ đích**, không phải một cuộc duyệt graph không giới hạn.
+`Product` eligibility (tenant, active status, price) is an **intentional application/domain check**, not an unbounded graph traversal.
 
-## 14. Object graph chứa entity transient, managed, detached
+## 14. Object Graphs Containing Transient, Managed, and Detached Entities
 
-Trạng thái JPA của từng object trong graph ảnh hưởng khả năng lưu.
+The JPA lifecycle state of each object in the graph affects persistence.
 
-| Trạng thái | Đặc điểm | Rủi ro khi lưu graph |
+| State | Characteristics | Risks When Saving Graph |
 | --- | --- | --- |
-| **Transient/new** | Chưa được quản lý, chưa có row | Thiếu cascade PERSIST, FK null, không có ID |
-| **Managed** | Được quản lý trong persistence context | Dirty changes/flush, lazy relationships, version |
-| **Detached** | Từng persistent nhưng không còn managed | `merge` copy state cũ/thiếu fields, optimistic conflicts |
-| **Removed** | Đã được đánh dấu xóa trong context | Không phù hợp khi dùng lại như reference hợp lệ |
+| **Transient / new** | Unmanaged, no DB row yet | Missing cascade `PERSIST`, null FK, no ID |
+| **Managed** | Tracked in persistence context | Dirty flush changes, lazy associations, version |
+| **Detached** | Previously persistent, no longer managed | `merge` copies stale/missing fields, optimistic conflicts |
+| **Removed** | Marked for deletion in context | Unsafe to reuse as a valid reference |
 
-### 14.1. New child và cascade persist
+### 14.1. New Children and Cascade Persist
 
-`PurchaseOrder` mới có `OrderLine` mới. Nếu `@OneToMany(cascade=PERSIST)`, khi persist order, JPA có thể lan truyền persist tới lines.
+A new `PurchaseOrder` has new `OrderLine`s. With `@OneToMany(cascade=PERSIST)`, persisting the order propagates `persist` to lines.
 
-Nếu không cấu hình cascade, phải persist children có chủ đích, đúng ownership/transaction; đừng trông chờ `@Valid` tự thực hiện việc đó.
+Without cascade configured, persist children intentionally with proper ownership and transaction boundaries; never expect `@Valid` to persist them.
 
-### 14.2. Reference đến Product đã tồn tại
+### 14.2. Referencing an Existing `Product`
 
-OrderLine nên tham chiếu một `Product` đã có và thuộc domain phù hợp. Một cách lấy Product:
+`OrderLine` should reference an existing, eligible `Product`. One way to load `Product`:
 
 ```java
 Product product = em.find(Product.class, productId);
@@ -1309,34 +1309,34 @@ if (product == null) {
 }
 ```
 
-Cách này cho phép đọc `active`, `tenantId`, `unitPrice` để xác thực.
+This lets you inspect `active`, `tenantId`, and `unitPrice` for validation.
 
-### 14.3. Không nhầm getReference với xác minh tồn tại
+### 14.3. Do Not Mistake `getReference` for an Existence Check
 
 ```java
 Product product =
     em.getReference(Product.class, productId);
 ```
 
-có thể trả reference/proxy mà **không truy vấn database ngay**. Nó không phải bảo đảm row chắc chắn tồn tại, và truy cập data sau đó có thể ném `EntityNotFoundException` nếu row không có.
+can return a proxy/reference **without querying the database immediately**. It does not verify the row exists, and accessing properties later may throw `EntityNotFoundException` if missing.
 
-Nếu nghiệp vụ cần “Product phải tồn tại và active” trước khi tạo OrderLine, thường phải tải/xác minh dữ liệu, đồng thời vẫn giữ FK/transaction bảo vệ khi commit.
+If business logic requires "Product must exist and be active" before creating an `OrderLine`, load and verify the entity while still retaining FKs and transactions at commit.
 
-### 14.4. Detached graph và merge không phải PATCH
+### 14.4. Detached Graphs and `merge` Are Not `PATCH`
 
-Nếu client gửi lại một `PurchaseOrder` detached với `lines` rỗng vì UI không truyền children, rồi gọi:
+If a client sends back a detached `PurchaseOrder` with an empty `lines` list because the UI omitted children, and code calls:
 
 ```java
 em.merge(detachedOrder);
 ```
 
-với `orphanRemoval = true`, việc copy graph state có thể có tác động xóa/orphan các lines đang tồn tại, tùy state/mapping và merge behavior.
+with `orphanRemoval = true`, copying graph state may delete/orphan existing lines depending on state, mapping, and merge behavior.
 
-**Không coi một payload thiếu collection là ý định “giữ nguyên collection” nếu tự động merge toàn bộ entity graph.** Dùng DTO/commands tường minh để thay đổi đúng trường/quan hệ.
+**Never treat an omitted collection in a payload as "keep existing collection" when calling `merge` on an entity graph.** Use explicit DTOs/commands to modify specific fields or relationships.
 
-## 15. Quan hệ sở hữu và orphanRemoval
+## 15. Ownership Relationships and `orphanRemoval`
 
-Ở ví dụ:
+In our example:
 
 ```java
 @OneToMany(
@@ -1347,9 +1347,9 @@ với `orphanRemoval = true`, việc copy graph state có thể có tác động
 private List<OrderLine> lines;
 ```
 
-Khi một line tồn tại đã bị gỡ khỏi quan hệ sở hữu, JPA có thể xóa row child tương ứng theo `orphanRemoval` khi flush.
+When an existing line is removed from the owning collection, JPA can delete the child row on flush via `orphanRemoval`.
 
-### 15.1. removeLine nên duy trì hai phía
+### 15.1. `removeLine` Should Maintain Both Sides
 
 ```java
 public void removeLine(OrderLine line) {
@@ -1361,25 +1361,25 @@ public void removeLine(OrderLine line) {
 }
 ```
 
-Không chỉ gọi `lines.clear()` từ controller mà không hiểu tác động xóa dữ liệu.
+Never let controllers call `lines.clear()` directly without accounting for deletion effects.
 
-### 15.2. Không chuyển orphan sang parent khác một cách tùy tiện
+### 15.2. Do Not Arbitrarily Reassign an Orphan to Another Parent
 
-Giả sử line đã thuộc Order A và bị remove với orphanRemoval. Nếu ngay sau đó gắn cùng line vào Order B, lifecycle orphan removal có thể dẫn tới behavior khó dự đoán hoặc không phù hợp semantics ownership.
+Suppose a line belonged to `Order A` and was removed under `orphanRemoval`. Immediately attaching that same instance to `Order B` can lead to unpredictable orphan-removal lifecycle behavior or ownership conflicts.
 
-Nếu nghiệp vụ muốn **chuyển dòng hàng** giữa orders, cần thiết kế operation riêng, quản lý entity lifecycle/ownership một cách rõ ràng; nhiều trường hợp tạo child mới và xóa child cũ dễ kiểm soát hơn.
+If business rules require **moving a line** between orders, design a dedicated operation managing entity lifecycle/ownership cleanly; often creating a new child and removing the old one is safer.
 
-### 15.3. Validation không tự xử lý orphan lifecycle
+### 15.3. Validation Does Not Handle Orphan Lifecycles
 
-`@NotNull` trên `OrderLine.order` không làm JPA biết “line bị bỏ khỏi List thì cần DELETE”. Đó là công việc của ownership, `orphanRemoval` và lifecycle operations.
+`@NotNull` on `OrderLine.order` does not tell JPA "delete a line removed from the `List`." That is handled by ownership, `orphanRemoval`, and lifecycle operations.
 
-### 15.4. orphanRemoval không thay thế authorization
+### 15.4. `orphanRemoval` Does Not Replace Authorization
 
-Một người dùng không có quyền xóa line vẫn có thể kích hoạt logic nếu ứng dụng cho phép chỉnh graph tùy tiện. Quyền thao tác phải được kiểm tra ở service trước khi gọi `removeLine()`.
+An unauthorized user could still trigger child deletion if allowed to mutate the graph arbitrarily. Check permissions in the service before calling `removeLine()`.
 
-## 16. Tránh Product trùng trong cùng Order
+## 16. Preventing Duplicate Products in the Same Order
 
-Giả sử input:
+Suppose input is:
 
 ```json
 {
@@ -1390,14 +1390,14 @@ Giả sử input:
 }
 ```
 
-Có hai hướng nghiệp vụ hợp lệ:
+Two valid business policies exist:
 
-- **Từ chối duplicate**.
-- **Gộp thành một OrderLine với quantity=5**.
+- **Reject duplicates**.
+- **Merge into one `OrderLine` with `quantity=5`**.
 
-Bài ví dụ chọn **từ chối**.
+This example chooses **reject**.
 
-### 16.1. Kiểm tra ở DTO
+### 16.1. Checking at the DTO
 
 ```java
 Set<Long> seen = new HashSet<>();
@@ -1413,15 +1413,15 @@ for (CreateOrderRequest.LineRequest item :
 }
 ```
 
-Cách này phát hiện lỗi sớm trước khi load Product.
+This catches duplicates early before loading `Product`s.
 
-### 16.2. Kiểm tra ở aggregate
+### 16.2. Checking in the Aggregate
 
-`PurchaseOrder.addLine()` tiếp tục kiểm tra duplicate, kể cả khi caller không đến từ HTTP API.
+`PurchaseOrder.addLine()` checks for duplicates as well, covering callers outside the HTTP API.
 
-**Không chỉ dựa vào DTO validator**, vì entity còn có thể được tạo qua batch import, message consumer hoặc unit tests.
+**Do not rely solely on DTO validation**, since entities may also be constructed by batch imports, message consumers, or unit tests.
 
-### 16.3. Unique constraint ở database
+### 16.3. Database Unique Constraint
 
 Mapping:
 
@@ -1434,7 +1434,7 @@ Mapping:
 )
 ```
 
-DDL tương ứng:
+Matching DDL:
 
 ```sql
 ALTER TABLE order_lines
@@ -1442,19 +1442,19 @@ ADD CONSTRAINT uq_order_product
 UNIQUE (order_id, product_id);
 ```
 
-Nếu hai writers cạnh tranh hoặc đường ghi ngoài JPA bỏ qua validation Java, unique constraint vẫn ngăn hai rows cùng `(order_id, product_id)`.
+If two competing writers or non-JPA paths bypass Java validation, the unique constraint still prevents two rows with the same `(order_id, product_id)`.
 
-### 16.4. Vì sao Java check không đủ dưới concurrency?
+### 16.4. Why Are Java Checks Insufficient Under Concurrency?
 
-Hai transactions có thể cùng kiểm tra “chưa có Product#101 trong Order#500”, rồi cả hai insert. Không transaction nào nhìn thấy row chưa commit của bên kia ở thời điểm check.
+Two transactions can both observe "no `Product#101` in `Order#500` yet" and both insert. Neither sees the other's uncommitted row at check time.
 
-Unique constraint hoặc locking/transaction isolation thích hợp mới có thể bảo vệ invariant trước các writers đồng thời.
+Only a unique constraint or appropriate locking/isolation protects the invariant across concurrent writers.
 
-## 17. Kiểm tra tenant, ownership và authorization
+## 17. Checking Tenant, Ownership, and Authorization
 
-Một object reference không null chưa chắc **được phép tham chiếu**.
+A non-null object reference is not necessarily **authorized to be referenced**.
 
-Ví dụ:
+Example:
 
 ```text
 Order.tenantId = "tenant-A"
@@ -1462,9 +1462,9 @@ Customer#501.tenantId = "tenant-A"
 Product#101.tenantId = "tenant-B"
 ```
 
-Nếu chỉ validate `@NotNull Product`, graph vẫn có thể được lưu trong khi vi phạm ranh giới tenant.
+Validating only `@NotNull Product` would still allow persisting a cross-tenant link.
 
-### 17.1. Check domain ở service
+### 17.1. Domain Check in Service
 
 ```java
 if (!tenantId.equals(customer.getTenantId())) {
@@ -1480,32 +1480,32 @@ if (!tenantId.equals(product.getTenantId())) {
 }
 ```
 
-### 17.2. Đừng tin tenantId từ HTTP body một cách mặc định
+### 17.2. Never Trust `tenantId` from the HTTP Body by Default
 
-Tenant của request nên được xác định từ authentication/authorization context đáng tin. Nếu client tự gửi `tenantId`, application phải đối chiếu với quyền của caller.
+Derive the request tenant from trusted authentication/authorization context. If a client passes `tenantId`, verify it against the caller's permissions.
 
-### 17.3. Database FK không luôn bảo vệ cross-tenant
+### 17.3. Database FKs Do Not Automatically Enforce Tenant Isolation
 
-FK chỉ trên `product_id` có thể cho phép một order tenant-A tham chiếu Product tenant-B, trừ khi schema có invariant tenant tương ứng (chẳng hạn composite FK theo tenant+ID hoặc cơ chế DB isolation khác).
+An FK solely on `product_id` permits a `tenant-A` order to reference a `tenant-B` product unless the schema includes a tenant invariant (such as a composite FK on `(tenant_id, product_id)` or another DB isolation mechanism).
 
-Không suy “có FK nên mọi quan hệ nghiệp vụ đều hợp lệ”.
+Do not assume "having an FK means all business relationships are valid."
 
-### 17.4. Listener không phải authorization boundary
+### 17.4. Entity Listeners Are Not Authorization Boundaries
 
-Không nên đặt toàn bộ kiểm tra quyền người dùng trong `@PrePersist`. Callback có thể chạy trong batch job không có HTTP user context hoặc ở thời điểm khác; authorization thuộc application/service boundary.
+Never place all user authorization logic inside `@PrePersist`. Callbacks may execute in batch jobs lacking HTTP user context or at unexpected times; authorization belongs in the application/service boundary.
 
-## 18. Chọn dữ liệu và kiểm tra trong transaction
+## 18. Selecting Data and Validating Inside a Transaction
 
-Một CreateOrder service không nên:
+A `CreateOrder` service must not:
 
-1. Query Product ngoài transaction.
-2. Chờ lâu.
-3. Tạo và lưu Order ở một transaction khác.
-4. Khẳng định Product vẫn active và giá chưa đổi.
+1. Query `Product` outside the transaction.
+2. Wait indefinitely.
+3. Construct and save `Order` in a separate transaction.
+4. Assume `Product` is still active and unchanged in price.
 
-Một số điều kiện nghiệp vụ phụ thuộc **thời điểm** và cần được đánh giá trong transaction phù hợp.
+Business eligibility often depends on **point-in-time state** and must be evaluated inside the transaction.
 
-### 18.1. Ví dụ service với Spring
+### 18.1. Spring Service Example
 
 ```java
 package com.example.orders.application;
@@ -1584,11 +1584,11 @@ public class OrderCreationService {
                 );
             }
 
-            // Giá snapshot lấy từ server-side Product.
+            // Price snapshot taken from server-side Product.
             order.addLine(product, item.quantity());
         }
 
-        // Business transition phải áp luật hiện hành.
+        // Business transition applies current rules.
         order.submit();
 
         Set<ConstraintViolation<PurchaseOrder>> errors =
@@ -1600,8 +1600,8 @@ public class OrderCreationService {
 
         em.persist(order);
 
-        // Giúp phát hiện SQL/constraints trước khi trả ID;
-        // commit vẫn có thể thất bại khi kết thúc method.
+        // Surfaces SQL/constraints before returning ID;
+        // commit can still fail at method exit.
         em.flush();
 
         return order.getId();
@@ -1624,34 +1624,34 @@ public class OrderCreationService {
 }
 ```
 
-**Giả định:** ứng dụng cung cấp một Spring bean `Clock`, `Validator` được tích hợp, và service được gọi thông qua transaction proxy. Các entities/DTO đã được định nghĩa ở những đoạn trước.
+**Assumptions:** the application supplies a Spring `Clock` bean, `Validator` is integrated, and the service runs through a transaction proxy. Entities and DTOs were defined in earlier snippets.
 
-### 18.2. Điều service này kiểm soát
+### 18.2. What This Service Controls
 
-- DTO được validate trước khi truy xuất entity.
-- Customer và Product phải có trong database.
-- Tenant và active state được kiểm tra có chủ đích.
-- Products trùng được từ chối.
-- Giá lấy từ Product hiện hành trong persistence context, không từ body.
-- Object graph được xây bằng aggregate methods.
-- `submit()` xác nhận invariant của aggregate.
-- Bean Validation kiểm tra fields và child graph.
-- `persist(order)` cascade tới OrderLine nhờ mapping.
-- `flush()` để database kiểm tra FK/unique/not-null/check sớm hơn commit.
+- Request DTO is validated before touching entities.
+- `Customer` and `Product` must exist in the database.
+- Tenant and active states are verified explicitly.
+- Duplicate products are rejected.
+- Prices come from current `Product` state in the persistence context, never the body.
+- Object graph is assembled via aggregate methods.
+- `submit()` checks aggregate invariants.
+- Bean Validation checks fields and child graphs.
+- `persist(order)` cascades to `OrderLine` per mapping.
+- `flush()` forces DB FK/unique/not-null/check verification prior to commit.
 
-### 18.3. Điều service chưa thể bảo đảm một mình
+### 18.3. What This Service Alone Cannot Guarantee
 
-Một Product có thể bị thay đổi bởi transaction khác sau `em.find`. Tùy invariant, cần `@Version`, lock mode, isolation, FK/check constraint hoặc một protocol ghi nhất quán.
+A `Product` can still be modified by another transaction after `em.find`. Depending on invariants, you may need `@Version`, lock modes, isolation levels, FK/check constraints, or a consistent write protocol.
 
-Ví dụ nếu nghiệp vụ cần **giá không được thay đổi trong khi đặt đơn**, chỉ đọc giá trong transaction chưa chắc đủ. Có thể dùng version/snapshot semantics rõ hơn hoặc lock Product theo policy phù hợp; chính sách giá cần xác định bởi sản phẩm.
+For example, if business policy requires **prices must not change mid-checkout**, simply reading price in the transaction may not suffice. Use explicit version/price-snapshot contracts or product locks per product policy.
 
-### 18.4. Vì sao phải kiểm tra ở thời điểm nghiệp vụ?
+### 18.4. Why Check at Business Execution Time?
 
-Không nên chuyển một cách máy móc toàn bộ kiểm tra trong service sang `@PrePersist` của PurchaseOrder, vì callback không phải nơi tốt để query Customer/Products và điều phối transaction.
+Never mechanically push all service checks into `PurchaseOrder`'s `@PrePersist`, because callbacks are poor places to query `Customer`/`Product` and coordinate transactions.
 
-## 19. Đọc nhiều referenced entities: tránh N+1 query
+## 19. Loading Multiple Referenced Entities: Avoiding N+1 Queries
 
-Ví dụ service ở trên gọi:
+The service above loops:
 
 ```java
 for (LineRequest line : request.items()) {
@@ -1659,9 +1659,9 @@ for (LineRequest line : request.items()) {
 }
 ```
 
-Với số lines nhỏ, cách này dễ hiểu. Nhưng một đơn có hàng trăm products có thể tạo nhiều SQL SELECT.
+For a few lines, this is straightforward. For hundreds of products, it issues many SQL `SELECT`s.
 
-### 19.1. Lấy danh sách ID trước
+### 19.1. Collect IDs First
 
 ```java
 Set<Long> ids = request.items().stream()
@@ -1669,7 +1669,7 @@ Set<Long> ids = request.items().stream()
     .collect(java.util.stream.Collectors.toSet());
 ```
 
-Sau đó có thể query theo IDs:
+Then query by IDs:
 
 ```jpql
 SELECT p
@@ -1678,7 +1678,7 @@ WHERE p.id IN :ids
   AND p.tenantId = :tenantId
 ```
 
-Và dựng Map theo ID để đối chiếu **đúng số sản phẩm được yêu cầu**:
+And build an ID map to verify **every requested product**:
 
 ```java
 Map<Long, Product> byId = products.stream()
@@ -1688,13 +1688,13 @@ Map<Long, Product> byId = products.stream()
     ));
 ```
 
-Các imports `java.util.Map`, `java.util.function.Function` và `java.util.stream.Collectors` cần được thêm theo cấu trúc class thực tế.
+Add `java.util.Map`, `java.util.function.Function`, and `java.util.stream.Collectors` imports per class layout.
 
-### 19.2. Không suy tất cả IDs tồn tại vì query trả nonempty
+### 19.2. Do Not Assume All IDs Exist Simply Because the Query Returns Non-Empty
 
-Nếu request có 100 IDs nhưng query chỉ trả 99 products, có một ID không tồn tại/không thuộc tenant/filter.
+If the request has 100 IDs and the query returns 99 products, one ID is missing, belongs to another tenant, or was filtered out.
 
-Phải kiểm tra:
+Check explicitly:
 
 ```java
 if (byId.size() != ids.size()) {
@@ -1704,27 +1704,27 @@ if (byId.size() != ids.size()) {
 }
 ```
 
-Sau đó mới dùng từng Product để tạo line.
+Only then construct lines from each `Product`.
 
-### 19.3. Query IN không tự giữ thứ tự request
+### 19.3. `IN` Queries Do Not Preserve Request Order
 
-Nếu thứ tự lines theo request có ý nghĩa hiển thị, hãy **duyệt request.items()** và lấy Product từ Map, thay vì dựa vào thứ tự SQL trả khi dùng `IN`.
+If request line ordering matters for display, **iterate `request.items()`** and look up each `Product` from the `Map`, rather than relying on SQL `IN` result ordering.
 
-### 19.4. Batching là tối ưu, không phải thay validation
+### 19.4. Batching Is an Optimization, Not a Replacement for Validation
 
-Một query lấy 99/100 products vẫn phải báo thiếu/không được phép. Tối ưu SQL không được làm mất kiểm tra cấu trúc graph.
+A batch query returning 99 of 100 products must still reject missing or unauthorized items. SQL optimization must never drop structural graph checks.
 
-## 20. Quan hệ và giá trị suy ra: totalAmount
+## 20. Relationships and Derived Values: `totalAmount`
 
-Một PurchaseOrder thường có tổng tiền:
+A `PurchaseOrder` often has a total amount:
 
 \[
 \text{totalAmount} = \sum_{line \in lines} line.quantity \times line.unitPrice
 \]
 
-Nếu entity lưu một field `totalAmount`, phải giữ nó nhất quán với children.
+If the entity persists a `totalAmount` field, keep it consistent with its children.
 
-### 20.1. Tính bằng BigDecimal
+### 20.1. Compute with `BigDecimal`
 
 ```java
 public BigDecimal calculateTotal() {
@@ -1736,21 +1736,21 @@ public BigDecimal calculateTotal() {
 }
 ```
 
-Dùng `BigDecimal` cho tiền tệ thay vì `double` để tránh sai số floating-point trong các phép tính cần độ chính xác thập phân.
+Use `BigDecimal` for money instead of `double` to avoid binary floating-point rounding errors in decimal arithmetic.
 
-### 20.2. Nếu lưu totalAmount trong database
+### 20.2. If `totalAmount` Is Persisted in the Database
 
-Có thể cần:
+Consider:
 
-- Recalculate khi add/remove/update lines.
-- Constraint/domain check trước submit.
-- Quy tắc rounding/currency scale.
-- Đảm bảo các đường bulk SQL và external writers không bỏ qua maintenance.
-- Versioning/concurrency cho aggregate nếu nhiều transactions sửa lines.
+- Recalculating on add/remove/update of lines.
+- Constraint/domain checks prior to submission.
+- Rounding and currency scale rules.
+- Ensuring bulk SQL and external writers do not break maintenance.
+- Aggregate versioning/concurrency when multiple transactions edit lines.
 
-Không đơn giản tin giá trị total do client gửi hoặc do một callback `@PrePersist` tính từ collection mà không hiểu lifecycle/cascade.
+Never blindly trust client-supplied totals or rely on a `@PrePersist` callback summing a collection without understanding lifecycle and cascade timing.
 
-### 20.3. @AssertTrue trên một getter không phải giải pháp toàn năng
+### 20.3. `@AssertTrue` on a Getter Is Not a Panacea
 
 ```java
 @AssertTrue
@@ -1759,19 +1759,19 @@ public boolean isTotalConsistent() {
 }
 ```
 
-Có thể dùng cho invariant cục bộ khi toàn bộ lines đã được load và graph đủ dữ liệu. Nhưng nếu association LAZY chưa khởi tạo, getter có thể gây query hoặc sai giả định dữ liệu. Không nên dùng một validator luôn traverse rất lớn trên mọi persistence update.
+Works for local invariants when all lines are loaded and the graph is complete. Yet if a `LAZY` association is uninitialized, the getter may trigger SQL or operate on incomplete data. Avoid validators that force large graph traversals on every persistence update.
 
-## 21. Kiểm tra ở thời điểm cập nhật graph đang managed
+## 21. Validating When Updating a Managed Graph
 
-Không chỉ tạo mới mới cần validation. Một order đã tồn tại có thể được sửa:
+Validation is not just for creation. Existing orders can be modified:
 
-- Thay quantity.
-- Thêm line.
-- Xóa line.
-- Chuyển status.
-- Đổi Customer nếu nghiệp vụ cho phép.
+- Changing quantity.
+- Adding lines.
+- Removing lines.
+- Transitioning status.
+- Changing Customer if allowed.
 
-### 21.1. Load aggregate đúng phạm vi
+### 21.1. Load the Aggregate with the Right Scope
 
 ```jpql
 SELECT DISTINCT o
@@ -1780,9 +1780,9 @@ LEFT JOIN FETCH o.lines
 WHERE o.id = :id
 ```
 
-Query này có thể dùng cho **một order cụ thể** để nạp lines trước khi kiểm tra/đổi graph. Không tự ghép collection fetch join với pagination của danh sách orders.
+Use this for a **single specific order** to load lines before validating or mutating the graph. Never combine collection fetch joins with pagination over order lists.
 
-### 21.2. Không cho caller sửa List tùy tiện
+### 21.2. Do Not Let Callers Mutate the `List` Arbitrarily
 
 ```java
 public List<OrderLine> getLines() {
@@ -1790,41 +1790,41 @@ public List<OrderLine> getLines() {
 }
 ```
 
-Giới hạn public mutation giúp buộc các thay đổi đi qua `addLine/removeLine`, nơi bảo vệ hai chiều và quy tắc trạng thái.
+Restricting public mutation forces changes through `addLine`/`removeLine`, preserving bidirectional links and state rules.
 
-### 21.3. EntityManager vẫn có quyền quản lý collection
+### 21.3. `EntityManager` Can Still Manage the Collection
 
-Getter trả unmodifiable view chỉ là **API encapsulation của domain model**. JPA provider quản lý field persistent qua access strategy đã chọn. Nó không đồng nghĩa collection bất biến ở database; trong entity vẫn có methods thay đổi đúng cách.
+Returning an unmodifiable view is **domain-model API encapsulation**. The JPA provider accesses the persistent field via its configured access strategy. It does not make the database collection immutable; internal entity methods mutate it safely.
 
-### 21.4. Kiểm tra trước khi xóa child
+### 21.4. Check Before Deleting a Child
 
-Nếu `orphanRemoval=true`, remove line có thể dẫn tới DELETE. Vì vậy service phải:
+With `orphanRemoval = true`, removing a line triggers a `DELETE`. Therefore the service must:
 
-- Kiểm tra order còn DRAFT.
-- Xác thực caller có quyền thay đổi.
-- Kiểm tra line thật sự thuộc order đó.
-- Đảm bảo thao tác xóa không làm vi phạm rule của trạng thái hiện tại.
+- Verify the order is still `DRAFT`.
+- Verify the caller is authorized to modify it.
+- Verify the line actually belongs to this order.
+- Ensure removal does not violate current-state rules.
 
-Một câu `order.getLines().remove(line)` vô điều kiện không đủ.
+An unconditional `order.getLines().remove(line)` is insufficient.
 
-## 22. Validation với merge và detached graphs
+## 22. Validation with `merge` and Detached Graphs
 
-Trong nhiều ứng dụng, HTTP/serialization làm graph trở thành detached, sau đó code gọi `merge`.
+In many applications, HTTP/serialization detaches graphs and code calls `merge`.
 
-### 22.1. merge copy state, không phải “kiểm tra rồi update phần được gửi”
+### 22.1. `merge` Copies State; It Is Not "Validate and Update Sent Fields"
 
 ```java
 PurchaseOrder managed =
     em.merge(detachedOrder);
 ```
 
-`merge` trả một managed instance theo JPA semantics; object detached ban đầu không tự trở thành managed. State được copy/merge có thể làm thay đổi quan hệ tùy cascade và graph được truyền.
+`merge` returns a managed instance per JPA semantics; the detached instance itself remains detached. Copying state can alter associations depending on cascades and what graph was passed.
 
-### 22.2. Partial graph nguy hiểm
+### 22.2. Partial Graphs Are Dangerous
 
-Nếu DTO chỉ sửa `reference` nhưng được chuyển thành detached PurchaseOrder với `lines=[]` và gọi merge, có thể khiến hệ thống hiểu đó là thay đổi collection.
+If a DTO only updates `reference`, yet gets mapped to a detached `PurchaseOrder` with `lines=[]` and passed to `merge`, the system may interpret that as emptying the collection.
 
-Dùng lệnh rõ:
+Use explicit commands:
 
 ```java
 public record ChangeOrderReference(
@@ -1834,7 +1834,7 @@ public record ChangeOrderReference(
 ) {}
 ```
 
-Rồi:
+Then:
 
 ```text
 @Transactional:
@@ -1845,28 +1845,28 @@ Rồi:
   flush/commit
 ```
 
-Không đưa toàn bộ graph thiếu fields vào merge nếu muốn PATCH một field.
+Never pass partial graphs missing fields into `merge` just to PATCH one field.
 
-### 22.3. @Version không kiểm tra mọi business invariant
+### 22.3. `@Version` Does Not Enforce Every Business Invariant
 
-`@Version` giúp phát hiện stale updates của entity mang version. Nếu invariant liên quan cả set các children hoặc nhiều bảng, phải thiết kế transaction/locking phù hợp. Không suy có version trên root thì tất cả concurrent inserts vào bảng con luôn bị phát hiện, nếu không có cập nhật version root/constraint đúng.
+`@Version` detects stale updates on the versioned entity. If an invariant spans a set of children or multiple tables, design appropriate transactions and locking. Never assume a root `@Version` detects every concurrent insert into a child table unless root version or constraints are coordinated.
 
-## 23. Kiểm tra child có thuộc đúng parent không?
+## 23. Checking That a Child Belongs to the Right Parent
 
-Một API nhận `orderId` và `lineId` để xóa line.
+An API accepts `orderId` and `lineId` to remove a line.
 
-Sai:
+Wrong:
 
 ```java
 OrderLine line = em.find(OrderLine.class, lineId);
 em.remove(line);
 ```
 
-nếu không xác nhận line thuộc order đang được thao tác và user có quyền trên order.
+without verifying `line` belongs to `orderId` and the caller has permission on that order.
 
-### 23.1. Cách rõ ràng hơn
+### 23.1. Clearer Approach
 
-Trong transaction:
+Inside a transaction:
 
 ```java
 PurchaseOrder order =
@@ -1876,7 +1876,7 @@ if (order == null) {
     throw new EntityNotFoundException();
 }
 
-// Load hoặc kiểm tra line trong graph của order.
+// Load or find the line within the order's graph.
 
 OrderLine target = order.getLines().stream()
     .filter(line -> lineId.equals(line.getId()))
@@ -1890,11 +1890,11 @@ OrderLine target = order.getLines().stream()
 order.removeLine(target);
 ```
 
-Cần xác thực authorization trước khi thực hiện mutation.
+Check authorization before mutating state.
 
-### 23.2. Kiểm tra membership bằng query
+### 23.2. Checking Membership via Query
 
-Với graph rất lớn, có thể lấy child bằng query có cả parent ID:
+For very large graphs, fetch the child with both parent and child IDs:
 
 ```jpql
 SELECT l
@@ -1903,17 +1903,17 @@ WHERE l.id = :lineId
   AND l.order.id = :orderId
 ```
 
-Như vậy query thể hiện rõ quan hệ ownership mà client không được tự giả định.
+This query explicitly enforces ownership rather than trusting client assumptions.
 
-### 23.3. Tránh dùng equals/hashCode sai
+### 23.3. Avoid Broken `equals`/`hashCode` Implementations
 
-Nếu `OrderLine.equals()` dựa vào generated ID khi ID còn null, hai transient lines có thể bị xem là bằng nhau nếu implementation không cẩn thận.
+If `OrderLine.equals()` relies on generated IDs when IDs are still null, two transient lines may appear equal if implemented carelessly.
 
-Các helper kiểm tra graph cần có chiến lược entity equality phù hợp. Với ví dụ, List thao tác object references và không override equals; logic duplicate Product dùng Product ID đã được kiểm tra không null.
+Graph-checking helpers need sound entity equality strategies. In this example, the `List` stores object references without overriding `equals`, and duplicate `Product` detection checks non-null `Product` IDs.
 
-## 24. Database constraints là lớp bảo vệ cuối
+## 24. Database Constraints Are the Final Layer of Defense
 
-Một schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE customers (
@@ -1957,26 +1957,26 @@ CREATE INDEX idx_order_lines_order_id
     ON order_lines(order_id);
 ```
 
-DDL minh họa dùng cú pháp gần PostgreSQL. Schema production cần khớp database/dialect, migrations, index strategy và policy domain. Ví dụ không tự triển khai ràng buộc cross-tenant bằng composite FK.
+This illustrative DDL uses PostgreSQL-like syntax. Production schemas must match the target database/dialect, migrations, index strategy, and domain policies. For instance, cross-tenant constraints via composite FKs are not shown here.
 
-### 24.1. Những gì DB kiểm tra tốt
+### 24.1. What the DB Checks Well
 
-- NOT NULL.
-- FOREIGN KEY existence.
-- UNIQUE combinations.
-- CHECK constraint trên một row.
+- `NOT NULL`.
+- `FOREIGN KEY` existence.
+- `UNIQUE` combinations.
+- Single-row `CHECK` constraints.
 - Transaction atomicity.
-- Một số invariants đặc thù qua constraint/index/triggers theo DBMS.
+- Specialized DBMS constraints, indexes, or triggers.
 
-### 24.2. Những gì DB không tự biết từ mapping
+### 24.2. What the DB Does Not Know from Mappings Alone
 
-- User có quyền thao tác không.
-- Product có đang bán cho tenant đó theo domain rules không.
-- Một thao tác chuyển trạng thái có được phép không.
-- Client thực sự muốn thêm/xóa dòng nào.
-- Giá snapshot được xác định theo thời điểm nào.
+- Whether the user is authorized.
+- Whether the `Product` is currently sellable to that tenant under domain rules.
+- Whether a status transition is permitted.
+- Which lines the client intended to add or remove.
+- Which timestamp governs the price snapshot.
 
-### 24.3. Check trước INSERT không loại trừ race
+### 24.3. Checking Before `INSERT` Does Not Eliminate Races
 
 ```text
 T1: SELECT product -> exists
@@ -1984,13 +1984,13 @@ T2: DELETE product, COMMIT
 T1: INSERT order_line referencing deleted product
 ```
 
-T1 có thể thất bại ở FK, tùy transaction isolation/locks. Java validation sớm không bảo đảm dữ liệu vẫn hiện diện tới commit.
+T1 can still fail on FK depending on isolation and locks. Early Java validation does not guarantee referenced rows remain until commit.
 
-**Giữ FK và xử lý lỗi database**, đồng thời dùng isolation/locking khi nghiệp vụ yêu cầu.
+**Keep FKs and handle DB errors**, while using isolation/locking when business rules require it.
 
-## 25. Transaction và concurrency: “validate rồi lưu” chưa chắc atomic
+## 25. Transactions and Concurrency: "Validate Then Save" Is Not Automatically Atomic
 
-Một transaction có thể kiểm tra điều kiện:
+A transaction checks a condition:
 
 ```text
 T1: available = 10
@@ -1999,21 +1999,21 @@ T1: order requests 7
 T2: order requests 7
 ```
 
-Nếu hai transactions chỉ dựa vào validation “available >= 7” trước khi ghi, chúng có thể cùng chấp nhận giữ 7 dù tổng 14 > 10.
+If both transactions rely solely on pre-write validation "`available >= 7`", both accept 7 even though 14 > 10.
 
-### 25.1. Các chiến lược bảo vệ invariant
+### 25.1. Invariant Protection Strategies
 
-Tùy nghiệp vụ:
+Depending on business needs:
 
-- `@Version` để phát hiện stale updates.
-- `PESSIMISTIC_WRITE` khi cần lock trước.
-- Atomic conditional UPDATE với điều kiện tồn kho.
-- Database constraint.
-- Transaction isolation phù hợp.
+- `@Version` to detect stale updates.
+- `PESSIMISTIC_WRITE` when locking upfront.
+- Atomic conditional `UPDATE` with inventory predicates.
+- Database constraints.
+- Appropriate transaction isolation.
 - Aggregate root versioning.
-- Queue/serialization theo resource key.
+- Queuing/serialization per resource key.
 
-### 25.2. Ví dụ atomic conditional update
+### 25.2. Atomic Conditional Update Example
 
 ```sql
 UPDATE inventory
@@ -2022,19 +2022,19 @@ WHERE product_id = :productId
   AND available >= :qty;
 ```
 
-Sau statement, phải kiểm tra affected row count: 1 biểu thị điều kiện được thỏa và update đã thực thi, 0 biểu thị không thể giữ theo điều kiện đó hoặc row không tồn tại. Đây là SQL illustration, không phải query tự phát sinh từ Bean Validation.
+After executing, inspect affected row count: `1` means the predicate held and the update applied; `0` means insufficient stock or missing row. This is illustrative SQL, not something Bean Validation generates.
 
-### 25.3. Đừng query database từ custom Bean Validation cho mọi dòng
+### 25.3. Do Not Query the Database from Custom Bean Validation per Line
 
-Một `@ValidProductAvailability` validator thực hiện một SELECT cho từng OrderLine không tự loại bỏ race và có thể gây N+1. Hãy đặt bước kiểm tra/giữ tồn kho tại service trong transaction với policy concurrency rõ.
+A `@ValidProductAvailability` validator running a `SELECT` per `OrderLine` neither prevents races nor avoids N+1 queries. Place inventory checks and reservations inside transactional services with clear concurrency policies.
 
-### 25.4. @Version trên Order chưa đủ bảo vệ mọi Product
+### 25.4. `@Version` on `Order` Does Not Protect Shared `Product`s
 
-Nếu hai Orders mới khác nhau cùng tham chiếu Product#101, version của từng Order không tự phát hiện hai requests cùng tiêu thụ tồn kho của Product. Invariant thuộc resource Product/Inventory phải được bảo vệ ở nơi tương ứng.
+Two distinct new `Order`s referencing `Product#101` have separate `Order` versions, so `Order` versioning will not detect both consuming `Product` inventory. Protect shared `Product`/inventory invariants on the shared resource itself.
 
-## 26. Thời điểm gọi validation trong workflow
+## 26. When to Run Validation in the Workflow
 
-Một luồng nên tách:
+Separate the flow into explicit phases:
 
 ```text
 Phase A: Parse + validate request DTO
@@ -2052,53 +2052,53 @@ Phase F: Flush + database constraints
 Phase G: Commit transaction
 ```
 
-### 26.1. Những lỗi nên bắt sớm
+### 26.1. Errors to Catch Early
 
-- Field null/trống.
-- Quantity âm/0.
-- Trùng Product IDs trong request.
-- Không có lines khi yêu cầu submit.
-- Parent-child backlink bị sai.
-- Tenant mismatch có thể xác định khi load entities.
+- Null/blank fields.
+- Zero or negative quantities.
+- Duplicate `Product` IDs in request.
+- Empty lines when submitting.
+- Broken parent-child backlinks.
+- Tenant mismatches observable when loading entities.
 
-### 26.2. Những lỗi có thể chỉ lộ ở flush/commit
+### 26.2. Errors That May Surface Only at Flush/Commit
 
-- Foreign key bị xóa đồng thời.
-- Unique constraint bị tranh chấp.
-- Optimistic lock conflict.
-- Transaction deadlock/timeout.
-- Constraint bị trigger/procedure thay đổi.
-- Database connection/commit failure.
+- Concurrently deleted foreign keys.
+- Competing unique constraint inserts.
+- Optimistic lock conflicts.
+- Transaction deadlocks or timeouts.
+- Constraints altered by triggers/procedures.
+- Database connection or commit failures.
 
-**Đừng trả API success chỉ vì `validator.validate(...)` trả set rỗng.** Persistence vẫn phải commit thành công.
+**Never return API success solely because `validator.validate(...)` returned an empty set.** Persistence still has to commit.
 
-### 26.3. Flush không thay thế commit
+### 26.3. Flush Does Not Replace Commit
 
 ```java
 em.persist(order);
 em.flush();
 ```
 
-có thể giúp phát hiện nhiều lỗi SQL sớm, nhưng transaction vẫn có thể rollback hoặc fail ở commit. Khi dùng Spring `@Transactional`, commit thường xảy ra sau khi thân service method kết thúc.
+surfaces many SQL errors early, yet the transaction can still roll back or fail at commit. With Spring `@Transactional`, commit normally happens after the service method body exits.
 
-## 27. Xử lý lỗi validation rõ ràng
+## 27. Clear Validation Error Handling
 
-Một API có thể phân biệt:
+An API can classify errors as:
 
-| Lỗi | Nguồn | HTTP xử lý thường gặp |
+| Error | Source | Typical HTTP Response |
 | --- | --- | --- |
-| Dữ liệu request thiếu/sai format | DTO validation | 400 |
-| Graph không hợp lệ về field/domain | Validation/domain exception | 400 hoặc 422 theo contract |
-| Customer/Product không tồn tại | Service/reference lookup | 404 hoặc lỗi domain phù hợp |
-| Không có quyền tham chiếu một resource | Authorization | 403/404 theo chính sách bảo mật |
-| Trùng product line | Domain hoặc DB unique | 409 hoặc 400 tùy contract |
+| Missing/malformed request data | DTO validation | 400 |
+| Invalid graph fields/domain state | Validation/domain exception | 400 or 422 per contract |
+| Missing `Customer`/`Product` | Service/reference lookup | 404 or domain error |
+| Unauthorized resource reference | Authorization | 403/404 per security policy |
+| Duplicate product line | Domain or DB unique | 409 or 400 per contract |
 | Version conflict | JPA optimistic locking | 409 |
-| Constraint từ DB | Persistence exception | Phân loại; không expose raw SQL |
-| Deadlock/lock timeout | DB/provider | Retry có kiểm soát hoặc lỗi tạm thời |
+| DB constraint error | Persistence exception | Classify; never expose raw SQL |
+| Deadlock/lock timeout | DB/provider | Controlled retry or transient error |
 
-Đây là **quy ước API thường dùng**, không phải JPA tự quyết định HTTP status.
+These are **common API conventions**; JPA does not dictate HTTP status codes.
 
-### 27.1. Đọc đường dẫn field từ ConstraintViolation
+### 27.1. Reading Field Paths from `ConstraintViolation`
 
 ```java
 for (ConstraintViolation<?> violation : errors) {
@@ -2107,11 +2107,11 @@ for (ConstraintViolation<?> violation : errors) {
 
     String message = violation.getMessage();
 
-    // Chuyển thành lỗi API có kiểm soát.
+    // Translate into controlled API error.
 }
 ```
 
-Ví dụ path:
+Example paths:
 
 ```text
 items[1].quantity
@@ -2119,15 +2119,15 @@ lines[2].product
 reference
 ```
 
-Tên path thực tế phụ thuộc validation target/container element constraints.
+Exact paths depend on validation target and container element constraints.
 
-### 27.2. Không trả stack trace hoặc SQL nguyên bản cho client
+### 27.2. Never Return Stack Traces or Raw SQL to Clients
 
-DB constraint errors có thể chứa tên bảng, cột, SQL và dữ liệu nhạy cảm. Chuẩn hóa thành thông báo có chủ đích; ghi log nội bộ phù hợp với yêu cầu bảo mật.
+DB constraint errors may expose table names, column names, SQL, and sensitive data. Normalize into intentional messages and log internally per security policy.
 
-### 27.3. Không swallow exception trong transaction
+### 27.3. Never Swallow Exceptions Inside a Transaction
 
-Sai:
+Wrong:
 
 ```java
 try {
@@ -2138,94 +2138,94 @@ try {
 tx.commit();
 ```
 
-Sau lỗi persistence, transaction có thể đã rollback-only/không thể commit. Phải rollback theo transaction policy thay vì tiếp tục với object graph có state không chắc chắn.
+After a persistence error, the transaction may be rollback-only/uncommittable. Roll back per transaction policy instead of continuing with an uncertain in-memory graph.
 
-## 28. Validation trước remove khác validation trước persist
+## 28. Pre-Remove Validation Differs from Pre-Persist Validation
 
-Một graph khi tạo có thể cần đủ fields, nhưng khi xóa có thể cần quy tắc khác:
+Creation may require complete fields, whereas deletion obeys different rules:
 
-- Không xóa Order đã thanh toán.
-- Không xóa Product còn đang được tham chiếu nếu nghiệp vụ cấm.
-- Không xóa Customer đang có đơn đang xử lý.
-- Khi remove Order, child entities nào sẽ được xóa/còn giữ?
+- Cannot delete a paid Order.
+- Cannot delete a referenced Product if forbidden by policy.
+- Cannot delete a Customer with active orders.
+- When deleting an Order, which child entities are deleted vs. retained?
 
-Đó là **business rules của operation**, không chỉ field constraints.
+These are **operation business rules**, not mere field constraints.
 
-### 28.1. @PreRemove không phải nơi duy nhất kiểm tra quyền xóa
+### 28.1. `@PreRemove` Is Not the Only Place to Check Deletion Rights
 
-`@PreRemove` có thể chạy khi JPA xử lý remove, nhưng user authorization và những kiểm tra phụ thuộc nhiều aggregate nên được thực hiện ở service.
+`@PreRemove` runs during JPA removal, yet user authorization and cross-aggregate checks belong in the service.
 
-### 28.2. JPA cascade REMOVE khác orphanRemoval
+### 28.2. JPA `CascadeType.REMOVE` Differs from `orphanRemoval`
 
-- `CascadeType.REMOVE`: propagate `remove(parent)` đến children phù hợp.
-- `orphanRemoval=true`: child rời relationship sở hữu có thể bị xóa.
-- `@Valid`: validation traversal, không tự xóa.
-- DB `ON DELETE CASCADE`: ràng buộc/tác động SQL ở database, không phải cùng một cơ chế với JPA cascade.
+- `CascadeType.REMOVE`: propagates `remove(parent)` to matching children.
+- `orphanRemoval = true`: deletes children detached from an owning relationship.
+- `@Valid`: validation traversal, performs no deletion.
+- DB `ON DELETE CASCADE`: SQL-level database action, separate from JPA cascade.
 
-### 28.3. Không để validation mặc định cản trở xóa do trạng thái đã cũ
+### 28.3. Do Not Let Default Validation Block Cleanup of Legacy Records
 
-Một entity legacy có field sai constraint mới vẫn có thể cần được xóa. Validation groups/policies nên tính tới lifecycle operations, thay vì bắt buộc mọi pre-remove đi qua bộ kiểm tra dành cho create/submit.
+An old entity violating a newer constraint may still need deletion. Design validation groups/policies around lifecycle operations instead of forcing every pre-remove through create/submit checks.
 
-## 29. Quan hệ to-one và to-many có đặc điểm kiểm tra khác nhau
+## 29. To-One and To-Many Relationships Have Distinct Validation Needs
 
-### 29.1. @ManyToOne
+### 29.1. `@ManyToOne`
 
-Ví dụ OrderLine → Product:
+Example `OrderLine → Product`:
 
-- Reference không null.
-- ID tồn tại.
-- FK đúng.
-- Tenant/ownership phù hợp.
-- Không cascade REMOVE tới shared Product.
-- Dữ liệu Product đủ mới cho rule nghiệp vụ.
+- Non-null reference.
+- ID exists.
+- Valid FK.
+- Matching tenant/ownership.
+- Do not cascade REMOVE to shared `Product`.
+- `Product` data fresh enough for business rules.
 
-### 29.2. @OneToOne
+### 29.2. `@OneToOne`
 
-Ví dụ Order → ShippingAddressEntity:
+Example `Order → ShippingAddressEntity`:
 
-- Có cần bắt buộc 1:1 không?
-- Ai sở hữu FK?
-- Unique constraint đã phản ánh uniqueness chưa?
-- Đối tượng mới có được cascade persist không?
-- Một Address có thể được gắn hai Orders không?
-- Nếu optional, null có hợp lệ theo trạng thái không?
+- Is 1:1 mandatory?
+- Which side owns the FK?
+- Does a unique constraint enforce 1:1 uniqueness?
+- Should new targets cascade persist?
+- Can one Address be linked to two Orders?
+- If optional, is null valid in the current state?
 
-### 29.3. @OneToMany
+### 29.3. `@OneToMany`
 
-Ví dụ Order → Lines:
+Example `Order → Lines`:
 
-- Collection có thể rỗng không?
-- List có thể chứa null không?
-- Duplicate theo business key được chấp nhận không?
-- Mỗi child có backlink đúng parent không?
-- Cascade persist/merge/remove có đúng ownership không?
-- orphanRemoval có phù hợp không?
-- Collection có quá lớn để validate toàn bộ trên mỗi update không?
+- Can the collection be empty?
+- Can the list contain nulls?
+- Are duplicate business keys permitted?
+- Does every child backlink point to the parent?
+- Do cascade persist/merge/remove match ownership?
+- Is `orphanRemoval` appropriate?
+- Is the collection too large to validate in full on every update?
 
-### 29.4. @ManyToMany
+### 29.4. `@ManyToMany`
 
-Ví dụ Student ↔ Courses:
+Example `Student ↔ Courses`:
 
-- Quan hệ có duplicate entries không?
-- Join table có unique pair constraint không?
-- Cả hai entity types có lifecycle độc lập không?
-- Cascade REMOVE có thể gây xóa shared entity không?
-- Quan hệ có metadata như enrolledAt, grade không? Nếu có, thường nên tạo **association entity** thay vì ManyToMany trực tiếp.
+- Are duplicate links prevented?
+- Does the join table have a unique pair constraint?
+- Do both entity types have independent lifecycles?
+- Could cascade REMOVE delete a shared entity?
+- Does the link carry attributes like `enrolledAt` or `grade`? If so, model an **association entity** instead of direct `@ManyToMany`.
 
-### 29.5. @Embedded và @ElementCollection
+### 29.5. `@Embedded` and `@ElementCollection`
 
-Value objects và element collections cũng là một phần cấu trúc aggregate:
+Value objects and element collections are also part of aggregate structure:
 
-- `@Embedded` ShippingAddress: zip/country/city có nhất quán?
-- `@ElementCollection` tags: số lượng/duplicate hợp lệ?
-- `@Valid` có cần traverse các embedded objects?
-- Value object có được tạo bất biến và validate ở constructor/factory không?
+- `@Embedded` `ShippingAddress`: are zip/country/city mutually consistent?
+- `@ElementCollection` tags: are counts and uniqueness valid?
+- Should `@Valid` traverse embedded objects?
+- Are value objects immutable and validated in constructors/factories?
 
-Không giới hạn “object graph” chỉ ở các association giữa entity classes.
+Do not limit "object graph" thinking solely to entity-to-entity associations.
 
-## 30. Trường hợp @Embedded: kiểm tra value object
+## 30. `@Embedded` Case: Validating Value Objects
 
-Ví dụ ShippingAddress:
+Example `ShippingAddress`:
 
 ```java
 @Embeddable
@@ -2262,7 +2262,7 @@ public class ShippingAddress {
 }
 ```
 
-Trong Order:
+In `Order`:
 
 ```java
 @Valid
@@ -2270,19 +2270,19 @@ Trong Order:
 private ShippingAddress shippingAddress;
 ```
 
-Nếu ShippingAddress chỉ bắt buộc khi `SUBMITTED`, có thể dùng domain transition check hoặc class-level constraint; đừng đặt `@NotNull` ở Default group rồi làm cho draft không thể tồn tại nếu draft được phép thiếu địa chỉ.
+If `ShippingAddress` is required only when `SUBMITTED`, use a domain transition check or class-level constraint; do not place `@NotNull` in `Default` if drafts are allowed to omit the address.
 
-### 30.1. @Embedded không phải entity con độc lập
+### 30.1. `@Embedded` Is Not an Independent Child Entity
 
-Một embeddable không có identity/lifecycle riêng như `OrderLine` entity. Nó được lưu trong cấu trúc của owner theo mapping. Việc kiểm tra nội dung của nó thường phù hợp với validation từ aggregate root.
+An embeddable lacks its own identity and lifecycle unlike `OrderLine`. It is stored as part of the owner per mapping. Validating it naturally cascades from the aggregate root.
 
-### 30.2. Đối tượng bất biến giúp giảm trạng thái lỗi
+### 30.2. Immutable Value Objects Reduce Invalid States
 
-Nếu Address chỉ có thể được tạo qua constructor/factory xác minh dữ liệu, nhiều trạng thái không hợp lệ không thể tồn tại trong code application thông thường. Tuy vậy, JPA cần construction/mapping phù hợp và database data legacy vẫn có thể sai; Bean Validation/DB constraints vẫn hữu ích.
+When `Address` can only be constructed through a validating constructor/factory, invalid states cannot easily arise in normal application code. Still, JPA needs compatible construction/mapping and legacy DB rows may be dirty, so Bean Validation and DB constraints remain useful.
 
-## 31. Tại sao không validate toàn bộ database graph mỗi lần save?
+## 31. Why Not Validate the Entire Database Graph on Every Save?
 
-Một `PurchaseOrder` có thể tham chiếu:
+A `PurchaseOrder` may reach:
 
 ```text
 Order
@@ -2294,456 +2294,456 @@ Order
                          -> Products
 ```
 
-Nếu gắn `@Valid` trên mọi association, một validation có thể trở thành phép duyệt graph rộng không cần thiết.
+Putting `@Valid` on every association turns one validation pass into an unbounded graph crawl.
 
-### 31.1. Xác định validation boundary
+### 31.1. Define Validation Boundaries
 
-Với Order creation:
+For Order creation:
 
-- Validate Order root.
-- Validate OrderLines mới do Order sở hữu.
-- Kiểm tra Customer/Product references bằng business queries có chủ đích.
-- Không cascade validate toàn bộ Customer orders hoặc Product categories.
+- Validate the `Order` root.
+- Validate new `OrderLine`s owned by the `Order`.
+- Verify `Customer`/`Product` references with purposeful business queries.
+- Never cascade-validate all `Customer` orders or `Product` categories.
 
-### 31.2. Tránh việc query lén trong validator
+### 31.2. Avoid Hidden Queries Inside Validators
 
-Nếu class-level constraint đọc `order.getCustomer().getOrders()` hoặc `product.getInventoryBalances()` mà các association LAZY, validation có thể tạo nhiều SQL phụ.
+If a class-level constraint reads `order.getCustomer().getOrders()` or `product.getInventoryBalances()` across `LAZY` associations, validation triggers extra SQL.
 
-### 31.3. Giữ cost của validation đo được
+### 31.3. Keep Validation Costs Observable
 
-Trong production, nên quan sát:
+In production, monitor:
 
-- Số field/objects được validate.
-- Độ sâu object graph.
-- Số SQL phát sinh khi validate.
-- p95 latency của endpoint.
-- Dung lượng heap khi xử lý collection lớn.
-- Những validators có query hay external I/O.
+- Number of fields/objects validated.
+- Object graph depth.
+- SQL queries triggered during validation.
+- Endpoint p95 latency.
+- Heap usage on large collections.
+- Any validators performing queries or external I/O.
 
-Một graph validator đúng logic nhưng tải 50.000 associations mỗi lần cập nhật tên Order vẫn là thiết kế cần điều chỉnh.
+A logically correct graph validator that loads 50,000 associations every time an Order name changes still needs redesign.
 
-## 32. Unit test và integration test nên chia tầng
+## 32. Layer Unit Tests and Integration Tests Separately
 
-### 32.1. Unit test cho domain methods
+### 32.1. Unit Tests for Domain Methods
 
-Có thể tạo transient Order/Product/Customer fixture rồi kiểm tra:
+Using transient `Order`/`Product`/`Customer` fixtures, verify:
 
-- `addLine` tạo child có parent đúng.
-- Duplicate Product bị từ chối.
-- Quantity 0 bị từ chối.
-- Không thể submit Order rỗng.
-- Không thể sửa lines sau submit.
-- `removeLine` loại khỏi List và cập nhật owning side.
-- Tenant validation logic của service/domain đúng với dữ liệu giả lập phù hợp.
+- `addLine` creates a child with the right parent.
+- Duplicate `Product` is rejected.
+- Quantity `0` is rejected.
+- Empty `Order` cannot be submitted.
+- Lines cannot be edited after submit.
+- `removeLine` removes from `List` and clears owning side.
+- Service/domain tenant checks behave properly with appropriate test fixtures.
 
-Unit tests không cần database để kiểm tra những invariant thuần Java.
+Unit tests need no database for pure Java invariants.
 
-### 32.2. Unit test cho Bean Validation
+### 32.2. Unit Tests for Bean Validation
 
-Tạo `Validator` bằng implementation chuẩn đã chọn, validate Order graph có child quantity sai, rồi xác nhận violation phù hợp.
+Build a `Validator` with the chosen implementation, validate an `Order` graph with an invalid child quantity, and assert the expected violation.
 
-Không chỉ unit test method `new OrderLine(...)` nếu kỳ vọng tự động validation trong JPA; hai cơ chế khác nhau.
+Do not unit-test `new OrderLine(...)` alone expecting that to verify automatic JPA validation; they are distinct mechanisms.
 
-### 32.3. Integration test cho JPA mapping và DB constraints
+### 32.3. Integration Tests for JPA Mapping and DB Constraints
 
-Dùng provider và DBMS gần production:
+Using a provider and DBMS close to production:
 
-1. Persist một Order với hai Lines.
-2. Commit transaction.
-3. Mở EntityManager mới.
-4. Query Order/Lines.
-5. Xác nhận `line.order.id == order.id`.
-6. Xác nhận `order_id` và `product_id` đúng.
-7. Thử insert duplicate `(order_id, product_id)` và xác nhận DB từ chối.
-8. Thử Product reference không hợp lệ và xác nhận FK.
-9. Thử remove Line với orphanRemoval, commit và xác minh row bị xóa.
-10. Kiểm tra auto Bean Validation nếu dự án bật `validation-mode` tương ứng.
+1. Persist an `Order` with two `Lines`.
+2. Commit the transaction.
+3. Open a fresh `EntityManager`.
+4. Query `Order`/`Lines`.
+5. Assert `line.order.id == order.id`.
+6. Assert `order_id` and `product_id` are stored accurately.
+7. Attempt inserting duplicate `(order_id, product_id)` and verify DB rejection.
+8. Attempt an invalid `Product` reference and verify FK failure.
+9. Remove a `Line` with `orphanRemoval`, commit, and verify the row is deleted.
+10. Verify automatic Bean Validation if the project enables `validation-mode`.
 
-### 32.4. Integration test concurrency
+### 32.4. Concurrency Integration Tests
 
-Hai transactions đồng thời:
+Two concurrent transactions:
 
-- Cùng thêm một Product vào một Order.
-- Cùng reserve inventory Product.
-- Một transaction xóa Product trong khi transaction khác tạo OrderLine.
-- Một transaction update version trong khi transaction còn lại sửa Order.
+- Both add the same `Product` to an `Order`.
+- Both reserve inventory for a `Product`.
+- One deletes a `Product` while the other creates an `OrderLine`.
+- One updates version while the other edits the `Order`.
 
-Xác nhận constraint/locking/transaction cuối đúng, không chỉ “Validator báo pass”.
+Verify constraints, locking, and final transaction outcomes—not merely "`Validator` passed."
 
-### 32.5. Một bảng test cases
+### 32.5. Test Case Matrix
 
-| Test case | Kỳ vọng |
+| Test Case | Expected Outcome |
 | --- | --- |
-| DTO thiếu customerId | Request validation fail |
-| DTO items rỗng | Fail nếu API tạo submitted order |
-| Dòng quantity=0 | Validation/domain rejection |
-| Product ID không tồn tại | Service reject và/hoặc DB FK bảo vệ |
-| Product của tenant khác | Service reject |
-| Product inactive | Service reject |
-| Duplicate Product trong request | Reject hoặc merge theo policy |
-| Child.order null khi graph cần đủ | Graph/domain validation fail |
-| Child.order trỏ Order khác | Graph validator fail |
-| Order DRAFT không lines | Hợp lệ nếu domain cho phép |
-| Order SUBMITTED không lines | Domain/group validation fail |
-| Orphan line bị remove | DB DELETE đúng theo lifecycle |
-| Payload partial thiếu lines | Không vô tình xóa children |
-| Two writers insert same Product line | Unique constraint ngăn duplicate |
-| Update Order khi version cũ | Optimistic conflict đúng |
-| Bulk UPDATE ngoài entity path | Có chiến lược audit/validation riêng |
-| LAZY collection chưa load | Không giả định auto validation đã duyệt toàn graph |
+| DTO missing `customerId` | Request validation fails |
+| DTO empty `items` | Fails if endpoint creates submitted orders |
+| Line `quantity = 0` | Validation/domain rejection |
+| Nonexistent `Product` ID | Service rejects and/or DB FK protects |
+| `Product` from another tenant | Service rejects |
+| Inactive `Product` | Service rejects |
+| Duplicate `Product` in request | Rejected or merged per policy |
+| `Child.order` null when complete graph required | Graph/domain validation fails |
+| `Child.order` points to another `Order` | Graph validator fails |
+| `DRAFT` order with no lines | Valid if domain permits |
+| `SUBMITTED` order with no lines | Domain/group validation fails |
+| Orphan line removed | DB `DELETE` runs per lifecycle |
+| Partial payload omitting lines | Does not accidentally delete children |
+| Two writers insert same `Product` line | Unique constraint blocks duplicate |
+| Update `Order` with stale version | Optimistic conflict handled properly |
+| Bulk `UPDATE` outside entity path | Dedicated audit/validation strategy applies |
+| Unloaded `LAZY` collection | Never assume auto-validation walked whole graph |
 
-### 32.6. Test phải xem kết quả sau commit
+### 32.6. Tests Must Inspect Committed State
 
-Một transaction có thể `flush()` thành công rồi commit thất bại vì nguyên nhân khác. Integration test nên xác nhận database state trong EntityManager/transaction mới sau khi transaction đã kết thúc.
+A transaction can pass `flush()` and fail `commit()` for another reason. Integration tests should verify database state in a fresh `EntityManager`/transaction after the test transaction ends.
 
-## 33. Các lỗi phổ biến khi kiểm tra object graph
+## 33. Common Mistakes When Validating Object Graphs
 
-### Lỗi 1 — Chỉ dùng @NotNull rồi kết luận quan hệ hợp lệ
+### Mistake 1 — Using `@NotNull` Alone and Concluding the Relationship Is Valid
 
-Reference khác null không có nghĩa row tồn tại, đúng tenant, active hoặc thuộc parent.
+A non-null reference does not guarantee the row exists, belongs to the right tenant, is active, or belongs to the parent.
 
-### Lỗi 2 — Nghĩ @Valid tự persist child
+### Mistake 2 — Thinking `@Valid` Persists Children
 
-`@Valid` là validation cascade, không phải JPA `CascadeType.PERSIST`.
+`@Valid` is validation cascade, not JPA `CascadeType.PERSIST`.
 
-### Lỗi 3 — Nghĩ cascade=PERSIST tự validate child
+### Mistake 3 — Thinking `cascade=PERSIST` Validates Children
 
-Cascade lifecycle không thay thế explicit/cascaded Bean Validation.
+Persistence cascade does not replace explicit or cascaded Bean Validation.
 
-### Lỗi 4 — Chỉ thêm child vào parent.lines
+### Mistake 4 — Adding Child Only to `parent.lines`
 
-Owning side `line.order` có thể vẫn null và FK sai.
+The owning side `line.order` remains null and the FK fails.
 
-### Lỗi 5 — Chỉ sửa line.order
+### Mistake 5 — Setting Only `line.order`
 
-Inverse side collection có thể không nhất quán trong memory.
+The inverse-side collection in memory becomes inconsistent.
 
-### Lỗi 6 — Cho controller sửa collection trực tiếp
+### Mistake 6 — Letting Controllers Mutate Collections Directly
 
-Dễ phá invariant, orphanRemoval hoặc business state transition.
+Easily breaks invariants, `orphanRemoval`, or state transitions.
 
-### Lỗi 7 — Cho rằng generated ID phải có trước persist
+### Mistake 7 — Assuming Generated IDs Must Exist Before `persist`
 
-Transient graph có thể hợp lệ dù `@GeneratedValue` ID còn null.
+A transient graph can be valid even while `@GeneratedValue` IDs are still null.
 
-### Lỗi 8 — Nhận giá và trạng thái từ client để tạo entity
+### Mistake 8 — Accepting Price and Status from the Client to Build Entities
 
-Có thể dẫn tới mass assignment và sai rule giá/authorization.
+Leads to mass assignment and price/authorization bypasses.
 
-### Lỗi 9 — getReference được dùng như phép kiểm tra tồn tại
+### Mistake 9 — Using `getReference` as an Existence Check
 
-Proxy/reference có thể không truy vấn DB ngay.
+Proxies/references do not necessarily query the DB immediately.
 
-### Lỗi 10 — Không kiểm tra duplicates theo business key
+### Mistake 10 — Failing to Check Duplicates by Business Key
 
-`List` cho phép duplicates; JPA không tự hiểu Product chỉ được có một line.
+`List` permits duplicates; JPA does not infer that a `Product` can have only one line.
 
-### Lỗi 11 — Chỉ kiểm tra duplicate bằng SELECT
+### Mistake 11 — Checking Uniqueness Only with `SELECT`
 
-Hai transactions có thể cùng thấy chưa tồn tại. Cần unique constraint hoặc strategy concurrency.
+Two transactions can both see it absent. A unique constraint or concurrency strategy is required.
 
-### Lỗi 12 — Dùng @NotEmpty cho collection ở mọi trạng thái
+### Mistake 12 — Putting `@NotEmpty` on Collections in Every State
 
-Có thể làm DRAFT không hợp lệ dù nghiệp vụ cho phép draft rỗng.
+Breaks empty `DRAFT`s if business allows empty drafts.
 
-### Lỗi 13 — Gắn @Valid trên mọi association hai chiều
+### Mistake 13 — Putting `@Valid` on Both Sides of Associations Everywhere
 
-Có thể gây traversal rộng, lazy loading và chi phí khó đo.
+Causes broad traversal, unwanted lazy loading, and unpredictable costs.
 
-### Lỗi 14 — Custom validator query DB cho từng child
+### Mistake 14 — Custom Validators Querying the DB per Child
 
-Dẫn tới N+1, phụ thuộc context và vẫn không ngăn race.
+Causes N+1 queries, context coupling, and still fails to prevent races.
 
-### Lỗi 15 — Không phân biệt Bean Validation exception với SQL constraint violation
+### Mistake 15 — Failing to Distinguish Bean Validation Exceptions from SQL Constraint Violations
 
-Cần phân loại/chuẩn hóa lỗi từ các tầng khác nhau.
+Errors from different layers must be classified and normalized separately.
 
-### Lỗi 16 — Dùng merge cho partial DTO
+### Mistake 16 — Calling `merge` on Partial DTOs
 
-Thiếu collection field có thể bị hiểu là state muốn cập nhật/xóa children.
+Omitted collections may be interpreted as deleting children.
 
-### Lỗi 17 — Cascade REMOVE từ OrderLine sang shared Product
+### Mistake 17 — Cascading `REMOVE` from `OrderLine` to Shared `Product`
 
-Có thể xóa/tác động dữ liệu không thuộc aggregate.
+Can delete or corrupt shared catalog records outside the aggregate.
 
-### Lỗi 18 — Coi orphanRemoval là validation rule
+### Mistake 18 — Treating `orphanRemoval` as a Validation Rule
 
-Orphan removal điều khiển lifecycle xóa child, không xác định business permission.
+Orphan removal controls child deletion lifecycles, not business permissions.
 
-### Lỗi 19 — Cho rằng validation pass là commit thành công
+### Mistake 19 — Assuming Validation Pass Equals Commit Success
 
-SQL/FK/unique/concurrency/transaction vẫn có thể thất bại.
+SQL, FKs, unique keys, concurrency, or transactions can still fail.
 
-### Lỗi 20 — Bỏ qua database constraints vì đã validate Java
+### Mistake 20 — Skipping Database Constraints Because Java Validated
 
-External writers và concurrent transactions có thể vượt qua phép kiểm tra của ứng dụng.
+External writers and concurrent transactions bypass application-level checks.
 
-### Lỗi 21 — Đặt tất cả business rules trong @PrePersist
+### Mistake 21 — Putting All Business Rules in `@PrePersist`
 
-Callback không phù hợp để query nhiều aggregate, thực hiện network I/O hoặc điều phối transactions.
+Callbacks are unsuitable for multi-aggregate queries, network I/O, or transaction coordination.
 
-### Lỗi 22 — Chỉ kiểm tra object fields, bỏ tenant/ownership
+### Mistake 22 — Validating Only Object Fields, Skipping Tenant/Ownership
 
-Có thể tạo cross-tenant references hoặc IDOR.
+Exposes cross-tenant references and IDOR vulnerabilities.
 
-### Lỗi 23 — Không xử lý dirty L1 sau bulk update
+### Mistake 23 — Ignoring Stale L1 State After Bulk Updates
 
-JPQL bulk DML không tự đồng bộ managed entities đã load giống entity-level updates.
+Bulk JPQL DML does not automatically sync already-loaded managed entities like entity-level updates.
 
-### Lỗi 24 — Không xác định semantics của Product price snapshot
+### Mistake 24 — Failing to Define `Product` Price Snapshot Semantics
 
-Nếu client tự điền unitPrice hoặc Product thay giá giữa các bước, tổng tiền có thể không đúng rule business.
+If clients supply `unitPrice` or `Product` prices change mid-flow, totals violate business policy.
 
-### Lỗi 25 — Chỉ unit test object graph, không kiểm thử mapping
+### Mistake 25 — Unit-Testing Object Graphs Without Testing Persistence Mapping
 
-Java graph đúng chưa chắc FK, cascade, orphanRemoval, uniqueness và flush/commit hoạt động như dự đoán.
+Valid Java graphs do not prove FKs, cascades, `orphanRemoval`, uniqueness, or flush/commit work properly.
 
-## 34. Bài tập thực hành
+## 34. Practice Exercises
 
-### Bài 1 — Chọn tầng validation
+### Exercise 1 — Choosing the Validation Layer
 
-Request có `quantity = -2`.
+Request has `quantity = -2`.
 
-**Đáp án:** DTO `@Min(1)` và domain constructor/method nên chặn sớm; DB CHECK tiếp tục bảo vệ dữ liệu nếu có writer khác.
+**Answer:** DTO `@Min(1)` and domain constructor/method reject early; DB `CHECK` continues protecting data for other writers.
 
-### Bài 2 — Product tồn tại?
+### Exercise 2 — Does `Product` Exist?
 
-`productId != null` nhưng Product đã bị xóa.
+`productId != null`, yet the `Product` was deleted.
 
-**Đáp án:** `@NotNull` trên ID không kiểm tra DB. Service cần resolve Product theo use case; DB FK là lớp bảo vệ cuối.
+**Answer:** `@NotNull` on ID checks no DB table. The service resolves `Product` per use case; the DB FK is the final guard.
 
-### Bài 3 — Sai quan hệ hai chiều
+### Exercise 3 — Broken Bidirectional Link
 
-`order.lines.contains(line) == true` nhưng `line.order == null`.
+`order.lines.contains(line) == true`, yet `line.order == null`.
 
-**Đáp án:** Graph không nhất quán; dùng helper cập nhật cả hai phía. Với `mappedBy="order"`, phía `line.order` sở hữu FK.
+**Answer:** Inconsistent graph; use a helper updating both sides. With `mappedBy="order"`, `line.order` owns the FK.
 
-### Bài 4 — Chỉ có @Valid
+### Exercise 4 — `@Valid` Only
 
-Order có lines mới, mapping `@OneToMany` không cascade persist.
+An `Order` has new lines, while `@OneToMany` has no cascade persist.
 
-**Đáp án:** `@Valid` không tự insert children. Cần cấu hình cascade phù hợp hoặc persist từng child có chủ đích.
+**Answer:** `@Valid` does not insert children. Configure appropriate cascades or persist each child deliberately.
 
-### Bài 5 — Chỉ có CascadeType.PERSIST
+### Exercise 5 — `CascadeType.PERSIST` Only
 
-Order có child quantity=0, không có `@Valid` trên đường traversal.
+An `Order` has a child with `quantity = 0` and no `@Valid` on the traversal path.
 
-**Đáp án:** Cascade persist không đảm bảo explicit root Bean Validation tự kiểm tra child. Constructor/domain rules, `@Valid` hoặc DB CHECK phải bảo vệ.
+**Answer:** Cascade persist does not make root Bean Validation traverse children. Protect via constructors/domain rules, `@Valid`, or DB `CHECK`.
 
-### Bài 6 — Trùng Product
+### Exercise 6 — Duplicate `Product`
 
-Order có hai lines cùng `productId=101` trong khi rule chỉ cho một.
+An `Order` has two lines with `productId = 101` when policy allows only one.
 
-**Đáp án:** Kiểm tra bằng Set ở request và aggregate, đồng thời UNIQUE(order_id, product_id) ở DB.
+**Answer:** Check with a `Set` in request and aggregate, backed by `UNIQUE(order_id, product_id)` in the DB.
 
-### Bài 7 — Draft rỗng
+### Exercise 7 — Empty Draft
 
-Order DRAFT không lines có được persist không?
+Can a `DRAFT` Order with no lines be persisted?
 
-**Đáp án:** Phụ thuộc domain. Nếu DRAFT được phép rỗng, không đặt Default `@NotEmpty` cấm mọi insert; dùng group hoặc rule khi submit.
+**Answer:** Depends on the domain. If empty drafts are allowed, do not put `Default` `@NotEmpty` blocking all inserts; validate on submission via groups or rules.
 
-### Bài 8 — Submitted rỗng
+### Exercise 8 — Empty Submitted Order
 
-Order ở trạng thái SUBMITTED nhưng lines rỗng.
+An `Order` is in `SUBMITTED` status with empty `lines`.
 
-**Đáp án:** Domain transition hoặc class-level/group validation phải từ chối. DB constraints đơn hàng khó biểu đạt yêu cầu “ít nhất một row con” chỉ bằng CHECK trên parent.
+**Answer:** Domain transitions or class-level/group validation must reject it. Single-row DB `CHECK`s on parent tables cannot easily enforce "at least one child row."
 
-### Bài 9 — Tenant mismatch
+### Exercise 9 — Tenant Mismatch
 
-Order tenant A tham chiếu Product tenant B.
+A `tenant A` Order references a `tenant B` Product.
 
-**Đáp án:** Service/domain phải kiểm tra; DB cần schema phù hợp nếu muốn bảo vệ cả cross-tenant reference ở constraint level.
+**Answer:** Service/domain must reject it; the DB needs composite tenant FKs or equivalent schema rules to enforce cross-tenant integrity at constraint level.
 
-### Bài 10 — getReference
+### Exercise 10 — `getReference`
 
-`em.getReference(Product.class, 999L)` trả object.
+`em.getReference(Product.class, 999L)` returns an object.
 
-**Đáp án:** Không chứng minh Product#999 tồn tại. Cần kiểm tra theo yêu cầu và FK.
+**Answer:** Does not prove `Product#999` exists. Verify explicitly as required and enforce with FKs.
 
-### Bài 11 — Partial update
+### Exercise 11 — Partial Update
 
-Payload chỉ chứa `reference`, hệ thống merge một detached Order với `lines=[]`.
+Payload carries only `reference`, and code merges a detached `Order` with `lines=[]`.
 
-**Đáp án:** Nguy cơ làm mất/đổi collection. Load managed Order và áp field change tường minh.
+**Answer:** Risks wiping/altering the collection. Load the managed `Order` and apply explicit field updates.
 
-### Bài 12 — Orphan removal
+### Exercise 12 — Orphan Removal
 
-User xóa một dòng khi Order đã SUBMITTED.
+A user deletes a line after the `Order` is `SUBMITTED`.
 
-**Đáp án:** Phải kiểm tra business transition/authorization trước khi remove; orphanRemoval không tự biết thao tác xóa bị cấm.
+**Answer:** Check business transitions and authorization before removing; `orphanRemoval` does not know deletion is forbidden.
 
-### Bài 13 — Race với uniqueness
+### Exercise 13 — Uniqueness Race
 
-Hai requests cùng thêm Product#101 vào Order#500.
+Two requests simultaneously add `Product#101` to `Order#500`.
 
-**Đáp án:** Java validation không đủ dưới concurrency. UNIQUE constraint và transaction/version/locking strategy bảo vệ cuối.
+**Answer:** Java validation is insufficient under concurrency. `UNIQUE` constraints and transaction/version/locking strategies provide final protection.
 
-### Bài 14 — LAZY graph
+### Exercise 14 — `LAZY` Graph
 
-Một graph validator gọi `order.getLines()` trên 1.000 orders LAZY chưa khởi tạo.
+A graph validator calls `order.getLines()` across 1,000 uninitialized `LAZY` orders.
 
-**Đáp án:** Có nguy cơ N+1/hiệu năng; cần giới hạn validation boundary và fetch plan đúng use case.
+**Answer:** Risks N+1 queries and performance degradation; bound validation scope and align fetch plans with the use case.
 
-### Bài 15 — Giá snapshot
+### Exercise 15 — Price Snapshot
 
-Client truyền unitPrice thấp hơn giá Product đang bán.
+A client passes a `unitPrice` lower than the `Product`'s current selling price.
 
-**Đáp án:** Không tin giá client. Service xác định giá theo chính sách domain và lưu snapshot đã được xác nhận.
+**Answer:** Never trust client prices. The service resolves price per domain policy and stores the confirmed snapshot.
 
-### Bài 16 — Bulk update
+### Exercise 16 — Bulk Update
 
-Một JPQL bulk UPDATE thay status của 1.000 Orders.
+A JPQL bulk `UPDATE` changes the status of 1,000 Orders.
 
-**Đáp án:** Không mặc định lifecycle callbacks/Bean Validation của từng managed entity chạy. Phải thiết kế validation/audit/transaction và persistence context/cache riêng.
+**Answer:** Do not assume per-entity lifecycle callbacks or Bean Validation run. Handle validation, auditing, transactions, and persistence context/cache state separately.
 
-### Bài 17 — Transaction fail sau validation
+### Exercise 17 — Transaction Failure After Validation
 
-`validator.validate(order)` trả set rỗng, `em.flush()` gặp FK violation.
+`validator.validate(order)` returns an empty set, yet `em.flush()` hits an FK violation.
 
-**Đáp án:** Validation Java không thay DB constraints. Rollback và trả lỗi phù hợp, không coi order đã lưu.
+**Answer:** Java validation does not replace DB constraints. Roll back and return an appropriate error without treating the order as saved.
 
-### Bài 18 — @Embedded
+### Exercise 18 — `@Embedded`
 
-ShippingAddress có city rỗng.
+`ShippingAddress` has an empty `city`.
 
-**Đáp án:** Có thể validate bằng `@NotBlank` trên embedded object, `@Valid` khi cần cascade, constructor/factory và DB constraints theo mapping.
+**Answer:** Validate via `@NotBlank` on the embedded class, `@Valid` when cascading, validating constructors/factories, and DB constraints per mapping.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-**1. Object graph validation khác field validation ra sao?**
+**1. How does object graph validation differ from field validation?**
 
-Graph validation kiểm tra cả quan hệ giữa objects, child collections và invariant của aggregate, không chỉ từng giá trị đơn lẻ.
+Graph validation also checks relationships between objects, child collections, and aggregate invariants, rather than isolated scalar values alone.
 
-**2. @NotNull trên @ManyToOne có bảo đảm row tham chiếu tồn tại không?**
+**2. Does `@NotNull` on `@ManyToOne` guarantee the referenced row exists?**
 
-Không. Nó kiểm tra reference không null; FK/service/database đảm nhận các phần khác.
+No. It checks only that the Java reference is non-null; FKs, services, and the database cover existence.
 
-**3. optional=false và nullable=false khác @NotNull thế nào?**
+**3. How do `optional = false` and `nullable = false` differ from `@NotNull`?**
 
-Chúng thuộc JPA relationship/schema metadata; `@NotNull` thuộc Bean Validation.
+They are JPA relationship/schema metadata; `@NotNull` belongs to Bean Validation.
 
-**4. @Valid có thực hiện SQL INSERT child không?**
+**4. Does `@Valid` execute SQL `INSERT` for children?**
 
-Không.
+No.
 
-**5. CascadeType.PERSIST có tự sửa hai phía quan hệ không?**
+**5. Does `CascadeType.PERSIST` fix both sides of a bidirectional association?**
 
-Không.
+No.
 
-**6. Trong bidirectional OneToMany/ManyToOne, phía nào thường sở hữu FK?**
+**6. In a bidirectional `OneToMany`/`ManyToOne`, which side usually owns the FK?**
 
-Phía `@ManyToOne` có `@JoinColumn`, trong ví dụ là `OrderLine.order`.
+The `@ManyToOne` side carrying `@JoinColumn`, which is `OrderLine.order` in our example.
 
-**7. Vì sao nên có addLine/removeLine helpers?**
+**7. Why provide `addLine`/`removeLine` helpers?**
 
-Để bảo đảm parent/child references và business invariants luôn được thay đổi nhất quán.
+To keep parent/child references and business invariants synchronized on every mutation.
 
-**8. Khi nào @NotEmpty trên lines có thể sai?**
+**8. When can `@NotEmpty` on `lines` be wrong?**
 
-Khi DRAFT order được phép không có line nhưng constraint mặc định cấm mọi trường hợp.
+When `DRAFT` orders are allowed to have zero lines yet a `Default` constraint forbids all empty collections.
 
-**9. Tại sao cần validation groups?**
+**9. Why use validation groups?**
 
-Để chọn bộ constraints phù hợp với use case/trạng thái, chẳng hạn validate khi submit.
+To select constraint subsets matching a specific use case or state, such as validating at submission.
 
-**10. Class-level constraint phù hợp điều kiện gì?**
+**10. What conditions suit class-level constraints?**
 
-Quy tắc phụ thuộc nhiều fields/children của cùng object, ví dụ consistency hoặc duplicate product IDs.
+Rules comparing multiple fields or children of the same object, such as consistency or duplicate product IDs.
 
-**11. Tại sao không query database trong mỗi custom validator?**
+**11. Why avoid querying the database inside every custom validator?**
 
-Dễ N+1, phụ thuộc context và không giải quyết race ở commit.
+Causes N+1 queries, context coupling, and fails to eliminate commit-time races.
 
-**12. @Valid ở hai chiều association có thể gây vấn đề gì?**
+**12. What problems can placing `@Valid` on both ends of associations cause?**
 
-Graph traversal phức tạp, performance/lazy loading và boundary khó kiểm soát; Bean Validation có cycle handling nhưng không thay thiết kế scope.
+Complex traversal, unwanted lazy loading, and hard-to-bound costs; Bean Validation handles cycles, not architectural scope.
 
-**13. getReference() có chắc truy vấn DB ngay không?**
+**13. Does `getReference()` always query the DB immediately?**
 
-Không.
+No.
 
-**14. @GeneratedValue ID null trước persist có nhất thiết là graph lỗi không?**
+**14. Is a null `@GeneratedValue` ID before `persist` necessarily an invalid graph?**
 
-Không; transient aggregate hợp lệ có thể chưa có database ID.
+No; a valid transient aggregate normally lacks a database ID yet.
 
-**15. orphanRemoval dùng cho mục đích gì?**
+**15. What is `orphanRemoval` used for?**
 
-Xử lý lifecycle xóa child khi bị rời quan hệ sở hữu theo mapping.
+Deleting child entities when detached from their owning association per mapping.
 
-**16. Tại sao không cascade REMOVE từ OrderLine sang Product?**
+**16. Why not cascade `REMOVE` from `OrderLine` to `Product`?**
 
-Product dùng chung, có lifecycle độc lập và không thuộc ownership của line.
+`Product` is shared, has an independent lifecycle, and is not owned by the order line.
 
-**17. Vì sao DTO an toàn hơn deserialize trực tiếp thành entity?**
+**17. Why are DTOs safer than deserializing directly into entities?**
 
-Giới hạn fields client được sửa, tránh graph giả và merge side effects.
+Restricts client-editable fields and avoids forged graphs or unintended merge effects.
 
-**18. Validation pass có bảo đảm commit pass không?**
+**18. Does passing validation guarantee commit succeeds?**
 
-Không. DB constraints và concurrency có thể vẫn lỗi.
+No. DB constraints and concurrency conflicts can still fail.
 
-**19. Unique constraint bảo vệ điều gì Java check không bảo đảm?**
+**19. What does a `UNIQUE` constraint protect that Java checks cannot?**
 
-Những inserts cạnh tranh hoặc writers bypass Java validation.
+Concurrent inserts and writers bypassing Java validation.
 
-**20. Khi nào @Version cần thiết?**
+**20. When is `@Version` needed?**
 
-Khi cần phát hiện stale updates theo concurrency policy của entity; không thay mọi invariant nhiều hàng.
+When stale updates must be detected under entity concurrency policies; it does not replace multi-row invariants.
 
-**21. Product active=true trong service có luôn đúng tới commit không?**
+**21. If `Product.active = true` in the service, does that stay true until commit?**
 
-Không tự động; cần transaction/isolation/locking/version theo rule nghiệp vụ.
+Not automatically; use transactions, isolation, locking, or versioning per business rules.
 
-**22. JPQL bulk UPDATE có gọi @PreUpdate từng entity không?**
+**22. Does a JPQL bulk `UPDATE` trigger `@PreUpdate` on each entity?**
 
-Không theo managed entity lifecycle thông thường.
+Not via normal managed-entity lifecycles.
 
-**23. Khi Bean Validation tích hợp JPA, lỗi có thể xuất hiện ở đâu?**
+**23. When Bean Validation integrates with JPA, where can errors appear?**
 
-Trong lifecycle persist/update, flush hoặc commit tùy provider và transaction boundary.
+During persist/update lifecycle handling, flush, or commit depending on provider and transaction boundaries.
 
-**24. @Valid trên Order.lines có chắc validate mọi Line trong DB chưa load không?**
+**24. Does `@Valid` on `Order.lines` guarantee every unloaded `Line` in the DB is validated?**
 
-Không nên suy vậy; traversal/lazy state/fetch plan quyết định dữ liệu có sẵn để validate.
+No; traversability, lazy state, and fetch plans determine what data is loaded and validated.
 
-**25. Vì sao cần kiểm tra tenant khi liên kết Product?**
+**25. Why check tenant when linking a `Product`?**
 
-Một FK hợp lệ không đồng nghĩa Product thuộc đúng tenant hoặc caller có quyền.
+A valid FK does not mean the `Product` belongs to the caller's tenant or is authorized.
 
-**26. Có nên dùng class-level validator để gọi payment gateway không?**
+**26. Should a class-level validator call a payment gateway?**
 
-Không. External calls thuộc workflow riêng và có transaction/idempotency concerns.
+No. External calls belong in explicit workflows addressing transactions and idempotency.
 
-**27. Điều gì khác nhau giữa Bean Validation violation và SQL constraint violation?**
+**27. How do Bean Validation violations differ from SQL constraint violations?**
 
-Một lỗi phát sinh từ validation metadata/objects, lỗi kia từ ràng buộc database khi SQL thực thi.
+One comes from validation metadata on Java objects; the other comes from database constraints during SQL execution.
 
-**28. Vì sao nên kiểm thử với database thật?**
+**28. Why test against a real database?**
 
-Để xác minh owning side, cascade, FK, UNIQUE, CHECK, orphanRemoval, flush/commit và concurrency.
+To verify owning sides, cascades, FKs, `UNIQUE`, `CHECK`, `orphanRemoval`, flush/commit, and concurrency.
 
-**29. Khi nào dùng @Embedded?**
+**29. When should `@Embedded` be used?**
 
-Để ánh xạ value object thuộc owner; có thể kết hợp `@Valid` để kiểm tra những fields bên trong.
+To map a value object owned by the parent entity, optionally paired with `@Valid` to validate its fields.
 
-**30. Nguyên tắc quan trọng nhất là gì?**
+**30. What is the single most important principle?**
 
-Xây object graph qua domain methods, validate đúng tầng và boundary, rồi để transaction và DB constraints bảo vệ tính toàn vẹn khi lưu thực sự.
+Build object graphs through domain methods, validate at the right layers and boundaries, and rely on transactions and DB constraints to protect integrity when persisting.
 
-## 36. Kịch bản tổng hợp: xác nhận đơn hàng với nhiều lớp validation
+## 36. End-to-End Scenario: Confirming an Order Across Multiple Validation Layers
 
-Một quy trình nghiệp vụ có yêu cầu:
+Suppose a business workflow requires:
 
-- Client chỉ được gửi customerId, Product IDs và quantity.
-- Customer/Product phải tồn tại, active và đúng tenant.
-- OrderLine phải có parent đúng.
-- Không có Product duplicate.
-- Order chỉ được submit nếu không rỗng.
-- Giá lấy từ server.
-- Transaction phải bảo vệ consistency khi dữ liệu thay đổi đồng thời.
-- Client không được tạo hai order giống nhau khi retry request không chắc đã commit.
+- Client sends only `customerId`, `Product` IDs, and `quantity`.
+- `Customer` and `Product`s must exist, be active, and belong to the same tenant.
+- `OrderLine` must link to the right parent.
+- No duplicate `Product`s.
+- `Order` can be submitted only if non-empty.
+- Prices come from the server.
+- Transactions protect consistency under concurrent changes.
+- Retrying an uncertain request must not create duplicate orders.
 
-### 36.1. Luồng khuyến nghị
+### 36.1. Recommended Flow
 
 ```text
 POST /orders
@@ -2807,42 +2807,42 @@ COMMIT
                    classified error/retry policy
 ```
 
-### 36.2. Idempotency của request
+### 36.2. Request Idempotency
 
-Nếu caller timeout sau khi server có thể đã commit và gửi lại request, quá trình “validate và tạo đơn” có thể chạy lần thứ hai. Vì vậy một hệ thống thực tế có thể cần **idempotency key** hoặc business request ID có unique constraint để tránh tạo đơn trùng.
+If a caller times out after the server possibly committed and resends the request, the "validate and create order" flow may run twice. Production systems often require an **idempotency key** or unique business request ID with a `UNIQUE` constraint to prevent duplicate orders.
 
-Đây là yêu cầu khác với kiểm tra graph một lượt; tuy nhiên nó rất quan trọng để tính toàn vẹn khi lưu trong môi trường HTTP retry.
+This differs from single-pass graph validation, yet is vital for write integrity under HTTP retries.
 
-### 36.3. Kiểm tra tất cả children không đồng nghĩa lock cả Product catalog
+### 36.3. Validating All Children Does Not Mean Locking the Entire Product Catalog
 
-Có thể xác nhận Product active và giá theo snapshot ở mức phù hợp use case, trong khi checkout/inventory có thể yêu cầu rule mạnh hơn. Không tùy tiện pessimistic-lock tất cả Product rows chỉ vì dùng `@Valid` trên OrderLine.
+Checking active status and snapshot price may fit the use case, whereas checkout/inventory may require stricter rules. Do not blindly pessimistic-lock all `Product` rows just because `@Valid` validates `OrderLine`s.
 
-### 36.4. Hậu điều kiện sau commit
+### 36.4. Postconditions After Commit
 
-- PurchaseOrder có Customer đúng tenant.
-- Mỗi OrderLine thuộc đúng Order qua FK.
-- Không có Product duplicate theo business key.
-- Quantity/price tuân thủ constraints.
-- Order SUBMITTED có lines hợp lệ.
-- Không có partial inserts nếu transaction rollback.
-- Những concurrent operations không phá invariant đã được DB/transaction bảo vệ.
-- Dữ liệu API trả về phản ánh transaction đã thành công, không chỉ object trong memory.
+- `PurchaseOrder` references a `Customer` in the same tenant.
+- Each `OrderLine` links to the right `Order` via FK.
+- No duplicate `Product`s per business key.
+- Quantities and prices satisfy constraints.
+- A `SUBMITTED` order has valid lines.
+- Zero partial inserts if the transaction rolls back.
+- Concurrent operations violating invariants are blocked by the DB/transactions.
+- API responses reflect committed transactions, not merely in-memory objects.
 
-## 37. Kết luận
+## 37. Conclusion
 
-**Kiểm tra quan hệ và cấu trúc đối tượng trước khi lưu** trong JPA là nhiệm vụ có nhiều tầng. `@NotNull` và `@Valid` rất hữu ích, nhưng không tự sửa quan hệ hai chiều, không persist children, không truy vấn đảm bảo external references, không bảo vệ uniqueness dưới concurrency và không thay thế transaction hay database constraints.
+**Validating relationships and object structures before saving** in JPA is a multi-layered responsibility. `@NotNull` and `@Valid` are helpful tools, yet they do not repair bidirectional associations, persist children, verify external DB references, protect uniqueness under concurrency, or replace transactions and database constraints.
 
-Một chiến lược vững chắc là:
+A solid strategy:
 
-1. **Nhận dữ liệu qua DTO/command**, không cho client tự dựng hoặc merge entity graph tùy ý.
-2. **Dựng aggregate qua methods có kiểm soát** như `addLine()`/`removeLine()`; bảo đảm cả owning và inverse sides nhất quán.
-3. **Tách rõ `@Valid` và JPA cascade**: validation traversal không phải lifecycle propagation.
-4. **Dùng field constraints, validation groups và class-level validators** cho quy tắc phù hợp với object graph đang có trong memory.
-5. **Giới hạn graph traversal** để tránh lazy loading/N+1 và không validate cả những aggregate liên quan không cần thiết.
-6. **Resolve và kiểm tra referenced entities** trong transactional service: existence, tenant, authorization, status, price policy.
-7. **Giữ FK, UNIQUE, CHECK và NOT NULL ở database** để chặn lỗi mà Java checks không thể bảo đảm khi concurrent.
-8. **Chọn transaction/version/locking strategy đúng invariant** thay vì coi việc validate trước persist là bảo đảm atomic.
-9. **Cẩn trọng với merge partial graphs, orphanRemoval và bulk DML**, vì chúng có thể bỏ qua hoặc thay đổi những giả định validation thông thường.
-10. **Kiểm thử cả object graph lẫn persistence thực**, bao gồm flush, commit, concurrency và trường hợp dữ liệu không hợp lệ.
+1. **Accept inputs via DTOs/commands**, preventing clients from assembling or merging arbitrary entity graphs.
+2. **Construct aggregates via controlled methods** like `addLine()`/`removeLine()`, keeping owning and inverse sides consistent.
+3. **Separate `@Valid` from JPA cascades**: validation traversal is not lifecycle propagation.
+4. **Use field constraints, validation groups, and class-level validators** for rules suited to the in-memory graph.
+5. **Bound graph traversal** to avoid unwanted lazy loading, N+1 queries, and validating unrelated aggregates.
+6. **Resolve and check referenced entities** inside transactional services: existence, tenant, authorization, status, and pricing policies.
+7. **Keep `FK`, `UNIQUE`, `CHECK`, and `NOT NULL` in the database** to catch failures Java checks cannot prevent concurrently.
+8. **Choose transaction, version, and locking strategies matching each invariant** rather than treating pre-persist validation as atomic.
+9. **Be cautious with merging partial graphs, `orphanRemoval`, and bulk DML**, as they bypass or alter normal validation assumptions.
+10. **Test both in-memory object graphs and real persistence**, covering flush, commit, concurrency, and invalid-data paths.
 
-Kết quả cần hướng tới không chỉ là “Bean Validation trả về không có lỗi”, mà là **một graph nhất quán về mặt domain, được JPA ánh xạ đúng và được database lưu bền vững mà không phá invariant khi nhiều request cùng hoạt động**.
+The goal is not merely "Bean Validation returned zero errors," but **a domain-consistent graph mapped accurately by JPA and persisted durably by the database without breaking invariants under concurrent requests**.

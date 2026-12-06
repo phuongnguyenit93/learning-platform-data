@@ -1,8 +1,8 @@
-# Thiết kế lỗi cho tài nguyên không tồn tại, trùng lặp và sai trạng thái
+# Designing Errors for Nonexistent Resources, Duplicates, and Invalid States
 
-## 1. Lỗi là một phần của hợp đồng giao tiếp, không phải tình huống phụ
+## 1. Errors Are Part of the Communication Contract, Not a Side Case
 
-Giả sử ứng dụng bán hàng gọi API quản lý đơn:
+Suppose a sales application calls an order management API:
 
 ```http
 GET /v1/orders/ORD-1042 HTTP/1.1
@@ -11,50 +11,50 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Nếu đơn có tồn tại và người gọi được phép xem, server trả `200 OK` cùng representation. Nhưng nếu đơn không tồn tại, đã bị xóa, thuộc tenant khác, hoặc mã đơn bị sai, client phải được hướng dẫn xử lý **theo đúng ngữ nghĩa từng trường hợp**, chứ không chỉ nhận chuỗi `"Something went wrong"`.
+If the order exists and the caller is permitted to view it, the server returns `200 OK` with its representation. Yet if the order does not exist, was deleted, belongs to another tenant, or the order ID is malformed, the client must be guided **according to the exact semantics of each case**, rather than merely receiving `"Something went wrong"`.
 
-Tương tự, khi người gọi tạo một đơn có mã đã được sử dụng, hoặc yêu cầu hủy một đơn đã giao, API cần phân biệt:
+Similarly, when a caller creates an order with an already-used code, or requests cancelling an already-delivered order, the API must distinguish:
 
-- **Không tồn tại (*not found*)**: tài nguyên mà request hướng đến không có representation hiện tại hoặc server không muốn tiết lộ sự tồn tại của nó.
-- **Trùng lặp (*duplicate*)**: một định danh, business key hoặc một operation đã được sử dụng trong phạm vi có quy tắc duy nhất.
-- **Sai trạng thái (*invalid state / state conflict*)**: tài nguyên có tồn tại nhưng hành động yêu cầu không được phép theo trạng thái nghiệp vụ hiện tại.
+- **Not found**: the targeted resource has no current representation or the server chooses not to disclose its existence.
+- **Duplicate**: an identifier, business key, or operation has already been used within a uniqueness scope.
+- **Invalid state / state conflict**: the resource exists, yet the requested action is disallowed under its current business state.
 
-Trong chương **Thiết kế lỗi như một phần của hợp đồng** thuộc module `INTEGRATION_API_FUNDAMENTALS`, mục tiêu là xây dựng một mô hình lỗi giúp các hệ thống tích hợp dự đoán được **status code**, **header**, **body**, **mã lỗi ổn định**, **khả năng retry**, **cách phục hồi** và **tác động nghiệp vụ**. Cách thiết kế này gắn trực tiếp với độ tin cậy, bảo mật, hiệu năng và khả năng tương thích của API.
+In the **Designing Errors as Part of the Contract** chapter of `INTEGRATION_API_FUNDAMENTALS`, the goal is building an error model where integrating systems can predict **status codes**, **headers**, **bodies**, **stable error codes**, **retryability**, **recovery paths**, and **business side effects**. This design directly impacts reliability, security, performance, and API compatibility.
 
-**Nguyên tắc nền tảng:** HTTP status thể hiện kết quả request ở tầng giao thức; error code và chi tiết lỗi làm rõ loại vấn đề theo hợp đồng ứng dụng. Không nên chỉ trả `200` rồi giấu mọi lỗi trong `{"success":false}`, cũng không nên gom tất cả trường hợp vào `400` hoặc `500`.
+**Foundational principle:** HTTP status expresses the protocol-layer request outcome; error codes and details clarify the problem kind under the application contract. Never return `200` and hide every failure inside `{"success":false}`, nor collapse every case into `400` or `500`.
 
-## 2. Bản đồ lựa chọn mã trạng thái
+## 2. Status Code Selection Map
 
-Một số mã HTTP rất dễ bị dùng nhầm khi API gặp tài nguyên không tồn tại, dữ liệu trùng hoặc trạng thái không phù hợp.
+Several HTTP codes are frequently misused when an API encounters missing resources, duplicate data, or incompatible states.
 
-| HTTP status | Ý nghĩa chính | Tình huống điển hình | Client nên làm gì? |
+| HTTP Status | Primary Meaning | Typical Scenario | What Should the Client Do? |
 | --- | --- | --- | --- |
-| `400 Bad Request` | Server không thể hoặc không muốn xử lý request vì vấn đề được nhìn nhận là lỗi của request. | URI/query sai cú pháp, JSON hỏng, một điều kiện request không hợp lệ theo contract. | Sửa request; không tự retry y hệt. |
-| `401 Unauthorized` | Thiếu credential hợp lệ cho tài nguyên yêu cầu. | Access token không có/hết hiệu lực. | Xử lý cơ chế xác thực theo `WWW-Authenticate`; không coi là not-found. |
-| `403 Forbidden` | Server hiểu request nhưng từ chối thực hiện. | Người dùng không được hủy đơn dù đơn tồn tại. | Kiểm tra quyền; không tự thay ID hoặc retry mù quáng. |
-| `404 Not Found` | Không có representation hiện tại của target resource hoặc server không muốn tiết lộ nó có tồn tại. | `GET /orders/O-KHONG-CO`; resource ẩn theo chính sách. | Kiểm tra ID, scope, quyền và quy tắc eventual consistency nếu được công bố. |
-| `409 Conflict` | Request xung đột với trạng thái hiện tại của target resource. | Trùng business key; hủy đơn đã giao; xung đột nghiệp vụ. | Đọc chi tiết conflict, đối soát/lấy trạng thái mới. |
-| `410 Gone` | Tài nguyên không còn tại origin và tình trạng này có khả năng là vĩnh viễn. | Resource đã bị gỡ, server biết và muốn công bố. | Cập nhật tham chiếu; không mặc định sử dụng thay mọi `404`. |
-| `412 Precondition Failed` | Một HTTP precondition do client gửi được đánh giá là không thỏa. | `If-Match` lỗi version; `If-None-Match: *` nhưng resource đã có. | Lấy validator/trạng thái mới và quyết định lại. |
-| `422 Unprocessable Content` | Media type và cú pháp hiểu được nhưng nội dung chỉ dẫn không thể xử lý theo ngữ nghĩa. | Field có kiểu đúng nhưng giá trị không thỏa business validation. | Sửa dữ liệu theo field errors; không coi là server exception. |
-| `428 Precondition Required` | Origin yêu cầu request phải có điều kiện trước khi thực hiện. | API bắt buộc `If-Match` để cập nhật. | Lấy validator rồi gửi request có điều kiện. |
-| `429 Too Many Requests` | Vượt chính sách giới hạn số request. | Caller bị rate limit. | Giảm tốc độ; cân nhắc `Retry-After`, backoff và deadline. |
-| `500/502/503/504` | Lỗi từ server hoặc thành phần trung gian. | Exception chưa được phân loại, upstream/gateway có vấn đề. | Xử lý lỗi hạ tầng; thận trọng với thao tác có side effect. |
+| `400 Bad Request` | Server cannot or will not process the request due to a perceived client request error. | Malformed URI/query syntax, corrupted JSON, request condition invalid per contract. | Fix request; do not auto-retry identically. |
+| `401 Unauthorized` | Missing valid credentials for the requested resource. | Missing or invalid access token. | Handle authentication per `WWW-Authenticate`; do not treat as not-found. |
+| `403 Forbidden` | Server understood the request yet refuses to authorize it. | User cannot cancel the order even though it exists. | Check permissions; do not swap IDs or retry blindly. |
+| `404 Not Found` | No current representation for the target resource, or server declines to disclose existence. | `GET /orders/O-MISSING`; resource hidden by policy. | Verify ID, scope, permissions, and eventual consistency rules if published. |
+| `409 Conflict` | Request conflicts with the current state of the target resource. | Duplicate business key; cancelling delivered order; business conflict. | Inspect conflict details, reconcile/fetch latest state. |
+| `410 Gone` | Resource is no longer at origin and the condition is likely permanent. | Resource removed, server knows and wishes to advertise it. | Update references; do not blindly replace every `404`. |
+| `412 Precondition Failed` | Client-supplied HTTP precondition evaluated to false. | Stale `If-Match` version; `If-None-Match: *` when resource already exists. | Fetch fresh validator/state and decide again. |
+| `422 Unprocessable Content` | Media type and syntax understood, yet contained instructions cannot be processed semantically. | Field has valid type yet fails business validation. | Fix data per field errors; do not treat as a server exception. |
+| `428 Precondition Required` | Origin requires the request to be conditional before executing. | API mandates `If-Match` for updates. | Fetch validator then send conditional request. |
+| `429 Too Many Requests` | Request rate limit exceeded. | Caller hit rate limit. | Slow down; respect `Retry-After`, backoff, and deadlines. |
+| `500/502/503/504` | Server or intermediary failure. | Unclassified exception, upstream/gateway issue. | Handle infrastructure failure; exercise caution with side-effecting calls. |
 
-**Không có công thức “mỗi business exception = đúng một HTTP status” áp dụng cho mọi API.** Tuy nhiên, một API cụ thể phải định nghĩa lựa chọn nhất quán, công bố được và có kiểm thử, thay vì để từng endpoint suy diễn tùy ý.
+**There is no universal formula "each business exception = one exact HTTP status" across all APIs.** However, a given API must define consistent, published, and testable mappings rather than letting each endpoint improvise arbitrarily.
 
-### 2.1. Ưu tiên nguyên nhân thực tế thay vì hình dạng body
+### 2.1. Prioritize Root Cause Over Body Shape
 
-Body JSON hợp cú pháp không có nghĩa request hợp lệ về nghiệp vụ. Một mã đơn đúng định dạng nhưng không tồn tại thường dẫn tới `404` khi GET tài nguyên cụ thể; một đơn tồn tại nhưng đã giao nên không thể hủy thường dẫn tới `409`; phiên bản đã cũ khi dùng `If-Match` thường dẫn tới `412`. Những trường hợp này cần phân biệt dù tất cả đều có thể gửi JSON Problem Details.
+A syntactically valid JSON body does not mean the request is valid in business terms. A well-formatted order ID that does not exist typically yields `404` on a specific resource GET; an existing order already delivered yields `409` on cancellation; a stale version under `If-Match` typically yields `412`. These cases must stay distinct even when all emit JSON Problem Details.
 
-## 3. Tài nguyên không tồn tại: thiết kế 404 dựa trên target resource
+## 3. Nonexistent Resources: Designing `404` Around the Target Resource
 
-`404 Not Found` nói rằng origin server không tìm thấy representation hiện tại cho **target resource**, hoặc không muốn tiết lộ rằng nó tồn tại. Đây là trạng thái về **tài nguyên request hướng tới**, không phải một nhãn áp dụng cho mọi kết quả “danh sách không có bản ghi”.
+`404 Not Found` states that the origin server did not find a current representation for the **target resource**, or is unwilling to disclose that one exists. It is a status about **the resource targeted by the request**, not a label for every "list returned zero records" outcome.
 
-### 3.1. GET một tài nguyên cụ thể không tồn tại
+### 3.1. `GET` on a Specific Nonexistent Resource
 
 ```http
-GET /v1/orders/ORD-KHONG-CO HTTP/1.1
+GET /v1/orders/ORD-MISSING HTTP/1.1
 Host: api.shop.example
 Authorization: Bearer <access-token>
 Accept: application/problem+json
@@ -68,25 +68,25 @@ X-Request-ID: req-72ae
 
 {
   "type": "https://api.shop.example/problems/order-not-found",
-  "title": "Không tìm thấy đơn hàng",
+  "title": "Order not found",
   "status": 404,
-  "detail": "Không tìm thấy đơn hàng phù hợp với yêu cầu.",
+  "detail": "No matching order was found for the request.",
   "code": "ORDER_NOT_FOUND"
 }
 ```
 
-Trong ví dụ, `code` là **extension riêng của API**. `X-Request-ID` là một quy ước correlation/tracing, **không phải header bắt buộc của HTTP**. `Cache-Control: no-store` là quyết định chính sách minh họa để không lưu response này; RFC HTTP có những quy tắc cho phép cache một số `404` nếu không có chỉ thị ngăn cản.
+In this example, `code` is a **custom API extension**. `X-Request-ID` is a correlation/tracing convention, **not a required HTTP header**. `Cache-Control: no-store` is an illustrative policy choice to prevent caching this response; HTTP RFCs allow caching certain `404`s unless directives prevent it.
 
-Không phải mọi `404` phải kèm Problem Details. Với request `HEAD`, response không có content. Gateway hoặc proxy cũng có thể phát `404` với representation khác; client cần kiểm tra status và `Content-Type` trước khi parse.
+Not every `404` must include Problem Details. On `HEAD` requests, responses carry no content. Gateways or proxies may also emit `404` with another representation; clients must check status and `Content-Type` before parsing.
 
-### 3.2. Collection rỗng không phải resource không tồn tại
+### 3.2. An Empty Collection Is Not a Nonexistent Resource
 
 ```http
 GET /v1/orders?status=cancelled HTTP/1.1
 Host: api.shop.example
 ```
 
-Nếu collection `/v1/orders` tồn tại, caller có quyền và không có đơn nào thỏa bộ lọc, response thường dễ dùng là:
+If collection `/v1/orders` exists, the caller is authorized, and zero orders match the filter, a clean response is:
 
 ```http
 HTTP/1.1 200 OK
@@ -95,65 +95,65 @@ Content-Type: application/json
 {"items": [], "total": 0}
 ```
 
-Không nên tự đổi sang `404` chỉ vì kết quả lọc rỗng. Một endpoint trả array trực tiếp cũng có thể dùng `200` + `[]`; điều quan trọng là **giữ nguyên schema collection**. Ngược lại, nếu parent resource không tồn tại, chẳng hạn `GET /v1/customers/C-KHONG-CO/orders`, việc trả `404` có thể hợp lý theo mô hình tài nguyên.
+Never switch to `404` merely because a filter matched zero rows. Endpoints returning bare arrays can equally return `200` + `[]`; what matters is **preserving the collection schema**. Conversely, if a parent resource does not exist—such as `GET /v1/customers/C-MISSING/orders`—returning `404` can make sense under the resource model.
 
-### 3.3. Không tìm thấy, bị xóa và 410 Gone
+### 3.3. Not Found, Deleted, and `410 Gone`
 
-Một tài nguyên có thể chưa từng được tạo, đã xóa mềm, bị gỡ vĩnh viễn hoặc bị ẩn theo chính sách. API có thể lựa chọn:
+A resource may never have existed, be soft-deleted, permanently removed, or hidden by policy. An API can choose:
 
-| Tình huống | Lựa chọn cần cân nhắc | Điều kiện |
+| Scenario | Option to Consider | Condition |
 | --- | --- | --- |
-| ID chưa từng tồn tại hoặc không có representation hiện tại | `404` | Phổ biến cho một resource không tìm thấy. |
-| Resource đã bị gỡ, server biết điều đó có khả năng vĩnh viễn và muốn công bố | `410 Gone` | Không bắt buộc áp dụng sau mọi DELETE. |
-| Resource vẫn tồn tại nhưng caller không đủ quyền | `403` hoặc `404` | Theo chính sách giảm lộ thông tin. |
-| Resource mới tạo nhưng replica đọc chưa thấy | Có thể xuất hiện `404` tạm thời trong một số kiến trúc | Cần tài liệu hóa consistency, read-your-writes hoặc cách tra cứu, không biến mọi `404` thành retry vô hạn. |
+| ID never existed or has no current representation | `404` | Standard for an unlocated resource. |
+| Resource removed, server knows it is likely permanent and wishes to announce it | `410 Gone` | Not mandatory after every DELETE. |
+| Resource exists but caller lacks permission | `403` or `404` | Per information-hiding security policy. |
+| Newly created resource not yet visible on read replica | Transient `404` possible in some architectures | Document consistency, read-your-writes, or lookup paths; never turn every `404` into infinite retries. |
 
-Nếu API công bố `410` cho tài nguyên bị xóa vĩnh viễn, cần xác định retention/tombstone và **tránh tiết lộ thông tin** về tài nguyên mà caller không có quyền biết. Không suy rằng `410` luôn bảo đảm dữ liệu đã được xóa khỏi mọi backup hay hệ thống downstream; đó là quyết định lifecycle/retention riêng.
+If an API advertises `410` for permanently deleted resources, define tombstone retention and **avoid disclosing information** about resources the caller is not permitted to know about. Never assume `410` guarantees data was purged from all backups or downstream systems; that is a separate lifecycle/retention concern.
 
-## 4. Không tồn tại theo ngữ cảnh của từng HTTP method
+## 4. Nonexistence in the Context of Each HTTP Method
 
-Cùng một resource ID không tồn tại nhưng kết quả hợp lý có thể khác theo **method và hợp đồng**.
+The same missing resource ID can produce different valid outcomes depending on **method and contract**.
 
-| Request | Câu hỏi hợp đồng | Status cần cân nhắc |
+| Request | Contract Question | Statuses to Consider |
 | --- | --- | --- |
-| `GET /orders/O-X` | Có resource để đọc và quyền truy cập hay không? | `404` nếu không có/không tiết lộ. |
-| `PATCH /orders/O-X` | Chỉ cập nhật tài nguyên đã tồn tại? | `404` nếu không tồn tại; `412` nếu precondition không thỏa theo quy tắc. |
-| `PUT /orders/O-X` | Cho tạo ở URI client chọn hay chỉ thay thế? | `201` nếu được phép tạo, hoặc từ chối theo contract nếu không được tạo. |
-| `DELETE /drafts/D-X` | Khi đã xóa rồi thì API trả gì? | `204` hoặc `404` theo quy tắc rõ ràng; DELETE vẫn idempotent về hiệu ứng dự định. |
-| `POST /orders/O-X/cancellations` | Resource cha có tồn tại và có thể hủy không? | `404` nếu cha không tồn tại; `409` nếu cha đã giao/không thể hủy. |
+| `GET /orders/O-X` | Is there a resource to read and permission to access? | `404` if missing/undisclosed. |
+| `PATCH /orders/O-X` | Only updates existing resources? | `404` if missing; `412` if precondition fails per rules. |
+| `PUT /orders/O-X` | Allows creation at client-chosen URI or replace-only? | `201` if creation allowed, or reject per contract if disallowed. |
+| `DELETE /drafts/D-X` | What does API return once already deleted? | `204` or `404` per clear rule; DELETE remains idempotent in intended effect. |
+| `POST /orders/O-X/cancellations` | Does parent resource exist and allow cancellation? | `404` if parent missing; `409` if parent delivered/uncancellable. |
 
-### 4.1. PUT không mặc nhiên là “sửa hoặc tạo bất kỳ thứ gì”
+### 4.1. `PUT` Does Not Automatically Mean "Upsert Anything"
 
-`PUT` có thể tạo tài nguyên tại target URI nếu server cho phép; khi tạo mới thành công, `201 Created` phù hợp. Nhưng API có quyền hạn chế việc tạo mới theo vòng đời nghiệp vụ. Với cập nhật *chỉ khi tồn tại*, có thể yêu cầu client dùng precondition `If-Match: *` khi phù hợp; nếu target resource không có representation hiện tại, điều kiện không thỏa thường dẫn tới `412 Precondition Failed` theo HTTP. Cần phân biệt xử lý precondition với trường hợp API không hỗ trợ operation hoặc caller không có quyền.
+`PUT` can create a resource at the target URI when permitted by the server; on creation success, `201 Created` is appropriate. Yet an API may restrict creation per business lifecycle rules. For *update-only-if-exists* semantics, clients may use precondition `If-Match: *` when supported; if the target resource has no current representation, the failed condition typically yields `412 Precondition Failed` per HTTP. Distinguish precondition checks from unsupported operations or missing permissions.
 
-### 4.2. DELETE idempotent không có nghĩa response lặp phải giống nhau
+### 4.2. Idempotent `DELETE` Does Not Mean Repeated Responses Must Match
 
-`DELETE /v1/drafts/D-19` lần đầu trả `204 No Content`, lần sau có thể trả `404 Not Found` vì bản nháp đã bị xóa. Hiệu ứng dự định “không còn bản nháp ở URI đó” vẫn tương đương. Không tạo một logic ngầm gửi email hoàn tiền mới mỗi lần DELETE được lặp lại; các side effect nghiệp vụ liên quan vẫn phải được bảo vệ.
+The first `DELETE /v1/drafts/D-19` may return `204 No Content`, while the next returns `404 Not Found` because the draft is gone. The intended effect ("no draft remains at that URI") is equivalent. Never trigger an implicit new refund email on every repeated `DELETE`; protect associated business side effects as well.
 
-## 5. Trùng lặp: cùng một từ nhưng có nhiều nguyên nhân
+## 5. Duplicates: One Word Covering Multiple Root Causes
 
-“Duplicate” không phải một loại lỗi duy nhất. Hãy phân biệt:
+"Duplicate" is not a single error type. Distinguish:
 
-1. **Trùng resource ID**: client muốn tạo tài nguyên tại URI đã có representation.
-2. **Trùng business key**: cùng mã đơn đối tác, số chứng từ, username hoặc external reference trong phạm vi duy nhất.
-3. **Trùng request do retry**: cùng một business operation được gửi lại vì response trước bị mất.
-4. **Trùng sự kiện**: event broker/webhook gửi cùng `eventId` nhiều lần, có thể ngoài giao thức HTTP ban đầu.
-5. **Trùng dữ liệu theo quy tắc nghiệp vụ**: tên trùng, email trùng hay sản phẩm trùng; không phải lúc nào cũng là duplicate cần từ chối.
+1. **Duplicate resource ID**: client attempts to create a resource at a URI that already has a representation.
+2. **Duplicate business key**: repeated partner order code, voucher number, username, or external reference within a uniqueness scope.
+3. **Duplicate request from retry**: the same business operation resent because the earlier response was lost.
+4. **Duplicate event**: event broker/webhook delivers the same `eventId` multiple times, potentially outside the original HTTP exchange.
+5. **Duplicate data under business rules**: matching names, emails, or products; not always a duplicate that must be rejected.
 
-| Nguyên nhân | Có nên trả 409? | Hướng xử lý quan trọng |
+| Cause | Should It Return 409? | Key Handling Guidance |
 | --- | --- | --- |
-| Business key bị resource khác chiếm | Thường `409 Conflict` | Công bố scope/uniqueness và cách giải quyết. |
-| Create-only PUT với `If-None-Match: *`, target đã tồn tại | `412 Precondition Failed` | Đây là **HTTP precondition thất bại**, không cần ép thành `409`. |
-| POST retry cùng idempotency key và cùng payload, operation đã hoàn tất | Không mặc định là lỗi | Có thể trả lại kết quả đã lưu theo contract, không tạo resource thứ hai. |
-| POST cùng idempotency key nhưng payload khác | Thường một lỗi conflict theo contract | Không âm thầm coi hai request là giống nhau. |
-| Hai event có cùng ID được giao lại | Không nhất thiết có HTTP response mới | Consumer event deduplicate theo scope và cơ chế lưu trữ. |
-| Hai người cùng tên nhưng khác ID | Không nhất thiết trùng | Không nên unique hóa trường không phải khóa duy nhất. |
+| Business key claimed by another resource | Typically `409 Conflict` | Publish uniqueness scope and resolution path. |
+| Create-only PUT with `If-None-Match: *`, target already exists | `412 Precondition Failed` | This is a **failed HTTP precondition**, no need to force into `409`. |
+| POST retry with same idempotency key and same payload, operation already finished | Not an error by default | Replay stored outcome per contract without creating a second resource. |
+| POST with same idempotency key but different payload | Typically a contract conflict error | Never silently treat two distinct requests as identical. |
+| Two events with same ID delivered again | No new HTTP client response necessarily involved | Event consumer deduplicates by scope and storage mechanism. |
+| Two people with the same name but different IDs | Not necessarily duplicate | Do not place uniqueness constraints on non-unique attributes. |
 
-**Quan trọng:** `409` gắn với **xung đột trạng thái hiện tại**, không phải một quy tắc kỹ thuật “database báo unique violation thì chắc chắn là `409`”. Tầng API phải hiểu unique constraint nào bị vi phạm, đó có phải lỗi dữ liệu nghiệp vụ có thể công bố hay là lỗi vận hành cần xử lý khác.
+**Important:** `409` reflects a **conflict with current resource state**, not a mechanical rule "any database unique violation automatically means `409`." The API layer must know which unique constraint failed and whether it is a publishable business data conflict or an operational issue.
 
-## 6. Ví dụ tạo tài nguyên bị trùng business key
+## 6. Example: Creating a Resource with a Duplicate Business Key
 
-Giả sử đối tác A tạo đơn có `externalOrderId` duy nhất **trong phạm vi đối tác**.
+Suppose Partner A creates orders with an `externalOrderId` unique **within Partner A's scope**.
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -169,7 +169,7 @@ Content-Type: application/json
 }
 ```
 
-Nếu đối tác A đã có một đơn dùng `WEB-1042` và request này không phải replay được nhận diện bởi cơ chế idempotency, server có thể trả:
+If Partner A already has an order using `WEB-1042` and this request is not a recognized idempotent replay, the server can return:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -179,26 +179,26 @@ X-Request-ID: req-9b18
 
 {
   "type": "https://api.shop.example/problems/external-order-id-conflict",
-  "title": "Mã đơn hàng đối tác đã được sử dụng",
+  "title": "Partner order ID already used",
   "status": 409,
-  "detail": "Mã đơn không thể được sử dụng để tạo thêm tài nguyên.",
+  "detail": "The order code cannot be used to create another resource.",
   "code": "EXTERNAL_ORDER_ID_CONFLICT",
   "field": "externalOrderId"
 }
 ```
 
-`field` là extension ví dụ, không thuộc nhóm trường chuẩn của RFC 9457. Không tự đưa ID thật, tên khách hàng hoặc thông tin nhạy cảm của tài nguyên gây xung đột vào response nếu caller chưa có quyền.
+`field` is an illustrative extension, not a standard RFC 9457 member. Never include the internal ID, customer name, or sensitive attributes of the conflicting resource in the response unless the caller has access rights.
 
-### 6.1. Scope duy nhất có thể là composite key
+### 6.1. Uniqueness Scope Can Be a Composite Key
 
-Hai đối tác có thể cùng sử dụng mã `WEB-1042` nhưng **không cùng đơn**:
+Two partners can use the exact same code `WEB-1042` without referring to **the same order**:
 
 ```text
 (partner-a, WEB-1042) -> ORD-A-91
 (partner-b, WEB-1042) -> ORD-B-12
 ```
 
-Ràng buộc có thể là:
+The constraint can look like:
 
 ```sql
 CREATE TABLE orders (
@@ -211,15 +211,15 @@ CREATE TABLE orders (
 );
 ```
 
-`partner_id` phải được xác định từ danh tính/ủy quyền đáng tin cậy hoặc ràng buộc với path đã được kiểm tra quyền, không chỉ tin một field `partnerId` do caller tự gửi. Quy tắc uniqueness cần áp dụng **trong storage/transaction** để tránh hai request đồng thời cùng vượt qua bước kiểm tra ứng dụng.
+`partner_id` must come from verified identity/authorization or an authorized path binding—never trust an unchecked `partnerId` field sent in the body. Enforce uniqueness **inside storage/transactions** so two concurrent requests cannot both pass application-level checks.
 
-### 6.2. Trùng trong phạm vi tenant khác không phải lỗi của caller hiện tại
+### 6.2. Collision in Another Tenant's Scope Is Not the Current Caller's Fault
 
-Nếu một global unique constraint sai vô tình chặn đối tác B tạo mã mà đối tác A đã dùng, đó là **lỗi mô hình dữ liệu hoặc hợp đồng**, không thể chữa bằng việc lộ cho B biết mã của A. Khi thay scope uniqueness, cần xem xét migration, dữ liệu cũ, cache key và quyền truy cập.
+If an accidental global unique constraint blocks Partner B from using a code Partner A already used, that is a **data model or contract bug**, never to be "fixed" by disclosing Partner A's code to Partner B. When changing uniqueness scopes, plan migrations, legacy data, cache keys, and access controls.
 
-## 7. Trùng resource ID và create-only bằng HTTP precondition
+## 7. Duplicate Resource ID and Create-Only via HTTP Preconditions
 
-Nếu client được quyền chọn ID, API có thể công bố:
+If clients are allowed to choose IDs, an API can publish:
 
 ```http
 PUT /v1/partners/partner-a/orders/WEB-1042 HTTP/1.1
@@ -231,7 +231,7 @@ Content-Type: application/json
 {"items":[{"sku":"SKU-01","quantity":2}]}
 ```
 
-`If-None-Match: *` diễn đạt ý định **chỉ ghi khi target resource chưa có representation hiện tại**, theo các quy tắc đánh giá precondition của HTTP. Nếu tài nguyên đã tồn tại:
+`If-None-Match: *` expresses the intent to **write only if the target resource has no current representation**, per HTTP precondition evaluation rules. If the resource already exists:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -239,23 +239,23 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.shop.example/problems/resource-already-exists",
-  "title": "Tài nguyên đã tồn tại tại URI được chọn",
+  "title": "Resource already exists at selected URI",
   "status": 412,
   "code": "CREATE_PRECONDITION_FAILED"
 }
 ```
 
-Nếu resource chưa tồn tại, request hợp lệ, đủ quyền và server cho phép tạo bằng PUT, kết quả tạo mới thành công thường là `201 Created`. Đây là cách phân biệt **đụng ID theo điều kiện HTTP** với trùng business key được server phát hiện khi POST.
+If the resource does not yet exist, the request is valid, authorized, and PUT creation is permitted, creation typically returns `201 Created`. This cleanly separates **HTTP conditional ID collisions** from server-detected business key duplicates during POST.
 
-**Không thay `412` thành `409` chỉ vì đều “trông như trùng”**, nếu API đã cam kết xử lý `If-None-Match` theo ngữ nghĩa chuẩn. Đồng thời không coi precondition là cơ chế bảo mật: client vẫn cần quyền đối với namespace và tài nguyên.
+**Do not replace `412` with `409` merely because both "look like duplicates"** if the API committed to standard `If-None-Match` semantics. Nor should preconditions be mistaken for security controls: clients still need namespace and resource authorization.
 
-### 7.1. Không dùng If-None-Match: * tùy tiện trên POST collection
+### 7.1. Do Not Misapply `If-None-Match: *` on a POST Collection
 
-Một lỗi thiết kế là gắn `If-None-Match: *` vào `POST /v1/orders` với suy nghĩ “chỉ tạo đơn khi externalOrderId chưa trùng”. Precondition này được đánh giá đối với **target resource của request** — ở đây là collection `/v1/orders` — chứ không tự động kiểm tra từng `externalOrderId` trong JSON. Muốn chống trùng business key trong POST, cần **quy tắc application-level cùng unique constraint/idempotency**.
+A common design mistake is attaching `If-None-Match: *` to `POST /v1/orders` thinking "create only if `externalOrderId` is not yet taken." That precondition evaluates against **the request's target resource**—here the `/v1/orders` collection itself—not individual `externalOrderId` values inside JSON payloads. Preventing duplicate business keys on POST requires **application-level rules plus unique constraints/idempotency**.
 
-## 8. Trùng do retry không nhất thiết là lỗi
+## 8. Duplicates from Retries Are Not Necessarily Errors
 
-Client gửi `POST /orders`, server commit thành công và phát `201`, nhưng response bị mất. Client chỉ nhìn thấy **network timeout**, không biết order đã được tạo.
+A client sends `POST /orders`, the server commits successfully and emits `201`, yet the response drops. The client sees only a **network timeout**, unsure whether the order was created.
 
 ```mermaid
 sequenceDiagram
@@ -263,17 +263,17 @@ sequenceDiagram
     participant A as Orders API
     participant D as Database
     C->>A: POST /orders + Idempotency-Key K
-    A->>D: Ghi operation K và tạo ORD-1042
-    D-->>A: Commit thành công
-    A--xC: 201 + Location bị mất
-    Note over C: Chỉ thấy timeout
-    C->>A: POST /orders + cùng K, cùng payload
-    A->>D: Tìm operation K đã lưu
+    A->>D: Record operation K and create ORD-1042
+    D-->>A: Commit succeeded
+    A--xC: 201 + Location lost
+    Note over C: Sees timeout only
+    C->>A: POST /orders + same K, same payload
+    A->>D: Look up stored operation K
     D-->>A: K -> ORD-1042
-    A-->>C: Kết quả retry theo contract, không tạo đơn mới
+    A-->>C: Replay result per contract, no second order created
 ```
 
-Nếu provider hỗ trợ idempotency ở lớp ứng dụng:
+When a provider supports application-layer idempotency:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -284,47 +284,47 @@ Content-Type: application/json
 {"externalOrderId":"WEB-1042","items":[{"sku":"SKU-01","quantity":2}]}
 ```
 
-Provider có thể trả lại status/body của kết quả tạo đã được lưu hoặc một response tương đương được công bố; không được coi mọi request gửi lại là “một duplicate order phải báo `409`” nếu cùng một business operation có cơ chế replay hợp lệ.
+The provider can return the stored status/body of the creation result or an equivalent documented response; never treat every resent request as "a duplicate order requiring `409`" when a valid replay mechanism exists for the same business operation.
 
-### 8.1. Những quy tắc idempotency phải viết rõ
+### 8.1. Idempotency Rules That Must Be Written Explicitly
 
-| Quy tắc | Câu hỏi cần quyết định |
+| Rule | Questions to Decide |
 | --- | --- |
-| Phạm vi key | Duy nhất theo tenant, endpoint, loại operation, toàn tài khoản hay toàn hệ thống? |
-| Tính nhất quán payload | Cùng key nhưng khác body, headers nghiệp vụ hoặc resource target có bị từ chối? |
-| Thời hạn lưu | Sau bao lâu key hết hiệu lực? Request retry sau TTL được hiểu thế nào? |
-| Trạng thái đang xử lý | Hai request đồng thời cùng key có thể nhận kết quả in-progress hoặc conflict riêng không? |
-| Kết quả replay | Trả lại cùng status, `Location`, body/operation ID hay một response được quy định khác? |
-| Side effect downstream | Có cơ chế chống nhân đôi giữ hàng, gửi email, capture thanh toán hoặc event không? |
+| Key scope | Unique per tenant, endpoint, operation type, account, or system-wide? |
+| Payload consistency | Will reusing a key with a different body, business headers, or target resource be rejected? |
+| Retention TTL | After how long does a key expire? How are retries past TTL handled? |
+| In-flight state | Do two concurrent requests with the same key return an in-progress result or specific conflict? |
+| Replay output | Replays original status, `Location`, body/operation ID, or another specified response? |
+| Downstream side effects | Are inventory holds, emails, payment captures, or events guarded against duplication? |
 
-`Idempotency-Key` **không phải phép màu**: server phải lưu liên hệ giữa key, payload fingerprint, operation và kết quả đủ bền vững, có xử lý cạnh tranh đồng thời. Key hợp lệ nhưng payload khác không nên nhận lại kết quả của payload cũ như thể caller đã thực hiện yêu cầu mới.
+`Idempotency-Key` **is not magic**: the server must durably persist the link between key, payload fingerprint, operation, and outcome while handling concurrency races. A valid key paired with a different payload must never replay the old payload's outcome as if the new request executed.
 
-### 8.2. Trùng business key không tự chứng minh request đầu đã thành công
+### 8.2. A Duplicate Business Key Does Not Prove the First Request Succeeded
 
-Sau một POST timeout, nếu client thử lại và nhận `409 EXTERNAL_ORDER_ID_CONFLICT`, vẫn có hai khả năng:
+After a POST timeout, if the client retries and receives `409 EXTERNAL_ORDER_ID_CONFLICT`, two possibilities exist:
 
-- Chính request trước của client đã tạo order nhưng response bị mất.
-- Một operation khác, actor khác hoặc dữ liệu cũ đã chiếm business key.
+- The client's earlier request did create the order, and the response was lost.
+- Another operation, actor, or pre-existing record already claimed the business key.
 
-**Không tự chuyển `409` thành “thành công”** khi chưa kiểm tra operation ID, idempotency key hoặc tra cứu resource theo quyền thích hợp và so sánh các thuộc tính quan trọng. Đây là khác biệt giữa **collision** và **recognized replay**.
+**Never automatically treat `409` as "success"** without checking the operation ID, idempotency key, or querying the resource under proper authorization and comparing key attributes. That is the difference between a **collision** and a **recognized replay**.
 
-## 9. Sai trạng thái: tài nguyên tồn tại nhưng hành động không hợp lệ
+## 9. Invalid State: Resource Exists, Yet the Action Is Disallowed
 
-Một đơn hàng có vòng đời được định nghĩa:
+An order has a defined lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> created
-    created --> confirmed: Xác nhận
-    confirmed --> shipped: Bàn giao vận chuyển
-    shipped --> delivered: Giao thành công
-    created --> cancelled: Hủy trước xác nhận
-    confirmed --> cancelled: Hủy trước giao
+    created --> confirmed: Confirm
+    confirmed --> shipped: Hand over to carrier
+    shipped --> delivered: Delivered successfully
+    created --> cancelled: Cancel before confirm
+    confirmed --> cancelled: Cancel before shipping
     delivered --> [*]
     cancelled --> [*]
 ```
 
-Theo **quy tắc minh họa**, đơn có thể hủy ở `created` hoặc `confirmed` nhưng không được hủy sau `shipped` hay `delivered`. Khi caller yêu cầu hủy đơn đã giao:
+Under **illustrative rules**, an order can be cancelled in `created` or `confirmed`, yet cannot be cancelled after reaching `shipped` or `delivered`. When a caller tries to cancel a delivered order:
 
 ```http
 POST /v1/orders/ORD-1042/cancellations HTTP/1.1
@@ -336,7 +336,7 @@ Idempotency-Key: cancel-ORD-1042-1
 {"reason":"customer_request"}
 ```
 
-Nếu resource có tồn tại và caller có quyền nhưng trạng thái hiện tại là `delivered`:
+If the resource exists and the caller is authorized, yet the current state is `delivered`:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -345,53 +345,53 @@ Cache-Control: no-store
 
 {
   "type": "https://api.shop.example/problems/order-state-conflict",
-  "title": "Trạng thái đơn hàng không cho phép hủy",
+  "title": "Order state does not allow cancellation",
   "status": 409,
-  "detail": "Không thể hủy đơn hàng đã được giao.",
+  "detail": "Cannot cancel an order that has already been delivered.",
   "code": "ORDER_NOT_CANCELLABLE",
   "currentState": "delivered",
   "allowedStates": ["created", "confirmed"]
 }
 ```
 
-`currentState` và `allowedStates` là **extensions do API định nghĩa**. Chỉ trả các trường này nếu caller được quyền biết; API có thể bỏ hoặc giảm chi tiết để tránh lộ thông tin. Client nên dùng `code` hoặc problem `type` làm căn cứ xử lý máy, **không parse chuỗi** `detail` để suy trạng thái.
+`currentState` and `allowedStates` are **API-defined extensions**. Return them only when the caller is authorized to know; APIs may omit or minimize details to prevent disclosure. Clients must rely on `code` or problem `type` for machine handling, **never parsing `detail` strings** to infer state.
 
-### 9.1. Không nhầm 409 với 404 hoặc 422
+### 9.1. Do Not Confuse `409` with `404` or `422`
 
-- `404`: không có/không tiết lộ đơn hàng để thao tác.
-- `409`: đơn có tồn tại, nhưng **trạng thái hiện tại** xung đột với yêu cầu hủy.
-- `422`: nội dung request hiểu được nhưng chỉ dẫn không thể xử lý theo semantic validation; ví dụ `reason` chỉ nhận một tập giá trị hợp lệ mà client gửi giá trị không được hỗ trợ.
+- `404`: order does not exist or is undisclosed for the operation.
+- `409`: order exists, yet its **current state** conflicts with the cancellation request.
+- `422`: request content is understood yet fails semantic validation; e.g., `reason` accepts a fixed enum and the client passed an unsupported value.
 
-Trong một API cụ thể, một số lỗi quy tắc nghiệp vụ có thể được mô hình hóa theo `422` thay vì `409`; quan trọng là **phân biệt “payload tự nó không hợp lệ” với “payload hợp lệ nhưng không áp dụng được ở trạng thái hiện tại”**, đồng thời giữ chính sách nhất quán và được tài liệu hóa.
+In specific APIs, some business rule errors may be modeled as `422` instead of `409`; what matters is **separating "payload itself is invalid" from "payload is valid yet inapplicable in the current state"** while keeping policies consistent and documented.
 
-### 9.2. State machine là một phần của contract
+### 9.2. The State Machine Is Part of the Contract
 
-Nếu API quy định có thể hủy ở `created` và `confirmed`, cần giải thích:
+If an API allows cancelling in `created` and `confirmed`, explain:
 
-- Trạng thái nào là cuối và không thể quay lại?
-- Ai được phép thực hiện mỗi transition?
-- Operation có đồng bộ hay tạo job bất đồng bộ?
-- Khi hai transition đến cùng lúc, transition nào có quyền thắng?
-- Caller nhận `200`/`201`/`202`/`204` khi thành công, và mã gì khi operation bị từ chối?
-- Nếu cancellation đã thực hiện, cùng yêu cầu hủy gửi lại là **recognized retry** hay operation mới sai trạng thái?
+- Which states are terminal and irreversible?
+- Who is authorized to execute each transition?
+- Is the operation synchronous or does it spawn an async job?
+- When two transitions arrive simultaneously, which wins?
+- Does success return `200`/`201`/`202`/`204`, and what code returns on rejection?
+- Once cancellation succeeded, is resending the same cancellation request a **recognized retry** or a new invalid-state operation?
 
-Không nên chỉ công bố một danh sách enum `status` mà bỏ qua các cạnh chuyển trạng thái và điều kiện đi kèm.
+Never publish a `status` enum list without documenting valid transitions and guards.
 
-## 10. Sai trạng thái với thao tác cập nhật: 409 và 412 khác nhau
+## 10. Invalid State on Updates: `409` and `412` Differ
 
-Một nguyên nhân conflict khác là **cập nhật đồng thời**, không nhất thiết vì state machine.
+Another cause of conflict is **concurrent updates**, not necessarily a state-machine transition.
 
-Client A đọc đơn và nhận:
+Client A reads an order and receives:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 ETag: "order-v7"
 
-{"id":"ORD-1042","status":"confirmed","shippingNote":"Giao sáng"}
+{"id":"ORD-1042","status":"confirmed","shippingNote":"Morning delivery"}
 ```
 
-Client A muốn sửa ghi chú, gửi precondition:
+Client A updates the note with a precondition:
 
 ```http
 PATCH /v1/orders/ORD-1042 HTTP/1.1
@@ -400,10 +400,10 @@ Authorization: Bearer <access-token>
 If-Match: "order-v7"
 Content-Type: application/merge-patch+json
 
-{"shippingNote":"Giao sau 18:00"}
+{"shippingNote":"Deliver after 18:00"}
 ```
 
-Trong lúc đó client B đã cập nhật representation, nên ETag hiện tại là `"order-v8"`. Khi `If-Match` không thỏa, `412 Precondition Failed` phù hợp:
+Meanwhile, Client B updated the representation, advancing the ETag to `"order-v8"`. Since `If-Match` fails, `412 Precondition Failed` applies:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -411,40 +411,40 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.shop.example/problems/stale-resource-version",
-  "title": "Tài nguyên đã thay đổi sau lần đọc trước",
+  "title": "Resource changed since last read",
   "status": 412,
   "code": "STALE_RESOURCE_VERSION"
 }
 ```
 
-Ở đây request bị chặn do **HTTP precondition**, không phải do ghi chú giao hàng tự nó bị cấm.
+Here the request was blocked by an **HTTP precondition**, not because the shipping note itself was disallowed.
 
-### 10.1. Nếu không có If-Match?
+### 10.1. What If `If-Match` Is Omitted?
 
-Nếu request không mang precondition nhưng nghiệp vụ phát hiện xung đột phiên bản hoặc trạng thái, API có thể chọn `409 Conflict` theo contract. Một API bắt buộc cập nhật có điều kiện có thể trả `428 Precondition Required` khi client bỏ `If-Match`, rồi `412` khi client gửi một validator đã cũ.
+If a request carries no precondition yet business logic detects a version or state conflict, the API can select `409 Conflict` per contract. An API requiring conditional updates can return `428 Precondition Required` when the client omits `If-Match`, and `412` when the client passes a stale validator.
 
-Không được tự động retry bằng cách đọc ETag mới rồi gửi lại **cùng thay đổi** mà bỏ qua ý định người dùng. Khi trạng thái đã đổi, phép ghi có thể không còn hợp lệ; client cần hiển thị xung đột, so sánh dữ liệu hoặc yêu cầu người dùng quyết định.
+Never auto-retry by fetching the new ETag and blindly resending **the exact same edit** without checking user intent. Once state changed, the write may no longer make sense; the client must surface the conflict, diff data, or ask the user to decide.
 
-### 10.2. ETag là validator, không phải số phiên bản tùy ý
+### 10.2. ETag Is a Validator, Not an Arbitrary Version Number
 
-Đừng dựa vào việc tách `order-v8` thành số 8 nếu API không công bố thuật toán ETag. Client nên dùng validator như **opaque value** và gửi lại nguyên vẹn trong `If-Match`. Với update dựa trên so sánh mạnh, cần strong ETag phù hợp; weak validator không thỏa strong comparison của `If-Match` theo quy tắc HTTP.
+Never parse `"order-v8"` into integer `8` unless the API explicitly documents an ETag scheme. Clients should treat validators as **opaque values** and echo them verbatim in `If-Match`. For strong-comparison updates, use strong ETags; weak validators fail strong comparison in `If-Match` under HTTP rules.
 
-## 11. Tránh race condition: kiểm tra và cập nhật phải nguyên tử
+## 11. Avoiding Race Conditions: Check-and-Update Must Be Atomic
 
-Một handler thường viết sai:
+A commonly broken handler:
 
 ```text
 1. SELECT order WHERE id = ORD-1042
-2. Nếu state = confirmed thì cho phép hủy
+2. If state = confirmed then allow cancellation
 3. UPDATE state = cancelled
-4. Gửi event OrderCancelled
+4. Emit OrderCancelled event
 ```
 
-Giữa bước 2 và 3, một request khác có thể chuyển đơn từ `confirmed` sang `shipped`. Nếu bước 3 không kiểm tra điều kiện đồng thời, API có thể hủy một đơn đã giao cho bên vận chuyển dù đã trả lời “trạng thái hợp lệ” trước đó.
+Between steps 2 and 3, another request can transition the order from `confirmed` to `shipped`. Unless step 3 checks the concurrent condition, the API can cancel an order already handed to the carrier after seeing a stale "valid state."
 
-### 11.1. Conditional update theo trạng thái/phiên bản
+### 11.1. Conditional Update by State/Version
 
-Một mẫu SQL minh họa:
+Illustrative SQL pattern:
 
 ```sql
 UPDATE orders
@@ -456,116 +456,116 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Khi có **0 row** bị cập nhật, API cần kiểm tra một cách an toàn:
+When **0 rows** are updated, safely determine why:
 
-- Không có resource nào thuộc phạm vi đã được cấp quyền?
-- Resource tồn tại nhưng đã đổi version?
-- Resource tồn tại nhưng state không còn cho phép hủy?
+- No resource exists in the authorized scope?
+- Resource exists yet version changed?
+- Resource exists yet state no longer permits cancellation?
 
-Kết quả sẽ ảnh hưởng chọn `404`/`412`/`409` theo hợp đồng. Đừng khẳng định một nguyên nhân chỉ từ `0 rows` nếu query có nhiều điều kiện.
+The outcome determines whether to return `404`/`412`/`409` per contract. Never assume a single cause solely from `0 rows` when the query combines multiple predicates.
 
-Để điều phối side effect như phát event, có thể dùng **transactional outbox** với việc lưu thay đổi resource trong cùng transaction. Worker xuất event có thể giao lặp; consumer vẫn cần xử lý idempotent. Việc gửi email/hoàn tiền hai lần khi retry là lỗi nghiệp vụ đáng quan tâm hơn cả việc API trả hai JSON giống nhau.
+To coordinate side effects such as event emission, use a **transactional outbox** updating the resource and recording the outbox event in the same transaction. Outbox workers can deliver duplicates; consumers must still be idempotent. Sending duplicate refund emails on retries is a far worse business bug than returning identical JSON twice.
 
-### 11.2. Trùng ID dưới concurrent create
+### 11.2. Duplicate IDs Under Concurrent Creation
 
-Hai request `POST /orders` cùng `(tenant, externalOrderId)` có thể **đều vượt qua** kiểm tra `SELECT` trước khi insert. Phải có `UNIQUE(tenant_id, external_order_id)` hoặc bảo đảm tương đương ở storage. Sau đó ánh xạ **ràng buộc đúng đã vi phạm** sang problem code đã công bố; không in nguyên message SQL hoặc tên constraint trong body.
+Two `POST /orders` requests with the same `(tenant, externalOrderId)` can **both pass** a pre-insert `SELECT` check. Enforce `UNIQUE(tenant_id, external_order_id)` or equivalent storage guarantee. Then map **the exact violated constraint** to the published problem code; never leak raw SQL messages or constraint names in the body.
 
-### 11.3. Không thay nguyên tử bằng cách tăng số lần retry
+### 11.3. Do Not Replace Atomicity with More Retries
 
-Retry chỉ làm tăng xác suất gặp race nếu xử lý không nguyên tử. Cần transaction, isolation/locking/compare-and-swap hoặc unique constraint phù hợp; xử lý retry là **lớp bổ sung** phục vụ lỗi mạng và tính sẵn sàng, không phải giải pháp thay integrity constraint.
+Retrying merely raises the odds of hitting races if operations are non-atomic. Use proper transactions, isolation/locking/compare-and-swap, and unique constraints; retries are an **extra layer** for network glitches and availability, never a substitute for integrity constraints.
 
-## 12. Problem Details: một dạng lỗi có cấu trúc để thống nhất contract
+## 12. Problem Details: A Structured Format to Unify Contracts
 
-[RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) định nghĩa một biểu diễn vấn đề có thể dùng với media type `application/problem+json`.
+[RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) defines a problem representation usable with media type `application/problem+json`.
 
-### 12.1. Các member chuẩn
+### 12.1. Standard Members
 
-| Member | Ý nghĩa | Có phải bắt buộc theo RFC? |
+| Member | Meaning | Mandatory per RFC? |
 | --- | --- | --- |
-| `type` | URI định danh loại vấn đề; nếu vắng, default là `about:blank`. | Không bắt buộc về mặt hiện diện. |
-| `title` | Tóm tắt ngắn dễ đọc của loại vấn đề. | Không bắt buộc về mặt hiện diện. |
-| `status` | HTTP status code nhằm mục đích tham chiếu trong body. | Không bắt buộc về mặt hiện diện; nên khớp HTTP status thực. |
-| `detail` | Giải thích riêng cho lần phát sinh vấn đề. | Không bắt buộc về mặt hiện diện. |
-| `instance` | URI reference nhận diện trường hợp xảy ra vấn đề. | Không bắt buộc về mặt hiện diện. |
+| `type` | URI identifying the problem type; defaults to `about:blank` if absent. | Not required to be present. |
+| `title` | Short, human-readable summary of the problem type. | Not required to be present. |
+| `status` | HTTP status code included for reference in the body. | Not required to be present; should match actual HTTP status. |
+| `detail` | Specific explanation for this occurrence of the problem. | Not required to be present. |
+| `instance` | URI reference identifying this specific problem occurrence. | Not required to be present. |
 
-`type` có thể là một URI tài liệu ổn định, không bắt buộc endpoint đó hoạt động như API. `instance` không tự động là link có thể gọi GET. Với `about:blank`, `title` thường tương ứng với mô tả chuẩn của HTTP status. Trường `code`, `field`, `currentState`, `retryable` trong các ví dụ **là extension do API định nghĩa**.
+`type` can be a stable documentation URI without needing to act as a live API endpoint. `instance` does not automatically mean a `GET`-able link. With `about:blank`, `title` normally matches the standard HTTP status description. Fields like `code`, `field`, `currentState`, and `retryable` in examples **are API-defined extensions**.
 
-### 12.2. Một envelope lỗi nhất quán, không ép status giống nhau
+### 12.2. One Consistent Error Envelope Without Forcing Identical Statuses
 
 ```json
 {
   "type": "https://api.shop.example/problems/order-state-conflict",
-  "title": "Trạng thái đơn hàng không cho phép thao tác",
+  "title": "Order state does not allow operation",
   "status": 409,
-  "detail": "Đơn hàng đã chuyển sang trạng thái delivered.",
+  "detail": "Order has transitioned to delivered.",
   "instance": "/v1/operations/OP-718",
   "code": "ORDER_NOT_CANCELLABLE"
 }
 ```
 
-Body có cùng *format* Problem Details với `404`, `412` hoặc `422`, nhưng **không có nghĩa** mọi lỗi phải trả chung một HTTP status. Chính status và `type`/`code` giúp client xác định nhánh xử lý.
+The body shares the same Problem Details *format* as `404`, `412`, or `422`, yet **does not force** all errors onto one HTTP status. Status plus `type`/`code` let clients pick the right handling path.
 
-Không viết code phía client:
+Never write client code like:
 
 ```javascript
-if (problem.detail.includes("đã giao")) {
-  // Dễ vỡ vì câu chữ có thể thay đổi hoặc được dịch.
+if (problem.detail.includes("delivered")) {
+  // Fragile because wording can change or be localized.
 }
 ```
 
-Thay vào đó, dùng problem `type` hoặc mã mở rộng đã được cam kết:
+Instead, use the committed problem `type` or extension code:
 
 ```javascript
 if (problem.code === "ORDER_NOT_CANCELLABLE") {
-  // Hiển thị UI phù hợp, không retry vô hạn.
+  // Show appropriate UI, do not retry endlessly.
 }
 ```
 
-### 12.3. Mã lỗi ổn định có vòng đời riêng
+### 12.3. Stable Error Codes Have Their Own Lifecycle
 
-Một error catalog nên ghi:
+An error catalog should document:
 
-| Error code | HTTP | Nhóm | Có nên tự retry? | Cách phục hồi |
+| Error Code | HTTP | Category | Auto-Retry? | Recovery Path |
 | --- | --- | --- | --- | --- |
-| `ORDER_NOT_FOUND` | `404` | Not found | Thường không | Kiểm tra ID, quyền, resource lifecycle. |
-| `EXTERNAL_ORDER_ID_CONFLICT` | `409` | Duplicate | Không nguyên request | Tra cứu/đối soát, chọn ID hợp lệ khác. |
-| `ORDER_NOT_CANCELLABLE` | `409` | Wrong state | Không | Lấy trạng thái mới, đưa ra hành động khác. |
-| `STALE_RESOURCE_VERSION` | `412` | Precondition | Không nguyên request | Re-fetch, so sánh và quyết định cập nhật. |
-| `PRECONDITION_REQUIRED` | `428` | Precondition missing | Không nguyên request | Đọc validator và thêm header cần thiết. |
-| `INVALID_ORDER_DATA` | `422` | Validation | Không nguyên request | Sửa field theo schema. |
+| `ORDER_NOT_FOUND` | `404` | Not found | Usually no | Verify ID, permissions, resource lifecycle. |
+| `EXTERNAL_ORDER_ID_CONFLICT` | `409` | Duplicate | Not identical request | Reconcile existing resource or pick another valid ID. |
+| `ORDER_NOT_CANCELLABLE` | `409` | Wrong state | No | Fetch latest state, offer alternative action. |
+| `STALE_RESOURCE_VERSION` | `412` | Precondition | Not identical request | Re-fetch, diff, and re-decide update. |
+| `PRECONDITION_REQUIRED` | `428` | Missing precondition | Not identical request | Fetch validator and include required header. |
+| `INVALID_ORDER_DATA` | `422` | Validation | Not identical request | Fix fields per schema. |
 
-Quy tắc “retryable” chỉ là **gợi ý nghiệp vụ** và phải xét method, idempotency, deadline, lỗi mạng, phiên bản tài nguyên và trạng thái hiện tại. Không nên bổ sung `"retryable": true` vào mọi `409` với kỳ vọng client cứ thử lại.
+"Retryable" rules are only **business hints** and must account for method, idempotency, deadline, network failures, resource version, and current state. Never attach `"retryable": true` to every `409` expecting clients to keep retrying.
 
-## 13. Quy tắc chọn lỗi khi có nhiều nguyên nhân cùng lúc
+## 13. Rules for Picking an Error When Multiple Causes Apply Simultaneously
 
-Một request có thể đồng thời chứa sai dữ liệu, thiếu quyền và trùng business key. Server không nên tiết lộ dữ liệu nhạy cảm trước khi giải quyết quyền, và cũng không nên có thứ tự kiểm tra ngẫu nhiên khiến consumer không dự đoán được response.
+One request can simultaneously have invalid data, missing permissions, and a duplicate business key. Servers must never leak sensitive data before resolving authorization, nor have an erratic check order that makes responses unpredictable for consumers.
 
-Quy trình đánh giá ở mức khái niệm:
+Conceptual evaluation flow:
 
 ```mermaid
 flowchart TD
-    A["Request đến API"] --> B["Parse/giao thức có hợp lệ?"]
-    B -->|Không| E400["400 / 415 / lỗi thích hợp"]
-    B -->|Có| C["Xác thực caller"]
-    C -->|Không| E401["401 + challenge phù hợp"]
-    C -->|Có| D["Kiểm tra quyền truy cập namespace/resource"]
-    D -->|Không| EAUTH["403 hoặc 404 theo chính sách"]
-    D -->|Có| E["Xác định target và operation"]
-    E -->|Không có resource cần tồn tại| E404["404 / 410 nếu phù hợp"]
-    E -->|Có| F["Đánh giá HTTP preconditions"]
-    F -->|Không thỏa| E412["412 / 428 nếu thiếu điều kiện bắt buộc"]
-    F -->|Thỏa| G["Validate dữ liệu và nghiệp vụ"]
-    G -->|Invalid input| E422["400 / 422 theo contract"]
-    G -->|Trùng hoặc sai trạng thái| E409["409 với code cụ thể"]
-    G -->|Hợp lệ| H["Thực hiện transaction atomically"]
-    H --> I["2xx hoặc lỗi được phân loại"]
+    A["Request arrives at API"] --> B["Parsing / protocol valid?"]
+    B -->|No| E400["400 / 415 / appropriate error"]
+    B -->|Yes| C["Authenticate caller"]
+    C -->|No| E401["401 + matching challenge"]
+    C -->|Yes| D["Check namespace/resource permissions"]
+    D -->|No| EAUTH["403 or 404 per policy"]
+    D -->|Yes| E["Resolve target and operation"]
+    E -->|Required resource missing| E404["404 / 410 if applicable"]
+    E -->|Exists| F["Evaluate HTTP preconditions"]
+    F -->|Not met| E412["412 / 428 if mandatory condition missing"]
+    F -->|Met| G["Validate data and business rules"]
+    G -->|Invalid input| E422["400 / 422 per contract"]
+    G -->|Duplicate or wrong state| E409["409 with specific code"]
+    G -->|Valid| H["Execute transaction atomically"]
+    H --> I["2xx or classified error"]
 ```
 
-**Đây là sơ đồ giáo dục, không phải thứ tự HTTP bắt buộc trong mọi request.** Theo quy tắc HTTP, việc đánh giá preconditions xảy ra ở những điều kiện nhất định sau các kiểm tra thông thường; request có thể bị từ chối vì quyền, dữ liệu không hợp lệ hoặc lỗi khác trước khi đánh giá `If-Match`. Thứ tự thực tế phải đảm bảo **không lộ thông tin, không ghi side effect trước khi các điều kiện được kiểm tra, và xử lý các race một cách nguyên tử**.
+**This is an educational diagram, not a mandatory HTTP execution order for every request.** Per HTTP rules, precondition evaluation occurs under specific conditions after standard checks; a request may be rejected for permissions, invalid input, or other errors before evaluating `If-Match`. Real execution order must ensure **no data leaks, no side effects before preconditions pass, and atomic race handling**.
 
-### 13.1. Khi tài nguyên vừa không tồn tại vừa không có quyền
+### 13.1. When a Resource Both Does Not Exist or Is Unauthorized
 
-Để tránh **ID enumeration**, API có thể trả `404` cả khi resource tồn tại nhưng caller không được phép xem. Trường hợp này không nên trả một body kiểu:
+To prevent **ID enumeration**, an API may return `404` even when the resource exists if the caller lacks view permission. In such cases, never return a body like:
 
 ```json
 {
@@ -573,81 +573,81 @@ flowchart TD
 }
 ```
 
-Vì nó tiết lộ thông tin mà policy cố bảo vệ. Có thể dùng cùng error code/mô tả không tiết lộ cho nhiều nguyên nhân. Backend log vẫn có thể phân biệt nội bộ, với quyền truy cập log được kiểm soát.
+That discloses the exact information the policy aims to protect. Reuse a single non-disclosing error code/description across causes. Backend logs can still differentiate internally under access-controlled log policies.
 
-### 13.2. 404 và 409 có thể bị ảnh hưởng bởi eventual consistency
+### 13.2. `404` and `409` Can Be Affected by Eventual Consistency
 
-Nếu API tạo resource thành công qua write service nhưng GET từ read replica chưa thấy ngay, caller có thể tạm nhận `404`. Cần công bố **read-your-writes consistency**, operation-status lookup hoặc hướng dẫn retry giới hạn nếu hệ thống không bảo đảm đọc ngay.
+If an API creates a resource via a write service yet a read-replica GET cannot see it immediately, callers can temporarily observe `404`. Document **read-your-writes consistency**, operation-status lookups, or bounded retry guidance if immediate reads are not guaranteed.
 
-Không trả một `409` mơ hồ chỉ vì dữ liệu chưa đồng bộ; cũng không yêu cầu consumer retry mọi `404`. Chính sách consistency phải theo từng endpoint và use case.
+Never emit an ambiguous `409` merely because replicas have not converged; nor tell consumers to retry every `404`. Consistency policies must match each endpoint and use case.
 
-## 14. Bảo mật lỗi: không lộ dữ liệu qua response
+## 14. Error Security: Do Not Leak Data Through Responses
 
-Thiết kế body lỗi là một phần của threat model.
+Error body design is part of the threat model.
 
-| Rủi ro | Ví dụ sai | Hướng xử lý |
+| Risk | Bad Example | Mitigation |
 | --- | --- | --- |
-| **Lộ sự tồn tại tài nguyên** | `404`/`403` có nội dung khác nhau để lộ tenant khác sở hữu ID. | Chính sách che giấu nhất quán khi cần. |
-| **Lộ dữ liệu trùng** | `409` trả email/số tài khoản của owner hiện tại. | Chỉ nói conflict mà caller được phép biết. |
-| **Lộ trạng thái nghiệp vụ** | Người lạ biết đơn có `delivered`/`paid` qua lỗi `409`. | Authorize trước khi trả chi tiết trạng thái. |
-| **Lộ nội bộ triển khai** | Trả SQL exception, tên bảng hoặc stack trace trong `detail`. | Mapping lỗi thành loại công khai; chi tiết nội bộ vào log bảo mật. |
-| **Phản chiếu input nguy hiểm** | `detail` nhúng raw payload vào HTML hoặc log không escape. | Giới hạn/encode theo ngữ cảnh và tránh lặp dữ liệu nhạy cảm. |
-| **Cache chéo người dùng** | Shared cache giữ Problem Details có dữ liệu theo tenant. | Định nghĩa `Cache-Control`, `Vary` và cache policy phù hợp. |
-| **Timing leak** | Kiểm tra “resource có tồn tại” nhanh/chậm khác hẳn với “không có quyền”. | Đánh giá rủi ro đo đạc/timing; không hứa xóa mọi side channel nếu không có cơ chế thực tế. |
+| **Existence leak** | `404`/`403` differ in wording, revealing another tenant owns the ID. | Consistent concealment policy when required. |
+| **Duplicate data leak** | `409` returns the current owner's email or account number. | Report conflict only as far as caller is authorized. |
+| **Business state leak** | Stranger learns order is `delivered`/`paid` via `409`. | Authorize before returning state details. |
+| **Internal implementation leak** | Returning SQL exceptions, table names, or stack traces in `detail`. | Map errors to public types; log internals securely. |
+| **Unsafe input reflection** | `detail` embeds raw payload into HTML or unescaped logs. | Bound/encode per output context and avoid echoing secrets. |
+| **Cross-user caching** | Shared cache serves tenant-specific Problem Details. | Configure proper `Cache-Control`, `Vary`, and cache policies. |
+| **Timing leaks** | "Exists" vs. "unauthorized" checks show measurably distinct latencies. | Assess timing risks; never promise eliminating all side channels without real controls. |
 
-`401 Unauthorized` và `403 Forbidden` cũng không thể thay thế nhau: `401` liên quan credential/challenge (thường phải có `WWW-Authenticate` theo ngữ nghĩa HTTP), còn `403` diễn đạt từ chối dù server hiểu request. Một API có thể dùng `404` để giấu existence khi cần. Không dùng `409` để tiết lộ chi tiết tài nguyên chưa được phân quyền.
+`401 Unauthorized` and `403 Forbidden` cannot substitute for each other: `401` relates to credentials/challenges (normally requiring `WWW-Authenticate` per HTTP), whereas `403` expresses refusal despite understanding the request. An API may use `404` to conceal existence when needed. Never use `409` to disclose details of unauthorized resources.
 
-## 15. Retry, backoff và khi nào “lỗi” có thể được phục hồi
+## 15. Retries, Backoff, and When "Errors" Are Recoverable
 
-Một số error code là lời nhắc **sửa request**, không phải dấu hiệu thử lại ngay.
+Some error codes remind the caller to **fix the request**, not retry immediately.
 
-| Tình huống quan sát | Có HTTP response? | Hướng phục hồi |
+| Observed Scenario | HTTP Response? | Recovery Path |
 | --- | --- | --- |
-| `404 ORDER_NOT_FOUND` cho ID ổn định không tồn tại | Có | Kiểm tra URI, scope; không retry vô hạn. |
-| `409 EXTERNAL_ORDER_ID_CONFLICT` | Có | Đối soát resource đã tồn tại hoặc chọn business key khác. |
-| `409 ORDER_NOT_CANCELLABLE` | Có | Lấy trạng thái mới và chọn workflow thích hợp. |
-| `412 STALE_RESOURCE_VERSION` | Có | GET mới, so sánh và quyết định lại, không tự overwrite. |
-| `428 PRECONDITION_REQUIRED` | Có | Lấy validator và gửi request đủ điều kiện. |
-| `422 INVALID_ORDER_DATA` | Có | Sửa dữ liệu theo contract. |
-| `429 Too Many Requests` | Có | Giảm tốc độ, backoff và xét `Retry-After`. |
-| `503 Service Unavailable` | Có | Có thể retry **theo method/idempotency**, dùng deadline/jitter. |
-| `504 Gateway Timeout` | Có, từ gateway | Upstream có thể đã thực hiện request; tra cứu/đối soát. |
-| Network timeout, DNS/TCP/TLS lỗi | Có thể **không có HTTP response** | Không suy server chưa xử lý; đặc biệt cảnh giác với POST/payment. |
+| `404 ORDER_NOT_FOUND` for stable nonexistent ID | Yes | Verify URI and scope; do not retry infinitely. |
+| `409 EXTERNAL_ORDER_ID_CONFLICT` | Yes | Reconcile existing resource or choose another business key. |
+| `409 ORDER_NOT_CANCELLABLE` | Yes | Fetch latest state and choose an appropriate workflow. |
+| `412 STALE_RESOURCE_VERSION` | Yes | Fresh GET, diff, and re-decide; do not overwrite blindly. |
+| `428 PRECONDITION_REQUIRED` | Yes | Read validator and send required header. |
+| `422 INVALID_ORDER_DATA` | Yes | Fix data per contract. |
+| `429 Too Many Requests` | Yes | Slow down, apply backoff and `Retry-After`. |
+| `503 Service Unavailable` | Yes | Can retry **per method/idempotency**, with deadline and jitter. |
+| `504 Gateway Timeout` | Yes, from gateway | Upstream may have executed request; look up/reconcile. |
+| Network timeout, DNS/TCP/TLS failure | Possibly **no HTTP response** | Do not assume server never processed it; be extra careful on POST/payments. |
 
-**Không nên coi HTTP `409` là “temporary server error” trong mọi trường hợp.** Nếu đã có resource với ID cần tạo, cứ retry giống hệt chỉ tạo thêm tải. Nếu đơn đã giao, hủy lại 100 lần không biến đơn thành chưa giao.
+**Never treat HTTP `409` as a "temporary server error" across the board.** If a resource already occupies the target ID, retrying identically only adds load. If an order is already delivered, retrying cancellation 100 times will never undeliver it.
 
-### 15.1. Retry POST sau timeout phải kiểm tra idempotency
+### 15.1. Retrying POST After Timeouts Must Check Idempotency
 
-Khi POST có side effect (tạo đơn, thanh toán, hoàn tiền), client không nên gửi lại chỉ vì không nhận được response. Nếu contract hỗ trợ `Idempotency-Key`, dùng lại **cùng key cho cùng business operation và payload đã định nghĩa**, tra cứu operation ID và bảo đảm key còn trong thời hạn. Nếu không có idempotency, cần tham chiếu nghiệp vụ/đối soát trước khi gửi một thao tác mới.
+For side-effecting POSTs (order creation, payments, refunds), clients must not resend merely because no response arrived. When the contract supports `Idempotency-Key`, reuse **the same key for the same business operation and defined payload**, query operation IDs, and ensure the key is still within TTL. Without idempotency, reconcile via business references before issuing a new operation.
 
-### 15.2. Dùng Retry-After đúng nghĩa
+### 15.2. Use `Retry-After` Properly
 
-`Retry-After` có thể là số giây hoặc HTTP-date theo ngữ nghĩa HTTP và thường hữu ích với `429` hoặc `503`. Header không tự chứng minh thao tác kế tiếp chắc chắn thành công, cũng không biến một `409` do sai trạng thái thành lỗi có thể retry. Client cần **giới hạn số lần**, **deadline**, **backoff**, **jitter**, và quy tắc idempotency nếu operation không safe.
+`Retry-After` can be seconds or an HTTP-date per HTTP semantics and is generally helpful with `429` or `503`. The header never proves the next attempt will succeed, nor turns a wrong-state `409` into a retryable error. Clients still need **attempt caps**, **deadlines**, **backoff**, **jitter**, and idempotency rules for non-safe operations.
 
-## 16. Hợp đồng lỗi theo từng operation
+## 16. Per-Operation Error Contracts
 
-Một API nên xây bảng tình huống cho từng endpoint, thay vì chỉ liệt kê chung `400/500`.
+An API should build a scenario table per endpoint rather than listing generic `400/500`.
 
-| Operation | Case | HTTP | Body/code minh họa |
+| Operation | Case | HTTP | Illustrative Body/Code |
 | --- | --- | --- | --- |
-| `GET /orders/{id}` | Tìm thấy và có quyền | `200` | JSON Order. |
-| `GET /orders/{id}` | Không tìm thấy/không tiết lộ | `404` | `ORDER_NOT_FOUND`. |
-| `GET /orders?status=x` | Không có item, query hợp lệ | `200` | `{"items":[]}`. |
-| `POST /orders` | Tạo mới thành công | `201` | ID/`Location`. |
-| `POST /orders` | Business key trùng với tài nguyên khác | `409` | `EXTERNAL_ORDER_ID_CONFLICT`. |
-| `POST /orders` | Retry được nhận diện, cùng idempotency key | Theo contract replay | Không tạo đơn thứ hai. |
-| `PUT /orders/{id}` + `If-None-Match: *` | Resource đã tồn tại | `412` | `CREATE_PRECONDITION_FAILED`. |
-| `PATCH /orders/{id}` + `If-Match` | Version đã cũ | `412` | `STALE_RESOURCE_VERSION`. |
-| `PATCH /orders/{id}` (bắt buộc precondition) | Thiếu `If-Match` | `428` khi contract áp dụng | `PRECONDITION_REQUIRED`. |
-| `POST /orders/{id}/cancellations` | Đơn có thể hủy và đã hủy thành công | `200/201/204` tùy mô hình resource | Response theo contract cụ thể. |
-| `POST /orders/{id}/cancellations` | Đơn đã giao, không hủy được | `409` | `ORDER_NOT_CANCELLABLE`. |
-| `DELETE /drafts/{id}` | Đã xóa trước đó | `204` hoặc `404` theo contract | Không làm side effect xóa lặp. |
+| `GET /orders/{id}` | Found and authorized | `200` | Order JSON. |
+| `GET /orders/{id}` | Not found/undisclosed | `404` | `ORDER_NOT_FOUND`. |
+| `GET /orders?status=x` | No matching items, valid query | `200` | `{"items":[]}`. |
+| `POST /orders` | Created successfully | `201` | ID/`Location`. |
+| `POST /orders` | Business key conflicts with another resource | `409` | `EXTERNAL_ORDER_ID_CONFLICT`. |
+| `POST /orders` | Recognized retry, same idempotency key | Per replay contract | Does not create a second order. |
+| `PUT /orders/{id}` + `If-None-Match: *` | Resource already exists | `412` | `CREATE_PRECONDITION_FAILED`. |
+| `PATCH /orders/{id}` + `If-Match` | Stale version | `412` | `STALE_RESOURCE_VERSION`. |
+| `PATCH /orders/{id}` (precondition required) | Missing `If-Match` | `428` when contract applies | `PRECONDITION_REQUIRED`. |
+| `POST /orders/{id}/cancellations` | Order cancellable and cancelled | `200/201/204` per resource model | Response per specific contract. |
+| `POST /orders/{id}/cancellations` | Order delivered, uncancellable | `409` | `ORDER_NOT_CANCELLABLE`. |
+| `DELETE /drafts/{id}` | Previously deleted | `204` or `404` per contract | No repeated deletion side effects. |
 
-Đừng “trang trí” tài liệu bằng mọi status có thể tồn tại mà không chỉ ra **điều kiện phát sinh, code và hành vi phục hồi**. Với lỗi từ gateway, mô tả phương án client fallback khi HTML/plain text thay vì Problem Details được trả về.
+Do not "decorate" docs with every conceivable status without specifying **trigger conditions, codes, and recovery behavior**. For gateway errors, document client fallbacks when HTML/plain text arrives instead of Problem Details.
 
-## 17. Tài liệu hóa trong OpenAPI 3.1
+## 17. Documenting in OpenAPI 3.1
 
-Ví dụ rút gọn dưới đây mô tả ba loại lỗi trong một API đơn hàng. Đây là **đặc tả minh họa**; bản production cần thêm request schema đầy đủ, auth policy, quota và những trường hợp khác.
+The abbreviated example below specifies three error types in an orders API. This is an **illustrative spec**; production specs must include full request schemas, auth policies, quotas, and additional cases.
 
 ```yaml
 openapi: 3.1.0
@@ -659,7 +659,7 @@ servers:
 paths:
   /orders:
     post:
-      summary: Tạo đơn hàng
+      summary: Create an order
       requestBody:
         required: true
         content:
@@ -684,13 +684,13 @@ paths:
                         minimum: 1
       responses:
         "201":
-          description: Tạo thành công
+          description: Created successfully
           headers:
             Location:
               schema:
                 type: string
         "409":
-          description: Business key xung đột
+          description: Business key conflict
           content:
             application/problem+json:
               schema:
@@ -703,25 +703,25 @@ paths:
         schema:
           type: string
     get:
-      summary: Đọc chi tiết đơn hàng
+      summary: Read order details
       responses:
         "200":
-          description: Đơn tồn tại
+          description: Order exists
         "404":
-          description: Không tìm thấy hoặc không được tiết lộ
+          description: Not found or undisclosed
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
     patch:
-      summary: Cập nhật đơn có kiểm soát phiên bản
+      summary: Update order with version control
       parameters:
         - name: If-Match
           in: header
           required: true
           schema:
             type: string
-          description: Strong validator của representation đã đọc
+          description: Strong validator from a previously read representation
       requestBody:
         required: true
         content:
@@ -730,27 +730,27 @@ paths:
               type: object
       responses:
         "204":
-          description: Cập nhật thành công, không trả body
+          description: Updated successfully, no body returned
         "404":
-          description: Đơn không tồn tại
+          description: Order does not exist
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Trạng thái đơn không cho phép thay đổi
+          description: Order state does not allow modification
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "412":
-          description: If-Match không thỏa
+          description: If-Match not satisfied
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "428":
-          description: API yêu cầu precondition nhưng request thiếu
+          description: API requires precondition omitted by request
 components:
   schemas:
     Problem:
@@ -772,23 +772,23 @@ components:
           type: string
 ```
 
-### 17.1. Schema lỗi cần giữ sự khác biệt trong semantics
+### 17.1. Error Schemas Must Preserve Semantic Differences
 
-`Problem` được tái sử dụng cho `404`, `409`, `412`, nhưng:
+`Problem` is reused across `404`, `409`, and `412`, yet:
 
-- HTTP status thực tế **khác nhau** theo trường hợp.
-- `type`/`code` khác nhau để consumer chọn hành vi.
-- `detail` có thể bản địa hóa, không phải khóa logic.
-- `currentState`, `invalidParams` là extension có điều kiện, phải được tài liệu hóa nếu dùng.
-- `Location` và resource IDs ở success response phải được công bố nếu client cần tra cứu sau retry.
+- Actual HTTP statuses **differ** per case.
+- `type`/`code` differ so consumers select the right behavior.
+- `detail` may be localized and is not a logic key.
+- `currentState` and `invalidParams` are conditional extensions that must be documented if used.
+- `Location` and resource IDs on success responses must be documented if clients need them for post-retry lookups.
 
-Trong một API thực, `If-Match` được mô tả là bắt buộc cho PATCH trong OpenAPI ví dụ; một số server vẫn có thể nhận request không header và trả `428`, nhưng **không có nghĩa việc khai báo `required: true` tự thực thi được server policy**. Cần kiểm thử server và gateway.
+In a real API, `If-Match` is marked required for PATCH in the example OpenAPI; some servers still accept headerless requests and return `428`, yet **declaring `required: true` does not enforce server policy by itself**. Test both server and gateway.
 
-## 18. Xử lý lỗi phía client: phân nhánh theo status và code
+## 18. Client-Side Error Handling: Branching by Status and Code
 
-Một client HTTP không nên parse body lỗi mù quáng. Response `204` không có body; `404` từ gateway có thể là HTML; một lỗi mạng có thể **không có Response object**.
+An HTTP client must never parse error bodies blindly. `204` responses have no body; a `404` from a gateway can be HTML; a network error may have **no Response object**.
 
-Ví dụ JavaScript minh họa:
+Illustrative JavaScript example:
 
 ```javascript
 async function updateOrderNote(url, note, etag, token) {
@@ -805,12 +805,12 @@ async function updateOrderNote(url, note, etag, token) {
       body: JSON.stringify({ shippingNote: note })
     });
   } catch (cause) {
-    // DNS/TLS/timeout/network: có thể không có HTTP response.
-    throw new Error("Không nhận được HTTP response", { cause });
+    // DNS/TLS/timeout/network: there may be no HTTP response.
+    throw new Error("No HTTP response received", { cause });
   }
 
   if (response.ok) {
-    // 204: thành công, không cố parse JSON.
+    // 204: success, do not attempt to parse JSON.
     if (response.status === 204) return { kind: "updated" };
     return { kind: "updated", status: response.status };
   }
@@ -821,7 +821,7 @@ async function updateOrderNote(url, note, etag, token) {
     try {
       problem = await response.json();
     } catch {
-      // Response hỏng hoặc không đúng schema: vẫn giữ HTTP status.
+      // Malformed or schema-invalid response: still preserve HTTP status.
     }
   }
 
@@ -842,158 +842,158 @@ async function updateOrderNote(url, note, etag, token) {
 }
 ```
 
-Đoạn này chỉ minh họa cách **phân nhánh status + code**; chưa phải client production. Cần thêm AbortSignal/timeout, giới hạn dung lượng body, xác minh schema, tracing, không ghi token vào log, retry có kiểm soát và xử lý thêm `401`/`403`/`429`/`503` khi thích hợp. Mẫu `ORDER_NOT_CANCELLABLE` không thực sự là lỗi thường gặp của việc đổi ghi chú; nó được đưa vào để minh họa cách client xử lý một loại conflict từ cùng hệ thống. Với operation thực tế, hãy chỉ xử lý những code được endpoint đó công bố.
+This snippet illustrates **status + code branching** only; it is not a production client. Production code needs `AbortSignal`/timeouts, body size limits, schema verification, tracing, token redaction in logs, bounded retries, and handling for `401`/`403`/`429`/`503` where appropriate. `ORDER_NOT_CANCELLABLE` is not normally returned when editing a note; it is included here to show how a client handles a conflict code from the same system. For real operations, handle only the codes published for that endpoint.
 
-**Một nguyên tắc quan trọng:** JavaScript `fetch` vẫn trả đối tượng Response khi HTTP server phản hồi `404` hoặc `409`; nó không tự throw cho status `4xx/5xx`. Ngược lại, timeout hoặc lỗi TLS có thể làm promise reject mà không mang HTTP status.
+**Crucial rule:** JavaScript `fetch` still resolves to a `Response` object when the server returns `404` or `409`; it does not throw on `4xx/5xx`. Conversely, timeouts or TLS failures reject the promise without any HTTP status.
 
-## 19. Kiểm thử hợp đồng lỗi và các trường hợp cạnh tranh
+## 19. Testing Error Contracts and Race Conditions
 
-| Test case | Đầu vào/điều kiện | Kỳ vọng |
+| Test Case | Input / Condition | Expectation |
 | --- | --- | --- |
-| GET ID không tồn tại | Resource không có, caller hợp lệ | `404` và error code đúng, không lộ nội bộ. |
-| GET collection rỗng | Collection hợp lệ nhưng không có kết quả | `200` + collection rỗng, không đổi thành `404`. |
-| GET resource tenant khác | Caller không có quyền | Không rò dữ liệu/sự tồn tại theo policy `403`/`404`. |
-| Create duplicate business key | Cùng `(tenant, externalOrderId)` cho hai operation | Một tài nguyên; operation còn lại có conflict theo contract. |
-| Concurrent create | Hai POST đua vào cùng unique key | Unique constraint/transaction bảo đảm không tạo hai bản ghi. |
-| Replay idempotency hợp lệ | Cùng key + cùng payload | Không tạo resource thứ hai; phản hồi replay theo contract. |
-| Key trùng nhưng payload khác | Cùng key, nội dung khác | Không áp dụng nhầm kết quả cũ vào payload mới. |
-| Create-only PUT trùng URI | `If-None-Match: *` nhưng resource đã tồn tại | `412`, không ghi đè. |
-| PATCH thiếu If-Match khi contract bắt buộc | Không có precondition | `428` theo hợp đồng. |
-| PATCH ETag cũ | `If-Match` không khớp | `412`, tài nguyên giữ nguyên. |
-| Hủy đơn đã giao | State `delivered` | `409 ORDER_NOT_CANCELLABLE`, không ghi tác động hủy. |
-| Hủy cạnh tranh với gửi hàng | Một request ship, một request cancel đồng thời | Chỉ transition hợp lệ thắng theo quy tắc atomic. |
-| Mất response sau commit | POST thành công nhưng client timeout | Có thể tra cứu/đối soát mà không nhân đôi đơn. |
-| Lỗi do gateway | `502/504` có HTML hoặc body rỗng | Client không phụ thuộc mọi error body đều là JSON chuẩn. |
-| Localization | `title`/`detail` đổi ngôn ngữ | Consumer vẫn hoạt động nhờ `type`/`code` ổn định. |
-| Thay đổi schema lỗi | Bổ sung extension không bắt buộc | Client cũ bỏ qua field lạ mà không vỡ nếu contract cho phép. |
+| GET nonexistent ID | Resource absent, valid caller | `404` and right error code, no internals leaked. |
+| GET empty collection | Valid collection with zero matches | `200` + empty collection, never turned into `404`. |
+| GET another tenant's resource | Unauthorized caller | No data/existence leaked per `403`/`404` policy. |
+| Create duplicate business key | Same `(tenant, externalOrderId)` across two operations | One resource; the other hits conflict per contract. |
+| Concurrent create | Two POSTs racing on same unique key | Unique constraint/transaction ensures no duplicate rows. |
+| Valid idempotency replay | Same key + same payload | No second resource; replay response per contract. |
+| Reused key with different payload | Same key, different content | Never mistakenly apply old result to new payload. |
+| Create-only PUT on existing URI | `If-None-Match: *` while resource already exists | `412`, no overwrite. |
+| PATCH missing If-Match when required | No precondition supplied | `428` per contract. |
+| PATCH stale ETag | `If-Match` fails | `412`, resource unchanged. |
+| Cancel delivered order | State `delivered` | `409 ORDER_NOT_CANCELLABLE`, no cancellation recorded. |
+| Cancellation racing with shipping | Concurrent ship and cancel requests | Only one valid transition wins atomically. |
+| Lost response after commit | POST succeeds while client times out | Lookup/reconciliation prevents duplicate order. |
+| Gateway error | `502/504` with HTML or empty body | Client does not assume every error body is valid JSON. |
+| Localization | `title`/`detail` change language | Consumers still work via stable `type`/`code`. |
+| Error schema evolution | Optional extension added | Old clients ignore unknown field safely if contract allows. |
 
-### 19.1. Đừng chỉ mock response để chứng minh tính đúng
+### 19.1. Do Not Just Mock Responses to Prove Correctness
 
-Một mock trả `409` không chứng minh unique constraint chạy đúng khi hai request song song. Một unit test trả `412` không chứng minh handler **không ghi database trước khi phát hiện version cũ**. Cần kết hợp integration tests qua storage, gateway, cache, event broker và mô phỏng timeout/race khi môi trường cho phép.
+A mock returning `409` does not prove your unique constraint works when two requests race concurrently. A unit test returning `412` does not prove the handler **avoids database writes before detecting a stale version**. Combine integration tests across storage, gateways, caches, and event brokers, simulating timeouts and races wherever environments allow.
 
-### 19.2. Quan sát hệ thống sau khi deploy
+### 19.2. Post-Deployment Observability
 
-Theo dõi:
+Monitor:
 
-- Tỷ lệ `404` theo endpoint và tenant đã được ẩn danh phù hợp; tăng đột biến có thể do client sai URI, dữ liệu replica trễ hoặc quét ID.
-- Tỷ lệ `409` theo **mã lỗi**: duplicate key khác wrong state; không gom tất cả.
-- `412`/`428` theo phiên bản consumer; tăng sau đổi contract có thể là breaking change.
-- Số lần idempotency replay, collisions và số tác động nghiệp vụ thực được tạo.
-- `502/503/504`, network timeout, p95/p99 latency và trace IDs.
-- Số email, hoàn tiền, event hoặc đơn hàng **đã phát sinh thực** so với số operation ID duy nhất.
+- `404` rates per endpoint and properly anonymized tenant; sudden spikes can indicate broken client URIs, replica lag, or ID scanning.
+- `409` rates by **error code**: duplicate keys differ from wrong states; never lump them together.
+- `412`/`428` by consumer version; spikes after a contract change may indicate a breaking change.
+- Idempotency replay counts, collisions, and actual business side effects produced.
+- `502/503/504`, network timeouts, p95/p99 latency, and trace IDs.
+- Actual emails, refunds, events, or orders **emitted** compared against unique operation IDs.
 
-Metrics cần tránh gắn ID cá nhân, số tài khoản hoặc dữ liệu riêng tư vào label cardinality cao; log chỉ giữ thông tin cần thiết và có kiểm soát truy cập.
+Metrics must avoid putting personal IDs, account numbers, or private data into high-cardinality labels; logs keep only necessary data under access control.
 
-## 20. Case study: vừa báo trùng đơn, vừa không thể hủy
+## 20. Case Study: Both Duplicate Order Error and Uncancellable Error
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Đối tác A gửi `POST /v1/orders` với `externalOrderId="WEB-1042"`. Server tạo `ORD-1042`, nhưng response `201` mất trên mạng. Đối tác gửi lại request với **idempotency key mới**. API chỉ thấy business key trùng nên trả:
+Partner A sends `POST /v1/orders` with `externalOrderId="WEB-1042"`. The server creates `ORD-1042`, yet the `201` response is lost on the network. The partner resends the request with a **new idempotency key**. The API sees only a colliding business key and returns:
 
 ```http
 HTTP/1.1 409 Conflict
 Content-Type: application/problem+json
 
 {
-  "title": "Mã đơn hàng đã tồn tại",
+  "title": "Order ID already exists",
   "status": 409,
   "code": "EXTERNAL_ORDER_ID_CONFLICT"
 }
 ```
 
-Do consumer không có endpoint tra cứu theo external reference và không lưu operation ID, đội hỗ trợ phải điều tra thủ công. Sau đó consumer thử gọi hủy `ORD-1042`, nhưng đơn đã chuyển sang `shipped` và API trả cùng một `409` chung chung:
+Because the consumer has no endpoint to look up by external reference and did not store an operation ID, support must investigate manually. Later, the consumer tries cancelling `ORD-1042`, yet it has already moved to `shipped` and the API returns another generic `409`:
 
 ```json
 {"message":"Conflict"}
 ```
 
-Client không thể biết cần làm gì tiếp vì hai lỗi có cùng status nhưng **nguyên nhân và cách phục hồi khác nhau**.
+The client cannot tell what to do next because two errors share the same status while having **different causes and recovery paths**.
 
-### 20.2. Phân tích lỗi hợp đồng
+### 20.2. Contract Failure Analysis
 
-1. Consumer không tái sử dụng **cùng idempotency key cho cùng business operation**.
-2. Provider không công bố cơ chế tra cứu resource/operation khi response mất.
-3. Lỗi trùng external ID không chỉ rõ code ổn định hoặc khả năng đối soát an toàn.
-4. Lỗi hủy sai trạng thái không cho biết **nguyên nhân được phép tiết lộ** để client chọn workflow.
-5. Test chỉ kiểm status `409` mà không kiểm business side effects và khả năng phục hồi.
+1. Consumer failed to reuse **the same idempotency key for the same business operation**.
+2. Provider failed to publish a resource/operation lookup mechanism for dropped responses.
+3. Duplicate external ID error lacked a clear stable code or safe reconciliation guidance.
+4. Wrong-state cancellation error failed to disclose **permitted causes** so the client could choose another flow.
+5. Tests verified only status `409` without verifying business side effects and recoverability.
 
-### 20.3. Hướng thiết kế lại
+### 20.3. Redesign Direction
 
-- `POST /orders` hỗ trợ idempotency key được lưu bền vững theo scope/TTL; replay cùng payload không tạo order thứ hai.
-- Duy trì uniqueness theo `(tenantId, externalOrderId)` ở storage.
-- Công bố endpoint tra cứu phù hợp quyền, ví dụ `GET /v1/orders?externalOrderId=WEB-1042` nếu nghiệp vụ cho phép.
-- Phân biệt `409 EXTERNAL_ORDER_ID_CONFLICT` với `409 ORDER_NOT_CANCELLABLE` ở `type`/`code`, không dựa vào text.
-- Với transition, kiểm tra trạng thái/version trong transaction; xác định event hủy được phát **chỉ một lần** cho một operation thật.
-- Client sau timeout tra cứu/đối soát trước khi thử operation mới; sau wrong state lấy trạng thái mới, không tự retry 409 vô hạn.
+- `POST /orders` supports persisted idempotency keys per scope/TTL; replays with matching payloads do not create a second order.
+- Enforce uniqueness on `(tenantId, externalOrderId)` at the storage layer.
+- Publish an authorized lookup endpoint, e.g., `GET /v1/orders?externalOrderId=WEB-1042` if business rules allow.
+- Distinguish `409 EXTERNAL_ORDER_ID_CONFLICT` from `409 ORDER_NOT_CANCELLABLE` via `type`/`code`, never prose.
+- For transitions, check state/version transactionally; ensure cancellation events fire **at most once** per genuine operation.
+- After timeouts, clients look up/reconcile before trying a new operation; after wrong-state errors, fetch current state instead of retrying `409` forever.
 
-**Bài học:** status code đúng nhưng **không có contract lỗi chi tiết và phương án phục hồi** vẫn có thể khiến hai hệ thống tích hợp thực hiện sai nghiệp vụ.
+**Lesson:** Even an accurate status code without **a detailed error contract and recovery mechanisms** can still cause integrated systems to behave incorrectly.
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercises
 
-**Bài 1 — Không tìm thấy hay tập rỗng?** Client gọi `GET /v1/orders?status=cancelled`, truy vấn thành công nhưng không có đơn. Có nên trả `404` không? Nếu gọi `GET /v1/orders/O-KHONG-CO` thì sao?
+**Exercise 1 — Not Found or Empty Set?** Client calls `GET /v1/orders?status=cancelled`; the query succeeds with zero orders. Should it return `404`? What about `GET /v1/orders/O-MISSING`?
 
-**Bài 2 — Trùng khóa đối tác.** Hai đối tác cùng dùng `externalOrderId="1001"`. Nền tảng dùng unique toàn cục và từ chối một bên. Điểm sai nằm ở đâu? Đề xuất scope phù hợp.
+**Exercise 2 — Duplicate Partner Key.** Two partners both use `externalOrderId="1001"`. The platform enforces a global unique constraint and rejects one. Where is the flaw? Propose the right scope.
 
-**Bài 3 — Retry sau timeout.** POST tạo đơn đã commit nhưng client không nhận `201`. Client gửi lại cùng body và nhận `409`. Có được kết luận đây là thành công của request trước không? Cần kiểm tra gì?
+**Exercise 3 — Retry After Timeout.** A POST order creation committed, yet the client missed `201`. The client resends the same body and gets `409`. Can it conclude the earlier request succeeded? What must it check?
 
-**Bài 4 — Sai trạng thái.** Đơn `ORD-9` đã giao, client yêu cầu hủy. Nên ưu tiên `404`, `409` hay `500` khi caller có quyền và payload hợp lệ? Body cần chứa gì?
+**Exercise 4 — Invalid State.** Order `ORD-9` is already delivered; the client requests cancellation. Prefer `404`, `409`, or `500` when the caller is authorized and payload is valid? What belongs in the body?
 
-**Bài 5 — Precondition.** Client gửi `PATCH` với `If-Match: "v3"` nhưng server đang có `"v4"`. Chọn `409` hay `412`? Nếu server bắt buộc header mà client bỏ qua thì sao?
+**Exercise 5 — Precondition.** Client sends `PATCH` with `If-Match: "v3"` while the server holds `"v4"`. Choose `409` or `412`? What if the server requires the header and the client omits it?
 
-**Bài 6 — PUT create-only.** Client gửi `PUT /v1/items/I-1` cùng `If-None-Match: *`, resource đã tồn tại. Có được trả `409` thay `412` vì “cùng là trùng” không?
+**Exercise 6 — Create-Only PUT.** Client sends `PUT /v1/items/I-1` with `If-None-Match: *` while the resource already exists. May the server return `409` instead of `412` because "both mean duplicate"?
 
-**Bài 7 — Security.** Người dùng A thử GET ID của tenant B. API muốn không tiết lộ tài nguyên có tồn tại hay không. Nên xử lý response/body như thế nào?
+**Exercise 7 — Security.** User A tries GETting Tenant B's ID. The API wishes not to reveal whether the resource exists. How should status and body behave?
 
-**Bài 8 — Race condition.** Hai request cùng thấy đơn `confirmed` rồi đồng thời ship và cancel. Tại sao `SELECT` trước `UPDATE` chưa đủ? Đề xuất điều kiện cập nhật.
+**Exercise 8 — Race Condition.** Two requests both observe order `confirmed` and simultaneously ship and cancel. Why is `SELECT` before `UPDATE` insufficient? Propose an update predicate.
 
-**Bài 9 — Client parse lỗi.** Gateway trả `504` cùng body HTML trong khi API tài liệu hóa `application/problem+json` cho các lỗi controller. Client nên làm gì?
+**Exercise 9 — Client Error Parsing.** Gateway returns `504` with an HTML body while the API docs specify `application/problem+json` for controller errors. What should the client do?
 
-**Bài 10 — Compatibility.** API đang trả `409 ORDER_NOT_CANCELLABLE`. Một phiên bản mới đổi thành `422 INVALID_ORDER` mà không thông báo. Vì sao có thể là breaking change?
+**Exercise 10 — Compatibility.** An API currently returns `409 ORDER_NOT_CANCELLABLE`. A new version switches it to `422 INVALID_ORDER` without notice. Why could this be a breaking change?
 
-**Bài 11 — Đúng hay sai.** “DELETE idempotent nghĩa là lần thứ hai bắt buộc trả cùng status như lần đầu”. Giải thích.
+**Exercise 11 — True or False.** "Idempotent DELETE means the second call must return the exact same status code as the first." Explain.
 
-**Bài 12 — Triệu chứng tăng đột biến.** Hệ thống quan sát `409` tăng gấp 10 sau release. Những dữ liệu vận hành nào giúp xác định do duplicate key, sai trạng thái, đổi normalization hay retry storm?
+**Exercise 12 — Spike Triage.** Monitoring observes a 10x spike in `409`s after a release. Which operational signals distinguish duplicate keys, invalid states, normalization changes, or retry storms?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answers</summary>
 
-1. Với collection hợp lệ, thường `200` + `[]` hoặc envelope rỗng; với một resource cụ thể không tồn tại/không tiết lộ, `404` phù hợp.
-2. Nếu mã đối tác chỉ duy nhất trong phạm vi mỗi đối tác, unique key phải có `(partnerId, externalOrderId)`, lấy partner từ nguồn tin cậy và kiểm tra quyền.
-3. Không. Có thể là request trước, cũng có thể là operation khác. Cần idempotency key/operation ID hoặc tra cứu resource theo quyền, đối chiếu các thuộc tính và business state.
-4. `409 Conflict` phù hợp vì resource tồn tại nhưng không thể hủy ở `delivered`; trả `type`/`code` ổn định và chi tiết an toàn, không lộ dữ liệu trái quyền.
-5. `412 Precondition Failed` khi `If-Match` không thỏa; `428 Precondition Required` khi hợp đồng yêu cầu precondition mà request không gửi.
-6. Nếu server đánh giá `If-None-Match: *` và target đã tồn tại, `412` là kết quả precondition không thỏa theo ngữ nghĩa HTTP, không tự thay thành `409` tùy ý.
-7. Có thể dùng `404` cùng body không tiết lộ ownership/existence, nhất quán theo policy; luôn kiểm tra object-level authorization.
-8. Hai thao tác có thể cùng đọc state cũ. Dùng conditional update/compare-and-swap theo state, version hoặc lock/transaction; chỉ một transition hợp lệ được commit, side effect tương ứng chỉ xuất hiện theo operation được xác nhận.
-9. Giữ `504`, kiểm tra `Content-Type` trước khi parse và có fallback không-JSON; không mặc định backend chưa thực hiện thao tác.
-10. Client có thể phân nhánh dựa vào HTTP status và code; đổi cả hai thay đổi hành vi phục hồi, retry và UI. Cần migration/version/deprecation hoặc compatibility contract.
-11. Sai. DELETE idempotent về **hiệu ứng dự định**, không yêu cầu status phản hồi các lần giống nhau. Lần đầu `204`, lần sau `404` có thể phù hợp.
-12. Tách metrics theo `type`/`code`, endpoint, tenant đã ẩn danh, requestId, idempotency replay, payload fingerprint, deployment/version, unique constraint violations và trạng thái resource; kiểm tra gateway retries và thời gian timeout.
+1. For valid collections, `200` + `[]` or empty envelope is standard; for a specific missing/undisclosed resource, `404` fits.
+2. If partner order codes are unique only per partner, the unique key must be `(partnerId, externalOrderId)`, deriving partner from trusted auth and checking permissions.
+3. No. It could be the earlier request, or another operation. Check idempotency key/operation ID or query the resource under authorization and compare attributes and business state.
+4. `409 Conflict` fits because the resource exists yet cannot be cancelled in `delivered`; return stable `type`/`code` and safe details without leaking unauthorized data.
+5. `412 Precondition Failed` when `If-Match` fails; `428 Precondition Required` when the contract requires a precondition omitted by the request.
+6. When the server evaluates `If-None-Match: *` and the target already exists, `412` is the standard HTTP precondition failure outcome—never swap to `409` arbitrarily.
+7. Return `404` with a body disclosing neither ownership nor existence, applied consistently per policy; always enforce object-level authorization.
+8. Both operations can read the same stale state. Use conditional updates/compare-and-swap on state, version, or locks/transactions; only one valid transition commits, and side effects fire only for the confirmed operation.
+9. Preserve `504`, inspect `Content-Type` before parsing, and apply a non-JSON fallback; do not assume the backend failed to execute the operation.
+10. Clients branch on HTTP status and code; changing both alters recovery flows, retries, and UI. Requires migration/versioning/deprecation or compatibility contracts.
+11. False. DELETE is idempotent in **intended effect**, not requiring identical response statuses across calls. First `204`, second `404` can both be valid.
+12. Break down metrics by `type`/`code`, endpoint, anonymized tenant, requestId, idempotency replays, payload fingerprints, deployment version, unique constraint violations, and resource states; inspect gateway retries and timeouts.
 
 </details>
 
-## 22. Checklist xây dựng một error contract đáng tin cậy
+## 22. Checklist for Building a Reliable Error Contract
 
-1. **Resource target:** xác định chính xác tài nguyên nào không tồn tại, không được tiết lộ hay đã bị gỡ; không nhầm collection rỗng với `404`.
-2. **Business key:** xác định phạm vi uniqueness (tenant/partner/parent); phân biệt trùng ID, trùng dữ liệu và replay hợp lệ.
-3. **State machine:** công bố trạng thái cho phép, transition bị cấm, kết quả của thao tác lặp và thời điểm side effect xảy ra.
-4. **HTTP status:** chọn `404/410`, `409`, `412`, `422`, `428` đúng ngữ nghĩa; không đẩy lỗi dự đoán được thành `500`.
-5. **Preconditions:** nếu dùng `ETag`, `If-Match` hoặc `If-None-Match`, đánh giá theo semantics HTTP trước thao tác ghi và trả lỗi thích hợp.
-6. **Body lỗi:** định nghĩa Problem Details hoặc schema ổn định; có `type`/`code` đủ để consumer phân biệt, không bắt parse `detail`.
-7. **Quyền và riêng tư:** không lộ resource/tenant khác qua status, body, cache hoặc chi tiết conflict.
-8. **Retry:** lỗi nào cần sửa input, lỗi nào cần lấy trạng thái mới, lỗi nào có thể retry theo deadline/backoff; không nhân đôi side effect sau timeout.
-9. **Concurrency:** unique constraints, atomic state transition, version checks, outbox/dedup phù hợp; không dựa chỉ vào `SELECT` rồi `INSERT/UPDATE`.
-10. **Proxy/gateway:** client có thể gặp lỗi HTML, body rỗng, `502/504` và network exception; có fallback an toàn.
-11. **Tài liệu và tests:** OpenAPI mô tả từng response code với content schema; integration tests bao phủ race, replay và missing response.
-12. **Compatibility:** thay status, error code, kiểu body, quyền tiết lộ thông tin hoặc cách retry là thay đổi hợp đồng cần quản trị.
+1. **Target resource:** clearly define what counts as missing, undisclosed, or permanently removed; never confuse empty collections with `404`.
+2. **Business keys:** define uniqueness scope (tenant/partner/parent); distinguish ID collisions, duplicate data, and valid replays.
+3. **State machine:** publish allowed states, forbidden transitions, repeated-call outcomes, and when side effects execute.
+4. **HTTP statuses:** pick `404/410`, `409`, `412`, `422`, `428` semantically; never dump predictable errors into `500`.
+5. **Preconditions:** when using `ETag`, `If-Match`, or `If-None-Match`, evaluate per HTTP semantics before writes and return accurate errors.
+6. **Error bodies:** define Problem Details or a stable schema with `type`/`code` sufficient for consumer branching without parsing `detail`.
+7. **Permissions and privacy:** never leak other resources/tenants via status, body, caching, or conflict details.
+8. **Retries:** clarify which errors need input fixes, state refreshes, or bounded retries with deadlines/backoff; never duplicate side effects after timeouts.
+9. **Concurrency:** enforce unique constraints, atomic state transitions, version checks, and outbox/dedup patterns; never rely solely on `SELECT` then `INSERT/UPDATE`.
+10. **Proxies/gateways:** ensure clients safely fall back on HTML errors, empty bodies, `502/504`, and network exceptions.
+11. **Docs and tests:** OpenAPI specifies each response code and content schema; integration tests cover races, replays, and missing responses.
+12. **Compatibility:** changing status codes, error codes, body shapes, disclosure rules, or retry semantics are governed contract changes.
 
-## 23. Tài liệu tham khảo và kết luận
+## 23. References and Conclusion
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ý nghĩa `404`, `409`, `410`, `412`, các phương thức, validator và preconditions.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` và `429 Too Many Requests`.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `application/problem+json`, `type`, `title`, `status`, `detail`, `instance` và extensions.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): caching một số response lỗi, `Cache-Control` và tác động của shared caches.
-- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): cập nhật từng phần và các vấn đề xung đột.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): khai báo response code, body schema, headers và tham số của hợp đồng API.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): meanings of `404`, `409`, `410`, `412`, methods, validators, and preconditions.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` and `429 Too Many Requests`.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `application/problem+json`, `type`, `title`, `status`, `detail`, `instance`, and extensions.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): caching certain error responses, `Cache-Control`, and shared-cache implications.
+- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): partial updates and conflict handling.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): declaring response codes, body schemas, headers, and API contract parameters.
 
-**Điểm ghi nhớ:** **`404`** trả lời việc không có/không tiết lộ tài nguyên; **`409`** mô tả xung đột với trạng thái hiện tại, gồm trùng business key hoặc transition nghiệp vụ bị cấm; **`412`** cho một HTTP precondition không thỏa; **`422`** cho nội dung request không xử lý được về ngữ nghĩa khi phù hợp. Một hợp đồng lỗi tốt cần thêm **mã lỗi ổn định, bảo mật, xử lý cạnh tranh và hướng phục hồi**, để client biết khi nào phải sửa input, lấy trạng thái mới, đối soát hoặc chỉ retry có kiểm soát.
+**Key takeaway:** **`404`** answers missing or undisclosed resources; **`409`** describes conflicts with current state, including duplicate business keys or disallowed business transitions; **`412`** signals a failed HTTP precondition; **`422`** fits semantically unprocessable request content when applicable. A solid error contract adds **stable error codes, security, concurrency safety, and clear recovery paths** so clients know when to fix input, fetch fresh state, reconcile, or retry under strict bounds.

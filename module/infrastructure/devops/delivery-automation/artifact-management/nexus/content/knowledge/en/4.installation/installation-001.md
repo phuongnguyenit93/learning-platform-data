@@ -1,107 +1,107 @@
-# Kiểm tra yêu cầu hệ điều hành, Java và kiến trúc máy theo phiên bản Nexus Repository
+# Checking OS, Java, and Machine Architecture Requirements by Nexus Repository Version
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Sonatype Nexus Repository** là nơi lưu trữ, phân phối và kiểm soát artifact phục vụ build và phát hành: dependency Maven, package npm, Docker image và nhiều định dạng khác. Để các repository **hosted**, **proxy**, **group** và pipeline CI/CD hoạt động ổn định, người vận hành cần kiểm tra nền tảng cài đặt trước khi tải gói, khởi chạy dịch vụ hoặc chuyển dữ liệu production.
+**Sonatype Nexus Repository** is where artifacts for builds and releases are stored, distributed, and controlled: Maven dependencies, npm packages, Docker images, and many other formats. For **hosted**, **proxy**, and **group** repositories and CI/CD pipelines to operate reliably, operators must verify the installation platform before downloading packages, starting the service, or migrating production data.
 
-Trong chương **Cài đặt**, bài học này hướng dẫn cách xác định **phiên bản Nexus đích**, đối chiếu **hệ điều hành**, **Java runtime**, **kiến trúc CPU**, **kiểu gói phân phối** và điều kiện hạ tầng tối thiểu. Sau bài học, bạn có thể:
+In the **Installation** chapter, this lesson guides you through identifying the **target Nexus version**, cross-checking the **operating system**, **Java runtime**, **CPU architecture**, **distribution package type**, and minimum infrastructure prerequisites. After this lesson, you will be able to:
 
-1. Lập bảng yêu cầu kỹ thuật **theo đúng phiên bản và hình thức triển khai**: bản cài trực tiếp, Docker image hoặc Kubernetes.
-2. Chạy các lệnh kiểm tra hệ điều hành, CPU, Java, RAM, đĩa và giới hạn hệ thống trước khi cài.
-3. Phân biệt Java của **máy chủ Nexus** với Java của **job Maven/CI** và nhận diện trường hợp Java đã được đóng gói sẵn.
-4. Nhận biết xung đột `amd64`/`arm64`, Java sai major version hoặc khác biệt giữa host và container.
-5. Đưa ra quyết định **PASS / BLOCKED / NEEDS_VERIFICATION**, kèm bằng chứng có thể kiểm tra lại khi nâng cấp.
+1. Build a technical requirements table **for the exact version and deployment method**: native installation, Docker image, or Kubernetes.
+2. Run read-only commands to inspect the OS, CPU, Java, RAM, disk, and system limits before installation.
+3. Distinguish between Java for the **Nexus server** and Java for **Maven/CI jobs**, and recognize cases where Java is already bundled.
+4. Detect `amd64`/`arm64` mismatches, wrong Java major versions, or host-versus-container differences.
+5. Make a **PASS / BLOCKED / NEEDS_VERIFICATION** decision, backed by reproducible evidence for upgrades.
 
-> **Quy tắc:** Không tồn tại một câu trả lời cố định kiểu “Nexus Repository 3 luôn cần Java X” hoặc “có thể chạy trên mọi máy 64-bit”. Hỗ trợ thay đổi theo mốc phiên bản, hệ điều hành, kiến trúc, gói cài và Java thực tế mà tiến trình Nexus sử dụng.
+> **Rule:** There is no single fixed answer such as "Nexus Repository 3 always requires Java X" or "it can run on any 64-bit machine." Support changes by version milestone, operating system, architecture, installation package, and the actual Java runtime used by the Nexus process.
 
-## 1. Xác định chính xác hệ thống định cài
+## 1. Identify the Exact System to Install
 
-Trước khi hỏi máy chủ có phù hợp hay không, hãy chốt **đối tượng sẽ triển khai**:
+Before asking whether a server is suitable, lock down the **target deployment**:
 
-| Thuộc tính | Ghi nhận ví dụ | Tại sao quan trọng |
+| Attribute | Example Record | Why It Matters |
 |---|---|---|
-| Sản phẩm | Sonatype Nexus Repository, tự lưu trữ (`self-hosted`) | Tránh nhầm với Nexus Repository Cloud, Sonatype IQ hoặc sản phẩm khác |
-| Phiên bản đầy đủ | `3.x.y`, kể cả bản vá khi có | Yêu cầu Java và cách đóng gói có thể thay đổi theo release |
-| Edition | Community/Pro/edition được cấp phép | Tính năng và kiến trúc triển khai có thể liên quan edition |
-| Hình thức | Native archive/installer, Docker, Kubernetes | Quyết định hệ điều hành và Java nào thực sự vận hành tiến trình |
-| OS/architecture | Linux x86-64, Linux AArch64, Windows x86-64, macOS arm64… | Gói native và image có kiến trúc phù hợp riêng |
-| Nguồn artifact | Trang tải chính thức, image `sonatype/nexus3`, registry nội bộ | Bản sao nội bộ có thể thiếu tag/manifest hoặc dùng image tùy biến |
-| Cách lưu dữ liệu | Dữ liệu local, volume, PostgreSQL, blob store | Ảnh hưởng đến yêu cầu disk, quyền truy cập và khả năng phục hồi |
+| Product | Sonatype Nexus Repository, self-hosted (`self-hosted`) | Avoid confusion with Nexus Repository Cloud, Sonatype IQ, or other products |
+| Full version | `3.x.y`, including patch version where applicable | Java requirements and packaging can change by release |
+| Edition | Community/Pro/licensed edition | Features and deployment architectures may depend on the edition |
+| Deployment method | Native archive/installer, Docker, Kubernetes | Determines which OS and Java actually run the process |
+| OS/architecture | Linux x86-64, Linux AArch64, Windows x86-64, macOS arm64… | Native packages and images have architecture-specific builds |
+| Artifact source | Official download site, `sonatype/nexus3` image, internal registry | Internal mirrors may lack tags/manifests or use custom images |
+| Data storage method | Local data, volume, PostgreSQL, blob store | Affects disk requirements, permissions, and recoverability |
 
-**Không chọn phiên bản chỉ bằng nhãn `latest`**. Với Docker, pin tag phiên bản cụ thể và lưu digest nếu cần tái lập triển khai; với native installer, lưu tên gói, checksum và release notes. Bản build đang chạy có thể khác với tag mà cấu hình deployment khai báo nếu chưa rollout hoặc dùng cache image.
+**Do not select a version using only the `latest` label.** For Docker, pin a specific version tag and record the digest if reproducible deployment is required; for native installers, record the package filename, checksum, and release notes. The running build may differ from the tag declared in deployment configuration if a rollout has not occurred or a cached image is used.
 
-Quy trình ra quyết định:
+Decision workflow:
 
 ```mermaid
 flowchart TD
-    A["Chọn Nexus version và edition"] --> B["Chọn native / Docker / Kubernetes"]
-    B --> C["Đối chiếu OS và CPU architecture"]
-    C --> D["Xác định Java mà Nexus sẽ sử dụng"]
-    D --> E["Kiểm tra RAM, disk, user, file limits, storage"]
-    E --> F{"Đủ bằng chứng và tương thích?"}
-    F -->|Có| G["PASS: cho phép cài thử ở staging"]
-    F -->|Thiếu dữ liệu| H["NEEDS_VERIFICATION: xác minh tài liệu/manifest/runtime"]
-    F -->|Không| I["BLOCKED: đổi version, gói hoặc hạ tầng"]
+    A["Select Nexus version and edition"] --> B["Choose native / Docker / Kubernetes"]
+    B --> C["Cross-check OS and CPU architecture"]
+    C --> D["Determine which Java Nexus will use"]
+    D --> E["Check RAM, disk, user, file limits, storage"]
+    E --> F{"Sufficient evidence and compatible?"}
+    F -->|Yes| G["PASS: allow trial installation in staging"]
+    F -->|Missing data| H["NEEDS_VERIFICATION: verify docs/manifest/runtime"]
+    F -->|No| I["BLOCKED: change version, package, or infrastructure"]
 ```
 
-## 2. Những mốc Java quan trọng theo phiên bản
+## 2. Key Java Milestones by Version
 
-Sonatype công bố [Java Runtime Compatibility Matrix](https://help.sonatype.com/en/java-compatibility-matrix.html). Tài liệu này cần được đối chiếu với release notes của phiên bản đích, đặc biệt nếu dùng **Java bên ngoài** (`external JVM`). Các mốc có ý nghĩa vận hành gồm:
+Sonatype publishes the [Java Runtime Compatibility Matrix](https://help.sonatype.com/en/java-compatibility-matrix.html). This document must be cross-referenced with the target version's release notes, especially when using an **external Java** (`external JVM`). Key operational milestones include:
 
-| Dòng Nexus Repository | Java cần kiểm tra | Ghi chú vận hành |
+| Nexus Repository Line | Java to Verify | Operational Notes |
 |---|---|---|
-| **3.70.x trở xuống** | Các thế hệ Java 8/11 hoặc Java khác tùy phiên bản, cơ sở dữ liệu và ma trận chính thức | Nhiều cài đặt cũ còn dùng OrientDB. Không suy rằng Java mới nhất tự động tương thích với phiên bản cũ |
-| **3.71.x–3.86.x** | **Java 17** theo ma trận hỗ trợ | Các bản thuộc khoảng này đã qua mốc không còn hỗ trợ Java 8/11. Kiểm tra cả kiểu gói và Java được chọn khi khởi động |
-| **3.87.0 trở lên** | **Java 21** | Gói cài và image chính thức từ 3.87.0 đi kèm Java 21. Nếu dùng JVM bên ngoài, phải bảo đảm JVM phù hợp ma trận của release |
+| **3.70.x and earlier** | Java 8/11 generations or other Java depending on version, database, and official matrix | Many legacy installations still use OrientDB. Do not assume the newest Java automatically works with older versions |
+| **3.71.x–3.86.x** | **Java 17** per the support matrix | Releases in this range have passed the milestone dropping Java 8/11 support. Check both package type and Java selected at startup |
+| **3.87.0 and later** | **Java 21** | Official installers and images from 3.87.0 bundle Java 21. If using an external JVM, ensure it matches the release compatibility matrix |
 
-Các cột trên là **mốc để định hướng kiểm tra**, không thay thế ma trận chi tiết. Ví dụ, nhóm 3.69/3.70 có khác biệt phụ thuộc cơ sở dữ liệu và khả năng hỗ trợ Java 17; khi di chuyển hệ thống cũ phải đọc ma trận cho **đúng phiên bản nguồn và đích**.
+The rows above are **milestones to guide verification**, not a replacement for the detailed matrix. For example, the 3.69/3.70 group has differences depending on the database and Java 17 support; when migrating older systems, read the matrix for **both the exact source and target versions**.
 
-Một thay đổi đáng nhớ khác: từ **3.78.0**, các bộ phân phối chính thức bắt đầu đóng gói runtime được khuyến nghị. Từ **3.87.0**, các installer và image chính thức có **Java 21**. Do đó, kết quả chạy `java -version` trong terminal của host **không tự chứng minh** Nexus có dùng Java đó. Tham khảo [Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html) và [release notes 3.87.0](https://help.sonatype.com/en/sonatype-nexus-repository-3-87-0-release-notes.html).
+Another notable change: starting from **3.78.0**, official distributions began bundling the recommended runtime. From **3.87.0**, official installers and images include **Java 21**. Therefore, running `java -version` in the host terminal **does not by itself prove** that Nexus uses that Java. Refer to [Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html) and the [3.87.0 release notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-87-0-release-notes.html).
 
-### Khi nào cần cài Java trên host?
+### When do you need to install Java on the host?
 
-- **Bản cài có bundled runtime:** thường không cần cài thêm Java hệ thống chỉ để chạy Nexus. Vẫn phải kiểm tra runtime được đóng gói và tùy chọn override.
-- **Bản phân phối dùng external JVM:** chọn bản JDK/JRE được Sonatype hỗ trợ cho phiên bản Nexus cụ thể, cùng kiến trúc CPU/OS. Không tự suy từ `JAVA_HOME` của shell đăng nhập.
-- **Container từ image chính thức:** Java chạy **bên trong image**; `java -version` trên Docker host chỉ mô tả Java của host, thường không có liên quan.
-- **Image tùy biến hoặc container tự build:** trách nhiệm kiểm tra Java, các thư viện OS, base image, CPU architecture và cách khởi động thuộc về nhóm xây image.
+- **Distribution with bundled runtime:** usually no additional system Java needs to be installed just to run Nexus. You still must verify the bundled runtime and any override options.
+- **Distribution using an external JVM:** select a JDK/JRE supported by Sonatype for the specific Nexus version, matching the CPU/OS architecture. Do not infer from the interactive shell's `JAVA_HOME`.
+- **Container from official image:** Java runs **inside the image**; `java -version` on the Docker host only describes the host's Java and is usually unrelated.
+- **Custom image or self-built container:** verifying Java, OS libraries, base image, CPU architecture, and startup mechanism is the responsibility of the image-building team.
 
-### Ba “phiên bản Java” dễ bị nhầm
+### Three "Java versions" commonly confused
 
-1. **Java cài trong hệ điều hành**: kết quả của `java -version` hoặc `JAVA_HOME`.
-2. **Java chạy Nexus**: runtime được launcher/service/container **thực sự chọn**. Đây là giá trị quyết định tương thích máy chủ.
-3. **Java của pipeline Maven/Gradle**: JDK được CI dùng để biên dịch mã, có thể là Java 8/17/21 tùy dự án. Nó **không cần cùng major version** với Java đang chạy Nexus, miễn artifact/package manager và các plugin tương thích với nhu cầu build.
+1. **Java installed in the OS**: the output of `java -version` or `JAVA_HOME`.
+2. **Java running Nexus**: the runtime **actually selected** by the launcher/service/container. This value determines server compatibility.
+3. **Java used by Maven/Gradle pipelines**: the JDK used by CI to compile code, which can be Java 8/17/21 depending on the project. It **does not need the same major version** as the Java running Nexus, as long as the artifact/package manager and plugins meet the build requirements.
 
-Ví dụ: một CI build Java 17 có thể publish file JAR vào Maven hosted trên Nexus chạy Java 21. Nexus quản lý artifact và metadata; thông thường nó không thực thi bytecode của ứng dụng được upload. Việc cài Java 21 cho Nexus cũng **không tự nâng JDK của Jenkins runner**.
+For example, a CI build using Java 17 can publish a JAR file to a Maven hosted repository on Nexus running Java 21. Nexus manages artifacts and metadata; it normally does not execute the uploaded application bytecode. Installing Java 21 for Nexus also **does not automatically upgrade the JDK on a Jenkins runner**.
 
-## 3. Kiểm tra hệ điều hành và kiến trúc CPU
+## 3. Checking Operating System and CPU Architecture
 
-Tài liệu [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) nêu các họ OS được hỗ trợ là **Linux, Windows và macOS**. Tuy nhiên, không phải mọi bản phân phối, phiên bản hệ điều hành, bản build CPU hoặc gói cài đều có cùng mức hỗ trợ. Trang [Download](https://help.sonatype.com/en/download.html) của Sonatype phân biệt các gói native, trong đó có:
+The [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) documentation lists **Linux, Windows, and macOS** as supported OS families. However, not every distribution, OS version, CPU build, or installation package has the same level of support. Sonatype's [Download](https://help.sonatype.com/en/download.html) page distinguishes native packages, including:
 
-| Môi trường | Dạng kiến trúc nên tìm | Điểm cần nhớ |
+| Environment | Architecture String to Look For | Key Notes |
 |---|---|---|
-| Linux Intel/AMD 64-bit | `x86_64` / `amd64` | Chọn **Linux x86-64**, không chọn archive Windows hoặc macOS |
-| Linux ARM 64-bit | `aarch64` / `arm64` | Chọn **Linux AArch64**, kiểm tra gói cho đúng phiên bản |
-| Windows Intel/AMD 64-bit | `x86_64` / `amd64` | Dùng bộ phân phối Windows x86-64 được phát hành cho phiên bản đó |
-| macOS Intel 64-bit | `x86_64` | Dùng gói macOS Intel tương ứng |
-| macOS Apple silicon | `arm64` / `aarch64` | Dùng gói macOS ARM64/AArch64 khi có; không dùng nhầm Unix/Linux archive |
-| Docker/Kubernetes | `linux/amd64` hoặc `linux/arm64` | Kiểm tra manifest **của tag image cụ thể** và nền tảng thực tế của node |
+| Linux Intel/AMD 64-bit | `x86_64` / `amd64` | Choose **Linux x86-64**, not Windows or macOS archives |
+| Linux ARM 64-bit | `aarch64` / `arm64` | Choose **Linux AArch64**, verify package availability for the exact version |
+| Windows Intel/AMD 64-bit | `x86_64` / `amd64` | Use the Windows x86-64 distribution released for that version |
+| macOS Intel 64-bit | `x86_64` | Use the corresponding macOS Intel package |
+| macOS Apple silicon | `arm64` / `aarch64` | Use the macOS ARM64/AArch64 package when available; do not mistakenly use a Unix/Linux archive |
+| Docker/Kubernetes | `linux/amd64` or `linux/arm64` | Check the manifest **of the specific image tag** and the actual node platform |
 
-Image chính thức `sonatype/nexus3` hiện được phát hành đa nền tảng cho **`linux/amd64`** và **`linux/arm64`** trên các dòng tag hiện hành, nhưng cần xác minh khi dùng tag cũ, bản fork hoặc registry mirror. Đây là **Linux container image**, không phải Windows container image. Tham khảo [Sonatype Container Deployment](https://help.sonatype.com/en/cloud-deployments.html) và [Docker Hub tags](https://hub.docker.com/r/sonatype/nexus3/tags).
+The official `sonatype/nexus3` image is currently published as multi-platform for **`linux/amd64`** and **`linux/arm64`** on current tag lines, but you must verify when using older tags, forks, or registry mirrors. This is a **Linux container image**, not a Windows container image. See [Sonatype Container Deployment](https://help.sonatype.com/en/cloud-deployments.html) and [Docker Hub tags](https://hub.docker.com/r/sonatype/nexus3/tags).
 
-Kiến trúc CPU được công cụ hiển thị bằng nhiều tên:
+CPU architecture is reported by tools under several names:
 
-| Giá trị quan sát | Diễn giải |
+| Observed Value | Interpretation |
 |---|---|
-| `x86_64` trong `uname -m` | CPU 64-bit Intel/AMD, thường khớp Docker `linux/amd64` |
-| `aarch64` hoặc `arm64` | CPU ARM 64-bit, thường khớp Docker `linux/arm64` |
-| `i386` / `i686` | Môi trường 32-bit; không dùng khi gói yêu cầu 64-bit |
-| `armv7l` | ARM 32-bit; không phải ARM64 |
+| `x86_64` in `uname -m` | 64-bit Intel/AMD CPU, typically matches Docker `linux/amd64` |
+| `aarch64` or `arm64` | 64-bit ARM CPU, typically matches Docker `linux/arm64` |
+| `i386` / `i686` | 32-bit environment; unusable when packages require 64-bit |
+| `armv7l` | 32-bit ARM; not ARM64 |
 
-**Khả năng tương thích bộ lệnh không chỉ là tên CPU.** Hãy kiểm tra OS là 64-bit, image/native package có build tương ứng, Java cùng kiến trúc và thư viện runtime phù hợp. Máy Apple silicon chạy Docker Desktop sử dụng Linux VM/container; một image `linux/arm64` không đồng nghĩa ứng dụng đang dùng binary native của macOS. Không dựa vào emulation như một lựa chọn production khi chưa có kiểm thử và mức hỗ trợ phù hợp.
+**Instruction-set compatibility is more than just the CPU name.** Verify that the OS is 64-bit, the image/native package has a matching build, Java matches the architecture, and runtime libraries are compatible. An Apple silicon machine running Docker Desktop uses a Linux VM/container; a `linux/arm64` image does not mean the application is using a macOS native binary. Do not rely on emulation for production without proper testing and support verification.
 
-## 4. Thu thập bằng chứng trên Linux
+## 4. Gathering Evidence on Linux
 
-Chạy các lệnh **chỉ đọc** dưới đây trên VM/bare metal hoặc máy dự kiến làm Docker host. Kết quả minh họa cho host; với container cần thêm kiểm tra image ở mục 7.
+Run the **read-only** commands below on the VM/bare-metal host or the intended Docker host. Results characterize the host; for containers, also perform the image checks in Section 7.
 
 ### 4.1. OS, kernel, CPU
 
@@ -113,15 +113,15 @@ getconf LONG_BIT
 cat /etc/os-release
 ```
 
-Giải thích:
+Explanation:
 
-- `uname -s`: họ kernel; `Linux` là giá trị thường gặp.
-- `uname -r`: bản kernel, dùng để đối chiếu với yêu cầu container/runtime nếu cần.
-- `uname -m`: kiến trúc máy, ví dụ `x86_64` hay `aarch64`.
-- `getconf LONG_BIT`: số bit của môi trường userland hiện tại; thông thường cần `64`.
-- `/etc/os-release`: ID, version và tên bản phân phối. Lưu **đúng release**, không chỉ ghi “Linux”.
+- `uname -s`: kernel family; `Linux` is standard.
+- `uname -r`: kernel release, used to cross-check container/runtime requirements if needed.
+- `uname -m`: machine architecture, e.g., `x86_64` or `aarch64`.
+- `getconf LONG_BIT`: bitness of the current userland environment; typically must be `64`.
+- `/etc/os-release`: distribution ID, version, and name. Record the **exact release**, not just "Linux."
 
-### 4.2. Java đang có trên PATH
+### 4.2. Java currently on PATH
 
 ```bash
 command -v java || true
@@ -130,7 +130,7 @@ java -XshowSettings:properties -version 2>&1 |
   grep -E 'java\.home|java\.vendor|java\.version|os\.arch|sun\.arch\.data\.model'
 ```
 
-Ví dụ kết quả có thể chứa:
+Sample output may contain:
 
 ```text
 java.version = 21.0.x
@@ -139,11 +139,11 @@ os.arch = amd64
 sun.arch.data.model = 64
 ```
 
-Đây là **minh họa**; số patch của Java có thể khác. Nếu `java` không tồn tại trên `PATH` nhưng bạn định dùng gói Nexus có bundled Java, hãy kiểm tra launcher và distribution trước khi kết luận thất bại. Nếu muốn dùng JVM bên ngoài, ghi lại **full version/patch, vendor, `java.home` và kiến trúc** theo ma trận hỗ trợ.
+This is **illustrative**; the Java patch number may differ. If `java` does not exist on `PATH` but you intend to use a Nexus package with bundled Java, inspect the launcher and distribution before concluding failure. If using an external JVM, record the **full version/patch, vendor, `java.home`, and architecture** against the compatibility matrix.
 
-Đừng chỉ nhìn `JAVA_HOME`: dịch vụ systemd, shell của người vận hành và Docker container có thể nhận biến môi trường khác nhau.
+Do not rely solely on `JAVA_HOME`: systemd services, an operator's shell, and Docker containers may receive different environment variables.
 
-### 4.3. CPU, RAM, đĩa và file descriptor
+### 4.3. CPU, RAM, disk, and file descriptors
 
 ```bash
 nproc
@@ -154,57 +154,57 @@ id
 ulimit -n
 ```
 
-`free` và `nproc` là công cụ thường có trên Linux; ở bản phân phối tối giản có thể cần lệnh tương đương. Đặc biệt:
+`free` and `nproc` are standard on Linux; minimal distributions may require equivalent commands. Specifically:
 
-- **RAM**: phải tính cả JVM heap, memory ngoài heap, cache hệ điều hành và workload thực tế. Hướng dẫn sizing của Sonatype khuyến nghị dự trù dung lượng theo profile; không được lấy dung lượng heap bằng toàn bộ RAM.
-- **Disk**: dữ liệu artifact của Maven, npm, Docker có thể lớn hơn rất nhiều gói ứng dụng Nexus. Theo System Requirements, cần giữ **tối thiểu 4 GiB dung lượng đĩa trống**; mức cần cho production thường cao hơn tùy quy mô.
-- **Inode/quota**: `df -h` báo dung lượng nhưng không đủ để loại trừ hết lỗi filesystem; xem thêm `df -i` và quota nếu có.
-- **File handles**: `ulimit -n` trong terminal phản ánh shell hiện tại, **không chắc** là giới hạn của service. Sonatype yêu cầu chú ý nâng giới hạn mở file descriptor trên Linux/macOS.
-- **Tài khoản chạy dịch vụ**: nên dùng tài khoản riêng, có quyền ghi thư mục dữ liệu và shell hợp lệ; không chạy Nexus dưới quyền `root`.
+- **RAM**: must account for JVM heap, off-heap memory, OS page cache, and actual workload. Sonatype's sizing guide recommends budgeting capacity by profile; never allocate all host RAM to the JVM heap.
+- **Disk**: artifact data from Maven, npm, and Docker can far exceed the Nexus application package size. Per System Requirements, keep **at least 4 GiB of free disk space**; production requirements are usually much higher depending on scale.
+- **Inodes/quota**: `df -h` reports space but cannot rule out all filesystem errors; also check `df -i` and quotas if applicable.
+- **File handles**: `ulimit -n` in a terminal reflects the current shell and **is not guaranteed** to be the service limit. Sonatype requires raising the open file descriptor limit on Linux/macOS.
+- **Service account**: use a dedicated account with write permissions to the data directory and a valid shell; do not run Nexus as `root`.
 
-Nếu dùng systemd và service đã được tạo:
+If using systemd and the service already exists:
 
 ```bash
 systemctl show nexus -p User -p Group -p LimitNOFILE -p MemoryMax
 ```
 
-Tên `nexus` chỉ là **ví dụ service name**; thay bằng tên unit thực tế. Lệnh `systemctl show` cho thông tin cấu hình hiệu lực của unit và giúp phát hiện việc sửa `ulimit` ở shell nhưng quên giới hạn của dịch vụ.
+The name `nexus` is just an **example service name**; replace it with the actual unit name. `systemctl show` prints the effective unit configuration and helps catch cases where `ulimit` was changed in a shell while the service limit was overlooked.
 
-## 5. Thu thập bằng chứng trên Windows
+## 5. Gathering Evidence on Windows
 
-Với bản cài native Windows, PowerShell giúp kiểm tra môi trường trước khi giải nén hoặc cấu hình Windows Service:
+For native Windows installations, PowerShell helps inspect the environment before extracting or configuring the Windows Service:
 
 ```powershell
-# Thông tin hệ điều hành
+# Operating system information
 Get-CimInstance Win32_OperatingSystem |
   Select-Object Caption, Version, BuildNumber, OSArchitecture
 
-# CPU và kiến trúc hệ thống
+# CPU and system architecture
 Get-CimInstance Win32_Processor |
   Select-Object Name, AddressWidth, NumberOfLogicalProcessors
 
 [Environment]::Is64BitOperatingSystem
 [Environment]::Is64BitProcess
 
-# Java từ PATH (nếu có)
+# Java from PATH (if present)
 where.exe java
 java -version
 
-# RAM và ổ đĩa
+# RAM and drives
 Get-CimInstance Win32_ComputerSystem |
   Select-Object TotalPhysicalMemory
 Get-PSDrive -PSProvider FileSystem
 ```
 
-`Is64BitOperatingSystem` phải được đối chiếu với **kiến trúc gói Windows** được nhà cung cấp phát hành. `Is64BitProcess` chỉ cho biết PowerShell đang chạy 32-bit hay 64-bit, không phải bằng chứng trực tiếp về Nexus. Nếu hệ điều hành có nhiều Java, `where.exe java` giúp phát hiện thứ tự `PATH`, nhưng launcher của Nexus vẫn có thể chọn runtime khác.
+`Is64BitOperatingSystem` must be cross-checked against the **Windows package architecture** published by the vendor. `Is64BitProcess` only indicates whether PowerShell is running 32-bit or 64-bit, not direct evidence about Nexus. If multiple Java installations exist on the OS, `where.exe java` reveals the `PATH` order, though the Nexus launcher may still choose another runtime.
 
-Windows on ARM, môi trường chạy qua lớp tương thích hay gói Windows không đúng CPU cần được coi là **chưa xác minh** cho đến khi tra trang Download/System Requirements của đúng bản Nexus. Không dựa riêng vào việc JVM có thể khởi chạy dưới giả lập.
+Windows on ARM, environments running under compatibility layers, or Windows packages for the wrong CPU must be treated as **unverified** until checked against the Download/System Requirements page for the exact Nexus version. Do not rely solely on the fact that a JVM can launch under emulation.
 
-Đối với Windows Service, cần kiểm tra **tài khoản chạy service**, vị trí thư mục dữ liệu, quyền filesystem và Java mà service thực sự sử dụng. Phiên PowerShell của người quản trị có thể có biến `JAVA_HOME` khác phiên môi trường dịch vụ.
+For a Windows Service, check the **service logon account**, data directory location, filesystem permissions, and the Java runtime actually used by the service. An administrator's PowerShell session may have a different `JAVA_HOME` than the service environment.
 
-## 6. Thu thập bằng chứng trên macOS
+## 6. Gathering Evidence on macOS
 
-Trên macOS Intel hoặc Apple silicon:
+On Intel or Apple silicon macOS:
 
 ```bash
 sw_vers
@@ -219,48 +219,48 @@ java -version
 /usr/libexec/java_home -V
 ```
 
-`uname -m` thường hiển thị `x86_64` trên Intel hoặc `arm64` trên Apple silicon. Nếu chạy terminal qua Rosetta hoặc sử dụng bộ phân phối native khác CPU, hãy xác nhận kiến trúc **của process Nexus và gói cài thực tế**, không chỉ nhìn vỏ máy. `/usr/libexec/java_home -V` giúp liệt kê các runtime Java được macOS phát hiện, nhưng với Nexus sử dụng bundled runtime thì danh sách này chưa chắc bao gồm Java chạy dịch vụ.
+`uname -m` typically displays `x86_64` on Intel or `arm64` on Apple silicon. If running a terminal via Rosetta or using a native distribution for a different CPU, verify the architecture **of the actual Nexus process and installation package**, not just the hardware model. `/usr/libexec/java_home -V` lists Java runtimes discovered by macOS, though when Nexus uses a bundled runtime this list may not include the service's Java.
 
-Không dùng archive Linux để cài trực tiếp lên macOS chỉ vì cả hai dùng shell Unix. Từ các đợt thay đổi packaging, runtime và bộ thư viện native theo hệ điều hành cần đúng bản build.
+Do not use a Linux archive directly on macOS simply because both have a Unix shell. With packaging, runtime, and native library changes across OSes, you must use the correct OS-specific build.
 
-## 7. Kiểm tra Docker image và Kubernetes node
+## 7. Checking Docker Images and Kubernetes Nodes
 
-Khi dùng Docker, có **ít nhất ba kiến trúc** phải phân biệt: kiến trúc máy host, nền tảng image được publish và nền tảng thực sự của container. Với Kubernetes, còn có node mà scheduler chọn cho Pod.
+When using Docker, **at least three architectures** must be distinguished: the host machine architecture, the published image platforms, and the actual container platform. With Kubernetes, there is also the node selected by the scheduler for the Pod.
 
-### Docker: xác nhận tag và manifest
+### Docker: verify tag and manifest
 
 ```bash
-# Thay 3.x.y bằng tag phiên bản đã được nhóm phê duyệt.
+# Replace 3.x.y with the version tag approved by your team.
 docker buildx imagetools inspect sonatype/nexus3:3.x.y
 
-# Nếu không có buildx, có thể thử:
+# If buildx is unavailable, you can try:
 docker manifest inspect sonatype/nexus3:3.x.y
 ```
 
-Các lệnh kiểm tra manifest cần mạng truy cập registry và có thể cần quyền đọc registry. Hãy tìm các giá trị `os` và `architecture`, ví dụ `linux/amd64` hoặc `linux/arm64`. **Không suy ngược** rằng mọi tag lịch sử đều có cả hai kiến trúc từ việc tag mới có multi-arch.
+Manifest inspection commands require network access to the registry and may require registry read permissions. Look for `os` and `architecture` values such as `linux/amd64` or `linux/arm64`. **Do not infer backward** that all historical tags support both architectures just because newer tags are multi-arch.
 
-Sau khi pull image vào môi trường thử nghiệm:
+After pulling the image into a test environment:
 
 ```bash
 docker image inspect sonatype/nexus3:3.x.y \
   --format 'Image={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
 ```
 
-Đây là thông tin image **đang có trên máy**, có thể là một biến thể platform đã được chọn từ manifest list. Khi container đã chạy, dùng `docker inspect <container-name>` để biết image ID/digest thực tế mà workload đang dùng. Việc manifest hỗ trợ kiến trúc mong muốn chưa đủ nếu image tùy biến, entrypoint hoặc volume có lỗi.
+This shows information for the image **currently stored locally**, which may be one platform variant selected from a manifest list. Once the container is running, use `docker inspect <container-name>` to verify the actual image ID/digest used by the workload. Manifest support for the desired architecture is not enough if a custom image, entrypoint, or volume has issues.
 
-### Java trong container
+### Java inside the container
 
-Image Nexus chính thức có runtime phục vụ ứng dụng; kiểm tra log khởi động, cấu hình image hoặc tiến trình trong container để xác định Java hiệu lực. Nếu image có công cụ `java` trên `PATH`:
+Official Nexus images include the application runtime; check startup logs, image configuration, or the in-container process to confirm the effective Java version. If the image provides `java` on `PATH`:
 
 ```bash
 docker exec <nexus-container> java -version
 ```
 
-Lệnh trên là **kiểm tra tùy điều kiện**: một số image tối giản có thể không cung cấp `java` trên `PATH` mặc dù runtime vẫn tồn tại ở đường dẫn khác. Vì vậy, phải đối chiếu với documentation/configuration của image và logs thay vì xem lỗi `command not found` là kết luận thiếu Java.
+This command is a **conditional check**: some minimal images may not put `java` on `PATH` even though the runtime exists at another path. Cross-reference the image documentation/configuration and logs rather than treating `command not found` as proof that Java is missing.
 
-Không chạy thử Nexus bằng tag `latest` rồi dùng kết quả để khẳng định tag phiên bản sẽ deploy. Chạy thử trên **đúng tag/digest và đúng platform** là cần thiết.
+Do not test Nexus with the `latest` tag and use that result to certify the specific version tag you intend to deploy. Testing against the **exact tag/digest and exact platform** is required.
 
-### Kubernetes: kiểm tra node và Pod được đặt ở đâu
+### Kubernetes: check nodes and where the Pod is scheduled
 
 ```bash
 kubectl get nodes \
@@ -269,21 +269,21 @@ kubectl get nodes \
 kubectl get pods -n <namespace> -o wide
 ```
 
-Ví dụ: node ghi `arm64` nhưng image chỉ xuất bản `linux/amd64` thì Pod có thể không pull/run được. Nếu cụm có cả `amd64` và `arm64`, phải bảo đảm image dùng được trên các node đủ điều kiện scheduling; xem thêm node selector, affinity và các kiến trúc mà registry mirror hiện có.
+For example, if a node reports `arm64` while the image is published only as `linux/amd64`, the Pod may fail to pull or run. If the cluster contains both `amd64` and `arm64` nodes, ensure the image works on all eligible nodes; check node selectors, affinity rules, and the architectures available in any internal registry mirror.
 
-Những lỗi `ImagePullBackOff`, `ErrImagePull` và `exec format error` có thể do **nhiều nguyên nhân**, từ quyền registry đến sai kiến trúc. Đọc `kubectl describe pod` và events trước khi kết luận. Mã lỗi về platform có giá trị hơn phỏng đoán từ nhãn node.
+Errors like `ImagePullBackOff`, `ErrImagePull`, and `exec format error` can have **multiple causes**, from registry permissions to architecture mismatches. Read `kubectl describe pod` and events before drawing conclusions. Platform error messages are more reliable than guessing from node labels.
 
-## 8. Xác định Java mà tiến trình Nexus thật sự chạy
+## 8. Determining Which Java the Nexus Process Actually Runs
 
-Các biến và đường dẫn cấu hình phổ biến cần đối chiếu theo release và hình thức triển khai là `JAVA_HOME`, `APP_JAVA_HOME`, `INSTALL4J_JAVA_HOME_OVERRIDE` và cấu hình launcher/installer. Không phải bản nào cũng dùng tất cả các biến này, và thứ tự ưu tiên có thể thay đổi. Tra [hướng dẫn nâng Java](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html) của phiên bản đích.
+Common variables and configuration paths to check by release and deployment type are `JAVA_HOME`, `APP_JAVA_HOME`, `INSTALL4J_JAVA_HOME_OVERRIDE`, and launcher/installer configurations. Not every release uses all of these variables, and precedence may vary. Consult the [Java upgrade guide](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html) for the target version.
 
-Với **Nexus đang hoạt động trên Linux**, có thể tìm JVM process:
+For **Nexus running on Linux**, locate the JVM process:
 
 ```bash
 pgrep -af java
 ```
 
-Chọn PID chính xác của Nexus sau khi đối chiếu với service/container. Với PID minh họa `12345`:
+Select the exact Nexus PID after cross-checking with the service or container. With an illustrative PID `12345`:
 
 ```bash
 readlink -f /proc/12345/exe
@@ -291,87 +291,87 @@ tr '\0' '\n' < /proc/12345/environ |
   grep -E '^(APP_JAVA_HOME|INSTALL4J_JAVA_HOME_OVERRIDE|JAVA_HOME)='
 ```
 
-Việc đọc `/proc/<pid>` có thể bị giới hạn bởi quyền OS. Lệnh lọc ở trên chỉ lấy các biến liên quan tới Java; **không** in hoặc chia sẻ toàn bộ environment vì có thể chứa mật khẩu, token CI hay khóa kết nối. Đường dẫn `/proc/<pid>/exe` chỉ có ở Linux và có thể trả về path bên trong container; khi chạy trong Kubernetes, hãy thực hiện trong namespace/container phù hợp.
+Reading `/proc/<pid>` may be restricted by OS permissions. The filter above only prints Java-related variables; **do not** print or share the entire environment because it may contain passwords, CI tokens, or connection keys. `/proc/<pid>/exe` is Linux-specific and may return an in-container path; in Kubernetes, inspect inside the appropriate namespace/container.
 
-Những gì cần xác nhận:
+What to confirm:
 
-| Điểm kiểm tra | Ví dụ bằng chứng | Kết luận |
+| Checkpoint | Example Evidence | Conclusion |
 |---|---|---|
-| Nexus release | UI About / System Information, release package | Biết Java major cần đối chiếu |
-| JVM đã chọn | Đường dẫn executable/runtime hoặc log startup | Biết Java mà **service** dùng |
-| Java major/patch | Runtime version, log, thông tin JDK bundled | So với Java Compatibility Matrix |
-| JVM architecture | `os.arch`, binary platform, image architecture | Khớp với OS và CPU |
-| Truststore khi nâng cấp | Cấu hình chứng chỉ tin cậy được áp dụng cho runtime mới | LDAP, proxy upstream, SSO/TLS không bị lỗi chứng chỉ |
+| Nexus release | UI About / System Information, release package | Identifies the required Java major version |
+| Selected JVM | Executable/runtime path or startup logs | Confirms the Java used by the **service** |
+| Java major/patch | Runtime version, logs, bundled JDK info | Matches against the Java Compatibility Matrix |
+| JVM architecture | `os.arch`, binary platform, image architecture | Matches OS and CPU |
+| Truststore on upgrade | Trusted certificate configuration applied to the new runtime | LDAP, proxy upstreams, SSO/TLS avoid certificate errors |
 
-**Ví dụ thay đổi khi nâng từ trước 3.87 lên 3.87+:** gói chính thức chuyển sang bundled Java 21. Các chứng chỉ nội bộ từng được nhập trực tiếp vào truststore của JVM cũ **không tự động chuyển** sang truststore mặc định mới. Điều này có thể làm hỏng kết nối HTTPS tới Maven/npm upstream hoặc LDAP dù Nexus vẫn khởi động. Lập kế hoạch đối chiếu và cài chứng chỉ theo hướng dẫn chính thức; tuyệt đối không tắt kiểm tra TLS để che lỗi. Tham khảo [Nexus Repository Upgrade Paths](https://help.sonatype.com/en/nexus-repository-upgrade-paths.html).
+**Example of a change when upgrading from pre-3.87 to 3.87+:** official packages switch to bundled Java 21. Internal certificates previously imported directly into the old JVM's truststore **do not automatically carry over** to the new default truststore. This can break HTTPS connections to Maven/npm upstreams or LDAP even though Nexus starts cleanly. Plan to audit and import certificates following the official guide; never disable TLS verification to mask errors. See [Nexus Repository Upgrade Paths](https://help.sonatype.com/en/nexus-repository-upgrade-paths.html).
 
-## 9. Các điều kiện OS liên quan trực tiếp đến cài đặt
+## 9. OS Conditions Directly Tied to Installation
 
-Đủ phiên bản Java và CPU vẫn chưa đồng nghĩa máy chủ sẵn sàng. Cần thu thập thêm bằng chứng cho những điểm sau:
+Having the right Java version and CPU does not automatically mean the server is ready. Gather evidence for these items as well:
 
-| Hạng mục | Kiểm tra | Tác động nếu bỏ qua |
+| Item | Check | Impact If Missed |
 |---|---|---|
-| OS được hỗ trợ | Họ OS, release, patch, kiến trúc gói và chính sách EOL | Không có bản phân phối phù hợp hoặc thiếu hỗ trợ khi phát sinh lỗi |
-| Quyền OS | User riêng, shell hợp lệ, quyền ghi app/data/log | Nexus không tạo dữ liệu, service lỗi hoặc tăng rủi ro khi chạy root |
-| File descriptors | `ulimit` của process/service hoặc giới hạn container | Cạn file handles, gián đoạn request và có nguy cơ hỏng dữ liệu |
-| RAM và CPU | Dung lượng thực tế, resource limits, profile tải | JVM bị OOM, GC kéo dài, throughput Maven/npm/Docker giảm |
-| Đĩa | Dung lượng trống, filesystem, inode, quyền ghi | Không tải/cache/publish được; rủi ro ảnh hưởng database |
-| Lưu trữ | Work directory, blob store, latency, độ bền, backup | Nexus chạy chậm, khó phục hồi hoặc vi phạm ràng buộc lưu trữ |
-| Mạng và TLS | DNS, proxy, cổng, certificate trust, upstream | Proxy repository không truy cập được registry bên ngoài |
-| Database | Embedded/external theo phiên bản, kiến trúc triển khai | Phiên bản mới không tương thích dữ liệu cũ; cần migration |
+| Supported OS | OS family, release, patch, package architecture, EOL policy | No matching distribution or lack of vendor support during incidents |
+| OS permissions | Dedicated user, valid shell, write access to app/data/log | Nexus fails to write data, service errors, or elevated risk if running as root |
+| File descriptors | Process/service `ulimit` or container limits | File handle exhaustion, request failures, and potential data corruption |
+| RAM and CPU | Actual capacity, resource limits, load profile | JVM OOM, long GC pauses, degraded Maven/npm/Docker throughput |
+| Disk | Free space, filesystem, inodes, write permissions | Cannot download/cache/publish; risk of database impact |
+| Storage | Work directory, blob store, latency, durability, backup | Slow Nexus performance, difficult recovery, or storage constraint violations |
+| Network and TLS | DNS, proxy, ports, certificate trust, upstreams | Proxy repositories cannot reach external registries |
+| Database | Embedded/external by version and deployment architecture | Newer versions incompatible with legacy data; migration required |
 
-Sonatype khuyến nghị dùng **tài khoản hệ điều hành dành riêng cho Nexus**, không chạy `root`, và tăng giới hạn file handles khi cần. Hệ thống lưu artifact có thể tạo nhiều kết nối/file đồng thời; sức chứa filesystem và I/O thực tế thường quan trọng không kém CPU.
+Sonatype recommends using a **dedicated OS account for Nexus**, never running as `root`, and raising file handle limits as required. Artifact repositories can open many concurrent connections and files; filesystem capacity and actual I/O are often just as critical as CPU.
 
-Đặc biệt với **nâng cấp**: mốc **3.71.0** loại bỏ hỗ trợ OrientDB, đi kèm yêu cầu xem xét cơ chế migration sang H2/PostgreSQL; việc chỉ nâng Java hoặc thay gói cài không thay thế cho migration dữ liệu. Tham khảo [Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html). Đây là điều kiện phụ thuộc phiên bản cần đưa vào checklist khi máy chủ hiện tại không phải cài mới.
+For **upgrades** in particular: milestone **3.71.0** removed OrientDB support and requires planning migration to H2/PostgreSQL; upgrading Java or replacing the installer package alone does not replace data migration. Refer to [Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html). This version-dependent gate must be in the checklist whenever the target server is not a fresh installation.
 
-### Ví dụ dự kiến quy mô nhỏ và quy mô production
+### Example: small-scale vs. production sizing
 
-Một máy dùng để học thử và một máy dùng làm registry production không thể đánh giá RAM/disk bằng cùng một con số. Theo [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html), hướng dẫn sizing của Sonatype phân nhóm theo profile tải và yêu cầu để lại RAM cho OS. Ở production, cần ước lượng số lượng artifact, tốc độ build, số lượng job đồng thời, lưu lượng pull Docker, thời gian retention, tốc độ tăng blob store và mục tiêu khôi phục.
+A machine used for learning and a machine serving as a production registry cannot use the same RAM/disk numbers. Per [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html), Sonatype sizing guidance groups deployments by load profile and requires leaving RAM headroom for the OS. In production, estimate artifact count, build velocity, concurrent jobs, Docker pull traffic, retention windows, blob store growth rate, and recovery objectives.
 
-**Đừng xem cấu hình trong ví dụ blog cũ là minimum chính thức**. Với tải nhỏ, tối thiểu về khả năng khởi động khác với mức tài nguyên đủ cho CI/CD chạy ổn định. Chọn sizing theo tài liệu dành cho **edition/version/architecture đang chạy** và đo kiểm trên staging trước khi cho phép production publish.
+**Do not treat specifications in old blog posts as official minimums.** With low load, the minimum needed merely to boot differs from the resources needed for stable CI/CD operations. Size according to the documentation for your **running edition/version/architecture** and benchmark in staging before allowing production publishing.
 
-## 10. Ma trận quyết định trước khi cài
+## 10. Pre-Installation Decision Matrix
 
-Mẫu dưới minh họa cách đánh giá; **không phải kết quả đo của hệ thống đang có**.
+The examples below illustrate how to evaluate conditions; **they are not measurements of an existing system**.
 
-| Trường hợp | Phân tích | Quyết định |
+| Scenario | Analysis | Decision |
 |---|---|---|
-| Linux `x86_64`, gói Nexus 3.87+ chính thức x86-64, dùng bundled Java 21, RAM/disk đạt thiết kế | OS/CPU/runtime khớp theo giả định; vẫn cần kiểm tra quyền và storage | **PASS có điều kiện** |
-| Linux `aarch64`, image `sonatype/nexus3` với manifest `linux/arm64` cho đúng tag | Image đúng platform; cần xác minh pull/start và giới hạn node | **PASS có điều kiện** |
-| Linux `aarch64`, image chỉ có `linux/amd64` trong tag được chọn | Không có image tương thích native cho node | **BLOCKED**; chọn image/tag hỗ trợ arm64 hoặc node amd64 |
-| Nexus 3.87+ cấu hình dùng external Java 17 | Java major không khớp yêu cầu Java 21 | **BLOCKED**; dùng bundled Java 21 hoặc JVM hỗ trợ |
-| Nexus 3.86 trên host có Java 21 nhưng không rõ bundled/launcher | `java -version` của host chưa chứng minh JVM service | **NEEDS_VERIFICATION** |
-| Windows ARM64, chỉ tìm thấy native installer Windows x86-64 | Chưa có bằng chứng về gói native Windows ARM64 | **NEEDS_VERIFICATION**; không mặc định giả lập được hỗ trợ |
-| Java đúng nhưng volume dữ liệu gần đầy, service thiếu quyền ghi | Không đáp ứng điều kiện vận hành dù runtime tương thích | **BLOCKED** |
-| Cụm Kubernetes có node `amd64`/`arm64`, image được xác nhận cho cả hai và storage phù hợp | Cần thêm kiểm thử pull/start trên node sẽ được scheduling | **PASS sau smoke test** |
+| Linux `x86_64`, official Nexus 3.87+ x86-64 package, bundled Java 21, RAM/disk meet design | OS/CPU/runtime match assumptions; still verify permissions and storage | **Conditional PASS** |
+| Linux `aarch64`, `sonatype/nexus3` image with `linux/arm64` manifest for exact tag | Image matches platform; verify pull/start and node limits | **Conditional PASS** |
+| Linux `aarch64`, image only has `linux/amd64` on selected tag | No native compatible image for the node | **BLOCKED**; pick an arm64-capable image/tag or an amd64 node |
+| Nexus 3.87+ configured to use external Java 17 | Java major mismatches Java 21 requirement | **BLOCKED**; use bundled Java 21 or a supported JVM |
+| Nexus 3.86 on host with Java 21, unclear bundled/launcher setup | Host `java -version` does not prove service JVM | **NEEDS_VERIFICATION** |
+| Windows ARM64, only Windows x86-64 native installer found | No evidence of native Windows ARM64 package | **NEEDS_VERIFICATION**; do not assume emulation is supported |
+| Correct Java, but data volume nearly full and service lacks write permission | Operational requirements unmet despite compatible runtime | **BLOCKED** |
+| Kubernetes cluster with `amd64`/`arm64` nodes, image verified for both, suitable storage | Still needs pull/start smoke test on scheduled nodes | **PASS after smoke test** |
 
-Lưu ý: `PASS` ở đây chỉ là điều kiện **sẵn sàng cài thử**; cần kiểm tra ứng dụng khởi động, xác thực, repository, giao tiếp upstream và backup/restore trước khi kết luận sẵn sàng production.
+Note: `PASS` here only means **ready for trial installation**; you must verify application startup, authentication, repositories, upstream connectivity, and backup/restore before declaring production readiness.
 
-## 11. Lỗi thường gặp và cách phân tích
+## 11. Common Errors and Troubleshooting Analysis
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Cách xác minh và khắc phục |
+| Symptom | Likely Causes to Check | Verification and Remediation |
 |---|---|---|
-| `UnsupportedClassVersionError` hoặc lỗi class version | Runtime Java quá cũ hoặc không tương thích với mã ứng dụng | Xác định JVM mà service chạy, đối chiếu ma trận phiên bản |
-| `exec format error` khi start container | Image hoặc binary không khớp CPU architecture | Kiểm tra `uname -m`, `docker manifest inspect`, Pod/node platform |
-| `java: command not found` trên Docker host | Host không cài Java, nhưng image có thể đã bundled | Kiểm tra image/runtime thực tế trước khi kết luận |
-| `java -version` đúng nhưng Nexus không chạy | Service dùng Java khác, sai quyền hoặc còn lỗi cấu hình | Kiểm tra launcher, `APP_JAVA_HOME`/override, unit và startup log |
-| `Permission denied` trên data/work directory | Tài khoản service hoặc UID container không có quyền ghi | Kiểm tra ownership, mount/volume, runAsUser, filesystem permissions |
-| JVM `OutOfMemoryError` hoặc Pod `OOMKilled` | Giới hạn RAM không đủ, cấu hình heap/resource limits không phù hợp | So sánh heap và memory limit, workload, log và metric |
-| `Too many open files` | File descriptor limit thấp | Kiểm tra giới hạn **process thực**, systemd/container và nhu cầu tải |
-| Nexus boot được nhưng proxy repo lỗi TLS | Runtime/truststore mới thiếu chứng chỉ CA nội bộ | Kiểm tra chain chứng chỉ và truststore đang dùng; bổ sung CA hợp lệ |
-| Image pull thất bại | Tag sai, không có platform, registry auth hoặc mạng | Xem event/pull error; đối chiếu tag, digest, manifest và registry |
-| Service không thể truy cập DB hoặc dữ liệu cũ | DB version/migration chưa phù hợp khi nâng Nexus | Dùng hướng dẫn upgrade/migration theo mốc phiên bản nguồn/đích |
-| Maven/npm/Docker không tải được artifact sau cài | Cổng, DNS, TLS, reverse proxy, permission hoặc repository configuration | Kiểm thử riêng từng client qua endpoint Nexus đã cấu hình |
+| `UnsupportedClassVersionError` or class version error | Java runtime too old or incompatible with application code | Identify the JVM used by the service and check the version matrix |
+| `exec format error` on container start | Image or binary does not match CPU architecture | Check `uname -m`, `docker manifest inspect`, Pod/node platform |
+| `java: command not found` on Docker host | Host lacks Java, while image may bundle its own | Inspect the actual image/runtime before concluding failure |
+| `java -version` looks right but Nexus fails to start | Service uses another Java, wrong permissions, or config errors | Check launcher, `APP_JAVA_HOME`/override, unit, and startup logs |
+| `Permission denied` on data/work directory | Service account or container UID lacks write access | Check ownership, mounts/volumes, `runAsUser`, filesystem permissions |
+| JVM `OutOfMemoryError` or Pod `OOMKilled` | Insufficient RAM, improper heap or resource limits | Compare heap and memory limits, workload, logs, and metrics |
+| `Too many open files` | Low file descriptor limit | Check the **actual process** limit, systemd/container config, and load demand |
+| Nexus boots but proxy repo fails TLS | New runtime/truststore missing internal CA certificates | Check certificate chain and active truststore; import valid CA |
+| Image pull failure | Wrong tag, missing platform, registry auth, or network | Check events/pull errors; verify tag, digest, manifest, and registry |
+| Service cannot access DB or old data | DB version/migration incomplete during Nexus upgrade | Follow upgrade/migration docs for the source/target version milestone |
+| Maven/npm/Docker cannot download artifacts after install | Ports, DNS, TLS, reverse proxy, permissions, or repo config | Test each client individually against the configured Nexus endpoint |
 
-**Phân biệt lỗi cài đặt và lỗi package manager:** khi Nexus mở được UI nhưng Maven/npm/Docker không resolve artifact, nguyên nhân có thể nằm ở cấu hình repository, credentials hoặc reverse proxy. Không tự động quy lỗi đó cho Java version nếu tiến trình JVM và các health check vẫn ổn định.
+**Distinguish installation errors from package manager errors:** when the Nexus UI opens but Maven/npm/Docker fail to resolve artifacts, the cause may lie in repository configuration, credentials, or reverse proxy rules. Do not blame the Java version if the JVM process and health checks are healthy.
 
-## 12. Quy trình thực hành preflight hoàn chỉnh
+## 12. Complete End-to-End Preflight Workflow
 
-**Tình huống:** Đội DevOps cần triển khai Nexus Repository cho ba hệ sinh thái Maven, npm và Docker, chạy bằng container trên cụm Kubernetes có node `amd64` và `arm64`. Sau khi cài, Nexus sẽ cung cấp hosted repository cho CI publish, proxy repository để cache upstream, và group repository để các nhóm ứng dụng tải dependency. Nhóm cũng muốn đặt retention policy, giới hạn quyền truy cập và lên kế hoạch backup.
+**Scenario:** A DevOps team needs to deploy Nexus Repository for three ecosystems—Maven, npm, and Docker—running in containers on a Kubernetes cluster with both `amd64` and `arm64` nodes. Once installed, Nexus will provide hosted repositories for CI publishing, proxy repositories to cache upstreams, and group repositories for application teams to download dependencies. The team also plans to configure retention policies, access controls, and backups.
 
-### Bước A — Chốt phiên bản và nguồn tải
+### Step A — Lock down version and download source
 
-Điền:
+Fill in:
 
 ```text
 TARGET_PRODUCT    = Sonatype Nexus Repository (self-hosted)
@@ -379,89 +379,89 @@ TARGET_VERSION    = <exact-version>
 EDITION           = <community/pro/...>
 DEPLOYMENT        = <native/docker/kubernetes>
 PACKAGE_OR_IMAGE  = <exact-filename-or-tag>
-IMAGE_DIGEST      = <sha256... nếu dùng image>
+IMAGE_DIGEST      = <sha256... if using image>
 REFERENCE_DOCS    = <system-requirements + java-matrix + release-notes>
 ```
 
-Ở cuối bước này, người khác có thể tải đúng artifact đã chọn; không còn giá trị mơ hồ như “Nexus mới nhất”.
+At the end of this step, anyone else should be able to fetch the exact chosen artifact; no vague values like "latest Nexus" remain.
 
-### Bước B — Kiểm tra OS và kiến trúc
+### Step B — Verify OS and architecture
 
-Trên host/container node thích hợp, ghi lại `uname -s`, `uname -m`, `/etc/os-release` và `getconf LONG_BIT`; với Windows/macOS dùng lệnh ở mục 5–6. Đối với Kubernetes, xuất danh sách node và kiến trúc; đối chiếu với manifest image của đúng tag.
+On the appropriate host/container node, record `uname -s`, `uname -m`, `/etc/os-release`, and `getconf LONG_BIT`; on Windows/macOS use the commands in Sections 5–6. For Kubernetes, list all nodes and architectures and cross-check with the image manifest for the exact tag.
 
-**Điều kiện đạt:** gói hoặc image có bản dành cho OS/CPU được chọn, không bị phụ thuộc vào giả lập chưa xác minh.
+**Pass criterion:** the package or image has a build matching the chosen OS/CPU without relying on unverified emulation.
 
-### Bước C — Xác định Java hiệu lực
+### Step C — Determine effective Java
 
-Xem ma trận Java cho **TARGET_VERSION**, rồi xác định Java lấy từ bundled runtime hay external JVM. Nếu external JVM, ghi đầy đủ `java.version`, `java.home`, vendor và `os.arch`. Nếu bundled, ghi gói image/installer và kết quả kiểm tra JVM sau startup.
+Check the Java matrix for **TARGET_VERSION**, then confirm whether Java comes from a bundled runtime or an external JVM. If using an external JVM, record the full `java.version`, `java.home`, vendor, and `os.arch`. If bundled, record the image/installer package and post-startup JVM inspection results.
 
-**Điều kiện đạt:** Java thực tế chạy Nexus khớp ma trận hỗ trợ của Sonatype và được cấu hình để tự khởi động ổn định khi reboot/rollout.
+**Pass criterion:** the actual Java running Nexus matches Sonatype's compatibility matrix and is configured to persist reliably across reboots/rollouts.
 
-### Bước D — Kiểm tra khả năng vận hành
+### Step D — Verify operational readiness
 
-Đối chiếu CPU, RAM, dung lượng filesystem, tốc độ đĩa, user/permissions, file limits, network/TLS, database và backup strategy với System Requirements cùng quy mô tải dự kiến. Ghi rõ vùng dữ liệu: installation directory, working/data directory, blob store, database và nơi backup.
+Cross-check CPU, RAM, filesystem capacity, disk speed, user/permissions, file limits, network/TLS, database, and backup strategy against System Requirements and expected load. Document each storage area: installation directory, working/data directory, blob store, database, and backup location.
 
-**Điều kiện đạt:** nền tảng đủ tài nguyên và quyền để chạy workload mong đợi; có kế hoạch khi storage đầy hoặc node hỏng.
+**Pass criterion:** the platform has sufficient resources and permissions for the expected workload, with a plan for storage saturation or node failure.
 
-### Bước E — Smoke test trên môi trường thử nghiệm
+### Step E — Smoke test in staging
 
-Sau khi được cho phép cài trên staging:
+Once approved for staging installation:
 
-1. Khởi động **đúng version, image digest và kiến trúc** sẽ dùng.
-2. Kiểm tra tiến trình không lặp crash, log xác nhận khởi động hoàn tất, health check và phiên bản Nexus đúng.
-3. Xác nhận bundled/external Java thực tế, giới hạn RAM và file descriptors.
-4. Thử thao tác **đọc** một Maven dependency, một npm package và một Docker manifest qua các repository được cấu hình.
-5. Thử **publish** bằng tài khoản CI vào hosted repository dành cho staging, đọc lại artifact, xác minh checksum/digest.
-6. Kiểm tra quyền chỉ đọc, chính sách retention dự kiến, kết nối upstream và cơ chế backup/restore tương ứng với kiến trúc triển khai.
+1. Start the **exact version, image digest, and architecture** intended for use.
+2. Verify the process does not crash-loop, logs confirm startup completion, and health checks and Nexus version match.
+3. Confirm the actual bundled/external Java, RAM limits, and file descriptors.
+4. Test **reading** a Maven dependency, an npm package, and a Docker manifest through the configured repositories.
+5. Test **publishing** with a CI account into a staging hosted repository, re-read the artifact, and verify checksum/digest.
+6. Verify read-only permissions, planned retention policies, upstream connectivity, and the backup/restore mechanism for your deployment architecture.
 
-### Bước F — Lập báo cáo kết quả
+### Step F — Document the preflight report
 
-| Hạng mục | Bằng chứng cần lưu | Trạng thái |
+| Item | Evidence to Store | Status |
 |---|---|---|
-| Nexus version và release notes | Build/edition, nguồn tải, checksum/digest | PASS / BLOCKED / NEEDS_VERIFICATION |
-| OS | Distro, version, kernel và trạng thái hỗ trợ | PASS / BLOCKED / NEEDS_VERIFICATION |
+| Nexus version and release notes | Build/edition, download source, checksum/digest | PASS / BLOCKED / NEEDS_VERIFICATION |
+| OS | Distro, version, kernel, and support status | PASS / BLOCKED / NEEDS_VERIFICATION |
 | CPU architecture | `uname -m` / Windows Architecture / node architecture | PASS / BLOCKED / NEEDS_VERIFICATION |
-| Package/image platform | File gói, Docker manifest, tag/digest | PASS / BLOCKED / NEEDS_VERIFICATION |
-| Java runtime | Java Compatibility Matrix, bundled/external, runtime thực tế | PASS / BLOCKED / NEEDS_VERIFICATION |
-| RAM/CPU/disk | Lệnh đo host và resource limits của workload | PASS / BLOCKED / NEEDS_VERIFICATION |
-| OS permissions và file limits | User/UID, ownership, service/container limits | PASS / BLOCKED / NEEDS_VERIFICATION |
-| Storage/DB và backup | Volume, blob store, DB, restore-test plan | PASS / BLOCKED / NEEDS_VERIFICATION |
-| Maven/npm/Docker smoke test | Log đã ẩn credentials, URLs và mã trạng thái | PASS / BLOCKED / NEEDS_VERIFICATION |
+| Package/image platform | Package file, Docker manifest, tag/digest | PASS / BLOCKED / NEEDS_VERIFICATION |
+| Java runtime | Java Compatibility Matrix, bundled/external, actual runtime | PASS / BLOCKED / NEEDS_VERIFICATION |
+| RAM/CPU/disk | Host measurement commands and workload resource limits | PASS / BLOCKED / NEEDS_VERIFICATION |
+| OS permissions and file limits | User/UID, ownership, service/container limits | PASS / BLOCKED / NEEDS_VERIFICATION |
+| Storage/DB and backup | Volume, blob store, DB, restore-test plan | PASS / BLOCKED / NEEDS_VERIFICATION |
+| Maven/npm/Docker smoke test | Redacted logs (no credentials), URLs, and status codes | PASS / BLOCKED / NEEDS_VERIFICATION |
 
-Không ghi `PASS` khi chưa có bằng chứng thực tế, đặc biệt ở mục image architecture và Java đang chạy. Nếu một bước phụ thuộc tài liệu của version cụ thể chưa được xác minh, dùng `NEEDS_VERIFICATION` để chặn việc chuyển production cho đến khi hoàn tất.
+Never mark `PASS` without real evidence, especially for image architecture and the running Java version. If a step depends on unverified version-specific documentation, mark `NEEDS_VERIFICATION` to block promotion to production until resolved.
 
-## 13. Checklist trước khi triển khai production
+## 13. Pre-Production Checklist
 
-- [ ] Đã chọn chính xác Nexus version, edition, kênh phân phối, tag/digest và lưu release notes.
-- [ ] Đã kiểm tra OS, kernel, bản phân phối, kiến trúc CPU và loại gói cài tương ứng.
-- [ ] Đã xác minh các mốc Java cho phiên bản đích, phân biệt bundled với external JVM.
-- [ ] Đã xác minh JVM **thực tế** mà Nexus service/container chạy; không chỉ dựa vào `java -version` của host.
-- [ ] Đã xác minh Docker manifest và node architecture nếu triển khai container/Kubernetes.
-- [ ] Đã đánh giá CPU, RAM, disk, inode/file descriptor, user và quyền ghi dữ liệu.
-- [ ] Đã đối chiếu database, cấu trúc storage, backup/restore và các yêu cầu migration khi nâng cấp.
-- [ ] Đã chuẩn bị TLS/DNS/port/proxy để Nexus phục vụ Maven, npm và Docker registry.
-- [ ] Đã smoke test trên staging với artifact thử nghiệm, quyền CI phù hợp và dữ liệu có thể phục hồi.
-- [ ] Đã lưu biên bản preflight với trạng thái, bằng chứng, người xác nhận và thời điểm kiểm tra.
+- [ ] Exact Nexus version, edition, distribution channel, tag/digest, and release notes recorded.
+- [ ] OS, kernel, distribution, CPU architecture, and corresponding installation package type verified.
+- [ ] Java milestones verified for the target version, distinguishing bundled vs. external JVM.
+- [ ] **Actual** JVM used by the Nexus service/container verified; not relying solely on host `java -version`.
+- [ ] Docker manifest and node architecture verified for container/Kubernetes deployments.
+- [ ] CPU, RAM, disk, inodes/file descriptors, service user, and data write permissions evaluated.
+- [ ] Database, storage layout, backup/restore, and upgrade migration gates cross-checked.
+- [ ] TLS/DNS/ports/proxies prepared for Nexus serving Maven, npm, and Docker registries.
+- [ ] Staging smoke tests completed with test artifacts, proper CI permissions, and recoverable data.
+- [ ] Preflight report archived with status, evidence, reviewer, and verification timestamp.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Máy Linux chạy `aarch64`, còn tag Docker chỉ có manifest `linux/amd64`. Cần đổi những gì để đạt yêu cầu?
-2. Host báo `java -version` là Java 17, nhưng Nexus 3.87+ chạy bằng image chính thức. Có thể kết luận Nexus dùng Java 17 không? Cần kiểm tra thêm bằng chứng nào?
-3. Vì sao máy chủ Nexus dùng Java 21 vẫn có thể lưu và phân phối artifact do CI build bằng Java 8/17?
-4. Một Windows Service không khởi động dù Java 21 có trong `PATH` của tài khoản quản trị. Tại sao `java -version` của tài khoản đó chưa đủ để tìm nguyên nhân?
-5. Khi nâng một máy Nexus chạy OrientDB từ bản cũ lên 3.87+, vì sao đổi Java và installer vẫn chưa đủ? Nêu những tài liệu/version gate cần tra.
-6. Cụm Kubernetes gồm node `amd64` và `arm64`. Hãy nêu cách xác minh cùng một Nexus image tag có thể chạy trên những node mà Pod có khả năng được scheduling.
+1. A Linux server runs `aarch64`, while a Docker tag only has a `linux/amd64` manifest. What needs to change to meet requirements?
+2. The host reports `java -version` as Java 17, but Nexus 3.87+ runs via the official image. Can you conclude Nexus uses Java 17? What additional evidence is needed?
+3. Why can a Nexus server running Java 21 still store and distribute artifacts built by CI using Java 8/17?
+4. A Windows Service fails to start even though Java 21 is in the administrator account's `PATH`. Why is `java -version` from that account insufficient to diagnose the issue?
+5. When upgrading a Nexus instance running OrientDB from an older release to 3.87+, why are swapping Java and the installer insufficient? Name the reference documents/version gates to check.
+6. A Kubernetes cluster has both `amd64` and `arm64` nodes. Describe how to verify that the same Nexus image tag can run on all nodes where the Pod might be scheduled.
 
-## 15. Nguồn tham khảo và cách cập nhật thông tin
+## 15. References and Keeping Information Current
 
-Các nguồn chính thức cần mở lại trước mỗi đợt cài hoặc nâng cấp (đã đối chiếu cho bài học vào **30/11/2026**):
+Official sources to review before every installation or upgrade (verified for this lesson on **2026-11-30**):
 
-1. [Sonatype Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): OS, Java, sizing, disk, file handles, storage và điều kiện vận hành.
-2. [Java Runtime Compatibility Matrix](https://help.sonatype.com/en/java-compatibility-matrix.html): các phiên bản Java hỗ trợ cho từng dải Nexus Repository.
-3. [Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html): runtime đóng gói, Java bên ngoài và cấu hình override.
-4. [Sonatype Nexus Repository 3.87.0 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-87-0-release-notes.html): mốc chuyển Java 21.
-5. [Download Nexus Repository](https://help.sonatype.com/en/download.html): file native theo OS và kiến trúc CPU.
-6. [Sonatype Container Deployment](https://help.sonatype.com/en/cloud-deployments.html) và [Docker Hub image tags](https://hub.docker.com/r/sonatype/nexus3/tags): nền tảng Linux `amd64`/`arm64` và tag image.
-7. [Nexus Repository Upgrade Paths](https://help.sonatype.com/en/nexus-repository-upgrade-paths.html): các thay đổi cần xử lý khi vượt mốc release, bao gồm Java truststore.
+1. [Sonatype Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): OS, Java, sizing, disk, file handles, storage, and operational prerequisites.
+2. [Java Runtime Compatibility Matrix](https://help.sonatype.com/en/java-compatibility-matrix.html): supported Java versions for each Nexus Repository range.
+3. [Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html): bundled runtime, external Java, and override configuration.
+4. [Sonatype Nexus Repository 3.87.0 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-87-0-release-notes.html): Java 21 transition milestone.
+5. [Download Nexus Repository](https://help.sonatype.com/en/download.html): native files by OS and CPU architecture.
+6. [Sonatype Container Deployment](https://help.sonatype.com/en/cloud-deployments.html) and [Docker Hub image tags](https://hub.docker.com/r/sonatype/nexus3/tags): Linux `amd64`/`arm64` platforms and image tags.
+7. [Nexus Repository Upgrade Paths](https://help.sonatype.com/en/nexus-repository-upgrade-paths.html): changes required when crossing release milestones, including the Java truststore.
 
-**Ghi nhớ:** Một môi trường đạt yêu cầu cài đặt khi **Nexus version + gói phân phối + OS + CPU architecture + Java runtime thực tế + điều kiện vận hành** đều đã được kiểm tra cùng nhau. Lưu bằng chứng preflight giúp đội DevOps tránh lỗi khi khởi động, giữ ổn định registry Maven/npm/Docker và có cơ sở để đánh giá rủi ro trước mỗi đợt nâng cấp.
+**Takeaway:** An environment meets installation requirements when **Nexus version + distribution package + OS + CPU architecture + actual Java runtime + operational prerequisites** have all been verified together. Archiving preflight evidence helps DevOps teams prevent startup failures, keep Maven/npm/Docker registries stable, and assess risk before every upgrade.

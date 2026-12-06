@@ -1,43 +1,43 @@
-# Thiết lập app.baseUrl, backend.baseUrl, CORS và origin
+# Configuring app.baseUrl, backend.baseUrl, CORS, and Origins
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Cấu hình** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After this lesson in the **Configuration** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Phân biệt URL công khai của frontend, URL backend mà trình duyệt gọi và địa chỉ mà backend thực sự lắng nghe.
-2. Giải thích origin theo quy tắc same-origin của trình duyệt và cách CORS cho phép frontend gọi backend khác origin.
-3. Cấu hình đúng **app.baseUrl**, **backend.baseUrl**, **backend.listen** và **backend.cors.origin** cho môi trường phát triển, reverse proxy và production.
-4. Nhận diện lỗi do sai hostname, scheme, port, đường dẫn proxy, preflight request hoặc cookie credentials.
-5. Kiểm chứng cấu hình bằng Backstage CLI, browser DevTools và HTTP request, đồng thời giới hạn CORS theo nguyên tắc tối thiểu.
+1. Distinguish the public frontend URL, the backend URL called by browsers, and the address the backend actually listens on.
+2. Explain origins under the browser's same-origin policy and how CORS enables a frontend to call a cross-origin backend.
+3. Properly configure **app.baseUrl**, **backend.baseUrl**, **backend.listen**, and **backend.cors.origin** for development, reverse proxy, and production environments.
+4. Identify errors caused by mismatched hostnames, schemes, ports, proxy paths, preflight requests, or cookie credentials.
+5. Verify configuration using Backstage CLI, browser DevTools, and HTTP requests while restricting CORS under the principle of least privilege.
 
-## 1. Bối cảnh: vì sao Backstage cần nhiều URL?
+## 1. Context: Why Does Backstage Need Multiple URLs?
 
-Một ứng dụng Backstage thường gồm frontend để lập trình viên truy cập và backend cung cấp API cho Catalog, Scaffolder, TechDocs, auth và các plugin. Trong môi trường phát triển, frontend thường chạy ở cổng 3000 còn backend chạy ở cổng 7007. Khi triển khai thật, người dùng có thể chỉ nhìn thấy một hostname qua HTTPS và reverse proxy.
+A Backstage application typically consists of a frontend accessed by developers and a backend providing APIs for Catalog, Scaffolder, TechDocs, auth, and plugins. In development, the frontend usually runs on port 3000 while the backend runs on port 7007. In real deployments, users may see only a single hostname over HTTPS via a reverse proxy.
 
-Điều đó tạo ra ba địa chỉ cần phân biệt:
+This creates three distinct addresses to tell apart:
 
-- **URL frontend công khai:** địa chỉ người dùng nhập vào trình duyệt.
-- **URL backend công khai:** địa chỉ mà JavaScript trong trình duyệt dùng để gọi API Backstage.
-- **Địa chỉ backend lắng nghe:** interface và port mà tiến trình Node.js bind bên trong máy hoặc container.
+- **Public frontend URL:** the address users type into the browser.
+- **Public backend URL:** the address JavaScript in the browser uses to call Backstage APIs.
+- **Backend listen address:** the interface and port the Node.js process binds to inside the machine or container.
 
-Backstage biểu diễn các địa chỉ này qua những cấu hình khác nhau. Nếu đặt nhầm localhost, dùng HTTP trong khi người dùng truy cập HTTPS, hoặc khai báo CORS theo hostname không đúng, portal có thể tải được giao diện nhưng không gọi được API, đăng nhập lỗi hoặc chỉ hỏng khi đưa qua reverse proxy.
+Backstage represents these addresses across separate settings. Mistakenly leaving localhost, using HTTP when users connect over HTTPS, or configuring CORS with the wrong hostname can result in a portal that loads its UI but fails API calls, breaks sign-in, or breaks only when placed behind a reverse proxy.
 
-Bài học này tập trung vào bốn khóa cấu hình thường gặp:
+This lesson focuses on four common configuration keys:
 
-| Khóa | Trả lời câu hỏi | Được sử dụng bởi |
+| Key | Answers the Question | Used By |
 | --- | --- | --- |
-| **app.baseUrl** | Người dùng truy cập frontend tại URL nào? | Frontend, auth flow và những thành phần cần URL gốc của app |
-| **backend.baseUrl** | Trình duyệt truy cập backend qua URL nào? | Frontend và các client cần khám phá API backend |
-| **backend.listen** | Backend bind vào interface/port nào trong môi trường chạy? | Tiến trình backend |
-| **backend.cors.origin** | Origin frontend nào được phép gọi backend từ trình duyệt? | CORS middleware của backend |
+| **app.baseUrl** | At what URL do users access the frontend? | Frontend, auth flows, and components needing the app's base URL |
+| **backend.baseUrl** | Through what URL does the browser reach the backend? | Frontend and clients needing to discover backend APIs |
+| **backend.listen** | Which interface/port does the backend bind to in its runtime environment? | Backend process |
+| **backend.cors.origin** | Which frontend origins are allowed to call the backend from a browser? | Backend CORS middleware |
 
-Các giá trị phải được xác định theo **đường đi thực tế của request**, không theo tên service trong Docker Compose hoặc Kubernetes. Ví dụ, http://backstage-backend:7007 có thể là địa chỉ nội bộ mà reverse proxy dùng để kết nối, nhưng không nhất thiết là URL mà trình duyệt của người dùng có thể truy cập.
+Values must be determined according to the **actual request path**, not internal service names in Docker Compose or Kubernetes. For example, http://backstage-backend:7007 may be the internal address a reverse proxy connects to, but it is not necessarily a URL reachable from users' browsers.
 
-## 2. Hiểu URL, origin và same-origin policy
+## 2. Understanding URLs, Origins, and the Same-Origin Policy
 
-### 2.1. Cấu trúc URL
+### 2.1. URL Structure
 
-Một URL web có thể có dạng:
+A web URL can take the form:
 
 ~~~text
 https://portal.example.com:443/catalog/default/component/payment-api?view=overview
@@ -45,13 +45,13 @@ https://portal.example.com:443/catalog/default/component/payment-api?view=overvi
 scheme host               port path                                   query
 ~~~
 
-Trình duyệt xác định **origin** từ ba thành phần:
+Browsers determine an **origin** from three components:
 
 \[
 \text{origin} = (\text{scheme}, \text{host}, \text{port})
 \]
 
-Vì vậy:
+Therefore:
 
 | URL | Origin |
 | --- | --- |
@@ -61,87 +61,87 @@ Vì vậy:
 | http://portal.example.com | http://portal.example.com |
 | https://api.example.com | https://api.example.com |
 
-Origin không chứa path, query string hay fragment. Scheme, hostname hoặc port khác nhau sẽ tạo ra origin khác nhau. Port mặc định của HTTP/HTTPS thường được chuẩn hóa theo quy tắc URL, nhưng khi cấu hình nên ghi rõ origin mà trình duyệt thực sự gửi.
+An origin does not include path, query string, or fragment. A different scheme, hostname, or port creates a different origin. Default HTTP/HTTPS ports are typically normalized by URL rules, but when configuring, specify the exact origin the browser actually sends.
 
-**Hai URL cùng domain chưa chắc cùng origin.** http://portal.example.com và https://portal.example.com khác scheme; https://portal.example.com và https://portal.example.com:8443 khác port.
+**Two URLs on the same domain do not necessarily share the same origin.** http://portal.example.com and https://portal.example.com differ in scheme; https://portal.example.com and https://portal.example.com:8443 differ in port.
 
-### 2.2. Same-origin policy
+### 2.2. Same-Origin Policy
 
-Trình duyệt áp dụng same-origin policy để giới hạn cách một trang web truy cập tài nguyên ở origin khác. Ví dụ:
+Browsers enforce the same-origin policy to restrict how a web page accesses resources on another origin. For example:
 
-- Frontend http://localhost:3000 gọi API http://localhost:7007: khác port nên khác origin.
-- Frontend https://backstage.example.com gọi API qua cùng hostname và scheme: cùng origin nếu port hiệu lực cũng giống nhau.
-- Frontend https://portal.example.com gọi API https://api.example.com: khác hostname nên khác origin.
+- Frontend http://localhost:3000 calling API http://localhost:7007: different ports, therefore different origins.
+- Frontend https://backstage.example.com calling an API via the same hostname and scheme: same origin if the effective port also matches.
+- Frontend https://portal.example.com calling API https://api.example.com: different hostnames, therefore different origins.
 
-Khi frontend gọi backend khác origin, trình duyệt yêu cầu backend trả các header CORS phù hợp. CORS là cơ chế để server tuyên bố những origin nào được phép đọc phản hồi trong trình duyệt.
+When a frontend calls a cross-origin backend, the browser requires the backend to return appropriate CORS headers. CORS is the mechanism by which a server declares which origins are allowed to read responses inside the browser.
 
-### 2.3. CORS không phải xác thực hay phân quyền
+### 2.3. CORS Is Not Authentication or Authorization
 
-CORS thường bị hiểu nhầm là lớp bảo vệ API. Thực tế:
+CORS is often mistaken for an API security layer. In reality:
 
-- CORS được trình duyệt thực thi khi một trang web gọi tài nguyên khác origin.
-- curl, script backend-to-backend hoặc client không phải trình duyệt không bị same-origin policy của trình duyệt áp dụng.
-- CORS không chứng minh người gọi là ai và không quyết định người dùng có được deploy hay đọc dữ liệu nhạy cảm hay không.
-- Backend vẫn phải xác thực credential và kiểm tra quyền trên từng API.
+- CORS is enforced by browsers when a web page calls a cross-origin resource.
+- curl, backend-to-backend scripts, or non-browser clients are not governed by browser same-origin policy.
+- CORS does not prove who the caller is and does not decide whether a user is authorized to deploy or read sensitive data.
+- The backend must still authenticate credentials and check permissions on every API.
 
-Ví dụ, nếu chỉ cho phép https://portal.example.com qua CORS thì một script ngoài trình duyệt vẫn có thể gửi request đến backend. Backend phải tự từ chối request không có credential hoặc không có quyền phù hợp.
+For instance, allowing only https://portal.example.com via CORS still permits an external non-browser script to send requests to the backend. The backend itself must reject requests lacking valid credentials or proper permissions.
 
 ~~~mermaid
 sequenceDiagram
     participant B as Browser
     participant F as Backstage Frontend
     participant API as Backstage Backend
-    B->>F: Mở https://portal.example.com
-    F->>API: GET API với Origin
+    B->>F: Open https://portal.example.com
+    F->>API: GET API with Origin
     API-->>F: Response + Access-Control-Allow-Origin
-    F-->>B: Hiển thị dữ liệu nếu response hợp lệ
-    Note over B,API: CORS chỉ kiểm soát quyền đọc response trong trình duyệt
-    Note over API: Authentication và authorization vẫn phải được kiểm tra ở backend
+    F-->>B: Display data if response is valid
+    Note over B,API: CORS only controls response readability in the browser
+    Note over API: Authentication and authorization must still be enforced on the backend
 ~~~
 
-## 3. Vai trò của từng cấu hình
+## 3. Role of Each Configuration Setting
 
-### 3.1. app.baseUrl: địa chỉ gốc frontend
+### 3.1. app.baseUrl: Frontend Base Address
 
-**app.baseUrl** là URL gốc mà ứng dụng frontend Backstage được phục vụ tới người dùng. Giá trị phải phản ánh địa chỉ mà người dùng nhìn thấy trên thanh địa chỉ trình duyệt.
+**app.baseUrl** is the base URL at which the Backstage frontend application is served to users. Its value must reflect the address users see in the browser address bar.
 
 ~~~yaml
 app:
   baseUrl: https://backstage.example.com
 ~~~
 
-Trong phát triển cục bộ, frontend thường chạy ở http://localhost:3000:
+In local development, the frontend typically runs at http://localhost:3000:
 
 ~~~yaml
 app:
   baseUrl: http://localhost:3000
 ~~~
 
-Giá trị này có ý nghĩa trong các luồng cần xác định origin của frontend, bao gồm một số bước đăng nhập qua popup. Nếu người dùng truy cập bằng hostname khác với app.baseUrl, auth flow có thể báo origin không được phép hoặc popup không gửi được kết quả về cửa sổ ban đầu.
+This value matters in flows that validate the frontend's origin, including popup-based sign-in steps. If a user visits via a hostname different from app.baseUrl, the auth flow may report an disallowed origin or the popup may fail to post results back to the parent window.
 
-**Quy tắc thực tế:** chọn một hostname canonical cho portal và cấu hình app.baseUrl theo URL đó. Nếu có domain alias, ưu tiên redirect alias về hostname canonical. Chỉ duy trì nhiều origin khi có yêu cầu sản phẩm rõ ràng và đã kiểm tra toàn bộ luồng đăng nhập, cookie, callback và CORS.
+**Practical rule:** choose one canonical hostname for the portal and configure app.baseUrl to match that URL. If domain aliases exist, prefer redirecting aliases to the canonical hostname. Only maintain multiple origins when there is a clear product requirement and the entire sign-in, cookie, callback, and CORS flow has been verified.
 
-### 3.2. backend.baseUrl: địa chỉ backend mà client truy cập
+### 3.2. backend.baseUrl: Backend Address Accessed by Clients
 
-**backend.baseUrl** là URL gốc công khai để frontend và các client liên quan gọi Backstage backend. Trong môi trường dev tiêu chuẩn, frontend chạy ở port 3000 còn backend chạy ở port 7007:
+**backend.baseUrl** is the public base URL used by the frontend and related clients to call the Backstage backend. In a standard dev setup, the frontend runs on port 3000 while the backend runs on port 7007:
 
 ~~~yaml
 backend:
   baseUrl: http://localhost:7007
 ~~~
 
-Trong production, giá trị này phải là URL mà **trình duyệt có thể truy cập**. Không đặt địa chỉ DNS nội bộ của Kubernetes hoặc hostname chỉ có thể phân giải trong container nếu frontend chạy trên máy người dùng.
+In production, this value must be a URL **reachable by browsers**. Do not put internal Kubernetes DNS addresses or hostnames resolvable only inside containers if the frontend runs on users' machines.
 
-Ví dụ hai cách triển khai:
+Examples of two deployment patterns:
 
-- Frontend và backend được công bố qua cùng hostname, reverse proxy định tuyến các đường dẫn API đến backend.
-- Frontend và backend có hostname riêng, chẳng hạn https://portal.example.com và https://api.example.com.
+- Frontend and backend are published under the same hostname, with a reverse proxy routing API paths to the backend.
+- Frontend and backend have separate hostnames, such as https://portal.example.com and https://api.example.com.
 
-Đừng nhầm backend.baseUrl với URL nội bộ dùng giữa các pod. Một reverse proxy có thể kết nối đến http://backstage-backend:7007, trong khi client của người dùng phải gọi https://api.example.com.
+Do not confuse backend.baseUrl with internal pod-to-pod URLs. A reverse proxy might connect to http://backstage-backend:7007, whereas user clients must call https://api.example.com.
 
-### 3.3. backend.listen: địa chỉ bind của tiến trình
+### 3.3. backend.listen: Process Bind Address
 
-**backend.listen** điều khiển địa chỉ và port mà backend thực sự lắng nghe. Ví dụ:
+**backend.listen** controls the address and port the backend actually listens on. Example:
 
 ~~~yaml
 backend:
@@ -150,16 +150,16 @@ backend:
     port: 7007
 ~~~
 
-- host 0.0.0.0 cho phép tiến trình nhận kết nối qua các network interface của container/host.
-- port 7007 là port nội bộ mà server bind.
+- host 0.0.0.0 allows the process to accept connections across the container/host's network interfaces.
+- port 7007 is the internal port the server binds to.
 
-Trong phát triển local, có thể dùng loopback tùy cách khởi chạy. Trong container, nếu muốn reverse proxy hoặc pod khác truy cập backend, thường cần bind vào interface phù hợp như 0.0.0.0.
+In local development, loopback may be used depending on how it is launched. In containers, if a reverse proxy or another pod must reach the backend, binding to an appropriate interface such as 0.0.0.0 is typically required.
 
-**backend.listen không phải địa chỉ frontend dùng để gọi API.** Nó có thể là 0.0.0.0:7007 trong khi backend.baseUrl là https://backstage.example.com.
+**backend.listen is not the address the frontend uses to call APIs.** It can be 0.0.0.0:7007 while backend.baseUrl is https://backstage.example.com.
 
-### 3.4. backend.cors.origin: origin được phép từ trình duyệt
+### 3.4. backend.cors.origin: Origins Allowed from Browsers
 
-**backend.cors.origin** là giá trị hoặc danh sách origin mà backend chấp nhận khi xử lý request cross-origin. Với một frontend duy nhất:
+**backend.cors.origin** is the value or list of origins the backend accepts when handling cross-origin requests. With a single frontend:
 
 ~~~yaml
 backend:
@@ -167,7 +167,7 @@ backend:
     origin: https://portal.example.com
 ~~~
 
-Với môi trường phát triển, frontend origin có thể là http://localhost:3000:
+In development, the frontend origin may be http://localhost:3000:
 
 ~~~yaml
 backend:
@@ -175,7 +175,7 @@ backend:
     origin: http://localhost:3000
 ~~~
 
-Nếu có nhiều frontend origin thật sự cần được hỗ trợ, cấu hình allowlist theo schema của phiên bản Backstage đang dùng. Ví dụ dạng danh sách:
+If multiple frontend origins genuinely need support, configure an allowlist per your Backstage version's schema. List-form example:
 
 ~~~yaml
 backend:
@@ -185,13 +185,13 @@ backend:
       - https://portal-staging.example.com
 ~~~
 
-Origin không bao gồm path. Ví dụ https://portal.example.com/backstage vẫn có origin là https://portal.example.com; không đưa /backstage vào giá trị CORS origin.
+Origins never include a path. For example, https://portal.example.com/backstage still has the origin https://portal.example.com; do not include /backstage in the CORS origin value.
 
-Cấu hình CORS phải dựa trên Origin header mà browser gửi. Nếu frontend và backend được reverse proxy đưa về cùng origin, request là same-origin và không cần CORS để trình duyệt đọc response. Tuy vậy, app.baseUrl và backend.baseUrl vẫn cần chính xác cho routing và auth.
+CORS configuration must match the Origin header sent by browsers. If the frontend and backend sit behind a reverse proxy on the same origin, requests are same-origin and do not need CORS for the browser to read responses. Even then, app.baseUrl and backend.baseUrl must still be accurate for routing and auth.
 
-## 4. Mối quan hệ giữa bốn khóa
+## 4. Relationship Between the Four Keys
 
-Hãy xét frontend dev tại port 3000 và backend tại port 7007:
+Consider dev frontend on port 3000 and backend on port 7007:
 
 ~~~mermaid
 flowchart LR
@@ -199,28 +199,28 @@ flowchart LR
     F -->|"API request"| B["Backend public URL<br/>backend.baseUrl"]
     B -->|"Reverse proxy / network"| L["Backend process<br/>backend.listen"]
     F -. "Origin header" .-> C["CORS allowlist<br/>backend.cors.origin"]
-    C -. "Cho phép origin phù hợp" .-> L
+    C -. "Allows matching origin" .-> L
 ~~~
 
-| Cấu hình | Giá trị dev | Ý nghĩa |
+| Setting | Dev Value | Meaning |
 | --- | --- | --- |
-| app.baseUrl | http://localhost:3000 | Người dùng mở frontend tại đây |
-| backend.baseUrl | http://localhost:7007 | Browser gọi backend qua đây |
-| backend.listen.host | 0.0.0.0 hoặc 127.0.0.1 | Backend bind interface |
+| app.baseUrl | http://localhost:3000 | Users open the frontend here |
+| backend.baseUrl | http://localhost:7007 | Browsers call the backend here |
+| backend.listen.host | 0.0.0.0 or 127.0.0.1 | Backend bind interface |
 | backend.listen.port | 7007 | Backend bind port |
-| backend.cors.origin | http://localhost:3000 | Backend cho phép frontend origin gọi cross-origin |
+| backend.cors.origin | http://localhost:3000 | Backend allows this frontend origin to make cross-origin calls |
 
-Có thể ghi nhớ theo chuỗi:
+Remember the chain:
 
-1. Người dùng mở app.baseUrl.
-2. Frontend gọi API tại backend.baseUrl.
-3. Network/reverse proxy chuyển request đến tiến trình bind ở backend.listen.
-4. Nếu request khác origin, backend kiểm tra CORS theo backend.cors.origin.
-5. Sau CORS, backend tiếp tục xác thực và phân quyền request như bình thường.
+1. Users open app.baseUrl.
+2. Frontend calls APIs at backend.baseUrl.
+3. Network/reverse proxy forwards requests to the process bound on backend.listen.
+4. If the request is cross-origin, the backend checks CORS against backend.cors.origin.
+5. After CORS, the backend continues authenticating and authorizing requests as normal.
 
-## 5. Cấu hình mẫu cho môi trường phát triển
+## 5. Sample Configuration for Development
 
-Một cấu hình local điển hình:
+A typical local configuration:
 
 ~~~yaml
 app:
@@ -246,20 +246,20 @@ backend:
       - DELETE
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- Frontend phát triển ở localhost:3000.
-- Backend chạy ở localhost:7007.
-- Browser gửi request từ origin http://localhost:3000.
-- Backend cho phép origin đó thực hiện các phương thức được liệt kê.
+- Frontend develops at localhost:3000.
+- Backend runs at localhost:7007.
+- Browsers send requests from origin http://localhost:3000.
+- Backend allows that origin to execute the listed methods.
 
-Không sao chép port của frontend vào backend.baseUrl nếu backend vẫn chạy ở 7007. Cũng không đưa http://localhost:7007 vào backend.cors.origin khi frontend thực tế chạy ở 3000.
+Do not copy the frontend port into backend.baseUrl if the backend still runs on 7007. Likewise, do not put http://localhost:7007 into backend.cors.origin when the frontend actually runs on 3000.
 
-### 5.1. Khi nào cần credentials?
+### 5.1. When Are Credentials Needed?
 
-Một số luồng xác thực dựa vào cookie. Khi frontend và backend khác origin, browser có thể cần gửi cookie cùng request; khi đó CORS cần cho phép credential và client phải gửi request với chế độ credentials phù hợp.
+Some authentication flows rely on cookies. When the frontend and backend are on different origins, browsers may need to send cookies alongside requests; in that case CORS must allow credentials and clients must send requests with the appropriate credentials mode.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 backend:
@@ -268,15 +268,15 @@ backend:
     credentials: true
 ~~~
 
-Chỉ bật credentials: true khi auth/session flow thực sự cần. Khi cho phép credentials, không sử dụng wildcard * cho allowed origin. Backend phải phản hồi origin cụ thể và header cho phép credentials; browser cũng cần cookie đáp ứng thuộc tính SameSite, Secure, domain và path phù hợp.
+Only enable credentials: true when the auth/session flow truly requires it. When allowing credentials, do not use wildcard * for the allowed origin. The backend must respond with a specific origin and the allow-credentials header; browsers also require cookies to have appropriate SameSite, Secure, domain, and path attributes.
 
-CORS credentials không thay thế token hoặc permission check. Cookie có thể được gửi nhưng backend vẫn phải xác thực session và quyền của người dùng.
+CORS credentials do not replace tokens or permission checks. Cookies may be sent, yet the backend must still validate the user's session and permissions.
 
-### 5.2. Methods và headers
+### 5.2. Methods and Headers
 
-CORS preflight có thể xuất hiện khi request dùng method hoặc header không thuộc nhóm đơn giản của browser. Khi đó browser gửi request OPTIONS trước request thực tế để hỏi backend có chấp nhận method/header hay không.
+CORS preflight requests occur when a request uses a method or header outside the browser's simple-request group. The browser sends an OPTIONS request prior to the actual request to ask whether the backend accepts the method/header.
 
-Nếu cần tùy chỉnh, có thể cấu hình:
+If customization is needed, configure:
 
 ~~~yaml
 backend:
@@ -297,13 +297,13 @@ backend:
     credentials: true
 ~~~
 
-Chỉ khai báo allowedHeaders khi có nhu cầu rõ ràng; danh sách phải bao gồm các header thực tế mà client gửi. Nếu cấu hình quá hẹp, preflight có thể thất bại dù origin đã đúng. Đối chiếu request trong DevTools trước khi bổ sung header.
+Only declare allowedHeaders when there is a clear requirement; the list must include the actual headers sent by clients. If configured too narrowly, preflight requests can fail even when the origin matches. Inspect requests in DevTools before adding headers.
 
-## 6. Triển khai production sau reverse proxy
+## 6. Production Deployment Behind a Reverse Proxy
 
-### 6.1. Mô hình một hostname
+### 6.1. Single-Hostname Model
 
-Đây là mô hình thường dễ vận hành: người dùng chỉ truy cập https://backstage.example.com. Reverse proxy phục vụ frontend và chuyển các request API đến backend nội bộ.
+This model is typically easier to operate: users visit only https://backstage.example.com. The reverse proxy serves the frontend and forwards API requests to the internal backend.
 
 ~~~mermaid
 flowchart TB
@@ -313,7 +313,7 @@ flowchart TB
     BE --> DB["Database / integrations"]
 ~~~
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 app:
@@ -328,18 +328,18 @@ backend:
     origin: https://backstage.example.com
 ~~~
 
-Trong mô hình này, reverse proxy cần chuyển đúng các đường dẫn API mà Backstage sử dụng tới backend. Nếu frontend assets cũng được backend phục vụ thì cấu hình proxy có thể đơn giản hơn, tùy mô hình triển khai. Vì browser thấy frontend và API cùng origin nên không cần mở CORS cho một hostname khác.
+In this model, the reverse proxy must forward the exact API paths Backstage uses to the backend. If frontend assets are also served by the backend, proxy configuration may be simpler depending on the deployment model. Because the browser sees frontend and API on the same origin, CORS does not need to be opened to another hostname.
 
-Địa chỉ upstream nội bộ, ví dụ http://backstage-backend:7007, được cấu hình trong reverse proxy hoặc service discovery. Không đặt hostname đó vào backend.baseUrl nếu browser không thể phân giải/truy cập nó.
+The internal upstream address, such as http://backstage-backend:7007, is configured in the reverse proxy or service discovery. Do not put that hostname into backend.baseUrl if browsers cannot resolve/reach it.
 
-### 6.2. Mô hình tách hostname frontend và backend
+### 6.2. Separate Frontend and Backend Hostname Model
 
-Một tổ chức có thể tách frontend và backend:
+An organization may separate frontend and backend:
 
 - Frontend: https://portal.example.com
 - Backend: https://api.backstage.example.com
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 app:
@@ -361,36 +361,36 @@ backend:
       - DELETE
 ~~~
 
-Trong trường hợp này:
+In this case:
 
-- Browser tải app từ portal.example.com.
-- Client gọi API từ api.backstage.example.com.
-- Hai hostname khác nhau nên browser gửi CORS request.
-- Backend chỉ cho phép origin frontend đã định.
+- Browsers load the app from portal.example.com.
+- Clients call APIs at api.backstage.example.com.
+- Because the two hostnames differ, browsers send CORS requests.
+- The backend permits only the designated frontend origin.
 
-Cả hai hostname cần DNS, TLS certificate, ingress và routing đúng. Nếu có auth provider, callback/redirect URL của provider cũng phải khớp địa chỉ public đã cấu hình.
+Both hostnames need proper DNS, TLS certificates, ingress, and routing. If auth providers are configured, provider callback/redirect URLs must also match the configured public addresses.
 
-### 6.3. Reverse proxy phải giữ đúng scheme, host và đường dẫn
+### 6.3. Reverse Proxies Must Preserve Scheme, Host, and Paths
 
-TLS thường kết thúc tại ingress hoặc load balancer. Backend có thể nhận request HTTP từ proxy dù người dùng truy cập HTTPS. Vì vậy cần cấu hình proxy để chuyển tiếp thông tin host/protocol theo mô hình triển khai, thường qua các header như Host, X-Forwarded-Host và X-Forwarded-Proto.
+TLS usually terminates at the ingress or load balancer. The backend may receive HTTP requests from the proxy even though users connect over HTTPS. Configure the proxy to forward host/protocol information appropriate to your deployment model, typically via headers such as Host, X-Forwarded-Host, and X-Forwarded-Proto.
 
-Nếu ứng dụng hoặc middleware cần tin các header forwarded, chỉ bật cơ chế trust proxy với proxy đáng tin cậy theo hướng dẫn triển khai. Không tin header forwarded do client Internet tự gửi trực tiếp.
+If the application or middleware needs to trust forwarded headers, enable trust-proxy settings only for trusted proxies per deployment guidance. Never trust forwarded headers sent directly by Internet clients.
 
-Các lỗi proxy thường gặp:
+Common proxy mistakes:
 
-- Proxy chuyển /api sai upstream, làm endpoint Catalog/Auth trả 404.
-- Proxy loại bỏ prefix nhưng backend.baseUrl và route không còn khớp.
-- Proxy báo scheme HTTP cho backend dù browser truy cập HTTPS, gây redirect hoặc callback sai.
-- Proxy ghi đè Host không đúng, khiến auth callback hoặc URL sinh ra trỏ đến hostname nội bộ.
-- WebSocket hoặc timeout của request dài bị cấu hình sai nếu plugin sử dụng các kết nối đó.
+- Proxy routes /api to the wrong upstream, causing Catalog/Auth endpoints to return 404.
+- Proxy strips prefixes so backend.baseUrl and routes no longer align.
+- Proxy reports HTTP scheme to the backend even though browsers access HTTPS, causing incorrect redirects or callbacks.
+- Proxy overwrites Host improperly, making auth callbacks or generated URLs point to internal hostnames.
+- WebSockets or long-request timeouts are misconfigured when plugins rely on those connections.
 
-Hãy xem đường đi của một request từ browser đến backend trước khi sửa CORS. CORS không thể sửa lỗi reverse proxy định tuyến sai.
+Trace a request's path from browser to backend before tweaking CORS. CORS cannot fix a misrouted reverse proxy.
 
-## 7. Cấu hình nhiều môi trường
+## 7. Multi-Environment Configuration
 
-Thông thường nên giữ cấu hình nền trong app-config.yaml, sau đó dùng file môi trường để ghi đè những giá trị khác nhau giữa local, staging và production.
+Typically, keep base configuration in app-config.yaml and use environment files to override values that vary across local, staging, and production.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 # app-config.yaml
@@ -425,9 +425,9 @@ backend:
     origin: https://backstage.example.com
 ~~~
 
-Backstage có thể ghép nhiều file cấu hình; file được nạp sau có độ ưu tiên cao hơn. Với cơ chế môi trường BACKSTAGE_ENV, cần kiểm tra thứ tự file thực tế và lưu ý file local có thể ghi đè cấu hình môi trường. Cấu hình cũng có thể được cung cấp qua tham số --config.
+Backstage can merge multiple configuration files; later-loaded files take higher precedence. With the BACKSTAGE_ENV mechanism, verify the actual file order and note that local files can override environment configs. Configuration can also be passed via --config flags.
 
-Có thể dùng biến môi trường để tái sử dụng image giữa các môi trường:
+Environment variables can be used to reuse an image across environments:
 
 ~~~yaml
 app:
@@ -439,50 +439,50 @@ backend:
     origin: ${BACKSTAGE_CORS_ORIGIN}
 ~~~
 
-Backstage hỗ trợ thay thế biến môi trường theo cú pháp ${VARIABLE} trong file cấu hình. Các biến phải tồn tại khi tải cấu hình; nếu thiếu, giá trị có thể không được phân giải như mong muốn và ứng dụng có thể không khởi động.
+Backstage supports environment variable substitution using `${VARIABLE}` syntax inside configuration files. Variables must exist when loading configuration; if missing, values may not resolve as expected and the app may fail to start.
 
-Ngoài ra, các giá trị riêng lẻ có thể ghi đè bằng biến môi trường có tiền tố APP_CONFIG_, ví dụ APP_CONFIG_app_baseUrl. Dùng cơ chế này có kiểm soát; file cấu hình theo môi trường thường dễ review và theo dõi hơn khi có nhiều khóa liên quan.
+In addition, individual values can be overridden with environment variables prefixed with APP_CONFIG_, such as APP_CONFIG_app_baseUrl. Use this mechanism selectively; environment configuration files are generally easier to review and track when multiple related keys exist.
 
-**Không lưu secret trong frontend config.** app-config.yaml được chia sẻ giữa frontend và backend, nhưng chỉ các cấu hình có visibility phù hợp mới được phép xuất hiện ở frontend. Hãy dùng schema/visibility của Backstage, cơ chế secret manager và biến môi trường cho credential nhạy cảm.
+**Do not store secrets in frontend config.** app-config.yaml is shared between frontend and backend, yet only configs with appropriate visibility are permitted in the frontend. Use Backstage's schema/visibility, secret managers, and environment variables for sensitive credentials.
 
-## 8. Các lỗi cấu hình thường gặp
+## 8. Common Configuration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Giao diện tải được nhưng API báo CORS | backend.cors.origin không khớp origin browser | Đọc Origin request header và Access-Control-Allow-Origin response |
-| API request đi đến localhost:7007 trên máy người dùng | backend.baseUrl bị đặt thành localhost trong production | Kiểm tra URL request trong Network tab |
-| Backend khởi động nhưng proxy không kết nối được | Bind vào loopback hoặc sai backend.listen/port | Kiểm tra container port, service targetPort và listen host |
-| Đăng nhập báo origin không được phép | app.baseUrl khác origin người dùng truy cập | So sánh thanh địa chỉ với cấu hình app |
-| Popup login mở được nhưng không hoàn tất | Domain alias, scheme hoặc callback URL không nhất quán | Theo dõi redirect và origin của popup |
-| Preflight trả 403/405 hoặc không có header mong đợi | Method/header không nằm trong CORS policy hoặc proxy chặn OPTIONS | Xem OPTIONS request, requested method và requested headers |
-| Request có cookie nhưng backend không nhận | credentials, SameSite/Secure hoặc domain cookie chưa đúng | Kiểm tra cookie trong browser và request credentials |
-| Endpoint /api/... trả 404 | Proxy rewrite/strip prefix sai hoặc backend URL sai | Kiểm tra request path ở proxy và backend |
-| Redirect sinh URL HTTP trong khi public URL là HTTPS | Forwarded protocol/host không được chuyển đúng hoặc không được tin cậy theo cấu hình | Kiểm tra response Location và proxy headers |
+| UI loads but API reports CORS error | backend.cors.origin does not match browser origin | Inspect Origin request header and Access-Control-Allow-Origin response |
+| API requests go to localhost:7007 on user machines | backend.baseUrl set to localhost in production | Inspect request URLs in Network tab |
+| Backend starts but proxy cannot connect | Bound to loopback or wrong backend.listen/port | Check container port, service targetPort, and listen host |
+| Sign-in reports origin not allowed | app.baseUrl differs from the origin the user visits | Compare address bar with app configuration |
+| Popup login opens but fails to finish | Domain alias, scheme, or callback URL mismatch | Trace popup redirects and origins |
+| Preflight returns 403/405 or lacks expected headers | Method/header excluded from CORS policy or proxy blocks OPTIONS | Inspect OPTIONS request, requested method, and requested headers |
+| Request carries cookies but backend ignores them | credentials, SameSite/Secure, or cookie domain incorrect | Inspect cookies in browser and request credentials |
+| /api/... endpoints return 404 | Incorrect proxy rewrite/strip prefix or wrong backend URL | Check request paths at proxy and backend |
+| Redirect produces HTTP URL while public URL is HTTPS | Forwarded protocol/host not passed properly or not trusted in config | Check response Location header and proxy headers |
 
-### 8.1. Lỗi origin trong auth
+### 8.1. Origin Errors in Auth
 
-Một lỗi thường gặp có dạng:
+A common error looks like:
 
 ~~~text
 Login failed; caused by NotAllowedError:
 Origin 'https://portal.example.com' is not allowed
 ~~~
 
-Hãy kiểm tra:
+Check:
 
-1. Người dùng thực sự mở portal bằng URL nào?
-2. app.baseUrl trong cấu hình backend có cùng origin đó không?
-3. Backend có đang nạp đúng file cấu hình production không?
-4. Reverse proxy có redirect alias về hostname canonical không?
-5. Auth provider có callback/redirect URL tương ứng với public backend URL không?
+1. Which URL are users actually opening the portal with?
+2. Does app.baseUrl in backend config have that exact same origin?
+3. Is the backend loading the right production config file?
+4. Does the reverse proxy redirect aliases to the canonical hostname?
+5. Do auth provider callback/redirect URLs match the public backend URL?
 
-Backstage có tài liệu về auth.experimentalExtraAllowedOrigins để hỗ trợ một số trường hợp nhiều origin, nhưng đây là cấu hình experimental. Không dùng nó để che giấu việc app.baseUrl đặt sai hostname. Nếu tổ chức thật sự cần nhiều origin, hãy kiểm tra hành vi theo phiên bản Backstage, auth provider và toàn bộ luồng popup trước khi đưa vào production.
+Backstage documents auth.experimentalExtraAllowedOrigins for certain multi-origin scenarios, though this is an experimental configuration. Do not use it to mask a wrong hostname in app.baseUrl. If your organization genuinely needs multiple origins, test behavior against your Backstage version, auth providers, and complete popup flows before deploying to production.
 
-### 8.2. Lỗi CORS preflight
+### 8.2. CORS Preflight Errors
 
-Preflight là request OPTIONS mà browser gửi trước request thực tế trong một số trường hợp. Ví dụ frontend gửi Authorization hoặc Content-Type: application/json trong một request cross-origin.
+A preflight is an OPTIONS request the browser sends before the actual request in certain cases, such as when the frontend sends Authorization or Content-Type: application/json in a cross-origin request.
 
-Browser có thể gửi:
+The browser may send:
 
 ~~~http
 OPTIONS /api/catalog/entities HTTP/1.1
@@ -492,45 +492,45 @@ Access-Control-Request-Method: GET
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-Backend cần phản hồi các header cho phép origin, method và headers phù hợp. Nếu proxy chặn OPTIONS, hoặc CORS middleware không được áp dụng ở đúng tầng, request thực tế có thể không được gửi.
+The backend must respond with headers allowing the appropriate origin, method, and headers. If a proxy blocks OPTIONS or CORS middleware is not applied at the right layer, the actual request may never be sent.
 
-Không giải quyết bằng cách mở toàn bộ origin và method. Hãy xác định chính xác origin, method và header mà client cần.
+Do not solve this by opening all origins and methods. Identify the exact origin, methods, and headers clients require.
 
-## 9. Quy trình kiểm chứng cấu hình
+## 9. Configuration Verification Workflow
 
-### Bước 1 — Kiểm tra cấu hình đã nạp
+### Step 1 — Validate Loaded Configuration
 
-Từ thư mục gốc Backstage app, chạy:
+From the Backstage app root directory, run:
 
 ~~~bash
 yarn backstage-cli config:check
 ~~~
 
-Lệnh kiểm tra cấu hình theo schema của các package đã cài. Nếu dự án có nhiều file cấu hình hoặc dùng tham số --config, cần chạy kiểm tra với cùng tập file sẽ dùng khi khởi động.
+This checks configuration against schemas of installed packages. If the project has multiple config files or uses --config flags, run the check with the exact same file set used at startup.
 
-Có thể sinh tài liệu schema cấu hình hiện có:
+You can generate the current configuration schema documentation:
 
 ~~~bash
 yarn backstage-cli config:docs
 ~~~
 
-Điều này giúp kiểm tra khóa nào thực sự được package đang cài hỗ trợ và khóa nào có thể được frontend sử dụng.
+This helps verify which keys are actually supported by installed packages and which keys can be exposed to the frontend.
 
-### Bước 2 — Đối chiếu URL trên trình duyệt
+### Step 2 — Cross-Check URLs in the Browser
 
-Mở DevTools → Network:
+Open DevTools → Network:
 
-- Ghi lại URL trang frontend trên thanh địa chỉ.
-- Tìm một request API như /api/catalog/entities.
-- Kiểm tra Request URL và Origin.
-- Kiểm tra response headers, đặc biệt Access-Control-Allow-Origin, Access-Control-Allow-Credentials và status.
-- Nếu có OPTIONS, kiểm tra request/response preflight trước request thật.
+- Note the frontend page URL in the address bar.
+- Find an API request such as /api/catalog/entities.
+- Inspect Request URL and Origin.
+- Inspect response headers, especially Access-Control-Allow-Origin, Access-Control-Allow-Credentials, and status.
+- If OPTIONS appears, inspect the preflight request/response before the actual request.
 
-Không chỉ kiểm tra file YAML; hãy kiểm tra **giá trị thực sự được dùng sau khi ghép cấu hình**.
+Do not inspect only YAML files; inspect the **actual resolved values after merging configuration**.
 
-### Bước 3 — Kiểm tra preflight bằng curl
+### Step 3 — Test Preflight with curl
 
-Ví dụ với frontend https://portal.example.com và backend https://api.backstage.example.com:
+Example with frontend https://portal.example.com and backend https://api.backstage.example.com:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.backstage.example.com/api/catalog/entities" \
@@ -539,57 +539,57 @@ curl -i -X OPTIONS "https://api.backstage.example.com/api/catalog/entities" \
   -H "Access-Control-Request-Headers: authorization,content-type"
 ~~~
 
-Đọc các header phản hồi:
+Read the response headers:
 
-- Access-Control-Allow-Origin phải khớp origin được cho phép.
-- Access-Control-Allow-Methods phải bao gồm method mà browser yêu cầu.
-- Access-Control-Allow-Headers phải bao gồm các header được yêu cầu.
-- Nếu dùng credential, response phải cho phép credentials và origin phải là origin cụ thể, không phải wildcard.
+- Access-Control-Allow-Origin must match the allowed origin.
+- Access-Control-Allow-Methods must include the method requested by the browser.
+- Access-Control-Allow-Headers must include the requested headers.
+- If credentials are used, the response must allow credentials and the origin must be specific, not a wildcard.
 
-curl không áp dụng same-origin policy nên lệnh này chỉ giúp kiểm tra phản hồi HTTP. Kết quả thành công với curl chưa chứng minh browser sẽ chấp nhận request; vẫn phải kiểm tra DevTools và cookie thực tế.
+curl does not enforce the same-origin policy, so this command only tests HTTP responses. A successful curl result does not prove browsers will accept the request; you still must verify with DevTools and real cookies.
 
-### Bước 4 — Kiểm tra routing và backend
+### Step 4 — Check Routing and Backend
 
-Nếu CORS header đã đúng nhưng API vẫn thất bại:
+If CORS headers are right yet APIs still fail:
 
-- Kiểm tra upstream của reverse proxy.
-- Kiểm tra backend thực sự bind đúng interface/port.
-- Kiểm tra path /api/<plugin-id> có được giữ nguyên hay rewrite đúng.
-- Đọc log backend để phân biệt 401, 403, 404, 5xx và timeout.
-- Kiểm tra request có đi tới đúng instance/môi trường không.
+- Check reverse proxy upstreams.
+- Verify the backend binds to the proper interface/port.
+- Verify whether /api/<plugin-id> paths are preserved or rewritten properly.
+- Read backend logs to distinguish 401, 403, 404, 5xx, and timeouts.
+- Confirm requests reach the right instance/environment.
 
-### Bước 5 — Kiểm tra auth end-to-end
+### Step 5 — Verify Auth End-to-End
 
-Thử một phiên đăng nhập mới từ hostname canonical:
+Test a fresh sign-in session from the canonical hostname:
 
-1. Mở portal bằng URL production.
-2. Đăng nhập bằng provider được cấu hình.
-3. Kiểm tra redirect/callback.
-4. Tải lại trang để kiểm tra session refresh.
-5. Gọi API cần xác thực.
-6. Kiểm tra người dùng không có quyền vẫn nhận 403/401 phù hợp.
+1. Open the portal using the production URL.
+2. Sign in with the configured provider.
+3. Verify redirect/callback.
+4. Reload the page to test session refresh.
+5. Call an authenticated API.
+6. Confirm unauthorized users still receive appropriate 403/401 responses.
 
-Nếu có domain alias, thử redirect alias và xác nhận URL cuối cùng thống nhất với app.baseUrl.
+If domain aliases exist, test alias redirects and confirm the final URL matches app.baseUrl.
 
-## 10. Checklist trước khi đưa cấu hình lên production
+## 10. Pre-Production Configuration Checklist
 
-- [ ] app.baseUrl là URL public mà người dùng thực sự truy cập.
-- [ ] backend.baseUrl là URL backend mà browser có thể truy cập.
-- [ ] backend.listen bind đúng interface và port trong container/host.
-- [ ] backend.cors.origin chỉ cho phép frontend origin cần thiết.
-- [ ] CORS origin không chứa path hoặc query string.
-- [ ] Nếu có nhiều origin, mỗi origin đã được xác định rõ và kiểm tra với schema phiên bản hiện tại.
-- [ ] credentials chỉ bật khi auth/session flow cần cookie cross-origin.
-- [ ] Không kết hợp wildcard origin với credential.
-- [ ] Reverse proxy định tuyến đúng API path và chuyển tiếp scheme/host phù hợp.
-- [ ] Auth callback/redirect URL khớp public URL.
-- [ ] HTTPS được dùng cho môi trường production.
-- [ ] API vẫn xác thực và phân quyền độc lập với CORS.
-- [ ] Cấu hình được kiểm tra bằng CLI và xác minh qua browser Network tab.
+- [ ] app.baseUrl is the public URL users actually visit.
+- [ ] backend.baseUrl is a backend URL reachable by browsers.
+- [ ] backend.listen binds to the right interface and port inside the container/host.
+- [ ] backend.cors.origin allows only required frontend origins.
+- [ ] CORS origins contain no paths or query strings.
+- [ ] If multiple origins exist, each is explicitly defined and tested against the current version's schema.
+- [ ] credentials is enabled only when auth/session flows require cross-origin cookies.
+- [ ] Wildcard origins are never combined with credentials.
+- [ ] Reverse proxy routes API paths accurately and forwards appropriate scheme/host headers.
+- [ ] Auth callback/redirect URLs match public URLs.
+- [ ] HTTPS is used in production.
+- [ ] APIs still authenticate and authorize independently of CORS.
+- [ ] Configuration is validated with CLI tools and verified via the browser Network tab.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercise
 
-Một đội platform có cấu hình sau:
+A platform team has the following configuration:
 
 ~~~yaml
 app:
@@ -604,33 +604,33 @@ backend:
     origin: http://localhost:3000
 ~~~
 
-Người dùng truy cập https://portal.company.example. Frontend hiển thị được trang chủ nhưng Catalog không tải; đăng nhập đôi lúc báo origin không được phép.
+Users visit https://portal.company.example. The frontend renders the home page, but Catalog fails to load; sign-in occasionally reports an disallowed origin.
 
-Hãy trả lời:
+Answer:
 
-1. Có vấn đề gì với backend.baseUrl nếu hostname backstage-backend chỉ phân giải trong cluster?
-2. backend.listen.host có phù hợp nếu backend phải nhận kết nối từ proxy trong container/network khác?
-3. backend.cors.origin có khớp origin mà browser gửi không?
-4. app.baseUrl có đúng với hostname người dùng đang mở không?
-5. Nên thiết kế lại cấu hình và reverse proxy như thế nào nếu muốn chỉ dùng một hostname public?
+1. What is wrong with backend.baseUrl if the hostname backstage-backend resolves only inside the cluster?
+2. Is backend.listen.host appropriate if the backend must accept connections from a proxy in another container/network?
+3. Does backend.cors.origin match the origin browsers send?
+4. Does app.baseUrl match the hostname users are opening?
+5. How should the configuration and reverse proxy be redesigned if you want only a single public hostname?
 
-**Gợi ý đối chiếu:** dùng hostname public hoặc cùng-origin proxy URL cho backend.baseUrl; bind backend vào interface mà proxy có thể truy cập; đặt CORS origin theo origin frontend thực tế nếu frontend/backend cross-origin. app.baseUrl phải trùng URL canonical mà người dùng nhìn thấy. Kiểm tra cả route /api và auth redirect sau khi sửa.
+**Reference hints:** use a public hostname or same-origin proxy URL for backend.baseUrl; bind the backend to an interface reachable by the proxy; set CORS origin to the actual frontend origin if frontend/backend are cross-origin. app.baseUrl must match the canonical URL users see. Verify both /api routes and auth redirects after fixing.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **app.baseUrl** mô tả URL gốc frontend mà người dùng truy cập.
-- **backend.baseUrl** mô tả URL backend client sử dụng; nó có thể khác địa chỉ nội bộ.
-- **backend.listen** là interface và port của tiến trình backend.
-- **backend.cors.origin** là allowlist origin cho browser cross-origin request; origin chỉ gồm scheme, host và port.
-- CORS không thay thế authentication/authorization và không bảo vệ API khỏi client ngoài browser.
-- Khi chạy sau reverse proxy, phải kiểm tra URL public, upstream, forwarded headers và path routing như một luồng thống nhất.
+- **app.baseUrl** describes the frontend base URL users access.
+- **backend.baseUrl** describes the backend URL clients use; it can differ from internal addresses.
+- **backend.listen** is the interface and port of the backend process.
+- **backend.cors.origin** is the origin allowlist for browser cross-origin requests; an origin includes only scheme, host, and port.
+- CORS does not replace authentication/authorization and does not protect APIs from non-browser clients.
+- When running behind a reverse proxy, check public URLs, upstreams, forwarded headers, and path routing as one unified flow.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Writing Configuration Files](https://backstage.io/docs/conf/writing/) — cấu trúc app-config.yaml, app.baseUrl, backend.baseUrl, cấu hình nhiều file và biến môi trường.
-2. [Backstage — Static Configuration](https://backstage.io/docs/conf/) — thứ tự nạp cấu hình, schema và lệnh kiểm tra.
-3. [Backstage — Troubleshooting Auth](https://backstage.io/docs/auth/troubleshooting/) — lỗi origin không khớp với app.baseUrl và cách điều tra auth.
-4. [Backstage — Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/) — ví dụ URL public, backend listen và CORS trong triển khai.
-5. [Backstage — Http Router Service](https://backstage.io/docs/backend-system/core-services/http-router/) — backend HTTP routing, auth policies và trust proxy.
-6. [MDN — Origin](https://developer.mozilla.org/en-US/docs/Glossary/Origin) — định nghĩa origin theo scheme, host và port.
-7. [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS) — preflight, credentials và các response headers CORS.
+1. [Backstage — Writing Configuration Files](https://backstage.io/docs/conf/writing/) — structure of app-config.yaml, app.baseUrl, backend.baseUrl, multi-file configs, and environment variables.
+2. [Backstage — Static Configuration](https://backstage.io/docs/conf/) — configuration load order, schemas, and validation commands.
+3. [Backstage — Troubleshooting Auth](https://backstage.io/docs/auth/troubleshooting/) — errors when origins do not match app.baseUrl and how to investigate auth.
+4. [Backstage — Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/) — examples of public URLs, backend listen, and CORS in deployments.
+5. [Backstage — Http Router Service](https://backstage.io/docs/backend-system/core-services/http-router/) — backend HTTP routing, auth policies, and trust proxy.
+6. [MDN — Origin](https://developer.mozilla.org/en-US/docs/Glossary/Origin) — origin definition by scheme, host, and port.
+7. [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS) — preflight, credentials, and CORS response headers.

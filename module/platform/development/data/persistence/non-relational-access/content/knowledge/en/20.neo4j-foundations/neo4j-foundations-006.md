@@ -1,27 +1,27 @@
-# Tham số hóa giá trị và kiểm soát các phần truy vấn động
+# Parameterizing Values and Controlling Dynamic Query Parts
 
-Một API Java nhận tên khách hàng rồi truy vấn Neo4j. Với tên **O'Reilly**, cách nối chuỗi trực tiếp vào Cypher có thể làm hỏng cú pháp vì dấu nháy đơn. Nguy hiểm hơn, nếu service đưa nguyên văn nội dung người dùng nhập vào **cấu trúc truy vấn**, nó có thể làm thay đổi câu Cypher dự định thực hiện. Cùng lúc đó, sản phẩm còn muốn người dùng chọn **thứ tự sắp xếp**, **loại quan hệ** và **nhãn node**. Không phải phần nào của Cypher cũng được xử lý như một giá trị thông thường.
+A Java API accepts a customer name and queries Neo4j. With the name **O'Reilly**, direct string concatenation into Cypher breaks syntax because of the single quote. More dangerously, if the service inserts raw user input into **query structure**, it can alter the intended Cypher statement. Meanwhile, the product also wants users to pick **sort order**, **relationship type**, and **node label**. Not every part of Cypher can be handled like an ordinary value.
 
-Bài học giải quyết hai câu hỏi liên quan nhưng khác nhau:
+This lesson addresses two related yet distinct questions:
 
-1. **Tham số hóa giá trị:** làm sao truyền ID, tên, số, thời gian, danh sách và map từ Java sang Neo4j mà không tự ghép cú pháp query?
-2. **Kiểm soát phần truy vấn động:** khi cần chọn label, relationship type, property key, thứ tự sort hoặc một nhánh truy vấn, làm sao bảo đảm người dùng chỉ chọn trong phạm vi hệ thống cho phép?
+1. **Parameterizing values:** how to pass IDs, names, numbers, timestamps, lists, and maps from Java to Neo4j without manually assembling query syntax?
+2. **Controlling dynamic query parts:** when choosing labels, relationship types, property keys, sort directions, or query branches, how do you ensure users pick strictly from system-approved options?
 
-Bài thuộc chương **Neo4j căn bản** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trong lộ trình ứng dụng Java làm việc với NoSQL dạng document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra và Neo4j, bài tập trung vào **Cypher và Neo4j Java Driver**. Nội dung liên hệ với thiết kế truy vấn/đọc-ghi, index, consistency, transaction, mở rộng, kiểm soát quyền và xử lý lỗi.
+This lesson belongs to the **Neo4j Foundations** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. Within the track where Java applications work with document, key-value, wide-column, and graph NoSQL stores via MongoDB, Redis, Cassandra, and Neo4j, this lesson focuses on **Cypher and the Neo4j Java Driver**. It connects directly to read/write query design, indexes, consistency, transactions, scaling, access control, and error handling.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết Cypher với **$parameter** thay vì nối giá trị vào chuỗi truy vấn.
-- Bind tham số bằng **Neo4j Java Driver**, phân biệt query text với data được truyền.
-- Giải thích vì sao **label**, **relationship type**, **property key**, **ORDER BY** và graph pattern không thể luôn thay bằng parameter ở mọi phiên bản/ngữ cảnh Cypher.
-- Chọn giữa **query template tĩnh**, **enum/allowlist** và cú pháp cấu trúc động được Neo4j hỗ trợ khi thật sự cần.
-- Hạn chế truy vấn động bằng authorization, tenant scope, page size, độ sâu duyệt, time budget và schema.
-- Thiết kế cập nhật một phần bằng **SET n += $patch** mà không cho client sửa định danh hoặc thuộc tính bảo mật.
-- Kiểm thử input chứa dấu nháy, chuỗi giống cú pháp Cypher, dữ liệu sai kiểu và các query shape khác nhau.
+- Write Cypher using **$parameter** instead of concatenating values into query strings.
+- Bind parameters with the **Neo4j Java Driver**, keeping query text separate from passed data.
+- Explain why **labels**, **relationship types**, **property keys**, **ORDER BY**, and graph patterns cannot always be swapped for parameters across all Cypher versions and contexts.
+- Choose among **static query templates**, **enums/allowlists**, and Neo4j-supported dynamic structural syntax when genuinely needed.
+- Constrain dynamic queries using authorization, tenant scoping, page sizes, traversal depth, time budgets, and schemas.
+- Design partial updates via **SET n += $patch** without letting clients alter identifiers or security attributes.
+- Test inputs containing quotes, Cypher-like strings, mistyped data, and varying query shapes.
 
-## 1. Ba khái niệm phải tách bạch
+## 1. Three Concepts That Must Stay Separate
 
-**Cypher** là ngôn ngữ truy vấn graph của Neo4j. Một câu Cypher có cả **cấu trúc** lẫn **giá trị**:
+**Cypher** is Neo4j's graph query language. Every Cypher statement contains both **structure** and **values**:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: $tenantId})
@@ -31,40 +31,40 @@ ORDER BY c.createdAt DESC, c.customerId ASC
 LIMIT $limit
 ~~~
 
-Trong câu trên:
+In this statement:
 
-| Thành phần | Ví dụ | Bản chất |
+| Component | Example | Nature |
 | --- | --- | --- |
-| **MATCH, WHERE, RETURN, ORDER BY, LIMIT** | Các từ khóa Cypher | **Cấu trúc** của query |
-| **Customer** | Node label | Thành phần nhận dạng graph |
-| **tenantId, status, createdAt** | Property keys | Thành phần biểu thức/truy cập thuộc tính |
-| **DESC, ASC** | Hướng sort | Cú pháp |
-| **$tenantId, $status, $limit** | Parameters | **Giá trị** được bind riêng khi chạy |
-| **c, id, name** | Biến và alias | Tên định danh trong query |
+| **MATCH, WHERE, RETURN, ORDER BY, LIMIT** | Cypher keywords | Query **structure** |
+| **Customer** | Node label | Graph identifier element |
+| **tenantId, status, createdAt** | Property keys | Expression/property-access element |
+| **DESC, ASC** | Sort direction | Syntax |
+| **$tenantId, $status, $limit** | Parameters | **Values** bound separately at runtime |
+| **c, id, name** | Variables and aliases | In-query identifiers |
 
-**Không phải mọi phần có ý nghĩa kinh doanh đều là một giá trị có thể bind vào bất kỳ vị trí nào.** Nếu client gửi **"DESC"**, đó vẫn chỉ là chuỗi dữ liệu; không thể mong **ORDER BY c.createdAt $direction** hiểu $direction như từ khóa **DESC**.
+**Not everything carrying business meaning is a value that can be bound anywhere.** If a client sends **"DESC"**, that remains a data string; you cannot expect **ORDER BY c.createdAt $direction** to interpret `$direction` as the keyword **DESC**.
 
-### 1.1. Query text và parameters là hai đầu vào riêng
+### 1.1. Query Text and Parameters Are Two Separate Inputs
 
 ~~~mermaid
 flowchart LR
-    H["HTTP request đã validate"] --> V["Java values: tenantId, id, limit"]
-    Q["Cypher query text đã duyệt"] --> D["Neo4j Java Driver"]
+    H["Validated HTTP request"] --> V["Java values: tenantId, id, limit"]
+    Q["Approved Cypher query text"] --> D["Neo4j Java Driver"]
     V --> D
     D --> S["Neo4j: parse/plan query + bind values"]
     S --> R["Graph result"]
 ~~~
 
-Khi binding đúng cách, giá trị **"O'Reilly"** được diễn giải là một chuỗi để so khớp, không phải ký tự kết thúc literal rồi tiếp tục parse Cypher. Cách này giảm nguy cơ injection và giúp giữ query text ổn định để tận dụng quá trình lập kế hoạch/plan cache khi những điều kiện khác phù hợp.
+When bound properly, the value **"O'Reilly"** is interpreted strictly as a string to match against—never as a closing quote followed by extra Cypher syntax. This prevents injection and keeps query text stable for plan compilation and caching when other conditions align.
 
-**Tham số hóa không tự kiểm tra quyền**: một $customerId hợp lệ vẫn có thể thuộc tenant khác. Bảo mật cần cả binding, validation, authorization và phạm vi truy vấn đúng.
+**Parameterization does not perform authorization**: a valid `$customerId` might still belong to another tenant. Security requires binding, validation, authorization, and proper query scoping together.
 
-## 2. Lỗi cơ bản: ghép giá trị trực tiếp vào Cypher
+## 2. Basic Mistake: Concatenating Values Directly into Cypher
 
-Mẫu sau **không nên sử dụng**:
+Never use the following pattern:
 
 ~~~java
-// SAI: giá trị đầu vào đi vào cú pháp Cypher.
+// WRONG: input values enter Cypher syntax.
 String unsafeName = requestDisplayName;
 String cypher =
     "MATCH (c:Customer) "
@@ -72,9 +72,9 @@ String cypher =
   + "RETURN c";
 ~~~
 
-Nếu **requestDisplayName** là **O'Reilly**, query tạo thành có thể bị lỗi do dấu nháy. Nếu đầu vào chứa chuỗi trông giống cú pháp Cypher, rủi ro còn lớn hơn. Tự escape chuỗi không phải giải pháp ưu tiên: dễ bỏ sót biến thể literal, cách biểu diễn Unicode hoặc những đoạn nối khác.
+If **requestDisplayName** is **O'Reilly**, the assembled query fails due to the apostrophe. If input contains Cypher-like syntax, the risk is far greater. Manual string escaping is not an acceptable fix: it easily misses literal variants, Unicode forms, or other concatenation sites.
 
-**Cách đúng** là giữ phần query cố định và truyền giá trị qua parameter:
+**The right way** keeps query text constant and passes values via parameters:
 
 ~~~cypher
 MATCH (c:Customer)
@@ -97,7 +97,7 @@ public final class CustomerFinder {
 
     public List<String> findIdsByDisplayName(String displayName) {
         if (displayName == null || displayName.length() > 150) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
         String query = """
             MATCH (c:Customer)
@@ -116,17 +116,17 @@ public final class CustomerFinder {
 }
 ~~~
 
-Đoạn code dùng **Neo4j Java Driver** và **managed read transaction**. Nó tập trung vào parameter binding; khi triển khai multi-tenant cần thêm điều kiện **tenantId** và kiểm tra quyền. **Driver** được inject và dùng chung theo vòng đời ứng dụng; **Session** ngắn hạn được đóng khi method kết thúc.
+This snippet uses the **Neo4j Java Driver** and a **managed read transaction**. It focuses on parameter binding; multi-tenant deployments must add **tenantId** filtering and authorization checks. **Driver** is injected and shared across the application lifecycle; short-lived **Session** instances close when the method ends.
 
-### 2.1. Dấu nháy trong dữ liệu không còn là vấn đề cú pháp
+### 2.1. Quotes in Data Are No Longer a Syntax Problem
 
-Với giá trị:
+With the input:
 
 ~~~text
 displayName = O'Reilly
 ~~~
 
-Cypher text vẫn không đổi:
+the Cypher text stays identical:
 
 ~~~cypher
 MATCH (c:Customer)
@@ -134,24 +134,24 @@ WHERE c.displayName = $displayName
 RETURN c.customerId AS id
 ~~~
 
-Chỉ giá trị bind của **$displayName** thay đổi. Không chèn nháy đơn quanh **$displayName**, cũng không tự escape để biến giá trị thành đoạn Cypher.
+Only the bound value of **$displayName** changes. Never wrap **$displayName** in single quotes, and never escape it to turn data into a Cypher fragment.
 
-## 3. Các kiểu giá trị có thể truyền bằng parameter
+## 3. Value Types Supported as Parameters
 
-Tham số Cypher hỗ trợ nhiều kiểu giá trị phù hợp với Neo4j, gồm chuỗi, số, boolean, null, danh sách, map và các kiểu temporal/spatial được driver hỗ trợ. Khi gửi object Java tùy ý, không mặc định mọi class tự được chuyển thành node/relationship; cần chuyển sang các kiểu được driver hiểu.
+Cypher parameters support Neo4j-compatible types including strings, numbers, booleans, nulls, lists, maps, and driver-supported temporal/spatial types. Do not assume arbitrary Java classes convert automatically into nodes/relationships; map them to driver-supported types.
 
-| Giá trị nghiệp vụ | Ví dụ Java | Biểu thức Cypher |
+| Business Value | Java Example | Cypher Expression |
 | --- | --- | --- |
-| Customer ID | String "cust-42" | **c.customerId = $customerId** |
-| Tenant ID | String "org-7" | **c.tenantId = $tenantId** |
-| Trạng thái | String "ACTIVE" | **c.status = $status** |
-| Ngưỡng điểm | long 100L | **c.points >= $minPoints** |
-| Giới hạn trang | int 50 | **LIMIT $limit** |
-| Danh sách loại | List<String> | **c.status IN $statuses** |
-| Timestamp | OffsetDateTime hoặc chuỗi ISO được parse rõ | **c.updatedAt >= $from**, hoặc **datetime($fromIso)** |
-| Tập property được phép | Map<String,Object> | **SET c += $patch** |
+| Customer ID | String `"cust-42"` | **c.customerId = $customerId** |
+| Tenant ID | String `"org-7"` | **c.tenantId = $tenantId** |
+| Status | String `"ACTIVE"` | **c.status = $status** |
+| Point threshold | long `100L` | **c.points >= $minPoints** |
+| Page size | int `50` | **LIMIT $limit** |
+| Category list | `List<String>` | **c.status IN $statuses** |
+| Timestamp | `OffsetDateTime` or explicitly parsed ISO string | **c.updatedAt >= $from**, or **datetime($fromIso)** |
+| Permitted property set | `Map<String,Object>` | **SET c += $patch** |
 
-Ví dụ query nhiều điều kiện:
+Multi-predicate query example:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: $tenantId})
@@ -175,14 +175,14 @@ var parameters = Values.parameters(
     "limit", 50L
 );
 
-// Dùng tx.run(query, parameters) trong executeRead(...).
+// Use tx.run(query, parameters) inside executeRead(...).
 ~~~
 
-**SKIP và LIMIT nhận biểu thức số nguyên không âm theo quy tắc Cypher**, nên parameter cho số là phù hợp. Tuy nhiên, service vẫn phải giới hạn **limit** và **skip** ở boundary. Truyền một triệu làm LIMIT có thể hợp lệ cú pháp nhưng gây quá tải network/heap; SKIP sâu có thể tốn công duyệt bỏ row.
+**SKIP and LIMIT accept non-negative integer expressions per Cypher rules**, making numeric parameters appropriate. Still, the service must cap **limit** and **skip** at the boundary. Passing one million for `LIMIT` is valid syntax yet overloads network and heap; deep `SKIP` wastes work scanning and discarding rows.
 
-### 3.1. Map không tự là graph object
+### 3.1. A Map Is Not Automatically a Graph Object
 
-Khi truyền:
+When passing:
 
 ~~~java
 import java.util.Map;
@@ -193,24 +193,24 @@ Map<String, Object> props = Map.of(
 );
 ~~~
 
-Cypher có thể dùng **$props** để cập nhật hoặc tạo các property qua clause tương ứng. Nhưng một **Map** không tự là node, không mang label, index, relationship hay constraint. Query vẫn phải xác định **node đích** và **phạm vi ghi**.
+Cypher can use **$props** to set or create properties via the right clause. However, a **Map** is not a node and carries no labels, indexes, relationships, or constraints. The query must still identify **the target node** and **write scope**.
 
-### 3.2. Null và parameter thiếu khác nhau
+### 3.2. Nulls and Missing Parameters Differ
 
-| Tình huống | Hệ quả |
+| Situation | Consequence |
 | --- | --- |
-| **$name** không được bind | Query có thể lỗi do thiếu parameter |
-| Bind **name = null** | Là null với semantics ba trạng thái của Cypher |
-| **WHERE c.name = null** | Không phải cách kiểm tra null đúng |
-| **WHERE c.name IS NULL** | Kiểm tra không có property/giá trị null theo Cypher |
-| **SET c.name = null** | Có thể loại bỏ property khỏi node |
-| **SET c += $patch** với một field null | Có thể xóa property tương ứng, nguy hiểm cho patch tùy ý |
+| **$name** not bound | Query fails due to missing parameter |
+| Bind **name = null** | Treated as null under Cypher three-valued logic |
+| **WHERE c.name = null** | Not the right way to test for null |
+| **WHERE c.name IS NULL** | Checks absent property / null value in Cypher |
+| **SET c.name = null** | Removes the property from the node |
+| **SET c += $patch** with a null entry | Deletes the corresponding property—risky on unchecked patches |
 
-Không dùng payload HTTP có field thiếu và field null theo cùng nghĩa nếu nghiệp vụ cần phân biệt **“không thay đổi”** với **“xóa giá trị”**. Validator và adapter phải quyết định trước khi tạo parameter.
+Do not treat omitted fields and explicit null fields in HTTP payloads identically when business rules distinguish **"leave unchanged"** from **"clear value"**. Validators and adapters must resolve that before constructing parameters.
 
-## 4. Java Driver: đọc theo tenant với query và parameters riêng
+## 4. Java Driver: Tenant-Scoped Reads with Separate Query and Parameters
 
-Ví dụ hồ sơ khách hàng có **tenantId**, **customerId**, **displayName**, **status**, **createdAt**. Service chỉ được đọc hồ sơ trong tenant đã được cấp quyền.
+Suppose customer profiles store **tenantId**, **customerId**, **displayName**, **status**, and **createdAt**. The service must read only profiles within the authorized tenant.
 
 ~~~cypher
 CREATE CONSTRAINT customer_tenant_key IF NOT EXISTS
@@ -218,7 +218,7 @@ FOR (c:Customer)
 REQUIRE (c.tenantId, c.customerId) IS UNIQUE
 ~~~
 
-Constraint ghép bảo vệ business key trong phạm vi tổ chức theo semantics schema Neo4j; nó không xác thực người gọi API. DDL phải được triển khai riêng, với quyền và phiên bản Neo4j phù hợp.
+Composite constraints guard business keys within an organization per Neo4j schema semantics; they do not authenticate API callers. Deploy DDL separately with proper privileges and Neo4j version compatibility.
 
 ~~~java
 import java.util.Optional;
@@ -253,7 +253,7 @@ public final class CustomerLookup {
             String tenantId, String customerId) {
         if (tenantId == null || tenantId.isBlank()
                 || customerId == null || customerId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu ID");
+            throw new IllegalArgumentException("Missing ID");
         }
 
         try (Session session = driver.session(
@@ -283,26 +283,26 @@ public final class CustomerLookup {
 }
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Giả định displayName/status có kiểu String. Nếu dữ liệu thiếu/sai kiểu, adapter cần phân loại lỗi mapping.
-- Hàm find cần được gọi sau khi **authorization** kiểm tra user có quyền vào tenantId. Query có filter tenant nhưng không phải authorization.
-- Database **"neo4j"** là ví dụ; khi dùng nhiều database, chọn qua cấu hình/allowlist, không chọn tên tùy ý từ request.
-- **executeRead** có thể retry callback cho một số lỗi transient. Không đặt side effect ngoài Neo4j trong callback.
-- Dùng **LIMIT 1** vì business key cần duy nhất. Constraint quan trọng; không dựa vào LIMIT 1 để che duplicate.
+- Assumes `displayName` and `status` are Strings. If properties can be missing or mistyped, the adapter needs proper mapping-error handling.
+- `find` must be called only after **authorization** verifies caller access to `tenantId`. A tenant filter in the query does not perform authorization.
+- Database **"neo4j"** is illustrative; in multi-database deployments, select via configuration/allowlist rather than taking raw request strings.
+- **executeRead** can retry the callback on transient errors. Never place side effects outside Neo4j in the callback.
+- **LIMIT 1** reflects business-key uniqueness; constraints matter—never use `LIMIT 1` to hide duplicates.
 
-## 5. Parameter cho danh sách ID và batch UNWIND
+## 5. Parameters for ID Lists and Batched UNWIND
 
-Muốn lấy nhiều khách hàng, **không** nối các ID thành literal trong câu query:
+To fetch multiple customers, **never** concatenate IDs into query literals:
 
 ~~~java
-// SAI: input bị chèn vào cú pháp, còn thiếu quote chuỗi.
+// WRONG: input injected into syntax, also missing string quotes.
 String query =
     "MATCH (c:Customer) WHERE c.customerId IN ["
         + String.join(",", ids) + "] RETURN c";
 ~~~
 
-**Nên bind danh sách:**
+**Bind the list instead:**
 
 ~~~cypher
 MATCH (c:Customer {tenantId: $tenantId})
@@ -316,7 +316,7 @@ import org.neo4j.driver.Values;
 
 List<String> ids = List.of("cust-01", "cust-02", "cust-03");
 if (ids.size() > 100) {
-    throw new IllegalArgumentException("Danh sách quá dài");
+    throw new IllegalArgumentException("List too long");
 }
 
 var params = Values.parameters(
@@ -325,9 +325,9 @@ var params = Values.parameters(
 );
 ~~~
 
-**Danh sách dài cần giới hạn**: một parameter hàng trăm nghìn ID có thể làm query, network, heap hoặc plan/operator tốn tài nguyên.
+**Bound list lengths**: a parameter holding hundreds of thousands of IDs strains query planning, network transfer, heap, and operators.
 
-### 5.1. UNWIND cho batch ghi
+### 5.1. UNWIND for Batched Writes
 
 ~~~cypher
 UNWIND $customers AS input
@@ -350,55 +350,55 @@ List<Map<String, Object>> customers = List.of(
     Map.of("customerId", "cust-02", "displayName", "An")
 );
 
-// Bind tenantId từ context đã xác thực, customers đã validate.
+// Bind tenantId from authenticated context; customers already validated.
 ~~~
 
-Các property keys trong query là **hằng số**; chỉ dữ liệu thay. Cần constraint **(tenantId, customerId)** để tránh tạo trùng dưới concurrent writers. **ON CREATE SET** chỉ chạy cho node mới; nếu cần cập nhật node cũ, định nghĩa **ON MATCH SET** riêng theo hợp đồng nghiệp vụ.
+Property keys in the query are **constants**; only data values vary. A `(tenantId, customerId)` constraint is required to prevent duplicates across concurrent writers. **ON CREATE SET** applies only to new nodes; if existing nodes must update, define **ON MATCH SET** per business contract.
 
-**UNWIND không miễn phí:** batch quá lớn tăng memory/transaction time và tranh chấp ghi. Khi xử lý hàng triệu bản ghi, chia thành batch hữu hạn, checkpoint và idempotency.
+**UNWIND is not free:** oversized batches increase memory pressure, transaction duration, and write contention. For millions of records, split into bounded batches with checkpoints and idempotency.
 
-## 6. Thế nào là “phần truy vấn động”?
+## 6. What Counts as a "Dynamic Query Part"?
 
-Một ứng dụng có thể cần:
+An application might let users:
 
-- Người dùng chọn **Customer** hoặc **Course** để tìm.
-- Chọn quan hệ **ENROLLED_IN**, **OWNS**, **FOLLOWS**.
-- Chọn field **displayName**, **status**, **createdAt**.
-- Chọn **sort field/direction**.
-- Chọn số bước graph traversal tối đa hoặc bật/tắt điều kiện lọc.
-- Chọn graph pattern theo chức năng và quyền truy cập.
+- Choose between **Customer** and **Course** to search.
+- Choose relationship **ENROLLED_IN**, **OWNS**, or **FOLLOWS**.
+- Choose field **displayName**, **status**, or **createdAt**.
+- Choose **sort field/direction**.
+- Choose maximum traversal hops or toggle optional filters.
+- Choose graph patterns according to features and permissions.
 
-Các lựa chọn này làm thay đổi **cách Cypher hoạt động**, không chỉ giá trị. Không cho client gửi nguyên đoạn MATCH/WHERE/ORDER BY rồi nối vào query.
+These choices alter **how Cypher executes**, not merely values. Never accept raw `MATCH`/`WHERE`/`ORDER BY` clauses from clients and concatenate them into queries.
 
-| Thành phần | Cách an toàn ưu tiên | Không nên làm |
+| Element | Preferred Safe Approach | Avoid |
 | --- | --- | --- |
-| Giá trị so sánh | **$parameter** | Nối literal từ request |
-| List ID/trạng thái | **IN $values**, **UNWIND $values** | Ghép từng phần tử vào Cypher text |
-| Số trang/offset | **SKIP $skip LIMIT $limit**, sau validate | Chèn raw biểu thức số |
-| Sort direction | **enum/switch** chọn query text | Gắn raw ASC/DESC từ client |
-| Sort property | **allowlist/query shape tĩnh** | Gắn raw field path |
-| Node label | Query template; dynamic label nếu version hỗ trợ và đã kiểm soát | Nối label tùy ý |
-| Relationship type | Query template; dynamic type khi được hỗ trợ | Chèn pattern quan hệ tùy ý |
-| Property key | **n[$key]** với allowlist; template cho index quan trọng | Nối **n.** với raw key |
-| Path depth | Query shape có trần | Ghép độ dài từ input không giới hạn |
-| Tên procedure/function | Lệnh đã audit | Cho client chọn procedure tùy ý |
+| Comparison value | **$parameter** | Concatenating request literals |
+| List of IDs/statuses | **IN $values**, **UNWIND $values** | Building comma-joined Cypher text |
+| Page size/offset | **SKIP $skip LIMIT $limit** after validation | Splicing raw numeric expressions |
+| Sort direction | **enum/switch** selecting query text | Splicing raw `ASC`/`DESC` from client |
+| Sort property | **allowlist/static query shape** | Splicing raw field paths |
+| Node label | Query template; controlled dynamic label if version supports | Arbitrary label concatenation |
+| Relationship type | Query template; controlled dynamic type where supported | Injecting arbitrary relationship patterns |
+| Property key | **n[$key]** with allowlist; static template for critical indexes | Concatenating **n.** with raw key |
+| Path depth | Capped query shapes | Splicing unbounded client depths |
+| Procedure/function name | Audited statements | Letting clients pick arbitrary procedures |
 
-### “Bind query text như parameter” không có nghĩa an toàn
+### "Binding Query Text as a Parameter" Does Not Make It Safe
 
-Nếu ứng dụng truyền nguyên query của client cho một procedure/extension rồi procedure **thực thi đoạn text đó như Cypher**, phần text vẫn là **mã được thực thi**. Nó không trở thành an toàn chỉ vì được chuyển qua một parameter của lệnh khác.
+If an application passes client query text into a procedure/extension that **executes that string as Cypher**, that string remains **executable code**. Passing it through a parameter of an outer call does not neutralize injection.
 
-## 7. Nhãn node động: chọn query template đã duyệt
+## 7. Dynamic Node Labels: Select Approved Query Templates
 
-Giả sử API chấp nhận loại thực thể **CUSTOMER** hoặc **COURSE**. Mẫu sau nguy hiểm:
+Suppose an API accepts entity kind **CUSTOMER** or **COURSE**. This pattern is unsafe:
 
 ~~~java
-// SAI: label do client điều khiển đi vào query text.
+// WRONG: client-controlled label enters query text.
 String query =
     "MATCH (n:" + requestLabel + " {tenantId:$tenantId}) "
         + "RETURN n";
 ~~~
 
-**Bước đúng** là parse input thành lựa chọn đã được định nghĩa:
+**The right first step** parses input into a constrained choice:
 
 ~~~java
 public enum EntityKind {
@@ -407,7 +407,7 @@ public enum EntityKind {
 }
 ~~~
 
-Rồi chọn **query text cố định**:
+Then selects **fixed query text**:
 
 ~~~java
 public final class GraphQueryCatalog {
@@ -436,11 +436,11 @@ public final class GraphQueryCatalog {
 }
 ~~~
 
-**Tính an toàn đến từ allowlist và template được viết trước**, không phải việc chuyển raw label thành chữ hoa. Java enum được parse từ tập giá trị HTTP cho phép; input không khớp phải bị từ chối.
+**Safety comes from the allowlist and pre-written templates**, not from uppercasing raw labels. The Java enum parses only permitted HTTP inputs; unrecognized values are rejected.
 
-### 7.1. Cú pháp dynamic label trong Neo4j được hỗ trợ
+### 7.1. Supported Dynamic Label Syntax in Neo4j
 
-Các phiên bản Cypher/Neo4j mới có tính năng **nhãn và relationship type động** bằng biểu thức, với cú pháp và khả năng tối ưu phụ thuộc phiên bản. Chẳng hạn Neo4j 5.26+ có cách viết gần với:
+Recent Cypher/Neo4j versions support **dynamic labels and relationship types** via expressions, with exact syntax and optimizer capabilities depending on version. For instance, Neo4j 5.26+ supports syntax similar to:
 
 ~~~cypher
 MATCH (n:$($label))
@@ -449,20 +449,20 @@ RETURN n
 LIMIT $limit
 ~~~
 
-**$label vẫn phải bị giới hạn** vào tập nhãn nghiệp vụ đã được phép. Việc engine chấp nhận label động không tạo authorization và không bảo đảm cùng kế hoạch/index như label tĩnh trên mọi phiên bản. Trước khi dùng, kiểm tra cú pháp chính xác và đo **EXPLAIN/PROFILE** trên môi trường triển khai.
+**`$label` must still be restricted** to an approved set of business labels. Engine support for dynamic labels neither grants authorization nor guarantees identical index/plan performance as static labels across all versions. Verify exact syntax and measure **EXPLAIN/PROFILE** in your deployment before adopting it.
 
-Với ít loại node, template tĩnh thường dễ audit, tối ưu và vận hành hơn.
+When only a few node types exist, static templates are usually easier to audit, tune, and operate.
 
-## 8. Relationship type động và giới hạn traversal
+## 8. Dynamic Relationship Types and Traversal Bounds
 
-Neo4j biểu diễn relationship theo type:
+Neo4j models relationships by type:
 
 ~~~cypher
 MATCH (u:User)-[:ENROLLED_IN]->(c:Course)
 RETURN u.userId, c.courseId
 ~~~
 
-Cho chọn **ENROLLED_IN** hay **FOLLOWS** là đổi **graph pattern**, không chỉ một String property. Hai query shape cụ thể:
+Letting callers pick **ENROLLED_IN** vs. **FOLLOWS** alters **the graph pattern**, not just a string property. Two explicit query shapes:
 
 ~~~java
 public enum GraphRelation {
@@ -495,9 +495,9 @@ public final class RelationQueries {
 }
 ~~~
 
-Chọn quan hệ còn ảnh hưởng **node đích**, **cột trả về**, **phạm vi quyền** và **semantics nghiệp vụ**; vì vậy enum và hai template thường rõ ràng hơn ghép raw type vào một pattern.
+Choosing a relationship affects **target node labels**, **returned fields**, **permission scopes**, and **business semantics**; thus an enum and dedicated templates are far clearer than splicing raw types into one pattern.
 
-### 8.1. Chặn duyệt graph không giới hạn
+### 8.1. Blocking Unbounded Graph Traversals
 
 ~~~cypher
 MATCH (u:User {tenantId: $tenantId, userId: $userId})
@@ -507,13 +507,13 @@ RETURN DISTINCT other.userId AS id
 LIMIT $limit
 ~~~
 
-Pattern này giới hạn độ sâu **1..3**. Không ghép độ sâu do client tùy ý cung cấp. Nếu UI hỗ trợ độ sâu 1, 2 hoặc 3, chọn một số query template hoặc các cấu trúc do server kiểm soát.
+This pattern caps depth at **1..3**. Never splice arbitrary client-supplied depths. If UI supports depths 1, 2, or 3, select from server-controlled query templates or bounded constructs.
 
-**LIMIT giới hạn số row trả, không bảo đảm số path duyệt trung gian nhỏ.** Với path biến độ dài, graph có thể tăng rất nhanh theo số cạnh. Cần đo bằng PROFILE, hạn chế concurrency và bảo vệ cả các node/quan hệ trung gian khi áp tenant isolation; chỉ lọc node cuối không chứng minh đường đi luôn ở đúng tenant.
+**`LIMIT` bounds returned rows, not intermediate explored paths.** On variable-length paths, path counts expand rapidly with edges. Inspect with `PROFILE`, bound concurrency, and protect intermediate nodes/relationships under tenant isolation; filtering only the final node does not prove the entire path stayed inside the tenant.
 
-## 9. Tên property động: n[$key] và allowlist
+## 9. Dynamic Property Names: n[$key] and Allowlists
 
-Neo4j hỗ trợ truy cập property động:
+Neo4j supports dynamic property lookup:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: $tenantId})
@@ -522,12 +522,12 @@ RETURN c.customerId AS id
 LIMIT $limit
 ~~~
 
-Trong đó **$propertyKey** là một chuỗi được dùng làm key truy cập, không phải đoạn Cypher. Nhưng có hai lưu ý:
+Here **$propertyKey** is a string used as a property key lookup, not raw Cypher. Keep two caveats in mind:
 
-1. **Không cho client xem mọi property:** field nội bộ như credentialHash, tenantId, internalSecret hoặc billingState có thể không được quyền lọc/đọc.
-2. **Query plan/index:** truy cập property động có thể không tối ưu qua index như query tĩnh **WHERE c.status = $status**, tùy version/planner.
+1. **Do not expose every property to clients:** internal fields such as `credentialHash`, `tenantId`, `internalSecret`, or `billingState` may be off-limits for filtering or reading.
+2. **Query plans/indexes:** dynamic property access may not leverage indexes as cleanly as static **WHERE c.status = $status**, depending on version and planner.
 
-Một allowlist:
+An allowlist:
 
 ~~~java
 public enum CustomerFilterField {
@@ -536,7 +536,7 @@ public enum CustomerFilterField {
 }
 ~~~
 
-Nếu chỉ hai field, có thể chọn query tĩnh để dễ kiểm soát:
+With only two fields, static queries are easy to govern:
 
 ~~~java
 public final class CustomerFilterQueries {
@@ -561,34 +561,34 @@ public final class CustomerFilterQueries {
 }
 ~~~
 
-**Query text thay đổi theo enum**, còn giá trị được bind vào **$value**. Planner có thể đánh giá index phù hợp cho từng property tĩnh.
+**The query text switches on the enum**, while the value binds to **$value**. The planner can evaluate dedicated indexes for each static property.
 
-### 9.1. Escape tên property không thay thế allowlist
+### 9.1. Escaping Property Names Does Not Replace Allowlists
 
-Một số hệ thống cố nối **c.** với raw field rồi tự bọc identifier để tránh injection. Ngay cả khi escape đúng cú pháp, một field bị cấm đọc vẫn bị lộ nếu hệ thống cho phép chọn nó. Ưu tiên **enum/property mapping của server** hoặc template viết sẵn. Nếu cần sinh identifier động, chỉ làm từ tập đã duyệt và kiểm thử theo phiên bản Cypher cụ thể.
+Some codebases concatenate **c.** with a raw field and wrap identifiers in backticks to avoid syntax injection. Even when syntactically escaped, forbidden fields remain readable if callers are allowed to select them. Prefer **server enums/property mappings** or pre-written templates. If dynamic identifiers are genuinely needed, generate them only from an approved set and test on your exact Cypher version.
 
-## 10. ORDER BY động: giá trị không tự biến thành ASC hoặc DESC
+## 10. Dynamic ORDER BY: Values Do Not Become ASC or DESC
 
-Giả sử API cho người dùng chọn:
+Suppose an API lets callers choose:
 
 ~~~text
 sort = CREATED_DESC
 sort = NAME_ASC
 ~~~
 
-**Không** chèn nguyên chuỗi yêu cầu vào ORDER BY:
+**Never** splice raw request strings into `ORDER BY`:
 
 ~~~java
-// SAI: raw input quyết định cấu trúc query.
+// WRONG: raw input dictates query structure.
 String query =
     "MATCH (c:Customer {tenantId:$tenantId}) "
         + "RETURN c ORDER BY " + requestSort
         + " LIMIT $limit";
 ~~~
 
-Ngoài injection, client có thể chọn biểu thức tốn CPU, trường không được phép đọc hoặc thứ tự không xác định. **Không thể bind "ASC"/"DESC"** vào vị trí từ khóa và kỳ vọng engine coi nó là cú pháp.
+Beyond injection, clients could trigger CPU-heavy expressions, read restricted fields, or cause non-deterministic ordering. **You cannot bind `"ASC"`/`"DESC"`** as a parameter in keyword position expecting the engine to treat it as syntax.
 
-### 10.1. Query templates với thứ tự cho phép
+### 10.1. Query Templates with Approved Sort Orders
 
 ~~~java
 public enum CustomerSort {
@@ -624,23 +624,23 @@ public final class CustomerSortQueries {
 }
 ~~~
 
-Cách này tạo số **query shape hữu hạn**, dễ review, kiểm tra EXPLAIN và đo latency theo loại query. **customerId** được thêm làm tie-breaker để hai record trùng createdAt/displayName vẫn có thứ tự xác định.
+This produces a **finite number of query shapes**, easy to review, inspect with `EXPLAIN`, and measure latency per shape. **customerId** acts as a tie-breaker so equal timestamps or names still sort deterministically.
 
-### 10.2. Dynamic property expression để sort có đủ không?
+### 10.2. Is a Dynamic Sort Property Expression Enough?
 
-Ở ngữ cảnh được Cypher hỗ trợ, biểu thức **ORDER BY c[$sortKey]** có thể sắp theo property do parameter chọn. Nhưng:
+Where Cypher supports it, **ORDER BY c[$sortKey]** can sort by a parameter-selected property. However:
 
-- **$sortKey** vẫn phải qua allowlist.
-- Planner có thể không tận dụng index như query tĩnh; cần đo.
-- Hướng **ASC/DESC** không trở thành từ khóa chỉ nhờ một String parameter.
-- Field có giá trị kiểu khác nhau hoặc null làm semantics sort phức tạp.
-- Tùy chọn vô hạn gây nhiều query shape/chi phí query hoặc rò thông tin.
+- **$sortKey** must still pass an allowlist.
+- The planner may not exploit indexes like static queries; benchmark it.
+- **ASC/DESC** still cannot be supplied by a String parameter.
+- Mixed-type or null field values complicate sort semantics.
+- Unbounded sort combinations inflate query shapes, costs, and potential data leakage.
 
-Với chỉ vài kiểu sort của UI, query templates là lựa chọn dễ kiểm toán hơn.
+When UI needs only a handful of sort options, static query templates remain much easier to audit.
 
-## 11. LIMIT/SKIP: parameterization không thay thế ngân sách tài nguyên
+## 11. LIMIT/SKIP: Parameterization Does Not Replace Resource Budgets
 
-Một API nhận **pageSize=50, offset=100**, nhưng không được chuyển số tùy ý nếu thiếu validation. Một truy vấn trả một triệu bản ghi có thể làm đầy heap hoặc tốn network dù hoàn toàn không có injection.
+An API receives **pageSize=50, offset=100**, yet must still validate numbers before binding. A query returning one million records can exhaust heap and network without any injection vulnerability.
 
 ~~~java
 public final class GraphPage {
@@ -652,17 +652,17 @@ public final class GraphPage {
 
     public static Page validate(long skip, int limit) {
         if (skip < 0 || skip > MAX_SKIP) {
-            throw new IllegalArgumentException("skip ngoài giới hạn");
+            throw new IllegalArgumentException("skip out of bounds");
         }
         if (limit < 1 || limit > MAX_SIZE) {
-            throw new IllegalArgumentException("limit ngoài giới hạn");
+            throw new IllegalArgumentException("limit out of bounds");
         }
         return new Page(skip, limit);
     }
 }
 ~~~
 
-Bind:
+Binding:
 
 ~~~java
 GraphPage.Page page = GraphPage.validate(0, 50);
@@ -673,7 +673,7 @@ var params = org.neo4j.driver.Values.parameters(
 );
 ~~~
 
-**SKIP sâu** có thể yêu cầu database xét nhiều row rồi bỏ qua chúng. Với danh sách lớn và index phù hợp, cân nhắc **keyset pagination** theo giá trị sort cuối cùng:
+**Deep SKIP** forces the database to examine and discard many rows. For large lists with supporting indexes, consider **keyset pagination** using the last sort key:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: $tenantId})
@@ -686,22 +686,22 @@ ORDER BY c.createdAt DESC, c.customerId ASC
 LIMIT $limit
 ~~~
 
-Giả sử **createdAt** đồng nhất về kiểu và **customerId** ổn định. Trang đầu cần query riêng không có điều kiện after-key hoặc xử lý null tường minh. Nếu createdAt bị thay đổi giữa các lần đọc, document có thể dịch chuyển qua checkpoint; keyset không tạo snapshot bất biến và không tự bảo đảm exactly-once.
+This assumes **createdAt** has uniform type and **customerId** is stable. The first page needs a separate query without after-key predicates or explicit null handling. If `createdAt` changes between reads, records can shift across checkpoints; keysets do not freeze an immutable snapshot or guarantee exactly-once pagination.
 
-### 11.1. Limit không giới hạn mọi chi phí
+### 11.1. Limit Does Not Cap All Costs
 
-Trong graph traversal:
+In graph traversals:
 
 ~~~cypher
 MATCH p = (u:User {userId: $userId})-[:FOLLOWS*1..3]->(v:User)
 RETURN p LIMIT 50
 ~~~
 
-Neo4j có thể phải mở rộng nhiều đường đi trước khi chọn 50 kết quả. Nếu đồ thị có degree lớn và nhiều cycle, số path tăng nhanh. Độ sâu, loại quan hệ, hướng duyệt và điểm bắt đầu đều cần giới hạn, không chỉ số row đầu ra.
+Neo4j may expand vast numbers of paths before emitting 50 rows. On high-degree cyclic graphs, path counts explode. Depth, relationship types, direction, and starting anchors must all be bounded, not just output row counts.
 
-## 12. SET n += $patch: parameter hóa map vẫn cần allowlist
+## 12. SET n += $patch: Parameterized Maps Still Need Allowlists
 
-Một API **PATCH /customers/{id}** chỉ cho sửa **displayName** và **status**, trong khi node còn có **tenantId**, **customerId**, **roles**, **isAdmin**. Đừng nhận map tùy ý từ client rồi thực thi:
+A **PATCH /customers/{id}** API allows editing only **displayName** and **status**, while the node also carries **tenantId**, **customerId**, **roles**, and **isAdmin**. Never accept an arbitrary client map and run:
 
 ~~~cypher
 MATCH (c:Customer {tenantId: $tenantId, customerId: $customerId})
@@ -709,9 +709,9 @@ SET c += $untrustedProperties
 RETURN c
 ~~~
 
-**SET c += $map** có thể cập nhật/thêm property theo key trong map; giá trị null còn có thể loại bỏ property. Nếu map chứa **tenantId** hoặc **roles**, parameterization chống thay đổi cú pháp nhưng **không bảo vệ business semantics**.
+**SET c += $map** adds or updates properties by map key; null values delete properties. If the map contains **tenantId** or **roles**, parameterization blocks syntax tampering yet **does not protect business semantics**.
 
-### 12.1. Tạo map được phép ở tầng Java
+### 12.1. Construct the Allowed Map in Java
 
 ~~~java
 import java.util.HashMap;
@@ -726,14 +726,14 @@ public final class CustomerPatchMapper {
     public static Map<String, Object> allowedChanges(
             CustomerPatch patch) {
         if (patch == null) {
-            throw new IllegalArgumentException("Thiếu patch");
+            throw new IllegalArgumentException("Missing patch");
         }
         Map<String, Object> allowed = new HashMap<>();
 
         if (patch.displayName() != null) {
             String name = patch.displayName().trim();
             if (name.isBlank() || name.length() > 150) {
-                throw new IllegalArgumentException("Tên không hợp lệ");
+                throw new IllegalArgumentException("Invalid name");
             }
             allowed.put("displayName", name);
         }
@@ -742,20 +742,20 @@ public final class CustomerPatchMapper {
             String status = patch.status();
             if (!status.equals("ACTIVE")
                     && !status.equals("INACTIVE")) {
-                throw new IllegalArgumentException("Status không hợp lệ");
+                throw new IllegalArgumentException("Invalid status");
             }
             allowed.put("status", status);
         }
 
         if (allowed.isEmpty()) {
-            throw new IllegalArgumentException("Không có field cần sửa");
+            throw new IllegalArgumentException("No fields to update");
         }
         return Map.copyOf(allowed);
     }
 }
 ~~~
 
-Mẫu này quy ước null là **không thay đổi**. Nếu API cần xóa property, phải có thao tác remove riêng và kiểm tra quyền. Java record minh họa không phân biệt “field không xuất hiện trong JSON request” với “field được gửi có giá trị null”; một PATCH API thật cần DTO/presence tracking theo đúng contract.
+This example treats null as **no change**. If an API must clear properties, add an explicit removal flow with authorization checks. The illustrative Java record does not distinguish "field omitted in JSON" from "field explicitly sent as null"; a real PATCH API needs DTO presence tracking per contract.
 
 ~~~cypher
 MATCH (c:Customer {
@@ -768,7 +768,7 @@ RETURN c.customerId AS id,
        c.status AS status
 ~~~
 
-### 12.2. Managed write transaction qua Java Driver
+### 12.2. Managed Write Transaction via Java Driver
 
 ~~~java
 import java.util.Map;
@@ -816,32 +816,32 @@ public final class CustomerPatchWriter {
 }
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Câu query chỉ tìm node theo **tenant/business ID**, nhưng authorization trước đó vẫn bắt buộc.
-- **SET c += $patch** không thay toàn bộ property khác; nó khác **SET c = $patch**, có semantics thay tập properties nguy hiểm hơn.
-- Boolean trả về chỉ biểu diễn query trả một row, không chứng minh có field thực sự thay đổi hoặc write durability ở tất cả replica.
-- **executeWrite** có thể retry callback cho một số lỗi transient; không gửi email, tính phí hay increment ở hệ khác trong callback.
-- Nếu status thay đổi theo workflow, cần kiểm tra điều kiện trạng thái/phiên bản để tránh lost update.
+- The query scopes by **tenant and business ID**, yet upstream authorization remains mandatory.
+- **SET c += $patch** leaves other properties intact, unlike **SET c = $patch**, which carries far riskier full-replacement semantics.
+- The returned boolean indicates only whether a row came back, not whether any property actually changed or replicated across all cluster followers.
+- **executeWrite** may retry the callback on transient errors; never send emails, bill customers, or increment external stores inside the callback.
+- If `status` follows workflow transitions, enforce state/version guards to avoid lost updates.
 
-### 12.3. Ownership của các property cần rõ ràng
+### 12.3. Property Ownership Must Be Explicit
 
-| Property | Ai được ghi? | Có cho PATCH chung? |
+| Property | Who Can Write? | Allow in Generic PATCH? |
 | --- | --- | --- |
-| **tenantId** | Identity/tenant boundary lúc tạo | Không |
-| **customerId** | Hệ cấp business ID | Không |
-| **displayName** | User có quyền sửa hồ sơ | Có, sau validation |
-| **status** | Workflow/business role | Có điều kiện |
-| **roles/isAdmin** | Hệ phân quyền | Không |
-| **createdAt** | Server khi tạo | Không |
-| **updatedAt** | Server khi ghi | Không nhận tự do từ client |
-| **lastPaymentStatus** | Billing workflow | Không |
+| **tenantId** | Identity/tenant boundary at creation | No |
+| **customerId** | Business-ID issuer | No |
+| **displayName** | User authorized to edit profile | Yes, after validation |
+| **status** | Workflow / business role | Conditionally |
+| **roles/isAdmin** | Authorization service | No |
+| **createdAt** | Server at creation | No |
+| **updatedAt** | Server on write | Never accept arbitrarily from client |
+| **lastPaymentStatus** | Billing workflow | No |
 
-Một allowlist cố định cho mọi user vẫn có thể quá rộng. Cần kết hợp quyền và trạng thái nghiệp vụ, ví dụ chỉ quản trị viên được vô hiệu hóa một tài khoản. Nếu nhiều writer cùng cập nhật, dùng transaction/condition và version phù hợp.
+One static allowlist for all users may still be overly permissive. Combine role permissions and business state—for example, allowing only administrators to deactivate an account. Use conditional transactions and versions under concurrent writers.
 
-## 13. Query builder an toàn: cấu trúc hữu hạn, giá trị luôn bind
+## 13. Safe Query Builder: Finite Structure, Always-Bound Values
 
-Giả sử UI cho lọc theo **status/displayName** và sort theo **createdAt DESC/displayName ASC**. Có thể xây query từ các **constant fragments do server kiểm soát**:
+Suppose the UI filters by **status** or **displayName** and sorts by **createdAt DESC** or **displayName ASC**. You can assemble queries strictly from **server-owned constant fragments**:
 
 ~~~java
 public enum SearchField {
@@ -878,48 +878,48 @@ public final class SafeCustomerCypher {
 }
 ~~~
 
-**Điểm khác biệt với nối chuỗi nguy hiểm:** predicate/order chỉ có thể là các literal hard-code trong switch; không có raw requestFieldName, raw sort expression hoặc tên relation từ HTTP đi thẳng vào query text. Tất cả dữ liệu được bind như **$value/$tenantId/$limit**.
+**Why this differs from unsafe concatenation:** predicates and orderings can only come from hardcoded literals in `switch` branches; zero raw `requestFieldName`, raw sort expression, or HTTP relation names ever enter query text. All values bind through **$value/$tenantId/$limit**.
 
-Mẫu này cần review các tổ hợp và index. Nếu chỉ có hai-ba kiểu query, template tĩnh trọn câu có thể dễ audit hơn.
+Still review every combination and supporting index. When only two or three query shapes exist, complete static templates are even easier to audit.
 
-### 13.1. API request nên được giới hạn kiểu
+### 13.1. Request Contracts Should Be Strongly Typed
 
 ~~~text
 CustomerSearchRequest
   filterField   = STATUS | DISPLAY_NAME
-  filterValue   = String được validate theo field
+  filterValue   = String validated per field
   sort          = RECENT_FIRST | NAME_A_TO_Z
   pageSize      = 1..100
-  tenantId      = lấy từ security context
+  tenantId      = derived from security context
 ~~~
 
-Hợp đồng này **không** cho client gửi RETURN clause, WHERE expression, relationship pattern, tên procedure hoặc Cypher text tùy ý. Input enum lạ được từ chối theo validation.
+This contract **never** accepts arbitrary `RETURN` clauses, `WHERE` expressions, relationship patterns, procedure names, or raw Cypher text. Unknown enum inputs fail validation immediately.
 
-## 14. Không biến parameter thành đoạn Cypher được thực thi
+## 14. Never Turn a Parameter into Executed Cypher
 
-Một số ứng dụng/extension có khả năng chạy Cypher được cung cấp dưới dạng string. Mô hình nguy hiểm:
+Some extensions/procedures execute Cypher passed as a string. A dangerous flow:
 
 ~~~text
-HTTP client gửi queryText
-    -> Java bind queryText như parameter
-    -> Procedure/extension thực thi queryText như Cypher mới
+HTTP client sends queryText
+    -> Java binds queryText as a parameter
+    -> Procedure/extension executes queryText as new Cypher
 ~~~
 
-**Bind queryText không làm query của client an toàn** nếu cuối cùng procedure vẫn parse và chạy nội dung đó như lệnh. Đây là ranh giới giữa **dữ liệu** và **mã thực thi**.
+**Binding `queryText` does not make client queries safe** if a procedure parses and runs that string as commands. That crosses the boundary between **data** and **executable code**.
 
-Nguyên tắc:
+Principles:
 
-- Không mở endpoint nhận raw Cypher từ người dùng cuối trừ môi trường quản trị chuyên biệt với sandbox/quyền/quota/audit tương ứng.
-- Không cho client chọn tùy ý procedure, function, tên database hoặc file/network destination.
-- Nếu cần báo cáo tùy biến, thiết kế **DSL giới hạn** gồm filter enum, operator enum, sort enum, pageSize, graph pattern được phép.
-- Không lấy query string từ Redis/document chưa tin cậy rồi thực thi bằng tài khoản Neo4j có quyền ghi.
-- Chỉ kết hợp các fragment đã được server kiểm soát; dữ liệu vẫn truyền qua parameter.
+- Never expose an endpoint accepting raw Cypher from end users except dedicated admin consoles with strict sandboxing, privileges, quotas, and audits.
+- Never let clients freely choose procedures, functions, database names, or file/network targets.
+- If customizable reporting is needed, build a **constrained DSL** using filter enums, operator enums, sort enums, page sizes, and permitted graph patterns.
+- Never pull query strings from untrusted Redis/documents and execute them under a write-capable Neo4j account.
+- Combine only server-owned fragments; keep data bound as parameters.
 
-## 15. Index, constraint và query plan: an toàn không có nghĩa hiệu quả
+## 15. Indexes, Constraints, and Query Plans: Safe Does Not Automatically Mean Fast
 
-Parameterization giúp giữ cấu trúc query nhưng không tự sinh index. Neo4j vẫn có thể phải scan nhiều node hoặc duyệt nhiều relationship.
+Parameterization preserves query structure, yet creates no indexes. Neo4j may still scan many nodes or traverse huge relationship sets.
 
-Truy vấn:
+This query:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -929,7 +929,7 @@ MATCH (c:Customer {
 RETURN c
 ~~~
 
-có thể được hỗ trợ bởi constraint:
+is backed well by:
 
 ~~~cypher
 CREATE CONSTRAINT customer_tenant_key IF NOT EXISTS
@@ -937,7 +937,7 @@ FOR (c:Customer)
 REQUIRE (c.tenantId, c.customerId) IS UNIQUE
 ~~~
 
-Với tìm kiếm theo status và createdAt, cân nhắc index theo workload thực:
+For status and creation-time searches, add indexes matched to real workloads:
 
 ~~~cypher
 CREATE INDEX customer_tenant_status IF NOT EXISTS
@@ -951,9 +951,9 @@ FOR (c:Customer)
 ON (c.tenantId, c.createdAt)
 ~~~
 
-**Index có chi phí** dung lượng và write/update; không tạo index cho mọi property chỉ vì UI có thể chọn nó. Mục tiêu là phục vụ access pattern đã được chấp nhận.
+**Indexes cost** storage and write/update overhead; never index every property merely because the UI allows filtering on it. Support approved access patterns.
 
-### 15.1. EXPLAIN và PROFILE query shapes
+### 15.1. EXPLAIN and PROFILE on Query Shapes
 
 ~~~cypher
 EXPLAIN
@@ -964,29 +964,29 @@ ORDER BY c.customerId ASC
 LIMIT $limit
 ~~~
 
-**EXPLAIN** xem kế hoạch mà không thực thi truy vấn như PROFILE; **PROFILE** thực thi và cung cấp số liệu thực tế. Khi đánh giá, xem index seek/scan, row cardinality, sort, expand, memory và latency trên dữ liệu có độ phân bố gần production.
+**EXPLAIN** shows the plan without executing the query like `PROFILE`; **PROFILE** executes the query and reports actual counts. Inspect index seeks/scans, row cardinality, sorts, expansions, memory, and latency on datasets reflecting production distributions.
 
-Để chạy query chứa parameter trong Neo4j Browser/công cụ kiểm thử, cần khai báo giá trị parameter theo công cụ. Không coi một kế hoạch trên graph trống là bằng chứng query nhanh trên hàng triệu node.
+To run parameterized queries in Neo4j Browser or testing tools, declare parameter values per the tool's syntax. Never treat a plan on an empty graph as proof of speed across millions of nodes.
 
-### 15.2. Query shape thay đổi quá nhiều có thể ảnh hưởng plan cache
+### 15.2. Excessive Query Shape Variants Affect Plan Caching
 
-Nếu Java nối giá trị vào query text, mỗi giá trị có thể tạo một đoạn Cypher khác, làm parse/plan và quan sát khó hơn. Với query tĩnh dùng **$tenantId/$id/$status**, text không đổi khi value thay.
+When Java concatenates values into query text, each distinct value generates a separate Cypher string, complicating parsing, plan caching, and observability. With static queries using **$tenantId/$id/$status**, the text remains stable across inputs.
 
-Tuy nhiên, **query text ổn định không bảo đảm planner luôn dùng cùng index/plan**: schema, thống kê, version và tham số runtime có thể ảnh hưởng. Không hy sinh allowlist để giảm số query shape bằng cách chèn raw expression.
+Still, **stable query text does not guarantee identical plans/indexes forever**: schema changes, statistics, server versions, and runtime parameters all influence planning. Never abandon allowlists just to reduce template count by injecting raw expressions.
 
-## 16. Transaction, retry và kết quả ghi chưa rõ
+## 16. Transactions, Retries, and Unknown Write Outcomes
 
-Neo4j Java Driver có managed transactions qua **Session.executeRead/executeWrite**. Driver có thể retry callback khi gặp một số lỗi transient theo chính sách cấu hình.
+The Neo4j Java Driver provides managed transactions via **Session.executeRead/executeWrite**. The driver may retry callbacks on transient errors per configuration.
 
-Điều này đặc biệt quan trọng với:
+This matters especially for:
 
-- **MERGE** tạo node/relationship theo khóa nghiệp vụ.
-- **SET += $patch** cập nhật property.
-- **SET n.counter = n.counter + 1** hoặc side effect không idempotent.
-- Gọi hệ ngoài như Redis, thanh toán, email, message broker trong callback.
+- **MERGE** creating nodes/relationships by business key.
+- **SET += $patch** updating properties.
+- **SET n.counter = n.counter + 1** or other non-idempotent side effects.
+- Calling external systems like Redis, payment gateways, email, or message brokers inside the callback.
 
 ~~~java
-// KHÔNG AN TOÀN: callback có thể được chạy hơn một lần.
+// UNSAFE: callback may run more than once.
 session.executeWrite(tx -> {
     tx.run(
         "MERGE (c:Customer {tenantId:$tenantId, customerId:$id})",
@@ -994,14 +994,14 @@ session.executeWrite(tx -> {
             "tenantId", tenantId, "id", id
         )
     ).consume();
-    sendWelcomeEmail(); // Không rollback cùng Neo4j transaction.
+    sendWelcomeEmail(); // Does not roll back with the Neo4j transaction.
     return null;
 });
 ~~~
 
-Đừng gửi email từ callback có thể bị retry. Có thể phát sự kiện sau khi transaction hoàn tất; nếu cần bảo đảm không bỏ sót giữa commit DB và publish, dùng outbox/workflow có idempotency.
+Never send emails inside a retryable callback. Emit events after transaction completion; when DB commits and publishing must not drift apart, use an idempotent outbox workflow.
 
-### 16.1. MERGE không thay thế uniqueness constraint
+### 16.1. MERGE Does Not Replace Uniqueness Constraints
 
 ~~~cypher
 MERGE (c:Customer {
@@ -1012,26 +1012,26 @@ ON CREATE SET c.displayName = $displayName
 RETURN c.customerId AS id
 ~~~
 
-Khi có nhiều writer, **constraint duy nhất theo (tenantId, customerId)** giúp bảo vệ business key. Cần quyết định behavior khi node đã tồn tại, dữ liệu do attempt trước tạo và kết quả commit chưa rõ.
+Under concurrent writers, **a unique constraint on `(tenantId, customerId)`** guards the business key. Specify how to handle already-existing nodes, data written by prior attempts, and uncertain commit outcomes.
 
-**Sau timeout ghi**, client có thể không biết transaction đã commit hay chưa. Retry với ID mới mỗi lần có thể tạo dữ liệu trùng nghiệp vụ. Giữ **operationId/biz key** ổn định và đối soát trạng thái trước khi lặp thao tác không idempotent.
+**After a write timeout**, the client may not know whether the transaction committed. Retrying with a fresh generated ID on every attempt creates business duplicates. Keep **operationId/business key** stable and reconcile state before repeating non-idempotent operations.
 
-### 16.2. Không retry lỗi cú pháp hoặc authorization
+### 16.2. Do Not Retry Syntax or Authorization Errors
 
-| Loại lỗi | Hướng xử lý |
+| Error Category | Handling |
 | --- | --- |
-| Query sai cú pháp hoặc thiếu parameter | Sửa mã/validation; không retry vô hạn |
-| Constraint violation | Xử lý duplicate/conflict hoặc đối soát attempt cũ |
-| Authentication/authorization DB | Sửa credential/quyền/cấu hình |
-| Transient failure phù hợp với policy | Retry có giới hạn do driver khi callback an toàn |
-| Timeout, commit outcome không rõ | Đối soát business ID/operationId |
-| Query chậm do traversal bùng nổ | Sửa data modeling, index, giới hạn độ sâu/cardinality |
+| Invalid Cypher syntax or missing parameter | Fix code/validation; never retry infinitely |
+| Constraint violation | Handle duplicate/conflict or reconcile prior attempt |
+| DB authentication/authorization failure | Fix credentials/privileges/config |
+| Policy-eligible transient failure | Bounded driver retry when callback is retry-safe |
+| Timeout with unknown commit outcome | Reconcile via business ID / `operationId` |
+| Slow query from exploding traversal | Fix data model, indexes, depth/cardinality bounds |
 
-Không bọc thêm nhiều lớp retry ở Spring/service/gateway mà không kiểm soát tổng attempt, deadline và tải lên Neo4j.
+Never wrap driver retries inside multiple outer retry loops across Spring, services, and gateways without bounding total attempts, deadlines, and Neo4j load.
 
-## 17. Tenant isolation là ranh giới truy cập, không phải một parameter tự bảo vệ
+## 17. Tenant Isolation Is an Access Boundary, Not a Self-Enforcing Parameter
 
-Một graph có thể lưu nhiều tổ chức trong cùng database. Lọc node đầu vào theo tenant không tự chứng minh mọi đường traversal đều ở tenant đó.
+A single graph can hold multiple organizations in one database. Filtering the starting node by tenant does not prove an entire traversal stayed inside that tenant.
 
 ~~~cypher
 MATCH (u:User {
@@ -1044,46 +1044,46 @@ RETURN c.courseId AS id
 LIMIT $limit
 ~~~
 
-Ở query này, **User** và **Course** được lọc theo tenant. Nếu dùng path biến độ dài, còn phải kiểm soát node/relationship trung gian hoặc thiết kế invariant topology ở đường ghi.
+Here both **User** and **Course** filter by tenant. On variable-length paths, you must also guard intermediate nodes/relationships or enforce topology invariants on writes.
 
-### 17.1. Parameter không xác định quyền của HTTP user
+### 17.1. A Parameter Does Not Verify the HTTP User's Permissions
 
 ~~~text
 GET /orgs/org-B/customers/cust-42
-Authenticated user: thuộc org-A
+Authenticated user: belongs to org-A
 ~~~
 
-Ứng dụng có thể bind **tenantId = org-B** hợp lệ về cú pháp. Nếu thiếu membership/authorization, query vẫn có thể trả dữ liệu org-B. Luồng an toàn:
+The app could syntactically bind **tenantId = org-B**. Without membership/authorization checks, the query returns org-B data. Safe flow:
 
 ~~~mermaid
 flowchart TD
-    A["Request có user và route orgId"] --> B["Authentication"]
-    B --> C{"Authorization: có quyền vào orgId?"}
-    C -- "Không" --> F["Trả lỗi trước khi query"]
-    C -- "Có" --> D["Validate filter/sort/size"]
-    D --> E["Chọn query template hoặc allowlist"]
-    E --> G["Bind $tenantId và dữ liệu"]
+    A["Request with user and route orgId"] --> B["Authentication"]
+    B --> C{"Authorization: allowed in orgId?"}
+    C -- "No" --> F["Reject before querying"]
+    C -- "Yes" --> D["Validate filter/sort/size"]
+    D --> E["Pick template or allowlisted shape"]
+    E --> G["Bind $tenantId and values"]
     G --> H["Neo4j executeRead/executeWrite"]
 ~~~
 
-**Label không phải tenant boundary.** Tạo label khác nhau cho từng tenant có thể làm quản lý schema, index, token và quyền phức tạp. Với yêu cầu cách ly mạnh, cân nhắc database/deployment phân tách và permission phù hợp phiên bản/edition; không chỉ dựa vào ID khó đoán.
+**Labels are not tenant boundaries.** Creating per-tenant labels complicates schemas, indexes, tokens, and permissions. For strong isolation, consider separate databases/deployments and edition-appropriate privileges rather than relying on hard-to-guess IDs.
 
-## 18. Một API end-to-end: tìm khách hàng theo trạng thái và sort
+## 18. End-to-End API: Searching Customers by Status and Sort
 
-Giả sử request:
+Suppose a request arrives:
 
 ~~~text
 GET /customers?status=ACTIVE&sort=RECENT_FIRST&limit=25
 ~~~
 
-Hợp đồng xử lý:
+Processing contract:
 
-1. Xác thực user, xác định tenantId trong security context.
-2. Validate status, sort enum và limit từ 1 tới 100.
-3. Chọn query text tĩnh theo sort.
-4. Bind tenantId, status và limit.
-5. Thực thi **executeRead** trong session được đóng sau khi xử lý kết quả.
-6. Trả DTO cần thiết, không trả raw node chứa thuộc tính nội bộ.
+1. Authenticate user and resolve `tenantId` from the security context.
+2. Validate `status`, `sort` enum, and `limit` between 1 and 100.
+3. Select static query text based on `sort`.
+4. Bind `tenantId`, `status`, and `limit`.
+5. Run **executeRead** inside a session closed after mapping results.
+6. Return minimal DTOs without exposing raw nodes holding internal fields.
 
 ~~~java
 import java.util.List;
@@ -1127,14 +1127,14 @@ public final class CustomerSearchService {
 
         if (authorizedTenantId == null
                 || authorizedTenantId.isBlank()) {
-            throw new IllegalArgumentException("Tenant chưa xác thực");
+            throw new IllegalArgumentException("Unauthenticated tenant");
         }
         if (!"ACTIVE".equals(status)
                 && !"INACTIVE".equals(status)) {
-            throw new IllegalArgumentException("Status không hợp lệ");
+            throw new IllegalArgumentException("Invalid status");
         }
         if (sort == null || limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("Sort/limit không hợp lệ");
+            throw new IllegalArgumentException("Invalid sort/limit");
         }
 
         String query = switch (sort) {
@@ -1160,64 +1160,64 @@ public final class CustomerSearchService {
 }
 ~~~
 
-**Phần bên ngoài phải triển khai:** authorization tenant, cấu hình database/session, deadline/timeout, metrics và HTTP DTO. Method nhận **authorizedTenantId** không tự chứng minh caller đã xác thực; cần test ở entrypoint.
+**Surrounding layers must implement:** tenant authorization, database/session configuration, deadlines/timeouts, metrics, and HTTP DTO mapping. Accepting **authorizedTenantId** as a parameter does not prove the caller was verified; enforce and test that at the entrypoint.
 
-Điểm mạnh của ví dụ:
+Strengths of this example:
 
-- Hai **query shape tĩnh**; không nối raw input.
-- **status và tenantId** luôn là parameter.
-- **limit** có hard bound.
-- Trả DTO hai field thay vì raw node có property nhạy cảm.
-- Có tie-breaker customerId để sort xác định.
-- Result được tiêu thụ trong callback trước khi đóng Session.
+- Two **static query shapes**; zero concatenation of raw inputs.
+- **status and tenantId** are always parameters.
+- **limit** has a hard upper bound.
+- Returns a two-field DTO rather than raw nodes with sensitive properties.
+- Uses `customerId` as a tie-breaker for deterministic sorting.
+- Consumes results inside the callback before closing `Session`.
 
-## 19. Observability: truy vấn động không được là “hộp đen”
+## 19. Observability: Dynamic Queries Must Not Be a "Black Box"
 
-| Metric/log field | Câu hỏi |
+| Metric / Log Field | Question |
 | --- | --- |
-| **query_shape** | Template CUSTOMER_BY_STATUS_RECENT hay NAME_ASC? |
-| **result_count** | Có đúng trần số row? |
-| **query_latency p50/p95/p99** | Filter/sort/traversal nào làm tail latency cao? |
-| **db_error_code/category** | Syntax, constraint, timeout hay transient? |
-| **retry_attempts** | Driver/service có bão retry không? |
-| **db_hits/rows/expand** khi profiling | Có scan/traverse bất thường không? |
-| **page_size** | API có nhận giới hạn quá lớn? |
-| **validation_rejection** | Có request chọn field/label/relation ngoài allowlist? |
-| **tenant_scope_violation** | Authorization có chặn đúng truy cập chéo tenant? |
-| **plan/cache behavior** | Có quá nhiều query shape do dynamic text? |
+| **query_shape** | Template `CUSTOMER_BY_STATUS_RECENT` or `NAME_ASC`? |
+| **result_count** | Respecting row caps? |
+| **query_latency p50/p95/p99** | Which filter/sort/traversal drives tail latency? |
+| **db_error_code/category** | Syntax, constraint, timeout, or transient? |
+| **retry_attempts** | Are driver/service retries storming? |
+| **db_hits/rows/expand** during profiling | Unexpected scans or traversals? |
+| **page_size** | Are API callers requesting excessive limits? |
+| **validation_rejection** | Are requests picking disallowed fields/labels/relations? |
+| **tenant_scope_violation** | Is authorization blocking cross-tenant attempts? |
+| **plan/cache behavior** | Too many query shapes from dynamic text? |
 
-**Không log raw query kèm toàn bộ parameter nhạy cảm**. Parameter có thể chứa email, tên, định danh. Ưu tiên log **queryShape ID** ít biến thể, traceId, duration, result count, error category. Nếu cần log giá trị để chẩn đoán, dùng cơ chế che thông tin, hạn chế quyền truy cập và retention.
+**Never log raw queries alongside sensitive parameter values**. Parameters can contain emails, names, and identifiers. Log low-cardinality **queryShape IDs**, `traceId`, duration, result counts, and error categories. When diagnostic values must be logged, mask them and restrict access and retention.
 
-Không dùng customerId, tenantId, raw Cypher hoặc payload tùy ý làm metric label không giới hạn vì cardinality tăng rất lớn.
+Never attach `customerId`, `tenantId`, raw Cypher, or arbitrary payloads as unbounded metric labels, which cause cardinality explosions.
 
-## 20. Kiểm thử parameterization và allowlist
+## 20. Testing Parameterization and Allowlists
 
-Unit test có thể bảo đảm query catalog chỉ trả về template đúng; integration test với Neo4j thật mới xác minh cú pháp Cypher, constraint, index, quyền và trạng thái graph.
+Unit tests confirm the query catalog returns only approved templates; real Neo4j integration tests verify Cypher syntax, constraints, indexes, permissions, and graph state.
 
-### 20.1. Các trường hợp tối thiểu
+### 20.1. Minimum Test Cases
 
-| Input/điều kiện | Kỳ vọng |
+| Input / Condition | Expected Behavior |
 | --- | --- |
-| displayName = **O'Reilly** | Không lỗi syntax chỉ vì nháy đơn |
-| Input chứa dấu ngoặc/ký tự giống Cypher | Được coi là **giá trị**, không đổi cấu trúc query |
-| Customer ID dài quá chính sách | Bị validator từ chối |
-| entity kind = CUSTOMER | Chọn template Customer đã review |
-| entity kind ngoài enum | Từ chối trước khi gọi Neo4j |
-| relation type ngoài enum | Không tạo query động tùy ý |
-| sort = RECENT_FIRST | Chọn ORDER BY hợp lệ đã duyệt |
-| sort = raw expression | Không có API nhận biểu thức đó |
-| pageSize = 0, -1, 100000 | Bị từ chối |
-| tenantId của user khác | Authorization từ chối trước DB |
-| $statuses là danh sách hợp lệ | Bind list đúng kiểu |
-| PATCH có **isAdmin/tenantId** | Không sửa các property này |
-| PATCH chứa null | Hành vi bỏ qua/xóa rõ theo contract |
-| Unique constraint | Đối chiếu behavior concurrent create |
-| Commit timeout/driver retry | Side effect ngoài DB không bị gửi hai lần do callback |
-| Cú pháp dynamic label/type theo version | Parser, index plan và quyền được kiểm chứng thực |
-| Graph traversal sâu | Bị giới hạn độ sâu, deadline và concurrency |
-| Regex/filter phức tạp | Không vượt giới hạn chiều dài/chi phí cho phép |
+| `displayName = O'Reilly` | No syntax failure from single quote |
+| Input containing braces or Cypher-like tokens | Treated strictly as **value**, never changes query structure |
+| Customer ID exceeding length policy | Rejected by validator |
+| `entity kind = CUSTOMER` | Picks reviewed Customer template |
+| `entity kind` outside enum | Rejected before hitting Neo4j |
+| `relation type` outside enum | No arbitrary dynamic query built |
+| `sort = RECENT_FIRST` | Picks approved `ORDER BY` template |
+| `sort = raw expression` | No API accepts raw expressions |
+| `pageSize = 0, -1, 100000` | Rejected |
+| `tenantId` belonging to another user | Authorization blocks before DB |
+| `$statuses` valid list | Bound with proper list type |
+| PATCH containing `isAdmin`/`tenantId` | Protected properties stay untouched |
+| PATCH containing null | Skip/delete behavior matches contract |
+| Unique constraint | Concurrent create behavior verified |
+| Commit timeout / driver retry | External side effects not fired twice on callback retry |
+| Version-specific dynamic label/type syntax | Parser, index plan, and permissions verified |
+| Deep graph traversal | Bounded by depth, deadline, and concurrency |
+| Complex regex/filter | Bounded length/cost |
 
-### 20.2. Unit test catalog không nhận raw string
+### 20.2. Unit Testing a Catalog That Rejects Raw Strings
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1253,38 +1253,38 @@ class GraphQueryCatalogTest {
 }
 ~~~
 
-Unit test này **không thực thi Cypher**, không chứng minh quyền tenant hay hiệu quả index. Nhưng nó giúp ngăn regression như chuyển enum/template sang query text nhận trực tiếp từ HTTP.
+This unit test **does not execute Cypher** and does not prove tenant isolation or index efficiency. Still, it catches regressions such as replacing an enum/template lookup with raw HTTP strings.
 
-### 20.3. Integration test với Neo4j
+### 20.3. Integration Testing Against Neo4j
 
-Một bài test có thể:
+A test suite should:
 
-1. Dùng Neo4j test instance/cluster phiên bản phù hợp, tạo constraint/index cần thiết.
-2. Tạo Customer của **org-A** có **displayName = "O'Reilly"**, cùng một Customer của **org-B** có customerId giống nhưng tên khác.
-3. Gọi query parameter hóa qua Java Driver, xác minh đúng ID và đúng tenant.
-4. Bind chuỗi có ký tự giống Cypher như dữ liệu đầu vào; khẳng định graph **không bị thay đổi ngoài dự định**.
-5. Kiểm tra các sort enum trả đúng thứ tự, kể cả khi nhiều record trùng giá trị sort.
-6. Truyền label/relation/sort lạ, xác nhận request bị từ chối trước query.
-7. Gọi PATCH chỉ cho displayName/status; xác nhận tenantId, customerId và field nội bộ không đổi.
-8. Chạy query trên graph đủ lớn để kiểm tra LIMIT, depth, index/plan và latency.
-9. Chạy hai writer cùng MERGE/create với constraint, quan sát conflict semantics.
-10. Mô phỏng lỗi network/timeout trong môi trường test để xác nhận operationId ổn định và callback không thực hiện side effect ngoài DB.
+1. Use a version-matched Neo4j test instance/cluster with required constraints and indexes deployed.
+2. Seed a Customer in **org-A** with **displayName = "O'Reilly"** and a Customer in **org-B** with the same `customerId` and another name.
+3. Call parameterized queries via the Java Driver, verifying exact ID and tenant matching.
+4. Bind Cypher-like strings as input data; assert the graph **was not altered unexpectedly**.
+5. Verify sort enums produce deterministic ordering even on tied sort values.
+6. Pass unknown labels/relations/sorts and confirm rejection before hitting the DB.
+7. Call PATCH allowing only `displayName`/`status`; verify `tenantId`, `customerId`, and internal fields remain unchanged.
+8. Run queries on a sufficiently large graph to verify `LIMIT`, depth, index/plans, and latency.
+9. Race two writers doing `MERGE`/create with a constraint to observe conflict semantics.
+10. Simulate network/timeout faults in test environments to confirm stable `operationId`s and callback side-effect safety.
 
-Không thử injection hoặc fault injection phá hoại trên graph production. Test phải có dữ liệu và credential riêng, cùng cleanup theo phạm vi.
+Never run injection or destructive fault tests against production graphs. Isolate test data, credentials, and scoped cleanup.
 
-### 20.4. Test một giá trị có dấu nháy
+### 20.4. Testing Values Containing Apostrophes
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
 class CustomerLookupIntegrationTest {
-    // Driver và dữ liệu được khởi tạo qua test fixture.
+    // Driver and seed data initialized by test fixture.
     CustomerLookup lookup;
 
     @Test
     void apostropheRemainsAValue() {
-        // Fixture tạo cust-01 của org-A với tên O'Reilly.
+        // Fixture creates cust-01 in org-A named O'Reilly.
         var found = lookup.find("org-A", "cust-01");
         assertTrue(found.isPresent());
         assertEquals("O'Reilly", found.orElseThrow().displayName());
@@ -1292,128 +1292,128 @@ class CustomerLookupIntegrationTest {
 }
 ~~~
 
-Đây là **fragment định hướng test**, cần fixture/injection để chạy độc lập. Khi viết test thật, có thể sử dụng Testcontainers Neo4j hoặc Neo4j test infrastructure của dự án. Đoạn test chứng minh round-trip dữ liệu có dấu nháy; cần thêm test gửi input đó trực tiếp qua method tìm theo tên, và test từ chối truy cập khác tenant.
+This is a **test-oriented fragment** requiring fixture/injection to run standalone. In real suites, use Testcontainers Neo4j or your project's Neo4j harness. It verifies round-tripping apostrophe data; add tests querying directly by name with apostrophes and rejecting cross-tenant lookups.
 
-### 20.5. Kiểm tra “không thay đổi graph” như thế nào?
+### 20.5. How to Verify "The Graph Did Not Change"
 
-Với các case input đặc biệt, không chỉ assert query trả về đúng số hàng. Hãy xác minh **trước/sau**:
+For adversarial inputs, do not merely assert query return counts. Verify **before and after**:
 
-- Số node **Customer/Course** không tăng ngoài thao tác được cho phép.
-- Không có relationship loại lạ được tạo hoặc xóa.
-- Các property như **tenantId**, **roles**, **isAdmin** không bị sửa.
-- Dữ liệu tenant khác giữ nguyên.
-- Log/audit chỉ ghi query shape và thông tin an toàn, không lộ chuỗi nhạy cảm.
+- `Customer`/`Course` node counts did not grow outside allowed operations.
+- No unexpected relationships were created or deleted.
+- Properties such as **tenantId**, **roles**, and **isAdmin** stayed intact.
+- Other tenants' data remained untouched.
+- Logs/audits recorded only query shapes and safe metadata without leaking sensitive strings.
 
-Test nên chạy với credential tương tự quyền của service production, **không chỉ tài khoản admin**. Tài khoản admin có thể che lỗi permission và làm tác động của query sai trở nên nguy hiểm hơn.
+Run tests using credentials matching production service privileges, **not solely admin accounts**. Admin credentials can mask permission gaps and magnify the blast radius of bad queries.
 
-## 21. Checklist code review cho truy vấn Cypher động
+## 21. Code Review Checklist for Dynamic Cypher Queries
 
-Trước khi merge một API dùng Neo4j, kiểm tra:
+Before merging an API backed by Neo4j, check:
 
-- **Tất cả dữ liệu do người dùng cung cấp** đã được bind qua parameter chưa?
-- Có đoạn nối query text từ tên field, label, type, sort hay procedure do HTTP gửi không?
-- Nếu cần query shape động, fragment có phải hằng số từ **enum/allowlist** không?
-- Các trường hợp enum không hỗ trợ có bị từ chối rõ ràng không?
-- Giá trị list/map có giới hạn size, null và kiểu không?
-- Với **SET n += $patch**, map có được tạo lại từ tập field **được phép ghi** không?
-- Có phân biệt PATCH field thiếu, null và xóa property không?
-- **tenantId** có đến từ security context đã xác thực/ủy quyền không?
-- Graph pattern có kiểm tra tenant trên node đích và các node trung gian cần thiết không?
-- LIMIT, SKIP, path depth, fan-out, query deadline và concurrency có trần không?
-- Các sort/filter có index hoặc kế hoạch truy vấn chấp nhận được không?
-- Có constraint cho business key/uniqueness và idempotency của thao tác ghi không?
-- **executeWrite** callback có gọi side effect ngoài Neo4j không?
-- Có phân loại lỗi cú pháp, validation, constraint, transient và unknown outcome không?
-- Có integration test input bất thường trên Neo4j phiên bản đúng không?
-- Có log query shape ID thay vì toàn raw parameter hoặc dữ liệu cá nhân không?
+- Have **all user-supplied values** been bound via parameters?
+- Is any query text assembled from HTTP-supplied field names, labels, types, sorts, or procedures?
+- When query shapes vary, do fragments come strictly from **enums/allowlists**?
+- Are unsupported enum inputs explicitly rejected?
+- Are lists and maps bounded by size, nulls, and expected types?
+- With **SET n += $patch**, is the map reconstructed strictly from **writable allowlisted properties**?
+- Does PATCH clearly distinguish omitted fields, nulls, and property removal?
+- Does **tenantId** come from an authenticated/authorized security context?
+- Do graph patterns enforce tenant checks on target nodes and needed intermediate nodes?
+- Are `LIMIT`, `SKIP`, path depth, fan-out, deadlines, and concurrency capped?
+- Do sorts/filters have acceptable indexes or execution plans?
+- Are business keys backed by unique constraints and write operations idempotent?
+- Are **executeWrite** callbacks free of external non-Neo4j side effects?
+- Are syntax, validation, constraint, transient, and unknown-outcome errors classified cleanly?
+- Are integration tests run with adversarial inputs on the target Neo4j version?
+- Do logs capture query shape IDs rather than full raw parameters or personal data?
 
-## 22. Những hiểu lầm thường gặp
+## 22. Common Misconceptions
 
-**“Cypher parameter chỉ là cách viết ngắn hơn của nối chuỗi.”** Sai. Parameter tách dữ liệu khỏi query structure và cho driver/database xử lý type binding.
+**"Cypher parameters are just shorthand for string concatenation."** False. Parameters separate data from query structure and let the driver/database handle typed binding.
 
-**“Escape dấu nháy là đủ an toàn.”** Không đủ. Dùng parameter cho value; structure/authorization phải được kiểm soát riêng.
+**"Escaping quotes is safe enough."** Insufficient. Always bind values as parameters; govern structure and authorization separately.
 
-**“Mọi phần Cypher đều thay được bằng $parameter.”** Không. Giá trị và cú pháp/query structure khác nhau. Một số phiên bản Neo4j hỗ trợ dynamic label/type, nhưng cần cú pháp/version và chính sách riêng.
+**"Every part of Cypher can be replaced with `$parameter`."** False. Values differ from syntax and query structure. Certain Neo4j versions support dynamic labels/types under dedicated syntax, versions, and policies.
 
-**“ORDER BY c.createdAt $direction sẽ hiểu direction là DESC.”** Sai. Chọn direction từ enum/template hoặc cấu trúc hợp lệ của server.
+**"ORDER BY c.createdAt `$direction` understands `DESC`."** False. Select sort direction from enums/templates or valid server structures.
 
-**“SET c += $patch không thể sửa field nhạy cảm vì patch đã parameter hóa.”** Sai. Map vẫn có thể chứa field ngoài quyền.
+**"SET c += `$patch` cannot touch sensitive fields because `$patch` is parameterized."** False. The map can still contain unauthorized keys.
 
-**“Người dùng chọn nhãn bất kỳ vẫn an toàn vì không có DELETE.”** Sai. Label có thể mở rộng phạm vi đọc, làm lộ dữ liệu và thay đổi query plan.
+**"Letting users pick any label is safe as long as there is no `DELETE`."** False. Labels widen read scope, leak data, and change query plans.
 
-**“Có tenantId trong WHERE là đủ bảo vệ mọi traversal.”** Không. Cần authorization và kiểm soát graph path, node/relationship liên quan.
+**"Having `tenantId` in `WHERE` protects every traversal."** Insufficient. You need authorization and path-wide control over involved nodes and relationships.
 
-**“LIMIT 50 nghĩa là graph chỉ duyệt tối đa 50 cạnh.”** Sai. Engine có thể mở rộng nhiều path trước khi có 50 kết quả.
+**"`LIMIT 50` means the graph traverses at most 50 edges."** False. The engine may expand vast numbers of paths before emitting 50 results.
 
-**“Bind SKIP nghĩa là offset sâu sẽ chạy nhanh.”** Sai. Deep offset vẫn có chi phí.
+**"Binding `SKIP` makes deep offsets fast."** False. Deep offsets remain costly.
 
-**“Query tĩnh luôn sử dụng index.”** Sai. Schema, index, planner và hình dạng filter quyết định kế hoạch.
+**"Static queries always use indexes."** False. Schema, indexes, planner statistics, and filter shapes govern plan selection.
 
-**“Managed transaction có retry nghĩa là callback chạy đúng một lần.”** Ngược lại: callback có thể được gọi lại; side effect ngoài Neo4j không tự rollback.
+**"Managed transaction retries mean the callback runs once."** The opposite: callbacks may run multiple times; external side effects do not roll back.
 
-**“Unique constraint tự xác minh người dùng có quyền.”** Sai. Constraint bảo vệ uniqueness, không cấp quyền đọc/ghi.
+**"Unique constraints verify caller permissions."** False. Constraints enforce uniqueness, not read/write authorization.
 
-**“Regex được bind vào parameter thì không thể gây quá tải.”** Sai. Pattern có thể rất tốn CPU; cần giới hạn độ dài/độ phức tạp hoặc dùng index/search strategy khác.
+**"Parameterized regexes cannot overload the server."** False. Complex patterns can burn CPU; bound length/complexity or use alternative indexes/search strategies.
 
-## 23. Bài tập tình huống
+## 23. Scenario Exercises
 
-**Câu 1 — Dấu nháy.** Tên O'Reilly làm query lỗi syntax vì được nối trực tiếp vào Cypher. Viết lại bằng parameter.
+**Q1 — Apostrophe.** The name `O'Reilly` breaks syntax because it is concatenated directly into Cypher. Rewrite it using parameters.
 
-**Câu 2 — Tenant.** User của org-A gửi customerId thuộc org-B. Service đã dùng **$customerId** nhưng không có tenant filter/authorization. Đã an toàn chưa?
+**Q2 — Tenant.** A user in `org-A` submits a `customerId` belonging to `org-B`. The service already uses **$customerId**, yet lacks tenant filtering/authorization. Is it safe?
 
-**Câu 3 — List.** API muốn tìm khách hàng thuộc ba trạng thái. Có nên nối ba chuỗi vào **IN ['...']** bằng Java String.join? Cách khác?
+**Q3 — List.** An API searches customers matching three statuses. Should Java build **IN ['...']** via `String.join`? What is the alternative?
 
-**Câu 4 — Label.** Client gửi **label=Customer**, backend ghép vào **MATCH (n:... )**. Rủi ro và hướng dùng enum/template?
+**Q4 — Label.** A client sends **label=Customer** and the backend splices it into **MATCH (n:... )**. What are the risks and how do enums/templates help?
 
-**Câu 5 — Neo4j version.** Nhóm muốn dùng **MATCH (n:$($label))**. Cần kiểm tra điều gì trước khi đưa production?
+**Q5 — Neo4j version.** A team wants to adopt **MATCH (n:$($label))**. What must they verify before production?
 
-**Câu 6 — Relationship type.** API cho chọn **ENROLLED_IN** hoặc **FOLLOWS** nhưng hai kiểu có node đích khác nhau. Vì sao không chỉ thay tên type?
+**Q6 — Relationship type.** An API lets callers pick **ENROLLED_IN** or **FOLLOWS**, which target different node labels. Why not swap only the type name?
 
-**Câu 7 — Property.** Client chọn propertyKey = **isAdmin** trong màn hình tìm kiếm. Dù **c[$propertyKey]** hợp cú pháp, phải chặn ở đâu?
+**Q7 — Property.** A client selects `propertyKey = isAdmin` on a search screen. Even though **c[$propertyKey]** is syntactically valid, where must it be blocked?
 
-**Câu 8 — Sort.** Frontend gửi sortField và sortDirection tự do để Java ghép ORDER BY. Thiết kế interface nào vẫn đáp ứng UI nhưng không cho raw expression?
+**Q8 — Sort.** The frontend sends free-form `sortField` and `sortDirection` strings to build `ORDER BY`. What API design satisfies the UI without permitting raw expressions?
 
-**Câu 9 — Paging.** API bind **LIMIT $limit** với limit=1.000.000. Còn vấn đề gì ngoài injection?
+**Q9 — Paging.** An API binds **LIMIT $limit** with `limit=1,000,000`. What problems remain beyond injection?
 
-**Câu 10 — Patch.** API nhận JSON map rồi chạy **SET c += $patch**. User thêm field **roles** và **tenantId**. Parameterization có tự chặn sửa các field đó không?
+**Q10 — Patch.** An API receives a JSON map and runs **SET c += $patch**. A user adds **roles** and **tenantId**. Does parameterization block modifying those fields?
 
-**Câu 11 — Null.** Client gửi displayName=null trong PATCH. Có thể xảy ra điều gì và vì sao cần semantics patch rõ ràng?
+**Q11 — Null.** A client sends `displayName=null` in PATCH. What can happen and why must patch semantics be explicit?
 
-**Câu 12 — MERGE.** Hai worker MERGE Customer theo tenantId+customerId nhưng không có uniqueness constraint. Rủi ro gì dưới concurrency?
+**Q12 — MERGE.** Two workers `MERGE` Customer by `tenantId+customerId` without a uniqueness constraint. What risks arise under concurrency?
 
-**Câu 13 — Managed transaction.** Callback executeWrite gửi email sau MERGE. Lỗi transient khiến callback retry. Có vấn đề gì?
+**Q13 — Managed transaction.** An `executeWrite` callback sends an email after `MERGE`. A transient error triggers a retry. What goes wrong?
 
-**Câu 14 — Query plan.** Nhóm chuyển từ **c.status = $status** sang **c[$field] = $status**. Những điều gì phải benchmark/test lại?
+**Q14 — Query plan.** A team changes **c.status = $status** to **c[$field] = $status**. What must be re-benchmarked and re-tested?
 
-**Câu 15 — Regex.** User gửi regex rất dài, query dùng **c.name =~ $pattern**. Parameterization đã loại mọi rủi ro chưa?
+**Q15 — Regex.** A user submits a huge regex for **c.name =~ $pattern**. Does parameterization eliminate all risks?
 
-**Câu 16 — Graph traversal.** Query duyệt ba bước và RETURN DISTINCT LIMIT 50. Vì sao vẫn có thể chậm?
+**Q16 — Graph traversal.** A query traverses three hops with `RETURN DISTINCT ... LIMIT 50`. Why can it still be slow?
 
-**Câu 17 — Dynamic procedure.** Service nhận raw Cypher từ client rồi bind nó vào một procedure thực thi Cypher. Vì sao vẫn có injection risk?
+**Q17 — Dynamic procedure.** A service accepts raw Cypher from clients and binds it as a parameter into a Cypher-executing procedure. Why does injection risk remain?
 
-**Câu 18 — Test.** Unit test mock driver trả customer hợp lệ. Điều gì chưa được chứng minh về parameterization, authorization, constraint và query plan?
+**Q18 — Tests.** A unit test mocks the driver and returns a valid customer. What remains unverified about parameterization, authorization, constraints, and query plans?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Dùng **WHERE c.displayName = $displayName**, bind **"O'Reilly"** qua **Values.parameters**.
-2. Chưa. Cần kiểm tra membership/role và filter **tenantId** đã được ủy quyền; kiểm tra cả các node/quan hệ liên quan khi traversal.
-3. Không. Dùng **WHERE c.status IN $statuses**, bind List<String> với kích thước/giá trị được validate.
-4. Raw label điều khiển cấu trúc và phạm vi graph. Dùng EntityKind enum để chọn template đã duyệt.
-5. Kiểm tra version Neo4j/Cypher, cú pháp, khả năng tối ưu index/plan, allowlist label và authorization.
-6. Vì mỗi quan hệ có node đích, kiểu kết quả và quy tắc quyền khác nhau; chọn query shape riêng.
-7. Chặn ở DTO/parser/allowlist và authorization, không chỉ ở parameter binding.
-8. Dùng CustomerSort enum, switch chọn query text tĩnh, còn giá trị sort/filter được bind riêng.
-9. Có thể trả quá nhiều row, chiếm CPU/memory/network; hard bound, deadline và rate limit.
-10. Không. SET c += $patch có thể cập nhật key trong map. Tạo map mới chỉ gồm property được phép.
-11. Có thể xóa property hoặc tạo behavior ngoài ý muốn. Phân biệt không gửi field, gửi null và giá trị hợp lệ.
-12. MERGE dưới concurrency cần uniqueness constraint/business key rõ; không mặc định nó cung cấp mọi bảo đảm uniqueness.
-13. Email có thể bị gửi nhiều lần nếu callback chạy lại. Đưa side effect khỏi callback, cân nhắc outbox/idempotency.
-14. Kiểm tra index/plan, cardinality, latency, semantics null/type, allowlist và rò thông tin.
-15. Chưa. Bind chống đổi cấu trúc nhưng regex vẫn có thể tốn CPU; giới hạn pattern/complexity và query budget.
-16. LIMIT giới hạn kết quả cuối, không nhất thiết giới hạn số path trung gian được expand.
-17. Nội dung queryText vẫn được parse và chạy như mã; không thực thi raw Cypher do người dùng kiểm soát.
-18. Mock không chạy Cypher. Cần integration test Neo4j thật, input đặc biệt, tenant scope, constraint/index và EXPLAIN/PROFILE.
+1. Use **WHERE c.displayName = $displayName**, binding **"O'Reilly"** via **Values.parameters**.
+2. No. Verify membership/roles and filter by an authorized **tenantId**, also guarding traversed nodes/relationships.
+3. No. Use **WHERE c.status IN $statuses**, binding a size- and value-validated `List<String>`.
+4. Raw labels control structure and graph scope. Use an `EntityKind` enum selecting pre-reviewed templates.
+5. Verify Neo4j/Cypher version, exact syntax, index/plan optimization, label allowlisting, and authorization.
+6. Because each relation has distinct target nodes, return shapes, and permission rules; use separate query shapes.
+7. Block at the DTO/parser/allowlist and authorization layers, not solely via parameter binding.
+8. Use a `CustomerSort` enum switching among static query texts while binding sort/filter values separately.
+9. Can return huge row sets, exhausting CPU/memory/network; enforce hard caps, deadlines, and rate limits.
+10. No. `SET c += $patch` writes any key present in the map. Rebuild a fresh map containing only allowed properties.
+11. It can delete the property or produce unintended behavior. Distinguish omitted fields, explicit nulls, and valid values.
+12. Concurrent `MERGE` requires unique constraints/clear business keys; never assume `MERGE` alone ensures uniqueness.
+13. Emails can be sent multiple times on callback retries. Move side effects outside callbacks, using outbox/idempotency.
+14. Re-check indexes/plans, cardinality, latency, null/type semantics, allowlisting, and information disclosure.
+15. No. Binding prevents syntax alteration, yet regex evaluation can exhaust CPU; bound pattern length/complexity and query budgets.
+16. `LIMIT` bounds final output rows, not necessarily the number of intermediate paths expanded.
+17. `queryText` is still parsed and executed as code; never run user-controlled raw Cypher.
+18. Mocks do not execute Cypher. Write integration tests on real Neo4j covering adversarial inputs, tenant scope, constraints/indexes, and `EXPLAIN`/`PROFILE`.
 
-## Ghi nhớ
+## Takeaways
 
-**Tham số hóa bằng $parameter là nền tảng của truy vấn Neo4j an toàn, nhưng không thay thế việc kiểm soát cấu trúc Cypher.** Dùng parameter cho ID, tên, danh sách, map và giới hạn trang; không nối dữ liệu người dùng vào query. Với label, relationship type, property key, ORDER BY và graph pattern, ưu tiên **allowlist/enum và query template đã kiểm tra**; chỉ dùng cú pháp dynamic của Neo4j khi phiên bản hỗ trợ và đã kiểm chứng query plan. **SET n += $patch** vẫn cần lọc các property được phép; **tenantId** vẫn cần authorization; **LIMIT** không thay thế deadline, depth và concurrency budget. Cuối cùng, hãy kiểm thử trên Neo4j thật cả binding, uniqueness, transaction retry, index, traversal và những input bất thường trước khi triển khai.
+**Parameterizing with `$parameter` is the foundation of safe Neo4j queries, yet does not replace controlling Cypher structure.** Bind IDs, names, lists, maps, and page limits as parameters; never splice user data into queries. For labels, relationship types, property keys, `ORDER BY`, and graph patterns, prefer **allowlists/enums and reviewed query templates**; use Neo4j dynamic syntax only when version-supported and plan-verified. **SET n += $patch** still needs property allowlisting; **tenantId** still needs authorization; **LIMIT** never replaces deadlines, depth bounds, and concurrency budgets. Finally, test binding, uniqueness, transaction retries, indexes, traversals, and adversarial inputs against a real Neo4j instance before deploying.

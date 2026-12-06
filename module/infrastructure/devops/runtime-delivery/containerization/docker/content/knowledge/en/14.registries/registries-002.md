@@ -1,101 +1,101 @@
-# Đặt lại tên bằng docker tag trước khi đẩy image
+# Renaming with docker tag before pushing an image
 
-## 1. Tại sao cần đặt lại tên image trước khi push?
+## 1. Why rename an image before pushing?
 
-Khi build một Docker image trên máy phát triển, ta thường gắn tên đơn giản như `myapp:dev`. Tuy nhiên, để đẩy image lên **container registry** mà CI/CD, máy chủ hoặc đồng đội có thể truy cập, tên image phải thể hiện **repository đích** và, khi cần, **địa chỉ registry**.
+When building a Docker image on a development machine, we often assign a simple name like `myapp:dev`. However, to push the image to a **container registry** accessible to CI/CD, servers, or teammates, the image name must specify the **target repository** and, when needed, the **registry address**.
 
-Ví dụ, sau khi có image cục bộ `demo/tag-lab:build`, ta muốn phát hành phiên bản `1.0.0` vào repository `team/tag-lab` ở registry `registry.example.com`. Thao tác trước tiên là:
+For example, after having a local image `demo/tag-lab:build`, we want to release version `1.0.0` to repository `team/tag-lab` at registry `registry.example.com`. The first step is:
 
 ```bash
 docker tag demo/tag-lab:build registry.example.com/team/tag-lab:1.0.0
 ```
 
-Lệnh `docker tag` tạo **một tham chiếu tên mới tới image đang có ở image store cục bộ**. Nó **không build lại image, không đổi filesystem layer, không đổi chương trình và không tự push dữ liệu ra mạng**. Sau đó mới dùng `docker push` để gửi nội dung đến registry.
+The `docker tag` command creates **a new name reference to an image already present in the local image store**. It **does not rebuild the image, change filesystem layers, modify the program, or automatically push data over the network**. Afterward, `docker push` is used to send the content to the registry.
 
 ```mermaid
 flowchart LR
-    A["Dockerfile + source"] -->|"docker build"| B["Image trong Docker Engine"]
-    B --> C["Tag cục bộ: demo/tag-lab:build"]
-    B --> D["Tag đích: registry.example.com/team/tag-lab:1.0.0"]
-    C -.->|"docker tag: thêm tham chiếu"| D
+    A["Dockerfile + source"] -->|"docker build"| B["Image in Docker Engine"]
+    B --> C["Local tag: demo/tag-lab:build"]
+    B --> D["Target tag: registry.example.com/team/tag-lab:1.0.0"]
+    C -.->|"docker tag: add reference"| D
     D -->|"docker push"| E["Registry: repository team/tag-lab, tag 1.0.0"]
-    E -->|"docker pull"| F["Docker Engine của môi trường triển khai"]
+    E -->|"docker pull"| F["Deployment environment Docker Engine"]
 ```
 
-Trong sơ đồ, hai tag phía bên trái cùng trỏ tới một image. **Tag không phải bản sao vật lý của image**, và đẩy một tag không đồng nghĩa toàn bộ các tag khác cũng được phát hành.
+In the diagram, the two tags on the left point to the same image. **A tag is not a physical copy of an image**, and pushing one tag does not mean all other tags are published as well.
 
-Đây là một thao tác quan trọng của chuỗi delivery Docker: build và kiểm thử artifact, đặt tên đúng nơi phân phối, xác thực quyền truy cập registry, đẩy image, xác minh bản đã phát hành rồi triển khai có kiểm soát.
+This is a key operation in the Docker delivery chain: build and test the artifact, name it for the right distribution destination, authenticate registry access, push the image, verify the published version, and then deploy in a controlled manner.
 
-## 2. Cấu trúc tên đầy đủ của một Docker image
+## 2. Structure of a full Docker image name
 
-Một tham chiếu image theo tên thường có dạng:
+A name-based image reference typically has the form:
 
 ```text
 [REGISTRY_HOST[:PORT]/][NAMESPACE/]REPOSITORY[:TAG]
 ```
 
-Ví dụ:
+Examples:
 
-| Tên image | Registry | Repository/namespace | Tag |
+| Image name | Registry | Repository/namespace | Tag |
 |---|---|---|---|
-| `alpine:3.20` | Docker Hub mặc định | `library/alpine` | `3.20` |
-| `myaccount/tag-lab:1.0.0` | Docker Hub mặc định | `myaccount/tag-lab` | `1.0.0` |
-| `docker.io/myaccount/tag-lab:1.0.0` | Docker Hub (ghi rõ) | `myaccount/tag-lab` | `1.0.0` |
+| `alpine:3.20` | Default Docker Hub | `library/alpine` | `3.20` |
+| `myaccount/tag-lab:1.0.0` | Default Docker Hub | `myaccount/tag-lab` | `1.0.0` |
+| `docker.io/myaccount/tag-lab:1.0.0` | Docker Hub (explicit) | `myaccount/tag-lab` | `1.0.0` |
 | `ghcr.io/myorg/tag-lab:1.0.0` | `ghcr.io` | `myorg/tag-lab` | `1.0.0` |
 | `registry.example.com/team/api:2.3.1` | `registry.example.com` | `team/api` | `2.3.1` |
 | `localhost:5000/team/api:dev` | `localhost:5000` | `team/api` | `dev` |
 
-Lưu ý:
+Notes:
 
-1. Nếu không ghi registry host, Docker thường sử dụng Docker Hub (`docker.io`). Tên không có namespace như `alpine` được hiểu là official image trong `library` của Docker Hub.
-2. `registry.example.com` và `localhost:5000` ở đây là **ví dụ cú pháp**. Để push thành công, registry phải có thật, có kết nối thích hợp và tài khoản của bạn phải được phép ghi vào repository.
-3. Dấu `:` ở `localhost:5000` là **cổng của registry**; dấu `:` sau tên repository là **dấu phân cách tag**.
-4. Tên repository cần tuân thủ quy tắc của registry/Docker, thường sử dụng chữ thường; tránh chữ hoa trong đường dẫn repository để khỏi gặp lỗi `repository name must be lowercase`.
-5. Nếu không chỉ rõ tag, Docker thường mặc định tag `latest` đối với một tham chiếu theo tên. `latest` **không có ý nghĩa tự động là phiên bản mới nhất hoặc an toàn nhất**.
-6. Một tham chiếu cũng có thể sử dụng **digest** như `repo@sha256:...`. Digest là định danh theo nội dung của đối tượng registry, khác với tag có thể được gán lại.
+1. If no registry host is specified, Docker normally uses Docker Hub (`docker.io`). Names without a namespace like `alpine` are interpreted as official images in Docker Hub's `library`.
+2. `registry.example.com` and `localhost:5000` here are **syntax examples**. For a push to succeed, the registry must actually exist, have proper connectivity, and your account must have write permission to the repository.
+3. The `:` in `localhost:5000` is the **registry port**; the `:` after the repository name is the **tag separator**.
+4. Repository names must follow registry/Docker rules and generally use lowercase letters; avoid uppercase in repository paths to prevent `repository name must be lowercase` errors.
+5. If no tag is specified, Docker normally defaults to the `latest` tag for a name-based reference. `latest` **does not automatically mean the newest or safest version**.
+6. A reference can also use a **digest** such as `repo@sha256:...`. A digest is a content-based identifier of a registry object, unlike a tag which can be reassigned.
 
-### 2.1. Tag mô tả phiên bản, không phải danh tính bất biến
+### 2.1. A tag describes a version, not an immutable identity
 
-Các tag như `1.0.0`, `2026-11-30`, `commit-abc1234` hoặc `staging` đều là **tên**, không phải cam kết kỹ thuật rằng bytes không thể thay đổi. Tùy quyền và chính sách registry, cùng một tag có thể được đẩy lại với image khác.
+Tags such as `1.0.0`, `2026-11-30`, `commit-abc1234`, or `staging` are all **names**, not a technical guarantee that bytes cannot change. Depending on permissions and registry policy, the same tag can be pushed again with a different image.
 
-Trong quy trình phát hành nghiêm ngặt, có thể đặt tag theo phiên bản hoặc commit để người dùng dễ nhận biết, **đồng thời lưu digest** của image/manifest sau khi push. Registry có thể áp dụng tag immutability để ngăn ghi đè ngoài ý muốn.
+In a strict release workflow, you can tag by version or commit for human readability, **while also recording the digest** of the image/manifest after push. A registry may enforce tag immutability to prevent accidental overwrites.
 
-## 3. Cú pháp `docker tag` và hành vi thực tế
+## 3. `docker tag` syntax and actual behavior
 
-Hai cách gọi tương đương:
+Two equivalent forms:
 
 ```text
 docker tag SOURCE_IMAGE[:TAG] TARGET_IMAGE[:TAG]
 docker image tag SOURCE_IMAGE[:TAG] TARGET_IMAGE[:TAG]
 ```
 
-Ví dụ:
+Examples:
 
 ```bash
-# Thêm một tên đích để chuẩn bị push.
+# Add a target name to prepare for push.
 docker image tag demo/api:build registry.example.com/team/api:1.0.0
 
-# Gắn thêm nhãn cho cùng image.
+# Attach an additional label to the same image.
 docker tag demo/api:build demo/api:test
 
-# Có thể dùng một image ID hiện có làm nguồn.
-docker tag IMAGE_ID_DA_XAC_MINH demo/api:verified
+# An existing image ID can be used as the source.
+docker tag VERIFIED_IMAGE_ID demo/api:verified
 ```
 
-Trong lệnh thứ ba, `IMAGE_ID_DA_XAC_MINH` là placeholder cần thay bằng image ID thực từ `docker image ls` hoặc `docker image inspect`.
+In the third command, `VERIFIED_IMAGE_ID` is a placeholder to replace with a real image ID from `docker image ls` or `docker image inspect`.
 
-`docker tag` thực hiện ở image store của **Docker Engine hiện được CLI kết nối**. Nếu nguồn không tồn tại ở Engine này, Docker báo lỗi; nó không tự lên registry tải nguồn chỉ vì bạn biết tên từ máy khác.
+`docker tag` runs against the image store of the **Docker Engine currently connected to the CLI**. If the source does not exist in this Engine, Docker reports an error; it does not automatically pull the source from a registry just because you know the name from another machine.
 
-### 3.1. Cùng image ID, nhiều tag
+### 3.1. Same image ID, multiple tags
 
-Giả sử:
+Suppose:
 
 ```bash
 docker tag demo/api:build registry.example.com/team/api:1.0.0
 docker image ls
 ```
 
-Bảng minh họa (ID và kích thước chỉ là ví dụ):
+Illustrative table (ID and size are examples):
 
 ```text
 REPOSITORY                      TAG     IMAGE ID       SIZE
@@ -103,27 +103,27 @@ demo/api                        build   12ab34cd56ef   80MB
 registry.example.com/team/api   1.0.0   12ab34cd56ef   80MB
 ```
 
-Hai hàng cùng IMAGE ID bởi vì hai tag tham chiếu cùng một đối tượng image cục bộ. **Không có chuyện Docker nhân đôi 80 MB layer chỉ vì thêm tag thứ hai.** Dung lượng vật lý còn liên quan đến cơ chế lưu và chia sẻ layer của image store.
+Both rows share the same IMAGE ID because both tags reference the same local image object. **Docker does not duplicate 80 MB of layers just because a second tag is added.** Physical disk usage also depends on how the image store stores and shares layers.
 
-### 3.2. `docker tag` không phải thao tác đổi tên theo kiểu “move”
+### 3.2. `docker tag` is not a "move" rename operation
 
-Sau khi chạy `docker tag SOURCE TARGET`, tag `SOURCE` thông thường vẫn còn. Nếu muốn bỏ tên cũ, có thể dùng:
+After running `docker tag SOURCE TARGET`, the `SOURCE` tag normally remains. If you want to remove the old name, you can use:
 
 ```bash
 docker image rm demo/api:build
 ```
 
-Lệnh trên bỏ tham chiếu tag cũ; khi image vẫn có tag khác trỏ tới, Docker không cần xóa toàn bộ nội dung đang được tham chiếu. Tuy nhiên, **không nên xóa image/tag trên môi trường dùng chung một cách tùy tiện**: container hoặc automation đang sử dụng tham chiếu đó có thể bị ảnh hưởng khi tạo mới.
+That command removes the old tag reference; as long as the image still has another tag pointing to it, Docker does not need to delete all referenced content. However, **do not arbitrarily delete images/tags in shared environments**: containers or automation using that reference may be affected when creating new instances.
 
-Việc gắn lại một tag **đã tồn tại** có thể khiến tag cục bộ trỏ sang image ID khác. Vì vậy khi làm việc nhóm/CI, hãy kiểm tra image ID và chủ động tránh vô tình tái sử dụng tên phát hành.
+Reassigning an **existing** tag can make that local tag point to a different image ID. Therefore, in team/CI workflows, verify the image ID and actively avoid accidentally reusing release names.
 
-### 3.3. Gắn tag không sửa platform của image
+### 3.3. Tagging does not change an image's platform
 
-Nếu `demo/api:build` chứa image `linux/amd64`, gắn `docker tag ...:arm64` **không biến binary amd64 thành arm64**. Phần đuôi `:arm64` chỉ là chuỗi tag do bạn tự đặt, không có quyền lực thay đổi kiến trúc.
+If `demo/api:build` contains a `linux/amd64` image, running `docker tag ...:arm64` **does not turn an amd64 binary into arm64**. The `:arm64` suffix is merely a tag string you typed; it has no power to change architecture.
 
-Muốn phát hành đúng nhiều nền tảng, phải build và cung cấp manifest tương ứng cho `linux/amd64`, `linux/arm64`, thường dùng Buildx với một index đa nền tảng. Lệnh `docker tag` một image cục bộ không tự tạo image index đa nền tảng từ các binary khác kiến trúc.
+To publish properly for multiple platforms, you must build and provide manifests corresponding to `linux/amd64` and `linux/arm64`, typically using Buildx with a multi-platform index. Running `docker tag` on a local image does not create a multi-platform image index from binaries of different architectures.
 
-## 4. Quy trình chuẩn: build → tag → login → push → verify
+## 4. Standard workflow: build → tag → login → push → verify
 
 ```mermaid
 sequenceDiagram
@@ -133,47 +133,47 @@ sequenceDiagram
     D->>L: docker build -t demo/tag-lab:build .
     L-->>D: Image ID
     D->>L: docker tag demo/tag-lab:build REGISTRY/REPO:VERSION
-    L-->>D: Thêm tag đích cho cùng image
+    L-->>D: Add target tag for the same image
     D->>R: docker login REGISTRY
-    R-->>D: Xác thực theo quyền được cấp
+    R-->>D: Authenticate according to granted permissions
     D->>R: docker push REGISTRY/REPO:VERSION
     R-->>D: Manifest/tag/digest
     D->>R: buildx imagetools inspect REGISTRY/REPO:VERSION
-    R-->>D: Thông tin manifest/platform đã lưu
+    R-->>D: Stored manifest/platform info
 ```
 
-Tách biệt các bước giúp chẩn đoán:
+Separating the steps helps diagnose issues:
 
-- **Build lỗi:** xem Dockerfile, build context, dependency và BuildKit.
-- **Tag lỗi:** kiểm tra image nguồn tại local Engine và cú pháp tên đích.
-- **Login lỗi:** kiểm tra registry host, tài khoản, token và đường truyền.
-- **Push lỗi:** kiểm tra namespace, quyền push, kết nối/TLS và chính sách registry.
-- **Verify lỗi:** kiểm tra tên/tag vừa push, digest và các manifest hiện có.
+- **Build error:** check Dockerfile, build context, dependencies, and BuildKit.
+- **Tag error:** check the source image in the local Engine and target name syntax.
+- **Login error:** check registry host, account, token, and network connectivity.
+- **Push error:** check namespace, push permissions, connectivity/TLS, and registry policy.
+- **Verify error:** check the newly pushed name/tag, digest, and available manifests.
 
-## 5. Thực hành tự chứa: tạo và gắn tag cho một image
+## 5. Self-contained lab: building and tagging an image
 
-Ví dụ dùng `alpine:3.20` và chỉ một Dockerfile, không tải dependency ứng dụng. Cần Docker CLI và Docker Engine hoạt động. Phần **build/tag/inspect** có thể làm cục bộ; bước **push** chỉ thực hiện khi bạn có registry thật và quyền hợp lệ.
+This example uses `alpine:3.20` and a single Dockerfile with no application dependencies downloaded. Requires a working Docker CLI and Docker Engine. The **build/tag/inspect** steps can be done locally; the **push** step should only be performed when you have a real registry and valid permissions.
 
-### 5.1. Tạo Dockerfile
+### 5.1. Create the Dockerfile
 
-Tạo thư mục `tag-lab`, trong đó có một tệp `Dockerfile`:
+Create a directory `tag-lab` containing a `Dockerfile`:
 
 ```dockerfile
 FROM alpine:3.20
 WORKDIR /demo
 
-# Chuẩn bị nội dung tại build time.
+# Prepare content at build time.
 RUN printf 'Image da duoc dong goi va gan tag\n' > /demo/message.txt
 
-# Khi run container, in nội dung rồi kết thúc.
+# When running the container, print the content and exit.
 CMD ["cat", "/demo/message.txt"]
 ```
 
-Phần `RUN` đưa file vào layer image; phần `CMD` ghi cấu hình lệnh mặc định khi container khởi chạy. Tag của image không làm thay đổi nội dung này.
+The `RUN` instruction puts the file into an image layer; `CMD` records the default command configuration when the container starts. The image's tag does not alter this content.
 
-### 5.2. Build một lần, chạy kiểm thử một lần
+### 5.2. Build once, run a test once
 
-Tại thư mục chứa Dockerfile:
+Inside the directory containing the Dockerfile:
 
 ```bash
 docker build -t demo/tag-lab:build .
@@ -182,17 +182,17 @@ docker image inspect demo/tag-lab:build \
   --format 'ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
 ```
 
-Lệnh `docker run` dự kiến in:
+`docker run` is expected to print:
 
 ```text
 Image da duoc dong goi va gan tag
 ```
 
-Lưu ý: image nền `alpine:3.20` là một tag có thể được cập nhật. Trong quy trình tái lập nghiêm ngặt, hãy ghim base theo digest đã được xác minh và lưu platform, không tự coi ví dụ lab là bản dựng bit-for-bit ổn định qua mọi thời điểm.
+Note: the base image `alpine:3.20` is a tag that can be updated. In strict reproducible workflows, pin the base by verified digest and record the platform rather than treating the lab example as a bit-for-bit stable build across all points in time.
 
-### 5.3. Gắn thêm tag đích ở local
+### 5.3. Add a local target tag
 
-Giả sử tài khoản Docker Hub của bạn là `yourdockerid`. **Phải thay `yourdockerid` bằng username/namespace thực mà bạn có quyền push**:
+Suppose your Docker Hub account is `yourdockerid`. **You must replace `yourdockerid` with a real username/namespace to which you have push permissions**:
 
 ```bash
 docker tag demo/tag-lab:build docker.io/yourdockerid/tag-lab:1.0.0
@@ -201,7 +201,7 @@ docker image ls demo/tag-lab
 docker image ls docker.io/yourdockerid/tag-lab
 ```
 
-Docker thường hiển thị các tag này cùng IMAGE ID. Để kiểm tra chính xác hai tham chiếu:
+Docker typically displays these tags with the same IMAGE ID. To inspect both references precisely:
 
 ```bash
 docker image inspect demo/tag-lab:build \
@@ -210,25 +210,25 @@ docker image inspect docker.io/yourdockerid/tag-lab:1.0.0 \
   --format '{{.Id}}'
 ```
 
-Nếu kết quả `.Id` giống nhau, hai tham chiếu cục bộ hiện trỏ tới cùng image config. Cho đến đây **không có image nào được đẩy lên Docker Hub bằng lệnh tag**.
+If `.Id` matches, both local references currently point to the same image config. Up to this point, **no image has been pushed to Docker Hub by the tag command**.
 
-### 5.4. Đăng nhập registry và push đúng tham chiếu
+### 5.4. Log in to the registry and push the exact reference
 
-Với Docker Hub:
+For Docker Hub:
 
 ```bash
-# Docker có thể sử dụng quy trình đăng nhập phù hợp với phiên bản CLI và tài khoản.
+# Docker can use the login flow appropriate for your CLI version and account.
 docker login
 
-# Chỉ push một tag đích đã tạo.
+# Push only the created target tag.
 docker push docker.io/yourdockerid/tag-lab:1.0.0
 ```
 
-Trên Docker Hub, namespace/repository phải cho phép tài khoản đã xác thực ghi dữ liệu; một số quy trình cần tạo repository hoặc được cấp quyền trước. Docker có thể tái sử dụng các layer đã tồn tại trong registry và chỉ tải blob còn thiếu.
+On Docker Hub, the namespace/repository must allow the authenticated account to write data; some workflows require creating the repository or granting permissions beforehand. Docker can reuse layers that already exist in the registry and only upload missing blobs.
 
-**Không chạy nguyên văn lệnh push với `yourdockerid`.** Đây là chỗ giữ chỗ cho namespace của người học; không có thông tin tài khoản hoặc quyền registry nào được giả định.
+**Do not run the push command verbatim with `yourdockerid`.** That is a placeholder for the learner's namespace; no account credentials or registry permissions are assumed.
 
-Trong môi trường tổ chức dùng registry riêng, thao tác tương tự:
+In an organization using a private registry, the workflow is similar:
 
 ```bash
 docker tag demo/tag-lab:build registry.example.com/team/tag-lab:1.0.0
@@ -236,51 +236,51 @@ docker login registry.example.com
 docker push registry.example.com/team/tag-lab:1.0.0
 ```
 
-`registry.example.com` là hostname minh họa; phải thay bằng registry thật và đúng quyền của nhóm. Đăng nhập vào **host của registry**, không phải đường dẫn repository `registry.example.com/team/tag-lab`.
+`registry.example.com` is an illustrative hostname; replace it with a real registry and your team's proper permissions. Log in to the **registry host**, not the repository path `registry.example.com/team/tag-lab`.
 
-### 5.5. Xác minh image đã được phát hành
+### 5.5. Verify the published image
 
-Sau khi push thành công với repository bạn có quyền:
+After a successful push to a repository you have access to:
 
 ```bash
 docker buildx imagetools inspect docker.io/yourdockerid/tag-lab:1.0.0
 ```
 
-`imagetools inspect` truy vấn manifest/index ở registry. Cần ghi nhận digest thực của artifact đã đẩy và platform được hỗ trợ. Tùy cách build/push, tag có thể trỏ tới manifest một platform hoặc image index chứa nhiều manifest.
+`imagetools inspect` queries the manifest/index on the registry. Record the actual digest of the pushed artifact and supported platforms. Depending on how it was built/pushed, the tag may point to a single-platform manifest or an image index containing multiple manifests.
 
-Muốn kiểm tra khả năng người khác sử dụng, hãy pull trên **một Docker Engine độc lập** hoặc một môi trường kiểm thử có chủ đích:
+To test usability by others, pull on **an independent Docker Engine** or an intentional test environment:
 
 ```bash
 docker pull docker.io/yourdockerid/tag-lab:1.0.0
 docker run --rm docker.io/yourdockerid/tag-lab:1.0.0
 ```
 
-Nếu chạy trên chính Engine vừa build, `docker run` có thể vẫn dùng image local và **không chứng minh** registry đang cung cấp đúng image. Một phép kiểm tra trên Engine độc lập hoặc pull theo digest đã ghi nhận đem lại bằng chứng tốt hơn.
+If you run this on the exact same Engine that built it, `docker run` may still use the local image and **does not prove** the registry is serving the right image. Testing on an independent Engine or pulling by the recorded digest provides stronger evidence.
 
-### 5.6. Dọn tag thử nghiệm
+### 5.6. Clean up test tags
 
-Khi không cần hai tên ở local:
+When you no longer need both local names:
 
 ```bash
 docker image rm demo/tag-lab:build
 docker image ls docker.io/yourdockerid/tag-lab
 ```
 
-Chỉ thực hiện sau khi chắc chắn không cần tag `demo/tag-lab:build` nữa. Lệnh xóa local tag không xóa image đã push trên Docker Hub/registry, và cũng không làm thay đổi tag trong registry.
+Only do this after ensuring you no longer need `demo/tag-lab:build`. Removing a local tag does not delete the image already pushed to Docker Hub/the registry, nor does it alter tags in the registry.
 
-## 6. Ghi rõ đích Docker Hub, GHCR hoặc registry có cổng
+## 6. Specifying Docker Hub, GHCR, or a registry with a port
 
-Chọn tên tag theo registry nơi bạn có quyền truy cập:
+Choose the tag name according to the registry you have access to:
 
-| Registry đích | Ví dụ tham chiếu đích | Lưu ý |
+| Target registry | Example target reference | Notes |
 |---|---|---|
-| Docker Hub | `docker.io/yourdockerid/api:1.0.0` | Có thể viết gọn `yourdockerid/api:1.0.0`; cần quyền trên namespace Docker Hub |
-| GitHub Container Registry | `ghcr.io/yourorg/api:1.0.0` | Quyền push phụ thuộc package/repository và token/workflow |
-| Registry riêng HTTPS | `registry.example.com/team/api:1.0.0` | Kiểm tra DNS, TLS trust và quyền push repository |
-| Registry có cổng tùy chỉnh | `registry.example.com:5000/team/api:1.0.0` | Cổng nằm trong phần registry host |
-| Registry kiểm thử local | `localhost:5000/team/api:dev` | `localhost` phải có ý nghĩa đúng đối với Docker Engine đang kết nối |
+| Docker Hub | `docker.io/yourdockerid/api:1.0.0` | Can be shortened to `yourdockerid/api:1.0.0`; requires permission on the Docker Hub namespace |
+| GitHub Container Registry | `ghcr.io/yourorg/api:1.0.0` | Push permissions depend on package/repository and token/workflow |
+| Private HTTPS registry | `registry.example.com/team/api:1.0.0` | Check DNS, TLS trust, and repository push permissions |
+| Registry with custom port | `registry.example.com:5000/team/api:1.0.0` | The port belongs to the registry host part |
+| Local test registry | `localhost:5000/team/api:dev` | `localhost` must resolve properly for the connected Docker Engine |
 
-Các lệnh tương ứng về mặt cú pháp:
+Syntactically corresponding commands:
 
 ```bash
 docker tag demo/api:build ghcr.io/yourorg/api:1.0.0
@@ -288,19 +288,19 @@ docker tag demo/api:build registry.example.com:5000/team/api:1.0.0
 docker tag demo/api:build localhost:5000/team/api:dev
 ```
 
-Việc tạo tag **không kiểm tra registry có tồn tại hoặc bạn có quyền truy cập**. Docker có thể chấp nhận một tag với hostname không thể phân giải; lỗi chỉ xuất hiện khi thực hiện thao tác mạng như push/pull.
+Creating a tag **does not check whether the registry exists or whether you have access**. Docker will accept a tag with an unresolvable hostname; errors only surface when performing network operations like push/pull.
 
-Khi dùng registry tự lưu trữ, ưu tiên TLS/HTTPS có chứng chỉ tin cậy. Registry HTTP “insecure” chỉ phù hợp một số môi trường thử nghiệm được quản lý và yêu cầu cấu hình ở Docker daemon; **không nên vô hiệu hóa kiểm tra TLS trong production để vượt qua một lỗi push**.
+When using a self-hosted registry, prefer TLS/HTTPS with trusted certificates. "Insecure" HTTP registries are only suitable for certain controlled test environments and require Docker daemon configuration; **do not disable TLS verification in production just to bypass a push error**.
 
-## 7. Push một tag hay tất cả tag?
+## 7. Push one tag or all tags?
 
-`docker push` thường thao tác với **tham chiếu đích được nêu**:
+`docker push` normally operates on the **specified target reference**:
 
 ```bash
 docker push docker.io/yourdockerid/api:1.0.0
 ```
 
-Lệnh này không tự phát hành mọi tag như `:dev`, `:test`, `:stable` đang cùng trỏ tới image cục bộ. Nếu muốn đưa nhiều tag lên registry, hãy tạo từng tag và push theo quy trình đã kiểm soát:
+This command does not automatically publish other tags like `:dev`, `:test`, or `:stable` pointing to the same local image. If you want to push multiple tags to the registry, create and push each tag through a controlled process:
 
 ```bash
 docker tag demo/api:build docker.io/yourdockerid/api:1.0.0
@@ -310,58 +310,58 @@ docker push docker.io/yourdockerid/api:1.0.0
 docker push docker.io/yourdockerid/api:release-abc1234
 ```
 
-`release-abc1234` chỉ là ví dụ tag gắn với commit; không xác minh đó thật sự là commit đã build. Trong CI, lấy SHA từ source đã kiểm tra và lưu cùng provenance.
+`release-abc1234` is only an example of a commit-linked tag; it does not prove that commit actually produced the build. In CI, obtain the SHA from the checked-out source and store it with provenance.
 
-Docker còn hỗ trợ cơ chế `docker image push --all-tags REPOSITORY` để push các tag local thuộc repository được chỉ định. Nhưng khi repository có nhiều tag thử nghiệm hoặc tag không được phép phát hành, **push tường minh từng tag** giúp tránh đưa nhầm image/tag lên registry.
+Docker also supports `docker image push --all-tags REPOSITORY` to push all local tags belonging to a specified repository. However, when a repository has experimental tags or tags not authorized for release, **explicitly pushing individual tags** avoids accidentally publishing unintended images/tags.
 
-### 7.1. Tag `latest` có thể gây nhầm lẫn
+### 7.1. The `latest` tag can be misleading
 
-`docker tag demo/api:build yourdockerid/api` thường được hiểu là thêm tag `latest` do không chỉ định tag. Tuy nhiên:
+`docker tag demo/api:build yourdockerid/api` is normally interpreted as adding the `latest` tag because no tag was specified. However:
 
-- `latest` không bảo đảm được tạo gần đây nhất.
-- `latest` có thể bị ghi đè bởi nhiều pipeline/máy phát triển.
-- Triển khai chỉ dựa vào `:latest` khó khẳng định đã chạy phiên bản nào.
-- Một container đang chạy không tự đổi image khi tag của registry được cập nhật.
+- `latest` does not guarantee it was built most recently.
+- `latest` can be overwritten by multiple pipelines/developer machines.
+- Deployments relying solely on `:latest` make it hard to confirm which version actually ran.
+- A running container does not automatically swap its image when a registry tag is updated.
 
-Đối với phát hành, nên dùng tag có ý nghĩa (version/commit), lưu digest và triển khai theo cơ chế pin/rollout được kiểm soát. `latest` có thể hữu ích cho demo nhưng không thay thế chính sách versioning.
+For releases, use meaningful tags (version/commit), store digests, and deploy via controlled pinning/rollout mechanisms. `latest` can be handy for demos but does not replace a versioning policy.
 
-## 8. Phân biệt local tag, registry tag, image ID và digest
+## 8. Distinguishing local tag, registry tag, image ID, and digest
 
-| Khái niệm | Ý nghĩa | Có bất biến không? |
+| Concept | Meaning | Is it immutable? |
 |---|---|---|
-| **Local image ID** | Thường là digest của image config hiện có trong image store local | Nội dung cấu hình được định danh theo hash, nhưng tham chiếu tag tới ID có thể đổi |
-| **Local tag** | Tên mà Docker Engine gắn cho image trong kho cục bộ | Không; `docker tag` có thể gán lại |
-| **Registry repository/tag** | Tên phiên bản do registry quản lý, trỏ tới manifest hoặc index | Thường có thể thay đổi, trừ khi registry áp dụng chính sách immutability |
-| **Manifest digest** | Hash nội dung manifest của một image cụ thể | Là tham chiếu theo nội dung |
-| **Image index digest** | Hash nội dung index/manifest list đa nền tảng | Là tham chiếu theo nội dung |
-| **Filesystem layer digest** | Hash nội dung layer trong một định dạng/biểu diễn xác định | Khác image ID và tag |
+| **Local image ID** | Usually the digest of the image config currently in the local image store | Config content is hash-identified, but a tag's pointer to an ID can change |
+| **Local tag** | Name assigned by Docker Engine to an image in the local store | No; `docker tag` can reassign it |
+| **Registry repository/tag** | Version name managed by the registry, pointing to a manifest or index | Usually mutable, unless the registry enforces immutability policies |
+| **Manifest digest** | Content hash of a specific image's manifest | Content-addressed reference |
+| **Image index digest** | Content hash of a multi-platform index/manifest list | Content-addressed reference |
+| **Filesystem layer digest** | Content hash of a layer in a specific format/representation | Different from image ID and tag |
 
-Sau khi tag rồi push, các giá trị này có thể liên quan nhưng **không nên đồng nhất**. Ví dụ, một image `linux/amd64` được build local có image ID; manifest registry được tạo khi push có digest riêng. Với image đa nền tảng, tag registry có thể trỏ tới index digest chứa nhiều manifest con.
+After tagging and pushing, these values are related but **should not be equated**. For example, a `linux/amd64` image built locally has an image ID; the registry manifest created upon push has its own digest. For multi-platform images, the registry tag can point to an index digest containing multiple child manifests.
 
-### 8.1. Cách kiểm tra từng cấp
+### 8.1. How to inspect each level
 
 ```bash
-# Cấp image local (phải có tag tại Engine đang chọn).
+# Local image level (tag must exist in the selected Engine).
 docker image inspect demo/tag-lab:build \
   --format 'ID={{.Id}} RepoTags={{json .RepoTags}}'
 
-# Cấp registry (phải có repository/tag thực sự tồn tại và có quyền đọc).
+# Registry level (repository/tag must actually exist and you must have read permission).
 docker buildx imagetools inspect docker.io/yourdockerid/tag-lab:1.0.0
 ```
 
-`.RepoDigests` trong `docker image inspect` đôi khi hữu ích nhưng có thể rỗng, khác nhau theo thao tác pull/push và kiểu image store. **Không suy ra mọi chi tiết registry manifest chỉ từ một image ID local.**
+`.RepoDigests` in `docker image inspect` is sometimes useful, but it can be empty or differ depending on pull/push operations and image store type. **Do not infer all registry manifest details solely from a local image ID.**
 
-### 8.2. Tại sao không dùng `docker tag` để tạo tên có digest mới?
+### 8.2. Why not use `docker tag` to assign a custom digest name?
 
-Tag thường được đặt **trước khi push** bằng một tên như `repo:1.0.0`. Digest được xác định bởi **nội dung manifest/index thực xuất lên registry**, nên không phải là một chuỗi bạn tùy ý chọn như tên tag. Không nên viết `docker tag SOURCE repo@sha256:CHUOI_TU_CHON` để “đặt digest”.
+Tags are typically assigned **before push** using a name like `repo:1.0.0`. The digest is determined by the **actual manifest/index content exported to the registry**, so it is not an arbitrary string you pick like a tag name. Do not write `docker tag SOURCE repo@sha256:CUSTOM_STRING` to "set a digest".
 
-Với deployment yêu cầu bất biến, quy trình thường là: push một tag đã kiểm soát → lấy và xác minh digest thực → lưu/truyền tham chiếu `repo@sha256:...` vào manifest triển khai.
+For deployments requiring immutability, the typical flow is: push a controlled tag → obtain and verify the actual digest → store/pass the `repo@sha256:...` reference into the deployment manifest.
 
-## 9. Khi nào cần Buildx thay vì chỉ `docker tag`?
+## 9. When is Buildx needed instead of just `docker tag`?
 
-`docker tag` phù hợp khi **đã có một image cụ thể trong image store local** và chỉ cần thêm tên phù hợp registry. Nhưng có những tình huống đòi hỏi Buildx hoặc công cụ quản lý manifest:
+`docker tag` is suitable when **a specific image already exists in the local image store** and you only need to add a registry-appropriate name. However, certain scenarios require Buildx or manifest management tools:
 
-### 9.1. Build và push nhiều kiến trúc trong một lần
+### 9.1. Building and pushing multiple architectures at once
 
 ```bash
 docker buildx build \
@@ -370,70 +370,70 @@ docker buildx build \
   --push .
 ```
 
-Lệnh trên (cần registry thật, quyền truy cập và builder hỗ trợ các platform) có thể tạo/push **image index đa nền tảng**. Nó không giống việc gắn tag `:arm64` cho một image amd64.
+The command above (requiring a real registry, access permissions, and a builder supporting those platforms) can build/push a **multi-platform image index**. It is not like attaching an `:arm64` tag to an amd64 image.
 
-### 9.2. Đã có image trên registry, muốn tạo thêm một tag từ xa
+### 9.2. An image is already on the registry, and you want to add another tag remotely
 
-Nếu muốn gắn tag mới cho **manifest/index đã có trên registry** mà không cần pull tất cả layer rồi push lại, có thể dùng những công cụ quản lý image từ xa phù hợp. Ví dụ, Buildx có lệnh `imagetools create`:
+If you want to attach a new tag to a **manifest/index already on the registry** without pulling all layers and pushing them back, you can use appropriate remote image management tools. For example, Buildx provides `imagetools create`:
 
 ```bash
-# Cú pháp minh họa: nguồn phải là tham chiếu registry thực, đã xác minh.
+# Illustrative syntax: the source must be a real, verified registry reference.
 docker buildx imagetools create \
   --tag registry.example.com/team/api:stable \
   registry.example.com/team/api:1.0.0
 ```
 
-Hành vi chính xác phụ thuộc registry, quyền, loại manifest/index và phiên bản Buildx; cần đọc lại digest, platform và provenance sau thao tác. Đây **không phải** một lệnh `docker tag` thông thường vì nó tương tác với registry và metadata từ xa.
+Exact behavior depends on the registry, permissions, manifest/index type, and Buildx version; check the resulting digest, platforms, and provenance afterward. This is **not** a regular `docker tag` command because it interacts with a remote registry and metadata.
 
-### 9.3. Promote artifact giữa các môi trường
+### 9.3. Promoting artifacts across environments
 
-Một nguyên tắc CI/CD tốt là build artifact, kiểm thử, rồi **promote cùng artifact đã được duyệt** giữa staging/production thay vì tự rebuild source ở mỗi môi trường. Tag có thể giúp người vận hành dễ đọc, nhưng digest và provenance mới cho biết chính xác nội dung được phê duyệt.
+A sound CI/CD principle is to build an artifact, test it, and then **promote the exact approved artifact** between staging/production rather than rebuilding from source in each environment. Tags help operators read releases easily, while digests and provenance tell you precisely what content was approved.
 
-Nếu registry có chế độ tag bất biến, workflow phải sử dụng tag mới thay vì cố ghi đè tag đã phát hành. Việc promotion qua các registry khác nhau có thể yêu cầu sao chép manifest/blobs và xác minh lại digest; `docker tag` local một mình không thực hiện việc sao chép xuyên registry.
+If a registry enforces immutable tags, the workflow must use a new tag instead of trying to overwrite an already published tag. Promoting across different registries may require copying manifests/blobs and re-verifying the digest; local `docker tag` alone does not perform cross-registry copying.
 
-## 10. Bảo mật thông tin đăng nhập và quyền push
+## 10. Securing login credentials and push permissions
 
-Khi thao tác registry private hoặc public, cần bảo vệ quyền truy cập:
+When working with private or public registries, protect access permissions:
 
-1. **Xác thực đúng registry host.** Với Docker Hub có thể dùng `docker login`; với registry riêng dùng `docker login REGISTRY_HOST`.
-2. **Dùng quyền tối thiểu.** Tài khoản/token CI nên chỉ có quyền push những repository cần thiết, thời hạn/rotation phù hợp và chính sách audit.
-3. **Tránh đưa mật khẩu vào CLI arguments.** Không dùng `docker login -p MAT_KHAU` vì có thể lộ qua lịch sử shell hoặc thông tin tiến trình.
-4. **Trong automation, dùng secret store và `--password-stdin`.** Ví dụ dưới đây giả định biến môi trường đã được CI cấp an toàn:
+1. **Authenticate to the right registry host.** Use `docker login` for Docker Hub; use `docker login REGISTRY_HOST` for private registries.
+2. **Use least privilege.** CI accounts/tokens should only have push permissions to required repositories, with appropriate expiration/rotation and audit policies.
+3. **Avoid putting passwords in CLI arguments.** Do not use `docker login -p PASSWORD` as it can leak via shell history or process listings.
+4. **In automation, use a secret store and `--password-stdin`.** The example below assumes environment variables are securely provided by CI:
 
 ```bash
 printf '%s' "$REGISTRY_TOKEN" | docker login registry.example.com \
   --username "$REGISTRY_USER" --password-stdin
 ```
 
-Không đưa token thực vào Dockerfile, `ARG`, image layer hoặc log. Tắt shell tracing khi xử lý secrets và dùng credential helper phù hợp để tránh lưu plaintext trong `config.json` khi môi trường hỗ trợ.
+Do not put real tokens into a Dockerfile, `ARG`, image layers, or logs. Disable shell tracing when handling secrets and use an appropriate credential helper to avoid storing plaintext in `config.json` where supported.
 
-5. **Bảo đảm kết nối đáng tin cậy.** Kiểm tra DNS, chứng chỉ TLS và chính sách registry; không chỉnh daemon thành insecure registry chỉ để bypass vấn đề chứng chỉ trong production.
-6. **Đánh giá image trước khi push.** Quét dependency, kiểm tra SBOM/provenance và chữ ký theo chính sách; không coi quyền push thành công là bằng chứng image an toàn.
+5. **Ensure trusted connections.** Verify DNS, TLS certificates, and registry policies; do not set a daemon to insecure registry just to bypass certificate issues in production.
+6. **Evaluate images before pushing.** Scan dependencies, verify SBOM/provenance and signatures according to policy; do not treat a successful push as proof an image is secure.
 
-`docker tag` thuần local thường không cần login. Quyền và kết nối chỉ trở thành vấn đề khi thao tác với registry như `push`/`pull` hoặc truy vấn manifest private.
+Purely local `docker tag` normally does not require login. Permissions and connectivity only become an issue when interacting with a registry such as `push`/`pull` or querying private manifests.
 
-## 11. Các lỗi phổ biến và cách chẩn đoán
+## 11. Common errors and how to diagnose them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible cause | How to check/fix |
 |---|---|---|
-| `No such image` khi `docker tag` | IMAGE nguồn không có ở image store của Docker Engine hiện tại | `docker image ls`, `docker context show`; build/pull nguồn đúng |
-| `docker push` báo `An image does not exist locally with the tag` | Chưa tạo local tag chính xác hoặc gõ sai repository/tag | `docker image ls`, chạy lại `docker tag SOURCE TARGET` |
-| `denied: requested access to the resource is denied` | Không có quyền push namespace/repository hoặc tên đích sai | Kiểm tra tên registry, owner và quyền token/repository |
-| `unauthorized` hoặc `no basic auth credentials` | Chưa login, token hết hạn hoặc daemon/credential store không dùng được thông tin hợp lệ | Đăng nhập đúng registry, xem credential helper và quyền |
-| `repository name must be lowercase` | Repository chứa chữ hoa/sai cú pháp | Dùng tên repository theo quy tắc chữ thường |
-| Push vô tình đến Docker Hub | Thiếu registry host trong tên đích | Dùng `registry.example.com/team/app:TAG` thay vì `team/app:TAG` |
-| `latest` được push nhưng không thấy phiên bản dự kiến | Push thiếu tag, dùng nhầm default `latest` | Ghi đầy đủ `:VERSION` và kiểm tra tag đang tồn tại |
-| `docker tag` chạy thành công nhưng registry không có image | Tag chỉ tạo tham chiếu local, không truyền qua mạng | Chạy `docker push` đúng tên đích, sau đó xác minh registry |
-| Đã push nhưng `docker pull` báo manifest unknown | Sai tên/tag, push chưa thành công, registry khác hoặc tag đã bị sửa/xóa | `buildx imagetools inspect` với tham chiếu đầy đủ, kiểm tra repository |
-| Push gặp TLS certificate error | Chứng chỉ không tin cậy/không khớp hostname hoặc proxy lỗi | Cấu hình CA/TLS đúng, không vô hiệu TLS tùy tiện |
-| `http: server gave HTTP response to HTTPS client` | Registry HTTP nhưng Docker client/daemon kỳ vọng HTTPS | Dùng registry HTTPS; local test HTTP phải được cấu hình có kiểm soát |
-| Push tag xong nhưng host khác chạy sai kiến trúc | Image chỉ có manifest cho platform khác | Kiểm tra `imagetools inspect`, dùng Buildx phát hành multi-platform |
-| Tag mới bị từ chối do immutability | Registry cấm ghi đè tag đã tồn tại | Phát hành tag version mới, giữ digest đã kiểm duyệt |
-| `docker image ls` trên máy khác không thấy tag | `docker tag` chỉ ảnh hưởng local Engine, không đồng bộ sang máy khác | Push/pull qua registry hoặc dùng phương thức phân phối image |
-| Push chậm/lỗi do mạng | Blob lớn, kết nối proxy/registry không ổn định, quota hoặc giới hạn dịch vụ | Xem log/HTTP lỗi, dung lượng layer, quota, retries do quy trình quản lý |
-| Local IMAGE ID và registry digest khác | Đây là hai loại digest đối tượng khác nhau | So sánh manifest/index, config và image store đúng cấp |
+| `No such image` during `docker tag` | Source IMAGE is not in the current Docker Engine's image store | `docker image ls`, `docker context show`; build/pull the right source |
+| `docker push` says `An image does not exist locally with the tag` | Local target tag not created yet or typo in repository/tag | `docker image ls`, re-run `docker tag SOURCE TARGET` |
+| `denied: requested access to the resource is denied` | Missing push permission on namespace/repository or wrong target name | Check registry name, owner, and token/repository permissions |
+| `unauthorized` or `no basic auth credentials` | Not logged in, expired token, or daemon/credential store lacks valid credentials | Log in to the right registry, inspect credential helper and permissions |
+| `repository name must be lowercase` | Repository contains uppercase letters/invalid syntax | Follow lowercase naming rules for the repository |
+| Accidentally pushed to Docker Hub | Missing registry host in target name | Use `registry.example.com/team/app:TAG` instead of `team/app:TAG` |
+| `latest` was pushed but expected version is missing | Pushed without specifying a tag, accidentally using default `latest` | Specify `:VERSION` explicitly and verify existing tags |
+| `docker tag` succeeded but image is missing on registry | Tag only creates a local reference, does not transfer over the network | Run `docker push` on the right target name, then verify on the registry |
+| Pushed, yet `docker pull` reports manifest unknown | Wrong name/tag, incomplete push, different registry, or tag modified/deleted | `buildx imagetools inspect` with full reference, inspect repository |
+| Push encounters TLS certificate error | Untrusted certificate/hostname mismatch or proxy error | Configure CA/TLS properly; do not disable TLS casually |
+| `http: server gave HTTP response to HTTPS client` | Registry speaks HTTP while Docker client/daemon expects HTTPS | Use an HTTPS registry; local HTTP tests must be configured in a controlled way |
+| Tag pushed, yet another host runs wrong architecture | Image only has a manifest for another platform | Check `imagetools inspect`, use Buildx to publish multi-platform |
+| New tag rejected due to immutability | Registry forbids overwriting existing tags | Publish a new version tag, preserve approved digests |
+| `docker image ls` on another machine does not show the tag | `docker tag` only affects the local Engine, does not sync across machines | Push/pull via registry or use an image distribution method |
+| Push slow/fails due to network | Large blobs, unstable proxy/registry connection, quota or service limits | Check HTTP/error logs, layer sizes, quota, managed retries |
+| Local IMAGE ID and registry digest differ | They are two different object digest types | Compare manifest/index, config, and image store at the right level |
 
-### 11.1. Bộ lệnh quan sát thường dùng
+### 11.1. Common observation commands
 
 ```bash
 docker context show
@@ -441,58 +441,58 @@ docker image ls
 docker image inspect demo/tag-lab:build \
   --format 'ID={{.Id}} RepoTags={{json .RepoTags}} OS={{.Os}} ARCH={{.Architecture}}'
 
-# Tham chiếu dưới đây chỉ dùng được sau khi đã push thật.
+# The reference below only works after an actual push.
 docker buildx imagetools inspect docker.io/yourdockerid/tag-lab:1.0.0
 ```
 
-Khi chẩn đoán push, ghi nguyên văn **hostname/repository/tag** (nhưng không ghi secret) và đối chiếu với repository mà tài khoản có quyền. Một lỗi “image không tồn tại” có thể do gõ sai tag local; một lỗi “denied” thường liên quan quyền hoặc tên đích, nên cần xử lý ở đúng lớp.
+When diagnosing a push, record the exact **hostname/repository/tag** (without secrets) and cross-check it against repositories your account has access to. An "image does not exist" error may come from mistyping a local tag; a "denied" error typically involves permissions or the target name, so troubleshoot at the appropriate layer.
 
-## 12. Quy tắc đặt tag phục vụ CI/CD và rollback
+## 12. Tagging rules for CI/CD and rollback
 
-Một chiến lược có thể dùng:
+A usable strategy:
 
-| Tag | Mục đích | Cần lưu ý |
+| Tag | Purpose | Things to note |
 |---|---|---|
-| `:1.4.2` | Phiên bản release dễ hiểu | Bảo vệ khỏi overwrite nếu chính sách yêu cầu |
-| `:commit-a1b2c3d` | Liên kết với source revision | Tag chỉ đáng tin khi CI xác minh SHA nguồn và provenance |
-| `:rc-1.4.2` | Release candidate | Không thay thế test/digest/approval |
-| `:staging` | Con trỏ cho môi trường staging | Có thể dịch chuyển, không thích hợp làm định danh bất biến |
-| `:stable` | Con trỏ tới bản được tổ chức duyệt | Cần phân quyền cập nhật, lưu lịch sử digest |
-| `:latest` | Tag mặc định/thuận tiện cho demo | Không đảm bảo mới nhất hoặc tương thích production |
+| `:1.4.2` | Human-friendly release version | Protect from overwrite if policy requires |
+| `:commit-a1b2c3d` | Links to source revision | Tag is only trustworthy when CI verifies source SHA and provenance |
+| `:rc-1.4.2` | Release candidate | Does not replace tests/digest/approval |
+| `:staging` | Pointer for staging environment | Mutable, unsuitable as an immutable identifier |
+| `:stable` | Pointer to organization-approved release | Needs restricted update permissions and digest history |
+| `:latest` | Default/convenience tag for demos | Does not guarantee newest or production compatibility |
 
-Quy trình phát hành gợi ý:
+Recommended release workflow:
 
-1. Build image một lần từ commit và dependency đã kiểm soát; chạy test.
-2. Gắn tag version/commit cho **đúng repository đích**, kiểm tra image ID và platform.
-3. Xác thực registry bằng credential có quyền tối thiểu rồi push **đúng tag dự định**.
-4. Lấy digest thực đã xuất, kiểm tra manifest, image vulnerability/SBOM và provenance theo chính sách.
-5. Deploy bằng digest hoặc tag bất biến được kiểm soát, lưu release record cho rollback.
-6. Muốn thay tag ổn định, promote artifact đã duyệt thay vì build lại khác đầu vào.
+1. Build the image once from a controlled commit and dependencies; run tests.
+2. Tag with version/commit for the **right target repository**, verify image ID and platform.
+3. Authenticate to the registry with least-privilege credentials and push the **exact intended tag**.
+4. Retrieve the actual exported digest, verify manifest, image vulnerabilities/SBOM, and provenance per policy.
+5. Deploy using the digest or controlled immutable tags, keeping a release record for rollback.
+6. To update a stable pointer tag, promote the approved artifact instead of rebuilding from different inputs.
 
-Điểm trọng tâm là **tách tên dễ đọc khỏi danh tính nội dung**. Tag giải quyết câu hỏi “image này được công bố ở repository/tên nào?”, còn digest giúp trả lời “chính xác artifact nào đã được phát hành?”.
+The central point is **separating human-readable names from content identity**. Tags answer "under which repository/name is this image published?", whereas digests answer "which exact artifact was released?".
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. `docker tag demo/api:build registry.example.com/team/api:1.0.0` có tạo image mới hoặc tải image lên registry không?
-2. Sau khi tạo tag đích, tại sao `docker image ls` thường hiển thị hai dòng nhưng cùng IMAGE ID?
-3. Đối với `localhost:5000/team/api:dev`, phần nào là registry host/port, phần nào là repository và tag?
-4. Nếu chỉ dùng `docker tag demo/api:build team/api:1.0.0` mà không ghi registry host, Docker thường hiểu đích là registry nào?
-5. Tại sao `docker login` thành công chưa đủ để kết luận bạn có quyền `docker push` vào mọi repository?
-6. `docker push repo:1.0.0` có tự push tag `repo:dev` đang cùng trỏ một image không?
-7. `docker tag` có thể biến một image `linux/amd64` thành `linux/arm64` không? Nếu không, cần giải pháp nào?
-8. Vì sao không nên triển khai production chỉ bằng `:latest` mà không lưu digest?
-9. Tại sao `docker run repo:1.0.0` trên chính máy vừa build chưa chắc chứng minh image trong registry đã đúng?
-10. Khi nhận lỗi `requested access to the resource is denied`, những thông tin nào cần kiểm tra trước?
-11. Nếu một registry cấm overwrite tag đã phát hành, bạn nên sửa release process thế nào?
-12. Sự khác nhau giữa image ID, manifest digest và image index digest là gì?
+1. Does `docker tag demo/api:build registry.example.com/team/api:1.0.0` create a new image or upload the image to the registry?
+2. After creating the target tag, why does `docker image ls` usually display two rows with the same IMAGE ID?
+3. In `localhost:5000/team/api:dev`, which part is the registry host/port, which is the repository, and which is the tag?
+4. If you only run `docker tag demo/api:build team/api:1.0.0` without a registry host, which registry does Docker usually assume as the destination?
+5. Why is a successful `docker login` not enough to conclude you have `docker push` permission to every repository?
+6. Does `docker push repo:1.0.0` automatically push `repo:dev` pointing to the same image?
+7. Can `docker tag` convert a `linux/amd64` image into `linux/arm64`? If not, what is the solution?
+8. Why should you not deploy to production using only `:latest` without recording the digest?
+9. Why does `docker run repo:1.0.0` on the same build machine not prove the image in the registry is right?
+10. When receiving `requested access to the resource is denied`, what details should you check first?
+11. If a registry forbids overwriting released tags, how should you adjust the release process?
+12. What is the difference between image ID, manifest digest, and image index digest?
 
-### Gợi ý đối chiếu
+### Reference answers
 
-- **Câu 1–2:** `docker tag` chỉ thêm tên local cho cùng image nên IMAGE ID giữ nguyên; push là thao tác mạng riêng.
-- **Câu 3–4:** `localhost:5000` là registry host/port, `team/api` là repository, `dev` là tag; thiếu registry host thường mặc định Docker Hub.
-- **Câu 5–6:** Login xác thực danh tính, quyền push tùy repo/token; push một tag không tự phát hành mọi tag khác.
-- **Câu 7–8:** Tag không đổi ISA; build và push image đa nền tảng với Buildx. Digest giúp cố định artifact được triển khai.
-- **Câu 9–10:** Test trên Engine độc lập/pull theo digest kiểm tra registry tốt hơn; kiểm tra hostname, namespace, credentials và quyền repository.
-- **Câu 11–12:** Dùng tag version mới khi immutable; image ID định danh config local, manifest/index digest định danh đối tượng registry khác nhau.
+- **Questions 1–2:** `docker tag` only adds a local name for the same image so IMAGE ID remains unchanged; push is a separate network operation.
+- **Questions 3–4:** `localhost:5000` is the registry host/port, `team/api` is the repository, `dev` is the tag; omitting the registry host usually defaults to Docker Hub.
+- **Questions 5–6:** Login authenticates identity, push permissions depend on the repo/token; pushing one tag does not automatically publish other tags.
+- **Questions 7–8:** Tagging does not change ISA; build and push multi-platform images with Buildx. Digests pin the deployed artifact.
+- **Questions 9–10:** Testing on an independent Engine/pulling by digest checks the registry better; check hostname, namespace, credentials, and repository permissions.
+- **Questions 11–12:** Use a new version tag when immutable; image ID identifies local config, while manifest/index digests identify different registry objects.
 
-**Kết luận:** `docker tag` là bước **đặt thêm tên và đường dẫn phát hành** cho image đã có, không phải thao tác build hoặc push. Quy trình an toàn là xác định đúng registry/repository, gắn tag version có ý nghĩa, xác thực quyền, push tham chiếu chính xác, rồi kiểm chứng manifest/digest trước khi triển khai. Hiểu rõ ranh giới giữa local tag, registry tag và digest giúp tránh push sai namespace, nhầm kiến trúc và rollback nhầm phiên bản Docker image.
+**Conclusion:** `docker tag` is the step of **assigning an additional name and distribution path** to an existing image, not a build or push operation. The safe workflow is to identify the right registry/repository, assign meaningful version tags, authenticate permissions, push the exact reference, and then verify the manifest/digest before deployment. Understanding the boundary between local tags, registry tags, and digests helps prevent pushing to the wrong namespace, mixing up architectures, and rolling back to the wrong Docker image version.

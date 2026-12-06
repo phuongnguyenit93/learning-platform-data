@@ -1,10 +1,10 @@
-# Lựa chọn kiểu SQL khi đăng ký tham số đầu ra
+# Choosing the SQL Type When Registering Output Parameters
 
-## 1. Vì sao `CallableStatement` cần biết kiểu tham số đầu ra?
+## 1. Why Does `CallableStatement` Need to Know Output Parameter Types?
 
-Trong **JDBC**, ứng dụng Java không chỉ chạy các câu `SELECT`, `INSERT`, `UPDATE` hay `DELETE` qua `PreparedStatement`. Khi cần gọi **thủ tục lưu trữ** (*stored procedure*), ứng dụng có thể dùng `CallableStatement` để truyền tham số vào (`IN`), nhận tham số ra (`OUT`) hoặc truyền và nhận trên cùng một tham số (`INOUT`).
+In **JDBC**, a Java application does not only run `SELECT`, `INSERT`, `UPDATE`, or `DELETE` statements via `PreparedStatement`. When it needs to invoke a **stored procedure**, the application can use `CallableStatement` to pass input parameters (`IN`), receive output parameters (`OUT`), or pass and receive on the same parameter (`INOUT`).
 
-Một procedure có thể tính thống kê đơn hàng và trả về **số đơn** và **tổng tiền**. Hai kết quả này không nhất thiết xuất hiện trong `ResultSet`: chúng có thể được trả trực tiếp qua tham số `OUT`. Trước khi thực thi, JDBC cần được khai báo **kiểu SQL dự kiến của mỗi tham số OUT**:
+A procedure can compute order statistics and return an **order count** and a **total amount**. These two results do not have to appear inside a `ResultSet`: they can be returned directly through `OUT` parameters. Before execution, JDBC must be informed of the **expected SQL type of each OUT parameter**:
 
 ```java
 try (CallableStatement call =
@@ -12,7 +12,7 @@ try (CallableStatement call =
     call.setLong(1, customerId);                  // IN BIGINT
     call.registerOutParameter(2, Types.BIGINT);   // OUT BIGINT
     call.registerOutParameter(3, Types.DECIMAL);  // OUT DECIMAL
-    call.registerOutParameter(4, Types.BIGINT);   // OUT BIGINT có thể NULL
+    call.registerOutParameter(4, Types.BIGINT);   // OUT BIGINT nullable
 
     call.execute();
 
@@ -23,16 +23,16 @@ try (CallableStatement call =
 }
 ```
 
-Đoạn mã minh họa giả định đã có `connection`, `customerId` và các `import` liên quan; ví dụ hoàn chỉnh sẽ xuất hiện ở mục 5.
+The illustrative snippet assumes `connection`, `customerId`, and relevant `import` statements are present; a complete example appears in Section 5.
 
-**Điểm trọng tâm:** tham số thứ hai phải được đăng ký bằng kiểu SQL tương ứng với **khai báo trong procedure**, không phải kiểu mà lập trình viên muốn hiển thị trên giao diện. Với một số driver, chọn sai kiểu có thể tạo lỗi chuyển đổi, mất phần thập phân, tràn số hoặc dữ liệu trả về không như mong đợi.
+**Core point:** the second argument must be registered with the SQL type matching the **procedure declaration**, not the type a developer wants to display in the UI. On some drivers, choosing the wrong type can cause conversion errors, loss of fractional digits, numeric overflow, or unexpected returned data.
 
-## 2. Phân biệt loại tham số và phương thức thao tác
+## 2. Distinguishing Parameter Modes and Operations
 
-Giả sử thủ tục có chữ ký:
+Suppose a procedure has the signature:
 
 ```sql
--- Chữ ký minh họa; cú pháp CREATE PROCEDURE tùy DBMS.
+-- Illustrative signature; CREATE PROCEDURE syntax varies by DBMS.
 read_paid_summary(
     IN  p_customer_id BIGINT,
     OUT p_order_count BIGINT,
@@ -41,98 +41,98 @@ read_paid_summary(
 )
 ```
 
-Mỗi dấu `?` trong chuỗi `{call ...}` ứng với một **vị trí tham số đánh số từ 1**. Với `CallableStatement`:
+Each `?` placeholder in `{call ...}` corresponds to a **1-based parameter position**. With `CallableStatement`:
 
-| Chế độ | Trước khi thực thi | Sau khi thực thi |
+| Mode | Before Execution | After Execution |
 | --- | --- | --- |
-| `IN` | Gán giá trị bằng `setLong`, `setString`, `setBigDecimal`, ... | Thường không cần đọc lại qua getter OUT |
-| `OUT` | Đăng ký kiểu bằng `registerOutParameter` | Đọc bằng `getLong`, `getBigDecimal`, `getString`, ... |
-| `INOUT` | **Vừa gán** giá trị đầu vào **vừa đăng ký** kiểu đầu ra | Đọc giá trị mới từ chính vị trí đã đăng ký |
-| Giá trị trả về của function theo JDBC escape | Đăng ký vị trí đầu tiên trong `{? = call ...}` | Đọc giá trị trả về ở vị trí 1 |
+| `IN` | Bind value with `setLong`, `setString`, `setBigDecimal`, ... | Usually not read back via OUT getters |
+| `OUT` | Register type with `registerOutParameter` | Read with `getLong`, `getBigDecimal`, `getString`, ... |
+| `INOUT` | **Both bind** input value **and register** output type | Read the new value from the same registered position |
+| Function return value via JDBC escape | Register the first position in `{? = call ...}` | Read the return value at position 1 |
 
-Ví dụ một `IN` kiểu `BIGINT` dùng `setLong(1, id)`. Một `OUT` kiểu `DECIMAL(18,2)` dùng `registerOutParameter(3, Types.DECIMAL)`. Nếu đó là `INOUT`, phải có **cả** thao tác `setXxx` và `registerOutParameter` trước `execute()`.
+For example, an `IN` parameter of type `BIGINT` uses `setLong(1, id)`. An `OUT` parameter of type `DECIMAL(18,2)` uses `registerOutParameter(3, Types.DECIMAL)`. If it is `INOUT`, **both** `setXxx` and `registerOutParameter` must be called before `execute()`.
 
-Lưu ý:
+Notes:
 
-- **Không gọi `getXxx` để đọc OUT trước `execute()`.**
-- **Không dùng `setNull` thay cho `registerOutParameter`.** `setNull` là cách truyền đầu vào `NULL`; đăng ký OUT là một thao tác khác.
-- **Không tự suy kiểu OUT từ tên cột hiển thị.** Cần xem chữ ký thực tế của procedure hoặc tài liệu hợp đồng của DBMS.
-- `CallableStatement` kế thừa `PreparedStatement`, nhưng truy vấn `SELECT` thông thường không cần `registerOutParameter`.
+- **Do not call `getXxx` to read OUT before `execute()`.**
+- **Do not use `setNull` instead of `registerOutParameter`.** `setNull` passes a `NULL` input; registering OUT is a separate operation.
+- **Do not guess OUT types from display column names.** Check the actual procedure signature or the DBMS contract documentation.
+- `CallableStatement` extends `PreparedStatement`, yet regular `SELECT` queries do not need `registerOutParameter`.
 
-## 3. Chọn `java.sql.Types` hay `java.sql.JDBCType`?
+## 3. Choosing `java.sql.Types` or `java.sql.JDBCType`?
 
-JDBC có hai cách biểu đạt kiểu SQL chuẩn thường gặp:
+JDBC offers two common ways to represent standard SQL types:
 
-1. **`java.sql.Types`**: tập hằng số kiểu `int` như `Types.INTEGER`, `Types.VARCHAR`, `Types.DECIMAL`, `Types.TIMESTAMP`.
-2. **`java.sql.JDBCType`**: enum triển khai giao diện `SQLType`, chẳng hạn `JDBCType.INTEGER`, `JDBCType.DECIMAL`, `JDBCType.REF_CURSOR` (JDBC 4.2 trở lên).
+1. **`java.sql.Types`**: a set of `int` constants such as `Types.INTEGER`, `Types.VARCHAR`, `Types.DECIMAL`, `Types.TIMESTAMP`.
+2. **`java.sql.JDBCType`**: an enum implementing the `SQLType` interface, such as `JDBCType.INTEGER`, `JDBCType.DECIMAL`, `JDBCType.REF_CURSOR` (JDBC 4.2+).
 
-Hai cách đăng ký tương ứng:
+The two corresponding registration forms:
 
 ```java
 import java.sql.CallableStatement;
 import java.sql.JDBCType;
 import java.sql.Types;
 
-// Biến call minh họa một CallableStatement đã prepare.
+// Variable call represents a prepared CallableStatement.
 call.registerOutParameter(2, Types.BIGINT);
 
-// Biến thể JDBC 4.2+: driver cần hỗ trợ overload dùng SQLType.
+// JDBC 4.2+ variant: driver must support the SQLType overload.
 call.registerOutParameter(3, JDBCType.DECIMAL);
 ```
 
-Các overload `registerOutParameter` quan trọng:
+Important `registerOutParameter` overloads:
 
-| Phương thức | Khi dùng |
+| Method | When to Use |
 | --- | --- |
-| `registerOutParameter(int index, int sqlType)` | Phổ biến nhất, dùng hằng số `Types` |
-| `registerOutParameter(int index, int sqlType, int scale)` | Có thêm scale cho kiểu số thập phân như `DECIMAL`/`NUMERIC` |
-| `registerOutParameter(int index, int sqlType, String typeName)` | Kiểu SQL do người dùng/DBMS định nghĩa cần tên kiểu |
-| `registerOutParameter(int index, SQLType sqlType)` | Dùng `JDBCType` hoặc triển khai `SQLType`, tùy hỗ trợ driver |
-| Các biến thể `SQLType` có `scale`/`typeName` | Tương tự overload kiểu `int`, khi driver hỗ trợ |
-| `registerOutParameter(String name, ...)` | Đăng ký theo tên tham số, phụ thuộc DBMS/driver |
+| `registerOutParameter(int index, int sqlType)` | Most common, uses `Types` constants |
+| `registerOutParameter(int index, int sqlType, int scale)` | Adds scale for decimal types such as `DECIMAL`/`NUMERIC` |
+| `registerOutParameter(int index, int sqlType, String typeName)` | User/DBMS-defined SQL types requiring a type name |
+| `registerOutParameter(int index, SQLType sqlType)` | Uses `JDBCType` or custom `SQLType`, depending on driver support |
+| `SQLType` variants with `scale`/`typeName` | Analogous to the `int` overloads when supported by the driver |
+| `registerOutParameter(String name, ...)` | Registers by parameter name, dependent on DBMS/driver |
 
-Trong dự án đa hệ quản trị hoặc cần hỗ trợ driver cũ, dùng `Types` là lựa chọn thực tế dễ tương thích hơn. Việc enum `JDBCType` tồn tại trong JDK **không bảo đảm** driver đã triển khai overload nhận `SQLType`; có driver trả `SQLFeatureNotSupportedException`. Cần thử nghiệm trên đúng phiên bản driver đang triển khai.
+In multi-DBMS projects or when older drivers must be supported, `Types` is a more practically compatible choice. The presence of the `JDBCType` enum in the JDK **does not guarantee** that a driver implements the `SQLType` overloads; some drivers throw `SQLFeatureNotSupportedException`. Test on the exact driver version being deployed.
 
-Mỗi `sqlType` ở đây biểu diễn **kiểu SQL của tham số OUT**, không phải `java.sql.Types.JAVA_OBJECT` chỉ vì phía Java muốn đọc bằng `getObject()`.
+Each `sqlType` here represents the **SQL type of the OUT parameter**, not `java.sql.Types.JAVA_OBJECT` merely because Java wants to read it with `getObject()`.
 
-## 4. Bảng chọn kiểu cho các kết quả OUT phổ biến
+## 4. Type Selection Table for Common OUT Results
 
-Kiểu đăng ký nên dựa trên khai báo thực tế của stored procedure. Bảng sau đưa ra điểm khởi đầu, không thay thế kiểm tra dialect và driver:
+The registered type should follow the stored procedure's actual declaration. The table below offers a starting point and does not replace checking the dialect and driver:
 
-| Kiểu OUT khai báo trong DBMS | Kiểu `Types` thường dùng | Cách đọc phổ biến | Điều phải chú ý |
+| OUT Type Declared in DBMS | Typical `Types` Constant | Common Getter | What to Watch For |
 | --- | --- | --- | --- |
-| `SMALLINT` | `Types.SMALLINT` | `getShort` / `getObject` | Có thể `NULL`; tránh tràn miền `short` |
-| `INTEGER` / `INT` | `Types.INTEGER` | `getInt` | Không dùng cho giá trị có thể vượt `int` |
-| `BIGINT` | `Types.BIGINT` | `getLong` | `COUNT` lớn và ID nên dùng `long` khi schema cho phép |
-| `DECIMAL(p,s)` / `NUMERIC(p,s)` | `Types.DECIMAL` / `Types.NUMERIC` | `getBigDecimal` | Giữ precision và scale thích hợp |
-| `REAL` / `FLOAT` / `DOUBLE` | `Types.REAL` / `Types.FLOAT` / `Types.DOUBLE` | `getFloat` / `getDouble` | Giá trị xấp xỉ, không phù hợp tiền cần chính xác |
-| `CHAR(n)` / `VARCHAR(n)` | `Types.CHAR` / `Types.VARCHAR` | `getString` | Kiểm tra Unicode, charset và độ dài |
-| `NCHAR` / `NVARCHAR` | `Types.NCHAR` / `Types.NVARCHAR` | `getNString` / `getString` | Cần DBMS/driver hỗ trợ kiểu ký tự quốc gia |
-| `BOOLEAN` | `Types.BOOLEAN` | `getBoolean` / `getObject` | Có DBMS thay boolean bằng `BIT` hoặc kiểu số |
-| `DATE` | `Types.DATE` | `getDate` / `getObject` | Không mang giờ, cần thống nhất cách ánh xạ |
-| `TIME` | `Types.TIME` | `getTime` / `getObject` | Không mặc định có timezone |
-| `TIMESTAMP` | `Types.TIMESTAMP` | `getTimestamp` / `getObject` | Phân biệt với timestamp có offset |
-| `TIMESTAMP WITH TIME ZONE` | `Types.TIMESTAMP_WITH_TIMEZONE` | `getObject` với kiểu thời gian thích hợp | Hỗ trợ và ngữ nghĩa phụ thuộc DBMS/driver |
-| `VARBINARY` | `Types.VARBINARY` | `getBytes` | Dữ liệu nhị phân khác văn bản mã hóa |
-| `BLOB` / `CLOB` | `Types.BLOB` / `Types.CLOB` | `getBlob` / `getClob` | Quản lý tài nguyên LOB khi driver yêu cầu |
-| `ARRAY` | `Types.ARRAY` | `getArray` | Không phải hệ quản trị nào cũng hỗ trợ |
-| `SQLXML` | `Types.SQLXML` | `getSQLXML` | Cần xử lý/giải phóng đối tượng đúng cách |
-| Cursor OUT | `Types.REF_CURSOR` | `getObject`, đôi khi ép thành `ResultSet` | Chỉ khi DBMS/driver hỗ trợ REF CURSOR theo JDBC |
-| Kiểu SQL riêng của DBMS | Có thể `Types.STRUCT`, `Types.OTHER` hoặc type chuyên biệt | `getObject`/driver API | Cần tài liệu DBMS, tên kiểu và quy tắc chuyển đổi |
+| `SMALLINT` | `Types.SMALLINT` | `getShort` / `getObject` | Can be `NULL`; avoid overflowing `short` |
+| `INTEGER` / `INT` | `Types.INTEGER` | `getInt` | Do not use for values that may exceed `int` |
+| `BIGINT` | `Types.BIGINT` | `getLong` | Large `COUNT` values and IDs should use `long` when schema allows |
+| `DECIMAL(p,s)` / `NUMERIC(p,s)` | `Types.DECIMAL` / `Types.NUMERIC` | `getBigDecimal` | Preserves appropriate precision and scale |
+| `REAL` / `FLOAT` / `DOUBLE` | `Types.REAL` / `Types.FLOAT` / `Types.DOUBLE` | `getFloat` / `getDouble` | Approximate values; unsuitable for exact currency |
+| `CHAR(n)` / `VARCHAR(n)` | `Types.CHAR` / `Types.VARCHAR` | `getString` | Verify Unicode, charset, and length |
+| `NCHAR` / `NVARCHAR` | `Types.NCHAR` / `Types.NVARCHAR` | `getNString` / `getString` | Requires DBMS/driver support for national character types |
+| `BOOLEAN` | `Types.BOOLEAN` | `getBoolean` / `getObject` | Some DBMSs replace boolean with `BIT` or numeric types |
+| `DATE` | `Types.DATE` | `getDate` / `getObject` | Carries no time-of-day; align mapping conventions |
+| `TIME` | `Types.TIME` | `getTime` / `getObject` | No timezone by default |
+| `TIMESTAMP` | `Types.TIMESTAMP` | `getTimestamp` / `getObject` | Distinguish from timestamp with offset |
+| `TIMESTAMP WITH TIME ZONE` | `Types.TIMESTAMP_WITH_TIMEZONE` | `getObject` with appropriate time type | Support and semantics depend on DBMS/driver |
+| `VARBINARY` | `Types.VARBINARY` | `getBytes` | Binary data differs from encoded text |
+| `BLOB` / `CLOB` | `Types.BLOB` / `Types.CLOB` | `getBlob` / `getClob` | Manage LOB resources when required by the driver |
+| `ARRAY` | `Types.ARRAY` | `getArray` | Not supported by every DBMS |
+| `SQLXML` | `Types.SQLXML` | `getSQLXML` | Handle and free the object properly |
+| Cursor OUT | `Types.REF_CURSOR` | `getObject`, sometimes cast to `ResultSet` | Only when DBMS/driver supports JDBC REF CURSOR |
+| DBMS-proprietary SQL type | Possibly `Types.STRUCT`, `Types.OTHER`, or vendor type | `getObject`/driver API | Requires DBMS docs, type name, and conversion rules |
 
-### Những nhầm lẫn dễ gây lỗi
+### Common mistakes that cause bugs
 
-- Một procedure khai báo `OUT p_count BIGINT`, dù Java chỉ cần hiển thị số nhỏ, vẫn nên đăng ký `Types.BIGINT` và đọc `getLong`, **không chọn `Types.INTEGER` theo nhu cầu giao diện**.
-- `DECIMAL(18,2)` là thập phân chính xác; không đăng ký thành `Types.DOUBLE` chỉ vì `double` tiện tính toán.
-- `VARCHAR` có thể lưu Unicode nếu charset/collation cho phép. `NVARCHAR` không đơn giản là “kiểu Unicode cho tất cả DBMS”; trong SQL Server, các hệ `VARCHAR`/`NVARCHAR` có ngữ nghĩa riêng và tùy collation.
-- `Types.DATE`, `Types.TIMESTAMP` và `Types.TIMESTAMP_WITH_TIMEZONE` không đồng nghĩa. Chọn đúng kiểu để tránh đánh mất thông tin giờ hoặc offset.
-- `Types.NULL` không phải cách “đăng ký một OUT có thể null”. Vẫn đăng ký **kiểu SQL thực** (ví dụ `Types.BIGINT`) và kiểm tra `NULL` **sau khi đọc**.
+- If a procedure declares `OUT p_count BIGINT`, even if Java only needs to display a small number, register `Types.BIGINT` and read `getLong`; **do not pick `Types.INTEGER` based on UI needs**.
+- `DECIMAL(18,2)` is exact decimal; do not register it as `Types.DOUBLE` just because `double` is convenient for arithmetic.
+- `VARCHAR` can store Unicode if the charset/collation allows. `NVARCHAR` is not simply "the Unicode type for all DBMSs"; in SQL Server, `VARCHAR`/`NVARCHAR` have distinct semantics depending on collation.
+- `Types.DATE`, `Types.TIMESTAMP`, and `Types.TIMESTAMP_WITH_TIMEZONE` are not interchangeable. Choose the right type to avoid losing time or offset information.
+- `Types.NULL` is not how you "register a nullable OUT parameter." Register the **actual SQL type** (e.g., `Types.BIGINT`) and check for `NULL` **after reading**.
 
-## 5. Ví dụ hoàn chỉnh: hai số tổng hợp và một OUT có thể `NULL`
+## 5. Complete Example: Two Aggregates and a Nullable OUT
 
-Ví dụ sau dùng **MySQL 8.x với bảng InnoDB** và JDBC driver MySQL tương thích (chẳng hạn Connector/J). Mục tiêu là tính số đơn đã thanh toán của một khách hàng, tổng số tiền và ID đơn thanh toán cuối cùng theo thứ tự ID.
+The following example uses **MySQL 8.x with InnoDB tables** and a compatible MySQL JDBC driver (such as Connector/J). The goal is to calculate a customer's paid order count, total paid amount, and the last paid order ID by ID order.
 
-### 5.1. Tạo bảng và procedure
+### 5.1. Creating the table and procedure
 
 ```sql
 CREATE TABLE paid_orders (
@@ -175,23 +175,23 @@ END //
 DELIMITER ;
 ```
 
-`DELIMITER` là **lệnh của client dòng lệnh MySQL** để nhập câu lệnh nhiều dấu chấm phẩy, không phải SQL gửi trực tiếp qua JDBC. Khi triển khai bằng migration tool hoặc `Statement.execute(...)`, phải gửi phần `CREATE PROCEDURE ... BEGIN ... END` đúng theo cách công cụ hỗ trợ, **không** gửi `DELIMITER` như một câu SQL tới DBMS.
+`DELIMITER` is a **MySQL command-line client directive** used to enter statements containing multiple semicolons, not SQL sent directly over JDBC. When deploying via a migration tool or `Statement.execute(...)`, send the `CREATE PROCEDURE ... BEGIN ... END` portion in the way the tool supports, and **do not** send `DELIMITER` as a SQL statement to the DBMS.
 
-Ở procedure này, `SELECT ... INTO` gán ba kết quả vào tham số OUT; nó **không trả một bảng kết quả SELECT riêng** cho phía Java. Điều này giúp ví dụ tập trung vào `registerOutParameter`.
+In this procedure, `SELECT ... INTO` assigns three results to OUT parameters; it **does not return a separate SELECT result set** to Java. This keeps the example focused on `registerOutParameter`.
 
-Với `customer_id = 101`, kết quả mong đợi:
+With `customer_id = 101`, expected results:
 
-| OUT | Kiểu SQL | Giá trị |
+| OUT | SQL Type | Value |
 | --- | --- | --- |
 | `p_order_count` | `BIGINT` | `2` |
 | `p_paid_total` | `DECIMAL(18,2)` | `199.75` |
 | `p_last_order_id` | `BIGINT` | `2` |
 
-Với `customer_id = 999` không có đơn đã thanh toán: `COUNT(*) = 0`, tổng sau `COALESCE` là `0.00`, còn `MAX(order_id)` là **`NULL`**. Đây là lý do phải thiết kế kiểu Java cho tham số cuối có thể thiếu.
+With `customer_id = 999` having no paid orders: `COUNT(*) = 0`, total after `COALESCE` is `0.00`, and `MAX(order_id)` is **`NULL`**. This is why the Java type for the last parameter must allow a missing value.
 
-### 5.2. Ánh xạ OUT sang Java record
+### 5.2. Mapping OUT to a Java record
 
-Với Java 17 trở lên, có thể tạo một record cho kết quả tổng hợp, **không cần** biến nó thành thực thể của bảng `paid_orders`:
+In Java 17+, you can create a record for the aggregated result **without** turning it into an entity of the `paid_orders` table:
 
 ```java
 import java.math.BigDecimal;
@@ -203,9 +203,9 @@ public record PaidOrderSummary(
 ) {}
 ```
 
-Trường `lastOrderId` dùng `Long` (không dùng `long`) để biểu diễn trường hợp SQL `NULL`.
+The `lastOrderId` field uses `Long` (not `long`) to represent SQL `NULL`.
 
-### 5.3. Sử dụng `CallableStatement` đúng kiểu
+### 5.3. Using `CallableStatement` with the right types
 
 ```java
 import java.math.BigDecimal;
@@ -228,10 +228,10 @@ public final class PaidOrderSummaryRepository {
 
         try (Connection connection = dataSource.getConnection();
              CallableStatement call = connection.prepareCall(sql)) {
-            // Vị trí 1: IN BIGINT.
+            // Position 1: IN BIGINT.
             call.setLong(1, customerId);
 
-            // Vị trí 2, 3, 4: OUT theo khai báo SQL.
+            // Positions 2, 3, 4: OUT matching SQL declaration.
             call.registerOutParameter(2, Types.BIGINT);
             call.registerOutParameter(3, Types.DECIMAL, 2);
             call.registerOutParameter(4, Types.BIGINT);
@@ -252,7 +252,7 @@ public final class PaidOrderSummaryRepository {
 }
 ```
 
-Ví dụ gọi:
+Example call:
 
 ```java
 PaidOrderSummaryRepository repository =
@@ -264,31 +264,31 @@ System.out.println(active);
 
 PaidOrderSummary empty = repository.loadForCustomer(999L);
 System.out.println(empty);
-// orderCount=0; paidTotal=0.00 (cách hiển thị scale có thể tùy driver);
+// orderCount=0; paidTotal=0.00 (scale display may depend on driver);
 // lastOrderId=null
 ```
 
-**Điểm kỹ thuật cần giải thích:**
+**Technical points to note:**
 
-1. `prepareCall` nhận cú pháp escape `{call ...}`. Driver chuyển đổi sang lời gọi procedure của MySQL theo khả năng hỗ trợ; một số DBMS dùng cú pháp khác.
-2. Tham số JDBC **đếm từ 1**, đúng thứ tự xuất hiện trong lời gọi.
-3. Tham số `IN` được gán bằng `setLong(1, customerId)`; ba `OUT` được đăng ký **trước `execute()`**.
-4. `Types.BIGINT` và `Types.DECIMAL` khớp khai báo `BIGINT`, `DECIMAL(18,2)` của procedure. Không đăng ký `p_paid_total` bằng kiểu `INTEGER` hoặc `DOUBLE`.
-5. `registerOutParameter(3, Types.DECIMAL, 2)` chỉ định **scale mong muốn** là 2 chữ số thập phân. Precision 18 và scale thật vẫn do procedure/DBMS xác định; không coi tham số scale của JDBC là công cụ sửa sai schema hoặc bảo đảm không bị làm tròn ở mọi driver.
-6. `getLong(4)` trả 0 khi OUT có `NULL`, vì vậy phải gọi `wasNull()` **ngay sau getter đó**. `getBigDecimal` thường trả `null` nếu OUT là SQL `NULL` nên không cần `wasNull` để phân biệt trong trường hợp này.
-7. `try-with-resources` bảo đảm đóng `CallableStatement` và trả `Connection` cho pool (nếu sử dụng pool), kể cả khi có `SQLException`.
+1. `prepareCall` takes the escape syntax `{call ...}`. The driver translates it into a MySQL procedure call as supported; some DBMSs use different syntax.
+2. JDBC parameters **are counted from 1**, in the exact order they appear in the call.
+3. The `IN` parameter is bound with `setLong(1, customerId)`; the three `OUT` parameters are registered **before `execute()`**.
+4. `Types.BIGINT` and `Types.DECIMAL` match the procedure's `BIGINT` and `DECIMAL(18,2)` declarations. Do not register `p_paid_total` as `INTEGER` or `DOUBLE`.
+5. `registerOutParameter(3, Types.DECIMAL, 2)` specifies a **desired scale** of 2 decimal digits. Precision 18 and actual scale remain governed by the procedure/DBMS; do not treat JDBC's scale parameter as a tool to fix a wrong schema or guarantee no rounding across every driver.
+6. `getLong(4)` returns 0 when OUT is `NULL`, so you must call `wasNull()` **immediately after that getter**. `getBigDecimal` normally returns `null` if OUT is SQL `NULL`, so `wasNull` is not needed to distinguish it in this case.
+7. `try-with-resources` ensures `CallableStatement` is closed and `Connection` is returned to the pool (if pooled), even when a `SQLException` occurs.
 
-Đối với procedure **chỉ đọc** ở ví dụ này, một lời gọi thường không cần transaction thủ công. Nếu procedure thay đổi nhiều bảng và ứng dụng cần phối hợp thêm DML bên ngoài procedure, hãy đặt toàn bộ thao tác vào transaction phù hợp trên **cùng một `Connection`**, sử dụng `commit`/`rollback` rõ ràng và xác minh procedure không tự ý kết thúc transaction theo cách trái hợp đồng.
+For a **read-only** procedure like this example, a single call usually does not need a manual transaction. If a procedure modifies multiple tables and the application needs to coordinate additional DML outside the procedure, put all operations in an appropriate transaction on the **same `Connection`**, use explicit `commit`/`rollback`, and verify the procedure does not terminate the transaction contrary to contract.
 
-## 6. `DECIMAL`, `NUMERIC`: precision, scale và cách đọc
+## 6. `DECIMAL`, `NUMERIC`: Precision, Scale, and Reading
 
-Sự khác nhau giữa **precision** và **scale** dễ gây nhầm khi đăng ký OUT:
+The difference between **precision** and **scale** easily causes confusion when registering OUT parameters:
 
-- `DECIMAL(18,2)`: precision tối đa **18 chữ số thập phân** theo định nghĩa kiểu SQL, trong đó scale là **2 chữ số bên phải dấu thập phân**.
-- `registerOutParameter(index, Types.DECIMAL, 2)`: cung cấp thông tin **scale của kết quả OUT** cho JDBC driver; nó **không truyền precision 18**, cũng không thay đổi khai báo `DECIMAL(18,2)` tại máy chủ.
-- `getBigDecimal(index)`: nhận giá trị số thập phân chính xác dưới dạng `BigDecimal`. Đây thường là cách đọc phù hợp nhất cho tiền.
+- `DECIMAL(18,2)`: maximum precision of **18 decimal digits** per the SQL type definition, of which scale is **2 digits to the right of the decimal point**.
+- `registerOutParameter(index, Types.DECIMAL, 2)`: supplies **the scale of the OUT result** to the JDBC driver; it **does not pass precision 18**, nor does it alter the `DECIMAL(18,2)` declaration on the server.
+- `getBigDecimal(index)`: receives the exact decimal value as a `BigDecimal`. This is usually the most suitable getter for monetary amounts.
 
-Ví dụ:
+Example:
 
 ```java
 call.registerOutParameter(3, Types.DECIMAL, 2);
@@ -300,13 +300,13 @@ if (total != null) {
 }
 ```
 
-Nếu DBMS khai báo OUT là `NUMERIC(20,4)`, nên đăng ký `Types.NUMERIC` (hoặc kiểu tương thích theo driver) với scale phù hợp, **không chọn scale 2 chỉ vì Java đang hiển thị hai chữ số**. Việc làm tròn cho giao diện phải là một quyết định nghiệp vụ sau khi đã nhận giá trị chính xác.
+If the DBMS declares OUT as `NUMERIC(20,4)`, register `Types.NUMERIC` (or a driver-compatible type) with the matching scale; **do not pick scale 2 merely because Java displays two digits**. UI rounding must be a business decision made after receiving the exact value.
 
-Trường hợp tính `AVG` từ các số `DECIMAL(18,2)`, kết quả có thể cần nhiều chữ số thập phân hơn 2. Nên định nghĩa rõ kiểu OUT và scale theo yêu cầu, tránh âm thầm làm tròn trung bình hoặc ép sang `double`.
+When computing `AVG` over `DECIMAL(18,2)` values, the result may need more than 2 fractional digits. Define the OUT type and scale clearly per requirements, avoiding silent rounding of averages or casting to `double`.
 
-## 7. `INOUT`: một tham số cần vừa `set` vừa `register`
+## 7. `INOUT`: One Parameter Needs Both `set` and `register`
 
-Với MySQL, có thể viết procedure đơn giản cộng vào một biến:
+In MySQL, you can write a simple procedure that adds to a variable:
 
 ```sql
 DELIMITER //
@@ -322,7 +322,7 @@ END //
 DELIMITER ;
 ```
 
-Phía Java:
+Java side:
 
 ```java
 import java.sql.CallableStatement;
@@ -332,8 +332,8 @@ import java.sql.Types;
 try (Connection c = dataSource.getConnection();
      CallableStatement call =
              c.prepareCall("{call increment_counter(?, ?)}")) {
-    call.registerOutParameter(1, Types.BIGINT); // INOUT phải register.
-    call.setLong(1, 10L);                       // INOUT phải set.
+    call.registerOutParameter(1, Types.BIGINT); // INOUT must be registered.
+    call.setLong(1, 10L);                       // INOUT must be set.
     call.setLong(2, 5L);                        // IN.
 
     call.execute();
@@ -342,16 +342,16 @@ try (Connection c = dataSource.getConnection();
 }
 ```
 
-Nếu `p_counter` là `BIGINT` có thể nhận `NULL` thì biểu thức `NULL + 5` vẫn là `NULL`, và `getLong(1)` sẽ trả 0; cần gọi `wasNull()` nếu ứng dụng cần phân biệt `NULL` với giá trị 0 thật.
+If `p_counter` is a `BIGINT` that can receive `NULL`, then `NULL + 5` remains `NULL`, and `getLong(1)` returns 0; call `wasNull()` if the application must distinguish `NULL` from an actual 0.
 
-Không thể chỉ đăng ký OUT mà bỏ qua `set` với `INOUT`, vì DBMS vẫn cần giá trị đầu vào. Ngược lại, chỉ `setLong` mà không `registerOutParameter` sẽ làm JDBC thiếu hợp đồng đọc giá trị đầu ra.
+You cannot register OUT while omitting `set` for `INOUT`, because the DBMS still needs the input value. Conversely, calling only `setLong` without `registerOutParameter` leaves JDBC without the contract to read the output value.
 
-## 8. Function return khác procedure OUT
+## 8. Function Return Differs from Procedure OUT
 
-Một số DBMS có **stored function** trả một giá trị qua `RETURN` và **stored procedure** với các tham số `OUT`. Cú pháp escape JDBC cho function có một vị trí **kết quả trả về đặt ở đầu**:
+Some DBMSs have **stored functions** returning a value via `RETURN` and **stored procedures** with `OUT` parameters. JDBC escape syntax for a function places a **return slot at the beginning**:
 
 ```java
-// Giả sử DBMS/driver hỗ trợ JDBC function escape và function trả BIGINT.
+// Assume DBMS/driver supports JDBC function escape and the function returns BIGINT.
 try (CallableStatement call =
          connection.prepareCall("{? = call calculate_rank(?)}")) {
     call.registerOutParameter(1, Types.BIGINT); // RETURN
@@ -362,20 +362,20 @@ try (CallableStatement call =
 }
 ```
 
-Trong `{? = call calculate_rank(?)}`, vị trí 1 là **giá trị trả về**, vị trí 2 là đầu vào; chúng **không** tương ứng với cách đánh số của `{call read_paid_summary(?, ?, ?, ?)}`.
+In `{? = call calculate_rank(?)}`, position 1 is the **return value** and position 2 is the input; they **do not** match the numbering of `{call read_paid_summary(?, ?, ?, ?)}`.
 
-**Không tự giả định procedure và function của các DBMS giống nhau:**
+**Do not assume procedures and functions work the same across DBMSs:**
 
-- **MySQL:** procedure có thể có `OUT`/`INOUT`; function thường trả kết quả thông qua `RETURN`.
-- **SQL Server:** stored procedure có output parameters và có integer return status riêng; không nên coi return status là kiểu dữ liệu của một OUT khác.
-- **PostgreSQL:** function, procedure, `OUT` parameters và `refcursor` có quy tắc gọi riêng; pgJDBC còn có cấu hình liên quan đến việc JDBC escape gọi function hay procedure.
-- **Oracle:** function có giá trị return, procedure có tham số `OUT` và kiểu con trỏ riêng tùy driver.
+- **MySQL:** procedures can have `OUT`/`INOUT`; functions normally return results via `RETURN`.
+- **SQL Server:** stored procedures have output parameters and a separate integer return status; do not treat the return status as the data type of another OUT parameter.
+- **PostgreSQL:** functions, procedures, `OUT` parameters, and `refcursor` have distinct calling rules; pgJDBC also has settings governing whether JDBC escape calls a function or procedure.
+- **Oracle:** functions have a return value, procedures have `OUT` parameters, and cursor types vary by driver.
 
-Với dự án đa DBMS, hãy kiểm tra cú pháp procedure/function và driver thay vì sao chép nguyên một chuỗi `prepareCall`.
+For multi-DBMS projects, verify procedure/function syntax and driver behavior rather than copying a `prepareCall` string verbatim.
 
-## 9. OUT có `NULL`, kiểu dữ liệu và chuyển đổi phía Java
+## 9. Nullable OUT, Data Types, and Java-Side Conversion
 
-Phân biệt **giá trị không có** và **giá trị bằng 0/rỗng** là điều quan trọng khi ánh xạ dữ liệu:
+Distinguishing an **absent value** from **zero/empty** is critical when mapping data:
 
 ```java
 call.registerOutParameter(2, Types.INTEGER);
@@ -383,43 +383,43 @@ call.execute();
 
 int result = call.getInt(2);
 if (call.wasNull()) {
-    System.out.println("OUT là SQL NULL");
+    System.out.println("OUT is SQL NULL");
 } else {
-    System.out.println("OUT có giá trị: " + result);
+    System.out.println("OUT has value: " + result);
 }
 ```
 
-`wasNull()` phản ánh **getter vừa được gọi gần nhất**. Nếu muốn kiểm tra `getLong(4)`, không nên gọi `getBigDecimal(3)` xen vào rồi mới `wasNull()`, vì khi ấy cờ `NULL` đã thuộc lần đọc khác.
+`wasNull()` reflects the **most recently invoked getter**. If you want to check `getLong(4)`, do not interleave `getBigDecimal(3)` before calling `wasNull()`, because the `NULL` flag would then belong to the other read.
 
-Các getter tham chiếu có thể giúp xử lý `NULL` dễ hơn. Đoạn mã sau giả định **một procedure khác** có OUT kiểu `VARCHAR` tại vị trí 2 và `DECIMAL` tại vị trí 3, đã được đăng ký và thực thi:
+Reference-type getters can make handling `NULL` easier. The following snippet assumes **another procedure** with a `VARCHAR` OUT at position 2 and `DECIMAL` at position 3, already registered and executed:
 
 ```java
 String note = call.getString(2);      // SQL NULL -> Java null.
 BigDecimal amount = call.getBigDecimal(3);
 ```
 
-Không nên lấy một kiểu Java thuận tiện bất kỳ rồi hy vọng driver chuyển đổi không mất thông tin:
+Do not pick an arbitrary convenient Java type and hope the driver converts without data loss:
 
-- `BIGINT` vượt `int` nên `getInt` có thể tràn hoặc gây lỗi tùy driver.
-- `DECIMAL` đọc thành `double` có thể làm mất chính xác.
-- `TIMESTAMP WITH TIME ZONE` đọc như thời gian không offset có thể bỏ mất ý nghĩa timezone.
-- `BLOB` hoặc cursor OUT không nên giả định sẽ là một `String`.
+- A `BIGINT` exceeding `int` may overflow or fail with `getInt` depending on the driver.
+- Reading `DECIMAL` as `double` can lose precision.
+- Reading `TIMESTAMP WITH TIME ZONE` as a time without offset can discard timezone semantics.
+- A `BLOB` or cursor OUT should not be assumed to be a `String`.
 
-Hãy chọn `registerOutParameter` theo SQL, rồi **đọc bằng getter phù hợp**, sau đó chuyển sang DTO/record của ứng dụng nếu cần.
+Choose `registerOutParameter` according to the SQL type, **read with the matching getter**, and then convert to your application DTO/record if needed.
 
-## 10. Kiểu đặc biệt: `REF_CURSOR`, `STRUCT` và `OTHER`
+## 10. Special Types: `REF_CURSOR`, `STRUCT`, and `OTHER`
 
-Một số procedure trả kết quả phức tạp qua tham số OUT thay vì số hoặc chuỗi.
+Some procedures return complex results through OUT parameters rather than numbers or strings.
 
 ### 10.1. REF CURSOR
 
-JDBC 4.2 có `Types.REF_CURSOR`, dùng cho những DBMS và driver hỗ trợ con trỏ trả về qua OUT:
+JDBC 4.2 includes `Types.REF_CURSOR` for DBMSs and drivers that support cursors returned via OUT:
 
 ```java
 import java.sql.ResultSet;
 import java.sql.Types;
 
-// Giả định procedure thật có một OUT REF CURSOR tại vị trí 1.
+// Assume the real procedure has an OUT REF CURSOR at position 1.
 call.registerOutParameter(1, Types.REF_CURSOR);
 call.execute();
 
@@ -433,26 +433,26 @@ if (returned instanceof ResultSet cursor) {
 }
 ```
 
-Đây là **mẫu minh họa**, không bảo đảm dùng nguyên xi trên tất cả DBMS. Với PostgreSQL và Oracle, kiểu cursor có quy tắc riêng về cú pháp gọi, chuyển kiểu JDBC, transaction còn mở và cách đóng tài nguyên. Một số driver đời cũ dùng hằng số kiểu riêng của nhà cung cấp hoặc `Types.OTHER` và cần cast kết quả theo API tương ứng.
+This is an **illustrative pattern**, not guaranteed to work verbatim on every DBMS. For PostgreSQL and Oracle, cursor types have specific rules regarding call syntax, JDBC type mapping, keeping transactions open, and closing resources. Some older drivers use vendor-specific type constants or `Types.OTHER` and require casting according to their API.
 
-Con trỏ có thể phụ thuộc vào **thời gian sống của transaction**; nếu commit/đóng kết nối quá sớm, ứng dụng không còn đọc được dữ liệu từ cursor. Luôn đọc tài liệu driver cụ thể khi dùng OUT cursor.
+Cursors may depend on **transaction lifetime**; if you commit or close the connection too early, the application can no longer read rows from the cursor. Always check specific driver documentation when using OUT cursors.
 
-### 10.2. Kiểu SQL do người dùng định nghĩa
+### 10.2. User-defined SQL types
 
-Nếu procedure khai báo OUT là một SQL structured type do DBMS định nghĩa, một số driver yêu cầu tên kiểu:
+If a procedure declares OUT as a DBMS-defined SQL structured type, some drivers require the type name:
 
 ```java
-// Minh họa cú pháp API; "APP.ADDRESS_TYPE" phải thực sự tồn tại
-// và được driver/DBMS hỗ trợ như một SQL structured type.
+// Illustrates API syntax; "APP.ADDRESS_TYPE" must actually exist
+// and be supported by the driver/DBMS as a SQL structured type.
 call.registerOutParameter(
         2, Types.STRUCT, "APP.ADDRESS_TYPE");
 ```
 
-Overload này không có nghĩa mọi DBMS đều hỗ trợ `STRUCT` giống nhau. Tương tự, `Types.OTHER` có thể được driver dùng cho các kiểu riêng như một số dạng UUID/JSON/enum, nhưng **không** phải lựa chọn mặc định khi chưa biết SQL type. Nếu đăng ký `OTHER` hoặc `STRUCT`, cần thử dữ liệu thực tế và xác nhận cách `getObject` trả đối tượng.
+This overload does not mean every DBMS supports `STRUCT` identically. Likewise, `Types.OTHER` may be used by drivers for proprietary types such as certain UUID/JSON/enum forms, yet it is **not** a default choice when the SQL type is unknown. When registering `OTHER` or `STRUCT`, test with real data and confirm what object `getObject` returns.
 
-### 10.3. Dữ liệu ngày giờ và timezone
+### 10.3. Date/time data and timezones
 
-Hai kiểu OUT `TIMESTAMP` và `TIMESTAMP WITH TIME ZONE` có ngữ nghĩa khác nhau. Ở nơi driver hỗ trợ JDBC 4.2:
+`TIMESTAMP` and `TIMESTAMP WITH TIME ZONE` OUT types have different semantics. Where the driver supports JDBC 4.2:
 
 ```java
 import java.sql.Types;
@@ -465,13 +465,13 @@ OffsetDateTime when =
         call.getObject(2, OffsetDateTime.class);
 ```
 
-Không phải DBMS nào cũng khai báo hay lưu timezone theo cùng cách; có DBMS chuẩn hóa thời điểm theo timezone của phiên, có DBMS dùng kiểu không chứa offset và driver áp dụng quy tắc chuyển đổi. Luôn chọn kiểu theo **cột OUT trong procedure**, quy ước timezone của hệ thống và khả năng của driver.
+Not all DBMSs declare or store timezones in the same way; some normalize instants to the session timezone, while others use offset-less types and drivers apply conversion rules. Always choose the type according to the **OUT parameter in the procedure**, your system's timezone convention, and driver capabilities.
 
-## 11. Nhiều `ResultSet` và update count không thay thế OUT
+## 11. Multiple `ResultSet`s and Update Counts Do Not Replace OUT
 
-Một procedure có thể thực hiện `UPDATE` và chạy một hoặc nhiều `SELECT`, bên cạnh việc gán tham số OUT. Do đó `CallableStatement.execute()` trả `boolean` cho biết **kết quả đầu tiên có phải `ResultSet` không**, chứ không có nghĩa “procedure thành công hay thất bại”.
+A procedure can perform `UPDATE` and run one or more `SELECT` statements in addition to setting OUT parameters. Thus `CallableStatement.execute()` returns a `boolean` indicating **whether the first result is a `ResultSet`**, not whether "the procedure succeeded or failed."
 
-Với procedure trả nhiều kết quả, JDBC có thể duyệt:
+For a procedure returning multiple results, JDBC can iterate as follows:
 
 ```java
 boolean hasResultSet = call.execute();
@@ -480,30 +480,30 @@ while (true) {
     if (hasResultSet) {
         try (ResultSet rs = call.getResultSet()) {
             while (rs.next()) {
-                // Ánh xạ hàng của ResultSet này.
+                // Map rows of this ResultSet.
             }
         }
     } else {
         int updateCount = call.getUpdateCount();
         if (updateCount == -1) {
-            break; // Hết cả ResultSet lẫn update count.
+            break; // No more ResultSet or update count.
         }
-        // Xử lý update count nếu hợp đồng procedure cần.
+        // Handle update count if the procedure contract requires it.
     }
 
     hasResultSet = call.getMoreResults();
 }
 
-// Đọc các giá trị OUT đã được register theo hợp đồng driver.
+// Read registered OUT values per the driver contract.
 ```
 
-Các ví dụ trên giả định `CallableStatement` vẫn còn mở; nếu dùng con trỏ hoặc result set của procedure, cần chú ý chúng có thể bị đóng khi chuyển kết quả. Một số driver chỉ làm cho OUT values khả dụng sau khi các kết quả trung gian đã được xử lý. Vì thế, **không giả định mọi procedure chỉ trả OUT**, và nên kiểm tra hợp đồng driver với procedure có nhiều kết quả.
+The snippets above assume `CallableStatement` remains open; when using procedure cursors or result sets, note that they may close when advancing to the next result. Some drivers only make OUT values available after intermediate results have been processed. Therefore, **never assume every procedure only returns OUT**, and check the driver contract for procedures with multiple results.
 
-Trong ví dụ `read_paid_summary` tại mục 5, câu `SELECT ... INTO` không tạo một `ResultSet` người dùng phải duyệt. Chỉ cần `execute()` và lấy các OUT values.
+In the `read_paid_summary` example in Section 5, `SELECT ... INTO` does not produce a `ResultSet` for the user to traverse. Simply call `execute()` and retrieve the OUT values.
 
-## 12. Xác định đúng kiểu OUT từ metadata và schema
+## 12. Determining the Right OUT Type from Metadata and Schema
 
-Khi làm việc với hệ thống có nhiều stored procedure, có thể tra cứu metadata:
+When working with a system that has many stored procedures, you can query metadata:
 
 ```java
 import java.sql.Connection;
@@ -539,63 +539,63 @@ public final class ProcedureMetadataInspector {
 }
 ```
 
-Trong `DatabaseMetaData.getProcedureColumns(...)`:
+In `DatabaseMetaData.getProcedureColumns(...)`:
 
-- `COLUMN_TYPE` phân loại tham số đầu vào, đầu ra hoặc đầu vào/đầu ra (giá trị so sánh với các hằng `DatabaseMetaData.procedureColumnIn`, `procedureColumnOut`, `procedureColumnInOut`).
-- `DATA_TYPE` là mã JDBC SQL type thuộc tập `java.sql.Types`; `TYPE_NAME` là tên kiểu của DBMS.
-- `PRECISION`, `LENGTH`, `SCALE` và các trường khác có thể giúp hiểu tham số thập phân hoặc văn bản, nhưng độ đầy đủ phụ thuộc driver.
+- `COLUMN_TYPE` classifies input, output, or input/output parameters (values compared against constants `DatabaseMetaData.procedureColumnIn`, `procedureColumnOut`, `procedureColumnInOut`).
+- `DATA_TYPE` is the JDBC SQL type code from `java.sql.Types`; `TYPE_NAME` is the DBMS's type name.
+- `PRECISION`, `LENGTH`, `SCALE`, and other fields can help understand decimal or text parameters, though completeness depends on the driver.
 
-Tính khả dụng của metadata khác nhau theo quyền truy cập, DBMS, tên catalog/schema, driver, cách khai báo procedure và overload. `CallableStatement.getParameterMetaData()` cũng có thể không cho biết chính xác tất cả loại OUT/INOUT.
+Metadata availability varies by permissions, DBMS, catalog/schema names, driver, procedure declaration style, and overloading. `CallableStatement.getParameterMetaData()` may also fail to accurately report all OUT/INOUT types.
 
-Vì vậy, tài liệu khai báo procedure và schema/migration **vẫn là nguồn hợp đồng chính**. Nếu metadata không đầy đủ, không suy kiểu bằng cách thử lần lượt `Types.INTEGER`, `Types.VARCHAR` rồi mặc định chọn cái “chạy được”.
+Therefore, procedure declaration documentation and schema/migration files **remain the primary contract source**. If metadata is incomplete, do not guess types by trying `Types.INTEGER`, `Types.VARCHAR` sequentially and picking whichever "happens to run."
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách giải quyết |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Báo lỗi “output parameter not registered” | Quên `registerOutParameter` hoặc đăng ký sai vị trí | Kiểm tra toàn bộ chữ ký và đánh số bắt đầu từ 1 |
-| OUT `DECIMAL` trả sai/mất phần lẻ | Đăng ký/đọc bằng `INTEGER`, `DOUBLE` hoặc dùng scale không phù hợp | Khai báo `Types.DECIMAL`/`NUMERIC` và `getBigDecimal` |
-| `OUT BIGINT` bị tràn khi đọc | Sử dụng `getInt` hoặc `int` | Đọc `getLong` và kiểm tra quy tắc miền giá trị |
-| OUT `NULL` thành số 0 | `getLong`/`getInt` trả 0 cho SQL NULL | Gọi `wasNull()` ngay sau getter, dùng kiểu boxed khi cần |
-| `INOUT` trả lỗi hoặc không cập nhật | Chỉ `set` mà chưa `register` hoặc ngược lại | Làm cả hai trước `execute` |
-| Đăng ký `JDBCType` không chạy | Driver không hỗ trợ overload `SQLType` | Dùng `Types` với driver tương thích hoặc nâng cấp driver |
-| Không tìm thấy procedure/function | Sai catalog/schema, tên, chế độ gọi hoặc quyền `EXECUTE` | Kiểm tra tên đầy đủ, quyền và dialect |
-| Cursor OUT không đọc được | Sai loại `REF_CURSOR`/type riêng hoặc transaction đã kết thúc | Xác minh driver, kiểu và vòng đời cursor |
-| Lẫn `ResultSet` với OUT | Procedure trả `SELECT` và OUT đồng thời | Xử lý chuỗi kết quả bằng `getMoreResults` và đọc OUT đúng thời điểm |
-| Driver trả kiểu kỳ lạ qua `getObject` | Dùng kiểu DBMS riêng không có mapping chuẩn | Đọc tài liệu driver, ánh xạ tường minh, thử trên DBMS thật |
+| Error "output parameter not registered" | Forgot `registerOutParameter` or registered at the wrong position | Check full signature and count starting at 1 |
+| OUT `DECIMAL` returns wrong value or loses fraction | Registered/read with `INTEGER`, `DOUBLE`, or wrong scale | Declare `Types.DECIMAL`/`NUMERIC` and `getBigDecimal` |
+| `OUT BIGINT` overflows on read | Used `getInt` or `int` | Read `getLong` and verify domain range rules |
+| OUT `NULL` becomes 0 | `getLong`/`getInt` return 0 for SQL NULL | Call `wasNull()` immediately after getter; use boxed type if needed |
+| `INOUT` fails or does not update | Only called `set` without `register` or vice versa | Do both before `execute` |
+| `JDBCType` registration fails to run | Driver does not support `SQLType` overload | Use `Types` with compatible driver or upgrade driver |
+| Procedure/function not found | Wrong catalog/schema, name, call mode, or `EXECUTE` privilege | Verify qualified name, permissions, and dialect |
+| Cursor OUT cannot be read | Wrong `REF_CURSOR`/custom type or transaction already ended | Verify driver, type, and cursor lifetime |
+| Mixing up `ResultSet` with OUT | Procedure returns `SELECT` and OUT simultaneously | Process result chain via `getMoreResults` and read OUT at the right time |
+| Driver returns unexpected type via `getObject` | Proprietary DBMS type lacks standard mapping | Read driver docs, map explicitly, test on real DBMS |
 
-**An toàn:** Cú pháp tham số `?` chỉ thay thế **giá trị** `IN`; không dùng nó để thay tên procedure, schema hoặc tên tham số. Hãy chọn tên procedure từ cấu hình tin cậy hoặc danh sách cho phép, không ghép trực tiếp chuỗi do người dùng nhập. Quyền `EXECUTE` trên procedure cũng phải được giới hạn theo chức năng; stored procedure không tự động làm mọi mã gọi nó an toàn.
+**Security:** Parameter `?` syntax only substitutes `IN` **values**; do not use it to replace procedure names, schemas, or parameter names. Choose procedure names from trusted configuration or an allowlist, never concatenating user-supplied strings directly. `EXECUTE` privilege on a procedure must also be scoped to the business role; stored procedures do not automatically make every calling code safe.
 
-## 14. Kiểm thử đăng ký OUT theo hợp đồng thực tế
+## 14. Testing OUT Registration Against the Real Contract
 
-Với procedure MySQL ở mục 5, các ca kiểm thử nên bao gồm:
+For the MySQL procedure in Section 5, test cases should include:
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected Result |
 | --- | --- | --- |
-| Nhiều đơn đã thanh toán | Khách `101` | `orderCount=2`, `paidTotal=199.75`, `lastOrderId=2` |
-| Một đơn đã thanh toán | Khách `102` | `orderCount=1`, `paidTotal=25.00`, `lastOrderId=4` |
-| Không có đơn | Khách `999` | `orderCount=0`, `paidTotal=0.00`, `lastOrderId=null` |
-| Đơn bị hủy | Khách `101` có thêm `CANCELLED` | Không tính đơn bị hủy vào số đếm và tổng |
-| Giá trị tiền sát giới hạn precision | Dữ liệu test `DECIMAL(18,2)` | Không tràn, không mất giá trị ngoài quy tắc SQL |
-| `INOUT` | Counter `10`, increment `5` | OUT tại vị trí 1 là `15` |
-| Sai kiểu/vị trí đăng ký | Đăng ký OUT không trùng chữ ký | Bắt được lỗi đúng; không tiếp tục dựa trên dữ liệu sai |
-| Nhiều kết quả | Procedure chuyên biệt có `SELECT` và OUT | Đọc hết kết quả cần thiết, lấy OUT thành công |
+| Multiple paid orders | Customer `101` | `orderCount=2`, `paidTotal=199.75`, `lastOrderId=2` |
+| One paid order | Customer `102` | `orderCount=1`, `paidTotal=25.00`, `lastOrderId=4` |
+| No orders | Customer `999` | `orderCount=0`, `paidTotal=0.00`, `lastOrderId=null` |
+| Cancelled order | Customer `101` also has `CANCELLED` | Cancelled order excluded from count and sum |
+| Monetary values near precision limit | `DECIMAL(18,2)` test data | No overflow, no data loss outside SQL rules |
+| `INOUT` | Counter `10`, increment `5` | OUT at position 1 is `15` |
+| Wrong registered type/position | OUT registered mismatching signature | Error caught cleanly; do not proceed on bad data |
+| Multiple results | Dedicated procedure with `SELECT` and OUT | Read all required results, retrieve OUT successfully |
 
-Kiểm thử JDBC tích hợp phải chạy với **cùng DBMS và phiên bản driver** dự kiến dùng ở môi trường vận hành. Một test chỉ mô phỏng `CallableStatement` không thể xác nhận đầy đủ conversion `DECIMAL`, cursor, metadata hay sự hỗ trợ của `SQLType` overload.
+JDBC integration tests must run against the **same DBMS and driver version** expected in production. A test that only mocks `CallableStatement` cannot verify `DECIMAL` conversion, cursors, metadata, or `SQLType` overload support.
 
-Nếu procedure thay đổi dữ liệu, cần kiểm tra cả rollback/commit và những trường hợp SQL failure; không xem `execute()` trả `false` là lỗi, cũng không mặc định `execute()` trả `true` là thành công của toàn nghiệp vụ.
+If the procedure modifies data, also test rollback/commit and SQL failure cases; do not treat `execute()` returning `false` as a failure, nor assume `execute()` returning `true` means overall business success.
 
-## 15. Checklist lựa chọn kiểu SQL
+## 15. SQL Type Selection Checklist
 
-Trước khi viết `registerOutParameter`:
+Before writing `registerOutParameter`:
 
-1. **Đọc chữ ký procedure/function** để biết thứ tự, chế độ `IN/OUT/INOUT` và tên kiểu SQL thực.
-2. **Đăng ký đúng kiểu SQL** bằng `Types` hoặc `JDBCType`, không quyết định theo kiểu giao diện hay thói quen đọc `String`.
-3. **Xác nhận scale và precision** nếu có `DECIMAL`/`NUMERIC`; dùng `BigDecimal` khi cần chính xác.
-4. **Gán đủ tham số IN/INOUT** bằng `setXxx` hoặc `setNull` thích hợp.
-5. **Đăng ký tất cả OUT/INOUT trước `execute`** và đọc bằng getter tương thích; xử lý SQL `NULL`.
-6. **Kiểm tra dialect** khi dùng return function, named parameters, `REF_CURSOR`, kiểu DBMS riêng và procedure có nhiều kết quả.
-7. **Quản lý Connection/transaction** theo nghiệp vụ, nhất là nếu procedure cập nhật nhiều bảng hoặc mở cursor.
-8. **Kiểm thử trên driver thật**, bao gồm dữ liệu lớn, ký tự Unicode, giá trị NULL, scale số, lỗi schema và quyền gọi procedure.
+1. **Read the procedure/function signature** to know parameter order, `IN/OUT/INOUT` mode, and actual SQL type name.
+2. **Register the right SQL type** using `Types` or `JDBCType`, never deciding based on UI types or the habit of reading `String`.
+3. **Verify scale and precision** when using `DECIMAL`/`NUMERIC`; use `BigDecimal` when precision is required.
+4. **Bind all IN/INOUT parameters** using `setXxx` or `setNull` appropriately.
+5. **Register all OUT/INOUT before `execute`** and read with compatible getters; handle SQL `NULL`.
+6. **Check dialect rules** when using function returns, named parameters, `REF_CURSOR`, proprietary DBMS types, and multi-result procedures.
+7. **Manage Connection/transactions** per business rules, especially if the procedure updates multiple tables or opens cursors.
+8. **Test on a real driver**, including large numbers, Unicode characters, NULL values, numeric scale, schema errors, and procedure privileges.
 
-**Ghi nhớ:** Khi gọi thủ tục lưu trữ bằng JDBC, `registerOutParameter` là lời khai báo **kiểu SQL và vị trí của tham số đầu ra** cho driver, không phải thao tác tạo ra kết quả. Hãy chọn `Types`/`JDBCType` theo chữ ký stored procedure, dùng `setXxx` cho IN/INOUT, `execute()` để chạy, `getXxx` để đọc OUT, xử lý `NULL` và xác minh các tính năng đặc biệt theo DBMS/driver. Làm đúng như vậy giúp dữ liệu tổng hợp, số tiền và các giá trị trả về được ánh xạ chính xác, dễ kiểm thử và dễ bảo trì.
+**Key Takeaways:** When calling a stored procedure with JDBC, `registerOutParameter` is a declaration of the **SQL type and position of an output parameter** to the driver, not an operation that creates results. Choose `Types`/`JDBCType` according to the stored procedure signature, use `setXxx` for IN/INOUT, `execute()` to run, `getXxx` to read OUT, handle `NULL`, and verify special features against your DBMS/driver. Doing so ensures aggregates, monetary amounts, and return values are mapped accurately, testably, and maintainably.

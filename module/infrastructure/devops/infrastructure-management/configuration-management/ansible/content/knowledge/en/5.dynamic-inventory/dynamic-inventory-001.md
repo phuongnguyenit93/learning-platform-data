@@ -1,18 +1,18 @@
-# Phân biệt inventory plugin với inventory script trong Ansible
+# Distinguishing Inventory Plugins from Inventory Scripts in Ansible
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích lý do cần **dynamic inventory** khi máy chủ, địa chỉ IP và nhóm máy thay đổi theo thời gian.
-- Phân biệt cách Ansible lấy dữ liệu từ **inventory plugin** và **inventory script**, cả về giao diện cấu hình, cách vận hành và khả năng bảo trì.
-- Nhận biết định dạng JSON mà một inventory script phải trả về, bao gồm nhóm host, `_meta.hostvars`, `--list` và `--host`.
-- Đọc cấu hình inventory plugin cho một nhà cung cấp cloud và biết cách kiểm tra host thực tế trước khi chạy playbook.
-- Lựa chọn phương án phù hợp cho cloud, CMDB/API nội bộ và hệ thống cũ; xử lý quyền truy cập, cache, lỗi và giới hạn phạm vi triển khai.
+- Explain why **dynamic inventory** is needed when hosts, IP addresses, and host groups change over time.
+- Distinguish how Ansible retrieves data from an **inventory plugin** versus an **inventory script**, in terms of configuration interface, operation, and maintainability.
+- Recognize the JSON format that an inventory script must return, including host groups, `_meta.hostvars`, `--list`, and `--host`.
+- Read an inventory plugin configuration for a cloud provider and know how to verify actual hosts before running a playbook.
+- Choose the appropriate approach for cloud providers, internal CMDBs/APIs, and legacy systems; handle permissions, caching, errors, and deployment scope limits.
 
-## 1. Vì sao inventory tĩnh trở nên bất tiện trong DevOps?
+## 1. Why Does Static Inventory Become Inconvenient in DevOps?
 
-Giả sử đội DevOps vận hành một ứng dụng có nhiều máy web và worker. Lúc đầu, một inventory tĩnh đơn giản là đủ:
+Suppose a DevOps team operates an application with multiple web and worker servers. Initially, a simple static inventory is sufficient:
 
 ```ini
 [web]
@@ -23,88 +23,88 @@ web02 ansible_host=10.20.1.12
 worker01 ansible_host=10.20.2.11
 ```
 
-Nhưng khi dùng autoscaling hoặc tạo máy qua pipeline, danh sách này không còn ổn định. Một máy bị xóa, máy mới được tạo với IP mới, máy đổi tag từ `staging` sang `production`, hoặc nhóm dịch vụ được mở rộng trong giờ cao điểm. Nếu mỗi lần có thay đổi đều phải sửa inventory trong Git, độ trễ cập nhật có thể gây ra ba loại lỗi:
+However, when using autoscaling or provisioning servers via pipelines, this list is no longer stable. A server is deleted, a new server is created with a new IP, a server changes its tag from `staging` to `production`, or a service group scales out during peak hours. If every change requires editing the inventory in Git, update lag can cause three types of errors:
 
-1. **Bỏ sót máy:** playbook chỉ chạy trên những máy còn nằm trong inventory cũ.
-2. **Nhắm sai máy:** địa chỉ cũ có thể đã được cấp cho tài nguyên khác hoặc metadata môi trường bị sai.
-3. **Khó truy nguyên nguồn dữ liệu:** danh sách máy trong Ansible không khớp với cloud, CMDB hay nền tảng cấp phát máy.
+1. **Missed hosts:** the playbook only runs on servers still present in the outdated inventory.
+2. **Targeting the wrong host:** an old address may have been reassigned to another resource, or environment metadata may be wrong.
+3. **Difficult data lineage:** the server list in Ansible does not match the cloud provider, CMDB, or provisioning platform.
 
-**Dynamic inventory (inventory động)** cho phép Ansible xây dựng danh sách host, nhóm và biến từ một nguồn dữ liệu có thể thay đổi, như API cloud, hệ thống CMDB hoặc dịch vụ quản lý tài nguyên. Nguồn dữ liệu đó đóng vai trò **source of truth** cho các thông tin được chọn để đồng bộ.
+**Dynamic inventory** enables Ansible to build the list of hosts, groups, and variables from a mutable data source, such as a cloud API, a CMDB system, or a resource management service. That data source acts as the **source of truth** for the selected information being synchronized.
 
 ```mermaid
 flowchart LR
-    A["Cloud API / CMDB / hệ thống quản lý"] --> B["Nguồn inventory động"]
-    B --> C["Host, group và host variables"]
+    A["Cloud API / CMDB / management system"] --> B["Dynamic inventory source"]
+    B --> C["Hosts, groups, and host variables"]
     C --> D["Ansible playbook"]
-    D --> E["Managed nodes qua SSH/WinRM/kết nối phù hợp"]
+    D --> E["Managed nodes via SSH/WinRM/appropriate connection"]
 ```
 
-Inventory động **không tự động chạy playbook** khi một máy mới xuất hiện. Nó chỉ cung cấp danh sách máy vào thời điểm Ansible tải inventory, có thể chịu ảnh hưởng của cache. Việc áp dụng cấu hình vẫn cần một lần chạy được kích hoạt bởi người vận hành, CI/CD hoặc hệ thống điều phối.
+Dynamic inventory **does not automatically run a playbook** when a new server appears. It only provides the host list at the moment Ansible loads the inventory, which may be affected by caching. Applying configuration still requires a run triggered by an operator, CI/CD, or an orchestration system.
 
-## 2. Inventory plugin và inventory script là gì?
+## 2. What Are Inventory Plugins and Inventory Scripts?
 
-Ansible hỗ trợ hai cách phổ biến để lấy inventory từ nguồn bên ngoài.
+Ansible supports two common ways to retrieve inventory from an external source.
 
-### 2.1. Inventory plugin
+### 2.1. Inventory Plugin
 
-**Inventory plugin** là thành phần tích hợp vào cơ chế nạp inventory của Ansible. Plugin có thể được cung cấp trong `ansible-core` hoặc trong một **collection**, chẳng hạn plugin cho một nhà cung cấp cloud. Tùy plugin, người dùng khai báo nguồn dữ liệu, vùng cần truy vấn, bộ lọc, cách đặt tên host, cách nhóm host và cơ chế cache trong một **tệp cấu hình YAML**.
+An **inventory plugin** is a component integrated into Ansible's inventory loading mechanism. A plugin may be provided in `ansible-core` or in a **collection**, such as a plugin for a cloud provider. Depending on the plugin, the user declares the data source, regions to query, filters, host naming rules, grouping rules, and caching mechanism in a **YAML configuration file**.
 
-Ví dụ, plugin `amazon.aws.aws_ec2` lấy metadata EC2 thông qua API AWS; plugin `ansible.builtin.constructed` tạo thêm nhóm/biến từ những host đã có trong inventory. Không phải plugin nào cũng tự gọi một API bên ngoài: một số plugin đọc tệp cục bộ hoặc biến đổi dữ liệu inventory được nạp trước đó.
+For example, the `amazon.aws.aws_ec2` plugin retrieves EC2 metadata through the AWS API; the `ansible.builtin.constructed` plugin creates additional groups/variables from hosts already present in the inventory. Not every plugin calls an external API itself: some plugins read local files or transform inventory data loaded earlier.
 
-Khi cấu hình plugin được Ansible nhận diện, các bước tải dữ liệu, tạo host/group và cung cấp host variables diễn ra bên trong hệ thống inventory của Ansible. Việc kết nối đến API thực tế và những tùy chọn được hỗ trợ phụ thuộc **plugin cụ thể cùng phiên bản collection**, nên cần kiểm tra tài liệu của phiên bản đang cài.
+When a plugin configuration is recognized by Ansible, the steps of loading data, creating hosts/groups, and providing host variables happen inside Ansible's inventory subsystem. Connecting to the actual API and the supported options depend on the **specific plugin and collection version**, so you need to check the documentation for the installed version.
 
-### 2.2. Inventory script
+### 2.2. Inventory Script
 
-**Inventory script** là chương trình bên ngoài được Ansible gọi để lấy dữ liệu inventory. Script có thể viết bằng Python, Bash hoặc ngôn ngữ khác có runtime phù hợp trên **control node**. Theo giao diện inventory script truyền thống, chương trình phải hỗ trợ:
+An **inventory script** is an external program invoked by Ansible to retrieve inventory data. The script can be written in Python, Bash, or another language with an appropriate runtime on the **control node**. Following the traditional inventory script interface, the program must support:
 
-- `--list`: xuất JSON mô tả các nhóm, host và tùy chọn là biến của host.
-- `--host <hostname>`: xuất JSON các biến của một host khi Ansible cần truy vấn riêng.
+- `--list`: outputs JSON describing groups, hosts, and optionally host variables.
+- `--host <hostname>`: outputs JSON of a single host's variables when Ansible needs to query it individually.
 
-Thông thường, script nên trả đầy đủ biến theo host trong `_meta.hostvars` ở kết quả `--list`. Khi đó Ansible không cần gọi lại `--host` cho từng máy, giúp giảm số lượng lần gọi script/API. Script vẫn nên hiểu `--host` để tương thích với giao diện truyền thống.
+Typically, a script should return complete per-host variables inside `_meta.hostvars` in the `--list` output. In that case, Ansible does not need to call `--host` again for each server, reducing the number of script/API invocations. The script should still accept `--host` for compatibility with the traditional interface.
 
-Inventory script đặc biệt hữu ích khi đội ngũ đã có một công cụ nội bộ trả danh sách máy, hoặc khi hệ thống nguồn dữ liệu rất đặc thù và chưa có inventory plugin thích hợp. Đổi lại, đội phát triển phải chịu trách nhiệm viết và duy trì phần gọi API, ánh xạ JSON, kiểm tra lỗi và cache nếu cần.
+An inventory script is especially useful when a team already has an internal tool that outputs a server list, or when the source system is highly specialized and lacks a suitable inventory plugin. In return, the development team is responsible for writing and maintaining API calls, JSON mapping, error checking, and caching if needed.
 
-## 3. Bảng phân biệt trực tiếp
+## 3. Direct Comparison Table
 
-| Tiêu chí | Inventory plugin | Inventory script |
+| Criterion | Inventory plugin | Inventory script |
 | --- | --- | --- |
-| Cách Ansible tích hợp | Được tải bởi hệ thống inventory plugin | Ansible thực thi một chương trình bên ngoài |
-| Đầu vào thường gặp | Tệp cấu hình YAML với trường `plugin:` và các tùy chọn | Đường dẫn script có thể thực thi, tham số `--list`/`--host` |
-| Đầu ra | Plugin thêm host, group, biến vào inventory của Ansible | Script in JSON hợp lệ ra `stdout` |
-| Đơn vị phân phối | `ansible-core` hoặc collection theo namespace | Repository, package hoặc binary do đội quản lý |
-| Khai báo và khả năng đọc cấu hình | Thường tập trung trong YAML theo schema của plugin | Tùy cách tác giả script thiết kế tham số và cấu hình |
-| Xử lý API và xác thực | Tận dụng tính năng plugin đã hỗ trợ | Tự triển khai hoặc dùng thư viện của hệ thống nguồn |
-| Cache | Một số plugin tích hợp cơ chế cache của Ansible | Script cần tự thiết kế nếu muốn cache |
-| Kiểm thử và bảo trì | Cần quản lý phiên bản collection/plugin, dependency | Cần quản lý code, runtime, dependency và hợp đồng JSON của script |
-| Khả năng mở rộng | Viết plugin riêng khi cần tích hợp sâu | Viết script nhanh hơn trong một số bài toán nội bộ đơn giản |
+| How Ansible integrates | Loaded by the inventory plugin subsystem | Ansible executes an external program |
+| Typical input | YAML configuration file with a `plugin:` field and options | Path to an executable script, `--list`/`--host` arguments |
+| Output | Plugin adds hosts, groups, and variables to Ansible's inventory | Script prints valid JSON to `stdout` |
+| Distribution unit | `ansible-core` or a namespaced collection | Repository, package, or binary maintained by the team |
+| Configuration declaration and readability | Usually centralized in YAML following the plugin schema | Depends on how the script author designs arguments and configuration |
+| API handling and authentication | Leverages features already supported by the plugin | Self-implemented or uses the source system's library |
+| Caching | Some plugins integrate Ansible's cache mechanism | Script must implement its own design if caching is desired |
+| Testing and maintenance | Requires managing collection/plugin versions and dependencies | Requires managing code, runtime, dependencies, and the script's JSON contract |
+| Extensibility | Write a custom plugin when deep integration is needed | Writing a script is faster for some simple internal use cases |
 
-**Không có quy tắc rằng plugin luôn nhanh hơn hoặc script luôn lỗi thời.** Hiệu năng phụ thuộc số lượng máy, API, bộ lọc, cache, triển khai và chất lượng code. Khi đã có một plugin được duy trì tốt cho nguồn dữ liệu của bạn, plugin thường giảm số logic tùy biến cần duy trì. Khi API nội bộ đặc biệt và chỉ cần một danh sách nhỏ, script có thể là giải pháp hợp lý.
+**There is no rule that plugins are always faster or scripts are always obsolete.** Performance depends on host count, APIs, filters, caching, implementation, and code quality. When a well-maintained plugin already exists for your data source, the plugin usually reduces the amount of custom logic to maintain. When an internal API is specialized and only a small list is needed, a script can be a reasonable solution.
 
-## 4. Ví dụ inventory plugin: lấy máy EC2 qua AWS API
+## 4. Inventory Plugin Example: Fetching EC2 Instances via AWS API
 
-Giả sử đội DevOps chạy máy web ở AWS EC2 và chỉ muốn quản lý các instance **đang chạy**, được gắn tag `Environment=production`. Ta có thể dùng inventory plugin thuộc collection `amazon.aws`.
+Suppose the DevOps team runs web servers on AWS EC2 and only wants to manage **running** instances tagged with `Environment=production`. We can use the inventory plugin from the `amazon.aws` collection.
 
-### 4.1. Điều kiện tiên quyết
+### 4.1. Prerequisites
 
-Trên control node, cần có:
+On the control node, you need:
 
-- `ansible-core` và phiên bản collection `amazon.aws` phù hợp với nhau.
-- Các thư viện Python SDK mà phiên bản plugin yêu cầu, thường là `boto3` và `botocore`, trong môi trường Python chạy Ansible.
-- Cơ chế xác thực AWS hợp lệ với quyền **đọc metadata EC2** tại khu vực cần truy vấn; có thể là IAM role của runner hoặc phương thức credential được hỗ trợ.
-- Đường mạng từ control node tới AWS API và từ runner tới địa chỉ quản trị của các instance đích.
+- Compatible versions of `ansible-core` and the `amazon.aws` collection.
+- The Python SDK libraries required by the plugin version, typically `boto3` and `botocore`, in the Python environment running Ansible.
+- Valid AWS authentication with permission to **read EC2 metadata** in the target region; this can be an IAM role on the runner or another supported credential method.
+- Network reachability from the control node to the AWS API and from the runner to the management addresses of the target instances.
 
-Ví dụ lệnh cài collection:
+Example collection installation commands:
 
 ```bash
 ansible-galaxy collection install amazon.aws
 ansible-galaxy collection list amazon.aws
 ```
 
-Trong dự án thực tế, nên khai báo và khóa **phiên bản collection đã kiểm thử** trong `requirements.yml`, thay vì để mỗi người tự cài bản mới nhất. Có thể tạo môi trường Python riêng cho công cụ triển khai để quản lý dependency của Ansible và AWS SDK. Các lệnh trong bài mang tính hướng dẫn; không thực hiện truy vấn AWS khi chưa có tài khoản, quyền truy cập và cấu hình mạng tương ứng.
+In real projects, you should declare and pin **tested collection versions** in `requirements.yml` rather than letting everyone install the latest version independently. You can create a dedicated Python environment for deployment tooling to manage Ansible and AWS SDK dependencies. The commands in this lesson are illustrative; do not query AWS without the corresponding account, permissions, and network configuration.
 
-### 4.2. Tệp cấu hình plugin
+### 4.2. Plugin Configuration File
 
-Tạo tệp `inventories/production.aws_ec2.yml`:
+Create the file `inventories/production.aws_ec2.yml`:
 
 ```yaml
 ---
@@ -125,53 +125,53 @@ keyed_groups:
     prefix: role
 ```
 
-Giải thích từng phần:
+Explanation of each part:
 
-1. `plugin: amazon.aws.aws_ec2` xác định plugin theo **Fully Qualified Collection Name (FQCN)**.
-2. `regions` giới hạn khu vực AWS cần truy vấn; mỗi khu vực bổ sung có thể tăng chi phí và độ trễ truy vấn API.
-3. `filters` chỉ chọn instance có trạng thái `running` và tag `Environment` bằng `production`.
-4. `hostnames: [instance-id]` dùng instance ID làm tên logic trong inventory, tránh phụ thuộc hoàn toàn vào tag `Name` có thể trùng nhau.
-5. `compose.ansible_host` ánh xạ địa chỉ kết nối sang `private_ip_address`. Control node phải có tuyến mạng tới các địa chỉ riêng đó, ví dụ runner trong VPC hoặc kết nối VPN phù hợp.
-6. `keyed_groups` tạo nhóm động từ giá trị tag. Nếu các instance có `Role=web`, nhóm có thể mang tên dạng `role_web`; tag `Environment=production` có thể tạo `env_production`.
+1. `plugin: amazon.aws.aws_ec2` identifies the plugin by its **Fully Qualified Collection Name (FQCN)**.
+2. `regions` restricts the AWS regions to query; each additional region can increase API cost and latency.
+3. `filters` selects only instances in the `running` state with tag `Environment` equal to `production`.
+4. `hostnames: [instance-id]` uses the instance ID as the logical name in inventory, avoiding full reliance on the `Name` tag, which may have duplicates.
+5. `compose.ansible_host` maps the connection address to `private_ip_address`. The control node must have network routing to those private addresses, such as a runner inside the VPC or an appropriate VPN connection.
+6. `keyed_groups` creates dynamic groups from tag values. If instances have `Role=web`, the resulting group can be named `role_web`; the tag `Environment=production` can create `env_production`.
 
-Tên file **phải phù hợp quy tắc nhận diện của plugin**. Với `amazon.aws.aws_ec2`, tệp YAML cấu hình cần có hậu tố `aws_ec2.yml` hoặc `aws_ec2.yaml`; `production.aws_ec2.yml` đáp ứng quy tắc này. Chỉ đổi tên thành `hosts.yml` có thể khiến Ansible không nhận diện file đó là cấu hình của plugin AWS EC2. Các plugin khác có thể dùng quy tắc nhận diện khác.
+The filename **must match the plugin's recognition rules**. For `amazon.aws.aws_ec2`, the YAML configuration file must have the suffix `aws_ec2.yml` or `aws_ec2.yaml`; `production.aws_ec2.yml` satisfies this rule. Simply renaming it to `hosts.yml` may prevent Ansible from recognizing the file as an AWS EC2 plugin configuration. Other plugins may use different recognition rules.
 
-Ví dụ trên giả định instance có private IP và các tag được quản lý thống nhất. Nếu hạ tầng chỉ cho kết nối qua bastion, VPN hoặc SSM, phải thiết kế transport/đường truy cập tương ứng; inventory động **không tự giải quyết** việc kết nối tới máy đích.
+The example above assumes instances have private IPs and consistently managed tags. If the infrastructure only allows connections through a bastion, VPN, or SSM, you must design the corresponding transport/access path; dynamic inventory **does not automatically solve** connectivity to target hosts.
 
-### 4.3. Xem inventory trước khi dùng playbook
+### 4.3. Inspecting Inventory Before Running a Playbook
 
-Chạy tại thư mục dự án:
+Run from the project directory:
 
 ```bash
-# Xem các nhóm và host đã được plugin tạo ra
+# View groups and hosts generated by the plugin
 ansible-inventory -i inventories/production.aws_ec2.yml --graph
 
-# Xem dữ liệu inventory đầy đủ khi cần kiểm tra biến
+# View full inventory data when inspecting variables
 ansible-inventory -i inventories/production.aws_ec2.yml --list
 
-# Kiểm tra nhóm máy mà playbook dự định tác động
+# Check the host group that the playbook intends to target
 ansible-playbook -i inventories/production.aws_ec2.yml \
   playbooks/site.yml --list-hosts
 ```
 
-Lệnh `ansible-inventory` chỉ **tải và trình bày inventory**, chưa cấu hình máy đích. Tùy plugin, việc này vẫn tạo truy vấn API tới nguồn cloud và có thể chịu quota/rate limit. Đầu ra `--list` có thể chứa IP, hostname, metadata hoặc biến có tính nhạy cảm; không tự động đưa toàn bộ JSON vào log công khai.
+The `ansible-inventory` command only **loads and displays the inventory**; it does not configure target hosts. Depending on the plugin, this still makes API queries to the cloud source and may be subject to quotas/rate limits. The `--list` output may contain IPs, hostnames, metadata, or sensitive variables; do not automatically dump the entire JSON into public logs.
 
-Ví dụ playbook tiêu thụ nhóm được tạo từ tag:
+Example playbook consuming a tag-generated group:
 
 ```yaml
 ---
-- name: Cấu hình máy web production
+- name: Configure production web servers
   hosts: role_web
   become: true
   roles:
     - nginx_web
 ```
 
-Playbook trên chỉ có thể chạy khi inventory thực tế tạo ra nhóm `role_web` và role `nginx_web` đã có trong dự án hoặc collection. Hãy **xác nhận bằng `--graph` và `--list-hosts`**, vì tên nhóm phụ thuộc dữ liệu tag, ký tự và thiết lập plugin. Đồng thời lưu ý instance chỉ có mặt trong inventory khi đáp ứng bộ lọc `Environment=production`; không nên suy rằng nhóm `role_web` từ nguồn này chứa máy của mọi môi trường.
+The playbook above can only run when the actual inventory produces the `role_web` group and the `nginx_web` role already exists in the project or collection. Always **verify with `--graph` and `--list-hosts`**, because group names depend on tag data, characters, and plugin settings. Also note that instances only appear in the inventory when they satisfy the `Environment=production` filter; do not assume that the `role_web` group from this source contains servers from every environment.
 
-## 5. Ví dụ inventory script: lấy máy từ CMDB nội bộ
+## 5. Inventory Script Example: Fetching Hosts from an Internal CMDB
 
-Giả sử tổ chức có một API CMDB nội bộ `GET /api/v1/ansible-hosts`. API trả JSON dạng:
+Suppose an organization has an internal CMDB API `GET /api/v1/ansible-hosts`. The API returns JSON like this:
 
 ```json
 {
@@ -192,15 +192,15 @@ Giả sử tổ chức có một API CMDB nội bộ `GET /api/v1/ansible-hosts`
 }
 ```
 
-Đây là **hợp đồng API giả định của bài học**, không phải API chuẩn của Ansible. Trong hệ thống thật, cần thống nhất với đội sở hữu CMDB về xác thực, cấu trúc response, trạng thái máy, điều kiện chọn máy và dữ liệu được phép lộ vào inventory.
+This is a **hypothetical API contract for this lesson**, not a standard Ansible API. In a real system, you must align with the CMDB owning team on authentication, response structure, host states, host selection criteria, and what data is permitted to be exposed in the inventory.
 
-### 5.1. Script lấy danh sách host và trả JSON
+### 5.1. Script to Fetch Host List and Return JSON
 
-Tạo tệp `inventories/cmdb_inventory.py`:
+Create the file `inventories/cmdb_inventory.py`:
 
 ```python
 #!/usr/bin/env python3
-"""Inventory script: tải host từ CMDB rồi xuất JSON cho Ansible."""
+"""Inventory script: load hosts from CMDB and output JSON for Ansible."""
 
 import json
 import os
@@ -214,19 +214,19 @@ def fail(message):
 
 
 def main():
-    # Khi --list đã cung cấp đủ _meta.hostvars, Ansible không cần
-    # gọi --host cho từng máy; vẫn hỗ trợ --host vì tương thích.
+    # When --list already provides full _meta.hostvars, Ansible does not need
+    # to call --host for each machine; still support --host for compatibility.
     if len(sys.argv) == 3 and sys.argv[1] == "--host":
         print("{}")
         return
 
     if len(sys.argv) != 2 or sys.argv[1] != "--list":
-        fail("Cách dùng: cmdb_inventory.py --list | --host HOST")
+        fail("Usage: cmdb_inventory.py --list | --host HOST")
 
     url = os.environ.get("CMDB_INVENTORY_URL", "")
     token = os.environ.get("CMDB_INVENTORY_TOKEN", "")
     if not url.startswith("https://") or not token:
-        fail("Thiếu CMDB_INVENTORY_URL (HTTPS) hoặc CMDB_INVENTORY_TOKEN")
+        fail("Missing CMDB_INVENTORY_URL (HTTPS) or CMDB_INVENTORY_TOKEN")
 
     request = Request(
         url,
@@ -240,16 +240,16 @@ def main():
         with urlopen(request, timeout=10) as response:
             payload = json.load(response)
     except Exception:
-        # Không in URL/token hoặc toàn bộ phản hồi lỗi ra log.
-        fail("Không truy vấn hoặc phân tích được dữ liệu CMDB")
+        # Do not print URL/token or full error responses to logs.
+        fail("Unable to query or parse CMDB data")
 
     if not isinstance(payload, dict) or not isinstance(payload.get("hosts"), list):
-        fail("CMDB trả về định dạng không hợp lệ: cần đối tượng hosts[]")
+        fail("CMDB returned invalid format: expected hosts[] object")
 
     inventory = {"_meta": {"hostvars": {}}}
     for host in payload["hosts"]:
         if not isinstance(host, dict):
-            fail("Bản ghi host không hợp lệ")
+            fail("Invalid host record")
 
         try:
             name = host["name"]
@@ -257,14 +257,14 @@ def main():
             environment = host["environment"]
             role = host["role"]
         except KeyError:
-            fail("Bản ghi host thiếu name/address/environment/role")
+            fail("Host record missing name/address/environment/role")
 
         if not all(isinstance(value, str) and value for value in
                    (name, address, environment, role)):
-            fail("Bản ghi host có giá trị không hợp lệ")
+            fail("Host record contains invalid values")
 
         if name in inventory["_meta"]["hostvars"]:
-            fail("CMDB có tên host bị trùng")
+            fail("CMDB contains duplicate host names")
 
         inventory["_meta"]["hostvars"][name] = {
             "ansible_host": address,
@@ -281,13 +281,13 @@ if __name__ == "__main__":
     main()
 ```
 
-Đoạn script trên được viết để **giải thích giao diện inventory script**. Nó dùng thư viện chuẩn Python của control node, đọc URL/token từ biến môi trường, có timeout và trả lỗi qua `stderr`. Với môi trường thực tế, cần tăng cường kiểm tra dữ liệu đầu vào, chuẩn hóa tên host/group, xử lý phân trang, retry có giới hạn, TLS/CA, schema và giám sát API.
+The script above is written to **explain the inventory script interface**. It uses the control node's Python standard library, reads URL/token from environment variables, sets a timeout, and writes errors to `stderr`. For a real environment, you need to strengthen input validation, normalize host/group names, handle pagination, add bounded retries, TLS/CA verification, schema validation, and API monitoring.
 
-Chạy `--host` trả `{}` chỉ đúng trong ví dụ vì `--list` cung cấp **đầy đủ biến của mọi host** ở `_meta.hostvars`. Nếu script không cung cấp phần này, `--host <hostname>` phải tự trả đúng biến của host được yêu cầu; không được giả định `{}` luôn là kết quả đầy đủ.
+Returning `{}` on `--host` is only valid in this example because `--list` provides **all variables for every host** in `_meta.hostvars`. If a script omits this section, `--host <hostname>` must return the variables for the requested host itself; never assume `{}` is always a complete response.
 
-### 5.2. Dạng JSON mà Ansible nhận được
+### 5.2. JSON Format Received by Ansible
 
-Nếu CMDB trả hai bản ghi phía trên, đầu ra `--list` sẽ tương đương:
+If the CMDB returns the two records above, the `--list` output will be equivalent to:
 
 ```json
 {
@@ -312,156 +312,156 @@ Nếu CMDB trả hai bản ghi phía trên, đầu ra `--list` sẽ tương đư
 }
 ```
 
-Ý nghĩa cấu trúc:
+Structure meaning:
 
-- **Khóa nhóm** như `role_web` hoặc `env_production` là tên nhóm inventory; phần `hosts` liệt kê host thuộc nhóm.
-- **`_meta.hostvars`** là bảng biến theo tên host, gồm địa chỉ kết nối `ansible_host` và metadata để dùng trong playbook.
-- **`all`** là nhóm đặc biệt được Ansible xây dựng cho inventory, nên script ví dụ không cần liệt kê riêng nhóm đó.
-- Tên nhóm và host phải ổn định, không trùng và không lấy trực tiếp từ dữ liệu thiếu kiểm soát. Dữ liệu API phải được kiểm tra trước khi đưa thành tên nhóm hoặc giá trị phục vụ triển khai.
+- **Group keys** such as `role_web` or `env_production` are inventory group names; the `hosts` field lists hosts belonging to the group.
+- **`_meta.hostvars`** is a map of variables keyed by host name, including the connection address `ansible_host` and metadata for use in playbooks.
+- **`all`** is a special group built by Ansible for the inventory, so the example script does not need to list it explicitly.
+- Group and host names must be stable, non-duplicate, and never derived directly from unvalidated data. API data must be validated before turning it into group names or values used for deployment.
 
-### 5.3. Cấp quyền chạy và kiểm tra script
+### 5.3. Granting Execute Permissions and Testing the Script
 
-Trên control node Linux/Unix, cấp quyền thực thi và cấu hình thông tin truy cập CMDB bằng cơ chế bí mật của môi trường chạy:
+On a Linux/Unix control node, grant execute permissions and configure CMDB access credentials using the runtime environment's secret mechanism:
 
 ```bash
-# Tạo lệnh thực thi từ file script, cần có shebang ở dòng đầu
+# Make the script file executable; requires a shebang on the first line
 chmod 700 inventories/cmdb_inventory.py
 
-# Giả sử CMDB_INVENTORY_URL và CMDB_INVENTORY_TOKEN
-# đã được hệ thống CI hoặc secret manager cấp vào môi trường.
+# Assume CMDB_INVENTORY_URL and CMDB_INVENTORY_TOKEN
+# have been injected into the environment by CI or a secret manager.
 
-# Kiểm tra giao diện script trực tiếp
+# Test the script interface directly
 ./inventories/cmdb_inventory.py --list
 ./inventories/cmdb_inventory.py --host web-prod-01
 
-# Dùng script làm nguồn inventory của Ansible
+# Use the script as an Ansible inventory source
 ansible-inventory -i inventories/cmdb_inventory.py --graph
 ansible-playbook -i inventories/cmdb_inventory.py \
   playbooks/site.yml --list-hosts
 ```
 
-Trong ví dụ, tệp script phải chạy được trên **control node** và `stdout` chỉ được chứa JSON của inventory; nếu dùng `print` để ghi log ra `stdout`, Ansible sẽ không phân tích được JSON. Hãy ghi log hoặc chẩn đoán ra `stderr`, nhưng không bao giờ in token ra đó. `--list` và `--graph` có thể kéo dữ liệu từ CMDB nhiều lần nếu không có cache, do đó cần lưu ý quota và độ trễ.
+In this example, the script must be runnable on the **control node**, and `stdout` must contain only inventory JSON; if you use `print` to log messages to `stdout`, Ansible will fail to parse the JSON. Write logs or diagnostics to `stderr`, and never print tokens there. `--list` and `--graph` may pull data from the CMDB multiple times if there is no cache, so pay attention to quotas and latency.
 
-Không lưu `CMDB_INVENTORY_TOKEN` trong mã nguồn, inventory, shell history hoặc log CI công khai. Nếu cấp token qua biến môi trường, bảo đảm phạm vi truy cập hẹp và vòng đời token phù hợp; lựa chọn secret manager là một cách hỗ trợ việc này.
+Do not store `CMDB_INVENTORY_TOKEN` in source code, inventory files, shell history, or public CI logs. If passing the token via an environment variable, ensure narrow access scope and appropriate token lifetime; using a secret manager helps support this.
 
-## 6. Hai cơ chế được Ansible gọi như thế nào?
+## 6. How Does Ansible Invoke Both Mechanisms?
 
 ```mermaid
 flowchart TD
-    A["ansible-inventory / ansible-playbook -i <nguồn>"] --> B{"Nguồn inventory"}
-    B -->|"YAML có plugin:"| C["Inventory plugin"]
-    B -->|"Script có quyền thực thi"| D["External inventory script"]
-    C --> E["Plugin truy vấn nguồn và thêm host/group/vars"]
-    D --> F["Ansible gọi --list, đọc JSON stdout"]
-    E --> G["Inventory được Ansible chuẩn hóa"]
+    A["ansible-inventory / ansible-playbook -i <source>"] --> B{"Inventory source"}
+    B -->|"YAML with plugin:"| C["Inventory plugin"]
+    B -->|"Executable script"| D["External inventory script"]
+    C --> E["Plugin queries source and adds hosts/groups/vars"]
+    D --> F["Ansible runs --list, reads JSON stdout"]
+    E --> G["Inventory normalized by Ansible"]
     F --> G
-    G --> H["Playbook chọn hosts và chạy task"]
+    G --> H["Playbook selects hosts and runs tasks"]
 ```
 
-Mỗi nguồn inventory nằm ở vị trí cụ thể trong quá trình **nạp inventory**. Một playbook sử dụng nhóm `role_web` không cần biết nhóm đó đến từ file INI tĩnh, plugin AWS EC2 hay script CMDB, miễn nhóm và biến đã được tạo đúng lúc Ansible chạy.
+Each inventory source sits at a specific stage in the **inventory loading** process. A playbook using the `role_web` group does not need to know whether that group comes from a static INI file, the AWS EC2 plugin, or a CMDB script, as long as the group and variables are created by the time Ansible runs.
 
-Tuy nhiên, các nguồn dữ liệu **không tự giống nhau về ý nghĩa**: plugin AWS EC2 có thể tạo tên host từ instance ID, còn script CMDB có thể dùng tên `web-prod-01`. Cùng một playbook `hosts: role_web` vẫn cần được kiểm tra trên dữ liệu của từng môi trường để tránh chọn nhầm máy.
+However, different data sources **do not automatically share the same semantics**: the AWS EC2 plugin might generate host names from instance IDs, while the CMDB script might use `web-prod-01`. The same `hosts: role_web` playbook still needs to be verified against each environment's data to avoid targeting the wrong servers.
 
-## 7. Khi nào nên chọn plugin, khi nào chọn script?
+## 7. When to Choose a Plugin vs. When to Choose a Script
 
-| Tình huống | Lựa chọn khởi đầu phù hợp | Điều cần xác minh |
+| Scenario | Suitable starting choice | What to verify |
 | --- | --- | --- |
-| Máy ảo trên AWS EC2, Azure, GCP với plugin được duy trì | Inventory plugin từ collection phù hợp | Credential, quyền API, tag, SDK, phiên bản và tên nhóm |
-| CMDB nội bộ có REST API riêng, ít trường và không có plugin phù hợp | Inventory script hoặc plugin tự phát triển | Hợp đồng API, JSON schema, timeout, cache, monitoring |
-| Cùng một nguồn API được nhiều đội dùng lâu dài, cần cấu hình và kiểm thử chuẩn | Cân nhắc viết inventory plugin nội bộ | Chi phí viết plugin, tài liệu, bảo trì và phân phối collection |
-| Có script inventory cũ đang chạy ổn định | Có thể tiếp tục dùng script rồi đánh giá chuyển đổi | Phiên bản runtime, quyền, bảo mật, tính đầy đủ của `_meta.hostvars` |
-| Cần bổ sung nhóm từ biến có sẵn của inventory khác | Plugin `constructed` | Thứ tự nạp nguồn và biểu thức tạo nhóm/biến |
+| VMs on AWS EC2, Azure, or GCP with maintained plugins | Inventory plugin from the appropriate collection | Credentials, API permissions, tags, SDKs, versions, and group names |
+| Internal CMDB with a custom REST API, few fields, and no suitable plugin | Inventory script or custom-developed plugin | API contract, JSON schema, timeouts, caching, monitoring |
+| Same API source used long-term by many teams, needing standardized config and testing | Consider writing an internal inventory plugin | Plugin authoring cost, documentation, maintenance, and collection distribution |
+| Legacy inventory script already running stably | Continue using the script while evaluating migration | Runtime version, permissions, security, completeness of `_meta.hostvars` |
+| Need to add groups from existing variables of another inventory | `constructed` plugin | Source loading order and group/variable expressions |
 
-Trong nhiều dự án, **plugin là lựa chọn đầu tiên nếu đã có tích hợp đáng tin cậy**, vì có thể tái sử dụng bộ lọc, nhóm động, xác thực và cache do collection cung cấp. Script phù hợp khi nguồn dữ liệu đặc biệt, phần tích hợp nhỏ và đội ngũ chấp nhận trách nhiệm vận hành code tùy biến.
+In many projects, a **plugin is the first choice when a reliable integration already exists**, because you can reuse filters, dynamic grouping, authentication, and caching provided by the collection. A script is suitable when the data source is specialized, the integration is small, and the team accepts responsibility for operating custom code.
 
-Việc lựa chọn phụ thuộc nhu cầu thực tế; **inventory plugin không thay thế inventory script bằng một quy tắc bắt buộc**. Có thể duy trì cả hai trong giai đoạn chuyển đổi hoặc ghép nhiều nguồn `-i`, nhưng khi cùng một host xuất hiện ở nhiều nguồn cần quản lý rõ ý nghĩa của biến và xung đột tên.
+The choice depends on practical needs; **inventory plugins do not replace inventory scripts by a mandatory rule**. Both can be maintained during a transition period or combined with multiple `-i` sources, though when the same host appears in multiple sources, variable semantics and naming conflicts must be managed clearly.
 
-## 8. Lợi ích, giới hạn và rủi ro của inventory động
+## 8. Benefits, Limitations, and Risks of Dynamic Inventory
 
-### 8.1. Tính mới của dữ liệu và cache
+### 8.1. Data Freshness and Caching
 
-Với inventory động, một host chỉ xuất hiện theo dữ liệu nguồn tại thời điểm truy vấn hoặc dữ liệu cache. Nếu dùng cache, inventory có thể **trễ** so với trạng thái cloud/CMDB; nếu không dùng cache, mỗi lần chạy có thể tạo nhiều yêu cầu API, tăng thời gian khởi động và chạm giới hạn truy vấn.
+With dynamic inventory, a host only appears according to the source data at query time or cached data. If caching is used, the inventory may **lag behind** the cloud/CMDB state; if caching is not used, every run may trigger multiple API requests, increasing startup time and hitting rate limits.
 
-Một số inventory plugin hỗ trợ tùy chọn cache và timeout; phải tra đúng phiên bản plugin để biết cách bật, vị trí lưu, thời hạn hiệu lực và cơ chế làm mới. **Cache inventory** khác với **fact cache**: inventory cache lưu danh sách host/biến do nguồn inventory cung cấp, còn fact cache lưu dữ liệu thu thập trên máy khi chạy module `setup` hoặc module thu thập facts.
+Some inventory plugins support cache and timeout options; you must check the exact plugin version to learn how to enable it, where it is stored, its validity duration, and its refresh mechanism. **Inventory cache** is different from **fact cache**: inventory cache stores the host/variable list provided by the inventory source, whereas fact cache stores data gathered from machines when running the `setup` module or fact-gathering modules.
 
-Với script, nếu tự triển khai cache, phải quy định rõ TTL, cách vô hiệu hóa cache khi cần triển khai khẩn cấp, quyền truy cập và nguy cơ lộ metadata. Không được coi một lần chạy `--list-hosts` nhiều phút trước là chứng cứ chắc chắn rằng lần chạy thật sẽ chọn cùng tập host khi hạ tầng thay đổi liên tục.
+With a script, if you implement caching yourself, you must clearly define the TTL, how to invalidate cache for emergency deployments, access permissions, and metadata exposure risks. Never treat a `--list-hosts` run from several minutes earlier as guaranteed proof that the real run will select the same set of hosts when infrastructure is changing continuously.
 
-### 8.2. Phân quyền truy cập nguồn API
+### 8.2. Access Permissions for the API Source
 
-Các credential dùng để **đọc thông tin inventory** phải có quyền tối thiểu cần thiết. Chẳng hạn, lấy metadata EC2 không đòi hỏi cấp quyền tạo/xóa instance. Credential được lưu và cấp ở control node hoặc runner, không cần đẩy lên các managed node chỉ để nạp inventory.
+Credentials used to **read inventory information** must have the minimum necessary permissions. For example, reading EC2 metadata does not require permissions to create or delete instances. Credentials are stored and provided on the control node or runner; they do not need to be pushed to managed nodes just to load inventory.
 
-Sau khi lấy danh sách host, Ansible vẫn cần **credential kết nối máy đích** (SSH/WinRM hoặc transport phù hợp) và có thể cần quyền nâng cao để chạy task. Hai loại quyền này là độc lập: lấy được danh sách host từ cloud API không có nghĩa là SSH tới chúng thành công.
+After retrieving the host list, Ansible still needs **target host connection credentials** (SSH/WinRM or an appropriate transport) and may require privilege escalation to run tasks. These two permission sets are independent: being able to fetch a host list from a cloud API does not mean SSH connections to those hosts will succeed.
 
-### 8.3. Bộ lọc đúng quan trọng hơn danh sách lớn
+### 8.3. Accurate Filtering Matters More Than a Large List
 
-Thay vì truy vấn toàn bộ tài khoản cloud rồi dùng playbook lọc bằng điều kiện phức tạp, nên thu hẹp ngay tại nguồn khi plugin/API hỗ trợ, ví dụ chọn vùng, trạng thái `running`, tài khoản và tag môi trường. Tuy nhiên, cần kiểm tra quy ước tag và tránh tin rằng metadata từ nguồn khác luôn chính xác. Một instance gắn sai tag có thể lọt vào nhóm triển khai không mong muốn.
+Instead of querying an entire cloud account and using complex playbook conditionals to filter, narrow the scope directly at the source when supported by the plugin/API—for example by region, `running` state, account, and environment tag. However, you must verify tagging conventions and avoid assuming metadata from another source is always accurate. A mis-tagged instance could slip into an unintended deployment group.
 
-Khi có nhiều tài khoản, tổ chức, vùng hoặc namespace, cần định nghĩa ranh giới rõ cho từng nguồn inventory; áp dụng quy tắc đặt tên để không xảy ra trùng host hoặc trộn môi trường.
+When multiple accounts, organizations, regions, or namespaces exist, define clear boundaries for each inventory source; enforce naming conventions to prevent duplicate hosts or cross-environment mixing.
 
-### 8.4. Khả năng dự đoán trong CI/CD
+### 8.4. Predictability in CI/CD
 
-Trong pipeline triển khai, nên ghi nhận thời điểm nạp inventory, nguồn, phiên bản collection/script, commit cấu hình, bộ lọc và số host được chọn. Khi cần đối chiếu sau sự cố, những thông tin này giúp xác định **vì sao một host có hoặc không có mặt trong đợt triển khai**.
+In deployment pipelines, record the inventory load timestamp, source, collection/script version, configuration commit, filters, and selected host count. During post-incident review, this information helps determine **why a host was or was not included in a deployment**.
 
-Mọi thông tin thu thập phải được xem xét quyền truy cập: file JSON inventory đầy đủ có thể chứa hostname nội bộ, IP và biến nhạy cảm. Giữ log có kiểm soát thay vì lưu tràn lan bản sao inventory.
+All collected data must be reviewed for access permissions: a full inventory JSON file can contain internal hostnames, IPs, and sensitive variables. Keep logs controlled instead of storing sprawling copies of the inventory.
 
-## 9. Kiểm tra an toàn trước khi chạy nhiều máy
+## 9. Safety Checks Before Running Against Many Hosts
 
-Một quy trình tối thiểu với inventory động nên gồm:
+A minimal workflow with dynamic inventory should include:
 
 ```bash
-# 1. Xem danh sách nhóm/host thực tế từ nguồn inventory
+# 1. Inspect actual groups/hosts from the inventory source
 ansible-inventory -i inventories/production.aws_ec2.yml --graph
 
-# 2. Xem tập host của playbook dự kiến chạy
+# 2. Inspect the host set the playbook intends to run against
 ansible-playbook -i inventories/production.aws_ec2.yml \
   playbooks/site.yml --list-hosts
 
-# 3. Kiểm tra cú pháp playbook
+# 3. Check playbook syntax
 ansible-playbook -i inventories/production.aws_ec2.yml \
   playbooks/site.yml --syntax-check
 
-# 4. Xem trước thay đổi trên nhóm host đã được xác nhận
+# 4. Preview changes on the confirmed host group
 ansible-playbook -i inventories/production.aws_ec2.yml \
   playbooks/site.yml --check --diff
 
-# 5. Khi đã được phê duyệt, có thể giới hạn đợt đầu trên một host
+# 5. Once approved, optionally limit the initial batch to a single host
 ansible-playbook -i inventories/production.aws_ec2.yml \
   playbooks/site.yml --limit i-0123456789abcdef0
 ```
 
-Instance ID cuối chỉ là ví dụ; phải lấy **đúng tên host mà plugin thực sự tạo ra** từ kết quả `--graph`/`--list-hosts`. Nếu plugin dùng tên instance ID, `--limit` theo hostname hoặc IP khác có thể không chọn được máy. Hãy xác minh số host được chọn trước mỗi lần chạy thật, nhất là khi nguồn động hoặc cache có thể làm thay đổi tập host giữa các lệnh.
+The final instance ID is only an example; you must take the **exact host name actually generated by the plugin** from `--graph`/`--list-hosts`. If the plugin uses instance IDs as host names, `--limit` with another hostname or IP may fail to select the host. Verify the selected host count before every real run, especially when dynamic sources or caching can change the host set between commands.
 
-`--check` mô phỏng thay đổi trên các module hỗ trợ; `--diff` chỉ hiện khác biệt khi module hỗ trợ. Chúng không bảo đảm mọi thao tác hoặc mọi lỗi runtime đã được phát hiện. Với production, nên triển khai theo đợt nhỏ, giám sát kết quả và có phương án khôi phục. Nếu cần kết quả có thể tái lập chính xác, hãy quản lý một **snapshot inventory có kiểm soát** theo quy trình của hệ thống thay vì dựa vào việc truy vấn API nhiều lần sẽ luôn cho cùng tập máy.
+`--check` simulates changes on modules that support it; `--diff` shows differences when supported by the module. They do not guarantee that all operations or runtime errors have been caught. For production, deploy in small batches, monitor results, and have a rollback plan. If you need strictly reproducible results, manage a **controlled inventory snapshot** per your system's workflow rather than relying on repeated API queries always returning the same set of machines.
 
-## 10. Sự cố thường gặp
+## 10. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible cause | Verification and resolution |
 | --- | --- | --- |
-| Tệp YAML plugin bị coi là inventory YAML tĩnh hoặc không tải được plugin | Tên tệp không đúng hậu tố mà plugin yêu cầu, thiếu collection, `plugin:` sai | Kiểm tra FQCN, tên file, collection đã cài và `ansible-inventory -i ... -vvv` |
-| Plugin báo lỗi không tìm thấy dependency | Thiếu `boto3`, `botocore` hoặc thư viện khác trong Python của control node | Xác định môi trường chạy Ansible rồi cài đúng dependency và phiên bản hỗ trợ |
-| Plugin gọi cloud API nhưng trả 0 host | Sai vùng, filter, tag, quyền API, tài khoản hoặc trạng thái instance | Kiểm tra điều kiện lọc và metadata thực tế bằng công cụ được phép sử dụng |
-| Có host trong `--graph` nhưng playbook không kết nối được | Sai `ansible_host`, địa chỉ private không truy cập được, SSH key, bastion hoặc firewall | Kiểm tra routing, network, biến kết nối và quyền truy cập máy đích |
-| Script bị báo JSON invalid | Script in log ra `stdout`, trả JSON sai cấu trúc hoặc xuất lỗi HTML từ API | Chạy trực tiếp `--list`; chỉ in JSON ra stdout, lỗi ra stderr |
-| Script chạy trực tiếp được nhưng Ansible không thực thi | Thiếu shebang, quyền executable hoặc runtime không tồn tại trên control node | Kiểm tra quyền file, dòng `#!`, interpreter và cách gọi `-i` |
-| `--host` bị gọi quá nhiều lần | Script thiếu hoặc không điền đủ `_meta.hostvars` | Trả hostvars đầy đủ trong `--list` để hạn chế truy vấn theo host |
-| Nhóm `role_web` không tồn tại | Tag/field Role không có hoặc naming khác dự kiến | Dùng `--graph` và kiểm tra dữ liệu nguồn; tránh ghi cứng tên chưa xác nhận |
-| Inventory khác nhau giữa hai lần chạy | Autoscaling, thay đổi tag, cache TTL hoặc API trả dữ liệu trễ | Ghi nhận snapshot, kiểm tra bộ lọc, cache và số host theo từng đợt |
-| Script chậm hoặc thất bại ngắt quãng | API timeout, phân trang, rate limit, lỗi DNS/proxy | Thêm timeout, retry có giới hạn, phân trang và cache phù hợp; báo lỗi rõ ràng |
+| Plugin YAML file is treated as static YAML inventory or fails to load | Filename lacks the suffix required by the plugin, missing collection, wrong `plugin:` | Check FQCN, filename, installed collections, and `ansible-inventory -i ... -vvv` |
+| Plugin reports missing dependency error | Missing `boto3`, `botocore`, or another library in the control node's Python | Identify the Python environment running Ansible and install the right dependencies and supported versions |
+| Plugin calls cloud API but returns 0 hosts | Wrong region, filter, tag, API permissions, account, or instance state | Inspect filter conditions and actual metadata using authorized tools |
+| Hosts appear in `--graph` but playbook fails to connect | Wrong `ansible_host`, unreachable private IP, SSH key, bastion, or firewall | Check routing, network, connection variables, and target access permissions |
+| Script fails with invalid JSON error | Script prints logs to `stdout`, returns malformed JSON, or outputs an HTML error from the API | Run `--list` directly; print only JSON to stdout, and errors to stderr |
+| Script runs directly but Ansible cannot execute it | Missing shebang, missing executable permission, or missing runtime on the control node | Check file permissions, `#!` line, interpreter, and `-i` invocation |
+| `--host` is called too many times | Script omits or does not fully populate `_meta.hostvars` | Return complete hostvars in `--list` to avoid per-host queries |
+| Group `role_web` does not exist | Missing Role tag/field or unexpected naming convention | Use `--graph` and inspect source data; avoid hardcoding unverified names |
+| Inventory differs between two runs | Autoscaling, tag changes, cache TTL, or delayed API responses | Record snapshots, verify filters, caching, and per-batch host counts |
+| Script is slow or fails intermittently | API timeouts, pagination, rate limits, DNS/proxy errors | Add timeouts, bounded retries, pagination, and appropriate caching; report clear errors |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Chọn phương án:** Công ty có 300 VM được tạo/xóa tự động trên AWS. Bạn sẽ bắt đầu với inventory plugin hay tự viết inventory script? Nêu lý do, thông tin xác thực, tag và cách kiểm tra nhóm cần áp dụng.
+**Exercise 1 — Choosing an approach:** A company has 300 VMs created and deleted automatically on AWS. Would you start with an inventory plugin or write a custom inventory script? State your reasons, authentication details, tags, and how to verify the groups to apply.
 
-**Bài 2 — Đọc JSON:** Trong kết quả `--list`, `_meta.hostvars` chứa địa chỉ kết nối của toàn bộ host. Hỏi Ansible có cần gọi `--host` cho mỗi máy hay không? Điều gì xảy ra nếu script chỉ in dòng log `Đang tải inventory...` trước JSON?
+**Exercise 2 — Reading JSON:** In `--list` output, `_meta.hostvars` contains connection addresses for all hosts. Does Ansible need to call `--host` for each machine? What happens if the script prints a log line `Loading inventory...` before the JSON?
 
-**Bài 3 — Tránh nhầm môi trường:** Plugin đang trả tất cả instance ở cả `dev` và `production` vào nhóm `role_web`. Bạn sẽ thay đổi bộ lọc hoặc cách đặt nhóm như thế nào để một playbook production không vô tình chọn máy dev?
+**Exercise 3 — Avoiding environment mix-ups:** The plugin currently returns instances from both `dev` and `production` into the `role_web` group. How would you change the filters or grouping so a production playbook cannot accidentally select dev machines?
 
-**Bài 4 — API CMDB không ổn định:** CMDB đôi lúc trả HTTP 503 và có hơn 10.000 host, phân trang theo 500 bản ghi. Hãy chỉ ra những thành phần còn thiếu trong script ví dụ để sử dụng trong production và cách tránh xem inventory rỗng là thành công.
+**Exercise 4 — Unstable CMDB API:** The CMDB occasionally returns HTTP 503 and holds over 10,000 hosts paginated in batches of 500 records. Identify what components are missing from the example script for production use and how to avoid treating an empty inventory as success.
 
-**Bài 5 — Tình huống cache:** Một instance vừa bị thay thế nhưng bộ nhớ cache inventory chưa hết hạn. Điều gì có thể xảy ra khi chạy `--limit` theo tên host cũ? Làm sao giảm nguy cơ dùng dữ liệu lỗi thời?
+**Exercise 5 — Cache scenario:** An instance was just replaced, but the inventory cache has not expired yet. What could happen when running `--limit` with the old host name? How can you reduce the risk of using stale data?
 
-**Gợi ý đối chiếu:** (1) ưu tiên plugin AWS được duy trì, quyền API đọc tối thiểu, filter theo tag và `--graph`/`--list-hosts`. (2) có `_meta.hostvars` đầy đủ thì không cần truy vấn `--host` từng máy; log trên stdout làm hỏng JSON. (3) lọc ngay tại plugin bằng tag `Environment`, tách inventory hoặc nhóm theo môi trường và xác nhận số host. (4) cần phân trang, timeout, retry có giới hạn, xử lý lỗi rõ ràng, kiểm tra schema, cache/giám sát và exit khác 0 khi dữ liệu không hợp lệ. (5) cache có thể giữ host cũ; cần chiến lược TTL/làm mới, xác minh snapshot và danh sách máy trước triển khai.
+**Reference answers:** (1) Prefer the maintained AWS plugin, least-privilege read-only API permissions, tag filtering, and `--graph`/`--list-hosts`. (2) With complete `_meta.hostvars`, per-host `--host` queries are unnecessary; logging to stdout breaks JSON parsing. (3) Filter at the plugin level using the `Environment` tag, separate inventories or groups by environment, and verify host counts. (4) Needs pagination, timeouts, bounded retries, explicit error handling, schema validation, caching/monitoring, and a non-zero exit code on invalid data. (5) Cache may retain the old host; use a TTL/refresh strategy and verify snapshots and host lists before deployment.
 
-## Tổng kết
+## Summary
 
-Inventory động là cầu nối giữa **nguồn quản lý tài nguyên đang thay đổi** và các playbook quản lý cấu hình của Ansible. **Inventory plugin** tích hợp vào cơ chế inventory của Ansible và thường nhận cấu hình YAML theo schema của plugin, phù hợp khi có collection hỗ trợ nguồn cloud hay nền tảng cần quản lý. **Inventory script** là chương trình bên ngoài trả JSON theo giao diện `--list`/`--host`, hữu ích khi dữ liệu đến từ hệ thống nội bộ hoặc tích hợp đặc thù. Dù chọn cách nào, hãy kiểm tra dữ liệu host/group/vars, quyền API, phạm vi triển khai và ảnh hưởng của cache trước khi chạy playbook để giữ các lần tự động hóa DevOps nhất quán, có thể kiểm chứng và dễ vận hành.
+Dynamic inventory bridges **a changing resource management source** and Ansible configuration management playbooks. An **inventory plugin** integrates into Ansible's inventory mechanism and typically takes YAML configuration matching the plugin's schema, making it ideal when a collection supports the cloud or platform you manage. An **inventory script** is an external program returning JSON via the `--list`/`--host` interface, useful when data comes from internal systems or custom integrations. Whichever approach you choose, verify hosts/groups/variables, API permissions, deployment scope, and caching effects before running playbooks to keep DevOps automation consistent, verifiable, and easy to operate.

@@ -1,23 +1,23 @@
-# Kiểm soát tốc độ gửi khi mô hình không có luồng phản hồi
+# Controlling Send Rate When the Model Has No Response Stream
 
-Fire-and-forget (FNF) là mô hình tương tác một chiều của RSocket: requester gửi một request và không chờ payload phản hồi nghiệp vụ. Mô hình này phù hợp với sự kiện hoặc thông báo mà bên gửi không cần kết quả xử lý ngay, chẳng hạn telemetry, tín hiệu trạng thái hoặc một lệnh không cần phản hồi trực tiếp. Tuy nhiên, vì không có luồng phản hồi để bên nhận điều tiết người gửi, ứng dụng phải chủ động kiểm soát tốc độ phát và khả năng tiếp nhận.
+Fire-and-forget (FNF) is RSocket's one-way interaction model: the requester sends a request and does not wait for a business response payload. This model suits events or notifications where the sender does not need an immediate processing outcome, such as telemetry, state signals, or a command needing no direct reply. However, because there is no response stream for the receiver to throttle the sender, the application must proactively control emission rates and ingestion capacity.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, client và server Java thường dùng Spring Boot, Reactor và RSocket qua TCP hoặc WebSocket. Bài học này tập trung vào cách kiểm soát số thông điệp và tốc độ gửi FNF, cách giới hạn hàng đợi và concurrency, cách server bảo vệ tài nguyên khi quá tải, cũng như cách xử lý độ tin cậy khi người gửi không nhận được xác nhận nghiệp vụ.
+In the `INTEGRATION_REALTIME_RSOCKET` module, Java clients and servers typically use Spring Boot, Reactor, and RSocket over TCP or WebSocket. This lesson focuses on how to control FNF message counts and send rates, how to bound queues and concurrency, how the server protects resources under overload, and how to handle reliability when the sender receives no business confirmation.
 
-## 1. Fire-and-forget hoạt động như thế nào?
+## 1. How Does Fire-and-Forget Work?
 
-RSocket định nghĩa frame `REQUEST_FNF` để khởi tạo một tương tác fire-and-forget. Requester gửi payload gồm data và có thể có metadata; responder nhận request và thực hiện xử lý theo handler. Theo mô hình này, responder không gửi một payload response nghiệp vụ như request-response hoặc request-stream.
+RSocket defines the `REQUEST_FNF` frame to initiate a fire-and-forget interaction. The requester sends a payload containing data and optional metadata; the responder receives the request and processes it via its handler. Under this model, the responder does not send a business response payload like request-response or request-stream.
 
 ```mermaid
 sequenceDiagram
     participant C as Requester
     participant S as Responder
     C->>S: REQUEST_FNF (data + metadata)
-    Note over S: Tiếp nhận và xử lý tác vụ
-    Note over C,S: Không có payload response nghiệp vụ
+    Note over S: Ingest and process task
+    Note over C,S: No business response payload
 ```
 
-Trong Spring, `RSocketRequester` cung cấp `.send()` để thực hiện tương tác FNF:
+In Spring, `RSocketRequester` provides `.send()` to perform an FNF interaction:
 
 ```java
 Mono<Void> sent = requester
@@ -26,55 +26,55 @@ Mono<Void> sent = requester
     .send();
 ```
 
-`Mono<Void>` biểu diễn việc gửi hoàn tất ở phía client theo API. Khi publisher hoàn tất, client có thể biết thao tác gửi cục bộ đã kết thúc; điều đó không chứng minh handler phía server đã xử lý xong, dữ liệu đã được lưu bền vững hoặc nghiệp vụ đã commit.
+`Mono<Void>` represents client-side send completion according to the API. When the publisher completes, the client knows the local send operation finished; it does not prove the server handler finished processing, data was durably stored, or business logic committed.
 
-Đây là khác biệt quan trọng giữa ba khái niệm:
+This is the crucial distinction among three concepts:
 
-- **Gửi thành công ở client:** thư viện client đã hoàn tất thao tác gửi theo hợp đồng API.
-- **Được peer tiếp nhận:** frame đã đến và được xử lý ở tầng giao thức phía nhận.
-- **Nghiệp vụ hoàn tất:** server đã xác thực, xử lý và lưu kết quả theo yêu cầu nghiệp vụ.
+- **Client-side send succeeded:** the client library finished the send operation per the API contract.
+- **Received by peer:** the frame arrived and was processed at the receiving protocol layer.
+- **Business logic completed:** the server validated, processed, and stored the outcome per business requirements.
 
-FNF không cung cấp response payload để xác nhận trạng thái cuối cùng. Vì vậy, không được dùng việc `Mono<Void>` hoàn tất làm bằng chứng rằng nghiệp vụ ở server đã thành công.
+FNF provides no response payload to confirm final status. Therefore, never use `Mono<Void>` completion as proof that server-side business logic succeeded.
 
-## 2. Vì sao FNF cần kiểm soát tốc độ chủ động?
+## 2. Why Does FNF Need Proactive Rate Control?
 
-Với request-response, requester nhận một kết quả cho mỗi request. Với request-stream, requester nhận một dòng dữ liệu và có thể điều tiết nhu cầu nhận phần tử. Với FNF, không có response stream để bên nhận gửi tín hiệu nhu cầu theo từng payload cho requester.
+With request-response, the requester receives one result per request. With request-stream, the requester receives a data stream and can regulate element demand. With FNF, there is no response stream for the receiver to signal per-payload demand back to the requester.
 
-Nếu client phát 5.000 sự kiện mỗi giây trong khi server chỉ xử lý được 1.000 sự kiện mỗi giây, phần chênh lệch có thể tích tụ trong socket buffer, hàng đợi xử lý hoặc bộ nhớ của ứng dụng. Khi tình trạng kéo dài, hệ thống có thể tăng độ trễ, tăng bộ nhớ, từ chối kết nối hoặc mất dữ liệu tùy chính sách hàng đợi.
+If a client emits 5,000 events per second while the server can only process 1,000 events per second, the excess can build up in socket buffers, processing queues, or application memory. Over time, the system may suffer rising latency, growing memory usage, connection rejections, or data loss depending on queue policy.
 
-Các yếu tố cần đo lường gồm:
+Factors that should be measured include:
 
-- Số thông điệp trên giây (messages per second).
-- Số byte trên giây và kích thước payload trung bình, lớn nhất.
-- Số thao tác gửi đang chờ hoàn tất ở client.
-- Độ sâu hàng đợi và tuổi của thông điệp cũ nhất.
-- Tốc độ tiếp nhận, xử lý và lưu bền vững ở server.
-- Số sự kiện bị bỏ, gộp, từ chối hoặc hết hạn.
+- Messages per second.
+- Bytes per second, plus average and maximum payload sizes.
+- Pending send operations awaiting completion on the client.
+- Queue depth and age of the oldest message.
+- Ingestion, processing, and durable persistence rates on the server.
+- Counts of dropped, coalesced, rejected, or expired events.
 
-Chỉ theo dõi số request mỗi giây có thể chưa đủ. Một thông điệp vài trăm byte và một thông điệp vài megabyte có chi phí rất khác nhau. Hệ thống có tải không đồng nhất nên cân nhắc giới hạn cả số lượng và tổng dung lượng byte.
+Tracking only requests per second may be insufficient. A message of a few hundred bytes and a message of several megabytes have vastly different costs. Systems with heterogeneous payloads should consider bounding both message count and total byte throughput.
 
-## 3. Phân biệt backpressure với rate limiting
+## 3. Distinguishing Backpressure from Rate Limiting
 
-Backpressure và rate limiting có liên quan nhưng không giống nhau.
+Backpressure and rate limiting are related but not identical.
 
-| Cơ chế | Mục tiêu | Cách hoạt động |
+| Mechanism | Goal | How it works |
 | --- | --- | --- |
-| Backpressure | Phối hợp tốc độ phát và tiêu thụ trong một pipeline reactive. | Subscriber yêu cầu số phần tử bằng `request(n)`; publisher phát theo nhu cầu. |
-| Rate limiting | Giới hạn tốc độ trong một khoảng thời gian. | Cho phép tối đa N thao tác trong một giây hoặc theo một cửa sổ thời gian. |
-| Concurrency limiting | Giới hạn số thao tác đang hoạt động cùng lúc. | Chỉ cho phép tối đa K thao tác gửi hoặc xử lý đồng thời. |
-| Queue bound | Giới hạn số phần tử đang chờ. | Từ chối, bỏ, gộp hoặc làm chậm nguồn khi hàng đợi đầy. |
+| Backpressure | Coordinate emission and consumption rates within a reactive pipeline. | The subscriber requests element counts via `request(n)`; the publisher emits according to demand. |
+| Rate limiting | Cap throughput within a time interval. | Permits at most N operations per second or within a time window. |
+| Concurrency limiting | Cap the number of simultaneously active operations. | Allows at most K concurrent send or processing operations. |
+| Queue bound | Cap the number of pending items. | Rejects, drops, coalesces, or slows down the source when the queue is full. |
 
-Trong pipeline Reactor, `request(n)` và các toán tử như `limitRate` điều tiết nhu cầu giữa các publisher và subscriber. Chúng không tự tạo ra một giới hạn thời gian như 100 thông điệp mỗi giây. `flatMap` với giới hạn concurrency giới hạn số publisher con đang hoạt động, nhưng cũng không đảm bảo một quota messages-per-second.
+In a Reactor pipeline, `request(n)` and operators such as `limitRate` regulate demand between publishers and subscribers. They do not themselves enforce a time-based limit like 100 messages per second. `flatMap` with a concurrency cap limits active inner publishers, yet likewise does not guarantee a messages-per-second quota.
 
-Với FNF, có thể dùng backpressure ở pipeline phía gửi để kiểm soát tốc độ lấy phần tử từ nguồn. Tuy nhiên, đây là điều tiết giữa các thành phần trong client. Nó không phải tín hiệu phản hồi từ server cho biết server còn đủ khả năng tiếp nhận hay không.
+With FNF, backpressure in the sending pipeline can control how fast elements are pulled from the source. However, that is throttling between components inside the client. It is not a feedback signal from the server indicating whether the server still has capacity to ingest.
 
-## 4. Điều tiết tốc độ ở phía gửi
+## 4. Throttling Rate on the Sending Side
 
-Client nên kiểm soát tốc độ trước khi tạo và gửi quá nhiều tương tác FNF. Các chiến lược thường dùng gồm:
+The client should control rate before creating and sending too many FNF interactions. Common strategies include:
 
-### Pacing theo khoảng thời gian
+### Time-Interval Pacing
 
-Nếu hệ thống cần gửi tối đa khoảng 20 sự kiện mỗi giây, có thể giãn cách thời điểm phát sự kiện khoảng 50 ms. Kết hợp `delayElements` với `concatMap` giúp gửi tuần tự và giữ khoảng cách giữa các lần phát:
+If the system needs to send at most roughly 20 events per second, you can space out event emissions by roughly 50 ms. Combining `delayElements` with `concatMap` sends sequentially and maintains spacing between emissions:
 
 ```java
 import java.time.Duration;
@@ -92,11 +92,11 @@ Mono<Void> sendEvents(Flux<TelemetryEvent> events) {
 }
 ```
 
-Ví dụ này giãn cách các sự kiện ở phía client và chỉ đăng ký một thao tác gửi trong pipeline tại một thời điểm. Tốc độ thực tế có thể thấp hơn 20 sự kiện mỗi giây nếu thao tác gửi mất thời gian. Khoảng 50 ms là pacing mục tiêu, không phải cam kết chính xác về thời gian trên mạng hoặc tốc độ xử lý ở server.
+This example spaces events on the client side and subscribes to only one send operation in the pipeline at a time. Actual throughput can be lower than 20 events per second if send operations take time. The 50 ms interval is a target pacing delay, not an exact guarantee on network timing or server processing speed.
 
-### Giới hạn số thao tác gửi đồng thời
+### Limiting Concurrent Send Operations
 
-Nếu muốn tận dụng khả năng gửi song song nhưng vẫn giới hạn số thao tác gửi đang hoạt động, có thể dùng `flatMap` với concurrency rõ ràng:
+If you want parallel sending while still capping active sends, use `flatMap` with an explicit concurrency limit:
 
 ```java
 Mono<Void> sendEvents(Flux<TelemetryEvent> events) {
@@ -113,53 +113,53 @@ Mono<Void> sendOne(TelemetryEvent event) {
 }
 ```
 
-Con số `8` giới hạn số publisher gửi đang được subscribe đồng thời trong pipeline này. Nó không phải giới hạn server xử lý đồng thời tám nghiệp vụ. Vì `send()` không chờ xác nhận nghiệp vụ, publisher có thể hoàn tất ngay khi thao tác gửi cục bộ hoàn thành; do đó concurrency này chỉ kiểm soát giai đoạn gửi mà API biểu diễn.
+The number `8` limits how many send publishers are concurrently subscribed in this pipeline. It is not a limit of eight concurrent business executions on the server. Because `send()` does not wait for business confirmation, the publisher can complete as soon as the local send finishes; thus, this concurrency only bounds the send stage represented by the API.
 
-### Rate limiter theo quota
+### Quota-Based Rate Limiters
 
-Khi cần giới hạn chính xác hơn theo quota, có thể dùng thuật toán token bucket hoặc sliding window trong thành phần rate limiter.
+When stricter quota enforcement is needed, use token bucket or sliding window algorithms inside a rate limiter component.
 
-- **Token bucket:** token được bổ sung theo tốc độ cấu hình. Mỗi lần gửi tiêu thụ một token; dung lượng bucket cho phép một burst ngắn.
-- **Leaky bucket:** thông điệp được đưa vào hàng đợi và phát ra theo nhịp ổn định, giúp làm phẳng burst.
-- **Sliding window:** giới hạn số thông điệp trong một cửa sổ thời gian trượt, ví dụ tối đa 600 sự kiện trong 60 giây.
+- **Token bucket:** tokens replenish at a configured rate. Each send consumes one token; bucket capacity permits short bursts.
+- **Leaky bucket:** messages enter a queue and drain at a steady cadence, smoothing bursts.
+- **Sliding window:** caps messages within a rolling time window, such as at most 600 events per 60 seconds.
 
-Rate limiter nên áp dụng theo phạm vi cần bảo vệ, chẳng hạn mỗi thiết bị, mỗi tenant hoặc mỗi kết nối. Nếu nhiều instance client cùng gửi về một server, giới hạn cục bộ trên từng client không đảm bảo tổng tải toàn hệ thống nằm dưới quota. Khi cần quota toàn cục, phải có cơ chế phối hợp ở server hoặc một dịch vụ rate limit dùng chung.
+Rate limiters should apply at the scope being protected, such as per device, per tenant, or per connection. If multiple client instances send to one server, local limits per client do not ensure total system load stays under quota. When a global quota is required, coordinate at the server or via a shared rate-limiting service.
 
-## 5. Giới hạn hàng đợi và chọn chính sách khi đầy
+## 5. Bounding Queues and Choosing a Full-Queue Policy
 
-Nếu nguồn phát sự kiện nhanh hơn tốc độ gửi, client có thể giữ sự kiện trong hàng đợi. Hàng đợi phải có giới hạn rõ ràng; hàng đợi không giới hạn chỉ trì hoãn thời điểm hết bộ nhớ.
+If an event source emits faster than the send rate, the client may buffer events in a queue. Queues must have explicit bounds; unbounded queues merely postpone out-of-memory failures.
 
-Khi hàng đợi đầy, ứng dụng cần chọn chính sách theo ý nghĩa dữ liệu:
+When a queue fills, the application must choose a policy aligned with data semantics:
 
-| Chính sách | Hành vi | Phù hợp khi |
+| Policy | Behavior | Suitable when |
 | --- | --- | --- |
-| Reject | Từ chối nhận thêm sự kiện và báo lỗi cho thành phần tạo dữ liệu. | Sự kiện quan trọng và upstream có thể xử lý lỗi. |
-| Drop newest | Bỏ sự kiện mới đến khi hàng đợi đầy. | Dữ liệu cũ đang chờ có giá trị hơn dữ liệu mới. |
-| Drop oldest | Bỏ sự kiện cũ nhất để giữ dữ liệu gần hiện tại. | Dashboard chỉ cần trạng thái mới nhất. |
-| Latest/coalesce | Gộp nhiều cập nhật thành giá trị mới nhất theo khóa. | Nhiều sự kiện liên tiếp thay thế trạng thái trước đó. |
-| Persist | Ghi vào kho bền vững để gửi sau. | Không được mất sự kiện và chấp nhận độ trễ. |
+| Reject | Refuse new events and signal an error to the data producer. | Events are important and upstream can handle errors. |
+| Drop newest | Discard newly arriving events when the queue is full. | Older pending data is more valuable than newer data. |
+| Drop oldest | Discard the oldest event to retain the most recent data. | Dashboards only need the latest state. |
+| Latest/coalesce | Merge multiple updates into the latest value per key. | Consecutive events supersede earlier state. |
+| Persist | Write to durable storage for later sending. | Events must not be lost and latency is acceptable. |
 
-Ví dụ, nhiệt độ hiện tại của một cảm biến có thể được gộp theo `deviceId`: nếu hàng đợi đã có một cập nhật chưa gửi cho thiết bị đó, cập nhật mới thay thế giá trị cũ. Ngược lại, sự kiện thanh toán hoặc lệnh điều khiển không nên bị bỏ hoặc gộp nếu mỗi sự kiện đều có ý nghĩa độc lập.
+For instance, a sensor's current temperature can be coalesced by `deviceId`: if the queue already holds an unsent update for that device, the newer update replaces the older value. Conversely, payment events or control commands should not be dropped or coalesced if every event carries independent meaning.
 
-Nếu dùng Reactor `onBackpressureBuffer(maxSize)`, cần chọn kích thước hữu hạn và quyết định rõ hành vi khi buffer tràn. Mặc định báo lỗi khi vượt giới hạn có thể phù hợp hơn việc âm thầm bỏ dữ liệu; nếu chọn drop hoặc latest, hãy ghi metric và bảo đảm nghiệp vụ cho phép.
+If using Reactor's `onBackpressureBuffer(maxSize)`, pick a finite size and explicitly decide overflow behavior. Failing by default on overflow is often safer than silently dropping data; if choosing drop or latest, record metrics and verify business rules allow it.
 
-## 6. Bảo vệ phía nhận bằng admission control
+## 6. Protecting the Receiving Side with Admission Control
 
-Client pacing giúp giảm tải nhưng không thể là lớp bảo vệ duy nhất. Server cần tự kiểm soát tài nguyên vì client có thể cấu hình sai, gửi burst hoặc không tuân thủ quota.
+Client pacing helps reduce load, yet cannot serve as the sole defense. The server must protect its own resources because clients can be misconfigured, send bursts, or ignore quotas.
 
-Các biện pháp phía nhận gồm:
+Receiver-side measures include:
 
-- Giới hạn số kết nối và số stream đang hoạt động.
-- Giới hạn số FNF được chấp nhận theo giây trên từng principal, tenant hoặc route.
-- Giới hạn kích thước data và metadata của mỗi payload.
-- Dùng hàng đợi có giới hạn cho công việc cần xử lý bất đồng bộ.
-- Giới hạn concurrency của các tác vụ CPU, I/O và truy cập cơ sở dữ liệu.
-- Áp dụng timeout, circuit breaker và bulkhead cho dịch vụ phụ thuộc.
-- Ghi metric cho số sự kiện nhận, xử lý, thất bại, bị bỏ hoặc quá hạn.
+- Bounding active connections and active streams.
+- Limiting accepted FNF requests per second per principal, tenant, or route.
+- Limiting data and metadata sizes per payload.
+- Using bounded queues for asynchronous processing work.
+- Capping concurrency of CPU, I/O, and database operations.
+- Applying timeouts, circuit breakers, and bulkheads for downstream dependencies.
+- Recording metrics for received, processed, failed, dropped, or expired events.
 
-Vì FNF không có response payload nghiệp vụ, server không thể dùng một response bình thường cho từng sự kiện để yêu cầu client giảm tốc hoặc thông báo rằng sự kiện đã bị loại bỏ. Nếu ứng dụng cần phản hồi trạng thái tiếp nhận, hãy dùng request-response, request-stream hoặc một kênh acknowledgement riêng.
+Because FNF has no business response payload, the server cannot use a normal per-event response to tell the client to slow down or report that an event was dropped. If the application needs acceptance status feedback, use request-response, request-stream, or a separate acknowledgment channel.
 
-Một handler Spring có thể trả `Mono<Void>` để biểu diễn công việc xử lý bất đồng bộ mà không tạo response data:
+A Spring handler can return `Mono<Void>` to represent asynchronous work without producing response data:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -181,33 +181,33 @@ class TelemetryController {
 }
 ```
 
-Service phía server vẫn cần thực hiện admission control và giới hạn công việc. Không nên đưa toàn bộ payload vào một hàng đợi không giới hạn rồi trả về ngay, vì điều đó chỉ chuyển tình trạng quá tải sang bộ nhớ của server.
+The server-side service still needs admission control and work bounds. Never dump all payloads into an unbounded queue and return immediately, as that only moves overload into server memory.
 
-## 7. Chọn FNF hay mô hình có xác nhận?
+## 7. Choosing FNF vs. a Confirmed Model?
 
-FNF phù hợp khi người gửi không cần biết kết quả xử lý của từng thông điệp. Nếu nghiệp vụ cần biết server đã nhận hoặc đã commit sự kiện, cần chọn cơ chế xác nhận rõ ràng.
+FNF fits when the sender does not need to know the processing outcome of individual messages. If the business needs to know whether the server received or committed an event, choose an explicit confirmation mechanism.
 
-| Nhu cầu | Mô hình nên cân nhắc | Lý do |
+| Need | Model to consider | Reason |
 | --- | --- | --- |
-| Gửi tín hiệu trạng thái không quan trọng từng mẫu | Fire-and-forget | Không cần response cho mỗi sự kiện; có thể gộp hoặc bỏ mẫu theo chính sách. |
-| Gửi lệnh và cần biết đã được chấp nhận | Request-response | Server trả kết quả chấp nhận hoặc từ chối. |
-| Gửi nhiều phần tử và cần phản hồi theo luồng | Request-channel | Hai phía trao đổi dữ liệu hai chiều và có thể gửi acknowledgement ở tầng ứng dụng. |
-| Phát sự kiện liên tục từ server cho client | Request-stream | Client nhận dòng dữ liệu và điều tiết nhu cầu response. |
-| Sự kiện phải được giao bền vững | Durable broker/outbox hoặc giao thức có acknowledgement | Có lưu trữ, retry và xác nhận theo chính sách rõ ràng. |
+| Sending state signals where individual samples are non-critical | Fire-and-forget | No response needed per event; samples can be coalesced or dropped per policy. |
+| Sending a command and needing acceptance status | Request-response | Server returns acceptance or rejection outcome. |
+| Sending multiple items and needing streaming feedback | Request-channel | Both sides exchange data bidirectionally and can send application-layer acknowledgments. |
+| Emitting continuous server events to a client | Request-stream | Client receives a data stream and regulates response demand. |
+| Events requiring durable delivery | Durable broker/outbox or protocol with acknowledgments | Provides storage, retries, and confirmation under explicit policies. |
 
-Không nên dùng FNF cho một nghiệp vụ mà người gửi phải biết kết quả cuối cùng, chẳng hạn trừ tiền, đặt hàng hoặc thay đổi cấu hình quan trọng, trừ khi có một cơ chế xác nhận độc lập được thiết kế rõ ràng.
+Do not use FNF for a business operation where the sender must know the final outcome—such as debiting funds, placing orders, or changing critical configuration—unless a well-designed independent confirmation mechanism exists.
 
-## 8. Độ tin cậy, retry và xử lý trùng
+## 8. Reliability, Retries, and Duplicate Handling
 
-TCP bảo toàn thứ tự byte trong một kết nối đang hoạt động, nhưng điều đó không tạo ra cam kết lưu bền vững cho một thông điệp FNF. Nếu kết nối bị ngắt đúng lúc gửi, client có thể không biết server đã nhận hay chưa. Nếu client gửi lại, server có thể xử lý hai lần; nếu client không gửi lại, sự kiện có thể bị mất.
+TCP preserves byte order within an active connection, yet provides no durable persistence guarantee for an FNF message. If the connection drops right while sending, the client may not know whether the server received it. If the client resends, the server may process twice; if the client does not resend, the event may be lost.
 
-Do đó, retry FNF có thể tạo ra trạng thái không chắc chắn. Ứng dụng cần phân loại dữ liệu:
+Consequently, FNF retries can introduce uncertainty. Applications should classify data:
 
-- Dữ liệu có thể mất: có thể bỏ qua khi lỗi hoặc chỉ gửi lại trong một khoảng thời gian ngắn.
-- Dữ liệu có thể gộp: giữ trạng thái mới nhất theo khóa và gửi lại khi kết nối phục hồi.
-- Dữ liệu không được mất: ghi vào outbox hoặc durable queue trước khi gửi; chỉ đánh dấu hoàn tất sau khi nhận acknowledgement nghiệp vụ từ bên nhận hoặc broker.
+- Loss-tolerant data: can be skipped on error or retried only within a short window.
+- Coalescable data: keep the latest state per key and resend when the connection recovers.
+- Loss-intolerant data: write to an outbox or durable queue before sending; mark complete only after receiving business acknowledgment from the receiver or broker.
 
-Nếu có thể gửi trùng, server nên xử lý idempotent. Một sự kiện có thể mang `eventId` duy nhất và `aggregateId` để xác định phạm vi nghiệp vụ:
+If duplicates can occur, the server should process idempotently. An event can carry a unique `eventId` and an `aggregateId` defining business scope:
 
 ```java
 public record TelemetryEvent(
@@ -218,13 +218,13 @@ public record TelemetryEvent(
 ) {}
 ```
 
-Server có thể lưu `eventId` đã xử lý hoặc kiểm tra sequence theo thiết bị để phát hiện trùng và sự kiện đến trễ. Cơ chế chống trùng phải được thực hiện cùng transaction hoặc thao tác lưu bền vững phù hợp; chỉ kiểm tra trong bộ nhớ của một instance không đủ khi có nhiều server.
+The server can record processed `eventId` values or check per-device sequence numbers to detect duplicates and late arrivals. Deduplication must execute inside the same transaction or durable storage operation; checking only in memory on a single instance is insufficient across multiple servers.
 
-FNF không cung cấp exactly-once processing. Muốn đạt hành vi gần với exactly-once ở tầng nghiệp vụ, hệ thống vẫn cần định danh sự kiện, lưu trữ bền vững, acknowledgement, idempotency và quy tắc retry.
+FNF does not provide exactly-once processing. Achieving near-exactly-once behavior at the business layer still requires event identifiers, durable storage, acknowledgments, idempotency, and retry rules.
 
-## 9. Ví dụ pipeline gửi telemetry có pacing
+## 9. Example of a Paced Telemetry Sending Pipeline
 
-Giả sử thiết bị tạo telemetry liên tục. Client muốn phát tối đa khoảng 10 sự kiện mỗi giây và giữ thứ tự gửi. Có thể đặt pacing 100 ms giữa các sự kiện và tuần tự hóa thao tác gửi:
+Suppose a device generates telemetry continuously. The client wants to emit at most roughly 10 events per second and preserve send order. You can set 100 ms pacing between events and serialize send operations:
 
 ```java
 import java.time.Duration;
@@ -243,68 +243,68 @@ Mono<Void> publishTelemetry(Flux<TelemetryEvent> source) {
 }
 ```
 
-Trong ví dụ, buffer có giới hạn 200 phần tử. Khi buffer tràn theo chính sách mặc định của overload này, pipeline báo lỗi thay vì tiếp tục tăng bộ nhớ không giới hạn. `delayElements` giãn cách việc phát và `concatMap` giữ thứ tự đăng ký gửi. Cần xử lý lỗi buffer tràn ở tầng gọi để ghi metric, dừng nguồn hoặc chuyển dữ liệu sang kho bền vững.
+In this example, the buffer has a 200-element limit. When the buffer overflows under this overload's default policy, the pipeline signals an error instead of growing memory indefinitely. `delayElements` spaces out emissions and `concatMap` preserves send subscription order. Handle buffer-overflow errors in the calling layer to record metrics, pause the source, or spill data to durable storage.
 
-Đây là ví dụ pacing đơn giản cho một nguồn và một client. Hệ thống có quota phức tạp nên dùng rate limiter theo tenant/route, cân nhắc payload byte và phối hợp với admission control phía server. Pacing ở client không thay thế giới hạn tài nguyên ở phía nhận.
+This is a simple pacing example for a single source and single client. Systems with complex quotas should use rate limiters per tenant/route, factor in payload bytes, and coordinate with server-side admission control. Client pacing does not replace receiver-side resource limits.
 
-## 10. Quan sát và vận hành luồng FNF
+## 10. Observing and Operating an FNF Stream
 
-Vì không có response nghiệp vụ cho từng request, hệ thống cần metric và log phù hợp để người vận hành biết luồng đang hoạt động ra sao.
+Because there is no per-request business response, the system needs appropriate metrics and logs so operators know how the stream is behaving.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- `fnf.sent`: số sự kiện client đã gửi theo route hoặc tenant.
-- `fnf.send.error`: số lỗi gửi ở client hoặc lỗi giao thức quan sát được.
-- `fnf.received`: số request FNF server đã tiếp nhận.
-- `fnf.processed`: số sự kiện server xử lý thành công ở tầng nghiệp vụ.
-- `fnf.rejected`: số sự kiện bị admission control từ chối hoặc không được xếp hàng.
-- `fnf.dropped`: số sự kiện bị bỏ hoặc gộp theo chính sách.
-- `fnf.queue.depth` và `fnf.queue.age`: độ sâu và tuổi phần tử trong hàng đợi.
-- `fnf.processing.duration`: thời gian xử lý phía server.
+- `fnf.sent`: events sent by the client per route or tenant.
+- `fnf.send.error`: client-side send errors or observed protocol errors.
+- `fnf.received`: FNF requests accepted by the server.
+- `fnf.processed`: events successfully processed by server business logic.
+- `fnf.rejected`: events rejected by admission control or refused queueing.
+- `fnf.dropped`: events dropped or coalesced per policy.
+- `fnf.queue.depth` and `fnf.queue.age`: queue depth and age of queued items.
+- `fnf.processing.duration`: server-side processing duration.
 
-Nên dùng event ID hoặc correlation ID để đối chiếu log giữa các dịch vụ. Không ghi token, payload nhạy cảm hoặc dữ liệu cá nhân không cần thiết. Khi có retry, cần phân biệt lần gửi và event ID để nhận ra một sự kiện được gửi nhiều lần.
+Use an event ID or correlation ID to correlate logs across services. Do not log tokens, sensitive payloads, or unnecessary personal data. When retrying, distinguish delivery attempts from the event ID to recognize an event sent multiple times.
 
-Một dashboard vận hành tốt nên cho thấy chênh lệch giữa số sự kiện gửi, nhận, xử lý, từ chối và bỏ. Nếu số nhận tăng nhưng số xử lý không theo kịp, queue depth và queue age sẽ cảnh báo server đang bị quá tải trước khi bộ nhớ hoặc độ trễ vượt ngưỡng nguy hiểm.
+A good operational dashboard should expose gaps between sent, received, processed, rejected, and dropped events. If received volume rises while processed volume falls behind, queue depth and queue age warn that the server is overloading before memory or latency crosses dangerous thresholds.
 
-## 11. Kiểm thử tốc độ gửi và quá tải
+## 11. Testing Send Rates and Overload
 
-Kiểm thử FNF cần bao gồm cả tốc độ bình thường, burst và tình huống server chậm. Các bài kiểm thử nên xác nhận:
+FNF testing must cover normal rates, bursts, and slow-server scenarios. Tests should verify:
 
-- Pacing phía client giữ tốc độ gửi trong giới hạn mục tiêu ở điều kiện ổn định.
-- Concurrency giới hạn số publisher gửi đang hoạt động theo cấu hình.
-- Buffer không vượt kích thước tối đa; hành vi khi đầy đúng chính sách.
-- Server áp dụng quota theo route, tenant hoặc principal.
-- Server không tạo hàng đợi không giới hạn khi downstream chậm.
-- Sự kiện bị drop hoặc coalesce được đếm và có thể truy vết.
-- Khi kết nối ngắt, client xử lý sự kiện chưa rõ trạng thái theo chính sách retry đã chọn.
-- Event ID giúp server chống xử lý trùng khi có gửi lại.
-- Nếu nghiệp vụ yêu cầu xác nhận, hệ thống dùng cơ chế acknowledgement thay vì dựa vào hoàn tất `Mono<Void>` phía client.
+- Client-side pacing keeps the send rate within the target limit under steady conditions.
+- Concurrency bounds active send publishers as configured.
+- Buffers do not exceed maximum capacity; overflow behavior matches policy.
+- Server enforces quotas per route, tenant, or principal.
+- Server does not build unbounded queues when downstream slows down.
+- Dropped or coalesced events are counted and traceable.
+- When connections drop, the client handles indeterminate events per the chosen retry policy.
+- Event IDs enable the server to prevent duplicate processing on resends.
+- If the business requires confirmation, the system uses an acknowledgment mechanism rather than relying on client-side `Mono<Void>` completion.
 
-Không nên chỉ đo số lần gọi `.send()`. Hãy đo cả thời điểm gửi, số byte, thời điểm server nhận và thời điểm nghiệp vụ xử lý xong. Các phép đo ở hai phía giúp phân biệt tắc nghẽn mạng, hàng đợi server và xử lý nghiệp vụ chậm.
+Do not measure only `.send()` call counts. Measure send timestamps, byte counts, server receive timestamps, and business completion timestamps. Two-sided measurements distinguish network congestion, server queueing, and slow business processing.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-**Cho rằng FNF hoàn tất nghĩa là server đã xử lý xong.** `Mono<Void>` phía client không phải acknowledgement nghiệp vụ. Nếu cần xác nhận, dùng request-response hoặc kênh acknowledgement riêng.
+**Assuming FNF completion means the server finished processing.** Client-side `Mono<Void>` is not a business acknowledgment. If confirmation is needed, use request-response or a dedicated acknowledgment channel.
 
-**Gửi theo tốc độ nguồn mà không giới hạn.** Nguồn realtime có thể phát nhanh hơn server. Hãy đặt pacing, rate limit, concurrency limit và giới hạn hàng đợi.
+**Sending at raw source speed without limits.** Realtime sources can outpace the server. Configure pacing, rate limits, concurrency limits, and queue bounds.
 
-**Dùng `limitRate` như giới hạn thông điệp mỗi giây.** `limitRate` điều tiết nhu cầu upstream theo lô; nó không phải bộ giới hạn thời gian. Dùng pacing hoặc rate limiter cho quota theo thời gian.
+**Using `limitRate` as a messages-per-second cap.** `limitRate` regulates upstream demand in batches; it is not a time-based limiter. Use pacing or a rate limiter for time-based quotas.
 
-**Dùng concurrency như rate limit.** Giới hạn tám thao tác đang hoạt động không có nghĩa chỉ gửi tám sự kiện mỗi giây. Thời gian hoàn tất của thao tác có thể thay đổi.
+**Treating concurrency as a rate limit.** Limiting to eight active operations does not mean sending only eight events per second. Operation completion duration can vary.
 
-**Dùng hàng đợi không giới hạn.** Buffer không giới hạn chỉ trì hoãn lỗi cạn bộ nhớ. Luôn đặt capacity và chính sách khi đầy.
+**Using unbounded queues.** Unbounded buffers only delay out-of-memory failures. Always configure capacity and a full-queue policy.
 
-**Retry mù quáng sau khi mất kết nối.** Client có thể không biết server đã nhận sự kiện chưa. Retry có thể tạo bản ghi hoặc hành động trùng; dùng event ID và idempotency.
+**Blindly retrying after connection loss.** The client may not know whether the server received the event. Retrying can create duplicate records or actions; use event IDs and idempotency.
 
-**Dùng FNF cho giao dịch cần xác nhận.** Các hành động quan trọng cần response hoặc acknowledgement bền vững để bên gửi biết trạng thái xử lý.
+**Using FNF for transactions requiring confirmation.** Critical actions require a response or durable acknowledgment so the sender knows the processing state.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Fire-and-forget gửi một request bằng `REQUEST_FNF` và không có payload response nghiệp vụ.
-- `Mono<Void>` từ `.send()` biểu diễn hoàn tất thao tác gửi theo API client, không chứng minh server đã commit nghiệp vụ.
-- Không có response stream để server điều tiết nhu cầu từng sự kiện; client cần chủ động pacing và giới hạn tốc độ.
-- Backpressure trong pipeline, rate limiting, concurrency limiting và queue bound giải quyết các vấn đề khác nhau.
-- Hàng đợi phải có giới hạn và chính sách rõ ràng: reject, drop, coalesce hoặc persist.
-- Server vẫn cần admission control, quota, giới hạn concurrency và quan sát quá tải.
-- Retry FNF có thể gây mất hoặc trùng sự kiện; dùng event ID, idempotency và durable outbox khi dữ liệu quan trọng.
-- Khi cần xác nhận tiếp nhận hoặc hoàn tất nghiệp vụ, hãy dùng request-response, request-channel hoặc cơ chế acknowledgement riêng.
+- Fire-and-forget sends a request via `REQUEST_FNF` with no business response payload.
+- `Mono<Void>` from `.send()` represents client-API send completion, not proof that the server committed business logic.
+- There is no response stream for the server to regulate per-event demand; the client must proactively pace and rate-limit.
+- In-pipeline backpressure, rate limiting, concurrency limiting, and queue bounds solve different problems.
+- Queues must have bounds and explicit policies: reject, drop, coalesce, or persist.
+- The server still needs admission control, quotas, concurrency limits, and overload observability.
+- Retrying FNF can lose or duplicate events; use event IDs, idempotency, and a durable outbox for critical data.
+- When receipt or business completion confirmation is needed, use request-response, request-channel, or a separate acknowledgment mechanism.

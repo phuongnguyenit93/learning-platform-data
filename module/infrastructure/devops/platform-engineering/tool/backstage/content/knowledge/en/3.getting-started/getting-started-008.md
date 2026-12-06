@@ -1,77 +1,77 @@
-# Đưa mã ứng dụng Backstage và lockfile vào Git để quản lý
+# Committing Backstage Application Code and Lockfiles to Git
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong module **DEVOPS_BACKSTAGE**, chúng ta xây dựng cổng thông tin lập trình viên bằng **Backstage** để kết hợp **Software Catalog**, metadata sở hữu, **Software Templates**, **TechDocs**, plugin, tích hợp công cụ DevOps và cơ chế danh tính. Sau khi tạo ứng dụng Backstage chạy được trên máy cá nhân, bước tiếp theo là đưa mã nguồn cùng các tệp mô tả phụ thuộc vào **Git**. Đây là nền tảng để cộng tác, kiểm tra pull request, quản lý thay đổi và triển khai portal có kiểm soát.
+In the **DEVOPS_BACKSTAGE** module, we build a developer portal using **Backstage** to unify **Software Catalog**, ownership metadata, **Software Templates**, **TechDocs**, plugins, DevOps tool integrations, and identity mechanisms. Once the Backstage application runs on a local machine, the next step is placing source code and dependency metadata under **Git** management. This is the foundation for collaboration, pull request reviews, change tracking, and controlled portal deployments.
 
-Bài học thuộc chương **Khởi tạo**, tập trung vào một câu hỏi cụ thể: **Cần đưa những file nào của Backstage vào Git, đặc biệt là lockfile, và kiểm chứng chúng như thế nào?**
+This lesson belongs to the **Getting Started** chapter and focuses on one specific question: **Which Backstage files belong in Git—especially lockfiles—and how do we verify them?**
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện các thành phần mã nguồn, cấu hình và dependency metadata cần theo dõi trong repository Backstage.
-2. Giải thích sự khác nhau giữa **package.json**, **yarn.lock** và thư mục **node_modules**.
-3. Khởi tạo hoặc dùng lại Git repository, kiểm tra **.gitignore**, tạo commit đầu tiên và đẩy lên remote.
-4. Thiết lập quy tắc cập nhật lockfile qua pull request và kiểm tra cài đặt nhất quán trong CI.
-5. Giữ token, mật khẩu, khóa truy cập Git/CI và thông tin cấu hình nhạy cảm khỏi lịch sử Git.
+1. Identify the source code, configuration, and dependency metadata files to track in a Backstage repository.
+2. Explain the differences between **package.json**, **yarn.lock**, and the **node_modules** directory.
+3. Initialize or reuse a Git repository, verify **.gitignore**, create an initial commit, and push to a remote.
+4. Establish rules for updating lockfiles via pull requests and verifying consistent installs in CI.
+5. Keep tokens, passwords, Git/CI access keys, and sensitive configuration out of Git history.
 
-## 2. Vì sao Backstage cần được quản lý trong Git?
+## 2. Why Must Backstage Be Managed in Git?
 
-Ứng dụng Backstage thường là **monorepo** chứa frontend app, backend và các plugin nội bộ. Một yêu cầu như thêm Catalog processor, xây Software Template hoặc tích hợp Kubernetes có thể làm thay đổi nhiều package cùng lúc. Git giúp nhóm quản lý chúng như **một thay đổi có phiên bản**, có thể review và gắn với phiên bản portal đã triển khai.
+A Backstage application is typically a **monorepo** containing the frontend app, backend, and internal plugins. A single task like adding a Catalog processor, building a Software Template, or integrating Kubernetes may modify multiple packages at once. Git lets the team manage them as **a versioned change**, reviewable and traceable to a deployed portal release.
 
-Ví dụ, nhóm Platform triển khai các bước:
+For example, the Platform team executes these steps:
 
-1. Tạo Backstage app và xác nhận chạy được ở môi trường phát triển.
-2. Commit toàn bộ **mã nguồn cần thiết**, cùng dependency manifest và lockfile.
-3. Tạo nhánh cho thay đổi plugin hoặc cấu hình Catalog.
-4. CI cài đúng dependency graph theo lockfile và chạy kiểm tra.
-5. Sau khi review, merge và triển khai một phiên bản portal có thể truy vết tới commit.
+1. Create the Backstage app and confirm it runs in development.
+2. Commit all **necessary source code**, alongside dependency manifests and the lockfile.
+3. Branch off for a plugin change or Catalog configuration update.
+4. CI installs the exact dependency graph from the lockfile and runs checks.
+5. After review, merge and deploy a portal version traceable back to a commit.
 
-Nếu chỉ đẩy **packages/** mà quên **yarn.lock**, bản cài hôm nay và bản cài trên CI vài tuần sau có thể chọn các phiên bản dependency khác nhau trong giới hạn cho phép của manifest. Khi có lỗi, khó xác định đó là lỗi mã hay thay đổi phụ thuộc.
+If you push **packages/** while omitting **yarn.lock**, an install today and an install on CI weeks later may resolve different dependency versions allowed by the manifest ranges. When bugs appear, it becomes hard to tell code bugs apart from dependency drift.
 
-## 3. Nhận diện các file trong dự án
+## 3. Identifying Files in the Project
 
-Một ứng dụng Backstage được tạo bằng công cụ khởi tạo thường có dạng gần như sau. Cấu trúc thực tế tùy phiên bản Backstage, tùy cách chọn package manager và các plugin đã bổ sung:
+A Backstage application generated by the CLI typically looks similar to this. Actual layout depends on the Backstage version, chosen package manager, and added plugins:
 
 ~~~text
 backstage-portal/
 ├── .gitignore
-├── .yarnrc.yml                 # nếu dự án dùng cấu hình Yarn hiện đại
-├── package.json                # manifest ở gốc, workspaces, scripts, packageManager...
-├── yarn.lock                   # khóa phiên bản dependency được resolve
-├── backstage.json              # metadata về phiên bản Backstage, nếu được tạo
-├── app-config.yaml             # cấu hình có thể chia sẻ, không chứa secret
-├── app-config.production.yaml  # nếu dùng: chỉ commit khi không chứa secret
-├── catalog-info.yaml           # ví dụ entity của portal, nếu có
+├── .yarnrc.yml                 # if the project uses modern Yarn configuration
+├── package.json                # root manifest, workspaces, scripts, packageManager...
+├── yarn.lock                   # locks resolved dependency versions
+├── backstage.json              # Backstage version metadata, if generated
+├── app-config.yaml             # shareable config, containing no secrets
+├── app-config.production.yaml  # if used: commit only when free of secrets
+├── catalog-info.yaml           # portal's own entity example, if present
 ├── packages/
-│   ├── app/                    # frontend Backstage
-│   └── backend/                # backend Backstage
-├── plugins/                    # plugin/module nội bộ, nếu có
-├── templates/                  # Software Templates, nếu dự án tự quản lý
-├── docs/                       # nội dung TechDocs, nếu dự án lưu tại đây
+│   ├── app/                    # Backstage frontend
+│   └── backend/                # Backstage backend
+├── plugins/                    # internal plugins/modules, if any
+├── templates/                  # Software Templates, if managed by this project
+├── docs/                       # TechDocs content, if stored here
 └── README.md
 ~~~
 
-**Danh sách cần theo dõi** phụ thuộc vào cấu trúc thực tế. Không bắt buộc dự án phải có đủ mọi file/thư mục trong sơ đồ. Nguyên tắc là:
+**What to track** depends on actual layout. Projects are not required to contain every file/directory shown above. The governing rule is:
 
-| Nhóm | Ví dụ | Có nên đưa vào Git? | Lý do |
+| Category | Examples | Track in Git? | Reason |
 | --- | --- | --- | --- |
-| Mã nguồn | `packages/app/src`, `packages/backend/src`, `plugins/` | Có | Tái tạo ứng dụng và review thay đổi |
-| Dependency manifest | `package.json` ở root và từng workspace | Có | Khai báo package, scripts, workspaces |
-| Lockfile | `yarn.lock` ở root | **Có** | Giữ lại kết quả giải phụ thuộc đã được chọn |
-| Công cụ/thiết lập Yarn | `.yarnrc.yml`, tệp Yarn release/plugin/patch được tham chiếu | Có, khi dự án sử dụng | Các máy cần cùng cách chạy package manager |
-| Config chia sẻ | `app-config.yaml`, config production dùng biến môi trường | Có, sau khi kiểm tra secret | Cấu hình phi nhạy cảm là một phần định nghĩa ứng dụng |
-| Metadata và nội dung | `catalog-info.yaml`, template YAML, `mkdocs.yml`, tài liệu | Có, nếu là nội dung của repository | Catalog, Templates, TechDocs được version hóa |
-| Phụ thuộc đã cài | `node_modules/` | Thông thường không | Tạo lại từ manifest và lockfile |
-| Output sinh ra | `dist/`, `coverage/`, bộ nhớ đệm, log | Thông thường không | Build/test có thể tạo lại |
-| Bí mật | `.env` riêng, token, khóa riêng, mật khẩu | **Không** | Không lưu credential trong lịch sử Git |
+| Source code | `packages/app/src`, `packages/backend/src`, `plugins/` | Yes | Reproduce the app and review changes |
+| Dependency manifests | `package.json` at root and in each workspace | Yes | Declare packages, scripts, workspaces |
+| Lockfile | `yarn.lock` at root | **Yes** | Preserve resolved dependency outcomes |
+| Yarn tooling/settings | `.yarnrc.yml`, referenced Yarn release/plugin/patch files | Yes, when used | Machines need consistent package manager behavior |
+| Shared config | `app-config.yaml`, production config using env vars | Yes, after secret audit | Non-sensitive config defines the application |
+| Metadata and content | `catalog-info.yaml`, template YAML, `mkdocs.yml`, docs | Yes, if owned by repo | Version-controls Catalog, Templates, TechDocs |
+| Installed dependencies | `node_modules/` | Normally no | Recreated from manifests and lockfile |
+| Generated output | `dist/`, `coverage/`, caches, logs | Normally no | Rebuilt during build/test runs |
+| Secrets | private `.env`, tokens, private keys, passwords | **No** | Never store credentials in Git history |
 
-**Lưu ý:** Tên **.yarnrc.yml** có thể xuất hiện ở dự án dùng Yarn hiện đại; dự án dùng Yarn Classic có cơ chế và cờ lệnh khác. Hãy đọc **packageManager** trong **package.json** và tài liệu của repository trước khi chọn lệnh cài đặt.
+**Note:** **.yarnrc.yml** appears in projects using modern Yarn; projects using Yarn Classic follow different mechanisms and flags. Read **packageManager** in **package.json** and repository documentation before choosing install commands.
 
-## 4. Hiểu đúng package.json và yarn.lock
+## 4. Understanding package.json and yarn.lock Properly
 
-### 4.1. package.json khai báo ý định
+### 4.1. package.json Declares Intent
 
-Trong monorepo Backstage, **package.json** ở root khai báo scripts, workspaces và có thể chỉ rõ phiên bản package manager. Từng workspace có manifest của mình để khai báo dependency.
+In a Backstage monorepo, root **package.json** declares scripts, workspaces, and optionally pins the package manager version. Each workspace has its own manifest declaring its dependencies.
 
 ~~~json
 {
@@ -86,21 +86,21 @@ Trong monorepo Backstage, **package.json** ở root khai báo scripts, workspace
 }
 ~~~
 
-Đây là **ví dụ cấu trúc minh họa**, không phải bản sao manifest do mọi phiên bản Backstage sinh ra. Nếu repository đã có **package.json**, giữ nguyên cấu hình dự án; không tự thay version hoặc scripts theo ví dụ.
+This is an **illustrative structural example**, not a literal copy of manifests generated by every Backstage version. If a repository already has **package.json**, keep project configuration intact; do not overwrite versions or scripts to match examples.
 
-Một dependency có thể được khai báo theo khoảng phiên bản, chẳng hạn `"some-library": "^2.3.0"`. Manifest thể hiện quy tắc lựa chọn bản tương thích, nhưng chưa mô tả đầy đủ phiên bản của mọi dependency gián tiếp.
+A dependency may be declared as a version range, such as `"some-library": "^2.3.0"`. The manifest expresses compatibility rules, not the exact pinned versions of every transitive dependency.
 
-### 4.2. yarn.lock ghi lại kết quả phân giải dependency
+### 4.2. yarn.lock Records Dependency Resolution Results
 
-**yarn.lock** do Yarn sinh ra khi cài hoặc cập nhật dependencies. Lockfile ghi thông tin giúp Yarn tái sử dụng kết quả phân giải các gói trực tiếp và gián tiếp. Trong Backstage monorepo dùng Yarn, thường có **một yarn.lock ở gốc repository**, được dùng chung cho nhiều workspaces.
+**yarn.lock** is generated by Yarn when installing or updating dependencies. The lockfile records metadata enabling Yarn to reuse exact resolution results for direct and transitive packages. In a Yarn-based Backstage monorepo, there is typically **one root yarn.lock** shared across workspaces.
 
 ~~~mermaid
 flowchart TD
-  Manifest["Root và workspace package.json<br/>khai báo dependency và khoảng phiên bản"]
-  Yarn["Yarn giải dependency"]
-  Lock["yarn.lock<br/>lưu dependency resolution"]
-  Install["Cài đặt dependencies"]
-  Dev["Máy developer"]
+  Manifest["Root and workspace package.json<br/>declare dependencies and version ranges"]
+  Yarn["Yarn resolves dependencies"]
+  Lock["yarn.lock<br/>stores dependency resolution"]
+  Install["Install dependencies"]
+  Dev["Developer machine"]
   CI["CI build"]
   Manifest --> Yarn
   Yarn --> Lock
@@ -109,33 +109,33 @@ flowchart TD
   Install --> CI
 ~~~
 
-Ví dụ: nếu manifest cho phép một khoảng phiên bản, Yarn có thể chọn bản mới hơn khi không có lockfile được sử dụng. Khi commit lockfile và cài đặt ở chế độ **immutable/frozen**, CI yêu cầu dependency resolution nhất quán với repository; nếu cần sửa lockfile, CI sẽ báo lỗi thay vì âm thầm ghi bản khác.
+For example, if a manifest permits a range, Yarn could pick a newer version if no lockfile is used. When the lockfile is committed and installs run in **immutable/frozen** mode, CI enforces that dependency resolution matches the repository; if the lockfile needs updating, CI fails rather than silently installing different versions.
 
-**Giới hạn:** Lockfile cải thiện tính tái lập của dependency graph nhưng không bảo đảm bản build giống hệt trên mọi hệ điều hành, CPU, Node.js, registry hoặc native dependency. Muốn tái lập tốt, còn cần thống nhất phiên bản Node.js, Yarn, cấu hình registry và môi trường build.
+**Limitation:** A lockfile improves dependency graph reproducibility, yet does not guarantee identical builds across differing operating systems, CPUs, Node.js releases, registries, or native dependencies. True reproducibility also requires aligning Node.js, Yarn, registry config, and build environments.
 
-### 4.3. node_modules khác lockfile
+### 4.3. node_modules Differs from a Lockfile
 
-**node_modules/** là sản phẩm cài đặt trên máy đang chạy. Nó có thể rất lớn, phụ thuộc môi trường và phải được tái tạo khi clone. **yarn.lock** nhỏ hơn đáng kể, chứa metadata về cách chọn dependency, nên cần được version hóa.
+**node_modules/** is the installed artifact on the local machine. It is huge, platform-dependent, and should be recreated upon cloning. **yarn.lock** is dramatically smaller and captures resolution metadata, so it must be version-controlled.
 
-Quy tắc thông dụng cho portal Backstage dùng Yarn:
+Standard rule for Yarn-based Backstage portals:
 
-> **Commit package.json + yarn.lock + cấu hình Yarn cần thiết; cài lại dependency ở từng môi trường.**
+> **Commit package.json + yarn.lock + required Yarn config; reinstall dependencies in each environment.**
 
-Không xóa lockfile để “sửa nhanh” xung đột dependency. Không chỉnh tay nội dung lockfile khi một lệnh Yarn phù hợp có thể cập nhật nó.
+Never delete the lockfile as a "quick fix" for dependency conflicts. Never hand-edit lockfile contents when an appropriate Yarn command can update it cleanly.
 
-## 5. Kiểm tra repository trước khi tạo commit
+## 5. Checking the Repository Before Making Commits
 
-### 5.1. Tạo ứng dụng, hoặc đi vào ứng dụng sẵn có
+### 5.1. Creating the App, or Entering an Existing App
 
-Nếu chưa có ứng dụng Backstage, công cụ khởi tạo thường dùng là:
+If no Backstage app exists yet, the usual initialization tool is:
 
 ~~~bash
 npx @backstage/create-app@latest
 ~~~
 
-Làm theo các câu hỏi của chương trình và chuyển tới thư mục ứng dụng vừa tạo. Nếu đã có ứng dụng, **bỏ qua bước khởi tạo** và làm việc ngay trong root của repository đó.
+Follow the prompts and change into the newly created app directory. If an app already exists, **skip initialization** and work directly in that repository's root.
 
-Từ **root của Backstage app**:
+From the **Backstage app root**:
 
 ~~~bash
 git --version
@@ -143,30 +143,30 @@ git status
 git rev-parse --is-inside-work-tree
 ~~~
 
-- Nếu lệnh cuối in **true**, thư mục hiện tại đã nằm trong Git worktree: tiếp tục dùng repository hiện hữu, kiểm tra nhánh và các thay đổi đang có.
-- Nếu chưa phải repository Git, chạy **git init** tại đúng thư mục gốc của ứng dụng.
-- Nếu project đã có remote, không tự chạy **git init** lại ở thư mục con; tránh tạo repository lồng nhau.
+- If the last command prints **true**, the current directory is already inside a Git worktree: continue using the existing repository and inspect the active branch and pending changes.
+- If it is not yet a Git repository, run **git init** at the exact application root.
+- If the project already has a remote, never run **git init** again in a subdirectory; avoid nested repositories.
 
 ~~~bash
-# Chỉ chạy khi ứng dụng chưa nằm trong Git repository
+# Run only when the app is not yet inside a Git repository
 git init
 ~~~
 
-Trước khi staging, hãy kiểm tra **git status** để nhận diện file mới, file đã sửa và những thay đổi đang thuộc về thành viên khác. Không dùng các lệnh dọn/reset toàn bộ để làm sạch repository.
+Before staging, check **git status** to identify new files, modified files, and changes belonging to teammates. Do not run full reset/clean commands to wipe the repository.
 
-### 5.2. Thiết lập .gitignore
+### 5.2. Configuring .gitignore
 
-**.gitignore** giúp Git bỏ qua output có thể tái tạo và file bí mật chưa được theo dõi. Nội dung minh họa:
+**.gitignore** tells Git to skip reproducible outputs and untracked secret files. Illustrative contents:
 
 ~~~gitignore
-# Dependencies, build và test artifacts
+# Dependencies, build and test artifacts
 node_modules/
 dist/
 coverage/
 .cache/
 *.log
 
-# Cấu hình riêng, credential
+# Local configuration, credentials
 .env
 .env.*
 !.env.example
@@ -174,39 +174,39 @@ coverage/
 app-config.local.yaml
 app-config.*.local.yaml
 
-# Yarn: các artifact có thể tái tạo
+# Yarn: reproducible artifacts
 .yarn/unplugged/
 .yarn/install-state.gz
 
-# Chỉ bỏ qua nếu nhóm KHÔNG dùng Yarn Zero-Installs
+# Ignore only if the team does NOT use Yarn Zero-Installs
 .yarn/cache/
 ~~~
 
-Đây là mẫu định hướng: **ưu tiên kiểm tra và giữ lại .gitignore do Backstage tạo**. Cần điều chỉnh theo toolchain thực tế:
+This is a guiding template: **prioritize inspecting and keeping the .gitignore generated by Backstage**. Adjust per your actual toolchain:
 
-- **.yarnrc.yml**, các bản Yarn release, plugin hoặc patch được project tham chiếu có thể cần commit. Không bỏ qua toàn bộ thư mục **.yarn/**.
-- Một số nhóm dùng **Yarn Zero-Installs** và cố ý commit **.yarn/cache/** để lưu package cache trong Git. Nếu chọn cơ chế đó, bỏ dòng ignore cache tương ứng, thực hiện theo quy ước của nhóm và chú ý dung lượng repository.
-- Tránh pattern rộng như ***.yaml**, ***.md** hoặc ***.json**, vì sẽ bỏ qua Software Templates, TechDocs, Catalog metadata và cấu hình cần quản lý.
-- **.gitignore không tự làm file đã tracked biến mất khỏi Git**. Nếu một secret đã được commit, cần xử lý như sự cố lộ credential chứ không chỉ thêm dòng ignore.
+- **.yarnrc.yml** and referenced Yarn releases, plugins, or patches may need to be committed. Do not ignore the entire **.yarn/** folder.
+- Some teams use **Yarn Zero-Installs** and intentionally commit **.yarn/cache/** to keep package caches in Git. If adopting that mechanism, remove the cache ignore rule per team conventions and monitor repository size.
+- Avoid overly broad patterns like ***.yaml**, ***.md**, or ***.json**, which would ignore Software Templates, TechDocs, Catalog metadata, and managed configs.
+- **.gitignore does not untrack already-tracked files**. If a secret was committed, handle it as a credential exposure incident rather than merely adding an ignore rule.
 
-Để biết Git có đang bỏ qua một file hay không, dùng:
+To check whether Git ignores a given file:
 
 ~~~bash
 git check-ignore -v .env
 git status --ignored --short
 ~~~
 
-Lệnh **git check-ignore** có thể trả exit code khác 0 khi file không bị ignore; trong ngữ cảnh này đó là tín hiệu cần kiểm tra, không phải lỗi Git.
+**git check-ignore** returns a non-zero exit code when a file is not ignored; in this check, that is informative status rather than a Git error.
 
-### 5.3. Rà soát secrets trước khi staging
+### 5.3. Auditing Secrets Before Staging
 
-Backstage thường cần credential cho GitHub/GitLab, database, authentication provider, Kubernetes, CI/CD hoặc TechDocs publisher. **Không commit** các giá trị như:
+Backstage often requires credentials for GitHub/GitLab, databases, authentication providers, Kubernetes, CI/CD, or TechDocs publishers. **Never commit** items such as:
 
-- Personal access token, OAuth client secret, private key, mật khẩu database và tài khoản cloud.
-- File **.env** dùng riêng trên máy hoặc file config local chứa credential.
-- File kubeconfig, token dịch vụ, chứng thư/khóa riêng hoặc secret được sinh ra khi chạy portal.
+- Personal access tokens, OAuth client secrets, private keys, database passwords, and cloud credentials.
+- Machine-local **.env** files or local config files containing credentials.
+- Kubeconfigs, service tokens, certificates/private keys, or secrets generated while running the portal.
 
-File **app-config.yaml** có thể được commit nếu chỉ chứa thông tin chia sẻ được; secret thực tế nên cấp qua biến môi trường hoặc hệ quản lý bí mật trong runtime. Ví dụ một cấu hình mang ý nghĩa **tham chiếu biến môi trường**, không nhúng giá trị thật:
+**app-config.yaml** can be committed if it contains only shareable values; real secrets should be injected via environment variables or a secret manager at runtime. Example configuration showing **environment variable references** without hardcoding real values:
 
 ~~~yaml
 backend:
@@ -218,28 +218,28 @@ backend:
       password: ${POSTGRES_PASSWORD}
 ~~~
 
-Cú pháp và cách resolve cấu hình cần tương thích với phiên bản Backstage đang dùng. Chỉ tham chiếu biến môi trường trong file không thay thế việc cấu hình secret an toàn ở CI/CD và môi trường chạy.
+Syntax and resolution behavior must match your Backstage version. Referencing environment variables in config does not replace configuring secure secret injection in CI/CD and runtime environments.
 
-**Lưu ý về lịch sử:** Nếu lỡ commit token rồi, việc xóa giá trị khỏi commit mới **không xóa token khỏi lịch sử Git**. Cần thu hồi/rotate secret và phối hợp xử lý lịch sử theo quy trình nhóm.
+**History note:** If a token is accidentally committed, removing it in a new commit **does not remove the token from Git history**. Revoke/rotate the secret and scrub history following team incident procedures.
 
-## 6. Tạo commit đầu tiên có thể review
+## 6. Creating a Reviewable Initial Commit
 
-### 6.1. Kiểm tra phiên bản Node.js và Yarn
+### 6.1. Checking Node.js and Yarn Versions
 
-Tại root repository:
+At the repository root:
 
 ~~~bash
 node --version
 yarn --version
 ~~~
 
-Kiểm tra **packageManager** trong **package.json**, cũng như cách dự án quản lý Node version (ví dụ **.nvmrc**, **.node-version** hoặc tài liệu của nhóm). Nếu dự án yêu cầu Corepack, hãy dùng bản Node.js/Corepack tương thích để kích hoạt đúng phiên bản Yarn đã khóa. Không đổi package manager trong lúc commit ban đầu.
+Check **packageManager** in **package.json**, as well as how the project pins Node versions (e.g., **.nvmrc**, **.node-version**, or team documentation). If the project requires Corepack, use a compatible Node.js/Corepack setup to activate the pinned Yarn version. Do not switch package managers during the initial commit.
 
-Nếu dependency vừa được cài trong quá trình khởi tạo ứng dụng, xác nhận **yarn.lock** tồn tại ở root và có nội dung. Nếu lockfile vắng mặt, tìm nguyên nhân từ bước khởi tạo hoặc lệnh cài của dự án; **không tạo một lockfile rỗng bằng tay**.
+If dependencies were installed during app creation, confirm **yarn.lock** exists at the root and is populated. If the lockfile is missing, trace why initialization or project install failed; **do not create an empty lockfile manually**.
 
-### 6.2. Staging và kiểm tra từng thay đổi
+### 6.2. Staging and Inspecting Every Change
 
-Sau khi đã rà soát **.gitignore**, secrets và thay đổi hiện có:
+After reviewing **.gitignore**, secrets, and pending changes:
 
 ~~~bash
 git status --short
@@ -248,23 +248,23 @@ git diff --cached --name-status
 git diff --cached --check
 ~~~
 
-**git add -A** staging cả file mới, sửa đổi và xóa trong phạm vi repository hiện tại. Dùng cách này khi chủ động làm commit khởi tạo và đã kiểm tra toàn bộ. Với repository có nhiều công việc song song, nên **git add** theo đường dẫn cụ thể hoặc tương tác để chỉ staging phần thuộc thay đổi của mình.
+**git add -A** stages new, modified, and deleted files across the repository. Use this when intentionally creating an initial commit after reviewing everything. In repositories with parallel work, stage specific paths or interactively to include only your own changes.
 
-Trước khi commit, xác nhận:
+Before committing, confirm:
 
-- Có **package.json**, **yarn.lock** ở root và các manifest workspace cần thiết.
-- Các file trong **packages/**, **plugins/**, cấu hình Catalog/Templates/TechDocs mà portal phụ thuộc đã được staging.
-- Không có **node_modules/**, output build lớn, file **.env** bí mật hoặc token nằm trong nội dung staged.
-- **git diff --cached --check** không báo lỗi whitespace; **git diff --cached** cho thấy đúng nội dung mong muốn.
+- Root **package.json**, **yarn.lock**, and required workspace manifests are staged.
+- Files in **packages/**, **plugins/**, and Catalog/Templates/TechDocs configs the portal depends on are staged.
+- No **node_modules/**, large build outputs, secret **.env** files, or tokens appear in staged content.
+- **git diff --cached --check** reports no whitespace errors; **git diff --cached** matches expected changes.
 
-Có thể kiểm tra nhanh danh sách file đã được Git theo dõi:
+Quickly verify files tracked by Git:
 
 ~~~bash
 git ls-files package.json yarn.lock
 git diff --cached --stat
 ~~~
 
-Sau khi đã kiểm tra diff và chắc chắn chỉ có thay đổi cần thiết:
+Once the diff is verified and contains only intended changes:
 
 ~~~bash
 git commit -m "chore: initialize Backstage portal"
@@ -272,85 +272,85 @@ git log -1 --oneline
 git status --short
 ~~~
 
-Nếu **git status --short** vẫn hiển thị thay đổi khác, hãy xác định chúng thuộc công việc nào; không coi việc xóa các thay đổi đó là một phần của commit khởi tạo.
+If **git status --short** still shows other changes, identify which task they belong to; do not discard unrelated work as part of the initial commit.
 
-### 6.3. Kết nối remote và đẩy mã lên Git server
+### 6.3. Connecting a Remote and Pushing to the Git Server
 
-Nếu nhóm đã cung cấp repository trên GitHub/GitLab, kiểm tra remote trước:
+If your team provided a repository on GitHub/GitLab, inspect remotes first:
 
 ~~~bash
 git remote -v
 git branch --show-current
 ~~~
 
-Nếu chưa có remote, có thể thêm sau khi được cấp đúng URL và quyền truy cập. Ví dụ:
+If no remote exists yet, add it once given the proper URL and access permissions. Example:
 
 ~~~bash
 git remote add origin git@github.com:example-org/backstage-portal.git
 git push -u origin main
 ~~~
 
-Đây là URL ví dụ. Lệnh **git push -u origin main** chỉ đúng khi nhánh hiện tại là **main**, remote phù hợp và bạn được phép đẩy lên đó. Nếu nhánh có tên khác hoặc tổ chức yêu cầu pull request, tuân theo chính sách branch và review của repository; không tự thay đổi branch protection.
+This URL is illustrative. **git push -u origin main** applies only when the current branch is **main**, the remote matches, and you have push permission. If the branch uses a different name or the organization requires pull requests, follow repository branch and review policies; never alter branch protections unilaterally.
 
-## 7. Quản lý lockfile khi thêm plugin và thay dependency
+## 7. Managing Lockfiles When Adding Plugins and Changing Dependencies
 
-Backstage là monorepo: một thay đổi tại workspace **packages/app**, **packages/backend** hoặc plugin nội bộ có thể khiến **yarn.lock ở root** thay đổi. Bởi vậy, quy tắc review rất quan trọng:
+Backstage is a monorepo: a change in **packages/app**, **packages/backend**, or an internal plugin can update the **root yarn.lock**. Therefore, review discipline is critical:
 
-1. Tạo nhánh làm việc cho plugin, module hoặc nâng cấp Backstage.
-2. Thay manifest bằng package manager được dự án lựa chọn.
-3. Chạy lệnh cài/update phù hợp để Yarn cập nhật **yarn.lock**.
-4. Review đồng thời diff của **package.json** và **yarn.lock**.
-5. Commit cả mã nguồn, manifest và lockfile liên quan trong cùng pull request.
-6. Để CI xác minh rằng bản lockfile đã commit đủ dùng để cài đặt.
+1. Create a working branch for the plugin, module, or Backstage upgrade.
+2. Update manifests using the project's chosen package manager.
+3. Run the appropriate install/update command so Yarn updates **yarn.lock**.
+4. Review diffs of both **package.json** and **yarn.lock** together.
+5. Commit related source code, manifests, and lockfile in the same pull request.
+6. Let CI verify that the committed lockfile cleanly supports installation.
 
-Ví dụ khi thay đổi dependency trong workspace (lệnh mang tính mô tả, thay tên workspace/package theo repository):
+Example when changing a workspace dependency (illustrative commands; substitute your repository's workspace/package names):
 
 ~~~bash
-# Minh họa tại đúng workspace cần chỉnh
+# Illustrative change inside the target workspace
 cd packages/app
 yarn add some-package
 cd ../..
 
-# Review các file bị tác động
+# Review affected files
 git diff -- packages/app/package.json yarn.lock
 ~~~
 
-**some-package** là tên placeholder, cần thay bằng dependency thực tế; việc **yarn add** được thực hiện từ workspace đúng mục đích. Với một số cấu hình Yarn, nhóm có thể dùng cú pháp **yarn workspace ... add ...** thay thế. Không thêm package dùng riêng cho frontend vào root chỉ vì đang đứng tại thư mục gốc.
+**some-package** is a placeholder—replace it with the actual dependency; run **yarn add** inside the appropriate workspace. In some Yarn setups, teams may use **yarn workspace ... add ...** instead. Never add frontend-only packages to the root simply because you are in the root directory.
 
-### 7.1. Khi yarn.lock thay đổi nhiều dòng
+### 7.1. When yarn.lock Changes Many Lines
 
-Nguyên nhân thường gặp gồm nâng phiên bản package manager, nâng Backstage, thêm dependency chung hoặc tái phân giải gói. Cần kiểm tra:
+Common reasons include upgrading the package manager, upgrading Backstage, adding shared dependencies, or re-resolving packages. Check:
 
-- Manifest có thay đổi tương ứng không?
-- Phiên bản Yarn có nhất quán với **packageManager** không?
-- Có package mới ngoài dự kiến hoặc nguồn registry bất thường không?
-- Thay đổi này có thuộc cùng pull request hay do một lần install không liên quan?
+- Did manifests change accordingly?
+- Does the Yarn version match **packageManager**?
+- Were unexpected packages or unusual registry sources introduced?
+- Does this diff belong to the current pull request or an unrelated install?
 
-Không tự động kết luận lockfile sai khi diff lớn, nhưng cũng không bỏ qua diff chỉ vì nó được công cụ sinh ra.
+Do not automatically assume a lockfile is wrong just because its diff is large, nor ignore a diff simply because a tool generated it.
 
-### 7.2. Khi hai nhánh xung đột yarn.lock
+### 7.2. When Two Branches Conflict on yarn.lock
 
-Xung đột xảy ra khi nhiều nhánh cùng cập nhật dependency. Cách giải quyết an toàn là:
+Conflicts happen when multiple branches modify dependencies concurrently. The safe resolution workflow is:
 
-1. Hợp nhất **package.json** của root và những workspace liên quan cho đúng dependency mong muốn.
-2. Dùng đúng phiên bản Yarn của dự án để cài đặt/tái tạo lockfile trên trạng thái manifest đã hợp nhất.
-3. Kiểm tra conflict marker đã được xóa, diff lockfile hợp lý và lệnh cài immutable/frozen chạy được.
-4. Chạy build/test cần thiết, rồi commit kết quả giải quyết xung đột.
+1. Merge **package.json** at the root and affected workspaces to reflect all intended dependencies.
+2. Run the project's exact Yarn version to install/regenerate the lockfile from the merged manifests.
+3. Verify conflict markers are gone, the lockfile diff makes sense, and immutable/frozen install succeeds.
+4. Run required builds/tests, then commit the conflict resolution.
 
-Không xóa hẳn **yarn.lock** hoặc chọn toàn bộ bản “ours/theirs” mà không hiểu các manifest đi kèm: cách đó có thể mất cập nhật dependency từ một nhánh.
+Never delete **yarn.lock** outright or blindly accept "ours/theirs" without understanding the accompanying manifests: doing so can silently drop dependency updates from one branch.
 
-## 8. Xác minh dependency nhất quán trên CI
+## 8. Verifying Consistent Dependencies in CI
 
-Một repository có lockfile vẫn có thể bị cài lệch nếu pipeline cho phép ghi lockfile tự do. CI nên cài dependency ở chế độ không được thay đổi lockfile.
+A repository with a lockfile can still drift if pipelines allow unrestricted lockfile writes. CI should install dependencies in a mode that forbids modifying the lockfile.
 
-| Package manager | Lệnh kiểm tra lockfile phổ biến | Khi nào dùng |
+| Package Manager | Common Lockfile Verification Command | When to Use |
 | --- | --- | --- |
-| Yarn hiện đại (Berry/4.x) | `yarn install --immutable` | Không cho phép quá trình cài sửa lockfile |
-| Yarn Classic (1.x) | `yarn install --frozen-lockfile` | Từ chối cài nếu lockfile không đủ hoặc cần cập nhật |
+| Modern Yarn (Berry/4.x) | `yarn install --immutable` | Forbids install from modifying the lockfile |
+| Yarn Classic (1.x) | `yarn install --frozen-lockfile` | Aborts install if lockfile is incomplete or needs updates |
 
-Chọn **một lệnh phù hợp với phiên bản Yarn của repository**. Không áp dụng nguyên xi cờ của Yarn 4 cho Yarn 1 hoặc ngược lại.
+Choose **the command matching your repository's Yarn version**. Do not apply Yarn 4 flags verbatim to Yarn 1 or vice versa.
 
-Ví dụ workflow GitHub Actions cho dự án đang dùng **Yarn hiện đại**:
+Example GitHub Actions workflow for a project using **modern Yarn**:
 
 ~~~yaml
 name: Verify Backstage dependencies
@@ -366,118 +366,118 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22' # Thay bằng major Node.js được bản Backstage hỗ trợ
+          node-version: '22' # Replace with a Node.js major supported by your Backstage version
       - name: Enable package manager
         run: corepack enable
       - name: Install dependencies from committed lockfile
         run: yarn install --immutable
 ~~~
 
-Đây là cấu hình mẫu để giải thích mục đích kiểm tra lockfile, chưa thay thế CI đầy đủ. Dự án thực tế còn cần lint/typecheck, test, build, quét dependency và kiểm soát quyền triển khai; có thể cần cache Yarn theo thiết kế hiện tại. Đảm bảo Node.js, Corepack, Yarn và cấu hình cài đặt phù hợp với phiên bản Backstage đang chạy. Nếu runner không có Corepack, cài hoặc kích hoạt nó theo quy định của môi trường CI.
+This sample configuration illustrates lockfile verification and does not replace full CI. Real projects also require lint/typecheck, tests, builds, dependency scanning, and deployment access controls; Yarn caching may also be added per existing design. Ensure Node.js, Corepack, Yarn, and install config align with your running Backstage version. If runners lack Corepack, install or enable it per CI environment guidelines.
 
-### 8.1. Kiểm tra từ một bản clone sạch
+### 8.1. Verifying from a Clean Clone
 
-Một thành viên mới có thể xác nhận repository chứa đủ dữ liệu để khởi tạo bằng cách clone rồi cài đặt:
+A new team member can verify the repository contains everything needed to bootstrap by cloning and installing:
 
 ~~~bash
 git clone git@github.com:example-org/backstage-portal.git
 cd backstage-portal
 
-# Chọn phiên bản Node/Yarn phù hợp với dự án
+# Select Node/Yarn versions matching the project
 yarn install --immutable
 yarn dev
 ~~~
 
-Các lệnh là ví dụ cho **Yarn hiện đại**. Nếu dùng Yarn 1, thay bằng **yarn install --frozen-lockfile**. Lệnh **yarn dev** giả định scripts của dự án có khai báo cách chạy môi trường phát triển Backstage và những dịch vụ bên ngoài cần thiết (database, secrets, API) đã được cấu hình. Không dùng việc chạy thành công trên một máy để thay thế kiểm tra CI.
+Commands above illustrate **modern Yarn**. On Yarn 1, use **yarn install --frozen-lockfile**. Running **yarn dev** assumes project scripts declare how to start the Backstage dev environment and required external dependencies (database, secrets, APIs) are configured. Do not treat success on a single machine as a substitute for CI checks.
 
-## 9. Đưa Git vào vòng đời Software Catalog, Templates và TechDocs
+## 9. Bringing Git into the Catalog, Templates, and TechDocs Lifecycle
 
-Trong **DEVOPS_BACKSTAGE**, Git quản lý nhiều thành phần của portal chứ không chỉ source code ứng dụng:
+In **DEVOPS_BACKSTAGE**, Git tracks many portal artifacts beyond application source code:
 
-| Thành phần portal | Nội dung nên version hóa | Cách kiểm chứng qua pull request |
+| Portal Component | What Should Be Versioned | How to Verify in Pull Requests |
 | --- | --- | --- |
-| **Software Catalog** | `catalog-info.yaml`, cấu hình location, rule/processor nội bộ | Kiểm tra schema, owner/group hợp lệ và nguồn entity |
-| **Software Templates** | Template YAML, skeleton, custom action source code | Xem quyền tạo repository, input/template action và output |
-| **TechDocs** | `mkdocs.yml` và tài liệu Markdown/asset trong repository phù hợp | Build tài liệu, kiểm tra link và quyền publish |
-| **Frontend plugin** | Component, extension, routes, manifest dependency | Lint/typecheck, test UI và kiểm tra route |
-| **Backend plugin/module** | API, integration, config schema, manifest | Test API, auth, quyền, migration và kết nối |
-| **Triển khai portal** | Dockerfile, manifest Kubernetes, workflow CI/CD không chứa secret | Review cấu hình, tag image, nguồn secret và quyền deploy |
+| **Software Catalog** | `catalog-info.yaml`, location configs, internal rules/processors | Check schema, valid owner/group, and entity sources |
+| **Software Templates** | Template YAML, skeletons, custom action source code | Review repo creation permissions, inputs/template actions, and outputs |
+| **TechDocs** | `mkdocs.yml` and Markdown/asset docs in appropriate repos | Build docs, check links, and verify publish permissions |
+| **Frontend plugins** | Components, extensions, routes, dependency manifests | Lint/typecheck, UI tests, and route verification |
+| **Backend plugins/modules** | APIs, integrations, config schemas, manifests | API tests, auth, permissions, migrations, and connections |
+| **Portal deployment** | Dockerfiles, Kubernetes manifests, secret-free CI/CD workflows | Review configs, image tags, secret sources, and deploy rights |
 
-Các thành phần có thể sống trong **nhiều repository**. Ví dụ, một Software Catalog entity của ứng dụng nghiệp vụ thường nằm cùng repository ứng dụng nghiệp vụ, còn mã Backstage portal nằm ở repository nền tảng. Không cần gom toàn bộ tài liệu và dịch vụ của công ty vào một Git repository chỉ vì chúng được hiển thị trong Backstage.
+Components can live across **multiple repositories**. For example, a business service's Software Catalog entity typically resides in that business service's repository, while Backstage portal code lives in the platform repository. Do not cram every company doc and service into one Git repository just because Backstage displays them.
 
-### Quy trình pull request gợi ý
+### Suggested Pull Request Workflow
 
 ~~~mermaid
 flowchart LR
-  Branch["Nhánh tính năng"] --> Change["Sửa mã + manifest"]
-  Change --> Yarn["Yarn cập nhật lockfile"]
+  Branch["Feature branch"] --> Change["Edit code + manifest"]
+  Change --> Yarn["Yarn updates lockfile"]
   Yarn --> PR["Pull request"]
-  PR --> Review["Review mã, lockfile, config"]
-  Review --> CI["CI: install immutable + kiểm tra"]
-  CI --> Merge["Merge theo policy"]
-  Merge --> Deploy["Build/triển khai portal"]
+  PR --> Review["Review code, lockfile, config"]
+  Review --> CI["CI: immutable install + checks"]
+  CI --> Merge["Merge per policy"]
+  Merge --> Deploy["Build/deploy portal"]
 ~~~
 
-Phần mã, dependency và cấu hình cùng đi qua review, giúp liên kết rõ phiên bản portal với commit được triển khai.
+Code, dependencies, and configuration travel through review together, keeping every deployed portal version clearly linked to a specific commit.
 
-## 10. Các lỗi hay gặp và cách xử lý
+## 10. Common Errors and How to Resolve Them
 
-| Hiện tượng | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Git không hiển thị **yarn.lock** | File chưa được sinh ra, hoặc bị ignore nhầm | Kiểm tra root, **.gitignore**, chạy install đúng Yarn, rồi staging |
-| CI báo lockfile cần cập nhật | Manifest thay đổi nhưng lockfile chưa được regenerate/commit; Yarn version không khớp | Dùng đúng Yarn, chạy install, review và commit lockfile |
-| Clone xong thiếu plugin nội bộ | Source package, workspace manifest hoặc đường dẫn cấu hình bị bỏ sót | Kiểm tra **git ls-files**, workspace definitions và import trong app/backend |
-| Pull request chứa hàng nghìn file **node_modules** | Ignore thiếu hoặc dependency đã tracked | Sửa ignore và bỏ theo dõi file sinh ra bằng thao tác Git có kiểm soát; không xóa source |
-| CI chạy khác máy developer | Node/Yarn/registry hoặc biến môi trường không thống nhất | Pin toolchain, dùng immutable install và công khai cấu hình phi bí mật |
-| Lộ token trong **app-config.yaml** | Secret bị hard-code vào file tracked | Thu hồi/rotate token, chuyển sang secret store và xử lý lịch sử theo quy trình |
-| **yarn.lock** bị thay đổi bất ngờ khi chạy install | Yarn version khác hoặc cấu hình resolution khác | Đối chiếu **packageManager**, **.yarnrc.yml** và phiên bản Node/Yarn |
-| Xung đột lockfile khi merge | Hai nhánh cùng sửa dependency graph | Hợp nhất manifest trước, tái phân giải bằng Yarn rồi chạy kiểm tra |
+| Git does not show **yarn.lock** | File was never generated, or accidentally ignored | Check root, **.gitignore**, run install with proper Yarn, then stage |
+| CI reports lockfile needs updating | Manifest changed without regenerating/committing lockfile; Yarn version mismatch | Use matching Yarn, run install, review, and commit lockfile |
+| Clean clone misses internal plugin | Source package, workspace manifest, or config path omitted | Check **git ls-files**, workspace definitions, and imports in app/backend |
+| Pull request contains thousands of **node_modules** files | Missing ignore rule or dependencies already tracked | Fix ignore rules and untrack generated files carefully; never delete source |
+| CI behaves differently from developer machine | Node/Yarn/registry or env vars inconsistent | Pin toolchain, use immutable install, and version non-secret configs |
+| Token leaked in **app-config.yaml** | Secret hardcoded in a tracked file | Revoke/rotate token, move to secret store, and remediate history per procedure |
+| **yarn.lock** changes unexpectedly on install | Different Yarn version or resolution settings | Cross-check **packageManager**, **.yarnrc.yml**, and Node/Yarn versions |
+| Lockfile conflicts on merge | Two branches edited the dependency graph | Merge manifests first, re-resolve with Yarn, then run checks |
 
-## 11. Bài thực hành
+## 11. Hands-On Exercise
 
-**Tình huống:** Nhóm Platform vừa tạo ứng dụng Backstage tên **backstage-portal**, đã có frontend app, backend, cấu hình Software Catalog và tệp **yarn.lock**. Nhóm muốn đưa dự án lên Git để từ đó bổ sung TechDocs, Software Templates và plugin DevOps.
+**Scenario:** The Platform team just created a Backstage app named **backstage-portal** with a frontend app, backend, Software Catalog config, and **yarn.lock**. The team wants to push the project to Git so they can subsequently add TechDocs, Software Templates, and DevOps plugins.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định file nào nên commit trong root và các workspaces; giải thích vì sao **node_modules/** không cần commit.
-2. Tạo hoặc kiểm tra **.gitignore**, bao gồm **.env** và **app-config.local.yaml**.
-3. Kiểm tra staging để bảo đảm **yarn.lock** có mặt và không chứa secret.
-4. Tạo commit khởi tạo có thông điệp dễ hiểu.
-5. Thiết kế CI kiểm tra lockfile bằng cờ phù hợp với Yarn đang dùng.
-6. Tạo một thay đổi dependency nhỏ ở workspace và quan sát diff **package.json** cùng **yarn.lock**.
+1. Identify which files at root and in workspaces should be committed; explain why **node_modules/** should not be committed.
+2. Create or verify **.gitignore**, including **.env** and **app-config.local.yaml**.
+3. Check staging to ensure **yarn.lock** is included and no secrets are present.
+4. Create an initial commit with a clear commit message.
+5. Design a CI check verifying the lockfile with the flag matching your Yarn version.
+6. Make a minor dependency change in a workspace and observe diffs in both **package.json** and **yarn.lock**.
 
-**Tiêu chí hoàn thành:** Một người khác có thể clone repository, dùng đúng Node.js và Yarn theo thông tin của project, cài dependency với lệnh immutable/frozen mà không cần sửa lockfile; repo chứa mã và cấu hình phi bí mật cần thiết để phát triển portal. Dữ liệu nhạy cảm được cấp riêng cho runtime.
+**Completion Criteria:** Another team member can clone the repository, use matching Node.js and Yarn per project metadata, and install dependencies using immutable/frozen mode without modifying the lockfile; the repository holds the non-secret code and config needed to develop the portal. Sensitive values are injected separately at runtime.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1:** Manifest workspace thêm một dependency mới nhưng pull request không có thay đổi **yarn.lock**. Có thể merge ngay không?
+**Question 1:** A workspace manifest adds a new dependency, yet the pull request has no changes to **yarn.lock**. Should it be merged immediately?
 
-**Định hướng:** Trước tiên kiểm tra dependency resolution và quy tắc Yarn; với một thay đổi thực sự cần cập nhật lockfile, chạy install bằng đúng toolchain và commit lockfile. CI ở chế độ immutable/frozen sẽ giúp phát hiện bản lock không phù hợp.
+**Guidance:** First check dependency resolution and Yarn rules; for a change genuinely requiring a lockfile update, run install with the proper toolchain and commit the lockfile. CI running in immutable/frozen mode catches out-of-sync lockfiles.
 
-**Câu 2:** Một lập trình viên cho rằng commit **node_modules/** sẽ làm CI nhanh hơn. Có nên làm theo?
+**Question 2:** A developer argues that committing **node_modules/** will make CI faster. Should the team do that?
 
-**Định hướng:** Trong workflow chuẩn, không; thư mục này là output cài đặt, lớn và phụ thuộc môi trường. Dùng cache của CI hoặc chiến lược cache/Zero-Installs được thiết kế chủ động khi cần tăng tốc, còn lockfile vẫn là nguồn xác định dependency resolution.
+**Guidance:** In standard workflows, no; this folder is a large, environment-specific install artifact. Use CI caching or a deliberately designed caching/Zero-Installs strategy for speed while keeping the lockfile as the source of truth for resolution.
 
-**Câu 3:** Muốn cấu hình GitHub OAuth cho portal nhưng client secret khác nhau giữa development và production. Cần commit gì?
+**Question 3:** You want to configure GitHub OAuth for the portal, and client secrets differ between development and production. What should be committed?
 
-**Định hướng:** Commit cấu hình mẫu hoặc tham chiếu đến biến môi trường/secret manager; cung cấp secret thực tế bằng kênh riêng, theo môi trường và quyền phù hợp. Không đưa client secret vào Git.
+**Guidance:** Commit sample config or references to environment variables/secret managers; provide actual secrets via a separate channel per environment and access level. Never put client secrets into Git.
 
-## 12. Checklist trước khi hoàn tất
+## 12. Pre-Completion Checklist
 
-- [ ] Repository đang ở đúng root Backstage app, không tạo repository lồng nhau.
-- [ ] Source của frontend, backend, plugin/module nội bộ và các workspace manifests cần thiết đã được theo dõi.
-- [ ] **package.json**, **yarn.lock** và cấu hình package manager liên quan đã được commit.
-- [ ] **.gitignore** loại file cài đặt, build, cache/log và file cấu hình riêng có secret.
-- [ ] Nội dung staged đã được review; không có credential, private key hoặc file build thừa.
-- [ ] Git commit có message rõ ràng, remote và branch đúng quy ước tổ chức.
-- [ ] CI dùng phiên bản Node/Yarn phù hợp và kiểm tra cài đặt **immutable/frozen**.
-- [ ] Những thay đổi dependency sau này được review cùng lockfile trong pull request.
+- [ ] Repository sits at the exact Backstage app root with no nested repositories.
+- [ ] Frontend, backend, internal plugins/modules source code, and required workspace manifests are tracked.
+- [ ] **package.json**, **yarn.lock**, and related package manager configs are committed.
+- [ ] **.gitignore** excludes install artifacts, build outputs, caches/logs, and local config files with secrets.
+- [ ] Staged contents were reviewed; no credentials, private keys, or leftover build files exist.
+- [ ] Git commit has a clear message, and remote/branch follow organizational conventions.
+- [ ] CI uses compatible Node/Yarn versions and enforces **immutable/frozen** installs.
+- [ ] Future dependency updates are reviewed together with the lockfile in pull requests.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Đối với một cổng Backstage cần phát triển lâu dài, **Git lưu lịch sử mã nguồn và cấu hình**, **package.json khai báo dependencies**, còn **yarn.lock ghi lại dependency resolution** để các thành viên và CI sử dụng nhất quán. Kết hợp chúng với quy tắc giữ bí mật ngoài Git, review pull request và kiểm tra cài đặt khóa lockfile sẽ tạo nền tảng tin cậy trước khi mở rộng Software Catalog, Software Templates, TechDocs, plugin DevOps và hệ thống danh tính.
+For a Backstage portal built for long-term evolution, **Git stores source and configuration history**, **package.json declares dependencies**, and **yarn.lock records dependency resolution** so team members and CI stay consistent. Combining these with keeping secrets out of Git, pull request reviews, and locked CI installs establishes a reliable baseline before expanding Software Catalog, Software Templates, TechDocs, DevOps plugins, and identity systems.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Getting Started](https://backstage.io/docs/getting-started/)
 - [Backstage — Create a Backstage App](https://backstage.io/docs/getting-started/create-an-app/)

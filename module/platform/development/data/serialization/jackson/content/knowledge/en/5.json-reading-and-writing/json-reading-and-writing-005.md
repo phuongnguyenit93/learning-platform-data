@@ -1,27 +1,27 @@
-# Xử lý đối tượng gốc, mảng gốc và giá trị vô hướng
+# Handling Root Objects, Root Arrays, and Scalar Values
 
-Khi đọc hoặc ghi JSON bằng Jackson, điều đầu tiên cần xác định là **kiểu giá trị nằm ở cấp cao nhất của tài liệu JSON**. Giá trị gốc đó có thể là một object, một array hoặc một giá trị vô hướng như string, number, boolean hay null.
+When reading or writing JSON with Jackson, the first thing to identify is **the value type at the top level of the JSON document**. That root value can be an object, an array, or a scalar value such as a string, number, boolean, or null.
 
-Kiểu dữ liệu Java đích phải phù hợp với hình dạng JSON ở cấp gốc. Một JSON object thường được ánh xạ vào DTO hoặc Map; một JSON array thường được ánh xạ vào array hoặc collection; một JSON scalar thường được ánh xạ vào kiểu Java đơn giản. Nếu chọn sai kiểu đích, Jackson có thể báo lỗi mapping dù JSON hoàn toàn hợp lệ về cú pháp.
+The target Java data type must match the shape of the JSON at the root level. A JSON object typically maps to a DTO or a `Map`; a JSON array typically maps to an array or a collection; a JSON scalar typically maps to a simple Java type. If the wrong target type is chosen, Jackson may report a mapping error even when the JSON is completely syntactically valid.
 
-Bài học này hướng dẫn cách nhận diện, đọc, ghi và kiểm tra ba dạng giá trị gốc bằng Jackson Databind, đồng thời giải thích khi nào nên dùng tree model hoặc streaming API.
+This lesson guides you through identifying, reading, writing, and validating these three root value forms using Jackson Databind, while also explaining when to use the tree model or streaming API.
 
-## 1. Hiểu giá trị gốc của một tài liệu JSON
+## 1. Understanding the root value of a JSON document
 
-Một tài liệu JSON hoàn chỉnh biểu diễn một giá trị. Theo cú pháp JSON, giá trị ở cấp gốc có thể thuộc một trong các dạng:
+A complete JSON document represents a single value. According to JSON syntax, the root-level value can belong to one of the following forms:
 
-| Dạng giá trị gốc | Ví dụ | Kiểu Java thường dùng |
+| Root value form | Example | Common Java types |
 | --- | --- | --- |
 | Object | `{"id": 10, "name": "An"}` | DTO, record, `Map`, `ObjectNode` |
 | Array | `[{"id": 10}, {"id": 11}]` | `List<T>`, `T[]`, `ArrayNode` |
 | String | `"Jackson"` | `String` |
-| Number | `42` hoặc `12.50` | `Integer`, `Long`, `BigInteger`, `BigDecimal` |
-| Boolean | `true` hoặc `false` | `Boolean`, `boolean` |
-| Null | `null` | Java `null` hoặc `NullNode` |
+| Number | `42` or `12.50` | `Integer`, `Long`, `BigInteger`, `BigDecimal` |
+| Boolean | `true` or `false` | `Boolean`, `boolean` |
+| Null | `null` | Java `null` or `NullNode` |
 
-Không có yêu cầu rằng mọi tài liệu JSON phải bắt đầu bằng object. Một JSON array hoặc một scalar cũng là một JSON document hợp lệ.
+There is no requirement that every JSON document must begin with an object. A JSON array or a scalar is also a valid JSON document.
 
-Cần phân biệt **giá trị gốc** với property nằm bên trong object. Ví dụ:
+You must distinguish the **root value** from properties inside an object. For example:
 
 ```json
 {
@@ -34,15 +34,15 @@ Cần phân biệt **giá trị gốc** với property nằm bên trong object. 
 }
 ```
 
-Giá trị gốc ở đây là một object. Property `user` chứa một object lồng nhau, `roles` chứa một array và `active` chứa một boolean. Khi đọc toàn bộ tài liệu thành DTO, kiểu đích phải mô tả object gốc; không thể dùng riêng `UserDto` để đọc toàn bộ JSON trên.
+The root value here is an object. The `user` property contains a nested object, `roles` contains an array, and `active` contains a boolean. When reading the entire document into a DTO, the target type must describe the root object; you cannot use `UserDto` alone to read the entire JSON above.
 
-Hãy luôn tự hỏi: **token đầu tiên của tài liệu là gì và kiểu Java đích đang mong đợi cấu trúc nào?** Câu hỏi này giúp định vị phần lớn lỗi mapping giữa object, array và scalar.
+Always ask yourself: **what is the first token of the document, and what structure is the target Java type expecting?** This question locates most mapping errors between objects, arrays, and scalars.
 
-## 2. Xử lý object gốc
+## 2. Handling root objects
 
-Object gốc bắt đầu bằng dấu ngoặc nhọn `{` và chứa các cặp tên property cùng giá trị. Đây là dạng thường gặp trong request/response API vì mỗi trường có tên rõ ràng.
+A root object starts with a curly brace `{` and contains property name and value pairs. This is the most common shape in request/response APIs because each field has an explicit name.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -53,9 +53,9 @@ Ví dụ:
 }
 ```
 
-### 2.1. Đọc object vào DTO hoặc record
+### 2.1. Reading an object into a DTO or record
 
-Nếu cấu trúc JSON đã biết, hãy khai báo kiểu Java tương ứng:
+If the JSON structure is known, declare the corresponding Java type:
 
 ```java
 public record ProductDto(
@@ -66,7 +66,7 @@ public record ProductDto(
 ) {}
 ```
 
-Dùng `ObjectMapper.readValue` để deserialize:
+Use `ObjectMapper.readValue` to deserialize:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -83,9 +83,9 @@ String json = """
 ProductDto product = mapper.readValue(json, ProductDto.class);
 ```
 
-Jackson đọc object gốc, tìm property tương ứng và truyền các giá trị vào canonical constructor của record. Với class DTO mutable, Jackson có thể dùng constructor, field hoặc setter tùy cách class và mapper được cấu hình.
+Jackson reads the root object, matches corresponding properties, and passes values into the record's canonical constructor. For mutable DTO classes, Jackson can use constructors, fields, or setters depending on how the class and mapper are configured.
 
-Nếu JSON có property lồng nhau, khai báo DTO lồng nhau thay vì ép toàn bộ cấu trúc thành chuỗi:
+If the JSON has nested properties, declare nested DTOs rather than forcing the entire structure into strings:
 
 ```java
 public record AddressDto(String city, String country) {}
@@ -97,7 +97,7 @@ public record CustomerDto(
 ) {}
 ```
 
-JSON tương ứng:
+Corresponding JSON:
 
 ```json
 {
@@ -110,11 +110,11 @@ JSON tương ứng:
 }
 ```
 
-Object gốc vẫn là một `CustomerDto`. `AddressDto` chỉ đại diện cho object nằm trong property `address`.
+The root object is still a `CustomerDto`. `AddressDto` only represents the object inside the `address` property.
 
-### 2.2. Ghi DTO thành object JSON
+### 2.2. Writing a DTO to a JSON object
 
-Chiều ngược lại dùng `writeValueAsString`:
+The reverse direction uses `writeValueAsString`:
 
 ```java
 ProductDto product = new ProductDto(
@@ -127,17 +127,17 @@ ProductDto product = new ProductDto(
 String json = mapper.writeValueAsString(product);
 ```
 
-Kết quả có hình dạng object:
+The output has an object shape:
 
 ```json
 {"id":101,"name":"Mechanical Keyboard","price":1250000.00,"available":true}
 ```
 
-Jackson tự chọn tên property và serializer cho từng giá trị dựa trên kiểu Java, annotation và cấu hình mapper. Nếu cần đổi tên field, bỏ qua field hoặc kiểm soát field null, dùng annotation/cấu hình tương ứng; không cần tự nối chuỗi JSON.
+Jackson automatically chooses property names and serializers for each value based on Java types, annotations, and mapper configuration. If you need to rename fields, ignore fields, or control null fields, use the corresponding annotations/configurations; there is no need to manually concatenate JSON strings.
 
-### 2.3. Đọc object thành Map
+### 2.3. Reading an object into a Map
 
-Khi cấu trúc chưa có DTO hoặc chỉ cần xử lý dữ liệu dạng key-value, có thể đọc object thành `Map`:
+When a structure does not yet have a DTO or only needs key-value processing, you can read the object into a `Map`:
 
 ```java
 Map<String, Object> values = mapper.readValue(
@@ -146,9 +146,9 @@ Map<String, Object> values = mapper.readValue(
 );
 ```
 
-Các object lồng nhau có thể trở thành Map lồng nhau, array trở thành List và scalar trở thành kiểu Java đơn giản. Cách này linh hoạt nhưng giảm tính an toàn kiểu: chương trình phải kiểm tra kiểu và ép kiểu khi lấy từng giá trị.
+Nested objects can become nested `Map` instances, arrays become `List` instances, and scalars become simple Java types. This approach is flexible, yet reduces type safety: the program must check types and cast when retrieving each value.
 
-Ví dụ:
+Example:
 
 ```java
 Object rawPrice = values.get("price");
@@ -158,13 +158,13 @@ if (rawPrice instanceof Number number) {
 }
 ```
 
-Với hợp đồng dữ liệu ổn định, DTO hoặc record thường dễ đọc, dễ kiểm tra và an toàn hơn Map. Không nên dùng Map chỉ vì muốn tránh khai báo kiểu dữ liệu.
+For stable data contracts, DTOs or records are usually easier to read, easier to validate, and safer than `Map`. Do not use `Map` merely to avoid declaring data types.
 
-## 3. Xử lý array gốc
+## 3. Handling root arrays
 
-Array gốc bắt đầu bằng dấu ngoặc vuông `[`. Mỗi phần tử trong array có thể là object, array lồng nhau hoặc scalar. Các phần tử giữ thứ tự trong JSON.
+A root array begins with a square bracket `[`. Each element in the array can be an object, a nested array, or a scalar. Elements preserve their order in the JSON.
 
-Ví dụ:
+Example:
 
 ```json
 [
@@ -174,9 +174,9 @@ Ví dụ:
 ]
 ```
 
-### 3.1. Đọc array thành Java array
+### 3.1. Reading an array into a Java array
 
-Nếu muốn dùng mảng Java có kích thước cố định sau khi đọc, truyền kiểu array:
+If you want a fixed-size Java array after reading, pass the array type:
 
 ```java
 ProductDto[] products = mapper.readValue(
@@ -185,18 +185,18 @@ ProductDto[] products = mapper.readValue(
 );
 ```
 
-Jackson tạo một mảng Java với mỗi phần tử được ánh xạ thành `ProductDto`. Có thể truy cập bằng chỉ số:
+Jackson creates a Java array with each element mapped to `ProductDto`. You can access elements by index:
 
 ```java
 ProductDto first = products[0];
 int count = products.length;
 ```
 
-Kiểu array hữu ích khi API hoặc thư viện yêu cầu mảng Java. Trong ứng dụng nghiệp vụ, collection như List thường thuận tiện hơn khi thêm, xóa hoặc truyền dữ liệu giữa các lớp.
+Array types are useful when an API or library requires a Java array. In business applications, collections like `List` are typically more convenient when adding, removing, or passing data between layers.
 
-### 3.2. Đọc array thành List có generic type
+### 3.2. Reading an array into a List with generic type
 
-Cách thường dùng là `TypeReference`:
+The standard approach is `TypeReference`:
 
 ```java
 List<ProductDto> products = mapper.readValue(
@@ -205,15 +205,15 @@ List<ProductDto> products = mapper.readValue(
 );
 ```
 
-Không nên viết:
+You should not write:
 
 ```java
 List<ProductDto> products = mapper.readValue(json, List.class);
 ```
 
-`List.class` chỉ thể hiện kiểu raw List, không giữ thông tin generic `ProductDto`. Jackson không được cung cấp đầy đủ kiểu phần tử và có thể tạo các Map/giá trị untyped thay vì các DTO mong muốn.
+`List.class` expresses only the raw `List` type, without preserving the generic `ProductDto` information. Jackson is not given the full element type and may create untyped Maps/values instead of the desired DTOs.
 
-Một cách khác là tạo `JavaType`:
+Another approach is constructing a `JavaType`:
 
 ```java
 JavaType productListType = mapper.getTypeFactory()
@@ -222,19 +222,19 @@ JavaType productListType = mapper.getTypeFactory()
 List<ProductDto> products = mapper.readValue(json, productListType);
 ```
 
-Dùng `TypeReference` thuận tiện cho một kiểu generic được khai báo ngay tại chỗ. Dùng `JavaType` hữu ích khi cần xây dựng kiểu động từ các class hoặc kiểu generic khác nhau.
+`TypeReference` is convenient for a generic type declared inline. `JavaType` is useful when constructing types dynamically from different classes or generic types.
 
-### 3.3. Array rỗng và phần tử null
+### 3.3. Empty arrays and null elements
 
-Array rỗng là một giá trị hợp lệ:
+An empty array is a valid value:
 
 ```json
 []
 ```
 
-Đọc thành List sẽ cho collection rỗng; đọc thành array sẽ cho mảng có độ dài bằng 0. Nó khác với JSON root `null` và khác với input không có nội dung.
+Reading it as a `List` produces an empty collection; reading it as an array produces a zero-length array. It differs from a JSON root `null` and from empty input with no content.
 
-Array cũng có thể chứa phần tử null:
+An array can also contain null elements:
 
 ```json
 [
@@ -244,11 +244,11 @@ Array cũng có thể chứa phần tử null:
 ]
 ```
 
-Nếu kiểu phần tử là DTO tham chiếu, phần tử tương ứng có thể là Java `null`. Vì vậy, khi duyệt collection, cần xác định hợp đồng có cho phép phần tử null hay không và kiểm tra trước khi truy cập thuộc tính.
+If the element type is a reference DTO, the corresponding element can be Java `null`. Therefore, when iterating over the collection, determine whether the contract permits null elements and check before accessing properties.
 
-### 3.4. Ghi array hoặc List thành JSON
+### 3.4. Writing an array or List to JSON
 
-Jackson ghi Java array và collection thành JSON array:
+Jackson writes Java arrays and collections as JSON arrays:
 
 ```java
 List<ProductDto> products = List.of(
@@ -259,7 +259,7 @@ List<ProductDto> products = List.of(
 String json = mapper.writeValueAsString(products);
 ```
 
-Kết quả có dạng:
+The output looks like:
 
 ```json
 [
@@ -278,28 +278,28 @@ Kết quả có dạng:
 ]
 ```
 
-Nếu muốn định dạng dễ đọc, có thể tạo writer có bật pretty printing:
+If readable formatting is desired, create a writer with pretty printing enabled:
 
 ```java
 ObjectWriter prettyWriter = mapper.writerWithDefaultPrettyPrinter();
 String formattedJson = prettyWriter.writeValueAsString(products);
 ```
 
-Pretty printing chỉ thay đổi khoảng trắng và cách xuống dòng. Nó không thay đổi kiểu root hoặc ý nghĩa dữ liệu.
+Pretty printing only changes whitespace and line breaks. It does not alter the root type or data meaning.
 
-## 4. Xử lý giá trị vô hướng ở cấp gốc
+## 4. Handling scalar values at the root level
 
-Scalar là một giá trị đơn lẻ, không phải object hoặc array. JSON có bốn nhóm scalar chính: string, number, boolean và null.
+A scalar is a single value, not an object or array. JSON has four main scalar groups: string, number, boolean, and null.
 
-### 4.1. String gốc
+### 4.1. Root String
 
-JSON string phải được đặt trong dấu ngoặc kép:
+A JSON string must be enclosed in double quotes:
 
 ```json
 "Jackson"
 ```
 
-Đọc bằng kiểu `String`:
+Reading with type `String`:
 
 ```java
 String libraryName = mapper.readValue(
@@ -308,25 +308,25 @@ String libraryName = mapper.readValue(
 );
 ```
 
-Ghi một Java String bằng Jackson:
+Writing a Java `String` with Jackson:
 
 ```java
 String json = mapper.writeValueAsString("Jackson");
 ```
 
-Giá trị JSON thu được là:
+The resulting JSON value is:
 
 ```json
 "Jackson"
 ```
 
-Điểm cần nhớ: `writeValueAsString("Jackson")` trả về một chuỗi Java chứa văn bản JSON có dấu ngoặc kép. Nó không trả về nội dung thô `Jackson`. Jackson chịu trách nhiệm escape ký tự đặc biệt và tạo JSON string hợp lệ.
+Key point to remember: `writeValueAsString("Jackson")` returns a Java string containing JSON text with double quotes. It does not return the raw content `Jackson`. Jackson is responsible for escaping special characters and producing a valid JSON string.
 
-Ví dụ, một Java String chứa dấu ngoặc kép hoặc ký tự xuống dòng sẽ được Jackson escape theo quy tắc JSON. Không tự ghép dấu ngoặc kép hoặc tự thay thế ký tự để tạo JSON vì rất dễ tạo dữ liệu sai cú pháp.
+For instance, a Java `String` containing double quotes or newline characters will be escaped by Jackson according to JSON rules. Do not manually concatenate double quotes or replace characters to build JSON, as it easily creates malformed syntax.
 
-### 4.2. Number gốc
+### 4.2. Root Number
 
-JSON number có thể là số nguyên hoặc số thập phân:
+A JSON number can be an integer or a decimal number:
 
 ```json
 42
@@ -336,35 +336,35 @@ JSON number có thể là số nguyên hoặc số thập phân:
 12.50
 ```
 
-Chọn kiểu Java theo miền giá trị:
+Choose the Java type according to the value range:
 
-| JSON number | Kiểu Java thường dùng | Ghi chú |
+| JSON number | Common Java types | Notes |
 | --- | --- | --- |
-| Số nguyên nhỏ | `Integer` / `int` | Kiểm tra giới hạn 32-bit |
-| Số nguyên lớn | `Long` / `long` | Kiểm tra giới hạn 64-bit |
-| Số nguyên rất lớn | `BigInteger` | Không bị giới hạn ở 64-bit |
-| Số thập phân cần chính xác | `BigDecimal` | Phù hợp với tiền và dữ liệu thập phân chính xác |
-| Số gần đúng phục vụ tính toán khoa học | `Double` / `double` | Dùng biểu diễn dấu phẩy động nhị phân |
+| Small integer | `Integer` / `int` | Check 32-bit limits |
+| Large integer | `Long` / `long` | Check 64-bit limits |
+| Very large integer | `BigInteger` | Not bounded by 64-bit limits |
+| Decimal needing precision | `BigDecimal` | Suitable for money and exact decimal data |
+| Approximate number for scientific math | `Double` / `double` | Uses binary floating-point representation |
 
-Ví dụ đọc một số nguyên:
+Example reading an integer:
 
 ```java
 Integer quantity = mapper.readValue("42", Integer.class);
 ```
 
-Ví dụ đọc số thập phân chính xác:
+Example reading an exact decimal number:
 
 ```java
 BigDecimal amount = mapper.readValue("12.50", BigDecimal.class);
 ```
 
-Khi làm việc với tiền hoặc giá trị cần giữ chính xác phần thập phân, nên dùng `BigDecimal`. Tránh đọc qua `double` rồi mới chuyển sang `BigDecimal`, vì sai số nhị phân có thể đã xuất hiện trước khi chuyển đổi.
+When working with money or values requiring exact fractional precision, use `BigDecimal`. Avoid reading through `double` and then converting to `BigDecimal`, because binary rounding error may already have occurred before conversion.
 
-Jackson có thể chuyển đổi số giữa các kiểu trong một số trường hợp, nhưng việc chuyển đổi có thể mất độ chính xác hoặc vượt miền biểu diễn. Hãy chọn kiểu đích rõ ràng và kiểm thử các giá trị biên, số âm, số rất lớn và số có nhiều chữ số thập phân.
+Jackson can convert numbers between types in some cases, yet conversion can lose precision or overflow representation limits. Choose the target type explicitly and test boundary values, negative numbers, very large numbers, and numbers with many decimal digits.
 
-### 4.3. Boolean gốc
+### 4.3. Root Boolean
 
-Boolean JSON chỉ có hai giá trị:
+JSON booleans have only two values:
 
 ```json
 true
@@ -374,84 +374,84 @@ true
 false
 ```
 
-Đọc:
+Reading:
 
 ```java
 Boolean enabled = mapper.readValue("true", Boolean.class);
 ```
 
-Ghi:
+Writing:
 
 ```java
 String json = mapper.writeValueAsString(Boolean.TRUE);
 ```
 
-Kết quả là literal JSON `true`, không có dấu ngoặc kép. Nếu ghi chuỗi Java `"true"` thì kết quả là JSON string `"true"`; hai giá trị này khác kiểu và không nên nhầm lẫn.
+The result is the JSON literal `true`, without double quotes. If you write the Java string `"true"`, the result is the JSON string `"true"`; these two values have different types and should not be confused.
 
-### 4.4. Null ở cấp gốc
+### 4.4. Null at the root level
 
-JSON literal `null` biểu diễn sự vắng mặt của một giá trị:
+The JSON literal `null` represents the absence of a value:
 
 ```json
 null
 ```
 
-Khi đọc vào kiểu tham chiếu:
+When reading into reference types:
 
 ```java
 ProductDto product = mapper.readValue("null", ProductDto.class);
 Integer quantity = mapper.readValue("null", Integer.class);
 ```
 
-Kết quả của các biến kiểu tham chiếu là Java `null`. Khi ghi Java null:
+The results for reference-typed variables are Java `null`. When writing Java null:
 
 ```java
 String json = mapper.writeValueAsString(null);
 ```
 
-Jackson ghi literal JSON `null`.
+Jackson writes the JSON literal `null`.
 
-Cần phân biệt ba tình huống:
+Distinguish three situations:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| JSON root là `null` | Tài liệu có một giá trị JSON hợp lệ, giá trị đó là null |
-| JSON object có property `"name": null` | Object tồn tại và property name có giá trị null |
-| Input rỗng hoặc chỉ có khoảng trắng | Không có giá trị JSON để đọc; đây không phải literal null |
+| JSON root is `null` | The document has a valid JSON value, and that value is null |
+| JSON object has property `"name": null` | An object exists and its `name` property has value null |
+| Empty or whitespace-only input | There is no JSON value to read; this is not the literal null |
 
-Khi đọc vào kiểu primitive như `int` hoặc `boolean`, Java không có biểu diễn null. Jackson có các feature điều khiển việc nhận null cho primitive; tùy cấu hình, giá trị có thể được xử lý như giá trị mặc định hoặc bị từ chối. Với dữ liệu đầu vào cần phân biệt rõ null, nên dùng wrapper như `Integer` hoặc `Boolean` và quy định hành vi trong hợp đồng.
+When reading into primitive types like `int` or `boolean`, Java has no representation for null. Jackson has features controlling null handling for primitives; depending on configuration, the value may be treated as a default value or rejected. For input data that must distinguish null explicitly, use wrappers like `Integer` or `Boolean` and specify the behavior in the contract.
 
-## 5. Chọn kiểu đích phù hợp với root JSON
+## 5. Choosing the target type matching the JSON root
 
-Jackson không tự biến mọi hình dạng JSON thành mọi kiểu Java. Kiểu đích phải phản ánh cấu trúc gốc.
+Jackson does not automatically turn every JSON shape into every Java type. The target type must reflect the root structure.
 
-| JSON root | Kiểu đích phù hợp | Ví dụ API |
+| JSON root | Suitable target type | API example |
 | --- | --- | --- |
 | Object | DTO/record | `readValue(json, ProductDto.class)` |
 | Object | Map | `readValue(json, new TypeReference<Map<String, Object>>() {})` |
 | Array | Java array | `readValue(json, ProductDto[].class)` |
-| Array | List generic | `readValue(json, new TypeReference<List<ProductDto>>() {})` |
+| Array | Generic List | `readValue(json, new TypeReference<List<ProductDto>>() {})` |
 | String | String | `readValue(json, String.class)` |
 | Number | Integer, Long, BigDecimal... | `readValue(json, BigDecimal.class)` |
 | Boolean | Boolean | `readValue(json, Boolean.class)` |
-| Bất kỳ root JSON nào | JsonNode | `readTree(json)` |
+| Any JSON root | JsonNode | `readTree(json)` |
 
-Ví dụ về mismatch:
+Example of a mismatch:
 
 ```java
-// JSON bắt đầu bằng '[' nhưng kiểu đích lại là một object.
+// JSON starts with '[' yet the target type is an object.
 ProductDto product = mapper.readValue(arrayJson, ProductDto.class);
 ```
 
-Jackson thường báo lỗi dạng `MismatchedInputException` vì token gốc là `START_ARRAY` trong khi deserializer của `ProductDto` mong đợi object.
+Jackson typically reports an error such as `MismatchedInputException` because the root token is `START_ARRAY` whereas the deserializer for `ProductDto` expects an object.
 
-Tương tự, không thể đọc JSON string `"hello"` thành một DTO chỉ vì DTO có một property tên `value`. Nếu hợp đồng yêu cầu object, JSON phải có hình dạng `{"value":"hello"}` hoặc ứng dụng phải dùng một kiểu scalar phù hợp.
+Similarly, you cannot read the JSON string `"hello"` into a DTO simply because the DTO has a property named `value`. If the contract requires an object, the JSON must have the shape `{"value":"hello"}`, or the application must use an appropriate scalar type.
 
-Không nên xử lý mismatch bằng cách tắt hàng loạt feature hoặc bắt exception rồi trả về object rỗng. Hãy xác nhận lại hình dạng JSON thực tế, kiểu đích và hợp đồng API.
+Do not resolve mismatches by disabling features wholesale or catching exceptions to return an empty object. Re-verify the actual JSON shape, the target type, and the API contract.
 
-## 6. Dùng JsonNode khi chưa biết root shape
+## 6. Using JsonNode when the root shape is unknown
 
-Khi input có thể là object, array hoặc scalar và chương trình cần quyết định cách xử lý sau khi đọc, tree model là lựa chọn phù hợp.
+When input may be an object, array, or scalar and the program needs to decide how to process it after reading, the tree model is a suitable choice.
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -461,23 +461,23 @@ if (root == null) {
 }
 
 if (root.isObject()) {
-    // Xử lý object gốc.
+    // Handle root object.
 } else if (root.isArray()) {
-    // Xử lý array gốc.
+    // Handle root array.
 } else if (root.isTextual()) {
-    // Xử lý string gốc.
+    // Handle root string.
 } else if (root.isNumber()) {
-    // Xử lý number gốc.
+    // Handle root number.
 } else if (root.isBoolean()) {
-    // Xử lý boolean gốc.
+    // Handle root boolean.
 } else if (root.isNull()) {
-    // Xử lý JSON null.
+    // Handle JSON null.
 }
 ```
 
-`readTree` trả về cây node. Với JSON object, root thường là `ObjectNode`; với array là `ArrayNode`; với string, number, boolean và null là các node giá trị tương ứng.
+`readTree` returns a node tree. For a JSON object, root is typically an `ObjectNode`; for an array, `ArrayNode`; for string, number, boolean, and null, the corresponding value nodes.
 
-Có thể kiểm tra kiểu node cụ thể bằng các method như:
+You can check the exact node type with methods such as:
 
 - `isObject()`
 - `isArray()`
@@ -487,11 +487,11 @@ Có thể kiểm tra kiểu node cụ thể bằng các method như:
 - `isNull()`
 - `isMissingNode()`
 
-`MissingNode` khác `NullNode`. Một node missing biểu thị đường dẫn không tồn tại trong cây; NullNode biểu thị một giá trị null có mặt trong JSON.
+`MissingNode` differs from `NullNode`. A missing node indicates a path that does not exist in the tree; `NullNode` represents a null value present in the JSON.
 
-### 6.1. Đọc property khi root là object
+### 6.1. Reading properties when root is an object
 
-Sau khi xác nhận root là object, có thể lấy property:
+After confirming root is an object, you can retrieve properties:
 
 ```java
 JsonNode idNode = root.path("id");
@@ -507,11 +507,11 @@ if (idNode.isNull()) {
 long id = idNode.asLong();
 ```
 
-`path` an toàn hơn `get` khi property không tồn tại vì trả về MissingNode thay vì Java null. Tuy nhiên, các method chuyển kiểu như `asLong()` có thể dùng giá trị mặc định khi node không phù hợp. Nếu cần kiểm soát chặt, hãy kiểm tra `isIntegralNumber()` hoặc kiểu node trước khi chuyển.
+`path` is safer than `get` when a property does not exist because it returns `MissingNode` instead of Java null. However, conversion methods like `asLong()` can use default values when the node is unsuitable. If strict control is needed, check `isIntegralNumber()` or the node type before converting.
 
-### 6.2. Duyệt array root
+### 6.2. Iterating over a root array
 
-Khi root là array:
+When root is an array:
 
 ```java
 for (JsonNode item : root) {
@@ -529,50 +529,50 @@ for (JsonNode item : root) {
 }
 ```
 
-Tree model cho phép kiểm tra từng phần tử trước khi chuyển sang DTO. Nếu cấu trúc đã biết và ổn định, deserialize trực tiếp thành `List<ProductDto>` thường ngắn gọn hơn.
+The tree model allows inspecting each element before converting to a DTO. If the structure is already known and stable, deserializing directly into `List<ProductDto>` is usually more concise.
 
-### 6.3. Chuyển node thành DTO
+### 6.3. Converting a node to a DTO
 
-Sau khi xác nhận node có hình dạng object phù hợp:
+After confirming the node has the proper object shape:
 
 ```java
 ProductDto product = mapper.treeToValue(root, ProductDto.class);
 ```
 
-Có thể dùng `convertValue` khi chuyển đổi giữa các giá trị Java trong bộ nhớ:
+You can use `convertValue` when converting between Java values in memory:
 
 ```java
 ProductDto product = mapper.convertValue(sourceMap, ProductDto.class);
 ```
 
-`treeToValue` diễn đạt rõ việc chuyển từ JSON tree sang kiểu Java. `convertValue` dùng cơ chế databind để chuyển giữa các biểu diễn giá trị mà không cần tự ghi ra chuỗi JSON rồi đọc lại.
+`treeToValue` clearly expresses converting from a JSON tree to a Java type. `convertValue` uses the databind mechanism to convert between value representations without manually serializing to a JSON string and reading it back.
 
-## 7. Làm việc với kiểu Object và dữ liệu không định kiểu
+## 7. Working with Object type and untyped data
 
-Có thể đọc JSON vào `Object.class`:
+You can read JSON into `Object.class`:
 
 ```java
 Object value = mapper.readValue(json, Object.class);
 ```
 
-Jackson dùng mapping untyped để tạo các giá trị Java tổng quát. Thông thường:
+Jackson uses untyped mapping to construct generic Java values. Typically:
 
-- JSON object trở thành Map.
-- JSON array trở thành List.
-- JSON string trở thành String.
-- JSON boolean trở thành Boolean.
-- JSON number trở thành kiểu số phù hợp với cấu hình và giá trị.
-- JSON null trở thành Java null.
+- JSON object becomes `Map`.
+- JSON array becomes `List`.
+- JSON string becomes `String`.
+- JSON boolean becomes `Boolean`.
+- JSON number becomes a numeric type matching configuration and value.
+- JSON null becomes Java `null`.
 
-Cách này tiện khi dữ liệu thay đổi, nhưng chương trình không còn biết chắc kiểu cụ thể của từng phần tử. Cần dùng `instanceof` hoặc kiểm tra kiểu trước khi ép kiểu.
+This approach is convenient when data varies, yet the program no longer knows the exact type of each element. Use `instanceof` or type checks before casting.
 
-Nếu cần duyệt dữ liệu JSON động, `JsonNode` thường biểu đạt ý định rõ hơn `Object` vì node cung cấp sẵn các method kiểm tra object, array, number, string, boolean và null.
+If you need to traverse dynamic JSON data, `JsonNode` usually expresses intent more clearly than `Object` because nodes provide built-in methods to check object, array, number, string, boolean, and null.
 
-Nếu cấu trúc đã ổn định, DTO/record và kiểu generic cụ thể vẫn là lựa chọn ưu tiên để tận dụng compiler và IDE kiểm tra kiểu.
+If the structure is stable, DTOs/records and concrete generic types remain the preferred choice to leverage compiler and IDE type checking.
 
-## 8. Root wrapping: object có tên bao bên ngoài
+## 8. Root wrapping: an object with an outer wrapper name
 
-Một số hợp đồng JSON yêu cầu object gốc được bọc trong một property có tên cố định. Ví dụ:
+Some JSON contracts require the root object to be wrapped inside a property with a fixed name. Example:
 
 ```json
 {
@@ -583,7 +583,7 @@ Một số hợp đồng JSON yêu cầu object gốc được bọc trong một
 }
 ```
 
-Đây là một object gốc có property `product`, trong đó chứa object DTO. Nó khác với JSON object không bọc:
+This is a root object having a `product` property containing the DTO object. It differs from an unwrapped JSON object:
 
 ```json
 {
@@ -592,9 +592,9 @@ Một số hợp đồng JSON yêu cầu object gốc được bọc trong một
 }
 ```
 
-Jackson có tính năng root wrapping thông qua `@JsonRootName`, `SerializationFeature.WRAP_ROOT_VALUE` và `DeserializationFeature.UNWRAP_ROOT_VALUE`.
+Jackson supports root wrapping via `@JsonRootName`, `SerializationFeature.WRAP_ROOT_VALUE`, and `DeserializationFeature.UNWRAP_ROOT_VALUE`.
 
-Ví dụ:
+Example:
 
 ```java
 @JsonRootName("product")
@@ -605,7 +605,7 @@ ObjectMapper mapper = new ObjectMapper()
     .enable(DeserializationFeature.UNWRAP_ROOT_VALUE);
 ```
 
-Khi serialize, Jackson bọc object theo tên root:
+When serializing, Jackson wraps the object under the root name:
 
 ```json
 {
@@ -616,26 +616,26 @@ Khi serialize, Jackson bọc object theo tên root:
 }
 ```
 
-Khi deserialize với chế độ unwrap, Jackson mong đợi wrapper có tên phù hợp với root name. Nếu wrapper không có hoặc tên khác, thao tác có thể thất bại.
+When deserializing with unwrap enabled, Jackson expects a wrapper matching the root name. If the wrapper is missing or has a different name, the operation may fail.
 
-Không bật root wrapping chỉ để làm JSON trông có cấu trúc hơn. Hãy dùng khi hợp đồng bên ngoài thực sự yêu cầu wrapper đó. Với API mới, một DTO request/response có property rõ ràng thường dễ mở rộng hơn việc bật cấu hình root wrapping toàn cục.
+Do not enable root wrapping merely to make JSON look more structured. Use it when an external contract genuinely requires that wrapper. For new APIs, a request/response DTO with explicit properties is usually easier to evolve than enabling global root wrapping.
 
-## 9. Một tài liệu JSON và một chuỗi nhiều giá trị JSON
+## 9. A single JSON document vs. a sequence of multiple JSON values
 
-Một JSON document thông thường có đúng một giá trị gốc. Ví dụ sau là một tài liệu JSON hợp lệ:
+A standard JSON document has exactly one root value. The following example is a valid JSON document:
 
 ```json
 {"id": 1}
 ```
 
-Còn nội dung sau là hai giá trị JSON nối tiếp nhau, không phải một object hay array duy nhất:
+Whereas the following content is two consecutive JSON values, not a single object or array:
 
 ```text
 {"id": 1}
 {"id": 2}
 ```
 
-Nếu muốn biểu diễn hai object trong một JSON document, hãy dùng array:
+If you want to represent two objects in a single JSON document, use an array:
 
 ```json
 [
@@ -644,9 +644,9 @@ Nếu muốn biểu diễn hai object trong một JSON document, hãy dùng arra
 ]
 ```
 
-Với một luồng dữ liệu có nhiều JSON value nối tiếp nhau, hãy dùng API đọc sequence/streaming phù hợp thay vì giả định một lần `readValue` sẽ đọc toàn bộ như một array.
+For a data stream with multiple consecutive JSON values, use an appropriate sequence/streaming reading API instead of assuming a single `readValue` call will read everything like an array.
 
-Ví dụ dùng `MappingIterator`:
+Example using `MappingIterator`:
 
 ```java
 ObjectReader reader = mapper.readerFor(ProductDto.class);
@@ -656,33 +656,33 @@ try (MappingIterator<ProductDto> products =
 
     while (products.hasNextValue()) {
         ProductDto product = products.nextValue();
-        // Xử lý từng object.
+        // Process each object.
     }
 }
 ```
 
-Cách này phù hợp với luồng nhiều JSON object độc lập. Với định dạng NDJSON/JSON Lines, mỗi dòng thường chứa một JSON document riêng. Hãy kiểm tra quy ước framing, encoding và xử lý dòng lỗi của nguồn dữ liệu.
+This approach suits streams of multiple independent JSON objects. With NDJSON/JSON Lines format, each line typically contains a separate JSON document. Check the source's framing convention, encoding, and malformed-line handling.
 
-Nếu hợp đồng yêu cầu đúng một root value, có thể bật:
+If the contract requires strictly one root value, you can enable:
 
 ```java
 mapper.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ```
 
-Feature này giúp từ chối nội dung còn token phía sau giá trị gốc đã đọc, tránh vô tình chấp nhận một chuỗi có nhiều root value trong ngữ cảnh chỉ mong đợi một document.
+This feature rejects content that still has tokens after the parsed root value, preventing accidental acceptance of a string with multiple root values in a context expecting only one document.
 
-## 10. Chọn hình dạng JSON cho API
+## 10. Choosing JSON shape for an API
 
-Việc chọn object, array hay scalar ở cấp gốc là quyết định của hợp đồng dữ liệu, không chỉ là chi tiết triển khai Jackson.
+Choosing an object, array, or scalar at the root level is a data contract decision, not merely a Jackson implementation detail.
 
-| Hình dạng | Khi phù hợp | Điểm cần cân nhắc |
+| Shape | When suitable | Points to consider |
 | --- | --- | --- |
-| Object | Request/response có nhiều trường hoặc có khả năng mở rộng | Dễ thêm metadata, version, trạng thái và các field tùy chọn |
-| Array | Endpoint trả về danh sách phần tử thuần túy | Không có chỗ trực tiếp cho metadata phân trang nếu không đổi cấu trúc |
-| Scalar | Endpoint chỉ trả một giá trị đơn giản, hợp đồng rất ổn định | Khó mở rộng thêm metadata mà vẫn giữ nguyên hình dạng |
-| Object chứa array | Danh sách cần metadata như total, page, next cursor | Thêm một lớp DTO nhưng hợp đồng rõ ràng và mở rộng tốt |
+| Object | Request/response with multiple fields or potential to evolve | Easy to add metadata, version, status, and optional fields |
+| Array | Endpoint returning a pure list of elements | No direct place for pagination metadata without changing structure |
+| Scalar | Endpoint returning just one simple value with a very stable contract | Hard to extend with metadata while keeping the same shape |
+| Object containing array | Lists needing metadata such as total, page, next cursor | Adds one DTO class, yet contract is clear and extensible |
 
-Ví dụ response danh sách đơn giản:
+Example simple list response:
 
 ```json
 [
@@ -691,7 +691,7 @@ Ví dụ response danh sách đơn giản:
 ]
 ```
 
-Nếu cần thông tin phân trang, object bao ngoài thường phù hợp hơn:
+If pagination info is needed, an outer wrapper object is usually more appropriate:
 
 ```json
 {
@@ -705,55 +705,55 @@ Nếu cần thông tin phân trang, object bao ngoài thường phù hợp hơn:
 }
 ```
 
-Lựa chọn hình dạng root ảnh hưởng trực tiếp đến client. Đổi từ array root sang object có property `items` là thay đổi hợp đồng, vì vậy cần versioning hoặc kế hoạch tương thích nếu API đã được sử dụng.
+Choosing the root shape directly affects clients. Changing from a root array to an object with an `items` property is a contract-breaking change, so versioning or a compatibility plan is needed if the API is already in use.
 
-### 10.1. Lưu ý khi trả dữ liệu qua Spring MVC
+### 10.1. Notes when returning data via Spring MVC
 
-Khi gọi Jackson trực tiếp, `writeValueAsString("ok")` tạo JSON string `"ok"`. Tuy nhiên, trong Spring MVC, method controller trả về Java `String` có thể được `StringHttpMessageConverter` xử lý và gửi dưới dạng văn bản thuần, tùy cấu hình converter và content negotiation.
+When calling Jackson directly, `writeValueAsString("ok")` produces the JSON string `"ok"`. However, in Spring MVC, a controller method returning a Java `String` may be handled by `StringHttpMessageConverter` and sent as plain text, depending on converter configuration and content negotiation.
 
-Vì vậy, không nên suy ra rằng mọi giá trị trả về từ `@RestController` đều chắc chắn đi qua Jackson. Nếu API cần trả JSON scalar, hãy kiểm tra converter được chọn, Content-Type và body thực tế bằng integration test. Có thể trả một kiểu JSON node như `TextNode` để biểu diễn rõ JSON string, hoặc dùng DTO/object nếu hợp đồng cần mở rộng.
+Therefore, do not assume every return value from `@RestController` necessarily passes through Jackson. If an API needs to return a JSON scalar, verify the chosen converter, `Content-Type`, and actual body via integration tests. You can return a JSON node type such as `TextNode` to explicitly represent a JSON string, or use a DTO/object if the contract may expand.
 
-Với DTO và collection, Spring Boot thường dùng Jackson message converter khi cấu hình phù hợp. Dù vậy, test qua HTTP vẫn là cách xác nhận chính xác hình dạng response mà client nhận được.
+For DTOs and collections, Spring Boot typically uses the Jackson message converter when appropriately configured. Even so, HTTP testing remains the accurate way to confirm the response shape clients receive.
 
-## 11. Lỗi thường gặp khi đọc object, array và scalar
+## 11. Common errors when reading objects, arrays, and scalars
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Mong đợi DTO nhưng nhận `START_ARRAY` | JSON root là array | Đổi kiểu đích thành array/List hoặc xác minh API gửi sai shape |
-| Mong đợi List nhưng nhận `START_OBJECT` | JSON root là object | Dùng DTO/Map hoặc kiểm tra wrapper/contract |
-| Mong đợi String nhưng JSON bắt đầu bằng `START_OBJECT` | Root là object, không phải JSON string | Dùng DTO/JsonNode hoặc sửa payload theo hợp đồng |
-| Không đọc được List có phần tử DTO | Dùng raw `List.class` và mất generic type | Dùng `TypeReference<List<T>>` hoặc `JavaType` |
-| JSON null cho ra Java null | Đây là mapping bình thường cho kiểu tham chiếu | Kiểm tra null trước khi truy cập thuộc tính |
-| JSON array có phần tử null | Payload cho phép null ở từng phần tử | Xác định có chấp nhận phần tử null không |
-| Số bị tràn hoặc mất độ chính xác | Kiểu Java đích không phù hợp | Dùng Long, BigInteger hoặc BigDecimal theo miền giá trị |
-| Chuỗi chứa dấu ngoặc kép làm JSON lỗi | Tự ghép JSON string hoặc escape sai | Để Jackson serialize String |
-| Có dữ liệu sau root nhưng vẫn được chấp nhận | Chưa kiểm tra trailing tokens | Cân nhắc FAIL_ON_TRAILING_TOKENS |
-| Controller trả String nhưng body không có dấu ngoặc kép | Spring chọn converter văn bản | Kiểm tra converter và Content-Type qua integration test |
+| Expected DTO but received `START_ARRAY` | JSON root is an array | Change target type to array/List or verify the API sent the wrong shape |
+| Expected List but received `START_OBJECT` | JSON root is an object | Use DTO/Map or inspect wrapper/contract |
+| Expected String but JSON starts with `START_OBJECT` | Root is an object, not a JSON string | Use DTO/JsonNode or fix payload per contract |
+| Cannot read List with DTO elements | Used raw `List.class` and lost generic type | Use `TypeReference<List<T>>` or `JavaType` |
+| JSON null produces Java null | Normal mapping for reference types | Check for null before accessing properties |
+| JSON array has null element | Payload permits null at individual elements | Decide whether null elements are accepted |
+| Number overflow or precision loss | Unsuitable target Java type | Use `Long`, `BigInteger`, or `BigDecimal` per value range |
+| String with double quotes breaks JSON | Manual JSON string concatenation or wrong escaping | Let Jackson serialize the `String` |
+| Data after root is still accepted | Trailing tokens not checked | Consider `FAIL_ON_TRAILING_TOKENS` |
+| Controller returns String but body lacks quotes | Spring selected plain text converter | Check converter and `Content-Type` via integration test |
 
-### 11.1. Phân biệt lỗi cú pháp và lỗi shape
+### 11.1. Distinguishing syntax errors from shape errors
 
-Hai loại lỗi cần được xử lý khác nhau:
+Two error types must be handled differently:
 
-- **Lỗi cú pháp**: JSON thiếu dấu ngoặc, dấu phẩy hoặc escape không hợp lệ. Parser không thể tạo token hợp lệ.
-- **Lỗi shape/type**: JSON hợp lệ nhưng root hoặc property không khớp với kiểu Java đích. Ví dụ JSON root là array nhưng code yêu cầu một DTO.
+- **Syntax error**: JSON is missing a brace, comma, or has invalid escaping. The parser cannot produce valid tokens.
+- **Shape/type error**: JSON is valid, yet the root or a property does not match the target Java type. For example, the JSON root is an array while code expects a DTO.
 
-Khi gặp lỗi mapping, đọc thông tin về token thực tế và token mong đợi trong exception. Điều này thường cho biết ngay chương trình đang nhầm object, array hay scalar.
+When encountering a mapping error, read the actual token and expected token details in the exception. That usually reveals immediately whether the program confused an object, array, or scalar.
 
-### 11.2. Không biến mọi root thành String để né mapping
+### 11.2. Do not turn every root into String to bypass mapping
 
-Một cách xử lý sai thường gặp là đọc mọi payload vào String rồi tự cắt chuỗi hoặc parse thủ công. Cách này làm mất lợi ích của Jackson và dễ gây lỗi escape, Unicode, số thập phân hoặc dữ liệu lồng nhau.
+A common anti-pattern is reading every payload into a `String` and then manually slicing strings or parsing by hand. This loses Jackson's benefits and easily causes bugs with escaping, Unicode, decimal numbers, or nested data.
 
-Nếu cấu trúc đã biết, bind vào DTO/array/List/scalar tương ứng. Nếu cấu trúc chưa biết, đọc vào JsonNode rồi kiểm tra root shape. Nếu cần xử lý luồng lớn, dùng streaming API.
+If the structure is known, bind to the corresponding DTO/array/List/scalar. If the structure is unknown, read into `JsonNode` and inspect the root shape. If large streams must be processed, use the streaming API.
 
-## 12. Kiểm thử từng dạng root
+## 12. Testing each root form
 
-Một bộ test nên kiểm tra cả hình dạng root và giá trị biên. Ví dụ với DTO đơn giản:
+A test suite should verify both root shape and boundary values. For example, with a simple DTO:
 
 ```java
 public record ProductDto(long id, String name) {}
 ```
 
-### 12.1. Test object root
+### 12.1. Testing object root
 
 ```java
 @Test
@@ -769,7 +769,7 @@ void readsObjectRoot() throws Exception {
 }
 ```
 
-### 12.2. Test array root
+### 12.2. Testing array root
 
 ```java
 @Test
@@ -791,7 +791,7 @@ void readsArrayRoot() throws Exception {
 }
 ```
 
-### 12.3. Test scalar root
+### 12.3. Testing scalar root
 
 ```java
 @Test
@@ -806,7 +806,7 @@ void readsScalarRoots() throws Exception {
 }
 ```
 
-### 12.4. Test JSON null và input rỗng
+### 12.4. Testing JSON null and empty input
 
 ```java
 @Test
@@ -817,44 +817,44 @@ void readsJsonNullAsNullReference() throws Exception {
 }
 ```
 
-Với input rỗng, hãy xác định hành vi mong muốn của ứng dụng và kiểm thử riêng. Không nên gộp input rỗng với JSON literal null vì chúng có ý nghĩa khác nhau trong giao thức.
+For empty input, determine the desired application behavior and test it separately. Do not conflate empty input with the JSON literal `null` because they carry different meanings in the protocol.
 
-Ngoài các test riêng lẻ, nên có test round-trip cho từng shape: Java object → JSON object → DTO, Java List → JSON array → List, Java scalar → JSON scalar → kiểu Java tương ứng.
+Beyond individual tests, include round-trip tests for each shape: Java object → JSON object → DTO, Java List → JSON array → List, Java scalar → JSON scalar → corresponding Java type.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive practice exercise
 
-Xây dựng một chương trình đọc ba loại JSON document:
+Build a program that reads three types of JSON documents:
 
-1. Object root mô tả một sản phẩm.
-2. Array root mô tả danh sách sản phẩm.
-3. Scalar root chứa mã trạng thái hoặc một giá trị số.
+1. A root object describing a product.
+2. A root array describing a list of products.
+3. A root scalar containing a status code or a numeric value.
 
-Thực hiện lần lượt:
+Perform step by step:
 
-- Tạo DTO/record cho object sản phẩm.
-- Đọc object root bằng `readValue` và ghi lại bằng `writeValueAsString`.
-- Đọc array root thành `ProductDto[]` và `List<ProductDto>`.
-- Đọc string, number, boolean và null root vào kiểu Java tương ứng.
-- Thử đọc một array root bằng kiểu DTO để quan sát lỗi shape.
-- Dùng `readTree` để nhận diện root shape trước khi chọn cách xử lý.
-- Thử array rỗng và array có phần tử null.
-- Thử số thập phân với `BigDecimal`.
-- Bật `FAIL_ON_TRAILING_TOKENS` và kiểm tra input có hai root value nối tiếp.
-- Nếu làm API Spring Boot, kiểm tra body và Content-Type khi controller trả DTO, List và String.
+- Create a DTO/record for the product object.
+- Read the root object with `readValue` and write it back with `writeValueAsString`.
+- Read the root array into `ProductDto[]` and `List<ProductDto>`.
+- Read root string, number, boolean, and null into corresponding Java types.
+- Try reading a root array with a DTO type to observe the shape error.
+- Use `readTree` to inspect the root shape before choosing how to handle it.
+- Test an empty array and an array with a null element.
+- Test decimal numbers with `BigDecimal`.
+- Enable `FAIL_ON_TRAILING_TOKENS` and test input with two consecutive root values.
+- If building a Spring Boot API, inspect body and `Content-Type` when a controller returns a DTO, `List`, and `String`.
 
-Bài thực hành hoàn thành khi có thể nhìn vào JSON và chọn đúng kiểu Java đích, giải thích được vì sao mapping thành công hoặc thất bại, và kiểm soát được hợp đồng dữ liệu ở cấp root.
+The exercise is complete when you can look at JSON and select the right target Java type, explain why mapping succeeds or fails, and control the data contract at the root level.
 
-## 14. Nguyên tắc ghi nhớ
+## 14. Key principles to remember
 
-- Một JSON document có một giá trị gốc; giá trị đó có thể là object, array, string, number, boolean hoặc null.
-- Object root thường ánh xạ vào DTO/record hoặc Map.
-- Array root thường ánh xạ vào Java array hoặc collection có generic type rõ ràng.
-- Scalar root ánh xạ vào kiểu Java đơn giản; String JSON vẫn phải có dấu ngoặc kép trong payload.
-- JSON null là một giá trị hợp lệ và khác với input rỗng.
-- Dùng TypeReference hoặc JavaType để giữ generic type của collection.
-- Dùng JsonNode khi cần kiểm tra root shape động; dùng streaming khi cần xử lý sequence hoặc dữ liệu lớn.
-- Root wrapping là tùy chọn theo hợp đồng, không phải cấu trúc mặc định của mọi object.
-- Kiểm thử đúng kiểu root, null, array rỗng, phần tử null, số biên và trailing tokens.
-- Với Spring MVC, kiểm tra message converter thực tế khi trả về scalar String.
+- A JSON document has one root value; that value can be an object, array, string, number, boolean, or null.
+- A root object typically maps to a DTO/record or `Map`.
+- A root array typically maps to a Java array or a collection with explicit generic type.
+- A root scalar maps to a simple Java type; a JSON string still requires double quotes in the payload.
+- JSON `null` is a valid value and differs from empty input.
+- Use `TypeReference` or `JavaType` to preserve generic types of collections.
+- Use `JsonNode` when dynamic root shape inspection is needed; use streaming when processing sequences or large data.
+- Root wrapping is contract-dependent, not the default structure for every object.
+- Test proper root types, null, empty arrays, null elements, boundary numbers, and trailing tokens.
+- With Spring MVC, verify the actual message converter when returning a scalar `String`.
 
-Khi đọc và ghi JSON, hãy xác định root shape trước, chọn kiểu Java đích tương ứng, rồi kiểm thử bằng payload đại diện cho hợp đồng thực tế.
+When reading and writing JSON, identify the root shape first, select the matching target Java type, and test with payloads representative of the actual contract.

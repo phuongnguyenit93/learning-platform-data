@@ -1,23 +1,23 @@
-# Đối soát trạng thái sau timeout và kết quả chưa xác định
+# Reconciling State After Timeouts and Indeterminate Outcomes
 
-Một hệ thống tích hợp gửi yêu cầu tạo đơn hàng, thu tiền hoặc cập nhật tồn kho rồi gặp **timeout**. Client không nhận được phản hồi thành công, nhưng điều đó **không chứng minh thao tác đã thất bại**. Server có thể đã ghi dữ liệu, cổng thanh toán có thể đã thu tiền, hoặc công việc nền vẫn đang chạy sau khi kết nối HTTP đóng.
+An integrated system sends a request to create an order, capture a payment, or update inventory and hits a **timeout**. The client does not receive a success response, yet that **does not prove the operation failed**. The server may have written the data, the payment gateway may have captured funds, or background work may still be running after the HTTP connection closed.
 
-Đây là bài toán **kết quả chưa xác định** (*unknown outcome*). Để xử lý an toàn, API cần một cách nhận diện ý định nghiệp vụ, lưu trạng thái bền vững, tra cứu kết quả, đối soát với nguồn sự thật và quyết định có nên tiếp tục xử lý hay không. Nếu chỉ thấy timeout rồi tạo request mới, hệ thống có nguy cơ tạo đơn trùng, thu tiền hai lần, phát hai sự kiện hoặc ghi sai sổ đối soát.
+This is the **unknown outcome** problem. To handle it safely, the API needs a way to identify business intent, durably store state, look up results, reconcile against the source of truth, and decide whether to proceed. Simply seeing a timeout and sending a brand-new request risks duplicate orders, double charges, duplicate events, or corrupted reconciliation ledgers.
 
-Bài học thuộc chương **Độ tin cậy và hành vi khi có sự cố** trong module **INTEGRATION_API_FUNDAMENTALS**. Theo mục tiêu thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, chúng ta sẽ liên kết ngữ nghĩa request-response, HTTP status, idempotency, phiên bản dữ liệu, bảo mật, hiệu năng và khả năng tương thích để đưa ra quy trình đối soát đáng tin cậy.
+This lesson belongs to the **Reliability and Failure Handling** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. Following the goal of designing APIs as **communication contracts between systems**, we tie together request-response semantics, HTTP statuses, idempotency, data versioning, security, performance, and compatibility to build a reliable reconciliation workflow.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt *request timeout*, *business failure*, *processing* và *unknown outcome*.
-- Thiết kế mã định danh giao dịch cho phép tra cứu ngay cả khi phản hồi tạo ban đầu bị mất.
-- Xác định nguồn sự thật, chính sách polling, webhook và thứ tự ghi nhận kết quả.
-- Xây state machine và workflow đối soát để không kết luận sai “thất bại” hoặc thực hiện trùng tác dụng phụ.
-- Xử lý 404, 409, 202, 5xx và các trạng thái chưa nhất quán theo hợp đồng.
-- Kiểm thử timeout trước/sau commit, crash, webhook lặp, trạng thái lỗi thời và đối soát thủ công.
+- Distinguish *request timeout*, *business failure*, *processing*, and *unknown outcome*.
+- Design transaction identifiers enabling lookups even when the initial creation response is lost.
+- Identify sources of truth, polling policies, webhooks, and ordering of state persistence.
+- Build state machines and reconciliation workflows that avoid falsely concluding "failed" or duplicating side effects.
+- Handle 404, 409, 202, 5xx, and eventually consistent states per contract.
+- Test timeouts before/after commit, crashes, duplicate webhooks, stale states, and manual reconciliation.
 
-## 1. Timeout không tương đương thất bại nghiệp vụ
+## 1. Timeout Does Not Equal Business Failure
 
-Xét một ứng dụng gọi API thanh toán:
+Consider an app calling a payment API:
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -34,28 +34,28 @@ Idempotency-Key: "checkout-482-attempt-1"
 }
 ```
 
-Client chờ 5 giây rồi hết thời gian chờ. Có ít nhất bốn diễn biến khác nhau có thể dẫn đến cùng hiện tượng đó:
+The client waits 5 seconds and times out. At least four distinct realities can produce that exact symptom:
 
-| Diễn biến thực tế | Trạng thái nghiệp vụ có thể có | Client chỉ quan sát được |
+| What actually happened | Possible business state | All the client observes |
 |---|---|---|
-| Request chưa đến API server | Chưa tiếp nhận | Timeout/lỗi kết nối |
-| API nhận request nhưng chưa bắt đầu gọi provider | Đã tiếp nhận, đang chờ | Timeout |
-| Provider đã thu tiền, nhưng phản hồi bị mất trên đường về | **Đã thanh toán** | Timeout |
-| Provider nhận thao tác nhưng trả kết quả chậm hoặc chưa chốt | **Đang xử lý / chưa xác định** | Timeout |
+| Request never reached API server | Not accepted | Timeout/connection error |
+| API accepted request yet has not called provider | Accepted, waiting | Timeout |
+| Provider captured funds, yet reply lost in transit | **Paid** | Timeout |
+| Provider received command yet responds slowly or still pending | **Processing / undetermined** | Timeout |
 
-Một HTTP `504 Gateway Timeout` cũng có thể xuất hiện khi proxy đợi upstream quá lâu. Mã `504` cho biết vấn đề **trong vai trò gateway/proxy**, không xác nhận provider hoặc database đã rollback.
+An HTTP `504 Gateway Timeout` can also occur when a proxy waits too long on upstream. `504` indicates an issue **in the gateway/proxy role**, not confirmation that the provider or database rolled back.
 
-### Ba trục cần tách riêng
+### Three Axes to Keep Separate
 
-| Trục | Ví dụ | Câu hỏi |
+| Axis | Examples | Question |
 |---|---|---|
-| **Truyền thông** | Kết nối thành công, timeout, reset | Client có nhận được response không? |
-| **Tiến độ thực thi** | Chưa tiếp nhận, queued, processing, completed | Hệ thống đã đi tới bước nào? |
-| **Kết quả nghiệp vụ** | Thành công, thất bại cuối, chưa biết | Có thật sự tạo đơn/thu tiền/ghi dữ liệu không? |
+| **Communication** | Connected, timed out, reset | Did the client receive a response? |
+| **Execution progress** | Unreceived, queued, processing, completed | Which step has the system reached? |
+| **Business outcome** | Succeeded, terminal failure, unknown | Was the order/charge/write actually committed? |
 
-Đừng dùng một cờ boolean `success=false` để biểu diễn cả ba trục. **Không biết kết quả** phải là một trạng thái riêng, vì hướng xử lý an toàn khác hoàn toàn với **đã xác minh thất bại**.
+Never collapse all three axes into one boolean flag `success=false`. **Unknown outcome** must be its own state, because safe handling differs completely from **confirmed failure**.
 
-## 2. Hình dung cửa sổ bất định trên dòng thời gian
+## 2. Visualizing the Uncertainty Window on a Timeline
 
 ```mermaid
 sequenceDiagram
@@ -64,83 +64,83 @@ sequenceDiagram
   participant D as Database
   participant P as Payment Provider
   C->>A: POST /payments (key K, operation O)
-  A->>D: Ghi nhận ý định O
+  A->>D: Persist intent O
   D-->>A: Commit
-  A->>P: Tạo thanh toán (reference O)
-  P-->>P: Thu tiền thành công
-  Note over P,A: Response của provider bị chậm hoặc thất lạc
-  Note over C,A: Kết nối HTTP tới client hết thời gian chờ
-  C--xA: Timeout (không biết kết quả)
-  A->>D: Ghi UNKNOWN / cần đối soát
+  A->>P: Create payment (reference O)
+  P-->>P: Capture funds successfully
+  Note over P,A: Provider response delayed or lost
+  Note over C,A: Client HTTP connection times out
+  C--xA: Timeout (outcome unknown)
+  A->>D: Record UNKNOWN / needs reconciliation
   C->>A: GET /payment-operations/by-client-id/O
   A-->>C: 200 status=unknown
-  A->>P: Tra cứu giao dịch theo reference O
-  P-->>A: Giao dịch đã thành công
-  A->>D: Chốt SUCCEEDED và paymentId
+  A->>P: Query transaction by reference O
+  P-->>A: Transaction succeeded
+  A->>D: Finalize SUCCEEDED and paymentId
   C->>A: GET /payment-operations/by-client-id/O
   A-->>C: 200 status=succeeded
 ```
 
-Sơ đồ mô tả một khả năng. API không phải lúc nào cũng có cơ hội ghi `UNKNOWN`: tiến trình có thể crash trước bước ghi cuối. Vì vậy phải có **ý định thao tác được ghi bền vững trước side effect quan trọng**, hoặc một ràng buộc nghiệp vụ cho phép phát hiện lại thao tác khi phục hồi.
+The diagram shows one possible flow. The API does not always get a chance to write `UNKNOWN`: a process may crash before the final write. Therefore, **operation intent must be durably persisted before major side effects**, or business constraints must allow rediscovering the operation during recovery.
 
-Điểm quan trọng không phải HTTP request đã kết thúc như thế nào, mà là **nguồn sự thật nào xác nhận tác dụng đã xảy ra**.
+What matters is not how the HTTP request ended, but **which source of truth confirms whether the effect happened**.
 
-## 3. Xác định nguồn sự thật cho từng bước nghiệp vụ
+## 3. Identifying the Source of Truth for Each Business Step
 
-Đối soát không thể bắt đầu bằng một câu trả lời chung chung “hãy kiểm tra log”. Trước hết phải biết hệ thống nào có quyền xác nhận trạng thái của từng tác dụng.
+Reconciliation cannot start with a vague "check the logs." First know which system holds authority to confirm each effect's state.
 
-Ví dụ tạo đơn kèm thanh toán và giữ tồn kho:
+Example order creation with payment and stock hold:
 
-| Bước | Nguồn sự thật phù hợp | Cần đối soát gì? |
+| Step | Authoritative source of truth | What to reconcile? |
 |---|---|---|
-| Tạo đơn hàng | Bảng order và transaction nội bộ | Đã có đơn theo client reference chưa? |
-| Giữ tồn kho | Reservation record của inventory service | Đã giữ bao nhiêu, còn hiệu lực không? |
-| Thu tiền | Giao dịch/ledger của payment provider hoặc hệ thống thanh toán có thẩm quyền | Đã thu, từ chối, chờ xử lý hay hoàn tiền? |
-| Gửi sự kiện | Outbox/event store, consumer deduplication state | Sự kiện đã phát/được xử lý chưa? |
-| Gửi email | Message provider và bản ghi notification | Đã tiếp nhận/gửi hay kết quả chưa rõ? |
+| Create order | Internal orders table and transaction | Does an order exist for this client reference? |
+| Hold inventory | Inventory service reservation record | How much was held, and is it still valid? |
+| Capture funds | Payment provider or authoritative payment system ledger | Captured, declined, pending, or refunded? |
+| Emit event | Outbox/event store, consumer deduplication state | Was the event published/processed? |
+| Send email | Message provider and notification record | Accepted/sent or outcome unclear? |
 
-Không nên kết luận **“chưa thanh toán”** chỉ vì bảng payment nội bộ chưa có trạng thái `succeeded`. Nếu provider đã nhận và xử lý request, nguồn sự thật cần bao gồm **trạng thái phía provider** và một tham chiếu chung có thể tra cứu.
+Never conclude **"unpaid"** solely because the internal payment table lacks `succeeded`. If the provider received and processed the request, the source of truth must include **provider-side state** and a shared queryable reference.
 
-Tương tự, một log có dòng `"sendPayment started"` không xác nhận đã thu tiền; một log báo timeout không chứng minh provider từ chối giao dịch.
+Likewise, a log entry `"sendPayment started"` does not confirm capture; a timeout log does not prove the provider declined the transaction.
 
-### 3.1. Kết quả kỹ thuật và kết quả nghiệp vụ có thể khác nhau
+### 3.1. Technical Result and Business Result Can Differ
 
-Ví dụ `HTTP 200` từ provider có thể nghĩa là **đã tiếp nhận một job xử lý** chứ chưa phải tiền đã được thu. Client tích hợp phải xem **schema response và trạng thái nghiệp vụ**, không suy luận chỉ từ status HTTP.
+For example, `HTTP 200` from a provider may mean **a processing job was accepted**, not that funds were captured yet. Integrating clients must inspect **response schemas and business statuses**, never inferring purely from HTTP status.
 
-Ngược lại, một response `5xx` có thể xuất hiện sau khi server đã ghi DB thành công nhưng gặp lỗi ở bước tạo response hoặc logging. Vì vậy **status HTTP là một quan sát của một lần trao đổi**, không phải bản ghi sổ cái thay thế nguồn sự thật.
+Conversely, a `5xx` response can appear after the server committed the DB yet failed while building the response or logging. Thus **HTTP status is an observation of one exchange**, not a ledger replacing the source of truth.
 
-## 4. Định danh thao tác phải tồn tại trước timeout
+## 4. Operation Identifiers Must Exist Before the Timeout
 
-Một API chỉ trả `paymentId` trong response `201` có điểm yếu: nếu response đó bị mất, client chưa biết ID để truy vấn kết quả. Cách thiết kế đáng tin hơn là có một **tham chiếu ổn định từ trước lần gửi đầu tiên**.
+An API returning `paymentId` only inside the `201` response has a flaw: if that response is lost, the client lacks the ID needed to query the outcome. A more reliable design establishes a **stable reference before the very first send**.
 
-Ví dụ:
+Example:
 
 ```text
 orderId            = ord_482
 clientOperationId  = op_client_482_1
 idempotencyKey     = checkout-482-attempt-1
-serverOperationId  = op_7AD (có thể chỉ biết sau khi API ghi nhận)
+serverOperationId  = op_7AD (may only be known after API records it)
 providerReference  = payref_op_client_482_1
 ```
 
-Các khái niệm không nhất thiết đồng nhất:
+Concepts do not have to be identical:
 
-| Định danh | Ai tạo? | Mục đích | Lưu ý |
+| Identifier | Created by | Purpose | Notes |
 |---|---|---|---|
-| `requestId` | Gateway/server | Theo dấu **một lần gọi HTTP** | Mỗi retry có thể có request ID khác |
-| `clientOperationId` | Client | Nhận diện **một ý định nghiệp vụ** | Được tạo/lưu trước khi gọi lần đầu |
-| `Idempotency-Key` | Client theo hợp đồng API | Nhận diện các lần thử của cùng ý định | Có scope và thời hạn deduplication |
-| `serverOperationId` | Server | Truy vấn trạng thái job/giao dịch bên trong API | Có thể không đến tay client nếu response mất |
-| `providerReference` | API hoặc provider theo hợp đồng | Tra cứu side effect ở dịch vụ ngoài | Phải được truyền/lưu ổn định, có thể khác key HTTP |
-| `paymentId` | Hệ thống thanh toán | Tài nguyên thanh toán đã hình thành | Chưa chắc có khi trạng thái còn unknown |
+| `requestId` | Gateway/server | Trace **a single HTTP call** | May change on every retry |
+| `clientOperationId` | Client | Identify **one business intent** | Generated/saved before first call |
+| `Idempotency-Key` | Client per API contract | Identify retries of the same intent | Has deduplication scope and TTL |
+| `serverOperationId` | Server | Query job/transaction state inside the API | May not reach client if response is lost |
+| `providerReference` | API or provider per contract | Look up side effects at external service | Must be passed/saved stably; may differ from HTTP key |
+| `paymentId` | Payment system | Created payment resource | May not exist yet while state is unknown |
 
-**Sai lầm thường gặp:** Lấy `requestId` của từng HTTP attempt làm ID giao dịch. Khi retry, request ID thay đổi, nên không còn cách liên kết về cùng ý định.
+**Common mistake:** Using each HTTP attempt's `requestId` as the transaction ID. On retry, `requestId` changes, breaking the link back to the same intent.
 
-### 4.1. Phạm vi định danh và bảo mật
+### 4.1. Identifier Scoping and Security
 
-Một ID không tự cấp quyền xem dữ liệu. Endpoint tra cứu cần kiểm tra danh tính, tenant, quan hệ với đơn và scope của thao tác. Server phải tránh để hai tenant cùng `clientOperationId` bị trộn kết quả.
+An ID never grants permission to view data by itself. Lookup endpoints must verify identity, tenant, relationship to the order, and operation scope. The server must prevent two tenants using the same `clientOperationId` from colliding.
 
-Có thể đặt unique constraint theo bộ:
+Enforce a unique constraint on the tuple:
 
 ```text
 (
@@ -151,59 +151,59 @@ Có thể đặt unique constraint theo bộ:
 )
 ```
 
-Đây là mô hình minh họa; phạm vi thực tế có thể khác, nhưng phải được công bố và thực thi bằng **nguồn danh tính đáng tin**, không dựa vào header tenant tự khai.
+This is an illustrative model; actual scope may vary, yet must be published and enforced from **trusted identity**, never self-declared tenant headers.
 
-## 5. Đăng ký ý định bền vững trước side effect
+## 5. Durably Registering Intent Before Side Effects
 
-Một endpoint có thể chia thành hai giai đoạn:
+An endpoint can split into two phases:
 
-1. **Tiếp nhận ý định:** validate, xác thực, kiểm tra quyền, lưu operation record và outbox event trong một DB transaction; chỉ khi commit thành công mới coi là đã tiếp nhận bền vững.
-2. **Thực thi:** worker xử lý, cập nhật tiến độ, gọi provider qua reference ổn định, đối soát kết quả, chốt trạng thái.
+1. **Intent intake:** validate, authenticate, authorize, save the operation record and outbox event in one DB transaction; only on successful commit does it count as durably accepted.
+2. **Execution:** worker processes, updates progress, calls provider with stable reference, reconciles outcome, finalizes state.
 
 ```mermaid
 flowchart TD
-  A["POST có operation ID/key"] --> B["Auth, quyền, validate, fingerprint"]
-  B --> C{"Đã có operation cùng scope?"}
-  C -->|Chưa| D["Transaction: tạo operation + outbox"]
-  D --> E["Commit bền vững"]
-  E --> F["202 Accepted + status URL, nếu còn kết nối"]
-  C -->|Có, cùng fingerprint| G["Trả trạng thái/kết quả đã ghi"]
-  C -->|Có, khác fingerprint| H["Từ chối mismatch"]
-  E --> I["Worker nhận job có claim"]
-  I --> J["Gọi provider với reference ổn định"]
-  J --> K{"Kết quả?"}
-  K -->|Rõ thành công| L["SUCCEEDED"]
-  K -->|Rõ thất bại cuối| M["FAILED_FINAL"]
-  K -->|Timeout/không rõ| N["UNKNOWN / RECONCILING"]
-  N --> O["Tra cứu provider, webhook và ledger"]
+  A["POST with operation ID/key"] --> B["Auth, perms, validate, fingerprint"]
+  B --> C{"Operation exists in scope?"}
+  C -->|No| D["Transaction: create operation + outbox"]
+  D --> E["Durable commit"]
+  E --> F["202 Accepted + status URL, if still connected"]
+  C -->|Yes, same fingerprint| G["Return recorded state/result"]
+  C -->|Yes, different fingerprint| H["Reject mismatch"]
+  E --> I["Worker claims job"]
+  I --> J["Call provider with stable reference"]
+  J --> K{"Outcome?"}
+  K -->|Clear success| L["SUCCEEDED"]
+  K -->|Clear final failure| M["FAILED_FINAL"]
+  K -->|Timeout/unclear| N["UNKNOWN / RECONCILING"]
+  N --> O["Query provider, webhook & ledger"]
   O --> K
 ```
 
-**Một operation record bền vững không tự tạo exactly-once ở provider.** Nếu worker crash sau khi gọi provider nhưng trước khi ghi kết quả, lần phục hồi vẫn cần tham chiếu truy vấn hoặc cơ chế idempotency do provider hỗ trợ.
+**A durable operation record alone does not create provider-side exactly-once.** If a worker crashes after calling the provider and before writing the result, recovery still relies on reference lookup or provider-supported idempotency.
 
-### 5.1. Khi nào không nên tách thành job?
+### 5.1. When Should You Not Split Into a Job?
 
-Đối với cập nhật cục bộ ngắn trong một DB transaction, server có thể hoàn tất đồng bộ và lưu kết quả idempotency cùng transaction. Nếu commit đã xảy ra nhưng response thất lạc, client dùng cùng key để lấy lại kết quả. Điều quan trọng là **business write và record kết quả phải không có khoảng hở không được bảo vệ**.
+For short local updates inside a single DB transaction, the server can complete synchronously and persist the idempotency result in the same transaction. If commit succeeded yet the response was lost, the client uses the same key to retrieve the result. Crucially, **the business write and result record must leave no unprotected gap**.
 
-Với tác vụ gọi nhiều dịch vụ, xử lý lâu hoặc có mạng không ổn định, mô hình operation/job bền vững thường dễ quan sát và phục hồi hơn giữ kết nối HTTP mở đến khi tất cả hệ thống hoàn tất.
+For operations calling multiple services, taking long, or crossing unreliable networks, durable operation/job models are far easier to observe and recover than holding HTTP connections open until every system finishes.
 
-## 6. State machine cho đối soát kết quả
+## 6. State Machine for Outcome Reconciliation
 
-Không nên gom `processing`, `unknown` và `failed` vào cùng một trạng thái `error`. Một mô hình minh họa:
+Never lump `processing`, `unknown`, and `failed` into one `error` state. An illustrative model:
 
-| Trạng thái | Ý nghĩa | Có phải kết quả cuối? |
+| State | Meaning | Terminal? |
 |---|---|---|
-| `RECEIVED` | Đã ghi nhận ý định, chưa bắt đầu thực thi | Chưa |
-| `QUEUED` | Đang chờ tài nguyên xử lý | Chưa |
-| `PROCESSING` | Đang có worker/nhà cung cấp xử lý | Chưa |
-| `UNKNOWN` | Đã gặp sự cố; không thể xác định chắc side effect | Chưa |
-| `RECONCILING` | Đang đối chiếu với provider/ledger/nguồn dữ liệu | Chưa |
-| `SUCCEEDED` | Có bằng chứng nghiệp vụ hoàn tất theo hợp đồng | Có |
-| `FAILED_FINAL` | Có bằng chứng chắc thất bại cuối, không còn tác dụng dở dang | Có |
-| `MANUAL_REVIEW` | Tự động chưa thể kết luận, cần nghiệp vụ kiểm tra | Không nên xem là thành công/thất bại |
-| `CANCELLED` (nếu có) | Hủy theo chính sách đã xác nhận | Chỉ cuối khi tác dụng đã được xử lý/đối soát đúng |
+| `RECEIVED` | Intent recorded, execution not started | No |
+| `QUEUED` | Waiting for processing resources | No |
+| `PROCESSING` | Worker/provider currently executing | No |
+| `UNKNOWN` | Hit an error; cannot determine side effect | No |
+| `RECONCILING` | Cross-checking with provider/ledger/truth source | No |
+| `SUCCEEDED` | Business proof of completion per contract | Yes |
+| `FAILED_FINAL` | Certain proof of final failure, no partial side effects | Yes |
+| `MANUAL_REVIEW` | Automation could not conclude, needs human review | Should not be treated as success or failure |
+| `CANCELLED` (if any) | Cancelled per confirmed policy | Terminal only once effects are handled/reconciled properly |
 
-**Không suy ra `FAILED_FINAL` từ việc số lần retry đã hết.** “Đã hết ngân sách tự động” chỉ là trạng thái vận hành; side effect ngoài có thể vẫn thành công.
+**Never infer `FAILED_FINAL` from retry exhaustion.** "Automated retry budget exhausted" is only an operational state; external side effects may still have succeeded.
 
 ```mermaid
 stateDiagram-v2
@@ -212,33 +212,33 @@ stateDiagram-v2
   QUEUED --> PROCESSING
   PROCESSING --> SUCCEEDED
   PROCESSING --> FAILED_FINAL
-  PROCESSING --> UNKNOWN: timeout / crash / mất response
+  PROCESSING --> UNKNOWN: timeout / crash / lost response
   UNKNOWN --> RECONCILING
-  RECONCILING --> SUCCEEDED: có bằng chứng thành công
-  RECONCILING --> FAILED_FINAL: có bằng chứng thất bại cuối
-  RECONCILING --> MANUAL_REVIEW: hết khả năng đối chiếu tự động
-  MANUAL_REVIEW --> RECONCILING: bổ sung bằng chứng
+  RECONCILING --> SUCCEEDED: proof of success
+  RECONCILING --> FAILED_FINAL: proof of terminal failure
+  RECONCILING --> MANUAL_REVIEW: automated reconciliation exhausted
+  MANUAL_REVIEW --> RECONCILING: new evidence added
 ```
 
-Trong triển khai thật, callback đến muộn, refund hoặc chargeback có thể yêu cầu **trạng thái nghiệp vụ tiếp theo** sau khi `SUCCEEDED`, chẳng hạn `REFUNDED`; đó là nghiệp vụ mới hoặc sự kiện điều chỉnh, không nên âm thầm biến thanh toán thành `FAILED_FINAL` mà làm mất lịch sử đã thành công.
+In real systems, late callbacks, refunds, or chargebacks may require **subsequent business states** after `SUCCEEDED`, such as `REFUNDED`; those are new business operations or adjustment events rather than silently overwriting a payment to `FAILED_FINAL` and erasing its successful history.
 
-### 6.1. Chỉ ghi trạng thái theo chuyển tiếp hợp lệ
+### 6.1. Allow Only Valid State Transitions
 
-Một webhook cũ báo `processing` không được ghi đè record đã `succeeded`. Có thể sử dụng:
+An older webhook reporting `processing` must never overwrite a record already `succeeded`. Use:
 
-- Phiên bản record (*optimistic concurrency/version column*).
-- Số thứ tự sự kiện hoặc mốc thời gian đáng tin từ provider nếu có bảo đảm.
-- State-transition policy kiểm tra cặp trạng thái cũ/mới.
-- Unique constraint cho provider transaction/reference và deduplication theo event ID.
-- Transaction ghi nhận kết quả cùng audit/outbox tương ứng.
+- Record versioning (*optimistic concurrency/version column*).
+- Event sequence numbers or trusted provider timestamps when guaranteed.
+- State-transition policies validating `(old_state, new_state)`.
+- Unique constraints on provider transaction/reference and event ID deduplication.
+- Transactions updating state together with corresponding audits/outboxes.
 
-Đừng giả định callback đến theo thứ tự hay chỉ đến một lần. Nhiều provider dùng cơ chế giao lại *at least once*; webhook lặp phải được xử lý có tính lũy đẳng.
+Never assume callbacks arrive in order or only once. Many providers guarantee *at-least-once* delivery; duplicate webhooks must be handled idempotently.
 
-## 7. Hợp đồng HTTP để client tự tra cứu sau timeout
+## 7. HTTP Contract Allowing Clients to Look Up After Timeout
 
-Vì response khởi tạo có thể thất lạc, API nên cung cấp một **endpoint trạng thái truy vấn bằng tham chiếu đã biết trước**.
+Because creation responses can get lost, APIs should expose a **status endpoint queryable by a pre-known reference**.
 
-Ví dụ khởi tạo:
+Creation example:
 
 ```http
 POST /v1/payment-operations HTTP/1.1
@@ -255,7 +255,7 @@ Idempotency-Key: "checkout-482-attempt-1"
 }
 ```
 
-Khi ý định đã được nhận bền vững nhưng chưa hoàn tất, response có thể là:
+When durably accepted yet incomplete, response may be:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -271,7 +271,7 @@ Cache-Control: no-store
 }
 ```
 
-`202 Accepted` chỉ thể hiện **đã tiếp nhận để xử lý**, không khẳng định thanh toán thành công. Nếu response mất trước khi client biết `op_7AD`, client vẫn có thể truy vấn bằng `clientOperationId` hoặc dùng cơ chế tra cứu idempotency được API công bố:
+`202 Accepted` indicates only **accepted for processing**, not payment success. If the response vanishes before the client learns `op_7AD`, the client can query by `clientOperationId` or use the API's published idempotency lookup:
 
 ```http
 GET /v1/payment-operations/by-client-id/op_client_482_1 HTTP/1.1
@@ -280,7 +280,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Phản hồi:
+Response:
 
 ```http
 HTTP/1.1 200 OK
@@ -297,9 +297,9 @@ Cache-Control: no-store
 }
 ```
 
-`retryAfterSeconds` là **trường ứng dụng minh họa**, không phải header HTTP chuẩn. Tài liệu phải nói rõ nó dùng cho **lần tra cứu trạng thái tiếp theo**, không phải yêu cầu gửi lại POST bằng một key mới.
+`retryAfterSeconds` is an **illustrative application field**, not a standard HTTP header. Docs must clarify it guides **the next status poll**, not sending another POST with a new key.
 
-### 7.1. Một phản hồi đã đối soát thành công
+### 7.1. Successfully Reconciled Response
 
 ```http
 HTTP/1.1 200 OK
@@ -319,11 +319,11 @@ Cache-Control: no-store
 }
 ```
 
-Client có thể đánh dấu thao tác thành công **sau khi có kết quả cuối đáng tin**, không chỉ vì request đã được chấp nhận. Nếu status đã thành công nhưng đơn hàng sau đó chuyển sang trạng thái khác, cần đọc tài nguyên nghiệp vụ hiện tại khi cần; status operation phản ánh kết quả thực thi ý định đã định danh.
+The client marks the operation succeeded **after receiving a reliable terminal outcome**, not merely on intake acceptance. If the operation succeeded yet the order later transitioned elsewhere, read the live business resource as needed; operation status reflects the execution outcome of that identified intent.
 
-### 7.2. Status endpoint có thể trả 200 khi operation thất bại
+### 7.2. Status Endpoint Can Return 200 When the Operation Failed
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -334,157 +334,157 @@ Content-Type: application/json
   "status": "failed_final",
   "failure": {
     "code": "PAYMENT_DECLINED",
-    "message": "Giao dịch bị từ chối."
+    "message": "Transaction was declined."
   }
 }
 ```
 
-`200 OK` ở đây có nghĩa **lệnh GET trạng thái đã thực hiện thành công**, không phải nghiệp vụ thanh toán thành công. Client cần kiểm tra `status` và `failure.code`.
+`200 OK` here means **the status GET succeeded**, not that the business payment succeeded. Clients must check `status` and `failure.code`.
 
-Việc mô tả đúng hai cấp kết quả này tránh lỗi phổ biến “HTTP 200 nghĩa là tiền đã thu”.
+Explicitly separating these two outcome layers prevents the common bug "HTTP 200 means money was collected."
 
-## 8. Ý nghĩa 404 khi tra cứu kết quả chưa rõ
+## 8. Meaning of 404 When Looking Up Uncertain Outcomes
 
-Khi client gọi `GET /operations/by-client-id/{id}` và nhận `404 Not Found`, có ít nhất ba khả năng trong kiến trúc thực tế:
+When a client calls `GET /operations/by-client-id/{id}` and receives `404 Not Found`, at least three possibilities exist in real architectures:
 
-1. Operation chưa từng được ghi nhận.
-2. Operation vừa được ghi nhận nhưng dữ liệu tra cứu chưa đồng bộ tới nơi đang đọc.
-3. Client không được phép xem, và API cố ý trả 404 để che giấu tài nguyên.
+1. The operation was never recorded.
+2. The operation was just recorded yet lookup storage has not synced.
+3. The client is unauthorized to view it, and the API intentionally returns 404 to mask existence.
 
-Vì vậy **404 không tự động chứng minh chưa có side effect**. Điều này đặc biệt quan trọng nếu API có replica chậm, cache danh sách hoặc provider chỉ công bố giao dịch sau một khoảng thời gian.
+Thus **404 does not automatically prove no side effect occurred**. This matters especially with lagging replicas, cached lists, or providers that index transactions asynchronously.
 
-### 8.1. Làm thế nào để 404 có ý nghĩa chặt chẽ hơn?
+### 8.1. How to Make 404 More Meaningful?
 
-Một hợp đồng có thể đưa ra bảo đảm:
+A contract can offer a guarantee:
 
-> Khi một operation đã được tiếp nhận và có khả năng gây tác dụng phụ, record tham chiếu của nó phải được ghi bền vững và có thể tra cứu qua kênh nhất quán trước khi phát side effect.
+> Once an operation is accepted and capable of causing side effects, its reference record is durably persisted and queryable via a consistent channel before dispatching side effects.
 
-Để thực hiện lời hứa đó, cần đọc từ nguồn dữ liệu có tính nhất quán phù hợp, hoặc quy trình đăng ký bền vững và ràng buộc chặt với worker thực thi. Chỉ đặt `clientOperationId` vào request mà không có cơ chế đăng ký/đọc nhất quán không tạo được bảo đảm.
+Delivering on that promise requires reading from an appropriately consistent store, or tight durable registration coupled to execution workers. Simply sticking `clientOperationId` into a request without consistent registration/reads creates no guarantee.
 
-Nếu hệ thống không thể hứa một 404 đáng tin, tài liệu nên nói rõ **cửa sổ quan sát và chính sách kiểm tra lại**:
+If the system cannot promise a strict 404, docs should state **observation windows and re-check policies**:
 
-- Trong một khoảng ngắn sau POST timeout, 404 có thể mang nghĩa “chưa nhìn thấy trong hệ thống tra cứu”.
-- Client có thể polling có giới hạn, nhưng không được tự suy ra giao dịch thất bại.
-- Sau ngưỡng thời gian/đối soát, nếu vẫn không có bằng chứng, chuyển sang xử lý nghiệp vụ được công bố; không tự đưa kết quả thành `failed_final` chỉ vì hết thời gian.
+- Shortly after a POST timeout, 404 may mean "not yet visible in lookup store."
+- Clients can run bounded polls, never inferring transaction failure automatically.
+- After the reconciliation window, if evidence is still absent, transition to published business handling; never assume `failed_final` just from elapsed time.
 
-### 8.2. 404 từ provider cũng cần hiểu theo hợp đồng provider
+### 8.2. Provider 404s Must Follow Provider Contracts Too
 
-Một endpoint provider có thể trả `not found` khi giao dịch chưa được index, reference đang chờ xử lý hoặc không thuộc phạm vi account. Nếu provider không bảo đảm rằng `404` là bằng chứng giao dịch **không tồn tại và không thể được tạo sau đó**, không được dùng nó làm cơ sở gửi một khoản thu mới.
+A provider endpoint may return `not found` when a transaction is unindexed, pending, or out of account scope. Unless the provider guarantees `404` proves the transaction **does not exist and cannot be created afterward**, never use it to justify sending a new charge.
 
-**Không thể suy ra bảo đảm của provider từ tên HTTP status**; cần hiểu tài liệu của provider và trạng thái giao dịch của họ.
+**You cannot deduce provider guarantees from HTTP status names**; understand the provider's documentation and transaction lifecycle.
 
-## 9. Quy trình đối soát theo ba mức bằng chứng
+## 9. Three-Tier Evidence Reconciliation Process
 
-Một chiến lược thực dụng là phân loại bằng chứng:
+A practical strategy classifies evidence:
 
-| Bằng chứng | Mức tin cậy trong ví dụ | Quyết định |
+| Evidence | Confidence in example | Decision |
 |---|---|---|
-| Có record success đã commit và provider transaction reference khớp | Cao khi record và provider phù hợp | Chốt `SUCCEEDED` nếu chưa chốt |
-| Provider query xác nhận giao dịch thành công theo reference | Cao nếu provider có thẩm quyền và API tra cứu đáng tin | Chốt `SUCCEEDED`, lưu reference |
-| Provider xác nhận thất bại cuối và không có tác dụng phụ | Cao theo bảo đảm hợp đồng provider | Chốt `FAILED_FINAL` |
-| API server đã gửi request tới provider, không có response | Không đủ | `UNKNOWN` |
-| Provider query trả `processing/pending` | Chưa cuối | Tiếp tục đối soát có giới hạn |
-| Provider query trả 404 trong cửa sổ nhất quán cuối | Không đủ | Kiểm tra lại/đối chiếu bổ sung |
-| Log chỉ có timeout hoặc HTTP `504` | Không đủ | Không suy ra thành công/thất bại |
-| Provider query và webhook mâu thuẫn | Cần xác minh thứ tự/bằng chứng | Không ghi đè tùy tiện; có thể manual review |
+| Committed success record matching provider transaction reference | High when record and provider align | Finalize `SUCCEEDED` if not yet finalized |
+| Provider query confirms succeeded transaction by reference | High if provider is authoritative and lookup API reliable | Finalize `SUCCEEDED`, save reference |
+| Provider confirms terminal failure with zero side effects | High per provider contract guarantee | Finalize `FAILED_FINAL` |
+| API server sent request to provider, got no response | Insufficient | `UNKNOWN` |
+| Provider query returns `processing/pending` | Non-terminal | Continue bounded reconciliation |
+| Provider query returns 404 within eventual-consistency window | Insufficient | Recheck / run supplemental cross-check |
+| Logs show only timeout or HTTP `504` | Insufficient | Never infer success or failure |
+| Provider query and webhook contradict | Must verify order/evidence | Never overwrite arbitrarily; possibly manual review |
 
-**“Bằng chứng cao” phụ thuộc hợp đồng cụ thể của hệ thống nguồn.** Chẳng hạn, một provider có trạng thái `authorized` nhưng chưa `captured` không nên được coi là “đã thu tiền cuối cùng” nếu nghiệp vụ yêu cầu capture.
+**"High evidence" depends on the source system's exact contract.** For example, a provider reporting `authorized` rather than `captured` must not count as "final funds collected" if business rules require capture.
 
-### 9.1. Phân biệt trạng thái tài chính
+### 9.1. Distinguishing Financial States
 
-Với thanh toán, các trạng thái thường có thể gồm:
+For payments, typical states include:
 
-- `created`: có bản ghi ý định.
-- `authorized`: số tiền được ủy quyền/giữ theo quy trình.
-- `captured`: tiền đã được thu theo định nghĩa provider.
-- `settled`: hoàn tất đối soát/settlement theo chu kỳ.
-- `declined`: từ chối.
-- `refunded` hoặc `reversed`: hoàn/đảo giao dịch sau một trạng thái trước đó.
+- `created`: intent record exists.
+- `authorized`: amount authorized/held per flow.
+- `captured`: funds captured per provider definition.
+- `settled`: periodic settlement completed.
+- `declined`: rejected.
+- `refunded` or `reversed`: refunded/reversed following an earlier state.
 
-Không nên gộp tất cả thành `success=true`. Cần định nghĩa **điểm thành công nghiệp vụ** của chính API: tạo ý định, ủy quyền, capture hay quyết toán, vì mỗi mốc dẫn đến hành động tiếp theo khác nhau.
+Never collapse all of these into `success=true`. Define your API's exact **business success point** — intent creation, authorization, capture, or settlement — because each leads to different downstream actions.
 
-## 10. Phối hợp polling, webhook và đối soát định kỳ
+## 10. Coordinating Polling, Webhooks, and Periodic Reconciliation
 
-Ba cơ chế có vai trò khác nhau:
+The three mechanisms play complementary roles:
 
-| Cơ chế | Ưu điểm | Rủi ro/giới hạn |
+| Mechanism | Strengths | Risks/limits |
 |---|---|---|
-| **Polling** từ client tới status endpoint | Client chủ động, dễ triển khai và xử lý sau mất callback | Tốn request; có thể đọc trạng thái chưa cập nhật |
-| **Webhook/callback** từ provider tới backend | Thông báo nhanh khi provider thay đổi trạng thái | Có thể đến chậm, lặp, sai thứ tự hoặc bị mất |
-| **Reconciliation job** tại backend | Định kỳ tìm operation chưa chốt và đối chiếu nguồn sự thật | Cần quota, checkpoint và chiến lược tránh xử lý trùng |
+| **Polling** from client to status endpoint | Client-driven, simple, recovers after lost callbacks | Consumes requests; may read un-updated state |
+| **Webhook/callback** from provider to backend | Fast notification when provider state changes | Can arrive late, duplicate, out of order, or drop |
+| **Reconciliation job** on backend | Periodically sweeps unfinalized operations against truth sources | Needs quotas, checkpoints, and dedup against concurrent runs |
 
-Một hệ thống có thể kết hợp cả ba: webhook cập nhật nhanh, polling giúp client theo dõi, và reconciliation job xử lý những operation webhook bị thiếu hoặc callback không đủ thông tin.
+A system can combine all three: webhooks give fast updates, polling tracks progress for clients, and reconciliation jobs catch missed webhooks or incomplete callbacks.
 
-### 10.1. Webhook không phải bằng chứng đáng tin nếu chưa xác minh
+### 10.1. Webhooks Are Untrusted Until Verified
 
-Khi nhận webhook, backend cần:
+On receiving a webhook, the backend must:
 
-1. Xác thực chữ ký/HMAC, mTLS hoặc cơ chế bảo vệ mà provider công bố.
-2. Kiểm tra timestamp/nonce hoặc chính sách chống replay khi được hỗ trợ.
-3. Kiểm tra reference, merchant account, amount và currency so với operation nội bộ.
-4. Deduplicate event bằng ID ổn định và unique constraint tương ứng.
-5. Áp state transition hợp lệ; không đảo `SUCCEEDED` về `PROCESSING` vì callback cũ.
-6. Ghi trạng thái và outbox/audit trong transaction phù hợp.
-7. Trả response callback theo hướng dẫn provider để hạn chế retry không cần thiết.
+1. Verify signature/HMAC, mTLS, or provider-published auth mechanism.
+2. Check timestamps/nonces or anti-replay policies when supported.
+3. Validate reference, merchant account, amount, and currency against internal operation.
+4. Deduplicate events via stable IDs and unique constraints.
+5. Enforce valid state transitions; never regress `SUCCEEDED` to `PROCESSING` on late callbacks.
+6. Persist state and outbox/audits in an appropriate transaction.
+7. Respond to the callback per provider rules to avoid unnecessary retries.
 
-Không tin JSON webhook chỉ vì đến đúng endpoint hoặc chứa một `paymentId` có vẻ hợp lệ. **Webhook giả có thể khiến backend chốt sai kết quả nếu thiếu xác thực và kiểm tra nghiệp vụ.**
+Never trust webhook JSON solely because it hit the right endpoint or contained a plausible `paymentId`. **Spoofed webhooks can trick backends into finalizing wrong states if auth and business checks are missing.**
 
-### 10.2. Polling có hạn mức và backoff
+### 10.2. Bounded Polling with Backoff
 
-Một status endpoint có thể được gọi thường xuyên bởi nhiều client, vì vậy API cần công bố chu kỳ gợi ý và giới hạn tải. Ví dụ:
+Status endpoints can get hammered by clients, so APIs must publish recommended intervals and load limits. Example:
 
 ```text
-Lần tra cứu 1: sau 2 giây
-Lần tra cứu 2: sau 4 giây
-Lần tra cứu 3: sau 8 giây
-Các lần sau: 15–30 giây theo chính sách, có jitter
-Dừng tự động sau deadline; vẫn lưu operation ở trạng thái unresolved
+Lookup 1: after 2 seconds
+Lookup 2: after 4 seconds
+Lookup 3: after 8 seconds
+Subsequent: 15–30 seconds per policy, with jitter
+Stop auto-polling after deadline; keep operation in unresolved state
 ```
 
-Các con số chỉ là **minh họa**. Với thao tác tương tác, polling có thể có deadline ngắn; với batch/import, công việc có thể kéo dài nhiều phút hoặc giờ. Khi client dừng polling, server **không được tự coi nghiệp vụ đã hủy**.
+Numbers are **illustrative**. Interactive flows use short polling deadlines; batch/imports may span minutes or hours. When a client stops polling, the server **must never assume the business task was cancelled**.
 
-Nếu provider/gateway trả `429` hoặc `503` kèm `Retry-After`, tầng đối soát phải tôn trọng chính sách chờ và retry budget thay vì tạo bão truy vấn.
+If the provider/gateway returns `429` or `503` with `Retry-After`, reconciliation layers must honor wait guidance and retry budgets rather than causing a query storm.
 
-### 10.3. Tránh hai worker đối soát cùng một operation
+### 10.3. Prevent Two Workers from Reconciling the Same Operation
 
-Nhiều instance có thể cùng nhìn thấy `UNKNOWN`. Chúng cần một cơ chế phân quyền xử lý:
+Multiple instances may spot `UNKNOWN` together. Coordinate ownership:
 
-- Claim job bằng unique row/compare-and-swap/transaction hoặc lease có fencing khi cần.
-- Bảo toàn `operationId` và provider reference.
-- Cập nhật trạng thái với version để tránh lost update.
-- Cho phép phục hồi nếu worker chết giữa quá trình.
-- Không xóa record chưa xác minh chỉ vì lease hết hạn.
+- Claim jobs via unique rows/compare-and-swap/transactions or fenced leases when needed.
+- Preserve `operationId` and provider reference.
+- Update states with version checks to prevent lost updates.
+- Allow recovery if a worker dies mid-run.
+- Never delete unverified records simply because a lease expired.
 
-Hai worker cùng **chỉ đọc** trạng thái provider có thể gây thêm tải, nhưng hai worker cùng quyết định **thực thi lại side effect** có rủi ro nghiêm trọng hơn. Vì vậy thao tác “đối soát” cần tách rõ **tra cứu** và **khởi chạy lại**.
+Two workers **only reading** provider status merely add load, yet two workers deciding to **re-execute side effects** pose severe risk. Therefore "reconciliation" must cleanly separate **lookup** from **re-execution**.
 
-## 11. Không tự thực hiện lại khi kết quả vẫn chưa rõ
+## 11. Do Not Re-Execute When the Outcome Is Still Unclear
 
-Giả sử API không biết provider đã thu tiền chưa. Có ba lựa chọn:
+Suppose the API does not know whether the provider charged funds. Three choices exist:
 
-| Lựa chọn | Khi nào hợp lý? | Điều kiện an toàn |
+| Choice | When appropriate? | Safety conditions |
 |---|---|---|
-| **Đối soát bằng truy vấn** | Provider có API tìm giao dịch bằng reference | Dùng tham chiếu bền vững, xác minh amount/currency/account |
-| **Gửi lại cùng ý định có idempotency** | Provider hỗ trợ deduplication đúng scope/TTL và thao tác phù hợp | Dùng cùng key/reference, không đổi payload, hiểu contract provider |
-| **Dừng tự động, yêu cầu kiểm tra thủ công** | Không thể biết giao dịch đã xảy ra và provider không hỗ trợ an toàn | Không tự charge lại; cung cấp hồ sơ/bằng chứng cho đối soát |
+| **Reconcile via query** | Provider offers transaction lookup by reference | Use durable reference; verify amount/currency/account |
+| **Resend same intent with idempotency** | Provider supports deduplication with right scope/TTL and operation type | Keep same key/reference, immutable payload, understand provider contract |
+| **Stop automation, require manual review** | Cannot tell if transaction occurred and provider lacks safe guarantees | Never auto-recharge; supply records/evidence for review |
 
-**Không bao giờ dùng timeout làm lý do tự tạo một idempotency key mới cho cùng khoản thanh toán**. Đổi key có thể khiến provider xem đây là giao dịch hoàn toàn mới.
+**Never use a timeout as an excuse to mint a new idempotency key for the same payment.** Changing keys makes the provider treat it as a brand-new transaction.
 
-Tương tự, nếu hệ thống định kỳ quét `UNKNOWN` và tự gọi `POST /payments` một lần nữa bằng request mới, đó không còn là đối soát mà là **thực thi lại**; cần cơ sở nghiệp vụ và cơ chế chống trùng rất chặt.
+Likewise, if a periodic job scans `UNKNOWN` and fires a brand-new `POST /payments` request, that is **re-execution**, not reconciliation — demanding rigorous business justification and strict deduplication.
 
-### 11.1. Khi nào có thể kết luận chưa thực hiện?
+### 11.1. When Can You Conclude It Never Ran?
 
-Có thể sau khi đối chiếu, hệ thống chứng minh một operation **chưa được khởi chạy**, chẳng hạn:
+After investigation, a system might prove an operation **never started**, for example:
 
-- Ý định vẫn ở trạng thái bền vững `RECEIVED`.
-- Không có worker nào đã claim và không có side effect ngoài nào có thể được gọi trước khi trạng thái claim được commit.
-- Có cơ chế lease/transaction bảo đảm worker cũ không còn quyền thực thi.
-- Trạng thái nguồn đủ nhất quán để loại bỏ khả năng thao tác “đang tới” hoặc callback muộn.
+- Intent remains durably in `RECEIVED`.
+- No worker ever claimed it and no external call can run before committing the claim state.
+- Lease/transaction guarantees ensure no stale worker still holds execution rights.
+- Source state is consistent enough to rule out in-flight calls or late callbacks.
 
-Chỉ khi các điều kiện cần thiết được chứng minh và hợp đồng cho phép, hệ thống mới cân nhắc retry có kiểm soát. Một câu `SELECT status='received'` đơn lẻ thường không đủ để chứng minh chưa có side effect nếu code có cửa sổ ghi trạng thái sai thứ tự.
+Only when all necessary preconditions are proven and the contract permits may controlled retries proceed. A lone `SELECT status='received'` is rarely enough to prove zero side effects if code has out-of-order state-write windows.
 
-## 12. Mô hình DB và thuật toán đối soát minh họa
+## 12. Illustrative DB Schema and Reconciliation Algorithm
 
-Bảng operation có thể lưu:
+An operations table might store:
 
 ```sql
 CREATE TABLE payment_operations (
@@ -509,9 +509,9 @@ CREATE TABLE payment_operations (
 );
 ```
 
-Đây là SQL minh họa cho một phạm vi operation cố định. Trong hệ thống có nhiều client application hoặc nhiều loại operation, **unique key phải phản ánh đúng namespace** của hợp đồng; không áp bộ unique minh họa như tiêu chuẩn cho mọi nền tảng.
+This SQL illustrates one fixed operation scope. In systems with multiple client apps or operation types, **unique keys must reflect the contract's true namespace**; never copy illustrative unique keys blindly across platforms.
 
-Một record có thể ở trạng thái:
+A record in flight might look like:
 
 ```json
 {
@@ -526,16 +526,16 @@ Một record có thể ở trạng thái:
 }
 ```
 
-Những trường như `tenantId`, provider reference hoặc metadata nội bộ **không nhất thiết được trả hết** trong public status response.
+Fields like `tenantId`, provider reference, or internal metadata **do not all belong** in public status responses.
 
-### 12.1. Mã giả xử lý UNKNOWN
+### 12.1. Pseudocode for Handling UNKNOWN
 
 ```javascript
 async function reconcilePayment(operationId) {
   const op = await operationStore.getForReconciliation(operationId);
   if (!op || isTerminal(op.state)) return;
 
-  // Chỉ tra cứu bằng reference đã lưu từ ý định đầu tiên.
+  // Query solely using the reference persisted from the initial intent.
   const result = await provider.lookupByReference({
     reference: op.providerReference,
     merchantAccount: trustedMerchantAccount(op.tenantId)
@@ -562,7 +562,7 @@ async function reconcilePayment(operationId) {
     return;
   }
 
-  // Pending / lookup timeout / inconclusive: không tạo charge mới.
+  // Pending / lookup timeout / inconclusive: never create a new charge.
   await operationStore.markReconcilingIfVersionMatches({
     id: op.operationId,
     expectedVersion: op.version,
@@ -572,11 +572,11 @@ async function reconcilePayment(operationId) {
 }
 ```
 
-Mã này là **pseudocode**: `provider.lookupByReference`, `finalizeIfVersionMatches` và các hàm khác phải được hiện thực theo API/DB thực tế. Cần bổ sung xử lý provider error, webhook đến đồng thời, transaction/audit và quyền quản lý job. Nếu provider trả trạng thái mơ hồ hoặc dữ liệu không khớp amount/account, **không chốt tùy tiện**.
+This is **pseudocode**: `provider.lookupByReference`, `finalizeIfVersionMatches`, and helpers must be built for real APIs/DBs. Add provider error handling, concurrent webhook handling, transactions/audits, and job permissions. If the provider returns ambiguous states or mismatched amount/account, **never finalize arbitrarily**.
 
-### 12.2. Chuyển trạng thái bằng compare-and-swap
+### 12.2. State Transitions via Compare-and-Swap
 
-Giả sử webhook đã chốt `SUCCEEDED` khi job đối soát còn đang chạy. Job không nên ghi đè kết quả bằng một bản đọc cũ. Một cập nhật có điều kiện theo version và state có thể giúp:
+Suppose a webhook finalized `SUCCEEDED` while the reconciliation job was running. The job must not overwrite the outcome with stale data. A conditional update checking version and state prevents this:
 
 ```sql
 UPDATE payment_operations
@@ -589,131 +589,131 @@ WHERE operation_id = :operation_id
   AND state IN ('PROCESSING', 'UNKNOWN', 'RECONCILING');
 ```
 
-Nếu không cập nhật dòng nào, worker phải đọc lại trạng thái và quyết định theo dữ liệu mới, không cố ghi đè bằng update vô điều kiện.
+If zero rows update, the worker re-reads state and acts on the latest facts rather than issuing an unconditional overwrite.
 
-Việc chuyển trạng thái này chỉ là **phần cập nhật cục bộ**; nếu cần phát sự kiện `PaymentCaptured`, nên dùng outbox trong cùng transaction để không phát event mà thiếu record trạng thái hoặc ngược lại.
+This state update is only the **local mutation**; if emitting a `PaymentCaptured` event is needed, write to an outbox in the same transaction so events never fire without persisted state or vice versa.
 
-## 13. Webhook và polling có thể chạy đua
+## 13. Webhooks and Polling Can Race
 
-Ví dụ:
-
-```text
-T0: Job query provider -> nhận "pending"
-T1: Provider gửi webhook "captured"
-T2: API lưu state=SUCCEEDED
-T3: Job của T0 cố ghi lại state=RECONCILING
-```
-
-Nếu code ở T3 dùng update không có điều kiện, trạng thái đã thành công bị ghi lùi. Cần:
-
-- Deduplicate webhook bằng event ID/provider reference.
-- Kiểm tra state transition và version khi commit.
-- Không để quan sát cũ ghi đè quyết định mới.
-- Khi hai bằng chứng **mâu thuẫn thực chất**, lưu sự kiện và đưa vào đối soát; không chỉ chọn dữ liệu đến cuối.
-- Tránh dùng timestamp từ client hoặc máy cục bộ thiếu bảo đảm làm nguồn duy nhất để xác định thứ tự giao dịch.
-
-Một webhook `captured` hợp lệ không nhất thiết có nghĩa tất cả các bước nghiệp vụ khác hoàn tất: cập nhật order, gửi email hoặc cấp quyền sử dụng vẫn có thể đang chờ. Cần phân tách **kết quả thanh toán** và **tiến độ workflow tổng**.
-
-## 14. Đối soát nhiều bước khi có thành công một phần
-
-Giả sử workflow:
+Example:
 
 ```text
-1. Tạo order     → SUCCEEDED
-2. Giữ tồn kho   → SUCCEEDED
-3. Thu tiền      → UNKNOWN
-4. Gửi email     → NOT_STARTED
+T0: Job queries provider -> gets "pending"
+T1: Provider sends webhook "captured"
+T2: API persists state=SUCCEEDED
+T3: T0's job tries writing state=RECONCILING
 ```
 
-Không thể gọi toàn bộ workflow là “thất bại” chỉ vì một bước timeout. Trạng thái tổng nên phản ánh **phần nào đã hoàn tất và phần nào còn chưa chắc chắn**.
+If T3 uses an unconditional update, the succeeded state gets overwritten backward. Require:
 
-| Bước | Trạng thái hiện tại | Hành động tiếp theo |
+- Webhook deduplication by event ID/provider reference.
+- State transition and version checks on commit.
+- Never letting stale observations overwrite newer determinations.
+- When two pieces of evidence **substantively contradict**, log both and escalate to reconciliation rather than picking whichever arrived last.
+- Avoid using untrusted client or uncalibrated local machine timestamps as the sole source of transaction ordering.
+
+A valid `captured` webhook does not automatically mean all downstream workflow steps finished: order updates, emails, or entitlement grants may still be pending. Separate **payment outcome** from **overall workflow progress**.
+
+## 14. Multi-Step Reconciliation with Partial Success
+
+Suppose a workflow runs:
+
+```text
+1. Create order     → SUCCEEDED
+2. Hold inventory   → SUCCEEDED
+3. Capture payment  → UNKNOWN
+4. Send email       → NOT_STARTED
+```
+
+You cannot mark the whole workflow "failed" merely because step 3 timed out. Overall status should reflect **what completed and what remains uncertain**.
+
+| Step | Current state | Next action |
 |---|---|---|
-| Order | Đã tạo | Không tạo đơn mới khi retry |
-| Inventory | Đã giữ | Theo dõi thời hạn reservation, tránh giữ hai lần |
-| Payment | Unknown | Tra cứu provider/reference trước |
-| Email | Chưa bắt đầu | Chờ kết quả thanh toán được xác minh |
+| Order | Created | Do not create a new order on retry |
+| Inventory | Held | Track hold TTL, avoid reserving twice |
+| Payment | Unknown | Look up provider/reference first |
+| Email | Not started | Wait for verified payment outcome |
 
-Nếu cuối cùng thanh toán thất bại, hệ thống có thể cần **bù trừ** như hủy reservation hoặc chuyển đơn về trạng thái chờ thanh toán. Đây là mô hình saga/workflow có hành động bù, **không phải rollback nguyên tử xuyên nhiều dịch vụ**.
+If payment eventually fails, the system may need **compensation** such as releasing the reservation or moving the order to awaiting payment. That is a saga/workflow with compensating actions, **not an atomic cross-service rollback**.
 
-Nếu thanh toán đã thành công nhưng cập nhật order thất bại, không gọi thu tiền lần nữa; cần **hoàn tất bước cập nhật order** bằng message/event có thể phát lại an toàn hoặc đối soát.
+If payment succeeded while updating the order failed, never charge again; **complete the order update** via safely replayable messages/events or reconciliation.
 
-### 14.1. Compensation không thể xóa lịch sử tác dụng
+### 14.1. Compensation Does Not Erase Effect History
 
-Hoàn tiền là một giao dịch mới, không làm việc thu tiền ban đầu “chưa từng xảy ra”. Gửi email đính chính không xóa email đã gửi. Do đó hệ thống nên lưu **lịch sử sự kiện và trạng thái chuyển tiếp**, tránh sửa record thành “failed” rồi xóa dấu vết các side effect đã xảy ra.
+A refund is a new transaction; it does not make the initial charge "never have happened." Sending a correction email does not delete the sent email. Systems should persist **event history and forward state transitions**, avoiding mutating records to "failed" and erasing traces of real side effects.
 
-Với nghiệp vụ tài chính, cần cân nhắc sổ cái, tham chiếu giao dịch, phân quyền phê duyệt hoàn tiền và audit.
+For financial workflows, account for ledgers, transaction references, refund approval permissions, and auditing.
 
-## 15. Xử lý trạng thái quá lâu và kiểm tra thủ công
+## 15. Handling Prolonged Unknown States and Manual Review
 
-Không phải mọi sự cố đều có thể giải quyết tự động. Có thể thiếu API tra cứu provider, provider trả trạng thái mâu thuẫn hoặc đã hết thời hạn truy vấn lịch sử.
+Not every incident resolves automatically. A provider lookup API might be missing, return conflicting states, or exceed history retention windows.
 
-Khi quá trình đối soát không thể kết luận trong ngân sách cho phép:
+When automated reconciliation cannot conclude within budget:
 
-1. Giữ trạng thái `MANUAL_REVIEW` hoặc `UNRESOLVED`, không tự đổi thành `FAILED_FINAL`.
-2. Ghi lý do, thời điểm, số lần thử, reference, bằng chứng đã thu thập và các bước đã chạy — **không lưu credentials hay dữ liệu bí mật không cần thiết**.
-3. Thông báo kênh vận hành hoặc bảng công việc có quyền phù hợp.
-4. Cho phép người có thẩm quyền xem kết quả từ provider/ledger và xác nhận trạng thái với bằng chứng.
-5. Ghi audit người thực hiện, thời điểm, quyết định và nguồn bằng chứng.
-6. Chỉ tạo bù trừ/hoàn tiền hoặc thực thi lại theo một workflow được phê duyệt và có idempotency riêng.
+1. Keep state in `MANUAL_REVIEW` or `UNRESOLVED`, never auto-flipping to `FAILED_FINAL`.
+2. Record reason, timestamps, attempt counts, references, collected evidence, and executed steps — **without storing unnecessary credentials or secrets**.
+3. Alert operational channels or an access-controlled review queue.
+4. Allow authorized operators to inspect provider/ledger records and confirm state with documented evidence.
+5. Audit operator identity, timestamp, decision, and evidence source.
+6. Run refunds/compensation or re-execution only through approved workflows with separate idempotency.
 
-**Hết timeout, hết polling budget hoặc hết TTL không phải bằng chứng thất bại.** Mục tiêu là giữ hệ thống ở trạng thái đúng và có thể điều tra, thay vì hiển thị một kết luận chắc chắn nhưng sai.
+**Expiring timeouts, polling budgets, or TTLs are not proof of failure.** The goal is keeping the system truthful and investigable rather than showing a confident but wrong conclusion.
 
-### 15.1. Thời hạn lưu operation khác thời hạn giữ idempotency key
+### 15.1. Operation Retention Differs from Idempotency Key Retention
 
-Một idempotency record có thể được lưu 24 giờ theo chính sách minh họa, trong khi payment/ledger cần tra cứu lâu hơn. Nếu operation chưa được chốt, việc xóa mọi tham chiếu khi TTL hết có thể khiến đối soát không thể thực hiện.
+An idempotency record may expire in 24 hours per illustrative policy, while payment/ledger records need much longer lookup windows. If an operation remains unfinalized, deleting all references when key TTL expires can make reconciliation impossible.
 
-Nên phân biệt:
+Distinguish:
 
-- **Deduplication retention:** khoảng thời gian khóa được dùng để nhận diện retry.
-- **Operation status retention:** thời gian client được tra cứu tiến độ/kết quả.
-- **Business record retention:** thời gian lưu giao dịch và audit theo yêu cầu nghiệp vụ/pháp lý.
-- **Unresolved retention:** chính sách giữ bằng chứng cho operation chưa rõ, có thể cần dài hơn TTL bình thường.
+- **Deduplication retention:** how long keys recognize retries.
+- **Operation status retention:** how long clients can query progress/outcomes.
+- **Business record retention:** how long transactions and audits stay per business/legal rules.
+- **Unresolved retention:** evidence retention for unclear operations, often longer than standard TTLs.
 
-Các mốc cụ thể phải được công bố và phù hợp với nghĩa vụ bảo mật/quyền riêng tư. **Không tự đặt thời hạn lưu dữ liệu nhạy cảm dài vô hạn chỉ để dễ debug.**
+Specific windows must be published and comply with security/privacy duties. **Never keep sensitive data indefinitely merely for debugging convenience.**
 
-## 16. Khi nào nên cho client gửi lại POST?
+## 16. When Should Clients Resend a POST?
 
-Nếu API hỗ trợ idempotency và client không biết kết quả, có thể gửi lại **cùng key, cùng nội dung nghiệp vụ** để server:
+If the API supports idempotency and the client does not know the outcome, it can resend **the same key and same business payload** so the server can:
 
-- Phát lại kết quả đã chốt.
-- Trả trạng thái đang xử lý hoặc `409` theo hợp đồng.
-- Trả endpoint/job ID để client theo dõi.
-- Từ chối mismatch nếu payload không còn là cùng ý định.
+- Replay the finalized result.
+- Return an in-progress status or `409` per contract.
+- Return an endpoint/job ID for client tracking.
+- Reject a mismatch if the payload no longer represents the same intent.
 
-Nhưng chỉ an toàn nếu server thực sự có **atomic claim**, fingerprint, trạng thái bền vững và bảo vệ side effect ở những nơi cần thiết. Việc client tự thêm `Idempotency-Key` vào một API chưa hỗ trợ không tạo được lũy đẳng.
+Yet this is safe only if the server truly enforces **atomic claims**, fingerprinting, durable state, and downstream side-effect protection. Adding `Idempotency-Key` on the client against an API that ignores it creates zero idempotency.
 
-Với thao tác thanh toán, thường nên ưu tiên **GET trạng thái hoặc đối soát provider** nếu outcome vẫn không chắc và API chưa đảm bảo deduplication trên toàn tuyến.
+For payments, prefer **status GETs or provider reconciliation** when outcomes are uncertain and end-to-end deduplication is unproven.
 
-| Tình huống | Có nên gửi lại POST? |
+| Situation | Should client resend POST? |
 |---|---|
-| Request đầu chắc chắn chưa được tiếp nhận, theo bảo đảm tin cậy | Có thể theo chính sách |
-| Operation đang processing | Thường không cần tạo mới; dùng status endpoint hoặc cùng key theo hợp đồng |
-| Operation đã succeeded | Không tạo mới; sử dụng kết quả đã chốt |
-| Operation failed_final, người dùng muốn thử thanh toán mới | Là **ý định mới**, sau khi workflow cho phép |
-| Operation unknown, provider không có idempotency/tra cứu đáng tin | **Không tự gửi lại** |
-| Operation unknown, provider hỗ trợ deduplication theo cùng reference/key và TTL còn hiệu lực | Có thể theo hợp đồng provider/API, nhưng vẫn cần kiểm soát trạng thái |
-| Idempotency TTL hết, kết quả vẫn không rõ | Đối soát/kiểm tra thủ công trước; không coi là request mới vô hại |
+| First request definitely never reached intake, per reliable guarantee | Possibly per policy |
+| Operation currently processing | Usually no new creation needed; use status endpoint or same key per contract |
+| Operation already succeeded | Never create anew; use finalized result |
+| Operation `failed_final`, user wants a fresh payment attempt | Treated as a **new intent**, if workflow permits |
+| Operation unknown, provider lacks reliable idempotency/lookup | **Never auto-resend** |
+| Operation unknown, provider supports deduplication by same reference/key within active TTL | Possible per provider/API contract, still monitor state |
+| Idempotency TTL expired while outcome still unknown | Reconcile/manually inspect first; never treat as a harmless fresh request |
 
-Không dùng quy tắc “timeout hơn 10 giây nghĩa là chưa xử lý” nếu không có bằng chứng giao dịch và bảo đảm hệ thống đi kèm.
+Never apply rules like "timed out past 10 seconds means unprocessed" without transactional evidence and system guarantees.
 
-## 17. HTTP status và lỗi khi đối soát
+## 17. HTTP Statuses and Errors During Reconciliation
 
-| HTTP response | Ý nghĩa trao đổi HTTP | Điều client nên hiểu |
+| HTTP response | HTTP transport meaning | What clients should understand |
 |---|---|---|
-| `202 Accepted` khi tạo operation | Đã chấp nhận để xử lý | Chưa có kết quả cuối, theo dõi status |
-| `201 Created` khi tạo xong tài nguyên | Đã tạo theo contract | Có thể dùng resource ID; nếu response mất vẫn cần lookup |
-| `200 OK` của GET status | Đọc trạng thái thành công | Xem `status` nghiệp vụ trong body |
-| `404 Not Found` của GET status | Không tìm thấy/không công bố tài nguyên tại endpoint | Không mặc định chứng minh nghiệp vụ chưa xảy ra |
-| `409 Conflict` của POST trùng đang chạy | Xung đột với trạng thái thực thi hiện tại theo API | Giữ cùng key; chờ/poll thay vì tạo key mới |
-| `422 Unprocessable Content` do key mismatch | Khóa gắn với payload khác | Không retry bằng payload mới trong cùng intent |
-| `429 Too Many Requests` | Quá tần suất/quota | Giảm polling, tuân thủ backoff/Retry-After |
-| `500`, `502`, `503`, `504` | Lỗi server/gateway hoặc không sẵn sàng | Chưa xác định nghiệp vụ đã commit hay chưa |
-| `401 Unauthorized`, `403 Forbidden` | Vấn đề xác thực/phân quyền | Không tiết lộ trạng thái/đối soát ngoài quyền |
+| `202 Accepted` on operation create | Accepted for processing | No final outcome yet; track status |
+| `201 Created` on resource finish | Created per contract | Can use resource ID; if response lost, still needs lookup |
+| `200 OK` on status GET | Status read succeeded | Read business `status` inside body |
+| `404 Not Found` on status GET | Resource not found/not disclosed at endpoint | Does not automatically prove business action never ran |
+| `409 Conflict` on duplicate in-flight POST | Conflicts with current execution state per API | Keep same key; wait/poll instead of minting new key |
+| `422 Unprocessable Content` on key mismatch | Key bound to a different payload | Never retry with new payload under same intent |
+| `429 Too Many Requests` | Exceeded rate/quota | Slow polling, honor backoff/Retry-After |
+| `500`, `502`, `503`, `504` | Server/gateway error or unavailability | Undetermined whether business action committed |
+| `401 Unauthorized`, `403 Forbidden` | Authentication/authorization issue | Never disclose unauthorized state/reconciliation |
 
-Một số API chọn `200` với `status: "unknown"` trên GET; số khác dùng một response khác có chủ đích. Điều quan trọng là **hợp đồng nhất quán**, không ép client đoán trạng thái nghiệp vụ chỉ từ HTTP status.
+Some APIs return `200` with `status: "unknown"` on GET; others design different responses purposefully. What matters is a **consistent contract**, never forcing clients to guess business state from HTTP status alone.
 
-### 17.1. Ví dụ thông báo khi chưa thể xác minh
+### 17.1. Example Notice When Outcome Cannot Yet Be Verified
 
 ```http
 HTTP/1.1 200 OK
@@ -723,197 +723,197 @@ Cache-Control: no-store
 {
   "operationId": "op_7AD",
   "status": "unknown",
-  "message": "Chưa thể xác minh kết quả. Không khởi tạo giao dịch mới.",
+  "message": "Unable to verify outcome yet. Do not initiate a new transaction.",
   "nextAction": "poll_status",
   "retryAfterSeconds": 10
 }
 ```
 
-Đây là mô hình response do API tự định nghĩa. Nếu việc tra cứu thất bại vì service trạng thái tạm ngưng, server có thể trả `503` kèm Problem Details; **lỗi của truy vấn trạng thái** không làm thay đổi kết quả đã xảy ra tại provider.
+This is a custom API response model. If lookup fails because the status service is down, the server may return `503` with Problem Details; **a failure of the status query** never alters what already occurred at the provider.
 
-## 18. Bảo mật trong quá trình đối soát
+## 18. Security During Reconciliation
 
-Một endpoint tra cứu trạng thái có thể tiết lộ sự tồn tại của thanh toán, số tiền, danh tính người trả hoặc tài nguyên khác tenant. Cần:
+A status lookup endpoint can reveal payment existence, amounts, payer identities, or cross-tenant resources. Ensure:
 
-- Xác thực caller và kiểm tra quyền theo tenant, order và operation.
-- Không dùng `clientOperationId` hoặc `Idempotency-Key` như **bearer token** cho phép xem dữ liệu.
-- Đánh giá khả năng đoán ID, rate limit và chống enumeration.
-- Không trả provider credentials, full transaction payload hoặc thông tin bí mật trong JSON lỗi.
-- Che thông tin tài chính/cá nhân theo quyền; một status chung có thể đủ cho một số vai trò.
-- Không ghi token, payment details nhạy cảm hay response provider thô vào log/tracing.
-- Dùng TLS được xác minh giữa client, API, provider và các dịch vụ nội bộ phù hợp.
-- Bảo vệ webhook bằng chữ ký và policy truy cập.
-- Với operation riêng tư, cân nhắc `Cache-Control: no-store`, tránh shared cache trả dữ liệu người khác.
+- Authenticate callers and verify authorization by tenant, order, and operation.
+- Never treat `clientOperationId` or `Idempotency-Key` as a **bearer token** granting access.
+- Guard against ID guessing, enforce rate limits, and prevent enumeration.
+- Never include provider credentials, full transaction payloads, or secrets in error JSON.
+- Mask financial/personal details by role; a coarse status may suffice for certain roles.
+- Never log tokens, sensitive payment data, or raw provider responses into logs/traces.
+- Enforce verified TLS between client, API, provider, and internal services.
+- Protect webhooks with signature verification and access policies.
+- For private operations, consider `Cache-Control: no-store` so shared caches never leak data across callers.
 
-Có thể dùng một `requestId` cho từng lượt truy vấn, một `operationId` cho toàn bộ ý định và một `providerReference` trong log nội bộ được bảo vệ. Mỗi loại phục vụ mục đích khác nhau; không cần công bố tất cả cho caller.
+Use `requestId` per lookup call, `operationId` for the whole intent, and `providerReference` in protected internal logs. Each serves a distinct role; not all need exposure to callers.
 
-## 19. Độ tin cậy và chi phí vận hành của reconciliation
+## 19. Reliability and Operational Cost of Reconciliation
 
-Đối soát không được trở thành nguyên nhân gây sự cố mới. Nếu 100.000 giao dịch `UNKNOWN` cùng xuất hiện sau khi provider gián đoạn, worker phải có giới hạn tải:
+Reconciliation must never cause a new outage. If 100,000 `UNKNOWN` transactions pile up after a provider outage, workers need load controls:
 
-- Backoff với jitter và hỗ trợ `Retry-After`/quota provider.
-- Hạn mức số operation đang đối soát đồng thời.
-- Tách ưu tiên giữa giao dịch mới và giao dịch cần tra cứu.
-- Checkpoint và queue bền vững để phục hồi sau crash.
-- Retry budget theo operation và theo provider.
-- Cảnh báo backlog/tuổi của operation chưa chốt.
-- Circuit breaker khi provider liên tục không đáp ứng, nhưng không làm mất reference chưa xử lý.
+- Backoff with jitter plus `Retry-After`/provider quota compliance.
+- Concurrency limits on simultaneous reconciliations.
+- Priority separation between live transactions and lookup sweeps.
+- Checkpoints and durable queues for crash recovery.
+- Retry budgets per operation and per provider.
+- Alerts on backlog depth and age of unfinalized operations.
+- Circuit breakers when providers remain unreachable, without dropping pending references.
 
-Một trạng thái `MANUAL_REVIEW` có thể được chuyển đến hàng đợi vận hành, còn `PROCESSING`/`RECONCILING` vẫn có thể được cập nhật bằng webhook. Quy trình phải tránh “đóng” một record theo kết luận không chắc chỉ để giảm số lượng unresolved trên dashboard.
+`MANUAL_REVIEW` entries route to operational queues, while `PROCESSING`/`RECONCILING` can still update via webhooks. Processes must avoid "closing" uncertain records just to clear unresolved counts on dashboards.
 
-### 19.1. Các chỉ số cần theo dõi
+### 19.1. Metrics to Monitor
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Số operation đang `UNKNOWN/RECONCILING` | Phát hiện tắc nghẽn hoặc lỗi kết nối |
-| Tuổi lớn nhất và các phân vị thời gian unresolved | Đo tác động người dùng và vận hành |
-| Tỷ lệ unknown chuyển thành succeeded/failed_final | Đánh giá hiệu quả đối soát |
-| Số callback đến muộn, trùng, sai thứ tự | Kiểm soát race và chất lượng provider |
-| Số provider lookup, retry, 429/503 | Tránh khuếch đại tải |
-| Số payment/business reference trùng | Phát hiện nguy cơ side effect trùng |
-| Số operation cần manual review và thời gian giải quyết | Đánh giá khả năng phục hồi thủ công |
-| Số trường hợp ledger và trạng thái nội bộ không khớp | Phát hiện lệch sổ |
-| Số operation tạo ra nhiều provider transaction | Cảnh báo lỗi nghiêm trọng cần điều tra |
+| Count of `UNKNOWN/RECONCILING` operations | Detect bottlenecks or connectivity faults |
+| Max age and percentiles of unresolved time | Measure user and operational impact |
+| Conversion rate of unknown → succeeded/failed_final | Measure reconciliation effectiveness |
+| Late, duplicate, out-of-order callbacks | Monitor races and provider behavior |
+| Provider lookup volume, retries, 429/503s | Prevent lookup load amplification |
+| Duplicate payment/business reference count | Catch duplicate side-effect risks |
+| Manual review queue size and resolution time | Track manual recovery capacity |
+| Ledger vs. internal state discrepancies | Detect accounting drift |
+| Operations producing multiple provider transactions | Alert on critical bug needing investigation |
 
-Log có cấu trúc nên chứa correlation IDs, state transition và mã kết quả, **không ghi nguyên token hay số liệu bí mật không cần thiết**.
+Structured logs should include correlation IDs, state transitions, and outcome codes, **never raw tokens or unnecessary secrets**.
 
-## 20. Kiểm thử timeout và đối soát từ nhiều góc nhìn
+## 20. Testing Timeouts and Reconciliation from Multiple Angles
 
-Chỉ thử “client nhận `504`” không đủ. Phải xác minh trạng thái nội bộ và hệ thống ngoài **sau từng điểm ngắt**.
+Testing only "client receives `504`" is inadequate. Verify internal and external states **after every breakpoint**.
 
-| Ca kiểm thử | Cách gây tình huống | Bất biến cần kiểm chứng |
+| Test case | How to trigger | Invariant to verify |
 |---|---|---|
-| Mất kết nối trước khi server nhận request | Chặn kết nối ở edge | Không suy ra đã tiếp nhận; tra cứu theo contract |
-| Timeout sau khi operation record commit | Làm mất response `202` | Client vẫn lookup bằng `clientOperationId` |
-| Timeout sau khi business DB commit | Ngắt response `201` | Lookup tìm đúng order/payment; không tạo trùng |
-| Provider thành công, response mất | Giả lập provider charge rồi timeout | Operation UNKNOWN → đối soát SUCCEEDED, không charge lại |
-| Provider từ chối cuối | Trả declined có thẩm quyền | Chốt FAILED_FINAL, không treo mãi |
-| Provider trả pending lâu | Mô phỏng giao dịch bất đồng bộ | Không kết luận failed chỉ vì đợi lâu |
-| Provider trả 404 tạm | Có delay indexing | Không gửi giao dịch mới dựa riêng vào 404 |
-| Provider không có lookup | Outcome unknown | Manual review, không auto-recharge |
-| Crash trước side effect | Dừng worker sau durable claim | Phục hồi an toàn theo trạng thái |
-| Crash sau side effect trước ghi DB | Dừng worker đúng cửa sổ | Dùng provider reference/idempotency để phục hồi |
-| Webhook đến trước polling | Callback chốt trạng thái | Poll không ghi đè kết quả cuối |
-| Webhook trùng | Gửi event ID giống nhau nhiều lần | Không phát side effect/event nghiệp vụ trùng |
-| Webhook sai thứ tự | `succeeded` rồi `processing` | Không hạ trạng thái đã chốt |
-| Webhook giả | Chữ ký/merchant sai | Bị từ chối, không thay trạng thái |
-| Hai worker cùng đối soát | Gây race trên cùng operation | Update có version/claim; không ghi đè |
-| Replica chậm | Read-after-write chưa thấy record | Client không xem 404 là kết luận thất bại |
-| TTL idempotency hết | Operation chưa rõ | Không xóa bằng chứng hoặc tự thực hiện lại |
-| Timeout polling client | Không nhận GET status response | Retry GET có hạn mức; không tạo POST mới |
-| Status 200 nhưng failed_final | GET trả trạng thái cuối thất bại | Client không đánh dấu thanh toán thành công |
-| Partial workflow | Đơn và tồn kho xong, payment unknown | Không tạo lại đơn/giữ tồn kho |
-| Compensation | Payment failed, cần hủy reservation | Hành động bù được ghi audit và không lặp trái phép |
-| Quyền bị thu hồi | Caller retry GET status sau revoke | Không lộ dữ liệu đã bảo vệ |
-| Lệch provider amount | Provider trả amount/currency khác | Không chốt thành công tự động |
-| Quá tải provider | Lookup trả 429/503 | Backoff, circuit breaker và quota đúng |
-| Nhiều thao tác cùng order | Hai operation khác nhau tranh trạng thái | Business constraint và concurrency control đúng |
+| Disconnect before server receives request | Block connection at edge | Do not assume accepted; look up per contract |
+| Timeout after operation record commits | Drop `202` response | Client still looks up via `clientOperationId` |
+| Timeout after business DB commits | Cut `201` response | Lookup finds exact order/payment; zero duplicates |
+| Provider succeeds, response lost | Simulate provider charge then timeout | Operation UNKNOWN → reconciles SUCCEEDED, no recharge |
+| Provider terminally declines | Authoritative declined response | Finalizes FAILED_FINAL, does not hang forever |
+| Provider stays pending long | Simulate slow async transaction | Never marked failed solely from waiting |
+| Provider returns temporary 404 | Indexing delay | Never sends new charge based solely on 404 |
+| Provider has no lookup API | Outcome unknown | Routes to manual review, no auto-recharge |
+| Crash before side effect | Stop worker after durable claim | Safe state recovery |
+| Crash after side effect before DB write | Stop worker in that exact window | Recovers via provider reference/idempotency |
+| Webhook arrives before polling | Callback finalizes state | Polling never overwrites terminal outcome |
+| Duplicate webhook | Send same event ID multiple times | Zero duplicate side effects or business events |
+| Out-of-order webhooks | `succeeded` then `processing` | Never downgrades finalized state |
+| Spoofed webhook | Bad signature/merchant | Rejected, zero state mutation |
+| Two reconciliation workers race | Concurrent execution on same operation | Versioned/claimed updates; zero overwrites |
+| Lagging replica | Read-after-write misses record | Client does not treat 404 as failure proof |
+| Idempotency TTL expires | Operation still unclear | Does not delete evidence or blindly re-execute |
+| Client poll timeout | Missed GET status response | Bounded GET retry; never creates new POST |
+| Status 200 with `failed_final` | GET returns terminal failure | Client does not mark payment succeeded |
+| Partial workflow | Order and stock done, payment unknown | Never recreates order/stock hold |
+| Compensation | Payment failed, must release hold | Compensation audited and never repeats illegally |
+| Revoked permissions | Caller retries status GET post-revoke | Never leaks protected data |
+| Provider amount mismatch | Provider returns different amount/currency | Never auto-finalizes succeeded |
+| Provider overload | Lookup returns 429/503 | Proper backoff, circuit breaker, and quotas |
+| Multiple ops on same order | Two operations race for order state | Business constraints and concurrency control hold |
 
-### 20.1. Kiểm tra hậu quả thực tế
+### 20.1. Checking Actual Consequences
 
-Sau test, cần đối soát:
+After tests, verify:
 
-1. Có bao nhiêu business object được tạo?
-2. Provider có bao nhiêu giao dịch thực tế cho cùng ý định?
-3. Ledger nội bộ và provider khớp amount, currency, reference không?
-4. Có reservation hoặc email/event nào bị lặp?
-5. Mọi operation UNKNOWN có đường phục hồi hoặc manual review không?
-6. Có callback nào ghi lùi trạng thái cuối không?
-7. Client có nhận được chỉ dẫn không khởi tạo thao tác mới khi chưa rõ kết quả không?
+1. How many business objects were created?
+2. How many real provider transactions exist for the same intent?
+3. Do internal ledgers and providers match on amount, currency, and reference?
+4. Were any reservations or emails/events duplicated?
+5. Does every UNKNOWN operation have a recovery path or manual review?
+6. Did any callback regress a terminal state?
+7. Did clients receive clear guidance not to start a new operation while outcome is unclear?
 
-Một hệ thống chỉ trả response “đẹp” nhưng tồn tại hai khoản thu tiền vẫn **không đạt yêu cầu độ tin cậy**.
+A system returning "clean" responses while holding two charges **still fails reliability**.
 
-## 21. Những nhầm lẫn cần tránh
+## 21. Misconceptions to Avoid
 
-**“Timeout nghĩa là request thất bại.”** Sai: chỉ biết chưa nhận response đủ điều kiện. Server có thể đã commit.
+**"Timeout means the request failed."** Wrong: it only means a qualifying response was not received. The server may have committed.
 
-**“Nhận 504 từ gateway tức provider chưa xử lý.”** Sai: gateway có thể timeout sau khi upstream đã thực hiện side effect.
+**"Getting 504 from gateway means provider did not process."** Wrong: the gateway can time out after upstream committed side effects.
 
-**“Không tìm thấy payment trong DB nội bộ nghĩa là chưa thu tiền.”** Sai nếu provider có thể đã xử lý mà nội bộ chưa ghi kết quả.
+**"No payment in internal DB means not charged."** Wrong if the provider processed it before internal persistence recorded it.
 
-**“404 từ status endpoint luôn chứng minh giao dịch chưa từng tồn tại.”** Sai khi có eventual consistency, khác quyền hoặc chưa có bảo đảm đăng ký bền vững.
+**"404 from status endpoint always proves transaction never existed."** Wrong with eventual consistency, authorization masking, or lacking durable intake guarantees.
 
-**“Cứ retry POST với key mới để vượt qua UNKNOWN.”** Có nguy cơ tạo thêm giao dịch.
+**"Just retry POST with a new key to get past UNKNOWN."** Risks creating extra transactions.
 
-**“Idempotency key tự đảm bảo exactly-once ở mọi hệ thống.”** Phải xét downstream, TTL, unique business reference và crash recovery.
+**"Idempotency key guarantees exactly-once across all systems."** Requires checking downstreams, TTLs, unique business references, and crash recovery.
 
-**“Đã chờ đủ lâu thì UNKNOWN trở thành FAILED_FINAL.”** Thời gian trôi qua không phải bằng chứng nghiệp vụ.
+**"After waiting long enough, UNKNOWN becomes FAILED_FINAL."** Elapsed time is not business proof.
 
-**“Webhook thành công thì tất cả workflow đã thành công.”** Các bước order, inventory, notification vẫn có thể chưa hoàn tất.
+**"Webhook succeeded means the entire workflow succeeded."** Order, inventory, and notification steps may still be incomplete.
 
-**“Webhook tới sau là trạng thái mới hơn.”** Có thể là event giao lại hoặc sai thứ tự; cần state transition/version.
+**"Later-arriving webhook is newer state."** May be a redelivery or out-of-order event; enforce transitions/versions.
 
-**“Manual review tức operation thất bại.”** Đây là trạng thái chưa thể kết luận, không phải lỗi cuối.
+**"Manual review means operation failed."** It is an inconclusive state awaiting verification, not terminal failure.
 
-**“Chỉ lưu requestId để đối soát.”** RequestId thay đổi qua retry và không đủ liên kết tới một ý định nghiệp vụ.
+**"Only store requestId for reconciliation."** RequestId changes across retries and cannot bind one business intent.
 
-**“GET status trả 200 là thanh toán thành công.”** 200 chỉ xác nhận truy vấn HTTP; phải đọc business status trong body.
+**"GET status returning 200 means payment succeeded."** 200 only confirms the HTTP query; read the business status in the body.
 
-## 22. Bài tập tình huống: một lần thanh toán không có phản hồi
+## 22. Case Exercise: A Payment Without Response
 
-Ứng dụng A tạo payment cho đơn `ord_700` với số tiền 900.000 VND. Client đặt `clientOperationId=op_order700_pay1` và idempotency key K trước khi gửi. Sau 5 giây, client nhận timeout. Payment provider có API tra cứu giao dịch theo merchant reference, nhưng có thể mất vài giây để cập nhật chỉ mục tìm kiếm.
+App A creates a payment for order `ord_700` for 900,000 VND. Client sets `clientOperationId=op_order700_pay1` and idempotency key K before sending. After 5 seconds, client hits timeout. Payment provider has a lookup API by merchant reference, though its search index lags by a few seconds.
 
-Dữ liệu quan sát:
+Observed timeline:
 
 ```text
-T0: API ghi operation=PROCESSING, outbox commit
-T1: Worker gửi provider reference R
-T2: Client timeout
-T3: Provider lookup R trả NOT_FOUND (chưa chắc là kết luận cuối)
-T4: Provider webhook báo CAPTURED
-T5: Job reconcile cũ chuẩn bị ghi UNKNOWN
+T0: API writes operation=PROCESSING, outbox commits
+T1: Worker sends provider reference R
+T2: Client times out
+T3: Provider lookup R returns NOT_FOUND (not necessarily terminal)
+T4: Provider webhook reports CAPTURED
+T5: Stale reconcile job prepares to write UNKNOWN
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tại T2 client có nên tạo payment mới không?
-2. Tại T3 có thể chốt FAILED_FINAL chỉ vì NOT_FOUND không?
-3. Tại T4 backend cần kiểm tra gì trước khi ghi SUCCEEDED?
-4. Tại T5 cần làm gì để không ghi lùi từ SUCCEEDED về UNKNOWN?
-5. Nếu T4 không bao giờ đến và provider vẫn không tra cứu được, trạng thái/đường xử lý nên là gì?
+1. At T2, should the client create a new payment?
+2. At T3, can we finalize `FAILED_FINAL` solely from `NOT_FOUND`?
+3. At T4, what must the backend verify before writing `SUCCEEDED`?
+4. At T5, how do we prevent regressing `SUCCEEDED` back to `UNKNOWN`?
+5. If T4 never arrived and provider still could not be queried, what should state/handling be?
 
-**Hướng giải:**
+**Suggested answers:**
 
-1. Không. Dùng `clientOperationId`/K để tra cứu; giữ nguyên ý định.
-2. Không, trừ khi hợp đồng provider chứng minh NOT_FOUND là phủ định cuối cho reference đó; ở đây đã biết chỉ mục có độ trễ.
-3. Xác minh webhook/chữ ký, merchant account, reference, amount, currency, uniqueness event và quyền chuyển trạng thái.
-4. Dùng version/compare-and-swap và policy state transition, đọc lại khi có conflict; không overwrite vô điều kiện.
-5. Giữ UNKNOWN/RECONCILING với backoff theo hạn mức, rồi MANUAL_REVIEW nếu không đủ bằng chứng, không tự thực hiện lại khoản thu.
+1. No. Look up using `clientOperationId`/K; preserve the same intent.
+2. No, unless provider contracts prove `NOT_FOUND` is terminal negation for that reference; here indexing lag is known.
+3. Verify webhook signature, merchant account, reference, amount, currency, event uniqueness, and transition validity.
+4. Use versions/compare-and-swap and transition policies, re-reading on conflict; never overwrite unconditionally.
+5. Stay in `UNKNOWN/RECONCILING` with bounded backoff, then `MANUAL_REVIEW` if proof stays missing; never auto-recharge.
 
-Bài tập làm rõ **đối soát là thu thập bằng chứng để quyết định trạng thái**, không chỉ là gửi lại request đến khi gặp HTTP 2xx.
+This exercise highlights that **reconciliation is gathering evidence to determine state**, not merely resending requests until seeing HTTP 2xx.
 
-## 23. Checklist thiết kế đối soát sau timeout
+## 23. Post-Timeout Reconciliation Design Checklist
 
-- [ ] Timeout và 5xx được phân biệt với kết quả nghiệp vụ thất bại đã xác minh.
-- [ ] Client có định danh ý định ổn định **trước lần gửi đầu**, không chỉ requestId nhận sau.
-- [ ] Scope định danh/idempotency ràng buộc tenant, client và operation từ danh tính tin cậy.
-- [ ] Operation/ý định được ghi bền vững trước side effect theo mô hình phù hợp.
-- [ ] Business reference/ID được truyền ổn định tới provider và có thể tra cứu.
-- [ ] Có trạng thái UNKNOWN/RECONCILING tách khỏi FAILED_FINAL.
-- [ ] Có định nghĩa rõ thế nào là SUCCEEDED/FAILED_FINAL theo nguồn sự thật nghiệp vụ.
-- [ ] Status endpoint cho phép tra cứu sau khi response khởi tạo bị mất.
-- [ ] 202/200 của HTTP được phân biệt với kết quả nghiệp vụ trong body.
-- [ ] 404 từ API/replica/provider không bị coi là phủ định tuyệt đối nếu contract không bảo đảm.
-- [ ] Polling có backoff, jitter, deadline và quota; dừng polling không đồng nghĩa hủy job.
-- [ ] Webhook được xác thực, deduplicate và kiểm soát thứ tự/state transition.
-- [ ] Worker đối soát dùng claim/version để không ghi đè trạng thái cuối.
-- [ ] Provider timeout không tự động dẫn tới charge lại; nếu thực thi lại phải dựa trên bảo đảm idempotency/đối soát.
-- [ ] Có outbox/transaction cho thay đổi cục bộ và cơ chế phục hồi sau crash.
-- [ ] Workflow nhiều bước có thể hiển thị partial progress và compensation có audit.
-- [ ] Có đường MANUAL_REVIEW với bằng chứng và quyền quyết định rõ ràng.
-- [ ] TTL idempotency và thời hạn giữ operation/business/audit được phân biệt.
-- [ ] Cache, log, trạng thái và webhook không làm lộ dữ liệu khác tenant.
-- [ ] Có kiểm thử điểm ngắt trước/sau commit, callback trùng/chậm và lỗi đọc replica.
-- [ ] Monitoring đo tuổi của UNKNOWN, backlog, lệch ledger, tần suất manual review và side effect trùng.
-- [ ] Tài liệu API và SDK mô tả hành vi sau timeout và trạng thái chưa xác định, không để client tự suy đoán.
+- [ ] Timeouts and 5xx separated from verified business failure outcomes.
+- [ ] Clients establish stable intent identifiers **before the first send**, not just post-hoc requestIds.
+- [ ] Identifier/idempotency scopes bind tenant, client, and operation from trusted identity.
+- [ ] Operations/intents durably persisted before side effects in suitable models.
+- [ ] Business references/IDs passed stably to providers and queryable.
+- [ ] `UNKNOWN/RECONCILING` states kept distinct from `FAILED_FINAL`.
+- [ ] Clear definitions of `SUCCEEDED`/`FAILED_FINAL` tied to business sources of truth.
+- [ ] Status endpoint supports lookup after initial creation response is lost.
+- [ ] HTTP 202/200 separated from business status inside body.
+- [ ] 404s from API/replicas/providers never treated as absolute negation without contract proof.
+- [ ] Polling enforces backoff, jitter, deadlines, and quotas; stopping polling does not cancel jobs.
+- [ ] Webhooks authenticated, deduplicated, and ordered/transition-guarded.
+- [ ] Reconciliation workers use claims/versions to avoid overwriting terminal states.
+- [ ] Provider timeouts never auto-trigger recharges; any retries rely on idempotency/reconciliation guarantees.
+- [ ] Outboxes/transactions protect local mutations alongside crash recovery.
+- [ ] Multi-step workflows expose partial progress and audited compensation.
+- [ ] `MANUAL_REVIEW` path has clear evidence and decision permissions.
+- [ ] Idempotency TTLs separated from operation/business/audit retention windows.
+- [ ] Caches, logs, status endpoints, and webhooks never leak cross-tenant data.
+- [ ] Tests cover breakpoints pre/post-commit, duplicate/late callbacks, and replica lag.
+- [ ] Monitoring tracks `UNKNOWN` age, backlogs, ledger drift, manual review rates, and duplicate side effects.
+- [ ] API docs and SDKs specify post-timeout behavior and unknown states instead of leaving clients guessing.
 
-**Kết luận:** Với API có tác dụng phụ, **không nhận được response không phải bằng chứng thao tác chưa xảy ra**. Một tích hợp đáng tin phải định danh ý định trước khi gửi, lưu dấu vết bền vững, đối chiếu kết quả với nguồn sự thật, xử lý callback và polling không ghi lùi trạng thái, và có phương án kiểm tra thủ công khi chưa đủ bằng chứng. Đối soát đúng giúp hệ thống duy trì nhất quán mà không biến một timeout thành hai giao dịch.
+**Conclusion:** For APIs with side effects, **not receiving a response is never proof an operation did not occur**. A reliable integration identifies intent before sending, keeps durable records, reconciles against authoritative sources of truth, guards callbacks and polling against backward state overwrites, and provides manual review when evidence is inconclusive. Proper reconciliation preserves consistency without turning one timeout into two transactions.
 
-### Tài liệu tham khảo
+### References
 
-- **RFC 9110 — HTTP Semantics**, HTTP status, đặc biệt `202 Accepted`, `409 Conflict`, `503 Service Unavailable` và `504 Gateway Timeout`: https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 9457 — Problem Details for HTTP APIs**, phản hồi lỗi có cấu trúc: https://www.rfc-editor.org/rfc/rfc9457
+- **RFC 9110 — HTTP Semantics**, HTTP statuses, especially `202 Accepted`, `409 Conflict`, `503 Service Unavailable`, and `504 Gateway Timeout`: https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 9457 — Problem Details for HTTP APIs**, structured error responses: https://www.rfc-editor.org/rfc/rfc9457
 - **RFC 6585 — Additional HTTP Status Codes**, `429 Too Many Requests`: https://www.rfc-editor.org/rfc/rfc6585
-- **RFC 9111 — HTTP Caching**, bảo vệ representation và hiểu tính mới khi tra cứu trạng thái: https://www.rfc-editor.org/rfc/rfc9111
-- **OWASP API Security Top 10 (2023)**, phân quyền đối tượng và giới hạn tài nguyên: https://owasp.org/API-Security/editions/2023/en/0x00-header/
-- **PostgreSQL — INSERT / ON CONFLICT**, unique constraint và atomic conflict handling cho lưu ý định: https://www.postgresql.org/docs/current/sql-insert.html
+- **RFC 9111 — HTTP Caching**, protecting representations and freshness during status lookups: https://www.rfc-editor.org/rfc/rfc9111
+- **OWASP API Security Top 10 (2023)**, object-level authorization and resource limits: https://owasp.org/API-Security/editions/2023/en/0x00-header/
+- **PostgreSQL — INSERT / ON CONFLICT**, unique constraints and atomic conflict handling for persisting intent: https://www.postgresql.org/docs/current/sql-insert.html

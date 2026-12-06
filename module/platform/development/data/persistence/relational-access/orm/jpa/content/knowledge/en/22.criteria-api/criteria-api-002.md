@@ -1,14 +1,14 @@
-# Vai trò của CriteriaBuilder, CriteriaQuery và Root
+# Roles of CriteriaBuilder, CriteriaQuery, and Root
 
-Trong JPA (Jakarta Persistence), **Criteria API** cho phép xây dựng truy vấn bằng các đối tượng Java thay vì ghép chuỗi JPQL. Đây là lựa chọn đặc biệt hữu ích khi truy vấn phải thay đổi theo tham số tìm kiếm, điều kiện lọc tùy chọn, quyền truy cập dữ liệu hoặc các phần của một màn hình tìm kiếm nâng cao.
+In JPA (Jakarta Persistence), the **Criteria API** allows you to build queries using Java objects instead of concatenating JPQL strings. This is an especially useful option when a query must vary based on search parameters, optional filter conditions, data access permissions, or parts of an advanced search screen.
 
-Ba thành phần xuất hiện thường xuyên nhất là:
+The three most frequently encountered components are:
 
-- **`CriteriaBuilder`:** bộ công cụ tạo truy vấn, điều kiện, biểu thức, phép so sánh, phép kết hợp logic, phép tổng hợp và nhiều thành phần khác.
-- **`CriteriaQuery<T>`:** đối tượng mô tả **truy vấn SELECT** và kiểu kết quả `T`, gồm phần chọn, điều kiện lọc, sắp xếp, nhóm, having và distinct.
-- **`Root<X>`:** đại diện cho **thực thể gốc trong mệnh đề FROM**, đóng vai trò điểm xuất phát để truy cập thuộc tính và điều hướng quan hệ của entity `X`.
+- **`CriteriaBuilder`:** the toolkit for creating queries, conditions, expressions, comparison operations, logical combinators, aggregates, and many other components.
+- **`CriteriaQuery<T>`:** the object describing a **SELECT query** and its result type `T`, including selection, filter conditions, ordering, grouping, having, and distinct.
+- **`Root<X>`:** represents the **root entity in the FROM clause**, serving as the starting point for accessing attributes and navigating relationships of entity `X`.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -22,25 +22,25 @@ cq.select(book)
 List<Book> result = em.createQuery(cq).getResultList();
 ```
 
-Trong đoạn code này:
+In this snippet:
 
-1. `cb` tạo cấu trúc Criteria.
-2. `cq` mô tả truy vấn trả về `Book`.
-3. `book` biểu diễn entity `Book` trong phần FROM.
-4. `cb.isTrue(...)` xây dựng một điều kiện.
-5. `cq.select(...).where(...)` gắn thành phần SELECT/WHERE vào truy vấn.
-6. `em.createQuery(cq)` chuyển cây Criteria thành đối tượng JPA `TypedQuery<Book>` có thể thực thi.
-7. `getResultList()` thực hiện truy vấn và trả kết quả.
+1. `cb` creates Criteria constructs.
+2. `cq` describes a query returning `Book`.
+3. `book` represents the `Book` entity in the FROM clause.
+4. `cb.isTrue(...)` builds a condition.
+5. `cq.select(...).where(...)` attaches the SELECT/WHERE parts to the query.
+6. `em.createQuery(cq)` turns the Criteria tree into an executable JPA `TypedQuery<Book>`.
+7. `getResultList()` executes the query and returns the results.
 
-Bài học **“Vai trò của CriteriaBuilder, CriteriaQuery và Root”** thuộc chương **Criteria API** trong chủ đề **Data Persistence Relational Access ORM JPA**. Nội dung đi từ mô hình tư duy và kiểu Java, qua ví dụ truy vấn thực tế, đến phân biệt `Root` với `Path`/`Join`, cách tạo điều kiện động, projection, aggregation, query parameters, phân trang, CriteriaUpdate/Delete và những lỗi thường gặp.
+The lesson **"Roles of CriteriaBuilder, CriteriaQuery, and Root"** belongs to the **Criteria API** chapter in the **Data Persistence Relational Access ORM JPA** topic. Its contents move from the mental model and Java types, through practical query examples, to distinguishing `Root` from `Path`/`Join`, building dynamic conditions, projections, aggregations, query parameters, pagination, CriteriaUpdate/Delete, and common pitfalls.
 
-Các ví dụ sử dụng package `jakarta.persistence` của Jakarta Persistence. Các dự án JPA cũ sử dụng package `javax.persistence` có khái niệm tương ứng; cần thống nhất API version trong dự án.
+The examples use the `jakarta.persistence` package from Jakarta Persistence. Legacy JPA projects using the `javax.persistence` package have corresponding concepts; keep the API version consistent across the project.
 
-## 1. Đối chiếu Criteria API với JPQL
+## 1. Comparing Criteria API with JPQL
 
-Giả sử muốn tìm các sách đã xuất bản, có giá không thấp hơn một giá trị nhất định, rồi sắp xếp theo giá.
+Suppose you want to find published books priced no lower than a certain value, sorted by price.
 
-Bằng JPQL:
+With JPQL:
 
 ```java
 List<Book> books = em.createQuery(
@@ -52,7 +52,7 @@ List<Book> books = em.createQuery(
  .getResultList();
 ```
 
-Bằng Criteria API:
+With the Criteria API:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -73,21 +73,21 @@ cq.select(book)
 List<Book> books = em.createQuery(cq).getResultList();
 ```
 
-Hai cách mô tả cùng **ý định truy vấn**. Criteria API không tự bảo đảm SQL nhanh hơn hoặc ít câu lệnh hơn JPQL. Cả hai cuối cùng được JPA provider biên dịch thành truy vấn phù hợp với database, mapping và dialect.
+Both approaches describe the same **query intent**. The Criteria API does not inherently guarantee faster SQL or fewer statements than JPQL. Both are ultimately compiled by the JPA provider into queries suited to the database, mapping, and dialect.
 
-Criteria thường dài hơn với truy vấn tĩnh rất đơn giản, nhưng có ưu thế khi:
+Criteria is usually more verbose for very simple static queries, but has advantages when:
 
-- Người dùng có thể bật/tắt nhiều tiêu chí lọc.
-- Điều kiện được tái sử dụng theo các hàm hỗ trợ.
-- Muốn xây query theo cấu trúc thay vì nối chuỗi.
-- Muốn tận dụng **static metamodel** để kiểm tra tên và kiểu thuộc tính ngay lúc biên dịch.
-- Một query thay đổi theo quyền hoặc ngữ cảnh ứng dụng.
+- Users can toggle many filter criteria on and off.
+- Conditions are reused via helper methods.
+- You want to build queries structurally rather than by string concatenation.
+- You want to leverage the **static metamodel** to check attribute names and types at compile time.
+- A query varies according to permissions or application context.
 
-**Criteria API là một cách biểu diễn truy vấn có cấu trúc, không phải một ORM khác tách khỏi JPA.**
+**The Criteria API is a structured query representation, not a separate ORM outside JPA.**
 
-## 2. Mô hình cây truy vấn
+## 2. The Query Tree Model
 
-Có thể hình dung Criteria query như một cây cú pháp biểu diễn truy vấn:
+You can think of a Criteria query as a syntax tree representing a query:
 
 ```text
                     EntityManager
@@ -116,7 +116,7 @@ Có thể hình dung Criteria query như một cây cú pháp biểu diễn truy
               │
            Predicate
               │
-              └── gắn vào CriteriaQuery.where(...)
+              └── attached to CriteriaQuery.where(...)
                           │
                 em.createQuery(cq)
                           │
@@ -129,19 +129,19 @@ Có thể hình dung Criteria query như một cây cú pháp biểu diễn truy
                       Database
 ```
 
-Đây là sơ đồ khái niệm để hiểu luồng tạo query, không quy định provider phải cài đặt nội bộ bằng một loại AST cụ thể.
+This is a conceptual diagram to understand the query-building flow; it does not mandate that providers implement it internally using a specific AST class.
 
-Điều cần nhớ:
+Key things to remember:
 
-- `CriteriaBuilder` **tạo** các thành phần.
-- `CriteriaQuery` **chứa cấu trúc SELECT query**.
-- `Root` **định vị entity trong FROM**.
-- `Predicate`/`Expression`/`Path`/`Join` **diễn đạt biểu thức và điều kiện**.
-- `TypedQuery` **là đối tượng thực thi truy vấn** do `EntityManager` tạo từ Criteria query.
+- `CriteriaBuilder` **creates** the components.
+- `CriteriaQuery` **holds the SELECT query structure**.
+- `Root` **locates the entity in FROM**.
+- `Predicate`/`Expression`/`Path`/`Join` **express computations and conditions**.
+- `TypedQuery` **is the executable query object** created by `EntityManager` from the Criteria query.
 
-## 3. Entity mẫu để học Criteria API
+## 3. Sample Entities for Learning Criteria API
 
-Ta sử dụng `Book` và `Author`, trong đó nhiều sách có thể thuộc cùng một tác giả.
+We use `Book` and `Author`, where many books can belong to the same author.
 
 ```java
 import jakarta.persistence.Column;
@@ -209,7 +209,7 @@ public class Book {
 }
 ```
 
-Entity `Author`:
+`Author` entity:
 
 ```java
 import jakarta.persistence.Column;
@@ -242,7 +242,7 @@ public class Author {
 }
 ```
 
-Schema quan hệ minh họa:
+Illustrative relational schema:
 
 ```sql
 CREATE TABLE authors (
@@ -262,39 +262,39 @@ CREATE TABLE books (
 );
 ```
 
-DDL là ví dụ mang tính khái niệm. Cú pháp sinh ID và kiểu BOOLEAN/DATE có thể khác nhau theo database và dialect.
+The DDL is a conceptual example. ID generation syntax and BOOLEAN/DATE types may differ across databases and dialects.
 
-Những field này đủ để minh họa lọc theo boolean, khoảng giá, ngày, title, join tác giả, sắp xếp, projection và aggregation.
+These fields are sufficient to demonstrate boolean filtering, price ranges, dates, titles, author joins, sorting, projections, and aggregations.
 
-## 4. `CriteriaBuilder`: bộ công cụ tạo query và biểu thức
+## 4. `CriteriaBuilder`: The Query and Expression Toolkit
 
-JPA cung cấp `CriteriaBuilder` qua `EntityManager`:
+JPA provides `CriteriaBuilder` via `EntityManager`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
 ```
 
-Một số phương thức tiêu biểu:
+Some representative methods:
 
-| Nhóm chức năng | Ví dụ |
+| Functional group | Examples |
 | --- | --- |
-| Tạo SELECT query | `cb.createQuery(Book.class)` |
-| Tạo query dạng Tuple | `cb.createTupleQuery()` |
-| Tạo Criteria UPDATE | `cb.createCriteriaUpdate(Book.class)` |
-| Tạo Criteria DELETE | `cb.createCriteriaDelete(Book.class)` |
-| So sánh bằng/khác | `cb.equal(...)`, `cb.notEqual(...)` |
-| So sánh thứ tự | `cb.greaterThan(...)`, `cb.lessThan(...)` |
-| Kết hợp logic | `cb.and(...)`, `cb.or(...)`, `cb.not(...)` |
-| Kiểm tra null | `cb.isNull(...)`, `cb.isNotNull(...)` |
-| So khớp chuỗi | `cb.like(...)`, `cb.lower(...)` |
-| Kiểm tra khoảng | `cb.between(...)` |
-| Điều kiện đúng/sai | `cb.conjunction()`, `cb.disjunction()` |
-| Tổng hợp | `cb.count(...)`, `cb.sum(...)`, `cb.avg(...)` |
-| Tạo thứ tự | `cb.asc(...)`, `cb.desc(...)` |
+| Create SELECT query | `cb.createQuery(Book.class)` |
+| Create Tuple query | `cb.createTupleQuery()` |
+| Create Criteria UPDATE | `cb.createCriteriaUpdate(Book.class)` |
+| Create Criteria DELETE | `cb.createCriteriaDelete(Book.class)` |
+| Equality/inequality comparison | `cb.equal(...)`, `cb.notEqual(...)` |
+| Order comparison | `cb.greaterThan(...)`, `cb.lessThan(...)` |
+| Logical combination | `cb.and(...)`, `cb.or(...)`, `cb.not(...)` |
+| Null checks | `cb.isNull(...)`, `cb.isNotNull(...)` |
+| String matching | `cb.like(...)`, `cb.lower(...)` |
+| Range check | `cb.between(...)` |
+| Constant true/false conditions | `cb.conjunction()`, `cb.disjunction()` |
+| Aggregations | `cb.count(...)`, `cb.sum(...)`, `cb.avg(...)` |
+| Ordering | `cb.asc(...)`, `cb.desc(...)` |
 | Constructor projection | `cb.construct(Dto.class, ...)` |
-| Tham số | `cb.parameter(String.class, "pattern")` |
+| Parameters | `cb.parameter(String.class, "pattern")` |
 
-Một phương thức `cb.equal(...)` không tự đi đến database:
+A call like `cb.equal(...)` does not go to the database by itself:
 
 ```java
 Predicate titleMatches = cb.equal(
@@ -303,11 +303,11 @@ Predicate titleMatches = cb.equal(
 );
 ```
 
-Nó tạo một thành phần biểu diễn điều kiện. Điều kiện đó cần được gắn vào Criteria query, rồi query được thực thi qua `EntityManager`.
+It creates a component representing a condition. That condition must be attached to a Criteria query, and the query must then be executed via `EntityManager`.
 
-### CriteriaBuilder không phải đối tượng thực thi
+### CriteriaBuilder Is Not an Execution Object
 
-Đoạn sau không chạy SQL:
+The following snippet does not run SQL:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -319,25 +319,25 @@ Predicate p = cb.equal(book.get("title"), "JPA căn bản");
 cq.where(p);
 ```
 
-Chỉ khi tạo và thực thi query:
+Only when creating and executing the query:
 
 ```java
 List<Book> books = em.createQuery(cq).getResultList();
 ```
 
-provider mới cần xử lý truy vấn để trả kết quả. Thời điểm flush và SQL cụ thể vẫn phụ thuộc context, query, provider và transaction.
+does the provider need to process the query to return results. The exact flush timing and SQL still depend on context, query, provider, and transaction.
 
-## 5. `CriteriaQuery<T>`: bản mô tả SELECT và kiểu kết quả
+## 5. `CriteriaQuery<T>`: The SELECT Description and Result Type
 
-Một Criteria query SELECT được tạo bằng:
+A Criteria SELECT query is created with:
 
 ```java
 CriteriaQuery<Book> cq = cb.createQuery(Book.class);
 ```
 
-Tham số generic `Book` biểu diễn **kiểu kết quả mà ứng dụng mong muốn**.
+The generic parameter `Book` represents the **result type desired by the application**.
 
-Các thao tác thường dùng:
+Commonly used operations:
 
 ```java
 cq.select(...)
@@ -346,9 +346,9 @@ cq.select(...)
   .distinct(true);
 ```
 
-Ngoài ra `CriteriaQuery` hỗ trợ `groupBy(...)` và `having(...)`, tùy loại query.
+In addition, `CriteriaQuery` supports `groupBy(...)` and `having(...)`, depending on the query type.
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaQuery<Book> cq = cb.createQuery(Book.class);
@@ -359,18 +359,18 @@ cq.select(book)
   .orderBy(cb.desc(book.get("createdDate")));
 ```
 
-Ở đây:
+Here:
 
-- `select(book)` yêu cầu trả về entity `Book`.
-- `where(...)` xác định điều kiện lọc.
-- `orderBy(...)` xác định thứ tự kết quả.
-- Kiểu của `cq` là `CriteriaQuery<Book>` nên khi đưa vào `EntityManager`, ứng dụng nhận `TypedQuery<Book>`.
+- `select(book)` requests returning `Book` entities.
+- `where(...)` defines the filtering condition.
+- `orderBy(...)` defines the result ordering.
+- The type of `cq` is `CriteriaQuery<Book>`, so passing it to `EntityManager` yields a `TypedQuery<Book>`.
 
-### CriteriaQuery là cấu trúc đang được xây dựng
+### CriteriaQuery Is a Structure Under Construction
 
-Các phương thức như `where` và `orderBy` thay đổi cấu trúc truy vấn hiện tại; không nên tưởng rằng cứ gọi `where` một lần là vĩnh viễn bổ sung một điều kiện vào danh sách tự động.
+Methods like `where` and `orderBy` modify the current query structure; do not assume that calling `where` permanently appends a condition to a list automatically.
 
-Ví dụ dễ sai:
+Easy mistake:
 
 ```java
 cq.where(cb.isTrue(book.get("published")));
@@ -381,7 +381,7 @@ cq.where(cb.greaterThan(
 ));
 ```
 
-Lệnh `where(...)` thứ hai **thay thế restriction trước đó** trên query, chứ không tự nối thêm bằng AND. Nếu muốn cả hai, cần kết hợp thành một Predicate:
+The second `where(...)` call **replaces the previous restriction** on the query rather than automatically appending it with AND. If you want both, combine them into one Predicate:
 
 ```java
 Predicate published = cb.isTrue(book.get("published"));
@@ -394,25 +394,25 @@ Predicate pricePositive = cb.greaterThan(
 cq.where(cb.and(published, pricePositive));
 ```
 
-Hoặc xây danh sách điều kiện rồi gọi `where` một lần.
+Or build a list of conditions and call `where` once.
 
-Đây là lý do quan trọng khi xây bộ lọc động.
+This is an important reason to be careful when building dynamic filters.
 
-## 6. `Root<X>`: điểm xuất phát của FROM
+## 6. `Root<X>`: The Starting Point of FROM
 
-`Root<Book>` được tạo bởi:
+`Root<Book>` is created by:
 
 ```java
 Root<Book> book = cq.from(Book.class);
 ```
 
-Nó tương đương về ý tưởng với biến định danh `b` trong JPQL:
+It corresponds conceptually to the identification variable `b` in JPQL:
 
 ```sql
 SELECT b FROM Book b
 ```
 
-Trong Criteria:
+In Criteria:
 
 ```java
 CriteriaQuery<Book> cq = cb.createQuery(Book.class);
@@ -420,7 +420,7 @@ Root<Book> book = cq.from(Book.class);
 cq.select(book);
 ```
 
-Root giữ vai trò **đường dẫn bắt đầu** để truy cập những thuộc tính của Book:
+Root serves as the **starting path** for accessing attributes of `Book`:
 
 ```java
 Path<Long> id = book.get("id");
@@ -428,45 +428,45 @@ Path<String> title = book.get("title");
 Path<BigDecimal> price = book.get("price");
 ```
 
-Nhờ `Root`, provider biết `title` và `price` thuộc entity nào trong query.
+Through `Root`, the provider knows which entity in the query `title` and `price` belong to.
 
-### Root không phải entity Book thực
+### Root Is Not an Actual Book Entity
 
-`book` ở đây là **biểu diễn truy vấn**. Nó không phải `Book` đã được tải từ database.
+`book` here is a **query representation**. It is not a `Book` loaded from the database.
 
-Sai:
+Wrong:
 
 ```java
-// Root<Book> không có nghĩa là Book:
-Book actualBook = book; // Không biên dịch.
+// Root<Book> does not mean Book:
+Book actualBook = book; // Does not compile.
 ```
 
-Đúng:
+Right:
 
 ```java
 List<Book> actualBooks = em.createQuery(cq).getResultList();
 ```
 
-Root dùng để **mô tả cách tìm entity**, còn danh sách kết quả chứa các Book entity thật theo semantics của JPA.
+Root is used to **describe how to find entities**, while the result list contains actual `Book` entities according to JPA semantics.
 
-### Root có thể truy cập association
+### Root Can Access Associations
 
 ```java
 Path<Author> authorPath = book.get("author");
 Path<String> authorName = book.get("author").get("name");
 ```
 
-Tuy nhiên, khi cần kiểm soát join type, dùng `join(...)` tường minh thường dễ hiểu và an toàn hơn:
+However, when you need to control the join type, using an explicit `join(...)` is usually clearer and safer:
 
 ```java
 Join<Book, Author> author = book.join("author", JoinType.INNER);
 ```
 
-Chúng ta sẽ xem phân biệt `Root` với `Join` ở phần sau.
+We will look at the distinction between `Root` and `Join` in a later section.
 
-## 7. Hướng dẫn đọc một truy vấn Criteria từ đầu đến cuối
+## 7. Walkthrough: Reading a Criteria Query from Start to Finish
 
-Một truy vấn có lọc title và sắp xếp:
+A query with title filtering and sorting:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -488,7 +488,7 @@ TypedQuery<Book> query = em.createQuery(cq);
 List<Book> results = query.getResultList();
 ```
 
-Đối chiếu JPQL:
+Comparison with JPQL:
 
 ```sql
 SELECT b
@@ -497,53 +497,53 @@ WHERE LOWER(b.title) LIKE '%jpa%'
 ORDER BY b.title ASC
 ```
 
-Bảng đọc từng dòng:
+Line-by-line reading table:
 
-| Code | Ý nghĩa |
+| Code | Meaning |
 | --- | --- |
-| `em.getCriteriaBuilder()` | Lấy công cụ tạo Criteria |
-| `cb.createQuery(Book.class)` | Tạo SELECT query trả `Book` |
-| `cq.from(Book.class)` | Đặt Book làm nguồn dữ liệu gốc |
-| `root.get("title")` | Tham chiếu thuộc tính title của Book |
-| `cb.lower(...)` | Biểu thức chuyển thành chữ thường |
-| `cb.like(..., "%jpa%")` | Predicate so khớp mẫu |
-| `cq.select(root)` | Kết quả là Book entity |
-| `cq.where(titleMatches)` | Gắn điều kiện WHERE |
-| `cq.orderBy(cb.asc(...))` | Sắp xếp theo title |
-| `em.createQuery(cq)` | Tạo query executable |
-| `getResultList()` | Thực thi và nhận kết quả |
+| `em.getCriteriaBuilder()` | Obtain the Criteria builder tool |
+| `cb.createQuery(Book.class)` | Create a SELECT query returning `Book` |
+| `cq.from(Book.class)` | Set `Book` as the root data source |
+| `root.get("title")` | Reference the `title` attribute of `Book` |
+| `cb.lower(...)` | Expression converting text to lowercase |
+| `cb.like(..., "%jpa%")` | Pattern-matching Predicate |
+| `cq.select(root)` | Results are `Book` entities |
+| `cq.where(titleMatches)` | Attach the WHERE condition |
+| `cq.orderBy(cb.asc(...))` | Sort by title |
+| `em.createQuery(cq)` | Create executable query |
+| `getResultList()` | Execute and receive results |
 
-**Ba đối tượng trung tâm không thay thế nhau:** `CriteriaBuilder` tạo điều kiện, `CriteriaQuery` lắp cấu trúc, `Root` xác định các thuộc tính thuộc nguồn nào.
+**The three central objects do not replace one another:** `CriteriaBuilder` creates conditions, `CriteriaQuery` assembles the structure, and `Root` identifies which source the attributes belong to.
 
-## 8. `Path`, `Expression` và `Predicate` liên hệ với Root ra sao?
+## 8. How `Path`, `Expression`, and `Predicate` Relate to Root
 
-Trong Criteria API, các kiểu liên quan tạo nên một mô hình biểu thức có phân cấp.
+In the Criteria API, related types form a hierarchical expression model.
 
 ### `Path<T>`
 
-`Path<T>` mô tả đường truy cập một thuộc tính hoặc phần của entity model.
+`Path<T>` describes an access path to an attribute or part of the entity model.
 
 ```java
 Path<String> title = root.get("title");
 Path<BigDecimal> price = root.get("price");
 ```
 
-Các đường này không chứa giá trị title/price của một Book cụ thể, mà biểu diễn **cột/thuộc tính cần tham chiếu khi query**.
+These paths do not hold the title/price value of a specific `Book`, but represent the **column/attribute to reference when querying**.
 
 ### `Expression<T>`
 
-`Expression<T>` là biểu diễn một giá trị/biểu thức có kiểu `T` trong query. Nhiều `Path<T>` cũng dùng được tại nơi yêu cầu `Expression<T>`.
+`Expression<T>` represents a value or expression of type `T` in a query. Many `Path<T>` instances can also be used where an `Expression<T>` is expected.
 
 ```java
 Expression<String> lowerTitle =
     cb.lower(root.get("title"));
 ```
 
-`cb.lower(...)` tạo một expression mới, không đổi tên Java field và không tự cập nhật dữ liệu.
+`cb.lower(...)` creates a new expression; it does not rename the Java field and does not automatically update data.
 
 ### `Predicate`
 
-`Predicate` là biểu thức điều kiện logic.
+`Predicate` is a logical conditional expression.
 
 ```java
 Predicate condition = cb.like(
@@ -552,7 +552,7 @@ Predicate condition = cb.like(
 );
 ```
 
-Một Predicate có thể kết hợp với các Predicate khác:
+A Predicate can be combined with other Predicates:
 
 ```java
 Predicate available = cb.isTrue(root.get("published"));
@@ -565,7 +565,7 @@ Predicate expensive = cb.greaterThan(
 Predicate finalCondition = cb.and(available, expensive);
 ```
 
-Tư duy:
+Mental flow:
 
 ```text
 Root<Book>
@@ -582,30 +582,30 @@ Root<Book>
 
 ### `Selection<T>`
 
-`Selection<T>` mô tả thành phần được chọn trong SELECT. Root hoặc expression có thể được dùng làm selection; khi projection nhiều cột, có thể dùng `Tuple` hoặc constructor projection.
+`Selection<T>` describes the component selected in SELECT. A root or expression can be used as a selection; when projecting multiple columns, `Tuple` or constructor projection can be used.
 
-Điều này lý giải vì sao:
+This explains why:
 
 ```java
 cq.select(root);
 ```
 
-và:
+and:
 
 ```java
 cq.select(root.get("title"));
 ```
 
-trả về các kiểu kết quả khác nhau khi CriteriaQuery được khai báo phù hợp.
+return different result types when `CriteriaQuery` is declared accordingly.
 
-## 9. Lọc theo nhiều điều kiện với CriteriaBuilder
+## 9. Filtering by Multiple Conditions with CriteriaBuilder
 
-Ví dụ tìm Book:
+Example: find Books that are:
 
-- Đã xuất bản.
-- Giá trong khoảng 100.000–500.000.
-- Tiêu đề chứa “java”.
-- Tạo sau ngày xác định.
+- Published.
+- Priced between 100,000 and 500,000.
+- Title containing "java".
+- Created on or after a specified date.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -646,9 +646,9 @@ cq.select(book)
 List<Book> books = em.createQuery(cq).getResultList();
 ```
 
-Các Predicate không thực thi SQL riêng lẻ. Chúng là những nút điều kiện được CriteriaQuery sử dụng khi query chạy.
+Predicates do not execute SQL individually. They are condition nodes used by `CriteriaQuery` when the query runs.
 
-### AND so với OR
+### AND vs. OR
 
 ```java
 Predicate inexpensive = cb.lessThan(
@@ -664,13 +664,13 @@ Predicate premium = cb.greaterThan(
 Predicate specialPrice = cb.or(inexpensive, premium);
 ```
 
-Tương đương ý tưởng:
+Conceptual equivalent:
 
 ```sql
 WHERE price < 100000 OR price > 500000
 ```
 
-Có thể lồng AND/OR:
+AND/OR can be nested:
 
 ```java
 Predicate rule = cb.and(
@@ -679,18 +679,18 @@ Predicate rule = cb.and(
 );
 ```
 
-Tương đương:
+Equivalent to:
 
 ```sql
 WHERE published = TRUE
   AND (price < 100000 OR price > 500000)
 ```
 
-Luôn làm rõ dấu ngoặc logic; một điều kiện AND/OR sai có thể trả dữ liệu ngoài phạm vi người dùng được xem.
+Always make logical parentheses explicit; an incorrect AND/OR condition can return data outside the scope a user is allowed to view.
 
-## 10. Xây query động: trường hợp quan trọng nhất của Criteria API
+## 10. Building Dynamic Queries: The Most Important Use Case of the Criteria API
 
-Giả sử API tìm kiếm nhận các tiêu chí tùy chọn:
+Suppose a search API accepts optional criteria:
 
 ```java
 public record BookSearch(
@@ -702,7 +702,7 @@ public record BookSearch(
 ) {}
 ```
 
-Nếu dùng JPQL ghép chuỗi, code dễ trở nên phức tạp khi nhiều tham số vắng mặt. Với Criteria, có thể tạo danh sách Predicate và chỉ bổ sung khi tiêu chí tồn tại.
+With string-concatenated JPQL, code easily gets messy when many parameters are absent. With Criteria, you can create a list of Predicates and append only when a criterion is present.
 
 ```java
 public List<Book> searchBooks(
@@ -762,83 +762,83 @@ public List<Book> searchBooks(
 }
 ```
 
-Code trên sử dụng:
+The code above uses:
 
-- `CriteriaBuilder` để tạo từng phép so sánh.
-- `Root<Book>` để định vị thuộc tính.
-- `CriteriaQuery<Book>` để lắp tất cả Predicate và chọn kết quả.
-- `EntityManager` để thực thi.
+- `CriteriaBuilder` to create each comparison.
+- `Root<Book>` to locate attributes.
+- `CriteriaQuery<Book>` to assemble all Predicates and select the result.
+- `EntityManager` to execute.
 
-Chỉ cần bổ sung một điều kiện mới vào danh sách khi người dùng cung cấp tiêu chí tương ứng.
+You only need to add a new condition to the list when the user supplies the corresponding criterion.
 
-### Xử lý danh sách điều kiện rỗng
+### Handling an Empty Condition List
 
-Khi danh sách `conditions` rỗng:
+When the `conditions` list is empty:
 
 ```java
 cq.where(new Predicate[0]);
 ```
 
-Theo API Criteria, truyền mảng restriction rỗng nghĩa là xóa các restriction đã có, tức không có điều kiện WHERE từ danh sách đó. Đây có thể là kết quả đúng khi cho phép tìm tất cả, nhưng trong API có dữ liệu nhạy cảm, **không được vô tình bỏ điều kiện phân quyền**.
+According to the Criteria API, passing an empty restriction array clears existing restrictions, meaning no WHERE condition from that list. This may be right when searching everything is permitted, but in APIs with sensitive data, **never accidentally drop authorization conditions**.
 
-Ví dụ với bộ lọc tenant, điều kiện tenant phải luôn được bổ sung bất kể người dùng có chọn bộ lọc khác hay không.
+For example, with a tenant filter, the tenant condition must always be added regardless of whether the user selects other filters.
 
-### Chú ý LIKE wildcard
+### Watch Out for LIKE Wildcards
 
-Đoạn:
+The snippet:
 
 ```java
 String pattern = "%" + keyword + "%";
 ```
 
-không phải một thao tác “tìm chuỗi literal” hoàn toàn: ký tự `%` và `_` của SQL LIKE có ý nghĩa wildcard. Nếu người dùng nhập những ký tự này, kết quả có thể rộng hơn mong đợi.
+is not purely a "literal substring search": SQL LIKE characters `%` and `_` have wildcard meanings. If the user enters these characters, results can be broader than expected.
 
-Khi yêu cầu tìm literal substring, hãy escape wildcard đúng quy tắc rồi dùng overload `CriteriaBuilder.like(...)` với ký tự escape, phù hợp database/provider. Tương tự, cần giới hạn độ dài từ khóa và phân trang, không mặc định mọi pattern sẽ dùng index hiệu quả.
+When literal substring matching is required, escape wildcards properly and use the `CriteriaBuilder.like(...)` overload with an escape character compatible with the database/provider. Similarly, limit keyword length and paginate; do not assume every pattern will use an index efficiently.
 
-## 11. Lấy CriteriaBuilder từ đâu và dùng trong phạm vi nào?
+## 11. Where to Obtain CriteriaBuilder and Its Scope
 
-`CriteriaBuilder` có thể lấy từ `EntityManager`:
+`CriteriaBuilder` can be obtained from `EntityManager`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
 ```
 
-Hoặc `EntityManagerFactory`:
+Or `EntityManagerFactory`:
 
 ```java
 CriteriaBuilder cb = emf.getCriteriaBuilder();
 ```
 
-Đây là công cụ xây cấu trúc query, **không phải connection tới database**.
+It is a tool for building query structures, **not a connection to the database**.
 
-Nó khác với:
+It differs from:
 
-- `EntityManager`: quản lý persistence context và thao tác persistence.
-- `CriteriaQuery`: mô tả một SELECT query cụ thể.
-- `TypedQuery`: đối tượng query mà ứng dụng thực thi cùng tham số, pagination, flush mode.
-- `Root`: biểu diễn nguồn entity trong một CriteriaQuery cụ thể.
+- `EntityManager`: manages the persistence context and persistence operations.
+- `CriteriaQuery`: describes a specific SELECT query.
+- `TypedQuery`: the query object executed by the application with parameters, pagination, and flush mode.
+- `Root`: represents an entity source inside a specific `CriteriaQuery`.
 
-### Không tạo Root từ EntityManager
+### Do Not Create Root from EntityManager
 
-Không có quy tắc:
+There is no rule like:
 
 ```java
-// Sai ý tưởng:
+// Wrong concept:
 Root<Book> book = em.from(Book.class);
 ```
 
-Root được tạo từ query:
+Root is created from the query:
 
 ```java
 CriteriaQuery<Book> cq = cb.createQuery(Book.class);
 Root<Book> book = cq.from(Book.class);
 ```
 
-Lý do: Root cần gắn với **cây truy vấn cụ thể**, để những expression/predicate tham chiếu đúng FROM.
+Reason: Root must belong to a **specific query tree** so expressions and predicates reference the right FROM clause.
 
-### Không dùng cùng một Root cho query khác
+### Do Not Reuse the Same Root for Another Query
 
-Ví dụ sai về phạm vi:
+Scope mistake:
 
 ```java
 CriteriaQuery<Book> first = cb.createQuery(Book.class);
@@ -846,22 +846,22 @@ Root<Book> rootFirst = first.from(Book.class);
 
 CriteriaQuery<Book> second = cb.createQuery(Book.class);
 
-// Không lấy rootFirst của first làm Root cho second.
+// Do not take rootFirst from first as the Root for second.
 second.select(rootFirst);
 ```
 
-Một Root/Path/Join gắn với cấu trúc query nơi nó được tạo. Với query thứ hai, cần gọi:
+A Root/Path/Join is bound to the query structure in which it was created. For the second query, call:
 
 ```java
 Root<Book> rootSecond = second.from(Book.class);
 second.select(rootSecond);
 ```
 
-Điều này càng quan trọng khi xây helper tạo Predicate. Helper nên **nhận Root của query hiện tại** hoặc được gọi lại với root mới, thay vì lưu một Predicate/Root cũ vào static field để tái dùng xuyên query.
+This is especially important when building Predicate helpers. Helpers should **accept the current query's Root** or be called again with the new root, rather than storing an old Predicate/Root in a static field to reuse across queries.
 
-## 12. Kiểu kết quả của CriteriaQuery quyết định kiểu TypedQuery
+## 12. CriteriaQuery Result Type Determines TypedQuery Type
 
-Chọn entity:
+Selecting the entity:
 
 ```java
 CriteriaQuery<Book> cq = cb.createQuery(Book.class);
@@ -873,7 +873,7 @@ TypedQuery<Book> query = em.createQuery(cq);
 List<Book> books = query.getResultList();
 ```
 
-Chọn thuộc tính title:
+Selecting the title attribute:
 
 ```java
 CriteriaQuery<String> cq = cb.createQuery(String.class);
@@ -885,7 +885,7 @@ TypedQuery<String> query = em.createQuery(cq);
 List<String> titles = query.getResultList();
 ```
 
-Chọn ID:
+Selecting the ID:
 
 ```java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -896,13 +896,13 @@ cq.select(book.get("id"));
 List<Long> ids = em.createQuery(cq).getResultList();
 ```
 
-Điểm quan trọng:
+Important points:
 
-- `CriteriaQuery<Book>` không có nghĩa query bắt buộc chỉ có điều kiện theo Book; nó có nghĩa **kiểu phần tử kết quả** là Book.
-- `Root<Book>` có nghĩa **entity gốc** của query là Book.
-- Hai generic có thể giống nhau hoặc khác nhau.
+- `CriteriaQuery<Book>` does not mean the query can only filter on Book; it means the **result element type** is Book.
+- `Root<Book>` means the **root entity** of the query is Book.
+- The two generics can be the same or different.
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -911,18 +911,18 @@ Root<Book> book = cq.from(Book.class);
 cq.select(cb.count(book));
 ```
 
-Ở đây Root là Book, kết quả là Long.
+Here Root is Book, and the result is Long.
 
-## 13. Root và Join: điều hướng quan hệ nhiều bảng
+## 13. Root and Join: Navigating Multi-Table Relationships
 
-Có Book liên kết Author:
+Book is linked to Author:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Author author;
 ```
 
-Muốn tìm sách của tác giả có tên chứa `"Nguyễn"`:
+Wanting to find books whose author's name contains `"Nguyễn"`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -946,7 +946,7 @@ cq.select(book)
 List<Book> result = em.createQuery(cq).getResultList();
 ```
 
-JPQL tương ứng:
+Equivalent JPQL:
 
 ```sql
 SELECT b
@@ -955,33 +955,33 @@ WHERE LOWER(a.name) LIKE '%nguyễn%'
 ORDER BY b.title ASC
 ```
 
-Phân biệt:
+Distinction:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Root<Book> book` | Biểu diễn nguồn entity Book trong FROM |
-| `Join<Book, Author> author` | Biểu diễn liên kết từ Book sang Author |
-| `author.get("name")` | Biểu diễn thuộc tính name của Author |
-| `cb.like(...)` | Tạo Predicate lọc theo Author name |
-| `cq.select(book)` | Trả Book, không phải Author |
+| `Root<Book> book` | Represents the `Book` entity source in FROM |
+| `Join<Book, Author> author` | Represents the link from `Book` to `Author` |
+| `author.get("name")` | Represents the `name` attribute of `Author` |
+| `cb.like(...)` | Creates a Predicate filtering on Author name |
+| `cq.select(book)` | Returns `Book`, not `Author` |
 
-**Join không thay thế Root của Book.** Nó mở rộng đường điều hướng qua association được khai báo trong mapping.
+**Join does not replace the Root of Book.** It extends the navigation path across the association declared in the mapping.
 
-### JoinType.INNER và LEFT
+### JoinType.INNER and LEFT
 
 ```java
 book.join("author", JoinType.INNER);
 book.join("author", JoinType.LEFT);
 ```
 
-- `INNER` thường chỉ giữ các Book có association Author khớp theo điều kiện join.
-- `LEFT` có thể giữ Book ngay cả khi association không có bản ghi tương ứng, tùy WHERE và mapping.
+- `INNER` typically keeps only Books that have a matching Author association per the join condition.
+- `LEFT` can keep a Book even when the association has no matching record, depending on WHERE and mapping.
 
-Với field `author` khai báo `optional = false`, tất cả Book hợp lệ phải có Author, nhưng khái niệm LEFT vẫn hữu ích khi học quan hệ tùy chọn.
+With the `author` field declared `optional = false`, all valid Books must have an Author, though the LEFT concept remains useful when learning optional relationships.
 
-### Filter ở WHERE có thể làm LEFT JOIN giống INNER JOIN
+### Filtering in WHERE Can Make LEFT JOIN Behave Like INNER JOIN
 
-Ví dụ:
+Example:
 
 ```java
 Join<Book, Author> author =
@@ -990,28 +990,28 @@ Join<Book, Author> author =
 cq.where(cb.equal(author.get("name"), "An"));
 ```
 
-Khi Author null, Predicate trên Author name thường không khớp, nên các Book không có Author có thể bị loại. Nếu muốn giữ Book thiếu Author, cần thiết kế điều kiện cẩn thận, chẳng hạn kết hợp `isNull` tùy nghiệp vụ.
+When Author is null, the Predicate on Author name usually does not match, so Books without an Author may be excluded. If you want to keep Books lacking an Author, design the condition carefully, such as combining with `isNull` depending on business logic.
 
-Không thể chỉ nhìn `JoinType.LEFT` mà kết luận query luôn giữ mọi row bên trái sau WHERE.
+You cannot look solely at `JoinType.LEFT` and conclude the query always preserves every left-side row after WHERE.
 
-## 14. Một Root hay nhiều Root?
+## 14. One Root or Multiple Roots?
 
-Truy vấn thường có một Root:
+Queries usually have one Root:
 
 ```java
 Root<Book> book = cq.from(Book.class);
 ```
 
-Criteria API cũng cho phép nhiều Root:
+The Criteria API also allows multiple Roots:
 
 ```java
 Root<Book> book = cq.from(Book.class);
 Root<Author> author = cq.from(Author.class);
 ```
 
-Nhưng nhiều Root độc lập về bản chất mô tả nhiều nguồn trong FROM, thường tương đương **Cartesian product / cross join** trước khi có điều kiện liên kết.
+However, multiple independent Roots inherently describe multiple sources in FROM, usually equivalent to a **Cartesian product / cross join** before joining predicates are applied.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 CriteriaQuery<Book> cq = cb.createQuery(Book.class);
@@ -1021,36 +1021,36 @@ Root<Author> author = cq.from(Author.class);
 cq.select(book);
 ```
 
-Nếu có 100 Book và 50 Author, truy vấn về lý thuyết có thể tạo tới 5.000 cặp trước khi lọc, dẫn tới kết quả Book lặp và chi phí lớn.
+If there are 100 Books and 50 Authors, the query can theoretically produce up to 5,000 pairs before filtering, leading to duplicate Book results and high cost.
 
-Nếu entity đã có association, ưu tiên:
+If the entity already has an association, prefer:
 
 ```java
 Join<Book, Author> author = book.join("author");
 ```
 
-thay vì thêm Root thứ hai không cần thiết.
+instead of adding an unnecessary second Root.
 
-Nếu thực sự muốn nhiều Root cho điều kiện độc lập, phải định nghĩa predicate liên kết phù hợp và hiểu hiệu ứng của cross join. Đừng sử dụng `cq.from(...)` lần thứ hai chỉ vì muốn lọc theo thuộc tính của entity liên quan.
+If you genuinely need multiple Roots for an independent condition, define appropriate linking predicates and understand the cross-join effect. Do not call `cq.from(...)` a second time merely to filter on an attribute of a related entity.
 
-## 15. Static metamodel: truy cập thuộc tính kiểu an toàn hơn
+## 15. Static Metamodel: More Type-Safe Attribute Access
 
-Các ví dụ trước sử dụng tên thuộc tính dạng chuỗi:
+The previous examples used string attribute names:
 
 ```java
 root.get("title")
 root.get("price")
 ```
 
-Điều này tiện nhưng dễ sai khi refactor:
+This is convenient, yet error-prone during refactoring:
 
 ```java
-root.get("titel") // Lỗi chính tả có thể chỉ được phát hiện runtime.
+root.get("titel") // Typo that may only be caught at runtime.
 ```
 
-JPA hỗ trợ **static metamodel**, thường được sinh bằng annotation processor trong quá trình build.
+JPA supports a **static metamodel**, usually generated by an annotation processor during the build.
 
-Với entity `Book`, bộ sinh metamodel có thể tạo class `Book_` tương tự:
+For entity `Book`, the metamodel generator can produce a `Book_` class similar to:
 
 ```java
 @StaticMetamodel(Book.class)
@@ -1070,9 +1070,9 @@ public abstract class Book_ {
 }
 ```
 
-Đây là minh họa cấu trúc; **không nhất thiết tự viết class `Book_`**. Trong dự án thực tế, nó thường được sinh từ entity model.
+This illustrates the structure; **you do not necessarily write the `Book_` class manually**. In real projects, it is usually generated from the entity model.
 
-Có metamodel:
+With the metamodel:
 
 ```java
 Root<Book> book = cq.from(Book.class);
@@ -1081,39 +1081,39 @@ Path<String> title = book.get(Book_.title);
 Path<BigDecimal> price = book.get(Book_.price);
 ```
 
-Lợi ích:
+Benefits:
 
-- Đổi tên field `title` có thể được phát hiện qua lỗi biên dịch khi code tham chiếu `Book_.title` không còn phù hợp.
-- Kiểu `BigDecimal` của `price` được thể hiện rõ.
-- IDE có thể autocomplete các thuộc tính.
+- Renaming the `title` field can be caught via compile errors when code still references `Book_.title`.
+- The `BigDecimal` type of `price` is explicitly represented.
+- The IDE can autocomplete attributes.
 
-### Cần phân biệt type-safe với mọi lỗi query đều được bắt ở compile time
+### Distinguish Type-Safe from Catching All Query Bugs at Compile Time
 
-Static metamodel giúp bắt nhiều lỗi tên/kiểu thuộc tính, nhưng không bảo đảm query hợp lệ trong mọi trường hợp:
+Static metamodels help catch many attribute-naming and type mistakes, but do not guarantee the query is valid in every respect:
 
-- Mapping có thể sai so với schema DB.
-- Một join có thể tạo kết quả lặp.
-- Điều kiện AND/OR có thể sai logic.
-- Provider có thể phát sinh SQL không tối ưu.
-- Transaction/flush/fetch policy có thể khác dự đoán.
+- The mapping might mismatch the DB schema.
+- A join might produce duplicate results.
+- AND/OR conditions might have wrong logic.
+- The provider might generate suboptimal SQL.
+- Transaction/flush/fetch policies might differ from expectations.
 
-**Type-safe API giảm một nhóm lỗi nhưng không thay thế integration test.**
+**A type-safe API reduces one class of bugs, but does not replace integration tests.**
 
-## 16. So sánh kiểu dữ liệu và vấn đề `get("...")`
+## 16. Comparing Data Types and the `get("...")` Issue
 
-Khi dùng:
+When using:
 
 ```java
 root.get("price")
 ```
 
-compiler có thể thiếu đủ thông tin để suy ra kiểu mong muốn trong một số overload. Do đó ví dụ thường dùng:
+the compiler may lack enough information to infer the intended type in some overloads. Therefore, examples often use:
 
 ```java
 root.<BigDecimal>get("price")
 ```
 
-Khi đó:
+Then:
 
 ```java
 Predicate minPrice = cb.greaterThanOrEqualTo(
@@ -1122,9 +1122,9 @@ Predicate minPrice = cb.greaterThanOrEqualTo(
 );
 ```
 
-Kiểu generic `BigDecimal` giúp chọn overload phù hợp của `greaterThanOrEqualTo`, vốn yêu cầu các biểu thức so sánh tương thích.
+The generic type `BigDecimal` helps select the right overload of `greaterThanOrEqualTo`, which requires compatible comparable expressions.
 
-Nếu có static metamodel:
+With the static metamodel:
 
 ```java
 Predicate minPrice = cb.greaterThanOrEqualTo(
@@ -1133,27 +1133,27 @@ Predicate minPrice = cb.greaterThanOrEqualTo(
 );
 ```
 
-thường rõ hơn và ít cần ghi type witness tường minh.
+this is usually cleaner and requires fewer explicit type witnesses.
 
-### Không nhầm `Path.as(...)` với SQL CAST portable
+### Do Not Confuse `Path.as(...)` with Portable SQL CAST
 
-Criteria API có phương thức `as(Class<X>)` để biểu diễn một expression dưới dạng kiểu yêu cầu, nhưng cách chuyển kiểu SQL cụ thể và việc một database có hỗ trợ chuyển đổi hay không phụ thuộc JPA version/provider. Không nên dùng `root.get("price").as(String.class)` như một mẹo thay đổi semantic dữ liệu không được kiểm thử.
+The Criteria API has an `as(Class<X>)` method to represent an expression as a requested type, but how SQL type conversion works and whether a database supports the conversion depends on the JPA version and provider. Do not use `root.get("price").as(String.class)` as an untested trick to alter data semantics.
 
-Tốt hơn hết là model field đúng kiểu Java ngay từ đầu và dùng biểu thức so sánh tương thích.
+It is much better to model fields with the right Java types from the start and use compatible comparison expressions.
 
-## 17. Giá trị literal và ParameterExpression
+## 17. Literal Values and ParameterExpression
 
-Có hai cách xây predicate:
+There are two ways to construct predicates:
 
-### Giá trị đặt trực tiếp khi xây Criteria
+### Placing Values Directly When Building Criteria
 
 ```java
 Predicate p = cb.equal(root.get("published"), true);
 ```
 
-JPA provider quyết định xử lý literal hoặc bound parameter ở SQL như thế nào.
+The JPA provider decides how to handle literals or bound parameters in SQL.
 
-### Tham số được khai báo và bind khi thực thi
+### Declaring Parameters and Binding at Execution Time
 
 ```java
 ParameterExpression<BigDecimal> minPrice =
@@ -1173,55 +1173,55 @@ query.setParameter("minPrice", new BigDecimal("120000"));
 List<Book> books = query.getResultList();
 ```
 
-Có thể tạo nhiều TypedQuery thực thi với những parameter values khác nhau từ cấu trúc criteria phù hợp. Tuy nhiên, không dùng một `TypedQuery` mutable chung giữa nhiều threads.
+Multiple `TypedQuery` executions with different parameter values can be created from a suitable criteria structure. However, do not share a mutable `TypedQuery` across multiple threads.
 
-### Bind tham số đúng kiểu
+### Binding Parameters with the Right Type
 
-Nếu `minPrice` là `BigDecimal`, hãy bind BigDecimal tương ứng:
+If `minPrice` is a `BigDecimal`, bind a corresponding `BigDecimal`:
 
 ```java
 query.setParameter("minPrice", new BigDecimal("120000"));
 ```
 
-Không nên gửi chuỗi `"120000"` rồi hy vọng provider tự convert trong mọi tình huống.
+Do not pass the string `"120000"` hoping the provider converts it automatically in every situation.
 
-### Vì sao cần quan tâm SQL injection?
+### Why Care About SQL Injection?
 
-Criteria API cấu trúc hóa tên thuộc tính và giá trị, giảm việc ghép chuỗi JPQL trực tiếp. Giá trị nghiệp vụ nên được đưa qua **parameter binding** khi phù hợp.
+The Criteria API structures attribute names and values, reducing direct JPQL string concatenation. Business values should be passed via **parameter binding** where appropriate.
 
-Tuy vậy, nếu xây sort/property names từ user input bằng chuỗi:
+However, if sort or property names are constructed from user input strings:
 
 ```java
 root.get(userProvidedFieldName)
 ```
 
-thì dù không phải SQL string injection trực tiếp theo nghĩa truyền thống, ứng dụng vẫn có nguy cơ cho phép truy cập hoặc sắp xếp theo thuộc tính ngoài whitelist, tạo query lỗi hoặc query quá nặng.
+even though it is not direct SQL string injection in the traditional sense, the application still risks allowing access or sorting on non-whitelisted attributes, causing broken queries or overly heavy queries.
 
-Hãy whitelist những thuộc tính được phép tìm kiếm/sắp xếp thay vì dùng trực tiếp một chuỗi bất kỳ từ HTTP request.
+Whitelist the attributes allowed for searching/sorting instead of passing arbitrary strings from an HTTP request directly.
 
-## 18. Điều kiện null, boolean và IN
+## 18. Null, Boolean, and IN Conditions
 
-### Kiểm tra null
+### Null Checks
 
 ```java
 Predicate missingAuthor = cb.isNull(root.get("author"));
 ```
 
-`isNull` diễn đạt kiểm tra null trong query:
+`isNull` expresses a null check in the query:
 
 ```sql
 WHERE author_id IS NULL
 ```
 
-Không nên thay bằng:
+Do not replace it with:
 
 ```java
 cb.equal(root.get("author"), null)
 ```
 
-vì ngữ nghĩa `= NULL` trong SQL không tương đương `IS NULL` và cách provider xử lý null ở API có thể không phù hợp ý định. Dùng `isNull`/`isNotNull` để rõ ràng.
+because `= NULL` semantics in SQL are not equivalent to `IS NULL` and provider handling of null in the API may not match your intent. Use `isNull`/`isNotNull` for clarity.
 
-Trong entity ví dụ, author là bắt buộc, nên điều kiện missingAuthor thường không có kết quả nếu dữ liệu tuân thủ constraint. Điều kiện null hữu ích hơn cho các association hoặc field tùy chọn.
+In the sample entity, `author` is required, so `missingAuthor` will normally yield no results if data complies with constraints. Null conditions are more useful for optional associations or fields.
 
 ### Boolean
 
@@ -1230,17 +1230,17 @@ Predicate published = cb.isTrue(root.get("published"));
 Predicate unpublished = cb.isFalse(root.get("published"));
 ```
 
-Hoặc:
+Or:
 
 ```java
 Predicate published = cb.equal(root.get("published"), true);
 ```
 
-Hai cách biểu diễn lọc boolean cơ bản, tùy mong muốn về nullability/semantics. Với field primitive `boolean` không null, tình huống đơn giản hơn.
+These are two basic ways to express boolean filtering, depending on desired nullability/semantics. With a non-null primitive `boolean` field, the situation is simpler.
 
-### IN với tập giá trị
+### IN with a Set of Values
 
-Giả sử category là thuộc tính chuỗi trong một entity khác, hoặc muốn tìm Book có ID thuộc một tập:
+Suppose `category` is a string attribute on another entity, or you want to find Books whose ID is in a set:
 
 ```java
 List<Long> ids = List.of(10L, 20L, 30L);
@@ -1250,12 +1250,12 @@ Predicate selected = root.get("id").in(ids);
 cq.where(selected);
 ```
 
-Với danh sách rỗng, không nên mặc định mọi provider/DB đều xử lý SQL `IN ()` như nhau. Hãy quyết định nghiệp vụ:
+For an empty list, do not assume every provider/DB handles SQL `IN ()` identically. Decide the business behavior:
 
-- Nếu danh sách rỗng nghĩa là không giới hạn, **không thêm predicate**.
-- Nếu danh sách rỗng nghĩa là không có kết quả, thêm `cb.disjunction()` (điều kiện false).
+- If an empty list means no restriction, **do not add a predicate**.
+- If an empty list means no results, add `cb.disjunction()` (a false condition).
 
-Ví dụ:
+Example:
 
 ```java
 Predicate idFilter = ids.isEmpty()
@@ -1263,23 +1263,23 @@ Predicate idFilter = ids.isEmpty()
     : root.get("id").in(ids);
 ```
 
-Cách xử lý này rõ ràng hơn là để provider nhận một danh sách rỗng rồi hy vọng kết quả portable.
+Handling it explicitly is clearer than passing an empty list to the provider and hoping for portable behavior.
 
-## 19. `conjunction()` và `disjunction()` khi xây điều kiện động
+## 19. `conjunction()` and `disjunction()` When Building Dynamic Conditions
 
-`CriteriaBuilder` có:
+`CriteriaBuilder` provides:
 
 ```java
 Predicate alwaysTrue = cb.conjunction();
 Predicate alwaysFalse = cb.disjunction();
 ```
 
-Trong ngữ nghĩa kết hợp:
+In combination semantics:
 
-- `conjunction()` ban đầu tương đương điều kiện **true**, thích hợp làm điểm bắt đầu của chuỗi AND.
-- `disjunction()` ban đầu tương đương điều kiện **false**, thích hợp làm điểm bắt đầu của chuỗi OR.
+- `conjunction()` initially corresponds to **true**, suitable as a starting point for an AND chain.
+- `disjunction()` initially corresponds to **false**, suitable as a starting point for an OR chain.
 
-Ví dụ xây AND:
+Example building AND:
 
 ```java
 Predicate where = cb.conjunction();
@@ -1302,7 +1302,7 @@ if (minPrice != null) {
 cq.where(where);
 ```
 
-Ví dụ xây OR:
+Example building OR:
 
 ```java
 Predicate any = cb.disjunction();
@@ -1325,15 +1325,15 @@ if (wantPremium) {
 }
 ```
 
-Nếu không có tiêu chí nào được bật, `disjunction()` vẫn false và query sẽ không trả kết quả. Đó có thể là đúng hoặc sai tùy nghiệp vụ; cần quyết định rõ.
+If no criteria are enabled, `disjunction()` remains false and the query returns no results. That may be right or wrong depending on business rules; decide explicitly.
 
-Không trộn lẫn “không có điều kiện” với “điều kiện luôn false”.
+Do not confuse "no condition" with "always-false condition".
 
-## 20. Projection: chọn entity, một field, Tuple hay DTO
+## 20. Projection: Selecting an Entity, Single Field, Tuple, or DTO
 
-`CriteriaQuery<T>` cho phép mô tả nhiều kiểu kết quả.
+`CriteriaQuery<T>` lets you describe several result types.
 
-### 20.1. Chọn entity
+### 20.1. Selecting an Entity
 
 ```java
 CriteriaQuery<Book> cq = cb.createQuery(Book.class);
@@ -1342,9 +1342,9 @@ Root<Book> book = cq.from(Book.class);
 cq.select(book);
 ```
 
-Kết quả là Book entity, thường managed nếu được tải theo ngữ nghĩa JPA.
+The result is `Book` entities, normally managed if loaded under JPA semantics.
 
-### 20.2. Chọn một field
+### 20.2. Selecting a Single Field
 
 ```java
 CriteriaQuery<String> cq = cb.createQuery(String.class);
@@ -1353,9 +1353,9 @@ Root<Book> book = cq.from(Book.class);
 cq.select(book.get("title"));
 ```
 
-Kết quả là String, không phải Book entity.
+The result is `String`, not `Book` entities.
 
-### 20.3. Chọn Tuple
+### 20.3. Selecting a Tuple
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -1375,17 +1375,17 @@ for (Tuple row : rows) {
 }
 ```
 
-`Tuple` phù hợp cho query chọn các cột khác kiểu mà không muốn tạo DTO riêng. Nhưng thao tác đọc bằng alias dễ bị sai tên và cần quản lý kiểu.
+`Tuple` works well for queries selecting columns of different types without wanting to create a dedicated DTO. However, reading by alias is prone to name typos and requires managing types.
 
-### 20.4. Constructor projection bằng CriteriaBuilder
+### 20.4. Constructor Projection with CriteriaBuilder
 
-Định nghĩa DTO:
+Define a DTO:
 
 ```java
 public record BookSummary(Long id, String title) {}
 ```
 
-Tạo query:
+Build the query:
 
 ```java
 CriteriaQuery<BookSummary> cq =
@@ -1403,17 +1403,17 @@ List<BookSummary> summaries =
     em.createQuery(cq).getResultList();
 ```
 
-`cb.construct(...)` tạo **constructor projection**, tương đương ý tưởng với JPQL `SELECT NEW ...`. Constructor target phải phù hợp về số lượng và kiểu tham số; không phải mọi sai khác đều được phát hiện ở compile time khi dùng attribute names dạng chuỗi.
+`cb.construct(...)` creates a **constructor projection**, conceptually equivalent to JPQL `SELECT NEW ...`. The target constructor must match in parameter count and types; not all mismatches are caught at compile time when using string attribute names.
 
-### Vì sao projection quan trọng?
+### Why Do Projections Matter?
 
-Nếu màn hình chỉ cần ID và title, không nhất thiết load cả Book entity cùng toàn bộ state và association. DTO/scalar projection có thể giảm overhead của persistence context và dữ liệu truyền giữa DB và ứng dụng.
+If a screen only needs ID and title, you do not necessarily need to load the entire `Book` entity with all its state and associations. DTO/scalar projections can reduce persistence context overhead and data transferred between the DB and the application.
 
-Lựa chọn kiểu `CriteriaQuery<T>` giúp mô tả chính xác kết quả muốn nhận.
+Choosing the `CriteriaQuery<T>` type helps describe the exact result you want to receive.
 
-## 21. DISTINCT khi join gây lặp Book
+## 21. DISTINCT When a Join Duplicates Book
 
-Giả sử Book có nhiều Tag qua association, và query join tới Tag:
+Suppose `Book` has many `Tag`s via an association, and a query joins `Tag`:
 
 ```java
 CriteriaQuery<Book> cq = cb.createQuery(Book.class);
@@ -1425,31 +1425,31 @@ cq.select(book)
   .where(cb.equal(tag.get("name"), "JAVA"));
 ```
 
-Nếu một Book khớp nhiều hàng join hoặc query join thêm collection khác, danh sách kết quả có thể chứa lặp các tham chiếu tới cùng Book entity, tùy ngữ nghĩa query và provider.
+If a Book matches multiple join rows or the query joins another collection, the result list can contain repeated references to the same Book entity, depending on query semantics and provider.
 
-Muốn loại trùng ở mức SELECT:
+To deduplicate at the SELECT level:
 
 ```java
 cq.select(book).distinct(true);
 ```
 
-Tương tự JPQL:
+Similar to JPQL:
 
 ```sql
 SELECT DISTINCT b FROM Book b JOIN b.tags t
 ```
 
-Lưu ý:
+Notes:
 
-- `distinct(true)` biểu đạt ý nghĩa loại trùng kết quả.
-- SQL cụ thể hoặc cách provider de-duplicate có thể khác nhau.
-- JOIN FETCH collection và pagination có các hạn chế riêng; không nên lấy `distinct(true)` làm giải pháp tuyệt đối cho mọi trường hợp.
+- `distinct(true)` expresses the intent to deduplicate results.
+- The exact SQL or how the provider deduplicates may vary.
+- Collection JOIN FETCH and pagination have specific limitations; do not treat `distinct(true)` as a universal solution for every case.
 
-Ví dụ `Tag` chỉ mô tả một association giả định bổ sung vào Book, không bắt buộc tồn tại trong entity mẫu đầu bài. Nếu dùng ví dụ này trong dự án, cần khai báo `Book.tags` và entity `Tag` phù hợp.
+The `Tag` example merely illustrates an assumed association added to `Book` and does not necessarily exist in the sample entity at the start of the lesson. If using this example in a project, declare `Book.tags` and the `Tag` entity appropriately.
 
-## 22. Sắp xếp và phân trang trong CriteriaQuery
+## 22. Sorting and Pagination in CriteriaQuery
 
-Tạo thứ tự:
+Defining order:
 
 ```java
 cq.orderBy(
@@ -1458,12 +1458,12 @@ cq.orderBy(
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Sắp theo giá tăng dần.
-2. Với giá bằng nhau, sắp ID giảm dần.
+1. Sort by price ascending.
+2. For equal prices, sort by ID descending.
 
-Phân trang không được cấu hình trực tiếp bằng `CriteriaQuery`, mà trên `TypedQuery`:
+Pagination is not configured directly on `CriteriaQuery`, but on `TypedQuery`:
 
 ```java
 TypedQuery<Book> query = em.createQuery(cq);
@@ -1474,16 +1474,16 @@ List<Book> page = query
     .getResultList();
 ```
 
-Đây là một ví dụ phân chia vai trò rõ:
+This is a clear example of separation of responsibilities:
 
-- `CriteriaQuery` mô tả **truy vấn** và ORDER BY.
-- `TypedQuery` cấu hình **thực thi** như page offset, max results và parameter binding.
+- `CriteriaQuery` describes the **query** and ORDER BY.
+- `TypedQuery` configures **execution** such as page offset, max results, and parameter binding.
 
-### Vì sao phải có ORDER BY ổn định?
+### Why Must ORDER BY Be Deterministic?
 
-Nếu chỉ phân trang mà không có thứ tự, database có thể trả các hàng theo một thứ tự không ổn định. Trong trường hợp dữ liệu thay đổi đồng thời, offset pagination còn có thể bỏ sót hoặc lặp record.
+If you paginate without an order, the database can return rows in an unstable order. Under concurrent data changes, offset pagination can also skip or duplicate records.
 
-Nên có tiebreaker duy nhất, ví dụ ID:
+Include a unique tie-breaker, such as ID:
 
 ```java
 cq.orderBy(
@@ -1492,25 +1492,25 @@ cq.orderBy(
 );
 ```
 
-Với pagination trên join fetch collection, cần cân nhắc tách query lấy IDs và query fetch associations; không suy rằng `setMaxResults` luôn giới hạn chính xác số row join ở SQL theo trực giác.
+When paginating over collection fetch joins, consider splitting into a query for IDs and a query fetching associations; do not assume `setMaxResults` always limits the exact number of SQL join rows intuitively.
 
-## 23. Dynamic ORDER BY cần whitelist
+## 23. Dynamic ORDER BY Needs a Whitelist
 
-Khi frontend gửi tham số:
+When the frontend sends parameters:
 
 ```text
 sort=price&direction=desc
 ```
 
-Không nên dùng trực tiếp mọi tên field từ request:
+Do not use arbitrary field names from the request directly:
 
 ```java
 root.get(requestSortField)
 ```
 
-dù Criteria API không ghép thẳng SQL string. Tên field không hợp lệ gây lỗi runtime; field không nên cho phép sắp xếp có thể tạo query đắt hoặc lộ thông tin về schema.
+even though the Criteria API does not concatenate raw SQL strings directly. Invalid field names cause runtime errors; disallowing unsafe sort fields avoids expensive queries or leaking schema details.
 
-Một hướng an toàn:
+A safe approach:
 
 ```java
 Expression<?> sortPath = switch (sortField) {
@@ -1527,13 +1527,13 @@ Order order = descending
 cq.orderBy(order, cb.asc(book.get("id")));
 ```
 
-Với Java 17 switch expression như trên, `sortField` phải khác null hoặc được chuẩn hóa trước. Phân quyền và validation cần xảy ra trước khi xây query.
+With a Java 17 switch expression as above, `sortField` must be non-null or normalized beforehand. Authorization and validation must happen before building the query.
 
-Nếu có static metamodel, có thể sử dụng các thuộc tính `Book_.title`/`Book_.price` thay cho string literal.
+With a static metamodel, you can use `Book_.title`/`Book_.price` attributes instead of string literals.
 
-## 24. Group By và Having
+## 24. Group By and Having
 
-`CriteriaQuery` hỗ trợ aggregation. Ví dụ đếm số sách theo tác giả:
+`CriteriaQuery` supports aggregation. For example, counting books per author:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1556,7 +1556,7 @@ cq.groupBy(author.get("id"));
 List<Tuple> result = em.createQuery(cq).getResultList();
 ```
 
-JPQL tương ứng:
+Equivalent JPQL:
 
 ```sql
 SELECT a.id, COUNT(b)
@@ -1564,7 +1564,7 @@ FROM Book b JOIN b.author a
 GROUP BY a.id
 ```
 
-Lọc các tác giả có ít nhất 5 sách:
+Filter authors with at least 5 books:
 
 ```java
 cq.having(
@@ -1572,18 +1572,18 @@ cq.having(
 );
 ```
 
-Trong Criteria API:
+In the Criteria API:
 
-- `cb.count(book)` tạo aggregate expression trả Long.
-- `cq.groupBy(...)` tạo GROUP BY.
-- `cq.having(...)` tạo điều kiện trên nhóm.
-- `cq.multiselect(...)` mô tả kiểu output.
+- `cb.count(book)` creates an aggregate expression returning Long.
+- `cq.groupBy(...)` builds GROUP BY.
+- `cq.having(...)` builds conditions on groups.
+- `cq.multiselect(...)` describes the output structure.
 
-Không phải mọi field được chọn đều hợp lệ nếu query có GROUP BY. Các quy tắc group-by của JPQL/SQL vẫn áp dụng; không thể chọn tùy ý các cột không nằm trong nhóm hoặc aggregate.
+Not every selected field is valid when the query has GROUP BY. JPQL/SQL group-by rules still apply; you cannot arbitrarily select columns not included in the group or an aggregate.
 
-### Count và kiểu kết quả
+### Count and Result Type
 
-`cb.count(...)` trả `Expression<Long>`. Vì thế:
+`cb.count(...)` returns `Expression<Long>`. Therefore:
 
 ```java
 CriteriaQuery<Long> countQuery =
@@ -1596,18 +1596,18 @@ countQuery.select(cb.count(book));
 Long total = em.createQuery(countQuery).getSingleResult();
 ```
 
-Đây là ví dụ rất rõ rằng `Root<Book>` không bắt buộc kéo theo `CriteriaQuery<Book>`.
+This is a very clear example showing that `Root<Book>` does not force `CriteriaQuery<Book>`.
 
-## 25. Query đếm riêng cho pagination
+## 25. Separate Count Query for Pagination
 
-Trong một API phân trang, thường cần:
+In a paginated API, you usually need:
 
-1. Query nội dung trang: `CriteriaQuery<Book>`.
-2. Query tổng số phần tử: `CriteriaQuery<Long>`.
+1. Page content query: `CriteriaQuery<Book>`.
+2. Total elements query: `CriteriaQuery<Long>`.
 
-Hai query có thể dùng cùng bộ lọc đầu vào nhưng **phải tạo Root/Predicate phù hợp với từng query**.
+Both queries can use the same input filter, **but must create the Root and Predicates appropriate for each query**.
 
-Ví dụ hàm hỗ trợ:
+Helper method example:
 
 ```java
 private static List<Predicate> buildFilters(
@@ -1642,7 +1642,7 @@ private static List<Predicate> buildFilters(
 }
 ```
 
-Query nội dung:
+Content query:
 
 ```java
 CriteriaQuery<Book> dataQuery =
@@ -1662,7 +1662,7 @@ List<Book> page = em.createQuery(dataQuery)
     .getResultList();
 ```
 
-Query tổng:
+Total count query:
 
 ```java
 CriteriaQuery<Long> countQuery =
@@ -1679,15 +1679,15 @@ Long total = em.createQuery(countQuery)
     .getSingleResult();
 ```
 
-Điểm quan trọng nhất: **không tái sử dụng `dataRoot` hay các Predicate gắn với `dataQuery` cho `countQuery`**. Mỗi query có cây biểu thức riêng. Reuse function mô tả logic, không reuse những node đã được tạo cho một query khác.
+Most important point: **do not reuse `dataRoot` or Predicates attached to `dataQuery` in `countQuery`**. Each query has its own expression tree. Reuse the function describing the logic, not the nodes created for a different query.
 
-Khi query dữ liệu có join collection, count query có thể cần `countDistinct(countRoot)` hoặc một chiến lược tránh nhân bản record. Không mặc định copy tất cả join/fetch của data query sang count query.
+When the data query has a collection join, the count query may need `countDistinct(countRoot)` or a strategy to avoid multiplying records. Do not blindly copy all joins/fetches from the data query to the count query.
 
-## 26. Subquery và vai trò của Root trong truy vấn lồng
+## 26. Subqueries and the Role of Root in Nested Queries
 
-Criteria API hỗ trợ subquery, ví dụ tìm các Book có ít nhất một Review đạt điểm từ 4 trở lên.
+The Criteria API supports subqueries—for example, finding Books that have at least one Review rated 4 or higher.
 
-Giả sử có entity `Review`:
+Suppose there is a `Review` entity:
 
 ```java
 @Entity
@@ -1705,7 +1705,7 @@ public class Review {
 }
 ```
 
-Tạo subquery:
+Creating the subquery:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1731,7 +1731,7 @@ cq.select(book)
 List<Book> books = em.createQuery(cq).getResultList();
 ```
 
-Ý tưởng JPQL:
+JPQL concept:
 
 ```sql
 SELECT b
@@ -1744,20 +1744,20 @@ WHERE EXISTS (
 )
 ```
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- Query ngoài có Root `Book`.
-- Subquery có Root `Review` của riêng nó.
-- Điều kiện `r.book = b` liên kết subquery với entity ngoài.
-- `cb.exists(sq)` tạo Predicate cho query ngoài.
-- `CriteriaBuilder` tạo biểu thức cho cả hai.
-- `CriteriaQuery` ngoài giữ cấu trúc SELECT cuối cùng, còn `Subquery` giữ cấu trúc SELECT lồng.
+- The outer query has Root `Book`.
+- The subquery has its own Root `Review`.
+- The condition `r.book = b` correlates the subquery with the outer entity.
+- `cb.exists(sq)` creates a Predicate for the outer query.
+- `CriteriaBuilder` creates expressions for both.
+- The outer `CriteriaQuery` holds the final SELECT structure, while `Subquery` holds the nested SELECT structure.
 
-Một Root không tự tồn tại toàn cục. Nó luôn gắn với vị trí trong một query/subquery.
+A Root does not exist globally on its own. It is always bound to a position inside a query or subquery.
 
-## 27. CriteriaQuery và CriteriaUpdate/CriteriaDelete khác nhau
+## 27. CriteriaQuery Differs from CriteriaUpdate/CriteriaDelete
 
-`CriteriaBuilder` còn tạo:
+`CriteriaBuilder` also creates:
 
 ```java
 CriteriaUpdate<Book> update =
@@ -1767,9 +1767,9 @@ CriteriaDelete<Book> delete =
     cb.createCriteriaDelete(Book.class);
 ```
 
-Đây **không phải `CriteriaQuery<T>`** vì chúng mô tả bulk UPDATE/DELETE thay vì SELECT.
+These **are not `CriteriaQuery<T>`** because they describe bulk UPDATE/DELETE instead of SELECT.
 
-### Bulk update
+### Bulk Update
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1792,7 +1792,7 @@ int affected = em.createQuery(update).executeUpdate();
 em.getTransaction().commit();
 ```
 
-### Bulk delete
+### Bulk Delete
 
 ```java
 CriteriaDelete<Book> delete =
@@ -1809,21 +1809,21 @@ int affected = em.createQuery(delete).executeUpdate();
 em.getTransaction().commit();
 ```
 
-**Cảnh báo quan trọng:** Criteria bulk UPDATE/DELETE có ngữ nghĩa của bulk JPQL DML. Chúng không giống sửa từng managed entity rồi dirty checking:
+**Important warning:** Criteria bulk UPDATE/DELETE carry bulk JPQL DML semantics. They are not the same as modifying individual managed entities with dirty checking:
 
-- Có thể bỏ qua việc đồng bộ state của các managed entity đang nằm trong persistence context.
-- Không tự thực thi mọi entity lifecycle callback/cascade như các thao tác per-entity.
-- Versioning và optimistic locking không được áp dụng tự động giống cập nhật managed entity thông thường.
-- Có thể khiến context giữ state stale sau bulk operation.
-- Cần transaction phù hợp và phải xét ràng buộc foreign key.
+- They can bypass state synchronization for managed entities currently in the persistence context.
+- They do not automatically execute all entity lifecycle callbacks/cascades like per-entity operations.
+- Versioning and optimistic locking are not applied automatically as with normal managed entity updates.
+- They can leave the context holding stale state after the bulk operation.
+- They require an appropriate transaction and must account for foreign key constraints.
 
-Không dùng CriteriaDelete cho một use case xóa aggregate có cascade/orphanRemoval rồi kỳ vọng nó hoạt động giống `em.remove(rootEntity)`.
+Do not use `CriteriaDelete` for a use case that deletes an aggregate with cascade/orphanRemoval expecting it to behave like `em.remove(rootEntity)`.
 
-Bài này tập trung vào ba thành phần `CriteriaBuilder`, `CriteriaQuery`, `Root` cho SELECT; ví dụ bulk chỉ để xác định ranh giới vai trò. Ở cả SELECT và bulk DML, Root vẫn đại diện nguồn entity, nhưng object mô tả thao tác khác nhau.
+This lesson focuses on the three components `CriteriaBuilder`, `CriteriaQuery`, and `Root` for SELECT; the bulk examples only serve to define role boundaries. In both SELECT and bulk DML, `Root` still represents the entity source, but the objects describing the operation are different.
 
-## 28. Criteria API không làm thay đổi lifecycle entity
+## 28. Criteria API Does Not Change Entity Lifecycle Rules
 
-Khi query trả về entity:
+When a query returns entities:
 
 ```java
 CriteriaQuery<Book> cq = cb.createQuery(Book.class);
@@ -1837,17 +1837,17 @@ Book result = em.createQuery(cq)
     .orElse(null);
 ```
 
-Nếu `result` không null, nó có thể là managed entity trong persistence context hiện tại. Việc dùng Criteria thay JPQL không thay đổi các quy tắc:
+If `result` is non-null, it can be a managed entity in the current persistence context. Using Criteria instead of JPQL does not change the rules for:
 
-- Entity identity và first-level cache.
+- Entity identity and first-level cache.
 - Dirty checking.
-- Lazy/eager fetch semantics theo mapping và query.
+- Lazy/eager fetch semantics per mapping and query.
 - Flush mode.
-- Transaction isolation và locking.
-- Cascade và orphanRemoval.
+- Transaction isolation and locking.
+- Cascade and orphanRemoval.
 - Managed/detached lifecycle.
 
-Nếu dùng `getResultStream()`, nên đóng stream bằng `try-with-resources` vì provider có thể giữ JDBC resources trong lúc duyệt:
+If using `getResultStream()`, close the stream with `try-with-resources` because the provider may hold JDBC resources while iterating:
 
 ```java
 Book result;
@@ -1860,11 +1860,11 @@ try (Stream<Book> rows = em.createQuery(cq)
 }
 ```
 
-Criteria chỉ là cách mô tả truy vấn. Nó không tự làm provider an toàn hơn về tài nguyên hoặc thread hơn so với JPQL.
+Criteria is only a way to describe queries. It does not automatically make the provider any more resource-safe or thread-safe than JPQL.
 
-## 29. Join fetch: lấy entity liên quan trước khi truy cập
+## 29. Join Fetch: Loading Related Entities Before Access
 
-Nếu một service cần Book và Author trong cùng phép đọc:
+If a service needs `Book` and `Author` in the same read operation:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1878,30 +1878,30 @@ cq.select(book);
 List<Book> result = em.createQuery(cq).getResultList();
 ```
 
-`root.fetch(...)` mô tả **fetch join**, không giống `root.join(...)` thông thường:
+`root.fetch(...)` describes a **fetch join**, unlike an ordinary `root.join(...)`:
 
-- `join(...)` thường dùng để biểu diễn association trong điều kiện và projection.
-- `fetch(...)` khai báo fetch semantics để nạp association cùng query theo chiến lược phù hợp.
+- `join(...)` is typically used to represent an association in conditions and projections.
+- `fetch(...)` declares fetch semantics to load the association alongside the query using an appropriate strategy.
 
-`Fetch<Book, Author>` không nên được cast sang `Join<Book, Author>` theo một quy tắc portable để vừa fetch vừa lọc bằng attribute; một số provider cho phép các extension/cast, nhưng không nên phụ thuộc nếu dự án yêu cầu JPA chuẩn.
+`Fetch<Book, Author>` should not be cast to `Join<Book, Author>` as a portable rule to both fetch and filter by attributes; some providers allow such casts/extensions, but you should not rely on it if the project requires standard JPA.
 
-Khi cần filter theo Author đồng thời load Author, có thể tạo join riêng cho Predicate và fetch riêng, sau đó kiểm tra SQL provider tạo ra. Nếu query bị join lặp hoặc không tối ưu, cân nhắc entity graph hoặc điều chỉnh query design.
+When you need to filter by `Author` while also loading `Author`, you can create a separate join for the Predicate and a separate fetch, then inspect the SQL generated by the provider. If the query produces duplicate joins or is suboptimal, consider an entity graph or adjust the query design.
 
-### Fetch collection và pagination
+### Collection Fetch and Pagination
 
-Fetch join collection có thể làm nhân số hàng SQL và khiến phân trang phức tạp. Đừng gọi `setMaxResults(20)` trên một query fetch collection rồi mặc định database chỉ xử lý đúng 20 root entities theo cách hiệu quả nhất.
+Collection fetch joins can multiply SQL rows and complicate pagination. Do not call `setMaxResults(20)` on a query fetching a collection and assume the database processes exactly 20 root entities in the most efficient way.
 
-Một lựa chọn thường rõ ràng hơn: lấy page IDs trước, rồi fetch các Book/association cần thiết cho ID đó bằng query thứ hai.
+An often clearer option: retrieve the page IDs first, then fetch the necessary Books/associations for those IDs in a second query.
 
-## 30. CriteriaBuilder không phải SQL string builder
+## 30. CriteriaBuilder Is Not an SQL String Builder
 
-Một sai lầm tư duy là xem Criteria API chỉ như cách ghép chuỗi SQL thủ công:
+A common misconception is treating the Criteria API merely as a way to concatenate SQL strings manually:
 
 ```java
 String where = "b.title = '" + userInput + "'";
 ```
 
-Criteria API không yêu cầu tạo chuỗi WHERE theo cách đó. Thay vào đó:
+The Criteria API does not require building WHERE strings that way. Instead:
 
 ```java
 ParameterExpression<String> title =
@@ -1913,22 +1913,22 @@ TypedQuery<Book> query = em.createQuery(cq);
 query.setParameter("title", userInput);
 ```
 
-Các thành phần được provider ánh xạ qua metadata entity model. Điều này giảm lỗi cú pháp trong quá trình ghép điều kiện, giúp code dễ tái sử dụng và dễ xác định cấu trúc hơn.
+Components are mapped by the provider through the entity model metadata. This reduces syntax errors when combining conditions, makes code more reusable, and makes structure easier to determine.
 
-Tuy nhiên, đừng nhầm Criteria API là một lớp bảo vệ tự động khỏi mọi lỗi bảo mật:
+However, do not mistake the Criteria API for automatic protection against all security flaws:
 
-- Điều kiện phân quyền có thể bị quên.
-- Attribute path có thể bị lấy từ input chưa whitelist.
-- `LIKE` pattern có thể bị người dùng điều khiển để mở rộng search.
-- Page size có thể bị đặt rất lớn.
-- Query động có thể tạo Cartesian product và quá nhiều JOIN.
-- Provider có thể tạo SQL phức tạp, cần chỉ số DB phù hợp.
+- Authorization conditions can be forgotten.
+- Attribute paths can be taken from non-whitelisted input.
+- `LIKE` patterns can be manipulated by users to broaden searches.
+- Page sizes can be set excessively large.
+- Dynamic queries can create Cartesian products and too many JOINs.
+- The provider can generate complex SQL requiring proper DB indexes.
 
-Query đúng về cú pháp chưa chắc đúng về phân quyền hoặc hiệu năng.
+A syntactically valid query is not guaranteed to be correct in terms of authorization or performance.
 
-## 31. CriteriaBuilder, CriteriaQuery và Root trong ứng dụng phân tầng
+## 31. CriteriaBuilder, CriteriaQuery, and Root in a Layered Application
 
-Một cấu trúc phổ biến:
+A common structure:
 
 ```text
 Controller / API
@@ -1937,7 +1937,7 @@ Controller / API
 BookSearchRequest
       │
       ▼
-Service xác thực và phân quyền
+Service (validation and authorization)
       │
       ▼
 Repository / Query component
@@ -1952,15 +1952,15 @@ Repository / Query component
 Book DTOs / paged result
 ```
 
-Việc tạo query thường nằm ở repository/query component để:
+Query building usually lives in the repository/query component to:
 
-- Không đặt trực tiếp logic persistence vào controller.
-- Gom các quy tắc chuyển filter DTO thành Predicate.
-- Tái sử dụng whitelisted sort/projection.
-- Dễ unit test logic chuyển input và integration test query thực tế.
-- Quản lý transaction và EntityManager đúng ranh giới.
+- Avoid placing persistence logic directly in controllers.
+- Centralize rules converting filter DTOs into Predicates.
+- Reuse whitelisted sorting/projections.
+- Easily unit test input conversion logic and integration test actual queries.
+- Manage transactions and `EntityManager` at the proper boundaries.
 
-### Một helper Predicate tái sử dụng
+### A Reusable Predicate Helper
 
 ```java
 public final class BookPredicates {
@@ -1987,7 +1987,7 @@ public final class BookPredicates {
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 cq.where(cb.and(
@@ -1998,32 +1998,32 @@ cq.where(cb.and(
 ));
 ```
 
-Nên **truyền CriteriaBuilder và Root hiện tại** cho helper. Không lưu static `Root<Book>` hay `Predicate` đã gắn query để dùng lại trên nhiều EntityManager/query khác.
+Always **pass the current CriteriaBuilder and Root** to the helper. Do not store a static `Root<Book>` or query-bound `Predicate` to reuse across different EntityManagers or queries.
 
-## 32. Cẩn trọng khi tái sử dụng và sửa CriteriaQuery
+## 32. Caution When Reusing and Modifying CriteriaQuery
 
-`CriteriaQuery` là mô tả mutable trong lúc xây dựng. Ví dụ:
+`CriteriaQuery` is a mutable description during construction. For example:
 
 ```java
 cq.where(cb.isTrue(root.get("published")));
 
 TypedQuery<Book> first = em.createQuery(cq);
 
-// Sau đó sửa lại cq:
+// Later modifying cq:
 cq.where(cb.isFalse(root.get("published")));
 
 TypedQuery<Book> second = em.createQuery(cq);
 ```
 
-Không nên viết code phụ thuộc vào việc `first` sẽ tự đổi theo `cq` hoặc `first` hoàn toàn không bị ảnh hưởng trong mọi implementation. Hãy xây **CriteriaQuery riêng** cho những use case độc lập và coi mỗi query definition là hoàn chỉnh trước khi tạo executable query.
+Do not write code that depends on `first` automatically changing with `cq` or `first` being completely unaffected across all implementations. Build a **separate CriteriaQuery** for independent use cases and treat each query definition as complete before creating the executable query.
 
-Tương tự, không chia sẻ một mutable CriteriaQuery/Root/TypedQuery giữa nhiều threads. Nếu phải sinh query theo request, tạo cấu trúc mới cho từng lời gọi trong context phù hợp.
+Similarly, do not share a mutable `CriteriaQuery`/`Root`/`TypedQuery` across multiple threads. If queries must be generated per request, build a new structure for each invocation within the appropriate context.
 
-Một số nhà cung cấp có cơ chế caching query plan, nhưng đó không có nghĩa ứng dụng nên dùng một instance CriteriaQuery mutable như singleton.
+Some providers have query plan caching mechanisms, but that does not mean the application should treat a mutable `CriteriaQuery` instance as a singleton.
 
-## 33. Criteria API và khả năng kết hợp với Specification
+## 33. Criteria API and Integration with Specification
 
-Trong Spring Data JPA, `Specification<T>` dựa trên các khái niệm tương tự:
+In Spring Data JPA, `Specification<T>` builds on similar concepts:
 
 ```java
 @FunctionalInterface
@@ -2037,9 +2037,9 @@ public interface Specification<T> {
 }
 ```
 
-Chữ ký trên diễn giải ý tưởng của Specification trong Spring Data JPA. Đây là abstraction framework, **không phải interface `Specification` thuộc Jakarta Persistence chuẩn**.
+This signature illustrates the concept of `Specification` in Spring Data JPA. It is a framework abstraction, **not a standard `Specification` interface from Jakarta Persistence**.
 
-Ví dụ sử dụng trong Spring:
+Usage example in Spring:
 
 ```java
 Specification<Book> published = (root, query, cb) ->
@@ -2055,19 +2055,19 @@ Specification<Book> combined =
     published.and(minPrice);
 ```
 
-Lúc này dễ nhìn thấy lý do callback nhận đủ ba tham số:
+Here it is easy to see why the callback receives all three parameters:
 
-- `root`: xác định thuộc tính của entity.
-- `query`: cho phép điều chỉnh cấu trúc truy vấn khi phù hợp.
-- `cb`: tạo Predicate và biểu thức.
+- `root`: identifies the entity's attributes.
+- `query`: allows adjusting the query structure when appropriate.
+- `cb`: builds Predicates and expressions.
 
-Mặc dù Specification rất tiện, không nên sửa `query.orderBy(...)` hoặc `query.fetch(...)` tùy ý trong mọi Specification nhỏ nếu các thành phần đó được tái sử dụng cho count query/pagination; một số thao tác không phù hợp khi repository tạo count query.
+Although Specifications are very convenient, do not arbitrarily modify `query.orderBy(...)` or `query.fetch(...)` inside every small Specification if those components are reused for count queries or pagination; some operations are unsuitable when the repository builds a count query.
 
-Hiểu ba thành phần Criteria từ JPA gốc sẽ giúp sử dụng Specification đúng hơn.
+Understanding the three core Criteria components from plain JPA helps you use `Specification` more accurately.
 
-## 34. Query vẫn chịu transaction và flush mode của JPA
+## 34. Queries Are Still Governed by JPA Transactions and Flush Mode
 
-Một query xây bằng Criteria:
+A query built with Criteria:
 
 ```java
 Book book = em.find(Book.class, 42L);
@@ -2083,19 +2083,19 @@ cq.select(root).where(
 List<Book> result = em.createQuery(cq).getResultList();
 ```
 
-Ở `FlushModeType.AUTO` trong persistence context đã tham gia transaction, provider phải bảo đảm những thay đổi pending có thể ảnh hưởng kết quả query được phản ánh trong việc xử lý query. Một cách thực hiện thường gặp là flush trước SELECT.
+Under `FlushModeType.AUTO` in a persistence context joined to a transaction, the provider must ensure that pending changes that could affect query results are reflected when processing the query. A common way to achieve this is flushing before the SELECT.
 
-Với `FlushModeType.COMMIT`, ảnh hưởng của pending changes lên query trước commit không có cùng bảo đảm như AUTO.
+With `FlushModeType.COMMIT`, the visibility of pending changes to a query before commit does not carry the same guarantee as AUTO.
 
-Criteria API không làm thay đổi bản chất đó. `CriteriaBuilder` không quyết định transaction isolation; `Root` không làm entity detached trở lại managed; `CriteriaQuery` không tự đồng bộ state Java xuống DB.
+The Criteria API does not alter that nature. `CriteriaBuilder` does not determine transaction isolation; `Root` does not make a detached entity managed again; `CriteriaQuery` does not automatically synchronize Java state to the DB.
 
-Nếu một query gây lỗi unique constraint trước khi trả kết quả, nguyên nhân có thể là SQL ghi được flush trước query, không phải bản thân SELECT sai.
+If a query triggers a unique constraint error before returning results, the cause may be write SQL flushed before the query, not a fault in the SELECT itself.
 
-## 35. Kiểm thử truy vấn Criteria
+## 35. Testing Criteria Queries
 
-Các method Criteria là API tạo cấu trúc, nhưng logic query vẫn cần integration test với JPA provider và database phù hợp.
+Criteria methods form a structure-building API, but query logic still requires integration tests against an appropriate JPA provider and database.
 
-Ví dụ JUnit với resource-local EntityManager:
+JUnit example with a resource-local `EntityManager`:
 
 ```java
 @Test
@@ -2135,99 +2135,99 @@ void findsPublishedBooksAboveMinimumPrice() {
 }
 ```
 
-Test trên minh họa assertion về điều kiện của dữ liệu trả về. Để tránh “test xanh khi query trả rỗng”, một integration test hoàn chỉnh cần seed fixture đã biết có ít nhất một kết quả và một số bản ghi không khớp, rồi assert chính xác ID dự kiến.
+The test above illustrates asserting conditions on the returned data. To avoid a "green test when the query returns empty", a complete integration test must seed a known fixture with at least one matching record and some non-matching records, then assert the exact expected IDs.
 
-Các trường hợp nên kiểm tra:
+Cases that should be tested:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Một điều kiện | Predicate được áp dụng đúng |
-| Nhiều điều kiện AND | Không bị mất điều kiện khi gọi `where` |
-| OR lồng AND | Đúng dấu ngoặc logic |
-| Filter rỗng | Không vô tình trả dữ liệu ngoài quyền |
-| LIKE chứa `%` hoặc `_` | Escape/validation theo yêu cầu |
-| Min/max price | Biên đúng bằng giá trị giới hạn |
-| Join Author | Không lẫn Book của tác giả khác |
-| Nhiều Root | Không vô tình gây Cartesian product |
-| Projection DTO | Constructor và kiểu kết quả khớp |
-| Count/page | Tổng số đúng, không nhân bản do join |
-| Sort | Thứ tự ổn định và field nằm trong whitelist |
-| NULL | Dùng `isNull`/`isNotNull` đúng ngữ nghĩa |
-| IN rỗng | Không có kết quả hay không áp dụng lọc theo chính sách |
-| Bulk Update/Delete | Kiểm tra dữ liệu DB và state stale sau thao tác |
-| Transaction/flush | Query đúng trong context/transaction phù hợp |
+| Single condition | Predicate is applied properly |
+| Multiple AND conditions | Conditions are not lost across `where` calls |
+| OR nested in AND | Logical parentheses are correct |
+| Empty filter | Does not accidentally return unauthorized data |
+| LIKE containing `%` or `_` | Escaping/validation as required |
+| Min/max price | Boundary equal to the limit value |
+| Join Author | Does not mix in Books of other authors |
+| Multiple Roots | Does not accidentally cause Cartesian product |
+| DTO projection | Constructor and result types match |
+| Count/page | Total count is accurate, no join multiplication |
+| Sort | Deterministic order and field is whitelisted |
+| NULL | Uses `isNull`/`isNotNull` with right semantics |
+| Empty IN | Returns no results or no filter per policy |
+| Bulk Update/Delete | Verify DB data and stale state after operation |
+| Transaction/flush | Query works properly in appropriate context/transaction |
 
-**Một query được tạo thành công bằng Criteria chưa có nghĩa điều kiện nghiệp vụ đã đúng.**
+**A query built successfully with Criteria does not mean its business conditions are correct.**
 
-## 36. Những nhầm lẫn thường gặp
+## 36. Common Misconceptions
 
-### Nhầm lẫn 1: CriteriaBuilder là Query
+### Misconception 1: CriteriaBuilder Is a Query
 
-Sai. `CriteriaBuilder` là công cụ tạo các biểu thức và query definition; `CriteriaQuery` mới là cấu trúc SELECT query.
+False. `CriteriaBuilder` is the tool that creates expressions and query definitions; `CriteriaQuery` is the SELECT query structure.
 
-### Nhầm lẫn 2: Root là entity được tải
+### Misconception 2: Root Is a Loaded Entity
 
-Sai. `Root<Book>` là biểu diễn Book trong FROM, không phải một Java Book đã được query trả về.
+False. `Root<Book>` represents `Book` in FROM, not a Java `Book` returned by the query.
 
-### Nhầm lẫn 3: `get("title")` trả giá trị title của một Book
+### Misconception 3: `get("title")` Returns the Title Value of a Book
 
-Sai. Nó trả Path/Expression đại diện cho thuộc tính trong query, không phải String của một row cụ thể.
+False. It returns a Path/Expression representing the attribute in the query, not a String from a specific row.
 
-### Nhầm lẫn 4: Tạo CriteriaQuery là chạy SQL
+### Misconception 4: Creating a CriteriaQuery Executes SQL
 
-Sai. Cần `em.createQuery(cq)` rồi thực thi qua `getResultList()`, `getSingleResult()` hoặc API terminal tương ứng.
+False. You must call `em.createQuery(cq)` and then execute via `getResultList()`, `getSingleResult()`, or the corresponding terminal API.
 
-### Nhầm lẫn 5: Gọi `where(...)` nhiều lần tự tạo AND
+### Misconception 5: Calling `where(...)` Multiple Times Automatically Combines with AND
 
-Sai. Mỗi lần thiết lập where restriction có thể thay thế restriction trước đó. Kết hợp Predicate bằng `cb.and` hoặc một mảng/list rồi gọi `where` đúng cách.
+False. Each call setting the `where` restriction can replace the previous restriction. Combine Predicates with `cb.and` or a list/array and call `where` properly.
 
-### Nhầm lẫn 6: `CriteriaQuery<Book>` yêu cầu `Root<Book>` duy nhất
+### Misconception 6: `CriteriaQuery<Book>` Requires `Root<Book>` Exclusively
 
-Không. Kiểu kết quả và nguồn dữ liệu là hai khái niệm khác. `CriteriaQuery<Long>` có thể có `Root<Book>` để tính count.
+No. Result type and data source are two separate concepts. `CriteriaQuery<Long>` can have `Root<Book>` to compute a count.
 
-### Nhầm lẫn 7: Cứ thêm Root để truy vấn bảng liên quan
+### Misconception 7: Always Add Another Root to Query Related Tables
 
-Nhiều Root thường tạo nhiều nguồn độc lập/cross join. Nếu có association, dùng `root.join(...)` phù hợp.
+Multiple Roots usually create independent sources / cross joins. If an association exists, use `root.join(...)` appropriately.
 
-### Nhầm lẫn 8: String-based path là compile-time safe
+### Misconception 8: String-Based Paths Are Compile-Time Safe
 
-Không. `root.get("titel")` có thể chỉ gây lỗi runtime. Static metamodel giúp bắt lỗi thuộc tính tốt hơn.
+No. `root.get("titel")` may only fail at runtime. Static metamodels catch attribute errors better.
 
-### Nhầm lẫn 9: Dùng `equal(path, null)` thay `isNull`
+### Misconception 9: Using `equal(path, null)` Instead of `isNull`
 
-Không nên. Dùng `cb.isNull(path)` để thể hiện SQL null semantics rõ ràng.
+Not recommended. Use `cb.isNull(path)` to express SQL null semantics clearly.
 
-### Nhầm lẫn 10: `cb.construct(...)` luôn tạo managed entity
+### Misconception 10: `cb.construct(...)` Always Creates Managed Entities
 
-Không. Constructor projection thường tạo DTO. Ngay cả khi constructor target có cấu trúc giống entity, không được coi kết quả DTO là managed entity.
+No. Constructor projections usually create DTOs. Even if the constructor target has a structure similar to an entity, do not treat DTO results as managed entities.
 
-### Nhầm lẫn 11: Criteria API chống mọi lỗi bảo mật
+### Misconception 11: Criteria API Prevents All Security Bugs
 
-Không. Phải vẫn kiểm tra phân quyền, whitelist sort/filter, giới hạn page size và escape LIKE wildcard khi phù hợp.
+No. You still must enforce authorization, whitelist sort/filter fields, cap page sizes, and escape LIKE wildcards when appropriate.
 
-### Nhầm lẫn 12: Criteria luôn nhanh hơn JPQL
+### Misconception 12: Criteria Is Always Faster Than JPQL
 
-Không. Provider dịch cả hai sang SQL theo mapping. Hiệu năng phụ thuộc SQL thực tế, index, join, projection và lượng dữ liệu.
+No. The provider translates both into SQL based on mappings. Performance depends on actual SQL, indexes, joins, projections, and data volume.
 
-### Nhầm lẫn 13: CriteriaQuery có thể tái dùng Root của query khác
+### Misconception 13: CriteriaQuery Can Reuse Another Query's Root
 
-Không. Root/Path/Join là các node thuộc cây truy vấn cụ thể. Dùng helper nhận Root hiện tại thay vì giữ Root global.
+No. Root/Path/Join are nodes belonging to a specific query tree. Use helpers that accept the current Root rather than keeping a global Root.
 
-### Nhầm lẫn 14: Criteria JOIN FETCH luôn phù hợp phân trang
+### Misconception 14: Criteria JOIN FETCH Always Works Well with Pagination
 
-Không. Fetch collection có thể nhân bản rows và làm pagination phức tạp. Cần query design phù hợp.
+No. Collection fetches can multiply rows and complicate pagination. Proper query design is needed.
 
-### Nhầm lẫn 15: CriteriaDelete tương đương `em.remove(entity)`
+### Misconception 15: CriteriaDelete Is Equivalent to `em.remove(entity)`
 
-Không. Bulk delete có những semantics khác về cascade, callbacks và persistence context.
+No. Bulk delete has different semantics regarding cascades, callbacks, and the persistence context.
 
-### Nhầm lẫn 16: Criteria API không bị flush trước truy vấn
+### Misconception 16: Criteria API Does Not Trigger Flushing Before Querying
 
-Sai. Nó vẫn chịu flush mode và transaction semantics như JPQL.
+False. It is still subject to flush mode and transaction semantics just like JPQL.
 
-## 37. Bài tập thực hành
+## 37. Practical Exercises
 
-### Bài tập 1: Nhận diện ba vai trò
+### Exercise 1: Identifying the Three Roles
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -2237,11 +2237,11 @@ Root<Book> book = cq.from(Book.class);
 cq.where(cb.isTrue(book.get("published")));
 ```
 
-**Câu hỏi:** Dòng nào tạo builder, dòng nào định nghĩa SELECT query và dòng nào tạo nguồn FROM?
+**Question:** Which line creates the builder, which defines the SELECT query, and which creates the FROM source?
 
-**Đáp án:** `getCriteriaBuilder` tạo builder; `createQuery(Book.class)` tạo CriteriaQuery trả Book; `cq.from(Book.class)` tạo Root đại diện Book trong FROM.
+**Answer:** `getCriteriaBuilder` creates the builder; `createQuery(Book.class)` creates the `CriteriaQuery` returning `Book`; `cq.from(Book.class)` creates the `Root` representing `Book` in FROM.
 
-### Bài tập 2: Chuyển JPQL sang Criteria
+### Exercise 2: Converting JPQL to Criteria
 
 JPQL:
 
@@ -2251,7 +2251,7 @@ WHERE b.price < :maxPrice
 ORDER BY b.title
 ```
 
-Một cách viết:
+One way to write it:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -2270,18 +2270,18 @@ List<Book> result = em.createQuery(cq)
     .getResultList();
 ```
 
-### Bài tập 3: Vì sao điều kiện đầu biến mất?
+### Exercise 3: Why Did the First Condition Disappear?
 
 ```java
 cq.where(cb.isTrue(root.get("published")));
 cq.where(cb.equal(root.get("author").get("id"), 10L));
 ```
 
-**Câu hỏi:** Vì sao query chỉ lọc author?
+**Question:** Why does the query only filter by author?
 
-**Đáp án:** Lệnh `where` thứ hai thay thế restriction đầu. Cần dùng `cb.and(...)` hoặc danh sách Predicate rồi gắn một lần.
+**Answer:** The second `where` call replaces the first restriction. Use `cb.and(...)` or a Predicate list and attach it once.
 
-### Bài tập 4: Root khác kiểu kết quả
+### Exercise 4: Root Differs from Result Type
 
 ```java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -2289,19 +2289,19 @@ Root<Book> book = cq.from(Book.class);
 cq.select(cb.count(book));
 ```
 
-**Câu hỏi:** Có phải sai generic không?
+**Question:** Is this a generic mismatch?
 
-**Đáp án:** Không. Root là Book, nhưng phần SELECT trả Long từ count aggregate.
+**Answer:** No. Root is `Book`, while the SELECT clause returns `Long` from the count aggregate.
 
-### Bài tập 5: Filter động
+### Exercise 5: Dynamic Filter
 
-Yêu cầu người dùng có thể chọn `minPrice` và `published`. Nếu cả hai null thì dùng chính sách cho phép tìm tất cả.
+Allow users to specify `minPrice` and `published`. If both are null, follow a policy that allows searching all.
 
-**Gợi ý:** Tạo `List<Predicate>`, thêm điều kiện cho từng field khác null, sau đó gọi `where(predicates.toArray(new Predicate[0]))`. Nhớ bổ sung điều kiện phân quyền bắt buộc nếu domain đa tenant.
+**Hint:** Create a `List<Predicate>`, add conditions for each non-null field, then call `where(predicates.toArray(new Predicate[0]))`. Remember to add mandatory authorization conditions in a multi-tenant domain.
 
-### Bài tập 6: Join theo tác giả
+### Exercise 6: Joining by Author
 
-**Yêu cầu:** Tìm Book của Author có tên “An”.
+**Requirement:** Find Books by an Author named "An".
 
 ```java
 Join<Book, Author> author =
@@ -2310,93 +2310,93 @@ Join<Book, Author> author =
 cq.where(cb.equal(author.get("name"), "An"));
 ```
 
-**Đáp án:** Join đại diện association từ Book tới Author; Root Book vẫn là nguồn kết quả khi `cq.select(root)`.
+**Answer:** Join represents the association from Book to Author; Root Book remains the result source when `cq.select(root)` is used.
 
-### Bài tập 7: Xử lý IN rỗng
+### Exercise 7: Handling an Empty IN
 
 ```java
 List<Long> ids = List.of();
 Predicate p = root.get("id").in(ids);
 ```
 
-**Câu hỏi:** Nếu danh sách rỗng nghĩa là không có bản ghi nào được phép, nên làm gì?
+**Question:** If an empty list means no records are allowed, what should be done?
 
-**Đáp án:** Dùng `cb.disjunction()` hoặc trả kết quả rỗng sớm theo thiết kế. Không phụ thuộc SQL `IN ()` của provider/database.
+**Answer:** Use `cb.disjunction()` or return an empty result early by design. Do not rely on provider/database SQL `IN ()` behavior.
 
-### Bài tập 8: Projection DTO
+### Exercise 8: DTO Projection
 
-**Yêu cầu:** Chỉ đọc ID và title của Book.
+**Requirement:** Read only the ID and title of Book.
 
-**Gợi ý đáp án:** Dùng `CriteriaQuery<BookSummary>` và `cb.construct(BookSummary.class, root.get("id"), root.get("title"))`. Không cần load toàn Book khi chỉ cần hai field.
+**Suggested answer:** Use `CriteriaQuery<BookSummary>` and `cb.construct(BookSummary.class, root.get("id"), root.get("title"))`. No need to load the full Book when only two fields are required.
 
-### Bài tập 9: Count query
+### Exercise 9: Count Query
 
-**Câu hỏi:** Vì sao không dùng lại Predicate đã tạo từ `dataRoot` cho `countRoot`?
+**Question:** Why can't a Predicate created from `dataRoot` be reused on `countRoot`?
 
-**Đáp án:** Predicate/Path tham chiếu cây query gốc. Count query cần Root riêng; tạo lại Predicate bằng helper nhận root của count query.
+**Answer:** Predicates and Paths reference the original query tree. The count query needs its own Root; recreate the Predicate via a helper accepting the count query's root.
 
-### Bài tập 10: Tìm Book có Review tốt
+### Exercise 10: Finding Books with Good Reviews
 
-**Yêu cầu:** Tìm Book có ít nhất một Review rating >= 4.
+**Requirement:** Find Books with at least one Review having rating >= 4.
 
-**Gợi ý:** Dùng `Subquery<Long>` với `Root<Review>`, liên kết `review.book = outerBook` và predicate rating, rồi gắn `cb.exists(subquery)` vào query ngoài.
+**Hint:** Use a `Subquery<Long>` with `Root<Review>`, correlate `review.book = outerBook` and the rating predicate, then attach `cb.exists(subquery)` to the outer query.
 
-### Bài tập 11: Criteria UPDATE
+### Exercise 11: Criteria UPDATE
 
-**Câu hỏi:** Sau `CriteriaUpdate<Book>`, tại sao Book managed đã tải có thể còn state cũ?
+**Question:** After a `CriteriaUpdate<Book>`, why might an already-loaded managed Book still hold old state?
 
-**Đáp án:** Bulk DML tác động DB trực tiếp và không tự đồng bộ toàn bộ managed state trong persistence context. Cần transaction/context strategy phù hợp.
+**Answer:** Bulk DML modifies the DB directly and does not automatically synchronize all managed state in the persistence context. An appropriate transaction/context strategy is needed.
 
-### Bài tập 12: Dynamic sort
+### Exercise 12: Dynamic Sorting
 
-Người dùng gửi `sortField = "price"`.
+User sends `sortField = "price"`.
 
-**Câu hỏi:** Có nên gọi `root.get(sortField)` với bất kỳ string từ HTTP request không?
+**Question:** Should `root.get(sortField)` be called with an arbitrary string from the HTTP request?
 
-**Đáp án:** Không. Whitelist trường được phép, giới hạn page size và kiểm soát truy vấn. Criteria không tự thay business authorization.
+**Answer:** No. Whitelist allowed fields, limit page size, and control the query. Criteria does not automatically replace business authorization.
 
-## 38. Checklist khi xây Criteria query
+## 38. Checklist When Building a Criteria Query
 
-Trước khi xem một Criteria query hoàn chỉnh, hãy tự hỏi:
+Before considering a Criteria query complete, ask yourself:
 
-1. **`CriteriaBuilder` đã được lấy từ JPA API phù hợp chưa?**
-2. **Kiểu `CriteriaQuery<T>` có khớp với Selection/DTO dự kiến không?**
-3. **Root có được tạo từ chính CriteriaQuery hiện tại không?**
-4. **Các Path có truy cập đúng thuộc tính entity không?**
-5. **Có cần static metamodel để tăng type safety không?**
-6. **Điều kiện AND/OR đã được nhóm đúng chưa?**
-7. **Có bị gọi `where` nhiều lần làm mất điều kiện cũ không?**
-8. **Các tham số có được bind đúng kiểu không?**
-9. **Null dùng `isNull`/`isNotNull` khi phù hợp chưa?**
-10. **Danh sách IN rỗng được xử lý theo nghiệp vụ chưa?**
-11. **LIKE wildcard và Unicode/locale được xử lý theo yêu cầu chưa?**
-12. **Có bắt buộc điều kiện tenant/authorization không?**
-13. **Dynamic field và sort có whitelist không?**
-14. **Join có sử dụng association mapping thay vì thêm Root không cần thiết không?**
-15. **LEFT JOIN có bị WHERE làm mất các row không khớp không?**
-16. **Distinct có cần thiết vì join collection không?**
-17. **Projection có tránh tải entity không cần thiết không?**
-18. **ORDER BY có ổn định cho pagination không?**
-19. **Count query có dùng Root/Predicate riêng không?**
-20. **Có dùng fetch join collection cùng pagination gây vấn đề không?**
-21. **Có vô tình dùng CriteriaUpdate/Delete thay cho lifecycle per-entity không?**
-22. **Query có thể gây flush pending changes trong transaction không?**
-23. **CriteriaQuery/TypedQuery có được tạo và dùng trong phạm vi thread/request phù hợp không?**
-24. **Đã có integration test với dữ liệu đúng và sai điều kiện chưa?**
-25. **SQL thực tế, index và số round trip có được kiểm tra khi query quan trọng về hiệu năng không?**
+1. **Was `CriteriaBuilder` obtained from the proper JPA API?**
+2. **Does the `CriteriaQuery<T>` type match the expected Selection/DTO?**
+3. **Was Root created from the current CriteriaQuery itself?**
+4. **Do Paths access the right entity attributes?**
+5. **Is a static metamodel needed to increase type safety?**
+6. **Are AND/OR conditions grouped properly?**
+7. **Is `where` accidentally called multiple times, dropping earlier conditions?**
+8. **Are parameters bound with the right types?**
+9. **Are `isNull`/`isNotNull` used for nulls where appropriate?**
+10. **Are empty IN lists handled according to business rules?**
+11. **Are LIKE wildcards and Unicode/locale handled as required?**
+12. **Are tenant/authorization conditions enforced?**
+13. **Are dynamic fields and sorts whitelisted?**
+14. **Do Joins use association mappings instead of adding unnecessary Roots?**
+15. **Is WHERE causing a LEFT JOIN to drop non-matching rows?**
+16. **Is `distinct` needed due to collection joins?**
+17. **Can projections avoid loading unnecessary entities?**
+18. **Is ORDER BY deterministic for pagination?**
+19. **Does the count query use its own Root and Predicates?**
+20. **Is a collection fetch join being used with pagination in a problematic way?**
+21. **Is CriteriaUpdate/Delete accidentally used instead of per-entity lifecycle operations?**
+22. **Can the query trigger flushing of pending changes in the transaction?**
+23. **Are CriteriaQuery/TypedQuery created and used in the appropriate thread/request scope?**
+24. **Are there integration tests with both matching and non-matching data?**
+25. **Have actual SQL, indexes, and round trips been checked for performance-critical queries?**
 
-Bộ câu hỏi này bao quát những rủi ro thường gặp khi sử dụng bộ ba CriteriaBuilder–CriteriaQuery–Root trong repository thực tế.
+This checklist covers common risks when using the CriteriaBuilder–CriteriaQuery–Root trio in real repositories.
 
-## Kết luận
+## Conclusion
 
-**`CriteriaBuilder`, `CriteriaQuery` và `Root` giữ ba vai trò khác nhau nhưng bổ sung cho nhau trong JPA Criteria API.**
+**`CriteriaBuilder`, `CriteriaQuery`, and `Root` hold three distinct yet complementary roles in the JPA Criteria API.**
 
-- **`CriteriaBuilder`** là công cụ xây query definition và các thành phần như `Predicate`, `Expression`, phép so sánh, aggregate, order và constructor projection.
-- **`CriteriaQuery<T>`** biểu diễn cấu trúc **SELECT query** và kiểu kết quả `T`, kết nối SELECT với FROM, WHERE, ORDER BY, GROUP BY, HAVING và DISTINCT.
-- **`Root<X>`** đại diện entity nguồn `X` trong **FROM**, là điểm bắt đầu cho các đường dẫn thuộc tính `Path` và quan hệ `Join`.
+- **`CriteriaBuilder`** is the tool for building query definitions and components such as `Predicate`, `Expression`, comparisons, aggregates, ordering, and constructor projections.
+- **`CriteriaQuery<T>`** represents the **SELECT query** structure and result type `T`, connecting SELECT with FROM, WHERE, ORDER BY, GROUP BY, HAVING, and DISTINCT.
+- **`Root<X>`** represents the source entity `X` in **FROM**, serving as the starting point for `Path` attribute accesses and `Join` relationships.
 
-Quy trình điển hình là **lấy CriteriaBuilder → tạo CriteriaQuery → khai báo Root → tạo điều kiện/selection → lắp vào query → tạo TypedQuery bằng EntityManager → bind tham số và thực thi**. Ba đối tượng đầu chỉ giúp mô tả truy vấn; không tự làm database chạy SQL ngay khi chúng được tạo.
+The typical workflow is **obtain CriteriaBuilder → create CriteriaQuery → declare Root → build conditions/selection → assemble into query → create TypedQuery via EntityManager → bind parameters and execute**. The first three objects only describe the query; creating them does not immediately make the database execute SQL.
 
-Khi query có nhiều bộ lọc tùy chọn, Criteria API đặc biệt hữu ích vì cho phép lắp Predicate có cấu trúc thay vì nối chuỗi JPQL. Tuy nhiên, cần hiểu đúng phạm vi của Root trong từng query, cách `where` thay thế restriction cũ, khác biệt giữa `Root<Book>` và `CriteriaQuery<Long>`, cũng như giới hạn của static metamodel, projection, join và bulk DML.
+When a query has many optional filters, the Criteria API is especially useful because it allows assembling structured Predicates instead of concatenating JPQL strings. However, you must understand Root scoping per query, how `where` replaces prior restrictions, the difference between `Root<Book>` and `CriteriaQuery<Long>`, as well as the limits of static metamodels, projections, joins, and bulk DML.
 
-Hãy luôn tự hỏi: **“Builder đang tạo biểu thức gì? Query sẽ trả kiểu kết quả nào? Root này đại diện entity nào trong FROM, và những điều kiện có thật sự gắn vào đúng cây truy vấn hay không?”**. Nếu trả lời được bốn câu hỏi đó, bạn đã nắm nền tảng quan trọng nhất để xây dựng Criteria query rõ ràng, an toàn và dễ mở rộng.
+Always ask yourself: **"What expression is the builder creating? What result type will the query return? Which entity in FROM does this Root represent, and are the conditions genuinely attached to the right query tree?"** If you can answer those four questions, you have grasped the most important foundation for building clear, safe, and extensible Criteria queries.

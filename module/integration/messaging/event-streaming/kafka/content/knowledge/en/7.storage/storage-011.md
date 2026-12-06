@@ -1,39 +1,39 @@
-# Lưu trữ phân tầng và yêu cầu thành phần lưu trữ từ xa
+# Tiered Storage and Remote Storage Requirements
 
-Kafka lưu record theo log phân vùng trên đĩa của broker. Cách này rất hiệu quả cho luồng dữ liệu mới: producer ghi nối tiếp vào log, consumer thường đọc các offset gần cuối và hệ điều hành có thể phục vụ nhiều lần đọc từ page cache. Tuy nhiên, nếu cần giữ dữ liệu trong nhiều tháng, toàn bộ log trên đĩa broker sẽ làm tăng chi phí ổ đĩa, quy mô cụm và thời gian phục hồi khi broker phải thay thế hoặc cân bằng lại partition.
+Kafka stores records as partitioned logs on broker disks. This works very well for recent data streams: producers append sequentially to the log, consumers typically read offsets near the tail, and the operating system can serve many reads from the page cache. However, when data must be retained for months, keeping the entire log on broker disks drives up disk costs, cluster size, and recovery time when brokers are replaced or partitions are rebalanced.
 
-**Tiered storage** chia dữ liệu Kafka thành hai tầng: local tier trên broker để phục vụ dữ liệu mới và remote tier trên hệ thống lưu trữ bên ngoài để giữ các log segment cũ hơn. Consumer vẫn dùng Kafka protocol và offset như trước; broker quyết định đọc dữ liệu từ tầng nào.
+**Tiered storage** splits Kafka data into two tiers: a local tier on brokers for serving recent data and a remote tier on external storage systems for keeping older log segments. Consumers continue using the standard Kafka protocol and offsets; the broker decides which tier to read from.
 
-Bài học này giải thích kiến trúc hai tầng, vòng đời segment, metadata của remote storage, yêu cầu đối với backend, cấu hình Kafka 4.4 và các tình huống vận hành cần kiểm soát.
+This lesson explains the two-tier architecture, segment lifecycle, remote storage metadata, backend requirements, Kafka 4.4 configurations, and operational scenarios that must be controlled.
 
-## 1. Vì sao cần lưu trữ phân tầng?
+## 1. Why Is Tiered Storage Needed?
 
-Trong nhiều hệ thống, phần lớn consumer đọc dữ liệu mới theo kiểu streaming. Các lần đọc này thường truy cập phần cuối của partition và có thể tận dụng page cache của hệ điều hành. Dữ liệu cũ được đọc ít thường xuyên hơn, chủ yếu phục vụ backfill, điều tra, chạy lại pipeline hoặc phục hồi ứng dụng.
+In many systems, most consumers read recent streaming data. These reads generally access the tail of each partition and leverage the OS page cache. Older data is read less frequently—mostly for backfills, investigations, pipeline reruns, or application recovery.
 
-Nếu giữ toàn bộ dữ liệu trong local disk của broker, thời gian retention càng dài thì dung lượng ổ đĩa cần thiết càng lớn. Muốn tăng dung lượng local thường phải bổ sung broker hoặc disk, kéo theo CPU, RAM, network và chi phí vận hành.
+If all data resides on broker local disks, longer retention demands proportionally larger disk capacity. Increasing local capacity often requires adding brokers or disks, bringing extra CPU, RAM, network, and operational costs.
 
-Tiered storage cho phép tách nhu cầu lưu trữ dài hạn khỏi tài nguyên local của broker:
+Tiered storage decouples long-term storage needs from broker local resources:
 
-- Giữ dữ liệu mới trên local disk để duy trì đường đọc/ghi có độ trễ thấp.
-- Chuyển các log segment đã hoàn tất sang remote storage.
-- Giữ metadata và index để broker tìm đúng offset trong segment từ xa.
-- Cho consumer đọc dữ liệu cũ thông qua cùng Kafka API và offset.
+- Keeps recent data on local disks to maintain low-latency read/write paths.
+- Offloads completed log segments to remote storage.
+- Retains metadata and indexes so brokers can locate exact offsets in remote segments.
+- Allows consumers to read historical data through the same Kafka APIs and offsets.
 
-Tiered storage hữu ích khi cần retention dài, có nhiều dữ liệu lịch sử nhưng tỷ lệ truy cập dữ liệu cũ thấp. Nó cũng có thể giảm lượng dữ liệu local phải sao chép khi broker được thay thế hoặc cluster rebalance.
+Tiered storage is helpful when long retention is required with large historical datasets and low read rates on older data. It can also reduce the amount of local data that must be copied during broker replacements or cluster rebalances.
 
-Tiered storage giữ dữ liệu trong Kafka lâu hơn và cho consumer tiếp tục đọc qua Kafka API; nó không thay thế các pipeline ETL, xử lý batch hoặc kho phân tích chuyên dụng mà hệ thống vẫn cần.
+Tiered storage keeps data inside Kafka longer and lets consumers keep reading via Kafka APIs; it does not replace ETL pipelines, batch processing, or dedicated analytics warehouses where systems still need them.
 
-## 2. Hai tầng lưu trữ trong Kafka
+## 2. Two Storage Tiers in Kafka
 
-| Tầng | Nơi lưu | Dữ liệu thường nằm ở đây | Đặc điểm |
+| Tier | Where it resides | Typical data stored | Characteristics |
 |---|---|---|---|
-| **Local tier** | Disk và page cache của broker | Active segment và các segment mới | Phục vụ tail read, ghi mới và replication local; thường có latency thấp |
-| **Remote tier** | Hệ thống lưu trữ bên ngoài như S3, HDFS hoặc dịch vụ tương thích | Các segment đã hoàn tất và metadata/index đi kèm | Phù hợp retention dài và đọc lịch sử; phụ thuộc network và backend |
+| **Local tier** | Broker disks and OS page cache | Active segment and recent segments | Serves tail reads, new writes, and local replication; typically low latency |
+| **Remote tier** | External storage systems such as S3, HDFS, or compatible services | Completed segments and accompanying metadata/indexes | Suits long retention and historical reads; depends on network and backend |
 
-Một partition có thể hình dung như sau:
+A partition can be visualized as follows:
 
 ~~~text
-Offset thấp                                              Offset cao
+Low offsets                                              High offsets
      |                                                       |
      v                                                       v
 +--------------------------+-------------------------------+
@@ -42,54 +42,54 @@ Offset thấp                                              Offset cao
 +--------------------------+-------------------------------+
           ^                              ^
           |                              |
-   Đọc lịch sử/backfill            Đọc/ghi dữ liệu mới
+ Historical reads/backfill          New data reads/writes
 ~~~
 
-Khi một local log segment được roll và trở thành segment không còn active, Remote Log Manager có thể sao chép segment cùng các index và trạng thái phụ trợ lên remote storage. Sau khi bản sao từ xa được xác nhận thành công và segment đủ điều kiện theo local retention, bản local mới được phép xóa.
+Once a local log segment rolls and ceases to be active, the Remote Log Manager can copy the segment along with its indexes and auxiliary state to remote storage. Only after the remote copy is confirmed successful and the segment satisfies local retention is the local copy eligible for deletion.
 
-Điểm quan trọng là Kafka không đẩy từng record đang ghi vào remote storage. Đơn vị được chuyển là **log segment đã hoàn tất**, vì vậy kích thước segment, tốc độ roll và thời điểm upload ảnh hưởng đến độ trễ trước khi dữ liệu xuất hiện ở remote tier.
+Importantly, Kafka does not push individual records to remote storage as they are written. The unit of transfer is a **completed log segment**, so segment size, roll speed, and upload timing govern the delay before data appears in the remote tier.
 
-## 3. Các thành phần tham gia tiered storage
+## 3. Components Involved in Tiered Storage
 
-Kafka 4.4 cung cấp framework và các interface cho tiered storage. Phần triển khai backend lưu trữ từ xa phải được cung cấp riêng.
+Kafka 4.4 provides the framework and interfaces for tiered storage. The remote storage backend implementation must be supplied separately.
 
 ### 3.1. Remote Log Manager
 
-Remote Log Manager (RLM) là thành phần nội bộ của broker điều phối vòng đời remote log segment. Nó:
+The Remote Log Manager (RLM) is an internal broker component that orchestrates the remote log segment lifecycle. It:
 
-- Theo dõi segment nào đã roll và đủ điều kiện upload.
-- Gọi storage manager để copy segment và index sang remote tier.
-- Ghi nhận metadata của segment từ xa.
-- Phục vụ fetch request cần đọc dữ liệu cũ từ remote tier.
-- Xử lý việc xóa segment từ xa khi retention hết hạn hoặc topic được xóa.
-- Duy trì cache index để giảm số lần phải tải index từ remote storage.
+- Tracks which segments have rolled and become eligible for upload.
+- Invokes the storage manager to copy segments and indexes to the remote tier.
+- Records metadata for remote segments.
+- Serves fetch requests requiring historical data from the remote tier.
+- Handles deletion of remote segments when retention expires or topics are deleted.
+- Maintains an index cache to reduce repeated index fetches from remote storage.
 
-RLM là thành phần nội bộ của Kafka, không phải API mà ứng dụng producer hoặc consumer gọi trực tiếp.
+RLM is an internal Kafka component, not an API called directly by producer or consumer applications.
 
 ### 3.2. RemoteStorageManager (RSM)
 
-`RemoteStorageManager` là interface mà plugin phải triển khai để quản lý dữ liệu segment từ xa và index tương ứng. Các thao tác trong vòng đời bao gồm lưu/copy segment, đọc segment hoặc một phần dữ liệu, đọc index và xóa dữ liệu từ xa.
+`RemoteStorageManager` is the interface that a plugin must implement to manage remote segment data and corresponding indexes. Lifecycle operations include storing/copying segments, reading segments or byte ranges, reading indexes, and deleting remote data.
 
-Kafka Apache **không cung cấp sẵn một implementation production cho S3 hoặc HDFS**. Cần chọn plugin tương thích với phiên bản Kafka đang chạy hoặc tự triển khai interface này. Plugin và các thư viện phụ thuộc được nạp qua class name và class path cấu hình ở broker.
+Apache Kafka **does not ship with a built-in production implementation for S3 or HDFS**. You must choose a plugin compatible with your running Kafka release or implement this interface yourself. The plugin and its dependencies are loaded via configured broker class names and class paths.
 
-`LocalTieredStorage` trong test fixtures của Apache Kafka chỉ mô phỏng remote storage bằng một thư mục local để kiểm thử tích hợp. Nó hữu ích cho lab nhưng không phải backend object storage phân tán để triển khai production.
+`LocalTieredStorage` in Apache Kafka's test fixtures only simulates remote storage using a local directory for integration tests. It is useful for labs, not as a distributed object storage backend for production deployment.
 
 ### 3.3. RemoteLogMetadataManager (RLMM)
 
-`RemoteLogMetadataManager` quản lý metadata của remote log segment với yêu cầu ngữ nghĩa nhất quán mạnh. Metadata có thể bao gồm:
+`RemoteLogMetadataManager` manages metadata for remote log segments with strong consistency semantics. Metadata can include:
 
-- Topic ID và partition.
+- Topic ID and partition.
 - Remote log segment ID.
-- Offset đầu/cuối của segment.
-- Leader epoch và trạng thái segment.
-- Thông tin cần thiết để tìm segment và các index tương ứng.
-- Trạng thái copy hoặc delete trong vòng đời segment.
+- Start/end offsets of the segment.
+- Leader epoch and segment state.
+- Information needed to locate the segment and its indexes.
+- Copy or delete status in the segment lifecycle.
 
-Implementation mặc định của Kafka lưu metadata trong internal topic `__remote_log_metadata` bằng `TopicBasedRemoteLogMetadataManager`. Có thể thay bằng implementation khác nếu hệ thống có một kho metadata riêng đáp ứng yêu cầu nhất quán.
+Kafka's default implementation stores metadata in the internal topic `__remote_log_metadata` using `TopicBasedRemoteLogMetadataManager`. Another implementation can be substituted if the system has a dedicated metadata store satisfying consistency requirements.
 
-Không nên xem object listing trong S3 hoặc thư mục remote là nguồn metadata duy nhất. Kafka tách metadata quản lý segment khỏi storage chứa bytes của segment để bảo đảm việc tìm kiếm, cập nhật và xóa segment có trạng thái nhất quán.
+Do not treat object listings in S3 or remote directories as the sole source of metadata. Kafka separates segment management metadata from segment byte storage to ensure searching, updating, and deleting segments maintain consistent state.
 
-### 3.4. Mối quan hệ giữa các thành phần
+### 3.4. Relationships Between Components
 
 ~~~mermaid
 flowchart TD
@@ -100,62 +100,62 @@ flowchart TD
     RLMM --> MT["Internal topic __remote_log_metadata"]
     RLM --> IC["Remote index cache on broker disk"]
     C["Consumer Fetch request"] --> B
-    B -->|Offset nằm local| LD["Local log segment"]
-    B -->|Offset nằm remote| RLM
-    RLM -->|Tìm segment bằng metadata/index| RS
+    B -->|Offset in local| LD["Local log segment"]
+    B -->|Offset in remote| RLM
+    RLM -->|Locate segment via metadata/index| RS
     RS --> RLM
     RLM --> B
     B --> C
 ~~~
 
-RSM chịu trách nhiệm bytes và index trong remote storage. RLMM giữ metadata có tính nhất quán mạnh để broker xác định segment nào tồn tại và ở đâu. RLM kết nối hai phần này với log, fetch và retention của Kafka.
+RSM handles bytes and indexes in remote storage. RLMM holds strongly consistent metadata so brokers know which segments exist and where they are. RLM ties both to Kafka's logs, fetches, and retention.
 
-## 4. Vòng đời của một log segment
+## 4. Lifecycle of a Log Segment
 
-Một segment thường đi qua các giai đoạn sau:
+A segment typically transitions through these stages:
 
-1. **Active:** broker ghi record mới vào segment hiện tại. Segment này chưa được upload vì vẫn có thể tiếp tục thay đổi.
-2. **Rolled:** khi đạt điều kiện roll theo `segment.bytes`, `segment.ms` hoặc điều kiện liên quan, Kafka đóng segment và mở segment mới.
-3. **Upload eligible:** segment cũ đã không còn active và đáp ứng điều kiện thời gian/kích thước để copy.
-4. **Copying:** RLM gọi RSM để chuyển log segment cùng index và trạng thái phụ trợ sang remote storage.
-5. **Remote metadata published:** sau khi copy thành công, metadata của remote segment được công bố qua RLMM.
-6. **Local deletion eligible:** khi local retention cho phép và segment đã được copy thành công, bản local có thể được xóa.
-7. **Remote expiration:** khi overall retention hết hạn hoặc topic/partition bị xóa theo chính sách, RLM yêu cầu RSM xóa remote segment và RLMM cập nhật metadata tương ứng.
+1. **Active:** broker appends new records to the current segment. It is not yet uploaded because it can still change.
+2. **Rolled:** when roll conditions are met via `segment.bytes`, `segment.ms`, or related triggers, Kafka closes the segment and opens a new one.
+3. **Upload eligible:** the old segment is no longer active and meets time/size criteria for copying.
+4. **Copying:** RLM calls RSM to transfer the log segment along with indexes and auxiliary state to remote storage.
+5. **Remote metadata published:** after a successful copy, remote segment metadata is published via RLMM.
+6. **Local deletion eligible:** once local retention allows and the segment has been copied successfully, the local copy can be deleted.
+7. **Remote expiration:** when overall retention expires or the topic/partition is deleted per policy, RLM instructs RSM to delete the remote segment and RLMM updates metadata accordingly.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Active
-    Active --> Rolled: Segment roll
-    Rolled --> Eligible: Đạt điều kiện upload
-    Eligible --> Copying: RLM gọi RSM
-    Copying --> Published: Copy thành công và metadata được ghi
-    Copying --> Eligible: Lỗi tạm thời / retry
-    Published --> LocalDeleted: Đạt local retention
-    LocalDeleted --> RemoteExpired: Hết overall retention
-    Published --> RemoteExpired: Remote retention hết hạn
+    Active --> Rolled: Segment rolls
+    Rolled --> Eligible: Meets upload criteria
+    Eligible --> Copying: RLM invokes RSM
+    Copying --> Published: Copy succeeds and metadata recorded
+    Copying --> Eligible: Transient error / retry
+    Published --> LocalDeleted: Reaches local retention
+    LocalDeleted --> RemoteExpired: Overall retention expires
+    Published --> RemoteExpired: Remote retention expires
     RemoteExpired --> [*]
 ~~~
 
-Kafka không xóa bản local chỉ vì đã hết local retention nếu việc upload remote chưa hoàn tất. Điều này tránh tạo khoảng trống dữ liệu khi remote backend lỗi hoặc copy chưa thành công. Vì thế, nếu backend bị gián đoạn lâu, local disk có thể tiếp tục giữ segment cũ và tiến gần đến ngưỡng đầy.
+Kafka does not delete the local copy solely because local retention expired if remote upload has not completed. This avoids creating data gaps when the remote backend fails or copying has not finished. Consequently, during prolonged backend outages, local disks can keep accumulating old segments and approach full capacity.
 
-Khi upload segment, Kafka cần lưu cả các index và trạng thái phụ trợ tương ứng, không chỉ file log bytes. Các thành phần có thể gồm offset index, time index, transaction index, leader epoch cache và producer ID snapshot. Chúng hỗ trợ định vị offset, xử lý transaction và duy trì tính nhất quán khi replica bắt kịp hoặc leader thay đổi.
+When uploading a segment, Kafka must store corresponding indexes and auxiliary state as well, not just raw log bytes. Components may include the offset index, time index, transaction index, leader epoch cache, and producer ID snapshot. They support offset lookup, transaction handling, and consistency during replica catch-up or leader changes.
 
-## 5. Local retention và overall retention
+## 5. Local Retention and Overall Retention
 
-Tiered storage có hai nhóm retention với ý nghĩa khác nhau.
+Tiered storage has two retention groups with distinct meanings.
 
-| Cấu hình topic | Ý nghĩa |
+| Topic configuration | Meaning |
 |---|---|
-| `local.retention.ms` | Thời gian tối đa giữ bản local trước khi segment đủ điều kiện xóa khỏi local tier |
-| `local.retention.bytes` | Giới hạn dung lượng local log cho mỗi partition trước khi segment đủ điều kiện xóa khỏi local tier |
-| `retention.ms` | Thời gian lưu dữ liệu tổng thể; khi hết hạn, dữ liệu remote cũng đủ điều kiện xóa |
-| `retention.bytes` | Giới hạn dung lượng log tổng thể cho mỗi partition |
+| `local.retention.ms` | Maximum time to retain the local copy before a segment becomes eligible for local tier deletion |
+| `local.retention.bytes` | Local log size limit per partition before segments become eligible for local tier deletion |
+| `retention.ms` | Overall data retention duration; once expired, remote data also becomes eligible for deletion |
+| `retention.bytes` | Overall log size limit per partition |
 
-`local.retention.ms` và `local.retention.bytes` có giá trị mặc định `-2`, nghĩa là kế thừa giá trị tương ứng từ `retention.ms` và `retention.bytes`. Giá trị hiệu lực của local retention phải nhỏ hơn hoặc bằng overall retention.
+`local.retention.ms` and `local.retention.bytes` default to `-2`, meaning they inherit the corresponding values from `retention.ms` and `retention.bytes`. Effective local retention values must be less than or equal to overall retention.
 
-`retention.bytes` được áp dụng ở cấp partition. Muốn ước lượng dung lượng của cả topic, cần tính đến số partition và replication ở local tier. Remote storage có cơ chế lưu trữ riêng do backend cung cấp; không nên mặc định rằng dung lượng remote bằng local dung lượng nhân với replication factor của Kafka.
+`retention.bytes` applies at the partition level. To estimate total topic size, account for partition count and replication in the local tier. Remote storage uses backend-provided storage mechanisms; do not assume remote storage consumption equals local size multiplied by Kafka's replication factor.
 
-Ví dụ, topic cần giữ dữ liệu tổng thể 30 ngày nhưng chỉ giữ bản local 6 giờ:
+For example, a topic needing 30 days of overall retention while keeping only 6 hours locally:
 
 ~~~properties
 remote.storage.enable=true
@@ -165,27 +165,27 @@ local.retention.bytes=-1
 retention.bytes=-1
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Bản local có thể được xóa khi đã đủ 6 giờ và segment đã upload thành công.
-- Bản remote được giữ theo overall retention 30 ngày.
-- `-1` nghĩa là không giới hạn theo kích thước; retention theo thời gian vẫn áp dụng.
-- Các segment mới vẫn có thể tồn tại lâu hơn local retention nếu chưa roll hoặc chưa upload xong.
+- Local copies can be deleted once 6 hours have elapsed and the segment has uploaded successfully.
+- Remote copies are retained under the 30-day overall retention.
+- `-1` means no size limit; time-based retention still applies.
+- Recent segments may still persist longer than local retention if they have not rolled or finished uploading.
 
-Đừng đặt local retention quá ngắn chỉ để giảm disk usage. Cần đủ dung lượng local cho segment active, upload backlog, consumer đọc dữ liệu mới, replica catch-up và thời gian backend gián đoạn có thể chấp nhận.
+Do not set local retention overly short merely to shrink disk usage. Keep sufficient local capacity for active segments, upload backlogs, consumers reading recent data, replica catch-up, and tolerable backend outage windows.
 
-### 5.1. Delay upload
+### 5.1. Upload delay
 
-Mặc định, segment không còn active được upload khi đủ điều kiện, giúp remote tier cập nhật sớm. Điều này có thể khiến một khoảng dữ liệu còn nằm đồng thời trên cả local và remote, làm tăng chi phí remote.
+By default, inactive segments are uploaded as soon as eligible, keeping the remote tier up to date quickly. This can cause a window of data to reside on both local and remote tiers simultaneously, increasing remote costs.
 
-Kafka có thể trì hoãn upload bằng:
+Kafka can delay uploads using:
 
-- Topic config `remote.copy.lag.ms` và `remote.copy.lag.bytes`.
-- Broker config `log.remote.copy.lag.ms` và `log.remote.copy.lag.bytes`.
+- Topic configs `remote.copy.lag.ms` and `remote.copy.lag.bytes`.
+- Broker configs `log.remote.copy.lag.ms` and `log.remote.copy.lag.bytes`.
 
-Hai điều kiện thời gian và kích thước được xét theo kiểu OR: segment đủ điều kiện khi một trong hai điều kiện được thỏa mãn. Giá trị `0` khiến upload đủ điều kiện ngay khi segment không còn active; giá trị `-1` cho phép kế thừa điều kiện local retention tương ứng.
+The time and size conditions are evaluated with OR logic: a segment becomes eligible when either condition is satisfied. A value of `0` makes upload eligible immediately once a segment is no longer active; `-1` inherits the corresponding local retention condition.
 
-Ví dụ topic có local retention 3 ngày nhưng muốn chỉ upload sau khi segment đã cũ ít nhất một ngày:
+For example, a topic with 3-day local retention that should upload only after a segment is at least one day old:
 
 ~~~properties
 local.retention.ms=259200000
@@ -194,74 +194,74 @@ remote.copy.lag.ms=86400000
 remote.copy.lag.bytes=-1
 ~~~
 
-Cần tính cả thời gian upload và local disk headroom. Delay upload càng dài thì remote tier càng thiếu dữ liệu mới và local disk càng phải giữ dữ liệu lâu.
+Account for both upload duration and local disk headroom. Longer upload delays leave the remote tier further behind recent data and require local disks to hold data longer.
 
-## 6. Yêu cầu đối với remote storage backend
+## 6. Requirements for the Remote Storage Backend
 
-Remote storage không chỉ là một nơi có thể ghi file. Backend phải đáp ứng hợp đồng lưu trữ mà RSM sử dụng và phù hợp với tải của Kafka.
+Remote storage is not merely a place to dump files. The backend must satisfy the storage contract used by RSM and handle Kafka workloads.
 
-### 6.1. API và tính nhất quán
+### 6.1. API and consistency
 
-Backend hoặc plugin phải hỗ trợ các thao tác cần thiết trong vòng đời segment:
+The backend or plugin must support required segment lifecycle operations:
 
-- Tạo/lưu segment và các index liên quan.
-- Đọc segment theo ID hoặc byte range cần thiết cho fetch.
-- Đọc các index và metadata phụ trợ.
-- Xóa segment, index và object phụ trợ khi Kafka yêu cầu.
-- Xử lý retry, timeout và thao tác lặp lại mà không tạo ra trạng thái không nhất quán.
+- Creating/storing segments and related indexes.
+- Reading segments by ID or byte ranges needed for fetches.
+- Reading indexes and auxiliary metadata.
+- Deleting segments, indexes, and auxiliary objects when Kafka requests.
+- Handling retries, timeouts, and idempotent operations without producing inconsistent state.
 
-Remote log metadata manager cần semantics nhất quán mạnh. Backend lưu bytes nên bảo đảm object đã upload hoàn chỉnh trước khi metadata được công bố để consumer hoặc broker khác có thể tìm thấy segment. Cần hiểu rõ semantics read-after-write, delete và retry của dịch vụ lưu trữ hoặc plugin đang dùng.
+The remote log metadata manager requires strong consistency semantics. The byte storage backend should ensure an object is completely uploaded before metadata is published so consumers or other brokers can locate the segment. Understand read-after-write, delete, and retry semantics of the storage service or plugin in use.
 
-### 6.2. Khả năng truy cập từ tất cả broker
+### 6.2. Accessibility from all brokers
 
-Mỗi broker có thể trở thành leader hoặc follower của nhiều partition. Vì vậy, mọi broker cần truy cập được cùng remote storage namespace theo đúng quyền hạn:
+Any broker can become leader or follower for various partitions. Therefore, every broker must access the same remote storage namespace with proper permissions:
 
-- Cùng endpoint, bucket/container và quy tắc định danh object.
-- DNS, routing và firewall cho phép kết nối từ mọi broker.
-- TLS cho dữ liệu truyền qua mạng.
-- Credential hoặc workload identity được cấp tự động, có thể xoay vòng.
-- Quyền đọc, ghi và xóa được giới hạn theo yêu cầu của plugin.
-- Không phụ thuộc vào một mount local chỉ tồn tại trên một broker.
+- Shared endpoint, bucket/container, and object naming conventions.
+- DNS, routing, and firewall rules permitting connections from all brokers.
+- TLS for data in transit.
+- Automatically provisioned and rotatable credentials or workload identities.
+- Read, write, and delete permissions scoped to plugin requirements.
+- No reliance on local mounts that exist only on a single broker.
 
-Không đặt credential dài hạn trực tiếp trong file cấu hình nếu môi trường có secret manager hoặc workload identity. Không bật public access cho bucket chỉ để broker có thể đọc object.
+Do not embed long-lived credentials directly in config files if your environment offers a secret manager or workload identity. Never enable public bucket access merely so brokers can read objects.
 
-### 6.3. Độ bền và dung lượng
+### 6.3. Durability and capacity
 
-Remote tier thường chứa dữ liệu lịch sử dài hạn, vì vậy cần xác định:
+The remote tier typically holds long-term historical data, so determine:
 
-- Durability và redundancy của backend.
-- Chính sách versioning, backup hoặc disaster recovery nếu nghiệp vụ yêu cầu.
-- Giới hạn object size, request rate và throughput.
-- Khả năng phục vụ nhiều broker đọc cùng lúc.
-- Chi phí dung lượng, request, egress và retrieval.
-- Chính sách lifecycle không xóa object trước khi Kafka hết retention.
+- Backend durability and redundancy.
+- Versioning, backup, or disaster recovery policies if required by business.
+- Object size, request rate, and throughput limits.
+- Capacity to serve concurrent reads from multiple brokers.
+- Storage, request, egress, and retrieval costs.
+- Lifecycle policies that do not delete objects before Kafka retention expires.
 
-Không dùng lifecycle rule độc lập để xóa segment chỉ dựa trên tuổi object nếu Kafka vẫn có thể tham chiếu đến nó. Việc hết hạn và xóa remote segment cần phối hợp với Kafka RLM/RLMM để metadata và bytes không lệch nhau.
+Do not use independent bucket lifecycle rules to delete segments purely by object age while Kafka can still reference them. Remote segment expiration and deletion should stay coordinated with Kafka RLM/RLMM so metadata and bytes do not drift out of sync.
 
-### 6.4. Hiệu năng đọc và ghi
+### 6.4. Read and write performance
 
-Cần đo hai đường tải riêng:
+Measure two separate load paths:
 
-- **Copy path:** broker upload segment từ local disk lên remote storage. Nếu tốc độ copy thấp hơn tốc độ segment trở nên eligible, upload backlog tăng và local disk không giải phóng kịp.
-- **Fetch path:** broker đọc segment/index từ remote storage để phục vụ consumer. Độ trễ phụ thuộc network, backend, cache hit, số request đồng thời và kích thước dữ liệu.
+- **Copy path:** brokers upload segments from local disks to remote storage. If copy speed falls behind the rate segments become eligible, upload backlogs grow and local disks cannot reclaim space in time.
+- **Fetch path:** brokers read segments/indexes from remote storage to serve consumers. Latency depends on network, backend, cache hits, concurrent requests, and payload sizes.
 
-Backend cần chịu được tải đồng thời từ nhiều broker và partition. Theo dõi latency p95/p99, lỗi request, throttling, throughput, retry và số lượng request đang chờ. Một backend có throughput cao nhưng latency tail lớn vẫn có thể làm consumer đọc lịch sử chậm.
+The backend must sustain concurrent loads from many brokers and partitions. Monitor p95/p99 latency, request errors, throttling, throughput, retries, and pending request counts. A backend with high throughput but high tail latency can still stall historical consumers.
 
-## 7. Metadata topic và yêu cầu nhất quán
+## 7. Metadata Topic and Consistency Requirements
 
-Với implementation mặc định `TopicBasedRemoteLogMetadataManager`, Kafka dùng internal topic `__remote_log_metadata` để lưu metadata remote segment.
+With the default `TopicBasedRemoteLogMetadataManager`, Kafka uses the internal topic `__remote_log_metadata` to store remote segment metadata.
 
-Một số cấu hình mặc định trong Kafka 4.4:
+Some defaults in Kafka 4.4:
 
-| Cấu hình RLMM | Mặc định | Vai trò |
+| RLMM configuration | Default | Role |
 |---|---:|---|
-| `remote.log.metadata.topic.num.partitions` | 50 | Số partition của internal metadata topic |
-| `remote.log.metadata.topic.replication.factor` | 3 | Replication factor của metadata topic |
-| `remote.log.metadata.topic.min.isr` | 2 | Số replica tối thiểu phải xác nhận ghi metadata |
-| `remote.log.metadata.topic.retention.ms` | -1 | Không giới hạn thời gian theo mặc định |
-| `remote.log.metadata.consume.wait.ms` | 120.000 ms | Thời gian chờ local consumer nhận metadata event |
+| `remote.log.metadata.topic.num.partitions` | 50 | Number of partitions in the internal metadata topic |
+| `remote.log.metadata.topic.replication.factor` | 3 | Replication factor of the metadata topic |
+| `remote.log.metadata.topic.min.isr` | 2 | Minimum replicas required to acknowledge metadata writes |
+| `remote.log.metadata.topic.retention.ms` | -1 | Unlimited time retention by default |
+| `remote.log.metadata.consume.wait.ms` | 120,000 ms | Wait timeout for local consumer to receive metadata events |
 
-Các thuộc tính dành cho implementation mặc định được truyền qua prefix `remote.log.metadata.manager.impl.prefix`, mặc định là `rlmm.config.`. Ví dụ:
+Properties for the default implementation are passed via `remote.log.metadata.manager.impl.prefix`, which defaults to `rlmm.config.`. Example:
 
 ~~~properties
 remote.log.metadata.manager.class.name=org.apache.kafka.server.log.remote.metadata.storage.TopicBasedRemoteLogMetadataManager
@@ -273,45 +273,45 @@ rlmm.config.remote.log.metadata.topic.num.partitions=50
 rlmm.config.remote.log.metadata.topic.retention.ms=-1
 ~~~
 
-`remote.log.metadata.manager.listener.name` phải chỉ ra listener mà các client nội bộ của implementation mặc định dùng để kết nối broker. Giá trị `INTERNAL` chỉ là ví dụ; listener thực tế phải tồn tại và được cấu hình trong cluster.
+`remote.log.metadata.manager.listener.name` must specify the listener used by the default implementation's internal clients to connect to brokers. The value `INTERNAL` is an example only; the actual listener must exist and be configured in the cluster.
 
-Metadata topic có vai trò quan trọng với khả năng đọc remote segment. Retention của nó phải dài hơn retention lớn nhất của mọi topic bật tiered storage để tránh xóa metadata trong khi remote segment vẫn còn hiệu lực.
+The metadata topic is critical for reading remote segments. Its retention must exceed the longest retention of any tiered-storage-enabled topic to avoid deleting metadata while remote segments remain valid.
 
-Trong cluster production, không hạ replication factor hoặc `min.isr` chỉ để vượt qua lỗi cấu hình. Với lab một broker, có thể cần đặt RF và min ISR bằng 1; cấu hình đó không đại diện cho khả năng chịu lỗi production.
+In production clusters, do not lower replication factor or `min.isr` just to bypass configuration errors. For a single-broker lab, setting RF and min ISR to 1 may be needed; such settings do not represent production fault tolerance.
 
-## 8. Cấu hình broker và bật tiered storage cho topic
+## 8. Broker Configuration and Enabling Tiered Storage for Topics
 
-Tiered storage bị tắt mặc định. Muốn sử dụng cần bật ở broker và cấu hình implementation RSM.
+Tiered storage is disabled by default. To use it, enable it on brokers and configure an RSM implementation.
 
-### 8.1. Cấu hình broker
+### 8.1. Broker configuration
 
-Ví dụ `server.properties` cho Kafka 4.4:
+Example `server.properties` for Kafka 4.4:
 
 ~~~properties
-# Bật dịch vụ tiered storage trên broker
+# Enable tiered storage service on the broker
 remote.log.storage.system.enable=true
 
-# Implementation do nhà cung cấp plugin cung cấp
+# Plugin-supplied implementation
 remote.log.storage.manager.class.name=com.example.kafka.storage.S3RemoteStorageManager
 remote.log.storage.manager.class.path=/opt/kafka/plugins/s3-remote-storage-plugin.jar
 
-# Prefix dành cho cấu hình của plugin RSM
+# Prefix for RSM plugin configuration
 remote.log.storage.manager.impl.prefix=rsm.config.
 
-# Cấu hình ví dụ cho plugin; tên property phụ thuộc implementation
+# Example plugin properties; exact names depend on the implementation
 rsm.config.bucket=kafka-remote-logs
 rsm.config.region=ap-southeast-1
 rsm.config.endpoint=https://object-storage.example.internal
 rsm.config.path.style.access=true
 ~~~
 
-Tên class, class path và các thuộc tính `rsm.config.*` ở trên là placeholder để minh họa. Thay bằng tài liệu của plugin cụ thể. Apache Kafka không có class `S3RemoteStorageManager` mặc định và không thể bật tiered storage production chỉ bằng cách đặt bucket name.
+The class name, class path, and `rsm.config.*` properties above are illustrative placeholders. Replace them per your specific plugin's documentation. Apache Kafka does not include a default `S3RemoteStorageManager` class, nor can production tiered storage be enabled simply by specifying a bucket name.
 
-Với implementation mặc định của metadata manager, cấu hình listener và các thuộc tính `rlmm.config.*` như phần trước cũng phải được khai báo.
+With the default metadata manager implementation, listener settings and `rlmm.config.*` properties as shown earlier must also be declared.
 
-### 8.2. Bật cho topic
+### 8.2. Enabling for a topic
 
-Sau khi tất cả broker có plugin và cấu hình cần thiết, bật tiered storage cho topic:
+Once all brokers have the required plugins and configuration, enable tiered storage for a topic:
 
 ~~~bash
 bin/kafka-topics.sh --create \
@@ -324,7 +324,7 @@ bin/kafka-topics.sh --create \
   --config retention.ms=2592000000
 ~~~
 
-Với topic đã tồn tại, có thể thay đổi cấu hình bằng:
+For an existing topic, alter configuration with:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -332,117 +332,117 @@ bin/kafka-configs.sh --bootstrap-server localhost:9092 \
   --add-config remote.storage.enable=true,local.retention.ms=21600000,retention.ms=2592000000
 ~~~
 
-Kiểm tra cấu hình:
+Verify configuration:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 \
   --describe --entity-type topics --entity-name orders-history
 ~~~
 
-Broker bật remote storage ở cấp cluster nhưng topic vẫn phải opt-in bằng `remote.storage.enable=true`. Giá trị mặc định ở topic là `false`.
+Even when brokers enable remote storage cluster-wide, topics must opt in via `remote.storage.enable=true`. The topic-level default is `false`.
 
-## 9. Đường đọc dữ liệu local và remote
+## 9. Local and Remote Data Read Paths
 
-Khi consumer gửi Fetch request cho một offset:
+When a consumer sends a Fetch request for an offset:
 
-1. Broker xác định offset nằm trong local log hay đã chuyển sang remote tier.
-2. Nếu offset còn ở local tier, broker đọc local segment theo đường xử lý Kafka thông thường.
-3. Nếu offset nằm trong remote tier, broker tra metadata và index để xác định remote segment cùng vị trí cần đọc.
-4. Remote reader gọi RSM lấy dữ liệu từ backend.
-5. Broker trả record cho consumer theo Kafka protocol.
+1. The broker determines whether the offset resides in the local log or has moved to the remote tier.
+2. If the offset is still in the local tier, the broker reads the local segment through Kafka's normal path.
+3. If the offset is in the remote tier, the broker consults metadata and indexes to identify the remote segment and read position.
+4. The remote reader calls RSM to retrieve data from the backend.
+5. The broker returns records to the consumer over the Kafka protocol.
 
-Remote index có thể được tải về và giữ trong cache local để tránh phải đọc index từ remote storage nhiều lần. Kafka 4.4 có các cấu hình đáng chú ý:
+Remote indexes can be downloaded and held in a local cache to avoid reading indexes from remote storage repeatedly. Kafka 4.4 provides notable configurations:
 
-| Cấu hình broker | Mặc định | Vai trò |
+| Broker configuration | Default | Role |
 |---|---:|---|
-| `remote.log.index.file.cache.total.size.bytes` | 1 GiB | Dung lượng cache local dành cho remote index |
-| `remote.log.reader.threads` | 10 | Số thread phục vụ remote log read |
-| `remote.log.reader.max.pending.tasks` | 100 | Số tác vụ đọc remote tối đa chờ trong queue |
-| `remote.fetch.max.wait.ms` | 500 ms | Thời gian tối đa broker chờ remote fetch partition hoàn tất |
-| `remote.log.manager.task.interval.ms` | 30.000 ms | Chu kỳ chạy các tác vụ copy và cleanup |
+| `remote.log.index.file.cache.total.size.bytes` | 1 GiB | Local cache capacity for remote indexes |
+| `remote.log.reader.threads` | 10 | Number of threads serving remote log reads |
+| `remote.log.reader.max.pending.tasks` | 100 | Maximum pending remote read tasks queued |
+| `remote.fetch.max.wait.ms` | 500 ms | Maximum time broker waits for remote partition fetch completion |
+| `remote.log.manager.task.interval.ms` | 30,000 ms | Interval for running copy and cleanup tasks |
 
-Nếu queue remote reader đầy, fetch request có thể nhận lỗi. Nếu backend chậm, consumer đọc lịch sử có thể tăng latency dù consumer đọc tail data vẫn hoạt động tốt. Cần theo dõi cache hit/miss, số tác vụ chờ, thời gian fetch và lỗi từ remote storage.
+If the remote reader queue fills up, fetch requests may receive errors. If the backend is slow, historical consumers can experience elevated latency while tail-reading consumers continue operating smoothly. Monitor cache hits/misses, queued task counts, fetch times, and errors from remote storage.
 
-## 10. Ảnh hưởng đến replication và phục hồi broker
+## 10. Impact on Replication and Broker Recovery
 
-Tiered storage không loại bỏ replication của Kafka. Các replica local vẫn cần duy trì trạng thái partition, ISR, leader epoch và các quy tắc consistency hiện có.
+Tiered storage does not eliminate Kafka replication. Local replicas must still maintain partition state, ISR, leader epochs, and existing consistency rules.
 
-Khi segment cũ đã được lưu ở remote tier, follower không cần giữ toàn bộ lịch sử đó trên local disk. Follower vẫn phải duy trì trạng thái phụ trợ cần thiết để theo kịp leader và xử lý log truncation hoặc leader change. Khi follower bị offline lâu, quá trình bắt kịp có thể cần tham chiếu remote metadata và trạng thái của remote segment trước khi tiếp tục fetch phần local còn lại.
+Once older segments are stored in the remote tier, followers do not need to keep all of that history on local disks. Followers must still maintain auxiliary state needed to keep up with the leader and handle log truncation or leader changes. When a follower stays offline for a long time, catching up may require consulting remote metadata and remote segment state before continuing to fetch remaining local portions.
 
-Điều này có thể giảm lượng dữ liệu phải lưu trên từng broker và lượng dữ liệu local cần copy khi broker thay thế. Tuy nhiên, phục hồi vẫn phụ thuộc remote backend và metadata manager. Nếu backend không truy cập được, các thao tác cần dữ liệu lịch sử từ remote có thể bị trì hoãn.
+This can reduce per-broker storage requirements and the volume of local data copied during broker replacements. However, recovery still depends on the remote backend and metadata manager. If the backend is unreachable, operations requiring historical remote data may be delayed.
 
-Không xem remote storage là bản backup duy nhất của toàn cluster. Cần có chiến lược backup/DR, bảo vệ metadata topic, bảo vệ cấu hình plugin và kiểm thử khả năng khôi phục theo yêu cầu RPO/RTO.
+Do not treat remote storage as the sole backup of the entire cluster. Maintain a backup/DR strategy, protect the metadata topic, protect plugin configurations, and test recovery capabilities against RPO/RTO requirements.
 
-## 11. Sự cố thường gặp và cách xử lý
+## 11. Common Incidents and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation steps |
 |---|---|---|
-| Broker không khởi động khi bật tiered storage | Thiếu RSM class, sai class path hoặc plugin không tương thích | Kiểm tra class name, JAR, dependency và log khởi tạo plugin |
-| Topic không upload segment | Topic chưa bật `remote.storage.enable`, segment chưa roll hoặc chưa đủ điều kiện upload | Kiểm tra topic config, segment roll, local retention và copy lag |
-| Local disk không giảm dù đã bật tiered storage | Upload backlog, backend lỗi hoặc segment chưa được xác nhận remote metadata | Kiểm tra copy task, RSM error, RLMM và dung lượng local |
-| Consumer đọc offset cũ bị chậm hoặc lỗi | Remote backend latency, throttling, index cache miss hoặc reader queue đầy | Kiểm tra remote fetch latency, request rate, cache và reader threads |
-| Follower catch-up kéo dài | Local retention ngắn, follower offline lâu hoặc remote metadata chưa đồng bộ | Kiểm tra replica lag, remote segment metadata và truy cập backend |
-| Broker khởi động nhưng tiered topic gây lỗi | Metadata topic không sẵn sàng hoặc listener/ACL sai | Kiểm tra `__remote_log_metadata`, RF, min ISR, listener và quyền truy cập |
-| Remote object bị thiếu | Lifecycle rule xóa ngoài Kafka hoặc plugin delete/copy không nhất quán | Kiểm tra audit log, bucket lifecycle, object key và metadata |
-| Remote storage đầy hoặc chi phí tăng | Overall retention dài, upload delay hoặc không có cleanup hiệu quả | Kiểm tra retention, remote expiration, object count và dung lượng |
+| Broker fails to start when tiered storage is enabled | Missing RSM class, wrong class path, or incompatible plugin | Check class name, JARs, dependencies, and plugin startup logs |
+| Topic does not upload segments | Topic missing `remote.storage.enable`, segments not rolled, or not yet upload eligible | Check topic config, segment rolls, local retention, and copy lag |
+| Local disk does not shrink despite tiered storage enabled | Upload backlog, backend failure, or segments not yet confirmed in remote metadata | Check copy tasks, RSM errors, RLMM, and local usage |
+| Consumers reading older offsets are slow or erroring | Remote backend latency, throttling, index cache misses, or full reader queue | Check remote fetch latency, request rates, cache, and reader threads |
+| Prolonged follower catch-up | Short local retention, long follower outage, or out-of-sync remote metadata | Check replica lag, remote segment metadata, and backend connectivity |
+| Broker starts but tiered topics error | Metadata topic unavailable or misconfigured listener/ACL | Check `__remote_log_metadata`, RF, min ISR, listener, and permissions |
+| Missing remote objects | External lifecycle rule deleted objects outside Kafka or inconsistent plugin delete/copy | Check audit logs, bucket lifecycle rules, object keys, and metadata |
+| Remote storage fills up or costs rise | Long overall retention, upload delay, or ineffective cleanup | Check retention, remote expiration, object count, and storage usage |
 
-Nếu remote backend tạm thời không khả dụng, dữ liệu còn trong local tier có thể tiếp tục được phục vụ theo khả năng hiện có. Các fetch cần remote segment và các tác vụ copy/cleanup bị ảnh hưởng. Khi upload không hoàn tất, Kafka giữ segment local để tránh xóa dữ liệu chưa được lưu từ xa. Nếu sự cố kéo dài, local disk có thể đầy và gây ảnh hưởng đến producer.
+If the remote backend is temporarily unavailable, data still residing in the local tier can continue to be served within current capacity. Fetches requiring remote segments and copy/cleanup tasks are impacted. When uploads do not finish, Kafka retains local segments to avoid deleting data not yet remotely persisted. If an outage persists, local disks can fill up and impact producers.
 
-## 12. Các giới hạn cần biết trong Kafka 4.4
+## 12. Known Limitations in Kafka 4.4
 
-Theo tài liệu Apache Kafka 4.4:
+Per Apache Kafka 4.4 documentation:
 
-- Tiered storage **không hỗ trợ compacted topics**.
-- Tiered storage **không hỗ trợ JBOD**.
-- Phải xử lý các topic đang bật tiered storage trước khi tắt tính năng ở cấp broker.
-- Các thao tác Admin liên quan tiered storage chỉ được hỗ trợ với client từ phiên bản 3.0 trở lên.
-- Topic cũ thiếu producer snapshot file (có thể gặp với topic được tạo trước Kafka 2.8.0) không được hỗ trợ trong tiered storage.
+- Tiered storage **does not support compacted topics**.
+- Tiered storage **does not support JBOD**.
+- Topics with tiered storage enabled must be handled before disabling the feature at the broker level.
+- Tiered-storage-related Admin operations are only supported with clients version 3.0 or newer.
+- Legacy topics missing producer snapshot files (which can occur for topics created before Kafka 2.8.0) are not supported in tiered storage.
 
-Vì vậy, cần kiểm tra topic cleanup policy và lịch sử topic trước khi bật. Không chuyển một topic đang dùng `cleanup.policy=compact` sang tiered storage và không dựa vào JBOD khi thiết kế remote tier.
+Therefore, verify topic cleanup policies and topic history before enabling. Do not convert a topic using `cleanup.policy=compact` to tiered storage, and do not rely on JBOD when designing the remote tier.
 
-Nếu muốn dừng copy mới nhưng giữ remote log ở chế độ chỉ đọc, Kafka hỗ trợ `remote.log.copy.disable=true` cùng `remote.storage.enable=true`. Khi đó cần đặt `local.retention.ms` và `local.retention.bytes` bằng các giá trị `retention.ms` và `retention.bytes` tương ứng, hoặc đặt cả hai local retention thành `-2`. Local retention sẽ không còn được áp dụng như trước; cấu hình sai có thể khiến local disk đầy.
+To stop new uploads while keeping remote logs read-only, Kafka supports `remote.log.copy.disable=true` alongside `remote.storage.enable=true`. In that case, set `local.retention.ms` and `local.retention.bytes` equal to `retention.ms` and `retention.bytes` respectively, or set both local retention settings to `-2`. Local retention will no longer apply as before; misconfiguration can fill local disks.
 
-Nếu muốn tắt tiered storage và xóa remote log của topic, cần chủ động dùng `remote.log.delete.on.disable=true` cùng thao tác disable ở cấp topic. Đây là thao tác có thể xóa dữ liệu remote; hãy xác minh chính sách retention, consumer và yêu cầu replay trước khi thực hiện.
+To disable tiered storage and delete a topic's remote logs, explicitly use `remote.log.delete.on.disable=true` alongside disabling at the topic level. This operation can delete remote data; verify retention policies, consumers, and replay requirements before executing.
 
-Chỉ tắt `remote.log.storage.system.enable` ở broker sau khi các topic đang dùng tiered storage đã được xử lý hoặc xóa theo quy trình. Kafka có thể từ chối khởi động nếu broker bị tắt tiered storage trong khi vẫn còn topic yêu cầu remote storage.
+Only disable `remote.log.storage.system.enable` on brokers after all topics using tiered storage have been handled or deleted per procedure. Kafka may refuse to start if tiered storage is disabled on a broker while topics still require remote storage.
 
-## 13. Quy trình triển khai và kiểm thử
+## 13. Deployment and Testing Workflow
 
-1. **Xác định use case:** retention cần bao lâu, tỷ lệ đọc dữ liệu cũ, mục tiêu latency và chi phí local/remote.
-2. **Chọn backend và plugin:** xác minh plugin hỗ trợ đúng Kafka release, API, authentication, region/endpoint và khả năng vận hành.
-3. **Thiết kế metadata:** chọn RLMM, bảo đảm internal topic có replication factor, min ISR, listener và retention phù hợp.
-4. **Thiết kế local retention:** giữ đủ hot data cho tail reads, replication catch-up và khoảng thời gian backend có thể gián đoạn.
-5. **Bật broker feature:** cấu hình RSM, RLMM, class path, credentials và network trên tất cả broker liên quan.
-6. **Bật thử trên topic chuyên biệt:** chọn topic không compacted, dùng segment nhỏ trong môi trường test để dễ tạo segment đã roll.
-7. **Kiểm thử upload:** gửi record đủ để segment roll, xác nhận object log và index xuất hiện ở remote backend, metadata được publish.
-8. **Kiểm thử đọc:** đọc offset còn local và offset đã remote bằng console consumer hoặc ứng dụng consumer thông thường.
-9. **Kiểm thử retention:** xác nhận local segment chỉ bị xóa sau khi copy thành công và remote segment chỉ bị xóa khi overall retention hết hạn.
-10. **Kiểm thử lỗi:** ngắt quyền truy cập backend, gây timeout, khởi động lại broker, follower catch-up và khôi phục backend.
-11. **Đo tải:** kiểm tra copy throughput, remote fetch latency, index cache, queue, network, disk và chi phí object storage.
-12. **Triển khai theo giai đoạn:** bật cho một nhóm topic trước, quan sát ổn định rồi mới mở rộng.
+1. **Define the use case:** required retention duration, historical read ratio, latency targets, and local/remote costs.
+2. **Select backend and plugin:** verify the plugin supports the exact Kafka release, APIs, authentication, region/endpoint, and operability.
+3. **Design metadata:** select RLMM, ensuring the internal topic has appropriate replication factor, min ISR, listener, and retention.
+4. **Design local retention:** keep enough hot data for tail reads, replication catch-up, and tolerable backend outage windows.
+5. **Enable broker feature:** configure RSM, RLMM, class paths, credentials, and networking across all relevant brokers.
+6. **Pilot on a dedicated topic:** choose a non-compacted topic and use small segments in test environments to easily produce rolled segments.
+7. **Test uploads:** send enough records to roll segments, confirm log and index objects appear on the remote backend, and verify metadata publication.
+8. **Test reads:** read both local offsets and remote offsets using console consumers or regular consumer applications.
+9. **Test retention:** verify local segments are deleted only after successful copy and remote segments are deleted only when overall retention expires.
+10. **Test failures:** revoke backend access, inject timeouts, restart brokers, verify follower catch-up, and restore backend connectivity.
+11. **Load test:** measure copy throughput, remote fetch latency, index cache, queues, network, disk, and object storage costs.
+12. **Roll out in phases:** enable for an initial set of topics, verify stability, then expand.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Broker Kafka và plugin RSM/RLMM có phiên bản tương thích.
-- [ ] Tất cả broker cần thiết truy cập được cùng remote storage namespace.
-- [ ] Remote backend có quyền đọc/ghi/xóa, TLS và credential rotation.
-- [ ] RSM xử lý được segment, index, retry và delete.
-- [ ] RLMM cung cấp metadata với semantics nhất quán mạnh.
-- [ ] Internal topic `__remote_log_metadata` có RF, min ISR, listener và retention phù hợp.
-- [ ] Topic bật tiered storage không dùng compact cleanup policy.
-- [ ] `local.retention.*` không vượt `retention.*`.
-- [ ] Local disk đủ chỗ cho active segment và upload backlog khi remote storage gián đoạn.
-- [ ] Object lifecycle bên ngoài không xóa segment sớm hơn Kafka retention.
-- [ ] Đã thử đọc offset local và remote bằng consumer hiện tại.
-- [ ] Đã thử follower catch-up, broker restart và remote backend outage.
-- [ ] Có cảnh báo cho upload lag, remote fetch latency, error rate, queue và disk usage.
-- [ ] Có quy trình tắt tiered storage và xóa remote data được phê duyệt, kiểm thử.
+- [ ] Kafka brokers and RSM/RLMM plugins run compatible versions.
+- [ ] All required brokers can access the shared remote storage namespace.
+- [ ] Remote backend has read/write/delete permissions, TLS, and credential rotation.
+- [ ] RSM handles segments, indexes, retries, and deletions.
+- [ ] RLMM provides metadata with strong consistency semantics.
+- [ ] Internal topic `__remote_log_metadata` has appropriate RF, min ISR, listener, and retention.
+- [ ] Topics with tiered storage enabled do not use compact cleanup policy.
+- [ ] `local.retention.*` does not exceed `retention.*`.
+- [ ] Local disk has capacity for active segments and upload backlogs during remote storage outages.
+- [ ] External object lifecycle policies do not delete segments earlier than Kafka retention.
+- [ ] Verified reading both local and remote offsets with existing consumers.
+- [ ] Tested follower catch-up, broker restarts, and remote backend outages.
+- [ ] Configured alerts for upload lag, remote fetch latency, error rates, queues, and disk usage.
+- [ ] Approved and tested procedure for disabling tiered storage and deleting remote data.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Apache Kafka 4.4 – Tiered Storage Operations](https://kafka.apache.org/44/operations/tiered-storage/)
 - [Apache Kafka 4.4 – Tiered Storage Configs](https://kafka.apache.org/44/configuration/tiered-storage-configs/)
 - [Apache Kafka – KIP-405: Kafka Tiered Storage](https://cwiki.apache.org/confluence/display/KAFKA/KIP-405%3A+Kafka+Tiered+Storage)
 - [Apache Kafka – Tiered Storage GA Release Notes](https://cwiki.apache.org/confluence/display/KAFKA/Kafka+Tiered+Storage+GA+Release+Notes)
 
-Tiered storage giúp Kafka giữ dữ liệu dài hạn mà không buộc toàn bộ log phải nằm trên local disk của broker. Để vận hành an toàn, cần coi remote storage, remote metadata, local retention và replication là các phần của cùng một vòng đời segment; thiếu một trong các phần này có thể khiến dữ liệu cũ không đọc được hoặc local disk không được giải phóng đúng lúc.
+Tiered storage enables Kafka to retain data long-term without forcing entire logs onto broker local disks. For safe operation, treat remote storage, remote metadata, local retention, and replication as parts of one unified segment lifecycle; a gap in any one of these components can render old data unreadable or prevent local disks from reclaiming space in time.

@@ -1,100 +1,100 @@
-# Tải, liệt kê và kiểm tra image bằng pull, image ls, image inspect
+# Pulling, Listing, and Inspecting Images with `pull`, `image ls`, and `image inspect`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **image**, **container**, **repository**, **tag**, **digest**, **image ID** và các lớp hệ thống tệp (*layers*).
-- Sử dụng `docker pull` để lấy image từ registry, chọn phiên bản bằng tag hoặc digest và chọn nền tảng CPU/hệ điều hành khi cần.
-- Sử dụng `docker image ls` để liệt kê, lọc, định dạng và đọc thông tin image hiện có trên Docker Engine.
-- Sử dụng `docker image inspect` và Go template để kiểm tra cấu hình image, kiến trúc, digest, lớp hệ thống tệp và các giá trị mặc định khi khởi chạy container.
-- Phân biệt dữ liệu mà các lệnh trên **chứng minh được** với những điều cần kiểm tra thêm, nhất là khi tối ưu bản dựng hoặc đánh giá bảo mật chuỗi cung ứng.
-- Chẩn đoán các lỗi thường gặp khi tải image, sai platform, thiếu quyền registry hoặc nhầm Docker context.
+- Distinguish **image**, **container**, **repository**, **tag**, **digest**, **image ID**, and filesystem **layers**.
+- Use `docker pull` to fetch images from a registry, select versions by tag or digest, and select CPU/OS platforms when needed.
+- Use `docker image ls` to list, filter, format, and read image information currently present on the Docker Engine.
+- Use `docker image inspect` and Go templates to inspect image configuration, architecture, digests, filesystem layers, and default container startup settings.
+- Distinguish what these commands **prove** from what requires additional verification, especially when optimizing builds or assessing supply-chain security.
+- Diagnose common errors when pulling images, wrong platform, missing registry permissions, or wrong Docker context.
 
-## 1. Image nằm ở đâu trong kiến trúc Docker?
+## 1. Where Do Images Sit in Docker Architecture?
 
-**Docker image** là gói nội dung dùng làm cơ sở tạo container: có các lớp hệ thống tệp chỉ đọc và metadata cấu hình như command, environment, working directory, user, entrypoint. Image không tự là một tiến trình đang chạy.
+A **Docker image** is a content package used as the basis for creating containers: it contains read-only filesystem layers and configuration metadata such as command, environment, working directory, user, and entrypoint. An image is not itself a running process.
 
-**Container** là một thực thể runtime được tạo từ image, bổ sung trạng thái tiến trình, cấu hình tài nguyên, network, mount và một lớp filesystem có thể ghi tùy cơ chế lưu trữ. Một image có thể được dùng để tạo nhiều container.
+A **container** is a runtime instance created from an image, adding process state, resource settings, networking, mounts, and a writable filesystem layer depending on the storage mechanism. One image can be used to create multiple containers.
 
 ~~~mermaid
 flowchart LR
-    A["Registry<br/>Chứa repository và image metadata/layers"] -->|"docker pull"| B["Image store của Docker Engine"]
+    A["Registry<br/>Stores repositories and image metadata/layers"] -->|"docker pull"| B["Docker Engine image store"]
     C["Docker CLI<br/>image ls / image inspect"] -->|"Docker API"| B
     B -->|"docker run / create"| D["Container A<br/>Image layers + writable layer"]
     B -->|"docker run / create"| E["Container B<br/>Image layers + writable layer"]
 ~~~
 
-Một lệnh `docker pull alpine:3.21` yêu cầu Docker Engine tải một image từ registry (hoặc sử dụng phần dữ liệu đã có). **Lệnh này không tạo hay khởi chạy container**. Một lệnh `docker image ls` chỉ xem image trong **image store của Docker Engine được chọn**, chứ không tìm mọi image trên Internet.
+A `docker pull alpine:3.21` command instructs Docker Engine to fetch an image from a registry (or reuse existing data). **This command does not create or start a container.** A `docker image ls` command only inspects images in the **selected Docker Engine's image store**, not every image on the Internet.
 
-Khi Docker CLI dùng context từ xa, image được tải và lưu ở **Docker Engine từ xa**. Ví dụ, sau `docker --context staging pull alpine:3.21`, image thuộc image store ở staging; máy cá nhân không tự nhận một bản sao chỉ vì đã chạy lệnh.
+When the Docker CLI uses a remote context, the image is pulled and stored on the **remote Docker Engine**. For example, after `docker --context staging pull alpine:3.21`, the image belongs to staging's image store; your local laptop does not automatically receive a copy just by running the command.
 
-## 2. Hiểu cú pháp định danh image: registry, repository, tag, digest
+## 2. Understanding Image Reference Syntax: Registry, Repository, Tag, Digest
 
-Một image có thể được tham chiếu theo dạng:
+An image can be referenced in the form:
 
 ~~~text
 [REGISTRY_HOST[:PORT]/][NAMESPACE/]REPOSITORY[:TAG]
 [REGISTRY_HOST[:PORT]/][NAMESPACE/]REPOSITORY@sha256:DIGEST_HEX
 ~~~
 
-Trong đó phần trong dấu ngoặc vuông là thành phần có thể có hoặc không có. `DIGEST_HEX` tượng trưng cho chuỗi SHA-256 thực tế do registry cung cấp; đây chưa phải lệnh chạy được.
+Parts in square brackets are optional. `DIGEST_HEX` represents an actual SHA-256 string provided by the registry; this is not a runnable command yet.
 
-| Ví dụ | Ý nghĩa |
+| Example | Meaning |
 | --- | --- |
-| `alpine:3.21` | Repository `alpine` trên Docker Hub, tag `3.21`. |
-| `nginx:stable-alpine` | Repository `nginx` trên Docker Hub, tag mang tên `stable-alpine`. |
-| `myteam/api:1.4.2` | Repository `myteam/api` trên Docker Hub, tag `1.4.2`. |
-| `registry.example.internal:5000/team/api:1.4.2` | Registry riêng, có namespace và tag rõ ràng. |
-| `alpine@sha256:<digest-thực-tế>` | Cố định nội dung được tham chiếu bằng digest lấy từ registry. |
+| `alpine:3.21` | Repository `alpine` on Docker Hub, tag `3.21`. |
+| `nginx:stable-alpine` | Repository `nginx` on Docker Hub, tag named `stable-alpine`. |
+| `myteam/api:1.4.2` | Repository `myteam/api` on Docker Hub, tag `1.4.2`. |
+| `registry.example.internal:5000/team/api:1.4.2` | Private registry with explicit namespace and tag. |
+| `alpine@sha256:<actual-digest>` | Pins the referenced content using a digest obtained from the registry. |
 
-Nếu bỏ registry host, Docker mặc định tìm trên Docker Hub (`docker.io`). Với image chính thức như `alpine`, namespace mặc định thường là `library`. Nếu bỏ tag, Docker dùng `:latest`: **“latest” chỉ là tên một tag, không phải cam kết đó là phiên bản mới nhất, an toàn nhất hoặc có số phiên bản lớn nhất**.
+If the registry host is omitted, Docker defaults to Docker Hub (`docker.io`). For official images such as `alpine`, the default namespace is typically `library`. If the tag is omitted, Docker uses `:latest`: **"latest" is merely a tag name, not a guarantee that it is the newest, safest, or highest-numbered version**.
 
-### Tag có thể thay đổi, digest đại diện cho nội dung
+### Tags Can Change, Digests Represent Content
 
-Một repository có thể gắn nhiều tag tới cùng một image, chẳng hạn `1.4` và `stable`. Chủ sở hữu repository có thể cập nhật tag để trỏ tới nội dung khác; việc cùng dùng một tag trên hai lần pull vào hai thời điểm không đảm bảo cùng byte.
+A repository can assign multiple tags to the same image, such as `1.4` and `stable`. Repository owners can update a tag to point to different content; using the same tag in two pulls at two different times does not guarantee identical bytes.
 
-Digest `sha256:...` là định danh theo nội dung của một đối tượng registry như manifest hoặc image index. Việc pull bằng digest giúp **cố định đối tượng được tham chiếu** thay vì để tag tự thay đổi. Tuy nhiên:
+A `sha256:...` digest is a content-based identifier of a registry object such as a manifest or image index. Pulling by digest **fixes the referenced object** instead of letting a tag change silently. However:
 
-- Digest không chứng minh image được tạo bởi người đáng tin cậy, không chứa lỗ hổng hay đã được ký.
-- Registry phải còn cung cấp đối tượng đó; nội dung theo digest không tự bảo đảm còn tồn tại mãi.
-- Nếu đã pin một digest, bạn phải chủ động cập nhật digest để nhận bản vá mới.
-- Với image đa nền tảng, digest có thể chỉ đến **image index** chứa nhiều manifest theo platform hoặc đến một manifest của platform cụ thể.
+- A digest does not prove the image was created by a trustworthy party, contains no vulnerabilities, or has been signed.
+- The registry must still retain and serve that object; content by digest is not guaranteed to exist forever.
+- Once you pin a digest, you must actively update the digest to receive new patches.
+- For multi-platform images, a digest can point to an **image index** containing multiple per-platform manifests, or to a specific platform's manifest.
 
-Vì vậy, có thể dùng tag trong môi trường học tập, nhưng triển khai cần tái lập chính xác thường dùng digest và kết hợp quy trình kiểm tra nguồn, lỗ hổng, chữ ký và chính sách phát hành.
+Therefore, tags are fine in learning environments, whereas deployments requiring exact reproducibility typically use digests combined with checks for provenance, vulnerabilities, signatures, and release policies.
 
-## 3. Image nhiều layer hoạt động như thế nào?
+## 3. How Do Multi-Layer Images Work?
 
-Một image không nhất thiết là một file tar duy nhất. Theo mô hình OCI/Docker, registry lưu **manifest**, **image configuration** và những **layer blobs**. Khi pull, engine tải những thành phần cần thiết cho image/platform đã chọn; các lớp theo địa chỉ nội dung có thể được tái sử dụng giữa nhiều image.
+An image is not necessarily a single tar file. Under the OCI/Docker model, a registry stores **manifests**, **image configurations**, and **layer blobs**. When pulling, the engine downloads the components required for the selected image/platform; content-addressed layers can be reused across multiple images.
 
 ~~~mermaid
 flowchart TD
-    T["Tên image:tag"] --> I{"Image index<br/>nếu là multi-platform"}
+    T["Image name:tag"] --> I{"Image index<br/>if multi-platform"}
     I -->|"linux/amd64"| M1["Platform manifest amd64"]
     I -->|"linux/arm64"| M2["Platform manifest arm64"]
     M1 --> C["Image config<br/>Env, Cmd, Entrypoint, OS/Arch"]
-    M1 --> L["Filesystem layers<br/>nội dung và checksum"]
-    M2 --> C2["Image config khác"]
-    M2 --> L2["Layers cho arm64"]
+    M1 --> L["Filesystem layers<br/>content and checksums"]
+    M2 --> C2["Different image config"]
+    M2 --> L2["Layers for arm64"]
 ~~~
 
-Image một nền tảng có thể được tham chiếu trực tiếp bởi manifest, không cần image index. Mỗi platform thường có image config và tập layer riêng, nhưng một số layer dữ liệu có thể được dùng chung khi nội dung trùng nhau.
+Single-platform images can be referenced directly by manifest without an image index. Each platform typically has its own image config and layer set, though some data layers can be shared when their content matches.
 
-Ví dụ hai image ứng dụng cùng dựa trên một base image Linux có thể dùng lại nhiều lớp base. Khi layer đã có trong image store, Docker có thể bỏ qua việc tải lại nội dung đó.
+For example, two application images built on the same Linux base image can reuse many base layers. When a layer is already in the image store, Docker can skip re-downloading that content.
 
-**Cần phân biệt ba loại digest/ID:**
+**Distinguish three types of digests/IDs:**
 
-| Giá trị | Thường nhìn thấy tại đâu? | Nó định danh cái gì? |
+| Value | Where Typically Seen? | What Does It Identify? |
 | --- | --- | --- |
-| **Image ID** | `docker image ls`, `.Id` trong inspect | Theo mô hình image hiện hành, là digest SHA-256 của **image config JSON**. |
-| **Repository digest** | `docker image ls --digests`, `.RepoDigests` | Tham chiếu dạng repository@digest của đối tượng manifest/index trên registry; có thể không có với image chỉ được build local. |
-| **Layer DiffID** | `.RootFS.Layers` trong inspect | Digest của nội dung lớp filesystem **chưa nén**. Không nhất thiết trùng digest layer blob **đã nén** trên registry. |
+| **Image ID** | `docker image ls`, `.Id` in inspect | In the current image model, the SHA-256 digest of the **image config JSON**. |
+| **Repository digest** | `docker image ls --digests`, `.RepoDigests` | A `repository@digest` reference to a manifest/index object on the registry; may be absent for locally built-only images. |
+| **Layer DiffID** | `.RootFS.Layers` in inspect | Digest of the **uncompressed** filesystem layer content. Does not necessarily match the **compressed** layer blob digest on the registry. |
 
-Khi so sánh hai trường, đừng chỉ thấy cùng tiền tố `sha256:` rồi kết luận chúng phải bằng nhau. **Image ID, manifest digest và layer DiffID định danh các đối tượng khác nhau**.
+When comparing two fields, do not see the same `sha256:` prefix and assume they must be equal. **Image ID, manifest digest, and layer DiffID identify different objects.**
 
-### Xóa file trong lớp sau không làm lớp trước nhỏ đi
+### Deleting a File in a Later Layer Does Not Shrink Earlier Layers
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -103,245 +103,245 @@ RUN rm /data/temp.txt
 CMD ["sh"]
 ~~~
 
-File không còn hiện diện trong filesystem hợp nhất cuối cùng, nhưng nội dung của lớp trước vẫn có thể tồn tại trong lịch sử/layer image. Xóa ở một lớp sau thường tạo chỉ dẫn che hoặc xóa file (whiteout) mà không lấy lại toàn bộ dung lượng layer cũ.
+The file is no longer present in the final merged filesystem, yet the earlier layer's content can still exist in the image history/layers. Deleting in a later layer normally creates a hiding/deletion marker (whiteout) without reclaiming the full size of the old layer.
 
-Do đó không nên đặt token, mật khẩu hay tài liệu bí mật trong `RUN`, `COPY` rồi xóa ở lớp tiếp theo. Đây là lý do tối ưu Dockerfile và bảo mật chuỗi cung ứng phải xem xét lịch sử build, layer và quy trình đưa secret vào bản dựng.
+Consequently, do not place tokens, passwords, or confidential material in `RUN` or `COPY` and then delete them in the next layer. That is why Dockerfile optimization and supply-chain security must examine build history, layers, and how secrets enter builds.
 
-## 4. Tải image bằng `docker pull`
+## 4. Pulling Images with `docker pull`
 
-Cú pháp:
+Syntax:
 
 ~~~text
 docker pull [OPTIONS] NAME[:TAG|@DIGEST]
 docker image pull [OPTIONS] NAME[:TAG|@DIGEST]
 ~~~
 
-`docker pull` là dạng viết tắt của `docker image pull`. Ví dụ:
+`docker pull` is shorthand for `docker image pull`. Example:
 
 ~~~bash
-# Tải image có tag cụ thể từ Docker Hub
+# Pull an image with a specific tag from Docker Hub
 docker pull alpine:3.21
 
-# Cú pháp đầy đủ tương đương
+# Equivalent full syntax
 docker image pull alpine:3.21
 ~~~
 
-Thông tin đầu ra thường mô tả repository/tag, các layer, digest và kết quả tải. Ví dụ minh họa đã rút gọn:
+Output typically describes the repository/tag, layers, digest, and download status. Abbreviated illustrative output:
 
 ~~~text
 3.21: Pulling from library/alpine
 ...: Pull complete
-Digest: sha256:<digest-thuc-te-do-registry-tra-ve>
+Digest: sha256:<actual-digest-returned-by-registry>
 Status: Downloaded newer image for alpine:3.21
 docker.io/library/alpine:3.21
 ~~~
 
-Nếu image/layer cần thiết đã có trong store, Docker có thể thông báo `Already exists` hoặc `Image is up to date`. Thông báo thành công không có nghĩa mọi layer đều được tải lại. Digest trong ví dụ là **placeholder**: không được copy nguyên dòng để làm digest pin.
+If the required image/layers are already in the store, Docker may report `Already exists` or `Image is up to date`. A success message does not mean every layer was re-downloaded. The digest in the example is a **placeholder**: never copy the line verbatim as a pinned digest.
 
-### Tham số quan trọng của pull
+### Important `pull` Options
 
-| Cú pháp | Tác dụng | Khi nào dùng |
+| Syntax | Effect | When to Use |
 | --- | --- | --- |
-| `docker pull NAME:TAG` | Tải image được tag trỏ tới, theo platform phù hợp với engine nếu không chỉ định. | Workflow phổ biến. |
-| `docker pull NAME@sha256:...` | Tải theo digest thực tế. | Muốn tái lập đúng nội dung. |
-| `docker pull --platform linux/amd64 NAME:TAG` | Chọn platform cụ thể nếu registry/engine hỗ trợ. | Khi build/chạy khác kiến trúc máy host, cần kiểm tra tương thích. |
-| `docker pull --quiet NAME:TAG` | Giảm độ chi tiết của output. | Script chỉ cần phản hồi ngắn. |
-| `docker pull --all-tags NAME` | Yêu cầu tải tất cả tag trong repository. | Trường hợp kiểm tra đặc biệt; có thể tải rất nhiều dữ liệu. |
+| `docker pull NAME:TAG` | Pulls the image pointed to by the tag, matching the engine's platform if unspecified. | Common workflow. |
+| `docker pull NAME@sha256:...` | Pulls by actual digest. | When exact content reproducibility is required. |
+| `docker pull --platform linux/amd64 NAME:TAG` | Selects a specific platform if supported by registry/engine. | When building/running for a different host CPU architecture; verify compatibility. |
+| `docker pull --quiet NAME:TAG` | Reduces output verbosity. | Scripts needing concise output. |
+| `docker pull --all-tags NAME` | Requests downloading all tags in the repository. | Special inspection cases; can download huge amounts of data. |
 
-Trên host ARM64, lệnh `--platform linux/amd64` có thể tải image amd64, nhưng **không bảo đảm chạy được trên ARM64** nếu không có cơ chế giả lập/tương thích. Đồng thời, cách lưu nhiều platform trong local image store phụ thuộc phiên bản Docker Engine và backend image store. Không dùng `--all-tags` cho repository lớn chỉ để kiểm tra một phiên bản.
+On an ARM64 host, `--platform linux/amd64` can pull an amd64 image, but **does not guarantee it can run on ARM64** without an appropriate emulation/compatibility mechanism. Additionally, how multiple platforms are stored in the local image store depends on the Docker Engine version and image store backend. Do not run `--all-tags` on large repositories just to inspect a single version.
 
-### Khi đổi registry
+### Switching Registries
 
 ~~~bash
-# Mẫu tham chiếu đến một registry nội bộ; chỉ chạy khi registry thực sự tồn tại
+# Sample reference to an internal registry; run only if the registry actually exists
 docker pull registry.example.internal:5000/team/api:1.4.2
 ~~~
 
-Phần `registry.example.internal:5000` là hostname/cổng registry, **không phải URL có `https://` ở đầu**. Docker sẽ dùng cơ chế kết nối registry được engine cấu hình, thường qua HTTPS.
+`registry.example.internal:5000` is the registry hostname/port, **not a URL prefixed with `https://`**. Docker uses the registry connection mechanism configured on the engine, typically over HTTPS.
 
-Với private registry, trước tiên có thể cần:
+For private registries, you may first need:
 
 ~~~bash
 docker login registry.example.internal:5000
 docker pull registry.example.internal:5000/team/api:1.4.2
 ~~~
 
-Chỉ dùng tên registry và tài khoản bạn được cấp quyền; không đưa mật khẩu vào lịch sử shell bằng `docker login -p ...`. Ưu tiên đăng nhập tương tác, credential helper/credential store hoặc cơ chế secret của CI. `docker login` xác thực quyền truy cập, **không chứng minh nội dung image là đáng tin cậy**.
+Use only registries and accounts you are authorized for; do not put passwords into shell history with `docker login -p ...`. Prefer interactive login, credential helpers/stores, or CI secret mechanisms. `docker login` authenticates access; **it does not prove the image content is trustworthy**.
 
-### Image được tải ở đâu khi đang dùng context từ xa?
+### Where Is the Image Stored When Using a Remote Context?
 
 ~~~bash
-# Những lệnh này chỉ mang tính minh họa nếu đã có context staging
+# These commands are illustrative assuming a staging context exists
 docker --context staging pull alpine:3.21
 docker --context staging image ls alpine
 ~~~
 
-Image được lưu tại Docker Engine mà `staging` trỏ tới. Máy local có thể chưa thấy image đó:
+The image is stored on the Docker Engine that `staging` points to. Your local machine may not see that image:
 
 ~~~bash
 docker --context default image ls alpine
 ~~~
 
-Tên `default` không phải tên context local duy nhất trên mọi máy, đặc biệt với Docker Desktop. Dùng `docker context ls` để xác định tên chính xác. Việc kéo image vào Docker Engine từ xa cũng phụ thuộc **đường mạng, proxy và quyền registry của luồng kết nối liên quan**, không nhất thiết giống đường mạng tải file trên laptop.
+`default` is not the only local context name on every machine, especially with Docker Desktop. Use `docker context ls` to identify the exact name. Pulling an image onto a remote Docker Engine also depends on **the network path, proxies, and registry permissions of that connection**, which do not necessarily match downloading files on your laptop.
 
-## 5. Liệt kê image bằng `docker image ls`
+## 5. Listing Images with `docker image ls`
 
-Cú pháp:
+Syntax:
 
 ~~~bash
 docker image ls
 
-# Các cách gọi tương đương
+# Equivalent forms
 docker images
 docker image list
 ~~~
 
-Đầu ra thường có:
+Output typically includes:
 
 ~~~text
 REPOSITORY   TAG     IMAGE ID       CREATED        SIZE
 alpine       3.21    <short-id>     <age>          <size>
 ~~~
 
-Đây là **đầu ra minh họa**; giá trị ID, thời gian và dung lượng tùy image/platform mà bạn đã tải.
+This is **illustrative output**; ID, age, and size values depend on the image/platform you pulled.
 
-| Cột | Diễn giải đúng |
+| Column | Correct Interpretation |
 | --- | --- |
-| **REPOSITORY** | Tên repository trong tham chiếu image, có thể gồm namespace/registry. |
-| **TAG** | Tag của tham chiếu image hiện có trong store. |
-| **IMAGE ID** | Dạng rút gọn của image ID; dùng `--no-trunc` để xem đầy đủ. |
-| **CREATED** | Thời điểm tạo image được lưu trong metadata, **không phải thời điểm vừa pull**. |
-| **SIZE** | Giá trị kích thước image Docker hiển thị; các layer có thể **được chia sẻ**, không nên cộng từng dòng để suy ra dung lượng đĩa thực tế. |
+| **REPOSITORY** | Repository name in the image reference; may include namespace/registry. |
+| **TAG** | Tag of the image reference present in the store. |
+| **IMAGE ID** | Truncated form of the image ID; use `--no-trunc` to see the full value. |
+| **CREATED** | Creation timestamp stored in image metadata, **not when it was just pulled**. |
+| **SIZE** | Image size value displayed by Docker; layers can be **shared**, so do not sum rows to infer actual disk usage. |
 
-### Liệt kê, lọc và định dạng
+### Listing, Filtering, and Formatting
 
 ~~~bash
-# Tìm image liên quan đến repository alpine
+# Find images associated with the alpine repository
 docker image ls alpine
 
-# Xem cột digest nếu có dữ liệu từ registry
+# View the digest column if registry data is present
 docker image ls --digests
 
-# Hiển thị image ID đầy đủ
+# Display full image IDs
 docker image ls --no-trunc
 
-# Chỉ xem image có tham chiếu phù hợp
+# View only images matching a reference
 docker image ls --filter "reference=alpine:3.21"
 
-# Tìm image không có tag dạng dangling
+# Find untagged dangling images
 docker image ls --filter "dangling=true"
 
-# Chỉ trả về image ID
+# Return only image IDs
 docker image ls --quiet
 
-# Định dạng đầu ra bằng Go template
+# Format output using a Go template
 docker image ls --format 'table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}'
 ~~~
 
-Tùy chọn `--filter` có thể được dùng nhiều lần để lọc theo các điều kiện hỗ trợ như `reference`, `dangling` và `label`. `docker image ls --all` mở rộng cách liệt kê để gồm cả image trung gian hoặc mục không hiện trong danh sách mặc định, tùy mô hình image store và build backend.
+`--filter` can be passed multiple times to filter by supported conditions such as `reference`, `dangling`, and `label`. `docker image ls --all` expands the listing to include intermediate images or entries hidden from the default list, depending on the image store model and build backend.
 
-### Phân biệt untagged, dangling và unused
+### Distinguishing Untagged, Dangling, and Unused
 
-Khi thấy `<none>` ở cột repository hoặc tag, **đừng vội xóa**. Nó chỉ thể hiện một tham chiếu tên/tag đang thiếu; cần kiểm tra có container hoặc image khác đang phụ thuộc hay không.
+When you see `<none>` in the repository or tag column, **do not rush to delete it**. It only indicates a missing name/tag reference; verify whether any containers or other images depend on it.
 
-- **Untagged:** image không còn một tag tương ứng tại một tham chiếu; có thể vẫn có digest hoặc liên hệ với đối tượng khác.
-- **Dangling:** tiêu chí bộ lọc Docker áp dụng cho image không có tham chiếu hữu ích theo cách engine đánh giá; thường xuất hiện sau build/tag cập nhật.
-- **Unused:** không được container nào tham chiếu. Không phải mọi image unused đều được liệt kê bởi `dangling=true`.
+- **Untagged:** an image no longer has a tag on a reference; it may still have a digest or links to other objects.
+- **Dangling:** a Docker filter criterion for images without useful references as evaluated by the engine; commonly appears after builds/tag updates.
+- **Unused:** not referenced by any container. Not every unused image is listed by `dangling=true`.
 
-`docker image prune` và đặc biệt `docker image prune -a` có thể thu hồi dữ liệu vượt phạm vi bạn đang quan sát. Trên một host dùng chung, nên **xác minh container, build cache và nhu cầu rollback trước**. Trong bài thực hành, chỉ dùng các lệnh liệt kê, không cần prune.
+`docker image prune`, and especially `docker image prune -a`, can reclaim data beyond what you are currently inspecting. On a shared host, **verify containers, build caches, and rollback needs first**. In this lab, use only listing commands; no pruning is needed.
 
-### SIZE có phải dung lượng thật đang bị chiếm trên đĩa?
+### Is SIZE the Real Disk Space Occupied?
 
-Không nên cộng cột SIZE của mọi dòng. Hai tag có thể cùng image ID; các image khác nhau có thể dùng chung layer. Để nhìn dung lượng storage có thể thu hồi, kết hợp:
+Do not sum the SIZE column across every row. Two tags can share the same image ID; different images can share layers. To inspect reclaimable storage usage, combine:
 
 ~~~bash
 docker system df
 docker system df --verbose
 ~~~
 
-`docker system df` thể hiện thống kê dung lượng liên quan image, container, local volume và build cache theo khả năng backend. Kết quả còn phụ thuộc cơ chế storage/daemon, nên vẫn cần đối chiếu dung lượng filesystem của host khi phân tích sự cố đầy đĩa.
+`docker system df` reports storage statistics for images, containers, local volumes, and build cache according to backend capabilities. Results also depend on the storage/daemon mechanism, so always cross-check host filesystem capacity when analyzing disk-full incidents.
 
-## 6. Kiểm tra sâu metadata bằng `docker image inspect`
+## 6. Inspecting Metadata Deeply with `docker image inspect`
 
-Cú pháp:
+Syntax:
 
 ~~~text
 docker image inspect [OPTIONS] IMAGE [IMAGE...]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker image inspect alpine:3.21
 ~~~
 
-Lệnh trả một **mảng JSON** chứa metadata của image, không khởi chạy tiến trình. Với image đã được pull, những trường thường hữu ích:
+The command returns a **JSON array** containing image metadata without starting a process. For a pulled image, commonly useful fields include:
 
-| Trường JSON | Ý nghĩa |
+| JSON Field | Meaning |
 | --- | --- |
-| `Id` | Image ID đầy đủ, thường dạng `sha256:...`. |
-| `RepoTags` | Những tham chiếu repository:tag cục bộ tới image. |
-| `RepoDigests` | Những tham chiếu repository@digest được engine ghi nhận; có thể rỗng hoặc khác nhau theo provenance/platform. |
-| `Created` | Thời điểm tạo image trong metadata. |
-| `Os` / `Architecture` / `Variant` | Hệ điều hành, kiến trúc CPU và variant nếu có. |
-| `Config.Env` | Những biến môi trường mặc định được lưu trong image. |
-| `Config.Entrypoint` / `Config.Cmd` | Cấu hình khởi chạy mặc định; có thể bị override khi tạo container. |
-| `Config.WorkingDir` / `Config.User` | Thư mục làm việc và user mặc định; giá trị rỗng không nên tự suy diễn là không có đặc quyền. |
-| `Config.ExposedPorts` / `Config.Volumes` | Khai báo port và đường dẫn volume trong metadata image; **không phải port đã publish hoặc volume đã được tạo**. |
-| `RootFS.Layers` | Danh sách DiffID của các lớp filesystem ở dạng không nén. |
-| `Size` | Giá trị kích thước image theo Docker Engine; cách hiển thị có thể thay đổi theo backend. |
+| `Id` | Full image ID, typically `sha256:...`. |
+| `RepoTags` | Local `repository:tag` references pointing to the image. |
+| `RepoDigests` | `repository@digest` references recorded by the engine; may be empty or vary by provenance/platform. |
+| `Created` | Image creation timestamp in metadata. |
+| `Os` / `Architecture` / `Variant` | Operating system, CPU architecture, and variant if present. |
+| `Config.Env` | Default environment variables stored in the image. |
+| `Config.Entrypoint` / `Config.Cmd` | Default startup configuration; can be overridden when creating a container. |
+| `Config.WorkingDir` / `Config.User` | Default working directory and user; an empty value must not be assumed to mean unprivileged. |
+| `Config.ExposedPorts` / `Config.Volumes` | Port and volume path declarations in image metadata; **not published ports or created volumes**. |
+| `RootFS.Layers` | List of DiffIDs of uncompressed filesystem layers. |
+| `Size` | Image size value according to Docker Engine; display may vary by backend. |
 
-Các trường có thể thiếu hoặc có giá trị khác nhau theo image, backend, image store và phiên bản Docker. Đừng viết script giả định mọi image đều có `RepoDigests[0]` hoặc `Config.Cmd` không rỗng.
+Fields may be missing or differ depending on image, backend, image store, and Docker version. Never write scripts assuming every image has `RepoDigests[0]` or a non-empty `Config.Cmd`.
 
-### Dùng Go template thay vì đọc JSON dài
+### Using Go Templates Instead of Reading Long JSON
 
 ~~~bash
-# Danh tính và platform
+# Identity and platform
 docker image inspect --format 'ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}' alpine:3.21
 
-# Các tham chiếu hiện có
+# Existing references
 docker image inspect --format 'TAGS={{json .RepoTags}}' alpine:3.21
 docker image inspect --format 'DIGESTS={{json .RepoDigests}}' alpine:3.21
 
-# Cấu hình mặc định khi chạy
+# Default runtime config
 docker image inspect --format 'USER={{.Config.User}} DIR={{.Config.WorkingDir}}' alpine:3.21
 docker image inspect --format 'ENTRYPOINT={{json .Config.Entrypoint}} CMD={{json .Config.Cmd}}' alpine:3.21
 docker image inspect --format 'ENV={{json .Config.Env}}' alpine:3.21
 
-# Danh sách lớp filesystem
+# List of filesystem layers
 docker image inspect --format 'LAYERS={{json .RootFS.Layers}}' alpine:3.21
 ~~~
 
-`--format` sử dụng Go template. Hàm `json` giúp xuất mảng/object theo cú pháp JSON thay vì biểu diễn mặc định khó parse. Trên Bash và PowerShell, nhiều ví dụ dùng dấu nháy đơn để giữ nguyên phần `{{...}}`; nếu chạy trên Windows cmd.exe, quy tắc quote khác, nên dùng dấu nháy kép hoặc kiểm tra cách shell chuyển chuỗi.
+`--format` uses Go templates. The `json` function outputs arrays/objects in JSON syntax instead of a hard-to-parse default representation. In Bash and PowerShell, many examples use single quotes to preserve `{{...}}` literally; if running in Windows `cmd.exe`, quoting rules differ, so use double quotes or check how the shell passes strings.
 
-Nếu cần một trường đơn để dùng trong script:
+If you need a single field for scripting:
 
 ~~~bash
 docker image inspect --format '{{.Id}}' alpine:3.21
 docker image inspect --format '{{.Architecture}}' alpine:3.21
 ~~~
 
-### Tại sao không dùng `docker inspect` chung cho mọi đối tượng?
+### Why Not Use Generic `docker inspect` for Everything?
 
-`docker inspect` có thể truy vấn container, image, network, volume và nhiều loại đối tượng khác. Nếu tên trùng nhau, việc dựa vào loại mặc định có thể gây hiểu nhầm. Muốn kiểm tra image, ưu tiên **`docker image inspect IMAGE`** hoặc **`docker inspect --type=image IMAGE`**.
+`docker inspect` can query containers, images, networks, volumes, and many other object types. If names collide, relying on the default object type can cause confusion. To inspect an image, prefer **`docker image inspect IMAGE`** or **`docker inspect --type=image IMAGE`**.
 
-Ví dụ phân biệt:
+Comparison example:
 
 ~~~bash
-# Xem metadata của image
+# View image metadata
 docker image inspect alpine:3.21
 
-# Chỉ inspect đối tượng loại image
+# Inspect only objects of type image
 docker inspect --type=image alpine:3.21
 ~~~
 
-Đối tượng **container** có những trường runtime như `HostConfig`, `State`, `NetworkSettings`, mount và giới hạn tài nguyên. Metadata image **không chứng minh** một container cụ thể có đang chạy, đang publish cổng hay đã bật `--privileged`.
+A **container** object has runtime fields such as `HostConfig`, `State`, `NetworkSettings`, mounts, and resource limits. Image metadata **does not prove** whether a specific container is running, publishing ports, or launched with `--privileged`.
 
-## 7. Image inspect cho biết gì về khả năng chạy ứng dụng?
+## 7. What Does `image inspect` Tell You About Application Runnability?
 
-### 7.1. Cấu hình mặc định không đồng nghĩa cấu hình runtime
+### 7.1. Default Config Does Not Equal Runtime Config
 
-Ví dụ image có:
+Suppose an image has:
 
 ~~~json
 {
@@ -355,64 +355,64 @@ Ví dụ image có:
 }
 ~~~
 
-Đây chỉ là **đoạn JSON minh họa**. Khi tạo container:
+This is an **illustrative JSON snippet**. When creating a container:
 
-- `docker run --user 20000:20000` có thể override user mặc định.
-- `docker run -p 18080:8080` tạo port binding ở host; `ExposedPorts` trong image tự nó không publish cổng.
-- `docker run -e MODE=production` có thể bổ sung/ghi đè biến môi trường.
-- `docker run --entrypoint ...` có thể thay entrypoint.
-- Compose có thể cung cấp command, user, volume và các lựa chọn runtime khác.
+- `docker run --user 20000:20000` can override the default user.
+- `docker run -p 18080:8080` creates a host port binding; `ExposedPorts` in the image does not publish ports on its own.
+- `docker run -e MODE=production` can add/override environment variables.
+- `docker run --entrypoint ...` can replace the entrypoint.
+- Compose can supply command, user, volumes, and other runtime options.
 
-Vì vậy, `docker image inspect` phù hợp để đọc **hợp đồng khởi chạy mặc định**, còn `docker container inspect` dùng để xem **thực tế đã cấu hình cho container**.
+Therefore, `docker image inspect` is suitable for reading the **default startup contract**, whereas `docker container inspect` is used to see **what is actually configured for the container**.
 
-### 7.2. Điều tra lỗi sai kiến trúc
+### 7.2. Investigating Architecture Mismatch Errors
 
-Giả sử một image được build cho ARM64 nhưng được triển khai trên host AMD64 không có giả lập thích hợp. Lệnh inspect có thể giúp so sánh:
+Suppose an image was built for ARM64 but deployed on an AMD64 host without suitable emulation. Inspect commands help compare:
 
 ~~~bash
-docker image inspect --format '{{.Os}}/{{.Architecture}}' ten-image:tag
+docker image inspect --format '{{.Os}}/{{.Architecture}}' image-name:tag
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ~~~
 
-Thay `ten-image:tag` bằng tên thật. Nếu kết quả khác nhau, cần kiểm tra image có manifest đúng platform và runtime/host có hỗ trợ hay không. `docker pull --platform linux/amd64 ten-image:tag` chỉ thành công nếu registry có biến thể đó và backend hỗ trợ; nó **không tự biên dịch lại binary**.
+Replace `image-name:tag` with the real name. If the results differ, verify whether the image has a manifest for the right platform and whether the runtime/host supports it. `docker pull --platform linux/amd64 image-name:tag` succeeds only if the registry has that variant and the backend supports it; it **does not automatically recompile binaries**.
 
-Trên Docker Engine mới hỗ trợ multi-platform local image store và API phù hợp, `docker image inspect --platform linux/amd64 IMAGE` có thể xem biến thể cụ thể (API 1.49+); ở backend cũ hoặc image không có biến thể đó, lệnh có thể báo lỗi. Với trường hợp phức tạp, cần phân biệt **image index trên registry** và **những platform đang được lưu cục bộ**.
+On newer Docker Engines supporting multi-platform local image stores and compatible APIs, `docker image inspect --platform linux/amd64 IMAGE` can inspect a specific variant (API 1.49+); on older backends or images lacking that variant, the command may return an error. In complex cases, distinguish the **image index on the registry** from **the platforms stored locally**.
 
-## 8. Quan hệ giữa `image inspect`, `history` và layer
+## 8. Relationship Between `image inspect`, `history`, and Layers
 
-Muốn hiểu vì sao image lớn hoặc chứa một file, `docker image inspect` cho thông tin layer DiffID, nhưng chưa nói mỗi lệnh build thêm bao nhiêu dữ liệu. Kết hợp với:
+To understand why an image is large or contains a particular file, `docker image inspect` provides layer DiffIDs, but does not tell you how much data each build instruction added. Combine it with:
 
 ~~~bash
 docker image history alpine:3.21
 docker image history --no-trunc alpine:3.21
 ~~~
 
-`docker image history` hiển thị các mục lịch sử build và kích thước liên quan. **Không phải mọi mục lịch sử tương ứng một layer filesystem khác nhau**: một số chỉ thay đổi metadata như `ENV`, `CMD`, `LABEL`. Ngược lại, kích thước layer hiển thị và mức chiếm đĩa thực tế còn phụ thuộc nén, chia sẻ lớp và cách lưu image.
+`docker image history` displays build history entries and associated sizes. **Not every history entry corresponds to a distinct filesystem layer**: some only alter metadata such as `ENV`, `CMD`, or `LABEL`. Conversely, displayed layer sizes and actual disk consumption also depend on compression, layer sharing, and image storage implementation.
 
-| Câu hỏi | Công cụ bắt đầu | Giới hạn của kết quả |
+| Question | Starting Tool | Output Limitations |
 | --- | --- | --- |
-| Image có bao nhiêu lớp filesystem? | `docker image inspect --format '{{json .RootFS.Layers}}' IMAGE` | Danh sách DiffID không tự cho biết lệnh Dockerfile nào đã tạo mỗi lớp. |
-| Layer nào thường làm image tăng kích thước? | `docker image history IMAGE` | History có thể được tạo bởi builder hoặc metadata, không luôn ánh xạ 1-1 với layer. |
-| Nhiều image chia sẻ bao nhiêu dung lượng? | `docker system df --verbose` | Cách tính phụ thuộc image store và build cache. |
-| Image có thuộc platform cần chạy? | `docker image inspect` và metadata registry | Chỉ đúng khi image/platform được kiểm tra; không chứng minh app hoạt động. |
-| Trong image có secret hoặc lỗ hổng không? | Quét image/SBOM/chính sách bảo mật riêng | `inspect` chỉ hiển thị metadata, không phải phép quét đầy đủ. |
+| How many filesystem layers does the image have? | `docker image inspect --format '{{json .RootFS.Layers}}' IMAGE` | The DiffID list alone does not identify which Dockerfile line created each layer. |
+| Which layer mainly increased image size? | `docker image history IMAGE` | History may be generated by the builder or metadata and does not always map 1-to-1 to layers. |
+| How much space do multiple images share? | `docker system df --verbose` | Calculation depends on image store and build cache. |
+| Does the image match the target platform? | `docker image inspect` and registry metadata | Valid only for the inspected image/platform; does not prove the app runs properly. |
+| Does the image contain secrets or vulnerabilities? | Separate image scanning/SBOM/security policies | `inspect` only displays metadata, not a complete scan. |
 
-Trong tối ưu Dockerfile/BuildKit, tránh dựa vào số lượng layer như thước đo duy nhất. Cần đánh giá **nội dung layer, cache reuse, size thực tế, tốc độ build và thông tin nhạy cảm**.
+When optimizing Dockerfiles/BuildKit, avoid treating layer count as the sole metric. Evaluate **layer contents, cache reuse, actual size, build speed, and sensitive data exposure**.
 
-## 9. Thực hành hoàn chỉnh: pull → ls → inspect
+## 9. Complete Hands-On: `pull` → `ls` → `inspect`
 
-Bài thực hành sau không cần tạo container, chỉ tải và quan sát image. Điều kiện: có Docker CLI kết nối tới Linux Docker Engine, quyền truy cập registry và dung lượng ổ đĩa phù hợp. Dùng image `alpine:3.21` để ví dụ nhất quán.
+The following lab requires no container creation—only pulling and observing an image. Prerequisites: Docker CLI connected to a Linux Docker Engine, registry access, and sufficient disk space. Use `alpine:3.21` for consistent examples.
 
-### Bước 1 — Xác nhận Docker Engine đích
+### Step 1 — Confirm Target Docker Engine
 
 ~~~bash
 docker context show
 docker info --format 'Engine={{.Name}} OS={{.OSType}} Arch={{.Architecture}}'
 ~~~
 
-Đây là bước quan trọng nếu trước đó bạn đã chuyển context sang môi trường khác: pull sẽ lưu image trên engine được chọn. Với môi trường production, chỉ tải image theo quy trình được phép.
+This is an important step if you previously switched context to another environment: `pull` stores the image on the selected engine. In production environments, only pull images via authorized procedures.
 
-### Bước 2 — Tải và xác nhận image
+### Step 2 — Pull and Confirm the Image
 
 ~~~bash
 docker pull alpine:3.21
@@ -420,14 +420,14 @@ docker image ls --filter "reference=alpine:3.21"
 docker image ls --digests alpine
 ~~~
 
-Quan sát:
+Observe:
 
-- Sau pull, một hàng `alpine 3.21` thường xuất hiện trong danh sách local.
-- Trường `CREATED` có thể cũ hơn thời điểm hiện tại vì phản ánh thời điểm image được tạo.
-- Nếu có nhiều tag cùng image ID, chúng có thể tham chiếu cùng nội dung và không cần tải layer trùng.
-- Cột `DIGEST` có thể hiển thị `<none>` trong một số tình huống; khi cần đối chiếu, xem cả `RepoDigests` bằng inspect và thông tin từ registry.
+- After pulling, a row for `alpine 3.21` normally appears in the local listing.
+- The `CREATED` field may be older than the current time because it reflects when the image was built.
+- If multiple tags share an image ID, they can reference the same content without re-downloading duplicate layers.
+- The `DIGEST` column may show `<none>` in certain situations; when cross-checking, inspect both `RepoDigests` via inspect and registry info.
 
-### Bước 3 — Kiểm tra danh tính, platform, cấu hình
+### Step 3 — Inspect Identity, Platform, and Configuration
 
 ~~~bash
 docker image inspect --format 'ID={{.Id}}' alpine:3.21
@@ -438,9 +438,9 @@ docker image inspect --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json
 docker image inspect --format 'Layers={{json .RootFS.Layers}}' alpine:3.21
 ~~~
 
-Từ kết quả thực tế, hãy trả lời: image đang dùng OS/architecture nào; có bao nhiêu DiffID trong `RootFS.Layers`; những tag nào trỏ đến nó; có repository digest nào được ghi lại không; CMD mặc định là gì?
+From your actual output, answer: which OS/architecture does the image use; how many DiffIDs are in `RootFS.Layers`; which tags point to it; are any repository digests recorded; what is the default `CMD`?
 
-### Bước 4 — Đối chiếu dung lượng và lịch sử
+### Step 4 — Compare Size and History
 
 ~~~bash
 docker image ls alpine
@@ -448,11 +448,11 @@ docker image history alpine:3.21
 docker system df
 ~~~
 
-Không cần kết luận “số byte image lưu trên đĩa” chỉ bằng một phép cộng. Có thể nhiều image cùng dùng chung layer và nhiều đối tượng của Docker Engine dùng chung không gian lưu trữ.
+Do not conclude "bytes stored on disk by the image" with simple addition. Multiple images can share layers, and multiple Docker Engine objects share storage space.
 
-### Bước 5 — Quan sát sự khác biệt giữa tag và ID
+### Step 5 — Observe the Difference Between Tag and ID
 
-Để hiểu rằng tag là tham chiếu, có thể gắn thêm **một tag cục bộ riêng**:
+To see that a tag is a reference, attach **a separate local tag**:
 
 ~~~bash
 docker image tag alpine:3.21 alpine:lab-image-inspect
@@ -460,136 +460,136 @@ docker image ls alpine
 docker image inspect --format 'ID={{.Id}} Tags={{json .RepoTags}}' alpine:lab-image-inspect
 ~~~
 
-Bạn sẽ thường thấy `alpine:3.21` và `alpine:lab-image-inspect` có **cùng image ID**. Tạo một tag mới không tạo bản sao của toàn bộ filesystem layer.
+You will typically see `alpine:3.21` and `alpine:lab-image-inspect` share **the same image ID**. Creating a new tag does not duplicate all filesystem layers.
 
-Xóa **chỉ tag thực hành** khi hoàn thành:
+Remove **only the lab tag** when finished:
 
 ~~~bash
 docker image rm alpine:lab-image-inspect
 docker image ls alpine
 ~~~
 
-Lệnh `docker image rm` có thể gỡ tham chiếu thay vì xóa ngay layer đang được tham chiếu ở nơi khác. Bài thực hành **không yêu cầu xóa `alpine:3.21`**, không dùng prune và không đụng các image phục vụ workload khác.
+`docker image rm` may untag a reference rather than immediately deleting layers still referenced elsewhere. This lab **does not require removing `alpine:3.21`**, does not use `prune`, and does not touch images serving other workloads.
 
-## 10. Tái lập triển khai bằng digest
+## 10. Reproducible Deployments Using Digests
 
-Một quy trình pin digest có thể được thực hiện như sau:
+A digest-pinning workflow can be performed as follows:
 
-1. Pull image bằng tag đã chọn từ registry đáng tin cậy.
-2. Dùng `docker image inspect --format '{{json .RepoDigests}}' IMAGE` để xem repository digest mà engine ghi nhận.
-3. Xác minh digest đó đúng **registry, repository, manifest/index và platform** muốn triển khai.
-4. Ghi tham chiếu dạng `repository@sha256:digest-thực-tế` vào Dockerfile/Compose/manifest phát hành.
-5. Khi cần bản vá mới, chạy quy trình đánh giá image mới rồi **cập nhật digest có chủ đích**.
+1. Pull the image using the chosen tag from a trusted registry.
+2. Run `docker image inspect --format '{{json .RepoDigests}}' IMAGE` to see the repository digest recorded by the engine.
+3. Verify that the digest matches the **registry, repository, manifest/index, and platform** you intend to deploy.
+4. Write the `repository@sha256:actual-digest` reference into your Dockerfile/Compose/release manifest.
+5. When new patches are needed, run the image evaluation process and **intentionally update the digest**.
 
-Ví dụ cấu hình Compose có **placeholder không thực thi nguyên xi**:
+Example Compose configuration with **a non-executable placeholder**:
 
 ~~~yaml
 services:
   api:
-    image: registry.example.internal/team/api@sha256:<digest-hex-thuc-te>
+    image: registry.example.internal/team/api@sha256:<actual-digest-hex>
     restart: unless-stopped
 ~~~
 
-Ví dụ Dockerfile cũng có thể pin base image:
+A Dockerfile can also pin its base image:
 
 ~~~dockerfile
-# Thay bằng digest đã được xác minh, không dùng nguyên placeholder
-FROM alpine@sha256:<digest-hex-thuc-te>
+# Replace with a verified digest; do not use the placeholder verbatim
+FROM alpine@sha256:<actual-digest-hex>
 WORKDIR /app
 COPY . /app
 CMD ["sh"]
 ~~~
 
-Digest đảm bảo đối tượng được truy xuất có hash tương ứng, **không tự xác nhận ai đã xuất bản**, image đã được quét lỗ hổng hay image có chứa secret không. Muốn quản lý chuỗi cung ứng, cần thêm bước xác thực publisher/chữ ký hoặc provenance, kiểm tra SBOM và chính sách cập nhật bản vá.
+Digests ensure the retrieved object matches the hash, **without certifying who published it**, whether it was vulnerability-scanned, or whether it contains secrets. For supply-chain management, add publisher/signature or provenance verification, SBOM checks, and patch update policies.
 
-## 11. Chẩn đoán lỗi thường gặp
+## 11. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách kiểm chứng / khắc phục |
+| Symptom | Causes to Check | How to Verify / Fix |
 | --- | --- | --- |
-| `pull access denied` hoặc `repository does not exist` | Sai repository/namespace, registry riêng, thiếu quyền hoặc credentials. | Xác minh tên image, registry, `docker login` với tài khoản có quyền. |
-| `manifest unknown` hoặc `not found` | Tag/digest không tồn tại ở repository đó, đã bị thay đổi hoặc bị xóa. | Kiểm tra tên và manifest/digest qua registry đáng tin cậy. |
-| `no matching manifest for linux/arm64...` | Registry thiếu image dành cho platform của engine. | Kiểm tra manifest/platform; chọn image hỗ trợ hoặc build đúng platform. |
-| `exec format error` khi chạy container | Binary/architecture không tương thích với host/runtime; cũng có thể do định dạng executable/shebang. | Inspect `Os`/`Architecture`, binary, platform và hỗ trợ giả lập. |
-| `unauthorized: authentication required` | Chưa xác thực hoặc token hết hạn/sai scope. | Kiểm tra credential helper, quyền pull, chính sách registry. |
-| `x509: certificate signed by unknown authority` | Docker daemon không tin CA của registry hoặc cấu hình TLS sai. | Thiết lập CA/tin cậy registry đúng chính sách; không tắt xác minh TLS tùy tiện. |
-| `i/o timeout`, `context deadline exceeded` | DNS/proxy/firewall/đường mạng hoặc registry chậm. | Kiểm tra mạng của Docker Engine, proxy daemon, DNS, registry và retries. |
-| `no space left on device` | Disk/image store đầy, các layer/cache chiếm chỗ. | `docker system df --verbose`, metrics host; dọn dữ liệu có kế hoạch. |
-| Pull thành công nhưng `docker image ls` không thấy ở local | Pull đã chạy qua context khác hoặc daemon khác. | `docker context show`, `docker info`, lệnh có `--context` hay `DOCKER_HOST` không. |
-| `image inspect` báo `No such image` | Image chưa nằm trong image store đích, gõ sai tag/digest, hoặc chỉ có trong registry. | `docker image ls`, kiểm tra context, pull theo đúng tham chiếu. |
-| Hai máy có cùng tag nhưng image ID khác | Tag thay đổi theo thời gian hoặc hai máy pull platform khác nhau. | So sánh `RepoDigests`, platform, image config ID và thời điểm pull. |
-| `RepoDigests` trống sau build local | Image chưa được pull/push với digest registry được ghi nhận. | Không tự tạo digest giả; nếu cần tham chiếu registry hãy push/pull và xác minh. |
-| Image lớn hơn dự tính | Layer dư thừa, file nặng bị xóa ở layer sau, cache, base image. | `docker image history`, inspect layer, kiểm tra Dockerfile và BuildKit. |
+| `pull access denied` or `repository does not exist` | Wrong repository/namespace, private registry, missing permissions or credentials. | Verify image name, registry, `docker login` with an authorized account. |
+| `manifest unknown` or `not found` | Tag/digest does not exist in that repository, was changed, or was deleted. | Check name and manifest/digest against a trusted registry. |
+| `no matching manifest for linux/arm64...` | Registry lacks an image for the engine's platform. | Check manifests/platforms; pick a supported image or build for the right platform. |
+| `exec format error` when running container | Binary/architecture incompatible with host/runtime; also possible invalid executable/shebang format. | Inspect `Os`/`Architecture`, binary, platform, and emulation support. |
+| `unauthorized: authentication required` | Not authenticated or token expired/wrong scope. | Check credential helper, pull permissions, registry policies. |
+| `x509: certificate signed by unknown authority` | Docker daemon does not trust the registry's CA or TLS misconfiguration. | Configure registry CA/trust properly per policy; do not disable TLS verification recklessly. |
+| `i/o timeout`, `context deadline exceeded` | DNS/proxy/firewall/network issue or slow registry. | Check Docker Engine networking, daemon proxy, DNS, registry, and retries. |
+| `no space left on device` | Disk/image store full; layers/cache consuming space. | `docker system df --verbose`, host metrics; clean up systematically. |
+| Pull succeeds but `docker image ls` shows nothing locally | Pull ran under a different context or daemon. | `docker context show`, `docker info`, check for `--context` or `DOCKER_HOST`. |
+| `image inspect` reports `No such image` | Image not in target image store, typo in tag/digest, or only in registry. | `docker image ls`, check context, pull exact reference. |
+| Two machines have same tag but different image IDs | Tag changed over time or machines pulled different platforms. | Compare `RepoDigests`, platform, image config ID, and pull timing. |
+| `RepoDigests` empty after local build | Image has not been pulled/pushed with a recorded registry digest. | Do not invent fake digests; if a registry reference is needed, push/pull and verify. |
+| Image larger than expected | Redundant layers, heavy files deleted in later layers, cache, base image. | `docker image history`, inspect layers, check Dockerfile and BuildKit. |
 
-### Quy trình xử lý có thứ tự
+### Ordered Troubleshooting Workflow
 
-1. **Xác định daemon**: `docker context show`, `docker info`, đặc biệt khi có môi trường local/staging/production.
-2. **Xác định tham chiếu chính xác**: registry, namespace, repository, tag hay digest và platform.
-3. **Phân biệt lỗi kết nối với lỗi nội dung**: thông báo TLS/network/auth so với `manifest unknown` hoặc lỗi platform.
-4. **Xem image đã nằm trong store chưa**: `docker image ls`, `docker image inspect`.
-5. **Quan sát và lưu bằng chứng**: image ID, RepoDigests, platform, log CLI, thông tin registry.
-6. **Sửa đúng tầng**: credentials, CA/proxy, tên image, platform hoặc cách build; tránh sửa rộng quyền Docker Engine chỉ để chạy được một lệnh pull.
+1. **Identify the daemon**: `docker context show`, `docker info`, especially when working across local/staging/production environments.
+2. **Verify the exact reference**: registry, namespace, repository, tag vs. digest, and platform.
+3. **Separate connectivity errors from content errors**: TLS/network/auth messages vs. `manifest unknown` or platform errors.
+4. **Check if the image is already in the store**: `docker image ls`, `docker image inspect`.
+5. **Observe and save evidence**: image ID, RepoDigests, platform, CLI logs, registry info.
+6. **Fix the right layer**: credentials, CA/proxy, image name, platform, or build method; avoid broadening Docker Engine permissions just to make one pull command work.
 
-## 12. Giới hạn của ba lệnh khi kiểm tra bảo mật
+## 12. Security Limitations of These Three Commands
 
-Ba lệnh `pull`, `image ls`, `image inspect` rất hữu ích cho **tính sẵn có và nhận dạng image**, nhưng phạm vi của chúng có giới hạn.
+`pull`, `image ls`, and `image inspect` are very useful for **image availability and identification**, but their scope is limited.
 
-**Chúng cho biết:** image có được tải về không; tên/tag/digest nào được ghi nhận; image ID, kiến trúc, các lớp DiffID và cấu hình metadata mặc định.
+**They tell you:** whether the image was pulled; which names/tags/digests are recorded; image ID, architecture, DiffID layers, and default metadata configuration.
 
-**Chúng không tự chứng minh:**
+**They do not by themselves prove:**
 
-- Image không có CVE, malware hoặc secret trong filesystem layers.
-- Image do đúng publisher mong đợi tạo ra hoặc chữ ký chuỗi cung ứng hợp lệ.
-- Base image đã cập nhật bản vá mới nhất hay các package đang tương thích.
-- Một container cụ thể đã bật user namespace, read-only rootfs, seccomp hoặc có quyền runtime đúng.
-- Ứng dụng chạy thành công hay các endpoint thật sự sẵn sàng phục vụ.
+- That the image has no CVEs, malware, or secrets in its filesystem layers.
+- That the image was produced by the expected publisher or has a valid supply-chain signature.
+- That the base image has the latest security patches or compatible packages.
+- That a specific container has user namespaces, read-only rootfs, seccomp, or proper runtime privileges enabled.
+- That the application starts successfully or its endpoints are truly ready to serve.
 
-Để tiến tới vận hành an toàn, nên kết hợp công cụ quét image, kiểm tra SBOM/provenance, chính sách nguồn image, CI/CD kiểm thử và cấu hình runtime theo quyền tối thiểu. Đối với Dockerfile/BuildKit, metadata image là bước đầu để kiểm tra size, cache và các thành phần được đóng gói.
+For secure operations, combine image scanners, SBOM/provenance verification, image source policies, CI/CD testing, and least-privilege runtime configurations. For Dockerfile/BuildKit, image metadata is the first step in checking size, caching, and packaged components.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1.** Bạn chạy `docker pull nginx` mà không ghi tag. Docker chọn tag nào? Có chắc đó là bản phát hành mới nhất theo số phiên bản không?
+**Question 1.** You run `docker pull nginx` without specifying a tag. Which tag does Docker choose? Is it guaranteed to be the newest release by version number?
 
-*Gợi ý:* Docker chọn tag `latest` mặc định. Đây chỉ là tên tag do publisher quản lý, không đảm bảo mới nhất hoặc an toàn nhất.
+*Hint:* Docker selects the `latest` tag by default. This is merely a tag name managed by the publisher, with no guarantee of being the newest or safest.
 
-**Câu 2.** `docker image ls` hiển thị hai dòng `alpine:3.21` và `alpine:lab-image-inspect` có cùng IMAGE ID. Có nghĩa đã chiếm gấp đôi dung lượng không?
+**Question 2.** `docker image ls` displays two lines `alpine:3.21` and `alpine:lab-image-inspect` with the same IMAGE ID. Does that mean double the disk space is occupied?
 
-*Gợi ý:* Không. Hai tag có thể cùng trỏ đến một image config và cùng layer; cộng cột SIZE sẽ đếm trùng.
+*Hint:* No. Two tags can point to the same image config and the same layers; summing the SIZE column double-counts.
 
-**Câu 3.** Trường `RootFS.Layers` có một SHA-256 khác `Id`. Đây có phải image bị lỗi integrity không?
+**Question 3.** The `RootFS.Layers` field has a SHA-256 different from `Id`. Is this an integrity error in the image?
 
-*Gợi ý:* Không. `Id` thường là digest của image config; `RootFS.Layers` chứa các DiffID của lớp filesystem chưa nén. Đó là những đối tượng khác nhau.
+*Hint:* No. `Id` is normally the digest of the image config; `RootFS.Layers` contains DiffIDs of uncompressed filesystem layers. Those are different objects.
 
-**Câu 4.** Một developer pull image qua context staging nhưng không thấy image trên laptop. Điều gì cần kiểm tra đầu tiên?
+**Question 4.** A developer pulls an image using the `staging` context but does not see the image on their laptop. What should be checked first?
 
-*Gợi ý:* Image store nằm trên Docker Engine được context chọn. Kiểm tra `docker context show` và liệt kê image trên đúng daemon.
+*Hint:* The image store resides on the Docker Engine selected by the context. Check `docker context show` and list images on the right daemon.
 
-**Câu 5.** `docker image inspect` hiển thị `ExposedPorts={"8080/tcp":{}}`. Có thể kết luận cổng 8080 đang mở ra Internet không?
+**Question 5.** `docker image inspect` shows `ExposedPorts={"8080/tcp":{}}`. Can you conclude port 8080 is open to the Internet?
 
-*Gợi ý:* Không. Đây là metadata image; cần inspect container/runtime network và port binding để xác nhận.
+*Hint:* No. That is image metadata; inspect container/runtime networking and port bindings to confirm.
 
-**Câu 6.** Một registry cập nhật tag `stable` từ image A sang image B. Hai máy pull tag `stable` ở hai thời điểm có thể chạy image khác nhau không?
+**Question 6.** A registry updates the `stable` tag from image A to image B. Can two machines pulling `stable` at different times run different images?
 
-*Gợi ý:* Có. Tag là tham chiếu có thể thay đổi. Pin digest và xác minh platform giúp tái lập nội dung.
+*Hint:* Yes. Tags are mutable references. Digest pinning and platform verification ensure content reproducibility.
 
-**Câu 7.** Vì sao không nên dùng `docker image prune -a` chỉ để xóa một tag lab?
+**Question 7.** Why should you not run `docker image prune -a` just to delete one lab tag?
 
-*Gợi ý:* `prune -a` có phạm vi dọn dẹp rộng, có thể xóa image không được container tham chiếu dù vẫn cần cho rollback hoặc build. Dùng `docker image rm alpine:lab-image-inspect` chỉ xóa tag thực hành.
+*Hint:* `prune -a` has a broad cleanup scope and can remove images unreferenced by containers even if needed for rollback or builds. Use `docker image rm alpine:lab-image-inspect` to remove only the lab tag.
 
-**Câu 8.** Image được pull theo digest thì có bảo đảm không chứa CVE?
+**Question 8.** Does pulling an image by digest guarantee it contains no CVEs?
 
-*Gợi ý:* Không. Digest xác định nội dung, không đánh giá tính an toàn. Cần quét, kiểm tra nguồn gốc và cập nhật khi có bản vá.
+*Hint:* No. Digests identify content, not security posture. Scanning, provenance checks, and patching when fixes are released are still required.
 
-## 14. Tổng kết kiến thức
+## 14. Knowledge Summary
 
-Trong Docker, **`pull` đưa nội dung image từ registry về image store của Docker Engine đang chọn**; **`image ls` trả lời image/tag nào hiện có và cho khả năng lọc/liệt kê**; còn **`image inspect` cho metadata chi tiết về danh tính, platform, cấu hình khởi chạy và lớp filesystem**. Không lẫn image với container, hoặc image ID với digest registry và DiffID của layer.
+In Docker, **`pull` brings image content from a registry into the selected Docker Engine's image store**; **`image ls` answers which images/tags are currently present and supports filtering/listing**; and **`image inspect` provides detailed metadata about identity, platform, startup configuration, and filesystem layers**. Do not confuse images with containers, or image IDs with registry digests and layer DiffIDs.
 
-Khi triển khai thực tế, hãy kết hợp ba lệnh trong một chuỗi thao tác có bằng chứng: xác định đúng engine → pull đúng tham chiếu → liệt kê xác nhận → inspect metadata → kiểm tra thêm tính tương thích và bảo mật. Đây là nền tảng để xây dựng Dockerfile, tối ưu bản dựng BuildKit, cấu hình Compose và quản trị image an toàn trong nhiều môi trường.
+In real deployments, combine all three commands in an evidence-based sequence: identify the right engine → pull the right reference → list to confirm → inspect metadata → verify compatibility and security further. This is the foundation for authoring Dockerfiles, optimizing BuildKit builds, configuring Compose, and governing images safely across environments.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/): cú pháp pull, tag, digest và platform.
-- [Docker Docs — docker image ls](https://docs.docker.com/reference/cli/docker/image/ls/): liệt kê, filter, digest, định dạng.
-- [Docker Docs — docker image inspect](https://docs.docker.com/reference/cli/docker/image/inspect/): metadata image, định dạng Go template và tùy chọn platform.
-- [Docker Docs — docker image history](https://docs.docker.com/reference/cli/docker/image/history/): lịch sử image và thông tin layer.
-- [Docker Docs — docker system df](https://docs.docker.com/reference/cli/docker/system/df/): thống kê dung lượng Docker.
-- [Docker Docs — Docker image tag](https://docs.docker.com/reference/cli/docker/image/tag/): repository, tag và tham chiếu image.
+- [Docker Docs — docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/): pull syntax, tags, digests, and platforms.
+- [Docker Docs — docker image ls](https://docs.docker.com/reference/cli/docker/image/ls/): listing, filtering, digests, and formatting.
+- [Docker Docs — docker image inspect](https://docs.docker.com/reference/cli/docker/image/inspect/): image metadata, Go template formatting, and platform options.
+- [Docker Docs — docker image history](https://docs.docker.com/reference/cli/docker/image/history/): image history and layer information.
+- [Docker Docs — docker system df](https://docs.docker.com/reference/cli/docker/system/df/): Docker disk usage statistics.
+- [Docker Docs — Docker image tag](https://docs.docker.com/reference/cli/docker/image/tag/): repositories, tags, and image references.

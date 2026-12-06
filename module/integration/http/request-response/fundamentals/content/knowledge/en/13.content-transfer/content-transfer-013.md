@@ -1,8 +1,8 @@
-# Expect: 100-continue, chấp nhận gửi nội dung và phản hồi từ chối sớm
+# Expect: 100-continue, Accepting Body Transfer, and Early Rejection Responses
 
-## 1. Bài toán: tại sao không gửi ngay một request body vài gigabyte?
+## 1. The problem: why not immediately send a multi-gigabyte request body?
 
-Giả sử client Java muốn tải tệp hóa đơn lên API:
+Suppose a Java client wants to upload an invoice file to an API:
 
 ```http
 POST /v1/invoices/import HTTP/1.1
@@ -11,14 +11,14 @@ Authorization: Bearer <token>
 Content-Type: application/octet-stream
 Content-Length: 50000000
 
-[50.000.000 byte nội dung tệp]
+[50,000,000 bytes of file content]
 ```
 
-Nếu token đã hết hạn hoặc server từ chối tệp lớn hơn giới hạn, việc chuyển **50 MB** trước khi biết bị từ chối là lãng phí băng thông, thời gian và tài nguyên. Có trường hợp server chỉ cần xem **request line và initial headers** để từ chối, không phải đọc body.
+If the token has already expired or the server rejects files above a limit, transmitting **50 MB** before learning it was rejected wastes bandwidth, time, and resources. In many cases the server only needs to inspect the **request line and initial headers** to reject, without reading the body.
 
-HTTP hỗ trợ cơ chế **`Expect: 100-continue`**: client có thể **gửi headers trước**, chờ server báo **`100 Continue`** để khuyến khích bắt đầu gửi body, hoặc nhận **final response** từ chối sớm.
+HTTP supports the **`Expect: 100-continue`** mechanism: the client can **send headers first**, wait for the server to report **`100 Continue`** encouraging it to begin sending the body, or receive an early-rejection **final response**.
 
-Ví dụ thành công:
+Success example:
 
 ```text
 Client  → Server: request line + headers, Expect: 100-continue
@@ -27,34 +27,34 @@ Client  → Server: request body bytes
 Server  → Client: HTTP/1.1 201 Created + final response
 ```
 
-Ví dụ từ chối sớm:
+Early rejection example:
 
 ```text
 Client  → Server: request line + headers, Expect: 100-continue
 Server  → Client: HTTP/1.1 413 Content Too Large
-Client  : không cần tiếp tục upload body (nếu chưa gửi)
+Client  : no need to continue uploading body (if not yet sent)
 ```
 
-**Đừng hiểu nhầm:** `100 Continue` **không phải** xác nhận nghiệp vụ thành công, không thay `201 Created`/`200 OK` và không bảo đảm body cuối cùng được chấp nhận. Nó chỉ là một **informational response** liên quan đến việc tiếp tục gửi request content.
+**Do not misunderstand:** `100 Continue` is **not** confirmation of business success, does not replace `201 Created`/`200 OK`, and does not guarantee the final body will be accepted. It is solely an **informational response** concerning proceeding to send request content.
 
-Bài này thuộc chương **Truyền nội dung** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Module hướng tới hiểu đầy đủ hành trình HTTP request–response qua URL, method, status, headers, body, phiên bản và kết nối; đồng thời phân tích cache, redirect, content negotiation và các lỗi truyền tải để tích hợp client–server đúng ngữ nghĩa.
+This lesson belongs to the **Content Transfer** chapter in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module aims for full understanding of the HTTP request–response journey across URLs, methods, statuses, headers, bodies, versions, and connections; while analyzing caching, redirects, content negotiation, and transport errors for semantically sound client–server integration.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích chính xác `Expect: 100-continue`, `100 Continue` và final responses khác nhau thế nào.
-2. Mô tả state machine giữa client–server khi nhận `100`, final `401`/`413`/`417`, timeout hoặc lỗi connection.
-3. Xác định các kiểm tra server có thể làm **trước body** và những kiểm tra chỉ làm được **sau body**.
-4. Hiểu lý do client không được chờ `100` vô hạn, và vì sao không có bảo đảm tiết kiệm upload trong mọi topology.
-5. Áp dụng trong HTTP/1.1, HTTP/2, HTTP/3; phân biệt với TLS handshake, CORS preflight, `103 Early Hints` và `101 Switching Protocols`.
-6. Nhận diện ảnh hưởng của Content-Length/chunked, content coding, proxy buffering, keep-alive và connection cancellation.
-7. Thử với Java 11+ `HttpClient.expectContinue(true)`, Java `ServerSocket` cục bộ và `curl`.
-8. Thiết kế retry/idempotency, timeout, logging và kiểm thử phù hợp cho upload lớn.
+1. Explain accurately how `Expect: 100-continue`, `100 Continue`, and final responses differ.
+2. Describe the client–server state machine when receiving `100`, final `401`/`413`/`417`, timeouts, or connection errors.
+3. Identify checks a server can perform **before the body** and checks only possible **after the body**.
+4. Understand why clients must not wait endlessly for `100`, and why upload savings are not guaranteed in every topology.
+5. Apply across HTTP/1.1, HTTP/2, and HTTP/3; distinguish from TLS handshakes, CORS preflights, `103 Early Hints`, and `101 Switching Protocols`.
+6. Recognize impacts of Content-Length/chunked, content coding, proxy buffering, keep-alive, and connection cancellation.
+7. Experiment with Java 11+ `HttpClient.expectContinue(true)`, a local Java `ServerSocket`, and `curl`.
+8. Design suitable retries/idempotency, timeouts, logging, and tests for large uploads.
 
-## 2. Đặt Expect vào đúng chỗ trong hành trình HTTP
+## 2. Placing Expect at the right point in the HTTP journey
 
-Một HTTP exchange vẫn có request và response như thường lệ. `Expect: 100-continue` chỉ thêm một **giai đoạn phối hợp trước khi gửi request body**.
+An HTTP exchange still has a request and response as usual. `Expect: 100-continue` simply adds a **coordination phase before sending the request body**.
 
 ```mermaid
 sequenceDiagram
@@ -62,47 +62,47 @@ sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: POST /v1/invoices/import + headers + Expect: 100-continue
-    Note over S: Kiểm tra đủ thông tin có sẵn trong headers
+    Note over S: Validate information available in headers
     S-->>C: 100 Continue (informational)
-    C->>S: Request body, có thể gửi tăng dần
-    Note over S: Đọc đủ body, decode, validate, xử lý nghiệp vụ
+    C->>S: Request body, possibly streamed incrementally
+    Note over S: Read full body, decode, validate, run business logic
     S-->>C: 201 Created + final response
-    Note over C,S: 100 không thay thế final response
+    Note over C,S: 100 does not replace the final response
 ```
 
-**Ba thời điểm cần phân biệt:**
+**Three points to separate:**
 
-- **Trước khi nhận body:** kiểm tra method, route, headers, authentication và giới hạn khai báo *nếu đủ thông tin*.
-- **Sau `100 Continue`:** client có thể bắt đầu truyền body; server vẫn phải đọc đúng framing, giới hạn bytes và xác thực nội dung.
-- **Sau khi xử lý body:** final response diễn đạt kết quả thực tế; có thể là thành công hoặc lỗi.
+- **Before receiving body:** check method, route, headers, authentication, and declared limits *where enough info exists*.
+- **After `100 Continue`:** client may begin transmitting body; server must still enforce framing, byte limits, and content validation.
+- **After processing body:** final response expresses actual outcome, whether success or error.
 
-Đôi khi server tạo **final response ngay**, không có `100`. Đôi khi client bắt đầu gửi body sau thời hạn chờ mà **chưa nhận `100`**. Các trạng thái này là một phần của thiết kế, không tự là lỗi giao thức.
+Sometimes the server produces a **final response immediately** with no `100`. Sometimes the client starts sending the body after a wait timer **without having received `100`**. These states are part of the design, not automatically protocol errors.
 
-## 3. Không dùng Expect: request body bình thường được gửi thế nào?
+## 3. Without Expect: how is a normal request body sent?
 
-Không có Expect, client thường gửi headers rồi body liên tiếp trên connection:
+Without Expect, the client typically sends headers and body back-to-back on the connection:
 
 ```text
 POST request headers
 <empty line CRLF>
 body bytes ............... body end
                          ↑
-                    server trả final response
+                    server returns final response
 ```
 
-Server có thể **phản hồi sớm** ngay cả khi client không gửi Expect, nhưng có khả năng nhiều body bytes đã được đặt vào socket buffer hoặc đang trên đường truyền trước khi client nhìn thấy phản hồi từ chối. Client và server cũng có thể đọc/ghi **đồng thời** tùy HTTP library, proxy và connection.
+The server can still **respond early** even if the client did not send Expect, yet many body bytes may already sit in socket buffers or on the wire before the client sees the rejection. Client and server can also read/write **concurrently** depending on HTTP library, proxies, and connection state.
 
-| Cách làm | Điểm mạnh | Điểm hạn chế |
+| Approach | Strength | Limitation |
 |---|---|---|
-| Gửi headers + body ngay | Ít thêm một lượt chờ, tốt cho body nhỏ | Có thể upload lãng phí nếu từ chối dựa trên headers |
-| `Expect: 100-continue` và chờ phản hồi ngắn | Có cơ hội tránh body lớn khi server từ chối sớm | Có thể thêm RTT/latency, cần timeout và hỗ trợ đúng các hop |
-| Metadata/preflight API riêng theo hợp đồng | Có thể xác thực policy và tạo upload session sớm | Thêm API state, không thay integrity/security của upload thực |
+| Send headers + body immediately | Avoids extra wait turn; great for small bodies | Risks wasted upload if rejected from headers |
+| `Expect: 100-continue` with brief wait | Chance to skip large body when server rejects early | Can add RTT/latency; needs timeouts and hop support |
+| Dedicated metadata/preflight API per contract | Validates policy and creates upload session early | Adds API state; does not replace integrity/security of actual upload |
 
-**Từ khóa quan trọng:** Expect là một **cơ hội tối ưu**, không phải bảo đảm client sẽ không gửi byte body nào trước final response.
+**Key phrase:** Expect is an **optimization opportunity**, not a physical guarantee the client will send zero body bytes before a final response.
 
-## 4. Cú pháp cơ bản trong HTTP/1.1
+## 4. Basic syntax in HTTP/1.1
 
-Client có thể gửi:
+The client can send:
 
 ```http
 POST /v1/invoices/import HTTP/1.1
@@ -114,16 +114,16 @@ Expect: 100-continue
 
 ```
 
-Chú ý: dòng trống sau headers chính là dấu kết thúc **header section**, **chưa chứa 50 MB body**. Client có thể tạm chờ.
+Notice: the empty line after headers is the end of the **header section**, **not yet followed by the 50 MB body**. The client can pause briefly.
 
-Server chấp nhận giai đoạn truyền nội dung:
+The server accepts the content-transfer phase:
 
 ```http
 HTTP/1.1 100 Continue
 
 ```
 
-Sau đó client gửi đúng các body bytes theo framing đã khai và server tạo **final response**, ví dụ:
+Then the client sends exact body bytes per declared framing and the server produces the **final response**, e.g.:
 
 ```http
 HTTP/1.1 201 Created
@@ -134,40 +134,40 @@ Content-Length: 26
 {"jobId":"I-42","ok":true}
 ```
 
-**Các giá trị business trong ví dụ là minh họa.** Body ASCII `{"jobId":"I-42","ok":true}` có đúng **26 byte**; khi triển khai, server phải tính lại CL cho *chính xác bytes* của body thực, không lấy con số 26 làm giá trị mặc định cho mọi response.
+**Business values in the example are illustrative.** ASCII body `{"jobId":"I-42","ok":true}` is exact **26 bytes**; in real implementations, the server must recompute CL for the *exact bytes* of the actual body rather than copying 26 as a default for every response.
 
-### Điều KHÔNG xảy ra
+### What does NOT happen
 
-- `100 Continue` **không có response content**, không phải một JSON body trung gian.
-- `100` không tạo một resource, không phải `201` và không phải “HTTP success cuối cùng”.
-- Client **không gửi một request thứ hai** sau `100`; nó tiếp tục gửi **body của cùng request**.
-- Server không được dùng `100` để thay việc kiểm tra size/format/content trong lúc upload.
+- `100 Continue` **has no response content**, not an intermediate JSON body.
+- `100` creates no resource, is not `201`, and is not "final HTTP success."
+- The client **does not send a second request** after `100`; it continues sending the **body of the same request**.
+- The server must never treat `100` as replacing size/format/content checks during upload.
 
-## 5. `100 Continue` là informational response; final response mới kết thúc exchange
+## 5. `100 Continue` is an informational response; the final response ends the exchange
 
-Trong HTTP status code semantics, **`1xx`** là các phản hồi thông tin. Chúng có thể xuất hiện **trước** final response, và không có response body riêng.
+In HTTP status code semantics, **`1xx`** are informational responses. They can appear **before** the final response and have no response body of their own.
 
-| Status | Loại | Mục đích |
+| Status | Kind | Purpose |
 |---|---|---|
-| `100 Continue` | Informational | Báo client có thể tiếp tục gửi request content |
-| `101 Switching Protocols` | Informational với ngữ nghĩa riêng | Chuyển giao thức theo điều kiện tương ứng, **không** là permission gửi upload |
-| `102 Processing` | Informational, dùng trong một số ngữ cảnh | Báo request đang được xử lý, **không** thay `100` |
-| `103 Early Hints` | Informational | Đưa gợi ý headers sớm (ví dụ preloading), **không** xác nhận body được chấp nhận |
-| `200 OK` | Final success | Kết quả HTTP cuối thành công theo method |
-| `201 Created` | Final success | Resource mới được tạo theo semantics |
-| `401 Unauthorized` | Final client error | Cần/thiếu thông tin xác thực hợp lệ |
-| `413 Content Too Large` | Final client error | Server không chấp nhận content vượt giới hạn |
-| `417 Expectation Failed` | Final client error | Expectation được khai báo không thể được đáp ứng |
+| `100 Continue` | Informational | Tells client it can proceed sending request content |
+| `101 Switching Protocols` | Informational with distinct semantics | Switches protocol per matching request/agreement; **not** permission to upload |
+| `102 Processing` | Informational, used in certain contexts | Signals request is being processed; **does not** replace `100` |
+| `103 Early Hints` | Informational | Supplies early header hints (e.g., preloading); **does not** confirm body acceptance |
+| `200 OK` | Final success | Successful final HTTP outcome per method |
+| `201 Created` | Final success | New resource created per semantics |
+| `401 Unauthorized` | Final client error | Missing/invalid valid authentication credentials |
+| `413 Content Too Large` | Final client error | Server rejects content exceeding limits |
+| `417 Expectation Failed` | Final client error | Declared expectation cannot be met |
 
-Thông thường khi quan sát bằng HTTP clients mức cao, code chỉ nhận **final status**; `100` đã được xử lý nội bộ. Vì thế **không thấy `100` trong `response.statusCode()` không có nghĩa server chưa từng gửi nó**.
+Typically when observing through high-level HTTP clients, code sees only the **final status**; `100` was handled internally. Thus **not seeing `100` in `response.statusCode()` does not mean the server never sent it**.
 
-### Một exchange có thể có nhiều 1xx
+### One exchange can have multiple 1xx responses
 
-Một số stack/proxy có thể phát nhiều informational responses trong quá trình giao tiếp. Client phải xử lý chúng theo từng ngữ nghĩa và **tiếp tục đọc tới final response**. Tuy nhiên không được giả định một thứ tự 1xx tùy tiện hay gửi chúng sau final status.
+Some stacks/proxies can emit multiple informational responses during an exchange. Clients must handle each per its semantics and **continue reading until the final response**. However, arbitrary `1xx` ordering or emitting them after the final status is not allowed.
 
-## 6. Từ chối sớm: final `401`, `413`, `417` đến trước body
+## 6. Early rejection: final `401`, `413`, `417` arriving before the body
 
-Giả sử ngay từ headers, server xác định request không được chấp nhận:
+Suppose right from headers, the server determines the request is unacceptable:
 
 ```mermaid
 sequenceDiagram
@@ -175,29 +175,29 @@ sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: POST headers + Expect: 100-continue + Content-Length: 50000000
-    Note over S: Xác thực thất bại hoặc declared size vượt giới hạn
-    S-->>C: Final 401 hoặc 413
-    Note over C: Nếu chưa gửi body, bỏ qua phần upload không cần thiết
-    Note over S: Đóng hoặc xử lý connection an toàn
+    Note over S: Auth failed or declared size exceeds limit
+    S-->>C: Final 401 or 413
+    Note over C: If body not yet sent, skip unnecessary upload
+    Note over S: Close or safely clean up connection
 ```
 
-Tại thời điểm nhận final response, client **không cần chờ một `100 Continue` nữa**. Nếu body chưa gửi, client có thể không gửi body; nếu đã gửi một phần, nó cần dừng/hủy upload theo API và version tương ứng.
+Upon receiving the final response, the client **no longer waits for `100 Continue`**. If the body has not been sent, the client can omit sending it; if partially sent, it must stop/cancel the upload per the API and protocol version.
 
-| Điều server biết từ headers | Final response có thể phù hợp | Chú ý |
+| What the server knows from headers | Potentially suitable final response | Note |
 |---|---|---|
-| Token không có/không hợp lệ | `401 Unauthorized` kèm authentication challenge thích hợp | Không đọc body lớn chỉ để biết token sai |
-| Có credentials nhưng không được phép | `403 Forbidden` | Quyết định policy, không đồng nghĩa Expect lỗi |
-| Declared CL vượt giới hạn | `413 Content Too Large` | Body cũng phải được giới hạn khi streaming; CL có thể thiếu hoặc giả |
-| Media type không hỗ trợ | `415 Unsupported Media Type` | Không nhầm với response `406` |
-| Header/request malformed | `400 Bad Request` | Từ chối theo cú pháp/quy tắc |
-| Expectation không thể đáp ứng | `417 Expectation Failed` | Không dùng thay 401/413 một cách máy móc |
-| Route không tồn tại hoặc method không hỗ trợ | `404` / `405` theo tình huống | Có thể được xác định trước body |
+| Missing/invalid token | `401 Unauthorized` with suitable authentication challenge | Do not read a giant body just to learn the token is bad |
+| Valid credentials yet unauthorized | `403 Forbidden` | Policy decision; does not mean Expect itself failed |
+| Declared CL exceeds limit | `413 Content Too Large` | Streaming bodies must still be bounded; CL may be absent or spoofed |
+| Unsupported media type | `415 Unsupported Media Type` | Do not confuse with `406` |
+| Malformed header/request | `400 Bad Request` | Reject per syntax/rules |
+| Expectation cannot be met | `417 Expectation Failed` | Do not mechanically use instead of 401/413 |
+| Route missing or method unsupported | `404` / `405` per scenario | Can be decided before body |
 
-**Không hứa “zero byte upload”**: client có thể chủ động không chờ, body đang trên đường, proxy có thể buffer, hoặc server chưa kịp trả final. Giá trị của Expect là **giảm khả năng gửi lãng phí**, không đảm bảo về vật lý.
+**Never promise "zero-byte upload"**: the client might stop waiting, body bytes may be in flight, proxies may buffer, or the server might not reply early in time. Expect's value is **reducing wasted transmission**, not a physical guarantee.
 
-## 7. Phân biệt “cho gửi body” với “chấp nhận dữ liệu nghiệp vụ”
+## 7. Distinguishing "permitted to send body" from "business data accepted"
 
-Khi server gửi `100 Continue`, nó thường mới biết request headers **chưa bị từ chối ở thời điểm đó**. Nội dung thực tế có thể bị lỗi sau:
+When the server sends `100 Continue`, it generally only knows the request headers **were not rejected at that moment**. Actual content can still fail later:
 
 ```mermaid
 sequenceDiagram
@@ -206,88 +206,88 @@ sequenceDiagram
     C->>S: Headers + Expect
     S-->>C: 100 Continue
     C->>S: JSON bytes
-    Note over S: Kiểm tra UTF-8 / JSON / schema / business rules
+    Note over S: Check UTF-8 / JSON / schema / business rules
     S-->>C: 422 Unprocessable Content
-    Note over C: Request đã gửi, nhưng nghiệp vụ bị từ chối
+    Note over C: Request was sent, yet business logic rejected it
 ```
 
-### Vì sao `100` không thể bảo đảm `201`?
+### Why can't `100` guarantee `201`?
 
-Server **chưa biết**:
+The server **does not yet know**:
 
-- JSON có đúng cú pháp và schema hay không.
-- Body có đủ bytes theo CL/chunked/H2/H3 framing không.
-- Gzip/br nếu dùng có giải nén hợp lệ không.
-- File có virus/format cấm hay không nếu ứng dụng kiểm tra.
-- Database transaction cuối cùng có commit không.
+- Whether JSON matches valid syntax and schema.
+- Whether the body has full bytes per CL/chunked/H2/H3 framing.
+- Whether gzip/br (if used) decompresses validly.
+- Whether a file contains viruses/disallowed formats if checked by the app.
+- Whether the database transaction ultimately commits.
 
-**Các bước kiểm tra sau body vẫn cần thiết.** Một server vội phát `100` không được coi như đã bảo đảm file hợp lệ hoặc user đã được phép tạo resource bất kể dữ liệu thực tế.
+**Post-body checks remain mandatory.** A server hastily emitting `100` cannot assume a file is valid or a user is authorized to create the resource regardless of actual payload.
 
-## 8. State machine phía client: chờ có giới hạn rồi quyết định
+## 8. Client-side state machine: bounded wait then decide
 
 ```mermaid
 flowchart TD
-    A["Tạo request có content + Expect: 100-continue"] --> B["Gửi initial headers"]
-    B --> C{"Điều gì đến trước?"}
-    C -- "100 Continue" --> D["Bắt đầu/tiếp tục gửi body"]
-    C -- "Final response" --> E["Không cần gửi thêm body nếu chưa gửi; xử lý final"]
-    C -- "Hết thời gian chờ ngắn" --> F["Có thể gửi body theo policy/client"]
-    C -- "Connection error" --> G["Báo lỗi, phân loại retry/uncertain outcome"]
+    A["Build request with content + Expect: 100-continue"] --> B["Send initial headers"]
+    B --> C{"What arrives first?"}
+    C -- "100 Continue" --> D["Start/continue sending body"]
+    C -- "Final response" --> E["No need to send body if not started; handle final"]
+    C -- "Short wait timer expires" --> F["May send body per client/policy"]
+    C -- "Connection error" --> G["Report error; classify retry/uncertain outcome"]
     F --> D
-    D --> H{"Body và final response"}
-    H -- "Final success" --> I["Xác minh final body/business state"]
-    H -- "Final error" --> J["Dừng/hủy body, giải phóng resources"]
+    D --> H{"Body and final response"}
+    H -- "Final success" --> I["Verify final body/business state"]
+    H -- "Final error" --> J["Stop/cancel body, release resources"]
     H -- "Timeout/reset" --> G
 ```
 
-**Không được chờ vô hạn** để nhận `100`: server cũ, intermediary hoặc một implementation bất thường có thể không phát informational response. Sau một khoảng đợi nhất định, client có thể bắt đầu gửi body theo chính sách hợp lệ, hoặc từ bỏ request theo deadline.
+**Never wait indefinitely** for `100`: older servers, intermediaries, or quirky implementations may never send informational responses. After a bounded wait window, the client can start sending the body per valid policy, or abort the request upon deadline.
 
-### Hai đồng hồ cần thiết
+### Two timers needed
 
-1. **Khoảng chờ `100`**: thường tương đối ngắn; chỉ là giai đoạn trước body.
-2. **Deadline tổng request/upload/response**: giới hạn thời gian toàn operation và các bước IO.
+1. **Wait window for `100`**: usually relatively short; covers only the pre-body phase.
+2. **Overall request/upload/response deadline**: bounds total operation time and I/O steps.
 
-Đừng đặt cả hai thành cùng một giá trị rồi nhầm “chưa thấy `100`” là “server thất bại nghiệp vụ”. Thời hạn chờ `100`, request timeout và network timeout có ý nghĩa khác nhau.
+Do not set both to the exact same value and mistake "haven't seen `100`" for "server business failure." Wait time for `100`, request timeout, and network timeout mean different things.
 
-## 9. Server không phản hồi `100` ngay: chuyện gì xảy ra?
+## 9. Server does not send `100` immediately: what happens?
 
-Một số servers/intermediaries có thể đọc body ngay hoặc không hỗ trợ hoàn chỉnh cơ chế Expect. Một client hợp lệ **không nên tự khóa vô hạn** chỉ để chờ tín hiệu.
+Some servers/intermediaries read the body directly or do not fully support Expect. A compliant client **must not deadlock indefinitely** waiting for the signal.
 
-Các kết quả khả dĩ:
+Possible outcomes:
 
-- Server gửi final response sớm mà không có `100`.
-- Client hết khoảng chờ `100` rồi gửi body; server tiếp tục xử lý bình thường.
-- Server/connection đóng hoặc reset khi client đang chờ/gửi.
-- Proxy buffer request, làm server origin không thấy trình tự chính xác phía client.
+- Server sends an early final response without `100`.
+- Client's `100` wait timer expires and it sends the body; server processes normally.
+- Server/connection closes or resets while client waits/sends.
+- Proxy buffers the request, preventing the origin from seeing the client's exact Expect sequence.
 
-### Tình huống chờ lẫn nhau
+### Two-sided deadlock scenario
 
-Nếu client nhất quyết đợi `100` mãi, còn server chỉ gửi final sau khi đọc hết body, cả hai có thể **đứng chờ**. Cách tránh là **client có timeout riêng cho Expect** và server/gateway xử lý Expect đúng quy tắc của HTTP.
+If the client insists on waiting forever for `100` while the server only sends final after reading the whole body, both sides can **hang waiting on each other**. Avoid this with a **dedicated client Expect timeout** and servers/gateways handling Expect per HTTP rules.
 
-### Việc server “im lặng” có lỗi không?
+### Is a "silent" server buggy?
 
-Không thể kết luận chỉ bằng một log dòng. Cần xem server đã phát final response chưa, proxy có giữ thông điệp không, client có đang chờ với timeout không, và body đã bắt đầu truyền chưa. Đánh giá tính tuân thủ phải theo protocol/version/hop cụ thể.
+You cannot tell from a single log line. Check whether the server already sent a final response, whether a proxy held the message, whether the client waited with a timeout, and whether the body had already started transmitting. Evaluate conformance per specific protocol/version/hop.
 
-## 10. Khi nào nên bật Expect và khi nào không?
+## 10. When should Expect be enabled and when not?
 
-| Bối cảnh | Có đáng cân nhắc? | Lý do |
+| Context | Worth considering? | Reason |
 |---|---|---|
-| Upload tệp lớn qua WAN/mạng di động | **Có** | Có cơ hội tránh gửi MB/GB nếu bị từ chối dựa trên headers |
-| API upload yêu cầu token/ACL/declared size rõ ràng | **Có** | Server có thể kiểm tra trước khi đọc body |
-| POST JSON 200 byte | **Thường không cần** | Chờ thêm có thể tốn hơn gửi body |
-| GET thông thường, không có request body | **Không** | Không có body đáng chờ để gửi |
-| Stream body lớn nhưng không biết size trước | **Có thể** | Có thể dùng chunked H1/H2–3 streaming, vẫn cần giới hạn |
-| Request payload nằm sát backend rất nhanh | **Cần đo** | RTT chờ có thể lớn hơn bandwidth tiết kiệm |
-| Proxy/API gateway không tương thích | **Cần kiểm thử/fallback** | Có thể chặn/không forward đúng 1xx hoặc buffer body |
-| Upload vào object storage có signed URL/session | **Tùy API** | Expect không thay signed URL/size validation/commit flow |
+| Large file upload over WAN/cellular | **Yes** | Chance to avoid sending MB/GB if rejected from headers |
+| Upload API requiring clear token/ACL/declared size | **Yes** | Server can validate before reading body |
+| 200-byte JSON POST | **Usually unnecessary** | Extra wait can cost more than sending body |
+| Ordinary GET with no request body | **No** | No body worth delaying |
+| Large streamed body with unknown size upfront | **Possible** | Can use H1 chunked / H2–3 streaming; still needs limits |
+| Payload right next to a very fast backend | **Measure** | Wait RTT may outweigh bandwidth saved |
+| Incompatible proxy/API gateway | **Test/fallback needed** | May block/drop 1xx forwarding or buffer body |
+| Upload to object storage via signed URL/session | **API-dependent** | Expect does not replace signed URL/size checks/commit flow |
 
-**Không có một ngưỡng kích thước toàn cầu** để luôn bật. Hãy đo traffic thực: tỷ lệ request bị từ chối sớm, bytes upload tránh được, RTT, P95/P99 latency và khả năng các HTTP clients sử dụng.
+**There is no universal size threshold** to always enable it. Measure real traffic: early-rejection rate, upload bytes avoided, RTT, P95/P99 latency, and client library capabilities.
 
-## 11. `417 Expectation Failed`: khi kỳ vọng không thể được đáp ứng
+## 11. `417 Expectation Failed`: when the expectation cannot be satisfied
 
-`Expect` là request header field biểu thị **expectations** của client. Kỳ vọng được chuẩn hóa và sử dụng phổ biến là `100-continue`.
+`Expect` is a request header field expressing client **expectations**. The standardized and widely used expectation is `100-continue`.
 
-Nếu server không thể đáp ứng expectation, `417 Expectation Failed` có thể phù hợp:
+If the server cannot satisfy an expectation, `417 Expectation Failed` may apply:
 
 ```http
 POST /v1/files HTTP/1.1
@@ -304,33 +304,33 @@ Connection: close
 
 ```
 
-Đây là ví dụ để phân biệt semantics, **không** phải gợi ý phát minh thêm expectation token ngoài chuẩn cho ứng dụng thực tế.
+This example distinguishes semantics — it is **not** a suggestion to invent custom non-standard expectation tokens in real apps.
 
-### Không lạm dụng 417
+### Do not misuse 417
 
-- Token xác thực sai → xem `401` hoặc `403` theo hợp đồng.
-- Body vượt giới hạn → xem `413 Content Too Large`.
-- Media type request không hỗ trợ → `415 Unsupported Media Type`.
-- JSON/schema không hợp lệ sau khi đã nhận body → status theo validation contract, có thể `400` hoặc `422`.
-- Server thật sự không xử lý được expectation → `417`.
+- Invalid auth token → use `401` or `403` per contract.
+- Body over limit → use `413 Content Too Large`.
+- Unsupported request media type → `415 Unsupported Media Type`.
+- Invalid JSON/schema after receiving body → validation contract status, e.g., `400` or `422`.
+- Server truly cannot satisfy expectation → `417`.
 
-**Lưu ý:** một client có thể quyết định retry request **không có Expect** sau `417` trong những trường hợp phù hợp. Với method không idempotent, việc retry phải tuân thủ hợp đồng và chính sách an toàn; không tự biến một `POST` thành hai nghiệp vụ.
+**Note:** a client may decide to retry the request **without Expect** after `417` in appropriate cases. For non-idempotent methods, retries must obey safety policies and contracts; never accidentally turn one `POST` into two business actions.
 
-## 12. `Content-Length` và `Transfer-Encoding: chunked` có vai trò độc lập với Expect
+## 12. `Content-Length` and `Transfer-Encoding: chunked` are independent of Expect
 
-`Expect: 100-continue` **không quyết định body dài bao nhiêu** và **không phải transfer framing**. Với HTTP/1.1:
+`Expect: 100-continue` **does not determine how long the body is** and is **not transfer framing**. In HTTP/1.1:
 
-| Header tình huống | Ý nghĩa |
+| Scenario header | Meaning |
 |---|---|
-| `Content-Length: 50000000` | Body dự kiến đúng 50.000.000 **octets**, nếu CL áp dụng hợp lệ |
-| `Transfer-Encoding: chunked` | Chia H1 request body thành các chunks và last chunk; không cần biết trước tổng bytes |
-| `Expect: 100-continue` | Client muốn cơ hội nhận tín hiệu trước khi gửi body |
-| `Content-Encoding: gzip` | Request representation đã gzip; server phải decode khi hỗ trợ |
-| `Content-Type: application/json` | Media type của content, không mô tả transfer framing |
+| `Content-Length: 50000000` | Body expected to be exact 50,000,000 **octets**, if CL applies validly |
+| `Transfer-Encoding: chunked` | Splits H1 request body into chunks and last chunk; total bytes need not be known upfront |
+| `Expect: 100-continue` | Client wants a chance to receive a signal before sending body |
+| `Content-Encoding: gzip` | Request representation is gzipped; server must decode when supported |
+| `Content-Type: application/json` | Content media type; does not describe transfer framing |
 
-**Không gửi đồng thời CL và TE** trong cùng một HTTP/1.1 request do sender tạo. Nếu thấy cả hai, đây là **message framing không hợp lệ và nguy hiểm**, không được chữa bằng cách thêm Expect.
+**Never send both CL and TE** in a sender-generated HTTP/1.1 request. Seeing both is **invalid and dangerous message framing**, never cured by adding Expect.
 
-### Với Content-Length
+### With Content-Length
 
 ```http
 POST /v1/files HTTP/1.1
@@ -341,9 +341,9 @@ Expect: 100-continue
 
 ```
 
-Sau `100` (hoặc khi policy client cho phép bắt đầu), client phải gửi **đúng số bytes** nếu hoàn thành request. Nếu gửi mới 500.000/1.200.000 byte rồi kết nối mất, upload **chưa hoàn chỉnh**.
+After `100` (or once client policy starts sending), the client must send the **exact byte count** to complete the request. If only 500,000 / 1,200,000 bytes arrive before connection drops, the upload is **incomplete**.
 
-### Với H1 chunked
+### With H1 chunked
 
 ```http
 POST /v1/files HTTP/1.1
@@ -354,15 +354,15 @@ Expect: 100-continue
 
 ```
 
-Sau giai đoạn Expect, body có thể truyền thành các chunks. Receiver cần đọc **last chunk và trailer section end** hợp lệ. Một request chunked chưa có last chunk không trở thành hợp lệ chỉ vì server đã gửi `100 Continue`.
+After the Expect phase, the body can stream in chunks. The receiver must read the valid **last chunk and trailer section end**. A chunked request missing its last chunk does not become valid just because the server emitted `100 Continue`.
 
-### Không dùng Expect khi không có content
+### Never use Expect when there is no content
 
-Request không có body như GET đọc tài nguyên thông thường **không có lý do** dùng `Expect: 100-continue`. Theo HTTP semantics, client **không được** tạo expectation này trong request không có content. Origin cũng **không được** phát `100 Continue` khi message không có content.
+Contentless requests such as ordinary resource GETs **have no reason** to send `Expect: 100-continue`. Under HTTP semantics, clients **must not** generate this expectation on a request with no content. Origins also **must not** emit `100 Continue` when the message has no content.
 
-## 13. `Expect` và `Content-Encoding`: kiểm tra trước và sau nén
+## 13. `Expect` and `Content-Encoding`: checks before and after compression
 
-Giả sử client upload JSON đã gzip:
+Suppose a client uploads gzipped JSON:
 
 ```http
 POST /v1/imports HTTP/1.1
@@ -374,42 +374,42 @@ Expect: 100-continue
 
 ```
 
-Header `Content-Length: 45000` đếm **encoded gzip bytes**, không phải kích thước JSON sau giải nén. Trước body, server có thể đánh giá:
+Header `Content-Length: 45000` counts **encoded gzip bytes**, not decompressed JSON size. Before the body, the server can check:
 
-1. User có được phép dùng API import không?
-2. `Content-Encoding: gzip` có được endpoint hỗ trợ không?
-3. `Content-Type: application/json` có nằm trong loại được phép không?
-4. Declared 45 KB gzip có vượt **encoded-body limit** không?
+1. Is the user allowed to call the import API?
+2. Does the endpoint support `Content-Encoding: gzip`?
+3. Is `Content-Type: application/json` among allowed types?
+4. Does the declared 45 KB gzip exceed the **encoded-body limit**?
 
-Sau khi cho gửi body, server **vẫn phải**:
+After permitting the body, the server **still must**:
 
-1. Xác minh HTTP framing và số bytes thực nhận.
-2. Giải nén gzip với giới hạn **decoded bytes, CPU/time và memory**.
-3. Decode UTF-8, parse JSON và validate schema.
-4. Kiểm tra các điều kiện nghiệp vụ, rồi commit hoặc từ chối.
+1. Verify HTTP framing and actual received byte count.
+2. Decompress gzip with limits on **decoded bytes, CPU/time, and memory**.
+3. Decode UTF-8, parse JSON, and validate schema.
+4. Check business conditions, then commit or reject.
 
-### Vì sao kiểm tra CL không ngăn decompression bomb?
+### Why doesn't checking CL prevent decompression bombs?
 
-Một request gzip 45 KB có thể mở rộng thành hàng trăm MB trong một số tình huống. `100 Continue` cho phép bắt đầu truyền, **không phải chứng nhận** body sẽ luôn nằm trong giới hạn sau giải nén.
+A 45 KB gzip request can expand to hundreds of MB in some cases. `100 Continue` allows starting transmission, **not certifying** the body stays within limits after decompression.
 
-## 14. Content negotiation khác Expect
+## 14. Content negotiation differs from Expect
 
-HTTP có nhiều header liên quan “mong đợi” hoặc “chấp nhận”, nhưng mỗi field có vai trò riêng:
+HTTP has multiple headers about "expecting" or "accepting," yet each field has a distinct role:
 
-| Field | Client đang nói điều gì? | Bên nào quyết định? |
+| Field | What is the client saying? | Who decides? |
 |---|---|---|
-| `Expect: 100-continue` | Muốn biết có nên bắt đầu gửi request content trước | Server/intermediary xử lý informational/final response |
-| `Accept: application/json` | Muốn media type nào ở **response** | Server chọn representation |
-| `Accept-Encoding: br, gzip` | Chấp nhận những **response content codings** nào | Server chọn coding được phép |
-| `Content-Type: application/json` | Request content được biểu diễn dưới media type nào | Client khai, server kiểm tra |
-| `Content-Encoding: gzip` | Request content đã được nén theo coding nào | Client khai, server kiểm tra/giải mã |
-| `TE: trailers` | Khả năng xử lý trailing fields theo phiên bản/hop | Không thay Expect |
+| `Expect: 100-continue` | Wants to know upfront whether to start sending request content | Server/intermediary emitting informational/final response |
+| `Accept: application/json` | Which media type it wants in the **response** | Server selects representation |
+| `Accept-Encoding: br, gzip` | Which **response content codings** it accepts | Server picks permitted coding |
+| `Content-Type: application/json` | Which media type represents request content | Client declares, server validates |
+| `Content-Encoding: gzip` | Which coding compressed request content | Client declares, server checks/decodes |
+| `TE: trailers` | Willingness to process trailing fields per version/hop | Does not replace Expect |
 
-**Không dùng `Accept-Encoding` để nói “request body đã gzip”** và không dùng `Expect` để nói “response phải là JSON”. Các cơ chế này có thể cùng xuất hiện trong một request nhưng giải quyết vấn đề khác nhau.
+**Never use `Accept-Encoding` to say "request body is gzipped"** and never use `Expect` to say "response must be JSON." These mechanisms can coexist in one request while solving different problems.
 
-## 15. HTTP/2: có thể có `100 Continue` nhưng không có chunked H1
+## 15. HTTP/2: can have `100 Continue`, yet no H1 chunked
 
-Ngữ nghĩa `Expect: 100-continue` vẫn có ý nghĩa trong HTTP/2. Cách đóng khung request và response đã khác HTTP/1.1:
+`Expect: 100-continue` semantics still apply in HTTP/2. How requests and responses are framed differs from HTTP/1.1:
 
 ```mermaid
 sequenceDiagram
@@ -417,42 +417,42 @@ sequenceDiagram
     participant S as HTTP/2 server
     C->>S: HEADERS :method=POST, expect=100-continue, content-length=N
     S-->>C: HEADERS :status=100
-    C->>S: DATA frames mang request body
-    C->>S: END_STREAM phía request
+    C->>S: DATA frames carrying request body
+    C->>S: Request-side END_STREAM
     S-->>C: HEADERS :status=201
-    S-->>C: DATA / END_STREAM phía response
+    S-->>C: Response-side DATA / END_STREAM
 ```
 
-**Đây là sơ đồ ý nghĩa**, không phải frame dump. Các điểm cần nhớ:
+**This is a semantic diagram**, not a frame dump. Key points to remember:
 
-- `100` đi dưới dạng **informational response HEADERS** (pseudo-header `:status: 100`), không phải text status line H1.
-- Không có `Transfer-Encoding: chunked` hoặc H1 last chunk `0\\r\\n\\r\\n`.
-- DATA frames chứa request body; client và server quản lý end-of-stream theo H2.
-- Request stream và response stream trong một exchange có thể phát triển **đan xen**; server có thể gửi final trước khi client gửi xong body.
-- Nếu server từ chối sớm, các bên cần xử lý **cancellation/stream reset** và không giả định toàn bộ DATA đã tới.
+- `100` travels as **informational response HEADERS** (`:status: 100` pseudo-header), not an H1 textual status line.
+- No `Transfer-Encoding: chunked` or H1 last chunk `0\\r\\n\\r\\n`.
+- DATA frames carry the request body; client and server manage end-of-stream per H2.
+- Request stream and response stream in one exchange can progress **interleaved**; the server can send final before the client finishes sending the body.
+- On early server rejection, peers must handle **cancellation/stream reset** and avoid assuming all DATA arrived.
 
-### Tại sao response `100` không làm kết thúc stream?
+### Why doesn't a `100` response end the stream?
 
-`100` chỉ là **interim header block**; final response vẫn phải được gửi sau (trừ khi exchange thất bại vì transport/protocol). Không gửi `END_STREAM` trên response chỉ vì đã phát `100` rồi tuyên bố đã xong.
+`100` is solely an **interim header block**; the final response still follows (unless the exchange fails due to transport/protocol error). Never set `END_STREAM` on the response just because `100` was emitted, claiming completion.
 
-## 16. HTTP/3: informational HEADERS trên QUIC stream
+## 16. HTTP/3: informational HEADERS on QUIC streams
 
-HTTP/3 sử dụng QUIC và H3 frames, không có HTTP/1.1 chunk framing. Request có thể gửi HEADERS với `expect: 100-continue` và sau đó DATA trên QUIC request stream; server có thể gửi interim HEADERS mang `:status: 100` hoặc final response.
+HTTP/3 uses QUIC and H3 frames without HTTP/1.1 chunk framing. A request can send HEADERS with `expect: 100-continue` followed by DATA on the QUIC request stream; the server can emit interim HEADERS carrying `:status: 100` or a final response.
 
-| Tình huống H3 | Diễn giải |
+| H3 scenario | Interpretation |
 |---|---|
-| Client gửi request HEADERS với Expect | Có thể chờ ngắn trước body theo policy |
-| Server gửi response HEADERS `:status: 100` | Informational, chưa phải final |
-| Server gửi `:status: 413` sớm | Final từ chối; client có thể dừng/hủy phía upload |
-| QUIC stream reset | Operation có thể bị cắt, không đồng nghĩa final response hợp lệ |
-| Kết thúc QUIC stream hợp lệ | Framing hoàn tất theo version, vẫn cần xác minh business body |
-| `Transfer-Encoding: chunked` | **Không sử dụng** trong H3 |
+| Client sends request HEADERS with Expect | May pause briefly before body per policy |
+| Server sends response HEADERS `:status: 100` | Informational, not yet final |
+| Server sends `:status: 413` early | Final rejection; client can stop/cancel upload |
+| QUIC stream reset | Operation may have been cut off; not a valid final response |
+| Valid QUIC stream termination | Framing complete per version; still verify business body |
+| `Transfer-Encoding: chunked` | **Unused** in H3 |
 
-**Sự khác biệt ở tầng transport không làm đổi semantics của `100 Continue`.** H3 không cần TCP FIN để xác định kết thúc của mỗi response, và **không dùng last chunk của H1**.
+**Transport-layer differences do not alter `100 Continue` semantics.** H3 needs no TCP FIN to mark each response end, and **never uses H1 last chunks**.
 
-## 17. Proxy, gateway và CDN: ai thật sự gửi `100 Continue`?
+## 17. Proxies, gateways, and CDNs: who actually sent `100 Continue`?
 
-Đường đi có thể là:
+The path may look like:
 
 ```mermaid
 flowchart LR
@@ -464,114 +464,114 @@ flowchart LR
     E --> C
 ```
 
-Ở mỗi hop, proxy/gateway có thể:
+At any hop, a proxy/gateway can:
 
-- **Nhận headers trước, kiểm tra policy tại edge** và trả final 401/413 mà **không cần gọi origin**.
-- Tạo/forward informational `100` theo quy tắc, rồi chuyển request body.
-- **Buffer toàn bộ request body** trước khi forward; origin có thể không nhìn thấy giai đoạn chờ Expect phía client.
-- Chuyển HTTP version H2/H3 → H1, quyết định framing mới cho từng hop.
-- Từ chối request vì size/authorization/header malformed ở một hop khác với origin.
+- **Receive headers first, check policy at the edge**, and return final 401/413 **without calling origin**.
+- Generate/forward informational `100` per rules, then forward request body.
+- **Buffer the entire request body** before forwarding; origin might never see the client's Expect wait phase.
+- Translate HTTP versions H2/H3 → H1, choosing new framing per hop.
+- Reject the request for size/authorization/malformed headers at a hop other than origin.
 
-**Không suy ra server origin đã gửi `100` chỉ vì client nhận một `100`.** Informational response có thể do intermediary phù hợp xử lý/tạo trong chuỗi kết nối. Khi điều tra, cần log **ingress/egress version, hop, time-to-100, source of final status và bytes forwarded**.
+**Never infer the origin server sent `100` just because the client received a `100`.** Informational responses may be handled/synthesized by a compliant intermediary along the chain. When troubleshooting, log **ingress/egress version, hop, time-to-100, source of final status, and bytes forwarded**.
 
-### Ví dụ: gateway quyết định từ chối sớm
+### Example: gateway decides early rejection
 
-Client gửi CL 100 MB, policy gateway max 20 MB. Gateway có thể trả `413` trước khi nhận body. Origin sẽ không thấy request. Kết quả này vẫn có thể đúng HTTP semantics và giúp tiết kiệm bandwidth **từ gateway tới origin**, thậm chí tiết kiệm từ client tới gateway nếu client đang chờ.
+Client declares CL 100 MB; gateway policy max is 20 MB. Gateway can return `413` before reading the body. Origin never sees the request. This outcome remains semantically valid HTTP and saves bandwidth **from gateway to origin**, and even from client to gateway if the client waited.
 
-### Ví dụ: proxy buffering làm mất lợi ích tối ưu
+### Example: proxy buffering erases optimization benefits
 
-Client gửi body vì không nhận 100 đúng lúc; edge đã nhận đủ 100 MB rồi mới forward tới origin. Dù origin sau đó từ chối theo headers, **đường từ client tới edge vẫn đã truyền dữ liệu**. Nếu sản phẩm cần tối ưu end-to-end, phải kiểm tra **đúng topology sản xuất**, không chỉ thử trực tiếp origin.
+Client sends the body because it did not get 100 in time; edge receives all 100 MB before forwarding to origin. Even though origin later rejects from headers, **client-to-edge still transferred the bytes**. If end-to-end bandwidth savings matter, test **against the real production topology**, not just direct to origin.
 
-## 18. Early final response và HTTP/1.1 keep-alive: không được để lệch message boundary
+## 18. Early final responses and HTTP/1.1 keep-alive: keep message boundaries aligned
 
-Giả sử server nhận headers của POST có CL 50 MB, quyết định trả `413` **trước khi đọc body**. Vấn đề tiếp theo là **connection**:
+Suppose the server receives POST headers with CL 50 MB and decides to return `413` **before reading the body**. The next concern is the **connection**:
 
-1. Client có thể vẫn gửi một phần body, đặc biệt nếu không chờ `100`.
-2. Nếu server trả connection về keep-alive pool như đã sạch, bytes body còn lại có thể bị đọc nhầm thành request kế tiếp.
-3. HTTP stack phải xử lý đúng **drain/discard request body** hoặc **đóng connection** tùy protocol và chính sách.
+1. The client may still send partial body bytes, especially if it did not wait for `100`.
+2. If the server returns the connection to the keep-alive pool as clean, remaining body bytes can be misread as the next request.
+3. The HTTP stack must properly **drain/discard the remaining request body** or **close the connection** per protocol and policy.
 
-### Hai hướng xử lý ở HTTP/1.1
+### Two handling strategies in HTTP/1.1
 
-| Chiến lược | Ưu điểm | Giới hạn |
+| Strategy | Advantage | Limitation |
 |---|---|---|
-| Từ chối sớm, gửi final và **đóng connection** | Đơn giản, tránh tái dùng connection có unread body | Mất keep-alive, có thể phát sinh reset/broken pipe ở client |
-| Tiêu thụ/loại bỏ phần body còn lại rồi mới reuse | Giữ connection nếu hoàn tất framing an toàn | Tốn bandwidth/CPU/timeout; phải giới hạn để tránh DoS |
+| Reject early, send final, and **close connection** | Simple; avoids reusing a connection with unread body | Loses keep-alive; client may see reset/broken pipe |
+| Consume/discard remaining body before reusing | Keeps connection if framing finishes safely | Costs bandwidth/CPU/timeout; must cap to avoid DoS |
 
-**Không có quyền tự chọn “đọc lại từ byte bất kỳ” trên cùng H1 connection** nếu framing chưa đồng bộ. Một connection với message framing mâu thuẫn hoặc incomplete không được đưa về pool như thể sạch.
+**Never arbitrarily "seek to some byte" on the same H1 connection** if framing is unsynchronized. A connection with conflicting or incomplete framing must never return to the pool as clean.
 
-### Với HTTP/2/H3
+### In HTTP/2 and HTTP/3
 
-Các streams được phân định riêng; có thể hủy **request stream** hoặc gửi thông tin dừng nhận body tùy cơ chế phiên bản, không nhất thiết đóng cả connection. Dù vậy, client/server vẫn phải xử lý **stream cancellation và flow control**, không mặc định có thể gửi 413 rồi bỏ mọi state.
+Streams are delimited individually; you can cancel the **request stream** or signal stopping body receipt per version mechanism without necessarily closing the whole connection. Even so, client and server must still handle **stream cancellation and flow control**, never assuming you can send 413 and drop all state.
 
-## 19. Response từ chối sớm có thể không tới client như một status đẹp
+## 19. Early-rejection responses may not arrive cleanly at the client
 
-Một origin có thể gửi `413`, nhưng client nhận:
+An origin may emit `413`, yet the client observes:
 
-- Final `413` như mong muốn.
-- `IOException`/connection reset nếu connection đóng trong lúc client vẫn đang gửi.
-- Timeout vì proxy/transport không forward response sớm.
-- Một HTTP error do gateway tạo với status khác vì lỗi upstream/connection.
+- Final `413` as desired.
+- `IOException`/connection reset if the connection closed while the client was still writing.
+- Timeout if a proxy/transport failed to forward the early response.
+- A different HTTP error synthesized by the gateway due to upstream/connection errors.
 
-**Từng kết quả không tự chứng minh origin xử lý sai**; phải điều tra cùng request ID và đúng hop. Đừng viết retry logic quy đổi tất cả lỗi socket thành `413` hoặc tất cả timeout thành `504`.
+**Any single symptom does not prove origin misbehavior**; investigate with request ID and exact hop. Never write retry logic converting every socket error into `413` or every timeout into `504`.
 
-### Tại sao server không bảo đảm giảm băng thông 100%?
+### Why can't the server guarantee 100% bandwidth savings?
 
-Ngay cả khi final response được phát sau request headers, một số body bytes có thể đã được client hoặc intermediary gửi. Ngoài ra, TLS/TCP/QUIC buffers, concurrent send/receive và gateway buffering ảnh hưởng byte count thực trên mỗi chặng.
+Even when a final response is emitted right after request headers, some body bytes may already have been sent by the client or an intermediary. Additionally, TLS/TCP/QUIC buffers, concurrent send/receive, and gateway buffering affect actual wire byte counts per hop.
 
-## 20. Expect không thay authentication, authorization và kiểm soát kích thước
+## 20. Expect does not replace authentication, authorization, and size enforcement
 
-**Kiểm tra trước khi gửi `100`** nên ưu tiên những điều có thể biết từ headers:
+**Pre-`100` checks** should prioritize what is knowable from headers:
 
-- Method, route, phiên bản API, trạng thái bảo trì.
-- Authorization headers, token/session validity và quyền truy cập resource.
-- `Content-Type`, `Content-Encoding` có hỗ trợ hay không.
-- Declared Content-Length nếu có; quota user/project, rate limit và policy upload.
-- Các precondition/header constraints theo hợp đồng.
+- Method, route, API version, maintenance status.
+- Authorization headers, token/session validity, and resource permissions.
+- Whether `Content-Type` and `Content-Encoding` are supported.
+- Declared Content-Length if present; user/project quotas, rate limits, and upload policies.
+- Precondition/header constraints per contract.
 
-**Kiểm tra sau `100`** vẫn bắt buộc:
+**Post-`100` checks** remain mandatory:
 
-- Đọc đủ request body theo framing; thiếu CL byte/chunk terminal/stream end là incomplete.
-- Giới hạn **actual encoded bytes**, decoded bytes, line/record size, CPU/time và concurrency.
-- Kiểm tra checksum, malware/file signature nếu chính sách yêu cầu.
-- Parse JSON/CSV/ZIP theo định dạng đã khai và validate nghiệp vụ.
-- Transaction/commit/idempotency và các side effects.
+- Read full request body per framing; missing CL bytes/chunk terminal/stream end is incomplete.
+- Limit **actual encoded bytes**, decoded bytes, line/record size, CPU/time, and concurrency.
+- Verify checksums and malware/file signatures if required by policy.
+- Parse JSON/CSV/ZIP per declared format and validate business rules.
+- Transactions/commits/idempotency and side effects.
 
-Một attacker hoặc client lỗi có thể khai CL thấp hơn thực tế, body sai format hoặc nén nhỏ nhưng mở rộng cực lớn. **Không có bất kỳ xác minh header sớm nào thay thế việc kiểm tra dữ liệu thực nhận.**
+An attacker or buggy client can declare a smaller CL than reality, send a malformed body, or send small compressed data that expands massively. **No early header check replaces inspecting the actual received data.**
 
-## 21. Đo lợi ích: bytes tránh gửi, RTT thêm và chi phí xử lý
+## 21. Measuring benefit: bytes avoided, extra RTT, and processing cost
 
-Giả sử file upload **50.000.000 byte** và đường tải lên thực tế **5.000.000 bit/giây**. Nếu server có thể trả `413` chỉ từ headers, lượng thời gian truyền body có khả năng tránh được, trong mô hình mạng lý tưởng, là:
+Suppose a file upload is **50,000,000 bytes** on an effective uplink of **5,000,000 bits/second**. If the server can return `413` from headers alone, potential body transfer time avoided in an ideal network model is:
 
 ```text
-Body bits = 50.000.000 byte × 8 bit/byte = 400.000.000 bit
-Transfer time ≈ 400.000.000 / 5.000.000 = 80 giây
+Body bits = 50,000,000 bytes × 8 bits/byte = 400,000,000 bits
+Transfer time ≈ 400,000,000 / 5,000,000 = 80 seconds
 ```
 
-Nếu cơ chế Expect khiến client đợi khoảng **một RTT** trước khi gửi body, chẳng hạn RTT = 50 ms trong mô hình đơn giản, thì với request sẽ được chấp nhận, nó có thể thêm xấp xỉ 50 ms **trong trường hợp chờ thật sự**.
+If Expect makes the client wait roughly **one RTT** before sending the body, say RTT = 50 ms in a simple model, then for accepted requests it adds roughly 50 ms **when waiting actually occurs**.
 
-| Kết quả | Có Expect và server phản hồi kịp | Không chờ Expect |
+| Outcome | With Expect and timely server reply | Without waiting for Expect |
 |---|---|---|
-| Upload lớn bị từ chối từ headers | Có thể tránh phần lớn 80 giây truyền trong ví dụ | Có nguy cơ đã truyền nhiều byte trước khi thấy từ chối |
-| Upload được chấp nhận | Có thể tốn thêm một lần chờ | Có thể gửi body ngay |
-| Upload nhỏ vài trăm byte | Overhead chờ có thể vượt lợi ích | Thường đơn giản hơn |
-| Gateway buffer hoặc bỏ 100 | Lợi ích end-to-end giảm | Không chịu đúng loại chờ đó nhưng vẫn có thể bị từ chối muộn |
+| Large upload rejected from headers | Can avoid most of the 80 seconds of transfer in example | Risks sending many bytes before seeing rejection |
+| Upload accepted | May add one wait round trip | Can send body immediately |
+| Tiny few-hundred-byte upload | Wait overhead can exceed benefit | Usually simpler |
+| Gateway buffers or drops 100 | End-to-end benefit shrinks | Avoids that wait yet can still reject late |
 
-**Các số là ví dụ tính toán, không phải phép đo hệ thống thật.** RTT, TLS, contention, congestion control, HTTP/2 multiplexing, proxy buffering và client timeout đều có thể làm kết quả khác.
+**Numbers are illustrative calculations, not live system measurements.** RTT, TLS, contention, congestion control, HTTP/2 multiplexing, proxy buffering, and client timeouts can all shift outcomes.
 
-### Metrics cần thu
+### Metrics to collect
 
-- `expect_requests_total` và tỷ lệ final **trước body**.
-- `expect_wait_ms` từ lúc gửi headers đến `100`, final hoặc hết thời hạn chờ.
-- `upload_bytes_attempted`, `upload_bytes_sent`, `upstream_bytes_received`, với **hop và tầng byte** rõ.
+- `expect_requests_total` and rate of **pre-body** final responses.
+- `expect_wait_ms` from sending headers until `100`, final, or wait expiration.
+- `upload_bytes_attempted`, `upload_bytes_sent`, `upstream_bytes_received`, with clear **hop and byte layer**.
 - `early_reject_count_by_status` (401/403/413/415/417...).
-- P50/P95/P99 tổng upload duration, first response latency, cancellation/reset rate.
-- CPU và RAM do buffer/reject ở gateway.
+- P50/P95/P99 total upload duration, first response latency, cancellation/reset rates.
+- CPU and RAM from gateway buffering/rejections.
 
-Không dùng “số bytes file trên đĩa” làm số bytes TCP thực sự; content encoding, framing, TLS và retries có thể thay đổi số đo.
+Never use "file size on disk" as actual TCP bytes; content encoding, framing, TLS, and retries alter the measurement.
 
-## 22. Java 11+ HttpClient: bật `expectContinue(true)` đúng API
+## 22. Java 11+ HttpClient: enabling `expectContinue(true)` via API
 
-Java `java.net.http.HttpRequest.Builder` hỗ trợ `expectContinue(true)`. Ví dụ tối giản gọi server localhost ở phần thực hành phía sau:
+Java `java.net.http.HttpRequest.Builder` supports `expectContinue(true)`. Minimal example calling the localhost practice server later in this lesson:
 
 ```java
 import java.net.URI;
@@ -610,21 +610,21 @@ public class ExpectContinueClient {
 }
 ```
 
-### Những điều cần biết
+### Key things to know
 
-1. `expectContinue(true)` thể hiện kỳ vọng ở **request builder**; đừng tự thêm đồng thời header Expect qua nhiều lớp hoặc viết raw text body để tạo informational response.
-2. `BodyPublishers.ofByteArray(...)` cho HTTP stack biết content bytes và có thể tạo framing/Content-Length phù hợp.
-3. `client.send(...)` với `ofString()` trả về **final HTTP response**. `100` có thể được stack xử lý tự động, không phải object final `HttpResponse` mà code in ra.
-4. Nếu request bị từ chối từ headers, implementation có thể không cần subscribe/tiêu thụ publisher body; **đừng lấy đó làm bảo đảm mọi phiên bản/client gửi 0 byte**.
-5. `.timeout(...)` là thời hạn request do thư viện quản lý, **không nhất thiết là cấu hình riêng cho khoảng chờ `100`**. Cần đọc tài liệu runtime nếu muốn kiểm soát chính xác giai đoạn này.
+1. `expectContinue(true)` sets the expectation on the **request builder**; do not add a duplicate Expect header across layers or write raw text bodies trying to synthesize informational responses.
+2. `BodyPublishers.ofByteArray(...)` tells the HTTP stack the content bytes so it can set framing/`Content-Length` properly.
+3. `client.send(...)` with `ofString()` returns the **final HTTP response**. `100` may be handled internally by the stack rather than appearing as the final `HttpResponse` printed by code.
+4. If the request is rejected from headers, the implementation may skip subscribing to / consuming the body publisher; **do not treat that as a guarantee across every version/client that 0 bytes are sent**.
+5. `.timeout(...)` is the library-managed request deadline, **not necessarily a separate setting for the `100` wait window**. Check your runtime docs if you need fine control over that phase.
 
-### Đổi endpoint để quan sát final sớm
+### Switch endpoints to observe early final responses
 
-Trong môi trường demo, đổi URL sang `/deny401` hoặc `/deny413` rồi chạy lại. Server sẽ gửi final response sớm. Với Java HttpClient, **kết quả quan sát** có thể là final status hoặc lỗi IO trong một số race do connection đóng; đừng hardcode câu chữ exception như hành vi bất biến của mọi JDK.
+In the demo environment, change the URL to `/deny401` or `/deny413` and rerun. The server will send an early final response. With Java HttpClient, **the observed result** may be the final status or an I/O error in certain races due to connection closure; never hardcode exception wording as invariant across all JDKs.
 
-## 23. Java BodyPublisher: upload lớn không nên buffer toàn RAM
+## 23. Java BodyPublisher: large uploads should not buffer all of RAM
 
-`BodyPublishers.ofByteArray()` là lựa chọn thuận tiện cho body nhỏ. Với file lớn, dùng publisher streaming hoặc file-based:
+`BodyPublishers.ofByteArray()` is convenient for small bodies. For large files, use streaming or file-based publishers:
 
 ```java
 import java.net.URI;
@@ -636,7 +636,7 @@ import java.time.Duration;
 
 public class ExpectContinueFileUpload {
     public static void main(String[] args) throws Exception {
-        Path file = Path.of("sample-upload.bin"); // Tệp thử do người học tạo.
+        Path file = Path.of("sample-upload.bin"); // Test file created by learner.
         HttpClient client = HttpClient.newHttpClient();
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("https://api.example.test/v1/files"))
@@ -653,32 +653,32 @@ public class ExpectContinueFileUpload {
 }
 ```
 
-**Đây là mã minh họa API**, không phải lệnh gửi lên một server đang hoạt động: `api.example.test` là hostname giả cho tài liệu, còn `sample-upload.bin` cần được chuẩn bị trong môi trường riêng nếu thực hành. Không cần tạo file này trong repository bài học.
+**This is API-illustration code**, not a command against a live server: `api.example.test` is a fictitious documentation hostname, and `sample-upload.bin` must be prepared in your own environment if practicing. Do not create this binary file inside the lesson repository.
 
-### Lợi ích và giới hạn
+### Benefits and limitations
 
-- `ofFile` không cần đọc toàn bộ file vào một `byte[]` trước khi tạo request.
-- File cần tồn tại, có quyền đọc và không bị thay đổi bất ngờ trong lúc gửi.
-- Với body streaming **không biết trước độ dài**, framing có thể khác: H1 dùng chunked khi phù hợp, H2/H3 dùng DATA/stream end.
-- Sau `100`, server **vẫn có thể** từ chối trong lúc đọc body hoặc sau khi validate.
-- Cần chính sách **retry**: một stream/file publisher có thể không replay an toàn nếu nguồn thay đổi, một POST có side effects cũng có thể đã commit dù response bị mất.
-- Đừng biến `Expect` thành cách vượt authentication, quota, size limits hoặc yêu cầu checksum.
+- `ofFile` avoids reading the entire file into a `byte[]` before building the request.
+- The file must exist, be readable, and remain unmodified mid-transfer.
+- For streaming bodies with **unknown length upfront**, framing can differ: H1 uses chunked when suitable, H2/H3 use DATA/stream end.
+- Even after `100`, the server **can still** reject while reading the body or after validation.
+- A **retry** policy is needed: a stream/file publisher may not replay safely if the source changes, and a side-effecting POST may already have committed even if the response drops.
+- Never treat `Expect` as bypassing authentication, quotas, size limits, or checksum verification.
 
-## 24. Java ServerSocket trên localhost: mô phỏng các nhánh `100` và từ chối sớm
+## 24. Java ServerSocket on localhost: simulating `100` and early-rejection branches
 
-Để quan sát chính xác thứ tự **initial request headers → optional 100 → body → final**, dùng một server HTTP/1.1 rất nhỏ chỉ phục vụ **môi trường học riêng** trên `127.0.0.1:8114`.
+To observe the exact order **initial request headers → optional 100 → body → final**, use a tiny HTTP/1.1 server intended solely for **your private learning environment** on `127.0.0.1:8114`.
 
-Các endpoint:
+Endpoints:
 
-| Path | Server quyết định từ headers | Sau body | Kỳ vọng |
+| Path | Server decision from headers | After body | Expectation |
 |---|---|---|---|
-| `/accept` | Gửi `100` nếu có Expect hợp lệ và body dự kiến | Đọc đủ bytes, trả `200` với số bytes | Thấy provisional và final |
-| `/deny401` | `401 Unauthorized` ngay | Không đọc body | Client có cơ hội ngừng upload |
-| `/deny413` | `413 Content Too Large` ngay | Không đọc body | Từ chối sớm giả lập policy |
-| `/reject-after-body` | Gửi `100` nếu phù hợp | Đọc body rồi trả `422` để minh họa validation cuối | `100` không bảo đảm success |
-| Unknown Expect token | `417 Expectation Failed` | Không đọc body | Phân biệt expectation lỗi |
+| `/accept` | Sends `100` if valid Expect and expected body | Reads full bytes, returns `200` with byte count | Observes provisional and final |
+| `/deny401` | `401 Unauthorized` immediately | Does not read body | Client has chance to skip upload |
+| `/deny413` | `413 Content Too Large` immediately | Does not read body | Simulates policy early rejection |
+| `/reject-after-body` | Sends `100` if applicable | Reads body then returns `422` to illustrate final validation | `100` does not guarantee success |
+| Unknown Expect token | `417 Expectation Failed` | Does not read body | Distinguishes invalid expectation |
 
-### Mã Java tự chứa
+### Self-contained Java code
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -700,7 +700,7 @@ public class ExpectContinueDemoServer {
         try (ServerSocket server = new ServerSocket(
                 PORT, 16, InetAddress.getByName("127.0.0.1"))) {
             System.out.println("Listening: http://127.0.0.1:" + PORT);
-            while (true) { // Ctrl+C để dừng local demo.
+            while (true) { // Ctrl+C to stop local demo.
                 try (Socket socket = server.accept()) {
                     socket.setSoTimeout(6000);
                     handle(socket);
@@ -732,7 +732,7 @@ public class ExpectContinueDemoServer {
 
         for (int i = 1; i < lines.length; i++) {
             int colon = lines[i].indexOf(':');
-            if (colon < 1) continue; // Demo: không phải HTTP parser production.
+            if (colon < 1) continue; // Demo: not a production HTTP parser.
             String name = lines[i].substring(0, colon)
                 .toLowerCase(Locale.ROOT);
             String value = lines[i].substring(colon + 1).trim();
@@ -759,7 +759,7 @@ public class ExpectContinueDemoServer {
             return;
         }
         if (path.equals("/deny401")) {
-            // Hàm reply bên dưới tự thêm WWW-Authenticate.
+            // The reply helper below adds WWW-Authenticate automatically.
             reply(out, 401, "Unauthorized", "");
             return;
         }
@@ -772,7 +772,7 @@ public class ExpectContinueDemoServer {
             reply(out, 404, "Not Found", "");
             return;
         }
-        // Demo chỉ hỗ trợ CL để đọc body; production hỗ trợ H1 chunked.
+        // Demo only supports CL to read body; production supports H1 chunked.
         if (transferEncoding) {
             reply(out, 501, "Not Implemented", "");
             return;
@@ -799,7 +799,7 @@ public class ExpectContinueDemoServer {
         }
         if (expected == 0) {
             reply(out, 400, "Bad Request", "");
-            return; // Không phát 100 cho request không có content.
+            return; // Do not emit 100 for requests with no content.
         }
 
         if (expect.equalsIgnoreCase("100-continue")) {
@@ -807,7 +807,7 @@ public class ExpectContinueDemoServer {
             out.flush();
         }
 
-        // Đọc đúng số byte được công bố. Chỉ đếm, không lưu file.
+        // Read exact declared bytes. Count only, do not write file.
         byte[] buffer = new byte[4096];
         long remaining = expected;
         while (remaining > 0) {
@@ -827,7 +827,7 @@ public class ExpectContinueDemoServer {
         }
     }
 
-    // Đọc headers chính xác tới CRLFCRLF, không đọc trước body.
+    // Read headers precisely until CRLFCRLF without reading ahead into body.
     private static byte[] readHeaders(InputStream in)
             throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -865,66 +865,66 @@ public class ExpectContinueDemoServer {
 }
 ```
 
-### Giới hạn không thể bỏ qua của server này
+### Non-ignorable limitations of this server
 
-- Chỉ lắng nghe **loopback `127.0.0.1:8114`**, dùng một request/connection, đóng socket sau mỗi lần xử lý.
-- **Không phải HTTP parser production**: không xử lý đầy đủ H1 grammar, authentication, duplicate fields phức tạp, request target validation, chunked uploads, concurrency hoặc TLS.
-- `/deny401` mô phỏng early rejection và kèm `WWW-Authenticate: Bearer realm="demo"`; đây vẫn **không phải cơ chế auth thật**. Production cần xác thực và challenge phù hợp.
-- `/deny413` luôn từ chối để dễ quan sát, không dựa vào kích thước; ở nhánh khác server giới hạn 1 MiB.
-- `/reject-after-body` cố trả `422` sau khi đọc đủ body để chỉ ra `100` không bảo đảm thành công; nó **không parse JSON hay thực hiện validation thật**.
-- Dùng `Connection: close` để tránh tái sử dụng connection có body chưa đọc sau final sớm.
-- Server có thể thấy reset/broken pipe vì client đang gửi body khi bị từ chối; đây là một race cần xử lý trong môi trường thật.
+- Listens only on **loopback `127.0.0.1:8114`**, handles one request/connection, and closes the socket after each turn.
+- **Not a production HTTP parser**: does not handle full H1 grammar, authentication, complex duplicate fields, request-target validation, chunked uploads, concurrency, or TLS.
+- `/deny401` simulates early rejection with `WWW-Authenticate: Bearer realm="demo"`; this is still **not real auth**. Production requires genuine authentication and challenges.
+- `/deny413` always rejects for easy observation rather than checking size; on the other branch the server caps at 1 MiB.
+- `/reject-after-body` intentionally returns `422` after reading the full body to show `100` does not guarantee success; it **neither parses JSON nor runs real validation**.
+- Uses `Connection: close` to avoid reusing a connection with unread body after an early final response.
+- The server may see resets/broken pipes if the client starts sending body upon rejection; that is a race condition real environments must handle.
 
-**Không chạy server thô này trên mạng công khai, không dùng với dữ liệu thực/credentials thật.** Sử dụng HTTP server/gateway framework đã được harden cho production.
+**Never run this raw server on public networks, and never use it with real data/credentials.** Use hardened production HTTP servers/gateways.
 
-## 25. `curl`: tự quan sát request headers, `100` và final response
+## 25. `curl`: observing request headers, `100`, and final responses yourself
 
-Khi chạy server ở mục 24 bằng JDK trong môi trường test:
+While running the server from section 24 with the JDK in a test environment:
 
 ```bash
 javac ExpectContinueDemoServer.java
 java ExpectContinueDemoServer
 ```
 
-Ở terminal khác, thử một body ASCII **12 byte**:
+In another terminal, try a **12-byte** ASCII body:
 
 ```bash
-# Thành công: thấy 100 Continue rồi final 200.
+# Success: see 100 Continue then final 200.
 curl --http1.1 -v \
   -H 'Expect: 100-continue' \
   --data-binary 'hello world!' \
   http://127.0.0.1:8114/accept
 
-# Early final 401 trước khi đọc body.
+# Early final 401 before reading body.
 curl --http1.1 -v \
   -H 'Expect: 100-continue' \
   --data-binary 'hello world!' \
   http://127.0.0.1:8114/deny401
 
-# Early final 413 trước khi đọc body.
+# Early final 413 before reading body.
 curl --http1.1 -v \
   -H 'Expect: 100-continue' \
   --data-binary 'hello world!' \
   http://127.0.0.1:8114/deny413
 
-# Server phát 100, nhận body, rồi final 422.
+# Server emits 100, receives body, then final 422.
 curl --http1.1 -v \
   -H 'Expect: 100-continue' \
   --data-binary 'hello world!' \
   http://127.0.0.1:8114/reject-after-body
 
-# Expectation không hỗ trợ → 417.
+# Unsupported expectation → 417.
 curl --http1.1 -v \
   -H 'Expect: unknown-demo-expectation' \
   --data-binary 'hello world!' \
   http://127.0.0.1:8114/accept
 ```
 
-**Các lệnh chỉ gọi localhost do bạn kiểm soát**, không cần tạo file test trong project. Body `hello world!` là **12 ASCII bytes**; với `--data-binary`, curl dùng đúng dữ liệu này (không áp dụng form encoding kiểu `-d`).
+**Commands only target localhost under your control**; no need to create test files in the project. The body `hello world!` is **12 ASCII bytes**; with `--data-binary`, curl sends this exact data (without form encoding like `-d`).
 
-### Điều cần tìm trong trace của `curl -v`
+### What to look for in `curl -v` traces
 
-Các mốc dễ thấy (cách in có thể khác phiên bản):
+Notable milestones (formatting varies by version):
 
 ```text
 > POST /accept HTTP/1.1
@@ -934,16 +934,16 @@ Các mốc dễ thấy (cách in có thể khác phiên bản):
 >
 < HTTP/1.1 100 Continue
 <
-... request body được gửi ...
+... request body sent ...
 < HTTP/1.1 200 OK
 < Content-Length: ...
 ```
 
-Đây là **trace khái niệm đã lược bỏ các dòng khác**, không cam kết chính xác một transcript. `curl -v` có thể in các thông tin tiến độ như upload hoàn tất hoặc stopped upload. Quan sát quan trọng nhất là **thứ tự của interim/final so với việc bắt đầu gửi body**.
+This is a **conceptual trace with other lines omitted**, not a guaranteed literal transcript. `curl -v` may print progress messages such as upload complete or stopped upload. The key observation is the **ordering of interim/final relative to when body sending begins**.
 
-### Cấu hình thời gian chờ 100 của curl
+### Configuring curl's 100 wait timeout
 
-curl có cờ:
+curl provides the flag:
 
 ```bash
 curl --http1.1 -v --expect100-timeout 2 \
@@ -952,9 +952,9 @@ curl --http1.1 -v --expect100-timeout 2 \
   http://127.0.0.1:8114/accept
 ```
 
-`--expect100-timeout 2` đặt thời gian chờ **tối đa khoảng 2 giây** cho cơ chế 100-continue trước khi tiếp tục gửi body theo behavior của curl. Nó **không thay tổng deadline** của toàn transfer; cần kết hợp các timeout khác theo chính sách, chẳng hạn `--max-time`. Giá trị mặc định có thể phụ thuộc phiên bản/cách dùng curl; **không suy một giá trị chung cho mọi hệ thống**.
+`--expect100-timeout 2` sets a **maximum ~2-second wait** for the 100-continue mechanism before proceeding to send the body per curl's behavior. It **does not replace the overall deadline** for the entire transfer; combine with other timeouts such as `--max-time` per policy. Defaults may vary by curl version/invocation; **never assume one universal default across all systems**.
 
-### Quan sát khi KHÔNG dùng Expect
+### Observing WITHOUT Expect
 
 ```bash
 curl --http1.1 -v \
@@ -963,49 +963,49 @@ curl --http1.1 -v \
   http://127.0.0.1:8114/accept
 ```
 
-Trong curl, `-H 'Expect:'` thường loại header Expect khỏi request, giúp so sánh. Khi không có Expect, body có thể được gửi ngay; server vẫn phải đọc đúng CL rồi mới final.
+In curl, `-H 'Expect:'` typically strips the Expect header from the request for comparison. Without Expect, the body can be sent immediately; the server still must read exact CL before sending final.
 
 ### PowerShell 5.1
 
-`curl` có thể là alias của `Invoke-WebRequest`; dùng `curl.exe` để gọi curl binary:
+`curl` may be an alias for `Invoke-WebRequest`; use `curl.exe` to invoke the curl binary:
 
 ```powershell
 curl.exe --http1.1 -v -H "Expect: 100-continue" --data-binary "hello world!" http://127.0.0.1:8114/accept
 curl.exe --http1.1 -v -H "Expect: 100-continue" --data-binary "hello world!" http://127.0.0.1:8114/deny413
 ```
 
-**Đừng đưa real Bearer tokens, cookies hoặc dữ liệu riêng tư lên terminal log `-v`.** Các traces này có thể hiển thị headers/metadata nhạy cảm; dùng payload giả ở môi trường được cấp phép.
+**Never put real Bearer tokens, cookies, or private data into `-v` terminal logs.** These traces display sensitive headers/metadata; use dummy payloads in authorized environments.
 
-## 26. Server có thể từ chối sớm bằng `401` nhưng client có thể thấy lỗi connection
+## 26. Server may reject early with `401`, yet the client may see a connection error
 
-Ví dụ `/deny401` gửi final khi chưa đọc body rồi đóng TCP connection. Kết quả phía client không nhất thiết luôn là một đối tượng response gọn gàng:
+For example, `/deny401` sends final before reading the body and closes the TCP connection. The client-side outcome is not always a tidy response object:
 
-1. Client gửi headers, đang chờ `100`.
-2. Server gửi final `401` và đóng connection.
-3. Client có thể nhận `401` trước khi gửi body → tiết kiệm upload.
-4. Nhưng nếu client hết timeout chờ rồi đang gửi body, nó có thể gặp **broken pipe/reset**, trong khi server thực sự đã gửi final.
+1. Client sends headers, waiting for `100`.
+2. Server sends final `401` and closes connection.
+3. Client may receive `401` before sending body → saves upload.
+4. Yet if the client's wait timer expired and it started sending the body, it may hit **broken pipe/reset**, even though the server actually sent final.
 
-### Xử lý đúng trong client library
+### Proper handling in client libraries
 
-- Ưu tiên **final response** nếu HTTP client báo đã nhận hợp lệ.
-- Phân loại **socket error** nếu HTTP response không được nhận/không thể đọc.
-- Không bịa thêm status code `401`, `413` hoặc `500` khi thực tế không có response hợp lệ.
-- Log correlation ID/bytes và kiểm tra server/gateway logs nếu cần biết chính xác status gửi trước khi connection đóng.
-- Không tự retry POST có side effect chỉ vì “không thấy status”.
+- Prefer the **final response** if the HTTP client reports valid receipt.
+- Classify as a **socket error** if no HTTP response was received or readable.
+- Never invent status codes `401`, `413`, or `500` when no valid response actually arrived.
+- Log correlation ID/bytes and inspect server/gateway logs if you need to know the exact status sent before connection close.
+- Do not blindly retry side-effecting POSTs just because "no status was seen."
 
-### Cách làm tốt hơn trong production
+### Better practice in production
 
-HTTP server/framework thường quản lý interplay giữa early final response, request body, connection closure và keep-alive. Dùng framework/gateway có xử lý đúng thay vì tự đóng socket với nhiều trạng thái cạnh tranh mà không kiểm tra.
+HTTP servers/frameworks usually manage the interplay among early final responses, request bodies, connection closure, and keep-alive. Use a framework/gateway that handles this properly rather than closing raw sockets amid race conditions untested.
 
-## 27. Browser Fetch không phải công cụ cấu hình `Expect` như Java HttpClient
+## 27. Browser Fetch is not an `Expect`-configuration tool like Java HttpClient
 
-Browser kiểm soát nhiều request headers. Trong Fetch, **`Expect` là một forbidden request header name đối với JavaScript của trang web**; code không thể dựa vào việc tự đặt header này qua `fetch` để thực hiện 100-continue handshake.
+Browsers control many request headers. In Fetch, **`Expect` is a forbidden request header name for page JavaScript**; code cannot rely on setting this header via `fetch` to drive a 100-continue handshake.
 
-Ví dụ **không dùng trong production**:
+Example **not to use in production**:
 
 ```javascript
-// KHÔNG dùng: browser Fetch không cho script tự điều khiển
-// Expect: 100-continue như một request header bình thường.
+// DO NOT use: browser Fetch does not let scripts control
+// Expect: 100-continue as an ordinary request header.
 fetch("/v1/files", {
   method: "POST",
   headers: { Expect: "100-continue" },
@@ -1013,17 +1013,17 @@ fetch("/v1/files", {
 });
 ```
 
-Browser user agent và network stack có thể có các chiến lược riêng, nhưng **JavaScript application không được giả định nó điều khiển chính xác việc chờ/nhận 100**.
+The browser user agent and network stack may have their own strategies, yet **JavaScript applications must never assume they directly control waiting for/receiving 100**.
 
-### Vậy browser tránh upload vô ích thế nào?
+### So how do browsers avoid wasted uploads?
 
-- Validate file size/MIME/name và quyền ở phía client để cải thiện UX, **nhưng server vẫn là nguồn quyết định an ninh**.
-- Dùng **metadata endpoint** hoặc tạo **upload session** trước khi chuyển body lớn.
-- Server có thể cung cấp signed URL/resumable upload protocol.
-- Sử dụng `AbortController` để hủy upload khi người dùng yêu cầu hoặc khi flow phát hiện lỗi.
-- Xử lý final response và network error đúng, không suy upload chắc chắn chưa bắt đầu nếu có exception.
+- Validate file size/MIME/name and permissions on the client for better UX, **while keeping the server as the security authority**.
+- Use a **metadata endpoint** or create an **upload session** before transferring large bodies.
+- Servers can issue signed URLs / resumable upload protocols.
+- Use `AbortController` to cancel uploads when requested by the user or on flow errors.
+- Handle final responses and network errors cleanly, never assuming an upload definitely never started after an exception.
 
-Ví dụ metadata phase:
+Metadata-phase example:
 
 ```javascript
 async function createAndUpload(file) {
@@ -1039,8 +1039,8 @@ async function createAndUpload(file) {
   if (!begin.ok) throw new Error("Create upload failed: " + begin.status);
   const session = await begin.json();
 
-  // session.uploadUrl phải đến từ API tin cậy, có validation
-  // và authorization/signed URL policy phù hợp.
+  // session.uploadUrl must come from a trusted API, with appropriate
+  // validation and authorization/signed URL policy.
   const uploaded = await fetch(session.uploadUrl, {
     method: "PUT",
     body: file
@@ -1050,61 +1050,61 @@ async function createAndUpload(file) {
 }
 ```
 
-Đây là **mẫu giao thức ứng dụng**, không phải một API tồn tại sẵn. Server phải validate mọi thông số upload và thực thi giới hạn; bước tạo session không biến upload tiếp theo thành auto-success.
+This is an **application protocol pattern**, not a pre-existing API. The server must validate all upload parameters and enforce limits; creating a session does not turn the subsequent upload into guaranteed success.
 
-## 28. Đừng nhầm `Expect: 100-continue` với CORS preflight
+## 28. Do not confuse `Expect: 100-continue` with CORS preflight
 
-Hai cơ chế đôi khi đều diễn ra “trước khi gửi request chính”, nhưng hoàn toàn khác:
+Both mechanisms sometimes happen "before sending the main payload," yet they are completely different:
 
-| Tiêu chí | HTTP Expect / 100 Continue | CORS preflight |
+| Criterion | HTTP Expect / 100 Continue | CORS preflight |
 |---|---|---|
-| Bên chủ động | HTTP client/stack gửi expectation trong **chính request** có body | Browser gửi **một OPTIONS request riêng** khi CORS cần |
-| Mục đích | Cơ hội tránh gửi request content khi server từ chối sớm | Kiểm tra chính sách cross-origin cho request định gửi |
-| Request body của exchange chính | Có thể tạm chờ trước body | Request chính chỉ đến sau preflight được chấp thuận |
-| Response sớm | `100 Continue` informational hoặc final status | OPTIONS response với CORS policy headers/status |
-| Có liên quan đến URL/method/headers? | Có, nhưng để kiểm tra request trước content | Có, nhằm kiểm tra quyền cross-origin của browser |
-| Browser JS tự đặt Expect? | Không theo Fetch thông thường | Browser tự quyết định preflight |
-| CORS preflight thành công thay authentication? | **Không** | **Không** |
+| Initiator | HTTP client/stack sends expectation inside **the same request** with body | Browser sends **a separate OPTIONS request** when CORS requires |
+| Purpose | Opportunity to avoid sending request content when server rejects early | Checks cross-origin policy for the intended request |
+| Main exchange request body | May pause briefly before body | Main request is only sent after preflight succeeds |
+| Early response | Informational `100 Continue` or final status | OPTIONS response with CORS policy headers/status |
+| Involves URL/method/headers? | Yes, to check request before content | Yes, to verify browser cross-origin permissions |
+| Can browser JS set Expect? | Not via standard Fetch | Browser decides preflight itself |
+| Does CORS preflight passing replace auth? | **No** | **No** |
 
-**Không gọi `100 Continue` là một OPTIONS preflight**. Trong H1, `100` là phản hồi trung gian của **chính POST/PUT đang được thực hiện**, không phải một request khác.
+**Never call `100 Continue` an OPTIONS preflight.** In H1, `100` is an interim response of **the exact POST/PUT currently underway**, not a separate request.
 
-## 29. `100 Continue` không phải TLS handshake hoặc TCP ACK
+## 29. `100 Continue` is not a TLS handshake or TCP ACK
 
-TLS handshake thiết lập kênh mã hóa, TCP ACK xác nhận việc truyền bytes ở tầng transport, còn `100 Continue` là **HTTP response mang semantics ứng dụng/giao thức HTTP**.
+The TLS handshake sets up the encrypted channel, TCP ACK acknowledges byte delivery at the transport layer, and `100 Continue` is an **HTTP response carrying HTTP application/protocol semantics**.
 
 ```text
-DNS / TCP (hoặc QUIC) / TLS
+DNS / TCP (or QUIC) / TLS
             ↓
-HTTP request headers có Expect
+HTTP request headers with Expect
             ↓
-HTTP 100 Continue hoặc final response
+HTTP 100 Continue or final response
             ↓
-HTTP request content (nếu tiếp tục)
+HTTP request content (if continuing)
             ↓
 HTTP final response / body
 ```
 
-HTTP/2/3 stream framing và TLS/QUIC vận hành bên dưới không biến `100 Continue` thành chứng nhận connection khỏe hay upload đã commit.
+HTTP/2/3 stream framing and underlying TLS/QUIC do not turn `100 Continue` into a certificate of a healthy connection or a committed upload.
 
-### “TCP đã nhận đủ packets” không chứng minh body hợp lệ
+### "TCP received all packets" does not prove a valid body
 
-Server vẫn phải kiểm tra HTTP Content-Length/chunked/stream end, content coding, file checksum và hợp đồng nghiệp vụ. Transport ACK chỉ là một loại tín hiệu cấp thấp, không phải final HTTP status hoặc xác nhận database.
+The server still must check HTTP Content-Length/chunked/stream end, content coding, file checksums, and business contracts. A transport ACK is a low-level signal, not a final HTTP status or database commit.
 
-## 30. 100 Continue và upload bất đồng bộ: không phải cùng một thiết kế
+## 30. 100 Continue and asynchronous upload: not the same design
 
-API có thể chọn **upload trực tiếp** hoặc **job/session API** tùy yêu cầu:
+An API may pick **direct upload** or a **job/session API** depending on requirements:
 
-### Upload trực tiếp với Expect
+### Direct upload with Expect
 
 ```text
 POST /v1/files (headers, Expect: 100-continue)
    ↓
-100 Continue → gửi body → final 201/4xx/5xx
+100 Continue → send body → final 201/4xx/5xx
 ```
 
-Tốt khi request có thể hoàn tất trong một HTTP exchange và server có kiểm tra headers đủ để từ chối sớm.
+Good when the request can finish in one HTTP exchange and header checks suffice for early rejection.
 
-### Tạo session, gửi từng phần, rồi commit
+### Create session, upload parts, then commit
 
 ```mermaid
 sequenceDiagram
@@ -1112,38 +1112,38 @@ sequenceDiagram
     participant S as Upload service
     C->>S: POST /v1/uploads (metadata)
     S-->>C: 201 Created + uploadSessionId
-    C->>S: PUT chunk 1 theo session
+    C->>S: PUT chunk 1 per session
     S-->>C: ACK chunk 1
-    C->>S: PUT chunk 2 theo session
+    C->>S: PUT chunk 2 per session
     S-->>C: ACK chunk 2
     C->>S: POST /v1/uploads/{id}/complete
-    S-->>C: 200/201 với result sau khi verify/commit
+    S-->>C: 200/201 with result after verify/commit
 ```
 
-Mỗi bước cần **API contract riêng**, có thể gồm offset, checksum và expiration. Phù hợp file rất lớn hoặc mạng không ổn định, nhưng **không tự được tạo ra bởi `Expect: 100-continue`**.
+Each step needs **its own API contract**, potentially including offsets, checksums, and expiration. Suits huge files or flaky networks, yet **is not automatically created by `Expect: 100-continue`**.
 
-### Dùng `202 Accepted` khi server cần xử lý lâu
+### Use `202 Accepted` when the server needs long processing
 
-Server có thể nhận xong upload, trả `202 Accepted` và cung cấp job resource để client kiểm tra tiến độ. `202` là **final HTTP response** của exchange nhận dữ liệu, không đồng nghĩa tác vụ xử lý nền đã hoàn thành. Không nhầm nó với `100 Continue`.
+The server can finish receiving an upload, return `202 Accepted`, and provide a job resource for the client to poll progress. `202` is the **final HTTP response** of the ingestion exchange, not proof background processing finished. Do not confuse it with `100 Continue`.
 
-| Cơ chế | Xác nhận gì? |
+| Mechanism | What does it confirm? |
 |---|---|
-| `100 Continue` | Cho thấy server/intermediary khuyến khích client tiếp tục **gửi request content** |
-| `201 Created` | Final HTTP outcome tạo resource, theo semantics |
-| `202 Accepted` | Request được chấp nhận để xử lý, xử lý có thể chưa xong |
-| Upload chunk ACK | Chỉ xác nhận chunk theo **giao thức ứng dụng**, không tự bảo đảm file đã commit |
-| Complete/commit API | Có thể đánh dấu business result sau khi verify theo contract |
+| `100 Continue` | Shows server/intermediary encourages client to proceed **sending request content** |
+| `201 Created` | Final HTTP outcome of resource creation, per semantics |
+| `202 Accepted` | Request accepted for processing; processing may still be unfinished |
+| Upload chunk ACK | Only confirms chunk under **application protocol**; does not guarantee file committed |
+| Complete/commit API | Marks business outcome after verifying per contract |
 
-## 31. Retry và idempotency: response lỗi không chứng minh server chưa ghi dữ liệu
+## 31. Retries and idempotency: a failed response does not prove the server didn't write data
 
-Một kịch bản:
+A scenario:
 
-1. Client gửi `Expect: 100-continue`.
-2. Server gửi `100`, nhận body đủ, commit file/database.
-3. Final `201` bị mất do connection reset.
-4. Client chỉ thấy `IOException` hoặc timeout.
+1. Client sends `Expect: 100-continue`.
+2. Server sends `100`, reads full body, commits file/database.
+3. Final `201` drops due to connection reset.
+4. Client sees only `IOException` or timeout.
 
-**Không thể suy “upload không thành công” chỉ vì final response không tới.** Nếu client retry POST tạo mới với ID khác, có thể tạo bản ghi/file trùng.
+**Never conclude "the upload failed" just because the final response failed to arrive.** If the client retries a creation POST with a different ID, it risks creating duplicate records/files.
 
 ```mermaid
 sequenceDiagram
@@ -1155,84 +1155,84 @@ sequenceDiagram
     C->>S: Body
     S->>DB: Commit object
     DB-->>S: Commit OK
-    S--xC: Final response bị ngắt
-    Note over C: Không biết outcome chắc chắn
-    C->>S: Lookup result / retry theo contract cùng key
-    Note over S: Chống duplicate nếu key được triển khai đúng
+    S--xC: Final response interrupted
+    Note over C: Uncertain of true outcome
+    C->>S: Lookup result / retry per contract with same key
+    Note over S: Prevent duplicates if key is properly implemented
 ```
 
-### Bảng chính sách retry
+### Retry policy table
 
-| Tình huống | Có thể retry? | Điều kiện |
+| Scenario | Safe to retry? | Conditions |
 |---|---|---|
-| GET/HEAD thất bại trước response | Thường có thể có giới hạn | Deadline, backoff, trạng thái resource |
-| PUT có semantics idempotent, server hỗ trợ | Có thể theo hợp đồng | Preconditions, checksum, version |
-| POST tạo đơn/file không có idempotency | **Không tự retry mù** | Có thể đã commit |
-| POST có idempotency key được server hỗ trợ | Có thể với **cùng key/payload theo contract** | Scope, TTL, concurrency và kết quả đã lưu |
-| Upload session/chunks | Có thể resume | Offset/ETag/part ID, dedup |
-| Server trả `413` chắc chắn do size | Thường không retry cùng body nguyên trạng | Cần giảm content/đổi hợp đồng |
-| Server trả `401` | Sau xác thực lại theo flow | Không lặp vô hạn token sai |
-| Server trả `417` | Có thể bỏ Expect nếu policy cho phép | Phải đánh giá side effects trước retry |
-| Network reset trước final | Outcome **không chắc chắn** | Lookup/idempotency cần được ưu tiên |
+| GET/HEAD fails before response | Usually yes, bounded | Deadline, backoff, resource state |
+| Idempotent-semantics PUT supported by server | Yes per contract | Preconditions, checksum, version |
+| POST creating order/file without idempotency | **Never retry blindly** | May already have committed |
+| POST with server-supported idempotency key | Yes with **same key/payload per contract** | Scope, TTL, concurrency, and stored outcome |
+| Upload session/chunks | Can resume | Offset/ETag/part ID, dedup |
+| Server returned `413` definitely due to size | Usually do not retry identical body | Must reduce content or switch contract |
+| Server returned `401` | After re-authenticating per flow | Never loop endlessly on bad tokens |
+| Server returned `417` | May drop Expect if policy allows | Evaluate side effects before retrying |
+| Network reset before final | Outcome **uncertain** | Prioritize lookup/idempotency |
 
-### Idempotency key không tự là một bảo đảm
+### An idempotency key is not an automatic guarantee
 
-Tự thêm:
+Simply adding:
 
 ```http
 Idempotency-Key: K-42
 ```
 
-... không có tác dụng nếu server **không nhận diện và quản lý key**. Hợp đồng cần quy định key uniqueness, thời hạn, request equivalence, replay result và xử lý concurrent calls. `Expect: 100-continue` không giải quyết những phần này.
+... has no effect if the server **does not recognize and track keys**. Contracts must define key uniqueness, expiration, request equivalence, response replay, and concurrent call handling. `Expect: 100-continue` solves none of those.
 
-## 32. Server từ chối trong lúc body đang được gửi: trạng thái có thể phức tạp
+## 32. Server rejects while body is mid-transfer: states can be complex
 
-Server có thể nhận một phần body rồi mới biết phải dừng, ví dụ:
+A server may read part of a body before realizing it must stop, e.g.:
 
-- Số bytes thực vượt quota dù khai CL hợp lệ hoặc dùng streaming/chunked.
-- Gzip decompression ratio quá lớn.
-- File signature sai dù `Content-Type` khai hợp lệ.
-- JSON parser phát hiện lỗi sớm.
-- Database/storage đã đầy hoặc service đang bảo trì.
+- Actual bytes exceed quota despite valid declared CL or streaming/chunked.
+- Gzip decompression ratio too high.
+- Invalid file signature despite valid declared `Content-Type`.
+- JSON parser hits an early syntax error.
+- Database/storage is full or service entered maintenance.
 
-Khi đó server có thể phát **final error response** trước khi client gửi hết body. Tuy nhiên:
+The server can then emit a **final error response** before the client finishes sending the body. However:
 
-1. Một số HTTP clients **không đọc response ngay trong lúc đang upload**, nên final có thể được nhìn thấy muộn.
-2. Client có thể đã đẩy bytes vào TLS/socket buffer.
-3. Server/gateway cần hủy request body hoặc đọc/loại bỏ an toàn để không phá connection state.
-4. Nếu đã tạo partial file/DB state, cần rollback/staging/quarantine.
-5. Một HTTP final status **không nói** số bytes body phía client đã gửi, bên nào đã nhận, hay transaction thực sự commit ở thời điểm nào.
+1. Some HTTP clients **do not read responses concurrently while uploading**, so the final response may be noticed late.
+2. The client may already have pushed bytes into TLS/socket buffers.
+3. The server/gateway must cancel the request body or safely drain/discard to avoid corrupting connection state.
+4. If partial file/DB state was created, rollback/staging/quarantine is needed.
+5. An HTTP final status **does not tell** how many body bytes the client sent, which hop received them, or when transactions committed.
 
-### Không gửi final status thứ hai
+### Never send a second final status
 
-Nếu server đã gửi final `413` thì không được gửi một final `500` khác cho cùng exchange như thể có hai kết quả HTTP. Nếu xảy ra lỗi socket sau khi phát final, log chúng như sự kiện hậu quả/connection handling, không thay status lịch sử.
+If the server already sent final `413`, it must not send another final `500` on the same exchange as if there were two HTTP outcomes. If socket errors occur after emitting final, log them as post-final/connection-handling events rather than overwriting historical status.
 
-## 33. Bài toán kiểm tra headers trước body: có gì thật sự tin được?
+## 33. The pre-body header check problem: what can actually be trusted?
 
-Một số thông tin có trong initial headers giúp server ra quyết định sớm, nhưng **header do client khai không phải bằng chứng tuyệt đối**.
+Information in initial headers helps servers decide early, yet **client-declared headers are never absolute proof**.
 
-| Header/thông tin | Dùng được cho early decision | Phải kiểm tra tiếp |
+| Header/info | Usable for early decision | Must still check afterward |
 |---|---|---|
-| `Content-Length` | Từ chối nếu declared length vượt quota | Actual bytes, framing, giới hạn thật |
-| `Content-Type` | Từ chối loại không được phép | Magic bytes/file signature/schema |
-| `Content-Encoding` | Từ chối coding không hỗ trợ | Decoding thành công/decoded limits |
-| `Authorization` | Xác thực và authorization sớm | Quyền trên resource và business rules |
-| `Host`/authority/route | Chọn vhost và endpoint | Không tin arbitrary routing/Host từ client không chuẩn |
-| `If-Match`/ETag | Kiểm tra precondition nếu có dữ liệu hiện tại | Race/concurrency/version handling |
-| Declared file metadata | Chọn upload plan, quota | Actual file digest, content consistency |
-| `Expect` | Quyết định gửi interim hoặc final | Không bảo đảm mọi body bytes sẽ hợp lệ |
+| `Content-Length` | Reject if declared length exceeds quota | Actual bytes, framing, true bounds |
+| `Content-Type` | Reject disallowed types | Magic bytes/file signature/schema |
+| `Content-Encoding` | Reject unsupported codings | Successful decoding / decoded limits |
+| `Authorization` | Early authentication and authorization | Resource permissions and business rules |
+| `Host`/authority/route | Select vhost and endpoint | Never trust arbitrary malformed routing/Host from clients |
+| `If-Match`/ETag | Check precondition against existing data | Races/concurrency/version handling |
+| Declared file metadata | Choose upload plan, quota | Actual file digest, content consistency |
+| `Expect` | Decide whether to send interim or final | Never guarantees body bytes will be valid |
 
-### Cảnh giác Content-Length không có
+### Watch out for absent Content-Length
 
-H1 request có thể dùng `Transfer-Encoding: chunked` khi không biết trước tổng byte length. HTTP/2/3 còn có DATA/stream end. **Không có CL không đồng nghĩa “body size = vô hạn nhưng tin được”.** Server cần giới hạn **actual bytes** trong lúc đọc, kết thúc framing hợp lệ và trả status thích hợp khi vượt chính sách.
+An H1 request can use `Transfer-Encoding: chunked` when total byte length is unknown upfront. HTTP/2/3 have DATA/stream end. **Absent CL does not mean "body size = infinite yet trusted."** Servers must limit **actual bytes** while reading, terminate framing validly, and return an appropriate status when policy limits are exceeded.
 
-### Cảnh giác Content-Length bằng 0
+### Watch out for Content-Length equal to 0
 
-Request không có content không nên gửi `Expect: 100-continue`. Server không được phát `100` cho request không có content; nếu API yêu cầu body mà không có, có thể trả final validation error ngay.
+Requests with no content should not send `Expect: 100-continue`. Servers must not emit `100` for contentless requests; if the API requires a body and receives none, it can return a final validation error right away.
 
-## 34. Log và metric đủ để chẩn đoán Expect trên nhiều hops
+## 34. Logs and metrics sufficient to diagnose Expect across multiple hops
 
-Một trace hữu ích cần biết:
+A useful trace captures:
 
 ```text
 request_id
@@ -1249,407 +1249,407 @@ origin_transaction_state
 client_cancelled / timeout_class
 ```
 
-### Bảng nguyên nhân từ telemetry
+### Cause table from telemetry
 
-| Quan sát | Cách suy luận có cơ sở |
+| Observation | Well-founded inference |
 |---|---|
-| Client nhận `413` trước body, upload bytes gần 0 | Early reject đạt mục tiêu |
-| Origin thấy 0 bytes nhưng edge nhận toàn body | Edge buffer/forward policy đáng xem |
-| Client chờ `100` rồi timeout, origin không thấy Expect | Kiểm tra proxy/header forwarding/config |
-| Client thấy `100` và final `422` | Server cho phép gửi content, sau đó từ chối nghiệp vụ |
-| Server log `201`, client timeout | Kiểm tra final response path và idempotent retry |
-| Client thấy reset khi server gửi 401 sớm | Có thể connection close/race khi body đang gửi |
-| H2 stream reset, H1 origin gửi final | Xem translation/cancellation ở gateway |
-| Nhiều retry cùng một POST | Kiểm tra idempotency và duplicate effects |
+| Client receives `413` before body; upload bytes near 0 | Early rejection achieved its goal |
+| Origin sees 0 bytes yet edge received whole body | Edge buffering/forwarding policy worth checking |
+| Client waits for `100` and times out; origin saw no Expect | Check proxy/header forwarding/config |
+| Client sees `100` and final `422` | Server permitted sending content, then business validation rejected |
+| Server logs `201`, client times out | Check final response path and idempotent retries |
+| Client sees reset when server sends early 401 | Likely connection close/race while body was being sent |
+| H2 stream resets, H1 origin sent final | Inspect gateway translation/cancellation |
+| Multiple retries of the same POST | Audit idempotency and duplicate side effects |
 
-**Không log tokens, cookies, body riêng tư hoặc file raw** chỉ để chứng minh Expect hoạt động. Sử dụng correlation ID, thời điểm, byte count và trạng thái đã tổng hợp. Định nghĩa metric rõ “bytes client đã cố gửi” khác “bytes origin thật sự nhận”.
+**Never log tokens, cookies, private bodies, or raw files** just to prove Expect works. Use correlation IDs, timestamps, byte counts, and aggregated states. Define metrics clearly so "bytes client attempted to send" is distinct from "bytes origin actually received."
 
-## 35. Bảo mật: request smuggling, resource exhaustion và Expect
+## 35. Security: request smuggling, resource exhaustion, and Expect
 
-### 35.1. Không nới lỏng HTTP framing vì có Expect
+### 35.1. Do not relax HTTP framing because of Expect
 
-Một HTTP/1.1 message có **CL và TE mâu thuẫn** hoặc duplicated length fields không hợp lệ cần được xử lý an toàn; `Expect: 100-continue` không hợp thức hóa message. Nếu proxy và origin dùng khác quy tắc framing, có rủi ro request desynchronization.
+An HTTP/1.1 message with **conflicting CL and TE** or invalid duplicate length fields must be handled safely; `Expect: 100-continue` does not legitimize the message. If proxy and origin apply different framing rules, request desynchronization risks arise.
 
-### 35.2. Giới hạn trước và sau body
+### 35.2. Limits before and after body
 
-Thực thi:
+Enforce:
 
-- Header size/count và request-line size limits.
-- Idle/overall timeouts và connection quotas.
+- Header size/count and request-line size limits.
+- Idle/overall timeouts and connection quotas.
 - Encoded/decoded body limits.
-- Streaming parser/file size, decompression ratio, record count.
-- Rate limits theo user/IP/route khi phù hợp.
-- Early reject với 401/403/413/415/417 theo đúng semantics.
+- Streaming parser/file size, decompression ratio, record counts.
+- Rate limits per user/IP/route where appropriate.
+- Early rejection with 401/403/413/415/417 per semantics.
 
-### 35.3. Không để chờ `100` thành tài nguyên bị giữ vô hạn
+### 35.3. Never turn waiting for `100` into indefinitely held resources
 
-Client chờ vô hạn và server giữ socket/worker chờ body có thể tạo deadlock hoặc resource exhaustion. Dùng timeout ở hai phía, bounded queues, connection limits và cancellation.
+A client waiting forever while a server holds sockets/workers waiting for the body can cause deadlocks or resource exhaustion. Enforce timeouts on both sides, bounded queues, connection limits, and cancellation.
 
-### 35.4. Không phụ thuộc body để kiểm tra quyền truy cập nếu có thể kiểm tra sớm
+### 35.4. Do not depend on the body to check access rights when checkable early
 
-Nếu token/ACL đã rõ từ headers, hãy xác thực trước khi cho phép upload lớn. Tuy vậy, **không** tin các header size/content-type như bằng chứng đủ an toàn cho payload.
+If token/ACL is already clear from headers, authenticate/authorize before permitting a large upload. Still, **never** trust size/content-type headers as sufficient safety proof for the payload.
 
-### 35.5. Không tin 100 là chứng nhận source
+### 35.5. Never trust 100 as source certification
 
-Một 100 informational response có thể được tạo bởi intermediary; authenticity và trust vẫn đến từ cơ chế kết nối, xác thực và hợp đồng nghiệp vụ. **Không dùng 100 để bỏ qua các bước kiểm tra bảo mật hoặc cam kết giao dịch.**
+A 100 informational response can be generated by an intermediary; authenticity and trust still derive from transport security, authentication, and business contracts. **Never use 100 to skip security checks or commit transactions.**
 
-## 36. Khi nào không nên thiết kế upload phụ thuộc hoàn toàn vào Expect?
+## 36. When shouldn't upload design depend entirely on Expect?
 
-| Ràng buộc sản phẩm | Hướng kiến trúc phù hợp hơn hoặc bổ sung |
+| Product constraint | Better or complementary architectural direction |
 |---|---|
-| Browser JS phải kiểm soát pre-upload negotiation | API tạo upload session/metadata endpoint |
-| File cực lớn cần resume qua mạng chập chờn | Multipart/chunked application upload có offset/checksum |
-| Quá trình xử lý file mất nhiều phút | `202 Accepted` + job resource và trạng thái riêng |
-| Cần toàn bộ file trước khi ghi DB | Staging + checksum + commit cuối |
-| CDN/proxy không hỗ trợ Expect ổn định | Đổi cấu hình gateway, upload session hoặc direct upload URL |
-| Muốn từ chối theo nội dung thực tế thay vì header | Stream bounded, validate sớm, hủy an toàn; Expect chỉ giúp một phần |
-| POST không thể retry an toàn | Idempotency contract/status lookup |
-| Mobile uplink chậm và tỷ lệ từ chối cao | Thử Expect nếu HTTP client và hạ tầng hỗ trợ, đo bytes tiết kiệm |
+| Browser JS must control pre-upload negotiation | Upload-session creation / metadata API endpoint |
+| Huge files needing resume over flaky links | Multipart/chunked application upload with offsets/checksums |
+| File processing takes minutes | `202 Accepted` + job resource and dedicated status |
+| Need whole file before DB writes | Staging + checksum + final commit |
+| CDN/proxy lacks stable Expect support | Adjust gateway config, use upload sessions, or direct upload URLs |
+| Want to reject based on actual content rather than headers | Bounded streaming, early validation, safe cancel; Expect helps only partially |
+| POST cannot safely be retried | Idempotency contract / status lookup |
+| Slow mobile uplink and high rejection rate | Try Expect if HTTP client and infra support it; measure bytes saved |
 
-**Quyết định thiết kế:** dùng Expect như **một tối ưu hóa của HTTP exchange**, không như thay thế cho API upload workflow, rate limiting, authorization hoặc transaction semantics.
+**Design decision:** treat Expect as **an optimization of the HTTP exchange**, not a substitute for upload API workflows, rate limiting, authorization, or transaction semantics.
 
-## 37. Quy trình chẩn đoán khi upload bị treo hoặc bị từ chối
+## 37. Diagnostic workflow when uploads hang or get rejected
 
-Một câu báo lỗi “upload chưa gửi được body” có thể do client đang đợi `100`, server chờ body, proxy buffer, connection reset, authentication fail hoặc thậm chí bug publisher stream.
+A bug report saying "upload couldn't send body" may stem from the client waiting for `100`, the server waiting for body, proxy buffering, connection resets, auth failures, or even a publisher stream bug.
 
 ```mermaid
 flowchart TD
-    A["Client báo upload chậm, treo, reset hoặc nhận lỗi"] --> B["Xác định HTTP version và hop đang quan sát"]
-    B --> C{"Request có content và Expect?"}
-    C -- "Không" --> D["Xem flow upload thường: CL/chunked/DATA, network, body source"]
-    C -- "Có" --> E["Đã gửi initial headers hợp lệ chưa?"]
-    E -- "Chưa" --> F["Kiểm tra DNS/TCP/TLS, request builder, header validation"]
-    E -- "Rồi" --> G{"Client nhận phản hồi nào trước?"}
-    G -- "100 Continue" --> H["Bắt đầu gửi body, kiểm tra bytes/stream completion"]
-    G -- "Final 401/403/413/415/417..." --> I["Dừng hoặc không gửi body; xử lý final và connection"]
-    G -- "Hết thời gian chờ Expect" --> J["Client policy có gửi body sau timeout?"]
-    G -- "Socket/stream error" --> K["Tách lỗi transport và trạng thái commit chưa rõ"]
-    H --> L{"Body đủ và final nhận được?"}
-    L -- "Không" --> K
-    L -- "Có" --> M["Xác minh final HTTP status và business outcome"]
-    J --> N["Kiểm tra server/proxy có nhận bytes, bị buffer hay early reject"]
+    A["Client reports slow, hung, reset, or errored upload"] --> B["Identify HTTP version and observed hop"]
+    B --> C{"Does request have content and Expect?"}
+    C -- "No" --> D["Inspect ordinary upload flow: CL/chunked/DATA, network, body source"]
+    C -- "Yes" --> E["Were valid initial headers sent?"]
+    E -- "No" --> F["Check DNS/TCP/TLS, request builder, header validation"]
+    E -- "Yes" --> G{"Which response did client receive first?"}
+    G -- "100 Continue" --> H["Start sending body; check bytes/stream completion"]
+    G -- "Final 401/403/413/415/417..." --> I["Stop or skip body; handle final and connection"]
+    G -- "Expect wait timer expired" --> J["Does client policy send body after timeout?"]
+    G -- "Socket/stream error" --> K["Separate transport error from uncertain commit state"]
+    H --> L{"Full body and final received?"}
+    L -- "No" --> K
+    L -- "Yes" --> M["Verify final HTTP status and business outcome"]
+    J --> N["Check whether server/proxy received bytes, buffered, or rejected early"]
     N --> L
 ```
 
-### Bước 1 — Ghi lại initial request và target
+### Step 1 — Record initial request and target
 
-Method có body? URL đúng? `Host`/authority, `Content-Length` hoặc H1 chunked phù hợp? Có `Expect: 100-continue` thật trên wire ở **đúng hop** hay chỉ là cấu hình trong application object?
+Does the method have a body? Is the URL right? Are `Host`/authority, `Content-Length`, or H1 chunked valid? Is `Expect: 100-continue` actually on the wire at the **exact hop** rather than just configured in an application object?
 
-### Bước 2 — Tìm informational/final response
+### Step 2 — Look for informational/final responses
 
-Lỗi thường gặp là chỉ log final HTTP status mà không ghi mốc `100`. Nếu cần nghiên cứu handshake, dùng network tracing/diagnostic HTTP stack phù hợp và dữ liệu giả.
+A common mistake is logging only final HTTP status without recording the `100` timestamp. When studying the handshake, use appropriate HTTP stack diagnostic tracing with dummy data.
 
-### Bước 3 — Kiểm tra timestamp
+### Step 3 — Inspect timestamps
 
-Đo lúc headers được gửi, lúc `100`/final tới, lúc body bắt đầu, lúc body end và lúc final completion. Chỉ từ tổng thời gian request **không suy được** đang bị kẹt ở bước Expect hay backend xử lý.
+Measure when headers were sent, when `100`/final arrived, when body began, when body ended, and when final completed. From total request duration alone, **you cannot tell** whether it stalled at the Expect phase or in backend processing.
 
-### Bước 4 — Kiểm tra bytes ở từng hop
+### Step 4 — Inspect bytes per hop
 
-Nếu client đã gửi 10 MB nhưng origin nhận 0, hãy xem gateway/proxy buffering. Nếu origin trả `413` trước body nhưng client vẫn gửi 50 MB, xem client wait timeout, early final forwarding và network race.
+If the client sent 10 MB while the origin saw 0, examine gateway/proxy buffering. If the origin returned `413` before the body yet the client still sent 50 MB, inspect client wait timeout, early final forwarding, and network races.
 
-### Bước 5 — Kiểm tra trạng thái nghiệp vụ độc lập
+### Step 5 — Check business state independently
 
-Final response mất không có nghĩa POST chưa commit. Đối với file/đơn hàng, dùng idempotency key hoặc status lookup theo hợp đồng.
+A lost final response does not mean a POST failed to commit. For files/orders, use idempotency keys or status lookups per contract.
 
-### Bước 6 — Chốt remediation
+### Step 6 — Finalize remediation
 
-Có thể cần thay timeout, bật early auth tại gateway, sửa forwarding 1xx, cấu hình body buffering, dùng streaming publisher, hoặc đổi sang upload session. **Không sửa bằng cách vô hiệu hóa mọi kiểm tra size/auth.**
+You may need to tune timeouts, enable early auth at the gateway, fix 1xx forwarding, adjust body buffering, switch to a streaming publisher, or move to upload sessions. **Never "fix" by disabling size/auth checks.**
 
-## 38. Ma trận kiểm thử của `Expect: 100-continue`
+## 38. Test matrix for `Expect: 100-continue`
 
-Các tình huống nên thử ở **localhost hoặc môi trường được phép**, có log theo request ID và timeout hữu hạn. Không cần gửi payload malformed vào dịch vụ bên ngoài.
+Run scenarios on **localhost or authorized environments** with per-request-ID logging and finite timeouts. Never send malformed payloads to external services.
 
-| ID | Tình huống | Kết quả cần khẳng định |
+| ID | Scenario | Assertions to verify |
 |---|---|---|
-| T01 | POST có CL>0, Expect hợp lệ, server gửi 100 | Body bắt đầu/tiếp tục, final response còn phải tới |
-| T02 | Server trả 200/201 sau khi nhận đủ body | Final status và business outcome được tách khỏi interim |
-| T03 | Server trả 401 trước 100/body | Client có thể tránh upload; final response được xử lý |
-| T04 | Server trả 413 dựa CL | Nếu chờ đúng, giảm bytes gửi; không tự retry y nguyên |
-| T05 | Server trả 403 dựa quyền user | Không dùng 417 thay cho policy error |
-| T06 | Server trả 415 từ Content-Type/Encoding | Body không cần gửi để biết media type/coding không hỗ trợ |
-| T07 | Server trả 417 cho expectation không hỗ trợ | Không hiểu thành size/auth failure |
-| T08 | Server gửi 100 rồi final 422 | Cho phép gửi ≠ chấp nhận nội dung |
-| T09 | Server không gửi 100, không final kịp | Client không chờ vô hạn; policy/timeouts rõ |
-| T10 | Client hết expect wait, bắt đầu gửi body | Server vẫn xử lý body đúng framing |
-| T11 | Client hủy trong lúc chờ 100 | Cleanup stream/connection, ghi intentional cancellation |
-| T12 | Client đã gửi một phần body khi server gửi final | Handle race, không giả định 0 bytes uploaded |
-| T13 | H1 early reject rồi keep-alive connection | Phải drain/discard an toàn hoặc close; không parse lệch |
-| T14 | H1 request CL lớn hơn bytes thực gửi | Request incomplete, 100 không hợp thức hóa |
-| T15 | H1 request chunked có Expect | Nếu support, body kết thúc bằng last chunk đúng |
-| T16 | H1 request gửi đồng thời CL và TE | Reject/handle malformed, không để Expect làm bypass |
-| T17 | Không có request content nhưng đặt Expect | Client không tạo, server không gửi 100 |
-| T18 | H2 request HEADERS có Expect, nhận 100 HEADERS | Không có H1 chunk-size, final response tiếp tục |
-| T19 | H2 server trả final sớm rồi request stream bị hủy | Xử lý cancellation/flow control hợp lệ |
-| T20 | H3 informational response và final response | H3 HEADERS/QUIC stream, không dùng chunked |
-| T21 | Gateway forward/tạo 100, origin chưa thấy request | Ghi đúng hop phát informational |
-| T22 | Proxy buffer toàn body trước origin | Đo bytes từng hop, không tuyên bố tiết kiệm end-to-end |
-| T23 | Content-Encoding gzip và decoded size vượt giới hạn | Early CL check không thay decoded limit |
-| T24 | POST đã commit nhưng final response bị reset | Status lookup/idempotency, không tự tạo duplicate |
-| T25 | Browser Fetch cố set Expect | Không trông chờ JavaScript điều khiển forbidden header |
-| T26 | CORS preflight OPTIONS xảy ra | Không nhầm CORS với interim 100 cùng POST |
-| T27 | Curl có `--expect100-timeout` | Tách thời gian chờ 100 khỏi overall timeout |
-| T28 | Body publisher không replay được khi retry | Không replay mù; xác minh source/scope/idempotency |
-| T29 | Gateway gửi 504 vì upstream timeout | Chỉ gọi 504 nếu gateway tạo HTTP response đó |
-| T30 | Client nhận network error không có status | Không tự gán 400/500/504 nếu chưa có HTTP response |
-| T31 | `202 Accepted` sau upload | Job còn chạy; không nhầm với 100 |
-| T32 | Request có CL=0 và Expect | Không có body cần tiếp tục; xử lý policy đúng |
+| T01 | POST with CL>0, valid Expect, server sends 100 | Body starts/continues; final response must still arrive |
+| T02 | Server returns 200/201 after reading full body | Final status and business outcome separated from interim |
+| T03 | Server returns 401 before 100/body | Client can skip upload; final response handled |
+| T04 | Server returns 413 based on CL | When waiting properly, reduces sent bytes; does not auto-retry verbatim |
+| T05 | Server returns 403 based on user permissions | Does not substitute 417 for policy error |
+| T06 | Server returns 415 from Content-Type/Encoding | Body need not be sent to learn media type/coding unsupported |
+| T07 | Server returns 417 for unsupported expectation | Not misinterpreted as size/auth failure |
+| T08 | Server sends 100 then final 422 | Permission to send ≠ content accepted |
+| T09 | Server sends neither 100 nor final in time | Client does not wait forever; explicit policy/timeouts |
+| T10 | Client's expect wait expires, begins sending body | Server still processes body per proper framing |
+| T11 | Client cancels while waiting for 100 | Cleans up stream/connection; records intentional cancellation |
+| T12 | Client already sent partial body when server sends final | Handles race; never assumes 0 bytes uploaded |
+| T13 | H1 early reject followed by keep-alive connection | Safely drains/discards or closes; no misaligned parsing |
+| T14 | H1 request CL larger than actual sent bytes | Incomplete request; 100 does not validate it |
+| T15 | H1 chunked request with Expect | If supported, body ends with valid last chunk |
+| T16 | H1 request sending both CL and TE | Reject/handle malformed; never let Expect bypass |
+| T17 | No request content yet Expect set | Client does not emit; server does not emit 100 |
+| T18 | H2 request HEADERS with Expect, gets 100 HEADERS | No H1 chunk-sizes; final response continues |
+| T19 | H2 server returns final early then request stream canceled | Handles cancellation/flow control validly |
+| T20 | H3 informational response and final response | H3 HEADERS/QUIC stream; no chunked |
+| T21 | Gateway forwards/synthesizes 100, origin hasn't seen request | Records exact hop emitting informational |
+| T22 | Proxy buffers entire body before origin | Measures bytes per hop; does not claim end-to-end savings |
+| T23 | `Content-Encoding: gzip` and decoded size exceeds limit | Early CL check does not replace decoded limit |
+| T24 | POST commits yet final response resets | Status lookup/idempotency; no duplicates created |
+| T25 | Browser Fetch tries to set Expect | Does not expect JavaScript to control forbidden header |
+| T26 | CORS preflight OPTIONS occurs | Does not confuse CORS with interim 100 of POST |
+| T27 | Curl with `--expect100-timeout` | Separates 100 wait time from overall timeout |
+| T28 | Body publisher cannot replay on retry | No blind replay; verifies source/scope/idempotency |
+| T29 | Gateway sends 504 on upstream timeout | Called 504 only if gateway actually emitted that HTTP response |
+| T30 | Client sees network error without status | Never invents 400/500/504 without an HTTP response |
+| T31 | `202 Accepted` after upload | Job still running; not confused with 100 |
+| T32 | Request has CL=0 and Expect | No body to continue; handles policy properly |
 
-### Những assertion vượt ra ngoài `status == 200`
+### Assertions beyond `status == 200`
 
-1. Đối với T01, xác minh **interim `100` rồi đến final**, không dừng ở informational status.
-2. Đối với T03/T04, so **bytes đã gửi trước final** ở chính hop được đo, không suy từ client library.
-3. Đối với T08, final 422 làm operation thất bại dù đã có 100.
-4. Đối với T09/T10, có timeout hữu hạn, không deadlock.
-5. Đối với T13, connection hỏng/unread body không được reuse như sạch.
-6. Đối với T24, không xuất hiện business object trùng sau retry.
-7. Đối với T26, chỉ đếm OPTIONS preflight khi browser thật sự gửi, không gọi 100 là OPTIONS.
+1. For T01, verify **interim `100` followed by final**, without stopping at the informational status.
+2. For T03/T04, compare **bytes sent before final** on the exact measured hop rather than inferring from client libraries.
+3. For T08, final 422 fails the operation despite `100`.
+4. For T09/T10, finite timeouts prevent deadlocks.
+5. For T13, broken connections / unread bodies are not reused as clean.
+6. For T24, no duplicate business objects appear after retry.
+7. For T26, count OPTIONS preflight only when actually sent by the browser; never call 100 an OPTIONS request.
 
-## 39. Những hiểu lầm thường gặp
+## 39. Common misconceptions
 
-| Nhận định sai | Vì sao sai | Cách hiểu đúng |
+| Mistaken statement | Why it is wrong | Correct understanding |
 |---|---|---|
-| “100 Continue là HTTP success cuối.” | Nó là `1xx` informational | Phải đợi final response |
-| “100 nghĩa file hợp lệ.” | Body chưa được nhận/validate đủ | Kiểm tra body và nghiệp vụ sau đó |
-| “Client gửi một request thứ hai sau 100.” | Vẫn là cùng HTTP exchange | Chỉ tiếp tục request body |
-| “Có Expect thì server bắt buộc gửi 100.” | Có thể gửi final sớm | Ưu tiên final khi đã biết từ chối |
-| “Client phải chờ 100 vô hạn.” | Có thể deadlock | Dùng khoảng chờ hữu hạn/deadline |
-| “Không nhận 100 là server chắc đã từ chối.” | Client có thể timeout rồi gửi body | Phân biệt 100, final và im lặng |
-| “Expect bảo đảm gửi 0 bytes khi bị từ chối.” | Có race, buffering và hop khác nhau | Chỉ là cơ hội giảm bytes |
-| “H1 chunked và Expect là một.” | Chunked là framing, Expect là phase phối hợp | Hai cơ chế độc lập |
-| “Content-Length có thể bỏ qua sau 100.” | CL tiếp tục xác định body length H1 | Thiếu bytes vẫn incomplete |
-| “Gửi đồng thời CL/TE sẽ an toàn nếu có Expect.” | Framing mâu thuẫn vẫn nguy hiểm | Tuân thủ HTTP parser chuẩn |
-| “100 nghĩa user đã được authorization.” | 100 không phải chứng nhận auth | Server phải kiểm tra quyền hợp lệ |
-| “401/413 phải được gửi sau body.” | Nhiều quyết định dựa headers | Có thể final sớm |
-| “Mọi từ chối sớm đều là 417.” | Mỗi status có semantics riêng | Chọn 401/403/413/415/417 theo nguyên nhân |
-| “417 nghĩa payload quá lớn.” | 417 là expectation failure | Quá lớn dùng 413 theo tình huống |
-| “100 và 103 Early Hints giống nhau.” | 103 chủ yếu hint metadata | Không dùng 103 thay 100 |
-| “100 Continue là CORS preflight.” | CORS dùng OPTIONS request riêng | Không lẫn hai cơ chế |
-| “TCP ACK xác nhận server nhận body business.” | ACK chỉ xác nhận bytes tầng TCP | HTTP/DB status độc lập |
-| “Browser JS đặt `Expect` trực tiếp qua fetch được.” | Expect là forbidden request header | Dùng API session/metadata khi cần |
-| “H2/H3 phải gửi H1 chunk-size 0.” | Có DATA/stream framing riêng | Không copy chunked H1 |
-| “Proxy chỉ chuyển tiếp 100, không thể ảnh hưởng.” | Intermediary có policy/behavior riêng | Kiểm tra từng hop |
-| “Server early reject có thể reuse H1 socket ngay.” | Unread body làm desynchronization | Drain/discard hoặc close an toàn |
-| “Nếu response POST mất thì server chưa commit.” | Có thể commit rồi response fail | Idempotency/status lookup |
-| “Expect tự hỗ trợ resumable upload.” | Nó không định nghĩa offset/parts | Dùng upload session/Range protocol riêng |
-| “Có CL nhỏ tức decoded gzip body an toàn.” | Compression ratio có thể lớn | Giới hạn encoded và decoded bytes |
-| “Dùng Expect luôn tăng tốc.” | Có thể thêm một RTT/chờ | Benchmark theo traffic và topology |
-| “Có final 201 thì việc xử lý nền chắc xong.” | 201/202/contract khác nhau | Kiểm tra job/business state |
+| "100 Continue is final HTTP success." | It is `1xx` informational | Must wait for final response |
+| "100 means the file is valid." | Body hasn't been received/validated fully yet | Validate body and business logic afterward |
+| "Client sends a second request after 100." | Still the same HTTP exchange | Only continues the request body |
+| "With Expect, server must send 100." | Can send final early | Prefer final once rejection is known |
+| "Client must wait for 100 forever." | Risks deadlock | Use bounded wait window / deadline |
+| "Not receiving 100 means server definitely rejected." | Client may time out and send body | Distinguish 100, final, and silence |
+| "Expect guarantees 0 bytes sent when rejected." | Races, buffering, and hop differences exist | Only an opportunity to save bytes |
+| "H1 chunked and Expect are the same." | Chunked is framing; Expect is a coordination phase | Two independent mechanisms |
+| "Content-Length can be ignored after 100." | CL still dictates H1 body length | Missing bytes remain incomplete |
+| "Sending both CL/TE is safe with Expect." | Conflicting framing stays dangerous | Follow standard HTTP parsers |
+| "100 means user is authorized." | 100 is not auth certification | Server must enforce valid permissions |
+| "401/413 must wait until after the body." | Many decisions depend on headers | Can emit final early |
+| "Every early rejection is 417." | Each status has distinct semantics | Pick 401/403/413/415/417 per cause |
+| "417 means payload too large." | 417 is expectation failure | Too large uses 413 where applicable |
+| "100 and 103 Early Hints are identical." | 103 mainly gives metadata hints | Never substitute 103 for 100 |
+| "100 Continue is CORS preflight." | CORS uses a separate OPTIONS request | Never conflate the two |
+| "TCP ACK confirms server received business body." | ACK only confirms TCP-layer bytes | HTTP/DB status is independent |
+| "Browser JS can set `Expect` directly via fetch." | Expect is a forbidden request header | Use session/metadata APIs when needed |
+| "H2/H3 must send H1 chunk-size 0." | They have their own DATA/stream framing | Never copy H1 chunked |
+| "Proxies merely forward 100 and cannot interfere." | Intermediaries have their own policies/behavior | Inspect each hop |
+| "Server early reject can reuse H1 socket immediately." | Unread body causes desynchronization | Drain/discard or close safely |
+| "If POST response is lost, server didn't commit." | May commit before response failed | Idempotency/status lookup |
+| "Expect natively supports resumable uploads." | It defines no offsets/parts | Use dedicated upload session/Range protocol |
+| "Small CL means decoded gzip body is safe." | Compression ratio can be huge | Bound both encoded and decoded bytes |
+| "Using Expect always speeds things up." | Can add an RTT/wait | Benchmark for traffic and topology |
+| "Final 201 means background job must be done." | 201/202/contracts differ | Check job/business state |
 
-## 40. Bài tập tự kiểm tra và đáp án gợi ý
+## 40. Self-check exercises and suggested answers
 
-### Bài 1 — Vai trò cơ bản
+### Exercise 1 — basic role
 
-Client gửi `Expect: 100-continue`. Điều client mong muốn trước body là gì?
+A client sends `Expect: 100-continue`. What does the client hope to receive before sending the body?
 
-**Đáp án:** Có cơ hội nhận `100 Continue` để bắt đầu gửi body hoặc final response từ chối sớm. Expect không thay framing, auth hoặc final HTTP response.
+**Answer:** A chance to receive `100 Continue` to start sending the body, or an early-rejection final response. Expect does not replace framing, auth, or the final HTTP response.
 
-### Bài 2 — Có `100` rồi đã upload thành công chưa?
+### Exercise 2 — does `100` mean the upload succeeded?
 
-Server gửi `HTTP/1.1 100 Continue` rồi client gửi file. Có thể ghi nhận file đã được lưu vĩnh viễn ngay không?
+Server sends `HTTP/1.1 100 Continue` and the client sends the file. Can the file immediately be recorded as permanently saved?
 
-**Đáp án:** Không. Còn cần đọc đủ body, validate content, xử lý nghiệp vụ và final response/commit signal theo hợp đồng.
+**Answer:** No. Still must read the full body, validate content, run business logic, and obtain the final response/commit signal per contract.
 
-### Bài 3 — Body 50 MB, token sai
+### Exercise 3 — 50 MB body, bad token
 
-Token xác thực không hợp lệ và server biết điều đó từ headers. Nên trả `401` ngay hay đợi 50 MB?
+The authentication token is invalid and the server knows this from headers. Should it return `401` immediately or wait for all 50 MB?
 
-**Đáp án:** Có thể trả final `401 Unauthorized` sớm với challenge phù hợp, không cần đợi toàn body chỉ để phát hiện token sai.
+**Answer:** Can return early final `401 Unauthorized` with an appropriate challenge rather than waiting for the entire body just to discover a bad token.
 
-### Bài 4 — Declared Content-Length lớn
+### Exercise 4 — large declared Content-Length
 
-Request `Content-Length: 50000000`, quota chỉ 20 MB. Chỉ từ headers, server có thể trả status nào?
+Request has `Content-Length: 50000000`, quota is only 20 MB. From headers alone, which status can the server return?
 
-**Đáp án:** `413 Content Too Large` nếu policy từ chối nội dung vượt giới hạn.
+**Answer:** `413 Content Too Large` if policy rejects over-limit content.
 
-### Bài 5 — Server có buộc phát 100 không?
+### Exercise 5 — must the server emit 100?
 
-Server đã biết request không được phép và sắp trả `403`. Có cần phát `100` trước?
+The server already knows the request is unauthorized and is about to return `403`. Must it emit `100` first?
 
-**Đáp án:** Không. Có thể gửi **final response ngay** nếu đã đủ cơ sở từ chối.
+**Answer:** No. Can send the **final response immediately** once grounds for rejection are known.
 
-### Bài 6 — Không có response
+### Exercise 6 — no response
 
-Client chờ `100` nhưng server không gửi gì. Có được chờ vô hạn?
+The client waits for `100`, yet the server sends nothing. May it wait indefinitely?
 
-**Đáp án:** Không. Dùng expect-wait timeout/deadline; client có thể gửi body sau thời gian chờ theo policy hoặc hủy.
+**Answer:** No. Use an expect-wait timeout/deadline; the client can send the body after the wait window per policy or cancel.
 
-### Bài 7 — `417`
+### Exercise 7 — `417`
 
-Server không hỗ trợ expectation token mà client gửi. Status nào có thể phù hợp?
+The server does not support the expectation token sent by the client. Which status may be appropriate?
 
-**Đáp án:** `417 Expectation Failed`. Không dùng nó thay cho lỗi auth hoặc size thông thường.
+**Answer:** `417 Expectation Failed`. Do not use it in place of normal auth or size errors.
 
-### Bài 8 — `100` rồi `422`
+### Exercise 8 — `100` then `422`
 
-Server gửi `100`, nhận JSON đủ bytes, nhưng JSON không đáp ứng business rules và trả `422`. Có mâu thuẫn không?
+The server sends `100`, receives full JSON bytes, yet the JSON fails business rules and returns `422`. Is there a contradiction?
 
-**Đáp án:** Không. `100` chỉ cho biết client có thể gửi body; final `422` mới thể hiện lỗi content theo contract.
+**Answer:** No. `100` only told the client it could send the body; final `422` expresses the content failure per contract.
 
-### Bài 9 — Phân biệt 100 và 103
+### Exercise 9 — distinguishing 100 and 103
 
-`103 Early Hints` có thay `100 Continue` để cho client gửi request body không?
+Does `103 Early Hints` replace `100 Continue` to tell the client to send the request body?
 
-**Đáp án:** Không. `103` dùng ngữ nghĩa hints, còn `100` liên quan việc tiếp tục gửi request content.
+**Answer:** No. `103` carries hint semantics, whereas `100` concerns proceeding with sending request content.
 
-### Bài 10 — 100 có body JSON không?
+### Exercise 10 — does 100 have a JSON body?
 
-Một `100 Continue` có được coi là response JSON thành công cuối không?
+Can a `100 Continue` count as a final successful JSON response?
 
-**Đáp án:** Không. 1xx không có response body thông thường và không thay final response.
+**Answer:** No. 1xx has no ordinary response body and never replaces the final response.
 
-### Bài 11 — 12 bytes
+### Exercise 11 — 12 bytes
 
-Payload `hello world!` có bao nhiêu UTF-8 bytes?
+How many UTF-8 bytes does the payload `hello world!` have?
 
-**Đáp án:** **12 byte** vì toàn ký tự ASCII. Java/curl demo dùng số này để quan sát CL.
+**Answer:** **12 bytes** since all characters are ASCII. The Java/curl demo uses this number to observe CL.
 
-### Bài 12 — Content-Length sau 100
+### Exercise 12 — Content-Length after 100
 
-Client khai `Content-Length: 1200000`, server gửi `100`, nhưng client chỉ gửi 500.000 byte rồi đóng. Upload hoàn chỉnh không?
+Client declares `Content-Length: 1200000`, server sends `100`, yet client sends only 500,000 bytes before closing. Is the upload complete?
 
-**Đáp án:** Không. Body incomplete theo framing, thiếu **700.000 byte**.
+**Answer:** No. Body is incomplete per framing, missing **700,000 bytes**.
 
-### Bài 13 — Chunked
+### Exercise 13 — chunked
 
-H1 request có `Transfer-Encoding: chunked` và `Expect: 100-continue`. Sau 100, body kết thúc bằng gì?
+An H1 request has `Transfer-Encoding: chunked` and `Expect: 100-continue`. After 100, how does the body end?
 
-**Đáp án:** Last chunk size 0 và trailer section end hợp lệ; không thay bằng connection close tùy ý.
+**Answer:** Valid zero-sized last chunk and trailer section end; never substitute arbitrary connection close.
 
-### Bài 14 — H2
+### Exercise 14 — H2
 
-HTTP/2 gửi Expect và nhận response `:status: 100`. Có phải lập thêm request mới hoặc gửi H1 chunk-size line không?
+HTTP/2 sends Expect and receives `:status: 100`. Must a new request be opened or an H1 chunk-size line be sent?
 
-**Đáp án:** Không. Gửi request DATA trên stream hiện tại và final response sau; H2 không dùng chunked H1.
+**Answer:** No. Send request DATA on the current stream followed by the final response; H2 does not use H1 chunked.
 
-### Bài 15 — H3
+### Exercise 15 — H3
 
-HTTP/3 có dùng `Transfer-Encoding: chunked` để upload sau 100 không?
+Does HTTP/3 use `Transfer-Encoding: chunked` to upload after 100?
 
-**Đáp án:** Không. HTTP/3 dùng DATA frames/QUIC stream framing.
+**Answer:** No. HTTP/3 uses DATA frames / QUIC stream framing.
 
-### Bài 16 — Expect và Accept
+### Exercise 16 — Expect and Accept
 
-`Accept-Encoding: gzip` có nghĩa client sẽ gửi request body gzip không?
+Does `Accept-Encoding: gzip` mean the client will send a gzipped request body?
 
-**Đáp án:** Không. Header này nói về **response coding** client chấp nhận. Request gzip cần content coding thực và `Content-Encoding: gzip`.
+**Answer:** No. That header describes the **response coding** the client accepts. Sending gzip requires actual content coding and `Content-Encoding: gzip`.
 
-### Bài 17 — Gzip bomb
+### Exercise 17 — gzip bomb
 
-CL request gzip chỉ 50 KB nhưng giải nén thành 500 MB. Kiểm tra CL sớm trước `100` đã đủ bảo vệ không?
+A gzip request's CL is only 50 KB yet decompresses to 500 MB. Is an early CL check before `100` enough protection?
 
-**Đáp án:** Không. Cần actual encoded/decoded limits, CPU/memory/time và schema validation khi đọc body.
+**Answer:** No. Actual encoded/decoded limits, CPU/memory/time, and schema validation when reading the body are required.
 
-### Bài 18 — CORS
+### Exercise 18 — CORS
 
-Browser gửi một OPTIONS preflight trước POST. Có phải cùng cơ chế `100 Continue` không?
+A browser sends an OPTIONS preflight before POST. Is that the same mechanism as `100 Continue`?
 
-**Đáp án:** Không. CORS preflight là một HTTP request riêng do browser tạo, còn `100` là interim response trong exchange POST có body.
+**Answer:** No. CORS preflight is a separate HTTP request created by the browser, whereas `100` is an interim response within the body-carrying POST exchange.
 
-### Bài 19 — Browser
+### Exercise 19 — browser
 
-JavaScript trang web có thể dùng `fetch(..., {headers:{Expect:"100-continue"}})` để ép HTTP stack chờ 100 theo ý mình không?
+Can page JavaScript use `fetch(..., {headers:{Expect:"100-continue"}})` to force the HTTP stack to wait for 100 as desired?
 
-**Đáp án:** Không dựa được vào cách đó: `Expect` thuộc forbidden request header names của browser Fetch.
+**Answer:** Cannot rely on that: `Expect` is among browser Fetch's forbidden request header names.
 
-### Bài 20 — Server early reject và keep-alive
+### Exercise 20 — server early reject and keep-alive
 
-Server trả `413` khi chưa đọc request body, rồi ngay lập tức dùng lại H1 socket cho request kế tiếp. Nguy cơ?
+A server returns `413` before reading the request body and immediately reuses the H1 socket for the next request. What is the risk?
 
-**Đáp án:** Unread body bytes có thể bị đọc nhầm thành request mới; phải drain/discard an toàn hoặc đóng connection.
+**Answer:** Unread body bytes may be misread as a new request; must drain/discard safely or close the connection.
 
-### Bài 21 — Tại sao client vẫn gửi body dù server đã từ chối?
+### Exercise 21 — why did the client still send the body despite server rejection?
 
-Client đang đợi 100, sau timeout bắt đầu gửi body; cùng lúc final 401 đang tới. Đây có phải lỗi chắc chắn của server?
+The client waited for 100, timed out, and began sending the body while final 401 was in transit. Is that definitely a server bug?
 
-**Đáp án:** Không thể kết luận ngay. Có race/buffering/timeout, cần xem thứ tự bytes và hành vi từng hop.
+**Answer:** Cannot conclude immediately. Races/buffering/timeouts occur; inspect byte ordering and behavior at each hop.
 
-### Bài 22 — Lỗi socket sau POST
+### Exercise 22 — socket error after POST
 
-Server đã commit đơn hàng, nhưng final `201` bị reset. Client thấy IOException. Có nên POST lại với idempotency key mới?
+The server committed an order, yet final `201` reset. The client sees an IOException. Should it re-POST with a new idempotency key?
 
-**Đáp án:** Không nên. Cần status lookup hoặc retry với **cùng key theo hợp đồng được server hỗ trợ**, tránh tạo duplicate.
+**Answer:** No. Perform status lookup or retry with the **same server-supported key per contract**, avoiding duplicates.
 
-### Bài 23 — Ý nghĩa `202`
+### Exercise 23 — meaning of `202`
 
-API nhận xong file, trả `202 Accepted` cùng job URL. Có phải cùng ý nghĩa với `100`?
+An API finishes receiving a file and returns `202 Accepted` with a job URL. Does that share the same meaning as `100`?
 
-**Đáp án:** Không. `202` là final response của operation nhận yêu cầu xử lý, còn job có thể chạy tiếp; `100` chỉ là interim trước body.
+**Answer:** No. `202` is the final response of the ingestion operation while the job may continue running; `100` is solely an interim signal before the body.
 
-### Bài 24 — Proxy buffering
+### Exercise 24 — proxy buffering
 
-Client thấy 100, upload đủ 100 MB tới CDN nhưng origin chưa nhận gì vì CDN buffer. Có thể nói Expect tiết kiệm 100 MB từ client tới CDN không?
+Client sees 100 and uploads all 100 MB to the CDN while origin has received nothing because the CDN buffered. Can Expect claim 100 MB saved from client to CDN?
 
-**Đáp án:** Không. Phải đo bytes ở chặng cụ thể; cơ chế có thể giảm bytes chặng khác nhưng không chặng này.
+**Answer:** No. Measure bytes on the specific hop; the mechanism may save bytes on another hop, not this one.
 
-### Bài 25 — Curl timeout
+### Exercise 25 — curl timeout
 
-`curl --expect100-timeout 2` có nghĩa toàn HTTP request chỉ được chạy 2 giây?
+Does `curl --expect100-timeout 2` mean the entire HTTP request can run for at most 2 seconds?
 
-**Đáp án:** Không. Đây là giới hạn chờ cho giai đoạn Expect; overall transfer deadline cấu hình riêng.
+**Answer:** No. It is the wait limit for the Expect phase; overall transfer deadlines are configured separately.
 
-### Bài 26 — No-body
+### Exercise 26 — no-body
 
-Một request GET không có body có nên tự động gửi `Expect: 100-continue`?
+Should a contentless GET request automatically send `Expect: 100-continue`?
 
-**Đáp án:** Không. Không có content để trì hoãn; client không nên tạo expectation ấy, server không phát 100 khi không có request content.
+**Answer:** No. There is no content to delay; clients must not emit that expectation, and servers must not send 100 without request content.
 
-### Bài 27 — Mixed CL/TE
+### Exercise 27 — mixed CL/TE
 
-Request H1 có đồng thời `Content-Length` và `Transfer-Encoding: chunked` nhưng có thêm Expect. Việc có Expect làm request hợp lệ không?
+An H1 request has both `Content-Length` and `Transfer-Encoding: chunked`, plus Expect. Does having Expect make the request valid?
 
-**Đáp án:** Không. Sender không được tạo framing mâu thuẫn; Expect không sửa được ambiguity.
+**Answer:** No. Senders must not create conflicting framing; Expect never fixes ambiguity.
 
-### Bài 28 — Chỉ nhìn final status
+### Exercise 28 — looking only at final status
 
-Java `HttpClient.send(...ofString())` trả `201`; application không nhìn thấy `100`. Có thể kết luận server chưa gửi informational response không?
+Java `HttpClient.send(...ofString())` returns `201`; the application never saw `100`. Can we conclude the server never sent an informational response?
 
-**Đáp án:** Không. HTTP client có thể đã xử lý informational response nội bộ.
+**Answer:** No. The HTTP client may have handled the informational response internally.
 
-### Bài 29 — Tối ưu network
+### Exercise 29 — network optimization
 
-Một body 50.000.000 byte ở uplink lý tưởng 5 Mbps mất bao nhiêu giây để gửi **chỉ phần content**, bỏ qua overhead?
+A 50,000,000-byte body over an ideal 5 Mbps uplink takes how many seconds to send **content alone**, ignoring overhead?
 
-**Đáp án:** `50.000.000 × 8 / 5.000.000 = 80` giây. Đây chỉ là mô hình lý tưởng.
+**Answer:** `50,000,000 × 8 / 5,000,000 = 80` seconds. This is solely an ideal model.
 
-### Bài 30 — POST request body có thể bị từ chối sau 100 vì điều gì?
+### Exercise 30 — why can a POST request body still be rejected after 100?
 
-Nêu ít nhất bốn nguyên nhân.
+Name at least four causes.
 
-**Đáp án gợi ý:** Body thiếu byte theo framing, JSON/schema sai, file signature không hợp lệ, decoded gzip vượt giới hạn, checksum sai, quota bị đổi, storage/database không commit.
+**Suggested answer:** Body missing bytes per framing, invalid JSON/schema, invalid file signature, decoded gzip exceeding limits, wrong checksum, changed quota, or storage/database failing to commit.
 
-## 41. Checklist thiết kế, triển khai và xử lý `Expect: 100-continue`
+## 41. Checklist for designing, implementing, and handling `Expect: 100-continue`
 
-1. **Body thực:** request có content đủ lớn để Expect hữu ích không?
-2. **Client API:** thư viện có hỗ trợ chính thức `expectContinue(true)` hoặc tương đương, thay vì viết raw headers/body tùy tiện?
-3. **Initial headers:** có `Expect: 100-continue` thực trên hop cần kiểm thử không?
-4. **Framing H1:** dùng CL hoặc chunked hợp lệ, không gửi đồng thời CL và TE?
-5. **Content coding:** `Content-Encoding` có mô tả request bytes thực, và server có hỗ trợ không?
-6. **Early auth:** server có xác thực và kiểm tra quyền trước khi đọc body lớn khi có thể?
-7. **Early size policy:** khai CL vượt quota có thể bị từ chối 413 từ headers?
-8. **Unknown size:** nếu không có CL, server vẫn giới hạn actual bytes khi stream?
-9. **`100 Continue`:** interim được gửi trong trường hợp phù hợp, **không** được coi là final success?
-10. **Final early:** khi từ chối có lý do, trả 401/403/413/415/417 đúng semantics thay vì phát 100 rồi trì hoãn không cần thiết?
-11. **No content:** không tạo/không phản hồi 100-continue cho request không có body?
-12. **Client wait:** có timeout hữu hạn riêng cho giai đoạn Expect, tránh deadlock?
-13. **Overall deadline:** timeout tổng upload/response có phù hợp network và SLA?
-14. **Body publisher:** nguồn dữ liệu có stream được mà không buffer toàn RAM và có cleanup?
-15. **Partial upload:** khi client/server cancel giữa body, parser có đánh dấu incomplete đúng không?
-16. **After-100 validation:** server còn kiểm tra decoded bytes, file/JSON schema, checksum và business rules?
-17. **H1 keep-alive:** early final có drain/discard unread request body hoặc đóng connection an toàn?
-18. **H2/H3:** dùng HEADERS/DATA và stream cancellation đúng; không copy H1 chunked sang H2/H3?
-19. **Gateway source:** biết 100/final do edge, gateway hay origin tạo ra không?
-20. **Proxy buffering:** đã đo thực tế bytes ở client→edge và edge→origin?
-21. **Status visibility:** client phân biệt informational 100, final response và network error?
-22. **Final error after 100:** có xử lý 422/500/timeout khi body đã gửi không?
-23. **Idempotency:** POST/PUT retry theo method và hợp đồng, không tạo duplicate khi final bị mất?
-24. **Resume:** nếu upload cần resume, có upload session/offset/checksum riêng, không trông vào Expect?
-25. **Browser:** có tránh tự đặt `Expect` qua Fetch và cân nhắc pre-upload metadata API?
-26. **CORS:** không nhầm OPTIONS preflight với 100 trong exchange chính?
-27. **Security:** kiểm tra header size, connection quota, body size, decompression và timeout dù có Expect?
-28. **Metrics:** có đo time-to-100, time-to-final, upload bytes sent/received theo từng hop?
-29. **Log hygiene:** không in token, cookie, file private trong curl trace/log?
-30. **Tests:** đã thử 100→201, final 401/413 trước body, 100→422, 417, expect timeout, cancel và retry?
-31. **Operational fallback:** nếu một intermediary xử lý 1xx không ổn định, client có timeout/fallback an toàn?
-32. **Business result:** chỉ công bố upload success sau final outcome và kiểm tra hợp đồng, không chỉ vì 100?
+1. **Real body:** Does the request have content large enough for Expect to help?
+2. **Client API:** Does the library officially support `expectContinue(true)` or equivalent instead of writing arbitrary raw headers/bodies?
+3. **Initial headers:** Is `Expect: 100-continue` actually present on the hop being tested?
+4. **H1 framing:** Uses valid CL or chunked without sending both CL and TE?
+5. **Content coding:** Does `Content-Encoding` describe actual request bytes, and does the server support it?
+6. **Early auth:** Does the server authenticate and check permissions before reading large bodies whenever possible?
+7. **Early size policy:** Can declared CL exceeding quota reject with 413 from headers?
+8. **Unknown size:** Without CL, does the server still bound actual bytes while streaming?
+9. **`100 Continue`:** Sent when appropriate, **never** treated as final success?
+10. **Early final:** When rejecting for cause, returns 401/403/413/415/417 per semantics instead of sending 100 and delaying needlessly?
+11. **No content:** Neither emits nor replies with 100-continue on bodyless requests?
+12. **Client wait:** Finite timeout dedicated to the Expect phase, preventing deadlocks?
+13. **Overall deadline:** Total upload/response timeout appropriate for network and SLA?
+14. **Body publisher:** Can the data source stream without buffering all of RAM and clean up properly?
+15. **Partial upload:** When client/server cancels mid-body, does the parser mark incomplete properly?
+16. **After-100 validation:** Does the server still check decoded bytes, file/JSON schemas, checksums, and business rules?
+17. **H1 keep-alive:** Does early final safely drain/discard unread request body or close the connection?
+18. **H2/H3:** Uses HEADERS/DATA and stream cancellation properly without copying H1 chunked to H2/H3?
+19. **Gateway source:** Do you know whether 100/final came from edge, gateway, or origin?
+20. **Proxy buffering:** Measured actual bytes client→edge and edge→origin?
+21. **Status visibility:** Does the client separate informational 100, final responses, and network errors?
+22. **Final error after 100:** Handles 422/500/timeouts once the body has been sent?
+23. **Idempotency:** POST/PUT retries match method and contract without creating duplicates when final is lost?
+24. **Resume:** If uploads need resume, is there a dedicated upload session/offset/checksum rather than relying on Expect?
+25. **Browser:** Avoids setting `Expect` manually via Fetch and considers pre-upload metadata APIs?
+26. **CORS:** Avoids confusing OPTIONS preflight with 100 in the main exchange?
+27. **Security:** Enforces header size, connection quotas, body size, decompression limits, and timeouts even with Expect?
+28. **Metrics:** Measures time-to-100, time-to-final, and upload bytes sent/received per hop?
+29. **Log hygiene:** Never prints tokens, cookies, or private files in curl traces/logs?
+30. **Tests:** Tested 100→201, pre-body final 401/413, 100→422, 417, expect timeout, cancel, and retry?
+31. **Operational fallback:** If an intermediary handles 1xx unstably, does the client have a safe timeout/fallback?
+32. **Business outcome:** Publishes upload success only after final outcome and contract checks, never from 100 alone?
 
-**Điểm cần ghi nhớ:** `Expect: 100-continue` là cơ chế để client **gửi request headers trước**, có cơ hội nhận **`100 Continue`** hoặc **final response từ chối sớm** trước khi phải truyền body lớn. `100` chỉ là informational response; server còn phải đọc đủ body, kiểm tra framing, content coding, giới hạn và nghiệp vụ rồi mới trả final outcome. Client cần **chờ có thời hạn**, xử lý trường hợp server/proxy không phát `100`, không giả định byte upload bằng 0 khi bị từ chối và không retry POST có side effects một cách mù quáng. HTTP/1.1 dùng CL/chunked framing, HTTP/2–3 dùng DATA/stream framing, còn browser Fetch/CORS có những cơ chế riêng. Hãy dùng Expect như **một tối ưu hóa có đo lường**, kết hợp authorization, staging, idempotency, cancellation và fallback thích hợp.
+**Key takeaway:** `Expect: 100-continue` is a mechanism for a client to **send request headers first**, getting a chance to receive **`100 Continue`** or an **early-rejection final response** before transmitting a large body. `100` is solely an informational response; the server must still read the full body, verify framing, content coding, limits, and business logic before returning the final outcome. Clients need a **bounded wait**, handle servers/proxies that do not emit `100`, never assume 0 upload bytes on rejection, and never blindly retry side-effecting POSTs. HTTP/1.1 uses CL/chunked framing, HTTP/2–3 use DATA/stream framing, while browser Fetch/CORS follow their own mechanisms. Use Expect as a **measured optimization**, paired with authorization, staging, idempotency, cancellation, and appropriate fallbacks.

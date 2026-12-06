@@ -1,58 +1,58 @@
-# Áp dụng quyền cho đọc Catalog, sửa dữ liệu và đăng ký entity
+# Applying Permissions to Catalog Reads, Data Edits, and Entity Registration
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ cho lập trình viên. Catalog chứa thông tin về Component, API, Resource, System, Domain, User và Group. Một số người chỉ cần tra cứu; service owner có thể cần cập nhật metadata; nhóm Platform có thể đăng ký nguồn entity; còn Scaffolder có thể tạo repository và đăng ký Component mới.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a developer self-service experience. The Catalog holds information about Components, APIs, Resources, Systems, Domains, Users, and Groups. Some people only need to browse; service owners may need to update metadata; the Platform team may register entity sources; and Scaffolder can create repositories and register new Components.
 
-Nếu mọi người dùng đều có cùng quyền, portal khó đáp ứng nguyên tắc least privilege. Nếu chỉ ẩn nút trên giao diện, người dùng vẫn có thể gọi trực tiếp backend API. Vì vậy cần thiết kế quyền ở đúng lớp:
+If all users have identical permissions, the portal cannot satisfy the principle of least privilege. If buttons are merely hidden in the UI, users can still call backend APIs directly. Therefore, permissions must be designed at the right layers:
 
-- **Authentication:** xác minh người gọi là ai.
-- **Permission policy:** quyết định người gọi có được phép thực hiện hành động nào.
-- **Plugin/backend enforcement:** thực thi quyết định trước khi đọc hoặc thay đổi tài nguyên.
-- **Nguồn dữ liệu:** giới hạn quyền ở Git/SCM nếu metadata được quản lý bằng repository.
+- **Authentication:** verify who the caller is.
+- **Permission policy:** decide which actions the caller is permitted to perform.
+- **Plugin/backend enforcement:** enforce the decision before reading or modifying resources.
+- **Data source:** restrict permissions in Git/SCM when metadata is managed in repositories.
 
-Sau bài này, người học có thể phân biệt quyền đọc entity, quyền thay đổi dữ liệu nguồn, quyền đăng ký location/entity và quyền chạy Software Template; thiết kế policy theo User/Group/ownership; và kiểm thử cả trường hợp được phép lẫn bị từ chối.
+After this lesson, you will be able to distinguish entity read permissions, source data modification permissions, location/entity registration permissions, and Software Template execution permissions; design policies based on User/Group/ownership; and test both allowed and denied scenarios.
 
-## 2. Authentication khác Authorization
+## 2. Authentication vs. Authorization
 
-**Authentication (xác thực)** trả lời “request đến từ ai?”. Backstage thường xác thực user hoặc service thông qua auth provider và backend auth framework.
+**Authentication** answers “who did the request come from?”. Backstage typically authenticates users or services through auth providers and the backend auth framework.
 
-**Authorization (phân quyền)** trả lời “principal này được phép làm gì với tài nguyên nào?”. Permission Framework của Backstage biểu diễn hành động bằng permission, sau đó chuyển yêu cầu tới policy để nhận quyết định.
+**Authorization** answers “what is this principal allowed to do on which resource?”. Backstage's Permission Framework represents actions as permissions and routes queries to a policy for decisions.
 
-Ví dụ:
+For example:
 
-1. Alice đăng nhập thành công và được ánh xạ tới `user:default/alice`.
-2. Catalog nhận request đọc `component:commerce/orders-api`.
-3. Permission policy kiểm tra Alice có ownership claim phù hợp với entity hay không.
-4. Catalog backend thực thi quyết định và chỉ trả entity nếu quyền đọc được chấp nhận.
+1. Alice signs in successfully and is mapped to `user:default/alice`.
+2. Catalog receives a request to read `component:commerce/orders-api`.
+3. The permission policy checks whether Alice has an ownership claim matching the entity.
+4. The Catalog backend enforces the decision and returns the entity only if read access is granted.
 
-Đăng nhập thành công không có nghĩa Alice được phép đọc mọi entity hoặc đăng ký mọi repository. Tương tự, User là thành viên của Group không tự động cấp mọi quyền cho Group đó; policy phải quy định rõ cách sử dụng membership/ownership.
+Signing in successfully does not mean Alice is allowed to read every entity or register every repository. Similarly, a User being a member of a Group does not automatically grant all privileges for that Group; the policy must explicitly specify how membership/ownership is used.
 
-## 3. Permission Framework gồm những thành phần nào?
+## 3. What Components Make Up the Permission Framework?
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Permission** | Đại diện một hành động cần kiểm soát | `catalog.entity.read`, `catalog.location.create` |
-| **Principal** | User hoặc service thực hiện request | `user:default/alice`, service backend |
-| **Permission policy** | Đưa ra quyết định dựa trên permission và principal | Chỉ owner được unregister entity |
-| **Resource** | Đối tượng mà permission tác động tới | Catalog entity, Scaffolder task |
-| **Rule** | Điều kiện kiểm tra trên một resource | Entity có owner thuộc một trong các claims |
-| **Condition** | Rule đã được gắn tham số cụ thể | `isEntityOwner({ claims })` |
-| **Decision** | Kết quả policy trả về | `ALLOW`, `DENY`, `CONDITIONAL` |
-| **Enforcement** | Plugin/backend áp dụng quyết định | Catalog lọc entity trước khi trả kết quả |
+| **Permission** | Represents an action to control | `catalog.entity.read`, `catalog.location.create` |
+| **Principal** | User or service making the request | `user:default/alice`, backend service |
+| **Permission policy** | Makes decisions based on permission and principal | Only the owner can unregister an entity |
+| **Resource** | Object the permission operates on | Catalog entity, Scaffolder task |
+| **Rule** | Condition checked on a single resource | Entity owner belongs to one of the claims |
+| **Condition** | A rule bound with specific parameters | `isEntityOwner({ claims })` |
+| **Decision** | Outcome returned by the policy | `ALLOW`, `DENY`, `CONDITIONAL` |
+| **Enforcement** | Plugin/backend applies the decision | Catalog filters entities before returning results |
 
-Backstage tách **quyết định** và **thực thi**. Policy trung tâm đưa ra kết quả; plugin sở hữu resource chịu trách nhiệm thực thi điều kiện trên dữ liệu của nó. Nhờ vậy policy không cần tự tải toàn bộ entity của Catalog hoặc biết chi tiết database của plugin.
+Backstage separates **decision** from **enforcement**. The central policy returns an outcome; the plugin owning the resource is responsible for enforcing conditions on its own data. Consequently, the policy does not have to load all Catalog entities or know the plugin's internal database details.
 
 ~~~mermaid
 flowchart TD
   Request["HTTP/API request"]
-  Auth["Authentication<br/>xác định User/Service"]
-  Permission["Permission request<br/>hành động + resource"]
+  Auth["Authentication<br/>identify User/Service"]
+  Permission["Permission request<br/>action + resource"]
   Policy["Central permission policy"]
   Decision{"ALLOW / DENY / CONDITIONAL"}
   Enforce["Plugin backend enforcement"]
-  Result["Trả dữ liệu hoặc thực hiện hành động"]
-  Reject["Từ chối request"]
+  Result["Return data or execute action"]
+  Reject["Reject request"]
   Request --> Auth --> Permission --> Policy --> Decision
   Decision -->|ALLOW| Enforce
   Decision -->|CONDITIONAL| Enforce
@@ -60,50 +60,50 @@ flowchart TD
   Decision -->|DENY| Reject
 ~~~
 
-### Basic permission và resource permission
+### Basic Permissions and Resource Permissions
 
-- **Basic permission** kiểm soát hành động không gắn với một resource cụ thể đã tồn tại, ví dụ tạo location mới. Policy thường trả quyết định dứt khoát `ALLOW` hoặc `DENY`.
-- **Resource permission** áp dụng cho một resource cụ thể, ví dụ đọc một Catalog entity. Policy có thể trả conditional decision để plugin đánh giá rule trên từng resource.
+- **Basic permissions** control actions not tied to a specific existing resource, such as creating a new location. The policy typically returns a definitive `ALLOW` or `DENY`.
+- **Resource permissions** apply to a specific resource, such as reading a Catalog entity. The policy can return a conditional decision so the plugin evaluates rules on each resource.
 
-Conditional decision đặc biệt hữu ích cho truy vấn danh sách lớn. Catalog có thể chuyển điều kiện thành truy vấn/filter thay vì policy phải tải mọi entity vào bộ nhớ rồi lọc thủ công.
+Conditional decisions are especially useful for querying large lists. Catalog can translate conditions into queries/filters instead of the policy loading every entity into memory and filtering manually.
 
-## 4. Các quyền liên quan tới Software Catalog
+## 4. Permissions Related to Software Catalog
 
-Catalog công bố các permission cho những thao tác khác nhau. Tên permission và trạng thái API có thể thay đổi theo phiên bản/plugin; một số export hiện nằm trong đường dẫn `alpha`. Hãy kiểm tra dependency của Backstage đang dùng trước khi import.
+Catalog publishes permissions for various operations. Permission names and API stability may change across versions/plugins; some exports currently reside under `alpha` paths. Check your Backstage dependencies before importing.
 
-| Permission | Ý nghĩa tổng quát | Loại kiểm soát |
+| Permission | General meaning | Control type |
 | --- | --- | --- |
-| `catalog.entity.read` | Đọc entity Catalog | Resource permission |
-| `catalog.entity.create` | Tạo entity trực tiếp qua API được hỗ trợ | Basic permission |
-| `catalog.entity.delete` | Xóa/unregister entity theo API tương ứng | Resource permission |
-| `catalog.entity.refresh` | Yêu cầu refresh entity | Resource permission |
-| `catalog.entity.validate` | Kiểm tra/validate entity | Theo permission definition của phiên bản |
-| `catalog.location.create` | Đăng ký location mới | Basic permission |
-| `catalog.location.read` | Đọc danh sách/location | Theo permission definition |
-| `catalog.location.delete` | Gỡ location | Theo permission definition |
-| `catalog.location.analyze` | Phân tích location trước khi đăng ký | Basic permission |
-| `catalog.ingestion.read` | Đọc thông tin ingestion | Theo permission definition |
-| `catalog.ingestion.manage` | Quản lý ingestion | Theo permission definition |
+| `catalog.entity.read` | Read Catalog entity | Resource permission |
+| `catalog.entity.create` | Create entity directly via supported API | Basic permission |
+| `catalog.entity.delete` | Delete/unregister entity via corresponding API | Resource permission |
+| `catalog.entity.refresh` | Request entity refresh | Resource permission |
+| `catalog.entity.validate` | Check/validate entity | Per version's permission definition |
+| `catalog.location.create` | Register a new location | Basic permission |
+| `catalog.location.read` | Read location list/details | Per permission definition |
+| `catalog.location.delete` | Remove a location | Per permission definition |
+| `catalog.location.analyze` | Analyze a location before registration | Basic permission |
+| `catalog.ingestion.read` | Read ingestion information | Per permission definition |
+| `catalog.ingestion.manage` | Manage ingestion | Per permission definition |
 
-Không gộp các thao tác trên thành một quyền “Catalog admin”. Ví dụ, người dùng cần xem Catalog không nhất thiết được đăng ký location; người có quyền refresh entity không nhất thiết được xóa entity.
+Do not merge these operations into a single “Catalog admin” privilege. For example, someone who needs to view the Catalog does not necessarily need to register locations; someone permitted to refresh entities does not necessarily have permission to delete them.
 
-### Quyền đăng ký entity thường đi qua location
+### Entity Registration Usually Goes Through Locations
 
-Luồng import thông thường đăng ký một **location** trỏ tới descriptor. Vì vậy, quyền `catalog.location.create` và `catalog.location.analyze` thường quan trọng khi triển khai chức năng đăng ký entity. Một số API/action có thể sử dụng `catalog.entity.create` hoặc permission khác; hãy xác định endpoint/action thật sự được gọi.
+The typical import flow registers a **location** pointing to a descriptor. Thus, `catalog.location.create` and `catalog.location.analyze` are often critical when implementing entity registration. Some APIs/actions may use `catalog.entity.create` or other permissions; verify the actual endpoint/action invoked.
 
-Đăng ký location có thể khiến Catalog đọc và ingest nhiều entity từ nguồn đó. Vì thế cần kiểm tra host, repository, branch, path và các kind được phép trước khi chấp nhận.
+Registering a location can cause Catalog to read and ingest multiple entities from that source. Always validate allowed hosts, repositories, branches, paths, and kinds before accepting.
 
-## 5. Quyền đọc Catalog theo ownership
+## 5. Catalog Read Permissions by Ownership
 
-Một chính sách phổ biến là:
+A common policy is:
 
-- Người dùng nội bộ được đọc entity công khai trong Catalog.
-- Entity nhạy cảm chỉ hiển thị cho owner hoặc nhóm được chỉ định.
-- Service principal chỉ đọc qua các luồng backend đã được cấp quyền.
+- Internal users may read public entities in the Catalog.
+- Sensitive entities are visible only to owners or designated groups.
+- Service principals read only through authorized backend flows.
 
-Có thể dùng ownership claims do `userInfo` cung cấp và rule `catalogConditions.isEntityOwner` để lọc entity theo owner.
+You can use ownership claims provided by `userInfo` and the `catalogConditions.isEntityOwner` rule to filter entities by owner.
 
-Ví dụ policy dưới đây minh họa **chế độ chỉ owner được đọc Catalog entity**. Đây là một chính sách hạn chế để giải thích conditional decision; hệ thống thật có thể bổ sung nhánh cho nhóm Platform, Security hoặc entity public.
+The example policy below illustrates **owner-only reading of Catalog entities**. This is a restrictive policy to demonstrate conditional decisions; real systems may add branches for Platform, Security, or public entities.
 
 ~~~ts
 import { UserInfoService } from '@backstage/backend-plugin-api';
@@ -147,78 +147,78 @@ export class CatalogPermissionPolicy implements PermissionPolicy {
     }
 
     if (isPermission(request.permission, catalogLocationCreatePermission)) {
-      // Ví dụ: chỉ user đã xác thực mới được yêu cầu đăng ký location.
+      // Example: only authenticated users may request location registration.
       return {
         result: user ? AuthorizeResult.ALLOW : AuthorizeResult.DENY,
       };
     }
 
     if (isPermission(request.permission, catalogEntityDeletePermission)) {
-      // Không cho phép xóa entity trong chính sách mẫu.
+      // Do not allow entity deletion in the sample policy.
       return { result: AuthorizeResult.DENY };
     }
 
-    // Mẫu deny-by-default: cần bổ sung các permission hợp lệ khác
-    // trước khi đưa policy vào một ứng dụng có nhiều plugin.
+    // Deny-by-default pattern: add other valid permissions before
+    // deploying the policy to a multi-plugin application.
     return { result: AuthorizeResult.DENY };
   }
 }
 ~~~
 
-**Điểm cần hiểu:**
+**Key points:**
 
-- `userInfo.getUserInfo(user.credentials)` lấy ownership refs từ danh tính đã xác thực.
-- `catalogConditions.isEntityOwner` tạo điều kiện kiểm tra owner trên từng entity.
-- `createCatalogConditionalDecision` chuyển điều kiện cho Catalog backend thực thi.
-- Permission `catalog.location.create` là hành động tạo resource mới, nên ví dụ trả quyết định dứt khoát.
-- Policy mẫu từ chối các permission khác; trước khi dùng thật phải bổ sung nhánh cho Scaffolder, TechDocs và plugin cần thiết để tránh vô tình khóa các chức năng hợp lệ.
+- `userInfo.getUserInfo(user.credentials)` retrieves ownership refs from the authenticated identity.
+- `catalogConditions.isEntityOwner` creates a condition checking the owner on each entity.
+- `createCatalogConditionalDecision` passes the condition to the Catalog backend for enforcement.
+- `catalog.location.create` creates a new resource, so the example returns a definitive decision.
+- The sample policy denies other permissions; before production use, add branches for Scaffolder, TechDocs, and required plugins to avoid unintentionally locking valid features.
 
-Không dùng `ownershipEntityRefs` do frontend gửi lên. Backend phải lấy claims từ credentials đã được xác thực.
+Never use `ownershipEntityRefs` sent from the frontend. The backend must retrieve claims from verified credentials.
 
-## 6. Quyền sửa dữ liệu Catalog: xác định nguồn sự thật trước
+## 6. Catalog Data Editing Permissions: Identify the Source of Truth First
 
-Catalog thường là **bản chiếu có cấu trúc** của descriptor được quản lý trong Git hoặc nguồn dữ liệu khác. Với cách triển khai phổ biến, nhóm phát triển sửa `catalog-info.yaml` trong repository rồi gửi pull request; Catalog đọc lại nguồn và cập nhật entity.
+The Catalog is typically a **structured mirror** of descriptors managed in Git or other data sources. In a standard setup, development teams edit `catalog-info.yaml` in a repository and open a pull request; Catalog re-reads the source and updates the entity.
 
-Điều này có nghĩa:
+This means:
 
-- Quyền sửa metadata trong repository được kiểm soát bởi SCM (GitHub/GitLab/Bitbucket), branch protection và quy trình review.
-- Permission của Catalog kiểm soát các thao tác Catalog như đọc, refresh, validate, đăng ký location hoặc unregister.
-- Quyền refresh không phải quyền sửa nội dung descriptor.
-- Quyền unregister không đồng nghĩa quyền xóa repository hoặc file nguồn.
+- Permission to edit metadata in a repository is controlled by SCM (GitHub/GitLab/Bitbucket), branch protection, and review workflows.
+- Catalog permissions govern Catalog operations such as reading, refreshing, validating, registering locations, or unregistering.
+- Refresh permission is not permission to edit descriptor contents.
+- Unregister permission is not synonymous with permission to delete the repository or source files.
 
-| Nhu cầu | Nơi kiểm soát chính | Ghi chú |
+| Need | Primary control point | Notes |
 | --- | --- | --- |
-| Xem entity | `catalog.entity.read` | Có thể dùng conditional policy theo owner/visibility |
-| Sửa `catalog-info.yaml` | SCM repository/branch permissions | Thường thực hiện qua pull request |
-| Refresh entity | `catalog.entity.refresh` | Yêu cầu Catalog đọc lại nguồn |
-| Validate descriptor/location | Permission validate/analyze tương ứng | Không tự cấp quyền ghi repository |
-| Unregister entity/location | `catalog.entity.delete` hoặc `catalog.location.delete` tùy luồng | Đánh giá ảnh hưởng tới các entity do nguồn quản lý |
-| Đăng ký descriptor mới | `catalog.location.create` hoặc API/action tương ứng | Kiểm tra location và kind được phép |
+| View entity | `catalog.entity.read` | Can use conditional policy by owner/visibility |
+| Edit `catalog-info.yaml` | SCM repository/branch permissions | Usually done via pull request |
+| Refresh entity | `catalog.entity.refresh` | Requests Catalog to re-read the source |
+| Validate descriptor/location | Corresponding validate/analyze permission | Does not implicitly grant repository write access |
+| Unregister entity/location | `catalog.entity.delete` or `catalog.location.delete` depending on flow | Assess impact on source-managed entities |
+| Register new descriptor | `catalog.location.create` or corresponding API/action | Validate allowed location and kinds |
 
-Nếu ứng dụng có custom plugin cho phép sửa entity trực tiếp, plugin đó phải định nghĩa permission riêng hoặc dùng permission phù hợp và thực thi ở backend. Không giả định Catalog permission tự động bảo vệ API ghi của plugin khác.
+If your application has a custom plugin allowing direct entity edits, that plugin must define its own permissions or use appropriate ones and enforce them on the backend. Never assume Catalog permissions automatically protect another plugin's write APIs.
 
-### Read-only Catalog mode
+### Read-only Catalog Mode
 
-Nếu Catalog được thiết kế như bản mirror của nguồn bên ngoài và chỉ provider/location được quản lý mới có quyền đưa dữ liệu vào, có thể cân nhắc:
+If the Catalog is designed as a mirror of external sources and only managed providers/locations may introduce data, consider:
 
 ~~~yaml
 catalog:
   readonly: true
 ~~~
 
-Chế độ này vô hiệu hóa đăng ký và xóa location qua Catalog API. Nó phù hợp với một số mô hình Catalog chỉ đọc từ nguồn authoritative. Tuy nhiên, nó cũng có thể làm hỏng các plugin dựa vào Catalog API để tạo/cập nhật/xóa entity; cần đánh giá trước khi bật. Đây không phải thay thế cho permission policy ở các API khác.
+This mode disables registering and deleting locations via the Catalog API. It suits Catalog models that strictly read from authoritative sources. However, it can also break plugins relying on the Catalog API to create/update/delete entities; evaluate before enabling. It is not a replacement for permission policies on other APIs.
 
-## 7. Quyền đăng ký location và entity
+## 7. Location and Entity Registration Permissions
 
-Đăng ký entity từ repository thường là một hành động có rủi ro cao hơn đọc Catalog, vì location có thể khiến backend truy cập một nguồn mới. Hãy chia quy trình:
+Registering entities from repositories carries higher risk than reading the Catalog because a location can make the backend access a new source. Break down the flow:
 
-1. **Analyze:** kiểm tra URL/location, truy cập nguồn và preview các entity được phát hiện.
-2. **Authorize:** xác minh người dùng được phép đăng ký nguồn đó.
-3. **Validate:** kiểm tra host, kind, repository/namespace và quy ước tổ chức.
-4. **Register:** gọi Catalog API/action để tạo location.
-5. **Observe:** theo dõi processing status và xử lý lỗi.
+1. **Analyze:** check the URL/location, reach the source, and preview discovered entities.
+2. **Authorize:** verify the user is allowed to register that source.
+3. **Validate:** check host, kind, repository/namespace, and organizational conventions.
+4. **Register:** call the Catalog API/action to create the location.
+5. **Observe:** monitor processing status and handle errors.
 
-Ví dụ cấu hình giới hạn kind được ingest:
+Example configuration restricting ingested kinds:
 
 ~~~yaml
 catalog:
@@ -226,30 +226,30 @@ catalog:
     - allow: [Component, API, Location, Template]
 ~~~
 
-Khi khai báo `catalog.rules`, cấu hình này thay thế danh sách kind mặc định. Hãy bổ sung tất cả kind mà hệ thống thực sự cần, chẳng hạn `Group`, `User`, `Domain`, `System` hoặc `Resource`; nếu không, các entity kind đó có thể bị từ chối. Nếu cần ingest Group từ một nguồn tổ chức cụ thể, có thể đặt rule riêng cho location đó. **Catalog rules là quy tắc chấp nhận kind khi ingestion, không phải permission policy của người dùng.** Chúng không thay thế kiểm tra ai được phép đăng ký location hoặc đọc entity.
+When `catalog.rules` is declared, this configuration replaces the default kind list. Include every kind your system actually needs—such as `Group`, `User`, `Domain`, `System`, or `Resource`; otherwise, those entity kinds may be rejected. If you need to ingest Groups from a specific organizational source, set a dedicated rule on that location. **Catalog rules govern which kinds are accepted during ingestion, not user permission policies.** They do not replace checks on who can register locations or read entities.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Chỉ cho phép các SCM host được tổ chức quản lý.
-- Không cho người dùng đăng ký URL tùy ý hoặc file nội bộ không được phép.
-- Giới hạn kind được chấp nhận theo nguồn.
-- Phân biệt nguồn do provider quản lý với location do người dùng đăng ký.
-- Dùng permission và audit để theo dõi người tạo/gỡ location.
-- Cân nhắc Catalog readonly mode nếu toàn bộ nguồn phải được quản lý tập trung.
+- Allow only organization-managed SCM hosts.
+- Do not let users register arbitrary URLs or unauthorized local files.
+- Restrict accepted kinds per source.
+- Distinguish provider-managed sources from user-registered locations.
+- Use permissions and auditing to track who creates/removes locations.
+- Consider Catalog readonly mode if all sources must be centrally managed.
 
-## 8. Phân quyền Software Templates và Scaffolder
+## 8. Authorizing Software Templates and Scaffolder
 
-Đăng ký entity thường là bước cuối của Software Template sau khi tạo repository. Vì vậy, cần kiểm soát cả:
+Entity registration is often the final step of a Software Template after creating a repository. Therefore, control all of:
 
-- Ai được tạo Scaffolder task.
-- Ai được xem template parameters và steps.
-- Ai được thực thi action cụ thể.
-- Ai được xem log/task của người khác hoặc hủy task.
-- Template nào được ingest vào Catalog.
+- Who can create a Scaffolder task.
+- Who can view template parameters and steps.
+- Who can execute specific actions.
+- Who can view others' logs/tasks or cancel tasks.
+- Which templates are ingested into the Catalog.
 
-Scaffolder cung cấp các permission như `task.create`, `task.read`, `task.cancel`, `action.execute`, `template.parameter.read` và `template.step.read` (tên export và package có thể thay đổi theo phiên bản). Có thể gắn tag vào parameter/step trong template để policy phân quyền có điều kiện.
+Scaffolder provides permissions such as `task.create`, `task.read`, `task.cancel`, `action.execute`, `template.parameter.read`, and `template.step.read` (export and package names may vary by version). Tags can be attached to parameters/steps in templates so policies can enforce conditional access.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -296,13 +296,13 @@ spec:
           - catalog-registration
 ~~~
 
-Tag chỉ đánh dấu parameter/step cần policy kiểm tra; bản thân tag không tự cấp hay từ chối quyền. Policy phải xử lý các permission đọc parameter/step và action tương ứng. Cần kiểm tra input/output schema của action trong phiên bản Scaffolder đang dùng.
+Tags only mark parameters/steps for the policy to inspect; tags themselves neither grant nor deny permissions. The policy must handle the corresponding parameter/step read permissions and action permissions. Verify action input/output schemas for your Scaffolder version.
 
-Để hạn chế action, policy có thể kiểm tra `actionExecutePermission` và dùng `scaffolderActionConditions.hasActionId`. Để giới hạn đọc parameter/step, có thể dùng `templateParameterReadPermission`, `templateStepReadPermission` và `scaffolderTemplateConditions.hasTag`. Quyền tạo task, đọc task và hủy task là các permission riêng; không nên gộp chúng.
+To restrict actions, policies can check `actionExecutePermission` and use `scaffolderActionConditions.hasActionId`. To restrict reading parameters/steps, use `templateParameterReadPermission`, `templateStepReadPermission`, and `scaffolderTemplateConditions.hasTag`. Permissions to create tasks, read tasks, and cancel tasks are separate permissions; do not combine them.
 
-## 9. Frontend permission UI không thay thế backend enforcement
+## 9. Frontend Permission UI Does Not Replace Backend Enforcement
 
-Frontend có thể dùng Permission API để ẩn hoặc vô hiệu hóa nút khi user không có quyền:
+The frontend can use the Permission API to hide or disable buttons when a user lacks permission:
 
 ~~~tsx
 import { RequirePermission } from '@backstage/plugin-permission-react';
@@ -317,24 +317,24 @@ export function UnregisterButton() {
 }
 ~~~
 
-Ví dụ minh họa component chỉ hiển thị nội dung khi permission được chấp nhận. Trong ứng dụng thật, dùng component/button và API tương thích với UI framework của dự án.
+This example illustrates a component that renders content only when the permission is granted. In a real application, use components/buttons and APIs compatible with your project's UI framework.
 
-Frontend permission check cải thiện trải nghiệm và tránh hiển thị thao tác không khả dụng. **Backend vẫn phải enforce permission** trên API/action. Người dùng có thể gọi API trực tiếp, bỏ qua giao diện; do đó không được bảo vệ dữ liệu chỉ bằng cách ẩn nút.
+Frontend permission checks improve UX and avoid displaying unavailable actions. **The backend must still enforce permissions** on APIs/actions. Users can call APIs directly, bypassing the UI; therefore, never protect data solely by hiding buttons.
 
-## 10. Cấu hình và triển khai Permission Framework
+## 10. Configuring and Deploying the Permission Framework
 
-### 10.1. Bật framework
+### 10.1. Enabling the Framework
 
-Trong cấu hình ứng dụng:
+In application configuration:
 
 ~~~yaml
 permission:
   enabled: true
 ~~~
 
-Backend cần cài Permission backend plugin và một policy module. Các app mới có thể có module allow-all để khởi đầu hoặc minh họa. Trước production, thay policy mặc định bằng policy phù hợp với mô hình tổ chức; không để allow-all nếu cần kiểm soát truy cập.
+The backend must install the Permission backend plugin and a policy module. Newly created apps may include an allow-all module for getting started or demonstrations. Before production, replace the default policy with one matching your organizational model; do not leave allow-all enabled when access control is required.
 
-Ví dụ phần đăng ký backend ở mức khái niệm:
+Conceptual backend registration example:
 
 ~~~ts
 backend.add(import('@backstage/plugin-permission-backend'));
@@ -343,130 +343,130 @@ backend.add(
 );
 ~~~
 
-Tên package module là ví dụ theo cấu trúc workspace; phải thay bằng package policy thực tế được tạo trong dự án. Policy module có thể được scaffold bằng Backstage CLI theo hướng dẫn của phiên bản đang cài.
+Module package names follow your workspace structure; replace with the actual policy package created in your project. Policy modules can be scaffolded with the Backstage CLI following the guide for your installed version.
 
-### 10.2. Quyết định mặc định
+### 10.2. Default Decision
 
-Trong policy, cần xác định rõ cách xử lý permission không được liệt kê:
+In the policy, explicitly determine how unlisted permissions are handled:
 
-- **Deny-by-default:** từ chối nếu chưa có rule cấp quyền. An toàn hơn nhưng phải khai báo đủ quyền cho mọi plugin đang dùng.
-- **Allow-by-default:** cho phép nếu không có rule chặn. Dễ triển khai ban đầu nhưng dễ bỏ sót permission mới khi thêm plugin.
+- **Deny-by-default:** deny if no granting rule exists. Safer, but requires declaring sufficient permissions for every plugin in use.
+- **Allow-by-default:** allow if no blocking rule exists. Easier initially, but prone to overlooking new permissions when adding plugins.
 
-Với hệ thống production, ưu tiên deny-by-default và review permission mới khi nâng cấp plugin. Nếu cần allow một số chức năng công khai, hãy viết nhánh rõ ràng thay vì mặc định cho phép tất cả.
+For production systems, prefer deny-by-default and review new permissions when upgrading plugins. If certain public features must be allowed, write explicit branches rather than defaulting to allowing everything.
 
-### 10.3. User và Group claims
+### 10.3. User and Group Claims
 
-Permission policy thường dùng `PolicyQueryUser` để lấy User entity reference và credentials. Với policy dựa trên ownership, dùng `UserInfoService` để lấy `ownershipEntityRefs` đã được ánh xạ từ sign-in resolver và Catalog Group membership.
+Permission policies typically use `PolicyQueryUser` to obtain the User entity reference and credentials. For ownership-based policies, use `UserInfoService` to retrieve `ownershipEntityRefs` mapped from the sign-in resolver and Catalog Group memberships.
 
-Đảm bảo:
+Ensure:
 
-- Identity resolver cung cấp User entity reference đúng.
-- User/Group đã được đồng bộ vào Catalog.
-- Membership không bị stale.
-- Không dùng email/display name làm claims tùy tiện nếu không có quy ước định danh ổn định.
-- Service principal được xử lý riêng, không giả lập user.
+- The identity resolver provides accurate User entity references.
+- Users/Groups are synced into the Catalog.
+- Memberships are not stale.
+- Email/display names are not arbitrarily used as claims without stable identity conventions.
+- Service principals are handled separately rather than impersonating users.
 
-## 11. Ví dụ ma trận quyền cho DEVOPS_BACKSTAGE
+## 11. Sample Permission Matrix for DEVOPS_BACKSTAGE
 
-Một mô hình tham khảo:
+A reference model:
 
-| Vai trò | Đọc Catalog | Sửa descriptor | Đăng ký location/entity | Refresh | Unregister |
+| Role | Read Catalog | Edit descriptor | Register location/entity | Refresh | Unregister |
 | --- | --- | --- | --- | --- | --- |
-| Developer | Entity được phép xem | Qua PR trên repo mình có quyền | Không mặc định; qua template được duyệt | Không mặc định | Không |
-| Service Owner | Entity mình sở hữu và entity công khai | PR cho repository dịch vụ | Đăng ký qua quy trình/template được duyệt | Entity được giao quản lý | Entity/location thuộc phạm vi được ủy quyền |
-| Platform Engineering | Toàn bộ entity theo chính sách | PR hoặc quy trình quản trị nguồn | Có | Có | Có theo phê duyệt |
-| Security/Audit | Theo phạm vi kiểm tra | Không mặc định | Không mặc định | Theo nhu cầu kiểm tra | Không mặc định |
-| Automation service | Chỉ dữ liệu cần cho job | Chỉ thao tác được cấp | Chỉ location/kind đã cho phép | Theo nhiệm vụ | Chỉ khi quy trình yêu cầu |
+| Developer | Entities permitted to view | Via PR on authorized repos | Not by default; via approved templates | Not by default | No |
+| Service Owner | Owned entities and public entities | PR on service repository | Register via approved workflow/template | Managed entities | Authorized entities/locations within scope |
+| Platform Engineering | All entities per policy | PR or source governance workflow | Yes | Yes | Yes with approval |
+| Security/Audit | Within audit scope | Not by default | Not by default | Per audit need | Not by default |
+| Automation service | Only data needed for jobs | Only granted operations | Only allowed locations/kinds | Per job | Only when workflow requires |
 
-Ma trận là điểm bắt đầu để thảo luận; cần chuyển từng ô thành permission, condition và enforcement cụ thể. “Đọc toàn bộ Catalog” có thể không phù hợp nếu Catalog chứa metadata nhạy cảm. “Platform có tất cả quyền” cũng nên được tách thành vai trò vận hành và vai trò phê duyệt khi tổ chức yêu cầu kiểm soát kép.
+This matrix is a starting point for discussion; translate each cell into concrete permissions, conditions, and enforcement. “Read entire Catalog” may not be appropriate if the Catalog contains sensitive metadata. “Platform has all permissions” should also be split into operational roles and approval roles when organizations require dual control.
 
-## 12. Kiểm thử permission
+## 12. Testing Permissions
 
-Kiểm thử phải bao gồm cả trường hợp được phép và bị từ chối:
+Testing must cover both allowed and denied scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Alice là owner của Orders API và đọc entity | Cho phép nếu policy owner-read đang áp dụng |
-| Bob không phải owner đọc entity riêng tư | Từ chối hoặc entity không xuất hiện trong kết quả |
-| Developer gọi API unregister trực tiếp | Bị từ chối nếu không có delete permission |
-| Service Owner đăng ký location trong host allowlist | Cho phép theo policy |
-| Developer đăng ký URL host ngoài allowlist | Bị từ chối |
-| User cố đăng ký kind không được Catalog rule cho phép | Ingestion từ chối kind |
-| Developer chạy template được cấp quyền | Tạo task thành công |
-| Developer thực thi action bị cấm | Bị từ chối dù template có step đó |
-| User đọc task của người khác | Theo task-read policy; không mặc định cho phép |
-| Anonymous request gọi API cần xác thực | Bị từ chối |
+| Alice owns Orders API and reads the entity | Allowed if owner-read policy applies |
+| Bob is not the owner and reads a private entity | Denied or entity absent from results |
+| Developer calls unregister API directly | Denied without delete permission |
+| Service Owner registers a location on an allowlisted host | Allowed per policy |
+| Developer registers a URL host outside allowlist | Denied |
+| User attempts to register a kind disallowed by Catalog rules | Ingestion rejects the kind |
+| Developer runs an authorized template | Task created successfully |
+| Developer executes a forbidden action | Denied even if the template contains that step |
+| User reads another person's task | Per task-read policy; not allowed by default |
+| Anonymous request calls an authenticated API | Denied |
 
-Các lớp kiểm thử:
+Testing layers:
 
-1. **Unit test policy:** xác minh từng permission/principal trả đúng decision.
-2. **Backend integration test:** gọi API thật trong test backend và xác minh enforcement.
-3. **Frontend test:** xác minh nút/field ẩn hoặc disable theo permission.
-4. **Negative test:** gọi trực tiếp endpoint khi không có quyền.
-5. **Regression test:** khi thêm plugin hoặc nâng cấp dependency, kiểm tra permission mới và default decision.
+1. **Policy unit tests:** verify each permission/principal returns the right decision.
+2. **Backend integration tests:** call real APIs in backend tests and verify enforcement.
+3. **Frontend tests:** verify buttons/fields hide or disable according to permissions.
+4. **Negative tests:** call endpoints directly when unauthorized.
+5. **Regression tests:** when adding plugins or upgrading dependencies, check new permissions and default decisions.
 
-Không chỉ test giao diện. Test backend là bắt buộc để chứng minh người dùng không thể bỏ qua UI.
+Do not test only the UI. Backend tests are mandatory to prove users cannot bypass the UI.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ ẩn nút ở frontend | API vẫn có thể bị gọi trực tiếp | Enforce permission tại backend |
-| Dùng Catalog rules như permission | Nhầm kind allowlist với quyền user | Dùng Permission Framework và Catalog rules đúng mục tiêu |
-| Cho mọi người `catalog.location.create` | Bất kỳ user nào cũng có thể đăng ký nguồn mới | Giới hạn user/group, host và workflow |
-| Dùng ownership để cho phép mọi thao tác | Owner có thể xóa/refresh/ghi ngoài ý định | Tách permission theo hành động |
-| Coi quyền refresh là quyền sửa descriptor | Catalog vẫn lấy dữ liệu từ nguồn, không sửa nội dung nguồn | Kiểm soát write tại SCM |
-| Policy mặc định ALLOW | Permission mới có thể được mở ngoài ý muốn | Deny-by-default và thêm nhánh rõ ràng |
-| Policy mặc định DENY nhưng không khai báo plugin mới | Chức năng hợp lệ bị khóa sau khi cài plugin | Review permission của plugin và cập nhật policy |
-| Không phân biệt basic/resource permission | Conditional decision không phù hợp hoặc không compile | Dùng definitive decision cho basic permission; condition cho resource permission |
-| Chỉ kiểm tra User, bỏ qua service principal | Job/backend-to-backend bị lỗi hoặc dùng sai identity | Thiết kế rule riêng cho service principal |
-| Đồng bộ Group bị stale | Owner claims sai và quyền bị cấp/thu hồi sai | Giám sát identity provider và membership sync |
+| Hiding buttons only on the frontend | API can still be called directly | Enforce permissions on the backend |
+| Treating Catalog rules as permissions | Confuses kind allowlist with user rights | Use Permission Framework and Catalog rules for their intended roles |
+| Granting `catalog.location.create` to everyone | Any user can register new sources | Restrict by user/group, host, and workflow |
+| Using ownership to allow all operations | Owners might delete/refresh/write unintentionally | Separate permissions by action |
+| Treating refresh permission as descriptor edit permission | Catalog still pulls from source; does not edit source contents | Control writes in SCM |
+| Policy defaults to `ALLOW` | New permissions can open unexpectedly | Deny-by-default and add explicit branches |
+| Policy defaults to `DENY` without declaring new plugins | Valid features break after plugin installation | Review plugin permissions and update policy |
+| Failing to distinguish basic/resource permissions | Conditional decision is inappropriate or fails to compile | Use definitive decisions for basic permissions; conditions for resource permissions |
+| Checking only Users and ignoring service principals | Jobs/backend-to-backend calls fail or use wrong identity | Design separate rules for service principals |
+| Stale Group sync | Wrong owner claims and mis-granted/unrevoked access | Monitor identity provider and membership sync |
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-**Tình huống:** DEVOPS_BACKSTAGE có ba nhóm:
+**Scenario:** DEVOPS_BACKSTAGE has three groups:
 
-- Developers: xem Catalog và chạy template tạo service.
-- Service Owners: đọc entity mình sở hữu, cập nhật descriptor qua pull request và refresh entity.
-- Platform Engineering: đăng ký location, quản lý ingestion và xử lý entity/location theo quy trình.
+- Developers: view Catalog and run templates to create services.
+- Service Owners: read owned entities, update descriptors via pull requests, and refresh entities.
+- Platform Engineering: register locations, manage ingestion, and handle entities/locations per workflow.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập ma trận quyền cho `catalog.entity.read`, `catalog.location.create`, `catalog.location.analyze`, `catalog.entity.refresh` và `catalog.entity.delete`.
-2. Viết policy cho phép owner đọc entity bằng `catalogConditions.isEntityOwner`.
-3. Viết nhánh basic permission chỉ cho Platform Engineering đăng ký location.
-4. Từ chối unregister nếu caller không có quyền rõ ràng.
-5. Xác định quyền SCM cần có để Service Owner sửa `catalog-info.yaml` qua pull request.
-6. Thiết kế permission cho Scaffolder task và action publish/register.
-7. Dùng template permission tags để giới hạn một step production.
-8. Viết test cho owner, non-owner, developer, service principal và anonymous.
-9. Kiểm tra API trực tiếp khi frontend đã ẩn thao tác.
+1. Create a permission matrix for `catalog.entity.read`, `catalog.location.create`, `catalog.location.analyze`, `catalog.entity.refresh`, and `catalog.entity.delete`.
+2. Write a policy allowing owners to read entities using `catalogConditions.isEntityOwner`.
+3. Write a basic permission branch allowing only Platform Engineering to register locations.
+4. Deny unregistration unless the caller has explicit permission.
+5. Identify SCM permissions needed for Service Owners to edit `catalog-info.yaml` via pull request.
+6. Design permissions for Scaffolder tasks and publish/register actions.
+7. Use template permission tags to restrict a production step.
+8. Write tests for owner, non-owner, developer, service principal, and anonymous.
+9. Test calling the API directly when the frontend hides the action.
 
-**Tiêu chí hoàn thành:** Mỗi hành động có permission riêng, policy trả đúng definitive/conditional decision, backend thực thi quyết định, SCM kiểm soát thay đổi source và test chứng minh cả quyền được phép lẫn bị từ chối.
+**Completion criteria:** each action has its own permission, the policy returns proper definitive/conditional decisions, the backend enforces decisions, SCM governs source changes, and tests prove both allowed and denied rights.
 
-## 15. Checklist trước production
+## 15. Pre-Production Checklist
 
-- [ ] Authentication xác định đúng User/Service principal.
-- [ ] Permission Framework được bật và policy module được đăng ký.
-- [ ] Không để allow-all policy trong môi trường cần kiểm soát.
-- [ ] Đã phân biệt basic permission và resource permission.
-- [ ] Đọc Catalog được giới hạn theo public/owner/group/role phù hợp.
-- [ ] Quyền sửa descriptor được kiểm soát tại SCM.
-- [ ] Quyền register/analyze location được giới hạn theo user/group và nguồn.
-- [ ] Refresh, validate, delete/unregister là các quyền riêng.
-- [ ] Catalog rules chỉ dùng để kiểm soát kind ingestion, không thay authorization.
-- [ ] Scaffolder task, parameter, step và action có permission phù hợp.
-- [ ] Frontend chỉ hỗ trợ UX; backend vẫn enforce permission.
-- [ ] Có unit, integration và negative tests.
-- [ ] Có audit log cho đăng ký/gỡ location và các thao tác nhạy cảm.
-- [ ] User/Group membership và ownership claims được đồng bộ.
-- [ ] Có quy trình review permission khi thêm plugin hoặc nâng cấp Backstage.
+- [ ] Authentication accurately identifies User/Service principals.
+- [ ] Permission Framework is enabled and the policy module is registered.
+- [ ] Allow-all policy is not left enabled in controlled environments.
+- [ ] Basic permissions and resource permissions are distinguished.
+- [ ] Catalog reads are restricted appropriately by public/owner/group/role.
+- [ ] Descriptor edits are controlled in SCM.
+- [ ] Location registration/analysis is restricted by user/group and source.
+- [ ] Refresh, validate, and delete/unregister are separate permissions.
+- [ ] Catalog rules only govern kind ingestion and do not replace authorization.
+- [ ] Scaffolder tasks, parameters, steps, and actions have suitable permissions.
+- [ ] Frontend only supports UX; backend still enforces permissions.
+- [ ] Unit, integration, and negative tests exist.
+- [ ] Audit logs capture location registration/removal and sensitive actions.
+- [ ] User/Group memberships and ownership claims stay synchronized.
+- [ ] A permission review process exists when adding plugins or upgrading Backstage.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Áp dụng phân quyền cho Backstage cần xác định đúng **hành động, principal và resource**. Permission policy đưa ra quyết định; backend plugin thực thi; resource rules cho phép kiểm tra quyền theo từng entity. Với Catalog, hãy tách quyền đọc entity, sửa descriptor ở SCM, refresh và đăng ký/gỡ location. Với Scaffolder, kiểm soát task, parameter, step và action. Frontend permission chỉ cải thiện trải nghiệm; bảo vệ thật sự phải nằm ở backend. Khi dùng ownership claims, Catalog rules và SCM permissions đúng mục đích, DEVOPS_BACKSTAGE có thể hỗ trợ tự phục vụ mà vẫn giới hạn quyền truy cập và thay đổi dữ liệu.
+Applying authorization in Backstage requires accurately identifying **action, principal, and resource**. Permission policies make decisions; backend plugins enforce them; resource rules enable per-entity access checks. For Catalog, separate entity reading, SCM descriptor editing, refreshing, and registering/removing locations. For Scaffolder, control tasks, parameters, steps, and actions. Frontend permissions only enhance UX; true protection must reside on the backend. When ownership claims, Catalog rules, and SCM permissions are used for their intended purposes, DEVOPS_BACKSTAGE can enable self-service while restricting data access and modification.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/)
 - [Backstage — Getting Started with Permissions](https://backstage.io/docs/permissions/getting-started/)

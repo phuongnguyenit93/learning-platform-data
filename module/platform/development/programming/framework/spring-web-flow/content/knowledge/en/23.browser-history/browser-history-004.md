@@ -1,27 +1,27 @@
-# Mở nhiều flow độc lập trong cùng HTTP session
+# Opening multiple independent flows in the same HTTP session
 
-Một người dùng có thể mở hai tab trình duyệt, cùng truy cập biểu mẫu đăng ký nhiều bước và nhập **hai bộ dữ liệu khác nhau**. Cả hai tab thường dùng chung cookie đăng nhập và cùng một **HTTP session**. Tuy nhiên, chúng không nhất thiết phải dùng chung **lần thực thi flow**. Nếu ứng dụng trộn lẫn hai khái niệm này, dữ liệu ở tab thứ nhất có thể xuất hiện trong tab thứ hai, hoặc thao tác xác nhận một biểu mẫu có thể gửi nhầm bản nháp.
+A user can open two browser tabs, navigate both to a multi-step registration form, and enter **two different sets of data**. Both tabs typically share the login cookie and the same **HTTP session**. However, they do not necessarily share the same **flow execution**. If an application conflates these two concepts, data from the first tab can appear in the second tab, or confirming one form can accidentally submit the wrong draft.
 
-Bài học thuộc chương **Lịch sử trình duyệt** của module **SPRING_WEB_FLOW**. Spring Web Flow mô hình hóa hành trình nhiều bước bằng **state, event, transition và subflow**, quản lý dữ liệu qua các scope, tích hợp Spring MVC để **form binding, validation** và hỗ trợ xử lý khi session hoặc execution không còn hợp lệ. Ở đây ta sẽ tập trung vào thiết kế và kiểm thử **nhiều flow execution độc lập trong cùng HTTP session**, cùng những hệ quả khi người dùng mở tab mới, nhân bản tab, dùng Back/Refresh hoặc gửi yêu cầu gần như đồng thời.
+This lesson belongs to the **Browser History** chapter of the **SPRING_WEB_FLOW** module. Spring Web Flow models multi-step journeys with **states, events, transitions, and subflows**, manages data through scopes, integrates with Spring MVC for **form binding and validation**, and supports handling cases where a session or execution is no longer valid. Here we focus on designing and testing **multiple independent flow executions in the same HTTP session**, along with the consequences when users open new tabs, duplicate tabs, use Back/Refresh, or send near-concurrent requests.
 
-## 1. Tình huống: hai tab đặt lịch trong một phiên đăng nhập
+## 1. Scenario: two appointment-booking tabs in one login session
 
-Giả sử một nhân viên đang tạo hai yêu cầu đặt lịch:
+Suppose a staff member is creating two appointment requests:
 
-- **Tab A:** đặt lịch cho khách hàng An, email `an@example.test`.
-- **Tab B:** đặt lịch cho khách hàng Bình, email `binh@example.test`.
+- **Tab A:** booking for customer An, email `an@example.test`.
+- **Tab B:** booking for customer Binh, email `binh@example.test`.
 
-Cả hai tab đều truy cập flow `appointment`, cùng đăng nhập bằng một tài khoản, và có thể đang ở những bước khác nhau. Ta muốn:
+Both tabs access the `appointment` flow, logged in under the same account, and may be at different steps. We want:
 
-1. Tab A và B có **flow execution riêng**.
-2. Sửa `draft.email` ở tab A **không làm thay đổi** `draft.email` ở tab B.
-3. Mỗi tab tiếp tục chính execution tương ứng khi nhấn `next`, `back` hoặc `confirm`.
-4. Hệ thống không lưu trùng khi người dùng xác nhận nhiều lần.
-5. Nếu một execution hết hạn, ứng dụng có cách giải thích lỗi và phục hồi có kiểm soát.
+1. Tab A and Tab B to have **separate flow executions**.
+2. Editing `draft.email` in Tab A **does not alter** `draft.email` in Tab B.
+3. Each tab resumes its corresponding execution when clicking `next`, `back`, or `confirm`.
+4. The system does not save duplicates when the user confirms multiple times.
+5. If an execution expires, the application has a way to explain the error and recover in a controlled manner.
 
 ```mermaid
 flowchart TD
-    S["HTTP session S\nđăng nhập cùng tài khoản"] --> A["Tab A"]
+    S["HTTP session S\nlogged in with same account"] --> A["Tab A"]
     S --> B["Tab B"]
     A --> EA["Execution A\nflow ID: appointment"]
     B --> EB["Execution B\nflow ID: appointment"]
@@ -31,81 +31,81 @@ flowchart TD
     EB --> SB["State: contact"]
 ```
 
-**Điểm cần nhớ:** cùng HTTP session **không đồng nghĩa** cùng flow execution. Việc hai tab có dữ liệu tách biệt hay không phụ thuộc vào cách bắt đầu flow, URL tiếp tục execution, cấu hình repository và nơi ứng dụng lưu bản nháp.
+**Point to remember:** same HTTP session **does not mean** same flow execution. Whether two tabs keep data isolated depends on how the flow is launched, the execution continuation URL, repository configuration, and where the application stores the draft.
 
-## 2. Phân biệt các lớp định danh và trạng thái
+## 2. Distinguishing identifier and state layers
 
-| Khái niệm | Ví dụ | Tác dụng | Có thể giống nhau giữa hai tab? |
+| Concept | Example | Purpose | Can it be the same between two tabs? |
 |---|---|---|---|
-| HTTP session | Cookie phiên `JSESSIONID` | Gắn các HTTP request vào phiên web của người dùng | **Có**, với hai tab cùng trình duyệt/profile |
-| Flow definition ID | `appointment` | Chọn bản thiết kế flow đã đăng ký | **Có** |
-| Flow execution | Lần chạy A, lần chạy B | Duy trì trạng thái và dữ liệu của hành trình | **Không**, nếu thật sự mở hai execution mới |
-| Execution key | Key riêng do SWF cấp | Định vị một execution/snapshot để resume | Phải dùng đúng key của từng request |
-| State ID | `contact`, `review` | Màn hình/trạng thái hiện tại trong flow | **Có thể** giống hoặc khác |
-| Event ID | `next`, `back` | Yêu cầu transition | **Có thể** giống |
-| Conversation | Ngữ cảnh của một hành trình cấp cao nhất | Phạm vi chia sẻ với subflow thuộc cùng hành trình | Tách biệt giữa các hành trình độc lập theo mô hình SWF thông thường |
+| HTTP session | Session cookie `JSESSIONID` | Associates HTTP requests with the user's web session | **Yes**, for two tabs in the same browser/profile |
+| Flow definition ID | `appointment` | Selects the registered flow blueprint | **Yes** |
+| Flow execution | Run A, Run B | Maintains the state and data of a journey | **No**, if two new executions are truly opened |
+| Execution key | Dedicated key issued by SWF | Locates an execution/snapshot to resume | Must use each request's exact key |
+| State ID | `contact`, `review` | Current screen/state in the flow | **May be** the same or different |
+| Event ID | `next`, `back` | Requests a transition | **May be** the same |
+| Conversation | Context of a top-level journey | Scope shared with subflows in the same journey | Isolated between independent journeys under standard SWF model |
 
-Ví dụ hai URL tiếp tục được phát hành cho cùng flow:
+Example of two continuation URLs issued for the same flow:
 
 ```text
 /appointment?execution=<key-A>
 /appointment?execution=<key-B>
 ```
 
-Đây chỉ là cách **minh họa**; key thực tế là dữ liệu opaque, định dạng và cách đặt tham số phụ thuộc `FlowUrlHandler`/execution repository. Không hardcode các giá trị như `e1s1` và không lấy key ở tab A để POST cho tab B.
+This is only **illustrative**; actual keys are opaque data, and their format and parameter placement depend on `FlowUrlHandler`/execution repository. Do not hardcode values such as `e1s1` and do not take Tab A's key to POST from Tab B.
 
-Một hệ thống có thể cấp **khóa snapshot mới** sau transition hoặc quản lý lịch sử execution khác nhau tùy repository. Bởi vậy, test cũng như JavaScript không nên suy luận key bằng cách tăng số hoặc sửa ký tự. **Mỗi tab phải lấy URL tiếp tục từ phản hồi mới nhất phù hợp của chính tab đó.**
+A system may issue a **new snapshot key** after a transition or manage execution history differently depending on the repository. Therefore, neither tests nor JavaScript should infer keys by incrementing numbers or editing characters. **Each tab must read its continuation URL from that tab's own most recent appropriate response.**
 
-### Flow execution khác với một bước trong flow
+### A flow execution differs from a step within a flow
 
-Tab A chuyển từ `contact` sang `review` vẫn có thể đang ở **cùng execution A**. Không có lý do để tạo execution mới cho từng state. Ngược lại, người dùng bấm “Tạo lịch mới” và mở một **flow entry URL không mang execution key cũ** thì ứng dụng có thể tạo execution B mới, theo quy tắc launch của cấu hình.
+Tab A transitioning from `contact` to `review` can still be in **the same execution A**. There is no reason to create a new execution for each state. Conversely, if the user clicks "Create new appointment" and opens a **flow entry URL without carrying an old execution key**, the application can create a new execution B according to the configuration's launch rules.
 
-## 3. Scope quyết định dữ liệu nào được chia sẻ
+## 3. Scopes determine which data is shared
 
-Cần phân biệt **phạm vi lưu dữ liệu** với tên biến và loại Java object. Spring Web Flow cung cấp những scope quen thuộc sau:
+Distinguish **data storage scope** from variable names and Java object types. Spring Web Flow provides these familiar scopes:
 
-| Scope | Vòng đời điển hình | Có dùng chung giữa execution A và B độc lập? | Dùng cho |
+| Scope | Typical lifecycle | Shared between independent executions A and B? | Used for |
 |---|---|---|---|
-| `requestScope` | Một request xử lý flow | Không | Giá trị tạm thời cho request hiện tại |
-| `flashScope` | Phản hồi qua một khoảng điều hướng ngắn theo cơ chế SWF | Không mặc định | Thông báo/kết quả ngắn hạn |
-| `viewScope` | Một view-state trong một execution | Không | Dữ liệu phục vụ một màn hình |
-| `flowScope` | Một lần chạy của flow tương ứng | **Không**, nếu hai execution riêng | Draft, lựa chọn qua nhiều bước |
-| `conversationScope` | Conversation cấp cao nhất và các subflow liên quan | **Không**, giữa hai top-level conversation độc lập | Thông tin dùng chung trong cây flow/subflow |
-| `sessionScope` | HTTP session | **Có** | Thông tin chung của phiên, không phải draft riêng từng tab |
+| `requestScope` | A single flow-processing request | No | Temporary values for the current request |
+| `flashScope` | Responses across a short navigation span per SWF mechanism | Not by default | Short-lived messages/results |
+| `viewScope` | One view-state within one execution | No | Data serving a single screen |
+| `flowScope` | One run of the corresponding flow | **No**, if two separate executions | Drafts, selections across steps |
+| `conversationScope` | Top-level conversation and related subflows | **No**, between two independent top-level conversations | Information shared across a flow/subflow tree |
+| `sessionScope` | HTTP session | **Yes** | General session info, not per-tab drafts |
 
-Sơ đồ:
+Diagram:
 
 ```text
 HTTP session S
 ├── sessionScope: userPreferences, localeHint, ...
 ├── Top-level conversation A
-│   ├── flowScope của appointment A
+│   ├── flowScope of appointment A
 │   │   └── draft A
-│   └── subflow (nếu có)
-│       └── flowScope riêng của subflow
+│   └── subflow (if any)
+│       └── subflow's own flowScope
 └── Top-level conversation B
-    ├── flowScope của appointment B
+    ├── flowScope of appointment B
     │   └── draft B
-    └── subflow (nếu có)
-        └── flowScope riêng của subflow
+    └── subflow (if any)
+        └── subflow's own flowScope
 ```
 
-Trong cấu hình SWF thông thường, `conversationScope` của một hành trình cấp cao nhất có thể được nhìn thấy bởi **subflow thuộc chính conversation ấy**. Nó không phải một kho dữ liệu toàn cục cho mọi flow của cùng HTTP session. Ngược lại, `sessionScope` có thể được nhìn thấy từ nhiều execution trong cùng HTTP session; ghi đè một khóa chung tại đây dễ gây lỗi đa tab.
+In a standard SWF configuration, a top-level journey's `conversationScope` is visible to **subflows belonging to that same conversation**. It is not a global data store for every flow in the same HTTP session. Conversely, `sessionScope` is visible across multiple executions in the same HTTP session; overwriting a shared key here easily causes multi-tab bugs.
 
-### Phép thử nhanh để chọn scope
+### A quick test for choosing a scope
 
-Hãy hỏi: **“Giá trị này có phải riêng cho một bản nháp đặt lịch không?”**
+Ask: **"Is this value specific to a single appointment draft?"**
 
-- Nếu **có**, chọn `flowScope` hoặc vùng dữ liệu cấp conversation phù hợp với cây flow/subflow đang chạy.
-- Nếu là giá trị dùng chung như tùy chọn giao diện của người dùng trong phiên, `sessionScope` có thể hợp lý.
-- Nếu giá trị phải tồn tại sau timeout hoặc dùng trên nhiều thiết bị, cần cơ chế lưu trữ bền vững có phân quyền; không coi `sessionScope` là database.
-- Nếu là trạng thái riêng cho một view, cân nhắc `viewScope`, không đưa cả bản nháp nghiệp vụ vào đó rồi mong nó sống qua mọi bước.
+- If **yes**, choose `flowScope` or conversation-level storage matching the running flow/subflow tree.
+- If it is a shared value like a user's UI preference for the session, `sessionScope` may be reasonable.
+- If the value must survive timeouts or work across multiple devices, you need durable storage with authorization; do not treat `sessionScope` as a database.
+- If it is state specific to a single view, consider `viewScope`; do not put the entire business draft there and expect it to survive across all steps.
 
-**Không nên dùng `sessionScope.draft` cho mỗi tab** chỉ vì người dùng đã đăng nhập trong cùng session.
+**Do not use `sessionScope.draft` per tab** simply because the user is logged in under the same session.
 
-## 4. Một flow XML tạo draft riêng khi launch
+## 4. An XML flow creating a separate draft on launch
 
-Giả sử ứng dụng đăng ký một flow với ID `appointment`. Định nghĩa đơn giản:
+Suppose the application registers a flow with ID `appointment`. Simple definition:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -152,9 +152,9 @@ Giả sử ứng dụng đăng ký một flow với ID `appointment`. Định ng
 </flow>
 ```
 
-`<var name="draft" .../>` khai báo một biến của flow; khi **một execution mới** bắt đầu, model được khởi tạo trong phạm vi flow tương ứng. Bắt đầu execution B không có nghĩa “tiếp tục” biến draft của A. Chuyển từ `contact` sang `review` trong A cũng không có nghĩa phải tạo draft mới mỗi lần render.
+`<var name="draft" .../>` declares a flow variable; when **a new execution** starts, the model is initialized in that flow's scope. Starting execution B does not mean "resuming" A's draft variable. Transitioning from `contact` to `review` in A also does not mean creating a new draft on every render.
 
-Model JavaBean:
+JavaBean model:
 
 ```java
 package com.example.appointment;
@@ -179,49 +179,49 @@ public class AppointmentDraft implements Serializable {
 }
 ```
 
-`Serializable` giúp tương thích các cấu hình lưu snapshot/session dựa trên serialization, nhưng bản thân nó không thay thế thiết kế vòng đời dữ liệu. Nếu draft chứa resource không serializable, object lớn hoặc entity có quan hệ sâu, execution repository có thể khó lưu/khôi phục; nên giữ draft như DTO nhỏ, dữ liệu nghiệp vụ nhạy cảm được lấy lại và kiểm tra ở service khi cần.
+`Serializable` helps maintain compatibility with serialization-based snapshot/session storage configurations, though by itself it does not replace data lifecycle design. If a draft holds non-serializable resources, huge objects, or deeply nested entities, the execution repository may struggle to save/restore it; keep drafts as compact DTOs, and re-fetch and verify sensitive business data in the service when needed.
 
-### Điều kiện để ví dụ hoạt động đúng
+### Conditions for the example to work properly
 
-XML chỉ minh họa cách tạo draft và điều hướng. Dự án thực còn cần:
+The XML only illustrates creating a draft and navigating. A real project also needs:
 
-- Flow registry, executor, handler mapping/adapter của Spring MVC.
-- View template cho `contact`, `review` và các trang kết thúc.
-- Bean `appointmentService` với phương thức `save` phù hợp.
-- Validation theo view-state để ngăn dữ liệu không hợp lệ đi tiếp.
-- Xử lý exception/kết quả nghiệp vụ khi lưu thất bại; một exception **không mặc nhiên** trở thành event `failure`.
+- Flow registry, executor, and Spring MVC handler mapping/adapter.
+- View templates for `contact`, `review`, and end pages.
+- An `appointmentService` bean with an appropriate `save` method.
+- View-state validation to prevent invalid data from advancing.
+- Exception/business-outcome handling when saving fails; an exception **does not automatically** become a `failure` event.
 
-Chính hành vi **launch mới** tại entry URL, không phải chỉ sự tồn tại của `<var>`, quyết định hai tab có hai execution riêng hay không.
+It is the **fresh launch** behavior at the entry URL—not merely the presence of `<var>`—that determines whether two tabs have two separate executions.
 
-## 5. Cách mở một execution mới và cách tiếp tục execution cũ
+## 5. How to open a new execution vs. resume an old execution
 
-Hai hành động phải dùng hai URL có ý nghĩa khác nhau.
+The two actions must use URLs with different meanings.
 
-### 5.1. Mở luồng mới từ entry URL
+### 5.1. Opening a new flow from the entry URL
 
-Trong ví dụ ứng dụng công bố điểm vào:
+In the example, the application exposes the entry point:
 
 ```http
 GET /appointment
 ```
 
-Nếu URL handler của ứng dụng diễn giải `/appointment` là flow ID `appointment` và request **không mang execution key để resume**, nó thường khởi động một execution mới. Mở cùng entry URL ở tab B, giữ nguyên HTTP session, sẽ giúp tạo một hành trình mới, với điều kiện cấu hình repository cho phép và không có custom controller tự chuyển vào execution cũ.
+If the application's URL handler interprets `/appointment` as flow ID `appointment` and the request **carries no execution key to resume**, it normally launches a new execution. Opening the same entry URL in Tab B while keeping the same HTTP session will create a new journey, provided repository configuration allows it and no custom controller redirects into an old execution.
 
-Một liên kết JSP khởi tạo hành trình mới có thể là:
+A JSP link that launches a new journey might look like:
 
 ```jsp
 <a href="${pageContext.request.contextPath}/appointment"
    target="_blank"
    rel="noopener">
-    Mở một lịch hẹn mới
+    Open a new appointment
 </a>
 ```
 
-Ví dụ này giả định `DispatcherServlet` được map để `/appointment` là entry URL thực tế; khi ứng dụng dùng servlet prefix hoặc custom `FlowUrlHandler`, cần tạo URL theo cấu hình đó. `target="_blank"` chỉ là lựa chọn giao diện; **nó không tạo ra execution riêng nếu href đã chứa key của execution cũ**.
+This example assumes `DispatcherServlet` is mapped so `/appointment` is the actual entry URL; when the application uses a servlet prefix or custom `FlowUrlHandler`, build the URL per that configuration. `target="_blank"` is just a UI choice; **it does not create a separate execution if the href already contains an old execution key**.
 
-### 5.2. Tiếp tục execution hiện tại bằng URL do SWF cấp
+### 5.2. Resuming the current execution with the URL issued by SWF
 
-Form của tab A phải gửi lại đúng URL tiếp tục A:
+Tab A's form must post back to A's own continuation URL:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -230,7 +230,7 @@ Form của tab A phải gửi lại đúng URL tiếp tục A:
            action="${flowExecutionUrl}"
            modelAttribute="draft">
 
-    <label for="customerName">Tên khách hàng</label>
+    <label for="customerName">Customer name</label>
     <form:input id="customerName" path="customerName"/>
     <form:errors path="customerName" cssClass="field-error"/>
 
@@ -239,12 +239,12 @@ Form của tab A phải gửi lại đúng URL tiếp tục A:
     <form:errors path="email" cssClass="field-error"/>
 
     <button type="submit" name="_eventId_next">
-        Tiếp tục
+        Continue
     </button>
 </form:form>
 ```
 
-Tương tự, tab B dùng `flowExecutionUrl` được render **cho B**. Cơ chế URL và event parameter tùy cấu hình SWF/Spring MVC; ví dụ sử dụng quy ước `_eventId_next`. Nếu Spring Security bật CSRF, form cần token theo cách framework thực tế cung cấp.
+Similarly, Tab B uses the `flowExecutionUrl` rendered **for B**. The URL and event parameter mechanism depends on SWF/Spring MVC configuration; the example uses the `_eventId_next` convention. If Spring Security enables CSRF, the form needs a token in the manner provided by the framework.
 
 ```mermaid
 sequenceDiagram
@@ -255,157 +255,157 @@ sequenceDiagram
     participant S as HTTP session S
 
     A->>MVC: GET /appointment
-    MVC->>SWF: Launch flow appointment
-    SWF->>S: Lưu execution A theo repository
-    SWF-->>A: Contact + URL tiếp tục A
+    MVC->>SWF: Launch appointment flow
+    SWF->>S: Store execution A per repository
+    SWF-->>A: Contact + continuation URL A
 
-    B->>MVC: GET /appointment (cùng cookie)
-    MVC->>SWF: Launch flow appointment
-    SWF->>S: Lưu execution B theo repository
-    SWF-->>B: Contact + URL tiếp tục B
+    B->>MVC: GET /appointment (same cookie)
+    MVC->>SWF: Launch appointment flow
+    SWF->>S: Store execution B per repository
+    SWF-->>B: Contact + continuation URL B
 
     A->>MVC: POST URL A + next + email An
     MVC->>SWF: Resume execution A
-    SWF-->>A: Review dữ liệu A
+    SWF-->>A: Review data A
 
-    B->>MVC: POST URL B + next + email Bình
+    B->>MVC: POST URL B + next + email Binh
     MVC->>SWF: Resume execution B
-    SWF-->>B: Review dữ liệu B
+    SWF-->>B: Review data B
 ```
 
-**Không dùng URL tiếp tục của tab A làm href “Mở flow mới”.** Khi nhân bản tab hoặc copy địa chỉ đang chứa execution key, cả hai tab có thể cùng tham chiếu **một execution hoặc các snapshot của cùng hành trình**, dù nhìn như hai tab riêng.
+**Do not use Tab A's continuation URL as an "Open new flow" href.** When duplicating a tab or copying an address containing an execution key, both tabs may reference **one execution or snapshots of the same journey**, even though they look like two separate tabs.
 
-## 6. Mở tab mới khác với nhân bản tab
+## 6. Opening a new tab vs. duplicating a tab
 
-Đây là khác biệt quan trọng đối với browser history.
+This is an important distinction for browser history.
 
-| Hành động | Thông tin URL được dùng | Hành vi có thể xảy ra |
+| Action | URL information used | Behavior that can occur |
 |---|---|---|
-| Mở entry URL `/appointment` lần thứ hai | Không có key đang resume | Khởi động execution mới nếu cấu hình cho phép |
-| Nhân bản tab chứa `?execution=...` | Mang theo key đang có | Hai tab có thể trỏ tới cùng execution/snapshot |
-| Mở link “Tiếp tục bản nháp” | Có thể chứa key hoặc ID bản nháp | Phải xác định rõ semantics resume |
-| Bấm Back trong một tab | Có thể quay tới URL/snapshot trước | Phụ thuộc repository và chiến lược lịch sử |
-| Refresh trang review | Có thể lặp render hoặc redirect | Không được mặc định gọi lại nghiệp vụ an toàn |
+| Open entry URL `/appointment` a second time | No key being resumed | Launches a new execution if configuration permits |
+| Duplicate a tab containing `?execution=...` | Carries existing key | Both tabs may point to the same execution/snapshot |
+| Open a "Continue draft" link | May contain a key or draft ID | Must clearly define resume semantics |
+| Click Back in one tab | May return to a prior URL/snapshot | Depends on repository and history strategy |
+| Refresh the review page | May repeat render or redirect | Must not assume re-running business logic is safe |
 
-**Tab không phải ranh giới lưu trữ phía server.** SWF không có lý do mặc định để biết một request đến từ “tab A” hay “tab B”; nó nhận diện execution dựa vào URL/key, repository, session và các dữ liệu ngữ cảnh tương ứng.
+**A tab is not a server-side storage boundary.** SWF has no built-in way to know whether a request came from "Tab A" or "Tab B"; it identifies executions based on the URL/key, repository, session, and corresponding context data.
 
-Một triển khai muốn bảo đảm mỗi tab là một hành trình độc lập cần **tạo execution mới từ entry URL** và giữ đúng key của từng lần chạy. Nếu sản phẩm có nút “Nhân bản phiếu” thì đó là **nghiệp vụ tạo bản nháp mới**: nên sao chép các trường được phép vào một draft/execution mới theo cơ chế rõ ràng, không nhân bản bừa execution key.
+An implementation that wants to ensure each tab is an independent journey must **create a new execution from the entry URL** and preserve the exact key for each run. If the product has a "Clone record" button, that is a **business operation to create a new draft**: copy allowed fields into a new draft/execution via an explicit mechanism, rather than blindly duplicating an execution key.
 
-## 7. Mẫu sai phổ biến: một bản nháp chung trong sessionScope
+## 7. Common anti-pattern: a shared draft in sessionScope
 
-Giả sử flow A và B đều đặt bản nháp vào cùng khóa của HTTP session:
+Suppose flows A and B both place their draft into the same HTTP session key:
 
 ```xml
-<!-- Ví dụ PHẢN MẪU: hai execution cùng ghi một khóa -->
+<!-- ANTI-PATTERN example: two executions writing to the same key -->
 <on-start>
     <set name="sessionScope.appointmentDraft"
          value="flowScope.draft"/>
 </on-start>
 ```
 
-Nếu cùng session, khi B bắt đầu nó có thể **ghi đè tham chiếu** `appointmentDraft` đang trỏ tới A bằng draft của B. Hệ quả càng khó phát hiện nếu action sau đó lại đọc:
+Within the same session, when B starts it can **overwrite the `appointmentDraft` reference** pointing to A with B's draft. The consequence becomes even harder to spot if a later action reads:
 
 ```text
 sessionScope.appointmentDraft.email
 ```
 
-thay vì đối tượng `draft` nằm trong execution hiện tại.
+instead of the `draft` object residing in the current execution.
 
-Cách đúng thường là:
+The right approach is usually:
 
 ```xml
 <var name="draft" class="com.example.appointment.AppointmentDraft"/>
 ```
 
-Và service/action chỉ nhận model thuộc execution đang chạy:
+And services/actions only receive the model belonging to the running execution:
 
 ```xml
 <evaluate expression="appointmentService.save(draft)"
           result="flowScope.appointmentId"/>
 ```
 
-Nếu thực sự cần lưu bản nháp **bền vững**, service có thể lưu draft bằng **draft ID duy nhất** kèm thông tin chủ sở hữu và quyền truy cập. Mỗi execution giữ draft ID của chính mình; session chỉ dùng cho ngữ cảnh đăng nhập hoặc những tùy chọn chung.
+If you genuinely need to save a **durable** draft, the service can store the draft by a **unique draft ID** with owner and access permission info. Each execution holds its own draft ID; the session is only used for login context or general preferences.
 
-### Singleton service cũng không phải nơi giữ draft
+### A singleton service is also not the place to hold a draft
 
-Một lỗi tương tự xảy ra khi bean singleton chứa field mutable:
+A similar bug occurs when a singleton bean holds mutable fields:
 
 ```java
-// Phản mẫu: không đặt draft của người dùng trong singleton service.
+// Anti-pattern: do not store a user's draft inside a singleton service.
 @Service
 public class AppointmentService {
     private AppointmentDraft currentDraft;
 }
 ```
 
-Bean singleton có thể được gọi từ nhiều request, nhiều tab và nhiều người dùng khác nhau. Dữ liệu như `currentDraft` dễ bị ghi đè, tạo rủi ro sai nghiệp vụ và lộ thông tin. Service nên nhận draft/ID qua tham số và chỉ lưu trữ dữ liệu theo một cơ chế có key, owner, transaction và kiểm tra quyền rõ ràng.
+A singleton bean can be called across many requests, many tabs, and many different users. Data like `currentDraft` is easily overwritten, creating business logic errors and data exposure risks. Services should receive drafts/IDs via parameters and only persist data via a mechanism with clear keys, owners, transactions, and permission checks.
 
-## 8. Những loại dữ liệu nên và không nên chia sẻ giữa hai execution
+## 8. Which types of data should and should not be shared between two executions
 
-Không phải mọi dữ liệu trong session đều cần tách. Ví dụ:
+Not all data in the session needs to be separated. For example:
 
-**Có thể chia sẻ**, tùy thiết kế bảo mật:
+**Can be shared**, depending on security design:
 
-- Danh tính/phiên đăng nhập do Spring Security quản lý.
-- Một số tùy chọn giao diện dùng chung cho người dùng.
-- Locale hiện tại nếu chính sách ứng dụng đặt nó ở cấp session.
-- Những cờ hỗ trợ vận hành không chứa bản nháp riêng từng tab.
+- Login identity/session managed by Spring Security.
+- Shared UI preferences for the user.
+- Current locale if application policy keeps it at the session level.
+- Operational flags that do not hold per-tab drafts.
 
-**Không nên đặt dưới một khóa session chung:**
+**Should not be placed under a shared session key:**
 
-- `currentAppointmentDraft` nếu người dùng có thể mở nhiều phiếu.
-- `selectedCustomerId` nếu mỗi flow chọn một khách hàng khác nhau.
-- `currentReviewStep` hoặc `lastValidationErrors` của một flow cụ thể.
-- `currentSubflowResult` nếu nhiều flow cha cùng gọi subflow.
-- Giá trị idempotency của một lần lưu nếu nhiều execution sẽ xác nhận độc lập.
+- `currentAppointmentDraft` if users can open multiple records.
+- `selectedCustomerId` if each flow picks a different customer.
+- `currentReviewStep` or `lastValidationErrors` of a specific flow.
+- `currentSubflowResult` if multiple parent flows call the subflow together.
+- An idempotency value for a save operation if multiple executions will confirm independently.
 
-Nếu dùng cache hoặc một bảng lưu nháp bên ngoài SWF, có thể khóa theo một định danh riêng cho mỗi bản nháp/execution và người sở hữu. Tuy nhiên, **không lấy execution key làm thông tin xác thực** hay bí mật duy nhất bảo vệ dữ liệu. Service vẫn cần xác minh quyền của người dùng hiện tại.
+If using a cache or an external draft table outside SWF, you can key it by a dedicated identifier per draft/execution and owner. However, **do not treat the execution key as authentication** or the sole secret protecting data. The service still needs to verify the current user's permissions.
 
-## 9. Back, Forward và Refresh khi có nhiều flow đang hoạt động
+## 9. Back, Forward, and Refresh when multiple flows are active
 
-Lịch sử trình duyệt là lịch sử **URL và document của từng tab**, còn SWF là một bộ máy **trạng thái phía server**. Hai lịch sử này cần được kết hợp có chủ đích.
+Browser history is the history of **URLs and documents per tab**, whereas SWF is a **server-side state machine**. These two histories must be integrated intentionally.
 
-### 9.1. Back trong tab A không phải event back của tab B
+### 9.1. Back in Tab A is not Tab B's back event
 
-Flow A có thể có transition:
+Flow A may have the transition:
 
 ```xml
 <transition on="back" to="contact"
             bind="false" validate="false"/>
 ```
 
-Event `back` của form A chạy trong execution A. Flow B không bị ảnh hưởng nếu B đang dùng execution riêng.
+Form A's `back` event runs inside execution A. Flow B is unaffected if B is using a separate execution.
 
-Còn nút **Back của trình duyệt** có thể quay về URL trước đó hoặc một snapshot execution trước đó; kết quả tùy repository và chiến lược redirect/history. Không thể cho rằng nút Back của trình duyệt luôn tương đương event `back` trong XML. Cần kiểm thử cả hai.
+Meanwhile, the **browser's Back button** may return to a previous URL or an earlier execution snapshot; the result depends on the repository and redirect/history strategy. You cannot assume the browser's Back button is always equivalent to the `back` event in XML. Both must be tested.
 
-### 9.2. Snapshot history không phải dữ liệu bất biến
+### 9.2. Snapshot history is not immutable data
 
-Ở một số cấu hình SWF, việc tiếp tục execution với key của snapshot cũ có thể khôi phục trạng thái trước đó; ở cấu hình khác, key cũ có thể không còn hợp lệ. Repository, giới hạn snapshot, session và chế độ redirect ảnh hưởng đến kết quả.
+In some SWF configurations, resuming an execution with an old snapshot key can restore a prior state; in other configurations, the old key may no longer be valid. The repository, snapshot limit, session, and redirect mode affect the outcome.
 
-Không được khẳng định:
+Never assert:
 
-- “Nhấn Back luôn hoạt động.”
-- “Dùng execution key cũ luôn bị từ chối.”
-- “Flow B không thể bị ảnh hưởng bởi Back của A” **nếu hai tab thật ra đang chia sẻ cùng execution key**.
+- "Clicking Back always works."
+- "Using an old execution key is always rejected."
+- "Flow B cannot be affected by A's Back" **if the two tabs are actually sharing the same execution key**.
 
-Trước hết cần chứng minh A và B được launch độc lập; sau đó test đúng chính sách lịch sử của ứng dụng.
+First prove A and B are launched independently; then test the application's actual history policy.
 
-### 9.3. Refresh sau Confirm và post/redirect/get
+### 9.3. Refresh after Confirm and post/redirect/get
 
-Nếu trang xác nhận nhận một POST có tác dụng lưu dữ liệu, người dùng Refresh có thể gây gửi lại request tùy cách điều hướng. SWF có các cơ chế redirect/render để giảm rủi ro, nhưng **không nên dùng redirect như biện pháp chống lưu trùng duy nhất**.
+If the confirmation page receives a POST that persists data, a user Refresh may resend the request depending on navigation style. SWF has redirect/render mechanisms to mitigate risk, but **you should not use redirects as the sole duplicate-save prevention**.
 
-Cần xử lý:
+You must handle:
 
-1. Định danh một yêu cầu ghi nghiệp vụ bằng idempotency key hoặc ràng buộc duy nhất thích hợp.
-2. Service kiểm tra trạng thái và giao dịch trước khi tạo bản ghi.
-3. Trang kết quả không yêu cầu POST lại để xem thông tin.
-4. Khi request bị lặp hoặc snapshot đã cũ, hệ thống trả kết quả có kiểm soát.
+1. Identifying a business write request with an appropriate idempotency key or unique constraint.
+2. Having the service verify status and transactions before creating a record.
+3. Ensuring the result page does not require re-POSTing to view details.
+4. Returning a controlled response when a request is repeated or a snapshot is stale.
 
-**Hai execution độc lập** vẫn có thể cùng nhắm tới một tài nguyên nghiệp vụ, ví dụ đặt cùng khung giờ. Tách draft bằng flowScope không thay thế khóa giao dịch và kiểm tra xung đột tại database.
+**Two independent executions** can still target the same business resource, such as booking the same time slot. Separating drafts with `flowScope` does not replace transaction locks and conflict checks in the database.
 
-## 10. Subflow và conversationScope trong trường hợp đa tab
+## 10. Subflows and conversationScope in multi-tab scenarios
 
-Một top-level flow có thể gọi subflow xác thực địa chỉ:
+A top-level flow can invoke an address-verification subflow:
 
 ```xml
 <subflow-state id="verifyAddress"
@@ -419,106 +419,106 @@ Một top-level flow có thể gọi subflow xác thực địa chỉ:
 </subflow-state>
 ```
 
-Ở đây flow cha **truyền input** qua thẻ `<input>` và **nhận kết quả** từ event `verified` qua `currentEvent.attributes.verifiedAddress`. Flow con phải khai báo input tương ứng và phát kết quả từ end-state, chẳng hạn `<end-state id="verified"><output name="verifiedAddress" value="flowScope.verifiedAddress"/></end-state>`. Mẫu này giả định flow con thật sự cung cấp thuộc tính `verifiedAddress`; tên biến, cấu trúc model và schema phải tương thích với phiên bản SWF cùng hợp đồng input/output của dự án.
+Here the parent flow **passes input** via `<input>` and **receives the result** from the `verified` event via `currentEvent.attributes.verifiedAddress`. The child flow must declare the corresponding input and emit the result from its end-state, such as `<end-state id="verified"><output name="verifiedAddress" value="flowScope.verifiedAddress"/></end-state>`. This pattern assumes the child flow actually provides the `verifiedAddress` attribute; variable names, model structure, and schemas must match your SWF version and project input/output contract.
 
-Để hiểu isolation, hãy xét:
+To understand isolation, consider:
 
 ```text
 HTTP session S
 ├── Conversation A / appointment A
-│   ├── flowScope của appointment A
+│   ├── flowScope of appointment A
 │   ├── conversationScope A
 │   └── subflow address-verification A
 └── Conversation B / appointment B
-    ├── flowScope của appointment B
+    ├── flowScope of appointment B
     ├── conversationScope B
     └── subflow address-verification B
 ```
 
-Subflow thuộc A có thể chia sẻ `conversationScope` của A theo thiết kế SWF, nhưng không vì vậy được chia sẻ `conversationScope` của B. Ngược lại, một bean singleton hoặc khóa `sessionScope.address` chung vẫn có thể tạo xung đột ngoài ý muốn.
+A subflow belonging to A can share A's `conversationScope` by SWF design, without sharing B's `conversationScope`. Conversely, a singleton bean or a shared `sessionScope.address` key can still create unintended conflicts.
 
-**Điều quan trọng:** đừng dùng `sessionScope` làm đường vòng để chuyển dữ liệu giữa flow cha và flow con. Hãy định nghĩa contract input/output rõ ràng và kiểm thử trong cả hai execution độc lập.
+**Key point:** do not use `sessionScope` as a workaround to pass data between parent and child flows. Define explicit input/output contracts and test across two independent executions.
 
-## 11. Nhiều execution có thể tiêu tốn tài nguyên phiên
+## 11. Multiple executions can consume session resources
 
-Tách execution không có nghĩa ứng dụng có thể lưu vô hạn bản nháp trong một HTTP session.
+Separating executions does not mean an application can store unlimited drafts in a single HTTP session.
 
-Tùy loại execution repository, flow conversation manager và cấu hình:
+Depending on the execution repository type, flow conversation manager, and configuration:
 
-- Mỗi execution/snapshot có thể chiếm bộ nhớ phía server.
-- Có thể có giới hạn số execution hoặc conversation còn tồn tại.
-- Có thể có giới hạn số snapshot lịch sử được giữ.
-- Session timeout hoặc eviction có thể làm execution key cũ không còn dùng được.
-- Khi một flow kết thúc, tài nguyên tương ứng có thể được giải phóng theo lifecycle/repository.
+- Each execution/snapshot can consume server-side memory.
+- There may be a limit on active executions or conversations.
+- There may be a limit on historical snapshots retained.
+- Session timeout or eviction can render old execution keys unusable.
+- When a flow ends, associated resources may be released per lifecycle/repository.
 
-**Không khẳng định con số tối đa mặc định** nếu chưa xem phiên bản SWF và cấu hình thực tế. Những thuộc tính điều khiển giới hạn và chiến lược lưu trữ có thể khác theo version hoặc implementation. Thay đổi giới hạn lên quá cao có thể tạo nguy cơ tăng dung lượng session; giảm quá thấp có thể khiến người dùng mở vài tab đã gặp lỗi hết hạn.
+**Do not assert a default maximum number** without checking the SWF version and actual configuration. Properties controlling limits and storage strategies can differ by version or implementation. Setting limits too high risks growing session size; setting them too low can cause users opening just a few tabs to hit expiration errors.
 
-### Trường hợp nhiều node ứng dụng
+### Multi-node application deployments
 
-Nếu backend triển khai trên nhiều instance, hai request của cùng HTTP session có thể đến các node khác nhau. Cần kiểm tra chiến lược sticky session hoặc chia sẻ/replicate session phù hợp với repository được dùng. Không phải cứ giữ cùng cookie là node B chắc chắn đọc được execution do node A lưu.
+If the backend is deployed across multiple instances, two requests in the same HTTP session may hit different nodes. Check sticky-session or session sharing/replication strategies compatible with the repository in use. Keeping the same cookie does not guarantee node B can read an execution saved by node A.
 
-Nếu dùng distributed session, phải chú ý khả năng serialize draft, cách phân phối session, cập nhật đồng thời và khả năng tương thích sau deploy. Chỉ test một node local sẽ không chứng minh flow có thể resume ổn định khi cân bằng tải.
+When using distributed sessions, pay attention to draft serializability, session distribution, concurrent updates, and compatibility across deployments. Testing only a single local node will not prove a flow can resume reliably under load balancing.
 
-## 12. Request gần đồng thời từ cùng execution và từ hai execution
+## 12. Near-concurrent requests from the same execution and from two executions
 
-Có hai tình huống khác nhau:
+There are two distinct cases:
 
-1. **Hai execution độc lập:** A và B có bản nháp riêng; tuy nhiên có thể cạnh tranh cùng slot đặt lịch hoặc cùng bản ghi nghiệp vụ.
-2. **Hai request vào một execution:** người dùng nhấn Next hai lần, mở bản sao của tab hoặc một script gửi trùng request; cả hai request có thể cùng tham chiếu một execution/snapshot.
+1. **Two independent executions:** A and B have separate drafts; however, they can compete for the same booking slot or the same business record.
+2. **Two requests to one execution:** the user clicks Next twice, duplicates a tab, or a script sends duplicate requests; both requests may reference the same execution/snapshot.
 
-Trong trường hợp thứ hai, repository/engine có thể áp dụng khóa/đồng bộ khi tiếp tục execution tùy implementation, nhưng ứng dụng vẫn phải xử lý request lặp, exception, stale execution key và side effect. Đừng tự xây cơ chế đồng bộ chỉ dựa trên việc “SWF chắc chắn khóa hộ tất cả”.
+In the second case, the repository/engine may apply locking/synchronization when resuming an execution depending on implementation, yet the application must still handle repeated requests, exceptions, stale execution keys, and side effects. Do not build concurrency assumptions solely on "SWF will surely lock everything for me."
 
-Đối với lưu nghiệp vụ:
+For business persistence:
 
 ```java
 @Service
 public class AppointmentService {
 
     public Long save(AppointmentDraft draft, String requestId) {
-        // Kiểm tra danh tính/điều kiện nghiệp vụ, rồi xử lý
-        // requestId theo cơ chế idempotency của hệ thống.
-        // Cần transaction và ràng buộc phù hợp ở persistence.
+        // Verify identity/business conditions, then process
+        // requestId per the system's idempotency mechanism.
+        // Requires appropriate persistence transactions and constraints.
         throw new UnsupportedOperationException(
-            "Ví dụ hợp đồng service; cần hiện thực tại dự án."
+            "Service contract example; must be implemented in project."
         );
     }
 }
 ```
 
-Đoạn trên chỉ mô tả **hợp đồng**: mỗi yêu cầu ghi có thể có `requestId` do server quản lý để chống trùng. Không nên dùng mã giả này làm service chạy production. Flow XML ở phần 4 minh họa `save(draft)`; khi áp dụng idempotency, cần thay đổi chữ ký service và flow action **một cách nhất quán**.
+The snippet above only describes **the contract**: each write request can carry a server-managed `requestId` to prevent duplicates. Do not use this stub as a production service. The XML flow in section 4 illustrates `save(draft)`; when applying idempotency, update the service signature and flow action **consistently**.
 
-Nếu hai execution A/B đặt cùng lịch giờ, database phải có ràng buộc/chốt tranh chấp phù hợp. Scope separation giải quyết “dữ liệu bản nháp không lẫn nhau”; nó không tự giải quyết “cùng tài nguyên có được đặt hai lần hay không”.
+If two executions A and B book the same time slot, the database must have appropriate constraints/conflict resolution. Scope separation solves "draft data not mixing together"; it does not automatically solve "whether the same resource can be booked twice."
 
-## 13. Kiểm thử hai flow độc lập cùng HTTP session
+## 13. Testing two independent flows in the same HTTP session
 
-Một **flow execution test** có thể xác minh mỗi execution tạo draft riêng. Nhưng lỗi nghiêm trọng nhất thường xuất hiện ở tầng HTTP khi các tab vô tình dùng chung URL hoặc session attribute. Do đó cần thêm **HTTP integration test** với Spring MVC/SWF thực sự được cấu hình.
+A **flow execution test** can verify each execution creates a separate draft. However, the most serious bugs usually appear at the HTTP layer when tabs accidentally share a URL or session attribute. Therefore, add **HTTP integration tests** with Spring MVC/SWF genuinely configured.
 
-### 13.1. Kịch bản cần chứng minh
+### 13.1. Scenario to prove
 
-| Bước | Thao tác | Kỳ vọng |
+| Step | Action | Expectation |
 |---|---|---|
-| 1 | Tạo HTTP session S; GET entry URL flow | Sinh execution A |
-| 2 | GET cùng entry URL, dùng **chính S** | Sinh execution B mới, độc lập |
-| 3 | Gửi `next` của A với email An | Review A hiển thị An |
-| 4 | Gửi `next` của B với email Bình | Review B hiển thị Bình |
-| 5 | Quay lại A, sửa tên | Chỉ draft A thay đổi |
-| 6 | Kiểm tra B | Draft B vẫn giữ Bình |
-| 7 | Confirm A rồi tiếp tục B | B không bị tự động kết thúc do A |
-| 8 | Refresh/Back từng tab | Hành vi phù hợp chính sách snapshot/history |
+| 1 | Create HTTP session S; GET flow entry URL | Produces execution A |
+| 2 | GET the same entry URL, using **the same S** | Produces a new, independent execution B |
+| 3 | Submit A's `next` with email An | A's review displays An |
+| 4 | Submit B's `next` with email Binh | B's review displays Binh |
+| 5 | Go back in A, edit name | Only draft A changes |
+| 6 | Check B | Draft B still keeps Binh |
+| 7 | Confirm A then continue B | B is not automatically terminated because of A |
+| 8 | Refresh/Back in each tab | Behavior matches snapshot/history policy |
 
-Đặc biệt, ở bước 2 phải dùng **cùng session S**. Hai request dùng hai `MockHttpSession` khác nhau không chứng minh được khả năng chạy song song trong cùng session.
+In particular, step 2 must use **the same session S**. Two requests using two different `MockHttpSession` instances do not prove parallel execution within the same session.
 
-### 13.2. Pseudocode kiểm thử HTTP
+### 13.2. HTTP test pseudocode
 
-Có thể dùng `MockMvc` với `@SpringBootTest` và `@AutoConfigureMockMvc` khi dự án nạp đủ bean SWF, MVC, view và security. Với ứng dụng Spring MVC truyền thống, có thể dùng web application context tương đương. Phần dưới là **pseudocode thể hiện hợp đồng kiểm thử**, không phải lớp Java có thể chạy ngay mà không tạo các helper:
+You can use `MockMvc` with `@SpringBootTest` and `@AutoConfigureMockMvc` when the project loads full SWF, MVC, view, and security beans. In traditional Spring MVC applications, use the equivalent web application context. Below is **pseudocode illustrating the test contract**, not a Java class runnable out of the box without building helpers:
 
 ```java
 @Test
 void twoFreshLaunchesInSameSessionKeepDraftsSeparate() {
     MockHttpSession sharedSession = new MockHttpSession();
 
-    // launchFreshFlow thực hiện GET entry URL KHÔNG có execution key.
-    // Nó xử lý redirect nếu có và đọc URL tiếp tục từ view thật.
+    // launchFreshFlow performs a GET to the entry URL WITHOUT an execution key.
+    // It follows redirects if any and reads the continuation URL from the real view.
     FlowPage a0 = launchFreshFlow(
         "/appointment", sharedSession
     );
@@ -526,7 +526,7 @@ void twoFreshLaunchesInSameSessionKeepDraftsSeparate() {
         "/appointment", sharedSession
     );
 
-    // Đây là hai execution riêng, không chỉ hai cửa sổ.
+    // These are two separate executions, not just two windows.
     assertThat(a0.executionKey())
         .isNotEqualTo(b0.executionKey());
 
@@ -558,63 +558,63 @@ void twoFreshLaunchesInSameSessionKeepDraftsSeparate() {
 }
 ```
 
-`FlowPage`, `launchFreshFlow` và `submit` là **test helpers do dự án xây dựng**, cần xử lý GET/POST, redirect, parse form action, session, CSRF token và cách xác định execution key theo renderer thật. Một số cấu hình dùng execution key trong query string, một số cấu hình URL khác; assert nên dựa vào contract của `FlowUrlHandler` đang dùng.
+`FlowPage`, `launchFreshFlow`, and `submit` are **project-built test helpers** that must handle GET/POST, redirects, parsing form actions, sessions, CSRF tokens, and extracting execution keys per the actual renderer. Some configurations place the execution key in a query string, others use different URL schemes; assertions should follow the active `FlowUrlHandler` contract.
 
-Nếu dùng JSP, cần nhớ `MockMvc` có thể chỉ mô phỏng forward đến JSP mà **không render JSP thành HTML**. Khi muốn trích form action và kiểm tra HTML cuối, cần môi trường servlet tích hợp phù hợp hoặc một renderer có thể render trực tiếp trong test.
+If using JSPs, remember `MockMvc` may only simulate forwarding to a JSP **without rendering the JSP to HTML**. When you want to extract form actions and inspect final HTML, you need a suitable integrated servlet environment or a renderer capable of rendering directly in tests.
 
-### 13.3. Các test bổ sung nên có
+### 13.3. Additional tests to have
 
-- **Cùng flow, hai session khác nhau:** dữ liệu được cô lập và không lộ cho tài khoản khác.
-- **Cùng session, hai flow ID khác nhau:** ví dụ `appointment` và `registration`, không ghi đè draft.
-- **Cùng session, hai execution của cùng ID:** kịch bản chính của bài.
-- **Nhân bản tab dùng cùng key:** xác minh hệ thống xử lý theo chính sách snapshot/stale execution, không giả vờ đây là hai flow mới.
-- **A kết thúc, B còn mở:** trạng thái B tiếp tục nếu repository/session vẫn hỗ trợ.
-- **A bị timeout hoặc bị eviction:** phản hồi có kiểm soát, không âm thầm chuyển request sang B.
-- **Một tab logout:** session dùng chung có thể mất authentication hoặc bị invalidate; mọi tab phải xử lý đúng.
-- **Hai POST gần đồng thời:** không tạo trùng dữ liệu, xử lý xung đột nghiệp vụ.
-- **Proxy/multi-node:** nếu deployment thực tế cần, kiểm tra khôi phục execution qua node khác.
+- **Same flow, two different sessions:** data is isolated and not leaked to another account.
+- **Same session, two different flow IDs:** e.g. `appointment` and `registration`, without overwriting drafts.
+- **Same session, two executions of the same ID:** the core scenario of this lesson.
+- **Duplicated tab using the same key:** verify the system follows snapshot/stale-execution policy rather than pretending these are two new flows.
+- **A ends, B stays open:** B's state continues if the repository/session still supports it.
+- **A times out or gets evicted:** controlled response, without silently routing requests to B.
+- **One tab logs out:** the shared session may lose authentication or be invalidated; all tabs must handle this properly.
+- **Two near-concurrent POSTs:** do not create duplicate data; handle business conflicts.
+- **Proxy/multi-node:** if production deployment requires it, test execution restoration across different nodes.
 
-## 14. Những lỗi dễ gặp khi thử nghiệm thực tế
+## 14. Common bugs encountered in real testing
 
-### 14.1. Tab B luôn hiện dữ liệu của A
+### 14.1. Tab B always shows A's data
 
-**Khả năng:** B được mở bằng cách copy URL có `execution=<key-A>`, hoặc action/view đọc `sessionScope.draft` chung, hoặc một singleton giữ draft.
+**Likely cause:** B was opened by copying a URL with `execution=<key-A>`, or an action/view reads a shared `sessionScope.draft`, or a singleton holds the draft.
 
-**Kiểm tra:** so sánh execution key, cách mở entry URL, scope chứa draft và lời gọi service. Nếu B có cùng key với A, đó chưa phải hai execution độc lập.
+**Check:** compare execution keys, how the entry URL is opened, the scope holding the draft, and service calls. If B has the same key as A, they are not yet two independent executions.
 
-### 14.2. Nhấn Next ở B lại thay đổi A
+### 14.2. Clicking Next in B modifies A
 
-**Khả năng:** form B đang dùng action URL của A; code front-end dùng một biến global chứa URL tiếp tục; một template/cache đã tái sử dụng URL sai.
+**Likely cause:** B's form uses A's action URL; frontend code stores a continuation URL in a global variable; a template/cache reused the wrong URL.
 
-**Kiểm tra:** trong Network tab, xem **request URL thực tế của B** và form action render trong B. Không dùng chung một biến execution URL trên toàn bộ session.
+**Check:** in the Network tab, inspect **B's actual request URL** and the form action rendered in B. Do not share a single execution URL variable across the entire session.
 
-### 14.3. Hai tab có key khác nhưng vẫn lẫn dữ liệu
+### 14.3. Two tabs have different keys yet still mix data
 
-**Khả năng:** vấn đề không còn nằm ở URL mà là dữ liệu chung: `sessionScope`, singleton mutable field, cache không khóa theo draft ID hoặc bản ghi database được truy xuất bằng một khóa chung.
+**Likely cause:** the problem is no longer in the URL but in shared data: `sessionScope`, a mutable singleton field, a cache not keyed by draft ID, or a database record fetched by a shared key.
 
-**Kiểm tra:** tìm tất cả nơi đọc/ghi draft ngoài `flowScope`, rồi xem chúng định danh dữ liệu theo gì. Đừng kết luận “SWF bị lỗi isolation” chỉ vì key khác nhau.
+**Check:** find all places reading/writing the draft outside `flowScope`, then check what they key the data by. Do not conclude "SWF broke isolation" merely because the keys differ.
 
-### 14.4. Tab mới mở được nhưng tab cũ bị hết hạn
+### 14.4. New tab opens fine, but old tab expires
 
-**Khả năng:** repository giới hạn số execution/snapshot, session timeout hoặc chính sách dọn dẹp; cũng có thể request cũ mang stale execution key.
+**Likely cause:** the repository caps active executions/snapshots, session timeout, or cleanup policy; or an old request carries a stale execution key.
 
-**Kiểm tra:** cấu hình giới hạn thực tế, lifecycle các execution, session và log có kiểm soát. Đừng tăng vô hạn số execution chỉ để che vấn đề.
+**Check:** actual limit configuration, execution lifecycle, sessions, and controlled logs. Do not raise the execution limit indefinitely just to mask the issue.
 
-### 14.5. Chỉ lỗi trên production, không lỗi local
+### 14.5. Fails only in production, works locally
 
-**Khả năng:** load balancing, phân phối session, sticky session, serialization, proxy rewrite hoặc nhiều phiên bản ứng dụng đang chạy đồng thời.
+**Likely cause:** load balancing, session distribution, sticky sessions, serialization, proxy rewrites, or multiple application versions running simultaneously.
 
-**Kiểm tra:** session routing, health của backend, cơ chế lưu execution, URL và query string. Không đăng đầy đủ cookie hay key của người dùng vào log công khai.
+**Check:** session routing, backend health, execution storage mechanism, URLs, and query strings. Do not log full cookies or user keys into public logs.
 
-### 14.6. A đã Confirm nhưng B cũng lưu lại dữ liệu của A
+### 14.6. A confirmed, yet B also saved A's data
 
-**Khả năng:** tầng service dùng một `currentDraft` chung, API xác nhận thiếu draft ID hoặc request bị dùng lại cùng khóa ghi.
+**Likely cause:** the service layer uses a shared `currentDraft`, the confirmation API lacks a draft ID, or the request reused the same write key.
 
-**Kiểm tra:** input thực tới service, idempotency key, owner và transaction. Phải sửa định danh nghiệp vụ và kiểm tra quyền, không chỉ thay nút giao diện.
+**Check:** actual inputs to the service, idempotency key, owner, and transaction. You must fix business identification and permission checks, not just UI buttons.
 
-## 15. Thực hành: xây dựng hai biểu mẫu đặt hàng trong cùng session
+## 15. Practice: building two order forms in the same session
 
-Hãy xây dựng flow `order-wizard` gồm ba bước:
+Build an `order-wizard` flow with three steps:
 
 ```mermaid
 stateDiagram-v2
@@ -627,62 +627,61 @@ stateDiagram-v2
     submitted --> [*]
 ```
 
-Mỗi execution chứa:
+Each execution holds:
 
 ```java
 public class OrderDraft implements java.io.Serializable {
     private String customerEmail;
     private Integer quantity;
     private String productCode;
-    // Getter/setter và serialVersionUID...
+    // Getters/setters and serialVersionUID...
 }
 ```
 
-**Yêu cầu thực hành:**
+**Practice requirements:**
 
-1. Tạo `<var name="draft" .../>` ở cấp flow, không đặt toàn bộ draft vào một khóa `sessionScope` dùng chung.
-2. Tạo link “Đơn hàng mới” dẫn tới **entry URL không mang execution key cũ**.
-3. Mở **hai flow execution** từ cùng một session; ở A nhập `customerEmail=a@example.test`, ở B nhập `customerEmail=b@example.test`.
-4. Nhấn Next/Back xen kẽ ở hai tab; bảo đảm draft không bị ghi đè.
-5. Cố ý mở bản sao tab A bằng cùng URL có key, so sánh với cách mở flow mới.
-6. Thử thay URL action của B bằng key của A trong môi trường test; ghi nhận vì sao đây là rủi ro và xác minh cơ chế security/validation của ứng dụng.
-7. Thêm một subflow xác nhận địa chỉ; kiểm tra dữ liệu chỉ thuộc conversation tương ứng.
-8. Confirm từng flow và kiểm tra service ghi đúng bản nháp, không lưu trùng.
-9. Dùng session timeout/giới hạn repository của môi trường test để quan sát cách xử lý execution không còn hợp lệ.
-10. Viết HTTP integration test theo kịch bản A/B; không chỉ dựa vào test riêng hai phiên độc lập.
+1. Create `<var name="draft" .../>` at flow level; do not put the entire draft into a shared `sessionScope` key.
+2. Create a "New order" link pointing to **the entry URL without carrying an old execution key**.
+3. Open **two flow executions** from the same session; in A enter `customerEmail=a@example.test`, in B enter `customerEmail=b@example.test`.
+4. Click Next/Back alternately in both tabs; ensure drafts are not overwritten.
+5. Intentionally open a copy of Tab A using the same URL with key, and compare with opening a new flow.
+6. Try replacing B's action URL with A's key in a test environment; note why this is a risk and verify the application's security/validation mechanisms.
+7. Add an address-confirmation subflow; verify data belongs only to the corresponding conversation.
+8. Confirm each flow and verify the service writes the exact draft without duplicates.
+9. Use the test environment's session timeout/repository limits to observe how invalid executions are handled.
+10. Write an HTTP integration test following the A/B scenario; do not rely solely on tests using two separate independent sessions.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-**1. Hai tab cùng cookie session có bắt buộc cùng flow execution không?** Không. Cùng HTTP session có thể chứa nhiều flow execution độc lập.
+**1. Must two tabs sharing a session cookie share the same flow execution?** No. One HTTP session can contain multiple independent flow executions.
 
-**2. Hai tab dùng cùng `flow ID` có được xem là một execution không?** Không. Flow ID là định nghĩa; execution được nhận diện bằng key/ngữ cảnh lưu thực tế.
+**2. Are two tabs using the same `flow ID` considered a single execution?** No. Flow ID is the definition; an execution is identified by its key/actual storage context.
 
-**3. Nếu tab B được tạo bằng cách copy URL `?execution=<key-A>`, nó có tự tạo execution mới không?** Không thể giả định như vậy. URL này thường yêu cầu resume execution/snapshot được tham chiếu.
+**3. If Tab B is created by copying the URL `?execution=<key-A>`, does it automatically create a new execution?** You cannot assume so. This URL usually asks to resume the referenced execution/snapshot.
 
-**4. Nên đặt bản nháp riêng từng tab ở `sessionScope` hay `flowScope`?** Thường là `flowScope` của execution tương ứng.
+**4. Should per-tab drafts be placed in `sessionScope` or `flowScope`?** Usually in `flowScope` of the corresponding execution.
 
-**5. `conversationScope` có được chia sẻ giữa mọi flow cùng HTTP session không?** Không. Nó thuộc phạm vi conversation của một hành trình cấp cao nhất và các subflow liên quan, không phải session toàn cục.
+**5. Is `conversationScope` shared across all flows in the same HTTP session?** No. It is scoped to the conversation of one top-level journey and its related subflows, not the global session.
 
-**6. Vì sao một test dùng hai `MockHttpSession` khác nhau không đủ cho bài này?** Vì nó không kiểm tra **hai execution cùng chia sẻ một HTTP session**, nơi lỗi dùng chung session attribute dễ xảy ra.
+**6. Why is a test using two different `MockHttpSession` instances insufficient for this lesson?** Because it does not test **two executions sharing one HTTP session**, where shared session-attribute bugs easily occur.
 
-**7. Vì sao phân tách flowScope không đủ để chống đặt trùng một slot?** Vì đây là cạnh tranh trên tài nguyên nghiệp vụ; service và database cần kiểm tra giao dịch/xung đột.
+**7. Why is separating flowScope not enough to prevent double-booking a single slot?** Because that is contention over a business resource; the service and database must check transactions/conflicts.
 
-## 16. Checklist trước khi triển khai hỗ trợ đa tab
+## 16. Checklist before shipping multi-tab support
 
-- [ ] Link “Mở mới” dùng URL launch flow, không dùng execution URL cũ.
-- [ ] Mỗi tab mới thật sự có execution riêng nếu sản phẩm yêu cầu tính độc lập.
-- [ ] Mỗi form dùng URL tiếp tục được render cho execution của chính nó.
-- [ ] `flowScope` hoặc conversation của đúng execution chứa draft riêng.
-- [ ] Không có `sessionScope.currentDraft` bị chia sẻ ngoài chủ đích.
-- [ ] Không có singleton mutable field lưu trạng thái riêng một form/người dùng.
-- [ ] Subflow trao đổi dữ liệu bằng input/output contract rõ ràng.
-- [ ] Back/Forward/Refresh được kiểm tra với chính sách snapshot/history.
-- [ ] Session timeout, giới hạn execution và xử lý key cũ có thông báo rõ ràng.
-- [ ] Bộ nhớ session và cơ chế phân phối nhiều node được xem xét nếu có.
-- [ ] Service kiểm tra quyền, tính toàn vẹn nghiệp vụ, transaction và idempotency.
-- [ ] Có HTTP test dùng **cùng session, hai execution, dữ liệu khác nhau**.
-- [ ] Có test cho nhân bản tab dùng cùng execution key và các request gần đồng thời.
-- [ ] Không lộ execution key, cookie hoặc dữ liệu nhạy cảm trong log công khai.
+- [ ] "Open new" links use the flow launch URL, not an old execution URL.
+- [ ] Each new tab genuinely gets its own execution if the product requires independence.
+- [ ] Each form uses the continuation URL rendered for its own execution.
+- [ ] `flowScope` or the right execution's conversation holds separate drafts.
+- [ ] No `sessionScope.currentDraft` is unintentionally shared.
+- [ ] No mutable singleton field stores state belonging to a single form/user.
+- [ ] Subflows exchange data via explicit input/output contracts.
+- [ ] Back/Forward/Refresh are tested against the snapshot/history policy.
+- [ ] Session timeouts, execution limits, and old-key handling display clear messages.
+- [ ] Session memory and multi-node distribution mechanisms are accounted for if applicable.
+- [ ] Services enforce permissions, business integrity, transactions, and idempotency.
+- [ ] HTTP tests exist covering **same session, two executions, different data**.
+- [ ] Tests exist for duplicated tabs using the same execution key and near-concurrent requests.
+- [ ] Execution keys, cookies, and sensitive data are not exposed in public logs.
 
-**Ghi nhớ:** HTTP session là bối cảnh dùng chung của trình duyệt, còn **mỗi lần khởi động flow là một hành trình có trạng thái riêng**. Muốn hai tab độc lập, cần **launch hai execution thực sự**, giữ draft trong scope thích hợp và dùng **execution URL đúng của từng tab**. Browser Back, snapshot history, session timeout và request lặp vẫn cần kiểm thử riêng; tách flow execution chỉ giải quyết bài toán cô lập hành trình, không thay thế bảo mật hay nhất quán giao dịch.
-
+**Key takeaway:** An HTTP session is the browser's shared context, whereas **each flow launch is a stateful journey of its own**. To keep two tabs independent, you must **launch two genuine executions**, hold drafts in the appropriate scope, and use **each tab's own execution URL**. Browser Back, snapshot history, session timeouts, and repeated requests still require separate testing; isolating flow executions only solves journey isolation, not security or transaction consistency.

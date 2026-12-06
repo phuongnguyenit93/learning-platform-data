@@ -1,72 +1,72 @@
-# Topic và mô hình mỗi subscription nhận một bản sao
+# Topics and the One-Copy-Per-Subscription Model
 
-> **Chương:** Queue và Topic  
-> **Bối cảnh:** ActiveMQ Classic, ActiveMQ Artemis và ứng dụng Java dùng JMS.  
-> **Trọng tâm:** Khi một message được publish lên topic, broker phân phối message cho **mỗi subscription đủ điều kiện** như thế nào, mỗi subscription giữ backlog và ACK độc lập ra sao, và lúc nào một subscriber không nhận được message.
+> **Chapter:** Queues and Topics  
+> **Context:** ActiveMQ Classic, ActiveMQ Artemis, and Java applications using JMS.  
+> **Focus:** When a message is published to a topic, how the broker distributes it to **each eligible subscription**, how each subscription maintains independent backlog and ACKs, and when a subscriber does not receive a message.
 
-## 1. Một sự kiện, nhiều nhóm xử lý độc lập
+## 1. One Event, Multiple Independent Consumer Groups
 
-Giả sử `order-service` phát sự kiện `OrderPaid` lên topic `orders.events`. Ba nhóm quan tâm:
+Suppose `order-service` publishes an `OrderPaid` event to the topic `orders.events`. Three groups are interested:
 
-- **Notification:** gửi email cho khách hàng.
-- **Analytics:** cập nhật báo cáo doanh thu.
-- **Fraud detection:** đánh giá giao dịch bất thường.
+- **Notification:** sends an email to the customer.
+- **Analytics:** updates revenue reports.
+- **Fraud detection:** evaluates suspicious transactions.
 
-Mong muốn là **mỗi nhóm đều nhìn thấy sự kiện**, thay vì ba nhóm cùng tranh nhau lấy một message. Notification đã xử lý và ACK không được làm mất sự kiện mà Analytics chưa nhận.
+The goal is for **every group to see the event**, rather than the three groups competing to grab a single message. Notification processing and ACKing the event must not cause Analytics to lose its copy before receiving it.
 
 ```mermaid
 flowchart LR
     P["order-service<br/>publish OrderPaid E42"] --> T["Topic<br/>orders.events"]
-    T -->|"bản sao logic"| N["Subscription: notification"]
-    T -->|"bản sao logic"| A["Subscription: analytics"]
-    T -->|"bản sao logic"| F["Subscription: fraud"]
+    T -->|"logical copy"| N["Subscription: notification"]
+    T -->|"logical copy"| A["Subscription: analytics"]
+    T -->|"logical copy"| F["Subscription: fraud"]
     N --> C1["Email worker"]
     A --> C2["Analytics worker"]
     F --> C3["Fraud worker"]
 ```
 
-**Quy tắc nền tảng:** Với một lần publish hợp lệ lên topic, broker định tuyến message tới **từng subscription đang tồn tại và đủ điều kiện nhận**. Kể từ đó, mỗi subscription có vòng đời giao nhận riêng.
+**Foundational rule:** On a valid publish to a topic, the broker routes the message to **each existing and eligible subscription**. From there, each subscription has its own delivery lifecycle.
 
-Điểm quan trọng nằm ở cụm **“từng subscription”**, không phải “từng consumer process” và cũng không phải “mọi subscriber từng xuất hiện trong quá khứ”.
+The key phrase is **“each subscription”**, not “each consumer process” and not “every subscriber that ever existed in the past”.
 
-## 2. “Mỗi subscription một bản sao” thực sự có nghĩa gì?
+## 2. What Does “One Copy Per Subscription” Actually Mean?
 
-Ta cần tách ba khái niệm:
+We need to separate three concepts:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| **Topic** | `orders.events` | Destination mà producer publish một sự kiện |
-| **Subscription** | `notification`, `analytics` | Quan hệ đăng ký nhận message; quyết định một luồng giao nhận, selector và trạng thái nhận độc lập |
-| **Consumer** | `notification-worker-1` | Tiến trình/đối tượng lấy message từ subscription để xử lý |
+| **Topic** | `orders.events` | Destination to which a producer publishes an event |
+| **Subscription** | `notification`, `analytics` | Registration to receive messages; determines an independent delivery stream, selector, and receipt state |
+| **Consumer** | `notification-worker-1` | Process/object pulling messages from a subscription for processing |
 
-Mô hình có thể phát biểu như sau:
+The model can be stated as:
 
-> Nếu có \(N\) subscription **đang có hiệu lực** và **khớp điều kiện định tuyến/lọc** tại thời điểm publish, mỗi subscription nhận một **bản sao logic** của message. Broker không nhất thiết phải tạo \(N\) bản sao đầy đủ của toàn bộ payload trên đĩa.
+> If there are \(N\) subscriptions that are **in effect** and **match the routing/filter criteria** at publish time, each subscription receives one **logical copy** of the message. The broker does not necessarily create \(N\) full physical copies of the entire payload on disk.
 
-Ở cấp broker, “bản sao” có thể là một message reference trong từng queue của subscription, dùng chung một phần dữ liệu vật lý theo cách triển khai. Điều có ý nghĩa đối với ứng dụng là:
+At the broker level, a "copy" may be a message reference inside each subscription's queue, sharing physical payload storage depending on implementation. What matters to the application is:
 
-- Subscription A ACK message của mình **không** làm subscription B tự động ACK.
-- A chậm có thể tích lũy backlog của A; B vẫn tiếp tục xử lý.
-- A rollback có thể bị redelivery trong A mà không buộc B nhận lại.
-- Selector hoặc vòng đời subscription quyết định liệu message có được đưa vào A hay không.
-- Các bản sao logic có thể **hết hạn** hoặc chuyển tới **DLQ** theo chính sách của từng queue; vì thế “nhận một bản sao” không bảo đảm nghiệp vụ được xử lý thành công.
+- Subscription A ACKing its message **does not** automatically ACK subscription B's message.
+- If A is slow, A's backlog can accumulate while B continues processing.
+- If A rolls back, it can trigger redelivery within A without forcing B to receive the message again.
+- Selectors and subscription lifecycles determine whether a message is placed into A at all.
+- Logical copies can **expire** or move to a **DLQ** according to each queue's policies; therefore, "receiving a copy" does not guarantee business processing succeeded.
 
-### 2.1. Diễn biến cụ thể với hai subscription
+### 2.1. Concrete Walkthrough with Two Subscriptions
 
-Giả sử `S_email` và `S_analytics` là hai **durable subscription** đã được đăng ký từ trước. Cả hai tạm offline. Producer publish `E1` và `E2`, rồi Analytics kết nối trước.
+Suppose `S_email` and `S_analytics` are two pre-registered **durable subscriptions**. Both are temporarily offline. The producer publishes `E1` and `E2`, then Analytics connects first.
 
-| Thời điểm | Hành động | `S_email` | `S_analytics` |
+| Time | Action | `S_email` | `S_analytics` |
 |---|---|---|---|
-| \(t_0\) | Tạo hai durable subscription, sau đó ngắt consumer | Không có backlog | Không có backlog |
-| \(t_1\) | Publish `E1`, `E2` | Chờ `E1`, `E2` | Chờ `E1`, `E2` |
-| \(t_2\) | Analytics nhận `E1` và commit | Chờ `E1`, `E2` | Còn `E2` |
-| \(t_3\) | Analytics nhận `E2` và commit | Chờ `E1`, `E2` | Rỗng |
-| \(t_4\) | Email kết nối, nhận `E1` | `E1` đang giao, `E2` chờ | Rỗng |
-| \(t_5\) | Email commit `E1` rồi `E2` | Rỗng | Rỗng |
+| \(t_0\) | Create two durable subscriptions, then disconnect consumers | No backlog | No backlog |
+| \(t_1\) | Publish `E1`, `E2` | Pending `E1`, `E2` | Pending `E1`, `E2` |
+| \(t_2\) | Analytics receives `E1` and commits | Pending `E1`, `E2` | `E2` remaining |
+| \(t_3\) | Analytics receives `E2` and commits | Pending `E1`, `E2` | Empty |
+| \(t_4\) | Email connects, receives `E1` | `E1` delivering, `E2` pending | Empty |
+| \(t_5\) | Email commits `E1` then `E2` | Empty | Empty |
 
-**Kết luận từ bảng:** Hai subscription đã nhận **cùng hai event ID** nhưng có thời điểm xử lý, backlog và ACK khác nhau. Broker không chờ mọi subscription cùng ACK rồi mới cho một subscriber tiếp tục.
+**Takeaway from the table:** Both subscriptions received **the same two event IDs** but with different processing times, backlogs, and ACK timings. The broker does not wait for every subscription to ACK before allowing one subscriber to proceed.
 
-### 2.2. ACK thuộc về bản sao trong subscription
+### 2.2. ACKs Belong to the Copy Within a Subscription
 
 ```mermaid
 stateDiagram-v2
@@ -84,53 +84,53 @@ stateDiagram-v2
     }
 ```
 
-Trong ví dụ, ACK ở `S_analytics` không xóa bản sao đang chờ của `S_email`. Điều này cũng đúng khi hai subscription cùng sử dụng một tên topic và cùng filter, miễn chúng là **hai định danh subscription độc lập**.
+In this example, an ACK in `S_analytics` does not delete the pending copy in `S_email`. This also holds true when two subscriptions share the same topic name and the same filter, as long as they are **two independent subscription identities**.
 
-## 3. Vì sao không phải tất cả subscriber đều nhận mọi message?
+## 3. Why Don't All Subscribers Receive Every Message?
 
-Câu nói “mỗi subscriber nhận một bản sao” thường bị hiểu quá rộng. Trong thực tế, phải xét **thời điểm đăng ký**, **kiểu subscription** và **điều kiện lọc**.
+The phrase "every subscriber receives a copy" is often overgeneralized. In practice, you must check **registration timing**, **subscription type**, and **filter conditions**.
 
-### 3.1. Non-durable subscription: chỉ tồn tại khi đang hoạt động
+### 3.1. Non-Durable Subscription: Exists Only While Active
 
-Với non-durable subscriber thông thường:
+For a standard non-durable subscriber:
 
-1. Consumer kết nối, subscribe vào topic.
-2. Broker bắt đầu chuyển các message phù hợp trong thời gian subscription hoạt động.
-3. Consumer đóng và subscription kết thúc.
-4. Message publish khi subscription không tồn tại **không được giữ lại** để consumer non-durable mới đến nhận lại.
+1. A consumer connects and subscribes to the topic.
+2. The broker begins delivering matching messages while the subscription is active.
+3. The consumer closes and the subscription ends.
+4. Messages published while that subscription does not exist **are not retained** for a newly created non-durable consumer to catch up on.
 
-Ví dụ:
+Example:
 
 ```text
 10:00:00  email-service OFFLINE
-10:00:01  Producer publish E1
-10:00:02  email-service tạo non-durable subscriber
-10:00:03  Producer publish E2
+10:00:01  Producer publishes E1
+10:00:02  email-service creates non-durable subscriber
+10:00:03  Producer publishes E2
 
-Kết quả thường gặp:
-  email-service không nhận E1;
-  email-service nhận E2 nếu kết nối và phân phối hoạt động.
+Typical outcome:
+  email-service does not receive E1;
+  email-service receives E2 if connection and delivery are working.
 ```
 
-Đây không phải lỗi mất message của broker. Đó là semantics của **non-durable topic subscription**. Một topic cũng không tự lưu vô hạn mọi sự kiện để cấp lại cho những người đăng ký trong tương lai.
+This is not a broker message-loss bug. It is the semantics of a **non-durable topic subscription**. Nor does a topic automatically retain an infinite history of every event to replay for future subscribers.
 
-### 3.2. Durable subscription: giữ backlog khi subscriber offline
+### 3.2. Durable Subscription: Retains Backlog While Subscriber Is Offline
 
-Với durable subscription:
+For a durable subscription:
 
-1. Ứng dụng **đăng ký durable subscription trước**.
-2. Consumer có thể đóng/ngắt kết nối, trong khi subscription vẫn tồn tại trên broker.
-3. Những message phù hợp được publish sau khi subscription hình thành vẫn có thể được giữ để subscriber nhận khi quay lại.
-4. Message đã ACK được loại khỏi backlog của subscription đó.
-5. Khi **unsubscribe** durable subscription, backlog và danh tính subscription tương ứng có thể bị xóa.
+1. The application **registers the durable subscription beforehand**.
+2. The consumer may close/disconnect while the subscription remains on the broker.
+3. Matching messages published after the subscription is established can be retained for the subscriber to receive upon returning.
+4. ACKed messages are removed from that subscription's backlog.
+5. Upon **unsubscribing** a durable subscription, its backlog and subscription identity can be deleted.
 
-**Durable** mô tả tuổi thọ của **subscription**, không đồng nghĩa mọi message đều sống mãi. TTL/expiry, storage policy, địa chỉ lưu, xóa tài nguyên và tình trạng broker vẫn ảnh hưởng khả năng nhận lại. Message ở delivery mode `PERSISTENT` thường cần thiết khi yêu cầu sống qua broker restart; cần cấu hình persistence và kiểm thử thực tế.
+**Durable** describes the lifetime of the **subscription**, not that every message lives forever. TTL/expiry, storage policies, destination addresses, resource deletion, and broker health still affect recoverability. `DeliveryMode.PERSISTENT` is typically required when messages must survive a broker restart; configure persistence and test in practice.
 
-Trong JMS classic API, một non-shared durable subscription thường được định danh bằng **cặp** `clientID` và `subscriptionName`. Một client khác với `clientID` khác có thể tạo subscription độc lập dù dùng cùng `subscriptionName`. Hai kết nối hoạt động đồng thời thường không thể cùng tuyên bố một `clientID`.
+In the classic JMS API, an unshared durable subscription is normally identified by the **pair** `clientID` and `subscriptionName`. Another client with a different `clientID` can create an independent subscription even with the same `subscriptionName`. Two concurrent active connections normally cannot claim the same `clientID`.
 
-### 3.3. Selector: chỉ subscription khớp điều kiện mới nhận
+### 3.3. Selectors: Only Matching Subscriptions Receive the Message
 
-Giả sử event có thuộc tính:
+Suppose an event has properties:
 
 ```java
 TextMessage event = session.createTextMessage("OrderPaid");
@@ -139,40 +139,40 @@ event.setStringProperty("tier", "VIP");
 producer.send(event);
 ```
 
-Và hai subscription:
+And two subscriptions:
 
-- `S_hcm` dùng selector `region = 'HCM'`.
-- `S_hn` dùng selector `region = 'HN'`.
+- `S_hcm` uses selector `region = 'HCM'`.
+- `S_hn` uses selector `region = 'HN'`.
 
-Event này có thể được định tuyến vào `S_hcm`, **không** vào `S_hn` vì filter không khớp. Vì vậy, số bản sao logic có thể nhỏ hơn tổng số subscription đã đăng ký.
+This event can be routed to `S_hcm`, **not** to `S_hn` because the filter does not match. Therefore, the number of logical copies can be smaller than the total number of registered subscriptions.
 
-Với JMS, selector sử dụng **message property/header** theo ngôn ngữ selector, không trực tiếp tìm chuỗi trong `TextMessage` body. Nếu một subscriber được tạo với selector khác khi reconnect, hãy kiểm tra quy tắc cập nhật subscription của broker/provider; có trường hợp cần unsubscribe và đăng ký lại, làm thay đổi backlog.
+In JMS, selectors evaluate **message properties/headers** using selector syntax; they do not directly search strings inside a `TextMessage` body. If a subscriber is recreated with a different selector on reconnect, check the broker/provider's subscription update rules; in some cases it may unsubscribe and re-register, altering the backlog.
 
-### 3.4. No-local và quyền truy cập cũng ảnh hưởng điều kiện nhận
+### 3.4. No-Local and Permissions Also Affect Delivery
 
-Một JMS TopicSubscriber có thể khai báo `noLocal=true` để không nhận những message do **cùng connection** publish, tùy semantics và khả năng hỗ trợ của provider. Bên cạnh đó, quyền create/consume trên destination hoặc subscription có thể làm thao tác đăng ký thất bại.
+A JMS `TopicSubscriber` can specify `noLocal=true` to avoid receiving messages published by **the same connection**, depending on provider semantics and support. Additionally, missing create/consume permissions on the destination or subscription can cause registration to fail.
 
-Vì vậy, trước khi kết luận “Topic gửi thiếu bản sao”, cần xác minh subscription có thực sự tồn tại, có filter phù hợp và có quyền nhận hay không.
+Therefore, before concluding "the topic dropped a copy", verify that the subscription actually exists, has a matching filter, and has permission to receive.
 
-## 4. Mỗi subscription một bản sao khác gì nhiều consumer cùng một subscription?
+## 4. How Does One Copy Per Subscription Differ from Multiple Consumers on One Subscription?
 
-Đây là ranh giới rất quan trọng khi tăng số lượng worker.
+This is a critical boundary when scaling out workers.
 
-### 4.1. Hai subscription khác nhau: fan-out
+### 4.1. Two Different Subscriptions: Fan-Out
 
 ```text
 Topic orders.events
   |
-  +--> Subscription A --> Consumer A   (nhận E1)
+  +--> Subscription A --> Consumer A   (receives E1)
   |
-  +--> Subscription B --> Consumer B   (nhận E1)
+  +--> Subscription B --> Consumer B   (receives E1)
 ```
 
-**E1 đi tới cả A và B** nếu cả hai subscription hợp lệ, tồn tại và khớp selector.
+**E1 goes to both A and B** if both subscriptions are valid, exist, and match the selector.
 
-### 4.2. Hai consumer của cùng một shared subscription: chia việc
+### 4.2. Two Consumers on One Shared Subscription: Load Sharing
 
-Khi JMS provider hỗ trợ **shared subscription** (JMS 2.0 hoặc API tương ứng):
+When the JMS provider supports **shared subscriptions** (JMS 2.0 or corresponding API):
 
 ```text
 Topic orders.events
@@ -182,31 +182,31 @@ Topic orders.events
           +--> Billing worker 1
           +--> Billing worker 2
 
-Một lần publish E1 -> một bản sao logic ở Billing
-                   -> chỉ một worker xử lý một lượt giao E1
+One publish of E1 -> one logical copy in Billing
+                  -> only one worker handles a given delivery of E1
 ```
 
-Không được suy luận rằng có hai process đăng ký shared subscription `Billing` thì `E1` phải đến cả hai process. Chúng là **hai consumer của cùng một subscription**, nên chúng chia tải nhận từ một luồng backlog.
+Do not assume that running two processes on the shared subscription `Billing` means `E1` must go to both processes. They are **two consumers of the same subscription**, so they share the load from one backlog stream.
 
-| Mô hình | Số subscription logic | Một message phù hợp được phân phối theo cách nào? | Ca sử dụng |
+| Pattern | Logical subscriptions | How is a matching message delivered? | Use case |
 |---|---:|---|---|
-| Hai non-durable subscriber độc lập, đang online | 2 | Mỗi subscriber một bản sao | Hai dịch vụ cần cùng event khi đang chạy |
-| Hai durable subscription khác tên/danh tính | 2 | Mỗi subscription một bản sao, backlog riêng | Email và Analytics độc lập, nhận cả khi offline |
-| Hai consumer cùng shared subscription | 1 | Một bản sao ở subscription, một consumer nhận mỗi lượt giao | Scale-out một nhóm xử lý |
-| Một queue JMS với hai competing consumers | 1 queue | Một message giao cho một consumer mỗi lượt | Phân chia công việc |
-| Hai subscription với selector khác nhau | 2, nhưng không phải cả hai đều khớp | Chỉ subscription phù hợp nhận | Routing theo loại sự kiện |
+| Two independent online non-durable subscribers | 2 | One copy per subscriber | Two services needing the same live events while running |
+| Two durable subscriptions with distinct names/identities | 2 | One copy per subscription, separate backlogs | Independent Email and Analytics, receiving even across offline periods |
+| Two consumers on the same shared subscription | 1 | One copy in the subscription, one consumer receives per delivery | Scaling out one processing group |
+| One JMS queue with two competing consumers | 1 queue | One message delivered to one consumer per delivery | Distributing work |
+| Two subscriptions with different selectors | 2, though not both match | Only matching subscriptions receive | Routing by event type |
 
-**Lưu ý phiên bản:** `Session.createSharedDurableConsumer(...)` thuộc API JMS 2.0. Các project dùng `javax.jms` JMS 1.1 và `activemq-client` nhánh 5.x không thể giả định có method này hoặc broker luôn hỗ trợ. Nếu dùng shared subscription, kiểm tra đúng API/client/broker và phiên bản đang triển khai.
+**Version note:** `Session.createSharedDurableConsumer(...)` belongs to the JMS 2.0 API. Projects using `javax.jms` JMS 1.1 and `activemq-client` 5.x cannot assume this method exists or that the broker supports it. When using shared subscriptions, verify the exact API/client/broker and deployed versions.
 
-### 4.3. Khi một consumer trong shared subscription lỗi
+### 4.3. When One Consumer in a Shared Subscription Fails
 
-Một message `E1` đã được giao cho worker 1 nhưng chưa ACK có thể được redeliver cho worker 2 theo chính sách. Đây vẫn là **lượt giao lại của một bản sao subscription**, không phải broker fan-out thêm một bản sao cho worker 2. Vì vậy, idempotency vẫn cần thiết dù các worker chia sẻ một subscription.
+A message `E1` delivered to worker 1 but not yet ACKed can be redelivered to worker 2 per policy. This is still **redelivery of one subscription's single copy**, not the broker fanning out an extra copy for worker 2. Thus, idempotency is still required even when workers share one subscription.
 
-## 5. Cơ chế tại ActiveMQ Classic và Artemis
+## 5. Mechanics in ActiveMQ Classic and Artemis
 
-### 5.1. ActiveMQ Classic: topic và đối tượng subscription
+### 5.1. ActiveMQ Classic: Topics and Subscription Objects
 
-Trong JMS API, producer tạo `Topic` rồi publish. ActiveMQ Classic quản lý các subscriber và durable subscription của topic; mỗi subscription đủ điều kiện có trạng thái dispatch/ACK riêng.
+In the JMS API, the producer creates a `Topic` and publishes. ActiveMQ Classic manages topic subscribers and durable subscriptions; each eligible subscription maintains its own dispatch/ACK state.
 
 ```java
 Topic topic = session.createTopic("orders.events");
@@ -214,11 +214,11 @@ MessageProducer producer = session.createProducer(topic);
 producer.send(session.createTextMessage("OrderPaid: O-42"));
 ```
 
-**Không nên đồng nhất** mọi subscription của Classic với một queue vật lý có tên theo một công thức chung. API thao tác với JMS Topic và durable subscriber; cách broker tổ chức lưu trữ, prefetch và subscription state là chi tiết riêng của Classic.
+**Do not equate** every Classic subscription with a physical queue named by a single universal formula. The API operates on JMS Topics and durable subscribers; how the broker organizes storage, prefetch, and subscription state is Classic-specific.
 
-### 5.2. ActiveMQ Artemis: multicast address và subscription queues
+### 5.2. ActiveMQ Artemis: Multicast Addresses and Subscription Queues
 
-Artemis dùng mô hình **address – queue – routing type**. Đối với JMS topic, Artemis thường ánh xạ destination tới một **multicast address**. Broker tạo hoặc sử dụng **queue đại diện cho từng subscription**.
+Artemis uses an **address – queue – routing type** model. For a JMS topic, Artemis normally maps the destination to a **multicast address**. The broker creates or uses **a queue representing each subscription**.
 
 ```mermaid
 flowchart TB
@@ -231,7 +231,7 @@ flowchart TB
     Q3 --> C3["Consumer fraud"]
 ```
 
-Một đoạn trong phần `<addresses>` của `etc/broker.xml`:
+A snippet inside `<addresses>` of `etc/broker.xml`:
 
 ```xml
 <addresses>
@@ -241,40 +241,40 @@ Một đoạn trong phần `<addresses>` của `etc/broker.xml`:
 </addresses>
 ```
 
-Đoạn này minh họa address đa hướng. Queue subscription có thể được Artemis tạo động khi JMS client đăng ký, nếu cấu hình địa chỉ, auto-create và quyền hạn cho phép. Khi khai báo theo cách này, broker không tự tạo ba subscription `notification`, `analytics`, `fraud` chỉ vì chúng được vẽ trên sơ đồ; ứng dụng vẫn phải subscribe hoặc quản trị viên phải cấu hình các queue phù hợp.
+This snippet illustrates a multicast address. Subscription queues can be dynamically created by Artemis when JMS clients subscribe, if address configuration, auto-create, and permissions allow. Declaring an address this way does not cause the broker to automatically create the three subscriptions `notification`, `analytics`, and `fraud` just because they are drawn in the diagram; applications still have to subscribe, or an administrator must configure the corresponding queues.
 
-**Phân biệt anycast/multicast:**
+**Distinguishing anycast vs. multicast:**
 
-- Với **multicast**, mỗi queue được bind vào address và phù hợp điều kiện routing/filter có thể nhận một reference của message.
-- Với **anycast**, message được chuyển tới một queue phù hợp theo chính sách định tuyến, nhằm chia việc.
-- **Số consumer trong queue** không làm tăng số bản sao được routing tới queue đó.
+- With **multicast**, each queue bound to the address that satisfies routing/filter rules can receive a reference to the message.
+- With **anycast**, a message is routed to one matching queue according to routing policy, for load sharing.
+- **Consumer count on a queue** does not increase the number of copies routed to that queue.
 
-Khi cùng một address có cả anycast và multicast, cần kiểm tra routing type client thực sự yêu cầu; không thể suy luận chỉ từ tên destination.
+When the same address supports both anycast and multicast, check which routing type the client actually requests; do not infer it from the destination name alone.
 
-### 5.3. Độc lập về ACK không có nghĩa độc lập tuyệt đối về tài nguyên
+### 5.3. Independent ACKs Do Not Mean Complete Resource Isolation
 
-Nhiều subscription của một topic có thể:
+Multiple subscriptions on one topic can:
 
-- có **backlog khác nhau**, và ACK của queue này không hoàn tất message của queue kia;
-- dùng chung broker, bộ nhớ, đĩa, network và tài nguyên paging;
-- gây **áp lực lưu trữ** nếu một durable subscription offline quá lâu;
-- chịu các chính sách queue/address, expiry và giới hạn tài nguyên có thể ảnh hưởng lẫn nhau.
+- have **different backlogs**, and ACKing in one queue does not complete messages in another;
+- share the same broker, memory, disk, network, and paging resources;
+- create **storage pressure** if a durable subscription stays offline for too long;
+- be subject to queue/address policies, expiry, and resource limits that affect one another.
 
-Một subscriber bị lag có thể khiến tổng dung lượng broker tăng dù các subscriber khác xử lý nhanh. Sự độc lập về **kết quả giao nhận** không phải bảo đảm cách ly hoàn toàn về hiệu năng và tài nguyên.
+A lagging subscriber can increase overall broker storage usage even if other subscribers process fast. Independence of **delivery outcomes** does not guarantee complete isolation of performance and resources.
 
-## 6. Thực hành Java JMS: hai durable subscription nhận cùng hai sự kiện
+## 6. Hands-On Java JMS: Two Durable Subscriptions Receiving the Same Two Events
 
-Mục đích thí nghiệm:
+Experiment objectives:
 
-1. Đăng ký hai durable subscription **trước khi publish**.
-2. Đóng cả hai consumer để chứng minh backlog được giữ khi offline.
-3. Publish hai message vào một topic bằng producer transaction.
-4. Kết nối subscriber A, đọc và commit cả hai message.
-5. Kết nối subscriber B **sau khi A đã ACK** và chứng minh B vẫn đọc được cả hai event.
+1. Register two durable subscriptions **before publishing**.
+2. Close both consumers to prove backlogs are retained while offline.
+3. Publish two messages to a topic using a producer transaction.
+4. Connect subscriber A, read, and commit both messages.
+5. Connect subscriber B **after A has ACKed** and verify B still reads both events.
 
-Thí nghiệm dùng **ActiveMQ Classic JMS client OpenWire** và `javax.jms`; có thể thử với ActiveMQ Classic hoặc Artemis đã bật OpenWire, có cấu hình multicast/topic, persistence và quyền tạo durable subscription phù hợp.
+The experiment uses the **ActiveMQ Classic OpenWire JMS client** and `javax.jms`; it can be tested against ActiveMQ Classic or Artemis with OpenWire enabled, configured with multicast/topics, persistence, and permissions to create durable subscriptions.
 
-### 6.1. Maven dependency
+### 6.1. Maven Dependency
 
 ```xml
 <dependency>
@@ -284,11 +284,11 @@ Thí nghiệm dùng **ActiveMQ Classic JMS client OpenWire** và `javax.jms`; c�
 </dependency>
 ```
 
-Phiên bản là ví dụ minh họa. Chọn phiên bản được dự án hỗ trợ và kiểm thử tương thích với broker, Java runtime thực tế. Client này sử dụng API `javax.jms`.
+The version is an illustrative example. Choose a version supported by your project and tested for compatibility with your actual broker and Java runtime. This client uses the `javax.jms` API.
 
-### 6.2. Chương trình hoàn chỉnh
+### 6.2. Complete Program
 
-Tạo `TopicSubscriptionCopiesDemo.java`:
+Create `TopicSubscriptionCopiesDemo.java`:
 
 ```java
 import java.util.UUID;
@@ -320,17 +320,17 @@ public final class TopicSubscriptionCopiesDemo {
         String notificationId = "notification-" + suffix;
         String analyticsId = "analytics-" + suffix;
 
-        // Bước 1: tạo hai subscription độc lập rồi đóng consumer.
+        // Step 1: create two independent subscriptions and close consumers.
         registerDurable(factory, notificationId, topicName);
         registerDurable(factory, analyticsId, topicName);
 
-        // Bước 2: publish trong khi cả hai consumer đều offline.
+        // Step 2: publish while both consumers are offline.
         publishTwo(factory, topicName);
 
-        // Bước 3: A nhận và commit. B vẫn chưa kết nối.
+        // Step 3: A receives and commits. B is not connected yet.
         consumeTwo(factory, notificationId, topicName);
 
-        // Bước 4: B vẫn nhận đủ cùng hai event.
+        // Step 4: B still receives the same two events.
         consumeTwo(factory, analyticsId, topicName);
     }
 
@@ -352,7 +352,7 @@ public final class TopicSubscriptionCopiesDemo {
 
         Connection connection = openConnection(factory);
         try {
-            // Client ID phải được đặt trước khi dùng connection.
+            // Client ID must be set before using the connection.
             connection.setClientID(clientId);
             Session session = connection.createSession(
                     false, Session.AUTO_ACKNOWLEDGE);
@@ -362,7 +362,7 @@ public final class TopicSubscriptionCopiesDemo {
                         session.createDurableSubscriber(topic, SUBSCRIPTION);
                 subscriber.close();
 
-                System.out.println("Đã tạo durable subscription: " + clientId);
+                System.out.println("Created durable subscription: " + clientId);
             } finally {
                 session.close();
             }
@@ -389,7 +389,7 @@ public final class TopicSubscriptionCopiesDemo {
                     sendEvent(session, producer, "E2", "OrderShipped");
 
                     session.commit();
-                    System.out.println("Producer COMMIT E1 và E2.");
+                    System.out.println("Producer COMMIT E1 and E2.");
                 } finally {
                     producer.close();
                 }
@@ -434,7 +434,7 @@ public final class TopicSubscriptionCopiesDemo {
                         if (!(received instanceof TextMessage)) {
                             session.rollback();
                             throw new IllegalStateException(
-                                    clientId + " chưa nhận đủ message");
+                                    clientId + " did not receive enough messages");
                         }
 
                         String eventId =
@@ -442,17 +442,17 @@ public final class TopicSubscriptionCopiesDemo {
                         String body =
                                 ((TextMessage) received).getText();
 
-                        System.out.printf("%s nhận %s: %s%n",
+                        System.out.printf("%s received %s: %s%n",
                                 clientId, eventId, body);
 
-                        // ACK thuộc transaction nhận của subscription này.
+                        // ACK belongs to this subscription's receive transaction.
                         session.commit();
                     }
                 } finally {
                     subscriber.close();
                 }
 
-                // Chỉ dọn durable subscription của client đang chạy.
+                // Clean up only the durable subscription for the active client.
                 session.unsubscribe(SUBSCRIPTION);
             } finally {
                 session.close();
@@ -464,33 +464,33 @@ public final class TopicSubscriptionCopiesDemo {
 }
 ```
 
-**Giải thích các chi tiết quan trọng:**
+**Explanation of key details:**
 
-- `notificationId` và `analyticsId` **khác nhau**, vì vậy cặp `(clientID, subscriptionName)` tạo hai durable subscription riêng.
-- Cả hai subscription được tạo **trước khi** producer gửi sự kiện. Việc subscribe lần đầu sau khi publish không tự làm xuất hiện những event trong quá khứ.
-- Producer dùng transaction và `PERSISTENT`. Điều này giúp thí nghiệm sát bài toán giữ backlog hơn một lệnh send không commit.
-- Mỗi subscriber nhận hai message rồi `session.commit()` riêng. A commit không làm B mất `E1`, `E2`.
-- `session.unsubscribe(SUBSCRIPTION)` dọn subscription của đúng `clientID` đang kết nối sau khi đọc xong. Không dùng bước này trong hệ thống thật nếu cần giữ subscription và backlog lâu dài.
-- Tên topic và client ID có hậu tố UUID để các lần thử tránh đụng durable subscription cũ.
-- Một connection có `clientID` nhất định được đóng trước khi tạo connection sau với cùng ID. Không mở đồng thời hai connection cùng client ID.
+- `notificationId` and `analyticsId` are **different**, so the pair `(clientID, subscriptionName)` creates two distinct durable subscriptions.
+- Both subscriptions are created **before** the producer sends events. Subscribing for the first time after publishing does not materialize past events.
+- The producer uses a transaction and `PERSISTENT`. This keeps the experiment closer to real backlog retention than an uncommitted send.
+- Each subscriber receives two messages and calls `session.commit()` independently. A committing does not cause B to lose `E1` or `E2`.
+- `session.unsubscribe(SUBSCRIPTION)` cleans up the subscription of the currently connected `clientID` after reading. Do not include this step in production if you need to preserve the subscription and backlog long-term.
+- The topic name and client IDs include a UUID suffix so consecutive runs do not collide with old durable subscriptions.
+- A connection with a given `clientID` is closed before opening the next connection with that same ID. Do not open two concurrent connections with the same client ID.
 
-Kết quả console đại ý:
+Typical console output:
 
 ```text
-Đã tạo durable subscription: notification-...
-Đã tạo durable subscription: analytics-...
-Producer COMMIT E1 và E2.
-notification-... nhận E1: OrderPaid
-notification-... nhận E2: OrderShipped
-analytics-... nhận E1: OrderPaid
-analytics-... nhận E2: OrderShipped
+Created durable subscription: notification-...
+Created durable subscription: analytics-...
+Producer COMMIT E1 and E2.
+notification-... received E1: OrderPaid
+notification-... received E2: OrderShipped
+analytics-... received E1: OrderPaid
+analytics-... received E2: OrderShipped
 ```
 
-Thứ tự hai event trong ví dụ đơn giản thường giữ nguyên theo thứ tự producer gửi trên cùng session, không có priority/expiry hay concurrency. Trong hệ thống có nhiều producer, consumer song song, retry, priority hoặc cluster, **không suy ra thứ tự toàn cục** cho tất cả subscription.
+The order of the two events in this simple example usually matches the producer's send order within the same session, absent priority/expiry or concurrency. In systems with multiple producers, parallel consumers, retries, priority, or clustering, **do not assume global ordering** across all subscriptions.
 
-### 6.3. Chuẩn bị broker và các trường hợp lỗi thường gặp
+### 6.3. Broker Preparation and Common Failure Cases
 
-Chương trình dùng tên topic có hậu tố UUID. Để chạy trên Artemis, môi trường thử nghiệm cần **cho phép tự tạo address và subscription queues** cùng các quyền phù hợp. Nếu muốn khai báo address tường minh, thay dòng tạo `topicName` trong Java bằng tên cố định `"demo.orders.events"` và cấu hình multicast address cùng tên:
+The program uses a topic name with a UUID suffix. To run on Artemis, the test environment must **allow auto-creation of addresses and subscription queues** along with appropriate permissions. If you want an explicit address declaration, replace the Java `topicName` line with a fixed name `"demo.orders.events"` and configure a multicast address of the same name:
 
 ```xml
 <addresses>
@@ -500,139 +500,139 @@ Chương trình dùng tên topic có hậu tố UUID. Để chạy trên Artemis
 </addresses>
 ```
 
-Khi dùng tên cố định, vẫn cần `clientID`/subscription riêng để tránh đè dữ liệu từ lần thử cũ. Tên trong phần `<address name="...">` là **một address cụ thể**, không phải wildcard template tự tạo các address con. Đảm bảo OpenWire acceptor và security cho phép connect, publish, tạo/consume durable subscription; nếu thiếu quyền, thao tác subscribe hoặc publish có thể bị từ chối.
+When using a fixed name, you still need distinct `clientID`/subscription values to avoid colliding with leftovers from previous runs. The name in `<address name="...">` is **one specific address**, not a wildcard template that auto-creates sub-addresses. Ensure the OpenWire acceptor and security allow connecting, publishing, and creating/consuming durable subscriptions; otherwise subscribe or publish operations may be rejected.
 
-Với ActiveMQ Classic, một OpenWire connector thường lắng nghe `tcp://localhost:61616` trong môi trường phát triển. Với Artemis, cần acceptor hỗ trợ `OPENWIRE`. Demo không phụ thuộc việc chuyển code sang Artemis Core client.
+With ActiveMQ Classic, an OpenWire connector typically listens on `tcp://localhost:61616` in development environments. With Artemis, you need an acceptor supporting `OPENWIRE`. The demo does not require switching the code to the Artemis Core client.
 
-**Bài thử nghiệm này không bao phủ** broker crash, TTL, rollback nhiều lần, selector, distributed transaction hay topology HA. Đây là phép thử đúng mục tiêu: **một sự kiện có backlog và acknowledgment độc lập ở hai durable subscription**.
+**This experiment does not cover** broker crashes, TTL, repeated rollbacks, selectors, distributed transactions, or HA topologies. It is a targeted test: **one event having independent backlogs and acknowledgments across two durable subscriptions**.
 
-## 7. Số bản sao và dung lượng lưu trữ: đừng nhân nhầm
+## 7. Copy Count and Storage Size: Do Not Multiply Mistakenly
 
-Giả sử một topic có bốn subscription:
+Suppose a topic has four subscriptions:
 
-| Subscription | Selector | Có nhận event `E7` với `region=HCM`, `tier=VIP`? |
+| Subscription | Selector | Receives event `E7` with `region=HCM`, `tier=VIP`? |
 |---|---|---|
-| `S_all` | Không có | Có |
-| `S_hcm` | `region = 'HCM'` | Có |
-| `S_vip` | `tier = 'VIP'` | Có |
-| `S_hn` | `region = 'HN'` | Không |
+| `S_all` | None | Yes |
+| `S_hcm` | `region = 'HCM'` | Yes |
+| `S_vip` | `tier = 'VIP'` | Yes |
+| `S_hn` | `region = 'HN'` | No |
 
-Khi publish `E7`, **ba subscription** đủ điều kiện. Mô hình tạo ba **bản sao logic/reference phân phối**. Nếu `S_hcm` có năm consumer trong cùng một shared subscription, số bản sao logic của `S_hcm` vẫn là **một**.
+When `E7` is published, **three subscriptions** qualify. The model creates three **logical copies / delivery references**. If `S_hcm` has five consumers in the same shared subscription, the number of logical copies for `S_hcm` is still **one**.
 
-Số subscription không phải công thức chính xác để dự báo đĩa. Artemis có thể dùng chung dữ liệu payload giữa nhiều queue reference; Classic có chính sách store và topic subscription riêng. Khi lập capacity plan, đo thực tế:
+Subscription count is not an exact formula for predicting disk usage. Artemis can share payload data across multiple queue references; Classic has its own store and topic subscription policies. For capacity planning, measure empirically:
 
-- số subscription durable đang tồn tại, kể cả offline;
-- tốc độ publish;
-- kích thước message payload và metadata;
-- tỷ lệ selector khớp từng subscription;
-- tốc độ ACK, retention, TTL, DLQ và paging;
-- cấu hình persistence/replication/HA.
+- number of existing durable subscriptions, including offline ones;
+- publish rate;
+- message payload and metadata sizes;
+- selector match ratio per subscription;
+- ACK rate, retention, TTL, DLQ, and paging;
+- persistence/replication/HA configuration.
 
-Điểm cần giữ là **backlog thuộc từng subscription**, còn tổng tài nguyên lưu trữ phụ thuộc cách broker hiện thực và thông số vận hành.
+The key takeaway is that **backlogs belong to individual subscriptions**, while total storage consumption depends on broker implementation and operational parameters.
 
-## 8. Các lỗi nghiệp vụ thường bị quy nhầm cho cơ chế fan-out
+## 8. Business Bugs Often Misattributed to Fan-Out Mechanics
 
-### 8.1. “Notification nhận, Analytics không nhận”
+### 8.1. “Notification Received It, Analytics Didn't”
 
-Kiểm tra tuần tự:
+Check in order:
 
-1. `Analytics` đã tạo subscription **trước thời điểm publish** chưa?
-2. Subscription là durable hay non-durable? Nếu non-durable, lúc publish consumer có online không?
-3. Có dùng đúng topic/address không? Với Artemis, routing type có phải multicast không?
-4. Selector và `noLocal` có loại event không?
-5. Có ACK trước khi xử lý nghiệp vụ không, hoặc consumer khác cùng shared subscription đã nhận message?
-6. Message có hết hạn, bị DLQ, bị xóa khi unsubscribe hoặc bị từ chối bởi permission không?
+1. Did `Analytics` create its subscription **before publish time**?
+2. Is the subscription durable or non-durable? If non-durable, was the consumer online at publish time?
+3. Are both using the exact same topic/address? On Artemis, is the routing type multicast?
+4. Did a selector or `noLocal` filter out the event?
+5. Was the message ACKed before business processing, or did another consumer on the same shared subscription receive it?
+6. Did the message expire, move to DLQ, get deleted by unsubscribe, or get rejected by permissions?
 
-Không nên kết luận một topic chỉ cho một subscriber nhận khi chưa phân biệt **subscription riêng** và **nhiều consumer trên cùng một subscription**.
+Do not conclude that a topic delivers to only one subscriber without distinguishing **separate subscriptions** from **multiple consumers on the same subscription**.
 
-### 8.2. “Analytics rollback khiến Notification nhận trùng”
+### 8.2. “Analytics Rolling Back Caused Notification to Receive Duplicates”
 
-Trong mô hình thuần với hai subscription độc lập, rollback của Analytics chỉ ảnh hưởng lượt giao trong Analytics. Nếu Notification cũng nhận trùng, điều tra các nguyên nhân khác:
+In the pure model with two independent subscriptions, a rollback in Analytics only affects deliveries within Analytics. If Notification also receives duplicates, investigate other causes:
 
-- Producer đã publish lại cùng `eventId`.
-- Notification chưa ACK và bị redelivery sau reconnect/crash.
-- Có hai đường publish hoặc bridge/replication được cấu hình gây trùng.
-- Hai subscription hoặc client không thực sự độc lập như thiết kế.
+- The producer republished the same `eventId`.
+- Notification had not ACKed yet and received a redelivery after a reconnect/crash.
+- Two publish paths or a bridge/replication setup caused duplication.
+- The two subscriptions or clients are not actually independent as designed.
 
-Không dựa vào `JMSMessageID` đơn thuần để kết luận hai sự kiện nghiệp vụ khác nhau; nên định nghĩa `eventId` ổn định từ producer và làm idempotency theo khóa này.
+Do not rely solely on `JMSMessageID` to decide whether two business events are distinct; define a stable `eventId` at the producer and implement idempotency around that key.
 
-### 8.3. “Durable subscription đủ để có exactly-once”
+### 8.3. “Durable Subscription Is Enough for Exactly-Once”
 
-Không đủ. Durable subscription giữ backlog khi consumer offline; nó không làm side effect bên ngoài JMS trở thành giao dịch nguyên tử.
+It is not enough. A durable subscription preserves backlog while the consumer is offline; it does not make side effects outside JMS atomic.
 
-Ví dụ:
+Example:
 
 ```text
-S_email nhận E42
-  -> Gửi email thành công
-  -> Tiến trình crash trước JMS commit
-  -> E42 được broker redeliver
-  -> Email có nguy cơ gửi lần hai
+S_email receives E42
+  -> Sends email successfully
+  -> Process crashes before JMS commit
+  -> Broker redelivers E42
+  -> Risk of sending the email a second time
 ```
 
-Handler cần thiết kế idempotency theo `eventId`, trạng thái gửi và policy retry. Đặc biệt với email/payment API, cần kiểm tra cơ chế idempotency của hệ thống đích; chỉ thêm local counter không đảm bảo loại bỏ mọi duplicate khi xảy ra crash.
+Handlers must implement idempotency keyed by `eventId`, delivery state, and retry policies. Especially for email/payment APIs, verify the downstream system's idempotency mechanism; adding only an in-memory local counter does not prevent duplicates across crashes.
 
-### 8.4. “Topic không cần quan tâm DLQ”
+### 8.4. “Topics Don't Need DLQ Monitoring”
 
-Một subscription có thể bị lỗi xử lý liên tục trong khi subscription khác ACK bình thường. Chuyển một bản sao từ queue subscription lỗi vào DLQ là hành vi theo chính sách broker. Phải giám sát **message tồn đọng ở subscription và DLQ tương ứng**, không chỉ queue tổng của một topic.
+One subscription can fail processing repeatedly while another subscription ACKs normally. Moving a failing copy from a subscription queue to a DLQ is governed by broker policy. Monitor **pending messages per subscription and the corresponding DLQs**, not just an aggregate topic queue metric.
 
-## 9. Kiểm thử fan-out có kết quả kiểm chứng được
+## 9. Verifiable Fan-Out Testing
 
-Thực hiện trên môi trường thử nghiệm với một topic, ba subscription và event có ID duy nhất.
+Run in a test environment with one topic, three subscriptions, and events with unique IDs.
 
-| Ca thử | Thiết lập | Kết quả cần thấy |
+| Test case | Setup | Expected outcome |
 |---|---|---|
-| Hai subscription đang online | `S1`, `S2` độc lập, cùng không filter | Một event phù hợp được giao cho cả `S1` và `S2` |
-| ACK độc lập | `S1` nhận và commit, `S2` chưa nhận | `S2` vẫn còn message, không bị ACK hộ |
-| Durable offline | Đăng ký `S1` durable rồi ngắt kết nối, publish `E1` | `S1` reconnect nhận được `E1` (không expired/removed) |
-| Non-durable đến muộn | Publish `E1` rồi mới subscribe non-durable | Không nhận lịch sử `E1` theo semantics thông thường |
-| Selector | `S_HCM` lọc `region='HCM'`, `S_HN` lọc `region='HN'` | Chỉ subscription khớp event nhận |
-| Shared subscription | Hai worker cùng một shared sub | Một event không được broadcast riêng tới cả hai worker của cùng sub |
-| Rollback một bên | `S1` rollback `E1`, `S2` commit `E1` | `S1` có thể redeliver; `S2` không bị buộc redeliver |
-| Subscriber chậm | `S_slow` không ACK, `S_fast` commit đều | Backlog `S_slow` tăng độc lập; đo thêm áp lực broker |
-| Expiry / DLQ | Cấu hình TTL hoặc giới hạn retry | Message có thể rời subscription theo policy mà chưa có ACK nghiệp vụ |
+| Two online subscriptions | `S1`, `S2` independent, no filter | One matching event is delivered to both `S1` and `S2` |
+| Independent ACK | `S1` receives and commits, `S2` has not received yet | `S2` still holds the message; not ACKed on its behalf |
+| Offline durable | Register durable `S1`, disconnect, publish `E1` | `S1` reconnects and receives `E1` (if not expired/removed) |
+| Late non-durable | Publish `E1`, then subscribe non-durable | Does not receive historical `E1` under normal semantics |
+| Selector | `S_HCM` filters `region='HCM'`, `S_HN` filters `region='HN'` | Only the matching subscription receives the event |
+| Shared subscription | Two workers on one shared sub | An event is not broadcast separately to both workers in the same sub |
+| One-sided rollback | `S1` rolls back `E1`, `S2` commits `E1` | `S1` may redeliver; `S2` is not forced to redeliver |
+| Slow subscriber | `S_slow` does not ACK, `S_fast` commits steadily | `S_slow` backlog grows independently; monitor broker resource pressure |
+| Expiry / DLQ | Configure TTL or retry limit | Messages may leave a subscription per policy without business ACK |
 
-### 9.1. Quan sát trên Artemis
+### 9.1. Observing on Artemis
 
-Trong Artemis, mô hình mỗi subscription một queue giúp kiểm chứng qua các queue được bind dưới multicast address. Với mỗi queue subscription, nên theo dõi:
+In Artemis, the one-queue-per-subscription model makes verification straightforward via the queues bound under a multicast address. For each subscription queue, track:
 
-- số message tồn đọng (*message count*, theo định nghĩa phiên bản);
-- số message đang giao nhưng chưa ACK (*delivering count*);
-- tổng số message được thêm và được ACK (*messages added/acknowledged*);
+- backlog count (*message count*, per version definition);
+- messages dispatched but not yet ACKed (*delivering count*);
+- total messages added and acknowledged (*messages added/acknowledged*);
 - consumer count;
-- scheduled/expired/dead-lettered message;
-- consumer lag và tuổi message cũ nhất nếu có số liệu hỗ trợ.
+- scheduled/expired/dead-lettered messages;
+- consumer lag and oldest message age if exposed.
 
-Không lấy việc **topic có một publisher** làm lý do gộp toàn bộ subscription vào một metric ACK duy nhất. A có thể hoàn tất và B vẫn chờ.
+Do not use **the topic having one publisher** as a reason to collapse all subscriptions into a single ACK metric. A may be finished while B is still waiting.
 
-### 9.2. Quan sát trên Classic
+### 9.2. Observing on Classic
 
-Trong ActiveMQ Classic, quan sát danh sách topic subscriptions (durable/non-durable), số dispatched/in-flight, pending và ACK/dequeue tương ứng theo khả năng của JMX/Web Console. Tên MBean/metric và cơ chế prefetch khác Artemis; hãy xem phạm vi **subscription** của số liệu trước khi đối chiếu.
+In ActiveMQ Classic, inspect the list of topic subscriptions (durable/non-durable), dispatched/in-flight counts, pending counts, and ACK/dequeue metrics exposed by JMX/Web Console. Exact MBean/metric names and prefetch behavior differ from Artemis; check the **subscription** scope of metrics before comparing.
 
-Một bảng vận hành hữu ích:
+A helpful operational table:
 
-| Event ID | Subscription | Dispatch | ACK/commit | Kết quả nghiệp vụ |
+| Event ID | Subscription | Dispatched | ACK/committed | Business outcome |
 |---|---|---|---|---|
-| `E42` | Notification | Có | Có | Email sent |
-| `E42` | Analytics | Có | Chưa | Processing |
-| `E42` | Fraud | Chưa | Chưa | Pending |
+| `E42` | Notification | Yes | Yes | Email sent |
+| `E42` | Analytics | Yes | No | Processing |
+| `E42` | Fraud | No | No | Pending |
 
-Bảng trên cho thấy chính xác **một event đang ở ba trạng thái khác nhau**. Đây là góc nhìn hữu ích hơn kết luận “E42 đã được xử lý” mà không ghi rõ bởi subscription nào.
+This table clearly shows **one event in three different states**. That is far more useful than concluding "E42 was processed" without stating by which subscription.
 
-## 10. Câu hỏi vận dụng
+## 10. Applied Questions
 
-1. Một topic có ba durable subscription, trong đó một subscription dùng selector không khớp. Publisher gửi một message. Có bao nhiêu bản sao logic được định tuyến? Vì sao?
-2. Hai consumer cùng shared durable subscription có cần cùng xử lý event `OrderPaid` không? Nếu muốn hai bộ phận đều xử lý thì cần thay đổi cấu hình subscription như thế nào?
-3. Một non-durable subscriber kết nối lúc 10:05; sự kiện được publish lúc 10:03. Vì sao subscriber không nhận lại sự kiện đó?
-4. Analytics ACK `E9` nhưng Notification offline từ trước khi `E9` được publish. Trong trường hợp Notification đã đăng ký durable subscription hợp lệ, `E9` có còn chờ Notification không?
-5. Nếu một subscription liên tục rollback còn các subscription khác xử lý bình thường, bạn sẽ đo các metric nào và cần triển khai idempotency ra sao?
-6. Trong Artemis, một multicast address có ba subscription queue nhưng chỉ một queue có consumer. Những queue nào có thể tích lũy backlog? Điều gì thay đổi nếu hai queue kia là non-durable subscription đã bị xóa?
+1. A topic has three durable subscriptions, one of which has a non-matching selector. The publisher sends one message. How many logical copies are routed? Why?
+2. Should two consumers on the same shared durable subscription both process the `OrderPaid` event? If two departments both need to process it, how must subscription configuration change?
+3. A non-durable subscriber connects at 10:05; an event was published at 10:03. Why doesn't the subscriber receive that event?
+4. Analytics ACKs `E9`, while Notification has been offline since before `E9` was published. If Notification had previously registered a valid durable subscription, is `E9` still waiting for Notification?
+5. If one subscription repeatedly rolls back while other subscriptions process normally, which metrics should you inspect and how should idempotency be implemented?
+6. In Artemis, a multicast address has three subscription queues, only one of which has consumers. Which queues can accumulate backlog? What changes if the other two queues were deleted non-durable subscriptions?
 
-## 11. Tài liệu tìm hiểu thêm
+## 11. Further Reading
 
-- [Apache ActiveMQ Classic – How do durable queues and topics work?](https://activemq.apache.org/components/classic/documentation/how-do-durable-queues-and-topics-work): khái niệm subscription bền vững và vòng đời subscriber.
-- [Apache ActiveMQ Artemis – Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): multicast, subscription queue, anycast và routing.
-- [Apache ActiveMQ Artemis – Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS Topic, durable subscriber và client.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): semantics của topic, durable/shared subscription, selector và acknowledgment.
+- [Apache ActiveMQ Classic – How do durable queues and topics work?](https://activemq.apache.org/components/classic/documentation/how-do-durable-queues-and-topics-work): durable subscription concepts and subscriber lifecycle.
+- [Apache ActiveMQ Artemis – Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): multicast, subscription queues, anycast, and routing.
+- [Apache ActiveMQ Artemis – Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS Topics, durable subscribers, and clients.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): topic semantics, durable/shared subscriptions, selectors, and acknowledgments.
 
-**Điểm cần nhớ:** Topic cho phép **fan-out tới từng subscription phù hợp**, không nhất thiết tới mọi process. Mỗi subscription có backlog, redelivery và ACK riêng; với shared subscription, nhiều consumer lại **cạnh tranh nhận từ cùng một bản sao logic**. Muốn bảo đảm không bỏ lỡ event khi offline, đăng ký durable subscription từ trước và kiểm thử persistence, expiry, quyền truy cập và xử lý duplicate.
+**Key takeaway:** Topics enable **fan-out to each eligible subscription**, not necessarily to every process. Each subscription has its own backlog, redelivery, and ACK state; with shared subscriptions, multiple consumers **compete to consume from the same logical copy**. To ensure events are not missed while offline, pre-register durable subscriptions and test persistence, expiry, permissions, and duplicate handling.

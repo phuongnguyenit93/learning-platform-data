@@ -1,30 +1,30 @@
-# Khai báo required_version cho Terraform CLI
+# Declaring required_version for Terraform CLI
 
-Terraform configuration có thể phụ thuộc vào những tính năng chỉ xuất hiện trong một số phiên bản Terraform CLI. Nếu máy của kỹ sư và runner CI/CD dùng các phiên bản khác nhau, cùng một repository có thể cho kết quả kiểm tra khác nhau hoặc không chạy được trên một số môi trường. Khai báo ràng buộc phiên bản giúp Terraform từ chối chạy cấu hình với CLI không đáp ứng yêu cầu đã xác định.
+A Terraform configuration can depend on features that only exist in certain Terraform CLI versions. If an engineer's machine and a CI/CD runner use different versions, the same repository can produce different check results or fail to run in some environments. Declaring version constraints helps Terraform refuse to run a configuration with a CLI that does not meet the defined requirements.
 
-Thuộc tính **required_version** nằm trong khối **terraform** và mô tả dải phiên bản Terraform CLI mà cấu hình hỗ trợ. Nó giúp nhóm công bố phiên bản tối thiểu, giới hạn các phiên bản chưa được hỗ trợ và làm rõ kế hoạch nâng cấp. Thuộc tính này không tự tải hoặc cài Terraform; việc chọn binary vẫn do người vận hành, công cụ quản lý phiên bản hoặc pipeline đảm nhiệm.
+The **required_version** attribute sits inside the **terraform** block and describes the range of Terraform CLI versions that the configuration supports. It helps a team declare the minimum version, restrict unsupported versions, and clarify upgrade plans. This attribute does not download or install Terraform itself; choosing the binary remains the responsibility of the operator, a version management tool, or the pipeline.
 
-Bài học này giải thích cú pháp ràng buộc phiên bản, cách chọn giới hạn phù hợp, cách các module phối hợp yêu cầu phiên bản và quy trình đồng bộ Terraform CLI giữa máy phát triển với CI/CD.
+This lesson explains version constraint syntax, how to choose appropriate bounds, how modules coordinate version requirements, and the workflow for aligning the Terraform CLI between development machines and CI/CD.
 
-## 1. Vì sao cần khai báo phiên bản Terraform CLI?
+## 1. Why declare the Terraform CLI version?
 
-Terraform CLI gồm Terraform Core và các thành phần đi kèm để đọc cấu hình, lập kế hoạch, điều phối provider và thực hiện thao tác state. Các phiên bản khác nhau có thể bổ sung cú pháp HCL, tính năng ngôn ngữ, tùy chọn CLI hoặc thay đổi hành vi.
+The Terraform CLI includes Terraform Core and accompanying components to parse configuration, create plans, orchestrate providers, and perform state operations. Different versions can add HCL syntax, language features, CLI options, or behavior changes.
 
-Một cấu hình sử dụng tính năng mới có thể không chạy trên CLI cũ. Ví dụ, nếu module dùng một cú pháp chỉ được hỗ trợ từ một phiên bản nhất định, người dùng phiên bản cũ có thể nhận lỗi parse hoặc lỗi kiểm tra cấu hình.
+A configuration using a newer feature may fail to run on an older CLI. For example, if a module uses syntax supported only from a specific version onward, users on an older version may encounter parse or configuration validation errors.
 
-Ràng buộc phiên bản giúp:
+Version constraints help:
 
-- Công bố phiên bản Terraform tối thiểu cần có.
-- Ngăn chạy cấu hình với phiên bản nằm ngoài dải được dự án hỗ trợ.
-- Đồng bộ kỳ vọng giữa máy phát triển và pipeline.
-- Hạn chế việc vô tình dùng một major version chưa được kiểm thử.
-- Hỗ trợ quy trình nâng cấp có kế hoạch và có review.
+- Declare the minimum required Terraform version.
+- Prevent running the configuration with a version outside the range supported by the project.
+- Align expectations between development machines and pipelines.
+- Limit accidental use of an untested major version.
+- Support a planned and reviewed upgrade process.
 
-Không có ràng buộc phiên bản, người dùng có thể tự chạy một CLI rất cũ hoặc rất mới mà repository chưa được kiểm tra với phiên bản đó. Kết quả là lỗi có thể xuất hiện muộn trong plan/apply hoặc hành vi giữa các môi trường không nhất quán.
+Without version constraints, users can run a very old or very new CLI that the repository has not been tested against. As a result, errors can appear late during plan/apply, or behavior across environments can be inconsistent.
 
-## 2. Khai báo required_version ở đâu?
+## 2. Where is required_version declared?
 
-Khai báo trong khối **terraform** của một module:
+Declare it inside the **terraform** block of a module:
 
 ~~~hcl
 terraform {
@@ -32,9 +32,9 @@ terraform {
 }
 ~~~
 
-Ví dụ trên cho phép Terraform CLI từ 1.6.0 trở lên nhưng thấp hơn 2.0.0. Các điều kiện cách nhau bằng dấu phẩy được hiểu là phải thỏa mãn đồng thời.
+The example above allows Terraform CLI versions from 1.6.0 upward but below 2.0.0. Comma-separated conditions are interpreted as needing to be satisfied simultaneously.
 
-Một root module thực tế có thể khai báo cả phiên bản CLI và provider:
+A real-world root module may declare both the CLI version and providers:
 
 ~~~hcl
 terraform {
@@ -49,14 +49,14 @@ terraform {
 }
 ~~~
 
-Hai loại yêu cầu này kiểm soát hai thành phần khác nhau:
+These two requirements control two different components:
 
-- **required_version** giới hạn phiên bản Terraform CLI.
-- **required_providers** xác định provider source và các phiên bản provider được phép sử dụng.
+- **required_version** restricts the Terraform CLI version.
+- **required_providers** specifies the provider source and allowed provider versions.
 
-Không đặt **required_version** bên trong block **required_providers**. Nó là thuộc tính trực tiếp của block **terraform**.
+Do not place **required_version** inside the **required_providers** block. It is a direct attribute of the **terraform** block.
 
-### 2.1. Một ví dụ root module đầy đủ hơn
+### 2.1. A more complete root module example
 
 ~~~hcl
 terraform {
@@ -80,29 +80,29 @@ provider "aws" {
 }
 ~~~
 
-Cấu hình này nói rằng root module cần Terraform CLI trong dải 1.6.x trở lên nhưng chưa hỗ trợ 2.x; AWS provider phải thuộc nhánh tương thích 5.x theo constraint đã khai báo; Random provider cần từ 3.6.0 tới trước 4.0.0.
+This configuration states that the root module requires a Terraform CLI in the 1.6.x range or newer while not yet supporting 2.x; the AWS provider must belong to the compatible 5.x branch per the declared constraint; and the Random provider must be from 3.6.0 up to before 4.0.0.
 
-Terraform sẽ kiểm tra các ràng buộc khi xử lý cấu hình. Nếu phiên bản CLI hiện tại không thỏa mãn, Terraform báo lỗi và yêu cầu dùng phiên bản phù hợp.
+Terraform checks these constraints when processing the configuration. If the current CLI version does not satisfy them, Terraform reports an error and asks for a suitable version.
 
-## 3. Cú pháp version constraint
+## 3. Version constraint syntax
 
-Giá trị **required_version** là một chuỗi constraint. Terraform hỗ trợ các toán tử so sánh phổ biến:
+The **required_version** value is a constraint string. Terraform supports common comparison operators:
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 |---|---|---|
-| **=** | Bằng đúng phiên bản | = 1.10.5 |
-| **!=** | Loại trừ phiên bản | != 1.9.0 |
-| **>** | Lớn hơn | > 1.6.0 |
-| **>=** | Lớn hơn hoặc bằng | >= 1.6.0 |
-| **<** | Nhỏ hơn | < 2.0.0 |
-| **<=** | Nhỏ hơn hoặc bằng | <= 1.10.5 |
-| **~>** | Pessimistic constraint, giới hạn theo phần phiên bản đã chỉ định | ~> 1.6.0 |
+| **=** | Exact version match | = 1.10.5 |
+| **!=** | Exclude a version | != 1.9.0 |
+| **>** | Greater than | > 1.6.0 |
+| **>=** | Greater than or equal to | >= 1.6.0 |
+| **<** | Less than | < 2.0.0 |
+| **<=** | Less than or equal to | <= 1.10.5 |
+| **~>** | Pessimistic constraint, limiting upgrades to the specified version segment | ~> 1.6.0 |
 
-Có thể kết hợp nhiều điều kiện bằng dấu phẩy. Terraform chỉ chấp nhận một phiên bản khi phiên bản đó đáp ứng tất cả điều kiện trong chuỗi.
+Multiple conditions can be combined with commas. Terraform only accepts a version when it satisfies all conditions in the string.
 
-### 3.1. Giới hạn phiên bản tối thiểu
+### 3.1. Minimum version bound
 
-Ví dụ:
+Example:
 
 ~~~hcl
 terraform {
@@ -110,13 +110,13 @@ terraform {
 }
 ~~~
 
-Cấu hình chấp nhận phiên bản 1.6.0 và các phiên bản mới hơn. Cách này phù hợp khi dự án chỉ cần bảo đảm một tính năng có từ phiên bản tối thiểu và đã có chính sách kiểm thử các phiên bản mới.
+The configuration accepts version 1.6.0 and newer versions. This approach is appropriate when a project only needs to guarantee a feature available from a minimum version and already has a policy for testing newer versions.
 
-Tuy nhiên, chỉ đặt giới hạn dưới có thể cho phép cả major version mới mà nhóm chưa đánh giá. Nếu tổ chức chưa kiểm thử major mới, nên thêm giới hạn trên.
+However, setting only a lower bound can allow an entire new major version that the team has not evaluated yet. If the organization has not tested a new major release, add an upper bound.
 
-### 3.2. Giới hạn cả phiên bản tối thiểu và tối đa
+### 3.2. Both minimum and maximum version bounds
 
-Ví dụ:
+Example:
 
 ~~~hcl
 terraform {
@@ -124,13 +124,13 @@ terraform {
 }
 ~~~
 
-Ràng buộc này cho phép các phiên bản từ 1.6.0 đến trước 2.0.0. Nó thường phù hợp với repository muốn nhận các bản phát hành tương thích trong cùng major, đồng thời yêu cầu đánh giá riêng khi Terraform chuyển sang major tiếp theo.
+This constraint allows versions from 1.6.0 up to before 2.0.0. It is typically suited for repositories that want to receive compatible releases within the same major version while requiring a separate evaluation when Terraform moves to the next major version.
 
-Giới hạn trên không thay thế việc kiểm thử. Một minor release vẫn có thể thay đổi hành vi theo cách ảnh hưởng tới cấu hình hoặc provider cụ thể; nhóm cần kiểm thử phiên bản mới trong pipeline trước khi sử dụng rộng rãi.
+An upper bound does not replace testing. A minor release can still change behavior in ways that affect a specific configuration or provider; the team should test the new version in the pipeline before broad adoption.
 
-### 3.3. Khóa chính xác một phiên bản
+### 3.3. Pinning an exact version
 
-Có thể yêu cầu đúng một phiên bản:
+You can require one exact version:
 
 ~~~hcl
 terraform {
@@ -138,15 +138,15 @@ terraform {
 }
 ~~~
 
-Cách này làm rõ mọi môi trường phải dùng đúng Terraform 1.10.5. Nó hữu ích khi dự án cần tái tạo một môi trường kiểm thử cố định hoặc đang trong giai đoạn nâng cấp có kiểm soát.
+This makes it explicit that every environment must use Terraform 1.10.5 specifically. It is useful when a project needs to reproduce a fixed test environment or is undergoing a controlled upgrade phase.
 
-Nhược điểm là mọi bản vá hoặc bản phát hành mới đều bị từ chối cho tới khi constraint được cập nhật. Nếu nhóm chọn pin chính xác, cần có người theo dõi bản vá bảo mật, lỗi và kế hoạch nâng cấp; tránh để pin trở thành rào cản khiến CLI quá cũ tồn tại lâu.
+The downside is that every patch or new release is rejected until the constraint is updated. If the team chooses exact pinning, someone must monitor security patches, bugs, and the upgrade plan; avoid letting exact pins become a barrier that keeps an overly old CLI around for too long.
 
-### 3.4. Dùng toán tử pessimistic ~>
+### 3.4. Using the pessimistic operator ~>
 
-Toán tử **~>** đặt một giới hạn trên dựa vào số thành phần phiên bản được viết.
+The **~>** operator sets an upper bound based on the number of version components written.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 terraform {
@@ -154,9 +154,9 @@ terraform {
 }
 ~~~
 
-Ràng buộc này tương đương dải từ 1.6.0 tới trước 1.7.0. Nó cho phép các bản patch trong nhánh 1.6, nhưng không tự chấp nhận 1.7.
+This constraint is equivalent to the range from 1.6.0 up to before 1.7.0. It allows patch releases in the 1.6 branch, but does not automatically accept 1.7.
 
-Nếu viết:
+If written as:
 
 ~~~hcl
 terraform {
@@ -164,19 +164,19 @@ terraform {
 }
 ~~~
 
-Ràng buộc này tương đương dải từ 1.6.0 tới trước 2.0.0. Phần phiên bản cuối cùng được chỉ định quyết định độ rộng của dải cho phép.
+This constraint is equivalent to the range from 1.6.0 up to before 2.0.0. The rightmost specified version component determines how wide the allowed range is.
 
-| Constraint | Dải phiên bản được chấp nhận |
+| Constraint | Accepted version range |
 |---|---|
-| **~> 1.6.0** | >= 1.6.0 và < 1.7.0 |
-| **~> 1.6** | >= 1.6.0 và < 2.0.0 |
-| **~> 1.10.2** | >= 1.10.2 và < 1.11.0 |
+| **~> 1.6.0** | >= 1.6.0 and < 1.7.0 |
+| **~> 1.6** | >= 1.6.0 and < 2.0.0 |
+| **~> 1.10.2** | >= 1.10.2 and < 1.11.0 |
 
-Không chọn **~>** theo thói quen. Hãy quyết định rõ nhóm muốn cho phép cập nhật patch hay cả minor release.
+Do not choose **~>** out of habit. Decide clearly whether the team wants to allow only patch updates or minor releases as well.
 
-### 3.5. Loại trừ một phiên bản cụ thể
+### 3.5. Excluding a specific version
 
-Khi một phiên bản có lỗi đã được xác định, có thể loại trừ nó:
+When a version has a known bug, it can be excluded:
 
 ~~~hcl
 terraform {
@@ -184,31 +184,31 @@ terraform {
 }
 ~~~
 
-Constraint này cho phép các phiên bản thỏa mãn giới hạn chung nhưng loại trừ 1.8.2. Đây là cách xử lý có mục tiêu khi cần tránh một bản phát hành cụ thể; cần ghi lý do trong issue hoặc tài liệu nâng cấp để nhóm biết khi nào có thể bỏ ngoại lệ.
+This constraint allows versions satisfying the general bounds while excluding 1.8.2. This is a targeted way to avoid a specific release; document the reason in an issue or upgrade notes so the team knows when the exception can be removed.
 
-Không nên tích lũy nhiều điều kiện loại trừ mà không có ngày xem xét lại. Khi nguyên nhân không còn, dọn constraint trong một thay đổi có review.
+Do not accumulate many exclusion conditions without a review date. Once the root cause no longer applies, clean up the constraint in a reviewed change.
 
-## 4. Chọn dải phiên bản phù hợp
+## 4. Choosing an appropriate version range
 
-Một constraint tốt cân bằng giữa khả năng tương thích và tính linh hoạt. Nó cần thể hiện phiên bản tối thiểu mà cấu hình thật sự cần, đồng thời giới hạn phạm vi mà nhóm chưa sẵn sàng hỗ trợ.
+A good constraint balances compatibility and flexibility. It should express the minimum version the configuration actually needs while limiting the scope the team is not yet ready to support.
 
-Có ba cách chọn thường gặp:
+There are three common strategies:
 
-| Chiến lược | Ví dụ | Khi phù hợp |
+| Strategy | Example | When appropriate |
 |---|---|---|
-| Dải mở từ mức tối thiểu | >= 1.6.0 | Dự án kiểm thử liên tục các phiên bản mới và chấp nhận major mới theo chính sách |
-| Dải trong một major | >= 1.6.0, < 2.0.0 | Dự án muốn nhận các phiên bản 1.x sau khi kiểm thử |
-| Pin chính xác | = 1.10.5 | Pipeline hoặc môi trường cần một phiên bản cố định trong giai đoạn xác định |
+| Open range from minimum | >= 1.6.0 | Projects that continuously test new versions and adopt new majors by policy |
+| Range within a single major | >= 1.6.0, < 2.0.0 | Projects that want 1.x versions after testing |
+| Exact pin | = 1.10.5 | Pipelines or environments requiring a fixed version during a defined period |
 
-### 4.1. Chọn mức tối thiểu dựa trên tính năng đang dùng
+### 4.1. Choosing the minimum based on features in use
 
-Nếu module dùng cú pháp hoặc tính năng chỉ có từ một phiên bản nhất định, required_version cần đặt mức tối thiểu tương ứng. Không đặt thấp hơn chỉ để trông có vẻ tương thích rộng; người dùng CLI cũ sẽ gặp lỗi khi parse hoặc chạy cấu hình.
+If a module uses syntax or features only available from a specific version onward, `required_version` should set the corresponding minimum. Do not set it lower just to look broadly compatible; users on an older CLI will hit errors when parsing or running the configuration.
 
-Ngược lại, không nâng mức tối thiểu chỉ vì nhóm đang cài phiên bản mới nhất. Nếu cấu hình vẫn chạy tốt trên một phiên bản thấp hơn mà tổ chức muốn hỗ trợ, hãy cân nhắc giữ mức tối thiểu thấp hơn và kiểm thử nó.
+Conversely, do not raise the minimum just because the team happens to have the latest version installed. If the configuration still runs properly on a lower version that the organization wants to support, consider keeping the minimum lower and testing it.
 
-### 4.2. Chọn giới hạn trên theo chính sách hỗ trợ
+### 4.2. Choosing the upper bound based on support policy
 
-Giới hạn trên thường được đặt trước major tiếp theo:
+The upper bound is commonly set before the next major version:
 
 ~~~hcl
 terraform {
@@ -216,34 +216,34 @@ terraform {
 }
 ~~~
 
-Khi Terraform phát hành 2.x, cấu hình sẽ yêu cầu đánh giá và cập nhật constraint trước khi dùng major mới. Điều này tạo điểm kiểm soát cho việc kiểm thử syntax, provider, pipeline và quy trình state.
+When Terraform releases 2.x, the configuration will require evaluating and updating the constraint before using the new major version. This creates a control point for testing syntax, providers, pipelines, and state workflows.
 
-Nếu tổ chức có chính sách kiểm thử và chấp nhận major mới tự động, có thể chọn dải khác. Quan trọng là constraint phản ánh phạm vi thực tế đã được hỗ trợ.
+If the organization has a policy for automatically testing and adopting new major versions, a different range can be chosen. What matters is that the constraint reflects the range that is actually supported.
 
-### 4.3. Không nhầm constraint với phiên bản đang cài
+### 4.3. Do not confuse the constraint with the installed version
 
-**required_version** chỉ mô tả phiên bản được phép. Nó không cho biết máy hiện đang dùng phiên bản nào và không cài phiên bản đó.
+**required_version** only describes allowed versions. It does not indicate which version is currently installed on a machine and does not install that version.
 
-Kiểm tra binary hiện tại bằng:
+Check the current binary with:
 
 ~~~bash
 terraform version
 ~~~
 
-Đầu ra ví dụ:
+Example output:
 
 ~~~text
 Terraform v1.10.5
 on linux_amd64
 ~~~
 
-Nếu phiên bản thực tế không đáp ứng constraint, cần cài/chọn binary khác theo công cụ quản lý môi trường của tổ chức.
+If the actual version does not satisfy the constraint, install or select a different binary using the organization's environment management tool.
 
-## 5. required_version được kiểm tra như thế nào?
+## 5. How is required_version checked?
 
-Terraform đọc cấu hình và so sánh phiên bản CLI đang chạy với các constraint trong module. Khi có ràng buộc không thỏa mãn, Terraform dừng thao tác và hiển thị lỗi.
+Terraform reads the configuration and compares the running CLI version against the constraints in the modules. When any constraint is not satisfied, Terraform stops the operation and displays an error.
 
-Ví dụ một module yêu cầu:
+For example, if a module requires:
 
 ~~~hcl
 terraform {
@@ -251,7 +251,7 @@ terraform {
 }
 ~~~
 
-Nếu máy đang chạy Terraform 1.6.6, phiên bản đó thấp hơn mức tối thiểu. Thông báo lỗi có thể có dạng:
+If the machine is running Terraform 1.6.6, that version is below the minimum. The error message may look like:
 
 ~~~text
 Error: Unsupported Terraform Core version
@@ -260,13 +260,13 @@ This configuration does not support Terraform version 1.6.6.
 A version satisfying the configured constraint is required.
 ~~~
 
-Nội dung chính xác của lỗi phụ thuộc phiên bản Terraform và vị trí constraint. Cách xử lý là chuyển sang CLI đáp ứng tất cả yêu cầu, hoặc thay đổi constraint trong một thay đổi có chủ đích sau khi xác nhận cấu hình thực sự hỗ trợ phiên bản đó.
+The exact wording of the error depends on the Terraform version and the location of the constraint. The fix is to switch to a CLI satisfying all requirements, or intentionally change the constraint after confirming the configuration actually supports that version.
 
-### 5.1. Constraint có thể xuất hiện ở nhiều module
+### 5.1. Constraints can appear in multiple modules
 
-Root module có thể gọi nhiều child module. Mỗi module có thể khai báo **required_version** riêng. Phiên bản CLI đang chạy phải thỏa mãn các constraint áp dụng cho toàn bộ cấu hình đã tải.
+A root module can call multiple child modules. Each module can declare its own **required_version**. The running CLI version must satisfy the constraints applicable to the entire loaded configuration.
 
-Ví dụ:
+Example:
 
 ~~~text
 root module:       >= 1.6.0, < 2.0.0
@@ -275,19 +275,19 @@ module.database:   >= 1.8.0, < 2.0.0
 module.monitoring: >= 1.7.0, < 2.0.0
 ~~~
 
-Trong ví dụ này, dải hợp lệ chung bắt đầu từ 1.8.0 và thấp hơn 2.0.0. Dù root module cho phép từ 1.6.0, module database nâng mức tối thiểu thực tế lên 1.8.0.
+In this example, the effective valid range starts at 1.8.0 and is below 2.0.0. Even though the root module allows from 1.6.0, the database module raises the effective minimum to 1.8.0.
 
-Nếu các constraint không có giao nhau, không có phiên bản Terraform CLI nào đáp ứng được toàn bộ cấu hình. Ví dụ một module yêu cầu dưới 1.6.0 trong khi module khác yêu cầu từ 1.8.0 trở lên. Cần điều chỉnh version requirement hoặc chọn phiên bản module tương thích.
+If the constraints do not intersect, no Terraform CLI version can satisfy the entire configuration. For example, one module requires below 1.6.0 while another requires 1.8.0 or higher. You must adjust the version requirements or pick compatible module versions.
 
-### 5.2. Root module cần thể hiện yêu cầu vận hành
+### 5.2. The root module should express operational requirements
 
-Child module nên khai báo mức tối thiểu cần cho chính module đó. Root module nên khai báo dải phiên bản mà đội triển khai đã chọn và kiểm thử.
+Child modules should declare the minimum needed by that module itself. The root module should declare the version range that the deployment team has chosen and tested.
 
-Việc này giúp người dùng nhìn vào root module biết công cụ nào cần có để triển khai môi trường. Nếu một child module mới nâng mức tối thiểu, root module cần đánh giá thay đổi đó trước khi cập nhật.
+This lets users looking at the root module know which tool version is needed to deploy the environment. If a new child module raises the minimum version, the root module should evaluate that change before updating.
 
-## 6. Phân biệt required_version với required_providers
+## 6. Distinguishing required_version from required_providers
 
-Đây là hai cấu hình thường bị nhầm vì đều chứa version constraint.
+These are two configurations that are often confused because both contain version constraints.
 
 ~~~hcl
 terraform {
@@ -302,73 +302,73 @@ terraform {
 }
 ~~~
 
-| Tiêu chí | required_version | required_providers |
+| Criterion | required_version | required_providers |
 |---|---|---|
-| Đối tượng | Terraform CLI/Core | Plugin provider |
-| Vị trí | Trực tiếp trong block terraform | Bên trong required_providers |
-| Ví dụ | >= 1.6.0, < 2.0.0 | >= 5.0, < 6.0 |
-| Mục đích | Giới hạn phiên bản CLI | Giới hạn phiên bản provider được phép chọn |
-| Lock file | Không khóa phiên bản CLI | Provider selection được ghi trong .terraform.lock.hcl |
-| Cài đặt | Do người vận hành/toolchain chọn CLI | terraform init cài provider phù hợp |
+| Target | Terraform CLI/Core | Provider plugin |
+| Location | Directly inside the `terraform` block | Inside `required_providers` |
+| Example | >= 1.6.0, < 2.0.0 | >= 5.0, < 6.0 |
+| Purpose | Restricts CLI version | Restricts selectable provider versions |
+| Lock file | Does not lock CLI version | Provider selection is recorded in `.terraform.lock.hcl` |
+| Installation | Operator/toolchain selects CLI | `terraform init` installs suitable providers |
 
-### 6.1. Lock file không thay thế required_version
+### 6.1. The lock file does not replace required_version
 
-Tệp **.terraform.lock.hcl** ghi nhận lựa chọn provider và checksum của provider. Nó không phải lock file cho Terraform CLI.
+The **.terraform.lock.hcl** file records provider selections and provider checksums. It is not a lock file for the Terraform CLI.
 
-Do đó, repository có lock file vẫn cần cách quản lý phiên bản Terraform CLI riêng. Có thể dùng required_version trong HCL để kiểm tra tương thích, đồng thời dùng công cụ quản lý phiên bản hoặc cấu hình runner để chọn binary cụ thể.
+Therefore, a repository with a lock file still needs a separate way to manage the Terraform CLI version. You can use `required_version` in HCL to check compatibility while using a version manager or runner configuration to select the specific binary.
 
-### 6.2. Nâng cấp provider và nâng cấp CLI là hai thay đổi riêng
+### 6.2. Upgrading providers and upgrading the CLI are separate changes
 
-Khi nâng cấp provider, nhóm có thể cập nhật constraint trong required_providers và chạy init để cập nhật lock file theo quy trình.
+When upgrading providers, the team can update the constraints in `required_providers` and run `init` to update the lock file per workflow.
 
-Khi nâng cấp Terraform CLI, nhóm cần cập nhật toolchain hoặc cấu hình runner, kiểm tra required_version và kiểm thử lại cấu hình. Không dùng **terraform init -upgrade** như cách nâng cấp Terraform CLI; tùy chọn đó tập trung vào việc chọn phiên bản provider mới thỏa mãn constraint.
+When upgrading the Terraform CLI, the team needs to update the toolchain or runner configuration, check `required_version`, and re-test the configuration. Do not use **terraform init -upgrade** as a way to upgrade the Terraform CLI; that option focuses on selecting newer provider versions that satisfy constraints.
 
-## 7. Quản lý Terraform CLI trên máy phát triển
+## 7. Managing the Terraform CLI on development machines
 
-Mọi thành viên nên biết phiên bản CLI đang dùng và cách chuyển sang phiên bản được dự án yêu cầu.
+Every team member should know which CLI version they are using and how to switch to the version required by the project.
 
-### 7.1. Kiểm tra phiên bản hiện tại
+### 7.1. Checking the current version
 
 ~~~bash
 terraform version
 ~~~
 
-Có thể dùng đầu ra JSON cho công cụ tự động:
+You can use JSON output for automation tools:
 
 ~~~bash
 terraform version -json
 ~~~
 
-Dữ liệu phiên bản giúp script hoặc pipeline kiểm tra binary. Khi chia sẻ thông tin lỗi, hãy ghi cả phiên bản CLI và hệ điều hành/kiến trúc nếu điều đó ảnh hưởng tới khả năng tái hiện.
+Version data helps scripts or pipelines verify the binary. When sharing bug reports, include both the CLI version and the OS/architecture if it affects reproducibility.
 
-### 7.2. Dùng version manager hoặc cài đặt được quản lý
+### 7.2. Using a version manager or managed installation
 
-Nhóm có thể sử dụng một công cụ quản lý phiên bản Terraform hoặc cơ chế cài đặt nội bộ. Một số lựa chọn phổ biến là tfenv, tenv, asdf hoặc mise; cách cấu hình và hỗ trợ tùy phiên bản công cụ.
+Teams can use a Terraform version manager or an internal installation mechanism. Common choices include `tfenv`, `tenv`, `asdf`, or `mise`; configuration and support depend on the tool version.
 
-Có thể lưu phiên bản mong muốn trong tệp cấu hình của tool manager. Tên tệp và cú pháp phụ thuộc công cụ; ví dụ một số công cụ dùng tệp **.terraform-version**. Đây là quy ước của tool manager, không phải thuộc tính mà Terraform Core tự đọc như required_version.
+The desired version can be stored in the tool manager's configuration file. The filename and syntax depend on the tool; for example, some tools use **.terraform-version**. This is a tool manager convention, not an attribute that Terraform Core reads automatically like `required_version`.
 
-Một quy trình cài đặt nên:
+An installation workflow should:
 
-1. Đọc phiên bản hoặc dải yêu cầu trong repository.
-2. Chọn phiên bản CLI đã được nhóm hỗ trợ.
-3. Cài hoặc kích hoạt binary tương ứng.
-4. Chạy terraform version để xác nhận.
-5. Chạy init và validate trong root module.
-6. Báo lỗi nếu phiên bản không khớp.
+1. Read the required version or range in the repository.
+2. Select a CLI version supported by the team.
+3. Install or activate the corresponding binary.
+4. Run `terraform version` to confirm.
+5. Run `init` and `validate` in the root module.
+6. Fail with an error if the version does not match.
 
-Không tự tải binary từ một nguồn không được tổ chức phê duyệt. Với môi trường doanh nghiệp, dùng mirror hoặc quy trình phân phối đã được kiểm soát.
+Do not download binaries from sources not approved by the organization. In enterprise environments, use an internal mirror or controlled distribution process.
 
-### 7.3. Giữ cấu hình máy phát triển gần với CI
+### 7.3. Keeping development machines aligned with CI
 
-Máy phát triển và CI nên dùng cùng phiên bản CLI hoặc các phiên bản đã được xác định là tương thích. Nếu developer dùng 1.10.5 còn pipeline dùng 1.6.6, họ có thể không tái hiện được lỗi hoặc hành vi của pipeline.
+Development machines and CI should use the same CLI version or versions verified as compatible. If a developer uses 1.10.5 while the pipeline uses 1.6.6, they may not be able to reproduce pipeline errors or behavior.
 
-Có thể ghi phiên bản toolchain trong tài liệu dự án, cấu hình dev container hoặc file của version manager. Cần cập nhật các thông tin này cùng lúc khi nâng cấp.
+You can document the toolchain version in project docs, dev container configuration, or a version manager file. Update all of these together during an upgrade.
 
-## 8. Khai báo phiên bản trong CI/CD
+## 8. Declaring versions in CI/CD
 
-CI/CD là nơi quan trọng để thực thi chính sách phiên bản một cách nhất quán. Pipeline cần chọn phiên bản Terraform trước khi chạy init, validate, plan hoặc apply.
+CI/CD is an important place to enforce version policy consistently. The pipeline needs to select the Terraform version before running `init`, `validate`, `plan`, or `apply`.
 
-Một pipeline có thể thực hiện:
+A pipeline might execute:
 
 ~~~bash
 terraform version
@@ -377,19 +377,19 @@ terraform validate
 terraform plan -out=tfplan
 ~~~
 
-Các bước trên giả định runner đã cài phiên bản Terraform được chọn và đang ở đúng root module. Trong pipeline thực tế, công cụ cài đặt có thể là action, container image, runner image hoặc script nội bộ.
+The steps above assume the runner has installed the chosen Terraform version and is in the right root module directory. In real pipelines, the installation mechanism can be an action, container image, runner image, or internal script.
 
-### 8.1. Pin phiên bản trong runner
+### 8.1. Pinning the version in the runner
 
-Nếu pipeline cần kết quả tái lập, hãy pin Terraform CLI version trong cấu hình runner hoặc container image. Khi đổi version, cập nhật cấu hình pipeline cùng với kiểm thử tương thích.
+If the pipeline needs reproducible results, pin the Terraform CLI version in the runner configuration or container image. When changing versions, update the pipeline configuration alongside compatibility testing.
 
-Không dựa vào một tag container thay đổi liên tục nếu tag đó không bảo đảm phiên bản cố định. Có thể dùng image tag theo version cụ thể hoặc digest theo chính sách của tổ chức.
+Do not rely on a floating container tag if that tag does not guarantee a fixed version. You can use a version-specific image tag or a digest according to organizational policy.
 
-### 8.2. Kiểm tra required_version trước plan
+### 8.2. Checking required_version before plan
 
-Pipeline nên dừng sớm nếu binary không đáp ứng constraint. Terraform cũng kiểm tra constraint khi xử lý cấu hình, nhưng bước kiểm tra version tường minh giúp log CI dễ hiểu và giảm thời gian điều tra.
+The pipeline should fail early if the binary does not satisfy the constraint. Terraform also checks the constraint when processing the configuration, but an explicit version check step makes CI logs easier to understand and reduces investigation time.
 
-Ví dụ log kỳ vọng:
+Example expected log:
 
 ~~~text
 Terraform CLI: 1.10.5
@@ -397,35 +397,35 @@ Required constraint: >= 1.6.0, < 2.0.0
 Version check: PASS
 ~~~
 
-Đây là log minh họa. Không nhất thiết phải viết script riêng nếu pipeline hoặc công cụ hiện có đã thực hiện kiểm tra tương đương.
+This is an illustrative log. You do not necessarily need a custom script if existing pipeline tooling already performs an equivalent check.
 
-### 8.3. Tách toolchain theo repository hoặc root module
+### 8.3. Separating toolchains per repository or root module
 
-Một tổ chức có thể có nhiều repository Terraform dùng các dải CLI khác nhau. Không nên giả định một phiên bản cài toàn cục luôn phù hợp với mọi dự án.
+An organization may have multiple Terraform repositories using different CLI ranges. Do not assume a single globally installed version fits every project.
 
-Cần ghi rõ phiên bản hoặc dải phiên bản theo repository/root module. Pipeline của mỗi dự án nên đọc cấu hình tương ứng và cài đúng binary trước khi thực hiện thao tác.
+Document the version or range per repository/root module. Each project's pipeline should read the corresponding configuration and install the right binary before executing operations.
 
-## 9. Nâng cấp required_version có kiểm soát
+## 9. Upgrading required_version in a controlled way
 
-Nâng cấp Terraform CLI là thay đổi toolchain có thể ảnh hưởng parser, provider interaction, plan và workflow. Không nên chỉ thay con số trong HCL rồi cho rằng mọi môi trường đã được nâng cấp.
+Upgrading the Terraform CLI is a toolchain change that can affect the parser, provider interactions, plans, and workflows. Do not simply change the number in HCL and assume all environments have been upgraded.
 
-Một quy trình có kiểm soát:
+A controlled process:
 
-1. **Xác định mục tiêu:** chọn phiên bản mới và lý do nâng cấp.
-2. **Đọc thông tin phát hành:** xem release notes và các thay đổi liên quan.
-3. **Kiểm tra provider:** xác nhận provider hiện tại hỗ trợ phiên bản Terraform mới.
-4. **Kiểm tra module:** rà soát required_version của root và child module.
-5. **Cập nhật constraint:** điều chỉnh dải phiên bản trong HCL.
-6. **Cập nhật toolchain:** thay phiên bản trong runner, container hoặc version manager.
-7. **Kiểm tra cấu hình:** chạy fmt, init và validate.
-8. **Tạo plan:** kiểm tra diff trên môi trường thử nghiệm.
-9. **Review:** đánh giá replacement, destroy, thay đổi state và khác biệt ngoài dự kiến.
-10. **Triển khai theo giai đoạn:** nâng cấp dev/staging trước production.
-11. **Cập nhật tài liệu:** ghi phiên bản hỗ trợ, cách cài và kết quả kiểm thử.
+1. **Define the target:** choose the new version and the reason for upgrading.
+2. **Read release info:** review release notes and relevant changes.
+3. **Check providers:** confirm current providers support the new Terraform version.
+4. **Check modules:** review `required_version` in root and child modules.
+5. **Update constraints:** adjust the version range in HCL.
+6. **Update the toolchain:** change the version in runners, containers, or version managers.
+7. **Check configuration:** run `fmt`, `init`, and `validate`.
+8. **Generate a plan:** inspect diffs in a test environment.
+9. **Review:** evaluate replacements, destroys, state changes, and unexpected differences.
+10. **Roll out in stages:** upgrade dev/staging before production.
+11. **Update documentation:** record supported versions, installation steps, and test results.
 
-### 9.1. Ví dụ thay đổi constraint
+### 9.1. Example constraint change
 
-Trước khi nâng cấp:
+Before upgrading:
 
 ~~~hcl
 terraform {
@@ -433,7 +433,7 @@ terraform {
 }
 ~~~
 
-Sau khi nhóm quyết định nâng mức tối thiểu lên 1.10.0:
+After the team decides to raise the minimum to 1.10.0:
 
 ~~~hcl
 terraform {
@@ -441,19 +441,19 @@ terraform {
 }
 ~~~
 
-Thay đổi này khiến người dùng CLI 1.6.x không còn đáp ứng yêu cầu. Cần cập nhật môi trường phát triển, runner CI/CD và tài liệu hướng dẫn cùng lúc.
+This change causes users on CLI 1.6.x to no longer satisfy the requirement. Update development environments, CI/CD runners, and documentation at the same time.
 
-### 9.2. Không hạ mức tối thiểu chỉ để bỏ qua lỗi
+### 9.2. Do not lower the minimum just to bypass errors
 
-Nếu CLI mới báo lỗi do provider hoặc module không tương thích, không tự động giảm required_version. Trước tiên cần xác định nguyên nhân là cú pháp Terraform, provider, module source, backend hay pipeline.
+If a new CLI reports errors due to an incompatible provider or module, do not automatically lower `required_version`. First determine whether the cause is Terraform syntax, a provider, a module source, a backend, or the pipeline.
 
-Chỉ hạ constraint khi đã xác minh cấu hình thật sự hỗ trợ phiên bản thấp hơn và kiểm thử trên phiên bản đó. Nếu module dùng tính năng mới, hạ constraint không làm tính năng đó biến mất và có thể khiến người dùng gặp lỗi khó hiểu.
+Only lower the constraint after verifying the configuration actually supports the older version and testing on that version. If a module uses a new feature, lowering the constraint does not make that feature disappear and can cause confusing errors for users.
 
-## 10. Phối hợp required_version giữa các module
+## 10. Coordinating required_version across modules
 
-Một repository có nhiều module nên thống nhất chính sách phiên bản.
+A repository with multiple modules should align on a unified version policy.
 
-Ví dụ:
+Example:
 
 ~~~text
 root module:       >= 1.8.0, < 2.0.0
@@ -462,111 +462,111 @@ module.database:   >= 1.8.0, < 2.0.0
 module.monitoring: >= 1.7.0, < 2.0.0
 ~~~
 
-Phiên bản CLI tối thiểu thực tế phải đáp ứng mức cao nhất trong các module đã gọi. Trong ví dụ, phiên bản thấp nhất có thể dùng là 1.8.0.
+The effective minimum CLI version must satisfy the highest minimum among the called modules. In this example, the lowest usable version is 1.8.0.
 
-Nếu module dùng chung được nhiều root module gọi, module owner cần thông báo khi tăng required_version để các nhóm tiêu thụ có thời gian cập nhật toolchain.
+If a shared module is called by multiple root modules, the module owner should notify consumers when raising `required_version` so consuming teams have time to update their toolchains.
 
-### 10.1. Tránh constraint mâu thuẫn
+### 10.1. Avoiding conflicting constraints
 
-Ví dụ sau không có phiên bản giao nhau:
+The following example has no intersecting version:
 
 ~~~text
 root module:    >= 1.8.0, < 2.0.0
 module.legacy:  >= 1.3.0, < 1.6.0
 ~~~
 
-Root module cần ít nhất 1.8.0 nhưng module legacy chỉ cho phép thấp hơn 1.6.0. Terraform không thể tìm một CLI thỏa mãn cả hai.
+The root module needs at least 1.8.0, but the legacy module only allows versions below 1.6.0. Terraform cannot find a CLI that satisfies both.
 
-Cách xử lý:
+How to resolve:
 
-- Nâng cấp module legacy lên phiên bản tương thích.
-- Dùng phiên bản module khác có dải required_version phù hợp.
-- Nếu module legacy không còn cần thiết, loại bỏ nó theo quy trình refactor.
-- Điều chỉnh constraint chỉ khi có bằng chứng tương thích.
+- Upgrade the legacy module to a compatible version.
+- Use another module version with a compatible `required_version` range.
+- If the legacy module is no longer needed, remove it via a refactoring workflow.
+- Adjust constraints only when there is evidence of compatibility.
 
-Không sửa constraint của một module dùng chung mà chưa trao đổi với owner và các nhóm tiêu thụ.
+Do not modify the constraint of a shared module without discussing it with the owner and consuming teams.
 
-### 10.2. Module con nên khai báo mức tối thiểu cần thiết
+### 10.2. Child modules should declare only the minimum needed
 
-Module con nên đặt required_version theo tính năng mà chính module đó sử dụng. Nếu nó không cần tính năng mới, không nên nâng mức tối thiểu chỉ vì root module hiện tại dùng CLI mới hơn.
+Child modules should set `required_version` based on the features that the module itself uses. If it does not need a new feature, do not raise the minimum just because the current root module uses a newer CLI.
 
-Ngược lại, nếu module dùng một tính năng mới, cần khai báo phiên bản tối thiểu rõ ràng. Điều này giúp người gọi phát hiện yêu cầu ngay khi kết hợp module.
+Conversely, if a module uses a new feature, declare the minimum version clearly. This helps callers detect requirements immediately when combining modules.
 
-## 11. Phân biệt required_version với các cơ chế version khác
+## 11. Distinguishing required_version from other version mechanisms
 
-Trong một dự án Terraform, có nhiều lớp phiên bản cùng tồn tại:
+In a Terraform project, multiple version layers coexist:
 
-| Thành phần | Cách quản lý | Phạm vi |
+| Component | How it is managed | Scope |
 |---|---|---|
-| Terraform CLI | required_version và toolchain/version manager | Binary chạy Terraform |
-| Provider | required_providers và .terraform.lock.hcl | Plugin giao tiếp với nền tảng |
-| Module registry | source và version trong module block | Phiên bản module được tải |
-| Git module | source với ref/tag/commit | Revision module trong repository |
-| Container image | image tag/digest | Môi trường thực thi pipeline |
-| Runner/OS | Image hoặc cấu hình runner | Hệ điều hành và công cụ phụ trợ |
+| Terraform CLI | `required_version` and toolchain/version manager | Binary running Terraform |
+| Provider | `required_providers` and `.terraform.lock.hcl` | Plugin communicating with the platform |
+| Registry module | `source` and `version` in `module` block | Downloaded module version |
+| Git module | `source` with `ref`/`tag`/`commit` | Module revision in a repository |
+| Container image | Image tag/digest | Pipeline execution environment |
+| Runner/OS | Image or runner configuration | Operating system and supporting tools |
 
-Các cơ chế này bổ sung cho nhau. Ví dụ, một pipeline có thể pin container image chứa Terraform 1.10.5, root module khai báo >= 1.10.0 và < 2.0.0, provider được khóa trong .terraform.lock.hcl và module registry được pin version cụ thể.
+These mechanisms complement each other. For example, a pipeline may pin a container image containing Terraform 1.10.5, the root module declares `>= 1.10.0` and `< 2.0.0`, providers are locked in `.terraform.lock.hcl`, and registry modules are pinned to specific versions.
 
-Nếu chỉ khai báo required_version, bạn chưa khóa provider hoặc module. Nếu chỉ khóa provider, bạn chưa bảo đảm CLI đáp ứng yêu cầu.
+If you only declare `required_version`, you have not locked providers or modules. If you only lock providers, you have not guaranteed the CLI meets the requirements.
 
-## 12. Lỗi thường gặp khi dùng required_version
+## 12. Common mistakes when using required_version
 
-### Dùng phiên bản CLI thấp hơn mức tối thiểu
+### Using a CLI version lower than the minimum
 
-Terraform báo Unsupported Terraform Core version hoặc lỗi tương tự. Kiểm tra bằng terraform version và cài/kích hoạt phiên bản đáp ứng constraint.
+Terraform reports `Unsupported Terraform Core version` or a similar error. Check with `terraform version` and install/activate a version satisfying the constraint.
 
-### Chỉ đặt giới hạn dưới mà quên chính sách major
+### Setting only a lower bound and forgetting major policy
 
-Constraint >= 1.6.0 có thể chấp nhận major version mới. Nếu tổ chức cần review major trước khi hỗ trợ, thêm giới hạn trên như < 2.0.0.
+A constraint `>= 1.6.0` can accept a new major version. If the organization requires reviewing a major version before supporting it, add an upper bound such as `< 2.0.0`.
 
-### Dùng ~> với phạm vi rộng hơn dự định
+### Using ~> with a broader scope than intended
 
-**~> 1.6** và **~> 1.6.0** có giới hạn trên khác nhau. Viết đủ số thành phần phiên bản và kiểm tra dải kết quả trước khi commit.
+**~> 1.6** and **~> 1.6.0** have different upper bounds. Write the exact number of version components and verify the resulting range before committing.
 
-### Nhầm required_version với provider version
+### Confusing required_version with provider version
 
-required_version kiểm soát Terraform CLI. Provider version được khai báo trong required_providers và lựa chọn cụ thể được ghi trong lock file.
+`required_version` controls the Terraform CLI. Provider versions are declared in `required_providers`, and the specific selection is recorded in the lock file.
 
-### Cho rằng required_version tự cài Terraform
+### Assuming required_version installs Terraform automatically
 
-Terraform chỉ kiểm tra phiên bản đang chạy. Dùng tool manager, runner image hoặc cơ chế phân phối nội bộ để cài binary phù hợp.
+Terraform only checks the running version. Use a tool manager, runner image, or internal distribution mechanism to install the appropriate binary.
 
-### Root module và child module khai báo constraint không giao nhau
+### Root module and child modules declaring non-intersecting constraints
 
-Khi các module yêu cầu dải khác nhau, không có CLI đáp ứng tất cả. Kiểm tra module source/version và điều chỉnh theo compatibility đã xác minh.
+When modules require different ranges, no CLI satisfies all of them. Check module sources/versions and adjust according to verified compatibility.
 
-### Chỉ nâng constraint mà không nâng pipeline
+### Raising the constraint without upgrading the pipeline
 
-Developer có thể cài CLI mới nhưng CI vẫn dùng bản cũ. Cập nhật toolchain trong repository và runner cùng lúc.
+Developers may install a new CLI while CI still uses an old one. Update the toolchain in both the repository and runners together.
 
-### Hạ constraint để né lỗi
+### Lowering the constraint to dodge errors
 
-Hạ mức tối thiểu không giải quyết việc cấu hình đang sử dụng tính năng mới. Xác định nguyên nhân và kiểm tra khả năng tương thích trước khi thay đổi.
+Lowering the minimum does not solve the fact that the configuration uses a new feature. Identify the root cause and verify compatibility before changing constraints.
 
-### Pin chính xác nhưng không có lịch nâng cấp
+### Exact pinning without an upgrade schedule
 
-Pin chính xác giúp môi trường nhất quán trong ngắn hạn, nhưng có thể giữ dự án ở bản cũ. Gắn pin với kế hoạch rà soát và cập nhật định kỳ.
+Exact pinning keeps environments consistent in the short term, but can leave the project on an outdated version. Pair pins with a periodic review and update plan.
 
-## 13. Checklist review required_version
+## 13. required_version review checklist
 
-Trước khi merge thay đổi liên quan phiên bản Terraform CLI, kiểm tra:
+Before merging changes related to the Terraform CLI version, check:
 
-- [ ] required_version nằm trực tiếp trong block terraform.
-- [ ] Phiên bản tối thiểu phản ánh các tính năng cấu hình thực sự sử dụng.
-- [ ] Giới hạn trên phù hợp với chính sách major version.
-- [ ] Dải constraint có thể đọc và giải thích được.
-- [ ] required_version của các child module có giao nhau.
-- [ ] Phiên bản Terraform trong máy phát triển đã được cập nhật.
-- [ ] CI/CD runner hoặc container image dùng phiên bản phù hợp.
-- [ ] Provider và module source đã được kiểm tra tương thích.
-- [ ] Lock file provider được giữ và review đúng quy trình.
-- [ ] Plan trên môi trường thử nghiệm không có thay đổi ngoài dự kiến.
-- [ ] README/runbook hướng dẫn cài hoặc kích hoạt đúng phiên bản.
-- [ ] Có owner và lịch rà soát cho lần nâng cấp tiếp theo.
+- [ ] `required_version` is placed directly inside the `terraform` block.
+- [ ] The minimum version reflects the features actually used by the configuration.
+- [ ] The upper bound aligns with major version policy.
+- [ ] The constraint range is readable and explainable.
+- [ ] `required_version` across child modules intersects properly.
+- [ ] Terraform version on development machines has been updated.
+- [ ] CI/CD runners or container images use a compatible version.
+- [ ] Providers and module sources have been checked for compatibility.
+- [ ] Provider lock files are preserved and reviewed per workflow.
+- [ ] Plan on a test environment shows no unexpected changes.
+- [ ] README/runbook documents how to install or activate the right version.
+- [ ] There is an owner and review schedule for the next upgrade.
 
-## 14. Quy trình chuẩn để bắt đầu một root module
+## 14. Standard workflow to start a root module
 
-Một quy trình ngắn có thể giúp xác nhận CLI và cấu hình trước khi plan:
+A short workflow can help verify the CLI and configuration before planning:
 
 ~~~bash
 terraform version
@@ -575,20 +575,20 @@ terraform validate
 terraform plan
 ~~~
 
-Trước khi chạy:
+Before running:
 
-1. Xác nhận thư mục hiện tại là root module cần triển khai.
-2. Kiểm tra phiên bản Terraform CLI đáp ứng required_version.
-3. Xác nhận backend, workspace, account và region.
-4. Dùng lock file provider đã được review.
-5. Đọc kết quả validate và plan trước khi quyết định apply.
+1. Confirm the current directory is the root module to deploy.
+2. Verify the Terraform CLI version satisfies `required_version`.
+3. Confirm backend, workspace, account, and region.
+4. Use a reviewed provider lock file.
+5. Read the `validate` and `plan` results before deciding to `apply`.
 
-Trong CI/CD, cần lưu lại phiên bản CLI và commit SHA cùng kết quả plan để có thể truy vết. Không đưa credential hoặc state nhạy cảm vào log.
+In CI/CD, record the CLI version and commit SHA along with the plan output for traceability. Do not put credentials or sensitive state into logs.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**required_version** là ràng buộc phiên bản Terraform CLI trong block terraform. Có thể dùng **>=**, **<**, **=**, **!=** và **~>** để mô tả dải phiên bản. Các điều kiện cách nhau bằng dấu phẩy phải được thỏa mãn đồng thời.
+**required_version** is the Terraform CLI version constraint inside the `terraform` block. You can use **>=**, **<**, **=**, **!=**, and **~>** to describe the version range. Comma-separated conditions must all be satisfied simultaneously.
 
-Chọn mức tối thiểu theo tính năng cấu hình sử dụng, giới hạn trên theo chính sách hỗ trợ và pin chính xác khi có nhu cầu kiểm soát toolchain chặt. Các required_version trong root module và child module phải có dải giao nhau; phiên bản CLI đang chạy phải đáp ứng tất cả yêu cầu.
+Choose the minimum based on features used by the configuration, the upper bound based on support policy, and exact pinning when strict toolchain control is needed. The `required_version` constraints across root and child modules must intersect; the running CLI version must satisfy all requirements.
 
-required_version không cài hoặc khóa binary, không thay thế required_providers và .terraform.lock.hcl. Hãy kết hợp ràng buộc HCL với version manager hoặc runner image, kiểm thử nâng cấp trên môi trường thấp hơn trước production và cập nhật hướng dẫn cho cả developer lẫn CI/CD.
+`required_version` does not install or lock the binary, and does not replace `required_providers` and `.terraform.lock.hcl`. Combine HCL constraints with a version manager or runner image, test upgrades in lower environments before production, and keep documentation updated for both developers and CI/CD.

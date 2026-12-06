@@ -1,54 +1,54 @@
-# Đánh giá kích thước, tốc độ và khả năng quan sát dữ liệu
+# Evaluating Data Size, Speed, and Observability
 
-## 1. Vì sao cần đánh giá định dạng nhị phân?
+## 1. Why Evaluate Binary Formats?
 
-JSON là định dạng văn bản dễ đọc, dễ debug và được hỗ trợ rộng rãi. Tuy nhiên, trong hệ thống trao đổi dữ liệu với lưu lượng lớn, JSON có thể tạo payload tương đối dài vì phải mang tên field, dấu ngoặc, dấu phẩy và biểu diễn số dưới dạng văn bản.
+JSON is a text format that is easy to read, easy to debug, and broadly supported. However, in high-volume data exchange systems, JSON can produce relatively verbose payloads because it carries field names, braces, commas, and text representations of numbers.
 
-Jackson hỗ trợ các định dạng nhị phân như Smile và CBOR. Chúng biểu diễn dữ liệu theo token hoặc kiểu nhị phân, nhờ đó có thể giảm số byte truyền đi và giảm chi phí parse/format trong một số workload.
+Jackson supports binary formats such as Smile and CBOR. They represent data using binary tokens or types, which can reduce transmitted byte counts and reduce parse/formatting cost in certain workloads.
 
-Nhưng việc chuyển sang binary không tự động làm hệ thống nhanh hơn hoặc rẻ hơn. Kết quả phụ thuộc vào:
+Yet switching to binary does not automatically make a system faster or cheaper. Results depend on:
 
-- Hình dạng dữ liệu: object có nhiều field, array lớn, string dài hay message nhỏ.
-- Tần suất lặp lại tên field và giá trị string.
-- Cách mapper cấu hình serializer/deserializer.
-- Nén ở tầng HTTP, message broker hoặc storage.
-- CPU, allocation, garbage collection và tốc độ mạng.
-- Cách đội vận hành cần xem log, kiểm tra message và điều tra sự cố.
+- Data shape: objects with many fields, large arrays, long strings, or small messages.
+- Frequency of repeated field names and string values.
+- How mappers configure serializers/deserializers.
+- Compression at the HTTP, message broker, or storage layer.
+- CPU, allocations, garbage collection, and network speed.
+- How operations teams need to view logs, inspect messages, and investigate incidents.
 
-Đánh giá định dạng cần xem đồng thời ba khía cạnh: **kích thước**, **hiệu năng** và **khả năng quan sát**. Một định dạng tiết kiệm byte nhưng khó debug hoặc không tương thích với consumer hiện có có thể làm tổng chi phí vận hành tăng lên.
+Evaluating a format requires looking at three dimensions together: **size**, **performance**, and **observability**. A format that saves bytes yet is hard to debug or incompatible with existing consumers can increase total operational cost.
 
-## 2. Những định dạng cần so sánh
+## 2. Formats to Compare
 
-Trong hệ sinh thái Jackson, hai định dạng nhị phân thường được cân nhắc là Smile và CBOR.
+In the Jackson ecosystem, two binary formats commonly considered are Smile and CBOR.
 
-| Định dạng | Đặc điểm | Điểm cần cân nhắc |
+| Format | Characteristics | Points to consider |
 |---|---|---|
-| JSON | Văn bản, dễ đọc, phổ biến | Tên field và dấu cú pháp làm payload dài hơn; cần parse text |
-| Smile | Định dạng nhị phân hướng token, được thiết kế cho dữ liệu kiểu JSON và hệ sinh thái Jackson | Tích hợp thuận tiện với Jackson; công cụ ngoài hệ sinh thái có thể ít phổ biến hơn |
-| CBOR | Định dạng nhị phân được chuẩn hóa, biểu diễn map, array, scalar và byte string | Có hệ sinh thái ngoài Jackson; cần kiểm tra mức tương thích giữa các implementation |
+| JSON | Text, readable, ubiquitous | Field names and syntax punctuation lengthen payloads; requires text parsing |
+| Smile | Token-oriented binary format designed for JSON-like data and the Jackson ecosystem | Convenient integration with Jackson; tooling outside the ecosystem may be less common |
+| CBOR | Standardized binary format representing maps, arrays, scalars, and byte strings | Has an ecosystem outside Jackson; verify compatibility across implementations |
 
-Smile được thiết kế để mã hóa dữ liệu kiểu JSON hiệu quả. Nó có thể tận dụng các cơ chế như biểu diễn token nhị phân và tham chiếu tên/string trong phạm vi tài liệu để giảm lặp lại. Đây là lợi thế khi nhiều object có cùng tên field hoặc giá trị text được lặp lại.
+Smile is designed to encode JSON-style data efficiently. It can leverage mechanisms such as binary token representations and document-scoped name/string references to reduce repetition. This is advantageous when many objects share identical field names or repeated text values.
 
-CBOR (Concise Binary Object Representation) là một định dạng nhị phân độc lập với Jackson. Nó có kiểu biểu diễn cho integer, floating-point, byte string, text string, array, map, boolean và null; CBOR còn có các tính năng như tag để biểu diễn dữ liệu có ngữ nghĩa mở rộng. Khi dùng Jackson, cần nhớ rằng mapping cụ thể vẫn phụ thuộc cách Jackson Databind và CBOR module ánh xạ kiểu Java.
+CBOR (Concise Binary Object Representation) is a binary format independent of Jackson. It has representations for integers, floating-point numbers, byte strings, text strings, arrays, maps, booleans, and null; CBOR also has features like tags to represent data with extended semantics. When using Jackson, remember that exact mappings still depend on how Jackson Databind and the CBOR module map Java types.
 
-JSON có lợi thế lớn về khả năng đọc bằng mắt và khả năng tích hợp. Smile có thể phù hợp với các hệ thống Java/Jackson cần payload gọn và tích hợp cùng mapper. CBOR phù hợp khi cần một định dạng nhị phân có chuẩn độc lập và có consumer ở nhiều ngôn ngữ.
+JSON has major advantages in human readability and ease of integration. Smile can fit Java/Jackson systems needing compact payloads and mapper integration. CBOR fits when an independently standardized binary format with consumers in multiple languages is needed.
 
-Không nên chọn chỉ dựa trên tên gọi “binary”. Hãy kiểm tra thư viện ở mọi phía giao tiếp, kiểu dữ liệu thực tế và công cụ vận hành.
+Do not choose based solely on the label "binary". Check libraries on every communicating side, real data types, and operational tooling.
 
-## 3. Binary không đồng nghĩa với luôn nhỏ hơn
+## 3. Binary Does Not Mean Always Smaller
 
-Định dạng nhị phân thường tránh phải viết số và cấu trúc dưới dạng text. Ví dụ, số nguyên có thể được mã hóa bằng một hoặc vài byte thay vì chuỗi ký tự. Tên field có thể được mã hóa hiệu quả hơn hoặc tái sử dụng trong một tài liệu.
+Binary formats generally avoid writing numbers and structures as text. For example, integers can be encoded in one or a few bytes instead of character strings. Field names can be encoded more efficiently or reused within a document.
 
-Tuy nhiên, binary có overhead riêng:
+However, binary has its own overhead:
 
-- Header hoặc marker nhận diện định dạng.
-- Metadata cho một số kiểu hoặc cấu trúc.
-- Chi phí biểu diễn tên field nếu chúng không được rút gọn hoặc tái sử dụng.
-- Một số payload nhỏ có thể không đủ lớn để bù overhead ban đầu.
+- Headers or format-identification markers.
+- Metadata for certain types or structures.
+- Cost of representing field names if they are not shortened or reused.
+- Some small payloads may not be large enough to offset initial overhead.
 
-Với một message rất nhỏ, JSON có thể ngắn hơn một định dạng binary cụ thể. Với nhiều object lặp lại cùng schema, binary có thể tiết kiệm đáng kể hơn. Kết quả phải được đo bằng dữ liệu đại diện.
+For a very small message, JSON can be shorter than a specific binary format. For many objects repeating the same schema, binary can save significantly more. Results must be measured on representative data.
 
-Ví dụ JSON:
+Example JSON:
 
 ~~~json
 {
@@ -59,19 +59,19 @@ Ví dụ JSON:
 }
 ~~~
 
-Nếu payload chứa hàng nghìn event có cùng các tên eventId, eventType, quantity và active, chi phí lặp lại tên field trong JSON sẽ xuất hiện ở từng object. Smile hoặc CBOR có thể mã hóa cấu trúc hiệu quả hơn tùy cách triển khai và payload.
+If a payload contains thousands of events sharing the names `eventId`, `eventType`, `quantity`, and `active`, the cost of repeating field names in JSON occurs on every object. Smile or CBOR can encode the structure more efficiently depending on implementation and payload.
 
-Nếu JSON được nén bằng gzip hoặc Brotli, tên field và dấu cú pháp lặp lại có thể nén rất tốt. Vì vậy, cần so sánh cả:
+If JSON is compressed with gzip or Brotli, repeated field names and punctuation compress very well. Therefore, compare all three:
 
-1. Kích thước payload trước nén.
-2. Kích thước payload sau nén.
-3. Chi phí CPU và latency để serialize, nén, truyền, giải nén và deserialize.
+1. Payload size before compression.
+2. Payload size after compression.
+3. CPU and latency cost to serialize, compress, transmit, decompress, and deserialize.
 
-Chỉ so sánh số byte JSON thô với số byte binary thô có thể không phản ánh lưu lượng mạng thực tế.
+Comparing only raw JSON bytes against raw binary bytes may not reflect actual network traffic.
 
-## 4. Tốc độ phụ thuộc vào toàn bộ pipeline
+## 4. Speed Depends on the Entire Pipeline
 
-Hiệu năng serialization không chỉ là thời gian gọi writeValueAsBytes(). Một request có thể trải qua:
+Serialization performance is not just the duration of calling `writeValueAsBytes()`. A request may go through:
 
 ~~~text
 Java object
@@ -95,59 +95,59 @@ Deserialize
 Java object
 ~~~
 
-Binary có thể giảm thời gian parse text hoặc giảm số byte cần truyền. Nhưng kết quả end-to-end còn phụ thuộc:
+Binary can reduce text parsing time or reduce bytes to transmit. Yet end-to-end results also depend on:
 
-- CPU serialize và deserialize.
-- Số object tạm được cấp phát.
-- Chi phí nén/giải nén.
-- Băng thông và latency mạng.
-- Buffering, copy byte array và I/O.
-- GC khi xử lý số lượng message lớn.
-- Backpressure và mức độ song song.
+- Serialization and deserialization CPU.
+- Number of temporary objects allocated.
+- Compression/decompression cost.
+- Network bandwidth and latency.
+- Buffering, byte array copying, and I/O.
+- GC when processing large message volumes.
+- Backpressure and concurrency level.
 
-Nếu hệ thống bị giới hạn bởi CPU, binary nhanh hơn ở bước parse có thể hữu ích. Nếu hệ thống bị giới hạn bởi mạng, giảm payload có thể đem lại lợi ích lớn hơn. Nếu dữ liệu đã được nén mạnh và mạng không phải bottleneck, khác biệt về kích thước có thể ít quan trọng.
+If a system is CPU-bound, faster binary parsing can help. If a system is network-bound, reducing payload size can bring larger gains. If data is already heavily compressed and the network is not a bottleneck, size differences may matter less.
 
-Định dạng tốt nhất là định dạng cải thiện bottleneck đang tồn tại mà không tạo chi phí vận hành lớn hơn ở phần còn lại.
+The best format is the one that improves the existing bottleneck without creating higher operational costs elsewhere.
 
-## 5. Kích thước cần đo ở những lớp nào?
+## 5. At Which Layers Should Size Be Measured?
 
-Nên ghi rõ mỗi con số đo đại diện cho lớp dữ liệu nào:
+State clearly which data layer each measurement represents:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Serialized bytes | Số byte sau khi mapper serialize, trước compression |
-| Compressed bytes | Số byte sau gzip, Brotli hoặc codec đang dùng |
-| Framed bytes | Số byte sau khi thêm message header, length prefix hoặc envelope |
-| Wire bytes | Số byte thực tế truyền trên giao thức, có thể gồm framing và protocol overhead |
-| Stored bytes | Số byte lưu trong broker, file hoặc object storage sau các lớp mã hóa/nén |
+| Serialized bytes | Byte count after mapper serialization, before compression |
+| Compressed bytes | Byte count after gzip, Brotli, or the codec in use |
+| Framed bytes | Byte count after adding message headers, length prefixes, or envelopes |
+| Wire bytes | Actual bytes transmitted on the protocol, potentially including framing and protocol overhead |
+| Stored bytes | Bytes stored in a broker, file, or object storage after encoding/compression layers |
 
-Một hệ thống có thể dùng CBOR nhưng vẫn bọc payload trong JSON envelope hoặc Base64. Khi đó, kích thước thực tế có thể khác xa số byte CBOR ban đầu.
+A system might use CBOR yet wrap the payload in a JSON envelope or Base64. In that case, actual size can differ substantially from the initial CBOR byte count.
 
-Base64 mã hóa binary thành text để đi qua một kênh chỉ chấp nhận text. Nó làm dữ liệu dài thêm khoảng một phần ba trước các overhead khác. Nếu transport đã hỗ trợ byte payload, không nên Base64 chỉ để giữ định dạng text nếu không có yêu cầu tương thích cụ thể.
+Base64 encodes binary into text to traverse a text-only channel. It expands data by roughly one-third before other overhead. If the transport already supports binary byte payloads, avoid Base64 just to keep a text format unless there is a specific compatibility requirement.
 
-Khi báo cáo kích thước, hãy nêu rõ có tính header, envelope, compression, encryption và Base64 hay không.
+When reporting sizes, state explicitly whether headers, envelopes, compression, encryption, and Base64 are included.
 
-## 6. Tốc độ không chỉ là throughput
+## 6. Speed Is Not Just Throughput
 
-Một benchmark chỉ báo số message/giây có thể che giấu latency ở đuôi hoặc chi phí tài nguyên.
+A benchmark reporting only messages/second can hide tail latency or resource cost.
 
-Nên đo:
+Measure:
 
-- **Throughput:** số message hoặc byte xử lý trong một đơn vị thời gian.
-- **Latency:** thời gian xử lý một message; xem p50, p95, p99.
-- **CPU/op:** lượng CPU tiêu thụ cho mỗi lần serialize/deserialize.
-- **Allocation/op:** số byte hoặc object được cấp phát mỗi operation.
-- **GC:** tần suất và thời gian pause.
-- **Peak memory:** bộ nhớ đỉnh khi xử lý batch hoặc message lớn.
-- **Error rate:** tỷ lệ payload không thể đọc hoặc chuyển đổi sai.
+- **Throughput:** messages or bytes processed per unit of time.
+- **Latency:** time to process a single message; inspect p50, p95, p99.
+- **CPU/op:** CPU consumed per serialize/deserialize call.
+- **Allocation/op:** bytes or objects allocated per operation.
+- **GC:** pause frequency and duration.
+- **Peak memory:** peak memory when processing batches or large messages.
+- **Error rate:** rate of unreadable or misconverted payloads.
 
-Một định dạng có throughput cao hơn nhưng p99 latency xấu hơn có thể không phù hợp với API tương tác. Một định dạng có payload nhỏ hơn nhưng allocation lớn hơn có thể làm GC tăng khi lưu lượng cao.
+A format with higher throughput but worse p99 latency may not fit interactive APIs. A format with smaller payloads but higher allocations can increase GC under high traffic.
 
-Đặc biệt với message lớn, hãy đo peak memory và khả năng streaming. Một cách benchmark chỉ serialize toàn bộ object thành byte[] có thể không phản ánh pipeline streaming thực tế.
+Especially for large messages, measure peak memory and streaming capability. A benchmark that only serializes whole objects into `byte[]` may not reflect real streaming pipelines.
 
-## 7. Cấu hình Jackson cho JSON, Smile và CBOR
+## 7. Configuring Jackson for JSON, Smile, and CBOR
 
-Jackson dùng các factory khác nhau để chọn định dạng. Databind vẫn có thể làm việc với cùng DTO:
+Jackson uses different factories to select formats. Databind can still work with the same DTOs:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -159,7 +159,7 @@ ObjectMapper smileMapper = new ObjectMapper(new SmileFactory());
 ObjectMapper cborMapper = new ObjectMapper(new CBORFactory());
 ~~~
 
-Dependency Maven tương ứng:
+Corresponding Maven dependencies:
 
 ~~~xml
 <dependencies>
@@ -178,9 +178,9 @@ Dependency Maven tương ứng:
 </dependencies>
 ~~~
 
-Nên dùng Jackson BOM hoặc dependency management của framework để căn chỉnh phiên bản Core, Databind và các dataformat module.
+Use the Jackson BOM or your framework's dependency management to align versions across Core, Databind, and dataformat modules.
 
-Ví dụ serialize cùng một object:
+Example serializing the same object:
 
 ~~~java
 byte[] json = jsonMapper.writeValueAsBytes(event);
@@ -192,11 +192,11 @@ System.out.println("Smile bytes: " + smile.length);
 System.out.println("CBOR bytes: " + cbor.length);
 ~~~
 
-Đây là cách đo kích thước serialized payload trong bộ nhớ. Nó chưa đo compression, framing, network hoặc storage.
+This measures serialized payload size in memory. It does not yet measure compression, framing, network, or storage.
 
-## 8. Dùng cùng một dữ liệu và cùng một hợp đồng
+## 8. Use the Same Data and the Same Contract
 
-So sánh công bằng phải bảo đảm các mapper tạo ra cùng ý nghĩa dữ liệu:
+A fair comparison must ensure the mappers produce the same data meaning:
 
 ~~~java
 public class Event {
@@ -211,22 +211,22 @@ public class Event {
 }
 ~~~
 
-Nếu một mapper có JavaTimeModule còn mapper khác không có, kết quả có thể khác về khả năng đọc hoặc định dạng timestamp. Nếu một mapper bật inclusion khác, payload có thể nhỏ hơn chỉ vì bỏ null field.
+If one mapper has `JavaTimeModule` while another does not, results can differ in readability or timestamp format. If one mapper enables different inclusion settings, payloads can be smaller simply by omitting null fields.
 
-Trước khi so sánh, thống nhất:
+Before comparing, align:
 
-- Cùng DTO và cùng object graph.
-- Cùng serializer/deserializer tùy chỉnh.
-- Cùng null inclusion và default values.
-- Cùng cách biểu diễn ngày giờ, decimal, enum và binary data.
-- Cùng quy tắc property naming.
-- Cùng mức validation và type metadata.
+- Same DTOs and same object graphs.
+- Same custom serializers/deserializers.
+- Same null inclusion and default values.
+- Same representation of dates/times, decimals, enums, and binary data.
+- Same property naming rules.
+- Same validation level and type metadata.
 
-Đừng để một mapper phát timestamp dạng number, mapper khác phát chuỗi ISO-8601 rồi kết luận chênh lệch kích thước chỉ do định dạng.
+Do not let one mapper emit timestamps as numbers while another emits ISO-8601 strings and then conclude the size difference is solely due to the format.
 
-## 9. Benchmark kích thước và round-trip cơ bản
+## 9. Basic Size and Round-Trip Benchmark
 
-Ví dụ đo kích thước và xác nhận deserialize:
+Example measuring size and verifying deserialization:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -259,23 +259,23 @@ public class FormatSizeExample {
 }
 ~~~
 
-Đoạn mã trên chỉ kiểm tra kích thước và số lượng phần tử. Production benchmark cần xác nhận giá trị từng field hoặc so sánh domain object sau round-trip, vì hai payload có cùng số lượng record vẫn có thể mất dữ liệu.
+The snippet above only checks size and element count. Production benchmarks must verify field values or compare domain objects after round-trips, because two payloads with the same record count can still drop data.
 
-Không nên đo thời gian bằng một vòng lặp đơn giản duy nhất rồi coi đó là benchmark đáng tin cậy. JVM cần warmup; JIT compilation, class loading và GC có thể làm kết quả đầu tiên khác xa trạng thái ổn định.
+Do not measure time with a single simple loop and treat it as a reliable benchmark. The JVM needs warmup; JIT compilation, class loading, and GC can make initial results far different from steady state.
 
-## 10. Dùng JMH để đo hiệu năng
+## 10. Using JMH to Measure Performance
 
-JMH (Java Microbenchmark Harness) phù hợp để đo các thao tác nhỏ như serialize và deserialize. Một benchmark nên:
+JMH (Java Microbenchmark Harness) is suited for measuring small operations like serialization and deserialization. A benchmark should:
 
-- Tạo mapper một lần trong setup, không tạo mapper trong mỗi operation.
-- Chuẩn bị payload trước benchmark.
-- Tách benchmark serialize và deserialize.
-- Có warmup và nhiều measurement iteration.
-- Dùng nhiều fork để giảm ảnh hưởng trạng thái JVM.
-- Tránh dead-code elimination bằng cách trả về kết quả hoặc dùng Blackhole.
-- Đo allocation nếu cần bằng profiler của JMH.
+- Create the mapper once in setup, not inside every operation.
+- Prepare payloads before the benchmark.
+- Separate serialize and deserialize benchmarks.
+- Include warmup and multiple measurement iterations.
+- Use multiple forks to reduce JVM state bias.
+- Avoid dead-code elimination by returning results or using `Blackhole`.
+- Measure allocations if needed using JMH profilers.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~java
 import org.openjdk.jmh.annotations.*;
@@ -320,40 +320,40 @@ public class SerializationBenchmark {
 }
 ~~~
 
-Đây là khung benchmark; createMapper và createRepresentativeEvent phải được cung cấp cho từng định dạng. Tốt hơn nên có một benchmark state hoặc class riêng cho JSON, Smile và CBOR, giữ các thiết lập khác giống nhau.
+This is a benchmark skeleton; `createMapper` and `createRepresentativeEvent` must be provided per format. It is better to have a dedicated benchmark state or class for JSON, Smile, and CBOR, keeping other settings identical.
 
-Đo thêm allocation:
+Measuring allocations as well:
 
 ~~~text
 java -jar benchmarks.jar SerializationBenchmark -prof gc
 ~~~
 
-Profiler GC của JMH có thể cung cấp thông tin allocation và GC liên quan. Khi diễn giải kết quả, ghi lại phiên bản JDK, Jackson, CPU, heap, GC, flags và cấu hình benchmark.
+JMH's GC profiler provides relevant allocation and GC metrics. When interpreting results, record JDK version, Jackson version, CPU, heap, GC, flags, and benchmark settings.
 
-## 11. Thiết kế workload đại diện
+## 11. Designing Representative Workloads
 
-Một payload duy nhất không đại diện cho toàn hệ thống. Nên tạo nhiều nhóm:
+A single payload does not represent the entire system. Create multiple groups:
 
-| Workload | Đặc điểm | Điều muốn tìm hiểu |
+| Workload | Characteristics | What to learn |
 |---|---|---|
-| Small command | Ít field, message nhỏ | Header/overhead có chiếm tỷ trọng lớn không? |
-| Repeated records | Nhiều object cùng schema | Tên field lặp lại được mã hóa hiệu quả đến đâu? |
-| Text-heavy | String dài, nội dung tự do | Text encoding và compression ảnh hưởng thế nào? |
-| Numeric-heavy | Nhiều integer/decimal | Binary number encoding có lợi ích gì? |
-| Nested objects | Nhiều cấp object/array | Parser và mapper xử lý nesting ra sao? |
-| Large arrays | Hàng nghìn hoặc hàng triệu phần tử | Throughput, memory và streaming |
-| Sparse records | Nhiều null/field thiếu | Inclusion và metadata ảnh hưởng kích thước thế nào? |
-| Binary values | Byte array hoặc dữ liệu ảnh nhỏ | Native byte string và Base64 khác nhau ra sao? |
+| Small command | Few fields, small messages | Do headers/overhead make up a large share? |
+| Repeated records | Many objects with the same schema | How efficiently are repeated field names encoded? |
+| Text-heavy | Long strings, free-form content | How do text encoding and compression affect results? |
+| Numeric-heavy | Many integers/decimals | What benefit does binary number encoding bring? |
+| Nested objects | Many levels of objects/arrays | How do parser and mapper handle nesting? |
+| Large arrays | Thousands or millions of elements | Throughput, memory, and streaming |
+| Sparse records | Many nulls/missing fields | How do inclusion and metadata affect size? |
+| Binary values | Byte arrays or small image data | How do native byte strings and Base64 differ? |
 
-Payload nên lấy từ dữ liệu production đã được làm sạch hoặc được tạo theo phân bố thực tế. Nếu tự tạo dữ liệu, cần mô phỏng đúng độ dài string, tỷ lệ null, số field và mức lặp giá trị.
+Payloads should come from sanitized production data or be generated following realistic distributions. If generating data, faithfully model string lengths, null rates, field counts, and value repetition.
 
-Không dùng dữ liệu thật chứa thông tin cá nhân hoặc bí mật trong benchmark chia sẻ. Dùng fixture đã ẩn danh hoặc dữ liệu tổng hợp.
+Do not use real data containing personal information or secrets in shared benchmarks. Use anonymized fixtures or synthetic data.
 
-## 12. So sánh khi có compression
+## 12. Comparing with Compression
 
-JSON thường nén tốt vì tên field, dấu ngoặc và các chuỗi lặp lại có pattern. Smile/CBOR đã mã hóa cấu trúc nhị phân, nhưng vẫn có thể nén thêm tùy payload.
+JSON generally compresses well because field names, braces, and repeated strings have patterns. Smile/CBOR already encode binary structures, yet can still be compressed further depending on the payload.
 
-Một phép đo cơ bản:
+A basic measurement:
 
 ~~~java
 static byte[] gzip(byte[] input) throws IOException {
@@ -365,7 +365,7 @@ static byte[] gzip(byte[] input) throws IOException {
 }
 ~~~
 
-Đo:
+Measuring:
 
 ~~~java
 byte[] raw = mapper.writeValueAsBytes(events);
@@ -378,51 +378,51 @@ System.out.printf(
 );
 ~~~
 
-Hãy chạy cùng thuật toán và mức nén cho từng định dạng. Cũng cần đo thời gian và CPU của compression/decompression; không chỉ so sánh compressed size.
+Run the same algorithm and compression level for each format. Also measure compression/decompression time and CPU; do not compare compressed size alone.
 
-Nếu transport đã tự nén, đừng nén lần hai mà không có lý do. Nén lặp có thể tiêu thụ CPU nhưng chỉ giảm rất ít kích thước.
+If the transport already compresses automatically, do not compress a second time without reason. Double compression can burn CPU while reducing size very little.
 
-Với payload nhỏ, gzip header có thể lớn hơn phần tiết kiệm. Một số hệ thống chỉ nén khi payload vượt ngưỡng kích thước.
+For small payloads, gzip headers can outweigh the savings. Some systems only compress when payloads exceed a size threshold.
 
-## 13. Đo end-to-end thay vì chỉ mapper
+## 13. Measuring End-to-End Instead of Only the Mapper
 
-Microbenchmark trả lời câu hỏi serializer nào nhanh hơn trong một JVM. Nó không trả lời trực tiếp hệ thống nào phục vụ request nhanh hơn.
+Microbenchmarks answer which serializer is faster inside a single JVM. They do not directly answer which system serves requests faster.
 
-Một benchmark end-to-end nên bao gồm:
+An end-to-end benchmark should include:
 
-1. Tạo hoặc lấy object từ nguồn.
-2. Serialize.
-3. Compression nếu production dùng.
-4. Framing và network/broker nếu cần.
+1. Creating or fetching objects from the source.
+2. Serializing.
+3. Compression if used in production.
+4. Framing and network/broker if needed.
 5. Decompression.
-6. Deserialize.
-7. Validation và xử lý downstream đại diện.
+6. Deserializing.
+7. Validation and representative downstream processing.
 
-Nếu mục tiêu là giảm chi phí mạng, cần chạy qua môi trường có băng thông và latency tương tự production. Nếu mục tiêu là giảm CPU, cần đo CPU trên mỗi message ở mức concurrency dự kiến.
+If the goal is reducing network cost, run over an environment with production-like bandwidth and latency. If the goal is reducing CPU, measure CPU per message at expected concurrency.
 
-Ghi riêng thời gian từng giai đoạn để biết binary cải thiện ở đâu. Nếu serialize nhanh hơn nhưng downstream vẫn bị giới hạn bởi database, thay đổi định dạng có thể không làm tăng throughput toàn hệ thống.
+Record durations per stage separately to see where binary helps. If serialization gets faster while downstream remains database-bound, changing formats may not increase overall system throughput.
 
-## 14. Khả năng quan sát: JSON có lợi thế gì?
+## 14. Observability: What Advantages Does JSON Have?
 
-JSON có thể đọc trực tiếp bằng mắt và bằng hầu hết công cụ:
+JSON can be read directly by humans and by most tools:
 
-- Log viewer.
-- Terminal.
-- HTTP client.
-- Message broker UI.
-- Công cụ diff.
-- Công cụ jq hoặc JSONPath.
-- Dashboard và hệ thống tracing.
+- Log viewers.
+- Terminals.
+- HTTP clients.
+- Message broker UIs.
+- Diff tools.
+- `jq` or JSONPath tools.
+- Dashboards and tracing systems.
 
-Khi có lỗi, kỹ sư có thể mở payload, tìm field và so sánh hai message mà không cần decoder chuyên dụng.
+When errors happen, engineers can open a payload, locate fields, and compare two messages without a specialized decoder.
 
-Binary payload thường hiển thị dưới dạng byte không đọc được hoặc ký tự lỗi. Nếu chỉ ghi raw bytes vào log, log có thể vô ích, phình lớn hoặc làm hỏng encoding. Nếu Base64 toàn bộ payload, log trở nên dài hơn và vẫn cần decode để hiểu.
+Binary payloads usually render as unreadable bytes or garbled characters. Logging raw bytes can make logs useless, bloated, or break encoding. Base64-encoding entire payloads makes logs larger and still requires decoding to understand.
 
-Khả năng quan sát là một chi phí thật của binary. Trước khi chọn, cần xác định ai sẽ debug, họ dùng công cụ nào và có decoder sẵn hay không.
+Observability is a real cost of binary formats. Before choosing, determine who will debug, which tools they use, and whether decoders are readily available.
 
-## 15. Thiết kế observability cho binary payload
+## 15. Designing Observability for Binary Payloads
 
-Không cần ghi toàn bộ payload vào log để vận hành tốt. Có thể ghi metadata có cấu trúc:
+You do not need to log entire payloads to operate well. You can log structured metadata:
 
 ~~~json
 {
@@ -437,42 +437,42 @@ Không cần ghi toàn bộ payload vào log để vận hành tốt. Có thể 
 }
 ~~~
 
-Các trường hữu ích:
+Useful fields:
 
-- Message ID hoặc correlation ID.
-- Định dạng payload: json, smile hoặc cbor.
+- Message ID or correlation ID.
+- Payload format: `json`, `smile`, or `cbor`.
 - Schema version.
-- Byte count trước và sau nén.
-- Record count hoặc loại message.
-- Thời gian serialize/deserialize.
-- Kết quả xử lý và error code.
+- Byte counts before and after compression.
+- Record count or message type.
+- Serialization/deserialization duration.
+- Processing outcome and error code.
 - Producer/consumer version.
 
-Tránh ghi raw payload, token, password, thông tin cá nhân hoặc dữ liệu nghiệp vụ nhạy cảm. Nếu cần lưu payload phục vụ điều tra, dùng kho có quyền truy cập, encryption, retention và audit phù hợp.
+Avoid logging raw payloads, tokens, passwords, personal information, or sensitive business data. If payloads must be stored for investigation, use storage with proper access controls, encryption, retention, and auditing.
 
-Metrics nên tổng hợp theo format và loại message. Không đưa message ID duy nhất vào label metric có cardinality cao; để ID trong log hoặc trace.
+Metrics should be aggregated by format and message type. Do not put unique message IDs into high-cardinality metric labels; keep IDs in logs or traces.
 
-## 16. Decoder và công cụ chẩn đoán
+## 16. Decoders and Diagnostic Tools
 
-Khi dùng binary, đội vận hành cần một cách chuyển payload về dạng dễ đọc. Có thể xây dựng công cụ nội bộ:
+When using binary, operations teams need a way to turn payloads into readable form. You can build an internal tool:
 
 ~~~text
 binary payload
       |
       v
-Chọn format từ metadata
+Select format from metadata
       |
       v
 SmileFactory / CBORFactory
       |
       v
-Đọc thành JsonNode
+Read into JsonNode
       |
       v
 Pretty-print JSON
 ~~~
 
-Ví dụ decode CBOR:
+Example decoding CBOR:
 
 ~~~java
 ObjectMapper cborMapper = new ObjectMapper(new CBORFactory());
@@ -484,7 +484,7 @@ String readable = jsonMapper
         .writeValueAsString(tree);
 ~~~
 
-Đối với Smile:
+For Smile:
 
 ~~~java
 ObjectMapper smileMapper = new ObjectMapper(new SmileFactory());
@@ -495,180 +495,180 @@ String readable = new ObjectMapper()
         .writeValueAsString(tree);
 ~~~
 
-Decoder cần biết đúng định dạng và phiên bản/schema. Không nên thử parse một payload bằng mọi factory cho đến khi một parser tình cờ không ném lỗi; dữ liệu có thể bị diễn giải sai. Hãy lưu format identifier cùng message hoặc xác định format bằng content type đáng tin cậy.
+Decoders must know the exact format and version/schema. Do not try parsing a payload with every factory until one happens not to throw an error; data can be misinterpreted. Store format identifiers alongside messages or identify formats via trustworthy content types.
 
-Nếu dữ liệu dùng custom serializer, polymorphic type ID hoặc schema ngoài JSON data model, JsonNode có thể không thể hiện đầy đủ semantics. Decoder nên có phiên bản ứng dụng và module tương thích với producer.
+If data uses custom serializers, polymorphic type IDs, or schemas outside the JSON data model, `JsonNode` may not capture full semantics. The decoder should run compatible application versions and modules matching the producer.
 
-## 17. Content type và framing khi trao đổi binary
+## 17. Content Type and Framing When Exchanging Binary
 
-Khi gửi qua HTTP, broker hoặc file, consumer cần biết payload dùng định dạng nào. Không nên đoán từ byte đầu tiên nếu protocol không quy định cách nhận diện.
+When sending over HTTP, brokers, or files, consumers must know which format the payload uses. Do not guess from the first byte if the protocol does not define an identification scheme.
 
-Có thể dùng content type hoặc envelope metadata để phân biệt:
+Content types or envelope metadata can distinguish formats:
 
-- application/json
-- application/cbor
-- Smile media type theo quy ước của hệ thống, thường gặp là application/x-jackson-smile
+- `application/json`
+- `application/cbor`
+- Smile media type per system convention, commonly `application/x-jackson-smile`
 
-Hãy xác nhận media type được các bên thống nhất và tài liệu hóa. Với message broker, có thể dùng message header như contentType, schemaVersion và encoding.
+Confirm that media types are agreed upon and documented by all sides. With message brokers, message headers such as `contentType`, `schemaVersion`, and `encoding` can be used.
 
-Binary stream cũng cần framing để biết ranh giới message:
+Binary streams also need framing to determine message boundaries:
 
-- Một HTTP request body thường cung cấp ranh giới message.
-- Broker thường có ranh giới từng message.
-- File có thể chứa một document hoặc nhiều document nối tiếp theo protocol.
-- TCP stream không tự bảo đảm mỗi lần read tương ứng một message.
+- An HTTP request body usually provides message boundaries.
+- Brokers usually provide per-message boundaries.
+- Files can hold one document or multiple consecutive documents per protocol.
+- TCP streams do not guarantee each `read` corresponds to one message.
 
-Nếu nhiều payload được nối vào cùng một stream, cần length prefix hoặc framing protocol rõ ràng. Không nên dựa vào một lần đọc socket để thu đủ toàn bộ message.
+If multiple payloads are concatenated on a single stream, an explicit length prefix or framing protocol is needed. Do not rely on a single socket read to collect a full message.
 
-## 18. Khả năng tương thích và schema evolution
+## 18. Compatibility and Schema Evolution
 
-Smile và CBOR thường giữ mô hình dữ liệu kiểu JSON: object/map, array, string, number, boolean và null. Chúng không tự giải quyết mọi vấn đề schema evolution.
+Smile and CBOR generally retain the JSON-like data model: objects/maps, arrays, strings, numbers, booleans, and null. They do not automatically solve all schema evolution issues.
 
-Nếu producer đổi tên property, đổi kiểu hoặc bỏ field, consumer vẫn chịu các quy tắc tương thích của Jackson:
+If a producer renames a property, changes a type, or removes a field, consumers are still subject to Jackson's compatibility rules:
 
-- Unknown properties có thể bị bỏ qua hoặc gây lỗi tùy cấu hình.
-- Field mới có thể cần default khi đọc payload cũ.
-- Alias có thể giúp nhận tên cũ trong giai đoạn migration.
-- Enum mới có thể làm consumer cũ thất bại.
-- Polymorphic type ID phải được consumer nhận diện.
+- Unknown properties may be ignored or cause errors depending on configuration.
+- New fields may need defaults when reading old payloads.
+- Aliases can help accept old names during migration.
+- New enums can cause older consumers to fail.
+- Polymorphic type IDs must be recognized by consumers.
 
-Binary không có nghĩa payload tự mang schema đầy đủ. Smile và CBOR có thể tự mô tả cấu trúc token, nhưng không tự biết rằng quantity phải lớn hơn 0 hoặc enum PAID mang ý nghĩa gì.
+Binary does not mean payloads carry a complete self-contained schema. Smile and CBOR can self-describe token structures, yet cannot know on their own that `quantity` must exceed `0` or what enum `PAID` means.
 
-Nếu cần schema registry, numeric field ID, contract compatibility được quản lý tập trung hoặc code generation đa ngôn ngữ, cần đánh giá các định dạng schema-based như Avro hoặc Protocol Buffers riêng. Chúng có mô hình và tradeoff khác với Smile/CBOR; không nên coi chúng chỉ là một cấu hình khác của Jackson.
+If you need a schema registry, stable numeric field IDs, centrally governed contract compatibility, or polyglot code generation, evaluate schema-based formats like Avro or Protocol Buffers separately. They have different models and trade-offs from Smile/CBOR; do not treat them as merely another Jackson configuration.
 
-## 19. Bảo mật và giới hạn parser
+## 19. Security and Parser Limits
 
-Binary không làm dữ liệu đáng tin cậy hơn. Payload vẫn có thể chứa:
+Binary does not make data more trustworthy. Payloads can still contain:
 
-- Cấu trúc lồng nhau quá sâu.
-- Array hoặc map rất lớn.
-- String/byte string quá dài.
-- Giá trị số ngoài miền ứng dụng.
-- Type metadata không được phép.
-- Nội dung gây tiêu thụ CPU hoặc memory quá mức.
+- Excessively deep nesting.
+- Huge arrays or maps.
+- Excessively long strings/byte strings.
+- Numeric values outside application ranges.
+- Disallowed type metadata.
+- Content causing excessive CPU or memory consumption.
 
-Nên:
+You should:
 
-- Giới hạn kích thước request/message trước khi parse.
-- Cấu hình StreamReadConstraints phù hợp với phiên bản Jackson.
-- Giới hạn số record và độ sâu nghiệp vụ.
-- Chỉ bật polymorphic typing với validator/allowlist phù hợp.
-- Kiểm tra kiểu, miền giá trị và authorization sau deserialize.
-- Không ghi payload nhạy cảm vào log.
-- Cập nhật Jackson và dataformat module theo chính sách dependency của dự án.
+- Limit request/message size before parsing.
+- Configure `StreamReadConstraints` appropriate to your Jackson version.
+- Limit record counts and business depth.
+- Enable polymorphic typing only with proper validators/allowlists.
+- Validate types, value ranges, and authorization after deserializing.
+- Never log sensitive payloads.
+- Update Jackson and dataformat modules according to your project's dependency policy.
 
-Khi lưu payload binary, cần bảo vệ tính toàn vẹn và nguồn gốc message bằng cơ chế phù hợp của hệ thống, chẳng hạn TLS, message authentication hoặc chữ ký trên một representation được canonicalize rõ. Không ký byte stream theo cách mà hai serializer có thể tạo byte khác nhau cho cùng dữ liệu nếu giao thức chưa quy định canonical encoding.
+When storing binary payloads, protect integrity and message provenance using system-appropriate mechanisms, such as TLS, message authentication, or signatures over an explicitly canonicalized representation. Do not sign a byte stream in a way where two serializers could emit different bytes for the same data unless the protocol defines canonical encoding.
 
-## 20. Những yếu tố làm benchmark sai lệch
+## 20. Factors That Skew Benchmarks
 
-Một số lỗi thường gặp:
+Common mistakes:
 
-### Tạo ObjectMapper trong mỗi lần đo
+### Creating ObjectMapper Inside Every Measurement
 
-Chi phí khởi tạo mapper và cache serializer bị trộn với chi phí serialize. Trong ứng dụng, mapper thường được tái sử dụng. Hãy tạo mapper trong setup.
+Mapper initialization and serializer caching costs get mixed into serialization cost. In applications, mappers are typically reused. Create the mapper in setup.
 
-### Chỉ đo một payload
+### Measuring Only One Payload
 
-Một object nhỏ không đại diện cho batch lớn hoặc dữ liệu nhiều string. Dùng nhiều workload.
+A small object does not represent large batches or string-heavy data. Use multiple workloads.
 
-### So sánh mapper có cấu hình khác nhau
+### Comparing Mappers with Different Configurations
 
-Null inclusion, date format, custom serializer và module khác nhau có thể làm thay đổi kích thước hoặc tốc độ.
+Differences in null inclusion, date formats, custom serializers, and modules can change size or speed.
 
-### Không warmup JVM
+### Skipping JVM Warmup
 
-JIT compilation và class loading làm số đo ban đầu thiếu ổn định. Dùng JMH warmup và nhiều fork.
+JIT compilation and class loading make initial measurements unstable. Use JMH warmup and multiple forks.
 
-### Chỉ đo raw bytes
+### Measuring Only Raw Bytes
 
-Production có thể nén, Base64, framing hoặc mã hóa. Đo thêm compressed/wire size.
+Production may use compression, Base64, framing, or encryption. Measure compressed/wire sizes as well.
 
-### Bỏ qua allocation và GC
+### Ignoring Allocations and GC
 
-Throughput cao trong benchmark ngắn có thể đi kèm allocation lớn và GC pause khi chạy lâu.
+High throughput in short benchmarks can come with heavy allocations and GC pauses in long runs.
 
-### Đo serialize nhưng bỏ qua deserialize
+### Measuring Serialization While Skipping Deserialization
 
-Producer và consumer đều trả chi phí. Một format có serialize nhanh nhưng deserialize chậm có thể không phù hợp.
+Both producer and consumer pay costs. A format with fast serialization yet slow deserialization may be unsuitable.
 
-### Dùng dữ liệu quá sạch
+### Using Overly Clean Data
 
-Production có null, string dài, Unicode, field thiếu, array rỗng và giá trị biên. Fixture phải phản ánh các trường hợp đó.
+Production has nulls, long strings, Unicode, missing fields, empty arrays, and boundary values. Fixtures must reflect those cases.
 
-### Không xác nhận round-trip
+### Skipping Round-Trip Verification
 
-Payload nhỏ hoặc nhanh không có ích nếu dữ liệu thay đổi hoặc mất field.
+A small or fast payload is useless if data changes or drops fields.
 
-## 21. Ví dụ bảng kết quả benchmark
+## 21. Example Benchmark Results Table
 
-Không nên điền số giả định vào báo cáo. Hãy đo và điền các giá trị từ môi trường mục tiêu:
+Do not enter fabricated numbers into reports. Measure and record values from the target environment:
 
-| Định dạng | Raw bytes/message | Compressed bytes/message | Serialize µs | Deserialize µs | Allocation bytes/op | p99 end-to-end |
+| Format | Raw bytes/message | Compressed bytes/message | Serialize µs | Deserialize µs | Allocation bytes/op | p99 end-to-end |
 |---|---:|---:|---:|---:|---:|---:|
-| JSON | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| Smile | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| CBOR | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
+| JSON | Measure actual | Measure actual | Measure actual | Measure actual | Measure actual | Measure actual |
+| Smile | Measure actual | Measure actual | Measure actual | Measure actual | Measure actual | Measure actual |
+| CBOR | Measure actual | Measure actual | Measure actual | Measure actual | Measure actual | Measure actual |
 
-Có thể bổ sung các cột:
+Additional columns can include:
 
-- CPU utilization ở concurrency mục tiêu.
-- GC pause và allocation rate.
+- CPU utilization at target concurrency.
+- GC pauses and allocation rate.
 - Error rate.
-- Throughput messages/second.
-- Peak heap với batch lớn.
-- Thời gian điều tra payload trong một bài tập vận hành.
+- Throughput in messages/second.
+- Peak heap on large batches.
+- Time to inspect payloads during an operational drill.
 
-Ghi rõ dataset, số lần chạy, JDK, Jackson version, phần cứng, compression level và cấu hình mapper. Nếu không có thông tin này, người khác khó tái lập hoặc diễn giải kết quả.
+Record dataset, run count, JDK, Jackson version, hardware, compression level, and mapper configuration. Without this context, others cannot reproduce or interpret results.
 
-## 22. Đưa binary vào production theo từng bước
+## 22. Rolling Out Binary to Production Step by Step
 
-Không nhất thiết phải chuyển toàn bộ hệ thống cùng lúc. Một lộ trình có kiểm soát:
+You do not need to switch the entire system at once. A controlled rollout path:
 
-1. Chọn một luồng message có workload đại diện.
-2. Thêm hỗ trợ format ở producer và consumer.
-3. Công bố content type/schema version rõ ràng.
-4. Giữ JSON fallback nếu consumer hoặc công cụ vận hành chưa hỗ trợ binary.
-5. Chạy shadow/canary để so sánh byte size, latency, CPU và lỗi.
-6. Kiểm tra decoder, log metadata và quy trình hỗ trợ sự cố.
-7. Chỉ tăng tỷ lệ traffic khi round-trip và contract tests đạt.
-8. Theo dõi chi phí hạ tầng và khả năng debug sau khi rollout.
-9. Có đường rollback về JSON hoặc phiên bản trước.
+1. Pick one message stream with a representative workload.
+2. Add format support in producer and consumer.
+3. Publish explicit content type/schema versions.
+4. Keep JSON fallback while consumers or operational tools lack binary support.
+5. Run shadow/canary traffic to compare byte size, latency, CPU, and errors.
+6. Verify decoders, metadata logging, and incident response procedures.
+7. Increase traffic share only after round-trip and contract tests pass.
+8. Monitor infrastructure cost and debuggability after rollout.
+9. Maintain a rollback path to JSON or the previous version.
 
-Nếu producer và consumer được nâng cấp độc lập, không đổi format mặc định khi còn consumer cũ chưa hiểu content type mới. Dùng content negotiation hoặc versioned topic/endpoint nếu cần chuyển đổi dần.
+If producer and consumer upgrade independently, do not change the default format while old consumers still do not understand the new content type. Use content negotiation or versioned topics/endpoints when a gradual transition is needed.
 
-## 23. Khi nào nên chọn JSON, Smile hay CBOR?
+## 23. When Should You Choose JSON, Smile, or CBOR?
 
-| Điều kiện | Lựa chọn thường hợp lý |
+| Condition | Usually sensible choice |
 |---|---|
-| API công khai, client đa dạng, cần debug trực tiếp | JSON |
-| Các dịch vụ Java dùng Jackson, lưu lượng lớn và muốn giảm payload | Đánh giá Smile |
-| Cần định dạng nhị phân có chuẩn độc lập, consumer nhiều ngôn ngữ | Đánh giá CBOR |
-| Payload đã gzip tốt và network không phải bottleneck | Giữ JSON có thể hợp lý |
-| Message rất nhỏ | Đo overhead trước khi chọn binary |
-| Công cụ vận hành không có decoder | JSON dễ quan sát hơn; cần xây decoder trước khi chuyển |
-| Cần schema registry và field ID ổn định | Đánh giá Avro/Protobuf riêng |
-| Dữ liệu cần được con người sửa trực tiếp | JSON hoặc YAML thường thuận tiện hơn |
+| Public APIs, diverse clients, direct debugging needed | JSON |
+| Java services using Jackson, high volume, wanting smaller payloads | Evaluate Smile |
+| Need binary format with independent standard, polyglot consumers | Evaluate CBOR |
+| Payloads already gzip well and network is not the bottleneck | Keeping JSON may make sense |
+| Very small messages | Measure overhead before choosing binary |
+| Operations tooling lacks a decoder | JSON is easier to observe; build decoder before switching |
+| Need schema registry and stable field IDs | Evaluate Avro/Protobuf separately |
+| Data needs direct human editing | JSON or YAML is usually more convenient |
 
-Đây là hướng lựa chọn ban đầu, không phải kết luận thay cho benchmark. Cần đo trên workload và hạ tầng thật.
+This is initial guidance, not a conclusion replacing benchmarks. Measure on your real workload and infrastructure.
 
-## 24. Checklist đánh giá trước khi quyết định
+## 24. Pre-Decision Evaluation Checklist
 
-Trước khi chuyển định dạng, hãy xác nhận:
+Before switching formats, confirm:
 
-- [ ] Đã chọn các workload đại diện cho message nhỏ, lớn, lặp field, text-heavy và nested.
-- [ ] Đã so sánh raw size và compressed size.
-- [ ] Đã đo serialize, deserialize và round-trip.
-- [ ] Đã đo throughput, p50/p95/p99 latency, allocation và GC.
-- [ ] Mapper và module có phiên bản/cấu hình tương đương.
-- [ ] Round-trip giữ nguyên giá trị nghiệp vụ.
-- [ ] Content type và framing được tài liệu hóa.
-- [ ] Consumer ở mọi ngôn ngữ có thư viện tương thích.
-- [ ] Có decoder và quy trình điều tra binary payload.
-- [ ] Log chỉ chứa metadata cần thiết, không làm lộ dữ liệu nhạy cảm.
-- [ ] Có schema evolution policy và test fixture nhiều phiên bản.
-- [ ] Có giới hạn kích thước, độ sâu và số lượng phần tử.
-- [ ] Có canary, metric theo format và phương án rollback.
+- [ ] Representative workloads chosen covering small messages, large messages, repeated fields, text-heavy, and nested data.
+- [ ] Raw size and compressed size compared.
+- [ ] Serialize, deserialize, and round-trip measured.
+- [ ] Throughput, p50/p95/p99 latency, allocations, and GC measured.
+- [ ] Mappers and modules have equivalent versions/configurations.
+- [ ] Round-trips preserve business values.
+- [ ] Content types and framing documented.
+- [ ] Consumers in all languages have compatible libraries.
+- [ ] Decoders and binary payload investigation procedures exist.
+- [ ] Logs contain only necessary metadata and never leak sensitive data.
+- [ ] Schema evolution policy and multi-version test fixtures exist.
+- [ ] Size, depth, and element count limits are enforced.
+- [ ] Canary, per-format metrics, and rollback plan are in place.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Smile và CBOR có thể giảm kích thước hoặc chi phí parse so với JSON trong một số workload, nhưng binary không mặc nhiên nhỏ hơn hoặc nhanh hơn sau khi tính compression, framing, CPU, allocation và network. Hãy đo raw bytes, compressed bytes, throughput, latency ở đuôi, CPU, memory và GC bằng cùng dữ liệu, cùng cấu hình và benchmark có warmup. JSON có ưu thế rõ rệt về khả năng quan sát; khi dùng binary, cần content type, decoder, log metadata và công cụ điều tra phù hợp. Smile thuận tiện trong hệ sinh thái Jackson; CBOR có chuẩn độc lập và phù hợp với hệ thống đa ngôn ngữ nếu các implementation tương thích. Cả hai vẫn cần schema evolution, validation và giới hạn parser. Chỉ chuyển format khi số đo end-to-end chứng minh lợi ích đủ lớn để bù chi phí tích hợp và vận hành.
+Smile and CBOR can reduce size or parsing overhead compared to JSON in some workloads, but binary is not automatically smaller or faster once compression, framing, CPU, allocation, and network are accounted for. Measure raw bytes, compressed bytes, throughput, tail latency, CPU, memory, and GC using the same data, equivalent configuration, and warmed-up benchmarks. JSON has a clear advantage in observability; when using binary, you need proper content types, decoders, metadata logging, and diagnostic tools. Smile is convenient in the Jackson ecosystem; CBOR has an independent standard and suits polyglot systems if implementations are compatible. Both still require schema evolution, validation, and parser limits. Switch formats only when end-to-end measurements prove the benefit outweighs integration and operational costs.

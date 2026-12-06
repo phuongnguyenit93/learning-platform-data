@@ -1,12 +1,12 @@
-# Truy vấn phức tạp, tài nguyên tìm kiếm và lựa chọn GET hoặc POST
+# Complex Queries, Search Resources, and Choosing GET vs. POST
 
-Một API thương mại điện tử bắt đầu bằng `GET /products?category=keyboard`. Sau vài phiên bản, người dùng cần kết hợp tìm theo tên, nhiều danh mục, khoảng giá, tồn kho, thương hiệu, điều kiện `AND/OR/NOT`, phân trang và sắp xếp theo mức độ liên quan. Nhóm phát triển phân vân: tiếp tục nhét mọi điều kiện vào URL, gửi JSON trong body của `GET`, hay đổi thành `POST /products/search`? Nếu truy vấn mất vài phút, kết quả có còn thuộc response của một request đồng bộ?
+An e-commerce API starts simple with `GET /products?category=keyboard`. A few versions later, users want to combine text search, multiple categories, price ranges, stock availability, brands, nested `AND/OR/NOT` logic, pagination, and relevance sorting. The team debates: keep cramming every condition into the URL, send JSON inside a `GET` body, or switch to `POST /products/search`? And if a query takes minutes, does its result still fit inside one synchronous HTTP response?
 
-Đây là quyết định **thiết kế hợp đồng truy vấn tập hợp**, không đơn thuần là lựa chọn một phương thức HTTP cho tiện lập trình. API cần diễn đạt rõ tài nguyên nào đang được xem, ý nghĩa truy vấn, độ an toàn của thao tác, quy tắc cache, tính ổn định khi phân trang, giới hạn chi phí và quyền xem dữ liệu. Bài thuộc chương **Truy vấn tập hợp** của module **INTEGRATION_API_REST**, gắn với URI/resource, phương thức và mã HTTP, OpenAPI, xác thực, phân quyền, idempotency, kiểm thử Java/Spring.
+This is a **collection query contract design** decision, not merely picking whichever HTTP method feels convenient to code. The API must clarify which resource is being accessed, query semantics, operation safety, cache rules, pagination stability, cost bounds, and read permissions. This lesson belongs to the **Collection Queries** chapter of the **INTEGRATION_API_REST** module, connecting URIs/resources, HTTP methods and status codes, OpenAPI, authentication, authorization, idempotency, and Java/Spring testing.
 
-## 1. Truy vấn tập hợp là một cách tạo biểu diễn tài nguyên
+## 1. A collection query produces a resource representation
 
-Trong REST API, tập hợp `/api/v1/products` đại diện cho một nhóm tài nguyên. Một request `GET` có thể yêu cầu **một biểu diễn của tập hợp sau lọc/sắp xếp/phân trang**, chẳng hạn:
+In REST APIs, the collection `/api/v1/products` represents a group of resources. A `GET` request asks for **a representation of that collection after filtering, sorting, and pagination**, for example:
 
 ```http
 GET /api/v1/products?category=keyboard&minPrice=500000&maxPrice=2000000&sort=price_asc&limit=20 HTTP/1.1
@@ -23,17 +23,17 @@ Cache-Control: private, max-age=30
 
 {
   "items": [
-    { "id": "prod-101", "name": "Bàn phím A", "price": 650000 },
-    { "id": "prod-102", "name": "Bàn phím B", "price": 880000 }
+    { "id": "prod-101", "name": "Keyboard A", "price": 650000 },
+    { "id": "prod-102", "name": "Keyboard B", "price": 880000 }
   ],
   "nextCursor": null,
   "limit": 20
 }
 ```
 
-Giá trị cache ở ví dụ chỉ minh họa **khi dữ liệu thực sự được phép cache riêng trong 30 giây**; với thông tin nhạy cảm hoặc biến động cần yêu cầu nhất quán mạnh, có thể phải dùng `private, no-store` hoặc chính sách khác.
+The cache header here only illustrates **when private caching for 30 seconds is genuinely permitted**; for sensitive data or volatile lists needing strong consistency, use `private, no-store` or another fitting policy.
 
-Một truy vấn không trả kết quả vẫn là **yêu cầu thành công** nếu đã xử lý hợp lệ:
+A valid query matching zero results is still a **successful request**:
 
 ```http
 HTTP/1.1 200 OK
@@ -46,39 +46,39 @@ Content-Type: application/json
 }
 ```
 
-**Không dùng `404 Not Found` chỉ vì tập kết quả rỗng.** `404` dành cho trường hợp tài nguyên đích không có biểu diễn hoặc bị che giấu theo hợp đồng, ví dụ truy cập một search job ID không tồn tại. Tập hợp vẫn tồn tại dù `items=[]`.
+**Never return `404 Not Found` merely because the result set is empty.** `404` applies when the target resource has no representation or is concealed per contract, such as looking up a non-existent search job ID. The collection itself still exists when `items=[]`.
 
-### 1.1. Phân biệt lọc, tìm kiếm, sắp xếp và phân trang
+### 1.1. Distinguishing filtering, search, sorting, and pagination
 
-| Năng lực | Ví dụ | Câu hỏi hợp đồng cần trả lời |
+| Capability | Example | Contract questions to answer |
 |---|---|---|
-| **Filtering** | `status=PAID`, `minPrice=100000` | So sánh chính xác hay gần đúng? Chuẩn hóa kiểu dữ liệu và múi giờ thế nào? |
-| **Full-text search** | `q=ban%20phim` | Có tách từ, bỏ dấu, fuzzy matching, tìm các từ đồng nghĩa không? |
-| **Sorting** | `sort=createdAt_desc` | Trường và hướng nào được phép? Có khóa phụ để kết quả ổn định không? |
-| **Pagination** | `limit=20&cursor=...` | Cursor gắn với query/sort/tenant ra sao? Có snapshot ổn định không? |
-| **Projection** | `fields=id,name,price` | Client được phép yêu cầu những trường nào? Có ảnh hưởng phân quyền không? |
-| **Aggregation** | Đếm đơn theo trạng thái | Có dùng endpoint báo cáo riêng không? Count có phải chính xác tức thời không? |
+| **Filtering** | `status=PAID`, `minPrice=100000` | Exact or approximate match? How are types and time zones normalized? |
+| **Full-text search** | `q=ban%20phim` | Tokenization, accent folding, fuzzy matching, synonyms? |
+| **Sorting** | `sort=createdAt_desc` | Which fields and directions are allowed? Is there a tie-breaker for stability? |
+| **Pagination** | `limit=20&cursor=...` | How are cursors bound to queries/sorts/tenants? Are snapshots stable? |
+| **Projection** | `fields=id,name,price` | Which fields may clients request? Does it interact with authorization? |
+| **Aggregation** | Order counts by status | Should it use a separate reporting endpoint? Must counts be real-time exact? |
 
-Đặt tên tham số nhất quán quan trọng hơn chọn một cú pháp “chuẩn REST” không tồn tại cho mọi API. HTTP không áp đặt chung `sort`, `filter` hay `pageSize`; đó là **hợp đồng của sản phẩm**.
+Consistent parameter naming matters far more than hunting for a mythical universal "REST standard". HTTP prescribes no generic `sort`, `filter`, or `pageSize` names; those are **product contracts**.
 
-## 2. GET và POST khác nhau ở ngữ nghĩa HTTP
+## 2. How GET and POST differ in HTTP semantics
 
-| Thuộc tính | `GET` | `POST` |
+| Property | `GET` | `POST` |
 |---|---|---|
-| Mục đích phương thức | Lấy biểu diễn hiện tại của tài nguyên đích. | Yêu cầu tài nguyên đích xử lý dữ liệu được gửi theo ngữ nghĩa riêng của tài nguyên. |
-| **Safe** theo HTTP | Có: client không yêu cầu thay đổi trạng thái ứng dụng. | **Không được phân loại safe** theo semantics HTTP, dù server có thể triển khai một phép tìm kiếm không thay đổi dữ liệu nghiệp vụ. |
-| **Idempotent** theo HTTP | Có. | Không mặc định. Cần thiết kế bảo đảm riêng nếu POST tạo job hoặc bản ghi. |
-| Cache | Có cơ chế cache HTTP hỗ trợ phổ biến, tùy header/quyền. | Chỉ có thể cache trong điều kiện HTTP cụ thể; hỗ trợ thực tế ở cache/proxy thường hạn chế. |
-| Truyền tiêu chí | Thường nằm trong URI query parameters. | Có thể gửi JSON trong request body. |
-| Chia sẻ/bookmark | Có thể copy liên kết URL đã chứa tiêu chí. | Body không đi kèm URL, cần lưu tìm kiếm hoặc cung cấp URI riêng nếu muốn chia sẻ. |
-| Rủi ro thông tin | Query string dễ xuất hiện trong history, access log, browser telemetry, Referer tùy chính sách. | Body cũng có thể bị log, lưu trong traces hoặc hệ thống phân tích nếu cấu hình sai; không tự động bí mật. |
-| Retry tự động | Client/trung gian có thể xem GET là an toàn để retry theo chính sách. | Không tự retry vô điều kiện nếu có thể tạo tài nguyên/job hoặc gây side effect. |
+| Method purpose | Retrieve the current representation of the target resource. | Ask the target resource to process submitted data according to its own semantics. |
+| **Safe** per HTTP | Yes: client requests no application state changes. | **Not classified as safe** in HTTP semantics, even when the server executes a read-only search. |
+| **Idempotent** per HTTP | Yes. | Not by default. Requires explicit safeguards if POST creates jobs or records. |
+| Caching | Broadly supported by HTTP caches depending on headers/auth. | Cacheable only under narrow HTTP rules; real-world proxy/cache support is limited. |
+| Passing criteria | Typically via URI query parameters. | Supports structured JSON in the request body. |
+| Sharing/bookmarking | Easy to copy and share a parameterized URL. | Body does not live in the URL; requires saved searches or dedicated URIs to share. |
+| Info exposure risks | Query strings appear in browser history, access logs, telemetry, Referer headers per policy. | Bodies can also land in logs, traces, or analytics if misconfigured; not automatically secret. |
+| Automatic retries | Clients/intermediaries treat GET as safe to retry per policy. | Must not blindly retry if POST might create resources/jobs or cause side effects. |
 
-Một `POST /products/search` trả kết quả tìm kiếm mà **không ghi dữ liệu nghiệp vụ** vẫn là cách triển khai hữu ích, nhưng các thành phần HTTP trung gian không thể tự suy ra nó safe/idempotent như `GET`. Hợp đồng phải nêu rõ liệu cùng yêu cầu có thể lặp lại an toàn hay không, nhất là khi việc tìm kiếm được ghi thành job hoặc tiêu tốn tài nguyên đáng kể.
+A `POST /products/search` that returns results without **writing business records** is still practical, yet HTTP intermediaries cannot automatically infer it is safe/idempotent like `GET`. The contract must explain safe retry behavior, especially if searches log jobs or consume significant compute.
 
-### 2.1. Vì sao không nên dùng body của GET?
+### 2.1. Why avoid sending a request body with GET?
 
-Một số HTTP client cho phép gửi body kèm GET, nhưng HTTP Semantics không định nghĩa **ngữ nghĩa chung** cho nội dung đó. Các proxy, cache, gateway và thư viện có thể bỏ qua hoặc từ chối; request body trên GET còn gây vấn đề tương thích và an toàn ở một số đường trung gian. Do đó:
+Although some HTTP libraries allow attaching a body to GET, HTTP Semantics defines **no general meaning** for GET content. Proxies, caches, gateways, and servers may strip or reject GET bodies, and they introduce interoperability and security hazards across intermediaries. Therefore:
 
 ```http
 GET /api/v1/products HTTP/1.1
@@ -87,48 +87,48 @@ Content-Type: application/json
 {"categories": ["keyboard"], "price": {"min": 500000}}
 ```
 
-**Không nên chọn thiết kế này làm hợp đồng công khai.** Nếu tiêu chí đủ nhỏ, mã hóa qua query string GET; nếu cần JSON lồng nhau, chọn POST có hợp đồng rõ ràng hoặc biến một truy vấn đã lưu thành tài nguyên truy cập được bằng GET.
+**Do not choose this design for a public contract.** Keep concise criteria in GET query strings; when nested JSON is required, use a well-contracted POST or persist queries as GETtable search resources.
 
-### 2.2. URL quá dài không có một ngưỡng phổ quát
+### 2.2. URL length has no universal threshold
 
-Không có một giới hạn độ dài URL duy nhất áp dụng cho tất cả browser, reverse proxy, WAF, CDN, gateway và web server. Một truy vấn lớn với hàng trăm ID, biểu thức OR lồng nhau hoặc giá trị text dài có thể bị từ chối trước khi đến ứng dụng. `414 URI Too Long` có thể xuất hiện khi URI vượt giới hạn mà thành phần nhận chấp nhận.
+No single URL size cap holds across all browsers, reverse proxies, WAFs, CDNs, gateways, and web servers. A large query carrying hundreds of IDs, deeply nested OR expressions, or long text strings can fail before reaching your application, triggering `414 URI Too Long` at whichever hop rejects it.
 
-Không thiết kế dựa trên giả định rằng mọi URI dài 8 KB, 16 KB hoặc 64 KB đều được hỗ trợ. Hãy **kiểm chứng đường đi thực tế**, đặt giới hạn được tài liệu hóa và dùng POST JSON khi biểu thức đủ phức tạp để URL mất tính dễ dùng.
+Never assume 8 KB, 16 KB, or 64 KB URIs work everywhere. **Verify your actual network path**, publish explicit limits, and adopt POST JSON once expressions outgrow readable URLs.
 
-## 3. Ma trận quyết định GET hay POST
+## 3. GET vs. POST decision matrix
 
-| Nhu cầu | Phương án thường phù hợp | Lý do / điều kiện |
+| Requirement | Typically suitable choice | Reason / condition |
 |---|---|---|
-| Lọc vài trường, tìm theo từ khóa và phân trang thông thường | **`GET /products?...`** | URI dễ chia sẻ, cache và debug; GET an toàn/idempotent theo HTTP. |
-| Các bộ lọc hữu hạn nhưng cần giá trị lặp | **GET với query parameter lặp** | Ví dụ `status=PAID&status=SHIPPED`; phải chọn quy tắc parse nhất quán. |
-| Biểu thức `AND/OR/NOT` nhiều tầng, hàng trăm điều kiện, cấu trúc JSON lớn | **`POST /products/search`** hoặc search-request resource | Body có schema, validate và giới hạn dễ hơn một chuỗi URL khó đọc. |
-| Điều kiện có thể chứa dữ liệu nhạy cảm | **Ưu tiên không đưa vào URL**; POST nếu hợp đồng cho phép | HTTPS bảo vệ truyền tải nhưng **body vẫn cần redaction**, quyền truy cập và retention. |
-| Muốn chia sẻ hoặc lưu một truy vấn phức tạp để dùng lại | **`POST /saved-searches` → `201` + `Location`; sau đó GET theo ID** | Tìm kiếm được định danh thành tài nguyên có owner, tenant, vòng đời và permission. |
-| Truy vấn mất thời gian dài hoặc cần file lớn | **POST tạo search job → `202` + URI theo dõi** | Tách việc tiếp nhận khỏi xử lý/nhận kết quả cuối; có timeout, TTL và trạng thái job. |
-| Kết quả có thể cache công khai và URI đủ gọn | **GET** | Hệ sinh thái HTTP caching hỗ trợ tự nhiên hơn. |
-| Muốn bắt đầu thao tác ghi hoặc cập nhật hàng loạt | **POST/PATCH/PUT/DELETE tùy tài nguyên** | Đây không còn là truy vấn đọc thông thường; không trá hình lệnh ghi trong GET. |
+| A few filters, keyword search, standard pagination | **`GET /products?...`** | Shareable, cacheable, easy to debug; GET is safe/idempotent. |
+| Bounded filters needing repeated values | **GET with repeated query params** | E.g., `status=PAID&status=SHIPPED`; adopt one consistent parsing rule. |
+| Multi-level `AND/OR/NOT` trees, hundreds of predicates, large JSON | **`POST /products/search`** or search-request resource | Request body schemas, validation, and caps beat unreadable URLs. |
+| Criteria containing sensitive data | **Keep out of URLs**; POST if contract permits | HTTPS protects transport, yet **bodies still need redaction**, access controls, and retention rules. |
+| Sharing or saving complex queries for reuse | **`POST /saved-searches` → `201` + `Location`; then GET by ID** | Turns the search into an identified resource with owner, tenant, lifecycle, and permissions. |
+| Long-running queries or large file exports | **POST creating search job → `202` + status URI** | Decouples acceptance from execution/download; adds timeouts, TTLs, and job states. |
+| Publicly cacheable results with compact URIs | **GET** | Native HTTP caching ecosystem support. |
+| Triggering writes or bulk updates | **POST/PATCH/PUT/DELETE per resource** | No longer a read query; never disguise state mutations inside GET. |
 
-**Quy tắc thực hành:** bắt đầu bằng GET khi truy vấn ngắn, an toàn, có tính biểu diễn; chỉ dùng POST khi **biểu thức, dữ liệu truyền hoặc vòng đời tìm kiếm** đòi hỏi. Không có quy tắc rằng “mọi API tìm kiếm đều phải POST” hoặc “REST chỉ được tìm kiếm bằng GET”.
+**Practical rule:** start with GET for short, safe, representational queries; switch to POST only when **expression complexity, payload size, confidentiality, or search lifecycle** demands it. Neither "every search must be POST" nor "REST only searches with GET" is true.
 
 ```mermaid
 flowchart TD
-  Start[Bắt đầu: cần truy vấn collection] --> Write{Yêu cầu có chủ đích thay đổi dữ liệu?}
-  Write -- Có --> Other[Thiết kế resource command bằng method phù hợp]
-  Write -- Không --> Long{Truy vấn dài / phức tạp / body cần schema?}
-  Long -- Không --> Get[GET collection với query params]
-  Long -- Có --> Need{Cần lưu, chia sẻ hay chạy lâu?}
-  Need -- Không --> Post[POST search endpoint, trả 200 results]
-  Need -- Lưu/Chia sẻ --> Saved[POST saved-searches, trả 201 + Location]
-  Need -- Chạy lâu --> Job[POST search-jobs, trả 202 + status URI]
-  Get --> Check[Quy định phân trang, quyền, cache và giới hạn]
+  Start[Start: need a collection query] --> Write{Does request intentionally mutate data?}
+  Write -- Yes --> Other[Design resource command with proper method]
+  Write -- No --> Long{Long / complex query / needs body schema?}
+  Long -- No --> Get[GET collection with query params]
+  Long -- Yes --> Need{Need to save, share, or run async?}
+  Need -- No --> Post[POST search endpoint, returns 200 results]
+  Need -- Save/Share --> Saved[POST saved-searches, returns 201 + Location]
+  Need -- Long-running --> Job[POST search-jobs, returns 202 + status URI]
+  Get --> Check[Specify pagination, permissions, cache, and bounds]
   Post --> Check
   Saved --> Check
   Job --> Check
 ```
 
-## 4. Thiết kế GET cho collection query
+## 4. Designing GET for collection queries
 
-Ví dụ danh sách đơn hàng của người dùng:
+Example listing user orders:
 
 ```http
 GET /api/v1/orders?status=PAID&status=SHIPPED&sort=createdAt_desc&limit=20 HTTP/1.1
@@ -137,28 +137,28 @@ Authorization: Bearer <access_token>
 Accept: application/json
 ```
 
-Hợp đồng cần ghi rõ:
+The contract must clarify:
 
-- `status` có thể xuất hiện nhiều lần: tập trạng thái được kết hợp theo OR, ví dụ `status IN (PAID, SHIPPED)`, chứ không tự hiểu thành AND.
-- Các loại điều kiện khác, chẳng hạn `minTotal` và `maxTotal`, được kết hợp với trạng thái theo AND nếu đã công bố.
-- `sort` là một tập giá trị được allowlist, ví dụ `createdAt_desc`, `createdAt_asc`, `total_desc`; không nhận trực tiếp tên cột SQL từ client.
-- `limit` mặc định 20, lớn nhất 100; giá trị 0, âm hoặc quá mức phải trả lỗi đầu vào đã tài liệu hóa.
-- Khi có `cursor`, client phải giữ nguyên điều kiện tìm, quyền truy cập và thứ tự sắp xếp theo chính sách cursor.
-- Nếu không có kết quả thì `200` với mảng rỗng, không phải 404.
+- Repeated `status` values combine via OR, e.g., `status IN (PAID, SHIPPED)`, never implicitly AND.
+- Distinct filter criteria such as `minTotal` and `maxTotal` combine with status via AND when documented.
+- `sort` accepts only an allowlist such as `createdAt_desc`, `createdAt_asc`, `total_desc`; never raw SQL column names.
+- `limit` defaults to 20, max 100; 0, negative, or oversized values return documented input errors.
+- With `cursor`, clients must preserve filters, permissions, and sort order per cursor policy.
+- Zero matches return `200` with an empty array, not 404.
 
-### 4.1. Quy ước encode query string
+### 4.1. Query string encoding conventions
 
-URL có các ký tự dành riêng; phải dùng percent-encoding phù hợp cho giá trị query. Ví dụ từ khóa chứa khoảng trắng có thể là `q=ban%20phim`; ký tự `&` trong giá trị cần encode để không bị hiểu thành dấu ngăn tham số.
+URLs have reserved characters; percent-encode query values properly. Spaces in keywords encode as `q=ban%20phim`; literal `&` inside values must be encoded so parsers do not split parameters prematurely.
 
-Các thư viện HTTP thường có cơ chế tạo URI/query parameters an toàn; dùng chúng thay vì nối chuỗi. Không trộn `category=1,2`, `category[]=1&category[]=2` và `category=1&category=2` một cách ngẫu nhiên qua các endpoint; các cách trên có thể hợp lệ nhưng cần **chọn một cách parse rõ ràng**.
+HTTP libraries provide safe URI/query builders—use them instead of string concatenation. Never randomly mix `category=1,2`, `category[]=1&category[]=2`, and `category=1&category=2` across endpoints; pick **one explicit parsing convention**.
 
-### 4.2. Projection và trường nhạy cảm
+### 4.2. Projections and sensitive fields
 
-Nếu hỗ trợ `fields=id,total,status`, server vẫn phải **kiểm tra quyền đối với từng trường**. Việc client tự chọn `fields=internalNote,customerPhone` không thể vượt phân quyền. Với nhu cầu dữ liệu khác nhau theo client, cũng có thể thiết kế representation/BFF hoặc các schema cụ thể thay vì cho phép chọn mọi cột tùy ý.
+If supporting `fields=id,total,status`, the server must still **authorize each field**. Sending `fields=internalNote,customerPhone` must never bypass field permissions. For distinct client shapes, dedicated representations/BFFs or fixed schemas can work better than arbitrary column selection.
 
-## 5. Thiết kế POST search khi cần JSON phức tạp
+## 5. Designing POST search when structured JSON is needed
 
-Ví dụ giao diện lọc đơn hàng có nhiều nhóm điều kiện:
+Example order-filtering UI with nested condition groups:
 
 ```http
 POST /api/v1/orders/search HTTP/1.1
@@ -187,7 +187,7 @@ Accept: application/json
 }
 ```
 
-Response với tìm kiếm đồng bộ, không tạo search resource được lưu:
+Response for synchronous search without persisting a search resource:
 
 ```http
 HTTP/1.1 200 OK
@@ -203,38 +203,38 @@ Cache-Control: private, no-store
 }
 ```
 
-Ở đây `/orders/search` là **điểm xử lý truy vấn của tập hợp đơn hàng**, và POST được chọn vì biểu thức có cấu trúc JSON. Nó không tự tạo một đơn hàng, không mở rộng quyền truy cập và không có tác dụng ghi nghiệp vụ. Vì HTTP coi POST là phương thức không safe/idempotent theo mặc định, client cần được hướng dẫn rõ về retry khi request/search job không nhận được phản hồi.
+Here `/orders/search` acts as a **query processor for the orders collection**, using POST for its structured JSON expression. It neither creates an order, expands permissions, nor performs business writes. Because HTTP treats POST as non-safe/non-idempotent by default, give clients clear retry guidance when requests time out.
 
-### 5.1. Định nghĩa một ngôn ngữ truy vấn có giới hạn
+### 5.1. Defining a bounded query language
 
-Không đưa trực tiếp câu SQL/JPQL, tên class, biểu thức script hay DSL không giới hạn từ client vào backend. Thay vào đó, xây **query schema hữu hạn**:
+Never pass raw SQL/JPQL, class names, script expressions, or unbounded DSLs from clients to the backend. Build a **finite query schema**:
 
-| Thành phần | Ví dụ được phép | Ràng buộc cần kiểm chứng |
+| Component | Allowed examples | Constraints to enforce |
 |---|---|---|
-| Trường | `status`, `createdAt`, `totalAmount` | Allowlist theo endpoint và quyền; không để client truy cập `tenant_id` nội bộ như một cách thay ngữ cảnh. |
-| Toán tử | `eq`, `in`, `gte`, `lte`, `contains` | Chỉ cho phép toán tử phù hợp kiểu dữ liệu và chỉ mục. |
-| Kết hợp logic | `all` (AND), `any` (OR) | Giới hạn độ sâu cây và số node. |
-| Giá trị | Enum, số tiền, thời gian ISO 8601, text đã ràng buộc | Validate kiểu, độ dài, range và encoding; dùng bind parameters. |
-| Sắp xếp | Các cặp field + asc/desc theo allowlist | Có khóa phụ duy nhất, đảm bảo phân trang dự đoán được. |
-| Phân trang | `limit` + `cursor` | Giới hạn kích thước trang; cursor gắn query và tenant. |
+| Fields | `status`, `createdAt`, `totalAmount` | Endpoint/role allowlist; never let clients target internal `tenant_id` to switch context. |
+| Operators | `eq`, `in`, `gte`, `lte`, `contains` | Permit only operators compatible with the field's data type and indexes. |
+| Logical combinators | `all` (AND), `any` (OR) | Cap tree depth and total node count. |
+| Values | Enums, amounts, ISO 8601 dates, bounded text | Validate types, lengths, ranges, encoding; use bind parameters. |
+| Sorting | Allowlisted field + asc/desc pairs | Unique tie-breaker ensuring predictable pagination. |
+| Pagination | `limit` + `cursor` | Cap page size; bind cursor to query and tenant. |
 
-Ví dụ chính sách kỹ thuật **minh họa**: tối đa 30 nút lọc, độ sâu 4, mỗi toán tử `in` chứa tối đa 50 giá trị, text tối đa 200 ký tự, `limit` tối đa 100. Thực tế cần đo theo dữ liệu/chỉ mục và yêu cầu sản phẩm trước khi chốt số.
+**Illustrative** technical policy: max 30 filter nodes, max depth 4, max 50 values per `in`, max 200 chars per text value, max `limit` 100. Measure real datasets, indexes, and product needs before locking down numbers.
 
-### 5.2. Thứ tự xử lý một search request
+### 5.2. Processing order for a search request
 
-1. Xác thực caller và xác định tenant/role hiện hành từ ngữ cảnh tin cậy.
-2. Kiểm tra JSON/schema, kích thước, số node, độ sâu, trường và toán tử thuộc allowlist.
-3. Tính cost/giới hạn quyền truy cập dữ liệu theo role; từ chối trường không được phép trước khi truy vấn nhạy cảm.
-4. Chuyển biểu thức đã validate sang query builder/AST có tham số hóa.
-5. Áp **tenant predicate và object-level authorization** tại data access layer; không lấy `tenantId` do client tự khai báo làm nguồn sự thật.
-6. Thực thi với timeout/cost guardrails; log metrics theo template truy vấn đã chuẩn hóa mà không lưu raw text nhạy cảm.
-7. Trả dữ liệu, pagination và error status đúng hợp đồng.
+1. Authenticate caller and derive tenant/role from trusted context.
+2. Validate JSON schema, payload size, node count, depth, and allowlisted fields/operators.
+3. Enforce role-based data access and cost limits; reject restricted fields before querying.
+4. Translate validated AST/expressions into a parameterized query builder.
+5. Attach **tenant predicates and object-level authorization** at the data-access layer; never trust client-sent `tenantId`.
+6. Execute with timeout/cost guardrails; emit metrics by normalized query template without logging sensitive raw text.
+7. Return results, pagination, and error codes per contract.
 
-**Cảnh báo:** một `POST` “chỉ tìm kiếm” có thể gây chi phí CPU/DB rất lớn. Việc không ghi dữ liệu không đồng nghĩa mọi truy vấn đều an toàn cho vận hành. Rate limit và query budget là một phần hợp đồng chất lượng dịch vụ.
+**Warning:** a "read-only" `POST` search can still incur huge CPU/DB costs. Not writing data does not make a query operationally safe. Rate limits and query budgets are core parts of the service contract.
 
-## 6. Khi chính truy vấn là một tài nguyên có định danh
+## 6. When the query itself is an identified resource
 
-Một API có thể biến tiêu chí tìm kiếm thành **saved search resource** để người dùng đặt tên, chia sẻ, chạy lại, quản lý hoặc xóa nó:
+An API can turn search criteria into a **saved search resource** so users can name, share, re-run, manage, or delete it:
 
 ```http
 POST /api/v1/saved-searches HTTP/1.1
@@ -243,7 +243,7 @@ Authorization: Bearer <access_token>
 Content-Type: application/json
 
 {
-  "name": "Đơn giá trị cao trong tháng",
+  "name": "High-value monthly orders",
   "filters": {
     "statuses": ["PAID", "SHIPPED"],
     "minTotal": 2000000
@@ -259,28 +259,28 @@ Content-Type: application/json
 
 {
   "id": "srch-42",
-  "name": "Đơn giá trị cao trong tháng",
+  "name": "High-value monthly orders",
   "owner": "user-7",
   "status": "ACTIVE"
 }
 ```
 
-Từ lúc này, `GET /api/v1/saved-searches/srch-42` có thể đọc **định nghĩa truy vấn**, còn `GET /api/v1/saved-searches/srch-42/results?limit=20` có thể lấy kết quả hiện tại. Hai tài nguyên cần quyền riêng:
+From here, `GET /api/v1/saved-searches/srch-42` reads the **query definition**, while `GET /api/v1/saved-searches/srch-42/results?limit=20` executes and fetches current results. Both require separate authorization:
 
-- **Định nghĩa truy vấn:** tên, tiêu chí, người sở hữu, cách chia sẻ và thời hạn lưu.
-- **Kết quả truy vấn:** dữ liệu được tính theo quyền của **người gọi ở thời điểm thực thi**, không tự cấp quyền chỉ vì họ có liên kết saved search.
+- **Query definition:** name, criteria, owner, sharing settings, and retention TTL.
+- **Query results:** computed under the **calling user's permissions at execution time**, never granting access simply because they hold the saved search link.
 
-Một user được chia sẻ saved search của tenant A không mặc nhiên có quyền đọc các đơn hàng của A. Kết quả phải được giới hạn theo membership/role của người dùng và tenant đang truy cập. Nếu saved search chứa điều kiện nhạy cảm, quyền đọc định nghĩa cũng phải được kiểm tra.
+A user shared on Tenant A's saved search does not automatically gain permission to read A's orders. Results must respect the caller's membership, roles, and tenant. If a saved search embeds sensitive criteria, reading the definition itself requires authorization.
 
-### 6.1. Vì sao tạo saved search cần POST và 201?
+### 6.1. Why does creating a saved search use POST and 201?
 
-Vì request **tạo một tài nguyên có vòng đời**, `POST /saved-searches` là lựa chọn tự nhiên. `201 Created` cùng `Location` cho client biết URI tài nguyên vừa tạo. Nếu client gửi lại POST sau timeout, có thể tạo **hai saved search**; cần cân nhắc `Idempotency-Key` hoặc unique client operation ID nếu thao tác này thường được retry.
+Because the request **creates a resource with a lifecycle**, `POST /saved-searches` is natural. `201 Created` with `Location` informs the client of the new resource's URI. If a client retries POST after a timeout, it could create **duplicate saved searches**; support `Idempotency-Key` or unique client operation IDs when retries are expected.
 
-Ngược lại, `POST /orders/search` chỉ tính kết quả đồng bộ thường trả `200`. Đừng trả `201` nếu không có tài nguyên mới nào được tạo theo hợp đồng.
+By contrast, synchronous `POST /orders/search` creates no stored resource and normally returns `200`. Never return `201` when no resource was created per contract.
 
-## 7. Tìm kiếm lâu: thiết kế search job bất đồng bộ
+## 7. Long-running searches: designing asynchronous search jobs
 
-Khi truy vấn duyệt hàng chục triệu bản ghi, tổng hợp báo cáo phức tạp hoặc xuất file lớn, bắt client giữ kết nối mở trong nhiều phút thường gây timeout và khó điều phối. Có thể tạo **search job**:
+When queries scan tens of millions of records, compute heavy reports, or export large files, holding HTTP connections open for minutes causes timeouts and resource exhaustion. Instead, create a **search job**:
 
 ```http
 POST /api/v1/search-jobs HTTP/1.1
@@ -313,9 +313,9 @@ Retry-After: 3
 }
 ```
 
-`202 Accepted` có nghĩa **đã chấp nhận để xử lý**, chưa chắc hoàn tất hoặc thành công. `Location` và `Retry-After` trên ví dụ là **quy ước API chủ động cung cấp**, không phải HTTP tự tổ chức queue. `Retry-After: 3` chỉ nên xuất hiện khi nhà cung cấp có chính sách gợi ý kiểm tra lại sau 3 giây; client có thể dùng backoff/jitter và không polling vô hạn.
+`202 Accepted` means **accepted for processing**, not yet finished or guaranteed to succeed. `Location` and `Retry-After` here are **deliberate API conventions**, not HTTP natively managing a queue. Emit `Retry-After: 3` only when the server has a real polling-interval recommendation; clients should use backoff/jitter and never poll indefinitely.
 
-Kết quả theo dõi:
+Polling status:
 
 ```http
 GET /api/v1/search-jobs/job-870 HTTP/1.1
@@ -343,35 +343,35 @@ sequenceDiagram
   participant DB as Job Store
   participant W as Query Worker
   C->>API: POST /search-jobs + query + Idempotency-Key
-  API->>API: Auth, tenant, schema và cost check
-  API->>DB: Lưu job PENDING theo khóa chống trùng
+  API->>API: Auth, tenant, schema, and cost checks
+  API->>DB: Save PENDING job with deduplication key
   API-->>C: 202 Accepted + Location
-  W->>DB: Nhận job và chuyển RUNNING
-  W->>W: Query có tenant scope, giới hạn tài nguyên
-  W->>DB: Lưu result metadata + COMPLETED/FAILED
+  W->>DB: Claim job and transition to RUNNING
+  W->>W: Execute tenant-scoped query with resource caps
+  W->>DB: Save result metadata + COMPLETED/FAILED
   C->>API: GET /search-jobs/{id}
-  API->>DB: Kiểm tra owner/tenant và trạng thái
-  API-->>C: 200 + status / resultUrl được phép
+  API->>DB: Verify owner/tenant and status
+  API-->>C: 200 + status / authorized resultUrl
 ```
 
-Job phải có **owner, tenant, TTL, quota, timeout, trạng thái FAILED/CANCELLED, quyền đọc kết quả và cơ chế xóa artifact**. Worker phải xử lý retry/idempotency, tránh hai job trùng khi client mất kết nối. Dữ liệu kết quả có thể nhạy cảm hơn query gốc: URL tải file không được có quyền vĩnh viễn và không thể suy đoán để vượt tenant.
+Jobs require **owner, tenant, TTL, quotas, timeouts, FAILED/CANCELLED states, result-read permissions, and artifact cleanup**. Workers must handle retries/idempotency to prevent duplicate jobs on client disconnects. Output files may be even more sensitive than raw queries: download URLs must never grant permanent unauthenticated access or be guessable across tenants.
 
-## 8. Phân trang kết quả: offset và cursor
+## 8. Paginating results: offset and cursor
 
-Truy vấn phức tạp thường trả rất nhiều bản ghi; không nên trả toàn bộ dữ liệu trong một response.
+Complex queries often match many records; never dump everything in one response.
 
-| Cách phân trang | Ví dụ | Ưu điểm | Đánh đổi |
+| Pagination style | Example | Pros | Trade-offs |
 |---|---|---|---|
-| **Offset/limit** | `?offset=40&limit=20` | Đơn giản, dễ nhảy tới số trang. | Offset lớn có thể tốn tài nguyên; thêm/xóa dữ liệu giữa trang dễ gây trùng hoặc bỏ sót. |
-| **Cursor/keyset** | `?limit=20&cursor=ey...` | Phù hợp dữ liệu lớn thay đổi nhanh và sắp xếp ổn định. | Khó nhảy tùy ý tới trang số N; cần schema cursor, bảo vệ và chính sách hết hạn. |
-| **Snapshot/pit** | Cursor gắn với snapshot hoặc point-in-time của search index | Có thể giữ view ổn định trong một khoảng thời gian. | Tăng chi phí giữ snapshot, TTL và vận hành. |
+| **Offset/limit** | `?offset=40&limit=20` | Simple, easy to jump to page N. | Large offsets are costly; mid-traversal inserts/deletes cause duplicates or skips. |
+| **Cursor/keyset** | `?limit=20&cursor=ey...` | Fits large, rapidly changing sets with stable sorts. | Hard to jump to arbitrary page N; needs cursor schemas, tamper protection, and expiration. |
+| **Snapshot/pit** | Cursor bound to snapshot or search-index point-in-time | Keeps view steady over a bounded window. | Increases snapshot storage, TTL, and operational cost. |
 
-### 8.1. SQL minh họa keyset pagination
+### 8.1. Illustrative keyset pagination SQL
 
-Giả sử sử dụng PostgreSQL, phân trang theo `created_at DESC, id DESC` và chỉ cho phép xem đơn thuộc tenant đã xác minh:
+Using PostgreSQL, paginated by `created_at DESC, id DESC`, restricted to the verified tenant:
 
 ```sql
--- Truy vấn minh họa bằng named parameters; adapter thực phải bind giá trị.
+-- Illustrative query with named parameters; real adapter binds typed values.
 SELECT id, created_at, status, total_amount
 FROM orders
 WHERE tenant_id = :verified_tenant_id
@@ -381,27 +381,27 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit_plus_one;
 ```
 
-Ở trang đầu, **bỏ** điều kiện cursor `(created_at, id) < (...)`; trang sau lấy cặp khóa của bản ghi cuối từ trang trước. Sử dụng `limit + 1` để biết còn trang tiếp. Mẫu này giả định `created_at` và `id` không NULL, cùng thứ tự so sánh phù hợp. Nếu sắp xếp khác, phải xây predicate tương ứng; nếu sort theo score tìm kiếm hoặc giá trị có thể thay đổi, cần cân nhắc tính ổn định hay snapshot.
+On page 1, **omit** the cursor condition `(created_at, id) < (...)`; subsequent pages pass keys from the previous page's final row. Fetch `limit + 1` rows to detect whether more pages exist. This assumes `created_at` and `id` are non-NULL with matching comparison order. Other sorts require matching predicates; sorting by relevance scores or mutable values requires assessing stability or using snapshots.
 
-Nếu query có nhiều status hoặc các nhóm OR, phải dùng query builder có tham số hóa và kiểm soát đúng ngoặc logic; không lấy raw SQL từ JSON.
+For multiple statuses or OR groups, build queries via a parameterized query builder with strict logical parentheses; never take raw SQL from JSON.
 
-### 8.2. Cursor phải gắn ngữ cảnh
+### 8.2. Cursors must bind context
 
-Một cursor an toàn nên chứa hoặc ràng buộc:
+A safe cursor should carry or bind:
 
-- Vị trí tiếp theo: cặp khóa sort và các thông tin cần thiết để tiếp tục.
-- **Fingerprint của query chuẩn hóa** và thứ tự sort, để không dùng cursor của tiêu chí khác.
-- Tenant, actor hoặc phạm vi quyền theo chính sách, nhằm ngăn dùng cursor của tenant A cho tenant B.
-- Phiên bản schema/thuật toán và thời hạn hết hiệu lực.
-- Chữ ký/MAC hoặc định danh server-side để chống sửa; mã hóa nếu payload có dữ liệu không được phép lộ.
+- Continuation position: sort-key tuple and fields needed to resume.
+- **Canonicalized query fingerprint** and sort order so cursors cannot cross to different criteria.
+- Tenant, actor, or scope per policy, preventing Tenant A's cursor from serving Tenant B.
+- Schema/algorithm version and expiration timestamp.
+- Signature/MAC or server-side opaque ID to prevent tampering; encrypt if payloads hold non-disclosable data.
 
-**Base64 không phải mã hóa bảo mật.** Không nhét raw query chứa PII/secret vào cursor rồi cho rằng client không đọc được. Có thể trả `400` với mã `INVALID_CURSOR` khi cursor sai/không hợp lệ; cursor hết hạn có mã riêng nếu hợp đồng cần; quyền không đủ phải bị từ chối độc lập.
+**Base64 is not security encryption.** Never stuff raw queries containing PII/secrets into Base64 cursors assuming clients cannot inspect them. Return `400` (`INVALID_CURSOR`) on corrupt/invalid cursors, a distinct code for expired cursors if contracted, and deny missing permissions independently.
 
-Khi thực hiện cùng truy vấn nhiều lần, dữ liệu có thể thay đổi giữa các trang. **Keyset pagination tự nó không đảm bảo snapshot nhất quán**; API phải nói rõ kỳ vọng về kết quả mới, bản ghi bị sửa hoặc bị xóa trong quá trình duyệt.
+Across multiple calls of the same query, underlying data may change. **Keyset pagination alone does not guarantee a consistent snapshot**; document expectations for new, edited, or deleted rows during traversal.
 
-## 9. Cache: lợi ích của GET và giới hạn của POST
+## 9. Caching: GET's advantage and POST's limits
 
-Đối với GET, hệ sinh thái HTTP hỗ trợ cache có điều kiện:
+For GET, the HTTP ecosystem supports conditional caching:
 
 ```http
 GET /api/v1/products?category=keyboard&sort=price_asc HTTP/1.1
@@ -415,10 +415,10 @@ Content-Type: application/json
 Cache-Control: public, max-age=60
 ETag: "products-keyboard-v37"
 
-{"items": [{"id": "prod-101", "name": "Bàn phím A"}]}
+{"items": [{"id": "prod-101", "name": "Keyboard A"}]}
 ```
 
-Khi cache đã hết hạn và client có ETag:
+Once stale, the client revalidates with its ETag:
 
 ```http
 GET /api/v1/products?category=keyboard&sort=price_asc HTTP/1.1
@@ -426,7 +426,7 @@ Host: api.example.com
 If-None-Match: "products-keyboard-v37"
 ```
 
-Nếu biểu diễn không đổi theo điều kiện:
+If the representation is unchanged:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -434,116 +434,116 @@ ETag: "products-keyboard-v37"
 Cache-Control: public, max-age=60
 ```
 
-`304` không chứa biểu diễn response body. ETag phải đại diện đúng **biểu diễn được chọn**, kể cả query, sort, quyền và dữ liệu liên quan. Ví dụ trên chỉ phù hợp **danh mục công khai giống nhau cho mọi người**; không đặt `Cache-Control: public` cho kết quả chứa dữ liệu cá nhân hoặc tenant riêng.
+`304` carries no response body. The ETag must accurately represent **the selected representation**—including query, sort, permissions, and underlying data. This example applies strictly to **identical public catalogs**; never set `Cache-Control: public` on personal or tenant-scoped results.
 
-### 9.1. Caching cho truy vấn có xác thực
+### 9.1. Caching authenticated queries
 
-Với `GET /orders` của tenant, dùng `Cache-Control: private` nếu cho phép cache trên client theo chính sách, hoặc `Cache-Control: no-store` khi không cho lưu. `Vary` và cache key có thể phân biệt các biến thể được phép nhưng **không thay thế bảo vệ quyền**. Shared cache phải được cấu hình để không phát lại phản hồi cá nhân giữa các tài khoản; mặc định hãy ưu tiên an toàn.
+For tenant-scoped `GET /orders`, use `Cache-Control: private` when client-side caching is permitted, or `Cache-Control: no-store` when forbidden. `Vary` and cache keys distinguish allowed variants yet **never replace authorization checks**. Shared caches must be configured never to replay private responses across accounts; default safely.
 
-### 9.2. POST search có cache được không?
+### 9.2. Can POST search be cached?
 
-HTTP có quy tắc cho phép cache một số response POST khi có thông tin freshness rõ và `Content-Location` phù hợp; tuy vậy, hỗ trợ của trình duyệt/cache/proxy cho việc tái sử dụng kết quả POST **không phổ biến như GET**. Đừng giả định thêm `Cache-Control: max-age=60` là đủ để CDN cache một request POST có JSON body.
+HTTP specifies conditions under which certain POST responses can be cached with explicit freshness metadata and `Content-Location`; however, browser, proxy, and CDN support for caching POST bodies **is far less common than for GET**. Never assume adding `Cache-Control: max-age=60` makes CDNs cache a JSON-body POST request.
 
-Nếu muốn kết quả tìm kiếm phức tạp được bookmark và cache theo URI, có thể:
+When complex search results must be bookmarkable and URI-cacheable:
 
-1. Lưu search definition hoặc tạo một search snapshot có ID qua POST.
-2. Trả `201 Created` và `Location` chỉ tới tài nguyên đã tạo.
-3. Cho client dùng GET để lấy search resource/result, có quyền và cache policy rõ.
+1. Save the search definition or create an identified search snapshot via POST.
+2. Return `201 Created` and `Location` pointing to the new resource.
+3. Let clients use GET to retrieve the search resource/results under explicit permissions and cache rules.
 
-Trong một số luồng, server có thể dùng `303 See Other` sau POST để hướng client tới GET URI thích hợp, nhưng phải thiết kế URL và quyền truy cập của tài nguyên đích; 303 không phải giải pháp chung cho mọi POST search.
+In some flows, servers respond to POST with `303 See Other` pointing to a GET URI, requiring proper target URL design and access checks; 303 is not a blanket solution for all POST searches.
 
-## 10. Bảo mật và ranh giới tenant
+## 10. Security and tenant boundaries
 
-Khi đưa truy vấn phức tạp cho client, nguy cơ lớn không chỉ là SQL injection mà còn là **bỏ sót phân quyền ở một nhánh lọc**:
+Exposing complex queries raises not only SQL injection risks, but also **dropping authorization inside filter branches**:
 
-| Nguy cơ | Ví dụ | Kiểm soát bắt buộc |
+| Threat | Example | Mandatory control |
 |---|---|---|
-| Query injection | Client gửi `sort="id;DROP TABLE..."` hoặc expression script | Trường/toán tử được allowlist, bind parameter, không nối SQL/JPQL raw. |
-| Cross-tenant access | User A gửi `tenantId=B` trong JSON body | Lấy tenant từ session/token đã được xác minh và membership, áp vào tất cả nhánh query. |
-| Filter sai vị trí | `(tenant=A AND status=PAID) OR status=SHIPPED` | Bọc toàn bộ điều kiện người dùng trong `tenant=A AND ( ... )` để nhánh OR không vượt ranh giới. |
-| Dò dữ liệu qua count/facets | Mảng kết quả đã lọc đúng nhưng `totalCount` chứa đơn của B | Áp cùng phân quyền cho dữ liệu, số lượng, gợi ý, facet và aggregation. |
-| Sort trên trường bí mật | Sắp xếp theo riskScore nội bộ dù không trả trường | Chỉ cho phép sort/projection đối với trường được phê duyệt; tránh side channel. |
-| Từ khóa nhạy cảm trong URL | Query chứa email, số điện thoại, ghi chú riêng | Không để dữ liệu nhạy cảm trong URL; hạn chế logging và retention kể cả với POST. |
-| Cursor bị sửa hoặc tái sử dụng | Dùng cursor từ A cho B | Bind cursor với query, tenant, actor/scope và chữ ký/thời hạn. |
-| Search job bị truy cập bằng ID đoán được | Người B gọi `/search-jobs/job-A` | Kiểm tra owner/tenant cho status/result/download; không chỉ bảo mật lúc tạo job. |
-| Từ chối dịch vụ qua truy vấn | OR lồng nhau, join sâu, regex tốn CPU, wildcard search | Giới hạn độ sâu/số điều kiện, timeout, rate limit, query budget và index phù hợp. |
+| Query injection | Client sends `sort="id;DROP TABLE..."` or script expressions | Allowlist fields/operators, bind parameters, never concatenate raw SQL/JPQL. |
+| Cross-tenant access | User A sends `tenantId=B` in JSON body | Derive tenant from verified session/token and membership; enforce across all query branches. |
+| Misplaced filter precedence | `(tenant=A AND status=PAID) OR status=SHIPPED` | Wrap all user conditions inside `tenant=A AND ( ... )` so OR branches never escape scope. |
+| Data probing via counts/facets | `items` filtered properly yet `totalCount` counts B's orders | Apply identical authorization to items, counts, suggestions, facets, and aggregations. |
+| Sorting by secret fields | Sorting by internal `riskScore` despite omitting it from JSON | Permit sorting/projection strictly on approved fields to prevent side channels. |
+| Sensitive keywords in URLs | Query holds emails, phone numbers, private notes | Keep sensitive data out of URLs; enforce log redaction and retention even on POST. |
+| Tampered or replayed cursors | Reusing A's cursor for B | Bind cursors to query, tenant, actor/scope, and signature/TTL. |
+| Guessing search job IDs | User B calls `/search-jobs/job-A` | Check owner/tenant on status, result, and download endpoints—not just at creation. |
+| Query-based DoS | Nested ORs, deep joins, expensive regex, leading wildcards | Cap depth/predicate counts, timeouts, rate limits, query budgets, and index properly. |
 
-### 10.1. SQL tenant guard không thể chỉ dựa vào UI
+### 10.1. SQL tenant guards cannot rely on UI
 
-Một lỗi thường gặp:
+A classic bug:
 
 ```sql
--- SAI: Nhánh OR cuối có thể trả dữ liệu ngoài tenant A.
+-- WRONG: Trailing OR branch can return records outside tenant A.
 WHERE tenant_id = :tenant_a AND status = 'PAID'
    OR status = 'SHIPPED';
 
--- ĐÚNG VỀ CẤU TRÚC: tenant bảo vệ cả nhóm điều kiện.
+-- STRUCTURALLY CORRECT: tenant guards the entire group.
 WHERE tenant_id = :verified_tenant_id
   AND (status = 'PAID' OR status = 'SHIPPED');
 ```
 
-Ngoài tenant predicate, vẫn phải kiểm tra quyền đối tượng (ví dụ user chỉ xem đơn thuộc cửa hàng được phân công). Nếu sử dụng RLS trong database, nó là lớp phòng vệ bổ sung; không xóa quyền ở service và không cho role ứng dụng bypass toàn bộ RLS.
+Beyond the tenant predicate, enforce object-level permissions (e.g., user sees only assigned stores). Database RLS serves as defense in depth; never strip service-layer permissions or let the application role run with `BYPASSRLS`.
 
-### 10.2. Quyền với dữ liệu vừa tạo từ truy vấn
+### 10.2. Permissions on query-generated resources
 
-Saved search, search job, báo cáo CSV, cache kết quả, snapshot và URL tải xuống là **tài nguyên mới có vòng đời riêng**. Chúng cần được phân loại theo độ nhạy, có owner/tenant, quyền đọc/xóa, TTL, audit và chính sách lưu trữ. Xóa một saved search không nhất thiết xóa dữ liệu gốc; xóa một kết quả tạm có thể cần dọn file, object versions và cache theo phạm vi đã công bố.
+Saved searches, search jobs, CSV reports, cached results, snapshots, and download URLs are **new resources with their own lifecycles**. Classify them by sensitivity and enforce owners/tenants, read/delete permissions, TTLs, auditing, and retention policies. Deleting a saved search does not delete underlying records; deleting temporary results may require purging files, object versions, and caches per policy.
 
-## 11. Chi phí thực thi: biểu thức hợp lệ vẫn có thể rất đắt
+## 11. Execution cost: valid expressions can still be very expensive
 
-Một truy vấn đúng schema có thể tốn tài nguyên vì:
+Schema-valid queries can still exhaust resources when:
 
-- `OR` nhiều nhánh khó tận dụng chỉ mục.
-- Toán tử `contains` hoặc wildcard đầu chuỗi tạo full table scan.
-- `OFFSET 500000` khiến database bỏ qua nhiều dòng.
-- Sort theo cột không có index hoặc sort một tập rất lớn.
-- `JOIN` nhiều bảng làm nhân số hàng và có thể trả kết quả trùng.
-- `COUNT(*)` chính xác trên tập lớn phải quét đáng kể dữ liệu.
-- Fuzzy/vector search và facets có chi phí khác hẳn lọc giá trị chính xác.
+- Wide `OR` branches defeat index scans.
+- `contains` or leading wildcards force full table scans.
+- `OFFSET 500000` forces the database to skip huge row counts.
+- Sorting on unindexed columns or sorting huge intermediate sets.
+- Multi-table `JOIN`s multiply rows and create duplicates.
+- Exact `COUNT(*)` scans massive matching datasets.
+- Fuzzy/vector search and facets incur far higher cost than exact-match filters.
 
-### 11.1. Dùng giới hạn theo nhiều lớp
+### 11.1. Multi-layer guardrails
 
-| Lớp | Giới hạn cần thiết | Ví dụ kiểm tra |
+| Layer | Limits required | Check examples |
 |---|---|---|
-| API Gateway | Request size, request rate, thời gian kết nối, authentication | Body quá lớn trả 413; vượt quota trả 429. |
-| Validation | Số trường, độ sâu cây, toán tử, số giá trị IN, độ dài text | Phân loại `400`/`422` rõ ràng. |
-| Query Planner | Allowlist index/path, hạn chế join/aggregation đắt | Từ chối hoặc đưa vào search job theo chi phí ước lượng. |
-| Database/Search | Statement timeout, pool limit, memory quota, circuit breaker | Không để một truy vấn chiếm hết tài nguyên tenant khác. |
-| Pagination | Page size, cursor TTL, hạn chế offset lớn | Chặn download toàn bộ ngoài hợp đồng. |
-| Job Worker | Concurrency theo tenant, thời gian chạy, quotas, TTL artifact | Xếp hàng công bằng, hủy tác vụ và phát hiện job lỗi. |
+| API Gateway | Request size, rate, connection timeouts, auth | Oversized bodies return 413; quota breaches return 429. |
+| Validation | Field count, tree depth, operators, IN list sizes, text length | Clear `400`/`422` classification. |
+| Query Planner | Indexed path allowlists, cap costly joins/aggregations | Reject or offload to async search jobs based on cost estimates. |
+| Database/Search | Statement timeout, pool caps, memory quotas, circuit breakers | Keep one heavy query from starving other tenants. |
+| Pagination | Page size, cursor TTL, deep-offset caps | Prevent uncontracted full-table scraping. |
+| Job Worker | Per-tenant concurrency, runtime limits, quotas, artifact TTL | Fair queuing, cancellation, and stuck-job detection. |
 
-Các chỉ số nên đo: P50/P95/P99 latency theo loại query, số dòng quét so với số trả, tỷ lệ timeout, cache hit, query fan-out, tài nguyên CPU/memory, thời gian queue, dữ liệu chuyển ra mạng và chi phí trên một tìm kiếm thành công. Không đưa nguyên query chứa PII vào nhãn metrics có cardinality cao.
+Metrics to track: P50/P95/P99 latency by query type, rows scanned vs. returned, timeout rates, cache hits, query fan-out, CPU/memory, queue wait, network egress, and cost per successful search. Never put raw PII queries into high-cardinality metric labels.
 
-### 11.2. Chọn dữ liệu gốc hay search index
+### 11.2. Choosing transactional source vs. search index
 
-Đơn hàng cần nhất quán mạnh cho cập nhật trạng thái có thể đọc từ cơ sở dữ liệu giao dịch; tìm kiếm văn bản/tổng hợp quy mô lớn có thể dùng một **search index** được cập nhật bất đồng bộ.
+Orders needing strong consistency for status transitions should read from the transactional DB; large-scale full-text search and aggregations can use an asynchronously updated **search index**.
 
-| Nguồn truy vấn | Lợi ích | Đánh đổi |
+| Query source | Benefits | Trade-offs |
 |---|---|---|
-| Database giao dịch | Dữ liệu gần nguồn sự thật, thuận lợi cho filter theo chỉ mục chính xác | Search văn bản phức tạp và aggregation có thể ảnh hưởng workload ghi. |
-| Search engine/index | Full-text, relevance, facets, tìm kiếm phức tạp và scale riêng | Eventual consistency, cần đồng bộ/rebuild, bảo vệ tenant và index permissions. |
-| Data warehouse/analytics | Tổng hợp khối lượng rất lớn | Thường có độ trễ cập nhật và chi phí job, không phù hợp phản hồi nghiệp vụ thời gian thực. |
+| Transactional DB | Close to source of truth; great for exact indexed filters | Complex text searches and aggregations compete with write workloads. |
+| Search engine/index | Full-text, relevance, facets, complex filters, independent scaling | Eventual consistency, sync/rebuild overhead, tenant & index-level security. |
+| Data warehouse/analytics | Massive-scale aggregations | Sync lag and job cost; unsuitable for real-time transactional responses. |
 
-Nếu dùng index bất đồng bộ, công bố độ trễ cập nhật kỳ vọng và cách xử lý trường hợp tài nguyên mới xóa nhưng vẫn xuất hiện trong index. **Không để kết quả tìm kiếm cấp quyền đọc nội dung đã bị thu hồi**, dù index chưa đồng bộ.
+When using asynchronous indexes, publish expected sync lag and handle recently deleted records still lingering in the index. **Never let search results expose content whose permissions were revoked**, even if the index lags behind.
 
-## 12. Chọn mã trạng thái và lỗi cho API tìm kiếm
+## 12. Choosing HTTP status codes and errors for search APIs
 
-| Tình huống | Status thường phù hợp | Ghi chú |
+| Situation | Typical status | Notes |
 |---|---|---|
-| Search/GET hợp lệ, có hoặc không có hits | **`200 OK`** | Mảng `items` có thể rỗng. |
-| Tạo saved search thành công | **`201 Created`** | Có `Location` trỏ tài nguyên được tạo. |
-| Nhận search job chạy nền | **`202 Accepted`** | Có job URI/trạng thái; chưa chắc hoàn tất. |
-| Sai cú pháp JSON, sai kiểu query param, cursor giả mạo | **`400 Bad Request`** | Có mã lỗi ứng dụng cụ thể, không lộ parser internals. |
-| JSON hợp lệ nhưng điều kiện/tổ hợp không được hỗ trợ | **`422 Unprocessable Content`** nếu hợp đồng chọn | Có thể dùng 400 nhất quán; phân biệt từ đầu. |
-| Thiếu token hoặc token không hợp lệ | **`401 Unauthorized`** | Có `WWW-Authenticate` phù hợp. |
-| Token hợp lệ nhưng không có quyền search trường/tài nguyên | **`403 Forbidden`** | Không công bố danh sách trường bí mật hoặc tenant khác. |
-| Saved search / job ID không tồn tại hoặc bị che giấu | **`404 Not Found`** | Khác trường hợp `items=[]`. |
-| Thay đổi/xung đột trạng thái saved search hoặc job | **`409 Conflict`** | Ví dụ job đã hoàn tất không thể hủy theo policy. |
-| Body quá lớn | **`413 Content Too Large`** | Giới hạn do thành phần nhận request áp dụng. |
-| URI quá dài | **`414 URI Too Long`** | Có thể do gateway/proxy từ chối trước khi vào ứng dụng. |
-| Vượt quota | **`429 Too Many Requests`** | Có thể kèm `Retry-After`. |
-| Dịch vụ tìm kiếm tạm không sẵn sàng | **`503 Service Unavailable`** | Không giả vờ trả empty results khi index chết. |
+| Valid search/GET, with or without hits | **`200 OK`** | `items` array may be empty. |
+| Saved search created | **`201 Created`** | Includes `Location` pointing to new resource. |
+| Background search job accepted | **`202 Accepted`** | Includes job URI/status; not yet finished. |
+| Bad JSON syntax, invalid query param type, tampered cursor | **`400 Bad Request`** | Specific application error code, never exposing parser internals. |
+| Valid JSON yet unsupported filter/combination | **`422 Unprocessable Content`** if contracted | Can consistently use 400; decide upfront. |
+| Missing or invalid token | **`401 Unauthorized`** | Include appropriate `WWW-Authenticate`. |
+| Valid token yet unauthorized for fields/resources | **`403 Forbidden`** | Do not disclose secret field names or other tenants. |
+| Missing or concealed saved search / job ID | **`404 Not Found`** | Distinct from `items=[]`. |
+| State conflict on saved search or job | **`409 Conflict`** | E.g., completed job cannot be canceled per policy. |
+| Request body too large | **`413 Content Too Large`** | Enforced by request-receiving component. |
+| URI too long | **`414 URI Too Long`** | May be rejected by gateway/proxy before app layer. |
+| Quota exceeded | **`429 Too Many Requests`** | Optionally include `Retry-After`. |
+| Search backend temporarily unavailable | **`503 Service Unavailable`** | Never fake empty results when the index is down. |
 
-Lỗi nên dùng **Problem Details** với `application/problem+json` (RFC 9457) và mã máy đọc được ổn định:
+Use **Problem Details** (`application/problem+json`, RFC 9457) with stable machine-readable error codes:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -566,13 +566,13 @@ Cache-Control: no-store
 }
 ```
 
-`code` và `errors` là **extension do API định nghĩa**, không phải field bắt buộc của RFC. Khi thiếu quyền, thông báo không được liệt kê tên cột nội bộ hay trường chỉ tenant khác được thấy. Với `429`, `503` và search job, client cần backoff phù hợp; không retry POST một cách vô hạn nếu có thể tạo job mới.
+`code` and `errors` are **API-defined extensions**, not mandatory RFC fields. On permission failures, never list internal column names or fields visible only to other tenants. On `429`, `503`, and search jobs, clients need proper backoff; never infinitely retry POSTs that might mint new jobs.
 
-## 13. Ví dụ Java/Spring Boot cho GET và POST search
+## 13. Java/Spring Boot examples for GET and POST search
 
-Ví dụ dùng **Spring Boot 3, Spring MVC, Jakarta Validation và Spring Security**. Đoạn mã tập trung vào hợp đồng HTTP; `OrderSearchService`, `SearchPage` và `OrderSummary` là abstraction ứng dụng cần hiện thực. Không coi chúng là chương trình hoàn chỉnh có thể biên dịch ngay nếu chưa có lớp hỗ trợ và security configuration.
+Examples use **Spring Boot 3, Spring MVC, Jakarta Validation, and Spring Security**. Code focuses on the HTTP contract; `OrderSearchService`, `SearchPage`, and `OrderSummary` are application abstractions to implement. Do not treat them as complete compilable programs without supporting classes and security setup.
 
-### 13.1. DTO POST có validation
+### 13.1. Validated POST DTO
 
 ```java
 import jakarta.validation.Valid;
@@ -602,11 +602,11 @@ public record OrderSearchRequest(
 }
 ```
 
-DTO trên hỗ trợ **một tập con có cấu trúc cố định** của biểu thức tìm kiếm phức tạp: danh sách trạng thái, khoảng thời gian và khoảng tổng tiền. Nó không tự hỗ trợ `all/any` lồng nhau ở mục 5; nếu cần bộ lọc đệ quy, phải thiết kế model AST với validator giới hạn độ sâu, whitelist field/operator và test riêng. Không dùng ánh xạ tùy ý từ JSON thành SQL.
+This DTO models **a fixed structured subset** of complex queries: status list, date range, and total range. It does not handle the arbitrary nested `all/any` tree from Section 5; recursive filters require an AST model with depth validators, field/operator allowlists, and dedicated tests. Never reflectively map JSON into SQL.
 
-`@Min`/`@Max` không tự kiểm tra quan hệ `minTotal <= maxTotal` hoặc `createdFrom <= createdTo`; service/validator nghiệp vụ cần kiểm tra chéo. Giá trị `limit`/`sort` bỏ trống có thể dùng default đã tài liệu hóa, ví dụ 20 và `createdAt_desc`.
+`@Min`/`@Max` do not validate cross-field relationships like `minTotal <= maxTotal` or `createdFrom <= createdTo`; enforce cross-field checks in services/validators. Null `limit`/`sort` can fall back to documented defaults like `20` and `createdAt_desc`.
 
-### 13.2. Controller với hai entrypoint
+### 13.2. Controller exposing both entrypoints
 
 ```java
 import jakarta.validation.Valid;
@@ -667,17 +667,17 @@ public class OrderSearchController {
 }
 ```
 
-Đoạn code cố ý đặt `Cache-Control: no-store` cho dữ liệu đơn hàng của người dùng. Cả GET và POST đều gọi chung một service/policy nên kết quả có ý nghĩa nhất quán. Với API thật:
+The snippet deliberately sets `Cache-Control: no-store` for user order data. Both GET and POST route through a shared service/policy so semantics stay consistent. In real APIs:
 
-- Security filter phải xác minh token/phiên và scope cần thiết, ví dụ `SCOPE_orders:read`; lỗi `401/403` do security layer xử lý đúng.
-- Search service **phải tự xác định tenant và quyền** từ `Authentication`; không tin vào tenant do body/query param gửi lên.
-- Cursor cần validate chữ ký, TTL, query fingerprint; các danh sách, giới hạn và mốc thời gian cần kiểm tra tại service kể cả khi DTO có validation.
-- Nên giới hạn thời gian, truy vấn và dung lượng kết quả; không cho người dùng truyền một `sort` bất kỳ để nội suy thành SQL.
-- Cần mapping exception/validation sang Problem Details và test status thực tế. `@Validated` trên method parameter có hành vi phụ thuộc phiên bản/cấu hình Spring; không đoán mọi lỗi method validation đều mặc định trả 400 nếu chưa kiểm thử.
+- Security filters must verify tokens/sessions and required scopes, e.g., `SCOPE_orders:read`; security layers handle `401/403`.
+- The search service **must derive tenant and permissions** from `Authentication`, never trusting body/query tenant parameters.
+- Cursors must verify signatures, TTLs, and query fingerprints; lists, bounds, and date spans need service-layer validation even when DTOs carry annotations.
+- Cap runtime, query cost, and output sizes; never let clients inject arbitrary `sort` strings into SQL.
+- Map validation/exceptions to Problem Details and test actual status codes. `@Validated` method-parameter error behavior depends on Spring version/config; never guess 400 without testing.
 
-### 13.3. SQL/Query builder phía sau phải được giới hạn
+### 13.3. Underlying SQL/query builder must be bounded
 
-Ví dụ dưới đây chỉ là biểu thức SQL có tham số sau khi service đã xác minh tenant, status và cursor:
+Illustrative parameterized SQL after the service verifies tenant, status, and cursor:
 
 ```sql
 SELECT id, created_at, status, total_amount
@@ -689,13 +689,13 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit_plus_one;
 ```
 
-Ở trang đầu bỏ điều kiện cursor. Query builder với nhiều bộ lọc sẽ thêm các clause tương ứng và bind tham số đúng kiểu; đây không phải query có thể dùng nguyên văn qua JDBC `PreparedStatement` mặc định (JDBC dùng placeholder `?`, còn ví dụ dùng named parameters). Với truy vấn phức tạp, có thể dùng JPA Criteria API, Specification, jOOQ, QueryDSL hoặc query builder tương đương; lựa chọn theo quy mô và giới hạn dự án, không nối chuỗi SQL từ `field/operator` client.
+Omit the cursor predicate on page 1. Multi-filter query builders append clauses and bind typed parameters; note this named-parameter SQL cannot be passed verbatim to raw JDBC `PreparedStatement` (which uses `?` placeholders). For complex queries, use JPA Criteria API, Specifications, jOOQ, QueryDSL, or similar builders suited to project scale—never concatenating client `field`/`operator` strings into SQL.
 
-Tạo index theo truy vấn thực tế, ví dụ PostgreSQL có thể hưởng lợi từ index `(tenant_id, status, created_at DESC, id DESC)` cho dạng search tương ứng. Kiểm tra execution plan, selectivity và chi phí thực trước khi thêm hàng loạt index; index cũng làm tăng chi phí ghi và lưu trữ.
+Design indexes around real queries: e.g., PostgreSQL searches here benefit from `(tenant_id, status, created_at DESC, id DESC)`. Inspect execution plans, selectivity, and write/storage cost before adding numerous indexes.
 
-## 14. OpenAPI 3.1 cho GET list và POST search
+## 14. OpenAPI 3.1 for GET list and POST search
 
-Ví dụ schema rút gọn nhưng phân biệt rõ hai hợp đồng:
+Condensed schema clearly distinguishing both contracts:
 
 ```yaml
 openapi: 3.1.0
@@ -868,46 +868,46 @@ components:
           type: string
 ```
 
-OpenAPI trên mô tả `GET` có một `status` đơn và `POST` có mảng `statuses`. Vì vậy, nếu chọn cách GET nhận tham số lặp như mục 4, phải thay schema/parameter sang array với `style: form, explode: true`, đồng thời sửa controller và test tương ứng. **Tài liệu, mã xử lý và SDK phải dùng cùng một hợp đồng**, không dựa vào ví dụ minh họa trước đó để mặc định những khả năng chưa được triển khai.
+The OpenAPI above specifies a single `status` on `GET` and an array `statuses` on `POST`. If adopting repeated GET parameters as in Section 4, update the parameter schema to an array with `style: form, explode: true` and align the controller and tests. **Documentation, server code, and SDKs must share the exact same contract** rather than assuming capabilities from earlier examples.
 
-Với saved search và search job, cần thêm các path POST/GET tương ứng, `201/202`, `Location`, trạng thái, retention và security của operation resource; phần OpenAPI rút gọn này tập trung so sánh hai lối tìm kiếm đồng bộ.
+For saved searches and search jobs, add corresponding POST/GET paths, `201/202`, `Location`, job states, retention, and operation-resource security; this condensed OpenAPI focuses on comparing the two synchronous search paths.
 
-## 15. Kiểm thử contract, bảo mật và hiệu năng
+## 15. Contract, security, and performance testing
 
-### 15.1. Ma trận kiểm thử đề xuất
+### 15.1. Recommended test matrix
 
-| Mã | Tình huống | Kết quả cần xác minh |
+| Code | Scenario | Outcome to verify |
 |---|---|---|
-| GET-01 | Không có tham số | 200 với default sort/page, chỉ trả tài nguyên được phép. |
-| GET-02 | Bộ lọc hợp lệ nhưng không có kết quả | 200 với `items=[]`; không dùng 404. |
-| GET-03 | `limit=0` hoặc `limit=100000` | 400/422 theo hợp đồng; không chạy query mất kiểm soát. |
-| GET-04 | URL vượt giới hạn gateway | 414 tại thành phần phù hợp; không trả 500 hoặc thông tin nội bộ. |
-| GET-05 | Từ khóa có `&`, dấu tiếng Việt và ký tự encode | Parse chính xác; không tách sai tham số. |
-| GET-06 | GET kèm body JSON | Không dựa vào body để lọc; có thể từ chối theo chính sách. |
-| POST-01 | JSON filter phức tạp hợp lệ | 200, kết quả đúng logic AND/OR, sort ổn định. |
-| POST-02 | Filter dùng tên trường/toán tử không được phép | 400/422 với mã ổn định, không lộ tên cột database. |
-| POST-03 | Độ sâu hoặc số predicate vượt giới hạn | Từ chối theo schema/quota trước khi chạy query. |
-| POST-04 | Body quá lớn | 413, không gây ngốn memory/CPU ngoài giới hạn. |
-| POST-05 | Cùng search đọc đồng bộ gửi lại | Không tạo đơn hoặc search job ngoài hợp đồng; kết quả chỉ khác do dữ liệu thay đổi. |
-| AUTH-01 | Không có token trên API bảo vệ | 401 với `WWW-Authenticate`. |
-| AUTH-02 | Actor không có quyền đọc đơn | 403; không trả kết quả/facet/count nhạy cảm. |
-| TEN-01 | Tenant A cố lọc `tenantId=B` hoặc OR có nhánh B | Không trả dữ liệu/count/preview B, không cho bypass tenant. |
-| TEN-02 | Sort/projection theo trường bí mật | Bị từ chối hoặc loại theo policy, không lộ dữ liệu qua thứ tự. |
-| PAGE-01 | Hai trang liên tiếp với sort `createdAt DESC, id DESC` | Không trùng bản ghi khi dữ liệu tĩnh, cursor đúng vị trí. |
-| PAGE-02 | Dùng cursor của A cho B hoặc đổi filter/sort | Không chấp nhận cursor; không rò dữ liệu. |
-| PAGE-03 | Dữ liệu thêm/xóa giữa các trang | Hành vi đúng cam kết consistency, không hứa snapshot khi chưa hỗ trợ. |
-| SAVE-01 | Tạo saved search thành công | 201 + `Location`, có owner/tenant và quyền đọc riêng. |
-| JOB-01 | Tạo search job rồi poll | 202 + URI, PENDING → COMPLETED/FAILED, quyền theo dõi đúng. |
-| JOB-02 | POST tạo job bị retry với cùng idempotency key | Không tạo hai job; request khác payload được xử lý xung đột theo contract. |
-| CACHE-01 | GET tài nguyên công khai với ETag | Trả 304 khi không đổi; không trả nội dung cho 304. |
-| CACHE-02 | Truy vấn đơn riêng tư qua shared cache | Không rò dữ liệu giữa user/tenant. |
-| PERF-01 | OR/IN lớn, offset cao, sort không index | Thời gian xử lý, query cost và quota trong giới hạn; có metrics/trace. |
+| GET-01 | No parameters | 200 with default sort/page, only authorized resources. |
+| GET-02 | Valid filter with zero matches | 200 with `items=[]`; never 404. |
+| GET-03 | `limit=0` or `limit=100000` | 400/422 per contract; never executes unbounded query. |
+| GET-04 | URL exceeds gateway limit | 414 at appropriate component; never 500 or internal info. |
+| GET-05 | Keywords with `&`, Vietnamese accents, encoded chars | Parsed cleanly; never splits parameters erroneously. |
+| GET-06 | GET with JSON body | Body ignored for filtering; optionally rejected per policy. |
+| POST-01 | Valid complex JSON filter | 200, exact AND/OR logic, deterministic sorting. |
+| POST-02 | Filter uses disallowed field/operator | 400/422 with stable code, never leaks DB column names. |
+| POST-03 | Depth or predicate count exceeds cap | Rejected by schema/quota before querying. |
+| POST-04 | Oversized body | 413 without exhausting memory/CPU. |
+| POST-05 | Synchronous search re-sent | Creates no orders or search jobs; results differ only if data mutated. |
+| AUTH-01 | Missing token on protected API | 401 with `WWW-Authenticate`. |
+| AUTH-02 | Actor lacks order-read permission | 403; leaks no items, facets, or counts. |
+| TEN-01 | Tenant A sends `tenantId=B` or OR branch for B | Zero B data/counts/previews; tenant isolation holds. |
+| TEN-02 | Sort/projection on secret field | Rejected or stripped per policy; no ordering side channel. |
+| PAGE-01 | Two sequential pages sorted `createdAt DESC, id DESC` | Zero duplicates on static data, accurate cursor position. |
+| PAGE-02 | Using A's cursor for B or changing filter/sort | Cursor rejected; zero data leakage. |
+| PAGE-03 | Mid-traversal inserts/deletes | Matches published consistency guarantee, never claims unsupported snapshot. |
+| SAVE-01 | Saved search created | 201 + `Location`, scoped owner/tenant and separate read check. |
+| JOB-01 | Search job created then polled | 202 + URI, PENDING → COMPLETED/FAILED, scoped polling permissions. |
+| JOB-02 | Retry POST job with same idempotency key | Creates no duplicate job; mismatched payload fails conflict per contract. |
+| CACHE-01 | GET public resource with ETag | Returns 304 when unchanged; empty body on 304. |
+| CACHE-02 | Private order query through shared cache | Zero leakage across users/tenants. |
+| PERF-01 | Huge OR/IN, high offset, unindexed sort | Latency, query cost, and quotas stay bounded; metrics/traces emitted. |
 
-Kiểm thử cần xem **dữ liệu thực tế, query plan, logs, response status/headers và trạng thái operation**, không chỉ nhìn body có đúng số trường. Test tenant phải có ít nhất hai tenant với dữ liệu có thể nhận diện và người dùng tham gia hai tenant bằng role khác nhau.
+Tests must inspect **real DB data, query plans, logs, status/headers, and operation states**, not just response field counts. Tenant tests require at least two tenants with distinguishable data and multi-tenant users holding differing roles.
 
-### 15.2. Ví dụ MockMvc cho GET và POST
+### 15.2. MockMvc examples for GET and POST
 
-Nếu dự án có `spring-security-test`, có thể test hai route dùng JWT giả lập và serializer:
+With `spring-security-test`, test both routes using mocked JWTs and serializers:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -959,89 +959,89 @@ class OrderSearchContractTest {
 }
 ```
 
-Các test này giả định search service và fixture dữ liệu đã được dựng; chúng minh họa contract, **chưa phải bộ kiểm thử hoàn chỉnh**. `jwt()` của test tạo security context giả lập, không chứng minh chữ ký, issuer/audience của token production được xác minh. Phải bổ sung test tích hợp với token không hợp lệ, kiểm thử tenant isolation ở repository, kiểm thử cursor bị sửa và tải truy vấn đắt.
+These tests assume search services and fixtures exist; they illustrate the contract, **not a complete test suite**. Test `jwt()` mocks a security context and does not validate real production token signatures, issuers, or audiences. Add integration tests for invalid tokens, repository-level tenant isolation, tampered cursors, and expensive query loads.
 
-## 16. Bài tập thiết kế: công cụ tìm kiếm đơn hàng SaaS
+## 16. Design exercise: SaaS order search engine
 
-### Đề bài
+### Prompt
 
-Một nền tảng SaaS nhiều tenant quản lý 80 triệu đơn hàng. Người dùng cần:
+A multi-tenant SaaS platform manages 80 million orders. Users need to:
 
-- Lọc theo trạng thái, khoảng thời gian, khoảng giá trị và từ khóa.
-- Nhập các nhóm điều kiện OR, ví dụ `(PAID OR SHIPPED) AND total >= 2.000.000`.
-- Phân trang 50 dòng/lần, sắp xếp `createdAt DESC`, chia sẻ một số bộ lọc đã lưu.
-- Một báo cáo lịch sử đầy đủ có thể chạy vài phút và xuất CSV.
-- Tenant A tuyệt đối không thấy đơn, count hay báo cáo của tenant B.
-- API có quota theo tenant, token OAuth 2.0 và nhật ký chẩn đoán không ghi dữ liệu nhạy cảm.
+- Filter by status, time range, amount range, and keywords.
+- Enter OR groups, e.g., `(PAID OR SHIPPED) AND total >= 2,000,000`.
+- Paginate 50 rows per page, sorted `createdAt DESC`, and share saved filters.
+- Run full historical reports taking minutes and export CSV.
+- Guarantee Tenant A never sees Tenant B's orders, counts, or reports.
+- Enforce per-tenant quotas, OAuth 2.0 tokens, and diagnostic logs free of sensitive data.
 
-Hãy thiết kế ba luồng:
+Design three flows:
 
-1. **Tra cứu nhanh:** URI/method cho bộ lọc đơn giản, phản hồi trang rỗng và giới hạn số hàng.
-2. **Tra cứu nâng cao:** URI/method với schema JSON có `AND/OR`, allowlist field/operator và giới hạn độ sâu.
-3. **Tìm kiếm lưu/chạy dài:** cách tạo saved search hoặc search job, `201/202`, `Location`, GET resource/result, TTL và quyền.
+1. **Quick lookup:** URI/method for simple filters, empty-page handling, and row caps.
+2. **Advanced lookup:** URI/method with JSON schema supporting `AND/OR`, field/operator allowlists, and depth caps.
+3. **Saved / long-running search:** creating saved searches or search jobs, `201/202`, `Location`, resource/result GETs, TTLs, and permissions.
 
-Sau đó:
+Then:
 
-- Lập ma trận HTTP status cho empty results, sai cursor, sai token, thiếu quyền, query quá lớn/đắt, lỗi index và job chưa hoàn tất.
-- Chọn offset hay keyset; thiết kế sort key, cursor gắn query + tenant + expiry.
-- Vẽ luồng bảo vệ tenant ở API, query builder, database/search index và cache.
-- Tạo OpenAPI sơ bộ và ít nhất 10 testcase, gồm retry, concurrent data changes, cross-tenant, cache leak và throttling.
-- Giải thích đánh đổi hiệu năng, chi phí, khả năng cache và vận hành giữa GET, POST search đồng bộ và async job.
+- Build an HTTP status matrix for empty results, bad cursors, invalid tokens, missing permissions, oversized/costly queries, index outages, and incomplete jobs.
+- Pick offset or keyset; design sort keys and cursors bound to query + tenant + expiry.
+- Diagram tenant protection across API, query builder, DB/search index, and cache.
+- Draft initial OpenAPI specs and at least 10 test cases covering retries, concurrent mutations, cross-tenant leaks, cache leaks, and throttling.
+- Explain performance, cost, cacheability, and operational trade-offs across GET, synchronous POST search, and async jobs.
 
-### Gợi ý lời giải
+### Suggested solution
 
-Một phương án có cơ sở:
+A solid architecture:
 
-- **GET /orders** cho filter đơn giản, sort/limit/cursor có giới hạn; 200 ngay cả khi không có kết quả.
-- **POST /orders/search** cho biểu thức JSON phức tạp; 200 nếu xử lý đồng bộ; không chấp nhận raw SQL và không bỏ qua quyền dữ liệu.
-- **POST /saved-searches** trả 201 + Location khi tạo bộ lọc được lưu, quyền đọc định nghĩa khác quyền xem từng đơn trong kết quả.
-- **POST /search-jobs** trả 202 + Location khi nhận job xuất báo cáo; GET status/result có kiểm tra owner/tenant; idempotency key tránh tạo trùng job.
-- Sort `createdAt DESC, id DESC` và cursor chứa vị trí + fingerprint đã được bảo vệ; khi dữ liệu thay đổi, cam kết eventual consistency hoặc snapshot tùy nhu cầu.
+- **GET /orders** for simple filters with bounded sort/limit/cursor; 200 even on empty matches.
+- **POST /orders/search** for complex JSON expressions; 200 if synchronous; rejects raw SQL and enforces data permissions.
+- **POST /saved-searches** returning 201 + Location for saved filters, keeping definition-read permissions distinct from per-order result permissions.
+- **POST /search-jobs** returning 202 + Location for CSV report jobs; GET status/result verify owner/tenant; idempotency keys avoid duplicate jobs.
+- Sort `createdAt DESC, id DESC` with protected positional + fingerprint cursors; promise eventual consistency or snapshots based on business needs.
 
-Để kiểm chứng, cần benchmark với dữ liệu đại diện, phân tích query plan, mô phỏng lỗi search index và kiểm thử lộ dữ liệu qua facet/count, URL, cache, file CSV hoặc cursor. Không cho một tenant có nhiều query nặng làm hết connection pool của tenant khác.
+Validate with representative benchmarks, query-plan audits, simulated search-index outages, and leak tests across facets/counts, URLs, caches, CSV files, and cursors. Prevent one tenant's heavy queries from exhausting another tenant's connection pool.
 
-## 17. Những phản mẫu thường gặp
+## 17. Common anti-patterns
 
-1. **Nhét JSON lớn vào query string GET:** URL khó dùng, rủi ro vượt giới hạn proxy và bị log; nên giới hạn hoặc dùng POST có schema.
-2. **Gửi body với GET để vượt giới hạn URL:** ngữ nghĩa không được định nghĩa chung và tương thích kém với trung gian.
-3. **Mọi tìm kiếm đều POST dù chỉ có vài filter:** bỏ lợi ích bookmark/caching và semantics GET mà không có nhu cầu cụ thể.
-4. **Dùng GET để tạo báo cáo/job có side effect nghiệp vụ:** vi phạm kỳ vọng safe; crawler/prefetch có thể vô tình kích hoạt thao tác.
-5. **Cho phép client gửi tên cột SQL hay biểu thức tùy ý:** dẫn đến injection, lọc trường không được phép và truy vấn tốn kém.
-6. **Áp tenant ở nhánh đầu nhưng quên nhánh OR:** trả dữ liệu tenant khác dù điều kiện nhìn qua có vẻ đúng.
-7. **Chỉ lọc items, bỏ qua count/facets/aggregations:** rò thông tin qua metadata.
-8. **Cursor chỉ base64 cặp ID:** dễ sửa, tái sử dụng cho tenant hoặc query khác; phải ràng buộc và bảo vệ.
-9. **Sort không ổn định:** nhiều bản ghi cùng `createdAt` có thể trùng/thiếu khi phân trang.
-10. **Cache public cho dữ liệu cá nhân hoặc tenant:** rò dữ liệu giữa người dùng; cần cache policy và key đúng.
-11. **Trả 404 khi không có kết quả:** đánh đồng tài nguyên collection tồn tại với tập kết quả rỗng.
-12. **Trả 201 cho POST search không tạo resource:** làm sai hợp đồng phương thức/kết quả.
-13. **Trả 202 nhưng không có job tracking:** client không biết tiến độ, thời điểm thành công hoặc cách xử lý thất bại.
-14. **Không bảo vệ URL tải kết quả search job:** lộ file nhạy cảm khi người khác biết đường dẫn.
-15. **Coi POST là bí mật tuyệt đối:** body cũng có thể lộ qua tracing/logging; cần redaction và TLS.
-16. **Không kiểm soát query budget:** request hợp lệ có thể đánh sập database/search cluster.
+1. **Stuffing large JSON into GET query strings:** awkward URLs, proxy size-limit failures, and URL logging exposure; bound queries or use schema-validated POST.
+2. **Sending bodies with GET to bypass URL caps:** lacks standard semantics and breaks intermediaries.
+3. **Making every search a POST despite having only a few filters:** forfeits bookmarkability, caching, and GET semantics needlessly.
+4. **Using GET to launch side-effecting reports/jobs:** violates safety; crawlers and prefetches can trigger work accidentally.
+5. **Accepting arbitrary client SQL column names or expressions:** leads to injection, forbidden-field filtering, and costly queries.
+6. **Applying tenant guard in the first branch while forgetting OR:** leaks other tenants' data despite seeming protected.
+7. **Filtering items while ignoring counts/facets/aggregations:** leaks data via metadata.
+8. **Encoding cursors as bare Base64 ID pairs:** trivial to edit and replay across tenants or queries; bind and protect them.
+9. **Non-deterministic sorting:** tied `createdAt` rows duplicate/skip during pagination.
+10. **Public caching on personal or tenant data:** leaks data across users; fix cache policies and keys.
+11. **Returning 404 on zero results:** conflates missing collection resources with empty result sets.
+12. **Returning 201 on non-persisting POST search:** violates method/outcome contracts.
+13. **Returning 202 without job tracking:** leaves clients unable to monitor progress, completion, or failures.
+14. **Leaving search-job download URLs unprotected:** leaks sensitive exports if paths are guessed.
+15. **Treating POST as inherently confidential:** request bodies still leak via tracing/logging; enforce TLS and redaction.
+16. **Omitting query budgets:** valid requests can crash the database or search cluster.
 
-## 18. Checklist trước khi phát hành API truy vấn
+## 18. Pre-release checklist for query APIs
 
-- [ ] GET được dùng cho truy vấn đọc đơn giản, safe/idempotent, có giới hạn và quy tắc encode query parameters rõ ràng.
-- [ ] POST search có schema JSON, chỉ dùng khi cần và phân biệt 200 đồng bộ, 201 tạo saved search, 202 chạy job.
-- [ ] Không dựa vào body của GET; không nhúng thông tin nhạy cảm vào URL.
-- [ ] Có allowlist field/operator/sort/projection và giới hạn số node, độ sâu, số giá trị, độ dài text, body size.
-- [ ] Lọc tenant và quyền tài nguyên ở service/database/search; các nhánh OR, count, facet, cache đều được bảo vệ.
-- [ ] Truy vấn được tham số hóa; không đưa raw SQL/JPQL/script từ input vào database.
-- [ ] Pagination có giới hạn; sort có khóa phụ duy nhất; cursor được ràng buộc query, sort, tenant, quyền và thời hạn.
-- [ ] Hợp đồng nêu rõ dữ liệu thay đổi giữa các trang, eventual consistency và snapshot nếu có.
-- [ ] Caching của GET theo dữ liệu công khai/riêng tư, ETag/304 khi phù hợp; POST không được giả định cache tự nhiên.
-- [ ] Saved search và search job có owner, tenant, TTL, status, quota, audit và quyền đọc kết quả.
-- [ ] Có rate limit, timeout, query budget, index phù hợp và metrics/trace an toàn cho hệ thống vận hành.
-- [ ] OpenAPI mô tả đúng query/body, 200/201/202/4xx/5xx, security, cursor và Problem Details.
-- [ ] Test bao gồm empty results, invalid filters/cursor, auth, tenant isolation, URL/body limits, retry và hiệu năng.
+- [ ] GET handles simple, safe/idempotent reads with explicit bounds and query-parameter encoding rules.
+- [ ] POST search uses a JSON schema only when warranted, separating 200 sync, 201 saved search, and 202 async job.
+- [ ] Never relies on GET bodies; keeps sensitive values out of URLs.
+- [ ] Enforces field/operator/sort/projection allowlists and caps node count, depth, IN values, text length, and body size.
+- [ ] Enforces tenant and resource permissions across service/DB/search, covering OR branches, counts, facets, and caches.
+- [ ] Parameterizes all queries; never executes raw SQL/JPQL/script inputs.
+- [ ] Bounds pagination; uses unique sort tie-breakers; binds cursors to query, sort, tenant, permissions, and expiry.
+- [ ] Documents mid-traversal mutations, eventual consistency, and snapshot guarantees if offered.
+- [ ] Configures GET caching by public vs. private sensitivity and ETags/304 where valid; never assumes POST caches automatically.
+- [ ] Protects saved searches and search jobs with owners, tenants, TTLs, statuses, quotas, audits, and result-access checks.
+- [ ] Enforces rate limits, timeouts, query budgets, proper indexes, and safe operational metrics/traces.
+- [ ] OpenAPI documents query/body schemas, 200/201/202/4xx/5xx, security, cursors, and Problem Details.
+- [ ] Tested empty results, bad filters/cursors, auth, tenant isolation, URL/body caps, retries, and performance.
 
-## 19. Tài liệu tiêu chuẩn và công cụ để đối chiếu
+## 19. Reference standards and tools
 
-- **RFC 9110 — HTTP Semantics:** GET, POST, safe/idempotent methods, 200/201/202, 413/414 và các status khác. https://www.rfc-editor.org/rfc/rfc9110.html
-- **RFC 9111 — HTTP Caching:** freshness, validator và quyền dùng cache. https://www.rfc-editor.org/rfc/rfc9111.html
-- **RFC 9457 — Problem Details for HTTP APIs:** response lỗi có cấu trúc với `application/problem+json`. https://www.rfc-editor.org/rfc/rfc9457.html
-- **RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax:** cú pháp URI và percent-encoding. https://www.rfc-editor.org/rfc/rfc3986.html
-- **OpenAPI Specification 3.1:** mô tả GET query parameters, POST request body, security và response. https://spec.openapis.org/oas/v3.1.0
-- **Spring MVC, Jakarta Validation và database query builder:** cách áp dụng `@RequestParam`/`@RequestBody`, validate DTO và bind parameters theo công nghệ dự án.
+- **RFC 9110 — HTTP Semantics:** GET, POST, safe/idempotent methods, 200/201/202, 413/414, and related statuses. https://www.rfc-editor.org/rfc/rfc9110.html
+- **RFC 9111 — HTTP Caching:** freshness, validators, and cache permissions. https://www.rfc-editor.org/rfc/rfc9111.html
+- **RFC 9457 — Problem Details for HTTP APIs:** structured error responses using `application/problem+json`. https://www.rfc-editor.org/rfc/rfc9457.html
+- **RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax:** URI syntax and percent-encoding. https://www.rfc-editor.org/rfc/rfc3986.html
+- **OpenAPI Specification 3.1:** documenting GET query params, POST request bodies, security, and responses. https://spec.openapis.org/oas/v3.1.0
+- **Spring MVC, Jakarta Validation, and database query builders:** `@RequestParam`/`@RequestBody`, DTO validation, and parameter binding in your stack.
 
-**Điểm cần nhớ:** `GET` là lựa chọn tự nhiên cho truy vấn tập hợp ngắn, an toàn và có URI chia sẻ/cache; `POST` hữu ích khi biểu thức tìm kiếm phức tạp, hoặc khi tạo tài nguyên tìm kiếm và job có vòng đời. Dù dùng phương thức nào, hợp đồng phải xác định đúng tài nguyên, điều kiện truy vấn, quyền/tenant, giới hạn tải, phân trang, cache, mã trạng thái và cách client sử dụng kết quả. API tìm kiếm đáng tin cậy là API **không trả dữ liệu vượt quyền và không cho phép một biểu thức hợp lệ tiêu tốn tài nguyên vô hạn**.
+**Key takeaway:** `GET` is the natural fit for short, safe, shareable, cacheable collection queries; `POST` shines when search expressions grow complex or when creating search resources and lifecycle-managed jobs. Whichever method you pick, the contract must establish the target resource, query rules, tenant/permission boundaries, load limits, pagination, caching, status codes, and client consumption rules. A trustworthy search API **never returns unauthorized data and never lets a valid expression consume unbounded resources**.

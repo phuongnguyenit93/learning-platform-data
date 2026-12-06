@@ -1,51 +1,51 @@
-# Định tuyến bản ghi hợp lệ, bị loại và cần kiểm tra
+# Routing Valid, Rejected, and Review-Required Records
 
-## 1. Mục đích của định tuyến trong pipeline dữ liệu
+## 1. Purpose of Routing in a Data Pipeline
 
-Trong module **DATA_PROCESSING**, một pipeline đọc dữ liệu từ collection, tệp, truy vấn hoặc luồng sự kiện, sau đó chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp. Không phải bản ghi đầu vào nào cũng đủ điều kiện đi tiếp đến kết quả cuối cùng. Có bản ghi hoàn toàn hợp lệ, có bản ghi đã xác định không đáp ứng hợp đồng hoặc chính sách, và có bản ghi cần thêm bằng chứng hay xét duyệt.
+In the **DATA_PROCESSING** module, a pipeline reads data from collections, files, queries, or event streams, then normalizes, filters, transforms, joins, groups, and aggregates it. Not every input record is eligible to continue to the final output. Some records are completely valid, some definitely fail the contract or policy, and some require additional evidence or manual review.
 
-**Định tuyến bản ghi** (*record routing*) là quá trình đánh giá một bản ghi theo bộ quy tắc được công bố và chuyển nó tới nhánh xử lý phù hợp. Trong bài học, ta sử dụng ba nhánh nghiệp vụ:
+**Record routing** is the process of evaluating a record against a published rule set and directing it to the appropriate processing branch. In this lesson, we use three business branches:
 
-1. **VALID / hợp lệ:** đủ trường bắt buộc, đạt các ràng buộc và được phép xử lý tiếp.
-2. **REJECTED / bị loại:** có cơ sở xác định không được đưa vào luồng kết quả; lý do bị loại phải rõ ràng.
-3. **REVIEW / cần kiểm tra:** chưa thể đưa ra quyết định cuối cùng hoặc có tín hiệu cần thẩm định theo chính sách; giữ bản ghi ở luồng chờ để xử lý bổ sung.
+1. **VALID:** has all required fields, meets constraints, and is permitted to continue processing.
+2. **REJECTED:** has a definite basis for exclusion from the result stream; the rejection reason must be explicit.
+3. **REVIEW:** cannot yet reach a final decision or shows signals requiring review per policy; holds the record in a pending stream for supplemental processing.
 
-Ví dụ một hệ thống tiếp nhận thanh toán:
+Example of a payment ingestion system:
 
-| Bản ghi | Điều kiện | Tuyến | Hành động |
+| Record | Condition | Route | Action |
 | --- | --- | --- | --- |
-| Giao dịch USD có đủ ID, số tiền dương, điểm rủi ro 10 | Đạt hợp đồng và chính sách | VALID | Chuyển sang join/tổng hợp và ghi đích |
-| Giao dịch thiếu `eventId` | Thiếu khóa để kiểm soát trùng lặp | REJECTED | Lưu thông tin lỗi và cách ly theo quy định |
-| Giao dịch của tài khoản bị chặn | Chính sách xác nhận không được xử lý | REJECTED | Lưu quyết định từ chối, không tính vào tổng tiền |
-| Giao dịch hợp lệ nhưng điểm rủi ro 90 | Cần xét duyệt theo ngưỡng rủi ro | REVIEW | Đưa vào hàng chờ kiểm tra |
-| Giao dịch thiếu điểm rủi ro nhưng đủ thông tin khác | Chính sách cho phép xét duyệt khi thiếu kết quả đánh giá | REVIEW | Chờ bổ sung thông tin hoặc quyết định |
-| Kho dữ liệu đánh giá rủi ro tạm mất kết nối | Lỗi hạ tầng chưa tạo được quyết định | Chưa phân tuyến nghiệp vụ | Retry có backoff, pause hoặc dừng theo chính sách |
+| USD transaction with ID, positive amount, risk score 10 | Meets contract and policy | VALID | Proceed to join/aggregation and write to target |
+| Transaction missing `eventId` | Missing key for duplicate control | REJECTED | Persist error info and quarantine per policy |
+| Transaction from a blocked account | Policy confirms it must not be processed | REJECTED | Record rejection decision; exclude from amount totals |
+| Valid transaction with risk score 90 | Requires review per risk threshold | REVIEW | Send to review queue |
+| Transaction missing risk score with complete other info | Policy allows review when evaluation score is missing | REVIEW | Wait for supplemental information or decision |
+| Risk-scoring data store temporarily disconnected | Infrastructure error; decision cannot be made yet | Not yet business-routed | Retry with backoff, pause, or halt per policy |
 
-Điều cốt lõi là **mỗi nhánh có một ý nghĩa và vòng đời riêng**. Một bản ghi đi vào REVIEW chưa phải giao dịch hợp lệ; một bản ghi REJECTED vì sai hợp đồng khác với một bản ghi bị từ chối bởi quy định nghiệp vụ. Vì vậy, ngoài tên tuyến cần giữ **mã lý do** và thông tin nguồn gốc.
+The essential principle is that **each branch has its own meaning and lifecycle**. A record entering REVIEW is not yet a valid transaction; a record REJECTED for violating the contract differs from a record rejected by business rules. Therefore, besides the route name, preserve the **reason code** and origin metadata.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt `filter`, `validate`, `classify` và `route`; thiết kế kết quả phân loại không mơ hồ.
-- Xây dựng bảng quy tắc với thứ tự ưu tiên, điều kiện thiếu dữ liệu và đường xử lý lỗi.
-- Viết bộ định tuyến ba nhánh bằng Java 17, Java Collections và Stream API.
-- Duy trì metadata, reason code, khả năng kiểm tra và xét duyệt lại.
-- Thiết kế đường ghi đầu ra, checkpoint và idempotency cho batch, streaming và xử lý phân tán.
-- Đối soát số bản ghi, thử nghiệm các ca biên và phát hiện việc rơi mất dữ liệu giữa các tuyến.
+- Distinguish `filter`, `validate`, `classify`, and `route`; design unambiguous classification results.
+- Build decision tables with priority order, missing-data conditions, and error-handling paths.
+- Write a three-way router using Java 17, Java Collections, and the Stream API.
+- Maintain metadata, reason codes, auditability, and re-evaluation capabilities.
+- Design output paths, checkpoints, and idempotency for batch, streaming, and distributed processing.
+- Reconcile record counts, test boundary cases, and detect dropped records across routes.
 
-## 2. Phân biệt lọc, kiểm tra hợp lệ, phân loại và định tuyến
+## 2. Distinguishing Filtering, Validation, Classification, and Routing
 
-Các thao tác này thường được viết nối nhau nhưng trả lời những câu hỏi khác nhau.
+These operations are often chained together yet answer different questions.
 
-| Thao tác | Câu hỏi | Kết quả điển hình |
+| Operation | Question | Typical Output |
 | --- | --- | --- |
-| `filter(predicate)` | Bản ghi có thỏa điều kiện để giữ trong luồng này? | Giữ hoặc bỏ khỏi Stream hiện tại |
-| Validation | Bản ghi có đúng schema, kiểu, miền giá trị, điều kiện liên trường? | Hợp lệ hoặc danh sách lỗi |
-| Classification | Bản ghi thuộc nhóm nào dựa trên chính sách? | VALID, REJECTED, REVIEW kèm lý do |
-| Routing | Quyết định đó phải đến sink/queue/hàng chờ nào? | Ghi bản ghi, kết quả và metadata đến đích tương ứng |
+| `filter(predicate)` | Does the record satisfy the condition to stay in this stream? | Keep or drop from the current Stream |
+| Validation | Does the record conform to schema, types, domains, and cross-field rules? | Valid or list of violations |
+| Classification | Which group does the record belong to under policy? | VALID, REJECTED, REVIEW with reason |
+| Routing | Which sink/queue/waiting store must that decision go to? | Write record, outcome, and metadata to corresponding target |
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Payment> accepted = payments.stream()
@@ -53,48 +53,48 @@ List<Payment> accepted = payments.stream()
     .toList();
 ~~~
 
-Đoạn mã này **không lưu lý do** vì sao một giao dịch bị bỏ khỏi tập kết quả; nếu dùng như một bước kiểm tra tính hợp lệ trong sản xuất, rất khó đối soát giao dịch thất bại. Khi cần theo dõi mọi bản ghi, hãy dùng **hàm phân loại trả về quyết định có cấu trúc**, rồi tách nhánh dựa trên quyết định đó.
+This snippet **does not store reasons** why a transaction was dropped from the result set; if used as a production validation step, reconciling failed transactions becomes very difficult. When every record must be tracked, use a **classification function returning a structured decision**, then split branches based on that decision.
 
-Với đúng **hai nhóm** và chính sách đơn giản, `Collectors.partitioningBy` có thể phù hợp. Với **ba tuyến**, `Collectors.groupingBy` theo một `enum` hoặc bộ gom có cấu trúc sẽ rõ ràng hơn. `Stream.filter` vẫn hữu ích ở **sau** bước phân loại để lấy bản ghi đã thuộc một nhánh xác định.
+For strictly **two groups** and simple policy, `Collectors.partitioningBy` may fit. For **three routes**, `Collectors.groupingBy` keyed by an `enum` or a structured collector is clearer. `Stream.filter` remains useful **after** classification to extract records belonging to a specific branch.
 
-### 2.1. “Bị loại” không đồng nghĩa với “bị lỗi kỹ thuật”
+### 2.1. "Rejected" Is Not Synonymous with "Technical Failure"
 
-Phân biệt ít nhất bốn tình huống:
+Distinguish at least four situations:
 
-- **Dữ liệu không đúng hợp đồng**: thiếu field bắt buộc, giá trị không parse được, timestamp không hợp lệ. Có thể định tuyến REJECTED và đưa vào quarantine để sửa nguồn hoặc nhập lại.
-- **Từ chối theo chính sách nghiệp vụ**: thông tin đúng cấu trúc nhưng giao dịch vi phạm quy định được xác nhận. Cần mã lý do và bản ghi audit.
-- **Cần thẩm định**: dữ liệu đủ để nhận biết sự kiện nhưng chưa đủ để chấp thuận/từ chối, hoặc đạt ngưỡng phải kiểm tra. Định tuyến REVIEW.
-- **Lỗi vận hành tạm thời**: mất kết nối broker, timeout database, dịch vụ phụ thuộc không sẵn sàng. Nên **retry/pause** theo chính sách, không tự xem đây là lý do nghiệp vụ để loại một bản ghi.
+- **Non-conforming data:** missing required fields, unparseable values, invalid timestamps. Can route to REJECTED and quarantine for source remediation or re-ingestion.
+- **Business policy rejection:** structurally valid information, yet the transaction violates a confirmed rule. Needs a reason code and audit record.
+- **Needs review:** enough data to identify the event, yet insufficient to approve/decline, or reaches a review threshold. Route to REVIEW.
+- **Transient operational error:** broker disconnect, database timeout, dependent service unavailable. Should **retry/pause** per policy rather than turning it into a business reason to reject a record.
 
-Một triển khai có thể có nhiều sink vật lý như accepted topic, rejected archive, review queue, technical retry queue và DLQ. Việc bài học dùng **ba tuyến nghiệp vụ** không có nghĩa mọi lỗi đều phải bị ép thành một trong ba tuyến.
+An implementation may have multiple physical sinks such as an accepted topic, rejected archive, review queue, technical retry queue, and DLQ. Using **three business routes** in this lesson does not mean every error must be forced into one of those three sinks.
 
-## 3. Hợp đồng đầu vào và đầu ra của bộ định tuyến
+## 3. Input and Output Contracts of a Router
 
-Để định tuyến nhất quán, cần công bố **hợp đồng đầu vào**:
+For consistent routing, publish an **input contract**:
 
-- `eventId` dùng nhận diện sự kiện và hỗ trợ idempotency.
-- `customerId` là khóa khách hàng đã được chuẩn hóa theo hợp đồng.
-- `amount` được biểu diễn dạng decimal chính xác, có đơn vị tiền rõ ràng.
-- `currency` thuộc tập mã được phép.
-- `riskScore` có thể thiếu theo hợp đồng ví dụ; khi có phải trong khoảng 0–100.
-- `blocked` là trạng thái chặn được xác nhận từ chính sách tại thời điểm đánh giá.
-- `eventTime` xác định thời điểm sự kiện, không mặc nhiên là thời điểm hệ thống nhận.
+- `eventId` identifies the event and supports idempotency.
+- `customerId` is a normalized customer key per contract.
+- `amount` is represented as an exact decimal with an explicit currency unit.
+- `currency` belongs to the permitted code set.
+- `riskScore` may be missing per the example contract; when present, must be within 0–100.
+- `blocked` is the block status confirmed by policy at evaluation time.
+- `eventTime` specifies when the event occurred, not implicitly when the system received it.
 
-**Đầu ra** không chỉ là `boolean`. Một kết quả phân loại nên có:
+**Output** is not just a `boolean`. A classification result should include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `route` | VALID, REJECTED hoặc REVIEW |
-| `reasonCode` | Mã máy đọc được như `INVALID_AMOUNT`, `BLOCKED_ACCOUNT`, `HIGH_RISK` |
-| `sourceId` / `eventId` | Dùng truy vết và đối chiếu với bản ghi nguồn |
-| `normalizedRecord` | Bản ghi đã được chuyển sang mô hình chuẩn, khi chuyển đổi thành công |
-| `schemaVersion` | Phiên bản schema của payload |
-| `policyVersion` | Phiên bản luật dùng để phân tuyến |
-| `sourcePosition` | Tệp + dòng, truy vấn + cursor hoặc topic/partition/offset |
-| `decisionTime` | Thời điểm quyết định để phục vụ audit; không nên ảnh hưởng ngầm đến nội dung quyết định |
-| `errorDetails` | Thông tin chẩn đoán đã giới hạn và bảo vệ dữ liệu nhạy cảm |
+| `route` | VALID, REJECTED, or REVIEW |
+| `reasonCode` | Machine-readable code such as `INVALID_AMOUNT`, `BLOCKED_ACCOUNT`, `HIGH_RISK` |
+| `sourceId` / `eventId` | For tracing and matching against source records |
+| `normalizedRecord` | Record converted into canonical model, when conversion succeeds |
+| `schemaVersion` | Schema version of the payload |
+| `policyVersion` | Rule version used to route |
+| `sourcePosition` | File + line, query + cursor, or topic/partition/offset |
+| `decisionTime` | Time of decision for auditing; should not implicitly alter the decision content |
+| `errorDetails` | Bounded diagnostics with sensitive data redacted |
 
-Ví dụ envelope định tuyến:
+Example routing envelope:
 
 ~~~json
 {
@@ -112,65 +112,65 @@ Ví dụ envelope định tuyến:
 }
 ~~~
 
-Đây chỉ là metadata minh họa, **không thay thế payload gốc** cần lưu an toàn nếu quy trình kiểm tra lại yêu cầu dữ liệu đó. Không ghi đầy đủ thông tin thanh toán hoặc dữ liệu cá nhân nhạy cảm vào log công khai.
+This is only illustrative metadata and **does not replace the original payload**, which must be safely stored if re-inspection requires that data. Do not write full payment details or sensitive personal data into open logs.
 
-## 4. Thiết kế quy tắc phân loại và thứ tự ưu tiên
+## 4. Designing Classification Rules and Priority Order
 
-Một bộ định tuyến cần tạo đúng một **quyết định cuối cùng ở thời điểm đánh giá** cho mỗi bản ghi đã đủ điều kiện để phân loại. Khi có nhiều điều kiện cùng đúng, phải biết điều kiện nào ưu tiên.
+A router must produce exactly one **final decision at evaluation time** for each record eligible for classification. When multiple conditions hold simultaneously, you must know which takes precedence.
 
-Chính sách minh họa của bài:
+Illustrative policy in this lesson:
 
-1. **Thiếu hoặc sai hợp đồng cốt lõi** như `eventId` trống, số tiền không hợp lệ: REJECTED.
-2. **Bị cấm theo quy định nghiệp vụ** như tài khoản đã bị chặn: REJECTED.
-3. **Thiếu kết quả đánh giá có thể bổ sung** như `riskScore == null`: REVIEW.
-4. **Điểm rủi ro trong khoảng hợp lệ và >= 80**: REVIEW.
-5. **Còn lại**: VALID.
+1. **Missing or violating core contract** such as blank `eventId` or invalid amount: REJECTED.
+2. **Prohibited by business rules** such as blocked account: REJECTED.
+3. **Missing supplementable assessment result** such as `riskScore == null`: REVIEW.
+4. **Risk score within valid range and >= 80**: REVIEW.
+5. **Otherwise**: VALID.
 
-Đây là ví dụ giả định cho giáo dục. Trong sản phẩm thực tế, điểm rủi ro, điều kiện chặn, ý nghĩa của giá trị thiếu và quyền quyết định phải do nghiệp vụ, an toàn dữ liệu và vận hành xác nhận.
+This is a hypothetical educational example. In real products, risk scores, block conditions, missing-value semantics, and approval authority must be confirmed by business, security, and operations teams.
 
-### 4.1. Bảng quyết định
+### 4.1. Decision Table
 
-| Điều kiện cốt lõi | Tài khoản bị chặn | Điểm rủi ro | Quyết định | Lý do |
+| Core Conditions | Blocked Account | Risk Score | Decision | Reason |
 | --- | --- | --- | --- | --- |
-| Không hợp lệ | Bất kỳ | Bất kỳ | REJECTED | `INVALID_* / MISSING_FIELD` |
-| Hợp lệ | Có | Bất kỳ | REJECTED | `BLOCKED_ACCOUNT` |
-| Hợp lệ | Không | Thiếu (`null`) | REVIEW | `MISSING_RISK_SCORE` |
-| Hợp lệ | Không | Ngoài 0–100 | REJECTED | `INVALID_RISK_SCORE` |
-| Hợp lệ | Không | Từ 80 đến 100 | REVIEW | `HIGH_RISK` |
-| Hợp lệ | Không | Từ 0 đến 79 | VALID | `ACCEPTED` |
+| Invalid | Any | Any | REJECTED | `INVALID_* / MISSING_FIELD` |
+| Valid | Yes | Any | REJECTED | `BLOCKED_ACCOUNT` |
+| Valid | No | Missing (`null`) | REVIEW | `MISSING_RISK_SCORE` |
+| Valid | No | Outside 0–100 | REJECTED | `INVALID_RISK_SCORE` |
+| Valid | No | 80 to 100 | REVIEW | `HIGH_RISK` |
+| Valid | No | 0 to 79 | VALID | `ACCEPTED` |
 
-Nếu một bản ghi vừa có `amount` sai vừa bị chặn, **nhánh cốt lõi sai hợp đồng** thắng trong chính sách này. Lý do phụ vẫn có thể được ghi an toàn để điều tra, nhưng chỉ xuất một **mã lý do chính** nhằm giữ quyết định rõ ràng. Nếu nghiệp vụ muốn lưu tất cả lỗi, có thể trả về danh sách `Violation` kèm `primaryReason` được chọn bằng thứ tự ưu tiên công bố.
+If a record has both an invalid `amount` and a blocked account, the **core contract violation branch** wins under this policy. Secondary reasons can still be safely recorded for investigation, yet only one **primary reason code** is emitted to keep decisions clear. If the business wants all violations recorded, return a list of `Violation` items alongside a `primaryReason` selected by published precedence.
 
-Điểm đáng chú ý: giá trị `riskScore` là một trường tùy chọn **theo hợp đồng ví dụ**. Thiếu `amount` thì REJECTED, nhưng thiếu điểm rủi ro thì REVIEW. Không có quy tắc chung rằng `null` luôn là lỗi hay luôn được thay bằng giá trị mặc định.
+Note that `riskScore` is an optional field **under the example contract**. Missing `amount` yields REJECTED, while missing risk score yields REVIEW. There is no universal rule that `null` is always an error or always replaced by a default.
 
-### 4.2. Tính đầy đủ, không chồng lấn và ổn định
+### 4.2. Exhaustive, Non-Overlapping, and Deterministic
 
-Một bộ quy tắc tốt cần có ba thuộc tính:
+A well-designed rule set needs three properties:
 
-- **Đầy đủ** (*exhaustive*): mọi input có thể phân loại đều đến một tuyến hợp lệ hoặc một nhánh lỗi kỹ thuật đã được định nghĩa.
-- **Duy nhất tại thời điểm đánh giá** (*exclusive outcome*): không vừa phát bản ghi vào VALID vừa phát vào REVIEW do hai điều kiện cạnh tranh; nếu cần nhiều mục đích giao hàng, phải đặt chúng sau một quyết định thống nhất.
-- **Ổn định** (*deterministic*) với cùng input và `policyVersion`: tránh kết quả phụ thuộc thứ tự duyệt của `HashMap`, locale mặc định, `LocalDate.now()` hoặc dữ liệu tham chiếu thay đổi mà không ghi nhận phiên bản.
+- **Exhaustive:** every classifiable input reaches either a valid route or a defined technical error branch.
+- **Exclusive at evaluation time:** never emit a record to both VALID and REVIEW due to competing rules; if multiple delivery targets are needed, place them downstream of one unified decision.
+- **Deterministic** for the same input and `policyVersion`: avoid outcomes depending on `HashMap` iteration order, default locale, `LocalDate.now()`, or unversioned mutable reference data.
 
-Quyết định có thể thay đổi **sau khi có thông tin mới** hoặc sau quá trình duyệt; sự thay đổi đó là một sự kiện trạng thái mới, không có nghĩa một lần đánh giá được phép trả về hai tuyến đồng thời.
+A decision may change **once new information arrives** or after review; that change is a new state event, not permission for a single evaluation to return two routes simultaneously.
 
 ~~~mermaid
 flowchart TD
-    A["Bản ghi + metadata nguồn"] --> B["Parse / chuẩn hóa / validate"]
-    B -->|Sai hợp đồng| R["REJECTED: reason + quarantine"]
-    B -->|Đạt| C{"Bị chặn theo chính sách?"}
-    C -->|Có| R2["REJECTED: quyết định nghiệp vụ"]
-    C -->|Không| D{"Thiếu riskScore?"}
-    D -->|Có| Q["REVIEW: cần bổ sung"]
-    D -->|Không| E{"Điểm ngoài 0–100?"}
-    E -->|Có| R
-    E -->|Không| F{"Điểm >= 80?"}
-    F -->|Có| Q
-    F -->|Không| V["VALID: xử lý tiếp"]
+    A["Record + source metadata"] --> B["Parse / normalize / validate"]
+    B -->|Contract violation| R["REJECTED: reason + quarantine"]
+    B -->|Passed| C{"Blocked by policy?"}
+    C -->|Yes| R2["REJECTED: business decision"]
+    C -->|No| D{"Missing riskScore?"}
+    D -->|Yes| Q["REVIEW: needs supplement"]
+    D -->|No| E{"Score outside 0–100?"}
+    E -->|Yes| R
+    E -->|No| F{"Score >= 80?"}
+    F -->|Yes| Q
+    F -->|No| V["VALID: continue processing"]
 ~~~
 
-## 5. Triển khai Java 17: quyết định ba nhánh
+## 5. Java 17 Implementation: Three-Way Decision
 
-Ví dụ sau dùng `record`, `enum`, `BigDecimal`, `List` và Stream API của Java 17. **Chỉ hỗ trợ USD**, số tiền dương tối đa hai chữ số thập phân và ngưỡng xem xét 80. Đây là hợp đồng giả định của bài.
+The following example uses Java 17 `record`, `enum`, `BigDecimal`, `List`, and the Stream API. **Only USD is supported**, positive amounts up to two decimal places, and review threshold 80. This is the lesson's hypothetical contract.
 
 ~~~java
 import java.math.BigDecimal;
@@ -284,7 +284,7 @@ public class ThreeWayRoutingExample {
 
     static Map<Route, List<Decision>> routeBatch(
             List<RawPayment> rows) {
-        // Mỗi input được phân loại một lần trước khi chia tuyến.
+        // Each input is classified once before splitting into routes.
         return rows.stream()
             .map(ThreeWayRoutingExample::classify)
             .collect(Collectors.groupingBy(Decision::route));
@@ -326,151 +326,151 @@ public class ThreeWayRoutingExample {
 }
 ~~~
 
-### 5.1. Tại sao ví dụ dùng Decision?
+### 5.1. Why Does the Example Use `Decision`?
 
-`Decision` giữ **tuyến**, **mã lý do**, **bản ghi nguồn** và **bản ghi đã chuẩn hóa nếu có**. Cấu trúc này giúp:
+`Decision` holds the **route**, **reason code**, **source record**, and **normalized record when available**. This structure helps:
 
-- Tách quyết định nghiệp vụ khỏi cách ghi vào tệp, database hoặc topic.
-- Tính metric theo `route` và `reason`, thay vì chỉ đếm số phần tử còn lại sau `filter`.
-- Đưa REVIEW tới bước bổ sung thông tin mà vẫn biết nguồn phát sinh.
-- Phân biệt bản ghi không parse được (`normalized == null`) với bản ghi đã chuẩn hóa nhưng đang chờ xét duyệt.
-- Kiểm thử hàm `classify` như một phép biến đổi không gây side effect.
+- Decouple business decisions from writing to files, databases, or topics.
+- Compute metrics by `route` and `reason` rather than merely counting elements surviving a `filter`.
+- Send REVIEW records to an enrichment/review step while still knowing their origin.
+- Distinguish unparseable records (`normalized == null`) from normalized records awaiting review.
+- Test `classify` as a side-effect-free transformation.
 
-**Không in hoặc log nguyên bản `Decision` trong sản xuất** nếu `RawPayment` chứa dữ liệu nhạy cảm. Ví dụ sử dụng dữ liệu giả và chỉ in số lượng, tổng tiền.
+**Do not print or log raw `Decision` objects in production** if `RawPayment` contains sensitive data. The example uses synthetic data and prints only counts and totals.
 
-### 5.2. Vì sao không ghi sink ngay trong map?
+### 5.2. Why Not Write to Sinks Inside `map`?
 
-Có thể viết:
+You could write:
 
 ~~~java
 rows.stream().map(row -> {
     Decision result = classify(row);
-    sendToDestination(result); // Side effect, ví dụ minh họa không triển khai.
+    sendToDestination(result); // Side effect; illustrative, not implemented.
     return result;
 });
 ~~~
 
-Nhưng biểu thức trung gian `map` **không chạy** nếu không có terminal operation; hơn nữa khi retry hoặc chạy song song, side effect có thể thực hiện lại, sai thứ tự hoặc bị bỏ dở. Thiết kế tốt hơn là **phân loại trước**, sau đó dùng một bước ghi đầu ra rõ ràng với cơ chế retry, transaction và idempotency phù hợp. Với dữ liệu lớn hoặc streaming, không nhất thiết phải gom toàn bộ `Decision` vào `Map` trong RAM; có thể xử lý theo từng lô giới hạn hoặc framework streaming.
+However, an intermediate `map` **does not execute** without a terminal operation; furthermore, on retries or parallel runs, side effects can re-execute, run out of order, or remain incomplete. A better design **classifies first**, then uses an explicit output-writing stage with proper retries, transactions, and idempotency. For large datasets or streaming, you do not have to collect all `Decision` objects into an in-RAM `Map`; process in bounded batches or via a streaming framework.
 
-### 5.3. Nếu không muốn giữ toàn bộ bản ghi trong bộ nhớ
+### 5.3. Avoiding Holding All Records in Memory
 
-`routeBatch` dùng `groupingBy` để giải thích rõ ba nhánh, nhưng sẽ giữ mọi kết quả trong RAM. Một pipeline nhập tệp lớn có thể thực hiện:
+`routeBatch` uses `groupingBy` to clearly illustrate the three branches, yet keeps all results in RAM. A large-file ingestion pipeline can instead:
 
-1. Đọc một bản ghi.
-2. Gọi `classify` đúng một lần.
-3. Đưa `Decision` vào buffer có giới hạn của tuyến tương ứng.
-4. Flush buffer sang sink theo lô; chỉ đánh dấu tiến độ sau khi mọi tuyến liên quan đã ghi bền vững.
-5. Cập nhật metric và tiếp tục bản ghi tiếp theo.
+1. Read one record.
+2. Call `classify` exactly once.
+3. Put the `Decision` into a bounded buffer for its corresponding route.
+4. Flush buffers to sinks in batches; advance progress only after all relevant routes have persisted durably.
+5. Update metrics and continue to the next record.
 
-Nếu một tuyến như REVIEW ghi chậm hơn hai tuyến còn lại, cần **backpressure hoặc buffer giới hạn**; không được âm thầm bỏ bản ghi REVIEW để cho VALID tiếp tục vô hạn.
+If one route like REVIEW writes more slowly than the other two, apply **backpressure or bounded buffers**; never silently discard REVIEW records to let VALID run ahead unchecked.
 
-## 6. Quy tắc quyết định: ưu tiên, nhiều lỗi và trường hợp chưa biết
+## 6. Decision Rules: Precedence, Multiple Errors, and Unknown Cases
 
-### 6.1. Chọn một lý do chính hay nhiều lý do?
+### 6.1. Pick One Primary Reason or Multiple Reasons?
 
-Một bản ghi có thể đồng thời vi phạm nhiều điều kiện: thiếu `customerId`, `amount` sai và `riskScore` không thuộc miền hợp lệ. Hai chiến lược:
+A record can violate multiple conditions simultaneously: missing `customerId`, invalid `amount`, and out-of-range `riskScore`. Two strategies:
 
-- **Fail-fast**: trả về lý do đầu tiên theo thứ tự ưu tiên. Đơn giản, rẻ và có hành vi xác định.
-- **Collect-all**: thu thập tất cả vi phạm có thể xác định an toàn, rồi chọn `primaryReason` theo một thứ tự ưu tiên cố định. Hữu ích cho việc sửa dữ liệu hàng loạt.
+- **Fail-fast:** return the first reason by priority order. Simple, cheap, and deterministic.
+- **Collect-all:** collect all safely determinable violations, then select `primaryReason` using a fixed priority order. Useful for bulk data repair.
 
-Khi collect-all, không nên gọi dịch vụ phụ thuộc tốn chi phí hoặc có side effect chỉ để thu đủ lý do nếu bản ghi đã sai hợp đồng cốt lõi. Cũng không nên công khai mọi chi tiết xác minh rủi ro trong kết quả trả về cho bên không có quyền.
+When collecting all violations, avoid calling expensive or side-effecting dependency services just to gather extra reasons if the record already failed core contract checks. Also avoid exposing detailed risk-scoring internals in responses to unauthorized parties.
 
-### 6.2. Phân biệt không biết với sai
+### 6.2. Distinguishing Unknown from Invalid
 
-Với một trường `riskScore`, ba trạng thái khác nhau:
+For `riskScore`, three states differ:
 
-- `riskScore = 20`: có kết quả và hợp lệ.
-- `riskScore = null`: thiếu kết quả đánh giá; ví dụ cho phép REVIEW.
-- `riskScore = -10`: kết quả có giá trị nhưng vi phạm miền dữ liệu; REJECTED.
+- `riskScore = 20`: result present and valid.
+- `riskScore = null`: assessment result missing; e.g., eligible for REVIEW.
+- `riskScore = -10`: value present yet violates domain bounds; REJECTED.
 
-Nếu bất kỳ trường thiếu nào cũng được đổi thành 0, bản ghi chưa được đánh giá rủi ro sẽ bị nhận là rủi ro thấp và đi nhầm tuyến VALID.
+If any missing field were converted to 0, unassessed records would appear low-risk and enter the VALID route by mistake.
 
-**Hệ thống phụ thuộc tạm lỗi** cũng khác với `riskScore = null` đã được công bố trong payload. Nếu không lấy được riskScore vì API timeout, trước tiên cần có chính sách retry/timeout/circuit breaker; chỉ chuyển REVIEW khi doanh nghiệp cho phép một quyết định chờ được tạo từ sự cố phụ thuộc đó.
+**Temporary dependency failures** also differ from `riskScore = null` declared in the payload. If `riskScore` cannot be fetched due to an API timeout, first apply retry/timeout/circuit-breaker policies; only route to REVIEW if the business permits creating a pending decision from that dependency outage.
 
-### 6.3. Khi chính sách thay đổi
+### 6.3. When Policy Changes
 
-Nếu ngưỡng REVIEW đổi từ 80 xuống 70, cùng bản ghi `riskScore = 75` có thể chuyển từ VALID sang REVIEW. Bởi vậy cần:
+If the REVIEW threshold drops from 80 to 70, the same record with `riskScore = 75` shifts from VALID to REVIEW. Therefore you must:
 
-- Gắn `policyVersion` vào quyết định, lưu ngày hiệu lực và người/luồng phê duyệt chính sách.
-- Khi replay, xác định muốn tái lập **quyết định lịch sử** theo luật cũ hay tái đánh giá theo luật hiện tại.
-- Kiểm thử ảnh hưởng đến số bản ghi từng tuyến và các tổng hợp đã công bố.
-- Định nghĩa cách xử lý những quyết định VALID đã ghi xuống sink nếu cần rút lại sau khi tái đánh giá.
+- Attach `policyVersion` to decisions, storing effective dates and policy approvers.
+- When replaying, decide whether to reproduce **historical decisions** under old rules or re-evaluate under current rules.
+- Test the impact on record counts per route and published aggregates.
+- Define how previously written VALID records are handled if they need retraction after re-evaluation.
 
-Không tự cập nhật ngưỡng cục bộ ở từng worker phân tán trong khi các node khác vẫn dùng quy tắc cũ mà không có cơ chế phối hợp.
+Never update thresholds locally on individual distributed workers while other nodes keep running old rules without coordination.
 
-## 7. Tổ chức đầu ra và vòng đời của ba tuyến
+## 7. Organizing Outputs and Lifecycles of the Three Routes
 
-### 7.1. VALID: tuyến đi tiếp vào xử lý dữ liệu
+### 7.1. VALID: The Route Continuing into Data Processing
 
-Bản ghi VALID có thể tiếp tục:
+VALID records can proceed to:
 
-- Chuẩn hóa cuối cùng, biến đổi, tính thuộc tính dẫn xuất.
-- Join với dữ liệu tham chiếu, phân nhóm theo khóa hoặc thời gian.
-- Tổng hợp theo currency, customer hoặc window.
-- Ghi vào database, tệp xuất hoặc topic kết quả.
+- Final normalization, transformation, and derived-attribute calculation.
+- Joins with reference data, grouping by keys or time.
+- Aggregation by currency, customer, or window.
+- Writing to databases, export files, or output topics.
 
-Điều kiện để nhận VALID phải đủ mạnh cho các thao tác downstream. Ví dụ một thanh toán `currency == "USD"` và số tiền hợp lệ có thể được cộng vào tổng USD; nếu hỗ trợ thêm EUR, phải nhóm theo currency hoặc có bước chuyển đổi tỷ giá được định nghĩa. Không được cộng USD và EUR chỉ vì cả hai đều có `BigDecimal`.
+Admission criteria for VALID must be strong enough for downstream operations. For example, payments with `currency == "USD"` and valid amounts can be summed into USD totals; if EUR is also supported, group by currency or apply a defined FX conversion step. Never add USD and EUR together simply because both use `BigDecimal`.
 
-### 7.2. REJECTED: lý do và khả năng điều tra
+### 7.2. REJECTED: Reasons and Investigation
 
-Tuyến REJECTED có thể cần hai cách lưu trữ tùy loại lý do:
+The REJECTED route may require different storage depending on reason type:
 
-| Loại bị loại | Nơi lưu gợi ý | Khả năng xử lý lại |
+| Rejection Type | Suggested Storage | Reprocessability |
 | --- | --- | --- |
-| Sai schema/định dạng | Quarantine có metadata nguồn và thông tin lỗi | Có thể reprocess sau khi sửa parser/dữ liệu |
-| Vi phạm ràng buộc chắc chắn | Bảng lỗi dữ liệu và bộ đếm | Reprocess khi nguồn được sửa có kiểm soát |
-| Bị chặn theo chính sách | Audit của quyết định từ chối | Cần quyết định mới/điều kiện mới trước khi đổi tuyến |
-| Bản ghi trùng đã xử lý | Dấu vết duplicate/dedup theo khóa | Không cộng lại; có thể trả kết quả idempotent |
+| Schema/format error | Quarantine with source metadata and error info | Can reprocess after fixing parser/data |
+| Definite constraint violation | Data-error table and counters | Reprocess after controlled source fix |
+| Blocked by policy | Rejection decision audit log | Requires a new decision/conditions before changing route |
+| Already-processed duplicate | Duplicate/dedup trail by key | Do not add again; may return idempotent result |
 
-**DLQ (Dead Letter Queue)** thường dùng để cách ly bản ghi không xử lý được sau chính sách retry hoặc lỗi có tính cố định. Đây là một cơ chế vận hành, không phải tên đồng nghĩa với “bị từ chối” về nghiệp vụ. Có thể dùng DLQ cho lỗi parse, nhưng không tự đưa mọi giao dịch bị chặn vào DLQ và mặc định retry vô hạn.
+A **DLQ (Dead Letter Queue)** typically holds messages that cannot be processed normally after retry policies or permanent errors. It is an operational mechanism, not synonymous with business "rejection". You can use a DLQ for parse failures, but do not automatically send all blocked transactions to a DLQ with infinite default retries.
 
-### 7.3. REVIEW: hàng đợi xét duyệt và trạng thái quyết định
+### 7.3. REVIEW: Review Queue and Decision States
 
-Bản ghi REVIEW cần một vòng đời riêng, chẳng hạn:
+REVIEW records need their own lifecycle, such as:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING_REVIEW
-    PENDING_REVIEW --> NEEDS_INFORMATION: Thiếu tài liệu
-    NEEDS_INFORMATION --> PENDING_REVIEW: Đã bổ sung
-    PENDING_REVIEW --> APPROVED: Quyết định duyệt
-    PENDING_REVIEW --> DECLINED: Quyết định từ chối
-    PENDING_REVIEW --> EXPIRED: Quá hạn theo chính sách
+    PENDING_REVIEW --> NEEDS_INFORMATION: Missing documents
+    NEEDS_INFORMATION --> PENDING_REVIEW: Supplemented
+    PENDING_REVIEW --> APPROVED: Approval decision
+    PENDING_REVIEW --> DECLINED: Decline decision
+    PENDING_REVIEW --> EXPIRED: Expired per policy
     APPROVED --> [*]
     DECLINED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Khi **APPROVED**, hệ thống phải áp dụng điều kiện đã được duyệt để phát hành bản ghi tới downstream **đúng một lần theo khóa nghiệp vụ**, không chỉ copy lại bản ghi vào tuyến VALID mà bỏ qua kiểm tra dữ liệu đã đổi phiên bản. Khi **DECLINED**, ghi quyết định với mã lý do; khi **EXPIRED**, xử lý theo quy định được công bố, không mặc định phê duyệt.
+When **APPROVED**, the system must apply approved conditions to release the record downstream **exactly once per business key**, rather than merely copying the record into VALID while skipping checks for changed record versions. When **DECLINED**, record the decision with a reason code; when **EXPIRED**, handle per published policy rather than defaulting to approval.
 
-Hồ sơ REVIEW nên có `reviewId`, `eventId`, `policyVersion`, trạng thái, thời điểm tạo, hạn xử lý, bằng chứng và dấu vết người/hệ thống quyết định theo phân quyền. Cần chống hai người phê duyệt đồng thời bằng version/optimistic locking hoặc transaction phù hợp.
+REVIEW records should carry `reviewId`, `eventId`, `policyVersion`, status, creation timestamp, deadline, evidence, and authorized reviewer/system audit trails. Prevent concurrent approvals by two reviewers using versioning/optimistic locking or proper transactions.
 
-Nếu người dùng/nhân viên sửa dữ liệu nguồn trong quá trình duyệt, hãy ghi nhận phiên bản bản ghi đã xét; khi dữ liệu đổi, có thể cần đánh giá lại thay vì sử dụng kết luận của phiên bản cũ.
+If a user/staff member edits source data during review, track the reviewed record version; when data changes, re-evaluation may be needed instead of reusing the conclusion from an older version.
 
-## 8. Định tuyến trong batch: đảm bảo không rơi mất bản ghi
+## 8. Routing in Batch: Ensuring No Record Is Lost
 
-Batch thường nhận một tập hữu hạn: một tệp, snapshot truy vấn hoặc `List`. Mục tiêu là khi batch được đánh dấu hoàn tất, mọi bản ghi đã đọc phải có kết quả rõ ràng.
+Batches typically receive a finite set: a file, query snapshot, or `List`. The goal is that once the batch is marked complete, every read record has an explicit outcome.
 
-Một thiết kế khả thi:
+A viable design:
 
 ~~~mermaid
 flowchart LR
-    S["Batch input + batchId"] --> C["Classify một lần"]
+    S["Batch input + batchId"] --> C["Classify once"]
     C --> V["VALID sink"]
     C --> R["REJECTED archive"]
     C --> Q["REVIEW queue"]
-    V --> K["Đối soát + commit batch"]
+    V --> K["Reconcile + commit batch"]
     R --> K
     Q --> K
 ~~~
 
-Bước **commit batch** chỉ nên thực hiện khi các sink cần thiết đã xác nhận kết quả bền vững. Nếu ghi VALID thành công nhưng ghi REVIEW thất bại, đánh dấu cả batch hoàn thành sẽ làm mất những bản ghi REVIEW.
+The **commit batch** step should execute only once required sinks have confirmed durable writes. If writing VALID succeeds yet writing REVIEW fails, marking the entire batch complete loses those REVIEW records.
 
-Giải pháp tùy hạ tầng gồm transaction trong cùng hệ CSDL, staging + atomic publish, outbox hoặc mỗi sink dùng khóa idempotency để chấp nhận ghi lại. Không có cơ chế chung bảo đảm transaction xuyên qua ba hệ thống độc lập; cần mô tả rõ **phạm vi atomicity** đang có.
+Infrastructure-dependent solutions include single-database transactions, staging + atomic publish, outbox, or idempotency keys per sink allowing safe overwrites/retries. No universal transaction spans three independent systems; explicitly document the **atomicity scope** you actually have.
 
-### 8.1. Công thức đối soát số lượng
+### 8.1. Count Reconciliation Formula
 
-Nếu mỗi bản ghi đã đọc được **phân tuyến đúng một lần theo lần xử lý cuối cùng** và chưa có nhánh đang chờ retry, ta có:
+If each read record is **routed exactly once on its final processing pass** and no branch is awaiting retry, we have:
 
 \[
 N_{\mathrm{input}}
@@ -479,201 +479,201 @@ N_{\mathrm{input}}
 + N_{\mathrm{REVIEW}}
 \]
 
-Ví dụ batch 6 bản ghi từ mã Java ở mục 5:
+For the 6-record batch in section 5's Java code:
 
 \[
 6 = 2 + 2 + 2
 \]
 
-Nếu có bản ghi tạm thời chưa phân loại vì lỗi hạ tầng, công thức cần thêm `N_pending` và trạng thái chưa hoàn tất; nếu có duplicate event trong đầu vào, cần phân biệt đếm theo **lần xuất hiện của bản ghi** với đếm theo **eventId duy nhất**.
+If some records are temporarily unclassified due to infrastructure errors, the formula must include `N_pending` and an incomplete state; if duplicate events exist in input, distinguish counting **record occurrences** from counting **unique `eventId`s**.
 
-Trong hệ thống có retry, một bản ghi có thể được đọc nhiều lần; metric `processing_attempts` không thể thay cho `unique_input_records`. Đối soát nên dựa trên batch ID + vị trí nguồn hoặc khóa hợp đồng, đồng thời có bộ đếm riêng cho số lần retry.
+In systems with retries, a record may be read multiple times; `processing_attempts` cannot substitute for `unique_input_records`. Reconcile using batch ID + source position or contract key, while maintaining a separate counter for retry attempts.
 
-### 8.2. Đối soát giá trị
+### 8.2. Value Reconciliation
 
-Ngoài đếm số bản ghi, với các giao dịch hợp lệ phải kiểm tra **tổng tiền theo currency** trước/sau các bước transform hoặc aggregation. Tổng tiền ở tuyến VALID không được bao gồm khoản đang chờ REVIEW hay bản ghi REJECTED. Nếu các bản ghi REVIEW được duyệt sau đó, kết quả tổng hợp cần có cơ chế cập nhật hoặc bổ sung idempotent theo ngày/cửa sổ phù hợp.
+Beyond record counts, verify **amount totals by currency** for valid transactions before/after transformation or aggregation steps. Totals on the VALID route must not include items pending REVIEW or REJECTED records. If REVIEW records are later approved, aggregate results need idempotent update or supplement mechanisms aligned with the appropriate date/window.
 
-Một báo cáo cần nói rõ liệu số liệu là **đã duyệt**, **đang chờ duyệt** hay **tổng yêu cầu tiếp nhận**, tránh gộp các trạng thái có ý nghĩa khác nhau.
+A report must state clearly whether figures represent **approved**, **pending review**, or **total received requests**, avoiding blending states with different meanings.
 
-## 9. Định tuyến trên luồng sự kiện và hệ thống phân tán
+## 9. Routing on Event Streams and Distributed Systems
 
-### 9.1. At-least-once, offset và ghi vào nhiều đích
+### 9.1. At-Least-Once, Offsets, and Writing to Multiple Destinations
 
-Trong streaming, broker có thể phát lại một sự kiện sau restart, consumer rebalance hoặc retry. Với cơ chế **at-least-once**, bản ghi có thể được xử lý nhiều lần dù đầu vào logic chỉ có một sự kiện.
+In streaming, a broker can redeliver an event after a restart, consumer rebalance, or retry. With **at-least-once** delivery, a record can be processed multiple times even if logically there was only one event.
 
-Giả sử consumer đọc offset 128:
+Suppose a consumer reads offset 128:
 
-1. Đọc bản ghi và metadata `topic/partition/offset`.
-2. Giải mã schema và phân loại thành một `Decision`.
-3. Ghi quyết định vào tuyến tương ứng bằng khóa idempotent, ví dụ `eventId + policyVersion` theo hợp đồng.
-4. Đợi sink ghi thành công bền vững.
-5. Commit offset/checkpoint theo thứ tự đã xử lý của partition.
+1. Read record and `topic/partition/offset` metadata.
+2. Decode schema and classify into a `Decision`.
+3. Write decision to the target route using an idempotent key, e.g., `eventId + policyVersion` per contract.
+4. Wait for durable sink write confirmation.
+5. Commit offset/checkpoint in partition-processed order.
 
-Nếu consumer dừng sau bước 3 nhưng trước bước 5, bản ghi có thể phát lại; sink phải nhận biết đây là lần ghi trùng chứ không tạo thêm giao dịch hoặc thêm hồ sơ REVIEW không cần thiết.
+If the consumer stops after step 3 but before step 5, the record may be replayed; the sink must recognize the duplicate write instead of creating another transaction or redundant REVIEW case.
 
-**Không thể suy ra exactly-once cho mọi sink chỉ từ việc broker có transaction.** Phải xác định ranh giới của các thao tác được transaction bảo vệ, cách kết hợp với database/queue bên ngoài, và có cần outbox hoặc upsert idempotent hay không.
+**You cannot infer exactly-once across all sinks just because the broker supports transactions.** Define the boundary of transactionally protected operations, how external databases/queues integrate, and whether an outbox or idempotent upsert is required.
 
-### 9.2. Ordering, keyed state và thay đổi kết luận
+### 9.2. Ordering, Keyed State, and Changing Conclusions
 
-Cùng một `eventId` có thể có phiên bản trạng thái khác nhau: ban đầu REVIEW, sau đó APPROVED hoặc DECLINED. Đó là **các sự kiện nghiệp vụ khác nhau**, không phải hai bản ghi trùng cần loại bừa bãi.
+The same `eventId` can have different state versions: initially REVIEW, later APPROVED or DECLINED. These are **distinct business events**, not duplicates to blindly drop.
 
-Cần khóa trạng thái theo `reviewId` hoặc khóa nghiệp vụ phù hợp, cùng số phiên bản cập nhật để từ chối các bản tin cũ đến sau bản tin mới. Ví dụ `reviewVersion=3` không được bị ghi đè bởi bản tin `reviewVersion=2` đến trễ.
+Key state by `reviewId` or an appropriate business key, paired with an update version number to reject stale messages arriving after newer ones. For instance, `reviewVersion=3` must not be overwritten by a late `reviewVersion=2` message.
 
-Trong hệ thống phân tán:
+In distributed systems:
 
-- Quy tắc phân loại phải đồng nhất giữa các worker, kể cả phiên bản chính sách và dữ liệu tham chiếu.
-- Key partition cần ổn định nếu quyết định cùng thực thể phải được xử lý theo thứ tự.
-- Rebalance hoặc scale-out không được làm mất trạng thái chờ REVIEW hay bản ghi chưa commit.
-- Hệ thống có thể phải tách **source offset** khỏi **business event identity**: cùng event có thể xuất hiện ở offset khác khi replay hoặc re-publish.
-- Nếu một nhánh đầy/backpressure, không được thả bản ghi khỏi bộ nhớ rồi commit offset khi nó chưa được ghi bền vững.
+- Classification rules must be uniform across workers, including policy versions and reference data.
+- Partition keys must be stable if decisions for the same entity must be ordered.
+- Rebalances or scale-outs must not lose pending REVIEW state or uncommitted records.
+- Systems may need to separate **source offset** from **business event identity**: the same event can appear at a different offset on replay or re-publish.
+- If a branch experiences backpressure/full buffers, never drop records from memory and commit offsets before durable persistence.
 
-### 9.3. Event time, cửa sổ và dữ liệu đến muộn
+### 9.3. Event Time, Windows, and Late-Arriving Data
 
-Khi phân tuyến liên quan đến cửa sổ thời gian, cần phân biệt:
+When routing involves time windows, distinguish:
 
-- `eventTime`: thời điểm sự kiện xảy ra.
-- `ingestTime`: thời điểm hệ thống tiếp nhận.
-- `decisionTime`: thời điểm bộ quy tắc tạo quyết định hoặc người duyệt ra quyết định.
+- `eventTime`: when the event occurred.
+- `ingestTime`: when the system received it.
+- `decisionTime`: when the rule engine or human reviewer made the decision.
 
-Giả sử đơn đặt hàng lúc 09:02 nhưng được duyệt lúc 09:20. Nếu báo cáo doanh thu theo **thời điểm đơn được tạo**, khoản đó có thể cần điều chỉnh cửa sổ `[09:00,09:05)`; nếu theo **thời điểm phê duyệt**, khoản đó thuộc cửa sổ khác. Chọn một ý nghĩa và công bố; không lẫn hai trường thời gian.
+Suppose an order is placed at 09:02 and approved at 09:20. If revenue is reported by **order creation time**, that amount may need to adjust window `[09:00,09:05)`; if by **approval time**, it belongs to a different window. Pick one meaning and publish it; never conflate the two timestamps.
 
-Streaming framework có thể dùng **watermark**, allowed lateness và update/retraction để xử lý kết quả đến sau khi cửa sổ đã đóng. Không mặc định chỉ cần gọi `filter` và `groupingBy` của Java Stream API là có các tính năng này.
+Streaming frameworks can use **watermarks**, allowed lateness, and updates/retractions to handle results arriving after window closure. Do not assume simply calling `filter` and `groupingBy` in the Java Stream API provides those capabilities.
 
-### 9.4. Backpressure và nhánh REVIEW chậm
+### 9.4. Backpressure and Slow REVIEW Branches
 
-REVIEW thường chậm do cần dịch vụ bổ sung hoặc con người xử lý. Nếu hệ thống ghi REVIEW queue nhanh hơn tốc độ giải quyết, độ dài hàng đợi sẽ tăng. Cần theo dõi queue depth, tuổi bản ghi, tỷ lệ quá hạn và tốc độ hoàn tất; xác định TTL/SLA và chiến lược leo thang.
+REVIEW is often slow due to supplemental services or human handling. If the system writes to the REVIEW queue faster than it is drained, queue depth grows. Monitor queue depth, record age, expiration rate, and completion throughput; define TTL/SLAs and escalation strategies.
 
-Nếu nguồn vào nhanh hơn sink bất kỳ, cần giới hạn buffer, batch size, concurrency hoặc tạm dừng tiêu thụ. **Bỏ bản ghi REVIEW hoặc tự chuyển VALID khi queue đầy** không phải cơ chế giảm tải chấp nhận được trừ khi hợp đồng nghiệp vụ công bố rõ hành vi đó và chấp nhận hệ quả.
+If ingestion outpaces any sink, bound buffers, batch sizes, concurrency, or pause consumption. **Dropping REVIEW records or auto-promoting them to VALID when the queue is full** is unacceptable unless the business contract explicitly declares that behavior and accepts its consequences.
 
-## 10. Thực thi quy tắc có thể thay đổi và kiểm chứng được
+## 10. Running Modifiable and Verifiable Rules
 
-### 10.1. Cố định phiên bản và tham số
+### 10.1. Pinning Versions and Parameters
 
-Các tham số như `riskThreshold=80`, tập currency hỗ trợ, tập trạng thái blocked hay quy tắc thiếu risk score cần được xem là **chính sách có phiên bản**. Để bảo đảm kết quả lặp lại được:
+Parameters such as `riskThreshold=80`, supported currency sets, blocked account sets, or missing-risk-score rules should be treated as **versioned policies**. To ensure reproducible results:
 
-- Truyền policy vào classifier hoặc gắn `policyVersion` cho từng batch/checkpoint.
-- Không gọi `Locale.getDefault()` hoặc `LocalDate.now()` như một điều kiện ẩn nếu không có yêu cầu.
-- Với bảng tham chiếu (ví dụ trạng thái chặn), lưu `snapshotId` hoặc cách xác định thời điểm hiệu lực.
-- Nếu policy đổi giữa batch, phải xác định bắt đầu áp dụng từ điểm cắt nào, tránh một batch chứa kết quả không giải thích được.
+- Pass the policy into the classifier or attach `policyVersion` to each batch/checkpoint.
+- Avoid calling `Locale.getDefault()` or `LocalDate.now()` as hidden conditions unless required.
+- For reference tables (e.g., block status), store `snapshotId` or how effective time is determined.
+- If policy changes mid-batch, define the cutover point to avoid a batch containing unexplainable mixed results.
 
-### 10.2. Phân tách logic thuần và kết nối bên ngoài
+### 10.2. Separating Pure Logic from External Calls
 
-Hàm `classify(row)` trong ví dụ là **pure transformation** trong phạm vi dữ liệu được cung cấp: không ghi database, không gọi HTTP và không dùng biến trạng thái toàn cục. Nếu cần kiểm tra trạng thái bị chặn qua một dịch vụ bên ngoài, hãy lấy kết quả qua một bước enrichment riêng, kiểm soát timeout/retry và đưa dữ liệu đó cùng version vào classifier.
+`classify(row)` in the example is a **pure transformation** over the provided data: no database writes, no HTTP calls, and no global mutable state. If block status must be checked via an external service, fetch that result in a separate enrichment step with controlled timeouts/retries and feed the result plus version into the classifier.
 
-Cách tổ chức này giúp test nhanh, nhất quán giữa batch và streaming, đồng thời tránh việc mỗi lần replay lại hỏi một dịch vụ theo dữ liệu hiện tại rồi nhận kết quả khác mà không biết lý do.
+This structure enables fast tests, consistency between batch and streaming, and avoids having every replay query a live service and receive different results without knowing why.
 
-### 10.3. Bảo vệ dữ liệu và quyền truy cập
+### 10.3. Data Protection and Access Control
 
-Bản ghi REVIEW hoặc REJECTED có thể chứa dữ liệu không hợp lệ, nhạy cảm hoặc thông tin cho biết hệ thống đánh giá gian lận. Vì vậy:
+REVIEW or REJECTED records may hold invalid data, sensitive fields, or details revealing fraud-detection logic. Therefore:
 
-- Ghi lý do bằng mã máy đọc được, tránh lưu toàn bộ payload trong log mở.
-- Hạn chế quyền đọc queue và hồ sơ REVIEW; ghi audit đối với người xem và người đưa ra quyết định.
-- Không đưa thông tin đánh giá rủi ro chi tiết vào phản hồi mà đối tượng không có quyền truy cập.
-- Xác định thời hạn lưu trữ, xử lý xóa dữ liệu và giới hạn số lần retry theo chính sách nội bộ.
+- Record reasons using machine-readable codes; avoid dumping full payloads into open logs.
+- Restrict read permissions on queues and REVIEW cases; audit viewers and decision makers.
+- Do not expose detailed risk-scoring rationale in responses to unauthorized actors.
+- Define retention periods, deletion handling, and retry caps per internal policy.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-**Dùng `filter` làm mất dấu vết.** Dữ liệu sai hợp đồng biến mất khỏi Stream; báo cáo chỉ còn số VALID và không biết vì sao thiếu.
+**Using `filter` and losing the trail.** Contract-violating data disappears from the Stream; reports show only VALID counts with no clue why records are missing.
 
-**Xem REVIEW là VALID tạm thời.** Bản ghi chưa được duyệt đi vào tổng hợp, sau đó rất khó sửa khi bị từ chối.
+**Treating REVIEW as temporarily VALID.** Unapproved records enter aggregates, making later removal hard if declined.
 
-**Xem mọi lỗi là REJECTED.** Timeout kết nối bị tính là từ chối nghiệp vụ; retry vô hạn có thể gây hư số liệu và tăng chi phí.
+**Treating all errors as REJECTED.** Connection timeouts are counted as business rejections; infinite retries can corrupt metrics and inflate costs.
 
-**Quy tắc chồng lấn không có ưu tiên.** Hai nhánh cùng nhận một giao dịch khi vừa blocked vừa high-risk; kết quả bị đếm đôi.
+**Overlapping rules without precedence.** Two branches both receive a transaction that is simultaneously blocked and high-risk; results get double-counted.
 
-**Mặc định null bằng giá trị an toàn giả tạo.** Điểm rủi ro thiếu bị đổi thành 0; thay vì REVIEW lại thành VALID.
+**Defaulting null to a falsely safe value.** Missing risk score gets turned into 0; instead of REVIEW it lands in VALID.
 
-**Commit offset quá sớm.** Consumer xác nhận đã đọc trước khi REVIEW queue lưu thành công, khiến bản ghi mất khi worker dừng.
+**Committing offsets too early.** Consumer acknowledges reading before the REVIEW queue persists successfully, losing records if the worker crashes.
 
-**Không kiểm soát bản ghi trùng.** Replay tạo nhiều hồ sơ REVIEW và thậm chí cộng lặp doanh thu khi được duyệt.
+**Ignoring duplicate records.** Replays create multiple REVIEW cases and can even double-count revenue once approved.
 
-**Không lưu phiên bản chính sách.** Một giao dịch được duyệt và bị từ chối trong hai lần chạy mà không thể giải thích sự khác biệt.
+**Not persisting policy versions.** A transaction gets approved in one run and rejected in another with no way to explain the difference.
 
-**Gộp lỗi sai schema và từ chối nghiệp vụ vào cùng dashboard không có mã lý do.** Đội vận hành không phân biệt cần sửa producer hay cần xem chính sách.
+**Lumping schema errors and business rejections onto one dashboard without reason codes.** Operators cannot tell whether to fix the producer or review business rules.
 
-## 12. Ma trận kiểm thử định tuyến
+## 12. Routing Test Matrix
 
-Các test nên kiểm tra **tuyến, mã lý do, số lần phát, dữ liệu sink** và khả năng chạy lại.
+Tests should verify **route, reason code, emission counts, sink data**, and re-run behavior.
 
-| Test | Đầu vào hoặc tình huống | Kết quả kỳ vọng |
+| Test | Input or Scenario | Expected Outcome |
 | --- | --- | --- |
-| T01 | USD, amount `12.50`, risk `10`, không blocked | VALID / `ACCEPTED` |
-| T02 | USD, amount `7.25`, risk `20`, không blocked | VALID / `ACCEPTED` |
-| T03 | Account blocked, input khác hợp lệ | REJECTED / `BLOCKED_ACCOUNT` |
-| T04 | Amount là `"abc"` | REJECTED / `INVALID_AMOUNT` |
+| T01 | USD, amount `12.50`, risk `10`, not blocked | VALID / `ACCEPTED` |
+| T02 | USD, amount `7.25`, risk `20`, not blocked | VALID / `ACCEPTED` |
+| T03 | Blocked account, other inputs valid | REJECTED / `BLOCKED_ACCOUNT` |
+| T04 | Amount is `"abc"` | REJECTED / `INVALID_AMOUNT` |
 | T05 | Risk `90` | REVIEW / `HIGH_RISK` |
-| T06 | Risk `null` theo hợp đồng | REVIEW / `MISSING_RISK_SCORE` |
-| T07 | Risk `-1` hoặc `101` | REJECTED / `INVALID_RISK_SCORE` |
-| T08 | Thiếu `eventId`, đồng thời risk cao | REJECTED / `MISSING_REQUIRED_FIELD`; đúng thứ tự ưu tiên |
+| T06 | Risk `null` per contract | REVIEW / `MISSING_RISK_SCORE` |
+| T07 | Risk `-1` or `101` | REJECTED / `INVALID_RISK_SCORE` |
+| T08 | Missing `eventId`, also high risk | REJECTED / `MISSING_REQUIRED_FIELD`; respects priority order |
 | T09 | `eventTime == null` | REJECTED / `MISSING_EVENT_TIME` |
-| T10 | Currency không hỗ trợ | REJECTED / `UNSUPPORTED_CURRENCY` |
-| T11 | Amount bằng 0 hoặc âm | REJECTED / `INVALID_AMOUNT` |
-| T12 | Amount có hơn hai chữ số thập phân theo format policy | REJECTED / `INVALID_AMOUNT` |
-| T13 | Batch gồm 6 bản ghi ví dụ | VALID 2, REJECTED 2, REVIEW 2; tổng VALID 19.75 USD |
-| T14 | Duplicate event khi broker replay | Không ghi trùng quyết định hoặc tính trùng vào sink |
-| T15 | Ghi VALID thành công, ghi REVIEW thất bại | Không commit toàn batch; retry an toàn |
-| T16 | Phê duyệt cùng hồ sơ REVIEW hai lần | Downstream chỉ áp dụng một lần theo khóa idempotent |
-| T17 | Bản tin xét duyệt phiên bản cũ đến sau bản tin mới | Không ghi đè quyết định mới |
-| T18 | Thay policy từ ngưỡng 80 xuống 70 | Kết quả thay đổi có lý do và policyVersion |
-| T19 | Dữ liệu đến muộn vào cửa sổ đã đóng | Cập nhật/retract/cách ly theo hợp đồng về event time |
-| T20 | Queue REVIEW đầy hoặc sink chậm | Backpressure, retry, metric; không tự chuyển nhánh |
+| T10 | Unsupported currency | REJECTED / `UNSUPPORTED_CURRENCY` |
+| T11 | Zero or negative amount | REJECTED / `INVALID_AMOUNT` |
+| T12 | Amount exceeding two decimal places per format policy | REJECTED / `INVALID_AMOUNT` |
+| T13 | Batch of the 6 example records | VALID 2, REJECTED 2, REVIEW 2; VALID total 19.75 USD |
+| T14 | Duplicate event on broker replay | No duplicate decision writes or double counting in sinks |
+| T15 | VALID write succeeds, REVIEW write fails | Do not commit entire batch; safe retry |
+| T16 | Approving the same REVIEW case twice | Downstream applies once via idempotent key |
+| T17 | Older-version review message arrives after newer one | Does not overwrite newer decision |
+| T18 | Policy threshold changes from 80 to 70 | Results change with reason and `policyVersion` |
+| T19 | Late data arrives for closed window | Updates/retracts/quarantines per event-time contract |
+| T20 | REVIEW queue full or sink slow | Backpressure, retry, metrics; no silent branch switching |
 
-### 12.1. Kiểm tra bất biến và metric
+### 12.1. Checking Invariants and Metrics
 
-Ngoài test riêng từng trường hợp, nên theo dõi:
+Besides individual test cases, monitor:
 
 - `input_records`, `classified_valid`, `classified_rejected`, `classified_review`.
 - `invalid_schema_count`, `blocked_count`, `missing_risk_count`, `high_risk_count`.
 - `retry_attempts`, `pending_unclassified`, `route_write_failures`, `duplicate_events`.
 - `review_queue_depth`, `review_age_p95`, `review_approved`, `review_declined`, `review_expired`.
-- `valid_amount_total` theo currency, số bản ghi trước/sau join, độ trễ và backlog mỗi partition.
-- Số quyết định theo `policyVersion` và `schemaVersion`.
+- `valid_amount_total` by currency, pre/post-join record counts, lag and backlog per partition.
+- Decision counts by `policyVersion` and `schemaVersion`.
 
-Một bất biến mạnh cho hàm phân loại là **mỗi input đã phân loại phát đúng một kết quả phân loại có route thuộc tập ba giá trị**. Một bất biến khác ở cấp batch đã hoàn tất là tổng số quyết định của ba tuyến bằng số bản ghi đầu vào thuộc phạm vi batch, sau khi quy định rõ cách đếm trùng và bản ghi lỗi đọc chưa thể phân loại.
+A strong invariant for the classifier is **each classified input emits exactly one classification result whose route belongs to the three-value set**. Another invariant at completed-batch level is that total decisions across the three routes equal input records within batch scope, once duplicate counting and unreadable pre-classification errors are clearly defined.
 
-Metric theo **attempt** và metric theo **sự kiện nghiệp vụ duy nhất** cần được tách rõ: retry có thể làm tăng số lần thử mà không làm tăng số giao dịch thực tế.
+Metrics by **attempt** and metrics by **unique business event** must be separated: retries can increase attempt counts without increasing actual transactions.
 
-## 13. Bài tập vận dụng: hệ thống giao dịch cần kiểm tra
+## 13. Practice Exercise: Transaction System Requiring Review
 
-Một nền tảng thương mại điện tử nhận sự kiện thanh toán từ ba nguồn: file batch lịch sử, truy vấn database và topic phát sự kiện mới. Mỗi sự kiện có `eventId`, `orderId`, `customerId`, `amount`, `currency`, `eventTime` và dữ liệu đánh giá rủi ro.
+An e-commerce platform receives payment events from three sources: historical batch files, database queries, and a live event topic. Each event has `eventId`, `orderId`, `customerId`, `amount`, `currency`, `eventTime`, and risk-scoring data.
 
-Chính sách nghiệp vụ giả định:
+Hypothetical business policy:
 
-- Bản ghi thiếu khóa hoặc có số tiền sai: REJECTED.
-- Giao dịch từ tài khoản đã xác nhận bị chặn: REJECTED.
-- Bản ghi còn thiếu tài liệu xác minh, hoặc điểm rủi ro >= 80: REVIEW.
-- Các bản ghi còn lại: VALID.
+- Records missing keys or with invalid amounts: REJECTED.
+- Transactions from confirmed blocked accounts: REJECTED.
+- Records missing verification documents, or risk score >= 80: REVIEW.
+- Remaining records: VALID.
 
-**Yêu cầu thực hành:**
+**Practice requirements:**
 
-1. Thiết kế `Payment`, `Decision`, `Route`, `ReasonCode` và bảng quyết định có thứ tự ưu tiên.
-2. Cài đặt hàm phân loại bằng Java thuần, không ghi sink trong hàm.
-3. Dùng Stream API phân loại tập mẫu rồi nhóm theo route; chứng minh không bản ghi nào mất.
-4. Thiết kế sink cho từng tuyến, xác định khóa idempotency và cách commit tiến độ khi file/DB/broker được xử lý lại.
-5. Định nghĩa quy trình REVIEW từ chờ xử lý đến được duyệt, bị từ chối hoặc quá hạn.
-6. Thử tình huống duplicate event, sửa thông tin rủi ro, policy đổi ngưỡng và một sink ghi lỗi.
-7. Kiểm tra kết quả tổng tiền của VALID theo currency, thời gian nghiệp vụ và trạng thái duyệt.
+1. Design `Payment`, `Decision`, `Route`, `ReasonCode`, and a prioritized decision table.
+2. Implement the classification function in pure Java without writing to sinks inside the function.
+3. Use the Stream API to classify a sample set and group by route; prove no record is lost.
+4. Design sinks for each route, define idempotency keys, and specify progress commits when files/DB/brokers reprocess.
+5. Define the REVIEW workflow from pending to approved, declined, or expired.
+6. Test scenarios for duplicate events, updated risk info, threshold policy changes, and one failing sink.
+7. Verify VALID amount totals by currency, business time, and approval status.
 
-**Gợi ý hướng giải:**
+**Solution hints:**
 
-- Đưa parser và validator ở trước bộ phân loại; giữ `sourcePosition` và `schemaVersion` để truy vết.
-- Ưu tiên REJECTED cho điều kiện sai hợp đồng hoặc bị cấm chắc chắn, REVIEW cho thiếu thông tin được phép bổ sung; khi tất cả điều kiện đạt thì VALID.
-- Không tính doanh thu của REVIEW cho đến khi có quyết định APPROVED và bản ghi được phát hành qua sink idempotent.
-- Khi phê duyệt sau thời gian dài, lựa chọn rõ báo cáo theo `eventTime` hay `approvalTime`; nếu báo cáo theo event time cần cơ chế cập nhật cửa sổ cũ.
-- Chỉ đánh dấu batch/checkpoint hoàn tất khi mọi đầu ra cần thiết đã lưu bền vững, hoặc có transaction/outbox đáp ứng mức đảm bảo đã công bố.
+- Place parsers and validators ahead of the classifier; keep `sourcePosition` and `schemaVersion` for traceability.
+- Prioritize REJECTED for contract violations or definite bans, REVIEW for supplementable missing info; when all criteria pass, VALID.
+- Do not include REVIEW amounts in revenue until an APPROVED decision exists and the record is emitted through an idempotent sink.
+- When approved much later, explicitly choose reporting by `eventTime` or `approvalTime`; if by event time, include a mechanism to update older windows.
+- Mark batch/checkpoint complete only once all required outputs are durably saved, or use transactions/outbox meeting published guarantees.
 
-## 14. Checklist trước khi vận hành định tuyến
+## 14. Pre-Production Routing Checklist
 
-- [ ] Đã công bố rõ ý nghĩa VALID, REJECTED, REVIEW và khác biệt với lỗi kỹ thuật cần retry.
-- [ ] Có hợp đồng schema, luật nghiệp vụ, ngưỡng, giá trị thiếu và thứ tự ưu tiên.
-- [ ] Mỗi lần đánh giá tạo một `Decision` có `route`, `reasonCode` và metadata truy vết.
-- [ ] Các bước parse, normalize, validate và enrich được đặt đúng trước khi phân tuyến.
-- [ ] Hàm phân loại xác định được với cùng input + phiên bản policy, tránh side effect.
-- [ ] Có sink/quarantine/DLQ/review queue phù hợp từng loại kết quả và kiểm soát quyền truy cập.
-- [ ] Có quy trình REVIEW, trạng thái kết thúc, SLA và điều kiện phát hành lại sang VALID.
-- [ ] Có cơ chế idempotency, retry, atomicity/checkpoint phù hợp khi ghi nhiều đích.
-- [ ] Có xử lý event time, dữ liệu đến muộn, state, partition và backpressure khi streaming.
-- [ ] Đã kiểm thử bảng quyết định, trường hợp chồng lấn, dữ liệu thiếu, lỗi sink, replay và policy version.
-- [ ] Có đối soát số bản ghi qua ba nhánh và các tổng hợp nghiệp vụ sau phê duyệt.
+- [ ] Published clear definitions of VALID, REJECTED, REVIEW and how they differ from technical retry errors.
+- [ ] Have schema contracts, business rules, thresholds, missing-value handling, and priority order.
+- [ ] Each evaluation produces a `Decision` with `route`, `reasonCode`, and tracing metadata.
+- [ ] Parse, normalize, validate, and enrich steps sit properly ahead of routing.
+- [ ] Classification function is deterministic given input + policy version, free of side effects.
+- [ ] Appropriate sink/quarantine/DLQ/review queue exists per outcome with access controls.
+- [ ] Defined REVIEW workflow, terminal states, SLA, and conditions for re-releasing to VALID.
+- [ ] Have idempotency, retries, and atomicity/checkpoints suitable for multi-target writes.
+- [ ] Handle event time, late data, state, partitions, and backpressure when streaming.
+- [ ] Tested decision table, overlapping conditions, missing data, sink failures, replays, and policy versions.
+- [ ] Reconcile record counts across all three branches and post-approval business aggregates.
 
-**Kết luận:** Định tuyến đúng giúp pipeline xử lý dữ liệu giữ được cả **kết quả hợp lệ**, **lý do loại bỏ** và **những bản ghi cần quyết định bổ sung**. Khi xây dựng luật phân loại có ưu tiên rõ ràng, lưu lý do và metadata, kiểm soát việc ghi nhiều tuyến và hỗ trợ replay/idempotency, các bước lọc, biến đổi, join và tổng hợp trong Java Collections, Stream API, batch hoặc streaming phân tán đều có cơ sở để tạo kết quả đáng tin cậy.
+**Conclusion:** Proper routing preserves **valid results**, **rejection reasons**, and **records awaiting supplemental decisions** across data processing pipelines. By building prioritized classification rules, persisting reasons and metadata, controlling multi-route writes, and supporting replays/idempotency, filtering, transformation, join, and aggregation stages in Java Collections, the Stream API, batch, or distributed streaming have a solid foundation for trustworthy results.

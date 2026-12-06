@@ -1,61 +1,61 @@
-# Kiểm thử lớp nghiệp vụ với VaultOperations giả
+# Testing Business Layer with Fake VaultOperations
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong một ứng dụng Java tích hợp **HashiCorp Vault** bằng **Spring Vault**, lớp nghiệp vụ có thể gọi `VaultTemplate` thông qua giao diện `VaultOperations` để đọc KV secrets, yêu cầu Transit mã hóa, truy cập metadata của lease hoặc gọi PKI. Nếu mọi unit test đều phải khởi động Vault, kiểm thử sẽ chậm, phụ thuộc mạng/token, dễ lỗi khi môi trường CI thiếu secrets engine hoặc Vault chưa sẵn sàng.
+In a Java application integrating **HashiCorp Vault** with **Spring Vault**, the business layer can call `VaultTemplate` through the `VaultOperations` interface to read KV secrets, request Transit encryption, access lease metadata, or call PKI. If every unit test had to start Vault, testing would be slow, dependent on network/tokens, and prone to failure when the CI environment lacks a secrets engine or Vault is not ready.
 
-**Kiểm thử lớp nghiệp vụ với `VaultOperations` giả** là cách thay thành phần giao tiếp Vault bằng **test double** (thường là Mockito mock/stub) để kiểm chứng *quyết định của mã Java* mà không gọi Vault thật. Đây là chủ đề của chương **Kiểm thử** trong module **SPRING_VAULT**, bên cạnh các nội dung về `VaultTemplate`, xác thực theo workload, policy phân quyền, KV, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi và kiểm thử tích hợp.
+**Testing the business layer with a fake `VaultOperations`** is the approach of replacing the Vault communication component with a **test double** (usually a Mockito mock/stub) to verify *Java code decisions* without calling a real Vault. This is the topic of the **Testing** chapter in the **SPRING_VAULT** module, alongside content on `VaultTemplate`, workload authentication, authorization policies, KV, token/lease lifecycle, Transit encryption, PKI, error handling, and integration testing.
 
-Mục tiêu không phải chứng minh Vault thực sự mã hóa dữ liệu hoặc ACL hoạt động: unit test chỉ chứng minh **lớp nghiệp vụ gửi đúng yêu cầu, xử lý đúng kết quả, từ chối dữ liệu không hợp lệ và không để xảy ra side effect nguy hiểm khi Vault lỗi**. Những gì phụ thuộc Vault thực phải được kiểm tra ở tầng integration test riêng.
+The goal is not to prove that Vault actually encrypts data or that ACLs work: unit tests only prove that **the business layer sends the right request, handles the result properly, rejects invalid data, and avoids dangerous side effects when Vault fails**. Anything depending on a real Vault must be verified at a separate integration test layer.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Biết lúc nào mock `VaultOperations`, lúc nào dùng một fake có trạng thái và lúc nào cần Vault thật.
-- Thiết kế lớp nghiệp vụ nhận `VaultOperations` qua constructor thay vì tự tạo `VaultTemplate`.
-- Dùng JUnit Jupiter và Mockito để stub `read`/`write`, tạo `VaultResponse`, chụp request body và xác minh tương tác.
-- Kiểm tra cả đường đi thành công lẫn trường hợp null, sai schema, thiếu quyền, timeout và dữ liệu đầu vào không hợp lệ.
-- Phân biệt KV v1/KV v2 và các thao tác Transit khi tạo fixture.
-- Tránh viết test giòn (brittle), rò rỉ bí mật hoặc ngộ nhận mock đã chứng minh tích hợp/ACL/TLS.
+- Know when to mock `VaultOperations`, when to use a stateful fake, and when a real Vault is needed.
+- Design business classes to accept `VaultOperations` via constructor rather than instantiating `VaultTemplate` themselves.
+- Use JUnit Jupiter and Mockito to stub `read`/`write`, create `VaultResponse`, capture request bodies, and verify interactions.
+- Test both the happy path and null, invalid schema, permission denied, timeout, and invalid input data cases.
+- Distinguish between KV v1/KV v2 and Transit operations when creating fixtures.
+- Avoid writing brittle tests, leaking secrets, or mistakenly believing that mocks prove integration/ACL/TLS.
 
-## 2. Ranh giới của kiểm thử đơn vị
+## 2. Boundaries of Unit Testing
 
 ```mermaid
 flowchart LR
-    T["JUnit + Mockito"] --> S["Lớp nghiệp vụ Java"]
+    T["JUnit + Mockito"] --> S["Java Business Layer"]
     S --> O["VaultOperations (mock)"]
     S --> R["Repository (mock)"]
-    O -.-> X["Không gọi Vault thật"]
-    I["Integration test riêng"] --> V["Vault thử nghiệm"]
-    V --> E["KV / Transit / auth / ACL thực"]
+    O -.-> X["No real Vault calls"]
+    I["Separate integration test"] --> V["Test Vault"]
+    V --> E["Real KV / Transit / auth / ACL"]
 ```
 
-| Câu hỏi | Unit test với `VaultOperations` giả | Integration test với Vault thật |
+| Question | Unit test with fake `VaultOperations` | Integration test with real Vault |
 | --- | --- | --- |
-| Service gọi đúng path, method và body không? | **Có**: dùng `verify`, `ArgumentCaptor`. | Có thể kiểm tra gián tiếp qua kết quả/audit. |
-| Service parse đúng `VaultResponse` không? | **Có**: cho dữ liệu giả hợp lệ/lỗi. | Có: dùng response do Vault thật sinh ra. |
-| Khi Vault trả null hoặc exception, service có ghi plaintext không? | **Có**: stub và xác minh repository không được gọi. | Có thể kiểm chứng end-to-end. |
-| Vault token có ACL `update` trên Transit không? | **Không**; mock không thực thi ACL. | **Có**; cần policy và auth thật. |
-| KV v2 mount `secret/` có tồn tại và đúng path HTTP không? | Không; chỉ kiểm tra đường dẫn mà code định dùng. | Có; bật KV v2 rồi truy cập thật. |
-| Transit có mã hóa/giải mã đúng và trả ciphertext phiên bản không? | Không; `ciphertext` trong mock là fixture. | Có; dùng engine thật và kiểm tra round-trip. |
-| TTL, lease renewal, token refresh và chứng thư PKI có hoạt động không? | Chỉ kiểm tra phản ứng của mã với trạng thái/sự kiện được mô phỏng. | Phải thử với Vault/backend tương ứng. |
-| Mạng, TLS, timeout, retry thực tế và HA hoạt động không? | Chỉ mô phỏng exception hoặc phản hồi. | Cần integration/chaos test phù hợp. |
+| Does the service call the right path, method, and body? | **Yes**: use `verify`, `ArgumentCaptor`. | Can be checked indirectly via results/audit. |
+| Does the service parse `VaultResponse` properly? | **Yes**: pass valid/invalid fake data. | Yes: use responses generated by a real Vault. |
+| When Vault returns null or an exception, does the service write plaintext? | **Yes**: stub and verify the repository is not called. | Can be verified end-to-end. |
+| Does the Vault token have `update` ACL on Transit? | **No**; mocks do not enforce ACLs. | **Yes**; requires real policies and auth. |
+| Does the KV v2 mount `secret/` exist and use the right HTTP path? | No; only checks the path the code intends to use. | Yes; enable KV v2 and access it for real. |
+| Does Transit encrypt/decrypt properly and return versioned ciphertext? | No; `ciphertext` in mocks is a fixture. | Yes; use the real engine and verify round-trip. |
+| Do TTL, lease renewal, token refresh, and PKI certificates work? | Only checks how code reacts to simulated states/events. | Must be tested with the corresponding Vault/backend. |
+| Do networking, TLS, timeouts, actual retries, and HA work? | Only simulates exceptions or responses. | Requires appropriate integration/chaos tests. |
 
-**Nguyên tắc:** một bài unit test tốt nhanh, độc lập và có tính quyết định; một bài integration test tốt kiểm chứng *hợp đồng thật* giữa ứng dụng và Vault. Không dùng bài test đầu để thay thế bài test sau.
+**Principle:** a good unit test is fast, isolated, and deterministic; a good integration test verifies the *real contract* between the application and Vault. Do not use the former to replace the latter.
 
-### 2.1. Mock, stub, fake và spy khác gì?
+### 2.1. How do mock, stub, fake, and spy differ?
 
-- **Stub** trả một phản hồi giả cho đầu vào đã chỉ định: `when(vault.write(...)).thenReturn(response)`.
-- **Mock** cho phép xác minh việc gọi: `verify(vault).write(...)`, `verifyNoInteractions(repository)`.
-- **Fake** có logic đơn giản hoặc trạng thái trong bộ nhớ để mô phỏng một phần hợp đồng, ví dụ ánh xạ path → `VaultResponse`.
-- **Spy** bọc đối tượng có hành vi thật và có thể ghi nhận một phần lời gọi. Không nên spy `VaultTemplate` thật trong unit test vì một đường gọi chưa stub có thể chạm Vault hoặc phụ thuộc môi trường.
+- **Stub** returns a fake response for specified inputs: `when(vault.write(...)).thenReturn(response)`.
+- **Mock** allows verifying invocations: `verify(vault).write(...)`, `verifyNoInteractions(repository)`.
+- **Fake** has simple logic or in-memory state to simulate part of a contract, such as mapping path → `VaultResponse`.
+- **Spy** wraps an object with real behavior and can record a subset of calls. You should not spy on a real `VaultTemplate` in unit tests because an unstubbed call path might hit Vault or depend on the environment.
 
-Trong thực hành Mockito, một đối tượng `@Mock VaultOperations` thường vừa được **stub** để trả dữ liệu, vừa dùng như **mock** để kiểm tra tương tác. Đó là cách đơn giản nhất để xây dựng “`VaultOperations` giả” cho lớp nghiệp vụ. Nếu có nhu cầu fake phức tạp với nhiều trạng thái, cân nhắc đưa một adapter/gateway ứng dụng đứng trước `VaultOperations` thay vì cố triển khai toàn bộ interface của Spring Vault.
+In Mockito practice, a `@Mock VaultOperations` object is often both **stubbed** to return data and used as a **mock** to verify interactions. That is the simplest way to build a "fake `VaultOperations`" for the business layer. If you need a complex fake with rich state, consider introducing an application adapter/gateway in front of `VaultOperations` instead of trying to implement the entire Spring Vault interface.
 
-## 3. Thiết kế lớp nghiệp vụ để có thể kiểm thử
+## 3. Designing the Business Layer for Testability
 
-Giả sử dịch vụ `orders-api` phải mã hóa ghi chú đơn hàng qua **Vault Transit** rồi mới lưu vào database. Yêu cầu bảo mật: **không bao giờ lưu plaintext nếu Vault không trả về ciphertext hợp lệ**.
+Suppose the `orders-api` service must encrypt order notes via **Vault Transit** before saving them to the database. Security requirement: **never store plaintext if Vault does not return valid ciphertext**.
 
-Đường đi nghiệp vụ:
+Business flow:
 
 ```mermaid
 sequenceDiagram
@@ -67,17 +67,17 @@ sequenceDiagram
     C->>S: store(orderId, plaintextNote)
     S->>S: Validate input, Base64 UTF-8
     S->>V: write(transit/encrypt/orders-notes, plaintext)
-    alt Có ciphertext hợp lệ
+    alt Valid ciphertext returned
         V-->>S: data.ciphertext
         S->>DB: saveEncrypted(orderId, ciphertext)
         S-->>C: ciphertext
-    else Vault lỗi hoặc không có ciphertext
-        V-->>S: null / dữ liệu lỗi / exception
-        S-->>C: error (không ghi DB)
+    else Vault fails or no ciphertext
+        V-->>S: null / invalid data / exception
+        S-->>C: error (no DB write)
     end
 ```
 
-Cặp lớp dưới đây là ví dụ tối thiểu (giả định sử dụng Java 17+ và Spring Boot với Spring Vault). Tách repository thành interface giúp test kiểm soát hành vi ghi dữ liệu mà **không cần database thật**.
+The pair of classes below is a minimal example (assuming Java 17+ and Spring Boot with Spring Vault). Extracting the repository into an interface allows tests to control data persistence behavior **without needing a real database**.
 
 ```java
 public interface OrderNoteRepository {
@@ -85,7 +85,7 @@ public interface OrderNoteRepository {
 }
 ```
 
-Lớp nghiệp vụ:
+Business class:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -138,30 +138,30 @@ public class OrderNoteService {
                     "Vault Transit returned no usable ciphertext");
         }
 
-        // Chỉ ghi dữ liệu khi bước mã hóa đã thành công.
+        // Only persist data after encryption has succeeded.
         repository.saveEncrypted(orderId, ciphertext);
         return ciphertext;
     }
 }
 ```
 
-Các quyết định có thể kiểm thử trực tiếp:
+Decisions that can be tested directly:
 
-1. **Validate trước lời gọi Vault**: dữ liệu đầu vào không hợp lệ không tạo side effect và không tiêu tốn API call.
-2. **Base64 ở đúng ranh giới**: Transit API nhận `plaintext` là dữ liệu đã Base64 hóa từ byte UTF-8; Base64 bản thân nó không phải mã hóa bảo mật.
-3. **Đúng path**: đường dẫn `transit/encrypt/orders-notes` được cấu hình cố định; ứng dụng không nhận tên key từ người gọi để tự tạo path tùy ý.
-4. **Fail closed**: không có `ciphertext` hợp lệ thì không ghi vào database; không fallback sang plaintext.
-5. **Không rò rỉ trong lỗi**: exception message không chứa secret hoặc toàn bộ `VaultResponse`.
-6. **Ranh giới kiểm tra**: `startsWith("vault:v")` là kiểm tra cấu trúc tối thiểu cho ví dụ, **không chứng minh ciphertext thật đã được Vault tạo**.
+1. **Validate before calling Vault**: invalid input causes no side effects and consumes no API calls.
+2. **Base64 at the right boundary**: the Transit API expects `plaintext` to be Base64-encoded UTF-8 bytes; Base64 itself is not cryptographic encryption.
+3. **Exact path**: the path `transit/encrypt/orders-notes` is fixed by configuration; the application does not accept a key name from the caller to construct arbitrary paths.
+4. **Fail closed**: without valid `ciphertext`, nothing is written to the database; do not fall back to plaintext.
+5. **No leaks in errors**: exception messages must not contain secrets or the entire `VaultResponse`.
+6. **Verification boundary**: `startsWith("vault:v")` is a minimal structural check for the example; it **does not prove real ciphertext was generated by Vault**.
 
-Đối với code production, cân nhắc dùng `VaultTransitOperations` có kiểu dữ liệu chuyên biệt nếu phù hợp phiên bản Spring Vault; bài này chủ ý dùng `VaultOperations` tổng quát để minh họa mocking và kiểm tra hợp đồng path/body.
+For production code, consider using the strongly typed `VaultTransitOperations` if appropriate for your Spring Vault version; this lesson intentionally uses the general `VaultOperations` to demonstrate mocking and verifying the path/body contract.
 
-## 4. Chuẩn bị JUnit 5 và Mockito
+## 4. Setting Up JUnit 5 and Mockito
 
-Một dự án Spring Boot đã có dependency quản lý qua BOM có thể khai báo:
+A Spring Boot project with BOM-managed dependencies can declare:
 
 ```groovy
-// build.gradle — chỉ là ví dụ dependency cho code test.
+// build.gradle — example test dependencies only.
 dependencies {
     implementation "org.springframework.vault:spring-vault-core"
     implementation "org.springframework.boot:spring-boot-starter"
@@ -170,9 +170,9 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-test` thông thường bao gồm JUnit Jupiter, AssertJ và Mockito theo bộ phiên bản tương thích với Spring Boot. Nếu sử dụng dự án Java không có starter test, thêm `junit-jupiter`, `mockito-core` và `mockito-junit-jupiter` bằng các phiên bản tương thích do build quản lý. Không cần chạy `@SpringBootTest` hay dựng Spring context cho lớp service có hai phụ thuộc constructor như ví dụ trên.
+`spring-boot-starter-test` typically includes JUnit Jupiter, AssertJ, and Mockito in versions compatible with Spring Boot. If using a Java project without the test starter, add `junit-jupiter`, `mockito-core`, and `mockito-junit-jupiter` with compatible build-managed versions. There is no need to run `@SpringBootTest` or spin up a Spring context for a service class with two constructor dependencies like the example above.
 
-Cấu trúc khuyến nghị:
+Recommended structure:
 
 ```text
 src/main/java/.../OrderNoteService.java
@@ -180,11 +180,11 @@ src/main/java/.../OrderNoteRepository.java
 src/test/java/.../OrderNoteServiceTest.java
 ```
 
-Để test nhất quán, dùng `@ExtendWith(MockitoExtension.class)` nhằm khởi tạo mock cho từng test, tránh trạng thái stub rò rỉ giữa các trường hợp.
+For consistent tests, use `@ExtendWith(MockitoExtension.class)` to initialize mocks for each test, preventing stub state from leaking between test cases.
 
-## 5. Unit test đường đi thành công
+## 5. Unit Testing the Happy Path
 
-Mockito mock `VaultOperations` và repository, còn **lớp nghiệp vụ được khởi tạo thật**:
+Mockito mocks `VaultOperations` and the repository, while **the business class is instantiated for real**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -219,7 +219,7 @@ class OrderNoteServiceTest {
 
     @Test
     void encryptsBeforeSavingAndSendsBase64Utf8() {
-        String note = "Ghi chú có dấu tiếng Việt";
+        String note = "Note with UTF-8 characters: café";
         String fakeCiphertext = "vault:v1:test-ciphertext";
 
         VaultResponse reply = new VaultResponse();
@@ -249,7 +249,7 @@ class OrderNoteServiceTest {
                     Base64.getDecoder().decode(base64),
                     StandardCharsets.UTF_8));
 
-        // Repository nhận ciphertext, không nhận ghi chú gốc.
+        // Repository receives ciphertext, not the original note.
         verify(repository).saveEncrypted(
                 "order-42", fakeCiphertext);
         verifyNoMoreInteractions(vault, repository);
@@ -257,15 +257,15 @@ class OrderNoteServiceTest {
 }
 ```
 
-Vì `VaultResponse` là lớp dữ liệu bình thường, có thể tạo `new VaultResponse()` rồi đặt `setData(Map.of(...))`, thay vì mock luôn response. Hai phương thức `VaultOperations.write(String, Object)` và `VaultResponse.getData()` là API Spring Vault; hợp đồng phản hồi Transit đặt chuỗi kết quả dưới `data.ciphertext`.
+Because `VaultResponse` is a regular data class, you can instantiate `new VaultResponse()` and call `setData(Map.of(...))` instead of mocking the response itself. Both `VaultOperations.write(String, Object)` and `VaultResponse.getData()` are Spring Vault APIs; the Transit response contract places the resulting string under `data.ciphertext`.
 
-Trong ví dụ, fixture `vault:v1:test-ciphertext` **không phải ciphertext có thể giải mã** và không cần như vậy: unit test quan tâm service đưa kết quả mà “Vault giả” cung cấp xuống repository. Chỉ integration test với Transit thật mới chứng minh phép mã hóa/giải mã hợp lệ.
+In the example, the fixture `vault:v1:test-ciphertext` **is not decryptable ciphertext** and does not need to be: the unit test cares that the service passes the result provided by the "fake Vault" down to the repository. Only an integration test with real Transit proves valid encryption/decryption.
 
-**Vì sao dùng `ArgumentCaptor`?** Nếu chỉ xác minh `verify(vault).write(anyString(), any())`, test có thể vẫn xanh dù code gọi nhầm `transit/decrypt/...`, gửi plaintext thô thay vì Base64 hoặc gửi thiếu trường `plaintext`. Captor kiểm tra hợp đồng API một cách có ý nghĩa mà không phụ thuộc thuật toán tạo ciphertext.
+**Why use `ArgumentCaptor`?** If you only assert `verify(vault).write(anyString(), any())`, the test could still pass even if the code mistakenly called `transit/decrypt/...`, sent raw plaintext instead of Base64, or omitted the `plaintext` field. The captor checks the API contract meaningfully without depending on the ciphertext generation algorithm.
 
-## 6. Kiểm thử đầu vào sai: không gọi Vault, không ghi database
+## 6. Testing Invalid Input: No Vault Call, No Database Write
 
-Một nghiệp vụ an toàn cần xác thực input **trước** mọi side effect. Với JUnit Jupiter, có thể dùng parameterized test (thường có sẵn qua starter test):
+A secure business operation must validate input **before** any side effects. With JUnit Jupiter, you can use a parameterized test (typically included via the test starter):
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -287,13 +287,13 @@ void rejectsBlankNoteBeforeCallingVault(String note) {
 }
 ```
 
-Đây là một phương thức **nằm trong `OrderNoteServiceTest` ở mục 5**, dùng lại các field đã khai báo. Có thể viết test tương tự với `orderId` null/rỗng. Không nhất thiết phải assert chính xác từng dấu câu trong exception; điều cần bảo vệ là loại lỗi và **không thực hiện lời gọi bên ngoài** khi input không hợp lệ.
+This is a method **inside `OrderNoteServiceTest` from section 5**, reusing the declared fields. A similar test can be written for a null/empty `orderId`. You do not need to assert exact punctuation in the exception message; what needs protection is the error type and that **no external calls are made** when input is invalid.
 
-## 7. Kiểm thử phản hồi lỗi và fail closed
+## 7. Testing Error Responses and Fail-Closed Behavior
 
-Vì Vault là hệ thống ngoài tiến trình, service phải đối mặt với kết quả null, sai schema hoặc exception. Mockito cho phép mô phỏng các tình huống này mà không cần tắt Vault thật.
+Because Vault is an out-of-process system, the service must handle null results, invalid schemas, or exceptions. Mockito allows simulating these scenarios without shutting down a real Vault.
 
-Bổ sung các test sau vào cùng lớp `OrderNoteServiceTest`:
+Add the following tests to the same `OrderNoteServiceTest` class:
 
 ```java
 @Test
@@ -351,36 +351,36 @@ void doesNotSaveWhenVaultThrowsAnException() {
 }
 ```
 
-Với `VaultResponse` có `data == null`, kết quả cũng phải là lỗi và không ghi repository. Có thể thêm test riêng cho `ciphertext=""` hoặc chuỗi thiếu prefix `vault:v`. Để tăng chất lượng, viết một **bảng các tình huống cùng kỳ vọng** rồi parameterize các fixture, thay vì sao chép nhiều test chỉ khác một trường.
+When `VaultResponse` has `data == null`, the result must also be an error with no repository write. You can add separate tests for `ciphertext=""` or strings missing the `vault:v` prefix. To improve quality, write a **table of scenarios with the same expectation** and parameterize the fixtures, rather than copying many tests that differ by only one field.
 
-Ví dụ trên mô phỏng exception chung nhằm kiểm tra **không ghi dữ liệu khi Vault thất bại**; nó không xác nhận mapping HTTP 403/429/5xx của Spring Vault. Nếu production cần phân biệt permission denied, auth expired, timeout và rate limit, thêm các test cho tầng **error classifier** riêng và một số integration test với lỗi thật.
+The example above simulates a generic exception to verify **no data is written when Vault fails**; it does not verify Spring Vault's HTTP 403/429/5xx mapping. If production needs to distinguish permission denied, auth expired, timeout, and rate limit, add tests for a dedicated **error classifier** layer and some integration tests with real errors.
 
-**Chú ý đặc biệt:** nếu `vault.write(...)` báo timeout, server có thể đã thực hiện thao tác trước khi client nhận lỗi. Với ví dụ Transit encrypt, không có ghi DB khi client chưa nhận ciphertext; khi làm việc với các API có side effect (tạo token, secret ID, certificate, dynamic credential hoặc ghi KV), **không retry mù quáng** vì mock không thể chứng minh tính idempotent của hệ thống.
+**Special note:** if `vault.write(...)` reports a timeout, the server may have already executed the operation before the client received the error. In the Transit encrypt example, there is no DB write if the client did not receive ciphertext; when working with APIs that have side effects (creating tokens, secret IDs, certificates, dynamic credentials, or KV writes), **do not retry blindly** because mocks cannot prove the idempotency of the system.
 
-## 8. Test nghiệp vụ: tại sao cần kiểm tra tương tác chứ không chỉ kết quả?
+## 8. Business Tests: Why Verify Interactions Rather Than Just Outcomes?
 
-Một unit test quá yếu có thể kiểm tra:
+An overly weak unit test might only check:
 
 ```java
 assertNotNull(service.store("order-42", "note"));
 ```
 
-Điều đó **không đủ**. Service sai có thể vẫn trả chuỗi nhưng gửi payload không đúng định dạng, dùng sai path hoặc lưu plaintext trước khi mã hóa. Một hợp đồng kiểm thử chặt hơn bao gồm:
+That is **not enough**. A buggy service could still return a string while sending a malformed payload, using the wrong path, or saving plaintext before encrypting. A tighter test contract includes:
 
-1. **Input**: null/rỗng bị từ chối.
-2. **Path**: chính xác `transit/encrypt/orders-notes`.
-3. **Payload**: chỉ có `plaintext` được Base64 hóa từ UTF-8, không có raw secret bên ngoài những gì Transit yêu cầu.
-4. **Response**: lấy `data.ciphertext`; thiếu/sai kiểu bị từ chối.
-5. **Order of effects**: repository chỉ được gọi khi Vault đã trả về dữ liệu phù hợp.
-6. **Error**: nếu Vault lỗi thì repository không bị gọi.
-7. **Data exposure**: log/exception không chứa plaintext/ciphertext ngoài quy trình được phép.
+1. **Input**: null/empty rejected.
+2. **Path**: exactly `transit/encrypt/orders-notes`.
+3. **Payload**: only Base64-encoded UTF-8 `plaintext`, no raw secrets beyond what Transit requires.
+4. **Response**: extracts `data.ciphertext`; missing/wrong type rejected.
+5. **Order of effects**: repository is only called after Vault returns suitable data.
+6. **Error**: if Vault fails, repository is not called.
+7. **Data exposure**: logs/exceptions do not contain plaintext/ciphertext outside permitted flows.
 
-Có thể kiểm tra thứ tự các tương tác (nếu đó là hợp đồng nghiệp vụ thực sự) bằng `InOrder`:
+You can verify interaction ordering (if it is a genuine business contract) using `InOrder`:
 
 ```java
 import org.mockito.InOrder;
 
-// Sau khi đã stub Vault và gọi service.store(...) thành công:
+// After stubbing Vault and calling service.store(...) successfully:
 InOrder ordered = inOrder(vault, repository);
 ordered.verify(vault).write(
         eq(OrderNoteService.TRANSIT_PATH), any());
@@ -388,17 +388,17 @@ ordered.verify(repository).saveEncrypted(
         eq("order-42"), anyString());
 ```
 
-Không nên dùng `InOrder` hoặc `verifyNoMoreInteractions` cho **mọi** lời gọi nội bộ nếu chúng không quan trọng: test sẽ dễ gãy khi refactor hoặc thêm đo metric. Chỉ xác minh những tương tác mà đổi thứ tự sẽ làm sai yêu cầu bảo mật/nghiệp vụ.
+Do not use `InOrder` or `verifyNoMoreInteractions` for **every** internal call if they do not matter: tests become brittle during refactoring or when adding metrics. Only verify interactions whose reordering would violate security/business requirements.
 
-### 8.1. Verify không phải bảo mật Vault
+### 8.1. Verification is not Vault security
 
-`verify(vault).write(...)` không chứng minh token có quyền `update` tại `transit/encrypt/orders-notes`. Mockito nhận mọi path nếu được stub; không có Vault policy, key, session token, TLS hay mã hóa thật. Để xác minh quyền, phải kiểm thử một workload identity thật với policy chỉ cho phép mã hóa và khẳng định các endpoint bị cấm trả lỗi đúng.
+`verify(vault).write(...)` does not prove the token has `update` permission at `transit/encrypt/orders-notes`. Mockito accepts any path if stubbed; there are no Vault policies, keys, session tokens, TLS, or real encryption. To verify permissions, you must test a real workload identity with a policy allowing only encryption and confirm that forbidden endpoints return the expected error.
 
-## 9. Fake dữ liệu KV: phân biệt KV v1 và KV v2 khi stub
+## 9. Faking KV Data: Distinguishing KV v1 and KV v2 When Stubbing
 
-Một service có thể dùng `VaultOperations.read("secret/legacy/app")` cho một KV v1 backend. Trong trường hợp đó, fixture của `VaultResponse.getData()` có thể chứa trực tiếp các key từ secret.
+A service might call `VaultOperations.read("secret/legacy/app")` for a KV v1 backend. In that case, the fixture for `VaultResponse.getData()` can contain the secret keys directly.
 
-Nhưng với **KV v2**, HTTP API tại `secret/data/orders-api` có phần `data` chứa cả metadata và đối tượng `data` lồng bên trong. Nếu gọi `VaultOperations.read` trực tiếp vào HTTP path KV v2, fixture phải mô phỏng đúng shape:
+However, with **KV v2**, the HTTP API at `secret/data/orders-api` has a `data` section containing both `metadata` and a nested `data` object. If calling `VaultOperations.read` directly against the KV v2 HTTP path, the fixture must simulate the exact shape:
 
 ```json
 {
@@ -414,13 +414,13 @@ Nhưng với **KV v2**, HTTP API tại `secret/data/orders-api` có phần `data
 }
 ```
 
-Với `VaultResponse` của lời gọi `read("secret/data/orders-api")`, `getData()` trỏ tới object chứa `data` (map con) và `metadata`. Một unit test stub sai shape đôi khi làm code đọc sai vẫn xanh. Vì vậy:
+With the `VaultResponse` from `read("secret/data/orders-api")`, `getData()` points to the object containing `data` (nested map) and `metadata`. A unit test stubbing the wrong shape can sometimes let broken parsing code stay green. Therefore:
 
-- Nếu service **cố ý dùng** API KV v2 trực tiếp, stub đúng cấu trúc lồng và test các trường dữ liệu thiếu.
-- Nếu service dùng **`vault.opsForKeyValue("secret", KV_2)`**, Spring Vault xử lý khác biệt KV v1/v2. Kết quả từ `VaultKeyValueOperations.get("orders-api")` trả `VaultResponse` mà `getData()` chứa các key/value secret được ánh xạ phù hợp; lúc test không nên bọc thừa `data`.
-- Nếu chỉ cần property lúc khởi động, cân nhắc test `@ConfigurationProperties` hoặc Spring Cloud Vault Config Data tại tầng phù hợp thay vì bắt business service hiểu HTTP schema KV v2.
+- If the service **intentionally uses** the KV v2 API directly, stub the nested structure accurately and test missing fields.
+- If the service uses **`vault.opsForKeyValue("secret", KV_2)`**, Spring Vault handles KV v1/v2 differences. The result from `VaultKeyValueOperations.get("orders-api")` returns a `VaultResponse` whose `getData()` contains the mapped secret key/value pairs directly; when testing, do not add an extra `data` wrapper.
+- If you only need properties at startup, consider testing `@ConfigurationProperties` or Spring Cloud Vault Config Data at the appropriate layer instead of forcing business services to understand the KV v2 HTTP schema.
 
-Ví dụ stub API KV v2 cấp cao:
+Example of stubbing the high-level KV v2 API:
 
 ```java
 import static org.mockito.Mockito.*;
@@ -445,15 +445,15 @@ when(vault.opsForKeyValue("secret", KeyValueBackend.KV_2))
         .thenReturn(kv);
 when(kv.get("orders-api")).thenReturn(response);
 
-// Khi lớp đang test gọi vault.opsForKeyValue(...).get(...),
-// kết quả được trả về từ test double và không mở kết nối Vault.
+// When the class under test calls vault.opsForKeyValue(...).get(...),
+// the result is returned from the test double without opening a Vault connection.
 ```
 
-Đoạn trên là **mẫu setup**; với một service cụ thể, hãy kiểm tra service gọi đúng mount `secret` và path tương đối `orders-api`. Không cần mock `RestTemplate` bên dưới `VaultTemplate` trong cùng bài unit test: điều đó kéo chi tiết transport vào lớp nghiệp vụ.
+The snippet above is a **setup pattern**; for a specific service, verify that it calls the right mount `secret` and relative path `orders-api`. There is no need to mock `RestTemplate` underneath `VaultTemplate` in the same unit test: that drags transport details into the business layer.
 
-### 9.1. Khi nào cần fake có trạng thái?
+### 9.1. When is a stateful fake needed?
 
-Nếu service cần đọc nhiều key theo path, có thể tạo một **stub có bộ nhớ** bằng `Answer` mà không cần triển khai toàn bộ interface:
+If a service needs to read multiple keys by path, you can create an **in-memory stub** using `Answer` without implementing the entire interface:
 
 ```java
 Map<String, VaultResponse> fixtures = Map.of(
@@ -468,26 +468,26 @@ when(fake.read(anyString())).thenAnswer(invocation -> {
 });
 ```
 
-Trong đoạn này, `commonResponse` và `ordersResponse` là hai `VaultResponse` được chuẩn bị trước trong test. Khi service đọc một path không có trong `fixtures`, mock trả null. Đây là **fake/stub read-only tối giản**, không mô phỏng permission, token, lease hoặc engine thật.
+In this snippet, `commonResponse` and `ordersResponse` are two `VaultResponse` objects prepared beforehand in the test. When the service reads a path absent from `fixtures`, the mock returns null. This is a **minimal read-only fake/stub** and does not simulate permissions, tokens, leases, or real engines.
 
-Nếu cần mô phỏng nhiều trạng thái, hành vi retry, renew hoặc cập nhật secret, hãy cân nhắc tạo **interface gateway của ứng dụng** như `SecretReader` hoặc `OrderNoteProtector` rồi fake gateway đó. Tự tái hiện mọi semantics của Vault trong một fake phức tạp dễ tạo ra “Vault giả” sai với sản phẩm thật.
+If you need to simulate multiple states, retry behavior, renewals, or secret updates, consider creating an **application gateway interface** such as `SecretReader` or `OrderNoteProtector` and faking that gateway. Re-creating all Vault semantics in a complex fake easily produces a "fake Vault" that diverges from the real product.
 
-## 10. Tách lớp nghiệp vụ khỏi adapter Vault khi độ phức tạp tăng
+## 10. Decoupling Business Layer from Vault Adapter as Complexity Grows
 
-Khi một service gọi nhiều engine (KV, Transit, PKI, lease), test nghiệp vụ có thể bị gắn chặt với tên endpoint và shape JSON. Đó là tín hiệu nên phân tách:
+When a service calls multiple engines (KV, Transit, PKI, leases), business tests can become tightly coupled to endpoint names and JSON shapes. That is a signal to separate concerns:
 
 ```mermaid
 flowchart LR
-    T["Unit test nghiệp vụ"] --> S["OrderService"]
+    T["Business unit test"] --> S["OrderService"]
     S --> G["SecretProtectionGateway"]
     G --> V["VaultTransitGateway"]
     V --> O["VaultOperations"]
-    U["Unit test adapter"] --> V
-    I["Integration test"] --> H["Vault thật"]
+    U["Adapter unit test"] --> V
+    I["Integration test"] --> H["Real Vault"]
     V -.-> H
 ```
 
-Ví dụ một giao diện domain nhỏ:
+Example of a small domain interface:
 
 ```java
 public interface SecretProtectionGateway {
@@ -495,42 +495,42 @@ public interface SecretProtectionGateway {
 }
 ```
 
-- Unit test **`OrderService`** fake `SecretProtectionGateway`: quan tâm quyết định lưu dữ liệu và xử lý lỗi nghiệp vụ, không biết Vault path.
-- Unit test **`VaultTransitGateway`** mock `VaultOperations`: quan tâm Base64, endpoint, `VaultResponse` và error mapping.
-- Integration test **`VaultTransitGateway`** với Vault thật: quan tâm key Transit, quyền ACL, TLS, auth và round-trip.
+- Unit test **`OrderService`** faking `SecretProtectionGateway`: cares about persistence decisions and business error handling, unaware of Vault paths.
+- Unit test **`VaultTransitGateway`** mocking `VaultOperations`: cares about Base64, endpoints, `VaultResponse`, and error mapping.
+- Integration test **`VaultTransitGateway`** with real Vault: cares about Transit keys, ACL permissions, TLS, auth, and round-trip.
 
-Đây là một biến thể của **Ports and Adapters / Hexagonal Architecture**. Không bắt buộc chia nhỏ ngay từ đầu nếu service rất đơn giản, nhưng khi nhiều lớp business lặp lại cách gọi Vault thì adapter chung giúp thay đổi path/chính sách mà không sửa hàng loạt test.
+This is a variant of **Ports and Adapters / Hexagonal Architecture**. It is not mandatory to split up front if the service is very simple, but when multiple business classes repeat Vault call logic, a shared adapter allows changing paths/policies without editing dozens of tests.
 
-## 11. Kiểm tra lỗi, retry, lease và bảo mật ở cấp phù hợp
+## 11. Testing Errors, Retries, Leases, and Security at the Appropriate Level
 
-### 11.1. Những gì nên mock
+### 11.1. What to mock
 
-| Tình huống | Unit test nên làm | Giới hạn |
+| Scenario | What unit tests should do | Limitations |
 | --- | --- | --- |
-| Vault không có secret | Stub `read` trả null; xác minh service trả lỗi hoặc trạng thái `NOT_CONFIGURED`. | Không chứng minh thực tế Vault trả HTTP 404 ra sao. |
-| Access denied | Cho mock ném exception đại diện lỗi quyền; xác minh không fallback sang secret khác. | Chưa kiểm chứng Vault ACL và auth role thật. |
-| Vault tạm thời không sẵn sàng | Cho mock ném exception; test retry policy qua một gateway/classifier riêng. | Không tái hiện TLS, network jitter, load balancing hay HA. |
-| Ciphertext thiếu/sai kiểu | Stub `VaultResponse.getData()` sai; xác minh không lưu plaintext. | Không bảo đảm Vault thực tế có cùng schema mọi phiên bản. |
-| Token/lease hết hạn | Dùng `Clock` giả hoặc sự kiện lifecycle test; kiểm tra ứng dụng dừng dùng credential cũ. | Renewal/revoke thực cần Vault thật và secrets engine phù hợp. |
-| PKI certificate bị từ chối | Fake gateway trả lỗi hoặc cert không hợp lệ cho validator. | Kiểm tra chain, issuer, key matching thật cần test PKI/crypto riêng. |
-| Log chứa secret | Dùng test appender/redaction ở thành phần logging, kiểm tra log không chứa plaintext. | Mock `VaultOperations` không tự kiểm tra log của HTTP client thực. |
+| Vault has no secret | Stub `read` to return null; verify the service returns an error or `NOT_CONFIGURED` state. | Does not prove how Vault actually returns HTTP 404. |
+| Access denied | Have the mock throw an exception representing a permission error; verify no fallback to another secret. | Does not verify real Vault ACLs and auth roles. |
+| Vault temporarily unavailable | Have the mock throw an exception; test retry policy via a separate gateway/classifier. | Does not reproduce TLS, network jitter, load balancing, or HA. |
+| Ciphertext missing/wrong type | Stub `VaultResponse.getData()` with invalid data; verify no plaintext is saved. | Does not guarantee real Vault has the same schema across all versions. |
+| Token/lease expired | Use a fake `Clock` or lifecycle event test; check that the application stops using old credentials. | Real renewal/revocation requires a real Vault and appropriate secrets engine. |
+| PKI certificate rejected | Fake gateway returns an error or invalid cert to the validator. | Real chain, issuer, and key matching checks need dedicated PKI/crypto tests. |
+| Logs contain secrets | Use a test appender/redaction on the logging component; check logs contain no plaintext. | Mocking `VaultOperations` does not automatically check logs of the real HTTP client. |
 
-**Không viết retry vô hạn** trong test hoặc mã production. Với read-only operation có thể retry có giới hạn; với API có side effect, phải xem xét tính idempotent của thao tác. Dùng đồng hồ hoặc scheduler giả trong test giúp kiểm thử retry/expiry nhanh và không phụ thuộc `Thread.sleep()`.
+**Do not write infinite retries** in tests or production code. For read-only operations, bounded retries may be used; for APIs with side effects, you must evaluate operation idempotency. Using a fake clock or scheduler in tests makes retry/expiry testing fast and avoids relying on `Thread.sleep()`.
 
-### 11.2. Với dynamic secrets và lease
+### 11.2. Dynamic secrets and leases
 
-Nếu ứng dụng lấy database credentials từ Vault, test nghiệp vụ có thể giả lập một đối tượng chứa `username`, `password`, `leaseId`, `leaseDuration` và `renewable`. Hãy xác minh lớp nghiệp vụ:
+If the application retrieves database credentials from Vault, business tests can simulate an object containing `username`, `password`, `leaseId`, `leaseDuration`, and `renewable`. Verify that the business layer:
 
-1. Không sử dụng credential khi lease đã hết hạn hoặc bị thu hồi.
-2. Khi có credential mới, cập nhật connection pool hoặc nơi lưu trạng thái theo hợp đồng.
-3. Không làm rò rỉ password trong sự kiện, exception, metric hoặc log.
-4. Không nhầm việc gia hạn Vault token với việc gia hạn dynamic secret lease.
+1. Does not use credentials after the lease has expired or been revoked.
+2. When new credentials arrive, updates the connection pool or state store according to the contract.
+3. Does not leak passwords in events, exceptions, metrics, or logs.
+4. Does not confuse renewing a Vault token with renewing a dynamic secret lease.
 
-Dù unit test có thể giả lập tất cả các trạng thái này, **Spring Vault `SecretLeaseContainer`**, backend database và việc revoke thực tế cần bài integration test riêng. Đừng tự khẳng định một mock đã chứng minh cơ chế thay credential trên kết nối TCP đang mở.
+Even though unit tests can simulate all these states, **Spring Vault `SecretLeaseContainer`**, the backend database, and actual revocation need a separate integration test. Never claim that a mock proves credential swapping on open TCP connections.
 
-### 11.3. Kiểm tra tác động của lỗi theo nguyên tắc fail closed
+### 11.3. Testing error impact under fail-closed principles
 
-Trong các luồng bắt buộc bảo mật, test nên chứng minh một hành vi bị **cấm**, không chỉ rằng exception đã được ném:
+In security-critical flows, tests should prove that an action is **forbidden**, not merely that an exception was thrown:
 
 ```java
 assertThrows(IllegalStateException.class,
@@ -538,77 +538,77 @@ assertThrows(IllegalStateException.class,
 verifyNoInteractions(repository);
 ```
 
-Nếu mã hiện tại có fallback sang plaintext, test này phải thất bại. Đây là giá trị quan trọng của unit test lớp nghiệp vụ: nó biến một **quy tắc an toàn** thành điều kiện có thể kiểm tra sau mỗi thay đổi code.
+If current code falls back to plaintext, this test must fail. This is a key value of business-layer unit tests: they turn a **safety rule** into a verifiable condition on every code change.
 
-## 12. Chống test giòn và tránh lộ secrets trong fixture
+## 12. Preventing Brittle Tests and Secret Leaks in Fixtures
 
-Một bộ unit test liên quan Vault nên tránh các lỗi thiết kế sau:
+A Vault-related unit test suite should avoid these design mistakes:
 
-1. **Mock chính lớp đang test:** nếu mock `OrderNoteService` rồi `when(service.store(...))`, bạn đang kiểm tra Mockito chứ không kiểm tra logic của service.
-2. **Dùng `@SpringBootTest` cho mọi test:** tạo context chậm, có thể kích hoạt auth/config Vault từ môi trường và khó cô lập. Constructor injection + Mockito thường đủ cho unit test.
-3. **Stub quá rộng `anyString(), any()` nhưng không verify path/body:** che lỗi gõ sai endpoint, sai field hoặc sai encoding.
-4. **Giả định thứ tự JSON map khi không cần:** `Map` không phải hợp đồng thứ tự field của Vault; so sánh key/value thay vì serialized JSON nguyên chuỗi.
-5. **Kỳ vọng ciphertext thật giống fixture cố định:** thuật toán/nonce có thể làm ciphertext thay đổi; mock chỉ trả giá trị đã stub.
-6. **Lưu token thật/password trong test:** fixture nên là giá trị giả như `vault:v1:test-ciphertext`, `fake-role`, `example`, không dùng secret của môi trường.
-7. **Kiểm tra thông báo exception chứa secret:** không đặt raw request/payload vào message; tránh log full `VaultResponse`.
-8. **Test chỉ happy path:** thiếu các ca null, thiếu field, sai kiểu, thiếu quyền, timeout và dữ liệu đầu vào không hợp lệ.
-9. **Gắn chặt test vào private implementation:** ưu tiên kiểm tra observable output/side effect và những lời gọi Vault thực sự thuộc hợp đồng.
-10. **Nhầm unit test với integration test:** test xanh vẫn có thể gặp 403, sai mount KV v2 hoặc Vault bị seal.
+1. **Mocking the class under test itself:** if you mock `OrderNoteService` and do `when(service.store(...))`, you are testing Mockito, not your service logic.
+2. **Using `@SpringBootTest` for every test:** creates a slow context, may trigger Vault auth/config from the environment, and is hard to isolate. Constructor injection + Mockito is usually enough for unit tests.
+3. **Stubbing overly broadly with `anyString(), any()` without verifying path/body:** hides typos in endpoints, wrong fields, or wrong encoding.
+4. **Assuming JSON map ordering unnecessarily:** `Map` is not a field-ordering contract in Vault; compare keys/values rather than raw serialized JSON strings.
+5. **Expecting real ciphertext to match a fixed fixture:** algorithms/nonces cause ciphertext to vary; mocks only return stubbed values.
+6. **Storing real tokens/passwords in tests:** fixtures should use dummy values like `vault:v1:test-ciphertext`, `fake-role`, `example`, never environment secrets.
+7. **Checking exception messages that contain secrets:** do not put raw requests/payloads in messages; avoid logging full `VaultResponse` objects.
+8. **Testing only the happy path:** missing cases for null, missing fields, wrong types, permission denied, timeouts, and invalid input.
+9. **Coupling tests tightly to private implementation:** prefer verifying observable outputs/side effects and Vault calls that are truly part of the contract.
+10. **Confusing unit tests with integration tests:** passing unit tests can still encounter 403, wrong KV v2 mount, or a sealed Vault.
 
-**Mẹo quan trọng:** Vì request Transit chứa Base64 của plaintext, test có thể giải mã lại payload để xác nhận UTF-8; điều đó **không có nghĩa Base64 bảo vệ dữ liệu**. Chỉ khi Vault Transit thực thi mã hóa và service nhận `ciphertext` thì thông tin mới ở dạng được bảo vệ theo chính sách.
+**Key tip:** Because the Transit request contains Base64 of the plaintext, tests can decode the payload back to verify UTF-8; that **does not mean Base64 protects the data**. Only when Vault Transit executes encryption and the service receives `ciphertext` is the information protected according to policy.
 
-## 13. Kịch bản kiểm thử kết hợp và phân ranh CI
+## 13. Combined Testing Scenarios and CI Boundaries
 
-Một chiến lược CI có thể chia thành ba tầng:
+A CI strategy can be divided into three layers:
 
-| Tầng | Phụ thuộc | Mục tiêu | Đặc điểm |
+| Layer | Dependencies | Goal | Characteristics |
 | --- | --- | --- | --- |
-| **Unit** | JUnit + Mockito; không Vault, không DB. | Path/body, validation, error handling, không ghi plaintext. | Nhanh, chạy với mọi commit. |
-| **Integration** | Vault dev/Testcontainers hoặc Vault test có engine phù hợp. | Đường dẫn/mount, policy, token auth, KV v2, Transit round-trip, PKI/lease khi cấu hình được. | Chậm hơn; cần setup và teardown cô lập. |
-| **End-to-end/resilience** | Các thành phần thực hoặc staging. | Rotation, Vault không sẵn sàng, readiness, datasource đổi credential, mTLS/cert hết hạn. | Tốn tài nguyên; cần kiểm soát môi trường và dữ liệu. |
+| **Unit** | JUnit + Mockito; no Vault, no DB. | Path/body, validation, error handling, no plaintext writes. | Fast, runs on every commit. |
+| **Integration** | Vault dev/Testcontainers or test Vault with required engines. | Paths/mounts, policies, token auth, KV v2, Transit round-trip, PKI/lease when configured. | Slower; requires isolated setup and teardown. |
+| **End-to-end/resilience** | Real or staging components. | Rotation, Vault unavailability, readiness, datasource credential swap, mTLS/cert expiration. | Resource-intensive; requires controlled environment and data. |
 
-**Gợi ý tập ca cho integration test với Vault thật:**
+**Suggested test cases for integration tests with a real Vault:**
 
-- Bật Transit tại mount test, tạo key `orders-notes`, cấp policy chỉ `update` trên `transit/encrypt/orders-notes`; gọi service và kiểm tra ciphertext có thể giải mã bằng danh tính được cấp quyền `decrypt` riêng.
-- Dùng workload token không có `update` để xác minh thao tác encrypt bị từ chối.
-- Dùng KV v2 tại mount `secret` và test `opsForKeyValue("secret", KV_2).get(...)` với secret có version.
-- Tạo hoặc dùng dynamic secret có lease để kiểm thử vòng đời nếu bài tích hợp cần; không dựa vào mock để chứng minh revoke tại database.
-- Cắt kết nối Vault trong môi trường test để xác minh timeout, retry budget và readiness.
-- Dùng secret giả, không ghi credential vào log CI; dọn Vault test và tài nguyên backend sau khi chạy.
+- Enable Transit at a test mount, create key `orders-notes`, grant a policy with only `update` on `transit/encrypt/orders-notes`; call the service and verify the ciphertext can be decrypted by an identity granted separate `decrypt` permission.
+- Use a workload token without `update` to verify the encrypt operation is rejected.
+- Use KV v2 at mount `secret` and test `opsForKeyValue("secret", KV_2).get(...)` with versioned secrets.
+- Create or use a leased dynamic secret to test lifecycle if integration testing requires it; do not rely on mocks to prove database revocation.
+- Disconnect Vault in the test environment to verify timeouts, retry budgets, and readiness.
+- Use dummy secrets, do not print credentials to CI logs; clean up the test Vault and backend resources after running.
 
-**Hạn chế cần nói rõ:** Testcontainers/Vault dev thường chỉ cung cấp các tính năng có trong phiên bản Vault chạy thử. Engine cần giấy phép, như một số chức năng mở rộng, phải có môi trường kiểm thử phù hợp. Các ví dụ trên là kế hoạch kiểm thử, không phải kết quả test đã chạy.
+**Explicit limitation:** Testcontainers/Vault dev typically only provides features available in the OSS/trial Vault edition being run. Engines requiring a license, such as certain enterprise features, require an appropriate test environment. The examples above are test plans, not executed test results.
 
-## 14. Bài tập thực hành
+## 14. Hands-on Exercise
 
-Bạn có một service `CustomerProfileService` đọc profile khách hàng qua KV v2 và gửi dữ liệu nhạy cảm tới Transit để mã hóa trước khi lưu. Hãy thiết kế unit tests đáp ứng:
+You have a `CustomerProfileService` that reads customer profiles via KV v2 and sends sensitive data to Transit for encryption before saving. Design unit tests that satisfy:
 
-1. Mock `VaultOperations` hoặc `VaultKeyValueOperations` theo ranh giới được chọn; không kết nối Vault thật.
-2. Xác minh đúng KV mount, path logic và shape `getData()` theo API đã dùng.
-3. Với thao tác Transit, xác minh đúng endpoint, payload Base64 UTF-8 và rằng repository chỉ nhận ciphertext.
-4. Mô phỏng Vault trả null, thiếu `data.ciphertext`, response sai kiểu, lỗi permission và timeout.
-5. Khi dữ liệu không hợp lệ, khẳng định `verifyNoInteractions` với Vault và repository.
-6. Thử đưa code lỗi cố tình lưu plaintext khi Vault thất bại; bài test fail-closed phải **bắt được** lỗi này.
-7. Viết riêng một integration test plan với Vault thật để kiểm tra ACL, KV v2 và round-trip Transit.
+1. Mock `VaultOperations` or `VaultKeyValueOperations` at your chosen boundary; do not connect to a real Vault.
+2. Verify the exact KV mount, logical path, and `getData()` shape according to the API used.
+3. For Transit operations, verify the exact endpoint, Base64 UTF-8 payload, and that the repository only receives ciphertext.
+4. Simulate Vault returning null, missing `data.ciphertext`, wrong response type, permission errors, and timeouts.
+5. When data is invalid, assert `verifyNoInteractions` with Vault and the repository.
+6. Temporarily introduce buggy code that saves plaintext when Vault fails; the fail-closed test must **catch** this bug.
+7. Write a separate integration test plan with a real Vault to check ACLs, KV v2, and Transit round-trip.
 
-Đáp án cần nêu rõ điểm khác biệt: **unit test chứng minh lớp Java cư xử đúng với phản hồi giả**, còn **integration test chứng minh Vault và ứng dụng cùng thực hiện đúng hợp đồng**.
+The solution should clearly distinguish: **unit tests prove the Java class behaves correctly given fake responses**, while **integration tests prove Vault and the application fulfill the contract together**.
 
-## 15. Checklist trước khi chấp nhận bộ unit test
+## 15. Pre-Acceptance Checklist for Unit Test Suites
 
-- [ ] Lớp nghiệp vụ nhận `VaultOperations` qua constructor, không tự tạo client/đọc token từ môi trường trong test.
-- [ ] Unit test chạy không cần Vault URL, token, TLS hay DB thật.
-- [ ] Có test happy path, input invalid, null response, thiếu field/sai kiểu và exception.
-- [ ] Dùng `ArgumentCaptor`/`verify` để kiểm tra endpoint, method, request body thực sự quan trọng.
-- [ ] Kiểm tra Base64/UTF-8 hoặc schema KV đúng **loại API** đang dùng.
-- [ ] Kiểm tra side effect: không ghi plaintext, không cấp credential hoặc gọi backend khác khi Vault lỗi.
-- [ ] Không log hoặc đưa secret thật vào fixture/exception/assertion message.
-- [ ] Phân biệt mock/stub/fake, tránh mô phỏng chi tiết Vault không cần thiết.
-- [ ] Tách rõ test adapter Vault, test domain và integration test.
-- [ ] Không tuyên bố mock đã chứng minh policy, crypto, network, lease, TLS hoặc PKI thật.
-- [ ] Có kế hoạch kiểm thử end-to-end trước khi triển khai hệ thống xử lý dữ liệu nhạy cảm.
+- [ ] Business classes receive `VaultOperations` via constructor, without creating clients or reading tokens from the environment in tests.
+- [ ] Unit tests run without a real Vault URL, token, TLS, or DB.
+- [ ] Tests cover happy path, invalid input, null response, missing fields/wrong types, and exceptions.
+- [ ] Use `ArgumentCaptor`/`verify` to check endpoints, methods, and request bodies that actually matter.
+- [ ] Verify Base64/UTF-8 or KV schema matches the **specific API type** being used.
+- [ ] Verify side effects: no plaintext written, no credentials issued, or other backend calls made when Vault fails.
+- [ ] Do not log or include real secrets in fixtures/exceptions/assertion messages.
+- [ ] Distinguish mocks/stubs/fakes, avoiding unnecessary simulation of Vault internals.
+- [ ] Clearly separate Vault adapter tests, domain tests, and integration tests.
+- [ ] Do not claim mocks prove real policies, crypto, networking, leases, TLS, or PKI.
+- [ ] Have an end-to-end test plan before deploying systems that process sensitive data.
 
-**Ghi nhớ:** Khi thay `VaultOperations` bằng test double, hãy kiểm tra **hợp đồng nghiệp vụ quan sát được**: gửi đúng yêu cầu, đọc đúng phản hồi, từ chối dữ liệu sai và không thực hiện hành vi nguy hiểm khi Vault lỗi. Mock giúp lớp Java kiểm thử độc lập; Vault thử nghiệm giúp xác nhận rằng các giả định của mock đúng với secrets engine, policy và hạ tầng thật.
+**Takeaway:** When replacing `VaultOperations` with a test double, test the **observable business contract**: send the right request, read the right response, reject malformed data, and perform no dangerous behavior when Vault fails. Mocks let Java classes be tested independently; a test Vault confirms that the mock's assumptions match the real secrets engine, policies, and infrastructure.
 
-### Tài liệu tham khảo
+### References
 
 - Spring Vault — `VaultOperations` API: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html
 - Spring Vault — `VaultResponse` API: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponse.html

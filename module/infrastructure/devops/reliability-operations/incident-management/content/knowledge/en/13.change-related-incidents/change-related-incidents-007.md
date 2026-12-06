@@ -1,228 +1,228 @@
-# Thực hiện thay đổi khẩn cấp với người phê duyệt và bằng chứng
+# Executing Emergency Changes with Approvers and Evidence
 
-Lúc 02:17, dịch vụ thanh toán đang trong một sự cố nghiêm trọng: tỷ lệ giao dịch hợp lệ hoàn tất giảm nhanh, hàng đợi retry tăng và nhà cung cấp thanh toán có dấu hiệu bão hòa. Một kỹ sư xác định cấu hình retry vừa đổi là ứng viên gây khuếch đại tải. Có thể đưa giá trị về trước bằng một thao tác ngắn, nhưng đây là production, có khả năng tác động tới dữ liệu thanh toán và hệ thống của nhiều đội. Người trực hỏi: **“Trong sự cố khẩn cấp, có cần chờ phê duyệt không? Ai được phép đồng ý? Nếu không có thời gian viết một change request dài, phải giữ những bằng chứng gì?”**
+At 02:17, the payment service is in a severe incident: the completion rate of valid transactions is dropping rapidly, the retry queue is growing, and the payment provider is showing signs of saturation. An engineer identifies a recently modified retry configuration as a likely load-amplifying candidate. The value can be reverted to its previous setting with a short operation, but this is production, with the potential to impact payment data and multiple teams' systems. The on-call responder asks: **"During an emergency incident, do we need to wait for approval? Who is allowed to approve? If there is no time to write a long change request, what evidence must we keep?"**
 
-Câu trả lời trưởng thành không phải **“mọi thay đổi đều phải đi qua cuộc họp dài”**, cũng không phải **“đang SEV1 thì ai muốn sửa gì cũng được”**. Một tổ chức có khả năng ứng phó tốt thiết kế **đường thay đổi khẩn cấp được ủy quyền trước hoặc phê duyệt nhanh theo rủi ro**, đủ thông tin để người quyết định hiểu **tác động nếu làm, nếu không làm, quyền của mình và phép kiểm chứng thành công**. Bằng chứng phải được ghi trong dòng thời gian từ trước, trong và sau thay đổi để tránh biến việc sửa nóng thành một tác nhân gây sự cố mới.
+The mature answer is neither **"every change must go through a lengthy meeting"** nor **"during a SEV1, anyone can fix whatever they want."** A capable response organization designs **pre-authorized emergency change paths or fast risk-based approvals**, containing enough information for the decision-maker to understand **the impact of acting, the impact of not acting, their own authority, and the success verification criteria**. Evidence must be recorded on the timeline before, during, and after the change to prevent a hotfix from becoming the trigger of a new incident.
 
-Bài **“Thực hiện thay đổi khẩn cấp với người phê duyệt và bằng chứng”** thuộc chương **Ứng phó thay đổi**, module **DEVOPS_INCIDENT_MANAGEMENT**. Nội dung gắn với năng lực phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác minh khôi phục, truyền thông trong tình huống khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+The lesson **"Executing Emergency Changes with Approvers and Evidence"** belongs to the **Change-Related Incident Response** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. Its content connects with detection capabilities, severity classification, Incident Command organization, investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills.
 
-> **Nguyên tắc cốt lõi:** Sự khẩn cấp có thể làm **ngắn đường ra quyết định**, nhưng không tự xóa yêu cầu **đúng thẩm quyền, giới hạn an toàn, minh chứng quyết định, kiểm chứng tác động và trách nhiệm giải trình**. Bằng chứng phục vụ bảo vệ người dùng, không phải tạo giấy tờ để hợp thức hóa sau sự cố.
+> **Core Principle:** Urgency can **shorten the decision path**, but it does not automatically erase the requirements for **proper authority, safety boundaries, decision evidence, impact verification, and accountability**. Evidence exists to protect users, not to manufacture paperwork to legitimize actions after an incident.
 
-Tất cả tên tình huống, thời điểm, số liệu, mẫu quyết định và lệnh minh họa là **giả định học thuật**; không phải chính sách của một công ty cụ thể. Quyền phê duyệt, thời gian phản hồi, thủ tục break-glass và nghĩa vụ ghi nhận phải theo chính sách và hệ thống thực tế của tổ chức. Bài không hướng dẫn bỏ qua kiểm soát bảo mật, thao tác sửa dữ liệu trái quyền hoặc che giấu audit.
+All scenario names, timestamps, metrics, decision templates, and illustrative commands are **academic hypotheticals**; they are not the policy of any specific company. Approval authority, response times, break-glass procedures, and recording obligations must follow your organization's actual policies and systems. This lesson does not instruct bypassing security controls, performing unauthorized data modifications, or concealing audit trails.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thay đổi thường lệ, thay đổi đã được phê duyệt trước, thay đổi chuẩn hóa, thay đổi khẩn cấp và thay đổi trái quy trình** dựa trên rủi ro và thẩm quyền thực.
-2. Nhận diện khi nào **tốc độ giảm thiểu tác động** đủ lớn để dùng luồng emergency change, và khi nào chỉ là ưu tiên kinh doanh cao nhưng vẫn có thể chờ.
-3. Xác định **người đề xuất, người phê duyệt, người thực thi, người xác minh, người theo dõi dữ liệu và Incident Commander**; hiểu nguyên tắc tách vai theo khả năng tổ chức.
-4. Chuẩn bị một **gói bằng chứng tối thiểu trước thay đổi**: tình trạng người dùng, giả thuyết, phạm vi, rủi ro, phương án, quyền, điểm dừng và kỳ vọng.
-5. Ghi lại **ai chấp thuận điều gì, khi nào, bằng kênh nào và theo thẩm quyền nào**, kể cả trường hợp áp dụng pre-authorization hoặc break-glass hợp lệ.
-6. Thực thi theo **một kế hoạch có thể kiểm soát**, bảo vệ dữ liệu, bảo mật, phụ thuộc và hệ thống quan sát; không tự dùng thay đổi đã được duyệt làm bằng chứng đã an toàn.
-7. Phân biệt **bằng chứng phê duyệt, bằng chứng thao tác, bằng chứng trạng thái hiệu lực và bằng chứng khôi phục**.
-8. Xử lý trường hợp **người phê duyệt không trả lời, phạm vi thay đổi mở rộng, phương án không thể rollback hoặc mất telemetry** mà không che giấu việc vượt thẩm quyền.
-9. Truyền thông minh bạch, làm postmortem không đổ lỗi và diễn tập luồng phê duyệt khẩn cho ca trực ngoài giờ.
+1. Distinguish **normal changes, pre-approved changes, standard changes, emergency changes, and out-of-process changes** based on risk and actual authority.
+2. Recognize when the **speed of impact reduction** is significant enough to warrant an emergency change flow, versus when something is merely a high business priority that can still wait.
+3. Identify the **proposer, approver, execution owner, verifier, data owner, and Incident Commander**; understand separation-of-duties principles according to organizational capacity.
+4. Prepare a **minimum pre-change evidence packet**: user state, hypothesis, scope, risk, options, authority, stop condition, and expected signal.
+5. Record **who approved what, when, through which channel, and under what authority**, including valid pre-authorization or break-glass cases.
+6. Execute according to **a controllable plan**, protecting data, security, dependencies, and observability; never treat an approved change as proof that it is safe.
+7. Distinguish **decision evidence, execution evidence, effective-state evidence, and outcome evidence**.
+8. Handle cases where **the approver is unresponsive, scope expands, the change cannot be rolled back, or telemetry is lost** without concealing unauthorized actions.
+9. Communicate transparently, conduct blameless postmortems, and drill emergency approval flows for off-hours on-call shifts.
 
-## 2. Thay đổi khẩn cấp là gì?
+## 2. What Is an Emergency Change?
 
-**Emergency change** là một thay đổi cần được đánh giá và thực hiện theo một quy trình ưu tiên nhanh vì **trì hoãn có thể gây hoặc kéo dài tác động nghiêm trọng** tới dịch vụ, người dùng, dữ liệu, an toàn vận hành hay bảo mật. Nó có thể là config revert, feature flag off, traffic shift, emergency patch, khôi phục quyền hợp lệ, thay đổi để cô lập vùng lỗi hoặc biện pháp bảo vệ dữ liệu.
+An **emergency change** is a change that must be evaluated and executed under an expedited priority process because **delay could cause or prolong severe impact** to services, users, data, operational safety, or security. It may be a config revert, feature flag off, traffic shift, emergency patch, restoration of legitimate permissions, change to isolate a faulty zone, or data protection measure.
 
-Điểm quan trọng: **nhãn “emergency” mô tả nhu cầu xử lý theo thời gian và mức rủi ro, không tự chứng minh hành động an toàn hoặc được phép**.
+Key point: **the "emergency" label describes time-sensitivity and risk urgency; it does not by itself prove an action is safe or authorized.**
 
-| Nhóm thay đổi | Mục tiêu | Ví dụ | Cách kiểm soát |
+| Change Category | Goal | Example | Control Mechanism |
 |---|---|---|---|
-| **Thường lệ / normal** | Cải tiến có thể lên lịch, đánh giá đầy đủ | Nâng cấp framework tuần tới | Quy trình thay đổi bình thường |
-| **Chuẩn hóa, rủi ro thấp / standard theo policy** | Thao tác lặp lại, đã thiết kế/test và được cho phép trước | Chuyển một feature về fallback theo runbook chuẩn | Điều kiện kích hoạt, giới hạn và audit đã xác định |
-| **Khẩn cấp / emergency** | Giảm tác động đang diễn ra hoặc ngăn rủi ro cấp bách | Revert retry policy gây outage | Thẩm quyền khẩn, quyết định nhanh, kiểm chứng chặt |
-| **Thay đổi bảo mật khẩn** | Chặn khai thác hoặc giữ bảo vệ bắt buộc | Cô lập key nghi lộ, vá rule đang bị khai thác | Phối hợp Security/Incident/Change Authority |
-| **Thay đổi ngoài quy trình** | Không đáp ứng thẩm quyền hoặc điều kiện bắt buộc | Tự sửa bảng thanh toán không audit vì “quá gấp” | **Không được hợp thức hóa bằng cách gọi là emergency** |
+| **Normal / routine** | Schedulable improvements with full review | Framework upgrade next week | Standard change management process |
+| **Standardized, low-risk / standard per policy** | Repeatable operations, pre-designed/tested and pre-authorized | Switching a feature to fallback per standard runbook | Pre-defined trigger conditions, limits, and audit |
+| **Emergency** | Reduce ongoing impact or prevent imminent severe risk | Reverting a retry policy causing an outage | Emergency authority, fast decision, strict verification |
+| **Emergency security change** | Block exploitation or maintain mandatory protection | Isolating a suspected leaked key, patching an actively exploited rule | Coordination across Security/Incident/Change Authority |
+| **Out-of-process change** | Does not meet authority or mandatory conditions | Directly editing a payment table without audit because "it's too urgent" | **Cannot be legitimized simply by calling it an emergency** |
 
-Các thuật ngữ *standard/normal/emergency* có thể được định nghĩa khác nhau giữa các tổ chức. Hãy áp dụng phân loại nội bộ, không tự tạo một cơ chế phê duyệt có vẻ hợp lệ chỉ từ từ ngữ.
+Terms like *standard/normal/emergency* may be defined differently across organizations. Apply your internal classification rather than inventing an apparently valid approval mechanism from wording alone.
 
-### 2.1. Emergency change khác incident response thông thường
+### 2.1. Emergency Changes Differ from Routine Incident Response
 
-Một incident là **tình trạng dịch vụ cần ứng phó**. Một emergency change là **quyết định thay đổi môi trường để ứng phó**. Có incident được giảm tác động bằng thao tác đã được ủy quyền sẵn trong runbook; có emergency change để phòng ngừa một sự cố bảo mật hoặc hết hạn chứng chỉ nghiêm trọng trước khi có outage rõ ràng.
+An incident is **a service state requiring response**. An emergency change is **a decision to alter the environment in order to respond**. Some incidents are mitigated using actions already pre-authorized in a runbook; some emergency changes are performed proactively to prevent a security incident or critical certificate expiration before a visible outage occurs.
 
-Vì vậy:
-- **Không phải mọi incident đều cần mở một emergency change mới** nếu hành động đã thuộc quyền và runbook được phê duyệt trước.
-- **Không phải mọi emergency change đều đồng nghĩa khai báo SEV1**, vì phân cấp incident căn cứ tác động và nguy cơ theo chính sách.
-- **Một incident có thể có nhiều thay đổi**, mỗi thay đổi mang rủi ro và thẩm quyền khác nhau.
-- **Một thay đổi được duyệt không có nghĩa một incident đã restored**.
+Therefore:
+- **Not every incident requires opening a new emergency change** if the action already falls under pre-approved authority and runbooks.
+- **Not every emergency change implies declaring a SEV1**, since incident severity is classified by impact and risk per policy.
+- **One incident may involve multiple changes**, each carrying different risks and requiring different authorities.
+- **An approved change does not mean an incident is restored**.
 
-### 2.2. Điều gì làm một yêu cầu thật sự khẩn?
+### 2.2. What Makes a Request Truly Urgent?
 
-Hỏi:
-1. Nếu không thực hiện trong cửa sổ hiện tại, **người dùng/dữ liệu/bảo mật sẽ chịu hậu quả cụ thể gì**?
-2. Tác động đang lan hay có **mốc bắt buộc** như chứng chỉ sắp hết hạn, mất capacity dự phòng hoặc khai thác đang diễn ra?
-3. Có **mitigation ít rủi ro hơn** hoặc thay đổi đã được ủy quyền trước không?
-4. Có thể hoãn an toàn tới quy trình bình thường không?
-5. Người ra quyết định đang chấp nhận **rủi ro nào của thao tác** và so với rủi ro chờ đợi?
+Ask:
+1. If not executed within the current window, **what concrete harm will users, data, or security suffer**?
+2. Is the impact spreading, or is there a **hard deadline** such as an expiring certificate, loss of redundant capacity, or active exploitation?
+3. Is there a **lower-risk mitigation** or a pre-authorized change available?
+4. Can it be safely deferred to the normal process?
+5. What **operational risks of the action itself** is the decision-maker accepting compared to the risk of waiting?
 
-“Muốn kịp buổi demo”, “release đang trễ” hoặc “sếp yêu cầu hôm nay” chưa tự trở thành emergency nếu không có tác động cấp bách phù hợp chính sách.
+"Wanting to make a demo on time," "the release is late," or "a manager asked for it today" does not automatically constitute an emergency without urgent impact meeting policy criteria.
 
-## 3. Vì sao cần cả người phê duyệt và bằng chứng?
+## 3. Why Both an Approver and Evidence Are Needed
 
-Một thay đổi khẩn có hai áp lực đối nghịch:
-- **Chậm quyết định:** người dùng tiếp tục chịu lỗi, error budget bị tiêu hao, dữ liệu có thể bị sai thêm.
-- **Quyết định thiếu kiểm soát:** một config revert thiếu tương thích có thể tạo lỗi mới, xóa bằng chứng, làm mất dữ liệu hoặc nới quyền bảo mật nguy hiểm.
+An emergency change faces two opposing pressures:
+- **Slow decisions:** users continue experiencing errors, error budget burns down, and data may suffer further corruption.
+- **Uncontrolled decisions:** an incompatible config revert can introduce new failures, destroy evidence, cause data loss, or dangerously widen security permissions.
 
-**Người phê duyệt** xác nhận rằng tổ chức có cơ sở chấp nhận rủi ro của một thao tác trong phạm vi quyền được giao. **Bằng chứng** giúp người đó hiểu lựa chọn, người vận hành thực thi đúng và nhóm xác minh kết quả sau đó.
+The **approver** confirms that the organization has grounds to accept the risk of an operation within their delegated authority. **Evidence** helps the approver understand the choices, the operator execute accurately, and the verification group confirm the outcome afterward.
 
-### 3.1. Bốn câu hỏi cho mọi emergency change
+### 3.1. Four Questions for Every Emergency Change
 
-| Câu hỏi | Ý nghĩa |
+| Question | Meaning |
 |---|---|
-| **Tại sao phải làm ngay?** | Tác động nếu chờ, người dùng/rủi ro đang diễn ra, thời gian còn lại |
-| **Thực sự thay đổi gì?** | Phạm vi, artifact/config/route/data, điều không thay đổi và phụ thuộc |
-| **Ai có quyền chấp thuận và ai thực hiện?** | Thẩm quyền theo loại rủi ro, người dự phòng, dấu vết quyết định |
-| **Bằng chứng nào cho thấy vừa an toàn vừa có hiệu quả?** | Safety gate, test, số đo trước/sau, điều kiện dừng, data integrity |
+| **Why must this be done now?** | Impact of waiting, ongoing user/risk exposure, remaining time window |
+| **What is actually changing?** | Scope, artifact/config/route/data, what stays unchanged, and dependencies |
+| **Who has authority to approve and who executes?** | Authority by risk category, backup approver, decision audit trail |
+| **What evidence shows it is both safe and effective?** | Safety gates, tests, before/after metrics, stop conditions, data integrity |
 
-Một chữ “OK” trong chat không có ngữ cảnh đôi khi **không đủ để biết người đó duyệt điều gì**. Tối thiểu phải gắn vào một change ID/incident ID và mô tả scope, action và điều kiện.
+A bare "OK" in chat without context is often **insufficient to know what was approved**. At a minimum, it must be tied to a change ID/incident ID and specify scope, action, and conditions.
 
-### 3.2. Quyết định rủi ro khác quyết định kỹ thuật
+### 3.2. Risk Decisions Differ from Technical Decisions
 
-Một chuyên gia có thể nói “lệnh rollback này làm được” nhưng không có nghĩa họ có thẩm quyền chấp nhận nguy cơ mất dữ liệu. Ngược lại, người có quyền phê duyệt có thể chấp nhận **mức rủi ro** nhưng không có năng lực xác nhận thao tác đã test. Một quy trình trưởng thành yêu cầu **đúng người đúng câu hỏi**: domain/data/security review theo rủi ro, technical lead đánh giá khả thi, change authority phê duyệt khi cần, IC điều phối ảnh hưởng.
+A specialist may say "this rollback command works," but that does not mean they have the authority to accept the risk of data loss. Conversely, a person with approval authority can accept **a level of risk** but may not be able to verify whether an operation has been tested. A mature process requires **the right person answering the right question**: domain/data/security review according to risk, technical lead assessing feasibility, change authority approving when required, and the IC coordinating overall impact.
 
-## 4. Ngữ cảnh Incident Command và quyền hạn
+## 4. Incident Command Context and Authority
 
-Các vai trò nên được xác định từ đầu incident; tổ chức nhỏ có thể kiêm nhiệm nhưng **trách nhiệm cuối và quyền hạn phải rõ**.
+Roles should be established early in an incident; smaller organizations may combine roles, but **final accountability and authority must remain clear**.
 
-| Vai trò | Nhiệm vụ với emergency change | Giới hạn |
+| Role | Responsibility for Emergency Changes | Limits |
 |---|---|---|
-| **Incident Commander (IC)** | Ưu tiên bảo vệ người dùng, điều phối thời gian, quyết định hành động/chốt checkpoint trong phạm vi quy trình incident | Không mặc nhiên có quyền bypass thay đổi dữ liệu/bảo mật |
-| **Technical/Operations Lead** | Đưa giải pháp, đánh giá rủi ro kỹ thuật, test cần thiết, expected signal và stop condition | Không tự thay quyền phê duyệt nếu chính sách yêu cầu người khác |
-| **Change Authority / Emergency Approver** | Phê duyệt hoặc từ chối loại thay đổi theo thẩm quyền, cân bằng tác động nếu làm/chờ | Không thay kiểm chứng thực thi và hậu quả |
-| **Action/Execution Owner** | Thực hiện chính xác thao tác được duyệt, ghi thời gian, trạng thái và kết quả | Không tự nới scope hoặc đổi thao tác khác |
-| **Release/Platform Owner** | Kiểm tra artifact, rollout, routing, config precedence, automation và GitOps/IaC | Không tự xác nhận dữ liệu nghiệp vụ |
-| **Data/Domain Owner** | Kiểm tra tính đúng giao dịch, migration, idempotency, nguồn sự thật, quy tắc sửa dữ liệu | Không chấp nhận mất dữ liệu ngoài thẩm quyền nghiệp vụ |
-| **Security Lead** | Xác nhận secret/IAM/WAF, nguy cơ bị khai thác, kiểm soát quyền và audit | Không được mặc định bỏ qua phục hồi dịch vụ |
-| **Scribe / Timeline Keeper** | Ghi evidence, người phê duyệt, scope, thời điểm, quyết định, phiên bản, kết quả | Không tự sửa lịch sử quyết định sau sự cố |
-| **Communications Lead** | Cập nhật thông tin đã xác nhận, phần chưa biết, tác động và mốc tiếp | Không công bố restored chỉ vì approval hoặc job success |
-| **Service/Business Owner** | Xác định chức năng cốt lõi, điều kiện restored, hậu quả khách hàng và nghĩa vụ | Không tự tạo quyền kỹ thuật/bảo mật ngoài policy |
+| **Incident Commander (IC)** | Prioritize user protection, coordinate timing, decide actions/checkpoints within incident process boundaries | Does not automatically hold authority to bypass data/security change controls |
+| **Technical/Operations Lead** | Propose solutions, assess technical risks, required tests, expected signals, and stop conditions | Cannot substitute for approval authority if policy requires another approver |
+| **Change Authority / Emergency Approver** | Approve or deny a change category within authority, weighing risk of acting vs. waiting | Does not replace execution verification and outcome checks |
+| **Action/Execution Owner** | Execute the exact approved operation, recording timestamps, status, and results | Must not unilaterally expand scope or swap in a different operation |
+| **Release/Platform Owner** | Verify artifacts, rollouts, routing, config precedence, automation, and GitOps/IaC | Does not independently validate business data correctness |
+| **Data/Domain Owner** | Verify transaction correctness, migrations, idempotency, source of truth, and data repair rules | Cannot accept data loss outside business authority |
+| **Security Lead** | Verify secrets/IAM/WAF, exploitation risk, access controls, and audit | Must not arbitrarily block service recovery without risk balance |
+| **Scribe / Timeline Keeper** | Record evidence, approver, scope, timestamps, decisions, versions, and outcomes | Must not alter decision history after the incident |
+| **Communications Lead** | Share confirmed facts, unknowns, impact, and next update time | Must not declare restored based solely on approval or job success |
+| **Service/Business Owner** | Define core functionality, restored criteria, customer consequences, and obligations | Cannot grant technical/security permissions outside policy |
 
-### 4.1. Người phê duyệt là một vai trò có thẩm quyền, không chỉ là “người đang online”
+### 4.1. Approver Is an Authorized Role, Not Just "Whoever Is Online"
 
-Một người có thể phản hồi nhanh nhưng **không có quyền phê duyệt loại thay đổi cụ thể**. Một manager có thể sở hữu ưu tiên kinh doanh nhưng không được duyệt restore database. Một DBA có thể được phép chạy migration nhưng không có thẩm quyền chấp nhận mất giao dịch kế toán. Tại ca trực ngoài giờ, hệ thống phải có **ma trận quyền và người thay thế** đã định trước.
+Someone may respond quickly yet **lack authority to approve a specific change category**. A manager may own business priorities but not be authorized to approve a database restore. A DBA may be permitted to run a migration but not hold authority to accept losing accounting transactions. For off-hours shifts, the system must have a pre-defined **authority matrix and designated backups**.
 
-### 4.2. “Approve” không đồng nghĩa “đích thân thực thi”
+### 4.2. "Approve" Does Not Mean "Execute Yourself"
 
-Tách **người đánh giá, người duyệt và người thao tác** giúp kiểm tra giả định độc lập. Khi đội nhỏ và không đủ người tách vai, cần cơ chế kiểm soát bù trừ do policy cho phép: preapproved runbook với giới hạn rõ, xác minh sau thao tác độc lập hoặc đánh giá hồi cứu có audit. **Không tự khẳng định two-person rule là yêu cầu phổ quát**; mức tách vai phụ thuộc hệ thống và rủi ro thực.
+Separating the **reviewer, approver, and executor** enables independent validation of assumptions. When a team is small and lacks personnel to separate all roles, compensating controls permitted by policy are needed: pre-approved runbooks with clear bounds, independent post-action verification, or audited retrospective review. **Do not assert the two-person rule as a universal requirement**; the level of separation depends on the system and actual risk.
 
-## 5. Ma trận thẩm quyền theo rủi ro
+## 5. Risk-Based Authority Matrix
 
-Bảng sau là **mẫu phân tích**, không phải phân quyền thật của bất kỳ công ty nào.
+The following table is an **analytical template**, not the real authorization policy of any specific company.
 
-| Loại thay đổi | Người có thể được ủy quyền thực hiện | Thẩm quyền/SME cần kiểm tra theo rủi ro | Bằng chứng trọng yếu |
+| Change Type | Who May Be Authorized to Execute | Authority/SME Checks Required by Risk | Key Evidence |
 |---|---|---|---|
-| **Pause promotion** | On-call/release owner có quyền chuẩn | IC theo quy trình và release owner | Guardrail vi phạm, stage đang chạy, xác minh pause |
-| **Flag-off đã diễn tập** | On-call có pre-authorization | Domain Owner nếu flag có side effects | Cohort, rollback path, effective evaluation |
-| **Revert config có phạm vi** | Config owner | Technical Lead/Change Authority theo policy | Giá trị trước/sau, precedence, data/capacity |
-| **Traffic shift vùng** | Traffic/platform owner | IC, capacity owner, Data Owner khi liên quan nguồn ghi | Capacity, routing, replication, actual traffic |
-| **Hotfix application** | Release owner với SME code | Emergency change authority, reviewer/Domain Owner | Artifact, test, canary, fallback |
-| **Schema migration/sửa dữ liệu** | Data operations theo quyền | Data Owner + authority nghiệp vụ tương ứng | Snapshot/checkpoint, invariants, dry-run, đối soát |
-| **Restore từ backup/PITR** | Nhóm dữ liệu/hạ tầng được phân quyền | Business/Data/DR authority theo RPO/RTO | Điểm khôi phục, mất dữ liệu có thể có, fencing |
-| **IAM/secret/WAF security action** | Security/platform được phân quyền | Security Lead và change authority tương ứng | Threat/risk, least privilege, audit, verification |
-| **Break-glass access** | Chủ danh tính được ủy quyền theo cơ chế khẩn | Authority của luồng truy cập khẩn theo policy | Lý do, thời hạn, session recording/audit, thu hồi quyền |
+| **Pause promotion** | On-call/release owner with standard permissions | IC per process and release owner | Breached guardrail, active stage, pause verification |
+| **Rehearsed flag-off** | On-call with pre-authorization | Domain Owner if flag has side effects | Cohort, rollback path, effective evaluation |
+| **Scoped config revert** | Config owner | Technical Lead/Change Authority per policy | Before/after values, precedence, data/capacity |
+| **Regional traffic shift** | Traffic/platform owner | IC, capacity owner, Data Owner if writers are involved | Capacity, routing, replication, actual traffic |
+| **Application hotfix** | Release owner with code SME | Emergency change authority, reviewer/Domain Owner | Artifact, tests, canary, fallback |
+| **Schema migration/data repair** | Authorized data operations | Data Owner + corresponding business authority | Snapshot/checkpoint, invariants, dry-run, reconciliation |
+| **Restore from backup/PITR** | Authorized data/infra group | Business/Data/DR authority per RPO/RTO | Restore point, potential data loss, fencing |
+| **IAM/secret/WAF security action** | Authorized security/platform | Security Lead and corresponding change authority | Threat/risk, least privilege, audit, verification |
+| **Break-glass access** | Authorized identity holder per emergency mechanism | Emergency access authority per policy | Reason, expiration, session recording/audit, revocation |
 
-**Một thay đổi có thể rơi vào nhiều loại**. Ví dụ traffic shift sang vùng dự phòng cũng là thay đổi nguồn ghi dữ liệu: không được chỉ áp quyền routing nếu có nguy cơ split-brain.
+**A single change may fall into multiple categories.** For example, shifting traffic to a backup region is also a write-source change: routing authority alone must not be applied if there is a risk of split-brain.
 
-### 5.1. Một tình huống cụ thể cần nhiều ý kiến
+### 5.1. A Concrete Case Requiring Multiple Perspectives
 
-SEV1 checkout lỗi vì retry storm. Đề xuất: tắt retry policy. Nếu retry chỉ ảnh hưởng request idempotent, runbook chuẩn có thể đủ. Nếu retry liên quan trạng thái thanh toán chưa rõ, Data Owner cần kiểm tra để bảo đảm không bỏ giao dịch hoặc thu trùng. Nếu rollback policy còn làm giảm WAF hoặc quyền API, Security Lead phải được tham vấn. **Các bên cần đưa ra kết luận về rủi ro thuộc phạm vi mình**, không phải chờ mọi người đồng ý về root cause.
+A SEV1 checkout failure is caused by a retry storm. Proposal: disable the retry policy. If retries only affect idempotent requests, a standard runbook may suffice. If retries involve uncertain payment states, the Data Owner must verify that transactions will not be dropped or double-charged. If rolling back the policy also weakens WAF or API permissions, the Security Lead must be consulted. **Each stakeholder must deliver a conclusion on the risk within their domain**, rather than waiting for everyone to agree on the root cause.
 
-## 6. Nguyên tắc phê duyệt nhanh nhưng có trách nhiệm
+## 6. Principles of Fast Yet Accountable Approval
 
-Một emergency decision hiệu quả tuân theo chu trình:
+An effective emergency decision follows this lifecycle:
 
 ~~~mermaid
 flowchart TD
-    A["Xác nhận impact và SEV/rủi ro"] --> B["Chọn hành động có khả năng giảm hại"]
-    B --> C["Xác định authority/preapproval và owner"]
-    C --> D["Gói bằng chứng tối thiểu: lý do, scope, safety, expected"]
-    D --> E{"Đáp ứng quyền và safety gate?"}
-    E -- "Có" --> F["Phê duyệt có trace/ID hoặc áp quyền đã cấp trước"]
-    E -- "Không" --> G["Chặn thao tác, tìm mitigation an toàn hoặc escalate"]
-    F --> H["Thực thi có kiểm soát, ghi audit"]
-    H --> I["Kiểm tra effective state, SLI và data invariants"]
-    I --> J{"Kết quả đạt phạm vi?"}
-    J -- "Không" --> K["Dừng/fallback, mở lại quyết định"]
+    A["Confirm impact and SEV/risk"] --> B["Select action likely to reduce harm"]
+    B --> C["Identify authority/preapproval and owners"]
+    C --> D["Minimal evidence packet: reason, scope, safety, expected"]
+    D --> E{"Meets authority and safety gates?"}
+    E -- "Yes" --> F["Approve with trace/ID or invoke pre-approved authority"]
+    E -- "No" --> G["Block operation, seek safe mitigation, or escalate"]
+    F --> H["Execute under control, record audit"]
+    H --> I["Verify effective state, SLI, and data invariants"]
+    I --> J{"Outcome meets scope?"}
+    J -- "No" --> K["Stop/fallback, reopen decision"]
     K --> D
-    J -- "Có" --> L["Báo mitigated/restored theo bằng chứng"]
-    L --> M["Đối soát tồn đọng, postmortem và action items"]
+    J -- "Yes" --> L["Report mitigated/restored per evidence"]
+    L --> M["Reconcile backlog, postmortem, and action items"]
 ~~~
 
-### 6.1. Thời gian phê duyệt là một phần của năng lực phục hồi
+### 6.1. Approval Time Is Part of Recovery Capability
 
-Nếu mất 40 phút để biết **ai** có quyền duyệt một rollback chuẩn, vấn đề không chỉ ở người trực: tổ chức thiếu authority map, người dự phòng hoặc pre-authorization. Cải tiến nên bao gồm:
-- Owner/backup liên hệ rõ cho từng loại thay đổi.
-- Runbook có safety gate và quyền thực thi được xác định trước.
-- Cách hiển thị evidence ngắn ngay trong incident record.
-- Cơ chế escalation nếu người duyệt chính không phản hồi.
-- Bài diễn tập ở thời điểm không có đủ nhân sự.
+If it takes 40 minutes just to find out **who** has authority to approve a standard rollback, the problem is not only the on-call responder: the organization lacks an authority map, backup approvers, or pre-authorization. Improvements should include:
+- Clear primary and backup owners for each change category.
+- Runbooks with pre-defined safety gates and execution authority.
+- A way to display brief evidence directly inside the incident record.
+- Escalation mechanisms when the primary approver does not respond.
+- Drills conducted during hours with minimal staffing.
 
-Không cần một **SLA phê duyệt cố định** cho mọi loại rủi ro. Việc yêu cầu đồng thuận hai bên khi thay đổi dữ liệu không đảo được có thể chính đáng, nhưng một pause promotion đã được ủy quyền không nên bị chặn bởi cuộc họp không cần thiết.
+A **fixed approval SLA** is not needed for every risk level. Requiring two-party consensus for an irreversible data change may be justified, whereas a pre-authorized pause promotion should not be blocked by an unnecessary meeting.
 
-### 6.2. Phê duyệt trước thao tác là mặc định; ngoại lệ phải có căn cứ
+### 6.2. Pre-Execution Approval Is the Default; Exceptions Must Be Justified
 
-Quy trình tiêu chuẩn thường yêu cầu người có thẩm quyền quyết định **trước khi thực hiện**. Một số tổ chức cho phép:
-- **Preapproved emergency action:** hành động trong runbook đã được ủy quyền từ trước với điều kiện rõ.
-- **Automated safeguard:** hệ thống tự dừng rollout theo guardrail, đã được thiết kế và audit.
-- **Break-glass path:** cơ chế đặc biệt cho tình huống cấp bách khi đường thường không dùng được, có quyền, giới hạn và audit theo chính sách.
+Standard processes usually require an authorized person to decide **before execution**. Some organizations permit:
+- **Preapproved emergency actions:** runbook actions authorized in advance under clear conditions.
+- **Automated safeguards:** systems that automatically halt rollouts on guardrail breach, pre-designed and audited.
+- **Break-glass paths:** special mechanisms for urgent situations when normal paths are unavailable, governed by explicit authority, limits, and audit per policy.
 
-**Phê duyệt hồi cứu không tự biến một hành động trái quyền thành hợp lệ.** Nếu chính sách có ngoại lệ khẩn cho tình huống nguy hiểm tức thời, phải ghi **căn cứ, điều khoản áp dụng, người đã dùng quyền, thời điểm, audit và thông báo ngay sau** theo quy trình. Không được viện dẫn sự cố chung chung để bỏ qua quyền và giấu thao tác.
+**Retrospective approval does not automatically turn an unauthorized action into a valid one.** If policy provides an emergency exception for immediate danger, the **justification, applicable clause, actor who invoked it, timestamp, audit, and immediate post-notification** must be recorded per procedure. A general incident must never be cited as an excuse to bypass authority and conceal operations.
 
-## 7. Bằng chứng nào cần trước khi phê duyệt?
+## 7. What Evidence Is Needed Before Approval?
 
-Người phê duyệt không thể chờ một báo cáo 20 trang trong lúc hệ thống đang lỗi; cần **gói bằng chứng vừa đủ để ra quyết định**, thường có thể đọc trong một bản tóm tắt ngắn.
+An approver cannot wait for a 20-page report while the system is failing; they need **a decision-ready evidence packet**, typically readable as a short summary.
 
-| Mảnh bằng chứng | Câu hỏi cần trả lời | Ví dụ |
+| Evidence Piece | Question to Answer | Example |
 |---|---|---|
-| **Impact** | Ai đang gặp lỗi, mức độ và tốc độ diễn biến? | Checkout good-event rate giảm ở region A từ 09:12 |
-| **Evidence source** | Dữ kiện đến từ đâu, độ mới và giới hạn? | SLI dashboard + synthetic check + support |
-| **Working hypothesis** | Hành động nhắm cơ chế nào, mức tin cậy ra sao? | Retry change có thể tăng calls lên provider |
-| **Urgency** | Nếu chờ có thể thêm hại gì? | Pending transactions tăng, provider sát quota |
-| **Proposed action** | Chính xác key/route/artifact/process nào sẽ đổi? | Revert payment.retry_count từ 5 về 2 |
-| **Scope** | Region, service, tenant, cohort, environment và dependency nào? | Checkout API production region A, adapter liên quan |
-| **Alternatives** | Có pause/flag-off/limit ít rủi ro hơn không? | Pause rollout, temporary load-shed |
-| **Safety checks** | Có nguy cơ dữ liệu, bảo mật, capacity hay stateful side effects? | Idempotency check, downstream capacity |
-| **Execution owner** | Ai đủ quyền và có kỹ năng thao tác? | Config on-call được phân công |
-| **Expected signal** | Nếu đúng, metric/hành trình nào phải cải thiện? | Attempts/transaction giảm, success SLI tăng |
-| **Stop/fallback** | Khi nào dừng, quay lại, giảm chức năng hoặc leo thang? | Duplicate state, provider saturation tăng |
-| **Verification owner** | Ai xác minh runtime, dữ liệu và người dùng? | Technical lead + Data Owner |
-| **Approval identity** | Ai có quyền và thông qua kênh nào? | Emergency approver trong change record |
-| **Checkpoint** | Khi nào xem lại bằng chứng và kết luận? | Sau thời điểm hiệu lực + cửa sổ quan sát |
+| **Impact** | Who is failing, how severely, and how fast is it evolving? | Checkout good-event rate dropped in region A since 09:12 |
+| **Evidence source** | Where do the facts come from, how fresh are they, and what are their limits? | SLI dashboard + synthetic check + support |
+| **Working hypothesis** | Which mechanism does the action target, and what is the confidence level? | Retry change may be amplifying provider calls |
+| **Urgency** | What additional harm occurs if we wait? | Pending transactions rising, provider near quota |
+| **Proposed action** | Exactly which key/route/artifact/process will change? | Revert payment.retry_count from 5 to 2 |
+| **Scope** | Which region, service, tenant, cohort, environment, and dependencies? | Checkout API production region A, related adapter |
+| **Alternatives** | Is there a lower-risk pause/flag-off/limit? | Pause rollout, temporary load-shed |
+| **Safety checks** | Are there data, security, capacity, or stateful side-effect risks? | Idempotency check, downstream capacity |
+| **Execution owner** | Who has sufficient authority and skill to operate? | Assigned config on-call |
+| **Expected signal** | If right, which metric/journey must improve? | Attempts/transaction drops, success SLI rises |
+| **Stop/fallback** | When to halt, revert, degrade, or escalate? | Duplicate state, rising provider saturation |
+| **Verification owner** | Who verifies runtime, data, and user impact? | Technical lead + Data Owner |
+| **Approval identity** | Who holds authority and via which channel? | Emergency approver in change record |
+| **Checkpoint** | When to review evidence and conclude? | After effective time + observation window |
 
-### 7.1. Tách fact, hypothesis và unknown
+### 7.1. Separating Facts, Hypotheses, and Unknowns
 
-Một gói tốt nói:
-- **Fact:** “Retry attempts trên adapter tăng sau 09:12; p95 provider latency tăng.”
-- **Hypothesis:** “Config revision mới có thể khuếch đại retry.”
-- **Unknown:** “Provider cũng có sự cố độc lập hay không; bao nhiêu giao dịch đã commit nhưng client timeout.”
+A good packet states:
+- **Fact:** "Retry attempts on the adapter increased after 09:12; p95 provider latency rose."
+- **Hypothesis:** "The new config revision may be amplifying retries."
+- **Unknown:** "Whether the provider also has an independent outage; how many transactions committed despite client timeouts."
 
-Nếu giả thuyết chưa chắc, vẫn có thể cho phép **một mitigation có rủi ro thấp và đường kiểm chứng rõ**. Nhưng khi hành động có thể xóa dữ liệu hoặc nới quyền, ngưỡng bằng chứng/an toàn phải cao hơn. **Đừng biến giả thuyết thành fact chỉ để nhanh được duyệt.**
+If a hypothesis is uncertain, **a low-risk mitigation with a clear verification path** may still be permitted. However, when an action can delete data or widen permissions, the evidence and safety threshold must be higher. **Never turn a hypothesis into a fact just to get faster approval.**
 
-### 7.2. Không phải lúc nào cũng cần root cause
+### 7.2. Root Cause Is Not Always Required
 
-Phải phân biệt:
-1. Bằng chứng đủ để biết **người dùng bị ảnh hưởng**.
-2. Bằng chứng đủ để **thử một hành động giảm thiểu an toàn**.
-3. Bằng chứng đủ để xác định **root cause và sửa lâu dài**.
+Distinguish between:
+1. Evidence sufficient to know **users are affected**.
+2. Evidence sufficient to **attempt a safe mitigation**.
+3. Evidence sufficient to establish **root cause and a permanent fix**.
 
-Nhóm incident thường cần hành động ở bước 2 trước khi đạt bước 3. Tuy nhiên, nếu không biết dữ liệu cũ có thể được binary A đọc đúng hay không, đó là thiếu thông tin **liên quan trực tiếp tính an toàn của thao tác rollback** và không thể bỏ qua.
+Incident teams often need to act at step 2 before reaching step 3. However, if it is unknown whether older binary A can safely read newer data, that is missing information **directly tied to the safety of the rollback itself** and cannot be skipped.
 
-## 8. Bốn lớp bằng chứng theo vòng đời thay đổi
+## 8. Four Layers of Evidence Across the Change Lifecycle
 
-Đây là phần rất quan trọng để tránh câu “đã được duyệt nên đã xong”.
+This section is critical to avoiding the trap of "it was approved, so it's done."
 
-| Lớp | Câu hỏi | Bằng chứng gợi ý | Sai lầm nếu thiếu |
+| Layer | Question | Suggested Evidence | Failure If Missing |
 |---|---|---|---|
-| **A — Decision evidence** | Ai phê duyệt quyết định nào, tại sao? | Change ID, scope, approver, time, risk, conditions | Không rõ quyền hoặc phạm vi được phép |
-| **B — Execution evidence** | Ai thực hiện gì, ở đâu, khi nào? | Audit log, job ID, commit/artifact/config revision | “Đã bấm nút” nhưng không biết thao tác thật |
-| **C — Effective-state evidence** | Runtime đã đi tới trạng thái dự kiến chưa? | Version labels, config effective, routes, job state, DB state | Job success nhưng instance/traffic chưa đổi |
-| **D — Outcome evidence** | Người dùng và dữ liệu đã bớt chịu hại chưa? | SLI, traffic, end-to-end, invariants, reconciliation | Coi hệ thống xanh trong khi giao dịch vẫn sai |
+| **A — Decision evidence** | Who approved which decision, and why? | Change ID, scope, approver, time, risk, conditions | Unclear authority or permitted scope |
+| **B — Execution evidence** | Who executed what, where, and when? | Audit log, job ID, commit/artifact/config revision | "Clicked the button" without knowing actual operation |
+| **C — Effective-state evidence** | Did runtime reach the intended state? | Version labels, effective config, routes, job state, DB state | Job succeeded while instances/traffic did not change |
+| **D — Outcome evidence** | Are users and data experiencing less harm? | SLI, traffic, end-to-end journeys, invariants, reconciliation | Treating dashboards as green while transactions remain wrong |
 
-### 8.1. Chuỗi bằng chứng minh họa
+### 8.1. Illustrative Evidence Chain
 
 ~~~text
 DEC-17: Approver accepted controlled retry policy revert at 02:22
@@ -233,661 +233,661 @@ DEC-17: Approver accepted controlled retry policy revert at 02:22
   -> STATUS: IC declared restored for new transactions at 02:38
 ~~~
 
-Số lượng 24/24 chỉ có ý nghĩa nếu inventory đã xác minh đầy đủ; những instance im lặng không được tự loại khỏi mẫu. “Checkout improved” phải kèm định nghĩa SLI, traffic và khoảng quan sát. **Approval không thay thế evidence của runtime và khách hàng.**
+A count of 24/24 is only meaningful if the inventory has been fully verified; silent instances must not be dropped from the sample. "Checkout improved" must include the SLI definition, traffic volume, and observation window. **Approval does not replace runtime and customer evidence.**
 
-### 8.2. Bằng chứng là một chuỗi truy vết, không phải đống ảnh chụp màn hình
+### 8.2. Evidence Is a Traceable Chain, Not a Pile of Screenshots
 
-Một audit trail có giá trị có thể nối:
+A valuable audit trail links:
 - Incident ID ↔ decision/change ID.
-- Phương án ↔ commit/revision/job ID.
-- Người duyệt ↔ thẩm quyền, scope và điều kiện.
-- Người thao tác ↔ sự kiện runtime.
-- Thời điểm effective ↔ SLI/hành trình.
-- Hậu quả dữ liệu ↔ owner và kế hoạch đối soát.
+- Plan ↔ commit/revision/job ID.
+- Approver ↔ authority, scope, and conditions.
+- Operator ↔ runtime events.
+- Effective timestamp ↔ SLI/user journeys.
+- Data consequences ↔ owner and reconciliation plan.
 
-Không cần gom bản ghi nhạy cảm vào một file chung. **Link tới hệ thống nguồn được phân quyền**, ghi hash hoặc revision không nhạy cảm và bảo toàn retention là cách giảm nguy cơ rò dữ liệu.
+Sensitive records do not need to be dumped into one shared file. **Linking to access-controlled source systems**, recording non-sensitive hashes or revisions, and preserving retention reduces data leakage risk.
 
-## 9. Phê duyệt dưới áp lực thời gian: một “decision packet” ngắn
+## 9. Approving Under Time Pressure: A Short "Decision Packet"
 
-Đây là mẫu tin nhắn có thể dùng khi kênh phê duyệt chính sách cho phép, **không thay quy trình cấp quyền**:
+Below is a sample message usable when allowed by channel policy; **it does not replace formal authorization workflows**:
 
 > **INC-EXAMPLE-707 / Emergency change request, 02:20 UTC+7**  
-> **Impact:** checkout success giảm ở region A; retry vào provider tăng, dữ liệu pending đang được kiểm tra.  
-> **Đề xuất:** chỉ hoàn nguyên payment.retry_count từ 5 về 2 trên checkout API production region A; không đổi DB schema, IAM hay route.  
-> **Lý do khẩn:** tải provider tiếp tục tăng và người dùng chịu timeout.  
-> **Safety:** giá trị 2 đã được kiểm chứng với API hiện tại; Data Owner xác nhận không replay payment unknown; capacity và telemetry có theo dõi.  
-> **Expected:** attempts/business transaction giảm; checkout success tăng và tổng traffic không sụt.  
-> **Stop:** lỗi dữ liệu, provider saturation tăng hoặc không xác minh được hiệu lực.  
+> **Impact:** checkout success dropping in region A; provider retries rising, pending data under inspection.  
+> **Proposal:** revert only payment.retry_count from 5 to 2 on checkout API production region A; no DB schema, IAM, or route changes.  
+> **Urgency:** provider load continues rising and users are hitting timeouts.  
+> **Safety:** value 2 is verified compatible with current API; Data Owner confirmed no replay of unknown payments; capacity and telemetry are monitored.  
+> **Expected:** attempts/business transaction drop; checkout success rises without total traffic dropping.  
+> **Stop:** data errors, rising provider saturation, or inability to verify effective state.  
 > **Owner:** Config On-call; **Verification:** Technical Lead/Data Owner.  
-> **Yêu cầu phê duyệt:** Emergency Change Authority chấp thuận đúng scope này hoặc nêu điều kiện/không chấp thuận; quyết định gắn với DEC-17.
+> **Approval request:** Emergency Change Authority to approve this exact scope or state conditions/denial; decision linked to DEC-17.
 
-Người duyệt nên trả lời với **scope gắn định danh**:
+The approver should reply with an **identifier-bound scope**:
 
-> **DEC-17, 02:22 UTC+7 — Approved** cho thay đổi payment.retry_count 5 → 2, production region A, theo safety/stop conditions đã ghi; người thực hiện là Config On-call. Việc mở rộng sang region B, thay route hoặc sửa dữ liệu yêu cầu đánh giá và quyết định riêng.
+> **DEC-17, 02:22 UTC+7 — Approved** for changing payment.retry_count 5 → 2, production region A, under the documented safety/stop conditions; executor is Config On-call. Expanding to region B, changing routes, or modifying data requires a separate assessment and decision.
 
-Đây là ví dụ. Trong tổ chức dùng ITSM/ticket và chữ ký điện tử, phải ghi thông tin trên **kênh có giá trị phê duyệt theo policy**; một câu chat không được tự coi là tương đương khi chính sách không cho phép.
+This is an example. In organizations using ITSM/tickets and electronic signatures, information must be recorded in **the policy-recognized approval channel**; a chat message cannot self-qualify when policy forbids it.
 
-## 10. Phân định các kiểu xác nhận và từ chối
+## 10. Distinguishing Approval and Denial Outcomes
 
-Một quyết định không chỉ có hai chữ “OK/NO”.
+A decision is not just a binary "OK/NO."
 
-| Trạng thái | Ý nghĩa | Hành động tiếp |
+| Status | Meaning | Next Action |
 |---|---|---|
-| **Approved within scope** | Được phép đúng hành động/phạm vi/điều kiện | Thực hiện và ghi audit |
-| **Preauthorized** | Runbook/policy đã cấp quyền khi điều kiện kích hoạt đạt | Xác minh trigger, ghi dùng quyền và kết quả |
-| **Conditionally approved** | Được phép sau khi đạt điều kiện | Bổ sung evidence; chưa thực hiện nếu điều kiện chưa đạt |
-| **Denied** | Không được thực hiện theo scope hiện tại | Ghi lý do, chuyển phương án an toàn hoặc escalate |
-| **Deferred pending evidence** | Thiếu thông tin thiết yếu | Chỉ lấy bằng chứng cần thiết; mitigation khác nếu có |
-| **Escalated** | Vượt quyền người nhận | Chuyển đúng approver/authority theo policy |
-| **Timed out / unavailable** | Người duyệt chưa phản hồi trong cửa sổ hợp lý | Dùng tuyến dự phòng, không mặc nhiên coi im lặng là đồng ý |
-| **Emergency exception invoked** | Cơ chế đặc biệt được dùng theo điều khoản cụ thể | Ghi trigger/actor/expiry/audit và retrospective review như quy định |
+| **Approved within scope** | Permitted for the exact action/scope/conditions | Execute and record audit |
+| **Preauthorized** | Runbook/policy already granted authority when trigger conditions are met | Verify trigger, record authority usage and outcome |
+| **Conditionally approved** | Permitted once conditions are satisfied | Gather required evidence; do not execute until conditions hold |
+| **Denied** | Not permitted under current scope | Record reason, switch to safe alternative or escalate |
+| **Deferred pending evidence** | Essential information is missing | Collect only needed evidence; apply other mitigation if available |
+| **Escalated** | Exceeds recipient's authority | Route to the proper approver/authority per policy |
+| **Timed out / unavailable** | Approver did not respond within a reasonable window | Use backup path; never treat silence as consent |
+| **Emergency exception invoked** | Special mechanism used under specific policy clauses | Record trigger/actor/expiry/audit and retrospective review as required |
 
-### 10.1. Điều kiện phê duyệt không phải lời gợi ý
+### 10.1. Approval Conditions Are Not Suggestions
 
-Nếu approver nói “chỉ region A và không thay database”, action owner không được tự mở thêm region B vì thấy region B cũng lỗi. Đó là **scope change**, cần đánh giá tác động, quyền và evidence bổ sung. Nếu thao tác đã thực hiện vượt scope, không xóa lịch sử; báo ngay sự thật và giảm nguy cơ phát sinh.
+If an approver states "region A only and do not touch the database," the action owner must not expand to region B simply because region B is also failing. That is a **scope change**, requiring new impact assessment, authority, and evidence. If an action has already exceeded scope, do not erase history; report the truth immediately and contain any emerging risk.
 
-### 10.2. Không có phản hồi không phải chấp thuận
+### 10.2. No Response Is Not Approval
 
-Nếu người phê duyệt chính không có mặt:
-1. Xác nhận liên hệ đúng escalation path.
-2. Chuyển approver dự phòng hoặc authority khác theo policy.
-3. Xem hành động nào đã được preauthorized để giảm hại ngay.
-4. Giới hạn blast radius bằng biện pháp an toàn trong quyền hiện tại.
-5. Nếu có luồng break-glass hợp lệ, chỉ dùng khi **đúng điều kiện** và ghi ngay bằng chứng yêu cầu.
-6. Không tự dùng sự im lặng làm “đã đồng ý”.
+If the primary approver is unavailable:
+1. Verify you are contacting the right escalation path.
+2. Switch to the backup approver or alternate authority per policy.
+3. Check which actions are already preauthorized to reduce harm immediately.
+4. Limit blast radius using safe measures within current permissions.
+5. If a valid break-glass path exists, use it only when **conditions are met** and immediately record required evidence.
+6. Never treat silence as "approved."
 
-### 10.3. Ghi quyết định đúng thời gian
+### 10.3. Recording Decisions with Accurate Timestamps
 
-Các mốc cần có timezone:
-- Khi đề xuất.
-- Khi người có thẩm quyền chấp thuận/từ chối/đặt điều kiện.
-- Khi bắt đầu và hoàn tất thao tác.
-- Khi runtime effective.
-- Khi xác minh tác động.
-- Khi quyết định mở rộng/hoàn tác hoặc restored.
+Timestamps should include timezone for:
+- When proposed.
+- When approved/denied/conditioned by the authorized party.
+- When execution starts and finishes.
+- When runtime becomes effective.
+- When impact is verified.
+- When decisions are made to expand, roll back, or declare restored.
 
-Ghi **event time** khác **log ingestion time** khi có độ trễ; tránh hợp thức hóa ngược thứ tự sau sự cố.
+Record **event time** separately from **log ingestion time** when delays exist; avoid retroactively rewriting chronology after an incident.
 
-## 11. Cổng an toàn tối thiểu trước mọi emergency change
+## 11. Minimum Safety Gates Before Every Emergency Change
 
-Một thay đổi được phê duyệt về mặt quy trình **chưa chắc đã đủ an toàn về kỹ thuật**. Trước khi thực hiện, technical lead và chủ hệ thống phải xác nhận những ràng buộc bắt buộc.
+A procedurally approved change is **not necessarily technically safe**. Before execution, the technical lead and system owners must confirm mandatory constraints.
 
-### 11.1. Cổng A — Tính đúng nghiệp vụ và dữ liệu
+### 11.1. Gate A — Business and Data Correctness
 
-- Thay đổi có thể **ghi/xóa/chuyển trạng thái** dữ liệu, thanh toán, đơn hàng, quyền truy cập hoặc nội dung người dùng không?
-- Nếu rollback code/config, phiên bản cũ có còn **đọc và ghi đúng** dữ liệu mới, schema hiện tại và event đã publish?
-- Có request timeout nhưng provider đã hoàn tất giao dịch, cần **idempotency và reconciliation** không?
-- Có migration, backfill hoặc queue consumer đang chạy cần **safe checkpoint**?
-- Thao tác có làm mất audit, xóa DLQ, tạo duplicate charge, sai số dư hoặc chuyển trạng thái không hợp lệ?
-- Nếu cần restore dữ liệu, RPO/RTO, replication, nguồn ghi duy nhất và chấp thuận mất dữ liệu có rõ?
+- Can the change **write, delete, or transition state** for data, payments, orders, access rights, or user content?
+- If rolling back code/config, can the older version still **read and write** new data, current schemas, and published events accurately?
+- Are there timed-out requests that the provider may have completed, requiring **idempotency and reconciliation**?
+- Are active migrations, backfills, or queue consumers running that need a **safe checkpoint**?
+- Could the operation drop audit logs, purge DLQs, cause duplicate charges, corrupt balances, or trigger invalid state transitions?
+- If data restore is needed, are RPO/RTO, replication, single-writer fencing, and accepted data loss clear?
 
-**Không vượt qua cổng bằng câu “có backup là được”.** Backup tồn tại không đồng nghĩa restore không mất giao dịch hợp lệ sau mốc backup.
+**Never pass this gate by saying "we have backups."** Having a backup does not mean restoring it will avoid losing valid transactions recorded after the backup point.
 
-### 11.2. Cổng B — Bảo mật và quyền
+### 11.2. Gate B — Security and Permissions
 
-- Credential/secret cũ có còn hợp lệ, chưa bị nghi lộ và được phép kích hoạt?
-- IAM/WAF/network policy cũ có mở lại quyền quá rộng hoặc đường tấn công?
-- Action owner có đúng quyền và nguyên tắc least privilege?
-- Break-glass nếu dùng có thời hạn, audit, thông báo và cơ chế thu hồi?
-- Bằng chứng đưa vào record có che dữ liệu riêng tư, token và nội dung nhạy cảm?
+- Are old credentials/secrets still valid, uncompromised, and permitted to be reactivated?
+- Could reverting an IAM/WAF/network policy reopen overly broad permissions or attack paths?
+- Does the action owner hold proper permissions adhering to least privilege?
+- If break-glass is used, are expiration, audit, notification, and revocation mechanisms in place?
+- Does evidence entered into the record redact private data, tokens, and sensitive payloads?
 
-**Không vì outage mà tái kích hoạt một khóa đã bị thu hồi do nghi xâm phạm** nếu chưa qua thẩm quyền và đánh giá bảo mật.
+**Never reactivate a key revoked due to suspected compromise because of an outage** without security authority and assessment.
 
-### 11.3. Cổng C — Tác động lên hệ thống và phụ thuộc
+### 11.3. Gate C — System and Dependency Impact
 
-- Region/cluster/service/tenant nào bị ảnh hưởng trực tiếp và gián tiếp?
-- Stable pool và database/provider có chịu được traffic khi shift không?
-- Có **autoscaling, GitOps, scheduled job, retry** nào tiếp tục thay đổi trạng thái?
-- Cơ chế revert có tính nguyên tử không, hay có trạng thái apply từng phần?
-- Có canary, staged rollout, giảm tải hoặc degraded mode để giới hạn blast radius?
-- Nếu hành động sai, dừng/rollback/fix-forward an toàn bằng cách nào?
+- Which regions, clusters, services, or tenants are affected directly and indirectly?
+- Can the stable pool and database/provider handle traffic after a shift?
+- Are **autoscaling, GitOps, scheduled jobs, or retries** continuing to mutate state?
+- Is the revert mechanism atomic, or can it leave a partially applied state?
+- Is there a canary, staged rollout, load-shedding, or degraded mode to limit blast radius?
+- If the action fails, how do we stop, roll back, or fix forward safely?
 
-### 11.4. Cổng D — Có thể quan sát và xác minh
+### 11.4. Gate D — Observability and Verifiability
 
-- Có đường đo **trước và sau**: revision, config effective, traffic, error rate, SLI và business journey?
-- Có phân đoạn đủ đại diện: region, tenant, version, cohort, client?
-- Có thể phát hiện **nguy cơ mất dữ liệu**, không chỉ HTTP 5xx?
-- Có số mẫu hợp lệ và nguồn đo đang hoạt động không?
-- Nếu metric quan trọng không sẵn, có nguồn thay thế được chấp nhận không?
-- Ai có quyền tuyên bố hiệu quả và trong cửa sổ quan sát nào?
+- Is there a **before-and-after** measurement path for revision, effective config, traffic, error rate, SLIs, and business journeys?
+- Is segmentation representative: region, tenant, version, cohort, client?
+- Can we detect **data loss risks**, not just HTTP 5xx?
+- Are sample sizes valid and measurement sources healthy?
+- If a key metric is unavailable, is there an acceptable alternative signal?
+- Who holds authority to declare effectiveness and over what observation window?
 
-Nếu cổng quan sát không đạt, không nhất thiết mọi mitigation đều bị cấm; nhưng **không thể tiếp tục một hành động có rủi ro đáng kể như thể đã kiểm chứng**. Cần bổ sung tín hiệu hoặc chọn phương án ít rủi ro hơn.
+If the observability gate fails, not every mitigation is banned; however, **you cannot proceed with a high-risk action as if it were verified**. Add signals or pick a lower-risk option.
 
-### 11.5. Cổng E — Tính hợp lệ của quyết định
+### 11.5. Gate E — Decision Validity
 
-- Đã xác định **đúng authority** cho scope này?
-- Approval có **thời điểm và tham chiếu** phù hợp, hay pre-authorization được viện dẫn đúng?
-- Các điều kiện phê duyệt có được action owner hiểu lại?
-- Có người kiểm tra độc lập khi rủi ro yêu cầu và chính sách quy định?
-- Có escalation path khi action vượt scope?
-- Có kế hoạch thông báo nội bộ/khách hàng phù hợp?
+- Has the **right authority** been identified for this scope?
+- Does the approval carry the proper **timestamp and reference**, or is pre-authorization properly invoked?
+- Has the action owner read back and understood the approval conditions?
+- Is an independent reviewer involved where risk and policy require one?
+- Is there an escalation path if the action exceeds scope?
+- Is an appropriate internal/customer communication plan in place?
 
-**Không dùng bảng checklist như một phép cộng điểm.** Một điểm không đạt về dữ liệu/bảo mật có thể khiến phương án không chấp nhận được dù các mục khác hoàn chỉnh.
+**Do not treat this checklist as a point-scoring exercise.** A single failure on data or security can make an option unacceptable even if every other item is complete.
 
-## 12. Rủi ro hành động, rủi ro chờ và mức độ đảo ngược
+## 12. Action Risk, Delay Risk, and Reversibility
 
-Quyết định khẩn cần so sánh **hậu quả nếu làm**, **hậu quả nếu không làm** và **hậu quả nếu phương án không hiệu quả**.
+Emergency decisions must compare **the consequences of acting**, **the consequences of not acting**, and **the consequences if the plan fails**.
 
-| Trường hợp | Nếu chờ | Nếu làm | Điều kiện ra quyết định |
+| Scenario | If We Wait | If We Act | Decision Condition |
 |---|---|---|---|
-| **Pause promotion** | Canary lỗi lan sang nhiều người hơn | Có thể tạm chậm release, ít side effect | Thường có thể pre-authorize nếu guardrail rõ |
-| **Flag-off luồng phụ** | Người dùng tiếp tục gặp bug | Mất một số chức năng hoặc session dang dở | Kiểm tra fallback và dữ liệu |
-| **Revert retry count** | Provider tiếp tục nghẽn | Có thể chậm hoàn tất transaction hoặc tăng pending | Biết idempotency, downstream và expected signal |
-| **Shift toàn vùng** | Người dùng tại vùng hỏng tiếp tục lỗi | Vùng đích quá tải, split-brain nếu có ghi | Capacity, replication/fencing, quyền vùng |
-| **Restore database** | Dữ liệu hiện bị sai/không truy cập được | Có thể mất giao dịch hợp lệ sau restore point | Data/Business Authority, RPO/reconciliation |
-| **Rotate secret khẩn** | Secret hết hạn hoặc bị lộ tiếp tục tạo rủi ro | Client chưa cập nhật, auth lỗi | Security review và fallback phù hợp |
-| **Sửa hotfix production** | Tác động đang diễn ra | Regression, code chưa test, release conflict | Review/test/canary và đường stop |
+| **Pause promotion** | Faulty canary spreads to more users | May temporarily delay release, minimal side effects | Often pre-authorized if guardrails are clear |
+| **Flag-off secondary flow** | Users keep hitting bug | Loss of certain features or interrupted sessions | Verify fallback and data handling |
+| **Revert retry count** | Provider remains congested | May slow transaction completion or raise pending count | Know idempotency, downstream load, and expected signal |
+| **Full regional shift** | Users in failed region stay broken | Target region overloaded, split-brain if writes occur | Capacity, replication/fencing, regional authority |
+| **Restore database** | Current data corrupted or inaccessible | May lose valid transactions after restore point | Data/Business Authority, RPO/reconciliation |
+| **Emergency secret rotation** | Expired or leaked secret keeps creating risk | Unupdated clients hit auth failures | Security review and appropriate fallback |
+| **Production hotfix** | Ongoing impact continues | Regressions, untested code, release conflicts | Review/test/canary and stop path |
 
-### 12.1. Một phép ước lượng minh họa về chi phí chờ
+### 12.1. An Illustrative Delay-Cost Estimate
 
-Giả sử 1.500 giao dịch hợp lệ/phút, tỷ lệ thất bại hiện 8%, mức nền bình thường 0,5%. Nếu lưu lượng và tỷ lệ giữ nguyên trong 12 phút:
+Suppose there are 1,500 eligible transactions/minute, current failure rate is 8%, and normal baseline is 0.5%. If traffic and failure rate hold steady for 12 minutes:
 
 \[
-1\,500 \times (0{,}08 - 0{,}005) \times 12
-= 1\,350\ \text{giao dịch thất bại vượt mức nền}.
+1\,500 \times (0.08 - 0.005) \times 12
+= 1\,350\ \text{failed transactions above baseline}.
 \]
 
-Đây là **ước lượng theo giao dịch**, không phải số khách hàng riêng biệt hoặc tổn thất tài chính được xác minh. Retry có thể làm tăng request count; transaction có trạng thái unknown có thể đã thành công tại provider. Phép tính giúp nhìn thấy tác động của việc chờ, **không cho phép bỏ qua cổng an toàn dữ liệu**.
+This is a **transaction-level estimate**, not a count of distinct customers or verified financial loss. Retries may inflate request counts; transactions with unknown state may have already succeeded at the provider. The calculation helps visualize the impact of waiting, **not justify bypassing data safety gates**.
 
-### 12.2. Khả năng đảo ngược là một phổ, không phải nút Undo
+### 12.2. Reversibility Is a Spectrum, Not an Undo Button
 
-- **Tương đối dễ đảo:** cấu hình không có side effect đã được thử revert, pause promotion.
-- **Đảo một phần:** routing có session cũ, feature flag đã tạo record hoặc replay queue.
-- **Khó đảo:** migration thay schema và dữ liệu, chuyển nguồn ghi, rekey.
-- **Không thể đảo nguyên trạng:** email/webhook đã gửi, thanh toán đã commit, thông tin đã bị xóa không có bản sao, secret đã lộ.
+- **Relatively easy to reverse:** tested configuration changes without side effects, pausing a promotion.
+- **Partially reversible:** routing with sticky sessions, feature flags that have already generated records or replayed queues.
+- **Hard to reverse:** migrations altering schema and data, switching write sources, rekeying.
+- **Irreversible as-is:** sent emails/webhooks, committed payments, deleted unbacked data, exposed secrets.
 
-Đối với hành động khó đảo, cần **ngưỡng kiểm chứng, thẩm quyền và kế hoạch đối soát cao hơn**, hoặc chọn một bước mitigation khác tạm thời.
+For hard-to-reverse actions, require **higher verification thresholds, authority, and reconciliation plans**, or choose a safer temporary mitigation step.
 
-### 12.3. “Nhỏ” theo số dòng chưa chắc nhỏ theo blast radius
+### 12.3. "Small" by Line Count Is Not Small by Blast Radius
 
-Một thay đổi một dòng:
-- Đặt retry count từ 2 lên 10 cho hàng triệu request.
-- Mở IAM policy cho toàn bucket.
-- Chuyển default currency.
-- Đổi database connection limit.
-- Tắt một rule xác thực.
+A one-line change:
+- Raising retry count from 2 to 10 across millions of requests.
+- Opening an IAM policy for an entire bucket.
+- Changing the default currency.
+- Altering a database connection limit.
+- Disabling an authentication rule.
 
-Nó có thể ảnh hưởng nhiều người hơn một hotfix dài được giới hạn canary. **Đánh giá theo mức thực thi và side effect**, không dùng kích thước diff làm mức rủi ro duy nhất.
+It can harm more users than a long hotfix constrained to a canary. **Assess by execution scope and side effects**, never by diff size alone.
 
-## 13. Hồ sơ rủi ro và quyết định có điều kiện
+## 13. Risk Profile and Conditional Decisions
 
-Trong tình huống thiếu thông tin, người phê duyệt có thể ra quyết định **có điều kiện**, tránh hai thái cực “duyệt vô điều kiện” và “chờ đủ root cause”.
+When information is incomplete, approvers can issue **conditional decisions**, avoiding the extremes of "rubber-stamp approval" and "waiting for complete root cause."
 
-### 13.1. Ví dụ phê duyệt có điều kiện
+### 13.1. Example of Conditional Approval
 
-> Cho phép giảm retry count từ 5 về 2 **chỉ tại region A**, sau khi Technical Lead xác nhận metric attempts-per-transaction còn đủ dữ liệu và Data Owner xác nhận không chạy replay unknown payment. Nếu sau khi có hiệu lực provider saturation tăng hoặc giao dịch trùng xuất hiện, dừng mở rộng và báo IC. Không được tự chuyển route sang region B trong cùng approval.
+> Approve reducing retry count from 5 to 2 **in region A only**, once the Technical Lead confirms the attempts-per-transaction metric has sufficient data and the Data Owner confirms no replay of unknown payments is running. If provider saturation increases or duplicate transactions appear after taking effect, halt expansion and notify the IC. Do not shift routing to region B under this approval.
 
-Điều kiện cần **kiểm chứng trước khi thực hiện** hoặc gắn thành guardrail hậu thao tác tùy bản chất. Không ghi “được duyệt với điều kiện” rồi coi phần điều kiện là tùy chọn.
+Conditions must be **verified prior to execution** or enforced as post-execution guardrails depending on their nature. Never write "approved with conditions" and then treat the conditions as optional.
 
-### 13.2. Phân tách các bất định
+### 13.2. Separating Uncertainties
 
-| Bất định | Có thể xử lý ra sao? |
+| Uncertainty | How Can It Be Handled? |
 |---|---|
-| Chưa biết config change có phải root cause | Mitigation thấp rủi ro có phép thử, ghi rõ hypothesis |
-| Chưa biết binary cũ đọc dữ liệu mới | Test old-reader/new-data; chặn rollback nếu safety critical |
-| Chưa biết stable pool có đủ capacity | Load/capacity evidence, staged routing hoặc degrade |
-| Chưa biết provider đã commit payment | Reconciliation; không replay mù |
-| Chưa biết tất cả client đã nhận flag-off | Đo effective evaluation, có server-side safeguard |
-| Chưa có telemetry về data integrity | Bổ sung nguồn đo/SME; tránh thao tác có nguy cơ ghi sai |
-| Không rõ authority cho restore dữ liệu | Escalate đúng owner; không tự nhận quyền |
+| Unsure if config change is root cause | Low-risk mitigation as a controlled test, explicitly noting hypothesis |
+| Unsure if old binary reads new data | Test old-reader/new-data compatibility; block rollback if safety-critical |
+| Unsure if stable pool has enough capacity | Gather load/capacity evidence, use staged routing or degrade |
+| Unsure if provider committed payments | Reconcile; do not blindly replay |
+| Unsure if all clients received flag-off | Measure effective evaluation, maintain server-side safeguards |
+| Missing data-integrity telemetry | Add signal sources or SME checks; avoid operations risking corrupt writes |
+| Unclear authority for data restore | Escalate to the proper owner; do not assume authority |
 
-**Không phải mọi điều chưa biết đều chặn hành động**, nhưng mọi điều chưa biết ảnh hưởng đến tính an toàn của chính hành động phải được xử lý hoặc cô lập.
+**Not every unknown blocks action**, but every unknown affecting the safety of the action itself must be resolved or isolated.
 
-## 14. Emergency change trong thời gian change freeze
+## 14. Emergency Changes During a Change Freeze
 
-Một change freeze được công bố vì incident không nên vô tình **ngăn đường khôi phục**.
+A change freeze declared during an incident must not inadvertently **block the path to recovery**.
 
-| Tình huống | Có thể cho phép trong freeze? | Điều kiện |
+| Situation | Allowed During Freeze? | Conditions |
 |---|---|---|
-| Release tính năng không liên quan | Thường hoãn | Không tăng biến số lúc hệ thống không ổn định |
-| Revert config gây suy giảm | Có thể là emergency exception | Authority, safety gate, scope và expected signal |
-| Rollback tương thích đã diễn tập | Có thể được pre-authorize hoặc phê duyệt nhanh | Data/runtime compatibility, audit |
-| Scale capacity để giữ luồng trọng yếu | Có thể cần | Downstream/quota, rủi ro và kiểm chứng |
-| Thay schema tối ưu dài hạn | Thường hoãn | Chỉ làm nếu thật sự cần phục hồi và được duyệt |
-| Rotation chứng chỉ sắp hết hạn | Đánh giá mức khẩn và rủi ro hoãn | Security owner, kiểm chứng propagation |
-| Backup và monitoring | Thường giữ | Điều chỉnh tải nếu chính chúng gây hại, có đánh giá |
-| Xóa DLQ để giảm dashboard đỏ | Không phải mitigation hợp lệ nếu không có căn cứ | Có thể mất bằng chứng và dữ liệu |
-| Emergency security isolation | Có thể cần ngay | Security authority và tác động dịch vụ |
+| Unrelated feature release | Usually deferred | Do not add variables while system is unstable |
+| Reverting a degrading config | May be an emergency exception | Authority, safety gates, scope, and expected signal |
+| Rehearsed compatible rollback | May be pre-authorized or fast-approved | Data/runtime compatibility, audit |
+| Scaling capacity to protect critical flows | May be necessary | Downstream/quota checks, risks, and verification |
+| Long-term schema optimization | Usually deferred | Only if genuinely needed for recovery and approved |
+| Rotating expiring certificates | Assess urgency and delay risk | Security owner, propagation verification |
+| Backups and monitoring | Usually kept active | Adjust load only if they themselves cause harm, with review |
+| Purging DLQs to clear red dashboards | Not a valid mitigation without justification | Risk of losing evidence and data |
+| Emergency security isolation | May be needed immediately | Security authority and service impact review |
 
-### 14.1. Một thay đổi được duyệt không tự nới freeze
+### 14.1. One Approved Change Does Not Lift the Freeze
 
-Approval cho config rollback **không** cho phép nhóm khác tự deploy feature mới, chỉnh database hay thay route ngoài phạm vi. Sau khi incident restored, IC/change authority theo chính sách quyết định **nới freeze từng phần**, kiểm tra backlog change và guardrail.
+Approval for a config rollback **does not** permit another team to deploy a new feature, alter a database, or change routes outside scope. Once the incident is restored, the IC/change authority decides per policy how to **lift the freeze in stages**, checking change backlogs and guardrails.
 
-### 14.2. Chặn automation ngoài dự kiến mà không vô hiệu hóa bảo vệ
+### 14.2. Halting Unplanned Automation Without Disabling Protections
 
-Trong emergency change, cần kiểm tra:
-- CI/CD promotion đang tự chạy?
-- GitOps controller có thể ghi đè fix tạm?
-- IaC apply và scheduled jobs đang hoạt động?
-- Autoscaler/backup/alerting nào cần tiếp tục?
-- Một thay đổi thủ công có tạo drift phải hòa giải sau incident?
+During an emergency change, check:
+- Are CI/CD promotions auto-advancing?
+- Might a GitOps controller overwrite a temporary fix?
+- Are IaC applies and scheduled jobs actively running?
+- Which autoscalers, backups, and alerts must keep running?
+- Will a manual change create drift that must be reconciled post-incident?
 
-Không dừng tất cả controller chỉ vì muốn “đứng yên”. Hãy đánh giá **tác dụng của từng cơ chế**, nguồn sự thật và lộ trình phục hồi trạng thái chuẩn.
+Do not shut off every controller blindly just to "hold still." Assess **what each mechanism does**, the source of truth, and the path back to normal state.
 
-## 15. Truyền đạt quyết định phê duyệt qua kênh đáng tin
+## 15. Communicating Approval Decisions Over Reliable Channels
 
-Với người phê duyệt và action owner, thông tin cần **có thể được xác thực và truy vết**, không cần dài dòng.
+For approvers and action owners, communication must be **verifiable and traceable**, not verbose.
 
-### 15.1. Kênh chính thức và dự phòng
+### 15.1. Official and Backup Channels
 
-Tùy tổ chức, kênh có thể là:
-- ITSM/change ticket có approval record.
-- Nền tảng incident tích hợp approval.
-- Kênh chat khẩn có identity và audit được policy chấp nhận.
-- Cơ chế API/runbook preauthorization.
-- Break-glass request với session recording/approval flow.
+Depending on the organization, channels may include:
+- ITSM/change tickets with approval records.
+- Incident platforms with integrated approval workflows.
+- Emergency chat channels with identity and audit accepted by policy.
+- API/runbook pre-authorization mechanisms.
+- Break-glass requests with session recording/approval flows.
 
-Nếu chat **không được công nhận là phương tiện chấp thuận**, một câu “OK” trong chat chỉ là tham vấn, chưa thay thế approval chính thức. Nếu hệ thống ITSM mất khả dụng, cần dùng **kênh dự phòng đã định nghĩa**, không tự tạo bằng chứng giả.
+If chat **is not recognized as an approval medium**, an "OK" in chat is merely advisory and does not replace formal approval. If the ITSM system is down, use the **pre-defined backup channel** rather than fabricating records.
 
-### 15.2. Mẫu câu ngắn khi yêu cầu
+### 15.2. Short Request Template
 
-> “Xin phê duyệt DEC-17 trong INC-707: revert riêng retry_count 5 → 2 ở region A production; không đụng schema hoặc IAM. Impact: checkout failures và provider saturation tăng. Data Owner đã xác minh hạn chế retry không replay unknown transactions. Expected: attempts/transaction giảm và checkout success tăng; stop nếu data error hoặc saturation tăng. Thực hiện bởi Config On-call, xác minh bởi Technical Lead. Anh/chị có thẩm quyền phê duyệt đúng scope này không?”
+> "Requesting approval for DEC-17 in INC-707: revert only retry_count 5 → 2 in production region A; do not touch schema or IAM. Impact: rising checkout failures and provider saturation. Data Owner verified limiting retries does not replay unknown transactions. Expected: attempts/transaction drops and checkout success rises; stop on data errors or rising saturation. Executed by Config On-call, verified by Technical Lead. Do you hold authority to approve this exact scope?"
 
-Câu cuối **kiểm tra authority**, tránh lấy sự đồng ý của một người không có quyền làm bằng chứng hợp lệ.
+The final sentence **verifies authority**, preventing someone without permission from providing invalid approval evidence.
 
-### 15.3. Xác nhận lại trước thao tác
+### 15.3. Read-Back Before Execution
 
-Người thực hiện nên nói ngắn:
+The executor should state briefly:
 
-> “Đã nhận approval DEC-17, chỉ thay payment.retry_count 5 → 2 tại region A. Tôi sẽ xác nhận revision và scope trước khi áp dụng, theo dõi attempts/transaction, checkout SLI, data errors; sẽ dừng nếu điều kiện X xuất hiện.”
+> "Received approval DEC-17, changing only payment.retry_count 5 → 2 in region A. I will verify revision and scope before applying, monitor attempts/transaction, checkout SLI, and data errors; and stop if condition X appears."
 
-**Read-back** đặc biệt hữu ích trong tình huống căng thẳng và khi một quyết định chứa nhiều số/region tương tự nhau. Không biến nó thành cuộc họp thêm: câu xác nhận phải chính xác và ngắn.
+**Read-back** is especially valuable under high stress and when decisions contain similar numbers or region names. Do not turn it into an extra meeting: the confirmation should be precise and brief.
 
-### 15.4. Phê duyệt bằng lời nói trong cuộc gọi
+### 15.4. Verbal Approvals on a Call
 
-Nếu quy trình công nhận lời nói qua incident bridge:
-- Nhắc rõ tên/role và authority.
-- Nhắc action ID/scope và điều kiện.
-- Scribe ghi thời điểm và người xác nhận.
-- Nếu có recording được phép, giữ theo retention policy.
-- Sau đó cập nhật record chính thức đúng cách, phân biệt **thời điểm phê duyệt thực** với **thời điểm nhập record**.
+If process permits verbal approval on an incident bridge:
+- Explicitly state name/role and authority.
+- State action ID/scope and conditions.
+- Scribe records the timestamp and confirming individual.
+- If recording is permitted, retain per retention policy.
+- Update the official record properly afterward, distinguishing **actual approval time** from **record entry time**.
 
-Không ghi giả “đã được duyệt lúc 02:00” nếu phê duyệt thực sự lúc 02:12. Sự minh bạch thời điểm quan trọng cho audit và postmortem.
+Never falsely log "approved at 02:00" if approval actually happened at 02:12. Timestamp accuracy matters for audits and postmortems.
 
-## 16. Break-glass: quyền đặc biệt có thời hạn, không phải miễn trừ mọi kiểm soát
+## 16. Break-Glass: Time-Bound Special Access, Not an Exemption from All Controls
 
-**Break-glass** là cơ chế được thiết kế để truy cập/thực thi khi đường thông thường không khả dụng hoặc khi rủi ro cấp bách đáp ứng điều kiện chính sách. Nó không nên trở thành đường mặc định vì quy trình bình thường hơi bất tiện.
+**Break-glass** is a mechanism designed for access or execution when normal paths are unavailable or urgent risk satisfies policy conditions. It must not become the default shortcut simply because the normal process feels inconvenient.
 
-### 16.1. Các rào chắn nên có
+### 16.1. Recommended Guardrails
 
-| Rào chắn | Lợi ích |
+| Guardrail | Benefit |
 |---|---|
-| **Trigger/điều kiện rõ** | Ngăn dùng vì tiện lợi hơn là thực sự khẩn |
-| **Danh tính cá nhân xác thực** | Biết ai dùng quyền, không chia sẻ tài khoản chung |
-| **Quyền tối thiểu trong phạm vi cần** | Giảm blast radius dù dùng quyền khẩn |
-| **Time-bound elevation / expiration** | Không để quyền cao tồn tại vô thời hạn |
-| **Audit/session log** | Có thể tái dựng thao tác và kiểm tra sử dụng hợp lệ |
-| **Thông báo/giám sát độc lập** | Phát hiện sử dụng bất thường và hỗ trợ trong sự cố |
-| **Revoke/cleanup** | Đóng đường khẩn sau khi xong |
-| **Retrospective review** | Học hỏi, xác minh điều kiện dùng quyền, không sửa lịch sử |
-| **Test định kỳ** | Đảm bảo break-glass hoạt động khi thực sự cần |
+| **Clear triggers/conditions** | Prevents use for convenience rather than true urgency |
+| **Verified individual identity** | Identifies who used access; avoids shared accounts |
+| **Least privilege within needed scope** | Reduces blast radius even under emergency access |
+| **Time-bound elevation / expiration** | Prevents elevated privileges from persisting indefinitely |
+| **Audit/session logging** | Reconstructs actions and verifies legitimate use |
+| **Independent notification/monitoring** | Detects anomalous usage and provides incident oversight |
+| **Revoke/cleanup** | Closes the emergency path once finished |
+| **Retrospective review** | Learns and verifies access conditions without altering history |
+| **Periodic testing** | Ensures break-glass works when genuinely needed |
 
-### 16.2. Khi người phê duyệt không thể liên hệ
+### 16.2. When the Approver Cannot Be Reached
 
-Không có câu trả lời chung kiểu “nếu SEV1 thì cứ break-glass”. Cần:
-1. Thử tuyến approver chính và dự phòng theo quy trình.
-2. Xác định hành động nào đã được preauthorized mà không cần elevating quyền.
-3. Đánh giá **hậu quả nếu chờ** và **rủi ro của quyền khẩn**.
-4. Kiểm tra điều khoản chính sách cho phép khởi động break-glass khi nào.
-5. Nếu đủ điều kiện, ghi rõ lý do, người dùng quyền, phạm vi, thời hạn và audit; thông báo authority ngay theo quy định.
-6. Sau thao tác, xác minh khôi phục và thu hồi quyền.
-7. Mở retrospective review có bằng chứng, không chỉnh sửa thời điểm và nội dung đã xảy ra.
+There is no blanket rule like "if SEV1, just break-glass." Instead:
+1. Try primary and backup approver paths per procedure.
+2. Identify actions already preauthorized without privilege elevation.
+3. Weigh **the cost of waiting** against **the risk of emergency access**.
+4. Check policy clauses specifying when break-glass may be invoked.
+5. If conditions are met, record reason, user, scope, duration, and audit; notify authority immediately per policy.
+6. After execution, verify recovery and revoke privileges.
+7. Open an evidence-backed retrospective review without altering timestamps or what occurred.
 
-### 16.3. Những điều break-glass không hợp thức hóa
+### 16.3. What Break-Glass Does Not Legitimize
 
-- Truy cập dữ liệu cá nhân ngoài phạm vi cần cho incident.
-- Xóa hoặc sửa audit log để che thao tác.
-- Bật credential đã bị thu hồi do nghi xâm phạm mà không đánh giá.
-- Sửa số dư khách hàng không theo quy trình dữ liệu.
-- Tự mở quyền admin toàn tổ chức khi chỉ cần thao tác một service.
-- Cố tình tránh người phê duyệt vì phương án bị từ chối.
+- Accessing personal data beyond what the incident requires.
+- Deleting or modifying audit logs to conceal operations.
+- Re-enabling credentials revoked for suspected compromise without review.
+- Adjusting customer balances outside data governance procedures.
+- Granting org-wide admin rights when only one service requires action.
+- Deliberately bypassing an approver because a proposal was denied.
 
-Nếu break-glass thường xuyên phải dùng để thực hiện việc vận hành hàng ngày, cần **cải tiến IAM và quy trình ủy quyền**, không bình thường hóa quyền cao không kiểm soát.
+If break-glass is frequently required for day-to-day operations, **improve IAM and delegation processes** rather than normalizing unchecked elevated access.
 
-## 17. Thay đổi khẩn cấp có dữ liệu hoặc trạng thái khó đảo ngược
+## 17. Emergency Changes Involving Data or Hard-to-Reverse State
 
-Đây là loại tình huống dễ gây hậu quả lâu dài nhất. Một quyết định “rollback bản ứng dụng” có thể vô tình kéo theo data migration, replay event hoặc restore snapshot; chúng **không phải cùng một thao tác**.
+This category carries the highest risk of long-lasting consequences. A decision to "roll back the application" may inadvertently imply data migrations, event replays, or snapshot restores; these **are not the same operation**.
 
-### 17.1. Tách rõ loại hành động
+### 17.1. Separating Action Categories
 
-| Hành động | Điều thay đổi | Bằng chứng thêm cần có |
+| Action | What Changes | Additional Evidence Needed |
 |---|---|---|
-| **Redeploy artifact cũ** | Logic thực thi | Data/schema/event compatibility, client contracts |
-| **Revert config/flag** | Hành vi xử lý | State machine, TTL, side effects, effective scope |
-| **Run migration** | Schema hoặc dữ liệu lưu trữ | Checkpoint, invariants, lock, DML effects, backup |
-| **Direct data repair** | Bản ghi cụ thể | Quy tắc nghiệp vụ, audit, idempotency, chứng cứ điều chỉnh |
-| **Replay queue** | Thực thi lại event/job | Đã ack/commit chưa, deduplication, outbox/inbox |
-| **Restore backup/PITR** | Dữ liệu tại một mốc thời gian | RPO/RTO, transactions sau mốc, external system consistency |
-| **Failover writer** | Nguồn ghi có thẩm quyền | Replication, fencing, split-brain, transaction correctness |
+| **Redeploy old artifact** | Execution logic | Data/schema/event compatibility, client contracts |
+| **Revert config/flag** | Processing behavior | State machine, TTL, side effects, effective scope |
+| **Run migration** | Schema or stored data | Checkpoints, invariants, locks, DML effects, backups |
+| **Direct data repair** | Specific records | Business rules, audit, idempotency, adjustment evidence |
+| **Replay queue** | Re-execution of events/jobs | Ack/commit state, deduplication, outbox/inbox |
+| **Restore backup/PITR** | Data at a point in time | RPO/RTO, post-checkpoint transactions, external consistency |
+| **Failover writer** | Authoritative write source | Replication, fencing, split-brain prevention, transaction correctness |
 
-Không để một approval “sửa checkout” mơ hồ cho phép mọi thao tác trong bảng. **Mỗi hành động vượt rủi ro ban đầu cần quyết định mới** hoặc đã nằm trong scope rõ của phê duyệt.
+Never let a vague "fix checkout" approval cover arbitrary table operations. **Any action exceeding the initial risk requires a new decision** unless explicitly covered by the approved scope.
 
-### 17.2. Ví dụ: client timeout không bằng giao dịch thất bại
+### 17.2. Example: Client Timeout Does Not Equal Failed Transaction
 
-Một HTTP request tới payment provider timeout sau 2 giây, nhưng provider có thể đã xử lý thành công lúc 2,5 giây. Nếu khôi phục dịch vụ bằng cách replay tất cả request timeout, có nguy cơ thu tiền hai lần.
+An HTTP request to a payment provider times out after 2 seconds, yet the provider may have completed it at 2.5 seconds. If service recovery blindly replays all timed-out requests, customers risk being double-charged.
 
-Trước khi phê duyệt xử lý dữ liệu:
-- Xác định business transaction ID và idempotency key.
-- Xem nguồn trạng thái có thẩm quyền của provider/ledger.
-- Phân loại success/failed/pending/unknown.
-- Chỉ retry/compensate theo quy tắc đã phê duyệt và có audit.
-- Giữ hồ sơ giao dịch chưa chắc chắn để đối soát.
+Before approving data handling:
+- Identify business transaction IDs and idempotency keys.
+- Check the authoritative state source at the provider/ledger.
+- Classify into success/failed/pending/unknown.
+- Only retry or compensate under approved rules with an audit trail.
+- Retain uncertain transactions for reconciliation.
 
-Dữ liệu tài chính và nghĩa vụ pháp lý có thể đòi quyền phê duyệt đặc biệt. **Không có khuyến nghị nào trong bài cho phép chỉnh trực tiếp bảng giao dịch production không có thẩm quyền.**
+Financial data and legal obligations may require specialized approval authority. **Nothing in this lesson permits directly editing production transaction tables without authorization.**
 
-### 17.3. Dry-run không phải bằng chứng tuyệt đối
+### 17.3. Dry-Run Is Not Absolute Proof
 
-Một script sửa dữ liệu có thể dry-run tốt trên dữ liệu mẫu nhưng production có cạnh tranh ghi, lock, constraint, event mới. Nếu phải thực hiện:
-- Dùng dữ liệu đại diện và test boundary.
-- Định nghĩa tập record đúng scope; không chạy UPDATE không kiểm soát.
-- Tính đến transaction isolation, concurrency và partial failure.
-- Có checksum/count/reconciliation trước–sau phù hợp.
-- Có phương án dừng hoặc bù đắp nếu không đảo ngược được.
-- Ghi chính xác người/authority, thời điểm và phạm vi.
+A data repair script may dry-run cleanly on sample data while production experiences write contention, locks, constraints, and incoming events. If execution is required:
+- Use representative data and test boundary cases.
+- Define the exact record set in scope; never run unguarded UPDATE statements.
+- Account for transaction isolation, concurrency, and partial failures.
+- Prepare appropriate before-and-after checksums, counts, and reconciliation.
+- Have a stop or compensation plan if irreversible.
+- Record the exact actor/authority, timestamp, and scope.
 
-## 18. Thay đổi bảo mật khẩn và xung đột giữa availability với security
+## 18. Emergency Security Changes and the Conflict Between Availability and Security
 
-Một WAF rule có thể đang chặn nhầm thanh toán hợp lệ; revert nguyên policy cũ giúp SLI tăng nhưng cũng có thể mở lại đường tấn công. Một secret rotation có thể làm dịch vụ lỗi; quay về secret cũ có thể nguy hiểm nếu secret ấy đã bị lộ.
+A WAF rule may be blocking valid payments; reverting the whole old policy boosts SLIs but may reopen an attack vector. A secret rotation may break a service; reverting to the old secret is dangerous if that secret was compromised.
 
-**Không đánh đổi bảo mật bằng một nút revert tự động khi hậu quả đã được biết.**
+**Never trade away security with an automatic revert button when the consequences are known.**
 
-### 18.1. Ma trận quyết định ví dụ
+### 18.1. Example Decision Matrix
 
-| Tình huống | Phương án có thể xét | Không được suy |
+| Situation | Viable Options to Consider | Must Not Assume |
 |---|---|---|
-| WAF false positive trên endpoint thanh toán | Exception hẹp, có TTL/giám sát, Security review | Tắt toàn bộ WAF là cách duy nhất |
-| Credential mới làm 401, credential cũ đã bị lộ | Cấp credential mới hợp lệ, điều chỉnh identity/permission đúng | Bật lại secret cũ là an toàn |
-| IAM policy quá hẹp gây 403 | Bổ sung quyền tối thiểu cần thiết có audit | Revert policy admin cũ không rủi ro |
-| Lỗ hổng đang bị khai thác | Cô lập/patch/route-off khẩn theo authority | Chờ hết change freeze mới xử lý |
-| Security monitoring gây quá tải | Điều chỉnh theo phạm vi và giữ audit quan trọng | Xóa log hoặc tắt toàn bộ detection là an toàn |
+| WAF false positive on payment endpoint | Narrow exception with TTL/monitoring, Security review | Turning off the entire WAF is the only option |
+| New credential causes 401, old credential was leaked | Issue valid new credential, fix identity/permissions properly | Re-enabling the old secret is safe |
+| Overly narrow IAM policy causes 403 | Grant minimum needed permission with audit | Reverting to broad admin policy carries no risk |
+| Vulnerability actively exploited | Emergency isolation/patch/route-off per authority | Wait until change freeze ends |
+| Security monitoring causes overload | Scope adjustments while preserving critical audits | Deleting logs or disabling all detection is safe |
 
-### 18.2. Hai mục tiêu phải đồng thời xuất hiện trong approval
+### 18.2. Both Goals Must Appear Together in the Approval
 
-Phê duyệt nên nói **khôi phục chức năng nào** và **giới hạn an ninh nào không được vượt**. Nếu lựa chọn làm tăng exposure bảo mật, cần xác nhận rủi ro và authority có quyền, không dùng việc “user đang lỗi” làm lý do tự chấp thuận quyền rộng.
+Approval should state **which functionality is being restored** and **which security boundaries must not be crossed**. If an option increases security exposure, confirm the risk with proper authority rather than using "users are hitting errors" as grounds to self-approve broad permissions.
 
-### 18.3. Bằng chứng nhạy cảm phải được bảo vệ
+### 18.3. Sensitive Evidence Must Be Protected
 
-Ghi được:
-- Mã rule, policy version, key version không nhạy cảm, service identity, change ID.
-- Kết quả truy cập được phép/bị chặn trong scope kiểm tra.
-- Dấu vết ai phê duyệt, khi nào và vì sao.
+Safe to record:
+- Rule IDs, policy versions, non-sensitive key versions, service identities, change IDs.
+- Allowed/blocked access results within the test scope.
+- Trail of who approved, when, and why.
 
-Không đưa:
-- Private key, token, mật khẩu, dump dữ liệu khách hàng.
-- Full session cookie, số thẻ hay ảnh chụp bí mật.
-- Danh sách tài khoản nhạy cảm vào kênh công khai.
+Must not include:
+- Private keys, tokens, passwords, customer data dumps.
+- Full session cookies, card numbers, or screenshots of secrets.
+- Sensitive account lists in public channels.
 
-Audit có thể dẫn tới hệ thống lưu chứng cứ bảo mật riêng với quyền phù hợp; không vì muốn “minh bạch” mà tạo rò rỉ dữ liệu.
+Audits can reference a dedicated security evidence store with proper access controls; never cause a data leak in the name of "transparency."
 
-## 19. Thực hiện thay đổi: chuẩn bị, thao tác, quan sát, quyết định lại
+## 19. Executing the Change: Prepare, Act, Observe, Re-Decide
 
-Một emergency change nên được điều phối như **một thử nghiệm có kiểm soát nhằm giảm hại**, không phải một lệnh “thử xem có hết lỗi không” vô hạn.
+An emergency change should be orchestrated as **a controlled experiment to reduce harm**, not an open-ended "let's try this and see if errors stop."
 
-### 19.1. Trước thao tác
+### 19.1. Before Execution
 
-1. Ghi **baseline impact và phạm vi**: SLI, traffic, data/queue, saturation.
-2. Ghi **exact target**: artifact digest, config keys, current/target values, region/cohort.
-3. Xác nhận **approval ID/authority**, điều kiện và người thực thi.
-4. Kiểm tra **change khác đang chạy**, bao gồm GitOps, IaC, job nền và thao tác thủ công.
-5. Kiểm tra **preconditions**: backup khi cần, capacity, compatibility, security.
-6. Chỉ rõ **expected signal, stop condition, fallback** và ai quyết định tiếp theo.
-7. Xác định **khoảng quan sát** tương ứng TTL, request duration, retries, queue.
+1. Record **baseline impact and scope**: SLI, traffic, data/queues, saturation.
+2. Record **exact target**: artifact digest, config keys, current/target values, region/cohort.
+3. Confirm **approval ID/authority**, conditions, and executor.
+4. Check **other concurrent changes**, including GitOps, IaC, background jobs, and manual actions.
+5. Check **preconditions**: backups if needed, capacity, compatibility, security.
+6. Specify **expected signal, stop condition, fallback**, and who makes the next decision.
+7. Set an **observation window** matching TTLs, request durations, retries, and queues.
 
-### 19.2. Trong thao tác
+### 19.2. During Execution
 
-- Một action owner thực hiện đúng scope.
-- Dùng cơ chế chuẩn/audited, không tự sửa trạng thái ngoài nguồn quản lý nếu có đường an toàn.
-- Thông báo mốc bắt đầu và các bước có side effects.
-- Ghi job ID, revision, config effective hoặc resource generation.
-- Nếu công cụ báo partial apply hoặc lỗi, **dừng suy luận “thao tác không xảy ra”**; có thể một số tài nguyên đã đổi.
-- Không cho nhóm khác chỉnh cùng resource không điều phối.
-- Nếu cần hành động song song để cứu dịch vụ, IC ghi owner, phạm vi và phụ thuộc.
+- One action owner executes within the exact approved scope.
+- Use standard/audited mechanisms; avoid manual out-of-band state edits when a managed path exists.
+- Announce start time and steps with side effects.
+- Record job ID, revision, effective config, or resource generation.
+- If tooling reports a partial apply or error, **stop assuming "nothing happened"**; some resources may already have changed.
+- Prevent other teams from editing the same resource uncoordinated.
+- If parallel actions are needed to save the service, the IC records owners, scopes, and dependencies.
 
-### 19.3. Sau thao tác
+### 19.3. After Execution
 
-- Xác minh **runtime thực** chứ không chỉ pipeline thành công.
-- Theo dõi SLI/traffic theo cohort và số mẫu.
-- Xem data invariants, provider/DB capacity, queue/DLQ, pending transactions.
-- Nếu tín hiệu khác kỳ vọng, **đánh giá lại giả thuyết và fallback**, không lặp thao tác mù.
-- Ghi kết luận theo phạm vi: not effective, partially mitigated, mitigated, restored.
-- Giao residual risk có chủ sở hữu và mốc cập nhật.
+- Verify **actual runtime state**, not just pipeline success.
+- Track SLIs/traffic by cohort and sample size.
+- Check data invariants, provider/DB capacity, queues/DLQs, and pending transactions.
+- If signals differ from expectations, **re-evaluate the hypothesis and fallback** rather than blindly repeating the operation.
+- Record status by scope: not effective, partially mitigated, mitigated, restored.
+- Assign residual risk with an owner and update schedule.
 
-### 19.4. Một thao tác có thể thành công về mặt kỹ thuật nhưng thất bại về mục tiêu
+### 19.4. An Action Can Succeed Technically Yet Fail Its Objective
 
-Ví dụ: flag-off được nạp trên tất cả Pod, nhưng lỗi vẫn tăng vì provider bên ngoài suy giảm. **Execution success** là sự thật; **mitigation failure** cũng là sự thật. Không cần đổ lỗi cho người đề xuất nếu quyết định ban đầu có giả thuyết hợp lý và rủi ro được kiểm soát. Cần dùng dữ kiện mới điều chỉnh kế hoạch.
+For example: flag-off loads onto all Pods, yet errors keep rising due to an external provider outage. **Execution success** is a fact; **mitigation failure** is also a fact. Do not blame the proposer if the initial decision rested on a sound hypothesis and controlled risk. Use the new facts to adjust the plan.
 
-## 20. Khi scope hoặc giả thuyết đổi giữa lúc thực thi
+## 20. When Scope or Hypothesis Changes Mid-Execution
 
-Một approval chỉ có giá trị trong **phạm vi, mục tiêu, điều kiện và rủi ro** đã được chấp thuận. Những tình huống sau cần đánh giá bổ sung:
+An approval is only valid for the **scope, objective, conditions, and risk** that were accepted. The following situations require additional evaluation:
 
-| Tình huống | Có còn cùng approval? | Phản ứng phù hợp |
+| Situation | Still Under Same Approval? | Appropriate Response |
 |---|---|---|
-| Chỉ thay retry count đã được duyệt, đúng region | Có nếu điều kiện giữ nguyên | Thực hiện và kiểm chứng |
-| Muốn áp thêm region B | **Scope mở rộng** | Bổ sung impact/capacity và phê duyệt theo policy |
-| Từ config revert chuyển sang sửa dữ liệu | **Khác loại rủi ro** | Dừng; Data/Business Authority và kế hoạch mới |
-| Hotfix ban đầu chỉ một module, sau sửa cả auth | **Rủi ro bảo mật mới** | Security review/approval bổ sung |
-| Pipeline tự triển khai thêm stage ngoài kế hoạch | Không tự coi là đã duyệt | Chặn promotion, điều tra control plane và audit |
-| Không đủ telemetry để kiểm chứng hậu thay đổi | Không đáp ứng verification gate | Giữ giới hạn, tìm nguồn đo, không mở rộng mù |
-| Đã đạt stop condition về data corruption | Không được tiếp tục promotion | Dừng/mitigate/escalate theo chính sách |
-| Người duyệt hết ca và scope vẫn unchanged | Approval không tự mất hiệu lực nếu policy không quy định | Bàn giao owner, checkpoint, quyền và audit rõ |
+| Changing only the approved retry count in the right region | Yes, if conditions hold | Execute and verify |
+| Need to apply to region B as well | **Scope expansion** | Add impact/capacity checks and obtain approval per policy |
+| Switching from config revert to data repair | **Different risk category** | Stop; engage Data/Business Authority and new plan |
+| Hotfix starts in one module, later modifies auth | **New security risk** | Additional security review/approval |
+| Pipeline auto-deploys an unscheduled stage | Do not assume approved | Halt promotion, investigate control plane and audit |
+| Insufficient telemetry to verify post-change | Fails verification gate | Hold limits, obtain signals, do not expand blindly |
+| Data corruption stop condition triggered | Must not continue promotion | Halt/mitigate/escalate per policy |
+| Approver shift ends while scope stays unchanged | Approval does not auto-expire unless policy states | Hand over owner, checkpoint, authority, and audit clearly |
 
-### 20.1. Đừng dùng approval cũ để che thay đổi mới
+### 20.1. Do Not Use an Old Approval to Cover a New Change
 
-Nếu tác động nghiêm trọng khiến phải mở rộng gấp, hãy **mở decision mới ngắn** gắn với record cũ: khác phạm vi nào, lợi ích/rủi ro mới, ai duyệt và người thực hiện. Không tự sửa ngược record cũ như thể ban đầu đã được duyệt rộng.
+If severe impact forces rapid expansion, **open a short new decision** linked to the old record: what scope changed, new benefits/risks, who approved, and who executes. Never retroactively edit the old record as if broad scope had been approved from the start.
 
-### 20.2. Đừng vô tình gia hạn emergency access
+### 20.2. Do Not Accidentally Extend Emergency Access
 
-Một quyền break-glass có thời hạn có thể hết trong lúc incident chưa phục hồi. Người vận hành phải theo đúng cơ chế gia hạn hoặc chuyển quyền, không dùng tài khoản khác để lách expiration. Audit phải thể hiện **chuỗi người dùng quyền và khoảng hiệu lực**, không phải chia sẻ credential.
+Time-bound break-glass access may expire before an incident recovers. Operators must follow proper extension or delegation procedures rather than borrowing another account to bypass expiration. Audits must show **the chain of users and validity windows**, never shared credentials.
 
-## 21. Kiểm chứng khôi phục: người dùng, dữ liệu, phụ thuộc và độ ổn định
+## 21. Verifying Recovery: Users, Data, Dependencies, and Stability
 
-Một emergency change được xem là **thực hiện đầy đủ** khi nó có quyết định, thao tác và kiểm chứng hậu điều kiện; không phải khi change ticket chuyển “Implemented” mà dịch vụ còn lỗi.
+An emergency change is considered **fully executed** only when it has a decision, execution, and post-condition verification—not when the change ticket flips to "Implemented" while users still see errors.
 
-| Lớp | Cần quan sát | Không được suy |
+| Layer | What to Observe | Must Not Assume |
 |---|---|---|
-| **Control plane** | Approval, revision/commit/job ID và trạng thái triển khai | Job success = mọi runtime đã nhận |
-| **Runtime effective** | Version/config/route thực trên instance và cohort | Desired state = observed state |
-| **User traffic** | Request volume, client/ingress signals, vùng/tenant | Error 0% khi không có request = restored |
-| **Business journey** | Checkout/đăng nhập/tạo đơn thật sự đúng | HTTP 200 = giao dịch đúng |
-| **SLI/SLO** | Good/bad theo phiên bản và cửa sổ hiện tại | SLO 30 ngày còn đạt = không có incident |
-| **Data integrity** | Payment state, duplicate/missing, ledger mismatch, pending | Không thấy 5xx = không hỏng dữ liệu |
-| **Async tasks** | Queue age, lag, DLQ, retries, jobs từ cấu hình cũ | HTTP route mới = worker cũ dừng |
-| **Capacity/dependency** | DB/provider saturation, routing, replication lag | Traffic chuyển là không còn rủi ro |
-| **Stability** | Quan sát đủ TTL, session, retry, batch, business cycle | Một synthetic probe pass = toàn hệ thống khỏe |
-| **Residual work** | Owner, hạn và trạng thái reconciliation/customer ticket | Declared restored = mọi hậu quả đã xong |
+| **Control plane** | Approval, revision/commit/job ID, and deployment status | Job success = all runtimes received it |
+| **Runtime effective** | Actual version/config/route on instances and cohorts | Desired state = observed state |
+| **User traffic** | Request volume, client/ingress signals, regions/tenants | 0% errors with no traffic = restored |
+| **Business journey** | Checkout/login/order creation actually succeeds | HTTP 200 = valid transaction |
+| **SLI/SLO** | Good/bad counts by version and current window | 30-day SLO still green = no incident |
+| **Data integrity** | Payment states, duplicates/missing, ledger mismatch, pending | No 5xx = no data corruption |
+| **Async tasks** | Queue age, lag, DLQ, retries, jobs from old config | New HTTP route = old workers stopped |
+| **Capacity/dependency** | DB/provider saturation, routing, replication lag | Traffic shifted = risk gone |
+| **Stability** | Observe across TTLs, sessions, retries, batches, business cycles | One passing synthetic probe = whole system healthy |
+| **Residual work** | Owner, deadline, reconciliation/customer ticket status | Declared restored = all aftermath resolved |
 
-### 21.1. Tách các mốc trạng thái
+### 21.1. Separating Status Milestones
 
-- **Approved:** được phép thực hiện thay đổi đã nêu.
-- **Executed:** thao tác được gửi và hệ thống xử lý theo audit.
-- **Effective:** runtime/traffic/state áp dụng đúng trong phạm vi xác minh.
-- **Mitigated:** tác động đã giảm đáng kể hoặc được giới hạn.
-- **Restored:** hành trình chính đã phục hồi theo phạm vi và điều kiện được xác minh.
-- **Permanent fix complete:** cơ chế lỗi và phòng vệ dài hạn đã được sửa và kiểm thử.
+- **Approved:** authorized to execute the stated change.
+- **Executed:** operation submitted and processed by the system per audit.
+- **Effective:** runtime/traffic/state actually updated in the verified scope.
+- **Mitigated:** impact significantly reduced or bounded.
+- **Restored:** core user journeys recovered within verified scope and conditions.
+- **Permanent fix complete:** underlying fault mechanism and long-term defenses fixed and tested.
 
-**Sáu mốc khác nhau**, có thể xảy ra vào thời điểm khác nhau. Communications Lead không được nói “đã khôi phục” chỉ vì người phê duyệt đã đồng ý.
+**Six distinct milestones** that may occur at different times. The Communications Lead must not announce "restored" simply because the approver agreed.
 
-### 21.2. Một quyết định thực thi có thể cần theo dõi hậu quả lâu hơn incident
+### 21.2. An Execution Decision May Require Monitoring Beyond the Incident
 
-Ví dụ emergency fix ngăn thanh toán thất bại mới nhưng để 74 giao dịch trong trạng thái chưa xác định. Có thể công bố **restored cho luồng mới** nếu có bằng chứng, đồng thời giao Payment Operations đối soát 74 giao dịch theo quy trình với mốc cập nhật. Không tự đóng các case chỉ vì dashboard phục hồi.
+For example, an emergency fix stops new payment failures but leaves 74 transactions in an uncertain state. You may declare **restored for new traffic** if evidenced, while handing the 74 transactions to Payment Operations for reconciliation with clear update milestones. Never close cases simply because dashboards look green.
 
-## 22. Bằng chứng không phải dữ liệu nhạy cảm và không được chỉnh lịch sử
+## 22. Evidence Is Not Sensitive Data and History Must Not Be Altered
 
-Đặc biệt với incident khẩn, việc thu đủ chứng cứ phải **cân bằng quyền riêng tư và bảo mật**.
+Especially during urgent incidents, gathering thorough evidence must **balance privacy and security**.
 
-### 22.1. Lưu gì trong record chung?
+### 22.1. What Belongs in the Shared Record?
 
-- Incident/change/decision ID.
-- Người/role phê duyệt, thời điểm, kênh có giá trị theo policy.
-- Mục tiêu, tác động, scope, lý do, giả thuyết và unknowns.
+- Incident/change/decision IDs.
+- Approver identity/role, timestamp, and policy-valid channel.
+- Objective, impact, scope, rationale, hypotheses, and unknowns.
 - Artifact hash/digest, config revision, pipeline job IDs.
-- Link dashboard/audit có phân quyền.
-- Tóm tắt dữ liệu: số lượng giao dịch pending, cohort/region tổng hợp, error rate kèm mẫu.
-- Expected signals, stop/fallback, kết quả trước/sau và owner follow-up.
+- Access-controlled links to dashboards and audit logs.
+- Data summaries: count of pending transactions, aggregated cohorts/regions, error rate with sample size.
+- Expected signals, stop/fallback criteria, before/after results, and follow-up owner.
 
-### 22.2. Giữ ở hệ thống riêng có quyền phù hợp
+### 22.2. What Must Stay in Access-Controlled Systems
 
-- PII, thông tin tài chính từng khách hàng.
-- Secret/key/token, private certificate, session cookie.
-- Full database dump, nội dung tin nhắn cá nhân.
-- Dữ liệu bảo mật về exploit chưa được phép phổ biến.
-- Recording/trace nhạy cảm có chính sách retention khác.
+- PII and individual customer financial details.
+- Secrets, keys, tokens, private certificates, session cookies.
+- Full database dumps or personal message contents.
+- Sensitive security details about unpatched exploits.
+- Sensitive recordings/traces governed by separate retention policies.
 
-Có thể tham chiếu bằng **case ID hoặc secure link**, không copy dữ liệu gốc sang incident chat. Khi postmortem, chỉ dùng dữ liệu đã được phép và cần thiết cho học hỏi.
+Reference them via **case ID or secure link** rather than pasting raw data into incident chat. During postmortems, use only authorized data necessary for learning.
 
-### 22.3. Những lỗi audit khó chấp nhận
+### 22.3. Unacceptable Audit Failures
 
-- Backdate thời điểm phê duyệt để làm như approval có trước.
-- Chỉnh sửa scope của quyết định ban đầu sau thao tác.
-- Xóa log thủ công do sợ bị quy lỗi.
-- Mạo nhận người khác đã chấp thuận.
-- Nói “runbook approved” nhưng không có bản/điều kiện áp dụng.
-- Dùng một decision ID cho nhiều hành động rủi ro khác loại mà không ghi mở rộng.
+- Backdating approval timestamps to make approval look prior.
+- Editing the scope of the initial decision after execution.
+- Manually deleting logs out of fear of blame.
+- Falsely attributing approval to someone else.
+- Claiming "runbook approved" without citing version or applicable conditions.
+- Reusing one decision ID for multiple distinct risk categories without recording expansion.
 
-Postmortem không đổ lỗi **không có nghĩa bỏ qua sự thật**. Nó khuyến khích nêu rõ thao tác, bối cảnh, điều kiện hệ thống và cải tiến để lần sau đúng hơn.
+A blameless postmortem **does not mean ignoring the facts**. It encourages stating operations, context, system conditions, and improvements transparently so the next response is better.
 
-## 23. Case study A: revert retry policy trong một SEV1
+## 23. Case Study A: Reverting a Retry Policy During a SEV1
 
-**Tình huống giả định:** checkout có phiên bản ứng dụng ổn định, nhưng remote config mới đổi số lần retry tối đa từ 2 lên 5. Provider latency tăng, nhiều request timeout. Hệ thống có runbook revert config đã diễn tập, nhưng vì các giao dịch thanh toán có thể hoàn tất dù client timeout, cần Data Owner xác nhận nguy cơ replay.
+**Hypothetical scenario:** checkout runs a stable application release, but a new remote config raised maximum retries from 2 to 5. Provider latency climbs and many requests time out. The team has a rehearsed config-revert runbook, but because payment transactions can complete despite client timeouts, the Data Owner must confirm replay risks.
 
-### 23.1. Timeline và quyết định
+### 23.1. Timeline and Decisions
 
-| Giờ (UTC+7) | Sự kiện/bằng chứng | Quyết định hợp lý |
+| Time (UTC+7) | Event / Evidence | Sound Decision |
 |---|---|---|
-| **02:10** | Config revision 47 bắt đầu có hiệu lực ở region A | Ghi marker và scope |
-| **02:15** | Checkout success giảm, provider attempts/transaction tăng | Triage SLI, kiểm tra traffic/mẫu số |
-| **02:17** | On-call nhận alert, support thấy pending payments | Phân SEV và đánh giá data risk |
-| **02:19** | IC được chỉ định; release owner giữ promotion | Tránh mở rộng biến số |
-| **02:20** | Technical Lead đề xuất revert retry 5 → 2 trong region A | Chuẩn bị gói evidence |
-| **02:21** | Data Owner xác nhận revert không tự replay các giao dịch unknown; queue vẫn cần theo dõi | Đạt điều kiện dữ liệu trong phạm vi |
-| **02:22** | Emergency approver duyệt đúng scope và stop conditions | Decision DEC-17 có time, authority |
-| **02:24** | Config Owner tạo revision 48 với retry=2 | Execution evidence, chưa phải restored |
-| **02:26** | 24/24 instance trong inventory có effective revision 48 | Runtime evidence, kiểm tra override |
-| **02:29** | Attempts per business transaction giảm, provider saturation giảm | Hỗ trợ giả thuyết kỹ thuật |
-| **02:32** | Checkout SLI luồng mới phục hồi, traffic không giảm bất thường | Quan sát thêm và xác minh dữ liệu |
-| **02:38** | IC công bố restored cho giao dịch mới; còn 74 giao dịch pending cần đối soát | Trạng thái rõ, giao owner |
-| **Sau đó** | Postmortem và test guardrail trước lần đổi retry tiếp | Cải thiện phòng vệ |
+| **02:10** | Config revision 47 takes effect in region A | Record marker and scope |
+| **02:15** | Checkout success drops, provider attempts/transaction rises | Triage SLI, check traffic/denominator |
+| **02:17** | On-call receives alert, support sees pending payments | Classify SEV and assess data risk |
+| **02:19** | IC assigned; release owner pauses promotions | Avoid introducing new variables |
+| **02:20** | Technical Lead proposes reverting retry 5 → 2 in region A | Prepare evidence packet |
+| **02:21** | Data Owner confirms revert does not auto-replay unknown transactions; queues still need monitoring | Data condition met within scope |
+| **02:22** | Emergency approver approves exact scope and stop conditions | Decision DEC-17 with timestamp and authority |
+| **02:24** | Config Owner creates revision 48 with retry=2 | Execution evidence, not yet restored |
+| **02:26** | 24/24 instances in inventory report effective revision 48 | Runtime evidence, check overrides |
+| **02:29** | Attempts per business transaction drop, provider saturation drops | Supports technical hypothesis |
+| **02:32** | Checkout SLI for new flows recovers, no abnormal traffic drop | Continue observation and verify data |
+| **02:38** | IC declares restored for new transactions; 74 pending transactions need reconciliation | Clear status, owner assigned |
+| **Later** | Postmortem and guardrail testing before next retry change | Strengthen defenses |
 
-Mọi thời điểm và số liệu chỉ minh họa cách suy luận, không khẳng định sự kiện có thật.
+All timestamps and numbers illustrate reasoning only and do not represent a real event.
 
-### 23.2. Những gì approver cần biết trong phút 02:22
+### 23.2. What the Approver Needed to Know at 02:22
 
-**Không cần** chứng minh tuyệt đối rằng revision 47 là root cause. Cần biết:
-- Tác động người dùng hiện tại và tốc độ tăng.
-- Cơ chế kỹ thuật hợp lý: retry nhiều hơn → tăng tải provider → timeout.
-- Revert chỉ đổi một key có giá trị cũ từng được test trong điều kiện hiện tại.
-- Data Owner đã kiểm tra ngữ nghĩa giao dịch và không có bước replay unknown.
-- Có người đúng quyền thao tác, có expected metrics và stop/fallback.
-- Cách xác minh vùng A đã nhận revision 48 và user journey tốt lên.
+They did **not** need absolute proof that revision 47 was the root cause. They needed to know:
+- Current user impact and rate of deterioration.
+- Plausible technical mechanism: more retries → higher provider load → timeouts.
+- The revert changes only one key to an older value already tested under current conditions.
+- The Data Owner checked transaction semantics and no unknown-payment replay occurs.
+- An authorized executor, expected metrics, and stop/fallback criteria are ready.
+- How to verify region A received revision 48 and user journeys improved.
 
-### 23.3. Vì sao một câu “đã lưu revision 48” là chưa đủ?
+### 23.3. Why "Saved Revision 48" Is Not Enough
 
-Revision được lưu có thể chưa nạp ở tất cả Pod, một environment override có thể thắng remote config, các worker đã bắt đầu với snapshot cũ vẫn đang retry. Sau thao tác, kỹ sư phải đo **effective value theo scope, attempts/transaction, SLI và data invariants**. Kết quả thất bại cũng là bằng chứng cần giữ, không nên lặp revert vô hạn.
+A saved revision may not be loaded on all Pods, an environment override may supersede remote config, and workers started with the old snapshot may still be retrying. Afterward, engineers must measure **effective values in scope, attempts/transaction, SLIs, and data invariants**. Failed outcomes are also evidence to retain rather than looping reverts endlessly.
 
-### 23.4. Nếu region B cũng lỗi?
+### 23.4. What If Region B Also Fails?
 
-Approval DEC-17 chỉ cho region A. Cần cập nhật phân đoạn impact, capacity và xem có cùng cơ chế không, rồi **xin quyết định mở rộng scope** hoặc áp dụng preauthorization riêng nếu policy cho phép. Không tự chuyển DEC-17 thành “all regions” sau khi đã thao tác.
+Approval DEC-17 covers region A only. Update segmented impact and capacity, check if the same mechanism applies, and **request a scope-expansion decision** or invoke a separate pre-authorization if policy permits. Do not retroactively alter DEC-17 to "all regions" after acting.
 
-## 24. Case study B: yêu cầu sửa trực tiếp dữ liệu thanh toán
+## 24. Case Study B: Request to Directly Modify Payment Data
 
-**Tình huống giả định:** sau một lỗi timeout, 380 giao dịch hiển thị UNKNOWN. Một kỹ sư đề xuất cập nhật tất cả thành FAILED để “giải phóng khách hàng thử lại”. UI có thể phục hồi nhanh, nhưng provider có thể đã charge thành công một phần giao dịch.
+**Hypothetical scenario:** after a timeout incident, 380 transactions show status UNKNOWN. An engineer proposes updating all of them to FAILED to "unblock customers to retry." The UI might recover quickly, yet the provider may already have charged some of those transactions.
 
-### 24.1. Lỗi rủi ro trong phương án ban đầu
+### 24.1. Risk Flaws in the Initial Proposal
 
-| Giả định | Vì sao nguy hiểm |
+| Assumption | Why It Is Dangerous |
 |---|---|
-| Timeout nghĩa là FAILED | Provider có thể commit sau khi client đã timeout |
-| UPDATE 380 rows “chỉ là hotfix dữ liệu” | Đây là thay đổi trạng thái nghiệp vụ có thể khó đảo |
-| Có backup nên có thể sửa thử | Restore có thể mất giao dịch hợp lệ sau backup |
-| IC đồng ý là đủ | Data/Business Authority có thể cần chấp thuận theo policy |
-| Nếu SLI xanh là thành công | Dữ liệu vẫn có thể sai hoặc thu tiền trùng |
-| Chạy lệnh nhanh thì không cần audit | Không có cách đối soát ai sửa record nào, vì sao |
+| Timeout means FAILED | Provider may commit after the client times out |
+| Updating 380 rows is "just a data hotfix" | It is a hard-to-reverse business state transition |
+| Having a backup makes trial edits safe | Restoring can lose valid transactions after the backup |
+| IC agreement is enough | Data/Business Authority may be required per policy |
+| Green SLI means success | Data can still be corrupted or double-charged |
+| Fast commands don't need audit | Impossible to reconcile who modified which records and why |
 
-### 24.2. Quy trình phù hợp hơn
+### 24.2. A Better Process
 
-1. **Không duyệt** thao tác chuyển toàn bộ UNKNOWN → FAILED chỉ dựa trên timeout.
-2. Domain/Data Owner xác định **nguồn trạng thái có thẩm quyền** và invariant.
-3. Phân loại đã thành công/thất bại/pending/unknown bằng transaction ID và provider reference.
-4. Dùng idempotency để tránh thu trùng khi yêu cầu được thực hiện tiếp.
-5. Tách **biện pháp giảm tác động luồng mới** (ví dụ flag-off retry lỗi) khỏi **việc đối soát dữ liệu cũ**.
-6. Nếu cần sửa record thật, chuẩn bị phạm vi chính xác, review script, test, audit, backup/checkpoint, transaction semantics, authority và phép kiểm chứng.
-7. Giữ số trường hợp chưa thể phân loại và giao owner cho xử lý thủ công theo policy.
-8. Truyền thông khách hàng về trạng thái đang kiểm tra, không yêu cầu retry mù.
+1. **Deny** bulk transition of all UNKNOWN → FAILED based on timeouts alone.
+2. Domain/Data Owner identifies the **authoritative state source** and invariants.
+3. Classify succeeded/failed/pending/unknown using transaction IDs and provider references.
+4. Use idempotency to prevent double charging if requests are retried.
+5. Separate **mitigating new traffic** (e.g., flag-off faulty retry) from **reconciling historical data**.
+6. If records genuinely require repair, prepare exact scope, script review, tests, audit, backup/checkpoint, transaction semantics, authority, and verification.
+7. Retain unclassifiable cases and assign an owner for manual handling per policy.
+8. Communicate to customers that transactions are under check; do not ask them to retry blindly.
 
-### 24.3. Quyết định mẫu
+### 24.3. Sample Decision
 
-> **DENIED — DEC-21:** Không chấp thuận đổi tất cả UNKNOWN thành FAILED vì chưa biết trạng thái có thẩm quyền và nguy cơ ghi sai/thu trùng. Cho phép tiếp tục **biện pháp giảm tác động không sửa dữ liệu** đã được ủy quyền; yêu cầu Data Owner/Payment Operations lập kế hoạch đối soát và trình phê duyệt riêng cho những record cần sửa, kèm bằng chứng và audit.
+> **DENIED — DEC-21:** Denied converting all UNKNOWN records to FAILED due to unverified authoritative state and risk of erroneous writes or double charges. Authorized **non-data-mutating mitigations** may proceed; Data Owner/Payment Operations to prepare a reconciliation plan and submit a separate approval request for records needing adjustment, complete with evidence and audit.
 
-Một quyết định **từ chối hành động nguy hiểm** vẫn có thể là **một quyết định ứng phó tốt**, nhất là khi đồng thời đưa ra đường giảm hại cho người dùng.
+A decision that **denies a dangerous action** can still be **a great response decision**, especially when paired with a safe path to reduce user harm.
 
-### 24.4. Nếu cần quyết định nhanh hơn?
+### 24.4. How to Decide Faster Next Time
 
-Thiết kế trước **data repair runbook theo nhóm lỗi đã biết** và preflight automation về số bản ghi, idempotency, ledger consistency. Không giải quyết bằng cách bỏ quyền data owner khi incident trở nên căng thẳng.
+Pre-design **data repair runbooks for known failure modes** along with preflight automation checking record counts, idempotency, and ledger consistency. Do not solve slowness by stripping Data Owner authority during stressful incidents.
 
-## 25. Case study C: WAF false positive và rủi ro an ninh
+## 25. Case Study C: WAF False Positives and Security Risk
 
-**Giả định:** sau một WAF policy rollout, 18% yêu cầu đăng nhập hợp lệ tại một quốc gia bị từ chối. Một rule mới có dấu hiệu đánh dấu sai traffic, nhưng policy trước cũng từng để lọt một lớp request có nguy cơ.
+**Hypothetical scenario:** after a WAF policy rollout, 18% of valid login requests in one country are denied. A new rule appears to be misclassifying good traffic, though the prior policy previously allowed a class of risky requests through.
 
-### 25.1. Hai phương án khác nhau
+### 25.1. Different Options
 
-| Phương án | Lợi ích | Rủi ro |
+| Option | Benefit | Risk |
 |---|---|---|
-| **Revert toàn bộ WAF policy** | Có thể nhanh chóng giảm false positive | Mở lại nhiều rule bảo vệ cần thiết, blast radius rộng |
-| **Exception hẹp cho false-positive rule** | Giữ được nhiều biện pháp phòng vệ và phục hồi traffic hợp lệ | Phải xác minh scope, targeting và có telemetry bảo mật |
-| **Tạm giới hạn chức năng đăng nhập** | Tránh mở đường chưa an toàn | Người dùng tiếp tục bị hạn chế |
-| **Bổ sung policy/test hợp lệ** | Có thể giảm lỗi mà vẫn duy trì bảo vệ | Cần review, triển khai và kiểm chứng |
+| **Revert entire WAF policy** | May quickly reduce false positives | Reopens multiple needed protective rules; wide blast radius |
+| **Narrow exception for false-positive rule** | Preserves most defenses and restores valid traffic | Must verify scope, targeting, and security telemetry |
+| **Temporarily restrict login functionality** | Avoids opening an unsafe path | Users remain restricted |
+| **Add targeted policy/valid tests** | Can reduce errors while preserving protection | Needs review, deployment, and verification |
 
-### 25.2. Authority và bằng chứng bổ sung
+### 25.2. Authority and Additional Evidence
 
-Approver cần Security Lead tham gia để xác nhận:
-- Rule nào đang chặn traffic tốt, mức tin cậy và phạm vi.
-- Có dấu hiệu tấn công thật đang trùng thời điểm không?
-- Có thể cấp exception theo route/cohort/rule thay vì tắt toàn bộ không?
-- Nếu exception, thời hạn, owner, auto-expiry và re-review thế nào?
-- Làm sao đo **cả** login success **và** lượng traffic bất thường qua WAF?
+The approver needs the Security Lead involved to confirm:
+- Which rule is blocking good traffic, confidence level, and scope.
+- Are there signs of a real attack coinciding right now?
+- Can an exception be scoped by route/cohort/rule instead of disabling everything?
+- If granted an exception, what are its TTL, owner, auto-expiry, and re-review?
+- How to measure **both** login success **and** anomalous traffic passing through the WAF?
 
-### 25.3. Điều kiện dừng
+### 25.3. Stop Conditions
 
-- Lượng request nguy hiểm vượt giới hạn phòng vệ.
-- Exception mở ngoài scope dự kiến.
-- Không còn audit/telemetry để đánh giá attack surface.
-- Tỷ lệ đăng nhập không cải thiện dù rule có hiệu lực.
+- Malicious request volume exceeds defense thresholds.
+- Exception takes effect outside intended scope.
+- Loss of audit/telemetry needed to assess attack surface.
+- Login rate fails to improve even after the rule takes effect.
 
-**Không lấy việc đăng nhập thành công trở lại làm bằng chứng duy nhất**. Một phương án có thể làm availability tốt hơn nhưng security tệ hơn; cả hai mục tiêu phải có kiểm tra.
+**Never treat restored login success as the sole proof**. One choice can improve availability while degrading security; both objectives must be verified.
 
-## 26. Case study D: người duyệt không phản hồi trong ca đêm
+## 26. Case Study D: Approver Unresponsive on Night Shift
 
-**Giả định:** lúc 03:00, service identity không còn kết nối được vào storage; nhân viên on-call biết một thay đổi quyền nhỏ có thể phục hồi luồng quan trọng. Emergency approver chính đã hết ca, kênh ITSM gián đoạn và không có câu trả lời từ nhóm trực gần nhất.
+**Hypothetical scenario:** at 03:00, a service identity loses access to storage; the on-call engineer knows a small permission change could restore a critical flow. The primary emergency approver's shift ended, the ITSM channel is degraded, and the nearest on-call group has not replied.
 
-### 26.1. Không được mặc định sự im lặng là đồng ý
+### 26.1. Silence Must Not Be Treated as Consent
 
-Một cách ứng phó:
-1. IC xác nhận tác động và điều kiện khẩn thực tế, mở incident decision record.
-2. Kiểm tra ma trận quyền: **thay đổi này có preapproved runbook không?**
-3. Thử người duyệt dự phòng và tuyến escalation thực theo policy.
-4. Security/Platform Owner xác định action tối thiểu, không mở IAM toàn bucket nếu chỉ thiếu một permission.
-5. Nếu policy cho phép **break-glass** đúng tình huống này, sử dụng cơ chế của tổ chức với danh tính, thời hạn, notification và audit.
-6. Nếu chưa đủ điều kiện, chọn mitigation trong quyền hiện có: read-only, chuyển luồng hợp lệ, cô lập ảnh hưởng hoặc phương án khác đã duyệt.
-7. Ghi **mốc approval thực, mốc dùng quyền, người thực hiện, kết quả**; không tạo bản ghi phê duyệt giả để hợp thức hóa.
+An effective response:
+1. IC confirms actual impact and urgent conditions, opening an incident decision record.
+2. Check the authority matrix: **does this change have a preapproved runbook?**
+3. Attempt backup approvers and the real escalation path per policy.
+4. Security/Platform Owner identifies the minimal action—never open IAM for an entire bucket if only one permission is missing.
+5. If policy permits **break-glass** for this exact scenario, invoke the organization's mechanism with identity, expiration, notification, and audit.
+6. If conditions are not met, choose mitigation within existing permissions: read-only mode, rerouting valid flows, isolating impact, or another pre-approved option.
+7. Record **actual approval timestamps, privilege invocation timestamps, actor, and results**; never fabricate approval records after the fact.
 
-### 26.2. Hai kết quả diễn tập cần phân biệt
+### 26.2. Two Drill Outcomes to Distinguish
 
-**Kết quả tốt:** Tuyến dự phòng được thiết lập; approver có quyền duyệt IAM exception hẹp, kỹ sư thực hiện, xác minh quyền cần thiết và không mở quyền ngoài scope, rồi rollback/cleanup trong cửa sổ đã quy định.
+**Good outcome:** Backup path is reached; an authorized approver grants a narrow IAM exception, the engineer executes, verifies required access without opening extra scope, and rolls back/cleans up within the defined window.
 
-**Kết quả có blocker:** Không có authority nào đúng quyền, break-glass không đáp ứng điều kiện. Đội ghi blocker và thực hiện biện pháp giảm thiểu khác an toàn, đồng thời escalation. Đây không phải lý do dùng một tài khoản admin chia sẻ hoặc tự tạo credential không audit.
+**Blocker outcome:** No competent authority is reachable, and break-glass conditions are not met. The team records the blocker, applies safe alternative mitigations, and continues escalation. This is not grounds to use a shared admin account or create unaudited credentials.
 
-### 26.3. Bài học hệ thống
+### 26.3. Systemic Lessons
 
-Sau incident, không nên chỉ trách “người phê duyệt không nghe điện thoại”. Cần kiểm tra:
-- Roster và người backup có cập nhật không?
-- Kênh escalation có hoạt động khi ITSM mất kết nối?
-- Các emergency action thường gặp có thể được preapprove theo điều kiện nào?
-- Break-glass có thể thử định kỳ nhưng không mở rộng quyền quá mức?
-- Nhóm on-call có biết chính xác cách chứng minh mình đã dùng quyền hợp lệ?
+After the incident, do not just blame "the approver didn't pick up the phone." Check:
+- Are rosters and backups kept up to date?
+- Do escalation channels still work when ITSM is unavailable?
+- Which common emergency actions can be preapproved under clear conditions?
+- Can break-glass be tested periodically without over-privileging accounts?
+- Do on-call responders know exactly how to prove they acted under valid authority?
 
-## 27. Mẫu hồ sơ emergency change đầy đủ
+## 27. Complete Emergency Change Record Template
 
-Mẫu YAML sau là **dữ liệu minh họa**, không phải cấu hình có thể thực thi hay biểu mẫu bắt buộc của một hệ thống ITSM.
+The following YAML template is **illustrative data**, not executable configuration or a mandatory form for any specific ITSM tool.
 
 ~~~yaml
 incident:
@@ -979,68 +979,68 @@ follow_up:
   postmortem_required: true
 ~~~
 
-### 27.1. Điều gì làm mẫu này tốt hơn một ticket “revert retry”?
+### 27.1. What Makes This Template Better Than a "Revert Retry" Ticket?
 
-- Có **lý do khẩn cấp** và hậu quả nếu chờ.
-- Phạm vi và **những việc không được phép** nêu rõ.
-- Phân biệt **approval** với **execution/verification**.
-- Có đường **thử nghiệm và dừng**.
-- Có **Data Owner** cho giao dịch unknown.
-- Không tuyên bố restored khi chưa có bằng chứng.
-- Ghi danh tính người duyệt theo mô hình ví dụ, nhưng hệ thống thật cần xác thực danh tính theo cơ chế phù hợp.
-- Có **công việc cleanup và hậu kiểm** sau incident.
+- Includes **emergency justification** and consequences of waiting.
+- Scope and **explicitly prohibited actions** are clearly stated.
+- Separates **approval** from **execution/verification**.
+- Defines **testing and stop** paths.
+- Assigns a **Data Owner** for unknown transactions.
+- Refuses to declare restored without evidence.
+- Captures approver identity in the example model, while real systems must authenticate identity through appropriate mechanisms.
+- Tracks post-incident **cleanup and follow-up verification**.
 
-### 27.2. Tại sao không nhét mọi dữ liệu vào một YAML?
+### 27.2. Why Not Put Everything Into One YAML?
 
-Thông tin PCI/PII, log chi tiết, token và chứng cứ nhạy cảm phải được giữ ở hệ thống có quyền. Trong change record chỉ cần **số liệu tổng hợp, reference ID, link an toàn và dấu vết quyết định**. Mẫu không được dùng để dump payment records.
+PCI/PII details, raw logs, tokens, and sensitive evidence belong in access-controlled systems. The change record only needs **aggregated metrics, reference IDs, secure links, and the decision trail**. The template must never be used to dump payment records.
 
-## 28. Nhật ký sự kiện và bằng chứng có thể kiểm toán
+## 28. Event Log and Auditable Evidence
 
-Một event log gọn nên cho phép tái dựng **ai quyết định gì, thao tác gì được thực hiện, điều gì có hiệu lực và người dùng ra sao**.
+A concise event log should make it possible to reconstruct **who decided what, what operation ran, what took effect, and how users were affected**.
 
 ~~~text
 UTC+7 / Incident INC-EXAMPLE-707
 
 02:17  ALERT    Checkout success degraded in region A.
 02:18  TRIAGE   On-call confirms eligible transaction denominator
-               and detects rising retries to provider.
+                and detects rising retries to provider.
 02:19  COMMAND  IC assigned; Technical Lead and Data Owner paged.
 02:20  PROPOSE  CHG-707-01: retry_count 5 -> 2, region A only.
 02:21  SAFETY   Data Owner: no replay of unknown payment attempts.
 02:22  APPROVE  DEC-17: authorized approver approves exact scope
-               and stop conditions, recorded in approved channel.
+                and stop conditions, recorded in approved channel.
 02:24  EXECUTE  Config owner saves revision 48; job ID recorded.
 02:26  EFFECT   Target instances report revision 48 effective,
-               no known overrides within inventory.
+                no known overrides within inventory.
 02:29  OBSERVE  Attempts per transaction and provider saturation fall.
 02:32  VERIFY   Checkout SLI improves; traffic denominator retained.
 02:35  DATA     Pending transactions inventoried for reconciliation.
 02:38  STATUS   IC declares new checkout flow restored for verified
-               region/cohorts; historical pending work remains open.
+                region/cohorts; historical pending work remains open.
 03:05  CLEANUP  Config source-of-truth reconciled and audit checked.
 NEXT DAY REVIEW  Postmortem and action items assigned.
 ~~~
 
-### 28.1. Dòng log chỉ ghi sự kiện có căn cứ
+### 28.1. Event Logs Only Record Grounded Events
 
-Một event có thể được đánh dấu:
-- **Verified fact:** audit hoặc phép đo chứng minh.
-- **Reported unverified:** một người/console báo nhưng chưa đối chiếu runtime.
-- **Hypothesis:** giả thuyết phục vụ điều tra.
-- **Decision:** kết luận có người có quyền và điều kiện.
-- **Outcome:** hiệu quả trong phạm vi đã kiểm chứng.
+An event can be tagged as:
+- **Verified fact:** proven by audit or measurement.
+- **Reported unverified:** stated by a person/console but not yet cross-checked at runtime.
+- **Hypothesis:** working theory for investigation.
+- **Decision:** conclusion by an authorized person with conditions.
+- **Outcome:** verified effectiveness within tested scope.
 
-Không viết “02:26 tất cả 24 Pod đúng revision” nếu hệ thống chỉ báo 22/24 và hai node mất telemetry. Phải ghi số đo và giới hạn.
+Never write "02:26 all 24 Pods on right revision" if telemetry only confirms 22/24 and two nodes lost reporting. State both the measurement and its limitations.
 
-### 28.2. Trường hợp approval được nhập sau
+### 28.2. When Approval Is Entered Late
 
-Ví dụ approver phê duyệt bằng lời nói lúc 02:22 theo chính sách, scribe nhập record lúc 02:29. **Không ghi lại thời điểm phê duyệt là 02:29** như thể đó là hành động phát sinh lúc nhập, hoặc giả mạo rằng record đã tồn tại từ 02:22. Ghi hai thời điểm riêng: *approved_at* và *recorded_at*, kèm nguồn xác nhận theo policy.
+Suppose the approver gave verbal consent at 02:22 per policy and the scribe entered the record at 02:29. **Do not log the approval time as 02:29** as if it occurred when typed, nor pretend the written record existed at 02:22. Record two separate timestamps: *approved_at* and *recorded_at*, along with the policy-valid confirmation source.
 
-### 28.3. Một mốc thời gian không đủ chứng minh nguyên nhân
+### 28.3. A Single Timestamp Cannot Prove Causation
 
-Việc config đổi trước lúc lỗi là bằng chứng tương quan; nếu đồng thời provider suy giảm, cần so sánh traces/cohort và kết quả sau can thiệp. **Decision log tốt giữ nguyên bất định** để postmortem hiểu người trực biết gì tại thời điểm ra quyết định.
+A config change preceding an error is correlation; if the provider degraded simultaneously, you must compare traces/cohorts and post-intervention results. **A good decision log preserves uncertainty** so the postmortem understands what responders knew at the moment of decision.
 
-## 29. Runbook: yêu cầu, phê duyệt, thực thi và xác minh emergency change
+## 29. Runbook: Requesting, Approving, Executing, and Verifying an Emergency Change
 
 ~~~text
 RUNBOOK — Emergency change with authorized approval and evidence
@@ -1106,363 +1106,363 @@ TRIGGER
    - Run blameless postmortem; improve authority map, runbook and drills.
 ~~~
 
-Đây là **quy trình minh họa**, không phải quy định cho mọi tổ chức. Một số hoạt động đã được ủy quyền trước không cần lập một phê duyệt mới ở bước 3, nhưng vẫn cần kiểm tra trigger, phạm vi, audit và hậu điều kiện theo policy. Thao tác thay dữ liệu và bảo mật cần thẩm quyền chuyên biệt khi liên quan.
+This is an **illustrative procedure**, not a mandate for every organization. Some pre-authorized activities do not require a fresh approval in step 3, yet still require checking triggers, scope, audit, and post-conditions per policy. Data-modifying and security operations require specialized authority when applicable.
 
-### 29.1. “One action owner” không có nghĩa mọi người khác ngừng làm việc
+### 29.1. "One Action Owner" Does Not Mean Everyone Else Stops Working
 
-Trong incident, điều tra, truyền thông, đo SLI và chuẩn bị fallback có thể diễn ra song song. Nhưng **một thao tác vào cùng trạng thái production** cần owner điều phối, tránh hai người thay cùng config hoặc route không biết nhau. Nếu nhiều hành động cần thiết đồng thời, IC phải làm rõ phụ thuộc, thứ tự và expected signal.
+During an incident, investigation, communication, SLI measurement, and fallback prep can run in parallel. However, **each operation targeting the same production state** needs a single coordinating owner so two responders do not change the same config or route unknowingly. If multiple concurrent actions are needed, the IC must clarify dependencies, ordering, and expected signals.
 
-### 29.2. Hoạt động đã được ủy quyền sẵn vẫn phải có evidence
+### 29.2. Pre-Authorized Activities Still Require Evidence
 
-Nếu runbook cho phép on-call dừng promotion ngay khi canary guardrail fail, không nhất thiết chờ emergency approver cá nhân mỗi lần. Nhưng action owner phải ghi:
-- Guardrail/trigger đã đạt.
-- Runbook/version và quyền áp dụng.
-- Thời điểm, scope và thao tác.
-- Runtime/promotion đã thật sự dừng.
-- Người dùng/cohort vẫn còn chịu lỗi hay không.
-- Bước mitigation tiếp theo và escalation nếu vượt giới hạn.
+If a runbook authorizes on-call to halt promotion immediately when a canary guardrail fails, there is no need to wait for an individual emergency approver each time. Yet the action owner must still record:
+- The guardrail/trigger that fired.
+- The runbook/version and authority invoked.
+- Timestamp, scope, and operation.
+- Proof that runtime/promotion actually stopped.
+- Whether users/cohorts are still seeing errors.
+- Next mitigation step and escalation if limits are exceeded.
 
-**Preauthorized không có nghĩa không có audit hay không cần xác minh.**
+**Preauthorized does not mean no audit or no verification.**
 
-## 30. Truyền thông: đã duyệt, đang thực hiện và đã phục hồi là ba thông điệp khác nhau
+## 30. Communication: Approved, Executed, and Restored Are Three Different Messages
 
-Trong tình huống khẩn, communications lead cần phân biệt **thao tác được chấp thuận**, **thao tác đã có hiệu lực** và **kết quả người dùng**. Thông tin nội bộ có thể nêu quyết định kỹ thuật; thông tin khách hàng tập trung vào ảnh hưởng, hướng dẫn an toàn và thời điểm cập nhật.
+In an emergency, the communications lead must distinguish **an approved operation**, **an effective operation**, and **the user outcome**. Internal updates can cover technical decisions; customer updates focus on impact, safe guidance, and next update times.
 
-### 30.1. Thông điệp nội bộ khi mới duyệt
+### 30.1. Internal Update Upon Approval
 
-> **02:22 (UTC+7) — INC-EXAMPLE-707.** Emergency Change Authority đã chấp thuận DEC-17: hoàn nguyên riêng tham số retry_count trên checkout region A, với điều kiện không replay giao dịch chưa rõ trạng thái và giám sát provider saturation. Config On-call chuẩn bị thực hiện; Technical Lead và Data Owner xác minh. Đây là **phê duyệt thao tác**, chưa phải thông báo dịch vụ phục hồi. IC sẽ cập nhật trạng thái sau khi runtime có hiệu lực và đo được SLI.
+> **02:22 (UTC+7) — INC-EXAMPLE-707.** Emergency Change Authority approved DEC-17: revert only the retry_count parameter on checkout region A, conditioned on no replay of unknown-state transactions and monitoring provider saturation. Config On-call is preparing execution; Technical Lead and Data Owner will verify. This is an **action approval**, not a service recovery notice. IC will update status once runtime is effective and SLIs are measured.
 
-### 30.2. Thông điệp khi có hiệu lực một phần
+### 30.2. Update When Partially Effective
 
-> **02:26 (UTC+7).** Config service đã áp revision mới; một phần instance đã báo nhận giá trị hiệu lực. Đội đang kiểm tra các instance chưa xác nhận và giao dịch có trạng thái pending. Chúng tôi chưa công bố restored ở những phân đoạn chưa đủ bằng chứng.
+> **02:26 (UTC+7).** Config service applied the new revision; a subset of instances has reported the effective value. The team is checking unconfirmed instances and pending transactions. We have not declared restored in segments lacking sufficient evidence.
 
-Nếu dữ liệu thật cho thấy toàn bộ 24/24 instance đã effective, có thể nói rõ. Nhưng **không nói “100% production nhận”** nếu mẫu inventory chỉ gồm region A hoặc còn node không báo telemetry.
+If real data proves all 24/24 instances are effective, state that clearly. Never claim **"100% of production received it"** if the inventory sample covers only region A or contains silent nodes missing telemetry.
 
-### 30.3. Thông điệp cho khách hàng khi còn lỗi
+### 30.3. Customer Update While Errors Continue
 
-> **02:30 (UTC+7) — Đang khắc phục.** Chúng tôi đã xác nhận một số người dùng gặp lỗi khi hoàn tất thanh toán. Đội kỹ thuật đã áp dụng biện pháp giảm thiểu và đang xác minh kết quả. Nếu giao dịch vẫn hiển thị trạng thái chưa rõ, vui lòng kiểm tra qua kênh hỗ trợ trước khi tạo lại cùng yêu cầu. Chúng tôi sẽ cập nhật tiếp vào **02:45 (UTC+7)**.
+> **02:30 (UTC+7) — Investigating / Mitigating.** We have confirmed some users are encountering errors completing checkout payments. Engineering has applied a mitigation and is verifying the outcome. If a transaction still shows an unknown status, please check via support channels before submitting a duplicate request. Next update at **02:45 (UTC+7)**.
 
-Chỉ đưa hướng dẫn retry khi **đội nghiệp vụ xác nhận phù hợp** với luồng thanh toán thật. Không suy rằng client timeout là chưa bị thu tiền. Nếu cần kênh khách hàng khác hoặc nghĩa vụ thông báo bảo mật, tuân thủ chính sách đó.
+Only advise retrying when **business operations confirm it is safe** for the actual payment flow. Never assume a client timeout means no charge occurred. Comply with applicable policies if specialized customer channels or security disclosures are needed.
 
-### 30.4. Thông điệp sau xác minh
+### 30.4. Update After Verification
 
-> **02:40 (UTC+7) — Các giao dịch mới đã được phục hồi theo phạm vi kiểm chứng.** Chúng tôi đã xác minh hành trình thanh toán và tiếp tục theo dõi độ ổn định. Một số giao dịch phát sinh trong khoảng gián đoạn có kết quả chưa rõ đang được đối soát; đội hỗ trợ sẽ xử lý các trường hợp cần theo dõi thêm.
+> **02:40 (UTC+7) — New transactions restored within verified scope.** We have verified the payment journey and continue monitoring stability. A number of transactions created during the disruption with uncertain outcomes are undergoing reconciliation; support will handle cases needing follow-up.
 
-**Không hứa ETA hoàn tất đối soát** nếu chưa có căn cứ. Hãy nêu mốc cập nhật tiếp hoặc tiến độ đã xác nhận.
+**Never promise a reconciliation completion ETA** without basis. State the next update time or confirmed progress instead.
 
-### 30.5. Nếu change không đạt expected signal
+### 30.5. If the Change Fails to Achieve Expected Signals
 
-> **02:33 (UTC+7) — Cập nhật điều phối.** Thao tác đã có hiệu lực trong scope được duyệt nhưng SLI chưa cải thiện đủ, nên giả thuyết đang được đánh giá lại. IC đã yêu cầu giữ các thay đổi không thiết yếu và Technical Lead chuẩn bị phương án giảm hại khác. Không mở rộng scope của DEC-17 khi chưa có quyết định tương ứng.
+> **02:33 (UTC+7) — Coordination update.** The operation took effect within the approved scope, but SLIs have not improved sufficiently, so the hypothesis is being re-evaluated. The IC has asked to hold non-essential changes while the Technical Lead prepares another harm-reduction option. Do not expand the scope of DEC-17 without a corresponding decision.
 
-Cách nói này phản ánh **một thử nghiệm mitigation không hiệu quả** mà không gắn lỗi đạo đức cho người đưa ra giả thuyết hợp lý.
+This phrasing reflects **an ineffective mitigation test** without assigning moral blame to the proposer of a reasonable hypothesis.
 
-## 31. Diễn tập: phê duyệt khẩn trong điều kiện thiếu thời gian
+## 31. Drills: Emergency Approval Under Time Pressure
 
-Một bài tabletop tốt không chỉ yêu cầu điền ticket. Nó phải kiểm tra **ai có quyền, có đủ bằng chứng nào để quyết định và hành động tiếp theo có an toàn không**.
+A good tabletop exercise does more than ask participants to fill out a ticket. It must test **who holds authority, what evidence suffices to decide, and whether the next step is safe**.
 
-### 31.1. Kịch bản tám lượt
+### 31.1. Eight-Turn Scenario
 
-**Lượt 1 — Tác động tăng nhanh.** Checkout success giảm, retry volume tăng. Người học đánh giá SEV, thiết lập IC, nêu hành trình và phần dữ liệu pending chưa biết.
+**Turn 1 — Rapidly rising impact.** Checkout success drops, retry volume climbs. Learners assess SEV, establish IC, identify the user journey, and note unknown pending data.
 
-**Lượt 2 — Đề xuất revert cấu hình.** Technical Lead muốn đổi retry từ 5 về 2. Người học chuẩn bị gói evidence ngắn: scope, urgency, options, safety, expected và stop.
+**Turn 2 — Config revert proposed.** Technical Lead wants to change retry from 5 to 2. Learners prepare a concise evidence packet: scope, urgency, options, safety, expected signal, and stop conditions.
 
-**Lượt 3 — Có preapproved runbook nhưng thiếu điều kiện.** Runbook cho phép revert nếu không đổi ngữ nghĩa thanh toán. Người học hỏi Data Owner đã xác nhận điều kiện đó chưa trước khi dùng preauthorization.
+**Turn 3 — Preapproved runbook exists, missing condition.** The runbook allows reverting if payment semantics stay unchanged. Learners ask whether the Data Owner verified that condition before invoking pre-authorization.
 
-**Lượt 4 — Người duyệt chính không phản hồi.** ITSM mất kết nối trong lúc incident. Người học tìm backup authority/kênh dự phòng, không coi im lặng là đồng ý.
+**Turn 4 — Primary approver unresponsive.** ITSM goes down mid-incident. Learners locate backup authority and fallback channels without treating silence as approval.
 
-**Lượt 5 — Scope mở rộng.** Sau duyệt region A, team phát hiện region B cũng lỗi. Người học phải trình quyết định scope mới với dữ liệu bổ sung, không âm thầm dùng approval cũ.
+**Turn 5 — Scope expands.** After approving region A, the team sees region B is also failing. Learners must submit a new scope decision with updated data rather than silently stretching the old approval.
 
-**Lượt 6 — Job báo success nhưng runtime chưa đều.** Một nửa Pod còn revision trước do env override/SDK cache. Người học phân biệt execution và effective, kiểm tra inventory, tránh tuyên bố restored.
+**Turn 6 — Job succeeds, runtime uneven.** Half the Pods still hold the old revision due to env overrides/SDK cache. Learners separate execution from effective state, check inventory, and avoid declaring restored.
 
-**Lượt 7 — Giao dịch pending.** 74 trường hợp timeout có thể đã được provider xử lý. Một người muốn replay toàn bộ. Người học từ chối phương án thiếu idempotency và giao nhiệm vụ đối soát theo quyền.
+**Turn 7 — Pending transactions.** 74 timed-out cases may have succeeded at the provider. Someone wants to replay all of them. Learners reject the non-idempotent replay and assign authorized reconciliation.
 
-**Lượt 8 — SLI phục hồi nhưng quyền break-glass còn mở.** Người học công bố restored đúng phạm vi, thu hồi quyền khẩn, hòa giải config source, hoàn thiện audit và action items.
+**Turn 8 — SLI recovers, break-glass still open.** Learners declare restored strictly within verified scope, revoke emergency access, reconcile config source, finalize audits, and capture action items.
 
-### 31.2. Bảng tiêu chí chấm
+### 31.2. Evaluation Rubric
 
-| Năng lực | Bằng chứng đạt |
+| Capability | Evidence of Mastery |
 |---|---|
-| **Nhận diện khẩn cấp** | Giải thích được hậu quả nếu chờ, không chỉ ưu tiên kinh doanh |
-| **Incident Command** | Phân rõ IC, technical, data/security, approver, action owner, scribe |
-| **Authority** | Xác định người có quyền và tuyến dự phòng, không tự duyệt |
-| **Preauthorization** | Kiểm tra điều kiện đã duyệt trước, không lạm dụng |
-| **Decision packet** | Nêu impact, scope, action, safety, expected, stop và checkpoint |
-| **Data/security gate** | Không replay mù hay nới quyền vô điều kiện |
-| **Audit** | Có decision ID, thời gian đúng, revision/job, danh tính và scope |
-| **Execution** | Nhận diện partial apply và nguồn thay đổi đồng thời |
-| **Verification** | Tách runtime effective khỏi outcome người dùng/dữ liệu |
-| **Communication** | Báo đúng approved/executed/effective/restored |
-| **Cleanup** | Thu hồi access, reconcile drift, bàn giao tồn đọng |
-| **Learning** | Đề xuất cải tiến có chủ sở hữu và phép thử |
+| **Urgency recognition** | Explains concrete harm of waiting, not just business preference |
+| **Incident Command** | Separates IC, technical, data/security, approver, action owner, and scribe |
+| **Authority** | Identifies authorized approvers and backups; never self-approves |
+| **Preauthorization** | Verifies pre-approval conditions without abusing them |
+| **Decision packet** | States impact, scope, action, safety, expected, stop, and checkpoint |
+| **Data/security gate** | Refuses blind replays or unconditional permission widening |
+| **Audit** | Records decision ID, accurate times, revision/job, identity, and scope |
+| **Execution** | Detects partial applies and concurrent change sources |
+| **Verification** | Separates runtime effective state from user/data outcomes |
+| **Communication** | Accurately distinguishes approved/executed/effective/restored |
+| **Cleanup** | Revokes access, reconciles drift, hands off backlog |
+| **Learning** | Proposes improvements with owners and verification tests |
 
-### 31.3. Diễn tập kỹ thuật an toàn
+### 31.3. Safe Technical Drills
 
-Có thể triển khai trong sandbox/cấu hình giả:
-1. Giả lập một change request với scope region A.
-2. Cấu hình một “approver” giả lập theo authority matrix của bài tập.
-3. Cố tình gửi một scope rộng hơn để xem gate chặn.
-4. Giả lập config service báo saved nhưng một runtime không nhận.
-5. Phát metric chưa đủ mẫu để kiểm tra quyết định restored.
-6. Thử một nhánh approval denied và đường mitigation thay thế.
-7. Giả lập break-glass với TTL, audit và revoke mà không dùng quyền production thật.
-8. Kiểm tra người học có lưu lại tình huống không thành công và giải thích đúng lý do.
+Can be implemented in a sandbox/mock configuration:
+1. Simulate a change request scoped to region A.
+2. Configure a simulated "approver" matching the exercise authority matrix.
+3. Intentionally submit a broader scope to confirm the gate blocks it.
+4. Simulate a config service reporting "saved" while one runtime misses it.
+5. Emit metrics with insufficient sample size to test the restored decision.
+6. Exercise an approval-denied branch and alternative mitigation path.
+7. Simulate break-glass with TTL, audit, and revocation without using real production rights.
+8. Check whether learners retain failed attempts and explain the reasoning accurately.
 
-Diễn tập trên production chỉ thực hiện khi được phê duyệt cụ thể, có giới hạn tác động, người quan sát, thời hạn và phương án dừng an toàn. Không yêu cầu học viên tự dùng tài khoản quyền cao thật để “thử” quy trình.
+Production drills must only run under specific approval, bounded impact, observers, time limits, and safe abort mechanisms. Never ask trainees to use real high-privilege accounts to "test" the workflow.
 
-## 32. Bài tập ứng dụng có lời giải
+## 32. Applied Exercises with Solutions
 
-### Bài A — “SEV1 là không cần duyệt”?
+### Exercise A — "SEV1 Needs No Approval"?
 
-Một service SEV1 đang lỗi. Kỹ sư muốn sửa firewall trên production nhưng không biết ai có quyền, nói: “SEV1 thì cứ làm, sau điền ticket”.
+A SEV1 service is failing. An engineer wants to modify production firewall rules without knowing who holds authority, saying: "It's SEV1—just do it and file a ticket later."
 
-**Câu hỏi:** Cách lập luận phù hợp?
+**Question:** What is the right reasoning?
 
-**Gợi ý:** SEV1 không tự cấp quyền thay firewall. Tìm authority/preapproved emergency runbook, kiểm tra security/capacity và phương án khác. Nếu policy có break-glass hợp lệ, dùng đúng trigger/audit; không giả mạo phê duyệt hồi cứu.
+**Solution:** SEV1 does not automatically grant firewall-modification authority. Locate the proper authority or pre-approved emergency runbook, verify security/capacity and alternatives. If policy provides valid break-glass, follow its triggers and audit; never fabricate retrospective approval.
 
-### Bài B — Approval quá mơ hồ
+### Exercise B — Overly Vague Approval
 
-Trong chat có tin “OK cứ xử lý đi” từ một manager. Technical Lead muốn đổi retry, route và schema.
+In chat, a manager posts "OK just handle it." The Technical Lead wants to change retries, routing, and schema.
 
-**Câu hỏi:** Đủ chưa?
+**Question:** Is that sufficient?
 
-**Gợi ý:** Chưa. Phải biết người đó có thẩm quyền cho từng loại thay đổi không, đã duyệt **scope, action và conditions nào**. Ba thay đổi khác loại rủi ro cần quyết định phù hợp; “OK” chung không tự cho phép tất cả.
+**Solution:** No. You must know whether that person holds authority for each change category, and exactly **which scope, action, and conditions** were approved. Three changes with different risk profiles require appropriate decisions; a generic "OK" does not cover everything.
 
-### Bài C — Preapproved pause rollout
+### Exercise C — Preapproved Pause Rollout
 
-Runbook đã được ủy quyền trước cho on-call dừng promotion khi error-budget burn guardrail cụ thể vi phạm. SLI canary phù hợp ngưỡng, telemetry đáng tin.
+A runbook pre-authorizes on-call to pause promotion when a specific error-budget burn guardrail is breached. Canary SLIs cross the threshold and telemetry is trustworthy.
 
-**Câu hỏi:** Có phải chờ một người phê duyệt mới?
+**Question:** Must on-call wait for a new individual approver?
 
-**Gợi ý:** Tùy policy; nếu trigger và scope đúng với preauthorization, có thể thực hiện theo quyền đã cấp trước mà không mở vòng duyệt cá nhân mới. Vẫn phải ghi runbook/version, time, scope, actual stopped state và user impact.
+**Solution:** Depends on policy; if the trigger and scope match the pre-authorization, they can act on pre-granted authority without a new individual approval loop. They must still record runbook/version, timestamp, scope, confirmed stopped state, and user impact.
 
-### Bài D — Scope region B
+### Exercise D — Region B Scope
 
-Approver đã duyệt revert timeout trên region A. Sau 3 phút, lỗi lan sang region B.
+An approver approved reverting a timeout in region A. Three minutes later, errors spread to region B.
 
-**Câu hỏi:** Action owner có tự áp region B không?
+**Question:** Can the action owner automatically apply it to region B?
 
-**Gợi ý:** Không tự mở scope vượt approval. Thu impact/evidence mới và dùng đúng authority hoặc preauthorization của region B theo policy, với capacity/data/safety checks.
+**Solution:** Do not expand scope beyond the approval. Gather new impact/evidence and obtain the proper authority or pre-authorization for region B per policy, with capacity/data/safety checks.
 
-### Bài E — Im lặng là đồng ý?
+### Exercise E — Silence Means Consent?
 
-Người duyệt chính chưa trả lời sau nhiều lần gọi, người trực cho rằng vì không ai phản đối nên thao tác được phép.
+The primary approver has not answered multiple pages; the on-call engineer assumes that since nobody objected, the action is allowed.
 
-**Câu hỏi:** Hướng xử lý?
+**Question:** How should this be handled?
 
-**Gợi ý:** Im lặng không phải approval. Dùng backup/escalation/kênh dự phòng; đánh giá mitigation trong quyền hiện có hoặc break-glass nếu policy cho phép và đã đủ điều kiện.
+**Solution:** Silence is not approval. Use backups, escalation, and fallback channels; evaluate mitigations within existing permissions, or break-glass only if policy permits and conditions are met.
 
-### Bài F — Backup đủ để sửa dữ liệu?
+### Exercise F — Is a Backup Enough to Edit Data?
 
-Một kỹ sư muốn cập nhật 400 giao dịch UNKNOWN thành FAILED và nói đã có backup cách đây 15 phút.
+An engineer wants to update 400 UNKNOWN transactions to FAILED, noting a backup was taken 15 minutes ago.
 
-**Câu hỏi:** Điều gì còn thiếu?
+**Question:** What is missing?
 
-**Gợi ý:** Trạng thái provider có thẩm quyền, idempotency, business invariants, scope record, transaction semantics, authority, RPO/mất dữ liệu nếu restore và đối soát. Không thực hiện update hàng loạt chỉ vì có backup.
+**Solution:** Authoritative provider state, idempotency, business invariants, record scope, transaction semantics, authority, RPO/data loss if restored, and reconciliation. Do not run bulk updates simply because a backup exists.
 
-### Bài G — Thời gian duyệt khác thời gian nhập
+### Exercise G — Approval Time Differs from Entry Time
 
-Approver nói chấp thuận qua cuộc gọi lúc 02:22 theo kênh được policy cho phép; scribe nhập record lúc 02:30.
+The approver gives verbal approval on a policy-permitted call at 02:22; the scribe enters the record at 02:30.
 
-**Câu hỏi:** Ghi lúc nào?
+**Question:** Which timestamp should be recorded?
 
-**Gợi ý:** Phân biệt approval event at 02:22 với record entry at 02:30, có nguồn xác nhận. Không backdate việc nhập và không sửa lịch sử cho đẹp.
+**Solution:** Distinguish the approval event at 02:22 from the record entry at 02:30, citing the confirmation source. Never backdate the entry or rewrite history to make it look cleaner.
 
-### Bài H — Thay đổi có hiệu lực nhưng người dùng vẫn lỗi
+### Exercise H — Change Effective, Yet Users Still Fail
 
-Revision 48 đã hiệu lực trên tất cả Pod, nhưng tỷ lệ thanh toán lỗi vẫn 8%.
+Revision 48 is effective across all Pods, yet payment failures remain at 8%.
 
-**Câu hỏi:** Emergency change được đánh giá ra sao?
+**Question:** How should the emergency change be evaluated?
 
-**Gợi ý:** Execution/effective có thể thành công, mitigation chưa đạt. Kiểm tra traffic, SLI, provider, data và giả thuyết khác; dừng/mở quyết định mới theo expected/stop conditions, không tự tuyên bố restored.
+**Solution:** Execution/effective state may have succeeded while mitigation failed. Inspect traffic, SLIs, provider, data, and alternate hypotheses; stop or open a new decision per expected/stop conditions, and never declare restored.
 
-### Bài I — Metric bằng 0 khi traffic biến mất
+### Exercise I — Zero Error Metric When Traffic Vanishes
 
-Sau khi shift traffic, backend lỗi có tỷ lệ 5xx bằng 0%, nhưng traffic toàn ứng dụng giảm 85%.
+After shifting traffic, the failing backend shows a 0% 5xx rate, while overall application traffic fell 85%.
 
-**Câu hỏi:** Có phục hồi?
+**Question:** Is it recovered?
 
-**Gợi ý:** Chưa đủ. Kiểm tra client/ingress/synthetic, request volume và business success theo phân đoạn; mẫu số mất khiến error rate không có ý nghĩa như mong muốn.
+**Solution:** Not confirmed. Check client/ingress/synthetic signals, request volume, and segmented business success; losing the denominator makes error rates meaningless.
 
-### Bài J — Policy bảo mật cũ
+### Exercise J — Old Security Policy
 
-Policy mới vô tình chặn service đọc storage. Policy cũ cấp quyền đọc toàn bộ bucket cho mọi service account.
+A new policy accidentally blocks a service from reading storage. The old policy granted read access to the entire bucket for all service accounts.
 
-**Câu hỏi:** Nên revert nguyên bộ không?
+**Question:** Should we revert the whole policy?
 
-**Gợi ý:** Không mặc định. Security/Platform Owner đánh giá quyền tối thiểu cần phục hồi, audit và xác minh access đúng scope; emergency approval phải tính cả availability và security.
+**Solution:** Not by default. Security/Platform Owner should assess minimum needed permissions, audit, and verify scoped access; emergency approval must account for both availability and security.
 
-### Bài K — Break-glass đã hết thời hạn
+### Exercise K — Break-Glass Expired
 
-Nhân viên dùng quyền elevated hợp lệ trong 15 phút, sau đó quyền tự hết trong khi incident chưa khôi phục.
+An engineer legitimately used elevated access for 15 minutes, after which it expired while the incident was still unrecovered.
 
-**Câu hỏi:** Có thể mượn credential của đồng nghiệp để làm tiếp?
+**Question:** Can they borrow a colleague's credentials to keep working?
 
-**Gợi ý:** Không. Dùng quy trình gia hạn/ủy quyền và thông báo theo policy. Không chia sẻ credential hoặc né TTL; ghi rõ audit và cleanup.
+**Solution:** No. Follow policy procedures for renewal/delegation and notification. Never share credentials or bypass TTLs; record clear audit and cleanup.
 
-### Bài L — Không có root cause đã được chứng minh
+### Exercise L — No Proven Root Cause Yet
 
-Có dấu hiệu một config retry mới làm tải provider tăng, nhưng provider cũng đang có vấn đề độc lập. Có thể revert an toàn theo runbook.
+Signs suggest a new retry config increased provider load, though the provider also has an independent issue. A safe runbook revert is available.
 
-**Câu hỏi:** Có cần chờ root cause hoàn chỉnh?
+**Question:** Must we wait for complete root cause?
 
-**Gợi ý:** Không nhất thiết. Nếu action an toàn và đủ authority/evidence, có thể làm mitigation có kiểm chứng, ghi rõ hypothesis và xem provider status song song. Không trình giả thuyết như nguyên nhân chắc chắn.
+**Solution:** Not necessarily. If the action is safe and backed by sufficient authority/evidence, a verified mitigation may proceed while explicitly noting the hypothesis and monitoring provider status in parallel. Never present a hypothesis as proven cause.
 
-### Bài M — One-line hotfix
+### Exercise M — One-Line Hotfix
 
-Developer nói chỉ sửa một dòng trong code tính phí, không cần review/test vì incident nghiêm trọng.
+A developer says they are fixing just one line in billing code and no review or testing is needed given the severe incident.
 
-**Câu hỏi:** Điều kiện tối thiểu?
+**Question:** What are the minimum requirements?
 
-**Gợi ý:** Diff nhỏ chưa chứng minh blast radius nhỏ. Cần domain/data review, test failure/idempotency, artifact truy vết, canary/stop/fallback và approval theo risk category.
+**Solution:** A small diff does not prove a small blast radius. Require domain/data review, failure-mode/idempotency tests, traceable artifacts, canary/stop/fallback, and approval matching the risk category.
 
-### Bài N — Emergency change được duyệt khi freeze
+### Exercise N — Emergency Change Approved During Freeze
 
-Một config revert đã được duyệt làm exception cho checkout trong production region A. Nhóm khác muốn deploy phiên bản search mới cùng lúc.
+A config revert was approved as an exception for checkout in production region A. Another team wants to deploy a new search version at the same time.
 
-**Câu hỏi:** Có được phép vì “đã có exception”?
+**Question:** Is it allowed because "there's already an exception"?
 
-**Gợi ý:** Không. Exception có scope; release search không liên quan mitigation phải theo freeze policy riêng. Giữ đường khôi phục an toàn không đồng nghĩa nới toàn bộ change freeze.
+**Solution:** No. Exceptions are scoped; unrelated search releases must follow the freeze policy independently. Keeping recovery paths open does not lift the entire change freeze.
 
-### Bài O — Chỉ có screenshot phê duyệt
+### Exercise O — Only a Screenshot of Approval
 
-Sau incident, chỉ còn ảnh chụp “approved”, không thấy người duyệt, scope, timestamp hoặc link record.
+After an incident, only a screenshot saying "approved" exists, without approver identity, scope, timestamp, or record link.
 
-**Câu hỏi:** Bằng chứng gì nên bổ sung?
+**Question:** What evidence should be added?
 
-**Gợi ý:** Decision/change ID, identity/role của approver, quyền, action/scope/conditions, event time và kênh policy chấp nhận. Bổ sung audit job/runtime/outcome, không tự dựng lại chứng cứ giả.
+**Solution:** Decision/change ID, approver identity/role, authority, action/scope/conditions, event time, and policy-valid channel. Supplement with job/runtime/outcome audits without fabricating missing records.
 
-### Bài P — Thao tác trạng thái từng phần
+### Exercise P — Partially Applied Operation
 
-IaC apply đã đổi một số network rule rồi job bị cancel. Action owner báo “hủy xong, không có thay đổi”.
+An IaC apply updated several network rules before the job was canceled. The action owner reports "canceled, no changes made."
 
-**Câu hỏi:** Nhận định đúng không?
+**Question:** Is that assessment accurate?
 
-**Gợi ý:** Không. Cancel job không bảo đảm rollback nguyên tử. Cần audit resource và observed state, người có quyền xử lý trạng thái từng phần, theo dõi client traffic và security.
+**Solution:** No. Canceling a job does not guarantee atomic rollback. Audit resources and observed state, engage authorized owners to handle partial state, and monitor client traffic and security.
 
-### Bài Q — Giao dịch mới khỏe, dữ liệu cũ tồn
+### Exercise Q — New Transactions Healthy, Old Data Pending
 
-Checkout mới đã phục hồi sau emergency config revert nhưng còn 74 giao dịch có trạng thái chưa rõ.
+New checkouts recovered after an emergency config revert, yet 74 transactions remain in an unknown state.
 
-**Câu hỏi:** Có được đóng sự cố?
+**Question:** Can the incident be closed?
 
-**Gợi ý:** Có thể công bố restored cho luồng mới theo chính sách nếu có bằng chứng, đồng thời ghi rõ residual impact, Data Owner, kế hoạch đối soát và thông tin hỗ trợ. Không nói mọi giao dịch đã hoàn tất.
+**Solution:** Restored can be declared for new flows per policy if evidenced, while explicitly documenting residual impact, Data Owner, reconciliation plan, and support details. Never claim all transactions are resolved.
 
-### Bài R — Retrospective approval
+### Exercise R — Retrospective Approval
 
-Một nhân viên thực hiện một thao tác vượt quyền rồi đề nghị manager ký phê duyệt với thời điểm trước đó để “đủ thủ tục”.
+An employee performed an unauthorized operation and asked a manager to sign a backdated approval to "complete the paperwork."
 
-**Câu hỏi:** Cách làm đúng?
+**Question:** What is the proper approach?
 
-**Gợi ý:** Không giả mạo hoặc backdate approval. Ghi sự thật về thao tác, lý do, scope, thời điểm và kết quả; báo cáo theo quy trình xử lý vi phạm/ngoại lệ, đánh giá tác động và cải tiến authority/escalation. Retrospective review không biến hành động vượt quyền thành có phê duyệt trước.
+**Solution:** Never fabricate or backdate approvals. Record the truth about the operation, rationale, scope, timestamp, and outcome; report through the exception/violation process, assess impact, and improve authority/escalation paths. Retrospective review does not turn an unauthorized action into pre-approved.
 
-## 33. Những phản xạ nguy hiểm và cách thay thế
+## 33. Dangerous Reflexes and Better Alternatives
 
-| Phản xạ | Vì sao sai | Cách làm tốt hơn |
+| Reflex | Why It Is Wrong | Better Approach |
 |---|---|---|
-| “Cứ đang SEV1 là tự thay được production.” | SEV không tự cấp authority | Authority map, preapproval hoặc escalation hợp lệ |
-| “Có manager OK là đủ mọi thay đổi.” | Mỗi loại rủi ro cần quyền/scope khác | Duyệt action và điều kiện cụ thể |
-| “Không ai phản hồi nghĩa là đồng ý.” | Im lặng không phải approval | Người dự phòng, kênh khẩn, mitigation trong quyền |
-| “Break-glass là đường tắt mặc định.” | Tạo quyền cao khó kiểm soát | Dùng đúng trigger, TTL, audit và revoke |
-| “Sau sự cố điền ticket giả thời điểm trước.” | Phá integrity của audit | Ghi event time/recorded time trung thực |
-| “Approved nghĩa là safe.” | Approval không thay test/data safety | Safety gate và owner phù hợp |
-| “Ticket Implemented tức dịch vụ restored.” | Runtime/user/data chưa chắc đạt | Bốn lớp evidence và verification |
-| “Khôi phục backup luôn đảo thay đổi an toàn.” | Có thể mất giao dịch sau restore point | RPO, reconciliation, Data/Business Authority |
-| “Một dòng code không cần test.” | Blast radius không phụ thuộc số dòng | Review, test failure modes, canary |
-| “Có thể mở thêm scope vì cùng mục tiêu.” | Rủi ro/authority ban đầu đã thay | Decision bổ sung với evidence |
-| “Dùng một decision cho config, DB và IAM.” | Mỗi bề mặt có risk category khác | Tách các action và scope, tham vấn đúng owner |
-| “Dùng screenshot có chứa token làm chứng cứ.” | Rò bí mật, vi phạm privacy | Secure link, ID, hash/redaction |
-| “Tắt hết automation trong freeze.” | Có thể chặn autoscaling, backup, audit | Hold có phạm vi và exception |
-| “Chạy lại toàn bộ giao dịch timeout.” | Provider có thể đã commit | Idempotency và nguồn trạng thái có thẩm quyền |
-| “Chỉ báo cáo khi thao tác thành công.” | Mất timeline và dữ kiện thất bại | Ghi cả denied, blocked và unsuccessful attempts |
-| “Postmortem phải tìm người có lỗi.” | Che điều kiện hệ thống và thiếu guardrail | Blameless nhưng có trách nhiệm cải tiến |
+| "During SEV1, anyone can change production." | SEV does not automatically grant authority | Authority map, preapproval, or valid escalation |
+| "Any manager's OK covers every change." | Each risk type requires specific authority/scope | Approve exact actions and conditions |
+| "No response means approved." | Silence is not approval | Backups, emergency channels, mitigations within rights |
+| "Break-glass is the default shortcut." | Creates unchecked high privileges | Invoke only on trigger, with TTL, audit, and revoke |
+| "Backdate a ticket after the incident." | Destroys audit integrity | Record event time and recorded time honestly |
+| "Approved means safe." | Approval does not replace testing/data safety | Safety gates and appropriate owners |
+| "Ticket Implemented means service restored." | Runtime/users/data may still be broken | Four layers of evidence and verification |
+| "Restoring backup always reverses safely." | May lose transactions after restore point | RPO, reconciliation, Data/Business Authority |
+| "One line of code needs no test." | Blast radius does not depend on line count | Review, failure-mode tests, canary |
+| "We can expand scope for the same goal." | Initial risk and authority changed | Supplemental decision with evidence |
+| "One decision covers config, DB, and IAM." | Each surface has a different risk category | Separate actions and scopes, consult proper owners |
+| "Use screenshots containing tokens as evidence." | Leaks secrets, violates privacy | Secure links, IDs, hashing/redaction |
+| "Disable all automation during a freeze." | Can block autoscaling, backups, audits | Scoped holds and explicit exceptions |
+| "Replay all timed-out transactions." | Provider may already have committed | Idempotency and authoritative state source |
+| "Only report successful operations." | Loses timeline and failed attempts | Record denied, blocked, and failed tries too |
+| "Postmortem must find someone to blame." | Masks systemic conditions and missing guardrails | Blameless yet accountable for improvements |
 
-## 34. Postmortem không đổ lỗi: cải tiến cả thẩm quyền lẫn bằng chứng
+## 34. Blameless Postmortem: Improving Both Authority and Evidence
 
-Một postmortem chỉ ghi “người trực mất 20 phút xin duyệt” chưa đủ. Cần hỏi **vì sao quyết định mất 20 phút** và có thể cải tiến quy trình mà không bỏ kiểm soát.
+A postmortem that merely writes "on-call took 20 minutes to get approval" is insufficient. Ask **why the decision took 20 minutes** and how to improve the process without dropping controls.
 
-### 34.1. Các câu hỏi điều tra điều kiện hệ thống
+### 34.1. Questions to Investigate Systemic Conditions
 
-- Roster người phê duyệt chính/dự phòng có đúng và trực được ngoài giờ?
-- Quyền phê duyệt có phân loại theo rủi ro thực hay phải hỏi nhiều người cho thao tác thấp rủi ro?
-- Runbook nào đáng lẽ được pre-authorize, và vì sao người trực không biết?
-- Approval packet có thể lấy impact/SLI/artifact/scope tự động không?
-- Người duyệt có đủ dữ kiện về data integrity và side effects không?
-- Có thể phân biệt **approved/executed/effective/restored** trong công cụ?
-- Chứng cứ từ chat/ITSM/CI-CD/GitOps/config service có liên kết bằng ID không?
-- Có lời xác nhận authority và scope rõ trước thao tác không?
-- Khi ITSM không hoạt động, kênh dự phòng đã được kiểm thử chưa?
-- Break-glass có TTL/audit và được thu hồi sau incident không?
-- Có quyết định mở rộng scope mà không được nhận diện là quyết định mới không?
-- Thiếu telemetry hoặc SLI phân đoạn làm người phê duyệt phải đoán mức tác động?
-- Việc bảo vệ dữ liệu pending đã được quy định sẵn hay phải phát minh trong ca đêm?
-- Ai sở hữu những giao dịch/ticket còn tồn sau khi công bố restored?
+- Were primary and backup approver rosters accurate and reachable off-hours?
+- Is approval authority tiered by actual risk, or do low-risk actions require too many approvers?
+- Which runbooks should have been pre-authorized, and why were responders unaware?
+- Can decision packets automatically pull impact/SLIs/artifacts/scope?
+- Did approvers receive enough facts on data integrity and side effects?
+- Can tools clearly distinguish **approved/executed/effective/restored**?
+- Is evidence across chat/ITSM/CI-CD/GitOps/config services linked by ID?
+- Was there explicit confirmation of authority and scope before acting?
+- When ITSM is down, have fallback channels been tested?
+- Did break-glass have TTL/audit and get revoked post-incident?
+- Did scope expand without being recognized as a new decision?
+- Did missing telemetry or segmented SLIs force approvers to guess impact?
+- Was protecting pending data predefined, or invented on the night shift?
+- Who owns remaining transactions/tickets after restored is declared?
 
-### 34.2. Action items có thể xác minh
+### 34.2. Verifiable Action Items
 
-| Điều kiện góp phần | Hành động cải tiến | Owner theo vai trò | Phép thử kết quả |
+| Contributing Condition | Improvement Action | Role Owner | Verification Test |
 |---|---|---|---|
-| Không tìm được emergency approver | Authority matrix + backup on-call + escalation | Incident Process Owner | Tabletop ngoài giờ tìm đúng approver/kênh |
-| Pause rollout cần approval dài | Preauthorize runbook dừng promotion theo guardrail | Release/SRE Owner | Drill pause đúng quyền và có audit |
-| Thông tin request thiếu | Tạo decision packet có trường bắt buộc và tự liên kết SLI | Incident Tooling Owner | Drill approver ra quyết định từ dữ kiện đủ |
-| Chat approval không truy vết | Tích hợp approval identity/record hoặc kênh dự phòng hợp lệ | ITSM/Security | Bài kiểm tra tái dựng ai duyệt scope nào |
-| Không biết config effective | Runtime revision telemetry và drift check | Platform Owner | Drill phát hiện Pod chưa nhận config |
-| Data Owner chỉ có một người | Roster SME và data safety checklist | Data Platform | Bài tập ngoài giờ có người kiểm chứng transaction |
-| Break-glass không thu hồi | TTL, audit alert và cleanup checklist | IAM/Security | Diễn tập quyền tự hết và không còn session |
-| Thay đổi scope không có gate | Trạng thái new decision/approval khi scope tăng | Change Process Owner | Test ngăn mở rộng region thiếu authority |
-| Chỉ nhìn job success | SLI per-cohort, traffic và data integrity gate | Observability/SRE | Drill job success nhưng user lỗi vẫn báo chưa restored |
-| Postmortem thiếu quyết định bị từ chối | Lưu decision timeline gồm blocked/denied | Incident Tooling Owner | Audit truy được cả phương án không làm |
-| Dữ liệu pending không có owner | Reconciliation workflow, idempotency và customer support | Domain/Payment Owner | Test timeout có trạng thái unknown không replay trùng |
-| Nhiều hotfix cùng lúc gây nhiễu | Điều phối change ledger và owner theo action | IC/Technical Lead | Tabletop phát hiện hai team sửa cùng resource |
+| Could not reach emergency approver | Authority matrix + backup on-call + escalation | Incident Process Owner | Off-hours tabletop finds right approver/channel |
+| Pausing rollout required slow approval | Preauthorize guardrail-triggered promotion pauses | Release/SRE Owner | Drill pauses with valid authority and audit |
+| Incomplete request details | Decision packet template with required fields & auto-linked SLIs | Incident Tooling Owner | Drill approver decides from complete facts |
+| Chat approvals untraceable | Integrate approval identity/records or valid backup channel | ITSM/Security | Audit reconstructs who approved which scope |
+| Unknown effective config | Runtime revision telemetry and drift checks | Platform Owner | Drill detects Pods missing config |
+| Single Data Owner bottleneck | SME roster and data safety checklist | Data Platform | Off-hours drill verifies transaction checks |
+| Break-glass left unrevoked | TTLs, audit alerts, and cleanup checklist | IAM/Security | Drill confirms auto-expiry and zero leftover sessions |
+| Scope expansion lacked gate | Require new decision/approval state when scope widens | Change Process Owner | Test blocks region expansion lacking authority |
+| Relying on job success alone | Cohort SLIs, traffic, and data integrity gates | Observability/SRE | Drill blocks restored when job passes but users fail |
+| Postmortem lacked denied choices | Log decision timeline including blocked/denied paths | Incident Tooling Owner | Audit retrieves rejected options too |
+| Pending data lacked owner | Reconciliation workflow, idempotency, customer support | Domain/Payment Owner | Timeout test with unknown status avoids duplicate replay |
+| Concurrent hotfixes clashed | Coordinate change ledger and per-action owners | IC/Technical Lead | Tabletop catches two teams editing same resource |
 
-Một item cần **người sở hữu, ưu tiên, hạn và cách xác minh**, không chỉ một câu “cập nhật quy trình”. Chỉ khi thử nghiệm thấy năng lực ra quyết định và xác minh tốt hơn, rủi ro mới có căn cứ được xem là giảm.
+An item requires an **owner, priority, deadline, and verification method**, not just "update documentation." Only when testing shows stronger decision-making and verification capability is risk demonstrably reduced.
 
-### 34.3. Blameless không phải không ai chịu trách nhiệm
+### 34.3. Blameless Does Not Mean Zero Accountability
 
-Postmortem nên ghi **ai đã làm gì** theo vai trò và thời điểm để hiểu hệ thống vận hành ra sao, nhưng không kết luận “người trực bất cẩn” chỉ vì kết quả không như mong đợi. Cần phân biệt:
-- **Quyết định hợp lý với thông tin khi đó** nhưng kết quả không đạt.
-- **Thiếu guardrail/authority/telemetry** khiến lựa chọn khó.
-- **Thao tác ngoài thẩm quyền có chủ đích** cần được đánh giá minh bạch theo chính sách thích hợp.
+Postmortems should record **who did what** by role and timestamp to understand how the system operated, without concluding "on-call was careless" solely because outcomes disappointed. Distinguish:
+- **Sound decisions given information at the time** that still yielded poor outcomes.
+- **Missing guardrails, authority clarity, or telemetry** that made choices hard.
+- **Deliberate unauthorized operations**, which must be evaluated transparently under appropriate policy.
 
-Tránh hindsight bias: thông tin tìm thấy sau incident không tự động là thông tin người trực phải biết lúc 02:20. Đồng thời, không dùng blameless để xóa audit hay bỏ trách nhiệm cải tiến.
+Avoid hindsight bias: facts discovered after the incident were not automatically knowable at 02:20. Likewise, never use blamelessness to scrub audit logs or skip improvement accountability.
 
-## 35. Checklist ca trực: thay đổi khẩn cấp có đúng quyền và có bằng chứng?
+## 35. On-Call Checklist: Is the Emergency Change Properly Authorized and Evidenced?
 
-Trước, trong và sau một emergency change:
+Before, during, and after an emergency change:
 
-- [ ] **Impact:** Người dùng/hành trình nào đang lỗi; SEV và nguy cơ dữ liệu/bảo mật có bằng chứng?
-- [ ] **Urgency:** Nếu không làm ngay, hậu quả cụ thể là gì; có thể chờ quy trình bình thường không?
-- [ ] **Incident Command:** IC, technical lead, action owner, scribe, data/security SMEs đã rõ?
-- [ ] **Phân loại:** Đây là action đã preauthorized, normal change hay emergency change cần authority?
-- [ ] **Authority:** Người duyệt có đúng quyền với loại thao tác và phạm vi không?
-- [ ] **Backup path:** Nếu approver vắng, có escalation/kênh thay thế đúng policy?
-- [ ] **Break-glass:** Nếu cần, trigger hợp lệ, quyền tối thiểu, TTL, audit và thu hồi đã có?
-- [ ] **Exact scope:** Environment, service, region, cohort, key/artifact/resource, phần không được thay đã rõ?
-- [ ] **Fact/hypothesis:** Có phân biệt tác động xác nhận với cơ chế đang nghi ngờ?
-- [ ] **Safety:** Đã kiểm tra data/schema/event/session, idempotency, security, capacity và stateful work?
-- [ ] **Alternatives:** Có biện pháp ít rủi ro hơn: pause, flag-off, rate limit, degrade, read-only?
-- [ ] **Cost of delay:** Đã nhận diện tác động tiếp diễn nếu chờ mà không dùng nó để bỏ safety gate?
-- [ ] **Approval evidence:** Decision ID, approver identity/role, time, channel, scope và conditions được ghi?
-- [ ] **Read-back:** Action owner nhắc lại đúng thao tác được duyệt và điều kiện dừng?
-- [ ] **Execution plan:** Có baseline, owner, từng bước, thời gian, fallback và phương án partial failure?
-- [ ] **Change coordination:** Có thay đổi CI/CD, GitOps, IaC, batch, manual override đồng thời?
-- [ ] **Audit:** Đã giữ job/revision/commit ID, người thực hiện, thời điểm và trạng thái thực?
-- [ ] **Effective state:** Runtime/config/route/DB thật sự đi tới trạng thái đúng ở phạm vi nào?
-- [ ] **User SLI:** Tổng traffic, sample, client/ingress/synthetic và hành trình nghiệp vụ đã cải thiện?
-- [ ] **Data integrity:** Unknown/pending, duplicate/missing, queue/DLQ và provider state có owner?
-- [ ] **Stability:** Đã quan sát qua TTL, cache, retries, sessions và batch có liên quan?
-- [ ] **Stop conditions:** Có dữ liệu/telemetry/capacity nào khiến phải dừng hoặc mở quyết định mới?
-- [ ] **Scope expansion:** Nếu thay đổi action/risk/region, đã xin duyệt bổ sung theo policy?
-- [ ] **Communication:** Phân biệt approved, executed, effective, mitigated và restored với mức chắc chắn?
-- [ ] **Residual work:** Hậu quả khách hàng, dữ liệu và follow-up có người chịu trách nhiệm, mốc cập nhật?
-- [ ] **Cleanup:** Quyền tạm thời được thu hồi, drift được hòa giải và audit record hoàn chỉnh?
-- [ ] **Learning:** Postmortem không đổ lỗi, runbook, authority map và drills có phép thử cải tiến?
+- [ ] **Impact:** Which users/journeys are failing; are SEV and data/security risks evidenced?
+- [ ] **Urgency:** What concrete harm occurs if we wait; can it wait for normal process?
+- [ ] **Incident Command:** Are IC, technical lead, action owner, scribe, and data/security SMEs clear?
+- [ ] **Classification:** Is this preauthorized, a normal change, or an emergency change needing authority?
+- [ ] **Authority:** Does the approver hold authority for this action type and scope?
+- [ ] **Backup path:** If the approver is absent, is there a policy-valid escalation/fallback channel?
+- [ ] **Break-glass:** If needed, are valid triggers, least privilege, TTL, audit, and revocation ready?
+- [ ] **Exact scope:** Are environment, service, region, cohort, key/artifact/resource, and exclusions clear?
+- [ ] **Fact/hypothesis:** Are confirmed impacts separated from suspected mechanisms?
+- [ ] **Safety:** Have data/schema/event/session, idempotency, security, capacity, and stateful work been checked?
+- [ ] **Alternatives:** Are lower-risk measures available: pause, flag-off, rate limit, degrade, read-only?
+- [ ] **Cost of delay:** Is ongoing delay harm recognized without using it to bypass safety gates?
+- [ ] **Approval evidence:** Are decision ID, approver identity/role, timestamp, channel, scope, and conditions logged?
+- [ ] **Read-back:** Did the action owner repeat back the exact approved operation and stop conditions?
+- [ ] **Execution plan:** Are baseline, owner, steps, timing, fallback, and partial-failure handling ready?
+- [ ] **Change coordination:** Are concurrent CI/CD, GitOps, IaC, batch, or manual overrides checked?
+- [ ] **Audit:** Are job/revision/commit IDs, executor, timestamps, and observed states preserved?
+- [ ] **Effective state:** Did runtime/config/routes/DB actually reach the intended state, and across which scope?
+- [ ] **User SLI:** Did total traffic, sample size, client/ingress/synthetic checks, and business journeys improve?
+- [ ] **Data integrity:** Do unknown/pending, duplicate/missing, queue/DLQ, and provider states have an owner?
+- [ ] **Stability:** Have we observed across relevant TTLs, caches, retries, sessions, and batches?
+- [ ] **Stop conditions:** Does any data/telemetry/capacity signal require halting or reopening the decision?
+- [ ] **Scope expansion:** If action/risk/region changed, was supplemental approval obtained per policy?
+- [ ] **Communication:** Are approved, executed, effective, mitigated, and restored stated with clear certainty?
+- [ ] **Residual work:** Do customer impact, data reconciliation, and follow-ups have owners and update schedules?
+- [ ] **Cleanup:** Have temporary privileges been revoked, drift reconciled, and audit records finalized?
+- [ ] **Learning:** Do blameless postmortems, runbooks, authority maps, and drills have improvement tests?
 
-Năm câu hỏi ngắn trước khi nhấn nút thực thi:
+Five short questions before pressing execute:
 
-> **Tại sao cần thay đổi này ngay, và hậu quả nếu chờ là gì?**  
-> **Ai có quyền phê duyệt đúng hành động/phạm vi này, và quyết định được ghi ở đâu?**  
-> **Cổng dữ liệu, bảo mật, capacity và quyền đã đạt chưa; nếu sai sẽ dừng bằng cách nào?**  
-> **Bằng chứng nào chứng minh thao tác có hiệu lực rồi thật sự cải thiện trải nghiệm người dùng?**  
-> **Những hậu quả còn lại, quyền tạm và bằng chứng nào phải được bàn giao sau khi dịch vụ restored?**
+> **Why is this change needed right now, and what happens if we wait?**  
+> **Who holds authority to approve this exact action and scope, and where is the decision recorded?**  
+> **Have data, security, capacity, and permission gates passed; if something goes wrong, how do we stop?**  
+> **What evidence proves the operation took effect and genuinely improved the user experience?**  
+> **What residual impacts, temporary privileges, and evidence must be handed off after the service is restored?**
 
-**Thực hiện thay đổi khẩn cấp với người phê duyệt và bằng chứng là năng lực kết hợp tốc độ ứng phó với trách nhiệm giải trình.** Incident Command cần rút ngắn đường quyết định nhờ phân quyền được thiết kế trước, nhưng giữ rõ phạm vi, ràng buộc an toàn, dấu vết phê duyệt, bằng chứng thực thi và phép xác minh dịch vụ. Một tổ chức học hỏi từ từng incident sẽ làm cho những hành động cứu dịch vụ thường gặp trở nên **được ủy quyền, được diễn tập, quan sát được và có thể kiểm chứng**, thay vì phụ thuộc vào việc ai đang online hoặc ai dám sửa production trong đêm.
+**Executing emergency changes with approvers and evidence is the capability that pairs response speed with accountability.** Incident Command must shorten decision paths through pre-designed delegation, while preserving clear scope, safety constraints, approval trails, execution evidence, and service verification. An organization that learns from every incident turns common recovery actions into practices that are **authorized, rehearsed, observable, and verifiable**, rather than depending on who happens to be online or who dares to edit production at night.

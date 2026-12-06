@@ -1,101 +1,101 @@
-# Tổ chức tài nguyên dùng chung và tài nguyên riêng của từng môi trường
+# Organizing Shared Resources and Environment-Specific Resources
 
-Một hệ thống thường có nhiều môi trường như development, staging và production. Các môi trường này cần dùng chung một số nền tảng: vùng DNS, mạng trung tâm, kho image, registry, hệ thống ghi log, dịch vụ định danh hoặc các chính sách bảo mật cấp tổ chức. Đồng thời, mỗi môi trường phải có tài nguyên riêng như máy chủ ứng dụng, cơ sở dữ liệu, hàng đợi, cân bằng tải và cấu hình mạng phục vụ workload của môi trường đó.
+A system typically has multiple environments such as development, staging, and production. These environments need to share certain foundational elements: DNS zones, core networks, image registries, logging platforms, identity services, or organization-wide security policies. At the same time, each environment must have its own dedicated resources such as application servers, databases, queues, load balancers, and network configurations serving that environment's workloads.
 
-Nếu gom tất cả vào một root module và một state, một thay đổi nhỏ ở môi trường thử nghiệm có thể làm plan của production trở nên khó review; nhiều nhóm cũng phải tranh cùng một state lock. Nếu sao chép toàn bộ mã cho từng môi trường, cấu hình dễ lệch theo thời gian và việc cập nhật bảo mật trở nên tốn công. Thiết kế tốt cần xác định rõ tài nguyên nào có vòng đời dùng chung, tài nguyên nào thuộc riêng từng môi trường, ai sở hữu chúng và các phần trao đổi dữ liệu với nhau bằng cách nào.
+If everything is bundled into one root module and one state, a minor change in a test environment can make the production plan difficult to review; multiple teams also end up competing for the same state lock. If all code is duplicated for each environment, configurations easily drift over time and security updates become tedious. Good design clearly identifies which resources have a shared lifecycle, which belong exclusively to each environment, who owns them, and how the parts exchange data.
 
-Bài học này trình bày cách tổ chức root module, child module, backend, state, provider và pipeline để tái sử dụng mã mà vẫn giữ được ranh giới vận hành. Mục tiêu là triển khai hạ tầng bằng Terraform có thể mở rộng, review được và hạn chế ảnh hưởng dây chuyền giữa các môi trường.
+This lesson covers how to organize root modules, child modules, backends, states, providers, and pipelines to reuse code while maintaining operational boundaries. The goal is Terraform infrastructure delivery that is scalable, reviewable, and limits cascading impact across environments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân loại tài nguyên dùng chung và tài nguyên riêng của từng môi trường dựa trên quyền sở hữu và vòng đời.
-- Thiết kế cấu trúc thư mục gồm root module cho từng stack và child module tái sử dụng.
-- Chọn ranh giới state phù hợp để giới hạn blast radius, khóa state và quyền truy cập.
-- Trao đổi thông tin giữa các state qua output, remote state hoặc một giao diện dịch vụ được công bố.
-- Quản lý provider, credential, region, biến môi trường và naming convention nhất quán.
-- Phân biệt module với workspace và giải thích giới hạn của workspace khi cô lập production.
-- Tổ chức pipeline theo thứ tự phụ thuộc, tạo plan riêng cho từng môi trường và kiểm chứng thay đổi trước apply.
-- Nhận diện các lỗi phổ biến như quản lý trùng tài nguyên, state dùng chung quá rộng và cấu hình môi trường bị phân nhánh quá mức.
+- Classify shared resources and environment-specific resources based on ownership and lifecycle.
+- Design a directory structure consisting of root modules per stack and reusable child modules.
+- Choose appropriate state boundaries to limit blast radius, state locking contention, and access permissions.
+- Exchange information between states via outputs, remote state, or a published service interface.
+- Manage providers, credentials, regions, environment variables, and naming conventions consistently.
+- Distinguish modules from workspaces and explain the limitations of workspaces for isolating production.
+- Organize pipelines by dependency order, generate separate plans per environment, and verify changes before applying.
+- Recognize common mistakes such as duplicate resource management, overly broad shared states, and excessive environment branching.
 
-## 1. Phân biệt tài nguyên dùng chung và tài nguyên riêng
+## 1. Distinguishing shared resources from environment-specific resources
 
-Không nên quyết định ranh giới chỉ dựa trên việc tài nguyên có thể được nhiều môi trường truy cập hay không. Câu hỏi quan trọng hơn là ai chịu trách nhiệm thay đổi, vòng đời của tài nguyên có độc lập không và nếu tài nguyên bị thay thế thì những hệ thống nào bị ảnh hưởng.
+Boundaries should not be decided solely by whether a resource can be accessed by multiple environments. The more important questions are who is responsible for changes, whether the resource lifecycle is independent, and which systems are affected if the resource is replaced.
 
-### Tài nguyên dùng chung
+### Shared resources
 
-Tài nguyên dùng chung thường có vòng đời dài hơn một lần phát hành ứng dụng và được nhiều môi trường hoặc nhóm sử dụng. Ví dụ:
+Shared resources typically have a longer lifecycle than a single application release and are used by multiple environments or teams. Examples include:
 
-- Mạng trung tâm, transit gateway, hub-and-spoke, kết nối VPN hoặc kết nối tới mạng nội bộ.
-- DNS zone, domain, chứng thư hoặc dịch vụ phân giải tên dùng chung.
-- Artifact registry, image repository và kho module nội bộ.
-- Nền tảng log, metric, tracing, audit và cảnh báo tập trung.
-- Danh tính workload, vai trò nền tảng, chính sách bảo mật cấp tổ chức.
-- Dịch vụ nền tảng dùng chung như secrets manager, key management hoặc dịch vụ định tuyến.
+- Core networks, transit gateways, hub-and-spoke topologies, VPN connections, or links to internal networks.
+- Shared DNS zones, domains, certificates, or name resolution services.
+- Artifact registries, image repositories, and internal module registries.
+- Centralized logging, metrics, tracing, audit, and alerting platforms.
+- Workload identities, foundational roles, and organization-level security policies.
+- Shared platform services such as secrets managers, key management, or routing services.
 
-Tài nguyên dùng chung thường do một nhóm nền tảng hoặc nhóm hạ tầng sở hữu. Nhóm này chịu trách nhiệm về thay đổi, quyền truy cập, backup, giám sát và thông báo khi có ảnh hưởng tới consumer.
+Shared resources are typically owned by a platform or infrastructure team. This team is responsible for changes, access permissions, backups, monitoring, and notifying consumers when changes affect them.
 
-### Tài nguyên riêng của môi trường
+### Environment-specific resources
 
-Tài nguyên riêng thuộc một môi trường và có thể được tạo, thay đổi hoặc hủy theo vòng đời của môi trường đó. Ví dụ:
+Environment-specific resources belong to a single environment and can be created, modified, or destroyed according to that environment's lifecycle. Examples include:
 
-- Máy ảo, cụm container, load balancer và autoscaling group của ứng dụng.
-- Database, cache, queue hoặc bucket chứa dữ liệu của môi trường.
-- Security group, subnet ứng dụng và route riêng khi mô hình mạng yêu cầu.
-- Tài khoản dịch vụ, policy và secret chỉ phục vụ workload của môi trường.
-- Cấu hình số lượng bản sao, kích thước máy, retention và capacity riêng cho dev, staging hoặc production.
+- Virtual machines, container clusters, load balancers, and autoscaling groups for the application.
+- Databases, caches, queues, or buckets containing environment data.
+- Security groups, application subnets, and dedicated routes when the network model requires them.
+- Service accounts, policies, and secrets serving only that environment's workloads.
+- Replica counts, machine sizes, retention settings, and capacity tailored to dev, staging, or production.
 
-Production thường cần mức bảo vệ, quyền phê duyệt và chính sách dữ liệu cao hơn dev. Do đó, dù mã nguồn module giống nhau, credential, backend, biến đầu vào và quy trình triển khai có thể khác nhau.
+Production usually requires stronger protections, approval gates, and data policies than dev. Therefore, even when the module source code is identical, credentials, backends, input variables, and deployment workflows may differ.
 
-### Bảng phân loại ví dụ
+### Example classification table
 
-| Tài nguyên | Phân loại thường gặp | Câu hỏi quyết định |
+| Resource | Common classification | Deciding question |
 |---|---|---|
-| DNS zone cấp tổ chức | Dùng chung | Có nhiều ứng dụng hoặc môi trường cùng quản lý record trong một zone không? |
-| DNS record của một ứng dụng | Riêng môi trường hoặc riêng ứng dụng | Ai chịu trách nhiệm tên miền và vòng đời record? |
-| Mạng hub trung tâm | Dùng chung | Có nhiều VPC/VNet hoặc môi trường kết nối vào hub này không? |
-| Subnet của workload production | Riêng production | Có cần chính sách route, CIDR và quyền thay đổi độc lập không? |
-| Registry image nền tảng | Dùng chung | Có nhiều môi trường kéo image từ cùng registry không? |
-| Database production | Riêng production | Dữ liệu, backup, quyền truy cập và yêu cầu sẵn sàng có độc lập không? |
-| Hệ thống log tập trung | Dùng chung | Có thể tách quyền ghi theo môi trường và quyền đọc theo nhóm không? |
-| Secret kết nối database của staging | Riêng staging | Secret có chỉ phục vụ một môi trường và một workload không? |
+| Organization-level DNS zone | Shared | Do multiple applications or environments manage records in one zone? |
+| Application DNS record | Environment-specific or application-specific | Who owns the domain name and record lifecycle? |
+| Central hub network | Shared | Do multiple VPCs/VNets or environments connect to this hub? |
+| Production workload subnet | Production-specific | Are independent route policies, CIDRs, and change permissions required? |
+| Platform image registry | Shared | Do multiple environments pull images from the same registry? |
+| Production database | Production-specific | Are data, backups, access permissions, and availability requirements independent? |
+| Centralized logging system | Shared | Can write permissions per environment and read permissions per team be separated? |
+| Staging database connection secret | Staging-specific | Does the secret serve only one environment and one workload? |
 
-Một dịch vụ có thể là dùng chung ở lớp nền tảng nhưng có cấu hình hoặc đối tượng riêng ở lớp consumer. Ví dụ, log platform là dùng chung, còn log group hoặc workspace quan sát của từng ứng dụng có thể thuộc riêng từng môi trường. Hãy xác định owner cho từng đối tượng cụ thể thay vì gắn nhãn chung cho cả dịch vụ.
+A service can be shared at the platform layer while having dedicated configurations or objects at the consumer layer. For example, the logging platform is shared, while each application's log group or observability workspace may belong to its specific environment. Assign ownership for each concrete object rather than labeling the entire service broadly.
 
-## 2. Chọn ranh giới quản lý và ranh giới state
+## 2. Choosing management boundaries and state boundaries
 
-Terraform state ghi nhận các resource mà một root module quản lý. Ranh giới state nên phản ánh quyền sở hữu và vòng đời vận hành. Không có một số lượng state cố định cho mọi hệ thống; một state quá lớn làm tăng phạm vi ảnh hưởng, còn quá nhiều state nhỏ tạo ra nhiều hợp đồng phụ thuộc và chi phí vận hành.
+Terraform state records the resources managed by a root module. State boundaries should reflect ownership and operational lifecycles. There is no fixed number of states for every system; an overly large state increases blast radius, while too many tiny states create excessive dependency contracts and operational overhead.
 
-Một cách phân chia thường hiệu quả:
+A commonly effective split:
 
-- Một state cho nền tảng dùng chung có vòng đời độc lập, chẳng hạn mạng trung tâm.
-- Một state cho mỗi môi trường hoặc mỗi workload có quyền thay đổi và lịch phát hành độc lập.
-- Tách thêm state khi có lý do rõ ràng về quyền truy cập, vòng đời, tốc độ thay đổi hoặc blast radius.
+- One state for a shared foundation with an independent lifecycle, such as the core network.
+- One state per environment or per workload that has independent change permissions and release schedules.
+- Further state splits when there are clear reasons regarding access permissions, lifecycle, rate of change, or blast radius.
 
-Ví dụ, nhóm nền tảng sở hữu state shared/network; nhóm ứng dụng sở hữu dev/app, staging/app và prod/app. Nhóm ứng dụng có thể đọc các output được công bố từ state mạng chung, nhưng không được tự tạo lại hoặc xóa mạng hub.
+For example, the platform team owns the `shared/network` state; the application team owns `dev/app`, `staging/app`, and `prod/app`. The application team can read published outputs from the shared network state, but cannot recreate or delete the hub network.
 
-### Vì sao không nên gom tất cả vào một state?
+### Why shouldn't everything be put into one state?
 
-Khi shared network và toàn bộ workload dev, staging, production nằm trong một state:
+When the shared network and all dev, staging, and production workloads reside in a single state:
 
-- Mỗi lần plan có thể chứa nhiều thay đổi không liên quan nhau.
-- Các nhóm cùng tranh state lock dù đang thay đổi các môi trường khác nhau.
-- Một thao tác destroy hoặc thay thế có thể ảnh hưởng nhiều môi trường.
-- Quyền backend khó giới hạn theo môi trường; người chỉ quản lý dev có thể cần quyền đọc/ghi state chứa thông tin production.
-- Lỗi apply một phần làm việc khôi phục phức tạp hơn vì nhiều vòng đời bị trộn lẫn.
+- Every plan may contain many unrelated changes.
+- Teams compete for the same state lock even when modifying different environments.
+- A destroy or replacement operation can affect multiple environments.
+- Backend permissions are hard to scope per environment; someone managing only dev might need read/write access to a state containing production details.
+- Partial apply failures make recovery more complex because multiple lifecycles are mixed together.
 
-Một state lớn vẫn có thể hợp lý nếu tài nguyên cần được thay đổi như một đơn vị nguyên tử và có cùng owner. Nhưng không nên chọn nó chỉ vì muốn có ít file cấu hình hơn.
+A large state can still make sense if resources must change as an atomic unit and share the same owner. However, it should not be chosen merely to have fewer configuration files.
 
-### Vì sao không nên tách state theo từng resource nhỏ?
+### Why shouldn't state be split per individual resource?
 
-Mỗi state độc lập làm mất dependency graph xuyên state. Pipeline phải điều phối thứ tự apply, truyền dữ liệu giữa các state và xử lý khi một phần cập nhật thành công còn phần khác thất bại. Nếu chia một cụm ứng dụng thành hàng chục state mà không có ranh giới ownership rõ ràng, nhóm sẽ phải quản lý nhiều hợp đồng và quy trình release hơn lợi ích nhận được.
+Each independent state breaks the cross-state dependency graph. Pipelines must orchestrate apply order, pass data between states, and handle cases where one update succeeds while another fails. Splitting an application cluster into dozens of states without clear ownership boundaries forces the team to manage more contracts and release workflows than the benefits justify.
 
-Hãy tách theo đơn vị có owner, vòng đời và quy trình thay đổi độc lập, không phải theo từng resource chỉ vì Terraform cho phép.
+Split by units with independent owners, lifecycles, and change processes—not per individual resource simply because Terraform allows it.
 
-## 3. Cấu trúc thư mục cho nhiều môi trường
+## 3. Directory structure for multiple environments
 
-Một cấu trúc phổ biến là đặt child module tái sử dụng trong modules/, còn các root module triển khai thật nằm trong live/. Mỗi thư mục root có cấu hình backend, provider, biến và output riêng.
+A common structure places reusable child modules in `modules/`, while live deployment root modules reside in `live/`. Each root directory has its own backend, provider, variable, and output configurations.
 
 ~~~text
 terraform/
@@ -127,29 +127,29 @@ terraform/
         └── application/
 ~~~
 
-modules/network mô tả cách tạo mạng có thể tái sử dụng. live/shared/network là root module gọi child module đó để tạo mạng dùng chung. live/dev/application, live/staging/application và live/prod/application là các root module độc lập, dùng chung child module ứng dụng nhưng có backend và đầu vào riêng.
+`modules/network` describes how to create a network in a reusable way. `live/shared/network` is the root module that calls that child module to create the shared network. `live/dev/application`, `live/staging/application`, and `live/prod/application` are independent root modules sharing the application child module while maintaining separate backends and inputs.
 
-Mỗi root module là một đơn vị có thể chạy terraform init, plan và apply riêng. Thư mục child module không nên được chạy trực tiếp như một stack triển khai nếu nó được thiết kế chỉ để được gọi từ root module.
+Each root module is a unit where `terraform init`, `plan`, and `apply` can run independently. A child module directory should not be executed directly as a deployment stack if it is designed solely to be called from root modules.
 
-### Root module và child module có trách nhiệm khác nhau
+### Root modules and child modules have different responsibilities
 
-Root module quyết định:
+The root module decides:
 
-- Backend và state key.
-- Provider, region, account/project và danh tính triển khai.
-- Các biến đầu vào cụ thể của môi trường.
-- Những module hoặc resource được kết hợp thành một stack.
-- Output nào được công bố cho consumer khác.
+- Backend and state key.
+- Providers, regions, accounts/projects, and deployment identity.
+- Environment-specific input variables.
+- Which modules or resources are composed into a stack.
+- Which outputs are published for other consumers.
 
-Child module nên tập trung vào một năng lực hạ tầng có interface ổn định. Nó nhận đầu vào qua variables, tạo resource và công bố output cần thiết. Module không nên tự chọn workspace, backend hoặc credential của production.
+A child module should focus on a single infrastructure capability with a stable interface. It accepts inputs via variables, creates resources, and publishes necessary outputs. A module should not pick workspaces, backends, or production credentials itself.
 
-Một module được gọi từ nhiều root module vẫn thuộc state của root module đang gọi nó. Module không tạo ra state riêng và cũng không phải ranh giới bảo mật.
+A module called from multiple root modules still belongs to the state of whichever root module is calling it. A module does not create its own state, nor is it a security boundary.
 
-## 4. Tái sử dụng mã mà vẫn giữ cấu hình môi trường rõ ràng
+## 4. Reusing code while keeping environment configs clear
 
-Tái sử dụng module giúp các môi trường có cùng cấu trúc hạ tầng. Mỗi môi trường truyền giá trị phù hợp với nhu cầu và mức độ bảo vệ của mình.
+Module reuse gives environments a consistent infrastructure structure. Each environment supplies values appropriate to its needs and protection level.
 
-Ví dụ, root module của môi trường dev gọi module ứng dụng:
+For example, the dev environment's root module calls the application module:
 
 ~~~hcl
 module "application" {
@@ -165,9 +165,9 @@ module "application" {
 }
 ~~~
 
-Root module staging có thể dùng cùng source nhưng truyền kích thước lớn hơn, số bản sao khác hoặc policy kiểm thử riêng. Production có thể dùng cấu hình capacity, backup, encryption và availability zone chặt chẽ hơn.
+The staging root module can use the same source while passing larger sizes, different replica counts, or dedicated testing policies. Production can apply stricter capacity, backup, encryption, and availability zone settings.
 
-Các giá trị theo môi trường nên được đặt trong file biến riêng hoặc nguồn cấu hình pipeline:
+Environment-specific values should be placed in separate variable files or pipeline configuration sources:
 
 ~~~hcl
 # dev.tfvars
@@ -185,25 +185,25 @@ min_size      = 3
 max_size      = 12
 ~~~
 
-Đây là ví dụ về dữ liệu cấu hình, không phải nơi lưu credential. Không commit mật khẩu, token, private key hoặc secret production vào tfvars trong repository. Dùng secret manager, workload identity hoặc cơ chế cấp credential của CI.
+These are examples of configuration data, not a place to store credentials. Do not commit passwords, tokens, private keys, or production secrets into `.tfvars` files in a repository. Use a secret manager, workload identity, or CI credential injection mechanisms.
 
-### Dùng kiểu dữ liệu để xác định hợp đồng đầu vào
+### Use data types to define input contracts
 
-Module nên khai báo kiểu dữ liệu và validation để phát hiện cấu hình sai trước khi gọi API:
+Modules should declare data types and validations to catch misconfigurations before making API calls:
 
 ~~~hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment phải là dev, staging hoặc prod."
+    error_message = "environment must be dev, staging, or prod."
   }
 }
 
 variable "capacity" {
-  description = "Số lượng instance tối thiểu và tối đa"
+  description = "Minimum and maximum instance counts"
   type = object({
     min = number
     max = number
@@ -211,24 +211,24 @@ variable "capacity" {
 
   validation {
     condition     = var.capacity.min >= 1 && var.capacity.max >= var.capacity.min
-    error_message = "capacity.max phải lớn hơn hoặc bằng capacity.min và min phải ít nhất là 1."
+    error_message = "capacity.max must be greater than or equal to capacity.min and min must be at least 1."
   }
 }
 ~~~
 
-Một interface có kiểu rõ ràng giúp consumer hiểu module cần gì. Tránh truyền một object không có cấu trúc với hàng chục cờ boolean như is_prod, enable_special_mode, use_new_network nếu các cờ đó không phản ánh một hợp đồng thực sự.
+A strongly typed interface helps consumers understand what the module requires. Avoid passing an unstructured object with dozens of boolean flags such as `is_prod`, `enable_special_mode`, or `use_new_network` if those flags do not reflect a coherent contract.
 
-### Tránh phân nhánh môi trường trong mọi resource
+### Avoid environment branching in every resource
 
-Một module có thể nhận environment để đặt tên, tag hoặc chọn cấu hình phù hợp. Tuy nhiên, nếu hầu hết resource đều có điều kiện phức tạp kiểu so sánh environment rồi chọn nhiều cấu trúc khác nhau, module có thể đã gánh quá nhiều khác biệt về kiến trúc.
+A module may accept `environment` for naming, tagging, or selecting appropriate settings. However, if nearly every resource uses complex conditionals comparing `environment` to pick wildly different topologies, the module is likely carrying too many architectural differences.
 
-Hãy giữ các khác biệt nhỏ trong biến cấu hình. Khi production có kiến trúc, quyền, dữ liệu hoặc vòng đời khác đáng kể, cân nhắc một module chuyên biệt hoặc một root module riêng. Không ép mọi môi trường vào cùng một module khổng lồ chỉ để giảm số thư mục.
+Keep minor differences in configuration variables. When production has significantly different architecture, permissions, data handling, or lifecycle, consider a specialized module or a separate root module. Do not force every environment into a single monolithic module just to reduce directory count.
 
-## 5. Backend và state riêng cho từng stack
+## 5. Dedicated backends and states per stack
 
-Mỗi root module cần một định danh state ổn định, không trùng với root module khác. Với remote backend, key hoặc đường dẫn state phải phản ánh stack và môi trường.
+Each root module needs a stable state identifier that does not collide with any other root module. With a remote backend, the state key or path should reflect the stack and environment.
 
-Ví dụ cấu hình backend S3:
+Example S3 backend configuration:
 
 ~~~hcl
 terraform {
@@ -242,63 +242,63 @@ terraform {
 }
 ~~~
 
-Ở root module production, key có thể là terraform/prod/application.tfstate; staging và dev dùng key khác. Mỗi root module có thể dùng file backend config riêng hoặc partial backend configuration được cấp cho terraform init.
+In the production root module, the key might be `terraform/prod/application.tfstate`; staging and dev use different keys. Each root module can use its own backend config file or partial backend configuration supplied to `terraform init`.
 
-Backend configuration được xử lý trong giai đoạn init và có giới hạn riêng. Không thể tham chiếu input variable, local hoặc data source trong block backend như trong resource thông thường. Không đưa access key hoặc secret vào block backend; sử dụng credential chain, role assumption hoặc cơ chế xác thực được backend hỗ trợ.
+Backend configuration is processed during `init` and has specific constraints. It cannot reference input variables, locals, or data sources the way regular resources do. Do not put access keys or secrets inside the `backend` block; use credential chains, role assumption, or authentication mechanisms supported by the backend.
 
-Ví dụ trên minh họa backend S3 có native lock file. Hãy xác nhận phiên bản Terraform và tính năng backend mà dự án sử dụng; cấu hình khóa có thể khác ở phiên bản cũ hoặc backend khác. Backend phải được bảo vệ bằng encryption, versioning/backup phù hợp, quyền truy cập tối thiểu và cơ chế khóa khi nhiều tiến trình có thể cùng thao tác.
+The example above illustrates an S3 backend with a native lock file. Verify the Terraform version and backend features used by your project; locking configuration may differ in older versions or other backends. The backend must be protected with encryption, appropriate versioning/backups, least-privilege access, and locking when multiple processes may operate concurrently.
 
-### Các nguyên tắc bảo vệ state
+### State protection principles
 
-- Mỗi root module có key riêng, ổn định và được ghi nhận trong quy trình vận hành.
-- Không để hai root module độc lập cùng quản lý một state key.
-- Giới hạn quyền đọc/ghi backend theo nhóm và môi trường.
-- Bật mã hóa và kiểm soát truy cập ở lớp lưu trữ; state có thể chứa dữ liệu nhạy cảm.
-- Bật locking nếu backend hỗ trợ và tránh vô hiệu hóa khóa để chạy song song.
-- Có versioning hoặc backup để phục hồi khi state bị hỏng hoặc thao tác nhầm.
-- Theo dõi ai đã đọc, ghi hoặc thay đổi state khi backend có audit log.
+- Each root module has a unique, stable key documented in operational procedures.
+- Never allow two independent root modules to manage the same state key.
+- Restrict backend read/write permissions by team and environment.
+- Enable encryption and access controls at the storage layer; state can contain sensitive data.
+- Enable locking if the backend supports it and avoid disabling locks to run in parallel.
+- Maintain versioning or backups to recover from corrupted state or accidental operations.
+- Audit who read, wrote, or modified state when the backend provides audit logs.
 
-Tách key không tự động tạo ra bảo mật nếu mọi pipeline vẫn dùng cùng một credential có quyền truy cập toàn bộ bucket. Hãy kết hợp ranh giới state với IAM, role hoặc policy ở backend.
+Separating keys does not automatically create security if every pipeline still uses the same credential with access to the entire bucket. Pair state boundaries with IAM, roles, or policies at the backend level.
 
-## 6. Workspaces, thư mục môi trường và ranh giới cô lập
+## 6. Workspaces, environment directories, and isolation boundaries
 
-Terraform workspace cho phép một cấu hình root module có nhiều state độc lập. Đây là cách hữu ích cho một số môi trường tạm thời hoặc nhiều bản triển khai có cùng cấu trúc và cùng cách cấp quyền.
+Terraform workspaces allow a single root module configuration to maintain multiple independent states. This is useful for ephemeral environments or multiple deployments with identical structure and access models.
 
-Tuy nhiên, workspace không tạo ra ranh giới bảo mật đầy đủ. Các workspace thường dùng chung mã cấu hình, provider configuration và cách triển khai. Nếu người chạy có quyền thao tác workspace production, việc chọn nhầm workspace hoặc biến đầu vào có thể gây thay đổi production.
+However, workspaces do not create a complete security boundary. Workspaces typically share the same configuration code, provider configuration, and deployment mechanism. If an operator has access to the production workspace, selecting the wrong workspace or wrong input variables can cause changes to production.
 
-### Khi nào workspace phù hợp?
+### When are workspaces appropriate?
 
-- Tạo môi trường ngắn hạn cho nhánh hoặc thử nghiệm.
-- Triển khai nhiều bản sao có cấu trúc gần như giống hệt nhau.
-- Quy trình và quyền truy cập giống nhau, chỉ khác state và một số biến đầu vào.
+- Creating short-lived environments for branches or testing.
+- Deploying multiple replicas with nearly identical structure.
+- Using the same workflow and access permissions, differing only in state and a few input variables.
 
-### Khi nào nên dùng root module và backend riêng?
+### When should separate root modules and backends be used?
 
-- Production cần credential hoặc approval khác dev.
-- Môi trường nằm ở account, subscription, project hoặc region khác nhau.
-- Nhóm vận hành khác nhau sở hữu các môi trường.
-- Chính sách dữ liệu, backup, network hoặc compliance khác biệt.
-- Muốn pipeline và quyền backend chỉ cho phép một nhóm triển khai một môi trường cụ thể.
+- Production requires different credentials or approvals from dev.
+- Environments live in different accounts, subscriptions, projects, or regions.
+- Different operations teams own the environments.
+- Data, backup, network, or compliance policies differ.
+- You want pipelines and backend permissions to allow a team to deploy only to a specific environment.
 
-Với các yêu cầu đó, thư mục root riêng và state riêng thường làm ranh giới rõ ràng hơn. Có thể dùng cùng child module để tái sử dụng mã, nhưng giữ backend, provider và quyền của từng môi trường độc lập.
+For those requirements, separate root directories and separate states typically provide clearer boundaries. You can still use the same child modules for code reuse while keeping backends, providers, and permissions independent per environment.
 
-Không nên dùng workspace như cơ chế duy nhất để bảo vệ production. Cũng không nên tạo một workspace cho mỗi resource; workspace là đơn vị state của cả root module.
+Do not rely on workspaces as the sole mechanism protecting production. Nor should you create one workspace per resource; a workspace is the state unit of an entire root module.
 
-## 7. Kết nối tài nguyên dùng chung với môi trường
+## 7. Connecting shared resources to environments
 
-Khi state dùng chung tạo ra tài nguyên mà state môi trường cần tham chiếu, cần một hợp đồng dữ liệu ổn định. Có ba hướng thường gặp:
+When a shared state creates resources that environment states need to reference, a stable data contract is required. There are three common approaches:
 
-1. Công bố output từ state dùng chung và đọc qua terraform_remote_state.
-2. Đăng ký thông tin cần thiết vào một dịch vụ discovery hoặc parameter store có quyền truy cập riêng.
-3. Dùng data source của provider để tìm resource do hệ thống khác quản lý, nếu có tiêu chí nhận diện ổn định.
+1. Publish outputs from the shared state and read them via `terraform_remote_state`.
+2. Register required values in a discovery service or parameter store with separate access controls.
+3. Use provider data sources to look up resources managed by another system, provided stable lookup criteria exist.
 
-### Công bố output rõ ràng
+### Publishing clear outputs
 
-Root module mạng dùng chung có thể công bố một object contract:
+The shared network root module can publish a contract object:
 
 ~~~hcl
 output "network_contract" {
-  description = "Thông tin mạng được công bố cho các môi trường tiêu thụ"
+  description = "Network details published for consuming environments"
   value = {
     network_id         = module.network.network_id
     private_subnet_ids = module.network.private_subnet_ids
@@ -307,7 +307,7 @@ output "network_contract" {
 }
 ~~~
 
-Root module dev đọc output:
+The dev root module reads the output:
 
 ~~~hcl
 data "terraform_remote_state" "shared_network" {
@@ -325,38 +325,38 @@ locals {
 }
 ~~~
 
-Sau đó module ứng dụng có thể nhận local.shared_network.network_id và local.shared_network.private_subnet_ids. Output nên có tên, kiểu và ý nghĩa ổn định; hãy xem nó như API giữa các stack. Khi đổi cấu trúc output, cần phối hợp producer và consumer để tránh làm hỏng pipeline môi trường.
+The application module can then accept `local.shared_network.network_id` and `local.shared_network.private_subnet_ids`. Outputs should have stable names, types, and semantics; treat them as an API between stacks. When changing output structures, coordinate between producer and consumers to avoid breaking environment pipelines.
 
-### Giới hạn bảo mật của remote state
+### Security limitations of remote state
 
-terraform_remote_state chỉ đưa các root outputs ra giao diện cấu hình, nhưng để đọc chúng, consumer vẫn cần truy cập snapshot state ở backend. State có thể chứa nhiều dữ liệu nhạy cảm ngoài các output được công bố. Do đó, quyền đọc backend phải được xem là quyền nhạy cảm.
+`terraform_remote_state` only exposes root outputs to the configuration interface, but to read them, the consumer still needs access to the state snapshot in the backend. State can contain sensitive data beyond the published outputs. Therefore, backend read access must be treated as sensitive permission.
 
-Nếu consumer chỉ cần một vài ID hoặc giá trị cấu hình và không nên có quyền đọc state, hãy công bố chúng qua một dịch vụ chuyên dụng như parameter store, service discovery hoặc API nội bộ có quyền đọc giới hạn. Không dùng output sensitive như một ranh giới bảo mật giữa các state.
+If consumers only need a few IDs or configuration values and should not have read access to the state, publish those values through a dedicated service such as a parameter store, service discovery, or an internal API with restricted read access. Do not treat `sensitive` outputs as a security boundary between states.
 
-### Data source và ownership
+### Data sources and ownership
 
-Nếu một tài nguyên được quản lý bởi hệ thống khác, có thể dùng data source của provider để tìm nó theo ID hoặc thuộc tính được kiểm soát. Điều này giúp consumer đọc trạng thái qua API mà không cần state của producer. Tuy nhiên, việc tìm bằng tên hoặc tag phải đủ duy nhất và có quy tắc đặt tên rõ ràng.
+If a resource is managed by another system, a provider data source can look it up by ID or controlled attributes. This lets consumers read status via API without accessing the producer's state. However, lookups by name or tag must be sufficiently unique and follow clear naming rules.
 
-Không khai báo cùng một đối tượng bằng resource trong hai state. Data source chỉ đọc; resource thể hiện quyền sở hữu và thay đổi. Nếu hai state cùng nghĩ mình sở hữu một VPC, bucket hoặc security policy, một lần apply/destroy có thể làm hỏng hạ tầng mà state còn lại đang sử dụng.
+Do not declare the same object as a `resource` in two states. A data source is read-only; a `resource` asserts ownership and mutation rights. If two states both believe they own a VPC, bucket, or security policy, an apply or destroy can break infrastructure that the other state relies on.
 
-### Dependency xuyên state
+### Cross-state dependencies
 
-Terraform dependency graph chỉ quản lý phụ thuộc bên trong một lần chạy root module. Việc đọc remote state không tạo ra một dependency graph chung giữa producer và consumer.
+Terraform's dependency graph only manages dependencies within a single root module run. Reading remote state does not create a shared dependency graph between producer and consumer.
 
-Pipeline hoặc hệ thống orchestration cần bảo đảm:
+The pipeline or orchestration system must ensure:
 
-- Shared foundation được triển khai và kiểm chứng trước khi consumer cần nó.
-- Thay đổi output contract được review trước khi triển khai consumer.
-- Consumer được nâng cấp hoặc chuyển đổi trước khi producer xóa output cũ.
-- Môi trường phụ thuộc được dừng hoặc chuyển hướng trước khi hủy tài nguyên dùng chung.
+- The shared foundation is deployed and verified before consumers rely on it.
+- Output contract changes are reviewed before deploying consumers.
+- Consumers are upgraded or migrated before the producer removes legacy outputs.
+- Dependent environments are stopped or redirected before destroying shared resources.
 
-Không thể trông chờ depends_on trong một root module tự điều phối một root module khác. Hãy thể hiện thứ tự trong pipeline hoặc quy trình release.
+You cannot rely on `depends_on` in one root module to orchestrate another root module. Express ordering in the pipeline or release process.
 
-## 8. Quản lý provider và danh tính triển khai
+## 8. Managing providers and deployment identities
 
-Provider xác định cách Terraform kết nối tới API và account/region nơi tài nguyên được tạo. Cùng một module có thể được gọi ở nhiều môi trường, nhưng danh tính triển khai và provider configuration phải trỏ tới đúng phạm vi.
+Providers determine how Terraform connects to APIs and which account/region receives the resources. The same module can be called across multiple environments, but the deployment identity and provider configuration must target the right scope.
 
-Ví dụ một root module dùng AWS provider:
+Example of a root module using the AWS provider:
 
 ~~~hcl
 terraform {
@@ -373,11 +373,11 @@ provider "aws" {
 }
 ~~~
 
-Version constraint cần phù hợp với provider đã được dự án kiểm thử; ví dụ ~> 5.0 cho phép các phiên bản tương thích trong nhánh 5.x theo quy tắc constraint của Terraform. Lock file ghi lại phiên bản cụ thể đã được chọn. Không thay đổi constraint hoặc lock file ngoài một thay đổi có review.
+Version constraints should match providers tested by the project; for instance, `~> 5.0` allows compatible versions within the 5.x line according to Terraform's constraint rules. The lock file records the exact selected versions. Do not alter constraints or lock files outside of a reviewed change.
 
-### Dùng provider alias khi một root module cần nhiều phạm vi
+### Using provider aliases when one root module spans multiple scopes
 
-Một số stack cần tạo resource ở account hoặc region khác nhau. Có thể dùng provider alias và truyền provider cụ thể vào module:
+Some stacks need to create resources across different accounts or regions. You can use provider aliases and pass specific providers into modules:
 
 ~~~hcl
 provider "aws" {
@@ -404,22 +404,22 @@ module "shared_dns_record" {
 }
 ~~~
 
-Đây là ví dụ minh họa; child module phải khai báo provider requirement phù hợp và không tự cấu hình credential. Hãy đặt tên alias theo mục đích hoặc account rõ ràng, tránh các alias mơ hồ như aws2 hoặc other.
+This is an illustrative example; child modules must declare appropriate provider requirements and avoid configuring credentials internally. Name aliases clearly by purpose or account, avoiding vague names like `aws2` or `other`.
 
-Nếu production và dev cần danh tính khác nhau, cách an toàn thường là chạy từng root module trong job riêng với credential riêng. Đừng chỉ dựa vào một biến environment để chuyển account nếu runner vẫn giữ quyền rộng ở tất cả account.
+If production and dev require distinct identities, the safer pattern is usually running each root module in a separate job with separate credentials. Do not rely solely on an `environment` variable to switch accounts if the runner retains broad permissions across all accounts.
 
-### Credential và quyền tối thiểu
+### Credentials and least privilege
 
-- Ưu tiên workload identity, OIDC hoặc assume role với thời hạn ngắn.
-- Cấp quyền backend và quyền provider riêng biệt; đọc state và tạo resource là hai loại quyền khác nhau.
-- Không lưu access key hoặc mật khẩu trong HCL, tfvars, backend config hoặc repository.
-- Dùng role chỉ cho môi trường đang triển khai và giới hạn theo resource/scope.
-- Ghi nhận account, subscription, project và region trong log triển khai mà không ghi credential.
-- Có approval riêng cho production và kiểm tra lại identity trước apply.
+- Prefer workload identity, OIDC, or short-lived role assumption.
+- Grant backend permissions and provider permissions separately; reading state and creating resources are distinct permissions.
+- Never store access keys or passwords in HCL, tfvars, backend configs, or repositories.
+- Use roles scoped strictly to the target environment and restricted by resource/scope.
+- Log account, subscription, project, and region details during deployment without logging credentials.
+- Require separate approvals for production and re-verify identity before applying.
 
-## 9. Đặt tên, tag và khác biệt cấu hình giữa các môi trường
+## 9. Naming, tagging, and configuration differences across environments
 
-Tên resource nên giúp người vận hành nhận diện môi trường và owner. Một quy tắc đơn giản có thể kết hợp tổ chức, ứng dụng, môi trường và thành phần:
+Resource names should help operators identify the environment and owner. A simple convention can combine organization, application, environment, and component:
 
 ~~~hcl
 locals {
@@ -434,13 +434,13 @@ locals {
 }
 ~~~
 
-Sử dụng cùng quy tắc ở các module để tìm kiếm và phân loại resource. Không đặt tên chỉ dựa trên số thứ tự hoặc tên người triển khai; những thông tin đó không giúp xác định ownership lâu dài.
+Apply the same convention across modules to aid searching and categorization. Do not name resources based solely on sequence numbers or the deployer's name; those do not help determine long-term ownership.
 
-Các tag có thể hỗ trợ cost allocation, inventory, policy và truy vết thay đổi. Nhưng tag không tự tạo ranh giới bảo mật. Quyền truy cập phải được thực thi bằng IAM, network policy và backend permission.
+Tags support cost allocation, inventory, policy, and change tracing. However, tags do not create security boundaries on their own. Access controls must be enforced via IAM, network policies, and backend permissions.
 
-### Dùng for_each với khóa ổn định
+### Using `for_each` with stable keys
 
-Khi tạo nhiều tài nguyên tương tự, dùng for_each với key có ý nghĩa thường dễ quản lý hơn count dựa trên vị trí:
+When creating multiple similar resources, using `for_each` with meaningful keys is usually easier to manage than position-based `count`:
 
 ~~~hcl
 variable "environments" {
@@ -460,23 +460,23 @@ resource "aws_vpc" "environment" {
 }
 ~~~
 
-Khi danh sách thay đổi thứ tự, key ổn định giúp địa chỉ resource không bị đổi chỉ vì vị trí phần tử. Tuy nhiên, ví dụ này tạo nhiều VPC trong cùng một state; nếu mỗi môi trường cần quyền, vòng đời hoặc backend độc lập, hãy triển khai các root module riêng thay vì đưa tất cả vào một map trong một state.
+When list ordering changes, stable keys prevent resource addresses from shifting merely because element positions changed. Note that this example creates multiple VPCs in a single state; if each environment needs independent permissions, lifecycles, or backends, deploy separate root modules instead of placing all environments into one map in one state.
 
-## 10. Kiểm soát thay đổi và pipeline cho từng môi trường
+## 10. Change control and pipelines per environment
 
-Một pipeline nhiều môi trường cần giữ cùng chất lượng kiểm tra nhưng áp dụng quyền và approval khác nhau. Không nên để một job dùng credential production thực hiện cả plan dev lẫn plan production nếu không có lý do rõ ràng.
+A multi-environment pipeline must maintain consistent check quality while applying different permissions and approvals. Do not let a single job holding production credentials perform both dev plans and production plans without a clear justification.
 
-Một trình tự thường dùng:
+A typical sequence:
 
-1. Kiểm tra format, validate và module interface.
-2. Khởi tạo root module với backend đúng môi trường.
-3. Chạy plan với biến và credential của môi trường đó.
-4. Lưu plan trong nơi được bảo vệ và review các hành động create/update/replace/destroy.
-5. Yêu cầu approval bổ sung cho production.
-6. Apply đúng plan đã được review, với cùng cấu hình và bối cảnh.
-7. Kiểm chứng tài nguyên và dịch vụ; lưu lại kết quả.
+1. Check formatting, validate, and verify module interfaces.
+2. Initialize the root module with the correct environment backend.
+3. Run `plan` with that environment's variables and credentials.
+4. Store the plan in a protected location and review create/update/replace/destroy actions.
+5. Require additional approval for production.
+6. Apply the exact reviewed plan with the same configuration and context.
+7. Verify resources and services; record the results.
 
-Các lệnh minh họa khi chạy từ thư mục repository:
+Illustrative commands run from the repository root:
 
 ~~~bash
 terraform -chdir=live/dev/application init
@@ -484,55 +484,55 @@ terraform -chdir=live/dev/application plan -var-file=dev.tfvars -out=dev.tfplan
 terraform -chdir=live/dev/application show dev.tfplan
 ~~~
 
-Với production, chạy trong job và danh tính production, dùng file biến hoặc nguồn biến production, lưu plan ở vùng bảo vệ và yêu cầu approval theo chính sách. Không copy plan dev sang production; plan gắn với root module, backend, state và đầu vào cụ thể.
+For production, run inside a production job and identity, use production variable files or variable sources, store the plan in a protected area, and require approval per policy. Do not copy a dev plan to production; a plan is tied to a specific root module, backend, state, and set of inputs.
 
-### Trình tự giữa shared và environment
+### Sequencing between shared and environment stages
 
-Một pipeline có thể tổ chức các stage:
+A pipeline can organize stages as:
 
-- shared-foundation: triển khai mạng trung tâm, DNS hoặc dịch vụ nền tảng.
-- environment-foundation: tạo các thành phần riêng môi trường cần thiết.
-- application: triển khai workload.
-- verification: kiểm tra kết nối, health và log.
+- `shared-foundation`: deploys core networking, DNS, or platform services.
+- `environment-foundation`: creates necessary environment-specific foundations.
+- `application`: deploys the workload.
+- `verification`: checks connectivity, health, and logs.
 
-Không nhất thiết mọi lần phát hành ứng dụng đều phải apply shared foundation. Chỉ chạy stage shared khi có thay đổi liên quan hoặc theo lịch quản trị của nhóm nền tảng. Điều này giảm rủi ro thay đổi không cần thiết vào tài nguyên có nhiều consumer.
+Not every application release needs to apply the shared foundation. Run the shared stage only when relevant changes occur or on the platform team's governance schedule. This reduces the risk of unnecessary changes to resources with many consumers.
 
-### Tránh hai pipeline cùng apply một state
+### Preventing two pipelines from applying to the same state simultaneously
 
-State locking ngăn nhiều thao tác ghi state đồng thời khi backend hỗ trợ, nhưng pipeline vẫn nên có concurrency control để tránh queue dài và các apply cạnh tranh. Không tắt locking để tăng tốc. Nếu một job đang chạy, job khác cần chờ hoặc bị hủy theo chính sách; không force-unlock chỉ vì job chờ.
+State locking prevents concurrent state writes when supported by the backend, but pipelines should still enforce concurrency controls to avoid long queues and competing applies. Do not disable locking to speed up runs. If one job is running, others should wait or be canceled per policy; do not force-unlock simply because a job is waiting.
 
-Các môi trường có state riêng có thể triển khai song song nếu chúng không chia sẻ tài nguyên đang thay đổi và backend/provider cho phép. Nếu cùng phụ thuộc một shared resource đang được sửa, pipeline phải điều phối để consumer không dùng một contract ở trạng thái chuyển tiếp.
+Environments with separate states can deploy in parallel if they do not share changing resources and the backend/provider allows it. If multiple environments depend on a shared resource currently being modified, the pipeline must coordinate so consumers do not read a contract in an intermediate state.
 
-## 11. Quản lý thay đổi đối với tài nguyên dùng chung
+## 11. Managing changes to shared resources
 
-Tài nguyên dùng chung có thể ảnh hưởng nhiều môi trường. Thay đổi CIDR mạng trung tâm, DNS, role nền tảng hoặc endpoint logging có thể làm nhiều consumer gián đoạn dù plan chỉ thuộc một state.
+Shared resources can affect multiple environments. Changing a core network CIDR, DNS, foundational role, or logging endpoint can disrupt many consumers even though the plan belongs to only one state.
 
-Trước khi sửa shared resource:
+Before modifying a shared resource:
 
-- Xác định toàn bộ consumer và owner.
-- Kiểm tra khả năng tương thích ngược của output contract.
-- Xác định có cần thay thế resource hay chỉ cập nhật thuộc tính.
-- Đánh giá downtime, route, DNS TTL, policy và khả năng rollback.
-- Thông báo thời điểm thay đổi và cách kiểm tra cho các nhóm consumer.
-- Tạo plan riêng cho shared state và review kỹ mọi replace/destroy.
-- Triển khai theo giai đoạn nếu nền tảng cho phép, sau đó kiểm tra từng consumer.
+- Identify all consumers and owners.
+- Check backward compatibility of output contracts.
+- Determine whether the resource requires replacement or only an in-place attribute update.
+- Assess downtime, routes, DNS TTLs, policies, and rollback feasibility.
+- Notify consumer teams of the change window and verification steps.
+- Generate a dedicated plan for the shared state and carefully review any replace/destroy actions.
+- Roll out in phases if the platform permits, then verify each consumer.
 
-### Thay đổi output contract an toàn
+### Safely changing output contracts
 
-Giả sử output private_subnet_ids được đổi thành một object có tên khác. Consumer hiện tại có thể đang tham chiếu trực tiếp output cũ. Nếu xóa output cũ trước khi cập nhật consumer, plan của consumer sẽ lỗi.
+Suppose the output `private_subnet_ids` is changed to an object with a different name. Existing consumers may reference the old output directly. Removing the old output before updating consumers will break consumer plans.
 
-Một cách chuyển đổi an toàn:
+A safe transition path:
 
-1. Producer công bố output mới đồng thời giữ output cũ.
-2. Consumer được cập nhật để dùng output mới và được triển khai.
-3. Xác nhận không còn consumer nào dùng output cũ.
-4. Producer xóa output cũ trong một thay đổi riêng.
+1. Producer publishes the new output while retaining the old output.
+2. Consumers are updated to use the new output and deployed.
+3. Confirm no consumers still rely on the old output.
+4. Producer removes the old output in a separate change.
 
-Đây là cách thay đổi interface theo hướng tương thích ngược. Không thể dùng dependency graph nội bộ của Terraform để tự phát hiện tất cả consumer ở state khác; cần inventory hoặc hợp đồng quản lý ngoài.
+This is a backward-compatible interface change. You cannot rely on Terraform's internal dependency graph to automatically discover all consumers in other states; an external inventory or contract registry is required.
 
-### Bảo vệ shared resource khỏi thao tác nhầm
+### Protecting shared resources from accidental deletion
 
-Có thể cân nhắc lifecycle prevent_destroy cho resource có mức độ quan trọng cao:
+Consider `lifecycle.prevent_destroy` for critical resources:
 
 ~~~hcl
 resource "aws_vpc" "shared" {
@@ -544,144 +544,144 @@ resource "aws_vpc" "shared" {
 }
 ~~~
 
-Đây là một guardrail trong cấu hình. Nó không thay thế backup, quyền backend, review plan hoặc quy trình phục hồi. Nếu resource bị xóa khỏi cấu hình hoàn toàn, guardrail có thể không còn bảo vệ theo cách người vận hành kỳ vọng; hãy kiểm tra plan và chính sách bảo vệ ở lớp nền tảng.
+This is a configuration guardrail. It does not replace backups, backend permissions, plan reviews, or recovery procedures. If a resource is removed entirely from configuration, this guardrail may no longer protect it in the way operators expect; always inspect plans and enforce protection policies at the platform layer.
 
-## 12. Chuyển đổi cấu trúc hoặc tách state an toàn
+## 12. Safely refactoring structures or splitting state
 
-Khi một dự án phát triển từ một state chung thành shared state và state riêng theo môi trường, cần xem đây là một thay đổi ownership. Không chỉ tạo thư mục mới rồi apply; làm như vậy có thể khiến hai state cùng cố quản lý một đối tượng.
+When a project evolves from a single shared state into a shared state plus per-environment states, treat it as an ownership migration. Do not merely create a new directory and run `apply`; doing so can cause two states to attempt to manage the same object.
 
-Một quy trình chuyển đổi nên gồm:
+A migration procedure should include:
 
-1. Lập danh sách resource hiện tại, địa chỉ Terraform và owner dự kiến.
-2. Xác định resource nào sẽ ở shared state, resource nào thuộc từng environment state.
-3. Chọn thời điểm freeze apply và thông báo cho các nhóm liên quan.
-4. Tạo backup state và xác minh khả năng đọc/khôi phục.
-5. Chuẩn bị cấu hình mới, backend key và quyền truy cập trước khi chuyển ownership.
-6. Thực hiện state move/import theo quy trình được kiểm thử cho backend và phiên bản Terraform đang dùng.
-7. Kiểm tra state mới có đúng ID resource và state cũ không còn claim resource đã chuyển.
-8. Tạo plan cho cả producer và consumer; xác nhận không có thao tác tạo trùng, replace hoặc destroy ngoài dự kiến.
-9. Mở lại pipeline theo thứ tự phụ thuộc và theo dõi sau chuyển đổi.
+1. Listing current resources, Terraform addresses, and intended owners.
+2. Determining which resources belong in the shared state and which belong in each environment state.
+3. Scheduling an apply freeze and notifying relevant teams.
+4. Taking a state backup and verifying readability/restorability.
+5. Preparing the new configurations, backend keys, and access permissions prior to transferring ownership.
+6. Performing state moves or imports following procedures tested for the backend and Terraform version in use.
+7. Verifying the new state holds the exact resource IDs and the old state no longer claims the moved resources.
+8. Running plans for both producer and consumers; confirming no duplicate creations, replacements, or unexpected destroys.
+9. Re-enabling pipelines in dependency order and monitoring post-migration.
 
-moved block hữu ích khi đổi địa chỉ resource trong cùng một state, chẳng hạn chuyển resource vào module hoặc đổi tên địa chỉ. Nó không tự giải quyết toàn bộ việc chuyển resource giữa hai backend/state độc lập. Việc tách state cần một quy trình chuyển ownership phù hợp, backup và kiểm tra hai phía.
+`moved` blocks are useful when refactoring resource addresses within the same state, such as moving a resource into a module or renaming an address. They do not automatically solve moving resources between two independent backends/states. Splitting state requires a proper ownership transfer procedure, backups, and verification on both sides.
 
-Không xóa state cũ trước khi xác minh state mới đã quản lý đúng resource. Cũng không để hai state cùng ghi nhận một resource như thể cả hai đều có quyền thay đổi nó.
+Do not delete the old state before verifying the new state manages the resources correctly. Nor should two states both record a resource as if both hold mutation rights over it.
 
-## 13. Các lỗi thường gặp khi tổ chức nhiều môi trường
+## 13. Common pitfalls when organizing multiple environments
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Remediation |
 |---|---|---|
-| Apply dev lại đề xuất thay đổi production | Nhiều môi trường dùng chung state hoặc workspace bị chọn nhầm | Xác minh workspace/backend và tách root/state theo ranh giới vận hành |
-| Hai pipeline cùng thay đổi một VPC | Resource dùng chung bị khai báo trong nhiều state | Chọn một state làm owner; các consumer dùng output hoặc data source |
-| Module hoạt động ở dev nhưng lỗi ở prod | Khác provider, region, credential hoặc biến đầu vào | So sánh identity, version, tfvars và provider config; pin dependency |
-| Consumer không đọc được shared output | Sai backend key, thiếu quyền hoặc output contract đổi | Kiểm tra backend, policy và version contract; cập nhật consumer có thứ tự |
-| Xóa shared resource làm nhiều môi trường lỗi | Không kiểm kê consumer hoặc destroy sai thứ tự | Xác định consumer, di chuyển workload và chỉ xóa khi không còn phụ thuộc |
-| State lock bị tranh chấp thường xuyên | Nhiều nhóm cùng dùng state quá rộng hoặc pipeline chạy đồng thời | Tách state theo owner/lifecycle và đặt concurrency control |
-| Production dùng nhầm credential dev | Pipeline không cô lập danh tính hoặc provider alias sai | Cấp credential theo job/môi trường và kiểm tra account trước plan/apply |
-| Mã dev và prod lệch dần | Sao chép cấu hình và sửa thủ công từng môi trường | Tái sử dụng child module, giữ khác biệt trong biến và review thay đổi chung |
-| Backend key bị trùng | Copy root module nhưng không đổi backend config | Kiểm tra key duy nhất cho từng root/state trước init |
-| Remote state bị dùng như secret store | Consumer có quyền đọc state để lấy một giá trị nhỏ | Công bố dữ liệu cần thiết qua parameter store hoặc API có quyền đọc hẹp |
-| Module có quá nhiều cờ môi trường | Một module đang gánh kiến trúc khác nhau đáng kể | Chia interface hoặc module theo năng lực và vòng đời thực tế |
+| Dev apply proposes changing production | Multiple environments share a state or wrong workspace selected | Verify workspace/backend and split roots/states by operational boundary |
+| Two pipelines modify the same VPC | Shared resource declared in multiple states | Pick one state as owner; consumers use outputs or data sources |
+| Module works in dev but fails in prod | Different provider, region, credentials, or input variables | Compare identities, versions, tfvars, and provider configs; pin dependencies |
+| Consumer fails to read shared output | Wrong backend key, missing permissions, or changed output contract | Check backend, policies, and contract version; update consumers in order |
+| Deleting a shared resource breaks multiple environments | Consumers not inventoried or destroyed in wrong order | Identify consumers, migrate workloads, and delete only when no dependencies remain |
+| Frequent state lock contention | Multiple teams share an overly broad state or pipelines run concurrently | Split state by owner/lifecycle and configure concurrency controls |
+| Production accidentally uses dev credentials | Pipeline lacks identity isolation or uses wrong provider alias | Scope credentials per job/environment and check account before plan/apply |
+| Dev and prod code diverge over time | Copying configs and editing environments manually | Reuse child modules, keep differences in variables, and review shared changes |
+| Duplicate backend keys | Copying root modules without changing backend config | Verify unique keys per root/state prior to `init` |
+| Remote state used as a secret store | Consumers granted state read access just to fetch a small value | Publish needed data via parameter store or narrowly scoped API |
+| Module overloaded with environment flags | One module carries substantially different architectures | Split interfaces or modules by actual capability and lifecycle |
 
-## 14. Checklist review thiết kế
+## 14. Design review checklist
 
-Trước khi đưa một cấu trúc nhiều môi trường vào vận hành, hãy kiểm tra:
+Before putting a multi-environment structure into operation, verify:
 
-- [ ] Mỗi tài nguyên có một owner chịu trách nhiệm rõ ràng.
-- [ ] Shared resource được quản lý trong một state có vòng đời phù hợp.
-- [ ] Mỗi môi trường có state key riêng và backend permission phù hợp.
-- [ ] Không có hai state cùng quản lý một đối tượng.
-- [ ] Child module có interface rõ, kiểu dữ liệu và validation phù hợp.
-- [ ] Khác biệt giữa môi trường được truyền qua biến có kiểm soát.
-- [ ] Production dùng credential, approval và pipeline riêng khi cần.
-- [ ] Provider version được khóa và có quy trình nâng cấp.
-- [ ] Remote state/output contract không bị dùng như ranh giới bảo mật.
-- [ ] Pipeline có thứ tự cho shared foundation và consumer.
-- [ ] Thay đổi shared resource có inventory consumer và kế hoạch rollback.
-- [ ] State có backup/versioning, encryption, locking và audit phù hợp.
-- [ ] Plan được tạo trong đúng root, workspace, backend và biến đầu vào.
-- [ ] Destroy được review theo thứ tự phụ thuộc và tác động dữ liệu.
+- [ ] Every resource has a clearly accountable owner.
+- [ ] Shared resources are managed in a state with an appropriate lifecycle.
+- [ ] Every environment has its own state key and appropriate backend permissions.
+- [ ] No two states manage the same object.
+- [ ] Child modules have clear interfaces, data types, and validations.
+- [ ] Differences across environments are passed via controlled variables.
+- [ ] Production uses separate credentials, approvals, and pipelines when needed.
+- [ ] Provider versions are locked and follow an upgrade process.
+- [ ] Remote state/output contracts are not used as a security boundary.
+- [ ] Pipelines enforce ordering between shared foundation and consumers.
+- [ ] Shared resource changes have a consumer inventory and rollback plan.
+- [ ] States have appropriate backups/versioning, encryption, locking, and auditing.
+- [ ] Plans are generated in the exact target root, workspace, backend, and input variables.
+- [ ] Destroys are reviewed for dependency order and data impact.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercises
 
-### Bài tập 1: Phân loại tài nguyên
+### Exercise 1: Classify resources
 
-Một công ty có ba môi trường dev, staging và production. Công ty sử dụng DNS zone chung, mạng hub chung, registry image chung, ba database độc lập và ba nhóm máy ứng dụng.
+A company has three environments: dev, staging, and production. The company uses a shared DNS zone, a shared hub network, a shared image registry, three independent databases, and three application server groups.
 
-Hãy phân loại tài nguyên, đề xuất owner và state cho từng nhóm. Giải thích vì sao database production không nên nằm trong cùng state với database dev nếu hai môi trường có quyền, backup và lịch phát hành khác nhau.
+Classify the resources, propose owners, and assign states for each group. Explain why the production database should not share a state with the dev database if the two environments have different permissions, backups, and release schedules.
 
-Gợi ý: DNS, hub network và registry có thể thuộc shared foundation state nếu có cùng owner và vòng đời. Database và máy ứng dụng nên nằm trong state riêng từng môi trường hoặc từng workload độc lập. Consumer đọc thông tin shared qua một contract được công bố.
+Hint: DNS, hub network, and registry can belong to a shared foundation state if they share the same owner and lifecycle. Databases and application servers should reside in separate states per environment or per independent workload. Consumers read shared details via a published contract.
 
-### Bài tập 2: Thiết kế cấu trúc thư mục
+### Exercise 2: Design a directory structure
 
-Hãy đề xuất cây thư mục Terraform cho:
+Propose a Terraform directory tree for:
 
-- Một mạng trung tâm do nhóm nền tảng quản lý.
-- Một ứng dụng được triển khai ở dev, staging và production.
-- Một module database dùng chung mã nhưng có backup policy khác nhau.
+- A core network managed by the platform team.
+- An application deployed across dev, staging, and production.
+- A database module sharing code across environments with different backup policies.
 
-Nêu backend key, provider identity và file biến của từng root module. Giải thích thư mục nào là root module và thư mục nào là child module.
+Specify the backend key, provider identity, and variable files for each root module. Explain which directories are root modules and which are child modules.
 
-### Bài tập 3: Đọc plan của shared state
+### Exercise 3: Read a shared state plan
 
-Một thay đổi shared network đề xuất thay thế VPC hiện tại. Có bốn môi trường đang dùng các subnet của VPC này.
+A shared network change proposes replacing the existing VPC. Four environments currently use subnets of this VPC.
 
-Hãy lập danh sách bằng chứng và câu hỏi cần trả lời trước khi review plan: consumer nào bị ảnh hưởng, subnet/route có thể giữ lại không, có migration hay downtime không, output contract có đổi không, và pipeline cần chạy theo thứ tự nào.
+List the evidence and questions that must be answered before approving the plan: which consumers are affected, whether subnets/routes can be preserved, whether migration or downtime is required, whether output contracts change, and in what order pipelines must run.
 
-Không phê duyệt chỉ dựa trên việc plan không có lỗi. Cần đánh giá tác động vận hành và khả năng chuyển consumer sang tài nguyên mới.
+Do not approve solely because the plan completes without errors. Assess operational impact and the feasibility of migrating consumers to new resources.
 
-### Bài tập 4: Phát hiện lỗi ownership
+### Exercise 4: Detect an ownership error
 
-Hai root module khác nhau cùng khai báo một bucket log dùng chung. Cả hai state đều đã ghi nhận cùng bucket. Một nhóm chuẩn bị destroy stack dev.
+Two different root modules declare the same shared log bucket. Both states already record the same bucket. One team prepares to destroy the dev stack.
 
-Giải thích rủi ro và đề xuất cách xác định state owner, kiểm tra trạng thái, chuyển ownership và bảo đảm consumer còn lại không bị mất dữ liệu. Không dùng thao tác xóa state tùy tiện làm bước đầu tiên.
+Explain the risk and propose how to identify the owning state, inspect current status, transfer ownership, and ensure the remaining consumer does not lose data. Do not use arbitrary state deletion commands as a first step.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-**Câu 1.** Điều gì nên quyết định việc một resource thuộc shared state hay environment state?
+**Question 1.** What should determine whether a resource belongs in a shared state or an environment state?
 
-- A. Tên resource có chữ shared hay không.
-- B. Owner, vòng đời, quyền thay đổi và phạm vi ảnh hưởng của resource.
-- C. Số lượng dòng HCL trong file.
-- D. Việc resource được tạo bằng module hay resource trực tiếp.
+- A. Whether the resource name contains the word `shared`.
+- B. The resource's owner, lifecycle, change permissions, and blast radius.
+- C. The number of HCL lines in the file.
+- D. Whether the resource is created via a module or directly.
 
-Đáp án: B. Ranh giới state nên phản ánh quyền sở hữu và vòng đời vận hành để giới hạn blast radius.
+Answer: B. State boundaries should reflect ownership and operational lifecycles to limit blast radius.
 
-**Câu 2.** Một child module được gọi từ ba root module khác nhau sẽ có bao nhiêu state?
+**Question 2.** If a child module is called from three different root modules, how many states will it have?
 
-- A. Một state do module tự tạo.
-- B. Ba state, mỗi state thuộc root module gọi nó.
-- C. Không có state vì module chỉ tái sử dụng mã.
-- D. Một state chung cho toàn bộ môi trường.
+- A. One state created automatically by the module.
+- B. Three states, each belonging to the calling root module.
+- C. No state, because modules only reuse code.
+- D. One shared state across all environments.
 
-Đáp án: B. Child module không tạo state riêng; resource của nó thuộc state của root module đang triển khai.
+Answer: B. Child modules do not create separate states; their resources belong to the state of whichever root module deploys them.
 
-**Câu 3.** Vì sao không nên coi workspace là ranh giới bảo mật duy nhất cho production?
+**Question 3.** Why shouldn't workspaces be relied on as the sole security boundary for production?
 
-- A. Workspace không tạo state độc lập.
-- B. Workspace không dùng được với remote backend.
-- C. Các workspace thường dùng chung cấu hình và cách cấp quyền; chọn nhầm workspace có thể gây thay đổi sai môi trường.
-- D. Workspace không hỗ trợ biến đầu vào.
+- A. Workspaces do not create independent states.
+- B. Workspaces cannot be used with remote backends.
+- C. Workspaces typically share configurations and access mechanisms; selecting the wrong workspace can modify the wrong environment.
+- D. Workspaces do not support input variables.
 
-Đáp án: C. Workspace giúp tách state trong cùng root module nhưng không tự tạo credential, backend permission hoặc approval riêng.
+Answer: C. Workspaces separate state within the same root module, but do not automatically create separate credentials, backend permissions, or approvals.
 
-**Câu 4.** terraform_remote_state có hạn chế bảo mật nào?
+**Question 4.** What security limitation does `terraform_remote_state` have?
 
-- A. Không thể đọc output.
-- B. Consumer cần truy cập state snapshot ở backend, vốn có thể chứa dữ liệu nhạy cảm ngoài output.
-- C. Nó tự tạo dependency graph giữa các state.
-- D. Nó tự khóa mọi pipeline consumer.
+- A. It cannot read outputs.
+- B. Consumers require access to the backend state snapshot, which may contain sensitive data beyond the outputs.
+- C. It automatically builds a dependency graph across states.
+- D. It automatically locks all consumer pipelines.
 
-Đáp án: B. Chỉ output được đưa ra trong biểu thức, nhưng quyền đọc backend vẫn cần được bảo vệ như quyền truy cập state.
+Answer: B. Only outputs are exposed in configuration expressions, but backend read access must still be protected as state access.
 
-**Câu 5.** Khi tách một resource từ state chung sang state riêng, hành động nào phù hợp?
+**Question 5.** When splitting a resource from a shared state into a dedicated state, which action is appropriate?
 
-- A. Apply cấu hình mới ở state đích ngay để tạo resource lần nữa.
-- B. Xóa state cũ trước, sau đó chạy apply ở state mới.
-- C. Lập kế hoạch chuyển ownership, backup state, thực hiện move/import có kiểm soát và kiểm tra cả hai state.
-- D. Để cả hai state cùng quản lý resource cho tới khi ổn định.
+- A. Immediately run `apply` on the new config in the target state to recreate the resource.
+- B. Delete the old state first, then run `apply` in the new state.
+- C. Plan the ownership transfer, back up state, perform a controlled move/import, and verify both states.
+- D. Leave both states managing the resource until things stabilize.
 
-Đáp án: C. Tách state là thay đổi ownership. Cần bảo đảm resource chỉ có một state quản lý và không tạo trùng hoặc mất liên kết.
+Answer: C. Splitting state is an ownership change. You must ensure the resource has only one managing state and avoid duplicate creation or broken bindings.
 
-## Kết luận
+## Conclusion
 
-Tổ chức tài nguyên dùng chung và tài nguyên riêng của từng môi trường là quyết định về ownership, vòng đời và quyền vận hành. Hãy gom tài nguyên dùng chung vào stack do một nhóm chịu trách nhiệm, tách workload theo môi trường khi quyền và lịch thay đổi độc lập, rồi tái sử dụng child module để giữ cấu hình nhất quán. Backend key, credential và pipeline cần phản ánh đúng ranh giới đó. Khi các state trao đổi dữ liệu, hãy công bố output có hợp đồng rõ ràng và bảo vệ quyền đọc state. Một thiết kế tốt giúp thay đổi ở dev có phạm vi ảnh hưởng giới hạn, production có kiểm soát riêng và shared foundation được nâng cấp mà không làm các consumer mất kết nối bất ngờ.
+Organizing shared resources and environment-specific resources is a decision about ownership, lifecycle, and operational permissions. Group shared resources into stacks owned by an accountable team, separate workloads by environment when permissions and change schedules are independent, and reuse child modules to keep configurations consistent. Backend keys, credentials, and pipelines must reflect those boundaries. When states exchange data, publish outputs with clear contracts and protect state read access. A sound design keeps dev changes bounded in impact, ensures production has dedicated controls, and allows shared foundations to be upgraded without unexpectedly disrupting consumers.

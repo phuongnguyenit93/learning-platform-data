@@ -1,26 +1,26 @@
-# Kiểm tra và công bố các chuyển trạng thái không được phép
+# Validating and Publishing Disallowed State Transitions
 
-Một API nhận yêu cầu cập nhật hợp lệ về mặt JSON chưa chắc được phép thực hiện cập nhật đó. Chẳng hạn, yêu cầu chuyển đơn hàng từ **draft** (bản nháp) sang **confirmed** (đã xác nhận) có thể hợp lệ, nhưng chuyển trực tiếp từ **draft** sang **delivered** (đã giao) lại bỏ qua nhiều bước nghiệp vụ. Tương tự, thao tác hủy đơn hàng đã giao có thể cần một quy trình trả hàng riêng thay vì sửa trường **status**.
+An API receiving an update request that is valid JSON is not necessarily permitted to execute that update. For example, transitioning an order from **draft** to **confirmed** may be valid, whereas jumping directly from **draft** to **delivered** skips multiple business steps. Likewise, canceling an already-delivered order may require a dedicated return workflow instead of editing the **status** field.
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API được xem là hợp đồng giao tiếp giữa các hệ thống. Vì vậy, hợp đồng cần chỉ rõ **trạng thái**, **chuyển trạng thái được phép**, **điều kiện thực hiện**, **thông báo lỗi khi bị từ chối** và **cách xử lý yêu cầu đồng thời**. Việc kiểm tra chỉ ở giao diện client là không đủ: mọi hệ thống tích hợp phải được server kiểm tra theo cùng một quy tắc.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a communication contract between systems. Therefore, the contract must specify **states**, **allowed state transitions**, **execution preconditions**, **error responses on rejection**, and **how concurrent requests are handled**. Client-side UI checks alone are insufficient: every integrating system must be validated by the server under the exact same rules.
 
-## 1. Trạng thái và chuyển trạng thái là một phần của hợp đồng
+## 1. States and State Transitions Are Part of the Contract
 
-**Trạng thái** mô tả giai đoạn hiện tại của một tài nguyên; **chuyển trạng thái** là một thao tác thay đổi giai đoạn đó theo quy tắc nghiệp vụ. Một thuộc tính có tên **status** chỉ là cách biểu diễn trạng thái. Ý nghĩa thực nằm ở quy tắc chuyển đổi mà API cam kết.
+A **state** describes a resource's current lifecycle stage; a **state transition** is an operation changing that stage according to business rules. A property named **status** is merely a representation of state. The real meaning lies in the transition rules committed by the API.
 
-Giả sử hệ thống quản lý đơn hàng có năm trạng thái:
+Suppose an order management system has five states:
 
-| Trạng thái | Ý nghĩa nghiệp vụ | Ví dụ thao tác tiếp theo |
+| State | Business meaning | Example next actions |
 | --- | --- | --- |
-| **draft** | Đơn hàng còn đang được chỉnh sửa | Xác nhận hoặc hủy |
-| **confirmed** | Đơn hàng đã được chấp nhận xử lý | Bắt đầu giao hàng hoặc hủy nếu còn đủ điều kiện |
-| **shipping** | Đơn đã được bàn giao cho đơn vị vận chuyển | Xác nhận đã giao |
-| **delivered** | Đơn đã hoàn tất giao hàng | Không có chuyển trạng thái thông thường trong mô hình này |
-| **cancelled** | Đơn đã bị hủy | Không có chuyển trạng thái thông thường trong mô hình này |
+| **draft** | Order is still being edited | Confirm or cancel |
+| **confirmed** | Order has been accepted for processing | Start shipping or cancel if still eligible |
+| **shipping** | Order has been handed over to the carrier | Mark delivered |
+| **delivered** | Order delivery completed | No ordinary state transitions in this model |
+| **cancelled** | Order has been canceled | No ordinary state transitions in this model |
 
-Đây là **mô hình minh họa**, không phải vòng đời bắt buộc của mọi đơn hàng. Các hệ thống thật có thể có trạng thái thanh toán, hoàn tiền, trả hàng, giao thất bại hoặc tạm giữ; cần tách chúng thành trạng thái hoặc quy trình phù hợp thay vì nhồi mọi ý nghĩa vào một trường.
+This is an **illustrative model**, not a mandatory lifecycle for every order system. Real systems may track payment, refund, return, failed delivery, or hold states; separate those into appropriate states or workflows instead of cramming every meaning into one field.
 
-Sơ đồ trạng thái:
+State diagram:
 
 ~~~mermaid
 stateDiagram-v2
@@ -34,53 +34,53 @@ stateDiagram-v2
     cancelled --> [*]
 ~~~
 
-Mỗi mũi tên đại diện cho **một thao tác được phép về mặt mô hình**. Mũi tên chưa thể hiện mọi điều kiện nghiệp vụ: **confirmed → shipping** vẫn có thể bị từ chối nếu chưa đủ điều kiện xuất kho.
+Each arrow represents **one model-permitted transition**. Arrows do not depict every business precondition: **confirmed → shipping** can still be rejected if warehouse fulfillment conditions are not yet met.
 
-### 1.1. Bảng chuyển trạng thái
+### 1.1. State Transition Table
 
-Một bảng chuyển trạng thái giúp đội thiết kế, phát triển, kiểm thử và bên tích hợp hiểu giống nhau:
+A state transition table helps designers, developers, testers, and integrators share the exact same understanding:
 
-| Trạng thái hiện tại | Thao tác | Trạng thái đích | Điều kiện bổ sung |
+| Current state | Action | Target state | Additional conditions |
 | --- | --- | --- | --- |
-| **draft** | **confirm** | **confirmed** | Có ít nhất một dòng hàng, giá hợp lệ, địa chỉ giao hàng đầy đủ |
-| **draft** | **cancel** | **cancelled** | Người gọi có quyền hủy đơn |
-| **confirmed** | **start_shipping** | **shipping** | Đã hoàn tất các điều kiện thanh toán/kho vận theo chính sách |
-| **confirmed** | **cancel** | **cancelled** | Chưa bàn giao vận chuyển và có quyền hủy |
-| **shipping** | **mark_delivered** | **delivered** | Có xác nhận giao hàng hợp lệ |
-| **delivered**, **cancelled** | Các thao tác trên | Không chuyển | Trạng thái kết thúc trong mô hình ví dụ |
+| **draft** | **confirm** | **confirmed** | At least one line item, valid pricing, complete shipping address |
+| **draft** | **cancel** | **cancelled** | Caller has permission to cancel order |
+| **confirmed** | **start_shipping** | **shipping** | Payment/warehouse prerequisites completed per policy |
+| **confirmed** | **cancel** | **cancelled** | Not yet handed over to shipping and caller has permission |
+| **shipping** | **mark_delivered** | **delivered** | Valid delivery confirmation |
+| **delivered**, **cancelled** | Any action above | No transition | Terminal states in this example model |
 
-Các cặp không xuất hiện trong bảng phải được xử lý theo quy tắc đã công bố. Ví dụ **draft → shipping**, **shipping → draft**, **delivered → cancelled** là chuyển trạng thái không được phép trong mô hình này. Nếu cần xử lý ngoại lệ như trả hàng hoặc hoàn tiền, API nên cung cấp **nghiệp vụ riêng**, với điều kiện và lịch sử riêng.
+Pairs absent from the table must be handled per published rules. For example, **draft → shipping**, **shipping → draft**, and **delivered → cancelled** are disallowed transitions in this model. To support exceptions such as returns or refunds, the API should provide **dedicated operations** with their own preconditions and history.
 
-### 1.2. Phân biệt “không có mũi tên” với “chưa đủ điều kiện”
+### 1.2. Distinguishing “No Arrow Exists” from “Preconditions Not Met”
 
-Hai tình huống đều khiến cập nhật bị từ chối nhưng khác nhau về ý nghĩa:
+Both situations cause an update to be rejected, yet carry different meanings:
 
-- **Chuyển không được định nghĩa:** Đơn hàng đang **draft**, client yêu cầu **mark_delivered**. Không có chuyển đổi trực tiếp như vậy trong vòng đời.
-- **Chuyển được định nghĩa nhưng guard không đạt:** Đơn hàng **confirmed**, client yêu cầu **start_shipping**, nhưng hệ thống chưa giữ hàng trong kho. Chuyển đổi được hỗ trợ song điều kiện hiện tại chưa đáp ứng.
+- **Undefined transition:** The order is **draft**, and the client requests **mark_delivered**. No such direct transition exists in the lifecycle.
+- **Defined transition with unsatisfied guard:** The order is **confirmed**, and the client requests **start_shipping**, yet inventory has not been reserved in the warehouse. The transition is supported, though current prerequisites are unmet.
 
-**Guard** là điều kiện phải đúng trước khi chuyển trạng thái xảy ra. Guard có thể phụ thuộc trường của tài nguyên, quyền người gọi, tài nguyên liên quan, thời gian hoặc kết quả hệ thống khác. Mã lỗi và hướng khắc phục nên giúp client phân biệt hai trường hợp.
+A **guard** is a condition that must hold before a transition executes. Guards may depend on resource fields, caller permissions, related resources, time, or external system outcomes. Error codes and remediation hints should help clients distinguish these two cases.
 
-## 2. Những gì server phải kiểm tra trước khi chuyển
+## 2. What the Server Must Verify Before Transitioning
 
-Kiểm tra chuyển trạng thái là một bước trong chuỗi xác thực yêu cầu. Chỉ kiểm tra trường **status** có thuộc tập giá trị hợp lệ là chưa đủ.
+Transition validation is one step in the request verification chain. Checking only that **status** belongs to a valid value set is never enough.
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ |
+| Check layer | Question | Example |
 | --- | --- | --- |
-| **Cú pháp và schema** | JSON có đọc được, trường có đúng kiểu và đúng định dạng? | **status** phải là string; payload không chứa trường lạ nếu hợp đồng cấm |
-| **Giá trị miền** | Tên trạng thái hoặc tên thao tác có được hỗ trợ? | Không chấp nhận **status: "teleported"** |
-| **Xác thực và phân quyền** | Ai đang gọi, người này được thao tác trên tài nguyên này không? | Người mua không được đánh dấu đơn hàng đã giao |
-| **Trạng thái nguồn** | Thao tác có được phép từ trạng thái hiện tại? | Không **confirm** khi đơn đã **cancelled** |
-| **Điều kiện nghiệp vụ (guard)** | Tài nguyên và hệ thống liên quan đã sẵn sàng? | Không giao khi địa chỉ hoặc tồn kho chưa hợp lệ |
-| **Phiên bản và đồng thời** | Tài nguyên có thay đổi từ lần client đọc gần nhất? | Yêu cầu có **If-Match** nhưng ETag đã cũ |
-| **Tính toàn vẹn và tác dụng phụ** | Việc chuyển có thể được ghi nhận nhất quán và phát sinh sự kiện đúng lúc? | Không phát sự kiện giao hàng khi cập nhật trạng thái thất bại |
+| **Syntax and schema** | Is JSON readable, with right field types and formats? | **status** must be a string; payload contains no unknown fields if forbidden |
+| **Domain values** | Is the state or action name supported? | Reject **status: "teleported"** |
+| **Authentication & authorization** | Who is calling, and may they act on this resource? | Buyer cannot mark an order delivered |
+| **Source state** | Is the action allowed from the current state? | Cannot **confirm** when order is already **cancelled** |
+| **Business conditions (guard)** | Are the resource and related systems ready? | Cannot ship when address or stock is invalid |
+| **Version and concurrency** | Did the resource change since the client's last read? | Request carries **If-Match** but ETag is stale |
+| **Integrity and side effects** | Can the transition commit consistently and emit events at the right time? | Never emit shipping events when the state update fails |
 
-Thứ tự kiểm tra cụ thể có thể thay đổi theo chính sách bảo mật. Ví dụ API có thể che giấu sự tồn tại của tài nguyên ngoài quyền truy cập bằng **404 Not Found**. Tuy nhiên, **mọi đường cập nhật đều phải thực thi đầy đủ các bất biến liên quan**; không được chỉ dựa vào khả năng ẩn nút trên giao diện.
+Exact check order may vary by security policy. For instance, an API may hide unauthorized resources behind **404 Not Found**. However, **every update path must enforce all relevant invariants**; never rely solely on hiding buttons in the UI.
 
-**Bất biến (invariant)** là điều kiện hệ thống phải duy trì. Chẳng hạn, “đơn hàng ở trạng thái **shipping** phải có ít nhất một bản ghi bàn giao vận chuyển hợp lệ”. Guard kiểm tra khả năng bắt đầu thao tác; invariant cần tiếp tục đúng sau khi giao dịch hoàn tất.
+An **invariant** is a condition the system must continuously uphold—for example, “an order in **shipping** must have at least one valid carrier handoff record”. Guards check eligibility to start an operation; invariants must remain true after the transaction completes.
 
-### 2.1. Không tin vào trạng thái do client khai báo
+### 2.1. Do Not Trust Client-Declared State
 
-Client có thể gửi:
+A client might send:
 
 ~~~json
 {
@@ -89,17 +89,17 @@ Client có thể gửi:
 }
 ~~~
 
-Trường **expected_status** chỉ là thông tin client kỳ vọng, không chứng minh đơn hàng thật sự đang ở **draft**. Server phải đọc trạng thái hiện hành từ nguồn có thẩm quyền và thực hiện kiểm tra vào lúc ghi. Nếu hai người đồng thời xác nhận/hủy một đơn, kiểm tra ở đầu request rồi cập nhật vô điều kiện có thể tạo ra kết quả sai.
+**expected_status** is merely what the client expects, not proof the order is currently **draft**. The server must read the current state from the authoritative source and validate it at write time. If two actors concurrently confirm and cancel an order, checking at request start followed by an unconditional write produces corrupted results.
 
-### 2.2. Quyền thao tác không đồng nghĩa với quyền sửa trực tiếp trường status
+### 2.2. Action Permissions Do Not Mean Direct `status` Edit Rights
 
-Một tài khoản được phép sửa địa chỉ giao hàng khi đơn còn **draft** không có nghĩa tài khoản đó được phép gửi **status: "delivered"**. Hợp đồng cập nhật nên chỉ định rõ trường nào có thể sửa trực tiếp và hành động nghiệp vụ nào yêu cầu endpoint riêng.
+An account allowed to edit a shipping address while an order is **draft** is not automatically allowed to send **status: "delivered"**. Update contracts should state clearly which fields are directly editable and which business actions require dedicated endpoints.
 
-## 3. Công bố thao tác chuyển trạng thái trong thiết kế API
+## 3. Publishing State Transitions in API Design
 
-Có hai phong cách thường gặp; cần chọn nhất quán theo nghiệp vụ:
+Two styles are common; choose consistently per business domain:
 
-### 3.1. Endpoint thao tác nghiệp vụ
+### 3.1. Business Action Endpoints
 
 ~~~http
 POST /v1/orders/ord_901/confirm HTTP/1.1
@@ -109,9 +109,9 @@ Content-Type: application/json
 {"expected_version": 7}
 ~~~
 
-Endpoint **confirm** diễn đạt rõ hành động, cho phép server kiểm tra guard, ghi lịch sử và kích hoạt quy trình sau xác nhận. Trường **expected_version** là tiền điều kiện **do hợp đồng ứng dụng định nghĩa**: server chỉ cho phép thực hiện khi phiên bản đơn hàng còn là 7. Nếu API chọn cơ chế khác, body có thể thay đổi hoặc được bỏ hẳn. Cách đặt URI là lựa chọn thiết kế, không phải một yêu cầu bắt buộc của HTTP.
+The **confirm** endpoint explicitly expresses the action, letting the server check guards, record history, and trigger post-confirmation workflows. **expected_version** is an **application-contract-defined** precondition: the server proceeds only if the order version is still 7. If an API chooses another mechanism, the body can change or be omitted. URI naming is a design choice, not an HTTP mandate.
 
-Ví dụ phản hồi khi xác nhận thành công:
+Example success response on confirmation:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -127,11 +127,11 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu hành động tạo ra một tài nguyên con mới, chẳng hạn một yêu cầu vận chuyển, API cũng có thể biểu diễn kết quả bằng tài nguyên đó và trả trạng thái HTTP phù hợp. Nếu công việc được nhận nhưng chưa hoàn tất, nên dùng một hợp đồng bất đồng bộ như **202 Accepted** kèm tài nguyên theo dõi, thay vì báo **delivered** khi giao hàng chưa xảy ra.
+If the action creates a new sub-resource, such as a shipment request, the API can also represent the outcome via that resource and return the matching HTTP status. If work is accepted yet unfinished, use an async contract like **202 Accepted** with a tracking resource rather than reporting **delivered** before delivery happens.
 
-### 3.2. Cập nhật trạng thái qua PATCH
+### 3.2. State Updates via PATCH
 
-Một số API dùng:
+Some APIs use:
 
 ~~~http
 PATCH /v1/orders/ord_901 HTTP/1.1
@@ -141,41 +141,41 @@ If-Match: "order-901-v7"
 {"status": "confirmed"}
 ~~~
 
-Cách này có thể phù hợp nếu API định nghĩa **status** là trường được phép cập nhật bằng PATCH và mọi guard vẫn được thực thi. Content-Type **application/merge-patch+json** có ngữ nghĩa riêng theo JSON Merge Patch; không nên dùng nó cho body tùy ý mà không tuân theo hợp đồng đó. Vì URI đích của PATCH là **/v1/orders/ord_901**, **If-Match** có thể được kiểm tra trực tiếp với ETag của biểu diễn đơn hàng được trả từ GET cùng URI.
+This can fit if the API defines **status** as PATCH-updatable and still enforces all guards. Content-Type **application/merge-patch+json** carries specific JSON Merge Patch semantics; do not use it for arbitrary bodies without following that contract. Because the PATCH target URI is **/v1/orders/ord_901**, **If-Match** can be checked directly against the order ETag returned by GET on the same URI.
 
-**Lưu ý về HTTP precondition:** **If-Match** được đánh giá theo biểu diễn của **tài nguyên đích trong request**. Nếu gửi **POST /v1/orders/ord_901/confirm**, URI đích là đường dẫn **/confirm**; không thể mặc định dùng ETag của **GET /v1/orders/ord_901** để áp dụng điều kiện HTTP chuẩn cho URI khác. Vì vậy ví dụ endpoint hành động ở trên dùng **expected_version** và phải công bố ý nghĩa riêng của nó. Với endpoint PATCH trên tài nguyên đơn hàng, có thể dùng trực tiếp **If-Match** theo HTTP.
+**Note on HTTP preconditions:** **If-Match** is evaluated against the representation of the **target resource of the request**. When sending **POST /v1/orders/ord_901/confirm**, the target URI is **/confirm**; you cannot assume an ETag from **GET /v1/orders/ord_901** serves as a standard HTTP precondition for a different URI. That is why the action endpoint example above uses **expected_version** and must publish its own semantics. For PATCH on the order resource itself, standard HTTP **If-Match** works directly.
 
-| Tiêu chí | **POST /orders/{id}/confirm** | **PATCH /orders/{id}** |
+| Criterion | **POST /orders/{id}/confirm** | **PATCH /orders/{id}** |
 | --- | --- | --- |
-| Ý nghĩa nổi bật | Hành động nghiệp vụ cụ thể | Thay đổi trạng thái hoặc trường của tài nguyên |
-| Tham số riêng theo hành động | Dễ biểu diễn, ví dụ lý do hủy | Cần quy định rõ schema và ngữ nghĩa khi cập nhật |
-| Kiểm soát trạng thái | Kiểm tra theo hành động | Vẫn phải kiểm tra cùng quy tắc |
-| Rủi ro khi dùng sai | Nhiều endpoint nếu quá nhiều hành động nhỏ | Dễ trở thành cơ chế sửa **status** tùy ý nếu thiếu ràng buộc |
+| Primary meaning | Specific business action | Updating resource state or fields |
+| Action-specific inputs | Easy to express, e.g., cancellation reason | Requires clear update schema and semantics |
+| State control | Checked per action | Must still enforce identical rules |
+| Risk when misused | Endpoint sprawl if too many tiny actions | Easily turns into arbitrary **status** editing without guards |
 
-**Không nên cho phép client tự ghi bất kỳ giá trị status nào chỉ vì schema khai báo status là enum.** Enum kiểm tra tập giá trị, không kiểm tra mũi tên hợp lệ hoặc điều kiện tại thời điểm cập nhật.
+**Do not let clients write any status value merely because the schema declares status as an enum.** Enums validate the value set, not valid transition arrows or update-time preconditions.
 
-## 4. Trả lỗi có cấu trúc khi không được phép chuyển
+## 4. Returning Structured Errors When Transitions Are Disallowed
 
-Thông báo như **"Cannot update"** quá mơ hồ để client quyết định nên tải lại, sửa dữ liệu hay liên hệ quản trị viên. Một hợp đồng lỗi tốt phân biệt **chuyển không hợp lệ**, **guard chưa đạt**, **thiếu quyền** và **xung đột phiên bản**.
+Messages like **"Cannot update"** are too vague for clients to decide whether to reload, fix inputs, or contact an admin. A good error contract distinguishes **invalid transitions**, **unmet guards**, **missing permissions**, and **version conflicts**.
 
-### 4.1. HTTP status phù hợp theo bản chất lỗi
+### 4.1. Appropriate HTTP Status Codes by Error Nature
 
-| Tình huống | Mã HTTP thường dùng | Ý nghĩa xử lý |
+| Situation | Common HTTP status | Handling meaning |
 | --- | --- | --- |
-| JSON hỏng hoặc body sai cú pháp | **400 Bad Request** | Sửa cấu trúc request |
-| Thiếu hoặc không hợp lệ thông tin xác thực | **401 Unauthorized** | Xác thực lại |
-| Đã xác thực nhưng không có quyền thực hiện hành động | **403 Forbidden** | Không tự động thử bằng một hành động tương đương |
-| Không tìm thấy tài nguyên trong phạm vi được phép công bố | **404 Not Found** | Kiểm tra ID/phạm vi truy cập |
-| Trạng thái hiện tại không cho phép chuyển đổi được yêu cầu | **409 Conflict** | Đọc trạng thái mới nhất và đánh giá lại hành động |
-| Nội dung hợp lệ về cú pháp nhưng vi phạm ràng buộc nghiệp vụ thuộc request | **422 Unprocessable Content** | Sửa dữ liệu hoặc điều kiện được báo; ranh giới với 409 phải được công bố nhất quán |
-| **If-Match** không khớp ETag của tài nguyên đích | **412 Precondition Failed** | Đọc lại biểu diễn và quyết định có gửi yêu cầu mới hay không |
-| API yêu cầu tiền điều kiện nhưng client không gửi | **428 Precondition Required** | Gửi tiền điều kiện theo hợp đồng |
+| Malformed JSON or body syntax | **400 Bad Request** | Fix request structure |
+| Missing or invalid authentication | **401 Unauthorized** | Re-authenticate |
+| Authenticated yet lacks permission for action | **403 Forbidden** | Do not retry via an equivalent endpoint |
+| Resource not found within allowed visibility | **404 Not Found** | Check ID/access scope |
+| Current state forbids requested transition | **409 Conflict** | Read latest state and re-evaluate action |
+| Syntactically valid content violates request business constraints | **422 Unprocessable Content** | Fix reported data/conditions; keep boundary with 409 consistent |
+| **If-Match** mismatches target resource ETag | **412 Precondition Failed** | Re-read representation and decide whether to issue a new request |
+| API requires precondition yet client omitted it | **428 Precondition Required** | Supply precondition per contract |
 
-Mã **409 Conflict** thường đặc biệt hữu ích cho **chuyển không hợp lệ theo trạng thái hiện tại**. **422** có thể phù hợp khi payload có ý nghĩa hợp lệ về cú pháp nhưng thiếu hoặc sai thông tin nghiệp vụ có thể sửa, chẳng hạn yêu cầu xác nhận chứa ngày giao mong muốn không được chấp nhận. Một số API chọn **409** cho cả guard không đạt vì tài nguyên hiện chưa sẵn sàng. Điều quan trọng là quy ước rõ ràng và ổn định, không phân loại tùy tiện theo từng endpoint.
+**409 Conflict** is especially helpful for **transitions disallowed in the current state**. **422** fits when a syntactically valid payload lacks or violates fixable business input, such as a confirm request specifying an unacceptable delivery date. Some APIs also use **409** for unmet guards because the resource is not ready. What matters is a clear, stable convention rather than arbitrary per-endpoint classification.
 
-### 4.2. Ví dụ lỗi chuyển trạng thái
+### 4.2. State-Transition Error Example
 
-Client gửi lệnh xác nhận nhưng đơn hàng đã bị hủy:
+Client sends a confirm command when the order is already canceled:
 
 ~~~http
 POST /v1/orders/ord_901/confirm HTTP/1.1
@@ -203,22 +203,22 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Cấu trúc trên sử dụng **Problem Details** theo RFC 9457 với media type **application/problem+json**. Các thành viên chuẩn **type**, **title**, **status**, **detail**, **instance** có vai trò khác với các trường mở rộng do API định nghĩa như **code**, **current_state**, **requested_action**, **allowed_actions**, **request_id**.
+This uses **Problem Details** per RFC 9457 with media type **application/problem+json**. Standard members **type**, **title**, **status**, **detail**, and **instance** play distinct roles from API-defined extension fields like **code**, **current_state**, **requested_action**, **allowed_actions**, and **request_id**.
 
-Trong ví dụ:
+In this example:
 
-- **code** là mã máy đọc ổn định để client phân nhánh xử lý; nội dung **detail** phục vụ con người và có thể được bản địa hóa.
-- **current_state** phản ánh trạng thái mà server xác định khi kiểm tra, giúp giải thích xung đột.
-- **allowed_actions** chỉ nên chứa những hành động có thể công bố cho người gọi ở ngữ cảnh đó. Nếu tiết lộ quyền hoặc trạng thái là nhạy cảm, có thể bỏ trường này.
-- **request_id** giúp đối chiếu log vận hành; client không nên dựa vào nó để quyết định logic nghiệp vụ.
+- **code** is a stable machine-readable code for client branching; **detail** is human-readable and may be localized.
+- **current_state** reflects the state observed by the server at check time, explaining the conflict.
+- **allowed_actions** should list only actions safe to expose to that caller in that context. If revealing permissions or states is sensitive, omit this field.
+- **request_id** correlates operational logs; clients should not base business logic on it.
 
-**type** là URI định danh loại lỗi theo quy ước công bố của API. Trong sản phẩm thật, nên dùng một URI ổn định và tài liệu hóa loại lỗi; địa chỉ miền **example.test** ở đây chỉ dùng để minh họa.
+**type** is a URI identifying the error category per API conventions. In production, use a stable URI and document the error type; **example.test** is illustrative only.
 
-Nếu dùng định dạng lỗi riêng thay vì Problem Details, cần công bố schema, media type và quy tắc ổn định tương đương. Không nên để cùng một lỗi thay đổi tùy tiện giữa chuỗi text, JSON tự do và HTML.
+If using a custom error format instead of Problem Details, publish an equivalent schema, media type, and stability guarantees. Never let the same error vary arbitrarily among plain text, ad-hoc JSON, and HTML.
 
-### 4.3. Ví dụ lỗi do thiếu điều kiện nghiệp vụ
+### 4.3. Unmet Business Prerequisite Error Example
 
-Đơn hàng đang **confirmed**, nhưng kho chưa xác nhận đã giữ hàng. Server có thể trả:
+The order is **confirmed**, yet the warehouse has not confirmed stock reservation. The server can return:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -235,15 +235,15 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Thông báo này cho biết **hành động có thể hợp lệ ở trạng thái confirmed**, nhưng chưa đạt guard. Không nên cố gắng giải quyết bằng cách đổi thẳng **status** sang **shipping**; cần hoàn tất bước nghiệp vụ kho hoặc dùng quy trình hỗ trợ tương ứng.
+This informs the caller that **the action may be valid in confirmed state**, yet the guard is unmet. Never try to work around it by directly patching **status** to **shipping**; complete the inventory step or follow the supported workflow.
 
-## 5. Chống xung đột khi nhiều hệ thống cập nhật cùng lúc
+## 5. Preventing Conflicts When Multiple Systems Update Simultaneously
 
-Hai yêu cầu có thể đều đọc được **status = draft** rồi lần lượt gửi **confirm** và **cancel**. Nếu server chỉ kiểm tra ở đầu request rồi ghi trạng thái mới, cả hai có thể tưởng mình đã thành công. Kết quả cuối cùng có nguy cơ không khớp sự kiện đã phát hoặc các thay đổi phụ thuộc.
+Two requests may both read **status = draft** and submit **confirm** and **cancel** respectively. If the server checks only at request start and unconditionally writes the new status, both may believe they succeeded. The final state risks contradicting emitted events or dependent updates.
 
-### 5.1. ETag và If-Match
+### 5.1. ETag and If-Match
 
-Khi client đọc đơn hàng:
+When a client reads an order:
 
 ~~~http
 GET /v1/orders/ord_901 HTTP/1.1
@@ -257,7 +257,7 @@ ETag: "order-901-v7"
 {"data": {"id": "ord_901", "status": "draft", "version": 7}}
 ~~~
 
-Client gửi yêu cầu cập nhật trực tiếp lên **chính URI đơn hàng**, kèm phiên bản biểu diễn đã đọc:
+The client sends an update directly to **the order URI**, carrying the version of the representation it read:
 
 ~~~http
 PATCH /v1/orders/ord_901 HTTP/1.1
@@ -267,7 +267,7 @@ If-Match: "order-901-v7"
 {"status": "confirmed"}
 ~~~
 
-Nếu có yêu cầu khác cập nhật đơn hàng lên phiên bản 8 trước khi lệnh được áp dụng, **If-Match** không còn khớp. Server trả:
+If another request updated the order to version 8 before this command applied, **If-Match** mismatches. The server returns:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -282,20 +282,20 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**If-Match** sử dụng điều kiện so khớp ETag theo HTTP, thường dùng để ngăn ghi đè thay đổi của người khác. Server phải kiểm tra điều kiện **ngay trong quá trình quyết định cập nhật**, không chỉ so sánh một lần rồi ghi vô điều kiện. ETag là validator của biểu diễn được trả; nếu phát sinh từ phiên bản nội bộ, server vẫn phải bảo đảm quy tắc validator của HTTP phù hợp với tài nguyên/biểu diễn đó.
+**If-Match** uses HTTP ETag matching to prevent overwriting another actor's changes. The server must evaluate the condition **atomically as part of the update decision**, not check once and write unconditionally. ETags are validators of the returned representation; even if derived from an internal version, the server must ensure HTTP validator rules align with that resource/representation.
 
-Với endpoint hành động **POST /orders/{id}/confirm**, hợp đồng có thể dùng **expected_version** để kiểm tra cùng một kiểu xung đột theo quy tắc ứng dụng. Không được giả định **version** chỉ mang tính hiển thị mà đồng thời tự chống xung đột; server phải kiểm tra nó nguyên tử khi ghi. Một lỗi không khớp **expected_version** có thể được công bố bằng **409 Conflict** và mã ứng dụng riêng, trong khi lỗi **If-Match** HTTP không khớp được phản hồi bằng **412**.
+For action endpoints like **POST /orders/{id}/confirm**, the contract can use **expected_version** for the same conflict check under application rules. Do not treat **version** as display-only while expecting automatic conflict prevention; the server must check it atomically at write time. An **expected_version** mismatch can be published as **409 Conflict** with its own application code, whereas HTTP **If-Match** mismatches return **412**.
 
-### 5.2. Phân biệt 412 và 409 trong cùng một luồng
+### 5.2. Distinguishing 412 and 409 in the Same Flow
 
-- **412 Precondition Failed:** điều kiện HTTP **If-Match** trên tài nguyên đích thất bại.
-- **409 Conflict:** hành động không phù hợp với trạng thái hoặc guard của tài nguyên; với điều kiện phiên bản ở tầng ứng dụng, API cũng có thể công bố một mã **409** riêng khi phiên bản kỳ vọng không khớp.
+- **412 Precondition Failed:** HTTP **If-Match** precondition on the target resource failed.
+- **409 Conflict:** the action conflicts with resource state or guards; for application-level version checks, an API may also define a **409** code when expected version mismatches.
 
-Chẳng hạn đơn hàng đang **cancelled** ở phiên bản 8, client cố gửi **POST /confirm** kèm **expected_version: 8**: đây là xung đột trạng thái **409**, không phải lỗi phiên bản. Với PATCH cùng URI đơn hàng và **If-Match** hiện hành, hành động chuyển trái quy tắc cũng gây xung đột trạng thái **409**.
+For example, if an order is **cancelled** at version 8 and a client sends **POST /confirm** with **expected_version: 8**, that is a **409** state conflict, not a version mismatch. With PATCH on the order URI and a current **If-Match**, an illegal transition also produces a **409** state conflict.
 
-### 5.3. Kiểm tra và cập nhật nguyên tử
+### 5.3. Atomic Check and Update
 
-Một mô hình triển khai là cập nhật có điều kiện trong transaction:
+One implementation pattern is a conditional update inside a transaction:
 
 ~~~sql
 UPDATE orders
@@ -307,19 +307,19 @@ WHERE id = :order_id
   AND version = :expected_version;
 ~~~
 
-Nếu **số dòng bị cập nhật = 0**, server phải kiểm tra nguyên nhân theo chính sách (không có tài nguyên, trạng thái không phù hợp, phiên bản cũ, hoặc quyền), rồi trả lỗi tương ứng. Câu SQL chỉ minh họa **kiểm tra trạng thái và version trong cùng một thao tác ghi**; các guard như dòng hàng, quyền truy cập, tồn kho và log sự kiện cần được thực thi trong ranh giới nhất quán thích hợp.
+If **updated rows = 0**, the server inspects the cause per policy (missing resource, wrong status, stale version, or permission) and returns the matching error. The SQL statement only illustrates **checking status and version in the same write operation**; guards such as line items, access rights, inventory, and event logging must execute within an appropriate consistency boundary.
 
-Với hoạt động có tác dụng phụ, chẳng hạn phát sự kiện **OrderConfirmed** sang hệ thống kho, không nên phát sự kiện thành công trước khi cập nhật đơn hàng được ghi nhận. Một lựa chọn là ghi sự kiện vào **transactional outbox** cùng transaction rồi chuyển tiếp sau khi commit. Nếu thao tác trải qua nhiều service, cần thiết kế điều phối và xử lý lỗi/đền bù phù hợp; một transaction SQL riêng lẻ không bảo đảm tính nguyên tử trên toàn hệ thống phân tán.
+For operations with side effects—such as publishing **OrderConfirmed** to inventory—do not emit the success event before the order update commits. One option writes events to a **transactional outbox** in the same transaction and relays them post-commit. If an action spans multiple services, design orchestration and error/compensation handling properly; a single SQL transaction does not guarantee distributed atomicity.
 
-## 6. Xử lý yêu cầu lặp và tính idempotent
+## 6. Handling Repeated Requests and Idempotency
 
-Khi kết nối timeout, client không biết lệnh xác nhận đơn hàng đã được áp dụng hay chưa. Nếu gửi lại, server có thể thấy trạng thái đã chuyển sang **confirmed**. Có ba trường hợp cần phân biệt:
+When a connection times out, the client does not know whether the confirm command took effect. On retry, the server may see the order is already **confirmed**. Distinguish three cases:
 
-1. **Gửi lại cùng một yêu cầu đã thực hiện thành công:** client muốn biết kết quả trước đó.
-2. **Gửi một yêu cầu mới khi trạng thái đã đổi:** hành động mới có thể không hợp lệ và phải bị từ chối.
-3. **Gửi yêu cầu trùng trong lúc lệnh đầu đang xử lý:** server cần tránh tạo nhiều lần tác dụng phụ.
+1. **Resending the same request that already succeeded:** the client wants the prior outcome.
+2. **Sending a new request after state changed:** the new action may be invalid and must be rejected.
+3. **Sending a duplicate while the first is still running:** the server must avoid running side effects multiple times.
 
-Một API dùng **Idempotency-Key** có thể cho phép client gửi khóa duy nhất cho một thao tác:
+An API using **Idempotency-Key** lets clients attach a unique key to an operation:
 
 ~~~http
 POST /v1/orders/ord_901/confirm HTTP/1.1
@@ -329,30 +329,30 @@ Content-Type: application/json
 {"expected_version": 7}
 ~~~
 
-Đây là **cơ chế chỉ có ý nghĩa nếu API thực sự hỗ trợ và công bố quy tắc**: phạm vi duy nhất của khóa, thời hạn lưu, cách so sánh payload, phản hồi khi cùng khóa nhưng khác nội dung, và hành vi với yêu cầu đang chạy. Với cùng khóa và cùng payload, server có thể trả lại kết quả đã lưu theo hợp đồng, tránh xác nhận trùng hoặc gửi sự kiện trùng.
+This mechanism **only works if the API actively supports and publishes its rules**: key uniqueness scope, retention TTL, payload comparison rules, response when same key has a different payload, and behavior during in-flight execution. For the same key and matching payload, the server can replay the stored result per contract, avoiding duplicate confirmations or duplicate events.
 
-Không có cơ chế này, đừng mặc định lặp lại POST là an toàn. Một số endpoint có thể chủ động thiết kế **confirm** là thao tác idempotent về mặt trạng thái, nhưng vẫn phải kiểm soát việc gửi sự kiện và các tác dụng phụ để không lặp.
+Without such a mechanism, never assume repeating POST is safe. Some endpoints may deliberately design **confirm** to be state-idempotent, yet still must guard event emission and side effects against duplication.
 
-**Một retry sau 409 hoặc 412 không nên được thực hiện mù quáng.** Client cần đọc lại trạng thái mới nhất, kiểm tra lại ý định người dùng và chỉ gửi thao tác mới nếu vẫn phù hợp.
+**Never blindly retry after 409 or 412.** The client must re-read the latest state, re-verify user intent, and send a new operation only if still appropriate.
 
-## 7. Công bố các chuyển trạng thái cho client
+## 7. Publishing State Transitions to Clients
 
-Không chỉ công bố danh sách giá trị enum. Một tài liệu API hoàn chỉnh nên cung cấp:
+Do not publish merely an enum list. Complete API documentation should provide:
 
-| Nội dung hợp đồng | Câu hỏi client cần trả lời |
+| Contract element | Question the client needs answered |
 | --- | --- |
-| **Danh sách trạng thái** và ý nghĩa | **confirmed** khác **shipping** ở điểm nào? |
-| **Bảng chuyển trạng thái** hoặc sơ đồ | Từ **draft** có thể chuyển đi đâu? |
-| **Hành động tương ứng** với HTTP method và URI | Muốn xác nhận phải gửi request nào? |
-| **Quyền và guard** | Người gọi nào được hủy? Điều kiện nào phải hoàn tất? |
-| **Trường đầu vào và schema** | Khi hủy có cần lý do hoặc mã nghiệp vụ? |
-| **Các phản hồi thành công/lỗi** | Khi bị từ chối client nhận mã nào và xử lý ra sao? |
-| **Điều kiện đồng thời** | Có bắt buộc **If-Match** hay version không? |
-| **Hành vi yêu cầu lặp** | Có hỗ trợ **Idempotency-Key** và trong bao lâu? |
-| **Trạng thái kết thúc/ngoại lệ** | Đơn đã giao muốn trả hàng phải dùng quy trình nào? |
-| **Tác vụ bất đồng bộ** | Khi nào hành động được coi là hoàn tất? |
+| **List of states** and meanings | How does **confirmed** differ from **shipping**? |
+| **Transition table** or diagram | Where can **draft** transition to? |
+| **Corresponding actions** with HTTP method and URI | Which request confirms an order? |
+| **Permissions and guards** | Who may cancel? Which prerequisites must finish? |
+| **Input fields and schemas** | Does canceling require a reason or business code? |
+| **Success/error responses** | On rejection, which codes does the client receive and how should it handle them? |
+| **Concurrency conditions** | Is **If-Match** or version required? |
+| **Retry behavior** | Is **Idempotency-Key** supported and for how long? |
+| **Terminal/exception states** | Which workflow handles returning a delivered order? |
+| **Async jobs** | When is the action considered complete? |
 
-Ví dụ một trích đoạn OpenAPI 3.1 cho thao tác xác nhận:
+Illustrative OpenAPI 3.1 excerpt for the confirm operation:
 
 ~~~yaml
 openapi: 3.1.0
@@ -362,11 +362,11 @@ info:
 paths:
   /v1/orders/{orderId}/confirm:
     post:
-      summary: Xác nhận đơn hàng từ trạng thái draft
+      summary: Confirm an order from draft state
       description: >
-        Đơn hàng phải đủ điều kiện xác nhận và expected_version phải
-        khớp phiên bản hiện hành. Nếu trạng thái, guard hoặc phiên bản
-        không cho phép chuyển, trả 409 với mã lỗi tương ứng.
+        The order must satisfy confirmation prerequisites and expected_version
+        must match the current version. If state, guards, or version disallow
+        the transition, returns 409 with the corresponding error code.
       parameters:
         - name: orderId
           in: path
@@ -386,13 +386,13 @@ paths:
                   minimum: 0
       responses:
         '200':
-          description: Đơn hàng đã được xác nhận
+          description: Order confirmed
         '403':
-          description: Không có quyền xác nhận
+          description: Unauthorized to confirm
         '404':
-          description: Không tìm thấy đơn hàng được phép truy cập
+          description: Accessible order not found
         '409':
-          description: Trạng thái, guard hoặc expected_version không cho phép xác nhận
+          description: State, guard, or expected_version prevents confirmation
           content:
             application/problem+json:
               schema:
@@ -409,11 +409,11 @@ paths:
                     type: string
 ~~~
 
-Đoạn OpenAPI chỉ minh họa cách công bố thao tác và lỗi; khi triển khai thật cần thêm schema của phản hồi thành công, xác thực, ví dụ và các quy tắc nghiệp vụ trong tài liệu. Không nên xem một tập giá trị **enum** là đủ để mô tả vòng đời.
+This OpenAPI snippet only illustrates publishing actions and errors; production specs also need success response schemas, authentication, examples, and documented business rules. Never treat an **enum** alone as sufficient lifecycle documentation.
 
-### 7.1. Allowed actions trong response
+### 7.1. Allowed Actions in Responses
 
-Một số API trả về các thao tác mà client có thể đề xuất tại thời điểm đọc:
+Some APIs return actions the client can offer at read time:
 
 ~~~json
 {
@@ -425,47 +425,47 @@ Một số API trả về các thao tác mà client có thể đề xuất tại
 }
 ~~~
 
-Trường **allowed_actions** có thể giúp giao diện quyết định hiển thị nút phù hợp, nhưng chỉ là **gợi ý tại thời điểm trả response**. Sau đó quyền, trạng thái hoặc guard có thể thay đổi; server vẫn phải kiểm tra lại mỗi request. Nếu guard phụ thuộc hệ thống ngoài chưa sẵn sàng, API cần nói rõ trường này thể hiện **hành động tiềm năng** hay **hành động có thể thực hiện ngay**.
+**allowed_actions** helps UIs render appropriate buttons, yet is only a **hint at response time**. Permissions, state, or guards may change afterward; the server must still re-validate every request. If a guard depends on an external system not checked during read, the API should clarify whether the field shows **potential actions** or **immediately executable actions**.
 
-Tránh để **allowed_actions** tiết lộ hành động quản trị hoặc thông tin trạng thái mà người gọi không có quyền biết.
+Avoid letting **allowed_actions** leak administrative actions or state details the caller is not permitted to know.
 
-### 7.2. Mã lỗi ổn định và có tài liệu
+### 7.2. Stable, Documented Error Codes
 
-Các mã máy đọc nên mô tả nguyên nhân đủ cụ thể, chẳng hạn:
+Machine-readable codes should state causes specifically enough, e.g.:
 
-- **ORDER_TRANSITION_NOT_ALLOWED**: chuyển trạng thái không nằm trong đồ thị cho phép.
-- **INVENTORY_RESERVATION_REQUIRED**: thiếu điều kiện giữ hàng.
-- **ORDER_VERSION_MISMATCH**: tiền điều kiện hoặc phiên bản không khớp.
-- **ORDER_ACTION_FORBIDDEN**: người gọi không được thực hiện hành động.
+- **ORDER_TRANSITION_NOT_ALLOWED**: transition not in the allowed graph.
+- **INVENTORY_RESERVATION_REQUIRED**: missing stock reservation prerequisite.
+- **ORDER_VERSION_MISMATCH**: precondition or version mismatch.
+- **ORDER_ACTION_FORBIDDEN**: caller unauthorized for the action.
 
-Mỗi mã cần có ý nghĩa, HTTP status và hướng xử lý được công bố. Khi đổi câu chữ trong **detail** hoặc dịch sang ngôn ngữ khác, client vẫn có thể phân nhánh theo **code**.
+Each code must document its meaning, HTTP status, and remediation. When **detail** wording changes or is translated into another language, clients can still branch reliably on **code**.
 
-## 8. Các trường hợp biên cần xử lý có chủ đích
+## 8. Boundary Cases Requiring Intentional Handling
 
-| Tình huống | Nguyên tắc xử lý | Rủi ro nếu làm sai |
+| Situation | Handling principle | Risk if wrong |
 | --- | --- | --- |
-| Lệnh **confirm** đến hai lần | Xác định rõ chính sách replay hoặc idempotency | Phát sự kiện/xuất hóa đơn trùng |
-| **cancel** và **start_shipping** đến đồng thời | Chỉ một chuyển đổi phù hợp được commit; yêu cầu còn lại nhận trạng thái/lỗi đúng | Đơn vừa giao vừa bị hủy |
-| Yêu cầu chuyển đến chính trạng thái hiện tại | Quy định là no-op, replay hợp lệ hay lỗi; không mặc định một lựa chọn cho mọi hành động | Client không biết thao tác đã xảy ra hay chưa |
-| Đơn đã **delivered** nhưng cần hoàn hàng | Dùng quy trình trả hàng/điều chỉnh riêng | Phá hủy ý nghĩa lịch sử của **delivered** |
-| Nhập trạng thái không tồn tại | Từ chối theo schema/giá trị miền, chẳng hạn 400 hoặc 422 theo hợp đồng | Tạo dữ liệu ngoài mô hình |
-| Trạng thái được hỗ trợ nhưng người gọi không có quyền | Kiểm tra authorization và trả lỗi theo chính sách công bố | Leo thang quyền bằng sửa **status** |
-| Guard phụ thuộc tồn kho ở service khác | Kiểm tra ở ranh giới nhất quán phù hợp, xử lý thay đổi/timeout | Giao hàng khi chưa đủ tồn kho |
-| Sự kiện đến sai thứ tự qua hàng đợi | Dùng version, thứ tự sự kiện hoặc quy tắc giảm sai lệch | Trạng thái cũ ghi đè trạng thái mới |
-| Thao tác chạy lâu | Phân biệt đã nhận xử lý với đã hoàn tất | Client hiểu **202** là giao dịch đã xong |
-| Quy tắc đổi theo thời gian | Phiên bản hóa/công bố quy tắc và cân nhắc đơn đang xử lý | Tính hợp lệ khác nhau mà bên tích hợp không biết |
+| **confirm** arrives twice | Define replay or idempotency policy explicitly | Duplicate events/invoices |
+| **cancel** and **start_shipping** arrive concurrently | At most one valid transition commits; the other gets right state/error | Order both shipped and canceled |
+| Request transitions to the current state | Define as no-op, valid replay, or error; never pick one default for all actions | Client unsure whether action occurred |
+| Order already **delivered** yet needs return | Use dedicated return/adjustment workflow | Corrupts historical meaning of **delivered** |
+| Non-existent status supplied | Reject per schema/domain values, e.g., 400 or 422 per contract | Creates out-of-model data |
+| Supported status yet caller lacks permission | Enforce authorization and return error per published policy | Privilege escalation by editing **status** |
+| Guard depends on stock in another service | Check at appropriate consistency boundary; handle changes/timeouts | Ships without sufficient stock |
+| Events arrive out of order via queue | Use versions, event sequence, or monotonic transition rules | Stale state overwrites newer state |
+| Long-running operation | Distinguish accepted for processing from completed | Client treats **202** as finished |
+| Rules evolve over time | Version/publish rules and account for in-flight orders | Integrators unaware of changing validity |
 
-### 8.1. Sự kiện đến muộn không phải lệnh cập nhật hợp lệ
+### 8.1. Late Events Are Not Valid Update Commands
 
-Trong tích hợp bất đồng bộ, service vận chuyển có thể gửi **ShippingStarted** sau khi một event khác đã xác nhận đơn **delivered**. Không nên mù quáng gán **status = shipping** theo thứ tự nhận được. Consumer cần sử dụng thứ tự/phiên bản nguồn hoặc logic chuyển trạng thái phù hợp và xử lý event cũ, trùng hoặc không hợp lệ theo hợp đồng event.
+In async integrations, the shipping service might emit **ShippingStarted** after another event already marked the order **delivered**. Never blindly assign **status = shipping** in arrival order. Consumers must use source sequence/versions or proper transition logic, handling stale, duplicate, or invalid events per event contract.
 
-### 8.2. Quyền quản trị và chuyển trạng thái đặc biệt
+### 8.2. Administrative Privileges and Special Transitions
 
-Người quản trị đôi khi cần sửa dữ liệu đã bị kẹt. Nếu có chức năng override, nên công bố nó thành **hành động có quyền riêng**, yêu cầu lý do và lưu audit, thay vì âm thầm bỏ qua các guard của endpoint thông thường.
+Admins sometimes need to fix stuck records. If an override capability exists, publish it as a **separately authorized action** requiring a reason and audit log, rather than silently bypassing guards on ordinary endpoints.
 
-### 8.3. Tách các trục trạng thái độc lập
+### 8.3. Separating Independent State Axes
 
-Trạng thái đơn hàng, thanh toán và vận chuyển có thể thay đổi độc lập ở mức nhất định. Ví dụ:
+Order, payment, and shipping statuses can evolve somewhat independently. Example:
 
 ~~~json
 {
@@ -475,48 +475,48 @@ Trạng thái đơn hàng, thanh toán và vận chuyển có thể thay đổi 
 }
 ~~~
 
-Điều này có thể rõ ràng hơn một enum khổng lồ kiểu **confirmed_paid_unshipped**. Tuy nhiên, các bất biến xuyên trạng thái vẫn cần được kiểm tra: **shipping_status = shipped** có thể yêu cầu **payment_status** phù hợp. Trạng thái tách riêng không đồng nghĩa các luồng nghiệp vụ hoàn toàn độc lập.
+This can be clearer than a giant enum like **confirmed_paid_unshipped**. Still, cross-state invariants must be enforced: **shipping_status = shipped** may require an appropriate **payment_status**. Separate status fields do not mean completely independent business flows.
 
-## 9. Kiểm thử hợp đồng và logic chuyển trạng thái
+## 9. Testing Contracts and State-Transition Logic
 
-Kiểm thử chỉ một đường thành công sẽ bỏ sót phần quan trọng nhất của bài toán. Với sơ đồ năm trạng thái ở trên, nên có kiểm thử theo **ma trận nguồn × thao tác**, kết hợp các trường hợp guard, quyền và đồng thời.
+Testing only one happy path misses the hardest parts of the problem. With the five-state diagram above, test across the **source-state × action matrix**, combined with guard, permission, and concurrency cases.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| **draft + confirm**, đủ dữ liệu và quyền | Chuyển thành **confirmed** một lần, version tăng, ghi sự kiện đúng |
-| **draft + start_shipping** | Bị từ chối, trạng thái và version không đổi |
-| **cancelled + confirm** | Trả lỗi chuyển không được phép, không phát sự kiện xác nhận |
-| **confirmed + start_shipping**, thiếu giữ hàng | Trả lỗi guard, không tạo giao hàng |
-| Người gọi thiếu quyền + cancel | Từ chối theo chính sách authorization |
-| **If-Match** cũ | **412**, không ghi đè dữ liệu mới |
-| Hai request cạnh tranh cùng phiên bản | Tối đa một chuyển đổi thắng; request còn lại nhận kết quả phù hợp |
-| Gửi lặp cùng **Idempotency-Key** (nếu hỗ trợ) | Không lặp tác dụng phụ; phản hồi theo hợp đồng replay |
-| Gửi cùng key nhưng payload khác | Từ chối hoặc báo lỗi theo chính sách idempotency đã công bố |
-| Event cũ/trùng từ hệ thống khác | Không đảo ngược trạng thái hoặc ghi tác dụng phụ không phù hợp |
+| **draft + confirm**, valid data and permission | Transitions to **confirmed** once, version increments, event recorded |
+| **draft + start_shipping** | Rejected; state and version unchanged |
+| **cancelled + confirm** | Returns disallowed-transition error; no confirm event emitted |
+| **confirmed + start_shipping**, missing stock reservation | Returns guard error; no shipment created |
+| Unauthorized caller + cancel | Rejected per authorization policy |
+| Stale **If-Match** | **412**; newer data not overwritten |
+| Two concurrent requests on same version | At most one transition wins; loser gets appropriate outcome |
+| Repeated same **Idempotency-Key** (if supported) | No duplicate side effects; response matches replay contract |
+| Same key with different payload | Rejected or errored per published idempotency policy |
+| Stale/duplicate event from another system | Does not revert state or record wrong side effects |
 
-Kiểm thử nên quan sát cả **trạng thái cuối**, **version**, **audit**, **event/outbox** và **mã lỗi**. Một test chỉ khẳng định HTTP status đúng chưa chứng minh rằng giao dịch không tạo ra tác dụng phụ sai.
+Tests should inspect **final state**, **version**, **audit logs**, **events/outbox**, and **error codes**. Asserting only the HTTP status does not prove no bad side effects occurred.
 
-## 10. Quy trình thiết kế cho một trạng thái mới
+## 10. Design Process for Adding a New State
 
-Khi muốn bổ sung trạng thái **on_hold** (tạm giữ) vào đơn hàng, trước hết hãy viết rõ ý nghĩa nghiệp vụ. Sau đó:
+To add an **on_hold** state to orders, start by writing down its exact business meaning. Then:
 
-1. Xác định **on_hold** được đi vào từ trạng thái nào và có thể thoát sang trạng thái nào; phân biệt tạm giữ tự động với tạm giữ bởi nhân viên.
-2. Liệt kê **guard**, quyền và tác dụng phụ của từng chuyển đổi, chẳng hạn yêu cầu lý do hoặc thời điểm hết hạn.
-3. Chọn endpoint hành động hoặc PATCH phù hợp, schema request và response; công bố lỗi **409**, **403** và **412** khi dùng tiền điều kiện HTTP, cùng các mã lỗi máy đọc.
-4. Bảo đảm các thao tác cập nhật bảo vệ được **đồng thời**, sự kiện phát ra và tính toàn vẹn giữa các hệ thống.
-5. Quyết định **client cũ** sẽ xử lý giá trị trạng thái mới như thế nào. Thêm enum mới có thể phá vỡ client dùng danh sách đóng hoặc switch không có nhánh dự phòng.
-6. Cập nhật sơ đồ trạng thái, tài liệu hợp đồng, ví dụ, kiểm thử tích hợp và hướng dẫn vận hành trước khi cho phép bên tích hợp sử dụng.
+1. Define which states can enter **on_hold** and which states it can exit to; separate automatic holds from manual staff holds.
+2. List **guards**, permissions, and side effects of each transition, such as requiring a reason or expiration time.
+3. Pick appropriate action endpoints or PATCH, request/response schemas; publish **409**, **403**, and **412** when using HTTP preconditions, along with machine-readable error codes.
+4. Ensure updates protect **concurrency**, emitted events, and cross-system integrity.
+5. Decide how **older clients** handle the new state value. Adding a new enum can break clients with closed lists or switches lacking fallback branches.
+6. Update state diagrams, contract docs, examples, integration tests, and runbooks before exposing it to integrators.
 
-### Bài tập vận dụng
+### Practice Exercise
 
-Một đơn hàng đang **confirmed**. Người mua gửi **cancel** gần như đồng thời với việc service kho gửi **start_shipping**. Cả hai request đều dựa trên phiên bản 12 của đơn hàng (hoặc dùng **If-Match: "order-901-v12"** nếu thiết kế PATCH cùng URI tài nguyên). Trong khi đó, một request **cancel** trùng lặp từ thiết bị di động cũng đến do timeout.
+An order is currently **confirmed**. The buyer sends **cancel** nearly simultaneously with the warehouse service sending **start_shipping**. Both requests are based on order version 12 (or use **If-Match: "order-901-v12"** if designed as PATCH on the same resource URI). Meanwhile, a duplicate **cancel** arrives from the mobile app due to a timeout.
 
-Hãy thiết kế cách server bảo đảm không có hai chuyển đổi xung đột cùng thành công. Giải thích:
+Design how the server ensures no two conflicting transitions both succeed. Explain:
 
-- Request nào có thể thắng, request còn lại phải nhận mã lỗi gì, và tại sao?
-- Server cần kiểm tra **trạng thái**, **version**, **quyền** và **guard** tại thời điểm nào?
-- Nếu hỗ trợ **Idempotency-Key**, request **cancel** gửi lại cần hành xử ra sao?
-- Client nên làm gì khi nhận **409 Conflict** hoặc **412 Precondition Failed**?
-- Cần kiểm tra bản ghi và sự kiện nào sau thử nghiệm để chứng minh không phát sinh giao hàng và hủy đơn đồng thời?
+- Which request can win, what error code the other must receive, and why?
+- At what moment must the server check **state**, **version**, **permissions**, and **guards**?
+- If **Idempotency-Key** is supported, how should the retried **cancel** behave?
+- What should the client do when receiving **409 Conflict** or **412 Precondition Failed**?
+- Which records and events should be inspected after testing to prove shipping and cancellation did not both happen?
 
-**Điểm cần ghi nhớ:** Một trường trạng thái có kiểu dữ liệu hợp lệ chưa đủ để chuyển trạng thái hợp lệ. API phải kiểm tra **mũi tên của vòng đời**, **điều kiện nghiệp vụ**, **quyền thao tác** và **phiên bản tài nguyên** trước khi ghi; đồng thời công bố rõ lỗi và cách client phục hồi. Quy tắc chỉ thực sự đáng tin cậy khi được thực thi nguyên tử và kiểm thử với cả yêu cầu lặp, đồng thời và đến sai thứ tự.
+**Key takeaway:** A valid data type in a status field is not enough for a valid state transition. APIs must check **lifecycle arrows**, **business preconditions**, **action permissions**, and **resource versions** before writing, while clearly publishing errors and client recovery paths. Rules are truly reliable only when enforced atomically and tested against repeated, concurrent, and out-of-order requests.

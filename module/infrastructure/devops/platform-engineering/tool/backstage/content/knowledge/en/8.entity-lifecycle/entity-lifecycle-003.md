@@ -1,45 +1,45 @@
-# Đọc annotation managed-by-location và origin-location trong Backstage
+# Reading managed-by-location and origin-location Annotations in Backstage
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Software Catalog không chỉ lưu nội dung entity mà còn theo dõi **entity được đưa vào Catalog từ đâu và nguồn nào đang quản lý nó**. Thông tin provenance này đặc biệt hữu ích khi một entity được nạp từ Git repository, một Location trung gian, cấu hình khởi động của Backstage hoặc một hệ thống bên ngoài thông qua Entity Provider.
+The Software Catalog does not just store entity contents; it also tracks **where an entity was brought into the Catalog from and which source currently manages it**. This provenance information is especially useful when an entity is loaded from a Git repository, an intermediate Location, Backstage startup configuration, or an external system via an Entity Provider.
 
-Backstage thể hiện thông tin đó qua hai annotation hệ thống:
+Backstage represents this information using two system annotations:
 
 - `backstage.io/managed-by-location`
 - `backstage.io/managed-by-origin-location`
 
-Tên chương trình học của bài gọi ngắn annotation thứ hai là “origin-location”. **Tên khóa chính thức trong Backstage là `backstage.io/managed-by-origin-location`**; không có khóa chuẩn `backstage.io/origin-location` tương đương trong danh sách well-known annotations hiện hành.
+The curriculum title for this lesson refers to the second annotation in short as “origin-location”. **The official key name in Backstage is `backstage.io/managed-by-origin-location`**; there is no equivalent standard `backstage.io/origin-location` key in the current list of well-known annotations.
 
-Bài học thuộc chương **Vòng đời entity** của module `DEVOPS_BACKSTAGE`. Sau khi hoàn thành, bạn có thể:
+This lesson belongs to the **Entity Lifecycle** chapter of the `DEVOPS_BACKSTAGE` module. Upon completion, you will be able to:
 
-1. Đọc và diễn giải hai annotation provenance trên một entity đã được Catalog xử lý.
-2. Phân biệt location đang trực tiếp cung cấp entity với location đăng ký ban đầu dẫn đến entity được tạo.
-3. Nhận biết trường hợp hai giá trị bằng nhau và trường hợp khác nhau do delegation hoặc bootstrap.
-4. Hiểu định dạng location reference và tránh phân tích chuỗi sai cách.
-5. Dùng provenance để tìm nguồn metadata, điều tra lỗi và xác định thao tác cập nhật hoặc gỡ đăng ký phù hợp.
-6. Phân biệt hai annotation này với `backstage.io/source-location`, `backstage.io/view-url` và `backstage.io/edit-url`.
+1. Read and interpret both provenance annotations on a Catalog-processed entity.
+2. Distinguish the location directly providing the entity from the initially registered location that led to its creation.
+3. Recognize when both values are equal and when they differ due to delegation or bootstrapping.
+4. Understand the location reference format and avoid parsing the string incorrectly.
+5. Use provenance to locate metadata sources, investigate errors, and choose the right update or unregister action.
+6. Distinguish these two annotations from `backstage.io/source-location`, `backstage.io/view-url`, and `backstage.io/edit-url`.
 
-## 2. Location reference và provenance trong Catalog
+## 2. Location References and Provenance in the Catalog
 
-### 2.1. Location là điểm vào của dữ liệu
+### 2.1. A Location Is the Entry Point of Data
 
-Backstage Catalog tiếp nhận entity thông qua các nguồn được đăng ký. Một nguồn có thể là:
+The Backstage Catalog ingests entities through registered sources. A source can be:
 
-- URL trỏ tới file descriptor trong Git.
-- `Location` entity trỏ tới một hoặc nhiều descriptor khác.
-- Vị trí cấu hình tĩnh trong `app-config.yaml`.
-- Nguồn dữ liệu do Entity Provider cung cấp, chẳng hạn HR, LDAP hoặc hệ thống quản lý tài sản.
+- A URL pointing to a descriptor file in Git.
+- A `Location` entity pointing to one or more other descriptors.
+- A static configuration entry in `app-config.yaml`.
+- A data source supplied by an Entity Provider, such as HR, LDAP, or an asset management system.
 
-Catalog xử lý entity qua các giai đoạn ingestion, processing và stitching trước khi trả entity hoàn chỉnh qua API. Trong quá trình này, Catalog ghi nhận thông tin về nguồn quản lý để có thể theo dõi vòng đời entity.
+The Catalog processes entities through ingestion, processing, and stitching before returning the complete entity via the API. During this process, the Catalog records managing-source information so the entity lifecycle can be tracked.
 
-Một **location reference** có dạng tổng quát:
+A **location reference** has the general format:
 
 ```text
 <type>:<target>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 url:https://github.com/acme/payments/blob/main/catalog-info.yaml
@@ -47,33 +47,33 @@ file:/workspace/backstage/catalog/payment-api.yaml
 bootstrap:bootstrap
 ```
 
-`type` cho biết loại location; `target` là giá trị phụ thuộc loại đó. Target có thể chứa dấu hai chấm, ví dụ `https://`, nên không được mặc định rằng chuỗi luôn chỉ có hai phần khi tách bằng `:`.
+`type` indicates the location type; `target` is the value depending on that type. Targets may contain colons, such as `https://`, so never assume splitting on `:` always produces exactly two parts.
 
-Location reference là định danh nguồn mà Catalog dùng trong quá trình ingestion và quản lý entity. Nó không nhất thiết là một URL HTTP, cũng không bảo đảm trỏ tới đúng một file duy nhất.
+A location reference is a source identifier used by the Catalog during entity ingestion and management. It is not necessarily an HTTP URL, nor is it guaranteed to point to a single file.
 
-### 2.2. Hai câu hỏi provenance khác nhau
+### 2.2. Two Distinct Provenance Questions
 
-Khi đọc entity, hãy tách hai câu hỏi:
+When inspecting an entity, separate two questions:
 
-| Annotation | Câu hỏi cần trả lời | Ý nghĩa |
+| Annotation | Question Answered | Meaning |
 | --- | --- | --- |
-| `backstage.io/managed-by-location` | Nguồn nào hiện trực tiếp quản lý/cung cấp entity này? | Location mà entity được lấy từ đó trong luồng xử lý hiện tại |
-| `backstage.io/managed-by-origin-location` | Việc đăng ký nguồn nào ban đầu đã dẫn đến entity này được đưa vào Catalog? | Location gốc khởi phát chuỗi ingestion |
+| `backstage.io/managed-by-location` | Which source currently manages/provides this entity directly? | The location from which the entity was fetched in the current processing flow |
+| `backstage.io/managed-by-origin-location` | Which initial source registration led to this entity entering the Catalog? | The root location that initiated the ingestion chain |
 
-Trong luồng đơn giản, một URL location được đăng ký trực tiếp qua Catalog mà không đi qua bootstrap hoặc Location trung gian, nên cả hai annotation thường có cùng giá trị. Nếu nguồn được đăng ký từ `app-config.yaml` hoặc location ban đầu trỏ tới một `Location` khác, nguồn trực tiếp và nguồn khởi phát có thể khác nhau.
+In a simple flow, a URL location is registered directly via the Catalog without going through bootstrap or an intermediate Location, so both annotations usually hold the same value. If the source was registered from `app-config.yaml` or the initial location points to another `Location`, the direct source and the origin source can differ.
 
-Có thể nhớ:
+You can remember them as:
 
-- **Managed by**: “entity được lấy và quản lý trực tiếp từ đâu?”
-- **Managed by origin**: “việc đăng ký nào ban đầu đã khiến entity xuất hiện?”
+- **Managed by**: “Where is the entity directly fetched and managed from?”
+- **Managed by origin**: “Which initial registration caused the entity to appear?”
 
-`origin` ở đây nói về nguồn đăng ký trong Catalog, không đồng nghĩa với Git origin remote, tác giả commit, repository chứa mã nguồn hay nơi tạo ra hạ tầng vật lý.
+Here, `origin` refers to the registration source in the Catalog, not the Git origin remote, commit author, source-code repository, or where physical infrastructure was provisioned.
 
-## 3. Đọc từng annotation
+## 3. Reading Each Annotation
 
 ### 3.1. `backstage.io/managed-by-location`
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -81,20 +81,20 @@ metadata:
     backstage.io/managed-by-location: url:https://github.com/acme/payments/blob/main/catalog-info.yaml
 ```
 
-Annotation này chứa location reference của nguồn mà Catalog lấy entity. Catalog tự thêm annotation khi fetch entity từ một location đã đăng ký; trong descriptor YAML thông thường, người viết **không cần tự khai báo** khóa này.
+This annotation holds the location reference of the source from which the Catalog fetched the entity. The Catalog adds it automatically when fetching an entity from a registered location; in regular descriptor YAML, authors **do not need to declare** this key themselves.
 
-Một location có thể cung cấp nhiều entity, vì vậy đây là quan hệ nhiều entity cùng trỏ về một nguồn. Không nên suy luận rằng mỗi entity nhất thiết phải có một location riêng.
+One location can supply multiple entities, so this is a many-entities-to-one-source relationship. Do not infer that each entity must have its own separate location.
 
-Khi xem annotation này, có thể dùng nó để:
+When viewing this annotation, use it to:
 
-- Xác định URL/file hoặc provider đang cấp dữ liệu cho entity.
-- Tìm nơi cần sửa metadata nguồn.
-- Phân biệt entity do một location trung gian cung cấp với entity được đăng ký trực tiếp.
-- Hỗ trợ điều tra vì sao một entity được cập nhật lại hoặc biến mất sau khi nguồn thay đổi.
+- Identify the URL/file or provider supplying data for the entity.
+- Find where source metadata needs to be edited.
+- Distinguish an entity supplied by an intermediate location from one registered directly.
+- Aid investigation into why an entity was re-updated or disappeared after a source changed.
 
 ### 3.2. `backstage.io/managed-by-origin-location`
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -102,26 +102,26 @@ metadata:
     backstage.io/managed-by-origin-location: url:https://github.com/acme/platform-catalog/blob/main/locations.yaml
 ```
 
-Annotation này chứa location reference của **đăng ký ban đầu** dẫn đến entity được tạo. Trong trường hợp đơn giản, nó bằng `backstage.io/managed-by-location`. Khi một location được đăng ký rồi tiếp tục khai báo hoặc ủy quyền tới location khác, hai giá trị có thể khác nhau:
+This annotation holds the location reference of the **initial registration** that led to the entity's creation. In simple cases, it equals `backstage.io/managed-by-location`. When a registered location declares or delegates to another location, the two values can differ:
 
-- `managed-by-location` cho biết nguồn trực tiếp cung cấp descriptor entity.
-- `managed-by-origin-location` giữ dấu vết của location đã khởi đầu chuỗi đăng ký.
+- `managed-by-location` indicates the direct source providing the entity descriptor.
+- `managed-by-origin-location` keeps the trail of the location that started the registration chain.
 
-Một trường hợp phổ biến là `bootstrap:bootstrap`: location gốc được đăng ký từ `app-config.yaml` của một Backstage installation, sau đó location này dẫn đến file hoặc location con. Entity cuối cùng có thể được quản lý trực tiếp từ URL con nhưng vẫn giữ origin là bootstrap location.
+A common case is `bootstrap:bootstrap`: the root location is registered from `app-config.yaml` of a Backstage installation, which then leads to child files or locations. The final entity may be managed directly from a child URL while still retaining the bootstrap location as its origin.
 
-### 3.3. Không tự ghi hai annotation hệ thống vào descriptor thông thường
+### 3.3. Do Not Manually Write System Annotations in Regular Descriptors
 
-Với entity được Catalog lấy từ registered Location, hai annotation provenance do Catalog tự gắn. Không nên chép giá trị mẫu vào `catalog-info.yaml` để “ép” Catalog nhận một nguồn cụ thể; làm vậy sẽ gây hiểu nhầm giữa metadata do tác giả khai báo và metadata do Catalog quản lý.
+For entities fetched by the Catalog from a registered Location, the two provenance annotations are attached by the Catalog itself. Do not copy example values into `catalog-info.yaml` to “force” the Catalog to accept a particular source; doing so confuses author-declared metadata with Catalog-managed metadata.
 
-Có một ngoại lệ kỹ thuật cần phân biệt: **custom Entity Provider** tự tạo entity thay vì để Catalog đọc từ Location thông thường. Theo hướng dẫn phát triển provider hiện hành, mỗi `DeferredEntity` do provider phát ra cần có cả hai annotation location phù hợp. Ví dụ provider có thể dùng location reference riêng như `hr-user:https://hr.example.com/api/users` để thể hiện nguồn dữ liệu HR. Đây là trách nhiệm của code provider, không phải lý do để người viết `catalog-info.yaml` thông thường tự thêm các khóa này.
+There is one technical exception to distinguish: a **custom Entity Provider** creating entities itself instead of having the Catalog read from a regular Location. Per current provider development guidelines, each `DeferredEntity` emitted by a provider must include both appropriate location annotations. For example, a provider might use a custom location reference like `hr-user:https://hr.example.com/api/users` to represent the HR data source. This is the provider code's responsibility, not a reason for authors of regular `catalog-info.yaml` files to add these keys manually.
 
-## 4. Trường hợp hai annotation giống và khác nhau
+## 4. When Both Annotations Match vs. When They Differ
 
-### 4.1. Đăng ký trực tiếp một file
+### 4.1. Directly Registering a Single File
 
-Giả sử người vận hành đăng ký trực tiếp URL của descriptor qua Catalog, không thông qua location cha hoặc bootstrap:
+Suppose an operator directly registers a descriptor URL via the Catalog, without a parent location or bootstrap:
 
-Entity `Component:default/payment-api` được đọc trực tiếp từ file đó. Trong entity đã xử lý, phần annotation provenance có thể có dạng:
+The entity `Component:default/payment-api` is read directly from that file. In the processed entity, the provenance annotations may look like:
 
 ```yaml
 metadata:
@@ -131,14 +131,14 @@ metadata:
     backstage.io/managed-by-origin-location: url:https://github.com/acme/payments/blob/main/catalog-info.yaml
 ```
 
-Hai giá trị bằng nhau vì không có location trung gian trong luồng đăng ký. Đây là tình huống dễ gặp nhất khi một repository đăng ký trực tiếp `catalog-info.yaml`.
+The two values match because there is no intermediate location in the registration flow. This is the most common scenario when a repository directly registers `catalog-info.yaml`.
 
-### 4.2. Location gốc ủy quyền tới location con
+### 4.2. Root Location Delegating to a Child Location
 
-Giả sử một location gốc được đăng ký từ `locations.yaml`, nội dung dẫn tới descriptor ở repository dịch vụ:
+Suppose a root location is registered from `locations.yaml`, whose content points to a descriptor in a service repository:
 
 ```yaml
-# locations.yaml (ví dụ mô tả nguồn đăng ký)
+# locations.yaml (example describing the registration source)
 apiVersion: backstage.io/v1alpha1
 kind: Location
 metadata:
@@ -149,7 +149,7 @@ spec:
     - https://github.com/acme/payments/blob/main/catalog-info.yaml
 ```
 
-Khi Catalog xử lý location gốc và đi tiếp tới file `catalog-info.yaml`, entity `payment-api` có thể mang hai giá trị khác nhau:
+When the Catalog processes the root location and follows it to `catalog-info.yaml`, the `payment-api` entity can carry two different values:
 
 ```yaml
 metadata:
@@ -159,18 +159,18 @@ metadata:
     backstage.io/managed-by-origin-location: url:https://github.com/acme/platform-catalog/blob/main/locations.yaml
 ```
 
-Đọc kết quả:
+Reading the result:
 
-1. Descriptor của `payment-api` được lấy trực tiếp từ URL trong repository `payments`.
-2. Việc đưa nó vào Catalog bắt đầu từ location `locations.yaml` trong repository `platform-catalog`.
-3. `managed-by-location` chỉ nguồn trực tiếp.
-4. `managed-by-origin-location` giữ nguồn đăng ký ban đầu.
+1. The descriptor for `payment-api` was fetched directly from the URL in the `payments` repository.
+2. Bringing it into the Catalog started from the `locations.yaml` location in the `platform-catalog` repository.
+3. `managed-by-location` points to the direct source.
+4. `managed-by-origin-location` preserves the initial registration source.
 
-Ví dụ này minh họa ý nghĩa của delegation; chuỗi location reference thực tế phụ thuộc cách location được đăng ký và loại provider mà Backstage sử dụng.
+This example illustrates delegation; the exact location reference string depends on how the location was registered and which provider type Backstage uses.
 
-### 4.3. Bootstrap từ app-config.yaml
+### 4.3. Bootstrapping from app-config.yaml
 
-Giả sử URL được khai báo trong cấu hình tĩnh của Backstage:
+Suppose a URL is declared in Backstage's static configuration:
 
 ```yaml
 catalog:
@@ -179,13 +179,13 @@ catalog:
       target: https://github.com/acme/payments/blob/main/catalog-info.yaml
 ```
 
-Location được khởi tạo từ cấu hình cài đặt có thể mang origin reference:
+A location initialized from installation configuration may carry the origin reference:
 
 ```text
 bootstrap:bootstrap
 ```
 
-Entity cuối cùng có thể có:
+The final entity may have:
 
 ```yaml
 metadata:
@@ -194,61 +194,61 @@ metadata:
     backstage.io/managed-by-origin-location: bootstrap:bootstrap
 ```
 
-Điều này cho biết file Git là nguồn trực tiếp của entity, còn cấu hình cài đặt Backstage là nơi khởi phát đăng ký. Vì thế, khi cần thay đổi hoặc gỡ nguồn, người vận hành cần hiểu cả location trực tiếp lẫn location gốc.
+This shows that the Git file is the entity's direct source, while Backstage's installation configuration is where registration originated. Thus, when changing or removing the source, operators need to understand both the direct location and the origin location.
 
-## 5. Cách đọc và sử dụng trong thực tế
+## 5. Practical Usage and Inspection
 
-### 5.1. Đọc từ entity trong Catalog
+### 5.1. Reading from an Entity in the Catalog
 
-Mở trang entity trong Backstage, xem phần metadata/annotations hoặc dữ liệu entity JSON do Catalog API trả về. Tìm đúng hai khóa:
+Open the entity page in Backstage, view the metadata/annotations section or the entity JSON returned by the Catalog API. Look up these exact two keys:
 
 ```text
 metadata.annotations["backstage.io/managed-by-location"]
 metadata.annotations["backstage.io/managed-by-origin-location"]
 ```
 
-Ghi lại cả hai giá trị trước khi thực hiện thao tác quản trị. Không chỉ nhìn một URL rồi mặc định đó là repository mã nguồn hoặc vị trí duy nhất có thể sửa entity.
+Record both values before performing administrative actions. Do not look at just one URL and assume it is the source-code repository or the only place where the entity can be modified.
 
-### 5.2. Lần ngược nguồn metadata
+### 5.2. Tracing Back to the Metadata Source
 
-Khi `managed-by-location` là `url:...`, mở location đó bằng công cụ Git hoặc trình duyệt phù hợp, rồi tìm entity descriptor có `kind`, `metadata.namespace` và `metadata.name` tương ứng. Nếu giá trị là `file:...`, đó có thể là file cục bộ trong môi trường phát triển hoặc test. Nếu là `bootstrap:bootstrap` hoặc một scheme riêng của provider, cần xem cấu hình hoặc logic của nguồn đó để hiểu cách truy xuất.
+When `managed-by-location` is `url:...`, open that location using an appropriate Git tool or browser, then find the entity descriptor matching `kind`, `metadata.namespace`, and `metadata.name`. If the value is `file:...`, it may be a local file in a development or test environment. If it is `bootstrap:bootstrap` or a provider-specific scheme, inspect that source's configuration or logic to understand how it is retrieved.
 
-Sau khi xác định location trực tiếp, so sánh với origin:
+After identifying the direct location, compare it with the origin:
 
-- Nếu giống nhau: luồng thường đi thẳng từ nguồn đã đăng ký đến entity.
-- Nếu khác nhau: tìm `Location` trung gian, bootstrap entry hoặc provider đã khởi phát luồng.
-- Nếu scheme không quen thuộc: tìm provider/location handler tương ứng; không tự giả định đó là URL HTTP.
+- If they match: the flow usually goes straight from the registered source to the entity.
+- If they differ: locate the intermediate `Location`, bootstrap entry, or provider that initiated the flow.
+- If the scheme is unfamiliar: locate the corresponding provider/location handler; do not assume it is an HTTP URL.
 
-### 5.3. Dùng provenance khi cập nhật entity
+### 5.3. Using Provenance When Updating an Entity
 
-Nếu metadata hiển thị sai hoặc cũ:
+If displayed metadata is wrong or stale:
 
-1. Đọc cả hai annotation và xác định location trực tiếp.
-2. Tìm file nguồn hoặc provider tạo ra entity.
-3. Sửa descriptor tại nguồn có thẩm quyền, hoặc sửa hệ thống upstream nếu entity do provider đồng bộ.
-4. Để Catalog xử lý lại theo cơ chế refresh/schedule/event của nguồn đó.
-5. Đọc lại entity sau khi processing hoàn tất để xác nhận metadata mới và kiểm tra lỗi xử lý.
+1. Read both annotations and identify the direct location.
+2. Find the source file or provider generating the entity.
+3. Fix the descriptor at the authoritative source, or fix the upstream system if the entity is synced by a provider.
+4. Let the Catalog reprocess according to that source's refresh/schedule/event mechanism.
+5. Re-read the entity after processing finishes to verify the new metadata and check for processing errors.
 
-Không nên sửa trực tiếp annotation provenance trong entity API để thay thế việc sửa nguồn. Khi Catalog xử lý lại, annotation có thể được tạo lại từ registered location/provider.
+Do not edit provenance annotations directly via the entity API as a substitute for fixing the source. When the Catalog reprocesses, annotations may be regenerated from the registered location/provider.
 
-## 6. Annotation trong custom Entity Provider
+## 6. Annotations in a Custom Entity Provider
 
-### 6.1. Provider chịu trách nhiệm khai báo nguồn
+### 6.1. The Provider Is Responsible for Declaring the Source
 
-Entity Provider lấy dữ liệu từ hệ thống ngoài rồi chuyển thành entity để Catalog xử lý. Ví dụ: provider đồng bộ User từ HR, Group từ LDAP hoặc Resource từ cloud inventory. Với luồng này, không có một `catalog-info.yaml` được Catalog fetch trực tiếp để tự xác định location.
+An Entity Provider fetches data from an external system and converts it into entities for Catalog processing. Examples: a provider syncing Users from HR, Groups from LDAP, or Resources from cloud inventory. In this flow, there is no `catalog-info.yaml` fetched directly by the Catalog to infer the location automatically.
 
-Vì vậy, mỗi `DeferredEntity` do provider phát ra phải chứa hai annotation provenance:
+Therefore, every `DeferredEntity` emitted by a provider must include both provenance annotations:
 
 - `backstage.io/managed-by-location`
 - `backstage.io/managed-by-origin-location`
 
-Provider chọn location reference phù hợp với nguồn dữ liệu. Ví dụ, provider đồng bộ nhân sự từ API HR có thể dùng:
+The provider chooses a location reference fitting the data source. For instance, a provider syncing employees from an HR API might use:
 
 ```text
 hr-user:https://hr.example.com/api/users
 ```
 
-Ví dụ TypeScript rút gọn:
+Condensed TypeScript example:
 
 ```typescript
 import {
@@ -279,42 +279,42 @@ const user: UserEntity = {
 };
 ```
 
-Trong ví dụ, hai annotation bằng nhau vì provider lấy entity trực tiếp từ một nguồn HR. Nếu provider có bước phân cấp nguồn riêng, giá trị origin cần phản ánh location khởi phát phù hợp. Không dùng URL giả hoặc giá trị không thể giải thích; location reference cần giúp người vận hành nhận diện nguồn thực.
+In this example, both annotations are equal because the provider fetches the entity directly from a single HR source. If a provider has its own source hierarchy, the origin value should reflect the appropriate initiating location. Do not use fake URLs or unexplainable values; the location reference should help operators identify the real source.
 
-### 6.2. `locationKey` không phải hai annotation provenance
+### 6.2. `locationKey` Is Not the Provenance Annotations
 
-Khi gọi `EntityProviderConnection.applyMutation`, mỗi entity có thể đi kèm `locationKey`. Đây là khóa opaque dùng để **giải quyết xung đột và xác định bucket quản lý của provider**, không phải một annotation hiển thị cho người dùng.
+When calling `EntityProviderConnection.applyMutation`, each entity can carry a `locationKey`. This is an opaque key used for **conflict resolution and identifying the provider's management bucket**, not a user-facing annotation.
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| `managed-by-location` | Ghi location reference trực tiếp trong entity metadata | `hr-user:https://hr.example.com/api/users` |
-| `managed-by-origin-location` | Ghi location reference gốc dẫn đến entity | `hr-user:https://hr.example.com/api/users` |
-| `locationKey` | Khóa nội bộ để provider xác định entity thuộc bucket nào khi mutation | `hr-user:production` |
+| `managed-by-location` | Records the direct location reference in entity metadata | `hr-user:https://hr.example.com/api/users` |
+| `managed-by-origin-location` | Records the root location reference leading to the entity | `hr-user:https://hr.example.com/api/users` |
+| `locationKey` | Internal key for the provider to identify which bucket an entity belongs to during mutations | `hr-user:production` |
 
-Provider nên dùng `locationKey` ổn định và duy nhất theo provider instance. Nếu hai provider cùng phát ra một entity reference (kind, namespace, name), location key giúp Catalog ngăn provider khác chiếm quyền cập nhật entity không thuộc bucket của nó.
+Providers should use a `locationKey` that is stable and unique per provider instance. If two providers emit the same entity reference (kind, namespace, name), the location key helps the Catalog prevent another provider from overwriting an entity that does not belong to its bucket.
 
-### 6.3. Đồng bộ toàn phần và delta
+### 6.3. Full Sync and Delta Sync
 
-Provider có thể cập nhật bucket bằng hai kiểu mutation:
+A provider can update its bucket using two mutation types:
 
-- **Full mutation** thay toàn bộ tập entity mà provider đang quản lý bằng snapshot mới. Phù hợp khi provider có thể đọc toàn bộ dữ liệu từ hệ thống ngoài.
-- **Delta mutation** chỉ thêm/cập nhật entity mới và loại bỏ entity đã biến mất. Phù hợp với nguồn phát sự kiện hoặc webhook.
+- **Full mutation** replaces the entire set of entities managed by the provider with a new snapshot. Suitable when the provider can read all data from the external system.
+- **Delta mutation** only adds/updates new entities and removes disappeared ones. Suitable for event-driven or webhook sources.
 
-Khi provider loại một entity khỏi bucket, Catalog có thể xóa entity đó cùng các entity con do processing sinh ra nếu chúng không còn được nguồn nào khác giữ lại. Vì vậy, logic xóa của provider cần dựa trên dữ liệu nguồn có thẩm quyền và được kiểm tra cẩn thận.
+When a provider removes an entity from its bucket, the Catalog may delete that entity along with child entities generated during processing if no other source retains them. Thus, provider deletion logic should rely on authoritative source data and be tested carefully.
 
-## 7. Phân biệt với các annotation chỉ vị trí mã nguồn hoặc liên kết
+## 7. Distinguishing from Source-Code or Link Annotations
 
-Hai annotation provenance dễ bị nhầm với các khóa khác:
+The two provenance annotations are easily confused with other keys:
 
-| Annotation | Ý nghĩa | Câu hỏi được trả lời |
+| Annotation | Meaning | Question Answered |
 | --- | --- | --- |
-| `backstage.io/managed-by-location` | Location trực tiếp quản lý/cung cấp entity | Catalog lấy metadata entity từ đâu? |
-| `backstage.io/managed-by-origin-location` | Location đăng ký ban đầu dẫn đến entity | Luồng đăng ký bắt đầu từ đâu? |
-| `backstage.io/source-location` | Location mã nguồn của entity, thường là Component | Mã nguồn của phần mềm nằm ở đâu? |
-| `backstage.io/view-url` | URL xem metadata chuẩn tắc của entity | Tôi xem descriptor/metadata nguồn ở đâu? |
-| `backstage.io/edit-url` | URL chỉnh sửa nguồn metadata | Tôi sửa descriptor ở đâu? |
+| `backstage.io/managed-by-location` | Location directly managing/providing the entity | Where does the Catalog get entity metadata from? |
+| `backstage.io/managed-by-origin-location` | Initial registered location leading to the entity | Where did the registration flow start? |
+| `backstage.io/source-location` | Source code location of the entity, usually a Component | Where does the software's source code live? |
+| `backstage.io/view-url` | Canonical URL to view entity metadata | Where do I view the source descriptor/metadata? |
+| `backstage.io/edit-url` | URL to edit the metadata source | Where do I edit the descriptor? |
 
-Ví dụ Component được quản lý từ một catalog repository trung tâm, trong khi mã nguồn thực nằm trong repository dịch vụ:
+Example of a Component managed from a central catalog repository while actual source code lives in a service repository:
 
 ```yaml
 metadata:
@@ -326,86 +326,86 @@ metadata:
     backstage.io/edit-url: https://github.com/acme/platform-catalog/edit/main/payments.yaml
 ```
 
-Đây là ví dụ về ý nghĩa các trường, không phải hướng dẫn tự ghi hai annotation managed-by vào descriptor thông thường. `source-location`, `view-url` và `edit-url` có mục đích khác và có thể được tổ chức khai báo khi phù hợp.
+This is an example illustrating field meanings, not an instruction to manually write the two `managed-by` annotations into regular descriptors. `source-location`, `view-url`, and `edit-url` serve different purposes and may be declared by an organization when appropriate.
 
-## 8. Vòng đời Location và ảnh hưởng khi gỡ đăng ký
+## 8. Location Lifecycle and Unregister Impact
 
-### 8.1. Sửa nguồn trước, không sửa dấu vết
+### 8.1. Fix the Source First, Not the Trail
 
-Nếu entity có metadata sai, hãy cập nhật file hoặc hệ thống upstream đang được location quản lý. Sau đó để Catalog refresh hoặc provider chạy lại. Hai annotation provenance được Catalog/provider tạo theo nguồn; chỉnh chúng bằng tay không thay đổi nguồn thật và có thể bị ghi đè ở lần xử lý kế tiếp.
+If an entity has incorrect metadata, update the file or upstream system managed by the location. Then let the Catalog refresh or the provider re-run. Both provenance annotations are generated by the Catalog/provider based on the source; editing them manually does not change the real source and may be overwritten on the next processing run.
 
-### 8.2. Phân biệt static location và location đăng ký động
+### 8.2. Distinguishing Static Locations from Dynamically Registered Locations
 
-Location có thể được cấu hình tĩnh trong `app-config.yaml` hoặc được đăng ký động qua Catalog API/giao diện:
+Locations can be statically configured in `app-config.yaml` or dynamically registered via the Catalog API/UI:
 
-- **Static location** trong `catalog.locations` được quản lý bởi cấu hình cài đặt. Tài liệu Backstage nêu rõ chúng không thể được gỡ qua Catalog locations API; muốn bỏ nguồn phải xóa mục tương ứng khỏi cấu hình và triển khai lại.
-- **Dynamic location** được đăng ký qua Catalog có thể được gỡ bằng cơ chế unregister tương ứng. Trước khi gỡ, cần xem origin và các entity con được sinh ra từ location đó.
-- **Entity Provider** quản lý bucket riêng; cập nhật hoặc loại entity thông qua mutation của provider, không xem nó như một URL Location thông thường.
+- **Static locations** in `catalog.locations` are managed by installation configuration. Backstage documentation explicitly states they cannot be removed via the Catalog locations API; to remove the source, delete the corresponding entry from the config and redeploy.
+- **Dynamic locations** registered via the Catalog can be removed using the corresponding unregister mechanism. Before removing, inspect the origin and child entities generated from that location.
+- **Entity Providers** manage their own buckets; update or remove entities through provider mutations rather than treating them as ordinary URL Locations.
 
-### 8.3. Gỡ một location có thể ảnh hưởng nhiều entity
+### 8.3. Removing One Location Can Affect Multiple Entities
 
-Một location gốc có thể dẫn tới một `Location` entity và nhiều Component/API/Resource ở các file con. Nếu gỡ nguồn gốc, Catalog có thể xóa cả các entity được sinh ra từ nhánh đó, miễn là không còn nguồn khác giữ chúng. Không nên chỉ nhìn entity đang mở rồi đoán rằng unregister chỉ ảnh hưởng một bản ghi.
+A root location can lead to a `Location` entity and multiple Components/APIs/Resources in child files. Removing the root source can cause the Catalog to delete all entities generated from that branch, provided no other source retains them. Do not look only at the open entity and assume unregistering affects only a single record.
 
-Ngược lại, nếu một entity không còn được nguồn cha tham chiếu, nó có thể trở thành **orphan**. Catalog có thể thêm annotation `backstage.io/orphan: 'true'` để biểu thị trạng thái này. Đây là annotation khác, do Catalog tự quản lý; không tự ghi nó vào descriptor. Tùy `catalog.orphanStrategy`, entity orphan có thể được giữ lại hoặc tự động dọn theo chính sách.
+Conversely, if an entity is no longer referenced by a parent source, it can become an **orphan**. The Catalog may add the annotation `backstage.io/orphan: 'true'` to indicate this state. This is another Catalog-managed annotation; do not write it manually into descriptors. Depending on `catalog.orphanStrategy`, orphaned entities may be kept or automatically cleaned up by policy.
 
-Xóa trực tiếp một entity vẫn đang được location/provider hoạt động quản lý thường không giải quyết được nguồn gốc: nó có thể được xử lý và xuất hiện lại ở lần refresh tiếp theo. Trước khi xóa, hãy xác định nguồn quản lý và cập nhật/gỡ nguồn đó theo đúng cơ chế.
+Directly deleting an entity still managed by an active location/provider usually does not resolve the root source: it may be reprocessed and reappear on the next refresh. Before deleting, identify the managing source and update/remove that source using the proper mechanism.
 
-### 8.4. Quy trình an toàn trước khi unregister
+### 8.4. Safe Pre-Unregister Workflow
 
-1. Ghi nhận entity reference đầy đủ: kind, namespace và name.
-2. Đọc cả `managed-by-location` và `managed-by-origin-location`.
-3. Xác định location gốc có dẫn tới các entity khác hay không.
-4. Kiểm tra xem entity có được một location hoặc provider khác quản lý không.
-5. Xác nhận với owner của nguồn và đánh giá ảnh hưởng đến các entity con.
-6. Thay đổi cấu hình, Location descriptor hoặc dữ liệu upstream tại nguồn có thẩm quyền.
-7. Chờ Catalog xử lý, sau đó kiểm tra orphan status, entity graph và kết quả cuối.
+1. Record the full entity reference: kind, namespace, and name.
+2. Read both `managed-by-location` and `managed-by-origin-location`.
+3. Determine whether the root location leads to other entities.
+4. Check whether the entity is managed by another location or provider.
+5. Confirm with the source owner and assess the impact on child entities.
+6. Update configuration, Location descriptors, or upstream data at the authoritative source.
+7. Wait for the Catalog to process, then inspect orphan status, the entity graph, and the final result.
 
 ## 9. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 | --- | --- | --- |
-| Hai annotation có cùng giá trị | Entity được đăng ký trực tiếp từ một location | Đây là kết quả bình thường khi không có delegation |
-| Hai annotation khác nhau | Có Location trung gian hoặc bootstrap registration | Lần ngược origin để tìm nguồn khởi phát; kiểm tra location trực tiếp để tìm descriptor |
-| Giá trị không bắt đầu bằng `url:` | Nguồn dùng loại location khác hoặc scheme riêng của provider | Xác định loại location/provider; không mặc định đó là URL |
-| Target chứa nhiều dấu `:` | URL hoặc target có định dạng riêng | Parse theo quy ước `<type>:<target>`; không dùng thao tác split đơn giản thành đúng hai phần |
-| Entity Provider phát entity nhưng Catalog không hiển thị | Thiếu annotation location bắt buộc hoặc provider không gửi mutation đúng | Kiểm tra cả hai annotation, `locationKey`, log provider và processing errors |
-| Entity thay đổi rồi quay lại giá trị cũ | Nguồn có thẩm quyền chưa được sửa hoặc provider vẫn đồng bộ dữ liệu cũ | Sửa nguồn upstream, kiểm tra lịch refresh và lần mutation gần nhất |
-| Entity xuất hiện lại sau khi xóa | Location/provider vẫn đang quản lý và phát entity | Gỡ hoặc cập nhật nguồn quản lý trước khi xóa entity |
-| Unregister một location làm mất nhiều entity | Location là root của nhiều entity được xử lý từ các file con | Khôi phục/đăng ký lại nguồn nếu cần, rồi thiết kế lại ranh giới Location |
-| Entity có `backstage.io/orphan: 'true'` | Không còn nguồn cha giữ entity hoạt động | Xác minh entity còn cần thiết, sau đó reclaim hoặc xóa theo chính sách orphan |
+| Both annotations have the same value | Entity was registered directly from a single location | Normal result when there is no delegation |
+| Both annotations differ | Intermediate Location or bootstrap registration exists | Trace back the origin to find the initiating source; check the direct location for the descriptor |
+| Value does not start with `url:` | Source uses another location type or a provider-specific scheme | Identify the location/provider type; do not assume it is a URL |
+| Target contains multiple `:` characters | URL or target has its own format | Parse per `<type>:<target>` convention; do not use a naive split into exactly two parts |
+| Entity Provider emits entity, but Catalog does not display it | Missing required location annotations or provider not sending valid mutations | Check both annotations, `locationKey`, provider logs, and processing errors |
+| Entity changes then reverts to old value | Authoritative source has not been updated or provider still syncs stale data | Fix upstream source; check refresh schedule and latest mutation |
+| Entity reappears after deletion | Location/provider still manages and emits the entity | Remove or update the managing source before deleting the entity |
+| Unregistering one location removes many entities | Location was the root of multiple entities processed from child files | Restore/re-register the source if needed, then redesign Location boundaries |
+| Entity has `backstage.io/orphan: 'true'` | No parent source keeps the entity active | Verify whether the entity is still needed, then reclaim or delete per orphan policy |
 
-## 10. Bài tập thực hành
+## 10. Hands-on Exercise
 
-Một Backstage portal có ba nguồn:
+A Backstage portal has three sources:
 
-- `app-config.yaml` đăng ký Location của catalog trung tâm.
-- Location trung tâm tham chiếu tới `catalog-info.yaml` của `payment-api`.
-- Một Entity Provider đồng bộ User từ hệ thống HR.
+- `app-config.yaml` registers the central catalog Location.
+- The central Location references `catalog-info.yaml` of `payment-api`.
+- An Entity Provider syncs Users from the HR system.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Dự đoán hai annotation của `payment-api` trong trường hợp đăng ký trực tiếp.
-2. Giải thích vì sao giá trị origin có thể là `bootstrap:bootstrap` khi đăng ký bắt đầu từ cấu hình cài đặt.
-3. Phân biệt `managed-by-location` với `managed-by-origin-location` khi catalog trung tâm tham chiếu tới repository dịch vụ.
-4. Mô tả hai annotation mà Entity Provider HR cần gắn lên User entity.
-5. Giải thích vai trò của `locationKey` và vì sao nó không thay thế location reference trong annotation.
-6. Xác định thao tác nào cần thực hiện nếu muốn ngừng đồng bộ một User hoặc gỡ Location trung tâm.
-7. Giải thích vì sao `backstage.io/source-location` không thể thay thế `managed-by-location`.
+1. Predict both annotations for `payment-api` in the direct registration case.
+2. Explain why the origin value can be `bootstrap:bootstrap` when registration starts from installation configuration.
+3. Distinguish `managed-by-location` from `managed-by-origin-location` when the central catalog references a service repository.
+4. Describe the two annotations the HR Entity Provider needs to attach to User entities.
+5. Explain the role of `locationKey` and why it does not replace location references in annotations.
+6. Identify which action is needed to stop syncing a User or remove the central Location.
+7. Explain why `backstage.io/source-location` cannot replace `managed-by-location`.
 
-**Tiêu chí hoàn thành:** đọc đúng nguồn trực tiếp và nguồn gốc đăng ký, phân biệt được location với source code URL, biết annotation nào do Catalog tự thêm, và đánh giá được tác động vòng đời trước khi unregister hoặc xóa entity.
+**Completion criteria:** Accurately read both the direct source and registration origin, distinguish location from source code URL, know which annotations are added by the Catalog, and assess lifecycle impact before unregistering or deleting entities.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Backstage – Well-known Annotations on Catalog Entities](https://backstage.io/docs/features/software-catalog/well-known-annotations/)
 - [Backstage – The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/)
 - [Backstage – Custom Entity Providers](https://backstage.io/docs/features/software-catalog/external-integrations/entity-providers/)
 - [Backstage – Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/)
 
-## 4. Trường hợp hai annotation giống và khác nhau
+## 4. When Both Annotations Match vs. When They Differ
 
-### 4.1. Đăng ký trực tiếp một file
+### 4.1. Directly Registering a Single File
 
-Giả sử `app-config.yaml` đăng ký trực tiếp descriptor:
+Suppose `app-config.yaml` directly registers a descriptor:
 
 ```yaml
 catalog:
@@ -414,7 +414,7 @@ catalog:
       target: https://github.com/acme/payments/blob/main/catalog-info.yaml
 ```
 
-Entity `Component:default/payment-api` được đọc trực tiếp từ file đó. Trong entity đã xử lý, phần annotation provenance có thể có dạng:
+The entity `Component:default/payment-api` is read directly from that file. In the processed entity, the provenance annotations may look like:
 
 ```yaml
 metadata:
@@ -424,14 +424,14 @@ metadata:
     backstage.io/managed-by-origin-location: url:https://github.com/acme/payments/blob/main/catalog-info.yaml
 ```
 
-Hai giá trị bằng nhau vì không có location trung gian trong luồng đăng ký. Đây là tình huống dễ gặp nhất khi một repository đăng ký trực tiếp `catalog-info.yaml`.
+The two values match because there is no intermediate location in the registration flow. This is the most common scenario when a repository directly registers `catalog-info.yaml`.
 
-### 4.2. Location gốc ủy quyền tới location con
+### 4.2. Root Location Delegating to a Child Location
 
-Giả sử một location gốc được đăng ký từ `locations.yaml`, nội dung dẫn tới descriptor ở repository dịch vụ:
+Suppose a root location is registered from `locations.yaml`, whose content points to a descriptor in a service repository:
 
 ```yaml
-# locations.yaml (ví dụ mô tả nguồn đăng ký)
+# locations.yaml (example describing the registration source)
 apiVersion: backstage.io/v1alpha1
 kind: Location
 metadata:
@@ -442,7 +442,7 @@ spec:
     - https://github.com/acme/payments/blob/main/catalog-info.yaml
 ```
 
-Khi Catalog xử lý location gốc và đi tiếp tới file `catalog-info.yaml`, entity `payment-api` có thể mang hai giá trị khác nhau:
+When the Catalog processes the root location and follows it to `catalog-info.yaml`, the `payment-api` entity can carry two different values:
 
 ```yaml
 metadata:
@@ -452,24 +452,24 @@ metadata:
     backstage.io/managed-by-origin-location: url:https://github.com/acme/platform-catalog/blob/main/locations.yaml
 ```
 
-Đọc kết quả:
+Reading the result:
 
-1. Descriptor của `payment-api` được lấy trực tiếp từ URL trong repository `payments`.
-2. Việc đưa nó vào Catalog bắt đầu từ location `locations.yaml` trong repository `platform-catalog`.
-3. `managed-by-location` chỉ nguồn trực tiếp.
-4. `managed-by-origin-location` giữ nguồn đăng ký ban đầu.
+1. The descriptor for `payment-api` was fetched directly from the URL in the `payments` repository.
+2. Bringing it into the Catalog started from the `locations.yaml` location in the `platform-catalog` repository.
+3. `managed-by-location` points to the direct source.
+4. `managed-by-origin-location` preserves the initial registration source.
 
-Ví dụ này minh họa ý nghĩa của delegation; chuỗi location reference thực tế phụ thuộc cách location được đăng ký và loại provider mà Backstage sử dụng.
+This example illustrates delegation; the exact location reference string depends on how the location was registered and which provider type Backstage uses.
 
-### 4.3. Bootstrap từ app-config.yaml
+### 4.3. Bootstrapping from app-config.yaml
 
-Một location có thể bắt đầu từ cấu hình của Backstage installation. Trong trường hợp đó, origin reference có thể là:
+A location can originate from the configuration of a Backstage installation. In that case, the origin reference may be:
 
 ```text
 bootstrap:bootstrap
 ```
 
-Nếu bootstrap location dẫn đến một URL Git, entity cuối cùng có thể có:
+If the bootstrap location leads to a Git URL, the final entity may have:
 
 ```yaml
 metadata:
@@ -478,39 +478,39 @@ metadata:
     backstage.io/managed-by-origin-location: bootstrap:bootstrap
 ```
 
-Điều này cho biết file Git là nguồn trực tiếp của entity, còn cấu hình cài đặt Backstage là nơi khởi phát đăng ký. Vì thế, khi cần thay đổi hoặc gỡ nguồn, người vận hành cần hiểu cả location trực tiếp lẫn location gốc.
+This shows that the Git file is the entity's direct source, while Backstage's installation configuration is where registration originated. Thus, when changing or removing the source, operators need to understand both the direct location and the origin location.
 
-## 5. Cách đọc và sử dụng trong thực tế
+## 5. Practical Usage and Inspection
 
-### 5.1. Đọc từ entity trong Catalog
+### 5.1. Reading from an Entity in the Catalog
 
-Mở trang entity trong Backstage, xem phần metadata/annotations hoặc dữ liệu entity JSON do Catalog API trả về. Tìm đúng hai khóa:
+Open the entity page in Backstage, view the metadata/annotations section or the entity JSON returned by the Catalog API. Look up these exact two keys:
 
 ```text
 metadata.annotations["backstage.io/managed-by-location"]
 metadata.annotations["backstage.io/managed-by-origin-location"]
 ```
 
-Ghi lại cả hai giá trị trước khi thực hiện thao tác quản trị. Không chỉ nhìn một URL rồi mặc định đó là repository mã nguồn hoặc vị trí duy nhất có thể sửa entity.
+Record both values before performing administrative actions. Do not look at just one URL and assume it is the source-code repository or the only place where the entity can be modified.
 
-### 5.2. Lần ngược nguồn metadata
+### 5.2. Tracing Back to the Metadata Source
 
-Khi `managed-by-location` là `url:...`, mở location đó bằng công cụ Git hoặc trình duyệt phù hợp, rồi tìm entity descriptor có `kind`, `metadata.namespace` và `metadata.name` tương ứng. Nếu giá trị là `file:...`, đó có thể là file cục bộ trong môi trường phát triển hoặc test. Nếu là `bootstrap:bootstrap` hoặc một scheme riêng của provider, cần xem cấu hình hoặc logic của nguồn đó để hiểu cách truy xuất.
+When `managed-by-location` is `url:...`, open that location using an appropriate Git tool or browser, then find the entity descriptor matching `kind`, `metadata.namespace`, and `metadata.name`. If the value is `file:...`, it may be a local file in a development or test environment. If it is `bootstrap:bootstrap` or a provider-specific scheme, inspect that source's configuration or logic to understand how it is retrieved.
 
-Sau khi xác định location trực tiếp, so sánh với origin:
+After identifying the direct location, compare it with the origin:
 
-- Nếu giống nhau: luồng thường đi thẳng từ nguồn đã đăng ký đến entity.
-- Nếu khác nhau: tìm `Location` trung gian, bootstrap entry hoặc provider đã khởi phát luồng.
-- Nếu scheme không quen thuộc: tìm provider/location handler tương ứng; không tự giả định đó là URL HTTP.
+- If they match: the flow usually goes straight from the registered source to the entity.
+- If they differ: locate the intermediate `Location`, bootstrap entry, or provider that initiated the flow.
+- If the scheme is unfamiliar: locate the corresponding provider/location handler; do not assume it is an HTTP URL.
 
-### 5.3. Dùng provenance khi cập nhật entity
+### 5.3. Using Provenance When Updating an Entity
 
-Nếu metadata hiển thị sai hoặc cũ:
+If displayed metadata is wrong or stale:
 
-1. Đọc cả hai annotation và xác định location trực tiếp.
-2. Tìm file nguồn hoặc provider tạo ra entity.
-3. Sửa descriptor tại nguồn có thẩm quyền, hoặc sửa hệ thống upstream nếu entity do provider đồng bộ.
-4. Để Catalog xử lý lại theo cơ chế refresh/schedule/event của nguồn đó.
-5. Đọc lại entity sau khi processing hoàn tất để xác nhận metadata mới và kiểm tra lỗi xử lý.
+1. Read both annotations and identify the direct location.
+2. Find the source file or provider generating the entity.
+3. Fix the descriptor at the authoritative source, or fix the upstream system if the entity is synced by a provider.
+4. Let the Catalog reprocess according to that source's refresh/schedule/event mechanism.
+5. Re-read the entity after processing finishes to verify the new metadata and check for processing errors.
 
-Không nên sửa trực tiếp annotation provenance trong entity API để thay thế việc sửa nguồn. Khi Catalog xử lý lại, annotation có thể được tạo lại từ registered location/provider.
+Do not edit provenance annotations directly via the entity API as a substitute for fixing the source. When the Catalog reprocesses, annotations may be regenerated from the registered location/provider.

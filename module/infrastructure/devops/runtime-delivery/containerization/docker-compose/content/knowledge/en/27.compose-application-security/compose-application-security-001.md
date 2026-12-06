@@ -1,54 +1,54 @@
-# Chạy tiến trình bằng người dùng phù hợp và hạn chế quyền root
+# Run Processes with an Appropriate User and Restrict Root Privileges
 
-## 1. Vì sao tiến trình trong container không nên mặc định chạy root?
+## 1. Why Shouldn't Container Processes Run as Root by Default?
 
-Một ứng dụng nhiều container được khai báo bằng **Docker Compose** thường có API, reverse proxy, database, Redis, worker, healthcheck, biến môi trường, mạng nội bộ, secrets và các volume chứa dữ liệu cần giữ lại. Trong quá trình phát triển, có thể mọi thứ chạy ổn khi API chạy với UID `0` (root) bên trong container. Điều đó **không có nghĩa** đây là lựa chọn an toàn cho môi trường chia sẻ hoặc production.
+A multi-container application declared with **Docker Compose** typically includes an API, reverse proxy, database, Redis, workers, healthchecks, environment variables, internal networks, secrets, and volumes containing persistent data. During development, everything may appear to work fine when the API runs with UID `0` (root) inside the container. That **does not mean** it is a safe choice for shared environments or production.
 
-Ví dụ một lỗi trong API cho phép kẻ tấn công thực thi câu lệnh hoặc ghi tệp. Nếu API chạy root và có quyền ghi vào thư mục chứa cấu hình, tệp bind mount hoặc thư mục dữ liệu, tác động có thể lớn hơn đáng kể so với một tiến trình không có quyền đó. Nếu container còn được cấp `privileged: true`, mount Docker socket hoặc mount thư mục host nhạy cảm, mức độ nguy hiểm tăng lên nữa.
+For example, a bug in the API might allow an attacker to execute commands or write files. If the API runs as root and has write permissions to configuration directories, bind-mounted files, or data directories, the impact can be significantly larger than with a process lacking those permissions. If the container is also granted `privileged: true`, mounts the Docker socket, or mounts sensitive host directories, the severity increases even further.
 
-**Nguyên tắc least privilege (đặc quyền tối thiểu)** yêu cầu mỗi service và tiến trình chỉ có **quyền thực sự cần** để hoàn thành nhiệm vụ. Với ứng dụng HTTP bình thường, điều đó thường gồm:
+The **principle of least privilege** requires each service and process to have only the **permissions it actually needs** to perform its task. For a typical HTTP application, this usually includes:
 
-- Chạy bằng một **UID/GID không phải 0**.
-- Chỉ có quyền đọc mã nguồn/cấu hình, và chỉ có quyền ghi tại các thư mục dữ liệu cần thiết.
-- Không mặc định có các Linux capabilities không sử dụng.
-- Không được tùy ý nâng quyền qua executable kiểu setuid.
-- Không dùng container đặc quyền cao, host namespace hoặc Docker socket khi không cần.
-- Dùng secrets, volumes và network có phạm vi truy cập rõ ràng.
+- Running with a **non-zero UID/GID**.
+- Having read access only to source code/configuration, and write access only to required data directories.
+- Not having unused Linux capabilities by default.
+- Not being able to arbitrarily escalate privileges via setuid-style executables.
+- Not using privileged containers, host namespaces, or the Docker socket when unnecessary.
+- Using secrets, volumes, and networks with clearly scoped access.
 
-Bài thuộc chương **Bảo mật ứng dụng Compose** của module **DEVOPS_DOCKER_COMPOSE**. Bạn sẽ học cách dùng `USER` trong Dockerfile và `user` trong Compose, phân biệt root bên trong container với Docker Engine rootless, xử lý quyền UID/GID trên bind mount và named volume, rồi thực hành một stack Python API + Redis bằng **non-root runtime, root filesystem read-only, tmpfs và các giới hạn quyền**.
+This lesson belongs to the **Compose Application Security** chapter of the **DEVOPS_DOCKER_COMPOSE** module. You will learn how to use `USER` in a Dockerfile and `user` in Compose, distinguish root inside a container from rootless Docker Engine, handle UID/GID permissions on bind mounts and named volumes, and practice building a Python API + Redis stack using a **non-root runtime, read-only root filesystem, tmpfs, and privilege restrictions**.
 
-> **Nhận định cần giữ:** chạy non-root là **một lớp phòng vệ**, không biến container thành sandbox tuyệt đối. Người có quyền điều khiển Docker daemon/Engine vẫn có quyền thực hiện những thao tác rất mạnh; phải bảo vệ quyền truy cập Engine độc lập với user trong container.
+> **Key takeaway:** Running as non-root is **one layer of defense**; it does not turn a container into an absolute sandbox. Anyone with control over the Docker daemon/Engine still has the power to perform very potent operations; Engine access must be protected independently of the user inside the container.
 
-## 2. Phân biệt root bên trong container, root trên host và rootless Docker
+## 2. Distinguishing Root Inside a Container, Root on the Host, and Rootless Docker
 
-### 2.1. Ba lớp quyền khác nhau
+### 2.1. Three Different Privilege Layers
 
-| Khái niệm | Ai/đâu? | Thông thường tác động tới |
+| Concept | Who/Where? | Typically Affects |
 |---|---|---|
-| `root` trong container | Tiến trình có UID `0` trong không gian user của container | Quyền process và file trong container, capabilities được cấp, quyền trên mount |
-| Tài khoản host chạy Docker daemon | Tiến trình `dockerd` trên Docker host | Tạo container, network, volume, mount, cấp quyền cho container |
-| Docker rootless mode | Daemon **và** containers chạy trong user namespace dưới tài khoản host không phải root | Giảm rủi ro liên quan daemon/runtime có đặc quyền host |
-| `userns-remap` | Remap UID trong container sang UID không đặc quyền trên host; daemon vẫn chạy với quyền root | Giảm quyền của container UID `0` đối với host theo cơ chế mapping |
+| `root` in container | Process with UID `0` in the container's user namespace | Process and file permissions inside the container, granted capabilities, permissions on mounts |
+| Host account running Docker daemon | The `dockerd` process on the Docker host | Creating containers, networks, volumes, mounts, granting permissions to containers |
+| Docker rootless mode | Daemon **and** containers run in a user namespace under a non-root host account | Reduces risks associated with a host-privileged daemon/runtime |
+| `userns-remap` | Remaps container UIDs to unprivileged UIDs on the host; daemon still runs as root | Reduces privileges of container UID `0` relative to the host via mapping |
 
-Một container có `USER 10001` **không có nghĩa Docker daemon đã trở thành rootless**. Ngược lại, bật rootless Engine **không tự thay thế** yêu cầu chạy ứng dụng bằng user phù hợp trong container.
+A container with `USER 10001` **does not mean the Docker daemon has become rootless**. Conversely, enabling a rootless Engine **does not automatically replace** the requirement to run the application as an appropriate user inside the container.
 
-### 2.2. UID 0 không đồng nghĩa mọi quyền host, nhưng vẫn không nên tùy tiện dùng
+### 2.2. UID 0 Does Not Equal Full Host Privileges, But Should Still Not Be Used Arbitrarily
 
-Linux container thông thường được cách ly bằng namespaces, cgroups, chính sách capabilities/seccomp và filesystem. Vì vậy “root trong container = chắc chắn root toàn bộ host” là cách mô tả quá đơn giản.
+Standard Linux containers are isolated by namespaces, cgroups, capabilities/seccomp policies, and filesystems. Therefore, saying "root in a container = guaranteed root on the entire host" is an oversimplification.
 
-Tuy nhiên, root trong container vẫn có thể có nhiều khả năng không cần thiết và có thể thao tác file bind mount theo **các quyền hiệu lực và mapping UID/GID**. Một cấu hình mount/privileged sai có thể làm hậu quả vượt khỏi container.
+However, root inside a container can still hold unnecessary capabilities and manipulate bind-mounted files according to **effective permissions and UID/GID mappings**. A misconfigured mount or `privileged` setting can cause consequences to extend beyond the container.
 
-Các biện pháp giảm quyền cần dùng **đồng thời** chứ không coi một khóa YAML là đủ:
+Privilege-reduction measures must be used **together**, rather than treating a single YAML key as sufficient:
 
 ```mermaid
 flowchart TD
-    App["Ứng dụng / API"]
-    User["USER không phải UID 0"]
-    FS["Chỉ ghi đúng thư mục<br/>read_only + tmpfs/volume"]
-    Cap["cap_drop và<br/>no-new-privileges"]
-    Network["Network/ports tối thiểu"]
-    Secret["Secrets theo service<br/>không in credential"]
-    Engine["Bảo vệ quyền Docker Engine<br/>rootless/userns khi phù hợp"]
+    App["Application / API"]
+    User["Non-UID-0 USER"]
+    FS["Write only to designated dirs<br/>read_only + tmpfs/volume"]
+    Cap["cap_drop and<br/>no-new-privileges"]
+    Network["Minimal network/ports"]
+    Secret["Per-service secrets<br/>do not print credentials"]
+    Engine["Protect Docker Engine access<br/>rootless/userns when appropriate"]
     App --> User
     App --> FS
     App --> Cap
@@ -57,40 +57,40 @@ flowchart TD
     App --> Engine
 ```
 
-**Mỗi tầng có giới hạn riêng:** `cap_drop` không làm file secret trở nên vô hình; `read_only: true` không ngăn ghi lên volume có quyền write; `USER` không vô hiệu quyền của người đã sở hữu Docker socket.
+**Each layer has its own boundaries:** `cap_drop` does not make a secret file invisible; `read_only: true` does not prevent writing to a writable volume; `USER` does not neutralize the privileges of someone who already possesses the Docker socket.
 
-## 3. Cách Docker chọn user chạy chương trình
+## 3. How Docker Selects the User to Run a Program
 
-### 3.1. Nếu không chỉ định, nhiều image chạy dưới root
+### 3.1. Without Specification, Many Images Run as Root
 
-Trong Linux container, tiến trình mặc định thường chạy dưới root (UID `0`) nếu image không cấu hình `USER` khác. Nhưng **không được mặc định mọi image đều root**: nhiều official image dùng entrypoint ban đầu có quyền root rồi chuyển sang user riêng, hoặc khai báo `USER` không phải root.
+In a Linux container, processes typically run as root (UID `0`) by default if the image does not configure another `USER`. However, **you must not assume every image runs as root**: many official images use an entrypoint that initially runs as root and then switches to a dedicated user, or declare a non-root `USER`.
 
-Xem cấu hình **image**, không suy từ tên:
+Inspect the **image** configuration rather than guessing from its name:
 
 ```bash
 docker image inspect python:3.12-alpine \
   --format '{{json .Config.User}}'
 ```
 
-Kết quả có thể là chuỗi rỗng, `root`, một username hoặc một UID; chuỗi rỗng trong image Linux thường có nghĩa default runtime user là root.
+The result may be an empty string, `root`, a username, or a UID; an empty string in a Linux image usually means the default runtime user is root.
 
-Sau khi có container:
+Once a container exists:
 
 ```bash
 docker inspect "$(docker compose ps -q api)" \
   --format '{{json .Config.User}}'
 ```
 
-Và xem **user thực sự bên trong**:
+And check the **actual user inside**:
 
 ```bash
 docker compose exec api id
 docker compose exec api python -c "import os; print('uid=',os.getuid(),'gid=',os.getgid())"
 ```
 
-`.Config.User` cho biết cấu hình lúc tạo container; `id` cho thấy UID/GID của tiến trình được thực thi. Nếu entrypoint tự `su`/`gosu`/`su-exec` sang user khác thì **PID 1 và các process con có thể không đồng nhất** với user trong metadata. Khi cần, kiểm tra cây process bằng công cụ có trong image.
+`.Config.User` indicates the configuration at container creation time; `id` shows the UID/GID of the executed process. If the entrypoint uses `su`/`gosu`/`su-exec` to switch to another user, then **PID 1 and child processes may not match** the user in metadata. When necessary, inspect the process tree using tools available in the image.
 
-### 3.2. USER trong Dockerfile: mặc định an toàn được đóng vào image
+### 3.2. USER in Dockerfile: Safe Defaults Baked Into the Image
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -107,17 +107,17 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-Ý nghĩa:
+What this means:
 
-1. `RUN` tạo một user/group riêng **khi build image**.
-2. `COPY --chown` bảo đảm app đọc được những file được cấp quyền theo mục đích.
-3. `USER 10001:10001` đặt user/group mặc định cho các chỉ thị chạy sau nó và tiến trình runtime.
-4. `CMD` dùng dạng exec-list, không cần shell wrapper trung gian để khởi động ứng dụng.
-5. Server lắng nghe cổng **8000** bên trong container, không bắt buộc process có quyền bind một privileged port.
+1. `RUN` creates a dedicated user/group **at image build time**.
+2. `COPY --chown` ensures the app can read files with intentional ownership.
+3. `USER 10001:10001` sets the default user/group for subsequent instructions and the runtime process.
+4. `CMD` uses exec-list form, avoiding an intermediate shell wrapper to start the application.
+5. The server listens on port **8000** inside the container, without requiring the process to have permission to bind a privileged port.
 
-**Lưu ý Dockerfile:** `USER` còn ảnh hưởng tới các lệnh `RUN` sau nó. Nếu cần cài OS package bằng root khi build, hãy thực hiện trước khi chuyển sang non-root. Đừng bật lại `USER root` ở cuối Dockerfile chỉ vì một bước build chưa được sắp xếp tốt.
+**Dockerfile note:** `USER` also affects subsequent `RUN` instructions. If you need to install OS packages as root during the build, do so before switching to non-root. Do not switch back to `USER root` at the end of the Dockerfile just because a build step was poorly ordered.
 
-### 3.3. user trong Compose: ghi đè user mặc định của image
+### 3.3. `user` in Compose: Overriding the Image's Default User
 
 ```yaml
 services:
@@ -126,29 +126,29 @@ services:
     user: "10001:10001"
 ```
 
-`services.api.user` đặt user cho tiến trình service khi tạo container, **ghi đè** `USER` mặc định của image. Dùng dạng numeric dễ kiểm tra UID/GID trong môi trường nhiều image. Dạng username như `user: app` cũng hợp lệ nếu image có user đó.
+`services.api.user` sets the user for the service process at container creation, **overriding** the image's default `USER`. Using numeric format makes UID/GID auditing easier in multi-image environments. Username format such as `user: app` is also valid if that user exists in the image.
 
-**Không coi việc ghi đè là vô hại:** nếu image cần một entrypoint root để `chown` volume, tạo thư mục runtime hoặc drop quyền đúng cách, ép `user: "10001:10001"` ngay từ đầu có thể khiến entrypoint **thất bại**.
+**Do not assume overriding is always harmless:** if an image relies on a root entrypoint to `chown` a volume, create runtime directories, or drop privileges properly, forcing `user: "10001:10001"` from the start can cause the entrypoint to **fail**.
 
-### 3.4. Thứ tự ưu tiên cần nhớ
+### 3.4. Precedence Order to Remember
 
-| Nơi cấu hình | Ví dụ | Tác động |
+| Configuration Location | Example | Effect |
 |---|---|---|
-| Dockerfile | `USER 10001:10001` | Mặc định của image cho runtime |
-| Compose service | `user: "10001:10001"` | Ghi đè USER của image khi tạo service container |
-| Lệnh one-off/debug | `docker compose run --user 0 api ...` | Ghi đè user cho **lần chạy đó** nếu người gọi có quyền Engine |
-| Entrypoint bên trong | `su-exec app ...` hoặc cơ chế tương tự | Có thể đổi user thực tế của child process |
-| Docker Engine rootless/userns | Cấu hình daemon | Mapping quyền host/container, **không đồng nghĩa** thay user của app |
+| Dockerfile | `USER 10001:10001` | Image default for runtime |
+| Compose service | `user: "10001:10001"` | Overrides image USER when creating the service container |
+| One-off/debug command | `docker compose run --user 0 api ...` | Overrides user for **that run** if the caller has Engine privileges |
+| Inside entrypoint | `su-exec app ...` or similar mechanism | May change the actual user of the child process |
+| Docker Engine rootless/userns | Daemon configuration | Maps host/container privileges; **does not mean** the app user itself is changed |
 
-Nếu quyền Docker Engine không được kiểm soát, một người vẫn có thể chạy container mới bằng user khác. `user: "10001"` là **mặc định vận hành và lớp giảm thiểu**, không phải chính sách ACL chống lại Docker administrator.
+If Docker Engine access is uncontrolled, someone can still run a new container as a different user. `user: "10001"` is an **operational default and mitigation layer**, not an ACL policy against a Docker administrator.
 
-## 4. Chọn UID/GID và xử lý quyền file
+## 4. Choosing UID/GID and Handling File Permissions
 
-### 4.1. UID/GID số là yếu tố quyết định trên Linux
+### 4.1. Numeric UID/GID Is the Deciding Factor on Linux
 
-Linux filesystem quyết định quyền bằng **numeric UID/GID** và mode/ACL; tên `app` là cách diễn giải theo `/etc/passwd` và `/etc/group` trong container.
+Linux filesystems enforce permissions using **numeric UID/GID** and mode/ACL; a name like `app` is resolved through `/etc/passwd` and `/etc/group` inside the container.
 
-Ví dụ:
+Example:
 
 ```text
 Container:
@@ -156,35 +156,35 @@ Container:
   app.py -> owner 10001:10001, mode 0644
 
 Process:
-  UID 10001, GID 10001 -> đọc app.py được
-  UID 0 trong cùng container -> có thể có thêm quyền, tùy mount/capabilities
+  UID 10001, GID 10001 -> can read app.py
+  UID 0 in the same container -> may have additional access, depending on mounts/capabilities
 ```
 
-Kiểm tra:
+Verification:
 
 ```bash
 docker compose exec api id
 docker compose exec api ls -ln /app/app.py
 ```
 
-`ls` phải có trong image để chạy lệnh thứ hai. Với image distroless, hãy dùng phương pháp ứng dụng hoặc Docker inspect phù hợp thay vì giả định có shell/`ls`.
+`ls` must be present in the image to run the second command. For distroless images, use an appropriate application-level check or Docker inspect instead of assuming a shell or `ls` exists.
 
-### 4.2. Quyền thực thi, quyền đọc và quyền ghi là ba việc khác nhau
+### 4.2. Execute, Read, and Write Permissions Are Three Different Things
 
-| Tình huống | Quyền cần thiết |
+| Scenario | Required Permissions |
 |---|---|
-| Python đọc script `/app/app.py` | Read trên file, execute/traverse trên thư mục cha |
-| Chạy binary `/app/server` | Execute trên binary và traverse đường dẫn |
-| Ghi upload vào `/data/uploads` | Write và execute/traverse trên thư mục đích |
-| Đọc secret `/run/secrets/db_password` | Read file theo UID/GID/group/ACL thực tế |
-| Tạo file tạm `/tmp/cache.tmp` | Write/traverse trên mount `/tmp` |
-| Bind cổng 8000 | Không mặc định cần quyền root chỉ để bind cổng cao |
+| Python reading script `/app/app.py` | Read on the file, execute/traverse on parent directories |
+| Running binary `/app/server` | Execute on the binary and traverse along the path |
+| Writing uploads to `/data/uploads` | Write and execute/traverse on the target directory |
+| Reading secret `/run/secrets/db_password` | Read on the file according to effective UID/GID/group/ACL |
+| Creating temporary file `/tmp/cache.tmp` | Write/traverse on the `/tmp` mount |
+| Binding port 8000 | Does not require root by default just to bind a high port |
 
-Nếu một chương trình `permission denied` sau khi chuyển sang non-root, không nên quay lại `user: root` ngay lập tức. Hãy xác định **file nào/operation nào** thiếu quyền và cấp đúng quyền nhỏ nhất.
+If a program throws `permission denied` after switching to non-root, do not immediately revert to `user: root`. Identify **which file/operation** lacks permission and grant only the minimal required access.
 
-### 4.3. Bind mount sử dụng quyền của nguồn host
+### 4.3. Bind Mounts Use Permissions from the Host Source
 
-Ví dụ:
+Example:
 
 ```yaml
 volumes:
@@ -196,13 +196,13 @@ volumes:
       create_host_path: false
 ```
 
-`read_only: true` bảo vệ hướng ghi từ container vào mount, nhưng **không tự cấp quyền đọc** cho UID 10001. Nếu host file `./config/app.yml` chỉ readable bởi host UID khác và môi trường không map quyền thích hợp, app non-root có thể vẫn bị từ chối đọc.
+`read_only: true` protects against writes from the container to the mount, but **does not automatically grant read permission** to UID 10001. If the host file `./config/app.yml` is only readable by a different host UID and the environment does not map permissions appropriately, the non-root app may still be denied read access.
 
-Trên Linux host native, UID/GID của file host thường có liên hệ trực tiếp với identity bên trong container nếu không dùng user namespace remapping. Docker Desktop và Rootless mode có cơ chế chia sẻ/mapping quyền khác, cần kiểm tra thực tế thay vì đoán từ một con số ở máy phát triển.
+On a native Linux host, host file UID/GIDs generally correspond directly to identities inside the container when user namespace remapping is not enabled. Docker Desktop and Rootless mode use different sharing/permission-mapping mechanisms, so verify actual behavior rather than guessing from a number on a developer workstation.
 
-**Không chữa lỗi bằng** `chmod -R 777 ./config`. Cách đó cấp quyền rộng vượt nhu cầu. Phương án tốt hơn là file source có quyền đọc cho đúng user/group, ACL khi phù hợp, hoặc đóng config không nhạy cảm vào image.
+**Do not fix errors with** `chmod -R 777 ./config`. That grants permissions far broader than needed. Better options are setting read permissions on the source file for the appropriate user/group, using ACLs where suitable, or baking non-sensitive config into the image.
 
-### 4.4. Named volume cũng cần ownership phù hợp
+### 4.4. Named Volumes Also Need Appropriate Ownership
 
 ```yaml
 services:
@@ -215,20 +215,20 @@ volumes:
   app_data: {}
 ```
 
-Named volume tồn tại độc lập với writable layer container. Tuy nhiên non-root **không mặc nhiên ghi được** vào mọi volume mới/đã tồn tại. Quyền thực tế phụ thuộc ownership/mode tại mount, dữ liệu được copy-up lần đầu, image, volume driver, user namespace và lịch sử volume.
+Named volumes exist independently of the container's writable layer. However, a non-root user **cannot automatically write** to every new or existing volume. Actual permissions depend on ownership/mode at the mount point, initial copy-up data, the image, volume driver, user namespace, and volume history.
 
-Với image tự build, có thể tạo/chown thư mục mong muốn **trước khi chuyển USER**:
+For custom-built images, you can create and `chown` the desired directory **before switching USER**:
 
 ```dockerfile
 RUN mkdir -p /data && chown 10001:10001 /data
 USER 10001:10001
 ```
 
-Cách này thường giúp trường hợp volume mới/được khởi tạo từ nội dung image, nhưng **không sửa quyền của một volume cũ** đã có ownership khác. Nếu cần điều chỉnh dữ liệu có thật, phải kiểm tra backup và thực hiện migration quyền có kiểm soát, **không tự xóa volume**.
+This usually helps when a new volume is initialized from image contents, but **does not fix permissions on an existing volume** that already has different ownership. If real data needs adjustment, verify backups and perform a controlled permission migration—**never blindly delete the volume**.
 
-### 4.5. group_add khi cần dùng nhóm file chung
+### 4.5. `group_add` When Shared File Group Access Is Needed
 
-Một số image cần quyền đọc file thuộc nhóm chuyên biệt. Compose có thể thêm nhóm:
+Some images need read access to files owned by a specialized group. Compose can add supplementary groups:
 
 ```yaml
 services:
@@ -239,15 +239,15 @@ services:
       - "20001"
 ```
 
-Điều này chỉ có ích khi file/mount thực sự cho **GID 20001** quyền cần thiết. Thêm group chỉ để “thử cho hết lỗi” có thể vô tình cấp quyền vào nhiều file khác cùng group.
+This only helps if the file/mount actually grants the needed access to **GID 20001**. Adding groups just to "try to make errors go away" can inadvertently grant access to many other files belonging to that group.
 
-Với rootless Engine hoặc `userns-remap`, numeric UID/GID bên trong và trên host có thể được ánh xạ khác nhau. Đừng tự áp dụng một lệnh `chown -R 10001:10001` vào thư mục host production khi chưa biết daemon mode, ACL và tác động tới dữ liệu.
+With rootless Engine or `userns-remap`, numeric UID/GIDs inside the container and on the host may be mapped differently. Never blindly run `chown -R 10001:10001` on a production host directory without knowing the daemon mode, ACLs, and impact on data.
 
-## 5. Bảo vệ hệ thống với nhiều lớp giới hạn quyền
+## 5. Protecting the System with Multiple Privilege-Restriction Layers
 
-### 5.1. cap_drop: bớt Linux capabilities không cần
+### 5.1. `cap_drop`: Dropping Unneeded Linux Capabilities
 
-Quyền Linux root có thể được chia thành **capabilities** như `NET_ADMIN`, `SYS_ADMIN` và `NET_BIND_SERVICE`. Docker mặc định cấp một tập capabilities hạn chế; với API đơn giản, có thể tiếp tục loại bỏ chúng.
+Linux root privileges can be divided into **capabilities** such as `NET_ADMIN`, `SYS_ADMIN`, and `NET_BIND_SERVICE`. Docker grants a restricted set of capabilities by default; for a simple API, you can strip them down further.
 
 ```yaml
 services:
@@ -258,9 +258,9 @@ services:
       - ALL
 ```
 
-`cap_drop: [ALL]` hữu ích khi process chỉ xử lý HTTP thông thường trên cổng cao, kết nối network outbound và đọc/ghi file đã được cấp phép. Nhưng **không phải mọi workload đều chạy được** với tập capabilities rỗng; test hành vi thực trước khi áp dụng.
+`cap_drop: [ALL]` works well when the process only handles standard HTTP on a high port, makes outbound network connections, and reads/writes authorized files. However, **not every workload can run** with an empty capability set; test real behavior before applying.
 
-Nếu thật sự cần một capability cụ thể, đánh giá yêu cầu rồi dùng `cap_add` một cách **hạn chế**:
+If a specific capability is genuinely required, evaluate the requirement and use `cap_add` **sparingly**:
 
 ```yaml
 services:
@@ -272,11 +272,11 @@ services:
       - NET_BIND_SERVICE
 ```
 
-Đây là **mẫu khái niệm**, không phải mặc định nên dùng cho API. Với ứng dụng web, cách an toàn hơn thường là **listen port 8000 trong container** và để Docker publish host port mong muốn, tránh phải xin quyền bind privileged port bên trong. Quy tắc privileged port phụ thuộc kernel/sysctl của môi trường, nên không khẳng định mọi Linux container luôn cần `NET_BIND_SERVICE` khi bind dưới 1024.
+This is a **conceptual pattern**, not a default to apply to APIs. For web applications, a safer approach is usually to **listen on port 8000 inside the container** and let Docker publish the desired host port, avoiding the need to request privileged port-binding inside the container. Privileged port rules depend on the environment's kernel/sysctl, so do not claim that every Linux container always requires `NET_BIND_SERVICE` to bind below 1024.
 
-**Không dùng** `cap_add: [SYS_ADMIN]` như biện pháp chữa lỗi permission thông thường. `SYS_ADMIN` rất rộng và không phù hợp cho web app thông dụng.
+**Do not use** `cap_add: [SYS_ADMIN]` as a generic fix for permission errors. `SYS_ADMIN` is overly broad and inappropriate for typical web apps.
 
-### 5.2. no-new-privileges chống việc tăng quyền lúc exec
+### 5.2. `no-new-privileges` to Prevent Privilege Escalation at Exec Time
 
 ```yaml
 services:
@@ -285,11 +285,11 @@ services:
       - no-new-privileges:true
 ```
 
-Trên Linux, tùy chọn này yêu cầu process không thể đạt thêm đặc quyền qua một số cơ chế thực thi chương trình như setuid/file capabilities. Nó **không** xóa quyền file đã có, không tự bật rootless daemon, và không biến một process được chạy sẵn là root thành non-root.
+On Linux, this option prevents a process from gaining additional privileges via mechanisms such as setuid binaries or file capabilities during program execution. It **does not** remove existing file permissions, automatically enable a rootless daemon, or turn a process already started as root into non-root.
 
-Nên kết hợp `no-new-privileges` với `USER` non-root và `cap_drop` khi ứng dụng cho phép.
+Combine `no-new-privileges` with a non-root `USER` and `cap_drop` when the application supports them.
 
-### 5.3. read_only: true bảo vệ root filesystem
+### 5.3. `read_only: true` to Protect the Root Filesystem
 
 ```yaml
 services:
@@ -297,16 +297,16 @@ services:
     read_only: true
 ```
 
-`read_only: true` làm filesystem gốc của container ở chế độ **chỉ đọc**. Khi process bị khai thác, việc sửa trực tiếp script/config thuộc root filesystem sẽ khó hơn. Nhưng:
+`read_only: true` mounts the container's root filesystem as **read-only**. If the process is exploited, directly modifying scripts or configs in the root filesystem becomes harder. However:
 
-- Nó không cấm process ghi vào **volume hoặc tmpfs được mount riêng và có quyền write**.
-- Ứng dụng cần ghi cache/temp/log file có thể báo lỗi nếu không cấp vùng ghi phù hợp.
-- Nó không thay thế bảo vệ database, secrets, network hay Docker Engine.
-- Nếu một service cần sửa file tại thư mục rootfs, nên thiết kế lại nơi đặt dữ liệu thay vì tắt read-only ngay.
+- It does not prevent the process from writing to **separately mounted writable volumes or tmpfs**.
+- Applications that need to write cache, temp, or log files may fail if no appropriate writable area is provided.
+- It does not replace protecting databases, secrets, networks, or the Docker Engine.
+- If a service needs to modify files inside the rootfs, redesign where that data is stored rather than immediately disabling read-only.
 
-### 5.4. tmpfs cho những thư mục phải ghi tạm
+### 5.4. `tmpfs` for Directories That Require Temporary Writes
 
-Một API non-root cần tạo file tạm nhưng không cần giữ dữ liệu đó qua restart có thể dùng:
+A non-root API that needs to create temporary files without persisting them across restarts can use:
 
 ```yaml
 services:
@@ -316,16 +316,16 @@ services:
       - /tmp:mode=700,uid=10001,gid=10001,size=16m
 ```
 
-`tmpfs` là mount tạm thời, có thể ghi theo quyền đã đặt, dữ liệu **không tồn tại bền vững** sau khi container bị dừng/xóa. Với lab Linux:
+`tmpfs` is a temporary mount, writable according to its configured permissions, whose data **does not persist** after the container is stopped or removed. For a Linux lab:
 
-- `uid=10001,gid=10001` đặt owner phù hợp với tiến trình non-root.
-- `mode=700` chỉ cho owner có quyền thông thường trong thư mục.
-- `size=16m` giới hạn kích thước mount tạm cho ví dụ.
-- Nếu app còn cần `/run`, cache hay Unix socket ở nơi khác, hãy đánh giá và mở **đúng** đường dẫn cần thiết, không tắt `read_only` toàn bộ để chữa mọi lỗi.
+- `uid=10001,gid=10001` sets the owner to match the non-root process.
+- `mode=700` restricts standard directory access to the owner only.
+- `size=16m` caps the temporary mount size for the example.
+- If the app also needs `/run`, a cache path, or a Unix socket elsewhere, evaluate and open **only** the required path rather than turning off `read_only` globally to fix every error.
 
-Trên môi trường/container runtime khác nhau, cần xác minh cụ thể những tùy chọn mount hỗ trợ. Không dùng tmpfs cho dữ liệu cần backup hoặc tồn tại sau recreate.
+Across different environments and container runtimes, verify which mount options are supported. Never use `tmpfs` for data that requires backups or must survive container recreation.
 
-### 5.5. pids_limit và resource constraints
+### 5.5. `pids_limit` and Resource Constraints
 
 ```yaml
 services:
@@ -335,78 +335,78 @@ services:
     cpus: 0.50
 ```
 
-Chúng giúp giới hạn ảnh hưởng của process fork không kiểm soát hoặc tiêu thụ tài nguyên quá mức theo khả năng Engine. Đây **không phải** biện pháp thay thế non-root; giới hạn quá thấp cũng có thể làm ứng dụng/healthcheck thất bại.
+These help limit the impact of uncontrolled process forking or excessive resource consumption, as supported by the Engine. They are **not** a substitute for running non-root; setting limits too low can also cause the application or healthchecks to fail.
 
-Khi scale `api=3`, các giới hạn thường áp dụng **cho từng container**. Cần tính tổng tài nguyên của nhóm, không coi `mem_limit` của một container là ngân sách cho cả service.
+When scaling `api=3`, limits typically apply **per container**. You must calculate total resource usage across the group rather than treating one container's `mem_limit` as the budget for the entire service.
 
-### 5.6. privileged: true và Docker socket là những rủi ro lớn
+### 5.6. `privileged: true` and the Docker Socket Are Major Risks
 
-Tránh với web app:
+Avoid these for web apps:
 
 ```yaml
 services:
   api:
     image: your-api-image:approved
-    privileged: true                 # Phản ví dụ
+    privileged: true                 # Anti-pattern
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock  # Phản ví dụ
+      - /var/run/docker.sock:/var/run/docker.sock  # Anti-pattern
 ```
 
-`privileged: true` mở rất nhiều khả năng đặc quyền cho container. Mount Docker socket có thể cho tiến trình quyền điều khiển Docker Engine, bao gồm tạo container và gắn filesystem host tùy quyền daemon.
+`privileged: true` enables extensive privileged capabilities for the container. Mounting the Docker socket can give the process control over the Docker Engine, including creating containers and mounting host filesystems depending on daemon permissions.
 
-**Chạy API non-root nhưng cấp Docker socket vẫn có thể là cấu hình nguy hiểm.** UID khác 0 trong container không tự tạo một ranh giới bảo mật mạnh khi process có quyền truy cập một API quản trị mạnh.
+**Running an API as non-root while still mounting the Docker socket can remain a dangerous configuration.** A non-zero UID inside a container does not establish a strong security boundary if the process can access a powerful administrative API.
 
-Cũng nên tránh tùy tiện:
+You should also avoid arbitrarily using:
 
-- `network_mode: host` và `pid: host` khi không cần.
-- `devices` cho thiết bị host nhạy cảm.
-- Bind mount `/` hoặc thư mục hệ thống host vào container.
-- `security_opt: ["seccomp=unconfined"]` hoặc tắt AppArmor/SELinux mà không có đánh giá rủi ro.
-- `userns_mode: host` chỉ để vượt qua lỗi ownership, vì có thể làm thay đổi đặc tính cô lập user namespace.
-- Gắn Docker Engine API socket vào container CI/test không đáng tin.
+- `network_mode: host` and `pid: host` when unnecessary.
+- `devices` for sensitive host devices.
+- Bind mounting `/` or host system directories into containers.
+- `security_opt: ["seccomp=unconfined"]` or disabling AppArmor/SELinux without a risk assessment.
+- `userns_mode: host` just to bypass ownership errors, as it alters user namespace isolation characteristics.
+- Mounting the Docker Engine API socket into untrusted CI/test containers.
 
-## 6. Chọn user phù hợp theo từng service, không áp dụng đồng loạt
+## 6. Choose the Appropriate User per Service, Not Uniformly Across All Services
 
-Một Compose stack có thể gồm nhiều image với kỳ vọng khác nhau.
+A Compose stack may consist of multiple images with different expectations.
 
-| Loại service | Mẫu chọn user | Điểm cần kiểm tra |
+| Service Type | User Selection Pattern | Items to Check |
 |---|---|---|
-| API tự build bằng Python/Node/Go | Dùng `USER` non-root rõ ràng trong Dockerfile, Compose `user` nếu cần kiểm soát thêm | Port, owner mã, thư mục temp/upload, healthcheck |
-| Worker/queue consumer | Non-root là mục tiêu bình thường | Đọc secret, ghi checkpoint/volume, ngừng job an toàn |
-| Nginx/Apache official image | Image có thể có mô hình master/worker riêng, hoặc biến thể unprivileged | Port, PID file, cache/temp path, config; đừng ép UID bất kỳ |
-| PostgreSQL/Redis official image | Tôn trọng entrypoint và user/permission setup của image | Named volume, chown lúc init, quyền data directory |
-| Migration job | User/tool phù hợp, DB credential riêng có quyền DDL cần thiết | Không cho API runtime quyền DDL rộng |
-| Debug container | Chạy user ít quyền và cấp capability tối thiểu | Không mount Docker socket/host root, không đọc secrets vô cớ |
+| Custom-built API (Python/Node/Go) | Explicitly set non-root `USER` in Dockerfile, plus Compose `user` if extra control is needed | Port, code ownership, temp/upload dirs, healthcheck |
+| Worker/queue consumer | Non-root is the standard goal | Reading secrets, writing checkpoints/volumes, graceful job stop |
+| Official Nginx/Apache image | Image may use its own master/worker model, or offer an unprivileged variant | Port, PID file, cache/temp path, config; do not force an arbitrary UID |
+| Official PostgreSQL/Redis image | Respect the image's entrypoint and user/permission setup | Named volume, init-time chown, data directory permissions |
+| Migration job | Appropriate user/tool, dedicated DB credentials with required DDL privileges | Do not grant broad DDL privileges to the runtime API |
+| Debug container | Run with a low-privilege user and minimal capabilities | Do not mount Docker socket/host root, do not read secrets unnecessarily |
 
-**Đừng** đặt một anchor YAML `user: "10001:10001"` rồi áp vào tất cả service. Một PostgreSQL image cần khởi tạo/chown data directory khác với một Python API chỉ đọc source code. Thử đổi user ở các service có state phải được thực hiện có kế hoạch và kiểm chứng file ownership.
+**Do not** define a YAML anchor `user: "10001:10001"` and apply it to every service. A PostgreSQL image initializes and `chown`s its data directory differently from a Python API that only reads source code. Changing the user on stateful services must be planned and verified against file ownership.
 
-### 6.1. Image cần quyền root lúc init nhưng app không cần root lúc phục vụ
+### 6.1. Images Requiring Root at Init Time, But Not at Serving Time
 
-Có những image dùng entrypoint ban đầu có quyền cao hơn để tạo thư mục, chỉnh ownership hoặc bind vào cổng đặc biệt, rồi chuyển xuống một user chuyên dụng trước khi chạy daemon. Trong trường hợp đó, đặt `user` không phải root tại Compose có thể làm hỏng bước init.
+Some images use an initial privileged entrypoint to create directories, adjust ownership, or bind a special port, then drop down to a dedicated user before running the daemon. In that case, setting a non-root `user` in Compose can break the init step.
 
-Hai hướng hợp lý:
+Two reasonable approaches:
 
-1. Chọn biến thể **unprivileged image** được cung cấp và kiểm thử bởi nhà phát hành.
-2. Tạo **custom Dockerfile/entrypoint** phân chia setup build-time hoặc init-time có kiểm soát, sau đó chạy process chính non-root.
+1. Choose an **unprivileged image** variant provided and tested by the publisher.
+2. Create a **custom Dockerfile/entrypoint** that separates controlled build-time or init-time setup, then runs the main process as non-root.
 
-Không tự coi container cần root vô thời hạn chỉ vì một script init từng dùng `chown`.
+Do not assume a container needs root indefinitely just because an init script once ran `chown`.
 
-### 6.2. Healthcheck cũng phải chạy được với quyền hiện hành
+### 6.2. Healthchecks Must Also Work Under Current Permissions
 
-Một healthcheck dạng:
+A healthcheck like:
 
 ```yaml
 healthcheck:
   test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2).close()"]
 ```
 
-sử dụng chương trình có trong image và quyền của môi trường container. Nếu probe cần đọc một file secret chỉ root có quyền hoặc cố ghi log vào `/var/log` khi rootfs read-only, container có thể bị đánh dấu `unhealthy` **mặc dù API vẫn phục vụ được một số request**.
+uses a program present in the image and runs under the container environment's permissions. If a probe needs to read a root-only secret file or tries to write logs to `/var/log` when the rootfs is read-only, the container may be marked `unhealthy` **even though the API can still serve some requests**.
 
-Hãy thiết kế probe **read-only và nhẹ**, kiểm tra đúng endpoint/cổng container; không chạy lệnh `chmod`/`chown` hoặc migration trong healthcheck để “sửa” permission.
+Design probes to be **read-only and lightweight**, checking the exact container endpoint/port; never run `chmod`/`chown` or migrations inside a healthcheck to "fix" permissions.
 
-## 7. Secrets: non-root phải đọc được nhưng không được cấp quá rộng
+## 7. Secrets: Non-Root Must Be Able to Read Them, Without Over-Granting
 
-### 7.1. Secret được cấp theo service
+### 7.1. Secrets Are Scoped per Service
 
 ```yaml
 services:
@@ -421,15 +421,15 @@ secrets:
     file: ./secrets/api_token.txt
 ```
 
-Compose gắn secret vào container được cấp quyền, thường tại `/run/secrets/api_token` trên Linux. Những service khác không tự có file đó chỉ vì ở cùng network hoặc cùng project.
+Compose mounts the secret into the authorized container, typically at `/run/secrets/api_token` on Linux. Other services do not automatically get that file just because they share the same network or project.
 
-**Không in nội dung secret** qua HTTP endpoint, `docker compose logs`, healthcheck output hay lệnh debug chụp cấu hình. `docker compose config` không nên được xem là lệnh an toàn tuyệt đối để đăng output lên hệ thống công cộng khi cấu hình có biến nhạy cảm được nội suy.
+**Never print secret contents** through an HTTP endpoint, `docker compose logs`, healthcheck output, or config-dump debug commands. `docker compose config` should not be treated as safe to post publicly when the configuration contains interpolated sensitive variables.
 
-### 7.2. Bẫy file-backed secrets khi chạy non-root
+### 7.2. Pitfalls of File-Backed Secrets When Running Non-Root
 
-Compose Specification có cú pháp `uid`, `gid` và `mode` cho secret long syntax. Nhưng theo Docker Docs, khi secret có nguồn `file:` trong Docker Compose local, nó được cấp bằng **bind mount**; việc remap `uid`/`gid`/`mode` có thể **không được thực hiện**, đặc biệt không thể dựa vào những khóa đó để chữa quyền của source file.
+The Compose Specification includes `uid`, `gid`, and `mode` syntax for secret long syntax. However, according to Docker Docs, when a secret uses `file:` in local Docker Compose, it is provisioned via a **bind mount**; remapping `uid`/`gid`/`mode` may **not take effect**, and in particular you cannot rely on those keys to fix permissions on the source file.
 
-Ví dụ dễ gây kỳ vọng sai:
+An example that easily creates false expectations:
 
 ```yaml
 services:
@@ -447,13 +447,13 @@ secrets:
     file: ./secrets/api_token.txt
 ```
 
-**Đừng khẳng định** file trong container chắc chắn thành owner 10001/mode 0400 chỉ nhờ đoạn trên. Hãy kiểm tra permission thực và bảo vệ file nguồn ở host/secret source phù hợp.
+**Do not assume** the file inside the container is guaranteed to be owned by 10001 with mode 0400 solely from the snippet above. Inspect actual permissions and secure the source file appropriately on the host/secret source.
 
-Khi app non-root báo `PermissionError` đọc secret, giải pháp là chọn cơ chế cấp secret và UID/GID/ACL phù hợp trong môi trường thực. Không sửa thành `chmod 777` cho password thật và cũng không nhét password trực tiếp vào `environment` chỉ để bỏ qua cơ chế file.
+When a non-root app raises `PermissionError` reading a secret, the solution is to choose an appropriate secret-provisioning mechanism and UID/GID/ACL in the real environment. Do not change a real password file to `chmod 777` and do not stuff passwords directly into `environment` just to bypass file permissions.
 
-### 7.3. Secret từ biến môi trường là một khả năng Compose riêng
+### 7.3. Secrets from Environment Variables Are a Separate Compose Capability
 
-Docker Compose còn có source secret từ biến môi trường host, tùy phiên bản/runtime:
+Docker Compose also supports sourcing a secret from a host environment variable, depending on version/runtime:
 
 ```yaml
 secrets:
@@ -461,26 +461,26 @@ secrets:
     environment: DEMO_TOKEN
 ```
 
-Tài liệu Docker lưu ý khả năng triển khai `uid`/`gid`/`mode` của long syntax có khác biệt giữa secret từ `environment` và `file` trong local Compose. Đây là lý do cần kiểm tra bản Compose, hành vi runtime và quyền người dùng thực tế.
+Docker documentation notes that support for `uid`/`gid`/`mode` in long syntax differs between `environment`-sourced and `file`-sourced secrets in local Compose. This is why you must verify your Compose version, runtime behavior, and actual user permissions.
 
-Không mặc định biến host này an toàn trong mọi runner: nó có thể lộ qua shell history, log, crash report hoặc hệ quản lý CI nếu xử lý sai. Với hệ thống production, dùng secret manager và cơ chế cấp phát phù hợp hơn.
+Do not assume this host variable is safe on every runner: it can leak via shell history, logs, crash reports, or CI management systems if mishandled. For production systems, use a secret manager and an appropriate provisioning mechanism.
 
-## 8. Lab tự chứa: Python API chạy UID 10001 với quyền giới hạn
+## 8. Self-Contained Lab: Python API Running as UID 10001 with Restricted Privileges
 
-Lab minh họa một Compose stack hai service:
+The lab demonstrates a two-service Compose stack:
 
-- **api**: Python HTTP server **non-root**, root filesystem read-only, chỉ có tmpfs để ghi file tạm; cap_drop ALL và no-new-privileges; đọc config bind mount read-only và secret file.
-- **cache**: Redis official image có named volume để duy trì dữ liệu; **không ép Redis dùng user 10001** vì image có cơ chế quyền riêng.
-- Chỉ API publish host port trên **loopback** `127.0.0.1:18080`; Redis chỉ kết nối qua network nội bộ.
-- Healthcheck API kiểm tra readiness có truy cập được config, secret, Redis và tmpfs mà **không lộ secret**.
+- **api**: **non-root** Python HTTP server, read-only root filesystem, only `tmpfs` for temporary files; `cap_drop: ALL` and `no-new-privileges`; reads a read-only bind-mounted config and a secret file.
+- **cache**: Official Redis image with a named volume for persistence; **do not force Redis to use user 10001** because the image has its own permission mechanism.
+- Only the API publishes a host port on **loopback** `127.0.0.1:18080`; Redis is reached only over the internal network.
+- The API healthcheck verifies readiness—access to config, secret, Redis, and tmpfs—**without exposing the secret**.
 
-**Mục tiêu đo được:** PID 1 và lệnh `id` hiển thị UID/GID 10001, API trả HTTP 200, Python ghi được file tạm `/tmp`, **không ghi được vào `/app`**, config bind mount chỉ đọc, API đọc được demo secret, Redis có thể hoạt động dưới quyền phù hợp với image.
+**Measurable goals:** PID 1 and `id` show UID/GID 10001, the API returns HTTP 200, Python can write a temporary file in `/tmp`, **cannot write to `/app`**, the config bind mount is read-only, the API can read the demo secret, and Redis operates under permissions appropriate for its image.
 
-Đây là lab **Linux containers** trên Engine thử nghiệm, không dùng trên production. Cần Docker Compose V2/Engine hỗ trợ các trường bảo mật được dùng; trên runtime khác, phải kiểm tra hành vi cụ thể.
+This is a **Linux containers** lab on a test Engine, not for production use. It requires Docker Compose V2 and an Engine supporting the security fields used; on other runtimes, verify exact behavior.
 
-### 8.1. Chuẩn bị cấu trúc thư mục
+### 8.1. Preparing the Directory Structure
 
-Tạo workspace thực hành riêng:
+Create a dedicated practice workspace:
 
 ```text
 nonroot-compose-lab/
@@ -494,7 +494,7 @@ nonroot-compose-lab/
     └── demo_token.txt
 ```
 
-Trên Bash/Zsh:
+On Bash/Zsh:
 
 ```bash
 mkdir -p config secrets
@@ -502,7 +502,7 @@ printf 'demo config\n' > config/message.txt
 printf '%s' 'token-for-lab-only' > secrets/demo_token.txt
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path config, secrets
@@ -510,9 +510,9 @@ Set-Content -Path config/message.txt -Value 'demo config' -Encoding Ascii
 Set-Content -Path secrets/demo_token.txt -Value 'token-for-lab-only' -NoNewline -Encoding Ascii
 ```
 
-**Không dùng token thật.** Nếu bạn đưa lab vào Git repository, bảo đảm tệp `secrets/demo_token.txt` bị ignore và không được đẩy lên remote. Trên Linux host thông thường, file demo được tạo với quyền đọc cho UID 10001 theo mount nếu `umask` mặc định cho phép; một môi trường dùng ACL nghiêm ngặt có thể cần cấp quyền đọc đúng cách. Bước kiểm tra sau sẽ giúp phát hiện khác biệt.
+**Do not use a real token.** If you put the lab into a Git repository, ensure `secrets/demo_token.txt` is ignored and never pushed to a remote. On a standard Linux host, the demo file is created with read permission for UID 10001 across the mount if default `umask` allows; an environment with strict ACLs may require granting read access properly. Later verification steps will surface any differences.
 
-Nội dung `.dockerignore`:
+Contents of `.dockerignore`:
 
 ```dockerignore
 .git
@@ -522,9 +522,9 @@ secrets/
 .env
 ```
 
-Không sao chép secret vào image. Tệp config có thể được bind mount read-only trong lab; Dockerfile chỉ copy `app.py`.
+Do not copy secrets into the image. The config file can be bind-mounted read-only in the lab; the Dockerfile only copies `app.py`.
 
-### 8.2. Dockerfile: tạo user từ lúc build
+### 8.2. Dockerfile: Creating the User at Build Time
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -543,16 +543,16 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-Điểm cần chú ý:
+Key points to note:
 
-- Việc tạo user/group diễn ra khi build; app không cần gọi `adduser` khi container start.
-- `COPY --chown` xác định owner ngay trong image.
-- `USER` chuyển tiến trình mặc định sang UID/GID 10001.
-- Cổng `8000` tránh phụ thuộc đặc quyền listen port thấp trong nhiều môi trường.
-- Image Python Alpine đã có `python`, cho phép viết healthcheck bằng thư viện chuẩn mà không cài curl.
-- Không cài package bằng root ở runtime.
+- Creating the user/group happens at build time; the app does not need to call `adduser` when the container starts.
+- `COPY --chown` sets ownership directly in the image.
+- `USER` switches the default process to UID/GID 10001.
+- Port `8000` avoids depending on privileges to listen on low ports across many environments.
+- The Python Alpine image already includes `python`, allowing healthchecks to be written with the standard library without installing curl.
+- No packages are installed as root at runtime.
 
-### 8.3. app.py: chỉ công bố kết quả kiểm tra, không in secret
+### 8.3. `app.py`: Reporting Check Results Without Printing the Secret
 
 ```python
 import json
@@ -576,11 +576,11 @@ def redis_ping():
 
 
 def verify_access():
-    # Chỉ kiểm tra khả năng đọc, không trả nội dung token.
+    # Only verify readability; do not return the token content.
     config_message = CONFIG_PATH.read_text(encoding="utf-8").strip()
     secret_present = bool(SECRET_PATH.read_bytes())
 
-    # Tmpfs được phép ghi dù root filesystem là read-only.
+    # Tmpfs is writable even though the root filesystem is read-only.
     TEMP_PATH.write_text("runtime-ok\n", encoding="utf-8")
     temp_ok = TEMP_PATH.read_text(encoding="utf-8").strip() == "runtime-ok"
 
@@ -634,17 +634,17 @@ print("[START] non-root app on :8000", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-**Vì sao mã này phù hợp cho bài bảo mật?**
+**Why is this code suitable for a security lesson?**
 
-- `os.getuid()` và `os.getgid()` chứng minh tiến trình thực sự không là UID 0.
-- Config được đọc từ bind mount **read-only**.
-- Secret chỉ được kiểm tra **đã đọc được hay chưa**; nội dung token không xuất hiện trong HTTP response/log.
-- File trong `/tmp` có thể được ghi nhờ tmpfs dành riêng cho UID 10001.
-- Redis được kiểm tra qua tên service `cache` trong Docker network, không cần publish cổng Redis.
-- `/live` nhẹ, khác `/ready`: khi secret/config/Redis/tmpfs không sẵn sàng, readiness trả 503.
-- Đây chỉ là demo: endpoint `/whoami` để xem UID/GID không nên công bố rộng trong production; hệ thật cần giới hạn thông tin chẩn đoán và có monitoring thích hợp.
+- `os.getuid()` and `os.getgid()` prove the process is genuinely not UID 0.
+- Config is read from a **read-only** bind mount.
+- The secret is only checked for **readability**; the token value does not appear in HTTP responses or logs.
+- Files in `/tmp` can be written thanks to a tmpfs dedicated to UID 10001.
+- Redis is checked via the service name `cache` on the Docker network, without publishing a Redis port.
+- `/live` is lightweight and distinct from `/ready`: when the secret/config/Redis/tmpfs is unavailable, readiness returns 503.
+- This is a demo only: an endpoint like `/whoami` exposing UID/GID should not be broadly exposed in production; real systems should restrict diagnostic details and use proper monitoring.
 
-### 8.4. compose.yaml: khóa quyền ở nhiều lớp
+### 8.4. `compose.yaml`: Locking Down Privileges Across Multiple Layers
 
 ```yaml
 name: nonroot-compose-lab
@@ -668,7 +668,7 @@ services:
     user: "10001:10001"
     init: true
 
-    # Giảm quyền runtime.
+    # Drop runtime privileges.
     cap_drop:
       - ALL
     security_opt:
@@ -677,7 +677,7 @@ services:
     pids_limit: 128
     mem_limit: 128m
 
-    # Chỉ /tmp được ghi; rootfs và config đều chỉ đọc.
+    # Only /tmp is writable; rootfs and config are read-only.
     tmpfs:
       - /tmp:mode=700,uid=10001,gid=10001,size=16m
     volumes:
@@ -688,7 +688,7 @@ services:
         bind:
           create_host_path: false
 
-    # Secret cấp riêng cho API.
+    # Secret granted specifically to the API.
     secrets:
       - demo_token
 
@@ -718,28 +718,28 @@ secrets:
     file: ./secrets/demo_token.txt
 ```
 
-Phân tích theo mục đích:
+Breakdown by purpose:
 
-| Khai báo | Ý nghĩa chính |
+| Declaration | Main Purpose |
 |---|---|
-| `user: "10001:10001"` | Ghi đè USER image để tránh API chạy UID 0 |
-| `cap_drop: [ALL]` | Bỏ Linux capabilities không dùng cho API HTTP đơn giản |
-| `security_opt: no-new-privileges:true` | Hạn chế cơ hội đạt thêm đặc quyền khi thực thi chương trình |
-| `read_only: true` | Root filesystem của API chỉ đọc |
-| `tmpfs /tmp` | Cho UID/GID 10001 một vùng ghi tạm, giới hạn kích thước |
-| `config` bind read-only | App đọc config, không sửa nguồn host từ container |
-| `secrets: [demo_token]` | Cấp secret demo cho API, không cấp cho Redis |
-| `ports 127.0.0.1:18080:8000` | Chỉ publish API trên loopback của Docker host |
-| `depends_on cache: service_healthy` | Đợi Redis khỏe lúc startup, không bảo đảm mãi mãi |
-| `cache_data` | Dữ liệu Redis riêng, không xóa khi chỉ rebuild API |
-| `mem_limit`, `pids_limit` | Giới hạn tác động tài nguyên theo container |
-| `init: true` | Hỗ trợ forwarding signals/reaping child processes, **không** tự giảm quyền root |
+| `user: "10001:10001"` | Overrides the image USER to prevent the API from running as UID 0 |
+| `cap_drop: [ALL]` | Drops Linux capabilities not needed by a simple HTTP API |
+| `security_opt: no-new-privileges:true` | Restricts opportunities to gain additional privileges during program execution |
+| `read_only: true` | Makes the API's root filesystem read-only |
+| `tmpfs /tmp` | Gives UID/GID 10001 a size-limited temporary writable area |
+| `config` bind read-only | App reads config without modifying the host source from the container |
+| `secrets: [demo_token]` | Grants the demo secret to the API, not to Redis |
+| `ports 127.0.0.1:18080:8000` | Publishes the API only on the Docker host's loopback interface |
+| `depends_on cache: service_healthy` | Waits for Redis health at startup; does not guarantee it forever |
+| `cache_data` | Separate Redis data, not deleted when rebuilding only the API |
+| `mem_limit`, `pids_limit` | Limits resource impact per container |
+| `init: true` | Assists with signal forwarding and reaping child processes; **does not** drop root privileges on its own |
 
-**Không ép `cache` dùng user API.** Redis image có entrypoint và quy tắc quyền riêng đối với `/data`. Đây là ví dụ cho nguyên tắc chọn user **theo từng service** thay vì dùng một anchor chung cho cả stack.
+**Do not force `cache` to use the API user.** The Redis image has its own entrypoint and permission rules for `/data`. This exemplifies the principle of choosing users **per service** rather than applying a single anchor across the entire stack.
 
-### 8.5. Preflight: đúng Engine, đúng model, đúng dữ liệu demo
+### 8.5. Preflight: Right Engine, Right Model, Right Demo Data
 
-Trong thư mục `nonroot-compose-lab`:
+In the `nonroot-compose-lab` directory:
 
 ```bash
 docker compose version
@@ -750,34 +750,34 @@ docker compose up -d --build --wait --wait-timeout 90
 docker compose ps
 ```
 
-`--wait` và `--wait-timeout` phụ thuộc phiên bản Compose. Nếu CLI chưa hỗ trợ, dùng `docker compose up -d --build` rồi quan sát `docker compose ps` và health log.
+`--wait` and `--wait-timeout` depend on the Compose version. If your CLI does not support them, run `docker compose up -d --build` and then observe `docker compose ps` and health logs.
 
-Nếu API không healthy, kiểm tra:
+If the API is unhealthy, check:
 
 ```bash
 docker compose logs --tail=100 api
 docker compose logs --tail=80 cache
 ```
 
-**Lỗi secret file không đọc được** là một tình huống xác minh hữu ích, không phải lý do để chuyển API trở lại root ngay. Hãy xem permission của nguồn secret và mapping UID/GID theo runtime.
+**An unreadable secret file error** is a useful verification scenario, not a reason to immediately switch the API back to root. Check the secret source permissions and UID/GID mapping for your runtime.
 
-### 8.6. Xác minh tiến trình non-root và cấu hình container
+### 8.6. Verifying the Non-Root Process and Container Configuration
 
 ```bash
 docker compose exec api id
 docker compose exec api python -c "import os; print('uid=',os.getuid(),'gid=',os.getgid())"
 ```
 
-Dự kiến:
+Expected output:
 
 ```text
 uid=10001(app) gid=10001(app) ...
 uid= 10001 gid= 10001
 ```
 
-Dòng đầu tùy công cụ `id` trong image và danh sách supplementary groups; điều quan trọng là **UID/GID số không phải 0**.
+The first line varies depending on the `id` utility in the image and supplementary groups; what matters is that **numeric UID/GID are non-zero**.
 
-Xem metadata của container với Bash/Zsh:
+Inspect container metadata in Bash/Zsh:
 
 ```bash
 docker inspect "$(docker compose ps -q api)" \
@@ -786,18 +786,18 @@ docker inspect "$(docker compose ps -q api)" \
   --format 'CapDrop={{json .HostConfig.CapDrop}} SecurityOpt={{json .HostConfig.SecurityOpt}}'
 ```
 
-Kỳ vọng `User` là `10001:10001`, `ReadOnly=true` và metadata phản ánh `ALL`/`no-new-privileges` theo khả năng Engine. Giá trị JSON có thể khác về chữ hoa/thường/cách chuẩn hóa; cần đọc ý nghĩa chứ không so sánh cứng chuỗi.
+Expect `User` to be `10001:10001`, `ReadOnly=true`, and metadata reflecting `ALL`/`no-new-privileges` according to Engine capabilities. JSON values may differ in casing or normalization; read the meaning rather than doing strict string matching.
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $id = docker compose ps -q api
 docker inspect $id --format 'User={{.Config.User}} ReadOnly={{.HostConfig.ReadonlyRootfs}}'
 ```
 
-### 8.7. Gọi HTTP và kiểm tra quyền đọc các nguồn
+### 8.7. Calling HTTP and Checking Read Permissions Across Sources
 
-Nếu Docker Engine là local và cổng loopback được publish về máy đang thực hành:
+If the Docker Engine is local and the loopback port is published to the machine you are working on:
 
 ```bash
 curl -i http://127.0.0.1:18080/live
@@ -805,7 +805,7 @@ curl -i http://127.0.0.1:18080/ready
 curl -i http://127.0.0.1:18080/whoami
 ```
 
-Một phản hồi minh họa của `/whoami`:
+An illustrative response from `/whoami`:
 
 ```json
 {
@@ -818,65 +818,65 @@ Một phản hồi minh họa của `/whoami`:
 }
 ```
 
-Đây là **kết quả kỳ vọng**, không phải số liệu đo thật. Nếu `ready=false`, xem log và kiểm tra quyền file, tmpfs mount, Redis health. **Không** in nội dung token để debug.
+This is the **expected output**, not a live measurement. If `ready=false`, check logs and verify file permissions, tmpfs mount, and Redis health. **Do not** print the token contents for debugging.
 
-Với remote Docker context, cổng `127.0.0.1:18080` thuộc **Docker host từ xa**; có thể thử endpoint từ bên trong API:
+With a remote Docker context, `127.0.0.1:18080` belongs to the **remote Docker host**; you can test the endpoint from inside the API container:
 
 ```bash
 docker compose exec api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/whoami', timeout=4).read().decode().strip())"
 ```
 
-### 8.8. Kiểm chứng root filesystem không thể ghi
+### 8.8. Verifying That the Root Filesystem Cannot Be Written To
 
-Lệnh sau **được kỳ vọng thất bại** vì `/app` thuộc root filesystem read-only:
+The following command is **expected to fail** because `/app` belongs to the read-only root filesystem:
 
 ```bash
 docker compose exec -T api python -c "from pathlib import Path; Path('/app/should-not-exist.txt').write_text('test')"
 ```
 
-Kết quả thường là Python traceback với `OSError: [Errno 30] Read-only file system` (loại errno có thể khác tùy mount/permission). **Đây là pass cho mục tiêu giới hạn ghi**, không phải lý do tắt `read_only`.
+The typical result is a Python traceback with `OSError: [Errno 30] Read-only file system` (the exact errno may vary depending on mount/permissions). **This is a pass for the write-restriction objective**, not a reason to disable `read_only`.
 
-Ngược lại, test ghi vùng tạm:
+Conversely, test writing to the temporary area:
 
 ```bash
 docker compose exec -T api python -c "from pathlib import Path; p=Path('/tmp/ok.txt'); p.write_text('ok'); print(p.read_text())"
 ```
 
-Dự kiến in:
+Expected output:
 
 ```text
 ok
 ```
 
-Kiểm chứng config mount read-only:
+Verify the read-only config mount:
 
 ```bash
 docker compose exec -T api python -c "from pathlib import Path; Path('/app/config/message.txt').write_text('tampered')"
 ```
 
-Lệnh **phải thất bại** với quyền read-only. Kiểm tra lại file `config/message.txt` trên host; nội dung demo ban đầu không được phép thay đổi bởi request ghi từ container.
+The command **must fail** due to read-only permissions. Check `config/message.txt` on the host again; the original demo content must not have been altered by write requests from the container.
 
-**Giới hạn cần nhớ:** ngay cả khi rootfs read-only, tiến trình vẫn có thể ghi vào `/tmp` hoặc một volume writable được cấp. Đó là hành vi thiết kế, không phải bypass mặc định.
+**Limitation to remember:** even with a read-only rootfs, the process can still write to `/tmp` or a granted writable volume. That is intended design behavior, not a default bypass.
 
-### 8.9. Quan sát secret có đọc được mà không lộ nội dung
+### 8.9. Observing Secret Readability Without Exposing Its Contents
 
-Để xem metadata file secret (không xem giá trị):
+To view secret file metadata (without viewing the value):
 
 ```bash
 docker compose exec api python -c "from pathlib import Path; p=Path('/run/secrets/demo_token'); s=p.stat(); print('uid',s.st_uid,'gid',s.st_gid,'mode',oct(s.st_mode & 0o777))"
 ```
 
-Sau đó chỉ kiểm tra đọc file thành công:
+Then check only that reading the file succeeds:
 
 ```bash
 docker compose exec api python -c "from pathlib import Path; print('secret_readable',bool(Path('/run/secrets/demo_token').read_bytes()))"
 ```
 
-Không gọi `cat /run/secrets/demo_token` trong log CI hoặc hội thoại hỗ trợ. Nếu file mode quá hạn chế với UID 10001, điều chỉnh chính sách **file nguồn/secret mechanism** hợp lệ, không ép application chạy root chỉ vì một tệp.
+Never run `cat /run/secrets/demo_token` in CI logs or support threads. If the file mode is too restrictive for UID 10001, adjust the **source file/secret mechanism** policy properly instead of forcing the application to run as root just for one file.
 
-Ở Docker Compose file-backed secrets, hãy nhớ thuộc tính `uid/gid/mode` trên secret long syntax có thể không remap như kỳ vọng. Với token thật, yêu cầu secret source có kiểm soát, file permissions/ACL đúng và cơ chế rotation riêng.
+With Docker Compose file-backed secrets, remember that `uid/gid/mode` attributes in secret long syntax may not remap as expected. For real tokens, require a controlled secret source, proper file permissions/ACLs, and a separate rotation mechanism.
 
-### 8.10. Kiểm tra health và dữ liệu Redis
+### 8.10. Checking Redis Health and Data
 
 ```bash
 docker compose ps
@@ -884,37 +884,37 @@ docker compose logs --tail=50 cache
 docker compose exec cache redis-cli ping
 ```
 
-Dự kiến Redis trả:
+Redis is expected to reply:
 
 ```text
 PONG
 ```
 
-Redis có named volume `cache_data` và không cần share quyền ghi với UID 10001 của API. Non-root API chỉ truy cập Redis qua **network protocol**, không mount raw Redis data directory.
+Redis has a named volume `cache_data` and does not need to share write permissions with the API's UID 10001. The non-root API accesses Redis solely over the **network protocol**, without mounting the raw Redis data directory.
 
-Nếu Redis dừng sau startup, API `/ready` có thể về 503 và healthcheck trở thành unhealthy, nhưng Docker **không tự restart API chỉ vì unhealthy**. Đây là một phân biệt giữa **permission confinement**, **service health** và **application retry**.
+If Redis stops after startup, the API's `/ready` endpoint may return 503 and its healthcheck may become unhealthy, but Docker **does not automatically restart the API just because it is unhealthy**. This distinguishes **permission confinement**, **service health**, and **application retry**.
 
-### 8.11. Dọn dẹp an toàn
+### 8.11. Safe Cleanup
 
 ```bash
 docker compose down
 ```
 
-`down` thường dừng/xóa container và network, **giữ named volume** `cache_data`. Nếu đổi Compose project name hoặc Docker context, có thể thấy volume khác; không coi đó là việc non-root làm mất dữ liệu.
+`down` normally stops/removes containers and networks while **preserving the named volume** `cache_data`. If you change the Compose project name or Docker context, you may see different volumes; do not mistake that for non-root deleting data.
 
-Lệnh sau **không dùng nếu cần giữ dữ liệu**:
+**Do not run** the following command if you need to keep data:
 
 ```bash
 docker compose down -v
 ```
 
-`down -v` có thể xóa named volume. Không dùng nó để sửa lỗi UID/GID, secret không đọc được hoặc healthcheck thất bại.
+`down -v` can remove named volumes. Do not use it to fix UID/GID errors, unreadable secrets, or failed healthchecks.
 
-## 9. Những tình huống thường phải điều chỉnh khi bỏ quyền root
+## 9. Common Situations Requiring Adjustments When Dropping Root
 
-### 9.1. API cần ghi upload hoặc log
+### 9.1. API Needs to Write Uploads or Logs
 
-Nếu ứng dụng cần ghi upload bền vững, `tmpfs /tmp` không phù hợp. Hãy cấp một mount dữ liệu cụ thể:
+If an application needs to write persistent uploads, `tmpfs /tmp` is unsuitable. Provide a specific data mount instead:
 
 ```yaml
 services:
@@ -928,13 +928,13 @@ volumes:
   uploads: {}
 ```
 
-Đây là mẫu cấu trúc, cần kiểm chứng owner/mode `/app/uploads` trong image và volume thật. Đừng để app ghi file upload vào `/app` rồi tắt rootfs read-only cho toàn bộ container.
+This is a structural pattern; verify owner/mode of `/app/uploads` in the real image and volume. Do not let the app write uploads into `/app` and then turn off read-only rootfs for the entire container.
 
-Với log, ưu tiên ghi **stdout/stderr** để Docker logging driver thu nhận. Không tạo thư mục log writable rộng nếu không thật sự cần.
+For logs, prefer writing to **stdout/stderr** so the Docker logging driver collects them. Do not create broad writable log directories unless genuinely necessary.
 
-### 9.2. Service dùng Nginx chính thức không tự chạy với UID 10001
+### 9.2. Official Nginx Services Do Not Run Directly with UID 10001
 
-Có một số image Nginx/Apache khởi động entrypoint hoặc master process với kỳ vọng quyền cụ thể để tạo PID file, cache/temp directory hoặc bind cổng. Ép user UID10001 có thể tạo:
+Some Nginx/Apache images start an entrypoint or master process expecting specific privileges to create PID files, cache/temp directories, or bind ports. Forcing user UID 10001 can produce:
 
 ```text
 permission denied: /var/cache/nginx
@@ -942,61 +942,61 @@ permission denied: /run/nginx.pid
 bind() to 0.0.0.0:80 failed
 ```
 
-Hướng xử lý là chọn **unprivileged image** hoặc cấu hình Nginx port 8080, PID/temp path có quyền phù hợp, và chỉ cấp đúng thư mục ghi cần thiết. Không thêm `privileged: true` hoặc `cap_add: SYS_ADMIN` như giải pháp thuận tiện.
+The solution is to choose an **unprivileged image** or configure Nginx to use port 8080, writable PID/temp paths with appropriate permissions, and grant only the specific directories that need writes. Never add `privileged: true` or `cap_add: SYS_ADMIN` as a convenient workaround.
 
-### 9.3. PostgreSQL/Redis báo permission denied ở volume
+### 9.3. PostgreSQL/Redis Reports Permission Denied on Volumes
 
-Khi image database có init script điều chỉnh ownership, đặt `user: 10001` ở Compose có thể khiến nó không `chown` được PGDATA hoặc thư mục AOF. Điều tra:
+When a database image has an init script that adjusts ownership, setting `user: 10001` in Compose can prevent it from `chown`ing PGDATA or the AOF directory. Investigate:
 
-1. User/entrypoint mặc định của **đúng image tag**.
-2. Owner/mode dữ liệu trong volume, có database thật hay chưa.
-3. Docker Engine chạy rootless/userns-remap hay không.
-4. Cấu hình volume driver và bind mount source.
-5. Phương án khởi tạo quyền một lần được vendor/tool hỗ trợ.
+1. The default user/entrypoint of the **exact image tag**.
+2. Owner/mode of data in the volume, and whether a real database already exists.
+3. Whether Docker Engine runs rootless or with `userns-remap`.
+4. Volume driver configuration and bind mount source.
+5. One-time permission initialization methods supported by the vendor/tool.
 
-Đừng xóa named volume để che lỗi. Database có dữ liệu cần backup và migration ownership cẩn thận; không chạy `chown -R` mù quáng trên hệ thống production.
+Do not delete a named volume to hide the error. Databases with existing data require backups and careful ownership migration; never run `chown -R` blindly in production.
 
-### 9.4. Healthcheck thất bại sau khi bật read_only
+### 9.4. Healthcheck Fails After Enabling `read_only`
 
-Một ứng dụng có thể chạy được nhưng healthcheck dùng shell script ghi `/tmp`, `/var/run` hoặc `/var/log`, rồi báo `permission denied`. Hãy sửa probe để không có side effect hoặc cấp tmpfs **đúng đường dẫn thật sự cần**.
+An application may run fine while its healthcheck uses a shell script that writes to `/tmp`, `/var/run`, or `/var/log` and fails with `permission denied`. Fix the probe to have no side effects, or mount a tmpfs at **only the path truly needed**.
 
-Không nên chạy healthcheck như root nếu server non-root chỉ để khiến một check sai hết lỗi. Tín hiệu readiness nên phản ánh khả năng phục vụ **với đúng quyền app sử dụng**.
+Do not run a healthcheck as root if the server is non-root just to make a flawed check pass. Readiness signals should reflect serving capability **under the exact permissions the app uses**.
 
-### 9.5. File secret trên host có mode 0600
+### 9.5. Host Secret File Has Mode 0600
 
-Một file-backed secret thuộc host user khác và mode `0600` có thể không được UID 10001 đọc qua mount. Không thể suy từ `mode: 0440` trong Compose rằng quyền file bind mount sẽ tự đổi đúng ý.
+A file-backed secret owned by another host user with mode `0600` may not be readable by UID 10001 through a mount. You cannot assume from `mode: 0440` in Compose that the bind-mounted file permissions will automatically change as desired.
 
-Hướng xử lý: chọn secret source/scope phù hợp, áp dụng ACL hoặc quyền nhóm có kiểm soát, hoặc dùng cơ chế Compose khác được phiên bản hỗ trợ. **Không cấp world-write**, không đổi app thành root như giải pháp mặc định, không log giá trị secret khi thử.
+Solution: choose an appropriate secret source/scope, apply ACLs or controlled group permissions, or use another Compose mechanism supported by your version. **Never grant world-write**, never switch the app to root as a default fix, and never log secret values while testing.
 
-### 9.6. Docker rootless có quyền file khác Docker rootful
+### 9.6. Docker Rootless Has Different File Permissions Than Docker Rootful
 
-Trong rootless mode, mapping UID/GID giữa host và container không giống rootful Engine. Chẳng hạn, container UID 0 có thể ánh xạ tới UID người chạy daemon rootless trên host, còn non-root container UID ánh xạ vào subordinate UID range.
+In rootless mode, UID/GID mapping between host and container differs from a rootful Engine. For example, container UID 0 may map to the host UID running the rootless daemon, while non-root container UIDs map into the subordinate UID range.
 
-Do đó, một bind mount đọc được khi app dùng UID 0 trong rootless container có thể **không đọc được** khi đổi sang UID 10001. Kiểm tra `docker context show`, daemon security options, tài liệu mapping UID/GID và ACL của host. Không tự giải quyết bằng `userns_mode: host` hoặc cấp quyền rộng cho mọi người.
+Consequently, a bind mount readable when the app uses UID 0 in a rootless container might **become unreadable** when switched to UID 10001. Check `docker context show`, daemon security options, UID/GID mapping documentation, and host ACLs. Do not work around this with `userns_mode: host` or broad permissions for everyone.
 
-## 10. Bảng chẩn đoán quyền và bảo mật
+## 10. Privilege and Security Diagnostic Table
 
-| Triệu chứng | Giả thuyết đầu tiên | Cách kiểm tra/khắc phục |
+| Symptom | First Hypothesis | How to Check/Fix |
 |---|---|---|
-| `id` báo `uid=0(root)` | Dockerfile thiếu USER, hoặc Compose/entrypoint ghi đè | Xem Dockerfile, `services.user`, `docker inspect .Config.User`, process thực |
-| File code không đọc được sau đổi user | `COPY` owner/mode sai hoặc thư mục cha thiếu execute | Dùng `COPY --chown`, kiểm tra UID/GID/mode |
-| App không tạo được file trong `/app` | Root filesystem `read_only: true` | Chỉ cấp writable path có mục đích qua tmpfs/volume |
-| `/tmp` không ghi được | Tmpfs chưa mount, UID/GID/mode sai | Kiểm tra `tmpfs`, user runtime và mount |
-| Bind config báo `PermissionError` | Source host chỉ đọc được với UID/GID khác | Kiểm tra ACL/mapping, cấp read cho đúng user/group |
-| Secret file không đọc được | File-backed secret bind mount không remap UID/mode như kỳ vọng | Xem metadata file trong container, nguồn secret, ACL |
-| API chạy root vì host port 80 | Nhầm host published port với container listener | Listen 8000 trong container; publish 80/8080 theo khả năng host |
-| Thêm `cap_drop: ALL` làm app lỗi | App cần capability thật hoặc helper phụ thuộc quyền | Điều tra syscall/capability, chỉ `cap_add` mục cần đã phê duyệt |
-| `no-new-privileges` chặn helper setuid | Helper đang dựa vào privilege escalation | Thiết kế lại quy trình; không tắt option vô điều kiện |
-| Nginx không tạo PID/cache file | Path rootfs read-only/UID không có quyền | Chuyển PID/temp path phù hợp hoặc dùng image unprivileged |
-| PostgreSQL không init được volume | Image entrypoint cần ownership đúng | Giữ entrypoint/user vendor phù hợp, sửa volume có kế hoạch |
-| Rootless bind mount sai ownership | UID/GID mapping khác rootful | Kiểm tra Rootless/userns mapping và host ACL |
-| Healthcheck báo unhealthy sau hardening | Probe thiếu quyền hoặc ghi file không cần thiết | Đọc `State.Health.Log`, sửa probe theo quyền thực |
-| CPU/RAM ổn nhưng process fork quá nhiều | Chưa có giới hạn PIDs hoặc giới hạn quá cao | `pids_limit`, monitoring và cấu hình ứng dụng |
-| Đã dùng `USER` non-root nhưng container có Docker socket | Một API quản trị mạnh đã được cấp qua mount | Loại bỏ socket; phân quyền Engine; không coi USER là sandbox đủ |
-| `docker compose config` hợp lệ nhưng app vẫn lỗi | Compose validate cú pháp, không test quyền/mount runtime | Chạy lab, inspect, exec, endpoint và healthcheck thật |
-| `down -v` khiến DB trống | Named volume bị xóa | Khôi phục backup; không dùng -v khi sửa permission |
+| `id` reports `uid=0(root)` | Dockerfile missing USER, or Compose/entrypoint overrides it | Check Dockerfile, `services.user`, `docker inspect .Config.User`, actual process |
+| Code files unreadable after changing user | Wrong `COPY` owner/mode or parent dir lacks execute | Use `COPY --chown`, check UID/GID/mode |
+| App cannot create file in `/app` | Root filesystem `read_only: true` | Grant only intentional writable paths via tmpfs/volume |
+| `/tmp` not writable | Tmpfs not mounted, or wrong UID/GID/mode | Check `tmpfs`, runtime user, and mount |
+| Bind config throws `PermissionError` | Host source only readable by another UID/GID | Check ACL/mapping, grant read to proper user/group |
+| Secret file unreadable | File-backed secret bind mount does not remap UID/mode as expected | Inspect file metadata inside container, secret source, ACL |
+| API runs as root because of host port 80 | Confusing host published port with container listener | Listen on 8000 in container; publish 80/8080 per host capability |
+| Adding `cap_drop: ALL` breaks app | App needs a real capability or helper depends on privilege | Investigate syscall/capability, `cap_add` only approved necessities |
+| `no-new-privileges` blocks setuid helper | Helper relies on privilege escalation | Redesign workflow; do not disable option unconditionally |
+| Nginx cannot create PID/cache file | Read-only rootfs path / UID lacks permission | Move PID/temp paths appropriately or use unprivileged image |
+| PostgreSQL cannot initialize volume | Image entrypoint needs proper ownership | Keep vendor-appropriate entrypoint/user, fix volume methodically |
+| Rootless bind mount has wrong ownership | UID/GID mapping differs from rootful | Check Rootless/userns mapping and host ACL |
+| Healthcheck reports unhealthy after hardening | Probe lacks permissions or writes unneeded files | Read `State.Health.Log`, align probe with actual permissions |
+| CPU/RAM fine but too many forked processes | Missing PID limit or limit too high | Set `pids_limit`, monitoring, and app config |
+| Non-root `USER` used, but container has Docker socket | Powerful admin API granted via mount | Remove socket; manage Engine access; do not treat USER as sufficient sandbox |
+| `docker compose config` valid, yet app still fails | Compose validates syntax, not runtime permissions/mounts | Run lab, inspect, exec, endpoints, and real healthchecks |
+| `down -v` leaves DB empty | Named volume was deleted | Restore backup; never use `-v` when fixing permissions |
 
-### 10.1. Lệnh quan sát ít phá dữ liệu
+### 10.1. Non-Destructive Observation Commands
 
 ```bash
 docker compose version
@@ -1009,176 +1009,176 @@ docker compose logs --tail=80 cache
 docker compose exec api id
 ```
 
-Kiểm tra health log bằng Bash/Zsh:
+Inspect health logs in Bash/Zsh:
 
 ```bash
 docker inspect "$(docker compose ps -q api)" \
   --format '{{json .State.Health}}'
 ```
 
-Nếu container không được tạo vì lỗi mount/secrets, `docker compose ps -q api` có thể rỗng; trước hết đọc output `docker compose up` và `ps -a`, không chạy inspect với ID rỗng.
+If the container was not created due to mount/secret errors, `docker compose ps -q api` may be empty; first read the output of `docker compose up` and `ps -a`, rather than running `inspect` with an empty ID.
 
-### 10.2. Cách điều tra theo từng lớp
+### 10.2. Investigating Layer by Layer
 
 ```mermaid
 flowchart TD
-    Fail["App non-root lỗi"]
-    User{"Process thực sự<br/>UID/GID nào?"}
+    Fail["Non-root app fails"]
+    User{"What is the actual<br/>process UID/GID?"}
     Image["Dockerfile USER,<br/>Compose user, entrypoint"]
-    Path{"Lỗi ở path nào?"}
-    Owner["Đọc/ghi/traverse,<br/>UID/GID, ACL, mount"]
-    Type{"Loại mount?"}
-    Bind["Bind: kiểm tra source host<br/>và userns mapping"]
-    Volume["Volume: owner dữ liệu<br/>không xóa volume"]
+    Path{"Which path failed?"}
+    Owner["Read/write/traverse,<br/>UID/GID, ACL, mount"]
+    Type{"Mount type?"}
+    Bind["Bind: check host source<br/>and userns mapping"]
+    Volume["Volume: data owner<br/>do not delete volume"]
     Tmp["tmpfs: uid/gid/mode"]
-    Rootfs["Rootfs read_only:<br/>chọn writable path"]
-    Cap{"Báo Operation not permitted<br/>hay lỗi capability?"}
-    Limit["Kiểm tra cap_drop,<br/>seccomp, no-new-privileges"]
-    Done["Cấp quyền tối thiểu,<br/>test lại đúng nghiệp vụ"]
+    Rootfs["Rootfs read_only:<br/>choose writable path"]
+    Cap{"Operation not permitted<br/>or capability error?"}
+    Limit["Check cap_drop,<br/>seccomp, no-new-privileges"]
+    Done["Grant minimal permission,<br/>retest real functionality"]
     Fail --> User
-    User -->|"Sai"| Image
-    User -->|"Đúng"| Path
+    User -->|"Wrong"| Image
+    User -->|"Right"| Path
     Path --> Owner --> Type
     Type -->|"bind"| Bind --> Cap
     Type -->|"named volume"| Volume --> Cap
     Type -->|"tmpfs"| Tmp --> Cap
     Type -->|"rootfs"| Rootfs --> Cap
-    Cap -->|"Có"| Limit --> Done
-    Cap -->|"Không"| Done
+    Cap -->|"Yes"| Limit --> Done
+    Cap -->|"No"| Done
 ```
 
-Bắt đầu từ **lỗi thực tế**, không cấp quyền rộng bằng thử-sai. Phân biệt `EACCES` do mode/ACL, `EROFS` do read-only filesystem, `EPERM` do capability/security policy và `ENOENT` do path chưa tồn tại.
+Start from the **actual error** rather than granting broad privileges by trial and error. Distinguish `EACCES` (mode/ACL), `EROFS` (read-only filesystem), `EPERM` (capability/security policy), and `ENOENT` (missing path).
 
-## 11. Checklist trước khi bật non-root và giới hạn root trong Compose
+## 11. Checklist Before Enabling Non-Root and Restricting Root in Compose
 
-1. **Biết image đang chạy là gì**: tag/digest, Dockerfile `USER`, entrypoint và runtime user thật.
-2. **Chọn UID/GID non-root rõ ràng** cho API/worker tự quản lý; tránh UID 0 nếu không cần.
-3. **Đặt quyền file từ lúc build** bằng `COPY --chown` hoặc `RUN chown` tại path cần thiết, không chuyển root ở runtime.
-4. **Không ép cùng UID cho mọi service**, nhất là PostgreSQL, Redis, Nginx có entrypoint setup riêng.
-5. **Phân biệt Dockerfile USER và Compose user**; Compose có thể ghi đè default image.
-6. **Kiểm tra bind mount host ACL/mapping** trước khi chỉnh quyền; rootless/userns có khác biệt.
-7. **Giữ rootfs chỉ đọc khi ứng dụng hỗ trợ**; tách thư mục writable sang tmpfs hoặc volume có phạm vi.
-8. **Chỉ cấp Linux capabilities cần thiết**; thử `cap_drop: [ALL]` cho HTTP app đơn giản, không cho `SYS_ADMIN` bừa bãi.
-9. **Bật `no-new-privileges` khi tương thích** để hạn chế privilege escalation.
-10. **Không dùng `privileged: true`**, host PID, Docker socket hay mount host root cho API thông thường.
-11. **Giữ cổng container không đặc quyền** như 8000; host port mapping xử lý riêng.
-12. **Cấp secrets theo service** và xác minh quyền file thật khi chạy non-root.
-13. **Không log secret**, không gắn credential vào Dockerfile hoặc đưa lên repository.
-14. **Healthcheck chạy được dưới quyền ứng dụng**; không sửa ownership trong probe.
-15. **Giới hạn CPU/RAM/PIDs hợp lý**, nhưng đo ảnh hưởng hiệu năng và startup thực tế.
-16. **Kiểm chứng hành vi runtime**: `id`, inspect, test đọc config/secret, test ghi tmpfs và từ chối ghi rootfs.
-17. **Không làm mất dữ liệu** bằng `down -v` hoặc chown hàng loạt volume có dữ liệu thật.
-18. **Kiểm tra Docker context và quyền Engine**; non-root app không thay việc bảo vệ daemon/host.
-19. **Đối với release**, thử image và Compose hardening đúng environment, không suy từ `config --quiet` là đủ.
-20. **Có kế hoạch rollback cấu hình** và logging quan sát nếu một quyền bị bỏ gây lỗi nghiệp vụ.
+1. **Know what image is running**: tag/digest, Dockerfile `USER`, entrypoint, and actual runtime user.
+2. **Choose an explicit non-root UID/GID** for self-managed APIs/workers; avoid UID 0 unless required.
+3. **Set file permissions at build time** using `COPY --chown` or `RUN chown` on needed paths, avoiding root switches at runtime.
+4. **Do not force the same UID on every service**, especially PostgreSQL, Redis, or Nginx with dedicated setup entrypoints.
+5. **Distinguish Dockerfile USER from Compose `user`**; Compose can override the image default.
+6. **Check bind mount host ACL/mapping** before changing permissions; rootless/userns behave differently.
+7. **Keep the rootfs read-only when supported**; move writable directories to scoped tmpfs or volumes.
+8. **Grant only needed Linux capabilities**; try `cap_drop: [ALL]` for simple HTTP apps, and never add `SYS_ADMIN` recklessly.
+9. **Enable `no-new-privileges` when compatible** to restrict privilege escalation.
+10. **Never use `privileged: true`**, host PID, Docker socket, or host root mounts for standard APIs.
+11. **Keep container ports unprivileged**, such as 8000; handle host port mapping separately.
+12. **Scope secrets per service** and verify actual file permissions when running non-root.
+13. **Never log secrets**, embed credentials in Dockerfiles, or commit them to repositories.
+14. **Ensure healthchecks run under application permissions**; do not modify ownership inside probes.
+15. **Set reasonable CPU/RAM/PID limits**, measuring real performance and startup impact.
+16. **Verify runtime behavior**: `id`, inspect, reading config/secrets, writing to tmpfs, and rejecting writes to rootfs.
+17. **Avoid data loss** from `down -v` or bulk `chown` on volumes containing real data.
+18. **Check Docker context and Engine access**; a non-root app does not replace protecting the daemon/host.
+19. **Before release**, test the image and Compose hardening in the target environment—do not assume `config --quiet` alone is sufficient.
+20. **Maintain a configuration rollback plan** and observability logging in case dropping a privilege causes a functional failure.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Câu 1 — Dockerfile đã USER, Compose có cần user không?
+### Question 1 — If Dockerfile Sets USER, Does Compose Need `user`?
 
-Dockerfile cuối có `USER 10001:10001`, nhưng Compose service không khai báo `user`. App có nhất thiết chạy root không?
+The Dockerfile ends with `USER 10001:10001`, but the Compose service does not declare `user`. Will the app necessarily run as root?
 
-**Đáp án:** Không. Dockerfile `USER` là default runtime của image; nếu không bị ghi đè bởi Compose/CLI hoặc entrypoint, app sẽ chạy UID/GID 10001. Compose `user` hữu ích khi cần kiểm soát/ghi đè rõ ràng, nhưng không phải điều kiện duy nhất để chạy non-root.
+**Answer:** No. Dockerfile `USER` is the image's runtime default; unless overridden by Compose/CLI or the entrypoint, the app runs as UID/GID 10001. Compose `user` is useful for explicit control or overrides, but is not the sole requirement to run non-root.
 
-### Câu 2 — Compose user ghi đè image
+### Question 2 — Compose `user` Overrides the Image
 
-Image có `USER 10001:10001`. Compose khai báo `user: "0:0"`. PID 1 được chạy với user nào theo container config?
+An image has `USER 10001:10001`. Compose declares `user: "0:0"`. Which user is PID 1 configured to run as according to container config?
 
-**Đáp án:** Compose `user: "0:0"` ghi đè USER mặc định của image lúc tạo container. Sau đó entrypoint có thể tự đổi user, nên cần quan sát process thực tế; khai báo trên là bước làm **mất mục tiêu non-root**.
+**Answer:** Compose `user: "0:0"` overrides the image's default USER at container creation. Later, the entrypoint might switch users itself, so inspect the actual running process; the declaration above **defeats the non-root objective**.
 
-### Câu 3 — Bind mount ro có tự cấp quyền đọc không?
+### Question 3 — Does a `:ro` Bind Mount Automatically Grant Read Access?
 
-App chạy UID10001, bind mount `./config:/app/config:ro`; host file chỉ readable bởi UID khác. `ro` có bảo đảm app đọc được không?
+An app runs as UID 10001 with bind mount `./config:/app/config:ro`; the host file is only readable by another UID. Does `:ro` guarantee the app can read it?
 
-**Đáp án:** Không. `ro` chỉ chặn ghi qua mount; quyền đọc vẫn tuân theo mode/ACL/UID mapping. Cần cấp read/traverse cho identity thực tế, không dùng `chmod 777`.
+**Answer:** No. `:ro` only blocks writes through the mount; read access still follows file mode/ACL/UID mapping. Grant read/traverse permissions to the actual identity rather than using `chmod 777`.
 
-### Câu 4 — chmod 777 có phải giải pháp tốt không?
+### Question 4 — Is `chmod 777` a Good Solution?
 
-API non-root không tạo được file trong named volume. Bạn định chạy `chmod -R 777` trên volume data production. Cách này có nên dùng không?
+A non-root API cannot create files in a named volume. You consider running `chmod -R 777` on the production data volume. Should you do this?
 
-**Đáp án:** Không. Nó cấp quyền rộng và có thể gây rủi ro dữ liệu. Kiểm tra owner/mode/mapping, tạo thư mục với đúng UID/GID hoặc migration quyền được kiểm soát và có backup.
+**Answer:** No. It grants overly broad permissions and introduces data risks. Inspect owner/mode/mapping, create directories with the proper UID/GID, or perform a controlled permission migration with backups.
 
-### Câu 5 — Root filesystem read-only nhưng /tmp vẫn ghi được
+### Question 5 — Read-Only Root Filesystem Yet `/tmp` Remains Writable
 
-Compose có `read_only: true` và `tmpfs: ["/tmp:mode=700,uid=10001,gid=10001"]`. App ghi được vào `/tmp` có nghĩa read_only thất bại không?
+Compose sets `read_only: true` and `tmpfs: ["/tmp:mode=700,uid=10001,gid=10001"]`. Does the app writing to `/tmp` mean `read_only` failed?
 
-**Đáp án:** Không. `read_only` áp dụng cho root filesystem; tmpfs là mount riêng được cấp phép write. Đó chính là cách tách vùng ghi tối thiểu.
+**Answer:** No. `read_only` applies to the root filesystem; `tmpfs` is a separate mount explicitly permitted for writes. That is the intended way to isolate minimal writable areas.
 
-### Câu 6 — Cap_drop ALL cho API
+### Question 6 — `cap_drop: ALL` for an API
 
-Một API Python chỉ bind cổng 8000, đọc config, ghi tmpfs và gọi Redis bằng TCP. Có nên thử `cap_drop: [ALL]` không?
+A Python API only binds port 8000, reads config, writes to tmpfs, and calls Redis over TCP. Should you test `cap_drop: [ALL]`?
 
-**Đáp án:** Có thể. Những thao tác đó thường không cần Linux capabilities đặc biệt; cần chạy thử thực tế. Không dùng cách này như cam kết mọi image/driver đều tương thích.
+**Answer:** Yes. Those operations typically do not require special Linux capabilities; test in practice. Do not treat this as a guarantee that every image or driver is compatible.
 
-### Câu 7 — no-new-privileges có thay UID 0 không?
+### Question 7 — Does `no-new-privileges` Replace UID 0?
 
-Service chạy `user: "0:0"` nhưng có `security_opt: ["no-new-privileges:true"]`. App đã trở thành non-root chưa?
+A service runs with `user: "0:0"` and `security_opt: ["no-new-privileges:true"]`. Has the app become non-root?
 
-**Đáp án:** Chưa. `no-new-privileges` hạn chế đạt thêm đặc quyền khi exec; nó không thay UID của process đã được khởi động bằng root. Cần chọn `USER`/`user` phù hợp.
+**Answer:** No. `no-new-privileges` restricts gaining new privileges during `exec`; it does not change the UID of a process already started as root. Choose an appropriate `USER`/`user`.
 
-### Câu 8 — Vì sao không ép PostgreSQL chạy UID10001?
+### Question 8 — Why Not Force PostgreSQL to Run as UID 10001?
 
-Bạn dùng image PostgreSQL official có named volume, sau đó gắn `user: "10001:10001"` vì API cũng dùng số này. DB báo không thể khởi tạo PGDATA. Bài học là gì?
+You use the official PostgreSQL image with a named volume, then set `user: "10001:10001"` because the API uses that ID. The DB fails to initialize PGDATA. What is the lesson?
 
-**Đáp án:** Mỗi image có yêu cầu entrypoint/ownership riêng. Không áp dụng một UID chung toàn stack; cần theo tài liệu image và kiểm tra dữ liệu/volume, không xóa database.
+**Answer:** Each image has its own entrypoint and ownership requirements. Never apply one uniform UID across the whole stack; follow image documentation and verify data/volumes without deleting the database.
 
-### Câu 9 — Secret mode trên local Compose
+### Question 9 — Secret Mode in Local Compose
 
-Một file-backed secret được khai báo `mode: 0400` và `uid: "10001"`. Có thể chắc chắn Compose đã remap owner/mode cho non-root không?
+A file-backed secret declares `mode: 0400` and `uid: "10001"`. Can you be certain Compose remapped owner/mode for non-root?
 
-**Đáp án:** Không. Local Compose cấp file-backed secret bằng bind mount; tài liệu nêu các tùy chọn `uid/gid/mode` có hạn chế khi source là file. Cần kiểm tra metadata/permission thực và chọn cơ chế cấp secret phù hợp.
+**Answer:** No. Local Compose provisions file-backed secrets via bind mounts; documentation notes limitations for `uid/gid/mode` when the source is a file. Inspect actual runtime metadata/permissions and select an appropriate secret provisioning mechanism.
 
-### Câu 10 — Rootless Docker khác Dockerfile USER
+### Question 10 — Rootless Docker vs. Dockerfile USER
 
-Bạn đặt `USER 10001` trong image API. Docker Engine đã tự trở thành rootless daemon chưa?
+You set `USER 10001` in the API image. Has the Docker Engine automatically become a rootless daemon?
 
-**Đáp án:** Chưa. Dockerfile USER chỉ chọn identity của process trong container. Rootless mode là cấu hình riêng của Docker daemon và user namespace; chúng có thể bổ trợ nhau.
+**Answer:** No. Dockerfile `USER` only selects the identity of the process inside the container. Rootless mode is a separate configuration of the Docker daemon and user namespaces; the two complement each other.
 
-### Câu 11 — Vì sao không mount Docker socket dù API non-root?
+### Question 11 — Why Avoid Mounting the Docker Socket Even When API Is Non-Root?
 
-API chạy UID10001 nhưng được cấp `/var/run/docker.sock` và quyền đọc/ghi socket đó. Đây có phải app đã an toàn vì không chạy root không?
+An API runs as UID 10001 but is granted `/var/run/docker.sock` with read/write socket access. Is the app safe simply because it is non-root?
 
-**Đáp án:** Không. Socket có thể cấp quyền điều khiển Docker Engine, là khả năng rất mạnh. Cần loại bỏ mount hoặc thiết kế một proxy/API bị giới hạn đúng quyền, đồng thời quản lý quyền Engine.
+**Answer:** No. The socket can grant control over the Docker Engine, which is an extremely powerful capability. Remove the mount or design a properly scoped proxy/API, and manage Engine permissions.
 
-### Câu 12 — Port nào nên listen trong container?
+### Question 12 — Which Port Should the Container Listen On?
 
-API cần phục vụ host ở port 80. Có cần chạy Python bằng root bên trong container để bind port 80 không?
+An API must serve the host on port 80. Does Python need to run as root inside the container to bind port 80?
 
-**Đáp án:** Không bắt buộc. API có thể listen cổng cao như `8000` trong container, rồi dùng Compose `ports: ["80:8000"]` nếu host/daemon cho phép publish; phải bảo vệ cổng host và kiểm tra chính sách môi trường.
+**Answer:** Not necessarily. The API can listen on a high port such as `8000` inside the container and use Compose `ports: ["80:8000"]` if the host/daemon allows publishing; still secure the host port and check environment policies.
 
-### Câu 13 — Một healthcheck bị EROFS
+### Question 13 — Healthcheck Hits EROFS
 
-Sau khi bật `read_only: true`, healthcheck shell script thử ghi `/var/log/probe.log` nên thất bại. Phản ứng đúng?
+After enabling `read_only: true`, a healthcheck shell script tries to write `/var/log/probe.log` and fails. What is the right response?
 
-**Đáp án:** Sửa probe để kiểm tra readiness mà không ghi file, hoặc cấp vùng writable tối thiểu khi thực sự cần. Không đổi healthcheck sang root hay tắt read_only vô điều kiện.
+**Answer:** Fix the probe to check readiness without writing files, or grant a minimal writable area if genuinely needed. Never switch the healthcheck to root or disable `read_only` unconditionally.
 
-### Câu 14 — Tăng replica, quyền có chia sẻ tự động không?
+### Question 14 — Scaling Replicas: Are Permissions Shared Safely Automatically?
 
-Service API chạy UID10001 và có một named volume `app_data:/data`. Scale `api=3`. Có tự bảo đảm ba process ghi đồng thời an toàn vào volume không?
+An API service runs as UID 10001 with a named volume `app_data:/data`. Scaling `api=3`, does this automatically ensure three processes write concurrently and safely to the volume?
 
-**Đáp án:** Không. UID/GID giúp kiểm soát quyền đọc/ghi; nó không cung cấp transaction, locking hay concurrent filesystem semantics. Dữ liệu dùng chung cần thiết kế đồng bộ phù hợp.
+**Answer:** No. UID/GID controls read/write permissions; it does not provide transactions, locking, or safe concurrent filesystem semantics. Shared data requires proper synchronization design.
 
-### Câu 15 — Khi nào phải xem thêm user namespace mapping?
+### Question 15 — When to Check User Namespace Mapping
 
-App UID10001 đọc được bind mount trên Engine rootful nhưng gặp PermissionError trên Docker rootless. Có thể kết luận Docker Compose tự đổi `USER` không?
+A UID 10001 app reads a bind mount on a rootful Engine but encounters `PermissionError` on rootless Docker. Can you conclude Docker Compose changed `USER` by itself?
 
-**Đáp án:** Không. Cần kiểm tra UID/GID mapping ở rootless/userns-remap và file ACL của host. Compose user có thể giữ nguyên trong container trong khi quyền host mount khác đi.
+**Answer:** No. Check UID/GID mapping in rootless/`userns-remap` and host file ACLs. The Compose user inside the container can remain unchanged while host mount permissions differ.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Building best practices: USER và UID/GID](https://docs.docker.com/build/building/best-practices/)
+- [Docker Docs — Building best practices: USER and UID/GID](https://docs.docker.com/build/building/best-practices/)
 - [Docker Docs — Dockerfile USER instruction](https://docs.docker.com/reference/dockerfile/#user)
 - [Docker Docs — Container specification: user, cap_drop, read_only, tmpfs, security_opt](https://docs.docker.com/reference/compose-file/container-spec/)
-- [Docker Docs — Services: các thuộc tính Compose được hỗ trợ](https://docs.docker.com/reference/compose-file/services/)
-- [Docker Docs — Running containers: user và filesystem](https://docs.docker.com/engine/containers/run/)
+- [Docker Docs — Services: supported Compose attributes](https://docs.docker.com/reference/compose-file/services/)
+- [Docker Docs — Running containers: user and filesystem](https://docs.docker.com/engine/containers/run/)
 - [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/)
 - [Docker Docs — User namespace remapping](https://docs.docker.com/engine/security/userns-remap/)
 - [Docker Docs — Rootless UID/GID mapping](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/)
-- [Docker Docs — Docker Engine security và daemon attack surface](https://docs.docker.com/engine/security/)
+- [Docker Docs — Docker Engine security and daemon attack surface](https://docs.docker.com/engine/security/)
 - [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/)
 - [Docker Docs — Manage secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/)
-- [Docker Docs — Compose secrets: file source và environment source](https://docs.docker.com/reference/compose-file/secrets/)
+- [Docker Docs — Compose secrets: file source and environment source](https://docs.docker.com/reference/compose-file/secrets/)
 
-**Ghi nhớ:** với service API/worker bình thường, hãy đặt **non-root UID/GID** từ Dockerfile `USER` và, khi cần, Compose `user`; chuẩn bị file ownership đúng từ lúc build, chỉ cấp writable path tối thiểu qua tmpfs/volume, giảm Linux capabilities, bật `no-new-privileges` và tránh `privileged`/Docker socket. Kiểm tra quyền thật của **bind mount, named volume và file-backed secrets**, đặc biệt khi dùng Docker rootless hoặc user namespace remapping. Đừng đổi mọi image database sang cùng UID, đừng chữa PermissionError bằng `chmod 777` và đừng xóa volume để sửa quyền. Một cấu hình bảo mật tốt phải được **đo bằng UID thực tế, quyền file, kết quả healthcheck và các thao tác ghi bị từ chối**, không chỉ là YAML hợp lệ.
+**Key takeaway:** For standard API/worker services, configure a **non-root UID/GID** via Dockerfile `USER` and, when needed, Compose `user`; set proper file ownership at build time, grant only minimal writable paths via tmpfs/volumes, drop Linux capabilities, enable `no-new-privileges`, and avoid `privileged`/Docker socket mounts. Verify actual permissions on **bind mounts, named volumes, and file-backed secrets**, especially when using rootless Docker or user namespace remapping. Never force every database image to the same UID, never fix `PermissionError` with `chmod 777`, and never delete volumes to resolve permission issues. A sound security configuration must be **verified by actual UID, file permissions, healthcheck results, and rejected write operations**, not merely by valid YAML.

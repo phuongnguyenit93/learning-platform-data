@@ -1,14 +1,14 @@
-# Vai trò của TTL và giới hạn bảo đảm tính đúng đắn
+# The Role of TTL and Its Limits in Guaranteeing Correctness
 
-Một trang thương mại điện tử hiển thị giá sản phẩm từ cache để giảm tải database. Cache được cấu hình hết hạn sau 30 giây, nên nhóm phát triển kết luận: “Giá luôn chính xác, cùng lắm chỉ chậm 30 giây”. Kết luận đó **không tự động đúng**. Một giá trị có thể được nạp từ replica đang trễ, bị ghi lại vào cache sau một lần invalidation, hoặc được gia hạn mỗi khi truy cập. Ở một tình huống khác, dù giá trị chỉ cũ vài mili giây, dùng nó để chốt tiền thanh toán vẫn có thể vi phạm quy tắc nghiệp vụ.
+An e-commerce site displays product prices from a cache to reduce database load. The cache is configured to expire after 30 seconds, so the team concludes: “Prices are always accurate, at most 30 seconds behind.” That conclusion **is not automatically true**. A value might have been loaded from a lagging replica, written back to the cache after an invalidation, or renewed on every access. In another scenario, even if a value is only a few milliseconds old, using it to finalize payment amounts can still violate business rules.
 
-**TTL — Time To Live** — là khoảng thời gian một cache entry còn được xem là hợp lệ theo **chính sách thời gian của cache**. TTL giúp kiểm soát tuổi entry, bộ nhớ và tần suất nạp lại. TTL **không phải** là transaction, ràng buộc toàn vẹn, giao thức đồng bộ với nguồn dữ liệu chính (*source of truth*) hay lời hứa chống đọc dữ liệu cũ trong mọi tình huống.
+**TTL — Time To Live** — is the duration a cache entry is still considered valid under **the cache's time-based policy**. TTL helps control entry age, memory usage, and reload frequency. TTL **is not** a transaction, an integrity constraint, a sync protocol with the *source of truth*, or a promise against reading stale data in every scenario.
 
-Bài này thuộc chương **Nhất quán và cache** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Mục tiêu là thiết kế cache trong ứng dụng Java dựa trên yêu cầu dữ liệu bền vững, giao dịch, cô lập và kiểm soát đồng thời: khi nào dữ liệu cache có thể phục vụ đọc, khi nào phải xác minh ở database, cách chọn TTL theo rủi ro, cách tránh ghi đè cache bằng dữ liệu cũ và cách kiểm thử những bảo đảm thực tế.
+This lesson belongs to the **Consistency and Caching** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. The goal is designing caches in Java applications grounded in data durability, transactions, isolation, and concurrency control: when cached data may serve reads, when the database must verify it, how to pick TTL by risk, how to prevent overwriting cache with stale data, and how to test actual guarantees.
 
-## 1. TTL thật sự định nghĩa điều gì?
+## 1. What Does TTL Actually Define?
 
-Một entry có thể được mô tả bằng:
+An entry can be described as:
 
 ~~~text
 key          = product:42:price
@@ -18,113 +18,113 @@ ttl          = 30 seconds
 expires_at   = 10:00:30
 ~~~
 
-Với chính sách **expire-after-write**, nếu không có thao tác làm mới/gia hạn, cache coi entry đó hết hạn sau 30 giây kể từ lúc ghi. Ở lần đọc sau hạn, cache thông thường xử lý như **cache miss** và ứng dụng phải nạp từ nguồn khác.
+Under an **expire-after-write** policy, without refresh/renewal operations, the cache considers the entry expired 30 seconds after write. On a read past expiration, the cache normally treats it as a **cache miss** and the application must reload from another source.
 
-Điều này chỉ nói về **đồng hồ của cache**. Nó không trả lời:
+This speaks only to **the cache's clock**. It does not answer:
 
-- Giá trị 250000 VND có đúng với database ngay lúc được nạp không?
-- Database có thay đổi lúc 10:00:05 không?
-- Sau khi hết hạn, lần nạp tiếp theo có đọc từ replica đã cập nhật chưa?
-- Trong lúc một request đang nạp dữ liệu, có request khác commit thay đổi rồi xóa cache không?
-- Cache có đang phục vụ dữ liệu stale theo một chính sách *stale-while-revalidate* không?
+- Did `250000 VND` match the database right when it was loaded?
+- Did the database change at `10:00:05`?
+- After expiration, does the next reload read from an up-to-date replica?
+- While one request was loading data, did another request commit a change and delete the cache?
+- Is the cache serving stale data under a *stale-while-revalidate* policy?
 
-Do đó, **“chưa hết TTL” không đồng nghĩa với “đúng theo dữ liệu hiện tại”**; “đã hết TTL” cũng không đồng nghĩa với lỗi. Nó chỉ là tín hiệu để hệ thống chọn cách xử lý entry.
+Therefore, **“unexpired TTL” does not equal “accurate to current data”**; “expired TTL” does not equal an error either. It is simply a signal for how the system treats the entry.
 
-### Phân biệt các khái niệm liên quan
+### Distinguishing Related Concepts
 
-| Khái niệm | Ý nghĩa | Có thay thế TTL không? |
+| Concept | Meaning | Does It Replace TTL? |
 | --- | --- | --- |
-| **Cache hit/miss** | Tìm được entry có thể dùng theo chính sách cache hay không | Không; hit có thể chứa dữ liệu cũ |
-| **Expiration** | Chính sách coi entry không còn hợp lệ theo thời gian | Là nơi TTL thường được áp dụng |
-| **Eviction** | Loại entry để tiết kiệm bộ nhớ hoặc theo chính sách dung lượng | Không; entry có thể bị đẩy ra **trước** khi TTL hết |
-| **Invalidation** | Chủ động loại bỏ/đánh dấu entry không hợp lệ khi dữ liệu thay đổi | Bổ sung TTL, nhưng có race condition |
-| **Refresh** | Nạp lại một entry, có thể nền hoặc đồng bộ | Có thể gia hạn tuổi entry; không chắc đọc được dữ liệu mới |
-| **Version/revision** | Dấu mốc thay đổi của dữ liệu tại nguồn | Giúp phát hiện thứ tự phiên bản, không thay việc định nghĩa hết hạn |
-| **Consistency** | Quan hệ giữa giá trị quan sát và lịch sử cập nhật | Cần bảo đảm từ toàn bộ đường đọc/ghi, không chỉ TTL |
+| **Cache hit/miss** | Whether a usable entry was found per cache policy | No; a hit can hold stale data |
+| **Expiration** | Policy treating an entry as no longer valid by time | Where TTL is typically applied |
+| **Eviction** | Dropping entries to free memory or satisfy capacity rules | No; entries can be evicted **before** TTL expires |
+| **Invalidation** | Actively removing/marking entries invalid when data changes | Complements TTL, yet has race conditions |
+| **Refresh** | Reloading an entry, synchronously or in background | May reset entry age; not guaranteed to read fresh data |
+| **Version/revision** | Marker of data changes at the source | Detects version order; does not replace expiration policies |
+| **Consistency** | Relationship between observed values and update history | Requires guarantees across the whole read/write path, not TTL alone |
 
-## 2. Timeline: TTL không làm dữ liệu tự cập nhật
+## 2. Timeline: TTL Does Not Keep Data Updated Automatically
 
-Giả sử ứng dụng cache-aside đọc từ database chính, dùng TTL 30 giây:
+Suppose a cache-aside application reads from the primary database with a 30-second TTL:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Cache
-    participant DB as Database chính
+    participant DB as Primary Database
     U->>C: 10:00:00 GET price:42
     C-->>U: Miss
     U->>DB: SELECT price
     DB-->>U: 250000, version=7
     U->>C: SET 250000, TTL=30s
-    Note over DB: 10:00:05: giá được đổi thành 270000, version=8
+    Note over DB: 10:00:05: price changed to 270000, version=8
     U->>C: 10:00:20 GET price:42
-    C-->>U: Hit 250000 (cũ nhưng chưa hết TTL)
+    C-->>U: Hit 250000 (stale yet unexpired TTL)
     U->>C: 10:00:31 GET price:42
-    C-->>U: Miss sau expiration
+    C-->>U: Miss after expiration
     U->>DB: SELECT price
     DB-->>U: 270000, version=8
 ~~~
 
-Giá trị cache trở nên **stale** từ lúc database commit thay đổi vào 10:00:05, không phải đến khi hết TTL. Nếu không có invalidation/refresh, cache vẫn có thể trả 250000 cho các yêu cầu đến trước lúc hết hạn.
+The cached value became **stale** when the database committed the change at `10:00:05`, not when TTL expired. Without invalidation/refresh, the cache keeps returning `250000` for requests arriving before expiration.
 
-Trong mô hình đơn giản này, sự chênh lệch thời gian giữa **một thay đổi DB** và **một entry đã có** có thể gần bằng TTL nếu DB thay đổi ngay sau khi entry được nạp. Nhưng nói “TTL 30 giây nên không bao giờ stale quá 30 giây” chỉ có thể là một giới hạn **có điều kiện**: cache phải thực sự từ chối entry hết hạn, không gia hạn sai, tất cả lần refill phải đọc từ nguồn đủ mới, không có race ghi giá trị cũ trở lại và không có tầng cache khác với chính sách riêng.
+In this simple model, the gap between **a DB change** and **an existing entry** can approach the TTL if the DB changes right after loading. Still, saying “30-second TTL means never stale past 30 seconds” is only a **conditional bound**: the cache must strictly reject expired entries, avoid erroneous renewals, all refills must read from a sufficiently fresh source, no race writes old data back, and no other cache layer has its own policy.
 
-Nếu lần nạp sau hết hạn lại đọc **replica đang lag**, cache có thể lưu giá trị cũ với **TTL mới 30 giây**. Vậy tuổi stale tính từ lần DB đổi giá có thể lớn hơn 30 giây. TTL giới hạn **tuổi entry từ lúc được cache ghi**, không tự giới hạn **độ trễ so với thay đổi của nguồn dữ liệu**.
+If a post-expiration reload reads a **lagging replica**, the cache can store the old value with a **fresh 30-second TTL**. Hence staleness measured from the DB price change can exceed 30 seconds. TTL limits **entry age since written to cache**, not **lag behind source mutations**.
 
-## 3. Bốn phép đo không nên đánh đồng
+## 3. Four Measurements Not to Conflate
 
-Khi đánh giá “cache có mới không?”, cần phân biệt:
+When evaluating “is the cache fresh?”, distinguish:
 
-1. **Entry age**: thời gian kể từ lần cache ghi entry đang dùng.
-2. **Source change age**: thời gian kể từ lần dữ liệu nguồn thay đổi mà cache chưa phản ánh.
-3. **Replication/indexing lag**: thời gian một thay đổi đã commit tại nguồn trở nên đọc được qua replica/search/read model.
-4. **User-visible staleness**: khoảng thời gian người dùng thực sự quan sát giá trị không còn phù hợp với quy tắc sản phẩm.
+1. **Entry age**: time elapsed since the cache wrote the entry currently served.
+2. **Source change age**: time elapsed since source data changed without the cache reflecting it.
+3. **Replication/indexing lag**: time for a committed source change to become readable via replica/search/read model.
+4. **User-visible staleness**: duration during which users actually observe values violating product expectations.
 
-Ví dụ:
+Example:
 
 ~~~text
-09:59:40  Database primary đổi v8.
-10:00:00  Cache miss, ứng dụng đọc replica vẫn có v7.
-10:00:01  Cache lưu v7 với TTL 30 giây.
-10:00:29  Người dùng đọc v7 từ cache.
+09:59:40  Primary database updates to v8.
+10:00:00  Cache miss; app reads replica still at v7.
+10:00:01  Cache stores v7 with 30-second TTL.
+10:00:29  User reads v7 from cache.
 ~~~
 
-Entry chưa đầy 30 giây tuổi, nhưng giá trị đã cũ so với primary **gần 49 giây** tại 10:00:29. Nếu replica tiếp tục trễ và được dùng trong refill tiếp theo, sự chênh lệch còn có thể kéo dài.
+The entry is under 30 seconds old, yet the value is **nearly 49 seconds** behind primary at `10:00:29`. If the replica continues lagging and serves the next refill, divergence stretches further.
 
-Đừng gọi các số đo này cùng một tên “TTL lag”. Muốn cam kết dữ liệu được cập nhật trong một khoảng thời gian, phải xác định **điểm bắt đầu tính** (commit tại primary, cập nhật CDC, publish sự kiện hay ghi cache) và **điểm kết thúc** (cache đã cập nhật hay request quan sát được bản mới).
+Never lump these measurements under one label “TTL lag.” To commit to updating data within a timeframe, specify **where measurement starts** (primary commit, CDC update, event publish, or cache write) and **where it ends** (cache updated or request observes new copy).
 
-## 4. Cache-aside: đơn giản nhưng không có coherence miễn phí
+## 4. Cache-Aside: Simple Yet No Free Coherence
 
-Trong kiểu **cache-aside** (lazy loading), ứng dụng chủ động đọc cache trước, miss thì đọc database rồi ghi cache:
+In **cache-aside** (lazy loading), the application proactively checks cache first, reading the database and writing cache on miss:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu đọc] --> B[GET key trong cache]
-    B --> C{Có entry hợp lệ theo cache?}
-    C -- Có --> D[Trả giá trị cache]
-    C -- Không --> E[Đọc source of truth]
-    E --> F[Lưu kết quả với TTL]
-    F --> G[Trả kết quả đọc]
+    A[Receive read request] --> B[GET key in cache]
+    B --> C{Valid entry per cache?}
+    C -- Yes --> D[Return cached value]
+    C -- No --> E[Read source of truth]
+    E --> F[Store result with TTL]
+    F --> G[Return read result]
 ~~~
 
-Các bước:
+Steps:
 
-1. Tạo cache key ổn định, bao gồm tenant/locale/currency và những yếu tố ảnh hưởng kết quả khi cần.
-2. Đọc cache; nếu hit, trả giá trị **nếu** use case cho phép dùng cache với mức nhất quán đó.
-3. Nếu miss, truy vấn nguồn dữ liệu đã chọn và chuyển sang DTO cache có schema rõ.
-4. Ghi kết quả với TTL, sau đó trả dữ liệu.
+1. Build a stable cache key, including tenant/locale/currency and result-affecting factors as needed.
+2. Read cache; on hit, return value **if** the use case allows caching at that consistency level.
+3. On miss, query the selected data source and map to a cache DTO with a clear schema.
+4. Store result with TTL, then return data.
 
-Điểm có lợi: code dễ hiểu, dữ liệu ít được truy cập không cần luôn nằm trong cache, cache có thể mất và nạp lại. Điểm hạn chế: **từ lúc đọc DB đến lúc ghi cache, nguồn dữ liệu có thể đã thay đổi**. TTL không ngăn được race này.
+Benefits: readable code, infrequently accessed data need not stay in cache, cache can be lost and rebuilt. Limitation: **between DB read and cache write, the data source may have changed**. TTL does not stop this race.
 
-### Cache key cũng là một phần của tính đúng đắn
+### Cache Keys Are Also Part of Correctness
 
-Ví dụ cache key chỉ là `product:42:price` nhưng API trả giá khác nhau theo tenant, chương trình khuyến mại hoặc đơn vị tiền tệ. Dù TTL chỉ 1 giây, một người dùng vẫn có thể nhận **giá của ngữ cảnh khác**. Key phải thể hiện đầy đủ các tham số làm thay đổi giá trị; dữ liệu cần phân quyền không được truy xuất chỉ theo key do client cung cấp mà bỏ qua kiểm tra quyền.
+Suppose the cache key is just `product:42:price`, while the API returns different prices per tenant, promotion, or currency. Even with a 1-second TTL, a user can receive **a price from another context**. Keys must encode all parameters altering values; authorization-gated data must never be fetched solely by client-provided keys skipping permission checks.
 
-Không nên dùng TTL như biện pháp khắc phục một cache key được thiết kế sai hoặc dữ liệu bị trộn giữa tenant.
+Never use TTL as a Band-Aid for poorly designed cache keys or cross-tenant data mixing.
 
-## 5. Race giữa cache miss, DB commit và invalidation
+## 5. Race Between Cache Miss, DB Commit, and Invalidation
 
-Giả sử hai request chạy đồng thời:
+Suppose two requests run concurrently:
 
 ~~~mermaid
 sequenceDiagram
@@ -137,77 +137,77 @@ sequenceDiagram
     DB-->>A: v7 (250000)
     W->>DB: UPDATE price=v8; COMMIT
     W->>C: DEL price:42
-    C-->>W: Đã xóa / key không tồn tại
+    C-->>W: Deleted / key absent
     A->>C: SET price=v7, TTL=30s
-    Note over C: Dữ liệu cũ được đưa trở lại sau invalidation
+    Note over C: Stale data reinserted after invalidation
 ~~~
 
-Đây là lỗi **stale repopulation**: việc xóa cache sau commit **đúng thời điểm theo từng writer** vẫn chưa loại bỏ mọi race với reader đang nạp dữ liệu cũ. Nếu không có hàng rào bổ sung, v7 có thể tồn tại đến hết TTL dù DB đã ở v8.
+This is **stale repopulation**: deleting cache after commit **right on time for each writer** still fails to eliminate races with readers loading older data. Without additional guards, `v7` can survive until TTL expires even though the DB is at `v8`.
 
-Hệ quả:
+Consequences:
 
-- **Delete cache sau DB commit** là một chiến lược phổ biến, nhưng không đồng nghĩa có linearizability giữa DB và cache.
-- **Delete cache trước DB commit** còn nguy hiểm: một reader có thể miss, đọc v7 khi transaction chưa commit, rồi nạp lại v7; sau đó DB commit v8 nhưng không ai xóa entry mới.
-- “Xóa lần thứ hai sau một khoảng chờ” (*delayed double delete*) có thể giảm một số cửa sổ race, nhưng nếu không có đồng bộ/giới hạn thời gian được chứng minh thì **không phải bảo đảm đúng đắn chặt chẽ**.
+- **Delete cache after DB commit** is a widespread strategy, yet does not imply linearizability between DB and cache.
+- **Delete cache before DB commit** is even riskier: a reader can miss, read `v7` while the transaction is uncommitted, and refill `v7`; then DB commits `v8` and nobody deletes the newly populated entry.
+- “Delete a second time after a delay” (*delayed double delete*) can shrink some race windows, yet without proven synchronization/time bounds **is not a strict correctness guarantee**.
 
-TTL trong ví dụ đóng vai trò **giới hạn thời gian tồn tại của bản cache v7 vừa bị nạp nhầm**, theo điều kiện expiry hoạt động đúng; nó không ngăn việc nạp nhầm xảy ra.
+TTL in this example acts as **an upper bound on how long the mistakenly populated `v7` entry lives**, assuming expiration works properly; it does not prevent the mis-fill.
 
-## 6. Ghi DB và vô hiệu hóa cache: thứ tự quan trọng
+## 6. Writing DB and Invalidating Cache: Order Matters
 
-Với nguồn sự thật là RDBMS, một cập nhật thường cần thứ tự logic:
+With an RDBMS source of truth, an update usually needs a logical order:
 
 ~~~text
-1. BEGIN transaction DB.
-2. Kiểm tra bất biến nghiệp vụ, thực hiện UPDATE/INSERT.
+1. BEGIN DB transaction.
+2. Check business invariants, execute UPDATE/INSERT.
 3. COMMIT transaction.
-4. Invalidate hoặc cập nhật các bản cache liên quan.
+4. Invalidate or update related cache entries.
 ~~~
 
-Làm bước 4 **trước khi commit** có thể khiến reader đưa dữ liệu chưa cập nhật vào cache. Tuy nhiên, chỉ gọi `DEL` ở bước 4 **sau commit** lại có một khoảng lỗi: tiến trình có thể crash ngay sau commit mà **chưa kịp invalidation**.
+Doing step 4 **before commit** can let readers populate unupdated data into cache. However, simply calling `DEL` at step 4 **after commit** leaves a failure gap: the process can crash right after commit **before invalidating**.
 
-Nếu hậu quả stale có thể chấp nhận trong TTL, ứng dụng có thể chọn mô hình đơn giản và ghi rõ giới hạn đó. Nếu yêu cầu phục hồi được quá trình invalidation, có thể:
+If staleness within TTL is tolerable, the app can pick the simpler model and document that limit. If invalidation recovery is required, you can:
 
-- Ghi một **outbox event trong cùng transaction** với thay đổi dữ liệu chính.
-- Sau commit, worker đọc outbox và gửi invalidation hoặc sự kiện cập nhật cache.
-- Dùng event ID/idempotency để consumer chịu được phát lặp.
-- Theo dõi backlog, retry với backoff và có quá trình đối soát khi pipeline lỗi.
+- Write an **outbox event in the same transaction** as the primary data change.
+- After commit, a worker reads the outbox and dispatches invalidation or cache-update events.
+- Use event IDs/idempotency so consumers tolerate redelivery.
+- Monitor backlog, retry with backoff, and run reconciliation when pipelines fail.
 
 ~~~mermaid
 flowchart LR
     A[DB transaction: UPDATE + INSERT outbox] --> B[COMMIT]
     B --> C[Outbox worker]
-    C --> D[Cache DEL hoặc update]
-    C --> E[Retry / quan sát lỗi]
+    C --> D[Cache DEL or update]
+    C --> E[Retry / observe errors]
     E --> D
 ~~~
 
-**Outbox không tạo transaction nguyên tử giữa DB và cache.** Nó làm sự kiện invalidation có thể phục hồi sau crash, nhưng giữa commit và lúc worker xử lý vẫn có khoảng stale; event còn có thể đến trễ/khác thứ tự. Cần thêm kiểm tra version hoặc một phương án đọc authoritative nếu nghiệp vụ không chịu được khoảng đó.
+**Outbox does not create an atomic transaction between DB and cache.** It makes invalidation events crash-recoverable, yet between commit and worker processing a stale window remains; events can also arrive late or out of order. Add version checks or authoritative read paths if the business cannot tolerate that gap.
 
-### Cẩn trọng với callback sau commit của Spring
+### Caution with Spring Post-Commit Callbacks
 
-`@TransactionalEventListener(phase = AFTER_COMMIT)` hoặc `TransactionSynchronization.afterCommit()` giúp tránh invalidation trước commit. Chúng hữu ích, nhưng nếu tiến trình chết sau DB commit và trước khi callback thực hiện thành công, sự kiện chỉ nằm trong bộ nhớ có thể mất. **Callback sau commit không tự thay thế transactional outbox bền vững.**
+`@TransactionalEventListener(phase = AFTER_COMMIT)` or `TransactionSynchronization.afterCommit()` helps prevent pre-commit invalidation. They are useful, yet if the process dies after DB commit and before the callback succeeds, in-memory-only events can be lost. **Post-commit callbacks do not replace a durable transactional outbox.**
 
-## 7. TTL không bảo vệ các bất biến nghiệp vụ
+## 7. TTL Does Not Protect Business Invariants
 
-Một **invariant** là điều kiện phải đúng với trạng thái nghiệp vụ, chẳng hạn:
+An **invariant** is a condition that must hold for business state, such as:
 
-- Số lượng tồn kho không được âm.
-- Hai người không đặt cùng một ghế đã được xác nhận.
-- Số dư không vượt quá hạn mức được cấp.
-- Tài khoản đã bị thu hồi quyền không được tiếp tục thực hiện thao tác nhạy cảm.
-- Một idempotency key không tạo hai lần thanh toán/đơn hàng.
+- Inventory quantity must never be negative.
+- Two people must not book the same confirmed seat.
+- Balance must not exceed the granted limit.
+- An account whose permissions were revoked must not continue performing sensitive actions.
+- One idempotency key must not produce two payments/orders.
 
-Để bảo vệ invariant, **quyết định ghi phải được kiểm tra ở nguồn có thẩm quyền** bằng ràng buộc database, cập nhật có điều kiện, transaction, locking hoặc cơ chế phối hợp đúng với kho dữ liệu. Không thể:
+To protect invariants, **write decisions must be checked at the authoritative source** via database constraints, conditional updates, transactions, locking, or storage-appropriate coordination. You cannot do:
 
 ~~~text
 GET cache:stock:p42 -> 1
-Nếu stock > 0: chấp nhận đặt hàng
+If stock > 0: accept order
 UPDATE DB stock = stock - 1
 ~~~
 
-và coi đó là an toàn chỉ vì TTL = 500 ms. Hai request có thể cùng nhận `1` trong cùng 500 ms, đều xác nhận đặt hàng và trừ kho sai.
+and call it safe merely because `TTL = 500 ms`. Two requests can both read `1` within those `500 ms`, both confirm orders, and corrupt inventory.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 UPDATE inventory
@@ -217,70 +217,70 @@ WHERE product_id = :productId
   AND available >= :quantity;
 ~~~
 
-Ứng dụng phải kiểm tra số dòng cập nhật. Nếu `1` dòng: yêu cầu đã vượt qua điều kiện tồn kho **tại thời điểm cập nhật**. Nếu `0` dòng: không xác nhận giữ kho; phân loại tiếp xem đã hết hàng hay ID không tồn tại. Nếu còn phải ghi reservation/order, các thao tác thuộc cùng nghiệp vụ cần transaction thích hợp.
+The application must check the updated row count. If `1` row: the request satisfied the stock condition **at the moment of update**. If `0` rows: do not confirm stock reservation; further classify whether out of stock or ID non-existent. When reservations/orders must also be written, all related steps need an appropriate transaction.
 
-Cache có thể dùng để **hiển thị** “còn khoảng một sản phẩm”, nhưng ở điểm **xác nhận** phải kiểm tra nguồn và commit kết quả phù hợp. TTL nhỏ không biến cache thành khóa giao dịch.
+Cache can **display** “about 1 item left,” yet at **confirmation** the source must be checked and committed properly. A small TTL does not turn a cache into a transaction lock.
 
-## 8. Chọn TTL theo mức độ rủi ro của dữ liệu
+## 8. Choosing TTL by Data Risk Level
 
-Không có TTL đúng cho mọi thứ. Câu hỏi đầu tiên không phải “nên dùng 30 giây hay 5 phút?” mà là: **nếu cache stale, hệ quả xảy ra là gì, và có thể sửa bằng kiểm tra tại điểm quyết định không?**
+There is no single right TTL for everything. The first question is not “30 seconds or 5 minutes?” but: **if the cache is stale, what is the consequence, and can it be corrected by checking at decision time?**
 
-| Dữ liệu | Mức nhạy cảm khi stale | Chiến lược gợi ý |
+| Data | Staleness Sensitivity | Suggested Strategy |
 | --- | --- | --- |
-| Ảnh đại diện hoặc mô tả sản phẩm ít thay đổi | Thường thấp | TTL vừa/dài, invalidation khi có chỉnh sửa nếu cần |
-| Danh sách sản phẩm nổi bật | Thấp đến trung bình | TTL và refresh nền; chịu độ trễ đã công bố |
-| Giá hiển thị | Trung bình đến cao | TTL ngắn + invalidation/phiên bản; **tính lại giá tại checkout** |
-| Tồn kho hiển thị | Trung bình | Cache phục vụ tham khảo; reservation phải kiểm tra DB |
-| Số dư hoặc hạn mức để quyết định giao dịch | Rất cao | Nguồn authoritative/transaction cho quyết định; cache chỉ làm projection nếu được phép |
-| Quyền truy cập vừa bị thu hồi | Cao về bảo mật | Không dựa chỉ vào TTL để bảo đảm revoke có hiệu lực ngay |
-| Cấu hình feature flag không trọng yếu | Thường vừa | TTL/refresh với chính sách drift rõ ràng |
-| Dữ liệu phản hồi idempotency | Cao | Lưu bền vững theo cửa sổ retry và business key; TTL dọn dẹp phải có quy tắc |
+| Avatars or rarely changed product descriptions | Usually low | Moderate/long TTL, invalidate on edit if needed |
+| Featured product lists | Low to medium | TTL and background refresh; tolerate disclosed lag |
+| Display price | Medium to high | Short TTL + invalidation/version; **recompute price at checkout** |
+| Display stock | Medium | Cache for reference; reservation must check DB |
+| Balance or quota for authorizing transactions | Very high | Authoritative source/transaction for decisions; cache only as projection if allowed |
+| Recently revoked access permission | High security impact | Never rely solely on TTL to enforce immediate revocation |
+| Non-critical feature flags | Usually moderate | TTL/refresh with explicit drift policy |
+| Idempotency response records | High | Persist durably across retry window and business key; cleanup TTL must follow rules |
 
-Một ứng dụng có thể cho phép hiển thị số dư cache trong trang dashboard nhưng **không** dùng số dư đó để duyệt chuyển tiền. Cùng một dữ liệu có thể có hai **hợp đồng đọc** khác nhau: đọc nhanh để tham khảo và đọc có tính nhất quán đủ mạnh để ra quyết định.
+An application may allow displaying a cached balance on a dashboard while **forbidding** its use to approve money transfers. The same data can have two **read contracts**: fast informational reads and strongly consistent decision reads.
 
-## 9. Expire-after-write, expire-after-access và refresh
+## 9. Expire-After-Write, Expire-After-Access, and Refresh
 
-Các cơ chế hết hạn có ý nghĩa khác nhau:
+Expiration mechanisms carry different semantics:
 
-| Chính sách | Đồng hồ tính từ | Điều quan trọng |
+| Policy | Clock Starts From | Important Detail |
 | --- | --- | --- |
-| **Expire after write** | Lần tạo/ghi mới entry | Truy cập lặp lại không tự gia hạn tuổi tuyệt đối của cùng bản |
-| **Expire after access** | Lần đọc/ghi được tính là access | Entry nóng có thể tồn tại rất lâu nếu liên tục được truy cập |
-| **Refresh after write** | Lần ghi gần nhất kích hoạt cơ hội refresh | Có thể tiếp tục phục vụ bản cũ trong lúc refresh tùy cache |
-| **Fixed absolute expiration** | Mốc thời gian định trước | Hợp với sự kiện/giá trị hết hiệu lực tại giờ cụ thể |
-| **TTL + stale-while-revalidate** | Hạn dùng bản tươi và cửa sổ được phép dùng bản stale | Cần có ngân sách stale tối đa riêng |
+| **Expire after write** | Creation/latest write of entry | Repeated reads do not extend that copy's absolute age |
+| **Expire after access** | Last read/write counted as access | Hot entries can stay alive indefinitely under steady traffic |
+| **Refresh after write** | Last write triggers refresh opportunity | May keep serving old copy during refresh depending on cache |
+| **Fixed absolute expiration** | Predetermined wall-clock time | Fits events/values expiring at a specific hour |
+| **TTL + stale-while-revalidate** | Fresh lifetime and permitted stale window | Requires a separate max stale budget |
 
-Ví dụ: một cấu hình `expireAfterAccess(30s)` cho cache có hàng triệu lượt đọc mỗi phút **không** bảo đảm mọi entry sẽ được làm mới sau tối đa 30 giây. Mỗi lượt truy cập có thể đẩy hạn hết thời gian ra xa, khiến bản cũ được dùng rất lâu.
+For example, `expireAfterAccess(30s)` on a cache receiving millions of reads per minute **does not** guarantee every entry refreshes at least every 30 seconds. Each access pushes expiration forward, keeping old copies around very long.
 
-`refreshAfterWrite(30s)` trong một cache hỗ trợ refresh có thể bắt đầu nạp lại ở lần đọc tiếp theo và trả **giá trị cũ** cho tới khi refresh hoàn tất. Đừng gọi đó là freshness deadline nếu library cho phép stale response.
+`refreshAfterWrite(30s)` in a refresh-capable cache can start reloading on the next read while returning **the old value** until refresh finishes. Never call that a freshness deadline if the library permits stale responses.
 
-Cache hỗ trợ nhiều chính sách cùng lúc phải được kiểm thử theo semantics cụ thể; các từ `expire` và `refresh` không có một hợp đồng đa sản phẩm giống hệt nhau.
+Caches supporting multiple policies together must be tested for exact semantics; `expire` and `refresh` do not share one identical cross-product contract.
 
-## 10. Redis TTL: expiration khác eviction và durability
+## 10. Redis TTL: Expiration vs. Eviction and Durability
 
-Redis hỗ trợ đặt thời hạn khi ghi key:
+Redis supports setting expiration when writing keys:
 
 ~~~redis
 SET product:42:price "250000:v7" EX 30
 TTL product:42:price
 ~~~
 
-`SET ... EX 30` ghi giá trị và thời hạn 30 giây trong cùng command. `TTL` thường trả số giây còn lại, có giá trị đặc biệt cho key không tồn tại hoặc không có thời hạn. Redis có cả phiên bản độ phân giải mili giây như `PTTL`.
+`SET ... EX 30` writes both value and 30-second expiration in one command. `TTL` usually returns remaining seconds, with special values for missing keys or keys without expiration. Redis also offers millisecond precision such as `PTTL`.
 
-Các lỗi thiết kế cần tránh:
+Design mistakes to avoid:
 
-- Gọi `SET key value` **sau đó** mới `EXPIRE key 30` dưới dạng hai command độc lập: nếu ứng dụng crash giữa hai lệnh, key có thể tồn tại **không có TTL**. Ưu tiên command kết hợp hoặc thao tác nguyên tử phù hợp.
-- Gọi `SET` thông thường lên key đã có thời hạn mà không khai báo giữ/gán lại TTL theo chủ đích: hành vi này có thể **xóa thời hạn cũ**; kiểm tra đúng option của phiên bản Redis đang dùng.
-- Coi `DEL` sau commit là thao tác đồng bộ nguyên tử với transaction DB: Redis không tham gia transaction DB đó chỉ vì nằm trong cùng method Java.
-- Coi `maxmemory` eviction như TTL: Redis có thể loại key sớm vì thiếu bộ nhớ theo policy, hoặc tiếp tục giữ key chưa hết hạn. TTL là chính sách hết hiệu lực, eviction là chính sách tài nguyên.
+- Calling `SET key value` **then** `EXPIRE key 30` as two separate commands: if the app crashes in between, the key can persist **without a TTL**. Prefer combined commands or suitable atomic operations.
+- Calling plain `SET` on an expiring key without intentionally preserving/resetting TTL: this behavior can **wipe the old expiration**; check options for your Redis version.
+- Treating post-commit `DEL` as atomic with the DB transaction: Redis does not join the DB transaction merely by sitting in the same Java method.
+- Treating `maxmemory` eviction like TTL: Redis may evict keys early due to memory pressure per policy, or keep unexpired keys. TTL is an expiration policy; eviction is a resource policy.
 
-Redis xử lý hết hạn bằng cơ chế chủ động và khi truy cập; việc thu hồi bộ nhớ vật lý có thể không diễn ra đúng ở mili giây hết hạn, dù một key đã hết hạn bình thường không còn được trả như dữ liệu hợp lệ qua đường đọc thông thường. Không suy rằng việc liệt kê key hoặc quan sát replica luôn khớp tức thì một lịch xóa vật lý chính xác.
+Redis handles expiration actively and lazily on access; physical memory reclamation might not occur at the exact millisecond of expiry, though expired keys are normally no longer returned via standard reads. Do not assume key listings or replicas reflect physical deletion instantaneously.
 
-**Redis cache không phải backup của database.** Tùy cấu hình persistence, replication và failover, dữ liệu Redis có thể mất khi tiến trình/host gặp sự cố. Dịch vụ dùng cache phải có cách phục hồi từ nguồn sự thật và xử lý cache miss.
+**Redis cache is not a database backup.** Depending on persistence, replication, and failover settings, Redis data can be lost when processes/hosts fail. Services using caches must be able to recover from the source of truth and handle misses.
 
-## 11. Java/Caffeine: cache trong tiến trình với expire-after-write
+## 11. Java/Caffeine: In-Process Cache with Expire-After-Write
 
-Một cache local thích hợp cho dữ liệu đọc thường xuyên và có thể tái nạp. Ví dụ dùng **Caffeine** (một thư viện cache cho Java) để lưu thông tin giá phục vụ hiển thị:
+A local cache suits frequently read, reloadable data. Example using **Caffeine** (a Java caching library) to store display pricing:
 
 ~~~java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -294,8 +294,8 @@ public final class ProductPriceReader {
             String productId, BigDecimal amount, long revision) {}
 
     public interface PriceRepository {
-        // Đọc từ nguồn dữ liệu authoritative cho thao tác hiển thị.
-        // Không trả null; sản phẩm không tồn tại phải báo theo hợp đồng.
+        // Read from authoritative data source for display operations.
+        // Never return null; missing products must be reported per contract.
         PriceView load(String productId);
     }
 
@@ -328,13 +328,13 @@ public final class ProductPriceReader {
 }
 ~~~
 
-Đây là ví dụ **cho đọc hiển thị**, không bảo đảm giá tại checkout. Cần thêm phân quyền/tenant trong key nếu giá phụ thuộc tenant hoặc người dùng. `readForDisplay()` dùng `getIfPresent` rồi `put` riêng nên có **race stale repopulation** như phần 5. Đổi sang loader atomic theo key (ví dụ `cache.get(key, mappingFunction)` của Caffeine) giúp giới hạn duplicate load trong **một instance** tùy API, nhưng **không tạo atomicity với DB commit và cache invalidation**, cũng không đồng bộ giữa nhiều JVM.
+This example is **for display reads**, not checkout price guarantees. Add authorization/tenant into keys if prices depend on tenant or user. `readForDisplay()` uses `getIfPresent` then a separate `put`, so it has the **stale repopulation race** from Section 5. Switching to an atomic per-key loader (such as Caffeine's `cache.get(key, mappingFunction)`) helps limit duplicate loads within **one instance** per API behavior, yet **does not create atomicity with DB commits and cache invalidations**, nor synchronize across JVMs.
 
-Trong ứng dụng Spring, có thể dùng `@Cacheable` và `@CacheEvict`, nhưng **thời điểm evict so với DB commit**, timeout, serialization và semantics TTL phụ thuộc cache manager/provider và ranh giới transaction. Annotation không tự tạo transaction phân tán giữa DB và cache.
+In Spring apps, `@Cacheable` and `@CacheEvict` can be used, yet **eviction timing relative to DB commit**, timeouts, serialization, and TTL semantics depend on the cache manager/provider and transaction boundaries. Annotations do not automatically create distributed transactions across DB and cache.
 
-### Caffeine local và nhiều instance
+### Local Caffeine and Multiple Instances
 
-Với ba instance API, mỗi instance có bộ cache riêng:
+With three API instances, each instance holds its own cache:
 
 ~~~text
 API-A cache: price v7
@@ -343,62 +343,62 @@ API-C cache: cache miss
 Database:    price v8
 ~~~
 
-Gọi `invalidate()` trong API-B không tự xóa entry của API-A. Nếu yêu cầu các node cập nhật gần đồng thời, cần cơ chế invalidation phân tán, shared cache hoặc chấp nhận mỗi node có một khoảng stale. Đối với dữ liệu chính xác tuyệt đối tại điểm ghi, yêu cầu đọc/ghi authoritative vẫn phải tồn tại.
+Calling `invalidate()` in API-B does not delete API-A's entry. If nodes must update nearly simultaneously, you need distributed invalidation, a shared cache, or acceptance of per-node staleness windows. For strict write-time accuracy, authoritative reads/writes must still apply.
 
-## 12. Cache stampede và TTL jitter
+## 12. Cache Stampede and TTL Jitter
 
-Khi hàng nghìn key phổ biến hết hạn cùng lúc, rất nhiều request có thể đồng thời gặp miss rồi truy vấn DB. Hiện tượng **cache stampede/thundering herd** làm nguồn dữ liệu bị quá tải đúng lúc cache được kỳ vọng giảm tải.
+When thousands of popular keys expire together, many requests can miss simultaneously and hit the DB. This **cache stampede/thundering herd** overloads the source right when caching was meant to offload it.
 
-Ví dụ 10.000 key được nạp lúc 12:00 với TTL 60 giây:
-
-~~~text
-12:00:00 — 10.000 key được đưa vào cache.
-12:01:00 — phần lớn key hết hạn cùng lúc.
-12:01:00 — hàng nghìn request miss và đổ vào DB.
-~~~
-
-Cách giảm tác động:
-
-1. **TTL jitter:** phân tán thời hạn, ví dụ TTL mỗi key nằm trong khoảng 45–75 giây nếu use case cho phép.
-2. **Request coalescing/single-flight:** một loader cho mỗi key trong một instance; request khác chờ kết quả hoặc dùng stale có kiểm soát.
-3. **Distributed coordination** cho hot key nếu cần, nhưng khóa phải có TTL/owner/fencing và xử lý khi owner crash; không biến cache lock thành nguồn sự thật nghiệp vụ.
-4. **Stale-while-revalidate** với ngân sách stale công khai cho dữ liệu không trọng yếu.
-5. **Pre-warm có giới hạn** cho hot key và giới hạn số loader đồng thời.
-6. **Rate limit, circuit breaker và backpressure** để database không bị khuếch đại tải do retry.
-
-Jitter **giúp hiệu năng**, không tự tăng tính đúng đắn. Nếu use case yêu cầu “không stale quá 30 giây”, chọn jitter khiến TTL thực tế lên tới 75 giây là sai hợp đồng. Muốn dùng jitter, ngân sách phải được tính theo **TTL tối đa** và các độ trễ liên quan.
-
-## 13. Negative caching: không có dữ liệu cũng có thể trở nên cũ
-
-**Negative caching** là cache kết quả “không tìm thấy”, “không có kết quả” hoặc một phản hồi trống trong thời gian ngắn. Nó hữu ích để tránh truy vấn DB lặp lại cho ID không tồn tại, nhưng có một rủi ro:
+Example: 10,000 keys loaded at 12:00 with a 60-second TTL:
 
 ~~~text
-10:00:00 GET /users/u-99 -> DB không thấy -> cache NOT_FOUND TTL=5 phút
-10:00:10 User u-99 được tạo thành công trong DB
-10:00:20 GET /users/u-99 -> cache NOT_FOUND -> 404 sai
+12:00:00 — 10,000 keys placed in cache.
+12:01:00 — most keys expire at the same instant.
+12:01:00 — thousands of requests miss and hit DB.
 ~~~
 
-Nếu cache negative result, phải:
+Ways to mitigate:
 
-- Phân biệt **thực sự không tồn tại** với **lỗi timeout/permission/DB unavailable**. Không cache lỗi hạ tầng như `NOT_FOUND`.
-- Chọn TTL negative phù hợp với tần suất tài nguyên mới được tạo.
-- Invalidate entry âm khi tạo thực thể hoặc dùng version/generation marker nếu có yêu cầu freshness mạnh.
-- Không cache một phản hồi `403`/`404` từ ngữ cảnh phân quyền rồi phục vụ cho người dùng khác nếu key và policy không bảo vệ đúng principal.
-- Kiểm tra quyền truy cập ở nguồn có thẩm quyền cho tác vụ nhạy cảm thay vì tin vào negative cache cũ.
+1. **TTL jitter:** spread expirations, e.g., each key's TTL falls between 45–75 seconds if the use case allows.
+2. **Request coalescing/single-flight:** one loader per key per instance; other requests wait or receive controlled stale copies.
+3. **Distributed coordination** for hot keys if needed, though locks must have TTL/owner/fencing and handle owner crashes; never turn cache locks into business sources of truth.
+4. **Stale-while-revalidate** with disclosed staleness budgets for non-critical data.
+5. **Bounded pre-warming** for hot keys and caps on concurrent loaders.
+6. **Rate limits, circuit breakers, and backpressure** so retries do not amplify DB load.
 
-Negative TTL không chỉ là tối ưu hiệu năng: nó quyết định thời gian ứng dụng có thể **không nhận ra một thực thể vừa xuất hiện**.
+Jitter **helps performance**, not correctness by itself. If a use case mandates “never stale over 30 seconds,” picking jitter that stretches actual TTL to 75 seconds violates the contract. With jitter, budgets must be sized against the **maximum TTL** and related lags.
 
-## 14. Dùng version để ngăn bản cũ ghi đè bản mới
+## 13. Negative Caching: Absence of Data Can Also Become Stale
 
-Gắn `revision` tăng đơn điệu khi dữ liệu thay đổi tại source of truth có thể giúp ứng dụng so sánh các thông điệp cập nhật cache đến khác thứ tự:
+**Negative caching** briefly caches “not found,” “no results,” or empty responses. It helps prevent repeated DB queries for non-existent IDs, but carries a risk:
 
 ~~~text
-DB: product 42 ở revision=11
-Event A: revision=10, price=250000 (đến trễ)
-Event B: revision=11, price=270000 (đến trước)
+10:00:00 GET /users/u-99 -> DB not found -> cache NOT_FOUND TTL=5 minutes
+10:00:10 User u-99 created successfully in DB
+10:00:20 GET /users/u-99 -> cache NOT_FOUND -> false 404
 ~~~
 
-Nếu cache đã có v11, event v10 **không được phép** ghi đè giá trị bằng v10. Có thể dùng một thao tác compare-and-set **nguyên tử trong cache**:
+If caching negative results, you must:
+
+- Distinguish **truly non-existent** from **timeouts/permission errors/DB unavailable**. Never cache infrastructure failures as `NOT_FOUND`.
+- Pick a negative TTL matching how quickly new resources appear.
+- Invalidate negative entries upon entity creation or use version/generation markers when freshness matters.
+- Never cache a `403`/`404` from one authorization context and serve it to another user unless keys and policies properly protect principals.
+- Check access permissions at the authoritative source for sensitive actions instead of trusting old negative caches.
+
+Negative TTL is not just a performance tweak: it governs how long the app can **fail to recognize a newly created entity**.
+
+## 14. Using Versions to Prevent Old Copies from Overwriting New Ones
+
+Attaching a monotonically increasing `revision` when data changes at the source of truth lets applications compare out-of-order cache update messages:
+
+~~~text
+DB: product 42 at revision=11
+Event A: revision=10, price=250000 (arrives late)
+Event B: revision=11, price=270000 (arrives first)
+~~~
+
+If the cache already holds `v11`, event `v10` **must not** overwrite it with `v10`. Use an **atomic compare-and-set in the cache**:
 
 ~~~text
 proposed = {key, revision: 10, value: 250000}
@@ -409,20 +409,20 @@ else:
     ignore
 ~~~
 
-**Pseudocode trên phải được hiện thực bằng thao tác nguyên tử phù hợp** — không tách đọc và ghi thành hai command độc lập rồi tuyên bố đã an toàn. Với Redis có thể dùng Lua script/transaction hoặc dữ liệu versioned cùng cơ chế kiểm tra và ghi nguyên tử; với local cache cần thao tác update atomic phù hợp.
+**The pseudocode above must be implemented using proper atomic operations**—do not split read and write into two independent commands and claim safety. With Redis, use Lua scripts/transactions or versioned payloads with atomic check-and-write; with local caches, use atomic update primitives.
 
-Tuy nhiên, **chỉ so version trong cache chưa giải quyết mọi race**:
+Still, **comparing versions inside cache alone does not solve every race**:
 
-- Nếu invalidation xóa hẳn v11, reader cũ có thể ghi v10 vào một cache đang trống; không có v11 để so sánh.
-- Cần **tombstone/generation marker**, fencing token, một hàng rào nguồn có phiên bản hoặc giao thức phối hợp thích hợp khi yêu cầu không cho phép entry cũ trở lại.
-- Nếu version bị reset hoặc tái sử dụng khi xóa rồi tạo lại thực thể cùng ID, so sánh version đơn thuần có thể sai; cần namespace/generation ID hoặc tránh tái sử dụng ID.
-- Cache chỉ bảo vệ riêng entry của nó. Một transaction cập nhật nhiều bảng/aggregate vẫn phải bảo đảm invariants tại nguồn.
+- If invalidation deleted `v11` completely, an older reader can write `v10` into an empty cache; there is no `v11` left to compare.
+- You need **tombstone/generation markers**, fencing tokens, versioned source barriers, or proper coordination protocols when stale entries must never return.
+- If versions reset or get reused when deleting and recreating an entity under the same ID, simple version comparisons fail; use namespace/generation IDs or avoid reusing IDs.
+- A cache only protects its own entries. Multi-table/multi-aggregate transactions must still enforce invariants at the source.
 
-**Revision là công cụ xây dựng giao thức nhất quán**, không phải một cấu hình TTL thay thế transaction.
+**Revision is a building block for consistency protocols**, not a TTL setting that replaces transactions.
 
-## 15. Multi-layer cache, replica và giới hạn end-to-end
+## 15. Multi-Layer Caches, Replicas, and End-to-End Bounds
 
-Một request có thể đi qua nhiều tầng:
+A request can traverse multiple layers:
 
 ~~~mermaid
 flowchart LR
@@ -432,126 +432,126 @@ flowchart LR
     D --> E[(Primary DB)]
 ~~~
 
-Sơ đồ mô tả các nguồn có thể tham gia đường đọc, không có nghĩa mọi lần đọc nhất thiết đi tuần tự qua tất cả. Khi mỗi tầng có TTL và chính sách riêng, muốn đưa ra **cam kết freshness end-to-end** phải xét:
+The diagram shows sources that may participate in the read path, not that every read sequentially hits all of them. When each layer has its own TTL and policy, making an **end-to-end freshness claim** requires checking:
 
-- Browser/CDN có giữ một bản cũ sau khi API cache đã cập nhật không?
-- Local cache ở node A có nhận invalidation của node B không?
-- Redis đã hết hạn nhưng một ứng dụng đã giữ kết quả trong bộ nhớ riêng chưa?
-- Replica có lag hoặc đọc snapshot cũ không?
-- Client có dùng stale-while-revalidate hoặc offline cache không?
-- Việc cập nhật và việc gửi invalidation có cùng thứ tự nhìn thấy ở mọi node không?
+- Do browsers/CDNs hold stale copies after API caches updated?
+- Does node A's local cache receive node B's invalidations?
+- Did Redis expire while an app still holds results in private memory?
+- Does the replica lag or read from an old snapshot?
+- Do clients use stale-while-revalidate or offline caches?
+- Do updates and invalidations arrive in consistent observable order across nodes?
 
-Không đơn giản cộng các TTL thành một con số rồi coi đó là freshness guarantee, vì các tầng có thể **nạp lại từ bản cũ** và tạo một TTL mới. Ngược lại, khi các tầng được thiết kế với invariant và deadline rõ, có thể lập ngân sách độ trễ có điều kiện, đo từng chặng và kiểm thử trong failure mode.
+Do not simply sum TTLs into one number and treat it as a freshness guarantee, because layers can **reload from stale layers** and start a brand-new TTL. Conversely, when layers are designed with clear invariants and deadlines, you can construct conditional lag budgets, measure each hop, and test under failure modes.
 
-Với trường hợp cần **read-your-writes**, ứng dụng có thể phải đọc từ primary sau ghi, mang version token để chờ replica bắt kịp hoặc bypass cache cho một khoảng thao tác cụ thể. Chỉ đặt TTL ngắn không chứng minh request tiếp theo của chính người ghi thấy bản vừa commit.
+When **read-your-writes** is required, the app may need to read primary after writes, carry version tokens to wait on replicas, or bypass caches for specific operations. Merely setting a short TTL does not prove the writer's next request sees the just-committed copy.
 
-## 16. Chọn TTL theo ngân sách và chi phí thực tế
+## 16. Choosing TTL by Real Budgets and Costs
 
-TTL nên là kết quả của **phân loại nghiệp vụ và phép đo**, không chỉ một hằng số được chọn tùy tiện.
+TTL should come from **business classification and measurement**, not an arbitrary constant.
 
-Giả sử giá trị không thay đổi quá thường xuyên và business cho phép hiển thị cũ **tối đa khoảng 60 giây trong điều kiện bình thường**. Nhóm có thể dùng TTL 20–30 giây để tạo khoảng đệm cho load latency, invalidation lag và các tầng phụ; nhưng con số này **không phải chứng minh** cho SLO 60 giây nếu không có các giới hạn cho replica, race và failure.
+Suppose values change infrequently and the business allows displaying stale data for **at most ~60 seconds under normal conditions**. A team might set a 20–30 second TTL to leave headroom for load latency, invalidation lag, and secondary layers; yet this number **is not proof** of a 60-second SLO without bounds on replicas, races, and failures.
 
-Các bước chọn TTL:
+Steps to pick a TTL:
 
-1. **Định nghĩa tác động của stale:** chỉ hiển thị khác vài giây, hay có thể duyệt giao dịch sai?
-2. **Định nghĩa điểm đo freshness:** từ primary commit đến lúc API quan sát giá trị tương ứng.
-3. **Xác định tối đa thời gian stale chấp nhận:** deadline thật hoặc một mục tiêu thống kê như p99.
-4. **Lập bản đồ đường đọc/ghi:** cache local, Redis, replica, CDN, các sự kiện invalidation.
-5. **Đo tần suất thay đổi và tải truy cập:** key nóng hay lạnh, churn, kích thước payload, khả năng DB chịu miss.
-6. **Chọn chính sách phù hợp:** expire-after-write, event invalidation, refresh, negative TTL và jitter.
-7. **Đặt hàng rào tại điểm quyết định:** không dùng cache không đủ mạnh để giữ invariant.
-8. **Kiểm thử khi lỗi:** replica lag, worker chết, event mất/thứ tự đảo, cache restart và retry.
+1. **Define stale impact:** merely a few seconds of UI difference, or could it approve wrong transactions?
+2. **Define freshness measurement points:** from primary commit until the API observes the corresponding value.
+3. **Determine max acceptable staleness:** hard deadline or statistical target like p99.
+4. **Map read/write paths:** local cache, Redis, replicas, CDNs, invalidation events.
+5. **Measure change rates and read load:** hot vs. cold keys, churn, payload sizes, DB miss capacity.
+6. **Choose matching policies:** expire-after-write, event invalidation, refresh, negative TTL, and jitter.
+7. **Place guards at decision points:** never use weak caches to enforce invariants.
+8. **Test failure modes:** replica lag, dead workers, dropped/reordered events, cache restarts, retries.
 
-Một mô hình chi phí đơn giản (chỉ mang tính định hướng): TTL ngắn hơn thường tăng số cache miss và tải nguồn, trong khi TTL dài hơn giảm tải nhưng kéo dài khả năng dùng entry cũ. Tối ưu là điểm cân bằng **phù hợp use case**, không phải chỉ tối đa hóa cache hit ratio.
+A simple cost model (purely directional): shorter TTLs raise cache misses and source load, while longer TTLs cut load yet extend stale-entry exposure. The optimum is a balance **fitting the use case**, not blindly maximizing hit ratio.
 
-### Khi nào nên bỏ cache thay vì chỉnh TTL?
+### When Should You Drop the Cache Instead of Tuning TTL?
 
-Nếu dữ liệu nhỏ, nguồn truy vấn đã có chỉ mục tốt và yêu cầu nhất quán cao, thêm cache có thể tạo chi phí giải quyết stale cao hơn lợi ích độ trễ. Một truy vấn DB tốt có thể là thiết kế **đơn giản và đúng hơn** so với cache nhiều lớp với TTL cực ngắn.
+If the dataset is small, source queries are well-indexed, and consistency demands are high, adding a cache can cost more in staleness complexity than it saves in latency. A solid DB query can be **simpler and more accurate** than multi-layer caches with tiny TTLs.
 
-## 17. Kiểm thử TTL phải kiểm tra cả race và lỗi hạ tầng
+## 17. Testing TTL Must Include Races and Infrastructure Failures
 
-Unit test xác nhận entry hết hạn sau một số giây chưa đủ để chứng minh tính đúng đắn. Cần nhiều loại test:
+Unit tests asserting an entry expires after N seconds are not enough to prove correctness. Multiple test types are needed:
 
-| Kịch bản | Kết quả nên xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Cache hit trước TTL | Giá trị được trả theo chính sách, không đọc nguồn không cần thiết |
-| Cache miss sau TTL | Nạp lại từ nguồn; không trả bản đã hết hạn nếu không có stale policy |
-| DB đổi dữ liệu giữa hai lần đọc | Quan sát rõ khoảng stale được phép và cơ chế invalidation |
-| Reader đang load, writer commit rồi invalidate | Không tuyên bố đã chặn stale repopulation nếu chưa có hàng rào; test phải tái hiện race |
-| Hai event revision khác nhau đến đảo thứ tự | Event cũ không ghi đè revision mới |
-| Cache bị mất hoặc Redis restart | Ứng dụng vẫn đọc được từ nguồn, không mất dữ liệu nghiệp vụ chính |
-| Cache lỗi kết nối | Ứng dụng fail-open/fail-closed theo loại nghiệp vụ đã định |
-| Negative entry rồi thực thể được tạo | Invalidation hoặc hết hạn cho kết quả đúng theo hợp đồng |
-| Tầng replica lag sau TTL | Không nhận định sai rằng bản refill chắc chắn mới |
-| Key phụ thuộc tenant/currency | Không trả dữ liệu của ngữ cảnh khác |
-| 1.000 key đồng loạt hết hạn | Có giới hạn loader, jitter hoặc bảo vệ DB khỏi stampede |
-| Thu hồi quyền rồi dùng cache cũ | Quyết định nhạy cảm không được dựa vào quyền đã thu hồi |
+| Cache hit before TTL | Value returned per policy without unnecessary source reads |
+| Cache miss after TTL | Reloads from source; never returns expired entry without a stale policy |
+| DB changes between two reads | Observe allowed stale window and invalidation mechanics |
+| Reader loading while writer commits and invalidates | Never claim stale repopulation is blocked without guards; tests must reproduce the race |
+| Two events with different revisions arrive out of order | Older event never overwrites newer revision |
+| Cache cleared or Redis restarted | App still reads from source without losing core business data |
+| Cache connection failures | App fails open or closed per defined business category |
+| Negative entry then entity created | Invalidation or expiration returns accurate results per contract |
+| Replica lags past TTL | Never falsely treat refilled copy as guaranteed latest |
+| Tenant/currency-dependent keys | Never returns data from another context |
+| 1,000 keys expire simultaneously | Loader limits, jitter, or DB stampede protection hold |
+| Permission revoked while cache holds old entry | Sensitive decisions never rely on revoked permissions |
 
-### Test thời gian xác định với Caffeine
+### Deterministic Time Testing with Caffeine
 
-Caffeine có khả năng dùng **ticker** có thể điều khiển trong test, giúp giả lập thời gian thay vì `Thread.sleep()` nhiều giây. Ý tưởng:
+Caffeine supports a controllable **ticker** in tests, simulating time instead of calling `Thread.sleep()` for seconds. Idea:
 
 ~~~text
 clock = testTicker
-cache = expireAfterWrite(30 seconds), dùng clock
+cache = expireAfterWrite(30 seconds), using clock
 clock = 0s: PUT (value=v7)
 clock = 29s: GET -> v7
 clock = 31s: GET -> miss
 ~~~
 
-Điều này kiểm chứng expiration **của entry**, không chứng minh business freshness. Trong integration test, dùng hai luồng và barrier/latch để ép thứ tự:
+This verifies **entry expiration**, not business freshness. In integration tests, use two threads and barriers/latches to enforce ordering:
 
 ~~~text
-A: cache miss, đọc DB -> v7, tạm dừng trước PUT
-B: cập nhật DB -> v8, COMMIT, DEL cache
-A: tiếp tục PUT v7
-assert: hệ thống quan sát kết quả theo thiết kế; nếu yêu cầu không stale,
-        phải có version/tombstone/fencing chặn v7
+A: cache miss, reads DB -> v7, pauses before PUT
+B: updates DB -> v8, COMMIT, DEL cache
+A: resumes PUT v7
+assert: system observes designed outcome; if zero staleness is required,
+        version/tombstone/fencing must block v7
 ~~~
 
-Không chỉ dùng `Thread.sleep()` để hy vọng race sẽ xuất hiện. Với failover và crash recovery, kiểm thử trong môi trường riêng; không phá dữ liệu production.
+Do not rely solely on `Thread.sleep()` hoping a race appears. Test failover and crash recovery in isolated environments; never break production data.
 
-## 18. Giám sát: đo freshness thay vì chỉ cache hit ratio
+## 18. Monitoring: Measure Freshness Instead of Only Cache Hit Ratio
 
-Hit ratio cao là chỉ số hiệu năng, **không đo trực tiếp tính đúng đắn**. Một cache phục vụ 99% hit vẫn có thể trả giá cũ cho 99% người dùng nếu invalidation lỗi.
+High hit ratio is a performance metric; **it does not directly measure correctness**. A cache serving 99% hits can still serve old prices to 99% of users if invalidation broke.
 
-| Chỉ số | Câu hỏi giúp trả lời |
+| Metric | Question It Helps Answer |
 | --- | --- |
-| Cache hit/miss/eviction rate | Cache có giảm tải nguồn như kỳ vọng không? |
-| Entry age khi được phục vụ | Người dùng nhận giá trị đã được cache bao lâu? |
-| Revision mismatch giữa cache và source trong sampling | Bao nhiêu phần trăm kết quả không theo bản mới nhất? |
-| Commit-to-invalidation latency | Thay đổi nguồn mất bao lâu để loại cache cũ? |
-| Outbox backlog/retry/errors | Invalidation có bị trì hoãn hoặc kẹt không? |
-| Replica lag | Miss có thể vẫn nạp bản cũ không? |
-| Cache load latency, concurrent loaders | Miss có gây stampede không? |
-| Number of stale reads after critical write | Có vi phạm đường đọc quan trọng không? |
-| Negative-cache hit sau create | Có đang trả không tìm thấy sai thời điểm không? |
-| Redis memory/eviction/expiration metrics | Cache có thiếu bộ nhớ hoặc TTL hiệu lực không? |
+| Cache hit/miss/eviction rate | Is the cache reducing source load as expected? |
+| Entry age when served | How old are the cached values users receive? |
+| Revision mismatch between cache and source in sampling | What percentage of results lag behind the latest copy? |
+| Commit-to-invalidation latency | How long do source changes take to clear old cache entries? |
+| Outbox backlog/retries/errors | Are invalidations delayed or stuck? |
+| Replica lag | Can misses still reload stale copies? |
+| Cache load latency, concurrent loaders | Are misses triggering stampedes? |
+| Number of stale reads after critical writes | Are critical read paths being violated? |
+| Negative-cache hits after creation | Are false not-founds being served? |
+| Redis memory/eviction/expiration metrics | Is the cache memory-starved or expiring as configured? |
 
-Với dữ liệu quan trọng, có thể **lấy mẫu** so sánh revision cache và DB authoritative, hạn chế tải sinh ra từ việc đo. Metric label không nên chứa raw user ID, product ID hoặc cache key có cardinality quá lớn; không log dữ liệu nhạy cảm. Alert nên gắn với **ngân sách freshness của nghiệp vụ**, không chỉ CPU/cache hit.
+For critical data, **sample** comparisons between cached revisions and authoritative DB, limiting measurement overhead. Metric labels must not include raw user IDs, product IDs, or high-cardinality cache keys; never log sensitive data. Alerts should align with **business freshness budgets**, not just CPU or cache hits.
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| “TTL = 30s nghĩa là dữ liệu sai tối đa 30s” | Refill từ replica cũ, race và các tầng cache có thể kéo dài stale | Xác định điều kiện bảo đảm, đo commit-to-visible và kiểm thử |
-| Dùng cache tồn kho để xác nhận đặt hàng | Hai request có thể cùng thấy số lượng cũ | Cập nhật DB có điều kiện trong transaction |
-| Invalidate cache trước khi DB commit | Reader có thể nạp lại bản cũ trước commit | Invalidate sau commit; bổ sung hàng rào khi cần |
-| Tin rằng after-commit callback không bao giờ mất | Crash có thể xảy ra giữa commit và callback | Transactional outbox và reconciliation nếu cần |
-| Nghĩ DEL sau commit là đủ chặn mọi race | Reader cũ có thể PUT lại sau DEL | Version/generation/fencing hoặc mô hình nhất quán khác |
-| Dùng expire-after-access để giới hạn tuổi tuyệt đối | Key nóng được gia hạn liên tục | Dùng expire-after-write/deadline phù hợp |
-| SET rồi EXPIRE bằng hai Redis command không phối hợp | Crash giữa hai lệnh để lại key không TTL | Dùng SET với EX/PX hoặc thao tác nguyên tử |
-| Coi cache miss là lỗi nghiệp vụ | Miss là tình huống bình thường | Nạp nguồn hoặc fail theo chính sách rõ ràng |
-| Cache negative result quá lâu | Thực thể vừa tạo vẫn bị trả NOT_FOUND | TTL âm ngắn và invalidation khi tạo |
-| Chỉ chọn TTL bằng cache hit ratio | Bỏ qua freshness và rủi ro nghiệp vụ | Đo staleness, nguồn và tác động người dùng |
-| Dùng key không có tenant/locale/currency | Trộn kết quả của ngữ cảnh khác | Thiết kế cache key đầy đủ, phân quyền bắt buộc |
-| Giả định invalidation một JVM cập nhật mọi node | Node khác vẫn giữ bản cũ | Distributed invalidation/shared cache hoặc chấp nhận stale |
-| Gửi event thay đổi đến chậm mà ghi đè tùy ý | Bản cũ ghi đè bản mới | Kiểm tra revision bằng thao tác atomic |
-| Dùng TTL để “xóa quyền” ngay lập tức | Quyền đã thu hồi vẫn có thể được dùng | Chính sách auth/revocation authoritative |
+| “TTL = 30s means data is at most 30s wrong” | Refills from old replicas, races, and other cache layers extend staleness | Specify guarantee conditions, measure commit-to-visible, and test |
+| Using cached inventory to confirm orders | Two requests can see the same old count | Conditional DB updates inside transactions |
+| Invalidating cache before DB commit | Readers can reload old data before commit | Invalidate after commit; add guards when needed |
+| Assuming after-commit callbacks are never lost | Crashes can happen between commit and callback | Transactional outbox and reconciliation if needed |
+| Thinking `DEL` after commit stops all races | Old readers can `PUT` again after `DEL` | Version/generation/fencing or another consistency model |
+| Using expire-after-access to cap absolute age | Hot keys renew continuously | Use expire-after-write or suitable deadlines |
+| `SET` then `EXPIRE` as two uncoordinated Redis commands | Crash between commands leaves keys with no TTL | Use `SET` with `EX`/`PX` or atomic ops |
+| Treating cache miss as a business error | Misses are normal operation | Load from source or fail per explicit policy |
+| Caching negative results too long | Newly created entities keep getting `NOT_FOUND` | Short negative TTL and invalidate on creation |
+| Picking TTL solely by hit ratio | Ignores freshness and business risk | Measure staleness, sources, and user impact |
+| Keys missing tenant/locale/currency | Mixes results across contexts | Design complete cache keys and enforce auth |
+| Assuming single-JVM invalidation updates all nodes | Other nodes retain stale copies | Distributed invalidation/shared cache or accept staleness |
+| Blindly overwriting with slow change events | Old events overwrite newer ones | Atomic revision checks |
+| Using TTL to “revoke permissions” immediately | Revoked permissions stay usable | Authoritative auth/revocation policies |
 
-## 20. Bài tập thực hành: giá và tồn kho
+## 20. Practice Exercise: Pricing and Inventory
 
-Một ứng dụng Java có thiết kế:
+A Java application has this design:
 
 ~~~text
 Database primary:
@@ -562,40 +562,40 @@ Redis:
   stock:42 = 2          TTL=10s
 
 API:
-  GET /products/42       -> đọc Redis
-  POST /checkout         -> đọc Redis stock/price, nếu đủ thì xác nhận
-  Admin update price     -> UPDATE DB, rồi DEL Redis price:42
+  GET /products/42       -> reads Redis
+  POST /checkout         -> reads Redis stock/price; confirms if sufficient
+  Admin update price     -> UPDATE DB, then DEL Redis price:42
 ~~~
 
-Hãy trả lời:
+Answer:
 
-1. Người quản trị đổi giá thành 270000 vào thời điểm 10:00:05, nhưng một reader đã đọc v5 trước commit và PUT v5 vào Redis sau lệnh DEL. Vì sao kết quả vẫn cũ dù có invalidation?
-2. Nếu cache tồn kho có TTL 10 giây, hai checkout đồng thời cùng nhìn thấy `stock=2` có thể bán tổng cộng 4 đơn vị không?
-3. Nếu Redis price key hết hạn nhưng service đọc bản v5 từ replica chậm rồi ghi TTL 60 giây mới, có thể nói dữ liệu sai “tối đa 60 giây kể từ commit” không?
-4. Với giá hiển thị và giá chốt đơn, nên dùng cùng một hợp đồng đọc không?
-5. Để invalidation không mất khi app crash ngay sau DB commit, cần bổ sung cơ chế gì?
-6. Hãy đề xuất một phép đo giúp phát hiện việc cache thường xuyên trả phiên bản cũ dù hit ratio cao.
+1. The admin changes price to `270000` at `10:00:05`, yet a reader read `v5` before commit and `PUT`s `v5` into Redis after `DEL`. Why is the result still stale despite invalidation?
+2. If the stock cache has a 10-second TTL, can two concurrent checkouts both seeing `stock=2` sell 4 units total?
+3. If the Redis price key expires and the service reads `v5` from a lagging replica then sets a new 60-second TTL, can it claim data is off by “at most 60 seconds from commit”?
+4. Should display pricing and checkout pricing share the same read contract?
+5. What mechanism must be added so invalidation is not lost if the app crashes right after DB commit?
+6. Propose a measurement to detect when the cache frequently serves stale versions despite a high hit ratio.
 
-**Gợi ý lời giải:**
+**Suggested Solutions:**
 
-- (1) Đây là stale repopulation: reader load cũ trước commit nhưng ghi cache sau invalidation. Muốn chặn cần giao thức version/generation, fence hoặc cách phối hợp khác, không chỉ DEL.
-- (2) **Có thể**, nếu chỉ kiểm tra cache. Checkout phải dùng thao tác cập nhật tồn kho có điều kiện ở DB/nguồn thẩm quyền, commit cùng reservation/order theo đúng ranh giới.
-- (3) **Không**. Một refill từ replica lag tạo entry mới với TTL mới, trong khi DB đã thay đổi từ trước đó.
-- (4) Giá hiển thị có thể được cache theo mức stale được chấp nhận; giá chốt phải tính/kiểm tra từ nguồn được phép quyết định và ghi kết quả giao dịch.
-- (5) Lưu outbox event trong cùng transaction với thay đổi giá, worker invalidate sau commit và retry khi lỗi; vẫn cần xử lý thứ tự/version nếu muốn hạn chế stale race.
-- (6) Lấy mẫu so sánh `revision` của cache với primary, đồng thời theo dõi độ trễ từ commit đến invalidation hoàn tất.
+- (1) This is stale repopulation: the reader loaded old data before commit and wrote cache after invalidation. Preventing it requires versioning/generation, fencing, or another coordination protocol—not just `DEL`.
+- (2) **Yes**, if checking cache alone. Checkout must use conditional inventory updates at the authoritative DB/source, committing alongside reservations/orders within proper transaction boundaries.
+- (3) **No**. A refill from a lagging replica creates a fresh entry with a fresh TTL even though the DB changed earlier.
+- (4) Display prices can be cached within tolerable staleness; final prices must be calculated/verified from an authoritative decision source and recorded in the transaction.
+- (5) Save an outbox event in the same transaction as the price change, let a worker invalidate after commit with retries on error; ordering/versioning must still be handled if stale races must be bounded.
+- (6) Sample comparisons of cached `revision` against primary, while tracking commit-to-invalidation completion latency.
 
-## 21. Checklist trước khi đưa TTL vào production
+## 21. Pre-Production TTL Checklist
 
-1. **Nguồn sự thật:** biết dữ liệu nào authoritative và cache chứa projection của phiên bản nào.
-2. **Độ chính xác:** phân loại quyết định nào dùng được cache stale và quyết định nào phải đọc/ghi authoritative.
-3. **Cache key:** chứa tenant, quyền, locale, currency và tham số có ảnh hưởng đến kết quả khi cần.
-4. **Expiration:** chọn đúng expire-after-write/access, refresh và cửa sổ stale được phép.
-5. **Giới hạn:** không suy TTL thành freshness SLO nếu chưa chứng minh các điều kiện về refill, replica, race, tầng cache khác.
-6. **Write path:** commit DB trước; invalidation đáng tin cậy theo mức yêu cầu và có chiến lược xử lý crash.
-7. **Concurrency:** kiểm thử stale repopulation, event đảo thứ tự, nhiều node, conditional update và version/tombstone.
-8. **Resilience:** cache miss, Redis outage, stampede, negative cache và retry phải có hành vi rõ.
-9. **Quan sát:** đo hit ratio **cùng với** entry age, revision mismatch, outbox lag và commit-to-visible latency.
-10. **Vận hành:** tài liệu hóa TTL, mục tiêu consistency, runbook khi cache/invalidation lỗi và kiểm thử khôi phục.
+1. **Source of truth:** know which data is authoritative and which version projections cached entries represent.
+2. **Correctness:** classify which decisions tolerate stale caches and which must read/write authoritatively.
+3. **Cache keys:** include tenant, permissions, locale, currency, and result-affecting parameters as needed.
+4. **Expiration:** choose expire-after-write/access, refresh, and permitted stale windows accurately.
+5. **Boundaries:** never treat TTL as a freshness SLO without proving conditions for refills, replicas, races, and other cache layers.
+6. **Write path:** commit DB first; invalidate reliably per requirements with a crash-recovery strategy.
+7. **Concurrency:** test stale repopulation, out-of-order events, multi-node, conditional updates, and versions/tombstones.
+8. **Resilience:** cache misses, Redis outages, stampedes, negative caching, and retries must have defined behaviors.
+9. **Observability:** measure hit ratio **alongside** entry age, revision mismatches, outbox lag, and commit-to-visible latency.
+10. **Operations:** document TTLs, consistency targets, runbooks for cache/invalidation failures, and recovery tests.
 
-**Kết luận:** TTL là một cơ chế quản lý **thời gian tồn tại của dữ liệu đã cache**, hữu ích để giảm tải và giới hạn một số dạng stale theo điều kiện cụ thể. TTL không tự bảo vệ bất biến nghiệp vụ hoặc cam kết “mọi đọc đều thấy bản mới nhất”. Muốn persistence Java đúng đắn, hãy xác định **nguồn có thẩm quyền**, đặt transaction và cập nhật có điều kiện tại điểm quyết định, rồi dùng TTL, invalidation, version và đo lường như các công cụ bổ trợ cho hợp đồng nhất quán đã định nghĩa.
+**Conclusion:** TTL is a mechanism managing **the retention lifetime of cached data**, useful for cutting load and bounding certain forms of staleness under specific conditions. TTL does not by itself protect business invariants or promise “every read sees the latest version.” For sound Java persistence, establish the **authoritative source**, enforce transactions and conditional updates at decision points, and use TTL, invalidation, versioning, and measurement as supporting tools for your defined consistency contract.

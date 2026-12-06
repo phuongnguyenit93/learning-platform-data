@@ -1,26 +1,26 @@
-# Đăng ký nhận dữ liệu (subscription) và thời điểm thực thi
+# Subscription and Execution Timing
 
-Trong lập trình reactive, một `Mono<T>` hoặc `Flux<T>` mô tả một nguồn dữ liệu sẽ phát ra kết quả trong tương lai. Việc tạo pipeline chỉ ghép các thao tác xử lý; nguồn dữ liệu thường chưa bắt đầu làm việc cho đến khi có một **subscription**. Subscription kết nối bên nhận với publisher, truyền yêu cầu về số phần tử cần nhận và cho phép hủy luồng khi không còn nhu cầu.
+In reactive programming, a `Mono<T>` or `Flux<T>` describes a data source that will emit results in the future. Building a pipeline only wires processing steps together; the data source normally does not start working until there is a **subscription**. A subscription connects the receiver to the publisher, communicates demand for how many elements to receive, and allows canceling the stream when no longer needed.
 
-Khái niệm này đặc biệt quan trọng khi dùng RSocket. Một lời gọi `request-response` hoặc `request-stream` thường được biểu diễn bằng `Mono` hoặc `Flux`. Khi publisher đó được subscribe, tương tác RSocket mới được khởi động; sau đó demand và tín hiệu hủy có thể truyền ngược qua chuỗi reactive để điều tiết luồng dữ liệu.
+This concept is especially important when using RSocket. A `request-response` or `request-stream` call is typically represented by a `Mono` or `Flux`. Only when that publisher is subscribed to is the RSocket interaction initiated; afterward, demand and cancellation signals can propagate back through the reactive chain to regulate the data stream.
 
-## 1. Publisher, Subscriber và Subscription
+## 1. Publisher, Subscriber, and Subscription
 
-Reactive Streams định nghĩa ba vai trò chính:
+Reactive Streams defines three main roles:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `Publisher<T>` | Cung cấp một chuỗi phần tử, lỗi hoặc tín hiệu hoàn tất. Trong Reactor, `Mono<T>` phát tối đa một phần tử, còn `Flux<T>` phát từ không đến nhiều phần tử. |
-| `Subscriber<T>` | Đăng ký nhận dữ liệu và xử lý các tín hiệu `onNext`, `onError`, `onComplete`. |
-| `Subscription` | Đại diện cho mối quan hệ giữa subscriber và publisher; cho phép yêu cầu thêm dữ liệu bằng `request(n)` hoặc dừng nhận bằng `cancel()`. |
+| `Publisher<T>` | Provides a sequence of elements, an error, or a completion signal. In Reactor, `Mono<T>` emits at most one element, while `Flux<T>` emits zero to many elements. |
+| `Subscriber<T>` | Subscribes to receive data and handles `onNext`, `onError`, and `onComplete` signals. |
+| `Subscription` | Represents the relationship between a subscriber and a publisher; allows requesting more data via `request(n)` or stopping reception via `cancel()`. |
 
-Trình tự cơ bản của một subscription như sau:
+The basic sequence of a subscription is as follows:
 
-1. Subscriber gọi `subscribe()` trên publisher.
-2. Publisher gọi `onSubscribe(subscription)` để cung cấp đối tượng điều khiển luồng.
-3. Subscriber gọi `request(n)` để báo rằng nó sẵn sàng nhận tối đa `n` phần tử.
-4. Publisher phát các phần tử qua `onNext(value)` theo demand hiện có.
-5. Luồng kết thúc bằng đúng một tín hiệu terminal: `onComplete()` hoặc `onError(error)`. Subscriber cũng có thể gọi `cancel()` trước khi luồng kết thúc.
+1. The subscriber calls `subscribe()` on the publisher.
+2. The publisher calls `onSubscribe(subscription)` to provide the stream-control object.
+3. The subscriber calls `request(n)` to indicate it is ready to receive up to `n` elements.
+4. The publisher emits elements via `onNext(value)` according to available demand.
+5. The stream terminates with exactly one terminal signal: `onComplete()` or `onError(error)`. The subscriber may also call `cancel()` before the stream finishes.
 
 ```text
 Subscriber                         Publisher
@@ -35,9 +35,9 @@ Subscriber                         Publisher
     |<--------- onComplete() ----------|
 ```
 
-`request(n)` là cơ chế backpressure của Reactive Streams. Subscriber có thể yêu cầu từng phần tử, theo từng lô hoặc yêu cầu không giới hạn bằng `Long.MAX_VALUE`. Các overload `subscribe()` tiện dụng của Reactor thường yêu cầu không giới hạn; vì vậy, nếu cần kiểm soát demand, hãy dùng một subscriber có chiến lược yêu cầu rõ ràng.
+`request(n)` is the backpressure mechanism of Reactive Streams. A subscriber can request one element at a time, in batches, or request unbounded demand using `Long.MAX_VALUE`. Convenience `subscribe()` overloads in Reactor typically request unbounded demand; therefore, if you need demand control, use a subscriber with an explicit request strategy.
 
-Ví dụ sau xử lý từng phần tử rồi mới yêu cầu phần tử tiếp theo:
+The following example processes one element at a time and only then requests the next one:
 
 ```java
 Flux.range(1, 5)
@@ -55,38 +55,38 @@ Flux.range(1, 5)
     });
 ```
 
-Demand thể hiện khả năng tiếp nhận của subscriber, không phải một cam kết về tốc độ theo giây. Publisher có thể dùng bộ đệm hoặc cơ chế prefetch nội bộ, nhưng phải tuân thủ quy tắc không phát nhiều phần tử hơn demand mà subscriber đã cho phép.
+Demand expresses the subscriber's capacity to receive, not a commitment to a rate per second. A publisher may use internal buffers or prefetching, but must obey the rule not to emit more elements than the demand authorized by the subscriber.
 
-## 2. Bốn thời điểm cần phân biệt
+## 2. Four Moments to Distinguish
 
-Khi đọc một pipeline reactive, hãy phân biệt thời điểm tạo pipeline, đăng ký, yêu cầu dữ liệu và nhận tín hiệu.
+When reading a reactive pipeline, distinguish between pipeline assembly time, subscription time, request time, and signal time.
 
-| Thời điểm | Điều xảy ra | Ví dụ |
+| Moment | What Happens | Example |
 |---|---|---|
-| Assembly time (lắp ráp) | Các publisher và operator được ghép thành một pipeline. Thông thường, logic bên trong các operator chưa chạy. | Gọi `map`, `filter`, `flatMap` để tạo chuỗi xử lý. |
-| Subscription time (đăng ký) | Subscriber gắn vào publisher; quá trình subscribe truyền từ downstream về upstream. Nguồn cold thường bắt đầu công việc ở giai đoạn này. | Gọi `mono.subscribe()` hoặc framework subscribe publisher được trả về. |
-| Request time (yêu cầu) | Subscriber phát demand bằng `request(n)`. Publisher được phép phát dữ liệu theo nhu cầu đó. | `BaseSubscriber.request(1)`. |
-| Signal time (phát tín hiệu) | Các callback nhận `onNext`, `onError` hoặc `onComplete`. Tùy nguồn và scheduler, tín hiệu có thể đến ngay hoặc đến sau. | Callback trong `subscribe(onNext, onError, onComplete)`. |
+| Assembly time | Publishers and operators are wired into a pipeline. Normally, logic inside operators has not run yet. | Calling `map`, `filter`, `flatMap` to build a processing chain. |
+| Subscription time | A subscriber attaches to the publisher; subscription propagates from downstream to upstream. Cold sources normally start work at this stage. | Calling `mono.subscribe()` or the framework subscribing to a returned publisher. |
+| Request time | The subscriber emits demand via `request(n)`. The publisher is permitted to emit data according to that demand. | `BaseSubscriber.request(1)`. |
+| Signal time | Callbacks receive `onNext`, `onError`, or `onComplete`. Depending on the source and scheduler, signals may arrive immediately or later. | Callbacks in `subscribe(onNext, onError, onComplete)`. |
 
-Với nguồn đồng bộ như `Flux.range`, các phần tử có thể được phát ngay trên thread gọi `subscribe()`. Vì vậy, callback `onNext` thậm chí có thể chạy trước khi lời gọi `subscribe()` trả về. Với nguồn bất đồng bộ như luồng mạng hoặc `Flux.interval`, tín hiệu thường đến sau đó.
+With synchronous sources like `Flux.range`, elements may be emitted immediately on the thread calling `subscribe()`. Thus, the `onNext` callback can even run before the `subscribe()` call returns. With asynchronous sources such as network streams or `Flux.interval`, signals typically arrive later.
 
-Điểm cốt lõi là **tạo publisher không đồng nghĩa với thực thi publisher**. Tuy nhiên, cần kiểm tra cách tạo giá trị đầu vào: một biểu thức Java được đánh giá trước khi truyền vào `Mono.just(...)` vẫn chạy ngay tại thời điểm assembly.
+The core point is that **creating a publisher does not mean executing the publisher**. However, check how input values are constructed: a Java expression evaluated before being passed into `Mono.just(...)` still runs immediately at assembly time.
 
-## 3. Lazy execution: chạy khi có subscription
+## 3. Lazy Execution: Running at Subscription Time
 
-So sánh hai cách tạo `Mono`:
+Compare two ways of creating a `Mono`:
 
 ```java
-// readProfile() được gọi ngay khi dòng này được thực thi.
+// readProfile() is called immediately when this line executes.
 Mono<Profile> eager = Mono.just(readProfile());
 
-// readProfile() chỉ được gọi khi có subscription.
+// readProfile() is called only when a subscription occurs.
 Mono<Profile> lazy = Mono.fromCallable(this::readProfile);
 ```
 
-`Mono.just(value)` giữ lại giá trị đã có. Nó không trì hoãn việc tính toán biểu thức dùng để tạo `value`. Ngược lại, `Mono.fromCallable(...)` giữ một tác vụ và gọi tác vụ đó khi publisher được subscribe. Nếu tác vụ ném exception, Reactor chuyển exception thành tín hiệu `onError`.
+`Mono.just(value)` holds a value that already exists. It does not defer evaluating the expression used to produce `value`. By contrast, `Mono.fromCallable(...)` holds a task and invokes that task when the publisher is subscribed to. If the task throws an exception, Reactor converts the exception into an `onError` signal.
 
-Khi cần tạo một publisher mới cho mỗi subscriber, dùng `defer`:
+When you need to create a new publisher for each subscriber, use `defer`:
 
 ```java
 Mono<Profile> profilePerSubscriber = Mono.defer(() ->
@@ -94,13 +94,13 @@ Mono<Profile> profilePerSubscriber = Mono.defer(() ->
 );
 ```
 
-Hàm bên trong `defer` được gọi mỗi lần có subscription. Điều này hữu ích khi cần đọc trạng thái mới nhất, tạo request riêng hoặc lấy thời điểm hiện tại cho từng lần gọi.
+The function inside `defer` is called each time there is a subscription. This is useful when you need to read the latest state, build a fresh request, or capture the current timestamp per invocation.
 
 ```java
 Mono<Instant> requestTime = Mono.defer(() -> Mono.just(Instant.now()));
 ```
 
-Nếu một cold publisher được subscribe hai lần, công việc nguồn thường được thực hiện hai lần:
+If a cold publisher is subscribed to twice, the source work is typically executed twice:
 
 ```java
 Mono<Profile> profile = Mono.fromCallable(this::readProfile);
@@ -109,28 +109,28 @@ profile.subscribe(this::useProfile);
 profile.subscribe(this::auditProfile);
 ```
 
-Hai subscription độc lập có thể tạo ra hai lần đọc dữ liệu. Đây cũng là điều cần nhớ với publisher đại diện cho lời gọi RSocket: trong trường hợp thông thường, mỗi subscription vào publisher request sẽ khởi tạo một tương tác riêng với peer từ xa. Các operator như `cache`, `share` hoặc cơ chế chia sẻ khác có thể thay đổi hành vi này; không nên giả định mọi publisher đều tạo request mới hoặc đều dùng chung một request.
+Two independent subscriptions can trigger two data reads. This is also important to keep in mind for publishers representing RSocket calls: in the typical case, each subscription to a request publisher initiates a separate interaction with the remote peer. Operators such as `cache`, `share`, or other sharing mechanisms can change this behavior; do not assume every publisher creates a new request or shares one request.
 
-## 4. Cold publisher và hot publisher
+## 4. Cold Publishers and Hot Publishers
 
-Subscription có ý nghĩa khác nhau tùy loại nguồn:
+Subscription has different semantics depending on the source type:
 
-- **Cold publisher** bắt đầu phát dữ liệu cho từng subscriber. Mỗi subscriber thường có một luồng thực thi riêng và nhận chuỗi dữ liệu bắt đầu từ đầu. Các publisher tạo từ `Mono.fromCallable`, `Flux.range` hoặc một lời gọi request RSocket thông thường thường có hành vi cold.
-- **Hot publisher** có thể phát dữ liệu độc lập với subscriber. Subscriber tham gia muộn có thể bỏ lỡ những phần tử đã phát trước đó. Các sự kiện được đẩy từ một nguồn dùng chung, chẳng hạn một `Sinks.Many`, là ví dụ thường gặp.
+- **Cold publishers** start emitting data per subscriber. Each subscriber typically gets its own execution and receives the sequence starting from the beginning. Publishers created from `Mono.fromCallable`, `Flux.range`, or a regular RSocket request call normally behave as cold publishers.
+- **Hot publishers** can emit data independently of subscribers. A subscriber joining late may miss elements emitted earlier. Events pushed from a shared source, such as a `Sinks.Many`, are a common example.
 
 ```java
-// Mỗi subscription tạo một chuỗi mới.
+// Each subscription creates a new sequence.
 Flux<Integer> cold = Flux.defer(() -> Flux.range(1, 3));
 
-// Nhiều subscriber có thể cùng quan sát một nguồn được chia sẻ.
+// Multiple subscribers can observe the same shared source.
 Flux<Integer> shared = Flux.range(1, 3).share();
 ```
 
-`share()` thay đổi vòng đời và cách phân phối dữ liệu giữa các subscriber. Hãy chọn cold hay hot theo yêu cầu nghiệp vụ: một client cần kết quả độc lập cho từng request, hay nhiều client cần quan sát cùng một luồng sự kiện đang diễn ra.
+`share()` changes the lifecycle and how data is distributed across subscribers. Choose cold or hot based on business requirements: whether each client needs an independent result per request, or multiple clients need to observe the same ongoing event stream.
 
-## 5. Subscription khởi động tương tác RSocket
+## 5. Subscription Triggers the RSocket Interaction
 
-Trong Spring RSocket, `RSocketRequester` tạo publisher cho các kiểu tương tác. Việc gọi `route(...)`, `data(...)` và `retrieveMono(...)` hoặc `retrieveFlux(...)` xây dựng publisher. Khi publisher được subscribe, client mới thực hiện tương tác với server.
+In Spring RSocket, `RSocketRequester` creates publishers for the interaction models. Calling `route(...)`, `data(...)`, and `retrieveMono(...)` or `retrieveFlux(...)` builds the publisher. Only when the publisher is subscribed to does the client execute the interaction with the server.
 
 ### Request-response
 
@@ -143,7 +143,7 @@ Mono<Quote> latestQuote = requester
 return latestQuote;
 ```
 
-Publisher có kiểu `Mono<Quote>` vì tương tác trả về tối đa một kết quả. Nếu phương thức service hoặc controller trả `Mono` này cho framework, framework sẽ subscribe ở ranh giới xử lý request. Nếu tự gọi `subscribe()` ở đây, ứng dụng có thể tách luồng công việc khỏi vòng đời request của framework.
+The publisher has type `Mono<Quote>` because the interaction returns at most one result. If a service or controller method returns this `Mono` to the framework, the framework subscribes at the request-handling boundary. Calling `subscribe()` manually here can detach the workflow from the framework's request lifecycle.
 
 ### Request-stream
 
@@ -159,7 +159,7 @@ return quotes
     .doFinally(signal -> log.debug("Quote stream ended: {}", signal));
 ```
 
-Khi publisher được subscribe, client mở request-stream. `Flux` đại diện cho nhiều kết quả và demand của subscriber được dùng để điều tiết việc nhận dữ liệu. Trong ví dụ, `take(10)` hoàn tất sau tối đa mười phần tử và hủy subscription upstream; việc hủy được truyền qua chuỗi để RSocket có thể dừng luồng đang được yêu cầu.
+When the publisher is subscribed to, the client opens a request-stream. `Flux` represents multiple results, and subscriber demand is used to regulate data reception. In the example, `take(10)` completes after at most ten elements and cancels the upstream subscription; cancellation propagates through the chain so RSocket can stop the requested stream.
 
 ### Fire-and-forget
 
@@ -172,11 +172,11 @@ Mono<Void> sendAuditEvent = requester
 return sendAuditEvent;
 ```
 
-`send()` trả về `Mono<Void>`. Subscription khởi động thao tác gửi. Vì fire-and-forget không có response payload từ server, việc publisher hoàn tất không nên được hiểu là nghiệp vụ phía server đã xử lý xong và thành công; nó chỉ phản ánh vòng đời gửi theo API và transport.
+`send()` returns `Mono<Void>`. Subscription initiates the send operation. Because fire-and-forget has no response payload from the server, completion of this publisher must not be interpreted as server-side business processing having finished and succeeded; it reflects only the send lifecycle at the API and transport level.
 
 ### Request-channel
 
-Request-channel cho phép client gửi một publisher đầu vào và đồng thời nhận một publisher đầu ra:
+Request-channel allows the client to send an input publisher while simultaneously receiving an output publisher:
 
 ```java
 Flux<PriceUpdate> updates = requester
@@ -187,9 +187,9 @@ Flux<PriceUpdate> updates = requester
 return updates;
 ```
 
-Ở đây, `clientCommands` là nguồn dữ liệu client gửi lên; `updates` là các phần tử server trả về. Việc subscribe vào `updates` khởi động tương tác channel. Hai chiều có thể tiếp tục hoạt động trong cùng một tương tác và đều cần được quản lý theo vòng đời subscription.
+Here, `clientCommands` is the data source the client sends; `updates` are the elements the server returns. Subscribing to `updates` starts the channel interaction. Both directions can continue operating within the same interaction and both must be managed according to the subscription lifecycle.
 
-Ở phía server, Spring có thể quản lý subscription cho publisher được trả về từ handler:
+On the server side, Spring can manage the subscription for the publisher returned by a handler:
 
 ```java
 @MessageMapping("quotes.stream")
@@ -198,11 +198,11 @@ public Flux<Quote> stream(QuoteRequest request) {
 }
 ```
 
-Handler trả về `Flux` để framework kết nối nó với request RSocket đến. Không cần gọi `subscribe()` bên trong handler. Khi tự subscribe, handler có thể tạo một luồng phụ mà framework không còn kiểm soát được demand, lỗi và việc hủy theo kết nối của client.
+The handler returns a `Flux` so the framework connects it to the incoming RSocket request. There is no need to call `subscribe()` inside the handler. Subscribing manually can spawn a detached stream where the framework no longer controls demand, errors, and cancellation tied to the client connection.
 
-## 6. Điều khiển thread và thời điểm chạy
+## 6. Controlling Threads and Execution Timing
 
-Subscription quyết định khi nào nguồn được kích hoạt; scheduler quyết định nơi một phần công việc được thực thi. Hai khái niệm này liên quan nhưng không đồng nhất. Một pipeline reactive không tự động chạy song song chỉ vì nó dùng `Flux` hoặc `Mono`.
+Subscription determines when the source is activated; a scheduler determines where a piece of work executes. These two concepts are related, not identical. A reactive pipeline does not automatically run in parallel just because it uses `Flux` or `Mono`.
 
 ```java
 Mono<Profile> profile = Mono.fromCallable(() -> repository.loadProfile("u-42"))
@@ -214,15 +214,15 @@ Mono<Profile> profile = Mono.fromCallable(() -> repository.loadProfile("u-42"))
 return profile;
 ```
 
-- `subscribeOn(...)` ảnh hưởng đến nơi subscription được thực hiện và nguồn upstream bắt đầu chạy. `boundedElastic` phù hợp khi phải gọi API đồng bộ hoặc thư viện blocking.
-- `publishOn(...)` chuyển việc xử lý các tín hiệu downstream kể từ vị trí operator đó sang scheduler được chọn. Trong ví dụ, `calculateSummary` chạy trên scheduler dành cho tác vụ CPU.
-- Nếu không chỉ định scheduler, operator đồng bộ thường chạy trên thread phát tín hiệu. Nguồn bất đồng bộ có thể phát trên thread riêng do chính nguồn hoặc thư viện quản lý.
+- `subscribeOn(...)` affects where the subscription takes place and where the upstream source starts running. `boundedElastic` fits when synchronous or blocking library APIs must be called.
+- `publishOn(...)` switches handling of downstream signals from that operator position onward to the chosen scheduler. In the example, `calculateSummary` runs on a scheduler suited for CPU work.
+- Without specifying a scheduler, synchronous operators generally run on the thread emitting the signal. Asynchronous sources may emit on a separate thread managed by the source or library itself.
 
-Với RSocket, I/O mạng thường được runtime xử lý trên các event loop. Không nên gọi thao tác blocking như `block()`, truy vấn JDBC đồng bộ hoặc `Thread.sleep()` trực tiếp trên event loop, vì một thread bị chặn có thể làm chậm nhiều kết nối. Nếu phải dùng API blocking, hãy cô lập tác vụ đó trên scheduler phù hợp; ưu tiên driver và API reactive khi có thể.
+With RSocket, network I/O is typically handled by the runtime on event loops. Do not call blocking operations such as `block()`, synchronous JDBC queries, or `Thread.sleep()` directly on an event loop, because one blocked thread can slow down many connections. If a blocking API must be used, isolate that task on an appropriate scheduler; prefer reactive drivers and APIs whenever possible.
 
-## 7. Hủy subscription và quản lý vòng đời
+## 7. Canceling a Subscription and Managing Lifecycles
 
-Subscription không chỉ dùng để bắt đầu nhận dữ liệu. Nó còn là cách biểu đạt rằng bên nhận không còn cần luồng nữa. Reactor cung cấp `Disposable` từ các overload `subscribe()`:
+A subscription is not only for starting data reception. It is also how the receiver expresses that it no longer needs the stream. Reactor provides `Disposable` from `subscribe()` overloads:
 
 ```java
 Disposable subscription = quotes.subscribe(
@@ -231,46 +231,46 @@ Disposable subscription = quotes.subscribe(
     () -> log.info("Quote stream completed")
 );
 
-// Khi màn hình đóng hoặc người dùng rời khỏi luồng:
+// When the screen closes or the user leaves the stream:
 subscription.dispose();
 ```
 
-`dispose()` hủy subscription. Với request-stream hoặc request-channel, tín hiệu cancel được truyền qua pipeline và có thể khiến tương tác RSocket dừng. Thời điểm giải phóng tài nguyên ở phía xa còn phụ thuộc vào publisher, transport và cách handler xử lý hủy.
+`dispose()` cancels the subscription. With request-stream or request-channel, the cancel signal propagates through the pipeline and can cause the RSocket interaction to stop. When remote resources are released also depends on the publisher, transport, and how the handler handles cancellation.
 
-Có thể quan sát tín hiệu kết thúc để dọn dẹp tài nguyên:
+You can observe terminal signals to clean up resources:
 
 ```java
 Flux<Data> stream = dataService.stream()
     .doFinally(signalType -> releaseLocalResources());
 ```
 
-`doFinally` được gọi khi luồng hoàn tất, lỗi hoặc bị hủy. Với tài nguyên bất đồng bộ có quy trình đóng riêng, hãy dùng các operator quản lý tài nguyên phù hợp của Reactor, chẳng hạn `usingWhen`, để việc cleanup nằm trong vòng đời reactive.
+`doFinally` is called when the stream completes, errors, or is canceled. For asynchronous resources with their own closing procedure, use Reactor's resource-management operators such as `usingWhen` so cleanup stays within the reactive lifecycle.
 
-Một subscriber phải xử lý lỗi. Nếu dùng `subscribe()` mà không có error consumer, lỗi có thể đi vào cơ chế xử lý lỗi mặc định của Reactor và khó được gắn với ngữ cảnh request. Với service và controller, thường nên để lỗi tiếp tục đi trong `Mono` hoặc `Flux`, rồi xử lý ở ranh giới ứng dụng.
+A subscriber must handle errors. Using `subscribe()` without an error consumer can send errors to Reactor's default error handler and make them hard to correlate with request context. In services and controllers, it is usually best to let errors keep flowing inside `Mono` or `Flux` and handle them at the application boundary.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Tạo publisher nhưng không bao giờ subscribe và cũng không trả nó cho framework | Cold publisher không được kích hoạt, nên công việc dự kiến không chạy. | Trả `Mono`/`Flux` cho caller hoặc subscribe tại ranh giới sở hữu vòng đời tác vụ. |
-| Gọi `subscribe()` bên trong service rồi trả về một publisher khác | Tạo subscription phụ; caller không còn kiểm soát đầy đủ lỗi, cancellation và thời điểm hoàn tất của công việc đó. | Kết hợp tác vụ bằng `map`, `flatMap`, `then` hoặc operator phù hợp và trả một pipeline duy nhất. |
-| Dùng `Mono.just(expensiveCall())` với kỳ vọng lazy | `expensiveCall()` đã chạy trước khi `Mono.just` được tạo. | Dùng `fromCallable`, `fromSupplier` hoặc `defer` tùy yêu cầu. |
-| Subscribe nhiều lần vào cold publisher | Có thể thực hiện lặp lại truy vấn, side effect hoặc request RSocket. | Xác định rõ có cần một tương tác cho mỗi subscriber hay cần chia sẻ/kết quả cache. |
-| Chặn event loop bằng `block()` hoặc API blocking | Giảm khả năng phục vụ các kết nối đồng thời và có thể gây nghẽn. | Giữ pipeline non-blocking; cô lập phần blocking trên scheduler phù hợp. |
-| Không quản lý subscription của một stream dài hạn | Stream có thể tiếp tục giữ tài nguyên sau khi người dùng không còn cần dữ liệu. | Giữ `Disposable` khi tự subscribe và hủy nó khi vòng đời sử dụng kết thúc; ưu tiên để framework quản lý nếu có thể. |
+| Creating a publisher but never subscribing and never returning it to the framework | A cold publisher is never activated, so the expected work never runs. | Return `Mono`/`Flux` to the caller or subscribe at the boundary owning the task lifecycle. |
+| Calling `subscribe()` inside a service and returning a different publisher | Creates a side subscription; the caller loses full control over errors, cancellation, and completion timing of that work. | Compose tasks with `map`, `flatMap`, `then`, or an appropriate operator and return a single pipeline. |
+| Using `Mono.just(expensiveCall())` expecting lazy behavior | `expensiveCall()` already ran before `Mono.just` was created. | Use `fromCallable`, `fromSupplier`, or `defer` as needed. |
+| Subscribing multiple times to a cold publisher | May repeatedly execute queries, side effects, or RSocket requests. | Clarify whether each subscriber needs its own interaction or shared/cached results. |
+| Blocking an event loop with `block()` or blocking APIs | Reduces capacity to serve concurrent connections and can cause stalls. | Keep pipelines non-blocking; isolate blocking parts on an appropriate scheduler. |
+| Not managing subscriptions of a long-lived stream | The stream may keep holding resources after the user no longer needs data. | Retain the `Disposable` when subscribing manually and cancel it when the usage lifecycle ends; prefer letting the framework manage it if possible. |
 
-## 9. Cách kiểm tra thời điểm thực thi
+## 9. How to Inspect Execution Timing
 
-Khi một request RSocket không phát dữ liệu hoặc phát dữ liệu nhiều lần, hãy lần lượt kiểm tra:
+When an RSocket request emits no data or emits data multiple times, check the following in order:
 
-1. Publisher đã được subscribe chưa? Nếu được trả về từ controller hoặc handler, xác định framework nào chịu trách nhiệm subscribe.
-2. Nguồn là cold hay hot? Một subscription mới có tạo lại request hoặc side effect không?
-3. Giá trị được tính lúc assembly hay lúc subscription? Kiểm tra các lời gọi nằm bên trong đối số của `just(...)`.
-4. Subscriber đã tạo demand chưa? Có operator nào giới hạn, giữ hoặc hủy demand như `take`, `limitRate` hay `onBackpressure...` không?
-5. Subscription kết thúc theo `onComplete`, `onError` hay `cancel`? Kiểm tra error handler và cleanup bằng `doFinally` khi cần.
-6. Công việc chạy trên thread nào? Tìm thao tác blocking có thể đang chiếm event loop hoặc scheduler dùng chung.
+1. Has the publisher been subscribed to? If returned from a controller or handler, identify which framework is responsible for subscribing.
+2. Is the source cold or hot? Does a new subscription re-trigger the request or side effects?
+3. Are values computed at assembly time or subscription time? Check calls placed inside the argument to `just(...)`.
+4. Has the subscriber generated demand? Are there operators limiting, holding, or dropping demand such as `take`, `limitRate`, or `onBackpressure...`?
+5. Did the subscription end with `onComplete`, `onError`, or `cancel`? Check error handlers and cleanup with `doFinally` if needed.
+6. Which thread is the work running on? Look for blocking operations that may be occupying an event loop or shared scheduler.
 
-Có thể thêm log ở những điểm quan trọng mà không tự tạo subscription mới:
+You can add logging at key points without creating a new subscription:
 
 ```java
 Flux<Quote> traced = requester
@@ -284,8 +284,8 @@ Flux<Quote> traced = requester
     .doFinally(signal -> log.debug("Quote subscription ended: {}", signal));
 ```
 
-Các hook trên quan sát vòng đời của subscription hiện có. Chúng hữu ích để phân biệt publisher đã được tạo nhưng chưa chạy, stream đã chạy nhưng chưa có demand, và stream đã kết thúc do lỗi hoặc cancellation.
+These hooks observe the lifecycle of an existing subscription. They are useful for distinguishing between a publisher created but not yet run, a stream running with no demand yet, and a stream that ended due to error or cancellation.
 
-## Kết luận
+## Conclusion
 
-Subscription là điểm nối giữa publisher và bên tiêu thụ dữ liệu: nó kích hoạt nguồn cold, thiết lập demand, nhận tín hiệu và cho phép hủy luồng. Khi làm việc với RSocket, hãy xác định publisher nào đại diện cho tương tác mạng, ai chịu trách nhiệm subscribe, demand được quản lý ra sao và subscription kết thúc lúc nào. Nắm rõ các thời điểm này giúp dự đoán chính xác khi request được gửi, dữ liệu bắt đầu đến, tác vụ chạy trên thread nào và tài nguyên được giải phóng khi client ngừng nhận dữ liệu.
+Subscription is the link between a publisher and a data consumer: it activates cold sources, establishes demand, receives signals, and allows canceling the stream. When working with RSocket, identify which publisher represents the network interaction, who is responsible for subscribing, how demand is managed, and when the subscription ends. Understanding these moments lets you predict accurately when requests are sent, when data begins arriving, which thread tasks run on, and when resources are released as the client stops receiving data.

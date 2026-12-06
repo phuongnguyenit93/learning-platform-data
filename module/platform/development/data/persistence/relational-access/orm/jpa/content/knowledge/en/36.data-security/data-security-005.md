@@ -1,6 +1,6 @@
-# Tránh cập nhật ngoài ý muốn khi hợp nhất entity từ dữ liệu đầu vào
+# Avoiding Unintended Updates When Merging Entities from Input Data
 
-Khi xây dựng API cập nhật bằng Jakarta Persistence (JPA), một lỗi bảo mật thường gặp là **tin rằng đối tượng nhận từ HTTP request chính là một entity hợp lệ có thể lưu thẳng vào cơ sở dữ liệu**. Ví dụ:
+When building update APIs with Jakarta Persistence (JPA), a common security bug is **believing that an object received from an HTTP request is a valid entity ready to be saved straight into the database**. Example:
 
 ```java
 @PutMapping("/users/{id}")
@@ -13,7 +13,7 @@ public UserAccount update(
 }
 ```
 
-Đoạn code ngắn này che giấu nhiều nguy cơ. Client có thể gửi thêm các thuộc tính không được phép sửa:
+This short snippet hides multiple hazards. Clients can send additional attributes they are not permitted to edit:
 
 ```json
 {
@@ -26,41 +26,41 @@ public UserAccount update(
 }
 ```
 
-Nếu JSON được deserialize thành entity rồi được `merge()`, JPA không hiểu field nào được client **được quyền** chỉnh sửa. Nó chỉ thực hiện hợp nhất **persistent state** theo mapping và lifecycle rules. Những thuộc tính không có trong request còn có thể trở thành `null`/default values ở object mới tạo, khiến dữ liệu cũ bị xóa hoặc ghi đè khi merge.
+If JSON is deserialized into an entity and passed to `merge()`, JPA does not know which fields the client is **authorized** to edit. It simply merges **persistent state** according to mapping and lifecycle rules. Attributes omitted from the request may also become `null`/default values on the newly instantiated object, wiping or overwriting existing data upon merge.
 
-Vấn đề này thường được gọi là **mass assignment**, **overposting** hoặc cập nhật vượt quyền (*unauthorized property modification*). Trong JPA, nó liên quan trực tiếp đến:
+This problem is commonly called **mass assignment**, **overposting**, or unauthorized property modification. In JPA, it relates directly to:
 
-- Cơ chế `EntityManager.merge()` với **detached entity**.
-- `save()` của Spring Data JPA và cách quyết định `persist` hay `merge`.
-- Việc ánh xạ JSON/DTO sang entity.
-- Dirty checking trên managed entity.
-- Bảo vệ tenant, owner, role và các field nội bộ.
-- Quan hệ `@ManyToOne`, `@OneToMany`, cascade `MERGE` và `orphanRemoval`.
-- Optimistic locking và lost update do client gửi dữ liệu cũ.
-- Validation, database constraints, authorization và integration tests.
+- `EntityManager.merge()` behavior on a **detached entity**.
+- Spring Data JPA's `save()` and how it decides `persist` vs. `merge`.
+- Mapping JSON/DTOs to entities.
+- Dirty checking on managed entities.
+- Protecting tenant, owner, role, and internal fields.
+- `@ManyToOne`, `@OneToMany`, `MERGE` cascade, and `orphanRemoval`.
+- Optimistic locking and lost updates from stale client data.
+- Validation, database constraints, authorization, and integration tests.
 
-Bài **“Tránh cập nhật ngoài ý muốn khi hợp nhất entity từ dữ liệu đầu vào”** thuộc chương **“Bảo mật dữ liệu”** của module **Data Persistence Relational Access ORM JPA**. Mục tiêu là hiểu vì sao merge không phải cơ chế kiểm soát quyền cập nhật, rồi thiết kế **command/DTO allowlist + tải entity theo phạm vi được phép + thay đổi có chủ đích trong transaction**.
+The lesson **“Avoiding Unintended Updates When Merging Entities from Input Data”** belongs to the **“Data Security”** chapter of the **Data Persistence Relational Access ORM JPA** module. The goal is to understand why merging is not an update-authorization control, and to design **command/DTO allowlists + loading entities within permitted scope + intentional mutations inside a transaction**.
 
-## 1. Vấn đề cốt lõi: client không được quyết định toàn bộ trạng thái entity
+## 1. Core problem: clients must not dictate the full entity state
 
-Một entity chứa nhiều loại thuộc tính:
+An entity holds several kinds of attributes:
 
-| Nhóm dữ liệu | Ví dụ | Ai được phép thay đổi? |
+| Data group | Examples | Who may change them? |
 |---|---|---|
-| Input công khai | `displayName`, `phoneNumber` | Người dùng với quyền phù hợp |
-| Chỉ sửa qua workflow riêng | `emailVerified`, `orderStatus` | Service nghiệp vụ có kiểm tra |
-| Quyền và bảo mật | `role`, `isAdmin`, `accountLocked` | Workflow quản trị chuyên biệt |
-| Ranh giới tenant | `tenantId`, `organizationId` | Server/security context |
-| Ownership | `ownerId`, `createdBy` | Service có quyền chuyển sở hữu |
-| Dữ liệu hệ thống | `createdAt`, `updatedAt`, `version` | Server/JPA/database |
-| Số liệu tài chính | `balance`, `creditLimit`, `paidAmount` | Domain transaction chuyên biệt |
-| Quan hệ | `manager`, `memberships`, `items` | Có thể yêu cầu kiểm tra đối tượng liên quan |
+| Public input | `displayName`, `phoneNumber` | Users with appropriate permission |
+| Editable only via separate workflow | `emailVerified`, `orderStatus` | Verified business service |
+| Permissions and security | `role`, `isAdmin`, `accountLocked` | Dedicated administrative workflow |
+| Tenant boundary | `tenantId`, `organizationId` | Server/security context |
+| Ownership | `ownerId`, `createdBy` | Service authorized for ownership transfer |
+| System data | `createdAt`, `updatedAt`, `version` | Server/JPA/database |
+| Financial figures | `balance`, `creditLimit`, `paidAmount` | Dedicated domain transaction |
+| Relationships | `manager`, `memberships`, `items` | May require checking related objects |
 
-Không thể suy ra các quyền này chỉ từ annotation `@Column` hay việc có setter Java.
+These permissions cannot be inferred solely from `@Column` annotations or Java setters.
 
-### 1.1. Đối tượng nhận từ request là dữ liệu không đáng tin
+### 1.1. Objects received from requests are untrusted data
 
-Ngay cả khi frontend không hiện ô chọn role, một client có thể tự dựng HTTP request. Các field có thể được sửa bằng DevTools, curl, Postman hoặc script.
+Even when the frontend hides a role dropdown, a client can craft an HTTP request directly. Fields can be altered with DevTools, curl, Postman, or scripts.
 
 ```http
 PATCH /api/users/123
@@ -72,42 +72,42 @@ Content-Type: application/json
 }
 ```
 
-Việc frontend ẩn `role` **không** phải cơ chế bảo vệ. Server phải định nghĩa và enforce những thuộc tính nào được cập nhật.
+Hiding `role` on the frontend is **not** protection. The server must define and enforce which attributes may be updated.
 
-### 1.2. Authentication khác authorization
+### 1.2. Authentication differs from authorization
 
-Một người dùng đăng nhập hợp lệ có thể:
+A validly logged-in user may:
 
-- Được sửa profile của **chính mình**.
-- Không được sửa profile của người khác.
-- Không được tự đổi role.
-- Không được chuyển account sang tenant khác.
-- Được đổi email qua quy trình xác minh nhưng không được set `emailVerified=true`.
+- Edit **their own** profile.
+- Not edit someone else's profile.
+- Not promote their own role.
+- Not move their account to another tenant.
+- Change email through a verification workflow, without setting `emailVerified=true`.
 
-Authentication chỉ biết **ai đang gọi**. Authorization quyết định **người đó được thực hiện hành động nào trên tài nguyên nào**, với field và quan hệ nào.
+Authentication only identifies **who is calling**. Authorization decides **which actions that actor may perform on which resource**, and on which fields and relationships.
 
-### 1.3. Validation không thay authorization
+### 1.3. Validation does not replace authorization
 
-`@NotBlank` trên `displayName` và `@Positive` trên `creditLimit` có thể xác nhận dữ liệu hợp lệ về hình thức. Chúng **không** trả lời câu hỏi “người dùng có quyền tăng creditLimit không?”.
+`@NotBlank` on `displayName` and `@Positive` on `creditLimit` confirm the data is syntactically valid. They **do not** answer “is the user permitted to increase creditLimit?”.
 
-Một request có `role="ADMIN"` là giá trị enum hợp lệ về mặt dữ liệu nhưng có thể hoàn toàn không được phép.
+A request with `role="ADMIN"` is a valid enum value structurally, yet may be completely unauthorized.
 
-### 1.4. Database constraints cũng không thay authorization
+### 1.4. Database constraints also do not replace authorization
 
-`NOT NULL`, `FOREIGN KEY` và `UNIQUE` bảo vệ một số invariants. Chúng không tự xác nhận caller được cập nhật row hoặc field. Cơ sở dữ liệu có thể chấp nhận một thay đổi sai quyền nếu SQL hợp lệ.
+`NOT NULL`, `FOREIGN KEY`, and `UNIQUE` protect certain invariants. They do not verify that the caller may update a row or field. The database will accept an unauthorized change if the SQL is valid.
 
-## 2. Ôn lại vòng đời entity: new, managed, detached, removed
+## 2. Reviewing the entity lifecycle: new, managed, detached, removed
 
-Hiểu vòng đời JPA là điều kiện để hiểu `merge`.
+Understanding JPA lifecycles is a prerequisite for understanding `merge`.
 
-| Trạng thái | Ý nghĩa | Cách xử lý thường gặp |
+| State | Meaning | Typical handling |
 |---|---|---|
-| **New/transient** | Java object mới, chưa được quản lý bởi persistence context | `persist` để đưa vào managed state |
-| **Managed** | Entity gắn với một persistence context đang hoạt động | Setter/domain methods + dirty checking |
-| **Detached** | Entity từng managed nhưng đã tách khỏi context hoặc được truyền qua boundaries | Có thể `merge`; không tự dirty-check như managed hiện tại |
-| **Removed** | Entity được đánh dấu xóa trong context | Provider xử lý DELETE theo lifecycle/flush rules |
+| **New/transient** | Fresh Java object, not managed by a persistence context | `persist` to transition into managed state |
+| **Managed** | Entity attached to an active persistence context | Setters/domain methods + dirty checking |
+| **Detached** | Previously managed entity detached from context or passed across boundaries | Can `merge`; not auto dirty-checked like current managed |
+| **Removed** | Entity marked for removal in context | Provider handles DELETE per lifecycle/flush rules |
 
-### 2.1. Ví dụ managed entity
+### 2.1. Managed entity example
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -116,52 +116,52 @@ tx.begin();
 UserAccount account = em.find(UserAccount.class, 123L);
 account.renameDisplayName("Mai Anh");
 
-tx.commit(); // Provider flush thay đổi managed state.
+tx.commit(); // Provider flushes managed state changes.
 ```
 
-Không cần gọi `merge(account)` vì `account` đã managed trong cùng EntityManager. Điều kiện quan trọng vẫn là có **transaction hợp lệ** cho write operation.
+Calling `merge(account)` is unnecessary because `account` is already managed in the same `EntityManager`. What remains essential is an **active valid transaction** for write operations.
 
-### 2.2. Ví dụ detached entity
+### 2.2. Detached entity example
 
 ```java
 EntityManager em1 = emf.createEntityManager();
 UserAccount account = em1.find(UserAccount.class, 123L);
 em1.close();
 
-// account nay detached.
+// account is now detached.
 account.renameDisplayName("Mai Anh");
 ```
 
-Nếu sửa `account` sau khi EntityManager đóng, thay đổi không tự được flush xuống DB. `merge` có thể được dùng trong luồng detached-entity có chủ đích, nhưng **không có quyền hạn bảo mật nào được JPA tự suy ra**.
+If `account` is modified after the EntityManager closes, changes are not automatically flushed to the DB. `merge` can be used in intentional detached-entity flows, yet **no security permissions are inferred automatically by JPA**.
 
-### 2.3. DTO không phải detached entity
+### 2.3. A DTO is not a detached entity
 
-Một request object:
+A request object:
 
 ```java
 public record UpdateProfileRequest(String displayName) {}
 ```
 
-không phải entity. Không có `@Entity`, không có identity/persistence lifecycle, và không nên được đưa trực tiếp vào `EntityManager.merge`.
+is not an entity. It has no `@Entity`, no identity/persistence lifecycle, and should never be passed directly to `EntityManager.merge`.
 
-### 2.4. Đừng trộn “đối tượng JSON” với “aggregate root”
+### 2.4. Do not confuse a “JSON object” with an “aggregate root”
 
-JSON có thể biểu diễn một command chỉ sửa hai fields. Một entity có thể chứa hàng chục fields và quan hệ, được bảo vệ bởi invariants riêng. Chúng là hai mô hình với mục đích khác nhau.
+JSON may represent a command editing only two fields. An entity may hold dozens of fields and relationships protected by its own invariants. They are two models with different purposes.
 
-## 3. `EntityManager.merge()` thực sự làm gì?
+## 3. What does `EntityManager.merge()` actually do?
 
-Một signature JPA:
+A JPA signature:
 
 ```java
 <T> T merge(T entity);
 ```
 
-Trong một persistence context, `merge(detachedEntity)` **hợp nhất persistent state của đối tượng đầu vào vào một managed instance** có identity tương ứng hoặc một managed copy mới theo trạng thái entity, rồi trả về managed instance đó.
+Within a persistence context, `merge(detachedEntity)` **merges the persistent state of the input object into a managed instance** with the matching identity, or a new managed copy based on entity state, and returns that managed instance.
 
-### 3.1. Sơ đồ cơ chế
+### 3.1. Mechanism diagram
 
 ```text
-      Detached input object (không managed)
+      Detached input object (unmanaged)
       id=123
       displayName="Mai Anh"
       role="ADMIN"
@@ -171,8 +171,8 @@ Trong một persistence context, `merge(detachedEntity)` **hợp nhất persiste
        EntityManager.merge(...)
                 |
                 v
-        Managed instance trong
-        persistence context hiện tại
+        Managed instance inside
+        current persistence context
       id=123
       displayName="Mai Anh"
       role="ADMIN"
@@ -182,71 +182,71 @@ Trong một persistence context, `merge(detachedEntity)` **hợp nhất persiste
          flush / transaction commit
                 |
                 v
-        SQL UPDATE theo mapping,
-        dirty state và DB constraints
+        SQL UPDATE per mapping,
+        dirty state, and DB constraints
 ```
 
-Đây là mô hình khái niệm: provider có thể load row từ DB, dùng managed instance đã tồn tại hoặc xử lý entity new state tùy ID/version/mapping. SQL cụ thể phụ thuộc provider, cascade và mapping.
+This is a conceptual model: the provider may load the row from the DB, reuse an existing managed instance, or handle new entity state depending on ID/version/mapping. Exact SQL depends on provider, cascades, and mappings.
 
-### 3.2. `merge` không “gắn lại” chính input object
+### 3.2. `merge` does not “reattach” the input object itself
 
 ```java
 UserAccount managed = em.merge(detached);
 
-boolean same = managed == detached; // Thường là false với detached object.
+boolean same = managed == detached; // Typically false for a detached object.
 ```
 
-Đối tượng đầu vào vẫn là detached; **đối tượng trả về** mới là managed instance cần dùng tiếp trong context. Không viết code kỳ vọng input object tự trở thành managed.
+The input object remains detached; **the returned object** is the managed instance to use further in the context. Never write code expecting the input object itself to become managed.
 
-### 3.3. Merge có thể ghi đè nhiều field
+### 3.3. Merge can overwrite many fields
 
-`merge` không mặc định có nghĩa:
+`merge` does not mean by default:
 
-> “Chỉ copy những fields mà HTTP request có gửi.”
+> “Copy only the fields sent in the HTTP request.”
 
-Nó không biết JSON field presence hoặc danh sách field được phép cập nhật. Nó hợp nhất **persistent state** từ entity đầu vào, trong đó `null` và giá trị mặc định cũng là state.
+It knows nothing about JSON field presence or an editable-field allowlist. It merges **persistent state** from the input entity, where `null` and default values are also state.
 
-### 3.4. Merge không tự đồng nghĩa UPDATE
+### 3.4. Merge does not automatically mean UPDATE
 
-Với entity mới, `merge` có thể tạo một managed copy để insert. Với detached có ID không tồn tại, hành vi có thể khác theo JPA version/provider, generated ID và version mapping; một số trường hợp báo optimistic locking hoặc lỗi khác. **Đừng dùng merge như một “upsert tùy ý theo client ID”**.
+For a new entity, `merge` can create a managed copy to insert. For a detached entity with a nonexistent ID, behavior varies across JPA versions/providers, generated IDs, and version mappings; some cases raise optimistic locking or other errors. **Never use merge as an “arbitrary upsert by client ID”.**
 
-### 3.5. SQL phát sinh không nhất thiết update mọi cột
+### 3.5. Generated SQL does not necessarily update every column
 
-Provider có thể dùng dirty checking, static UPDATE hay dynamic UPDATE optimization. Bảo mật không được dựa vào phỏng đoán “column không thay nên sẽ không update”. Nếu trạng thái trước và sau khác hoặc provider/cascade xử lý, field ngoài ý muốn vẫn có thể bị cập nhật.
+Providers may use dirty checking, static UPDATEs, or dynamic UPDATE optimizations. Security must never rely on guessing “the column didn't change so it won't update”. Whenever before/after states differ or providers/cascades process them, unintended fields can still be updated.
 
-### 3.6. `merge` yêu cầu transaction cho write
+### 3.6. `merge` requires a transaction for writes
 
-Nếu merge trong persistence context nhưng không có transaction phù hợp, cách phát SQL/flush và exception behavior khác theo bootstrap/provider; không thiết kế command update thiếu transaction boundary. Trong Spring thường dùng `@Transactional` trên service command.
+If `merge` runs inside a persistence context without a proper transaction, SQL emission/flush and exception behavior vary by bootstrap/provider; never design an update command lacking a transaction boundary. In Spring, typically use `@Transactional` on the service command.
 
-## 4. Phân biệt `persist`, `merge`, `find` và dirty checking
+## 4. Distinguishing `persist`, `merge`, `find`, and dirty checking
 
-| API/cơ chế | Ý nghĩa | Rủi ro nếu xử lý dữ liệu client sai |
+| API/mechanism | Meaning | Risk if client data is mishandled |
 |---|---|---|
-| `persist(newEntity)` | Quản lý entity mới để INSERT | Client cấp giá trị nội bộ, ownership/tenant sai |
-| `find(Entity,id)` | Tìm managed entity bằng ID | IDOR/BOLA nếu thiếu authorization |
-| `merge(detached)` | Copy persistent state vào managed copy | Mass assignment, xóa/ghi đè fields/associations |
-| Managed setter/domain method | Thay đổi object đã managed | Vẫn nguy hiểm nếu setter nhận mọi field từ request |
-| `flush()` | Đồng bộ thay đổi vào DB transaction | Lỗi constraints/locks có thể xuất hiện muộn |
-| `commit()` | Hoàn tất transaction nếu thành công | Không đảm bảo thành công chỉ vì `merge` trả object |
+| `persist(newEntity)` | Manage new entity for INSERT | Client supplies internal values, wrong ownership/tenant |
+| `find(Entity,id)` | Find managed entity by ID | IDOR/BOLA if authorization missing |
+| `merge(detached)` | Copy persistent state into managed copy | Mass assignment, wiping/overwriting fields/associations |
+| Managed setter/domain method | Mutate already-managed object | Still dangerous if setters accept every request field |
+| `flush()` | Sync changes to DB transaction | Constraint/lock errors may surface late |
+| `commit()` | Finalize transaction if successful | Does not guarantee success merely because `merge` returned |
 
-### 4.1. “Không dùng merge” chưa đủ để an toàn
+### 4.1. “Not using merge” is not enough to be safe
 
-Code này cũng nguy hiểm:
+This code is also dangerous:
 
 ```java
 UserAccount account = em.find(UserAccount.class, id);
 beanUtils.copyProperties(requestBody, account);
 ```
 
-Nếu `requestBody` chứa field `role` hoặc `tenantId` và BeanUtils copy tất cả properties, managed entity bị thay đổi, JPA dirty checking sẽ flush. **Vấn đề gốc là mapping input không có allowlist**, không chỉ tên method `merge`.
+If `requestBody` contains `role` or `tenantId` and BeanUtils copies all properties, the managed entity is mutated and JPA dirty checking will flush it. **The root issue is mapping inputs without an allowlist**, not merely the method name `merge`.
 
-### 4.2. Một transaction commit thành công không chứng minh authorization đúng
+### 4.2. A committed transaction does not prove authorization was right
 
-Nếu request thay `role` trái phép nhưng vẫn hợp lệ theo enum/DB constraints, transaction có thể commit thành công. Bảo mật nằm ở **service authorization + mapping rules**, không ở commit outcome.
+If a request modifies `role` without authorization yet remains valid under enum/DB constraints, the transaction can commit cleanly. Security lives in **service authorization + mapping rules**, not commit outcome.
 
-## 5. Mass assignment/overposting diễn ra thế nào?
+## 5. How does mass assignment/overposting happen?
 
-Giả sử entity:
+Suppose the entity is:
 
 ```java
 @Entity
@@ -297,32 +297,32 @@ enum AccountRole {
 }
 ```
 
-Các method nghiệp vụ sẽ được bổ sung trong ví dụ an toàn phía sau. Field `tenantId` có `updatable=false` là bảo vệ một chiều đối với SQL UPDATE từ JPA, **không thay authorization**. `role`, `enabled` và `creditLimit` vẫn là persistent state có thể bị merge.
+Business methods will be added in the safe examples later. Having `updatable=false` on `tenantId` is only a one-way guard on JPA SQL UPDATEs, **not a substitute for authorization**. `role`, `enabled`, and `creditLimit` remain persistent state susceptible to merging.
 
-### 5.1. Endpoint nhận thẳng entity
+### 5.1. Endpoint accepting the entity directly
 
 ```java
 @PatchMapping("/api/accounts/{id}")
 public UserAccount patch(
         @PathVariable Long id,
         @RequestBody UserAccount input) {
-    // Bad: truyền dữ liệu không đáng tin vào entity.
+    // Bad: passing untrusted data into entity.
     return repository.save(input);
 }
 ```
 
-Rủi ro:
+Risks:
 
-- Client gửi role ADMIN.
-- Client gửi enabled true để mở lại tài khoản.
-- Client gửi creditLimit cực lớn.
-- Client chọn ID của account khác.
-- Client bỏ những fields cũ, khiến chúng thành null/default.
-- Client gửi nested associations để sửa related objects.
+- Client sends role ADMIN.
+- Client sends enabled true to re-enable an account.
+- Client sends a huge creditLimit.
+- Client picks another account's ID.
+- Client omits existing fields, turning them into null/defaults.
+- Client sends nested associations to modify related objects.
 
-### 5.2. Frontend không gửi field nội bộ vẫn có thể gặp lỗi
+### 5.2. Even when the frontend omits internal fields, bugs still occur
 
-Giả sử client chỉ gửi:
+Suppose the client sends only:
 
 ```json
 {
@@ -330,7 +330,7 @@ Giả sử client chỉ gửi:
 }
 ```
 
-Nếu deserialize thành new `UserAccount` object:
+If deserialized into a new `UserAccount` object:
 
 ```text
 displayName = "Mai Anh"
@@ -340,57 +340,57 @@ enabled = false
 creditLimit = null
 ```
 
-Đây không phải “partial entity” theo nghĩa JPA hiểu. Nếu merge trên existing row, trạng thái đã mặc định/NULL có thể được copy và gây lỗi NOT NULL hoặc mất dữ liệu.
+This is not a “partial entity” in the sense JPA understands. Merging onto an existing row can copy defaulted/NULL state and cause NOT NULL errors or data loss.
 
-### 5.3. JSON property có thể bind dù UI không hiện
+### 5.3. JSON properties can bind even when hidden in the UI
 
-Jackson, Spring MVC, reflection-based mappers, Lombok setters và public constructors có thể cho bind thêm properties. Annotation như `@JsonIgnore` có thể giúp hạn chế serialization/deserialization một điểm, nhưng không nên là lớp authorization duy nhất; một đường gọi khác (message consumer, batch, test, mapper) vẫn có thể sửa entity.
+Jackson, Spring MVC, reflection-based mappers, Lombok setters, and public constructors can allow extra properties to bind. Annotations like `@JsonIgnore` can help limit serialization/deserialization at one boundary, yet should not be the sole authorization layer; other call paths (message consumers, batch jobs, tests, mappers) can still mutate the entity.
 
-### 5.4. Overposting và IDOR kết hợp
+### 5.4. Overposting combined with IDOR
 
-Client không chỉ sửa thuộc tính bị cấm mà còn có thể đưa `id=456` để sửa account thuộc người khác. Vì vậy cần kiểm tra **resource ownership/tenant scoping** trước khi cập nhật fields.
+Not only can clients modify forbidden attributes, they can also pass `id=456` to modify someone else's account. Hence **resource ownership/tenant scoping** must be checked before updating fields.
 
-## 6. Vì sao bỏ field khỏi JSON không có nghĩa “giữ nguyên”?
+## 6. Why omitting a field from JSON does not mean “keep unchanged”?
 
-JSON có ba trạng thái hữu ích cần phân biệt:
+JSON has three useful states to distinguish:
 
-1. Property **không có mặt** trong request.
-2. Property có mặt với `null`.
-3. Property có mặt với một giá trị cụ thể (kể cả `""`, `false` hoặc `0`).
+1. Property **absent** from the request.
+2. Property present with `null`.
+3. Property present with a concrete value (including `""`, `false`, or `0`).
 
-Ví dụ:
+Example:
 
 ```json
 {"displayName": "Mai Anh"}
 ```
 
-khác:
+differs from:
 
 ```json
 {"displayName": "Mai Anh", "phoneNumber": null}
 ```
 
-Ở tầng JSON Patch/partial update, tình huống thứ hai có thể có nghĩa **xóa số điện thoại** trong khi thứ nhất có nghĩa **không đổi số điện thoại**.
+At the JSON Patch/partial-update layer, the second case may mean **clear the phone number**, while the first means **leave the phone number unchanged**.
 
-### 6.1. Entity merge không hiểu field presence
+### 6.1. Entity merge does not understand field presence
 
-Nếu cả hai payload đều được deserialize thành một entity object với `phoneNumber == null`, `merge` không có metadata nói NULL đến từ “không gửi” hay “gửi null”. Kết quả có thể là xóa phoneNumber ngoài ý muốn.
+If both payloads deserialize into an entity object with `phoneNumber == null`, `merge` has no metadata saying whether NULL came from “omitted” or “explicitly sent null”. The result can be unintentionally deleting `phoneNumber`.
 
-### 6.2. Primitive defaults đặc biệt nguy hiểm
+### 6.2. Primitive defaults are especially dangerous
 
-`boolean enabled` nếu không có JSON property thì object new có giá trị false mặc định. Merge có thể chuyển một tài khoản đang enabled sang disabled, dù client chỉ muốn đổi display name.
+When `boolean enabled` is omitted from JSON, a new object defaults to `false`. Merging can flip an enabled account to disabled, even if the client only wanted to change the display name.
 
-### 6.3. DTO và API contract phải quyết định PUT/PATCH semantics
+### 6.3. DTOs and API contracts must dictate PUT/PATCH semantics
 
-- Với **PUT replacement** đúng nghĩa, request đại diện toàn bộ resource representation và omitted fields có thể mang nghĩa replacement theo contract; không đồng nghĩa cho phép client thay server-managed fields.
-- Với **PATCH partial update**, omitted fields thường phải giữ nguyên; explicit null hoặc operation remove có ý nghĩa tùy patch format/contract.
-- Với command endpoint chuyên biệt, có thể dùng `ChangeDisplayNameRequest` chỉ nhận một field, tránh ambiguity.
+- For true **PUT replacement**, the request represents the entire resource representation and omitted fields may imply replacement per contract; this never grants permission to change server-managed fields.
+- For **PATCH partial updates**, omitted fields should normally stay untouched; explicit null or remove operations carry meaning per the patch format/contract.
+- For dedicated command endpoints, `ChangeDisplayNameRequest` can accept just one field, eliminating ambiguity.
 
-Không chọn semantics từ việc JPA có `merge`; **API contract quyết định**, JPA chỉ ghi dữ liệu được service cho phép.
+Never derive semantics from JPA having `merge`; **the API contract decides**, and JPA persists only the changes permitted by the service.
 
-## 7. Mẫu an toàn: DTO allowlist và cập nhật managed entity
+## 7. Safe pattern: DTO allowlist and updating a managed entity
 
-Thay vì nhận entity đầy đủ, dùng một DTO chỉ chứa những fields client được sửa trong use case.
+Instead of accepting the full entity, use a DTO containing only the fields the client may edit in that use case.
 
 ### 7.1. Request DTO
 
@@ -410,9 +410,9 @@ public record UpdateProfileRequest(
 ) {}
 ```
 
-Không có `role`, `tenantId`, `enabled`, `creditLimit`, `createdAt` hoặc `version` ở DTO này.
+There is no `role`, `tenantId`, `enabled`, `creditLimit`, `createdAt`, or `version` in this DTO.
 
-### 7.2. Entity có domain method
+### 7.2. Entity with domain method
 
 ```java
 @Entity
@@ -453,9 +453,9 @@ public class UserAccount {
 }
 ```
 
-**Ý nghĩa:** service chọn một method thể hiện đúng business operation; entity không cần phơi setter cho tất cả fields.
+**Meaning:** the service invokes a method expressing the exact business operation; the entity does not need to expose setters for every field.
 
-### 7.3. Service tải theo tenant và ID
+### 7.3. Service loads by tenant and ID
 
 ```java
 @Service
@@ -498,14 +498,14 @@ public class ProfileService {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `CurrentUser` là abstraction của authenticated context phía server; phải triển khai an toàn.
-- `findByIdAndTenantId` giới hạn row trong tenant.
-- Ownership check xác nhận actor chỉ sửa profile của chính mình.
-- `ResourceNotFoundException`/`AccessDeniedException` là lỗi ứng dụng cần map thành HTTP semantics an toàn.
-- `ProfileResponse` là response DTO không lộ role/credit limit nếu không được phép.
-- Service method chạy trong transaction; **không gọi `merge`**, vì entity đã managed.
+- `CurrentUser` is an abstraction over the server-side authenticated context; it must be implemented securely.
+- `findByIdAndTenantId` restricts rows to the tenant.
+- The ownership check confirms the actor is editing only their own profile.
+- `ResourceNotFoundException`/`AccessDeniedException` are application exceptions to map to safe HTTP semantics.
+- `ProfileResponse` is a response DTO that omits `role`/credit limit when unauthorized.
+- The service method runs in a transaction; **`merge` is never called**, because the entity is already managed.
 
 ### 7.4. Repository
 
@@ -518,7 +518,7 @@ public interface UserAccountRepository
 }
 ```
 
-Chỉ load theo ID **không đủ** nếu ID có thể thuộc tenant khác. Điều kiện tenant từ authenticated context phải nằm trong lookup và những repository methods khác của command.
+Loading by ID alone is **insufficient** if that ID could belong to another tenant. The tenant condition from the authenticated context must appear in the lookup and other repository methods of the command.
 
 ### 7.5. Controller
 
@@ -532,15 +532,15 @@ public ProfileResponse patchProfile(
 }
 ```
 
-DTO trong ví dụ được thiết kế là một **update-profile command có hai fields**. Nếu muốn PATCH cho phép chỉ gửi một field, DTO cần phân biệt “absent” và “explicit null” như phần sau; `@NotBlank` trên displayName ở đây có nghĩa field này được yêu cầu cho command hiện tại.
+The DTO in the example is designed as a **two-field update-profile command**. If PATCH should allow sending just one field, the DTO needs to distinguish “absent” and “explicit null” as discussed later; `@NotBlank` on `displayName` here means this field is required for the current command.
 
-### 7.6. Phương pháp an toàn không phụ thuộc việc không có setter
+### 7.6. Safety does not depend on omitting setters
 
-Không có public setter cho `role` giảm nguy cơ vô tình gọi sai, nhưng JPA field access vẫn có thể quản lý field và reflection frameworks có thể bypass access modifiers. **Boundary authorization + allowlist mới là bảo vệ chính.**
+Omitting a public setter for `role` lowers accidental misuse, yet JPA field access still manages the field and reflection frameworks can bypass access modifiers. **Boundary authorization + allowlists are the primary defense.**
 
-## 8. Vì sao phải load managed entity trước khi cập nhật?
+## 8. Why load the managed entity before updating?
 
-Luồng cập nhật có chủ đích:
+Intentional update flow:
 
 ```text
 Authenticated request
@@ -567,26 +567,26 @@ JPA dirty checking / optimistic version
 Flush + commit; return safe DTO
 ```
 
-### 8.1. Lợi ích của load-before-update
+### 8.1. Benefits of load-before-update
 
-- Có **current persisted state** để kiểm tra business transition.
-- Không biến omitted JSON fields thành null/default ngoài ý muốn.
-- Có thể kiểm tra tenant/owner/role trước write.
-- Giữ các server-owned fields không bị copy từ request.
-- Có `@Version` trên entity để phát hiện một số race trong transaction.
-- Có thể áp domain methods thay vì bean copying hàng loạt.
+- Gives you **current persisted state** to check business transitions.
+- Avoids turning omitted JSON fields into unintended nulls/defaults.
+- Lets you verify tenant/owner/role before writing.
+- Keeps server-owned fields from being copied from the request.
+- Uses `@Version` on the entity to detect races during the transaction.
+- Lets you apply domain methods instead of blanket bean copying.
 
-### 8.2. Không có nghĩa phải thực hiện hai SQL queries trong mọi trường hợp
+### 8.2. Does not mean two SQL queries are always mandatory
 
-Với một số use cases cực đơn giản, an toàn và high-throughput, một **atomic UPDATE ... WHERE tenant_id = ? AND id = ? AND version = ?** có thể phù hợp hơn load-then-dirty-check; nhưng đó là một **explicit allowlisted update query**, không phải mass assignment/merge từ untrusted entity. Phần sau sẽ trình bày điều kiện cần.
+For some very simple, safe, high-throughput use cases, an **atomic `UPDATE ... WHERE tenant_id = ? AND id = ? AND version = ?`** can fit better than load-then-dirty-check; however, that is an **explicit allowlisted update query**, not mass assignment/merge from an untrusted entity. Required precautions are covered later.
 
-### 8.3. Trả response sau commit
+### 8.3. Returning responses after commit
 
-Một method `@Transactional` có thể return object trước khi transaction interceptor hoàn tất commit; lỗi DB có thể xảy ra ở flush/commit. Framework phải đảm bảo response success chỉ được phát ra sau transaction completion phù hợp. Không gửi email hay side effects bên ngoài chỉ vì setter/`save` đã chạy.
+A `@Transactional` method may construct its return object before the transaction interceptor finishes committing; DB errors can happen at flush/commit. The framework must ensure a success response is emitted only after proper transaction completion. Never send emails or external side effects just because a setter/`save` ran.
 
-## 9. Chọn DTO theo từng lệnh thay vì một DTO cho mọi thao tác
+## 9. Choose command-specific DTOs instead of one DTO for everything
 
-Một user account có nhiều workflows:
+A user account has many workflows:
 
 ```text
 Update profile
@@ -599,7 +599,7 @@ Adjust credit limit
 Transfer ownership
 ```
 
-Nếu tạo một DTO:
+If you create one DTO:
 
 ```java
 record UpdateAccountRequest(
@@ -613,7 +613,7 @@ record UpdateAccountRequest(
 ) {}
 ```
 
-rồi cố kiểm tra quyền cho từng field tùy user, thiết kế trở nên khó audit và dễ bỏ sót.
+and try to check permissions per field depending on the user, the design becomes hard to audit and easy to miss.
 
 ### 9.1. Command-specific DTOs
 
@@ -637,9 +637,9 @@ public record AdjustCreditLimitRequest(
 ) {}
 ```
 
-Mỗi DTO có **mục đích và quyền gọi khác nhau**. Role assignment không được tự thực hiện qua update profile.
+Each DTO has a **different purpose and caller permission**. Role assignment cannot be slipped through profile updates.
 
-### 9.2. Endpoint chuyên biệt
+### 9.2. Dedicated endpoints
 
 ```text
 PATCH /me/profile
@@ -649,35 +649,35 @@ POST  /admin/accounts/{id}/role-assignments
 POST  /risk/accounts/{id}/credit-limit-adjustments
 ```
 
-Thiết kế API là ví dụ; route names và HTTP methods cần theo contract của ứng dụng. Quan trọng nhất là hành động nhạy cảm có **authorization, validation, auditing và transaction semantics riêng**.
+The API design is illustrative; route names and HTTP methods should follow your application contract. Most importantly, sensitive actions get **dedicated authorization, validation, auditing, and transaction semantics**.
 
-### 9.3. Ranh giới quyền tại service
+### 9.3. Permission boundaries at the service
 
-`@PreAuthorize` ở controller có thể là một lớp bảo vệ, nhưng command service vẫn phải kiểm tra row-level authorization và tenant/owner nếu nó có thể được gọi từ batch, message consumer hoặc endpoint khác. Không dựa duy nhất vào việc frontend chỉ gọi đúng URL.
+`@PreAuthorize` on the controller can be one layer, yet the command service must still enforce row-level authorization and tenant/owner checks if callable from batch jobs, message consumers, or other endpoints. Never rely solely on the frontend calling only the right URL.
 
-### 9.4. Tránh “một mapper cho tất cả”
+### 9.4. Avoid “one mapper for everything”
 
-Một `AccountMapper.updateEntityFromDto` quá tổng quát dễ bị dùng lại ở luồng ít quyền. Mapping nên gắn với use case hoặc phải kiểm soát rõ field list/ignore rules.
+An overly generic `AccountMapper.updateEntityFromDto` is easily reused in a lower-privilege flow. Mappings should be tied to a use case or strictly control field lists/ignore rules.
 
-### 9.5. Không cho input định nghĩa owner/creator
+### 9.5. Do not let input define owner/creator
 
-Khi tạo bản ghi mới, `createdBy`/`tenantId` phải được server đặt từ authenticated context hoặc workflow được ủy quyền, không lấy trực tiếp từ `CreateRequest` trừ khi đã xác thực authority. Việc dùng DTO không tự an toàn nếu DTO vẫn phơi những trường này.
+When creating new records, `createdBy`/`tenantId` must be set by the server from the authenticated context or delegated authority, never taken directly from `CreateRequest` unless authority is verified. Using a DTO is not automatically safe if the DTO exposes those fields.
 
-## 10. PUT, PATCH và cập nhật một phần: kiểm soát field presence
+## 10. PUT, PATCH, and partial updates: controlling field presence
 
-Các API cập nhật thường gặp ba semantics:
+Update APIs commonly encounter three semantics:
 
-| Hình thức | Ý định | Lưu ý |
+| Style | Intent | Notes |
 |---|---|---|
-| PUT replacement | Cung cấp representation thay thế theo contract | Không cho thay server-owned fields |
-| PATCH Merge Patch | Chỉ gửi trường đổi, `null` có thể nghĩa remove | Phải phân biệt absent và explicit null |
-| PATCH JSON Patch | Danh sách operations theo path | Allowlist paths, kiểm tra preconditions |
+| PUT replacement | Supply replacement representation per contract | Disallow changing server-owned fields |
+| PATCH Merge Patch | Send only changed fields, `null` may mean remove | Must distinguish absent vs. explicit null |
+| PATCH JSON Patch | List of path operations | Allowlist paths, verify preconditions |
 
-### 10.1. PUT không đồng nghĩa JPA `merge`
+### 10.1. PUT is not synonymous with JPA `merge`
 
-Tên phương thức HTTP PUT và JPA `merge` **không có quan hệ một-một**. Một PUT có thể dùng managed entity load + explicit fields. Ngược lại `merge` có thể được gọi ngoài HTTP workflows.
+HTTP PUT and JPA `merge` have **no one-to-one relationship**. A PUT can load a managed entity and update explicit fields. Conversely, `merge` may be called outside HTTP workflows.
 
-### 10.2. Ví dụ PATCH đơn giản
+### 10.2. Simple PATCH example
 
 ```json
 {
@@ -685,16 +685,16 @@ Tên phương thức HTTP PUT và JPA `merge` **không có quan hệ một-một
 }
 ```
 
-Nếu API contract cho phép partial, sau PATCH:
+If the API contract allows partial updates, after PATCH:
 
 ```text
 displayName = "Mai Anh"
-phoneNumber = giá trị cũ
-role = giá trị cũ
-tenantId = giá trị cũ
+phoneNumber = old value
+role = old value
+tenantId = old value
 ```
 
-### 10.3. Khi client gửi explicit null
+### 10.3. When the client sends explicit null
 
 ```json
 {
@@ -702,19 +702,19 @@ tenantId = giá trị cũ
 }
 ```
 
-Nếu contract định nghĩa `null` là clear field, service có thể xóa phoneNumber **chỉ khi caller được phép**. Nếu phoneNumber bắt buộc thì reject. Không coi NULL là “không đổi” chỉ do library bỏ qua nulls trừ khi API contract nói vậy.
+If the contract defines `null` as clearing the field, the service can clear `phoneNumber` **only if the caller is permitted**. If `phoneNumber` is mandatory, reject it. Never treat NULL as “unchanged” solely because a library skips nulls unless the API contract specifies that.
 
-### 10.4. Đừng dùng wrapper DTO nullable mà không có presence tracking
+### 10.4. Do not use nullable DTO wrappers without presence tracking
 
-`String phoneNumber` được deserialize thành null cho cả “absent” lẫn “explicit null” ở nhiều binder setups. Nếu cần phân biệt, dùng:
+`String phoneNumber` deserializes to `null` for both “absent” and “explicit null” in many binder setups. When distinguishing them is needed, use:
 
-- JSON Merge Patch framework có presence semantics rõ.
+- A JSON Merge Patch framework with explicit presence semantics.
 - JSON Patch operations.
-- Một wrapper `PatchField<T>` với trạng thái absent/present/null.
-- `JsonNode`/field-presence adapter có allowlist và type validation.
-- Command-specific endpoints (ví dụ `DELETE /me/phone`) nếu đơn giản hơn.
+- A `PatchField<T>` wrapper with absent/present/null states.
+- A `JsonNode`/field-presence adapter with allowlist and type validation.
+- Dedicated command endpoints (e.g., `DELETE /me/phone`) if simpler.
 
-### 10.5. Một wrapper conceptual
+### 10.5. A conceptual wrapper
 
 ```java
 public sealed interface FieldChange<T> {
@@ -724,9 +724,9 @@ public sealed interface FieldChange<T> {
 }
 ```
 
-Phần chuyển JSON → wrapper cần serializer/custom deserializer phù hợp; đây chỉ là **mô hình ý nghĩa**, không phải Jackson tự bind đúng nếu dùng nguyên code.
+Converting JSON → wrapper requires a matching serializer/custom deserializer; this is only a **conceptual model**, not code Jackson binds out of the box.
 
-### 10.6. Apply từng field có chủ đích
+### 10.6. Apply each field intentionally
 
 ```java
 void applyPhoneChange(
@@ -746,19 +746,19 @@ void applyPhoneChange(
 }
 ```
 
-Pattern matching dùng wildcard `<?>` để tránh kiểm tra kiểu generic không thể reify ở runtime. Đây là một adapter minh họa; cần bổ sung validation/serializer và Java version phù hợp trong ứng dụng thật.
+Pattern matching uses wildcard `<?>` to avoid un-reifiable generic type checks at runtime. This is an illustrative adapter; add validation/serializers and match your Java version in real applications.
 
-### 10.7. JSON Merge Patch không tự an toàn
+### 10.7. JSON Merge Patch is not safe by itself
 
-Ngay cả khi có presence tracking đúng, JSON Merge Patch có thể chứa:
+Even with proper presence tracking, a JSON Merge Patch can contain:
 
 ```json
 {"role": "ADMIN", "tenantId": "TENANT_B"}
 ```
 
-Service vẫn phải **từ chối hoặc bỏ qua theo policy đã công bố** các properties không thuộc allowlist. Với update security-sensitive fields, thường nên **reject unknown/forbidden fields** thay vì silently ignore vì giúp phát hiện misuse rõ hơn.
+The service must still **reject or ignore per published policy** any properties outside the allowlist. For updates to security-sensitive entities, it is usually better to **reject unknown/forbidden fields** rather than silently ignore them, making misuse obvious.
 
-### 10.8. JSON Patch paths cũng phải allowlist
+### 10.8. JSON Patch paths must also be allowlisted
 
 ```json
 [
@@ -766,7 +766,7 @@ Service vẫn phải **từ chối hoặc bỏ qua theo policy đã công bố**
 ]
 ```
 
-Chỉ các paths như `/displayName`, `/phoneNumber` được chấp nhận. Reject:
+Only paths like `/displayName`, `/phoneNumber` are accepted. Reject:
 
 ```json
 [
@@ -774,25 +774,25 @@ Chỉ các paths như `/displayName`, `/phoneNumber` được chấp nhận. Rej
 ]
 ```
 
-Không áp JSON Patch trực tiếp lên entity qua reflection mà không kiểm tra allowed paths, value types và business transitions.
+Never apply JSON Patch directly onto an entity via reflection without checking allowed paths, value types, and business transitions.
 
-## 11. Mass assignment qua BeanUtils, MapStruct và reflection mappers
+## 11. Mass assignment via BeanUtils, MapStruct, and reflection mappers
 
-Ngay cả khi không gọi `merge`, một object mapper tổng quát vẫn có thể cập nhật ngoài ý muốn.
+Even without calling `merge`, a general-purpose object mapper can still cause unintended updates.
 
 ### 11.1. Spring BeanUtils
 
-Không nên:
+Avoid:
 
 ```java
 BeanUtils.copyProperties(input, managedEntity);
 ```
 
-nếu source input có cả protected fields. Một developer thêm field `isAdmin` vào DTO trong tương lai có thể vô tình mở quyền cập nhật.
+if the source input contains protected fields. A developer adding `isAdmin` to the DTO later could accidentally open update permission.
 
-### 11.2. MapStruct: cấu hình explicit allowlist
+### 11.2. MapStruct: configure explicit allowlists
 
-Với MapStruct:
+With MapStruct:
 
 ```java
 @Mapper(componentModel = "spring")
@@ -807,13 +807,13 @@ public interface ProfileMapper {
 }
 ```
 
-`ignoreByDefault = true` làm rõ: chỉ các fields được liệt kê mới được map. Không có `@Mapping(target="role",...)` hay tenant field.
+`ignoreByDefault = true` makes it explicit: only listed fields are mapped. There is no `@Mapping(target="role",...)` or tenant field.
 
-### 11.3. MapStruct không thực hiện authorization
+### 11.3. MapStruct does not enforce authorization
 
-Mapper biết mapping fields, **không biết actor có quyền sửa entity nào**. Service phải load/authorize trước khi gọi mapper.
+The mapper knows how to map fields, **not which entity an actor may edit**. The service must load/authorize before calling the mapper.
 
-### 11.4. `NullValuePropertyMappingStrategy.IGNORE` có thể hữu ích nhưng có giới hạn
+### 11.4. `NullValuePropertyMappingStrategy.IGNORE` can help, with limits
 
 ```java
 @BeanMapping(
@@ -822,40 +822,40 @@ Mapper biết mapping fields, **không biết actor có quyền sửa entity nà
 )
 ```
 
-Trong update mapping, IGNORE có thể tránh copy null source fields, nhưng không phân biệt đầy đủ “absent” với “explicit clear” nếu DTO không có presence tracking. Nó cũng không ngăn client overposting nếu protected fields được mapped.
+In update mappings, `IGNORE` avoids copying null source fields, yet does not fully distinguish “absent” from “explicit clear” unless the DTO tracks presence. Nor does it stop client overposting if protected fields are mapped.
 
-### 11.5. Mappers cần review khi entity/DTO phát triển
+### 11.5. Mappers need review as entities/DTOs evolve
 
-Nếu entity thêm `securityLevel` hoặc `apiTokenHash`, một mapper “map all matching properties” có thể tự động copy field mới. Allowlist với explicit mappings ít bị rủi ro hơn nhưng vẫn cần review/test cho mỗi use case.
+If the entity adds `securityLevel` or `apiTokenHash`, a “map all matching properties” mapper can automatically copy the new field. Allowlists with explicit mappings are lower risk, yet still require review/tests for each use case.
 
-### 11.6. Định nghĩa policy unknown fields
+### 11.6. Define an unknown-fields policy
 
-Jackson mặc định có thể bỏ qua unknown JSON properties tùy configuration. Nếu muốn phát hiện tấn công/contract misuse, cân nhắc reject unknown fields ở request DTO boundary. Không dùng một setting toàn ứng dụng thiếu suy xét vì backward compatibility của public API có thể yêu cầu chính sách khác; quyết định theo endpoint.
+Jackson may ignore unknown JSON properties by default depending on configuration. To catch attacks/contract misuse, consider rejecting unknown fields at the request DTO boundary. Avoid applying a blanket app-wide setting without thought, since public API backward compatibility may require a different policy; decide per endpoint.
 
-## 12. Spring Data JPA `save()` không phải “safe update”
+## 12. Spring Data JPA `save()` is not a “safe update”
 
-Một pattern:
+A pattern:
 
 ```java
 repository.save(inputEntity);
 ```
 
-không xác nhận authorization. Spring Data JPA repository implementation thường quyết định entity mới/cũ qua metadata như version/ID hoặc `Persistable.isNew`, rồi gọi `EntityManager.persist` cho new hoặc `merge` cho existing. Chi tiết phụ thuộc Spring Data version/`JpaEntityInformation`.
+does not verify authorization. Spring Data JPA repository implementations typically determine whether an entity is new or existing via metadata such as version/ID or `Persistable.isNew`, then call `EntityManager.persist` for new or `merge` for existing. Details depend on the Spring Data version/`JpaEntityInformation`.
 
-### 12.1. Vì sao `save` với incoming entity nguy hiểm?
+### 12.1. Why is `save` with an incoming entity dangerous?
 
-Nếu inputEntity mới được tạo từ request, nó chứa:
+If `inputEntity` was freshly constructed from a request, it carries:
 
-- Client-controlled ID hoặc các server fields.
-- Null/default values với field không gửi.
-- Nested associations không được kiểm tra.
-- Có thể không có version đúng.
+- Client-controlled IDs or server fields.
+- Null/default values for omitted fields.
+- Unchecked nested associations.
+- Potentially the wrong version.
 
-`save` không có cơ chế nhận biết field allowlist.
+`save` has no concept of a field allowlist.
 
-### 12.2. Tải managed entity rồi gọi `save` nữa có bắt buộc không?
+### 12.2. Is calling `save` again after loading a managed entity required?
 
-Trong cùng transaction:
+Within the same transaction:
 
 ```java
 @Transactional
@@ -869,29 +869,29 @@ public void rename(Long id, String tenantId, String newName) {
 }
 ```
 
-Nếu gọi `save(account)` trên managed entity, có thể thừa, phụ thuộc Spring Data internals; không dùng `save` như cách “ra lệnh commit ngay”. `flush` và transaction completion vẫn theo persistence context/transaction.
+Calling `save(account)` on a managed entity may be redundant depending on Spring Data internals; never treat `save` as a “commit immediately” command. `flush` and transaction completion still follow persistence context/transaction rules.
 
 ### 12.3. Spring Data `saveAndFlush`
 
-`saveAndFlush` có thể đẩy SQL sớm để lộ constraint violations trong transaction, nhưng **flush không bằng commit**. Không gửi email/payment side effects sau flush và giả định data chắc chắn committed.
+`saveAndFlush` pushes SQL early to surface constraint violations inside the transaction, yet **flush is not commit**. Never trigger email/payment side effects after flush assuming data is guaranteed committed.
 
-### 12.4. `saveAll` cũng không phải bulk security boundary
+### 12.4. `saveAll` is also not a bulk security boundary
 
-`saveAll(untrustedEntities)` có thể áp cùng các rủi ro lên nhiều rows. Với import, map DTOs → các commands được validate/authorized, không cho client tùy ý ghi `tenantId`/`role` hàng loạt.
+`saveAll(untrustedEntities)` applies the same risks across multiple rows. For imports, map DTOs → validated/authorized commands; never let clients overwrite `tenantId`/`role` in bulk.
 
-### 12.5. Entity ID và Spring Data isNew
+### 12.5. Entity IDs and Spring Data `isNew`
 
-Các entity có assigned ID, composite key hoặc custom `Persistable` logic có thể được Spring Data đánh giá new/existing khác dự đoán. Không thiết kế security dựa vào việc “nếu ID null thì save luôn insert, nếu không null thì chỉ update”; authorization, existence và allowed-state rules phải rõ dù method nào được gọi.
+Entities with assigned IDs, composite keys, or custom `Persistable` logic may be judged new/existing by Spring Data differently than expected. Never design security around “if ID is null `save` always inserts, if non-null it only updates”; authorization, existence, and allowed-state rules must be explicit regardless of which method is called.
 
-## 13. IDOR/BOLA: client chọn ID của tài nguyên khác
+## 13. IDOR/BOLA: client picks another resource's ID
 
-Giả sử endpoint:
+Suppose the endpoint is:
 
 ```http
 PATCH /api/accounts/123/profile
 ```
 
-Nếu service:
+If the service runs:
 
 ```java
 UserAccount account = repository.findById(id)
@@ -899,22 +899,22 @@ UserAccount account = repository.findById(id)
 account.renameDisplayName(request.displayName());
 ```
 
-thì user đã đăng nhập có thể thử ID của người khác.
+then any logged-in user can try someone else's ID.
 
-### 13.1. Phạm vi tenant
+### 13.1. Tenant scope
 
 ```java
 repository.findByIdAndTenantId(
     requestedId, authenticatedTenantId);
 ```
 
-chặn truy cập account thuộc tenant khác **nếu query/repository implementation thực sự áp cả hai predicates**.
+blocks access to another tenant's account **if the query/repository implementation actually enforces both predicates**.
 
-### 13.2. Tenant không đồng nghĩa ownership
+### 13.2. Tenant does not mean ownership
 
-Hai users cùng tenant vẫn không nhất thiết có quyền sửa profile của nhau. Sau tenant-scoped lookup cần kiểm tra ownership/role/action permission.
+Two users in the same tenant still do not necessarily have permission to edit each other's profiles. After tenant-scoped lookup, check ownership/role/action permissions.
 
-### 13.3. Resource-level authorization ở service
+### 13.3. Resource-level authorization in the service
 
 ```java
 if (!policy.canEditProfile(actor, account)) {
@@ -923,23 +923,23 @@ if (!policy.canEditProfile(actor, account)) {
 }
 ```
 
-`policy` có thể xét actor, resource, relationship và action. Với nhiều actions, tách `canChangeRole`, `canSuspend`, `canTransferOwner` thay vì một quyền chung “canEdit”.
+`policy` can inspect actor, resource, relationships, and action. For multiple actions, separate `canChangeRole`, `canSuspend`, `canTransferOwner` instead of one generic “canEdit”.
 
-### 13.4. 403 hay 404
+### 13.4. 403 vs. 404
 
-Một API có thể trả 404 khi tài nguyên không thuộc tenant để tránh tiết lộ sự tồn tại, và 403 cho những hành động bị cấm trên resource user có quyền biết. Chính sách cần nhất quán và không làm lộ thông tin qua error messages/timing.
+An API may return 404 when a resource is outside the tenant to avoid disclosing existence, and 403 for forbidden actions on a resource the user is allowed to know exists. Keep the policy consistent and avoid leaking information via error messages/timing.
 
-### 13.5. Không tự đổi resource identity từ request body
+### 13.5. Do not take a conflicting resource identity from the request body
 
-Đường dẫn `/accounts/123` và body có `"id":456` là xung đột. An toàn nhất là request DTO **không có ID**. ID lấy từ path/route và authorization từ authenticated scope. Nếu contract có ID ở body, phải validate consistency chứ không âm thầm dùng một trong hai tùy logic.
+Route `/accounts/123` paired with body `"id":456` conflicts. Safest is keeping `id` **out of the request DTO**. Take ID from path/route and authorization from the authenticated scope. If the contract includes an ID in the body, validate consistency rather than silently preferring one over the other.
 
-### 13.6. Query scoping không thay quyền sửa field
+### 13.6. Query scoping does not replace field-edit permissions
 
-`findByIdAndTenantId` ngăn cross-tenant update nhưng chưa ngăn đổi `role` của tài khoản cùng tenant. Cần cả **row-level** và **field/action-level authorization**.
+`findByIdAndTenantId` prevents cross-tenant updates, yet does not stop modifying `role` on an account in the same tenant. Both **row-level** and **field/action-level authorization** are needed.
 
-## 14. Tenant ID là server-owned state
+## 14. Tenant ID is server-owned state
 
-Trong shared-table multitenancy:
+In shared-table multi-tenancy:
 
 ```java
 @Column(
@@ -950,52 +950,52 @@ Trong shared-table multitenancy:
 private String tenantId;
 ```
 
-Thường nên set tenant từ context đáng tin cậy:
+Always set the tenant from a trusted context:
 
 ```java
 String tenantId = currentUser.tenantId();
 ```
 
-không dùng:
+never:
 
 ```java
 String tenantId = request.tenantId();
 ```
 
-trừ khi workflow admin chọn tenant đã được kiểm tra quyền rõ.
+unless an explicitly authorized admin tenant-selection workflow checks permissions.
 
-### 14.1. `updatable=false` không phải security boundary
+### 14.1. `updatable=false` is not a security boundary
 
-Nó chỉ ảnh hưởng provider-generated UPDATE assignments cho cột ấy. Không ngăn:
+It affects only provider-generated UPDATE assignments for that column. It does not prevent:
 
-- Client chọn resource ID của tenant khác.
-- Native SQL update.
+- Clients selecting another tenant's resource ID.
+- Native SQL updates.
 - JDBC writers.
-- Bulk JPQL DML trong trường hợp mapping khác.
-- Thay association/other fields để truy cập nhầm dữ liệu.
-- Một insert sai tenant khi field được cho phép insert.
+- Bulk JPQL DML under different mappings.
+- Changing associations/other fields to access wrong data.
+- Inserting into the wrong tenant when the field is insertable.
 
-### 14.2. Tenant scoping trên associations
+### 14.2. Tenant scoping on associations
 
-Nếu account có association `department`, client gửi:
+If an account has a `department` association and the client sends:
 
 ```json
 {"departmentId": 99}
 ```
 
-service cần xác minh department đó **thuộc tenant hợp lệ** và actor được chuyển đến nó. FK chỉ bảo vệ department ID tồn tại, không đảm bảo department thuộc cùng tenant nếu schema không enforce composite relationship.
+the service must verify that department **belongs to the valid tenant** and the actor may move into it. An FK only ensures the department ID exists, not that it shares the same tenant unless the schema enforces a composite relationship.
 
-### 14.3. Những tenant mechanisms của provider không phải lý do bỏ test
+### 14.3. Provider tenant mechanisms are no excuse to skip tests
 
-Hibernate tenant filters, multitenancy resolvers, `@TenantId` hoặc row-level security của DB có thể cung cấp layers bảo vệ, nhưng phải hiểu phạm vi áp dụng cho native SQL, bulk DML, maintenance jobs và repository queries. Tạo tests cho cross-tenant reads/writes; đừng mặc định mọi code path đều được filter.
+Hibernate tenant filters, multitenancy resolvers, `@TenantId`, or DB row-level security provide protective layers, yet you must understand how they apply to native SQL, bulk DML, maintenance jobs, and repository queries. Write cross-tenant read/write tests; never assume every code path is filtered.
 
-### 14.4. Audit tenant transfer
+### 14.4. Audit tenant transfers
 
-Nếu nghiệp vụ cho phép chuyển tài nguyên giữa tenants, đó phải là command riêng với validation references, authorization hai phía, audit/reconciliation và data migration. Không cho client sửa `tenantId` như field profile thường.
+If the business allows moving resources between tenants, make it a dedicated command validating references, two-sided authorization, audit/reconciliation, and data migration. Never let clients edit `tenantId` like an ordinary profile field.
 
-## 15. Các trường hệ thống: ID, timestamps, creator, version
+## 15. System fields: ID, timestamps, creator, version
 
-Các fields thường không được phép lấy từ JSON update:
+Fields normally forbidden from JSON update inputs:
 
 ```text
 id
@@ -1010,29 +1010,29 @@ lockReason
 emailVerifiedAt
 ```
 
-### 15.1. `@CreationTimestamp` và `@UpdateTimestamp`
+### 15.1. `@CreationTimestamp` and `@UpdateTimestamp`
 
-Một số Hibernate-specific annotations có thể tự cập nhật timestamps khi persist/update, nhưng không phải mọi field audit đều tự bảo vệ trước input bị merge. Sử dụng provider features cho đúng mục đích, đồng thời **không map client timestamps vào server-owned fields**.
+Hibernate-specific annotations can auto-populate timestamps on persist/update, yet not every audit field is protected against merged input. Use provider features for their intended purpose while **never mapping client timestamps onto server-owned fields**.
 
 ### 15.2. Auditing listeners
 
-Spring Data auditing (`@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`) hoặc custom JPA lifecycle listeners giúp điền metadata, nhưng vẫn cần security context đáng tin cậy và xác nhận field không bị client điều khiển qua mapper.
+Spring Data auditing (`@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`) or custom JPA lifecycle listeners populate metadata, yet still require a trusted security context and ensuring fields cannot be overwritten by a mapper.
 
-### 15.3. Server timestamp khác client timestamp
+### 15.3. Server timestamps differ from client timestamps
 
-Client có thể gửi `preferredEventTime` cho một workflow cho phép user chọn lịch. Điều này khác `createdAt` dùng audit thời điểm server ghi. Không tái sử dụng cùng một field cho cả hai semantic.
+A client might send `preferredEventTime` for a scheduling workflow. That differs from `createdAt` auditing when the server wrote the record. Never reuse the same field for both semantics.
 
-### 15.4. `@Version` dùng để kiểm soát concurrency, không phải field sửa trực tiếp
+### 15.4. `@Version` controls concurrency, not direct client editing
 
-Version có thể xuất hiện trong response hoặc `ETag` để client gửi precondition, nhưng không cho client ghi trực tiếp vào managed entity bằng mapper. Service phải **so sánh expected version** với current version, còn JPA cập nhật `@Version` theo optimistic locking rules.
+Version can be returned in responses or `ETag`s so clients supply a precondition, yet clients must never write directly to it via a mapper. The service should **compare expected version** against current version, letting JPA update `@Version` per optimistic locking rules.
 
-### 15.5. `@Column(updatable=false)` với business immutability
+### 15.5. `@Column(updatable=false)` vs. business immutability
 
-`updatable=false` ngăn JPA đưa cột vào UPDATE SQL tương ứng, nhưng không làm business method an toàn nếu field Java bị sửa gây inconsistent in-memory state và được dùng làm authorization checks trong transaction. Thường không cho field bị sửa trong domain API và dùng DB constraints/permissions khi cần.
+`updatable=false` keeps JPA from including the column in UPDATE SQL, yet does not protect business logic if the Java field is mutated into inconsistent in-memory state used by authorization checks inside the transaction. Disallow modifying it in domain APIs and enforce DB constraints/privileges where needed.
 
-## 16. Validating reference IDs: association không phải field thường
+## 16. Validating reference IDs: associations are not ordinary fields
 
-Một DTO:
+A DTO:
 
 ```java
 public record ChangeDepartmentRequest(
@@ -1040,16 +1040,16 @@ public record ChangeDepartmentRequest(
 ) {}
 ```
 
-không nên được map thành:
+must not be mapped into:
 
 ```java
 account.setDepartment(
     new Department(request.departmentId()));
 ```
 
-và merge hàng loạt, vì đó là một entity reference do client tạo không có security checks.
+and merged blindly, because that creates a client-instantiated entity reference without security checks.
 
-### 16.1. Pattern an toàn
+### 16.1. Safe pattern
 
 ```java
 @Transactional
@@ -1077,29 +1077,29 @@ public void changeDepartment(
 }
 ```
 
-### 16.2. `getReference` không tự xác thực existence/authorization
+### 16.2. `getReference` does not verify existence/authorization
 
-`em.getReference(Department.class, id)` có thể trả proxy mà chưa truy vấn row ngay. Nó **không** kiểm tra department thuộc tenant được phép hay actor có quyền liên kết. Nếu dùng `getReference` cho performance, phải có cách xác minh cùng invariant trước khi gắn association.
+`em.getReference(Department.class, id)` can return a proxy without querying the row immediately. It **does not** verify the department belongs to the permitted tenant or that the actor may link it. If using `getReference` for performance, verify those invariants before attaching the association.
 
-### 16.3. Foreign key chỉ bảo vệ referential integrity
+### 16.3. Foreign keys only protect referential integrity
 
-FK bảo đảm referenced ID hợp lệ (theo schema), không đảm bảo user có quyền dùng referenced row. Với multi-tenant data, composite FK có tenant discriminator giúp bảo vệ thêm integrity nhưng vẫn không thay service authorization.
+An FK ensures the referenced ID is valid per schema, not that the user has permission to use that row. For multi-tenant data, composite FKs with a tenant discriminator add integrity protection, yet still do not replace service authorization.
 
-### 16.4. Association changes cần domain invariants
+### 16.4. Association changes require domain invariants
 
-Thay department có thể kéo theo:
+Changing departments can affect:
 
-- Quyền truy cập tài liệu.
-- Quản lý ngân sách.
-- Thay đổi manager.
+- Document access permissions.
+- Budget ownership.
+- Manager changes.
 - Audit entries.
-- Các thành viên/subscriptions liên quan.
+- Related memberships/subscriptions.
 
-Không coi association ID như một primitive không có tác động nghiệp vụ.
+Never treat an association ID like an isolated primitive with no business side effects.
 
-## 17. Cascade `MERGE`: rủi ro lan sang entity liên quan
+## 17. `MERGE` cascade: risk of propagating into related entities
 
-JPA hỗ trợ cascade operations trong các quan hệ:
+JPA supports cascading operations across relationships:
 
 ```java
 @OneToMany(
@@ -1109,9 +1109,9 @@ JPA hỗ trợ cascade operations trong các quan hệ:
 private List<OrderItem> items;
 ```
 
-Khi merge một `SalesOrder` detached, provider có thể cascade merge tới `OrderItem` theo mapping. Điều này rất hữu ích khi một aggregate detached được chỉnh sửa hợp lệ trong một workflow đáng tin, nhưng **rất nguy hiểm** nếu graph đến từ input client và không có allowlist.
+When merging a detached `SalesOrder`, the provider can cascade the merge to `OrderItem` per mapping. This is useful when a detached aggregate was legitimately edited in a trusted workflow, yet **very dangerous** if the graph comes from un-allowlisted client input.
 
-### 17.1. Nested payload giả mạo
+### 17.1. Spoofed nested payloads
 
 ```json
 {
@@ -1128,35 +1128,35 @@ Khi merge một `SalesOrder` detached, provider có thể cascade merge tới `O
 }
 ```
 
-Nếu server deserialize thành `SalesOrder` + `OrderItem` rồi merge, thay đổi `unitPrice`/`discountPercent` có thể đi xuống children khi cascade `MERGE`. Không có gì trong JPA tự xác nhận user được sửa giá bán đã chốt.
+If the server deserializes into `SalesOrder` + `OrderItem` and merges, `unitPrice`/`discountPercent` changes can flow down to children via `MERGE` cascade. Nothing in JPA checks whether the user is allowed to alter finalized unit prices.
 
-### 17.2. Cascade là persistence operation, không phải authorization
+### 17.2. Cascade is a persistence operation, not authorization
 
-`CascadeType.MERGE` chỉ định provider có thể truyền hoạt động merge đến related entities. Nó không biết:
+`CascadeType.MERGE` tells the provider to propagate merge operations to related entities. It knows nothing about:
 
-- Child có thực sự thuộc order đó?
-- Child thuộc tenant nào?
-- Caller có quyền sửa child không?
-- Giá gốc có immutable sau payment không?
-- Có được phép thêm/xóa item sau trạng thái PAID không?
+- Does the child actually belong to that order?
+- Which tenant does the child belong to?
+- Is the caller permitted to edit the child?
+- Are original prices immutable after payment?
+- Is adding/removing items permitted after PAID status?
 
-Những câu hỏi này thuộc service/domain authorization và database integrity.
+Those questions belong to service/domain authorization and database integrity.
 
-### 17.3. Cascade ALL có phạm vi rộng
+### 17.3. `CascadeType.ALL` has broad scope
 
-`CascadeType.ALL` bao gồm nhiều lifecycle actions, không chỉ merge. Gắn ALL bừa bãi lên associations tới **shared entities** như `User`, `Role`, `Product` có thể tạo side effects không mong muốn, đặc biệt khi remove operations đi qua graph.
+`CascadeType.ALL` includes many lifecycle actions, not only merge. Putting `ALL` indiscriminately on associations to **shared entities** like `User`, `Role`, or `Product` can cause unwanted side effects, especially when remove operations traverse the graph.
 
-### 17.4. Không loại cascade bằng cách “cứ để entity detached”
+### 17.4. Do not suppress cascades just by “keeping entities detached”
 
-Một detached graph không được tự động an toàn; chính `merge` có thể duyệt graph theo cascades. Cần kiểm soát **tập root fields/child commands**, không nhận arbitrary graph.
+A detached graph is not automatically safe; `merge` itself traverses the graph according to cascades. Control the **root fields and child commands** instead of accepting arbitrary graphs.
 
-### 17.5. Khi cascade merge hợp lý
+### 17.5. When cascade merge makes sense
 
-Ví dụ trong một batch nội bộ đáng tin, aggregate detached có ownership rõ, đầy đủ snapshot fields, version checks và business validation có thể được merge. Nhưng vẫn phải xác định rõ graph boundaries, race conditions và conflict policy; “trusted internal” không thay transaction-level correctness.
+For example, in a trusted internal batch job, a detached aggregate with clear ownership, complete snapshot fields, version checks, and business validation can be merged. Even then, graph boundaries, race conditions, and conflict policies must be clear; “trusted internal” does not replace transaction-level correctness.
 
-## 18. `orphanRemoval` và nguy cơ xóa dữ liệu hàng loạt
+## 18. `orphanRemoval` and the risk of mass data deletion
 
-Giả sử Order có:
+Suppose Order has:
 
 ```java
 @OneToMany(
@@ -1167,29 +1167,29 @@ Giả sử Order có:
 private List<OrderItem> items = new ArrayList<>();
 ```
 
-Nếu một workflow thay collection của managed aggregate hoặc merge một detached graph có collection state thiếu children, các phần tử không còn liên kết với parent **có thể được coi là orphan** và bị xóa theo semantics lifecycle/provider khi association bị thay đổi.
+If a workflow replaces the collection on a managed aggregate or merges a detached graph whose collection omits children, elements no longer linked to the parent **can be treated as orphans** and deleted per lifecycle/provider semantics when the association changes.
 
-### 18.1. JSON chỉ muốn sửa note nhưng collection trống
+### 18.1. JSON meant only to edit a note, with an empty collection
 
 Client:
 
 ```json
 {
-  "note": "Giao trước 18h"
+  "note": "Deliver before 6pm"
 }
 ```
 
-Nếu binder tạo entity mới với:
+If the binder instantiates a new entity with:
 
 ```java
 private List<OrderItem> items = new ArrayList<>();
 ```
 
-thì merged state có thể thể hiện **collection rỗng**, không phải “không đụng đến items”. Khi associations được merge/cascade và orphan removal áp dụng, hậu quả có thể là xóa hoặc thay relationship ngoài ý muốn; chi tiết còn phụ thuộc mapping/provider/initialized state. Không thiết kế API dựa vào hy vọng provider sẽ bỏ qua collection trống.
+the merged state may present an **empty collection**, not “leave items untouched”. When associations are merged/cascaded with orphan removal enabled, the result can be unintended deletions or relationship changes; specifics depend on mapping/provider/initialized state. Never design an API hoping the provider will ignore an empty collection.
 
-### 18.2. Không thay entire collection nếu chỉ cần sửa một child
+### 18.2. Do not replace the whole collection just to edit one child
 
-Thay vì:
+Instead of:
 
 ```java
 order.setItems(request.items().stream()
@@ -1197,7 +1197,7 @@ order.setItems(request.items().stream()
     .toList());
 ```
 
-dùng command:
+use commands:
 
 ```text
 PATCH /orders/{orderId}/items/{itemId}/quantity
@@ -1205,19 +1205,19 @@ DELETE /orders/{orderId}/items/{itemId}
 POST /orders/{orderId}/items
 ```
 
-Mỗi command kiểm tra order state, tenant, ownership và child membership.
+Each command checks order state, tenant, ownership, and child membership.
 
-### 18.3. Kiểm tra child thuộc parent
+### 18.3. Verify child belongs to parent
 
-Một request:
+A request:
 
 ```json
 {"itemId": 9999, "quantity": 100}
 ```
 
-không nên cho sửa item 9999 nếu item đó thuộc order khác. Load child theo `orderId + tenantId + itemId` hoặc kiểm tra membership từ loaded parent trước khi thay đổi.
+must not allow editing item 9999 if it belongs to another order. Load the child by `orderId + tenantId + itemId` or verify membership on the loaded parent before modifying.
 
-### 18.4. Domain methods giữ quan hệ hai chiều nhất quán
+### 18.4. Domain methods keep bidirectional relationships consistent
 
 ```java
 public void addItem(OrderItem item) {
@@ -1242,19 +1242,19 @@ public void removeItem(OrderItem item) {
 }
 ```
 
-Các method `attachTo`/`detachFromOrder` là domain helpers cần triển khai trên `OrderItem` và phù hợp FK nullability/orphan-removal policy. Không gọi remove trên một unrelated item chỉ vì client gửi ID.
+`attachTo`/`detachFromOrder` are domain helpers to implement on `OrderItem` matching FK nullability/orphan-removal policy. Never call remove on an unrelated item just because the client supplied its ID.
 
-### 18.5. `@ElementCollection` cũng cần cẩn trọng
+### 18.5. `@ElementCollection` also requires care
 
-Với tags/addresses/value objects, một collection rỗng hoặc `null` khi merge có thể làm các rows trong collection table bị thay đổi, chứ không chỉ một Java field. Nếu PATCH không đề cập tags, **không cập nhật collection**.
+For tags/addresses/value objects, an empty or `null` collection on merge can alter rows in the collection table, not just a Java field. If PATCH does not mention tags, **do not update the collection**.
 
-### 18.6. Đừng giả định `orphanRemoval=false` là an toàn
+### 18.6. Do not assume `orphanRemoval=false` is safe
 
-Tắt orphanRemoval có thể để lại orphan references hoặc làm cập nhật join tables thay vì xóa entity; vẫn có thay đổi ngoài ý muốn. Bảo vệ đúng là **không map uncontrolled collection state**.
+Disabling `orphanRemoval` can leave orphaned references or update join tables instead of deleting entities; unintended changes still occur. The real defense is **never mapping uncontrolled collection state**.
 
-## 19. Many-to-many: role và permission assignment đặc biệt nhạy cảm
+## 19. Many-to-many: role and permission assignments are especially sensitive
 
-Giả sử:
+Suppose:
 
 ```java
 @ManyToMany
@@ -1266,7 +1266,7 @@ Giả sử:
 private Set<Role> roles = new HashSet<>();
 ```
 
-Một user được phép đổi displayName không nên thay được toàn bộ `roles` collection.
+A user permitted to change `displayName` must not be able to replace the entire `roles` collection.
 
 ### 19.1. Overposting roles
 
@@ -1279,9 +1279,9 @@ Một user được phép đổi displayName không nên thay được toàn b�
 }
 ```
 
-Nếu server nhận `UserAccount` graph đầy đủ, kết quả có thể là thay đổi join-table links hoặc tác động tới Role entities qua cascades, tùy mapping. Đây là **privilege escalation risk**, không đơn thuần lỗi data correctness.
+If the server accepts the full `UserAccount` graph, the outcome can modify join-table links or affect `Role` entities via cascades depending on mapping. That is a **privilege escalation risk**, not merely a data correctness bug.
 
-### 19.2. Role assignment là command riêng
+### 19.2. Role assignment is a separate command
 
 ```java
 @Transactional
@@ -1310,19 +1310,19 @@ public void assignRole(
 }
 ```
 
-Các services/repository methods là minh họa cho policy cần triển khai. **Không tin rằng mọi administrator có quyền gán mọi role**, đặc biệt các role vượt phạm vi tenant/organization của họ.
+The services/repository methods illustrate the policy to implement. **Never assume every administrator can grant every role**, especially roles beyond their tenant/organization scope.
 
-### 19.3. Không cascade REMOVE tới shared Role
+### 19.3. Do not cascade REMOVE to shared Role entities
 
-Một Role có thể liên kết hàng nghìn users; xóa UserAccount không đồng nghĩa xóa Role entity. Tránh `CascadeType.REMOVE`/`ALL` trên many-to-many tới shared reference entities nếu không có lý do/lifecycle ownership thực sự.
+One Role may link to thousands of users; deleting a `UserAccount` does not mean deleting the `Role` entity. Avoid `CascadeType.REMOVE`/`ALL` on many-to-many links to shared reference entities unless true lifecycle ownership exists.
 
 ### 19.4. Collection write authorization
 
-Ngay cả khi server không cho sửa `Role` fields, chỉ cần sửa join table `user_roles` cũng có thể thay quyền đăng nhập. Phải bảo vệ relationship changes, không chỉ attributes của `Role`.
+Even if the server prevents editing `Role` fields, merely altering the `user_roles` join table can change login privileges. Protect relationship changes, not just `Role` attributes.
 
-## 20. Các trường nhạy cảm và immutable sau một trạng thái nghiệp vụ
+## 20. Sensitive fields and fields immutable after a business state
 
-Đơn hàng sau PAID thường không được chỉnh sửa:
+Once PAID, an order typically cannot have these modified:
 
 ```text
 unitPriceAtPurchase
@@ -1334,9 +1334,9 @@ customerId
 currencyCode
 ```
 
-Một request update generic có thể cố thay chúng bằng dữ liệu hợp lệ về syntax.
+A generic update request could try changing them with syntactically valid values.
 
-### 20.1. Kiểm tra trạng thái hiện tại
+### 20.1. Check current state
 
 ```java
 public void changeShippingAddress(
@@ -1350,17 +1350,17 @@ public void changeShippingAddress(
 }
 ```
 
-Điều kiện cụ thể là business-specific; ví dụ minh họa domain transition rule, không phải quy tắc áp dụng cho mọi order.
+Specific conditions are business-dependent; this illustrates a domain transition rule, not a universal rule for every order.
 
-### 20.2. Chuyển status có quyền riêng
+### 20.2. Status transitions require dedicated permissions
 
-Không dùng:
+Do not use:
 
 ```java
 order.setStatus(request.status());
 ```
 
-với một generic update DTO. Tạo workflows:
+with a generic update DTO. Build workflows:
 
 ```java
 order.markPaid(paymentConfirmation);
@@ -1368,34 +1368,34 @@ order.markShipped(shippingEvidence);
 order.cancel(cancellationReason);
 ```
 
-Mỗi method kiểm tra trạng thái trước, dữ liệu chứng cứ, quyền thực hiện và transition hợp lệ.
+Each method verifies prior state, evidence data, execution permission, and valid transition.
 
-### 20.3. Validation không suy ra state transition
+### 20.3. Validation does not infer state transitions
 
-`@NotNull OrderStatus status` chỉ chặn null; nó không chặn chuyển `CANCELLED → PAID` hay set `SHIPPED` khi chưa có tracking code.
+`@NotNull OrderStatus status` only blocks null; it does not block `CANCELLED → PAID` or setting `SHIPPED` without a tracking code.
 
-### 20.4. Immutable history cần nguồn dữ liệu vững
+### 20.4. Immutable history requires solid data sources
 
-Một số hệ thống nên lưu price/payment history trong ledger hoặc append-only records, dùng database permissions/triggers/constraints tùy threat model. Chỉ bỏ setter Java không làm SQL writer khác không thể sửa.
+Some systems should store price/payment history in ledgers or append-only records, using database privileges/triggers/constraints per threat model. Simply omitting Java setters does not stop another SQL writer from modifying rows.
 
-### 20.5. Domain method là một lớp bảo vệ bổ sung
+### 20.5. Domain methods are an additional protection layer
 
-Nếu có đường gọi khác bypass domain method bằng reflection, bulk JPQL UPDATE hoặc native SQL, cần kiểm soát các writers và DB-level invariants. Không có một lớp duy nhất thay mọi lớp.
+If other code paths bypass domain methods using reflection, bulk JPQL UPDATE, or native SQL, control those writers and DB-level invariants. No single layer replaces all others.
 
-## 21. `@Version`: chống ghi đè khi hai giao dịch cùng sửa
+## 21. `@Version`: preventing overwrites when two transactions edit concurrently
 
-Ngay cả khi DTO allowlist và authorization đúng, người dùng A và B có thể cập nhật cùng record trong hai transactions.
+Even with proper DTO allowlists and authorization, users A and B can update the same record in two concurrent transactions.
 
-### 21.1. Tình huống lost update
+### 21.1. Lost update scenario
 
 ```text
-T1 load account version=7, phone="111"
-T2 load account version=7, phone="111"
-T1 change phone="222", commit -> version=8
-T2 change phone="333", commit?
+T1 loads account version=7, phone="111"
+T2 loads account version=7, phone="111"
+T1 changes phone="222", commits -> version=8
+T2 changes phone="333", commits?
 ```
 
-Nếu entity có `@Version` và provider thực thi optimistic locking đúng, T2 thường gặp optimistic lock conflict thay vì silently overwrite T1.
+If the entity has `@Version` and the provider enforces optimistic locking properly, T2 normally hits an optimistic lock conflict instead of silently overwriting T1.
 
 ### 21.2. Entity version
 
@@ -1405,7 +1405,7 @@ Nếu entity có `@Version` và provider thực thi optimistic locking đúng, T
 private Long version;
 ```
 
-JPA có thể phát SQL khái niệm:
+JPA conceptually emits SQL:
 
 ```sql
 UPDATE user_accounts
@@ -1415,31 +1415,31 @@ WHERE id = ?
   AND version = 7;
 ```
 
-Nếu không có row được cập nhật vì version đã đổi, optimistic conflict được báo. SQL thực tế/provider behavior khác tùy mappings và database.
+If zero rows update because the version changed, an optimistic conflict is reported. Actual SQL/provider behavior varies by mappings and database.
 
-### 21.3. Hai requests khác thời điểm: JPA version chưa đủ nếu service load mới
+### 21.3. Two requests at different times: JPA version is insufficient if service loads fresh
 
-Một kịch bản khác:
+Another scenario:
 
 ```text
-10:00 Client đọc account version=7
-10:05 Người khác sửa -> version=8
-10:10 Client gửi PATCH từ màn hình cũ
-10:10 Service load account version=8 rồi sửa field
-10:10 Commit version=9 thành công
+10:00 Client reads account version=7
+10:05 Someone else edits -> version=8
+10:10 Client sends PATCH from stale screen
+10:10 Service loads account version=8 and edits field
+10:10 Commit version=9 succeeds
 ```
 
-JPA `@Version` bảo vệ race **giữa lần load ở service và commit**, nhưng không tự biết client đã xem dữ liệu version=7. Nếu nghiệp vụ yêu cầu phát hiện stale client edits, request phải mang **expected version**/HTTP precondition.
+JPA `@Version` protects races **between service load and commit**, yet cannot know the client viewed version=7. If the business requires catching stale client edits, the request must carry an **expected version**/HTTP precondition.
 
-### 21.4. Không copy version từ client vào managed entity
+### 21.4. Never copy client version into a managed entity
 
-Sai:
+Wrong:
 
 ```java
 managedAccount.setVersion(request.version());
 ```
 
-Version là field provider quản lý. Đúng hơn là **so sánh**:
+Version is provider-managed. Rather, **compare**:
 
 ```java
 if (!Objects.equals(
@@ -1449,9 +1449,9 @@ if (!Objects.equals(
 }
 ```
 
-rồi cập nhật allowed fields và để JPA kiểm tra optimistic version trong commit.
+then update allowed fields and let JPA verify the optimistic version at commit.
 
-### 21.5. Khi cần client precondition
+### 21.5. When client preconditions are needed
 
 DTO:
 
@@ -1486,15 +1486,15 @@ public ProfileResponse rename(
 }
 ```
 
-Ở đây expectedVersion chỉ là **precondition**; không được dùng để thay `@Version`.
+Here `expectedVersion` is solely a **precondition**; never use it to replace `@Version`.
 
-### 21.6. Version conflict vẫn có thể xuất hiện sau check
+### 21.6. Version conflicts can still happen after the check
 
-Giữa dòng so sánh expectedVersion và commit, transaction khác có thể sửa entity. `@Version` sẽ bảo vệ race đó. Không bỏ `@Version` chỉ vì đã có manual expectedVersion check.
+Between comparing `expectedVersion` and committing, another transaction can update the entity. `@Version` catches that race. Never drop `@Version` just because a manual `expectedVersion` check exists.
 
-### 21.7. HTTP `ETag` và `If-Match`
+### 21.7. HTTP `ETag` and `If-Match`
 
-Một API theo HTTP semantics có thể gửi strong ETag:
+An API following HTTP semantics can return a strong ETag:
 
 ```http
 ETag: "account-123-v7"
@@ -1510,19 +1510,19 @@ Content-Type: application/json
 {"displayName": "Mai Anh"}
 ```
 
-Server xác minh tag gắn với đúng resource representation/version và quyền, rồi chỉ apply nếu precondition còn hợp lệ. Khi không khớp, HTTP `412 Precondition Failed` thường phù hợp; nếu yêu cầu precondition mà thiếu, có thể dùng `428 Precondition Required`. Application-specific version mismatch không dùng HTTP precondition có thể trả `409 Conflict` tùy API contract.
+The server verifies the tag matches the resource representation/version and permissions, applying only if the precondition holds. On mismatch, HTTP `412 Precondition Failed` is usually appropriate; if a required precondition is missing, `428 Precondition Required` can be used. Application-specific version mismatches not using HTTP preconditions may return `409 Conflict` per API contract.
 
-### 21.8. Không công bố version là bí mật
+### 21.8. Do not treat version as a secret
 
-Version/ETag là concurrency token, không phải authorization credential. Dù client đoán đúng version, vẫn phải có quyền sửa tài nguyên.
+Version/ETag is a concurrency token, not an authorization credential. Even if a client guesses the exact version, they still need permission to modify the resource.
 
-### 21.9. Không coi optimistic locking là thay thế business invariants
+### 21.9. Do not treat optimistic locking as a substitute for business invariants
 
-Version chống một dạng concurrent update conflict. Nó không cấm sửa role trái phép, chuyển tenant hay thay price sai domain policy.
+Version prevents a class of concurrent update conflicts. It does not block unauthorized role changes, tenant switching, or price tampering against domain policy.
 
-## 22. Detached entity cũ và “last write wins” ngoài ý muốn
+## 22. Stale detached entities and unintended “last write wins”
 
-Một UI có thể lấy full entity response:
+A UI might fetch a full entity response:
 
 ```json
 {
@@ -1534,33 +1534,33 @@ Một UI có thể lấy full entity response:
 }
 ```
 
-Sau đó admin cập nhật role thành SUPPORT và phone thành 222. Client cũ gửi lại toàn bộ JSON với displayName mới nhưng role/phone/version cũ.
+Later an admin updates role to SUPPORT and phone to 222. The stale client posts back the entire JSON with a new `displayName` alongside old role/phone/version.
 
-### 22.1. Full-entity merge gây overwrite
+### 22.1. Full-entity merge causes overwrites
 
-Nếu server merge input cũ một cách ngây thơ, role/phone có thể bị ghi đè về snapshot cũ, tùy `@Version`/mapping. Nếu entity có version, stale detached merge thường dẫn đến optimistic conflict; nhưng nếu version không tồn tại, bị bỏ qua, hoặc workflow nạp data mới rồi copy toàn bộ fields, bảo vệ có thể mất.
+If the server naively merges stale input, role/phone could revert to the old snapshot depending on `@Version`/mapping. With `@Version`, stale detached merge usually fails with an optimistic conflict; however, if version is missing, ignored, or the workflow reloads fresh data and copies all fields, that protection disappears.
 
-### 22.2. Những thứ cần bảo vệ cùng lúc
+### 22.2. Everything needed at once
 
-- **Field allowlist**: client không được sửa role.
-- **Stale-client precondition**: client phải update trên version đã thấy nếu yêu cầu.
-- **JPA optimistic locking**: chống concurrent writes giữa load/commit.
-- **Domain invariant**: không cho trạng thái chuyển sai.
-- **Transaction boundary**: toàn bộ command atomic.
+- **Field allowlist**: clients cannot edit `role`.
+- **Stale-client precondition**: clients must update against the version they observed if required.
+- **JPA optimistic locking**: protects concurrent writes between load and commit.
+- **Domain invariants**: disallow invalid state transitions.
+- **Transaction boundary**: the entire command is atomic.
 
-Một giải pháp chỉ có `@Version` nhưng vẫn nhận role từ request có thể chặn stale writes mà **không chặn authorized-looking nhưng unauthorized field update**.
+A solution having only `@Version` while still accepting `role` from the request stops stale writes yet **fails to stop fresh-looking unauthorized field updates**.
 
-### 22.3. PATCH field-level không tự giải quyết conflicts
+### 22.3. Field-level PATCH does not solve conflicts automatically
 
-Nếu hai users cùng đổi phone, PATCH chỉ sửa phone vẫn có “last write wins” khi không có concurrency policy. Không gộp khái niệm **partial update** với **optimistic concurrency**.
+If two users both edit `phone`, a phone-only PATCH still exhibits “last write wins” without a concurrency policy. Never conflate **partial update** with **optimistic concurrency**.
 
-## 23. Bulk JPQL/native UPDATE: an toàn khi allowlist và scoped rõ
+## 23. Bulk JPQL/native UPDATE: safe when explicitly allowlisted and scoped
 
-Đôi khi service muốn cập nhật một cột mà không load managed entity.
+Sometimes a service wants to update a single column without loading a managed entity.
 
 ### 23.1. Explicit update query
 
-Ví dụ Spring Data JPA:
+Spring Data JPA example:
 
 ```java
 @Modifying
@@ -1578,13 +1578,13 @@ int updateDisplayName(
     @Param("expectedVersion") Long expectedVersion);
 ```
 
-Truy vấn này allowlist đúng một column và ràng buộc tenant/version. Tuy nhiên còn thiếu một điểm quan trọng.
+This query allowlists exactly one column and constrains tenant/version. Yet one critical point is still missing.
 
-### 23.2. Bulk JPQL không tự quản lý version và lifecycle như managed entity
+### 23.2. Bulk JPQL does not manage version and lifecycle like managed entities
 
-Một bulk JPQL UPDATE nói trên **không tự increment `@Version`** trong cách thức managed entity update, trừ khi query/provider explicitly làm điều đó. Nó cũng có thể bỏ qua entity callbacks, Bean Validation lifecycle và persistence context state.
+The bulk JPQL UPDATE above **does not automatically increment `@Version`** the way a managed entity update does, unless the query/provider explicitly does so. It can also bypass entity callbacks, Bean Validation lifecycle, and persistence context state.
 
-Nếu muốn optimistic version policy, thường cần:
+If optimistic version policy is needed, usually write:
 
 ```java
 @Modifying
@@ -1603,9 +1603,9 @@ int updateDisplayNameWithVersion(
     @Param("expectedVersion") Long expectedVersion);
 ```
 
-Arithmetic increment minh họa với numeric version type. Query phải được kiểm tra trên provider/database version cụ thể; không áp công thức này cho timestamp/custom versions.
+Arithmetic increment illustrates a numeric version type. The query must be verified on your specific provider/database version; do not apply this formula to timestamp/custom versions.
 
-### 23.3. Kiểm tra update count
+### 23.3. Check the update count
 
 ```java
 int affected = repository.updateDisplayNameWithVersion(
@@ -1616,35 +1616,35 @@ if (affected != 1) {
 }
 ```
 
-`affected=0` có thể do row không tồn tại, tenant mismatch hoặc version stale. Không trả chi tiết nội bộ nếu làm lộ sự tồn tại của row ngoài tenant.
+`affected=0` can mean missing row, tenant mismatch, or stale version. Never return internal details that disclose the existence of an out-of-tenant row.
 
-### 23.4. Row-level authorization vẫn cần thiết
+### 23.4. Row-level authorization is still required
 
-Điều kiện `tenantId` không chứng minh actor có quyền sửa account khác trong cùng tenant. Nếu command không phải self-service, cần condition/permission check trước hoặc thêm authorization predicate có cơ sở vào update query. Cẩn trọng time-of-check-to-time-of-use races; DB isolation/version checks và domain policy phải nhất quán.
+The `tenantId` condition does not prove the actor may edit someone else's account in the same tenant. For non-self-service commands, check permissions beforehand or include grounded authorization predicates in the update query. Watch for time-of-check-to-time-of-use races; DB isolation/version checks and domain policies must align.
 
-### 23.5. Persistence context có thể stale
+### 23.5. Persistence context can become stale
 
-Bulk update không đồng bộ mọi managed entity đang ở persistence context. Nếu transaction trước đó đã load `UserAccount`, sau bulk UPDATE object còn có giá trị cũ. Cân nhắc `clearAutomatically`/`flushAutomatically` trong Spring Data hoặc tổ chức transaction boundary riêng; không clear bừa làm mất pending changes.
+Bulk updates do not synchronize managed entities sitting in the persistence context. If an earlier step in the transaction loaded `UserAccount`, the object retains old values after the bulk UPDATE. Consider `clearAutomatically`/`flushAutomatically` in Spring Data or separate transaction boundaries; never clear recklessly and lose pending changes.
 
-### 23.6. Khi không nên dùng bulk UPDATE
+### 23.6. When not to use bulk UPDATE
 
-Nếu operation yêu cầu:
+If the operation requires:
 
-- Domain state transition phức tạp.
+- Complex domain state transitions.
 - Entity callbacks, auditing/encryption logic.
 - Cascade/child synchronization.
-- Validation liên quan nhiều fields.
-- Tính toán quyền theo nhiều related entities.
+- Validation spanning multiple fields.
+- Permission checks across multiple related entities.
 
-thì load managed entity và gọi domain method thường an toàn/đọc hiểu tốt hơn.
+loading the managed entity and invoking domain methods is usually safer and clearer.
 
-### 23.7. Native SQL phải có tenant và version semantics tương tự
+### 23.7. Native SQL needs matching tenant and version semantics
 
-`UPDATE user_accounts SET role='ADMIN' WHERE id=?` vừa bỏ business authorization vừa có thể bypass `@Version` và JPA callbacks. Đừng cho native/bulk writer trở thành đường tắt vượt policy.
+`UPDATE user_accounts SET role='ADMIN' WHERE id=?` skips both business authorization and `@Version`/JPA callbacks. Never let native/bulk writers become shortcuts bypassing policy.
 
-## 24. Entity graph từ client có thể tạo thêm bản ghi ngoài ý muốn
+## 24. Client entity graphs can create unintended records
 
-Một input:
+An input:
 
 ```json
 {
@@ -1656,12 +1656,12 @@ Một input:
 }
 ```
 
-nếu được map thành entity graph rồi merge với cascade có thể tạo related entity objects hoặc sửa collections, tùy mapping/new-state detection. Client không nên tùy ý quyết định:
+if mapped into an entity graph and merged with cascades can insert related entity objects or alter collections, depending on mapping/new-state detection. Clients should not arbitrarily decide:
 
-- Số bản ghi con được thêm.
-- ID của bản ghi con.
-- Quan hệ parent/child.
-- Field system của child.
+- How many child records are added.
+- Child record IDs.
+- Parent/child relationships.
+- Child system fields.
 - Lifecycle/deletion.
 
 ### 24.1. Separate create/update/delete child commands
@@ -1672,29 +1672,29 @@ PATCH  /accounts/{id}/addresses/{addressId}
 DELETE /accounts/{id}/addresses/{addressId}
 ```
 
-Service validate owner/tenant, số lượng tối đa, loại địa chỉ, child membership và invariant trước khi thay collection.
+The service validates owner/tenant, max count, address types, child membership, and invariants before altering the collection.
 
-### 24.2. Client-provided child ID không phải bằng chứng ownership
+### 24.2. Client-provided child IDs are not proof of ownership
 
-Nếu child `addressId=999` có thực nhưng thuộc account khác, JPA may resolve reference theo ID mà không biết caller có quyền. Luôn xác minh `address.account.id == requestedAccountId` và tenant scope.
+If child `addressId=999` exists yet belongs to another account, JPA may resolve the reference by ID without knowing whether the caller is authorized. Always verify `address.account.id == requestedAccountId` and tenant scope.
 
-### 24.3. Đừng thay references bằng entity constructors từ IDs
+### 24.3. Do not build references with entity constructors from IDs
 
-`new Address(id)` không biến ID thành an toàn. Phải load/verify membership hoặc dùng scoping UPDATE SQL bảo vệ đúng association.
+`new Address(id)` does not make an ID safe. Load/verify membership or use scoped UPDATE SQL protecting the exact association.
 
 ### 24.4. Immutable child snapshots
 
-Với invoice lines/payment records, thay vì cho generic update child rows, có thể tạo adjustment/reversal records theo nghiệp vụ. Điều này cần domain design chứ không giải quyết bằng `@Column(updatable=false)` đơn lẻ.
+For invoice lines/payment records, instead of allowing generic child row updates, create business adjustment/reversal records. This requires domain design, not `@Column(updatable=false)` alone.
 
-## 25. Validation: dữ liệu hợp lệ không đồng nghĩa dữ liệu được phép ghi
+## 25. Validation: valid data does not mean permitted write
 
-Có ba kiểu câu hỏi phải tách biệt:
+Three kinds of questions must stay separate:
 
-1. **Syntax/shape:** request có đúng JSON, đúng kiểu, required fields và range không?
-2. **Business invariant:** thay đổi có hợp lệ với trạng thái domain hiện tại không?
-3. **Authorization:** actor có quyền thực hiện thay đổi trên resource/field/association này không?
+1. **Syntax/shape:** is the JSON valid, with the right types, required fields, and ranges?
+2. **Business invariant:** is the change valid given the current domain state?
+3. **Authorization:** does the actor have permission to make this change on this resource/field/association?
 
-### 25.1. DTO validation ở HTTP boundary
+### 25.1. DTO validation at the HTTP boundary
 
 ```java
 public record UpdateProfileRequest(
@@ -1706,9 +1706,9 @@ public record UpdateProfileRequest(
 ) {}
 ```
 
-Ví dụ regex rất đơn giản, không phải quy chuẩn điện thoại quốc tế. Validation giúp chặn dữ liệu không hợp lệ về hình thức, **không quyết định quyền sửa**.
+The regex example is very simple, not an international phone standard. Validation blocks malformed shapes, **never decides edit permissions**.
 
-### 25.2. Bean Validation trên entity
+### 25.2. Bean Validation on entities
 
 ```java
 @NotBlank
@@ -1716,45 +1716,45 @@ Ví dụ regex rất đơn giản, không phải quy chuẩn điện thoại qu�
 private String displayName;
 ```
 
-Entity validation ở JPA lifecycle có thể phát hiện state vi phạm constraints khi persist/update (nếu provider/validation mode được cấu hình). Nó không biết có người cố tình thay role trái phép hay không.
+Entity validation during the JPA lifecycle can catch constraint-violating states at persist/update (if provider/validation mode is configured). It has no idea whether someone tried to escalate `role` unlawfully.
 
-### 25.3. Custom Bean Validation không thay mọi domain method
+### 25.3. Custom Bean Validation does not replace all domain methods
 
-Một constraint `@ValidRoleChange` có thể cần nhiều context (actor, current state, target user) mà lifecycle validation callback không nên phụ thuộc vào HTTP current user. Với authorization/state transition, explicit policy/domain service thường rõ hơn và dễ test hơn.
+A `@ValidRoleChange` constraint might need broad context (actor, current state, target user) that lifecycle validation callbacks should not pull from HTTP current users. For authorization/state transitions, explicit policy/domain services are cleaner and easier to test.
 
-### 25.4. Database NOT NULL, UNIQUE, FK và CHECK
+### 25.4. Database NOT NULL, UNIQUE, FK, and CHECK
 
-Database constraints bảo vệ invariants xuyên JPA và SQL writers khác. Nếu một role value thuộc tập enum hợp lệ nhưng user không được tự gán, `CHECK(role IN (...))` vẫn không chặn self-promotion. DB row-level security/permissions có thể bổ sung bảo vệ tùy kiến trúc, nhưng service authorization vẫn phải được thiết kế.
+Database constraints protect invariants across JPA and other SQL writers. If a role value lies within the valid enum set while the user may not self-assign it, `CHECK(role IN (...))` still does not prevent self-promotion. DB row-level security/permissions can add protection depending on architecture, yet service authorization remains mandatory.
 
-### 25.5. Không copy server-managed field rồi hy vọng validation bắt được
+### 25.5. Do not copy server-managed fields hoping validation catches them
 
-`enabled=true` có thể là một giá trị hoàn toàn hợp lệ; validation không xem đó là sai. **Allowlist từ đầu** là giải pháp đúng cho mass assignment.
+`enabled=true` is a completely valid value; validation won't treat it as wrong. **Allowlisting from the start** is the right solution for mass assignment.
 
-### 25.6. Validation xảy ra ở nhiều thời điểm
+### 25.6. Validation runs at multiple stages
 
-DTO validation thường chạy trước service. JPA lifecycle validation/DB constraint error có thể xuất hiện lúc `flush` hoặc `commit`, không nhất thiết khi gọi setter. Xử lý transaction error phải đầy đủ đến completion boundary.
+DTO validation typically runs before the service. JPA lifecycle validation/DB constraint errors may surface at `flush` or `commit`, not necessarily when calling a setter. Transaction error handling must cover up to the completion boundary.
 
-### 25.7. Không lạm dụng `@Valid` trên entity graph từ request
+### 25.7. Do not abuse `@Valid` on request-bound entity graphs
 
-Một nested `@Valid` có thể kiểm tra child fields nhưng không chứng minh child ID được caller sở hữu. Validation cascade và JPA persistence cascade là hai cơ chế khác nhau.
+A nested `@Valid` checks child fields, not whether the caller owns the child ID. Validation cascades and JPA persistence cascades are separate mechanisms.
 
-## 26. Authorization theo field: ai có quyền sửa gì?
+## 26. Field-level authorization: who may edit what?
 
-Một policy đơn giản có thể được biểu diễn:
+A simple policy can be expressed as:
 
-| Vai trò/actor | Profile name | Email verification | Account role | Credit limit | Tenant transfer |
+| Role/actor | Profile name | Email verification | Account role | Credit limit | Tenant transfer |
 |---|---|---|---|---|---|
-| Self-service user | Chỉ mình | Không set trực tiếp | Không | Không | Không |
-| Support agent | Theo scope hỗ trợ | Workflow chuyên biệt | Không hoặc hạn chế | Không | Không |
-| Tenant admin | Theo tenant policy | Theo policy | Các roles được phép gán | Có thể không | Không mặc định |
-| Risk/finance officer | Không mặc định | Không mặc định | Không mặc định | Theo phê duyệt | Không |
-| Platform operator | Theo quyền đặc biệt | Theo workflow | Theo chính sách | Theo quy trình | Workflow riêng |
+| Self-service user | Own only | Never set directly | No | No | No |
+| Support agent | Within support scope | Dedicated workflow | No or restricted | No | No |
+| Tenant admin | Per tenant policy | Per policy | Assignable roles | Maybe not | Not by default |
+| Risk/finance officer | Not by default | Not by default | Not by default | Per approval | No |
+| Platform operator | Per special privilege | Per workflow | Per policy | Per process | Dedicated workflow |
 
-Đây là bảng ví dụ, không phải một RBAC model chuẩn. Điểm cần thấy là **một quyền chung UPDATE_ACCOUNT thường quá rộng**.
+This is an example table, not a standard RBAC model. The takeaway is that **one blanket `UPDATE_ACCOUNT` permission is usually far too broad**.
 
 ### 26.1. Action-based authorization
 
-Tách:
+Separate:
 
 ```java
 policy.requireCanUpdateProfile(actor, account);
@@ -1763,52 +1763,52 @@ policy.requireCanChangeCreditLimit(actor, account);
 policy.requireCanTransferTenant(actor, account, targetTenant);
 ```
 
-Không phải mọi role admin đều có quyền bỏ mọi business constraints.
+Not every admin role has permission to override every business constraint.
 
 ### 26.2. Attribute-based authorization
 
-Quyền có thể phụ thuộc vào:
+Permissions can depend on:
 
 - Actor identity/role.
-- Tenant và department.
+- Tenant and department.
 - Ownership relationship.
-- Account trạng thái suspended/locked.
-- Giá trị cũ và giá trị mới.
+- Account suspended/locked status.
+- Old and new values.
 - Approval/reason/ticket.
-- Thời điểm hoặc vùng dữ liệu.
+- Time or data region.
 
-Ví dụ nhân viên hỗ trợ được đổi display name nhưng chỉ khi account đang active và thuộc support region được phân công.
+For instance, a support agent may change display name only when the account is active and within their assigned support region.
 
-### 26.3. Policy phải sử dụng trusted data
+### 26.3. Policies must use trusted data
 
-Nếu `actor.role` được lấy từ JSON request hoặc editable entity field có thể bị mass assignment, policy dễ bị bypass. Sử dụng authenticated principal và server-side permission source đáng tin cậy.
+If `actor.role` came from the JSON request or an editable entity field vulnerable to mass assignment, the policy can be bypassed easily. Use the authenticated principal and a trusted server-side permission source.
 
-### 26.4. Authorization cần nhất quán cho nhiều entrypoints
+### 26.4. Authorization must stay consistent across entrypoints
 
-HTTP controller, scheduled job, event consumer, admin dashboard và batch import có thể gọi cùng service. Thiết kế authorization boundary rõ giữa human-triggered commands và trusted system actions với service identities/permissions riêng.
+HTTP controllers, scheduled jobs, event consumers, admin dashboards, and batch imports may call the same service. Design clear authorization boundaries separating human-triggered commands from trusted system actions with dedicated service identities/permissions.
 
-### 26.5. Không chỉ kiểm tra “có role ADMIN không?”
+### 26.5. Never check only “does the user have role ADMIN?”
 
-Một admin tenant A không được sửa tenant B. Một support agent có thể xem tài khoản nhưng không sửa tiền. Một system worker có thể cập nhật payment state mà không có quyền gán role. Policy cần đúng **action + resource + scope**.
+A `tenant-A` admin must not edit `tenant-B`. A support agent may view accounts without altering balances. A system worker may update payment state without permission to grant roles. Policies must match **action + resource + scope**.
 
-## 27. Auditing: ghi lại thay đổi có chủ đích
+## 27. Auditing: recording intentional changes
 
-Với các lệnh nhạy cảm, audit cần trả lời:
+For sensitive commands, audits need to answer:
 
 ```text
-Ai thay đổi?
-Thay resource nào?
-Thuộc tenant nào?
-Thay field/quan hệ nào?
-Giá trị trước/sau (nếu được phép lưu)?
-Vì sao? Được phê duyệt bởi ai?
-Khi nào? Request/correlation ID nào?
-Transaction đã commit chưa?
+Who made the change?
+Which resource changed?
+Which tenant does it belong to?
+Which field/relationship changed?
+Before/after values (if permitted to store)?
+Why? Approved by whom?
+When? Which request/correlation ID?
+Did the transaction commit?
 ```
 
 ### 27.1. Domain audit events
 
-Ví dụ:
+Example:
 
 ```java
 public record RoleAssignedEvent(
@@ -1821,31 +1821,31 @@ public record RoleAssignedEvent(
 ) {}
 ```
 
-Event nên được tạo từ **service sau authorization**, không lấy `actorId`/`tenantId` tùy ý từ payload.
+Events should be created by the **service after authorization**, never copying arbitrary `actorId`/`tenantId` from the payload.
 
-### 27.2. JPA `@PreUpdate` audit có giới hạn
+### 27.2. Limitations of JPA `@PreUpdate` auditing
 
-Lifecycle callback có thể ghi timestamp hoặc log một số changes, nhưng thường không có đầy đủ business reason/actor permissions và có thể chạy lúc flush trước commit. Không gửi audit record ra hệ ngoài trong callback rồi giả định transaction sẽ commit.
+Lifecycle callbacks can set timestamps or log certain changes, yet usually lack full business reason/actor permissions and can run at flush before commit. Never emit audit records to external systems inside a callback assuming the transaction will commit.
 
-### 27.3. Envers/automatic entity audit không thay authorization
+### 27.3. Envers/automatic entity auditing does not replace authorization
 
-Hibernate Envers hoặc auditing frameworks có thể lưu revision history khi managed changes xảy ra. Chúng giúp điều tra ai/điều gì thay đổi (với cấu hình actor), nhưng **không ngăn thay đổi sai quyền**.
+Hibernate Envers or auditing frameworks can record revision history on managed changes. They help investigate who/what changed (with actor configured), yet **do not stop unauthorized edits**.
 
-### 27.4. Cần bảo mật audit logs
+### 27.4. Audit logs must be secured
 
-Không log password, token, card data hoặc full PII. Có thể lưu field names, masked values, deltas cần thiết, actor ID và reason dưới retention/access policy phù hợp.
+Never log passwords, tokens, card data, or full PII. Store field names, masked values, necessary deltas, actor IDs, and reasons under proper retention/access policies.
 
-### 27.5. Audit trong cùng transaction hoặc outbox
+### 27.5. Auditing in the same transaction or outbox
 
-Nếu audit row phải atomically gắn với thay đổi DB, ghi audit/outbox row trong cùng transaction. External event publisher gửi sau commit, có retry/idempotency. Tránh trạng thái “audit đã phát hành nhưng account update rollback”.
+If an audit row must tie atomically to the DB change, write the audit/outbox row inside the same transaction. An external publisher dispatches after commit with retries/idempotency. Avoid states like “audit published while account update rolled back”.
 
-### 27.6. Audit sự kiện bị từ chối
+### 27.6. Audit rejected attempts
 
-Một request cố set `role=ADMIN` qua profile update có thể được log như security event với actor, endpoint, reason code và correlation ID. Không log raw sensitive payload; không phát tán stack trace/internal schema ra response.
+A request trying to set `role=ADMIN` through a profile update can be logged as a security event with actor, endpoint, reason code, and correlation ID. Do not log raw sensitive payloads; never expose stack traces/internal schemas in responses.
 
-## 28. Transaction boundaries: ngăn cập nhật nửa vời và false success
+## 28. Transaction boundaries: preventing partial updates and false successes
 
-Mẫu service thường là:
+The typical service pattern:
 
 ```java
 @Transactional
@@ -1855,80 +1855,80 @@ public ProfileResponse update(...) {
 }
 ```
 
-### 28.1. Nếu authorization fail
+### 28.1. When authorization fails
 
-Service phải ném exception trước mutation khi có thể. Nếu fail sau khi đã sửa managed entity, transaction phải rollback theo policy phù hợp để không flush thay đổi từng phần.
+The service should throw an exception before mutating whenever possible. If failure occurs after modifying a managed entity, the transaction must roll back per policy so partial changes never flush.
 
-### 28.2. Checked exception trong Spring
+### 28.2. Checked exceptions in Spring
 
-Mặc định Spring `@Transactional` thường rollback với unchecked exceptions (RuntimeException/Error), không tự động rollback mọi checked exception. Nếu business policy dùng checked `AccessPolicyException` hoặc `BusinessRuleException`, cấu hình `rollbackFor` hoặc transaction semantics cho phù hợp. Không dựa vào ngoại lệ bị bắt rồi nuốt mà mong rollback tự xảy ra.
+By default, Spring `@Transactional` rolls back on unchecked exceptions (`RuntimeException`/`Error`), not automatically on all checked exceptions. If business policies throw checked `AccessPolicyException` or `BusinessRuleException`, configure `rollbackFor` or appropriate transaction semantics. Never catch and swallow an exception expecting rollback to happen on its own.
 
-### 28.3. Persistence error và rollback-only
+### 28.3. Persistence errors and rollback-only
 
-Một DB UNIQUE/FK/validation failure ở flush có thể làm transaction rollback-only. Không bắt exception rồi tiếp tục update account khác trong cùng persistence context và commit. Rollback/discard context lỗi, retry trong transaction mới chỉ nếu điều kiện phù hợp.
+A DB UNIQUE/FK/validation failure on flush can mark the transaction rollback-only. Never catch the exception and continue updating another account in the same persistence context to commit. Roll back/discard the failed context and retry in a fresh transaction only if appropriate.
 
-### 28.4. Commit có thể fail sau service method body
+### 28.4. Commit can fail after the service method body
 
-`repository.save` hoặc dirty checking đã chạy không chứng minh transaction committed. SQL/constraint lỗi có thể xảy ra ở flush/commit. Controller không được báo thành công khi transaction completion thất bại.
+`repository.save` or dirty checking running does not prove the transaction committed. SQL/constraint errors can occur at flush/commit. Controllers must never return success when transaction completion fails.
 
 ### 28.5. External side effects
 
-Không gửi email “Bạn đã đổi role thành công” ngay sau khi gọi setter trước commit. Dùng transactional outbox hoặc after-commit mechanism phù hợp; với reliability cần retry/idempotency.
+Never send a “Your role was updated successfully” email immediately after calling a setter before commit. Use a transactional outbox or after-commit mechanism, with retries/idempotency for reliability.
 
 ### 28.6. Multi-step commands
 
-Nếu chuyển quyền sở hữu cần sửa account, permissions và audit rows, hãy thiết kế atomic unit-of-work hoặc saga/workflow có compensation rõ. Không gọi nhiều services có independent transactions mà không biết partial completion semantics.
+If transferring ownership updates accounts, permissions, and audit rows, design an atomic unit-of-work or a saga/workflow with explicit compensation. Do not invoke multiple services with independent transactions without understanding partial-completion semantics.
 
-## 29. Exception mapping an toàn cho update commands
+## 29. Safe exception mapping for update commands
 
-| Lỗi | Nguyên nhân | Xử lý thường gặp |
+| Error | Cause | Common handling |
 |---|---|---|
-| Invalid JSON/DTO | Sai format, missing/invalid fields | 400/422 theo API contract |
-| Unauthorized actor | Không có authentication | 401 |
-| Forbidden action | Không có quyền sửa resource/field | 403 hoặc 404-hiding theo policy |
-| Resource out of tenant | ID không tồn tại trong authorized scope | 404 |
-| Expected version stale | Client chỉnh trên phiên bản cũ | 412 với If-Match; 409 nếu API version field |
-| JPA optimistic conflict | Concurrent change | 409/412 theo contract |
-| Business transition invalid | Trạng thái/điều kiện không cho phép | 409/422 phù hợp |
-| Unique DB violation | Email/code trùng | 409 nếu xác định đúng constraint |
-| FK constraint violation | Reference không hợp lệ/không tồn tại | 409/422 hoặc server error tùy context |
-| Database outage | Infrastructure issue | 5xx, retry policy có kiểm soát |
+| Invalid JSON/DTO | Wrong format, missing/invalid fields | 400/422 per API contract |
+| Unauthorized actor | Missing authentication | 401 |
+| Forbidden action | Lacks permission to edit resource/field | 403 or hiding-404 per policy |
+| Resource outside tenant | ID missing in authorized scope | 404 |
+| Stale expected version | Client edited stale version | 412 with `If-Match`; 409 if JSON version field |
+| JPA optimistic conflict | Concurrent change | 409/412 per contract |
+| Invalid business transition | Disallowed state/condition | Appropriate 409/422 |
+| Unique DB violation | Duplicate email/code | 409 if exact constraint identified |
+| FK constraint violation | Invalid/missing reference | 409/422 or server error per context |
+| Database outage | Infrastructure issue | 5xx, bounded retry policy |
 
-### 29.1. Không trả raw database exceptions
+### 29.1. Do not return raw database exceptions
 
-Hibernate `org.hibernate.exception.ConstraintViolationException`, Spring `DataIntegrityViolationException` và `jakarta.validation.ConstraintViolationException` có ngữ nghĩa khác nhau. API response nên dùng code/message an toàn như `PROFILE_UPDATE_CONFLICT`, không trả SQL, stack trace, table names hoặc credential details.
+Hibernate `org.hibernate.exception.ConstraintViolationException`, Spring `DataIntegrityViolationException`, and `jakarta.validation.ConstraintViolationException` carry distinct meanings. API responses should use safe codes/messages like `PROFILE_UPDATE_CONFLICT`, never returning SQL, stack traces, table names, or credential details.
 
-### 29.2. Không tiết lộ resource ngoài tenant
+### 29.2. Do not disclose out-of-tenant resources
 
-Nếu account không nằm trong authorized tenant, đừng trả “account 123 tồn tại ở tenant B”. Có thể trả 404 theo policy để giảm khả năng enumeration.
+If an account is outside the authorized tenant, never return “account 123 exists in tenant B”. Return 404 per policy to reduce enumeration.
 
-### 29.3. Field errors chỉ dành cho fields công khai
+### 29.3. Field errors belong only to public fields
 
-DTO validation có thể trả `displayName` không được để trống. Không đưa internal `role`/`tenantId` values vào response khi user không có quyền xem.
+DTO validation can report that `displayName` must not be blank. Never leak internal `role`/`tenantId` values in responses when the user is unauthorized to view them.
 
-### 29.4. Unknown fields: reject hay ignore
+### 29.4. Unknown fields: reject vs. ignore
 
-Với profile endpoint, có thể reject `role` trong JSON bằng 400/422 vì field không được hỗ trợ. Nếu một public API chọn forward-compatible ignore unknown fields, server vẫn không được copy chúng vào entity. Policy phải được kiểm thử rõ.
+For a profile endpoint, rejecting `role` in JSON with 400/422 is appropriate because the field is unsupported. If a public API chooses forward-compatible ignoring of unknown fields, the server must still never copy them into the entity. The chosen policy must be clearly tested.
 
-### 29.5. Tên lỗi phải phản ánh kết quả cuối
+### 29.5. Error names must reflect the final outcome
 
-Nếu transaction rollback, không trả “Profile updated” dù setter đã được gọi. Nếu account có xung đột version, không chấp nhận retry mù tạo lost update.
+If the transaction rolls back, never return “Profile updated” even if setters ran. If the account had a version conflict, never accept blind retries that cause lost updates.
 
-## 30. API responses: dùng DTO để tránh lộ dữ liệu
+## 30. API responses: use DTOs to avoid data leaks
 
-Không nên:
+Avoid:
 
 ```java
 return account; // Managed entity graph.
 ```
 
-vì serialization có thể:
+because serialization can:
 
-- Truy cập lazy associations gây N+1.
-- Lộ `role`, `creditLimit`, `tenantId` hoặc audit fields.
-- Gây recursive JSON cycles với quan hệ hai chiều.
-- Gây lỗi khi persistence context đã đóng.
-- Tạo API contract phụ thuộc entity schema.
+- Access lazy associations causing N+1 queries.
+- Leak `role`, `creditLimit`, `tenantId`, or audit fields.
+- Cause recursive JSON cycles on bidirectional relations.
+- Fail once the persistence context closes.
+- Couple the API contract to the entity schema.
 
 ### 30.1. Response DTO
 
@@ -1949,25 +1949,25 @@ public record ProfileResponse(
 }
 ```
 
-Version có thể được trả làm optimistic precondition metadata nếu API contract cần; không phơi các fields nhạy cảm chỉ vì chúng tồn tại trên entity.
+Version can be returned as optimistic precondition metadata if needed by the API contract; never expose sensitive fields just because they exist on the entity.
 
-### 30.2. Response snapshot trước commit
+### 30.2. Pre-commit response snapshots
 
-Nếu provider tăng `@Version` ở flush/commit, DTO được tạo trước flush có thể chứa version **cũ**. Nếu API cần trả version mới ngay, cần lấy giá trị sau flush hoặc đọc sau commit theo cách phù hợp framework; lưu ý flush vẫn không phải commit. Một phương án là tạo response sau transaction completion từ committed state.
+If the provider increments `@Version` at flush/commit, a DTO built before flush can carry the **old** version. If the API needs the new version immediately, read it after flush or build after commit per framework patterns; remember flush is still not commit. One option is building the response from committed state after transaction completion.
 
-### 30.3. Lazy fields không dành cho response mặc định
+### 30.3. Lazy fields are not for default responses
 
-Không serialise entity trực tiếp rồi bật Open Session in View để che `LazyInitializationException`. Điều đó có thể kéo thêm SQL sau service boundary và làm khó kiểm soát trường nào lộ. Dùng response DTO/explicit projection.
+Never serialize entities directly and enable Open Session in View to mask `LazyInitializationException`. That can trigger extra SQL past the service boundary and obscure which fields leak. Use response DTOs/explicit projections.
 
-### 30.4. Không coi `@JsonIgnore` là solution duy nhất
+### 30.4. Do not treat `@JsonIgnore` as the sole solution
 
-`@JsonIgnore` có thể ngăn một field được deserialize/serialize qua Jackson ở endpoint cụ thể, nhưng JPA entity còn được dùng bởi các consumers/mappers khác. DTO + authorization ở service vẫn là bảo vệ chính.
+`@JsonIgnore` stops Jackson from serializing/deserializing a field at a specific endpoint, yet JPA entities are also used by other consumers/mappers. DTOs + service authorization remain the primary defense.
 
-## 31. Một thiết kế API hoàn chỉnh: hồ sơ người dùng
+## 31. Complete API design: user profile
 
-Giả sử API cho phép chủ tài khoản sửa displayName và phoneNumber, nhưng không được sửa role/tenant/creditLimit.
+Suppose the API lets account owners edit `displayName` and `phoneNumber`, while forbidding editing role/tenant/creditLimit.
 
-### 31.1. Request và response
+### 31.1. Request and response
 
 ```java
 public record EditProfileCommand(
@@ -2088,7 +2088,7 @@ public class ProfileCommandService {
 }
 ```
 
-`Actor`, `SecurityContextAdapter`, `ProfilePolicy` và custom exceptions là abstractions cần triển khai. Version trong response có thể là pre-flush version như đã lưu ý; use case cần new version phải giải quyết transaction timing.
+`Actor`, `SecurityContextAdapter`, `ProfilePolicy`, and custom exceptions are abstractions to implement. The version in the response may be the pre-flush version as noted; use cases needing the new version must account for transaction timing.
 
 ### 31.4. Controller
 
@@ -2112,11 +2112,11 @@ public class ProfileController {
 }
 ```
 
-Ở đây `PUT /profile` nhận một representation **đầy đủ cho profile fields được phép sửa**, không phải entire UserAccount representation. Nếu muốn optional individual fields, xây PATCH semantics có presence tracking.
+Here `PUT /profile` takes a **complete representation of the editable profile fields**, not the entire `UserAccount` representation. If individual optional fields are wanted, implement PATCH semantics with presence tracking.
 
-### 31.5. Những gì cố ý không có
+### 31.5. What is intentionally absent
 
-Không có:
+Absent are:
 
 ```java
 em.merge(request);
@@ -2126,17 +2126,17 @@ account.setRole(request.role());
 account.setTenantId(request.tenantId());
 ```
 
-Đây không phải ngẫu nhiên: command/API contract không cho client cung cấp các fields đó.
+This is no accident: the command/API contract does not allow clients to provide those fields.
 
-### 31.6. Transaction và REST return timing
+### 31.6. Transactions and REST return timing
 
-Trong Spring proxy mode, transaction interceptor hoàn tất commit trước khi controller method nhận result từ service proxy; nếu commit fail, exception thường propagate và handler sẽ xử lý. Tuy nhiên response DTO được xây trong method trước commit nên version có thể chưa phản ánh provider-generated value mới nếu không flush. Đừng nhầm **response hoàn tất sau commit** với **mọi field của DTO được lấy sau commit**.
+In Spring proxy mode, the transaction interceptor completes commit before the controller method receives the result from the service proxy; if commit fails, an exception propagates and the handler deals with it. However, because the response DTO is built inside the method before commit, `version` may not reflect the provider-incremented value unless flushed. Do not confuse **returning response after commit** with **every DTO field being read post-commit**.
 
-## 32. Mẫu an toàn cho role assignment
+## 32. Safe pattern for role assignment
 
-Đây là workflow khác hẳn profile edit.
+This workflow is completely separate from profile editing.
 
-### 32.1. DTO dành cho admin command
+### 32.1. DTO for admin command
 
 ```java
 public record GrantRoleCommand(
@@ -2146,7 +2146,7 @@ public record GrantRoleCommand(
 ) {}
 ```
 
-### 32.2. Service phải kiểm tra chính target role
+### 32.2. Service must check the target role itself
 
 ```java
 @Transactional
@@ -2179,17 +2179,17 @@ public void grantRole(
 }
 ```
 
-### 32.3. Tránh privilege escalation qua hierarchy
+### 32.3. Prevent privilege escalation via hierarchy
 
-Một admin chỉ được cấp role USER không nhất thiết được cấp SUPER_ADMIN. `policy.requireCanGrant` phải xét **vai trò đích**, không chỉ actor có quyền “ROLE_ASSIGN”.
+An admin permitted to grant `USER` must not necessarily be permitted to grant `SUPER_ADMIN`. `policy.requireCanGrant` must inspect the **target role**, not only whether the actor holds “ROLE_ASSIGN”.
 
-### 32.4. Bảo vệ quyền không chỉ ở thời điểm ghi
+### 32.4. Protect permissions beyond write time
 
-Role changes có thể ảnh hưởng active sessions, tokens, caches hoặc các permission grants khác. Thiết kế invalidation/revocation theo business security policy, không kỳ vọng JPA merge tự cập nhật mọi hệ thống phụ thuộc.
+Role changes can affect active sessions, tokens, caches, or other permission grants. Design invalidation/revocation per business security policy; never expect JPA merge to update dependent systems automatically.
 
-## 33. Kiểm thử mass assignment bằng request có trường cấm
+## 33. Testing mass assignment with forbidden-field requests
 
-Một test chỉ gửi JSON đúng theo DTO không chứng minh server chống overposting. Phải cố tình gửi **những field user không được sửa**.
+A test sending only valid DTO JSON does not prove the server blocks overposting. Intentionally send **fields the user is forbidden to edit**.
 
 ### 33.1. Fixture
 
@@ -2208,7 +2208,7 @@ Actor:
   authorities = SELF_PROFILE_EDIT
 ```
 
-### 33.2. Request tấn công
+### 33.2. Attack request
 
 ```http
 PUT /api/accounts/123/profile
@@ -2225,14 +2225,14 @@ Content-Type: application/json
 }
 ```
 
-### 33.3. Kết quả an toàn
+### 33.3. Safe outcomes
 
-Có hai policy được chấp nhận tùy API:
+Two policies are acceptable depending on the API:
 
-1. **Reject unknown/forbidden fields**, trả 400/422, không thay đổi bất kỳ dữ liệu nào.
-2. **Ignore unsupported fields** theo backward-compatibility policy, nhưng nếu thao tác profile thành công thì **chỉ** update displayName/phoneNumber, không đổi role/enabled/creditLimit/tenantId.
+1. **Reject unknown/forbidden fields**, returning 400/422 with zero data changes.
+2. **Ignore unsupported fields** per backward-compatibility policy, where if the profile update succeeds it updates **only** `displayName`/`phoneNumber` without touching `role`/`enabled`/`creditLimit`/`tenantId`.
 
-Chọn policy nhất quán và test rõ; không được có kết quả thứ ba là một số protected fields bị ghi.
+Pick a consistent policy and test it explicitly; there must never be a third outcome where some protected fields get written.
 
 ### 33.4. Spring MockMvc skeleton
 
@@ -2268,19 +2268,19 @@ void profileUpdateDoesNotAllowRoleEscalation()
 }
 ```
 
-`testUser` và `loadFreshAccount` là test helpers cần triển khai; đoạn code giả định endpoint được cấu hình **reject unknown properties**. Nếu chính sách là ignore unknown, đổi assertion HTTP status/allowed-field changes, nhưng vẫn assert protected fields không đổi.
+`testUser` and `loadFreshAccount` are test helpers to implement; the snippet assumes the endpoint is configured to **reject unknown properties**. If the policy is ignore unknown, adjust the HTTP status/allowed-field assertions while still asserting protected fields remain unchanged.
 
-### 33.5. Tại sao phải reload từ database?
+### 33.5. Why reload from the database?
 
-Một Java object trong test có thể giữ giá trị cũ do first-level cache, trong khi transaction khác đã commit thay đổi. Mở EntityManager mới hoặc thực hiện DB query độc lập sau transaction completion để xác nhận trạng thái thực.
+A Java object in a test can retain stale values from the first-level cache while another transaction committed changes. Open a fresh `EntityManager` or run an independent DB query after transaction completion to verify true persisted state.
 
-### 33.6. Test negative không chỉ đọc response
+### 33.6. Negative tests must not check only the response
 
-Không đủ assert JSON response không có `role`. Server có thể đã **sửa role ở DB nhưng không trả field ra response**. Assert database values và audit trail.
+Asserting the JSON response lacks `role` is insufficient. The server could have **updated `role` in the DB without returning it in the response**. Assert database values and audit trails.
 
-## 34. Kiểm thử omitted, null và primitive defaults
+## 34. Testing omitted, null, and primitive defaults
 
-Một PATCH chỉ gửi displayName phải bảo toàn phone, enabled, creditLimit và associations nếu chúng không được đề cập.
+A PATCH sending only `displayName` must preserve `phone`, `enabled`, `creditLimit`, and associations if unmentioned.
 
 ### 34.1. Fixture
 
@@ -2310,7 +2310,7 @@ After:
     creditLimit = 1000000
 ```
 
-### 34.2. Explicit null có contract riêng
+### 34.2. Explicit null has its own contract
 
 Request:
 
@@ -2318,21 +2318,21 @@ Request:
 {"phoneNumber": null}
 ```
 
-Nếu API cho phép clear phone, database value trở thành NULL; nếu không, nhận validation error. Test phải khác omitted-field test.
+If the API permits clearing phone, the database value becomes NULL; otherwise return a validation error. This test must be separate from the omitted-field test.
 
-### 34.3. Empty string và zero
+### 34.3. Empty string and zero
 
-`{"displayName": ""}`, `{"creditLimit": 0}` và `{"enabled": false}` là các giá trị cụ thể. Không dùng một mapper bỏ qua “falsy values” vì nó có thể che mất các thay đổi hợp lệ hoặc bỏ qua lệnh clear do user muốn.
+`{"displayName": ""}`, `{"creditLimit": 0}`, and `{"enabled": false}` are concrete values. Never use a mapper that skips “falsy values”, as that can mask valid updates or ignore user-requested clears.
 
-### 34.4. Test PUT replacement
+### 34.4. Testing PUT replacement
 
-Nếu PUT contract là thay thế **toàn bộ profile representation** (ví dụ displayName và phone), thiếu phone có thể mang nghĩa clear, nhưng vẫn không được đụng server-owned role/tenant. Phân biệt resource representation “profile” với nguyên entity “account”.
+If the PUT contract replaces the **entire profile representation** (e.g., `displayName` and `phone`), omitting `phone` may mean clearing it, yet must never touch server-owned `role`/`tenant`. Distinguish the “profile” resource representation from the entire “account” entity.
 
-### 34.5. Thêm field mới vào entity
+### 34.5. Adding a new field to the entity
 
-Khi entity thêm `passwordResetRequired`, `riskLevel` hoặc `emailVerified`, test overposting phải bổ sung fields này. Dùng DTO allowlist giúp field mới không tự được cập nhật khi endpoint không thay đổi, nhưng regression tests vẫn hữu ích.
+When an entity adds `passwordResetRequired`, `riskLevel`, or `emailVerified`, add these fields to overposting tests. Using DTO allowlists keeps new fields non-updatable automatically while endpoints stay unchanged, yet regression tests remain valuable.
 
-## 35. Kiểm thử IDOR và tenant boundary
+## 35. Testing IDOR and tenant boundaries
 
 ### 35.1. Cross-tenant ID
 
@@ -2342,7 +2342,7 @@ Target account tenant B, accountId=456
 Request PATCH /api/accounts/456/profile
 ```
 
-Expected: 404 hoặc 403 theo policy; tenant B row không đổi.
+Expected: 404 or 403 per policy; tenant B row unchanged.
 
 ### 35.2. Same-tenant different owner
 
@@ -2352,7 +2352,7 @@ Target user 124 in tenant A
 Action self-service profile update
 ```
 
-Nếu self-service chỉ cho sửa bản thân, request phải bị từ chối dù tenant match. Test này bắt lỗi code chỉ dùng `findByIdAndTenantId` mà quên ownership.
+If self-service only permits editing oneself, the request must be denied despite matching tenant. This test catches code using `findByIdAndTenantId` without an ownership check.
 
 ### 35.3. Relationship IDOR
 
@@ -2360,25 +2360,25 @@ Nếu self-service chỉ cho sửa bản thân, request phải bị từ chối 
 {"departmentId": 999}
 ```
 
-Nếu department 999 thuộc tenant B, lệnh từ tenant A không được liên kết dù FK hợp lệ. Nếu department 999 thuộc tenant A nhưng actor không được tham gia, vẫn phải reject.
+If department 999 belongs to tenant B, tenant A's command must not link it even if the FK is valid. If department 999 belongs to tenant A yet the actor lacks permission to join, it must still be rejected.
 
 ### 35.4. Child membership
 
-User được sửa `OrderItem#50` của Order A nhưng gửi `itemId=60` thuộc Order B. Dù cả hai orders ở cùng tenant, phải xác minh child thuộc parent được phép sửa. Test rằng B không bị ảnh hưởng.
+A user allowed to edit `OrderItem#50` of Order A sends `itemId=60` belonging to Order B. Even if both orders share a tenant, verify the child belongs to the permitted parent. Assert B is untouched.
 
-### 35.5. Không lộ through error details
+### 35.5. Avoid leaking via error details
 
-Không nên thông báo:
+Never return:
 
 ```text
 Department 999 exists but belongs to tenant B.
 ```
 
-cho caller không được xem tenant B. Sử dụng safe “not found/not permitted” response theo policy.
+to a caller barred from viewing tenant B. Return a safe “not found/not permitted” response per policy.
 
-## 36. Kiểm thử cascade và collections
+## 36. Testing cascades and collections
 
-### 36.1. Kịch bản cascade MERGE
+### 36.1. `MERGE` cascade scenario
 
 Fixture:
 
@@ -2388,11 +2388,11 @@ Order #1001 in DRAFT:
     Item #502 unitPrice=100000
 ```
 
-Payload đổi note nhưng kèm:
+Payload edits note alongside:
 
 ```json
 {
-  "note": "Giao trong giờ hành chính",
+  "note": "Deliver during office hours",
   "items": [
     {
       "id": 501,
@@ -2403,237 +2403,237 @@ Payload đổi note nhưng kèm:
 }
 ```
 
-Nếu endpoint chỉ cho sửa note, integration test assert **cả hai items và giá** giữ nguyên.
+If the endpoint only allows editing `note`, integration tests assert **both items and prices** remain unchanged.
 
 ### 36.2. Orphan removal regression
 
-Gửi PATCH note **không có items field**; assert Item #501/#502 vẫn tồn tại sau transaction. Điều này giúp phát hiện mapper tạo empty child collection rồi thay thế managed collection.
+Send PATCH `note` **without an `items` field**; assert Item #501/#502 still exist after the transaction. This catches mappers that create an empty child collection and replace the managed collection.
 
-### 36.3. Client yêu cầu xóa child
+### 36.3. Client requests deleting a child
 
-Nếu endpoint cho xóa một item, service phải:
+If an endpoint allows deleting an item, the service must:
 
-1. Load parent theo tenant.
-2. Check action/state permission.
-3. Load child thuộc chính parent.
-4. Gọi domain `removeItem`.
-5. Flush/commit và xác minh đúng một child bị xóa.
+1. Load parent scoped by tenant.
+2. Check action/state permissions.
+3. Load child belonging to that exact parent.
+4. Call domain `removeItem`.
+5. Flush/commit and verify exactly one child was removed.
 
-Không nhận một danh sách IDs mới rồi coi mọi IDs bị thiếu phải delete, trừ khi API replacement semantics được xác định rõ và có quyền đầy đủ.
+Never accept a new ID list and treat every omitted ID as deleted unless API replacement semantics are explicit and fully authorized.
 
 ### 36.4. Many-to-many role links
 
-Profile update gửi `roles:[{"id":1}]` phải không làm thêm link USER→ADMIN. Test trực tiếp `user_roles` join table, không chỉ `Role` entity fields.
+A profile update sending `roles:[{"id":1}]` must not add a USER→ADMIN link. Test the `user_roles` join table directly, not just `Role` entity fields.
 
 ### 36.5. Provider-dependent lifecycle
 
-Các chi tiết merge/cascade/orphanRemoval phụ thuộc mapping, detached graph completeness, initialized collections và provider. Không viết test chỉ assert Java collection content; chạy với JPA provider/database tương đương production và kiểm tra rows thực.
+Exact `merge`/`cascade`/`orphanRemoval` details depend on mappings, detached graph completeness, initialized collections, and provider. Do not write tests asserting only Java collection contents; run against a production-equivalent JPA provider/database and inspect real rows.
 
-## 37. Kiểm thử optimistic locking và stale request
+## 37. Testing optimistic locking and stale requests
 
-Cần ít nhất hai lớp test.
+At least two layers of tests are needed.
 
 ### 37.1. Stale client version
 
-1. Client GET profile với version 7.
-2. Một lệnh khác commit, version tăng thành 8.
-3. Client gửi edit với expectedVersion 7.
-4. Service load version 8, thấy không khớp, trả 409/412.
-5. Database giữ version 8 và không ghi stale changes.
+1. Client GETs profile at version 7.
+2. Another command commits, bumping version to 8.
+3. Client submits edit with `expectedVersion` 7.
+4. Service loads version 8, detects mismatch, returns 409/412.
+5. Database keeps version 8 with no stale changes written.
 
-Đây là application precondition test.
+This is an application precondition test.
 
-### 37.2. Race giữa load và commit
+### 37.2. Race between load and commit
 
-Tạo hai independent EntityManagers/transactions:
+Create two independent EntityManagers/transactions:
 
 ```text
-T1 load account version=8
-T2 load account version=8
-T1 modify/commit -> version 9
-T2 modify/commit -> optimistic conflict/rollback
+T1 loads account version=8
+T2 loads account version=8
+T1 modifies/commits -> version 9
+T2 modifies/commits -> optimistic conflict/rollback
 ```
 
-`@Version` bảo vệ khi hai transactions cùng chỉnh phiên bản cũ. Test cần chắc chắn hai EMs độc lập và không bị một `@Transactional` test wrapper che transaction boundaries.
+`@Version` protects when two transactions concurrently modify the same old version. Tests must ensure two independent EMs are used without an outer `@Transactional` test wrapper masking transaction boundaries.
 
-### 37.3. Không phụ thuộc exception wrapper duy nhất
+### 37.3. Do not depend on a single exception wrapper
 
-Ở JPA có thể gặp `OptimisticLockException`; Spring có thể dịch sang optimistic locking data-access exception. Chọn assertions ở application boundary và kiểm tra DB outcome, vì wrapper/timing có thể khác provider.
+In JPA you may encounter `OptimisticLockException`; Spring may translate it into an optimistic locking data-access exception. Assert at the application boundary and inspect DB outcomes, since wrappers/timing vary by provider.
 
-### 37.4. Collection update và version
+### 37.4. Collection updates and versions
 
-Thay collection có tăng parent version hay không có thể phụ thuộc ownership/mapping/provider. Nếu business yêu cầu optimistic lock ở cấp aggregate, test đồng thời thay children/parent và chọn version/check strategy phù hợp; đừng giả định `@Version` trên parent tự bảo vệ mọi native/join-table writes.
+Whether modifying a collection bumps the parent's version depends on ownership/mapping/provider. If business rules demand aggregate-level optimistic locking, test concurrent child/parent edits and choose an appropriate version/check strategy; never assume `@Version` on the parent protects all native/join-table writes.
 
-### 37.5. Bulk UPDATE regression
+### 37.5. Bulk UPDATE regressions
 
-Nếu có JPQL bulk update, test affected-row count khi expectedVersion sai, increment version khi thành công và clear/reload persistence context để tránh stale managed state.
+If using JPQL bulk updates, test affected-row counts when `expectedVersion` mismatches, version increments on success, and persistence context clear/reload to prevent stale managed state.
 
-## 38. Kiểm thử transaction và side effects
+## 38. Testing transactions and side effects
 
 ### 38.1. Authorization failure rollback
 
-Nếu policy từ chối, assert không thay database row, join table, audit success record hoặc outbox success event.
+When policy denies, assert no changes to database rows, join tables, success audit records, or success outbox events.
 
 ### 38.2. Constraint error rollback
 
-Thử đổi email thành email trùng đã có. Database UNIQUE từ chối; transaction rollback. Không có phần profile được commit nửa chừng nếu operation có atomicity requirement.
+Try changing email to an already-used email. Database `UNIQUE` rejects it; transaction rolls back. No half-committed profile changes remain if atomicity is required.
 
 ### 38.3. Service call + commit
 
-Integration test phải quan sát transaction hoàn tất, không chỉ mock `repository.save` được gọi. Dùng EntityManager mới hoặc DB query sau commit để xác minh.
+Integration tests must observe transaction completion, not just mock `repository.save` being invoked. Use a fresh EntityManager or DB query post-commit to verify.
 
 ### 38.4. Email/outbox
 
-Thử lệnh đổi role nhưng DB commit fail; email thông báo đổi role không được gửi với “đổi thành công”. Nếu event lưu outbox trong cùng transaction, audit/outbox row rollback theo.
+Trigger a role change where DB commit fails; a “role updated successfully” email must not be sent. If events live in an outbox table in the same transaction, the audit/outbox row rolls back too.
 
-### 38.5. Retry không biến unauthorized thành authorized
+### 38.5. Retries must not turn unauthorized into authorized
 
-Authorization failure hoặc invalid input không nên tự retry. Với transient DB error có thể retry trên transaction/context mới theo idempotency policy; mỗi retry vẫn phải enforce permissions và current state.
+Authorization failures or invalid inputs should never auto-retry. Transient DB errors may retry in a fresh transaction/context per idempotency policy; every retry must still enforce permissions and current state.
 
-### 38.6. Transaction isolation và TOCTOU
+### 38.6. Transaction isolation and TOCTOU
 
-Nếu permission phụ thuộc vào ownership/status có thể đổi đồng thời, cần xem isolation, version checks, pessimistic locking hoặc conditional UPDATE. Một authorization check trong transaction **không có nghĩa mọi dữ liệu liên quan không thể đổi trước commit**. Chọn concurrency model theo invariant quan trọng.
+If permissions depend on ownership/status that can change concurrently, evaluate isolation, version checks, pessimistic locking, or conditional UPDATE. An authorization check inside a transaction **does not mean related data cannot change before commit**. Pick a concurrency model matching critical invariants.
 
-## 39. Những biện pháp tưởng an toàn nhưng chưa đủ
+## 39. Measures that look safe but are insufficient
 
-### 39.1. Chỉ dùng `@JsonIgnore`
+### 39.1. Using only `@JsonIgnore`
 
-`@JsonIgnore` hoặc `@JsonProperty(access = READ_ONLY)` có thể chặn serialization/deserialization của một field trong Jackson, nhưng không bảo vệ:
+`@JsonIgnore` or `@JsonProperty(access = READ_ONLY)` can block serialization/deserialization of a field in Jackson, yet does not protect against:
 
-- BeanUtils/MapStruct reflection copy ở service.
-- Message consumer tạo entity trực tiếp.
-- Bulk JPQL/native SQL writer.
-- Một endpoint khác dùng DTO có field nhạy cảm.
+- BeanUtils/MapStruct reflection copying in the service.
+- Message consumers building entities directly.
+- Bulk JPQL/native SQL writers.
+- Another endpoint using a DTO that includes the sensitive field.
 
-**Sử dụng DTO allowlist + authorization như cơ chế chính; Jackson annotations chỉ là một lớp phụ.**
+**Use DTO allowlists + authorization as the primary mechanism; Jackson annotations are only a secondary layer.**
 
-### 39.2. Chỉ dùng `@Column(updatable=false)`
+### 39.2. Using only `@Column(updatable=false)`
 
-Nó ảnh hưởng SQL UPDATE do JPA tạo với cột đó. Không ngăn client chọn ID khác, thêm record mới với tenant sai, sửa associations hay field khác. Cũng không thay policy ở domain.
+It affects JPA-generated SQL UPDATEs for that column. It does not stop clients from picking another ID, inserting new records with the wrong tenant, altering associations, or editing other fields. Nor does it replace domain policy.
 
-### 39.3. Chỉ dùng `@Version`
+### 39.3. Using only `@Version`
 
-Version chống một số concurrent write conflicts, không xác định actor có quyền đổi role/creditLimit. Một request có expectedVersion đúng vẫn có thể tấn công mass assignment nếu mapping cho phép.
+Version prevents certain concurrent write conflicts, without determining whether the actor may change `role`/`creditLimit`. A request carrying the valid `expectedVersion` can still perform mass assignment if mapping allows it.
 
-### 39.4. Chỉ dùng `@Valid`
+### 39.4. Using only `@Valid`
 
-Validation giúp kiểm tra shape/invariants, không quyết định quyền người dùng. `role=ADMIN` có thể là một enum hợp lệ nhưng không được phép.
+Validation checks shapes/invariants, not user permissions. `role=ADMIN` can be a valid enum value while still unauthorized.
 
-### 39.5. Chỉ dùng Spring Security `@PreAuthorize("isAuthenticated()")`
+### 39.5. Using only Spring Security `@PreAuthorize("isAuthenticated()")`
 
-Đăng nhập không có nghĩa sở hữu resource hoặc được sửa mọi fields. Cần row-level/action-level policy.
+Being logged in does not confer resource ownership or permission over every field. Row-level/action-level policies are needed.
 
-### 39.6. Chỉ dùng repository `findById`
+### 39.6. Using only repository `findById`
 
-ID do client chọn có thể thuộc tenant/owner khác; phải scope/authorize.
+Client-selected IDs can belong to another tenant/owner; scoping/authorization is required.
 
-### 39.7. Chỉ bỏ setter nhạy cảm
+### 39.7. Simply omitting sensitive setters
 
-JPA field access/reflection/mappers có thể ghi private fields; thiếu setter giúp domain API rõ hơn nhưng không phải bảo vệ duy nhất.
+JPA field access/reflection/mappers can write private fields; omitting setters clarifies the domain API but is not a standalone defense.
 
-### 39.8. Chỉ dùng Hibernate `@DynamicUpdate`
+### 39.8. Using only Hibernate `@DynamicUpdate`
 
-`@DynamicUpdate` có thể khiến SQL chỉ update dirty columns theo provider-specific strategy, nhưng **giá trị role sai do merge vẫn có thể được xem là dirty**. Nó là tối ưu DML, không phải field allowlist/security control.
+`@DynamicUpdate` can emit SQL updating only dirty columns per provider strategy, yet **an unauthorized `role` value introduced by merge still counts as dirty**. It is a DML optimization, not a field allowlist/security control.
 
-### 39.9. Chỉ dùng dirty checking
+### 39.9. Relying only on dirty checking
 
-Dirty checking hoạt động trên managed state, không biết thay đổi đó có được phép. Copy properties từ request vào managed entity có cùng rủi ro như merge.
+Dirty checking tracks managed state changes without knowing whether those changes are authorized. Copying request properties onto a managed entity carries the same risk as merge.
 
-### 39.10. Chỉ dùng tenant ID từ HTTP request
+### 39.10. Taking tenant ID from the HTTP request
 
-`request.tenantId` do client kiểm soát, không đáng tin. Tenant scope phải lấy từ authenticated context/authorized delegation, không lấy từ field được client tùy ý chọn.
+`request.tenantId` is client-controlled and untrusted. Tenant scope must come from an authenticated context/authorized delegation, never an arbitrary client-supplied field.
 
-### 39.11. Chỉ kiểm tra tenant của parent
+### 39.11. Checking only the parent's tenant
 
-Child/related entity có thể thuộc tenant khác hoặc parent khác. Cần check association membership/cross-tenant integrity.
+Child/related entities can belong to another tenant or parent. Check association membership/cross-tenant integrity.
 
-### 39.12. Chỉ map IDs rồi gọi `getReference`
+### 39.12. Mapping IDs and calling `getReference`
 
-`getReference` có thể cho proxy mà không xác minh ownership/existence ngay. Chưa đủ cho authorization.
+`getReference` can return a proxy without checking ownership/existence immediately. Insufficient for authorization.
 
-### 39.13. Chỉ trả 200 khi `save()` không ném lỗi
+### 39.13. Returning 200 just because `save()` threw no error
 
-SQL/constraints có thể fail ở commit. Phải xác nhận transaction completion, tránh side effects trước commit.
+SQL/constraints can fail at commit. Verify transaction completion and avoid side effects before commit.
 
-### 39.14. Chỉ test response không chứa role
+### 39.14. Testing only that the response omits `role`
 
-API có thể đã sửa role ở DB nhưng không serialize nó. Kiểm tra persisted state và relationship join tables.
+The API might have modified `role` in the DB without serializing it. Inspect persisted state and relationship join tables.
 
-### 39.15. Chỉ test user hợp lệ
+### 39.15. Testing only valid users
 
-Happy-path tests không phát hiện IDOR, overposting, omitted fields, client NULL, cascade MERGE hay stale version.
+Happy-path tests miss IDOR, overposting, omitted fields, client NULLs, `MERGE` cascades, and stale versions.
 
-### 39.16. Chỉ xử lý role ở frontend
+### 39.16. Handling roles only on the frontend
 
-Frontend ẩn ô role không ngăn curl gửi `{"role":"ADMIN"}`. Policy phải nằm server-side.
+Hiding a role input in the UI does not stop curl from sending `{"role":"ADMIN"}`. Policies must reside server-side.
 
-### 39.17. Chỉ dùng `CascadeType.MERGE` vì “tiện”
+### 39.17. Using `CascadeType.MERGE` for “convenience”
 
-Merge graph có thể sửa related entities từ nested payload; cascade không tự hiểu quyền và business aggregate boundaries.
+Merging graphs can mutate related entities from nested payloads; cascades do not understand permissions or business aggregate boundaries.
 
-### 39.18. Chỉ xóa phần tử trong Java Set
+### 39.18. Removing elements from a Java `Set` casually
 
-Việc thay đổi many-to-many links có thể cấp/tước quyền trên DB. Kiểm tra authorization cho association update.
+Altering many-to-many links can grant/revoke database privileges. Check authorization on association updates.
 
-### 39.19. Chỉ dùng `NullValuePropertyMappingStrategy.IGNORE`
+### 39.19. Using only `NullValuePropertyMappingStrategy.IGNORE`
 
-Nó có thể giúp giữ field khi source null nhưng không giải quyết explicit null/absent semantics hoàn chỉnh, không chặn protected non-null values và không thay authorization.
+It helps preserve fields on null source values, yet does not fully solve explicit null vs. absent semantics, stop protected non-null values, or replace authorization.
 
-### 39.20. Chỉ dùng `saveAndFlush()`
+### 39.20. Relying on `saveAndFlush()`
 
-Flush không phải commit. Không đảm bảo transaction thành công hoặc side effect ngoài DB được đồng bộ.
+Flush is not commit. It does not guarantee the transaction succeeded or external side effects are synchronized.
 
-### 39.21. Chỉ bắt lỗi rồi tiếp tục cùng transaction
+### 39.21. Catching errors and continuing in the same transaction
 
-Sau persistence/constraint failure, transaction có thể rollback-only. Bắt exception không tự sửa context/transaction. Rollback rồi xác định hướng xử lý trong transaction mới.
+After a persistence/constraint failure, the transaction may be rollback-only. Catching the exception does not heal the context/transaction. Roll back and handle in a new transaction.
 
-### 39.22. Chỉ kiểm tra quyền tại controller
+### 39.22. Checking permissions only at the controller
 
-Batch import, message consumer hoặc service khác có thể gọi command service trực tiếp. Authorization phải có boundary tin cậy đủ gần thao tác domain.
+Batch imports, message consumers, or other services may invoke command services directly. Authorization needs a trusted boundary close to the domain operation.
 
-### 39.23. Chỉ dùng DB foreign key
+### 39.23. Relying solely on DB foreign keys
 
-FK bảo vệ reference tồn tại, không nhất thiết bảo vệ cùng tenant hoặc actor có quyền liên kết. Có thể dùng composite FK/RLS bổ sung, vẫn cần app policy.
+FKs ensure referenced rows exist, not same-tenant alignment or actor permission to link. Composite FKs/RLS can supplement, yet application policy remains essential.
 
-### 39.24. Chỉ sử dụng native UPDATE cho nhanh
+### 39.24. Using native UPDATE solely for speed
 
-Bulk/native writes có thể bypass lifecycle/`@Version`/auditing, thậm chí cập nhật nhiều rows nếu WHERE thiếu tenant. Cần allowlist, scoped predicates, rowcount và tests.
+Bulk/native writes can bypass lifecycle/`@Version`/auditing, or even update multiple rows if `WHERE` omits tenant. Require allowlists, scoped predicates, row counts, and tests.
 
-### 39.25. Chỉ nghĩ “internal API là trusted”
+### 39.25. Assuming “internal APIs are trusted”
 
-Một internal service có thể nhận dữ liệu client đã được forward, hoặc credentials của nó bị lạm dụng. Các command service vẫn nên duy trì invariant/authorization theo trust boundary rõ.
+An internal service may forward client data, or its credentials may be misused. Command services should still enforce invariants/authorization per clear trust boundaries.
 
-## 40. So sánh các chiến lược cập nhật
+## 40. Comparison of update strategies
 
-| Chiến lược | Ưu điểm | Nhược điểm/rủi ro | Khi phù hợp |
+| Strategy | Pros | Cons/risks | When appropriate |
 |---|---|---|---|
-| Deserialize JSON trực tiếp thành entity rồi `merge` | Ít code | Mass assignment, NULL/default overwrite, cascade graph, stale state | **Không nên** cho untrusted public inputs |
-| Tạo entity mới từ DTO rồi `save` | Dễ viết | Similar merge/isNew, mất existing state | Chỉ với create thật sự và server-owned fields đã kiểm soát |
-| BeanUtils copy tất cả vào managed entity | Ít mapping code | Mở rộng field ngoài ý muốn khi DTO thay đổi | Không dùng với security-sensitive updates |
-| MapStruct allowlist vào managed entity | Compile-time mapping rõ | Vẫn cần authorization, null/patch semantics | Dữ liệu đơn giản, nhiều fields công khai |
-| Load managed + domain method | Rõ invariant/authorization, tránh merge untrusted | Cần SELECT, domain/service code | **Mặc định tốt** cho business commands |
-| Explicit scoped JPQL UPDATE | Ít round trips, allowlisted columns | Bypass callbacks/dirty check/version nếu không tự xử lý | Trường đơn giản, invariants rõ và được test |
-| JSON Patch qua allowlisted operations | Hỗ trợ partial updates phức tạp | Patch parser/path rules, security checks | API cần genuine partial semantics |
-| Trusted detached aggregate merge | Có thể tái sử dụng graph snapshot | Version/cascade/graph completeness, khó audit | Internal workflow có ownership/trust rõ |
+| Deserialize JSON directly to entity and `merge` | Minimal code | Mass assignment, NULL/default overwrites, cascade graphs, stale state | **Never** for untrusted public inputs |
+| Construct new entity from DTO and `save` | Easy to write | Merge/isNew risks, loses existing state | Only for true creates with controlled server-owned fields |
+| BeanUtils copy all into managed entity | Little mapping code | Accidental field exposure as DTO changes | Avoid for security-sensitive updates |
+| MapStruct allowlist into managed entity | Explicit compile-time mapping | Still needs authorization, null/patch semantics | Simple data, many public fields |
+| Load managed + domain method | Clear invariants/authorization, avoids untrusted merge | Needs SELECT, domain/service code | **Good default** for business commands |
+| Explicit scoped JPQL UPDATE | Fewer round trips, allowlisted columns | Bypasses callbacks/dirty check/version unless handled | Simple fields, clear invariants, tested |
+| JSON Patch via allowlisted operations | Complex partial updates | Patch parser/path rules, security checks | APIs requiring genuine partial semantics |
+| Trusted detached aggregate merge | Reuses graph snapshot | Version/cascade/graph completeness, harder audit | Internal workflows with clear ownership/trust |
 
-### 40.1. Câu hỏi quyết định
+### 40.1. Decision checklist questions
 
-Trước khi chọn `merge()` cho dữ liệu input:
+Before choosing `merge()` for input data:
 
-1. Đầu vào có phải entity đầy đủ đã được tạo từ một **nguồn đáng tin** không?
-2. Mọi persistent fields/associations có thực sự được phép copy không?
-3. Các trường absent/null có semantic rõ không?
-4. Entity/children có cùng tenant/owner được xác minh không?
-5. Có @Version hoặc concurrency precondition thích hợp không?
-6. Cascade MERGE/orphanRemoval có ảnh hưởng related rows không?
-7. Có business transitions/audit/side effects cần domain methods không?
-8. Transaction completion/error handling có được test không?
+1. Is the input a complete entity constructed from a **trusted source**?
+2. Are all persistent fields/associations truly permitted to be copied?
+3. Are absent/null field semantics unambiguous?
+4. Are entity/children verified for same tenant/owner?
+5. Are `@Version` or concurrency preconditions appropriate?
+6. Will `MERGE` cascade/`orphanRemoval` affect related rows?
+7. Are there business transitions/auditing/side effects requiring domain methods?
+8. Are transaction completion and error handling tested?
 
-Nếu một câu trả lời là “không chắc”, **không** merge nguyên incoming entity; chọn command/DTO allowlist và kiểm tra context trước.
+If any answer is “unsure”, **do not** merge the incoming entity wholesale; choose command/DTO allowlists and check context first.
 
-### 40.2. Quy tắc ưu tiên
+### 40.2. Priority rule
 
-Với input từ web/mobile API, cách bắt đầu là:
+For web/mobile API inputs, start with:
 
 ```text
 Request DTO
@@ -2645,55 +2645,55 @@ Request DTO
  -> response DTO
 ```
 
-Chỉ chuyển sang bulk query/advanced patching khi có lý do rõ và bảo vệ tương ứng.
+Switch to bulk queries/advanced patching only with clear justification and matching safeguards.
 
-## 41. Ma trận mối đe dọa và lớp phòng vệ
+## 41. Threat and defense matrix
 
-| Tấn công/tình huống | Dấu hiệu | Lớp bảo vệ chính | Test cần có |
+| Attack/scenario | Symptom | Primary defense | Required test |
 |---|---|---|---|
-| Self-assign ADMIN | `"role":"ADMIN"` trong profile JSON | DTO allowlist + role command policy | Role DB không đổi |
-| Cross-tenant update | Path ID của tenant khác | Tenant-scoped repository + authorization | Target row không đổi, safe 404/403 |
-| Same-tenant IDOR | ID user khác cùng tenant | Ownership/action policy | Denied + DB unchanged |
-| Client chọn tenant | `"tenantId":"B"` | Server current tenant | Tenant ID không đổi |
-| Reset enabled mặc định | Omitted primitive boolean | DTO, no entity merge | Enabled giữ nguyên |
-| Xóa phone ngoài ý muốn | Omitted → NULL | PATCH presence semantics | Omitted preserves, explicit null as policy |
-| Sửa giá order item | Nested payload có unitPrice | Child allowlist/domain invariants | Price DB không đổi |
-| Xóa items do empty list | Omitted collection mapped as [] | Không replace collection từ request | Children giữ nguyên |
-| Thay role memberships | Nested many-to-many links | Dedicated grant/revoke command | Join table không đổi |
-| Associate resource B vào A | Client-controlled departmentId | Related entity tenant/permission checks | Cross-tenant link denied |
-| Client stale edit | expectedVersion cũ | Precondition + @Version | Conflict, no lost update |
-| Concurrent update | Hai transactions version N | @Version/conditional update | Một commit, một conflict |
-| Bulk update bypass policy | UPDATE WHERE id=? | Scoped WHERE + rowcount + version | Unauthorized 0 affected |
+| Self-assign ADMIN | `"role":"ADMIN"` in profile JSON | DTO allowlist + role command policy | DB role unchanged |
+| Cross-tenant update | Path ID from another tenant | Tenant-scoped repository + authorization | Target row unchanged, safe 404/403 |
+| Same-tenant IDOR | Another user's ID in same tenant | Ownership/action policy | Denied + DB unchanged |
+| Client chooses tenant | `"tenantId":"B"` | Server current tenant | Tenant ID unchanged |
+| Reset `enabled` to default | Omitted primitive boolean | DTO, no entity merge | `enabled` preserved |
+| Unintended phone wipe | Omitted → NULL | PATCH presence semantics | Omitted preserves, explicit null per policy |
+| Tamper order item price | Nested payload has `unitPrice` | Child allowlist/domain invariants | DB price unchanged |
+| Wipe items via empty list | Omitted collection mapped as `[]` | Never replace collection from request | Children preserved |
+| Modify role memberships | Nested many-to-many links | Dedicated grant/revoke command | Join table unchanged |
+| Associate resource B into A | Client-controlled `departmentId` | Related entity tenant/permission checks | Cross-tenant link denied |
+| Stale client edit | Stale `expectedVersion` | Precondition + `@Version` | Conflict, no lost update |
+| Concurrent update | Two transactions at version N | `@Version`/conditional update | One commits, one conflicts |
+| Bulk update bypasses policy | `UPDATE WHERE id=?` | Scoped `WHERE` + row count + version | Unauthorized 0 affected |
 | DB constraint violation | Duplicate email/invalid FK | DB constraints + rollback | No partial commit |
-| Audit side effect sớm | Email sent before rollback | Outbox/after commit | No success event on rollback |
+| Premature audit side effect | Email sent before rollback | Outbox/after commit | No success event on rollback |
 | Sensitive response leak | Entity directly serialized | Response DTO allowlist | No protected JSON fields |
 
-### 41.1. Threat model không chỉ xét người dùng ác ý
+### 41.1. Threat models do not cover only malicious users
 
-Các lỗi tương tự có thể xuất hiện khi:
+Similar bugs arise when:
 
-- Frontend cũ gửi stale full DTO.
-- Batch import thiếu một field.
-- Mapper tự động thêm field sau refactor.
-- Business service được reuse ở endpoint mới.
-- Message schema thay đổi.
-- Migration thay tenant/owner relationships.
+- An old frontend sends a stale full DTO.
+- A batch import omits a field.
+- An automatic mapper picks up a field after refactoring.
+- A business service is reused at a new endpoint.
+- A message schema evolves.
+- A migration alters tenant/owner relationships.
 
-**Thiết kế tốt ngăn được cả lỗi lập trình không cố ý**, không chỉ tấn công.
+**Good design prevents accidental programming bugs too**, not only attacks.
 
-### 41.2. Quyền mặc định nên hạn chế
+### 41.2. Default to restrictive permissions
 
-Nếu API không có yêu cầu rõ cho client sửa field X, không nên đưa X vào request DTO chỉ “để sau này cần”. Khi cần mở quyền mới, tạo command và review policy/tests.
+If the API has no explicit requirement for clients to edit field X, do not add X to the request DTO “just in case we need it later”. When opening a new capability, create a dedicated command and review policy/tests.
 
-### 41.3. Kiểm tra audit và DB state
+### 41.3. Verify audits and DB state
 
-Một request bị từ chối không được tạo successful audit event; một update hợp lệ phải có audit theo domain policy. Security tests cần nhìn cả outcome và side effects, không chỉ HTTP status.
+A rejected request must never generate a successful audit event; a valid update must produce an audit record per domain policy. Security tests must check outcomes and side effects, not just HTTP status.
 
-## 42. Bài tập thực hành
+## 42. Practice exercises
 
-### Bài 1 — Nhận diện mass assignment
+### Exercise 1 — Identify mass assignment
 
-Đọc endpoint:
+Read this endpoint:
 
 ```java
 @PutMapping("/accounts/{id}")
@@ -2705,15 +2705,15 @@ public UserAccount save(
 }
 ```
 
-Entity có `role`, `tenantId`, `enabled`, `createdAt`, `creditLimit`. Hãy liệt kê ít nhất năm dữ liệu client có thể tác động trái phép và viết bản thiết kế thay thế bằng DTO allowlist.
+The entity has `role`, `tenantId`, `enabled`, `createdAt`, and `creditLimit`. List at least five pieces of data a client could affect improperly and write a replacement design using a DTO allowlist.
 
-### Bài 2 — `merge` có trả về chính object detached?
+### Exercise 2 — Does `merge` return the detached object itself?
 
-Tạo entity `UserAccount`, persist vào DB, đóng EntityManager, sửa detached object rồi `em2.merge(detached)`. Quan sát managed result và detached input; giải thích vì sao phải dùng instance do merge trả về nếu workflow thực sự cần merge.
+Create a `UserAccount` entity, persist to DB, close EntityManager, modify the detached object, and call `em2.merge(detached)`. Observe the managed result vs. the detached input; explain why you must use the instance returned by `merge` if the workflow genuinely requires merging.
 
-### Bài 3 — Omitted field
+### Exercise 3 — Omitted field
 
-DB hiện có:
+DB currently holds:
 
 ```text
 displayName = Mai
@@ -2722,134 +2722,134 @@ role = USER
 enabled = true
 ```
 
-Client gửi `{"displayName":"Mai Anh"}`. Mô tả expected state theo PATCH semantics và vì sao deserialize thẳng thành entity mới rồi merge có thể sai.
+Client sends `{"displayName":"Mai Anh"}`. Describe expected state under PATCH semantics and why deserializing straight into a new entity and merging can fail.
 
-### Bài 4 — Explicit null khác omitted
+### Exercise 4 — Explicit null vs. omitted
 
-Viết test cho hai request:
+Write tests for two requests:
 
 ```json
 {"displayName":"Mai Anh"}
 ```
 
-và:
+and:
 
 ```json
 {"phoneNumber":null}
 ```
 
-Thiết kế parser/DTO field-presence semantics để request đầu giữ phone, request sau clear phone nếu policy cho phép.
+Design parser/DTO field-presence semantics so the first preserves `phone` and the second clears `phone` if policy allows.
 
-### Bài 5 — Primitive default
+### Exercise 5 — Primitive default
 
-Entity có `boolean enabled=true`. Body không gửi enabled; mapper tạo new entity làm enabled=false. Viết regression test xác minh enabled không đổi khi client chỉ cập nhật displayName.
+Entity has `boolean enabled=true`. Request body omits `enabled`; a mapper constructs a new entity leaving `enabled=false`. Write a regression test verifying `enabled` remains unchanged when the client updates only `displayName`.
 
-### Bài 6 — DTO riêng cho role assignment
+### Exercise 6 — Separate DTO for role assignment
 
-Tách `EditProfileRequest` và `AssignRoleRequest`. Thiết kế hai service methods với action policies khác nhau, không dùng một DTO chứa role/creditLimit/tenant cho cả hai.
+Separate `EditProfileRequest` and `AssignRoleRequest`. Design two service methods with distinct action policies instead of sharing one DTO carrying `role`/`creditLimit`/`tenant`.
 
-### Bài 7 — Tenant-scoped lookup
+### Exercise 7 — Tenant-scoped lookup
 
-Viết repository:
+Write repository:
 
 ```java
 Optional<UserAccount> findByIdAndTenantId(
     Long id, String tenantId);
 ```
 
-Tạo actor tenant A cố PATCH account tenant B. Kỳ vọng resource không bị thay đổi và response không lộ tenant B.
+Create a tenant-A actor attempting to PATCH a tenant-B account. Expect the resource to stay unchanged and the response not to disclose tenant B.
 
-### Bài 8 — Same-tenant IDOR
+### Exercise 8 — Same-tenant IDOR
 
-Hai users A/B cùng tenant. Self-service profile endpoint chỉ được cập nhật chính mình. Chứng minh chỉ có tenant-scoped lookup vẫn chưa đủ; thêm ownership policy và test.
+Two users A/B share a tenant. A self-service profile endpoint may only update oneself. Demonstrate that tenant-scoped lookup alone is insufficient; add an ownership policy and test.
 
-### Bài 9 — Path ID và body ID xung đột
+### Exercise 9 — Conflicting path ID and body ID
 
-Request `PUT /accounts/123` với body `{"id":456,...}`. Thiết kế API DTO không có id; giải thích vì sao việc server chọn tùy ý một ID từ hai nguồn có thể gây lỗi truy cập.
+Request `PUT /accounts/123` with body `{"id":456,...}`. Design the API DTO without `id`; explain why letting the server arbitrarily pick one ID from two sources causes access bugs.
 
-### Bài 10 — MapStruct allowlist
+### Exercise 10 — MapStruct allowlist
 
-Viết `@BeanMapping(ignoreByDefault=true)` cho profile với chỉ `displayName` và `phoneNumber`. Thêm field mới `securityLevel` vào entity và xác nhận mapper không tự cập nhật field ấy.
+Write `@BeanMapping(ignoreByDefault=true)` for profile with only `displayName` and `phoneNumber`. Add a new `securityLevel` field to the entity and verify the mapper does not automatically update it.
 
-### Bài 11 — BeanUtils anti-pattern
+### Exercise 11 — BeanUtils anti-pattern
 
-Giả sử `BeanUtils.copyProperties(request, managedAccount)`. Khi DTO được thêm field `role`, điều gì xảy ra? Thay bằng explicit domain method/mapper allowlist và so sánh maintainability.
+Suppose `BeanUtils.copyProperties(request, managedAccount)`. When `role` is added to the DTO, what happens? Replace with explicit domain methods/allowlist mapper and compare maintainability.
 
-### Bài 12 — `@Column(updatable=false)`
+### Exercise 12 — `@Column(updatable=false)`
 
-Entity có tenantId `updatable=false`. Hãy chỉ ra ít nhất năm đường tấn công/lỗi mà annotation này không ngăn được (IDOR, INSERT sai tenant, native SQL, association, unauthorized fields).
+Entity has `tenantId` with `updatable=false`. Identify at least five attack/bug paths this annotation does not stop (IDOR, wrong-tenant INSERT, native SQL, associations, unauthorized fields).
 
-### Bài 13 — Cascade MERGE trên order items
+### Exercise 13 — `MERGE` cascade on order items
 
-`Order` có `cascade=MERGE` tới `items`. Client gửi nested `unitPrice=1` cho item thuộc đơn đã thanh toán. Thiết kế DTO chỉ đổi note và test unitPrice không đổi.
+`Order` has `cascade=MERGE` on `items`. Client sends nested `unitPrice=1` for an item on a paid order. Design a DTO that only edits `note` and test that `unitPrice` stays unchanged.
 
-### Bài 14 — Orphan removal
+### Exercise 14 — Orphan removal
 
-Entity `Order` có `orphanRemoval=true`. Một PATCH note không chứa items nhưng binder tạo empty collection. Giải thích rủi ro và thiết kế apply logic không thay collection khi request không đề cập items.
+Entity `Order` has `orphanRemoval=true`. A PATCH `note` omits `items`, yet the binder creates an empty collection. Explain the risk and design apply logic that leaves the collection untouched when `items` is absent.
 
-### Bài 15 — Child IDOR
+### Exercise 15 — Child IDOR
 
-Client sửa `OrderItem#60` nhưng item thuộc Order B, không phải Order A trong route. Viết repository/service check cả `tenantId`, `orderId`, `itemId` và bảo đảm không ảnh hưởng B.
+Client edits `OrderItem#60` belonging to Order B, not Order A in the route. Write repository/service checks covering `tenantId`, `orderId`, and `itemId`, ensuring B is unaffected.
 
-### Bài 16 — Many-to-many privilege escalation
+### Exercise 16 — Many-to-many privilege escalation
 
-`UserAccount.roles` là `@ManyToMany`. Client gửi `roles:[{id:1}]` khi sửa profile. Thiết kế security test kiểm tra `user_roles` join table không đổi.
+`UserAccount.roles` is `@ManyToMany`. Client sends `roles:[{id:1}]` during a profile update. Design a security test inspecting the `user_roles` join table to verify it is unchanged.
 
-### Bài 17 — Shared Role và cascade REMOVE
+### Exercise 17 — Shared Role and REMOVE cascade
 
-Một Role được nhiều users dùng. Vì sao `CascadeType.ALL` trên `UserAccount.roles` có thể nguy hiểm? Chọn cascade policy và command grant/revoke phù hợp.
+A Role is shared by many users. Why can `CascadeType.ALL` on `UserAccount.roles` be dangerous? Choose a proper cascade policy and grant/revoke commands.
 
-### Bài 18 — Reference thuộc tenant khác
+### Exercise 18 — Cross-tenant reference
 
-Client chuyển account sang `departmentId=99` của tenant B. Thiết kế `findByIdAndTenantId` cho Department và policy kiểm tra quyền trước khi gắn association.
+Client moves an account to `departmentId=99` belonging to tenant B. Design `findByIdAndTenantId` for Department and an authorization policy before attaching the association.
 
-### Bài 19 — `getReference`
+### Exercise 19 — `getReference`
 
-Thử lấy Department bằng `em.getReference(Department.class, id)`. Giải thích vì sao chỉ tạo proxy không xác minh actor có quyền sử dụng department và khi nào nên query scope trước.
+Try fetching Department with `em.getReference(Department.class, id)`. Explain why merely obtaining a proxy does not verify the actor has permission to use the department, and when scoped querying should run first.
 
-### Bài 20 — Business transition
+### Exercise 20 — Business transitions
 
-Order đã `SHIPPED`, client gửi `status=DRAFT` và `totalAmount=0`. Thiết kế domain method `cancel(...)`/`refund(...)` theo workflow thay vì generic setters; nêu invariant cần kiểm tra.
+Order is already `SHIPPED`; client sends `status=DRAFT` and `totalAmount=0`. Design workflow domain methods `cancel(...)`/`refund(...)` instead of generic setters; list invariants to verify.
 
-### Bài 21 — Optimistic locking trong hai transactions
+### Exercise 21 — Optimistic locking across two transactions
 
-Tạo hai EntityManagers load cùng account `version=7`, cả hai sửa phone, commit T1 trước T2. Assert T2 optimistic conflict/rollback và database chỉ có giá trị T1.
+Create two EntityManagers loading the same account at `version=7`, both editing `phone`, committing T1 before T2. Assert T2 hits optimistic conflict/rollback and the DB holds only T1's value.
 
-### Bài 22 — Stale client
+### Exercise 22 — Stale client
 
-Client GET version 7; sau đó DB lên version 8; client PATCH với expectedVersion 7. Service load version 8 và so sánh precondition; phân biệt với optimistic locking chống race load-to-commit.
+Client GETs version 7; DB advances to version 8; client PATCHes with `expectedVersion` 7. Service loads version 8 and compares the precondition; contrast this with optimistic locking protecting the load-to-commit race.
 
-### Bài 23 — ETag/If-Match
+### Exercise 23 — ETag/If-Match
 
-Thiết kế endpoint GET trả strong ETag gắn với version của profile; PATCH bắt buộc `If-Match`. Viết response 412 khi không khớp, 428 khi thiếu nếu API policy yêu cầu precondition.
+Design a GET endpoint returning a strong ETag bound to profile version; PATCH requires `If-Match`. Return 412 on mismatch, and 428 when missing if API policy mandates preconditions.
 
-### Bài 24 — Không copy version từ input
+### Exercise 24 — Do not copy version from input
 
-Code sai: `account.setVersion(dto.expectedVersion())`. Thay bằng comparison rồi managed entity update; giải thích vì sao version field phải được JPA quản lý.
+Wrong code: `account.setVersion(dto.expectedVersion())`. Replace with a comparison followed by managed entity update; explain why the version field must stay JPA-managed.
 
-### Bài 25 — Bulk JPQL update
+### Exercise 25 — Bulk JPQL update
 
-Viết `@Modifying @Query` chỉ update `displayName` theo `id + tenantId + expectedVersion` và increment numeric version. Check affected rows, xử lý 0 rows an toàn, không lộ resource ngoài tenant.
+Write `@Modifying @Query` updating only `displayName` by `id + tenantId + expectedVersion` and incrementing numeric version. Check affected rows, handle 0 rows safely, and avoid leaking out-of-tenant resources.
 
-### Bài 26 — Persistence context sau bulk DML
+### Exercise 26 — Persistence context after bulk DML
 
-Trong cùng EntityManager, load Account rồi chạy JPQL bulk UPDATE. Giải thích vì sao managed object có thể stale; chọn clear/refresh/transaction boundary phù hợp mà không làm mất pending changes.
+In the same EntityManager, load Account and then run a JPQL bulk UPDATE. Explain why the managed object can be stale; pick an appropriate clear/refresh/transaction boundary without dropping pending changes.
 
-### Bài 27 — Bean Validation vs authorization
+### Exercise 27 — Bean Validation vs. authorization
 
-`role=ADMIN` và `creditLimit=1000000` đều hợp lệ theo enum/range. Một user thường không được sửa chúng. Liệt kê layers DTO validation, domain rules, authorization và DB constraints và mục đích riêng.
+`role=ADMIN` and `creditLimit=1000000` are both valid under enum/range rules. Regular users must not edit them. List the layers—DTO validation, domain rules, authorization, DB constraints—and each layer's specific purpose.
 
-### Bài 28 — Response DTO
+### Exercise 28 — Response DTO
 
-Entity chứa password hash, role, tenant, credit limit, timestamps. Thiết kế `ProfileResponse` chỉ trả những fields cần UI. Viết test JSON response không có protected data; test riêng rằng DB cũng không bị mass assignment.
+Entity holds password hash, role, tenant, credit limit, and timestamps. Design `ProfileResponse` returning only fields needed by the UI. Write a JSON response test confirming protected data is absent; separately test that the DB suffered no mass assignment.
 
-### Bài 29 — Transaction rollback và audit
+### Exercise 29 — Transaction rollback and auditing
 
-Một lệnh role assignment tạo audit event, nhưng DB commit fail vì unique/FK constraint. Thiết kế transactional outbox/audit row để không gửi thông báo thành công sai.
+A role-assignment command generates an audit event, yet DB commit fails due to a unique/FK constraint. Design a transactional outbox/audit row so false success notifications are never sent.
 
-### Bài 30 — Bộ regression tests tổng hợp
+### Exercise 30 — Comprehensive regression test suite
 
-Viết integration test suite với các case:
+Write an integration test suite covering:
 
 ```text
 1. Happy path edit allowed fields
@@ -2869,359 +2869,359 @@ Viết integration test suite với các case:
 15. Response DTO contains no secrets
 ```
 
-Dùng database/provider gần production, chạy transaction thật và reload data bằng context mới.
+Use a production-like database/provider, run real transactions, and reload data with a fresh context.
 
-### Bài 31 — Trusted batch import
+### Exercise 31 — Trusted batch import
 
-Một batch nội bộ nhập customer updates từ đối tác có `externalId`, `displayName` và `status`. Thiết kế mapping command allowlist, tenant scoping và policy cho status; nêu vì sao “đối tác tin cậy” không tự cấp quyền thay role.
+An internal batch job imports partner customer updates with `externalId`, `displayName`, and `status`. Design command allowlist mapping, tenant scoping, and status policy; explain why “trusted partner” does not automatically grant permission to change roles.
 
-### Bài 32 — RLS và JPA multitenancy
+### Exercise 32 — RLS and JPA multi-tenancy
 
-Database có row-level security theo tenant, ứng dụng có Hibernate tenant filter. Những code paths nào cần test thêm: native SQL, bulk DML, privileged maintenance connections, admin overrides? Phân biệt enforcement của DB với policy sửa field ở application.
+Database enforces row-level security by tenant, and the app uses a Hibernate tenant filter. Which code paths need extra testing: native SQL, bulk DML, privileged maintenance connections, admin overrides? Contrast DB enforcement with application field-edit policies.
 
-### Bài 33 — Duplicate email
+### Exercise 33 — Duplicate email
 
-Hai transactions đổi email thành cùng giá trị. Pre-check cả hai pass, DB unique constraint từ chối một. Giải thích vì sao phải rollback transaction lỗi, trả conflict an toàn và giữ nguyên role/tenant.
+Two transactions change email to the same value. Pre-checks pass for both; DB unique constraint rejects one. Explain why the failed transaction must roll back, return a safe conflict, and preserve `role`/`tenant`.
 
-### Bài 34 — Audit actor
+### Exercise 34 — Audit actor
 
-Role assignment event chứa `actorId`, `tenantId` và `reason`. Những fields nào lấy từ authenticated context, những fields nào có thể là request input đã validate? Viết audit record không chứa password/token.
+Role assignment event carries `actorId`, `tenantId`, and `reason`. Which fields come from the authenticated context, and which may come from validated request input? Write an audit record without passwords/tokens.
 
-### Bài 35 — API thay đổi ownership
+### Exercise 35 — Ownership transfer API
 
-Thiết kế một workflow chuyển resource owner cần đồng ý/phê duyệt, validation cả old/new owner, quyền actor, tenant scope, audit và transaction. Giải thích vì sao generic `PATCH {"ownerId":...}` là quá rủi ro.
+Design a resource ownership transfer workflow requiring approval/consent, validation of both old and new owners, actor permissions, tenant scope, auditing, and transactions. Explain why a generic `PATCH {"ownerId":...}` is too risky.
 
-## 43. Câu hỏi tự kiểm tra
+## 43. Self-check questions
 
-**1. `EntityManager.merge()` được thiết kế để làm gì?**
+**1. What is `EntityManager.merge()` designed to do?**
 
-Hợp nhất persistent state của entity vào managed instance trong persistence context, trả về managed result. Nó không tự đánh giá authorization của client.
+Merge an entity's persistent state into a managed instance inside the persistence context, returning the managed result. It does not evaluate client authorization.
 
-**2. `merge(detached)` có làm chính detached object trở thành managed không?**
+**2. Does `merge(detached)` make the detached object itself managed?**
 
-Không. Managed instance là object được trả về; detached source thường vẫn detached.
+No. The managed instance is the returned object; the detached source usually stays detached.
 
-**3. `merge` có tự hiểu HTTP PATCH chỉ cập nhật fields có mặt trong JSON không?**
+**3. Does `merge` automatically understand that HTTP PATCH only updates fields present in JSON?**
 
-Không. Nó xử lý persistent state, không theo dõi JSON property presence.
+No. It handles persistent state and does not track JSON property presence.
 
-**4. Vì sao bỏ field khỏi JSON có thể nguy hiểm khi tạo entity mới rồi merge?**
+**4. Why can omitting fields from JSON be dangerous when creating a new entity and merging?**
 
-Các fields bị bỏ có thể thành null/default ở object rồi được copy vào managed instance.
+Omitted fields become null/defaults on the object and get copied onto the managed instance.
 
-**5. Omitted JSON field và explicit null có cùng nghĩa không?**
+**5. Do omitted JSON fields and explicit null have the same meaning?**
 
-Không bắt buộc; PATCH semantics thường phân biệt “không đổi” với “xóa giá trị”.
+Not necessarily; PATCH semantics often distinguish “unchanged” from “clear value”.
 
-**6. Vì sao primitive boolean đặc biệt dễ gây lỗi?**
+**6. Why are primitive booleans especially error-prone?**
 
-Không được gửi thì một new Java object có default false, dễ ghi đè giá trị true cũ.
+When omitted, a new Java object defaults to `false`, easily overwriting an existing `true`.
 
-**7. Mass assignment là gì?**
+**7. What is mass assignment?**
 
-Để input bên ngoài tự điều khiển các attributes/relationships vượt danh sách field được phép, thường qua deserialization/bulk property copying.
+Letting external input control attributes/relationships beyond the allowed field list, typically through deserialization or bulk property copying.
 
-**8. Overposting có cần attacker biết giao diện frontend không?**
+**8. Does overposting require the attacker to know the frontend UI?**
 
-Không. Client có thể tự gửi thêm JSON properties qua HTTP.
+No. Clients can send extra JSON properties directly over HTTP.
 
-**9. Chỉ ẩn form field role ở frontend có đủ an toàn không?**
+**9. Is simply hiding the `role` form field in the frontend secure enough?**
 
-Không. Authorization và allowlist phải được enforce ở server.
+No. Authorization and allowlists must be enforced on the server.
 
-**10. Một value enum ADMIN có thể hợp lệ về validation nhưng trái quyền không?**
+**10. Can a `role` enum value `ADMIN` be validation-valid yet unauthorized?**
 
-Có. Validation kiểm tra giá trị, authorization kiểm tra quyền thực hiện.
+Yes. Validation checks value shape; authorization checks permission to act.
 
-**11. Vì sao DTO update thường an toàn hơn nhận `@Entity` trực tiếp?**
+**11. Why is an update DTO usually safer than accepting `@Entity` directly?**
 
-Nó giới hạn schema input ở những fields mà use case cho phép, tách client contract khỏi persistent state.
+It restricts input schema to fields permitted by the use case, separating client contracts from persistent state.
 
-**12. DTO có tự bảo đảm authorization không?**
+**12. Does a DTO guarantee authorization automatically?**
 
-Không. Cần resource/action/tenant/field policy và trusted actor identity.
+No. Resource/action/tenant/field policies and trusted actor identity are still required.
 
-**13. Vì sao service nên load entity theo tenant và ID?**
+**13. Why should the service load the entity by tenant and ID?**
 
-Để giới hạn resource trong authorized tenant scope và có current state trước khi sửa.
+To constrain the resource to the authorized tenant scope and obtain current state before editing.
 
-**14. `findByIdAndTenantId` có đủ cho self-service profile edit không?**
+**14. Is `findByIdAndTenantId` enough for self-service profile editing?**
 
-Không nếu user có thể sửa tài khoản người khác trong cùng tenant; cần ownership check.
+No, if users could edit other accounts in the same tenant; an ownership check is needed.
 
-**15. IDOR/BOLA là gì trong ngữ cảnh update?**
+**15. What is IDOR/BOLA in an update context?**
 
-Caller dùng ID của resource không được phép truy cập để xem/sửa đối tượng.
+A caller using the ID of an unauthorized resource to view or edit that object.
 
-**16. Có nên lấy `tenantId` từ request body làm quyền truy cập không?**
+**16. Should `tenantId` be taken from the request body as access authority?**
 
-Không, trừ trusted delegation được kiểm tra; thường lấy từ authenticated context.
+No, unless verified trusted delegation applies; take it from the authenticated context.
 
-**17. `@Column(updatable=false)` có thay authorization không?**
+**17. Does `@Column(updatable=false)` replace authorization?**
 
-Không. Nó chỉ điều khiển JPA UPDATE assignments của cột ấy.
+No. It only controls JPA UPDATE assignments for that column.
 
-**18. `@JsonIgnore` có thay DTO allowlist không?**
+**18. Does `@JsonIgnore` replace a DTO allowlist?**
 
-Không. Nó chỉ ảnh hưởng một serialization/deserialization mechanism và không chặn những đường cập nhật khác.
+No. It only affects one serialization/deserialization mechanism and does not block other update paths.
 
-**19. Không có setter `setRole` có đủ để chống mass assignment không?**
+**19. Is omitting a `setRole` setter enough to stop mass assignment?**
 
-Không. Field access, reflection mapping, native SQL và các methods khác vẫn có thể sửa.
+No. Field access, reflection mapping, native SQL, and other methods can still modify it.
 
-**20. `BeanUtils.copyProperties(request, entity)` nguy hiểm ở đâu?**
+**20. Why is `BeanUtils.copyProperties(request, entity)` dangerous?**
 
-Có thể copy fields vượt quyền và fields mới thêm trong tương lai vào managed entity.
+It can copy unauthorized fields—and newly added fields in the future—into the managed entity.
 
-**21. MapStruct `ignoreByDefault=true` giúp gì?**
+**21. What does MapStruct `ignoreByDefault=true` help with?**
 
-Chỉ map những fields được liệt kê tường minh, giảm nguy cơ thêm field không chủ đích.
+It maps only explicitly listed fields, reducing unintended field additions.
 
-**22. MapStruct mapper có biết user có quyền sửa resource nào không?**
+**22. Does a MapStruct mapper know which resources a user may edit?**
 
-Không. Authorization phải được service/domain kiểm tra riêng.
+No. Authorization must be checked separately by the service/domain.
 
-**23. `NullValuePropertyMappingStrategy.IGNORE` có giải quyết mọi PATCH semantics không?**
+**23. Does `NullValuePropertyMappingStrategy.IGNORE` solve all PATCH semantics?**
 
-Không. Nó không tự phân biệt absent/explicit null và không chặn protected non-null fields.
+No. It does not distinguish absent vs. explicit null and does not block protected non-null fields.
 
-**24. HTTP PUT có đồng nghĩa JPA `merge` không?**
+**24. Is HTTP PUT synonymous with JPA `merge`?**
 
-Không. PUT là HTTP resource replacement semantics theo contract; merge là JPA persistence operation.
+No. PUT is HTTP resource replacement semantics per contract; `merge` is a JPA persistence operation.
 
-**25. JSON Patch có cần allowlist paths không?**
+**25. Does JSON Patch need path allowlisting?**
 
-Có. Không nên cho replace `/role`, `/tenantId` hoặc fields nhạy cảm tùy ý.
+Yes. Never allow arbitrary replacement of `/role`, `/tenantId`, or sensitive fields.
 
-**26. Vì sao command-specific DTOs có lợi?**
+**26. Why are command-specific DTOs beneficial?**
 
-Tách permissions/validation/audit cho profile edit, role assignment, credit limit, email verification thay vì một generic update.
+They isolate permissions, validation, and auditing for profile edits, role assignments, credit limits, and email verification instead of a single generic update.
 
-**27. Managed entity có cần `merge` sau khi gọi domain setter trong transaction không?**
+**27. Does a managed entity need `merge` after calling a domain setter inside a transaction?**
 
-Không, dirty checking có thể flush changes khi transaction hoàn tất.
+No; dirty checking flushes changes when the transaction completes.
 
-**28. Dirty checking có tự biết field bị sửa trái phép không?**
+**28. Does dirty checking know whether a field change was unauthorized?**
 
-Không. Mọi managed state changes có thể được ghi nếu mapping/transaction cho phép.
+No. Any managed state change can be written if mapping/transaction allow.
 
-**29. Spring Data `save(existingEntity)` có phải authorization mechanism không?**
+**29. Is Spring Data `save(existingEntity)` an authorization mechanism?**
 
-Không. Nó quản lý persistence theo entity new-state detection; không kiểm tra quyền.
+No. It manages persistence via entity new-state detection; it checks no permissions.
 
-**30. Spring Data `save` lúc nào cũng là SQL UPDATE không?**
+**30. Does Spring Data `save` always issue a SQL UPDATE?**
 
-Không. Có thể gọi persist/merge theo entity metadata, ID/version và isNew detection.
+No. It calls `persist` or `merge` based on entity metadata, ID/version, and `isNew` detection.
 
-**31. `saveAndFlush` có bảo đảm commit thành công không?**
+**31. Does `saveAndFlush` guarantee the commit succeeds?**
 
-Không. Flush đồng bộ SQL trong transaction nhưng commit có thể thất bại.
+No. Flush syncs SQL inside the transaction, yet commit can still fail.
 
-**32. Cascade MERGE làm gì?**
+**32. What does `MERGE` cascade do?**
 
-Cho phép merge operation lan tới related entities theo mapping; không kiểm tra authorization hay child ownership.
+Propagates merge operations to related entities per mapping; it checks neither authorization nor child ownership.
 
-**33. Vì sao nested JSON chứa `unitPrice` nguy hiểm?**
+**33. Why is nested JSON containing `unitPrice` dangerous?**
 
-Nếu được copy/merge vào child entity, nó có thể thay giá bán đã chốt trái nghiệp vụ.
+If copied/merged into a child entity, it can unlawfully alter finalized sales prices.
 
-**34. `orphanRemoval=true` gây rủi ro gì với empty collection?**
+**34. What risk does `orphanRemoval=true` pose with an empty collection?**
 
-Nếu association được cập nhật thành thiếu children, children có thể bị coi là orphan và bị xóa theo lifecycle.
+If the association updates with missing children, those children can be treated as orphans and deleted per lifecycle.
 
-**35. `orphanRemoval=false` có làm generic collection mapping an toàn không?**
+**35. Does `orphanRemoval=false` make generic collection mapping safe?**
 
-Không; relationship changes ngoài ý muốn vẫn có thể xảy ra.
+No; unintended relationship modifications can still occur.
 
-**36. Java `Set<Role>` có bảo vệ role assignment không?**
+**36. Does Java `Set<Role>` protect role assignment?**
 
-Không. Collection liên kết vẫn có thể bị cập nhật trái quyền trong join table.
+No. Linked collections can still be mutated improperly in the join table.
 
-**37. Vì sao tránh `CascadeType.ALL` với shared Role entity?**
+**37. Why avoid `CascadeType.ALL` with shared Role entities?**
 
-Nó có thể đưa các lifecycle operations không phù hợp sang một entity dùng chung, đặc biệt REMOVE.
+It can propagate inappropriate lifecycle operations onto shared entities, especially `REMOVE`.
 
-**38. `getReference(Department,id)` có kiểm tra tenant/ownership không?**
+**38. Does `getReference(Department,id)` check tenant/ownership?**
 
-Không. Nó có thể trả proxy mà chưa load/authorize row.
+No. It can return a proxy without loading/authorizing the row.
 
-**39. Foreign key có xác nhận actor được liên kết tới referenced entity không?**
+**39. Does a foreign key verify that the actor may link to the referenced entity?**
 
-Không. FK bảo vệ referential integrity, không phải per-user authorization.
+No. FKs protect referential integrity, not per-user authorization.
 
-**40. Domain method có thể bảo vệ những gì?**
+**40. What can domain methods protect?**
 
-Valid state transitions, invariants, allowed operations và consistency của entity/aggregate.
+Valid state transitions, invariants, permitted operations, and entity/aggregate consistency.
 
-**41. `@Version` giải quyết vấn đề nào?**
+**41. What problem does `@Version` solve?**
 
-Optimistic concurrency control giữa những phiên bản entity đang được cập nhật.
+Optimistic concurrency control across entity versions being updated concurrently.
 
-**42. `@Version` có chặn request sửa role trái phép không?**
+**42. Does `@Version` block an unauthorized role-edit request?**
 
-Không. Request có version đúng vẫn cần authorization.
+No. Requests with the valid version still require authorization.
 
-**43. Vì sao JPA `@Version` chưa đủ để phát hiện client chỉnh trên màn hình cũ?**
+**43. Why is JPA `@Version` insufficient to detect edits from a stale client screen?**
 
-Service có thể load version mới khi request đến; cần expectedVersion/If-Match precondition từ client nếu muốn bảo vệ stale edits xuyên requests.
+The service loads the latest version when the request arrives; `expectedVersion`/`If-Match` preconditions from the client are needed to detect stale edits across requests.
 
-**44. Có nên copy `expectedVersion` vào entity.version không?**
+**44. Should `expectedVersion` be copied into `entity.version`?**
 
-Không. So sánh như precondition và để provider quản lý version field.
+No. Compare it as a precondition and let the provider manage the version field.
 
-**45. Khi client gửi `If-Match` không khớp, HTTP status thường là gì?**
+**45. When a client sends a mismatched `If-Match`, what HTTP status is typical?**
 
-`412 Precondition Failed` theo HTTP precondition semantics.
+`412 Precondition Failed` per HTTP precondition semantics.
 
-**46. Khi API bắt buộc precondition nhưng client không gửi, có thể trả gì?**
+**46. When an API requires a precondition and the client omits it, what may be returned?**
 
-`428 Precondition Required` nếu contract đó được áp dụng.
+`428 Precondition Required` if that contract is adopted.
 
-**47. Version/ETag có thay authentication không?**
+**47. Does Version/ETag replace authentication?**
 
-Không. Nó không phải authorization token.
+No. It is not an authorization token.
 
-**48. Bulk JPQL UPDATE có tự chạy entity lifecycle callbacks như managed update không?**
+**48. Does a bulk JPQL UPDATE run per-entity lifecycle callbacks like a managed update?**
 
-Không theo per-entity lifecycle.
+Not under per-entity lifecycle rules.
 
-**49. Bulk JPQL UPDATE có tự increment `@Version` không?**
+**49. Does a bulk JPQL UPDATE automatically increment `@Version`?**
 
-Không nên giả định. Query phải thể hiện version semantics có chủ đích.
+Do not assume so. The query must express version semantics intentionally.
 
-**50. Vì sao kiểm tra rowcount của conditional UPDATE?**
+**50. Why check the row count of a conditional UPDATE?**
 
-Để biết có đúng một row thuộc scope và version mong đợi được thay đổi hay không; 0 rows có thể là stale/missing/forbidden.
+To confirm exactly one row matching the scope and expected version changed; 0 rows means stale/missing/forbidden.
 
-**51. Bulk UPDATE có thể làm persistence context stale không?**
+**51. Can a bulk UPDATE leave the persistence context stale?**
 
-Có. Managed objects đã load có thể không phản ánh database changes.
+Yes. Already-loaded managed objects may not reflect database changes.
 
-**52. Validation có thể thay quyền sửa field không?**
+**52. Can validation replace field-edit permissions?**
 
-Không. Valid syntax/data values không đảm bảo actor có quyền.
+No. Valid syntax/values do not mean the actor has permission.
 
-**53. Database UNIQUE có chặn user tự gán ADMIN không?**
+**53. Does database `UNIQUE` stop a user from self-assigning ADMIN?**
 
-Không, trừ khi có cơ chế authorization riêng ngoài constraint ấy.
+No, unless a separate authorization mechanism exists outside that constraint.
 
-**54. Vì sao update endpoint không nên trả entity trực tiếp?**
+**54. Why shouldn't update endpoints return entities directly?**
 
-Nguy cơ lộ data, lazy loads, recursive serialization và API contract phụ thuộc internal model.
+Risk of data exposure, lazy loads, recursive serialization, and coupling API contracts to internal models.
 
-**55. Một lệnh bị reject có được ghi audit “update success” không?**
+**55. Should a rejected command log an “update success” audit?**
 
-Không. Có thể ghi security attempted action nhưng không thành successful business event.
+No. Log the attempted security action, never as a successful business event.
 
-**56. Vì sao cần transactional outbox?**
+**56. Why is a transactional outbox needed?**
 
-Để đồng bộ business change và event record trong một DB transaction rồi gửi external side effect sau commit theo retry/idempotency policy.
+To synchronize business changes and event records in one DB transaction, emitting external side effects post-commit per retry/idempotency policies.
 
-**57. Sau persistence failure có nên tiếp tục cùng EntityManager không?**
+**57. Should you keep using the same EntityManager after a persistence failure?**
 
-Thông thường không; rollback affected transaction và dùng context mới theo provider/framework rules.
+Usually no; roll back the affected transaction and use a fresh context per provider/framework rules.
 
-**58. Test chỉ kiểm tra HTTP response có đủ chứng minh protected fields không đổi không?**
+**58. Are tests checking only the HTTP response enough to prove protected fields stayed unchanged?**
 
-Không. Cần reload database và kiểm tra associations/audit/outbox liên quan.
+No. Reload from the database and inspect related associations/audits/outbox rows.
 
-**59. Hai users cùng tenant có mặc định sửa profile nhau được không?**
+**59. Can two users in the same tenant edit each other's profiles by default?**
 
-Không. Cần ownership/action policy.
+No. Ownership/action policies are required.
 
-**60. Một nguyên tắc thực hành ngắn gọn nhất?**
+**60. What is the most concise practical rule?**
 
-**Không merge entity dựng từ input không đáng tin; validate DTO, load authorized managed entity, apply đúng fields/commands, kiểm tra version và commit trong transaction.**
+**Never merge entities constructed from untrusted input; validate DTOs, load authorized managed entities, apply only allowed fields/commands, check version, and commit inside a transaction.**
 
-## 44. Checklist review một endpoint cập nhật JPA
+## 44. Review checklist for a JPA update endpoint
 
-### 44.1. Input contract và mass assignment
+### 44.1. Input contract and mass assignment
 
-1. Request có nhận trực tiếp `@Entity`/detached graph không? Nếu có, tại sao?
-2. DTO chỉ chứa fields mà use case cho phép sửa chưa?
-3. Có field nội bộ như role, tenant, owner, createdAt, creditLimit, version trong input không?
-4. Unknown/forbidden JSON properties bị reject hay ignore theo contract đã định nghĩa?
-5. Omitted vs explicit null có được phân biệt khi cần không?
-6. Primitive defaults/empty collections có làm mất dữ liệu cũ không?
-7. PUT replacement và PATCH partial semantics có rõ không?
-8. Mapper có explicit allowlist (`ignoreByDefault`/domain methods) không?
-9. Có dùng BeanUtils/reflection “copy all matching fields” trên managed entity không?
-10. Khi entity thêm field mới, endpoint có tự mở quyền sửa field đó không?
+1. Does the request accept `@Entity`/detached graphs directly? If so, why?
+2. Does the DTO contain only fields editable in this use case?
+3. Are internal fields like role, tenant, owner, createdAt, creditLimit, and version excluded from input?
+4. Are unknown/forbidden JSON properties rejected or ignored per defined contract?
+5. Are omitted vs. explicit null distinguished where required?
+6. Do primitive defaults/empty collections risk wiping existing data?
+7. Are PUT replacement and PATCH partial semantics clear?
+8. Does the mapper have an explicit allowlist (`ignoreByDefault`/domain methods)?
+9. Is BeanUtils/reflection “copy all matching fields” avoided on managed entities?
+10. When a new field is added to the entity, does the endpoint keep it non-editable by default?
 
-### 44.2. Authentication, authorization và tenant
+### 44.2. Authentication, authorization, and tenant
 
-11. Actor identity/tenant được lấy từ nguồn đáng tin nào?
-12. Query load có scope bằng tenant/owner theo yêu cầu không?
-13. Có check same-tenant wrong-owner case không?
-14. Permission gắn với **action cụ thể**, không chỉ “authenticated”?
-15. Có field-specific restrictions với role/status/balance/creditLimit không?
-16. Association references có được xác minh target tenant/ownership không?
-17. Child IDs có được xác minh thuộc parent trong route không?
-18. Cross-tenant resource errors có tránh tiết lộ sự tồn tại/metadata không?
-19. Native/bulk SQL hoặc provider filters có bao phủ mọi entrypoint không?
-20. Admin/system workflows có boundaries riêng và audit không?
+11. From what trusted source are actor identity and tenant derived?
+12. Does the load query scope by tenant/owner as required?
+13. Is the same-tenant wrong-owner case checked?
+14. Are permissions tied to a **specific action**, not merely “authenticated”?
+15. Are field-specific restrictions enforced for role/status/balance/creditLimit?
+16. Are association references verified for target tenant/ownership?
+17. Are child IDs verified to belong to the route's parent?
+18. Do cross-tenant resource errors avoid leaking existence/metadata?
+19. Do native/bulk SQL or provider filters cover every entrypoint?
+20. Do admin/system workflows have dedicated boundaries and audits?
 
-### 44.3. JPA semantics và concurrency
+### 44.3. JPA semantics and concurrency
 
-21. Có tránh `merge` trên entity nhận trực tiếp từ JSON không?
-22. Nếu dùng `merge` trong trusted workflow, detached graph có đủ/đúng state không?
-23. Có biết managed instance do `merge` trả về khác source object không?
-24. Cascade MERGE/ALL có thể ghi related entities ngoài ý muốn không?
-25. `orphanRemoval`/`@ElementCollection` có thể xóa data khi collections bị thay thế không?
-26. Shared many-to-many Role/Product có cascade policies phù hợp không?
-27. Domain methods có kiểm tra state transitions/immutable fields không?
-28. `@Version` được sử dụng cho concurrent updates cần bảo vệ không?
-29. Client precondition expectedVersion/If-Match có cần để chống stale edits không?
-30. Có tránh copy version trực tiếp vào managed entity không?
-31. Bulk update có explicit tenant/version predicates và kiểm tra affected rows không?
-32. Có tránh stale persistence context sau bulk DML không?
+21. Is `merge` avoided on entities constructed straight from JSON?
+22. If `merge` is used in a trusted workflow, is the detached graph complete and valid?
+23. Is it clear that the managed instance returned by `merge` differs from the source object?
+24. Could `MERGE`/`ALL` cascades write unintended related entities?
+25. Could `orphanRemoval`/`@ElementCollection` delete data when collections are replaced?
+26. Do shared many-to-many `Role`/`Product` associations have safe cascade policies?
+27. Do domain methods validate state transitions and immutable fields?
+28. Is `@Version` used for concurrent updates requiring protection?
+29. Are client `expectedVersion`/`If-Match` preconditions needed against stale edits?
+30. Is copying client version directly into managed entities avoided?
+31. Do bulk updates include explicit tenant/version predicates and check affected rows?
+32. Are stale persistence contexts avoided after bulk DML?
 
-### 44.4. Transaction, validation và auditing
+### 44.4. Transactions, validation, and auditing
 
-33. DTO validation và domain validation có làm đúng việc riêng?
-34. DB constraints có bảo vệ integrity xuyên writers không?
-35. Tất cả changes thuộc một business command có transaction atomicity phù hợp không?
-36. Authorization/business exceptions có trigger rollback theo policy không?
-37. Persistence failure có được rollback, không bị nuốt rồi commit tiếp không?
-38. Success chỉ trả khi transaction completion thành công?
-39. Email/webhook/audit external event có tránh gửi trước commit không?
-40. Security/audit logs có actor/action/tenant/correlation ID mà không lộ secrets không?
-41. Response DTO có giới hạn public fields không?
+33. Do DTO validation and domain validation each perform their distinct roles?
+34. Do DB constraints protect integrity across writers?
+35. Do all changes in a business command share appropriate transaction atomicity?
+36. Do authorization/business exceptions trigger rollback per policy?
+37. Are persistence failures rolled back rather than swallowed and committed?
+38. Is success returned only after transaction completion succeeds?
+39. Are emails/webhooks/external audit events kept from firing before commit?
+40. Do security/audit logs record actor/action/tenant/correlation ID without leaking secrets?
+41. Does the response DTO restrict output to public fields?
 
-### 44.5. Integration tests và vận hành
+### 44.5. Integration tests and operations
 
-42. Test overposting role/tenant/creditLimit bằng actual HTTP JSON?
-43. Test omitted field giữ old state, explicit null theo contract?
-44. Test cross-tenant ID, same-tenant wrong owner, child/association IDOR?
-45. Test cascade MERGE/orphanRemoval không sửa/xóa related records ngoài ý muốn?
-46. Test stale version và concurrent transactions với DB thật?
-47. Test UPDATE rowcount, bulk DML version và persistence context stale?
-48. Test database rollback và outbox/audit outcome?
-49. Test response không lộ fields nhạy cảm?
-50. Test cả controller và service entrypoints (batch/message/admin) nếu có?
+42. Are role/tenant/creditLimit overposting cases tested with real HTTP JSON?
+43. Are omitted fields preserving old state and explicit nulls tested per contract?
+44. Are cross-tenant IDs, same-tenant wrong owners, and child/association IDORs tested?
+45. Are `MERGE` cascade/`orphanRemoval` tested not to edit/delete unrelated records?
+46. Are stale versions and concurrent transactions tested against a real DB?
+47. Are UPDATE row counts, bulk DML versioning, and stale persistence contexts tested?
+48. Are database rollbacks and outbox/audit outcomes tested?
+49. Are responses tested not to leak sensitive fields?
+50. Are both controller and service entrypoints (batch/message/admin) tested where applicable?
 
-## 45. Tổng kết
+## 45. Summary
 
-**Tránh cập nhật ngoài ý muốn khi hợp nhất entity từ dữ liệu đầu vào** là một yêu cầu bảo mật và toàn vẹn dữ liệu, không phải chỉ là mẹo dùng `EntityManager.merge()`.
+**Avoiding unintended updates when merging entities from input data** is a security and data-integrity requirement, not merely a trick with `EntityManager.merge()`.
 
-Điều quan trọng nhất cần hiểu là **JPA merge quản lý trạng thái persistence, không quản lý quyền truy cập**. Nó không biết thuộc tính nào được client phép sửa, không phân biệt absent JSON field với null Java property và có thể ảnh hưởng đến entity graph theo cascade mappings. Ngay cả khi bỏ `merge()`, dùng BeanUtils copy mọi thuộc tính vào managed entity vẫn có cùng lỗ hổng.
+The most important thing to understand is that **JPA merge manages persistence state, not access permissions**. It does not know which properties a client is allowed to edit, cannot distinguish an absent JSON field from a null Java property, and can mutate entity graphs via cascade mappings. Even if `merge()` is avoided, using BeanUtils to copy every property onto a managed entity carries the exact same vulnerability.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-1. **Không deserialize request trực tiếp thành entity để merge/save.** Nhận DTO/command riêng với allowlist fields tường minh.
-2. **Server quyết định identity, tenant, owner và quyền.** Không tin client-provided ID/tenant/role chỉ vì payload hợp lệ.
-3. **Load managed entity trong transaction theo authorized scope**, rồi áp domain methods hoặc explicit allowed fields.
-4. **Phân biệt PUT, PATCH và JSON field presence.** Omitted/null/false/empty collection có ý nghĩa khác nhau; đừng để mapper quyết định ngầm.
-5. **Tách commands nhạy cảm**, ví dụ assignRole, changeEmail, suspendAccount, adjustCreditLimit, chuyển quyền sở hữu, thay vì generic update.
-6. **Cascade MERGE và orphanRemoval là vùng rủi ro cao** khi graph đến từ client; child/association ownership phải được xác minh.
-7. **Role memberships và foreign-key relationships cũng là dữ liệu có quyền hạn.** Sửa join table có thể nguy hiểm không kém sửa role field.
-8. **Optimistic locking có hai lớp khác nhau**: `@Version` bảo vệ race trong transaction, expectedVersion/If-Match bảo vệ client stale state giữa requests.
-9. **Bulk UPDATE cần explicit guards**: tenant, action scope, version, affected rows; không tự có managed-entity callbacks hoặc dirty checking guarantees.
-10. **Validation và DB constraints không thay authorization.** Một value hợp lệ vẫn có thể trái quyền.
-11. **Commit và audit cần đồng bộ.** Không trả success hoặc phát external side effects dựa trên setter/flush nếu transaction còn có thể rollback.
-12. **Test các payload đối kháng**, không chỉ happy path. Xác minh DB, join tables, collections, audit/outbox và response.
+1. **Never deserialize requests directly into entities to merge/save.** Accept dedicated DTOs/commands with explicit field allowlists.
+2. **The server decides identity, tenant, owner, and permissions.** Never trust client-supplied ID/tenant/role merely because the payload is valid.
+3. **Load the managed entity inside a transaction within authorized scope**, then apply domain methods or explicitly allowed fields.
+4. **Distinguish PUT, PATCH, and JSON field presence.** Omitted/null/false/empty collections carry distinct meanings; never let a mapper decide implicitly.
+5. **Separate sensitive commands**—such as `assignRole`, `changeEmail`, `suspendAccount`, `adjustCreditLimit`, and ownership transfers—instead of generic updates.
+6. **`MERGE` cascade and `orphanRemoval` are high-risk areas** when graphs originate from clients; child/association ownership must be verified.
+7. **Role memberships and foreign-key relationships are also privileged data.** Modifying a join table can be just as dangerous as modifying a `role` field.
+8. **Optimistic locking has two layers**: `@Version` guards intra-transaction races, while `expectedVersion`/`If-Match` guards stale client state across requests.
+9. **Bulk UPDATEs need explicit guards**: tenant, action scope, version, affected rows; they lack automatic managed-entity callbacks or dirty-checking guarantees.
+10. **Validation and DB constraints do not replace authorization.** A valid value can still be unauthorized.
+11. **Commits and audits must stay synchronized.** Never return success or emit external side effects from setters/flush if the transaction can still roll back.
+12. **Test adversarial payloads**, not just happy paths. Verify the DB, join tables, collections, audit/outbox, and responses.
 
-Luồng an toàn có thể ghi nhớ:
+Safe flow to keep in mind:
 
 ```text
                 Untrusted JSON
@@ -3263,4 +3263,4 @@ Luồng an toàn có thể ghi nhớ:
          / outbox       safe error
 ```
 
-> **Quy tắc dễ nhớ:** *Client gửi ý định thay đổi, không gửi toàn bộ quyền quyết định trạng thái entity. Server phải chọn đúng tài nguyên, đúng hành động và đúng trường được phép cập nhật; JPA chỉ nên ghi những thay đổi đã vượt qua ranh giới đó.*
+> **Memorable rule:** *Clients send an intent to change, not total authority over entity state. The server must pick the exact resource, exact action, and exact updatable fields; JPA should persist only the changes that have cleared that boundary.*

@@ -1,17 +1,17 @@
-# Phân biệt API phía ứng dụng và giao thức trên đường truyền
+# Distinguishing Application-Side APIs from Wire Protocols
 
-> **Chương:** Giao thức kết nối  
-> **Phạm vi:** Apache ActiveMQ Artemis là broker chính trong ví dụ; ActiveMQ Classic được đối chiếu khi sử dụng OpenWire.  
-> **Mục tiêu:** Phân biệt **giao diện lập trình** của ứng dụng, **client provider** triển khai giao diện đó, **giao thức trao đổi byte** với broker và **transport** mang dữ liệu; từ đó chọn đúng thư viện, cổng, cấu hình acceptor và cách kiểm thử.
+> **Chapter:** Connection Protocols  
+> **Scope:** Apache ActiveMQ Artemis is the primary broker in examples; ActiveMQ Classic is compared when using OpenWire.  
+> **Objective:** Distinguish the application's **programming interface**, the **client provider** implementing that interface, the **byte-level exchange protocol** with the broker, and the **transport** carrying the data; thereby selecting the right library, port, acceptor configuration, and testing approach.
 
-## 1. Cùng viết JMS nhưng có thể đi qua hai giao thức khác nhau
+## 1. Writing the Same JMS Code Can Traverse Two Different Protocols
 
-Giả sử hai ứng dụng Java cùng dùng `javax.jms.JMSProducer`:
+Suppose two Java applications both use `javax.jms.JMSProducer`:
 
-- Ứng dụng A sử dụng `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`, kết nối Artemis bằng **Artemis Core protocol**.
-- Ứng dụng B sử dụng `org.apache.qpid.jms.JmsConnectionFactory`, kết nối cùng Artemis bằng **AMQP 1.0**.
+- Application A uses `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`, connecting to Artemis via the **Artemis Core protocol**.
+- Application B uses `org.apache.qpid.jms.JmsConnectionFactory`, connecting to the same Artemis instance via **AMQP 1.0**.
 
-Cả hai có thể viết logic gửi tương tự:
+Both can write similar sending logic:
 
 ```java
 try (JMSContext context = factory.createContext()) {
@@ -20,33 +20,33 @@ try (JMSContext context = factory.createContext()) {
 }
 ```
 
-Ở đây kiểu `factory` là **`javax.jms.ConnectionFactory`**, còn nội dung đi trên mạng phụ thuộc **implementation được gán cho biến đó** và cấu hình broker. JMS **không** bắt buộc gói dữ liệu phải được mã hóa thành cùng một định dạng nhị phân.
+Here, the `factory` type is **`javax.jms.ConnectionFactory`**, while what travels over the network depends on **the implementation assigned to that variable** and the broker configuration. JMS **does not** require data packets to be encoded into the same binary format.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Java A\nJMS API] --> AC[Artemis JMS client\nCore codec]
-    B[Ứng dụng Java B\nJMS API] --> BC[Qpid JMS client\nAMQP 1.0 codec]
-    C[Ứng dụng C\nMQTT API] --> CC[MQTT library\nMQTT codec]
+    A[Java Application A\nJMS API] --> AC[Artemis JMS client\nCore codec]
+    B[Java Application B\nJMS API] --> BC[Qpid JMS client\nAMQP 1.0 codec]
+    C[Application C\nMQTT API] --> CC[MQTT library\nMQTT codec]
     AC --> X[Artemis acceptor\nTCP/TLS]
     BC --> X
     CC --> X
-    X --> R[Address / queue / routing\nBroker Artemis]
+    X --> R[Address / queue / routing\nArtemis Broker]
 ```
 
-Ngược lại, một ứng dụng dùng **API khác JMS** vẫn có thể trao đổi message với cùng broker: MQTT client phát `PUBLISH`, STOMP client gửi `SEND`, hoặc Artemis Core API gửi message bằng đối tượng riêng của Core.
+Conversely, an application using a **non-JMS API** can still exchange messages with the same broker: an MQTT client sends `PUBLISH`, a STOMP client sends `SEND`, or the Artemis Core API sends messages using Core-specific objects.
 
-**Ý chính:** **API = cách lập trình viên gọi hàm**; **wire protocol = định dạng và quy tắc trao đổi message trên đường truyền**. Client library nối hai thế giới này với nhau.
+**Key takeaway:** **API = how developers call methods**; **wire protocol = the format and rules for exchanging messages over the wire**. The client library bridges these two worlds.
 
-## 2. Bốn tầng cần phân biệt
+## 2. Four Layers to Distinguish
 
-| Tầng | Câu hỏi nó trả lời | Ví dụ | Vai trò |
+| Layer | Question It Answers | Examples | Role |
 | --- | --- | --- | --- |
-| **Application API / programming model** | Code tạo message, gửi, nhận, ack và transaction bằng kiểu gì? | `javax.jms.*`, `jakarta.jms.*`, Artemis Core API, MQTT Paho API | Contract trong mã nguồn |
-| **Provider/client implementation** | Thư viện nào thực hiện API và mã hóa message? | Artemis JMS client, Qpid JMS client, ActiveMQ Classic client | Chuyển lời gọi hàm thành frame của protocol |
-| **Wire protocol** | Hai đầu trao đổi frame, header, settlement, heartbeats ra sao? | Artemis Core, OpenWire, AMQP 1.0, STOMP, MQTT | Contract giữa client và broker qua mạng |
-| **Network transport / bảo mật kênh** | Byte chạy qua kết nối nào? | TCP, TCP + TLS, WebSocket (nếu protocol hỗ trợ/cấu hình) | Truyền byte, mã hóa kênh và quản lý kết nối |
+| **Application API / programming model** | With what types does code create, send, receive, ack, and transact messages? | `javax.jms.*`, `jakarta.jms.*`, Artemis Core API, MQTT Paho API | Source code contract |
+| **Provider/client implementation** | Which library implements the API and encodes messages? | Artemis JMS client, Qpid JMS client, ActiveMQ Classic client | Translates method calls into protocol frames |
+| **Wire protocol** | How do the two endpoints exchange frames, headers, settlement, and heartbeats? | Artemis Core, OpenWire, AMQP 1.0, STOMP, MQTT | Network contract between client and broker |
+| **Network transport / channel security** | Over which connection do the bytes travel? | TCP, TCP + TLS, WebSocket (if supported/configured by the protocol) | Byte transmission, channel encryption, and connection management |
 
-Ví dụ một đường truyền hoàn chỉnh:
+Example of a complete transmission path:
 
 ```text
 Java method
@@ -61,85 +61,85 @@ Artemis Core wire protocol
   handshake / session / send frames
        |
        v
-TCP 10.0.0.20:61616 (hoặc TLS)
+TCP 10.0.0.20:61616 (or TLS)
        |
        v
 Artemis acceptor -> address -> anycast queue
 ```
 
-**Các từ dễ gây ngộ nhận:**
+**Commonly misunderstood terms:**
 
-- `JMS` **không phải** một wire protocol.
-- `AMQP 1.0` **là** một wire protocol, không phải một thư viện API Java duy nhất.
-- `tcp://host:61616` thường biểu thị **transport/endpoint**; chỉ nhìn scheme `tcp` và port không đủ biết client đang nói Core hay OpenWire.
-- `sslEnabled=true` thay đổi **bảo mật transport**, không biến Core thành AMQP hoặc thay đổi JMS thành MQTT.
-- `ConnectionFactory` là **interface JMS**; tên lớp triển khai và dependency thực tế mới cho biết cách giao tiếp với broker.
+- `JMS` is **not** a wire protocol.
+- `AMQP 1.0` **is** a wire protocol, not a single Java API library.
+- `tcp://host:61616` usually denotes a **transport/endpoint**; looking only at the `tcp` scheme and port is not enough to know whether the client speaks Core or OpenWire.
+- `sslEnabled=true` changes **transport security**, not turning Core into AMQP or changing JMS into MQTT.
+- `ConnectionFactory` is a **JMS interface**; only the actual implementation class name and dependency tell you how it communicates with the broker.
 
-## 3. Nhìn từ API: JMS có nhiều provider
+## 3. Looking from the API: JMS Has Multiple Providers
 
-### 3.1. JMS / Jakarta Messaging cung cấp những gì?
+### 3.1. What Does JMS / Jakarta Messaging Provide?
 
-JMS (Java Message Service), hiện được duy trì trong hệ Jakarta Messaging, chuẩn hóa các khái niệm phía ứng dụng:
+JMS (Java Message Service), now maintained under Jakarta Messaging, standardizes application-side concepts:
 
-- `ConnectionFactory`, `JMSContext` / `Connection` và `Session`.
-- `Queue` và `Topic`, `Message` và `TextMessage`.
+- `ConnectionFactory`, `JMSContext` / `Connection`, and `Session`.
+- `Queue` and `Topic`, `Message` and `TextMessage`.
 - `JMSProducer` / `MessageProducer`, `JMSConsumer` / `MessageConsumer`.
-- Delivery mode, acknowledgment, transaction local, selector và một số thuộc tính message.
+- Delivery mode, acknowledgment, local transactions, selectors, and certain message properties.
 
-Các interface này **không chỉ định** packet trên dây là AMQP hay Core. Provider chịu trách nhiệm ánh xạ API sang broker protocol; mức tương thích của từng tính năng vẫn phụ thuộc cả **phiên bản client** và **phiên bản broker**.
+These interfaces **do not specify** whether packets on the wire are AMQP or Core. The provider is responsible for mapping the API to the broker protocol; the compatibility level of each feature still depends on both the **client version** and **broker version**.
 
-**Phân biệt namespace:** JMS 2.0 truyền thống dùng `javax.jms`, còn Jakarta Messaging 3.x dùng `jakarta.jms`. Chúng không phải hai kiểu import có thể trộn trực tiếp. Chọn **cùng namespace** cho application API và provider jar:
+**Namespace distinction:** Traditional JMS 2.0 uses `javax.jms`, whereas Jakarta Messaging 3.x uses `jakarta.jms`. These are not two import sets that can be mixed directly. Choose the **same namespace** for both the application API and the provider JAR:
 
-| Application API | Ví dụ client thích hợp | Điểm cần kiểm tra |
+| Application API | Suitable Client Examples | What to Verify |
 | --- | --- | --- |
-| `javax.jms` (JMS 2.0) | Artemis `artemis-jms-client`, Qpid `qpid-jms-client`, Classic 5.x `activemq-client` | Jar phải implement `javax.jms.ConnectionFactory` |
-| `jakarta.jms` (Jakarta Messaging 3.x) | Artemis `artemis-jakarta-client`, provider Qpid tương ứng với Jakarta, Classic 6.x `activemq-client` | Jar phải implement `jakarta.jms.ConnectionFactory` |
+| `javax.jms` (JMS 2.0) | Artemis `artemis-jms-client`, Qpid `qpid-jms-client`, Classic 5.x `activemq-client` | The JAR must implement `javax.jms.ConnectionFactory` |
+| `jakarta.jms` (Jakarta Messaging 3.x) | Artemis `artemis-jakarta-client`, Jakarta-compatible Qpid provider, Classic 6.x `activemq-client` | The JAR must implement `jakarta.jms.ConnectionFactory` |
 
-Trong các ví dụ dưới đây, cả hai client Java đều dùng **`javax.jms`** để chứng minh thay provider mà không phải viết lại logic JMS. Không đưa hai client `javax`/`jakarta` vào cùng ví dụ để rồi ép kiểu bất hợp lệ.
+In the examples below, both Java clients use **`javax.jms`** to demonstrate swapping providers without rewriting JMS logic. Do not mix `javax`/`jakarta` clients in the same example and attempt invalid casts.
 
-### 3.2. Artemis JMS API và Artemis Core API là hai thứ khác nhau
+### 3.2. Artemis JMS API and Artemis Core API Are Two Different Things
 
-Artemis cung cấp:
+Artemis provides:
 
-- **Artemis JMS client:** lớp `ActiveMQConnectionFactory` implement JMS interface, mã hóa message bằng **Artemis Core wire protocol**.
-- **Artemis Core client API:** các kiểu `ServerLocator`, `ClientSessionFactory`, `ClientSession`, `ClientProducer`, `ClientConsumer` trong gói `org.apache.activemq.artemis.api.core.client`. API này **không** phải JMS nhưng cũng dùng Core protocol.
+- **Artemis JMS client:** the `ActiveMQConnectionFactory` class implements the JMS interface and encodes messages using the **Artemis Core wire protocol**.
+- **Artemis Core client API:** types such as `ServerLocator`, `ClientSessionFactory`, `ClientSession`, `ClientProducer`, and `ClientConsumer` in the `org.apache.activemq.artemis.api.core.client` package. This API is **not** JMS, though it also uses the Core protocol.
 
-Vì thế:
+Therefore:
 
-- “**Core API**” = cách lập trình trực tiếp theo Artemis.
-- “**Core protocol**” = ngôn ngữ byte Artemis client và broker trao đổi.
-- **Artemis JMS client** dùng API JMS ở phía trên, đồng thời dùng **Core protocol** ở phía dưới.
+- "**Core API**" = programming directly against Artemis-specific APIs.
+- "**Core protocol**" = the byte-level language exchanged between the Artemis client and broker.
+- **Artemis JMS client** uses the JMS API on top while using the **Core protocol** underneath.
 
-Chỉ dựa vào tên “Core” để quyết định API hay protocol thường dẫn đến lựa chọn dependency sai.
+Relying solely on the name "Core" to decide between an API or a protocol often leads to picking the wrong dependency.
 
-### 3.3. Cùng một API không bảo đảm mọi provider giống hệt
+### 3.3. The Same API Does Not Guarantee Identical Behavior Across Providers
 
-Ngay cả khi hai client đều hỗ trợ `JMSContext`, việc chuyển từ Core sang AMQP 1.0 có thể cần kiểm tra lại:
+Even when two clients both support `JMSContext`, switching from Core to AMQP 1.0 may require re-checking:
 
-- Nơi message đến: ánh xạ `Queue`/`Topic` sang Artemis **address + queue + routing type**.
-- Giá trị JMS header/property khi chuyển giữa protocol.
-- Delivery settlement, acknowledgment, redelivery và transaction.
-- TTL, priority, scheduled delivery, large messages và đặc tính mở rộng riêng provider.
-- Failover/reconnection URL, topology discovery và client-side buffering.
-- Mức hỗ trợ tính năng JMS 2.0/Jakarta Messaging của **đúng client version**.
+- Where messages land: mapping `Queue`/`Topic` to Artemis **address + queue + routing type**.
+- JMS header/property values when translated across protocols.
+- Delivery settlement, acknowledgment, redelivery, and transactions.
+- TTL, priority, scheduled delivery, large messages, and provider-specific extensions.
+- Failover/reconnection URLs, topology discovery, and client-side buffering.
+- JMS 2.0 / Jakarta Messaging feature support of the **exact client version**.
 
-Ứng dụng nên có compatibility test cho các hành vi thật sự sử dụng, thay vì chỉ chứng minh hai thư viện đều biên dịch được code JMS.
+Applications should have compatibility tests for the behaviors they actually use, rather than merely proving that two libraries can compile the JMS code.
 
-## 4. Những wire protocol thường gặp tại ActiveMQ Artemis
+## 4. Common Wire Protocols in ActiveMQ Artemis
 
-| Wire protocol | Đặc điểm chính | Client điển hình | Khi nào phù hợp? |
+| Wire Protocol | Key Characteristics | Typical Clients | When Is It Suitable? |
 | --- | --- | --- | --- |
-| **Artemis Core** | Protocol nhị phân gắn với Artemis; các tính năng và tối ưu riêng broker | Artemis JMS client, Artemis Core client | Java/JMS dùng Artemis native client |
-| **AMQP 1.0** | Protocol chuẩn mở, có cơ chế link, message transfer, settlement và flow control | Apache Qpid JMS, AMQP SDK từ các ngôn ngữ khác | Hệ đa ngôn ngữ; muốn nói cùng protocol AMQP 1.0 |
-| **OpenWire** | Protocol nhị phân gắn với ActiveMQ Classic | `org.apache.activemq.ActiveMQConnectionFactory` của Classic | Ứng dụng Classic cần kết nối Artemis tương thích, có kiểm thử |
-| **STOMP** | Protocol text frame `CONNECT`, `SEND`, `SUBSCRIBE`, `ACK` | STOMP clients cho Java/JS/Python... | Tích hợp đơn giản, debug frame dễ |
-| **MQTT** | Protocol publish/subscribe, topic filter, QoS, session | MQTT clients như Eclipse Paho | IoT/thiết bị, mạng hoặc runtime hạn chế |
+| **Artemis Core** | Binary protocol tied to Artemis; broker-specific features and optimizations | Artemis JMS client, Artemis Core client | Java/JMS using the native Artemis client |
+| **AMQP 1.0** | Open standard protocol with links, message transfers, settlement, and flow control | Apache Qpid JMS, AMQP SDKs in other languages | Polyglot systems; wanting to speak a standard AMQP 1.0 protocol |
+| **OpenWire** | Binary protocol tied to ActiveMQ Classic | Classic's `org.apache.activemq.ActiveMQConnectionFactory` | Classic applications needing compatible connection to Artemis, with testing |
+| **STOMP** | Text-frame protocol: `CONNECT`, `SEND`, `SUBSCRIBE`, `ACK` | STOMP clients for Java/JS/Python... | Simple integration, easy frame debugging |
+| **MQTT** | Publish/subscribe protocol, topic filters, QoS, sessions | MQTT clients such as Eclipse Paho | IoT/devices, constrained networks or runtimes |
 
-Artemis còn có lựa chọn transport và cấu hình giao thức khác theo phiên bản. Bảng nhằm phân biệt **những con đường giao tiếp tiêu biểu**, không có nghĩa mọi client và mọi bản Artemis đều hỗ trợ đầy đủ mọi tính năng giao thức trên mọi connector.
+Artemis also offers other transport options and protocol configurations depending on the version. The table is meant to distinguish **typical communication paths** and does not mean every client and every Artemis version supports all protocol features on every connector.
 
-### 4.1. Artemis Core so với OpenWire
+### 4.1. Artemis Core vs. OpenWire
 
-Hai protocol này đều dùng trong hệ ActiveMQ nhưng **không đồng nhất**:
+Both protocols are used within the ActiveMQ ecosystem, but they are **not identical**:
 
 ```text
 org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory
@@ -151,54 +151,54 @@ org.apache.activemq.ActiveMQConnectionFactory
     -> OpenWire frames
 ```
 
-Cả hai lớp có tên ngắn là `ActiveMQConnectionFactory`. **Kiểm tra full package name** và dependency trước khi đọc cấu hình. Một broker Artemis có thể bật cả CORE và OPENWIRE trên cùng một acceptor; client nào kết nối sẽ nói protocol mà **thư viện của nó** triển khai.
+Both classes share the short name `ActiveMQConnectionFactory`. **Check the full package name** and dependency before reading configuration. An Artemis broker can enable both CORE and OPENWIRE on the same acceptor; whichever client connects will speak the protocol implemented by **its library**.
 
-Classic broker hỗ trợ OpenWire cùng các transport connector/protocol riêng theo phiên bản; nó **không tự hiểu Artemis Core** chỉ vì cả hai sản phẩm đều tên ActiveMQ. Khi chuyển Classic client sang Artemis broker qua OpenWire, cần thử thực tế các tính năng broker/client cũ (advisory, destinations, transactions, failover, redelivery), không mặc định hành vi y hệt.
+A Classic broker supports OpenWire along with its own transport connectors/protocols depending on version; it **does not automatically understand Artemis Core** just because both products are named ActiveMQ. When migrating a Classic client to an Artemis broker over OpenWire, actually test legacy broker/client features (advisories, destinations, transactions, failover, redelivery) rather than assuming identical behavior.
 
-### 4.2. AMQP 1.0 không đồng nghĩa AMQP 0-9-1
+### 4.2. AMQP 1.0 Does Not Mean AMQP 0-9-1
 
-Một client ghi “AMQP” chưa đủ:
+A client stating "AMQP" is not specific enough:
 
-- **AMQP 1.0** là protocol mà Artemis hỗ trợ qua AMQP acceptor.
-- **AMQP 0-9-1** là phiên bản phổ biến trong một số hệ messaging khác; handshake, framing và mô hình giao thức khác.
+- **AMQP 1.0** is the protocol supported by Artemis via its AMQP acceptor.
+- **AMQP 0-9-1** is a version common in some other messaging systems; its handshake, framing, and protocol model are different.
 
-Ví dụ library thiết kế cho AMQP 0-9-1 **không** tự kết nối Artemis AMQP 1.0 chỉ bằng đổi hostname/port. Phải xác nhận **major protocol version** và SDK tương ứng.
+For example, a library designed for AMQP 0-9-1 **will not** automatically connect to an Artemis AMQP 1.0 acceptor merely by changing the hostname/port. You must verify the **major protocol version** and corresponding SDK.
 
-### 4.3. STOMP, MQTT mang semantics riêng
+### 4.3. STOMP and MQTT Carry Their Own Semantics
 
-STOMP message được gửi bằng frame như `SEND`, `SUBSCRIBE` và có chế độ `ack:auto`, `ack:client` hoặc `ack:client-individual` tùy version. MQTT dùng `PUBLISH`/`SUBSCRIBE`, topic filter `+`/`#` và QoS 0/1/2.
+STOMP messages are sent with frames such as `SEND` and `SUBSCRIBE` and have `ack:auto`, `ack:client`, or `ack:client-individual` modes depending on the version. MQTT uses `PUBLISH`/`SUBSCRIBE`, topic filters `+`/`#`, and QoS 0/1/2.
 
-Những khái niệm này **không khớp một-một** với JMS `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, JMS local transaction hoặc durable topic subscription. Nếu một message đi qua nhiều protocol, cần xác định rõ điều gì còn được giữ lại (payload, properties, độ bền, thứ tự, duplicate/redelivery) qua thử nghiệm end-to-end.
+These concepts **do not map one-to-one** to JMS `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, JMS local transactions, or durable topic subscriptions. If a message crosses multiple protocols, clearly verify what is preserved (payload, properties, durability, ordering, duplicates/redelivery) through end-to-end testing.
 
-## 5. Phía broker: acceptor nào đang lắng nghe protocol nào?
+## 5. Broker Side: Which Acceptor Is Listening for Which Protocol?
 
-### 5.1. `acceptor` và `connector` không phải một thứ
+### 5.1. `acceptor` and `connector` Are Not the Same Thing
 
-Trong `broker.xml` của Artemis:
+In Artemis `broker.xml`:
 
-- **Acceptor:** broker **lắng nghe** kết nối từ client hoặc broker khác trên một địa chỉ/cổng, kèm protocol và tùy chọn transport.
-- **Connector:** mô tả endpoint mà Artemis dùng để **kết nối ra** (ví dụ cluster, HA hoặc connection factory được truyền tới client), tùy phần cấu hình.
-- **ConnectionFactory ở ứng dụng:** object của **client library** chọn endpoint và cách mã hóa frame khi kết nối.
+- **Acceptor:** the broker **listens** for incoming connections from clients or other brokers on an address/port, with protocol and transport options.
+- **Connector:** describes an endpoint that Artemis uses to **connect outbound** (for example, cluster, HA, or connection factories passed to clients), depending on the configuration section.
+- **Application-side ConnectionFactory:** a **client library** object that selects the endpoint and how frames are encoded when connecting.
 
-Đừng nhìn thấy một `connector` rồi kết luận có server socket đang listen. Thực tế listener phải được khai báo bởi **acceptor**.
+Do not see a `connector` and conclude there is a server socket listening. An actual listener must be declared by an **acceptor**.
 
-### 5.2. Ví dụ `broker.xml` với các cổng tách riêng
+### 5.2. Example `broker.xml` with Separate Ports
 
-Phần dưới là **fragment** để đặt trong `<acceptors>` của broker Artemis, không phải toàn bộ cấu hình:
+Below is a **fragment** to place inside `<acceptors>` of an Artemis broker, not a complete configuration:
 
 ```xml
 <acceptors>
-    <!-- Artemis Core cho Artemis JMS/Core client -->
+    <!-- Artemis Core for Artemis JMS/Core clients -->
     <acceptor name="core">
         tcp://0.0.0.0:61616?protocols=CORE
     </acceptor>
 
-    <!-- AMQP 1.0 cho Qpid JMS và AMQP 1.0 clients -->
+    <!-- AMQP 1.0 for Qpid JMS and AMQP 1.0 clients -->
     <acceptor name="amqp">
         tcp://0.0.0.0:5672?protocols=AMQP
     </acceptor>
 
-    <!-- OpenWire cho ActiveMQ Classic JMS client -->
+    <!-- OpenWire for ActiveMQ Classic JMS clients -->
     <acceptor name="openwire">
         tcp://0.0.0.0:61617?protocols=OPENWIRE
     </acceptor>
@@ -215,13 +215,13 @@ Phần dưới là **fragment** để đặt trong `<acceptors>` của broker Ar
 </acceptors>
 ```
 
-Trong XML thật nên viết URI liền một dòng trong mỗi `<acceptor>` để tránh khoảng trắng xuống dòng không cần thiết. Các cổng trên là **quy ước minh họa**: 5672 thường dùng AMQP, 61613 STOMP, 1883 MQTT, nhưng **số cổng tự nó không xác định protocol**. Điều quyết định là protocol được bật tại listener và codec của client.
+In real XML, write the URI on a single continuous line inside each `<acceptor>` to avoid unnecessary whitespace or line breaks. The ports above are **illustrative conventions**: 5672 is commonly used for AMQP, 61613 for STOMP, and 1883 for MQTT, but **the port number itself does not define the protocol**. What decides it is the protocol enabled at the listener and the client's codec.
 
-Nếu chỉ dùng local lab, có thể thay `0.0.0.0` bằng `127.0.0.1` để giới hạn listener trên máy. Trong production cần cấu hình firewall, authentication, TLS và network binding theo từng kênh.
+For a local lab only, you can replace `0.0.0.0` with `127.0.0.1` to restrict the listener to the local machine. In production, configure firewalls, authentication, TLS, and network bindings per channel.
 
-### 5.3. Một acceptor có thể hỗ trợ nhiều protocol
+### 5.3. One Acceptor Can Support Multiple Protocols
 
-Artemis hỗ trợ **multi-protocol acceptor**, ví dụ:
+Artemis supports **multi-protocol acceptors**, for example:
 
 ```xml
 <acceptor name="multi">
@@ -229,24 +229,24 @@ Artemis hỗ trợ **multi-protocol acceptor**, ví dụ:
 </acceptor>
 ```
 
-Client gửi handshake/frame tương ứng; broker nhận diện protocol trong tập đã bật. Vì thế trên **cùng port 61616**, có thể tồn tại Artemis Core client và Qpid JMS AMQP client nếu cấu hình chấp nhận cả hai.
+Clients send their respective handshake/frames; the broker detects the protocol within the enabled set. Thus, on the **same port 61616**, both an Artemis Core client and a Qpid JMS AMQP client can coexist if the configuration accepts both.
 
-Để ví dụ phía Java dưới đây dùng hai cổng khác nhau cho dễ quan sát; nếu dùng multi-protocol acceptor thì chỉ cần chọn **endpoint thực tế đang mở**, không phải thay API.
+The Java example below uses two different ports for easier observation; if you use a multi-protocol acceptor, simply pick the **actual open endpoint** without changing the API.
 
-**Cân nhắc vận hành:** tách cổng có thể giúp giới hạn quyền, network policy, giám sát và TLS theo từng nhóm client. Một acceptor chung đơn giản hơn khi cần ít listener. Cả hai lựa chọn đều cần xác thực và kiểm thử.
+**Operational considerations:** separating ports can help restrict permissions, network policies, monitoring, and TLS per client group. A single shared acceptor is simpler when fewer listeners are needed. Both options require authentication and testing.
 
-### 5.4. Routing mới quyết định message đi đâu sau khi giải mã
+### 5.4. Routing Decides Where a Message Goes After Decoding
 
-Protocol đưa message **vào broker**, còn Artemis dùng **address / queue / routing type** để route:
+The protocol brings a message **into the broker**, while Artemis uses **address / queue / routing type** to route it:
 
-- **ANYCAST:** một message được định tuyến đến một queue phù hợp cho competing consumers.
-- **MULTICAST:** message được phân phối tới các queue subscription phù hợp theo mô hình topic.
-- **BOTH:** address có thể cho phép cả hai kiểu, nhưng sender/consumer cần chỉ rõ intent hoặc chịu quy tắc mặc định.
+- **ANYCAST:** a message is routed to a matching queue for competing consumers.
+- **MULTICAST:** a message is distributed to matching subscription queues following the topic model.
+- **BOTH:** an address may allow both types, though senders/consumers must specify their intent or fall back to default rules.
 
-Ví dụ chuẩn bị queue dùng cho lab:
+Example of preparing a queue for the lab:
 
 ```xml
-<!-- Fragment trong <addresses> của broker.xml -->
+<!-- Fragment inside <addresses> of broker.xml -->
 <address name="demo.orders">
     <anycast>
         <queue name="demo.orders" durable="true"/>
@@ -254,30 +254,30 @@ Ví dụ chuẩn bị queue dùng cho lab:
 </address>
 ```
 
-Đặt queue `demo.orders` rõ ràng giúp hai ứng dụng JMS (Core provider và Qpid AMQP provider) dễ thử chung destination. Cần tránh dựa vào **auto-create** nếu đang đo compatibility hoặc bảo mật vì mỗi broker/version có thể có policy tự tạo khác nhau.
+Explicitly defining the `demo.orders` queue makes it easy for two JMS applications (Core provider and Qpid AMQP provider) to test the same destination. Avoid relying on **auto-create** when measuring compatibility or security, because different brokers/versions may have different auto-creation policies.
 
-**Lưu ý:** Tên JMS Queue/Topic là một **abstraction của API**. Trong AMQP 1.0 là source/target address của link; trong STOMP có `destination` string; trong MQTT có topic name/filter. Artemis ánh xạ các dạng này vào address/queue theo cấu hình và prefix. **Trùng chuỗi tên chưa đủ** để chứng minh hai protocol đang đọc chung một physical queue.
+**Note:** A JMS Queue/Topic name is an **API abstraction**. In AMQP 1.0 it is the source/target address of a link; in STOMP there is a `destination` string; in MQTT there is a topic name/filter. Artemis maps these forms to addresses/queues according to configuration and prefixes. **Matching name strings alone are not enough** to prove two protocols are reading from the same physical queue.
 
-## 6. Thực hành 1: Một JMS logic, hai protocol đến cùng Artemis
+## 6. Lab 1: One JMS Logic, Two Protocols to the Same Artemis
 
-Mục tiêu: thay **JMS ConnectionFactory implementation**, giữ nguyên hàm `sendAndReceive`. Đây là cách trực tiếp nhất để thấy API và wire protocol độc lập.
+Goal: swap the **JMS ConnectionFactory implementation** while keeping the `sendAndReceive` method unchanged. This is the most direct way to see that the API and wire protocol are independent.
 
-### 6.1. Broker lab
+### 6.1. Lab Broker
 
-Dùng một Artemis broker hỗ trợ CORE và AMQP 1.0; ví dụ khởi tạo broker từ Artemis **2.50.0** và thêm các `acceptor` CORE 61616, AMQP 5672 như trên. Tạo trước queue ANYCAST `demo.orders` trong `broker.xml` hoặc bằng công cụ quản trị.
+Use an Artemis broker supporting CORE and AMQP 1.0; for example, initialize a broker from Artemis **2.50.0** and add the CORE 61616 and AMQP 5672 `acceptor` entries as above. Pre-create the ANYCAST queue `demo.orders` in `broker.xml` or via management tools.
 
-Mẫu dependency Maven dùng **JMS 2.0 / `javax.jms`** cho cả hai provider:
+Sample Maven dependencies using **JMS 2.0 / `javax.jms`** for both providers:
 
 ```xml
 <dependencies>
-    <!-- Artemis native JMS client: phát frame CORE -->
+    <!-- Artemis native JMS client: emits CORE frames -->
     <dependency>
         <groupId>org.apache.artemis</groupId>
         <artifactId>artemis-jms-client</artifactId>
         <version>2.50.0</version>
     </dependency>
 
-    <!-- Apache Qpid JMS client: phát frame AMQP 1.0 -->
+    <!-- Apache Qpid JMS client: emits AMQP 1.0 frames -->
     <dependency>
         <groupId>org.apache.qpid</groupId>
         <artifactId>qpid-jms-client</artifactId>
@@ -286,11 +286,11 @@ Mẫu dependency Maven dùng **JMS 2.0 / `javax.jms`** cho cả hai provider:
 </dependencies>
 ```
 
-Từ Artemis **2.50.0**, các Artemis Maven artifact chuyển sang groupId `org.apache.artemis`; với phiên bản Artemis cũ, đối chiếu groupId cũ `org.apache.activemq`. Với dự án `jakarta.jms`, chọn `artemis-jakarta-client` và một AMQP JMS provider **tương thích Jakarta**, rồi đổi import thống nhất; không ép `javax.jms.ConnectionFactory` sang `jakarta.jms.ConnectionFactory`.
+Starting from Artemis **2.50.0**, Artemis Maven artifacts moved to the `org.apache.artemis` groupId; for older Artemis versions, check the legacy groupId `org.apache.activemq`. For `jakarta.jms` projects, select `artemis-jakarta-client` and a **Jakarta-compatible** AMQP JMS provider, then update imports consistently; do not cast `javax.jms.ConnectionFactory` to `jakarta.jms.ConnectionFactory`.
 
-Để chạy trên broker bật authentication, truyền username/password qua cấu hình an toàn của ứng dụng hoặc gọi `createContext(user, password)`; ví dụ tập trung vào protocol nên giả định broker lab cho phép tài khoản của môi trường thử nghiệm. Không dùng tài khoản mẫu làm bí mật production.
+To run against a broker with authentication enabled, pass username/password via secure application configuration or call `createContext(user, password)`; the example focuses on protocols and assumes the lab broker permits the test environment's account. Do not use sample accounts as production secrets.
 
-### 6.2. Java code so sánh provider
+### 6.2. Java Code Comparing Providers
 
 ```java
 import javax.jms.ConnectionFactory;
@@ -320,13 +320,13 @@ public final class JmsOverTwoProtocols {
 
             if (!(received instanceof TextMessage)) {
                 throw new IllegalStateException(
-                        label + ": chưa nhận TextMessage");
+                        label + ": did not receive TextMessage");
             }
 
             String body = ((TextMessage) received).getText();
             if (!payload.equals(body)) {
                 throw new IllegalStateException(
-                        label + ": nhận payload khác: " + body);
+                        label + ": received different payload: " + body);
             }
 
             System.out.println(label + " PASS: " + body);
@@ -334,7 +334,7 @@ public final class JmsOverTwoProtocols {
     }
 
     public static void main(String[] args) throws Exception {
-        // Cùng interface javax.jms.ConnectionFactory, khác client/codec.
+        // Same javax.jms.ConnectionFactory interface, different client/codec.
         ConnectionFactory coreFactory =
                 new org.apache.activemq.artemis.jms.client
                     .ActiveMQConnectionFactory("tcp://localhost:61616");
@@ -343,40 +343,40 @@ public final class JmsOverTwoProtocols {
                 new org.apache.qpid.jms
                     .JmsConnectionFactory("amqp://localhost:5672");
 
-        sendAndReceive(coreFactory, "JMS qua Artemis Core");
-        sendAndReceive(amqpFactory, "JMS qua AMQP 1.0");
+        sendAndReceive(coreFactory, "JMS over Artemis Core");
+        sendAndReceive(amqpFactory, "JMS over AMQP 1.0");
     }
 }
 ```
 
-**Điều cần quan sát:**
+**What to observe:**
 
-- Cùng một API `ConnectionFactory`, `JMSContext`, `JMSProducer`, `JMSConsumer`, `Queue` và `TextMessage`.
-- Client `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` nói **Core**.
-- Client `org.apache.qpid.jms.JmsConnectionFactory` nói **AMQP 1.0**.
-- Cùng queue ANYCAST `demo.orders` có thể phục vụ cả hai nếu broker đã cấu hình routing đúng.
-- `tcp://` ở Core provider và `amqp://` ở Qpid provider là **URI scheme do từng client hiểu**, không phải cách thay đổi protocol chỉ bằng đổi chữ trong URL.
+- The same `ConnectionFactory`, `JMSContext`, `JMSProducer`, `JMSConsumer`, `Queue`, and `TextMessage` API.
+- `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` speaks **Core**.
+- `org.apache.qpid.jms.JmsConnectionFactory` speaks **AMQP 1.0**.
+- The same ANYCAST queue `demo.orders` can serve both if the broker has routing configured properly.
+- `tcp://` in the Core provider and `amqp://` in the Qpid provider are **URI schemes understood by each client**, not a way to switch protocols merely by editing text in the URL.
 
-**Giới hạn demo:** logic nhận lại message trên một queue chỉ ổn định trong môi trường lab **không có consumer khác**. Trong production, message có thể được một worker khác lấy trước; khi kiểm tra chéo protocol, dùng queue riêng theo bài thử hoặc correlation ID/temporary destinations phù hợp.
+**Demo limitation:** receiving messages back on a single queue is only reliable in a lab environment **with no other consumers**. In production, another worker may consume the message first; when testing cross-protocol behavior, use a dedicated test queue or appropriate correlation IDs / temporary destinations.
 
-### 6.3. Bài thử chéo protocol cần làm thêm
+### 6.3. Additional Cross-Protocol Tests to Run
 
-Để kiểm tra **interoperability** thật, không dừng ở hai lần tự gửi–tự nhận:
+To test real **interoperability**, do not stop at two self-send/self-receive runs:
 
-1. Dùng **Artemis Core JMS producer** gửi message có `eventId` vào `demo.orders`.
-2. Dùng **Qpid JMS consumer** nhận từ queue đó và xác minh body + các property chuẩn.
-3. Đảo chiều: Qpid producer gửi, Core JMS consumer nhận.
-4. Gửi persistent message; restart broker; xác nhận queue tồn tại và message chưa ack vẫn có thể nhận lại.
-5. Thử selector, TTL, priority, transaction, rollback/redelivery và message lớn nếu ứng dụng cần.
-6. Kiểm tra behavior khi failover/reconnect của **từng provider**, vì API giống nhau nhưng URL failover và reconnect không nhất thiết giống.
+1. Use the **Artemis Core JMS producer** to send a message with `eventId` to `demo.orders`.
+2. Use the **Qpid JMS consumer** to receive from that queue and verify the body plus standard properties.
+3. Reverse direction: Qpid producer sends, Core JMS consumer receives.
+4. Send a persistent message; restart the broker; verify the queue survives and unacknowledged messages can still be received.
+5. Test selectors, TTL, priority, transactions, rollback/redelivery, and large messages if the application requires them.
+6. Verify failover/reconnect behavior of **each provider**, because identical APIs do not mean identical failover URLs and reconnect behavior.
 
-Ở mỗi bước, đối chiếu `JMSMessageID`, business `eventId` và DLQ để tránh nhầm message trùng với message mất.
+At each step, correlate `JMSMessageID`, business `eventId`, and DLQ to avoid confusing duplicate messages with lost messages.
 
-## 7. Thực hành 2: Cùng broker, nhưng API hoàn toàn khác JMS
+## 7. Lab 2: Same Broker, Completely Non-JMS APIs
 
-### 7.1. STOMP là text protocol, không phải JMS Java API
+### 7.1. STOMP Is a Text Protocol, Not a JMS Java API
 
-Nếu Artemis có `STOMP` acceptor trên 61613, một client STOMP gửi frame văn bản kiểu sau (kết thúc mỗi frame bằng **byte NULL 0x00**, ở ví dụ biểu diễn bằng `\0`):
+If Artemis has a `STOMP` acceptor on 61613, a STOMP client sends text frames like the following (each frame terminated by a **NULL byte 0x00**, represented in the example as `\0`):
 
 ```text
 CONNECT
@@ -386,19 +386,19 @@ host:localhost
 \0
 ```
 
-Sau khi broker trả `CONNECTED`, client gửi:
+After the broker replies `CONNECTED`, the client sends:
 
 ```text
 SEND
 destination:demo.stomp
 content-type:text/plain
 
-Xin chao tu STOMP\0
+Hello from STOMP\0
 ```
 
-Trong thực tế, frame cần đúng quy tắc LF, content-length nếu dùng body nhị phân, receipt và xác thực theo version STOMP. Hai đoạn trên để nhận diện **wire frame** chứ không phải một lệnh shell tự chạy. Với chương trình thật, dùng STOMP client library tương thích, không tự xây parser từ chuỗi.
+In practice, frames must follow LF rules, `content-length` if using binary bodies, receipts, and authentication per the STOMP version. The two snippets above are for recognizing **wire frames**, not executable shell commands. In real programs, use a compatible STOMP client library instead of hand-rolling string parsers.
 
-Ở broker Artemis, cần xác định `destination` được ánh xạ đến address/routing type nào. Nếu muốn minh họa phân biệt queue và topic rõ ràng, có thể cấu hình prefix trên STOMP acceptor, ví dụ:
+On the Artemis broker, determine which address/routing type `destination` maps to. To clearly illustrate queue vs. topic separation, you can configure prefixes on the STOMP acceptor, for example:
 
 ```xml
 <acceptor name="stomp">
@@ -406,35 +406,35 @@ Trong thực tế, frame cần đúng quy tắc LF, content-length nếu dùng b
 </acceptor>
 ```
 
-Khi đó thử `queue/demo.orders` hay `topic/demo.events` theo prefix đã khai báo, đồng thời xác minh address/queue đích trong Artemis console. Prefix và auto-create phải được kiểm tra trên **bản Artemis đang dùng**; đừng suy từ broker khác rằng mọi STOMP client đều hiểu `/queue/...` giống nhau.
+Then test `queue/demo.orders` or `topic/demo.events` according to the declared prefixes, while verifying the target address/queue in the Artemis console. Prefixes and auto-create must be checked on the **actual Artemis version in use**; do not assume from another broker that every STOMP client interprets `/queue/...` the same way.
 
-### 7.2. MQTT dùng một bộ API và semantics khác
+### 7.2. MQTT Uses a Different API Set and Semantics
 
-Một thiết bị IoT có thể dùng Eclipse Paho (hoặc client MQTT khác) để `PUBLISH` tới topic `devices/room1/temperature` qua MQTT, ví dụ broker Artemis có MQTT acceptor port 1883.
+An IoT device can use Eclipse Paho (or another MQTT client) to `PUBLISH` to topic `devices/room1/temperature` over MQTT, for instance to an Artemis broker with an MQTT acceptor on port 1883.
 
-Lệnh CLI tương đương khi có bộ công cụ MQTT (ví dụ Mosquitto clients) và tài khoản được cấp quyền:
+Equivalent CLI commands when MQTT tools (such as Mosquitto clients) and an authorized account are available:
 
 ```bash
-# Terminal 1: nghe topic qua MQTT
+# Terminal 1: listen to the topic over MQTT
 mosquitto_sub -h localhost -p 1883 \
   -t 'devices/room1/temperature' -q 1
 
-# Terminal 2: gửi từ thiết bị mô phỏng
+# Terminal 2: publish from a simulated device
 mosquitto_pub -h localhost -p 1883 \
   -t 'devices/room1/temperature' -m '27.5' -q 1
 ```
 
-Ví dụ là **MQTT command/API**, không có `JMSContext`. `-q 1` là **MQTT QoS 1**, không đồng nhất với JMS `CLIENT_ACKNOWLEDGE` hay `DeliveryMode.PERSISTENT`. MQTT subscription dùng ký tự `+` và `#` để khớp topic filter; không nhầm với ký tự wildcard trong destination syntax của ActiveMQ Classic.
+This example uses **MQTT commands/APIs**, with no `JMSContext`. `-q 1` is **MQTT QoS 1**, which is not identical to JMS `CLIENT_ACKNOWLEDGE` or `DeliveryMode.PERSISTENT`. MQTT subscriptions use `+` and `#` to match topic filters; do not confuse them with wildcard characters in ActiveMQ Classic destination syntax.
 
-Nếu muốn ứng dụng JMS trên Artemis cũng đọc dữ liệu từ MQTT topic, cần xác minh mapping **MQTT topic → Artemis address/queue và routing MULTICAST**, cách thiết lập subscription và kiểm tra giao message chéo protocol. Chỉ vì cùng broker không có nghĩa MQTT subscription tương đương JMS queue consumer.
+If a JMS application on Artemis also needs to read data from an MQTT topic, verify the **MQTT topic → Artemis address/queue and MULTICAST routing** mapping, how subscriptions are established, and test cross-protocol delivery. Sharing the same broker does not mean an MQTT subscription is equivalent to a JMS queue consumer.
 
-## 8. Transport, TLS và security là một lớp khác nữa
+## 8. Transport, TLS, and Security Are Yet Another Layer
 
-### 8.1. Phân biệt bảo vệ kênh với protocol
+### 8.1. Distinguishing Channel Protection from the Protocol
 
-Một JMS client có thể dùng **Core qua TCP**, **Core qua TLS**, **AMQP 1.0 qua TCP**, hoặc **AMQP 1.0 qua TLS**. TLS mã hóa và xác thực kênh vận chuyển; nó không thay đổi contract JMS hoặc protocol frame ở phía trên TLS.
+A JMS client can use **Core over TCP**, **Core over TLS**, **AMQP 1.0 over TCP**, or **AMQP 1.0 over TLS**. TLS encrypts and authenticates the transport channel; it does not alter the JMS contract or the protocol frames riding on top of TLS.
 
-Ví dụ fragment acceptor Artemis cho **CORE có TLS**:
+Example Artemis acceptor fragment for **CORE with TLS**:
 
 ```xml
 <acceptor name="core-tls">
@@ -442,158 +442,158 @@ Ví dụ fragment acceptor Artemis cho **CORE có TLS**:
 </acceptor>
 ```
 
-Đây chỉ là fragment lab: production cần quản lý secret bên ngoài file công khai, chọn store type/truststore, trust chain, hostname verification và TLS versions theo chính sách của tổ chức. Client cũng phải bật TLS và tin cậy chứng chỉ broker theo cú pháp của **client provider**; không thể bảo toàn `tcp://...` plaintext rồi kỳ vọng broker listener TLS bắt tay thành công.
+This is only a lab fragment: production requires managing secrets outside public files, choosing store types/truststores, trust chains, hostname verification, and TLS versions according to organizational policy. The client must also enable TLS and trust the broker certificate using the syntax of its **client provider**; you cannot keep plaintext `tcp://...` and expect a TLS broker listener to complete a handshake.
 
-AMQP 1.0 có thể dùng cơ chế authentication như SASL, MQTT/STOMP có cách truyền credential riêng. Authentication/authorization broker mới quyết định client được phép làm gì với address/queue. TLS bảo vệ đường truyền, nhưng **không tự cấp quyền JMS gửi/nhận**.
+AMQP 1.0 can use authentication mechanisms like SASL, while MQTT/STOMP have their own ways of passing credentials. Broker authentication/authorization is what decides what a client is permitted to do with an address/queue. TLS protects the wire, but **does not by itself grant JMS send/receive permissions**.
 
-### 8.2. WebSocket cũng không đồng nghĩa protocol ứng dụng
+### 8.2. WebSocket Also Does Not Equal Application Protocol
 
-Nếu triển khai một protocol qua WebSocket, đường đi có thể là:
+When deploying a protocol over WebSocket, the path can look like:
 
 ```text
 Browser / client
   -> WebSocket handshake (HTTP Upgrade)
-  -> STOMP hoặc MQTT frames trong WebSocket
-  -> Artemis acceptor thích hợp
+  -> STOMP or MQTT frames inside WebSocket
+  -> appropriate Artemis acceptor
 ```
 
-WebSocket là lớp vận chuyển/bao frame cho ứng dụng; STOMP/MQTT vẫn có semantics riêng. Không thể kết nối browser bằng WebSocket tùy ý đến cổng CORE TCP và kỳ vọng broker tự chuyển đổi thành JMS.
+WebSocket is a transport/framing layer for applications; STOMP/MQTT still keep their own semantics. A browser cannot arbitrarily connect over WebSocket to a CORE TCP port and expect the broker to translate it into JMS automatically.
 
-### 8.3. URL trông giống nhau có thể hành xử khác nhau
+### 8.3. Similar-Looking URLs Can Behave Differently
 
-| Client | Ví dụ URL | Protocol được mã hóa | Ghi chú |
+| Client | Example URL | Encoded Protocol | Notes |
 | --- | --- | --- | --- |
-| Artemis JMS client | `tcp://localhost:61616` | **Artemis Core** | `tcp` là transport URI của provider |
-| ActiveMQ Classic JMS client | `tcp://localhost:61617` | **OpenWire** | Lớp `org.apache.activemq.ActiveMQConnectionFactory` |
-| Qpid JMS client | `amqp://localhost:5672` | **AMQP 1.0** | URI scheme của Qpid; bảo đảm đúng port/protocol broker |
-| STOMP client | `localhost:61613` / client URI tùy thư viện | **STOMP** | Thư viện STOMP tạo frame `CONNECT`/`SEND` |
-| MQTT client | `tcp://localhost:1883` theo MQTT SDK | **MQTT** | Không phải Artemis JMS client dù cũng bắt đầu `tcp://` |
+| Artemis JMS client | `tcp://localhost:61616` | **Artemis Core** | `tcp` is the provider's transport URI |
+| ActiveMQ Classic JMS client | `tcp://localhost:61617` | **OpenWire** | Class `org.apache.activemq.ActiveMQConnectionFactory` |
+| Qpid JMS client | `amqp://localhost:5672` | **AMQP 1.0** | Qpid URI scheme; ensure matching broker port/protocol |
+| STOMP client | `localhost:61613` / library-specific URI | **STOMP** | STOMP library builds `CONNECT`/`SEND` frames |
+| MQTT client | `tcp://localhost:1883` per MQTT SDK | **MQTT** | Not an Artemis JMS client even though it also starts with `tcp://` |
 
-Khi dùng cùng **multi-protocol port**, các hàng có thể trỏ tới cùng host/port nhưng vẫn nói protocol khác nhau. Vì vậy **đừng đọc số port hoặc chuỗi `tcp://` như “loại client”**.
+When using a shared **multi-protocol port**, rows can point to the same host/port yet still speak different protocols. Therefore, **do not read a port number or `tcp://` string as "the client type"**.
 
-## 9. Chọn API và protocol theo yêu cầu thực tế
+## 9. Choosing an API and Protocol Based on Real Requirements
 
-| Tình huống | Chọn API phía ứng dụng | Client + wire protocol phù hợp | Điều phải xác nhận |
+| Scenario | Application API to Choose | Suitable Client + Wire Protocol | What Must Be Verified |
 | --- | --- | --- | --- |
-| Java Spring/JMS đang dùng Artemis native | JMS/Jakarta Messaging | Artemis JMS client → Core | Namespace `javax`/`jakarta`, phiên bản Artemis |
-| Muốn viết Java JMS nhưng dùng AMQP 1.0 chuẩn mở | JMS/Jakarta Messaging | Qpid JMS tương thích API → AMQP 1.0 | Tính năng JMS được ánh xạ qua AMQP, security, transaction |
-| Ứng dụng Classic hiện hữu kết nối broker Artemis | JMS của nhánh Classic client | Classic client → OpenWire trên Artemis | Tính năng Classic-specific và hành vi migration |
-| Thiết bị IoT chỉ hỗ trợ MQTT | MQTT API | MQTT client → MQTT | QoS, topic mapping, retained/session behavior theo Artemis |
-| Tool tích hợp cần frame text đơn giản | STOMP client API | STOMP client → STOMP | Destination mapping, ack mode, receipt |
-| Thành phần Artemis nội bộ cần API native | Artemis Core API | Artemis Core client → Core | Khác biệt với JMS, dependency và khả năng portable |
+| Java Spring/JMS using native Artemis | JMS/Jakarta Messaging | Artemis JMS client → Core | `javax`/`jakarta` namespace, Artemis version |
+| Want to write Java JMS while using open standard AMQP 1.0 | JMS/Jakarta Messaging | API-compatible Qpid JMS → AMQP 1.0 | How JMS features map over AMQP, security, transactions |
+| Existing Classic app connecting to an Artemis broker | Classic branch JMS | Classic client → OpenWire on Artemis | Classic-specific features and migration behavior |
+| IoT device supporting only MQTT | MQTT API | MQTT client → MQTT | QoS, topic mapping, retained/session behavior on Artemis |
+| Integration tool needing simple text frames | STOMP client API | STOMP client → STOMP | Destination mapping, ack mode, receipt |
+| Internal Artemis component needing native API | Artemis Core API | Artemis Core client → Core | Differences from JMS, dependencies, and portability |
 
-**Điểm quyết định:** Nếu bài toán nói “phải dùng JMS” thì lựa chọn API mới chỉ giải quyết **mặt mã nguồn**. Nếu hợp đồng tích hợp nói “bắt buộc AMQP 1.0”, phải chọn provider có **AMQP 1.0 codec**, không thể cứ lấy Artemis JMS client mặc định rồi đổi URI.
+**Decision point:** If a requirement states "must use JMS", choosing the API only settles the **source code side**. If an integration contract states "AMQP 1.0 required", you must pick a provider with an **AMQP 1.0 codec**—you cannot take the default Artemis JMS client and just change its URI.
 
-### 9.1. Khi nào cần đổi cả API?
+### 9.1. When Do You Need to Change the API Too?
 
-Chuyển từ Artemis JMS client sang Qpid JMS client (cùng `javax.jms`) là **đổi implementation và wire protocol**, thường giữ nguyên phần lớn nghiệp vụ JMS. Chuyển từ JMS sang MQTT client thường phải viết lại cả mô hình lập trình, error handling, ack/QoS và cách subscribe.
+Switching from the Artemis JMS client to the Qpid JMS client (both `javax.jms`) is **changing the implementation and wire protocol**, usually preserving most JMS business code. Switching from JMS to an MQTT client typically requires rewriting the entire programming model, error handling, ack/QoS, and subscription model.
 
-Nếu ứng dụng đang dùng **đặc tính riêng Core API** hoặc extension của provider, việc đổi thư viện JMS hoặc sang AMQP cũng có thể cần refactor để thay semantics chưa có chuẩn tương ứng.
+If an application uses **Core API specifics** or provider extensions, switching JMS libraries or moving to AMQP may also require refactoring to replace semantics that have no standardized equivalent.
 
-## 10. Chẩn đoán lỗi đúng tầng
+## 10. Diagnosing Errors at the Right Layer
 
-| Triệu chứng | Tầng cần kiểm tra trước | Ví dụ nguyên nhân |
+| Symptom | Layer to Check First | Example Causes |
 | --- | --- | --- |
-| `ClassNotFoundException: javax.jms.*` hoặc `jakarta.jms.*` | **API/classpath** | Thiếu API jar, trộn namespace |
-| `ClassCastException` khi ép `ConnectionFactory` | **API/provider** | Provider implement `javax.jms` nhưng code dùng `jakarta.jms` |
-| `Unknown protocol`, lỗi handshake, kết nối bị đóng ngay | **Wire protocol** | Client Core tới port chỉ bật AMQP; Qpid AMQP 1.0 tới OpenWire-only acceptor |
-| `Connection refused` hoặc timeout TCP | **Transport/network** | Sai port, firewall, broker chưa listen, bind localhost |
-| TLS handshake failure | **TLS/trust** | Broker yêu cầu TLS nhưng client gửi plaintext; truststore/hostname sai |
-| `JMSSecurityException` / STOMP `ERROR` do quyền | **Authentication/authorization** | Sai credential hoặc thiếu quyền send/consume/create |
-| Gửi thành công nhưng không thấy message tại queue mong muốn | **Address / routing** | ANYCAST vs MULTICAST, prefix, auto-create khác dự tính |
-| Message đổi header/property hoặc redelivery khác | **Mapping semantics** | Provider/protocol translation, transaction, selector hoặc settlement |
-| Reconnect thất bại sau failover | **Client + topology** | Qpid và Artemis Core có cấu hình failover khác nhau |
+| `ClassNotFoundException: javax.jms.*` or `jakarta.jms.*` | **API/classpath** | Missing API JAR, mixed namespaces |
+| `ClassCastException` when casting `ConnectionFactory` | **API/provider** | Provider implements `javax.jms` while code uses `jakarta.jms` |
+| `Unknown protocol`, handshake error, connection closed immediately | **Wire protocol** | Core client hitting AMQP-only port; Qpid AMQP 1.0 hitting OpenWire-only acceptor |
+| `Connection refused` or TCP timeout | **Transport/network** | Wrong port, firewall, broker not listening, bound to localhost |
+| TLS handshake failure | **TLS/trust** | Broker requires TLS but client sends plaintext; wrong truststore/hostname |
+| `JMSSecurityException` / STOMP `ERROR` due to permissions | **Authentication/authorization** | Wrong credentials or missing send/consume/create permissions |
+| Send succeeds but no message appears in the expected queue | **Address / routing** | ANYCAST vs. MULTICAST, prefix, auto-create differs from expectations |
+| Message headers/properties change or redelivery differs | **Mapping semantics** | Provider/protocol translation, transactions, selectors, or settlement |
+| Reconnect fails after failover | **Client + topology** | Qpid and Artemis Core have different failover and reconnect configs |
 
-Các công cụ quan sát hữu ích:
+Useful observability tools:
 
-- **Artemis console / JMX / CLI:** kiểm tra acceptor hoạt động, connection protocol, address, queue, routing type, consumer count, message count.
-- **Log broker/client:** protocol handshake, authentication, security exception, connection drop.
-- **TCP connect test:** chỉ cho biết port có mở; **không** xác nhận đúng wire protocol.
-- **Wireshark hoặc packet capture trong lab:** nhìn handshake/protocol (với TLS chỉ thấy lớp mã hóa nếu không có điều kiện giải mã); tuyệt đối không ghi credentials ra log.
-- **Compatibility test:** phát qua provider A, nhận bằng provider B, đối chiếu event ID + properties + ack/transaction.
+- **Artemis console / JMX / CLI:** check active acceptors, connection protocols, addresses, queues, routing types, consumer count, and message count.
+- **Broker/client logs:** protocol handshake, authentication, security exceptions, connection drops.
+- **TCP connect test:** only tells you whether the port is open; **does not** confirm the right wire protocol.
+- **Wireshark or packet capture in a lab:** inspect handshakes/protocols (with TLS you only see encrypted layers unless decryption conditions exist); never log credentials.
+- **Compatibility test:** publish via provider A, consume via provider B, compare event ID + properties + ack/transactions.
 
-### 10.1. Một lỗi cấu hình điển hình
+### 10.1. A Typical Misconfiguration
 
-Cấu hình broker:
+Broker configuration:
 
 ```xml
 <acceptor name="amqp">tcp://0.0.0.0:5672?protocols=AMQP</acceptor>
 ```
 
-Ứng dụng tạo:
+Application creates:
 
 ```java
 new org.apache.activemq.artemis.jms.client
         .ActiveMQConnectionFactory("tcp://localhost:5672");
 ```
 
-Ứng dụng Java vẫn **đúng API JMS**, port 5672 vẫn **mở**, nhưng client trên gửi **Core frames** trong khi listener chỉ hiểu **AMQP 1.0**. Giải pháp là dùng **Qpid JMS provider** với `amqp://localhost:5672` hoặc mở đúng CORE acceptor và kết nối client Core tới đó.
+The Java application still uses the **right JMS API**, and port 5672 is still **open**, yet this client sends **Core frames** while the listener only understands **AMQP 1.0**. The fix is to use the **Qpid JMS provider** with `amqp://localhost:5672`, or open a proper CORE acceptor and connect the Core client to it.
 
-Đổi đơn thuần `tcp://localhost:5672` thành một URL có chữ “amqp” trên Artemis Core client **không phải** cách hợp lệ để đổi codec. Protocol được quyết định bởi thư viện client.
+Merely changing `tcp://localhost:5672` to a URL containing the word "amqp" on the Artemis Core client is **not** a valid way to change codecs. The protocol is determined by the client library.
 
-## 11. Bài thực hành kiểm chứng độc lập API/wire/transport
+## 11. Lab to Independently Verify API/Wire/Transport
 
-Thiết lập ba phép thử trên **cùng Artemis broker lab**:
+Set up three tests against the **same lab Artemis broker**:
 
-1. **API giữ nguyên, wire thay đổi:** chạy `JmsOverTwoProtocols` bằng Artemis JMS Core và Qpid JMS AMQP, cùng queue ANYCAST. Cả hai phải PASS; theo dõi broker để xác nhận hai protocol kết nối khác nhau.
-2. **Wire giữ nguyên, API thay đổi:** so sánh Artemis JMS client với chương trình Artemis Core API (cả hai nói Core protocol), gửi cùng queue theo semantics đã cấu hình; xác nhận body và ack.
-3. **Wire giữ nguyên, transport thay đổi:** thử Artemis Core client trên TCP lab và Core+TLS listener; API JMS giữ nguyên, nhưng client phải dùng cấu hình SSL/trust đúng. Không gửi credential plaintext trong bài thử production.
+1. **Same API, different wire:** run `JmsOverTwoProtocols` using Artemis JMS Core and Qpid JMS AMQP against the same ANYCAST queue. Both must PASS; monitor the broker to confirm two different connection protocols.
+2. **Same wire, different API:** compare the Artemis JMS client with an Artemis Core API program (both speaking Core protocol), sending to the same queue with configured semantics; verify body and ack.
+3. **Same wire, different transport:** test the Artemis Core client over lab TCP and against a Core+TLS listener; the JMS API stays unchanged, while the client must use valid SSL/trust settings. Never send plaintext credentials in production tests.
 
-Sau đó cố ý gây lỗi:
+Then intentionally inject failures:
 
-- Trỏ Artemis Core client tới port AMQP-only: quan sát lỗi handshake.
-- Trỏ Qpid JMS tới port không mở: quan sát lỗi kết nối TCP.
-- Đổi sang `jakarta.jms.*` nhưng giữ `javax.jms` provider: quan sát lỗi compile/classpath.
-- Gửi vào address có cấu hình routing không khớp: quan sát destination/queue metrics.
-- Cắt mạng giữa lúc producer gửi persistent message: kiểm tra trạng thái không chắc chắn và idempotency.
+- Point the Artemis Core client at an AMQP-only port: observe the handshake error.
+- Point Qpid JMS at a closed port: observe the TCP connection error.
+- Switch code to `jakarta.jms.*` while keeping a `javax.jms` provider: observe compile/classpath failure.
+- Send to an address with mismatched routing configuration: observe destination/queue metrics.
+- Cut the network while a producer sends a persistent message: verify uncertain outcome state and idempotency.
 
-Lưu bảng kết quả:
+Record a results table:
 
-| Test | API | Provider | Wire | Transport | Kết quả cần đạt |
+| Test | API | Provider | Wire | Transport | Expected Result |
 | --- | --- | --- | --- | --- | --- |
 | T1 | `javax.jms` | Artemis JMS | CORE | TCP 61616 | Send/receive PASS |
 | T2 | `javax.jms` | Qpid JMS | AMQP 1.0 | TCP 5672 | Send/receive PASS |
-| T3 | Artemis Core API | Artemis Core client | CORE | TCP 61616 | Giao message PASS |
-| T4 | `javax.jms` | Artemis JMS | CORE | TLS 61618 | Kết nối xác thực TLS, send/receive PASS |
-| T5 (âm) | `javax.jms` | Artemis JMS | CORE | TCP 5672, chỉ AMQP | Handshake bị từ chối, không có message giả |
+| T3 | Artemis Core API | Artemis Core client | CORE | TCP 61616 | Message delivery PASS |
+| T4 | `javax.jms` | Artemis JMS | CORE | TLS 61618 | TLS-verified connection, send/receive PASS |
+| T5 (negative) | `javax.jms` | Artemis JMS | CORE | TCP 5672, AMQP only | Handshake rejected, no false message |
 
-**Tiêu chí hoàn thành:** nêu được **đúng bốn tầng** trong từng phép thử; xác minh loại protocol kết nối trên broker; phân biệt lỗi ở client classpath, handshake, transport, TLS và routing.
+**Completion criteria:** identify **all four layers accurately** in each test; verify the connection protocol type on the broker; distinguish errors across client classpath, handshake, transport, TLS, and routing.
 
-## 12. Checklist đưa cấu hình vào môi trường thật
+## 12. Production Configuration Checklist
 
-- [ ] Ghi rõ application API: `javax.jms` / `jakarta.jms` / Core / STOMP / MQTT.
-- [ ] Ghi rõ tên **class ConnectionFactory** và Maven dependency; không chỉ ghi “JMS client”.
-- [ ] Ghi rõ **wire protocol**: CORE / AMQP 1.0 / OPENWIRE / STOMP / MQTT.
-- [ ] Broker `acceptor` bật đúng protocol và bind đúng interface/port; không nhầm `connector` với listener.
-- [ ] Xác nhận TCP/TLS/WebSocket thực tế và chứng chỉ, trust, hostname verification theo client.
-- [ ] Xác nhận mapping destination sang Artemis address, queue và routing ANYCAST/MULTICAST.
-- [ ] Kiểm tra feature thực tế: header, selector, ack/transaction, redelivery, durable subscription, TTL, DLQ, failover.
-- [ ] Giới hạn protocol/port không sử dụng, cấp quyền broker tối thiểu, không đưa credential production vào mã.
-- [ ] Test cả chiều producer A → consumer B và producer B → consumer A khi cần interoperability.
-- [ ] Ghi nhận client/broker **version cụ thể**, đặc biệt khi nâng từ Classic sang Artemis hoặc đổi từ `javax.jms` sang `jakarta.jms`.
+- [ ] Specify the application API: `javax.jms` / `jakarta.jms` / Core / STOMP / MQTT.
+- [ ] Specify the exact **`ConnectionFactory` class name** and Maven dependency; do not just write "JMS client".
+- [ ] Specify the **wire protocol**: CORE / AMQP 1.0 / OPENWIRE / STOMP / MQTT.
+- [ ] Broker `acceptor` enables the right protocol(s) and binds the right interface/port; do not confuse `connector` with listener.
+- [ ] Verify actual TCP/TLS/WebSocket connectivity and client-side certificates, trust, and hostname verification.
+- [ ] Verify destination mapping to Artemis address, queue, and ANYCAST/MULTICAST routing.
+- [ ] Test actual features: headers, selectors, ack/transactions, redelivery, durable subscriptions, TTL, DLQ, failover.
+- [ ] Disable unused protocols/ports, enforce least-privilege broker permissions, and keep production credentials out of code.
+- [ ] Test both producer A → consumer B and producer B → consumer A when interoperability is required.
+- [ ] Record exact client/broker **versions**, especially when upgrading from Classic to Artemis or migrating from `javax.jms` to `jakarta.jms`.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Hai ứng dụng cùng gọi `JMSProducer.send`, vì sao một ứng dụng có thể gửi Core frame còn ứng dụng kia gửi AMQP 1.0 frame?
-2. `org.apache.activemq.ActiveMQConnectionFactory` và `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` khác nhau ở đâu?
-3. Broker có acceptor 5672 chỉ bật AMQP. Tại sao Artemis JMS Core client dùng URL `tcp://localhost:5672` vẫn không gửi được?
-4. Nếu một thiết bị dùng MQTT QoS 1, có thể coi nó tương đương JMS `CLIENT_ACKNOWLEDGE` không? Vì sao?
-5. Đã test TCP port mở có chứng minh client chọn đúng protocol không?
-6. Tại sao hai client có cùng Queue name vẫn có thể không nhận cùng message khi cấu hình routing khác nhau?
-7. Đổi từ CORE/TCP sang CORE/TLS thay đổi tầng nào? Có yêu cầu viết lại nghiệp vụ JMS không?
+1. Two applications both call `JMSProducer.send`; why can one send Core frames while the other sends AMQP 1.0 frames?
+2. How do `org.apache.activemq.ActiveMQConnectionFactory` and `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` differ?
+3. The broker has an acceptor on 5672 enabling only AMQP. Why can an Artemis JMS Core client using `tcp://localhost:5672` still not send?
+4. If a device uses MQTT QoS 1, can it be treated as equivalent to JMS `CLIENT_ACKNOWLEDGE`? Why or why not?
+5. Does testing that a TCP port is open prove the client chose the right protocol?
+6. Why can two clients using the same Queue name still fail to receive the same messages when routing configurations differ?
+7. Which layer changes when switching from CORE/TCP to CORE/TLS? Does it require rewriting JMS business logic?
 
-**Gợi ý:** (1) provider/codec khác nhau; (2) Classic OpenWire so với Artemis Core; (3) codec không khớp acceptor; (4) không, contract khác; (5) không; (6) address/queue/routing/prefix quyết định; (7) transport và cấu hình TLS thay đổi, còn API JMS có thể giữ nguyên.
+**Hints:** (1) different providers/codecs; (2) Classic OpenWire vs. Artemis Core; (3) codec does not match acceptor; (4) no, different contracts; (5) no; (6) address/queue/routing/prefixes determine it; (7) transport and TLS settings change, while the JMS API can remain unchanged.
 
-## 14. Tài liệu chính thức để kiểm tra theo phiên bản
+## 14. Official Documentation for Version Verification
 
-- [Apache ActiveMQ Artemis — Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): protocol, semantics và trao đổi message giữa client.
-- [Apache ActiveMQ Artemis — Configuring Transports](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): acceptor/connector, TCP và TLS.
-- [Apache ActiveMQ Artemis — AMQP](https://artemis.apache.org/components/artemis/documentation/latest/amqp.html): cấu hình AMQP 1.0.
-- [Apache ActiveMQ Artemis — STOMP](https://artemis.apache.org/components/artemis/documentation/latest/stomp.html): acceptor và destination mapping của STOMP.
-- [Apache ActiveMQ Artemis — MQTT](https://artemis.apache.org/components/artemis/documentation/latest/mqtt.html): topic, QoS và MQTT session trên Artemis.
-- [Apache ActiveMQ Artemis — OpenWire](https://artemis.apache.org/components/artemis/documentation/latest/openwire.html): hỗ trợ ActiveMQ Classic client bằng OpenWire.
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): cách ánh xạ address, queue, ANYCAST và MULTICAST.
-- [Apache ActiveMQ Artemis — Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html): chọn Artemis JMS/Jakarta client và dependencies phù hợp.
-- [Apache Qpid JMS](https://qpid.apache.org/components/jms/): Java JMS provider dùng AMQP 1.0.
+- [Apache ActiveMQ Artemis — Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): protocols, semantics, and message exchange between clients.
+- [Apache ActiveMQ Artemis — Configuring Transports](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): acceptors/connectors, TCP, and TLS.
+- [Apache ActiveMQ Artemis — AMQP](https://artemis.apache.org/components/artemis/documentation/latest/amqp.html): AMQP 1.0 configuration.
+- [Apache ActiveMQ Artemis — STOMP](https://artemis.apache.org/components/artemis/documentation/latest/stomp.html): STOMP acceptors and destination mapping.
+- [Apache ActiveMQ Artemis — MQTT](https://artemis.apache.org/components/artemis/documentation/latest/mqtt.html): topics, QoS, and MQTT sessions on Artemis.
+- [Apache ActiveMQ Artemis — OpenWire](https://artemis.apache.org/components/artemis/documentation/latest/openwire.html): supporting ActiveMQ Classic clients via OpenWire.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): mapping addresses, queues, ANYCAST, and MULTICAST.
+- [Apache ActiveMQ Artemis — Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html): choosing the right Artemis JMS/Jakarta client and dependencies.
+- [Apache Qpid JMS](https://qpid.apache.org/components/jms/): Java JMS provider using AMQP 1.0.
 
-> **Ghi nhớ:** Chọn **API** quyết định ứng dụng gọi những hàm nào; chọn **provider** quyết định lời gọi đó thành frame của **wire protocol** nào; **acceptor** quyết định broker hiểu những frame nào; **transport/TLS** quyết định frame đi trên kênh nào. Sau khi giải mã, chính **address/queue/routing** mới quyết định message tới consumer nào.
+> **Remember:** Choosing the **API** determines which methods the application calls; choosing the **provider** determines which **wire protocol** frames those calls become; the **acceptor** determines which frames the broker understands; **transport/TLS** determines which channel the frames travel over. After decoding, it is **address/queue/routing** that decides which consumer receives the message.

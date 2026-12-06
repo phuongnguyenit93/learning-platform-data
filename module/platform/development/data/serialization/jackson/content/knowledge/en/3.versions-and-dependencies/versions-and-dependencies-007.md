@@ -1,21 +1,21 @@
-# Quản lý module hỗ trợ kiểu dữ liệu Java
+# Managing Modules for Java Data Type Support
 
-Jackson được thiết kế theo hướng mở rộng: phần lõi xử lý JSON và ánh xạ dữ liệu, còn nhiều kiểu dữ liệu Java và định dạng khác được hỗ trợ thông qua các module. Khi ứng dụng bắt đầu dùng các kiểu như Optional, Instant, LocalDate, Kotlin data class hoặc XML, YAML, CSV, việc chọn và quản lý module trở thành một phần của thiết kế dependency.
+Jackson is designed around extensibility: the core handles JSON processing and data binding, while many Java data types and other formats are supported through modules. Once an application starts using types such as Optional, Instant, LocalDate, Kotlin data classes, or XML, YAML, and CSV, selecting and managing modules becomes part of dependency design.
 
-Quản lý module tốt cần giải quyết ba việc: **chọn đúng module cho kiểu dữ liệu hoặc định dạng cần hỗ trợ, giữ các artifact Jackson tương thích phiên bản, và đăng ký module nhất quán vào ObjectMapper đang thực sự được ứng dụng sử dụng.** Chỉ thêm dependency mà không kiểm tra mapper được cấu hình thế nào có thể khiến ứng dụng vẫn không xử lý được kiểu dữ liệu mong muốn.
+Good module management must solve three things: **choosing the right module for the data type or format that needs support, keeping Jackson artifact versions compatible, and consistently registering modules on the ObjectMapper actually used by the application.** Simply adding a dependency without checking how the mapper is configured can leave the application still unable to handle the desired data type.
 
-## 1. Module Jackson là gì?
+## 1. What is a Jackson module?
 
-Trong Jackson 2.x, một module là một gói mở rộng có thể đăng ký vào ObjectMapper hoặc JsonMapper. Module có thể bổ sung serializer, deserializer, hỗ trợ kiểu dữ liệu, quy tắc introspection, mix-in hoặc các hành vi liên quan đến quá trình chuyển đổi.
+In Jackson 2.x, a module is an extension package that can be registered on an ObjectMapper or JsonMapper. A module can add serializers, deserializers, datatype support, introspection rules, mix-ins, or behaviors related to conversion.
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- **Jackson module:** phần mở rộng ở cấp thư viện, cung cấp khả năng xử lý một kiểu dữ liệu hoặc định dạng.
-- **Dependency/artifact:** gói được khai báo trong Maven hoặc Gradle để đưa phần mở rộng đó vào classpath của ứng dụng.
+- **Jackson module:** a library-level extension providing handling for a data type or format.
+- **Dependency/artifact:** a package declared in Maven or Gradle to place that extension on the application's classpath.
 
-Ví dụ, JavaTimeModule là module hỗ trợ các kiểu ngày giờ thuộc java.time. Để dùng module này trong ứng dụng, dự án cần dependency jackson-datatype-jsr310, sau đó module phải được đăng ký vào mapper hoặc được framework tự động đăng ký theo cấu hình của nó.
+For example, JavaTimeModule is a module supporting date/time types in java.time. To use this module in an application, the project needs the jackson-datatype-jsr310 dependency, after which the module must be registered on the mapper or auto-registered by the framework according to its configuration.
 
-Luồng hoạt động tổng quát:
+General flow:
 
 ~~~text
 Java application
@@ -32,31 +32,31 @@ ObjectMapper / JsonMapper
       |       -> Optional, OptionalInt, ...
       |
       +---- Custom Module
-              -> kiểu dữ liệu riêng của ứng dụng
+              -> application-specific data types
 ~~~
 
-Một dependency có mặt trên classpath chưa chắc đã được mọi ObjectMapper trong ứng dụng sử dụng. Đây là lý do cần hiểu cả dependency management lẫn module registration.
+Having a dependency on the classpath does not guarantee every ObjectMapper in the application uses it. This is why both dependency management and module registration must be understood.
 
-## 2. Các nhóm module thường gặp
+## 2. Common module groups
 
-### 2.1. Module hỗ trợ kiểu dữ liệu Java
+### 2.1. Modules supporting Java data types
 
-Nhóm này bổ sung khả năng đọc và ghi những kiểu dữ liệu không được xử lý đầy đủ bởi cấu hình Databind cơ bản.
+This group adds support for reading and writing data types not fully handled by basic Databind configuration.
 
-| Module | Artifact | Kiểu dữ liệu hoặc mục đích |
+| Module | Artifact | Data types or purpose |
 |---|---|---|
-| JavaTimeModule | jackson-datatype-jsr310 | Các kiểu trong java.time như Instant, LocalDate, LocalDateTime, OffsetDateTime |
-| Jdk8Module | jackson-datatype-jdk8 | Optional, OptionalInt, OptionalLong, OptionalDouble và một số kiểu JDK 8 |
-| ParameterNamesModule | jackson-module-parameter-names | Dùng tên tham số constructor khi ánh xạ trong những trường hợp phù hợp |
-| KotlinModule | jackson-module-kotlin | Kotlin data class, constructor, nullability và các đặc điểm của Kotlin |
-| JodaModule | jackson-datatype-joda | Các kiểu ngày giờ thuộc Joda-Time |
-| Hibernate module | jackson-datatype-hibernate* | Một số tích hợp với proxy và collection của Hibernate |
+| JavaTimeModule | jackson-datatype-jsr310 | Types in java.time such as Instant, LocalDate, LocalDateTime, OffsetDateTime |
+| Jdk8Module | jackson-datatype-jdk8 | Optional, OptionalInt, OptionalLong, OptionalDouble, and certain JDK 8 types |
+| ParameterNamesModule | jackson-module-parameter-names | Uses constructor parameter names when mapping in appropriate scenarios |
+| KotlinModule | jackson-module-kotlin | Kotlin data classes, constructors, nullability, and Kotlin language traits |
+| JodaModule | jackson-datatype-joda | Date/time types from Joda-Time |
+| Hibernate module | jackson-datatype-hibernate* | Certain integrations with Hibernate proxies and collections |
 
-Không nên thêm toàn bộ danh sách chỉ vì chúng cùng thuộc Jackson. Chỉ thêm module khi mô hình dữ liệu hoặc thư viện thực tế của ứng dụng cần nó.
+Do not add the entire list just because they belong to Jackson. Add a module only when the application's actual data model or libraries require it.
 
-**JavaTimeModule** là module thường cần trong ứng dụng Java hiện đại. Các kiểu java.time không nên được xử lý bằng cách chuyển tùy tiện thành chuỗi ở từng service. Module này giúp serializer và deserializer có hành vi tập trung, nhất quán.
+**JavaTimeModule** is a module commonly needed in modern Java applications. java.time types should not be handled by arbitrarily converting them to strings in individual services. This module keeps serializer and deserializer behavior centralized and consistent.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 import java.time.Instant;
@@ -71,28 +71,28 @@ public record BookingRequest(
 ) {}
 ~~~
 
-Với DTO trên, JavaTimeModule xử lý các kiểu java.time; Jdk8Module bổ sung hỗ trợ Optional. Hai module giải quyết hai nhóm kiểu khác nhau, vì vậy có thể cần cả hai.
+For the DTO above, JavaTimeModule handles java.time types; Jdk8Module adds support for Optional. The two modules address two different type groups, so both may be needed.
 
-**ParameterNamesModule** có ích khi Jackson cần dùng tên tham số constructor để tạo object. Với constructor thông thường, compiler cần giữ metadata tên tham số, thường bằng tùy chọn biên dịch -parameters. Record đã có cơ chế hỗ trợ riêng trong các phiên bản Jackson 2 hiện đại, vì vậy không nên mặc định rằng mọi record đều cần module này.
+**ParameterNamesModule** is useful when Jackson needs constructor parameter names to instantiate objects. For regular constructors, the compiler must preserve parameter name metadata, usually via the -parameters compilation flag. Records have dedicated support in modern Jackson 2 versions, so do not assume every record requires this module.
 
-**KotlinModule** dành cho ứng dụng Kotlin chạy trên JVM. Module giúp Jackson hiểu các constructor và đặc điểm của Kotlin như data class, nullability và tham số có giá trị mặc định. Phiên bản module cần tương thích với dòng Jackson và phiên bản Kotlin mà dự án sử dụng.
+**KotlinModule** is intended for Kotlin applications running on the JVM. It helps Jackson understand Kotlin constructors and features such as data classes, nullability, and default parameter values. The module version must be compatible with the Jackson line and Kotlin version used by the project.
 
-Hibernate module có thể hỗ trợ một số proxy và persistent collection, nhưng không nên xem nó là giải pháp mặc định để serialize Entity trực tiếp. Serialization có thể kích hoạt lazy loading, tạo truy vấn ngoài dự kiến hoặc làm lộ quan hệ nội bộ. DTO vẫn là ranh giới an toàn và dễ kiểm soát hơn cho API.
+A Hibernate module can support certain proxies and persistent collections, but should not be treated as the default solution for serializing entities directly. Serialization can trigger lazy loading, generate unexpected queries, or expose internal relationships. DTOs remain a safer, easier-to-control boundary for APIs.
 
-### 2.2. Module hỗ trợ định dạng dữ liệu
+### 2.2. Modules supporting data formats
 
-Jackson không chỉ xử lý JSON. Các module thuộc nhóm dataformat cho phép sử dụng mô hình Jackson với những định dạng khác.
+Jackson does not handle JSON alone. Modules in the dataformat group allow using the Jackson model with other formats.
 
-| Định dạng | Artifact thường gặp | Mapper/API thường dùng |
+| Format | Common artifact | Common Mapper/API |
 |---|---|---|
 | XML | jackson-dataformat-xml | XmlMapper |
 | YAML | jackson-dataformat-yaml | YAMLMapper |
 | CSV | jackson-dataformat-csv | CsvMapper |
-| CBOR | jackson-dataformat-cbor | ObjectMapper với CBORFactory |
-| Smile | jackson-dataformat-smile | ObjectMapper với SmileFactory |
+| CBOR | jackson-dataformat-cbor | ObjectMapper with CBORFactory |
+| Smile | jackson-dataformat-smile | ObjectMapper with SmileFactory |
 | Avro | jackson-dataformat-avro | AvroMapper |
 
-Ví dụ với XML:
+Example with XML:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -103,7 +103,7 @@ String xml = mapper.writeValueAsString(order);
 Order restored = mapper.readValue(xml, Order.class);
 ~~~
 
-Ví dụ với YAML:
+Example with YAML:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
@@ -115,15 +115,15 @@ Configuration restored =
     mapper.readValue(yaml, Configuration.class);
 ~~~
 
-Các ví dụ trên minh họa cách sử dụng API; ứng dụng vẫn cần khai báo artifact tương ứng và kiểm tra các dependency phụ trợ của module. Ví dụ YAML module dựa vào thư viện xử lý YAML bên dưới.
+The examples above illustrate API usage; the application still needs to declare the corresponding artifact and check the module's supporting dependencies. For example, the YAML module relies on an underlying YAML processing library.
 
-Không nên chọn một dataformat module chỉ vì nó cho phép tái sử dụng ObjectMapper. XML có namespace và mixed content; CSV có quy tắc về delimiter và quoting; YAML có quy tắc kiểu dữ liệu riêng. Nếu cấu trúc định dạng phức tạp, hãy kiểm tra khả năng biểu diễn bằng mapper và chạy thử với tài liệu thật trước khi chốt thiết kế.
+Do not pick a dataformat module merely because it lets you reuse ObjectMapper. XML has namespaces and mixed content; CSV has delimiter and quoting rules; YAML has its own data-type rules. If format structures are complex, verify the mapper's expressiveness and test with real documents before finalizing the design.
 
-### 2.3. Module tùy chỉnh của ứng dụng
+### 2.3. Custom application modules
 
-Khi ứng dụng có kiểu dữ liệu riêng, có thể viết module riêng để tập trung serializer và deserializer thay vì rải logic chuyển đổi trong nhiều lớp.
+When an application has its own custom data types, you can write a custom module to centralize serializers and deserializers instead of scattering conversion logic across many classes.
 
-Ví dụ, hệ thống có kiểu Money:
+For example, the system has a Money type:
 
 ~~~java
 import java.math.BigDecimal;
@@ -135,7 +135,7 @@ public record Money(
 ) {}
 ~~~
 
-Ứng dụng có thể định nghĩa hợp đồng JSON rõ ràng:
+The application can define a clear JSON contract:
 
 ~~~json
 {
@@ -144,46 +144,46 @@ public record Money(
 }
 ~~~
 
-Serializer và deserializer tương ứng nên được đặt trong một module riêng, chẳng hạn ApplicationJacksonModule. Module có thể đăng ký serializer cho Money và deserializer đọc đúng hai trường amount, currency. Khi đó, các DTO sử dụng Money có cùng quy tắc biểu diễn mà không cần tự chuyển đổi ở từng endpoint.
+The corresponding serializer and deserializer should be placed in a dedicated module, such as ApplicationJacksonModule. The module can register a serializer for Money and a deserializer that reads the exact two fields amount and currency. That way, DTOs using Money share the same representation rules without manual conversion in each endpoint.
 
-Không nên đưa mọi quy tắc nghiệp vụ vào module Jackson. Module chỉ nên chịu trách nhiệm biểu diễn và khôi phục kiểu dữ liệu. Kiểm tra số tiền có được phép giao dịch, giới hạn giao dịch hoặc quyền của người dùng vẫn thuộc tầng nghiệp vụ.
+Do not put business rules into a Jackson module. A module should only be responsible for representing and restoring data types. Checking whether an amount is permitted for a transaction, transaction limits, or user permissions still belongs in the business layer.
 
-## 3. Chọn module theo nhu cầu thực tế
+## 3. Choosing modules based on real needs
 
-Hãy bắt đầu từ kiểu dữ liệu xuất hiện trong DTO, Entity hoặc hợp đồng trao đổi, sau đó chọn module tương ứng.
+Start from the data types appearing in DTOs, entities, or exchange contracts, then select the corresponding modules.
 
-| Dấu hiệu trong mô hình dữ liệu | Module nên xem xét | Lưu ý |
+| Indicator in data model | Module to consider | Notes |
 |---|---|---|
-| Có Instant, LocalDate, LocalDateTime | JavaTimeModule | Thống nhất timezone và format ngày giờ |
-| Có Optional hoặc OptionalInt | Jdk8Module | Xác định rõ cách biểu diễn giá trị vắng mặt |
-| Dùng constructor parameter name cho POJO | ParameterNamesModule | Kiểm tra compiler có giữ tên tham số |
-| Dùng Kotlin data class | KotlinModule | Kiểm tra tương thích Kotlin/Jackson |
-| Dùng Joda-Time trong hệ thống cũ | JodaModule | Chỉ giữ nếu mô hình còn sử dụng Joda-Time |
-| Dùng Hibernate proxy hoặc collection | Hibernate module khi thực sự cần | DTO thường an toàn hơn cho API |
-| Cần xuất XML/YAML/CSV | Dataformat module tương ứng | Kiểm tra tính năng đặc thù của định dạng |
-| Có kiểu nghiệp vụ riêng | Module tự viết | Định nghĩa hợp đồng JSON ổn định |
+| Has Instant, LocalDate, LocalDateTime | JavaTimeModule | Standardize timezone and date/time formats |
+| Has Optional or OptionalInt | Jdk8Module | Clarify how absent values are represented |
+| Uses constructor parameter names for POJOs | ParameterNamesModule | Check that the compiler preserves parameter names |
+| Uses Kotlin data classes | KotlinModule | Check Kotlin/Jackson compatibility |
+| Uses Joda-Time in legacy systems | JodaModule | Keep only if the model still uses Joda-Time |
+| Uses Hibernate proxies or collections | Hibernate module when genuinely needed | DTOs are usually safer for APIs |
+| Needs XML/YAML/CSV output | Corresponding dataformat module | Check format-specific features |
+| Has custom domain types | Custom-written module | Define a stable JSON contract |
 
-Một ứng dụng có thể cần nhiều module. Ví dụ backend Java dùng Instant, Optional và XML có thể cần JavaTimeModule, Jdk8Module và jackson-dataformat-xml. Tuy nhiên, việc thêm module nên đi kèm một nhu cầu có thể giải thích và kiểm thử được.
+An application may need multiple modules. For instance, a Java backend using Instant, Optional, and XML might need JavaTimeModule, Jdk8Module, and jackson-dataformat-xml. However, adding each module should correspond to an explainable, testable requirement.
 
-## 4. Quản lý phiên bản dependency
+## 4. Managing dependency versions
 
-### 4.1. Vì sao phải đồng bộ phiên bản?
+### 4.1. Why align versions?
 
-Jackson gồm nhiều artifact có quan hệ với nhau, chẳng hạn:
+Jackson comprises multiple interrelated artifacts, such as:
 
-- jackson-core: đọc và ghi token JSON.
-- jackson-annotations: annotation dùng trong mapping.
-- jackson-databind: ánh xạ giữa JSON và Java object.
-- jackson-datatype-* và jackson-module-*: các phần mở rộng.
-- jackson-dataformat-*: các định dạng dữ liệu bổ sung.
+- jackson-core: reads and writes JSON tokens.
+- jackson-annotations: annotations used in mapping.
+- jackson-databind: mapping between JSON and Java objects.
+- jackson-datatype-* and jackson-module-*: extensions.
+- jackson-dataformat-*: additional data formats.
 
-Các artifact cần nằm trong một bộ phiên bản tương thích. Nếu databind thuộc một phiên bản nhưng datatype module lại thuộc một phiên bản khác, ứng dụng có thể gặp lỗi liên kết class, method không tồn tại, lỗi lúc khởi động hoặc lỗi chỉ xuất hiện khi serialize một kiểu dữ liệu cụ thể.
+Artifacts must belong to a compatible version set. If databind belongs to one version while a datatype module belongs to another, the application can hit class linkage errors, missing methods, startup failures, or errors appearing only when serializing a specific data type.
 
-Không nên quản lý phiên bản từng module một cách độc lập nếu chúng thuộc cùng một bộ Jackson. Hãy dùng BOM hoặc dependency management của nền tảng để kiểm soát phiên bản tập trung.
+Do not manage versions for individual modules independently if they belong to the same Jackson set. Use a BOM or the platform's dependency management to control versions centrally.
 
-### 4.2. Dùng Jackson BOM với Maven
+### 4.2. Using the Jackson BOM with Maven
 
-Ví dụ dự án Java độc lập quản lý phiên bản Jackson bằng BOM:
+Example of a standalone Java project managing Jackson versions with a BOM:
 
 ~~~xml
 <properties>
@@ -220,13 +220,13 @@ Ví dụ dự án Java độc lập quản lý phiên bản Jackson bằng BOM:
 </dependencies>
 ~~~
 
-Giá trị 2.x.y là chỗ giữ phiên bản Jackson 2 mà dự án đã chọn; thay bằng phiên bản cụ thể được tổ chức phê duyệt. BOM cung cấp version cho các artifact được nó quản lý, vì vậy các dependency bên dưới không phải lặp lại version.
+The value 2.x.y is a placeholder for the Jackson 2 version chosen by the project; replace it with a specific version approved by your organization. The BOM supplies versions for the artifacts it manages, so the dependencies below do not need to repeat versions.
 
-Nếu cần Kotlin module hoặc dataformat module, thêm dependency tương ứng nhưng vẫn để BOM quản lý phiên bản. Không tự thêm version riêng cho từng module trừ khi có lý do tương thích đã được xác minh.
+If a Kotlin module or dataformat module is needed, add the corresponding dependency while still letting the BOM manage its version. Do not add separate versions for individual modules unless there is a verified compatibility reason.
 
-### 4.3. Dùng Jackson BOM với Gradle
+### 4.3. Using the Jackson BOM with Gradle
 
-Với Gradle Groovy DSL:
+With Gradle Groovy DSL:
 
 ~~~groovy
 dependencies {
@@ -238,25 +238,25 @@ dependencies {
 }
 ~~~
 
-Khai báo phiên bản tập trung, ví dụ trong gradle.properties:
+Declare the version centrally, for example in gradle.properties:
 
 ~~~properties
 jacksonVersion=2.x.y
 ~~~
 
-Nếu module cần XML, thêm:
+If the module needs XML, add:
 
 ~~~groovy
 implementation "com.fasterxml.jackson.dataformat:jackson-dataformat-xml"
 ~~~
 
-BOM giúp Gradle áp dụng cùng bộ phiên bản cho các artifact Jackson có trong dependency graph. Nếu dự án dùng version catalog hoặc convention plugin để quản lý dependency, hãy tích hợp BOM vào cơ chế hiện tại thay vì tạo thêm một nơi quản lý phiên bản song song.
+The BOM helps Gradle apply the same version set across Jackson artifacts in the dependency graph. If the project uses a version catalog or convention plugins to manage dependencies, integrate the BOM into the existing mechanism rather than creating a second parallel version management location.
 
-### 4.4. Khi Spring Boot quản lý dependency
+### 4.4. When Spring Boot manages dependencies
 
-Trong ứng dụng Spring Boot, nên ưu tiên dependency management do Spring Boot cung cấp. Các starter web thông thường đã đưa Jackson vào classpath và cấu hình mặc định thường đã hỗ trợ các kiểu dữ liệu phổ biến thông qua các module phù hợp.
+In a Spring Boot application, prefer dependency management provided by Spring Boot. Standard web starters already place Jackson on the classpath, and default configuration usually already supports common data types through the appropriate modules.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 dependencies {
@@ -264,7 +264,7 @@ dependencies {
 }
 ~~~
 
-Nếu dự án cần một module bổ sung chưa có trong starter, có thể thêm dependency module đó và để Spring Boot quản lý phiên bản tương thích.
+If the project needs an additional module not included in the starter, add that module's dependency and let Spring Boot manage the compatible version.
 
 ~~~groovy
 dependencies {
@@ -273,15 +273,15 @@ dependencies {
 }
 ~~~
 
-Không nên vừa để Spring Boot quản lý Jackson vừa ép một số artifact Jackson sang phiên bản khác mà không có kiểm tra tương thích. Nếu cần nâng Jackson độc lập với phiên bản do Boot quản lý, phải xem xét toàn bộ bộ artifact, Spring Boot version, các starter và test tích hợp trước khi thay đổi.
+Do not let Spring Boot manage Jackson while simultaneously forcing certain Jackson artifacts to another version without compatibility testing. If Jackson must be upgraded independently of Boot's managed version, inspect the entire artifact suite, Spring Boot version, starters, and integration tests before making the change.
 
-## 5. Đăng ký module vào ObjectMapper
+## 5. Registering modules on ObjectMapper
 
-Có dependency là bước đầu. Mapper phải thực sự nhận module thì serializer và deserializer của module mới được dùng.
+Having the dependency is the first step. The mapper must actually receive the module for the module's serializers and deserializers to be used.
 
-### 5.1. Đăng ký tường minh
+### 5.1. Explicit registration
 
-Với ứng dụng Java độc lập dùng Jackson 2.x, có thể đăng ký module khi tạo JsonMapper:
+In a standalone Java application using Jackson 2.x, modules can be registered when building JsonMapper:
 
 ~~~java
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -304,32 +304,32 @@ public final class JacksonConfiguration {
 }
 ~~~
 
-Đăng ký tường minh giúp người đọc biết mapper hỗ trợ những kiểu dữ liệu nào. Nó cũng giúp cấu hình có tính xác định cao, dễ xem xét và kiểm thử.
+Explicit registration makes it clear to readers which data types the mapper supports. It also makes configuration highly deterministic, easy to review, and easy to test.
 
-Trong ví dụ, WRITE_DATES_AS_TIMESTAMPS được tắt để ngày giờ được biểu diễn dưới dạng chuỗi thay vì dạng timestamp/array tùy kiểu. Ứng dụng vẫn phải thống nhất timezone, độ chính xác và định dạng trong hợp đồng API.
+In the example, WRITE_DATES_AS_TIMESTAMPS is disabled so dates and times are represented as strings rather than timestamps/arrays depending on the type. The application must still agree on timezone, precision, and format in its API contract.
 
-### 5.2. Tự động phát hiện module
+### 5.2. Automatic module discovery
 
-Jackson 2.x cung cấp khả năng phát hiện module qua Java ServiceLoader:
+Jackson 2.x provides module discovery via Java ServiceLoader:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 mapper.findAndRegisterModules();
 ~~~
 
-Cách này có thể tự tìm các module có khai báo service provider trên classpath. Nó tiện khi ứng dụng có nhiều module và chấp nhận cơ chế discovery của thư viện.
+This approach can automatically find modules declaring service providers on the classpath. It is convenient when an application has many modules and accepts library discovery behavior.
 
-Tuy nhiên, auto-discovery khiến hành vi mapper phụ thuộc vào các dependency hiện có trên classpath. Khi thêm một thư viện mới, tập module được phát hiện có thể thay đổi. Nếu cần cấu hình rõ ràng, dễ dự đoán, hãy đăng ký module tường minh.
+However, auto-discovery makes mapper behavior dependent on whatever dependencies happen to be on the classpath. When a new library is added, the set of discovered modules can change. When clear, predictable configuration is needed, register modules explicitly.
 
-Không nên vừa auto-discovery vừa đăng ký lặp module theo nhiều cơ chế mà không hiểu cách Jackson xử lý việc đăng ký. Chọn một chiến lược nhất quán cho từng mapper.
+Do not mix auto-discovery and duplicate registration across multiple mechanisms without understanding how Jackson handles registration. Pick one consistent strategy per mapper.
 
-### 5.3. Đăng ký module trong Spring Boot
+### 5.3. Registering modules in Spring Boot
 
-Trong Spring Boot, ứng dụng thường dùng ObjectMapper do auto-configuration tạo ra. Spring Boot và Jackson builder có cơ chế tích hợp để đăng ký các module phù hợp có trên classpath và các bean Module được khai báo trong context.
+In Spring Boot, applications usually use the ObjectMapper created by auto-configuration. Spring Boot and Jackson builders have integration mechanisms to register compatible modules present on the classpath and Module beans declared in the context.
 
-Nếu chỉ cần thêm module chuẩn, thường có thể khai báo dependency rồi để cấu hình Boot hiện tại xử lý. Nếu cần cấu hình bổ sung, nên sử dụng Jackson2ObjectMapperBuilderCustomizer hoặc khai báo Module bean theo đúng phiên bản Spring Boot đang dùng.
+If you only need a standard module, you can usually declare the dependency and let existing Boot configuration handle it. If additional configuration is needed, use Jackson2ObjectMapperBuilderCustomizer or declare Module beans appropriate to the Spring Boot version in use.
 
-Ví dụ đăng ký custom module bằng bean:
+Example of registering a custom module as a bean:
 
 ~~~java
 import com.fasterxml.jackson.databind.module.SimpleModule;
@@ -343,7 +343,7 @@ public class JacksonModuleConfiguration {
     public SimpleModule applicationJacksonModule() {
         SimpleModule module = new SimpleModule("application-module");
 
-        // Đăng ký serializer/deserializer cho kiểu dữ liệu riêng.
+        // Register serializers/deserializers for custom data types.
         // module.addSerializer(...);
         // module.addDeserializer(...);
 
@@ -352,30 +352,30 @@ public class JacksonModuleConfiguration {
 }
 ~~~
 
-Đây là ví dụ khung để minh họa vị trí đăng ký. Khi module có serializer/deserializer thực tế, hãy đăng ký chúng trong bean này hoặc đóng gói thành một Module riêng.
+This is a skeleton example illustrating where registration goes. When a module has real serializers/deserializers, register them in this bean or package them into a dedicated Module.
 
-Không nên tạo một ObjectMapper mới tùy tiện trong controller hoặc service. Nếu Spring đang dùng mapper A để đọc request nhưng code nghiệp vụ lại tự tạo mapper B, hai nơi có thể có hành vi khác nhau dù cùng nằm trong một ứng dụng.
+Do not arbitrarily instantiate a new ObjectMapper inside a controller or service. If Spring uses mapper A to read requests while business code instantiates mapper B, two parts of the same application can behave differently.
 
-### 5.4. Cấu hình mapper trước khi sử dụng
+### 5.4. Configuring the mapper before use
 
-ObjectMapper có thể được dùng đồng thời sau khi cấu hình hoàn tất. Vì vậy, hãy đăng ký module, feature, naming strategy và mix-in trước khi mapper bắt đầu xử lý request.
+ObjectMapper can be used concurrently once configuration is complete. Therefore, register modules, features, naming strategies, and mix-ins before the mapper begins handling requests.
 
-Tránh kiểu code:
+Avoid code like:
 
 ~~~java
 ObjectMapper mapper = sharedMapper;
 
-// Một luồng khác có thể đang dùng mapper tại thời điểm này.
+// Another thread may be using the mapper at this moment.
 mapper.registerModule(new JavaTimeModule());
 ~~~
 
-Việc thay đổi cấu hình sau khi mapper đã được chia sẻ có thể tạo hành vi khó dự đoán giữa các luồng hoặc giữa các lần xử lý. Nếu cần một cấu hình khác, hãy tạo mapper riêng với bộ quy tắc rõ ràng, thay vì thay đổi mapper dùng chung trong lúc chạy.
+Mutating configuration after a mapper has been shared can cause unpredictable behavior across threads or processing runs. If a different configuration is needed, create a separate mapper with a clear rule set rather than mutating a shared mapper at runtime.
 
-## 6. Kiểm tra module có thực sự hoạt động
+## 6. Verifying that a module actually works
 
-Đừng chỉ kiểm tra dependency đã tải thành công. Hãy kiểm tra hành vi serialize và deserialize của kiểu dữ liệu mà module được thêm vào.
+Do not only verify that the dependency resolved cleanly. Test serialization and deserialization behavior for the data type the module was added for.
 
-Ví dụ test JavaTimeModule:
+Example test for JavaTimeModule:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -406,49 +406,49 @@ class JacksonModuleTest {
 }
 ~~~
 
-Với API thực tế, nên test DTO thay vì chỉ test một scalar. Ví dụ test request chứa LocalDate, Instant và Optional để xác nhận toàn bộ hợp đồng hoạt động như mong muốn.
+For real APIs, test DTOs instead of testing only a scalar. For example, test a request containing LocalDate, Instant, and Optional to confirm the whole contract works as expected.
 
-Nên có các trường hợp:
+Cases should include:
 
-- Giá trị hợp lệ và giá trị biên.
-- Field bị thiếu, field null và Optional.empty().
-- Ngày giờ có timezone hoặc offset khác nhau.
-- JSON cũ cần tiếp tục đọc được sau khi nâng phiên bản.
-- Field không biết trước nếu hợp đồng cho phép mở rộng.
-- Payload sai kiểu hoặc sai định dạng phải được xử lý rõ ràng.
+- Valid values and boundary values.
+- Missing fields, null fields, and Optional.empty().
+- Dates/times with different timezones or offsets.
+- Legacy JSON that must remain readable after version upgrades.
+- Unknown fields if the contract allows extensibility.
+- Payloads with wrong types or formats must be handled explicitly.
 
-Đối với module dataformat, test cả round-trip và các đặc điểm riêng của định dạng. XML cần kiểm tra namespace/attribute nếu hợp đồng sử dụng chúng; CSV cần kiểm tra dấu nháy, delimiter và newline; YAML cần kiểm tra kiểu dữ liệu và cấu trúc lồng nhau.
+For dataformat modules, test both round-trip conversion and format-specific characteristics. XML requires testing namespaces/attributes if used by the contract; CSV requires testing quotes, delimiters, and newlines; YAML requires testing data types and nested structures.
 
-## 7. Chẩn đoán lỗi dependency và registration
+## 7. Diagnosing dependency and registration errors
 
-### 7.1. Lỗi Java 8 date/time type not supported
+### 7.1. Java 8 date/time type not supported error
 
-Thông báo thường gặp là Jackson không tìm được serializer/deserializer cho kiểu như LocalDate hoặc Instant.
+A common message states that Jackson cannot find a serializer/deserializer for a type such as LocalDate or Instant.
 
-Nguyên nhân thường là:
+Common causes are:
 
-- Chưa thêm jackson-datatype-jsr310.
-- Dependency có nhưng mapper đang dùng không đăng ký JavaTimeModule.
-- Ứng dụng tạo ObjectMapper thủ công, bỏ qua cấu hình Spring Boot.
-- Có nhiều ObjectMapper khác nhau trong cùng ứng dụng.
+- jackson-datatype-jsr310 has not been added.
+- The dependency exists, but the mapper being used did not register JavaTimeModule.
+- The application creates an ObjectMapper manually, bypassing Spring Boot configuration.
+- Multiple different ObjectMappers exist in the same application.
 
-Cách xử lý:
+How to resolve:
 
-1. Kiểm tra dependency tree.
-2. Xác định ObjectMapper thực sự được dùng.
-3. Đăng ký JavaTimeModule hoặc sửa cấu hình framework.
-4. Thêm test cho DTO có kiểu ngày giờ.
+1. Inspect the dependency tree.
+2. Identify which ObjectMapper is actually being used.
+3. Register JavaTimeModule or fix framework configuration.
+4. Add tests for DTOs containing date/time types.
 
-### 7.2. NoSuchMethodError hoặc lỗi tương thích class
+### 7.2. NoSuchMethodError or class compatibility errors
 
-Những lỗi này thường liên quan đến việc artifact Jackson bị lệch phiên bản hoặc dependency transitively kéo về một phiên bản khác.
+These errors usually relate to Jackson artifact versions being out of sync or a transitive dependency pulling in a different version.
 
-Cách xử lý:
+How to resolve:
 
-- Kiểm tra jackson-core, jackson-annotations, jackson-databind và module đang dùng.
-- Dùng BOM hoặc dependency management để đồng bộ.
-- Tìm dependency trực tiếp hoặc gián tiếp đang ép phiên bản khác.
-- Tránh exclude hoặc override tùy tiện khi chưa hiểu dependency graph.
+- Inspect jackson-core, jackson-annotations, jackson-databind, and modules in use.
+- Use a BOM or dependency management to align them.
+- Find the direct or transitive dependency forcing another version.
+- Avoid arbitrary exclusions or overrides before understanding the dependency graph.
 
 Maven:
 
@@ -462,81 +462,80 @@ Gradle:
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ~~~
 
-Có thể chạy dependencyInsight với artifact khác để tìm module gây xung đột. Trên Windows, dùng gradlew.bat thay cho ./gradlew.
+You can run dependencyInsight for other artifacts to locate the conflicting module. On Windows, use gradlew.bat instead of ./gradlew.
 
-### 7.3. Dependency có nhưng Spring Boot không dùng module
+### 7.3. Dependency exists but Spring Boot does not use the module
 
-Hãy xác nhận code đang inject ObjectMapper do Spring quản lý hay đang tạo mapper mới bằng new ObjectMapper(). Kiểm tra cấu hình customizer, các bean Module và các cấu hình auto-configuration bị loại trừ.
+Confirm whether the code injects the Spring-managed ObjectMapper or creates a new mapper with new ObjectMapper(). Check customizer configurations, Module beans, and excluded auto-configurations.
 
-Một lỗi phổ biến là khai báo module đúng nhưng lại gọi mapper thủ công được tạo ở một lớp tiện ích. Mapper thủ công đó không tự nhận toàn bộ cấu hình của Spring Boot.
+A frequent mistake is declaring the module properly yet calling a manual mapper created inside a utility class. That manual mapper does not automatically inherit Spring Boot's full configuration.
 
-### 7.4. Serializer bị ghi đè hoặc kết quả khác mong đợi
+### 7.4. Serializer is overridden or output differs from expectations
 
-Nếu cùng một kiểu dữ liệu có nhiều module đăng ký serializer, thứ tự đăng ký và cách module được cấu hình có thể ảnh hưởng đến kết quả. Hãy kiểm tra:
+If multiple modules register serializers for the same data type, registration order and how modules are configured can affect the outcome. Check:
 
-- Có module nào đăng ký serializer cho cùng kiểu không?
-- Có custom serializer hoặc mix-in nào đang can thiệp không?
-- Mapper được tạo từ builder nào?
-- Auto-discovery có thêm module ngoài dự kiến không?
-- Có nhiều ObjectMapper với cấu hình khác nhau không?
+- Do multiple modules register a serializer for the same type?
+- Are any custom serializers or mix-ins interfering?
+- Which builder created the mapper?
+- Is auto-discovery picking up unexpected modules?
+- Are there multiple ObjectMappers with different configurations?
 
-Nên giữ một điểm cấu hình trung tâm và viết test thể hiện JSON mong muốn. Đừng sửa lỗi bằng cách thêm module khác một cách thử-và-sai.
+Keep a single central configuration point and write tests expressing the expected JSON. Do not fix issues by adding another module via trial and error.
 
-## 8. Những nguyên tắc nên giữ trong dự án
+## 8. Principles to maintain in a project
 
-1. **Chỉ thêm module có nhu cầu cụ thể.** Kiểu dữ liệu nào cần hỗ trợ thì thêm module tương ứng.
-2. **Quản lý phiên bản tập trung.** Dùng Jackson BOM hoặc dependency management của Spring Boot; tránh lệch phiên bản giữa core, databind và module.
-3. **Dùng mapper thống nhất.** Các thành phần trong cùng hợp đồng nên dùng cấu hình ObjectMapper nhất quán.
-4. **Đăng ký module trước khi sử dụng.** Không thay đổi cấu hình mapper dùng chung sau khi đã đưa vào xử lý đồng thời.
-5. **Tách module tùy chỉnh theo trách nhiệm.** Serializer chỉ định nghĩa cách biểu diễn dữ liệu; nghiệp vụ thuộc service/domain.
-6. **Không serialize Entity tùy tiện.** Ưu tiên DTO; chỉ dùng Hibernate module khi đã hiểu tác động của proxy và lazy loading.
-7. **Kiểm thử hợp đồng.** Test JSON đầu vào/đầu ra trước và sau khi thay đổi module hoặc nâng phiên bản.
-8. **Xem dependency graph khi có lỗi.** Lỗi runtime có thể đến từ một dependency bắc cầu chứ không phải dependency trực tiếp vừa khai báo.
+1. **Add modules only for specific needs.** Add the corresponding module for the data types that need support.
+2. **Centralize version management.** Use the Jackson BOM or Spring Boot dependency management; avoid version skew across core, databind, and modules.
+3. **Use consistent mappers.** Components sharing a contract should use consistent ObjectMapper configurations.
+4. **Register modules before use.** Do not mutate a shared mapper's configuration after concurrent processing begins.
+5. **Separate custom modules by responsibility.** Serializers only define data representation; business logic belongs in services/domain.
+6. **Do not serialize entities carelessly.** Prefer DTOs; use Hibernate modules only when proxy and lazy-loading impacts are understood.
+7. **Test contracts.** Test input/output JSON before and after changing modules or upgrading versions.
+8. **Inspect the dependency graph on errors.** Runtime errors can originate from a transitive dependency rather than the direct dependency just declared.
 
-## 9. Quy trình thêm một module mới
+## 9. Workflow for adding a new module
 
-Giả sử một DTO mới có trường Instant và ứng dụng hiện chưa xử lý được kiểu này. Quy trình nên diễn ra như sau:
+Suppose a new DTO adds an Instant field and the application currently cannot handle this type. The workflow should proceed as follows:
 
 ~~~text
-Phát hiện kiểu dữ liệu cần hỗ trợ
+Identify data type needing support
               |
               v
-Xác định module tương ứng
+Identify corresponding module
               |
               v
-Thêm dependency
+Add dependency
               |
               v
-Kiểm tra BOM / dependency version
+Verify BOM / dependency version
               |
               v
-Đăng ký vào ObjectMapper đang dùng
+Register on active ObjectMapper
               |
               v
-Viết test serialize + deserialize
+Write serialize + deserialize tests
               |
               v
-Chạy test tích hợp API
+Run API integration tests
               |
               v
-Xác nhận JSON đúng hợp đồng
+Confirm JSON matches contract
 ~~~
 
-Trong ví dụ này, module cần dùng là JavaTimeModule thuộc artifact jackson-datatype-jsr310. Nếu Spring Boot đã quản lý và đăng ký module phù hợp, có thể không cần tự tạo mapper hoặc đăng ký lại. Nếu ứng dụng Java độc lập, cần thêm dependency và đăng ký module tường minh hoặc dùng cơ chế discovery đã được lựa chọn.
+In this example, the needed module is JavaTimeModule from the jackson-datatype-jsr310 artifact. If Spring Boot already manages and registers the appropriate module, creating a mapper or registering it manually may be unnecessary. In a standalone Java application, add the dependency and register the module explicitly or via the chosen discovery mechanism.
 
-Khi nâng phiên bản Jackson, áp dụng quy trình tương tự ở phạm vi toàn bộ dependency graph: xác định phiên bản mục tiêu, kiểm tra BOM và module, chạy test hợp đồng, sau đó mới triển khai. Nâng riêng một artifact trong khi các artifact liên quan vẫn ở phiên bản cũ dễ tạo lỗi khó tìm.
+When upgrading Jackson versions, apply a similar workflow across the entire dependency graph: identify the target version, check the BOM and modules, run contract tests, and then deploy. Upgrading a single artifact while related artifacts remain on older versions easily produces hard-to-trace bugs.
 
-## 10. Kết luận lựa chọn
+## 10. Selection summary
 
-Một ứng dụng Java không cần cài mọi Jackson module. Bộ module nên phản ánh các kiểu dữ liệu và định dạng mà ứng dụng thực sự trao đổi.
+A Java application does not need every Jackson module installed. The module set should reflect the data types and formats the application actually exchanges.
 
-- Dùng JavaTimeModule cho java.time.
-- Dùng Jdk8Module cho Optional và các kiểu JDK 8 được hỗ trợ.
-- Dùng KotlinModule cho mô hình Kotlin trên JVM.
-- Dùng dataformat module khi cần XML, YAML, CSV hoặc định dạng tương ứng.
-- Dùng custom module khi kiểu dữ liệu riêng cần một hợp đồng biểu diễn tập trung.
-- Dùng BOM hoặc dependency management của Spring Boot để giữ các artifact tương thích.
-- Xác nhận mapper đang chạy đã nhận module và kiểm thử JSON thực tế.
+- Use JavaTimeModule for java.time.
+- Use Jdk8Module for Optional and supported JDK 8 types.
+- Use KotlinModule for Kotlin models on the JVM.
+- Use dataformat modules when XML, YAML, CSV, or corresponding formats are needed.
+- Use custom modules when domain-specific types require a centralized representation contract.
+- Use a BOM or Spring Boot dependency management to keep artifacts compatible.
+- Verify that the running mapper has received the module and test real JSON payloads.
 
-Quản lý module đúng giúp Jackson có thể mở rộng theo nhu cầu mà dependency graph vẫn dễ hiểu, ObjectMapper có hành vi nhất quán và hợp đồng dữ liệu không thay đổi ngoài dự kiến.
-
+Proper module management allows Jackson to scale to requirements while keeping the dependency graph readable, ObjectMapper behavior consistent, and data contracts free from unexpected changes.

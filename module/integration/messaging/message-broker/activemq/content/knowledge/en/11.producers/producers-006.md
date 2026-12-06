@@ -1,80 +1,80 @@
-# Gửi nhiều thông điệp trong một giao dịch và giới hạn kích thước lô
+# Sending Multiple Messages in One Transaction and Bounding Batch Size
 
-> **Chương:** Producer  
-> **Phạm vi:** Apache ActiveMQ Classic và Artemis, Java JMS/Jakarta Messaging. Trọng tâm là cách producer gom nhiều message vào **một giao dịch JMS**, chọn ranh giới `commit` và giới hạn kích thước lô để cân bằng throughput, latency và tài nguyên broker.
+> **Chapter:** Producer  
+> **Scope:** Apache ActiveMQ Classic and Artemis, Java JMS/Jakarta Messaging. Focuses on how a producer groups multiple messages into **one JMS transaction**, chooses `commit` boundaries, and bounds batch sizes to balance throughput, latency, and broker resources.
 
-## 1. Vấn đề: gửi 10.000 sự kiện mà không mở 10.000 giao dịch
+## 1. The problem: sending 10,000 events without opening 10,000 transactions
 
-Một dịch vụ đồng bộ đơn hàng cần phát 10.000 message `OrderCreated` vào queue `orders.events`. Hai cách cực đoan đều có vấn đề:
+An order sync service needs to emit 10,000 `OrderCreated` messages to queue `orders.events`. Both extremes cause problems:
 
-- **`commit` sau từng message:** dễ xác định kết quả của từng message, nhưng làm tăng số lần xác nhận giao dịch, chi phí ghi nhận và round trip (tùy provider).
-- **`commit` một lần sau 10.000 message:** giảm số lần commit, nhưng giữ transaction lớn, tăng độ trễ quan sát, nhu cầu tài nguyên và phạm vi phải gửi lại khi lỗi.
+- **`commit` after every message:** makes per-message outcomes easy to determine, but increases transaction confirmations, persistence overhead, and round trips (depending on provider).
+- **`commit` once after 10,000 messages:** minimizes commit count, yet holds a huge transaction open, increasing observation latency, resource demand, and the replay blast radius on failure.
 
-Cách thực tế là **gửi theo nhiều giao dịch có giới hạn**; ví dụ mỗi giao dịch tối đa **100 message** hoặc **1 MiB payload ước lượng**, chạm điều kiện nào trước thì commit rồi bắt đầu lô tiếp theo.
+The practical approach is **sending in multiple bounded transactions**; for example, up to **100 messages** or **1 MiB estimated payload** per transaction—whichever limit is hit first triggers a commit and starts the next batch.
 
 ```mermaid
 flowchart LR
-    A["10.000 events"] --> B["Transaction 1\n≤100 message, ≤1 MiB"]
-    A --> C["Transaction 2\n≤100 message, ≤1 MiB"]
+    A["10,000 events"] --> B["Transaction 1\n≤100 messages, ≤1 MiB"]
+    A --> C["Transaction 2\n≤100 messages, ≤1 MiB"]
     A --> D["..."]
     B -->|"commit"| Q[("Artemis queue")]
     C -->|"commit"| Q
     D -->|"commit"| Q
 ```
 
-**Điểm mấu chốt:** một **lô ứng dụng** chỉ thực sự là **một giao dịch JMS** nếu các lệnh `send` nằm trong cùng transacted `Session`/`JMSContext` và cùng được kết thúc bằng một `commit()`. Việc gọi `send` nhiều lần liên tiếp trên session không giao dịch **không** tự tạo ranh giới atomic.
+**Key point:** an **application batch** is truly **one JMS transaction** only if the `send` calls execute in the same transacted `Session`/`JMSContext` and end together with a single `commit()`. Calling `send` consecutively on a non-transacted session **does not** create an atomic boundary.
 
-## 2. Ranh giới một local JMS transaction
+## 2. Boundary of a local JMS transaction
 
-Trong JMS, `Session` hoặc `JMSContext` tạo ở chế độ `SESSION_TRANSACTED` bao phủ những thao tác gửi/nhận được thực hiện trong phiên đó. Với producer thuần, cơ chế cơ bản là:
+In JMS, a `Session` or `JMSContext` created in `SESSION_TRANSACTED` mode covers the send/receive operations performed on that session. For a pure producer, the basic mechanism is:
 
 ```text
 Transaction #1 (JMSContext SESSION_TRANSACTED)
   send(M1)
   send(M2)
   send(M3)
-  commit()              → Broker chốt cả M1, M2, M3
+  commit()              → Broker finalizes M1, M2, and M3 together
 
 Transaction #2
   send(M4)
   send(M5)
-  rollback()            → Không chốt M4 và M5
+  rollback()            → M4 and M5 are not finalized
 
 Transaction #3
   send(M6)
-  commit()              → Broker chốt M6
+  commit()              → Broker finalizes M6
 ```
 
-| Thao tác | Hệ quả trên lô đang mở |
+| Operation | Effect on the open batch |
 | --- | --- |
-| `send(message)` | Đưa lệnh gửi vào transaction hiện tại; message chưa được coi là đã commit |
-| `commit()` thành công | Chốt các lệnh gửi của transaction, tạo ranh giới có thể quan sát từ consumer |
-| `rollback()` thành công | Hủy các lệnh gửi của **transaction chưa commit** |
-| `commit()` thất bại do mất kết nối | Kết quả có thể **không xác định từ phía client**: broker có thể đã commit trước khi response mất |
-| `close()` khi còn transaction chưa commit | Transaction chưa commit không phải dữ liệu đã chốt; lifecycle/rollback được provider xử lý |
-| Mở transaction mới sau `commit` | Các message gửi tiếp thuộc transaction kế tiếp |
+| `send(message)` | Enlists the send in the current transaction; message is not yet committed |
+| `commit()` succeeds | Finalizes all sends in the transaction, making them observable to consumers |
+| `rollback()` succeeds | Cancels sends of the **uncommitted transaction** |
+| `commit()` fails due to disconnect | Outcome can be **indeterminate on the client**: the broker may have committed before the reply was lost |
+| `close()` with an uncommitted transaction | Uncommitted transactions are not finalized data; lifecycle/rollback is handled by the provider |
+| Starting a new transaction after `commit` | Subsequent sent messages belong to the next transaction |
 
-**Phạm vi atomicity:** các thao tác JMS trong cùng local transaction của một session, do provider/broker đó quản lý. Nó **không tự bao gồm** thao tác ghi database, HTTP request, Kafka publish hoặc lệnh JMS từ một session/connection khác. Muốn phối hợp database và broker phải thiết kế outbox/XA theo khả năng và yêu cầu nghiệp vụ.
+**Atomicity scope:** JMS operations within the same local transaction on a single session, managed by that provider/broker. It **does not automatically include** database writes, HTTP requests, Kafka publishes, or JMS calls from another session/connection. Coordinating a database and a broker requires an outbox or XA design aligned with capabilities and business needs.
 
-Trong Java SE dùng `JMSContext.SESSION_TRANSACTED`, ứng dụng chủ động gọi `commit`/`rollback`. Nếu ứng dụng chạy trong container-managed JTA transaction, cách điều khiển giao dịch có thể do container quản lý; không sao chép cơ chế local `commit()` vào môi trường đó mà chưa kiểm tra hợp đồng framework.
+In Java SE using `JMSContext.SESSION_TRANSACTED`, the application explicitly calls `commit`/`rollback`. In container-managed JTA transactions, transaction demarcation may be managed by the container; never copy local `commit()` calls into such environments without checking the framework contract.
 
-### Thực tế phía broker
+### Broker-side reality
 
-Artemis và Classic có thể khác nhau về journal, send acknowledgment và buffer, nhưng **giao dịch JMS** là ranh giới logic. Consumer khác thường chỉ thấy message của transaction gửi **sau khi commit hoàn tất**. Nếu giao dịch chưa được commit, đừng dùng `JMSMessageID` hay log “sent” làm bằng chứng rằng message đã có thể xử lý.
+Artemis and Classic can differ in journals, send acknowledgments, and buffering, yet the **JMS transaction** remains the logical boundary. Other consumers normally see a send transaction's messages **only after commit completes**. Until committed, never treat `JMSMessageID` or a "sent" log as proof that messages are ready for processing.
 
-## 3. Vì sao cần giới hạn lô theo **count** và **bytes**
+## 3. Why bound batches by both **count** and **bytes**
 
-Một giới hạn `100 message/lô` chưa đủ: 100 message JSON nhỏ 1 KiB khác hoàn toàn 100 message 5 MiB.
+A single `100 messages/batch` limit is insufficient: 100 tiny 1 KiB JSON messages behave completely differently from 100 5 MiB messages.
 
-| Tham số | Điều được giới hạn | Rủi ro nếu bỏ qua |
+| Parameter | What it bounds | Risk if omitted |
 | --- | --- | --- |
-| `maxMessagesPerTransaction` | Số lần gửi JMS trong một transaction | Transaction chứa quá nhiều thao tác; rollback tốn kém |
-| `maxEstimatedPayloadBytes` | Tổng byte payload trong một transaction | Lô ít message nhưng mỗi message rất lớn |
-| `maxSingleMessageBytes` | Kích thước một payload đơn lẻ | Một message vượt cả lô, gây tràn bộ nhớ hoặc vượt policy |
-| `maxBatchAge` (tùy chọn) | Khoảng đợi trước khi commit một lô chưa đầy | Event volume thấp phải đợi lâu mới thấy kết quả |
-| `maxInFlightTransactions` | Số transaction producer xử lý đồng thời | Tăng áp lực broker/connection khi nhiều producer chạy song song |
+| `maxMessagesPerTransaction` | Number of JMS sends per transaction | Transaction accumulates too many ops; expensive rollbacks |
+| `maxEstimatedPayloadBytes` | Total payload bytes in one transaction | Few-message batch where every message is huge |
+| `maxSingleMessageBytes` | Size of a single payload | One message exceeds the entire batch budget, causing OOM or policy violations |
+| `maxBatchAge` (optional) | Wait limit before committing an underfilled batch | Low-volume events wait too long before becoming visible |
+| `maxInFlightTransactions` | Concurrent producer transactions in flight | High broker/connection pressure when many producers run in parallel |
 
-Ví dụ quy ước khởi đầu để **đo thử**, không phải giá trị tối ưu phổ quát:
+Example starting convention to **benchmark**, not a universal optimum:
 
 ```text
 maxMessagesPerTransaction = 100
@@ -82,25 +82,25 @@ maxEstimatedPayloadBytes  = 1_048_576 bytes  (1 MiB)
 maxSingleMessageBytes     =   262_144 bytes  (256 KiB)
 ```
 
-Nếu message trung bình 8 KiB, ngưỡng 1 MiB tương đương khoảng 128 payload; lô sẽ chạm **count 100** trước. Nếu message trung bình 20 KiB, ngưỡng byte khiến lô dừng ở khoảng **51 message**. Vì mỗi message mang thêm header, properties và overhead mã hóa, đây chỉ là **ước lượng phía ứng dụng**, không phải kích thước byte chính xác trên wire hoặc trong journal.
+If messages average 8 KiB, 1 MiB corresponds to roughly 128 payloads, so the batch hits **count 100** first. If messages average 20 KiB, the byte cap stops the batch at about **51 messages**. Because every message also carries headers, properties, and encoding overhead, this is an **application-side estimate**, not exact wire or journal bytes.
 
-**Nguyên tắc:** kiểm tra kích thước **trước khi gửi message kế tiếp**. Nếu thêm message sẽ vượt ngưỡng, commit những message đang có; sau đó bắt đầu transaction mới bằng message hiện tại. Nếu riêng message đã vượt `maxSingleMessageBytes`, áp dụng chính sách riêng (từ chối, lưu blob rồi gửi URI, hoặc xử lý large message), tránh tạo lô vượt ngưỡng một cách âm thầm.
+**Rule:** check size **before sending the next message**. If adding the message would exceed a threshold, commit the accumulated messages first; then begin a new transaction with the current message. If the single message itself exceeds `maxSingleMessageBytes`, apply a dedicated policy (reject, store as a blob and send a URI, or handle as a large message) rather than silently overshooting the batch limit.
 
-### Giới hạn lô không phải giới hạn message của broker
+### Batch limits are not broker message limits
 
-Ba đại lượng rất khác nhau:
+Three very different quantities:
 
-1. **Batch budget:** giới hạn do ứng dụng tự đặt cho **tổng nhiều message** trong một transaction.
-2. **Single-message/wire-size limit:** giới hạn packet/frame/body do client, broker hoặc giao thức đặt cho **một message**; không có một số byte tối đa JMS chung cho mọi provider.
-3. **Address memory/disk policy:** Artemis `max-size-bytes`, paging, disk usage và flow control quản lý **tài nguyên của address/broker**, không phải `maxBytesPerJmsTransaction`.
+1. **Batch budget:** application-defined cap on the **sum of multiple messages** in one transaction.
+2. **Single-message/wire-size limit:** packet/frame/body cap imposed by client, broker, or protocol on **one message**; there is no universal JMS maximum byte size across providers.
+3. **Address memory/disk policy:** Artemis `max-size-bytes`, paging, disk usage, and flow control manage **address/broker resources**, not `maxBytesPerJmsTransaction`.
 
-Đừng sử dụng `page-size-bytes` hoặc `max-size-bytes` trong `broker.xml` như một “giới hạn 1 lô producer” trực tiếp.
+Never treat `page-size-bytes` or `max-size-bytes` in `broker.xml` as a direct "single producer batch limit."
 
-## 4. Code thực hành: Artemis Jakarta JMS với lô có hai ngưỡng
+## 4. Hands-on code: Artemis Jakarta JMS with dual-threshold batches
 
-Ví dụ dùng **Java 17+**, `jakarta.jms` và **Apache ActiveMQ Artemis**. Giả định broker lắng nghe `tcp://localhost:61616`, queue `orders.events` tồn tại hoặc được phép auto-create và tài khoản có quyền gửi.
+The example uses **Java 17+**, `jakarta.jms`, and **Apache ActiveMQ Artemis**. Assume a broker listening at `tcp://localhost:61616`, queue `orders.events` existing or auto-creatable, and an account with send permission.
 
-Maven dependency minh họa:
+Illustrative Maven dependency:
 
 ```xml
 <dependency>
@@ -110,9 +110,9 @@ Maven dependency minh họa:
 </dependency>
 ```
 
-Từ Artemis 2.50.0, Maven groupId là `org.apache.artemis`. Với client Artemis `javax.jms`, dùng `artemis-jms-client` cùng dòng phiên bản và đổi import; bản chất transaction tương tự.
+From Artemis 2.50.0 onward, the Maven groupId is `org.apache.artemis`. For the Artemis `javax.jms` client, use `artemis-jms-client` from the matching release line and adjust imports; transaction semantics remain equivalent.
 
-### 4.1. Producer tự chia giao dịch theo count và byte UTF-8
+### 4.1. Producer splitting transactions by count and UTF-8 bytes
 
 File `BoundedBatchProducer.java`:
 
@@ -152,20 +152,20 @@ public final class BoundedBatchProducer {
             int committedBatches = 0;
 
             try {
-                // Giả lập 250 events; production đọc từ outbox/source bền vững.
+                // Simulate 250 events; production reads from a durable outbox/source.
                 for (int i = 1; i <= 250; i++) {
                     String eventId = "evt-" + i;
                     String json = "{\"eventId\":\"" + eventId
                             + "\",\"orderId\":\"O-" + i + "\"}";
 
-                    // Dự toán payload bytes; JMS frame thực tế có overhead.
+                    // Estimate payload bytes; real JMS frames have overhead.
                     int bytes = json.getBytes(StandardCharsets.UTF_8).length;
                     if (bytes > MAX_MESSAGE_BYTES) {
                         throw new IllegalArgumentException(
                                 "Payload too large: " + eventId);
                     }
 
-                    // Chốt lô cũ TRƯỚC KHI thêm message sẽ vượt ngưỡng.
+                    // Commit previous batch BEFORE adding a message that exceeds limits.
                     if (pendingCount > 0 &&
                             (pendingCount >= MAX_MESSAGES ||
                              pendingBytes + bytes > MAX_BATCH_BYTES)) {
@@ -187,7 +187,7 @@ public final class BoundedBatchProducer {
                     pendingBytes += bytes;
                 }
 
-                // Chốt phần dư khi nguồn dữ liệu kết thúc.
+                // Flush remaining items when the data source ends.
                 if (pendingCount > 0) {
                     context.commit();
                     committedBatches++;
@@ -196,8 +196,8 @@ public final class BoundedBatchProducer {
                             + " estimatedBytes=" + pendingBytes);
                 }
             } catch (RuntimeException failure) {
-                // Chỉ transaction đang mở mới có thể rollback.
-                // Nếu commit() vừa lỗi, kết quả phía broker có thể chưa rõ.
+                // Only the currently open transaction can be rolled back.
+                // If commit() just failed, broker outcome may be unknown.
                 try {
                     context.rollback();
                 } catch (RuntimeException rollbackFailure) {
@@ -218,34 +218,34 @@ public final class BoundedBatchProducer {
 }
 ```
 
-Biến môi trường (đổi theo broker test):
+Environment variables (adjust for your test broker):
 
 ```text
 ARTEMIS_URL=tcp://localhost:61616
 ARTEMIS_USER=orders_app
-ARTEMIS_PASSWORD=<secret cấp từ môi trường>
+ARTEMIS_PASSWORD=<secret provided from environment>
 ```
 
-Với 250 message nhỏ như ví dụ, dự kiến chương trình thực hiện **ba commit** với số message tương ứng **100, 100, 50**. Số lần commit trên **không** chứng minh mỗi message đã được consumer xử lý; nó chỉ cho biết producer đã chốt lô gửi. Nếu cần xác minh, xem queue metrics và chạy consumer test.
+With 250 small messages as shown, the program is expected to perform **three commits** of **100, 100, and 50** messages. Those commit counts **do not** prove any message was processed by a consumer; they only show the producer finalized the send batches. To verify further, inspect queue metrics and run a consumer test.
 
-**Giải thích các ranh giới trong code:**
+**Explaining the boundaries in code:**
 
-- Một `JMSContext` ở chế độ `SESSION_TRANSACTED` giữ transaction hiện tại. Không cần gọi `begin()` trước lô kế tiếp: sau `commit()`, các thao tác gửi tiếp thuộc transaction mới.
-- `JMSProducer` được tái sử dụng cho nhiều message để tránh tạo producer object mỗi vòng lặp.
-- Điều kiện `pendingBytes + bytes > MAX_BATCH_BYTES` được kiểm tra **trước `send`**. Cần dùng biến kiểu `long` cho bộ đếm byte để tránh overflow khi cấu hình ngưỡng lớn.
-- `getBytes(UTF_8).length` tính số byte **văn bản JSON**, không bao gồm JMS header, properties, frame và mã hóa của provider. Duy trì **headroom** khi hệ thống có giới hạn thực ở transport hoặc storage.
-- Nếu một lần `send` thất bại trước `commit`, `rollback` hủy phần chưa commit của transaction hiện tại. **Các lô đã commit trước đó vẫn tồn tại**.
-- Nếu `commit` lỗi do disconnect đúng lúc, không thể kết luận broker chắc chắn chưa commit. Logic retry cần dựa trên nguồn sự kiện bền vững và business ID để tránh duplicate.
+- A `JMSContext` in `SESSION_TRANSACTED` mode holds the active transaction. There is no `begin()` call before the next batch: after `commit()`, subsequent sends automatically enter the next transaction.
+- `JMSProducer` is reused across messages to avoid creating a producer object per loop iteration.
+- The `pendingBytes + bytes > MAX_BATCH_BYTES` check runs **before `send`**. Use a `long` byte counter to prevent overflow when configuring large thresholds.
+- `getBytes(UTF_8).length` measures **JSON text** bytes, excluding JMS headers, properties, framing, and provider encoding. Keep **headroom** when transport or storage enforces hard limits.
+- If a `send` fails before `commit`, `rollback` cancels only the uncommitted portion of the current transaction. **Previously committed batches remain intact.**
+- If `commit` fails due to a disconnect right at commit time, you cannot conclude the broker definitely did not commit. Retry logic must rely on a durable event source and business IDs to prevent duplicates.
 
-### 4.2. Có cần một `MessageProducer` cho từng message?
+### 4.2. Do you need one `MessageProducer` per message?
 
-**Không.** `JMSProducer`/`MessageProducer` có thể gửi nhiều message trong cùng transaction. Việc tái sử dụng producer giúp giảm tạo object và dễ kiểm soát delivery mode/priority/TTL nhất quán. Mỗi message vẫn có body và properties riêng; đừng thay đổi một `Message` đang được gửi bất đồng bộ trước khi provider cho phép tái sử dụng.
+**No.** A `JMSProducer`/`MessageProducer` can send many `TextMessage`, `BytesMessage`, etc. in the same transaction. Reusing the producer avoids object churn and keeps delivery mode/priority/TTL consistent. Each message still has its own body and properties; never mutate a `Message` being sent asynchronously until the provider permits reuse.
 
-Trong hệ thống multi-thread, **không chia sẻ một `Session`/`JMSContext` cho nhiều luồng xử lý đồng thời**. Tạo session/context theo worker hoặc dùng framework/pool bảo đảm tính tuần tự đúng JMS. Nếu mỗi thread mở transaction riêng thì không còn “một transaction chung cho cả 100 message” chỉ vì chúng cùng trỏ đến một queue.
+In multi-threaded systems, **do not share a single `Session`/`JMSContext` concurrently across threads**. Give each worker its own session/context or use a pool/framework that preserves JMS single-threaded access. If each thread opens its own transaction, you no longer have "one shared transaction for all 100 messages" merely because they target the same queue.
 
-## 5. Cấu hình broker Artemis liên quan tới lô lớn
+## 5. Artemis broker configuration relevant to large batches
 
-Artemis sử dụng address storage, paging và flow control để tránh một producer/transaction lớn làm cạn tài nguyên. Ví dụ trích đoạn phần `<address-settings>` trong `broker.xml`:
+Artemis uses address storage, paging, and flow control to prevent a large producer/transaction from exhausting resources. Example `<address-settings>` snippet in `broker.xml`:
 
 ```xml
 <address-settings>
@@ -257,57 +257,57 @@ Artemis sử dụng address storage, paging và flow control để tránh một 
 </address-settings>
 ```
 
-| Setting | Ý nghĩa đúng | Liên hệ với producer batching |
+| Setting | Accurate meaning | Relation to producer batching |
 | --- | --- | --- |
-| `max-size-bytes` | Ngưỡng kích thước address trong bộ nhớ theo cơ chế accounting của broker | Không phải trần byte của **một** JMS transaction |
-| `page-size-bytes` | Kích thước mục tiêu của mỗi paging file | Không phải kích thước tối đa của một message hoặc một lô |
-| `address-full-policy=PAGE` | Khi address đạt ngưỡng, broker dùng paging theo chính sách | Hỗ trợ tránh giữ mọi backlog trong memory, nhưng tăng I/O |
-| `address-full-policy=BLOCK` | Tạo backpressure: producer có thể bị chặn/chờ khi address đầy | Batch quá lớn có thể làm thời gian gửi/commit tăng đáng kể |
-| `address-full-policy=FAIL` | Từ chối thao tác khi vượt giới hạn theo policy | Code phải nhận diện lỗi và quyết định rollback/retry |
+| `max-size-bytes` | In-memory size threshold for the address under broker accounting | Not a byte ceiling on **one** JMS transaction |
+| `page-size-bytes` | Target size of each paging file | Not the max size of a single message or a single batch |
+| `address-full-policy=PAGE` | When the address hits threshold, broker pages per policy | Helps avoid holding all backlog in RAM, at the cost of higher I/O |
+| `address-full-policy=BLOCK` | Applies backpressure: producers may block/wait when address is full | Overly large batches can significantly lengthen send/commit time |
+| `address-full-policy=FAIL` | Rejects operations when limits are exceeded per policy | Code must recognize the error and decide rollback/retry |
 
-Các con số **100 MiB** và **10 MiB** ở trên là ví dụ để quan sát paging, không phải mặc định an toàn cho mọi broker. Cần thiết lập theo RAM, disk I/O, throughput, backlog, chính sách lưu trữ và phiên bản Artemis.
+The **100 MiB** and **10 MiB** figures above are examples to observe paging, not safe defaults for every broker. Size them according to RAM, disk I/O, throughput, backlog, retention policies, and Artemis version.
 
-**Quan sát quan trọng:** Broker có thể nhận nhiều message chưa commit và phải quản lý tài nguyên cho transaction đang mở; việc bật paging **không miễn phí**, cũng không thay thế việc giới hạn số message/byte ở producer. Nếu nhiều producer cùng gửi lô lớn, tổng tài nguyên sử dụng có thể vượt mức một producer đơn lẻ.
+**Important observation:** The broker can receive many uncommitted messages and must manage resources for open transactions; enabling paging **is not free**, nor does it replace producer-side message/byte batch limits. When multiple producers send large batches concurrently, combined resource consumption can exceed that of a single producer.
 
-### 5.1. Large message là một vấn đề khác
+### 5.1. Large messages are a separate concern
 
-Artemis có cơ chế xử lý **large message** khi một message đơn lẻ có body lớn, với ngưỡng và cách truyền/ghi phụ thuộc client/protocol (`minLargeMessageSize` của Artemis CORE client là một ví dụ cấu hình). Khả năng truyền large message **không có nghĩa** nên nhồi hàng trăm large message vào cùng transaction. Cần phân biệt:
+Artemis has **large message** handling when an individual message has a huge body, with thresholds and transfer/storage mechanics depending on client/protocol (`minLargeMessageSize` on the Artemis CORE client is one example). Support for large messages **does not mean** you should cram hundreds of large messages into one transaction. Distinguish:
 
 ```text
-Một message 20 MiB        → vấn đề large-message handling
-200 message × 100 KiB     → vấn đề tổng kích thước transaction/lô
-Hàng triệu message tồn đọng → vấn đề backlog, paging, disk quota
+One 20 MiB message         → large-message handling issue
+200 messages × 100 KiB     → total transaction/batch size issue
+Millions of queued messages → backlog, paging, and disk quota issue
 ```
 
-Nếu message quá lớn, cân nhắc lưu nội dung ở object storage và gửi metadata, URI, checksum hoặc content ID qua JMS. Với loại dữ liệu bắt buộc truyền qua broker, kiểm chứng giới hạn transport/frame, large-message support, rollback và failover đúng phiên bản client.
+If payloads are too large, consider storing content in object storage and sending metadata, URI, checksum, or content ID over JMS. For payloads that must travel through the broker, verify transport/frame limits, large-message support, rollback, and failover on your exact client version.
 
-## 6. Chiến lược chọn kích thước lô: throughput, latency và chi phí lỗi
+## 6. Batch sizing strategy: throughput, latency, and failure cost
 
-Không có “batch size tốt nhất” cho mọi ActiveMQ deployment. Chọn bằng đo thực tế với **message size distribution** thay vì chỉ đo số message trung bình.
+There is no single "best batch size" for every ActiveMQ deployment. Choose via real measurements using your **message size distribution**, not just average message size.
 
-| Lô nhỏ | Lô lớn |
+| Small batches | Large batches |
 | --- | --- |
-| Commit thường xuyên, chi phí cố định có thể cao | Ít commit hơn, có thể tăng throughput |
-| Message sớm được consumer nhìn thấy | Message có thể chờ commit lâu hơn |
-| Rollback ít message hơn | Rollback ảnh hưởng nhiều message hơn |
-| Giữ ít dữ liệu pending trong transaction | Áp lực journal, memory, paging, disk lớn hơn |
-| Dễ kiểm soát timeout từng lần commit | Commit lớn có thể kéo dài hoặc tăng rủi ro timeout |
+| Frequent commits; fixed overhead can be higher | Fewer commits; can increase throughput |
+| Messages become visible to consumers sooner | Messages wait longer for commit |
+| Rollback affects fewer messages | Rollback affects many more messages |
+| Less pending transactional data held | Higher journal, memory, paging, and disk pressure |
+| Easier to bound per-commit timeout | Large commits can drag out or raise timeout risk |
 
-**Phương pháp benchmark:** giữ cùng kiểu message, delivery mode, persistence, số producer, số consumer và broker configuration. Thử lần lượt `maxMessages=1`, `20`, `100`, `500`, đồng thời giữ byte budget. Ghi:
+**Benchmarking method:** keep message type, delivery mode, persistence, producer count, consumer count, and broker configuration constant. Test `maxMessages=1`, `20`, `100`, `500` in turn while maintaining the byte budget. Record:
 
-- Throughput: message được **commit thành công/giây**, không chỉ số lượt `send()` gọi.
-- Latency: thời gian từ lúc message sẵn sàng gửi đến lúc `commit` hoàn tất; đo p50/p95/p99.
+- Throughput: messages **successfully committed/second**, not just `send()` calls invoked.
+- Latency: time from when a message is ready to send until `commit` finishes; track p50/p95/p99.
 - Broker: heap, GC, journal/disk IOPS, paging, queue depth, producer blocking.
-- Reliability: tỷ lệ `commit` timeout, rollback, số message cần replay, duplicate business ID.
-- Đặc tính nguồn: kích thước payload p95/p99, tần suất arrival, mức chênh giữa message nhỏ và lớn.
+- Reliability: `commit` timeout rate, rollbacks, messages needing replay, duplicate business IDs.
+- Source profile: p95/p99 payload size, arrival rate, variance between small and large messages.
 
-Nếu nguồn event đến **rải rác**, giữ lô chờ đủ 100 message làm tăng độ trễ không cần thiết. Thêm **giới hạn thời gian** (ví dụ commit phần hiện có sau một khoảng được chọn theo SLO). Với các producer bất đồng bộ nhiều thread, thiết kế cơ chế flush trong **luồng sở hữu JMSContext** thay vì để timer thread gọi `commit` đồng thời trên cùng context.
+When events arrive **sparsely**, holding a batch until 100 messages accumulate adds unnecessary latency. Add a **time limit** (e.g., commit what is buffered after an interval derived from your SLO). For multi-threaded async producers, execute flushes on **the thread owning the `JMSContext`** rather than letting a timer thread call `commit` concurrently on the same context.
 
-Đừng tăng lô chỉ vì muốn “nhanh hơn”: khi broker đã bị giới hạn bởi disk hoặc consumer chậm, lô lớn có thể khiến `commit` và backpressure tệ hơn mà không tăng throughput tổng.
+Never enlarge batches just chasing "more speed": when the broker is already disk-bound or consumers are slow, bigger batches can worsen `commit` times and backpressure without lifting overall throughput.
 
-## 7. Khi `commit` timeout: tránh retry mù quáng cả lô
+## 7. When `commit` times out: avoid blindly retrying the entire batch
 
-Giả sử gửi `M1..M100`, broker đã ghi nhận commit, nhưng TCP mất đúng lúc phản hồi quay về:
+Suppose you send `M1..M100`, the broker records the commit, and TCP drops right as the response returns:
 
 ```mermaid
 sequenceDiagram
@@ -315,29 +315,29 @@ sequenceDiagram
     participant B as Broker
     P->>B: send M1..M100 (transacted)
     P->>B: commit()
-    B-->>B: Commit được chốt
-    B--xP: Phản hồi commit mất trên mạng
-    Note over P: Timeout/exception; chưa biết commit đã thành công hay chưa
+    B-->>B: Commit finalized
+    B--xP: Commit reply lost on network
+    Note over P: Timeout/exception; unknown whether commit succeeded
     P->>B: Retry M1..M100 ?
-    Note over B: Có nguy cơ nhận thêm bản sao nghiệp vụ
+    Note over B: Risk of receiving duplicate business copies
 ```
 
-Lúc này gọi `rollback()` **không thể khẳng định** sẽ xóa những message broker **đã commit**. Việc retry nguyên lô dựa riêng vào exception có thể sinh duplicate.
+Calling `rollback()` at this point **cannot guarantee** removing messages the broker **already committed**. Retrying the entire batch solely on the exception can create duplicates.
 
-Cách thiết kế an toàn hơn:
+Safer design:
 
-1. Mỗi sự kiện có **`eventId` cố định**, không được sinh ID mới khi retry.
-2. Giữ nguồn sự kiện ở **outbox hoặc một nguồn có khả năng replay**. Chỉ đánh dấu hoàn tất khi có xác nhận đáng tin cậy; nếu trạng thái commit không rõ, chấp nhận khả năng gửi lại.
-3. Consumer xử lý **idempotent** theo `eventId` (ví dụ unique constraint/processed-event table) để replay không tạo tác dụng nghiệp vụ hai lần.
-4. Artemis có cơ chế **duplicate detection** theo header/property riêng của broker; chỉ dùng khi hiểu rõ khả năng, phạm vi cache/retention và quy ước ID. Không coi đó là thay thế mọi kiểm soát idempotency.
-5. Nếu một message lỗi vì payload không hợp lệ, **tách/quarantine** message đó; đừng retry vô hạn cả batch không thể commit.
+1. Every event carries an **immutable `eventId`**; never mint new IDs on retry.
+2. Keep the event source in an **outbox or replay-capable store**. Mark completed only upon reliable confirmation; if commit state is uncertain, tolerate resending.
+3. Consumers process **idempotently** by `eventId` (e.g., unique constraint/processed-event table) so replays never apply business effects twice.
+4. Artemis offers **duplicate detection** via broker-specific headers/properties; use it only when you understand its capabilities, cache/retention scope, and ID rules. Never rely on it to replace all idempotency controls.
+5. If one message fails due to an invalid payload, **isolate/quarantine** that message; do not endlessly retry an uncommittable batch.
 
-### Nhiều destination trong một transaction
+### Multiple destinations in one transaction
 
-Một transacted JMS session có thể gửi tới **nhiều queue** rồi `commit` chung, miễn mọi thao tác thuộc cùng session/provider và transaction được hỗ trợ. Ví dụ:
+A transacted JMS session can send to **multiple queues** and commit them together, provided all operations belong to the same session/provider and transactions are supported. For example:
 
 ```java
-// context: JMSContext đã tạo ở chế độ SESSION_TRANSACTED.
+// context: JMSContext created in SESSION_TRANSACTED mode.
 JMSProducer producer = context.createProducer();
 
 producer.send(context.createQueue("orders.created"), "O-1001");
@@ -346,46 +346,46 @@ producer.send(context.createQueue("audit.orders"), "created O-1001");
 context.commit();
 ```
 
-Đây là **một local JMS transaction**, nhưng vẫn **không bao gồm database** và không đảm bảo điều kiện atomicity nếu hai destination thực ra nằm trên hai broker độc lập qua hai context riêng.
+This is **one local JMS transaction**, yet still **excludes the database** and offers no atomicity if the two destinations actually reside on two independent brokers via separate contexts.
 
-## 8. Bài thực hành có tiêu chí kiểm chứng
+## 8. Hands-on lab with verification criteria
 
-**Môi trường:** Artemis broker test, queue `orders.events`, producer ở mục 4, một consumer hoặc console để đọc message count. Không chạy bài thử lỗi trên dữ liệu production.
+**Environment:** test Artemis broker, queue `orders.events`, producer from Section 4, and a consumer or console to inspect message counts. Never run fault tests against production data.
 
-1. **Baseline:** Gửi 250 message nhỏ với giới hạn `100 message/lô` và `1 MiB/lô`. Xác nhận log có ba commit (100, 100, 50). Kiểm tra queue có 250 message đã commit khi chưa có consumer.
-2. **Rollback có chủ đích:** Trước lần commit đầu tiên, chèn `throw new IllegalStateException("test failure")` sau `send` thứ 37. Xác nhận `rollback` và queue không nhận 37 message chưa commit. Khôi phục code sau test.
-3. **Đổi ngưỡng count:** Đặt `MAX_MESSAGES=20`. Với 250 message nhỏ, kỳ vọng 13 transaction (12 lô 20, một lô 10), nếu không phát sinh lỗi.
-4. **Đổi ngưỡng byte:** Tạo payload khoảng 16 KiB và giữ `MAX_BATCH_BYTES=1 MiB`; kiểm tra việc commit xảy ra vì byte budget trước khi chạm 100 message. Với giới hạn **256 KiB/message**, trường hợp một message khoảng 300 KiB phải bị từ chối trước `send`.
-5. **Tạo backlog:** Tạm dừng consumer, quan sát `address-size`/paging và thời gian `commit` khi queue tích tụ. Với `PAGE`, theo dõi paging file; khi thử `BLOCK` chỉ thay trên broker test và phải đặt call timeout phù hợp.
-6. **Sự cố giữa commit:** Mô phỏng mất mạng ngay lúc `commit` trên môi trường kiểm soát. Không kỳ vọng xác định ngay commit thành công hay chưa; ghi `eventId` và tìm duplicate khi replay.
-7. **Hai producer đồng thời:** Chạy hai tiến trình với ID sự kiện khác nhau. So sánh tốc độ tổng và thời gian commit; kiểm tra memory/paging thay vì mặc định nhân đôi batch size sẽ nhân đôi throughput.
+1. **Baseline:** Send 250 small messages with limits `100 messages/batch` and `1 MiB/batch`. Confirm logs show three commits (100, 100, 50). Verify the queue holds 250 committed messages with no consumer active.
+2. **Intentional rollback:** Before the first commit, insert `throw new IllegalStateException("test failure")` after the 37th `send`. Confirm `rollback` occurs and the queue receives none of the 37 uncommitted messages. Restore code after testing.
+3. **Adjust count threshold:** Set `MAX_MESSAGES=20`. With 250 small messages, expect 13 transactions (12 batches of 20, one batch of 10), assuming no errors.
+4. **Adjust byte threshold:** Create ~16 KiB payloads while keeping `MAX_BATCH_BYTES=1 MiB`; verify commits trigger due to the byte budget before hitting 100 messages. With a **256 KiB/message** cap, a ~300 KiB message must be rejected before `send`.
+5. **Induce backlog:** Pause consumers and observe `address-size`/paging and `commit` duration as the queue grows. With `PAGE`, watch paging files; when testing `BLOCK`, change it only on a test broker and set an appropriate call timeout.
+6. **Failure mid-commit:** Simulate a network drop right at `commit` in a controlled setup. Do not expect to determine commit success immediately; record `eventId` and check for duplicates upon replay.
+7. **Two concurrent producers:** Run two processes with distinct event IDs. Compare aggregate rate and commit duration; monitor memory/paging rather than assuming doubling batch size doubles throughput.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- **Gửi 100 message trên một `AUTO_ACKNOWLEDGE` session rồi gọi `send` 100 lần có phải một JMS transaction không?** Không; cần `SESSION_TRANSACTED` và một `commit()`.
-- **`max-size-bytes` của Artemis có phải giới hạn byte cho một transaction?** Không; đó là ngưỡng tài nguyên address/broker theo policy.
-- **Nếu chỉ giới hạn số message mà không đo byte thì có an toàn với message lớn không?** Không.
-- **`rollback()` có hủy message đã commit trong batch trước không?** Không.
-- **`commit()` timeout có chứng minh broker chưa chốt transaction không?** Không; outcome có thể bất định với client.
-- **Một transaction JMS có tự commit database business cùng lúc không?** Không; cần chiến lược tích hợp riêng.
-- **Tại sao một lô 500 message có thể chậm hơn 5 lô 100 message?** Vì chi phí bộ nhớ, I/O, paging, blocking và thời gian commit phụ thuộc tải thực tế.
+- **Is sending 100 messages on an `AUTO_ACKNOWLEDGE` session by calling `send` 100 times one JMS transaction?** No; you need `SESSION_TRANSACTED` and a `commit()`.
+- **Is Artemis `max-size-bytes` a byte limit on a single transaction?** No; it is a broker/address resource policy threshold.
+- **If you only cap message count without measuring bytes, is it safe for large messages?** No.
+- **Does `rollback()` cancel messages already committed in a previous batch?** No.
+- **Does a `commit()` timeout prove the broker did not finalize the transaction?** No; the outcome can be indeterminate to the client.
+- **Does one JMS transaction automatically commit a business database together with it?** No; you need a dedicated integration strategy.
+- **Why can a 500-message batch be slower than five 100-message batches?** Because memory, I/O, paging, blocking, and commit time depend on actual workload behavior.
 
-## 9. Checklist triển khai producer batching
+## 9. Producer batching implementation checklist
 
-- [ ] Tạo một transacted `Session`/`JMSContext` cho đường gửi cần atomicity.
-- [ ] Có ngưỡng **count**, **tổng payload byte ước lượng** và **single-message byte**.
-- [ ] Kiểm tra ngưỡng trước khi `send`; commit phần dư khi nguồn kết thúc hoặc đạt giới hạn thời gian.
-- [ ] Không chia sẻ cùng `JMSContext` cho nhiều thread đồng thời.
-- [ ] Tái sử dụng producer, tạo message mới với `eventId` ổn định khi retry.
-- [ ] Rõ phạm vi rollback: chỉ lô chưa commit; lô trước đã chốt vẫn tồn tại.
-- [ ] Có chiến lược đối phó `commit` outcome không rõ (outbox/replay/idempotency).
-- [ ] Không nhầm byte budget của ứng dụng với `max-size-bytes`/`page-size-bytes` của Artemis.
-- [ ] Đã kiểm tra paging/flow-control, size distribution, latency và disk I/O dưới tải.
-- [ ] Đã thử với broker thật: commit, rollback, payload lớn, disconnect và consumer chậm.
+- [ ] Create a transacted `Session`/`JMSContext` for send paths requiring atomicity.
+- [ ] Enforce thresholds for **count**, **estimated total payload bytes**, and **single-message bytes**.
+- [ ] Check thresholds before `send`; commit remainder when source ends or time limit expires.
+- [ ] Never share the same `JMSContext` concurrently across threads.
+- [ ] Reuse the producer, creating new messages with a stable `eventId` across retries.
+- [ ] Understand rollback scope: only the uncommitted batch; prior committed batches persist.
+- [ ] Have a strategy for uncertain `commit` outcomes (outbox/replay/idempotency).
+- [ ] Do not confuse the application's byte budget with Artemis `max-size-bytes`/`page-size-bytes`.
+- [ ] Validate paging/flow-control, size distribution, latency, and disk I/O under load.
+- [ ] Test against a real broker: commit, rollback, large payloads, disconnects, and slow consumers.
 
-## Tài liệu tham khảo
+## References
 
-- [Jakarta Messaging 3.1 Specification — transacted session và message send](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html).
+- [Jakarta Messaging 3.1 Specification — transacted sessions and message send](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html).
 - [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html).
 - [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html).
 - [Apache ActiveMQ Artemis — Producer Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html).

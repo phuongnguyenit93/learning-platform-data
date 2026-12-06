@@ -1,67 +1,67 @@
-# Lab nâng phiên bản, kiểm tra graceful shutdown và rollback image
+# Lab Upgrading Versions, Testing Graceful Shutdown, and Rolling Back Images
 
-Trong chương **Bài thực hành tổng hợp và đánh giá năng lực nền tảng**, người học cần kết hợp các thao tác build image, quản lý vòng đời container, xử lý signal, bảo toàn request đang chạy và phục hồi phiên bản trước. Một lần nâng cấp chỉ được xem là hoàn tất khi image mới đã được xác minh, dịch vụ dừng có kiểm soát, dữ liệu và công việc đang xử lý được bảo toàn, đồng thời nhóm vận hành có thể quay lại artifact ổn định khi tiêu chí phát hành không đạt.
+In the **Comprehensive Hands-On Labs and Fundamental Competency Assessment** chapter, learners combine image building, container lifecycle management, signal handling, preserving in-flight requests, and reverting to a prior version. An upgrade is complete only once the new image is verified, the service stops cleanly, in-flight work and data are preserved, and operations can revert to a stable artifact if release criteria fail.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài lab này mô phỏng một lần nâng phiên bản ứng dụng từ image cũ lên image mới, kiểm tra graceful shutdown trong lúc có request đang chạy, rồi rollback về image cũ bằng tag đã lưu và đối chiếu digest.
+For the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; and practice building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. This lab simulates upgrading an application from an old image to a new image, testing graceful shutdown while an active request is running, and rolling back to the old image using the preserved tag and verifying the digest.
 
-Sau bài thực hành, người học có thể:
+After completing this lab, learners will be able to:
 
-- Ghi nhận image, container, cấu hình và trạng thái dịch vụ trước khi thay đổi.
-- Build hai phiên bản image từ cùng một Dockerfile với metadata phiên bản khác nhau.
-- Cập nhật image và recreate container theo đúng trình tự.
-- Gửi SIGTERM thông qua docker stop và quan sát ứng dụng drain request.
-- Phân biệt graceful exit với forced termination do hết stop timeout.
-- Kiểm tra log, healthcheck, exit code, image ID và restart count.
-- Rollback về image đã biết là ổn định.
-- Xác minh image thực tế sau rollback và ghi lại kết quả vào change record.
+- Record the image, container, configuration, and service status before making changes.
+- Build two image versions from the same Dockerfile with different version metadata.
+- Update the image and recreate the container in proper sequence.
+- Send `SIGTERM` via `docker stop` and observe the application drain requests.
+- Distinguish a graceful exit from forced termination caused by exceeding the stop timeout.
+- Inspect logs, healthchecks, exit codes, image IDs, and restart counts.
+- Roll back to a known-stable image.
+- Verify the actual running image after rollback and record results in a change record.
 
-## 1. Mục tiêu và phạm vi lab
+## 1. Lab Objectives and Scope
 
-Lab dùng một API HTTP nhỏ chạy trong container. API cung cấp ba endpoint:
+The lab uses a small HTTP API running in a container. The API provides three endpoints:
 
-| Endpoint | Chức năng |
+| Endpoint | Function |
 |---|---|
-| /version | Trả về phiên bản image/ứng dụng đang chạy |
-| /ready | Trả trạng thái sẵn sàng nhận request |
-| /work?seconds=12 | Mô phỏng request xử lý trong một khoảng thời gian |
+| `/version` | Returns the running image/application version |
+| `/ready` | Returns readiness status for accepting requests |
+| `/work?seconds=12` | Simulates a request taking a specified duration |
 
-Ứng dụng xử lý SIGTERM bằng cách:
+The application handles `SIGTERM` by:
 
-1. Chuyển readiness sang false.
-2. Ngừng nhận kết nối mới.
-3. Cho request đang chạy hoàn tất trong giới hạn nội bộ.
-4. Đóng server và thoát.
+1. Switching readiness to `false`.
+2. Stopping acceptance of new connections.
+3. Allowing in-flight requests to finish within an internal deadline.
+4. Closing the server and exiting.
 
-Docker được cấu hình stop_grace_period dài hơn thời gian xử lý request thử nghiệm. Nhờ đó, người học có thể quan sát container kết thúc bình thường trước khi runtime phải gửi SIGKILL.
+Docker is configured with `stop_grace_period` longer than the test request duration. This lets learners observe the container exit cleanly before the runtime must send `SIGKILL`.
 
-Lab thực hiện theo chuỗi:
+The lab follows this flow:
 
 ~~~mermaid
 flowchart TD
-    BASE["Ghi nhận baseline image v1"] --> BUILD["Build image v2"]
-    BUILD --> DEPLOY["Recreate service với v2"]
-    DEPLOY --> VERIFY["Kiểm tra version, health và log"]
-    VERIFY --> REQUEST["Gửi request dài đang xử lý"]
-    REQUEST --> STOP["docker stop gửi SIGTERM"]
-    STOP --> DRAIN["Ứng dụng drain request"]
-    DRAIN --> EXIT["Container thoát bình thường"]
-    EXIT --> ROLLBACK["Giả lập release không đạt và rollback v1"]
-    ROLLBACK --> CHECK["Xác minh version và image ID"]
+    BASE["Record baseline image v1"] --> BUILD["Build image v2"]
+    BUILD --> DEPLOY["Recreate service with v2"]
+    DEPLOY --> VERIFY["Verify version, health, and logs"]
+    VERIFY --> REQUEST["Send long in-flight request"]
+    REQUEST --> STOP["docker stop sends SIGTERM"]
+    STOP --> DRAIN["Application drains request"]
+    DRAIN --> EXIT["Container exits cleanly"]
+    EXIT --> ROLLBACK["Simulate failed release and roll back to v1"]
+    ROLLBACK --> CHECK["Verify version and image ID"]
 ~~~
 
-Phạm vi lab là một service stateless. Trong hệ thống có database hoặc volume, cần bổ sung backup, migration compatibility và kiểm tra dữ liệu persistent trước khi rollback.
+The lab scope is a stateless service. For systems with databases or volumes, add backups, migration compatibility checks, and persistent data verification before rolling back.
 
-## 2. Điều kiện chuẩn bị
+## 2. Prerequisites
 
-Cần có:
+Requirements:
 
-- Docker Engine đang hoạt động.
+- Running Docker Engine.
 - Docker Compose plugin.
-- Quyền build image và tạo container.
-- Terminal có thể chạy Docker CLI.
-- curl để gửi HTTP request từ host; có thể thay bằng công cụ HTTP tương đương.
+- Permissions to build images and create containers.
+- A terminal capable of running the Docker CLI.
+- `curl` to send HTTP requests from the host; can be replaced with an equivalent HTTP client.
 
-Kiểm tra môi trường:
+Check the environment:
 
 ~~~bash
 docker version
@@ -70,9 +70,9 @@ docker info
 curl --version
 ~~~
 
-Ghi nhận Docker Client và Server version, OS/architecture, cgroup version và storage driver. Không cần gửi toàn bộ output ra ngoài; chỉ giữ những trường phục vụ change record.
+Record Docker Client and Server versions, OS/architecture, cgroup version, and storage driver. You do not need to export entire outputs externally; retain only fields relevant to your change record.
 
-Tạo một thư mục lab riêng và đặt ba file sau trong đó:
+Create a dedicated lab directory and place the following files inside:
 
 ~~~text
 container-upgrade-lab/
@@ -82,11 +82,11 @@ container-upgrade-lab/
   .env
 ~~~
 
-Không dùng project Compose đang phục vụ dữ liệu thật. Đảm bảo port 8080 trên host chưa được ứng dụng khác sử dụng.
+Do not use a Compose project serving real data. Ensure port 8080 on the host is not already used by another application.
 
-## 3. Tạo ứng dụng mẫu có graceful shutdown
+## 3. Creating the Sample Application with Graceful Shutdown
 
-Tạo file server.js:
+Create `server.js`:
 
 ~~~javascript
 const http = require("node:http");
@@ -200,13 +200,13 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 ~~~
 
-Ứng dụng dùng Node.js HTTP server. Khi nhận SIGTERM, nó chuyển readiness sang false và gọi server.close để ngừng nhận kết nối mới, đồng thời chờ request hiện tại kết thúc. Nếu vượt quá 20 giây, timer buộc đóng kết nối và thoát với mã lỗi.
+The application uses a Node.js HTTP server. Upon receiving `SIGTERM`, it flips readiness to `false` and invokes `server.close` to stop accepting new connections while waiting for current requests to finish. If 20 seconds elapse, a timer forces connections closed and exits with an error code.
 
-Đây là ứng dụng mô phỏng cho lab. Ứng dụng thật cần bổ sung xử lý transaction, queue, connection pool, background task và telemetry theo đúng thứ tự phụ thuộc.
+This is a simulated application for the lab. Real applications must handle transactions, queues, connection pools, background tasks, and telemetry in the proper dependency order.
 
-## 4. Tạo Dockerfile
+## 4. Creating the Dockerfile
 
-Tạo file Dockerfile:
+Create `Dockerfile`:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -228,20 +228,20 @@ HEALTHCHECK --interval=5s --timeout=2s --start-period=2s --retries=3 \
 CMD ["node", "/app/server.js"]
 ~~~
 
-Các điểm cần chú ý:
+Key points:
 
-- ARG APP_VERSION nhận version ở thời điểm build.
-- ENV APP_VERSION lưu version để ứng dụng đọc khi chạy.
-- USER node chạy ứng dụng bằng user không phải root.
-- STOPSIGNAL xác định SIGTERM là signal dừng.
-- HEALTHCHECK kiểm tra endpoint readiness.
-- CMD dùng exec form để Node trở thành tiến trình chính trong container.
+- `ARG APP_VERSION` accepts the version at build time.
+- `ENV APP_VERSION` stores the version for the application to read at runtime.
+- `USER node` runs the application as a non-root user.
+- `STOPSIGNAL` defines `SIGTERM` as the stop signal.
+- `HEALTHCHECK` checks the readiness endpoint.
+- `CMD` uses exec form so Node becomes the container's main process.
 
-Tag image sẽ chứa cùng version với APP_VERSION. Khi build version mới, pipeline phải truyền đúng build argument và tạo tag mới.
+The image tag will match `APP_VERSION`. When building a new version, the pipeline must pass the matching build argument and create a new tag.
 
-## 5. Tạo Docker Compose file
+## 5. Creating the Docker Compose File
 
-Tạo file compose.yaml:
+Create `compose.yaml`:
 
 ~~~yaml
 services:
@@ -271,70 +271,70 @@ services:
       start_period: 2s
 ~~~
 
-Tạo file .env:
+Create `.env`:
 
 ~~~dotenv
 APP_VERSION=1.0.0
 ~~~
 
-Compose đọc .env để thay thế APP_VERSION trong image reference và build args. Thay đổi file này sẽ chọn tag ứng dụng khác cho lần build/recreate tiếp theo.
+Compose reads `.env` to substitute `APP_VERSION` in the image reference and build args. Updating this file selects another application tag for the next build/recreate.
 
-Stop grace period là 30 giây, dài hơn shutdown deadline 20 giây của ứng dụng. Request thử nghiệm sẽ chạy trong 12 giây để có đủ thời gian hoàn tất.
+The stop grace period is 30 seconds, longer than the application's 20-second shutdown deadline. Test requests will run for 12 seconds so they have ample time to complete.
 
-## 6. Kiểm tra cấu hình trước khi build
+## 6. Checking Configuration Before Building
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose config
 docker compose config --images
 ~~~
 
-Xác nhận:
+Verify:
 
-- Image reference là container-lab-api:1.0.0.
-- Build context trỏ tới thư mục lab.
-- Port mapping là 8080:8080.
-- Stop signal là SIGTERM.
-- Stop grace period là 30 giây.
+- Image reference is `container-lab-api:1.0.0`.
+- Build context points to the lab directory.
+- Port mapping is `8080:8080`.
+- Stop signal is `SIGTERM`.
+- Stop grace period is 30 seconds.
 
-Không chia sẻ output docker compose config nếu cấu hình thật có secret đã được resolve. Lab này không dùng secret.
+Do not share `docker compose config` output if a real configuration contains resolved secrets. This lab uses no secrets.
 
-## 7. Build và chạy baseline version 1.0.0
+## 7. Building and Running Baseline Version 1.0.0
 
-Build và khởi chạy:
+Build and start:
 
 ~~~bash
 docker compose up -d --build
 ~~~
 
-Kiểm tra trạng thái:
+Check status:
 
 ~~~bash
 docker compose ps
 docker compose logs --tail 50 api
 ~~~
 
-Chờ healthcheck chuyển healthy. Sau đó kiểm tra endpoint:
+Wait for the healthcheck to become `healthy`. Then test endpoints:
 
 ~~~bash
 curl -i http://localhost:8080/ready
 curl -i http://localhost:8080/version
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- /ready trả HTTP 200.
-- JSON có ready=true.
-- /version trả version 1.0.0.
-- Container ở trạng thái running.
-- Health status là healthy.
+- `/ready` returns HTTP 200.
+- JSON shows `ready=true`.
+- `/version` returns version `1.0.0`.
+- Container is `running`.
+- Health status is `healthy`.
 
-Nếu chưa healthy, xem log và kiểm tra port, Dockerfile, healthcheck command trước khi tiếp tục.
+If not yet `healthy`, check logs, ports, Dockerfile, and the healthcheck command before proceeding.
 
-## 8. Ghi nhận baseline trước nâng cấp
+## 8. Recording the Baseline Before Upgrading
 
-Lưu các thông tin sau vào change record:
+Save the following information into a change record:
 
 ~~~bash
 docker compose ps --all
@@ -346,37 +346,37 @@ docker inspect \
   container-lab-api
 ~~~
 
-Ghi nhận:
+Record:
 
-- Application version: 1.0.0.
-- Image tag: container-lab-api:1.0.0.
+- Application version: `1.0.0`.
+- Image tag: `container-lab-api:1.0.0`.
 - Image ID.
 - OS/architecture.
-- Container state và restart count.
+- Container state and restart count.
 - Health status.
-- Thời điểm ghi nhận.
+- Timestamp recorded.
 
-Image ID xác định image configuration trong local Docker image store. Nếu phát hành qua registry, cần lưu thêm registry digest để có thể pull đúng artifact ở môi trường khác.
+Image ID identifies the image configuration in the local Docker image store. If distributing via a registry, also save the registry digest so the exact artifact can be pulled in other environments.
 
-Không xóa tag 1.0.0 sau khi build version 2.0.0. Tag cũ là artifact phục vụ rollback trong lab.
+Do not delete the `1.0.0` tag after building version `2.0.0`. The old tag serves as the rollback artifact in this lab.
 
-## 9. Build version 2.0.0
+## 9. Building Version 2.0.0
 
-Sửa .env:
+Update `.env`:
 
 ~~~dotenv
 APP_VERSION=2.0.0
 ~~~
 
-Build image mới:
+Build the new image:
 
 ~~~bash
 docker compose build --pull api
 ~~~
 
-Tùy chọn --pull yêu cầu kiểm tra/cập nhật base image theo tag đang khai báo. Trong môi trường phát hành thật, nên pin base image bằng digest hoặc ghi lại digest được sử dụng để bảo đảm khả năng tái lập.
+`--pull` instructs Docker to check/update the base image for the declared tag. In real release environments, pin the base image by digest or record the digest used to ensure reproducibility.
 
-Kiểm tra image:
+Inspect the image:
 
 ~~~bash
 docker image inspect \
@@ -384,19 +384,19 @@ docker image inspect \
   container-lab-api:2.0.0
 ~~~
 
-Xác nhận image 2.0.0 tồn tại và version metadata được build đúng. Image 1.0.0 vẫn phải còn trên máy.
+Confirm image `2.0.0` exists and version metadata built cleanly. Image `1.0.0` must still remain on the machine.
 
-## 10. Recreate service bằng image mới
+## 10. Recreating the Service with the New Image
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose up -d --no-deps --force-recreate api
 ~~~
 
-Lệnh này tạo lại container từ image reference mới được Compose resolve. --no-deps phù hợp trong lab vì service không có dependency khác; trong hệ thống thật chỉ dùng khi dependency đã sẵn sàng và không cần thay đổi.
+This recreates the container from the newly resolved Compose image reference. `--no-deps` suits this lab because the service has no other dependencies; in real systems, use it only when dependencies are ready and require no changes.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker compose ps
@@ -405,18 +405,18 @@ curl -i http://localhost:8080/ready
 docker compose logs --tail 50 api
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Version endpoint trả 2.0.0.
-- Readiness trả HTTP 200.
-- Healthcheck chuyển healthy.
-- Container mới có image ID khác baseline nếu nội dung build thay đổi.
+- `/version` returns `2.0.0`.
+- `/ready` returns HTTP 200.
+- Healthcheck reaches `healthy`.
+- The new container has a different Image ID from the baseline since build contents changed.
 
-Compose restart không tự build Dockerfile mới. Trong lab, image đã được build ở bước trước và up --force-recreate tạo container mới từ tag 2.0.0.
+`docker compose restart` does not rebuild a Dockerfile. In the lab, the image was built in the previous step, and `up --force-recreate` launches a new container from tag `2.0.0`.
 
-## 11. Kiểm tra image và container thực tế
+## 11. Verifying the Actual Image and Container
 
-Xem image reference và image ID mà container sử dụng:
+Inspect the image reference and image ID used by the container:
 
 ~~~bash
 docker inspect \
@@ -424,51 +424,51 @@ docker inspect \
   container-lab-api
 ~~~
 
-Đối chiếu image ID:
+Compare the image ID:
 
 ~~~bash
 docker image inspect --format '{{.Id}}' container-lab-api:2.0.0
 ~~~
 
-Image ID của container phải trùng ID của tag 2.0.0 vừa build. Không chỉ dựa vào tên tag vì tag có thể được cập nhật để trỏ tới image khác.
+The container's Image ID must match the ID of the newly built `2.0.0` tag. Do not rely solely on tag names because tags can be moved to point to different images.
 
-Nếu image được push lên registry, dùng digest do registry/buildx trả về và deploy theo dạng repository@sha256:digest. Tag vẫn hữu ích cho con người, còn digest khóa nội dung artifact.
+When images are pushed to a registry, use the digest returned by the registry/buildx and deploy as `repository@sha256:digest`. Tags are convenient for humans, whereas digests lock artifact content.
 
-## 12. Kiểm tra graceful shutdown với request đang chạy
+## 12. Testing Graceful Shutdown with an In-Flight Request
 
-Mở hai terminal tại thư mục lab.
+Open two terminals in the lab directory.
 
-### Terminal A: gửi request dài
+### Terminal A: Send a Long Request
 
-Chạy request mô phỏng mất 12 giây:
+Run a request simulating 12 seconds of work:
 
 ~~~bash
 curl --max-time 25 "http://localhost:8080/work?seconds=12"
 ~~~
 
-Giữ terminal này mở và chờ tới khi request bắt đầu xử lý. Nếu muốn quan sát rõ hơn, dùng curl -v.
+Keep this terminal open and wait until the request starts processing. For clearer visibility, add `curl -v`.
 
-### Terminal B: yêu cầu dừng container
+### Terminal B: Request Container Stop
 
-Trong khi request vẫn đang chạy, thực hiện:
+While the request is still in flight, run:
 
 ~~~bash
 docker compose stop --timeout 30 api
 ~~~
 
-Docker gửi SIGTERM tới tiến trình chính và chờ tối đa 30 giây. Ứng dụng đánh dấu readiness false, ngừng nhận kết nối mới và chờ request hiện tại hoàn tất.
+Docker sends `SIGTERM` to the main process and waits up to 30 seconds. The application flips readiness to `false`, stops accepting new connections, and waits for the active request to finish.
 
-### Quan sát kết quả
+### Observe Results
 
-Terminal A nên nhận response thành công sau khi đủ 12 giây. Terminal B trả về sau khi container dừng.
+Terminal A should receive a successful response after 12 seconds. Terminal B returns once the container stops.
 
-Đọc log:
+Read logs:
 
 ~~~bash
 docker compose logs --tail 100 api
 ~~~
 
-Log mong đợi có các thông điệp tương tự:
+Expected logs include messages similar to:
 
 ~~~text
 work started; seconds=12
@@ -477,7 +477,7 @@ request completed; active=0
 graceful shutdown complete
 ~~~
 
-Kiểm tra trạng thái:
+Check state:
 
 ~~~bash
 docker inspect \
@@ -485,11 +485,11 @@ docker inspect \
   container-lab-api
 ~~~
 
-Kết quả mong đợi là container exited với exit code 0 và OOMKilled=false. Đây là bằng chứng ứng dụng đã xử lý graceful shutdown trong thời gian được cấp.
+Expected result: container `exited` with exit code `0` and `OOMKilled=false`. This proves the application completed graceful shutdown within the allotted grace period.
 
-## 13. Quan sát readiness trong lúc shutdown
+## 13. Observing Readiness During Shutdown
 
-Trong khi container bắt đầu shutdown, endpoint readiness chuyển sang HTTP 503. Có thể dùng một vòng lặp polling từ terminal khác:
+While the container begins shutting down, the readiness endpoint flips to HTTP 503. You can poll it in a loop from another terminal:
 
 ~~~bash
 while true; do
@@ -499,74 +499,74 @@ while true; do
 done
 ~~~
 
-Khi Docker đã ngừng listener hoặc container dừng, curl có thể nhận connection refused thay vì HTTP 503. Điều này bình thường sau khi process kết thúc.
+Once Docker closes the listener or the container stops, `curl` will receive `connection refused` instead of HTTP 503. That is normal after the process terminates.
 
-Readiness false là tín hiệu ứng dụng không còn nhận traffic mới. Docker Engine độc lập không tự động loại container khỏi load balancer chỉ vì healthcheck unhealthy; hệ thống routing hoặc orchestrator cần tích hợp readiness theo cơ chế riêng.
+`readiness=false` signals that the application should no longer receive new traffic. Standalone Docker Engine does not automatically remove containers from external load balancers merely because a healthcheck turns `unhealthy`; routing layers or orchestrators must integrate readiness checks via their own mechanisms.
 
-## 14. Phân biệt graceful exit với forced termination
+## 14. Distinguishing Graceful Exit from Forced Termination
 
-Trong lab, ứng dụng có shutdown deadline nội bộ 20 giây, còn Docker stop timeout là 30 giây. Do đó request 12 giây có đủ thời gian hoàn tất.
+In the lab, the application has a 20-second internal shutdown deadline while Docker's stop timeout is 30 seconds. Hence the 12-second request has enough time to finish.
 
-Nếu stop timeout ngắn hơn thời gian request, Docker có thể gửi SIGKILL trước khi request hoàn tất. SIGKILL không thể được ứng dụng bắt để chạy cleanup.
+If the stop timeout is shorter than the request duration, Docker may send `SIGKILL` before the request completes. `SIGKILL` cannot be caught by an application to run cleanup handlers.
 
-Có thể thử nghiệm trong một vòng lab riêng:
+You can test this in a separate lab round:
 
-1. Khởi động lại service.
-2. Gửi request dài 20 giây.
-3. Dùng docker stop với timeout ngắn hơn thời gian xử lý.
-4. Quan sát client bị ngắt và log shutdown không có thông điệp hoàn tất bình thường.
-5. Kiểm tra exit code và event.
+1. Start the service again.
+2. Send a 20-second request.
+3. Run `docker stop` with a timeout shorter than the processing duration.
+4. Observe the client connection dropping and shutdown logs lacking the clean completion message.
+5. Inspect exit code and events.
 
-Không dùng forced termination test trên service có dữ liệu thật. Mục tiêu là hiểu hậu quả khi timeout không đủ.
+Never run forced-termination tests against services holding real data. The purpose is to understand the consequences of insufficient timeouts.
 
-Một exit code 137 thường biểu diễn SIGKILL theo quy ước shell, nhưng không tự chứng minh OOM. Kiểm tra State.OOMKilled, Docker events, kernel log và thời điểm thao tác stop trước khi kết luận.
+An exit code of 137 typically indicates `SIGKILL` by shell convention, yet does not by itself prove OOM. Check `State.OOMKilled`, Docker events, kernel logs, and the timestamp of the `stop` operation before drawing conclusions.
 
-## 15. Khởi động lại service sau bài kiểm tra shutdown
+## 15. Restarting the Service After the Shutdown Test
 
-docker compose stop giữ container lại ở trạng thái stopped. Khởi động lại container hiện tại:
+`docker compose stop` leaves the container in a stopped state. Start the existing container again:
 
 ~~~bash
 docker compose start api
 ~~~
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker compose ps
 curl -i http://localhost:8080/version
 ~~~
 
-Lệnh start chạy lại container hiện có và image đã gắn với container đó. Nếu cần đổi image tag hoặc cấu hình build, dùng up để recreate.
+`start` resumes the existing container and the image already attached to it. To switch image tags or build settings, use `up` to recreate.
 
-## 16. Giả lập release version 2.0.0 không đạt
+## 16. Simulating a Failed 2.0.0 Release
 
-Để thực hành rollback, giả sử image 2.0.0 không đạt một tiêu chí staging, ví dụ:
+To practice rollback, assume image `2.0.0` failed a staging gate, such as:
 
-- Latency cao hơn ngưỡng đã thống nhất.
-- Integration test thất bại.
-- Một native dependency không tương thích.
-- Error rate tăng sau rollout.
+- Latency exceeding an agreed threshold.
+- Integration test failures.
+- An incompatible native dependency.
+- Elevated error rates after rollout.
 
-Trong lab này không cần cố ý làm ứng dụng hỏng. Chỉ cần ghi nhận quyết định rollback như một bài tập change management.
+In this lab, you do not need to intentionally break the application. Simply treat the rollback decision as a change-management exercise.
 
-Trước rollback, xác nhận image cũ vẫn còn:
+Before rolling back, confirm the old image still exists:
 
 ~~~bash
 docker image ls container-lab-api
 docker image inspect --format '{{.Id}}' container-lab-api:1.0.0
 ~~~
 
-Nếu image 1.0.0 đã bị xóa, phải pull hoặc build lại đúng source và metadata cũ. Không dùng tag latest để thay thế artifact rollback đã xác định.
+If image `1.0.0` was deleted, you would have to pull or rebuild it from the exact old source and metadata. Never use `latest` as a substitute for a known rollback artifact.
 
-## 17. Rollback về image 1.0.0
+## 17. Rolling Back to Image 1.0.0
 
-Sửa .env:
+Update `.env`:
 
 ~~~dotenv
 APP_VERSION=1.0.0
 ~~~
 
-Yêu cầu Compose dùng image đã có ở local và recreate container:
+Instruct Compose to use the existing local image and recreate the container:
 
 ~~~bash
 docker compose up -d \
@@ -577,9 +577,9 @@ docker compose up -d \
   api
 ~~~
 
---no-build ngăn Compose build image trong bước rollback. --pull never yêu cầu không tải image từ registry. Nếu tag cũ không tồn tại ở local, lệnh sẽ thất bại thay vì tự lấy một artifact khác.
+`--no-build` prevents Compose from building an image during rollback. `--pull never` prevents pulling from a registry. If the old tag is missing locally, the command fails instead of silently fetching another artifact.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker compose ps
@@ -587,30 +587,30 @@ curl -i http://localhost:8080/version
 curl -i http://localhost:8080/ready
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Version endpoint trả 1.0.0.
-- Readiness trả HTTP 200.
-- Container ở trạng thái running và healthy.
-- Image ID của container trùng image ID đã ghi nhận trước nâng cấp.
+- `/version` returns `1.0.0`.
+- `/ready` returns HTTP 200.
+- Container is `running` and `healthy`.
+- Container's Image ID matches the Image ID recorded before upgrading.
 
-## 18. Xác minh rollback bằng image ID
+## 18. Verifying Rollback via Image ID
 
-Lấy ID image cũ:
+Get the old image ID:
 
 ~~~bash
 docker image inspect --format '{{.Id}}' container-lab-api:1.0.0
 ~~~
 
-Lấy ID image đang gắn với container:
+Get the image ID attached to the running container:
 
 ~~~bash
 docker inspect --format '{{.Image}}' container-lab-api
 ~~~
 
-Hai giá trị phải trùng nhau. Đây là cách kiểm tra local phù hợp với lab.
+Both values must match. This is a suitable local verification method for the lab.
 
-Trong registry production, nên lưu digest của image cũ trước khi deploy. Rollback bằng reference theo digest:
+With a production registry, store the old image's digest before deploying. Roll back using a digest reference:
 
 ~~~yaml
 services:
@@ -618,29 +618,29 @@ services:
     image: registry.example.com/team/api@sha256:<PREVIOUS_DIGEST>
 ~~~
 
-Digest phải được lấy từ registry/build output thực tế. Placeholder trong ví dụ không phải digest có thể dùng trực tiếp.
+Digests must come from actual registry/build output. Placeholders in examples cannot be used directly.
 
-## 19. Đối chiếu change record
+## 19. Reconciling the Change Record
 
-Ghi lại bảng kết quả:
+Record the results table:
 
-| Thuộc tính | Trước nâng cấp | Sau nâng cấp | Sau rollback |
+| Attribute | Before Upgrade | After Upgrade | After Rollback |
 |---|---|---|---|
-| App version | 1.0.0 | 2.0.0 | 1.0.0 |
-| Image tag | container-lab-api:1.0.0 | container-lab-api:2.0.0 | container-lab-api:1.0.0 |
-| Image ID | Ghi giá trị thực | Ghi giá trị thực | Phải khớp baseline |
-| Container state | running | running/stopped khi test | running |
-| Health | healthy | healthy trước shutdown | healthy |
-| Graceful shutdown | Chưa thử | Exit 0, request hoàn tất | Có thể thử lại |
-| Rollback | Chưa áp dụng | Chưa áp dụng | Hoàn tất |
+| App version | `1.0.0` | `2.0.0` | `1.0.0` |
+| Image tag | `container-lab-api:1.0.0` | `container-lab-api:2.0.0` | `container-lab-api:1.0.0` |
+| Image ID | Record actual value | Record actual value | Must match baseline |
+| Container state | `running` | `running`/`stopped` during test | `running` |
+| Health | `healthy` | `healthy` before shutdown | `healthy` |
+| Graceful shutdown | Not tested | Exit 0, request completed | Can be retested |
+| Rollback | Not applied | Not applied | Completed |
 
-Không điền giá trị giả cho image ID hoặc digest. Lấy chúng từ lệnh inspect và registry.
+Do not enter fake values for image IDs or digests. Retrieve them directly from `inspect` and registry outputs.
 
-## 20. Mở rộng: phát hành và rollback theo registry digest
+## 20. Extension: Releasing and Rolling Back by Registry Digest
 
-Lab local sử dụng tag để dễ thực hành. Trong pipeline phát hành thực tế, cần push image lên registry và lưu digest.
+The local lab uses tags for simplicity. In real release pipelines, push images to a registry and record digests.
 
-Build và push:
+Build and push:
 
 ~~~bash
 docker buildx build \
@@ -650,29 +650,29 @@ docker buildx build \
   .
 ~~~
 
-Lặp lại với version 2.0.0 và lưu build-v2.json. Đọc digest từ metadata output theo schema Buildx của phiên bản đã pin, sau đó xác minh với:
+Repeat for version `2.0.0` and save `build-v2.json`. Extract digests from metadata output per the pinned Buildx schema, then verify with:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/lab/api:1.0.0
 docker buildx imagetools inspect registry.example.com/lab/api:2.0.0
 ~~~
 
-Release manifest nên ghi:
+A release manifest should record:
 
 - Version.
 - Full Git commit SHA.
 - Image repository.
 - Registry digest.
 - Base image digest.
-- Build timestamp và CI run ID.
-- Test result.
-- Provenance/SBOM reference nếu có.
+- Build timestamp and CI run ID.
+- Test results.
+- Provenance/SBOM references if available.
 
-Deploy và rollback bằng digest để tránh tag bị di chuyển sau khi đã kiểm thử.
+Deploy and roll back by digest to prevent tags from shifting after testing.
 
-## 21. Mở rộng: kiểm tra image đa nền tảng
+## 21. Extension: Verifying Multi-Platform Images
 
-Nếu ứng dụng phát hành cho AMD64 và ARM64, build index:
+If the application is released for AMD64 and ARM64, build an index:
 
 ~~~bash
 docker buildx build \
@@ -682,137 +682,137 @@ docker buildx build \
   .
 ~~~
 
-Kiểm tra index:
+Inspect the index:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/lab/api:2.0.0
 ~~~
 
-Xác nhận có manifest cho từng platform. Chạy smoke test trên runner native tương ứng nếu có. QEMU có thể hỗ trợ thử nghiệm nhưng không thay thế hoàn toàn kiểm thử trên phần cứng đích.
+Confirm manifests exist for each platform. Run smoke tests on matching native runners if available. QEMU supports testing but does not completely replace testing on target hardware.
 
-Khi rollback, dùng index digest của release trước để runtime tự chọn manifest phù hợp với kiến trúc host.
+When rolling back, use the previous release's index digest so the runtime automatically selects the manifest matching the host architecture.
 
-## 22. Mở rộng: service có database hoặc volume
+## 22. Extension: Services with Databases or Volumes
 
-API trong lab không lưu dữ liệu persistent. Với service thật có database hoặc volume:
+The API in this lab stores no persistent data. For real services with databases or volumes:
 
-- Backup database bằng công cụ nhất quán của database.
-- Kiểm tra restore trước maintenance.
-- Dùng named volume hoặc storage ngoài container writable layer.
-- Không dùng docker compose down -v như thao tác rollback thông thường.
-- Kiểm tra migration có tương thích với phiên bản cũ không.
-- Dùng expand-and-contract khi cần rolling deployment qua nhiều schema version.
-- Chỉ ack message sau khi kết quả job được ghi bền vững theo semantics của queue.
+- Back up the database using a database-consistent backup tool.
+- Test restores before maintenance.
+- Use named volumes or storage outside the container's writable layer.
+- Never use `docker compose down -v` as a routine rollback operation.
+- Verify migrations are compatible with the previous version.
+- Use expand-and-contract patterns for rolling deployments across multiple schema versions.
+- Acknowledge messages only after job results are durably persisted per queue semantics.
 
-Rollback image không tự rollback dữ liệu hoặc schema. Nếu version mới đã thực hiện migration không tương thích ngược, cần kế hoạch forward-fix hoặc phục hồi dữ liệu riêng.
+Rolling back an image does not automatically roll back data or schemas. If the new version executed backward-incompatible migrations, you need a forward-fix plan or separate data recovery.
 
-## 23. Tiêu chí nghiệm thu lab
+## 23. Lab Acceptance Criteria
 
-Lab đạt khi tất cả điều kiện sau được chứng minh bằng output:
+The lab passes when all of the following conditions are demonstrated by output:
 
-| Nhóm | Tiêu chí |
+| Group | Criterion |
 |---|---|
-| Baseline | Version 1.0.0 chạy và healthy |
-| Build | Image 2.0.0 được tạo thành công |
-| Upgrade | Container mới trả version 2.0.0 |
-| Identity | Image ID của container khớp image 2.0.0 |
-| Graceful shutdown | SIGTERM được nhận và log ghi nhận bắt đầu shutdown |
-| Request drain | Request 12 giây hoàn tất trước stop timeout |
-| Exit | Container dừng với exit code 0 và OOMKilled=false |
-| Rollback | Container được recreate bằng image 1.0.0 |
-| Verification | Version, health và image ID khớp baseline |
-| Evidence | Change record ghi version, image ID, thời điểm và kết quả |
+| Baseline | Version `1.0.0` running and `healthy` |
+| Build | Image `2.0.0` built successfully |
+| Upgrade | New container returns version `2.0.0` |
+| Identity | Container's Image ID matches image `2.0.0` |
+| Graceful shutdown | `SIGTERM` received and logs record shutdown start |
+| Request drain | 12-second request completes before stop timeout |
+| Exit | Container stops with exit code `0` and `OOMKilled=false` |
+| Rollback | Container recreated using image `1.0.0` |
+| Verification | Version, health, and Image ID match baseline |
+| Evidence | Change record captures versions, Image IDs, timestamps, and outcomes |
 
-Nếu request bị ngắt, exit code khác 0 hoặc rollback chạy sai image ID, lab chưa đạt. Xác định nguyên nhân, khôi phục baseline rồi thực hiện lại.
+If the request is aborted, the exit code is non-zero, or rollback runs the wrong Image ID, the lab has not passed. Identify the cause, restore the baseline, and repeat.
 
-## 24. Checklist vận hành
+## 24. Operational Checklist
 
-### Trước nâng cấp
+### Before Upgrading
 
-- [ ] Ghi Engine version và host platform.
-- [ ] Ghi application image tag và digest/ID hiện tại.
-- [ ] Ghi base image reference và digest.
-- [ ] Xác nhận cấu hình healthcheck và stop timeout.
-- [ ] Xác nhận có artifact rollback.
-- [ ] Kiểm tra backup/restore nếu workload có dữ liệu.
-- [ ] Đặt maintenance window và tiêu chí dừng.
+- [ ] Record Engine version and host platform.
+- [ ] Record current application image tag and digest/ID.
+- [ ] Record base image reference and digest.
+- [ ] Verify healthcheck and stop timeout settings.
+- [ ] Confirm rollback artifact exists.
+- [ ] Verify backup/restore if workload is stateful.
+- [ ] Define maintenance window and abort criteria.
 
-### Trong nâng cấp
+### During Upgrade
 
-- [ ] Build image mới từ source revision xác định.
-- [ ] Scan và chạy test trên image mới.
-- [ ] Ghi image ID/digest sau build.
-- [ ] Drain traffic/job trước khi dừng instance cũ.
-- [ ] Recreate service bằng image reference mới.
-- [ ] Xác nhận version, health và logs.
+- [ ] Build new image from a defined source revision.
+- [ ] Scan and run tests against the new image.
+- [ ] Record Image ID/digest after build.
+- [ ] Drain traffic/jobs before stopping old instances.
+- [ ] Recreate service using the new image reference.
+- [ ] Verify version, health, and logs.
 
-### Trong graceful shutdown test
+### During Graceful Shutdown Test
 
-- [ ] Có request đang chạy trước khi gửi stop.
-- [ ] Docker gửi SIGTERM.
-- [ ] Readiness chuyển false.
-- [ ] Ứng dụng ngừng nhận request mới.
-- [ ] Request đang chạy hoàn tất trong deadline.
-- [ ] Log ghi graceful shutdown complete.
-- [ ] Container thoát trước stop timeout.
+- [ ] Active request is in flight before sending stop.
+- [ ] Docker sends `SIGTERM`.
+- [ ] Readiness switches to `false`.
+- [ ] Application stops accepting new requests.
+- [ ] In-flight request finishes within deadline.
+- [ ] Logs record `graceful shutdown complete`.
+- [ ] Container exits before stop timeout.
 
-### Sau rollback
+### After Rollback
 
-- [ ] Compose chọn lại image tag cũ.
-- [ ] Container được recreate, không chỉ start container sai image.
-- [ ] Version endpoint trả phiên bản cũ.
-- [ ] Image ID/digest khớp baseline.
-- [ ] Healthcheck healthy.
-- [ ] Log không có lỗi khởi động.
-- [ ] Dữ liệu persistent và schema vẫn tương thích.
-- [ ] Change record có kết quả và lý do rollback.
+- [ ] Compose selects the old image tag again.
+- [ ] Container is recreated, not merely restarted on the wrong image.
+- [ ] Version endpoint returns the old version.
+- [ ] Image ID/digest matches baseline.
+- [ ] Healthcheck is `healthy`.
+- [ ] Logs show no startup errors.
+- [ ] Persistent data and schema remain compatible.
+- [ ] Change record captures outcome and rollback reason.
 
-## 25. Lỗi thường gặp và cách xử lý
+## 25. Common Errors and Troubleshooting
 
-**Sửa .env nhưng container vẫn chạy version cũ.** Thay đổi biến không tự cập nhật container đang chạy. Chạy Compose up với force-recreate để tạo container mới.
+**Editing `.env` yet container still runs the old version.** Changing variables does not automatically update running containers. Run Compose `up` with `--force-recreate` to create a new container.
 
-**Dùng docker compose restart sau khi build image mới.** Restart chạy lại container hiện có. Cần recreate để container sử dụng image reference mới.
+**Running `docker compose restart` after building a new image.** `restart` restarts the existing container. Recreate the container so it picks up the new image reference.
 
-**Image tag mới trỏ tới image cũ.** Kiểm tra build args, image tag và image ID bằng docker image inspect.
+**New image tag points to the old image.** Check build args, image tags, and Image IDs via `docker image inspect`.
 
-**Graceful shutdown luôn kết thúc bằng SIGKILL.** Stop timeout có thể quá ngắn, request bị treo hoặc signal không đến đúng PID 1. Kiểm tra Dockerfile exec form, init, app handler và deadline.
+**Graceful shutdown always ends with `SIGKILL`.** Stop timeout may be too short, requests may hang, or signals may not reach PID 1 properly. Check Dockerfile exec form, `init`, app signal handler, and deadlines.
 
-**Request đang chạy bị ngắt.** Xác nhận request đã bắt đầu trước docker stop, stop timeout đủ dài và server.close chờ request hiện tại.
+**In-flight request gets dropped.** Confirm the request began before `docker stop`, stop timeout is long enough, and `server.close` waits for active requests.
 
-**Healthcheck chuyển unhealthy khi shutdown.** Đây là hành vi dự kiến khi readiness false. Phân biệt trạng thái này với lỗi khởi động hoặc process crash.
+**Healthcheck turns `unhealthy` during shutdown.** This is expected when readiness becomes `false`. Distinguish this state from startup failures or process crashes.
 
-**Exit code 137 bị kết luận ngay là OOM.** Đối chiếu State.OOMKilled, event, kernel log và thao tác stop. SIGKILL có thể đến từ nhiều nguồn.
+**Exit code 137 immediately assumed to be OOM.** Cross-check `State.OOMKilled`, events, kernel logs, and `stop` timestamps. `SIGKILL` can come from several sources.
 
-**Rollback chọn sai image.** Kiểm tra .env, Compose resolved image, image ID và digest. Không dùng latest/stable làm artifact rollback.
+**Rollback picks the wrong image.** Check `.env`, Compose resolved image, Image ID, and digest. Never rely on `latest`/`stable` as rollback artifacts.
 
-**Không còn image cũ local.** Pull theo digest từ registry hoặc build lại từ source/release manifest đã xác minh.
+**Old image missing locally.** Pull by digest from the registry or rebuild from verified source and release manifest.
 
-**Rollback image nhưng dữ liệu không tương thích.** Kiểm tra schema migration, backup và kế hoạch phục hồi dữ liệu; image rollback không tự đảo ngược dữ liệu.
+**Image rolled back yet data is incompatible.** Check schema migrations, backups, and data recovery plans; rolling back an image does not revert data changes.
 
-## 26. Câu hỏi đánh giá
+## 26. Assessment Questions
 
-1. Vì sao cần ghi image ID hoặc digest trước khi nâng cấp?
-2. Docker compose restart khác docker compose up --force-recreate như thế nào?
-3. Vai trò của STOPSIGNAL trong Dockerfile là gì?
-4. Vì sao CMD exec form giúp ứng dụng nhận SIGTERM trực tiếp?
-5. Readiness chuyển false có ý nghĩa gì khi ứng dụng bắt đầu shutdown?
-6. Vì sao stop_grace_period phải lớn hơn thời gian drain request và cleanup?
-7. Làm thế nào chứng minh request đang chạy đã hoàn tất trước khi container dừng?
-8. Exit code 137 có đủ để kết luận OOM không? Cần kiểm tra thêm gì?
-9. Vì sao rollback cần recreate container bằng image cũ thay vì chỉ start container đã dừng?
-10. Tại sao tag có thể không đủ tin cậy cho production rollback?
-11. Khi nào cần rollback cả schema hoặc dữ liệu chứ không chỉ image?
-12. Những bằng chứng nào cần đính kèm change record sau khi lab hoàn tất?
+1. Why must you record the Image ID or digest before upgrading?
+2. How does `docker compose restart` differ from `docker compose up --force-recreate`?
+3. What is the role of `STOPSIGNAL` in a Dockerfile?
+4. Why does `CMD` exec form help an application receive `SIGTERM` directly?
+5. What does readiness turning `false` mean when an application begins shutting down?
+6. Why must `stop_grace_period` exceed request-draining and cleanup duration?
+7. How can you prove an in-flight request completed before the container stopped?
+8. Is exit code 137 sufficient to conclude OOM? What else must be checked?
+9. Why does rolling back require recreating the container with the old image rather than just starting a stopped container?
+10. Why can tags be unreliable for production rollbacks?
+11. When must schema or data also be rolled back rather than only the image?
+12. What evidence should accompany a change record after completing the lab?
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-- Ghi baseline image ID/digest, version, container state và health trước khi nâng cấp.
-- Build image mới với version rõ ràng, kiểm tra metadata và test trước khi deploy.
-- Compose restart không thay image; dùng build/pull rồi recreate container.
-- Docker stop gửi SIGTERM, chờ grace period và có thể gửi SIGKILL khi hết timeout.
-- Ứng dụng cần ngừng nhận việc mới, drain request/job đang dở và cleanup trong deadline hữu hạn.
-- Kiểm tra log, readiness, exit code và OOMKilled để phân biệt graceful exit với forced termination.
-- Giữ image cũ làm artifact rollback và xác minh bằng image ID hoặc registry digest.
-- Rollback phải kiểm tra lại version, health và image identity sau recreate.
-- Với workload stateful, bảo toàn volume, backup và compatibility của database migration.
-- Lưu change record để người khác có thể tái hiện quyết định nâng cấp, kiểm thử và rollback.
+- Record baseline Image ID/digest, version, container state, and health before upgrading.
+- Build the new image with explicit versioning, inspect metadata, and test before deploying.
+- Compose `restart` does not swap images; build/pull and then recreate the container.
+- `docker stop` sends `SIGTERM`, waits for the grace period, and may send `SIGKILL` upon timeout.
+- Applications must stop accepting new work, drain in-flight requests/jobs, and clean up within a finite deadline.
+- Check logs, readiness, exit code, and `OOMKilled` to distinguish graceful exit from forced termination.
+- Retain the old image as a rollback artifact and verify via Image ID or registry digest.
+- Rollback must re-verify version, health, and image identity after recreation.
+- For stateful workloads, preserve volumes, backups, and database migration compatibility.
+- Keep a change record so others can reproduce the upgrade, testing, and rollback decisions.

@@ -1,12 +1,12 @@
-# Ánh xạ dữ liệu JSON hoặc kiểu đặc thù bằng TypeHandler
+# Mapping JSON Data or Vendor-Specific Types with TypeHandler
 
-`TypeHandler` là điểm chuyển đổi giữa một giá trị Java và cách JDBC ghi/đọc giá trị đó. Với JSON, UUID, enum riêng của cơ sở dữ liệu hoặc các kiểu không có biểu diễn JDBC đồng nhất, handler giúp giữ chi tiết driver ở tầng persistence thay vì đưa chúng vào model nghiệp vụ.
+`TypeHandler` is the conversion point between a Java value and how JDBC writes/reads that value. For JSON, UUID, database-specific enums, or types lacking a uniform JDBC representation, handlers keep driver details in the persistence layer instead of leaking them into business models.
 
-Một handler đúng cần thống nhất ba hợp đồng: kiểu Java, biểu diễn dữ liệu trong cột và API JDBC mà driver hỗ trợ. Cùng tên “JSON” không có nghĩa PostgreSQL, MySQL, Oracle và SQL Server đều nhận cùng một đối tượng hoặc cùng một `JdbcType`.
+A proper handler aligns three contracts: Java type, column data representation, and the JDBC API supported by the driver. Sharing the name "JSON" does not mean PostgreSQL, MySQL, Oracle, and SQL Server accept the same object or the same `JdbcType`.
 
-## 1. Tách model nghiệp vụ khỏi kiểu của driver
+## 1. Separate Business Models from Driver Types
 
-Ví dụ thuộc tính mở rộng của sản phẩm:
+Example extended product attributes:
 
 ```json
 {
@@ -15,7 +15,7 @@ Ví dụ thuộc tính mở rộng của sản phẩm:
 }
 ```
 
-Model Java có thể dùng các kiểu rõ ràng:
+The Java model can use clear types:
 
 ```java
 package example.catalog;
@@ -45,44 +45,44 @@ public class ProductMetadata {
 }
 ```
 
-Model không cần chứa `PGobject`, đối tượng JSON của driver hoặc một kết nối JDBC. Những chi tiết đó thuộc handler hoặc một thành phần persistence phù hợp.
+The model does not need to contain `PGobject`, driver JSON classes, or a JDBC connection. Those details belong in a handler or an appropriate persistence component.
 
-Một `Map<String, Object>` linh hoạt hơn nhưng cũng mở rộng số kiểu runtime có thể xuất hiện. Nếu dữ liệu có cấu trúc ổn định, model có kiểu rõ thường giúp kiểm tra hợp đồng và thay đổi schema dễ hơn.
+A `Map<String, Object>` is more flexible but also widens the runtime types that can appear. When data has a stable structure, a strongly typed model usually makes contract checking and schema evolution easier.
 
-## 2. JSON có nhiều cách lưu theo vendor
+## 2. JSON Has Multiple Storage Forms Across Vendors
 
-| Môi trường | Cách lưu thường gặp | Điểm cần kiểm tra |
+| Environment | Common Storage Form | Points to Check |
 |---|---|---|
-| PostgreSQL | `json` hoặc `jsonb` | Kiểu nhận vào, `PGobject`, JDBC `OTHER`, toán tử và index JSON |
-| MySQL | Cột JSON | Bind chuỗi/giá trị theo driver và cách máy chủ kiểm tra JSON |
-| Oracle | Kiểu JSON hoặc các biểu diễn như CLOB/BLOB có hợp đồng JSON phù hợp | Phiên bản máy chủ/driver, API và cách đọc ghi kiểu thực tế |
-| SQL Server | Nhiều schema dùng `NVARCHAR` với quy tắc kiểm tra JSON; khả năng khác phụ thuộc phiên bản | Unicode, hàm JSON và kiểu cột được triển khai |
+| PostgreSQL | `json` or `jsonb` | Accepted input type, `PGobject`, JDBC `OTHER`, JSON operators and indexes |
+| MySQL | JSON column | String/value binding per driver and how the server validates JSON |
+| Oracle | JSON type or representations such as CLOB/BLOB with JSON contracts | Server/driver version, API, and actual read/write type handling |
+| SQL Server | Many schemas use `NVARCHAR` with JSON check rules; other capabilities depend on version | Unicode, JSON functions, and deployed column type |
 
-Không chọn `JdbcType.OTHER` cho tất cả vendor chỉ vì dữ liệu là JSON về mặt nghiệp vụ. `JdbcType` mô tả cách liên kết với JDBC, không phải một nhãn nghiệp vụ dùng chung.
+Do not choose `JdbcType.OTHER` for every vendor simply because the data is JSON in business terms. `JdbcType` describes the JDBC binding contract, not a generic business label.
 
-Ngược lại, việc cột lưu text không có nghĩa ứng dụng được bỏ qua tính hợp lệ JSON. Cần xác định ai kiểm tra cấu trúc, giới hạn kích thước và những trường được chấp nhận.
+Conversely, a column storing text does not mean the application can skip JSON validation. Decide who validates structure, size limits, and accepted fields.
 
-## 3. Xác định hợp đồng null và dữ liệu không hợp lệ
+## 3. Define the Null and Invalid Data Contract
 
-Các giá trị sau không tự có cùng ý nghĩa:
+The following values do not inherently mean the same thing:
 
-| Giá trị | Ý nghĩa có thể cần phân biệt |
+| Value | Meanings That May Need Distinguishing |
 |---|---|
-| SQL `NULL` | Không có giá trị cột |
-| JSON `null` | Một giá trị JSON null được lưu trong cột |
-| `{}` | Một object JSON rỗng |
-| `{"tags": null}` | Object tồn tại, một thuộc tính mang null |
-| Chuỗi rỗng | Không phải một JSON object hợp lệ theo hợp đồng ví dụ |
+| SQL `NULL` | Column has no value |
+| JSON `null` | A JSON null literal stored in the column |
+| `{}` | An empty JSON object |
+| `{"tags": null}` | Object exists; one property is null |
+| Empty string | Not a valid JSON object per the example contract |
 
-Bài này chọn quy tắc: SQL null ánh xạ thành Java null; một giá trị cột khác null phải giải mã được thành `ProductMetadata`, không chấp nhận JSON null ở mức gốc.
+This guide adopts the rule: SQL null maps to Java null; a non-null column value must decode into `ProductMetadata`, rejecting root-level JSON null.
 
-Quy tắc khác vẫn có thể hợp lệ, nhưng phải được thể hiện trong model và thử nghiệm. Không để một handler vô tình gộp nhiều trạng thái mà nghiệp vụ cần phân biệt.
+Other rules can still be valid, provided they are expressed in the model and tested. Do not let a handler accidentally collapse states the business needs to tell apart.
 
-Tương tự, cần quyết định cách xử lý trường JSON lạ hoặc thiếu trường. Cấu hình thư viện JSON có thể nghiêm ngặt hoặc cho phép bỏ qua, nhưng phải nhất quán giữa các đường đọc/ghi.
+Similarly, decide how to handle unknown or missing JSON fields. JSON library settings can be strict or lenient, but must be consistent across read/write paths.
 
-## 4. Ví dụ TypeHandler cho PostgreSQL jsonb
+## 4. TypeHandler Example for PostgreSQL jsonb
 
-Ví dụ sau dùng API Jackson 2 (`com.fasterxml.jackson...`) và PostgreSQL JDBC driver. Dự án sử dụng thư viện JSON khác cần điều chỉnh các API tương ứng, không trộn các lớp từ những thế hệ thư viện khác nhau.
+The following example uses Jackson 2 APIs (`com.fasterxml.jackson...`) and the PostgreSQL JDBC driver. Projects using another JSON library must adjust the APIs accordingly without mixing classes from different library generations.
 
 ```java
 package example.catalog.persistence;
@@ -123,7 +123,7 @@ public final class PostgresMetadataTypeHandler
             value.setValue(objectMapper.writeValueAsString(parameter));
             statement.setObject(index, value);
         } catch (JsonProcessingException ex) {
-            throw new SQLException("Không mã hóa được metadata sản phẩm", ex);
+            throw new SQLException("Failed to encode product metadata", ex);
         }
     }
 
@@ -157,25 +157,25 @@ public final class PostgresMetadataTypeHandler
             ProductMetadata value =
                     objectMapper.readValue(json, ProductMetadata.class);
             if (value == null) {
-                throw new SQLException("Metadata không chấp nhận JSON null ở gốc");
+                throw new SQLException("Metadata does not accept root JSON null");
             }
             return value;
         } catch (JsonProcessingException ex) {
-            throw new SQLException("Không giải mã được metadata sản phẩm", ex);
+            throw new SQLException("Failed to decode product metadata", ex);
         }
     }
 }
 ```
 
-`PGobject` mô tả giá trị PostgreSQL với tên kiểu `jsonb`; đây là chi tiết riêng của driver, không phải một đối tượng JDBC dùng chung cho mọi cơ sở dữ liệu.
+`PGobject` describes a PostgreSQL value with type name `jsonb`; this is a driver-specific detail, not a shared JDBC object across all databases.
 
-Nếu cột là `json` thay vì `jsonb`, cần thiết kế và kiểm chứng cách bind tương ứng. Không chỉ đổi tên handler mà giữ một tên kiểu không còn phù hợp với schema.
+If the column is `json` instead of `jsonb`, design and verify the corresponding binding. Do not just rename the handler while keeping a type name that no longer matches the schema.
 
-Handler giữ `ObjectMapper` đã được cấu hình, không sửa cấu hình JSON theo từng request và không lưu trạng thái của từng dòng vào field. Các đối tượng chuyển đổi dùng chung cần có cách sử dụng an toàn với nhiều lời gọi đồng thời.
+The handler holds a configured `ObjectMapper`, does not mutate JSON settings per request, and stores no per-row state in fields. Shared conversion objects must be used safely across concurrent calls.
 
-## 5. Đăng ký instance có dependency trong Spring Boot
+## 5. Registering an Instance with Dependencies in Spring Boot
 
-Handler trên nhận `ObjectMapper` qua constructor, nên cần được tạo theo đường có thể cung cấp dependency đó:
+The handler above receives `ObjectMapper` via constructor, so it must be created through a path able to supply that dependency:
 
 ```java
 @Configuration
@@ -189,21 +189,21 @@ public class PostgresJsonConfig {
 }
 ```
 
-Ví dụ giả định có bean `ObjectMapper` tương thích với API Jackson được dùng và starter đang tạo factory PostgreSQL theo cơ chế tích hợp handler bean.
+The example assumes an `ObjectMapper` bean compatible with the Jackson API in use and that the starter is building the PostgreSQL factory via handler-bean integration.
 
-Không đồng thời thêm package scan cho cùng lớp rồi mặc định MyBatis sẽ tạo được một instance có dependency Spring. Khi tạo handler trực tiếp từ class, cơ chế MyBatis không tự cung cấp mọi constructor dependency như Spring.
+Do not simultaneously add package scanning for the same class expecting MyBatis to construct an instance with Spring dependencies. When instantiating a handler directly from a class, MyBatis does not inject arbitrary Spring constructor dependencies.
 
-Với factory thủ công, đưa đúng instance vào factory:
+For manual factories, pass the exact instance to the factory:
 
 ```java
 factoryBean.setTypeHandlers(postgresMetadataTypeHandler);
 ```
 
-Điều này phải nằm trong đường tạo factory mong muốn. Một bean handler tồn tại trong context chưa chứng minh tất cả factory đều dùng nó.
+This must sit on the intended factory-creation path. A handler bean existing in the context does not prove every factory uses it.
 
-## 6. Ánh xạ tham số và kết quả
+## 6. Mapping Parameters and Results
 
-Giả sử `product.metadata` là cột `jsonb`, model `ProductRow` có thuộc tính `ProductMetadata metadata`:
+Suppose `product.metadata` is a `jsonb` column and model `ProductRow` has property `ProductMetadata metadata`:
 
 ```xml
 <resultMap id="productMap" type="example.catalog.ProductRow">
@@ -227,7 +227,7 @@ Giả sử `product.metadata` là cột `jsonb`, model `ProductRow` có thuộc 
 </update>
 ```
 
-Mapper có thể khai báo:
+The mapper can declare:
 
 ```java
 ProductRow findById(@Param("id") long id);
@@ -236,114 +236,114 @@ int updateMetadata(@Param("id") long id,
                    @Param("metadata") ProductMetadata metadata);
 ```
 
-Các statement nằm trong namespace đúng và handler đã được đăng ký cho Java type/JDBC type phù hợp. Có thể chỉ định `typeHandler` tường minh trong mapping khi cần phân biệt nhiều cách biểu diễn của cùng một model.
+Statements reside in the right namespace and the handler is registered for the matching Java type/JDBC type. You can specify `typeHandler` explicitly in mappings when distinguishing multiple representations of the same model.
 
-Với tham số Java null, `BaseTypeHandler` dùng cơ chế bind null của nó thay vì gọi `setNonNullParameter`. Khai báo `jdbcType` phù hợp giúp driver hiểu kiểu liên quan; vẫn cần kiểm chứng null với cột và driver thực tế.
+For null Java parameters, `BaseTypeHandler` uses its null-binding mechanism instead of calling `setNonNullParameter`. Declaring an appropriate `jdbcType` helps the driver understand the associated type; nulls must still be verified against actual columns and drivers.
 
-`includeNullJdbcType=true` trong annotation đăng ký handler còn bao gồm lookup không chỉ định JDBC type. Nó không phải cờ biến JSON null thành SQL null.
+`includeNullJdbcType=true` in the handler registration annotation also covers lookups where no JDBC type is specified. It is not a flag that turns JSON null into SQL null.
 
-## 7. Biểu diễn JSON dạng text ở vendor khác
+## 7. Text-Based JSON Representation on Other Vendors
 
-Một handler cho cột JSON nhận qua chuỗi hoặc cột text có thể dùng cùng ý tưởng mã hóa Jackson nhưng một API bind khác:
+A handler for JSON columns accepting strings or text columns can use the same Jackson encoding idea with a different bind API:
 
 ```java
 statement.setString(index, objectMapper.writeValueAsString(parameter));
 ```
 
-Đây chỉ minh họa điểm khác biệt ở hướng ghi; một handler hoàn chỉnh vẫn cần xử lý lỗi và các hàm đọc như ví dụ trên, đồng thời chọn Java/JDBC type phù hợp.
+This only illustrates the difference on the write side; a complete handler still needs error handling and read methods like the example above, while selecting appropriate Java/JDBC types.
 
-Với cột Unicode của SQL Server, có thể cần API hoặc JDBC type tương ứng như `setNString`/`NVARCHAR` theo thiết kế driver và schema. Với CLOB/BLOB ở Oracle, cần xét kích thước, encoding và API LOB thay vì mặc định `setString` giải quyết mọi trường hợp.
+For SQL Server Unicode columns, corresponding APIs or JDBC types such as `setNString`/`NVARCHAR` may be needed depending on driver and schema design. For CLOB/BLOB on Oracle, consider size, encoding, and LOB APIs rather than assuming `setString` solves every case.
 
-Không dùng handler chứa `PGobject` cho các nguồn đó. Phần JSON nghiệp vụ có thể được tái sử dụng, nhưng lớp bind JDBC thường cần phân biệt theo cách lưu thực tế.
+Do not use a handler containing `PGobject` for those sources. Business JSON logic can be reused, while the JDBC binding layer generally needs separation per actual storage form.
 
-## 8. Chọn handler theo factory, không chỉ theo databaseId
+## 8. Choose Handlers by Factory, Not Only by databaseId
 
-`databaseIdProvider` giúp chọn SQL theo vendor, nhưng không tự thay toàn bộ TypeHandler registry bằng một bộ khác theo từng request.
+`databaseIdProvider` selects SQL per vendor, but does not swap the entire TypeHandler registry per request.
 
-Với nhiều factory, một thiết kế rõ ràng là:
+With multiple factories, a clean design is:
 
 ```text
-Factory PostgreSQL
-    ProductMetadata --> handler jsonb của PostgreSQL
+PostgreSQL Factory
+    ProductMetadata --> PostgreSQL jsonb handler
 
-Factory nguồn lưu text
-    ProductMetadata --> handler text phù hợp với nguồn đó
+Text-storage Source Factory
+    ProductMetadata --> text handler fitting that source
 ```
 
-Mỗi factory có cấu hình và registry riêng. Đưa handler đúng vào factory tương ứng; tránh quét toàn bộ các handler vendor vào mọi registry rồi dựa vào thứ tự đăng ký để chọn.
+Each factory has its own configuration and registry. Register the right handler on the corresponding factory; avoid scanning all vendor handlers into every registry and relying on registration order for selection.
 
-Nếu một factory có cùng Java type được lưu theo nhiều biểu diễn, có thể dùng mapping `typeHandler` tường minh tại từng cột hoặc tham số. Khi đó, cần bảo đảm instance và dependency được đăng ký đúng, không chỉ viết tên class trong XML.
+If one factory stores the same Java type in multiple representations, use explicit `typeHandler` mapping on each column or parameter. When doing so, ensure the instance and dependencies are registered properly rather than just writing a class name in XML.
 
-## 9. Các kiểu đặc thù khác cũng theo cùng nguyên tắc
+## 9. Other Vendor-Specific Types Follow the Same Principle
 
-| Kiểu hoặc nhu cầu | Những điểm handler cần giải quyết |
+| Type or Need | Points the Handler Must Address |
 |---|---|
-| UUID | Kiểu JDBC thực tế, biểu diễn native/text/binary, API get/set được driver hỗ trợ |
-| Enum native của database | Tên kiểu vendor, mã/tên enum và cách bind; không chỉ nhìn `Enum.name()` |
-| SQL array | Kiểu phần tử, `java.sql.Array`, chuyển dữ liệu và vòng đời tài nguyên |
-| Kiểu không gian | Định dạng hình học, hệ tọa độ và API riêng của driver |
-| Kiểu số hoặc tiền tệ đặc thù | Precision, scale, làm tròn và miền giá trị Java |
-| Kiểu thời gian đặc thù | Có/không có múi giờ, ý nghĩa offset và cách driver chuyển đổi |
+| UUID | Actual JDBC type, native/text/binary representation, driver-supported get/set APIs |
+| Native database enum | Vendor type name, enum code/name, and binding; do not look only at `Enum.name()` |
+| SQL array | Element type, `java.sql.Array`, data conversion, and resource lifecycle |
+| Spatial types | Geometry format, coordinate system, and driver-specific APIs |
+| Special numeric or currency types | Precision, scale, rounding, and Java value domain |
+| Special temporal types | Presence/absence of timezone, offset meaning, and driver conversion |
 
-Không tự động ép mọi kiểu lạ thành `String` rồi bỏ qua ý nghĩa gốc. Đọc được một chuỗi chưa chắc đã giữ nguyên precision, timezone hoặc cấu trúc dữ liệu.
+Do not automatically force every unfamiliar type into `String` while ignoring its original meaning. Reading a string does not guarantee precision, timezone, or data structure was preserved.
 
-Với các đối tượng JDBC giữ tài nguyên, handler cần chuyển dữ liệu về một giá trị Java có vòng đời phù hợp và giải phóng tài nguyên theo hợp đồng driver. Không trả một wrapper phụ thuộc kết nối đã đóng mà không có chủ đích rõ ràng.
+For JDBC objects holding resources, the handler should convert data into a Java value with an appropriate lifecycle and release resources per the driver contract. Do not return a wrapper tied to a closed connection without explicit intent.
 
-## 10. JSON serialization không thay thế hợp đồng dữ liệu
+## 10. JSON Serialization Does Not Replace the Data Contract
 
-Một object có thể serialize thành JSON hợp lệ nhưng không đáp ứng nghiệp vụ, chẳng hạn thiếu trường cần thiết hoặc có quá nhiều phần tử. Cần validation ở tầng thích hợp và những ràng buộc cơ sở dữ liệu cần thiết.
+An object can serialize to valid JSON while still violating business rules, such as missing required fields or having too many items. Validation is needed at the appropriate layer along with necessary database constraints.
 
-Thay đổi model cũng cần chính sách tương thích: dữ liệu cũ có thể thiếu trường mới, trường bị đổi tên hoặc có giá trị enum chưa được hỗ trợ. Không đổi cấu hình bỏ qua mọi lỗi chỉ để quá trình đọc không ném exception.
+Model changes also require a compatibility policy: older data may lack new fields, have renamed fields, or carry unsupported enum values. Do not reconfigure serialization to ignore all errors merely so reads avoid throwing exceptions.
 
-Với cache cấp hai, model Java sau khi giải mã còn phải đáp ứng hợp đồng cache được chọn, chẳng hạn khả năng serialization nếu cache đọc/ghi yêu cầu. Chuyển đổi JSON và lưu giá trị vào cache là hai bước khác nhau.
+With second-level cache, the decoded Java model must also satisfy the chosen cache contract, such as serializability if cache reads/writes require it. JSON conversion and caching values are two separate steps.
 
-Không giữ nội dung JSON tùy biến theo request trong một handler dùng chung. Handler nên là quy tắc chuyển đổi ổn định, không phải nơi lưu trạng thái người dùng.
+Do not retain per-request customized JSON state in a shared handler. A handler should be a stable conversion rule, not a holder of user state.
 
-## 11. Cập nhật toàn bộ document và vấn đề đồng thời
+## 11. Whole-Document Updates and Concurrency
 
-`updateMetadata` ở ví dụ ghi lại toàn bộ giá trị JSON. Hai giao dịch đọc cùng một document rồi sửa các phần khác nhau vẫn có thể ghi đè nhau nếu chỉ cập nhật theo ID.
+`updateMetadata` in the example rewrites the entire JSON value. Two transactions reading the same document and modifying different parts can still overwrite each other if updates match only by ID.
 
-Có thể cần version trong điều kiện UPDATE, một phép cập nhật JSON từng phần theo vendor hoặc cơ chế khóa phù hợp. TypeHandler chỉ mã hóa giá trị được cung cấp; nó không tự hợp nhất thay đổi đồng thời.
+You may need a version check in the UPDATE condition, vendor-specific partial JSON updates, or appropriate locking. TypeHandler only encodes the provided value; it does not merge concurrent edits.
 
-Các toán tử truy vấn và cập nhật JSON là cú pháp SQL riêng của từng hệ quản trị. Không cố giấu mọi khác biệt đó bên trong handler, vì handler không phải bộ viết lại toàn bộ statement.
+JSON query and update operators are vendor-specific SQL syntax. Do not try to hide all those differences inside a handler, since a handler is not a full-statement rewriter.
 
-Nếu chỉ cần một vài trường JSON để tìm kiếm hoặc báo cáo, có thể đọc/chuyển đổi ngay trong SQL theo khả năng DB thay vì luôn giải mã toàn bộ document. Lựa chọn này cần giữ cùng hợp đồng kết quả và được đo hiệu năng.
+If only a few JSON fields are needed for search or reporting, you can extract/convert them in SQL per DB capabilities instead of always decoding the entire document. That choice must preserve the same result contract and be performance-tested.
 
-## 12. Kiểm chứng hai chiều trên driver thật
+## 12. Two-Way Verification on Real Drivers
 
-Một bộ thử có giá trị cần đi qua Mapper và cột thực tế:
+A worthwhile test suite goes through the Mapper and real columns:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Confirm |
 |---|---|
-| Ghi object có đủ labels/tags | Dữ liệu lưu là JSON đúng cấu trúc, không bị mã hóa thành chuỗi JSON lồng ngoài ý muốn |
-| Đọc lại bằng phiên mới | Các trường Java giữ cùng ý nghĩa sau chuyển đổi |
-| SQL null | Thành Java null theo hợp đồng |
-| JSON null ở gốc | Bị từ chối hoặc được biểu diễn đúng theo chính sách đã chọn |
-| Ký tự Unicode và ký tự escape | Không mất hoặc đổi nội dung |
-| Dữ liệu cũ thiếu/trường lạ | Hành vi tương thích đúng chính sách |
-| Nhiều factory | Mỗi nguồn dùng handler JDBC phù hợp |
-| Payload lớn | Chi phí parse, heap và thời gian truy vấn chấp nhận được |
+| Write object with labels/tags | Stored data is properly structured JSON, not accidentally double-encoded as a nested JSON string |
+| Read back in a new session | Java fields retain the same meaning after conversion |
+| SQL null | Becomes Java null per contract |
+| Root JSON null | Rejected or represented accurately per chosen policy |
+| Unicode and escaped characters | Content is not lost or altered |
+| Legacy data with missing/unknown fields | Compatibility behavior follows policy |
+| Multiple factories | Each source uses the right JDBC handler |
+| Large payloads | Parse cost, heap usage, and query time are acceptable |
 
-Khi đọc lại để kiểm tra, tránh để local cache chỉ trả cùng đối tượng vừa ghi/đọc trong một phiên. Có thể hoàn tất giao dịch rồi đọc bằng phiên mới để kiểm chứng cả đường JDBC giải mã.
+When reading back to verify, avoid letting local cache return the same object just written/read within one session. Finish the transaction and read in a fresh session to verify the JDBC decoding path too.
 
-So sánh JSON theo ý nghĩa cấu trúc khi đó là hợp đồng. Một kiểu lưu như `jsonb` có thể không giữ nguyên cách định dạng hoặc thứ tự khóa văn bản ban đầu, nên so sánh chuỗi nguyên bản không luôn là phép kiểm phù hợp.
+Compare JSON by structural meaning when that is the contract. Storage types like `jsonb` may not preserve original whitespace formatting or key ordering, so raw string comparison is not always an appropriate check.
 
-Mock handler hoặc chỉ gọi `ObjectMapper` chưa xác nhận được `PGobject`, kiểu JDBC, null và cách driver gửi dữ liệu. Cần ít nhất những phép thử tích hợp đại diện cho mỗi biểu diễn được hỗ trợ.
+Mocking handlers or calling `ObjectMapper` alone does not verify `PGobject`, JDBC types, nulls, or how the driver transmits data. At least representative integration tests are needed for each supported representation.
 
-## 13. Dấu hiệu cấu hình chưa đúng
+## 13. Signs of Misconfiguration
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| Không tìm thấy handler phù hợp | Registry của factory, Java type/JDBC type và mapping tường minh |
-| Handler không khởi tạo được | Constructor dependency, bean Spring và cách đăng ký class/instance |
-| Database báo sai kiểu tham số | API bind, `JdbcType`, tên kiểu vendor và cột đích |
-| Ghi được nhưng đọc lỗi | Nội dung cũ, model Jackson, kiểu root và cấu hình giải mã |
-| Nội dung bị thêm dấu nháy/escape ngoài ý muốn | Giá trị đã là chuỗi JSON nhưng lại bị serialize như một chuỗi lần nữa |
-| Chỉ một nguồn dữ liệu hoạt động | Handler bị dùng nhầm giữa các factory/vendor |
-| Hai người cập nhật làm mất trường của nhau | Chính sách UPDATE/version, không chỉ handler |
+| No matching handler found | Factory registry, Java type/JDBC type, and explicit mapping |
+| Handler fails to instantiate | Constructor dependencies, Spring beans, and class vs. instance registration |
+| Database reports wrong parameter type | Bind API, `JdbcType`, vendor type name, and target column |
+| Writes succeed, reads fail | Legacy content, Jackson model, root type, and decoder settings |
+| Unexpected extra quotes/escapes in content | Value is already a JSON string and gets serialized as a string a second time |
+| Only one data source works | Handler miswired across factories/vendors |
+| Concurrent updates lose each other's fields | UPDATE/version policy, not just the handler |
 
-## 14. Nguyên tắc triển khai
+## 14. Implementation Principles
 
-Thiết kế model Java rõ ràng, xác định biểu diễn cột cùng quy tắc null và dùng API JDBC phù hợp với driver. Giữ chi tiết vendor trong tầng persistence, đăng ký handler vào đúng factory và tránh để lựa chọn phụ thuộc thứ tự quét ngẫu nhiên.
+Design clear Java models, specify column representations along with null rules, and use JDBC APIs matching the driver. Keep vendor details in the persistence layer, register handlers on the right factory, and avoid relying on accidental scan order for selection.
 
-Sau đó kiểm chứng cả hướng ghi và hướng đọc với dữ liệu đại diện. TypeHandler có giá trị khi nó giữ được ý nghĩa dữ liệu qua ranh giới Java–JDBC, đồng thời để các khác biệt SQL, giao dịch và cập nhật đồng thời được xử lý ở đúng nơi.
+Then verify both write and read paths with representative data. A TypeHandler adds value when it preserves data semantics across the Java–JDBC boundary while letting SQL differences, transactions, and concurrent updates be handled in the right places.

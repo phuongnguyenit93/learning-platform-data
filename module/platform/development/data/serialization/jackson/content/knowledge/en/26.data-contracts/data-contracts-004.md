@@ -1,21 +1,21 @@
-# Phối hợp JSON Schema hoặc Bean Validation khi phù hợp
+# Combining JSON Schema or Bean Validation When Appropriate
 
-Jackson Databind chuyển JSON thành object Java và ngược lại. Quá trình ánh xạ này kiểm tra được cú pháp JSON, kiểu token và khả năng tạo giá trị Java, nhưng không tự xác nhận toàn bộ hợp đồng dữ liệu hoặc quy tắc nghiệp vụ của ứng dụng.
+Jackson Databind converts JSON into Java objects and vice versa. This mapping process checks JSON syntax, token types, and whether Java values can be constructed, but it does not automatically verify the entire data contract or application business rules.
 
-Ví dụ, một request có thể parse thành DTO hợp lệ về mặt Java nhưng vẫn thiếu field bắt buộc theo API, chứa chuỗi vượt quá độ dài cho phép, có ngày kết thúc trước ngày bắt đầu hoặc dùng một tổ hợp field không hợp lệ. Để kiểm soát các trường hợp này, ứng dụng thường phối hợp Jackson với **JSON Schema** và/hoặc **Bean Validation**.
+For example, a request might parse into a valid Java DTO yet still lack a required API field, contain a string exceeding the allowed length, have an end date before the start date, or use an invalid combination of fields. To control these cases, applications commonly pair Jackson with **JSON Schema** and/or **Bean Validation**.
 
-Hai cơ chế giải quyết những lớp vấn đề khác nhau:
+These two mechanisms solve different layers of problems:
 
-- **JSON Schema** kiểm tra cấu trúc và giá trị của tài liệu JSON trước hoặc độc lập với quá trình bind vào DTO: property bắt buộc, kiểu JSON, giới hạn số/chuỗi, cấu trúc object/array, enum, property bổ sung và các quy tắc schema khác.
-- **Bean Validation** kiểm tra trạng thái object Java sau khi Jackson deserialize: `@NotNull`, `@NotBlank`, `@Size`, `@Positive`, constraint trên phần tử collection, kiểm tra object lồng nhau và quy tắc nhiều field.
+- **JSON Schema** validates the structure and values of a JSON document before or independently of binding into a DTO: required properties, JSON types, string/number bounds, object/array structures, enums, additional properties, and other schema rules.
+- **Bean Validation** validates the state of Java objects after Jackson deserializes them: `@NotNull`, `@NotBlank`, `@Size`, `@Positive`, collection element constraints, nested object validation, and cross-field rules.
 
-Không phải ứng dụng nào cũng cần cả hai. Chọn lớp kiểm tra dựa trên nơi hợp đồng được chia sẻ và loại lỗi cần phát hiện. Nếu JSON là hợp đồng công khai giữa nhiều ngôn ngữ hoặc service, JSON Schema có thể giúp producer/consumer dùng chung quy tắc. Nếu quy tắc gắn với model Java và nghiệp vụ backend, Bean Validation thường là lựa chọn tự nhiên. Với API quan trọng, hai lớp có thể bổ sung cho nhau.
+Not every application needs both. Choose the validation layer based on where the contract is shared and which kinds of errors must be detected. If JSON is a public contract across multiple languages or services, JSON Schema helps producers and consumers share rules. If rules are tied to Java models and backend logic, Bean Validation is usually the natural choice. For critical APIs, the two layers can complement each other.
 
-## 1. Jackson làm gì và không làm gì?
+## 1. What Jackson Does and Does Not Do
 
-Jackson có thể từ chối JSON sai cú pháp, token không phù hợp với kiểu đích, enum không nhận diện theo cấu hình mặc định, unknown property khi `FAIL_ON_UNKNOWN_PROPERTIES` được bật, hoặc object không thể tạo theo creator/constructor đã cấu hình.
+Jackson can reject malformed JSON, tokens incompatible with target types, unrecognized enums under default settings, unknown properties when `FAIL_ON_UNKNOWN_PROPERTIES` is enabled, or objects that cannot be instantiated according to configured creators/constructors.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public class CreateUserRequest {
@@ -23,11 +23,11 @@ public class CreateUserRequest {
     private String email;
     private Integer age;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-JSON sau có thể deserialize thành object thành công:
+The following JSON can deserialize into an object successfully:
 
 ```json
 {
@@ -37,13 +37,13 @@ JSON sau có thể deserialize thành object thành công:
 }
 ```
 
-Các giá trị đều có kiểu tương thích với property Java: string, string và integer. Jackson không tự biết rằng tên phải có ký tự, email cần đúng định dạng theo quy tắc ứng dụng và tuổi phải không âm.
+All values have types compatible with the Java properties: string, string, and integer. Jackson does not inherently know that a name must contain non-whitespace characters, that an email must follow application formatting rules, or that age must be non-negative.
 
-Jackson cũng không phải một công cụ JSON Schema validator. Các annotation như `@JsonProperty(required = true)` không thay thế một bộ kiểm tra schema đầy đủ; mức hỗ trợ và semantics của chúng gắn với data binding cụ thể. Tương tự, `@JsonInclude` điều khiển serialize output, không xác nhận request đầu vào.
+Jackson is also not a JSON Schema validator. Annotations like `@JsonProperty(required = true)` do not replace a full schema validator; their support and semantics are tied to specific data binding behavior. Similarly, `@JsonInclude` controls serialized output, not input request validation.
 
-## 2. Hai thời điểm kiểm tra dữ liệu
+## 2. Two Points of Data Validation
 
-Một pipeline thường gặp có thể đặt kiểm tra schema trước khi bind, rồi kiểm tra object sau khi bind:
+A common pipeline places schema validation before binding, then object validation after binding:
 
 ```text
 HTTP request body / JSON bytes
@@ -56,10 +56,10 @@ HTTP request body / JSON bytes
           |
           +----> JSON Schema validation
           |            |
-          |            +-- lỗi schema -> trả lỗi request
+          |            +-- schema error -> return request error
           |            |
           |            v
-          |       schema hợp lệ
+          |       valid schema
           |
           v
     ObjectMapper.readValue()
@@ -70,34 +70,34 @@ HTTP request body / JSON bytes
           v
       Bean Validation
           |
-          +-- constraint violations -> trả lỗi field
+          +-- constraint violations -> return field errors
           |
           v
-   nghiệp vụ / service layer
+   business / service layer
 ```
 
-Có thể dùng riêng từng lớp:
+Each layer can be used on its own:
 
-- JSON Schema trước binding khi cần xác nhận đúng tài liệu JSON mà producer gửi.
-- Bean Validation sau binding khi cần kiểm tra object Java và quan hệ giữa các property.
-- Cả hai khi cần hợp đồng JSON có thể chia sẻ và validation object/domain riêng.
+- JSON Schema before binding when you need to validate the exact JSON document sent by a producer.
+- Bean Validation after binding when you need to validate Java objects and relationships across properties.
+- Both when you need a shareable JSON contract as well as object/domain validation.
 
-Đừng nhầm việc JSON parse thành công với việc request hợp lệ. Đó là hai bước khác nhau.
+Do not confuse successful JSON parsing with a valid request. Those are two separate steps.
 
-## 3. JSON Schema kiểm tra hợp đồng ở cấp tài liệu JSON
+## 3. JSON Schema Validates Contracts at the JSON Document Level
 
-JSON Schema là một định dạng mô tả cấu trúc và ràng buộc của JSON. Schema có thể quy định:
+JSON Schema is a format for describing JSON structure and constraints. A schema can specify:
 
-- Root phải là object, array, string, number, boolean hoặc null.
-- Property nào bắt buộc phải xuất hiện.
-- Kiểu dữ liệu của từng property.
-- Giới hạn `minLength`, `maxLength`, `minimum`, `maximum`.
-- Giá trị nằm trong tập cho phép bằng `enum` hoặc `const`.
-- Cấu trúc và số lượng phần tử của array.
-- Property bổ sung có được phép hay không.
-- Các cấu trúc lồng nhau, tham chiếu `$ref`, composition và điều kiện schema.
+- Whether the root must be an object, array, string, number, boolean, or null.
+- Which properties are required to appear.
+- Data types of individual properties.
+- Bounds such as `minLength`, `maxLength`, `minimum`, `maximum`.
+- Allowed values using `enum` or `const`.
+- Array structure and element counts.
+- Whether additional properties are allowed.
+- Nested structures, `$ref` references, composition, and conditional schema rules.
 
-Ví dụ schema cho request tạo user:
+Example schema for a user creation request:
 
 ```json
 {
@@ -125,11 +125,11 @@ Ví dụ schema cho request tạo user:
 }
 ```
 
-Schema này quy định root object phải có ba key, `name` là string có độ dài giới hạn, `email` là string mang format email, `age` là integer trong khoảng cho phép và không nhận property ngoài danh sách.
+This schema specifies that the root object must have three keys, `name` is a length-bounded string, `email` is a string in email format, `age` is an integer within range, and unlisted properties are rejected.
 
-### 3.1. required khác với type và null
+### 3.1. required vs. type and null
 
-Trong JSON Schema, `required` yêu cầu key xuất hiện. Nó không tự cấm giá trị null. Nếu property cần có và không được null, hãy khai báo cả `required` lẫn type không chứa `null`:
+In JSON Schema, `required` requires the key to be present. It does not by itself forbid null values. If a property must be present and non-null, declare both `required` and a type excluding `null`:
 
 ```json
 {
@@ -143,15 +143,15 @@ Trong JSON Schema, `required` yêu cầu key xuất hiện. Nó không tự cấ
 }
 ```
 
-Với schema trên:
+With this schema:
 
-| JSON | Kết quả |
+| JSON | Result |
 |---|---|
-| `{}` | Không hợp lệ vì thiếu key `email` |
-| `{"email": null}` | Không hợp lệ vì null không phải string |
-| `{"email": "a@example.com"}` | Hợp lệ về type/required |
+| `{}` | Invalid because key `email` is missing |
+| `{"email": null}` | Invalid because null is not a string |
+| `{"email": "a@example.com"}` | Valid for type/required |
 
-Nếu muốn cho phép null, schema có thể dùng type array:
+To allow null, the schema can use a type array:
 
 ```json
 {
@@ -159,22 +159,22 @@ Nếu muốn cho phép null, schema có thể dùng type array:
 }
 ```
 
-### 3.2. additionalProperties và unknown property
+### 3.2. additionalProperties and unknown properties
 
-`additionalProperties: false` từ chối property không được liệt kê trong schema. Đây là kiểm tra ở cấp JSON document.
+`additionalProperties: false` rejects properties not listed in the schema. This is a JSON-document-level check.
 
-Jackson có cơ chế riêng `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES`. Hai cơ chế không đồng nghĩa:
+Jackson has its own mechanism, `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES`. The two mechanisms are not identical:
 
-- JSON Schema kiểm tra tên property theo schema trước khi hoặc độc lập với DTO.
-- Jackson kiểm tra property có thể được ánh xạ vào Java type hay không trong quá trình binding.
+- JSON Schema checks property names against the schema before or independently of the DTO.
+- Jackson checks whether properties can map into Java types during binding.
 
-Nếu JSON Schema cho phép property mở nhưng Jackson DTO không có `@JsonAnySetter` và vẫn bật `FAIL_ON_UNKNOWN_PROPERTIES`, bước binding vẫn có thể thất bại. Ngược lại, nếu Jackson bỏ qua unknown property, nó có thể làm mất dữ liệu mà schema đã cho phép.
+If JSON Schema permits open properties while the Jackson DTO lacks `@JsonAnySetter` and still enables `FAIL_ON_UNKNOWN_PROPERTIES`, binding can still fail. Conversely, if Jackson ignores unknown properties, it may drop data that the schema allowed.
 
-Hãy xác định một chính sách nhất quán. Với dữ liệu mở, có thể dùng `additionalProperties` dạng schema và `@JsonAnySetter` để thu thập extension. Với API nghiêm ngặt, đặt `additionalProperties: false` và giữ chính sách unknown property phù hợp.
+Define a consistent policy. For open payloads, you can use a schema-typed `additionalProperties` and `@JsonAnySetter` to collect extensions. For strict APIs, set `additionalProperties: false` and keep the matching unknown-property policy.
 
-### 3.3. Kiểm tra enum bằng JSON Schema
+### 3.3. Enum validation with JSON Schema
 
-Schema có thể giới hạn giá trị string:
+A schema can restrict string values:
 
 ```json
 {
@@ -183,27 +183,27 @@ Schema có thể giới hạn giá trị string:
 }
 ```
 
-Điều này kiểm tra tập giá trị ở cấp JSON trước khi Jackson chuyển string thành enum Java. Nếu enum Java có `UNKNOWN` fallback nhưng schema không liệt kê `REFUNDED`, schema vẫn từ chối `REFUNDED`. Đây có thể là điều mong muốn nếu contract phải nghiêm ngặt; nếu consumer cần tương thích với giá trị enum mới, schema cũng phải có chính sách phù hợp.
+This checks the value set at the JSON level before Jackson converts the string to a Java enum. If the Java enum has an `UNKNOWN` fallback while the schema does not list `REFUNDED`, the schema will still reject `REFUNDED`. That may be desirable if the contract must be strict; if consumers need compatibility with new enum values, the schema must have an appropriate policy as well.
 
-### 3.4. format không phải lúc nào cũng là assertion
+### 3.4. format is not always an assertion
 
-JSON Schema định nghĩa các format như `email`, `date`, `date-time`, `uri` và một số định dạng khác. Tùy dialect và validator, `format` có thể được xử lý như annotation hoặc assertion; nhiều thư viện cần bật format assertion hoặc đăng ký format validator cụ thể.
+JSON Schema defines formats such as `email`, `date`, `date-time`, `uri`, and others. Depending on the dialect and validator, `format` may be treated as an annotation or an assertion; many libraries require enabling format assertions or registering specific format validators.
 
-Vì vậy, không nên cho rằng chỉ viết `"format": "email"` là mọi validator đều sẽ từ chối email sai. Kiểm tra tài liệu của validator và cấu hình format validation đang dùng. Nếu format là yêu cầu bắt buộc, hãy bật assertion tương ứng hoặc bổ sung constraint riêng.
+Therefore, do not assume that writing `"format": "email"` guarantees every validator will reject invalid emails. Check the documentation and format-validation settings of your validator. If a format is mandatory, enable the corresponding assertion or add an explicit constraint.
 
-## 4. Tích hợp JSON Schema validator với Jackson
+## 4. Integrating a JSON Schema Validator with Jackson
 
-Jackson tạo `JsonNode` rất thuận tiện cho việc đưa JSON vào một thư viện JSON Schema validator. Thư viện validator là thành phần riêng; Jackson không tự thực hiện các keyword schema.
+Jackson produces `JsonNode`, which is convenient for passing JSON into a JSON Schema validator library. The validator library is a separate component; Jackson does not execute schema keywords itself.
 
-Một luồng triển khai điển hình:
+A typical implementation flow:
 
-1. Dùng `ObjectMapper.readTree()` parse request thành `JsonNode`.
-2. Đưa node vào JSON Schema validator đã biên dịch/tải schema.
-3. Nếu có lỗi, chuyển validation messages thành response lỗi theo API.
-4. Nếu hợp lệ, dùng `treeToValue()` hoặc `convertValue()` để tạo DTO.
-5. Chạy Bean Validation nếu còn các constraint ở cấp object.
+1. Use `ObjectMapper.readTree()` to parse the request into a `JsonNode`.
+2. Pass the node into a JSON Schema validator that has loaded/compiled the schema.
+3. If there are errors, translate validation messages into an API error response.
+4. If valid, use `treeToValue()` or `convertValue()` to build the DTO.
+5. Run Bean Validation if object-level constraints remain.
 
-Ví dụ minh họa với NetworkNT JSON Schema Validator. API khởi tạo có thể thay đổi theo phiên bản thư viện, nên cần khóa dependency và dùng đúng tài liệu của version dự án:
+Illustrative example using NetworkNT JSON Schema Validator. Initialization APIs can vary across library versions, so pin dependencies and consult the documentation for your project's version:
 
 ```java
 JsonNode schemaNode = mapper.readTree(schemaJson);
@@ -225,13 +225,13 @@ CreateUserRequest request = mapper.treeToValue(
 );
 ```
 
-Các kiểu `JsonSchemaFactory`, `JsonSchema`, `SpecVersion` và `ValidationMessage` ở ví dụ thuộc thư viện validator, không thuộc Jackson. Hãy kiểm tra package import và overload đúng với phiên bản NetworkNT mà ứng dụng đang dùng.
+The types `JsonSchemaFactory`, `JsonSchema`, `SpecVersion`, and `ValidationMessage` in the example belong to the validator library, not Jackson. Verify the exact package imports and overloads for the NetworkNT version your application uses.
 
-### 4.1. Tải và cache schema
+### 4.1. Loading and caching schemas
 
-Không nên đọc và biên dịch file schema cho mỗi request. Schema thường không đổi theo từng request, vì vậy nên tải, resolve `$ref` và biên dịch một lần khi ứng dụng khởi động, sau đó tái sử dụng đối tượng schema đã chuẩn bị.
+Do not read and compile schema files on every request. Schemas rarely change per request, so load, resolve `$ref`, and compile once at application startup, then reuse the prepared schema object.
 
-Ví dụ thiết kế service:
+Example service design:
 
 ```java
 public class UserSchemaValidator {
@@ -250,39 +250,39 @@ public class UserSchemaValidator {
 }
 ```
 
-Khởi tạo `JsonSchema` trong composition root rồi inject vào service. Nếu schema thay đổi theo version API, quản lý cache theo schema/version thay vì ghi đè một instance đang được request sử dụng.
+Initialize `JsonSchema` in the composition root and inject it into the service. If schemas vary by API version, manage a cache keyed by schema/version rather than overwriting an instance actively in use by requests.
 
-### 4.2. Quản lý `$ref` và schema ngoài
+### 4.2. Managing `$ref` and external schemas
 
-Schema có thể tham chiếu schema khác bằng `$ref`. Hãy quyết định rõ nguồn schema được phép tải. Với ứng dụng production, nên đóng gói schema hoặc dùng registry tin cậy, kiểm soát truy cập mạng và cache. Không nên để request tự cung cấp schema URI tùy ý rồi validator tải tài nguyên từ URL không kiểm soát.
+Schemas can reference other schemas via `$ref`. Explicitly decide which schema sources may be loaded. For production applications, bundle schemas or use a trusted registry, control network access, and cache results. Never allow incoming requests to supply arbitrary schema URIs that cause the validator to fetch resources from untrusted URLs.
 
-Đảm bảo validator dùng đúng dialect được khai báo trong `$schema`. Một số keyword và semantics khác nhau giữa Draft 7, 2019-09 và 2020-12. Cấu hình sai dialect có thể khiến schema được diễn giải không đúng ý định.
+Ensure the validator uses the dialect declared in `$schema`. Certain keywords and semantics differ across Draft 7, 2019-09, and 2020-12. Configuring the wrong dialect can cause the schema to be interpreted unintentionally.
 
-## 5. Bean Validation kiểm tra object Java
+## 5. Bean Validation Checks Java Objects
 
-Jakarta Bean Validation (trước đây là Javax Bean Validation) định nghĩa API annotation và `Validator` để kiểm tra constraint trên object. Một implementation phổ biến là Hibernate Validator.
+Jakarta Bean Validation (formerly Javax Bean Validation) defines constraint annotations and the `Validator` API to validate objects. A common implementation is Hibernate Validator.
 
-Các constraint thường dùng:
+Common constraints:
 
-| Annotation | Ý nghĩa phổ biến |
+| Annotation | Common Meaning |
 |---|---|
-| `@NotNull` | Giá trị không được null |
-| `@NotEmpty` | Không null và không rỗng với kiểu được hỗ trợ |
-| `@NotBlank` | Chuỗi không null và có ít nhất một ký tự không phải whitespace |
-| `@Size(min, max)` | Kích thước/độ dài nằm trong giới hạn |
-| `@Min`, `@Max` | Giá trị số nằm trong giới hạn nguyên |
-| `@Positive`, `@PositiveOrZero` | Số dương hoặc không âm |
-| `@DecimalMin`, `@DecimalMax` | Giới hạn cho kiểu số thập phân |
-| `@Email` | Kiểm tra hình thức email theo implementation/spec |
-| `@Pattern` | Chuỗi khớp regular expression |
-| `@Past`, `@Future` | Ngày/thời điểm trước hoặc sau hiện tại |
-| `@Valid` | Cascade validation sang object lồng nhau hoặc phần tử container |
+| `@NotNull` | Value must not be null |
+| `@NotEmpty` | Non-null and non-empty for supported types |
+| `@NotBlank` | Non-null string with at least one non-whitespace character |
+| `@Size(min, max)` | Size/length within limits |
+| `@Min`, `@Max` | Integer value within limits |
+| `@Positive`, `@PositiveOrZero` | Positive or non-negative number |
+| `@DecimalMin`, `@DecimalMax` | Bounds for decimal types |
+| `@Email` | Validates email form per implementation/spec |
+| `@Pattern` | String matches a regular expression |
+| `@Past`, `@Future` | Date/instant before or after the present |
+| `@Valid` | Cascades validation into nested objects or container elements |
 
-Các constraint có thể đặt trên field, getter, constructor parameter hoặc method parameter theo mục tiêu validation. Trong DTO request, đặt trên field/property thường dễ đọc.
+Constraints can be placed on fields, getters, constructor parameters, or method parameters depending on the validation target. In request DTOs, placing them on fields/properties is usually clearest.
 
-## 6. Khai báo constraint trên DTO
+## 6. Declaring Constraints on a DTO
 
-Ví dụ request tạo user:
+Example user creation request:
 
 ```java
 public class CreateUserRequest {
@@ -300,25 +300,25 @@ public class CreateUserRequest {
     @Max(130)
     private Integer age;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Ở đây:
+Here:
 
-- `@NotBlank` từ chối null, chuỗi rỗng và chuỗi chỉ chứa whitespace.
-- `@Size(max = 80)` giới hạn độ dài tên.
-- `@Email` kiểm tra định dạng email theo validator.
-- `@NotNull` bảo đảm age được cung cấp và không null.
-- `@Min` và `@Max` giới hạn tuổi.
+- `@NotBlank` rejects null, empty strings, and whitespace-only strings.
+- `@Size(max = 80)` caps name length.
+- `@Email` checks email formatting according to the validator.
+- `@NotNull` ensures age is provided and non-null.
+- `@Min` and `@Max` bound age.
 
-Dùng `Integer` thay cho `int` khi cần phân biệt age bị thiếu/null với age bằng 0. Với primitive, Jackson không thể gán null vào field; giá trị mặc định có thể là 0 và làm mất dấu hiệu field không được cung cấp.
+Use `Integer` instead of `int` when you need to distinguish missing/null age from age 0. With primitives, Jackson cannot assign null to the field; the default value may be 0, losing the signal that the field was omitted.
 
-### 6.1. Kết hợp constraint theo đúng ý nghĩa
+### 6.1. Composing constraints accurately
 
-`@Size` không tự cấm null. Nhiều constraint như `@Size`, `@Pattern` hoặc `@Email` xem null là hợp lệ để có thể kết hợp với `@NotNull`/`@NotBlank` khi cần bắt buộc.
+`@Size` does not forbid null on its own. Many constraints like `@Size`, `@Pattern`, or `@Email` treat null as valid so they can be paired with `@NotNull`/`@NotBlank` when required.
 
-Ví dụ:
+Example:
 
 ```java
 @NotBlank
@@ -326,20 +326,20 @@ Ví dụ:
 private String password;
 ```
 
-`@NotBlank` kiểm tra có nội dung; `@Size` kiểm tra độ dài. Hai constraint bổ sung nhau.
+`@NotBlank` checks for content; `@Size` checks length. The two constraints complement each other.
 
-`@Email` không thay thế xác minh email thực sự tồn tại hoặc người dùng sở hữu địa chỉ đó. Nó chỉ kiểm tra hình thức theo quy tắc validator.
+`@Email` does not verify that an email address actually exists or belongs to the user. It only checks syntax according to the validator's rules.
 
-## 7. Chạy Bean Validation sau Jackson deserialize
+## 7. Running Bean Validation After Jackson Deserialization
 
-Trong Java thuần, có thể tạo `Validator` từ `Validation`:
+In plain Java, you can obtain a `Validator` from `Validation`:
 
 ```java
 ValidatorFactory factory = Validation.buildDefaultValidatorFactory();
 Validator validator = factory.getValidator();
 ```
 
-Sau khi Jackson tạo DTO:
+After Jackson creates the DTO:
 
 ```java
 CreateUserRequest request = mapper.readValue(
@@ -355,19 +355,19 @@ if (!violations.isEmpty()) {
 }
 ```
 
-`validator.validate()` trả về tập constraint violation. Mỗi violation cung cấp:
+`validator.validate()` returns a set of constraint violations. Each violation provides:
 
-- Property path: đường dẫn property vi phạm.
-- Message: thông báo đã được nội suy.
-- Invalid value: giá trị không đạt constraint.
-- Root bean và leaf bean liên quan.
-- Constraint descriptor và annotation metadata.
+- Property path: path to the violating property.
+- Message: interpolated message.
+- Invalid value: value that failed the constraint.
+- Root bean and related leaf bean.
+- Constraint descriptor and annotation metadata.
 
-Ứng dụng thường chuyển các violation thành response HTTP 400 với danh sách lỗi field. Không nên trả toàn bộ `invalidValue` cho client nếu giá trị có thể chứa mật khẩu, token hoặc dữ liệu nhạy cảm.
+Applications typically convert violations into an HTTP 400 response with field error details. Do not echo the raw `invalidValue` back to the client if it might contain passwords, tokens, or sensitive data.
 
-### 7.1. Helper kiểm tra DTO
+### 7.1. Helper for DTO validation
 
-Có thể đóng gói việc kiểm tra:
+Validation can be encapsulated in a helper:
 
 ```java
 public final class BeanValidationSupport {
@@ -386,11 +386,11 @@ public final class BeanValidationSupport {
 }
 ```
 
-`Validator` được thiết kế để tái sử dụng. Tạo `ValidatorFactory`/`Validator` ở giai đoạn khởi tạo ứng dụng và đóng factory khi ứng dụng dừng nếu lifecycle của framework yêu cầu. Không tạo factory mới cho mỗi request.
+`Validator` is designed for reuse. Create `ValidatorFactory`/`Validator` during application startup and close the factory on shutdown if required by your framework's lifecycle. Do not create a new factory per request.
 
-## 8. Cascade validation cho object lồng nhau
+## 8. Cascade Validation for Nested Objects
 
-Constraint trên object cha không tự động chạy trên object con. Cần đặt `@Valid` ở property muốn cascade:
+Constraints on a parent object do not automatically execute on child objects. Place `@Valid` on properties that should cascade:
 
 ```java
 public class AddressRequest {
@@ -404,7 +404,7 @@ public class AddressRequest {
     @Pattern(regexp = "[0-9]{5,10}")
     private String postalCode;
 
-    // Getter và setter
+    // Getters and setters
 }
 
 public class CreateUserRequest {
@@ -415,17 +415,17 @@ public class CreateUserRequest {
     @Valid
     private AddressRequest address;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-`@NotNull` yêu cầu address tồn tại; `@Valid` yêu cầu validator kiểm tra các constraint bên trong `AddressRequest`.
+`@NotNull` requires address to exist; `@Valid` asks the validator to evaluate constraints inside `AddressRequest`.
 
-Nếu chỉ có `@Valid` mà không có `@NotNull`, giá trị null thường không tạo cascade violation vì không có object con để kiểm tra. Nếu address là bắt buộc, dùng cả hai.
+If you use `@Valid` without `@NotNull`, a null value generally produces no cascade violations because there is no child object to inspect. If address is mandatory, use both.
 
-### 8.1. Cascade vào phần tử collection
+### 8.1. Cascading into collection elements
 
-Bean Validation hỗ trợ container element constraints:
+Bean Validation supports container element constraints:
 
 ```java
 public class CreateOrderRequest {
@@ -442,19 +442,19 @@ public class OrderLineRequest {
 }
 ```
 
-`@NotEmpty` yêu cầu list có phần tử. `@NotNull` kiểm tra từng phần tử không null. `@Valid` cascade vào từng `OrderLineRequest`, nơi `sku` và `quantity` được kiểm tra.
+`@NotEmpty` requires the list to contain elements. `@NotNull` checks that each element is non-null. `@Valid` cascades into each `OrderLineRequest`, where `sku` and `quantity` are validated.
 
-Với map, có thể đặt constraint trên key và value:
+For maps, constraints can target both keys and values:
 
 ```java
 private Map<@NotBlank String, @NotNull @Valid SettingRequest> settings;
 ```
 
-Điều này cần Bean Validation 2.0 trở lên (Jakarta Bean Validation 2.0/3.0+) và implementation hỗ trợ container element constraints.
+This requires Bean Validation 2.0 or higher (Jakarta Bean Validation 2.0/3.0+) and an implementation supporting container element constraints.
 
-## 9. Constraint ở cấp class để kiểm tra nhiều field
+## 9. Class-Level Constraints for Multi-Field Validation
 
-Một số quy tắc không thể kiểm tra độc lập trên từng field. Ví dụ ngày bắt đầu phải trước ngày kết thúc.
+Some rules cannot be checked independently on single fields. For example, a start date must precede an end date.
 
 ```java
 @ValidDateRange
@@ -462,11 +462,11 @@ public class BookingRequest {
     private LocalDate startDate;
     private LocalDate endDate;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Annotation constraint:
+Constraint annotation:
 
 ```java
 @Target(ElementType.TYPE)
@@ -501,11 +501,11 @@ public class DateRangeValidator
 }
 ```
 
-Validator ở cấp class có thể kiểm tra đồng thời nhiều property. Ví dụ trên để các constraint `@NotNull` riêng quyết định ngày nào bắt buộc; class-level validator chỉ kiểm tra quan hệ khi cả hai ngày đã có.
+A class-level validator can inspect multiple properties at once. The example leaves individual `@NotNull` constraints to decide whether each date is required; the class-level validator checks the relationship only when both dates are present.
 
-### 9.1. Gắn violation vào một property cụ thể
+### 9.1. Attaching a violation to a specific property
 
-Mặc định class-level violation có path ở cấp object. Có thể xây dựng property path để API trả lỗi gần field hơn:
+By default, class-level violations carry an object-level path. You can construct a property path so the API attaches the error closer to the field:
 
 ```java
 context.disableDefaultConstraintViolation();
@@ -516,20 +516,20 @@ context.buildConstraintViolationWithTemplate(
 return false;
 ```
 
-Điều này giúp client hiển thị lỗi cạnh `endDate`. Hãy giữ message rõ ràng và không đưa thông tin nội bộ vào nội dung trả về.
+This helps clients display the error next to `endDate`. Keep messages clear and avoid putting internal details into returned text.
 
-## 10. Validation group cho các luồng khác nhau
+## 10. Validation Groups for Different Flows
 
-Cùng một DTO có thể được dùng ở nhiều giai đoạn. Ví dụ khi tạo user, `password` bắt buộc; khi cập nhật profile, password có thể không được gửi.
+The same DTO can be used across multiple stages. For example, when creating a user, `password` is required; when updating a profile, password might not be sent.
 
-Khai báo group:
+Declare groups:
 
 ```java
 public interface Create {}
 public interface Update {}
 ```
 
-Đặt constraint theo group:
+Assign constraints by group:
 
 ```java
 public class UserCommand {
@@ -542,89 +542,89 @@ public class UserCommand {
 }
 ```
 
-Chọn group khi validate:
+Select the group when validating:
 
 ```java
 validator.validate(command, Create.class);
 validator.validate(command, Update.class);
 ```
 
-Nếu muốn luôn chạy constraint thuộc group `Default` cùng một group khác, có thể dùng group sequence hoặc khai báo nhóm kế thừa `Default` theo cách phù hợp. Đừng giả định `validator.validate(value, Create.class)` tự chạy mọi constraint `Default`; group selection cần được thiết kế rõ ràng.
+If you always want `Default` group constraints to run alongside another group, use a group sequence or declare an interface extending `Default` as appropriate. Do not assume `validator.validate(value, Create.class)` automatically runs all `Default` constraints; group selection must be designed explicitly.
 
-### 10.1. Group sequence
+### 10.1. Group sequences
 
-`@GroupSequence` có thể quy định thứ tự các nhóm, chẳng hạn kiểm tra cấu trúc cơ bản trước rồi mới chạy quy tắc đắt hơn. Khi một nhóm trong sequence có violation, các nhóm sau không được chạy. Dùng sequence khi thứ tự validation có ý nghĩa và muốn tránh thực hiện bước tiếp theo trên object đã không đạt điều kiện trước đó.
+`@GroupSequence` can specify an ordering of groups—for example, running basic structural checks before more expensive rules. When an earlier group in the sequence produces violations, subsequent groups are skipped. Use sequences when validation order matters and you want to avoid running later checks on an object that already failed earlier conditions.
 
-## 11. JSON Schema và Bean Validation bổ sung cho nhau
+## 11. JSON Schema and Bean Validation Complement Each Other
 
-Hai cơ chế có thể diễn đạt một số ràng buộc tương tự, nhưng không có nghĩa phải sao chép toàn bộ mọi rule vào cả hai.
+Both mechanisms can express similar constraints, which does not mean you must duplicate every rule in both places.
 
-| Tiêu chí | JSON Schema | Bean Validation |
+| Criterion | JSON Schema | Bean Validation |
 |---|---|---|
-| Đầu vào | Tài liệu JSON/JsonNode | Object Java |
-| Thời điểm | Có thể trước data binding | Sau khi object được tạo hoặc trong lifecycle validation |
-| Required key | Có keyword `required` | Thường chỉ thấy trạng thái object sau binding; thiếu và null có thể đã bị gộp |
-| Kiểu JSON | `type`, `oneOf`, `anyOf`, ... | Kiểu Java và constraint trên giá trị |
+| Input | JSON document / JsonNode | Java object |
+| Timing | Can run before data binding | Runs after object construction or during lifecycle validation |
+| Required keys | Has `required` keyword | Typically sees object state after binding; missing and null may have merged |
+| JSON types | `type`, `oneOf`, `anyOf`, ... | Java types and value constraints |
 | String/number limits | `minLength`, `maximum`, ... | `@Size`, `@Min`, `@DecimalMax`, ... |
-| Nested structure | `properties`, `items`, `$ref` | `@Valid` và container element constraints |
-| Cross-field rule | `if/then/else`, composition, schema logic | Class-level constraint hoặc method validation |
-| Chia sẻ giữa nhiều ngôn ngữ | Tốt, schema là artifact độc lập | Gắn với hệ sinh thái Java/Jakarta |
-| Quy tắc nghiệp vụ phụ thuộc service/database | Không phù hợp nếu cần truy vấn trạng thái runtime | Có thể đặt ở service/domain layer; constraint validator chỉ nên dùng dependency có chủ đích |
+| Nested structures | `properties`, `items`, `$ref` | `@Valid` and container element constraints |
+| Cross-field rules | `if/then/else`, composition, schema logic | Class-level constraints or method validation |
+| Cross-language sharing | Strong; schema is a language-neutral artifact | Tied to Java/Jakarta ecosystem |
+| Rules depending on service/database | Unsuitable when runtime state queries are needed | Better placed in service/domain layer; constraint validators should only use intentional dependencies |
 
-Một phân chia thực tế:
+A practical split:
 
-- JSON Schema xác nhận cấu trúc public contract và các giới hạn có thể mô tả độc lập với Java.
-- Bean Validation xác nhận các constraint của DTO Java, bao gồm nested object và cross-field rule.
-- Service/domain layer kiểm tra quy tắc cần dữ liệu bên ngoài như email đã tồn tại, tài khoản có quyền, số dư đủ hoặc trạng thái hiện tại cho phép chuyển đổi.
+- JSON Schema validates the public contract structure and limits expressible independently of Java.
+- Bean Validation validates Java DTO constraints, including nested objects and cross-field rules.
+- The service/domain layer validates rules needing external data such as whether an email already exists, whether an account has permission, whether balance is sufficient, or whether the current state permits a transition.
 
-Không nên đưa mọi quy tắc nghiệp vụ vào Bean Validation chỉ vì có thể viết một `ConstraintValidator`. Các kiểm tra cần I/O hoặc phụ thuộc transaction thường phù hợp hơn ở service/domain layer.
+Do not force every business rule into Bean Validation just because you can write a `ConstraintValidator`. Checks requiring I/O or transactional consistency usually belong in the service/domain layer.
 
-## 12. Những khác biệt cần xử lý cẩn thận
+## 12. Subtle Differences to Handle Carefully
 
-### 12.1. Missing và null
+### 12.1. Missing and null
 
-JSON Schema có thể phân biệt key không xuất hiện với key xuất hiện nhưng null bằng `required` và `type`. Sau khi Jackson bind vào DTO thông thường, cả hai trường hợp có thể cùng trở thành null.
+JSON Schema can distinguish a missing key from a key present with null via `required` and `type`. After Jackson binds into a plain DTO, both cases may collapse into null.
 
-Ví dụ:
+Examples:
 
 ```json
 {}
 ```
 
-và:
+and:
 
 ```json
 {"email": null}
 ```
 
-Nếu DTO chỉ có `String email`, Bean Validation `@NotNull` sẽ thấy null ở cả hai trường hợp. Nếu nghiệp vụ cần phân biệt “không gửi field” với “gửi null để xóa giá trị”, cần giữ presence information, ví dụ:
+If the DTO only has `String email`, Bean Validation `@NotNull` sees null in both cases. If business logic must distinguish "field omitted" from "null sent to clear value", preserve presence information—for example:
 
-- Validate `JsonNode`/JSON Schema trước khi bind.
-- Dùng wrapper type biểu diễn absent/present/null.
-- Dùng custom deserializer hoặc DTO patch có cờ presence.
-- Dùng JSON Merge Patch/JSON Patch với semantics đã xác định.
+- Validate `JsonNode`/JSON Schema before binding.
+- Use wrapper types representing absent/present/null.
+- Use a custom deserializer or patch DTO with presence flags.
+- Use JSON Merge Patch / JSON Patch with defined semantics.
 
 ### 12.2. Unknown properties
 
-JSON Schema `additionalProperties` và Jackson `FAIL_ON_UNKNOWN_PROPERTIES` cần thống nhất. Nếu schema cho phép extension nhưng DTO không lưu chúng, dữ liệu có thể bị bỏ hoặc lỗi ở bước binding tùy cấu hình.
+JSON Schema `additionalProperties` and Jackson `FAIL_ON_UNKNOWN_PROPERTIES` must align. If the schema permits extensions but the DTO does not capture them, data may be dropped or cause a binding failure depending on configuration.
 
 ### 12.3. Enum values
 
-JSON Schema `enum` có thể từ chối literal mới trước khi Jackson xử lý. Nếu DTO enum dùng `UNKNOWN` fallback, cần quyết định schema có cho phép giá trị mở hay không. Một schema liệt kê tập enum cố định và một DTO chấp nhận mọi giá trị thành `UNKNOWN` là hai chính sách khác nhau.
+JSON Schema `enum` can reject a new literal before Jackson sees it. If a DTO enum uses an `UNKNOWN` fallback, decide whether the schema allows open values. A schema enumerating a fixed set and a DTO mapping any value to `UNKNOWN` represent two conflicting policies.
 
 ### 12.4. Format validation
 
-Bean Validation `@Email` và JSON Schema `format: email` không nhất thiết dùng cùng một thuật toán hoặc cùng mức độ nghiêm ngặt. Nếu producer và consumer cần kết quả đồng nhất, hãy định nghĩa test cases chung và xác nhận cấu hình validator của cả hai phía.
+Bean Validation `@Email` and JSON Schema `format: email` do not necessarily use the same algorithm or strictness. If producers and consumers require identical results, define shared test cases and verify the validator configurations on both sides.
 
-### 12.5. Coercion của Jackson
+### 12.5. Jackson coercion
 
-Jackson có thể chuyển một số token sang kiểu Java theo coercion config. JSON Schema thường kiểm tra kiểu JSON gốc. Ví dụ chuỗi `"25"` có thể được Jackson coercion thành integer trong một cấu hình, nhưng schema `type: integer` sẽ từ chối vì giá trị JSON gốc là string.
+Jackson can convert certain tokens to Java types according to coercion settings. JSON Schema normally checks the original JSON type. For example, the string `"25"` might be coerced by Jackson into an integer under one setting, whereas a schema with `type: integer` rejects it because the original JSON value is a string.
 
-Nếu hợp đồng yêu cầu kiểu JSON chính xác, hãy validate schema trước khi binding và tránh coercion ngoài ý muốn. Nếu chấp nhận coercion, ghi rõ trong contract và test.
+If the contract demands exact JSON types, validate against the schema before binding and avoid unintended coercion. If coercion is permitted, document it in the contract and test it.
 
-## 13. Tích hợp Bean Validation với Spring hoặc framework
+## 13. Integrating Bean Validation with Spring or Other Frameworks
 
-Trong Spring MVC, một request body có thể được deserialize bằng Jackson rồi validate bằng Bean Validation thông qua `@Valid` hoặc `@Validated`:
+In Spring MVC, a request body can be deserialized by Jackson and then validated with Bean Validation via `@Valid` or `@Validated`:
 
 ```java
 @RestController
@@ -639,15 +639,15 @@ public class UserController {
 }
 ```
 
-Framework cần có Bean Validation provider trên classpath và được cấu hình phù hợp. Với Spring Boot, starter validation thường cung cấp tích hợp cần thiết; phiên bản Spring Boot/Jakarta namespace phải tương thích với ứng dụng.
+The framework needs a Bean Validation provider on the classpath and proper configuration. With Spring Boot, the validation starter normally provides the required integration; the Spring Boot/Jakarta namespace versions must be compatible across your application.
 
-Nếu validation thất bại, framework có thể ném exception như `MethodArgumentNotValidException` (Spring MVC) hoặc exception tương ứng ở stack đang dùng. Nên có exception handler để chuyển lỗi thành response thống nhất.
+If validation fails, the framework can throw exceptions such as `MethodArgumentNotValidException` (Spring MVC) or the equivalent exception in your stack. Provide an exception handler to translate errors into a consistent response.
 
-### 13.1. Jakarta hay javax?
+### 13.1. Jakarta or javax?
 
-Các phiên bản cũ của Bean Validation dùng namespace `javax.validation.*`. Jakarta Bean Validation 3.0 chuyển sang `jakarta.validation.*`. Không trộn hai namespace trong cùng một model hoặc dependency graph nếu framework chỉ hỗ trợ một thế hệ API.
+Older Bean Validation versions use the `javax.validation.*` namespace. Jakarta Bean Validation 3.0 moved to `jakarta.validation.*`. Do not mix both namespaces in the same model or dependency graph if your framework only supports one generation of the API.
 
-Ví dụ import Jakarta:
+Example Jakarta imports:
 
 ```java
 import jakarta.validation.Valid;
@@ -655,11 +655,11 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 ```
 
-Với project cũ, có thể phải dùng `javax.validation.*` theo phiên bản framework. Hãy xem dependency tree và baseline của framework trước khi chọn import.
+For older projects, `javax.validation.*` may be required by the framework version. Inspect your dependency tree and framework baseline before choosing imports.
 
-## 14. Chuẩn hóa lỗi trả về client
+## 14. Standardizing Error Responses Returned to Clients
 
-JSON Schema validator và Bean Validation có thể trả lỗi theo format khác nhau. API nên chuyển chúng về một cấu trúc response nhất quán, ví dụ:
+A JSON Schema validator and Bean Validation can emit errors in different formats. The API should normalize them into a consistent response structure, for example:
 
 ```json
 {
@@ -681,20 +681,20 @@ JSON Schema validator và Bean Validation có thể trả lỗi theo format khá
 }
 ```
 
-Các field có thể gồm:
+Fields can include:
 
-- `path`: JSON Pointer hoặc Bean Validation property path.
-- `code`: mã lỗi ổn định để client xử lý.
-- `message`: nội dung hiển thị đã được chuẩn hóa/localize.
-- `rejectedValue`: chỉ thêm nếu an toàn và cần thiết; không trả password/token.
+- `path`: JSON Pointer or Bean Validation property path.
+- `code`: stable error code for client handling.
+- `message`: standardized/localized display message.
+- `rejectedValue`: include only if safe and necessary; never return passwords or tokens.
 
-JSON Schema thường dùng JSON Pointer để chỉ vị trí trong document; Bean Validation dùng property path. Có thể chuẩn hóa cả hai về một quy ước như JSON Pointer hoặc path dạng `address.postalCode`.
+JSON Schema typically uses JSON Pointer to locate errors in the document; Bean Validation uses property paths. You can normalize both to a single convention such as JSON Pointer or dotted paths like `address.postalCode`.
 
-Không nên trả stack trace, tên class nội bộ hoặc toàn bộ JSON đầu vào trong response lỗi production.
+Do not return stack traces, internal class names, or the entire raw input JSON in production error responses.
 
-## 15. Ví dụ pipeline hoàn chỉnh trong Java thuần
+## 15. Example Complete Pipeline in Plain Java
 
-Ví dụ sau minh họa thứ tự parse tree, schema validation, bind và Bean Validation. Phần `schemaValidator` đại diện cho adapter quanh thư viện JSON Schema đã chọn:
+The following example illustrates the sequence of tree parsing, schema validation, binding, and Bean Validation. `schemaValidator` represents an adapter around the chosen JSON Schema library:
 
 ```java
 public class RequestPipeline {
@@ -731,7 +731,7 @@ public class RequestPipeline {
 }
 ```
 
-Interface adapter:
+Adapter interface:
 
 ```java
 public interface JsonSchemaValidator {
@@ -739,109 +739,109 @@ public interface JsonSchemaValidator {
 }
 ```
 
-Adapter giữ cho code nghiệp vụ không phụ thuộc trực tiếp API của một thư viện schema cụ thể. Nó cũng là nơi chuyển schema validation messages thành exception hoặc lỗi có cấu trúc.
+An adapter keeps business code from depending directly on a specific schema library's API. It is also the right place to translate schema validation messages into structured exceptions or errors.
 
-Trong ứng dụng production, nên phân biệt exception cú pháp JSON, lỗi schema, lỗi binding và lỗi Bean Validation để response/telemetry có mã phân loại phù hợp. Không gom tất cả thành một lỗi “invalid JSON” chung chung.
+In production applications, distinguish JSON syntax exceptions, schema errors, binding errors, and Bean Validation errors so responses and telemetry carry accurate classification codes. Do not collapse all failures into a generic "invalid JSON" error.
 
-## 16. Hiệu năng và vòng đời
+## 16. Performance and Lifecycle
 
-Validation có chi phí. Một số nguyên tắc:
+Validation has a cost. Key principles:
 
-- Tạo `ObjectMapper`, `ValidatorFactory`, `Validator` và schema đã biên dịch ở giai đoạn khởi tạo, sau đó tái sử dụng theo lifecycle của ứng dụng.
-- Tránh đọc cùng request body nhiều lần; parse thành `JsonNode` một lần nếu cần schema validation trước binding.
-- Với payload lớn, cân nhắc JSON Schema validator có hỗ trợ streaming nếu yêu cầu hiệu năng/bộ nhớ đòi hỏi; tree model giữ toàn bộ document trong bộ nhớ.
-- Giới hạn kích thước request và độ sâu JSON ở tầng HTTP/parser phù hợp để tránh payload quá lớn hoặc lồng nhau bất thường.
-- Tránh constraint validator thực hiện truy vấn database cho từng property hoặc tạo N+1 query.
-- Dùng validation groups hoặc pipeline theo giai đoạn nếu có các bước kiểm tra đắt hơn.
-- Cache schema theo version và thay đổi schema có kiểm soát.
+- Create `ObjectMapper`, `ValidatorFactory`, `Validator`, and compiled schemas at startup, then reuse them across the application lifecycle.
+- Avoid reading the same request body multiple times; parse into `JsonNode` once if schema validation is needed before binding.
+- For large payloads, consider a streaming-capable JSON Schema validator if performance/memory demands it; the tree model holds the entire document in memory.
+- Limit request size and JSON depth at appropriate HTTP/parser layers to guard against oversized or abnormally nested payloads.
+- Avoid constraint validators that issue database queries per property or cause N+1 queries.
+- Use validation groups or staged pipelines if there are expensive checks.
+- Cache schemas by version and manage schema updates deliberately.
 
-Không nên bỏ validation chỉ để tăng throughput khi dữ liệu không đáng tin cậy. Hãy đo bằng payload đại diện và tối ưu vị trí/loại validation phù hợp.
+Do not skip validation solely for throughput when processing untrusted data. Measure with representative payloads and optimize the placement and type of validation.
 
-## 17. Khi nào chỉ cần một cơ chế?
+## 17. When Is Only One Mechanism Needed?
 
-**Chỉ dùng Bean Validation** có thể đủ khi:
+**Bean Validation alone** can be enough when:
 
-- Hợp đồng chỉ được tiêu thụ trong hệ sinh thái Java.
-- DTO Java là nguồn định nghĩa contract chính.
-- Các constraint tập trung vào giá trị object, nested bean và quy tắc nhiều field.
-- Không cần chia sẻ schema độc lập với client hoặc service khác.
+- The contract is consumed solely within the Java ecosystem.
+- Java DTOs are the primary contract definition.
+- Constraints focus on object values, nested beans, and cross-field rules.
+- No independent schema needs to be shared with external clients or services.
 
-**Chỉ dùng JSON Schema** có thể đủ khi:
+**JSON Schema alone** can be enough when:
 
-- Cần kiểm tra document JSON độc lập với Java.
-- Schema được chia sẻ giữa nhiều ngôn ngữ hoặc consumer.
-- Quy tắc chủ yếu là cấu trúc, required, type, enum và giới hạn giá trị JSON.
-- Sau validation, hệ thống chuyển sang một representation không cần Bean Validation.
+- JSON documents must be validated independently of Java.
+- Schemas are shared across multiple languages or consumers.
+- Rules mainly cover structure, required keys, types, enums, and JSON value bounds.
+- After validation, the system maps to a representation that does not need Bean Validation.
 
-**Dùng cả hai** khi:
+**Use both** when:
 
-- Public API có schema contract được version hóa.
-- Backend vẫn cần constraint trên DTO và object lồng nhau.
-- Có cross-field rule hoặc custom constraint thuộc model Java.
-- Cần phát hiện cả lỗi document lẫn lỗi object/domain.
+- A public API has a versioned schema contract.
+- The backend still needs constraints on DTOs and nested objects.
+- There are cross-field rules or custom constraints tied to Java models.
+- Both document-level errors and object/domain-level errors must be caught.
 
-Các quy tắc cần dữ liệu bên ngoài như quyền truy cập, tồn tại trong database, trạng thái giao dịch hoặc giới hạn theo tài khoản nên được kiểm tra ở service/domain layer sau khi request vượt qua validation đầu vào.
+Rules requiring external data such as access permissions, database existence, transaction state, or account limits should be checked in the service/domain layer after the request passes input validation.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-**Cho rằng Jackson deserialize thành công nghĩa là request hợp lệ.** Parse chỉ xác nhận JSON có thể được ánh xạ; cần schema/Bean Validation hoặc kiểm tra nghiệp vụ cho các ràng buộc khác.
+**Assuming successful Jackson deserialization means the request is valid.** Parsing only confirms JSON can be mapped; schema/Bean Validation or business checks are still needed for other constraints.
 
-**Dùng Bean Validation để phát hiện field JSON bị thiếu nhưng DTO đã mất presence information.** `@NotNull` không phân biệt key không gửi với key gửi null trong DTO thông thường. Dùng JSON Schema hoặc biểu diễn presence riêng khi cần phân biệt.
+**Using Bean Validation to detect missing JSON fields when the DTO lost presence information.** `@NotNull` does not distinguish an omitted key from a key sent as null in a plain DTO. Use JSON Schema or explicit presence representation when that distinction matters.
 
-**Chỉ dùng `@Valid` mà quên `@NotNull`.** `@Valid` cascade khi object con tồn tại; nó không tự yêu cầu property phải có.
+**Using `@Valid` while forgetting `@NotNull`.** `@Valid` cascades when the child object exists; it does not require the property itself to be present.
 
-**Dùng `@Size` để bắt chuỗi không null.** `@Size` thường chấp nhận null. Kết hợp `@NotNull` hoặc `@NotBlank` tùy kiểu và ý nghĩa.
+**Using `@Size` to enforce non-null strings.** `@Size` normally accepts null. Combine it with `@NotNull` or `@NotBlank` depending on type and meaning.
 
-**Cho rằng `format: email` luôn được kiểm tra.** Format assertion phụ thuộc dialect/cấu hình validator. Bật format validation hoặc dùng constraint riêng và test.
+**Assuming `format: email` is always enforced.** Format assertions depend on dialect/validator settings. Enable format validation or add an explicit constraint and test it.
 
-**Nhầm `required` với cấm null.** JSON Schema `required` chỉ yêu cầu key xuất hiện; type phải loại null nếu null không hợp lệ.
+**Confusing `required` with forbidding null.** JSON Schema `required` only requires the key to be present; the type must exclude null if null is invalid.
 
-**Chỉ tắt `FAIL_ON_UNKNOWN_PROPERTIES` mà không kiểm tra schema.** Field lạ có thể bị bỏ âm thầm. Quyết định rõ ignore, capture hay reject.
+**Disabling `FAIL_ON_UNKNOWN_PROPERTIES` without checking the schema.** Unknown fields can be silently dropped. Explicitly decide whether to ignore, capture, or reject them.
 
-**Schema cho phép additional properties nhưng DTO không lưu chúng.** Binding có thể bỏ hoặc fail tùy Jackson config. Dùng `@JsonAnySetter` nếu cần giữ extension.
+**Schema allows additional properties while the DTO does not store them.** Binding may drop them or fail depending on Jackson config. Use `@JsonAnySetter` if extensions must be preserved.
 
-**Schema enum và enum fallback mâu thuẫn.** Schema có thể từ chối giá trị trước khi Jackson ánh xạ thành `UNKNOWN`. Đồng bộ contract và chính sách tương thích.
+**Conflicting schema enums and fallback enums.** The schema may reject a value before Jackson can map it to `UNKNOWN`. Align the contract and compatibility policy.
 
-**Dùng constraint validator để truy vấn database trong mỗi field.** Việc này làm validation phụ thuộc I/O và có thể tạo tải lớn. Đưa kiểm tra nghiệp vụ phù hợp sang service/domain layer.
+**Querying the database inside a constraint validator for every field.** This ties validation to I/O and can create heavy load. Move appropriate business checks to the service/domain layer.
 
-**Tạo ValidatorFactory hoặc compile schema trên mỗi request.** Tái sử dụng các đối tượng đã khởi tạo theo lifecycle phù hợp.
+**Creating ValidatorFactory or compiling schemas on every request.** Reuse initialized objects over an appropriate lifecycle.
 
-**Trả rejected value nhạy cảm trong lỗi validation.** Chuẩn hóa thông báo và loại bỏ password, token hoặc thông tin riêng tư.
+**Returning sensitive rejected values in validation errors.** Normalize error messages and omit passwords, tokens, or private information.
 
-## 19. Quy trình triển khai
+## 19. Implementation Workflow
 
-1. Xác định hợp đồng JSON cần chia sẻ và version hóa.
-2. Dùng JSON Schema cho các ràng buộc document như required, type, enum, range, array, nested structure và additional properties nếu phù hợp.
-3. Chọn đúng dialect JSON Schema và cấu hình format assertion của validator.
-4. Parse request một lần thành `JsonNode` nếu cần validate schema trước binding.
-5. Chỉ bind DTO khi document vượt qua schema validation.
-6. Đặt Bean Validation constraint trên DTO; dùng `@Valid` cho object lồng nhau và container element.
-7. Dùng class-level constraint cho quy tắc nhiều field, nhưng chuyển kiểm tra phụ thuộc database/service sang tầng nghiệp vụ.
-8. Phân biệt missing, null, empty và unknown property/enum theo hợp đồng.
-9. Chuẩn hóa lỗi schema và Bean Validation thành response có path/code/message nhất quán.
-10. Cache schema, mapper và Validator theo lifecycle ứng dụng.
-11. Viết test cho JSON sai cấu trúc, field thiếu, null, enum lạ, nested violations, cross-field violations và coercion.
-12. Đồng bộ schema, DTO và client contract trong quy trình versioning/release.
+1. Identify the JSON contract to share and version.
+2. Use JSON Schema for document constraints such as required keys, types, enums, ranges, arrays, nested structures, and additional properties when appropriate.
+3. Choose the right JSON Schema dialect and configure validator format assertions.
+4. Parse the request once into `JsonNode` if schema validation is required before binding.
+5. Bind the DTO only after the document passes schema validation.
+6. Place Bean Validation constraints on DTOs; use `@Valid` for nested objects and container elements.
+7. Use class-level constraints for cross-field rules, while moving checks that depend on databases/services to the business layer.
+8. Distinguish missing, null, empty, and unknown properties/enums per the contract.
+9. Normalize schema and Bean Validation errors into a consistent response with path/code/message.
+10. Cache schemas, mappers, and Validators for the application lifecycle.
+11. Write tests for malformed structure, missing fields, nulls, unknown enums, nested violations, cross-field violations, and coercion.
+12. Keep schemas, DTOs, and client contracts synchronized in your versioning/release workflow.
 
-## 20. Kiểm thử các lớp validation
+## 20. Testing Validation Layers
 
-Nên tách test theo nơi phát hiện lỗi:
+Separate tests by where failures are caught:
 
-| Test | Thành phần được kiểm tra |
+| Test | Component Under Test |
 |---|---|
-| JSON sai cú pháp | Jackson parser |
-| Thiếu key `email` | JSON Schema `required` |
-| `email` là number thay vì string | JSON Schema type hoặc Jackson binding |
-| `email` là chuỗi rỗng | Schema `minLength` và/hoặc Bean Validation `@NotBlank` |
-| `age` âm | Schema `minimum` và/hoặc Bean Validation `@Min` |
-| Unknown property | Schema `additionalProperties` và Jackson unknown-property policy |
-| Enum literal không có trong contract | Schema `enum` và enum deserializer policy |
-| Address thiếu `city` | Schema nested `required` và Bean Validation cascade |
-| `endDate` trước `startDate` | Class-level Bean Validation constraint hoặc schema conditional rule |
-| Email đã tồn tại trong database | Service/domain validation |
+| Syntactically invalid JSON | Jackson parser |
+| Missing `email` key | JSON Schema `required` |
+| `email` is a number instead of string | JSON Schema type or Jackson binding |
+| `email` is an empty string | Schema `minLength` and/or Bean Validation `@NotBlank` |
+| Negative `age` | Schema `minimum` and/or Bean Validation `@Min` |
+| Unknown property | Schema `additionalProperties` and Jackson unknown-property policy |
+| Enum literal absent from contract | Schema `enum` and enum deserializer policy |
+| Address missing `city` | Schema nested `required` and Bean Validation cascade |
+| `endDate` before `startDate` | Class-level Bean Validation constraint or schema conditional rule |
+| Email already exists in database | Service/domain validation |
 
-Nếu cùng một quy tắc xuất hiện trong schema và Bean Validation, test cần xác nhận cả hai không mâu thuẫn. Có thể giữ bộ test contract JSON làm nguồn kiểm tra chung để các implementation khác ngôn ngữ cũng dùng được.
+If the same rule appears in both the schema and Bean Validation, tests should verify that the two do not conflict. You can maintain a shared JSON contract test suite as a common source of truth usable across different implementation languages.
 
-## Kết luận
+## Conclusion
 
-Jackson đảm nhiệm parse và data binding; JSON Schema kiểm tra tài liệu JSON theo contract độc lập với Java; Bean Validation kiểm tra object Java sau khi deserialize. JSON Schema phù hợp với required key, JSON type, enum, cấu trúc lồng nhau và property bổ sung. Bean Validation phù hợp với constraint trên property, phần tử collection, object lồng nhau và quy tắc nhiều field. Khi phối hợp, hãy validate schema trước binding nếu cần giữ sự khác biệt giữa missing và null, sau đó chạy Bean Validation trên DTO. Giữ các kiểm tra phụ thuộc database hoặc trạng thái hệ thống ở service/domain layer, chuẩn hóa lỗi trả về client và tái sử dụng mapper, validator cùng schema đã biên dịch.
+Jackson handles parsing and data binding; JSON Schema validates JSON documents against a language-independent contract; Bean Validation checks Java objects after deserialization. JSON Schema fits required keys, JSON types, enums, nested structures, and additional properties. Bean Validation fits property constraints, collection elements, nested objects, and cross-field rules. When combining them, validate against the schema before binding if you need to preserve the distinction between missing and null, then run Bean Validation on the DTO. Keep checks that depend on databases or system state in the service/domain layer, standardize client error responses, and reuse mappers, validators, and compiled schemas.

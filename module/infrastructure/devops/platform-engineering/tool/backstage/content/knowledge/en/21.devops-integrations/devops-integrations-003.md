@@ -1,31 +1,31 @@
-# Kết nối thông tin triển khai từ Argo CD hoặc công cụ tương ứng
+# Connecting Deployment Information from Argo CD or Equivalent Tools
 
-## 1. Mục tiêu của tích hợp thông tin triển khai
+## 1. Goal of Deployment Information Integration
 
-Developer thường phải mở nhiều hệ thống để trả lời các câu hỏi: service đang chạy ở môi trường nào, phiên bản nào đã được triển khai, lần đồng bộ gần nhất thành công hay thất bại, tài nguyên Kubernetes có khỏe mạnh không và nhóm nào chịu trách nhiệm khi deployment gặp sự cố. Một developer portal có thể đưa những thông tin này về cùng trang với source repository, API, ownership và tài liệu vận hành.
+Developers often have to open multiple systems to answer basic questions: which environment is the service running in, which version is deployed, did the last sync succeed or fail, are the Kubernetes resources healthy, and which team is responsible when a deployment runs into trouble. A developer portal can bring this information onto the same page as the source repository, APIs, ownership, and operational documentation.
 
-Argo CD là nguồn dữ liệu phù hợp khi tổ chức sử dụng GitOps. Argo CD theo dõi trạng thái mong muốn trong Git, so sánh với trạng thái thực tế trên cluster và thực hiện đồng bộ theo chính sách. Backstage có thể kết nối Argo CD để hiển thị Application, sync status, health status, revision và lịch sử triển khai trên trang Catalog entity.
+Argo CD is a natural data source when an organization practices GitOps. Argo CD tracks the desired state in Git, compares it against live state on the cluster, and reconciles according to policy. Backstage can connect to Argo CD to display Applications, sync status, health status, revisions, and deployment history on a Catalog entity page.
 
-Trong module **DEVOPS_BACKSTAGE**, tích hợp này giúp Software Catalog trở thành điểm quan sát vòng đời service. Developer mở Component để xem metadata, owner, TechDocs và thông tin deployment. Platform Team chuẩn hóa cách ánh xạ Catalog entity tới Argo CD Application, quản lý nhiều Argo CD instances và cấp quyền đọc theo phạm vi project.
+In the **DEVOPS_BACKSTAGE** module, this integration turns the Software Catalog into an observation hub for the service lifecycle. Developers open a Component to view metadata, owner, TechDocs, and deployment details. The Platform Team standardizes how Catalog entities map to Argo CD Applications, manages multiple Argo CD instances, and grants project-scoped read permissions.
 
-## 2. Phân biệt trạng thái CI, GitOps và runtime
+## 2. Distinguishing CI, GitOps, and Runtime States
 
-Không nên gom mọi trạng thái triển khai thành một nhãn duy nhất. Các hệ thống theo dõi những giai đoạn khác nhau:
+Do not collapse all deployment statuses into a single label. Different systems track different stages:
 
-| Nguồn | Câu hỏi được trả lời | Ví dụ trạng thái |
+| Source | Question answered | Example statuses |
 | --- | --- | --- |
-| CI pipeline | Build, test và đóng gói artifact có thành công không? | success, failed, cancelled |
-| Git repository | Desired configuration đang ở commit nào? | branch, tag, commit SHA |
-| Argo CD | Cluster đã đồng bộ với desired state trong Git chưa? | Synced, OutOfSync, Unknown |
-| Argo CD health | Workload được đánh giá khỏe mạnh tới mức nào? | Healthy, Progressing, Degraded, Missing |
-| Kubernetes | Resource hiện có trạng thái nào trong cluster? | Available replicas, Pod phase, conditions |
-| Runtime observability | Service có đang phục vụ request đúng SLA không? | latency, error rate, availability |
+| CI pipeline | Did building, testing, and packaging the artifact succeed? | success, failed, cancelled |
+| Git repository | Which commit holds the desired configuration? | branch, tag, commit SHA |
+| Argo CD | Has the cluster synced with the desired state in Git? | Synced, OutOfSync, Unknown |
+| Argo CD health | How healthy are the workloads evaluated to be? | Healthy, Progressing, Degraded, Missing |
+| Kubernetes | What is the current state of resources in the cluster? | Available replicas, Pod phase, conditions |
+| Runtime observability | Is the service serving requests within SLA? | latency, error rate, availability |
 
-CI thành công không có nghĩa deployment đã hoàn tất. Argo CD báo Synced cũng không có nghĩa service đang hoạt động tốt: sync mô tả sự khác biệt giữa desired và live state, còn health mô tả đánh giá tài nguyên. Muốn biết service thực sự đáp ứng người dùng, cần kết hợp health check, metrics, logs và traces.
+A passing CI pipeline does not mean deployment is complete. Nor does Argo CD reporting `Synced` mean the service is operating properly: sync describes the diff between desired and live state, while health describes resource evaluation. To know whether a service is truly serving users, combine health checks, metrics, logs, and traces.
 
-## 3. Kiến trúc tích hợp Argo CD với Backstage
+## 3. Architecture of the Argo CD Integration with Backstage
 
-Community Argo CD plugin có hai package riêng: frontend và backend. Backend kết nối Argo CD API bằng credential do server quản lý; frontend hiển thị thông tin deployment trên entity page.
+The Community Argo CD plugin consists of two separate packages: frontend and backend. The backend connects to the Argo CD API using server-managed credentials; the frontend displays deployment information on the entity page.
 
 ~~~mermaid
 flowchart LR
@@ -41,39 +41,39 @@ flowchart LR
     APP --> K8S[Kubernetes cluster]
 ~~~
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Catalog entity | Khai báo service, owner, System và thông tin ánh xạ Application |
-| Frontend plugin | Hiển thị Deployment Summary và Deployment Lifecycle |
-| Backend plugin | Gọi Argo CD API, chọn instance và trả dữ liệu cho frontend |
-| argocd.appLocatorMethods | Khai báo các Argo CD instances mà backend được phép kết nối |
-| Argo CD token | Xác thực backend với Argo CD theo quyền được cấp |
-| Argo CD Application | Mô tả source, destination, project, sync policy và trạng thái triển khai |
-| Kubernetes | Nơi workload thực sự được tạo và chạy |
+| Catalog entity | Declares service, owner, System, and Application mapping metadata |
+| Frontend plugin | Displays Deployment Summary and Deployment Lifecycle |
+| Backend plugin | Calls the Argo CD API, selects the instance, and returns data to the frontend |
+| `argocd.appLocatorMethods` | Declares the Argo CD instances the backend is allowed to connect to |
+| Argo CD token | Authenticates the backend to Argo CD according to granted permissions |
+| Argo CD Application | Describes source, destination, project, sync policy, and deployment status |
+| Kubernetes | Where workloads are actually created and run |
 
-Backstage không thay thế Argo CD controller. Argo CD tiếp tục reconcile desired state; Backstage đọc và trình bày thông tin từ Argo CD.
+Backstage does not replace the Argo CD controller. Argo CD continues reconciling desired state; Backstage reads and presents data from Argo CD.
 
-## 4. Chọn plugin phù hợp
+## 4. Choosing the Right Plugin
 
-Có nhiều triển khai Argo CD plugin cho Backstage. Nên chọn một plugin family dựa trên khả năng cần dùng và cách tổ chức vận hành.
+There are multiple Argo CD plugin implementations for Backstage. Select one plugin family based on required capabilities and operational practices.
 
-| Lựa chọn | Package | Đặc điểm |
+| Option | Packages | Characteristics |
 | --- | --- | --- |
-| Backstage Community Argo CD | @backstage-community/plugin-argocd và @backstage-community/plugin-argocd-backend | Frontend/backend tách biệt, hỗ trợ nhiều instance, annotations, deployment lifecycle/summary và Actions API |
-| Roadie Argo CD | @roadiehq/backstage-plugin-argo-cd và @roadiehq/backstage-plugin-argo-cd-backend | Một triển khai thay thế, có cách cấu hình proxy/backend và annotation riêng theo phiên bản |
-| Custom integration | Backend module/API client do tổ chức viết | Phù hợp khi cần dữ liệu hoặc workflow đặc thù chưa được plugin có sẵn hỗ trợ |
+| Backstage Community Argo CD | `@backstage-community/plugin-argocd` and `@backstage-community/plugin-argocd-backend` | Separate frontend/backend, supports multi-instance, annotations, deployment lifecycle/summary, and Actions API |
+| Roadie Argo CD | `@roadiehq/backstage-plugin-argo-cd` and `@roadiehq/backstage-plugin-argo-cd-backend` | Alternative implementation with its own proxy/backend configuration and version-specific annotations |
+| Custom integration | Organization-built backend module/API client | Suitable when custom data or workflows are needed that existing plugins do not support |
 
-Các package trên là những lựa chọn thay thế. Không trộn frontend của một family với backend hoặc annotation contract của family còn lại nếu chưa kiểm tra tương thích. Ví dụ trong bài này dùng **Backstage Community Argo CD plugin** làm luồng chính vì tài liệu package công bố rõ cấu hình multi-instance, annotations và Actions API. Nếu hệ thống đã chuẩn hóa Roadie plugin, hãy theo đúng README của phiên bản đang dùng.
+These packages are mutually exclusive alternatives. Do not mix the frontend of one family with the backend or annotation contract of another without verifying compatibility. The examples in this lesson use the **Backstage Community Argo CD plugin** as the primary flow because its package docs explicitly cover multi-instance config, annotations, and the Actions API. If your system standardizes on the Roadie plugin, follow the README for your exact version.
 
-## 5. Cài đặt Argo CD backend plugin
+## 5. Installing the Argo CD Backend Plugin
 
-Tại thư mục root của Backstage app, cài package backend:
+From the root of your Backstage app, install the backend package:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage-community/plugin-argocd-backend
 ~~~
 
-Đăng ký plugin trong packages/backend/src/index.ts:
+Register the plugin in `packages/backend/src/index.ts`:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -85,13 +85,13 @@ backend.add(import('@backstage-community/plugin-argocd-backend'));
 backend.start();
 ~~~
 
-Backend plugin cung cấp API trung gian để frontend truy vấn Argo CD. Giữ credential ở backend giúp token không bị đưa vào JavaScript bundle hoặc request trực tiếp từ browser tới Argo CD.
+The backend plugin provides an intermediary API for the frontend to query Argo CD. Keeping credentials on the backend prevents tokens from ending up in the JavaScript bundle or direct browser-to-Argo-CD requests.
 
-Sau khi thêm package, kiểm tra version tương thích với Backstage release đang dùng, chạy typecheck/build backend và xem log khởi động để xác nhận plugin đã được mount thành công.
+After adding the package, verify version compatibility with your Backstage release, run backend typecheck/build, and check startup logs to confirm the plugin mounted cleanly.
 
-## 6. Cấu hình một Argo CD instance
+## 6. Configuring a Single Argo CD Instance
 
-Backend plugin dùng argocd.appLocatorMethods để khai báo instance. Cấu hình đơn giản:
+The backend plugin uses `argocd.appLocatorMethods` to declare instances. Simple configuration:
 
 ~~~yaml
 argocd:
@@ -103,20 +103,20 @@ argocd:
           token: ${ARGOCD_AUTH_TOKEN}
 ~~~
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| type: config | Chọn locator đọc instance từ cấu hình |
-| name | Tên logic dùng để tham chiếu instance từ Catalog annotation |
-| url | Base URL của Argo CD server |
-| token | Access token dùng khi backend gọi Argo CD API |
+| `type: config` | Selects the locator that reads instances from config |
+| `name` | Logical name used to reference the instance from Catalog annotations |
+| `url` | Base URL of the Argo CD server |
+| `token` | Access token used by the backend when calling the Argo CD API |
 
-Tên instance primary là tên logic do tổ chức đặt, không nhất thiết trùng hostname. Giữ tên ổn định vì Catalog entities có thể tham chiếu nó qua argocd/instance-name.
+The instance name `primary` is an organization-chosen logical name and does not have to match the hostname. Keep names stable because Catalog entities can reference them via `argocd/instance-name`.
 
-Token nên được inject từ secret manager hoặc biến môi trường của backend runtime. Không commit token thật vào app-config.yaml, không ghi token trong catalog-info.yaml và không đưa token vào frontend configuration.
+Tokens should be injected from a secret manager or backend runtime environment variables. Never commit real tokens into `app-config.yaml`, write tokens in `catalog-info.yaml`, or expose tokens in frontend configuration.
 
-## 7. Cấu hình nhiều Argo CD instances
+## 7. Configuring Multiple Argo CD Instances
 
-Tổ chức có thể có Argo CD riêng cho development, staging, production hoặc theo vùng/đơn vị. Khai báo từng instance với credential riêng:
+Organizations may run separate Argo CD instances for development, staging, production, or by region/business unit. Declare each instance with its own credentials:
 
 ~~~yaml
 argocd:
@@ -134,27 +134,27 @@ argocd:
           token: ${ARGOCD_DEV_TOKEN}
 ~~~
 
-Backend plugin hiện hỗ trợ các cách xác thực theo thứ tự ưu tiên: token riêng của instance, username/password riêng của instance, rồi username/password mặc định ở cấp argocd. Access token riêng cho từng instance thường dễ quản lý và thu hồi độc lập hơn.
+The backend plugin currently supports authentication methods in priority order: instance-specific token, instance-specific username/password, then default username/password at the `argocd` level. Per-instance access tokens are usually easier to manage and revoke independently.
 
-Nếu không chỉ định instance trên Catalog entity, plugin có thể tìm trên tất cả instances đã cấu hình. Với môi trường nhiều instance, nên gắn argocd/instance-name rõ ràng để tránh truy vấn thừa và giảm thời gian tìm Application.
+If no instance is specified on a Catalog entity, the plugin may search across all configured instances. In multi-instance environments, specify `argocd/instance-name` explicitly to avoid unnecessary queries and reduce Application lookup latency.
 
-## 8. Ánh xạ Catalog entity tới Argo CD Application
+## 8. Mapping Catalog Entities to Argo CD Applications
 
-Backstage cần biết Application nào tương ứng với Component đang xem. Community plugin hỗ trợ hai cách chính:
+Backstage needs to know which Application corresponds to the Component being viewed. The Community plugin supports two main approaches:
 
-- **argocd/app-selector**: chọn các Application khớp label selector; phù hợp khi một Component liên kết với nhiều Argo CD Applications.
-- **argocd/app-name**: chỉ định tên một Application; phù hợp khi mapping một-một.
+- **`argocd/app-selector`**: selects Applications matching a label selector; suited when one Component maps to multiple Argo CD Applications.
+- **`argocd/app-name`**: specifies a single Application name; suited for one-to-one mappings.
 
-Không khai báo đồng thời hai annotation này trên cùng entity vì plugin xem đây là cấu hình xung đột.
+Do not declare both annotations on the same entity because the plugin treats that as a conflicting configuration.
 
-Ví dụ một Component ánh xạ tới các Application có label app.kubernetes.io/instance=payments-api:
+Example of a Component mapped to Applications labeled `app.kubernetes.io/instance=payments-api`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payment processing API
   annotations:
     argocd/app-selector: 'app.kubernetes.io/instance=payments-api'
     argocd/project-name: payments
@@ -166,7 +166,7 @@ spec:
   system: system:default/commerce-platform
 ~~~
 
-Ví dụ mapping một Application cụ thể:
+Example mapping a single specific Application:
 
 ~~~yaml
 metadata:
@@ -177,19 +177,19 @@ metadata:
     argocd/instance-name: production
 ~~~
 
-argocd/app-selector có thể trả về nhiều Application phù hợp. argocd/app-name được giữ để tương thích với cấu hình single-application và có giới hạn: nó trả về Application đầu tiên từ mỗi instance. Nếu một entity cần hiển thị nhiều Application, hãy dùng selector.
+`argocd/app-selector` can return multiple matching Applications. `argocd/app-name` is retained for single-application configuration compatibility and has a limitation: it returns the first Application from each instance. If an entity needs to show multiple Applications, use the selector.
 
-## 9. Các annotation bổ sung và application namespace
+## 9. Additional Annotations and Application Namespace
 
-Community plugin hỗ trợ các annotation bổ sung:
+The Community plugin supports additional annotations:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 | --- | --- |
-| argocd/project-name | Lọc/định danh Argo CD Project chứa Application |
-| argocd/app-namespace | Namespace nơi Argo CD Application resource được lưu khi bật applications-in-any-namespace |
-| argocd/instance-name | Chỉ định một hoặc nhiều instance name trong backend config |
+| `argocd/project-name` | Filters/identifies the Argo CD Project containing the Application |
+| `argocd/app-namespace` | Namespace where the Argo CD Application resource is stored when `applications-in-any-namespace` is enabled |
+| `argocd/instance-name` | Specifies one or more instance names from the backend config |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -200,21 +200,21 @@ metadata:
     argocd/instance-name: 'production,staging'
 ~~~
 
-argocd/app-namespace là namespace của chính Application custom resource trong Kubernetes, không phải namespace đích mà workload được deploy. Destination namespace nằm trong spec.destination.namespace của Argo CD Application. Hai khái niệm này dễ bị nhầm khi Argo CD bật chế độ quản lý Application ở namespace khác.
+`argocd/app-namespace` is the namespace of the Application custom resource itself in Kubernetes, not the target namespace where the workload is deployed. The destination namespace is defined in the Argo CD Application's `spec.destination.namespace`. These two concepts are easily confused when Argo CD manages Applications in arbitrary namespaces.
 
-Annotation argocd/app-namespace chỉ nhận một namespace. Nếu cần truy vấn Application ở nhiều namespace, dùng argocd/app-selector để lọc theo labels thay vì cố truyền danh sách namespace vào annotation này.
+The `argocd/app-namespace` annotation accepts only a single namespace. If you need to query Applications across multiple namespaces, use `argocd/app-selector` to filter by labels instead of trying to pass a list of namespaces into this annotation.
 
-Nếu không có argocd/instance-name, plugin tìm trên tất cả instances đã cấu hình. Khi annotation có nhiều tên, phân tách bằng dấu phẩy; thứ tự hiển thị tuân theo thứ tự tên được khai báo.
+If `argocd/instance-name` is omitted, the plugin searches all configured instances. When the annotation lists multiple names, separate them with commas; display order follows the order declared.
 
-## 10. Cài đặt Argo CD frontend plugin với New Frontend System
+## 10. Installing the Argo CD Frontend Plugin with the New Frontend System
 
-Cài package frontend:
+Install the frontend package:
 
 ~~~bash
 yarn workspace app add @backstage-community/plugin-argocd
 ~~~
 
-Với New Frontend System, thêm plugin và translations module vào features:
+With the New Frontend System, add the plugin and translations module to `features`:
 
 ~~~tsx
 import argocdPlugin, {
@@ -223,18 +223,18 @@ import argocdPlugin, {
 
 export const app = createApp({
   features: [
-    // Các feature khác
+    // Other features
     argocdPlugin,
     argocdTranslationsModule,
   ],
 });
 ~~~
 
-Deployment Summary và Deployment Lifecycle tabs được đăng ký tự động cho entity có Argo CD annotations. Tabs chỉ hiển thị cho người dùng được phép argocd.view.read; permission này còn yêu cầu catalog.entity.read theo permission topology của plugin.
+The Deployment Summary and Deployment Lifecycle tabs are automatically registered for entities with Argo CD annotations. The tabs are only shown to users granted `argocd.view.read`; this permission also requires `catalog.entity.read` per the plugin's permission topology.
 
-## 11. Tích hợp với Classic/Legacy Frontend
+## 11. Integrating with the Classic/Legacy Frontend
 
-Nếu app chưa dùng New Frontend System, import từ subpath /legacy:
+If your app does not yet use the New Frontend System, import from the `/legacy` subpath:
 
 ~~~tsx
 import {
@@ -244,7 +244,7 @@ import {
 } from '@backstage-community/plugin-argocd/legacy';
 ~~~
 
-Thêm summary card vào Component overview:
+Add the summary card to the Component overview:
 
 ~~~tsx
 const overviewContent = (
@@ -260,7 +260,7 @@ const overviewContent = (
 );
 ~~~
 
-Thêm deployment lifecycle vào nội dung CI/CD:
+Add deployment lifecycle to the CI/CD content:
 
 ~~~tsx
 const cicdContent = (
@@ -274,54 +274,54 @@ const cicdContent = (
 );
 ~~~
 
-Legacy frontend cần đăng ký translations theo README của plugin. Không import các component /legacy vào New Frontend System; hai cách tích hợp có vòng đời và API extension khác nhau.
+The legacy frontend requires registering translations according to the plugin README. Do not import `/legacy` components into the New Frontend System; the two integration models have different lifecycles and extension APIs.
 
-## 12. Đọc Deployment Summary và Deployment Lifecycle
+## 12. Reading Deployment Summary and Deployment Lifecycle
 
-Argo CD frontend plugin cung cấp hai góc nhìn:
+The Argo CD frontend plugin provides two views:
 
-| Thành phần | Nội dung |
+| Component | Content |
 | --- | --- |
-| Deployment Summary | Tóm tắt các Application được ánh xạ tới entity, trạng thái sync/health và thông tin triển khai |
-| Deployment Lifecycle | Lịch sử các lần triển khai, revision và chi tiết thay đổi theo dữ liệu Argo CD |
+| Deployment Summary | Summary of Applications mapped to the entity, sync/health status, and deployment info |
+| Deployment Lifecycle | History of deployments, revisions, and change details from Argo CD data |
 
-Deployment Summary giúp trả lời nhanh Application có đang đồng bộ và khỏe mạnh không. Deployment Lifecycle giúp lần theo revision, commit và các lần triển khai trước để điều tra khi có thay đổi gây lỗi.
+Deployment Summary quickly answers whether Applications are synced and healthy. Deployment Lifecycle helps trace revisions, commits, and previous deployments when investigating a breaking change.
 
-Plugin backend cũng cung cấp thông tin chi tiết như project, namespace, revision SHA, operation phase/message, destination, số resource được quản lý và số history entries qua các action API. Những dữ liệu này có thể được dùng trong dashboard hoặc workflow khác nếu đã được cấp quyền.
+The backend plugin also exposes details such as project, namespace, revision SHA, operation phase/message, destination, managed resource count, and history entry count via its action APIs. This data can be leveraged in dashboards or other workflows when authorized.
 
-Mặc định frontend loại bỏ một số entry trùng trong Deployment history để giao diện gọn hơn. Nếu cần hiển thị đầy đủ lịch sử, cấu hình:
+By default, the frontend deduplicates certain entries in Deployment history to keep the UI concise. If you need to display the full history, configure:
 
 ~~~yaml
 argocd:
   fullDeploymentHistory: true
 ~~~
 
-Chỉ bật khi người dùng thực sự cần xem toàn bộ history; số lượng revision lớn có thể làm trang khó đọc hơn.
+Only enable this when users genuinely need the complete history; a large number of revisions can make the page harder to scan.
 
-## 13. Hiểu đúng Sync Status, Health Status và Operation Phase
+## 13. Understanding Sync Status, Health Status, and Operation Phase
 
-Argo CD trả về các trạng thái độc lập:
+Argo CD returns independent status dimensions:
 
-| Trường | Ví dụ | Cách hiểu |
+| Field | Examples | Interpretation |
 | --- | --- | --- |
-| Sync status | Synced, OutOfSync, Unknown | Desired state trong Git có khớp live state trên cluster không |
-| Health status | Healthy, Suspended, Progressing, Missing, Degraded, Unknown | Đánh giá sức khỏe của resource/Application |
-| Operation phase | Running, Succeeded, Failed, Error | Trạng thái của thao tác sync hoặc operation gần nhất |
-| Revision | Git SHA/tag | Phiên bản source đã được Argo CD render và theo dõi |
+| Sync status | `Synced`, `OutOfSync`, `Unknown` | Whether desired state in Git matches live state on the cluster |
+| Health status | `Healthy`, `Suspended`, `Progressing`, `Missing`, `Degraded`, `Unknown` | Health evaluation of the resource/Application |
+| Operation phase | `Running`, `Succeeded`, `Failed`, `Error` | Status of the most recent sync operation or operation |
+| Revision | Git SHA/tag | Source version rendered and tracked by Argo CD |
 
-Ví dụ:
+Examples:
 
-- **Synced + Healthy:** desired state đã được áp dụng và tài nguyên được đánh giá khỏe mạnh.
-- **OutOfSync + Healthy:** workload hiện tại có thể vẫn phục vụ, nhưng live state khác cấu hình mong muốn trong Git.
-- **Synced + Degraded:** cluster đã khớp desired state nhưng một hoặc nhiều resource có health kém.
-- **OutOfSync + Progressing:** có khác biệt và resource đang trong quá trình thay đổi hoặc chưa ổn định.
-- **Unknown:** Argo CD chưa xác định được trạng thái; cần kiểm tra controller, API và resource health.
+- **Synced + Healthy:** desired state is applied and resources are evaluated as healthy.
+- **OutOfSync + Healthy:** the current workload may still be serving traffic, but live state differs from the desired configuration in Git.
+- **Synced + Degraded:** the cluster matches desired state, but one or more resources have poor health.
+- **OutOfSync + Progressing:** a diff exists and resources are actively changing or have not yet stabilized.
+- **Unknown:** Argo CD cannot determine the status; inspect the controller, API, and resource health.
 
-Không dùng riêng Synced làm tiêu chí xác nhận deployment thành công. Cũng không coi Healthy là bằng chứng mọi request nghiệp vụ hoạt động đúng; health check của Argo CD dựa trên trạng thái Kubernetes resource và custom health checks đã cấu hình.
+Do not use `Synced` alone as confirmation of a successful deployment. Likewise, do not treat `Healthy` as proof that all business requests are succeeding; Argo CD health checks rely on Kubernetes resource states and configured custom health checks.
 
-## 14. Tích hợp nhiều Application và nhiều môi trường
+## 14. Integrating Multiple Applications and Environments
 
-Một Component có thể được triển khai thành nhiều Application, ví dụ một Application cho backend, một cho worker và một cho migration job. Có thể dùng selector chung nếu các Application mang label thống nhất:
+A single Component can be deployed as multiple Applications—for instance, one Application for the backend, one for a worker, and one for a migration job. A shared selector works when those Applications carry consistent labels:
 
 ~~~yaml
 metadata:
@@ -331,23 +331,23 @@ metadata:
     argocd/instance-name: 'development,staging,production'
 ~~~
 
-Để kết quả rõ ràng, cần có quy ước label và tên Application:
+For clear results, establish conventions for labels and Application names:
 
-| Label/field | Ví dụ | Mục đích |
+| Label/field | Example | Purpose |
 | --- | --- | --- |
-| backstage.io/component | payments-api | Liên kết Application với Catalog Component |
-| environment | production | Phân biệt môi trường |
-| app.kubernetes.io/instance | payments-api-prod | Nhận diện instance workload |
-| Argo CD Project | payments | Phân quyền và nhóm Application |
-| Argo CD instance | production | Chọn control plane quản lý Application |
+| `backstage.io/component` | `payments-api` | Links the Application to the Catalog Component |
+| `environment` | `production` | Distinguishes environments |
+| `app.kubernetes.io/instance` | `payments-api-prod` | Identifies the workload instance |
+| Argo CD Project | `payments` | Scopes permissions and groups Applications |
+| Argo CD instance | `production` | Selects the control plane managing the Application |
 
-Không dựa hoàn toàn vào tên Application để suy ra môi trường nếu tên không theo quy ước. Metadata label, project và instance mapping nên được chuẩn hóa trong GitOps repository hoặc ApplicationSet template.
+Do not rely solely on Application names to infer environments if naming is inconsistent. Label metadata, projects, and instance mappings should be standardized in GitOps repositories or ApplicationSet templates.
 
-## 15. Kết hợp với Argo Rollouts và Kubernetes plugin
+## 15. Combining with Argo Rollouts and the Kubernetes Plugin
 
-Argo CD cho biết trạng thái GitOps Application; Argo Rollouts cung cấp thông tin rollout nâng cao như canary/blue-green và AnalysisRuns. Community Argo CD frontend plugin có thể hiển thị Rollouts khi tích hợp với Kubernetes plugin.
+Argo CD reports GitOps Application status; Argo Rollouts provides advanced rollout details such as canary/blue-green strategies and AnalysisRuns. The Community Argo CD frontend plugin can display Rollouts when integrated with the Kubernetes plugin.
 
-Cài và cấu hình Kubernetes backend plugin, sau đó khai báo custom resources:
+Install and configure the Kubernetes backend plugin, then declare the custom resources:
 
 ~~~yaml
 kubernetes:
@@ -360,7 +360,7 @@ kubernetes:
       plural: analysisruns
 ~~~
 
-ServiceAccount mà Kubernetes backend dùng cần quyền đọc custom resources. Ví dụ ClusterRole tối thiểu cho hai loại resource:
+The ServiceAccount used by the Kubernetes backend needs read permissions on those custom resources. Example minimal ClusterRole for the two resource types:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -378,9 +378,9 @@ rules:
       - list
 ~~~
 
-Để ánh xạ Rollout với Catalog entity, Kubernetes resources cần label backstage.io/kubernetes-id tương ứng với entity name hoặc dùng Kubernetes label selector. Để liên kết Rollout với Argo CD Application, gắn label app.kubernetes.io/instance bằng tên GitOps Application.
+To map Rollouts to a Catalog entity, Kubernetes resources need the `backstage.io/kubernetes-id` label matching the entity name or a Kubernetes label selector. To link a Rollout to an Argo CD Application, attach the `app.kubernetes.io/instance` label matching the GitOps Application name.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -389,21 +389,21 @@ metadata:
     app.kubernetes.io/instance: payments-api-production
 ~~~
 
-Không cấp quyền create, update, patch hoặc delete nếu portal chỉ cần hiển thị trạng thái. Kubernetes RBAC cho plugin phải được giới hạn ở cluster/resource mà Backstage cần quan sát.
+Do not grant `create`, `update`, `patch`, or `delete` permissions if the portal only displays status. Kubernetes RBAC for the plugin must be restricted to the clusters and resources Backstage needs to observe.
 
-## 16. Dùng Argo CD Actions API trong Software Templates
+## 16. Using the Argo CD Actions API in Software Templates
 
-Community Argo CD backend plugin có thể đăng ký actions với Backstage Actions API. Các action được cung cấp gồm:
+The Community Argo CD backend plugin can register actions with the Backstage Actions API. Provided actions include:
 
-| Action ID | Công dụng | Đặc tính |
+| Action ID | Purpose | Characteristics |
 | --- | --- | --- |
-| backstage-community-argocd:create-resources | Tạo Argo CD Project và Application cho repository | Ghi dữ liệu, không idempotent; cần kiểm soát quyền |
-| backstage-community-argocd:argocd:find-applications | Tìm Application theo tên trên các instance | Read-only, idempotent |
-| backstage-community-argocd:argocd:get-application | Lấy chi tiết một Application | Read-only, idempotent |
-| backstage-community-argocd:argocd:get-revision-details | Lấy author, ngày và commit message của revision | Read-only, idempotent |
-| backstage-community-argocd:argocd:list-applications | Liệt kê Application theo instance, selector, project hoặc namespace | Read-only, idempotent |
+| `backstage-community-argocd:create-resources` | Creates an Argo CD Project and Application for a repository | Mutating, non-idempotent; requires access control |
+| `backstage-community-argocd:argocd:find-applications` | Searches for an Application by name across instances | Read-only, idempotent |
+| `backstage-community-argocd:argocd:get-application` | Retrieves details of a single Application | Read-only, idempotent |
+| `backstage-community-argocd:argocd:get-revision-details` | Retrieves author, date, and commit message of a revision | Read-only, idempotent |
+| `backstage-community-argocd:argocd:list-applications` | Lists Applications by instance, selector, project, or namespace | Read-only, idempotent |
 
-Để bật discovery cho Actions API, cấu hình plugin source:
+To enable Actions API discovery, configure the plugin source:
 
 ~~~yaml
 backend:
@@ -412,14 +412,14 @@ backend:
       - backstage-community-argocd
 ~~~
 
-Sau đó kiểm tra danh sách action tại /create/actions. Các action được đăng ký cũng có thể được dùng trong Software Templates theo schema input/output mà backend plugin công bố.
+Then inspect the action list at `/create/actions`. Registered actions can also be used in Software Templates according to the input/output schemas published by the backend plugin.
 
-Ví dụ template truy vấn Application:
+Example template querying an Application:
 
 ~~~yaml
 steps:
   - id: lookupDeployment
-    name: Kiểm tra trạng thái Argo CD
+    name: Check Argo CD status
     action: backstage-community-argocd:argocd:get-application
     input:
       instanceName: production
@@ -427,7 +427,7 @@ steps:
       project: payments
 
   - id: report
-    name: Ghi nhận kết quả
+    name: Log result
     action: debug:log
     input:
       message: |
@@ -437,13 +437,13 @@ steps:
         Revision: ${{ steps.lookupDeployment.output.revision }}
 ~~~
 
-Ví dụ minh họa việc đọc dữ liệu; xác nhận output schema của phiên bản plugin đã cài trước khi sử dụng. Không dùng action tạo resource trong template công khai nếu chưa giới hạn owner, project, repository, destination và quyền thực thi. Với GitOps, ưu tiên tạo/cập nhật manifest trong Git để Argo CD reconcile thay vì gọi API tạo Application trực tiếp nếu quy trình của tổ chức yêu cầu mọi thay đổi phải qua review.
+This example illustrates reading data; verify the output schema of your installed plugin version before use. Do not expose resource creation actions in public templates without restricting owner, project, repository, destination, and execution permissions. In GitOps, prefer creating/updating manifests in Git for Argo CD to reconcile rather than calling APIs to create Applications directly if your organization requires all changes to go through review.
 
-## 17. Bảo mật credential và Argo CD RBAC
+## 17. Credential Security and Argo CD RBAC
 
-Backend token là credential có thể đọc hoặc thay đổi Application tùy RBAC. Không dùng tài khoản admin cho tích hợp portal chỉ đọc. Tạo identity riêng, giới hạn project/application và chỉ cấp các quyền mà plugin cần.
+Backend tokens are credentials capable of reading or modifying Applications depending on RBAC. Never use an admin account for a read-only portal integration. Create a dedicated identity, restrict projects/applications, and grant only the permissions the plugin requires.
 
-Argo CD hỗ trợ Project Role token gắn với policy của một AppProject. Ví dụ role chỉ đọc Application trong project payments:
+Argo CD supports Project Role tokens bound to an AppProject's policies. Example read-only role for Applications in the `payments` project:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -459,164 +459,164 @@ spec:
         - p, proj:payments:backstage-reader, applications, get, payments/*, allow
 ~~~
 
-Tạo token có thời hạn:
+Create an expiring token:
 
 ~~~bash
 argocd proj role create-token payments backstage-reader --expires-in 24h
 ~~~
 
-Lưu token vào secret manager, inject vào backend như ARGOCD_PROD_TOKEN và cấu hình trong app-config.yaml. Policy applications, get là điểm bắt đầu cho màn hình chỉ đọc trong phạm vi project; cần kiểm tra API calls thực tế và chỉ bổ sung quyền cần thiết nếu plugin sử dụng thêm resource/action.
+Store the token in a secret manager, inject it into the backend as `ARGOCD_PROD_TOKEN`, and configure it in `app-config.yaml`. The `applications, get` policy is a starting point for project-scoped read-only views; inspect actual API calls and add permissions only if the plugin uses additional resources/actions.
 
-Project Role token được giới hạn theo policy của AppProject. Nếu cần đọc nhiều project, có thể tạo role/token theo project hoặc dùng local service account/API token với RBAC được giới hạn rõ. Token không có expiry mặc định có thể tồn tại vô thời hạn; nên đặt expiry, rotation và quy trình revoke.
+Project Role tokens are scoped by the AppProject's policies. If you need to read across multiple projects, you can create per-project roles/tokens or use a local service account/API token with explicitly restricted RBAC. Tokens without a default expiry can live indefinitely; set expirations, rotation schedules, and revocation procedures.
 
-Có hai lớp quyền độc lập:
+There are two independent permission layers:
 
-- **argocd.view.read** là permission của Backstage để kiểm soát ai được xem plugin/tab.
-- **Argo CD RBAC** quyết định backend credential có thể đọc hoặc thay đổi Application nào ở Argo CD.
+- **`argocd.view.read`** is the Backstage permission controlling who can view the plugin/tab.
+- **Argo CD RBAC** determines which Applications the backend credential can read or modify in Argo CD.
 
-Cho phép xem tab trong Backstage không tự cấp quyền Argo CD; ngược lại, token backend có quyền rộng cũng không có nghĩa mọi người dùng Backstage nên được xem dữ liệu đó. Cần đồng bộ policy của portal với phân quyền ở nguồn dữ liệu.
+Allowing a user to view the tab in Backstage does not automatically grant Argo CD permissions; conversely, a broad backend token does not mean every Backstage user should see that data. Align portal policies with permissions at the data source.
 
-## 18. TLS, network và quản lý nhiều môi trường
+## 18. TLS, Networking, and Multi-Environment Management
 
-Backend phải kết nối tới Argo CD API qua HTTPS với certificate được tin cậy. Không tắt xác minh TLS trong production chỉ để khắc phục lỗi certificate. Nếu dùng private CA, cài CA chain vào runtime/container hoặc cấu hình trust store phù hợp.
+The backend must connect to the Argo CD API over HTTPS with trusted certificates. Do not disable TLS verification in production just to bypass certificate errors. If using a private CA, install the CA chain in the runtime/container or configure the appropriate trust store.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Chỉ cho backend egress tới các Argo CD host đã cấu hình.
-- Dùng token riêng cho production/staging/development.
-- Không chia sẻ token giữa nhiều instance nếu không cần thiết.
-- Không log token, Authorization header hoặc response nhạy cảm.
-- Đặt timeout và retry hợp lý ở lớp HTTP/proxy nếu môi trường có latency cao.
-- Kiểm tra DNS, ingress, reverse proxy và gRPC/HTTP2 requirements theo topology Argo CD.
-- Nếu Argo CD bật applications-in-any-namespace, cấu hình namespacedApps và argocd/app-namespace theo phiên bản plugin và cách triển khai thực tế.
-- localDevelopment: true chỉ dùng cho môi trường phát triển theo hướng dẫn plugin; không dùng như cách bỏ qua TLS trong production.
+- Allow backend egress only to configured Argo CD hosts.
+- Use separate tokens for production, staging, and development.
+- Do not share tokens across multiple instances unnecessarily.
+- Never log tokens, `Authorization` headers, or sensitive responses.
+- Configure reasonable timeouts and retries at the HTTP/proxy layer in high-latency environments.
+- Verify DNS, ingress, reverse proxy, and gRPC/HTTP2 requirements for your Argo CD topology.
+- If Argo CD enables `applications-in-any-namespace`, configure `namespacedApps` and `argocd/app-namespace` according to your plugin version and deployment setup.
+- `localDevelopment: true` is solely for local development per plugin docs; never use it to bypass TLS in production.
 
-Với nhiều instance, nên có log fields chứa instance name, entity reference và application name để truy vết request lỗi. Tránh hiển thị token hoặc toàn bộ URL nội bộ nhạy cảm trong UI nếu người dùng không cần biết.
+With multiple instances, include log fields for instance name, entity reference, and application name to trace failed requests. Avoid surfacing tokens or sensitive internal URLs in the UI when users do not need them.
 
-## 19. Nhận sự kiện triển khai và thông báo
+## 19. Receiving Deployment Events and Notifications
 
-Polling trạng thái giúp Backstage cập nhật dữ liệu khi người dùng mở trang hoặc khi backend truy vấn. Với các sự kiện cần phản hồi nhanh như sync succeeded, sync failed hoặc health degraded, có thể tích hợp Argo CD Notifications để gửi event tới Backstage.
+Status polling updates Backstage when users open a page or when the backend queries Argo CD. For events requiring rapid feedback—such as sync succeeded, sync failed, or health degraded—you can integrate Argo CD Notifications to send events to Backstage.
 
-Luồng khái quát:
+High-level flow:
 
-1. Argo CD Notifications theo dõi trạng thái Application.
-2. Trigger xác định sự kiện cần gửi, ví dụ sync operation hoàn tất hoặc health chuyển degraded.
-3. Template tạo payload chỉ chứa thông tin cần thiết như application, project, revision, phase và timestamp.
-4. Notification service gửi tới endpoint tích hợp của Backstage.
-5. Backstage ghi nhận hoặc chuyển event tới UI/notification system phù hợp.
+1. Argo CD Notifications monitors Application state.
+2. Triggers identify events to send, such as a completed sync operation or health transitioning to degraded.
+3. Templates construct payloads containing only necessary fields like application, project, revision, phase, and timestamp.
+4. The notification service posts to Backstage's integration endpoint.
+5. Backstage records or routes the event to the appropriate UI/notification system.
 
-Không coi notification là nguồn trạng thái duy nhất. Event có thể bị trễ, lặp hoặc mất trong quá trình truyền; khi mở trang, nên có khả năng truy vấn trạng thái hiện tại từ Argo CD để đối chiếu. Notification nên mang correlation ID và application identity để tránh cập nhật nhầm entity.
+Do not treat notifications as the sole source of truth for state. Events can be delayed, duplicated, or dropped in transit; when opening a page, Backstage should still be able to query current state from Argo CD to reconcile. Notifications should include a correlation ID and application identity to avoid updating the wrong entity.
 
-## 20. Tích hợp công cụ tương ứng khi không dùng Argo CD
+## 20. Integrating Equivalent Tools When Not Using Argo CD
 
-Không phải tổ chức nào cũng dùng Argo CD. Có thể giữ cùng nguyên tắc thiết kế và thay nguồn dữ liệu:
+Not every organization uses Argo CD. You can keep the same design principles and swap the data source:
 
-| Công cụ/nguồn | Dữ liệu có thể đưa vào Backstage | Cách tích hợp gợi ý |
+| Tool/source | Data to bring into Backstage | Suggested integration approach |
 | --- | --- | --- |
-| GitHub Actions | Workflow runs, commit, job result, artifact links | GitHub Actions plugin hoặc backend integration dùng GitHub API |
-| Jenkins | Job/build status, build number, console link | Jenkins plugin hoặc custom backend client |
-| GitLab CI/CD | Pipeline, stage, job, environment deployment | GitLab integration/plugin hoặc custom API client |
-| Kubernetes | Workloads, pods, events, rollout state | Kubernetes plugin với service account RBAC read-only |
-| Flux CD | Kustomization/HelmRelease reconciliation, source revision | Flux integration nếu có trong plugin ecosystem hoặc custom backend module |
-| Spinnaker/Octopus/Cloud deploy service | Release, environment, deployment history | Plugin tương ứng hoặc custom backend module |
+| GitHub Actions | Workflow runs, commits, job results, artifact links | GitHub Actions plugin or backend integration using GitHub API |
+| Jenkins | Job/build status, build numbers, console links | Jenkins plugin or custom backend client |
+| GitLab CI/CD | Pipelines, stages, jobs, environment deployments | GitLab integration/plugin or custom API client |
+| Kubernetes | Workloads, pods, events, rollout state | Kubernetes plugin with read-only RBAC service account |
+| Flux CD | Kustomization/HelmRelease reconciliation, source revisions | Flux integration from plugin ecosystem or custom backend module |
+| Spinnaker/Octopus/Cloud deploy services | Releases, environments, deployment history | Corresponding plugin or custom backend module |
 
-Nếu chưa có plugin phù hợp, xây một backend integration theo mẫu:
+If no off-the-shelf plugin fits, build a backend integration following this pattern:
 
-1. Xác định nguồn dữ liệu là hệ thống nào và API nào là source of truth.
-2. Thêm annotation vào Catalog entity để định danh project, pipeline, application hoặc environment.
-3. Lưu base URL và credential trong backend configuration/secret manager.
-4. Viết backend service gọi API nguồn, validate response và chuẩn hóa status.
-5. Trả dữ liệu qua plugin API hoặc entity card; không gọi API nội bộ có credential trực tiếp từ browser.
-6. Áp dụng Backstage permissions và quyền read-only ở hệ thống nguồn.
-7. Bổ sung timeout, caching, pagination, rate-limit handling và observability.
+1. Identify the source system and which API is the source of truth.
+2. Add annotations to Catalog entities to identify the project, pipeline, application, or environment.
+3. Store base URLs and credentials in backend configuration/secret manager.
+4. Write a backend service that calls the source API, validates responses, and normalizes statuses.
+5. Return data via a plugin API or entity card; never call authenticated internal APIs directly from the browser.
+6. Apply Backstage permissions and read-only permissions at the source system.
+7. Add timeouts, caching, pagination, rate-limit handling, and observability.
 
-Không dùng một trạng thái CI như success để đại diện cho deployment runtime. Nên thể hiện rõ nguồn và giai đoạn: Build, Release, GitOps Sync, Kubernetes Health hoặc Runtime Observability.
+Do not use a CI status like `success` to represent runtime deployment state. Clearly label the source and lifecycle stage: Build, Release, GitOps Sync, Kubernetes Health, or Runtime Observability.
 
-## 21. Troubleshooting tích hợp Argo CD
+## 21. Troubleshooting the Argo CD Integration
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Không thấy Deployment Summary/Lifecycle | Frontend plugin chưa cài, entity thiếu annotation hoặc user thiếu permission | Kiểm tra plugin registration, annotations và argocd.view.read |
-| Backend trả 401 | Token hết hạn/sai hoặc credential ưu tiên không đúng | Kiểm tra secret, token instance và authentication configuration |
-| Backend trả 403 | Argo CD RBAC không cho phép đọc Application/Project | Kiểm tra Project Role policy và application object |
-| Application không được tìm thấy | Sai app-name, selector, project, namespace hoặc instance | So khớp annotation với Argo CD Application labels/spec |
-| Một entity hiển thị nhiều Application ngoài dự kiến | Selector quá rộng hoặc không giới hạn project | Thu hẹp label selector, project và instance |
-| Multi-instance truy vấn chậm | Không khai báo argocd/instance-name, plugin tìm trên mọi instance | Gắn instance name rõ ràng |
-| app-name không trả đủ ứng dụng | Annotation này có giới hạn single-application compatibility | Chuyển sang argocd/app-selector |
-| App namespace không đúng | Nhầm namespace Application resource với destination namespace | Kiểm tra argocd/app-namespace và spec.destination.namespace |
-| Tab Argo CD không xuất hiện trong New Frontend System | Thiếu plugin hoặc translations module, hoặc permission bị từ chối | Kiểm tra features array và permission policy |
-| Tab hiện nhưng dữ liệu rỗng | Backend không tìm được app hoặc request API lỗi | Kiểm tra backend log, Argo CD API và entity mapping |
-| Rollout không hiển thị | Kubernetes customResources hoặc ClusterRole thiếu | Kiểm tra Rollouts/AnalysisRuns API group, version, plural và labels |
-| Deployment history thiếu entry | Plugin loại bỏ duplicate history entries mặc định | Cân nhắc argocd.fullDeploymentHistory: true |
-| Local chạy nhưng production fail | TLS CA, network, token hoặc DNS khác nhau | Kiểm tra certificate chain, network policy và runtime secret |
-| Sync hiển thị thành công nhưng service lỗi | Sync status không đại diện health/runtime | Kiểm tra health status, Kubernetes conditions, metrics và logs |
+| Deployment Summary/Lifecycle not visible | Frontend plugin not installed, entity missing annotations, or user lacks permission | Check plugin registration, annotations, and `argocd.view.read` |
+| Backend returns 401 | Token expired/invalid or credential precedence mismatch | Check secrets, instance tokens, and auth config |
+| Backend returns 403 | Argo CD RBAC denies reading Application/Project | Check Project Role policy and application object |
+| Application not found | Wrong `app-name`, selector, project, namespace, or instance | Match annotations against Argo CD Application labels/spec |
+| Entity displays unexpected extra Applications | Selector too broad or project not scoped | Narrow label selector, project, and instance |
+| Slow multi-instance queries | `argocd/instance-name` omitted, causing plugin to search all instances | Set `instance-name` explicitly |
+| `app-name` does not return all apps | Single-application compatibility limit | Switch to `argocd/app-selector` |
+| Wrong app namespace | Confusing Application resource namespace with destination namespace | Check `argocd/app-namespace` vs `spec.destination.namespace` |
+| Argo CD tab missing in New Frontend System | Missing plugin or translations module, or permission denied | Check `features` array and permission policy |
+| Tab appears but data is empty | Backend cannot find app or API request fails | Check backend logs, Argo CD API, and entity mapping |
+| Rollout not displayed | Missing Kubernetes `customResources` or ClusterRole | Check Rollouts/AnalysisRuns API group, version, plural, and labels |
+| Deployment history missing entries | Plugin deduplicates history entries by default | Consider `argocd.fullDeploymentHistory: true` |
+| Works locally but fails in production | Different TLS CA, network, token, or DNS | Check certificate chain, network policy, and runtime secrets |
+| Sync shows succeeded but service is failing | Sync status does not represent health/runtime | Inspect health status, Kubernetes conditions, metrics, and logs |
 
-Thứ tự điều tra nên là **Catalog entity/annotations → frontend plugin/permission → backend instance config → token/RBAC → Argo CD API → Application labels/project/namespace → Kubernetes resources**. Điều này giúp phân biệt lỗi mapping với lỗi xác thực và lỗi runtime.
+The investigation order should be: **Catalog entity/annotations → frontend plugin/permissions → backend instance config → token/RBAC → Argo CD API → Application labels/project/namespace → Kubernetes resources**. This separates mapping mistakes from authentication and runtime issues.
 
-## 22. Bài thực hành
+## 22. Guided Lab
 
-Tích hợp Argo CD vào Component payments-api trong Backstage development environment:
+Integrate Argo CD into the `payments-api` Component in a Backstage development environment:
 
-1. Cài backend plugin và đăng ký trong backend entrypoint.
-2. Cài frontend plugin và bật theo New Frontend System hoặc Classic Frontend System.
-3. Tạo một Argo CD Project thử nghiệm tên payments.
-4. Tạo Project Role backstage-reader chỉ có quyền đọc Application trong project.
-5. Tạo token có expiry, lưu vào secret manager và inject vào backend runtime.
-6. Cấu hình argocd.appLocatorMethods với instance name production và URL thử nghiệm.
-7. Thêm argocd/app-selector, argocd/project-name và argocd/instance-name vào catalog-info.yaml.
-8. Đăng ký Component và xác nhận plugin tìm đúng Application.
-9. Mở Deployment Summary và Deployment Lifecycle, kiểm tra sync status, health status và revision.
-10. Thử một Application OutOfSync hoặc Degraded trong môi trường lab để đọc đúng ý nghĩa trạng thái.
-11. Nếu cần, bật Kubernetes plugin custom resources để quan sát Argo Rollouts/AnalysisRuns.
-12. Kiểm tra user không có argocd.view.read không thấy tab; token backend không có quyền ghi/sync.
-13. Thử token hết hạn hoặc sai instance URL để quan sát lỗi 401/network, sau đó khôi phục.
-14. Thu hồi token thử nghiệm và xác nhận backend không còn truy cập được bằng token đó.
+1. Install the backend plugin and register it in the backend entrypoint.
+2. Install the frontend plugin and enable it for the New Frontend System or Classic Frontend System.
+3. Create a test Argo CD Project named `payments`.
+4. Create a `backstage-reader` Project Role with read-only permissions for Applications in the project.
+5. Generate an expiring token, save it in your secret manager, and inject it into the backend runtime.
+6. Configure `argocd.appLocatorMethods` with instance name `production` and your test URL.
+7. Add `argocd/app-selector`, `argocd/project-name`, and `argocd/instance-name` to `catalog-info.yaml`.
+8. Register the Component and verify the plugin locates the right Application.
+9. Open Deployment Summary and Deployment Lifecycle; inspect sync status, health status, and revisions.
+10. Trigger an `OutOfSync` or `Degraded` Application state in the lab environment to read the status meanings accurately.
+11. If needed, enable Kubernetes plugin custom resources to observe Argo Rollouts/AnalysisRuns.
+12. Verify that a user without `argocd.view.read` does not see the tab and the backend token has no write/sync privileges.
+13. Test an expired token or wrong instance URL to observe 401/network errors, then restore.
+14. Revoke the test token and confirm the backend can no longer access Argo CD with it.
 
-Bảng ghi nhận:
+Verification log:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to verify | Notes |
 | --- | --- | --- |
-| Backend plugin | Backend khởi động và mount plugin thành công | ... |
-| Frontend plugin | Deployment tabs xuất hiện đúng entity | ... |
-| Entity mapping | Selector/app name trỏ đúng Application | ... |
-| Instance mapping | Đúng Argo CD instance được truy vấn | ... |
-| Authentication | Token đọc được API, không lộ ở frontend/log | ... |
-| Authorization | User permission và Argo CD RBAC được áp dụng | ... |
-| Sync/health | Hiểu và hiển thị đúng hai trạng thái độc lập | ... |
-| Lifecycle | Revision và history khớp Argo CD UI/API | ... |
-| Multi-instance | Staging/production không bị trộn dữ liệu | ... |
-| Rollouts (nếu bật) | Rollout và AnalysisRun được đọc đúng | ... |
-| Revocation | Token thử nghiệm được thu hồi | ... |
+| Backend plugin | Backend starts and mounts plugin cleanly | ... |
+| Frontend plugin | Deployment tabs appear on the right entity | ... |
+| Entity mapping | Selector/app name points to the exact Application | ... |
+| Instance mapping | Correct Argo CD instance is queried | ... |
+| Authentication | Token reads API without leaking to frontend/logs | ... |
+| Authorization | User permissions and Argo CD RBAC enforced | ... |
+| Sync/health | Both independent statuses understood and displayed properly | ... |
+| Lifecycle | Revisions and history match Argo CD UI/API | ... |
+| Multi-instance | Staging/production data is not mixed | ... |
+| Rollouts (if enabled) | Rollouts and AnalysisRuns are read properly | ... |
+| Revocation | Test token is revoked | ... |
 
-## 23. Checklist production
+## 23. Production Checklist
 
-Trước khi đưa tích hợp deployment vào developer portal production, hãy xác nhận:
+Before promoting the deployment integration to a production developer portal, verify:
 
-- [ ] Đã chọn rõ Community, Roadie hoặc custom integration; package và annotation contract không bị trộn.
-- [ ] Frontend và backend plugin tương thích với Backstage version đang pin.
-- [ ] Backend kết nối Argo CD qua HTTPS với certificate được xác minh.
-- [ ] argocd.appLocatorMethods khai báo đúng instance URL và tên logic.
-- [ ] Mỗi instance có credential riêng và được lưu trong secret manager.
-- [ ] Token có expiry/rotation/revoke; không dùng tài khoản admin cho read-only integration.
-- [ ] Argo CD RBAC giới hạn project/application và chỉ cấp quyền cần thiết.
-- [ ] argocd.view.read và catalog.entity.read được cấu hình theo policy người dùng.
-- [ ] Catalog entity có argocd/app-selector hoặc argocd/app-name, không dùng cả hai.
-- [ ] argocd/instance-name, argocd/project-name và argocd/app-namespace được dùng đúng nghĩa.
-- [ ] Label selector thống nhất với labels của Argo CD Application.
-- [ ] Đã hiểu khác biệt giữa Sync Status, Health Status, Operation Phase và CI status.
-- [ ] Deployment history được cấu hình theo nhu cầu và không gây quá tải UI.
-- [ ] Argo Rollouts/Kubernetes integration chỉ bật khi cần và dùng ClusterRole read-only.
-- [ ] Actions API chỉ bật action ghi/tạo resource cho nhóm được phép.
-- [ ] Không để frontend/browser nhận Argo CD token hoặc gọi API quản trị trực tiếp.
-- [ ] Backend có timeout, logging an toàn, metrics và cảnh báo lỗi kết nối/API.
-- [ ] Multi-instance mapping không quét toàn bộ instance nếu entity đã biết môi trường.
-- [ ] Đã kiểm tra các trường hợp 401, 403, app not found, selector sai và TLS/network failure.
-- [ ] Có quy trình xử lý token bị lộ, thu hồi credential và rà soát quyền định kỳ.
-- [ ] Với công cụ khác Argo CD, trạng thái được gắn nhãn đúng nguồn và đúng giai đoạn vòng đời.
+- [ ] Clearly chosen Community, Roadie, or custom integration; packages and annotation contracts are not mixed.
+- [ ] Frontend and backend plugins are compatible with the pinned Backstage version.
+- [ ] Backend connects to Argo CD over HTTPS with verified certificates.
+- [ ] `argocd.appLocatorMethods` declares accurate instance URLs and logical names.
+- [ ] Each instance has its own credentials stored in a secret manager.
+- [ ] Tokens have expiry/rotation/revocation; admin accounts are not used for read-only integration.
+- [ ] Argo CD RBAC scopes projects/applications and grants only necessary permissions.
+- [ ] `argocd.view.read` and `catalog.entity.read` are configured according to user policy.
+- [ ] Catalog entities use either `argocd/app-selector` or `argocd/app-name`, never both.
+- [ ] `argocd/instance-name`, `argocd/project-name`, and `argocd/app-namespace` are used with their exact meanings.
+- [ ] Label selectors align with Argo CD Application labels.
+- [ ] Team understands differences between Sync Status, Health Status, Operation Phase, and CI status.
+- [ ] Deployment history is configured appropriately without overloading the UI.
+- [ ] Argo Rollouts/Kubernetes integration is enabled only when needed and uses a read-only ClusterRole.
+- [ ] Actions API enables write/create-resource actions only for authorized groups.
+- [ ] Frontend/browser never receives Argo CD tokens or calls admin APIs directly.
+- [ ] Backend implements timeouts, safe logging, metrics, and connection/API error alerts.
+- [ ] Multi-instance mappings avoid scanning all instances when an entity's environment is known.
+- [ ] Tested 401, 403, app-not-found, bad selector, and TLS/network failure cases.
+- [ ] Procedures exist for leaked-token response, credential revocation, and periodic access reviews.
+- [ ] For tools other than Argo CD, statuses are labeled clearly by source and lifecycle stage.
 
-Người học hoàn thành chủ đề **Tích hợp DevOps — Kết nối thông tin triển khai từ Argo CD hoặc công cụ tương ứng** khi có thể cài frontend/backend plugin, cấu hình nhiều Argo CD instances, ánh xạ Catalog entity tới Application bằng annotations, đọc đúng sync/health/lifecycle, cấp quyền read-only và mở rộng sang Rollouts hoặc hệ thống CI/CD khác. Đây là nền tảng để **DEVOPS_BACKSTAGE** cung cấp một góc nhìn triển khai thống nhất, có thể truy vết và tuân thủ quyền truy cập trong developer portal.
+Learners complete the **DevOps Integrations — Connecting Deployment Information from Argo CD or Equivalent Tools** topic when they can install frontend/backend plugins, configure multiple Argo CD instances, map Catalog entities to Applications via annotations, interpret sync/health/lifecycle accurately, enforce read-only access, and extend to Rollouts or other CI/CD systems. This lays the foundation for **DEVOPS_BACKSTAGE** to deliver a unified, traceable, and access-controlled deployment view inside the developer portal.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage Community — Argo CD Frontend Plugin README](https://github.com/backstage/community-plugins/blob/main/workspaces/argocd/plugins/argocd/README.md)
 - [Backstage Community — Argo CD Backend Plugin README](https://github.com/backstage/community-plugins/blob/main/workspaces/argocd/plugins/argocd-backend/README.md)

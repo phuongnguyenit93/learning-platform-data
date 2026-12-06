@@ -1,102 +1,102 @@
-# Thiết kế kiểm thử theo chức năng portal và ranh giới tích hợp
+# Designing Tests by Portal Functionality and Integration Boundaries
 
-## 1. Mục tiêu kiểm thử DEVOPS_BACKSTAGE
+## 1. Objectives of Testing DEVOPS_BACKSTAGE
 
-DEVOPS_BACKSTAGE xây dựng cổng thông tin lập trình viên kết hợp Software Catalog, metadata sở hữu, Software Templates, TechDocs, plugin và các công cụ DevOps. Vì portal tổng hợp dữ liệu từ nhiều hệ thống, chất lượng không thể được xác nhận chỉ bằng việc một trang React render thành công. Cần kiểm tra cả luồng nghiệp vụ mà developer thực hiện, dữ liệu đi qua các ranh giới tích hợp và quyền mà mỗi vai trò được phép sử dụng.
+DEVOPS_BACKSTAGE builds a developer portal combining the Software Catalog, ownership metadata, Software Templates, TechDocs, plugins, and DevOps tools. Because the portal aggregates data from multiple systems, quality cannot be verified merely by confirming that a React page renders successfully. You must test the business workflows developers execute, the data flowing across integration boundaries, and the permissions each role is allowed to use.
 
-Bài học này tập trung vào cách thiết kế kiểm thử theo chức năng portal và ranh giới tích hợp. Mục tiêu là biến yêu cầu sản phẩm thành kịch bản có thể thực thi, xác định đúng tầng kiểm thử, tạo dữ liệu đại diện, kiểm tra hành vi thành công và thất bại, rồi đưa các kiểm tra quan trọng vào CI.
+This lesson focuses on designing tests by portal functionality and integration boundaries. The goal is to turn product requirements into executable scenarios, select the right testing layer, create representative data, verify both success and failure behaviors, and integrate critical checks into CI.
 
-Một kế hoạch kiểm thử tốt phải trả lời được:
+A good test plan must answer:
 
-1. Developer có tìm được đúng service, API, owner và tài liệu không?
-2. Catalog có ingest, chuẩn hóa và cập nhật entity đúng không?
-3. Template có tạo được repository và đăng ký entity với metadata chính xác không?
-4. TechDocs có build, publish, điều hướng và hiển thị đúng phiên bản tài liệu không?
-5. Authentication và authorization có bảo vệ đúng chức năng và dữ liệu không?
-6. Plugin có trao đổi đúng hợp đồng với backend và hệ thống DevOps không?
-7. Portal có xử lý được timeout, rate limit, dữ liệu thiếu và sự cố của hệ thống ngoài không?
-8. Hành vi vẫn đúng khi dữ liệu tăng, nhiều người dùng thao tác đồng thời hoặc backend chạy nhiều instance không?
+1. Can developers find the right service, API, owner, and documentation?
+2. Does the Catalog ingest, normalize, and update entities accurately?
+3. Does a template create a repository and register the entity with accurate metadata?
+4. Does TechDocs build, publish, navigate, and display the correct documentation version?
+5. Do authentication and authorization properly protect functionality and data?
+6. Do plugins exchange data according to contracts with the backend and DevOps systems?
+7. Does the portal handle timeouts, rate limits, missing data, and external system outages?
+8. Does behavior remain accurate as data grows, multiple users operate concurrently, or the backend runs multiple instances?
 
-Phạm vi gồm kiểm thử unit, component, API contract, integration, end-to-end, security, reliability, performance và accessibility. Các ví dụ dùng tình huống **payment-service** làm service mẫu trong DEVOPS_BACKSTAGE.
+The scope includes unit, component, API contract, integration, end-to-end, security, reliability, performance, and accessibility testing. Examples use **payment-service** as the sample service in DEVOPS_BACKSTAGE.
 
-## 2. Chuyển yêu cầu portal thành tiêu chí kiểm thử
+## 2. Turning Portal Requirements into Test Criteria
 
-Không bắt đầu bằng danh sách test case rời rạc. Hãy bắt đầu từ chức năng, vai trò sử dụng, dữ liệu đầu vào, kết quả quan sát được và ranh giới hệ thống có liên quan.
+Do not start with a disconnected list of test cases. Start from functionality, user roles, input data, observable outcomes, and the relevant system boundaries.
 
-### 2.1. Mẫu yêu cầu có thể kiểm thử
+### 2.1. Testable Requirement Template
 
-Một yêu cầu nên có các phần:
+A requirement should include the following parts:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Actor | Ai thực hiện: developer, service owner, platform engineer hay admin? |
-| Preconditions | Entity, identity, permission, template hoặc integration nào phải tồn tại? |
-| Action | Người dùng hoặc hệ thống thực hiện thao tác gì? |
-| Expected result | Kết quả nào hiển thị hoặc được lưu? |
-| Negative result | Điều gì xảy ra khi thiếu quyền, thiếu dữ liệu hoặc provider lỗi? |
-| Boundary | Chức năng gọi Catalog, Scaffolder, TechDocs hay hệ thống ngoài nào? |
-| Evidence | Có thể xác nhận kết quả bằng UI, API, database, log hoặc audit event nào? |
+| Actor | Who performs it: developer, service owner, platform engineer, or admin? |
+| Preconditions | Which entity, identity, permission, template, or integration must exist? |
+| Action | What operation does the user or system perform? |
+| Expected result | What result is displayed or persisted? |
+| Negative result | What happens when permissions are missing, data is missing, or a provider fails? |
+| Boundary | Which Catalog, Scaffolder, TechDocs, or external system does the feature call? |
+| Evidence | Which UI, API, database, log, or audit event confirms the result? |
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> Service owner có thể mở Component payment-service, xem owner team-payments, đọc TechDocs và kiểm tra trạng thái deployment nếu có quyền xem.
+> A service owner can open the `payment-service` Component, view the `team-payments` owner, read TechDocs, and check deployment status if they have view permission.
 
-Tiêu chí kiểm thử:
+Test criteria:
 
-- Entity có kind Component, namespace và owner đúng.
-- Entity page hiển thị đúng owner relation.
-- Link TechDocs mở tài liệu của đúng entity.
-- Deployment plugin truy vấn đúng external resource ID.
-- User được phép xem dữ liệu sẽ thấy trạng thái.
-- User không có quyền không nhận được dữ liệu qua API dù họ thử gọi endpoint trực tiếp.
-- Nếu provider deployment timeout, UI hiển thị trạng thái lỗi có thể hiểu được và không hiển thị dữ liệu cũ như thể vừa được cập nhật.
+- The entity has the correct Component kind, namespace, and owner.
+- The entity page displays the correct owner relation.
+- The TechDocs link opens the documentation for the correct entity.
+- The deployment plugin queries the right external resource ID.
+- A user allowed to view the data sees the status.
+- An unauthorized user receives no data via the API even if they try calling the endpoint directly.
+- If the deployment provider times out, the UI shows an understandable error state and does not display stale data as if it were just updated.
 
-### 2.2. Ma trận chức năng chính
+### 2.2. Core Functionality Matrix
 
-| Chức năng portal | Hành vi cần xác minh | Ranh giới tích hợp |
+| Portal Function | Behavior to Verify | Integration Boundary |
 | --- | --- | --- |
-| Software Catalog | Tìm, lọc, mở entity, xem relation | Catalog API, entity providers, processors |
-| Ownership | Hiển thị owner, team và thành viên | Catalog relations, identity provider |
-| Software Templates | Validate input, chạy task, publish repository, đăng ký entity | Scaffolder, action, Git provider, Catalog |
-| TechDocs | Build, publish, mở tài liệu, chuyển trang | TechDocs builder, publisher, storage, Catalog |
-| Authentication | Đăng nhập, logout, identity mapping | OIDC/OAuth provider, sign-in resolver |
-| Authorization | Ẩn/cho phép hành động theo policy | Permission framework, backend plugin |
-| DevOps integrations | Hiển thị pipeline, quality, deployment, cluster | Git, CI, SonarQube, Kubernetes, Argo CD |
-| Plugin navigation | Mở page/tab/card đúng route | Frontend extension, route ref, backend API |
-| Portal operations | Đồng bộ, refresh, scheduled tasks | Scheduler, database, cache, logging |
+| Software Catalog | Search, filter, open entity, view relations | Catalog API, entity providers, processors |
+| Ownership | Display owner, team, and members | Catalog relations, identity provider |
+| Software Templates | Validate input, run task, publish repository, register entity | Scaffolder, actions, Git provider, Catalog |
+| TechDocs | Build, publish, open docs, navigate pages | TechDocs builder, publisher, storage, Catalog |
+| Authentication | Sign in, sign out, identity mapping | OIDC/OAuth provider, sign-in resolver |
+| Authorization | Hide/allow actions per policy | Permission framework, backend plugin |
+| DevOps integrations | Display pipelines, quality, deployments, clusters | Git, CI, SonarQube, Kubernetes, Argo CD |
+| Plugin navigation | Open page/tab/card on the right route | Frontend extension, route ref, backend API |
+| Portal operations | Sync, refresh, scheduled tasks | Scheduler, database, cache, logging |
 
-### 2.3. Điều kiện chấp nhận cần đo được
+### 2.3. Measurable Acceptance Conditions
 
-Tránh tiêu chí mơ hồ như “Catalog hoạt động tốt”. Thay bằng điều kiện cụ thể:
+Avoid vague criteria like "Catalog works well." Replace them with concrete conditions:
 
-- Khi tìm payment-service, kết quả có entity ref component:default/payment-service.
-- Kết quả chỉ chứa entity phù hợp với filter kind/owner đã chọn.
-- Mỗi Component production có owner hợp lệ theo quy ước dữ liệu.
-- Template tạo repository có tên và visibility theo input được duyệt.
-- Catalog entity được đăng ký sau khi publish thành công.
-- TechDocs link trả đúng tài liệu của entity, không trỏ sang service khác.
-- API trả 403 khi user không có permission tương ứng.
-- Khi Git provider trả 429, plugin không gửi vòng lặp request liên tục.
-- Khi backend không thể truy cập provider, portal hiển thị lỗi và giữ nguyên trạng thái dữ liệu có timestamp rõ ràng.
+- When searching for `payment-service`, the results include the entity ref `component:default/payment-service`.
+- Results contain only entities matching the selected kind/owner filters.
+- Every production Component has a valid owner per the data convention.
+- A template creates a repository with the approved name and visibility from the input.
+- The Catalog entity is registered after publishing succeeds.
+- The TechDocs link returns the documentation for that exact entity, not pointing to another service.
+- The API returns 403 when the user lacks the corresponding permission.
+- When the Git provider returns 429, the plugin does not send a continuous request loop.
+- When the backend cannot reach a provider, the portal displays an error and preserves data state with a clear timestamp.
 
-## 3. Chiến lược kiểm thử theo tầng
+## 3. Layered Testing Strategy
 
-Mỗi tầng xác minh một loại rủi ro. Dùng tầng thấp cho logic nhanh và tầng cao cho luồng tích hợp có giá trị lớn.
+Each layer verifies a different kind of risk. Use lower layers for fast logic checks and higher layers for high-value integration flows.
 
-| Tầng | Phạm vi | Công cụ thường dùng | Tần suất |
+| Layer | Scope | Common Tools | Frequency |
 | --- | --- | --- | --- |
-| Unit | Mapper, validator, policy helper, business logic | Jest hoặc test runner của workspace | Mỗi thay đổi |
-| Component | UI, tương tác, trạng thái loading/error | React Testing Library, Backstage test utilities | Mỗi thay đổi |
-| API contract | Request/response, schema và error mapping | Jest, MSW, schema validator | Mỗi thay đổi hoặc mỗi contract change |
-| Integration | Catalog, Scaffolder, TechDocs, database và provider adapter | Backend test utilities, test database, MSW | Mỗi PR |
-| End-to-end | Luồng developer xuyên portal | Playwright hoặc công cụ browser tương đương | PR chính, nightly hoặc trước release |
-| Non-functional | Security, performance, reliability, accessibility | DAST/SAST, load test, axe và quan sát runtime | Theo lịch và trước release |
+| Unit | Mappers, validators, policy helpers, business logic | Jest or workspace test runner | Every change |
+| Component | UI, interactions, loading/error states | React Testing Library, Backstage test utilities | Every change |
+| API contract | Request/response, schemas, and error mapping | Jest, MSW, schema validator | Every change or every contract change |
+| Integration | Catalog, Scaffolder, TechDocs, database, and provider adapters | Backend test utilities, test database, MSW | Every PR |
+| End-to-end | Developer journeys across the portal | Playwright or equivalent browser tool | Main PRs, nightly, or pre-release |
+| Non-functional | Security, performance, reliability, accessibility | DAST/SAST, load tests, axe, and runtime observation | Scheduled and pre-release |
 
-### 3.1. Test pyramid
+### 3.1. Test Pyramid
 
 ~~~mermaid
 flowchart TD
-    E2E["End-to-end: luồng developer xuyên portal"]
+    E2E["End-to-end: developer flows across portal"]
     INT["Integration: Catalog, Scaffolder, TechDocs, providers"]
     CONTRACT["Contract: API, entity schema, provider response"]
     COMPONENT["Component: UI, permission state, interaction"]
@@ -107,52 +107,52 @@ flowchart TD
     COMPONENT --> UNIT
 ~~~
 
-Unit test nên chiếm số lượng lớn vì nhanh và dễ xác định nguyên nhân lỗi. E2E test ít hơn nhưng phải đại diện cho các hành trình quan trọng như tạo service mới hoặc xem deployment của một Component. Không dùng E2E để lặp lại mọi trường hợp biên đã được kiểm tra ở unit/API test.
+Unit tests should make up the majority because they are fast and make root causes easy to pinpoint. E2E tests should be fewer in number but represent critical journeys such as scaffolding a new service or viewing a Component's deployment. Do not use E2E tests to repeat every edge case already covered by unit/API tests.
 
-### 3.2. Chọn tầng phù hợp
+### 3.2. Choosing the Right Layer
 
-- Quy tắc chuyển entity annotation thành external resource ID: unit test.
-- Card hiển thị loading và lỗi: component test.
-- Frontend gửi request đúng endpoint và xử lý 429: API interaction test với MSW.
-- Catalog processor đọc descriptor và tạo relation: integration test.
-- Template tạo repository rồi đăng ký Catalog entity: integration hoặc E2E test.
-- Developer đăng nhập, tìm service, mở TechDocs và xem pipeline: E2E test.
-- API không tiết lộ dữ liệu khi user bị deny: backend authorization integration test.
+- Rule mapping entity annotations to external resource IDs: unit test.
+- Card displaying loading and error states: component test.
+- Frontend sending requests to the right endpoint and handling 429: API interaction test with MSW.
+- Catalog processor reading a descriptor and generating relations: integration test.
+- Template creating a repository and then registering a Catalog entity: integration or E2E test.
+- Developer signing in, finding a service, opening TechDocs, and viewing pipelines: E2E test.
+- API not leaking data when a user is denied: backend authorization integration test.
 
-## 4. Thiết kế môi trường kiểm thử
+## 4. Designing the Test Environment
 
-Backstage là ứng dụng tích hợp nhiều service, vì vậy môi trường test phải kiểm soát được các dependency và dữ liệu.
+Backstage is an application integrating many services, so the test environment must keep dependencies and data under control.
 
-### 4.1. Các môi trường
+### 4.1. Environments
 
-| Môi trường | Mục đích | Dữ liệu và dependency |
+| Environment | Purpose | Data and Dependencies |
 | --- | --- | --- |
-| Unit/component | Kiểm tra logic và UI nhanh | Fixture/fake/mock, không kết nối provider thật |
-| Integration local | Kiểm tra plugin và database | Database test, MSW hoặc container provider giả |
-| CI | Xác minh mỗi thay đổi | Dependency được pin version, dữ liệu seed xác định |
-| Staging | Xác minh cấu hình gần production | Sandbox Git/CI/Argo CD/Kubernetes, credential riêng |
-| Production smoke | Xác minh sau triển khai | Read-only synthetic check, không tạo/xóa tài nguyên thật |
+| Unit/component | Fast logic and UI verification | Fixtures/fakes/mocks, no real provider connections |
+| Local integration | Verify plugins and database | Test database, MSW, or fake provider containers |
+| CI | Verify every change | Pinned dependency versions, deterministic seed data |
+| Staging | Verify near-production configuration | Sandbox Git/CI/Argo CD/Kubernetes, dedicated credentials |
+| Production smoke | Post-deployment verification | Read-only synthetic checks, no creating/deleting real resources |
 
-Không dùng production token hoặc repository thật cho test tạo/xóa resource. Với provider không có sandbox, dùng mock server hoặc test double ở ranh giới adapter.
+Never use production tokens or real repositories for tests that create or delete resources. For providers without a sandbox, use a mock server or test double at the adapter boundary.
 
-### 4.2. Kiểm soát cấu hình
+### 4.2. Configuration Control
 
-- Tách app-config.test.yaml, cấu hình local và staging theo mục đích.
-- Inject secret từ CI secret store hoặc secret manager.
-- Không commit token, private key, password hoặc kubeconfig.
-- Cố định phiên bản plugin và provider SDK trong test pipeline.
-- Dùng endpoint mock rõ ràng; chặn outbound network không mong muốn trong unit/component test.
-- Ghi lại phiên bản schema và fixture để khi test fail có thể tái hiện.
+- Separate `app-config.test.yaml`, local, and staging configurations by purpose.
+- Inject secrets from a CI secret store or secret manager.
+- Never commit tokens, private keys, passwords, or kubeconfigs.
+- Pin plugin and provider SDK versions in the test pipeline.
+- Use explicit mock endpoints; block unintended outbound network calls in unit/component tests.
+- Record schema and fixture versions so failing tests can be reproduced.
 
-### 4.3. Tránh test phụ thuộc môi trường
+### 4.3. Avoiding Environment-Dependent Tests
 
-Test không nên phụ thuộc thời gian thực, DNS công cộng, dữ liệu trên GitHub production hoặc thứ tự thực thi suite. Dùng fixed clock, fake ID, fixture versioned và mock response. Với test cần database, tạo schema riêng và dọn dữ liệu sau mỗi test hoặc dùng transaction rollback.
+Tests should not depend on wall-clock time, public DNS, production GitHub data, or suite execution order. Use a fixed clock, fake IDs, versioned fixtures, and mock responses. For tests requiring a database, create an isolated schema and clean up data after each test or use transaction rollbacks.
 
-## 5. Mô hình dữ liệu và fixture dùng chung
+## 5. Data Model and Shared Fixtures
 
-Fixture nên phản ánh các entity và quan hệ phổ biến của một developer portal.
+Fixtures should reflect common entities and relationships in a developer portal.
 
-### 5.1. Component fixture
+### 5.1. Component Fixture
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -179,9 +179,9 @@ spec:
     - payment-api
 ~~~
 
-Fixture này minh họa entity có các metadata phục vụ nhiều plugin. Khi dùng trong test, chỉ giữ annotation mà chức năng đang kiểm tra thực sự cần; tránh một fixture khổng lồ khiến test khó hiểu.
+This fixture illustrates an entity with metadata serving multiple plugins. When using it in tests, keep only the annotations that the feature under test actually needs; avoid giant fixtures that make tests hard to understand.
 
-### 5.2. Group và User fixture
+### 5.2. Group and User Fixtures
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -208,49 +208,49 @@ spec:
     - team-payments
 ~~~
 
-Các entity fixture phải có relation nhất quán. Nếu Component trỏ tới group:default/team-payments, Group phải tồn tại hoặc test phải chủ động xác minh cách Catalog xử lý relation tới entity chưa được ingest.
+Entity fixtures must have consistent relations. If a Component points to `group:default/team-payments`, the Group must exist, or the test must deliberately verify how the Catalog handles relations to entities that have not been ingested yet.
 
-### 5.3. Quy tắc đặt fixture
+### 5.3. Fixture Conventions
 
-- Entity ref phải rõ namespace, kind và name.
-- Annotation phải phản ánh đúng external resource ID giả lập.
-- Fixture nên có dữ liệu hợp lệ và dữ liệu lỗi riêng.
-- Không dùng cùng một entity name cho nhiều test chạy song song trong shared database.
-- Đặt ngày/giờ cố định khi test lifecycle hoặc expiry.
-- Tạo fixture cho entity thiếu owner, owner không tồn tại, annotation sai và duplicate location.
+- Entity refs must clearly specify namespace, kind, and name.
+- Annotations must reflect mocked external resource IDs.
+- Fixtures should have separate valid and invalid datasets.
+- Do not share the same entity name across tests running in parallel against a shared database.
+- Set fixed dates/times when testing lifecycle or expiry.
+- Create fixtures for entities missing an owner, having a non-existent owner, having invalid annotations, and having duplicate locations.
 
-## 6. Kiểm thử Software Catalog
+## 6. Testing the Software Catalog
 
-Catalog là nguồn metadata trung tâm của portal. Cần kiểm tra cả quá trình ingest và trải nghiệm developer dùng dữ liệu đã được chuẩn hóa.
+The Catalog is the central metadata source of the portal. Both the ingestion process and the developer experience using normalized data must be tested.
 
-### 6.1. Ingestion và parsing
+### 6.1. Ingestion and Parsing
 
-Các tình huống:
+Scenarios:
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected Result |
 | --- | --- |
-| Descriptor hợp lệ | Entity được ingest |
-| Thiếu apiVersion hoặc kind | Bị từ chối hoặc ghi nhận validation error |
-| Thiếu metadata.name | Không tạo entity hợp lệ |
-| Owner không theo entity ref hợp lệ | Validation/processor xử lý theo policy |
-| Annotation không hợp lệ | Entity hoặc processor báo lỗi theo schema |
-| Location không truy cập được | Ingestion báo lỗi, không giả vờ đã cập nhật |
-| Entity được cập nhật | Metadata mới được phản ánh sau refresh |
-| Entity bị xóa khỏi source | Lifecycle/cleanup tuân theo chính sách Catalog |
+| Valid descriptor | Entity is ingested |
+| Missing `apiVersion` or `kind` | Rejected or validation error recorded |
+| Missing `metadata.name` | Valid entity is not created |
+| Owner does not follow valid entity ref format | Validation/processor handles per policy |
+| Invalid annotation | Entity or processor reports error per schema |
+| Unreachable location | Ingestion reports error, does not pretend to be updated |
+| Updated entity | New metadata is reflected after refresh |
+| Entity removed from source | Lifecycle/cleanup follows Catalog policy |
 
-Kiểm tra parser, entity provider, processor và Catalog backend riêng. Nếu tất cả được test trong một E2E test, rất khó xác định lỗi nằm ở YAML descriptor, source location hay processor.
+Test parsers, entity providers, processors, and the Catalog backend separately. If everything is tested in a single E2E test, it is difficult to tell whether a failure lies in the YAML descriptor, source location, or processor.
 
-### 6.2. Entity identity và uniqueness
+### 6.2. Entity Identity and Uniqueness
 
-Catalog entity được nhận diện bằng entity ref chuẩn hóa. Test:
+Catalog entities are identified by a canonical entity ref. Test:
 
-- Cùng entity ref được cập nhật thay vì tạo bản ghi thứ hai.
-- Hai entity khác namespace có thể cùng tên mà không bị nhập nhằng.
-- Kind khác nhau không bị coi là cùng entity.
-- Cách viết hoa/thường được chuẩn hóa theo quy tắc entity ref.
-- Entity alias hoặc relation không làm mất định danh gốc.
+- The same entity ref is updated instead of creating a duplicate record.
+- Two entities in different namespaces can share a name without ambiguity.
+- Different kinds are not treated as the same entity.
+- Casing is normalized according to entity ref rules.
+- Entity aliases or relations do not overwrite the original identity.
 
-Ví dụ unit test cho helper xây entity ref:
+Example unit test for an entity ref builder helper:
 
 ~~~ts
 describe('entity reference mapping', () => {
@@ -266,113 +266,113 @@ describe('entity reference mapping', () => {
 });
 ~~~
 
-toEntityRef là helper minh họa thuộc code của plugin; khi triển khai thực tế có thể dùng entity reference utilities được export từ Backstage catalog model package.
+`toEntityRef` is an illustrative helper belonging to the plugin code; in real implementations, you can use the entity reference utilities exported from the Backstage catalog model package.
 
-### 6.3. Relations và ownership
+### 6.3. Relations and Ownership
 
-Kiểm tra relation như:
+Verify relations such as:
 
-- Component ownedBy Group.
-- Group hasMember User.
-- Component partOf System.
-- Component providesApi API.
-- Component dependsOn Resource hoặc Component khác.
+- Component `ownedBy` Group.
+- Group `hasMember` User.
+- Component `partOf` System.
+- Component `providesApi` API.
+- Component `dependsOn` Resource or another Component.
 
-Test cả chiều relation và entity ref đích. Owner hiển thị trong UI phải trỏ tới entity tồn tại và có thể mở được, trừ trường hợp nghiệp vụ chủ động cho phép owner chưa được đồng bộ.
+Test both the relation direction and target entity ref. The owner displayed in the UI should point to an existing, navigable entity, unless business rules explicitly allow un-synced owners.
 
-### 6.4. Search, filter và pagination
+### 6.4. Search, Filter, and Pagination
 
-Kịch bản kiểm thử:
+Test scenarios:
 
-- Search theo entity name, title, description và tag.
-- Filter theo kind, type, lifecycle, owner và namespace.
-- Kết hợp nhiều filter.
-- Không có kết quả.
-- Kết quả nhiều trang và điều hướng trang.
-- Entity bị loại khỏi kết quả khi không còn thỏa filter.
-- Search không làm lộ entity mà người dùng không được phép truy cập nếu ứng dụng có áp dụng quyền ở tầng này.
+- Search by entity name, title, description, and tag.
+- Filter by kind, type, lifecycle, owner, and namespace.
+- Combine multiple filters.
+- No results found.
+- Multi-page results and page navigation.
+- Entity drops out of results when it no longer matches the filter.
+- Search does not expose entities the user is not authorized to access if the application enforces permissions at this layer.
 
-Kiểm tra API pagination và UI pagination với tập dữ liệu đủ lớn. Đừng chỉ xác minh trang đầu; lỗi thường xuất hiện khi page token, sort order hoặc filter được giữ lại không nhất quán.
+Test both API pagination and UI pagination with a sufficiently large dataset. Do not verify only the first page; bugs frequently appear when page tokens, sort order, or filters are preserved inconsistently.
 
-### 6.5. Refresh và lifecycle
+### 6.5. Refresh and Lifecycle
 
-Catalog entity có thể thay đổi khi source được cập nhật. Test:
+Catalog entities can change when their source is updated. Test:
 
-- Refresh entity location thành công.
-- Refresh khi source timeout hoặc trả 404.
-- Metadata mới thay metadata cũ theo đúng policy.
-- Entity không còn được source quản lý được xử lý theo lifecycle rule.
-- Không xóa nhầm entity do một lần provider lỗi tạm thời.
-- Task refresh chạy lặp lại không tạo duplicate.
+- Refreshing an entity location succeeds.
+- Refreshing when the source times out or returns 404.
+- New metadata replaces old metadata according to policy.
+- Entities no longer managed by the source are handled according to lifecycle rules.
+- Entities are not accidentally deleted due to a transient provider error.
+- Repeated refresh tasks do not create duplicates.
 
-## 7. Kiểm thử Ownership và Organization
+## 7. Testing Ownership and Organization
 
-Ownership giúp developer biết ai chịu trách nhiệm cho service. Sai owner gây lỗi routing sự cố, approval và quyền thao tác.
+Ownership tells developers who is responsible for a service. Wrong owners break incident routing, approvals, and action permissions.
 
-### 7.1. Mapping identity sang Catalog User
+### 7.1. Mapping Identity to Catalog User
 
-Identity provider trả subject/user ID, email hoặc claims. Backstage sign-in resolver ánh xạ danh tính đó sang entity User. Test:
+The identity provider returns a subject/user ID, email, or claims. The Backstage sign-in resolver maps that identity to a User entity. Test:
 
-- User hợp lệ được map sang đúng entity ref.
-- Email không duy nhất không được dùng làm định danh thiếu kiểm soát.
-- User không có Catalog entity được xử lý theo policy.
-- Identity provider trả claim thiếu hoặc sai định dạng.
-- User đã bị disable hoặc không còn thuộc organization.
-- Group membership được cập nhật và relation thay đổi tương ứng.
+- Valid user maps to the right entity ref.
+- Non-unique emails are not used as unchecked identifiers.
+- Users without a Catalog entity are handled per policy.
+- Identity provider returns missing or malformed claims.
+- Disabled users or users no longer in the organization.
+- Group membership updates and corresponding relation changes.
 
-### 7.2. Owner resolution
+### 7.2. Owner Resolution
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Component có owner Group hợp lệ | Owner link mở đúng Group |
-| Component có owner User hợp lệ | Owner link mở đúng User |
-| Owner không tồn tại | Có cảnh báo/validation rõ ràng |
-| Owner bị xóa | Relation được xử lý theo policy, không hiển thị stale link |
-| User rời Group | Membership được cập nhật sau sync |
-| Group đổi tên | Entity ref và relation được cập nhật theo migration policy |
+| Component has a valid Group owner | Owner link opens the correct Group |
+| Component has a valid User owner | Owner link opens the correct User |
+| Non-existent owner | Clear warning/validation shown |
+| Deleted owner | Relation handled per policy, no stale link shown |
+| User leaves Group | Membership updated after sync |
+| Group renamed | Entity ref and relations updated per migration policy |
 
-### 7.3. Kiểm thử quyền dựa trên ownership
+### 7.3. Testing Ownership-Based Permissions
 
-Ownership metadata không tự động là authorization policy. Nếu portal quy định chỉ owner được deploy hoặc chỉnh sửa resource, cần test permission policy ở backend:
+Ownership metadata is not automatically an authorization policy. If the portal requires that only owners may deploy or edit a resource, test the permission policy on the backend:
 
-- Owner có quyền đúng scope.
-- Non-owner bị deny.
-- Platform admin được phép theo policy.
-- Owner của service A không được thao tác service B.
-- Group membership mới có hiệu lực sau lần đồng bộ identity theo thiết kế.
+- Owners have the proper scoped permissions.
+- Non-owners are denied.
+- Platform admins are allowed per policy.
+- An owner of service A cannot operate on service B.
+- New group membership takes effect after identity sync as designed.
 
-Không chỉ test việc ẩn nút ở frontend. Gọi trực tiếp API/action bằng user không có quyền và xác nhận backend từ chối.
+Do not only test hiding buttons in the frontend. Call the API/action directly as an unauthorized user and confirm the backend rejects it.
 
-## 8. Kiểm thử Software Templates và Scaffolder
+## 8. Testing Software Templates and Scaffolder
 
-Software Templates là luồng tự phục vụ có nhiều side effect: validate input, chạy actions, tạo repository, ghi file, publish source và đăng ký entity vào Catalog. Cần kiểm thử từng bước và kiểm thử toàn bộ workflow.
+Software Templates are self-service workflows with multiple side effects: validating inputs, running actions, creating repositories, writing files, publishing source, and registering entities in the Catalog. Both individual steps and the full workflow must be tested.
 
-### 8.1. Kiểm tra form và parameter schema
+### 8.1. Form and Parameter Schema Verification
 
 Test:
 
-- Required field không được bỏ trống.
-- Pattern/enum/minimum/maximum được áp dụng.
-- Default value được điền đúng.
-- Conditional field xuất hiện theo lựa chọn.
-- Secret field không bị render lại trong output/log.
-- Input sai được báo ở đúng field.
-- User không được gửi giá trị ngoài allowlist nếu backend phải giới hạn.
+- Required fields cannot be left blank.
+- Pattern/enum/minimum/maximum constraints are enforced.
+- Default values are populated properly.
+- Conditional fields appear based on selections.
+- Secret fields are not rendered back in outputs/logs.
+- Invalid inputs report errors on the right field.
+- Users cannot submit values outside an allowlist if the backend must enforce restrictions.
 
-### 8.2. Kiểm thử action
+### 8.2. Testing Actions
 
-Mỗi Scaffolder action nên có test riêng cho:
+Each Scaffolder action should have dedicated tests for:
 
-- Input schema và output schema.
+- Input schema and output schema.
 - Happy path.
 - Missing/invalid input.
-- Provider trả lỗi.
-- Permission/credential không đủ.
-- Network timeout hoặc rate limit.
-- Retry có gây tạo duplicate resource hay không.
-- Secret có bị log hoặc đưa vào action output không.
+- Provider returning errors.
+- Insufficient permissions/credentials.
+- Network timeout or rate limit.
+- Whether retries create duplicate resources.
+- Whether secrets are logged or included in action output.
 
-Ví dụ kiểm tra action function theo hướng dependency injection:
+Example testing an action function via dependency injection:
 
 ~~~ts
 describe('publish repository action', () => {
@@ -400,154 +400,154 @@ describe('publish repository action', () => {
 });
 ~~~
 
-publishRepository là business action minh họa. Trong plugin thật, mock provider hoặc API client mà action sử dụng; tránh gọi Git provider production trong unit test.
+`publishRepository` is an illustrative business action. In a real plugin, mock the provider or API client used by the action; avoid calling a production Git provider in unit tests.
 
-### 8.3. Kiểm thử workflow template
+### 8.3. Testing Template Workflows
 
-Một workflow template nên được xác minh theo thứ tự:
+A template workflow should be verified in sequence:
 
-1. Parameter form nhận đúng input.
-2. Fetch/render skeleton tạo đúng file.
-3. Action kiểm tra và tạo repository.
-4. Publish action trả remote URL đúng.
-5. Catalog registration ghi entity descriptor với owner và annotation đúng.
-6. Kết quả task hiển thị link repository và entity.
-7. Khi bước giữa thất bại, lỗi được hiển thị và trạng thái task phản ánh failure.
+1. Parameter form accepts the right input.
+2. Fetch/render skeleton generates the expected files.
+3. Action validates and creates the repository.
+4. Publish action returns the right remote URL.
+5. Catalog registration writes the entity descriptor with the right owner and annotations.
+6. Task result displays links to the repository and entity.
+7. When an intermediate step fails, the error is shown and task status reflects failure.
 
-Không chỉ kiểm tra task có status completed. Hãy kiểm tra repository và entity cuối cùng tồn tại với nội dung, owner, lifecycle và annotation chính xác.
+Do not only check that the task has status `completed`. Verify that the final repository and entity exist with the exact content, owner, lifecycle, and annotations.
 
-### 8.4. Side effect và rollback
+### 8.4. Side Effects and Rollback
 
-Nếu publish repository thành công nhưng Catalog registration thất bại, hệ thống có thể để lại repository chưa được đăng ký. Test cần xác minh:
+If publishing the repository succeeds but Catalog registration fails, the system may leave behind an unregistered repository. Tests need to verify:
 
-- Task failure có chỉ ra bước thất bại.
-- Có hướng dẫn retry hoặc cleanup.
-- Retry không tạo repository trùng.
-- Cleanup không xóa repository đã được người dùng bắt đầu sử dụng.
-- Partial completion được ghi nhận rõ.
+- Task failure identifies the failed step.
+- Retry or cleanup guidance is available.
+- Retrying does not create a duplicate repository.
+- Cleanup does not delete a repository that a user has already started using.
+- Partial completion is clearly recorded.
 
-Scaffolder không mặc định biến nhiều external action thành một transaction ACID. Thiết kế workflow phải chấp nhận partial failure và có cách reconcile.
+Scaffolder does not automatically turn multiple external actions into an ACID transaction. Workflow design must account for partial failure and provide a reconciliation path.
 
-### 8.5. Quyền sử dụng template
+### 8.5. Template Permissions
 
-Test template có thể được xem bởi nhóm nào, ai được chạy, ai được tạo repository public/private và ai được phép dùng action nhạy cảm. Kiểm tra authorization cả ở template visibility lẫn backend action/provider.
+Test which groups can view a template, who can run it, who can create public/private repositories, and who is allowed to use sensitive actions. Verify authorization both at template visibility and at backend actions/providers.
 
-## 9. Kiểm thử TechDocs
+## 9. Testing TechDocs
 
-TechDocs đưa tài liệu kỹ thuật vào entity context. Kiểm thử phải bao phủ source discovery, build, publish, storage và trải nghiệm đọc.
+TechDocs brings technical documentation into the entity context. Testing must cover source discovery, building, publishing, storage, and reading experience.
 
-### 9.1. Source metadata và discovery
+### 9.1. Source Metadata and Discovery
 
 Test:
 
-- Component có backstage.io/techdocs-ref hợp lệ.
-- Descriptor trỏ đúng repository/path.
-- Entity không có TechDocs source được xử lý bằng empty state.
-- Source không tồn tại hoặc không truy cập được.
-- Catalog annotation được cập nhật thì TechDocs source mới được sử dụng.
-- Hai entity khác nhau không bị trỏ nhầm tài liệu do cache key sai.
+- Component has a valid `backstage.io/techdocs-ref`.
+- Descriptor points to the correct repository/path.
+- Entities without a TechDocs source display an empty state.
+- Non-existent or unreachable source.
+- Updating the Catalog annotation causes the new TechDocs source to be used.
+- Two different entities do not point to each other's docs due to an incorrect cache key.
 
-### 9.2. Build và publish
+### 9.2. Build and Publish
 
-Các trường hợp:
+Scenarios:
 
-- MkDocs config hợp lệ.
-- File mkdocs.yml thiếu hoặc sai.
-- Navigation trỏ tới file không tồn tại.
-- Markdown link/image hợp lệ và không hợp lệ.
-- Plugin/documentation dependency không được cài.
-- Build thành công nhưng publisher/storage thất bại.
-- Tài liệu lớn vượt giới hạn được cấu hình.
+- Valid MkDocs config.
+- Missing or invalid `mkdocs.yml`.
+- Navigation pointing to a non-existent file.
+- Valid and invalid Markdown links/images.
+- Uninstalled plugin/documentation dependency.
+- Build succeeds but publisher/storage fails.
+- Large documentation exceeding configured limits.
 
-Build test nên dùng repository fixture nhỏ và deterministic. Không phụ thuộc vào Internet hoặc package registry công cộng trong mỗi unit test.
+Build tests should use small, deterministic repository fixtures. Do not depend on the Internet or public package registries in every unit test.
 
-### 9.3. Rendering và navigation
+### 9.3. Rendering and Navigation
 
-Kiểm tra:
+Verify:
 
-- Entity page có tab TechDocs khi entity có docs.
-- Navigation hiển thị đúng mục và hierarchy.
-- Internal link mở đúng trang.
-- Anchor heading hoạt động.
-- Code block và hình ảnh hiển thị.
-- Search index tìm được nội dung.
-- Mobile layout và accessibility cơ bản.
-- Tài liệu không tồn tại hiển thị trạng thái dễ hiểu.
+- Entity page has a TechDocs tab when the entity has docs.
+- Navigation displays the correct items and hierarchy.
+- Internal links open the right page.
+- Heading anchors work.
+- Code blocks and images render.
+- Search index finds the content.
+- Mobile layout and basic accessibility.
+- Non-existent documentation displays an understandable state.
 
-### 9.4. Version và cache
+### 9.4. Versions and Caching
 
-Nếu hệ thống có versioned docs, test mỗi phiên bản hiển thị đúng source và link. Khi tài liệu được cập nhật, cache invalidation phải khiến phiên bản mới xuất hiện mà không làm mất tài liệu cũ đang được tham chiếu theo policy.
+If the system uses versioned docs, test that each version displays the right source and links. When docs are updated, cache invalidation must surface the new version without deleting older versions still referenced per policy.
 
-Không cache nội dung nhạy cảm vượt phạm vi quyền truy cập. Nếu TechDocs public trong portal nội bộ, cần xác minh authentication/authorization ở tầng storage hoặc proxy phù hợp với mô hình bảo mật.
+Do not cache sensitive content beyond its access permission scope. If TechDocs is hosted within an internal portal, verify authentication/authorization at the storage or proxy layer in alignment with the security model.
 
-## 10. Kiểm thử Authentication và Authorization
+## 10. Testing Authentication and Authorization
 
-Authentication xác định user là ai; authorization quyết định user được làm gì. Hai khái niệm phải có test riêng.
+Authentication establishes who the user is; authorization decides what the user is allowed to do. Both concepts require separate tests.
 
-### 10.1. Authentication test
+### 10.1. Authentication Tests
 
-- Đăng nhập thành công với identity provider được cấu hình.
-- Callback chứa state/nonce hợp lệ.
-- Token hết hạn hoặc chữ ký không hợp lệ bị từ chối.
-- Logout xóa session theo thiết kế.
-- Resolver ánh xạ đúng identity sang Backstage User.
-- User không có entity hoặc claim cần thiết được xử lý an toàn.
-- Provider tạm thời không khả dụng trả lỗi có thể quan sát, không tạo identity giả.
+- Successful login with the configured identity provider.
+- Callback includes valid state/nonce.
+- Expired tokens or invalid signatures are rejected.
+- Logout clears the session as designed.
+- Resolver maps identity accurately to a Backstage User.
+- Users missing an entity or required claims are handled safely.
+- Temporarily unavailable provider returns an observable error without forging an identity.
 
-### 10.2. Authorization matrix
+### 10.2. Authorization Matrix
 
-| Vai trò | Catalog read | Chạy template | Deploy | Quản trị integration |
+| Role | Catalog read | Run template | Deploy | Manage integrations |
 | --- | --- | --- | --- | --- |
-| Developer | Theo policy | Template được cấp | Không mặc định | Không |
-| Service owner | Theo policy | Template được cấp | Service thuộc quyền | Không |
-| Platform engineer | Theo policy | Có thể quản lý template | Theo policy | Theo policy |
-| Portal admin | Theo policy | Theo policy | Theo policy | Có quyền quản trị |
-| Guest/anonymous | Chỉ dữ liệu public được phép | Không | Không | Không |
+| Developer | Per policy | Assigned templates | Not by default | No |
+| Service owner | Per policy | Assigned templates | Owned services | No |
+| Platform engineer | Per policy | Can manage templates | Per policy | Per policy |
+| Portal admin | Per policy | Per policy | Per policy | Admin access |
+| Guest/anonymous | Allowed public data only | No | No | No |
 
-Ma trận thực tế phải được định nghĩa theo permission policy của tổ chức. Bảng này là điểm khởi đầu để biến vai trò thành test case.
+The actual matrix must be defined according to the organization's permission policy. This table is a starting point for turning roles into test cases.
 
-### 10.3. Kiểm tra deny path
+### 10.3. Testing the Deny Path
 
-- User được allow thực hiện action.
-- User bị deny nhận lỗi phù hợp.
-- User không thể gọi trực tiếp backend endpoint để bỏ qua frontend.
-- Entity khác namespace/owner không bị truy cập nhầm.
-- Permission API timeout hoặc lỗi không được mặc định thành allow.
-- Không rò rỉ dữ liệu trong error body hoặc log.
+- Allowed user can perform the action.
+- Denied user receives the appropriate error.
+- User cannot call the backend endpoint directly to bypass the frontend.
+- Entities in other namespaces/owners cannot be accessed accidentally.
+- Permission API timeout or error does not default to allow.
+- No data leaks in error bodies or logs.
 
-Fail closed là nguyên tắc cho thao tác nhạy cảm: nếu hệ thống không xác định được quyền, không tự cấp quyền.
+Fail closed is the rule for sensitive operations: if the system cannot determine permissions, do not grant access by default.
 
-## 11. Kiểm thử ranh giới tích hợp DevOps
+## 11. Testing DevOps Integration Boundaries
 
-Mỗi plugin tích hợp cần một adapter chịu trách nhiệm chuyển đổi giữa mô hình Backstage và API của provider. Test adapter độc lập giúp không để cấu trúc response bên ngoài lan vào component.
+Each integration plugin needs an adapter responsible for translating between the Backstage model and the provider's API. Testing adapters independently keeps external response structures from leaking into components.
 
-### 11.1. Ma trận provider
+### 11.1. Provider Matrix
 
-| Provider | Dữ liệu portal | Tình huống cần kiểm tra |
+| Provider | Portal Data | Scenarios to Test |
 | --- | --- | --- |
-| GitHub/GitLab | Repository, pull request, source location | Private repo, 404, token hết hạn, rate limit |
-| Jenkins/GitHub Actions | Pipeline và build status | Job không tồn tại, build đang chạy, provider timeout |
-| Kubernetes | Deployment, Pod, Service và metrics | RBAC deny, cluster unavailable, resource không có label |
-| SonarQube | Quality gate, issue và metric | Project key sai, token thiếu quyền, response thiếu field |
-| Argo CD | Application và sync/health status | App không tồn tại, token invalid, app selector không match |
+| GitHub/GitLab | Repositories, pull requests, source locations | Private repo, 404, expired token, rate limit |
+| Jenkins/GitHub Actions | Pipelines and build status | Non-existent job, running build, provider timeout |
+| Kubernetes | Deployments, Pods, Services, and metrics | RBAC deny, cluster unavailable, unlabeled resources |
+| SonarQube | Quality gates, issues, and metrics | Invalid project key, insufficient token scope, missing response fields |
+| Argo CD | Applications and sync/health status | Non-existent app, invalid token, unmatched app selector |
 
-### 11.2. Contract test
+### 11.2. Contract Tests
 
-Contract test xác minh adapter gửi request đúng và hiểu response theo hợp đồng provider:
+Contract tests verify the adapter sends the right request and interprets responses according to the provider's contract:
 
-- HTTP method, path và query parameter đúng.
-- Authentication header được tạo từ credential runtime.
-- Pagination được xử lý đầy đủ.
-- Provider response được validate trước khi mapping.
-- Error code được chuyển thành lỗi domain phù hợp.
-- Field optional không làm plugin crash.
-- Provider API version thay đổi được phát hiện qua contract fixture.
+- Correct HTTP method, path, and query parameters.
+- Authentication headers built from runtime credentials.
+- Pagination handled completely.
+- Provider responses validated before mapping.
+- Error codes translated into appropriate domain errors.
+- Optional fields do not crash the plugin.
+- Provider API version changes are detected via contract fixtures.
 
-Lưu response mẫu đã được làm sạch secret và dữ liệu cá nhân trong fixture. Khi provider thay đổi API, cập nhật contract test và mapping cùng lúc.
+Store sample responses scrubbed of secrets and personal data in fixtures. When a provider updates its API, update both contract tests and mappings together.
 
-### 11.3. Không để provider response đi thẳng vào UI
+### 11.3. Do Not Pass Provider Responses Directly to the UI
 
-Ví dụ adapter chuẩn hóa deployment status:
+Example adapter normalizing deployment status:
 
 ~~~ts
 type DeploymentStatus = 'healthy' | 'degraded' | 'unknown';
@@ -579,75 +579,75 @@ describe('mapProviderHealth', () => {
 });
 ~~~
 
-Mapping rõ ràng giúp provider thêm trạng thái mới mà UI vẫn có fallback an toàn.
+Explicit mapping ensures that even if the provider adds a new state, the UI still has a safe fallback.
 
-### 11.4. Network failure và rate limit
+### 11.4. Network Failures and Rate Limits
 
 Test:
 
 - DNS/connect timeout.
-- TLS certificate không hợp lệ.
+- Invalid TLS certificate.
 - HTTP 401/403.
 - HTTP 404.
-- HTTP 429 và Retry-After.
+- HTTP 429 and `Retry-After`.
 - HTTP 5xx.
-- Response body rỗng hoặc sai JSON.
-- Response quá lớn hoặc vượt pagination limit.
+- Empty response body or invalid JSON.
+- Oversized responses or responses exceeding pagination limits.
 
-Retry chỉ áp dụng cho lỗi transient và phải có giới hạn. Không retry vô hạn lỗi authentication/authorization. Cache có thể giảm tải provider nhưng phải có TTL, invalidation và timestamp rõ ràng.
+Retries should apply only to transient errors and must be bounded. Never retry authentication/authorization errors indefinitely. Caching can reduce load on providers, but it must have a clear TTL, invalidation strategy, and timestamp.
 
-## 12. Kiểm thử plugin frontend và backend
+## 12. Testing Frontend and Backend Plugins
 
-Frontend plugin chịu trách nhiệm trình bày; backend plugin thường chịu trách nhiệm xác thực với provider, mapping dữ liệu và áp dụng policy. Cần test hai phía cùng hợp đồng API.
+Frontend plugins handle presentation; backend plugins typically handle authenticating with providers, mapping data, and enforcing policies. Both sides must be tested against the API contract.
 
-### 12.1. Frontend component
-
-Test:
-
-- Loading, success, empty, error và retry state.
-- Entity context đúng.
-- Annotation hoặc entity ref được chuyển thành query đúng.
-- Link mở đúng external resource.
-- Permission deny không hiển thị thao tác bị cấm.
-- UI vẫn dùng được khi response có field optional bị thiếu.
-- Accessible name, keyboard navigation và responsive layout.
-
-### 12.2. Backend route
+### 12.1. Frontend Components
 
 Test:
 
-- Request hợp lệ trả schema đúng.
-- Missing/invalid parameter trả status code phù hợp.
-- User không có quyền bị từ chối.
-- Provider lỗi được mapping thành response ổn định.
-- Không trả token, stack trace hoặc credential trong response.
-- Pagination, cache và timeout hoạt động theo cấu hình.
+- Loading, success, empty, error, and retry states.
+- Correct entity context.
+- Annotations or entity refs converted into the right queries.
+- Links open the right external resource.
+- Denied permissions hide or disable prohibited actions.
+- UI remains usable when optional response fields are missing.
+- Accessible names, keyboard navigation, and responsive layout.
 
-### 12.3. Kiểm thử tích hợp hai phía
+### 12.2. Backend Routes
 
-Dùng MSW hoặc mock server để frontend gửi request thật theo đường API client và nhận response có kiểm soát. Backend integration test dùng provider fake để xác minh request đi qua adapter. Một E2E test staging xác minh cấu hình và routing thật sau khi các lớp thấp đã đạt.
+Test:
 
-Không mock backend route trong mọi test rồi kết luận integration hoàn chỉnh. Cần ít nhất một nhóm test chạy qua backend route và service implementation thật với dependency giả.
+- Valid requests return the right schema.
+- Missing/invalid parameters return appropriate status codes.
+- Unauthorized users are rejected.
+- Provider errors map to stable responses.
+- Tokens, stack traces, or credentials are never returned in responses.
+- Pagination, caching, and timeouts behave as configured.
 
-## 13. API contract và schema validation
+### 12.3. Two-Sided Integration Testing
 
-API contract là cam kết giữa frontend, backend và consumer khác. Hợp đồng cần bao gồm cả response thành công lẫn lỗi.
+Use MSW or a mock server so the frontend sends real requests through its API client and receives controlled responses. Backend integration tests use fake providers to verify requests flow through adapters. A staging E2E test verifies real configuration and routing after lower layers pass.
 
-### 13.1. Kiểm tra request/response
+Do not mock backend routes in every test and assume integration is complete. At least one suite must run through real backend routes and service implementations with mocked external dependencies.
 
-Với mỗi endpoint, xác định:
+## 13. API Contracts and Schema Validation
 
-- HTTP method và path.
+An API contract is the agreement between frontend, backend, and other consumers. Contracts must cover both success and error responses.
+
+### 13.1. Request/Response Checks
+
+For each endpoint, define:
+
+- HTTP method and path.
 - Authentication requirement.
 - Permission requirement.
 - Query/path/body schema.
 - Success response schema.
 - Error response schema.
-- Pagination và sorting.
-- Timeout và rate limit.
+- Pagination and sorting.
+- Timeout and rate limit.
 - Backward compatibility.
 
-Ví dụ contract:
+Example contract:
 
 ~~~json
 {
@@ -658,7 +658,7 @@ Ví dụ contract:
 }
 ~~~
 
-Test schema:
+Schema test:
 
 ~~~ts
 it('accepts a valid deployment status response', () => {
@@ -673,72 +673,72 @@ it('accepts a valid deployment status response', () => {
 });
 ~~~
 
-deploymentStatusSchema là schema do plugin định nghĩa. Dùng JSON Schema, Zod hoặc validator đang được dự án chuẩn hóa; không tạo thêm thư viện validation riêng nếu Backstage package hiện tại đã cung cấp schema cần dùng.
+`deploymentStatusSchema` is a plugin-defined schema. Use JSON Schema, Zod, or the validator standardized in the project; do not introduce another validation library if existing Backstage packages already provide the needed schema utilities.
 
-### 13.2. Tương thích ngược
+### 13.2. Backward Compatibility
 
-Khi API được mở rộng:
+When extending an API:
 
-- Field mới nên optional nếu consumer cũ không thể được cập nhật đồng thời.
-- Không đổi meaning của field cũ mà không đổi version/contract.
-- Test consumer với response thiếu field mới.
-- Test producer không trả field ngoài schema nếu policy yêu cầu strict.
-- Duy trì fixture cho phiên bản provider được hỗ trợ.
+- New fields should be optional if older consumers cannot be updated simultaneously.
+- Do not change the meaning of existing fields without updating the version/contract.
+- Test consumers with responses missing new fields.
+- Test producers not returning fields outside the schema if strict policy requires it.
+- Maintain fixtures for supported provider versions.
 
-## 14. End-to-end test theo hành trình developer
+## 14. End-to-End Tests Along Developer Journeys
 
-E2E test phải phản ánh việc developer sử dụng portal từ đầu tới cuối. Không cần bao phủ mọi biến thể; chọn hành trình đại diện và các điểm rủi ro cao.
+E2E tests should reflect how developers use the portal from start to finish. You do not need to cover every variant; pick representative journeys and high-risk integration points.
 
-### 14.1. Hành trình tìm và hiểu một service
+### 14.1. Journey: Finding and Understanding a Service
 
-1. Developer đăng nhập.
-2. Mở Software Catalog.
-3. Tìm payment-service.
-4. Lọc theo Component và production.
-5. Mở entity page.
-6. Xác minh owner team-payments, lifecycle và system.
-7. Mở TechDocs.
-8. Mở link repository và API.
+1. Developer signs in.
+2. Opens Software Catalog.
+3. Searches for `payment-service`.
+4. Filters by `Component` and `production`.
+5. Opens the entity page.
+6. Verifies owner `team-payments`, lifecycle, and system.
+7. Opens TechDocs.
+8. Opens repository and API links.
 
-Expected result: entity ref và relation đúng, link không trỏ nhầm resource, nội dung tài liệu khớp entity.
+Expected result: entity ref and relations are accurate, links do not point to the wrong resource, and docs match the entity.
 
-### 14.2. Hành trình tạo service mới
+### 14.2. Journey: Creating a New Service
 
-1. Developer mở Create.
-2. Chọn template service.
-3. Điền tên, owner, lifecycle, system và repository visibility.
-4. Submit form.
-5. Theo dõi task progress.
-6. Xác minh repository được tạo.
-7. Xác minh catalog-info.yaml có metadata đúng.
-8. Xác minh Catalog entity được đăng ký.
-9. Mở entity và đọc TechDocs.
+1. Developer opens Create.
+2. Selects the service template.
+3. Fills in name, owner, lifecycle, system, and repository visibility.
+4. Submits the form.
+5. Monitors task progress.
+6. Verifies the repository is created.
+7. Verifies `catalog-info.yaml` has the right metadata.
+8. Verifies the Catalog entity is registered.
+9. Opens the entity and reads TechDocs.
 
-Expected result: repository và Catalog entity cùng trỏ tới một service, owner chính xác, task result có link tới các tài nguyên.
+Expected result: repository and Catalog entity point to the same service, owner is accurate, and task results link to the resources.
 
-### 14.3. Hành trình theo dõi deployment
+### 14.3. Journey: Tracking Deployments
 
-1. Service owner mở Component.
-2. Chọn tab CI/CD hoặc Deployment.
-3. Portal gọi backend plugin.
-4. Backend xác thực với provider.
-5. Adapter mapping status.
-6. UI hiển thị trạng thái và timestamp.
-7. User mở link pipeline hoặc Argo CD application.
+1. Service owner opens the Component.
+2. Selects the CI/CD or Deployment tab.
+3. Portal calls the backend plugin.
+4. Backend authenticates with the provider.
+5. Adapter maps status.
+6. UI displays status and timestamp.
+7. User opens the pipeline or Argo CD application link.
 
-Expected result: status đúng, timestamp có ý nghĩa, external link đúng host và user không có quyền không xem được dữ liệu bị hạn chế.
+Expected result: status is accurate, timestamp is meaningful, external link points to the right host, and unauthorized users cannot view restricted data.
 
-### 14.4. Hành trình bị từ chối quyền
+### 14.4. Journey: Permission Denied
 
-1. Developer đăng nhập bằng user không thuộc owner.
-2. Mở entity service.
-3. Thử thao tác deploy hoặc thay đổi resource.
-4. Frontend ẩn/disable hành động theo policy.
-5. Gửi request trực tiếp tới backend endpoint.
+1. Developer signs in with a user who is not an owner.
+2. Opens the service entity.
+3. Attempts a deploy or resource modification action.
+4. Frontend hides/disables the action per policy.
+5. Sends a direct request to the backend endpoint.
 
-Expected result: backend vẫn trả deny, không thực hiện side effect và không rò rỉ dữ liệu trong response.
+Expected result: backend still returns deny, performs no side effects, and leaks no data in the response.
 
-### 14.5. Sơ đồ luồng E2E
+### 14.5. E2E Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -750,190 +750,190 @@ sequenceDiagram
     participant Docs as TechDocs
     participant CI as CI/CD Provider
 
-    Dev->>UI: Đăng nhập và mở Create
+    Dev->>UI: Sign in and open Create
     UI->>Scaf: Submit template parameters
-    Scaf->>Git: Tạo repository và publish files
+    Scaf->>Git: Create repository and publish files
     Git-->>Scaf: Repository URL
-    Scaf->>Cat: Đăng ký catalog-info.yaml
-    Cat-->>UI: Component entity được ingest
-    Dev->>UI: Mở Component
-    UI->>Docs: Tải TechDocs
-    Docs-->>UI: Tài liệu của Component
-    UI->>CI: Lấy pipeline/deployment status
-    CI-->>UI: Status và link
-    UI-->>Dev: Hiển thị trang service hoàn chỉnh
+    Scaf->>Cat: Register catalog-info.yaml
+    Cat-->>UI: Component entity ingested
+    Dev->>UI: Open Component
+    UI->>Docs: Load TechDocs
+    Docs-->>UI: Component documentation
+    UI->>CI: Fetch pipeline/deployment status
+    CI-->>UI: Status and links
+    UI-->>Dev: Render complete service page
 ~~~
 
-## 15. Kiểm thử Security
+## 15. Security Testing
 
-Developer portal tập trung metadata và quyền truy cập vào nhiều hệ thống. Security test cần bao phủ cả dữ liệu hiển thị, action và endpoint backend.
+A developer portal centralizes metadata and access across many systems. Security tests must cover displayed data, actions, and backend endpoints.
 
-### 15.1. Secret handling
+### 15.1. Secret Handling
 
-- Không có token trong frontend bundle.
-- Không có token trong Catalog annotation hoặc entity spec.
-- Không ghi secret vào Scaffolder task log.
-- Secret không xuất hiện trong task output.
-- Error response không echo request header hoặc credential.
-- Fixture dùng secret giả và không dùng credential thật.
+- No tokens in the frontend bundle.
+- No tokens in Catalog annotations or entity specs.
+- No secrets written to Scaffolder task logs.
+- No secrets present in task outputs.
+- Error responses do not echo request headers or credentials.
+- Fixtures use fake secrets and never real credentials.
 
-### 15.2. SSRF và endpoint validation
+### 15.2. SSRF and Endpoint Validation
 
-Nếu plugin nhận URL từ entity annotation hoặc user input, test:
+If a plugin accepts URLs from entity annotations or user input, test:
 
-- Chỉ host được allowlist mới được truy cập.
-- Từ chối loopback, private network và cloud metadata endpoint theo policy.
-- Từ chối scheme không hỗ trợ.
-- Redirect không được vượt allowlist.
-- URL được parse/normalize trước khi validate.
-- DNS rebinding và redirect behavior được cân nhắc ở adapter/network layer.
+- Only allowlisted hosts can be accessed.
+- Loopback, private networks, and cloud metadata endpoints are rejected per policy.
+- Unsupported schemes are rejected.
+- Redirects cannot bypass the allowlist.
+- URLs are parsed/normalized before validation.
+- DNS rebinding and redirect behavior are addressed at the adapter/network layer.
 
-### 15.3. Authorization bypass
+### 15.3. Authorization Bypass
 
-- Thử gọi API trực tiếp khi UI ẩn action.
-- Thay entity ref trong request để truy cập service khác.
-- Thay namespace, owner hoặc resource ID.
-- Gửi permission request với scope bị chỉnh sửa.
-- Kiểm tra backend không tin role/owner do client tự gửi.
+- Attempt direct API calls when the UI hides an action.
+- Swap the entity ref in requests to access another service.
+- Modify namespace, owner, or resource ID.
+- Send permission requests with altered scopes.
+- Verify the backend never trusts client-supplied roles or owners.
 
-### 15.4. Input và output
+### 15.4. Input and Output
 
-- Kiểm tra XSS trong entity description, docs title và provider response.
-- Kiểm tra path traversal trong file path hoặc docs source.
-- Kiểm tra template input khi dùng làm repository name, branch hoặc path.
-- Giới hạn kích thước input và response.
-- Không render HTML tùy ý từ provider nếu chưa sanitize.
+- Test for XSS in entity descriptions, docs titles, and provider responses.
+- Test for path traversal in file paths or docs sources.
+- Validate template inputs when used as repository names, branches, or paths.
+- Limit input and response sizes.
+- Never render arbitrary HTML from providers without sanitization.
 
-## 16. Kiểm thử Reliability và lỗi hệ thống ngoài
+## 16. Testing Reliability and External System Failures
 
-Portal cần hiển thị trạng thái có thể tin cậy ngay cả khi provider không khả dụng.
+The portal must display trustworthy status even when a provider is unavailable.
 
-### 16.1. Fault injection matrix
+### 16.1. Fault Injection Matrix
 
-| Lỗi giả lập | Hành vi mong đợi |
+| Simulated Fault | Expected Behavior |
 | --- | --- |
-| Provider timeout | Request kết thúc trong timeout đã cấu hình; UI báo lỗi |
-| Provider trả 429 | Backoff có giới hạn; không tạo request storm |
-| Provider trả 500 | Lỗi được log và mapping ổn định |
-| Database unavailable | Backend trả lỗi phù hợp; không báo success |
-| Catalog refresh thất bại | Entity cũ không bị xóa nhầm do lỗi tạm thời |
-| TechDocs storage lỗi | UI báo tài liệu tạm không khả dụng |
-| Scheduler task timeout | Lần chạy sau an toàn nhờ idempotency/checkpoint |
-| Backend restart giữa workflow | Task có thể được reconcile hoặc retry theo thiết kế |
+| Provider timeout | Request finishes within configured timeout; UI shows error |
+| Provider returns 429 | Bounded backoff; no request storm created |
+| Provider returns 500 | Error logged and stably mapped |
+| Database unavailable | Backend returns appropriate error; never reports success |
+| Catalog refresh fails | Old entity is not accidentally deleted on transient error |
+| TechDocs storage error | UI reports docs are temporarily unavailable |
+| Scheduler task timeout | Next run is safe thanks to idempotency/checkpoints |
+| Backend restarts mid-workflow | Task can be reconciled or retried per design |
 
-### 16.2. Retry, cache và stale data
+### 16.2. Retries, Caching, and Stale Data
 
-Test retry có giới hạn và jitter với lỗi transient. Với cache:
+Test bounded retries with jitter for transient errors. For caching:
 
-- Xác minh cache hit và miss.
-- Xác minh TTL.
-- Xác minh invalidation sau cập nhật.
-- Không trả dữ liệu cũ mà không thể hiện timestamp.
-- Không dùng cache key thiếu entity ref hoặc tenant scope.
+- Verify cache hits and misses.
+- Verify TTL.
+- Verify invalidation after updates.
+- Do not return stale data without displaying a timestamp.
+- Never use a cache key lacking entity ref or tenant scope.
 
-Nếu provider lỗi nhưng UI hiển thị cache cũ, cần ghi rõ thời điểm cập nhật gần nhất và phân biệt trạng thái stale với trạng thái healthy vừa được xác nhận.
+If a provider fails and the UI shows cached data, clearly display the last updated timestamp and distinguish stale state from freshly confirmed healthy state.
 
 ### 16.3. Idempotency
 
-Các thao tác tạo repository, đăng ký entity và cập nhật inventory cần có test chạy lặp lại:
+Operations creating repositories, registering entities, and updating inventory need repeatability tests:
 
-- Không tạo hai repository cùng tên.
-- Không tạo hai Catalog entity cùng entity ref.
-- Không ghi đè revision mới bằng revision cũ.
-- Retry sau partial failure tiếp tục từ checkpoint hoặc reconcile đúng.
-- Trigger scheduled task hai lần không tạo side effect ngoài ý muốn.
+- Do not create two repositories with the same name.
+- Do not create two Catalog entities with the same entity ref.
+- Do not overwrite a newer revision with an older revision.
+- Retrying after partial failure resumes from a checkpoint or reconciles properly.
+- Triggering a scheduled task twice produces no unintended side effects.
 
-## 17. Kiểm thử Performance và khả năng mở rộng
+## 17. Testing Performance and Scalability
 
-Không chỉ đo tốc độ trang chủ. Hãy xác định các điểm nóng của portal:
+Do not only measure home page speed. Identify the portal's hotspots:
 
-- Catalog search với số entity lớn.
-- Entity page gọi nhiều plugin cùng lúc.
-- Scaffolder task chạy song song.
-- TechDocs build và storage.
-- Provider API có rate limit.
-- Scheduled task đồng bộ toàn bộ inventory.
+- Catalog search with a large number of entities.
+- Entity pages calling multiple plugins concurrently.
+- Scaffolder tasks running in parallel.
+- TechDocs building and storage.
+- Rate-limited provider APIs.
+- Scheduled tasks syncing full inventory.
 
-### 17.1. Chỉ số cần theo dõi
+### 17.1. Metrics to Track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| p50/p95/p99 latency | Thời gian phản hồi theo percentile |
-| Request rate | Số request mỗi giây |
-| Error rate | Tỷ lệ request lỗi |
-| Catalog query duration | Thời gian search/filter |
-| Scaffolder queue/task duration | Thời gian chờ và chạy template |
-| TechDocs build duration | Thời gian build tài liệu |
-| Provider latency/rate-limit | Hiệu năng và giới hạn hệ thống ngoài |
-| Memory/CPU | Tài nguyên backend/frontend |
-| Cache hit ratio | Mức hiệu quả cache |
+| p50/p95/p99 latency | Response times by percentile |
+| Request rate | Requests per second |
+| Error rate | Percentage of failing requests |
+| Catalog query duration | Search/filter execution time |
+| Scaffolder queue/task duration | Wait and execution time for templates |
+| TechDocs build duration | Documentation build time |
+| Provider latency/rate-limit | External system performance and limits |
+| Memory/CPU | Backend/frontend resource consumption |
+| Cache hit ratio | Caching effectiveness |
 
-### 17.2. Kịch bản tải
+### 17.2. Load Scenarios
 
-- Tăng số lượng entity từ nhỏ tới quy mô dự kiến.
-- Search/filter đồng thời từ nhiều user.
-- Mở entity page có nhiều plugin card.
-- Chạy nhiều template song song trong giới hạn.
-- Tạo nhiều TechDocs build cùng lúc.
-- Giả lập provider chậm và rate limit.
-- Chạy scheduled task trong lúc có traffic người dùng.
+- Scale entity count from small to projected capacity.
+- Concurrent search/filtering across many users.
+- Opening entity pages containing multiple plugin cards.
+- Running multiple templates in parallel within bounds.
+- Triggering multiple TechDocs builds simultaneously.
+- Simulating slow and rate-limited providers.
+- Running scheduled tasks during active user traffic.
 
-Không đặt ngưỡng hiệu năng tùy ý. Lấy baseline từ môi trường staging gần production, xác định SLO theo nhu cầu portal và theo dõi xu hướng qua nhiều lần chạy.
+Do not set arbitrary performance thresholds. Establish a baseline from a production-like staging environment, define SLOs based on portal needs, and monitor trends across runs.
 
-## 18. Kiểm thử Accessibility và trải nghiệm
+## 18. Testing Accessibility and User Experience
 
-Portal cần sử dụng được bằng bàn phím, screen reader và nhiều kích thước màn hình.
+The portal must be usable via keyboard, screen readers, and various screen sizes.
 
 Test:
 
-- Mỗi page có heading hierarchy hợp lý.
-- Link và button có accessible name.
-- Tab có focus indicator.
-- Form template có label và error message liên kết đúng field.
-- Dialog có focus management và đóng được bằng bàn phím.
-- Trạng thái loading/error được thông báo qua live region phù hợp.
-- Màu trạng thái không phải tín hiệu duy nhất.
-- Table/list có semantics phù hợp.
-- Responsive layout không làm mất hành động quan trọng.
+- Each page has a logical heading hierarchy.
+- Links and buttons have accessible names.
+- Tabs have focus indicators.
+- Template forms have labels and error messages bound to the right fields.
+- Dialogs manage focus and can be closed via keyboard.
+- Loading/error states are announced through appropriate live regions.
+- Status colors are not the sole signal.
+- Tables/lists have appropriate semantics.
+- Responsive layouts do not drop critical actions.
 
-Dùng automated accessibility checks để phát hiện lỗi phổ biến, sau đó kiểm tra thủ công các luồng keyboard và screen reader trọng yếu. Automated scan không chứng minh toàn bộ trải nghiệm đã accessible.
+Use automated accessibility checks to catch common errors, then manually test key keyboard and screen reader flows. Automated scans do not guarantee full accessibility.
 
-## 19. Test data, isolation và cleanup
+## 19. Test Data, Isolation, and Cleanup
 
-Test integration thường tạo entity, repository hoặc task. Nếu dữ liệu không được cô lập, suite có thể flaky và làm bẩn môi trường.
+Integration tests often create entities, repositories, or tasks. Without data isolation, suites become flaky and pollute environments.
 
-### 19.1. Quy tắc isolation
+### 19.1. Isolation Rules
 
-- Mỗi test tạo entity ref riêng hoặc namespace riêng.
-- Dùng repository sandbox riêng theo run ID.
-- Không chia sẻ task state mutable giữa test.
-- Reset MSW handlers và mock call history.
-- Dùng database schema/transaction riêng.
-- Dọn external test resource trong afterEach/finally.
-- Cleanup phải có allowlist và chỉ xóa resource do test tạo.
+- Each test creates its own entity ref or namespace.
+- Use dedicated sandbox repositories keyed by run ID.
+- Do not share mutable task state across tests.
+- Reset MSW handlers and mock call histories.
+- Use isolated database schemas/transactions.
+- Clean up external test resources in `afterEach`/`finally`.
+- Cleanup must use an allowlist and delete only test-created resources.
 
-### 19.2. Synthetic test data
+### 19.2. Synthetic Test Data
 
-Dữ liệu giả nên đại diện các trường hợp:
+Synthetic data should represent scenarios such as:
 
-- Service mới chưa có owner.
-- Service production có owner/team/system đầy đủ.
-- API và Resource liên kết với Component.
-- Entity có annotation provider hợp lệ.
-- Entity có annotation sai hoặc thiếu.
-- User thuộc nhiều Group.
-- Template tạo repository private.
-- TechDocs source có nhiều trang và link nội bộ.
+- A new service without an owner.
+- A production service with complete owner/team/system metadata.
+- APIs and Resources linked to a Component.
+- Entities with valid provider annotations.
+- Entities with invalid or missing annotations.
+- Users belonging to multiple Groups.
+- Templates creating private repositories.
+- TechDocs sources with multiple pages and internal links.
 
-Không sao chép dữ liệu khách hàng hoặc secret production vào fixture. Nếu cần dữ liệu gần thực tế, anonymize và loại bỏ token, email thật, hostname nội bộ nhạy cảm.
+Never copy customer data or production secrets into fixtures. If realistic data is needed, anonymize it and strip tokens, real emails, and sensitive internal hostnames.
 
-### 19.3. Cleanup an toàn
+### 19.3. Safe Cleanup
 
-Cleanup phải biết chính xác resource do test tạo. Dùng label/prefix như e2e-run-id hoặc metadata marker trong sandbox. Không dùng wildcard rộng có thể xóa repository hoặc entity của người khác.
+Cleanup must know exactly which resources were created by the test. Use labels/prefixes like `e2e-run-id` or metadata markers in the sandbox. Avoid broad wildcards that could delete other users' repositories or entities.
 
-## 20. Tổ chức CI và release gates
+## 20. Organizing CI and Release Gates
 
-Pipeline nên phản hồi nhanh với lỗi đơn giản và dành test tốn thời gian cho stage phù hợp.
+Pipelines should give fast feedback on simple errors and allocate slower tests to appropriate stages.
 
 ~~~mermaid
 flowchart TD
@@ -950,97 +950,97 @@ flowchart TD
     STAGE --> PROD["Production release"]
 ~~~
 
-### 20.1. Gợi ý stage
+### 20.1. Suggested Stages
 
-| Stage | Kiểm tra | Gate |
+| Stage | Checks | Gate |
 | --- | --- | --- |
-| Fast feedback | Lint, typecheck, unit, component | Bắt buộc mỗi PR |
-| Contract | API schema, entity descriptor, provider fixture | Bắt buộc mỗi PR có thay đổi contract |
-| Integration | Catalog, Scaffolder, TechDocs, database, backend routes | Bắt buộc trước merge |
-| Build | Frontend/backend production build | Bắt buộc trước merge |
-| E2E | Hành trình tìm service, tạo service, xem deployment | Bắt buộc cho release candidate |
-| Security | Dependency scan, secret scan, authorization tests, DAST phù hợp | Bắt buộc theo policy |
-| Accessibility | Automated scan và keyboard smoke | Bắt buộc cho page/flow thay đổi |
-| Performance | Load test và baseline comparison | Nightly hoặc trước release lớn |
-| Staging smoke | Provider sandbox và cấu hình triển khai | Bắt buộc trước production |
+| Fast feedback | Lint, typecheck, unit, component | Required on every PR |
+| Contract | API schemas, entity descriptors, provider fixtures | Required on PRs changing contracts |
+| Integration | Catalog, Scaffolder, TechDocs, database, backend routes | Required before merge |
+| Build | Frontend/backend production build | Required before merge |
+| E2E | Journeys for finding services, creating services, viewing deployments | Required for release candidates |
+| Security | Dependency scans, secret scans, authorization tests, relevant DAST | Required per policy |
+| Accessibility | Automated scan and keyboard smoke tests | Required for modified pages/flows |
+| Performance | Load tests and baseline comparisons | Nightly or before major releases |
+| Staging smoke | Provider sandbox and deployment configuration | Required before production |
 
-### 20.2. Flaky test policy
+### 20.2. Flaky Test Policy
 
-- Không retry test thất bại vô hạn để làm pipeline xanh.
-- Ghi lại test name, environment, seed và artifact khi fail.
-- Phân loại lỗi test, lỗi sản phẩm và lỗi môi trường.
-- Có owner và thời hạn xử lý flaky test.
-- Không bỏ qua test security hoặc permission chỉ vì đôi lúc chậm.
-- Chỉ quarantine test khi đã tạo ticket, có người chịu trách nhiệm và có phương án kiểm tra thay thế.
+- Never retry failing tests indefinitely just to make a pipeline green.
+- Record test name, environment, seed, and artifacts on failure.
+- Triage test failures vs. product defects vs. environment errors.
+- Assign an owner and deadline for fixing flaky tests.
+- Never skip security or permission tests just because they are occasionally slow.
+- Only quarantine a test after filing a ticket, assigning an owner, and putting an alternative check in place.
 
-## 21. Quản lý coverage và traceability
+## 21. Coverage and Traceability Management
 
-Coverage là tín hiệu hỗ trợ, không phải mục tiêu duy nhất. 100% line coverage vẫn có thể bỏ sót permission bypass hoặc workflow thất bại.
+Coverage is a supporting signal, not the sole objective. 100% line coverage can still miss an authorization bypass or a broken workflow.
 
-Nên theo dõi:
+Track:
 
-- Requirement có test case liên kết.
-- Test case có tầng và owner.
-- Critical journey có E2E.
-- API contract có consumer/producer test.
-- Permission matrix có allow và deny case.
-- External provider có fixture cho success và failure.
-- Regression bug có test ngăn tái diễn.
+- Requirements linked to test cases.
+- Test cases assigned to layers and owners.
+- Critical journeys covered by E2E.
+- API contracts covered by consumer/producer tests.
+- Permission matrix covering allow and deny cases.
+- External providers having fixtures for both success and failure.
+- Regression bugs having tests preventing recurrence.
 
-### 21.1. Ma trận traceability mẫu
+### 21.1. Sample Traceability Matrix
 
-| Requirement | Unit/component | Contract/integration | E2E |
+| Requirement | Unit/Component | Contract/Integration | E2E |
 | --- | --- | --- | --- |
-| Catalog tìm đúng Component | Search mapping/filter | Catalog query | Tìm và mở payment-service |
-| Owner hiển thị đúng | Entity ref mapper | Catalog relation | Mở owner từ entity page |
-| Template tạo service | Parameter/action validation | Git publish + Catalog registration | Tạo service mới |
-| TechDocs đúng entity | Source resolver | Builder/publisher/storage | Mở tài liệu từ entity |
-| Deploy chỉ owner được phép | Permission UI state | Backend permission | User owner và non-owner |
-| Provider lỗi được xử lý | Error mapper | Adapter contract | Mở tab khi provider sandbox trả lỗi |
+| Catalog finds right Component | Search mapping/filter | Catalog query | Find and open `payment-service` |
+| Owner displayed accurately | Entity ref mapper | Catalog relations | Open owner from entity page |
+| Template creates service | Parameter/action validation | Git publish + Catalog registration | Create a new service |
+| TechDocs matches entity | Source resolver | Builder/publisher/storage | Open docs from entity |
+| Only owners can deploy | Permission UI state | Backend permission | Owner vs. non-owner users |
+| Provider errors handled | Error mapper | Adapter contract | Open tab when sandbox provider errors |
 
-Khi requirement thay đổi, cập nhật cả acceptance criteria và test liên quan. Test cũ không còn phù hợp phải được sửa hoặc xóa có chủ đích, tránh giữ lại assertion sai.
+When requirements change, update both acceptance criteria and related tests. Outdated tests must be intentionally updated or removed rather than keeping misleading assertions.
 
-## 22. Troubleshooting kiểm thử portal
+## 22. Portal Testing Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | Investigation Steps |
 | --- | --- | --- |
-| Component test thiếu Backstage context | Render component bằng React Testing Library thuần | Dùng test app wrapper hoặc provider phù hợp |
-| Catalog test không tạo relation | Fixture thiếu entity đích hoặc owner ref sai | Kiểm tra entity ref, namespace và fixture liên quan |
-| Entity không xuất hiện trong search | Location chưa ingest hoặc filter sai | Kiểm tra ingestion state, kind/type và query |
-| Scaffolder task fail sau publish | Catalog registration hoặc action tiếp theo lỗi | Kiểm tra task log, output và external side effect |
-| Retry tạo repository trùng | Action không idempotent | Dùng unique name, lookup/reconcile trước khi create |
-| TechDocs link trả 404 | Annotation/path hoặc publish location sai | Kiểm tra source ref, build output và storage URL |
-| Permission test luôn allow | Mock policy không được inject hoặc default fake allow | Kiểm tra API mock và backend policy |
-| E2E test flaky | Dữ liệu dùng chung, sleep cố định hoặc provider thật | Dùng isolated fixture, wait theo state và sandbox |
-| Provider adapter test pass nhưng UI sai | Mapping/contract giữa backend và frontend không khớp | Kiểm tra response schema và component state |
-| Test pass local nhưng fail CI | Environment variable, timezone, dependency hoặc race | Cố định env/clock/version và lưu artifact |
-| Search chậm khi tải lớn | Query thiếu index hoặc pagination không hiệu quả | Đo query, inspect plan và profile backend |
-| TechDocs cũ sau publish | Cache key/TTL/invalidation sai | Kiểm tra storage path và cache invalidation |
+| Component test missing Backstage context | Rendering component with plain React Testing Library | Use test app wrapper or appropriate providers |
+| Catalog test creates no relations | Fixture missing target entity or invalid owner ref | Check entity ref, namespace, and related fixtures |
+| Entity missing from search | Location not ingested yet or wrong filter | Check ingestion state, kind/type, and query |
+| Scaffolder task fails after publish | Catalog registration or subsequent action errored | Check task log, output, and external side effects |
+| Retries create duplicate repositories | Action is not idempotent | Use unique names, lookup/reconcile before creating |
+| TechDocs link returns 404 | Invalid annotation/path or publish location | Check source ref, build output, and storage URL |
+| Permission test always allows | Mock policy not injected or default fake allows | Check API mocks and backend policy |
+| E2E test is flaky | Shared data, fixed sleeps, or live provider | Use isolated fixtures, state-based waits, and sandboxes |
+| Provider adapter test passes but UI breaks | Contract mismatch between backend and frontend | Inspect response schema and component state |
+| Test passes locally but fails in CI | Environment variables, timezone, dependencies, or race | Pin env/clock/versions and save artifacts |
+| Search slow under heavy load | Missing query index or inefficient pagination | Measure queries, inspect plans, and profile backend |
+| Stale TechDocs after publish | Wrong cache key/TTL/invalidation | Check storage path and cache invalidation |
 
-## 23. Bài thực hành tổng hợp
+## 23. Comprehensive Exercise
 
-Thiết kế và thực hiện bộ kiểm thử cho hành trình tạo và vận hành payment-service trong DEVOPS_BACKSTAGE.
+Design and implement a test suite for the journey of creating and operating `payment-service` in DEVOPS_BACKSTAGE.
 
-1. Tạo fixture Component, API, Resource, Group và User.
-2. Kiểm tra Catalog ingest descriptor, relation và ownership.
-3. Kiểm tra search/filter theo kind, owner và lifecycle.
-4. Kiểm tra template form với input hợp lệ và không hợp lệ.
-5. Mock Git provider và kiểm tra action publish repository.
-6. Kiểm tra Catalog registration sau publish.
-7. Build TechDocs từ fixture repository và kiểm tra navigation/link.
-8. Mock CI/CD provider trả healthy, running, failed, 429 và timeout.
-9. Kiểm tra backend adapter mapping và frontend status component.
-10. Tạo authorization matrix cho developer, owner, platform engineer và guest.
-11. Kiểm tra API deny trực tiếp khi user không có permission.
-12. Viết E2E test tạo service, mở entity, đọc TechDocs và xem deployment.
-13. Chạy security checks cho secret leakage, SSRF và input validation.
-14. Chạy performance test cho Catalog search và entity page có nhiều plugin.
-15. Đưa unit, component, contract, integration và E2E vào đúng CI stage.
-16. Ghi lại traceability từ requirement tới test và regression bug.
+1. Create Component, API, Resource, Group, and User fixtures.
+2. Test Catalog descriptor ingestion, relations, and ownership.
+3. Test search/filtering by kind, owner, and lifecycle.
+4. Test template forms with valid and invalid inputs.
+5. Mock the Git provider and test the repository publish action.
+6. Test Catalog registration after publishing.
+7. Build TechDocs from a fixture repository and verify navigation/links.
+8. Mock the CI/CD provider returning healthy, running, failed, 429, and timeout.
+9. Test backend adapter mapping and frontend status components.
+10. Build an authorization matrix for developer, owner, platform engineer, and guest.
+11. Test direct API denial when a user lacks permission.
+12. Write an E2E test to create a service, open the entity, read TechDocs, and view deployments.
+13. Run security checks for secret leakage, SSRF, and input validation.
+14. Run performance tests on Catalog search and multi-plugin entity pages.
+15. Place unit, component, contract, integration, and E2E tests in the right CI stages.
+16. Document traceability from requirements to tests and regression bugs.
 
-**Kết quả mong đợi:** người học có thể thiết kế một chiến lược kiểm thử có thể truy vết từ yêu cầu portal tới bằng chứng thực thi; kiểm tra Catalog, ownership, Scaffolder, TechDocs, authentication/authorization và DevOps integrations tại đúng ranh giới; đồng thời đánh giá security, reliability, performance và trải nghiệm developer trước khi phát hành.
+**Expected outcome:** learners can design a test strategy traceable from portal requirements to execution evidence; test Catalog, ownership, Scaffolder, TechDocs, authentication/authorization, and DevOps integrations at the right boundaries; and evaluate security, reliability, performance, and developer experience prior to release.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Testing](https://backstage.io/docs/)
 - [Backstage – Software Catalog](https://backstage.io/docs/features/software-catalog/)

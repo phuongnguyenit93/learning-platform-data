@@ -1,22 +1,22 @@
-# Tạo phần detail có cấu trúc theo schema nghiệp vụ
+# Building Structured `detail` Payloads Matching Business Schemas
 
-## 1. Vì sao SOAP Fault cần phần detail có cấu trúc?
+## 1. Why Does a SOAP Fault Need a Structured `detail` Section?
 
-Trong một dịch vụ **Spring Web Services (Spring-WS)** phát triển theo hướng **contract-first**, XSD/WSDL không chỉ mô tả các request và response thành công. Tích hợp doanh nghiệp còn cần thống nhất **máy gọi dịch vụ sẽ hiểu và xử lý lỗi ra sao**. Một SOAP Fault chỉ mang chuỗi `"Something went wrong"` rất khó phân loại: client không biết cần sửa dữ liệu, hiển thị thông báo, dừng xử lý hay thử lại sau.
+In a **contract-first** **Spring Web Services (Spring-WS)** service, XSD/WSDL does more than describe successful requests and responses. Enterprise integrations also need agreement on **how service callers interpret and handle failures**. A SOAP Fault carrying only `"Something went wrong"` is hard to classify: clients cannot tell whether to fix inputs, show a message, stop processing, or retry later.
 
-Ví dụ, dịch vụ `GetOrder` có thể từ chối yêu cầu vì:
+For example, a `GetOrder` service may reject a call because:
 
-- Mã đơn hàng không đúng định dạng.
-- Đơn không tồn tại hoặc người gọi không được phép biết nó tồn tại.
-- Trạng thái đơn không cho phép thao tác `CancelOrder`.
-- Một phụ thuộc hạ tầng đang tạm gián đoạn.
+- The order ID is malformed.
+- The order does not exist, or the caller is not permitted to know it exists.
+- The order's state forbids `CancelOrder`.
+- An infrastructure dependency is temporarily unavailable.
 
-Những trường hợp này có thể cùng xuất hiện dưới dạng SOAP Fault, nhưng **ý nghĩa nghiệp vụ** khác nhau. Để client có thể xử lý có kiểm soát, hãy đặt một **phần tử XML có QName rõ ràng**, được **XSD định nghĩa**, vào phần `detail` của SOAP Fault. Ví dụ:
+All of these may surface as SOAP Faults, yet their **business meanings** differ. To enable controlled client handling, place an **XML element with an explicit QName**, defined by **XSD**, inside the SOAP Fault's `detail` section. Example:
 
 ```xml
 <err:OrderFaultDetail xmlns:err="https://example.com/orders/fault/v1">
     <err:code>ORDER_INVALID</err:code>
-    <err:message>Yêu cầu không hợp lệ</err:message>
+    <err:message>Invalid request</err:message>
     <err:correlationId>req-20261127-a17</err:correlationId>
     <err:violation>
         <err:field>orderId</err:field>
@@ -25,36 +25,36 @@ Những trường hợp này có thể cùng xuất hiện dưới dạng SOAP F
 </err:OrderFaultDetail>
 ```
 
-Khi được nhúng vào SOAP Fault đúng chuẩn, phần tử này là **dữ liệu hợp đồng** chứ không phải một đoạn XML tự do. Bên gọi có thể kiểm tra `code`, hiển thị thông điệp an toàn, đối chiếu `correlationId` và xử lý danh sách lỗi trường theo quy tắc đã thống nhất.
+When embedded in a valid SOAP Fault, this element is **contracted data**, not arbitrary XML. Callers can inspect `code`, display a safe message, cross-reference `correlationId`, and handle the list of field violations per agreed rules.
 
-**Chủ đề chính của bài:** cách **thiết kế XSD cho Fault detail, công bố trong WSDL, tạo nó từ exception qua Spring-WS, unmarshalling ở SOAP client và kiểm thử tính tương thích/bảo mật**. Đây là một phần của chương **SOAP Fault** thuộc module `SPRING_WEB_SERVICES`, nối tiếp các kiến thức XSD/WSDL, JAXB, endpoint, interceptor, XML security, WS-Security và chứng chỉ.
+**Main focus of this lesson:** how to **design an XSD for Fault detail, publish it in WSDL, generate it from exceptions via Spring-WS, unmarshal it on SOAP clients, and test compatibility/security**. This is part of the **SOAP Fault** chapter in the `SPRING_WEB_SERVICES` module, building on XSD/WSDL, JAXB, endpoints, interceptors, XML security, WS-Security, and certificates.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **SOAP Fault code/reason** với **business detail** có QName theo schema.
-2. Thiết kế một phần tử `OrderFaultDetail` bằng XSD gồm mã lỗi ổn định, thông điệp an toàn, trace ID và các lỗi trường có giới hạn.
-3. Hiểu sự khác nhau giữa `<detail>` của SOAP 1.1 và `<env:Detail>` của SOAP 1.2.
-4. Mô tả fault message trong WSDL 1.1 và hiểu giới hạn của cách sinh WSDL tự động theo hậu tố.
-5. Dùng `SoapFaultMappingExceptionResolver`/`customizeFault` và JAXB `Jaxb2Marshaller` để ghi một XML detail đúng QName.
-6. Phân biệt public business exception, lỗi validation, lỗi hạ tầng và lỗi WS-Security.
-7. Đọc typed detail ở SOAP client, kiểm thử schema/contract, tránh rò PII hoặc stack trace và giữ tương thích client cũ.
+1. Distinguish **SOAP Fault code/reason** from a **business detail** carrying a schema-defined QName.
+2. Design an `OrderFaultDetail` XSD element containing stable error codes, safe messages, trace IDs, and bounded field violations.
+3. Understand the difference between SOAP 1.1's `<detail>` and SOAP 1.2's `<env:Detail>`.
+4. Declare fault messages in WSDL 1.1 and recognize the limits of suffix-based automatic WSDL generation.
+5. Use `SoapFaultMappingExceptionResolver`/`customizeFault` and JAXB `Jaxb2Marshaller` to write XML detail with the exact QName.
+6. Distinguish public business exceptions, validation failures, infrastructure failures, and WS-Security errors.
+7. Parse typed details in SOAP clients, run schema/contract tests, avoid leaking PII or stack traces, and maintain compatibility with older clients.
 
-## 2. Cấu trúc SOAP Fault: phần nào thuộc giao thức, phần nào thuộc nghiệp vụ?
+## 2. SOAP Fault Structure: What Belongs to Protocol vs. Business?
 
-**SOAP Fault** là cơ chế giao thức báo lỗi khi xử lý một SOAP message. Nó nằm trong `SOAP Body` thay cho nội dung response thành công. Các thành phần của nó có vai trò khác nhau.
+A **SOAP Fault** is the protocol mechanism for reporting errors when processing a SOAP message. It resides in the `SOAP Body` instead of a success response payload. Its components play distinct roles.
 
-| Thành phần | Ý nghĩa | Do ai định nghĩa? |
+| Component | Meaning | Defined by |
 | --- | --- | --- |
-| **Fault code** | Nhóm lỗi cấp giao thức, ví dụ `Client`/`Server` của SOAP 1.1 hoặc `Sender`/`Receiver` của SOAP 1.2. | Đặc tả SOAP và chính sách fault mapping. |
-| **Fault string / Reason** | Mô tả dễ đọc cho con người, có thể bản địa hóa. | SOAP version, server policy. |
-| **Actor / Role / Node** | Thông tin về SOAP node liên quan khi áp dụng. | Cơ chế SOAP tương ứng. |
-| **Detail** | Dữ liệu bổ sung có cấu trúc để giải thích lỗi khi xử lý nội dung thông điệp, thường là phần tử nghiệp vụ. | **XSD/WSDL và contract doanh nghiệp**. |
+| **Fault code** | Protocol-level error group, e.g., SOAP 1.1 `Client`/`Server` or SOAP 1.2 `Sender`/`Receiver`. | SOAP specification and fault-mapping policy. |
+| **Fault string / Reason** | Human-readable description, optionally localized. | SOAP version, server policy. |
+| **Actor / Role / Node** | Information about the SOAP node involved when applicable. | Corresponding SOAP mechanism. |
+| **Detail** | Structured supplementary data explaining errors while processing message content, usually a business element. | **XSD/WSDL and enterprise contract**. |
 
-Không dùng mã Fault giao thức để chứa mọi mã nghiệp vụ. Ví dụ `soap:Client` có nghĩa rộng rằng thông điệp từ phía gửi có vấn đề, nhưng không nói riêng trường nào sai; trong khi `err:code=ORDER_INVALID` là mã **ứng dụng**.
+Never overload protocol Fault codes to carry every business code. For example, `soap:Client` broadly says the sender's message had an issue without identifying which field failed; `err:code=ORDER_INVALID` is the **application** code.
 
-### 2.1. SOAP 1.1: phần tử detail
+### 2.1. SOAP 1.1: The `detail` Element
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -68,7 +68,7 @@ Không dùng mã Fault giao thức để chứa mọi mã nghiệp vụ. Ví d�
             <detail>
                 <err:OrderFaultDetail>
                     <err:code>ORDER_INVALID</err:code>
-                    <err:message>Yêu cầu không hợp lệ</err:message>
+                    <err:message>Invalid request</err:message>
                     <err:correlationId>req-20261127-a17</err:correlationId>
                     <err:violation>
                         <err:field>orderId</err:field>
@@ -81,11 +81,11 @@ Không dùng mã Fault giao thức để chứa mọi mã nghiệp vụ. Ví d�
 </soap:Envelope>
 ```
 
-Với **SOAP 1.1**, các phần tử `faultcode`, `faultstring` và `detail` trong cấu trúc Fault chuẩn được viết **không có namespace prefix** như ví dụ; phần tử nghiệp vụ `err:OrderFaultDetail` có **namespace riêng**. Đừng nhầm namespace của SOAP Envelope với namespace của detail nghiệp vụ.
+In **SOAP 1.1**, `faultcode`, `faultstring`, and `detail` inside the standard Fault structure appear **without a namespace prefix** as shown; the business element `err:OrderFaultDetail` carries its **own namespace**. Never confuse the SOAP Envelope namespace with the business detail namespace.
 
-Fault code `soap:Client` ở đây được dùng vì request có lỗi dữ liệu. Một lỗi hạ tầng không mong muốn thường được ánh xạ sang `soap:Server` với thông điệp công khai an toàn, **không đưa stack trace vào detail**.
+Fault code `soap:Client` is used here because the request had bad data. An unexpected infrastructure error normally maps to `soap:Server` with a safe public message, **never putting stack traces in `detail`**.
 
-### 2.2. SOAP 1.2: Code, Reason, Detail
+### 2.2. SOAP 1.2: `Code`, `Reason`, `Detail`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -98,12 +98,12 @@ Fault code `soap:Client` ở đây được dùng vì request có lỗi dữ li�
                 <env:Value>env:Sender</env:Value>
             </env:Code>
             <env:Reason>
-                <env:Text xml:lang="vi">Yêu cầu không hợp lệ</env:Text>
+                <env:Text xml:lang="en">Invalid request</env:Text>
             </env:Reason>
             <env:Detail>
                 <err:OrderFaultDetail>
                     <err:code>ORDER_INVALID</err:code>
-                    <err:message>Yêu cầu không hợp lệ</err:message>
+                    <err:message>Invalid request</err:message>
                     <err:correlationId>req-20261127-a17</err:correlationId>
                 </err:OrderFaultDetail>
             </env:Detail>
@@ -112,52 +112,52 @@ Fault code `soap:Client` ở đây được dùng vì request có lỗi dữ li�
 </env:Envelope>
 ```
 
-**SOAP 1.2** dùng `env:Code/Value`, `env:Reason/Text` và `env:Detail` thuộc **namespace SOAP 1.2**. Mã tương ứng với lỗi phía gửi là `Sender`, không phải `Client`. Mã lỗi hạ tầng phía nhận thường dùng `Receiver`; SOAP 1.2 còn hỗ trợ `Subcode` khi policy cần phân cấp lỗi giao thức.
+**SOAP 1.2** uses `env:Code/Value`, `env:Reason/Text`, and `env:Detail` in the **SOAP 1.2 namespace**. The code for sender errors is `Sender`, not `Client`. Receiver-side infrastructure faults typically use `Receiver`; SOAP 1.2 also supports `Subcode` when policies need hierarchical protocol codes.
 
-| Thuộc tính | SOAP 1.1 | SOAP 1.2 |
+| Property | SOAP 1.1 | SOAP 1.2 |
 | --- | --- | --- |
 | Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| Lỗi phía gửi | `Client` | `Sender` |
-| Lỗi phía nhận | `Server` | `Receiver` |
-| Mô tả con người | `faultstring` | `Reason/Text`, yêu cầu `xml:lang`. |
-| Chi tiết lỗi | `detail` | `env:Detail` |
-| Mã phân cấp | Không có cấu trúc `Subcode` tương đương | `Code/Subcode` khi phù hợp. |
-| XML nghiệp vụ trong detail | Global element `err:OrderFaultDetail` | Có thể dùng **cùng XSD/QName** của phần tử nghiệp vụ. |
+| Sender error | `Client` | `Sender` |
+| Receiver error | `Server` | `Receiver` |
+| Human description | `faultstring` | `Reason/Text`, requires `xml:lang`. |
+| Error details | `detail` | `env:Detail` |
+| Hierarchical codes | No equivalent `Subcode` structure | `Code/Subcode` when appropriate. |
+| Business XML in detail | Global element `err:OrderFaultDetail` | Can reuse **the same XSD/QName** for the business element. |
 
-**Điểm thiết kế:** cùng một XSD cho `err:OrderFaultDetail` có thể được dùng trong cả SOAP 1.1 và 1.2 nếu hợp đồng cho phép, nhưng **không được tái sử dụng nguyên cấu trúc SOAP Fault bao ngoài** giữa hai version. SOAP client cần hiểu đúng Envelope/HTTP binding.
+**Design point:** the exact same XSD for `err:OrderFaultDetail` can be shared across SOAP 1.1 and 1.2 if the contract permits, yet **never reuse the outer SOAP Fault wrapper structure verbatim** across versions. SOAP clients must understand the proper Envelope/HTTP binding.
 
-### 2.3. Vì sao không đặt các trường lỗi trực tiếp vào SOAP Body?
+### 2.3. Why Not Put Error Fields Directly Into the SOAP Body?
 
-Ví dụ không nên thay response lỗi bằng một phần tử `GetOrderResponse` thiếu trường thành công và thêm `errorCode` tùy ý:
+For instance, avoid replacing an error response with a `GetOrderResponse` missing success fields and carrying ad hoc `errorCode` tags:
 
 ```xml
-<!-- Phản diện khi WSDL đã định nghĩa GetOrderResponse là success payload. -->
+<!-- Anti-pattern when WSDL defines GetOrderResponse as the success payload. -->
 <ord:GetOrderResponse xmlns:ord="https://example.com/orders/v1">
     <ord:errorCode>ORDER_INVALID</ord:errorCode>
 </ord:GetOrderResponse>
 ```
 
-Nó có thể phá vỡ XSD response, khiến client coi lỗi là thành công hoặc mất khả năng dùng SOAP Fault resolver mặc định. Nếu nhóm lựa chọn mô hình **business result có trạng thái lỗi thay vì SOAP Fault**, đó phải là một **thiết kế hợp đồng riêng**. Trong bài này, chúng ta thiết kế lỗi dưới dạng **SOAP Fault với typed detail** để client xử lý nhất quán.
+That breaks the response XSD, tricks clients into treating failures as successes, and bypasses standard SOAP Fault resolvers. If a team chooses a **business result with an error status instead of a SOAP Fault**, that must be an explicit **contract design choice**. In this lesson, we model failures as **SOAP Faults with typed details** so clients handle them uniformly.
 
-## 3. Thiết kế schema nghiệp vụ cho Fault detail
+## 3. Designing a Business Schema for Fault Detail
 
-Phần detail nên là một **global element** của XSD có **QName công khai cố định**. Không nên biến `ex.getMessage()`, tên Java exception hoặc một `HashMap` tự do thành hợp đồng XML.
+The detail payload should be an XSD **global element** with a **fixed public QName**. Never turn `ex.getMessage()`, Java exception class names, or an unstructured `HashMap` into your XML contract.
 
-### 3.1. Những trường nào đáng đưa vào?
+### 3.1. Which Fields Are Worth Including?
 
-| Trường | Kiểu/ý nghĩa | Lưu ý |
+| Field | Type / meaning | Notes |
 | --- | --- | --- |
-| `code` | Mã lỗi ổn định, ưu tiên enum hoặc danh mục có quản lý. | Client **rẽ nhánh theo code**, không parse câu tiếng Việt/Anh. |
-| `message` | Thông điệp ngắn **đã được duyệt để công khai**. | Không chứa exception nội bộ, SQL, account secret hoặc dữ liệu cá nhân. |
-| `correlationId` | Mã truy vết dùng để đối chiếu log/incident. | Không phải credential; giới hạn độ dài và nguồn tạo/chuẩn hóa. |
-| `violation` | Danh sách lỗi trường theo `field` và `issue`. | Đặt `maxOccurs` hữu hạn; tránh trả `rejectedValue` chứa PII. |
-| `retryable` | Gợi ý khả năng thử lại ở mức lỗi, nếu hợp đồng cần. | Không thay thế retry policy/idempotency; có thể vắng mặt. |
+| `code` | Stable error code, preferably an enum or governed catalog. | Clients **branch on `code`**, never parsing English/Vietnamese prose. |
+| `message` | Short message **vetted for public disclosure**. | Contains no internal exceptions, SQL, account secrets, or PII. |
+| `correlationId` | Trace ID for cross-referencing logs/incidents. | Not a credential; bound length and sanitize origin. |
+| `violation` | List of field violations via `field` and `issue`. | Set finite `maxOccurs`; avoid returning `rejectedValue` containing PII. |
+| `retryable` | Error-level retryability hint, if contract needs it. | Does not replace retry policy/idempotency; may be omitted. |
 
-**Không nên công bố mặc định:** stack trace, Java class name, package, SQL, đường dẫn file, host nội bộ, token, khóa bí mật, số tài khoản, mật khẩu, XML request đầy đủ, ID người dùng không cần thiết hoặc giá trị trường đã bị từ chối.
+**Never publish by default:** stack traces, Java class names, packages, SQL, file paths, internal hosts, tokens, secret keys, account numbers, passwords, full XML requests, unnecessary user IDs, or raw rejected field values.
 
-### 3.2. XSD hoàn chỉnh cho một phần tử OrderFaultDetail
+### 3.2. Complete XSD for an `OrderFaultDetail` Element
 
-File ví dụ `src/main/resources/xsd/order-fault-v1.xsd`:
+Sample file `src/main/resources/xsd/order-fault-v1.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -230,71 +230,71 @@ File ví dụ `src/main/resources/xsd/order-fault-v1.xsd`:
 </xs:schema>
 ```
 
-Các lựa chọn trên có chủ đích:
+These design choices are deliberate:
 
-1. **Namespace riêng `.../fault/v1`** phân biệt fault detail với request/response nghiệp vụ và tạo không gian versioning rõ ràng.
-2. `OrderFaultDetail` là **global element** để có QName dùng được trong WSDL fault message và JAXB root.
-3. Mã lỗi là **danh mục đóng**; mỗi giá trị có ý nghĩa ổn định. Khi muốn thêm mã, cần kiểm tra consumer cũ vì JAXB enum của họ có thể từ chối giá trị mới.
-4. `message` có độ dài tối đa nhưng XSD **không biết** đâu là PII: ứng dụng phải chỉ chọn thông điệp đã được phê duyệt.
-5. `violation` không bắt buộc và tối đa **20** để bảo vệ khỏi payload lỗi quá lớn. Nếu có hơn 20 lỗi, phía server có chính sách chọn một tập đại diện; không được tự thêm phần tử thứ 21.
-6. `field` là một **đường dẫn công khai theo hợp đồng** như `orderId` hoặc `items[2].quantity`, không phải tên cột `orders.customer_id` hay Java private field. XSD chỉ giới hạn độ dài; ứng dụng nên dùng allowlist các tên công khai được phép xuất hiện.
-7. `retryable` tùy chọn, không mang nghĩa “hãy retry ngay”; thời gian chờ và số lần retry phải theo vận hành/client policy và tính idempotent của operation.
+1. **Dedicated namespace `.../fault/v1`** separates fault details from business requests/responses and establishes a clear versioning boundary.
+2. `OrderFaultDetail` is a **global element** giving it a QName usable in WSDL fault messages and as a JAXB root.
+3. Error codes form a **closed catalog**; every value carries stable meaning. Before adding codes, check older consumers because their JAXB enums may reject unknown values.
+4. `message` has a max length, yet XSD **does not know** what is PII: the application must only emit pre-approved messages.
+5. `violation` is optional and capped at **20** to guard against oversized error payloads. If more than 20 violations occur, the server selects a representative subset; never emit a 21st item.
+6. `field` is a **contract-defined public path** like `orderId` or `items[2].quantity`, never a database column `orders.customer_id` or a Java private field. XSD bounds only length; the application should enforce an allowlist of public field names.
+7. `retryable` is optional and never means "retry immediately"; backoff and retry counts must follow operational/client policies and operation idempotency.
 
-### 3.3. Mã lỗi ứng dụng và mã SOAP không phải một
+### 3.3. Application Error Codes and SOAP Codes Are Not Identical
 
-| Tình huống | SOAP Fault cấp giao thức thường gặp | `err:code` | Việc client nên làm |
+| Scenario | Typical protocol SOAP Fault | `err:code` | What the client should do |
 | --- | --- | --- | --- |
-| `orderId` sai định dạng | SOAP 1.1 `Client` / SOAP 1.2 `Sender` | `ORDER_INVALID` | Sửa dữ liệu trước khi gửi lại. |
-| Đơn không tồn tại (hoặc cần che giấu việc tồn tại) | `Client` / `Sender` theo hợp đồng | `ORDER_NOT_FOUND` | Không retry liên tục cùng ID; hiển thị lỗi an toàn. |
-| Đơn đang ở trạng thái không thể hủy | `Client` / `Sender` | `ORDER_CONFLICT` | Kiểm tra trạng thái nghiệp vụ, không tự động lặp thao tác. |
-| Phụ thuộc hạ tầng tạm không đáp ứng | `Server` / `Receiver` | `SERVICE_UNAVAILABLE` nếu có chính sách công bố | Backoff/circuit breaker theo contract; xem idempotency. |
-| Lỗi lập trình hoặc exception không xác định | `Server` / `Receiver` | Có thể **không có business detail** | Báo lỗi an toàn, đối chiếu correlationId ở telemetry phía server. |
+| Malformed `orderId` | SOAP 1.1 `Client` / SOAP 1.2 `Sender` | `ORDER_INVALID` | Fix input data before resending. |
+| Order does not exist (or existence hidden) | `Client` / `Sender` per contract | `ORDER_NOT_FOUND` | Do not repeatedly retry the same ID; show safe error. |
+| Order in non-cancellable state | `Client` / `Sender` | `ORDER_CONFLICT` | Check business state; do not auto-repeat action. |
+| Infra dependency temporarily unresponsive | `Server` / `Receiver` | `SERVICE_UNAVAILABLE` if disclosure policy allows | Backoff/circuit breaker per contract; check idempotency. |
+| Code bug or unknown exception | `Server` / `Receiver` | May have **no business detail** | Report safe error; trace `correlationId` in server telemetry. |
 
-**Không lập quy tắc máy móc** rằng “mọi exception kiểm tra dữ liệu là SOAP Client, mọi exception khác là SOAP Server”. Phải phân biệt lỗi do input không phù hợp, trạng thái domain, quyền, lỗi phụ thuộc và bug, sau đó công bố mapping để các đối tác sử dụng ổn định.
+**Do not establish a mechanical rule** saying "every data-check exception is SOAP Client, every other exception is SOAP Server". Separate bad inputs, domain state, permissions, dependency outages, and bugs, then publish stable mappings for partners.
 
-### 3.4. Không trộn field violations với raw validation messages
+### 3.4. Do Not Mix Field Violations with Raw Validation Messages
 
-Một lỗi XSD validator có thể chứa văn bản phụ thuộc parser như `cvc-pattern-valid` hoặc XPath nội bộ. Không nên đưa nguyên câu từ `SAXParseException.getMessage()` vào Fault công khai, vì:
+An XSD validator error may contain parser-dependent strings such as `cvc-pattern-valid` or internal XPath expressions. Never echo raw `SAXParseException.getMessage()` in public Faults because:
 
-- Nội dung thay đổi theo JAXP provider/version.
-- Có thể bao gồm trích đoạn dữ liệu bị từ chối.
-- Không phải một mã lỗi ổn định để client lập trình.
-- Đôi khi chứa đường dẫn/schemaLocation hoặc thông tin cấu hình.
+- Wording varies across JAXP providers/versions.
+- It may quote rejected input values.
+- It is not a stable programmatic error code for clients.
+- It sometimes leaks file paths/`schemaLocation` or config details.
 
-Thay vào đó, **ánh xạ bằng bảng mã lỗi công khai**. Với lỗi ở trường `orderId`, công bố `field=orderId`, `issue=INVALID_FORMAT` và `code=ORDER_INVALID`. Chỉ làm vậy khi hệ thống có đủ thông tin **đáng tin cậy** để xác định trường và loại lỗi; nếu không, trả lỗi tổng quát không có `violation`.
+Instead, **map through a public error catalog**. For an `orderId` error, publish `field=orderId`, `issue=INVALID_FORMAT`, and `code=ORDER_INVALID`. Only do this when the system can **reliably** pinpoint the field and issue; otherwise return a generic fault without `violation`.
 
-## 4. Công bố typed detail trong WSDL 1.1
+## 4. Publishing Typed Details in WSDL 1.1
 
-Chỉ thêm `OrderFaultDetail` vào XSD chưa chắc đã đủ để đối tác biết **operation nào có thể phát sinh fault này**. Với một dịch vụ dùng **WSDL 1.1**, hãy mô tả fault trong **message**, **portType operation** và **SOAP binding** theo hợp đồng.
+Merely adding `OrderFaultDetail` to XSD does not tell partners **which operation can emit this fault**. For a **WSDL 1.1** service, declare the fault in **message**, **portType operation**, and **SOAP binding** per the contract.
 
-### 4.1. Phân biệt XSD element, WSDL message và SOAP Fault runtime
+### 4.1. Distinguishing XSD Elements, WSDL Messages, and Runtime SOAP Faults
 
 ```mermaid
 flowchart TD
     A["XSD: global element err:OrderFaultDetail"] --> B["WSDL message: OrderFaultMessage"]
     B --> C["wsdl:portType operation / wsdl:fault"]
     C --> D["wsdl:binding operation / soap:fault use=literal"]
-    D --> E["Client sinh fault type hoặc xử lý lỗi theo WSDL"]
-    A --> F["Spring-WS resolver tạo phần tử Detail"]
+    D --> E["Client generates fault type or handles error per WSDL"]
+    A --> F["Spring-WS resolver creates Detail element"]
     F --> G["SOAP Envelope / Body / Fault / detail"]
-    E <-->|"Hợp đồng XML"| G
+    E <-->|"XML Contract"| G
 ```
 
-| Thành phần | Trách nhiệm | Những điều không tự làm |
+| Component | Responsibility | What it does NOT do automatically |
 | --- | --- | --- |
-| **XSD global element** | Định nghĩa QName và cấu trúc `OrderFaultDetail`. | Không tự chọn Fault code hoặc tạo exception Java. |
-| **WSDL fault message** | Mô tả dữ liệu lỗi gắn với operation. | Không bắt server tự sinh đúng detail khi ném exception. |
-| **Spring-WS exception resolver** | Chọn Fault cấp SOAP và tạo nội dung detail lúc runtime. | Không thay thế WSDL/XSD hoặc thẩm định hợp đồng. |
-| **JAXB marshaller** | Chuyển Java detail object thành XML trong `detail`. | Không tự quyết định lỗi này được phép công bố ra ngoài. |
-| **SOAP client** | Nhận Fault và hiểu typed detail theo contract. | Không nên đoán nghĩa lỗi bằng việc parse `faultstring`. |
+| **XSD global element** | Defines the QName and structure of `OrderFaultDetail`. | Does not pick Fault codes or create Java exceptions. |
+| **WSDL fault message** | Documents the error payload bound to an operation. | Does not make the server auto-emit valid detail when throwing. |
+| **Spring-WS exception resolver** | Chooses the SOAP-level Fault and builds detail content at runtime. | Does not replace WSDL/XSD or contract validation. |
+| **JAXB marshaller** | Converts Java detail objects into XML inside `detail`. | Does not decide whether the error is safe to disclose. |
+| **SOAP client** | Receives the Fault and parses typed detail per contract. | Should not guess error meaning by parsing `faultstring`. |
 
-### 4.2. Trích đoạn WSDL minh họa
+### 4.2. Illustrative WSDL Excerpt
 
-Giả sử một WSDL 1.1 có `targetNamespace="https://example.com/orders/service/v1"`, prefix `tns` cho namespace dịch vụ và `err` cho namespace lỗi, cùng các `GetOrderRequestMessage`/`GetOrderResponseMessage` đã được định nghĩa. Phần fault có thể được khai báo:
+Suppose a WSDL 1.1 uses `targetNamespace="https://example.com/orders/service/v1"`, prefix `tns` for the service namespace, and `err` for the fault namespace, with `GetOrderRequestMessage`/`GetOrderResponseMessage` already defined. The fault section can be declared as:
 
 ```xml
-<!-- Trích đoạn bên trong wsdl:definitions; các namespace,
-     request/response messages và wsdl:service được khai báo ở ngoài. -->
+<!-- Excerpt inside wsdl:definitions; namespaces,
+     request/response messages, and wsdl:service are declared externally. -->
 <wsdl:message name="OrderFaultMessage">
     <wsdl:part name="fault"
                element="err:OrderFaultDetail"/>
@@ -329,21 +329,21 @@ Giả sử một WSDL 1.1 có `targetNamespace="https://example.com/orders/servi
 </wsdl:binding>
 ```
 
-**Lưu ý về ví dụ:** đây là trích đoạn, **không phải WSDL độc lập**. WSDL hoàn chỉnh còn cần khai báo namespace của `wsdl`, `soap`, `tns`, `err`; phần `wsdl:types` tham chiếu/import XSD, request/response messages và `wsdl:service`/port/address. Nếu XSD lỗi nằm ở namespace khác XSD nghiệp vụ, phần `wsdl:types` cần đưa schema đó vào mô hình contract theo cách hợp lệ.
+**Example note:** this is an excerpt, **not a standalone WSDL**. A complete WSDL also needs namespace declarations for `wsdl`, `soap`, `tns`, and `err`; a `wsdl:types` section referencing/importing XSDs; request/response messages; and `wsdl:service`/port/address. When the fault XSD lives in a different namespace than the business XSD, `wsdl:types` must import that schema properly into the contract model.
 
-**Đọc ba vị trí của fault trong WSDL:**
+**Reading the three fault locations in WSDL:**
 
-1. `wsdl:message` tham chiếu **global element** `err:OrderFaultDetail`, không tham chiếu tùy tiện một kiểu Java.
-2. `wsdl:portType/wsdl:operation/wsdl:fault` gắn fault với một operation cụ thể.
-3. `wsdl:binding/wsdl:operation/wsdl:fault/soap:fault` khai báo cách SOAP binding truyền fault bằng literal XML.
+1. `wsdl:message` references the **global element** `err:OrderFaultDetail`, never an arbitrary Java type.
+2. `wsdl:portType/wsdl:operation/wsdl:fault` binds the fault to a specific operation.
+3. `wsdl:binding/wsdl:operation/wsdl:fault/soap:fault` specifies how the SOAP binding transmits the fault as literal XML.
 
-Tên `OrderFault` ở WSDL và QName `err:OrderFaultDetail` **không phải cùng một tên**: tên thứ nhất định danh WSDL fault, QName thứ hai định danh phần tử XML trong SOAP Detail.
+The WSDL name `OrderFault` and the QName `err:OrderFaultDetail` **are not the same name**: the first names the WSDL fault, while the second identifies the XML element inside SOAP Detail.
 
-### 4.3. DefaultWsdl11Definition có thể nhận diện hậu tố Fault
+### 4.3. `DefaultWsdl11Definition` Can Detect `Fault` Suffixes
 
-Spring-WS cung cấp `DefaultWsdl11Definition` để sinh WSDL từ XSD theo quy ước hậu tố. Các thuộc tính như `requestSuffix`, `responseSuffix` và **`faultSuffix`** ảnh hưởng việc phát hiện message/operation tương ứng.
+Spring-WS provides `DefaultWsdl11Definition` to generate WSDLs from XSDs via suffix conventions. Properties such as `requestSuffix`, `responseSuffix`, and **`faultSuffix`** govern detection of the corresponding messages/operations.
 
-Ví dụ:
+Example:
 
 ```java
 DefaultWsdl11Definition wsdl = new DefaultWsdl11Definition();
@@ -354,38 +354,38 @@ wsdl.setSchema(ordersSchema);
 wsdl.setFaultSuffix("Fault");
 ```
 
-Đây là một **cấu hình minh họa** (giả định đã có bean `ordersSchema` và các import cần thiết). Nếu fault element được đặt tên `GetOrderFault` hoặc theo quy ước nhất quán mà bộ provider hiểu, nó có thể được phát hiện khi sinh WSDL. **`OrderFaultDetail` không kết thúc bằng `Fault`**, vì vậy đừng tự giả định cấu hình trên sẽ sinh đúng `wsdl:fault` cần thiết.
+This is an **illustrative configuration** (assuming an `ordersSchema` bean and required imports exist). If a fault element is named `GetOrderFault` or follows a consistent convention understood by the provider, WSDL generation may detect it. **`OrderFaultDetail` does not end with `Fault`**, so never assume the configuration above will generate the exact `wsdl:fault` you need.
 
-Với hợp đồng nhiều schema/namespace hoặc đã được đối tác phê duyệt, nên:
+For multi-schema/multi-namespace contracts or partner-approved contracts, always:
 
-- Xem WSDL **thực sự được công bố** tại URL public.
-- Kiểm tra tên `wsdl:fault`, `wsdl:part element`, SOAP binding và tất cả import.
-- Dùng **WSDL tĩnh đã quản trị** hoặc provider/configuration phù hợp khi suy luận theo hậu tố không biểu diễn đúng fault contract.
-- Có **contract test cho WSDL**, không chỉ test class Java đã khởi tạo.
+- Inspect the WSDL **actually served** at the public URL.
+- Verify `wsdl:fault` names, `wsdl:part element`, SOAP bindings, and all imports.
+- Use a **managed static WSDL** or a custom provider/configuration whenever suffix inference fails to express your fault contract accurately.
+- Maintain **contract tests on the WSDL**, not solely on instantiated Java classes.
 
-`DefaultWsdl11Definition` không tự tạo typed detail ở runtime. Dù WSDL khai báo fault đúng, server vẫn cần một **exception resolver** tạo SOAP Fault với `OrderFaultDetail` thực tế.
+`DefaultWsdl11Definition` does not generate typed details at runtime. Even with a valid WSDL fault declaration, the server still needs an **exception resolver** producing SOAP Faults with actual `OrderFaultDetail` payloads.
 
-## 5. Ranh giới exception nội bộ và mã lỗi công khai
+## 5. Boundary Between Internal Exceptions and Public Error Codes
 
-Trước khi triển khai resolver, cần **quy ước lỗi nào được phép xuất ra như business detail**.
+Before writing a resolver, **decide which errors are permitted to surface as business details**.
 
-### 5.1. Đừng serialize exception trực tiếp
+### 5.1. Do Not Serialize Exceptions Directly
 
-Ví dụ cần tránh:
+Examples to avoid:
 
 ```java
-// Phản diện: message có thể chứa SQL, ID, token hoặc đường dẫn nội bộ.
+// Anti-pattern: message may contain SQL, IDs, tokens, or internal paths.
 String publicMessage = exception.getMessage();
 
-// Phản diện: stack trace và tên class Java là chi tiết triển khai.
+// Anti-pattern: stack traces and Java class names are implementation details.
 String publicDetail = exception.toString();
 ```
 
-Những thông tin này không ổn định theo thời gian, gây lộ dữ liệu và buộc client phụ thuộc vào stack Java. Thay vào đó, tầng ứng dụng nên tạo một lỗi **đã phân loại** với mã lỗi nội bộ được ánh xạ sang mã lỗi của hợp đồng.
+These are unstable over time, leak internal data, and couple clients to Java stack traces. Instead, the application layer should throw a **classified** error with an internal code mapped cleanly to the contracted code.
 
-### 5.2. Xây kiểu lỗi nghiệp vụ tường minh
+### 5.2. Building Explicit Business Error Types
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```java
 import java.util.List;
@@ -437,51 +437,51 @@ public final class PublicOrderFaultException
 }
 ```
 
-Đây là các **khai báo loại Java riêng biệt** (thực tế đặt vào nhiều file Java cùng package), không phải một file `.java` chứa nhiều public top-level types. Các kiểu này minh họa cách đưa mã lỗi và danh sách violation qua ranh giới application/service; chúng **không phải JAXB contract classes**.
+These are **separate Java type declarations** (in practice placed in separate `.java` files within the package), not a single `.java` file holding multiple public top-level types. They demonstrate passing error codes and violations across the application/service boundary; they **are not JAXB contract classes**.
 
-**Lưu ý an toàn:**
+**Safety notes:**
 
-- Chỉ cho phép các giá trị `PublicOrderError` đã được thẩm định, không nhận `code` tùy ý từ input.
-- `publicField` phải đến từ **allowlist tên trường XML công khai**, ví dụ `orderId`, không lấy trực tiếp một chuỗi người dùng hoặc tên trường persistence.
-- Giới hạn số violation và độ dài trường khi ánh xạ, không tin mọi exception chứa dữ liệu an toàn.
-- Không dùng `getMessage()` của bất kỳ exception chưa phân loại làm `err:message`.
-- Những lỗi nội bộ như JDBC, lỗi TLS, timeout dependency hoặc `NullPointerException` không được tùy tiện bọc thành `PublicOrderFaultException` với detail tiết lộ nguyên nhân.
+- Allow only vetted `PublicOrderError` values; never accept arbitrary `code` values from input.
+- `publicField` must come from an **allowlist of public XML field names** like `orderId`, never directly from user strings or persistence column names.
+- Bound violation count and field lengths during mapping; never assume every exception holds safe data.
+- Never use `getMessage()` from an unclassified exception as `err:message`.
+- Internal failures such as JDBC errors, TLS failures, dependency timeouts, or `NullPointerException` must never be wrapped into `PublicOrderFaultException` with details exposing internal causes.
 
-### 5.3. Phân nhóm lỗi trước khi xuất XML
+### 5.3. Categorizing Errors Before Emitting XML
 
 ```mermaid
 flowchart TD
-    A["Exception trong SOAP processing"] --> B{"Có được phân loại thành public business fault?"}
-    B -->|Có| C["Chọn SOAP Client/Sender theo policy"]
+    A["Exception during SOAP processing"] --> B{"Classified as public business fault?"}
+    B -->|Yes| C["Select SOAP Client/Sender per policy"]
     C --> D["Map public code/violation, safe message"]
-    D --> E["Marshal err:OrderFaultDetail vào Fault detail"]
-    B -->|Không| F{"Lỗi xử lý giao thức hoặc WS-Security?"}
-    F -->|Có| G["Resolver / interceptor chuyên trách xử lý"]
-    F -->|Không| H["SOAP Server/Receiver với thông điệp chung"]
-    E --> I["Gửi SOAP Fault và lưu trace nội bộ"]
+    D --> E["Marshal err:OrderFaultDetail into Fault detail"]
+    B -->|No| F{"Protocol or WS-Security error?"}
+    F -->|Yes| G["Dedicated resolver / interceptor handles"]
+    F -->|No| H["SOAP Server/Receiver with generic message"]
+    E --> I["Send SOAP Fault and record internal trace"]
     G --> I
     H --> I
 ```
 
-Nếu nghiệp vụ yêu cầu phân biệt một số lỗi tạm thời (`SERVICE_UNAVAILABLE`), hãy thêm **exception type/mapping công khai có kiểm soát** và thử retry policy phù hợp. Đừng mặc định mọi exception phía server phải có typed detail; đôi khi **không có detail** là lựa chọn an toàn hơn để tránh rò thông tin triển khai.
+If the business requires distinguishing certain transient errors (`SERVICE_UNAVAILABLE`), add a **controlled public exception type/mapping** and test retry policies accordingly. Never assume every server-side exception needs a typed detail; sometimes **having no detail** is safer to avoid leaking implementation internals.
 
-## 6. Spring-WS: dùng resolver để tạo Fault detail có JAXB
+## 6. Spring-WS: Using a Resolver to Write Fault Detail with JAXB
 
-Spring-WS có các thành phần chuyên xử lý exception thành SOAP Fault:
+Spring-WS offers dedicated components to turn exceptions into SOAP Faults:
 
-| Thành phần | Điểm mạnh | Giới hạn |
+| Component | Strengths | Limitations |
 | --- | --- | --- |
-| `SimpleSoapExceptionResolver` | Sinh Fault cơ bản, có callback `customizeFault(MessageContext, Object, Exception, SoapFault)`. | Không tự hiểu mã lỗi nghiệp vụ; mặc định có thể dựa vào exception message. |
-| `SoapFaultMappingExceptionResolver` | Map exception class sang Fault code/string/reason; callback `customizeFault(Object, Exception, SoapFault)` có thể thêm detail. | Phải tự xây payload detail, kiểm soát lỗi không được công bố. |
-| `SoapFaultAnnotationExceptionResolver` | Dùng annotation `@SoapFault` trên exception để chọn fault definition. | Annotation không tự tạo XML detail nghiệp vụ; có thể kết hợp tùy chỉnh resolver/hạ tầng. |
-| `PayloadValidatingInterceptor` | Kiểm tra request/response XML theo XSD, xử lý lỗi validation ở chuỗi interceptor. | Lỗi validation có thể được xử lý **ngoài** exception resolver của nghiệp vụ. |
-| WS-Security interceptor / SOAP protocol layer | Xử lý lỗi chữ ký, token, `mustUnderstand`, SOAP version theo trách nhiệm tương ứng. | Không nên ép các lỗi này đi qua business detail bằng mọi giá. |
+| `SimpleSoapExceptionResolver` | Creates basic Faults; offers `customizeFault(MessageContext, Object, Exception, SoapFault)`. | Does not know business error codes; defaults to exception message. |
+| `SoapFaultMappingExceptionResolver` | Maps exception classes to Fault code/string/reason; `customizeFault(Object, Exception, SoapFault)` can add detail. | Must build detail payload yourself and restrict undisclosed errors. |
+| `SoapFaultAnnotationExceptionResolver` | Uses `@SoapFault` annotations on exceptions to select fault definitions. | Annotation does not auto-create business XML detail; combine with custom resolver/infra. |
+| `PayloadValidatingInterceptor` | Validates request/response XML against XSD in the interceptor chain. | Validation errors may be handled **outside** business exception resolvers. |
+| WS-Security interceptor / SOAP protocol layer | Handles signatures, tokens, `mustUnderstand`, and SOAP versions per responsibility. | Never force these errors through business detail paths indiscriminately. |
 
-Với chủ đề **typed detail do business exception tạo ra**, `SoapFaultMappingExceptionResolver` là một lựa chọn dễ minh họa: nó cấu hình Fault code chung, sau đó callback `customizeFault` tạo XML detail từ JAXB object.
+For **typed details driven by business exceptions**, `SoapFaultMappingExceptionResolver` is straightforward: it configures top-level Fault codes, and its `customizeFault` callback builds XML details from JAXB objects.
 
-### 6.1. Cấu hình JAXB cho fault schema
+### 6.1. Configuring JAXB for the Fault Schema
 
-Giả sử XJC sinh các lớp từ `order-fault-v1.xsd` vào `com.example.orders.fault.v1`, với các class/enum minh họa:
+Suppose XJC generates classes from `order-fault-v1.xsd` into `com.example.orders.fault.v1`, producing classes/enums such as:
 
 ```text
 com/example/orders/fault/v1/
@@ -493,9 +493,9 @@ com/example/orders/fault/v1/
   package-info.java
 ```
 
-Tên chính xác phụ thuộc bản XJC và binding customization; với global element chứa anonymous complex type như schema mục 3, `OrderFaultDetail` thường có `@XmlRootElement`. Nếu XJC sinh root dưới dạng `JAXBElement<OrderFaultType>`, phải dùng `ObjectFactory` tương ứng khi marshal.
+Exact names depend on the XJC version and binding customizations; for a global element with an anonymous complex type like section 3's schema, `OrderFaultDetail` normally carries `@XmlRootElement`. If XJC generates a root as `JAXBElement<OrderFaultType>`, use the corresponding `ObjectFactory` when marshalling.
 
-Một Spring bean `Jaxb2Marshaller`:
+A Spring `Jaxb2Marshaller` bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -513,32 +513,32 @@ public class FaultBindingConfiguration {
 }
 ```
 
-`setContextPath` yêu cầu package JAXB/XJC có metadata phù hợp như `ObjectFactory` hoặc `jaxb.index`. Với tập class JAXB viết tay, `setClassesToBeBound(...)` cũng có thể phù hợp. **JAXB API/runtime phải cùng thế hệ**: Spring Framework 6 / các bản Spring-WS Jakarta dùng `jakarta.xml.bind.*`, trong khi code JAXB 2.x cũ dùng `javax.xml.bind.*`. Không sửa generated source bằng cách thay chuỗi package thủ công.
+`setContextPath` requires the JAXB/XJC package to contain metadata such as `ObjectFactory` or `jaxb.index`. For hand-written JAXB classes, `setClassesToBeBound(...)` may also fit. **JAXB API and runtime must share the same generation**: Spring Framework 6 / Jakarta-based Spring-WS versions use `jakarta.xml.bind.*`, whereas older JAXB 2.x code uses `javax.xml.bind.*`. Never edit generated sources via manual package string replacements.
 
-### 6.2. Dùng SoapFaultDetail.getResult() để marshal root element
+### 6.2. Using `SoapFaultDetail.getResult()` to Marshal the Root Element
 
-Spring-WS cung cấp `SoapFault.addFaultDetail()`, và `SoapFaultDetail.getResult()` là một `javax.xml.transform.Result` có thể dùng để **marshal trực tiếp phần tử lỗi nghiệp vụ vào bên trong Detail**.
+Spring-WS provides `SoapFault.addFaultDetail()`, and `SoapFaultDetail.getResult()` returns a `javax.xml.transform.Result` usable to **marshal the business error element directly inside Detail**.
 
-Đây là khác biệt quan trọng giữa:
+Understand the structure clearly:
 
 ```text
-SOAP Fault (giao thức)
+SOAP Fault (protocol)
     └── detail / Detail (container)
-          └── err:OrderFaultDetail (root JAXB từ XSD)
+          └── err:OrderFaultDetail (JAXB root from XSD)
                 ├── err:code
                 ├── err:message
                 ├── err:correlationId
                 └── err:violation ...
 ```
 
-Không nên vừa tự tạo `detail.addFaultDetailElement(QName("OrderFaultDetail"))` **rồi** marshal một `OrderFaultDetail` có root cùng tên vào `getResult()` của element đó: cách làm này có nguy cơ tạo **hai lớp root lồng nhau**. Hãy chọn **một** trong hai cách:
+Never call `detail.addFaultDetailElement(QName("OrderFaultDetail"))` **and then** marshal an `OrderFaultDetail` root of the same name into that element's `getResult()`: that risks creating **two nested roots**. Pick **one** of these approaches:
 
-1. **Typed JAXB root:** gọi `fault.addFaultDetail().getResult()` rồi marshal nguyên phần tử `OrderFaultDetail` vào container.
-2. **Xây element thủ công:** gọi `detail.addFaultDetailElement(QName)` rồi ghi **nội dung con** của element qua API/XML Result tương ứng, không marshal thêm một root trùng tên.
+1. **Typed JAXB root:** call `fault.addFaultDetail().getResult()` and marshal the entire `OrderFaultDetail` element into the container.
+2. **Manual element construction:** call `detail.addFaultDetailElement(QName)` and write only its **child contents** via the corresponding XML Result API, without marshalling a duplicate root.
 
-### 6.3. Custom resolver với JAXB
+### 6.3. Custom Resolver with JAXB
 
-Đoạn sau minh họa một resolver hoàn chỉnh ở lớp **business SOAP fault**, giả định có `PublicOrderFaultException` từ mục 5, JAXB classes sinh từ XSD và một bean `CorrelationIdProvider` trả về ID đã được tạo/chuẩn hóa an toàn:
+The snippet below illustrates a complete resolver at the **business SOAP fault** layer, assuming `PublicOrderFaultException` from section 5, XSD-generated JAXB classes, and a `CorrelationIdProvider` bean returning a safely generated/sanitized ID:
 
 ```java
 import org.springframework.oxm.jaxb.Jaxb2Marshaller;
@@ -569,7 +569,7 @@ public final class OrderDetailFaultResolver
             Object endpoint, Exception exception, SoapFault fault) {
 
         if (!(exception instanceof PublicOrderFaultException error)) {
-            return; // Fault chung, không tiết lộ exception nội bộ.
+            return; // Generic Fault; never disclose internal exceptions.
         }
 
         OrderFaultDetail payload = new OrderFaultDetail();
@@ -610,9 +610,9 @@ public final class OrderDetailFaultResolver
 
     private static String safePublicMessage(PublicOrderError code) {
         return switch (code) {
-            case ORDER_INVALID -> "Yêu cầu không hợp lệ";
-            case ORDER_NOT_FOUND -> "Không tìm thấy đơn hàng";
-            case ORDER_CONFLICT -> "Không thể thực hiện ở trạng thái hiện tại";
+            case ORDER_INVALID -> "Invalid request";
+            case ORDER_NOT_FOUND -> "Order not found";
+            case ORDER_CONFLICT -> "Operation not permitted in current state";
         };
     }
 
@@ -620,13 +620,13 @@ public final class OrderDetailFaultResolver
         return switch (candidate) {
             case "orderId", "quantity", "requestedAt" -> candidate;
             default -> throw new IllegalArgumentException(
-                "Tên trường lỗi không được công bố");
+                "Error field name is not approved for disclosure");
         };
     }
 }
 ```
 
-`CorrelationIdProvider` là **abstraction do ứng dụng định nghĩa**, không phải interface dựng sẵn của Spring-WS; ví dụ có thể định nghĩa:
+`CorrelationIdProvider` is an **application-defined abstraction**, not a built-in Spring-WS interface; for example:
 
 ```java
 public interface CorrelationIdProvider {
@@ -634,22 +634,22 @@ public interface CorrelationIdProvider {
 }
 ```
 
-Implementation cần trả một ID đã được server tạo hoặc kiểm tra và chuẩn hóa, khớp pattern `[A-Za-z0-9_-]{1,64}` của XSD; không lấy nguyên giá trị không giới hạn từ SOAP Header hoặc HTTP header.
+Implementations must return an ID generated by the server or validated/sanitized to match the XSD pattern `[A-Za-z0-9_-]{1,64}`; never take unbounded raw values from SOAP Headers or HTTP headers.
 
-**Điểm phải hiểu đúng trong mã:**
+**Critical points in this code:**
 
-- `customizeFault` nhận **Fault đã được resolver tạo**, nên không tự tạo SOAP Envelope.
-- Chỉ exception `PublicOrderFaultException` được chuyển thành **business detail**; lỗi không nhận diện được không có detail nghiệp vụ.
-- `payload.getViolation().add(...)` phù hợp dạng **JAXB live list** thường được XJC sinh cho `maxOccurs>1`.
-- `marshaller.marshal(payload, detail.getResult())` tạo đúng root `err:OrderFaultDetail` theo JAXB metadata. Không xây XML bằng nối chuỗi.
-- Các helper ánh xạ **mã nội bộ → enum hợp đồng** và **thông điệp công khai cố định**; không dùng `exception.getMessage()`.
-- Nếu marshalling detail lỗi, exception resolver có thể lỗi ngay khi đang xử lý một exception khác. Vì vậy cần test schema/binding và fallback xử lý phù hợp; không coi `customizeFault` là vùng chắc chắn không ném lỗi.
+- `customizeFault` receives a **Fault already created by the resolver**, so it does not create a SOAP Envelope itself.
+- Only `PublicOrderFaultException` produces **business detail**; unrecognized exceptions carry no business detail.
+- `payload.getViolation().add(...)` matches the **JAXB live list** pattern typically generated by XJC for `maxOccurs>1`.
+- `marshaller.marshal(payload, detail.getResult())` produces the exact `err:OrderFaultDetail` root per JAXB metadata. Never construct XML via string concatenation.
+- Helpers map **internal codes → contract enums** and **fixed public messages**; never use `exception.getMessage()`.
+- If detail marshalling fails, the exception resolver itself can fail while handling another exception. Test schema/binding and fallback paths thoroughly; never treat `customizeFault` as guaranteed exception-free.
 
-**Lưu ý về code:** Các class Java trong mục 5–6 là **những ví dụ tách file** của một ứng dụng dùng Java 17+/Spring-WS/Jakarta JAXB tương thích; chưa bao gồm toàn bộ import bean, component scanning, mã service, package declaration và HTTP setup. Không ghi đè lớp Java do XJC sinh để bổ sung những trường ngoài XSD.
+**Code note:** Java classes in sections 5–6 are **multi-file illustrative examples** of an app using compatible Java 17+/Spring-WS/Jakarta JAXB; full imports, bean scanning, service code, package declarations, and HTTP setup are omitted. Never edit XJC-generated Java classes to add fields outside the XSD.
 
-### 6.4. Đăng ký resolver và định nghĩa Fault code an toàn
+### 6.4. Registering the Resolver and Safe Fault Codes
 
-Để `OrderDetailFaultResolver` được dispatcher sử dụng, đăng ký nó như một bean Spring và khai báo mapping cho exception công khai:
+To make `OrderDetailFaultResolver` active for the dispatcher, register it as a Spring bean and map the public exception:
 
 ```java
 import java.util.Properties;
@@ -691,21 +691,21 @@ public class OrderFaultResolverConfiguration {
 }
 ```
 
-Đoạn trên minh họa **SOAP 1.1 Fault code `Client`/`Server`** qua Spring-WS mapping editor. Với SOAP 1.2, cần kiểm tra hạ tầng đã chọn đúng `Sender`/`Receiver` và Reason/Detail theo version trước khi đưa vào production. `resolver.setOrder(0)` chỉ định vị trí trong danh sách exception resolvers; nếu ứng dụng còn resolver khác, thứ tự thực tế và danh sách exception mà mỗi resolver xử lý phải được kiểm thử.
+This shows **SOAP 1.1 Fault codes `Client`/`Server`** via Spring-WS's mapping editor. For SOAP 1.2, verify your infrastructure emits proper `Sender`/`Receiver` codes and version-accurate Reason/Detail before production. `resolver.setOrder(0)` sets position among exception resolvers; if other resolvers exist, test actual execution order and which exceptions each handles.
 
-**Giải thích hành vi:**
+**Behavior explained:**
 
-- Exception `PublicOrderFaultException` được ánh xạ sang Fault phía client/sender và có `OrderFaultDetail`.
-- Exception khác không thuộc loại này đi theo **default fault** với thông điệp chung và **không có business detail**.
-- `FaultDefinition` quyết định code và reason; phần tử XML bên trong detail được tạo ở `customizeFault`, không đến từ `faultstring`.
-- Bean `CorrelationIdProvider` phải được cấu hình thực sự. Có thể lấy ID từ một ngữ cảnh request đáng tin cậy và đã chuẩn hóa. Không đặt một biến `currentId` mutable vào singleton resolver để lưu trạng thái từng request.
-- Khi application dùng nhiều bộ JAXB cho các namespace khác nhau, qualifier giúp tránh inject nhầm marshaller của **success payload** vào **fault detail**.
+- `PublicOrderFaultException` maps to a client/sender Fault carrying `OrderFaultDetail`.
+- Other exceptions fall into the **default fault** with a generic message and **no business detail**.
+- `FaultDefinition` controls code and reason; XML elements inside `detail` are built in `customizeFault`, not from `faultstring`.
+- `CorrelationIdProvider` must be properly configured—pulling IDs from a trusted, sanitized request context. Never put a mutable `currentId` field on a singleton resolver to store per-request state.
+- When an application uses multiple JAXB contexts across namespaces, qualifiers prevent injecting the **success payload** marshaller into **fault detail** handling.
 
-**Không coi cấu hình này là “bắt mọi exception rồi public hết detail”**. Một số lỗi phát sinh trong parsing, validation, SOAP Header/WS-Security hoặc trước endpoint mapping có thể được xử lý ở tầng khác, không đi qua resolver này. Phải thử nhiều đường lỗi để biết kết quả thật.
+**Do not treat this setup as "catching every exception and exposing all details".** Errors in parsing, validation, SOAP Headers/WS-Security, or pre-endpoint mapping may be handled elsewhere without reaching this resolver. Test all failure paths to confirm real behavior.
 
-### 6.5. Endpoint nghiệp vụ phát sinh lỗi ra sao?
+### 6.5. How Does a Business Endpoint Raise Errors?
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```java
 import java.util.List;
@@ -750,27 +750,27 @@ public class OrderEndpoint {
 }
 ```
 
-Ví dụ dùng **validation bổ sung để minh họa mapping exception**, không phải lý do bỏ XSD validation. `OrderQueryService.findVisibleOrder` được giả định lọc đơn hàng theo danh tính **đã xác thực và được cấp quyền**; request chứa ID đúng pattern không chứng minh người dùng có quyền. `GetOrderRequest`/`GetOrderResponse` là mô hình JAXB/XJC của hợp đồng **thành công**, khác `OrderFaultDetail` ở namespace lỗi.
+This uses **supplementary validation to illustrate exception mapping**, not as a reason to skip XSD validation. `OrderQueryService.findVisibleOrder` is assumed to filter orders by the **authenticated and authorized** identity; a syntactically valid ID does not prove user permission. `GetOrderRequest`/`GetOrderResponse` belong to the **success** JAXB/XJC model, distinct from `OrderFaultDetail` in the fault namespace.
 
-Ở dự án thật, nên tách validation/domain policy khỏi endpoint, để application service phát sinh lỗi được phân loại. Đối với trường hợp cần che giấu một tài nguyên, có thể trả cùng mã `ORDER_NOT_FOUND` cho cả “không có” và “không có quyền”, theo chính sách bảo mật đã chọn; không phát hiện trạng thái tồn tại bí mật qua message khác nhau.
+In real projects, keep validation/domain policies out of the endpoint so application services emit classified errors. When a resource must be hidden, return `ORDER_NOT_FOUND` for both "does not exist" and "unauthorized" per your security policy; never reveal secret existence via differing messages.
 
-### 6.6. Lỗi XSD validation và lỗi WS-Security không nhất thiết đi qua business resolver
+### 6.6. XSD Validation and WS-Security Errors Do Not Necessarily Reach the Business Resolver
 
-Một request thiếu `orderId` có thể bị `PayloadValidatingInterceptor` chặn **trước khi gọi endpoint**. Khi đó `PublicOrderFaultException` của ví dụ chưa hề được tạo, nên `customizeFault` không được gọi chỉ vì request sai XSD.
+A request missing `orderId` may be rejected by `PayloadValidatingInterceptor` **before calling the endpoint**. In that case `PublicOrderFaultException` was never thrown, so `customizeFault` never runs for that XSD failure.
 
-Nếu muốn lỗi validation cũng có một typed detail thống nhất, cần **thiết kế riêng đường chuyển đổi lỗi validation** (ví dụ mở rộng interceptor/exception resolver phù hợp với phiên bản Spring-WS), chuyển một tập lỗi **đã rút gọn và loại thông tin nhạy cảm** thành `ORDER_INVALID` và kiểm thử đầy đủ. Không mặc định `PayloadValidatingInterceptor` sẽ tự sử dụng `OrderDetailFaultResolver` ở trên.
+If validation errors also need a unified typed detail, **explicitly design a validation-error conversion path** (e.g., extending the interceptor/exception resolver per your Spring-WS version), mapping a **redacted, sanitized** subset into `ORDER_INVALID` and testing thoroughly. Never assume `PayloadValidatingInterceptor` automatically calls `OrderDetailFaultResolver`.
 
-Tương tự, lỗi chữ ký XML, timestamp, token hoặc `mustUnderstand` có thể do security/giao thức tạo SOAP Fault theo quy tắc riêng. Không tự ý thay lỗi bảo mật thành `ORDER_INVALID` chỉ để giữ một hình dạng `detail` cho tất cả trường hợp.
+Likewise, XML signature, timestamp, token, or `mustUnderstand` errors are handled by security/protocol rules. Never replace security failures with `ORDER_INVALID` just to keep one `detail` shape everywhere.
 
-### 6.7. Ghi XML bằng tay khi không dùng JAXB
+### 6.7. Writing XML Manually Without JAXB
 
-Spring-WS cũng có API `SoapFaultDetail.addFaultDetailElement(QName)`. Khi một ứng dụng không dùng JAXB cho Fault schema, có thể:
+Spring-WS also provides `SoapFaultDetail.addFaultDetailElement(QName)`. When an app does not use JAXB for the Fault schema, you can:
 
-1. Tạo một detail entry `{https://example.com/orders/fault/v1}OrderFaultDetail` bằng `addFaultDetailElement(...)`.
-2. Ghi các phần tử con `code`, `message`, `correlationId` và `violation` bằng DOM, StAX hoặc transformer vào `SoapFaultDetailElement.getResult()`.
-3. Đảm bảo thứ tự, QName, cardinality và escaping đúng XSD; validate XML tạo ra bằng XSD.
+1. Create a detail entry `{https://example.com/orders/fault/v1}OrderFaultDetail` via `addFaultDetailElement(...)`.
+2. Write child elements `code`, `message`, `correlationId`, and `violation` via DOM, StAX, or a transformer into `SoapFaultDetailElement.getResult()`.
+3. Ensure XSD ordering, QNames, cardinality, and escaping; validate the emitted XML against the XSD.
 
-Ví dụ chỉ tạo phần tử container và một text **không đủ** diễn tả `OrderFaultDetail` đầy đủ:
+Creating only the container and plain text is **insufficient** to express `OrderFaultDetail`:
 
 ```java
 import javax.xml.namespace.QName;
@@ -785,32 +785,32 @@ SoapFaultDetailElement entry = detail.addFaultDetailElement(
     )
 );
 
-// entry.getResult() nhận XML con do serializer ghi vào.
-// KHÔNG marshal tiếp một OrderFaultDetail root trùng tên vào đây.
+// entry.getResult() receives child XML written by a serializer.
+// DO NOT marshal another OrderFaultDetail root with the same name inside here.
 ```
 
-Với contract nhiều trường như ví dụ, **marshaller JAXB** thường ít lỗi thủ công hơn. Nếu cần xây DOM/StAX, hãy kiểm tra namespace đầy đủ và dùng XML writer thay vì nối chuỗi `"<err:code>" + userInput + "</err:code>"`. Data từ client phải được escape và giảm thiểu, kể cả khi chỉ ghi vào Fault detail.
+For multi-field contracts like this example, a **JAXB marshaller** is far less error-prone. If using DOM/StAX, check full namespaces and use XML writers rather than concatenating `"<err:code>" + userInput + "</err:code>"`. Client-derived data must be escaped and minimized even inside Fault details.
 
-## 7. SOAP client đọc typed detail ra sao?
+## 7. How Does a SOAP Client Read Typed Details?
 
-Phần detail chỉ hữu ích khi consumer biết **phân loại lỗi một cách máy đọc được**. Với `WebServiceTemplate`, cấu hình fault resolver thông dụng có thể ném `SoapFaultClientException` khi nhận SOAP Fault. Khi đó, code client đọc `SoapFault` và những detail entries.
+Detail payloads only pay off when consumers can **classify errors programmatically**. With `WebServiceTemplate`, standard fault resolvers throw `SoapFaultClientException` upon receiving a SOAP Fault, allowing client code to inspect `SoapFault` and its detail entries.
 
-### 7.1. Không dựa vào faultstring để rẽ nhánh nghiệp vụ
+### 7.1. Do Not Branch Business Logic on `faultstring`
 
-Ví dụ phản diện:
+Anti-pattern:
 
 ```java
-// Dễ hỏng khi server đổi câu chữ hoặc ngôn ngữ.
+// Fragile whenever the server rewords or localizes messages.
 if (ex.getFaultStringOrReason().contains("order not found")) {
     // ...
 }
 ```
 
-Fault string/Reason nhằm mô tả cho con người; văn bản có thể được bản địa hóa. Client nên quyết định theo **QName `OrderFaultDetail` + `code`** và các mã `issue` đã được hợp đồng hóa.
+Fault string/Reason is for humans and may be localized. Clients should branch on **QName `OrderFaultDetail` + `code`** and contracted `issue` codes.
 
-### 7.2. Đọc detail entry và unmarshal JAXB
+### 7.2. Reading Detail Entries and Unmarshalling with JAXB
 
-Ví dụ logic xử lý một `SoapFaultClientException`:
+Example logic handling `SoapFaultClientException`:
 
 ```java
 import java.util.Iterator;
@@ -864,76 +864,76 @@ public final class OrderClientFaultReader {
                 return result;
             }
             throw new IllegalStateException(
-                "Order fault detail có binding không mong đợi");
+                "Order fault detail has an unexpected binding");
         }
         return null;
     }
 }
 ```
 
-`SoapFaultDetailElement.getSource()` là XML của **detail entry**, không phải của toàn SOAP Envelope. Đoạn code giả định `Jaxb2Marshaller` đã được cấu hình với **fault contract package** và khởi tạo đúng. Với hệ JAXB 2.x cũ, kiểu `JAXBElement` ở `javax.xml.bind`; không trộn code sinh từ JAXB 2.x với runtime Jakarta XML Binding của Spring stack mới.
+`SoapFaultDetailElement.getSource()` provides XML for **the detail entry**, not the entire SOAP Envelope. This snippet assumes `Jaxb2Marshaller` is configured with the **fault contract package** and initialized. For legacy JAXB 2.x systems, `JAXBElement` lives in `javax.xml.bind`; never mix JAXB 2.x generated classes with Jakarta XML Binding runtimes.
 
-Trong production, consumer phải:
+In production, consumers must:
 
-- Chỉ chấp nhận **QName đã được hợp đồng hóa**.
-- **Validate XSD** của detail, đặc biệt khi nhận dữ liệu từ server ngoài; unmarshal thành công không chứng minh các facet như `maxOccurs` hay `maxLength` đã được kiểm tra.
-- Giới hạn byte, số detail entries, số violation và độ dài văn bản trước khi log/hiển thị.
-- Kiểm tra mã `code` và `issue`; nếu gặp mã lạ hoặc namespace mới, dùng **fallback có kiểm soát**, không cho request được coi là thành công.
-- Không hiển thị nguyên detail nếu chứa thông tin không được phép đưa cho người dùng cuối.
-- Phân biệt lỗi SOAP từ server với **transport failure** (timeout, DNS, TLS) và lỗi parse/contract violation.
+- Accept only **contracted QNames**.
+- **XSD-validate** detail entries, especially from external servers; successful unmarshalling does not prove facets like `maxOccurs` or `maxLength` were enforced.
+- Bound bytes, detail entry count, violation count, and text lengths before logging or displaying.
+- Check `code` and `issue` values; on unknown codes or newer namespaces, apply a **controlled fallback** rather than treating the call as successful.
+- Never display raw details containing unauthorized info to end users.
+- Separate server SOAP Faults from **transport failures** (timeouts, DNS, TLS) and parse/contract violations.
 
-### 7.3. Phân loại lỗi để xử lý trong SOAP gateway
+### 7.3. Error Classification in a SOAP Gateway
 
 ```text
-WebServiceTemplate nhận SOAP response
+WebServiceTemplate receives SOAP response
         │
         ├── Success payload
         │      └── JAXB/Source → application result
         │
         └── SOAP Fault (SoapFaultClientException)
-               ├── Detail QName + schema hợp lệ
-               │      ├── ORDER_INVALID → sửa input
-               │      ├── ORDER_NOT_FOUND → báo kết quả không thấy
-               │      ├── ORDER_CONFLICT → xử lý trạng thái nghiệp vụ
-               │      └── SERVICE_UNAVAILABLE → retry policy có giới hạn
-               ├── Detail lạ hoặc sai XSD → upstream contract error
-               └── Không có detail → general SOAP fault handling
+               ├── Valid Detail QName + schema
+               │      ├── ORDER_INVALID → fix input
+               │      ├── ORDER_NOT_FOUND → report not found
+               │      ├── ORDER_CONFLICT → handle business state
+               │      └── SERVICE_UNAVAILABLE → bounded retry policy
+               ├── Unrecognized or XSD-invalid Detail → upstream contract error
+               └── No detail → generic SOAP fault handling
 ```
 
-**`retryable=true` không phải lệnh retry vô điều kiện.** Với `CancelOrder` hoặc operation có side effect, trước khi retry phải xét idempotency key, trạng thái request trước đó, timeout/HTTP ambiguity, backoff và giới hạn số lần. Tùy hợp đồng, retry sai có thể thực hiện lại một tác vụ hoặc gây double charge.
+**`retryable=true` is not an unconditional retry command.** For `CancelOrder` or side-effecting operations, check idempotency keys, prior request state, timeout/HTTP ambiguity, backoff, and max attempts before retrying. A careless retry can repeat actions or cause double charges.
 
-### 7.4. Vì sao cùng Fault code có thể có nhiều detail entries?
+### 7.4. Why Can One Fault Carry Multiple Detail Entries?
 
-SOAP Fault detail có thể chứa **nhiều entry** từ những namespace khác nhau theo đặc tả/stack. Với hợp đồng ở bài này, nên quy định **chính xác một** entry `err:OrderFaultDetail` cho một business fault, còn mọi extension khác phải có chính sách rõ.
+A SOAP Fault detail may contain **multiple entries** across different namespaces per the specification/stack. Under this lesson's contract, stipulate **exactly one** `err:OrderFaultDetail` entry per business fault, with explicit policies for any extensions.
 
-Client không nên duyệt theo giả định “entry đầu tiên luôn là business detail”; phải kiểm tra QName của từng entry và xử lý khi có entry lạ/duplicate:
+Clients must never assume "the first entry is always the business detail"; check every entry's QName and handle unexpected/duplicate entries:
 
-- **Không có** entry công khai → fallback.
-- **Một** `OrderFaultDetail` hợp lệ → decode.
-- **Hai** entry `OrderFaultDetail` → có thể là lỗi hợp đồng; không chọn ngẫu nhiên cái đầu nếu chúng mâu thuẫn.
-- Entry QName khác namespace/phiên bản → không ép cast thành v1.
+- **Zero** matching entries → fallback.
+- **One** valid `OrderFaultDetail` → decode.
+- **Two** `OrderFaultDetail` entries → likely a contract violation; never pick the first arbitrarily if they conflict.
+- Entry QName with another namespace/version → never force-cast to v1.
 
-Ví dụ `readOrNull(...)` chỉ minh họa cách tìm và decode entry. Khi sản xuất, bổ sung kiểm tra số lượng và duplicate theo chính sách đã thỏa thuận.
+The `readOrNull(...)` snippet above shows lookup and decoding only. In production, enforce count and duplicate checks per your agreed policy.
 
-## 8. Schema validation cho Fault detail: không chỉ JAXB marshal thành công
+## 8. Schema Validation for Fault Detail: JAXB Marshalling Success Is Not Enough
 
-Khi `OrderFaultDetail` được tạo từ JAXB class, ứng dụng có thể vô tình sinh `message` quá dài, mã lỗi không được schema cho phép, `violation` vượt 20 phần tử hoặc `correlationId` chứa ký tự ngoài pattern. JAXB tạo XML thành công **không tự chứng minh** mọi facet của XSD đều được thực thi.
+When `OrderFaultDetail` is built from JAXB classes, an app can accidentally produce an oversized `message`, a disallowed enum code, more than 20 `violation`s, or a `correlationId` violating the regex pattern. Successful JAXB serialization **does not automatically prove** every XSD facet is satisfied.
 
-### 8.1. Validate đúng phần tử nghiệp vụ, không phải toàn Envelope
+### 8.1. Validate the Business Element, Not the Entire Envelope
 
-XSD `order-fault-v1.xsd` mô tả một **global element `err:OrderFaultDetail`**. Nếu muốn kiểm tra Fault response với schema này:
+`order-fault-v1.xsd` defines a **global element `err:OrderFaultDetail`**. To validate Fault responses against this schema:
 
-1. Xác nhận SOAP Envelope/Fault theo đúng **SOAP version**.
-2. Lấy `SoapFaultDetail` từ `SoapFault`.
-3. Tìm entry theo QName `{https://example.com/orders/fault/v1}OrderFaultDetail`.
-4. Dùng **JAXP `Validator`** kiểm tra XML **của entry đó** theo XSD lỗi.
-5. Kiểm tra số lượng detail entries và chính sách duplicate/unknown namespace.
+1. Verify the SOAP Envelope/Fault matches the **SOAP version**.
+2. Extract `SoapFaultDetail` from `SoapFault`.
+3. Locate the entry with QName `{https://example.com/orders/fault/v1}OrderFaultDetail`.
+4. Use a **JAXP `Validator`** to validate **that entry's** XML against the fault XSD.
+5. Check detail entry counts and duplicate/unknown-namespace policies.
 
-**Đừng** dùng XSD chỉ mô tả `OrderFaultDetail` để validate **toàn bộ SOAP Envelope**, vì Envelope thuộc namespace SOAP, không phải root của schema lỗi. Và đừng dùng XSD của `GetOrderResponse` để xác thực một SOAP Fault: thành công và lỗi có cấu trúc Body khác nhau.
+**Do not** use an XSD defining only `OrderFaultDetail` to validate **the entire SOAP Envelope**, since the Envelope belongs to the SOAP namespace rather than the fault schema's root. Likewise, never validate a SOAP Fault against `GetOrderResponse`'s XSD: success and fault bodies have different structures.
 
-### 8.2. Dùng JAXP SchemaFactory và Validator trong test
+### 8.2. Using JAXP `SchemaFactory` and `Validator` in Tests
 
-Ví dụ helper kiểm tra một fragment `OrderFaultDetail`:
+Helper validating an `OrderFaultDetail` fragment:
 
 ```java
 import java.io.InputStream;
@@ -961,7 +961,7 @@ public final class FaultDetailSchemaValidator {
                 "/xsd/order-fault-v1.xsd")) {
             if (xsd == null) {
                 throw new IllegalStateException(
-                    "Không có order-fault-v1.xsd");
+                    "Missing order-fault-v1.xsd");
             }
             schema = factory.newSchema(new StreamSource(xsd));
         }
@@ -983,19 +983,19 @@ public final class FaultDetailSchemaValidator {
 }
 ```
 
-Ví dụ dùng **JAXP chuẩn** và giả định XSD đơn lẻ không cần import từ URL ngoài. Nếu schema có `xs:import`/`xs:include`, cần dùng resource resolver/catalog **được kiểm soát**, base URI thích hợp và chính sách hardening nhất quán. Nếu JAXP provider không hỗ trợ các thuộc tính an toàn cần thiết, nên xử lý **fail closed** hoặc chuyển sang provider phù hợp, không im lặng bỏ qua.
+This uses **standard JAXP** and assumes a standalone XSD needing no external URL imports. If the schema uses `xs:import`/`xs:include`, configure a **controlled** resource resolver/catalog, proper base URIs, and consistent hardening. If a JAXP provider lacks required security properties, **fail closed** or switch providers—never ignore silently.
 
-`Schema` có thể được tái sử dụng theo cơ chế API; `Validator` chứa state phục vụ lần validate và **không được chia sẻ tùy tiện giữa các thread**. Đoạn code tạo `Validator` mới cho mỗi lần gọi.
+`Schema` is safe to reuse across threads per API spec; `Validator` is stateful and **must never be shared across threads**. The code above creates a fresh `Validator` per invocation.
 
-### 8.3. Positive và negative schema fixtures
+### 8.3. Positive and Negative Schema Fixtures
 
-**Hợp lệ**:
+**Valid:**
 
 ```xml
 <err:OrderFaultDetail
     xmlns:err="https://example.com/orders/fault/v1">
     <err:code>ORDER_CONFLICT</err:code>
-    <err:message>Không thể thực hiện ở trạng thái hiện tại</err:message>
+    <err:message>Operation not permitted in current state</err:message>
     <err:correlationId>req-20261127-b42</err:correlationId>
     <err:violation>
         <err:field>orderId</err:field>
@@ -1005,7 +1005,7 @@ Ví dụ dùng **JAXP chuẩn** và giả định XSD đơn lẻ không cần im
 </err:OrderFaultDetail>
 ```
 
-**Không hợp lệ** vì mã lỗi không thuộc enum:
+**Invalid** because the error code is outside the enum:
 
 ```xml
 <err:OrderFaultDetail
@@ -1015,21 +1015,21 @@ Ví dụ dùng **JAXP chuẩn** và giả định XSD đơn lẻ không cần im
 </err:OrderFaultDetail>
 ```
 
-**Không hợp lệ** vì thứ tự `xs:sequence`:
+**Invalid** due to `xs:sequence` order:
 
 ```xml
 <err:OrderFaultDetail
     xmlns:err="https://example.com/orders/fault/v1">
-    <err:message>Yêu cầu không hợp lệ</err:message>
+    <err:message>Invalid request</err:message>
     <err:code>ORDER_INVALID</err:code>
 </err:OrderFaultDetail>
 ```
 
-Các trường hợp sai khác cần có fixture riêng: thiếu `code`, thiếu `message`, `correlationId` dài 65 ký tự, `violation` vượt 20, `issue` ngoài enum, `field` dài hơn 100, `retryable=yes` (không phải lexical space của `xs:boolean`), QName v2, root không có namespace, `xsi:nil` ở trường không `nillable`.
+Maintain dedicated fixtures for other failures: missing `code`, missing `message`, 65-character `correlationId`, more than 20 `violation`s, out-of-enum `issue`, `field` over 100 chars, `retryable=yes` (not in `xs:boolean` lexical space), v2 QName, unnamespaced root, or `xsi:nil` on non-`nillable` elements.
 
-### 8.4. Có nên bật schema validation trong Jaxb2Marshaller?
+### 8.4. Should Schema Validation Be Enabled on `Jaxb2Marshaller`?
 
-Một bean OXM có thể được cấu hình:
+An OXM bean can be configured as:
 
 ```java
 import org.springframework.core.io.ClassPathResource;
@@ -1041,22 +1041,22 @@ marshaller.setSchema(
     new ClassPathResource("xsd/order-fault-v1.xsd"));
 ```
 
-Khi Spring quản lý bean và khởi tạo đúng, schema này có thể dùng để validate dữ liệu marshal/unmarshal qua **chính marshaller**. Nó rất hữu ích trong **test/integration environment** để phát hiện sai cấu trúc trước phát hành.
+When managed and initialized by Spring, this schema validates marshalling/unmarshalling right through **the marshaller itself**. That is great in **test/integration environments** to catch structural defects before release.
 
-Tuy nhiên, trong đường sản xuất **đang xử lý một exception**, nếu marshaller báo lỗi schema ngay lúc tạo Fault thì chính cơ chế lỗi có thể thất bại. Vì vậy cần:
+In production, however, **while already handling an exception**, a schema validation error inside the marshaller can break error reporting itself. Therefore:
 
-- Bảo đảm mapper công khai được test trước, kiểm soát độ dài/danh mục/giới hạn.
-- Đo thử đúng đường lỗi khi schema validation thất bại để có fallback an toàn.
-- Quy định rõ có bật runtime validation cho mọi Fault hay kiểm tra chặt ở CI/staging và tự bảo vệ qua kiểu/map khi production.
-- Tránh đưa JAXB object sinh từ nguồn không tin cậy vào Fault mà không có bước sanitize.
+- Thoroughly test public mappers upfront, bounding lengths, enums, and limits.
+- Test the failure path when schema validation fails so a safe fallback takes over.
+- Decide explicitly whether runtime validation runs on every Fault or whether CI/staging tests plus strict types/mappings protect production.
+- Never feed JAXB objects built from untrusted sources into Faults without sanitization.
 
-**Giới hạn:** `PayloadValidatingInterceptor` thường được cấu hình để validate **payload request/response nghiệp vụ**, nhưng Fault detail là phần tử khác nằm trong SOAP Fault. Không mặc định interceptor đó sẽ tự validate mọi `detail`; cần test/validator chuyên biệt cho `OrderFaultDetail`.
+**Limitation:** `PayloadValidatingInterceptor` is normally configured to validate **business request/response payloads**, while Fault detail sits inside a SOAP Fault. Never assume that interceptor validates `OrderFaultDetail` automatically; add dedicated tests/validators for Fault details.
 
-## 9. Kiểm thử Spring-WS server phát đúng Fault detail
+## 9. Testing Spring-WS Servers Emitting Accurate Fault Details
 
-### 9.1. Test một business exception qua MockWebServiceClient
+### 9.1. Testing a Business Exception via `MockWebServiceClient`
 
-`MockWebServiceClient` từ `spring-ws-test` cho phép gửi request qua dispatcher trong Spring test context, không cần chạy HTTP server. Giả sử endpoint, resolver, `@EnableWs`, SOAP message factory và mock service đã được cấu hình:
+`MockWebServiceClient` from `spring-ws-test` dispatches requests through the Spring test context without launching an HTTP server. Assuming endpoints, resolvers, `@EnableWs`, SOAP message factory, and mocked service are configured:
 
 ```java
 import javax.xml.namespace.QName;
@@ -1102,64 +1102,64 @@ client.sendRequest(withPayload(request))
         assertTrue(entries.hasNext());
         SoapFaultDetailElement entry = entries.next();
         assertEquals(expectedQName, entry.getName());
-        assertFalse(entries.hasNext()); // Hợp đồng: đúng một entry.
+        assertFalse(entries.hasNext()); // Contract: exactly one entry.
 
         try {
             faultSchema.newValidator().validate(entry.getSource());
         } catch (SAXException invalidDetail) {
             throw new AssertionError(
-                "Fault detail không hợp XSD", invalidDetail);
+                "Fault detail violates XSD", invalidDetail);
         }
     });
 ```
 
-Đây là **thân integration test minh họa**, giả định đã có `ApplicationContext`, endpoint và service mock tạo một `PublicOrderFaultException`. `FaultDetailSchemaValidator` được định nghĩa ở mục 8. Trong test thật cần cấu hình test service sao cho request này đi vào nhánh lỗi và có thể bổ sung assert của JAXB detail để kiểm tra `code`, `message` và `violation`.
+This is an **illustrative integration test body**, assuming `ApplicationContext`, endpoint, and mocked service throwing `PublicOrderFaultException` are wired. `FaultDetailSchemaValidator` comes from section 8. In real tests configure the stub so this request hits the error branch and add JAXB assertions for `code`, `message`, and `violation`.
 
-**Điểm quan trọng:** matcher `clientOrSenderFault()` chỉ kiểm tra **loại Fault**. Đoạn `ResponseMatcher` bổ sung kiểm tra **đúng một detail entry và XSD**, ngăn một Fault code đúng nhưng detail sai cấu trúc vẫn vượt test.
+**Critical point:** `clientOrSenderFault()` only verifies **Fault category**. The custom `ResponseMatcher` checks **exactly one detail entry and XSD validity**, preventing a Fault with the right code yet broken detail from passing tests.
 
-### 9.2. Test exception nội bộ không lộ detail
+### 9.2. Testing That Internal Exceptions Leak No Details
 
-Tạo test riêng khiến application service ném một exception nội bộ (ví dụ một `IllegalStateException` được kiểm soát trong mock). Kỳ vọng:
+Write a dedicated test making the application service throw an internal exception (such as a controlled `IllegalStateException` in a mock). Expect:
 
-- SOAP Fault thuộc nhóm Server/Receiver theo cấu hình.
-- `faultstring`/Reason là thông điệp công khai chung, **không chứa** nội dung exception nội bộ.
-- Không có `OrderFaultDetail` chứa SQL, stack trace, hostname hoặc thông tin hạ tầng.
-- Correlation ID vẫn được ghi **trong log/telemetry nội bộ** để vận hành truy vết.
-- Không có SOAP response thành công bị gửi song song với Fault.
+- SOAP Fault in the configured Server/Receiver category.
+- `faultstring`/Reason is a generic public message **containing zero** internal exception details.
+- No `OrderFaultDetail` exposing SQL, stack traces, hostnames, or infrastructure details.
+- Correlation ID still recorded **in internal logs/telemetry** for operations tracing.
+- No success SOAP response emitted alongside the Fault.
 
-Khi một lỗi phát sinh **trước dispatcher** (XML malformed, TLS, SOAP version mismatch), nó có thể không đi qua `OrderDetailFaultResolver`; test phải được phân loại theo tầng thay vì ép mọi lỗi thành cùng một cấu trúc business detail.
+When an error occurs **before the dispatcher** (malformed XML, TLS, SOAP version mismatch), it may bypass `OrderDetailFaultResolver`; classify tests by layer instead of forcing all failures into one business detail shape.
 
-### 9.3. Ma trận server-side Fault detail
+### 9.3. Server-Side Fault Detail Matrix
 
-| Tình huống | Fault nhóm nào? | Detail mong đợi | Kiểm tra bổ sung |
+| Scenario | Which Fault group? | Expected Detail | Additional checks |
 | --- | --- | --- | --- |
-| `orderId` không hợp pattern nhưng đi tới service | Client/Sender | `ORDER_INVALID` + `orderId/INVALID_FORMAT` | Không gọi repository nếu bị từ chối sớm. |
-| Đơn không thể tìm thấy hoặc không được tiết lộ | Client/Sender theo hợp đồng | `ORDER_NOT_FOUND`, không chứa account data | Không lộ sự tồn tại của tài nguyên bí mật. |
-| Hủy đơn ở trạng thái không hợp lệ | Client/Sender | `ORDER_CONFLICT` + issue nếu phù hợp | Không có side effect sai. |
-| Lỗi JDBC bất ngờ | Server/Receiver | **Không** business detail công khai | Không lộ SQL/stack trace. |
-| XSD interceptor từ chối request | Theo validator policy | Có thể là Fault riêng **không qua business resolver** | Kiểm tra đường lỗi thực tế. |
-| WS-Security signature sai | Security/giao thức | Detail theo security policy, không phải `OrderFaultDetail` mặc định | Không vào nghiệp vụ. |
-| Request đúng nhưng mapper tạo Fault với enum ngoài XSD | Có thể cùng SOAP Fault code | **Detail bị phát hiện là sai** trong test | Fail test; sửa mapper/contract. |
-| Không có endpoint mapping | Dispatcher/transport policy | Không mặc định có business detail | Test kết quả HTTP/SOAP thực tế. |
+| `orderId` fails pattern yet reaches service | Client/Sender | `ORDER_INVALID` + `orderId/INVALID_FORMAT` | Repository not called if rejected early. |
+| Order not found or hidden | Client/Sender per contract | `ORDER_NOT_FOUND`, no account data | Do not leak existence of secret resources. |
+| Cancel order in invalid state | Client/Sender | `ORDER_CONFLICT` + issue if appropriate | Zero unwanted side effects. |
+| Unexpected JDBC error | Server/Receiver | **No** public business detail | Zero SQL/stack traces leaked. |
+| XSD interceptor rejects request | Per validator policy | May be separate Fault **bypassing business resolver** | Verify actual failure path. |
+| Invalid WS-Security signature | Security/protocol | Security-policy detail, not default `OrderFaultDetail` | Business logic never invoked. |
+| Valid request yet mapper emits out-of-XSD enum | May share SOAP Fault code | **Detail caught as invalid** in tests | Fail test; fix mapper/contract. |
+| No endpoint mapping found | Dispatcher/transport policy | Business detail not guaranteed | Test real HTTP/SOAP outcome. |
 
-### 9.4. Test SOAP 1.1 và SOAP 1.2 độc lập
+### 9.4. Testing SOAP 1.1 and SOAP 1.2 Independently
 
-Nếu dịch vụ công bố cả hai SOAP versions, cần chạy ít nhất một ca cho mỗi version để so:
+If the service publishes both SOAP versions, run at least one case per version verifying:
 
-- Envelope namespace đúng.
-- Fault code `Client/Server` vs `Sender/Receiver`.
-- `faultstring` vs `Reason/Text xml:lang`.
-- `detail` vs `env:Detail`.
-- **Cùng QName và XSD** của `err:OrderFaultDetail` nếu contract cho phép.
-- HTTP `Content-Type`, `SOAPAction`/`action` binding phù hợp.
+- Accurate Envelope namespace.
+- Fault codes `Client/Server` vs. `Sender/Receiver`.
+- `faultstring` vs. `Reason/Text xml:lang`.
+- `detail` vs. `env:Detail`.
+- **Shared QName and XSD** of `err:OrderFaultDetail` if permitted by contract.
+- Matching HTTP `Content-Type` and `SOAPAction`/`action` binding.
 
-Không chỉ thay prefix `soap` thành `env` trong fixture rồi xem đó là SOAP 1.2. Cần cấu hình message factory/binding và chạy qua SOAP stack đúng version.
+Never merely swap `soap` prefix to `env` in a fixture and call it SOAP 1.2. Configure the message factory/binding and run through the right SOAP stack version.
 
-## 10. Kiểm thử SOAP client nhận Fault detail thực tế
+## 10. Testing SOAP Clients Receiving Real Fault Details
 
-Ở client, cần test response từ đối tác **được cấu hình cố ý gửi Fault**, không chỉ response thành công. `MockWebServiceServer` cho phép cung cấp một **SOAP Envelope hoàn chỉnh**, gồm Fault và typed detail.
+On the client, test responses intentionally returning partner Faults, not just happy paths. `MockWebServiceServer` lets you supply a **complete SOAP Envelope** containing a Fault and typed detail.
 
-### 10.1. Mock response là một SOAP Fault hoàn chỉnh
+### 10.1. Mock Response as a Complete SOAP Fault
 
 ```java
 import org.springframework.xml.transform.StringSource;
@@ -1190,7 +1190,7 @@ StringSource faultEnvelope = new StringSource("""
           <detail>
             <err:OrderFaultDetail>
               <err:code>ORDER_NOT_FOUND</err:code>
-              <err:message>Không tìm thấy đơn hàng</err:message>
+              <err:message>Order not found</err:message>
               <err:correlationId>req-20261127-xyz</err:correlationId>
             </err:OrderFaultDetail>
           </detail>
@@ -1207,66 +1207,66 @@ SoapFaultClientException error = assertThrows(
     () -> webServiceTemplate.marshalSendAndReceive(
         "https://api.example.com/ws", orderRequest));
 
-// Bước tiếp theo: gọi OrderClientFaultReader.readOrNull(error),
-// kiểm tra mã ORDER_NOT_FOUND, QName, XSD và fallback.
+// Next step: invoke OrderClientFaultReader.readOrNull(error),
+// verify ORDER_NOT_FOUND code, QName, XSD, and fallback.
 server.verify();
 ```
 
-Giả định `webServiceTemplate` đã có marshaller cho **request JAXB** và dùng fault resolver mặc định sinh `SoapFaultClientException`; `orderRequest` là `GetOrderRequest` đã tạo. `withSoapEnvelope(...)` dùng một **SOAP Envelope**, không chỉ một `GetOrderResponse` payload. Đoạn code là **phần thân test**, không phải class JUnit hoàn chỉnh.
+Assuming `webServiceTemplate` has a marshaller for **JAXB requests** and uses the default fault resolver throwing `SoapFaultClientException`; `orderRequest` is an initialized `GetOrderRequest`. `withSoapEnvelope(...)` expects a **SOAP Envelope**, not just a `GetOrderResponse` payload. This snippet is a **test body**, not a full JUnit class.
 
-Với test có `OrderClientFaultReader`, hãy kiểm tra giá trị decode thuộc **namespace và XSD v1**. Nếu detail lạ hoặc sai schema, client phải phân loại là upstream contract violation/generic fault, **không** âm thầm coi lỗi là `ORDER_NOT_FOUND`.
+In tests with `OrderClientFaultReader`, verify decoded values belong to **v1 namespace and XSD**. If detail is unrecognized or schema-invalid, the client must classify it as an upstream contract violation/generic fault—**never** silently treating it as `ORDER_NOT_FOUND`.
 
-### 10.2. Negative client fixtures
+### 10.2. Negative Client Fixtures
 
-| Response do mock gửi | Kỳ vọng consumer |
+| Mocked response | Consumer expectation |
 | --- | --- |
-| Fault có `OrderFaultDetail` đúng QName, `ORDER_INVALID` | Đọc được code và issue, hiển thị lỗi đầu vào an toàn. |
-| Fault có `OrderFaultDetail` đúng QName nhưng thiếu `code` | Phát hiện sai schema/fallback, không trả kết quả thành công. |
-| Fault có `code=JAVA_NULL_POINTER` ngoài enumeration | Bị coi là detail vi phạm hợp đồng, không coi là public code hợp lệ. |
-| Fault detail không có namespace | Không ép kiểu như v1; fallback/contract error. |
-| Fault detail ở namespace v2 | Xử lý theo contract v2 nếu đã hỗ trợ; nếu không thì fallback. |
-| Fault có **hai** `OrderFaultDetail` | Phát hiện duplicate, không chọn ngẫu nhiên. |
-| Fault không có detail | Đọc code/reason cấp SOAP và báo lỗi tổng quát. |
-| Fault code `Server` nhưng detail chứa `retryable=true` | Quyết định retry theo hợp đồng, idempotency và backoff, không mù quáng. |
-| Trả HTTP lỗi không có SOAP Envelope | Phân loại transport/proxy error, không gọi JAXB Fault unmarshal. |
-| Response SOAP 1.2 gửi tới client chỉ hỗ trợ SOAP 1.1 | Từ chối/nhận lỗi version; không đọc nhầm phần `Detail`. |
+| Fault with valid QName `OrderFaultDetail`, `ORDER_INVALID` | Decodes code and issue, reports safe input error. |
+| Fault with valid QName `OrderFaultDetail` missing `code` | Detects schema violation/fallback; never returns success. |
+| Fault with `code=JAVA_NULL_POINTER` outside enum | Rejected as contract-violating detail, not a valid public code. |
+| Unnamespaced Fault detail | Do not cast as v1; fallback/contract error. |
+| Fault detail in v2 namespace | Handle under v2 contract if supported; otherwise fallback. |
+| Fault with **two** `OrderFaultDetail` entries | Detects duplicate; never picks one at random. |
+| Fault with no detail | Reads SOAP-level code/reason and reports generic error. |
+| `Server` Fault with `retryable=true` in detail | Retries only per contract, idempotency, and backoff—never blindly. |
+| Error HTTP response lacking SOAP Envelope | Classifies transport/proxy error; skips JAXB Fault unmarshalling. |
+| SOAP 1.2 response sent to SOAP 1.1-only client | Rejects/reports version mismatch; never misreads `Detail`. |
 
-### 10.3. Kiểm tra contract độc lập với JAXB client
+### 10.3. Contract Verification Independent of the Client's JAXB
 
-JAXB unmarshal có thể thành công với một số XML sai constraint khi schema validation chưa được bật. Với client xử lý Fault từ hệ thống bên ngoài, hãy kết hợp:
+JAXB unmarshalling can succeed on constraint-violating XML when schema validation is disabled. When clients parse Faults from external systems, combine:
 
-- XSD validator áp dụng trên `SoapFaultDetailElement.getSource()`.
-- Kiểm tra QName, số lượng detail entries và giới hạn kích thước.
-- Mã `code`/`issue` thuộc tập được hỗ trợ.
-- Đối chiếu chữ ký và dữ liệu XML được bảo vệ nếu WS-Security yêu cầu.
-- Một tập XML fixtures mô phỏng **client cũ** và **server mới**.
+- An XSD validator run against `SoapFaultDetailElement.getSource()`.
+- QName, entry count, and payload size checks.
+- Verification that `code`/`issue` fall within supported sets.
+- Signature and protected-XML verification when WS-Security requires it.
+- XML fixtures simulating **older clients** and **newer servers**.
 
-**Client không nên “sửa” nội dung sai hợp đồng bằng cách tự thay mã lỗi hoặc đoán enum**. Nếu đối tác công bố thay đổi mới, xử lý theo quy trình quản trị contract/versioning.
+**Clients should never "fix" non-compliant responses by substituting error codes or guessing enums.** When partners publish changes, follow contract governance/versioning processes.
 
-## 11. Bảo mật và an toàn thông tin trong business fault detail
+## 11. Security and Information Safety in Business Fault Details
 
-Một **SOAP Fault cũng là dữ liệu được gửi ra ngoài ranh giới tin cậy**. Cấu trúc XSD giúp thống nhất kiểu dữ liệu nhưng không tự ngăn hệ thống tiết lộ thông tin nhạy cảm. Nhiều sự cố bảo mật đến từ việc đưa quá nhiều “chi tiết giúp debug” vào Fault.
+A **SOAP Fault is also data crossing a trust boundary**. XSD schemas standardize types, yet do not prevent systems from leaking sensitive information. Many security incidents stem from stuffing excessive "debug details" into Faults.
 
-### 11.1. Nguyên tắc thiết kế “public trước, internal sau”
+### 11.1. "Public-First, Internal-Second" Design Principle
 
-| Thông tin | Đưa vào detail công khai? | Hướng xử lý an toàn |
+| Information | Put in public detail? | Safe handling approach |
 | --- | --- | --- |
-| Mã `ORDER_INVALID` hoặc `ORDER_CONFLICT` đã công bố | **Có**, khi đúng trường hợp. | Dùng enum/allowlist và giữ ngữ nghĩa ổn định. |
-| Tên field XML công khai `orderId` | **Có**, nếu cần hướng dẫn sửa input. | Dùng allowlist, không lấy tên cột database. |
-| `correlationId` server kiểm soát | **Có**, trong giới hạn XSD. | Dùng để đối chiếu sự cố; không dùng làm khóa truy cập. |
-| Stack trace / Java exception class | **Không**. | Chỉ giữ trong log nội bộ có kiểm soát quyền. |
-| SQL, JDBC URL, table/column nội bộ | **Không**. | Giữ chi tiết ở telemetry server, không gửi đối tác. |
-| API key, token, password, private key, certificate secret | **Tuyệt đối không**. | Redact dữ liệu trong cả Fault và log. |
-| Raw SOAP Envelope hoặc WS-Security Header | **Không**, trừ hợp đồng rất đặc biệt và được xem xét an toàn. | Không nhúng XML request vào Fault. |
-| ID tài nguyên mà người gọi không được biết | **Thông thường không**. | Dùng mã lỗi không tiết lộ sự tồn tại/tài khoản khác. |
-| Giá trị field bị từ chối, ví dụ số định danh cá nhân | **Không theo mặc định**. | Chỉ gửi mã issue và public field path. |
-| Thông báo đối tác có thể hiển thị cho người dùng | **Có thể**, khi được kiểm duyệt. | Giữ ngắn, không nhúng chi tiết kỹ thuật. |
+| Published code `ORDER_INVALID` or `ORDER_CONFLICT` | **Yes**, when appropriate. | Use enums/allowlists and keep semantics stable. |
+| Public XML field name `orderId` | **Yes**, if needed to guide input fixes. | Use allowlists; never expose database column names. |
+| Server-controlled `correlationId` | **Yes**, within XSD limits. | For incident correlation; never as an access credential. |
+| Stack traces / Java exception classes | **No**. | Keep strictly in access-controlled internal logs. |
+| SQL, JDBC URLs, internal tables/columns | **No**. | Keep in server telemetry; never send to partners. |
+| API keys, tokens, passwords, private keys, certificate secrets | **Never**. | Redact in both Faults and logs. |
+| Raw SOAP Envelopes or WS-Security Headers | **No**, unless a special reviewed contract requires it. | Never embed request XML inside Faults. |
+| IDs of resources caller cannot view | **Normally no**. | Use codes hiding resource/account existence. |
+| Rejected field values, e.g., national ID numbers | **No by default**. | Return only issue codes and public field paths. |
+| Partner-displayable user messages | **Yes**, when vetted. | Keep short; never embed technical details. |
 
-**Correlating không đồng nghĩa xác thực:** dù có `correlationId`, client không được dùng ID đó thay cho token/authorization. Nếu nhận ID từ request, phải kiểm tra nguồn, giới hạn độ dài và ký tự; cân nhắc tự sinh ID ở server để tránh log injection hoặc tạo label tùy ý.
+**Correlation is not authentication:** having a `correlationId` never grants access like a token or authorization check. If accepting an ID from requests, verify origin, bound length and characters, and prefer server-generated IDs to avoid log injection or arbitrary labels.
 
-### 11.2. Thông tin nào nên đưa vào log thay vì Fault?
+### 11.2. What Belongs in Logs Rather Than Faults?
 
-Một log có cấu trúc trong server có thể chứa:
+A structured server log entry might carry:
 
 ```text
 event=soap_fault
@@ -1279,83 +1279,83 @@ trace_id=...
 internal_exception_type=OrderStateTransitionException
 ```
 
-Ví dụ trên là **các trường log minh họa**, không phải lời khuyên ghi exception đầy đủ hoặc dữ liệu khách hàng vào log. Chi tiết nội bộ có thể được lưu theo chính sách log truy cập hạn chế, retention, masking và quy định bảo vệ dữ liệu.
+These are **illustrative log fields**, not advice to dump full exceptions or customer data into logs. Internal details must follow restricted-access, retention, masking, and data-protection policies.
 
-Khi làm metric, thường nên dùng `public_code` hữu hạn làm nhãn; **không dùng correlation ID hoặc raw message làm metric label** vì cardinality có thể bùng nổ.
+For metrics, use bounded `public_code` values as labels; **never put correlation IDs or raw messages into metric labels** since cardinality will explode.
 
-### 11.3. Lỗi phân quyền có thể cần che giấu sự tồn tại tài nguyên
+### 11.3. Authorization Failures May Need to Hide Resource Existence
 
-Giả sử user A tra cứu đơn của user B. Nếu server trả:
+Suppose User A looks up User B's order. If the server returns:
 
 ```xml
 <err:code>ORDER_OWNED_BY_ANOTHER_USER</err:code>
 ```
 
-thì ngay cả không trả dữ liệu đơn, lỗi đã tiết lộ **đơn đó tồn tại và thuộc người khác**. Với những nghiệp vụ nhạy cảm, hợp đồng có thể thống nhất trả `ORDER_NOT_FOUND` cho cả “không tồn tại” và “không được tiết lộ”.
+even without returning order fields, the error reveals **that the order exists and belongs to someone else**. In sensitive workflows, the contract may standardize on `ORDER_NOT_FOUND` for both "does not exist" and "not authorized to see".
 
-Đây là quyết định **security product policy**, không tự áp dụng mù quáng cho mọi tình huống. Một số nghiệp vụ cần trả `ACCESS_DENIED` rõ ràng, nhưng chỉ khi điều đó không tạo kênh rò rỉ dữ liệu trái yêu cầu.
+This is a **security product policy decision**, not a blind rule for every case. Some operations require an explicit `ACCESS_DENIED`, provided it does not create an unintended data-disclosure oracle.
 
-### 11.4. XML security không dừng ở escape ký tự
+### 11.4. XML Security Does Not Stop at Character Escaping
 
-Dù detail được tạo bằng JAXB, ứng dụng vẫn phải quan tâm:
+Even when details are serialized via JAXB, guard against:
 
-- **XXE / external entities:** tắt hoặc giới hạn tài nguyên ngoài ở parser/transformer/schema resolver khi nhận XML không tin cậy.
-- **XML size/depth/quota:** giới hạn độ dài `message`, số `violation`, kích thước SOAP Envelope, số detail entries và số request đồng thời.
-- **QName confusion:** đối chiếu **namespace URI + local name**, không chỉ local name.
-- **Signature wrapping:** bảo đảm dữ liệu client đọc chính là node đã được xác minh chữ ký khi policy yêu cầu.
-- **WS-Security:** chữ ký/timestamp/token/encryption có thể áp dụng lên Fault response tùy thỏa thuận; client phải tuân thủ policy tương ứng.
-- **TLS/mTLS/chứng chỉ:** bảo vệ kênh truyền và/hoặc danh tính transport, **không thay thế** schema validation hoặc phân quyền.
-- **Log injection:** không đưa raw dữ liệu từ SOAP Header/Body vào fault message hoặc log không kiểm soát.
+- **XXE / external entities:** disable or restrict external resources on parsers/transformers/schema resolvers receiving untrusted XML.
+- **XML size/depth/quotas:** cap `message` length, `violation` count, SOAP Envelope size, detail entry count, and concurrent requests.
+- **QName confusion:** compare **namespace URI + local name**, never local name alone.
+- **Signature wrapping:** verify the data consumed by clients matches the exact node covered by the signature when policy mandates it.
+- **WS-Security:** signatures/timestamps/tokens/encryption may apply to Fault responses per agreement; clients must enforce the policy.
+- **TLS/mTLS/certificates:** protect transport and/or transport identity; **never replace** schema validation or authorization.
+- **Log injection:** never echo raw SOAP Header/Body data into fault messages or unguarded logs.
 
-Không dùng `StringBuilder` nối XML detail từ giá trị client gửi. Sử dụng JAXB/DOM/StAX writer phù hợp, và vẫn validate đúng XSD/giới hạn trước khi công bố.
+Never use `StringBuilder` to assemble XML detail from client inputs. Use JAXB/DOM/StAX writers and validate against XSD and quotas before emitting.
 
-### 11.5. WS-Security và Fault response cần quy tắc riêng
+### 11.5. WS-Security and Fault Responses Need Explicit Rules
 
-Một câu hỏi cần thỏa thuận với đối tác: **response SOAP Fault có cần được ký hoặc mã hóa như response thành công không?** Câu trả lời phụ thuộc WS-SecurityPolicy và bối cảnh lỗi:
+A question to settle with partners: **must SOAP Fault responses be signed or encrypted like success responses?** The answer depends on WS-SecurityPolicy and failure stage:
 
-- Nếu business Fault được tạo **sau khi xác thực thành công**, hệ thống có thể áp dụng bảo vệ outbound theo policy như các response khác.
-- Nếu việc ký/xác thực thất bại **ngay từ đầu**, không nên mặc định server vẫn tạo được Fault đã ký bởi một quy trình gửi thông thường.
-- Không đưa token/mật khẩu hoặc chi tiết chữ ký lỗi vào `detail` để “giúp client debug”.
-- Client cần xác minh chữ ký trên **đúng phần SOAP Fault/detail** khi hợp đồng yêu cầu, không chỉ kiểm tra có `Signature` bất kỳ.
+- When a business Fault occurs **after successful authentication**, outbound protection can run per policy just like normal responses.
+- When signing/authentication fails **at the outset**, do not assume the server can still emit a signed Fault via normal outbound pipelines.
+- Never put tokens, passwords, or signature-failure internals into `detail` to "help clients debug".
+- Clients must verify signatures covering **the actual SOAP Fault/detail** when contracted, rather than checking for any arbitrary `<Signature>`.
 
-**Không dùng một cấu hình security interceptor chung để suy luận mọi lỗi đều được ký.** Hãy kiểm thử các tình huống: chữ ký sai, timestamp hết hạn, thiếu token, role không đúng, certificate không được tin cậy và response Fault có/không qua outbound security chain.
+**Never infer from a single generic security interceptor config that all errors are signed.** Test invalid signatures, expired timestamps, missing tokens, wrong roles, untrusted certificates, and whether Fault responses pass through the outbound security chain.
 
-### 11.6. Có nên trả retryAfterSeconds trong detail?
+### 11.6. Should `retryAfterSeconds` Be Returned in Detail?
 
-Một số hệ thống thêm `retryAfterSeconds` hoặc `retryable` khi gặp lỗi phụ thuộc tạm thời. Điều này hợp lý nếu:
+Some systems include `retryAfterSeconds` or `retryable` during transient dependency outages. This works when:
 
-1. **XSD/WSDL** định nghĩa rõ ý nghĩa và đơn vị.
-2. Client phân biệt lỗi tạm thời với lỗi input.
-3. Operation có **idempotency** hoặc cơ chế tránh trùng side effect khi thử lại.
-4. Có giới hạn backoff, jitter, số lần thử và khả năng tạo tải lặp khi server đang yếu.
+1. **XSD/WSDL** defines its meaning and units clearly.
+2. Clients separate transient faults from input faults.
+3. The operation supports **idempotency** or prevents duplicate side effects on retry.
+4. Limits exist for backoff, jitter, max attempts, and retry amplification against a struggling server.
 
-`retryable=true` không có nghĩa **mọi request an toàn khi retry**. Với một operation ghi dữ liệu, response bị mất sau khi server đã commit có thể khiến client không biết giao dịch có thành công chưa. Cần idempotency key, trạng thái truy vấn hoặc giao thức xử lý bù trừ phù hợp.
+`retryable=true` never means **every request is safe to retry**. On write operations, losing a response after commit leaves clients unsure whether work succeeded. Use idempotency keys, status queries, or compensating recovery protocols.
 
-## 12. Tiến hóa schema Fault detail và tính tương thích ngược
+## 12. Evolving Fault Detail Schemas and Backward Compatibility
 
-Schema lỗi có thể được đối tác sử dụng như schema response thành công. Vì vậy việc thêm/xóa/đổi field trong `OrderFaultDetail` phải được kiểm soát.
+Error schemas are consumed by partners just like success response schemas. Adding, removing, or modifying fields in `OrderFaultDetail` must be governed carefully.
 
-### 12.1. Các thay đổi thường gặp
+### 12.1. Common Changes
 
-| Thay đổi XSD/WSDL | Tác động có thể xảy ra | Đánh giá |
+| XSD / WSDL change | Potential impact | Assessment |
 | --- | --- | --- |
-| Đổi namespace `.../fault/v1` sang `.../fault/v2` | QName root thay đổi; client JAXB v1 có thể không decode. | **Breaking** nếu không có hỗ trợ song song. |
-| Đổi tên `OrderFaultDetail` | Client kiểm tra QName sẽ không nhận entry. | **Breaking**. |
-| Thêm mã enum `ORDER_LOCKED` | Client cũ có enum đóng, có thể không parse được. | Có **rủi ro breaking**; thử thực tế. |
-| Thêm `violation` optional | Client strict theo XSD cũ có thể từ chối phần tử mới. | Không tự khẳng định backward compatible. |
-| Tăng `maxOccurs` của `violation` từ 20 lên 100 | Client cũ validate strict có thể từ chối khi có hơn 20. | Cần test client cũ và giới hạn bảo vệ. |
-| Đổi `message` sang bắt buộc dài hơn | Hành vi schema và UI có thể đổi. | Xem ràng buộc cũ, client cụ thể. |
-| Bỏ `code` hoặc đổi từ enum thành số | Client mất khóa phân nhánh nghiệp vụ. | **Breaking**. |
-| Đổi thứ tự `xs:sequence` | Client strict/XSD validator có thể từ chối. | **Breaking** đối với wire format hiện hữu. |
-| Đổi `retryable` từ optional sang required | Fault cũ thiếu trường, consumer mới có thể từ chối. | Hai chiều compatibility cần thử. |
-| Đổi SOAP 1.1 sang SOAP 1.2 | Cấu trúc Fault, HTTP binding và code/reason khác. | Chuyển đổi giao thức, không chỉ schema detail. |
-| Thay `wsdl:fault` name/message/part | Generated clients có thể thay exception type/handler. | Test lại WSDL codegen và runtime. |
+| Changing namespace `.../fault/v1` to `.../fault/v2` | Root QName changes; v1 JAXB clients fail to decode. | **Breaking** without parallel support. |
+| Renaming `OrderFaultDetail` | Clients checking QName ignore the entry. | **Breaking**. |
+| Adding enum code `ORDER_LOCKED` | Old clients with closed enums may fail to parse. | **Breaking risk**; test with live clients. |
+| Adding an optional `violation` field | Strict v1 XSD clients may reject new elements. | Do not assume backward compatibility. |
+| Increasing `violation` `maxOccurs` from 20 to 100 | Older strict validators reject >20 items. | Test older clients and guard limits. |
+| Making `message` mandatory and longer | Alters schema validation and UI behavior. | Review old constraints and specific clients. |
+| Removing `code` or changing enum to numeric | Clients lose business branching key. | **Breaking**. |
+| Reordering `xs:sequence` | Strict clients/XSD validators reject payload. | **Breaking** for existing wire format. |
+| Changing `retryable` from optional to required | Older Faults lack the field; newer consumers reject. | Test bidirectional compatibility. |
+| Switching SOAP 1.1 to SOAP 1.2 | Fault structure, HTTP binding, and code/reason change. | Protocol migration, not just detail schema. |
+| Changing `wsdl:fault` name/message/part | Generated clients change exception types/handlers. | Re-test WSDL codegen and runtime. |
 
-Một vấn đề đặc biệt: **“Thêm một trường optional vào schema mới” không đồng nghĩa “client cũ chấp nhận XML chứa trường đó”**. Nếu XSD v1 không có wildcard, client validate strict hoặc JAXB sinh từ v1 có thể từ chối response mới.
+One crucial pitfall: **"Adding an optional field to a new schema" does not guarantee "older clients accept XML carrying that field"**. If XSD v1 has no wildcard, strict client validators or JAXB classes compiled from v1 may reject the new response.
 
-### 12.2. Tách public fault schema khỏi internal exceptions
+### 12.2. Decoupling Public Fault Schemas from Internal Exceptions
 
-Không nên để mỗi lần refactor tên exception Java đều đổi QName của Fault detail:
+Never let every refactoring of a Java exception name alter the Fault detail's QName:
 
 ```text
 Internal exceptions:
@@ -1370,77 +1370,77 @@ Public fault contract:
   err:OrderFaultDetail
   code = ORDER_NOT_FOUND / ORDER_CONFLICT / ...
          ↓
-SOAP client Java/.NET/legacy
+Java / .NET / legacy SOAP clients
 ```
 
-Điều này cho phép thay cấu trúc domain, persistence hay tên class mà **không đổi XML trên dây**. JAXB classes sinh từ XSD chỉ ở ranh giới transport/integration; không đưa `@Entity`/domain logic vào fault classes.
+This lets you refactor domain, persistence, or class names **without changing XML on the wire**. XSD-generated JAXB classes stay at the transport/integration boundary; never put `@Entity` or domain logic into fault classes.
 
-### 12.3. Khi cần v2, chọn một trong các chiến lược rõ ràng
+### 12.3. When v2 Is Needed, Choose One Clear Strategy
 
-- **Giữ v1:** tiếp tục trả `OrderFaultDetail` ở namespace v1 với tập mã lỗi cũ đã công bố, ánh xạ nghiệp vụ mới về những trường hợp v1 biểu diễn hợp lệ.
-- **Công bố v2:** dùng namespace `.../fault/v2` và WSDL fault message tương ứng, triển khai client/server support có kiểm soát.
-- **Song song v1/v2:** chọn contract theo endpoint/operation version đã thỏa thuận, **không quyết định bằng một trường tự do do client gửi**.
-- **Dự kiến khả năng mở rộng trước:** dùng `xs:any` hoặc cấu trúc extension có chính sách `namespace`/`processContents`/`maxOccurs` rõ, song vẫn cần client compatibility tests.
+- **Keep v1:** continue emitting `OrderFaultDetail` in the v1 namespace using published v1 codes, mapping new business scenarios onto valid v1 representations.
+- **Publish v2:** introduce namespace `.../fault/v2` and matching WSDL fault messages with controlled client/server rollout.
+- **Dual support v1/v2:** select contracts by agreed endpoint/operation version, **never switching on an arbitrary client-sent field**.
+- **Design extensibility upfront:** use `xs:any` or extension blocks with explicit `namespace`/`processContents`/`maxOccurs` policies, still backed by client compatibility tests.
 
-Không âm thầm đổi mã `ORDER_CONFLICT` thành một ngữ nghĩa khác vì “tên vẫn giống nhau”. **Tính tương thích là cả cấu trúc XML lẫn ý nghĩa của mã lỗi**.
+Never silently repurpose `ORDER_CONFLICT` to mean something different just because "the name looks the same". **Compatibility covers both XML structure and error-code semantics.**
 
-### 12.4. Ma trận compatibility producer/consumer
+### 12.4. Producer/Consumer Compatibility Matrix
 
-| Producer SOAP Fault | Consumer | Cần kiểm tra |
+| SOAP Fault producer | Consumer | What to test |
 | --- | --- | --- |
-| Server v1 | Client sinh từ WSDL/XSD v1 | Kết quả chuẩn, QName/code/violation. |
-| Server v1.1 | **Client v1 chưa regenerate** | Giá trị enum mới/trường optional có bị từ chối không? |
-| Server v1 | Client mới v1.1 | Client có đọc được `retryable` vắng mặt hoặc thông điệp cũ không? |
-| Server v2 | Client v1 | Có giữ endpoint/fault v1 riêng? Fallback khi gặp namespace v2? |
-| Server Java Spring-WS | Client .NET/legacy | `wsdl:fault`, SOAP binding, QName, nil, code/reason có được hiểu tương đương không? |
-| Server lỗi WS-Security trước nghiệp vụ | Client mọi version | Client có xử lý Fault không business detail theo chính sách không? |
+| Server v1 | Client generated from WSDL/XSD v1 | Standard outcome, QName/code/violation. |
+| Server v1.1 | **Un-regenerated v1 client** | Are new enum values or optional fields rejected? |
+| Server v1 | New v1.1 client | Does client tolerate absent `retryable` or older messages? |
+| Server v2 | Client v1 | Are v1 endpoints/faults kept separate? Safe fallback on v2 namespace? |
+| Java Spring-WS server | .NET / legacy client | Are `wsdl:fault`, SOAP binding, QName, nil, and code/reason interpreted identically? |
+| Server hits WS-Security error before business logic | Clients of any version | Do clients handle Faults lacking business detail per policy? |
 
-**Không regenerate mọi client lên WSDL mới rồi coi là đã chứng minh backward compatibility.** Kiểm thử đúng phải dùng **client và XML fixtures đã phát hành trước thay đổi**.
+**Never regenerate every client against the new WSDL and claim backward compatibility is proven.** Real compatibility testing uses **clients and XML fixtures released prior to the change**.
 
-## 13. Những lỗi triển khai thường gặp và cách chẩn đoán
+## 13. Common Implementation Pitfalls and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| SOAP Fault xuất hiện nhưng không có `OrderFaultDetail` | Resolver khác bắt exception, `customizeFault` không được gọi hoặc lỗi xảy ra trước endpoint. | Kiểm tra thứ tự resolvers, exception type và tầng gây lỗi. |
-| Detail bị lồng `OrderFaultDetail/OrderFaultDetail` | Tạo entry thủ công rồi marshal root JAXB cùng tên vào entry. | Dùng `fault.addFaultDetail().getResult()` để marshal **một root**, hoặc ghi con thủ công. |
-| JAXB báo thiếu `@XmlRootElement` | Root do XJC sinh là `JAXBElement` cho named complex type. | Dùng `ObjectFactory`/`JAXBElement` đúng QName; không sửa generated code. |
-| JAXB context không tạo được | `contextPath` sai, thiếu `ObjectFactory`, provider không tương thích hoặc trộn `javax`/`jakarta`. | Kiểm tra XJC/JAXB API/runtime và compiled classpath. |
-| Fault có code SOAP Client nhưng client không đọc detail | QName sai, thiếu phần tử global trong XSD/WSDL, namespace/format không khớp. | So QName đầy đủ và WSDL part, validate XML của entry. |
-| Response `faultstring` chứa SQL/stack trace | Sử dụng exception message mặc định. | Dùng safe static messages + fallback, rà resolver mặc định/thứ tự. |
-| Field violation làm lộ dữ liệu | Dùng rejected value hoặc raw parser exception. | Chỉ xuất `field` đã allowlist, `issue` công khai; redaction. |
-| XML detail lớn bất thường | Không giới hạn `message` hoặc `violation`, parser log quá nhiều. | Giới hạn XSD, input size, số entries và runtime quota. |
-| Client cũ lỗi sau thêm một error code | Enum đóng trong client v1 không nhận mã mới. | Test version cũ; giữ mã v1 hoặc phát hành fault v2. |
-| WSDL không chứa `wsdl:fault` dù XSD có OrderFaultDetail | Tên global element không khớp convention `faultSuffix` hoặc WSDL chưa cấu hình đúng. | Kiểm tra generated WSDL; dùng static WSDL hoặc provider tùy chỉnh. |
-| `Client/Sender` và `Server/Receiver` bị nhầm | Code fault được hard-code cho sai SOAP version hoặc classification sai. | Test SOAP 1.1/1.2 và từng loại lỗi. |
-| Interceptor validation tạo Fault khác format | Validation interceptor xử lý trước khi business resolver chạy. | Thiết kế riêng validation mapping; không giả định interceptor gọi `customizeFault`. |
-| Fault do chữ ký sai lại chứa dữ liệu business | Security Fault bị ánh xạ/trang trí sai. | Giữ ranh giới security, không công bố domain data trước xác thực. |
-| Fault có nhiều detail entries trùng QName | Nhiều tầng cùng thêm detail hoặc serializer lặp. | Kiểm tra chain, ép policy một business entry và test duplicate. |
-| HTTP 500 nhưng client không tìm thấy SOAP Fault | Lỗi gateway/transport/timeout hoặc SOAP response bị cắt dở. | Chẩn đoán HTTP và SOAP tách biệt; không mặc định mọi 500 có SOAP Envelope. |
+| SOAP Fault appears without `OrderFaultDetail` | Another resolver caught the exception, `customizeFault` was skipped, or failure occurred pre-endpoint. | Check resolver ordering, exception type, and failing layer. |
+| Nested `OrderFaultDetail/OrderFaultDetail` in detail | Manually added entry then marshalled JAXB root of same name into it. | Use `fault.addFaultDetail().getResult()` to marshal **one root**, or write child elements manually. |
+| JAXB complains `@XmlRootElement` missing | XJC generated a `JAXBElement` wrapper for a named complex type. | Use `ObjectFactory`/`JAXBElement` with exact QName; do not edit generated code. |
+| Cannot create JAXB context | Wrong `contextPath`, missing `ObjectFactory`, incompatible provider, or `javax`/`jakarta` mismatch. | Check XJC/JAXB API/runtime and compiled classpath. |
+| Fault has SOAP Client code yet client cannot read detail | Wrong QName, missing global element in XSD/WSDL, or namespace/format mismatch. | Compare full QName and WSDL part; validate entry XML. |
+| Response `faultstring` contains SQL/stack trace | Default exception message emitted. | Use safe static messages + fallback; audit default resolvers/order. |
+| Field violation leaks sensitive data | Included rejected value or raw parser exception. | Emit only allowlisted `field` and public `issue`; redact. |
+| Unusually huge XML detail | Unbounded `message` or `violation`, excessive parser logging. | Enforce XSD bounds, input sizes, entry counts, and runtime quotas. |
+| Old client breaks after adding one error code | Closed enum in v1 client rejects new code. | Test older versions; preserve v1 codes or release fault v2. |
+| WSDL lacks `wsdl:fault` despite `OrderFaultDetail` in XSD | Global element name mismatches `faultSuffix` convention or WSDL misconfigured. | Inspect generated WSDL; use static WSDL or custom provider. |
+| `Client/Sender` and `Server/Receiver` mixed up | Fault code hardcoded for wrong SOAP version or misclassified. | Test SOAP 1.1/1.2 and every error category. |
+| Validation interceptor emits different Fault format | Validation interceptor runs before business resolver. | Design validation mapping separately; do not assume interceptor calls `customizeFault`. |
+| Signature-failure Fault leaks business data | Security Fault mis-mapped or decorated. | Maintain security boundary; disclose zero domain data prior to auth. |
+| Fault contains duplicate detail entries with same QName | Multiple layers append detail or serializer runs twice. | Audit chain, enforce single business entry policy, test duplicates. |
+| HTTP 500 yet client finds no SOAP Fault | Gateway/transport/timeout failure or truncated SOAP response. | Diagnose HTTP and SOAP separately; never assume every 500 carries a SOAP Envelope. |
 
-### 13.1. Quy trình chẩn đoán
+### 13.1. Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["Client không hiểu Fault"] --> B{"Có SOAP Envelope/Fault đúng version?"}
-    B -->|Không| C["Kiểm tra HTTP transport, proxy, SOAP version, parser"]
-    B -->|Có| D{"Fault code/reason có phù hợp?"}
-    D -->|Không| E["Kiểm tra exception mapping và resolver order"]
-    D -->|Có| F{"Có Detail entry QName mong đợi?"}
-    F -->|Không| G["Kiểm tra customizeFault, class exception, pipeline"]
-    F -->|Có| H{"Entry hợp XSD đã công bố?"}
-    H -->|Không| I["Kiểm tra JAXB mapper, namespace, list và version"]
-    H -->|Có| J{"Client hỗ trợ code/semantics?"}
-    J -->|Không| K["Kiểm tra WSDL version, enum, policy fallback"]
-    J -->|Có| L["Kiểm tra error handling, retry, authorization"]
+    A["Client cannot understand Fault"] --> B{"Valid versioned SOAP Envelope/Fault?"}
+    B -->|No| C["Check HTTP transport, proxy, SOAP version, parser"]
+    B -->|Yes| D{"Fault code/reason appropriate?"}
+    D -->|No| E["Check exception mapping and resolver order"]
+    D -->|Yes| F{"Expected Detail entry QName present?"}
+    F -->|No| G["Check customizeFault, exception class, pipeline"]
+    F -->|Yes| H{"Entry conforms to published XSD?"}
+    H -->|No| I["Check JAXB mapper, namespace, lists, and version"]
+    H -->|Yes| J{"Client supports code/semantics?"}
+    J -->|No| K["Check WSDL version, enums, fallback policy"]
+    J -->|Yes| L["Check error handling, retries, authorization"]
 ```
 
-Một câu log chỉ chứa `correlationId` và QName/code có thể đủ để chẩn đoán lỗi contract. Không nên log nguyên Fault/Envelope chứa PII hoặc token nếu không có quy trình kiểm soát phù hợp.
+A single log line carrying `correlationId` and QName/code can suffice for diagnosing contract errors. Never log full Faults/Envelopes containing PII or tokens without governed controls.
 
-## 14. Case study: hủy đơn không hợp trạng thái
+## 14. Case Study: Canceling an Order in an Invalid State
 
-Một đối tác gửi `CancelOrderRequest` cho đơn `ORD-123456` đã được giao. Domain service phát hiện trạng thái không cho phép hủy.
+A partner sends `CancelOrderRequest` for an already delivered order `ORD-123456`. The domain service detects that the state disallows cancellation.
 
-**Không nên trả:**
+**Do NOT return:**
 
 ```xml
 <detail>
@@ -1449,9 +1449,9 @@ Một đối tác gửi `CancelOrderRequest` cho đơn `ORD-123456` đã đượ
 </detail>
 ```
 
-Lý do: phần tử không có schema công khai; lộ Java class, SQL và logic nội bộ; client không có mã lỗi ổn định để xử lý.
+Why: no public schema for the elements; exposes Java class, SQL, and internal logic; gives clients no stable error code.
 
-**Nên trả một Fault theo contract**, ví dụ SOAP 1.1:
+**Return a contracted Fault**, e.g., SOAP 1.1:
 
 ```xml
 <soap:Envelope
@@ -1464,7 +1464,7 @@ Lý do: phần tử không có schema công khai; lộ Java class, SQL và logic
             <detail>
                 <err:OrderFaultDetail>
                     <err:code>ORDER_CONFLICT</err:code>
-                    <err:message>Không thể thực hiện ở trạng thái hiện tại</err:message>
+                    <err:message>Operation not permitted in current state</err:message>
                     <err:correlationId>req-20261127-c41</err:correlationId>
                     <err:violation>
                         <err:field>orderId</err:field>
@@ -1478,99 +1478,99 @@ Lý do: phần tử không có schema công khai; lộ Java class, SQL và logic
 </soap:Envelope>
 ```
 
-### 14.1. Bốn lớp test cho case study
+### 14.1. Four Test Layers for the Case Study
 
-1. **Domain test:** thao tác hủy không thay đổi trạng thái đơn đã giao; exception được phân loại thành `ORDER_CONFLICT`.
-2. **Mapper test:** exception công khai tạo đúng enum, message cố định, violation có allowlist và giới hạn; không chép raw exception message.
-3. **Spring-WS integration test:** server trả Fault phía gửi, đúng một `OrderFaultDetail`, QName và XSD hợp lệ; không có success response.
-4. **SOAP client test:** client đã sinh theo WSDL v1 đọc được `ORDER_CONFLICT` và không retry tự động vì `retryable=false`; nếu không hỗ trợ mã/namespace, dùng fallback.
+1. **Domain test:** cancellation leaves a delivered order unchanged; exception classifies as `ORDER_CONFLICT`.
+2. **Mapper test:** public exception produces the right enum, fixed message, allowlisted/bounded violations; never copies raw exception messages.
+3. **Spring-WS integration test:** server emits a sender-side Fault with exactly one `OrderFaultDetail`, valid QName and XSD, and no success response.
+4. **SOAP client test:** client generated from WSDL v1 parses `ORDER_CONFLICT` and does not auto-retry given `retryable=false`; falls back safely on unknown codes/namespaces.
 
-Thêm kiểm thử **authorization**: một người gọi không được xem đơn có thể không được biết trạng thái đơn. Khi đó server phải áp dụng policy `ORDER_NOT_FOUND` hoặc lỗi quyền phù hợp, thay vì tiết lộ “đơn đã giao” qua `ORDER_CONFLICT`.
+Add **authorization** tests too: a caller unauthorized to view an order must not learn its state. Apply `ORDER_NOT_FOUND` or the appropriate access error per policy rather than revealing "the order was already delivered" via `ORDER_CONFLICT`.
 
-### 14.2. Vì sao fault detail phải có version riêng?
+### 14.2. Why Should Fault Detail Have Its Own Version?
 
-Sau một năm, team muốn thêm trường `currentStatus` để đối tác hiển thị. Nếu giá trị này có thể làm lộ thông tin hoặc client v1 validate strict, chỉ thêm optional vào `fault/v1` không có nghĩa an toàn. Cần thẩm định security và compatibility. Có thể công bố `fault/v2` cho những consumer hỗ trợ trường mới và giữ `fault/v1` cho consumer cũ.
+A year later, the team wants to add `currentStatus` for partner display. If that value could leak info or strict v1 clients reject extra elements, adding an optional field to `fault/v1` is not automatically safe. Review security and compatibility. You can publish `fault/v2` for consumers supporting the new field while keeping `fault/v1` for older consumers.
 
-Đây là lợi ích của contract-first: team **thỏa thuận schema rồi mới triển khai**, thay vì để cấu trúc exception Java vô tình quyết định XML gửi ra ngoài.
+This is the core benefit of contract-first: teams **agree on schemas before implementation**, rather than letting internal Java exception layouts dictate wire XML by accident.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Hãy bổ sung Fault detail cho một dịch vụ SOAP `GetOrder`/`CancelOrder` viết bằng Spring-WS:
+Add structured Fault detail to a Spring-WS `GetOrder`/`CancelOrder` SOAP service:
 
-1. Tạo XSD `OrderFaultDetail` với namespace riêng, code enum `ORDER_INVALID`, `ORDER_NOT_FOUND`, `ORDER_CONFLICT`, `SERVICE_UNAVAILABLE`.
-2. Đặt ràng buộc an toàn cho `message`, `correlationId`, danh sách `violation` và các mã `issue`; giải thích vì sao không chứa `rejectedValue`.
-3. Tạo WSDL fault message tham chiếu global element và gắn `wsdl:fault`/`soap:fault` vào operation tương ứng. Nếu dùng `DefaultWsdl11Definition`, kiểm tra kết quả generated WSDL khi element lỗi không theo hậu tố mặc định.
-4. Sinh JAXB classes từ XSD bằng XJC tương thích Java/Spring-WS/Jakarta JAXB của dự án.
-5. Cấu hình `Jaxb2Marshaller` cho **fault contract package** và tạo `SoapFaultMappingExceptionResolver` mở rộng `customizeFault`.
-6. Gây lỗi `ORDER_INVALID` với `orderId` sai định dạng; trả SOAP Fault có typed detail và `field=orderId`, `issue=INVALID_FORMAT`.
-7. Gây lỗi `ORDER_CONFLICT` khi hủy đơn đã giao; kiểm tra **không có side effect** và không lộ trạng thái nội bộ nếu principal thiếu quyền.
-8. Gây một exception không mong đợi; kiểm tra SOAP Fault thông báo chung, **không có business detail nhạy cảm**.
-9. Dùng JAXP `Validator` kiểm tra element `OrderFaultDetail`; thử từng mutation: sai enum, thiếu `code`, dài `correlationId`, sai thứ tự, hơn 20 violations.
-10. Dùng `MockWebServiceClient` kiểm tra Fault code/Reason, QName detail, số entries và XSD. Dùng `MockWebServiceServer` kiểm tra client decode typed detail và fallback.
-11. Chạy ca SOAP 1.1 và SOAP 1.2 riêng; xác nhận XML nghiệp vụ trong detail vẫn đúng namespace nhưng **Fault wrapper** khác.
-12. Thử client sinh từ WSDL/XSD v1 và server có thêm mã lỗi mới; ghi lại kết quả, quyết định giữ v1 hay phát hành v2.
-13. Kiểm tra WS-Security, TLS/chứng chỉ, parser limits và chính sách log ở môi trường tích hợp phù hợp.
+1. Create an `OrderFaultDetail` XSD with its own namespace and enum codes `ORDER_INVALID`, `ORDER_NOT_FOUND`, `ORDER_CONFLICT`, `SERVICE_UNAVAILABLE`.
+2. Set safe constraints on `message`, `correlationId`, `violation` list, and `issue` codes; explain why `rejectedValue` is omitted.
+3. Add a WSDL fault message referencing the global element and bind `wsdl:fault`/`soap:fault` to the operations. If using `DefaultWsdl11Definition`, verify generated WSDL output when the element name does not match the default suffix.
+4. Generate JAXB classes with XJC matching your project's Java/Spring-WS/Jakarta JAXB stack.
+5. Configure `Jaxb2Marshaller` for the **fault contract package** and build a `SoapFaultMappingExceptionResolver` overriding `customizeFault`.
+6. Trigger `ORDER_INVALID` with a malformed `orderId`; return a SOAP Fault with typed detail containing `field=orderId`, `issue=INVALID_FORMAT`.
+7. Trigger `ORDER_CONFLICT` when canceling a delivered order; confirm **zero side effects** and zero internal-state leaks if the principal lacks permission.
+8. Trigger an unexpected exception; verify a generic SOAP Fault with **no sensitive business detail**.
+9. Run JAXP `Validator` on `OrderFaultDetail` across mutations: invalid enum, missing `code`, oversized `correlationId`, wrong element order, >20 violations.
+10. Use `MockWebServiceClient` to assert Fault code/Reason, detail QName, entry count, and XSD. Use `MockWebServiceServer` to test client decoding of typed detail and fallbacks.
+11. Run separate SOAP 1.1 and SOAP 1.2 suites; confirm the business XML inside detail keeps its namespace while **the Fault wrapper** changes.
+12. Test a client generated from WSDL/XSD v1 against a server emitting a new error code; record results and decide whether to preserve v1 or release v2.
+13. Verify WS-Security, TLS/certificates, parser limits, and logging policies in an appropriate integration environment.
 
-**Tiêu chí hoàn thành:** server trả một **SOAP Fault đúng protocol** với **một XML detail nghiệp vụ đúng XSD**, WSDL công bố được phần tử lỗi, client đọc được mã ổn định, không lộ exception nội bộ, có test cả lỗi data/security/transport và có chiến lược tương thích client cũ.
+**Completion criteria:** the server emits a **protocol-valid SOAP Fault** carrying **one XSD-valid business XML detail**, WSDL publishes the fault element, clients decode stable error codes, zero internal exceptions leak, data/security/transport failures are tested, and an older-client compatibility strategy is in place.
 
-## 16. Checklist khi phát hành typed SOAP Fault detail
+## 16. Checklist When Releasing Typed SOAP Fault Details
 
-- [ ] Phần tử root `OrderFaultDetail` có **QName/namespace riêng** và được XSD định nghĩa.
-- [ ] `wsdl:message`, `wsdl:portType/wsdl:fault` và `soap:fault` thể hiện đúng hợp đồng; WSDL thực tế được kiểm tra.
-- [ ] Danh mục `code` và `issue` ổn định, không phụ thuộc tên class/exception Java.
-- [ ] `message` công khai được phê duyệt, giới hạn độ dài và không chứa PII/SQL/stack trace.
-- [ ] `correlationId` được tạo/chuẩn hóa an toàn, có thể đối chiếu log nhưng không dùng như thông tin xác thực.
-- [ ] `violation` có giới hạn cardinality và tên trường thuộc allowlist công khai.
-- [ ] JAXB root/`JAXBElement` được cấu hình đúng; không marshal lồng trùng `OrderFaultDetail`.
-- [ ] `SoapFaultMappingExceptionResolver` được đăng ký đúng order, có fallback an toàn cho lỗi chưa phân loại.
-- [ ] Lỗi XSD, SOAP protocol và WS-Security được xử lý theo đúng tầng; không mặc định chúng đi qua business resolver.
-- [ ] SOAP Fault 1.1/1.2 được test riêng về Envelope, code, reason, Detail và HTTP binding.
-- [ ] XSD validation của **detail entry** đã được chạy độc lập với JAXB.
-- [ ] Mock server/client tests kiểm tra QName, Fault code, typed detail, unknown code và duplicate entries.
-- [ ] Client phân biệt contract fault với transport timeout/TLS failure và không retry vô điều kiện.
-- [ ] WS-Security policy, chữ ký trên Fault/detail và certificate trust đã được kiểm thử khi hợp đồng yêu cầu.
-- [ ] Parser/transformer/schema resolver bảo vệ khỏi XXE, dữ liệu quá lớn và external resources.
-- [ ] Không tiết lộ sự tồn tại của tài nguyên không được phép thông qua mã lỗi hoặc message.
-- [ ] Có test với **client đã sinh từ WSDL cũ** để đánh giá tương thích ngược.
-- [ ] Các XML fixtures và tài liệu mã lỗi được version hóa cùng XSD/WSDL.
+- [ ] Root element `OrderFaultDetail` has a **dedicated QName/namespace** defined in XSD.
+- [ ] `wsdl:message`, `wsdl:portType/wsdl:fault`, and `soap:fault` accurately reflect the contract; live served WSDL inspected.
+- [ ] `code` and `issue` catalogs are stable and independent of Java class/exception names.
+- [ ] Public `message` is pre-approved, length-bounded, and free of PII/SQL/stack traces.
+- [ ] `correlationId` is safely generated/sanitized, usable for log correlation yet never used as an auth credential.
+- [ ] `violation` enforces cardinality bounds and allowlisted public field names.
+- [ ] JAXB root/`JAXBElement` is configured properly; no duplicate nested `OrderFaultDetail` marshalling.
+- [ ] `SoapFaultMappingExceptionResolver` is registered in the right order with a safe fallback for unclassified errors.
+- [ ] XSD, SOAP protocol, and WS-Security errors are handled at their respective layers without assuming they hit the business resolver.
+- [ ] SOAP 1.1/1.2 Faults tested independently for Envelope, code, reason, Detail, and HTTP binding.
+- [ ] XSD validation of **the detail entry** runs independently of JAXB.
+- [ ] Mock server/client tests verify QNames, Fault codes, typed details, unknown codes, and duplicate entries.
+- [ ] Clients distinguish contract faults from transport timeouts/TLS failures and never retry unconditionally.
+- [ ] WS-Security policies, signatures on Faults/details, and certificate trust tested when required by contract.
+- [ ] Parsers/transformers/schema resolvers protect against XXE, oversized inputs, and external resources.
+- [ ] Unauthorized resource existence is never disclosed through error codes or messages.
+- [ ] Tests run against **clients generated from older WSDLs** to verify backward compatibility.
+- [ ] XML fixtures and error-code documentation are versioned alongside XSD/WSDL.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. SOAP Fault code và `err:code` khác nhau ở phạm vi và ý nghĩa nào?
-2. SOAP 1.1 dùng phần tử `detail` khác SOAP 1.2 dùng `env:Detail` như thế nào?
-3. Tại sao `OrderFaultDetail` nên là **global XSD element** thay vì chỉ là một class Java?
-4. Trong WSDL 1.1, `wsdl:message`, `wsdl:portType/wsdl:fault` và `soap:fault` có nhiệm vụ gì?
-5. Tại sao `DefaultWsdl11Definition.setFaultSuffix("Fault")` không chắc nhận diện phần tử tên `OrderFaultDetail`?
-6. Khi nào dùng `SoapFaultMappingExceptionResolver` và `customizeFault` thay vì chỉ dùng `@SoapFault` annotation?
-7. Vì sao không nên marshal một `OrderFaultDetail` JAXB root vào `SoapFaultDetailElement.getResult()` khi element đã được tạo sẵn cùng QName?
-8. Nếu JAXB unmarshal `OrderFaultDetail` thành công, đã chắc chắn `message maxLength` và `violation maxOccurs` được validate chưa?
-9. Vì sao client không nên parse `faultstring` để quyết định retry hoặc sửa input?
-10. Lỗi `PayloadValidatingInterceptor` có chắc chắn đi qua `OrderDetailFaultResolver` không? Vì sao?
-11. Trong trường hợp nào server nên **không** trả business detail mà chỉ trả một Fault công khai chung?
-12. Tại sao một `correlationId` hữu ích để điều tra nhưng không phải bằng chứng danh tính?
-13. Khi thêm enum code vào XSD mới, vì sao client JAXB cũ có thể lỗi?
-14. WS-Security, XML Signature và TLS/mTLS liên quan đến việc bảo vệ SOAP Fault detail thế nào?
-15. Nếu server đã commit thao tác hủy nhưng client chỉ nhận timeout, có nên dựa vào `retryable=true` để tự gửi lại ngay không?
-16. Những phép thử nào xác nhận `OrderFaultDetail` do server tạo đúng QName, XSD và an toàn thông tin?
+1. How do a SOAP Fault code and `err:code` differ in scope and meaning?
+2. How does SOAP 1.1's `detail` element differ from SOAP 1.2's `env:Detail`?
+3. Why should `OrderFaultDetail` be a **global XSD element** rather than merely a Java class?
+4. In WSDL 1.1, what are the roles of `wsdl:message`, `wsdl:portType/wsdl:fault`, and `soap:fault`?
+5. Why might `DefaultWsdl11Definition.setFaultSuffix("Fault")` fail to detect an element named `OrderFaultDetail`?
+6. When should you use `SoapFaultMappingExceptionResolver` and `customizeFault` instead of only `@SoapFault`?
+7. Why should you not marshal an `OrderFaultDetail` JAXB root into `SoapFaultDetailElement.getResult()` when an element with that QName was already created?
+8. If JAXB unmarshals `OrderFaultDetail` successfully, are `message maxLength` and `violation maxOccurs` guaranteed to be validated?
+9. Why should clients never parse `faultstring` to decide retries or input fixes?
+10. Are `PayloadValidatingInterceptor` errors guaranteed to pass through `OrderDetailFaultResolver`? Why or why not?
+11. When should the server emit **no** business detail and return only a generic public Fault?
+12. Why is a `correlationId` useful for investigation yet never proof of identity?
+13. When adding a new enum code to an updated XSD, why might older JAXB clients fail?
+14. How do WS-Security, XML Signature, and TLS/mTLS relate to protecting SOAP Fault details?
+15. If the server committed a cancellation yet the client only timed out, should the client rely on `retryable=true` to resend immediately?
+16. Which checks prove that server-emitted `OrderFaultDetail` has the right QName, XSD conformance, and information safety?
 
-## 18. Tham khảo API
+## 18. API References
 
-Các nguồn chính thức có ích khi đối chiếu với **phiên bản Spring-WS thực tế**:
+Official resources to cross-check against your **actual Spring-WS version**:
 
-- [Spring Web Services reference: exception handling và SOAP Fault](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — mô tả `SimpleSoapExceptionResolver` và `SoapFaultMappingExceptionResolver`.
-- [SoapFault API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapFault.html) — `addFaultDetail()` và truy cập Fault.
+- [Spring Web Services Reference: Exception Handling and SOAP Faults](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — describes `SimpleSoapExceptionResolver` and `SoapFaultMappingExceptionResolver`.
+- [SoapFault API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapFault.html) — `addFaultDetail()` and Fault accessors.
 - [SoapFaultDetail API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapFaultDetail.html) — `getResult()`, `addFaultDetailElement(...)`, `getDetailEntries()`.
-- [AbstractSoapFaultDefinitionExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/server/endpoint/AbstractSoapFaultDefinitionExceptionResolver.html) — callback `customizeFault(...)`.
-- [DefaultWsdl11Definition API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/wsdl/wsdl11/DefaultWsdl11Definition.html) — các hậu tố request/response/fault.
-- [SoapFaultClientException API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/client/SoapFaultClientException.html) — đọc Fault ở client.
-- [MockWebServiceClient và ResponseMatchers](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/ResponseMatchers.html) — kiểm thử Fault response phía server.
+- [AbstractSoapFaultDefinitionExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/server/endpoint/AbstractSoapFaultDefinitionExceptionResolver.html) — `customizeFault(...)` callback.
+- [DefaultWsdl11Definition API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/wsdl/wsdl11/DefaultWsdl11Definition.html) — request/response/fault suffixes.
+- [SoapFaultClientException API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/client/SoapFaultClientException.html) — reading Faults on the client.
+- [MockWebServiceClient and ResponseMatchers](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/ResponseMatchers.html) — server-side Fault response testing.
 
-Các liên kết trên là tài liệu tham khảo API, không có nghĩa dự án đang dùng bản 4.1.x. Nếu dự án dùng Spring-WS/JAXB khác thế hệ, hãy đối chiếu method signatures, package `javax`/`jakarta` và thử SOAP message trên đúng runtime được khóa phiên bản.
+These links are API references and do not imply your project uses 4.1.x. When using another Spring-WS/JAXB generation, check method signatures, `javax`/`jakarta` packages, and test SOAP messages on your exact locked runtime.
 
-## 19. Tổng kết
+## 19. Summary
 
-Phần `detail` của SOAP Fault là **cơ hội công bố một hợp đồng lỗi có cấu trúc**: QName rõ, XSD định nghĩa các trường, WSDL gắn Fault với operation, Spring-WS resolver tạo XML đúng schema, và SOAP client dùng mã lỗi ổn định thay vì đoán từ thông điệp văn bản.
+The `detail` section of a SOAP Fault is **your opportunity to publish a structured error contract**: a clear QName, XSD-defined fields, WSDL fault bindings per operation, Spring-WS resolvers generating schema-valid XML, and SOAP clients acting on stable error codes rather than guessing from prose strings.
 
-Trong dịch vụ Spring Web Services contract-first, quy trình bền vững là **thiết kế public error model trước**, tách biệt nó khỏi exception/domain/persistence nội bộ, dùng JAXB/OXM hoặc XML writer có kiểm soát để tạo `OrderFaultDetail`, rồi kiểm thử cả SOAP 1.1/1.2, Fault code/Reason, detail QName, schema validation, WS-Security, chứng chỉ và client compatibility.
+In contract-first Spring Web Services, the sustainable workflow is **designing the public error model upfront**, keeping it decoupled from internal exceptions/domain/persistence, using controlled JAXB/OXM or XML writers to build `OrderFaultDetail`, and testing SOAP 1.1/1.2, Fault codes/Reasons, detail QNames, schema validation, WS-Security, certificates, and client compatibility.
 
-**Ghi nhớ:** SOAP Fault đúng giao thức nhưng **detail sai XSD**, **mã lỗi thay nghĩa** hoặc **lộ dữ liệu nội bộ** vẫn là một lỗi tích hợp nghiêm trọng. Một typed detail tốt phải **đọc được bằng máy, an toàn để công bố và ổn định qua các phiên bản hợp đồng**.
+**Remember:** a protocol-valid SOAP Fault with **XSD-invalid detail**, **drifting error-code semantics**, or **leaked internal data** is still a severe integration failure. A strong typed detail must be **machine-readable, safe to disclose, and stable across contract versions**.

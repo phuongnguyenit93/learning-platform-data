@@ -1,12 +1,12 @@
-# Đọc JSON từ String, byte array, tệp và luồng đầu vào
+# Reading JSON from String, byte array, file, and input stream
 
-Jackson cung cấp nhiều cách đọc JSON thông qua `ObjectMapper.readValue(...)`. Dữ liệu có thể đã nằm trong một chuỗi Java, một mảng byte, một file hoặc một `InputStream` đang nhận dữ liệu từ mạng hay nguồn khác. Các overload này đều có thể tạo cùng một kiểu đối tượng đích, nhưng khác nhau về cách dữ liệu được đưa vào bộ phân tích, cách xử lý encoding, chi phí bộ nhớ và quyền sở hữu tài nguyên.
+Jackson provides multiple ways to read JSON through `ObjectMapper.readValue(...)`. The data may already reside in a Java string, a byte array, a file, or an `InputStream` receiving data from the network or another source. These overloads can all produce the same target object type, but they differ in how data is fed into the parser, how encoding is handled, memory cost, and resource ownership.
 
-Chọn đúng nguồn đầu vào giúp tránh tạo bản sao dữ liệu không cần thiết, xử lý file lớn tốt hơn và quản lý việc đóng stream rõ ràng.
+Choosing the right input source helps avoid unnecessary data copies, handle large files better, and manage stream closing clearly.
 
-## 1. Chuẩn bị ObjectMapper
+## 1. Preparing ObjectMapper
 
-Ví dụ trong bài sử dụng lớp `User` làm kiểu đích:
+The examples in this lesson use the `User` class as the target type:
 
 ```java
 public class User {
@@ -39,7 +39,7 @@ public class User {
 }
 ```
 
-Một JSON tương ứng:
+A corresponding JSON payload:
 
 ```json
 {
@@ -48,7 +48,7 @@ Một JSON tương ứng:
 }
 ```
 
-Tạo mapper:
+Creating a mapper:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -56,11 +56,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 ObjectMapper mapper = new ObjectMapper();
 ```
 
-Trong ứng dụng thực tế, nên cấu hình mapper và đăng ký các module cần thiết ngay khi khởi tạo, sau đó tái sử dụng mapper. Không cần tạo một `ObjectMapper` mới cho mỗi request. Sau khi đã dùng mapper trong nhiều luồng, tránh thay đổi cấu hình toàn cục của nó một cách tùy tiện; nếu mỗi luồng cần cách đọc khác nhau, có thể tạo `ObjectReader` với cấu hình riêng.
+In real applications, you should configure the mapper and register the required modules at startup, then reuse the mapper. There is no need to create a new `ObjectMapper` for every request. Once the mapper is used across multiple threads, avoid modifying its global configuration arbitrarily; if different threads need different reading configurations, you can create an `ObjectReader` with its own configuration.
 
-## 2. Đọc JSON từ String
+## 2. Reading JSON from String
 
-Khi JSON đã là một chuỗi Java, dùng overload nhận `String`:
+When JSON is already a Java string, use the overload that takes a `String`:
 
 ```java
 String json = """
@@ -76,18 +76,18 @@ System.out.println(user.getId());
 System.out.println(user.getName());
 ```
 
-`readValue(String, Class<T>)` nhận nội dung JSON dưới dạng ký tự và ánh xạ nó vào kiểu đích. Cách này tiện khi:
+`readValue(String, Class<T>)` accepts JSON content as characters and maps it to the target type. This approach is convenient when:
 
-- JSON được tạo trong chương trình.
-- Test cần truyền một payload ngắn trực tiếp.
-- Ứng dụng đã nhận JSON dưới dạng chuỗi từ một API hoặc tầng xử lý phía trước.
-- Nội dung cần được log hoặc kiểm tra như văn bản trước khi ánh xạ.
+- The JSON is constructed programmatically.
+- A test needs to pass a short payload directly.
+- The application already received JSON as a string from an API or an upstream processing layer.
+- The content needs to be logged or inspected as text before mapping.
 
-### 2.1. String đã là văn bản, không phải byte
+### 2.1. String is already text, not bytes
 
-Một `String` Java chứa chuỗi ký tự. Nếu dữ liệu ban đầu đến từ byte của HTTP request, file hoặc message broker, một tầng trước đó đã phải giải mã byte thành ký tự.
+A Java `String` holds a sequence of characters. If the original data came from bytes of an HTTP request, file, or message broker, an earlier layer must have already decoded those bytes into characters.
 
-Khi tự chuyển byte thành String, hãy chỉ rõ charset:
+When converting bytes to a `String` yourself, specify the charset explicitly:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -100,13 +100,13 @@ String json = new String(bytes, StandardCharsets.UTF_8);
 User user = mapper.readValue(json, User.class);
 ```
 
-Không nên viết `new String(bytes)` mà bỏ qua charset, vì chương trình sẽ dùng charset mặc định của môi trường. Cùng một dãy byte có thể bị diễn giải thành văn bản khác nhau trên các máy có cấu hình khác nhau.
+You should not write `new String(bytes)` without specifying a charset, because the program will use the environment's default charset. The same sequence of bytes can be interpreted as different text on machines with different configurations.
 
-Nếu đã có byte array, thường nên truyền trực tiếp byte array cho Jackson thay vì tạo thêm một String trung gian.
+If you already have a byte array, it is usually better to pass the byte array directly to Jackson instead of creating an intermediate `String`.
 
-## 3. Đọc JSON từ byte array
+## 3. Reading JSON from byte array
 
-Dùng overload nhận `byte[]` khi dữ liệu đã được đọc vào bộ nhớ dưới dạng byte:
+Use the overload taking `byte[]` when data has already been read into memory as bytes:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -121,27 +121,27 @@ byte[] jsonBytes = """
 User user = mapper.readValue(jsonBytes, User.class);
 ```
 
-Byte array phù hợp khi:
+A byte array is suitable when:
 
-- Một HTTP client hoặc message consumer đã cung cấp payload dạng byte.
-- Ứng dụng cần giữ dữ liệu thô để tính checksum, lưu trữ hoặc xử lý thêm.
-- Payload có kích thước vừa phải và đã nằm trong bộ nhớ.
+- An HTTP client or message consumer already provides the payload as bytes.
+- The application needs to keep the raw data to compute a checksum, store it, or process it further.
+- The payload is moderate in size and already resides in memory.
 
-### 3.1. Jackson xử lý encoding của byte như thế nào?
+### 3.1. How does Jackson handle byte encoding?
 
-Khi nhận byte array hoặc một nguồn byte như `InputStream`, Jackson có thể nhận diện encoding Unicode của JSON từ BOM hoặc mẫu byte ban đầu. Các encoding được hỗ trợ trong parser bao gồm UTF-8, UTF-16 và UTF-32 với thứ tự byte tương ứng.
+When given a byte array or a byte source such as an `InputStream`, Jackson can detect the JSON's Unicode encoding from a BOM or the initial byte pattern. Encodings supported by the parser include UTF-8, UTF-16, and UTF-32 with their respective byte orders.
 
-Tuy nhiên, đối với JSON trao đổi giữa các hệ thống, **UTF-8 là lựa chọn nên dùng**. Đây là encoding được JSON interoperability yêu cầu cho dữ liệu trao đổi giữa các hệ thống. Vì vậy, khi tạo byte array:
+However, for JSON exchanged between systems, **UTF-8 is the recommended choice**. This is the encoding required by JSON interoperability for data exchanged between systems. Therefore, when creating a byte array:
 
 ```java
 byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
 ```
 
-Khi ghi file hoặc gửi request, cũng nên thống nhất UTF-8 thay vì dựa vào charset mặc định của máy.
+When writing files or sending requests, you should also standardize on UTF-8 rather than relying on the machine's default charset.
 
-### 3.2. Không cần chuyển byte array thành String trước khi đọc
+### 3.2. No need to convert a byte array to a String before reading
 
-Hai cách sau có thể tạo cùng kết quả:
+The following two approaches can produce the same result:
 
 ```java
 User first = mapper.readValue(jsonBytes, User.class);
@@ -150,11 +150,11 @@ String json = new String(jsonBytes, StandardCharsets.UTF_8);
 User second = mapper.readValue(json, User.class);
 ```
 
-Cách thứ nhất tránh bước giải mã byte thành String trung gian. Với payload lớn, bước chuyển đổi này có thể làm tăng bộ nhớ cần dùng và tạo thêm bản sao dữ liệu.
+The first approach avoids the intermediate step of decoding bytes into a `String`. For large payloads, that conversion step can increase memory usage and create an extra copy of the data.
 
-## 4. Đọc JSON trực tiếp từ File
+## 4. Reading JSON directly from File
 
-Nếu dữ liệu nằm trong file, có thể truyền trực tiếp một đối tượng `File`:
+If the data resides in a file, you can pass a `File` object directly:
 
 ```java
 import java.io.File;
@@ -165,7 +165,7 @@ File file = new File("data/user.json");
 User user = mapper.readValue(file, User.class);
 ```
 
-Hoặc dùng `Path` để biểu diễn đường dẫn và chuyển sang `InputStream`:
+Or use `Path` to represent the path and open an `InputStream`:
 
 ```java
 import java.io.InputStream;
@@ -180,15 +180,15 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Overload nhận `File` giúp mã nguồn ngắn gọn. Cách dùng `Path` và `InputStream` linh hoạt hơn khi ứng dụng cần mở file theo một quy trình riêng, kiểm tra quyền truy cập hoặc phối hợp với các API NIO.
+The overload taking `File` keeps the source code concise. Using `Path` and `InputStream` is more flexible when the application needs to open the file with a custom flow, check access permissions, or integrate with NIO APIs.
 
-Khi đọc file dưới dạng byte, Jackson thực hiện việc phân tích encoding trên nguồn byte. Không cần tự đọc toàn bộ file thành String trước khi gọi `readValue`.
+When reading a file as bytes, Jackson performs encoding detection on the byte source. There is no need to read the entire file into a `String` before calling `readValue`.
 
-## 5. Đọc JSON từ InputStream
+## 5. Reading JSON from InputStream
 
-`InputStream` đại diện cho nguồn byte. Nó có thể đến từ file, HTTP response, socket, tài nguyên trong classpath, bộ nhớ hoặc một dịch vụ lưu trữ.
+`InputStream` represents a byte source. It can come from a file, HTTP response, socket, classpath resource, memory, or a storage service.
 
-Ví dụ đọc từ một stream:
+Example of reading from a stream:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -209,7 +209,7 @@ try (ByteArrayInputStream input = new ByteArrayInputStream(bytes)) {
 }
 ```
 
-Trong ứng dụng thực tế, nguồn thường là một file hoặc response body:
+In real applications, the source is typically a file or a response body:
 
 ```java
 try (InputStream input = httpResponse.body()) {
@@ -217,26 +217,26 @@ try (InputStream input = httpResponse.body()) {
 }
 ```
 
-Ví dụ trên minh họa việc đọc body từ một API; kiểu cụ thể của `httpResponse` phụ thuộc HTTP client mà ứng dụng sử dụng.
+The example above illustrates reading the body from an API; the concrete type of `httpResponse` depends on the HTTP client used by the application.
 
-### 5.1. Vì sao dùng InputStream?
+### 5.1. Why use InputStream?
 
-So với việc đọc toàn bộ file thành byte array hoặc String trước, `InputStream` cho phép Jackson nhận dữ liệu từ nguồn byte trực tiếp. Ứng dụng không cần tạo thêm một bản sao đầy đủ của nội dung chỉ để bắt đầu parse.
+Compared to reading an entire file into a byte array or `String` first, `InputStream` allows Jackson to consume data directly from the byte source. The application does not need to create an additional full copy of the content just to begin parsing.
 
-Tuy nhiên, cần phân biệt hai khái niệm:
+However, two concepts must be distinguished:
 
-- **Đọc nguồn theo luồng:** parser lấy byte từ InputStream khi cần.
-- **Data binding thành object:** Jackson vẫn phải tạo đối tượng Java đích và các đối tượng con theo dữ liệu đã ánh xạ.
+- **Streaming source reading:** the parser pulls bytes from the `InputStream` as needed.
+- **Data binding into objects:** Jackson still must instantiate the target Java object and child objects according to the mapped data.
 
-Vì vậy, truyền một file lớn bằng InputStream không có nghĩa toàn bộ quá trình data binding luôn dùng bộ nhớ hằng số. Nếu JSON chứa một mảng hàng triệu phần tử và ứng dụng ánh xạ cả mảng vào `List<User>`, danh sách cùng các đối tượng vẫn chiếm bộ nhớ tương ứng.
+Therefore, passing a large file via `InputStream` does not mean the entire data binding process always uses constant memory. If the JSON contains an array of millions of elements and the application maps the entire array into a `List<User>`, the list and its objects still occupy corresponding memory.
 
-Khi cần xử lý dữ liệu rất lớn mà không giữ toàn bộ kết quả trong bộ nhớ, hãy cân nhắc Jackson Core streaming API để đọc từng token và xử lý từng bản ghi.
+When you need to process very large data without holding the entire result in memory, consider the Jackson Core streaming API to read token by token and process each record individually.
 
-### 5.2. Quản lý vòng đời InputStream
+### 5.2. Managing InputStream lifecycle
 
-Khi đọc bằng `ObjectMapper.readValue`, Jackson tạo parser để đọc nguồn. Parser được đóng sau thao tác đọc; việc parser có đóng nguồn bên dưới hay không phụ thuộc cấu hình `AUTO_CLOSE_SOURCE` của `JsonFactory`. Tính năng này được bật mặc định trong cấu hình thông thường, nên InputStream truyền vào thường được đóng cùng parser.
+When reading with `ObjectMapper.readValue`, Jackson creates a parser to read the source. The parser is closed after the read operation; whether the parser closes the underlying source depends on the `AUTO_CLOSE_SOURCE` configuration of `JsonFactory`. This feature is enabled by default in standard configurations, so the passed-in `InputStream` is usually closed along with the parser.
 
-Cách viết rõ ràng về quyền sở hữu tài nguyên là dùng try-with-resources:
+The clearest way to express resource ownership is using try-with-resources:
 
 ```java
 try (InputStream input = Files.newInputStream(path)) {
@@ -244,13 +244,13 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Cấu trúc này thể hiện rằng đoạn code đang sở hữu stream và bảo đảm stream được đóng khi thoát khỏi block, kể cả khi parse phát sinh exception. Việc đóng lần nữa sau khi parser đã đóng thường an toàn với các stream chuẩn.
+This construct indicates that the code owns the stream and guarantees the stream is closed upon exiting the block, even if parsing throws an exception. Closing it again after the parser has already closed it is usually safe for standard streams.
 
-Nếu API của ứng dụng truyền vào một stream mà bên gọi cần tiếp tục sử dụng sau khi đọc, cần thống nhất rõ quyền sở hữu. Có thể cấu hình `StreamReadFeature.AUTO_CLOSE_SOURCE` trên `JsonFactory` để parser không tự đóng nguồn, hoặc dùng một wrapper ngăn thao tác close lan xuống nguồn gốc. Chỉ tắt auto-close khi hợp đồng giữa bên gọi và bên đọc đã quy định ai chịu trách nhiệm đóng stream; nếu không, rất dễ rò rỉ tài nguyên.
+If an application API passes in a stream that the caller needs to continue using after reading, ownership must be clearly agreed upon. You can configure `StreamReadFeature.AUTO_CLOSE_SOURCE` on `JsonFactory` so the parser does not automatically close the source, or use a wrapper that prevents the close operation from propagating to the underlying source. Only disable auto-close when the contract between caller and reader specifies who is responsible for closing the stream; otherwise, resource leaks can easily occur.
 
-## 6. Đọc JSON từ Reader
+## 6. Reading JSON from Reader
 
-`Reader` cung cấp ký tự đã được giải mã, khác với `InputStream` cung cấp byte. Dùng overload nhận `Reader` khi ứng dụng đã có nguồn ký tự hoặc muốn tự kiểm soát charset ở bước mở file:
+`Reader` provides already-decoded characters, unlike `InputStream` which provides bytes. Use the overload taking `Reader` when the application already has a character source or wants to control the charset at the file-opening step:
 
 ```java
 import java.io.Reader;
@@ -265,21 +265,21 @@ try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-Điểm khác biệt quan trọng:
+Key differences:
 
-| Nguồn | Dữ liệu Jackson nhận | Encoding do ai xử lý? |
+| Source | Data Jackson receives | Who handles encoding? |
 |---|---|---|
-| `String` | Ký tự Java | Đã được giải mã trước khi gọi Jackson |
-| `Reader` | Ký tự Java | Reader quyết định charset khi đọc byte |
-| `byte[]` | Byte | Jackson nhận diện encoding từ dữ liệu |
-| `InputStream` | Byte | Jackson nhận diện encoding từ dữ liệu |
-| `File` | Byte từ file | Parser của Jackson xử lý encoding |
+| `String` | Java characters | Already decoded before calling Jackson |
+| `Reader` | Java characters | The `Reader` determines the charset when reading bytes |
+| `byte[]` | Bytes | Jackson detects encoding from the data |
+| `InputStream` | Bytes | Jackson detects encoding from the data |
+| `File` | Bytes from file | Jackson's parser handles encoding |
 
-Nếu dùng `Reader`, Jackson không thể suy ra encoding gốc của file vì Reader đã chuyển byte thành ký tự. Do đó, hãy chọn charset rõ ràng khi tạo Reader, ví dụ `StandardCharsets.UTF_8`.
+If using a `Reader`, Jackson cannot infer the file's original encoding because the `Reader` has already converted bytes into characters. Therefore, choose the charset explicitly when creating the `Reader`, such as `StandardCharsets.UTF_8`.
 
-## 7. Đọc kiểu generic và collection từ mọi nguồn
+## 7. Reading generic types and collections from any source
 
-Một điểm dễ gặp khi đọc JSON là kiểu đích có generic:
+A common issue when reading JSON is a target type with generics:
 
 ```json
 [
@@ -288,15 +288,15 @@ Một điểm dễ gặp khi đọc JSON là kiểu đích có generic:
 ]
 ```
 
-Nếu gọi:
+If you call:
 
 ```java
 List<User> users = mapper.readValue(json, List.class);
 ```
 
-thì Java type erasure khiến Jackson chỉ biết kiểu đích là `List`, không biết phần tử cần là `User`. Các phần tử thường được tạo thành kiểu map tổng quát thay vì `User`.
+Java type erasure causes Jackson to know only that the target type is `List`, without knowing the elements should be `User`. Elements are typically created as generic maps instead of `User`.
 
-Dùng `TypeReference` để giữ thông tin kiểu generic:
+Use `TypeReference` to preserve generic type information:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -308,7 +308,7 @@ List<User> users = mapper.readValue(
 );
 ```
 
-Cách này cũng dùng được với byte array hoặc InputStream:
+This approach also works with a byte array or `InputStream`:
 
 ```java
 List<User> usersFromBytes = mapper.readValue(
@@ -324,7 +324,7 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Nếu kiểu đích được xác định động tại runtime, có thể tạo `JavaType`:
+If the target type is determined dynamically at runtime, you can construct a `JavaType`:
 
 ```java
 import com.fasterxml.jackson.databind.JavaType;
@@ -335,7 +335,7 @@ JavaType userListType = mapper.getTypeFactory()
 List<User> users = mapper.readValue(json, userListType);
 ```
 
-Với map có kiểu khóa và giá trị cụ thể:
+For a map with specific key and value types:
 
 ```java
 JavaType userMapType = mapper.getTypeFactory()
@@ -344,11 +344,11 @@ JavaType userMapType = mapper.getTypeFactory()
 Map<String, User> usersByCode = mapper.readValue(json, userMapType);
 ```
 
-Có thể kết hợp các kiểu lồng nhau bằng `TypeReference` hoặc `JavaType`, ví dụ `Map<String, List<User>>`. Điều quan trọng là cung cấp đầy đủ kiểu đích để Jackson tạo đúng cấu trúc đối tượng.
+Nested types can be combined using `TypeReference` or `JavaType`, for example `Map<String, List<User>>`. The key point is providing the complete target type so Jackson creates the right object structure.
 
-## 8. Đọc vào JsonNode khi chưa muốn xác định lớp Java
+## 8. Reading into JsonNode when you do not want to define a Java class yet
 
-Không phải lúc nào ứng dụng cũng biết trước cấu trúc JSON. Khi cần kiểm tra một vài trường, xử lý dữ liệu không đồng nhất hoặc lựa chọn kiểu đích sau khi đọc metadata, có thể dùng mô hình cây `JsonNode`:
+The application does not always know the JSON structure in advance. When you need to inspect a few fields, process heterogeneous data, or choose a target type after reading metadata, you can use the `JsonNode` tree model:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -361,9 +361,9 @@ String name = root.path("name").asText();
 System.out.println(id + " - " + name);
 ```
 
-`path("field")` trả về node rỗng khi trường không tồn tại, giúp tránh lỗi null khi truy cập theo chuỗi. Tuy vậy, `asLong()` hoặc `asText()` có thể trả về giá trị mặc định nếu node không có kiểu mong đợi; khi dữ liệu cần được xác thực chặt, hãy kiểm tra `isNumber()`, `isTextual()`, `isMissingNode()` hoặc `isNull()` trước khi chuyển đổi.
+`path("field")` returns an empty node when the field does not exist, helping avoid null errors during chained access. However, `asLong()` or `asText()` can return default values if the node does not have the expected type; when data requires strict validation, check `isNumber()`, `isTextual()`, `isMissingNode()`, or `isNull()` before converting.
 
-Có thể đọc tree từ byte array hoặc stream theo cùng ý tưởng:
+You can read a tree from a byte array or stream following the same idea:
 
 ```java
 JsonNode fromBytes = mapper.readTree(jsonBytes);
@@ -373,35 +373,35 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Tree model linh hoạt nhưng giữ toàn bộ cây JSON trong bộ nhớ. Với tài liệu rất lớn, hãy cân nhắc streaming parser thay vì dựng một `JsonNode` cho toàn bộ nội dung.
+The tree model is flexible, but it keeps the entire JSON tree in memory. For very large documents, consider a streaming parser instead of building a `JsonNode` for the entire content.
 
-## 9. Chọn overload theo nguồn dữ liệu
+## 9. Choosing an overload by data source
 
-| Nguồn hiện có | Cách gọi | Khi nên dùng |
+| Available source | Method call | When to use |
 |---|---|---|
-| Chuỗi JSON | `readValue(json, User.class)` | Payload đã ở dạng String, thường dùng trong test hoặc dữ liệu nhỏ |
-| Mảng byte | `readValue(bytes, User.class)` | HTTP/message payload đã có sẵn dưới dạng byte |
-| File | `readValue(file, User.class)` | Đọc file trực tiếp bằng API tiện dụng |
-| InputStream | `readValue(input, User.class)` | Đọc từ mạng, file, socket hoặc nguồn byte khác |
-| Reader | `readValue(reader, User.class)` | Đã có nguồn ký tự và charset được kiểm soát |
-| JsonParser | `readValue(parser, User.class)` | Đang tự điều khiển parser/token hoặc đọc một phần của luồng |
-| Bất kỳ nguồn phù hợp nào | `readTree(source)` | Muốn đọc JSON thành cây thay vì bind vào lớp cụ thể |
+| JSON string | `readValue(json, User.class)` | Payload is already a `String`, commonly used in tests or for small data |
+| Byte array | `readValue(bytes, User.class)` | HTTP/message payload is already available as bytes |
+| File | `readValue(file, User.class)` | Direct file reading with a convenient API |
+| InputStream | `readValue(input, User.class)` | Reading from network, file, socket, or another byte source |
+| Reader | `readValue(reader, User.class)` | Already have a character source with controlled charset |
+| JsonParser | `readValue(parser, User.class)` | Manually controlling the parser/tokens or reading part of a stream |
+| Any suitable source | `readTree(source)` | Want to read JSON into a tree rather than binding to a concrete class |
 
-Một quy tắc thực dụng:
+A practical rule of thumb:
 
-- Payload nhỏ đã có sẵn dưới dạng văn bản: dùng String.
-- Payload đã có dưới dạng byte: truyền byte array trực tiếp.
-- Đọc file thông thường: dùng File hoặc InputStream.
-- Đọc từ mạng hoặc nguồn liên tục: dùng InputStream.
-- Cần kiểm soát charset trước khi parse: dùng Reader.
-- JSON có cấu trúc động: dùng JsonNode.
-- Dữ liệu lớn cần xử lý từng phần: dùng streaming API.
+- Small payload already available as text: use `String`.
+- Payload already available as bytes: pass the byte array directly.
+- Standard file reading: use `File` or `InputStream`.
+- Reading from network or a continuous source: use `InputStream`.
+- Need to control charset before parsing: use `Reader`.
+- Dynamic JSON structure: use `JsonNode`.
+- Large data requiring incremental processing: use the streaming API.
 
-## 10. Lỗi thường gặp khi đọc JSON
+## 10. Common errors when reading JSON
 
-### 10.1. JSON sai cú pháp
+### 10.1. Malformed JSON syntax
 
-Ví dụ JSON có dấu phẩy thừa:
+For example, JSON with a trailing comma:
 
 ```json
 {
@@ -410,11 +410,11 @@ Ví dụ JSON có dấu phẩy thừa:
 }
 ```
 
-JSON chuẩn không cho phép dấu phẩy sau phần tử cuối. Jackson có thể phát sinh `JsonParseException`, thường kèm thông tin vị trí như dòng và cột để hỗ trợ tìm lỗi.
+Standard JSON does not allow a comma after the last element. Jackson may throw a `JsonParseException`, usually with position information such as line and column to help locate the error.
 
-### 10.2. JSON hợp lệ nhưng không ánh xạ được vào kiểu đích
+### 10.2. Valid JSON that cannot be mapped to the target type
 
-Ví dụ trường `id` chứa chuỗi không thể chuyển thành số theo cấu hình:
+For example, the `id` field contains a string that cannot be converted to a number under the current configuration:
 
 ```json
 {
@@ -423,45 +423,45 @@ Ví dụ trường `id` chứa chuỗi không thể chuyển thành số theo c�
 }
 ```
 
-Đây là vấn đề data binding và có thể dẫn đến `JsonMappingException` hoặc một subtype tương ứng. JSON có thể đúng cú pháp nhưng không phù hợp với kiểu Java mong đợi.
+This is a data binding issue and can lead to a `JsonMappingException` or a corresponding subtype. The JSON may be syntactically valid but incompatible with the expected Java type.
 
-### 10.3. Sai kiểu generic
+### 10.3. Wrong generic type
 
-Đọc một JSON array bằng `List.class` làm mất kiểu phần tử. Dùng `TypeReference<List<User>>` hoặc `JavaType` để cung cấp kiểu đầy đủ.
+Reading a JSON array with `List.class` loses the element type. Use `TypeReference<List<User>>` or `JavaType` to supply the full type.
 
-### 10.4. Dùng charset mặc định
+### 10.4. Using the default charset
 
-Chuyển byte thành String bằng `new String(bytes)` có thể gây lỗi ký tự trên môi trường khác. Dùng `StandardCharsets.UTF_8` hoặc để Jackson đọc trực tiếp byte.
+Converting bytes to a `String` using `new String(bytes)` can cause character corruption in other environments. Use `StandardCharsets.UTF_8` or let Jackson read the bytes directly.
 
-### 10.5. Đọc nguồn quá lớn vào bộ nhớ
+### 10.5. Loading an overly large source into memory
 
-`Files.readAllBytes` và `Files.readString` tải toàn bộ nội dung vào bộ nhớ trước khi parse. Nếu file lớn, ưu tiên File/InputStream. Nếu cả cấu trúc kết quả cũng rất lớn, hãy xử lý theo token thay vì bind toàn bộ thành một collection.
+`Files.readAllBytes` and `Files.readString` load the entire content into memory before parsing. If the file is large, prefer `File`/`InputStream`. If the resulting structure itself is also very large, process by tokens instead of binding everything into a single collection.
 
-### 10.6. Quên quản lý tài nguyên
+### 10.6. Forgetting resource management
 
-Không đóng stream có thể làm rò rỉ file descriptor hoặc kết nối. Dùng try-with-resources khi đoạn code mở và sở hữu stream; nếu stream do tầng khác quản lý, thống nhất rõ ai chịu trách nhiệm đóng và cấu hình auto-close phù hợp.
+Failing to close streams can leak file descriptors or connections. Use try-with-resources when the code opens and owns the stream; if the stream is managed by another layer, clearly agree on who is responsible for closing it and configure auto-close accordingly.
 
-### 10.7. Nuốt exception rồi trả về null
+### 10.7. Swallowing exceptions and returning null
 
-Không nên bắt mọi exception rồi âm thầm trả về `null`. Điều đó biến lỗi cú pháp, lỗi IO và lỗi cấu trúc thành trạng thái thiếu dữ liệu khó chẩn đoán. Hãy xử lý exception ở đúng tầng, bổ sung ngữ cảnh nguồn dữ liệu và giữ nguyên nguyên nhân gốc.
+You should not catch all exceptions and silently return `null`. Doing so turns syntax errors, I/O errors, and structural errors into a hard-to-diagnose missing-data state. Handle exceptions at the appropriate layer, enrich with data source context, and preserve the root cause.
 
-## 11. Lưu ý khi đọc JSON không đáng tin cậy
+## 11. Notes when reading untrusted JSON
 
-JSON là định dạng trao đổi phổ biến nhưng vẫn là đầu vào bên ngoài. Ứng dụng cần:
+JSON is a common interchange format, yet it is still external input. The application should:
 
-- Giới hạn kích thước request/file và thời gian xử lý theo yêu cầu hệ thống.
-- Xác thực dữ liệu sau khi bind, đặc biệt với trường bắt buộc, giới hạn số và dữ liệu nghiệp vụ.
-- Không bật polymorphic default typing một cách rộng rãi cho dữ liệu không đáng tin cậy.
-- Nếu hỗ trợ kiểu đa hình, giới hạn subtype được phép bằng allowlist.
-- Cập nhật Jackson lên phiên bản được vá lỗi bảo mật phù hợp với major line của framework.
+- Limit request/file size and processing time according to system requirements.
+- Validate data after binding, especially required fields, numeric bounds, and business data.
+- Do not enable polymorphic default typing broadly for untrusted data.
+- If supporting polymorphic types, restrict allowed subtypes using an allowlist.
+- Keep Jackson updated to versions with security patches appropriate for the framework's major line.
 
-Việc parse thành công chỉ chứng minh dữ liệu có thể được đọc theo cấu hình hiện tại; nó không chứng minh dữ liệu hợp lệ về nghiệp vụ hoặc an toàn để sử dụng.
+Successful parsing only proves the data can be read under the current configuration; it does not prove the data is valid for business rules or safe to use.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- `readValue(String, ...)` dùng khi JSON đã ở dạng ký tự; `readValue(byte[], ...)` dùng khi dữ liệu đã có ở dạng byte.
-- `readValue(File, ...)` và `readValue(InputStream, ...)` cho phép đọc nguồn byte mà không phải tạo trước một chuỗi hoặc byte array đầy đủ trong mã ứng dụng.
-- `Reader` cung cấp ký tự đã giải mã; hãy chỉ rõ charset khi mở nguồn, thường là UTF-8.
-- Dùng `TypeReference` hoặc `JavaType` để đọc collection/map có generic.
-- Dùng `readTree` khi cần kiểm tra JSON linh hoạt; dùng Core streaming khi phải xử lý dữ liệu rất lớn theo từng phần.
-- Quản lý rõ vòng đời stream, phân biệt lỗi cú pháp với lỗi ánh xạ và luôn xác thực dữ liệu sau khi đọc.
+- `readValue(String, ...)` is used when JSON is already in character form; `readValue(byte[], ...)` is used when data is already in byte form.
+- `readValue(File, ...)` and `readValue(InputStream, ...)` allow reading a byte source without first creating a full string or byte array in application code.
+- `Reader` provides decoded characters; specify the charset explicitly when opening the source, typically UTF-8.
+- Use `TypeReference` or `JavaType` to read generic collections/maps.
+- Use `readTree` when flexible JSON inspection is needed; use Core streaming when very large data must be processed incrementally.
+- Manage stream lifecycles explicitly, distinguish syntax errors from mapping errors, and always validate data after reading.

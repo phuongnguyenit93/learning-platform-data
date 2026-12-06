@@ -1,139 +1,139 @@
-# 404, 410 và chính sách tiết lộ sự tồn tại của tài nguyên
+# 404, 410, and Resource Existence Disclosure Policies
 
-## 1. Vì sao cùng một URI lại có thể trả về 404 hoặc 410?
+## 1. Why Can the Same URI Return Either 404 or 410?
 
-Trong REST API, URI định danh một **resource** (tài nguyên), còn mã trạng thái HTTP cho biết máy chủ đã xử lý yêu cầu như thế nào. Với resource không thể truy cập, hai câu hỏi khác nhau thường bị trộn lẫn:
+In a REST API, a URI identifies a **resource**, while the HTTP status code reports how the server processed the request. For an inaccessible resource, two different questions are often mixed together:
 
-1. **Tài nguyên có còn được cung cấp tại URI này không?** Chẳng hạn một bài viết đã xóa, một đường dẫn sai hoặc tài nguyên vừa được chuyển trạng thái.
-2. **Máy chủ có nên tiết lộ rằng tài nguyên từng tồn tại hoặc đang tồn tại không?** Chẳng hạn đơn hàng của khách khác, tài liệu nội bộ, tệp riêng tư hoặc tài khoản thuộc tenant khác.
+1. **Is the resource still provided at this URI?** For example, a deleted article, a mistyped path, or a resource that changed state.
+2. **Should the server disclose whether the resource previously existed or currently exists?** For example, another customer's order, an internal document, a private file, or an account belonging to a different tenant.
 
-Mã **404 Not Found** và **410 Gone** trả lời những câu hỏi này theo các mức thông tin khác nhau. Lựa chọn đúng ảnh hưởng đến hợp đồng API, cache, bảo mật, trải nghiệm client và cách ứng dụng kiểm thử lỗi.
+The **404 Not Found** and **410 Gone** status codes answer these questions with different levels of disclosure. Choosing accurately affects the API contract, caching, security, client UX, and error testing.
 
-Đây là một bài trong chương **Mã trạng thái** của module **INTEGRATION_API_REST**. Nội dung bám vào thiết kế REST theo resource/URI, phương thức và trạng thái HTTP; diễn giải cách lập hợp đồng dữ liệu, phân quyền, cache, tài liệu OpenAPI và kiểm thử với **Java/Spring** hoặc nền tảng tương đương.
+This lesson belongs to the **Status Codes** chapter in the **INTEGRATION_API_REST** module. It follows resource/URI-oriented REST design, methods, and HTTP statuses; explaining data contracts, authorization, caching, OpenAPI documentation, and testing with **Java/Spring** or equivalent platforms.
 
-**Kết quả học tập:** sau bài này, bạn có thể phân biệt chính xác 404/410 với 401/403; thiết kế chính sách không làm lộ sự tồn tại tài nguyên; xử lý tài nguyên đã xóa; cấu hình cache phù hợp; và kiểm thử nhất quán status, header, body ở các tình huống bảo mật.
+**Learning outcomes:** after this lesson, you can accurately distinguish 404/410 from 401/403; design policies that avoid leaking resource existence; handle deleted resources; configure caching appropriately; and consistently test status, headers, and bodies across security scenarios.
 
-## 2. Ý nghĩa HTTP chính xác của 404 và 410
+## 2. Exact HTTP Semantics of 404 and 410
 
 ### 2.1. 404 Not Found
 
-Theo ngữ nghĩa HTTP được mô tả trong **RFC 9110, mục 15.5.5**, 404 nghĩa là máy chủ gốc **không tìm thấy biểu diễn hiện tại của tài nguyên đích, hoặc không sẵn sàng tiết lộ rằng biểu diễn đó tồn tại**. Trạng thái này **không cho biết** tình trạng thiếu biểu diễn là tạm thời hay vĩnh viễn.
+Under HTTP semantics described in **RFC 9110, Section 15.5.5**, 404 means the origin server **did not find a current representation for the target resource, or is not willing to disclose that one exists**. This status **does not indicate** whether the missing representation is temporary or permanent.
 
-Ví dụ:
+Examples:
 
-- Client gọi một URI chưa từng tồn tại, như GET /v1/articles/unknown-slug.
-- Một tài nguyên đang ở trạng thái nháp, chưa được phép công khai.
-- Một tài nguyên chỉ tồn tại cho tenant A nhưng tenant B cố truy cập.
-- Một tệp riêng tư đã bị xóa; API không muốn xác nhận rằng tệp từng tồn tại.
-- Server không biết liệu resource đã bị loại bỏ vĩnh viễn hay chỉ tạm thời không truy cập được.
+- The client requests a URI that has never existed, such as GET /v1/articles/unknown-slug.
+- A resource is in draft state and not yet permitted to be public.
+- A resource exists only for tenant A, yet tenant B attempts to access it.
+- A private file was deleted; the API does not want to confirm it ever existed.
+- The server does not know whether the resource was permanently removed or is only temporarily unavailable.
 
-Điểm quan trọng: **404 không có nghĩa chắc chắn rằng bản ghi không có trong database**. Nó có thể là kết quả của chính sách hiển thị tài nguyên sau khi đã kiểm tra quyền.
+Important point: **404 does not prove the record is absent from the database**. It can be the result of a resource visibility policy applied after checking permissions.
 
 ### 2.2. 410 Gone
 
-Theo **RFC 9110, mục 15.5.11**, 410 cho biết việc truy cập tài nguyên đích **không còn khả dụng tại máy chủ gốc và tình trạng đó có khả năng là vĩnh viễn**. 410 dành cho trường hợp máy chủ **biết** tài nguyên đã bị loại bỏ lâu dài. Nếu không biết hoặc không có cơ chế xác định việc loại bỏ là lâu dài, nên ưu tiên 404.
+Under **RFC 9110, Section 15.5.11**, 410 indicates that access to the target resource **is no longer available at the origin server and that this condition is likely to be permanent**. 410 is meant for cases where the server **knows** the resource was permanently removed. If you do not know or lack a mechanism to verify permanent removal, prefer 404.
 
-Ví dụ phù hợp khi resource được công khai:
+Appropriate examples for public resources:
 
-- Một API công bố rằng tài liệu công khai theo URI cũ đã bị thu hồi vĩnh viễn.
-- Trang sự kiện công khai bị loại bỏ và sẽ không được phục vụ lại tại URI đó.
-- Hợp đồng API dành cho resource công khai định nghĩa một tombstone xác nhận tài nguyên đã ngừng tồn tại tại URI cũ.
+- An API announces that public documentation at an old URI has been permanently withdrawn.
+- A public event page was removed and will never be served again at that URI.
+- The API contract for a public resource defines a tombstone confirming the resource ceased to exist at the old URI.
 
-410 truyền thêm một dữ kiện so với 404: **URI đó từng có một tài nguyên mà máy chủ biết đã bị gỡ bỏ lâu dài**. Do đó, 410 không thích hợp cho mọi resource đã xóa, nhất là resource riêng tư.
+410 conveys one extra fact compared to 404: **that URI once held a resource that the server knows was permanently removed**. Consequently, 410 is unsuitable for every deleted resource, especially private ones.
 
-### 2.3. Bảng đối chiếu
+### 2.3. Comparison Table
 
-| Tiêu chí | 404 Not Found | 410 Gone |
+| Criterion | 404 Not Found | 410 Gone |
 |---|---|---|
-| Nghĩa chính | Không có biểu diễn hiện tại **hoặc không tiết lộ** sự tồn tại | Tài nguyên không còn khả dụng và **có khả năng bị loại bỏ lâu dài** |
-| Cần biết lịch sử resource? | Không | Có, để xác định tình trạng gỡ bỏ lâu dài |
-| Tiết lộ việc từng tồn tại? | Không nhất thiết | Có thể tiết lộ mạnh hơn |
-| Tài nguyên thuộc tenant khác | Thường phù hợp nếu dùng chính sách ẩn sự tồn tại | **Không nên** trả 410 theo lịch sử riêng tư |
-| Trang/tài liệu công khai đã gỡ lâu dài | Có thể dùng, nếu chưa xác minh tính vĩnh viễn | Thích hợp nếu chính sách đã xác định |
-| Cache | Có thể cache theo heuristic nếu không có chỉ thị khác | Cũng có thể cache theo heuristic nếu không có chỉ thị khác |
-| Client nên làm gì? | Kiểm tra URI, quyền, điều kiện hiển thị; không tự suy ra vĩnh viễn | Ngừng tham chiếu URI cũ hoặc tìm đường thay thế theo hợp đồng |
+| Core meaning | No current representation **or unwilling to disclose** existence | Resource no longer available and **likely permanently removed** |
+| Needs resource history? | No | Yes, to determine permanent removal status |
+| Discloses prior existence? | Not necessarily | Discloses much more strongly |
+| Resource owned by another tenant | Usually suitable under an existence-hiding policy | **Should not** return 410 based on private history |
+| Public page/doc permanently removed | Usable if permanence is unverified | Appropriate when policy establishes it |
+| Caching | Cacheable heuristically unless directed otherwise | Also cacheable heuristically unless directed otherwise |
+| What should the client do? | Check URI, permissions, visibility rules; do not infer permanence | Stop referencing old URI or look for a replacement per contract |
 
-**Không nên diễn giải 410 là một lời bảo đảm kỹ thuật rằng tài nguyên không bao giờ quay lại**, hoặc 404 là bằng chứng tài nguyên chưa từng tồn tại. API chỉ công bố trạng thái theo **kiến thức và chính sách ở thời điểm trả lời**.
+**Do not interpret 410 as a technical guarantee that a resource will never return**, nor 404 as proof that a resource never existed. The API only advertises status based on **knowledge and policy at response time**.
 
-## 3. Liên hệ với 401, 403 và các mã dễ nhầm
+## 3. Relationship with 401, 403, and Easily Confused Codes
 
-| Mã | Ý nghĩa trong thiết kế API | Ví dụ |
+| Code | Meaning in API Design | Example |
 |---|---|---|
-| **400 Bad Request** | Request sai cú pháp hoặc dữ liệu đầu vào không hợp lệ | orderId phải là UUID nhưng client gửi chuỗi sai định dạng |
-| **401 Unauthorized** | Thiếu thông tin xác thực hợp lệ cho tài nguyên được bảo vệ; response phải có thử thách xác thực phù hợp | Không gửi access token, token hết hạn hoặc không hợp lệ |
-| **403 Forbidden** | Server hiểu yêu cầu nhưng từ chối thực hiện; có thể dùng 404 để che giấu resource bị cấm | Người dùng đã xác thực không có quyền xuất báo cáo của dự án |
-| **404 Not Found** | Không có biểu diễn hiện tại hoặc chính sách không tiết lộ resource | Đơn hàng không tồn tại **hoặc không thuộc tenant đang gọi** |
-| **410 Gone** | Resource không còn khả dụng và có khả năng đã bị gỡ lâu dài | Một bài viết công khai được đánh dấu gỡ bỏ vĩnh viễn |
-| **409 Conflict** | Yêu cầu xung đột với trạng thái hiện tại của resource | Thao tác cập nhật không thể thực hiện ở trạng thái nghiệp vụ hiện tại |
-| **301/308 redirect** | Resource đã có URI thay thế và hệ thống chủ động điều hướng theo hợp đồng | Tài liệu công khai chuyển sang URI chuẩn mới |
+| **400 Bad Request** | Request syntax or input data is invalid | orderId must be a UUID, yet client sends a malformed string |
+| **401 Unauthorized** | Valid authentication credentials missing for a protected resource; response must carry an appropriate auth challenge | Missing access token, expired token, or invalid token |
+| **403 Forbidden** | Server understood the request yet refuses to authorize it; 404 may be used to hide forbidden resources | Authenticated user lacks permission to export a project's reports |
+| **404 Not Found** | No current representation or policy withholds resource existence | Order does not exist **or does not belong to the calling tenant** |
+| **410 Gone** | Resource is no longer available and likely permanently removed | A public article marked permanently withdrawn |
+| **409 Conflict** | Request conflicts with the resource's current state | Update cannot proceed in the current business state |
+| **301/308 redirect** | Resource has a replacement URI and system actively redirects per contract | Public document moved to a new canonical URI |
 
-**401 khác 403 về xác thực.** 401 yêu cầu một **WWW-Authenticate** challenge thích hợp; 403 thường dùng khi máy chủ đã có đủ thông tin để đánh giá rằng thao tác bị từ chối. Nếu một endpoint yêu cầu Bearer token, thiếu token thường được xử lý bằng 401 từ tầng bảo mật trước khi API đi tra cứu resource.
+**401 differs from 403 on authentication.** 401 requires an appropriate **WWW-Authenticate** challenge; 403 is normally used when the server already has enough context to judge that the operation is denied. If an endpoint requires a Bearer token, missing tokens are typically handled with 401 by the security layer before the API looks up the resource.
 
-**403 và 404 có vùng giao nhau về bảo mật:** RFC 9110 cho phép máy chủ muốn che giấu sự tồn tại của tài nguyên bị cấm trả 404 thay 403. Tuy nhiên, **không nên mặc định đổi mọi 403 thành 404**: nhiều lỗi quyền trên chức năng mà người dùng đã biết, như thiếu scope xuất báo cáo của chính mình, sẽ dễ xử lý hơn với 403.
+**403 and 404 overlap for security:** RFC 9110 lets a server wishing to hide the existence of a forbidden resource return 404 instead of 403. However, **do not blindly convert every 403 into 404**: many permission failures on capabilities the user already knows about—such as lacking export scope on their own data—are easier to handle with 403.
 
-**410 không phải lựa chọn để báo sai quyền.** Nếu tài khoản khác thử truy cập một tài liệu đã bị xóa của tenant A, trả 410 có thể tiết lộ tài liệu ấy từng tồn tại; chính sách ẩn nên tiếp tục trả 404.
+**410 is not a choice for reporting wrong permissions.** If another account tries to access a deleted document from tenant A, returning 410 leaks that the document once existed; a hiding policy should keep returning 404.
 
-## 4. Xác định chính sách tiết lộ sự tồn tại
+## 4. Defining an Existence Disclosure Policy
 
-Tính hiện hữu của một resource cũng là **thông tin**. Ví dụ, chỉ cần biết URI /v1/patients/123 hoặc /v1/orders/991 có tồn tại có thể làm lộ chuyện riêng tư, khách hàng, lịch sử đơn hàng hoặc cấu trúc dữ liệu nội bộ, dù response không chứa dữ liệu.
+The mere existence of a resource is itself **information**. Knowing that URI /v1/patients/123 or /v1/orders/991 exists can leak privacy details, customers, order history, or internal data structures even when the response contains no payload.
 
-### 4.1. Phân loại resource
+### 4.1. Resource Classification
 
-| Nhóm resource | Ví dụ | Chính sách gợi ý |
+| Resource Group | Example | Suggested Policy |
 |---|---|---|
-| **Công khai** | Bài viết phát hành, tài liệu API công khai | 200 khi đang có; 404 khi không rõ; 410 khi biết đã gỡ lâu dài |
-| **Riêng tư theo owner/tenant** | Đơn hàng, hóa đơn, file của người dùng | 404 chung cho ID không có và ID không được phép nhìn thấy; không phát 410 dựa trên lịch sử tài nguyên của tenant khác |
-| **Chức năng có quyền rõ ràng** | Export đơn của chính mình, quản lý thành viên nhóm | 403 nếu người dùng đã xác thực, biết resource đó nhưng thiếu quyền thao tác; 404 nếu ngay cả sự tồn tại phải ẩn |
-| **Resource nội bộ không công khai** | Bản nháp, khóa chia sẻ bí mật, token nội bộ | Không lộ trạng thái riêng qua 403/410; kiểm tra quyền và trả phản hồi tối thiểu |
-| **Resource chuyển URI** | Trang hướng dẫn công khai đổi slug | 301/308 nếu muốn điều hướng lâu dài; 410 nếu URI cũ đã ngừng và không công bố hướng thay thế |
+| **Public** | Published articles, public API docs | 200 when active; 404 when unknown; 410 when known permanently removed |
+| **Private by owner/tenant** | Orders, invoices, user files | Unified 404 for both missing IDs and IDs the caller may not see; never emit 410 based on another tenant's resource history |
+| **Explicitly permissioned actions** | Exporting own orders, managing team members | 403 if authenticated user knows the resource yet lacks action permission; 404 if even existence must be hidden |
+| **Internal non-public resources** | Drafts, secret share keys, internal tokens | Never leak private state via 403/410; check permissions and return minimal responses |
+| **Relocated resources** | Public guide changing slug | 301/308 if wanting permanent redirection; 410 if old URI retired with no replacement advertised |
 
-### 4.2. Ma trận quyết định cho API đơn hàng
+### 4.2. Decision Matrix for an Orders API
 
-Giả sử GET /v1/orders/{orderId} yêu cầu Bearer token; resource chỉ hiển thị cho người dùng thuộc đúng tenant và có quyền xem.
+Suppose GET /v1/orders/{orderId} requires a Bearer token; a resource is visible only to users in the right tenant with view permission.
 
-| Tình huống | Trạng thái | Có tiết lộ tồn tại đơn? |
+| Scenario | Status | Discloses Order Existence? |
 |---|---|---|
-| Không có token ở endpoint bắt buộc xác thực | **401** | Chưa tra cứu ID |
-| Token sai hoặc hết hạn | **401** | Chưa tra cứu ID |
-| Token hợp lệ, ID không tồn tại | **404** | Không |
-| Token hợp lệ, ID thuộc tenant khác | **404** | Không |
-| Token hợp lệ, ID thuộc tenant hiện tại nhưng resource bị ẩn theo hợp đồng | **404** | Không |
-| Token hợp lệ, resource thuộc tenant và được phép xem | **200** | Có, cho đúng người |
-| Token hợp lệ, resource thuộc tenant nhưng thiếu scope cho hành động phụ và việc hiện hữu được phép tiết lộ | **403** | Có, trong phạm vi được cho phép |
-| Resource của tenant khác từng bị xóa lâu dài | **404** | Không; tránh tiết lộ lịch sử qua 410 |
+| Missing token on auth-required endpoint | **401** | ID not looked up yet |
+| Invalid or expired token | **401** | ID not looked up yet |
+| Valid token, ID does not exist | **404** | No |
+| Valid token, ID belongs to another tenant | **404** | No |
+| Valid token, ID in current tenant but hidden per contract | **404** | No |
+| Valid token, resource in tenant and authorized to view | **200** | Yes, to the right caller |
+| Valid token, resource in tenant yet missing secondary-action scope and existence may be disclosed | **403** | Yes, within permitted scope |
+| Another tenant's resource permanently deleted | **404** | No; avoid leaking history via 410 |
 
-Một chính sách tốt cần được **viết thành hợp đồng và áp dụng nhất quán** trên GET, HEAD, route của resource con, endpoint tìm kiếm, truy vấn hàng loạt và các thao tác liên quan. Không thể chỉ “ẩn” ở endpoint GET trong khi DELETE hoặc endpoint kiểm tra tồn tại lại trả thông tin khác.
+A sound policy must be **written into the contract and applied consistently** across GET, HEAD, sub-resource routes, search endpoints, bulk queries, and related operations. You cannot "hide" on GET while DELETE or an existence-check endpoint reveals different facts.
 
-### 4.3. Luồng quyết định
+### 4.3. Decision Flow
 
 ~~~mermaid
 flowchart TD
-  A["Request tới resource"] --> B{"Endpoint cần xác thực?"}
-  B -->|Có| C{"Xác thực hợp lệ?"}
-  C -->|Không| U["401 + WWW-Authenticate"]
-  C -->|Có| D["Tra cứu trong phạm vi được phép xem"]
-  B -->|Không| P["Tra cứu resource công khai"]
-  D --> E{"Tìm thấy resource được phép thấy?"}
-  E -->|Không| N["404 chung"]
-  E -->|Có| F{"Có quyền thực hiện thao tác?"}
-  F -->|Không, được phép tiết lộ| X["403"]
-  F -->|Không, cần che giấu| N
-  F -->|Có| OK["200 hoặc mã thành công phù hợp"]
-  P --> Q{"Có biểu diễn công khai hiện tại?"}
-  Q -->|Có| OK
-  Q -->|Không| R{"Biết đã gỡ lâu dài và được phép công bố?"}
-  R -->|Có| G["410"]
-  R -->|Không| N
+  A["Request to resource"] --> B{"Endpoint requires auth?"}
+  B -->|Yes| C{"Auth valid?"}
+  C -->|No| U["401 + WWW-Authenticate"]
+  C -->|Yes| D["Query within visible scope"]
+  B -->|No| P["Query public resource"]
+  D --> E{"Visible resource found?"}
+  E -->|No| N["Unified 404"]
+  E -->|Yes| F{"Authorized for action?"}
+  F -->|No, disclosure allowed| X["403"]
+  F -->|No, must conceal| N
+  F -->|Yes| OK["200 or appropriate success code"]
+  P --> Q{"Current public representation exists?"}
+  Q -->|Yes| OK
+  Q -->|No| R{"Known permanently withdrawn and disclosure allowed?"}
+  R -->|Yes| G["410"]
+  R -->|No| N
 ~~~
 
-Sơ đồ dành cho **đường đọc một resource**. Với POST/PUT/DELETE hoặc thao tác đặc biệt, trạng thái thành công và xung đột phải dựa trên semantics phương thức và hợp đồng resource; không luôn là 200.
+This diagram covers **single-resource reads**. For POST/PUT/DELETE or specialized operations, success and conflict statuses must follow method semantics and the resource contract; they are not always 200.
 
-## 5. Phân biệt ba trường hợp dễ gây nhầm
+## 5. Distinguishing Three Easily Confused Cases
 
-### 5.1. Resource không tồn tại hoặc không xác định
+### 5.1. Non-Existent or Unknown Resource
 
 ~~~http
-GET /v1/articles/slug-khong-co HTTP/1.1
+GET /v1/articles/unknown-slug HTTP/1.1
 Host: api.example.com
 Accept: application/json
 
@@ -145,16 +145,16 @@ Cache-Control: public, max-age=60
   "type": "https://api.example.com/problems/not-found",
   "title": "Not Found",
   "status": 404,
-  "detail": "Không tìm thấy tài nguyên."
+  "detail": "Resource not found."
 }
 ~~~
 
-Đây là endpoint **công khai**, nên có thể chọn cache 404 trong thời gian ngắn nếu việc xuất hiện bài viết mới không đòi hỏi cập nhật ngay. Giá trị 60 giây chỉ là ví dụ. Không được dùng cache công khai như trên cho response phụ thuộc danh tính người gọi.
+This is a **public** endpoint, so caching 404 briefly can be chosen if newly published articles do not require instant visibility. The 60-second value is illustrative only. Never use public caching like this for responses depending on caller identity.
 
-### 5.2. Resource công khai được xác nhận đã gỡ bỏ lâu dài
+### 5.2. Public Resource Confirmed Permanently Withdrawn
 
 ~~~http
-GET /v1/articles/chuong-trinh-cu HTTP/1.1
+GET /v1/articles/old-program HTTP/1.1
 Host: api.example.com
 
 HTTP/1.1 410 Gone
@@ -165,13 +165,13 @@ Cache-Control: public, max-age=300
   "type": "https://api.example.com/problems/gone",
   "title": "Gone",
   "status": 410,
-  "detail": "Tài liệu này không còn được cung cấp."
+  "detail": "This document is no longer available."
 }
 ~~~
 
-410 phù hợp nếu máy chủ có **hồ sơ gỡ bỏ đáng tin cậy**, URI từng công khai và việc thông báo đó không xâm phạm quyền riêng tư. Nếu tài liệu đã đổi địa chỉ và hệ thống muốn giữ đường dẫn cũ hoạt động, cân nhắc redirect phù hợp hơn.
+410 fits if the server has a **reliable removal record**, the URI was once public, and announcing removal violates no privacy. If the document moved and the system wants the old path to keep working, consider a redirect instead.
 
-### 5.3. Resource riêng tư thuộc người khác
+### 5.3. Private Resource Belonging to Someone Else
 
 ~~~http
 GET /v1/orders/0db852ab-87ab-4097-b58a-632fb0b9c229 HTTP/1.1
@@ -186,41 +186,41 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/not-found",
   "title": "Not Found",
   "status": 404,
-  "detail": "Không tìm thấy tài nguyên."
+  "detail": "Resource not found."
 }
 ~~~
 
-Response phải giống về **mã, loại body và chính sách header** đối với cùng API khi ID thực sự không tồn tại hoặc ID thuộc tenant khác. Không cho client suy ra tình trạng qua message kiểu “Đơn hàng tồn tại nhưng không thuộc tài khoản của bạn”.
+The response must match in **status, body shape, and header policy** on the same API whether the ID genuinely does not exist or belongs to another tenant. Never let clients infer existence from messages like "The order exists, but does not belong to your account."
 
-## 6. Khi tài nguyên đã xóa: có nhất thiết trả 410?
+## 6. When a Resource Was Deleted: Must You Always Return 410?
 
-**Không.** “Đã xóa” là trạng thái của **dữ liệu nội bộ**, còn 404/410 là thông tin mà **API chủ động công bố** tại URI. Xóa mềm, ẩn khỏi danh sách, hết hạn, lưu trữ dài hạn hoặc gỡ tệp có thể có chính sách khác nhau.
+**No.** "Deleted" is an **internal data state**, whereas 404/410 is what the **API deliberately advertises** at the URI. Soft deletion, hiding from lists, expiration, long-term archiving, or file removal may each follow different policies.
 
-| Vòng đời dữ liệu | Ví dụ | Mã GET gợi ý |
+| Data Lifecycle | Example | Suggested GET Code |
 |---|---|---|
-| Bản ghi chưa từng tồn tại | UUID tự tạo | 404 |
-| Bản nháp chưa phát hành công khai | Bài viết đang duyệt | 404 với người ngoài |
-| Tài liệu công khai đã gỡ lâu dài, giữ tombstone công khai | Bài hướng dẫn hết hiệu lực | 410 |
-| Tài liệu công khai tạm ẩn có thể khôi phục | Bài viết tạm đình chỉ | 404; 410 dễ gây hiểu nhầm về tính lâu dài |
-| Đơn hàng riêng tư vừa xóa | Lịch sử đặt hàng đã ẩn khỏi người dùng | 404 theo chính sách tenant, ngay cả khi DB giữ tombstone |
-| Resource được di chuyển tới URI mới | Bài viết đổi slug | Cân nhắc 301/308 hoặc liên kết thay thế theo hợp đồng |
-| Cơ sở dữ liệu không có cách phân biệt “chưa từng có” và “đã xóa” | Chỉ tìm thấy bản ghi hiện tại | 404; không tự bịa lịch sử để trả 410 |
+| Record never existed | Client-invented UUID | 404 |
+| Unpublished draft | Article under review | 404 to outsiders |
+| Public document permanently removed, public tombstone kept | Retired guide | 410 |
+| Public document temporarily hidden and restorable | Suspended article | 404; 410 misleads about permanence |
+| Recently deleted private order | Order history hidden from user | 404 per tenant policy, even if DB keeps a tombstone |
+| Resource moved to a new URI | Article changed slug | Consider 301/308 or replacement link per contract |
+| Database cannot distinguish "never existed" from "deleted" | Only active records queried | 404; never fabricate history to return 410 |
 
-### 6.1. Tombstone là gì?
+### 6.1. What Is a Tombstone?
 
-**Tombstone** là một dấu vết dữ liệu tối thiểu, chẳng hạn object key, thời điểm thu hồi và trạng thái gỡ bỏ lâu dài, giúp hệ thống biết URI từng được xuất bản và giờ đã gỡ. Nó hữu ích cho 410 của resource công khai, phát hiện đồng bộ và chống tái sử dụng nhầm ID.
+A **tombstone** is a minimal data marker—such as object key, withdrawal timestamp, and permanent-removal flag—allowing the system to know a URI was once published and is now removed. It helps serve 410 for public resources, detect sync deletions, and prevent accidental ID reuse.
 
-Nhưng tombstone cũng là **dữ liệu có thể nhạy cảm**. Không cần giữ mã định danh cá nhân hoặc nội dung đã xóa chỉ để có khả năng trả 410. Các chính sách xóa, retention, legal hold và quyền riêng tư có thể buộc hệ thống giữ dữ liệu nội bộ trong một thời gian; điều đó **không đồng nghĩa** với việc phải thông báo lịch sử của dữ liệu ấy qua API.
+Yet tombstones can also be **sensitive data**. Do not retain personal identifiers or deleted contents solely to return 410. Deletion, retention, legal-hold, and privacy policies may force keeping internal records for a period; that **does not mean** the API must announce that data's history.
 
-### 6.2. “Vĩnh viễn” là quyết định hợp đồng
+### 6.2. "Permanent" Is a Contract Decision
 
-Nếu URI đã thông báo 410 nhưng một tuần sau được tạo lại, client hay cache có thể vẫn tin resource đã mất. Bởi vậy, chỉ dùng 410 khi có chính sách phát hành rõ, quản trị vòng đời URL và kế hoạch cache phù hợp. Nếu có khả năng khôi phục thường xuyên, 404 có thể diễn tả chính xác hơn việc biểu diễn **hiện tại** không khả dụng.
+If a URI returns 410 and a week later is recreated, clients or caches may still believe the resource is gone forever. Therefore, use 410 only with a clear publishing policy, URL lifecycle governance, and proper cache plan. If restoration happens frequently, 404 expresses more accurately that no representation is **currently** available.
 
-## 7. Chính sách chống dò tìm tài nguyên (resource enumeration)
+## 7. Anti-Enumeration Policies (Resource Enumeration)
 
-**Enumeration** xảy ra khi một người gọi thử nhiều ID/URI để suy ra những tài nguyên nào có tồn tại, ai sở hữu hoặc tài nguyên đã thay đổi trạng thái. Người gọi không cần lấy được nội dung resource; chỉ một bit “có/không” cũng có giá trị.
+**Enumeration** occurs when a caller probes many IDs/URIs to deduce which resources exist, who owns them, or whether a resource changed state. Callers do not need the resource content; even a single "yes/no" bit is valuable.
 
-Ví dụ trong một hệ thống đa tenant:
+Example in a multi-tenant system:
 
 ~~~text
 GET /v1/orders/1001  -> 404
@@ -228,17 +228,17 @@ GET /v1/orders/1002  -> 403
 GET /v1/orders/1003  -> 410
 ~~~
 
-Nếu ID của đơn không thuộc người gọi nhưng ứng dụng trả khác nhau theo trạng thái thực trong database, client có thể suy ra:
+If order IDs outside the caller's ownership return different codes based on real database states, the client can infer:
 
-- **404**: có thể chưa tồn tại.
-- **403**: có thể tồn tại, nhưng bị chặn quyền.
-- **410**: rất có thể từng tồn tại và đã xóa.
+- **404**: probably never existed.
+- **403**: probably exists, blocked by permissions.
+- **410**: very likely existed once and was deleted.
 
-Đây là một **rò rỉ siêu dữ liệu**. Đổi ID từ số tuần tự thành UUID ngẫu nhiên giúp giảm khả năng đoán, nhưng **không thay thế kiểm tra phân quyền**: ID có thể bị lộ trong log, email, tài liệu chia sẻ, đường dẫn hoặc browser history.
+This is a **metadata leak**. Switching IDs from sequential integers to random UUIDs reduces guessing, yet **never replaces authorization checks**: IDs still leak in logs, emails, shared links, URLs, or browser history.
 
-### 7.1. Kiểm tra quyền cùng với truy vấn
+### 7.1. Enforce Authorization Together with the Query
 
-Mẫu an toàn cho API nhiều tenant là chỉ **tìm trong tập resource người gọi có quyền nhìn thấy**, ví dụ:
+A safe pattern for multi-tenant APIs is to **query only within the set of resources the caller is authorized to see**, for example:
 
 ~~~sql
 SELECT id, tenant_id, total_amount, status
@@ -248,54 +248,54 @@ WHERE id = :orderId
   AND deleted_at IS NULL;
 ~~~
 
-Nếu không có hàng nào, trả 404. Cách truy vấn này không cho phép controller **findById trước rồi kiểm tra tenant sau** và vô tình tiết lộ tồn tại bằng mã lỗi khác. Dữ liệu tenantId phải lấy từ **ngữ cảnh xác thực đáng tin cậy**, không lấy trực tiếp từ query parameter, body hoặc header do client có thể tự sửa.
+If zero rows return, respond with 404. This query prevents a controller from calling **findById first and checking tenant afterward**, accidentally leaking existence via a different status code. `tenantId` must come from **trusted authentication context**, never directly from query parameters, bodies, or client-editable headers.
 
-Trong hệ thống phức tạp, có thể cần thêm kiểm tra quyền theo owner, quan hệ chia sẻ, nhóm hoặc row-level security của database. Điều cốt lõi là **kiểm tra phạm vi nhìn thấy và quyền thao tác trước khi công bố bất kỳ trạng thái nào về resource**.
+In complex systems, you may also need checks on owner, sharing relationships, groups, or database row-level security. The core rule is **check visibility scope and action permissions before disclosing any status about the resource**.
 
-### 7.2. Ẩn mã trạng thái chưa đủ
+### 7.2. Hiding the Status Code Alone Is Not Enough
 
-Trả 404 chung vẫn có thể làm lộ tồn tại qua các kênh phụ:
+Returning a uniform 404 can still leak existence through side channels:
 
-| Kênh rò rỉ | Ví dụ | Biện pháp |
+| Leak Channel | Example | Mitigation |
 |---|---|---|
-| **Body** | ID không tồn tại ghi “Not found”, ID người khác ghi “Permission denied” | Dùng cùng cấu trúc lỗi, detail trung tính và mã lỗi chung khi cần che giấu |
-| **Header** | Chỉ resource tồn tại mới có ETag, Last-Modified, Location hoặc resource owner | Không trả metadata của tài nguyên chưa được phép nhìn thấy |
-| **Thời gian phản hồi** | ID có bản ghi phải thêm bước kiểm tra quyền, chậm hơn rõ rệt | Truy vấn trong phạm vi quyền, đo và hạn chế khác biệt thời gian có thể khai thác |
-| **Độ dài response** | 404 thật có 30 byte, 404 ẩn có 400 byte | Dùng template phản hồi tương đương; không thêm dữ liệu nội bộ |
-| **Cache/CDN** | Response 404 riêng tư bị lưu trong cache chung | Cache-Control phù hợp, tránh dùng cache chung cho trạng thái phụ thuộc danh tính |
-| **Danh sách, tìm kiếm, đếm** | GET riêng tư trả 404, nhưng search tổng hợp vẫn tính tài nguyên đó | Áp dụng cùng chính sách quyền cho list, filter, count, pagination |
-| **Batch và resource con** | GET /orders/{id} trả 404 nhưng /orders/{id}/items trả 403 | Thống nhất trạng thái của resource cha và các đường dẫn con |
-| **Retry/error diagnostics** | Mã lỗi nội bộ “ORDER_BELONGS_TO_OTHER_USER” lọt ra client | Log nguyên nhân nội bộ có kiểm soát; response công khai trung tính |
-| **Theo dõi và báo cáo** | Endpoint kiểm tra tồn tại, analytics, event stream trả trạng thái khác | Thiết kế quyền xuyên mọi kênh lộ resource |
+| **Body** | Missing ID says "Not found"; another's ID says "Permission denied" | Use identical error structure, neutral detail, and shared error code when hiding |
+| **Headers** | Only existing resources include ETag, Last-Modified, Location, or resource owner | Do not emit metadata of resources caller cannot see |
+| **Response timing** | Existing IDs run extra permission checks and respond noticeably slower | Query within permission scope; measure and limit exploitable timing gaps |
+| **Response length** | True 404 is 30 bytes, hidden 404 is 400 bytes | Use equivalent response templates; omit internal fields |
+| **Cache/CDN** | Private 404 cached in shared cache | Proper Cache-Control; avoid shared caching for identity-dependent statuses |
+| **Lists, search, counts** | Private GET returns 404, yet aggregate search still counts that item | Enforce identical visibility policy across list, filter, count, and pagination |
+| **Batch & sub-resources** | GET /orders/{id} returns 404, yet /orders/{id}/items returns 403 | Align status across parent resource and sub-routes |
+| **Retry/error diagnostics** | Internal error code "ORDER_BELONGS_TO_OTHER_USER" leaks to client | Log internal reason under access control; keep public response neutral |
+| **Monitoring & reporting** | Existence-check endpoints, analytics, event streams emit distinct statuses | Enforce authorization across every resource-exposing channel |
 
-Không phải mọi khác biệt thời gian đều có thể loại bỏ, nhưng phải tránh **đường xử lý cố tình tiết lộ** khác nhau. Không nên tự thêm delay cố định cho mọi 404 để “bảo mật”; cần đo rủi ro thực tế, tối ưu truy vấn và dùng kiểm soát truy cập, rate limit, monitoring.
+Not every timing difference can be eliminated, yet avoid **deliberately diverging disclosure paths**. Do not add arbitrary fixed sleeps to every 404 for "security"; measure actual risk, optimize queries, and use access controls, rate limiting, and monitoring.
 
-### 7.3. 401 vẫn cần nhất quán
+### 7.3. 401 Must Still Be Consistent
 
-Nếu đường dẫn cần đăng nhập, request **chưa xác thực** nên đi qua bộ lọc bảo mật và trả 401 kèm challenge; ứng dụng không được tự đi tìm đơn hàng rồi chọn 404/410 dựa trên bản ghi. Khác biệt giữa 401 cho người **chưa xác thực** và 404 cho người **đã xác thực nhưng không được thấy** là một chính sách hợp lý.
+If a path requires login, **unauthenticated** requests should pass through the security filter and return 401 with a challenge; the app must not look up the order and pick 404/410 from the record. Distinguishing 401 for **unauthenticated** callers from 404 for **authenticated callers lacking visibility** is a sound policy.
 
-Nếu có chính sách ẩn ngay cả sự tồn tại của API route, phải đánh giá kỹ sự tương thích với challenge xác thực, client và quy ước HTTP. Không dùng “security by obscurity” như cơ chế bảo vệ duy nhất.
+If a policy hides even the existence of an API route itself, carefully evaluate compatibility with authentication challenges, clients, and HTTP conventions. Never rely on "security by obscurity" as the sole defense.
 
-### 7.4. Giám sát hành vi dò tìm
+### 7.4. Monitoring Enumeration Behavior
 
-Theo dõi số lần 404, 403, 401, tỷ lệ truy vấn ID không thấy và số URL khác nhau theo token/IP/tenant trong cửa sổ thời gian. Gắn rate limit và alert theo rủi ro, tránh công khai thông tin khách hàng qua log. Một lượng 404 cao cũng có thể do bot tìm kiếm, liên kết hỏng hoặc triển khai API mới; phải kết hợp ngữ cảnh để tránh nhầm người dùng hợp lệ với tấn công.
+Track 404, 403, and 401 counts, miss ratios on ID queries, and distinct URLs probed per token/IP/tenant within time windows. Apply rate limits and risk-based alerts without exposing customer info in logs. High 404 counts can also stem from search bots, broken links, or new API rollouts; correlate context to avoid mistaking legitimate users for attackers.
 
-## 8. Ảnh hưởng của phương thức HTTP
+## 8. Impact of HTTP Methods
 
-404 và 410 mô tả trạng thái của **resource tại URI**; nhưng ý nghĩa phương thức HTTP vẫn quyết định cách client diễn giải toàn bộ thao tác.
+404 and 410 describe the state of the **resource at the URI**, while HTTP method semantics still govern how clients interpret the whole operation.
 
-| Phương thức | Tình huống | Chính sách cần xác định |
+| Method | Scenario | Policy to Define |
 |---|---|---|
-| **GET** | Đọc resource không có biểu diễn hiện tại | 404; nếu resource công khai được biết đã gỡ lâu dài, có thể 410 |
-| **HEAD** | Kiểm tra metadata và tính khả dụng của resource | Quyết định trạng thái và header tương đương GET phù hợp, **không gửi body** |
-| **DELETE** | Xóa resource đã không còn hoặc đã xóa | 204, 404 hoặc 410 có thể phù hợp tùy hợp đồng; tính idempotent không bắt buộc response phải giống nhau mỗi lần |
-| **PUT** | Tạo/ghi đè resource tại URI đã gỡ | Phụ thuộc việc client có quyền tạo resource, quy tắc tombstone và xung đột trạng thái; không tự suy ra 410 |
-| **PATCH** | Cập nhật resource không được nhìn thấy | 404 theo chính sách ẩn, hoặc 403 nếu được phép tiết lộ và thiếu quyền |
-| **POST** | Thao tác vào collection hoặc resource con | Áp dụng quy tắc của endpoint; 404 có thể chỉ rằng resource cha không tồn tại/không hiển thị |
+| **GET** | Reading a resource with no current representation | 404; if public resource known permanently removed, may return 410 |
+| **HEAD** | Checking metadata and availability | Status and headers matching equivalent GET, **no body sent** |
+| **DELETE** | Deleting a resource already gone or previously deleted | 204, 404, or 410 may fit per contract; idempotency does not force identical statuses every call |
+| **PUT** | Creating/overwriting a resource at a removed URI | Depends on client creation rights, tombstone rules, and state conflicts; do not auto-infer 410 |
+| **PATCH** | Updating a non-visible resource | 404 per hiding policy, or 403 if disclosure permitted and lacking rights |
+| **POST** | Acting on a collection or sub-resource | Follow endpoint rules; 404 can indicate parent resource is missing/invisible |
 
-### 8.1. DELETE idempotent không có nghĩa luôn trả 204
+### 8.1. Idempotent DELETE Does Not Always Mean Returning 204
 
-Một DELETE được gọi là **idempotent theo semantics** khi gọi lại cùng một yêu cầu không tạo thêm hiệu ứng dự kiến lên trạng thái server so với gọi một lần. Ví dụ:
+A DELETE is **semantically idempotent** when repeating the same request produces no additional intended effect on server state beyond the first call. Example:
 
 ~~~http
 DELETE /v1/bookmarks/abc HTTP/1.1
@@ -304,23 +304,23 @@ Authorization: Bearer <access-token>
 HTTP/1.1 204 No Content
 ~~~
 
-Client gọi lần hai, API có thể tiếp tục trả **204** để đơn giản hóa đồng bộ trạng thái, hoặc **404** nếu hợp đồng muốn chỉ ra bookmark không còn. Hai response khác nhau không làm phương thức DELETE mất tính idempotent, miễn hiệu ứng mục tiêu vẫn như nhau. Riêng resource cần giấu quyền sở hữu, phải bảo đảm lần DELETE đầu hay lần sau **không để lộ** bookmark của người khác.
+When the client calls a second time, the API can keep returning **204** to simplify state sync, or **404** if the contract signals the bookmark is gone. Differing responses do not violate DELETE idempotency as long as the intended effect remains the same. For resources hiding ownership, ensure neither the first nor subsequent DELETE **exposes** someone else's bookmark.
 
-Không nên trả 410 cho **mọi** DELETE lần hai chỉ vì trước đó đã có thao tác xóa: 410 đưa ra thông tin lịch sử và tính lâu dài mà API có thể không muốn hoặc không biết.
+Do not return 410 for **every** repeated DELETE just because a prior deletion happened: 410 asserts history and permanence that the API may neither wish nor know how to declare.
 
-### 8.2. HEAD và các điều kiện cache
+### 8.2. HEAD and Cache Preconditions
 
-Với GET và HEAD, không tính ETag/Last-Modified của resource **trước khi kiểm tra quyền**. Không để các phản hồi điều kiện như 304 Not Modified trở thành đường vòng xác nhận sự tồn tại của resource riêng tư. HEAD phải tôn trọng chính sách 404/410/ẩn resource giống GET ở mức thông tin có thể công bố, dù bản thân HEAD không có response body.
+For GET and HEAD, never compute ETag/Last-Modified **before checking permissions**. Never let conditional responses like 304 Not Modified become a side channel confirming a private resource exists. HEAD must obey the exact 404/410/concealment policy as GET regarding what can be disclosed, even though HEAD has no response body.
 
-## 9. Cache 404 và 410: một điểm dễ sai
+## 9. Caching 404 and 410: An Easy Mistake
 
-**404 và 410 đều có thể được cache bằng heuristic theo ngữ nghĩa HTTP nếu không có quy định ngược lại.** Vì vậy, việc “trả lỗi thôi” không có nghĩa response sẽ luôn được gửi về server ở request kế tiếp.
+**Both 404 and 410 are heuristically cacheable under HTTP semantics unless specified otherwise.** Therefore, "just returning an error" does not guarantee the next request reaches the server.
 
-### 9.1. Negative caching
+### 9.1. Negative Caching
 
-**Negative caching** là lưu response chỉ rằng resource hiện không có/không khả dụng. Nó giảm tải khi client hoặc bot liên tục yêu cầu một URL sai, nhưng cũng khiến resource vừa được tạo hoặc khôi phục **tiếp tục bị xem như không tồn tại** cho đến khi cache hết hạn hoặc được invalidation.
+**Negative caching** stores responses indicating a resource is currently absent/unavailable. It reduces load when clients or bots repeatedly hit bad URLs, yet also causes newly created or restored resources to **keep appearing missing** until cached entries expire or are invalidated.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -328,87 +328,87 @@ Cache-Control: public, max-age=60
 Content-Type: application/problem+json
 ~~~
 
-Response 404 công khai có thể được CDN/cache dùng trong 60 giây, nếu cấu hình cache key và nhà cung cấp cho phép. Nếu resource có thể được tạo ngay lập tức và client cần đọc tức thì, phải giảm TTL, vô hiệu hóa cache theo sự kiện hoặc dùng chính sách phù hợp hơn.
+This public 404 response can be served by a CDN/cache for 60 seconds if cache key config and provider allow. If the resource may be created right away and clients need immediate reads, lower the TTL, invalidate caches on events, or choose a stricter policy.
 
-### 9.2. Khuyến nghị cache theo loại API
+### 9.2. Caching Recommendations by API Type
 
-| Response | Cache-Control gợi ý | Lý do |
+| Response | Suggested Cache-Control | Reason |
 |---|---|---|
-| 404 của bài viết/tài liệu công khai không có | public, max-age=60 (ví dụ) | Giảm tải, nhưng không giữ âm tính quá lâu |
-| 410 của URI công khai đã rút lâu dài | public, max-age=300 (ví dụ) | Trạng thái thay đổi ít; cân nhắc invalidation nếu có ngoại lệ |
-| 404 của đơn hàng/tệp riêng tư hoặc theo tenant | **no-store** | Tránh cache lưu hoặc phân phối trạng thái phụ thuộc danh tính |
-| 401/403 chứa thông tin xác thực/quyền | **no-store** là lựa chọn thận trọng | Tránh lưu thông tin nhạy cảm hoặc tái dùng trạng thái cho người khác |
-| Response biến đổi theo người dùng nhưng được phép cache | private hoặc thiết kế cache key rất cẩn thận | Không để shared cache trộn dữ liệu giữa các danh tính |
+| 404 for missing public article/doc | public, max-age=60 (example) | Offloads traffic without keeping negative cache too long |
+| 410 for permanently withdrawn public URI | public, max-age=300 (example) | State rarely changes; consider invalidation if exceptions exist |
+| 404 for private or per-tenant order/file | **no-store** | Prevents caching or serving identity-dependent states |
+| 401/403 carrying auth/permission state | **no-store** is prudent | Prevents storing sensitive info or reusing status across callers |
+| Per-user varying response that is cacheable | private or very careful cache key design | Never let shared caches mix data across identities |
 
-**Cache-Control: no-store** yêu cầu cache không lưu response theo chỉ thị. **private** ngăn shared cache lưu nhưng vẫn cho phép cache riêng của client; nếu response chứa thông tin nhạy cảm hoặc trạng thái quyền cần cập nhật ngay, **no-store** thường dễ kiểm soát hơn.
+**Cache-Control: no-store** tells caches not to store the response per directive. **private** blocks shared caches while permitting the client's private cache; when responses reflect sensitive info or permissions needing immediate effect, **no-store** is easier to govern.
 
-### 9.3. Cache key, xác thực và CDN
+### 9.3. Cache Keys, Authentication, and CDNs
 
-Không nên đặt **Cache-Control: public** cho kết quả 404/410 phụ thuộc access token, tenant, vai trò hoặc cookie. Một CDN có cache key chỉ dựa vào URL có thể nhận 404 do tenant A không có quyền rồi trả 404 đã cache cho tenant B vốn **có quyền**; hoặc tệ hơn, phục vụ metadata nhạy cảm của tài khoản khác.
+Never put **Cache-Control: public** on 404/410 results depending on access tokens, tenants, roles, or cookies. A CDN keying solely by URL could receive a 404 because tenant A lacked permission and serve that cached 404 to tenant B who **is authorized**—or worse, serve another account's sensitive metadata.
 
-Với nội dung công khai, phải xác minh CDN cache theo đúng host, path, query cần thiết và thời hạn hợp đồng. Với nội dung riêng tư, nên tránh shared caching hoặc chỉ sử dụng khi đã có thiết kế phân tách danh tính và header đủ chặt chẽ. Header **Vary: Authorization** không phải giải pháp “thần kỳ”: cơ chế hỗ trợ và chính sách cache có thể khác nhau; không thay thế kiểm tra cache key và cách CDN xử lý credential.
+For public content, verify the CDN keys by host, path, needed query params, and contract TTL. For private content, avoid shared caching or only use it with strict identity isolation and headers. **Vary: Authorization** is not a "silver bullet": support and cache policies vary across CDNs and never replace auditing cache keys and credential handling.
 
-## 10. Thiết kế body lỗi với Problem Details
+## 10. Designing Error Bodies with Problem Details
 
-Sử dụng **Problem Details for HTTP APIs** theo **RFC 9457** giúp client xử lý lỗi bằng cấu trúc nhất quán. Media type là **application/problem+json** với các thành phần phổ biến: type, title, status, detail và instance.
+Using **Problem Details for HTTP APIs** per **RFC 9457** gives clients consistent structured errors. Its media type is **application/problem+json** with standard members: type, title, status, detail, and instance.
 
-Ví dụ lỗi 404 dành cho resource riêng tư:
+Example 404 error for a private resource:
 
 ~~~json
 {
   "type": "https://api.example.com/problems/not-found",
   "title": "Not Found",
   "status": 404,
-  "detail": "Không tìm thấy tài nguyên.",
+  "detail": "Resource not found.",
   "requestId": "req-7fc2"
 }
 ~~~
 
-**requestId** là trường mở rộng minh họa, giúp support tra log. Không nên thêm tenant của chủ resource, lịch sử xóa, ownerId, tên đầy đủ, đường dẫn ổ đĩa, stack trace hoặc câu kiểu “Bạn không có quyền xem đơn của người X”.
+**requestId** is an illustrative extension field helping support trace logs. Never add the owner's tenant, deletion history, ownerId, full name, disk paths, stack traces, or messages like "You lack permission to view user X's order."
 
-### 10.1. Quy tắc xây dựng lỗi
+### 10.1. Error Construction Rules
 
-- **Cùng tình huống phải cho cùng loại phản hồi:** ID không tồn tại và ID bị ẩn đều trả 404 trung tính, cùng type và title; requestId khác nhau là bình thường.
-- **Không dựa vào detail để quyết định luồng chương trình:** client dựa trên status và mã/type đã công bố.
-- **Phân tách log nội bộ:** backend có thể ghi nguyên nhân chính xác dưới quyền truy cập được kiểm soát để vận hành, nhưng body công khai chỉ chứa thông tin an toàn.
-- **Không đưa URL chứa token hoặc dữ liệu nhạy cảm vào trường instance:** có thể dùng một request ID/đường dẫn tổng quát nếu hợp đồng yêu cầu.
-- **Đảm bảo status trong body khớp HTTP status:** tránh HTTP 200 kèm body có status 404 hay 410.
+- **Identical scenarios produce identical responses:** non-existent IDs and hidden IDs both return a neutral 404 with identical type and title; differing requestIds are normal.
+- **Do not branch program logic on `detail`:** clients rely on status and published codes/types.
+- **Separate internal logs:** the backend can log the exact cause under controlled access for ops, while the public body carries only safe details.
+- **Do not put URLs containing tokens or sensitive data in `instance`:** use a request ID or generic path if the contract requires it.
+- **Ensure `status` in the body matches the HTTP status:** avoid HTTP 200 with a body containing status 404 or 410.
 
-### 10.2. Tránh dùng 410 như thông báo quy trình nghiệp vụ
+### 10.2. Avoid Using 410 as a Business Workflow State
 
-Một đơn hàng “đã hủy” vẫn là **đơn hàng tồn tại** và có thể đọc trạng thái CANCELED; không nên trả 410 chỉ vì không thể tiếp tục thanh toán. Tương tự, một sản phẩm “hết hàng” có thể vẫn có trang chi tiết và trạng thái OUT_OF_STOCK. **Trạng thái nghiệp vụ của resource** không tương đương **biểu diễn resource không còn tại URI**.
+A "cancelled" order is still an **existing order** whose status CANCELED can be read; do not return 410 merely because payment can no longer proceed. Likewise, an "out of stock" product can still have a detail page and status OUT_OF_STOCK. **A resource's business state** is not equivalent to **no representation existing at the URI**.
 
-## 11. Mẫu chính sách theo vòng đời resource
+## 11. Resource Lifecycle Policy Template
 
-Để thiết kế nhất quán, hãy đặt ra quyết định theo **loại resource** trước khi viết controller. Ví dụ hợp đồng của ứng dụng bán hàng:
+To stay consistent, decide policies per **resource type** before writing controllers. Example contract for an e-commerce app:
 
 ~~~text
 RESOURCE: /v1/orders/{orderId}
 PUBLIC: false
 AUTHENTICATION: required
-VISIBILITY: chỉ tenant/owner được cấp quyền
-GET khi không có hoặc không nhìn thấy: 404 chung
-GET khi order đã bị xóa khỏi giao diện: 404 chung
-GET khi order bị hủy nghiệp vụ: 200 với status=CANCELED nếu vẫn được phép xem
-GET khi thiếu token: 401 + WWW-Authenticate
-CACHE: no-store cho response theo danh tính
+VISIBILITY: authorized tenant/owner only
+GET when absent or not visible: unified 404
+GET when order removed from UI: unified 404
+GET when order business-cancelled: 200 with status=CANCELED if still viewable
+GET when missing token: 401 + WWW-Authenticate
+CACHE: no-store for identity-scoped responses
 
 RESOURCE: /v1/help/articles/{slug}
 PUBLIC: true
-GET khi đang phát hành: 200
-GET khi slug chưa biết hoặc chỉ tạm ẩn: 404
-GET khi tombstone công khai ghi gỡ lâu dài: 410
-GET khi có canonical URI thay thế: cân nhắc redirect
-CACHE: cho phép public cache 404/410 TTL ngắn theo chính sách xuất bản
+GET when published: 200
+GET when slug unknown or temporarily hidden: 404
+GET when public tombstone marks permanent removal: 410
+GET when canonical replacement URI exists: consider redirect
+CACHE: allow short-TTL public cache for 404/410 per publishing policy
 ~~~
 
-Quy tắc này giúp thống nhất backend, tài liệu API, lớp cache, frontend và bộ kiểm thử. **Không nên quyết định 404 hay 410 chỉ dựa vào tên cột isDeleted** nếu chưa phân loại rõ quyền riêng tư và ý nghĩa công khai của URI.
+These rules align backend, API docs, cache layers, frontend, and tests. **Never decide between 404 and 410 solely from an `isDeleted` column** without classifying privacy and public URI semantics first.
 
-## 12. Ví dụ triển khai Java và Spring Boot
+## 12. Java and Spring Boot Implementation Examples
 
-Ví dụ dưới đây dùng phong cách **Spring Boot 3 / Spring Framework 6, Java 17+**, với OAuth2 Resource Server, để minh họa **ranh giới trách nhiệm**. Đây là các đoạn mã thiết kế; cần cung cấp dependency, entity, repository, mapper, cấu hình issuer/JWK và dữ liệu kiểm thử tương ứng trong ứng dụng thực.
+The examples below use **Spring Boot 3 / Spring Framework 6, Java 17+** style with OAuth2 Resource Server to illustrate **responsibility boundaries**. These are design snippets; supply dependencies, entities, repositories, mappers, issuer/JWK config, and test data in a real app.
 
-### 12.1. Security filter xác thực trước controller
+### 12.1. Security Filter Authenticating Before Controller
 
 ~~~java
 @Configuration
@@ -430,11 +430,11 @@ class ApiSecurityConfiguration {
 }
 ~~~
 
-Trong mẫu trên, JWT phải được xác thực đúng chữ ký, issuer, audience, thời hạn và các claim quan trọng theo chính sách ứng dụng. **Không sử dụng tenantId do client tự truyền** thay cho claim danh tính đã được xác minh. Endpoint bắt buộc xác thực sẽ được filter trả **401** khi token thiếu/không hợp lệ, trước khi controller kiểm tra ID đơn hàng.
+Here, JWTs must be verified for signature, issuer, audience, expiry, and critical claims per app policy. **Never use a client-supplied tenantId** in place of a verified identity claim. Protected endpoints return **401** from the filter when tokens are missing/invalid before the controller ever inspects order IDs.
 
-Nếu API có thêm quyền theo scope, role hoặc thao tác, phải thiết kế phân biệt rõ **quyền truy cập route** và **quyền xem một resource cụ thể**. Route-level 403 có thể hữu ích, còn resource-level 404 giúp tránh xác nhận ID của tenant khác.
+If the API adds scope, role, or action permissions, clearly separate **route access rights** from **visibility of a specific resource**. Route-level 403 can be helpful, while resource-level 404 avoids confirming another tenant's IDs.
 
-### 12.2. Controller riêng tư: tìm theo tenant ngay ở repository
+### 12.2. Private Controller: Scoping by Tenant Directly in the Repository
 
 ~~~java
 @RestController
@@ -455,7 +455,7 @@ class OrderReadController {
     ) {
         String tenantId = jwt.getClaimAsString("tenant_id");
 
-        // Repository chỉ tìm đơn còn hiển thị của tenant đã xác thực.
+        // Repository only looks up visible orders belonging to the authenticated tenant.
         OrderDto dto = orders.findVisibleByIdAndTenantId(id, tenantId)
             .map(mapper::toDto)
             .orElseThrow(ResourceNotVisibleException::new);
@@ -467,9 +467,9 @@ class OrderReadController {
 }
 ~~~
 
-Để ví dụ hoạt động an toàn, **tenant_id phải là claim bắt buộc được kiểm tra trong quá trình xác thực**; nếu thiếu hoặc không hợp lệ, từ chối token theo chính sách, không rơi về “tenant mặc định”. Phương thức repository phải đưa điều kiện tenant và trạng thái hiển thị vào **truy vấn DB**, hoặc dùng cơ chế phân quyền tương đương được kiểm chứng.
+For this to be safe, **`tenant_id` must be a mandatory claim validated during authentication**; if missing or invalid, reject the token per policy rather than falling back to a "default tenant." The repository method must embed tenant and visibility filters into the **DB query**, or use an equivalent verified authorization mechanism.
 
-Ví dụ chữ ký của repository:
+Example repository signature:
 
 ~~~java
 interface OrderReadRepository {
@@ -477,9 +477,9 @@ interface OrderReadRepository {
 }
 ~~~
 
-Nếu quyền thực tế là **owner, shared-user, tổ chức, phòng ban** chứ không chỉ tenant, phương thức truy vấn cũng phải thể hiện tập tài nguyên người gọi được phép xem. Repository chỉ được phép trả hàng hợp lệ trong tập đó, không nên trả hàng rồi “chữa” bằng một if trong controller.
+If actual permissions depend on **owner, shared users, organization, or department** rather than tenant alone, the query method must likewise express the set of visible resources. The repository must return only rows within that set, never returning any row and "patching" it with an `if` in the controller.
 
-### 12.3. Controller công khai: 410 chỉ khi có tombstone đáng tin
+### 12.3. Public Controller: 410 Only with Reliable Tombstones
 
 ~~~java
 @RestController
@@ -512,9 +512,9 @@ class PublicArticleController {
 }
 ~~~
 
-Repository công khai có thể giữ tombstone để biết tài liệu nào đã bị rút vĩnh viễn. **Truy vấn công khai không được trả dữ liệu nháp hoặc riêng tư ngoài hợp đồng.** Nếu bài viết được chuyển URI, cân nhắc logic redirect riêng và kiểm tra URL đích phù hợp; không tự biến mọi bản ghi rút thành 410.
+Public repositories may store tombstones to track permanently withdrawn docs. **Public queries must never expose drafts or private data outside the contract.** If an article moved URIs, consider separate redirect logic with safe destination validation; never turn every withdrawn record into 410 automatically.
 
-### 12.4. Trả lỗi trung tính bằng ProblemDetail
+### 12.4. Returning Neutral Errors via ProblemDetail
 
 ~~~java
 @RestControllerAdvice
@@ -526,7 +526,7 @@ class ApiProblemHandler {
             .cacheControl(CacheControl.noStore())
             .body(problem(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy tài nguyên."
+                "Resource not found."
             ));
     }
 
@@ -538,7 +538,7 @@ class ApiProblemHandler {
             )
             .body(problem(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy tài nguyên."
+                "Resource not found."
             ));
     }
 
@@ -550,7 +550,7 @@ class ApiProblemHandler {
             )
             .body(problem(
                 HttpStatus.GONE,
-                "Tài liệu này không còn được cung cấp."
+                "This document is no longer available."
             ));
     }
 
@@ -567,16 +567,16 @@ class ApiProblemHandler {
 }
 ~~~
 
-Ở đây, ResourceNotVisibleException, PublicNotFoundException và PublicGoneException là **exception nghiệp vụ riêng cần định nghĩa**. Tầng xác thực/ủy quyền của Spring Security vẫn sở hữu **401**, **403** phù hợp; handler chỉ làm rõ sự khác biệt giữa lỗi riêng tư và kết quả public cacheable.
+Here ResourceNotVisibleException, PublicNotFoundException, and PublicGoneException are **custom business exceptions to define**. Spring Security's authn/authz layer still owns **401** and **403** where appropriate; the handler simply highlights the difference between private errors and publicly cacheable outcomes.
 
-Các import như HttpStatus, ResponseEntity, ProblemDetail, CacheControl, Duration, URI và các annotation Spring được lược bớt để tập trung vào chính sách. Trong ứng dụng thật, có thể dùng cùng một exception mapper, miễn response công khai/riêng tư không bị áp dụng nhầm cache policy.
+Imports such as HttpStatus, ResponseEntity, ProblemDetail, CacheControl, Duration, URI, and Spring annotations are omitted to focus on policy. In real apps, one exception mapper can serve both provided private and public responses never receive the wrong cache policy.
 
-### 12.5. Những lỗi triển khai phổ biến
+### 12.5. Common Implementation Pitfall
 
-Không dùng logic này:
+Never use this logic:
 
 ~~~java
-// Mẫu không an toàn: làm lộ sự tồn tại giữa các tenant.
+// Unsafe pattern: leaks existence across tenants.
 OrderEntity order = orderRepository.findById(id)
     .orElseThrow(ResourceNotVisibleException::new);
 
@@ -585,13 +585,13 @@ if (!order.getTenantId().equals(authenticatedTenantId)) {
 }
 ~~~
 
-Nếu exception dẫn tới 403 hoặc body khác biệt, client có thể suy ra ID tồn tại. Thay bằng truy vấn **tập có quyền nhìn thấy**, rồi dùng chung 404. Dĩ nhiên, phân quyền vẫn phải được thực thi ở cả tầng truy vấn và các thao tác cập nhật, không chỉ ở GET.
+If the exception yields 403 or a differing body, clients can deduce the ID exists. Replace it with querying the **visible set** and returning a unified 404. Of course, authorization must also be enforced across queries and update operations, not only GET.
 
-## 13. Mô tả hợp đồng 404/410 trong OpenAPI
+## 13. Describing the 404/410 Contract in OpenAPI
 
-OpenAPI nên nêu rõ resource riêng tư có thể trả 404 khi **không tồn tại hoặc không được phép tiết lộ**, trong khi 410 chỉ được công bố cho resource **công khai** có chính sách gỡ lâu dài.
+OpenAPI should clearly note that private resources can return 404 when **absent or undisclosed**, while 410 is published only for **public** resources with a permanent removal policy.
 
-Ví dụ rút gọn theo OpenAPI 3.1:
+Condensed OpenAPI 3.1 example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -602,10 +602,10 @@ paths:
   /v1/orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Xem đơn hàng được phép truy cập
+      summary: View an accessible order
       description: >
-        Trả 404 cả khi ID không tồn tại và khi resource
-        không hiển thị cho principal hiện tại.
+        Returns 404 both when the ID does not exist and when the
+        resource is not visible to the current principal.
       security:
         - bearerAuth: []
       parameters:
@@ -617,20 +617,20 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Đơn hàng hiển thị cho người gọi
+          description: Order visible to the caller
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Order"
         "401":
-          description: Thiếu hoặc không có thông tin xác thực hợp lệ
+          description: Missing or invalid authentication credentials
           headers:
             WWW-Authenticate:
-              description: Thử thách xác thực Bearer phù hợp
+              description: Appropriate Bearer authentication challenge
               schema:
                 type: string
         "404":
-          description: Resource không tồn tại hoặc không được tiết lộ
+          description: Resource does not exist or is not disclosed
           content:
             application/problem+json:
               schema:
@@ -638,7 +638,7 @@ paths:
   /v1/help/articles/{slug}:
     get:
       operationId: getPublicArticle
-      summary: Xem tài liệu công khai
+      summary: View a public document
       parameters:
         - name: slug
           in: path
@@ -647,19 +647,19 @@ paths:
             type: string
       responses:
         "200":
-          description: Tài liệu đang phát hành
+          description: Currently published document
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Article"
         "404":
-          description: Không có biểu diễn công khai hiện tại
+          description: No current public representation
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "410":
-          description: Tài liệu công khai đã được gỡ bỏ lâu dài
+          description: Public document permanently removed
           content:
             application/problem+json:
               schema:
@@ -705,46 +705,46 @@ components:
       required: [type, title, status]
 ~~~
 
-**Lưu ý hợp đồng:**
+**Contract notes:**
 
-- Không mô tả 410 cho đơn hàng riêng tư nếu thực tế API luôn ẩn trạng thái xóa bằng 404.
-- Có thể bổ sung **403** cho endpoint có quyền thực hiện thao tác cụ thể, nếu chính sách cho phép công khai sự tồn tại resource và việc thiếu quyền.
-- Mô tả **Cache-Control** của 404/410/response riêng tư bằng quy ước API và các kiểm thử header; OpenAPI không tự thiết lập hành vi cache cho runtime.
-- Phân biệt **schema lỗi nhất quán** với **thông điệp nội bộ**. Không đưa lý do “thuộc tenant khác” vào public description dành cho client.
-- Cập nhật hợp đồng khi đổi chính sách gỡ bỏ hoặc chuyển URI. Việc đổi 404 thành 410 có thể ảnh hưởng crawler, cache và client tự động.
+- Never document 410 for private orders if the API always conceals deletions with 404.
+- You can add **403** on endpoints for specific action permissions if policy allows disclosing resource existence and missing permission.
+- Document **Cache-Control** for 404/410/private responses in API conventions and verify with header tests; OpenAPI does not configure runtime caching itself.
+- Separate **consistent error schemas** from **internal messages**. Never include "belongs to another tenant" in public client descriptions.
+- Update contracts when changing withdrawal or URI-relocation policies. Changing 404 to 410 can affect crawlers, caches, and automated clients.
 
-## 14. Kiểm thử: đúng HTTP và không lộ sự tồn tại
+## 14. Testing: HTTP Correctness and Non-Disclosure of Existence
 
-Kiểm thử nên bao gồm **hai lớp**: kiểm tra hợp đồng HTTP (mã, body, header) và kiểm tra **bảo mật phân quyền** (người gọi không thể suy ra tài nguyên nào nằm ngoài phạm vi của mình). Chỉ có test “ID không tìm thấy trả 404” là chưa đủ.
+Testing must cover **two layers**: HTTP contract checks (status, body, headers) and **authorization security checks** (callers cannot infer resources outside their scope). Testing only "missing ID returns 404" is insufficient.
 
-### 14.1. Ma trận test đề xuất
+### 14.1. Recommended Test Matrix
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test Case | Condition | Expected Outcome |
 |---|---|---|
-| T01 | GET đơn của chính tenant, đủ quyền | 200 và dữ liệu đúng |
-| T02 | GET đơn không tồn tại, token hợp lệ | 404, body trung tính, Cache-Control: no-store |
-| T03 | GET đơn có thật nhưng thuộc tenant khác | **404 với type/title/detail tương đương T02** |
-| T04 | GET đơn đã ẩn khỏi chủ tài khoản theo hợp đồng | 404, không lộ thời điểm xóa hoặc lịch sử |
-| T05 | GET đơn, thiếu token | 401 và WWW-Authenticate thích hợp |
-| T06 | GET đơn, token sai hoặc hết hạn | 401 theo tầng bảo mật |
-| T07 | GET tài liệu công khai đang phát hành | 200, nội dung công khai |
-| T08 | GET slug tài liệu không biết | 404 |
-| T09 | GET slug công khai có tombstone gỡ lâu dài | 410 |
-| T10 | GET tài liệu công khai chỉ tạm ẩn | 404, không phải 410 |
-| T11 | GET tài liệu riêng tư khác tenant dù tombstone đã xóa | 404, không phải 410 |
-| T12 | HEAD đơn của tenant khác | 404, không có response body |
-| T13 | HEAD tài liệu công khai đã gỡ lâu dài | 410, không có response body |
-| T14 | GET đơn với If-None-Match của resource khác tenant | Không được trả 304 làm lộ resource |
-| T15 | GET đơn với ID sai cú pháp | 400 nếu hợp đồng yêu cầu UUID hợp lệ, không tiết lộ tài nguyên |
-| T16 | DELETE lặp lại trên resource người gọi sở hữu | Kết quả đúng hợp đồng (204/404/410 tùy mô hình), không gây side effect thêm |
-| T17 | GET đơn không tồn tại hoặc bị ẩn qua CDN/cache | Không lưu và không tái dùng response riêng tư cho user khác |
-| T18 | Thử tìm cùng ID qua GET, HEAD, search, count, route con | Không có đường vòng tiết lộ tồn tại |
+| T01 | GET own tenant's order, authorized | 200 and accurate data |
+| T02 | GET non-existent order, valid token | 404, neutral body, Cache-Control: no-store |
+| T03 | GET real order belonging to another tenant | **404 with type/title/detail matching T02** |
+| T04 | GET order hidden from account owner per contract | 404, leaks no deletion time or history |
+| T05 | GET order, missing token | 401 and appropriate WWW-Authenticate |
+| T06 | GET order, invalid or expired token | 401 from security layer |
+| T07 | GET published public article | 200, public content |
+| T08 | GET unknown article slug | 404 |
+| T09 | GET public slug with permanent-removal tombstone | 410 |
+| T10 | GET public article temporarily hidden | 404, not 410 |
+| T11 | GET private cross-tenant document even with deleted tombstone | 404, not 410 |
+| T12 | HEAD another tenant's order | 404, no response body |
+| T13 | HEAD permanently removed public document | 410, no response body |
+| T14 | GET order with If-None-Match of another tenant's resource | Must not return 304 leaking the resource |
+| T15 | GET order with malformed ID | 400 if contract requires valid UUID, discloses no resource |
+| T16 | Repeated DELETE on caller-owned resource | Contract-accurate result (204/404/410 per model), no extra side effects |
+| T17 | GET missing or hidden order via CDN/cache | Not stored and never reused across users |
+| T18 | Probe same ID via GET, HEAD, search, count, sub-routes | No side-channel leaking existence |
 
-**Không cần body giống từng byte giữa T02 và T03** nếu response luôn tạo requestId hoặc timestamp riêng. Cần thống nhất phần có thể quan sát để phân biệt trường hợp, nhất là **status, type, title, detail, header bảo mật và cấu trúc body**. Với hệ thống nhạy cảm cao, thực hiện thêm kiểm thử thống kê chênh lệch thời gian phản hồi, nhưng không coi độ trễ bằng nhau tuyệt đối là điều kiện dễ đạt.
+**Byte-for-byte identical bodies between T02 and T03 are unnecessary** if responses generate unique requestIds or timestamps. Align observable elements that could distinguish cases—especially **status, type, title, detail, security headers, and body structure**. For high-sensitivity systems, run statistical response-timing tests, without expecting zero variance to be easily achievable.
 
-### 14.2. MockMvc minh họa cho API đa tenant
+### 14.2. MockMvc Example for a Multi-Tenant API
 
-Đoạn mã sau là **ví dụ test tích hợp**, giả định fixture đã tạo một đơn thuộc tenant-a, một ID chưa tồn tại và một bài viết công khai được đánh dấu gỡ lâu dài. Phần seed dữ liệu và import được lược bớt:
+The snippet is an **integration test example**, assuming fixtures created an order in tenant-a, a non-existent ID, and a public article marked permanently withdrawn. Seeding and imports are omitted:
 
 ~~~java
 @SpringBootTest
@@ -753,7 +753,7 @@ class ResourceVisibilityContractTest {
     @Autowired
     MockMvc mvc;
 
-    // Fixture giả định tạo dữ liệu thật trong DB test:
+    // Fixtures assumed to seed real records in test DB:
     UUID foreignTenantOrderId;
     UUID unknownOrderId;
 
@@ -771,7 +771,7 @@ class ResourceVisibilityContractTest {
             ))
             .andExpect(jsonPath("$.title").value("Not Found"))
             .andExpect(jsonPath("$.detail")
-                .value("Không tìm thấy tài nguyên."));
+                .value("Resource not found."));
     }
 
     @Test
@@ -788,7 +788,7 @@ class ResourceVisibilityContractTest {
             ))
             .andExpect(jsonPath("$.title").value("Not Found"))
             .andExpect(jsonPath("$.detail")
-                .value("Không tìm thấy tài nguyên."));
+                .value("Resource not found."));
     }
 
     @Test
@@ -800,24 +800,24 @@ class ResourceVisibilityContractTest {
 }
 ~~~
 
-Hàm jwt() trong **spring-security-test** có thể dựng principal thử nghiệm mà **không chạy quá trình xác minh chữ ký token thật**. Do đó, ngoài những test quyền tại controller/service, cần test cấu hình resource server với token thiếu/hỏng/hết hạn và claim không hợp lệ ở môi trường tích hợp để xác nhận hành vi 401/challenge và ranh giới tin cậy.
+`jwt()` in **spring-security-test** creates a mock principal **without running real token signature verification**. Thus, alongside controller/service permission tests, run integration tests against the resource server config with missing/corrupt/expired tokens and invalid claims to verify 401/challenge behavior and trust boundaries.
 
-### 14.3. Những kiểm thử cần chạy ngoài unit test
+### 14.3. Tests to Run Beyond Unit Tests
 
-- **Security integration:** xác minh các route được bảo vệ, token có audience/issuer sai bị chặn, tenantId không được client giả mạo.
-- **Contract test:** so sánh response với OpenAPI, bao gồm Content-Type: application/problem+json, Cache-Control và WWW-Authenticate.
-- **Cache test:** tạo 404 cho resource công khai, sau đó phát hành tài liệu mới; kiểm tra độ trễ cache/invalidation. Với resource riêng tư, thử hai người dùng khác tenant qua cùng CDN để bảo đảm không có cache trộn quyền.
-- **Enumeration test:** dùng tập ID tồn tại, không tồn tại và đã xóa, xác nhận status/body/header không lộ phân loại nội bộ; đo timing theo nhiều mẫu nếu đây là một rủi ro đã được xác định.
-- **Lifecycle test:** chuyển public article từ PUBLISHED sang TEMPORARILY_HIDDEN rồi PERMANENTLY_WITHDRAWN, xác minh mã và cache thay đổi đúng hợp đồng.
-- **HEAD/conditional requests:** kiểm tra HEAD không có body và conditional GET không trả 304 cho resource chưa được phép thấy.
+- **Security integration:** verify protected routes, tokens with wrong audience/issuer are rejected, and tenantId cannot be spoofed by clients.
+- **Contract tests:** compare responses against OpenAPI, including Content-Type: application/problem+json, Cache-Control, and WWW-Authenticate.
+- **Cache tests:** generate a 404 for a public resource, then publish a new document; verify cache delay/invalidation. For private resources, test two users in different tenants through the same CDN to guarantee no cross-tenant cache leaks.
+- **Enumeration tests:** probe existing, non-existent, and deleted IDs, confirming status/body/headers do not expose internal classification; measure multi-sample timing if identified as a risk.
+- **Lifecycle tests:** transition a public article from PUBLISHED to TEMPORARILY_HIDDEN to PERMANENTLY_WITHDRAWN, verifying codes and cache headers update per contract.
+- **HEAD/conditional requests:** verify HEAD has no body and conditional GET never returns 304 for resources the caller cannot see.
 
-Không nên chỉnh mã trả 404 chỉ để test hiển thị đúng status rồi bỏ qua **truy vấn quyền ở tầng dữ liệu**. Một test thành công khi resource không tồn tại không chứng minh API đã chống được **IDOR/BOLA** (truy cập object vượt quyền).
+Never force a 404 status just to pass a status test while skipping **data-layer permission queries**. A passing test on a non-existent resource does not prove the API resists **IDOR/BOLA** (Broken Object Level Authorization).
 
-## 15. Bài tập thực hành thiết kế chính sách trạng thái
+## 15. Practice Exercise: Designing a Status Visibility Policy
 
-### 15.1. Đề bài
+### 15.1. Problem Statement
 
-Một nền tảng học trực tuyến có API:
+An online learning platform exposes:
 
 ~~~text
 GET    /v1/courses/{courseId}
@@ -827,50 +827,50 @@ DELETE /v1/me/submissions/{submissionId}
 GET    /v1/docs/{slug}
 ~~~
 
-Hệ thống có các quy định:
+System rules:
 
-- Course có trạng thái **PUBLIC**, **DRAFT** hoặc **ARCHIVED**. PUBLIC được xem bởi mọi người; DRAFT chỉ giảng viên và quản trị viên có quyền; ARCHIVED có thể vẫn được xem bởi người có quyền nội bộ.
-- Submission là bài nộp riêng tư; người học không được biết người khác có submission với ID nào.
-- Tài liệu **/v1/docs/{slug}** công khai, có thể được phát hành, tạm ẩn hoặc thu hồi lâu dài. Hệ thống ghi được tombstone của những tài liệu đã từng phát hành công khai.
-- Endpoint submission yêu cầu xác thực Bearer và lưu kết quả theo quyền owner.
+- Courses have states **PUBLIC**, **DRAFT**, or **ARCHIVED**. PUBLIC is viewable by everyone; DRAFT is only for authorized instructors and admins; ARCHIVED may still be viewable by internal authorized staff.
+- Submissions are private; students must never discover another student's submission ID.
+- Docs at **/v1/docs/{slug}** are public and can be published, temporarily hidden, or permanently withdrawn. The system keeps tombstones for previously published public docs.
+- Submission endpoints require Bearer authentication and enforce owner-scoped access.
 
-**Hãy đưa ra HTTP status và lý do** cho các tình huống:
+**Provide the HTTP status and rationale** for these cases:
 
-1. Khách chưa đăng nhập mở course PUBLIC.
-2. Khách chưa đăng nhập mở course DRAFT.
-3. Học viên đã đăng nhập nhưng không có quyền mở course DRAFT.
-4. Học viên gọi GET một submission của người khác.
-5. Học viên gọi GET một submission ID chưa từng tồn tại.
-6. Học viên gọi GET submission của mình nhưng đã bị ẩn khỏi giao diện theo chính sách.
-7. Học viên chưa gửi token khi gọi GET /v1/me/submissions/{id}.
-8. Người dùng mở docs slug chưa từng tồn tại.
-9. Người dùng mở docs slug đã được công bố và rút vĩnh viễn.
-10. Người dùng mở docs slug mới chỉ tạm ngừng xuất bản.
-11. Người dùng gọi DELETE một submission của mình hai lần.
-12. Người dùng gửi HEAD tới submission của người khác.
+1. An unauthenticated visitor opens a PUBLIC course.
+2. An unauthenticated visitor opens a DRAFT course.
+3. A logged-in student without permission opens a DRAFT course.
+4. A student calls GET on another student's submission.
+5. A student calls GET on a submission ID that never existed.
+6. A student calls GET on their own submission that has been hidden from the UI per policy.
+7. A student forgets to send a token when calling GET /v1/me/submissions/{id}.
+8. A user opens a docs slug that never existed.
+9. A user opens a docs slug that was published and permanently withdrawn.
+10. A user opens a docs slug that was only temporarily unpublished.
+11. A user calls DELETE on their own submission twice.
+12. A user sends HEAD to another student's submission.
 
-### 15.2. Lời giải gợi ý
+### 15.2. Suggested Solutions
 
-| Tình huống | Đáp án gợi ý | Giải thích |
+| Case | Suggested Answer | Explanation |
 |---|---|---|
-| 1 | **200** | Course công khai hiện có biểu diễn |
-| 2 | **404** | Chính sách không tiết lộ course nháp cho khách ngoài |
-| 3 | **404** | Che giấu sự tồn tại với người không có quyền nhìn thấy |
-| 4 | **404** | Submission riêng tư thuộc người khác |
-| 5 | **404** | Phản hồi giống tình huống 4 |
-| 6 | **404** | Submission đã ẩn theo hợp đồng; không dùng 410 để lộ lịch sử |
-| 7 | **401** | Endpoint yêu cầu xác thực; phải kèm WWW-Authenticate phù hợp |
-| 8 | **404** | Không có biểu diễn công khai và không có bằng chứng gỡ lâu dài |
-| 9 | **410** | Tombstone công khai xác nhận việc thu hồi lâu dài |
-| 10 | **404** | Chưa khẳng định không trở lại; 410 không phù hợp |
-| 11 | **204 rồi 204**, hoặc **204 rồi 404** | Phải thống nhất hợp đồng DELETE; side effect không được nhân đôi |
-| 12 | **404** và **không có body** | HEAD áp dụng chính sách nhìn thấy như GET |
+| 1 | **200** | Public course has a current representation |
+| 2 | **404** | Policy does not disclose draft courses to external visitors |
+| 3 | **404** | Conceals existence from callers without visibility rights |
+| 4 | **404** | Private submission owned by someone else |
+| 5 | **404** | Response identical to case 4 |
+| 6 | **404** | Submission hidden per contract; do not leak history with 410 |
+| 7 | **401** | Endpoint requires authentication; must include appropriate WWW-Authenticate |
+| 8 | **404** | No public representation and no proof of permanent removal |
+| 9 | **410** | Public tombstone confirms permanent withdrawal |
+| 10 | **404** | Not confirmed gone forever; 410 does not fit |
+| 11 | **204 then 204**, or **204 then 404** | Must align with DELETE contract; side effects must not duplicate |
+| 12 | **404** and **no body** | HEAD enforces the same visibility policy as GET |
 
-Ở tình huống 2, nếu hệ thống có route công khai cho cả khóa học nháp nhưng bắt buộc đăng nhập trước khi đánh giá quyền thì có thể chọn 401 cho người chưa xác thực; **bài tập giả định API public course có thể tra cứu biểu diễn công khai mà không bắt đăng nhập**. Việc mô tả rõ tiền đề là quan trọng để tránh dùng một status cho mọi kiến trúc.
+In case 2, if the system exposes a route requiring login before checking permissions even on draft courses, 401 could be chosen for unauthenticated callers; **the exercise assumes public course endpoints resolve public representations without requiring login**. Stating assumptions clearly prevents applying one status blindly to every architecture.
 
-### 15.3. Bài tập mở rộng: phát hiện kênh rò rỉ
+### 15.3. Extension Exercise: Spotting Leak Channels
 
-Nhóm backend đã sửa GET /v1/me/submissions/{id} để luôn trả 404 cho ID không hiển thị. Nhưng:
+The backend team fixed GET /v1/me/submissions/{id} to always return 404 for invisible IDs. However:
 
 ~~~text
 GET /v1/me/submissions/777                 -> 404
@@ -879,38 +879,38 @@ GET /v1/me/submissions?ids=777             -> {"count": 1}
 GET /v1/me/submissions/777/attachments     -> 410
 ~~~
 
-**Yêu cầu:** chỉ ra những cách phát hiện submission tồn tại, rồi đề xuất test và chỉnh hợp đồng.
+**Task:** identify ways existence leaks, then propose tests and contract fixes.
 
-**Phân tích:** HEAD 403 xác nhận trạng thái quyền khác GET; count phản ánh bản ghi ngoài phạm vi; 410 của attachments làm lộ lịch sử gỡ. Cần áp dụng cùng truy vấn phạm vi quyền cho list/batch, dùng 404/ẩn ở resource con nếu resource cha không hiển thị, đồng nhất HEAD với GET về trạng thái có thể công bố, và thêm test xuyên các route. **Không chỉ sửa message lỗi**.
+**Analysis:** HEAD 403 confirms different permission state than GET; count reflects out-of-scope records; 410 on attachments leaks deletion history. Apply the same visibility-scoped query to list/batch endpoints, return 404/conceal on sub-resources when the parent is invisible, align HEAD with GET on disclosable state, and add cross-route tests. **Do not merely tweak error text.**
 
-## 16. Những phản mẫu và checklist rà soát
+## 16. Anti-Patterns and Review Checklist
 
-| Phản mẫu | Hệ quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| Trả 410 cho mọi row có deleted_at | Tiết lộ lịch sử resource riêng tư; nhầm xóa mềm với gỡ lâu dài | Phân loại resource công khai/riêng tư và lifecycle |
-| Dùng 403 cho “ID người khác”, 404 cho “ID không có” | Dò được ID hợp lệ | Truy vấn theo phạm vi nhìn thấy, trả 404 chung |
-| Trả 404 cho cả thiếu token, bỏ qua WWW-Authenticate | Client không biết cần xác thực; sai hợp đồng bảo mật đã công bố | Để tầng auth xử lý 401 khi thiếu credential |
-| Tra cứu bằng ID trước rồi mới kiểm tra tenant, trả lý do chi tiết | Rò rỉ metadata; dễ mắc BOLA/IDOR | Điều kiện tenant/ACL tại query và policy layer |
-| Body của 404 chứa ownerId, trạng thái xóa hay tenant | Dù status chung vẫn lộ dữ liệu | ProblemDetail trung tính cho client, log chi tiết nội bộ |
-| CDN cache public phản hồi 404 theo người dùng | User này nhận lỗi của user khác hoặc lộ metadata | no-store/private policy, xác minh cache key |
-| Cache 410 quá lâu cho URI có thể khôi phục | Client tiếp tục xem resource là không còn | Dùng 404 khi chưa chắc, TTL/invalidation thích hợp |
-| Nhầm trạng thái đơn CANCELED với resource đã biến mất | Mất khả năng tra cứu đơn vẫn tồn tại | 200 với trạng thái nghiệp vụ, hoặc mã hành động phù hợp |
-| GET trả 404 nhưng HEAD/batch trả 403/410 | Lộ tồn tại qua đường vòng | Contract test toàn bộ route và phương thức |
-| Dựa vào UUID ngẫu nhiên để bỏ kiểm tra quyền | Lộ ID qua log/URL vẫn thành truy cập trái quyền | Phân quyền bắt buộc cho mỗi request |
+| Returning 410 for every row with `deleted_at` | Leaks private resource history; confuses soft delete with permanent withdrawal | Classify public/private resources and lifecycles |
+| Using 403 for "someone else's ID" and 404 for "missing ID" | Allows enumerating valid IDs | Query within visible scope, return unified 404 |
+| Returning 404 even when token is missing, skipping WWW-Authenticate | Client does not know authentication is needed; breaks published security contract | Let auth layer return 401 when credentials are missing |
+| Looking up by ID first, checking tenant second, returning detailed reason | Metadata leak; vulnerable to BOLA/IDOR | Enforce tenant/ACL condition in query and policy layer |
+| 404 body contains ownerId, deletion state, or tenant | Leaks data despite unified status | Neutral ProblemDetail for clients, detailed internal logs |
+| Public CDN caching per-user 404 responses | One user receives another's error or metadata | no-store/private policy, audit cache keys |
+| Caching 410 too long for restorable URIs | Clients keep treating resource as gone | Use 404 when unsure; appropriate TTL/invalidation |
+| Confusing CANCELED order status with missing resource | Loses ability to inspect existing order | 200 with business state, or appropriate action code |
+| GET returns 404 while HEAD/batch returns 403/410 | Existence leaks via alternate paths | Contract-test all routes and HTTP methods |
+| Relying on random UUIDs to skip authorization | Leaked ID in log/URL enables unauthorized access | Mandatory authorization on every request |
 
-### Checklist áp dụng vào dự án REST API
+### Project Checklist for REST APIs
 
-- [ ] Mỗi nhóm resource có **chính sách công khai/riêng tư, owner/tenant và vòng đời** rõ ràng.
-- [ ] Phân biệt **404 không có hoặc không tiết lộ** với **410 đã gỡ lâu dài và được phép công bố**.
-- [ ] Định nghĩa 401/403 cùng 404; **WWW-Authenticate** hoạt động đúng khi cần xác thực.
-- [ ] Lọc resource bằng **principal/tenant/ACL đáng tin cậy** trước khi trả trạng thái về ID.
-- [ ] Body lỗi không đưa ra **owner, tenant, lịch sử xóa, thông tin nội bộ** khi phải ẩn.
-- [ ] GET, HEAD, resource con, batch, list, count, search áp dụng cùng phạm vi nhìn thấy.
-- [ ] Cache-Control được chỉ định rõ cho public 404/410 và private 404/401/403; thử qua cache/CDN.
-- [ ] 410 dùng khi có bằng chứng phù hợp về **gỡ bỏ lâu dài**, không suy đoán từ mọi thao tác DELETE.
-- [ ] DELETE, PUT/PATCH có semantics/idempotency rõ, không tự áp một status cho mọi phương thức.
-- [ ] Hợp đồng OpenAPI nêu đủ response 404/410/401/403 theo chính sách thực tế và schema lỗi nhất quán.
-- [ ] Test phân biệt ID có thật khác tenant, ID không có, ID đã xóa, token sai/hết hạn, HEAD/304, cache và route con.
-- [ ] Log, metrics, tracing và rate limit đủ phát hiện enumeration mà không tiết lộ dữ liệu nhạy cảm.
+- [ ] Every resource group has a clear **public/private visibility, owner/tenant, and lifecycle policy**.
+- [ ] Distinguishes **404 absent or undisclosed** from **410 permanently removed and permitted to disclose**.
+- [ ] Defines 401/403 alongside 404; **WWW-Authenticate** works properly when auth is required.
+- [ ] Filters resources by **trusted principal/tenant/ACL** before returning status for an ID.
+- [ ] Error bodies omit **owner, tenant, deletion history, and internals** when concealing existence.
+- [ ] GET, HEAD, sub-resources, batch, list, count, and search enforce identical visibility scope.
+- [ ] Cache-Control is explicitly set for public 404/410 and private 404/401/403; tested through caches/CDNs.
+- [ ] 410 is used only with solid evidence of **permanent removal**, not inferred from every DELETE.
+- [ ] DELETE, PUT/PATCH have clear semantics/idempotency rather than forcing one status across methods.
+- [ ] OpenAPI lists 404/410/401/403 responses matching real policy and uniform error schemas.
+- [ ] Tests distinguish existing cross-tenant IDs, missing IDs, deleted IDs, invalid/expired tokens, HEAD/304, caching, and sub-routes.
+- [ ] Logs, metrics, tracing, and rate limits detect enumeration without leaking sensitive data.
 
-**Thông điệp cần ghi nhớ:** **404 là một câu trả lời về biểu diễn hiện tại *và* quyền tiết lộ thông tin; 410 là một tuyên bố mạnh hơn về việc resource không còn khả dụng lâu dài.** Trước khi chọn mã trạng thái, hãy hỏi người gọi có quyền biết resource từng hoặc đang tồn tại hay không. Sau đó thể hiện chính sách nhất quán trong truy vấn, HTTP status, body, cache, OpenAPI và bộ kiểm thử.
+**Key takeaway:** **404 answers about both current representation *and* disclosure permission; 410 makes a stronger claim that the resource is permanently unavailable.** Before choosing a status code, ask whether the caller is allowed to know the resource existed or exists. Then express that policy consistently across queries, HTTP status, body, caching, OpenAPI, and test suites.

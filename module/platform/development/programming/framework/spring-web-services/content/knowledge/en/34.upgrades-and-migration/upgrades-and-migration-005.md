@@ -1,31 +1,31 @@
-# Tên starter, cấu hình tự động và hỗ trợ kiểm thử khác nhau giữa các dòng Spring Boot
+# Starter Names, Auto-Configuration, and Test Support Differences Across Spring Boot Lines
 
-> **Phạm vi:** `SPRING_WEB_SERVICES` — phát triển dịch vụ SOAP theo hướng **contract-first** với Spring Web Services (Spring-WS): thiết kế XSD/WSDL, ánh xạ JAXB, triển khai `@Endpoint`, gọi dịch vụ bằng SOAP client, xử lý SOAP Fault, interceptor, XML security và WS-Security. Bài này tập trung vào tác động của **Spring Boot 2.7, 3.x và 4.x** đến cách khai báo dependency, auto-configuration và kiểm thử hệ thống tích hợp doanh nghiệp.
+> **Scope:** `SPRING_WEB_SERVICES` — **contract-first** SOAP service development with Spring Web Services (Spring-WS): designing XSD/WSDL, JAXB mapping, implementing `@Endpoint`, invoking services via SOAP clients, handling SOAP Faults, interceptors, XML security, and WS-Security. This lesson focuses on how **Spring Boot 2.7, 3.x, and 4.x** affect dependency declarations, auto-configuration, and testing in enterprise integration systems.
 
-Một dịch vụ SOAP có thể giữ nguyên WSDL, namespace, operation và XML payload khi nâng cấp Spring Boot, nhưng không vì thế mà bản build hoặc bài test cũ sẽ tiếp tục chạy. Phần dễ nhầm nhất là **tên Maven artifact**, **package của test annotation** và **phạm vi các thành phần Boot tự cấu hình**. Cần tách rõ ba thứ: Spring-WS thực hiện xử lý thông điệp SOAP; Spring Boot cấu hình hạ tầng dựa trên classpath và các bean; hợp đồng XSD/WSDL quyết định khả năng tương thích với đối tác.
+A SOAP service can preserve its WSDL, namespaces, operations, and XML payloads when upgrading Spring Boot, yet that does not guarantee the old build or tests will keep running. The most error-prone differences are **Maven artifact names**, **test annotation packages**, and **the scope of Boot auto-configured components**. Keep three things clearly separated: Spring-WS handles SOAP message processing; Spring Boot configures infrastructure based on classpath and beans; and the XSD/WSDL contract governs partner compatibility.
 
-## 1. Đọc nhanh ma trận phiên bản
+## 1. Quick Version Matrix
 
-| Nội dung | Spring Boot 2.7.x | Spring Boot 3.x (ví dụ 3.5.x) | Spring Boot 4.x |
+| Aspect | Spring Boot 2.7.x | Spring Boot 3.x (e.g., 3.5.x) | Spring Boot 4.x |
 |---|---|---|---|
-| Starter SOAP server/client | `org.springframework.boot:spring-boot-starter-web-services` | `org.springframework.boot:spring-boot-starter-web-services` | **`org.springframework.boot:spring-boot-starter-webservices`** |
-| Starter cũ khi lên Boot 4 | Tên chuẩn của dòng này | Tên chuẩn của dòng này | `spring-boot-starter-web-services` còn là **tên tương thích đã deprecated**; nên thay bằng `spring-boot-starter-webservices` |
-| Dependency test | `spring-boot-starter-test`; thêm `org.springframework.ws:spring-ws-test` khi cần Spring-WS mock | Tương tự Boot 2.7 | **`spring-boot-starter-webservices-test`** (đã kéo hạ tầng kiểm thử phù hợp qua dependency bắc cầu) |
+| SOAP server/client starter | `org.springframework.boot:spring-boot-starter-web-services` | `org.springframework.boot:spring-boot-starter-web-services` | **`org.springframework.boot:spring-boot-starter-webservices`** |
+| Old starter on Boot 4 | Canonical name for this line | Canonical name for this line | `spring-boot-starter-web-services` remains as a **deprecated compatibility name**; replace with `spring-boot-starter-webservices` |
+| Test dependencies | `spring-boot-starter-test`; add `org.springframework.ws:spring-ws-test` for Spring-WS mocks | Same as Boot 2.7 | **`spring-boot-starter-webservices-test`** (pulls in appropriate test infrastructure transitively) |
 | `@WebServiceClientTest` / `@WebServiceServerTest` | `org.springframework.boot.test.autoconfigure.webservices.client/server` | `org.springframework.boot.test.autoconfigure.webservices.client/server` | **`org.springframework.boot.webservices.test.autoconfigure.client/server`** |
-| Jakarta/XML binding | Nhiều API JAXB/JAX-WS theo `javax.*` | Chuyển sang `jakarta.*` tương ứng với Spring Framework 6 | Tiếp tục hệ `jakarta.*`; đồng thời điều chỉnh import Boot khi tách module |
-| Auto-configuration Spring-WS | Hỗ trợ endpoint, servlet, WSDL/XSD và `WebServiceTemplateBuilder` | Cùng nguyên tắc, nhưng thế hệ Spring/Jakarta mới | Cùng mô hình hoạt động; các lớp auto-configuration/test được tổ chức thành module/package theo công nghệ |
+| Jakarta/XML binding | Many JAXB/JAX-WS APIs under `javax.*` | Migrated to `jakarta.*` matching Spring Framework 6 | Continues on `jakarta.*`; also adjust Boot imports after module splits |
+| Spring-WS auto-configuration | Supports endpoints, servlet, WSDL/XSD, and `WebServiceTemplateBuilder` | Same model, on the new Spring/Jakarta generation | Same operating model; auto-configuration/test classes reorganized into technology-specific modules/packages |
 
-**Điểm phân biệt:** `spring-boot-starter-web-services` (**web-services**) và `spring-boot-starter-webservices` (**webservices**) là hai chuỗi artifact khác nhau. Tài liệu mô tả tính năng đôi khi dùng cách viết liền `webservices`; khi khai báo dependency của **Boot 2.x/3.x**, hãy đối chiếu artifact của chính dòng Boot đó. Với **Boot 4.x**, chọn artifact mới không có dấu gạch nối giữa `web` và `services`. Không nhầm starter SOAP với `spring-boot-starter-web`/`spring-boot-starter-webmvc`: chúng phục vụ Spring MVC và không thay thế starter Spring-WS.
+**Key distinction:** `spring-boot-starter-web-services` (**web-services**) and `spring-boot-starter-webservices` (**webservices**) are two different artifact strings. Feature documentation sometimes writes `webservices` without a hyphen; when declaring dependencies for **Boot 2.x/3.x**, verify the artifact for that exact Boot line. For **Boot 4.x**, choose the new artifact without a hyphen between `web` and `services`. Do not confuse the SOAP starter with `spring-boot-starter-web`/`spring-boot-starter-webmvc`: those serve Spring MVC and do not replace the Spring-WS starter.
 
-## 2. Chọn dependency đúng cho dòng Boot
+## 2. Choosing the Right Dependencies for Each Boot Line
 
-### Dự án Spring Boot 2.7 hoặc 3.x dùng Maven
+### Spring Boot 2.7 or 3.x Project with Maven
 
-Giả sử project đã có `spring-boot-starter-parent` hoặc BOM `spring-boot-dependencies` **đúng phiên bản Boot đang chạy**:
+Assuming the project already uses `spring-boot-starter-parent` or the `spring-boot-dependencies` BOM matching the **exact Boot version in use**:
 
 ```xml
 <dependencies>
-    <!-- SOAP server, SOAP client và Spring Web Services -->
+    <!-- SOAP server, SOAP client, and Spring Web Services -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-web-services</artifactId>
@@ -36,7 +36,7 @@ Giả sử project đã có `spring-boot-starter-parent` hoặc BOM `spring-boot
         <artifactId>spring-boot-starter-test</artifactId>
         <scope>test</scope>
     </dependency>
-    <!-- MockWebServiceClient/MockWebServiceServer của Spring-WS -->
+    <!-- Spring-WS MockWebServiceClient/MockWebServiceServer -->
     <dependency>
         <groupId>org.springframework.ws</groupId>
         <artifactId>spring-ws-test</artifactId>
@@ -45,9 +45,9 @@ Giả sử project đã có `spring-boot-starter-parent` hoặc BOM `spring-boot
 </dependencies>
 ```
 
-Trên Boot 2.7, một số mã JAXB cũ nhập `javax.xml.bind.*`; khi chuyển sang Boot 3, phải chuyển sang API `jakarta.xml.bind.*` và đồng bộ thư viện/runtime sinh mã JAXB theo thế hệ tương ứng. Không tự ép phiên bản Spring-WS, Spring Framework hoặc JAXB khác BOM nếu chưa có lý do đã được kiểm chứng.
+On Boot 2.7, legacy JAXB code may import `javax.xml.bind.*`; when moving to Boot 3, you must migrate to the `jakarta.xml.bind.*` API and align JAXB codegen libraries/runtime to the corresponding generation. Do not manually force Spring-WS, Spring Framework, or JAXB versions outside the BOM without verified justification.
 
-### Dự án Spring Boot 4.x dùng Maven
+### Spring Boot 4.x Project with Maven
 
 ```xml
 <dependencies>
@@ -64,9 +64,9 @@ Trên Boot 2.7, một số mã JAXB cũ nhập `javax.xml.bind.*`; khi chuyển 
 </dependencies>
 ```
 
-Starter kiểm thử dành riêng cho Spring-WS của Boot 4 chứa phần hỗ trợ test phù hợp với mô-đun này và kéo theo `spring-boot-starter-test`; thông thường không cần khai báo lại starter test chung chỉ để chạy các test SOAP. Nếu một module còn test những công nghệ khác, thêm starter test tương ứng cho từng công nghệ. Việc dùng `spring-boot-starter-test-classic` chỉ là bước chuyển tiếp khi di chuyển ứng dụng cũ, không phải lựa chọn mặc định cho code mới.
+Boot 4's dedicated Spring-WS test starter bundles test support for this module and pulls in `spring-boot-starter-test`; you typically do not need to declare the generic test starter again just to run SOAP tests. If a module also tests other technologies, add the test starter corresponding to each technology. Using `spring-boot-starter-test-classic` is only a transitional step when migrating legacy apps, not the default choice for new code.
 
-Với Gradle, ý tưởng tương đương:
+With Gradle, the equivalent idea is:
 
 ```gradle
 // Boot 3.x
@@ -74,16 +74,16 @@ implementation 'org.springframework.boot:spring-boot-starter-web-services'
 testImplementation 'org.springframework.boot:spring-boot-starter-test'
 testImplementation 'org.springframework.ws:spring-ws-test'
 
-// Boot 4.x: thay bộ dependency bên trên bằng
+// Boot 4.x: replace the dependency block above with
 // implementation 'org.springframework.boot:spring-boot-starter-webservices'
 // testImplementation 'org.springframework.boot:spring-boot-starter-webservices-test'
 ```
 
-Đây là **hai bộ cấu hình thay thế nhau theo phiên bản**, không phải các dòng cùng bật trong một build.
+These are **two mutually exclusive configurations by version**, not lines enabled together in a single build.
 
-## 3. Spring Boot tự cấu hình những gì?
+## 3. What Does Spring Boot Auto-Configure?
 
-Spring-WS hướng message: thông điệp SOAP đi qua `MessageDispatcherServlet`, được phân giải theo payload/endpoint mapping, chuyển thành lời gọi phương thức `@Endpoint`, sau đó phản hồi dưới dạng XML/SOAP. Spring Boot có thể cấu hình servlet và các thành phần hỗ trợ khi dependency và điều kiện auto-configuration phù hợp.
+Spring-WS is message-driven: SOAP messages pass through `MessageDispatcherServlet`, get resolved by payload/endpoint mapping, invoke an `@Endpoint` method, and return an XML/SOAP response. Spring Boot can register the servlet and supporting components when dependencies and auto-configuration conditions match.
 
 ```mermaid
 flowchart LR
@@ -91,28 +91,28 @@ flowchart LR
     B --> C[MessageDispatcherServlet]
     C --> D[Endpoint mapping]
     D --> E[Spring-WS @Endpoint]
-    E --> F[Service nghiệp vụ]
+    E --> F[Business Service]
     E --> G[SOAP response / Fault]
     G --> A
-    W[WSDL / XSD contract] -. ràng buộc payload .-> A
-    W -. ràng buộc payload .-> E
+    W[WSDL / XSD contract] -. constrains payload .-> A
+    W -. constrains payload .-> E
 ```
 
-| Khả năng | Boot hỗ trợ mặc định | Điều ứng dụng vẫn phải xác định |
+| Capability | Boot Default Support | What the Application Must Still Define |
 |---|---|---|
-| Tiếp nhận SOAP | Đăng ký hạ tầng xử lý Spring-WS/`MessageDispatcherServlet` khi đủ điều kiện | `@Endpoint`, quy tắc `@PayloadRoot`, xử lý nghiệp vụ, mapping và route mong muốn |
-| Trình bày contract | Tạo bean `SimpleWsdl11Definition` và `SimpleXsdSchema` từ WSDL/XSD được tìm thấy tại vị trí cấu hình | Bộ XSD/WSDL hợp lệ, namespace và tính ổn định của contract |
-| Sinh WSDL từ XSD | Có lớp `DefaultWsdl11Definition` trong Spring-WS | **Phải khai báo bean và các thông số thích hợp**; không tự có WSDL động chỉ vì thêm XSD vào resources |
-| SOAP client | Cung cấp `WebServiceTemplateBuilder` | Tự tạo `WebServiceTemplate`, thiết lập endpoint URL, marshaller, timeouts, TLS, WS-Security, retry nếu cần |
-| SOAP Fault / WS-Security | Tích hợp được các cơ chế của Spring-WS | Tự cấu hình exception resolver, interceptor, chứng chỉ, chính sách bảo mật và test tương ứng |
+| Receiving SOAP | Registers Spring-WS/`MessageDispatcherServlet` infrastructure when conditions match | `@Endpoint`, `@PayloadRoot` rules, business logic, desired mappings and routes |
+| Exposing contracts | Creates `SimpleWsdl11Definition` and `SimpleXsdSchema` beans from WSDL/XSD found at configured locations | Valid XSD/WSDL sets, namespaces, and contract stability |
+| Generating WSDL from XSD | `DefaultWsdl11Definition` class exists in Spring-WS | **Must declare the bean and proper parameters**; dynamic WSDL does not appear automatically just by putting an XSD in resources |
+| SOAP client | Provides `WebServiceTemplateBuilder` | Create `WebServiceTemplate` yourself, set endpoint URL, marshaller, timeouts, TLS, WS-Security, retries if needed |
+| SOAP Fault / WS-Security | Integrates Spring-WS mechanisms | Configure exception resolvers, interceptors, certificates, security policies, and corresponding tests yourself |
 
-**Không có một bean `WebServiceTemplate` toàn cục được Boot tự tạo sẵn.** Boot cung cấp `WebServiceTemplateBuilder` để mỗi client chủ động tạo template theo hợp đồng và cách xác thực của đối tác. Nhầm lẫn này thường dẫn tới lỗi `NoSuchBeanDefinitionException` khi tiêm trực tiếp `WebServiceTemplate` mà chưa khai báo bean.
+**Boot does not auto-create a global `WebServiceTemplate` bean by default.** Boot provides `WebServiceTemplateBuilder` so each client explicitly constructs templates tailored to its partner's contract and authentication. Misunderstanding this commonly triggers `NoSuchBeanDefinitionException` when injecting `WebServiceTemplate` directly without declaring a bean.
 
-Một hạ tầng SOAP được auto-configure không đồng nghĩa có thể bỏ kiểm thử HTTP: cấu hình servlet path, reverse proxy, authentication và tải WSDL thực tế vẫn có thể thay đổi hành vi khi triển khai.
+Auto-configured SOAP infrastructure does not mean you can skip HTTP testing: servlet path config, reverse proxies, authentication, and live WSDL fetching can still change behavior on deployment.
 
-## 4. Các property quan trọng tương đối ổn định qua các dòng
+## 4. Key Properties That Stay Relatively Stable Across Lines
 
-Ví dụ `application.yml` cho ứng dụng lưu WSDL/XSD dưới `src/main/resources/wsdl/`:
+Example `application.yml` for an application storing WSDLs/XSDs under `src/main/resources/wsdl/`:
 
 ```yaml
 spring:
@@ -123,16 +123,16 @@ spring:
       load-on-startup: 1
 ```
 
-| Property | Ý nghĩa | Cần kiểm chứng |
+| Property | Meaning | What to Verify |
 |---|---|---|
-| `spring.webservices.path` | Đường dẫn gốc cho SOAP servlet; mặc định thường là `/services` | Đường dẫn client, reverse proxy, firewall và các URL đang công bố |
-| `spring.webservices.wsdl-locations` | Nơi quét WSDL/XSD để công bố dưới dạng bean định nghĩa/schema | File phải thật sự nằm trên classpath sau khi đóng gói; file WSDL khác XSD |
-| `spring.webservices.servlet.load-on-startup` | Mức ưu tiên khởi tạo SOAP servlet | Chủ yếu khi cần phát hiện lỗi hạ tầng sớm lúc khởi động |
-| `spring.webservices.servlet.init.*` | Init parameters của Spring-WS servlet khi có nhu cầu đặc biệt | Không sao chép tùy tiện cấu hình servlet viết tay từ phiên bản cũ |
+| `spring.webservices.path` | Base path for the SOAP servlet; default is typically `/services` | Client URLs, reverse proxies, firewalls, and published URLs |
+| `spring.webservices.wsdl-locations` | Locations scanned for WSDL/XSD to publish as definition/schema beans | Files must actually exist on classpath after packaging; WSDL files differ from XSD files |
+| `spring.webservices.servlet.load-on-startup` | Initialization priority of the SOAP servlet | Mainly when infrastructure errors need to surface early at startup |
+| `spring.webservices.servlet.init.*` | Init parameters for the Spring-WS servlet for special needs | Do not blindly copy manual servlet settings from older versions |
 
-Khi đã chọn `spring.webservices.path=/soap`, SOAP HTTP endpoint thường được xử lý dưới `/soap`; một bean WSDL tên `orders` sẽ được tra cứu theo đường dẫn dạng `/soap/orders.wsdl` nếu được công bố bởi Spring-WS. Các URL này còn phụ thuộc context path, proxy và cấu hình servlet thực tế. **Không coi việc tải được WSDL là bằng chứng endpoint đã xử lý payload chính xác.**
+Once `spring.webservices.path=/soap` is chosen, SOAP HTTP endpoints are typically handled under `/soap`; a WSDL bean named `orders` is fetched at a path like `/soap/orders.wsdl` when published by Spring-WS. Actual URLs also depend on context path, proxies, and servlet configuration. **Do not treat a downloadable WSDL as proof that endpoints process payloads properly.**
 
-Trong dự án contract-first, nên ưu tiên **WSDL cố định, được phiên bản hóa** khi tổ chức đã giao contract cho khách hàng. `spring.webservices.wsdl-locations` hữu ích với contract đóng gói sẵn. Nếu thật sự muốn tạo WSDL từ XSD, cấu hình bean rõ ràng:
+In contract-first projects, prefer **static, versioned WSDLs** once the organization has delivered the contract to consumers. `spring.webservices.wsdl-locations` works well for pre-packaged contracts. If you genuinely want to generate WSDL from XSD, configure beans explicitly:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -162,38 +162,38 @@ class OrdersContractConfiguration {
 }
 ```
 
-Ví dụ này **giả định đã có** `src/main/resources/xsd/orders.xsd` với element request/response phù hợp. Hãy thực tế kiểm tra WSDL được sinh, tên operation và `soap:address` (đặc biệt khi ở sau gateway) trước khi cho đối tác sử dụng. WSDL được sinh động từ XSD có thể thay đổi ngoài ý muốn nếu thay đổi quy tắc đặt tên; khi contract là cam kết tương thích, nên lưu bản WSDL đã phê duyệt và kiểm tra diff trong CI.
+This example **assumes** `src/main/resources/xsd/orders.xsd` already exists with suitable request/response elements. Inspect the generated WSDL, operation names, and `soap:address` (especially behind a gateway) before releasing to partners. WSDL dynamically generated from XSD can drift unexpectedly if naming rules change; when a contract represents a compatibility commitment, archive the approved WSDL and diff it in CI.
 
-## 5. Vấn đề đi cùng khi nâng cấp từ Boot 2 sang Boot 3
+## 5. Accompanying Issues When Upgrading from Boot 2 to Boot 3
 
-Thay đổi thường lớn hơn tên starter: Boot 3 dùng Spring Framework 6 và các API Jakarta. Trong dự án JAXB contract-first, thay đổi tối thiểu thường thấy là:
+The changes are usually broader than the starter name: Boot 3 uses Spring Framework 6 and Jakarta APIs. In a contract-first JAXB project, the minimum typical change looks like:
 
 ```java
-// Mã Boot 2.x/JAXB đời cũ có thể dùng:
+// Legacy Boot 2.x/JAXB code may use:
 import javax.xml.bind.JAXBElement;
 import javax.xml.bind.annotation.XmlRootElement;
 
-// Mã Boot 3.x/4.x với JAXB Jakarta cần đổi sang:
+// Boot 3.x/4.x code with Jakarta JAXB must change to:
 // import jakarta.xml.bind.JAXBElement;
 // import jakarta.xml.bind.annotation.XmlRootElement;
 ```
 
-Đoạn trên minh họa **sự khác nhau của import**; trong file Java thật chỉ giữ một nhóm import phù hợp dòng Boot. Các lớp JAXB được sinh từ XSD cũng phải sinh lại bằng phiên bản công cụ hỗ trợ `jakarta.xml.bind.*` nếu đang chuyển sang Boot 3/4. Không trộn bytecode được sinh theo `javax` với runtime Jakarta rồi cố vá bằng cách thêm nhiều JAXB implementation.
+The snippet above illustrates **the difference in imports**; in an actual Java file keep only the import group matching your Boot line. JAXB classes generated from XSD must also be regenerated using a tool version supporting `jakarta.xml.bind.*` when moving to Boot 3/4. Never mix `javax`-compiled bytecode with a Jakarta runtime and try to patch over it by adding multiple JAXB implementations.
 
-Danh sách kiểm tra liên quan:
+Related checklist:
 
-1. Kiểm tra plugin/codegen XJC, package JAXB (`javax`/`jakarta`), `ObjectFactory`, `JAXBElement` và namespace của lớp được sinh; giữ nguyên XML namespace dù Java package đổi.
-2. Kiểm tra `Jaxb2Marshaller` dùng đúng `contextPath` hoặc `classesToBeBound`, schema validation và cách đặt phần tử gốc (có kiểu JAXB cần `JAXBElement`).
-3. Kiểm tra XML payload thực trả về, `xsi:nil`, `minOccurs`, thứ tự element, định dạng ngày giờ; đây mới là những chi tiết đối tác SOAP quan sát được.
-4. Kiểm tra các interceptor, SOAP Fault resolver, WS-Security, XML signature, keystore/truststore và implementation liên quan đã tương thích với dòng Spring-WS mới.
+1. Check XJC plugin/codegen, JAXB package (`javax`/`jakarta`), `ObjectFactory`, `JAXBElement`, and generated class namespaces; preserve XML namespaces even if Java packages change.
+2. Check that `Jaxb2Marshaller` uses the right `contextPath` or `classesToBeBound`, schema validation, and root element handling (some JAXB types require `JAXBElement`).
+3. Inspect the actual XML payload returned, `xsi:nil`, `minOccurs`, element ordering, and date/time formatting; these are the details SOAP partners observe.
+4. Verify interceptors, SOAP Fault resolvers, WS-Security, XML signatures, keystores/truststores, and related implementations are compatible with the new Spring-WS line.
 
-Nếu code không compile vì `javax.xml.bind.*` hoặc thiếu package, sửa nguồn sinh và dependency tương ứng; **không thay đổi target namespace để khắc phục lỗi compile**. Thay namespace là thay hợp đồng tích hợp.
+If code fails to compile due to `javax.xml.bind.*` or missing packages, fix generated sources and dependencies accordingly; **never change the target namespace to fix a compile error**. Changing namespaces alters the integration contract.
 
-## 6. Kiểm thử SOAP endpoint: giữ ý nghĩa test, đổi import theo Boot
+## 6. Testing SOAP Endpoints: Keep Test Semantics, Update Imports by Boot Line
 
-Spring Boot cung cấp slice test `@WebServiceServerTest` dành cho phía server. Nó khởi tạo hạ tầng Spring-WS cần cho endpoint và hỗ trợ `MockWebServiceClient` để gửi **SOAP payload qua cơ chế dispatch nội bộ**, không cần chạy cổng HTTP thật. Đây là cách kiểm tra định tuyến theo `@PayloadRoot` và nội dung SOAP response nhanh, ổn định.
+Spring Boot provides the `@WebServiceServerTest` slice test for the server side. It initializes the Spring-WS infrastructure needed for endpoints and supplies `MockWebServiceClient` to send **SOAP payloads via internal dispatch** without opening an HTTP port. This is a fast, reliable way to verify `@PayloadRoot` routing and SOAP response contents.
 
-Ví dụ một endpoint nhỏ dùng `Source` để bài tập không phụ thuộc generated JAXB model:
+Example of a small endpoint using `Source` so the exercise does not depend on generated JAXB models:
 
 ```java
 import javax.xml.transform.Source;
@@ -219,9 +219,9 @@ public class PingEndpoint {
 }
 ```
 
-`javax.xml.transform.Source` ở đây là **Java XML Transformation API** (`javax.xml.transform`), *không phải* JAXB `javax.xml.bind`. Nó vẫn dùng được ở các dòng Boot mới; không thay thành `jakarta.xml.transform` (package đó không tồn tại).
+`javax.xml.transform.Source` here is the **Java XML Transformation API** (`javax.xml.transform`), *not* JAXB `javax.xml.bind`. It remains valid on newer Boot lines; do not change it to `jakarta.xml.transform` (no such package exists).
 
-Test tương ứng **dành cho Boot 4.x**:
+Corresponding test **for Boot 4.x**:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -252,21 +252,21 @@ class PingEndpointTest {
 }
 ```
 
-Với **Boot 2.7 và 3.x**, phần lớn test giữ nguyên; đổi **duy nhất import annotation** ở ví dụ trên thành:
+For **Boot 2.7 and 3.x**, most of the test stays the same; change **only the annotation import** in the example above to:
 
 ```java
 import org.springframework.boot.test.autoconfigure.webservices.server.WebServiceServerTest;
 ```
 
-Java text block trong ví dụ cần Java 15+; Boot 2.7 có thể chạy Java 17 nên vẫn dùng được. Nếu chạy dự án Boot 2 với Java 11, đổi text block thành chuỗi Java thông thường. `MockWebServiceClient` là lớp của **Spring-WS test** (`org.springframework.ws.test.server`), nên import này **không đổi chỉ vì Boot lên 4**.
+Java text blocks in the example require Java 15+; Boot 2.7 can run on Java 17 so they work there as well. If running a Boot 2 project on Java 11, replace text blocks with regular Java strings. `MockWebServiceClient` belongs to **Spring-WS test** (`org.springframework.ws.test.server`), so its import **does not change just because Boot upgraded to 4**.
 
-Test slice không tự mang theo mọi service hoặc repository nghiệp vụ. Với endpoint phụ thuộc vào bean khác, khai báo collaborator thích hợp bằng `@Import`, mock bean phù hợp dòng Boot hoặc cấu hình test; tránh bật toàn bộ ứng dụng chỉ để giải quyết một dependency của endpoint.
+Test slices do not automatically pull in every business service or repository. For endpoints depending on other beans, declare collaborators appropriately with `@Import`, mock beans per your Boot line, or provide test configuration; avoid booting the entire application just to satisfy one endpoint dependency.
 
-## 7. Kiểm thử SOAP client: mock đối tác, không gọi network
+## 7. Testing SOAP Clients: Mock Partners, No Network Calls
 
-`@WebServiceClientTest` chạy một lát cắt (slice) ở phía client, cấu hình `MockWebServiceServer` và tương tác với `WebServiceTemplateBuilder`. Đó là lý do client sử dụng builder thường dễ test hơn client tự tạo `WebServiceTemplate` bằng `new` và gắn message sender thủ công.
+`@WebServiceClientTest` runs a client-side slice, configuring `MockWebServiceServer` and integrating with `WebServiceTemplateBuilder`. That is why clients built via the builder are usually easier to test than clients that instantiate `WebServiceTemplate` with `new` and attach message senders manually.
 
-Một client tối giản dùng XML trực tiếp (thay bằng JAXB marshalling ở dự án thực tế):
+A minimal client working directly with XML (use JAXB marshaling in real projects):
 
 ```java
 import org.springframework.boot.webservices.client.WebServiceTemplateBuilder;
@@ -296,7 +296,7 @@ public class PartnerPingClient {
 }
 ```
 
-Ví dụ test **Boot 4.x**; mock chặn lời gọi của `WebServiceTemplate`, không cần DNS hoặc hệ thống đối tác:
+Example **Boot 4.x** test; the mock intercepts `WebServiceTemplate` calls with no DNS or partner system needed:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -334,94 +334,94 @@ class PartnerPingClientTest {
 }
 ```
 
-Với **Boot 2.7/3.x**, đổi import annotation thành:
+For **Boot 2.7/3.x**, change the annotation import to:
 
 ```java
 import org.springframework.boot.test.autoconfigure.webservices.client.WebServiceClientTest;
 ```
 
-Tên `MockWebServiceServer`, các matcher `payload(...)` và `withPayload(...)` thuộc `spring-ws-test`; chúng **không chuyển sang package của Spring Boot 4**. Bài test thực tế nên xác nhận thêm SOAPAction, QName, namespace, SOAP Fault hoặc XML schema, thay vì chỉ kiểm tra `contains("pong")`. Ở những slice test dùng client tiêm trực tiếp `WebServiceTemplate` thay vì builder, cần cấu hình template một cách rõ ràng; với Boot 2.7/3.x có thể xem tùy chọn `@AutoConfigureWebServiceClient(registerWebServiceTemplate = true)`.
+`MockWebServiceServer`, `payload(...)`, and `withPayload(...)` belong to `spring-ws-test`; they **do not move into a Spring Boot 4 package**. Real tests should also assert `SOAPAction`, `QName`, namespaces, SOAP Faults, or XML schemas rather than only checking `contains("pong")`. In slice tests where clients inject `WebServiceTemplate` directly instead of the builder, configure the template explicitly; on Boot 2.7/3.x you can check `@AutoConfigureWebServiceClient(registerWebServiceTemplate = true)`.
 
-## 8. Chọn đúng cấp độ kiểm thử sau nâng cấp
+## 8. Choosing the Right Test Level After an Upgrade
 
-| Mục tiêu | Công cụ gợi ý | Phát hiện được | Chưa đủ để khẳng định |
+| Goal | Suggested Tool | What It Catches | What It Cannot Prove Alone |
 |---|---|---|---|
-| Logic Java không liên quan XML | Unit test JUnit/Mockito | Xử lý nhánh nghiệp vụ, ngoại lệ | Tính đúng SOAP contract |
-| Gửi SOAP từ endpoint | `@WebServiceServerTest` + `MockWebServiceClient` | Định tuyến payload, response, một phần interceptor/exception handling đã nạp | Port HTTP, proxy, TLS, cấu hình production |
-| Gọi SOAP từ client | `@WebServiceClientTest` + `MockWebServiceServer` | XML/SOAP request và xử lý response/fault tại client | Tương thích thật với đối tác, certificate và mạng |
-| Bean wiring và auto-configuration | `@SpringBootTest` | Tổ hợp bean, cấu hình thực, điều kiện auto-configuration | Đảm bảo WSDL không đổi hay hoạt động qua gateway |
-| Contract/compatibility | So sánh WSDL/XSD phiên bản hóa + XML schema validation + SOAP mẫu cũ/mới | QName, namespace, cardinality, cấu trúc và khả năng đọc payload | TLS/WS-Security nếu chưa kiểm thử |
-| End-to-end thực tế | `@SpringBootTest(webEnvironment = RANDOM_PORT)` hoặc môi trường tích hợp, gửi SOAP HTTP thực | Servlet mapping, filter, TLS/proxy khi có cấu hình môi trường phù hợp | Ổn định dài hạn nếu không có kiểm thử tải và cảnh báo |
+| Non-XML Java logic | JUnit/Mockito unit tests | Business branches, exceptions | SOAP contract correctness |
+| Server-side SOAP handling | `@WebServiceServerTest` + `MockWebServiceClient` | Payload routing, responses, loaded interceptors/exception handling | HTTP ports, proxies, TLS, production config |
+| Client-side SOAP calls | `@WebServiceClientTest` + `MockWebServiceServer` | Outbound XML/SOAP requests and client-side response/fault handling | Real partner compatibility, certificates, networking |
+| Bean wiring & auto-configuration | `@SpringBootTest` | Bean assembly, real configuration, auto-configuration conditions | WSDL stability or gateway behavior |
+| Contract/compatibility | Versioned WSDL/XSD diffs + XML schema validation + old/new SOAP fixtures | `QName`, namespaces, cardinality, structure, payload readability | TLS/WS-Security if untested |
+| Realistic end-to-end | `@SpringBootTest(webEnvironment = RANDOM_PORT)` or integration env sending real HTTP SOAP | Servlet mappings, filters, TLS/proxies when configured realistically | Long-term stability without load testing and alerting |
 
-`@SpringBootTest` và `@WebServiceServerTest` không phải cùng một kiểu test. Dùng slice cho vòng phản hồi nhanh; giữ một số bài test qua HTTP thực để kiểm tra các rủi ro tích hợp. Với toàn bộ Spring Boot context, có thể kết hợp annotation cấu hình mock chuyên biệt (`@AutoConfigureMockWebServiceClient` theo package/phiên bản) nếu muốn gửi SOAP bằng mock mà không mở cổng.
+`@SpringBootTest` and `@WebServiceServerTest` are not the same test type. Use slices for fast feedback loops; keep real HTTP tests to cover integration risks. With a full Spring Boot context, you can combine a dedicated mock auto-configuration annotation (`@AutoConfigureMockWebServiceClient` per package/version) if you want to send mocked SOAP calls without opening a port.
 
-### Các ca kiểm thử không nên bỏ qua cho hệ thống doanh nghiệp
+### Non-Negotiable Test Cases for Enterprise Systems
 
-- **Contract-first:** so sánh WSDL/XSD với bản chuẩn đã công bố; kiểm tra QName request/response, namespace và element bắt buộc.
-- **JAXB:** thử request có `xsi:nil`, phần tử lặp, enum lạ và ký tự Unicode; validate XML theo XSD và đọc bằng phiên bản client cũ.
-- **SOAP Fault:** gửi yêu cầu không hợp lệ; xác nhận `faultcode`, `faultstring`/`Reason` và detail theo hợp đồng, tránh lộ stack trace hoặc dữ liệu nhạy cảm.
-- **Interceptor:** ghi nhận correlation ID và kiểm tra interceptor có được gọi đúng thứ tự; không ghi log nội dung có thông tin nhạy cảm.
-- **XML security:** kiểm tra chặn XXE/DTD và giới hạn payload theo chính sách đang áp dụng; cập nhật thư viện XML parser nếu có bản vá liên quan.
-- **WS-Security/TLS:** kiểm tra chữ ký, timestamp, certificate hết hạn, trust chain và trường hợp signature không hợp lệ; đừng giả định mock SOAP client đã kiểm tra mTLS.
-- **Khả năng tương thích:** chạy lại SOAP mẫu từ đối tác ở cả bản trước và sau nâng cấp; quan sát HTTP status, SOAPAction và WSDL URL ngoài gateway.
+- **Contract-first:** compare WSDL/XSD against the published baseline; verify request/response QNames, namespaces, and required elements.
+- **JAXB:** test requests with `xsi:nil`, repeating elements, unfamiliar enums, and Unicode characters; validate XML against XSD and parse with older client versions.
+- **SOAP Fault:** send invalid requests; confirm `faultcode`, `faultstring`/`Reason`, and detail match the contract without leaking stack traces or sensitive data.
+- **Interceptors:** verify correlation IDs and interceptor execution order; never log payloads containing sensitive information.
+- **XML security:** verify XXE/DTD blocking and payload size limits per active policy; update XML parser libraries if relevant security patches exist.
+- **WS-Security/TLS:** test signatures, timestamps, expired certificates, trust chains, and invalid signatures; never assume a mock SOAP client tested mTLS.
+- **Interoperability:** replay partner SOAP fixtures both before and after the upgrade; inspect HTTP status, `SOAPAction`, and external gateway WSDL URLs.
 
-## 9. Quy trình nâng cấp có kiểm soát
+## 9. Controlled Upgrade Procedure
 
-### Trường hợp A: Boot 2.7 → 3.x
+### Scenario A: Boot 2.7 -> 3.x
 
-1. Chốt và lưu bản WSDL/XSD, SOAP request/response và các thông điệp lỗi làm baseline.
-2. Nâng Boot cùng BOM, Java và các plugin cần thiết; tiếp tục dùng `spring-boot-starter-web-services`.
-3. Chuyển `javax.xml.bind` sang `jakarta.xml.bind`, sinh lại JAXB classes bằng XJC phù hợp, kiểm tra các interceptor và thư viện XML/WS-Security.
-4. Giữ import Boot test cũ `org.springframework.boot.test.autoconfigure.webservices.*` và chạy lại server/client slice test.
-5. Kiểm thử full context, SOAP HTTP và hợp đồng với đối tác; đối chiếu WSDL sau nâng cấp.
+1. Lock down and archive baseline WSDL/XSD, SOAP requests/responses, and fault messages.
+2. Upgrade Boot along with its BOM, Java, and required plugins; continue using `spring-boot-starter-web-services`.
+3. Migrate `javax.xml.bind` to `jakarta.xml.bind`, regenerate JAXB classes with a matching XJC, and verify interceptors and XML/WS-Security libraries.
+4. Keep the Boot test import `org.springframework.boot.test.autoconfigure.webservices.*` and rerun server/client slice tests.
+5. Test full context, HTTP SOAP, and partner contracts; diff the WSDL post-upgrade.
 
-### Trường hợp B: Boot 3.x → 4.x
+### Scenario B: Boot 3.x -> 4.x
 
-1. Ưu tiên đưa dự án lên bản vá cuối phù hợp của dòng 3.x trước khi chuyển major, xử lý API đã deprecated.
-2. Đổi `spring-boot-starter-web-services` thành **`spring-boot-starter-webservices`**; bổ sung **`spring-boot-starter-webservices-test`** trong test scope.
-3. Đổi import annotation test từ `org.springframework.boot.test.autoconfigure.webservices...` sang **`org.springframework.boot.webservices.test.autoconfigure...`**. Rà soát các import auto-configuration khác của Spring Boot vì Boot 4 tách module và tổ chức lại package.
-4. Chạy server/client slice test; nếu thiếu bean test, kiểm tra starter chuyên biệt và phạm vi bean được scan; không vội mở toàn bộ auto-configuration để che lỗi.
-5. Xác minh `spring.webservices.path`, WSDL/XSD, `WebServiceTemplateBuilder`, TLS/certificate, SOAP Fault và mẫu XML trước/sau.
-6. Sau khi bản build mới ổn định, dọn các starter/classic compatibility còn sót và chốt ma trận test cho CI.
+1. Prefer bringing the project to the latest appropriate 3.x patch release before the major jump and resolve deprecated APIs.
+2. Rename `spring-boot-starter-web-services` to **`spring-boot-starter-webservices`**; add **`spring-boot-starter-webservices-test`** in test scope.
+3. Update test annotation imports from `org.springframework.boot.test.autoconfigure.webservices...` to **`org.springframework.boot.webservices.test.autoconfigure...`**. Audit other Spring Boot auto-configuration imports since Boot 4 modularized and reorganized packages.
+4. Run server/client slice tests; if test beans are missing, check the dedicated starter and bean scan scope rather than enabling all auto-configuration blindly to mask errors.
+5. Verify `spring.webservices.path`, WSDL/XSD, `WebServiceTemplateBuilder`, TLS/certificates, SOAP Faults, and before/after XML fixtures.
+6. Once the new build is stable, clean up remaining classic compatibility starters and lock in the CI test matrix.
 
-Tại giai đoạn chuyển đổi, dự án có thể chạy được với starter SOAP cũ của Boot 4 vì tên đó còn tương thích, nhưng cần thay bằng tên mới để giảm phụ thuộc vào artifact deprecated. **Không đổi XML schema/namespace chỉ vì thay starter**; thay đổi đó phải có quy trình versioning contract riêng.
+During transition, a project may still run with the legacy Boot 4 SOAP starter name since it remains compatible, but switch to the new name to drop reliance on deprecated artifacts. **Do not change XML schemas/namespaces just because starter names changed**; contract changes require their own versioning workflow.
 
-## 10. Chẩn đoán nhanh khi test hoặc dịch vụ ngừng hoạt động
+## 10. Quick Diagnosis When Tests or Services Break
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra đầu tiên | Hành động cụ thể |
+| Symptom | Likely First Cause to Check | Concrete Action |
 |---|---|---|
-| Maven báo không tìm thấy `spring-boot-starter-webservices` trong Boot 3 | Dùng tên artifact dành cho Boot 4 | Với Boot 3 đổi về `spring-boot-starter-web-services` |
-| Không tìm thấy `WebServiceServerTest` sau nâng Boot 4 | Import package Boot 3 hoặc thiếu test starter mới | Đổi package `org.springframework.boot.webservices.test.autoconfigure.server` và thêm `spring-boot-starter-webservices-test` |
-| Test không tiêm được `MockWebServiceClient` hoặc `MockWebServiceServer` | Sai loại slice, thiếu dependency test hoặc dùng full context mà không bật mock tương ứng | Chọn đúng annotation và kiểm tra dependency tree |
-| `NoSuchBeanDefinitionException: WebServiceTemplate` | Tưởng Boot luôn tạo template mặc định | Tiêm `WebServiceTemplateBuilder`, tự tạo template hoặc bean được cấu hình |
-| `ClassNotFoundException` với `javax.xml.bind.*` | JAXB codegen/dependency chưa qua Jakarta | Sinh lại class và đồng bộ JAXB API/runtime cho dòng mới |
-| HTTP 404 khi gọi SOAP hoặc tải WSDL | Sai path, servlet registration, bean WSDL hoặc context path | Kiểm tra `spring.webservices.path`, mapping `@Endpoint`, URL ngoài proxy và tên bean WSDL |
-| Có HTTP 200 nhưng đối tác báo sai hợp đồng | QName, namespace, SOAPAction, thứ tự XML hoặc WSDL khác bản cũ | So sánh XML thực tế, validate XSD và chạy compatibility test |
-| Mock pass, production lỗi xác thực | Mock chưa đi qua TLS/WS-Security thật | Thêm integration test với chứng chỉ test, signed message và cấu hình gateway thực tế |
-| `NoSuchMethodError`/lỗi auto-config khó hiểu | Trộn JAR Spring Boot/Spring-WS nhiều dòng hoặc tự ghi đè dependency BOM | In dependency tree, đồng bộ BOM/starter và loại bỏ override không cần thiết |
+| Maven cannot find `spring-boot-starter-webservices` in Boot 3 | Used the Boot 4 artifact name | On Boot 3 revert to `spring-boot-starter-web-services` |
+| `WebServiceServerTest` not found after upgrading to Boot 4 | Still importing Boot 3 package or missing the new test starter | Switch to package `org.springframework.boot.webservices.test.autoconfigure.server` and add `spring-boot-starter-webservices-test` |
+| Test fails to inject `MockWebServiceClient` or `MockWebServiceServer` | Wrong slice type, missing test dependency, or full context without enabling the mock | Pick the matching annotation and inspect the dependency tree |
+| `NoSuchBeanDefinitionException: WebServiceTemplate` | Assumed Boot always creates a default template bean | Inject `WebServiceTemplateBuilder` and build the template or declare a bean |
+| `ClassNotFoundException` for `javax.xml.bind.*` | JAXB codegen/dependencies not yet migrated to Jakarta | Regenerate classes and align JAXB API/runtime for the new line |
+| HTTP 404 when calling SOAP or fetching WSDL | Wrong path, servlet registration, WSDL bean, or context path | Check `spring.webservices.path`, `@Endpoint` mappings, external proxy URLs, and WSDL bean name |
+| HTTP 200 returned, yet partner reports contract mismatch | `QName`, namespace, `SOAPAction`, XML order, or WSDL differs from baseline | Compare actual XML, validate against XSD, and run compatibility tests |
+| Mocks pass, production fails authentication | Mocks bypassed real TLS/WS-Security | Add integration tests with test certs, signed messages, and real gateway config |
+| `NoSuchMethodError` / cryptic auto-config error | Mixed Spring Boot/Spring-WS JARs across lines or manual BOM overrides | Print dependency tree, align BOM/starters, and remove unnecessary overrides |
 
-## 11. Bài thực hành và tiêu chí hoàn thành
+## 11. Practical Exercise and Completion Criteria
 
-**Bối cảnh:** doanh nghiệp có dịch vụ SOAP `OrderLookup` công bố WSDL `orders.wsdl` cùng namespace `urn:example:orders:v1`. Hệ thống đang chạy Boot 3.x; nhóm muốn nâng lên Boot 4.x mà các ERP client hiện tại không cần phát hành phiên bản mới.
+**Context:** an enterprise operates an `OrderLookup` SOAP service exposing `orders.wsdl` under namespace `urn:example:orders:v1`. The system runs on Boot 3.x; the team wants to upgrade to Boot 4.x without requiring existing ERP clients to release a new version.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đổi Maven starter runtime và test theo Boot 4, cập nhật import của `@WebServiceServerTest`/`@WebServiceClientTest`.
-2. Giữ nguyên `@PayloadRoot`, XML namespace và WSDL/XSD đã giao; xác nhận endpoint vẫn nhận request cũ dưới đường dẫn servlet đang sử dụng.
-3. Thêm một server slice test với `MockWebServiceClient` cho request thành công và một request bị từ chối thành SOAP Fault.
-4. Thêm một client slice test với `MockWebServiceServer` xác nhận QName/SOAPAction và hành vi khi nhận SOAP Fault.
-5. Chạy integration test qua HTTP, kiểm tra WSDL URL và một phiên bản đối tác giả lập dùng chứng chỉ test; ghi nhận diff hợp đồng.
+1. Switch Maven runtime and test starters to Boot 4, updating `@WebServiceServerTest`/`@WebServiceClientTest` imports.
+2. Preserve `@PayloadRoot`, XML namespaces, and delivered WSDL/XSD; confirm endpoints still receive legacy requests under the existing servlet path.
+3. Add a server slice test using `MockWebServiceClient` for both a successful request and a rejected request returning a SOAP Fault.
+4. Add a client slice test using `MockWebServiceServer` verifying `QName`/`SOAPAction` and SOAP Fault handling.
+5. Run an HTTP integration test, verify the WSDL URL and a simulated partner using test certificates; record any contract diff.
 
-**Đạt yêu cầu khi:** build hợp lệ với BOM Boot 4, hai slice test chạy qua, không còn import test auto-configuration đời Boot 3, request/response/fault và WSDL công bố vẫn tương thích với dữ liệu baseline, và có kết quả kiểm chứng TLS/WS-Security ở cấp tích hợp. Nếu hệ thống chủ động thay đổi contract, đó là một version API khác và cần kế hoạch tương thích riêng.
+**Acceptance criteria:** the build is valid under the Boot 4 BOM, both slice tests pass, no Boot 3 test auto-configuration imports remain, requests/responses/faults and published WSDL remain compatible with baseline fixtures, and TLS/WS-Security is verified at the integration level. If the system intentionally alters the contract, that constitutes a new API version requiring its own compatibility plan.
 
-## 12. Tài liệu đối chiếu theo phiên bản
+## 12. Version-Specific Reference Documentation
 
 - [Spring Boot 3.5 — Web Services](https://docs.spring.io/spring-boot/3.5/reference/io/webservices.html): auto-configuration, WSDL/XSD, `WebServiceTemplateBuilder`.
-- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): test slice Spring-WS theo package `org.springframework.boot.test.autoconfigure.webservices`.
-- [Spring Boot 4.0 — Build Systems](https://docs.spring.io/spring-boot/4.0/reference/using/build-systems.html): tên `spring-boot-starter-webservices` và `spring-boot-starter-webservices-test`, starter cũ deprecated.
-- [Spring Boot 4.x — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html): cấu hình hạ tầng và SOAP client thế hệ mới.
-- [Spring Boot 4.x — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): package annotation test sau modularization.
-- [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide): danh sách starter đổi tên, test module và chiến lược di chuyển.
-- [Spring Boot 2.7 — Reference](https://docs.spring.io/spring-boot/docs/2.7.x/reference/html/): đối chiếu cho hệ thống còn sử dụng Spring Boot 2.7.
+- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): Spring-WS test slices under package `org.springframework.boot.test.autoconfigure.webservices`.
+- [Spring Boot 4.0 — Build Systems](https://docs.spring.io/spring-boot/4.0/reference/using/build-systems.html): `spring-boot-starter-webservices` and `spring-boot-starter-webservices-test` names, legacy starter deprecated.
+- [Spring Boot 4.x — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html): next-generation infrastructure configuration and SOAP client.
+- [Spring Boot 4.x — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): test annotation packages after modularization.
+- [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide): renamed starters, test modules, and migration strategy.
+- [Spring Boot 2.7 — Reference](https://docs.spring.io/spring-boot/docs/2.7.x/reference/html/): reference for systems still running Spring Boot 2.7.
 
-Khi tra cứu tài liệu, hãy **khóa đường dẫn theo dòng phiên bản Boot của dự án**, thay vì sao chép import và starter từ trang `reference` luôn trỏ tới bản mới nhất. Quy tắc này đặc biệt quan trọng với các bài kiểm thử Spring-WS vì tên annotation gần như không đổi, nhưng package và artifact đã thay đổi đáng kể ở Boot 4.
+When consulting documentation, **pin links to your project's Boot version line** instead of copying imports and starters from the `reference` URL that always points to the latest release. This rule is especially important for Spring-WS tests because annotation names stayed nearly identical while packages and artifacts changed substantially in Boot 4.

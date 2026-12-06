@@ -1,44 +1,44 @@
-# Nhận diện khác biệt giữa đổi tên cấu hình và thay thế tài nguyên thật
+# Identifying the Difference Between Configuration Renaming and Real Resource Replacement
 
-Khi tái cấu trúc Terraform, đổi tên resource block, module hoặc key của `for_each` có thể làm thay đổi địa chỉ mà Terraform dùng để theo dõi đối tượng. Thay đổi địa chỉ này không nhất thiết có nghĩa phải tạo lại tài nguyên trên cloud. Ngược lại, sửa một thuộc tính của resource có thể làm thay đổi chính đối tượng thật và buộc provider thay thế nó.
+When refactoring Terraform, renaming a resource block, module, or `for_each` key can change the address Terraform uses to track an object. This address change does not necessarily mean recreating the resource in the cloud. Conversely, modifying a resource attribute can change the real object itself and force the provider to replace it.
 
-Điểm cần phân biệt là **resource address** trong cấu hình/state và **remote object identity** do provider/nền tảng quản lý. Nếu chỉ đổi địa chỉ mà đối tượng vẫn là cùng một đối tượng, cần di chuyển binding bằng `moved` block hoặc `terraform state mv`. Nếu thay đổi thuộc tính khiến provider yêu cầu tạo lại, plan sẽ thể hiện replacement và cần được đánh giá như một thay đổi hạ tầng.
+The key distinction is between the **resource address** in configuration/state and the **remote object identity** managed by the provider/platform. If only the address changes while the object remains the same object, you need to move the binding using a `moved` block or `terraform state mv`. If an attribute change causes the provider to require recreation, the plan will show a replacement and must be evaluated as an infrastructure change.
 
-Bài học này hướng dẫn nhận diện hai loại thay đổi, đọc plan, chọn công cụ migration phù hợp và review an toàn trước khi apply.
+This lesson guides you through identifying both types of changes, reading plans, choosing the appropriate migration tool, and reviewing safely before applying.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt resource address với ID hoặc định danh của đối tượng thật trên nền tảng.
-- Nhận diện thay đổi chỉ ảnh hưởng đến tên resource, module path hoặc instance key.
-- Dùng `moved` block để mô tả việc đổi địa chỉ mà giữ nguyên đối tượng.
-- Dùng `terraform state mv` khi cần di chuyển binding trực tiếp trong cùng state.
-- Nhận diện thay đổi thuộc tính remote có thể cập nhật tại chỗ hoặc buộc replacement.
-- Đọc các dấu hiệu `has moved to`, `forces replacement`, `-/+` và `+/-` trong plan.
-- Phân biệt refactor địa chỉ với import một đối tượng khác.
-- Đánh giá tác động của `count`, `for_each`, `create_before_destroy` và `prevent_destroy`.
-- Lập quy trình refactor có backup, plan review và xác minh remote identity.
+- Distinguish a resource address from the ID or identity of the real object on the platform.
+- Identify changes that only affect the resource name, module path, or instance key.
+- Use `moved` blocks to describe address changes while preserving the object.
+- Use `terraform state mv` when moving a binding directly within the same state.
+- Identify remote attribute changes that can be updated in place or force replacement.
+- Read `has moved to`, `forces replacement`, `-/+`, and `+/-` indicators in a plan.
+- Distinguish address refactoring from importing a different object.
+- Assess the impact of `count`, `for_each`, `create_before_destroy`, and `prevent_destroy`.
+- Establish a refactoring workflow with backup, plan review, and remote identity verification.
 
-## 2. Hai khái niệm không nên nhầm lẫn
+## 2. Two Concepts Not to Confuse
 
-### 2.1. Resource address là địa chỉ trong Terraform
+### 2.1. Resource address is the address in Terraform
 
-Resource address cho biết vị trí của một resource instance trong cấu hình Terraform. Địa chỉ có thể bao gồm module path, resource type, resource label và khóa instance.
+A resource address indicates the location of a resource instance in a Terraform configuration. The address can include a module path, resource type, resource label, and instance key.
 
-| Cấu trúc | Ví dụ resource address |
+| Structure | Example resource address |
 |---|---|
-| Resource tại root module | `aws_instance.app` |
-| Resource có `count` | `aws_instance.worker[0]` |
-| Resource có `for_each` | `aws_instance.worker["api"]` |
-| Resource trong child module | `module.network.aws_subnet.private` |
-| Resource trong module có `for_each` | `module.application["prod"].aws_instance.app` |
+| Resource in root module | `aws_instance.app` |
+| Resource with `count` | `aws_instance.worker[0]` |
+| Resource with `for_each` | `aws_instance.worker["api"]` |
+| Resource in child module | `module.network.aws_subnet.private` |
+| Resource in module with `for_each` | `module.application["prod"].aws_instance.app` |
 
-Địa chỉ này được dùng để tham chiếu resource trong HCL và tìm binding tương ứng trong state. Đổi label `app` thành `application` làm thay đổi địa chỉ Terraform dù máy ảo có thể vẫn là cùng một máy.
+This address is used to reference the resource in HCL and look up the corresponding binding in state. Changing the label `app` to `application` changes the Terraform address even though the virtual machine may still be the same machine.
 
-### 2.2. Remote object identity là định danh của tài nguyên thật
+### 2.2. Remote object identity is the identity of the real resource
 
-Provider liên kết resource trong state với đối tượng trên nền tảng bằng ID hoặc định danh riêng của dịch vụ. Ví dụ:
+The provider links a resource in state to an object on the platform using an ID or service-specific identifier. For example:
 
 ```text
 Terraform address: aws_instance.app
@@ -46,45 +46,45 @@ Remote object ID:  i-0123456789abcdef0
 Cloud Name tag:    orders-api
 ```
 
-Ba giá trị trên có ý nghĩa khác nhau:
+These three values have different meanings:
 
-- `aws_instance.app` là địa chỉ nội bộ của Terraform.
-- `i-0123456789abcdef0` là ID của EC2 instance trên AWS.
-- `orders-api` là giá trị tag `Name`, có thể đổi mà không nhất thiết tạo instance mới.
+- `aws_instance.app` is Terraform's internal address.
+- `i-0123456789abcdef0` is the EC2 instance ID on AWS.
+- `orders-api` is the `Name` tag value, which can change without necessarily creating a new instance.
 
-Không suy luận rằng đổi tên trong HCL đồng nghĩa đổi tên trên cloud, hoặc đổi tag `Name` đồng nghĩa đổi resource address.
+Do not assume that renaming in HCL means renaming in the cloud, or that changing the `Name` tag means changing the resource address.
 
-### 2.3. State binding nối hai phía
+### 2.3. State binding connects both sides
 
-State lưu binding giữa resource address và đối tượng thật. Khi Terraform đọc cấu hình, state và dữ liệu provider, nó quyết định cần giữ nguyên, cập nhật, tạo mới, thay thế hay hủy resource.
+State stores the binding between a resource address and the real object. When Terraform reads the configuration, state, and provider data, it decides whether to keep, update, create, replace, or destroy the resource.
 
-Ví dụ binding:
+Example binding:
 
 ```text
 aws_instance.app -> i-0123456789abcdef0
 ```
 
-Nếu đổi địa chỉ thành `aws_instance.application` nhưng không hướng dẫn Terraform di chuyển binding, Terraform có thể xem địa chỉ cũ không còn được cấu hình yêu cầu và địa chỉ mới chưa có đối tượng. Kết quả có thể là destroy/create dù mục tiêu ban đầu chỉ là đổi tên block.
+If you change the address to `aws_instance.application` without instructing Terraform to move the binding, Terraform may treat the old address as no longer requested by configuration and the new address as having no object yet. The result can be a destroy/create even though the original goal was only to rename a block.
 
-## 3. Phân loại thay đổi trước khi sửa
+## 3. Classify Changes Before Editing
 
-| Thay đổi | Điều thay đổi | Hành động thường cần xem xét |
+| Change | What changes | Action usually needing consideration |
 |---|---|---|
-| Đổi resource label | Resource address | `moved` block hoặc `state mv` |
-| Chuyển resource vào module | Module path/address | `moved` block hoặc `state mv` |
-| Đổi key `for_each` | Instance address | `moved` block nếu vẫn là cùng đối tượng |
-| Đổi chỉ số `count` | Instance address | Migration binding hoặc đánh giá create/destroy |
-| Đổi tag hoặc thuộc tính hỗ trợ update | Thuộc tính remote | Update in-place theo provider |
-| Đổi thuộc tính bất biến | Remote object cần thay mới | Replacement theo provider |
-| Chuyển sang quản lý một đối tượng khác | Remote identity | Import đối tượng mới và xử lý binding cũ |
+| Rename resource label | Resource address | `moved` block or `state mv` |
+| Move resource into module | Module path/address | `moved` block or `state mv` |
+| Change `for_each` key | Instance address | `moved` block if still the same object |
+| Change `count` index | Instance address | Binding migration or evaluate create/destroy |
+| Change tag or update-supported attribute | Remote attribute | In-place update per provider |
+| Change immutable attribute | Remote object needs replacement | Replacement per provider |
+| Switch to managing a different object | Remote identity | Import new object and handle old binding |
 
-Đây là phân loại ban đầu. Hành động cuối cùng phụ thuộc schema và hành vi của provider, trạng thái thực tế, cũng như cấu hình hiện tại. Luôn dùng plan để xác nhận.
+This is an initial classification. The final action depends on the provider's schema and behavior, the actual state, and the current configuration. Always use a plan to confirm.
 
-## 4. Đổi tên resource block nhưng giữ nguyên tài nguyên
+## 4. Renaming a Resource Block While Keeping the Resource
 
-### 4.1. Trước khi đổi tên
+### 4.1. Before renaming
 
-Giả sử root module đang quản lý một EC2 instance:
+Suppose the root module manages an EC2 instance:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -97,11 +97,11 @@ resource "aws_instance" "app" {
 }
 ```
 
-Địa chỉ trong state là `aws_instance.app`. Remote ID của instance có thể là `i-0123456789abcdef0`.
+The address in state is `aws_instance.app`. The instance's remote ID might be `i-0123456789abcdef0`.
 
-### 4.2. Đổi label trong cấu hình
+### 4.2. Changing the label in configuration
 
-Nhóm muốn tên resource rõ nghĩa hơn và đổi block thành:
+The team wants a clearer resource name and changes the block to:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -114,11 +114,11 @@ resource "aws_instance" "application" {
 }
 ```
 
-Địa chỉ mới là `aws_instance.application`. Nếu chỉ sửa block mà không di chuyển binding, Terraform không tự biết hai địa chỉ đại diện cho cùng một instance.
+The new address is `aws_instance.application`. If you only edit the block without moving the binding, Terraform cannot automatically know that the two addresses represent the same instance.
 
-### 4.3. Dùng `moved` block
+### 4.3. Using a `moved` block
 
-Khai báo địa chỉ cũ và mới trong cùng cấu hình:
+Declare the old and new addresses in the same configuration:
 
 ```hcl
 moved {
@@ -136,27 +136,27 @@ resource "aws_instance" "application" {
 }
 ```
 
-`moved` block cho Terraform biết binding cũ cần được chuyển sang địa chỉ mới. Từ Terraform 1.1, đây là cách khai báo migration địa chỉ trong cấu hình để có thể review cùng pull request và áp dụng cho những state còn dùng địa chỉ cũ.
+The `moved` block tells Terraform that the old binding should be moved to the new address. Starting from Terraform 1.1, this is the way to declare address migrations in configuration so they can be reviewed in a pull request and applied to states still using the old address.
 
-Khi plan, Terraform thường hiển thị thông tin tương tự:
+When running plan, Terraform typically displays output similar to:
 
 ```text
 # aws_instance.app has moved to aws_instance.application
 ```
 
-Nếu các thuộc tính remote không thay đổi và provider không yêu cầu hành động khác, plan có thể không cần tạo, cập nhật hoặc hủy instance. Sau khi migration được xử lý, state binding nằm ở địa chỉ mới nhưng remote ID vẫn là instance cũ.
+If remote attributes have not changed and the provider requires no other actions, the plan may not need to create, update, or destroy the instance. After the migration is processed, the state binding resides at the new address while the remote ID remains the old instance.
 
-### 4.4. Vì sao nên giữ `moved` block trong module dùng chung?
+### 4.4. Why keep `moved` blocks in shared modules?
 
-Với module được nhiều root module tiêu thụ, người dùng có thể nâng cấp từ các phiên bản khác nhau. Giữ `moved` block trong một giai đoạn tương thích giúp state cũ vẫn có đường di chuyển đến địa chỉ mới.
+For modules consumed by multiple root modules, users may upgrade from different versions. Keeping `moved` blocks for a compatibility period ensures older states still have a migration path to the new address.
 
-Chỉ loại bỏ migration block khi nhóm đã xác định không còn consumer cần nâng cấp từ địa chỉ cũ hoặc có kế hoạch migration khác được tài liệu hóa. Xóa block quá sớm có thể khiến người dùng nâng cấp trực tiếp từ phiên bản cũ gặp destroy/create ngoài dự kiến.
+Only remove migration blocks once the team has verified that no consumers still need to upgrade from the old address or another migration plan is documented. Removing the block too early can cause users upgrading directly from older versions to encounter unexpected destroy/create actions.
 
-## 5. Chuyển resource vào hoặc ra child module
+## 5. Moving a Resource Into or Out of a Child Module
 
-### 5.1. Địa chỉ thay đổi theo module path
+### 5.1. Address changes with module path
 
-Trước khi refactor, resource có thể nằm ở root module:
+Before refactoring, the resource may live in the root module:
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -164,7 +164,7 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-Sau khi chuyển vào child module:
+After moving it into a child module:
 
 ```hcl
 module "artifact_storage" {
@@ -172,11 +172,11 @@ module "artifact_storage" {
 }
 ```
 
-Bên trong module `artifact-storage`, resource có thể vẫn dùng label `aws_s3_bucket.artifacts`. Tuy nhiên, địa chỉ đầy đủ trong root module trở thành `module.artifact_storage.aws_s3_bucket.artifacts`.
+Inside the `artifact-storage` module, the resource may still use the label `aws_s3_bucket.artifacts`. However, the full address in the root module becomes `module.artifact_storage.aws_s3_bucket.artifacts`.
 
-### 5.2. Mô tả việc di chuyển module path
+### 5.2. Describing the module path move
 
-Có thể dùng `moved` block tại root module:
+You can use a `moved` block in the root module:
 
 ```hcl
 moved {
@@ -189,19 +189,19 @@ module "artifact_storage" {
 }
 ```
 
-Đảm bảo module đích khai báo resource tương ứng và các input tạo ra cấu hình tương đương. Sau đó chạy plan để xác nhận Terraform nhận migration địa chỉ, không đề xuất thay thế bucket ngoài ý muốn.
+Ensure the target module declares the corresponding resource and that the inputs produce an equivalent configuration. Then run a plan to confirm Terraform recognizes the address migration and does not propose unintended bucket replacement.
 
-### 5.3. Refactor module path không có nghĩa thay tài nguyên
+### 5.3. Refactoring module path does not mean replacing the resource
 
-Chuyển resource vào module là thay đổi tổ chức cấu hình. Nếu mục tiêu chỉ là làm code dễ tái sử dụng, remote object thường cần được giữ nguyên. `moved` block bảo toàn binding để Terraform không hiểu nhầm đây là resource mới.
+Moving a resource into a module is a configuration organization change. If the goal is only to make code reusable, the remote object usually needs to be preserved. A `moved` block preserves the binding so Terraform does not mistake it for a new resource.
 
-Nếu đồng thời thay đổi bucket name, encryption, policy hoặc thuộc tính khác, plan có thể chứa update/replacement bên cạnh migration địa chỉ. Review riêng từng diff để biết phần nào đến từ refactor và phần nào làm thay đổi tài nguyên thật.
+If you simultaneously change the bucket name, encryption, policy, or other attributes, the plan may contain updates/replacements alongside the address migration. Review each diff separately to know which part comes from refactoring and which part alters the real resource.
 
-## 6. Đổi key `for_each` hoặc chỉ số `count`
+## 6. Changing `for_each` Keys or `count` Indices
 
-### 6.1. Đổi key `for_each` làm đổi địa chỉ instance
+### 6.1. Changing a `for_each` key changes the instance address
 
-Ví dụ resource đang dùng key `"api"`:
+For example, a resource using the key `"api"`:
 
 ```hcl
 resource "aws_instance" "service" {
@@ -216,9 +216,9 @@ resource "aws_instance" "service" {
 }
 ```
 
-Địa chỉ instance là `aws_instance.service["api"]`. Nếu nhóm đổi key thành `"backend"`, địa chỉ thay đổi dù giá trị AMI và instance type có thể giữ nguyên.
+The instance address is `aws_instance.service["api"]`. If the team changes the key to `"backend"`, the address changes even though the AMI value and instance type remain the same.
 
-### 6.2. Di chuyển key khi vẫn là cùng instance
+### 6.2. Moving a key when it is still the same instance
 
 ```hcl
 moved {
@@ -238,13 +238,13 @@ resource "aws_instance" "service" {
 }
 ```
 
-Chỉ khai báo mapping này nếu `"backend"` là tên mới của cùng một instance trước đây được gọi là `"api"`. Nếu key mới đại diện cho một service khác, không di chuyển binding; hãy để Terraform tạo instance mới theo mục tiêu.
+Only declare this mapping if `"backend"` is the new name for the same instance previously called `"api"`. If the new key represents a different service, do not move the binding; let Terraform create the new instance as intended.
 
-### 6.3. Đổi `count` sang `for_each`
+### 6.3. Converting `count` to `for_each`
 
-Resource dùng `count` có địa chỉ theo số thứ tự như `aws_instance.worker[0]`. Khi chuyển sang `for_each`, địa chỉ có thể trở thành `aws_instance.worker["worker-a"]`.
+A resource using `count` has numeric index addresses such as `aws_instance.worker[0]`. When converting to `for_each`, the address can become `aws_instance.worker["worker-a"]`.
 
-Có thể mô tả mapping nếu instance ở chỉ số cũ và key mới thực sự là cùng đối tượng:
+You can declare the mapping if the instance at the old index and the new key are truly the same object:
 
 ```hcl
 moved {
@@ -253,11 +253,11 @@ moved {
 }
 ```
 
-Với nhiều instance, cần khai báo mapping cho từng instance cần giữ lại và kiểm tra những instance bị thêm hoặc loại bỏ. Không dựa vào vị trí trong list để đoán remote identity; đối chiếu state và ID trước khi migration.
+With multiple instances, declare mappings for each instance to retain and check which instances are added or removed. Do not rely on list position to guess remote identity; verify state and IDs before migrating.
 
-### 6.4. Chọn key ổn định ngay từ đầu
+### 6.4. Choose stable keys from the start
 
-Khi resource có định danh tự nhiên, map với `for_each` thường giúp địa chỉ rõ nghĩa hơn list dùng `count`:
+When a resource has a natural identifier, a map with `for_each` usually produces clearer addresses than a list with `count`:
 
 ```hcl
 variable "workers" {
@@ -279,55 +279,55 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Key `"api"` hoặc `"worker-a"` là một phần resource address. Chọn key ổn định, có ý nghĩa và không phụ thuộc thứ tự tạm thời.
+Keys like `"api"` or `"worker-a"` are part of the resource address. Choose stable, meaningful keys that do not depend on temporary ordering.
 
-## 7. Dùng `terraform state mv` khi cần đổi binding trực tiếp
+## 7. Using `terraform state mv` When Direct Binding Changes Are Needed
 
-### 7.1. Lệnh state mv làm gì?
+### 7.1. What does state mv do?
 
-`terraform state mv` chuyển binding từ địa chỉ cũ sang địa chỉ mới trong state đang được chọn. Nó không gọi provider để đổi tên, tạo lại hoặc sửa đối tượng trên nền tảng.
+`terraform state mv` moves a binding from an old address to a new address within the selected state. It does not call the provider to rename, recreate, or modify the object on the platform.
 
 ```bash
 terraform state mv aws_instance.app aws_instance.application
 ```
 
-Sau lệnh, state theo dõi cùng remote object ID dưới địa chỉ mới. Cấu hình cũng phải được cập nhật để khớp địa chỉ đích; nếu không, plan có thể đề xuất thay đổi tiếp theo.
+After the command, state tracks the same remote object ID under the new address. The configuration must also be updated to match the target address; otherwise, the plan may propose further changes.
 
-### 7.2. Khi nào dùng state mv?
+### 7.2. When to use state mv?
 
-Phù hợp khi cần thực hiện một lần migration state trực tiếp, ví dụ:
+Suitable when a direct one-time state migration is needed, for example:
 
-- Refactor resource label trong cùng root module.
-- Chuyển resource từ root module vào module address trong cùng state.
-- Di chuyển một instance sang key `for_each` mới.
-- Sửa binding address sau khi đã xác minh mapping cũ/mới.
+- Refactoring a resource label within the same root module.
+- Moving a resource from the root module to a module address in the same state.
+- Moving an instance to a new `for_each` key.
+- Fixing a binding address after verifying the old/new mapping.
 
-Với module phát hành cho nhiều consumer, `moved` block thường thuận tiện hơn vì migration được lưu cùng code và có thể được áp dụng khi từng consumer nâng cấp.
+For modules published to multiple consumers, `moved` blocks are usually more convenient because the migration is stored alongside the code and can be applied as each consumer upgrades.
 
-### 7.3. Kiểm soát trước khi chạy
+### 7.3. Controls before running
 
-`state mv` là thao tác ghi state. Trước khi chạy:
+`state mv` is a state-writing operation. Before running:
 
-1. Xác nhận đúng root module, backend và workspace.
-2. Chạy `terraform state list` để xác nhận địa chỉ nguồn.
-3. Dùng `terraform state show` để xác minh remote ID.
-4. Backup state theo quy trình backend.
-5. Tạm dừng các apply khác trên cùng state.
-6. Kiểm tra địa chỉ đích chưa có binding xung đột.
-7. Chạy state mv và kiểm tra lại `state list`/`state show`.
-8. Chạy plan để xác nhận không có create/destroy ngoài dự kiến.
+1. Confirm the right root module, backend, and workspace.
+2. Run `terraform state list` to confirm the source address.
+3. Use `terraform state show` to verify the remote ID.
+4. Back up the state according to backend procedures.
+5. Pause other applies against the same state.
+6. Verify the target address does not have a conflicting binding.
+7. Run `state mv` and recheck `state list`/`state show`.
+8. Run plan to confirm no unexpected create/destroy actions.
 
-Không chỉnh sửa JSON state bằng tay để thay địa chỉ. Dùng migration mechanism mà Terraform cung cấp.
+Do not manually edit state JSON to change addresses. Use the migration mechanisms provided by Terraform.
 
-### 7.4. Không dùng state mv như chuyển state giữa hai backend
+### 7.4. Do not use state mv as a state transfer between two backends
 
-`terraform state mv` không phải transaction tự động giữa hai state độc lập. Nếu cần chuyển ownership sang backend/root module khác, cần quy trình source/target có backup, đóng băng apply, bỏ binding nguồn và import vào state đích.
+`terraform state mv` is not an automatic transaction between two independent states. If you need to transfer ownership to a different backend/root module, you need a source/target procedure with backups, apply freeze, source binding removal, and import into the target state.
 
-## 8. Thay đổi thuộc tính của tài nguyên thật
+## 8. Changing Attributes of the Real Resource
 
 ### 8.1. Update in-place
 
-Một số thuộc tính có thể cập nhật qua API mà không thay đối tượng. Ví dụ đổi tag `Name` của EC2 instance:
+Some attributes can be updated via API without replacing the object. For example, changing the `Name` tag of an EC2 instance:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -341,13 +341,13 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu provider hỗ trợ cập nhật tags tại chỗ, plan thường hiển thị `~` và remote instance ID vẫn giữ nguyên. Tag `Name` thay đổi giá trị nhưng không đồng nghĩa EC2 instance bị thay thế.
+If the provider supports updating tags in place, the plan typically shows `~` and the remote instance ID remains unchanged. The `Name` tag changes its value, but that does not mean the EC2 instance is replaced.
 
-Update in-place vẫn có thể gây tác động vận hành như restart, gián đoạn kết nối hoặc thay đổi policy. Kiểm tra hành vi API và tài liệu provider cho thuộc tính cụ thể.
+In-place updates can still have operational impacts such as restarts, connection drops, or policy changes. Check the API behavior and provider documentation for the specific attribute.
 
-### 8.2. Thuộc tính bất biến có thể buộc replacement
+### 8.2. Immutable attributes can force replacement
 
-Một số thuộc tính không thể thay đổi sau khi đối tượng được tạo. Provider có thể đánh dấu chúng là yêu cầu replacement. Ví dụ tên bucket S3 là định danh duy nhất và không thể đổi trực tiếp trên bucket hiện có:
+Some attributes cannot be changed after an object is created. The provider may mark them as requiring replacement. For example, an S3 bucket name is a unique identifier and cannot be changed directly on an existing bucket:
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -355,34 +355,34 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-Nếu state đang quản lý bucket `platform-build-artifacts`, thay `bucket` thành `platform-build-artifacts-v2` có thể khiến provider đề xuất destroy bucket cũ và tạo bucket mới. Đây là thay đổi remote identity, không phải đổi label Terraform.
+If state currently manages the bucket `platform-build-artifacts`, changing `bucket` to `platform-build-artifacts-v2` may cause the provider to propose destroying the old bucket and creating a new one. This is a remote identity change, not a Terraform label rename.
 
-Với bucket chứa dữ liệu, cần thiết kế migration dữ liệu, policy, replication, consumer cutover và retention trước khi apply. Không giả định Terraform tự sao chép dữ liệu từ bucket cũ sang bucket mới.
+For buckets containing data, design data migration, policies, replication, consumer cutover, and retention before applying. Do not assume Terraform automatically copies data from the old bucket to the new bucket.
 
-### 8.3. Provider quyết định hành vi thuộc tính
+### 8.3. The provider determines attribute behavior
 
-Không có quy tắc chung rằng mọi trường tên đều buộc replacement hoặc mọi trường cấu hình đều update in-place. Hành vi phụ thuộc:
+There is no universal rule that every name field forces replacement or every configuration field updates in place. Behavior depends on:
 
-- Schema và implementation của provider version đang được khóa.
-- API và giới hạn của dịch vụ đích.
-- Giá trị cũ, giá trị mới và trạng thái thực tế.
-- Các thuộc tính khác có quan hệ với trường đang thay đổi.
+- The schema and implementation of the pinned provider version.
+- The API and constraints of the target service.
+- Old value, new value, and actual state.
+- Other attributes related to the field being changed.
 
-Khi plan ghi `forces replacement`, xem đó là dấu hiệu cần điều tra. Đọc tài liệu resource, changelog provider và plan cụ thể trước khi quyết định.
+When the plan says `forces replacement`, treat it as a signal to investigate. Read the resource documentation, provider changelog, and specific plan before deciding.
 
-## 9. Đọc plan để phân biệt refactor và replacement
+## 9. Reading the Plan to Distinguish Refactoring from Replacement
 
-### 9.1. Dấu hiệu migration địa chỉ
+### 9.1. Address migration indicator
 
-Plan có thể hiển thị:
+The plan may show:
 
 ```text
 # aws_instance.app has moved to aws_instance.application
 ```
 
-Điều này cho biết Terraform nhận ra địa chỉ cũ được chuyển sang địa chỉ mới. Nếu không có thay đổi thuộc tính remote, plan có thể báo không cần thay đổi hạ tầng.
+This indicates Terraform recognizes the old address was moved to the new address. If no remote attributes changed, the plan may report no infrastructure changes needed.
 
-### 9.2. Dấu hiệu update tại chỗ
+### 9.2. In-place update indicator
 
 ```text
 # aws_instance.application will be updated in-place
@@ -394,9 +394,9 @@ Plan có thể hiển thị:
   }
 ```
 
-Ký hiệu `~` thường biểu thị cập nhật tại chỗ. Kiểm tra ID cũ/mới và thuộc tính thay đổi để xác nhận đối tượng vẫn là cùng instance.
+The `~` symbol usually indicates an in-place update. Check the old/new ID and changed attributes to confirm the object is still the same instance.
 
-### 9.3. Dấu hiệu replacement
+### 9.3. Replacement indicator
 
 ```text
 # aws_s3_bucket.artifacts must be replaced
@@ -405,13 +405,13 @@ Ký hiệu `~` thường biểu thị cập nhật tại chỗ. Kiểm tra ID c�
   }
 ```
 
-`-/+` biểu thị hủy đối tượng cũ rồi tạo đối tượng mới. Plan có thể dùng `+/-` nếu cấu hình lifecycle yêu cầu tạo trước rồi mới hủy.
+`-/+` indicates destroying the old object and then creating a new one. The plan may use `+/-` if lifecycle configuration requires creating first and then destroying.
 
-Replacement có thể đổi ID, ARN, endpoint, IP hoặc các thuộc tính được consumer tham chiếu. Đánh giá dependency và cutover trước khi apply.
+Replacement can change IDs, ARNs, endpoints, IPs, or attributes referenced by consumers. Evaluate dependencies and cutover before applying.
 
-### 9.4. Dấu hiệu destroy/create do thiếu migration
+### 9.4. Destroy/create indicator due to missing migration
 
-Khi đổi resource label mà không có moved mapping, plan có thể hiển thị một địa chỉ cũ bị destroy và địa chỉ mới được create:
+When renaming a resource label without a moved mapping, the plan may show the old address being destroyed and the new address being created:
 
 ```text
 # aws_instance.app will be destroyed
@@ -425,27 +425,27 @@ Khi đổi resource label mà không có moved mapping, plan có thể hiển th
   }
 ```
 
-Đây có thể là dấu hiệu quên `moved` block hoặc state migration. Nếu mục tiêu chỉ là đổi label, dừng lại và sửa mapping trước khi apply.
+This may indicate a forgotten `moved` block or state migration. If the goal is only to rename the label, stop and fix the mapping before applying.
 
-### 9.5. Tổng số add/change/destroy không đủ để kết luận
+### 9.5. Total add/change/destroy counts are insufficient to conclude
 
-Plan summary có thể đếm replacement vào cả số resource thêm và hủy. Luôn đọc từng resource, địa chỉ, ID, thuộc tính `forces replacement` và dependency.
+The plan summary can count a replacement in both the added and destroyed resource counts. Always read each resource, address, ID, `forces replacement` attribute, and dependency.
 
-## 10. Phân biệt rename, replacement và import
+## 10. Distinguishing Rename, Replacement, and Import
 
-### 10.1. Rename địa chỉ
+### 10.1. Address rename
 
-Đối tượng thật không đổi; chỉ địa chỉ Terraform đổi. Dùng `moved` block hoặc `state mv` để chuyển binding.
+The real object does not change; only the Terraform address changes. Use a `moved` block or `state mv` to move the binding.
 
 ### 10.2. Replacement
 
-Đối tượng hiện tại bị thay bằng một đối tượng mới. Terraform tạo remote object mới và hủy object cũ theo thứ tự trong plan. Cần đánh giá dữ liệu, downtime và consumer.
+The existing object is replaced by a new object. Terraform creates a new remote object and destroys the old object according to the plan order. Data, downtime, and consumers must be evaluated.
 
 ### 10.3. Import
 
-Import gắn một đối tượng đã tồn tại nhưng chưa được state hiện tại quản lý vào resource address. Nó không phải rename binding cũ và cũng không tạo đối tượng mới.
+Import attaches an existing object not yet managed by the current state to a resource address. It is not renaming an old binding and does not create a new object.
 
-Ví dụ import một bucket hiện có:
+Example of importing an existing bucket:
 
 ```hcl
 resource "aws_s3_bucket" "archive" {
@@ -458,24 +458,24 @@ import {
 }
 ```
 
-Import block từ Terraform 1.5 cho phép mô tả việc import trong cấu hình và xem kết quả qua plan. Định dạng ID phụ thuộc resource/provider. Sau import, review các khác biệt giữa HCL và trạng thái thực tế.
+Import blocks from Terraform 1.5 allow describing imports in configuration and previewing results via plan. The ID format depends on the resource/provider. After import, review differences between HCL and actual state.
 
-### 10.4. Bảng quyết định
+### 10.4. Decision table
 
-| Câu hỏi | Hướng xử lý |
+| Question | Approach |
 |---|---|
-| Cùng remote object, chỉ đổi resource label? | `moved` block hoặc `state mv` |
-| Cùng remote object, chuyển vào module hoặc đổi key? | Moved mapping đúng địa chỉ cũ/mới |
-| Thuộc tính remote thay đổi nhưng provider hỗ trợ update? | Review update in-place |
-| Thuộc tính remote buộc tạo lại? | Review replacement và migration vận hành |
-| Đối tượng khác đã tồn tại nhưng chưa có binding? | Import vào đúng địa chỉ |
-| Chuyển object sang state/backend khác? | Quy trình bàn giao source/target có backup và freeze |
+| Same remote object, only renaming resource label? | `moved` block or `state mv` |
+| Same remote object, moving into module or changing key? | Moved mapping with exact old/new addresses |
+| Remote attribute changes but provider supports update? | Review in-place update |
+| Remote attribute forces recreation? | Review replacement and operational migration |
+| Different object already exists without a binding? | Import to the correct address |
+| Moving object to another state/backend? | Source/target handoff workflow with backup and freeze |
 
-## 11. Lifecycle meta-arguments không thay thế việc hiểu plan
+## 11. Lifecycle Meta-Arguments Do Not Replace Understanding the Plan
 
 ### 11.1. `create_before_destroy`
 
-`create_before_destroy = true` yêu cầu Terraform cố gắng tạo bản thay thế trước khi hủy bản cũ khi điều kiện cho phép:
+`create_before_destroy = true` tells Terraform to attempt creating the replacement before destroying the old one when conditions allow:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -488,11 +488,11 @@ resource "aws_instance" "app" {
 }
 ```
 
-Tùy chọn này thay đổi thứ tự replacement, không biến replacement thành rename và không giữ nguyên remote identity cũ. Hai instance phải có thể cùng tồn tại; cần xem quota, tên duy nhất, IP, volume, dữ liệu và khả năng chuyển traffic.
+This option changes the replacement order; it does not turn a replacement into a rename and does not preserve the old remote identity. Both instances must be able to coexist; check quotas, unique names, IPs, volumes, data, and traffic switching capability.
 
 ### 11.2. `prevent_destroy`
 
-`prevent_destroy = true` giúp Terraform báo lỗi khi plan cần destroy resource trong khi block còn tồn tại:
+`prevent_destroy = true` makes Terraform error when a plan needs to destroy the resource while the block still exists:
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -504,21 +504,21 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-Đây là guardrail, không phải backup hoặc cơ chế migration. Nó không ngăn người có quyền xóa trực tiếp trên nền tảng và không còn hiệu lực nếu resource block bị loại khỏi cấu hình.
+This is a guardrail, not a backup or migration mechanism. It does not prevent someone with permissions from deleting directly on the platform and ceases to apply if the resource block is removed from configuration.
 
-### 11.3. Không dùng `ignore_changes` để che replacement
+### 11.3. Do not use `ignore_changes` to hide replacement
 
-`ignore_changes` chỉ định các thuộc tính Terraform bỏ qua khi lập kế hoạch cập nhật. Nó không phải cách sửa resource address sai, không di chuyển binding và không bảo đảm provider không cần replacement do thuộc tính khác.
+`ignore_changes` specifies attributes Terraform ignores when planning updates. It is not a fix for a wrong resource address, does not move bindings, and does not guarantee the provider will not require replacement due to another attribute.
 
-Chỉ ignore thuộc tính có chủ sở hữu ngoài được xác định rõ. Không dùng nó để làm sạch plan mà chưa hiểu nguyên nhân diff.
+Only ignore attributes with clearly defined external ownership. Do not use it to clean up a plan without understanding the cause of the diff.
 
-## 12. Quy trình refactor an toàn
+## 12. Safe Refactoring Workflow
 
-### Bước 1: Xác định mục tiêu thay đổi
+### Step 1: Define the change goal
 
-Viết rõ thay đổi chỉ là đổi địa chỉ cấu hình hay có thay đổi thuộc tính remote. Nếu có cả hai, tách chúng thành các phần review riêng khi có thể.
+Explicitly state whether the change is only a configuration address change or includes remote attribute changes. If both are present, split them into separate review parts when possible.
 
-### Bước 2: Xác nhận đúng state và resource
+### Step 2: Confirm the right state and resource
 
 ```bash
 terraform workspace show
@@ -526,29 +526,29 @@ terraform state list
 terraform state show aws_instance.app
 ```
 
-Xác nhận backend, workspace, account/region, resource address và remote ID. Không dựa vào tên resource block để suy đoán đối tượng thật.
+Confirm the backend, workspace, account/region, resource address, and remote ID. Do not rely on the resource block name to guess the real object.
 
-### Bước 3: Chọn migration mechanism
+### Step 3: Choose the migration mechanism
 
-- Đổi địa chỉ trong cùng state: ưu tiên `moved` block cho thay đổi được quản lý qua Git/module; dùng `state mv` cho thao tác trực tiếp có kiểm soát.
-- Thay đổi thuộc tính remote: để provider lập kế hoạch update hoặc replacement và review nguyên nhân.
-- Nhận quản lý một object khác: dùng import theo đúng resource ID.
-- Chuyển state: lập quy trình source/target riêng, không coi moved block là cross-backend transaction.
+- Address change within the same state: prefer `moved` blocks for changes managed via Git/modules; use `state mv` for controlled direct operations.
+- Remote attribute change: let the provider plan the update or replacement and review the reason.
+- Taking over another object: use import with the exact resource ID.
+- Moving across states: establish a separate source/target procedure; do not treat moved blocks as cross-backend transactions.
 
-### Bước 4: Backup và điều phối
+### Step 4: Backup and coordination
 
-Backup state theo hướng dẫn backend, bảo vệ file backup và tạm dừng các apply khác trên state trong lúc thao tác state trực tiếp. Backend locking giúp ngăn ghi đồng thời trên một state nếu được hỗ trợ, nhưng không thay thế phối hợp khi có nhiều state.
+Back up the state per backend instructions, protect the backup file, and pause other applies on the state during direct state operations. Backend locking helps prevent concurrent writes to a single state if supported, but does not replace coordination across multiple states.
 
-### Bước 5: Tạo plan và đọc từng địa chỉ
+### Step 5: Generate the plan and read every address
 
 ```bash
 terraform plan -out=refactor.tfplan
 terraform show refactor.tfplan
 ```
 
-Kiểm tra migration address, remote ID, các thuộc tính thay đổi, `forces replacement`, resource phụ thuộc và tổng số create/update/destroy. Nếu plan có destroy/create ngoài mục tiêu, không apply.
+Check address migrations, remote IDs, changed attributes, `forces replacement`, dependent resources, and total create/update/destroy counts. If the plan contains unintended destroy/create actions, do not apply.
 
-### Bước 6: Xác minh sau migration
+### Step 6: Verify after migration
 
 ```bash
 terraform state list
@@ -556,11 +556,11 @@ terraform state show aws_instance.application
 terraform plan
 ```
 
-Xác nhận địa chỉ mới trỏ đến cùng remote ID như trước khi refactor. Plan tiếp theo nên ổn định và không tiếp tục đề xuất migration hoặc replacement ngoài dự kiến.
+Confirm the new address points to the same remote ID as before refactoring. The subsequent plan should be stable and stop proposing migrations or unexpected replacements.
 
-## 13. Ví dụ tổng hợp: đổi label và đổi tên thật
+## 13. Comprehensive Example: Renaming a Label vs. Renaming the Real Resource
 
-Giả sử state đang quản lý bucket:
+Suppose state manages a bucket:
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -572,7 +572,7 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-Nhóm muốn đổi label `artifacts` thành `build_storage` nhưng giữ nguyên bucket. Thêm moved block:
+The team wants to rename the label `artifacts` to `build_storage` while keeping the same bucket. Add a moved block:
 
 ```hcl
 moved {
@@ -589,56 +589,56 @@ resource "aws_s3_bucket" "build_storage" {
 }
 ```
 
-Plan cần thể hiện địa chỉ được di chuyển và không đề xuất destroy/create bucket. Remote bucket name và ID vẫn giữ nguyên.
+The plan should show the address moved and not propose destroying/creating the bucket. The remote bucket name and ID remain unchanged.
 
-Sau đó, nếu nhóm đổi `bucket` thành `platform-build-artifacts-v2`, đó là thay đổi tên bucket thật. AWS S3 không hỗ trợ đổi tên bucket hiện có; provider có thể đề xuất replacement. Nhóm cần tạo bucket đích, sao chép dữ liệu, đồng bộ policy/lifecycle/encryption, chuyển consumer và chỉ xóa bucket cũ sau khi xác minh.
+Later, if the team changes `bucket` to `platform-build-artifacts-v2`, that is a real bucket name change. AWS S3 does not support renaming an existing bucket; the provider may propose replacement. The team needs to create the target bucket, copy data, sync policy/lifecycle/encryption, switch consumers, and only delete the old bucket after verification.
 
-Hai thay đổi có thể cùng xuất hiện trong một pull request, nhưng chúng có bản chất khác nhau. Tách thành hai bước giúp reviewer xác nhận refactor address độc lập trước khi chấp thuận migration dữ liệu.
+Both changes might appear in a single pull request, but they are fundamentally different. Splitting them into two steps helps reviewers confirm the address refactor independently before approving data migration.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ đổi resource label là đổi tên cloud resource | Không nhận ra state address đã thay đổi | Phân biệt label, remote ID và thuộc tính dịch vụ |
-| Đổi label mà không có moved mapping | Terraform có thể đề xuất destroy/create | Thêm `moved` block hoặc chạy state mv có kiểm soát |
-| Dùng moved block khi thực sự muốn tạo resource mới | Binding cũ được gắn nhầm vào địa chỉ mới | Xác nhận remote identity và mục tiêu trước khi mapping |
-| Đổi thuộc tính ForceNew nhưng nghĩ chỉ là rename | Có thể xóa tài nguyên thật hoặc mất dữ liệu | Đọc `forces replacement` và lập migration plan |
-| Dùng `state mv` ở sai workspace | Binding của môi trường khác bị thay đổi | Xác nhận backend/workspace và backup trước lệnh |
-| Dùng import thay cho moved mapping | Có thể tạo binding trùng cho cùng đối tượng | Chỉ import khi object chưa có binding trong state đích |
-| Bật `create_before_destroy` rồi cho rằng không có downtime | Resource mới có thể không tạo được hoặc traffic chưa chuyển | Kiểm tra quota, tên, dữ liệu và cutover |
-| Dùng `prevent_destroy` như backup | Không bảo vệ khỏi thao tác ngoài Terraform hoặc xóa block | Có backup và quyền kiểm soát riêng |
-| Bỏ qua provider version | Hành vi plan/schema có thể đổi sau nâng cấp | Kiểm tra `.terraform.lock.hcl` và release notes |
-| Chỉ xem plan summary | Bỏ sót replacement hoặc destroy quan trọng | Review từng resource và dependency |
+| Thinking renaming a resource label renames the cloud resource | Failing to notice the state address changed | Distinguish label, remote ID, and service attributes |
+| Renaming a label without a moved mapping | Terraform may propose destroy/create | Add a `moved` block or run controlled `state mv` |
+| Using a moved block when actually wanting to create a new resource | Old binding gets wrongly attached to the new address | Confirm remote identity and goal before mapping |
+| Changing a ForceNew attribute thinking it is just a rename | May delete real resources or lose data | Read `forces replacement` and create a migration plan |
+| Running `state mv` in the wrong workspace | Bindings in another environment get altered | Verify backend/workspace and back up before running |
+| Using import instead of moved mapping | May create duplicate bindings for the same object | Only import when the object has no binding in the target state |
+| Enabling `create_before_destroy` and assuming zero downtime | New resource may fail to create or traffic may not switch | Check quotas, naming, data, and cutover |
+| Treating `prevent_destroy` as a backup | Does not protect against out-of-band actions or block deletion | Maintain separate backups and access controls |
+| Ignoring provider version | Plan/schema behavior may change after upgrade | Check `.terraform.lock.hcl` and release notes |
+| Reading only the plan summary | Missing critical replacements or destroys | Review each resource and dependency |
 
-## 15. Checklist trước khi merge refactor
+## 15. Pre-Merge Refactor Checklist
 
-- [ ] Đã xác định rõ thay đổi là địa chỉ Terraform hay remote object.
-- [ ] Đã xác nhận backend, workspace, provider account và region.
-- [ ] Đã ghi lại resource address cũ và mới.
-- [ ] Đã xác minh remote ID trước migration.
-- [ ] Mọi đổi label/module path/key có moved mapping phù hợp.
-- [ ] Không có hai địa chỉ trong state cùng sở hữu một remote object.
-- [ ] Các thuộc tính remote thay đổi đã được phân loại update hay replacement.
-- [ ] Đã đọc mọi chú thích `forces replacement` trong plan.
-- [ ] Đã đánh giá downtime, dữ liệu, endpoint, IP và consumer dependencies.
-- [ ] Đã backup state trước thao tác trực tiếp.
-- [ ] `create_before_destroy` chỉ được dùng khi hai bản có thể cùng tồn tại.
-- [ ] `prevent_destroy` không bị xem là cơ chế backup.
-- [ ] Plan không có destroy/create ngoài mục tiêu refactor.
-- [ ] Sau migration, địa chỉ mới vẫn trỏ đến đúng remote ID.
-- [ ] README hoặc migration note được cập nhật nếu interface module thay đổi.
+- [ ] Clearly identified whether the change is to a Terraform address or a remote object.
+- [ ] Confirmed backend, workspace, provider account, and region.
+- [ ] Recorded old and new resource addresses.
+- [ ] Verified remote ID prior to migration.
+- [ ] Every label/module path/key change has an appropriate moved mapping.
+- [ ] No two addresses in state own the same remote object.
+- [ ] Changed remote attributes are classified as update or replacement.
+- [ ] Read every `forces replacement` note in the plan.
+- [ ] Evaluated downtime, data, endpoints, IPs, and consumer dependencies.
+- [ ] Backed up state before direct operations.
+- [ ] `create_before_destroy` is only used when both instances can coexist.
+- [ ] `prevent_destroy` is not treated as a backup mechanism.
+- [ ] Plan has no destroy/create actions outside the refactoring goal.
+- [ ] After migration, the new address still points to the right remote ID.
+- [ ] README or migration notes are updated if the module interface changed.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Resource address khác remote object ID ở điểm nào?
-2. Vì sao đổi `aws_instance.app` thành `aws_instance.application` không nhất thiết cần tạo instance mới?
-3. `moved` block giúp Terraform xử lý binding như thế nào?
-4. Khi nào dùng `terraform state mv` thay cho moved block?
-5. Đổi key `for_each` có thể gây thay đổi gì trong state?
-6. Làm thế nào phân biệt update in-place với replacement trong plan?
-7. Vì sao đổi tên bucket S3 khác với đổi tag `Name` của EC2 instance?
-8. Import khác moved mapping như thế nào?
-9. `create_before_destroy` có loại bỏ replacement không?
-10. Cần xác minh điều gì sau khi refactor địa chỉ?
+1. How does a resource address differ from a remote object ID?
+2. Why does changing `aws_instance.app` to `aws_instance.application` not necessarily require creating a new instance?
+3. How does a `moved` block help Terraform handle bindings?
+4. When should `terraform state mv` be used instead of a moved block?
+5. What state changes can changing a `for_each` key cause?
+6. How do you distinguish an in-place update from a replacement in a plan?
+7. Why is changing an S3 bucket name different from changing an EC2 instance's `Name` tag?
+8. How does import differ from moved mapping?
+9. Does `create_before_destroy` eliminate replacement?
+10. What should be verified after an address refactor?
 
-Người học sẵn sàng tái cấu trúc an toàn khi có thể chứng minh thay đổi chỉ ảnh hưởng địa chỉ Terraform hay thực sự thay đổi đối tượng từ xa, chọn đúng migration mechanism và xác nhận plan giữ nguyên tài nguyên ngoài phạm vi thay đổi.
+Learners are ready to refactor safely when they can prove whether a change affects only the Terraform address or actually modifies the remote object, choose the right migration mechanism, and verify that the plan preserves resources outside the scope of change.

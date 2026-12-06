@@ -1,67 +1,67 @@
-# Phân biệt lưu trạng thái tương tác với lưu bền bản nháp nghiệp vụ
+# Distinguishing Interaction State Storage from Durable Business Draft Persistence
 
-Trong chương **Lưu trữ execution**, bài này phân biệt hai loại dữ liệu thường cùng xuất hiện trong một hành trình Spring Web Flow: trạng thái cần để tiếp tục một lần tương tác và bản nháp nghiệp vụ cần tồn tại độc lập với phiên trình duyệt. Đây là điểm quan trọng khi xây dựng quy trình nhiều bước có thể bị gián đoạn, hết phiên hoặc cần tiếp tục vào ngày khác.
+In the **Execution Storage** chapter, this lesson distinguishes two kinds of data that frequently coexist in a Spring Web Flow journey: state required to resume an interactive session, and a business draft that must survive independently of the browser session. This distinction is critical when building multi-step workflows that can be interrupted, time out, or resume on a later day.
 
-Module **SPRING_WEB_FLOW** dùng state, event, transition và subflow để mô hình hóa hành trình web; form binding và scope giữ dữ liệu giữa các request. Repository của flow execution giúp SWF tiếp tục điều hướng từ state hiện tại. Một bản nháp nghiệp vụ lại cần được lưu bởi service/domain vào nơi lưu trữ bền vững như cơ sở dữ liệu. Hai cơ chế phục vụ hai mục tiêu khác nhau và không nên thay thế cho nhau.
+The **SPRING_WEB_FLOW** module uses states, events, transitions, and subflows to model web journeys; form binding and scopes retain data across requests. The flow execution repository enables SWF to continue navigating from the current state. A business draft, however, must be persisted by domain services into durable storage such as a database. The two mechanisms serve different purposes and must never substitute for one another.
 
-## 1. Hai câu hỏi lưu trữ khác nhau
+## 1. Two Different Storage Questions
 
-Khi người dùng đang điền một quy trình tạo hồ sơ, ứng dụng cần trả lời hai câu hỏi:
+When a user fills out an application workflow, the application must answer two questions:
 
-- **Nếu request tiếp theo đến, làm sao tiếp tục đúng flow?** Cần biết flow definition, state hiện tại, dữ liệu tương tác, conversation và execution key. Đây là trách nhiệm của flow execution và repository lưu execution snapshot.
-- **Nếu người dùng đóng trình duyệt, hết phiên hoặc quay lại sau vài ngày, dữ liệu nghiệp vụ đã nhập còn ở đâu?** Cần một bản ghi bản nháp có định danh, chủ sở hữu, trạng thái, phiên bản và thời hạn. Đây là trách nhiệm của domain service và kho lưu trữ bền vững.
+- **When the next request arrives, how do we resume the exact flow?** You need the flow definition, current state, interactive data, conversation, and execution key. This is the job of the flow execution and the repository storing execution snapshots.
+- **If the user closes the browser, their session expires, or they return days later, where is the business data they entered?** You need a draft record with an identifier, owner, status, version, and expiration. This is the job of domain services and durable storage.
 
-Flow execution có thể chứa form object và dữ liệu trung gian, nhưng không vì thế mà trở thành hồ sơ nghiệp vụ bền vững. Ngược lại, một bản nháp trong cơ sở dữ liệu không tự chứa thông tin điều hướng để SWF biết người dùng đang ở state nào hoặc transition nào có thể chạy tiếp.
+A flow execution can hold form objects and intermediate data, yet that does not turn it into a durable business record. Conversely, a draft in a database does not inherently carry navigation metadata telling SWF which state the user is in or which transitions may run next.
 
-## 2. So sánh flow execution state và business draft
+## 2. Comparing Flow Execution State and Business Drafts
 
-| Tiêu chí | Trạng thái tương tác (flow execution) | Bản nháp nghiệp vụ (business draft) |
+| Criterion | Interaction State (Flow Execution) | Business Draft |
 |---|---|---|
-| Mục đích | Tiếp tục đúng một lần thực thi flow qua các request. | Lưu tiến độ nghiệp vụ để xem, sửa hoặc tiếp tục về sau. |
-| Đơn vị định danh | Flow execution key do SWF quản lý. | Draft ID hoặc business ID do domain tạo. |
-| Nội dung | State hiện tại, scope, conversation, dữ liệu điều hướng và model tạm. | Các trường nghiệp vụ đã được chấp nhận lưu, trạng thái, chủ sở hữu, phiên bản và mốc thời gian. |
-| Vòng đời | Theo flow execution, conversation, session và cấu hình repository. | Theo chính sách nghiệp vụ: còn hiệu lực, đã gửi, đã hủy hoặc hết hạn. |
-| Nơi lưu | Flow execution repository; cách lưu phụ thuộc cấu hình repository và conversation manager. | Cơ sở dữ liệu hoặc kho bền vững do ứng dụng quản lý. |
-| Phục hồi | Tiếp tục execution nếu repository, key và dữ liệu liên quan còn hợp lệ. | Tải draft theo ID sau khi xác thực và kiểm tra quyền. |
-| Ghi dữ liệu | SWF lưu snapshot/continuation theo vòng đời execution. | Service ghi rõ tại checkpoint hoặc thao tác lưu bản nháp. |
-| Quy tắc đồng thời | Cơ chế continuation/snapshot và chính sách repository. | Phiên bản bản ghi, optimistic locking hoặc quy tắc hợp nhất domain. |
+| Purpose | Resume a single flow execution run accurately across requests. | Persist business progress to view, edit, or resume later. |
+| Identifier | Flow execution key managed by SWF. | Draft ID or business ID generated by the domain. |
+| Contents | Current state, scopes, conversation, navigation metadata, and temporary models. | Accepted business fields, status, owner, version, and timestamps. |
+| Lifecycle | Follows flow execution, conversation, session, and repository settings. | Follows business policy: active, submitted, cancelled, or expired. |
+| Storage location | Flow execution repository; backend depends on repository and conversation manager config. | Database or durable storage managed by the application. |
+| Recovery | Resumes execution if repository, key, and associated data remain valid. | Loads draft by ID after authentication and authorization checks. |
+| Persistence writes | SWF saves snapshots/continuations along the execution lifecycle. | Services write explicitly at checkpoints or save-draft actions. |
+| Concurrency rules | Continuation/snapshot mechanics and repository policy. | Record version, optimistic locking, or domain merge rules. |
 
-`flowExecutionKey` và `draftId` không cùng ý nghĩa. Không dùng execution key làm ID bản nháp, cũng không dùng draft ID để đoán state hiện tại. Một bản nháp có thể được mở trong một flow execution mới; một flow execution có thể tồn tại trong khi chưa có bản nháp nào được lưu bền.
+`flowExecutionKey` and `draftId` do not mean the same thing. Never use an execution key as a draft ID, and never use a draft ID to guess the current flow state. A draft can be opened inside a brand-new flow execution; a flow execution can exist before any draft has been durably saved.
 
-## 3. Flow execution repository lưu điều gì?
+## 3. What Does the Flow Execution Repository Store?
 
-Khi SWF xử lý một request, `FlowExecutor` khởi tạo hoặc tiếp tục một `FlowExecution`. Execution theo dõi flow definition đang chạy, state hiện tại, scope và các dữ liệu cần để xử lý event tiếp theo. `FlowExecutionRepository` chịu trách nhiệm lưu và tìm lại execution thông qua execution key; cơ chế snapshot/continuation cho phép SWF khôi phục trạng thái tương tác theo cấu hình.
+When SWF handles a request, `FlowExecutor` launches or resumes a `FlowExecution`. The execution tracks the active flow definition, current state, scopes, and metadata needed to handle the next event. `FlowExecutionRepository` saves and retrieves executions via execution keys; snapshot/continuation mechanisms let SWF restore interaction state as configured.
 
 ```mermaid
 flowchart TD
-    A["Browser gửi request + execution key"] --> B["FlowHandlerAdapter"]
+    A["Browser sends request + execution key"] --> B["FlowHandlerAdapter"]
     B --> C["FlowExecutor"]
     C --> D["FlowExecutionRepository"]
-    D --> E["Khôi phục FlowExecution snapshot"]
-    E --> F["Xử lý event và transition"]
-    F --> G["Cập nhật state / scope"]
-    G --> H["Lưu execution snapshot mới"]
-    H --> I["Trả view hoặc redirect"]
+    D --> E["Restore FlowExecution snapshot"]
+    E --> F["Process event and transition"]
+    F --> G["Update state / scopes"]
+    G --> H["Save new execution snapshot"]
+    H --> I["Return view or redirect"]
 ```
 
-Repository và conversation manager có thể được cấu hình theo chiến lược lưu trữ khác nhau. Một cấu hình thường gắn execution với HTTP session; các cấu hình khác có thể dùng continuation hoặc cơ chế lưu phía client/server phù hợp. Vì vậy, không nên mặc định rằng execution luôn được lưu vào một bảng database, luôn tồn tại sau khi session hết hạn hoặc luôn sống qua lần khởi động lại ứng dụng. Hãy kiểm tra repository và conversation manager thực tế của ứng dụng.
+Repositories and conversation managers can be configured with different storage strategies. One setup commonly binds executions to the HTTP session; others may use continuations or client/server persistence schemes. Therefore, never assume executions are always written to a database table, always survive session expiration, or always survive application restarts. Inspect your application's actual repository and conversation manager configuration.
 
-Execution snapshot là dữ liệu phục vụ điều phối. Nó có thể chứa object trong scope và thông tin điều hướng mà ứng dụng không muốn giữ lâu dài. Tránh đưa password, access token, dữ liệu thanh toán nhạy cảm hoặc object lớn vào flow scope. Nếu chiến lược lưu execution có serialize snapshot, các object phải phù hợp với yêu cầu serialization của cấu hình đó.
+An execution snapshot is orchestration data. It can hold scoped objects and navigation details the application does not want to keep long-term. Avoid placing passwords, access tokens, sensitive payment details, or huge objects in flow scope. If your execution storage serializes snapshots, every object must satisfy that configuration's serialization requirements.
 
-## 4. Bản nháp nghiệp vụ cần được lưu chủ động
+## 4. Business Drafts Must Be Saved Explicitly
 
-Bản nháp nên là một đối tượng domain có vòng đời và quy tắc rõ ràng. Ví dụ `ApplicationDraft` có thể chứa:
+A draft should be a domain object with an explicit lifecycle and rules. For example, `ApplicationDraft` may contain:
 
-- `id`: định danh bản nháp do server tạo.
-- `ownerId` và `tenantId`: chủ sở hữu và phạm vi dữ liệu lấy từ ngữ cảnh xác thực.
-- `status`: `DRAFT`, `SUBMITTED`, `CANCELLED` hoặc trạng thái phù hợp với nghiệp vụ.
-- Các trường nghiệp vụ đã lưu tại checkpoint, ví dụ thông tin liên hệ và lựa chọn dịch vụ.
-- `version`: số phiên bản để phát hiện cập nhật đồng thời.
-- `createdAt`, `updatedAt`, `expiresAt`: thời điểm tạo, cập nhật và hết hạn.
+- `id`: server-generated draft identifier.
+- `ownerId` and `tenantId`: owner and data scope taken from the authenticated context.
+- `status`: `DRAFT`, `SUBMITTED`, `CANCELLED`, or another domain-appropriate state.
+- Business fields saved at checkpoints, such as contact details and service selections.
+- `version`: version counter for detecting concurrent updates.
+- `createdAt`, `updatedAt`, `expiresAt`: creation, update, and expiration timestamps.
 
-Bản nháp chỉ được ghi khi ứng dụng thực hiện một hành động lưu rõ ràng: người dùng bấm “Lưu và tiếp tục”, rời bước có autosave đã được thiết kế, hoặc service ghi checkpoint sau khi dữ liệu vượt qua validation cần thiết. Việc SWF render lại view hoặc lưu execution snapshot không tự động có nghĩa bản nháp domain đã được cập nhật.
+A draft is written only when the application performs an explicit save action: the user clicks "Save and Continue," leaves a step with intentional autosave, or a service records a checkpoint after passing required validation. SWF re-rendering a view or saving an execution snapshot does not automatically mean the domain draft was updated.
 
-Ví dụ cấu trúc bảng:
+Example table schema:
 
 ```sql
 CREATE TABLE application_draft (
@@ -80,13 +80,13 @@ CREATE INDEX ix_application_draft_owner_status
     ON application_draft (owner_id, status);
 ```
 
-Đây là schema minh họa; chọn kiểu JSON, kiểu ID, index và cách tách bảng theo database và nhu cầu truy vấn thực tế. Với dữ liệu có cấu trúc và cần truy vấn theo từng trường, cân nhắc lưu các trường thành cột hoặc bảng quan hệ thay vì dồn toàn bộ payload vào JSON.
+This is an illustrative schema; choose JSON column types, ID types, indexes, and table normalization based on your database and query patterns. For structured data queried field-by-field, consider storing fields as columns or relational tables rather than stuffing everything into a single JSON blob.
 
-## 5. Chỉ giữ định danh bản nháp trong flow khi có thể
+## 5. Keep Only the Draft Identifier in the Flow Whenever Possible
 
-Flow thường chỉ cần giữ `draftId`, version hiện tại và dữ liệu form đang chỉnh sửa. Khi người dùng vào một bước, service tải bản nháp theo ID và actor hiện tại. Khi người dùng lưu, service xác minh quyền, kiểm tra version và ghi thay đổi. Các state tiếp theo có thể tiếp tục dùng cùng draft ID.
+A flow usually only needs `draftId`, the current version, and the form data currently being edited. When the user enters a step, a service loads the draft by ID and current actor. When the user saves, the service verifies permissions, checks the version, and writes changes. Subsequent states can continue referencing the same draft ID.
 
-Ví dụ flow XML minh họa:
+Illustrative flow XML:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -128,13 +128,13 @@ Ví dụ flow XML minh họa:
 </flow>
 ```
 
-Các tên bean và method trong ví dụ là minh họa. Trong ứng dụng thật, `loadForEdit`, `saveContact` và `saveDetails` phải kiểm tra actor có quyền truy cập bản nháp, trạng thái còn cho phép sửa và version gửi lên có khớp version hiện tại. `draftId` có thể được nhận qua flow input, nhưng vẫn phải coi nó là dữ liệu định danh chưa đáng tin cậy cho đến khi service kiểm tra quyền.
+Bean and method names in the example are illustrative. In a real application, `loadForEdit`, `saveContact`, and `saveDetails` must verify the actor is authorized to access the draft, its status allows editing, and the submitted version matches the current version. `draftId` can arrive as a flow input, yet it must still be treated as untrusted identifier input until the service verifies authorization.
 
-Nếu flow input `draftId` là tùy chọn vì có cả luồng tạo mới, hãy tách rõ trường hợp tạo draft mới và mở draft hiện có. ID mới phải do server tạo sau khi xác thực actor; không cho client tự chọn `ownerId` hoặc `tenantId`.
+If the `draftId` flow input is optional because the flow also handles creating new drafts, separate creating a new draft from opening an existing draft cleanly. New IDs must be server-generated after authenticating the actor; never let clients supply `ownerId` or `tenantId`.
 
-## 6. Ghi checkpoint bằng service và transaction
+## 6. Writing Checkpoints via Services and Transactions
 
-Không cần ghi toàn bộ bản nháp vào database ở mỗi lần render. Hãy xác định checkpoint có ý nghĩa nghiệp vụ, ví dụ hoàn tất thông tin liên hệ hoặc lưu phần chi tiết. Service kiểm tra dữ liệu, xác minh quyền và cập nhật bản nháp trong transaction ngắn.
+You do not need to write the entire draft to the database on every view render. Identify meaningful business checkpoints, such as completing contact details or saving detail sections. The service validates data, verifies permissions, and updates the draft within a short transaction.
 
 ```java
 import java.util.UUID;
@@ -169,109 +169,109 @@ public class DraftService {
 }
 ```
 
-Đoạn code minh họa domain API; nếu dùng JPA `@Version`, provider có thể tự kiểm tra version khi flush/commit. Khi xảy ra `OptimisticLockException` hoặc lỗi tương đương, ứng dụng nên yêu cầu tải lại dữ liệu và xử lý xung đột có chủ đích. Không ghi đè im lặng các thay đổi mới hơn của một tab hoặc người dùng khác.
+This code illustrates a domain API; if using JPA `@Version`, the provider can enforce version checks automatically on flush/commit. When an `OptimisticLockException` or equivalent error occurs, the application should ask the user to reload and resolve the conflict intentionally. Never silently overwrite newer changes made by another tab or user.
 
-Transaction chỉ bao quanh việc đọc, kiểm tra và ghi checkpoint. Không giữ transaction hoặc database lock trong suốt thời gian người dùng di chuyển qua nhiều màn hình. Điều đó làm tăng thời gian giữ connection và có thể gây nghẽn khi người dùng bỏ dở flow.
+Transactions wrap only reading, validating, and saving the checkpoint. Never hold a database transaction or lock open while the user navigates across screens. Doing so holds connections unnecessarily and causes bottlenecks when users abandon flows.
 
-## 7. Phục hồi khi session hoặc execution không còn
+## 7. Recovering When the Session or Execution Is Gone
 
-Có thể gặp nhiều tình huống gián đoạn:
+Several interruption scenarios can occur:
 
-| Tình huống | Flow execution | Bản nháp nghiệp vụ | Cách phục hồi phù hợp |
+| Scenario | Flow Execution | Business Draft | Appropriate Recovery |
 |---|---|---|---|
-| Request tiếp theo trong cùng session | Có thể tiếp tục bằng execution key hợp lệ. | Không cần tải lại nếu dữ liệu mới chỉ ở flow. | SWF khôi phục execution và tiếp tục event. |
-| Người dùng refresh trang | Tùy URL/key và repository; có thể tiếp tục hoặc báo execution không hợp lệ. | Vẫn còn nếu đã lưu checkpoint. | Dùng URL execution do SWF tạo; nếu execution mất, mở flow mới từ draft ID. |
-| Người dùng đóng trình duyệt rồi quay lại | Execution có thể đã hết hạn hoặc không còn trong session. | Bản nháp vẫn còn theo retention policy. | Xác thực lại, tải draft theo owner rồi tạo execution mới. |
-| HTTP session hết hạn | Execution gắn session có thể không còn khôi phục được. | Không bị xóa chỉ vì session hết hạn. | Bắt đầu flow mới và nạp dữ liệu từ bản nháp. |
-| Ứng dụng khởi động lại | Phụ thuộc repository và khả năng phục hồi của cấu hình triển khai. | Bản nháp trong DB vẫn tồn tại. | Khởi tạo execution mới từ draft nếu execution cũ không khả dụng. |
-| Hai tab cùng sửa một draft | Có thể là hai execution riêng. | Có nguy cơ cập nhật đè nhau. | Dùng version/concurrency control và thông báo xung đột. |
+| Next request in same session | Can resume with valid execution key. | No reload needed if recent edits live in flow. | SWF restores execution and processes event. |
+| User refreshes page | Depends on URL/key and repository; may resume or report invalid execution. | Intact if checkpoint was saved. | Use SWF-generated execution URL; if execution is lost, launch a new flow from draft ID. |
+| User closes browser and returns | Execution may have expired or disappeared from session. | Draft remains intact per retention policy. | Re-authenticate, load draft by owner, and start a new execution. |
+| HTTP session expires | Session-bound execution can no longer restore. | Not deleted merely because session expired. | Launch a new flow and seed data from the draft. |
+| Application restarts | Depends on repository and deployment recovery capabilities. | Draft in database remains intact. | Start a new execution from draft if old execution is unavailable. |
+| Two tabs edit same draft | May be two separate executions. | Risk of overwriting each other. | Enforce versioning/concurrency control and notify on conflict. |
 
-Không hứa với người dùng rằng “tiếp tục chính xác từ màn hình cũ” nếu ứng dụng chỉ lưu bản nháp nghiệp vụ. Có thể khôi phục dữ liệu đã lưu và bắt đầu flow mới từ một state khởi tạo phù hợp, nhưng state cũ, lỗi validation tạm thời hoặc dữ liệu chưa checkpoint có thể không còn.
+Never promise users they can "resume from the exact same screen" if your application only persists business drafts. You can restore saved data and start a new flow from a suitable initial state, while the old execution state, transient validation messages, or uncheckpointed edits may be gone.
 
-## 8. Phân biệt session, flow scope và kho bản nháp
+## 8. Distinguishing Sessions, Flow Scope, and the Draft Store
 
-Các khái niệm này liên quan nhưng không đồng nhất:
+These concepts are related yet distinct:
 
-- **HTTP session:** vùng dữ liệu gắn với phiên trình duyệt phía server; có thể hết hạn hoặc bị xóa khi logout.
-- **`flowScope`:** dữ liệu sống trong một flow execution; thuận tiện để chia sẻ form và context qua các state của execution đó.
-- **`conversationScope`:** dữ liệu chia sẻ trong conversation của flow cha và subflow liên quan.
-- **Flow execution repository:** cơ chế SWF lưu và khôi phục execution theo execution key và cấu hình repository.
-- **Business draft repository:** kho domain lưu bản nháp có ID và vòng đời nghiệp vụ độc lập với flow execution.
+- **HTTP session:** server-side data region bound to a browser session; may expire or clear on logout.
+- **`flowScope`:** data living within one flow execution; convenient for sharing forms and context across that execution's states.
+- **`conversationScope`:** data shared within the conversation of a parent flow and its related subflows.
+- **Flow execution repository:** SWF mechanism saving and restoring executions by execution key and repository configuration.
+- **Business draft repository:** domain store holding drafts with IDs and business lifecycles independent of flow executions.
 
-Không coi session hoặc flow scope là bản sao lưu. Cũng không đưa nguyên trạng `FlowExecution` vào bảng bản nháp domain. Hai loại dữ liệu có cấu trúc, mục đích và chính sách vòng đời khác nhau.
+Never treat the session or flow scope as a backup. Nor should you serialize a raw `FlowExecution` into a domain draft table. The two types of data have different structures, goals, and lifecycle policies.
 
-## 9. Bảo mật và quyền sở hữu bản nháp
+## 9. Security and Draft Ownership
 
-Bản nháp thường chứa thông tin cá nhân hoặc dữ liệu nghiệp vụ chưa hoàn tất. Mỗi thao tác đọc, cập nhật, gửi hoặc xóa phải xác minh quyền ở service:
+Drafts often hold personal information or unfinished business data. Every read, update, submit, or delete operation must enforce authorization in the service layer:
 
-- Lấy `ownerId` và `tenantId` từ principal hoặc ngữ cảnh server đã xác thực khi tạo draft.
-- Khi tải draft, truy vấn theo ID kết hợp điều kiện quyền phù hợp; không chỉ tìm theo ID rồi trả dữ liệu.
-- Kiểm tra trạng thái `DRAFT` và quyền sửa trước mỗi checkpoint; draft đã submit hoặc expired có thể không còn chỉnh sửa được.
-- Không tin owner, role, status hoặc version do form gửi lên.
-- Chỉ đưa dữ liệu tối thiểu vào flow scope và execution snapshot; tránh token, bí mật và thông tin thanh toán.
-- Áp dụng retention, xóa hoặc ẩn danh dữ liệu nháp theo chính sách của nghiệp vụ.
+- Derive `ownerId` and `tenantId` from the authenticated principal or server security context when creating a draft.
+- When loading a draft, query by ID combined with ownership/authorization criteria; never look up by ID alone and return data.
+- Verify `DRAFT` status and edit permissions before every checkpoint; submitted or expired drafts must no longer be editable.
+- Never trust owner, role, status, or version fields sent from a form without verification.
+- Keep only minimal data in flow scope and execution snapshots; avoid tokens, secrets, and payment credentials.
+- Apply retention, deletion, or anonymization to drafts per business policy.
 
-Flow execution key là thông tin định vị execution, không phải credential và không thay thế xác thực/phân quyền. Biết draft ID cũng không đủ để đọc draft của người khác.
+A flow execution key locates an execution—it is not a credential and does not replace authentication/authorization. Knowing a draft ID is also never enough to read someone else's draft.
 
-## 10. Chính sách hết hạn và dọn dẹp
+## 10. Expiration and Cleanup Policies
 
-Bản nháp cần quy tắc hết hạn rõ ràng. Có thể đặt `expiresAt` khi tạo draft, gia hạn khi có checkpoint hợp lệ hoặc giữ thời hạn cố định theo yêu cầu pháp lý/nghiệp vụ. Một tác vụ nền có thể tìm draft hết hạn để đánh dấu `EXPIRED`, xóa payload hoặc chuyển sang lưu trữ theo chính sách.
+Drafts need explicit expiration rules. Set `expiresAt` on draft creation, extend it upon valid checkpoints, or keep a fixed deadline per legal/business requirements. A background job can scan expired drafts to mark them `EXPIRED`, purge payloads, or archive them per policy.
 
-Không nên dùng thời hạn HTTP session làm thời hạn bản nháp. Người dùng có thể đăng xuất nhưng vẫn cần bản nháp, hoặc session còn hoạt động nhưng bản nháp đã hết hạn do quy định nghiệp vụ. Khi mở draft, service phải kiểm tra `expiresAt` và trạng thái trong database thay vì tin một cờ trong flow scope.
+Never use the HTTP session timeout as the draft expiration time. A user can log out and still expect their draft tomorrow, or keep a session open past a business deadline. When opening a draft, the service must check `expiresAt` and database status rather than trusting a flag in flow scope.
 
-Execution snapshot cũng cần được dọn theo chính sách repository/conversation manager. Việc xóa execution cũ không nên xóa bản nháp domain còn hiệu lực. Ngược lại, xóa bản nháp cần xác định cách xử lý các flow execution đang tham chiếu draft đó; service phải từ chối tiếp tục thao tác nếu draft đã bị xóa hoặc hết hạn.
+Execution snapshots also require cleanup under repository/conversation manager policies. Deleting an old execution must never delete an active domain draft. Conversely, deleting a draft requires deciding how active flow executions referencing that draft should behave; services must reject continued edits if the draft was deleted or expired.
 
-## 11. Kiểm thử hai cơ chế lưu trữ độc lập
+## 11. Testing Both Independent Storage Mechanisms
 
-Kiểm thử cần chứng minh flow có thể tiếp tục khi execution còn tồn tại và draft có thể phục hồi ngay cả khi execution mất:
+Testing must prove that flows resume while executions exist and that drafts recover even after executions vanish:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Gửi request tiếp theo với execution key hợp lệ | SWF khôi phục đúng state và scope. |
-| Render lại view hoặc gửi event hợp lệ | Flow tiếp tục đúng execution; không tạo draft ngoài ý muốn. |
-| Lưu checkpoint rồi kết thúc session | Draft vẫn đọc được sau khi đăng nhập lại. |
-| Xóa/để hết hạn execution nhưng giữ draft | Có thể khởi tạo flow mới và tải dữ liệu đã lưu. |
-| Đóng trình duyệt trước checkpoint | Các thay đổi chưa lưu được nhận diện là chưa bền; không tuyên bố đã lưu. |
-| Hai execution cùng cập nhật một draft | Version conflict được phát hiện và xử lý, không ghi đè âm thầm. |
-| Actor khác đoán draft ID | Service từ chối đọc và cập nhật. |
-| Draft hết hạn hoặc đã submit | Flow không cho tiếp tục sửa trái chính sách. |
-| Ứng dụng restart hoặc chạy nhiều instance | Hành vi khôi phục phù hợp với repository/session thực tế. |
+| Submit next request with valid execution key | SWF restores the exact state and scopes. |
+| Re-render view or send valid event | Flow resumes the same execution without creating unintended drafts. |
+| Save checkpoint then terminate session | Draft remains readable after logging back in. |
+| Delete/expire execution while keeping draft | Can launch a new flow and load saved data. |
+| Close browser before checkpoint | Unsaved edits are recognized as non-durable; never claim they were saved. |
+| Two executions update one draft concurrently | Version conflict is detected and handled cleanly without silent overwrites. |
+| Another actor guesses a draft ID | Service rejects both reads and updates. |
+| Draft expired or already submitted | Flow blocks edits that violate policy. |
+| Application restarts or runs across multiple instances | Recovery behavior matches real repository/session setup. |
 
-Có thể chia test thành ba lớp:
+Split tests into three layers:
 
-1. **Flow test:** kiểm tra state, event, scope và execution key bằng test support của Spring Web Flow.
-2. **Service/repository integration test:** kiểm tra checkpoint, transaction, quyền sở hữu, version và expiry trên database.
-3. **End-to-end test:** mô phỏng session hết hạn, mở lại bằng draft ID, nhiều tab và điều hướng qua browser.
+1. **Flow tests:** verify states, events, scopes, and execution keys using Spring Web Flow test support.
+2. **Service/repository integration tests:** verify checkpoints, transactions, ownership, versioning, and expiration against the database.
+3. **End-to-end tests:** simulate session expiration, reopening via draft ID, multiple tabs, and browser navigation.
 
-Không chỉ kiểm tra rằng flow scope còn dữ liệu sau một request. Cần có test chứng minh dữ liệu đã checkpoint trong kho domain vẫn còn sau khi execution hoặc session không còn.
+Do not test only that flow scope retains data after one request. Write tests proving checkpointed data in the domain store survives after the execution or session is gone.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Cách làm | Rủi ro | Cách sửa |
+| Practice | Risk | Fix |
 |---|---|---|
-| Cho rằng execution snapshot là bản nháp đã lưu | Người dùng mất dữ liệu khi session/repository hết hạn. | Lưu checkpoint domain riêng. |
-| Dùng draft ID làm flow execution key | Không thể định vị execution và trộn hai vòng đời. | Giữ riêng draft ID và execution key. |
-| Lưu toàn bộ entity vào flow scope | Snapshot lớn, dữ liệu cũ và khó serialize. | Giữ form/context tối thiểu; tải entity trong service. |
-| Ghi database ở mỗi lần render | Tăng tải và tạo side effect không cần thiết. | Chỉ ghi tại checkpoint hoặc autosave có thiết kế rõ. |
-| Tin ownerId từ hidden field | Có thể đọc hoặc sửa draft của người khác. | Lấy actor từ principal và kiểm tra quyền ở service. |
-| Không có version cho bản nháp | Tab hoặc người dùng khác có thể ghi đè dữ liệu mới. | Dùng optimistic locking hoặc quy tắc hợp nhất. |
-| Dùng session timeout làm expiry của draft | Mất bản nháp hợp lệ hoặc giữ draft quá hạn. | Quản lý `expiresAt` theo domain policy. |
-| Xóa execution đồng thời xóa draft | Người dùng mất dữ liệu nghiệp vụ đã lưu. | Tách lifecycle và cleanup của hai kho. |
+| Treating execution snapshots as saved drafts | Users lose data when sessions/repositories expire. | Persist domain checkpoints separately. |
+| Using draft ID as flow execution key | Cannot locate executions and mixes two lifecycles. | Keep draft ID and execution key separate. |
+| Storing full entities in flow scope | Bloated snapshots, stale data, hard serialization. | Keep minimal form/context; load entities in services. |
+| Writing to the database on every render | Extra load and unwanted side effects. | Write only at explicit checkpoints or designed autosaves. |
+| Trusting `ownerId` from a hidden field | Allows reading or editing another user's draft. | Derive actor from security principal and verify in service. |
+| Omitting a version on drafts | Another tab or user can silently overwrite newer edits. | Use optimistic locking or domain merge rules. |
+| Using session timeout as draft expiry | Valid drafts disappear early or stale drafts linger. | Manage `expiresAt` per domain policy. |
+| Deleting drafts when cleaning up executions | Users lose persisted business data. | Separate lifecycles and cleanup across the two stores. |
 
-## 13. Checklist thiết kế lưu trữ
+## 13. Storage Design Checklist
 
-- [ ] Xác định dữ liệu nào chỉ phục vụ điều hướng và dữ liệu nào là tiến độ nghiệp vụ cần lưu bền.
-- [ ] Dùng execution key cho FlowExecution và draft ID cho bản nháp domain.
-- [ ] Biết rõ FlowExecutionRepository/conversation manager đang dùng lưu execution ở đâu và trong bao lâu.
-- [ ] Không giả định session hoặc execution snapshot tồn tại sau logout, timeout hay restart.
-- [ ] Có service lưu checkpoint rõ ràng và transaction phù hợp.
-- [ ] Draft có owner/tenant, status, version và thời hạn khi cần.
-- [ ] Mọi thao tác tải/lưu draft đều kiểm tra quyền và trạng thái hiện tại.
-- [ ] Có cơ chế phát hiện cập nhật đồng thời.
-- [ ] Có quy trình mở flow mới từ draft khi execution cũ không còn.
-- [ ] Cleanup execution và cleanup draft được quản lý độc lập.
-- [ ] Có test cho session expiry, restart, nhiều tab, quyền truy cập và phục hồi từ draft.
+- [ ] Identify which data exists solely for navigation and which represents durable business progress.
+- [ ] Use execution keys for `FlowExecution` and draft IDs for domain drafts.
+- [ ] Know exactly where and how long your `FlowExecutionRepository`/conversation manager stores executions.
+- [ ] Never assume sessions or execution snapshots survive logout, timeouts, or restarts.
+- [ ] Implement explicit checkpoint-saving services with short, well-scoped transactions.
+- [ ] Include owner/tenant, status, version, and expiration on drafts when required.
+- [ ] Enforce authorization and status checks on every draft load/save operation.
+- [ ] Detect and handle concurrent updates cleanly.
+- [ ] Provide a path to start a new flow from a draft when the old execution is gone.
+- [ ] Manage execution cleanup and draft cleanup independently.
+- [ ] Test session expiry, restarts, multiple tabs, authorization, and draft recovery.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Flow execution repository lưu trạng thái cần thiết để SWF tiếp tục một lần tương tác; bản nháp nghiệp vụ cần được service ghi riêng vào kho bền vững theo checkpoint và quy tắc domain. Hãy giữ riêng execution key và draft ID, lưu tối thiểu dữ liệu tương tác trong flow scope, kiểm tra quyền và version khi đọc/ghi draft, đồng thời xác định cách khởi tạo flow mới khi execution cũ không còn. Tách hai vòng đời này giúp ứng dụng phục hồi dữ liệu nghiệp vụ ngay cả khi session hoặc flow execution đã hết hạn.
+The flow execution repository stores state needed by SWF to continue an interaction; business drafts must be written separately by services to durable storage according to domain checkpoints and rules. Keep execution keys and draft IDs separate, store minimal interaction data in flow scope, enforce authorization and versioning on draft reads/writes, and define how to launch a new flow when an old execution is gone. Separating these two lifecycles lets your application recover business progress even after sessions or flow executions expire.

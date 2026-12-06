@@ -1,23 +1,23 @@
-# Thiết kế tiếp tục từ vị trí nghiệp vụ khi không thể resume giao thức
+# Designing Continuation from a Business Position When Protocol Resume Fails
 
-RSocket connection resumption giúp hai peer tiếp tục một phiên giao thức khi transport bị gián đoạn, nhưng khả năng đó phụ thuộc vào session state, resume token, thời gian lưu phiên và buffer frame. Nếu server restart, session hết hạn, buffer không còn dữ liệu cần phát lại hoặc client kết nối đến node không giữ session, protocol resume có thể thất bại. Khi đó client phải mở một RSocket session mới.
+RSocket connection resumption allows two peers to continue a protocol session when the transport is interrupted, but that capability depends on session state, resume tokens, session retention duration, and frame buffers. If the server restarts, the session expires, the buffer no longer holds the frames needing replay, or the client connects to a node that does not hold the session, protocol resume can fail. When that happens, the client must open a new RSocket session.
 
-Mở session mới không có nghĩa ứng dụng phải bắt đầu xử lý nghiệp vụ từ đầu. Muốn tiếp tục an toàn, ứng dụng cần lưu một vị trí nghiệp vụ bền vững như event sequence, log offset, cursor hoặc checkpoint. Sau khi kết nối lại, client gửi vị trí đã xử lý thành công; server phát lại dữ liệu bắt đầu sau vị trí đó. Cơ chế này độc lập với RSocket stream ID và frame position, nên vẫn hoạt động sau khi session cũ không còn tồn tại.
+Opening a new session does not mean the application must restart business processing from scratch. To continue safely, the application needs to persist a durable business position such as an event sequence, log offset, cursor, or checkpoint. After reconnecting, the client sends the successfully processed position; the server replays data starting after that position. This mechanism is independent of RSocket stream IDs and frame positions, so it continues working even after the old session no longer exists.
 
-## 1. Protocol resume và business resume giải quyết hai vấn đề khác nhau
+## 1. Protocol Resume and Business Resume Solve Different Problems
 
-Protocol resume khôi phục phiên và frame ở tầng RSocket. Business resume khôi phục tiến độ xử lý ở tầng nghiệp vụ. Hai cơ chế có thể bổ sung cho nhau nhưng không thay thế nhau.
+Protocol resume recovers sessions and frames at the RSocket layer. Business resume recovers processing progress at the application layer. The two mechanisms complement each other and do not replace one another.
 
-| Tiêu chí | RSocket protocol resume | Business-level resume |
+| Criterion | RSocket protocol resume | Business-level resume |
 |---|---|---|
-| Định danh | Resume token, vị trí frame/byte, stream state | Cursor, event sequence, log offset, operation ID |
-| Phạm vi | Một phiên RSocket đã tồn tại | Một subscription hoặc công việc nghiệp vụ |
-| Dữ liệu cần lưu | Session state và resume buffer | Checkpoint bền vững, event log hoặc nguồn dữ liệu có thể replay |
-| Sau khi server mất session state | Có thể không resume được | Có thể tiếp tục nếu dữ liệu nghiệp vụ và checkpoint còn tồn tại |
-| Đơn vị phục hồi | Frame/stream protocol | Event, record, chunk hoặc bước nghiệp vụ |
-| Bảo đảm xử lý | Tiếp tục truyền frame trong giới hạn protocol | Phụ thuộc ack, checkpoint, deduplication và transaction của ứng dụng |
+| Identifier | Resume token, frame/byte position, stream state | Cursor, event sequence, log offset, operation ID |
+| Scope | An existing RSocket session | A business subscription or job |
+| Data to retain | Session state and resume buffer | Durable checkpoint, event log, or replayable data source |
+| After server loses session state | May be unable to resume | Can continue if business data and checkpoint still exist |
+| Recovery unit | Protocol frame/stream | Event, record, chunk, or business step |
+| Processing guarantee | Continues frame delivery within protocol limits | Depends on application ACKs, checkpoints, deduplication, and transactions |
 
-Ví dụ, client đang nhận event đơn hàng qua `orders.watch`. Kết nối mất sau khi client nhận event sequence `840`, nhưng trước khi lưu kết quả xử lý. Protocol resume có thể thất bại. Khi mở session mới, client không nên gửi lại một RSocket stream ID cũ; nó cần hỏi checkpoint bền vững để xác định event nào đã được xử lý và yêu cầu server tiếp tục từ vị trí tương ứng.
+For example, a client is receiving order events over `orders.watch`. The connection drops after the client receives event sequence `840`, yet before persisting the processing outcome. Protocol resume may fail. When opening a new session, the client must not resend an old RSocket stream ID; it must consult its durable checkpoint to determine which events were already processed and ask the server to continue from the corresponding position.
 
 ```mermaid
 sequenceDiagram
@@ -38,55 +38,55 @@ sequenceDiagram
     S-->>C: Event 842 (may be delivered again)
 ```
 
-Client có thể nhận lại event `842` nếu lần trước đã nhận nhưng chưa commit checkpoint. Đây là hành vi at-least-once có chủ đích; consumer phải xử lý trùng an toàn.
+The client may receive event `842` again if it received it previously without committing the checkpoint. This is intentional at-least-once behavior; the consumer must handle duplicates safely.
 
-## 2. Chọn một business cursor ổn định
+## 2. Choosing a Stable Business Cursor
 
-Cursor biểu diễn vị trí mà consumer đã xử lý và commit. Cursor phải có ý nghĩa ở tầng dữ liệu, tồn tại qua lần kết nối mới và không phụ thuộc vào một connection cụ thể.
+A cursor represents the position that the consumer has processed and committed. The cursor must be meaningful at the data layer, survive new connections, and not depend on a specific connection.
 
-Các dạng cursor thường dùng:
+Common cursor formats:
 
-| Dạng | Ví dụ | Khi phù hợp |
+| Format | Example | When suitable |
 |---|---|---|
-| Sequence tăng dần | `841` | Một event log có thứ tự duy nhất trong phạm vi stream |
-| Offset theo partition | `{p0: 841, p1: 390}` | Nguồn dữ liệu được chia partition và không có thứ tự toàn cục |
-| Event ID có thứ tự | `evt_01J...` | Event store cung cấp ID có thể truy vấn theo thứ tự |
-| Composite cursor | `(createdAt, eventId)` | Cần phân trang ổn định khi timestamp có thể trùng |
-| Opaque cursor | Chuỗi token do server phát | Muốn che cấu trúc offset và gắn cursor với query/subscription |
+| Monotonic sequence | `841` | An event log with unique ordering within the stream scope |
+| Per-partition offset | `{p0: 841, p1: 390}` | Data source is partitioned without global ordering |
+| Ordered event ID | `evt_01J...` | Event store provides IDs queryable in order |
+| Composite cursor | `(createdAt, eventId)` | Stable pagination needed when timestamps can tie |
+| Opaque cursor | Server-issued token string | Want to hide offset structure and bind cursor to query/subscription |
 
-Không nên chỉ dùng timestamp làm cursor nếu nhiều event có thể cùng timestamp hoặc event đến trễ. Nếu dùng timestamp, cần thêm tie-breaker ổn định như event ID hoặc sequence. Với stream phân vùng, nên lưu offset riêng cho từng partition hoặc dùng watermark được định nghĩa rõ.
+Do not use bare timestamps as cursors if multiple events can share a timestamp or events arrive late. If using timestamps, add a stable tie-breaker such as event ID or sequence. For partitioned streams, store separate offsets per partition or use a clearly defined watermark.
 
-Cursor cũng cần gắn với phạm vi dữ liệu: subscription ID, tenant/principal, route, filter, phiên bản schema và partition. Nếu client thay đổi bộ lọc từ “mọi đơn hàng” sang “đơn hàng của một kho”, cursor cũ có thể không còn mang cùng ý nghĩa. Server phải từ chối cursor không tương thích hoặc yêu cầu tạo subscription mới.
+The cursor must also be bound to the data scope: subscription ID, tenant/principal, route, filter, schema version, and partition. If the client changes its filter from "all orders" to "orders from one warehouse", the old cursor may no longer mean the same thing. The server must reject incompatible cursors or require creating a new subscription.
 
-## 3. Cursor là vị trí đã xử lý, không phải vị trí đã nhận
+## 3. A Cursor Is the Processed Position, Not the Received Position
 
-Một client có thể đã nhận bytes hoặc deserialize event nhưng chưa hoàn tất tác dụng phụ nghiệp vụ. Vì vậy cần phân biệt:
+A client may have received bytes or deserialized an event without completing business side effects. Therefore, distinguish:
 
-- **Received position:** event cuối cùng đã đến client.
-- **Processed position:** event đã được logic nghiệp vụ xử lý thành công.
-- **Committed checkpoint:** vị trí đã được lưu bền vững và có thể dùng để tiếp tục sau restart.
-- **Acknowledged position:** vị trí client đã thông báo cho server/consumer coordinator, nếu hệ thống dùng ack phía server.
+- **Received position:** last event that arrived at the client.
+- **Processed position:** event successfully handled by business logic.
+- **Committed checkpoint:** position durably persisted and safe to resume from after restart.
+- **Acknowledged position:** position the client reported to the server/consumer coordinator, if using server-side ACKs.
 
-Chỉ dùng committed checkpoint làm điểm bắt đầu cho business resume. Nếu client cập nhật cursor ngay khi nhận event, một crash trước khi xử lý xong có thể khiến event bị bỏ qua vĩnh viễn.
+Use only the committed checkpoint as the starting point for business resume. If the client updates the cursor the moment an event arrives, a crash before finishing processing can skip that event permanently.
 
-Ví dụ: client nhận event `842`, cập nhật cursor lên `842`, rồi process crash trước khi ghi thay đổi vào database. Khi reconnect từ `842`, server chỉ gửi event `843` trở đi; tác động của event `842` bị mất. Thứ tự an toàn là xử lý và commit trước, sau đó mới xác nhận checkpoint.
+For example: client receives event `842`, updates cursor to `842`, and crashes before writing changes to its database. On reconnecting from `842`, the server sends event `843` onward; the effect of event `842` is lost. The safe order is process and commit first, then confirm the checkpoint.
 
-## 4. Lưu checkpoint bền vững
+## 4. Persisting Checkpoints Durably
 
-Một checkpoint record thường cần các trường:
+A checkpoint record typically needs these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `subscription_id` | Định danh subscription nghiệp vụ |
-| `consumer_id` | Định danh consumer hoặc consumer group |
-| `tenant_id` / `principal_id` | Phạm vi caller được phép tiếp tục |
-| `stream_name` | Nguồn dữ liệu hoặc loại event |
-| `partition_id` | Partition nếu nguồn phân vùng |
-| `last_committed_sequence` | Vị trí xử lý đã commit |
-| `filter_hash` / `schema_version` | Kiểm tra cursor còn tương thích với subscription |
-| `updated_at` | Thời điểm checkpoint được cập nhật |
+| `subscription_id` | Business subscription identifier |
+| `consumer_id` | Consumer or consumer group identifier |
+| `tenant_id` / `principal_id` | Scope of caller permitted to resume |
+| `stream_name` | Data source or event type |
+| `partition_id` | Partition if the source is partitioned |
+| `last_committed_sequence` | Committed processing position |
+| `filter_hash` / `schema_version` | Verifies the cursor remains compatible with the subscription |
+| `updated_at` | Timestamp when the checkpoint was updated |
 
-Ví dụ DDL giản lược:
+Simplified DDL example:
 
 ```sql
 CREATE TABLE stream_checkpoint (
@@ -100,11 +100,11 @@ CREATE TABLE stream_checkpoint (
 );
 ```
 
-Checkpoint phải được lưu ở nơi sống lâu hơn connection và process. Không chỉ giữ cursor trong field của controller, biến static hoặc memory của một pod. Nếu ứng dụng chạy nhiều replica, các instance cần đọc/ghi checkpoint qua một kho bền vững hoặc một consumer coordinator có tính nhất quán phù hợp.
+Checkpoints must be stored somewhere that outlives connections and processes. Never keep cursors only in a controller field, static variable, or a single pod's memory. If the application runs multiple replicas, instances must read/write checkpoints via a durable store or a consumer coordinator with appropriate consistency.
 
-## 5. Thiết kế contract resume ở tầng ứng dụng
+## 5. Designing the Application-Layer Resume Contract
 
-Một route resume có thể nhận subscription cùng cursor đã commit và trả event tiếp theo:
+A resume route can accept the subscription along with the committed cursor and return subsequent events:
 
 ```java
 public record ResumeRequest(
@@ -129,7 +129,7 @@ public record EventAck(
 ) {}
 ```
 
-Server handler dùng route rõ ràng:
+Server handler using an explicit route:
 
 ```java
 @Controller
@@ -147,9 +147,9 @@ public class EventFeedHandler {
 }
 ```
 
-`readAfter` phải kiểm tra quyền truy cập, tính hợp lệ và thời hạn cursor, giới hạn batch/window, rồi đọc dữ liệu sau vị trí đã commit. Với một event log hữu hạn, nó có thể phát các event hiện có rồi complete. Với feed realtime, nó cần kết hợp replay phần còn thiếu với việc theo dõi event mới.
+`readAfter` must check access permissions, cursor validity and expiration, batch/window limits, and then read data after the committed position. For a finite event log, it can emit existing events and complete. For a realtime feed, it must combine replaying the missing portion with tailing new events.
 
-Client không gửi stream ID cũ. Nó mở request mới trên connection mới và gửi business cursor:
+The client does not send the old stream ID. It opens a new request on a new connection and sends the business cursor:
 
 ```java
 Mono<EventCheckpoint> checkpoint = checkpointRepository.load(
@@ -165,9 +165,9 @@ Flux<EventEnvelope> events = checkpoint.flatMapMany(saved ->
         .retrieveFlux(EventEnvelope.class));
 ```
 
-Ví dụ giả định `cursorCodec` tạo/đọc cursor theo contract của ứng dụng. Nếu client gửi sequence thô thay vì opaque cursor, server vẫn phải kiểm tra subscription, partition, tenant và giới hạn truy vấn.
+This example assumes `cursorCodec` encodes/decodes cursors per the application contract. If the client sends a raw sequence rather than an opaque cursor, the server must still validate subscription, partition, tenant, and query limits.
 
-Nếu server quản lý consumer group hoặc cần biết consumer đã xử lý đến đâu để quản lý retention/lag, có thể bổ sung route acknowledgment:
+If the server manages consumer groups or needs to know consumer progress for retention/lag tracking, add an acknowledgement route:
 
 ```java
 @MessageMapping("events.ack")
@@ -176,11 +176,11 @@ public Mono<AckAccepted> acknowledge(@Payload EventAck ack) {
 }
 ```
 
-Client chỉ gửi `EventAck` sau khi checkpoint cục bộ và tác dụng phụ đã commit. Server phải kiểm tra principal có quyền với subscription, chỉ cho phép offset tăng đơn điệu và xử lý ack lặp một cách idempotent. Nếu ack bị mất trên đường truyền, event có thể được replay; client vẫn phải deduplicate. Với thiết kế mà client gửi cursor trong mỗi lần reconnect và server không cần quản lý offset phía consumer, route ack riêng có thể không cần thiết.
+The client sends `EventAck` only after its local checkpoint and side effects have committed. The server must verify the principal has access to the subscription, allow offsets to advance monotonically only, and handle duplicate ACKs idempotently. If an ACK is lost in transit, events may be replayed; the client must still deduplicate. In designs where the client supplies its cursor on every reconnect and the server does not track per-consumer offsets, a separate ACK route may be unnecessary.
 
-## 6. Replay event và cập nhật checkpoint theo thứ tự
+## 6. Replaying Events and Updating Checkpoints in Order
 
-Consumer nên cập nhật checkpoint sau khi tác dụng phụ cần thiết đã commit. Với một stream có thứ tự duy nhất và xử lý tuần tự, `concatMap` là lựa chọn dễ kiểm soát:
+The consumer should update the checkpoint after required side effects commit. For a single ordered stream processed sequentially, `concatMap` is easy to control:
 
 ```java
 Flux<EventEnvelope> process(Flux<EventEnvelope> events) {
@@ -190,15 +190,15 @@ Flux<EventEnvelope> process(Flux<EventEnvelope> events) {
 }
 ```
 
-`applyAndCheckpoint` phải chỉ hoàn tất sau khi xử lý nghiệp vụ và checkpoint đã được commit. Nếu side effect và checkpoint nằm trong cùng database, hãy thực hiện chúng trong một transaction. Khi transaction rollback, cả hai không được xem là đã hoàn tất.
+`applyAndCheckpoint` must complete only after both business processing and the checkpoint have committed. If side effects and checkpoints reside in the same database, execute them in a single transaction. When the transaction rolls back, neither is considered complete.
 
-Nếu xử lý song song bằng `flatMap`, event `843` có thể hoàn tất trước `842`. Không được cập nhật một cursor đơn lên `843` khi `842` vẫn chưa commit; nếu crash, event `842` có thể bị bỏ qua. Có thể giữ trạng thái hoàn tất theo sequence và chỉ nâng checkpoint đến contiguous prefix lớn nhất, tức vị trí cao nhất mà mọi event trước đó đều đã commit.
+If processing in parallel using `flatMap`, event `843` might finish before `842`. Never update a single cursor to `843` while `842` has not committed; on a crash, event `842` would be skipped. You can track completion per sequence and advance the checkpoint only up to the highest contiguous prefix—the highest position where every prior event has committed.
 
-Với nguồn phân vùng, mỗi partition có tiến độ độc lập. Một checkpoint toàn cục chỉ hợp lệ nếu nó là watermark được tính từ tất cả partition theo quy tắc rõ ràng; nếu không, lưu cursor riêng cho từng partition.
+For partitioned sources, each partition tracks independent progress. A global checkpoint is valid only if it is a watermark computed across all partitions using explicit rules; otherwise, store separate cursors per partition.
 
-## 7. Kết hợp xử lý nghiệp vụ và checkpoint trong cùng transaction
+## 7. Combining Business Processing and Checkpoint in the Same Transaction
 
-Nếu tác dụng phụ nằm trong cùng database với checkpoint, transaction giúp tránh hai trạng thái lệch nhau:
+If side effects reside in the same database as the checkpoint, a transaction prevents the two states from diverging:
 
 ```java
 public Mono<Void> applyAndCheckpoint(
@@ -210,7 +210,7 @@ public Mono<Void> applyAndCheckpoint(
                 consumerId, event.eventId())
             .flatMap(inserted -> {
                 if (!inserted) {
-                    return Mono.empty(); // event đã được xử lý
+                    return Mono.empty(); // event already processed
                 }
 
                 return orderProjection.apply(event)
@@ -223,15 +223,15 @@ public Mono<Void> applyAndCheckpoint(
 }
 ```
 
-Đây là pseudocode thể hiện ranh giới transaction. `insertIfAbsent` cần được bảo vệ bằng unique constraint trên `(consumer_id, event_id)`; `advance` phải từ chối việc lùi checkpoint và xử lý cập nhật đồng thời. Các repository tham gia phải dùng cùng transaction manager và cùng transaction boundary. Không thể đạt tính nguyên tử nếu projection và checkpoint thực tế nằm ở hai database không có giao dịch phân tán.
+This is pseudocode showing transaction boundaries. `insertIfAbsent` must be protected by a unique constraint on `(consumer_id, event_id)`; `advance` must reject backward checkpoint moves and handle concurrent updates. Participating repositories must share the same transaction manager and transaction boundary. Atomicity cannot be achieved if projection and checkpoint actually live in separate databases without distributed transactions.
 
-Nếu tác dụng phụ nằm ở dịch vụ ngoài, dùng idempotency key ổn định hoặc outbox/inbox. Ví dụ gửi lệnh thanh toán với `eventId` làm idempotency key; nếu response mất, client tra cứu kết quả bằng key trước khi gửi lệnh mới. Với outbox, ghi event cần gửi và trạng thái xử lý trong cùng transaction local, sau đó worker phát ít nhất một lần; consumer vẫn cần deduplicate.
+If side effects reside in external services, use a stable idempotency key or outbox/inbox. For example, send a payment command with `eventId` as the idempotency key; if the response is lost, the client looks up the result by key before sending a new command. With outbox, persist outgoing events and processing state in one local transaction, then let a worker deliver at least once; consumers still need deduplication.
 
-## 8. Reconnect và lấy checkpoint mới nhất
+## 8. Reconnecting and Fetching the Latest Checkpoint
 
-Mỗi lần reconnect cần đọc checkpoint đã commit mới nhất, sau đó tạo request resume mới. Không giữ cursor lúc bắt đầu process rồi dùng mãi, vì trong thời gian connection hoạt động consumer có thể đã commit thêm nhiều event.
+Every reconnect must read the latest committed checkpoint, then build a fresh resume request. Never cache the cursor from process startup and reuse it forever, because while the connection was alive the consumer likely committed many additional events.
 
-Ví dụ pipeline client:
+Client pipeline example:
 
 ```java
 Flux<EventEnvelope> consume(String subscriptionId) {
@@ -254,178 +254,178 @@ Flux<EventEnvelope> consume(String subscriptionId) {
 }
 ```
 
-`Flux.defer` khiến mỗi lần subscribe lại đọc checkpoint mới. `connectNewSession()` đại diện cho việc mở connection/session mới khi phiên cũ không thể resume. Đây là khung minh họa; ứng dụng cần phân loại lỗi, giới hạn tổng thời gian retry và quản lý/dispose requester theo lifecycle. Không retry lỗi authorization, cursor không hợp lệ hoặc schema mismatch như thể đó là lỗi mạng tạm thời.
+`Flux.defer` causes each resubscribe to read the latest checkpoint. `connectNewSession()` represents opening a new connection/session when the old session cannot resume. This is an illustrative skeleton; the application must classify errors, cap total retry duration, and manage/dispose requesters by lifecycle. Never retry authorization errors, invalid cursors, or schema mismatches as if they were transient network failures.
 
-Nếu `events.resume` chỉ phát một batch hữu hạn rồi complete, client cần yêu cầu batch kế tiếp bằng cursor mới. Nếu route phát replay rồi tiếp tục tail realtime, cần có giao thức rõ ràng về backpressure, cancellation và cách client yêu cầu lại sau disconnect.
+If `events.resume` emits a finite batch and completes, the client must request the next batch using the new cursor. If the route replays and then continues tailing in real time, establish clear protocol semantics for backpressure, cancellation, and how the client re-requests after disconnect.
 
-## 9. Tránh khoảng trống giữa replay và live stream
+## 9. Avoiding Gaps Between Replay and Live Stream
 
-Một lỗi khó phát hiện là client đọc lịch sử rồi mới đăng ký nhận event mới. Event có thể xuất hiện giữa hai thao tác và không nằm trong kết quả lịch sử cũng không nằm trong live subscription.
+A subtle bug occurs when the client reads history and only then subscribes to new events. Events can arrive between those two operations and end up in neither the historical query nor the live subscription.
 
-Nguồn dữ liệu cần hỗ trợ một cách handoff không mất event. Một mẫu thường dùng:
+The data source must support a gapless handoff. A common pattern:
 
-1. Lấy high watermark `H` của event log tại thời điểm bắt đầu subscription.
-2. Replay các event từ `cursor + 1` đến `H`.
-3. Bắt đầu tail từ `H + 1` trên cùng log hoặc consumer primitive có bảo đảm không có gap.
+1. Obtain the event log's high watermark `H` when the subscription starts.
+2. Replay events from `cursor + 1` to `H`.
+3. Begin tailing from `H + 1` on the same log or a gap-free consumer primitive.
 
 ```mermaid
 flowchart TD
-    A[Nhận business cursor C] --> B[Đọc high watermark H]
-    B --> C[Replay C+1 đến H]
-    C --> D[Chuyển sang tail từ H+1]
-    D --> E[Phát event mới liên tục]
-    E --> F{Connection bị mất?}
-    F -- Không --> E
-    F -- Có --> G[Đọc checkpoint đã commit]
+    A[Receive business cursor C] --> B[Read high watermark H]
+    B --> C[Replay C+1 to H]
+    C --> D[Switch to tailing from H+1]
+    D --> E[Emit new events continuously]
+    E --> F{Connection lost?}
+    F -- No --> E
+    F -- Yes --> G[Read committed checkpoint]
     G --> A
 ```
 
-Đây là mô hình logic; cách triển khai phụ thuộc event store, broker hoặc database change stream. Nếu nguồn không cung cấp primitive replay/tail nguyên tử, cần dùng buffer trung gian có sequence hoặc cơ chế subscribe trước rồi replay có dedup để không bỏ sót event.
+This is a logical model; implementation depends on the event store, broker, or database change stream. If the source lacks an atomic replay/tail primitive, use an intermediate sequenced buffer or a subscribe-first-then-replay-with-dedup mechanism so no events are missed.
 
-## 10. Cursor hết hạn, dữ liệu đã bị xóa hoặc có gap
+## 10. Expired Cursors, Purged Data, or Gaps
 
-Business resume chỉ khả thi khi nguồn còn giữ dữ liệu bắt đầu từ cursor. Event log thường có retention; checkpoint cũ có thể trỏ đến dữ liệu đã được compact hoặc xóa.
+Business resume is only viable while the source retains data starting from the cursor. Event logs usually have retention; an old checkpoint can point to data that has already been compacted or purged.
 
-Server cần trả trạng thái có ý nghĩa, ví dụ:
+The server must return a meaningful status, for example:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | How to handle |
 |---|---|---|
-| `RESUMABLE` | Cursor hợp lệ và dữ liệu còn đủ | Replay từ vị trí tiếp theo |
-| `CURSOR_EXPIRED` | Dữ liệu trước cursor đã hết retention | Snapshot/resync hoặc quy trình khôi phục khác |
-| `CURSOR_INVALID` | Cursor sai chữ ký, sai định dạng hoặc không thuộc subscription | Từ chối và yêu cầu tạo subscription hợp lệ |
-| `FILTER_MISMATCH` | Query/filter/schema khác với cursor cũ | Tạo cursor mới hoặc xác nhận lại subscription |
-| `GAP_DETECTED` | Thiếu sequence trong phạm vi cần replay | Đối soát nguồn, snapshot hoặc báo lỗi rõ ràng |
-| `NOT_AUTHORIZED` | Caller không còn quyền truy cập | Dừng stream, không tiết lộ dữ liệu |
+| `RESUMABLE` | Cursor is valid and sufficient data remains | Replay from next position |
+| `CURSOR_EXPIRED` | Data prior to cursor passed retention | Snapshot/resync or alternative recovery flow |
+| `CURSOR_INVALID` | Invalid signature, malformed, or does not belong to subscription | Reject and require creating a valid subscription |
+| `FILTER_MISMATCH` | Query/filter/schema differs from old cursor | Create a new cursor or reconfirm subscription |
+| `GAP_DETECTED` | Missing sequences within replay range | Reconcile source, snapshot, or return explicit error |
+| `NOT_AUTHORIZED` | Caller no longer has access permissions | Stop stream without leaking data |
 
-Không âm thầm bắt đầu từ “latest” khi cursor đã hết hạn. Làm vậy có thể bỏ qua một khoảng event mà client tưởng đã được xử lý. Client phải biết mình đang tiếp tục đầy đủ hay cần đồng bộ lại trạng thái.
+Never silently start from "latest" when a cursor has expired. Doing so can skip a range of events the client believes it processed. The client must know whether it is resuming completely or needs to resynchronize state.
 
-## 11. Snapshot và resynchronization
+## 11. Snapshot and Resynchronization
 
-Khi event cũ không còn trong retention, server có thể cung cấp snapshot hiện tại kèm một watermark nhất quán `S`. Client thay thế projection cục bộ bằng snapshot rồi tiếp tục replay từ `S + 1`.
+When old events are no longer in retention, the server can supply a current snapshot paired with a consistent watermark `S`. The client replaces its local projection with the snapshot and resumes replay from `S + 1`.
 
-Một quy trình snapshot cần bảo đảm snapshot và watermark tương ứng cùng một điểm nhất quán. Nếu snapshot được tạo ở trạng thái `S` nhưng server trả watermark `S + 10`, client sẽ bỏ qua mười event chưa có trong snapshot. Nếu watermark thấp hơn dữ liệu đã được áp dụng, client có thể xử lý lặp.
+A snapshot workflow must ensure the snapshot and its watermark represent the exact same consistency point. If the snapshot reflects state at `S` yet the server returns watermark `S + 10`, the client will skip ten events absent from the snapshot. If the watermark is lower than already-applied data, the client may reprocess events.
 
-Quy trình:
+Workflow:
 
-1. Client yêu cầu snapshot cho đúng tenant/resource/filter.
-2. Server trả dữ liệu snapshot và cursor/watermark tương ứng.
-3. Client áp dụng snapshot theo cách nguyên tử hoặc ghi vào vùng dữ liệu mới rồi chuyển đổi.
-4. Client lưu checkpoint `S` cùng trạng thái snapshot đã commit.
-5. Client mở stream mới từ `S + 1`.
-6. Nếu snapshot quá lớn, tải theo chunk có transfer ID, checksum và checkpoint riêng.
+1. Client requests a snapshot for the exact tenant/resource/filter.
+2. Server returns snapshot data and the corresponding cursor/watermark.
+3. Client applies the snapshot atomically or writes to a staging area and swaps.
+4. Client saves checkpoint `S` alongside the committed snapshot state.
+5. Client opens a new stream from `S + 1`.
+6. If the snapshot is large, transfer in chunks with a transfer ID, checksums, and per-chunk checkpoints.
 
-Với dữ liệu quan trọng, cần lưu phiên bản snapshot và schema để có thể kiểm tra tính tương thích khi client reconnect sau thời gian dài.
+For critical data, store snapshot version and schema so compatibility can be checked when a client reconnects after a long outage.
 
-## 12. Cursor phải được xác thực và ràng buộc với subscription
+## 12. Cursors Must Be Authenticated and Bound to Subscriptions
 
-Nếu client được phép gửi sequence bất kỳ, nó có thể yêu cầu đọc lại dữ liệu cũ, bỏ qua dữ liệu hoặc dò tài nguyên của tenant khác. Server cần xác minh cursor trước khi truy vấn log.
+If a client is permitted to supply arbitrary sequences, it could request rereading old data, skip data, or probe another tenant's resources. The server must validate the cursor before querying the log.
 
-Một opaque cursor có thể chứa hoặc tham chiếu đến:
+An opaque cursor can contain or reference:
 
-- Subscription ID và consumer ID.
-- Principal/tenant được phép sử dụng cursor.
-- Stream name, filter hash và schema version.
-- Partition và offset/sequence.
-- Expiry hoặc retention epoch.
-- Chữ ký/HMAC nếu cursor chứa thông tin có thể chỉnh sửa.
+- Subscription ID and consumer ID.
+- Principal/tenant authorized to use the cursor.
+- Stream name, filter hash, and schema version.
+- Partition and offset/sequence.
+- Expiry or retention epoch.
+- Signature/HMAC if the cursor carries mutable fields.
 
-Có hai lựa chọn phổ biến:
+Two common options:
 
-- **Server-side cursor:** token ngẫu nhiên tham chiếu tới record lưu trên server. Server kiểm tra owner và trạng thái; token khó bị giả mạo nhưng cần kho cursor.
-- **Signed cursor:** token chứa dữ liệu đã serialize và được ký. Server kiểm tra chữ ký, expiry, audience/tenant và query scope trước khi dùng offset. Chữ ký bảo vệ tính toàn vẹn, không che nội dung; nếu cần bí mật phải mã hóa hoặc dùng token tham chiếu.
+- **Server-side cursor:** random token referencing a server-stored record. Server validates owner and state; hard to forge, though requires a cursor store.
+- **Signed cursor:** token containing serialized data with a signature. Server verifies signature, expiry, audience/tenant, and query scope before using the offset. Signatures protect integrity, not secrecy; encrypt or use reference tokens if confidentiality is needed.
 
-Không xem cursor là credential thay thế authentication. Mỗi lần resume phải xác thực caller và kiểm tra quyền hiện tại. Nếu user bị thu hồi quyền, cursor cũ không được phép vượt qua policy mới.
+Never treat a cursor as a credential replacing authentication. On every resume, authenticate the caller and verify current permissions. If a user's access was revoked, an old cursor must not bypass the new policy.
 
-## 13. Request-channel cần checkpoint riêng cho hai chiều
+## 13. Request-Channel Needs Separate Checkpoints for Both Directions
 
-Request-channel có dữ liệu từ client lên server và từ server về client. Nếu protocol session không thể resume, một cursor duy nhất thường không đủ để mô tả tiến độ của cả hai chiều.
+Request-channel carries data from client to server and from server to client. If the protocol session cannot resume, a single cursor is usually insufficient to describe progress in both directions.
 
-Hãy quản lý độc lập:
+Manage them independently:
 
-| Chiều | Dữ liệu | Vị trí nghiệp vụ cần lưu |
+| Direction | Data | Business position to persist |
 |---|---|---|
-| Client → Server | Command, event hoặc chunk client gửi | Last acknowledged client sequence/command ID |
-| Server → Client | Reply, event hoặc kết quả server phát | Last committed server event sequence |
+| Client → Server | Commands, events, or chunks sent by client | Last acknowledged client sequence/command ID |
+| Server → Client | Replies, events, or results emitted by server | Last committed server event sequence |
 
-Client nên lưu các message chưa được server xác nhận trong outbox bền vững. Khi mở channel mới, client gửi lại các message chưa ack với cùng command ID/idempotency key. Server lưu inbox/dedup record và chỉ thực hiện side effect một lần về mặt nghiệp vụ. Với chiều server-to-client, client tiếp tục từ checkpoint đã commit của riêng chiều đó.
+The client should persist unacknowledged outgoing messages in a durable outbox. Upon opening a new channel, the client resends unacknowledged messages with the same command ID/idempotency key. The server maintains an inbox/dedup record and executes business side effects only once. For the server-to-client direction, the client resumes from its own committed checkpoint for that direction.
 
-Ví dụ: client đã gửi command sequence `51`, server đã commit nhưng ack bị mất. Sau reconnect, client gửi lại command `51` với cùng `commandId`; server tìm inbox record và trả lại kết quả đã lưu. Nếu client tạo command ID mới, server không thể biết đó là retry và có thể thực hiện tác dụng phụ lần nữa.
+For example: client sent command sequence `51`, server committed it, yet the ACK was lost. After reconnecting, the client resends command `51` with the same `commandId`; the server finds the inbox record and returns the stored result. If the client generates a new command ID, the server cannot tell it is a retry and may apply the side effect a second time.
 
-Không giả định RSocket `REQUEST_N` là acknowledgment nghiệp vụ. Demand cho biết consumer sẵn sàng nhận bao nhiêu payload; nó không chứng minh payload đã được lưu bền vững hoặc side effect đã commit.
+Never assume RSocket `REQUEST_N` is a business acknowledgement. Demand only indicates how many payloads a consumer is ready to receive; it does not prove payloads were stored durably or side effects committed.
 
-## 14. Retry, deduplication và semantics giao nhận
+## 14. Retries, Deduplication, and Delivery Semantics
 
-Khi replay sau reconnect, event có thể được gửi nhiều lần. Một thiết kế phổ biến là at-least-once delivery kết hợp consumer idempotent:
+When replaying after reconnect, events can be delivered multiple times. A common design is at-least-once delivery combined with an idempotent consumer:
 
-- Event có ID ổn định, không thay đổi qua các lần replay.
-- Consumer lưu event ID đã xử lý hoặc dùng unique constraint để chống trùng.
-- Side effect và checkpoint được commit cùng transaction khi có thể.
-- Nếu side effect nằm ở hệ thống ngoài, dùng idempotency key, outbox/inbox và reconciliation.
-- Chỉ ack sau khi processing/checkpoint đã bền vững.
+- Events carry a stable ID unchanged across replays.
+- Consumers store processed event IDs or use unique constraints to prevent duplicates.
+- Side effects and checkpoints commit in the same transaction when possible.
+- If side effects occur in external systems, use idempotency keys, outbox/inbox, and reconciliation.
+- ACK only after processing/checkpointing is durable.
 
-Exactly-once end-to-end không tự xuất hiện nhờ RSocket, cursor hay retry. Nó chỉ có thể được đảm bảo trong một ranh giới transaction cụ thể. Khi có database, broker và service ngoài, cần mô tả semantics thực tế và cơ chế xử lý trùng ở từng ranh giới.
+End-to-end exactly-once does not emerge automatically from RSocket, cursors, or retries. It can only be guaranteed within a specific transaction boundary. When databases, brokers, and external services are involved, describe actual semantics and duplicate handling at each boundary.
 
-## 15. Batch, window và retention
+## 15. Batches, Windows, and Retention
 
-Business resume cần cân bằng throughput, latency và khả năng phục hồi:
+Business resume balances throughput, latency, and recoverability:
 
-- Batch nhỏ giảm lượng dữ liệu phải xử lý lại sau crash nhưng tăng số lần request/ack.
-- Batch lớn tăng throughput nhưng làm tăng thời gian và lượng công việc có thể phải replay.
-- Window giới hạn số event outstanding chưa được commit/ack.
-- Retention phải dài hơn khoảng gián đoạn và thời gian xử lý sự cố mà hệ thống cam kết hỗ trợ.
-- Checkpoint cần được cập nhật đủ thường xuyên để giới hạn replay, nhưng không nên ghi database cho từng event nếu chi phí quá lớn và có thể dùng batch transaction an toàn.
+- Small batches reduce reprocessing work after a crash, at the cost of more request/ACK round-trips.
+- Large batches raise throughput, while increasing time and volume subject to replay.
+- Windows bound outstanding uncommitted/unacknowledged events.
+- Retention must outlast the outages and incident-response windows the system commits to supporting.
+- Checkpoints should update often enough to bound replays without incurring excessive per-event database writes when safe batch transactions suffice.
 
-Nếu ack theo batch, chỉ ack đến sequence cao nhất mà mọi event trước đó trong batch đã commit. Nếu có partition, ack theo partition. Đừng ack event cuối cùng chỉ vì nó hoàn tất trước trong một pipeline song song.
+When ACKing by batch, ACK only up to the highest sequence where every prior event in the batch committed. If partitioned, ACK per partition. Never ACK the last event simply because it finished first in a parallel pipeline.
 
-## 16. Kiểm thử business resume
+## 16. Testing Business Resume
 
-Kiểm thử nên mô phỏng các điểm lỗi khác nhau:
+Tests should simulate different failure points:
 
-1. Mất connection trước khi client nhận event.
-2. Mất connection sau khi nhận nhưng trước khi xử lý.
-3. Mất connection sau side effect nhưng trước checkpoint.
-4. Mất connection sau checkpoint nhưng trước server ack.
-5. Server restart khiến protocol session không còn nhưng event log và checkpoint vẫn tồn tại.
-6. Resume token hết hạn hoặc resume buffer bị mất; client tạo session mới và gửi business cursor.
-7. Event được replay trùng; consumer không lặp side effect.
-8. Event sequence bị thiếu hoặc cursor đã hết retention.
-9. Client dùng filter/schema khác với cursor cũ.
-10. Nhiều partition có offset độc lập và xử lý hoàn tất không theo thứ tự.
-11. Snapshot được áp dụng và tiếp tục từ watermark chính xác.
-12. Request-channel mất ack ở một chiều và reconnect phải khôi phục cả hai tiến độ.
-13. Credential hết hạn hoặc quyền bị thu hồi trước khi tiếp tục subscription.
-14. Hai instance cùng consumer ID cố xử lý một partition; lease/ownership ngăn xử lý đồng thời không hợp lệ.
+1. Connection drops before the client receives the event.
+2. Connection drops after receipt but before processing.
+3. Connection drops after side effect but before checkpoint.
+4. Connection drops after checkpoint but before server ACK.
+5. Server restarts, erasing the protocol session while event log and checkpoints survive.
+6. Resume token expires or resume buffer is lost; client creates a new session and sends business cursor.
+7. Event is replayed as a duplicate; consumer does not repeat side effects.
+8. Event sequence is missing or cursor passed retention.
+9. Client sends a filter/schema differing from the old cursor.
+10. Multiple partitions have independent offsets and finish out of order.
+11. Snapshot is applied and stream continues from the exact watermark.
+12. Request-channel loses ACKs in one direction and reconnect recovers both progress tracks.
+13. Credentials expire or permissions are revoked before resuming subscription.
+14. Two instances with the same consumer ID attempt to process one partition; lease/ownership prevents invalid concurrent processing.
 
-Với mỗi test, xác minh event nào được phát lại, checkpoint nào được lưu, số lần side effect thực tế, gap có được phát hiện và client có nhận được trạng thái resync rõ ràng hay không. Unit test cho cursor parser không thay thế integration test với event store và transport thật.
+For each test, verify which events were replayed, which checkpoint was saved, actual side effect counts, whether gaps were detected, and whether the client received an explicit resync status. Unit tests for cursor parsers do not replace integration tests with a real event store and transport.
 
-## 17. Monitoring và vận hành
+## 17. Monitoring and Operations
 
-Theo dõi các chỉ số:
+Monitor these metrics:
 
-- Số lần protocol resume thành công/thất bại và lý do thất bại.
-- Số lần business resume, cursor expired/invalid và snapshot resync.
-- Consumer lag: khoảng cách giữa high watermark của nguồn và committed checkpoint.
-- Số event replay, duplicate, gap và dedup hit.
-- Thời gian xử lý event, thời gian commit checkpoint và ack latency.
-- Kích thước batch, số payload outstanding và số partition đang hoạt động.
-- Tuổi checkpoint, retention còn lại và số subscription hết hạn.
-- Số operation ở trạng thái unknown/reconciliation cần xử lý.
+- Protocol resume success/failure counts and failure reasons.
+- Business resume counts, expired/invalid cursors, and snapshot resyncs.
+- Consumer lag: distance between source high watermark and committed checkpoint.
+- Replayed events, duplicates, gaps, and dedup hit counts.
+- Event processing duration, checkpoint commit duration, and ACK latency.
+- Batch size, outstanding payload count, and active partition count.
+- Checkpoint age, remaining retention, and expired subscription count.
+- Count of operations in unknown/reconciliation state requiring attention.
 
-Log cần liên kết subscription ID, consumer ID, partition, cursor đã được che hoặc hash, event ID và trace ID. Không ghi bearer token hoặc cursor có thể chứa thông tin nhạy cảm. Alert khi consumer lag tăng liên tục, cursor sắp hết retention hoặc snapshot/resync tăng đột biến.
+Logs should link subscription ID, consumer ID, partition, masked or hashed cursor, event ID, and trace ID. Never log bearer tokens or cursors containing sensitive details. Alert when consumer lag climbs steadily, cursors approach retention expiration, or snapshot/resync rates spike.
 
-## 18. Quy tắc thiết kế
+## 18. Design Rules
 
-1. Xem protocol resume và business resume là hai lớp độc lập.
-2. Dùng cursor/offset ổn định của nguồn dữ liệu, không dùng stream ID hoặc frame position làm checkpoint nghiệp vụ.
-3. Chỉ lưu committed checkpoint sau khi xử lý nghiệp vụ thành công.
-4. Gắn cursor với subscription, tenant, filter, schema và partition; xác thực nó ở server.
-5. Replay từ vị trí sau checkpoint và thiết kế consumer chịu được event trùng.
-6. Commit side effect cùng checkpoint trong một transaction khi có thể; dùng idempotency/outbox/inbox khi qua hệ thống ngoài.
-7. Khi xử lý song song, chỉ tiến checkpoint qua contiguous prefix đã commit.
-8. Thiết kế replay-to-live handoff không có gap.
-9. Khi cursor hết retention, trả trạng thái rõ ràng và dùng snapshot/resync có watermark nhất quán.
-10. Với request-channel, quản lý cursor và ack riêng cho từng chiều.
-11. Phân biệt demand/flow control với acknowledgment nghiệp vụ.
-12. Kiểm thử server restart, replay trùng, gap, cursor hết hạn, snapshot và quyền bị thu hồi.
+1. Treat protocol resume and business resume as two independent layers.
+2. Use stable cursors/offsets from the data source; never use stream IDs or frame positions as business checkpoints.
+3. Persist committed checkpoints only after business processing succeeds.
+4. Bind cursors to subscription, tenant, filter, schema, and partition; validate them on the server.
+5. Replay from after the checkpoint and design consumers to tolerate duplicate events.
+6. Commit side effects and checkpoints in one transaction when possible; use idempotency/outbox/inbox across external systems.
+7. When processing in parallel, advance checkpoints only across the committed contiguous prefix.
+8. Design replay-to-live handoffs without gaps.
+9. When a cursor passes retention, return an explicit status and use snapshot/resync with a consistent watermark.
+10. For request-channel, manage cursors and ACKs separately per direction.
+11. Distinguish demand/flow control from business acknowledgement.
+12. Test server restarts, duplicate replays, gaps, expired cursors, snapshots, and revoked permissions.
 
-Khi RSocket không thể resume phiên cũ, client có thể mở session mới và tiếp tục từ checkpoint nghiệp vụ nếu nguồn dữ liệu còn khả năng replay. Cursor ổn định, checkpoint sau commit, deduplication và snapshot có watermark giúp hệ thống phục hồi tiến độ một cách có kiểm soát, không phụ thuộc vào vòng đời của connection hoặc stream protocol cũ.
+When RSocket cannot resume an old session, the client can open a new session and continue from its business checkpoint if the data source retains replay capability. Stable cursors, post-commit checkpoints, deduplication, and watermarked snapshots let the system recover progress deterministically, independent of old connections or protocol stream lifecycles.

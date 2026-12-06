@@ -1,16 +1,16 @@
-# Thuộc tính tính bằng biểu thức SQL với `@Formula` trong Hibernate
+# SQL Expression Computed Properties with `@Formula` in Hibernate
 
-## 1. Vì sao cần một thuộc tính được tính bằng SQL?
+## 1. Why Do We Need a SQL-Computed Property?
 
-Khi ánh xạ một bảng quan hệ thành entity Java, không phải mọi thuộc tính cần hiển thị hoặc truy vấn đều tồn tại dưới dạng một cột vật lý. Nhiều giá trị có thể được **suy ra từ những cột đã có**, chẳng hạn:
+When mapping a relational table to a Java entity, not every attribute that needs to be displayed or queried exists as a physical column. Many values can be **derived from existing columns**, for example:
 
-- Thành tiền của một dòng hóa đơn: `quantity * unit_price`.
-- Nhóm số lượng: nếu `quantity >= 10` thì `BULK`, ngược lại là `REGULAR`.
-- Tên đầy đủ: nối `first_name` và `last_name` theo cú pháp của database.
-- Trạng thái được phân loại bằng biểu thức `CASE`.
-- Số bản ghi liên quan, tính bằng một subquery tương quan (*correlated subquery*).
+- Line total of an invoice line: `quantity * unit_price`.
+- Quantity category: if `quantity >= 10` then `BULK`, otherwise `REGULAR`.
+- Full name: concatenating `first_name` and `last_name` using database syntax.
+- Status classified using a `CASE` expression.
+- Count of related records, computed using a correlated subquery.
 
-Một cách giải quyết là viết getter Java tự tính:
+One approach is to write a self-computing Java getter:
 
 ```java
 public BigDecimal getLineTotal() {
@@ -18,7 +18,7 @@ public BigDecimal getLineTotal() {
 }
 ```
 
-Cách này tốt khi giá trị chỉ cần trong Java, nhưng nếu muốn **lọc hoặc sắp xếp ngay tại database theo biểu thức**, ta có thể cần lặp lại công thức trong JPQL/SQL. Hibernate cung cấp **`@Formula`** cho trường hợp ánh xạ một thuộc tính chỉ đọc vào **biểu thức SQL**, để thuộc tính đó được tính khi Hibernate truy vấn entity.
+This works well when the value is only needed in Java, but if you want to **filter or sort directly in the database by the expression**, you may have to repeat the formula in JPQL/SQL. Hibernate provides **`@Formula`** for mapping a read-only attribute to a **SQL expression**, so that the attribute is evaluated when Hibernate queries the entity.
 
 ```java
 import org.hibernate.annotations.Formula;
@@ -27,28 +27,28 @@ import org.hibernate.annotations.Formula;
 private BigDecimal lineTotal;
 ```
 
-`lineTotal` không cần cột `line_total` trong bảng. Hibernate chèn biểu thức `quantity * unit_price` vào SQL đọc entity, lấy kết quả và gán cho thuộc tính Java. Thuộc tính này có thể được truy cập gần giống một basic attribute bình thường của entity.
+`lineTotal` does not require a `line_total` column in the table. Hibernate inserts the expression `quantity * unit_price` into the SQL that reads the entity, retrieves the result, and assigns it to the Java property. This property can be accessed almost like a normal basic attribute of the entity.
 
-**Điểm chính:** `@Formula` mô tả **biểu thức SQL dùng để đọc giá trị**. Nó không tạo một cột dữ liệu được lưu và không tự quản lý việc ghi ngược giá trị tính toán vào database.
+**Key point:** `@Formula` describes a **SQL expression used to read a value**. It does not create a stored data column and does not automatically manage writing computed values back to the database.
 
-## 2. `@Formula` hoạt động ở lớp nào?
+## 2. At Which Layer Does `@Formula` Operate?
 
-`@Formula` thuộc Hibernate, với tên đầy đủ:
+`@Formula` belongs to Hibernate, with its fully qualified name:
 
 ```java
 org.hibernate.annotations.Formula
 ```
 
-Đây là **extension của Hibernate ORM**, không phải annotation chuẩn `jakarta.persistence`. Ứng dụng dùng Hibernate có thể tiếp tục sử dụng các annotation Jakarta Persistence như `@Entity`, `@Id`, `@Column` và bổ sung `@Formula` tại thuộc tính cần tính bằng SQL.
+This is a **Hibernate ORM extension**, not a standard `jakarta.persistence` annotation. Applications using Hibernate can continue using Jakarta Persistence annotations such as `@Entity`, `@Id`, and `@Column`, and add `@Formula` on properties that need to be computed in SQL.
 
-Luồng đọc có thể hình dung như sau:
+The read flow can be visualized as follows:
 
 ```mermaid
 flowchart LR
     A["Java entity: InvoiceLine"]
     B["Hibernate mapping: @Formula"]
     C["SQL SELECT: quantity * unit_price"]
-    D["Database tính biểu thức"]
+    D["Database evaluates expression"]
     E["JDBC ResultSet"]
     F["InvoiceLine.lineTotal"]
 
@@ -59,25 +59,25 @@ flowchart LR
     E --> F
 ```
 
-Ví dụ bảng `invoice_lines` có dữ liệu:
+For example, suppose the `invoice_lines` table contains:
 
 | id | description | quantity | unit_price |
 |---:|---|---:|---:|
-| 1 | Cáp USB-C | 3 | 89000.00 |
-| 2 | Bàn phím | 12 | 750000.00 |
+| 1 | USB-C Cable | 3 | 89000.00 |
+| 2 | Keyboard | 12 | 750000.00 |
 
-Không cần lưu thêm `line_total`. Khi Hibernate đọc một `InvoiceLine`, database có thể tính:
+There is no need to store an extra `line_total`. When Hibernate reads an `InvoiceLine`, the database can compute:
 
-| id | quantity | unit_price | lineTotal (tính từ SQL) |
+| id | quantity | unit_price | lineTotal (computed from SQL) |
 |---:|---:|---:|---:|
 | 1 | 3 | 89000.00 | 267000.00 |
 | 2 | 12 | 750000.00 | 9000000.00 |
 
-Khác với một câu truy vấn trả về DTO thông thường, `@Formula` làm biểu thức trở thành **một thuộc tính trong mapping của entity**. Nhờ đó, mã đọc entity có thể gọi `getLineTotal()` mà không phải tự dựng công thức trong mọi chỗ sử dụng.
+Unlike an ordinary query returning a DTO, `@Formula` makes the expression **an attribute in the entity mapping**. As a result, code reading the entity can call `getLineTotal()` without reconstructing the formula everywhere it is used.
 
-### 2.1. Thuộc tính tính toán không phải cột vật lý
+### 2.1. Computed Properties Are Not Physical Columns
 
-Giả sử mapping:
+Suppose we have the mapping:
 
 ```java
 @Column(name = "unit_price")
@@ -90,9 +90,9 @@ private int quantity;
 private BigDecimal lineTotal;
 ```
 
-Bảng chỉ cần `unit_price` và `quantity`; **không cần `line_total`**. Khi Hibernate sinh schema, `@Formula` không yêu cầu tạo cột theo tên field Java.
+The table only needs `unit_price` and `quantity`; **`line_total` is not required**. When Hibernate generates the schema, `@Formula` does not require creating a column named after the Java field.
 
-SQL Hibernate có thể phát ra tương đương:
+The SQL emitted by Hibernate may be equivalent to:
 
 ```sql
 SELECT
@@ -104,30 +104,30 @@ FROM invoice_lines il
 WHERE il.id = ?;
 ```
 
-Đây là SQL minh họa. Alias, thứ tự các cột, cách thay thế table alias, cách cast kiểu và SQL chính xác phụ thuộc phiên bản Hibernate và dialect của database.
+This is illustrative SQL. The alias, column order, table alias substitution, type casting, and exact SQL depend on the Hibernate version and database dialect.
 
-### 2.2. Giá trị tính ở đâu?
+### 2.2. Where Is the Value Computed?
 
-Giá trị được tính bởi **database khi thực thi SQL có biểu thức**. Đây không phải một công thức Java tự động tính lại mỗi lần gọi getter.
+The value is computed by the **database when executing the SQL containing the expression**. It is not a Java formula that automatically recalculates every time the getter is called.
 
-Ví dụ:
+For example:
 
 ```java
 InvoiceLine line = em.find(InvoiceLine.class, 1L);
 BigDecimal total = line.getLineTotal();
 ```
 
-Nếu Hibernate đã nạp thuộc tính formula vào entity, getter thường chỉ trả về giá trị Java đã được hydrate. Nó **không mặc nhiên gửi SQL mới mỗi lần đọc**.
+If Hibernate has already loaded the formula property into the entity, the getter typically just returns the hydrated Java value. It **does not automatically send a new SQL query on each read**.
 
-Điểm khác biệt này ảnh hưởng trực tiếp đến tính mới của giá trị khi các cột đầu vào thay đổi; xem mục 7.
+This difference directly affects the freshness of the value when input columns change; see Section 7.
 
-## 3. Ví dụ entity đầy đủ
+## 3. Complete Entity Example
 
-Ta xây dựng một entity `InvoiceLine` có bốn thuộc tính lưu thật và hai thuộc tính được tính bằng `@Formula`.
+We build an `InvoiceLine` entity with four physically stored attributes and two attributes computed via `@Formula`.
 
-### 3.1. Bảng database
+### 3.1. Database Table
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE invoice_lines (
@@ -142,9 +142,9 @@ CREATE TABLE invoice_lines (
 );
 ```
 
-Cú pháp `GENERATED BY DEFAULT AS IDENTITY` và `CHECK` có thể khác giữa các hệ quản trị. Khi triển khai, sử dụng cú pháp DDL tương ứng với PostgreSQL, H2, Oracle, MySQL hoặc database thực tế.
+`GENERATED BY DEFAULT AS IDENTITY` and `CHECK` syntax may vary across database management systems. When implementing, use the DDL syntax appropriate for PostgreSQL, H2, Oracle, MySQL, or your target database.
 
-### 3.2. Mapping bằng Hibernate
+### 3.2. Mapping with Hibernate
 
 ```java
 package com.example.billing;
@@ -187,11 +187,11 @@ public class InvoiceLine {
     )
     private BigDecimal unitPrice;
 
-    // Không có cột "line_total" trong bảng.
+    // No "line_total" column in the table.
     @Formula("quantity * unit_price")
     private BigDecimal lineTotal;
 
-    // Phân loại theo biểu thức SQL.
+    // Classified by a SQL expression.
     @Formula(
         "case when quantity >= 10 " +
         "then 'BULK' else 'REGULAR' end"
@@ -199,7 +199,7 @@ public class InvoiceLine {
     private String quantityCategory;
 
     protected InvoiceLine() {
-        // Constructor dành cho JPA.
+        // Constructor for JPA.
     }
 
     public InvoiceLine(
@@ -268,36 +268,36 @@ public class InvoiceLine {
 }
 ```
 
-Một số ý quan trọng:
+Several important points:
 
-1. `id`, `description`, `quantity` và `unitPrice` tương ứng với cột thật.
-2. `lineTotal` lấy từ phép nhân hai cột ở database.
-3. `quantityCategory` lấy từ biểu thức SQL `CASE`.
-4. Hai thuộc tính formula **không có setter** để thể hiện rõ rằng ứng dụng không cập nhật chúng trực tiếp.
-5. Entity vẫn có thể cập nhật `quantity`, `unitPrice` bằng transaction và dirty checking bình thường.
-6. Kiểu Java của formula phải tương thích với kiểu giá trị do database/JDBC trả về. Với phép toán `DECIMAL`, `BigDecimal` thường là lựa chọn thích hợp.
+1. `id`, `description`, `quantity`, and `unitPrice` correspond to real columns.
+2. `lineTotal` comes from multiplying two columns in the database.
+3. `quantityCategory` comes from a SQL `CASE` expression.
+4. Both formula properties **have no setters** to make it explicit that the application does not update them directly.
+5. The entity can still update `quantity` and `unitPrice` using transactions and normal dirty checking.
+6. The Java type of the formula must be compatible with the value type returned by the database/JDBC. For `DECIMAL` arithmetic, `BigDecimal` is usually the appropriate choice.
 
-### 3.3. Vì sao không đặt `@Column` cho `lineTotal`?
+### 3.3. Why Not Put `@Column` on `lineTotal`?
 
-Nếu viết:
+If you write:
 
 ```java
 @Column(name = "line_total")
 private BigDecimal lineTotal;
 ```
 
-đây là một mapping tới **cột vật lý** `line_total`. Trong khi đó:
+this is a mapping to a **physical column** `line_total`. In contrast:
 
 ```java
 @Formula("quantity * unit_price")
 private BigDecimal lineTotal;
 ```
 
-là mapping tới **biểu thức đọc**. Đó là hai lựa chọn thiết kế khác nhau. Không cần thêm `@Column(name = "line_total")` trên field đang dùng `@Formula` để “đặt tên” cho kết quả công thức; alias đọc do Hibernate quản lý.
+is a mapping to a **read expression**. These are two different design choices. You do not need to add `@Column(name = "line_total")` on a field using `@Formula` just to "name" the formula result; read aliases are managed by Hibernate.
 
-## 4. Persist và đọc giá trị formula
+## 4. Persisting and Reading Formula Values
 
-Trong ứng dụng Java SE có `EntityManagerFactory` và transaction `RESOURCE_LOCAL`, ta có thể tạo dòng hóa đơn như sau:
+In a Java SE application with `EntityManagerFactory` and `RESOURCE_LOCAL` transactions, you can create an invoice line as follows:
 
 ```java
 package com.example.billing;
@@ -334,11 +334,11 @@ public final class InvoiceLineService {
                 em.persist(line);
                 em.flush();
 
-                // Yêu cầu đọc lại từ DB để lấy cả giá trị formula.
+                // Request a re-read from the DB to populate formula values as well.
                 em.refresh(line);
 
                 System.out.println(line.getLineTotal());
-                // 267000.00, tùy scale database
+                // 267000.00, depending on database scale
 
                 System.out.println(
                     line.getQuantityCategory()
@@ -360,11 +360,11 @@ public final class InvoiceLineService {
 }
 ```
 
-Ở đây `persist()` đưa entity mới vào persistence context; `flush()` đồng bộ thao tác insert cần thiết tới database; `refresh()` yêu cầu Hibernate đọc lại entity từ database để đồng bộ cả các giá trị tính bằng SQL.
+Here, `persist()` places the new entity into the persistence context; `flush()` synchronizes the necessary insert operation to the database; `refresh()` tells Hibernate to re-read the entity from the database so that SQL-computed values are also synchronized.
 
-**Không nên mặc định `line.getLineTotal()` đã có giá trị đúng ngay sau khi tạo object Java**, trước khi Hibernate thực hiện một lần đọc phù hợp. `@Formula` không phải getter tính toán tức thời bằng Java.
+**Do not assume `line.getLineTotal()` already holds the correct value immediately after instantiating the Java object**, before Hibernate performs an appropriate read. `@Formula` is not an instantaneous Java-computed getter.
 
-Khi đọc một bản ghi đã tồn tại trong một persistence context mới:
+When reading an existing record in a new persistence context:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -380,21 +380,21 @@ try {
 }
 ```
 
-Hibernate có thể chọn biểu thức formula cùng các cột khác khi nạp entity. Câu SQL không cần lưu `line_total` thành cột vật lý.
+Hibernate can select the formula expression alongside the other columns when loading the entity. The SQL does not need `line_total` stored as a physical column.
 
-### 4.1. `refresh()` không đồng nghĩa `commit()`
+### 4.1. `refresh()` Does Not Mean `commit()`
 
-- `flush()`: đẩy những thay đổi đang chờ của persistence context xuống database trong transaction hiện tại.
-- `refresh()`: nạp lại trạng thái của entity từ database; có thể ghi đè những thay đổi trong bộ nhớ chưa đồng bộ.
-- `commit()`: hoàn tất transaction thành công.
+- `flush()`: pushes pending changes in the persistence context down to the database within the current transaction.
+- `refresh()`: reloads the entity's state from the database; it can overwrite unsynchronized in-memory changes.
+- `commit()`: completes the transaction successfully.
 
-Trong ví dụ, gọi `flush()` rồi `refresh()` là cách minh họa việc đọc lại formula sau khi insert. Trong nghiệp vụ thông thường, không cần tự động `refresh()` sau mọi lần persist/update; chỉ thực hiện khi ứng dụng **thực sự cần một giá trị formula mới** trong chính transaction đó.
+In the example, calling `flush()` followed by `refresh()` illustrates re-reading the formula after an insert. In normal business logic, you do not need to automatically call `refresh()` after every persist/update; only do so when the application **genuinely needs a fresh formula value** within the same transaction.
 
-## 5. Truy vấn theo thuộc tính `@Formula` bằng HQL/JPQL
+## 5. Querying by `@Formula` Properties with HQL/JPQL
 
-Một lợi ích của việc đưa công thức vào Hibernate mapping là thuộc tính tính toán có thể được sử dụng trong truy vấn theo **tên thuộc tính Java**.
+One benefit of putting the formula into the Hibernate mapping is that the computed property can be used in queries by its **Java property name**.
 
-Ví dụ tìm các dòng hóa đơn có thành tiền tối thiểu 500.000:
+For example, finding invoice lines with a line total of at least 500,000:
 
 ```java
 import java.math.BigDecimal;
@@ -413,9 +413,9 @@ List<InvoiceLine> expensiveLines = em.createQuery(
     .getResultList();
 ```
 
-Mã Java sử dụng `line.lineTotal`, **không viết lại `quantity * unit_price` trong câu HQL**.
+The Java code uses `line.lineTotal`, **without rewriting `quantity * unit_price` in the HQL query**.
 
-Hibernate dịch việc tham chiếu thuộc tính formula thành biểu thức SQL phù hợp. Câu SQL có thể tương đương:
+Hibernate translates references to the formula property into the appropriate SQL expression. The resulting SQL may be equivalent to:
 
 ```sql
 SELECT
@@ -429,9 +429,9 @@ WHERE il.quantity * il.unit_price >= ?
 ORDER BY il.quantity * il.unit_price DESC;
 ```
 
-SQL trên chỉ minh họa: Hibernate có thể thay alias, lặp công thức theo cách khác hoặc sử dụng các cấu trúc SQL tùy phiên bản/dialect.
+The SQL above is illustrative: Hibernate may substitute aliases, repeat the formula differently, or use SQL constructs depending on the version and dialect.
 
-### 5.1. Tìm theo phân loại từ `CASE`
+### 5.1. Filtering by a `CASE` Classification
 
 ```java
 List<InvoiceLine> bulkLines = em.createQuery(
@@ -446,9 +446,9 @@ List<InvoiceLine> bulkLines = em.createQuery(
     .getResultList();
 ```
 
-Nếu `quantityCategory` được tính bằng `CASE WHEN quantity >= 10`, Hibernate có thể đưa biểu thức `CASE` vào điều kiện `WHERE`.
+If `quantityCategory` is computed via `CASE WHEN quantity >= 10`, Hibernate can inline the `CASE` expression into the `WHERE` condition.
 
-Có thể sử dụng thuộc tính formula trong Criteria API theo mapping Hibernate:
+You can also use the formula property in the Criteria API according to the Hibernate mapping:
 
 ```java
 var cb = em.getCriteriaBuilder();
@@ -466,11 +466,11 @@ List<InvoiceLine> lines =
         em.createQuery(query).getResultList();
 ```
 
-Mặc dù cú pháp HQL/JPQL/Criteria tương đối quen thuộc, **mapping `@Formula` vẫn phụ thuộc Hibernate**. Khi đổi sang một Jakarta Persistence provider khác, annotation này không được chuẩn JPA bảo đảm hỗ trợ.
+Even though HQL/JPQL/Criteria syntax feels familiar, **the `@Formula` mapping still depends on Hibernate**. If you switch to another Jakarta Persistence provider, this annotation is not guaranteed to be supported by the JPA standard.
 
-### 5.2. Truy vấn DTO thay cho tải entity khi phù hợp
+### 5.2. Querying a DTO Instead of Loading Entities When Appropriate
 
-Khi chỉ cần cột mô tả và thành tiền, ta có thể dùng projection:
+When you only need the description and line total columns, you can use a projection:
 
 ```java
 package com.example.billing;
@@ -501,22 +501,22 @@ List<LineAmountView> views = em.createQuery(
     .getResultList();
 ```
 
-Lúc này Hibernate có thể lấy các giá trị cần thiết cho DTO mà không nhất thiết dựng đầy đủ object graph của entity. Với dashboard hoặc báo cáo, projection thường rõ nhu cầu dữ liệu hơn nạp hàng loạt entity có nhiều association.
+In this case, Hibernate can fetch the needed values for the DTO without necessarily constructing the full entity object graph. For dashboards or reports, projections often express data requirements more clearly than loading batches of entities with many associations.
 
-## 6. Biểu thức SQL có thể làm gì?
+## 6. What Can SQL Expressions Do?
 
-`@Formula` nhận một **SQL expression** dưới dạng chuỗi. Biểu thức được Hibernate đưa vào SQL đọc entity, nên có thể dùng những cấu trúc mà database hỗ trợ.
+`@Formula` accepts a **SQL expression** as a string. The expression is inserted by Hibernate into the SQL that reads the entity, so it can use constructs supported by the database.
 
-### 6.1. Phép toán số học
+### 6.1. Arithmetic Operations
 
 ```java
 @Formula("quantity * unit_price")
 private BigDecimal lineTotal;
 ```
 
-Có thể kết hợp phép cộng, trừ, nhân, chia hoặc hàm số học. Khi tính tiền, cần lưu ý kiểu `DECIMAL` và quy tắc làm tròn của database. Nếu công thức có phép chia, hãy kiểm tra numeric type, scale và trường hợp chia cho zero.
+You can combine addition, subtraction, multiplication, division, or arithmetic functions. When calculating monetary amounts, pay attention to `DECIMAL` types and database rounding rules. If the formula involves division, check numeric types, scale, and division-by-zero cases.
 
-### 6.2. `CASE` để phân loại
+### 6.2. `CASE` for Classification
 
 ```java
 @Formula(
@@ -528,11 +528,11 @@ Có thể kết hợp phép cộng, trừ, nhân, chia hoặc hàm số học. K
 private String quantityCategory;
 ```
 
-Công thức cho phép trả về nhãn phân loại theo quy tắc cố định. Nếu phân loại thay đổi theo thông tin người dùng, chính sách tenant hoặc tham số động của một request, đừng đóng cứng dữ liệu đó vào annotation; hãy cân nhắc truy vấn có tham số hoặc service tính toán theo ngữ cảnh.
+A formula allows returning classification labels based on fixed rules. If the classification varies by user information, tenant policy, or dynamic request parameters, do not hardcode that data into the annotation; consider parameterized queries or a context-aware calculation service.
 
-### 6.3. `COALESCE` và dữ liệu null
+### 6.3. `COALESCE` and Null Data
 
-Giả sử cột `discount_amount` có thể null, còn ứng dụng muốn coi null là zero:
+Suppose the `discount_amount` column can be null, and the application wants to treat null as zero:
 
 ```java
 @Formula(
@@ -541,27 +541,27 @@ Giả sử cột `discount_amount` có thể null, còn ứng dụng muốn coi 
 private BigDecimal netAmount;
 ```
 
-Nếu bất kỳ toán hạng nào có thể null, phép tính SQL thông thường có thể trả null. `COALESCE` giúp định nghĩa fallback phù hợp. Tuy nhiên, cần bảo đảm biểu thức không tạo giá trị âm ngoài quy tắc nghiệp vụ và kiểu kết quả tương thích với `BigDecimal`.
+If any operand can be null, standard SQL arithmetic can return null. `COALESCE` helps define an appropriate fallback. However, make sure the expression does not produce negative values violating business rules and that the result type is compatible with `BigDecimal`.
 
-### 6.4. Hàm chuỗi và thời gian
+### 6.4. String and Date/Time Functions
 
-Ví dụ SQL dùng hàm chuỗi hoặc ngày giờ:
+Example SQL using a string or date/time function:
 
 ```java
-// Ví dụ phụ thuộc khả năng của SQL dialect:
+// Example depends on the capabilities of the SQL dialect:
 @Formula("upper(product_code)")
 private String normalizedCode;
 ```
 
-Hàm `upper` tương đối phổ biến; các biểu thức nối chuỗi, ngày tháng, JSON, hàm window và cast có thể khác đáng kể giữa PostgreSQL, MySQL, Oracle, SQL Server và H2. `@Formula` chứa SQL native **không được Hibernate tự chuyển thành biểu thức chuẩn liên cơ sở dữ liệu trong mọi trường hợp**.
+The `upper` function is fairly common; expressions for string concatenation, dates, JSON, window functions, and casts can differ significantly across PostgreSQL, MySQL, Oracle, SQL Server, and H2. `@Formula` contains native SQL that **is not automatically translated by Hibernate into a cross-database standard expression in all cases**.
 
-Khi cần hỗ trợ nhiều dialect, xem xét dùng các hàm đã được Hibernate đăng ký, `DialectOverride.Formula` ở phiên bản hỗ trợ, hoặc thiết kế các mapping/query riêng theo database. Cần kiểm tra SQL thật khi chuyển dialect.
+When you need to support multiple dialects, consider using Hibernate-registered functions, `DialectOverride.Formula` in supported versions, or designing database-specific mappings/queries. Always inspect the actual generated SQL when switching dialects.
 
-## 7. Giá trị formula có thể cũ trong persistence context
+## 7. Formula Values Can Be Stale in the Persistence Context
 
-Đây là khác biệt dễ gây lỗi nhất giữa `@Formula` và getter Java.
+This is the most error-prone difference between `@Formula` and a Java getter.
 
-Giả sử một dòng hóa đơn đang được quản lý:
+Suppose an invoice line is currently managed:
 
 ```java
 InvoiceLine line = em.find(InvoiceLine.class, lineId);
@@ -570,15 +570,15 @@ BigDecimal before = line.getLineTotal();
 
 line.changeQuantity(20);
 
-// KHÔNG NÊN giả định giá trị formula đã được tính lại ngay.
+// DO NOT assume the formula value has been recalculated immediately.
 BigDecimal afterChange = line.getLineTotal();
 ```
 
-Ở đoạn này, `quantity` đã đổi trong Java, nhưng `lineTotal` là **kết quả của lần SQL đọc gần nhất**. Nó không nhất thiết đổi khi gọi `changeQuantity`. Hibernate không tự hiểu rằng cần chạy lại biểu thức SQL ngay sau mỗi setter.
+Here, `quantity` has changed in Java, but `lineTotal` is **the result of the most recent SQL read**. It does not necessarily change when `changeQuantity` is called. Hibernate does not automatically know that it needs to re-run the SQL expression after every setter.
 
-### 7.1. Cập nhật và nạp lại có chủ đích
+### 7.1. Deliberate Update and Reload
 
-Nếu cần giá trị mới trong cùng transaction:
+If you need the fresh value within the same transaction:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -588,8 +588,8 @@ try {
     InvoiceLine line = em.find(InvoiceLine.class, lineId);
 
     line.changeQuantity(20);
-    em.flush();    // Đồng bộ quantity mới xuống database.
-    em.refresh(line); // Nạp lại formula từ SQL SELECT.
+    em.flush();    // Sync the new quantity to the database.
+    em.refresh(line); // Reload the formula from a SQL SELECT.
 
     System.out.println(line.getLineTotal());
 
@@ -602,46 +602,46 @@ try {
 }
 ```
 
-Hành vi `refresh` phải được sử dụng cẩn trọng: nếu entity còn thay đổi chưa flush, việc refresh có thể ghi đè chúng bằng trạng thái database. Mẫu trên flush trước rồi mới refresh là một cách nêu rõ thứ tự trong ví dụ.
+The `refresh` behavior must be used carefully: if the entity still has unflushed changes, refreshing can overwrite them with database state. The pattern above—flushing first, then refreshing—is one way to make the ordering explicit in the example.
 
-Một lựa chọn khác là kết thúc transaction, tạo persistence context mới rồi đọc lại. Việc mở context mới tránh một số trạng thái cũ trong first-level cache, nhưng vẫn phải cân nhắc second-level cache và dữ liệu bị cập nhật ngoài ORM.
+Another option is to end the transaction, open a new persistence context, and read again. Opening a new context avoids some stale state in the first-level cache, though you still need to consider the second-level cache and data updated outside the ORM.
 
-### 7.2. `@Formula` có tham gia `INSERT` và `UPDATE` không?
+### 7.2. Does `@Formula` Participate in `INSERT` and `UPDATE`?
 
-Về nguyên tắc, giá trị formula **chỉ đọc** từ SQL expression:
+In principle, a formula value is **read-only** from a SQL expression:
 
 ```java
 @Formula("quantity * unit_price")
 private BigDecimal lineTotal;
 ```
 
-Hibernate không đưa `lineTotal` thành cột ghi trong `INSERT` hay `UPDATE` thông thường.
+Hibernate does not include `lineTotal` as a writable column in ordinary `INSERT` or `UPDATE` statements.
 
-Giả sử dòng có quantity 3, unit price 89.000, và code dùng reflection hoặc setter để thay `lineTotal` thành 1.000:
+Suppose a line has quantity 3, unit price 89,000, and code uses reflection or a setter to change `lineTotal` to 1,000:
 
 ```text
 quantity = 3
 unit_price = 89000
-lineTotal trong Java bị đặt thủ công thành 1000
+lineTotal in Java was manually set to 1000
 ```
 
-Sự thay đổi `lineTotal` này **không cập nhật công thức hay database**. Khi entity được nạp lại từ SQL, biểu thức sẽ trả thành tiền theo các cột thực. Do đó, tốt nhất không cung cấp setter công khai cho field formula.
+This change to `lineTotal` **does not update the formula or the database**. When the entity is reloaded from SQL, the expression will return the line total based on the actual columns. Therefore, it is best not to expose a public setter for a formula field.
 
-**Read-only ở đây là thuộc tính**, không phải toàn entity. Những field có `@Column` và cho phép cập nhật như `quantity` hoặc `unitPrice` vẫn có thể được lưu qua dirty checking.
+**Read-only here applies to the property**, not the entire entity. Fields with `@Column` that allow updates, such as `quantity` or `unitPrice`, can still be persisted via dirty checking.
 
-### 7.3. Cập nhật từ bên ngoài Hibernate
+### 7.3. Updates from Outside Hibernate
 
-Nếu một script SQL, trigger, service khác hoặc batch job thay đổi các cột dùng trong công thức, entity đã được tải trong một persistence context **không tự động được cập nhật**. Hibernate không quan sát mọi thay đổi từ bên ngoài.
+If a SQL script, trigger, another service, or batch job changes the columns used in the formula, an entity already loaded in a persistence context **is not automatically updated**. Hibernate does not observe every external change.
 
-Cần quyết định lúc nào làm mới entity, đóng/mở context hoặc vô hiệu hóa cache liên quan. Tránh dùng một giá trị formula đã hydrate làm nguồn sự thật tuyệt đối nếu dữ liệu bên dưới đang bị cập nhật liên tục từ nhiều hệ thống.
+You need to decide when to refresh the entity, close/reopen the context, or invalidate related caches. Avoid treating a hydrated formula value as an absolute source of truth if the underlying data is continuously modified by multiple systems.
 
-## 8. `@Formula` với subquery tương quan
+## 8. `@Formula` with a Correlated Subquery
 
-Ngoài biểu thức tính từ các cột của cùng một bảng, `@Formula` còn có thể nhận một **subquery vô hướng** tính ra một giá trị.
+In addition to expressions computed from columns of the same table, `@Formula` can also take a **scalar subquery** computing a single value.
 
-Bài toán: mỗi khách hàng cần hiển thị số đơn hàng của họ.
+Problem: each customer needs to display their order count.
 
-Giả sử:
+Suppose:
 
 ```sql
 CREATE TABLE customers (
@@ -657,7 +657,7 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Ta có thể ánh xạ một thuộc tính `orderCount` vào một subquery:
+We can map an `orderCount` property to a subquery:
 
 ```java
 package com.example.sales;
@@ -703,9 +703,9 @@ public class Customer {
 }
 ```
 
-Trong ví dụ, `customer_pk` là cột khóa chính của **hàng customer bên ngoài subquery**, còn `po.customer_fk` là FK của bảng đơn hàng. Đặt tên khác nhau giúp dễ nhận diện tương quan. Hibernate sẽ đưa formula vào SQL với cơ chế gắn table alias phù hợp cho mapping; SQL chính xác cần được kiểm tra trên dialect/version đang sử dụng.
+In the example, `customer_pk` is the primary key column of the **outer customer row**, while `po.customer_fk` is the FK of the orders table. Using distinct names makes the correlation easier to recognize. Hibernate integrates the formula into SQL with the appropriate table-aliasing mechanism for the mapping; the exact SQL should be verified on the dialect/version in use.
 
-Một ý tưởng SQL tương đương:
+An equivalent SQL idea:
 
 ```sql
 SELECT
@@ -720,28 +720,28 @@ FROM customers c
 WHERE c.customer_pk = ?;
 ```
 
-Đây là **subquery tương quan** (*correlated subquery*): nó tham chiếu hàng `customers` đang được SELECT.
+This is a **correlated subquery**: it references the `customers` row currently being selected.
 
-### 8.1. Cẩn thận với tên cột và alias trong subquery
+### 8.1. Be Careful with Column Names and Aliases in Subqueries
 
-Khi viết:
+When writing:
 
 ```sql
 WHERE po.customer_fk = id
 ```
 
-nếu cả bảng trong subquery và bảng bên ngoài đều có cột `id`, việc phân giải tên `id` có thể không mang nghĩa như tác giả mong muốn. Một số cấu trúc SQL cho phép tên không qualified tham chiếu tới bảng trong cùng scope trước.
+if both the subquery table and the outer table have an `id` column, resolving the name `id` may not mean what the author intended. Some SQL constructs resolve unqualified names to the table in the innermost scope first.
 
-Vì vậy, khi dùng `@Formula` với subquery:
+Therefore, when using `@Formula` with a subquery:
 
-- Chọn tên cột rõ ràng và tránh các tham chiếu mơ hồ.
-- Hiểu cách Hibernate xử lý table alias của formula đối với dialect đang dùng.
-- Kiểm tra SQL phát ra và tính đúng đắn của điều kiện tương quan trong môi trường tích hợp.
-- Không lấy ví dụ minh họa làm cam kết một biểu thức SQL chạy nguyên xi trên mọi database/Hibernate version.
+- Choose clear column names and avoid ambiguous references.
+- Understand how Hibernate handles table aliasing for formulas in your target dialect.
+- Verify the generated SQL and the correctness of the correlation condition in an integration environment.
+- Do not treat illustrative examples as a guarantee that a SQL expression will run verbatim on every database/Hibernate version.
 
-### 8.2. Subquery tính tổng tiền
+### 8.2. Subquery Summing Amounts
 
-Cùng kỹ thuật có thể tính tổng các bản ghi liên quan:
+The same technique can sum related records:
 
 ```java
 @Formula("""
@@ -752,34 +752,34 @@ Cùng kỹ thuật có thể tính tổng các bản ghi liên quan:
 private BigDecimal lifetimeOrderTotal;
 ```
 
-Đoạn này **giả định** bảng `purchase_orders` có cột `total_amount` kiểu số phù hợp; đây là một công thức mở rộng của schema minh họa, cần thêm cột tương ứng nếu triển khai.
+This snippet **assumes** the `purchase_orders` table has a numeric `total_amount` column; it is an extension of the illustrative schema, and the corresponding column must be added if implemented.
 
-Khi tổng hợp dữ liệu liên quan, đặc biệt nếu mỗi khách hàng có nhiều đơn hàng, cần đo chi phí của correlated subquery so với một truy vấn aggregate riêng hoặc giải pháp tổng hợp dữ liệu đã được vật hóa.
+When aggregating related data—especially if each customer has many orders—measure the cost of a correlated subquery compared to a dedicated aggregate query or a materialized aggregation solution.
 
-### 8.3. Cơ chế lọc tenant và soft delete
+### 8.3. Tenant Filtering and Soft Delete Mechanisms
 
-Một subquery SQL nằm trong `@Formula` không mặc nhiên thừa hưởng tất cả điều kiện bảo mật hoặc lọc nghiệp vụ mà ứng dụng áp dụng cho những truy vấn entity khác. Ví dụ nếu bảng `purchase_orders` có cột `deleted` hoặc `tenant_id`, phép `count(*)` trần có thể đếm cả dữ liệu đã xóa mềm hoặc thuộc phạm vi ngoài dự kiến.
+A SQL subquery inside `@Formula` does not automatically inherit all security conditions or business filters that the application applies to other entity queries. For example, if `purchase_orders` has a `deleted` or `tenant_id` column, a bare `count(*)` may count soft-deleted rows or rows outside the expected scope.
 
-Khi tính một giá trị có ý nghĩa với người dùng/tenant, cần **đưa quy tắc lọc vào biểu thức hoặc lựa chọn kiến trúc truy vấn khác**. Không coi `@Filter`/`@Where`/`@SQLRestriction` ở các entity khác là bằng chứng chắc chắn rằng một subquery SQL viết tay sẽ tự động được áp dụng cùng điều kiện.
+When computing a value meaningful to a user/tenant, **include the filtering rules in the expression or choose a different query architecture**. Do not treat `@Filter`/`@Where`/`@SQLRestriction` on other entities as a guarantee that a hand-written SQL subquery will automatically receive the same conditions.
 
-Nếu số đếm phải phụ thuộc vào **người đang đăng nhập** hoặc tham số runtime của request, `@Formula` thường không phù hợp vì annotation chứa SQL cố định; nên dùng query có tham số, projection hoặc service phù hợp với ranh giới quyền truy cập.
+If the count must depend on the **currently logged-in user** or a runtime request parameter, `@Formula` is usually not suitable because the annotation holds static SQL; use a parameterized query, projection, or service aligned with access control boundaries.
 
-## 9. Hiệu năng của công thức SQL
+## 9. Performance of SQL Formulas
 
-`@Formula` giúp mapping gọn nhưng không làm cho phép tính SQL trở nên miễn phí.
+`@Formula` keeps mappings concise, but it does not make SQL computation free.
 
-### 9.1. Biểu thức đơn giản trên cùng hàng
+### 9.1. Simple Expressions on the Same Row
 
 ```java
 @Formula("quantity * unit_price")
 private BigDecimal lineTotal;
 ```
 
-Phép nhân từ hai cột cùng hàng thường có chi phí thấp. Với số lượng bản ghi vừa phải, đây có thể là lựa chọn hợp lý để tránh lưu một cột bị dư thừa.
+Multiplying two columns on the same row generally has low cost. With a moderate number of rows, this can be a reasonable choice to avoid storing a redundant column.
 
-Tuy vậy, nếu truy vấn hàng triệu dòng và lọc/sắp xếp theo formula, database có thể cần tính biểu thức cho nhiều hàng. Đôi khi index thông thường trên từng cột không đủ để tối ưu điều kiện `quantity * unit_price >= ?`; một functional/expression index hoặc cột generated có index có thể phù hợp tùy database.
+However, if you query millions of rows and filter/sort by the formula, the database may have to evaluate the expression for many rows. Sometimes standard indexes on individual columns are not enough to optimize `quantity * unit_price >= ?`; a functional/expression index or an indexed generated column may be appropriate depending on the database.
 
-### 9.2. Subquery có thể tốn chi phí trên mỗi hàng
+### 9.2. Subqueries Can Be Expensive Per Row
 
 ```java
 @Formula("""
@@ -790,24 +790,24 @@ Tuy vậy, nếu truy vấn hàng triệu dòng và lọc/sắp xếp theo formu
 private Long orderCount;
 ```
 
-Khi đọc hàng nghìn khách hàng, SQL có thể yêu cầu database đánh giá subquery theo nhiều hàng của truy vấn ngoài. Có thể database tối ưu/rewrite được, nhưng không nên mặc định.
+When reading thousands of customers, the SQL may require the database to evaluate the subquery for many outer query rows. The database may optimize or rewrite it, but you should not assume it will.
 
-Điều này **không nhất thiết là lỗi N+1 JDBC query**: có thể chỉ một SQL statement chứa correlated subquery, nhưng database vẫn phải thực hiện lượng công việc lớn. Phân biệt:
+This **is not necessarily an ORM/JDBC N+1 query bug**: there may be only a single SQL statement containing a correlated subquery, yet the database still has to do a large amount of work. Distinguish between:
 
-- **N+1 ở tầng ORM/JDBC:** nhiều lần round-trip SQL khi truy cập association lazy.
-- **Correlated subquery đắt:** một câu SQL chứa biểu thức có thể tốn nhiều lần tìm/đếm trong database.
+- **N+1 at the ORM/JDBC layer:** multiple SQL round-trips when accessing lazy associations.
+- **Expensive correlated subquery:** a single SQL statement containing an expression that performs many lookups/counts inside the database.
 
-Các biện pháp thường cân nhắc:
+Common mitigations to consider:
 
-1. Tạo index ở cột tham chiếu, ví dụ `purchase_orders.customer_fk`.
-2. Xem execution plan của truy vấn thực tế.
-3. Giảm số hàng đọc hoặc phân trang.
-4. Dùng một query aggregate chuyên biệt nếu chỉ cần báo cáo.
-5. Vật hóa kết quả hoặc dùng bảng summary nếu phép tính quá tốn kém và yêu cầu về độ mới cho phép.
+1. Create an index on the referencing column, e.g. `purchase_orders.customer_fk`.
+2. Inspect the execution plan of the actual query.
+3. Reduce the number of rows read or paginate.
+4. Use a dedicated aggregate query if it is only needed for reporting.
+5. Materialize the result or use a summary table if the computation is too expensive and freshness requirements allow it.
 
-### 9.3. Công thức có thể xuất hiện nhiều lần trong SQL
+### 9.3. A Formula May Appear Multiple Times in SQL
 
-Khi truy vấn `lineTotal` trong `SELECT`, `WHERE` và `ORDER BY`, Hibernate/database có thể đưa biểu thức tính toán vào nhiều phần của một SQL:
+When querying `lineTotal` in `SELECT`, `WHERE`, and `ORDER BY`, Hibernate/the database may place the computed expression in multiple parts of a single SQL statement:
 
 ```sql
 SELECT quantity * unit_price
@@ -816,62 +816,62 @@ WHERE quantity * unit_price > ?
 ORDER BY quantity * unit_price DESC;
 ```
 
-Không giả định rằng Hibernate luôn tái sử dụng alias trong mọi clause, hoặc database luôn cache kết quả của biểu thức. Nếu một formula chứa subquery rất nặng, dùng thuộc tính đó làm điều kiện sort/filter có thể tạo workload lớn hơn mong đợi.
+Do not assume that Hibernate always reuses an alias across every clause, or that the database always caches the expression result. If a formula contains a very heavy subquery, using that property for filtering/sorting can create a larger workload than expected.
 
-### 9.4. Công thức thường được đọc cùng entity
+### 9.4. Formulas Are Typically Loaded with the Entity
 
-Với basic formula mapping thông thường, Hibernate có thể thêm biểu thức vào lệnh SELECT khi nạp entity, kể cả khi code sau đó không gọi getter formula. Do đó, một formula đắt có thể ảnh hưởng cả những use case chỉ cần các cột cơ bản.
+With standard basic formula mapping, Hibernate may include the expression in the SELECT statement whenever loading the entity, even if the code never calls the formula getter afterward. Thus, an expensive formula can impact use cases that only need the basic columns.
 
-Các chiến lược lazy loading basic attribute cần cấu hình/bytecode enhancement và có giới hạn riêng theo phiên bản; không nên mặc định thêm `@Basic(fetch = LAZY)` là đủ để mọi formula trở thành tải muộn.
+Lazy-loading strategies for basic attributes require configuration/bytecode enhancement and have version-specific limitations; you should not assume that merely adding `@Basic(fetch = LAZY)` makes every formula lazy-loaded.
 
-Nếu chỉ một vài màn hình cần số đếm phức tạp, nhiều khi nên đưa công thức vào **truy vấn báo cáo riêng** thay vì mapping trên entity được nạp ở khắp ứng dụng.
+If only a few screens need complex counts, it is often better to put the formula in a **dedicated reporting query** rather than mapping it on an entity loaded throughout the application.
 
-## 10. Tác động của first-level cache và second-level cache
+## 10. Impact of First-Level Cache and Second-Level Cache
 
-### 10.1. First-level cache
+### 10.1. First-Level Cache
 
-Hibernate quản lý entity trong persistence context của `Session`/`EntityManager`. Khi entity đã được tải:
+Hibernate manages entities in the persistence context of a `Session`/`EntityManager`. Once an entity is loaded:
 
 ```java
 InvoiceLine first = em.find(InvoiceLine.class, id);
 InvoiceLine second = em.find(InvoiceLine.class, id);
 ```
 
-Trong cùng persistence context, Hibernate thường trả cùng một managed instance cho cùng loại entity và ID. Vì vậy, lần `find` thứ hai không nhất thiết thực thi SELECT mới hay tính lại `@Formula`. Muốn cập nhật trạng thái đang giữ, dùng `refresh` trong tình huống phù hợp hoặc đọc lại ở context mới.
+Within the same persistence context, Hibernate typically returns the same managed instance for the same entity type and ID. Therefore, the second `find` does not necessarily execute a new SELECT or recompute `@Formula`. To update the held state, use `refresh` where appropriate or re-read in a new context.
 
-### 10.2. Second-level cache
+### 10.2. Second-Level Cache
 
-Nếu bật cache cấp hai cho entity, ứng dụng cần cân nhắc vòng đời của **trạng thái derived** và dữ liệu bên dưới. Một formula có thể phụ thuộc vào:
+If second-level caching is enabled for the entity, the application must consider the lifecycle of **derived state** and its underlying data. A formula may depend on:
 
-- Cột của cùng hàng entity.
-- Bảng khác qua correlated subquery.
-- Hàm database hoặc trạng thái bên ngoài.
-- Dữ liệu do service khác cập nhật.
+- Columns of the same entity row.
+- Other tables via a correlated subquery.
+- Database functions or external state.
+- Data updated by another service.
 
-Khi công thức phụ thuộc dữ liệu ở bảng khác, việc sửa bảng đó **không tự bảo đảm** cache entity chứa formula được làm mới theo nhu cầu. Tùy mapping, cache provider và chiến lược invalidation, một giá trị đã được hydrate có thể cũ. Cần xác định rõ yêu cầu về độ mới; nếu tính toán thay đổi thường xuyên, có thể chọn query riêng hoặc tránh cache entity có thuộc tính derived đắt/nhạy cảm.
+When a formula depends on data in another table, modifying that table **does not automatically guarantee** that the cached entity containing the formula is refreshed as needed. Depending on the mapping, cache provider, and invalidation strategy, a hydrated value may become stale. Clarify freshness requirements; if the computation changes frequently, consider a dedicated query or avoid caching entities with expensive/sensitive derived properties.
 
-### 10.3. Công thức dùng hàm thay đổi theo thời gian
+### 10.3. Formulas Using Time-Varying Functions
 
-Ví dụ một công thức liên quan `CURRENT_TIMESTAMP` hoặc ngày hiện tại có thể cho kết quả khác ở hai thời điểm, kể cả khi bản ghi không thay đổi. Nếu mapping entity/cache giữ kết quả đã đọc, giá trị trong Java không tự chạy theo đồng hồ thực.
+For example, a formula involving `CURRENT_TIMESTAMP` or the current date can yield different results at two points in time even if the record has not changed. If the entity mapping or cache holds the read value, the Java value does not automatically tick forward with wall-clock time.
 
-Với “còn hạn ở thời điểm hiện tại?”, thường dễ hiểu hơn nếu lưu `expiresAt` và so sánh với `Clock.instant()` hoặc dùng truy vấn có tham số `:now`. Chỉ dùng `@Formula` với hàm thời gian động khi đã chấp nhận rõ mô hình tải/caching của giá trị.
+For "is it still valid right now?", it is usually clearer to store `expiresAt` and compare it against `Clock.instant()` or use a query with a `:now` parameter. Only use `@Formula` with dynamic time functions when you have explicitly accepted the loading/caching model of the value.
 
-## 11. So sánh `@Formula` với các lựa chọn khác
+## 11. Comparing `@Formula` with Other Options
 
-| Cách làm | Giá trị được tính ở đâu? | Có thể dùng trực tiếp trong WHERE/ORDER BY theo property? | Có cột vật lý? | Mức phụ thuộc Hibernate |
+| Approach | Where Is the Value Computed? | Can Be Used Directly in WHERE/ORDER BY by Property? | Physical Column? | Hibernate Dependency |
 |---|---|---|---|---|
-| Getter Java tính toán | Trong JVM, khi gọi method | Không tự động thành property SQL truy vấn được | Không | Không cần Hibernate |
-| `@Transient` + tính giá trị ở service/getter | Trong JVM | Không thông qua mapping ORM của field transient | Không | Chuẩn JPA cho việc loại field khỏi mapping |
-| `@Formula` | Database, tại thời điểm đọc SQL | Có, qua Hibernate mapping của property | Không cần | Hibernate-specific |
-| `@Column(insertable=false, updatable=false)` | Đọc giá trị cột có sẵn | Có | **Có** | Annotation chuẩn JPA |
-| `@ColumnTransformer` | Database, biến đổi khi đọc/ghi cột thực | Có thể theo mapping | **Có** | Hibernate-specific |
-| Generated/computed column của database | Database quản lý biểu thức cột | Có nếu cột được mapping/truy vấn | **Có cột schema**, có thể virtual hoặc stored tùy DB | Phụ thuộc database/schema |
-| DTO projection bằng JPQL/SQL | Database tính kết quả truy vấn riêng | Trong chính query đó | Không cần | Có thể viết portable bằng JPQL |
-| View/materialized view | Database tính theo định nghĩa view | Truy vấn view như nguồn dữ liệu | View có thể không lưu; materialized view có lưu | Phụ thuộc thiết kế database |
+| Computed Java getter | In the JVM, when calling the method | Does not automatically become a queryable SQL property | No | Does not require Hibernate |
+| `@Transient` + computed in service/getter | In the JVM | Not via ORM mapping of a transient field | No | Standard JPA for excluding a field from mapping |
+| `@Formula` | Database, at SQL read time | Yes, via Hibernate property mapping | Not required | Hibernate-specific |
+| `@Column(insertable=false, updatable=false)` | Reads an existing column value | Yes | **Yes** | Standard JPA annotation |
+| `@ColumnTransformer` | Database, transforms when reading/writing a real column | Possible depending on mapping | **Yes** | Hibernate-specific |
+| Database generated/computed column | Database manages the column expression | Yes, if the column is mapped/queried | **Has schema column**, virtual or stored depending on DB | Database/schema-dependent |
+| DTO projection via JPQL/SQL | Database computes query result separately | Within that query | Not required | Can be written portably in JPQL |
+| View/materialized view | Database computes per view definition | Query the view as a data source | View may not store rows; materialized view stores rows | Database design-dependent |
 
-### 11.1. `@Formula` và getter Java
+### 11.1. `@Formula` vs. Java Getter
 
-Nếu chỉ cần hiển thị thành tiền sau khi code vừa đổi `quantity` trong bộ nhớ:
+If you only need to display the line total after code has just changed `quantity` in memory:
 
 ```java
 public BigDecimal calculateLineTotal() {
@@ -881,26 +881,26 @@ public BigDecimal calculateLineTotal() {
 }
 ```
 
-Getter/biểu thức Java có thể phù hợp hơn, vì luôn dựa trên trạng thái Java hiện tại. Với `@Formula`, giá trị phản ánh lần SQL đọc gần nhất và không tự đổi ngay sau setter.
+A Java getter/expression may be more suitable because it is always based on the current Java state. With `@Formula`, the value reflects the last SQL read and does not change immediately after a setter.
 
-Ngược lại, nếu cần tìm các invoice line có tổng tiền lớn hơn một ngưỡng, `@Formula` giúp biểu thức xuất hiện trong câu SQL WHERE, không phải tải toàn bộ entity về JVM rồi lọc.
+Conversely, if you need to find invoice lines whose total exceeds a threshold, `@Formula` allows the expression to appear in the SQL WHERE clause instead of loading all entities into the JVM and filtering them.
 
-Có thể sử dụng **cả hai** khi thực sự cần hai ngữ nghĩa: một method Java tính giá trị hiện tại để kiểm tra nghiệp vụ và một formula read-only để tìm kiếm/truy vấn SQL. Tuy nhiên, nếu hai cách tính có thể chênh do làm tròn, null hoặc precision, phải định nghĩa quy tắc tính toán thống nhất.
+You can use **both** when you genuinely need both semantics: a Java method computing the current value for business checks and a read-only formula for SQL searching/querying. However, if the two calculations can diverge due to rounding, null, or precision, you must define a consistent calculation rule.
 
-### 11.2. `@Formula` và `@Transient`
+### 11.2. `@Formula` vs. `@Transient`
 
-`@Transient` có nghĩa một field không được persistence provider mapping:
+`@Transient` means a field is not mapped by the persistence provider:
 
 ```java
 @Transient
 private BigDecimal calculatedInJava;
 ```
 
-Field này có thể được ứng dụng tự gán hoặc tính, nhưng Hibernate không chèn nó vào SELECT và không cho phép tham chiếu như một persistent path trong HQL. `@Formula` ngược lại vẫn là một mapped persistent attribute ở phía đọc.
+This field can be assigned or computed by the application, but Hibernate does not include it in SELECT statements and does not allow referencing it as a persistent path in HQL. `@Formula`, by contrast, remains a mapped persistent attribute on the read side.
 
-### 11.3. `@Formula` và `@ColumnTransformer`
+### 11.3. `@Formula` vs. `@ColumnTransformer`
 
-Hibernate `@ColumnTransformer` phục vụ việc biểu diễn một cột qua phép biến đổi đọc/ghi. Ví dụ cách đọc một giá trị đã biến đổi trong database:
+Hibernate `@ColumnTransformer` serves to represent a column via read/write transformations. For example, reading a value transformed in the database:
 
 ```java
 import org.hibernate.annotations.ColumnTransformer;
@@ -913,52 +913,52 @@ import org.hibernate.annotations.ColumnTransformer;
 private BigDecimal amountInCurrency;
 ```
 
-Đây chỉ là **minh họa** cho cú pháp `read`/`write`. Biểu thức thực tế phải khớp kiểu SQL, precision, quy tắc làm tròn và dialect. `ColumnTransformer` là lựa chọn khi có **cột thật** cần chuyển đổi lúc đọc/ghi, trong khi `@Formula` dành cho **giá trị suy ra chỉ đọc** và không có phép ghi tương ứng.
+This is only an **illustration** of `read`/`write` syntax. Actual expressions must match SQL types, precision, rounding rules, and dialect. `ColumnTransformer` is the choice when there is a **real column** that needs conversion on read/write, whereas `@Formula` is for **read-only derived values** with no corresponding write operation.
 
-### 11.4. `@Formula` và generated column
+### 11.4. `@Formula` vs. Generated Column
 
-Database có thể cung cấp cột được tính từ các cột khác, ví dụ ở hệ quản trị có hỗ trợ:
+A database can provide a column computed from other columns, for instance in systems that support:
 
 ```sql
--- Cú pháp chỉ mang tính minh họa và phụ thuộc database.
+-- Syntax is illustrative and database-dependent.
 ALTER TABLE invoice_lines
 ADD COLUMN line_total DECIMAL(21, 2)
 GENERATED ALWAYS AS (quantity * unit_price) STORED;
 ```
 
-Lúc này `line_total` là **cột được định nghĩa trong schema** và database quản lý cách tính. Ứng dụng có thể ánh xạ nó như cột chỉ đọc, và tùy nhu cầu có thể cần cấu hình để Hibernate nạp lại giá trị do database sinh.
+Here, `line_total` is a **column defined in the schema**, and the database manages how it is computed. The application can map it as a read-only column, and depending on requirements, configure Hibernate to reload the database-generated value.
 
-Ưu điểm tiềm năng của generated column là hỗ trợ index hoặc tối ưu schema, nhưng khả năng `VIRTUAL`/`STORED`, ngôn ngữ biểu thức, ràng buộc và cách cập nhật khác theo database. `@Formula` không yêu cầu thay schema và linh hoạt hơn khi chỉ tính giá trị khi đọc; generated column có thể thích hợp nếu công thức là một phần chính thức của mô hình dữ liệu.
+Potential advantages of generated columns include index support or schema-level optimization, though `VIRTUAL`/`STORED` capabilities, expression languages, constraints, and update behavior vary by database. `@Formula` requires no schema changes and is more flexible for read-time calculations; a generated column may be appropriate if the formula is an official part of the data model.
 
-### 11.5. `@Formula` không thay cho `@JoinFormula`
+### 11.5. `@Formula` Does Not Replace `@JoinFormula`
 
-Hibernate còn có `@JoinFormula` dùng trong một số mapping association đặc biệt, nơi điều kiện join được biểu diễn bằng SQL fragment. `@Formula` ở đây dùng để ánh xạ **một thuộc tính giá trị**, thường như `BigDecimal`, `String`, `Integer` hoặc kiểu cơ bản khác.
+Hibernate also has `@JoinFormula`, used in specialized association mappings where the join condition is expressed as a SQL fragment. `@Formula` here is used to map **a value attribute**, typically `BigDecimal`, `String`, `Integer`, or another basic type.
 
-Nếu cần xây dựng liên kết entity qua một join expression thay vì cột FK thông thường, hãy nghiên cứu `@JoinFormula`/`@JoinColumnOrFormula` theo ngữ nghĩa association, thay vì cố coi một field entity reference là basic computed scalar.
+If you need to build an entity association via a join expression rather than a regular FK column, study `@JoinFormula`/`@JoinColumnOrFormula` with association semantics instead of trying to treat an entity reference field as a basic computed scalar.
 
-## 12. Kiểu dữ liệu, null, precision và tính tương thích
+## 12. Data Types, Null, Precision, and Compatibility
 
-### 12.1. SQL phải trả kiểu phù hợp với Java
+### 12.1. SQL Must Return a Type Compatible with Java
 
-Ví dụ:
+For example:
 
 ```java
 @Formula("quantity * unit_price")
 private BigDecimal lineTotal;
 ```
 
-Nếu `unit_price` có kiểu DECIMAL, phép toán thường có kết quả numeric phù hợp `BigDecimal`. Nhưng khi kết hợp phép chia, `CASE` hoặc `COALESCE` giữa các nhánh có kiểu khác nhau, database có thể suy ra kiểu JDBC khác với kỳ vọng.
+If `unit_price` has type DECIMAL, the operation usually yields a numeric result compatible with `BigDecimal`. However, when combining division, `CASE`, or `COALESCE` across branches of different types, the database may infer a JDBC type different from what you expect.
 
-Các tình huống nên lưu ý:
+Cases to watch for:
 
-- `COUNT(*)` thường trả giá trị kiểu số nguyên lớn; `Long` là lựa chọn thường hợp lý.
-- `SUM(...)` có thể trả `NULL` khi không có hàng phù hợp; cân nhắc `COALESCE`.
-- Phép chia nguyên có thể làm mất phần thập phân; cần cast hoặc literal thập phân phù hợp.
-- `CASE` nên trả các giá trị có kiểu tương thích ở mọi nhánh.
-- String concatenation và boolean literal khác giữa nhiều SQL dialect.
-- Khi cần số tiền, phải thống nhất scale, rounding và kiểu cột; đừng dùng `double` chỉ vì công thức có phép chia.
+- `COUNT(*)` usually returns a large integer type; `Long` is commonly a sensible choice.
+- `SUM(...)` can return `NULL` when no rows match; consider `COALESCE`.
+- Integer division can truncate fractional parts; use appropriate casts or decimal literals.
+- `CASE` should return compatible types across all branches.
+- String concatenation and boolean literals differ across SQL dialects.
+- For monetary amounts, align scale, rounding, and column types; do not use `double` just because the formula contains division.
 
-### 12.2. Ví dụ tránh `NULL` từ `SUM`
+### 12.2. Example Avoiding `NULL` from `SUM`
 
 ```java
 @Formula("""
@@ -969,38 +969,38 @@ Các tình huống nên lưu ý:
 private BigDecimal lifetimeOrderTotal;
 ```
 
-Nếu không có đơn hàng, `SUM` của nhiều database trả `NULL`; `COALESCE` trả zero. Tuy vậy, zero có thể mang kiểu `INTEGER` trong một số ngữ cảnh và gây chuyện suy luận kiểu/precision. Nếu cần tương thích chặt chẽ, dùng cast/numeric literal phù hợp với dialect và kiểm tra kiểu JDBC.
+If there are no orders, `SUM` in many databases returns `NULL`; `COALESCE` returns zero. However, `0` may carry an `INTEGER` type in some contexts and cause type/precision inference issues. If strict compatibility is needed, use a cast or numeric literal matching the dialect and check the JDBC type.
 
-### 12.3. Không mang công thức từ DB này sang DB khác bằng suy đoán
+### 12.3. Do Not Port Formulas Across Databases by Guessing
 
-Một số hàm và cú pháp có thể khác:
+Several functions and syntaxes can differ:
 
-- `concat(a, b)`, `a || b` hoặc operator `+` để nối chuỗi.
-- Các hàm ngày giờ như `datediff`, `extract`, `date_part`.
-- Cách cast `CAST(... AS DECIMAL(...))`.
-- Cú pháp và khả năng hỗ trợ subquery, JSON expression hoặc window function.
-- Cách xử lý boolean, null và precision.
+- `concat(a, b)`, `a || b`, or the `+` operator for string concatenation.
+- Date/time functions such as `datediff`, `extract`, `date_part`.
+- Cast syntax `CAST(... AS DECIMAL(...))`.
+- Syntax and support for subqueries, JSON expressions, or window functions.
+- Handling of booleans, nulls, and precision.
 
-Vì `@Formula` dùng SQL native của database, cần xem nó là một phần của **hợp đồng với dialect**. Nếu ứng dụng có khả năng chuyển DB, đưa các công thức vendor-specific vào vùng code dễ nhận diện và có kiểm thử integration cho từng DB được hỗ trợ.
+Because `@Formula` uses native database SQL, treat it as part of the **dialect contract**. If the application may switch databases, place vendor-specific formulas in easily identifiable areas and maintain integration tests for each supported database.
 
-## 13. Có thể thay đổi formula theo người dùng hoặc tham số request không?
+## 13. Can a Formula Vary by User or Request Parameter?
 
-Giá trị annotation là một chuỗi cấu hình cố định ở mapping:
+The annotation value is a static configuration string on the mapping:
 
 ```java
 @Formula("quantity * unit_price")
 private BigDecimal lineTotal;
 ```
 
-Nó không có API trực tiếp nhận tham số `:exchangeRate`, `:currentUserId` hay `:asOfDate` mỗi lần nạp entity theo cách truy vấn JPQL có `setParameter(...)`.
+It has no direct API to accept parameters like `:exchangeRate`, `:currentUserId`, or `:asOfDate` on each entity load the way a JPQL query does with `setParameter(...)`.
 
-Nếu muốn đổi công thức dựa vào một tham số request:
+If you want to vary the formula based on a request parameter:
 
 ```java
 BigDecimal exchangeRate = ...;
 ```
 
-nên dùng query có bind parameter, DTO projection hoặc logic ứng dụng:
+use a parameterized query, a DTO projection, or application logic:
 
 ```java
 List<BigDecimal> values = em.createQuery(
@@ -1014,61 +1014,61 @@ List<BigDecimal> values = em.createQuery(
     .getResultList();
 ```
 
-Mẫu này giúp ứng dụng truyền tham số tường minh và tránh ghép chuỗi SQL từ input người dùng. Chỉ dùng expression nếu phép nhân/kiểu dữ liệu và tham số được provider hỗ trợ trong truy vấn tương ứng.
+This pattern lets the application pass parameters explicitly and avoids concatenating user input into SQL strings. Only use the expression if the multiplication, data types, and parameter are supported by the provider in that query.
 
-**Không xây dựng SQL annotation bằng cách ghép dữ liệu từ HTTP request**. Annotation được biên dịch trong code, và các giá trị động phải đi qua query parameters hoặc một cơ chế truy vấn được thiết kế an toàn.
+**Never build annotation SQL by concatenating data from HTTP requests.** Annotations are compiled into code, and dynamic values must go through query parameters or a safely designed query mechanism.
 
-## 14. Các lỗi thường gặp khi dùng `@Formula`
+## 14. Common Pitfalls When Using `@Formula`
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `lineTotal` là null ngay sau `new InvoiceLine(...)` | Formula chưa được database tính vì object chưa được tải qua SQL. | Tính trong Java nếu cần ngay hoặc persist/flush/refresh khi có chủ đích. |
-| Đổi `quantity` nhưng `getLineTotal()` vẫn trả số cũ | Giá trị formula là snapshot từ lần SELECT trước. | Flush rồi refresh, hoặc đọc trong context mới khi cần. |
-| Khi persist/update không thấy cột formula trong SQL | `@Formula` là read-only expression. | Đây là hành vi dự kiến; sửa các cột nguồn. |
-| Database báo syntax error khi đọc entity | SQL fragment dùng cú pháp/hàm không hợp dialect, thiếu dấu ngoặc hoặc sai tên cột. | Kiểm tra biểu thức SQL, schema, dialect và SQL có alias do Hibernate sinh. |
-| Giá trị tính bị null hoặc sai kiểu | SQL null propagation, nhánh `CASE` khác kiểu, cast/precision không phù hợp. | Dùng `COALESCE`/`CAST` có chủ đích; thống nhất kiểu Java và SQL. |
-| Subquery tính sai số đếm | Tương quan sai cột/alias hoặc thiếu điều kiện tenant, soft delete. | Rà soát điều kiện correlation, phạm vi dữ liệu và SQL thực tế. |
-| Tải danh sách entity chậm hơn trước | Công thức đắt hoặc subquery được tính khi SELECT nhiều bản ghi. | Đo execution plan, thêm index, phân trang hoặc chuyển sang query báo cáo. |
-| Đổi database gây lỗi công thức | `@Formula` chứa SQL native có syntax riêng. | Điều chỉnh expression theo dialect/version, chạy integration test. |
-| Giá trị không cập nhật sau batch SQL khác | Context/cache vẫn giữ trạng thái cũ. | Refresh/clear phù hợp hoặc điều chỉnh chiến lược cache. |
-| Không thể filter theo `@Transient` như `@Formula` | `@Transient` không tham gia ORM mapping. | Dùng `@Formula`, JPQL expression hoặc projection tùy mục đích. |
-| Dùng `@Formula` cho số liệu phụ thuộc current user | Formula tĩnh không có per-request bind parameter theo cách thường dùng. | Dùng truy vấn có tham số và kiểm soát quyền dữ liệu. |
-| Công thức tham chiếu hai bảng nhưng SQL lỗi | Correlated subquery hoặc alias/table scope không chính xác. | Chỉnh thành một biểu thức SQL vô hướng hợp lệ, kiểm tra Hibernate alias resolution và DB dialect. |
+| `lineTotal` is null immediately after `new InvoiceLine(...)` | The formula has not been evaluated by the database because the object was not loaded via SQL. | Compute in Java if needed immediately, or intentionally persist/flush/refresh. |
+| `quantity` changed, but `getLineTotal()` still returns the old number | The formula value is a snapshot from the previous SELECT. | Flush then refresh, or read in a new context when needed. |
+| Formula column is missing in SQL on persist/update | `@Formula` is a read-only expression. | This is expected behavior; modify the source columns. |
+| Database reports a syntax error when reading the entity | SQL fragment uses unsupported dialect syntax/functions, missing parentheses, or wrong column name. | Check the SQL expression, schema, dialect, and Hibernate-generated SQL with aliases. |
+| Computed value is null or wrong type | SQL null propagation, mismatched `CASE` branch types, or unsuitable cast/precision. | Use `COALESCE`/`CAST` intentionally; align Java and SQL types. |
+| Subquery computes wrong count | Incorrect column/alias correlation or missing tenant/soft-delete conditions. | Review correlation condition, data scope, and actual SQL. |
+| Loading entity lists is slower than before | Expensive expression or subquery evaluated when selecting many records. | Inspect execution plan, add indexes, paginate, or move to a reporting query. |
+| Switching databases breaks the formula | `@Formula` contains vendor-specific native SQL. | Adjust expression for the dialect/version and run integration tests. |
+| Value does not update after another SQL batch | Context/cache still holds stale state. | Refresh/clear appropriately or adjust caching strategy. |
+| Cannot filter by `@Transient` like `@Formula` | `@Transient` does not participate in ORM mapping. | Use `@Formula`, a JPQL expression, or a projection depending on the goal. |
+| Using `@Formula` for metrics depending on the current user | Static formula has no per-request bind parameters in standard usage. | Use parameterized queries and proper data access controls. |
+| Formula references two tables but SQL fails | Correlated subquery or alias/table scope is incorrect. | Rewrite as a valid scalar SQL expression; check Hibernate alias resolution and DB dialect. |
 
-## 15. Thiết kế thực tế: lúc nào dùng và lúc nào tránh?
+## 15. Practical Design: When to Use and When to Avoid?
 
-### 15.1. Trường hợp phù hợp
+### 15.1. Suitable Cases
 
-`@Formula` thường có giá trị khi:
+`@Formula` is often valuable when:
 
-- Giá trị là **hàm xác định từ cột có sẵn** và không cần lưu dư thừa.
-- Công thức ngắn, ổn định và có thể thực thi hiệu quả trong SQL.
-- Ứng dụng cần **lọc/sắp xếp** theo thuộc tính này bằng Hibernate query.
-- Code đã sử dụng Hibernate như ORM provider và chấp nhận một annotation vendor-specific.
-- Giá trị có thể được xem như snapshot ở thời điểm entity được nạp; không yêu cầu getter tự tính tức thời trong Java.
+- The value is a **deterministic function of existing columns** and does not need redundant storage.
+- The formula is short, stable, and executes efficiently in SQL.
+- The application needs to **filter/sort** by this property in Hibernate queries.
+- The codebase already uses Hibernate as its ORM provider and accepts a vendor-specific annotation.
+- The value can be treated as a snapshot at entity load time; it does not require an instant self-updating Java getter.
 
-Ví dụ: `lineTotal`, mức số lượng, nhãn phân loại đơn giản hoặc một chỉ số được tính rẻ từ cột của cùng hàng.
+Examples: `lineTotal`, quantity tiers, simple classification labels, or a cheap metric computed from columns on the same row.
 
-### 15.2. Trường hợp cần cân nhắc lựa chọn khác
+### 15.2. Cases to Consider Alternatives
 
-Không nên mặc định dùng `@Formula` cho mọi “giá trị tính”:
+Do not default to `@Formula` for every "computed value":
 
-- **Giá trị thay đổi liên tục theo thời gian:** dễ bị cũ trong context/cache.
-- **Công thức rất nặng:** có thể khiến mọi lần tải entity đều tốn chi phí.
-- **Báo cáo aggregate trên nhiều bảng, nhiều bộ lọc:** truy vấn chuyên dụng/DTO thường rõ hơn.
-- **Giá trị phụ thuộc người dùng đang đăng nhập hoặc tham số runtime:** dùng query có bind parameter.
-- **Giá trị phải được lưu lịch sử theo thời điểm giao dịch:** một formula tính lại từ dữ liệu hiện tại không bảo toàn snapshot lịch sử.
-- **Dữ liệu dùng cho đồng bộ liên hệ thống và có chuẩn tính chung:** cân nhắc lưu dữ liệu nguồn, chuẩn hóa logic và schema rõ.
-- **Yêu cầu portability JPA đa provider:** cân nhắc JPQL/projection hoặc tính trong Java.
-- **Biểu thức cần index mạnh trên DB:** generated column/materialized view/index biểu thức có thể tốt hơn tùy hệ quản trị.
+- **Continuously time-varying values:** easily become stale in context/cache.
+- **Very heavy formulas:** can make every entity load expensive.
+- **Multi-table aggregate reports with many filters:** dedicated queries/DTOs are usually clearer.
+- **Values depending on the logged-in user or runtime parameters:** use queries with bind parameters.
+- **Values that must be stored historically at transaction time:** a formula recomputed from current data does not preserve historical snapshots.
+- **Data synced across systems with shared calculation rules:** consider storing source data, standardizing logic, and defining clear schemas.
+- **Multi-provider JPA portability requirements:** consider JPQL/projections or Java computation.
+- **Expressions needing strong DB indexing:** generated columns, materialized views, or expression indexes may be better depending on the DBMS.
 
-Một ví dụ quan trọng là **tổng tiền đã thanh toán của hóa đơn**. Nếu giá sản phẩm có thể thay đổi sau khi bán, công thức dựa trên **giá hiện tại** sẽ làm thay đổi lịch sử hóa đơn. Nên lưu đơn giá đã chốt ở `InvoiceLine` và tính trên các giá trị lịch sử đó; với hệ thống tài chính, snapshot tổng tiền đã chốt và quy tắc làm tròn còn cần chính sách rõ ràng. `@Formula` chỉ là công cụ mapping, không thay thế thiết kế bất biến của dữ liệu nghiệp vụ.
+An important example is the **total paid amount of an invoice**. If product prices can change after a sale, a formula based on **current price** will alter invoice history. Store the finalized unit price on `InvoiceLine` and compute from those historical values; in financial systems, finalized total snapshots and rounding rules also require explicit policies. `@Formula` is only a mapping tool, not a replacement for immutable business data design.
 
-## 16. Bài thực hành: nhìn cùng một dữ liệu qua Java và SQL
+## 16. Practice Exercises: Looking at the Same Data via Java and SQL
 
-### Bài A — Thuộc tính tính đơn giản
+### Exercise A — Simple Computed Property
 
-Tạo bảng `invoice_lines` và entity `InvoiceLine` như mục 3. Persist hai dòng, tải trong một context mới và đọc `lineTotal`. So sánh với truy vấn SQL thủ công:
+Create the `invoice_lines` table and `InvoiceLine` entity as in Section 3. Persist two lines, load them in a new context, and read `lineTotal`. Compare with a manual SQL query:
 
 ```sql
 SELECT id, quantity, unit_price,
@@ -1077,76 +1077,75 @@ FROM invoice_lines
 ORDER BY id;
 ```
 
-Giải thích vì sao không có cột `line_total` trong schema.
+Explain why there is no `line_total` column in the schema.
 
-### Bài B — Công thức CASE
+### Exercise B — `CASE` Formula
 
-Thêm `quantityCategory` với `CASE WHEN quantity >= 10`. Truy vấn HQL chỉ lấy những dòng `quantityCategory = 'BULK'`. Quan sát cách Hibernate biểu diễn công thức trong SQL.
+Add `quantityCategory` with `CASE WHEN quantity >= 10`. Run an HQL query fetching only rows where `quantityCategory = 'BULK'`. Observe how Hibernate renders the formula in SQL.
 
-### Bài C — Giá trị sau khi cập nhật
+### Exercise C — Value After Update
 
-Trong một transaction, tải `InvoiceLine`, thay `quantity`, đọc `getLineTotal()` trước `flush/refresh` rồi đọc lại sau `flush/refresh`. Phân biệt trạng thái thuộc tính Java và kết quả được tính từ database.
+Within a transaction, load `InvoiceLine`, change `quantity`, read `getLineTotal()` before `flush/refresh`, and then read it again after `flush/refresh`. Distinguish between Java property state and database-computed results.
 
-### Bài D — Null và precision
+### Exercise D — Null and Precision
 
-Thêm cột `discount_amount` nullable. Định nghĩa formula `unit_price * quantity - coalesce(discount_amount, 0)`. Sử dụng dữ liệu có và không có discount; kiểm tra kết quả khi dùng `DECIMAL(19,2)`.
+Add a nullable `discount_amount` column. Define the formula `unit_price * quantity - coalesce(discount_amount, 0)`. Test with rows both with and without a discount; verify the results when using `DECIMAL(19,2)`.
 
-### Bài E — Subquery đếm
+### Exercise E — Counting Subquery
 
-Tạo bảng `customers` và `purchase_orders`, thêm `Customer.orderCount` bằng correlated subquery. Tạo index trên FK `purchase_orders.customer_fk`. Đọc nhiều customers và quan sát execution plan để hiểu chi phí.
+Create `customers` and `purchase_orders` tables, and add `Customer.orderCount` using a correlated subquery. Create an index on FK `purchase_orders.customer_fk`. Load multiple customers and inspect the execution plan to understand the cost.
 
-### Bài F — Trạng thái cache
+### Exercise F — Cache State
 
-Trong một context, đọc entity formula hai lần; sau đó thay đổi cột bằng transaction khác, rồi thử đọc lại trong context cũ và context mới. Giải thích vì sao cache/persistence context ảnh hưởng độ mới, và khi nào cần `refresh`.
+In one context, read a formula entity twice; then modify a column in another transaction, and try reading again in the old context and a new context. Explain why cache/persistence context affects freshness and when `refresh` is needed.
 
-### Bài G — Chọn giải pháp khác
+### Exercise G — Choosing an Alternative
 
-Với dữ liệu báo cáo mỗi khách hàng có hàng triệu đơn hàng, đề xuất một truy vấn aggregate với `GROUP BY`, DTO projection hoặc bảng tổng hợp. Nêu vì sao giải pháp đó có thể thích hợp hơn một formula tính subquery trên mọi lần nạp customer.
+For a reporting dataset where each customer has millions of orders, propose an aggregate query with `GROUP BY`, DTO projection, or summary table. Explain why that solution may be preferable to a subquery formula evaluated on every customer load.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Có cần tạo cột `lineTotal` trong database để dùng `@Formula("quantity * unit_price")` không?
+**Q1.** Do you need to create a `lineTotal` column in the database to use `@Formula("quantity * unit_price")`?
 
-**Không.** Giá trị được tính bằng biểu thức SQL tại thời điểm đọc; mapping không yêu cầu cột `lineTotal`.
+**No.** The value is computed by the SQL expression at read time; the mapping does not require a `lineTotal` column.
 
-**Câu 2.** Có thể dùng `em.find(InvoiceLine.class, id)` rồi đọc `getLineTotal()` không?
+**Q2.** Can you call `em.find(InvoiceLine.class, id)` and then read `getLineTotal()`?
 
-**Có.** Hibernate nạp thuộc tính formula qua SQL theo mapping khi entity được tải.
+**Yes.** Hibernate loads the formula property via SQL according to the mapping when the entity is loaded.
 
-**Câu 3.** Khi gọi `line.changeQuantity(20)`, `line.getLineTotal()` có tự tính lại ngay không?
+**Q3.** When calling `line.changeQuantity(20)`, does `line.getLineTotal()` recalculate immediately?
 
-**Không bảo đảm.** `@Formula` không phải getter Java; giá trị có thể là kết quả từ SELECT trước đó. Khi cần giá trị mới, đồng bộ thay đổi và đọc lại có chủ đích.
+**Not guaranteed.** `@Formula` is not a Java getter; the value may come from a previous SELECT. When you need the fresh value, synchronize changes and explicitly reload.
 
-**Câu 4.** Có thể dùng `line.lineTotal` trong `WHERE` và `ORDER BY` của HQL không?
+**Q4.** Can `line.lineTotal` be used in `WHERE` and `ORDER BY` in HQL?
 
-**Có**, khi thuộc tính được mapping bằng Hibernate `@Formula`; Hibernate sẽ triển khai expression tương ứng trong SQL.
+**Yes**, when the property is mapped with Hibernate `@Formula`; Hibernate expands the corresponding expression into SQL.
 
-**Câu 5.** `@Formula` có phải annotation Jakarta Persistence chuẩn không?
+**Q5.** Is `@Formula` a standard Jakarta Persistence annotation?
 
-**Không.** Nó là extension thuộc `org.hibernate.annotations.Formula`.
+**No.** It is an extension belonging to `org.hibernate.annotations.Formula`.
 
-**Câu 6.** Formula là correlated subquery có khiến Hibernate chạy một JDBC query riêng cho từng entity không?
+**Q6.** Does a correlated subquery formula cause Hibernate to run a separate JDBC query per entity?
 
-**Không nhất thiết.** Hibernate có thể phát một SQL statement chứa correlated subquery; database vẫn có thể tốn nhiều công việc tính subquery cho từng hàng.
+**Not necessarily.** Hibernate may emit a single SQL statement containing the correlated subquery; the database may still perform substantial work evaluating the subquery per row.
 
-**Câu 7.** Nếu cần công thức có tham số `:currentUserId` thay đổi theo request, có nên đặt thẳng vào `@Formula` không?
+**Q7.** If you need a formula with a `:currentUserId` parameter that changes per request, should you put it directly into `@Formula`?
 
-**Không nên.** Formula mapping là SQL expression tĩnh; dùng query có bind parameter và cơ chế kiểm soát quyền phù hợp.
+**No.** A formula mapping is a static SQL expression; use a query with bind parameters and appropriate access controls.
 
-**Câu 8.** `@Formula` và `@ColumnTransformer` khác nhau thế nào?
+**Q8.** How do `@Formula` and `@ColumnTransformer` differ?
 
-`@Formula` ánh xạ giá trị suy ra chỉ đọc bằng SQL expression, không cần một cột lưu riêng. `@ColumnTransformer` biến đổi cách đọc/ghi **một cột vật lý**.
+`@Formula` maps a read-only derived value via a SQL expression, without needing a separate stored column. `@ColumnTransformer` transforms how **a physical column** is read and written.
 
-## 18. Kết luận
+## 18. Conclusion
 
-`@Formula` giúp Hibernate ánh xạ một thuộc tính Java thành **kết quả biểu thức SQL**, chẳng hạn phép nhân, `CASE`, hàm SQL hoặc scalar subquery. Thuộc tính đó được đọc khi Hibernate thực thi SQL và có thể xuất hiện trong HQL/Criteria, nhưng **không được ghi như cột bình thường**.
+`@Formula` allows Hibernate to map a Java property to the **result of a SQL expression**, such as multiplication, `CASE`, SQL functions, or scalar subqueries. That property is read when Hibernate executes SQL and can appear in HQL/Criteria, but it **is not written like an ordinary column**.
 
-Khi dùng công thức, cần nhớ ba giới hạn: **giá trị có thể cũ trong persistence context**, **SQL phụ thuộc database/dialect**, và **biểu thức phức tạp có thể gây chi phí lớn khi tải nhiều entity**. Chọn `@Formula` cho giá trị suy ra ổn định, hiệu quả và có ích trong truy vấn; dùng getter Java, projection, generated column hoặc bảng tổng hợp khi chúng phù hợp hơn với vòng đời và yêu cầu dữ liệu.
+When using formulas, keep three limitations in mind: **values can become stale in the persistence context**, **SQL depends on the database/dialect**, and **complex expressions can incur high costs when loading many entities**. Choose `@Formula` for derived values that are stable, efficient, and useful in queries; use Java getters, projections, generated columns, or summary tables when they better fit the data lifecycle and requirements.
 
-### Tài liệu tham khảo
+### References
 
-- [Hibernate ORM 6.6 User Guide — Basic values và formula mappings](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html)
+- [Hibernate ORM 6.6 User Guide — Basic values and formula mappings](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html)
 - [Hibernate ORM 6.6 JavaDoc — `@Formula`](https://docs.jboss.org/hibernate/orm/6.6/javadocs/org/hibernate/annotations/Formula.html)
 - [Hibernate ORM 6.6 JavaDoc — `@ColumnTransformer`](https://docs.jboss.org/hibernate/orm/6.6/javadocs/org/hibernate/annotations/ColumnTransformer.html)
-- [Jakarta Persistence 3.1 Specification — Persistent attributes và queries](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
-
+- [Jakarta Persistence 3.1 Specification — Persistent attributes and queries](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)

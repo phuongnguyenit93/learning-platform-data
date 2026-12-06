@@ -1,103 +1,103 @@
-# Thực nghiệm 200, 201, 202, 204 và các phản hồi lỗi đầu vào
+# Experimenting with 200, 201, 202, 204, and Input Error Responses
 
-Một HTTP request hợp lệ không nhất thiết luôn nhận `200 OK`. Khi server tạo một tài nguyên mới, `201 Created` thường truyền đạt rõ ý nghĩa hơn. Khi server **tiếp nhận một tác vụ nhưng chưa hoàn tất**, `202 Accepted` chính xác hơn việc hứa rằng công việc đã xong. Nếu thao tác thành công mà response **không mang content**, `204 No Content` là một lựa chọn phù hợp. Ngược lại, lỗi do dữ liệu đầu vào, media type, trạng thái tài nguyên hoặc method có thể dẫn tới nhiều mã `4xx` khác nhau.
+A valid HTTP request does not always receive `200 OK`. When a server creates a new resource, `201 Created` usually conveys the outcome more clearly. When a server **accepts a task for processing without completing it yet**, `202 Accepted` is more accurate than promising the work is finished. If an operation succeeds and the response **carries no content**, `204 No Content` is an appropriate choice. Conversely, errors in input data, media type, resource state, or method can produce various `4xx` codes.
 
-Bài thực hành này thuộc chương **Thực hành tổng hợp**, trong học phần **HTTP request–response fundamentals**. Bạn sẽ **gửi request thật tới một server Java local**, phân tích method/URL/header/body, quan sát `200`, `201`, `202`, `204` và những lỗi có thể tái hiện bằng `curl`, rồi làm lại bằng Java 11+ `HttpClient`. Ngoài việc đọc status, ta còn phân biệt **`Location`, `Retry-After`, `Content-Type`, `Content-Length`, response content, idempotency, cache, redirect, CORS và lỗi transport**.
+This hands-on practice belongs to the **Hands-On Practice** chapter of the **HTTP request–response fundamentals** module. You will **send real requests to a local Java server**, analyze method/URL/header/body, observe `200`, `201`, `202`, `204` and errors reproducible via `curl`, then repeat with Java 11+ `HttpClient`. Beyond reading statuses, we also distinguish **`Location`, `Retry-After`, `Content-Type`, `Content-Length`, response content, idempotency, caching, redirects, CORS, and transport errors**.
 
-## 1. Mục tiêu và tiêu chuẩn hoàn thành
+## 1. Objectives and Completion Criteria
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **khác nhau về ngữ nghĩa** giữa `200 OK`, `201 Created`, `202 Accepted` và `204 No Content`, thay vì chỉ ghi nhớ số.
-2. Thực hiện chuỗi **POST → 201 → GET → 200 → PUT → 204 → GET → 200** và đọc được trạng thái tài nguyên.
-3. Gửi **POST tác vụ → 202**, đọc `Location` của endpoint theo dõi, rồi phân biệt **job đang chờ** với **job đã hoàn tất**.
-4. Tạo và phân tích tối thiểu năm tình huống lỗi đầu vào: `400`, `409`, `413`, `415`, `422`; hiểu thêm `404`, `405`, `401`, `403`, `412`, `429`.
-5. Đọc đúng request body, response body và response **không có content** (`204`); đếm `Content-Length` theo **byte**.
-6. Phân biệt một **HTTP response lỗi thực sự** với DNS/connection/TLS/timeout khi **không có HTTP status**.
-7. Nộp bảng trace, sơ đồ tuần tự, kết quả thử nghiệm cùng phần tự kiểm tra có đáp án.
+1. Explain the **semantic differences** among `200 OK`, `201 Created`, `202 Accepted`, and `204 No Content`, instead of merely memorizing numbers.
+2. Execute the flow **POST → 201 → GET → 200 → PUT → 204 → GET → 200** and read the resource state.
+3. Send a **task POST → 202**, read the monitoring endpoint's `Location`, and distinguish a **pending job** from a **completed job**.
+4. Reproduce and analyze at least five input error scenarios: `400`, `409`, `413`, `415`, `422`; and understand `404`, `405`, `401`, `403`, `412`, `429`.
+5. Properly read request bodies, response bodies, and **bodyless** responses (`204`); count `Content-Length` in **bytes**.
+6. Distinguish an **actual HTTP error response** from DNS/connection/TLS/timeout failures where **no HTTP status exists**.
+7. Submit a trace table, sequence diagrams, experiment outputs, and self-check answers with explanations.
 
-**Kết quả cần nộp:** Một bảng ghi method, target URI, request `Content-Type` và byte body, status, response headers, response body và state trước/sau cho các request; một sơ đồ luồng tạo/cập nhật; một sơ đồ job 202; phần nhận định về ít nhất ba lỗi dữ liệu.
+**Deliverables:** A table recording method, target URI, request `Content-Type` and body bytes, status, response headers, response body, and before/after state for requests; a creation/update flow diagram; a 202 job diagram; and analysis of at least three data errors.
 
-**Lưu ý:** Các status trong lab là **lựa chọn API được thiết kế để minh họa semantics**. Một ứng dụng thật có thể chọn cách xử lý và response hợp lệ khác; hãy đọc **hợp đồng endpoint** và HTTP semantics trước khi kết luận.
+**Note:** The statuses in the lab are **API design choices illustrating semantics**. A real application may choose other valid handling and responses; read the **endpoint contract** and HTTP semantics before drawing conclusions.
 
-## 2. Bốn mã thành công cần phân biệt
+## 2. Four Success Codes to Distinguish
 
-| Status | Diễn giải thực tế | Response content | Metadata cần xem |
+| Status | Practical Interpretation | Response Content | Metadata to Inspect |
 | --- | --- | --- | --- |
-| **`200 OK`** | Request đã thành công; với `GET` thường là representation của tài nguyên | Có thể có; với GET mẫu sẽ có JSON | `Content-Type`, `Content-Length`, cache/validators nếu có |
-| **`201 Created`** | Request đã hoàn tất và **tạo một hoặc nhiều tài nguyên mới** | Có thể có body mô tả kết quả hoặc tài nguyên mới | `Location` nếu origin cung cấp URI tài nguyên chính được tạo |
-| **`202 Accepted`** | Request **đã được chấp nhận xử lý**, nhưng **chưa hoàn tất**; kết quả cuối có thể thành công hoặc thất bại | Có thể có trạng thái và liên kết theo dõi | Endpoint status monitor (nếu API thiết kế), `Location`, `Retry-After` như gợi ý theo hợp đồng |
-| **`204 No Content`** | Request đã thành công nhưng server **không gửi response content** | **Không có** | Metadata phù hợp nếu được gửi, không có `Content-Length` theo RFC |
+| **`200 OK`** | Request succeeded; for `GET`, usually the resource representation | May be present; sample GET includes JSON | `Content-Type`, `Content-Length`, cache/validators if any |
+| **`201 Created`** | Request completed and **created one or more new resources** | May have body describing outcome or new resource | `Location` if origin provides primary created resource URI |
+| **`202 Accepted`** | Request **accepted for processing**, but **not yet complete**; final outcome may succeed or fail | May have status and tracking link | Status monitor endpoint (if API designs one), `Location`, `Retry-After` as contract hints |
+| **`204 No Content`** | Request succeeded, and server **sends no response content** | **None** | Applicable metadata if sent; no `Content-Length` per RFC |
 
-**Đừng kết luận chỉ từ body:** Một `200 OK` với body dài 0 byte vẫn **khác** một `204 No Content`; `201`/`202` có thể có hoặc không có representation body tùy API. Status là tín hiệu ngữ nghĩa, body là dữ liệu của response khi được phép.
+**Do not judge by body alone:** A `200 OK` with a 0-byte body is still **different** from `204 No Content`; `201`/`202` may or may not have a representation body depending on the API. Status is the semantic signal; body is the response data when permitted.
 
-### 2.1. Chọn status bằng câu hỏi đúng
+### 2.1. Choosing Status by Asking the Right Questions
 
 ```mermaid
 flowchart TD
-    A["Origin đã xử lý request hợp lệ?"] --> B{"Có tạo tài nguyên mới và hoàn tất?"}
-    B -->|"Có"| C["201 Created"]
-    B -->|"Không"| D{"Chỉ mới tiếp nhận, chưa hoàn tất?"}
-    D -->|"Có"| E["202 Accepted + mô tả/trang theo dõi"]
-    D -->|"Không"| F{"Thành công và không trả response content?"}
-    F -->|"Có"| G["204 No Content"]
-    F -->|"Không"| H["200 OK hoặc status thành công phù hợp khác"]
+    A["Origin processed a valid request?"] --> B{"Created a new resource and finished?"}
+    B -->|"Yes"| C["201 Created"]
+    B -->|"No"| D{"Only accepted, not yet finished?"}
+    D -->|"Yes"| E["202 Accepted + description/tracking link"]
+    D -->|"No"| F{"Succeeded and returning no response content?"}
+    F -->|"Yes"| G["204 No Content"]
+    F -->|"No"| H["200 OK or other suitable success status"]
 ```
 
-Đây là **bảng chọn minh họa**, không thay thế toàn bộ HTTP status semantics: còn `206 Partial Content`, `203 Non-Authoritative Information` và các trường hợp đặc biệt khác. Với lỗi đầu vào, status sẽ đi vào nhánh `4xx` (hoặc status khác khi nguyên nhân thực sự nằm nơi khác).
+This is an **illustrative decision tree**, not a replacement for all HTTP status semantics: `206 Partial Content`, `203 Non-Authoritative Information`, and other special cases also exist. For input errors, status moves into the `4xx` branch (or another status when the actual cause lies elsewhere).
 
-### 2.2. 201 không phải 302, 202 không phải 200 “đã hoàn thành”
+### 2.2. 201 Is Not 302, and 202 Is Not 200 "Completed"
 
-- `201 Created` kèm `Location: /records/1` có nghĩa server xác nhận tạo tài nguyên ở URI đó; **không phải lệnh redirect**.
-- `202 Accepted` kèm `Location: /jobs/1` trong **lab này** nghĩa là client có một **URL để hỏi trạng thái tác vụ**. Location này là **hợp đồng của API**, không phải quy tắc bắt buộc mọi response `202` phải theo cách đó.
-- `204 No Content` xác nhận thao tác thành công nhưng **không chứa JSON mới**; không lấy body rỗng để suy tài nguyên đã bị xóa.
+- `201 Created` with `Location: /records/1` means the server confirms creating a resource at that URI; **it is not a redirect command**.
+- `202 Accepted` with `Location: /jobs/1` in **this lab** means the client has a **URL to poll task status**. This Location is **an API contract**, not a mandatory rule for all `202` responses.
+- `204 No Content` confirms the operation succeeded without **including new JSON**; do not take an empty body as meaning the resource was deleted.
 
-## 3. Bản đồ endpoint lab và trạng thái ban đầu
+## 3. Lab Endpoint Map and Initial State
 
-Máy chủ Java của bài chỉ lắng nghe:
+This lesson's Java server listens only at:
 
 ```text
 http://127.0.0.1:8096
 ```
 
-| Method / Target | Mục đích | Status thành công của lab | Khi nào lỗi |
+| Method / Target | Purpose | Lab Success Status | When Errors Occur |
 | --- | --- | --- | --- |
-| `POST /records` | Tạo record với tiêu đề text từ body | **`201`** + `Location` + JSON | 400/413/415/422/409 |
-| `GET /records/{id}` | Đọc representation hiện tại | **`200`** + JSON | 404 nếu chưa có |
-| `HEAD /records/{id}` | Đọc metadata như GET, không nhận content | **`200`** không có body | 404 nếu chưa có |
-| `PUT /records/{id}` | Thay tiêu đề của record đã tồn tại | **`204`**, không content | 400/413/415/422/404/409 |
-| `POST /jobs` | Gửi một job mô phỏng xử lý chậm | **`202`** + `Location` + trạng thái queued | 400/413/415/422 |
-| `GET /jobs/{id}` | Đọc tình trạng job | **`200`** + JSON | 404 nếu id không tồn tại |
-| Method khác trên route đã biết | Không được endpoint cho phép | — | **`405`** + `Allow` |
-| Path không được khai báo | Không tìm thấy | — | **`404`** |
+| `POST /records` | Create record with text title from body | **`201`** + `Location` + JSON | 400/413/415/422/409 |
+| `GET /records/{id}` | Read current representation | **`200`** + JSON | 404 if not found |
+| `HEAD /records/{id}` | Read metadata like GET, no content | **`200`**, no body | 404 if not found |
+| `PUT /records/{id}` | Replace title of existing record | **`204`**, no content | 400/413/415/422/404/409 |
+| `POST /jobs` | Submit a simulated slow job | **`202`** + `Location` + queued state | 400/413/415/422 |
+| `GET /jobs/{id}` | Read job status | **`200`** + JSON | 404 if id does not exist |
+| Other method on known route | Disallowed by endpoint | — | **`405`** + `Allow` |
+| Undeclared path | Not found | — | **`404`** |
 
-**Request body** của `POST /records`, `PUT /records/{id}` và `POST /jobs` dùng **`text/plain`, mã hóa UTF-8** để dễ quan sát. **Response body**, khi có, dùng **JSON**.
+**Request bodies** for `POST /records`, `PUT /records/{id}`, and `POST /jobs` use **`text/plain`, UTF-8 encoded** for easy observation. **Response bodies**, when present, use **JSON**.
 
-Quy tắc dữ liệu của riêng lab:
+Lab-specific data rules:
 
-- Body phải có ít nhất một ký tự hữu ích, không chỉ khoảng trắng; nếu thiếu → **`400`**.
-- Request content tối đa **512 byte**; dài hơn → **`413`**.
-- Chỉ chấp nhận `Content-Type: text/plain` hoặc `text/plain; charset=utf-8` (viết hoa/thường tùy chuẩn) → gửi kiểu khác sẽ nhận **`415`**.
-- Tiêu đề hợp lệ có **3–40 ký tự** từ nhóm chữ Unicode, chữ số, khoảng trắng, dấu gạch dưới hoặc gạch ngang; định dạng sai quy tắc nghiệp vụ → **`422`**.
-- Không cho hai records có cùng tiêu đề (so sánh không phân biệt hoa/thường) → trùng khi tạo/đổi → **`409 Conflict`**.
-- `PUT` trong lab **chỉ cập nhật record có sẵn**; URI chưa tồn tại → `404`. HTTP PUT nói chung vẫn có thể được API khác cho phép **tạo tài nguyên** và trả `201`.
+- Body must contain at least one useful non-whitespace character; if missing → **`400`**.
+- Request content maximum **512 bytes**; larger → **`413`**.
+- Accepts only `Content-Type: text/plain` or `text/plain; charset=utf-8` (case-insensitive per standard) → other types receive **`415`**.
+- Valid title has **3–40 characters** from Unicode letters, digits, spaces, underscores, or hyphens; invalid business format → **`422`**.
+- Two records cannot have the same title (case-insensitive comparison) → duplicate on create/update → **`409 Conflict`**.
+- `PUT` in the lab **only updates existing records**; nonexistent URI → `404`. HTTP PUT in general may still be allowed by other APIs to **create resources** and return `201`.
 
-**Trạng thái ban đầu:** RAM trống. Sau mỗi lần restart server, id record và id job bắt đầu từ 1. Các ví dụ giả định bạn thực hiện theo thứ tự, không có client khác cùng tạo/cập nhật dữ liệu.
+**Initial state:** RAM is empty. After each server restart, record id and job id start at 1. Examples assume you execute them sequentially without another client concurrently creating or updating data.
 
-### 3.1. Vì sao dùng text/plain để thử các status?
+### 3.1. Why Use text/plain to Test Statuses?
 
-Java SE 11 có HTTP server đơn giản nhưng **không tích hợp một JSON parser ứng dụng hoàn chỉnh**. Dùng text/plain giúp lab phân biệt rõ:
+Java SE 11 has a simple HTTP server but **does not bundle a full application JSON parser**. Using `text/plain` helps the lab clearly separate:
 
-1. **Cú pháp/encoding/độ dài** ở tầng request;
-2. **quy tắc dữ liệu hợp lệ** ở tầng ứng dụng;
-3. **xung đột với trạng thái đang có**;
-4. **status HTTP đúng nghĩa**.
+1. **Syntax/encoding/length** at the request layer;
+2. **Valid data rules** at the application layer;
+3. **Conflicts with current state**;
+4. **Accurate HTTP status semantics**.
 
-Không nên giả vờ chỉ kiểm tra `Content-Type: application/json` là đã validate JSON hợp lệ. Nếu xây API JSON thực, phải có JSON parser và schema validation tương ứng.
+Do not pretend checking `Content-Type: application/json` alone validates valid JSON. When building a real JSON API, include an actual JSON parser and schema validation.
 
-## 4. Đọc thông điệp HTTP/1.1 của một lượt POST trước khi chạy
+## 4. Reading the HTTP/1.1 Message of a POST Before Running
 
-Ví dụ tạo record tiêu đề `Alpha`:
+Example creating a record titled `Alpha`:
 
 ```http
 POST /records HTTP/1.1
@@ -109,7 +109,7 @@ Content-Length: 5
 Alpha
 ```
 
-Giả sử chưa có record trùng tên, server có thể trả:
+Assuming no duplicate title exists, the server may return:
 
 ```http
 HTTP/1.1 201 Created
@@ -121,19 +121,19 @@ Content-Length: 24
 {"id":1,"title":"Alpha"}
 ```
 
-Body `Alpha` có **5 byte UTF-8**; JSON response `{"id":1,"title":"Alpha"}` có **24 byte ASCII**. `Content-Length` của request và response độc lập vì chúng tính **hai content khác nhau**.
+Body `Alpha` is **5 UTF-8 bytes**; JSON response `{"id":1,"title":"Alpha"}` is **24 ASCII bytes**. Request and response `Content-Length` values are independent because they measure **two different contents**.
 
-**Chú ý**:
+**Notes**:
 
-- Start-line request là method + request target + HTTP version; `Host` là request header.
-- `Content-Type` của request **text/plain** khác `Content-Type` của response **application/json**.
-- `Accept` nói client **muốn** loại response nào, không phải mô tả request body.
-- Dòng trống giữa headers và body biểu diễn **CRLFCRLF** của HTTP/1.1.
-- `Cache-Control: no-store` trong lab ngăn lưu response theo quy tắc HTTP caching; nó **không ngăn server dùng RAM để lưu record**.
+- Request start-line is method + request target + HTTP version; `Host` is a request header.
+- Request `Content-Type` **text/plain** differs from response `Content-Type` **application/json**.
+- `Accept` states which response type the client **wants**, not a description of the request body.
+- The blank line between headers and body represents HTTP/1.1 **CRLFCRLF**.
+- `Cache-Control: no-store` in the lab prevents storing the response under HTTP caching rules; it **does not prevent the server from using RAM to store the record**.
 
-## 5. Tạo server Java 11+: xử lý đồng bộ và job chưa hoàn tất
+## 5. Creating the Java 11+ Server: Synchronous Operations and Pending Jobs
 
-Tạo file `HttpStatusPracticeServer.java` trong **thư mục lab của người học**, không phải một file phụ trong repository của lesson này.
+Create `HttpStatusPracticeServer.java` in **the learner's lab directory**, not as an extra file inside this lesson's repository.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -175,20 +175,20 @@ public class HttpStatusPracticeServer {
 
     static void noBody(HttpExchange x, int status) throws IOException {
         x.getResponseHeaders().set("Cache-Control", "no-store");
-        // Không chuyển response content, không tự đặt Content-Length.
+        // Transfer no response content, do not set Content-Length manually.
         x.sendResponseHeaders(status, -1);
     }
 
     static void error(HttpExchange x, int status, String code)
             throws IOException {
-        // Các mã lỗi do chính server lập trình, chỉ gồm ASCII an toàn.
+        // Error codes are hardcoded by the server and ASCII-safe only.
         json(x, status, "{\"error\":\"" + code + "\"}");
     }
 
     static void wrongMethod(HttpExchange x, String allow)
             throws IOException {
         x.getResponseHeaders().set("Allow", allow);
-        // HEAD không được mang response content, kể cả với status lỗi.
+        // HEAD must not carry response content, even on error statuses.
         if ("HEAD".equals(x.getRequestMethod())) noBody(x, 405);
         else error(x, 405, "method_not_allowed");
     }
@@ -202,7 +202,7 @@ public class HttpStatusPracticeServer {
             return null;
         }
 
-        // Đọc tối đa limit + 1 để phát hiện body quá lớn.
+        // Read up to limit + 1 to detect oversized bodies.
         byte[] data = x.getRequestBody().readNBytes(MAX_BODY_BYTES + 1);
         if (data.length > MAX_BODY_BYTES) {
             error(x, 413, "content_too_large");
@@ -235,7 +235,7 @@ public class HttpStatusPracticeServer {
     }
 
     static String representation(int id, String title) {
-        // title đã qua regex: không có dấu nháy hoặc backslash.
+        // title passed regex: no quotes or backslashes.
         return "{\"id\":" + id + ",\"title\":\"" + title + "\"}";
     }
 
@@ -269,7 +269,7 @@ public class HttpStatusPracticeServer {
                 return;
             }
             String title = parseTitle(x);
-            if (title == null) return; // Error response đã được gửi.
+            if (title == null) return; // Error response already sent.
 
             int id;
             synchronized (LOCK) {
@@ -323,7 +323,7 @@ public class HttpStatusPracticeServer {
                     } else if (duplicateTitle(title, id)) {
                         outcome = 409;
                     } else {
-                        RECORDS.put(id, title); // Thay toàn bộ title.
+                        RECORDS.put(id, title); // Replace entire title.
                         outcome = 204;
                     }
                 }
@@ -350,7 +350,7 @@ public class HttpStatusPracticeServer {
                 JOBS.put(id, "queued");
             }
 
-            // Mô phỏng công việc bên ngoài HTTP request, kết thúc sau 3s.
+            // Simulate background work outside HTTP request, finishing after 3s.
             SCHEDULER.schedule(() -> {
                 synchronized (LOCK) {
                     JOBS.put(id, "done");
@@ -358,7 +358,7 @@ public class HttpStatusPracticeServer {
             }, 3, TimeUnit.SECONDS);
 
             x.getResponseHeaders().set("Location", "/jobs/" + id);
-            // Gợi ý theo hợp đồng lab, không bắt buộc cho mọi 202.
+            // Hint per lab contract, not mandatory for every 202.
             x.getResponseHeaders().set("Retry-After", "2");
             json(x, 202, "{\"jobId\":" + id + ",\"state\":\"queued\"}");
             return;
@@ -403,45 +403,45 @@ public class HttpStatusPracticeServer {
 }
 ```
 
-### 5.1. Phạm vi của mã mẫu
+### 5.1. Scope of the Sample Code
 
-Server này **không phải ứng dụng production**:
+This server is **not a production application**:
 
-- Records và jobs chỉ lưu **trong RAM**; khởi động lại sẽ mất dữ liệu và reset ID. Bộ thực thi job là **mô phỏng**, luôn chuyển `queued → done` sau khoảng ba giây khi process còn sống; hệ thống thật phải xử lý cả failure/retry/cancel.
-- Chỉ có một định dạng request `text/plain; charset=utf-8`, một regex tiêu đề, và response JSON do server tự tạo từ dữ liệu đã lọc; **không dùng đoạn này như JSON parser**.
-- Quy tắc `422`/`409`, khả năng PUT tạo, đường dẫn, media type và `Location` là **chính sách API lab**, không phải quy định mọi API phải giống hệt.
-- Không có authentication, authorization, durable queue, database transaction, rate limiting, idempotency key, CORS hay full RFC conditional requests.
-- Kiểm tra duplicate/update được đồng bộ trong một process, **không phải bảo đảm transaction trên nhiều server**.
-- Đọc request body có giới hạn nhưng **không triển khai mọi biện pháp chống DoS/upload độc hại**; chỉ bind tới IPv4 loopback.
+- Records and jobs exist only **in RAM**; restarting loses data and resets IDs. The job executor is a **simulation**, always transitioning `queued → done` after roughly three seconds while the process stays alive; real systems must handle failure/retry/cancel.
+- Only one request format `text/plain; charset=utf-8`, one title regex, and server-built JSON responses from filtered input exist; **do not use this as a JSON parser**.
+- Rules for `422`/`409`, PUT creation support, paths, media types, and `Location` are **lab API policies**, not requirements that all APIs behave identically.
+- There is no authentication, authorization, durable queue, database transaction, rate limiting, idempotency key, CORS, or full RFC conditional request support.
+- Duplicate/update checks are synchronized within one process, **not multi-server transactional guarantees**.
+- Request body reading is bounded, yet **does not implement comprehensive DoS/malicious upload protections**; it binds only to IPv4 loopback.
 
-**Đừng gửi dữ liệu cá nhân hoặc bí mật vào lab**. Status `200` của một demo không chứng minh một hệ thống thực đã bảo vệ người dùng hay dữ liệu theo yêu cầu production.
+**Do not send personal data or secrets into the lab**. A `200` status from a demo does not prove a real system protects users or data per production requirements.
 
-### 5.2. Khởi chạy
+### 5.2. Starting Up
 
-Trong thư mục của người học có file `HttpStatusPracticeServer.java`:
+In the learner directory containing `HttpStatusPracticeServer.java`:
 
 ```bash
 javac --add-modules jdk.httpserver HttpStatusPracticeServer.java
 java --add-modules jdk.httpserver HttpStatusPracticeServer
 ```
 
-Để terminal server tiếp tục chạy và dùng một terminal thứ hai cho `curl`. Nếu cổng `8096` bị chiếm, thay cùng số port trong server, URL và ví dụ Java client. Khi muốn lặp lại từ ID 1, **dừng và restart server**.
+Keep the server terminal running and use a second terminal for `curl`. If port `8096` is busy, update the port number across the server, URLs, and Java client examples. To restart from ID 1, **stop and restart the server**.
 
-### 5.3. Chuẩn bị cách quan sát
+### 5.3. Preparing Observation Methods
 
-| Công cụ | Thông tin nhận được | Giới hạn |
+| Tool | Information Obtained | Limitations |
 | --- | --- | --- |
-| `curl -i` | Status line, response headers và response body | Trình bày cho người đọc, không nhất thiết là packet bytes gốc |
-| `curl -v` | Thêm request line/headers và thông tin kết nối | Các dấu `>`/`<` chỉ là ký hiệu trace |
-| `curl --trace-ascii -` | Thông tin gửi/nhận chi tiết ở cấp công cụ | Không thay cho HTTPS packet decryption hay HTTP/2 raw frames |
-| Java `HttpClient` | Status, headers, body và HTTP version | Thư viện xử lý framing, không cung cấp tự động toàn bộ bytes wire |
-| DevTools Network | Request/response/timing/protocol ở browser | Có cache, CORS, request phụ và UI có thể diễn giải fields |
+| `curl -i` | Status line, response headers, and response body | Formatted for readability, not necessarily raw packet bytes |
+| `curl -v` | Adds request line/headers and connection details | The `>`/`<` markers are trace annotations only |
+| `curl --trace-ascii -` | Detailed send/receive info at tool level | Does not substitute for HTTPS packet decryption or raw HTTP/2 frames |
+| Java `HttpClient` | Status, headers, body, and HTTP version | Library handles framing; does not auto-expose full wire bytes |
+| DevTools Network | Browser request/response/timing/protocol | Includes cache, CORS, subrequests; UI may reinterpret fields |
 
-Với `http://127.0.0.1:8096`, transport là HTTP plaintext trên TCP loopback, **không có TLS**. URL đã chứa IP nên không cần truy vấn DNS hostname. Kết nối có thể được tái sử dụng; không suy mỗi request mở TCP handshake mới.
+With `http://127.0.0.1:8096`, transport is plaintext HTTP over loopback TCP, **with no TLS**. The URL already uses an IP so no hostname DNS query is needed. Connections may be reused; do not assume every request opens a new TCP handshake.
 
-## 6. Thực nghiệm 201 Created: POST tạo record
+## 6. Experiment 201 Created: POST Creating a Record
 
-**Khởi động server mới** và gửi:
+**Start a fresh server** and send:
 
 ```bash
 curl --http1.1 -i -v \
@@ -451,7 +451,7 @@ curl --http1.1 -i -v \
   http://127.0.0.1:8096/records
 ```
 
-Bạn nên thấy response tương tự:
+You should see a response similar to:
 
 ```http
 HTTP/1.1 201 Created
@@ -463,30 +463,30 @@ Content-Length: 24
 {"id":1,"title":"Alpha"}
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `POST` gửi dữ liệu đến collection `/records`; server chọn ID mới.
-- `201` xác nhận **tạo thành công**, không chỉ “đã nhận request”.
-- `Location: /records/1` cho biết URI tài nguyên chính được tạo theo hợp đồng API.
-- Body JSON phản ánh record vừa được tạo. **`201` không bắt buộc mọi API phải trả body JSON**, nhưng lab này có.
-- `Location` trong `201` không phải `301`/`302`; client không tự theo một redirect chỉ vì response có Location.
+- `POST` sends data to the `/records` collection; the server chooses a new ID.
+- `201` confirms **successful creation**, not merely "request received."
+- `Location: /records/1` indicates the URI of the primary created resource per the API contract.
+- The JSON body reflects the newly created record. **`201` does not require every API to return a JSON body**, though this lab does.
+- `Location` in `201` is not `301`/`302`; clients do not follow a redirect automatically just because the response has Location.
 
-**Đừng gửi lần hai nếu muốn duy trì id=1 không trùng lặp**. Nếu POST `Beta` tiếp theo, server sẽ tạo id=2. Nếu POST `Alpha` lại, lab sẽ trả **409** vì quy tắc unique title; đó là chính sách của lab, không phải POST mặc định idempotent.
+**Do not send a second time if you want to keep id=1 without duplicates**. If you POST `Beta` next, the server creates id=2. If you POST `Alpha` again, the lab returns **409** due to the unique title rule; that is lab policy, not POST being idempotent by default.
 
-### 6.1. Không được suy cứ POST là 201
+### 6.1. Do Not Assume Every POST Returns 201
 
-POST có thể được API dùng để:
+An API may use POST to:
 
-- tạo record ngay lập tức → **201**;
-- bắt đầu công việc kéo dài → **202**;
-- thực hiện thao tác thành công và trả representation → **200**;
-- thành công nhưng không cần response content → **204**.
+- create a record immediately → **201**;
+- start a long-running task → **202**;
+- perform an operation successfully and return a representation → **200**;
+- succeed without needing response content → **204**.
 
-**HTTP method mô tả ý định; status mô tả kết quả thực tế của request tại thời điểm trả lời.** Không lập bảng “POST luôn 201, PUT luôn 204” như một luật tuyệt đối.
+**HTTP method states intent; status describes the actual outcome at response time.** Do not build a rigid rule like "POST is always 201, PUT is always 204."
 
-## 7. Thực nghiệm 200 OK: GET record đã tạo
+## 7. Experiment 200 OK: GET the Created Record
 
-Sau khi POST `Alpha` thành công:
+After POST `Alpha` succeeds:
 
 ```bash
 curl --http1.1 -i \
@@ -494,7 +494,7 @@ curl --http1.1 -i \
   http://127.0.0.1:8096/records/1
 ```
 
-Response điển hình:
+Typical response:
 
 ```http
 HTTP/1.1 200 OK
@@ -505,22 +505,22 @@ Cache-Control: no-store
 {"id":1,"title":"Alpha"}
 ```
 
-Đối chiếu:
+Verification:
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 | --- | --- | --- |
-| Request method | `GET` | Lấy representation; safe và idempotent |
-| Request target | `/records/1` | URI tài nguyên ID 1 |
-| Request body | **Không có** | GET này không gửi content |
-| Response status | **200** | GET thành công |
-| Response Content-Type | `application/json; charset=utf-8` | Body là JSON UTF-8 |
-| Body | `{"id":1,"title":"Alpha"}` | **24 byte ASCII** |
+| Request method | `GET` | Retrieve representation; safe and idempotent |
+| Request target | `/records/1` | URI of resource ID 1 |
+| Request body | **None** | This GET sends no content |
+| Response status | **200** | GET succeeded |
+| Response Content-Type | `application/json; charset=utf-8` | Body is UTF-8 JSON |
+| Body | `{"id":1,"title":"Alpha"}` | **24 ASCII bytes** |
 
-Nếu bạn gọi `GET /records/99` khi ID 99 chưa được tạo, lab trả **404 Not Found**, không phải `200` với body `null`. Đây là chính sách endpoint của bài.
+If you call `GET /records/99` before ID 99 is created, the lab returns **404 Not Found**, not `200` with a `null` body. This is the lesson's endpoint policy.
 
-## 8. Thực nghiệm 204 No Content: PUT cập nhật record
+## 8. Experiment 204 No Content: PUT Updating the Record
 
-Thử thay tiêu đề record 1:
+Try changing record 1's title:
 
 ```bash
 curl --http1.1 -i -X PUT \
@@ -529,7 +529,7 @@ curl --http1.1 -i -X PUT \
   http://127.0.0.1:8096/records/1
 ```
 
-Request thô minh họa:
+Illustrative raw request:
 
 ```http
 PUT /records/1 HTTP/1.1
@@ -548,38 +548,38 @@ Cache-Control: no-store
 
 ```
 
-**Quan trọng:**
+**Important:**
 
-- PUT đã **thay trạng thái record**, nhưng response **không có content**.
-- Với `204`, server **không được gửi `Content-Length`**, kể cả `Content-Length: 0`, theo RFC 9110.
-- `204` **không** có nghĩa record rỗng hoặc không tồn tại; nó chỉ nói **response không có body**.
-- Một API khác có thể trả **200 + representation** khi cập nhật thành công, hoặc **201** nếu PUT được cho phép tạo tài nguyên mới.
+- PUT **changed the record's state**, yet the response **has no content**.
+- With `204`, a server **must not send `Content-Length`**, not even `Content-Length: 0`, per RFC 9110.
+- `204` **does not** mean the record is empty or deleted; it only means **the response has no body**.
+- Another API might return **200 + representation** on successful update, or **201** if PUT is permitted to create new resources.
 
-Kiểm chứng sau PUT:
+Verify after PUT:
 
 ```bash
 curl --http1.1 -i http://127.0.0.1:8096/records/1
 ```
 
-Body giờ là:
+The body is now:
 
 ```json
 {"id":1,"title":"Beta"}
 ```
 
-Body trên có **23 byte ASCII**. Đây là request GET **khác**, nhận `200` để đọc trạng thái mới, không phải JSON body nằm trong response `204` trước đó.
+This body is **23 ASCII bytes**. This is a **different** GET request returning `200` to read the new state, not a JSON body hidden inside the earlier `204` response.
 
-Nếu server trả response GET đầy đủ với body ấy, độ dài content tương ứng là **`Content-Length: 23`**; response `204` trước đó vẫn **không có Content-Length**.
+When the server returns the full GET response with that body, the content length is **`Content-Length: 23`**; the earlier `204` response still **has no Content-Length**.
 
-### 8.1. Thử một PUT khác và hiểu idempotency
+### 8.1. Try Another PUT and Understand Idempotency
 
-Nếu gửi **cùng request PUT Beta** thêm lần nữa, trạng thái cuối của record vẫn là **Beta**. HTTP PUT có ngữ nghĩa **idempotent** đối với hiệu ứng dự định. Điều này **không yêu cầu** mọi server trả byte-for-byte cùng status/headers trong mọi tình huống.
+If you send **the same PUT Beta request** again, the record's final state remains **Beta**. HTTP PUT has **idempotent** semantics for its intended effect. This **does not require** every server to return byte-for-byte identical statuses/headers in all situations.
 
-Ngược lại, POST tạo tài nguyên không có tính idempotent mặc định. Sau timeout của POST, **đừng retry mù quáng** nếu không có idempotency key/đối soát phù hợp.
+Conversely, a resource-creating POST is not idempotent by default. After a POST timeout, **do not retry blindly** without an idempotency key or appropriate reconciliation.
 
-## 9. Thực nghiệm 202 Accepted: gửi công việc chưa hoàn tất
+## 9. Experiment 202 Accepted: Submitting an Unfinished Task
 
-Một job mô phỏng có thể mất thời gian, nên endpoint trả **202 Accepted** khi server đã **nhận và xếp tác vụ**, nhưng **chưa hoàn thành**.
+A simulated job may take time, so the endpoint returns **202 Accepted** once the server has **received and queued the task**, while **not yet finished**.
 
 ```bash
 curl --http1.1 -i \
@@ -588,7 +588,7 @@ curl --http1.1 -i \
   http://127.0.0.1:8096/jobs
 ```
 
-Với server mới và đây là job đầu tiên, response dự kiến:
+With a fresh server and this being the first job, expected response:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -601,24 +601,24 @@ Content-Length: 28
 {"jobId":1,"state":"queued"}
 ```
 
-Ý nghĩa của từng phần:
+Meaning of each part:
 
-| Field/status | Điều được xác nhận | Điều **chưa** được bảo đảm |
+| Field/Status | What Is Confirmed | What Is **Not Yet** Guaranteed |
 | --- | --- | --- |
-| **202 Accepted** | Origin nhận request cho xử lý tiếp | Job đã hoàn tất thành công |
-| `Location: /jobs/1` | **API này** cung cấp endpoint hỏi trạng thái | Trình duyệt phải tự redirect hoặc mọi API bắt buộc có Location |
-| `Retry-After: 2` | **Lab gợi ý** chờ khoảng 2 giây trước lần hỏi tiếp | Kết quả chắc chắn sẵn sàng sau đúng 2 giây |
-| Body `{"jobId":1,"state":"queued"}` | Một representation của tình trạng lúc trả `202` | Trạng thái mãi mãi là queued hoặc chắc chắn done |
+| **202 Accepted** | Origin accepted request for further processing | Job completed successfully |
+| `Location: /jobs/1` | **This API** provides a status polling endpoint | Browser must redirect automatically, or all APIs must send Location |
+| `Retry-After: 2` | **Lab suggests** waiting ~2 seconds before polling again | Result is guaranteed ready after exactly 2 seconds |
+| Body `{"jobId":1,"state":"queued"}` | A representation of state when `202` was returned | State stays queued forever or is guaranteed to become done |
 
-**RFC 9110 mô tả `202` là cố ý không cam kết kết quả cuối cùng.** Công việc về sau có thể thất bại, bị từ chối bởi hệ thống downstream hoặc không bao giờ hoàn tất. Trong lab này, scheduler **mô phỏng luôn chuyển sang done sau khoảng ba giây nếu tiến trình còn chạy**, không phải cam kết của HTTP chuẩn.
+**RFC 9110 describes `202` as intentionally non-committal regarding the final outcome.** Work may later fail, be rejected downstream, or never finish. In this lab, the scheduler **simulation always transitions to `done` after about three seconds if the process keeps running**, which is not an HTTP standard guarantee.
 
-### 9.1. Theo dõi job bằng GET
+### 9.1. Tracking the Job with GET
 
 ```bash
 curl --http1.1 -i http://127.0.0.1:8096/jobs/1
 ```
 
-Ngay sau POST, response `200` của **GET trạng thái** có thể là:
+Immediately after POST, the `200` response of the **status GET** may be:
 
 ```http
 HTTP/1.1 200 OK
@@ -628,7 +628,7 @@ Content-Length: 28
 {"jobId":1,"state":"queued"}
 ```
 
-Sau một vài giây:
+After a few seconds:
 
 ```http
 HTTP/1.1 200 OK
@@ -638,43 +638,43 @@ Content-Length: 26
 {"jobId":1,"state":"done"}
 ```
 
-**Vì sao lần GET theo dõi trả 200 dù job lúc đầu nhận 202?** `200` nói **request GET /jobs/1 đã thành công và trả representation của job**, không tự nói job xử lý nghiệp vụ đã thành công. Muốn hiểu nghiệp vụ, client phải đọc trường `state` theo hợp đồng API.
+**Why does the tracking GET return 200 even though the job initially got 202?** `200` says the **GET /jobs/1 request succeeded and returned the job's representation**, not whether the business job itself finished. To know the business outcome, the client must read the `state` field per the API contract.
 
-### 9.2. Sơ đồ 202 và polling
+### 9.2. Diagram of 202 and Polling
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client
     participant O as HTTP origin
-    participant W as Job worker (mô phỏng)
+    participant W as Job worker (simulated)
     C->>O: POST /jobs, body Generate report
     O-->>C: 202 Accepted + Location /jobs/1 + queued
-    O->>W: Chuyển việc sang xử lý sau
+    O->>W: Hand off task for background processing
     C->>O: GET /jobs/1
     O-->>C: 200 OK + state queued
-    W-->>O: Cập nhật state done (lab)
+    W-->>O: Update state done (lab)
     C->>O: GET /jobs/1
     O-->>C: 200 OK + state done
 ```
 
-**Không thể gửi một HTTP response thứ hai để đổi status của POST ban đầu từ `202` thành `200`** sau khi công việc kết thúc. HTTP exchange ban đầu đã hoàn tất; client tạo **request mới** để nhận trạng thái, hoặc hệ thống phải thiết kế một kênh thông báo riêng.
+**You cannot send a second HTTP response to mutate the original POST's status from `202` to `200`** once the work completes. The initial HTTP exchange has already ended; the client issues **new requests** to check status, or the system must design a separate notification channel.
 
-### 9.3. Polling có trách nhiệm
+### 9.3. Responsible Polling
 
-Tránh gửi vô hạn request mỗi vài mili-giây. Nên thiết kế:
+Avoid firing endless requests every few milliseconds. Design:
 
-- Khoảng nghỉ ban đầu có ý nghĩa (trong lab là vài giây);
-- Giới hạn số lần hỏi và tổng thời gian;
-- Backoff khi gặp `429` hoặc `503`, tôn trọng các hướng dẫn thích hợp;
-- Cách báo job lỗi, hủy, hết hạn hoặc không tìm thấy;
-- Cơ chế xác thực và phân quyền: không để bất kỳ ai đoán ID rồi đọc job của người khác.
+- A sensible initial interval (a few seconds in the lab);
+- Limits on attempt count and total duration;
+- Backoff on `429` or `503`, respecting applicable guidance;
+- Handling for failed, canceled, expired, or not-found jobs;
+- Authentication and authorization: never allow anyone to guess an ID and read someone else's job.
 
-`Retry-After` ở response `202` của lab là **gợi ý ứng dụng**, không có nghĩa HTTP tự định nghĩa toàn bộ giao thức polling cho các job.
+`Retry-After` on the lab's `202` response is an **application hint**, not HTTP defining an entire job-polling protocol.
 
-## 10. Lỗi 400 Bad Request: request thiếu dữ liệu hoặc UTF-8 sai
+## 10. Error 400 Bad Request: Missing Data or Invalid UTF-8
 
-Trong lab, `POST /records` yêu cầu một body `text/plain` có tiêu đề. Thử gửi POST với body 0 byte:
+In the lab, `POST /records` requires a `text/plain` body containing a title. Try sending POST with a 0-byte body:
 
 ```bash
 curl --http1.1 -i -X POST \
@@ -683,7 +683,7 @@ curl --http1.1 -i -X POST \
   http://127.0.0.1:8096/records
 ```
 
-Response thường gặp:
+Typical response:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -693,9 +693,9 @@ Cache-Control: no-store
 {"error":"missing_body"}
 ```
 
-Đây là **response đã lược bỏ các field framing**: server Java sẽ tự tính `Content-Length` của JSON body. `{"error":"missing_body"}` dài **24 byte ASCII**.
+This is a **response omitting framing fields**: the Java server automatically computes `Content-Length` for the JSON body. `{"error":"missing_body"}` is **24 ASCII bytes**.
 
-Nếu body chỉ có khoảng trắng:
+If the body contains only spaces:
 
 ```bash
 curl --http1.1 -i \
@@ -704,17 +704,17 @@ curl --http1.1 -i \
   http://127.0.0.1:8096/records
 ```
 
-thì parser lab dùng `trim()` và thấy tiêu đề rỗng, trả `400` với `error: missing_title`.
+the lab parser calls `trim()`, finds an empty title, and returns `400` with `error: missing_title`.
 
-### 10.1. 400 không phải mọi lỗi nghiệp vụ
+### 10.1. 400 Is Not Every Business Error
 
-Trong lab, `400` được dùng cho **body thiếu nội dung được yêu cầu** hoặc **bytes không giải mã được theo UTF-8 nghiêm ngặt**. Không suy rằng mọi input invalid đều phải trả `400`: một API có thể phân biệt **cú pháp** đã hiểu được với **nội dung hợp lệ về cú pháp nhưng không đáp ứng quy tắc nghiệp vụ** và dùng `422`.
+In the lab, `400` is used for a **body missing required content** or **bytes failing strict UTF-8 decoding**. Do not assume every invalid input must return `400`: an API can distinguish **syntax** it could not understand from **syntactically valid content violating business rules**, using `422` for the latter.
 
-**HTTP 400 có ý nghĩa rộng hơn chính sách lab**: origin cũng có thể dùng `400` khi request không thể xử lý do cú pháp malformed, framing invalid hoặc điều kiện phía request khác theo RFC. Điều quan trọng là biết **lỗi nào thực sự xảy ra** thay vì thay thế tất cả bằng một mã chung.
+**HTTP 400 has broader scope than lab policy**: an origin can also use `400` when a request cannot be processed due to malformed syntax, invalid framing, or other request-side conditions per RFC. What matters is understanding **which error actually occurred** instead of collapsing everything into one generic code.
 
-## 11. Lỗi 415 Unsupported Media Type: sai loại request content
+## 11. Error 415 Unsupported Media Type: Wrong Request Content Type
 
-Máy chủ yêu cầu một tiêu đề **text/plain**; gửi JSON bytes với `Content-Type: application/json`:
+The server requires a **`text/plain`** title; send JSON bytes with `Content-Type: application/json`:
 
 ```bash
 curl --http1.1 -i \
@@ -723,7 +723,7 @@ curl --http1.1 -i \
   http://127.0.0.1:8096/records
 ```
 
-Kết quả của lab:
+Lab result:
 
 ```http
 HTTP/1.1 415 Unsupported Media Type
@@ -732,31 +732,31 @@ Content-Type: application/json; charset=utf-8
 {"error":"unsupported_media_type"}
 ```
 
-**Đừng hiểu rằng JSON không phải định dạng HTTP hợp lệ.** JSON là media type hợp lệ, nhưng **endpoint này không chấp nhận JSON ở request body**. Một API JSON thật có thể chấp nhận `application/json` và từ chối `text/plain` — cần đọc hợp đồng API.
+**Do not think JSON is an invalid HTTP format.** JSON is a valid media type, yet **this endpoint does not accept JSON in the request body**. A real JSON API might accept `application/json` and reject `text/plain`—always read the API contract.
 
-### 11.1. Content-Type và Accept khác chiều
+### 11.1. Content-Type and Accept Point in Different Directions
 
-| Field | Ví dụ | Nói về |
+| Field | Example | Refers To |
 | --- | --- | --- |
-| **Request `Content-Type`** | `text/plain; charset=utf-8` | Loại bytes client gửi lên |
-| **Request `Accept`** | `application/json` | Loại response mà client muốn/ưu tiên |
-| **Response `Content-Type`** | `application/json; charset=utf-8` | Loại bytes server thật sự trả |
+| **Request `Content-Type`** | `text/plain; charset=utf-8` | Type of bytes the client uploads |
+| **Request `Accept`** | `application/json` | Type of response the client wants/prefers |
+| **Response `Content-Type`** | `application/json; charset=utf-8` | Type of bytes the server actually returns |
 
-Client gửi `Accept: application/json` **không thể dùng thay** `Content-Type: text/plain`. Nếu endpoint không cung cấp response thuộc loại client chấp nhận, `406 Not Acceptable` có thể liên quan theo semantics/chính sách negotiation; nó **khác** `415` về request body media type.
+A client sending `Accept: application/json` **cannot substitute for** `Content-Type: text/plain`. If the endpoint cannot provide a response of a type the client accepts, `406 Not Acceptable` may apply per negotiation semantics/policy; it **differs** from `415` on request body media type.
 
-### 11.2. Charset cũng là một điều khoản của API
+### 11.2. Charset Is Also Part of the API Contract
 
-Trong lab, client có thể gửi:
+In the lab, the client can send:
 
 ```http
 Content-Type: text/plain; charset=utf-8
 ```
 
-hoặc `text/plain` không tham số; lab đều giải mã bytes **UTF-8**. Đặt một charset khác mà vẫn gửi UTF-8 có thể gây hiểu sai dữ liệu. Server đơn giản này chỉ chấp nhận đúng hai dạng đã định nghĩa; **không phải mọi text/plain server trên Internet bắt buộc cùng chính sách charset**.
+or parameterless `text/plain`; the lab decodes both as **UTF-8**. Declaring another charset while still sending UTF-8 can misinterpret data. This simple server accepts only the two defined forms; **not every `text/plain` server on the Internet enforces the exact same charset policy**.
 
-## 12. Lỗi 422 Unprocessable Content: hiểu được body nhưng sai quy tắc
+## 12. Error 422 Unprocessable Content: Understood Body Violating Rules
 
-Body `Hi` là **UTF-8 hợp lệ**, có media type đúng và không vượt quá 512 byte. Tuy nhiên lab yêu cầu tiêu đề dài **3–40 ký tự** và thuộc nhóm ký tự cho phép. Thử:
+Body `Hi` is **valid UTF-8**, has the right media type, and stays under 512 bytes. However, the lab requires titles to be **3–40 characters** from allowed character groups. Try:
 
 ```bash
 curl --http1.1 -i \
@@ -765,7 +765,7 @@ curl --http1.1 -i \
   http://127.0.0.1:8096/records
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -774,13 +774,13 @@ Content-Type: application/json; charset=utf-8
 {"error":"invalid_title"}
 ```
 
-**Phân biệt với 400:** Body `Hi` **không malformed**; server biết đó là text và đọc được nội dung. Vấn đề là **quy tắc miền dữ liệu** (quá ngắn). Trong một API có JSON schema, một trường có kiểu/số ký tự không đúng sau khi parse JSON cũng có thể dẫn tới `422` theo chính sách phù hợp.
+**Distinguishing from 400:** Body `Hi` is **not malformed**; the server recognized it as text and read its contents. The issue is a **domain data rule** (too short). In an API with a JSON schema, a field with an invalid type or character count after JSON parsing can likewise yield `422` under appropriate policy.
 
-**Không khẳng định `422` là lựa chọn bắt buộc cho mọi validation error.** Có API chọn `400` cho cả các lỗi validation và giải thích cụ thể bằng problem details; miễn API truyền đạt đúng theo hợp đồng và semantics.
+**Do not claim `422` is mandatory for all validation errors.** Some APIs choose `400` for validation errors too and explain specifics via problem details, as long as the API communicates cleanly per its contract and semantics.
 
-## 13. Lỗi 413 Content Too Large: quá giới hạn byte
+## 13. Error 413 Content Too Large: Exceeding the Byte Limit
 
-Giới hạn server là **512 byte request content**. Trong Bash, tạo 513 chữ `A` giả mà không tạo file:
+The server limit is **512 bytes of request content**. In Bash, generate 513 dummy `A` characters without creating a file:
 
 ```bash
 printf 'A%.0s' {1..513} | curl --http1.1 -i \
@@ -789,9 +789,9 @@ printf 'A%.0s' {1..513} | curl --http1.1 -i \
   http://127.0.0.1:8096/records
 ```
 
-`--data-binary @-` đọc raw bytes từ stdin. Mẫu trên dùng Bash brace expansion `{1..513}`; nếu shell khác, hãy tạo 513 byte ASCII bằng cách tương đương. Không gửi file thật có nội dung riêng tư.
+`--data-binary @-` reads raw bytes from stdin. The sample uses Bash brace expansion `{1..513}`; in another shell, generate 513 ASCII bytes using an equivalent command. Do not send real files containing private data.
 
-Kết quả mong đợi:
+Expected result:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -800,25 +800,25 @@ Content-Type: application/json; charset=utf-8
 {"error":"content_too_large"}
 ```
 
-Trong code, `readNBytes(513)` cho phép kiểm tra **một byte vượt mức 512** mà không cố đọc toàn bộ file khổng lồ. Server production cần thêm giới hạn ngay tại reverse proxy, connection/timeouts, số request và memory, không chỉ một phép đọc giới hạn tại handler.
+In the code, `readNBytes(513)` detects **one byte over the 512 limit** without trying to read an entire giant file. Production servers need additional limits at the reverse proxy, connection/timeouts, request rate, and memory layers—not just a single bounded read inside a handler.
 
-**413 khác 422:** 413 nói request content **quá lớn** để endpoint xử lý theo giới hạn của nó; 422 nói content đã hiểu được nhưng **không đạt quy tắc xử lý**. Một tiêu đề 50 chữ ASCII (nằm dưới 512 byte nhưng trên 40 ký tự) sẽ nhận **422** ở lab, không phải 413.
+**413 differs from 422:** 413 says the request content is **too large** for the endpoint to process within its limit; 422 says the content was understood yet **failed processing rules**. A 50-character ASCII title (under 512 bytes but over 40 characters) receives **422** in the lab, not 413.
 
-### 13.1. Đếm bytes không phải đếm ký tự
+### 13.1. Count Bytes, Not Characters
 
-| Request body text | Ký tự hiển thị | Byte UTF-8 | Lab phản ứng |
+| Request Body Text | Displayed Characters | UTF-8 Bytes | Lab Reaction |
 | --- | ---: | ---: | --- |
-| `Alpha` | 5 | 5 | Hợp lệ nếu chưa trùng |
-| `Beta` | 4 | 4 | Hợp lệ |
-| `Hi` | 2 | 2 | **422** do quá ngắn |
-| `Cà phê` | 6 | **8** | Hợp lệ |
-| 513 chữ `A` | 513 | 513 | **413** vì quá giới hạn |
+| `Alpha` | 5 | 5 | Valid if not duplicate |
+| `Beta` | 4 | 4 | Valid |
+| `Hi` | 2 | 2 | **422** too short |
+| `Cà phê` | 6 | **8** | Valid |
+| 513 `A`s | 513 | 513 | **413** exceeds limit |
 
-Tiêu đề UTF-8 hợp lệ vẫn phải qua kiểm tra **số ký tự/quy tắc miền**, độc lập với giới hạn **bytes**. Trong Java, hãy dùng `getBytes(StandardCharsets.UTF_8).length` cho kiểm tra độ dài byte; hàm `String.length()` trả **UTF-16 code units**, không phải luôn số Unicode code points.
+A valid UTF-8 title must still pass **character count/domain rules**, independent of the **byte** limit. In Java, use `getBytes(StandardCharsets.UTF_8).length` for byte-length checks; `String.length()` returns **UTF-16 code units**, not always Unicode code points.
 
-## 14. Lỗi 409 Conflict: dữ liệu có xung đột với trạng thái hiện tại
+## 14. Error 409 Conflict: Data Conflicts with Current State
 
-Sau khi đã tạo record 1 `Alpha` rồi PUT đổi thành `Beta`, thử tạo một record khác cũng có tiêu đề `Beta`:
+After creating record 1 `Alpha` and PUT-updating it to `Beta`, try creating another record also titled `Beta`:
 
 ```bash
 curl --http1.1 -i \
@@ -827,7 +827,7 @@ curl --http1.1 -i \
   http://127.0.0.1:8096/records
 ```
 
-Server thấy tiêu đề **đã tồn tại** và trả:
+The server sees the title **already exists** and returns:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -836,40 +836,40 @@ Content-Type: application/json; charset=utf-8
 {"error":"duplicate_title"}
 ```
 
-**409 khác 422 và 412:**
+**409 differs from 422 and 412:**
 
-- **422:** Body đã parse được nhưng tự nó **vi phạm quy tắc xử lý** như tiêu đề quá ngắn ở API lab.
-- **409:** Request hợp lệ riêng lẻ nhưng **xung đột với trạng thái tài nguyên hiện tại** (ở đây là title đã có).
-- **412 Precondition Failed:** Một HTTP precondition như `If-Match` được đánh giá **không thỏa** theo quy tắc HTTP; đây không phải status thay thế tự động cho mọi duplicate-title business rule.
+- **422:** The body parsed cleanly, yet **violates processing rules** on its own, such as a too-short title in the lab API.
+- **409:** The request is valid in isolation, yet **conflicts with the current resource state** (here, title already exists).
+- **412 Precondition Failed:** An HTTP precondition such as `If-Match` evaluated to **false** per HTTP rules; it is not an automatic substitute for every duplicate-title business rule.
 
-Nếu bạn chưa PUT `Alpha → Beta` hoặc chưa tạo một record mang tiêu đề `Beta`, request trên **có thể thành công và nhận 201**. Hãy ghi rõ **trạng thái tiền đề** trong báo cáo, không chỉ chép một lệnh curl và mặc định 409.
+If you did not PUT `Alpha → Beta` or create a record titled `Beta` beforehand, the request above **can succeed and return 201**. Record the **precondition state** in your report rather than copying a curl command and assuming 409.
 
-### 14.1. Tính cạnh tranh trong ứng dụng thật
+### 14.1. Concurrency in Real Applications
 
-Trong code lab, kiểm tra unique title và ghi map được thực hiện trong một vùng `synchronized (LOCK)`, nên hai POST song song trong cùng process không thể cùng qua kiểm tra rồi tạo hai record trùng title. Trong production, uniqueness thường cần **unique constraint/database transaction** hoặc một cơ chế nguyên tử tương ứng để chống race condition giữa nhiều node.
+In the lab code, uniqueness checks and map writes run inside `synchronized (LOCK)`, so two concurrent POSTs in the same process cannot both pass the check and create duplicate titles. In production, uniqueness usually requires a **unique constraint/database transaction** or an equivalent atomic mechanism to prevent race conditions across multiple nodes.
 
-**Không** cố gửi lại POST sau 409 mà không đổi dữ liệu hoặc xử lý xung đột; cần kiểm tra bản hiện tại và lựa chọn tên/điều chỉnh thao tác phù hợp.
+**Do not** keep resending POST after 409 without changing the data or resolving the conflict; inspect the current record and pick a new name or adjust the operation accordingly.
 
-## 15. 404, 405 và những lỗi không phải do nội dung body
+## 15. 404, 405, and Errors Not Caused by Body Content
 
-### 15.1. 404 Not Found: URI không tồn tại
+### 15.1. 404 Not Found: URI Does Not Exist
 
 ```bash
 curl --http1.1 -i http://127.0.0.1:8096/records/999
 ```
 
-Nếu chưa có ID 999, server trả **404** cùng body mô tả lỗi. Tài nguyên mới chỉ có thể được lấy ở URI xác định bởi `Location` sau POST thành công.
+If ID 999 has not been created, the server returns **404** with an error-describing body. New resources can only be accessed at the URI indicated by `Location` after a successful POST.
 
-Trong lab, `PUT /records/999` với `text/plain` hợp lệ cũng trả **404** vì endpoint **không cho phép PUT tạo**. Tuy nhiên RFC 9110 cho phép một số origin dùng PUT tạo mới và trả **201**, nên không biến chính sách này thành luật phổ quát.
+In the lab, `PUT /records/999` with valid `text/plain` also returns **404** because the endpoint **does not allow PUT creation**. However, RFC 9110 allows origins to let PUT create new resources and return **201**, so do not turn this policy into a universal law.
 
-### 15.2. 405 Method Not Allowed: route có nhưng method không được phép
+### 15.2. 405 Method Not Allowed: Route Exists, Method Not Permitted
 
 ```bash
 curl --http1.1 -i -X DELETE \
   http://127.0.0.1:8096/records/1
 ```
 
-Server lab nhận biết route dạng `/records/{id}` nhưng không hỗ trợ DELETE, nên trả:
+The lab server recognizes `/records/{id}` routes but does not support DELETE, so it returns:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -879,44 +879,44 @@ Content-Type: application/json; charset=utf-8
 {"error":"method_not_allowed"}
 ```
 
-**Theo RFC 9110, response `405` phải có `Allow`** để chỉ các methods hiện được hỗ trợ cho target. Lab cũng trả `405` khi thử `GET /records`, kèm `Allow: POST`, hoặc `PUT /jobs`, kèm `Allow: POST`.
+**Per RFC 9110, a `405` response must include `Allow`** indicating the methods currently supported on the target. The lab also returns `405` when trying `GET /records` (with `Allow: POST`) or `PUT /jobs` (with `Allow: POST`).
 
-**Lưu ý sự khác biệt:** 404 nói không có tài nguyên/không muốn tiết lộ; 405 nói method không được hỗ trợ trên target được nhận diện. Server có quyền dùng 404 để tránh tiết lộ tài nguyên trong một số thiết kế bảo mật, nhưng lab có route cố định để dễ quan sát.
+**Note the difference:** 404 says the resource is missing or hidden; 405 says the method is unsupported on a recognized target. A server may use 404 to avoid disclosing resource existence in certain security designs, whereas the lab uses fixed routes for easy observation.
 
-### 15.3. 401, 403, 429, 5xx: không tự gộp thành lỗi validation
+### 15.3. 401, 403, 429, 5xx: Do Not Collapse into Validation Errors
 
-| Status | Tình huống điển hình | Điều cần làm |
+| Status | Typical Scenario | What to Do |
 | --- | --- | --- |
-| **401 Unauthorized** | Request thiếu hoặc không có thông tin xác thực hợp lệ khi cần | Kiểm tra challenge/`WWW-Authenticate` và cơ chế xác thực |
-| **403 Forbidden** | Origin hiểu request nhưng từ chối cho phép | Kiểm tra quyền và chính sách truy cập |
-| **429 Too Many Requests** | Client vượt giới hạn tốc độ theo chính sách | Giảm tốc độ, đọc `Retry-After` nếu có |
-| **500 Internal Server Error** | Server gặp lỗi bất ngờ, không xử lý được | Kiểm tra server logs/tracing, không tự coi là input sai |
-| **503 Service Unavailable** | Server tạm thời không sẵn sàng, quá tải/bảo trì | Backoff/tôn trọng `Retry-After` nếu có |
-| **502 Bad Gateway** | Gateway/proxy nhận response không hợp lệ từ upstream | Phân biệt lỗi ở proxy và origin |
-| **504 Gateway Timeout** | Gateway không nhận upstream response kịp | Xem upstream/timing, không tự nói client validation sai |
+| **401 Unauthorized** | Request lacks valid authentication credentials when required | Check challenge/`WWW-Authenticate` and authentication scheme |
+| **403 Forbidden** | Origin understood the request but refuses authorization | Check permissions and access policy |
+| **429 Too Many Requests** | Client exceeded rate limit per policy | Slow down; read `Retry-After` if present |
+| **500 Internal Server Error** | Server hit an unexpected error and could not fulfill request | Check server logs/tracing; do not automatically blame invalid input |
+| **503 Service Unavailable** | Server temporarily unavailable, overloaded, or under maintenance | Backoff/respect `Retry-After` if present |
+| **502 Bad Gateway** | Gateway/proxy received an invalid response from upstream | Distinguish proxy error from origin error |
+| **504 Gateway Timeout** | Gateway did not receive an upstream response in time | Check upstream/timing; do not assume client validation failed |
 
-**Lab không triển khai authentication, quota hay gateway**, nên các status trên được trình bày để nhận diện trong traces thực tế, **không phải hứa rằng lệnh curl lab sẽ tạo được chúng**.
+**The lab does not implement authentication, quotas, or gateways**, so these statuses are presented for recognition in real traces—**not as a promise that lab curl commands will trigger them**.
 
-## 16. Đọc bảng so sánh các lỗi có thể tái hiện
+## 16. Reading the Comparison Table of Reproducible Errors
 
-| Request hoặc trạng thái ban đầu | HTTP status trong lab | Vì sao? | Gợi ý xử lý |
+| Request or Initial State | Lab HTTP Status | Why? | Suggested Fix |
 | --- | --- | --- | --- |
-| POST /records, Content-Type đúng, body rỗng | **400** | Thiếu body bắt buộc | Cung cấp tiêu đề |
-| POST /records, chỉ khoảng trắng | **400** | Thiếu title sau trim | Cung cấp title hữu ích |
-| POST /records, `application/json` | **415** | API chỉ nhận text/plain | Đổi **cả media type lẫn bytes** cho đúng |
-| POST /records, title `Hi` | **422** | Tiêu đề không đạt độ dài 3–40 | Sửa dữ liệu theo quy tắc |
-| POST /records, body 513 byte | **413** | Vượt giới hạn 512 byte | Giảm kích thước |
-| POST /records, title `Beta` khi đã có Beta | **409** | Trùng trạng thái hiện tại | Đọc lại/xử lý xung đột |
-| GET /records/999 | **404** | ID không tồn tại | Kiểm tra URI/Location |
-| DELETE /records/1 | **405** + Allow | Method không hỗ trợ cho route | Dùng method mà API công bố |
-| PUT /records/999, body hợp lệ | **404** | Lab không cho PUT-create | Theo API contract |
-| POST /jobs, body hợp lệ | **202** | Job chỉ mới accepted | Theo dõi GET /jobs/{id} |
+| POST /records, right Content-Type, empty body | **400** | Missing required body | Supply a title |
+| POST /records, whitespace only | **400** | Empty title after trim | Supply a meaningful title |
+| POST /records, `application/json` | **415** | API only accepts `text/plain` | Change **both media type and bytes** accordingly |
+| POST /records, title `Hi` | **422** | Title fails 3–40 character length rule | Fix data per rules |
+| POST /records, 513-byte body | **413** | Exceeds 512-byte limit | Reduce size |
+| POST /records, title `Beta` when Beta exists | **409** | Conflicts with current state | Re-read/resolve conflict |
+| GET /records/999 | **404** | ID does not exist | Check URI/Location |
+| DELETE /records/1 | **405** + Allow | Method unsupported for route | Use an API-advertised method |
+| PUT /records/999, valid body | **404** | Lab disallows PUT-create | Follow API contract |
+| POST /jobs, valid body | **202** | Job only accepted so far | Poll `GET /jobs/{id}` |
 
-**Thứ tự kiểm tra trong code lab:** Với request có body, endpoint kiểm tra `Content-Type` trước, sau đó byte limit, body/UTF-8 và quy tắc tiêu đề, cuối cùng trạng thái tài nguyên. Một request có **nhiều vấn đề cùng lúc** có thể nhận **lỗi đầu tiên mà server kiểm tra**. Không suy từ một status rằng các trường khác của request đều hợp lệ.
+**Check order in the lab code:** For requests with a body, the endpoint checks `Content-Type` first, then byte limit, body/UTF-8 and title rules, and finally resource state. A request with **multiple problems at once** may receive the **first error the server checks**. Do not infer from one error status that all other fields in the request are valid.
 
-## 17. Thực hành Java HttpClient: không chỉ xem statusCode()
+## 17. Practicing Java HttpClient: Looking Beyond statusCode()
 
-Tạo file `HttpStatusPracticeClient.java` trong thư mục lab. Chương trình chạy các request chính, **lấy URI từ Location**, đọc response body khi có, và hỏi job có giới hạn số lần.
+Create `HttpStatusPracticeClient.java` in the lab directory. The program executes the main requests, **reads the URI from Location**, reads response bodies when present, and polls the job a bounded number of times.
 
 ```java
 import java.net.URI;
@@ -975,7 +975,7 @@ public class HttpStatusPracticeClient {
                 "text/plain; charset=utf-8");
         send(client, "GET", record, null, null);
 
-        // Sau PUT Beta, tạo Beta lần nữa gây xung đột theo lab.
+        // After PUT Beta, creating Beta again conflicts per lab rules.
         send(client, "POST", base.resolve("records"),
                 "Beta", "text/plain");
         send(client, "POST", base.resolve("records"),
@@ -995,7 +995,7 @@ public class HttpStatusPracticeClient {
                 .firstValue("Location").orElseThrow());
 
         for (int attempt = 1; attempt <= 5; attempt++) {
-            Thread.sleep(1000); // Polling giới hạn của bài lab.
+            Thread.sleep(1000); // Bounded lab polling.
             HttpResponse<String> state = send(
                     client, "GET", job, null, null);
             if (state.body().contains("\"state\":\"done\"")) {
@@ -1006,29 +1006,29 @@ public class HttpStatusPracticeClient {
 }
 ```
 
-Chạy khi server còn hoạt động:
+Run while the server is still active:
 
 ```bash
 javac HttpStatusPracticeClient.java
 java HttpStatusPracticeClient
 ```
 
-**Phân tích code:**
+**Code analysis:**
 
-- `response.statusCode()` phân biệt kết quả HTTP; **đừng kiểm tra body rỗng để đoán status**.
-- `firstValue("Location")` giúp client lấy đúng ID mà server chọn, thay vì cố định giả định id=1 trên một server đã có dữ liệu.
-- `URI.resolve(...)` tạo URI hợp lệ từ relative Location; nếu Location dẫn tới origin khác trong sản phẩm thật, cần **kiểm soát redirect/upload/authentication** chặt chẽ.
-- `HttpRequest.BodyPublishers.ofString(...)` mã hóa request text theo UTF-8; không tự đặt `Content-Length` khi thư viện quản lý body/framing.
-- Với `204`, `response.body()` không có content mới; client cần GET nếu muốn xem representation hiện tại.
-- Với `202`, code gọi GET status URL tối đa 5 lần; nó **không xác minh một giao thức job chung cho Internet**, và phép kiểm `contains(...)` chỉ phù hợp JSON nhỏ cố định của lab, không thay JSON parser.
+- `response.statusCode()` distinguishes the HTTP outcome; **do not inspect an empty body to guess the status**.
+- `firstValue("Location")` lets the client fetch the ID chosen by the server, instead of hardcoding id=1 on a server that already has data.
+- `URI.resolve(...)` builds a valid URI from a relative Location; if Location points to another origin in a real product, strictly **control redirects, uploads, and authentication**.
+- `HttpRequest.BodyPublishers.ofString(...)` encodes request text as UTF-8; do not manually set `Content-Length` when the library manages body/framing.
+- With `204`, `response.body()` has no new content; the client must GET if it wants to view the current representation.
+- With `202`, the code polls the status URL up to 5 times; this **does not establish a universal Internet job protocol**, and `contains(...)` is only suitable for the lab's fixed tiny JSON, not a replacement for a JSON parser.
 
-**Không chạy nhiều client cùng lúc nếu muốn bảng kết quả xác định.** Mã cố tình giả định POST `Alpha` sẽ thành công. Nếu đã tạo `Alpha` trong server cùng phiên trước đó, request có thể trả `409`; hãy restart server hoặc đổi title cho lần thực hành khác.
+**Do not run multiple clients concurrently if you want a deterministic result table.** The code intentionally assumes POST `Alpha` will succeed. If `Alpha` was already created in the same server session, the request can return `409`; restart the server or change the title for another run.
 
-## 18. 200 với body, 201 với Location, 202 với status monitor, 204 không body
+## 18. 200 with Body, 201 with Location, 202 with Status Monitor, 204 Without Body
 
-Hãy đọc bốn thông điệp **đặt cạnh nhau**:
+Read these four messages **side by side**:
 
-**A. GET đã hoàn thành và trả representation:**
+**A. Completed GET returning a representation:**
 
 ```http
 HTTP/1.1 200 OK
@@ -1038,7 +1038,7 @@ Content-Length: 24
 {"id":1,"title":"Alpha"}
 ```
 
-**B. POST tạo tài nguyên mới:**
+**B. POST creating a new resource:**
 
 ```http
 HTTP/1.1 201 Created
@@ -1049,7 +1049,7 @@ Content-Length: 24
 {"id":1,"title":"Alpha"}
 ```
 
-**C. POST đã tiếp nhận job nhưng chưa hoàn tất:**
+**C. POST accepted a job that is not yet complete:**
 
 ```http
 HTTP/1.1 202 Accepted
@@ -1061,66 +1061,66 @@ Content-Length: 28
 {"jobId":1,"state":"queued"}
 ```
 
-**D. PUT thành công và không trả content:**
+**D. Successful PUT returning no content:**
 
 ```http
 HTTP/1.1 204 No Content
 
 ```
 
-**Những ví dụ trên là các message tối giản**, nên có thể lược bớt `Date`/`Cache-Control` do runtime tạo hoặc server lab thêm. Độ dài các JSON body lần lượt là **24, 24, 28 byte ASCII**; ví dụ `204` hoàn toàn **không có response content**.
+**These examples are minimal messages**, omitting `Date`/`Cache-Control` generated by the runtime or added by the lab server. The JSON body lengths are **24, 24, and 28 ASCII bytes** respectively; the `204` example has **no response content whatsoever**.
 
-### 18.1. 204 khác 200 Content-Length: 0 và HEAD
+### 18.1. 204 Differs from 200 Content-Length: 0 and HEAD
 
-| Tình huống | Response status | Content thực sự chuyển | Cần chú ý |
+| Scenario | Response Status | Content Actually Transferred | What to Watch |
 | --- | --- | --- | --- |
-| GET trả một representation trống | Có thể `200` | Có thể **0 byte** | Có thể có `Content-Length: 0` |
-| PUT thành công, không có body | `204` | **Không có** | **Không gửi Content-Length** trong `204` |
-| HEAD lấy metadata | Thường `200` | **Không có** | `Content-Length` nếu có là độ dài content của GET tương ứng theo điều kiện chuẩn |
-| GET có điều kiện và không thay đổi | `304` | **Không có** | Dùng stored representation phù hợp, `304` không mang body mới |
-| GET toàn bộ record | `200` | JSON body | Đọc `Content-Type`, framing và content thực |
+| GET returns an empty representation | May be `200` | May be **0 bytes** | May have `Content-Length: 0` |
+| Successful PUT, no body | `204` | **None** | **Do not send Content-Length** in `204` |
+| HEAD retrieving metadata | Usually `200` | **None** | `Content-Length`, if present, is the corresponding GET's content length per standard rules |
+| Conditional GET, unchanged | `304` | **None** | Use matching stored representation; `304` carries no new body |
+| GET full record | `200` | JSON body | Read `Content-Type`, framing, and actual content |
 
-**Không nhầm `204` với `404`:** `204` là **thành công** không trả body; `404` báo target không tìm thấy/không muốn tiết lộ. Cũng không tự suy “không có JSON body” nghĩa là một lỗi.
+**Do not confuse `204` with `404`:** `204` is **success** without a body; `404` reports the target was not found or hidden. Also do not assume "no JSON body" means an error occurred.
 
-### 18.2. 202 không biến thành 201 theo thời gian
+### 18.2. 202 Does Not Morph into 201 Over Time
 
-Khi một POST nhận `202` và sau đó job hoàn tất, không có cơ chế HTTP mặc định nào “đổi” **response cũ** thành `201`. Nếu job tạo một tài nguyên mới, **API cần tự thiết kế** cách trả kết quả trong job representation hoặc một endpoint khác; client không được suy Location của status monitor là URI của tài nguyên cuối cùng.
+When a POST receives `202` and the job later finishes, there is no default HTTP mechanism that "changes" the **old response** into `201`. If the job created a new resource, **the API must design** how to expose the result in the job representation or another endpoint; clients must not assume the status monitor's Location is the final created resource's URI.
 
-Nếu job không thành công, GET status resource vẫn có thể trả **`200`** cùng JSON trạng thái `failed` — vì chính request **đọc trạng thái job đã thành công**. Trong lab chỉ có `queued`/`done`, nên `failed` là **kịch bản mở rộng**, không phải giá trị server demo thực sự phát ra.
+If a job fails, GET on the status resource can still return **`200`** with a `failed` state JSON—because the request **to read the job status succeeded**. The lab only has `queued`/`done`, so `failed` is an **extended scenario**, not emitted by the demo server.
 
-## 19. Cache, redirect, content negotiation và cách các lớp HTTP liên hệ
+## 19. Cache, Redirects, Content Negotiation, and How HTTP Layers Connect
 
-### 19.1. Cache-Control: no-store trong tất cả response lab
+### 19.1. Cache-Control: no-store in All Lab Responses
 
-Lab dùng:
+The lab uses:
 
 ```http
 Cache-Control: no-store
 ```
 
-để hướng dẫn cache **không lưu response** theo các quy tắc HTTP caching. Điều này không tự ngăn origin lưu records/jobs trong RAM, không xóa log và không thay thế bảo mật giao tiếp.
+to instruct caches **not to store the response** per HTTP caching rules. This does not stop the origin from keeping records/jobs in RAM, does not erase logs, and does not replace communication security.
 
-Với một API thực khác, `GET 200` có thể được cache khi đủ điều kiện. Một cache có stored response chứa ETag có thể revalidate bằng `If-None-Match` và nhận `304 Not Modified`, sau đó dùng lại representation phù hợp. **Server lab không triển khai ETag/304**, vì mục tiêu là thực nghiệm bốn status `2xx` và errors đầu vào.
+With a different real API, `GET 200` may be cached when eligible. A cache holding a stored response with an ETag can revalidate via `If-None-Match`, receive `304 Not Modified`, and reuse the matching representation. **The lab server does not implement ETag/304** because its goal is practicing the four `2xx` statuses and input errors.
 
-### 19.2. 201 Location khác redirect Location
+### 19.2. 201 Location Differs from Redirect Location
 
 ```http
 HTTP/1.1 201 Created
 Location: /records/1
 ```
 
-nghĩa là **xác nhận tạo** tài nguyên, không phải redirect.
+means **creation confirmation**, not a redirect.
 
-Trong khi:
+Whereas:
 
 ```http
 HTTP/1.1 303 See Other
 Location: /records/1
 ```
 
-cho phép user agent **thực hiện request mới** đến đích theo ngữ nghĩa redirect (thường GET hoặc HEAD). `301`, `302`, `303`, `307`, `308` có quy tắc theo redirect khác nhau; với một POST có body, đặc biệt phải chú ý status nào **giữ method/body** và có được gửi dữ liệu đến origin mới không.
+allows the user agent **to issue a new request** to the target per redirect semantics (typically GET or HEAD). `301`, `302`, `303`, `307`, and `308` have different redirect-following rules; for a POST with a body, pay special attention to which statuses **preserve method/body** and whether sending data to a new origin is allowed.
 
-### 19.3. Accept không quyết định request Content-Type
+### 19.3. Accept Does Not Decide Request Content-Type
 
 ```http
 POST /records HTTP/1.1
@@ -1132,30 +1132,30 @@ Content-Length: 5
 Alpha
 ```
 
-Request body vẫn là **text/plain**, dù `Accept` nói client mong nhận **JSON**. Server lab luôn trả JSON khi có body, chứ chưa triển khai negotiation động theo `Accept`. Trong hệ thống thật, nếu nhiều selected representations tồn tại, `Vary` giúp cache nhận diện các request fields ảnh hưởng đến lựa chọn stored response.
+The request body is still **`text/plain`**, even though `Accept` says the client prefers **JSON**. The lab server always returns JSON when there is a body, rather than implementing dynamic negotiation on `Accept`. In real systems where multiple selected representations exist, `Vary` helps caches identify which request fields affect stored response selection.
 
-### 19.4. Không biến lỗi input thành redirect để “thử lại”
+### 19.4. Do Not Turn Input Errors into Redirects to "Retry"
 
-Một `422` vì title quá ngắn phải được client sửa **dữ liệu**, không phải tự động chuyển sang một URL khác. Một `409` vì duplicate title cần xử lý **xung đột**. Một `413` cần giảm kích thước/chia upload theo hợp đồng. Redirect chỉ thích hợp khi semantics thực sự yêu cầu client **truy cập một URI khác**.
+A `422` due to a too-short title requires the client to fix the **data**, not redirect to another URL. A `409` due to a duplicate title requires handling the **conflict**. A `413` requires reducing size or splitting the upload per contract. Redirects are only appropriate when semantics genuinely ask the client to **access a different URI**.
 
-## 20. HTTP/1.1, HTTP/2 và HTTP/3 giữ nghĩa status
+## 20. HTTP/1.1, HTTP/2, and HTTP/3 Preserve Status Meanings
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Method và URI | Request-line + `Host` | `:method`, `:scheme`, `:authority`, `:path` | Pseudo-headers tương tự |
+| Method and URI | Request-line + `Host` | `:method`, `:scheme`, `:authority`, `:path` | Similar pseudo-headers |
 | Status | `HTTP/1.1 201 Created` | `:status: 201` | `:status: 201` |
 | Request/response headers | Field lines + CRLF | HEADERS blocks, HPACK | HEADERS blocks, QPACK |
-| Body | HTTP/1.1 message content | DATA frames trên HTTP/2 streams | DATA frames trên QUIC streams |
-| Transport thường gặp | TCP | TCP | QUIC |
-| `204` có response content? | **Không** | **Không** | **Không** |
-| `202` có bảo đảm công việc hoàn tất? | **Không** | **Không** | **Không** |
-| `201` có nghĩa tài nguyên đã tạo? | **Có** | **Có** | **Có** |
+| Body | HTTP/1.1 message content | DATA frames on HTTP/2 streams | DATA frames on QUIC streams |
+| Typical transport | TCP | TCP | QUIC |
+| Does `204` have response content? | **No** | **No** | **No** |
+| Does `202` guarantee work completed? | **No** | **No** | **No** |
+| Does `201` mean a resource was created? | **Yes** | **Yes** | **Yes** |
 
-Các status và phương thức thuộc **HTTP Semantics (RFC 9110)**, nên không thay nghĩa khi chuyển sang HTTP/2 hoặc HTTP/3. Khác biệt nằm ở **cách mã hóa headers, framing và transport**. HTTP/2/3 **không gửi literal HTTP/1.1 start-line** và **không dùng chunked transfer coding để đóng khung DATA frames**.
+Statuses and methods belong to **HTTP Semantics (RFC 9110)**, so their meanings do not change when moving to HTTP/2 or HTTP/3. Differences lie in **header encoding, framing, and transport**. HTTP/2/3 **do not send literal HTTP/1.1 start-lines** and **do not use chunked transfer coding to frame DATA frames**.
 
-### 20.1. CRLF và Content-Length trong HTTP/1.1
+### 20.1. CRLF and Content-Length in HTTP/1.1
 
-Mô tả request PUT ở dạng ký hiệu:
+Symbolic representation of the PUT request:
 
 ```text
 PUT /records/1 HTTP/1.1\r\n
@@ -1166,275 +1166,275 @@ Content-Length: 4\r\n
 Beta
 ```
 
-Mỗi `\r\n` tương ứng **CR LF = hai bytes 0D 0A**. Hai lần CRLF liên tiếp kết thúc headers. `Content-Length: 4` chỉ đếm **4 byte `Beta`**, không gồm start-line hay header section. Với body Unicode, số byte UTF-8 có thể lớn hơn số ký tự hiển thị.
+Each `\r\n` corresponds to **CR LF = two bytes 0D 0A**. Two consecutive CRLFs terminate headers. `Content-Length: 4` counts only the **4 bytes of `Beta`**, excluding start-line and header section. With Unicode bodies, UTF-8 byte count can exceed displayed character count.
 
-Một client HTTP/1.1 còn có thể dùng `Transfer-Encoding: chunked` khi phù hợp. **Sender không được phát đồng thời Content-Length với Transfer-Encoding** trong cùng message. Parser cần tuân thủ RFC 9112 để tránh framing ambiguity. Server lab dùng HTTP stack của JDK và chỉ đọc **request content đã được stack cung cấp**, không tự parse từng chunk size.
+An HTTP/1.1 client may also use `Transfer-Encoding: chunked` when appropriate. **A sender must not transmit both Content-Length and Transfer-Encoding** in the same message. Parsers must follow RFC 9112 to prevent framing ambiguity. The lab server uses the JDK's HTTP stack and reads only the **request content exposed by the stack**, without parsing chunk sizes manually.
 
-### 20.2. Kết nối không thay thế status
+### 20.2. Connections Do Not Substitute for Statuses
 
-- Connection refused trước HTTP response → **không có status** như 400 hay 503.
-- TLS handshake thất bại → **không nhất thiết đã có HTTP request** đến origin.
-- HTTP/2 stream reset hoặc HTTP/3 QUIC failure → **lỗi framing/transport**, không tự suy response `412`/`500`.
-- Response đã có `201` nhưng kết nối đứt trước khi client nhận đủ body → client phải coi trạng thái giao dịch **có thể không chắc chắn**, không mặc định gửi lại POST.
+- Connection refused before an HTTP response → **no status** like 400 or 503.
+- TLS handshake failure → **not necessarily an HTTP request** reaching the origin.
+- HTTP/2 stream reset or HTTP/3 QUIC failure → **framing/transport error**, do not infer a `412`/`500` response.
+- Response already returned `201`, then connection drops before client reads the full body → client must treat the transaction state as **potentially uncertain** rather than blindly resending POST.
 
-## 21. Worksheet: ghi đúng từng lượt thí nghiệm
+## 21. Worksheet: Recording Every Experiment Step
 
-Hãy thực hiện lần lượt trên server mới, chỉ có một client:
+Run sequentially on a fresh server with a single client:
 
-| Bước | Request | HTTP status dự kiến | Response content? | Trạng thái liên quan sau bước |
+| Step | Request | Expected HTTP Status | Response Content? | Relevant State After Step |
 | --- | --- | --- | --- | --- |
 | 1 | POST /records, body `Alpha` | **201** | JSON id=1 | Record 1 = Alpha |
 | 2 | GET /records/1 | **200** | JSON Alpha | Record 1 = Alpha |
-| 3 | HEAD /records/1 | **200** | **Không** | Không đổi |
-| 4 | PUT /records/1, body `Beta` | **204** | **Không** | Record 1 = Beta |
+| 3 | HEAD /records/1 | **200** | **No** | Unchanged |
+| 4 | PUT /records/1, body `Beta` | **204** | **No** | Record 1 = Beta |
 | 5 | GET /records/1 | **200** | JSON Beta | Record 1 = Beta |
-| 6 | POST /records, body `Beta` | **409** | JSON error | Không tạo thêm Beta |
-| 7 | POST /records, body rỗng | **400** | JSON error | Không đổi |
-| 8 | POST /records, JSON Content-Type | **415** | JSON error | Không đổi |
-| 9 | POST /records, body `Hi` | **422** | JSON error | Không đổi |
-| 10 | POST /records, 513 byte `A` | **413** | JSON error | Không đổi |
-| 11 | GET /records/999 | **404** | JSON error | Không đổi |
-| 12 | DELETE /records/1 | **405** + Allow | JSON error | Record vẫn Beta |
+| 6 | POST /records, body `Beta` | **409** | JSON error | No duplicate Beta created |
+| 7 | POST /records, empty body | **400** | JSON error | Unchanged |
+| 8 | POST /records, JSON Content-Type | **415** | JSON error | Unchanged |
+| 9 | POST /records, body `Hi` | **422** | JSON error | Unchanged |
+| 10 | POST /records, 513 bytes of `A` | **413** | JSON error | Unchanged |
+| 11 | GET /records/999 | **404** | JSON error | Unchanged |
+| 12 | DELETE /records/1 | **405** + Allow | JSON error | Record still Beta |
 | 13 | POST /jobs, body `Generate report` | **202** | JSON queued | Job 1 queued |
-| 14 | GET /jobs/1 ngay sau đó | **200** | JSON queued hoặc done | Tùy thời điểm |
-| 15 | GET /jobs/1 sau vài giây | **200** | JSON done (nếu server còn chạy) | Job 1 done |
+| 14 | GET /jobs/1 right after | **200** | JSON queued or done | Depends on timing |
+| 15 | GET /jobs/1 after a few seconds | **200** | JSON done (if server still running) | Job 1 done |
 
-Đây là **bảng kỳ vọng của lab**, không phải nhật ký đã đo. Response status có thể thay đổi nếu bạn đã gửi POST trước đó, đã tạo ID khác hoặc có một client song song.
+This is the **lab expectation table**, not a measured log. Response statuses can differ if you ran prior POSTs, created other IDs, or had a concurrent client.
 
-### 21.1. Mẫu bảng trace cho báo cáo
+### 21.1. Trace Table Template for Reports
 
-| Trường | Ghi bằng dữ liệu quan sát |
+| Field | Record Using Observed Data |
 | --- | --- |
 | Method / target URI | … |
-| Request Content-Type | … hoặc không có |
-| Request body | … và số byte UTF-8 |
+| Request Content-Type | … or absent |
+| Request body | … and UTF-8 byte count |
 | Response status | … |
-| Response Content-Type | … hoặc không có |
-| Response Content-Length | … hoặc không có |
-| Response Location | … hoặc không có |
-| Response Retry-After | … hoặc không có |
-| Response Allow | … hoặc không có |
-| Response body | … hoặc **không có content** |
-| State trước/sau | … |
-| Nguồn bằng chứng | curl verbose / Java client / server log |
-| Ghi chú về giả định | … |
+| Response Content-Type | … or absent |
+| Response Content-Length | … or absent |
+| Response Location | … or absent |
+| Response Retry-After | … or absent |
+| Response Allow | … or absent |
+| Response body | … or **no content** |
+| State before/after | … |
+| Evidence source | curl verbose / Java client / server log |
+| Assumptions note | … |
 
-**Không sửa số liệu thực nghiệm để khớp tài liệu**. Nếu thêm một newline vào `--data-binary`, request body bytes khác đi; nếu server restart, ID có thể thay đổi. Ghi lại sự khác biệt và lý do dựa trên trace.
+**Do not alter experimental numbers to match the documentation**. Adding a newline via `--data-binary` changes request body bytes; restarting the server changes IDs. Record differences and their reasons based on the trace.
 
-## 22. Bảng chẩn đoán nhanh khi kết quả khác dự kiến
+## 22. Quick Troubleshooting Table When Results Differ from Expectations
 
-| Hiện tượng | Nguyên nhân cần nghĩ tới | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| POST Alpha trả `409` thay vì 201 | Alpha đã có trong RAM | GET record hiện tại; restart nếu muốn state rỗng |
-| POST thiếu body trả `415` | Không gửi Content-Type, server kiểm tra media type trước | Thêm header text/plain để thử đúng nhánh 400 |
-| POST JSON trả `415` | Endpoint lab chỉ nhận text/plain | Không chỉ đổi header; gửi text theo hợp đồng |
-| Title `Hi` trả `422` | Tiêu đề quá ngắn | Đọc quy tắc 3–40 ký tự |
-| 513 chữ A trả `413` | Vượt body limit 512 byte | Đếm bytes từ client, không phải số phần tử JSON |
-| POST Beta trả 201 thay vì 409 | Chưa có record tên Beta | Xem state/trình tự PUT trước đó |
-| PUT /records/999 trả 404 | Lab không cho PUT-create | Phân biệt giới hạn API và semantics PUT |
-| PUT trả 204, client parse JSON lỗi | `204` không có response content | Dựa trên status, đừng parse body |
-| Job POST trả 202 rồi GET trạng thái 200 queued | GET status resource thành công, job chưa done | Đọc `state` và polling có giới hạn |
-| Job GET ngay lập tức đã done | Lệch thời điểm sau khi job chạy | Không giả định thời gian là tuyệt đối |
-| 202 không có Location trên một API khác | Location monitor không bắt buộc trên mọi 202 | Đọc tài liệu API/response representation |
-| Browser lỗi CORS còn curl POST thành công | Chính sách trình duyệt khác HTTP stack của curl | Xem Origin/preflight và Access-Control-Allow-* |
-| HTTP 405 có Allow nhưng DevTools không thấy | Tool lọc/cách trình bày | Xem response headers hoặc curl -i |
-| Connection refused bị hiểu thành 500 | Không có HTTP response | Kiểm tra server/port/listener |
-| Java client nhận JSON byte length khác | Unicode/encoding hoặc ID khác | Đếm UTF-8 và đọc body thật |
-| Retry POST sau timeout tạo trùng | POST không mặc định idempotent | Đối soát hoặc idempotency key nếu API hỗ trợ |
+| POST Alpha returns `409` instead of 201 | Alpha already in RAM | GET current record; restart if clean state wanted |
+| POST missing body returns `415` | No Content-Type sent; server checks media type first | Add `text/plain` header to test the 400 branch properly |
+| POST JSON returns `415` | Lab endpoint accepts only `text/plain` | Don't just change the header; send text per contract |
+| Title `Hi` returns `422` | Title too short | Check 3–40 character rule |
+| 513 `A`s return `413` | Exceeds 512-byte body limit | Count client bytes, not JSON item count |
+| POST Beta returns 201 instead of 409 | No record named Beta exists yet | Check earlier PUT step/state |
+| PUT /records/999 returns 404 | Lab disallows PUT-create | Distinguish API limitation from PUT semantics |
+| PUT returns 204, client fails parsing JSON | `204` has no response content | Branch on status; do not parse body |
+| Job POST returns 202 then status GET returns 200 queued | Status resource GET succeeded, job not done yet | Read `state` and poll with bounds |
+| Job GET immediately returns done | Timing offset after job ran | Do not assume timing is absolute |
+| 202 lacks Location in another API | Monitor Location is not mandatory on all 202s | Read API docs/response representation |
+| Browser fails CORS while curl POST succeeds | Browser policy differs from curl's HTTP stack | Check Origin/preflight and `Access-Control-Allow-*` |
+| HTTP 405 has Allow but DevTools hides it | Tool filtering/presentation | Inspect response headers or `curl -i` |
+| Connection refused interpreted as 500 | No HTTP response received | Check server/port/listener |
+| Java client gets different JSON byte length | Unicode/encoding or different ID | Count UTF-8 and read actual body |
+| POST retry after timeout creates duplicate | POST is not idempotent by default | Reconcile or use idempotency key if API supports it |
 
-## 23. Bài tập tự làm theo tình huống
+## 23. Scenario-Based Self-Practice Exercises
 
-### Bài 1 — Từ method đến status
+### Exercise 1 — From Method to Status
 
-Một GET thành công trả JSON của tài nguyên đã tồn tại. Status thích hợp thường là 200, 201, 202 hay 204? Vì sao?
+A successful GET returns JSON for an existing resource. Is the appropriate status usually 200, 201, 202, or 204? Why?
 
-### Bài 2 — 201 và Location
+### Exercise 2 — 201 and Location
 
-Client POST một record mới; origin đã tạo xong và trả `Location: /records/7`. Status nào phù hợp? Đây có phải redirect không?
+A client POSTs a new record; the origin finishes creating it and returns `Location: /records/7`. Which status fits? Is this a redirect?
 
-### Bài 3 — 202 và hoàn tất công việc
+### Exercise 3 — 202 and Task Completion
 
-Server đã xếp một job để xử lý sau, chưa có kết quả cuối. Nên trả 202 hay 201? Client có được coi job đã done không?
+The server queued a job for later execution with no final result yet. Should it return 202 or 201? Can the client assume the job is done?
 
-### Bài 4 — GET status resource
+### Exercise 4 — GET Status Resource
 
-Client gọi GET `/jobs/7`, nhận `200 OK` cùng `{"jobId":7,"state":"queued"}`. Vì sao 200 không có nghĩa job đã hoàn tất?
+A client calls GET `/jobs/7` and receives `200 OK` with `{"jobId":7,"state":"queued"}`. Why doesn't `200` mean the job has finished?
 
-### Bài 5 — 204 và Content-Length
+### Exercise 5 — 204 and Content-Length
 
-Một PUT thành công trả `204 No Content`. Có được gửi `Content-Length: 0` trong response 204 không? Client có parse JSON body không?
+A successful PUT returns `204 No Content`. Can `Content-Length: 0` be sent in a 204 response? Should the client parse a JSON body?
 
-### Bài 6 — So sánh response body
+### Exercise 6 — Comparing Response Bodies
 
-`{"id":1,"title":"Alpha"}` và `{"id":1,"title":"Beta"}` có số byte ASCII lần lượt bằng bao nhiêu?
+How many ASCII bytes long are `{"id":1,"title":"Alpha"}` and `{"id":1,"title":"Beta"}` respectively?
 
-### Bài 7 — Sai media type
+### Exercise 7 — Wrong Media Type
 
-Endpoint chỉ nhận `text/plain` nhưng client gửi `application/json` và body JSON hợp lệ. `415` hay `422` phù hợp với chính sách lab?
+An endpoint accepts only `text/plain`, yet the client sends `application/json` with a valid JSON body. Does `415` or `422` match lab policy?
 
-### Bài 8 — Body rỗng
+### Exercise 8 — Empty Body
 
-Client POST `text/plain` với body rỗng. Lab trả gì? Nếu còn thiếu Content-Type, tại sao có thể trả một mã khác trước?
+A client POSTs `text/plain` with an empty body. What does the lab return? If `Content-Type` is also omitted, why might a different code come back first?
 
-### Bài 9 — Dữ liệu hợp lệ cú pháp nhưng sai miền
+### Exercise 9 — Syntactically Valid Data Failing Domain Rules
 
-Body `Hi` là UTF-8 hợp lệ nhưng title lab phải có ít nhất ba ký tự. Trong lab, phản hồi nào?
+Body `Hi` is valid UTF-8, yet a lab title must have at least three characters. What does the lab respond with?
 
-### Bài 10 — Kích thước
+### Exercise 10 — Size
 
-Body là 513 byte ASCII trong endpoint giới hạn 512 byte. Status nào? Một title dài 50 ký tự nhưng chỉ 50 byte (dưới limit) thì status nào?
+A body is 513 ASCII bytes on an endpoint capped at 512 bytes. Which status? What status for a 50-character title that is only 50 bytes (under the byte limit)?
 
-### Bài 11 — Duplicate title
+### Exercise 11 — Duplicate Title
 
-Record 1 đã là `Beta`. Một POST tạo record khác với body `Beta` sẽ gặp tình huống gì? Vì sao không coi đó là lỗi media type?
+Record 1 is already `Beta`. Another POST creating a record with body `Beta` encounters what situation? Why is it not considered a media type error?
 
-### Bài 12 — 404 so với 405
+### Exercise 12 — 404 vs. 405
 
-Phân biệt `GET /records/999` khi chưa tồn tại và `DELETE /records/1` khi route record chỉ hỗ trợ GET/HEAD/PUT. Response nào phải có `Allow`?
+Distinguish `GET /records/999` when nonexistent from `DELETE /records/1` when the record route only supports GET/HEAD/PUT. Which response must include `Allow`?
 
-### Bài 13 — PUT có luôn là 204 không?
+### Exercise 13 — Is PUT Always 204?
 
-Một API cho phép PUT tạo tài nguyên tại URI chưa có. Khi thực sự tạo mới thành công, status nào được HTTP semantics kỳ vọng?
+An API allows PUT to create resources at nonexistent URIs. When creation actually succeeds, which status is expected under HTTP semantics?
 
-### Bài 14 — Idempotency
+### Exercise 14 — Idempotency
 
-Hai lần PUT cùng nội dung và hai lần POST tạo record có phải luôn giống nhau về hiệu ứng trạng thái không? Vì sao?
+Do two PUTs with identical content and two POSTs creating records always have the same state effect? Why or why not?
 
-### Bài 15 — Lỗi kết nối
+### Exercise 15 — Connection Error
 
-Client không mở được TCP connection tới port 8096; không có HTTP response. Có được ghi “HTTP/1.1 503” vào trace không?
+A client cannot open a TCP connection to port 8096; there is no HTTP response. Can you log "HTTP/1.1 503" in the trace?
 
-### Bài 16 — 202 và Retry-After
+### Exercise 16 — 202 and Retry-After
 
-Job được tạo với `202 + Retry-After: 2`. Client có chắc job sẽ done sau đúng 2 giây không? Nên polling thế nào?
+A job is created with `202 + Retry-After: 2`. Is the client guaranteed the job is done in exactly 2 seconds? How should it poll?
 
-### Bài 17 — Cache
+### Exercise 17 — Cache
 
-Response `200` có `Cache-Control: no-store` trong lab. Điều đó có nghĩa record không được server lưu trong RAM không?
+A `200` response has `Cache-Control: no-store` in the lab. Does that mean the server is forbidden from storing the record in RAM?
 
-### Bài 18 — Content-Type so với Accept
+### Exercise 18 — Content-Type vs. Accept
 
-Client gửi POST body `Alpha` với `Content-Type: text/plain` và `Accept: application/json`. Response `201` có JSON body. Hãy giải thích ba vị trí khác nhau này.
+A client sends POST body `Alpha` with `Content-Type: text/plain` and `Accept: application/json`. The `201` response has a JSON body. Explain these three distinct roles.
 
-### Bài 19 — HEAD và 204
+### Exercise 19 — HEAD and 204
 
-HEAD /records/1 trả `200` không có response content; PUT /records/1 trả `204` cũng không có content. Hai status có cùng nghĩa không?
+HEAD /records/1 returns `200` with no response content; PUT /records/1 returns `204` also with no content. Do the two statuses mean the same thing?
 
-### Bài 20 — Case study nhiều lỗi
+### Exercise 20 — Multi-Error Case Study
 
-Một request POST /records **không có Content-Type**, body chứa 600 byte, tiêu đề cũng vi phạm regex. Dựa trên **thứ tự kiểm tra của code lab**, status nào trả trước? Điều đó có chứng minh các lỗi còn lại không tồn tại?
+A `POST /records` request **has no Content-Type**, has a 600-byte body, and its title also violates the regex. Based on the **lab code's check order**, which status returns first? Does that prove the other errors do not exist?
 
-### Bài 21 — Hoàn thành bảng trace
+### Exercise 21 — Completing a Trace Table
 
-Thực hiện lần lượt POST Alpha, GET, PUT Beta, GET, POST Beta, POST job và GET job. Ghi method, URI, status, response body (nếu có), Location và trạng thái record/job sau mỗi bước.
+Execute in sequence: POST Alpha, GET, PUT Beta, GET, POST Beta, POST job, and GET job. Record method, URI, status, response body (if any), Location, and record/job state after each step.
 
-### Bài 22 — Sơ đồ HTTP/2
+### Exercise 22 — HTTP/2 Diagram
 
-DevTools báo protocol `h2`, response có `:status: 202`. Có được kết luận wire bytes chứa literal `HTTP/1.1 202 Accepted\r\n` không? Ngữ nghĩa 202 có thay đổi không?
+DevTools reports protocol `h2`, response `:status: 202`. Can you conclude the wire bytes contain literal `HTTP/1.1 202 Accepted\r\n`? Does the meaning of 202 change?
 
-## 24. Đáp án và giải thích
+## 24. Answers and Explanations
 
-**Bài 1.** **200 OK**: request GET thành công và trả representation. 201 nói đã tạo, 202 nói chưa hoàn tất và 204 nói không có response content.
+**Exercise 1.** **200 OK**: the GET request succeeded and returned the representation. 201 means created, 202 means not yet finished, and 204 means no response content.
 
-**Bài 2.** **201 Created**. `Location` chỉ URI tài nguyên chính mới được tạo trong hợp đồng ví dụ; đây **không phải status redirect 3xx**.
+**Exercise 2.** **201 Created**. `Location` identifies the primary created resource URI in the example contract; this is **not a 3xx redirect status**.
 
-**Bài 3.** **202 Accepted**. Nó chỉ nói origin **đã chấp nhận request cho xử lý**, không cam kết thành công cuối. Client cần cơ chế theo dõi/kết quả do API thiết kế.
+**Exercise 3.** **202 Accepted**. It only states the origin **accepted the request for processing**, without promising final success. The client needs an API-designed polling/result mechanism.
 
-**Bài 4.** **200** xác nhận GET status resource thành công. JSON `state=queued` nói **job nghiệp vụ chưa hoàn tất**.
+**Exercise 4.** **200** confirms the GET on the status resource succeeded. The JSON `state=queued` tells you the **business job is not yet finished**.
 
-**Bài 5.** **Không.** Response `204` **không được có `Content-Length`** theo RFC 9110 và **không có response content** để parse JSON.
+**Exercise 5.** **No.** A `204` response **must not include `Content-Length`** per RFC 9110 and **has no response content** to parse as JSON.
 
-**Bài 6.** `{"id":1,"title":"Alpha"}` dài **24 byte ASCII**; `{"id":1,"title":"Beta"}` dài **23 byte ASCII**.
+**Exercise 6.** `{"id":1,"title":"Alpha"}` is **24 ASCII bytes**; `{"id":1,"title":"Beta"}` is **23 ASCII bytes**.
 
-**Bài 7.** **415 Unsupported Media Type** vì endpoint lab không chấp nhận request body media type JSON. Không suy JSON là media type HTTP không hợp lệ trên toàn hệ thống.
+**Exercise 7.** **415 Unsupported Media Type** because the lab endpoint does not accept JSON as the request body media type. Do not infer JSON is an invalid HTTP media type globally.
 
-**Bài 8.** Với Content-Type đúng, body 0 byte → **400 Bad Request** (`missing_body`). Nếu thiếu Content-Type, code kiểm tra media type **trước** và trả **415**.
+**Exercise 8.** With the right Content-Type, a 0-byte body → **400 Bad Request** (`missing_body`). If Content-Type is missing, the code checks media type **first** and returns **415**.
 
-**Bài 9.** **422 Unprocessable Content** vì input text đọc được nhưng không đáp ứng quy tắc title 3–40 ký tự.
+**Exercise 9.** **422 Unprocessable Content** because the text input is readable yet fails the 3–40 character title rule.
 
-**Bài 10.** **413 Content Too Large** khi body 513 byte. Title 50 ký tự/50 byte không vượt 512 byte nhưng vi phạm giới hạn 40 ký tự nên **422**.
+**Exercise 10.** **413 Content Too Large** for the 513-byte body. A 50-character/50-byte title stays under 512 bytes yet violates the 40-character limit, yielding **422**.
 
-**Bài 11.** **409 Conflict** theo quy tắc unique title và trạng thái đã có. Request media type `text/plain` vẫn phù hợp; vấn đề là xung đột dữ liệu.
+**Exercise 11.** **409 Conflict** per the unique title rule and existing state. The `text/plain` request media type is still valid; the problem is a data conflict.
 
-**Bài 12.** GET ID chưa có → **404 Not Found**. DELETE trên record route không hỗ trợ → **405 Method Not Allowed** kèm `Allow: GET, HEAD, PUT`. Response **405 phải có Allow**.
+**Exercise 12.** GET on nonexistent ID → **404 Not Found**. Unsupported DELETE on record route → **405 Method Not Allowed** with `Allow: GET, HEAD, PUT`. A **405 response must include Allow**.
 
-**Bài 13.** Nếu PUT **tạo tài nguyên mới thành công**, response phù hợp là **201 Created** theo HTTP semantics. Lab chọn không cho PUT tạo, nhưng không đại diện cho mọi API.
+**Exercise 13.** If PUT **successfully creates a new resource**, the expected response per HTTP semantics is **201 Created**. The lab chooses not to allow PUT creation, though it does not speak for every API.
 
-**Bài 14.** PUT là **idempotent** về hiệu ứng dự định; lặp PUT cùng representation có thể giữ trạng thái cuối như một lần. POST tạo không mặc định idempotent, nên retry có thể tạo thêm record hoặc gặp lỗi theo chính sách.
+**Exercise 14.** PUT is **idempotent** in intended effect; repeating PUT with the same representation keeps the final state identical to one call. Creating via POST is not idempotent by default, so retries can create extra records or fail depending on policy.
 
-**Bài 15.** **Không.** Connection refused là lỗi kết nối khi không có response từ HTTP origin; không bịa status `503`.
+**Exercise 15.** **No.** Connection refused is a connection error when there is no response from the HTTP origin; do not fabricate status `503`.
 
-**Bài 16.** **Không.** `Retry-After: 2` trong lab là gợi ý thời gian hỏi tiếp. Client nên đặt khoảng nghỉ hợp lý, giới hạn số lần/trần thời gian và backoff khi thích hợp.
+**Exercise 16.** **No.** `Retry-After: 2` in the lab is a hint for when to poll next. Clients should use sensible intervals, cap attempts/total time, and apply backoff when appropriate.
 
-**Bài 17.** **Không.** `no-store` điều khiển **HTTP caching**, không cấm origin giữ record/job trong RAM để xử lý nghiệp vụ.
+**Exercise 17.** **No.** `no-store` controls **HTTP caching**, not prohibiting the origin from holding records/jobs in RAM for business processing.
 
-**Bài 18.** Request `Content-Type: text/plain` mô tả body client gửi; request `Accept: application/json` mô tả preference response; response `Content-Type: application/json` mô tả JSON server trả.
+**Exercise 18.** Request `Content-Type: text/plain` describes the client-sent body; request `Accept: application/json` describes the response preference; response `Content-Type: application/json` describes the JSON the server returns.
 
-**Bài 19.** **Khác.** HEAD 200 là một request lấy metadata theo semantics GET nhưng **không chuyển body**; PUT 204 là thao tác **thành công nhưng server không trả content**.
+**Exercise 19.** **Different.** HEAD 200 is a metadata-retrieval request with GET semantics **without transferring a body**; PUT 204 is a mutation that **succeeded with the server returning no content**.
 
-**Bài 20.** Code lab kiểm tra Content-Type đầu tiên, nên trả **415** trước khi đọc 600 byte/regex. Status 415 **không chứng minh** các lỗi khác không tồn tại.
+**Exercise 20.** The lab code checks Content-Type first, so it returns **415** before reading 600 bytes or evaluating the regex. Status 415 **does not prove** the other errors are absent.
 
-**Bài 21.** POST Alpha → **201**, record 1 Alpha; GET → **200**, body Alpha; PUT Beta → **204**, record Beta; GET → **200**, body Beta; POST Beta → **409**; POST job → **202**, queued; GET job → **200** kèm queued hoặc done tùy lúc. Các giá trị dựa trên server mới và không có request cạnh tranh.
+**Exercise 21.** POST Alpha → **201**, record 1 Alpha; GET → **200**, body Alpha; PUT Beta → **204**, record Beta; GET → **200**, body Beta; POST Beta → **409**; POST job → **202**, queued; GET job → **200** with queued or done depending on timing. Assumes a fresh server with no concurrent requests.
 
-**Bài 22.** **Không.** HTTP/2 dùng `:status: 202` trong HEADERS frames, không gửi raw status line HTTP/1.1. **Ý nghĩa 202 không thay đổi**.
+**Exercise 22.** **No.** HTTP/2 uses `:status: 202` in HEADERS frames rather than sending a raw HTTP/1.1 status line. **The meaning of 202 does not change**.
 
-## 25. Rubric tự chấm (100 điểm)
+## 25. Self-Grading Rubric (100 Points)
 
-| Thành phần | Điểm | Minh chứng cần có |
+| Component | Points | Evidence Required |
 | --- | ---: | --- |
-| Phân biệt chính xác `200`/`201`/`202`/`204` | 20 | Bảng semantics, body/Location/job monitor |
-| Thực nghiệm 201 → 200 → 204 → 200 | 15 | Có trace và record state đúng |
-| Thực nghiệm 202 và polling | 15 | POST 202, Location, GET trạng thái, không khẳng định done sớm |
-| Tái hiện lỗi đầu vào | 20 | Ít nhất 400/409/413/415/422 có nguyên nhân |
-| Đọc đúng headers/body/framing | 10 | Content-Type, Content-Length, 204 không content |
-| Xử lý các status phụ và transport | 10 | 404/405, 401/403/429, timeout và CORS khi liên quan |
-| Báo cáo và bảo mật | 10 | Dữ liệu giả, nguồn trace, không bịa giá trị |
-| **Tổng** | **100** | Kết quả thực tế có thể khác mẫu nếu state không còn ban đầu |
+| Accurately distinguish `200`/`201`/`202`/`204` | 20 | Semantics table, body/Location/job monitor |
+| Experiment 201 → 200 → 204 → 200 | 15 | Accurate traces and record state |
+| Experiment 202 and polling | 15 | POST 202, Location, status GET, not claiming done prematurely |
+| Reproduce input errors | 20 | At least 400/409/413/415/422 with root causes |
+| Read headers/body/framing accurately | 10 | Content-Type, Content-Length, bodyless 204 |
+| Handle secondary and transport statuses | 10 | 404/405, 401/403/429, timeouts, and CORS where relevant |
+| Reporting and safety | 10 | Dummy data, trace sources, no fabricated values |
+| **Total** | **100** | Actual results may differ from sample if state is no longer initial |
 
-## 26. Checklist trước khi nộp
+## 26. Pre-Submission Checklist
 
-- [ ] Đã chạy server local và ghi lại đúng host/port.
-- [ ] Đã thử **POST /records → 201 Created**, xác định `Location`.
-- [ ] Đã thử **GET → 200 OK**, đọc JSON content và số byte.
-- [ ] Đã thử **PUT → 204 No Content**, không tìm body JSON.
-- [ ] Đã gửi GET sau PUT để xác minh dữ liệu mới.
-- [ ] Đã gửi **POST /jobs → 202 Accepted**, đọc state queued.
-- [ ] Đã gọi GET status resource, hiểu `200` không có nghĩa job hoàn tất.
-- [ ] Đã phân biệt `201 Location` và redirect 3xx.
-- [ ] Đã thử `400` với body rỗng và Content-Type đúng.
-- [ ] Đã thử `415` với Content-Type sai.
-- [ ] Đã thử `422` với title quá ngắn.
-- [ ] Đã thử `413` với hơn 512 byte request content.
-- [ ] Đã thử `409` với title trùng sau khi tạo/cập nhật.
-- [ ] Đã thử `404` với URI chưa tồn tại và `405` với method sai.
-- [ ] Đã đọc `Allow` của `405` và `Retry-After` của job nếu có.
-- [ ] Đã phân biệt request Content-Type, request Accept và response Content-Type.
-- [ ] Đã phân biệt bytes body với header bytes/CRLFCRLF.
-- [ ] Đã ghi những status không tái hiện trong lab là **tham khảo**, không ghi giả thành trace.
-- [ ] Không gửi dữ liệu nhạy cảm hoặc thử nghiệm phá hoại trên server thật.
-- [ ] Đã điền worksheet, hoàn thành câu hỏi và tự chấm rubric.
+- [ ] Ran the local server and recorded the exact host/port.
+- [ ] Tested **POST /records → 201 Created** and identified `Location`.
+- [ ] Tested **GET → 200 OK**, reading JSON content and byte count.
+- [ ] Tested **PUT → 204 No Content** without looking for a JSON body.
+- [ ] Sent GET after PUT to verify the new data.
+- [ ] Sent **POST /jobs → 202 Accepted** and read the `queued` state.
+- [ ] Called GET on the status resource, understanding `200` does not mean the job finished.
+- [ ] Distinguished `201 Location` from 3xx redirects.
+- [ ] Tested `400` with an empty body and valid Content-Type.
+- [ ] Tested `415` with the wrong Content-Type.
+- [ ] Tested `422` with a too-short title.
+- [ ] Tested `413` with over 512 bytes of request content.
+- [ ] Tested `409` with a duplicate title after create/update.
+- [ ] Tested `404` on a nonexistent URI and `405` with the wrong method.
+- [ ] Read `Allow` on `405` and `Retry-After` on the job response if present.
+- [ ] Distinguished request Content-Type, request Accept, and response Content-Type.
+- [ ] Distinguished body bytes from header bytes/CRLFCRLF.
+- [ ] Marked statuses not reproduced in the lab as **reference**, rather than faking traces.
+- [ ] Did not send sensitive data or run destructive tests against real servers.
+- [ ] Filled the worksheet, answered exercises, and self-graded against the rubric.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **200:** request thành công; với GET thường trả representation. **201:** đã **tạo** tài nguyên. **202:** đã **tiếp nhận** nhưng chưa hoàn tất. **204:** thành công **không có response content**.
-- **201 Location** mô tả URI tài nguyên chính mới tạo, **không tự redirect**. **202 Location** trong bài là endpoint monitor theo hợp đồng lab, **không bắt buộc cho mọi 202**.
-- **202 không bảo đảm job sẽ hoàn tất**. GET status resource có thể trả 200 với `state=queued` hoặc `state=failed` (trong API thực), bởi **GET đọc status thành công** không đồng nghĩa job nghiệp vụ thành công.
-- **204 không có body và không được gửi Content-Length**, kể cả Content-Length 0.
-- **400** có thể biểu thị request không phù hợp/malformed; **415** sai media type được hỗ trợ; **413** content quá lớn; **422** content đã hiểu nhưng sai quy tắc; **409** xung đột trạng thái hiện tại.
-- **404** không tìm thấy target; **405** method không cho phép trên target và cần `Allow`. 401/403 liên quan bảo mật, 429 liên quan quota/tốc độ, 5xx phản ánh vấn đề phía server/gateway.
-- **Content-Length đếm byte content**. Với JSON `{"id":1,"title":"Alpha"}` là 24 byte ASCII; `{"id":1,"title":"Beta"}` là 23 byte.
-- **Content-Type mô tả content của message**, còn **Accept** diễn tả preference đối với response; hai field này không thay thế nhau.
-- HTTP/1.1, HTTP/2 và HTTP/3 **giữ nguyên semantics của status**, dù cách mã hóa fields, framing và transport khác nhau.
-- Luôn xét **trạng thái ban đầu, thứ tự request và bằng chứng từ trace**. Khi POST timeout, không được tự kết luận đã hoặc chưa tạo tài nguyên mà chưa đối soát.
+- **200:** request succeeded; for GET, typically returns representation. **201:** **created** resource. **202:** **accepted** but not yet finished. **204:** succeeded **with no response content**.
+- **201 Location** gives the URI of the primary newly created resource, **not an automatic redirect**. **202 Location** in this lesson is a monitor endpoint per the lab contract, **not mandatory for every 202**.
+- **202 does not guarantee the job will complete**. GET on the status resource can return 200 with `state=queued` or `state=failed` (in real APIs), because **a successful status GET** does not mean the business job succeeded.
+- **204 has no body and must not send Content-Length**, not even Content-Length 0.
+- **400** can indicate an invalid/malformed request; **415** unsupported media type; **413** content too large; **422** understood content failing rules; **409** conflict with current state.
+- **404** target not found; **405** method disallowed on target and needs `Allow`. 401/403 involve security, 429 involves quotas/rate limits, and 5xx reflects server/gateway issues.
+- **Content-Length counts content bytes**. JSON `{"id":1,"title":"Alpha"}` is 24 ASCII bytes; `{"id":1,"title":"Beta"}` is 23 bytes.
+- **Content-Type describes a message's content**, whereas **Accept** expresses response preferences; these two fields do not substitute for each other.
+- HTTP/1.1, HTTP/2, and HTTP/3 **preserve status semantics**, even though field encoding, framing, and transport differ.
+- Always consider **initial state, request order, and trace evidence**. When a POST times out, never assume a resource was or wasn't created without reconciling.
 
-### Tài liệu chuẩn
+### Normative References
 
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): §9 methods, §15 status codes, 200/201/202/204, 400/404/405/409/413/415/422, Content-Type/Accept/Location/Retry-After.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): Cache-Control, no-store, stored responses và conditional revalidation.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request-line, status-line, CRLF, Content-Length, Transfer-Encoding và framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers, HEADERS/DATA frames, streams và HPACK.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics qua QUIC, streams và QPACK.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): 428 Precondition Required và 429 Too Many Requests.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): cách biểu diễn thông tin lỗi API có cấu trúc; lab dùng JSON đơn giản để dễ quan sát.
-- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): API tạo server HTTP loopback để luyện tập.
-- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): API gửi request, đọc status/headers/body và xử lý policy redirect.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): Cache-Control, no-store, stored responses, and conditional revalidation.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request-line, status-line, CRLF, Content-Length, Transfer-Encoding, and framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers, HEADERS/DATA frames, streams, and HPACK.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics over QUIC, streams, and QPACK.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): 428 Precondition Required and 429 Too Many Requests.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured API error representation; the lab uses simple JSON for easy observation.
+- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): API for building a loopback HTTP server for practice.
+- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): API for sending requests, reading status/headers/body, and handling redirect policies.

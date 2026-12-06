@@ -1,10 +1,10 @@
-# Phát hiện consumer chậm, giới hạn tốc độ và bảo vệ hệ thống đích
+# Detecting Slow Consumers, Rate Limiting, and Protecting Downstream Systems
 
-## 1. Consumer chậm là triệu chứng; quá tải downstream mới có thể là nguyên nhân
+## 1. A Slow Consumer Is a Symptom; Downstream Overload May Be the Cause
 
-Giả sử dịch vụ **Order Service** gửi **OrderPaid** tới queue **orders.paid**, còn consumer **Inventory Worker** cần gọi API giữ hàng trước khi ACK JMS. Trong giờ cao điểm, Order Service phát **120 message/giây**, trong khi API Inventory an toàn ở mức **60 request/giây**. Nếu worker cứ tăng concurrency và gọi API không giới hạn, hệ thống có thể xuất hiện **HTTP 429, timeout, cạn connection pool hoặc cascading failure**.
+Suppose **Order Service** sends **OrderPaid** events to queue **orders.paid**, while the **Inventory Worker** consumer must call an inventory-reservation API before ACKing JMS. During peak hours, Order Service emits **120 messages/second**, whereas the Inventory API is safe up to **60 requests/second**. If workers blindly raise concurrency and call the API unboundedly, the system can suffer **HTTP 429s, timeouts, connection-pool exhaustion, or cascading failures**.
 
-Cách xử lý đúng không phải luôn cố làm consumer chạy nhanh nhất. Cần **đo tốc độ, backlog, tuổi message**, rồi **giới hạn tốc độ và số tác vụ đang xử lý** theo năng lực thực của downstream. Backlog tăng có kiểm soát đôi khi an toàn hơn đẩy quá tải sang database hoặc API quan trọng.
+The right response is not always forcing consumers to run as fast as possible. You need to **measure rates, backlog, and message age**, then **cap throughput and in-flight concurrency** to match real downstream capacity. Controlled backlog growth is sometimes far safer than pushing overload onto a critical database or API.
 
 ~~~mermaid
 flowchart LR
@@ -13,117 +13,117 @@ flowchart LR
     C --> L["Rate limiter<br/>global/per-instance"]
     L --> H["Inventory API<br/>60 requests/s"]
     H --> DB[("Inventory database")]
-    H -->|2xx| A["Commit JMS<br/>sau khi xử lý an toàn"]
-    H -->|429, 503, timeout| R["Rollback + retry có delay<br/>hoặc tạm ngừng nhận"]
+    H -->|2xx| A["Commit JMS<br/>after safe processing"]
+    H -->|429, 503, timeout| R["Rollback + delayed retry<br/>or pause intake"]
     R --> Q
     Q --> M["Metrics<br/>backlog, age, in-flight"]
     H --> M
 ~~~
 
-Bài thuộc chương **Điều tiết lưu lượng** trong module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. Trọng tâm là **phát hiện consumer chậm**, **giới hạn tốc độ xử lý**, và **bảo vệ hệ thống đích** khi tích hợp bằng JMS với **ActiveMQ Classic** hoặc **Artemis**. Các khái niệm ACK, DLQ và queue chỉ được nhắc ở những điểm trực tiếp ảnh hưởng đến flow control.
+This lesson belongs to the **Flow Control** chapter in module **`INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ`**. Its focus is **detecting slow consumers**, **rate-limiting processing**, and **protecting downstream systems** when integrating via JMS with **ActiveMQ Classic** or **Artemis**. Concepts such as ACK, DLQ, and queues are mentioned only where they directly impact flow control.
 
-### Ba vòng điều tiết phải nhìn riêng
+### Three Control Loops to View Separately
 
-| Vòng điều tiết | Giới hạn cái gì? | Ví dụ |
+| Control Loop | What Does It Limit? | Examples |
 | --- | --- | --- |
-| Broker → consumer | Số byte/message đã dispatch nhưng chưa hoàn tất; prefetch/client buffer | Artemis consumerWindowSize, Classic queue prefetch |
-| Consumer → downstream | Số request/giây, số request đồng thời và timeout | 20 requests/s mỗi instance, tối đa một HTTP request đang chạy |
-| Producer → broker | Khả năng nhận thêm dữ liệu khi queue/backlog gây áp lực tài nguyên | Artemis address-full-policy, Classic producer flow control |
+| Broker → consumer | Bytes/messages dispatched yet unfinished; prefetch/client buffers | Artemis `consumerWindowSize`, Classic queue prefetch |
+| Consumer → downstream | Requests/second, concurrent requests, and timeouts | 20 requests/s per instance, at most one active HTTP request |
+| Producer → broker | Ability to admit more data when queue/backlog pressures resources | Artemis `address-full-policy`, Classic producer flow control |
 
-Giới hạn ở một vòng **không tự động bảo vệ hai vòng còn lại**. Chẳng hạn, giảm prefetch không bảo đảm Inventory API chỉ nhận 60 requests/s nếu có 20 consumer replica cùng chạy.
+Bounding one loop **does not automatically protect the other two**. For instance, lowering prefetch does not guarantee the Inventory API receives only 60 requests/s if 20 consumer replicas run concurrently.
 
-## 2. Nhận diện consumer chậm bằng tốc độ và tiến độ, không chỉ queue size
+## 2. Identifying Slow Consumers via Rates and Progress, Not Just Queue Size
 
-Ký hiệu trong một khoảng quan sát:
+Notation over an observation interval:
 
-- **λ (lambda)**: tốc độ message **enqueue/routed vào queue** (message/s).
-- **μ (mu)**: tốc độ message **ACK/hoàn tất** của nhóm consumer (message/s).
-- **B**: số message đang chờ hoặc backlog cần xử lý theo định nghĩa metric.
-- **I**: số message đã dispatch nhưng chưa ACK (**in-flight/delivering**).
-- **W**: độ tuổi message cũ nhất chưa xử lý, hoặc **end-to-end lag**.
-- **C**: số consumer đang kết nối.
+- **λ (lambda)**: rate of messages **enqueued/routed into the queue** (messages/s).
+- **μ (mu)**: rate of messages **ACKed/completed** by the consumer group (messages/s).
+- **B**: pending messages or backlog needing processing per metric definition.
+- **I**: messages dispatched yet unACKed (**in-flight/delivering**).
+- **W**: age of the oldest unprocessed message, or **end-to-end lag**.
+- **C**: number of connected consumers.
 
-Khi tốc độ gần ổn định và không có TTL, purge hoặc DLQ làm thay đổi số lượng:
+When rates are fairly steady and TTL, purges, or DLQs do not alter counts:
 
 \[
 \Delta B \approx (\lambda - \mu) \times \Delta t
 \]
 
-Ví dụ **λ = 120 msg/s**, **μ = 60 msg/s**:
+Example with **λ = 120 msg/s**, **μ = 60 msg/s**:
 
 ~~~text
-Backlog tăng gần 60 message/s.
-Sau 60 giây: tăng gần 3.600 message.
-Sau 10 phút: tăng gần 36.000 message.
+Backlog grows by nearly 60 messages/s.
+After 60 seconds: grows by nearly 3,600 messages.
+After 10 minutes: grows by nearly 36,000 messages.
 ~~~
 
-Một consumer nhận **20 msg/s** chưa chắc là chậm nếu queue chỉ có **5 msg/s**. Ngược lại, **100 msg/s** vẫn không đủ nếu lưu lượng vào **300 msg/s**. Chẩn đoán phải dựa trên **demand so với capacity**.
+A consumer handling **20 msg/s** is not slow if the queue receives only **5 msg/s**. Conversely, **100 msg/s** is still insufficient if ingress is **300 msg/s**. Diagnosis must compare **demand against capacity**.
 
-Nếu backlog là **36.000 message**, lưu lượng vào sau cao điểm hạ còn **40 msg/s** và consumer ổn định ở **100 msg/s**, tốc độ rút backlog ròng chỉ **60 msg/s**:
+If the backlog reaches **36,000 messages**, post-peak ingress drops to **40 msg/s**, and consumers sustain **100 msg/s**, the net drain rate is **60 msg/s**:
 
 \[
-T_{\text{drain}} \approx \frac{36000}{100 - 40}=600\text{ giây}
+T_{\text{drain}} \approx \frac{36000}{100 - 40}=600\text{ seconds}
 \]
 
-Công thức chỉ là xấp xỉ: throughput, retry, TTL, message size và tải downstream thay đổi theo thời gian. Đặc biệt, khi **μ ≤ λ**, backlog **không thể tự cạn** nếu điều kiện giữ nguyên.
+This formula is only an approximation: throughput, retries, TTL, message sizes, and downstream load vary over time. Specifically, when **μ ≤ λ**, the backlog **cannot drain on its own** while conditions remain unchanged.
 
-### Đừng nhầm các counter
+### Do Not Confuse the Counters
 
-| Tín hiệu | Dùng để kết luận | Điều chưa thể kết luận |
+| Signal | Safe to Conclude | Cannot Conclude Alone |
 | --- | --- | --- |
-| Queue message count/pending | Có bao nhiêu message chưa hoàn tất theo cách metric định nghĩa | Consumer có đang xử lý đúng nghiệp vụ hay không |
-| Delivering/in-flight | Broker đã giao bao nhiêu message chưa ACK | Tất cả đã tới handler hoặc đang thực thi HTTP |
-| Enqueue rate | Tốc độ producer tạo công việc | Tất cả công việc đều cần gọi downstream |
-| ACK/dequeue rate | Tốc độ broker thấy message hoàn tất | Side effect thành công nếu consumer ACK sai thời điểm |
-| Consumer count | Số consumer đang kết nối | Mỗi consumer có còn tiến triển hay không |
-| Oldest message age | Độ trễ của phần tồn đọng lâu nhất | Mọi message đều có độ trễ bằng nhau |
-| JMS redelivery count | Message bị giao lại theo policy | Downstream chắc chắn là nguồn lỗi |
-| HTTP latency, 429/5xx, pool saturation | Downstream có dấu hiệu quá tải | Broker tự động có chính sách giảm tốc tương ứng |
+| Queue message count/pending | How many messages remain unfinished per metric definition | Whether consumers are executing business logic properly |
+| Delivering/in-flight | How many messages the broker delivered without ACKs | Whether all have reached handlers or are running HTTP calls |
+| Enqueue rate | Rate at which producers generate work | Whether every job requires a downstream call |
+| ACK/dequeue rate | Rate the broker sees messages completed | Whether side effects succeeded if consumers ACK prematurely |
+| Consumer count | How many consumers are connected | Whether every consumer is actually making progress |
+| Oldest message age | Latency of the oldest waiting item | That all messages experience the same delay |
+| JMS redelivery count | Messages redelivered per policy | That downstream is definitely the fault source |
+| HTTP latency, 429/5xx, pool saturation | Downstream shows overload signs | That the broker automatically throttles correspondingly |
 
-Trên **Artemis**, lấy số liệu từ web console/management, JMX hoặc metrics exporter của broker: **message count, delivering count, consumer count, messages added, messages acknowledged, scheduled count, expired/DLQ** theo các trường thực tế mà phiên bản broker expose. Trên **ActiveMQ Classic**, các counter kiểu **QueueSize, InFlightCount, EnqueueCount, DequeueCount, ConsumerCount** qua JMX/web console có ý nghĩa gần tương ứng nhưng tên và phạm vi tính khác nhau. Không ghép trực tiếp hai bộ metric nếu chưa xác nhận định nghĩa.
+On **Artemis**, read metrics from the web console/management, JMX, or broker exporter: **`message count`, `delivering count`, `consumer count`, `messages added`, `messages acknowledged`, `scheduled count`, `expired/DLQ`** per the fields exposed by your broker version. On **ActiveMQ Classic**, counters like **`QueueSize`, `InFlightCount`, `EnqueueCount`, `DequeueCount`, `ConsumerCount`** via JMX/web console have roughly analogous meanings, yet their names and counting scopes differ. Never combine the two metric sets directly without verifying definitions.
 
-### Dấu hiệu cảnh báo nên kết hợp
+### Combining Warning Signals
 
-Một tín hiệu đáng tin hơn là:
+A much more reliable composite signal is:
 
 ~~~text
-Queue có backlog đáng kể
-AND oldest age liên tục tăng 5 phút
-AND ACK rate thấp hơn enqueue rate trong cùng cửa sổ
+Queue has significant backlog
+AND oldest age rises continuously for 5 minutes
+AND ACK rate < enqueue rate over the same window
 AND consumer count > 0
 ~~~
 
-Sau đó phân loại: **downstream chậm** (HTTP latency/429 tăng), **consumer bị treo** (in-flight ổn định rất cao, handler không tiến triển), **poison message** (redelivery cùng eventId lặp), hoặc **công suất đơn giản là nhỏ hơn nhu cầu**. Nếu queue không có message, tốc độ ACK thấp không phải dấu hiệu consumer chậm.
+Then classify the root cause: **slow downstream** (HTTP latency/429s rising), **hung consumer** (in-flight stays high with zero handler progress), **poison message** (repeated redelivery on the same `eventId`), or **raw capacity simply below demand**. If the queue is empty, a low ACK rate is not a slow-consumer symptom.
 
-## 3. Phân biệt các loại nghẽn để không chữa sai bệnh
+## 3. Distinguishing Bottleneck Types So You Do Not Treat the Wrong Disease
 
-| Mẫu quan sát | Nguyên nhân hay gặp | Biện pháp nên ưu tiên |
+| Observed Pattern | Common Cause | Priority Mitigation |
 | --- | --- | --- |
-| Backlog tăng, HTTP 429 tăng | Đẩy tải vượt quota downstream | Giảm rate limit và concurrency, tôn trọng Retry-After nếu có |
-| Backlog tăng, HTTP p99 tăng, connection pool cạn | Downstream chậm hoặc lock contention | Giảm in-flight, timeout, bulkhead, circuit breaker |
-| Backlog tăng, consumer count = 0 | Không có consumer hoặc kết nối lỗi | Khôi phục consumer/credentials/deployment |
-| Message đang delivering nhiều nhưng ACK gần 0 | Prefetch quá lớn hoặc handler bị kẹt | Giảm prefetch/window, xem thread dump và timeout |
-| Đúng một eventId bị rollback liên tục | Poison message hoặc lỗi dữ liệu | Retry có giới hạn, DLQ/quarantine; không chỉ tăng replicas |
-| Broker paging/disk tăng nhanh | Producer vượt khả năng tiêu thụ lâu dài | Capacity plan, address policy, producer admission control |
-| CPU consumer 100%, downstream còn rảnh | Parse/serialization/computation là nút thắt | Profile, tối ưu code và tăng worker có kiểm soát |
-| ACK rate ổn định theo quota và downstream khỏe | Rate limit đang bảo vệ thành công | Đánh giá backlog age và SLA trước khi tăng hạn mức |
+| Backlog grows, HTTP 429s rise | Pushing traffic past downstream quota | Lower rate limit and concurrency; honor `Retry-After` if provided |
+| Backlog grows, HTTP p99 rises, connection pool exhausted | Slow downstream or lock contention | Reduce in-flight work, enforce timeouts, bulkheads, circuit breakers |
+| Backlog grows, consumer count = 0 | No consumers running or connection failures | Restore consumers, credentials, or deployment |
+| High delivering count yet ACK rate near 0 | Prefetch too large or handler stuck | Lower prefetch/window, inspect thread dumps and timeouts |
+| One exact `eventId` rolls back repeatedly | Poison message or malformed data | Bounded retries, DLQ/quarantine; do not merely add replicas |
+| Broker paging/disk grows rapidly | Producers outpace consumption long-term | Capacity plan, address policy, producer admission control |
+| Consumer CPU 100%, downstream idle | Parsing/serialization/compute is bottleneck | Profile, optimize code, scale workers carefully |
+| ACK rate steady at quota and downstream healthy | Rate limiter is protecting downstream properly | Evaluate backlog age and SLA before raising limits |
 
-**Slow consumer** là nhãn vận hành, không hẳn một bug. Consumer chủ động xử lý **10 msg/s** để tuân thủ quota downstream là **đúng thiết kế**; điều cần cảnh báo là backlog quá SLA, không phải đơn thuần tốc độ thấp.
+**"Slow consumer"** is an operational label, not necessarily a bug. A consumer deliberately throttled to **10 msg/s** to respect a downstream quota is **working by design**; the alert should fire when backlog breaches SLA, not merely because speed looks low.
 
-### Tốc độ trung bình che giấu microburst
+### Average Rates Mask Microbursts
 
-Một downstream chịu được **60 request/s trung bình** có thể vẫn sập nếu có burst 500 request trong vài mili giây. Vì vậy cần ít nhất hai điều khiển:
+A downstream able to sustain **60 requests/s on average** can still collapse under a 500-request burst within a few milliseconds. Thus you need at least two controls:
 
-- **Rate limit**: tối đa số request theo thời gian, có burst size rõ.
-- **Concurrency limit**: tối đa số tác vụ/request đồng thời.
+- **Rate limit**: maximum calls **started** per time unit, with an explicit burst size.
+- **Concurrency limit**: maximum simultaneous **in-flight** tasks/requests.
 
-Ví dụ API có p99 latency **400 ms** và quota **60 req/s**. Theo Little's Law, concurrent calls trung bình khoảng **60 × 0,4 = 24** ở mức p99 làm tham chiếu thận trọng, nhưng không được dùng p99 như mean chính xác. Nên đặt **bulkhead** dựa trên năng lực pool/DB, thử tải và headroom thực tế, chẳng hạn **tối đa 12 request đồng thời** khi hệ thống đích cần được bảo vệ chặt.
+For instance, an API with p99 latency **400 ms** and quota **60 req/s**. By Little's Law, average concurrency at p99 as a conservative reference is roughly **60 × 0.4 = 24**, though p99 must not be treated as a true mean. Size your **bulkhead** from pool/DB capacity, load tests, and real headroom—for example, **at most 12 concurrent requests** when the target system needs strict protection.
 
-## 4. Artemis: cảnh báo slow consumer và giới hạn prefetch là hai việc khác nhau
+## 4. Artemis: Slow-Consumer Alerts and Prefetch Limits Are Two Separate Things
 
-Artemis có các tùy chọn **slow-consumer** trong **address-settings** để đánh giá tốc độ tiêu thụ và áp dụng policy như thông báo hoặc xử lý consumer theo hỗ trợ của phiên bản.
+Artemis provides **slow-consumer** options in **`address-settings`** to evaluate consumption speed and apply policies such as notifications or consumer actions where supported by your version.
 
-Ví dụ **broker.xml** trong phần **address-settings** đã tồn tại:
+Example **`broker.xml`** snippet inside existing **`address-settings`**:
 
 ~~~xml
 <address-setting match="orders.paid">
@@ -133,15 +133,15 @@ Ví dụ **broker.xml** trong phần **address-settings** đã tồn tại:
 </address-setting>
 ~~~
 
-Đây là **đoạn cấu hình**, không phải broker.xml hoàn chỉnh. Trong các bản Artemis hỗ trợ những thuộc tính này, **slow-consumer-threshold** biểu thị ngưỡng tốc độ tiêu thụ (message/s), **slow-consumer-check-period** là chu kỳ kiểm tra tính theo giây và **NOTIFY** tạo sự kiện/cảnh báo quản trị thay vì chủ động ngắt consumer. Hãy đối chiếu XML schema và mô tả chính xác của release đang chạy trước khi áp dụng.
+This is a **config snippet**, not a complete `broker.xml`. In Artemis versions supporting these properties, **`slow-consumer-threshold`** sets the consumption rate threshold (messages/s), **`slow-consumer-check-period`** is the check interval in seconds, and **`NOTIFY`** emits a management event/warning instead of forcibly disconnecting consumers. Always verify the XML schema and exact descriptions for your running release before applying.
 
-**Ngưỡng 10 msg/s không thể được hiểu máy móc:** nếu chỉ có 2 msg/s đến queue, consumer hoàn toàn khỏe mạnh vẫn không thể ACK 10 msg/s. Vì thế cần kết hợp **backlog tồn tại, tuổi message và năng lực downstream**, không đặt alert chỉ từ một cấu hình ngưỡng.
+**The 10 msg/s threshold cannot be read mechanically:** if only 2 msg/s arrive at the queue, a completely healthy consumer still cannot ACK 10 msg/s. Therefore combine **existing backlog, message age, and downstream capacity** rather than alerting from a single static threshold alone.
 
-Một số phiên bản hỗ trợ policy kiểu **KILL** để đóng consumer chậm. Đây là biện pháp mạnh: message chưa ACK có thể bị phát lại, load chuyển sang replica khác, tạo vòng lặp reconnect. **Bắt đầu bằng NOTIFY**, đo và khoanh vùng trước khi ngắt client tự động; KILL không tự tăng tốc downstream.
+Some versions support **`KILL`**-style policies to disconnect slow consumers. This is a drastic measure: unACKed messages get redelivered, load shifts to other replicas, potentially creating reconnect loops. **Start with `NOTIFY`**, measure and isolate the issue before enabling automatic client kills; `KILL` never speeds up a slow downstream.
 
-### Consumer window: giảm lượng message giữ sẵn ở client
+### Consumer Window: Reducing Pre-Buffered Messages on the Client
 
-Với Artemis JMS client, **consumerWindowSize** là giới hạn **theo byte** cho buffering/flow control phía consumer, **không phải requests/second**. Ví dụ:
+In the Artemis JMS client, **`consumerWindowSize`** is a **byte-based** limit on client-side consumer buffering/flow control, **not requests/second**. For example:
 
 ~~~java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -149,22 +149,22 @@ import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 ActiveMQConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://127.0.0.1:61616");
 
-// Window bằng 0: hạn chế buffering/prefetch phía consumer,
-// broker cấp message theo nhu cầu của consumer.
+// Window = 0: restricts client-side consumer buffering/prefetch,
+// so broker delivers messages on demand.
 factory.setConsumerWindowSize(0);
 ~~~
 
-Giảm window giúp hạn chế việc broker giao trước một lượng lớn message đang chờ trong client khi downstream chậm. Đổi lại, thông lượng và latency có thể giảm vì tăng số lần trao đổi broker–client. Đừng đặt **-1** (buffer không giới hạn theo provider) cho consumer không đủ memory hoặc downstream thường xuyên chậm.
+Lowering the window prevents the broker from pre-delivering a large batch of waiting messages to a client when downstream is slow. In return, throughput and latency can dip due to extra broker–client round trips. Never set **`-1`** (unbounded provider buffer) for consumers with tight memory or frequently slow downstreams.
 
-**Window=0 không phải rate limiter.** Với mười consumer liên tục nhận/ACK nhanh, tổng requests/s vẫn có thể quá quota Inventory API. Cần giới hạn ở tầng application, được minh họa ở mục 7.
+**Window=0 is not a rate limiter.** With ten consumers receiving and ACKing rapidly, total requests/s can still exceed the Inventory API quota. You must enforce limits at the application layer, as demonstrated in Section 7.
 
-### Queue management không tự thực hiện business rate limiting
+### Queue Management Does Not Enforce Business Rate Limiting
 
-Các metric scheduled/delivering/ACK của Artemis hỗ trợ phát hiện backlog. Chúng không biết 429 của API Inventory có phải là lỗi tạm thời, hoặc có nên dừng nhận từ queue hay không. Chính ứng dụng cần **classify HTTP result**, **throttle**, quản lý **transaction JMS** và **circuit breaker** khi downstream suy giảm.
+Artemis scheduled/delivering/ACK metrics help detect backlogs. They do not know whether an Inventory API 429 is transient or whether the worker should pause reading from the queue. The application itself must **classify HTTP responses**, **throttle**, manage **JMS transactions**, and open **circuit breakers** when downstream degrades.
 
-## 5. Classic: prefetch theo message và slow-consumer strategy
+## 5. Classic: Message-Count Prefetch and Slow-Consumer Strategies
 
-**ActiveMQ Classic** dùng cơ chế prefetch khác Artemis. Với Classic JMS client 5.x, có thể giảm **queuePrefetch** (đơn vị **số message**, không phải byte):
+**ActiveMQ Classic** uses a different prefetch mechanism than Artemis. With Classic JMS client 5.x, you can lower **`queuePrefetch`** (measured in **message count**, not bytes):
 
 ~~~java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -176,93 +176,92 @@ ActiveMQPrefetchPolicy prefetch = factory.getPrefetchPolicy();
 prefetch.setQueuePrefetch(1);
 ~~~
 
-Giá trị **1** làm giảm số message chưa xử lý bị giữ phía client, hữu ích khi xử lý chậm và cần phân phối công bằng giữa worker, nhưng có thể giảm throughput vì giao nhận nhiều round trip. Đo trước và sau thay đổi; không dùng default prefetch lớn với consumer kéo dài nhiều giây mà không đánh giá mức in-flight.
+A value of **`1`** minimizes unprocessed messages held on the client, helping when processing is slow and work must balance across workers, though it can lower throughput due to more round trips. Measure before and after changing; never leave a large default prefetch with handlers taking multiple seconds without checking in-flight levels.
 
-Classic còn có **slow consumer strategy** ở destination policy (ví dụ **AbortSlowConsumerStrategy** trong các release hỗ trợ). Cần cấu hình và thử riêng trên broker Classic; đây **không phải** cặp XML **slow-consumer-threshold/slow-consumer-policy** của Artemis. Một chiến lược tự hủy consumer có thể gây redelivery và churn, vì vậy chỉ bật có kiểm soát sau khi có biểu đồ tiến độ, nguyên nhân và rollback plan.
+Classic also provides **slow consumer strategies** on destination policies (such as **`AbortSlowConsumerStrategy`** in supported releases). Configure and test this separately on Classic brokers; it is **not** Artemis's **`slow-consumer-threshold`/`slow-consumer-policy`** pair. An auto-abort strategy can trigger redelivery and churn, so enable it only under control with progress charts, root-cause clarity, and a rollback plan.
 
-**Producer flow control** của Classic là một chủ đề khác: nó có thể chặn producer khi broker hết khả năng cấp tài nguyên. Không đánh đồng việc broker hạn chế producer với cơ chế giới hạn HTTP requests/s của consumer.
+Classic **`producer flow control`** is a separate topic: it blocks producers when the broker runs out of allocatable resources. Do not confuse broker-side producer throttling with limiting consumer HTTP requests/s.
 
-### Bảng chọn tham số không nhầm hai broker
+### Parameter Lookup Table to Avoid Mixing Up the Two Brokers
 
-| Mục đích | Artemis | Classic |
+| Purpose | Artemis | Classic |
 | --- | --- | --- |
-| Giảm message buffer phía consumer | **consumerWindowSize**, thường tính bằng byte | **queuePrefetch**, tính theo số message |
-| Phát hiện consumer chậm | **slow-consumer-\*** trên address-settings khi release hỗ trợ | Slow consumer strategy/destination policy |
-| Bảo vệ tốc độ API/DB | **Ứng dụng rate limiter + bounded concurrency** | **Ứng dụng rate limiter + bounded concurrency** |
-| Áp lực producer khi address đầy | **max-size-bytes/address-full-policy** | **producerFlowControl/systemUsage** |
-| Nhận diện message xử lý lỗi | Redelivery/DLQ theo broker policy | RedeliveryPolicy/Dead Letter Strategy |
-| Đánh giá sức khỏe | Queue/consumer/delivering/ACK + downstream metrics | JMX queue/in-flight/enqueue/dequeue + downstream metrics |
+| Reduce client-side consumer message buffer | **`consumerWindowSize`**, typically in bytes | **`queuePrefetch`**, counted in messages |
+| Detect slow consumers | **`slow-consumer-\*`** on `address-settings` when release supports | Slow consumer strategy / destination policy |
+| Protect API/DB rate | **Application rate limiter + bounded concurrency** | **Application rate limiter + bounded concurrency** |
+| Pressure producers when address/store is full | **`max-size-bytes`/`address-full-policy`** | **`producerFlowControl`/`systemUsage`** |
+| Handle failing messages | Broker redelivery/DLQ policy | `RedeliveryPolicy` / Dead Letter Strategy |
+| Assess health | Queue/consumer/delivering/ACK + downstream metrics | JMX queue/in-flight/enqueue/dequeue + downstream metrics |
 
-Không lấy cấu hình một broker áp vào broker còn lại. Consumer cần chọn đúng Artemis Jakarta client hoặc Classic javax client theo phiên bản và namespace đang sử dụng.
+Never copy one broker's config directly into the other. Choose the matching Artemis Jakarta client or Classic `javax` client for your version and namespace.
 
+## 6. Designing Rate Limiters Around Real Downstream Quotas
 
-## 6. Thiết kế rate limiter theo quota thật của downstream
+A **60 HTTP requests/second** ceiling does not automatically enforce itself across JMS consumers. The application must actively budget it.
 
-Một hạn mức **60 HTTP requests/giây** không tự áp dụng cho các consumer JMS. Ứng dụng phải chủ động phân chia ngân sách.
-
-Nếu có **6 replica** Inventory Worker và muốn giữ **20% headroom** cho lưu lượng khác:
+If you run **6 replicas** of Inventory Worker and want **20% headroom** for other callers:
 
 ~~~text
-Downstream quota = 60 request/s
-Budget cho JMS workers = 60 × 0,8 = 48 request/s
-6 replicas × 8 request/s = 48 request/s
+Downstream quota = 60 requests/s
+Budget for JMS workers = 60 × 0.8 = 48 requests/s
+6 replicas × 8 requests/s = 48 requests/s
 ~~~
 
-Đây là **giới hạn sơ bộ theo trung bình**. Khi replica autoscale từ 6 lên 10, giới hạn cục bộ **8 req/s/replica** sẽ cho **80 req/s**, vượt quota. Vì vậy phải biết hệ thống cần **quota cục bộ** hay **quota toàn cụm**.
+This is a **preliminary average-based cap**. If replicas autoscale from 6 to 10, a local **8 req/s/replica** cap produces **80 req/s**, breaching the quota. Therefore know whether your system needs a **local quota** or a **cluster-global quota**.
 
-| Mô hình giới hạn | Cách triển khai | Khi nào phù hợp | Rủi ro |
+| Limiting Model | Implementation | When Appropriate | Risk |
 | --- | --- | --- | --- |
-| Per-instance fixed rate | Pacer, token bucket trong từng JVM | Số replica cố định, quota đủ lớn | Autoscaling làm tổng rate tăng |
-| Per-instance quota động | Controller phân chia quota theo số replica đang khỏe | Cluster có autoscaling và config động | Thay đổi replica không đồng bộ có thể quá quota tạm thời |
-| Cluster-global token bucket | Redis/gateway/service chung cấp permit | API đích có quota toàn cụm cứng | Rate-limiter store có thể thành nút thắt |
-| Downstream admission control | API đích trả **429/503**, công bố Retry-After | Cần tầng bảo vệ cuối cùng | Consumer vẫn phải phản ứng bằng backoff; 429 không phải thành công |
+| Per-instance fixed rate | Pacer or token bucket inside each JVM | Fixed replica count, ample quota headroom | Autoscaling multiplies total rate |
+| Dynamic per-instance quota | Controller divides quota by healthy replica count | Autoscaling clusters with dynamic config | Unsynchronized replica changes can briefly overshoot quota |
+| Cluster-global token bucket | Shared Redis/gateway/service issues permits | Target API has a strict cluster-wide quota | Rate-limiter store can become a bottleneck |
+| Downstream admission control | Target API returns **429/503** with `Retry-After` | Essential last line of defense | Consumers still must back off; 429 is not success |
 
-**Không dùng JMSPriority, prefetch hay address-full-policy thay thế rate limit HTTP**. Chúng kiểm soát các giai đoạn khác của pipeline.
+**Never substitute `JMSPriority`, prefetch, or `address-full-policy` for HTTP rate limiting.** Those regulate entirely different pipeline stages.
 
-### Rate limit khác concurrency limit
+### Rate Limit vs. Concurrency Limit
 
-- **Rate limit**: tối đa số lời gọi **bắt đầu** trên một khoảng thời gian.
-- **Concurrency limit**: tối đa số lời gọi **đang in-flight** tại một thời điểm.
-- **Timeout**: thời gian tối đa chấp nhận chờ cho một HTTP/DB operation.
-- **Circuit breaker**: tạm dừng gọi API khi tỷ lệ lỗi/latency vượt ngưỡng trong một cửa sổ.
-- **Retry budget**: khống chế số lần thử lại và chi phí retry, tránh retry storm.
+- **Rate limit**: maximum calls **initiated** per time window.
+- **Concurrency limit**: maximum calls **in-flight** at any instant.
+- **Timeout**: maximum wait time accepted for an HTTP/DB operation.
+- **Circuit breaker**: pauses API calls when error rate/latency exceeds a window threshold.
+- **Retry budget**: caps retry attempts and cost to prevent retry storms.
 
-Một client có rate limit **20 req/s** nhưng request timeout tới **120 giây** có thể tích lũy hàng trăm request in-flight nếu không giới hạn concurrency. Ngược lại, chỉ giới hạn concurrency 5 mà mỗi HTTP call chạy 20 ms có thể tạo **250 req/s**, vẫn vượt quota.
+A client rate-limited to **20 req/s** with a **120-second** request timeout can still pile up hundreds of in-flight requests if concurrency is unbounded. Conversely, capping concurrency at 5 when each HTTP call takes 20 ms still generates **250 req/s**, exceeding quota.
 
-### Đặt permit trước khi nhận message nếu có thể
+### Acquire Permits Before Receiving Messages Whenever Possible
 
-Với JMS consumer synchronous:
+For synchronous JMS consumers:
 
 ~~~text
-chờ permit + capacity
+wait for permit + capacity
     ↓
 receive message
     ↓
-gọi downstream với timeout và idempotency key
+call downstream with timeout and idempotency key
     ↓
-DB/API xác nhận thành công
+DB/API confirms success
     ↓
 commit JMS (ACK)
 ~~~
 
-Ưu tiên **chờ permit trước receive()** thay vì receive rồi giữ message chưa ACK trong JVM rất lâu. Tuy nhiên, Artemis có client-side buffering theo **consumerWindowSize** và Classic có prefetch; ngay cả khi chưa gọi receive, một số message có thể đã được cấp đến client. Giảm window/prefetch giúp thu hẹp phần in-flight ngoài ý muốn.
+Prefer **waiting for a permit before `receive()`** instead of receiving and holding unACKed messages inside the JVM for a long time. Still, remember Artemis buffers client-side per **`consumerWindowSize`** and Classic uses prefetch; even before calling `receive`, messages can already sit on the client. Lowering window/prefetch shrinks unintended in-flight exposure.
 
-Với **MessageListener bất đồng bộ**, broker có thể dispatch theo prefetch trong khi ứng dụng vẫn chờ slot. Không dùng callback để tạo một **ExecutorService queue không giới hạn**; phải dùng **bounded executor/semaphore** và cơ chế dừng intake trước khi bộ nhớ bị đầy.
+With an asynchronous **`MessageListener`**, the broker can dispatch up to prefetch while the app waits for slots. Never feed listener callbacks into an **unbounded `ExecutorService` queue**; use a **bounded executor/semaphore** and pause intake before memory fills.
 
-## 7. Java/JMS Artemis: bảo vệ HTTP API bằng pacer, timeout và transaction
+## 7. Artemis Java/JMS: Protecting an HTTP API with a Pacer, Timeouts, and Transactions
 
-Bài thực hành sử dụng **Jakarta Messaging** với Artemis. Mỗi instance chạy **một consumer synchronous** nên chỉ có **một HTTP request in-flight**. Một pacer giới hạn **8 request bắt đầu/giây** trong instance; nếu có 6 replica, tổng ngân sách lý thuyết khoảng **48 request/s** trước retry và các hệ thống gọi API khác.
+This lab uses **Jakarta Messaging** with Artemis. Each instance runs **one synchronous consumer**, giving at most **one in-flight HTTP request**. A pacer limits each instance to **8 initiated requests/second**; across 6 replicas, the theoretical total budget is **48 requests/s** before retries and other callers.
 
-Consumer nhận từ queue **orders.paid**, lấy **eventId** và **TextMessage body**, gửi HTTP POST đến Inventory API với header **Idempotency-Key**, rồi **commit JMS chỉ sau khi API xác nhận 2xx**. Với 429/5xx/timeout, consumer rollback để broker redeliver theo policy, đồng thời chờ cooldown ngắn trước khi tiếp tục.
+The consumer reads from queue **`orders.paid`**, extracts **`eventId`** and the **`TextMessage` body**, sends an HTTP POST to the Inventory API with an **`Idempotency-Key`** header, and **commits JMS only after the API confirms 2xx**. On 429/5xx/timeouts, the consumer rolls back so the broker redelivers per policy, and sleeps for a brief cooldown before continuing.
 
-### 7.1. Chuẩn bị cấu hình
+### 7.1. Configuration Prerequisites
 
-- Broker Artemis có **queue ANYCAST orders.paid** đã tạo và user có quyền consume, hoặc auto-create được phép ở môi trường lab.
-- Inventory API tại **INVENTORY_URL**, nhận POST JSON và **có hợp đồng idempotency theo Idempotency-Key**. API phải trả 2xx **chỉ khi thao tác đã xử lý bền vững** hoặc trùng ID đã hoàn tất.
-- JDK 17+, Maven, dependency Artemis Jakarta client phù hợp broker. Ví dụ tham chiếu **2.42.0**, cần pin theo phiên bản triển khai thật.
-- Thử trên broker/endpoint lab, không nhắm vào API production vì thí nghiệm có cố ý tạo timeout và rollback.
+- Artemis broker with **ANYCAST queue `orders.paid`** created and consume permissions granted (or auto-create enabled in lab).
+- Inventory API at **`INVENTORY_URL`**, accepting JSON POSTs and **implementing idempotency on `Idempotency-Key`**. The API must return 2xx **only when the operation is durably persisted** or a duplicate ID has already completed.
+- JDK 17+, Maven, and an Artemis Jakarta client dependency matching your broker. Reference version **`2.42.0`** should be pinned to match your real deployment.
+- Test against a lab broker and endpoint—never point at a production API, because the experiment intentionally triggers timeouts and rollbacks.
 
-POM tối giản:
+Minimal POM:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -301,7 +300,7 @@ POM tối giản:
 </project>
 ~~~
 
-### 7.2. Chương trình GuardedInventoryConsumer.java
+### 7.2. Program `GuardedInventoryConsumer.java`
 
 ~~~java
 import jakarta.jms.JMSConsumer;
@@ -337,7 +336,7 @@ public final class GuardedInventoryConsumer {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(brokerUrl);
 
-        // Giảm message được buffer trước ở client khi downstream chậm.
+        // Reduce client-side pre-buffered messages when downstream is slow.
         factory.setConsumerWindowSize(0);
 
         HttpClient http = HttpClient.newBuilder()
@@ -353,7 +352,7 @@ public final class GuardedInventoryConsumer {
                     jms.createConsumer(jms.createQueue("orders.paid"));
 
             while (!Thread.currentThread().isInterrupted()) {
-                // Chờ slot TRƯỚC receive: không giữ nhiều message unacked.
+                // Wait for slot BEFORE receive: avoid holding many unacked messages.
                 pacer.awaitSlot();
 
                 Message message;
@@ -394,24 +393,24 @@ public final class GuardedInventoryConsumer {
 
                     int code = response.statusCode();
                     if (code >= 200 && code < 300) {
-                        // API contract: 2xx nghĩa là side effect bền vững.
+                        // API contract: 2xx means durable side effect.
                         jms.commit();
                         System.out.println("ACK eventId=" + eventId);
                     } else {
                         System.err.println("Downstream HTTP " + code
                                 + " eventId=" + eventId);
-                        jms.rollback();  // Không ACK lỗi như thành công.
+                        jms.rollback();  // Never ACK an error as success.
 
-                        // Cooldown trước nhận message khác.
-                        // Retry-After cần được parse/thực thi theo contract.
+                        // Cooldown before receiving another message.
+                        // Retry-After should be parsed/enforced per contract.
                         TimeUnit.MILLISECONDS.sleep(
                                 code == 429 ? 2_000L : 1_000L);
                     }
                 } catch (JMSRuntimeException jmsFailure) {
-                    // Kể cả lỗi lúc JMS commit: ACK outcome có thể UNKNOWN.
+                    // Including errors during JMS commit: ACK outcome may be UNKNOWN.
                     System.err.println("JMS transaction uncertain: "
                             + jmsFailure.getMessage());
-                    break; // Đóng context; tạo session mới ở tầng supervisor.
+                    break; // Close context; recreate session in supervisor layer.
                 } catch (IOException downstreamFailure) {
                     System.err.println("HTTP I/O: "
                             + downstreamFailure.getMessage());
@@ -426,11 +425,11 @@ public final class GuardedInventoryConsumer {
                     try {
                         jms.rollback();
                     } catch (JMSRuntimeException ignored) {
-                        // Phiên lỗi sẽ đóng, message có thể được phát lại.
+                        // Failing session will close; message may be redelivered.
                     }
                     break;
                 } catch (Exception invalidMessage) {
-                    // Payload hoặc property không hợp lệ: không ACK lặng lẽ.
+                    // Invalid payload or property: do not silently ACK.
                     System.err.println("Invalid message: "
                             + invalidMessage.getMessage());
                     try {
@@ -439,14 +438,14 @@ public final class GuardedInventoryConsumer {
                         break;
                     }
                     TimeUnit.MILLISECONDS.sleep(1_000L);
-                    // Cần max-delivery-attempts + DLQ cho lỗi vĩnh viễn.
+                    // Needs max-delivery-attempts + DLQ for permanent failures.
                 }
             }
         }
     }
 
-    // Pacer không cho burst trong một JVM, tính bằng đồng hồ monotonic.
-    // Không phải limiter dùng chung giữa các replica.
+    // Burst-free single-JVM pacer using a monotonic clock.
+    // Not a shared limiter across replicas.
     private static final class Pacer {
         private final long intervalNanos;
         private long nextNanos = System.nanoTime();
@@ -472,19 +471,19 @@ public final class GuardedInventoryConsumer {
 }
 ~~~
 
-**Phạm vi của ví dụ:**
+**Scope of This Example:**
 
-- Một JVM chỉ có **một consumer synchronous**, nên **HTTP concurrency tối đa 1** trong JVM. Với nhiều JVM, tổng concurrency bằng tổng số consumer đang gọi API.
-- **Pacer** có tốc độ tối đa gần **8 lần bắt đầu/giây mỗi instance**, không có bucket burst. Tốc độ thực có thể thấp hơn khi HTTP chậm. Nó không bảo đảm quota toàn cụm.
-- **consumerWindowSize=0** chỉ hạn chế việc broker cấp trước message; không giới hạn HTTP requests/s.
-- API phải xử lý **Idempotency-Key** ổn định. Nếu API xử lý xong nhưng phản hồi HTTP bị mất, consumer sẽ rollback và message có thể được giao lại; API cần trả kết quả idempotent thay vì thực hiện lần hai.
-- JMS commit lỗi có thể có **outcome UNKNOWN**, nên không thể khẳng định rollback. Phiên JMS cần được tạo lại và eventId phải giúp xử lý an toàn khi message được redeliver.
-- **HTTP 4xx** do payload sai cần cơ chế **quarantine hoặc bounded retry/DLQ**, không được rollback nóng vô hạn. Demo rollback rồi chờ để tránh ACK sai, còn chính sách DLQ nằm ở broker.
-- Khi downstream trả **429** với **Retry-After**, production phải parse theo semantics hợp đồng (có thể là delay seconds hoặc HTTP date) và điều chỉnh tốc độ/cooldown, không hardcode mãi hai giây.
-- HTTP 2xx chỉ được xem là hoàn tất nếu **hợp đồng downstream thực sự bảo đảm side effect đã bền vững**. Với API trả **202 Accepted** cho công việc còn xử lý bất đồng bộ, cần callback/tracking hoặc outbox riêng; không tự suy 202 là kết quả cuối cùng.
-- Đoạn code **không** triển khai distributed limiter, dynamic rate adjustment, circuit breaker hoặc graceful drain toàn cụm. Chúng là bước vận hành tiếp theo, không thể thay bằng một vòng while đơn lẻ.
+- Each JVM runs **one synchronous consumer**, giving **maximum HTTP concurrency of 1** per JVM. Across multiple JVMs, total concurrency equals the total number of consumers calling the API.
+- The **Pacer** caps starts at roughly **8 per second per instance**, with no burst bucket. Actual rate can be lower when HTTP calls are slow. It does not enforce a cluster-global quota.
+- **`consumerWindowSize=0`** limits broker pre-buffering only; it does not limit HTTP requests/s.
+- The API must honor a stable **`Idempotency-Key`**. If the API completes processing yet the HTTP response drops, the consumer rolls back and the message can be redelivered; the API must return an idempotent result instead of applying the effect twice.
+- A failed JMS commit can have an **UNKNOWN outcome**, so rollback is not guaranteed. Recreate the JMS session, and let `eventId` keep redeliveries safe.
+- **HTTP 4xx** from bad payloads requires **quarantine or bounded retry/DLQ**, not infinite hot rollbacks. The demo rolls back and sleeps to avoid false ACKs, while DLQ policy lives on the broker.
+- When downstream returns **429** with **`Retry-After`**, production code must parse it per contract (either delay seconds or HTTP-date) and adapt rates/cooldowns instead of hardcoding two seconds.
+- HTTP 2xx implies completion only if **the downstream contract guarantees durable side effects**. For APIs returning **202 Accepted** for async background work, use callbacks/tracking or a dedicated outbox; never assume 202 means final completion.
+- This snippet does **not** implement distributed rate limiting, dynamic rate adaptation, circuit breaking, or cluster-wide graceful drain. Those are next-stage operational layers, not something a single `while` loop replaces.
 
-### 7.3. Chạy trong môi trường thử nghiệm
+### 7.3. Running in a Test Environment
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61617"
@@ -495,68 +494,67 @@ $env:INVENTORY_URL = "http://127.0.0.1:8088/reservations"
 mvn -q compile exec:java "-Dexec.mainClass=GuardedInventoryConsumer"
 ~~~
 
-**INVENTORY_URL phải là API lab do người học kiểm soát**; URL ví dụ không có nghĩa một service đã sẵn có ở cổng 8088. Nếu Artemis publish ở 61616 hoặc Java chạy trong cùng Docker network, chỉnh BROKER_URL tương ứng. Mật khẩu chỉ là placeholder, không đưa secret thực vào repository hoặc log. Docker Compose .env không tự được nạp vào PowerShell của Maven.
+**`INVENTORY_URL` must point to a lab API you control**; the example URL does not mean a service is already listening on port 8088. If Artemis publishes on 61616 or Java runs inside the same Docker network, update `BROKER_URL` accordingly. Passwords shown are placeholders; never commit real secrets to repositories or logs. Docker Compose `.env` files are not automatically loaded into Maven's PowerShell environment.
 
-### 7.4. Thí nghiệm HTTP chậm và 429
+### 7.4. Slow HTTP and 429 Experiments
 
-Thiết lập API lab theo ba chế độ, có thể dùng một mock server của nhóm:
+Configure the lab API in several modes using your team's mock server:
 
-| Chế độ mock API | Hành vi | Kết quả JMS/HTTP cần quan sát |
+| Mock API Mode | Behavior | JMS / HTTP Result to Observe |
 | --- | --- | --- |
-| Healthy | Trả 200 sau khoảng 50 ms | Message được commit, API requests/s không vượt rate cấu hình một instance |
-| Slow | Trả 200 sau 600–900 ms | HTTP in-flight của JVM vẫn bằng 1; ACK rate giảm, backlog/age có thể tăng |
-| Overloaded | Trả 429 khi quá quota, có Retry-After | Consumer rollback, không ACK sai; redelivery theo broker, áp dụng cooldown |
-| Transient failure | Trả 503 vài lần rồi 200 | Không mất event; message có thể giao lại, xử lý thành công sau phục hồi |
-| Accepted async | Trả 202 nhưng chưa áp dụng nghiệp vụ | Bắt buộc xác định lại hợp đồng xử lý; không mặc định dùng code trên để ACK |
+| Healthy | Returns 200 after ~50 ms | Messages commit; API requests/s stay within per-instance limit |
+| Slow | Returns 200 after 600–900 ms | JVM HTTP in-flight stays 1; ACK rate drops, backlog/age may grow |
+| Overloaded | Returns 429 past quota with `Retry-After` | Consumer rolls back, no false ACK; broker redelivers after cooldown |
+| Transient failure | Returns 503 a few times then 200 | No lost events; message redelivered and succeeds after recovery |
+| Accepted async | Returns 202 before applying business logic | Must redefine processing contract; never use the snippet above as-is to ACK |
 
-Nếu mock API không có idempotency, **không** chạy thử với dữ liệu gây side effect thật: trường hợp mất phản hồi HTTP có thể khiến nó áp dụng hai lần khi JMS redeliver.
+If the mock API lacks idempotency, **do not** test with data causing real side effects: a dropped HTTP response can apply the action twice on JMS redelivery.
 
+## 8. When Downstream Overloads: Cooldown, Backoff, and Circuit Breakers
 
-## 8. Khi downstream quá tải: cooldown, backoff và circuit breaker
-
-**HTTP 429 Too Many Requests** là tín hiệu downstream không muốn nhận tải hiện tại. **503 Service Unavailable**, timeout hoặc connection-pool exhaustion có thể cho thấy năng lực xử lý giảm. Consumer cần giảm **số yêu cầu mới** thay vì chỉ retry message nhanh hơn.
+**HTTP 429 Too Many Requests** signals downstream does not want current load. **503 Service Unavailable**, timeouts, or connection-pool exhaustion signal degraded capacity. Consumers must cut **new request volume** rather than just retrying messages faster.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> NORMAL
-    NORMAL --> THROTTLED: HTTP 429 hoặc latency tăng
-    THROTTLED --> NORMAL: ổn định trở lại
-    NORMAL --> OPEN: quá nhiều 5xx/timeout
-    THROTTLED --> OPEN: downstream tiếp tục lỗi
-    OPEN --> HALF_OPEN: hết cooldown
-    HALF_OPEN --> NORMAL: probe thành công
-    HALF_OPEN --> OPEN: probe thất bại
+    NORMAL --> THROTTLED: HTTP 429 or rising latency
+    THROTTLED --> NORMAL: stabilizes again
+    NORMAL --> OPEN: excessive 5xx/timeouts
+    THROTTLED --> OPEN: downstream continues failing
+    OPEN --> HALF_OPEN: cooldown expires
+    HALF_OPEN --> NORMAL: probe succeeds
+    HALF_OPEN --> OPEN: probe fails
 ~~~
 
-- **NORMAL:** có permit và slot rồi mới receive; commit JMS sau downstream success.
-- **THROTTLED:** giảm rate, chờ Retry-After/cooldown có jitter, không mở thêm concurrency. Message vừa nhận nhưng bị 429 thì rollback, để broker retry có delay.
-- **OPEN:** ngừng lấy **công việc mới** từ queue trong một khoảng, không gọi API liên tục và không giữ vô hạn message chưa ACK trong RAM.
-- **HALF_OPEN:** chỉ cho phép ít request thăm dò, timeout ngắn, tăng quota từ từ nếu ổn định.
+- **NORMAL:** acquire permit and slot before receiving; commit JMS after downstream success.
+- **THROTTLED:** lower rate, wait `Retry-After`/cooldown with jitter, do not open more concurrency. Roll back a 429'd message so the broker delays redelivery.
+- **OPEN:** stop pulling **new work** from the queue temporarily, stop hammering the API, and avoid holding unbounded unACKed messages in RAM.
+- **HALF_OPEN:** allow only a few probe requests with short timeouts, gradually ramping quota back up if healthy.
 
-Một thuật toán điều chỉnh kiểu **AIMD** có thể minh họa:
+An illustrative **AIMD**-style adjustment rule:
 
 ~~~text
 Initial global rate = 40 requests/s
-Nếu 429 vượt ngưỡng:
+If 429 exceeds threshold:
     rate = max(5, floor(rate * 0.5))
     cooldown = Retry-After + jitter
-Nếu 60 giây không bị 429 và p95 ổn định:
+If 60 seconds without 429 and p95 is stable:
     rate = min(target, rate + 2 requests/s)
-Nếu 5xx/timeout liên tục:
-    circuit OPEN, ngừng receive mới
+If continuous 5xx/timeouts:
+    circuit OPEN, pause new receives
 ~~~
 
-Các con số trên chỉ là ví dụ. Khi API có quota **toàn cụm**, nhiều replica phải chia sẻ một rate limiter/controller; mỗi replica tự tăng rate không đồng nghĩa tổng rate an toàn.
+These numbers are examples only. When an API has a **cluster-wide quota**, replicas must share a rate limiter/controller; each replica independently raising its rate does not keep the aggregate rate safe.
 
-### Retry-After, ACK và side effect trùng
+### `Retry-After`, ACKs, and Duplicate Side Effects
 
-Header HTTP **Retry-After** có thể là **số giây** hoặc **HTTP-date**, không luôn là một integer. Production client cần parse đúng và giới hạn thời gian chờ hợp lý. Nếu Artemis đã đặt **redelivery-delay**, không cộng thêm nhiều delay tùy ý khiến backlog vượt SLA.
+HTTP **`Retry-After`** can be either **delay seconds** or an **HTTP-date**, not always an integer. Production clients must parse both properly and cap wait times reasonably. If Artemis already enforces **`redelivery-delay`**, avoid piling on arbitrary extra delays that push the backlog past SLA.
 
-**Không ACK khi gặp 429/503 để làm queue trống.** Nếu downstream chưa xử lý, ACK làm mất công việc. Nếu API đã xử lý xong nhưng response HTTP thất lạc, JMS có thể rollback và message được giao lại: lúc đó downstream phải deduplicate bằng **Idempotency-Key** ổn định. Tránh replay side effect chỉ vì consumer thấy JMSRedelivered=true.
+**Never ACK on 429/503 just to empty the queue.** If downstream did not process the event, ACKing loses work. If the API succeeded yet the HTTP response was lost, JMS rolls back and redelivers: downstream must deduplicate via a stable **`Idempotency-Key`**. Never skip or replay side effects blindly just because `JMSRedelivered=true`.
 
-## 9. Artemis: redelivery backoff và DLQ tránh vòng lặp nóng
+## 9. Artemis: Redelivery Backoff and DLQ to Prevent Hot Loops
 
-Cấu hình minh họa ở **address-settings** của broker.xml cho queue lab **orders.paid**. Các thuộc tính phải được **gộp vào cùng một address-setting hiện hữu** phù hợp; không tạo hai block trùng match rồi mong chắc biết block nào có hiệu lực.
+Illustrative **`address-settings`** snippet in `broker.xml` for lab queue **`orders.paid`**. Properties must be **merged into the single matching `address-setting`**; never create two blocks with the same `match` expecting certainty about which takes effect.
 
 ~~~xml
 <address-setting match="orders.paid">
@@ -571,26 +569,25 @@ Cấu hình minh họa ở **address-settings** của broker.xml cho queue lab *
 </address-setting>
 ~~~
 
-- **redelivery-delay**: delay ban đầu khi cần giao lại, tránh retry ngay.
-- **redelivery-multiplier** và **max-redelivery-delay**: tăng dần và giới hạn backoff.
-- **max-delivery-attempts**: giới hạn giao lại đối với poison message.
-- **dead-letter-address**: nơi broker chuyển message đã vượt ngưỡng theo policy; cần có DLQ address/queue và quyền phù hợp.
-- **slow-consumer-policy=NOTIFY**: thông báo tình trạng chậm, **không** throttle HTTP.
+- **`redelivery-delay`**: initial delay before redelivering, avoiding tight retry loops.
+- **`redelivery-multiplier`** and **`max-redelivery-delay`**: exponential growth and upper cap for backoff.
+- **`max-delivery-attempts`**: caps redelivery attempts for poison messages.
+- **`dead-letter-address`**: where the broker moves messages exceeding attempts per policy; requires the DLQ address/queue and proper permissions.
+- **`slow-consumer-policy=NOTIFY`**: alerts on slow consumption; does **not** throttle HTTP.
 
-Đây là đoạn XML minh họa; xác minh schema và khả năng của phiên bản Artemis đang dùng. Đừng thay đổi cấu hình production trước khi kiểm tra ảnh hưởng đến queue khác và DLQ đang tồn tại.
+This is an illustrative XML snippet; verify schema and support on your Artemis version. Never change production settings without checking impacts on other queues and existing DLQs.
 
-### Lỗi vĩnh viễn khác sự cố 429 hàng loạt
+### Permanent Errors Differ from Mass 429 Outages
 
-Một message không có **eventId** hoặc payload hỏng có thể sẽ thất bại ở mọi lần thử. Dùng **DLQ/quarantine, phân loại lỗi và cảnh báo theo eventId**. Ngược lại, nếu downstream ngừng hoạt động 30 phút và hàng nghìn message hợp lệ đều bị 503, để tất cả tiêu hao hết **max-delivery-attempts** rồi rơi vào DLQ có thể không phù hợp. Nên **mở circuit và ngừng intake**, giữ backlog durable chờ downstream hồi phục.
+A message missing **`eventId`** or carrying corrupt JSON will fail on every attempt. Use **DLQ/quarantine, error classification, and alerting by `eventId`**. Conversely, if downstream goes down for 30 minutes and thousands of valid messages hit 503, letting every single one burn through **`max-delivery-attempts`** into the DLQ is usually wrong. Instead, **open the circuit and pause intake**, keeping the backlog durable until downstream recovers.
 
-**Redelivery-delay không phải global rate limit.** Nếu một nghìn message khác nhau được dispatch và rollback, trì hoãn từng message hai giây chưa bảo đảm tổng requests/s nằm dưới quota. Rate limiting phải áp dụng **trước khi gọi downstream**, tốt nhất trước receive hoặc trước khi chấp nhận thêm message in-flight.
+**`redelivery-delay` is not a global rate limit.** If a thousand distinct messages are dispatched and rolled back, delaying each message by two seconds does not keep aggregate requests/s below quota. Rate limiting must be enforced **before calling downstream**, ideally before receiving or accepting more in-flight messages.
 
+## 10. When the Queue Grows Rapidly: Backpressure at the Broker and Producer
 
-## 10. Khi queue tăng nhanh: backpressure ở broker và producer
+If consumers are rate-limited while producers do not slow down, the broker must hold the backlog. Artemis provides **`address-full-policy`** to decide how resource pressure is handled.
 
-Nếu consumer bị giới hạn tốc độ nhưng producer không giảm lưu lượng, broker phải chứa backlog. Artemis có **address-full-policy** để chọn cách xử lý áp lực tài nguyên.
-
-Ví dụ đoạn XML tại **address-settings** của queue lab:
+Example XML snippet in **`address-settings`** for the lab queue:
 
 ~~~xml
 <address-setting match="orders.paid">
@@ -599,81 +596,80 @@ Ví dụ đoạn XML tại **address-settings** của queue lab:
 </address-setting>
 ~~~
 
-**Đây là đoạn minh họa thay thế về policy tài nguyên**, không phải block thứ hai để chèn thêm cùng match với cấu hình redelivery ở mục 9. Khi triển khai, **gộp các thuộc tính vào một address-setting hợp lệ**, kiểm tra inheritance và xác minh trong console/JMX của broker. **max-size-bytes** liên quan ngưỡng tài nguyên/address cho flow control, **không phải quota disk tuyệt đối** cho tổng backlog persistent.
+**This is an alternative snippet illustrating resource policy**, not a second block to paste alongside the Section 9 redelivery block for the same match. In deployment, **merge attributes into one valid `address-setting`**, check wildcard inheritance, and verify in broker console/JMX. **`max-size-bytes`** controls address resource thresholds for flow control, **not an absolute disk quota** for total persistent backlog.
 
-Các lựa chọn phổ biến:
+Common choices:
 
-| Policy | Hành vi khi vượt ngưỡng phù hợp | Đánh đổi |
+| Policy | Behavior When Threshold Is Exceeded | Trade-off |
 | --- | --- | --- |
-| **PAGE** | Dùng paging để giảm áp lực bộ nhớ/address | Disk có thể tăng rất nhanh, throughput/latency chịu I/O |
-| **BLOCK** | Tạo backpressure bằng cách chặn/hoãn producer | Request upstream có thể bị treo nếu không có timeout và admission control |
-| **FAIL** | Từ chối send khi không còn capacity theo policy | Producer phải có outbox/retry và thông báo lỗi rõ |
-| **DROP** | Bỏ message tùy policy | Chỉ cho dữ liệu mất được; **không dùng cho OrderPaid** |
+| **PAGE** | Pages to relieve address memory pressure | Disk can grow rapidly; throughput/latency incur I/O |
+| **BLOCK** | Applies backpressure by blocking/delaying producers | Upstream requests can hang without timeouts and admission control |
+| **FAIL** | Rejects sends when out of policy capacity | Producers need outboxes/retries and clear error handling |
+| **DROP** | Discards messages per policy | Only for droppable data; **never use for OrderPaid** |
 
-**PAGE không chữa consumer chậm**, nó chuyển cách lưu phần backlog. Theo dõi disk usage, paging rate, journal và thời gian drain; nếu disk cũng đầy, broker vẫn có thể không hoạt động bình thường. **BLOCK** bảo vệ broker nhưng chuyển áp lực lên producer; cần producer timeout, thread pool giới hạn và thiết kế không tạo deadlock khi producer và consumer giữ cùng resource.
+**PAGE does not cure slow consumers**—it changes how the backlog is stored. Monitor disk usage, paging rates, journals, and drain time; if disk fills as well, the broker can still stop operating normally. **BLOCK** protects the broker by pushing pressure onto producers; it requires producer timeouts, bounded thread pools, and deadlock-free design where producers and consumers never contend on the same held resource.
 
-### Tốc độ phát kéo dài cao hơn công suất sẽ không bền vững
+### Sustained Ingress Above Capacity Is Unsustainable
 
-Ví dụ quota Inventory API **60 req/s**, sáu worker được giới hạn ở **8 req/s mỗi replica** để chừa 20% headroom. Tổng throughput mục tiêu **48 req/s** khi downstream và consumer khỏe.
+Suppose the Inventory API quota is **60 req/s** and six workers are capped at **8 req/s per replica** to leave 20% headroom, giving **48 req/s** target throughput when healthy.
 
-Nếu upstream phát **120 msg/s** liên tục trong 10 phút:
+If upstream emits **120 msg/s** continuously for 10 minutes:
 
 \[
-B_{\text{tăng}} \approx (120-48)\times600 = 43\,200\text{ messages}
+B_{\text{growth}} \approx (120-48)\times600 = 43\,200\text{ messages}
 \]
 
-Sau cao điểm, upstream giảm xuống **30 msg/s**, consumer vẫn duy trì **48 msg/s** thì tốc độ rút backlog ròng **18 msg/s**:
+After the peak, upstream drops to **30 msg/s** while consumers maintain **48 req/s**, yielding a net drain rate of **18 msg/s**:
 
 \[
-T_{\text{drain}} \approx 43\,200/(48-30) = 2\,400\text{ giây} = 40\text{ phút}
+T_{\text{drain}} \approx 43\,200/(48-30) = 2\,400\text{ seconds} = 40\text{ minutes}
 \]
 
-Nếu input vẫn cao hơn capacity, không có số lượng replica vô hạn, paging hay DLQ nào tự làm hết backlog mà vẫn bảo toàn toàn bộ công việc. Các lựa chọn thật là **nâng capacity downstream**, **áp quota/admission cho nguồn phát**, hoặc **đổi SLA/loại bỏ dữ liệu theo chính sách nghiệp vụ được phê duyệt**.
+If input stays above capacity indefinitely, no infinite number of replicas, paging, or DLQs can clear the backlog while preserving all work. The only real choices are **scaling downstream capacity**, **enforcing quotas/admission control at the source**, or **changing SLAs/shedding load per approved business policy**.
 
-### Classic: producer flow control cùng mục đích, cấu hình khác
+### Classic: Producer Flow Control Serves the Same Purpose, Different Configuration
 
-ActiveMQ Classic có **producerFlowControl** và các giới hạn tài nguyên **systemUsage**. Khi cấu hình destination policy, một producer có thể bị chặn nếu broker không còn capacity được phép. Cần kiểm thử giới hạn memory/store/temp và thời gian chờ producer. Không lấy XML **address-full-policy** của Artemis sang Classic.
+ActiveMQ Classic uses **`producerFlowControl`** and **`systemUsage`** resource limits. When configured in destination policies, producers can block if the broker lacks allocatable capacity. Test memory/store/temp limits and producer wait times separately. Never copy Artemis **`address-full-policy`** XML into Classic.
 
-## 11. Runbook: điều tra slow consumer không làm downstream sập thêm
+## 11. Runbook: Investigating a Slow Consumer Without Knocking Downstream Over Further
 
-Khi queue age hoặc tốc độ ACK phát cảnh báo, thực hiện theo thứ tự:
+When queue age or ACK rate alerts fire, follow this order:
 
-1. **Xác nhận đúng queue và broker**: consumer đang đọc destination nào, endpoint nào, có nhầm Artemis với Classic hoặc đọc nhầm tenant không?
-2. **So cửa sổ đo**: enqueue rate, ACK rate, backlog/oldest age, delivering/in-flight, consumer count, HTTP p95/p99 và 429/503.
-3. **Phân loại nguyên nhân**: consumer offline, handler treo, poison message, downstream hết quota, CPU consumer cạn hay upstream tăng đột biến.
-4. **Bảo vệ downstream trước**: giảm rate và concurrency, áp timeout, mở circuit nếu cần; tránh restart hàng loạt khiến message đồng loạt redeliver.
-5. **Bảo đảm dữ liệu không mất**: kiểm tra transaction/ACK sau side effect, idempotency, DLQ/expiry và outbox producer.
-6. **Bảo vệ broker/upstream**: theo dõi paging/disk, cấu hình BLOCK/FAIL/PAGE phù hợp, áp admission control hoặc thông báo chế độ degradated cho upstream.
-7. **Khôi phục có kiểm soát**: tăng rate từng nấc, chỉ scale replica nếu downstream có headroom hoặc có limiter global thực sự.
-8. **Đóng incident** khi queue age trở lại SLA, 429/5xx giảm, in-flight ổn định và DLQ không tiếp tục tăng bất thường.
+1. **Verify the exact queue and broker**: which destination and endpoint is the consumer reading—is Artemis confused with Classic or the wrong tenant?
+2. **Compare measurement windows**: enqueue rate, ACK rate, backlog/oldest age, delivering/in-flight, consumer count, HTTP p95/p99, and 429/503 counts.
+3. **Classify the cause**: offline consumer, hung handler, poison message, downstream quota exhausted, consumer CPU maxed, or upstream spike.
+4. **Protect downstream first**: lower rate and concurrency, enforce timeouts, open circuit breakers if needed; avoid mass restarts that trigger simultaneous redeliveries.
+5. **Prevent data loss**: check transaction/ACK ordering after side effects, idempotency, DLQ/expiry, and producer outboxes.
+6. **Protect broker/upstream**: monitor paging/disk, configure BLOCK/FAIL/PAGE appropriately, apply admission control, or signal degraded mode upstream.
+7. **Recover gradually**: step rates back up slowly; scale replicas only if downstream has headroom or a true global limiter exists.
+8. **Close the incident** once queue age returns within SLA, 429/5xx drop, in-flight stabilizes, and DLQ stops growing abnormally.
 
-### Hai vòng phản hồi xấu cần tránh
+### Two Harmful Feedback Loops to Avoid
 
-**Retry storm:** consumer rollback ngay sau 429, broker giao lại ngay, downstream lại 429. Dùng cooldown/circuit breaker và redelivery backoff có kiểm soát.
+**Retry storm:** consumer rolls back immediately after a 429, broker redelivers immediately, downstream returns 429 again. Use cooldowns/circuit breakers and controlled redelivery backoff.
 
-**Autoscaling storm:** autoscaler nhìn backlog tăng rồi nhân bản worker trong lúc Inventory API đã bão hòa, dẫn đến HTTP latency tăng, ACK rate giảm và backlog càng lớn. Scale dựa trên **backlog + downstream headroom + quota phân phối**, không chỉ queue depth.
+**Autoscaling storm:** autoscaler sees backlog rising and multiplies workers while Inventory API is already saturated, driving HTTP latency up, ACK rates down, and backlog even higher. Scale based on **backlog + downstream headroom + distributed quota**, not queue depth alone.
 
-### Alert mẫu
+### Sample Alerts
 
-| Cảnh báo | Ngưỡng minh họa | Điều cần kiểm tra |
+| Alert | Illustrative Threshold | What to Check |
 | --- | --- | --- |
-| Oldest message age tăng | Trên 60 giây liên tục 5 phút | SLO xử lý có nguy cơ vi phạm |
-| In-flight không giảm | ACK rate gần 0 trong 2 phút | Handler treo, timeouts, prefetch |
-| HTTP 429 | Trên 1% requests trong 3 phút | Limiter quá cao hoặc quota giảm |
-| HTTP p99 latency | Trên 2 giây trong 5 phút | Downstream bão hòa |
-| DLQ growth | Tăng liên tục theo eventType | Poison message, policy quá gắt |
-| Paging/disk pressure | Gần mức dự phòng của broker | Cần giảm nguồn phát hoặc nâng lưu trữ |
+| Oldest message age rising | Above 60 seconds continuously for 5 minutes | Processing SLO at risk of breach |
+| In-flight not dropping | ACK rate near 0 for 2 minutes | Hung handlers, timeouts, prefetch |
+| HTTP 429 rate | Above 1% of requests over 3 minutes | Limiter too high or downstream quota lowered |
+| HTTP p99 latency | Above 2 seconds over 5 minutes | Downstream saturation |
+| DLQ growth | Continuous growth by `eventType` | Poison messages or overly strict policy |
+| Paging/disk pressure | Approaching broker reserve margin | Throttle ingress or expand storage |
 
-**Đây là ngưỡng minh họa, không phải mặc định production.** Phải điều chỉnh theo SLO, message size, topology, service capacity, retry pattern và đặc tính tải. Đừng cảnh báo consumer là “slow” chỉ vì tốc độ ACK thấp hơn ngưỡng cố định khi queue thực tế không có công việc.
+**These are illustrative thresholds, not production defaults.** Tune them to your SLOs, message sizes, topology, service capacity, retry patterns, and load profile. Never alert that a consumer is "slow" simply because ACK rate is below a fixed number when the queue actually has no work.
 
+## 12. Reproducing a Slow Consumer with Controlled Test Load
 
-## 12. Tái hiện slow consumer bằng tải thử có kiểm soát
+To test rate limiting, enqueue **100 messages** with **distinct `eventId`s** onto a lab queue. Have the mock Inventory API return 200 after 50 ms and log request timestamps; then switch the mock to slow/429 mode. Tests must use **dedicated lab accounts and endpoints**, never production queues or Inventory APIs.
 
-Để kiểm tra rate limit, tạo **100 message** với **eventId riêng** vào queue lab. Mock Inventory API phản hồi 200 sau 50 ms và ghi nhận request time; sau đó đổi mock sang chế độ chậm/429. Bài test phải dùng **tài khoản và endpoint riêng**, không gửi vào queue hoặc Inventory API production.
+### 12.1. Producer Generating 100 Messages
 
-### 12.1. Producer tạo 100 message
-
-Với cùng dependency Artemis Jakarta client trong mục 7, tạo **src/main/java/QueueLoadProducer.java**:
+With the same Artemis Jakarta client dependency from Section 7, create **`src/main/java/QueueLoadProducer.java`**:
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -723,7 +719,7 @@ public final class QueueLoadProducer {
 }
 ~~~
 
-Chạy producer trong project Maven demo:
+Run the producer in the demo Maven project:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61617"
@@ -733,64 +729,64 @@ $env:BROKER_PASSWORD = "<your-artemis-password>"
 mvn -q compile exec:java "-Dexec.mainClass=QueueLoadProducer"
 ~~~
 
-Mỗi message có **eventId ổn định trong một lần thử**; nếu cần retry sau commit outcome UNKNOWN, phải lấy lại các eventId của lượt cũ từ nguồn lưu bền vững thay vì tự tạo runId mới. Đoạn producer này chỉ phục vụ tải lab, **không** triển khai outbox.
+Each message has a **stable `eventId` within a run**; if retrying after an UNKNOWN commit outcome, reload the prior run's `eventId`s from durable storage rather than generating a new `runId`. This producer is for lab load only and does **not** implement an outbox.
 
-### 12.2. Kịch bản kiểm thử có thể quan sát được
+### 12.2. Observable Test Scenarios
 
-| Kịch bản | Cách làm | Điều cần xác minh |
+| Scenario | Setup | What to Verify |
 | --- | --- | --- |
-| A. Target khỏe | Mock API 200/50ms, consumer 8 req/s | Trong một instance, số request bắt đầu theo giây không vượt limiter có chủ đích; queue giảm dần |
-| B. Target chậm | Mock 200 sau 700ms | HTTP in-flight ≤ 1; consumer ACK rate giảm, backlog/age có thể tăng |
-| C. Target từ chối | Mock trả 429 cùng Retry-After | Không ACK nhầm; rollback/cooldown, message còn khả năng redeliver |
-| D. Target lỗi tạm | Mock 503 vài lần rồi 200 | Message được xử lý sau phục hồi, downstream idempotency giữ side effect một lần |
-| E. Target không phản hồi | Mock giữ kết nối lâu hơn timeout 5s | HTTP call timeout, JMS rollback, worker không treo vô hạn |
-| F. Payload lỗi | Gửi message thiếu eventId | Bounded retry/DLQ hoặc quarantine; không vòng lặp nóng |
-| G. Nhiều replica | Chạy 3/6/10 instance cùng queue lab | So tổng RPS và phân biệt per-instance với global quota |
+| A. Healthy target | Mock API 200/50ms, consumer 8 req/s | Within one instance, initiated requests/second do not exceed the intended limiter; queue drains steadily |
+| B. Slow target | Mock 200 after 700ms | HTTP in-flight ≤ 1; consumer ACK rate drops, backlog/age may grow |
+| C. Target rejects | Mock returns 429 with `Retry-After` | No false ACK; rollback/cooldown, message remains eligible for redelivery |
+| D. Transient error | Mock returns 503 a few times then 200 | Message succeeds after recovery; downstream idempotency keeps side effects once |
+| E. Unresponsive target | Mock holds connection past 5s timeout | HTTP call times out, JMS rolls back, worker never hangs indefinitely |
+| F. Bad payload | Send message missing `eventId` | Bounded retry/DLQ or quarantine; no hot loop |
+| G. Multiple replicas | Run 3/6/10 instances on same lab queue | Compare total RPS and distinguish per-instance vs. global quotas |
 
-Khi mock cố tình chậm hoặc trả 429, **một consumer tốt có thể khiến backlog tăng**. Tiêu chí PASS không chỉ là “queue về 0”, mà là **downstream không bị vượt capacity**, message còn được lưu an toàn, retry không bùng nổ, và backlog phục hồi đúng SLO khi downstream khỏe lại.
+When the mock is intentionally slow or returns 429, **a well-behaved consumer will let the backlog grow**. PASS criteria are not simply "queue drops to 0," but **downstream stays within capacity**, messages remain safely stored, retries do not explode, and the backlog drains within SLO once downstream recovers.
 
-Lấy ảnh chụp metric theo **cùng cửa sổ thời gian**: messages added/ACK, pending/delivering, oldest age, HTTP requests/s, p95/p99, số 429/503 và idempotency-hit count. Đừng so một counter tích lũy của broker với một RPS đo trong một giây rồi kết luận sai.
+Capture metric snapshots over the **same time window**: messages added/ACKed, pending/delivering, oldest age, HTTP requests/s, p95/p99, 429/503 counts, and idempotency hits. Never compare a cumulative broker counter against a single-second RPS reading.
 
-### 12.3. Trường hợp không nên chạy tự động
+### 12.3. Scenarios to Avoid Automating Recklessly
 
-Nếu API Inventory **không hỗ trợ Idempotency-Key**, một HTTP timeout sau khi server đã commit có thể khiến lần redelivery thực hiện side effect lần hai. Trước khi kiểm thử mất mạng với dữ liệu thật, thêm unique constraint/idempotency trong service đích hoặc dùng mock không thay đổi dữ liệu.
+If the Inventory API **does not support `Idempotency-Key`**, an HTTP timeout after the server commits can cause redelivery to apply the side effect twice. Before testing network loss against real data, add unique constraints/idempotency in the target service or use a stateless mock.
 
-Nếu cần kiểm tra autoscaling, phải cố định tổng quota và quan sát tỷ lệ 429 khi thêm replica. Test chỉ hợp lệ khi mock hoặc API có chính sách quota rõ và đo được request thực.
+To test autoscaling, hold the total quota fixed and observe 429 rates as replicas scale up. The test is valid only when the mock or API enforces an explicit quota and measures actual incoming requests.
 
-## 13. Các lỗi thiết kế flow control rất dễ bỏ sót
+## 13. Flow Control Design Bugs Commonly Overlooked
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Tăng 10 replica khi downstream đã 429 | Tổng request tăng, downstream càng quá tải | Chia global quota, mở circuit hoặc nâng capacity đích trước |
-| Chỉ giảm Artemis consumerWindowSize | Giảm buffer nhưng không giới hạn requests/s | Thêm application rate limiter/concurrency |
-| Giảm Classic queuePrefetch rồi nghĩ đã giới hạn API | Prefetch đo bằng message, không phải request rate | Dùng rate limit riêng |
-| Nhận message rồi sleep dài trước gọi API | Giữ message in-flight/unacked, làm nghẽn phân phối | Chờ permit trước receive nếu có thể |
-| ACK trước khi API/DB xác nhận bền vững | Không thể retry an toàn khi downstream lỗi | Commit JMS sau kết quả nghiệp vụ được bảo đảm |
-| Gặp 429 rồi rollback tức thì không delay | Retry storm, tăng tải API | Cooldown + broker redelivery policy |
-| Gặp 503 kéo dài vẫn retry đến hết limit | Message hợp lệ đồng loạt rơi DLQ | Circuit breaker/tạm dừng intake, phục hồi có kiểm soát |
-| Rate limit 8 mỗi replica, không xét replica count | Quota global bị vượt khi autoscale | Distributed limiter hoặc phân quota động |
-| Đặt HTTP timeout 120 giây, concurrency vô hạn | In-flight phình to, cạn socket/thread/pool | Timeout + bulkhead + bounded queue |
-| Dùng PAGE mà không theo dõi disk | Đổi memory pressure thành disk exhaustion | Theo dõi paging/disk và upstream admission |
-| Dùng DROP cho dữ liệu đơn hàng | Mất message nghiệp vụ không hồi phục | BLOCK/FAIL với outbox hoặc PAGE có giới hạn |
-| Tự KILL slow consumer khi không điều tra | Redelivery/reconnect churn, không giải quyết downstream | NOTIFY trước, triage theo metrics |
-| Không đo oldest-message age | Queue nhỏ vẫn có thể chứa một message kẹt rất lâu | Alert age/lag và eventId |
-| Bỏ qua idempotency khi HTTP timeout | API có thể đã thực hiện dù client không nhận response | Idempotency-Key, inbox và đối soát |
+| Scaling to 10 replicas while downstream returns 429 | Total requests jump, overloading downstream further | Share a global quota, open circuits, or scale downstream first |
+| Lowering only Artemis `consumerWindowSize` | Shrinks client buffer without capping requests/s | Add app-level rate limiter/concurrency controls |
+| Lowering Classic `queuePrefetch` thinking it limits API rate | Prefetch counts messages, not request rate | Add a separate rate limiter |
+| Receiving a message then sleeping long before calling API | Holds messages in-flight/unACKed, skewing distribution | Acquire permits before `receive` whenever possible |
+| ACKing before API/DB durably confirms | Cannot safely retry if downstream fails | Commit JMS only after business outcome is guaranteed |
+| Rolling back immediately on 429 with zero delay | Retry storm hammering the API | Cooldown + broker redelivery backoff |
+| Retrying 503 until attempt limit during long outages | Valid messages flood the DLQ en masse | Circuit breaker / pause intake, recover in controlled steps |
+| Limiting to 8 per replica without checking replica count | Global quota breached on autoscale | Distributed limiter or dynamic quota division |
+| Setting 120s HTTP timeout with infinite concurrency | In-flight explodes, exhausting sockets/threads/pools | Tight timeouts + bulkheads + bounded queues |
+| Using `PAGE` without disk monitoring | Converts memory pressure into disk exhaustion | Monitor paging/disk and upstream admission |
+| Using `DROP` for order data | Irrecoverable business message loss | `BLOCK`/`FAIL` with outbox, or bounded `PAGE` |
+| Auto-killing slow consumers without investigation | Redelivery/reconnect churn without fixing downstream | `NOTIFY` first, triage via metrics |
+| Ignoring oldest-message age | Small queue can still hide a message stuck for ages | Alert on age/lag and `eventId` |
+| Skipping idempotency on HTTP timeouts | API may have executed even though client saw no response | `Idempotency-Key`, inbox table, and reconciliation |
 
-## 14. Checklist trước khi đưa consumer vào production
+## 14. Pre-Production Consumer Checklist
 
-| Câu hỏi | Điều phải chứng minh |
+| Question | What Must Be Proven |
 | --- | --- |
-| Có biết downstream quota thực không? | Quota theo giây/burst, số concurrent tối đa, quy tắc 429/Retry-After |
-| Có phân biệt per-instance/global? | Khi replica scale, tổng request vẫn trong ngân sách |
-| Có kiểm soát intake? | Permit/capacity trước receive, không tạo buffer không giới hạn |
-| Có cấu hình prefetch/window phù hợp? | Artemis byte window hoặc Classic message prefetch được đo và tinh chỉnh |
-| ACK có đúng lúc? | Chỉ sau DB/API side effect hoàn tất theo contract |
-| Nếu HTTP timeout sau server commit? | eventId/Idempotency-Key giúp không tạo side effect trùng |
-| Nếu downstream down kéo dài? | Circuit OPEN, không retry nóng, backlog durable và alert |
-| Nếu message không hợp lệ vĩnh viễn? | Retry bounded, DLQ/quarantine và replay có kiểm soát |
-| Nếu producer lớn hơn consumer lâu dài? | Backpressure/paging/FAIL và capacity plan, không che giấu backlog |
-| Có thấy consumer chậm thực sự không? | Cùng đo enqueue, ACK, oldest age, in-flight, latency/429 của đích |
-| Khi scale hoặc tăng limit? | Có thử tải minh chứng downstream còn headroom |
-| Khi triển khai Classic/Artemis khác nhau? | Config đúng provider/release; không trộn window/prefetch hoặc XML policy |
+| Do you know the real downstream quota? | Requests/sec, burst cap, max concurrency, 429/`Retry-After` rules |
+| Are per-instance vs. global limits separated? | When replicas scale, aggregate requests stay within budget |
+| Is intake controlled? | Permits/capacity checked before `receive`, no unbounded internal buffers |
+| Are prefetch/window settings tuned? | Artemis byte window or Classic message prefetch measured and adjusted |
+| Is ACK timing sound? | Only after DB/API side effects complete per contract |
+| What if HTTP times out after server commit? | `eventId`/`Idempotency-Key` prevents duplicate side effects |
+| What if downstream stays down for long? | Circuit OPEN, no hot retries, durable backlog and alerts |
+| What if a message is permanently invalid? | Bounded retries, DLQ/quarantine, and controlled replay |
+| What if producers outpace consumers long-term? | Backpressure/paging/`FAIL` and capacity plans, never hiding backlogs |
+| Can you truly spot a slow consumer? | Correlate enqueue, ACK, oldest age, in-flight, and downstream latency/429s |
+| Before scaling or raising limits? | Load tests prove downstream has headroom |
+| Across Classic and Artemis? | Config matches exact provider/release; never mix window/prefetch or XML policies |
 
-**Kết luận:** phát hiện slow consumer cần **đo tiến độ trong tương quan với lượng công việc và sức khỏe downstream**, không chỉ nhìn queue depth hay tốc độ ACK thấp. Giới hạn tốc độ và số request đồng thời ở consumer là lớp bảo vệ trực tiếp cho API/DB; prefetch/window giảm mức in-flight trong client; redelivery backoff/DLQ kiểm soát retry; broker address policy và producer admission control bảo vệ hệ thống khi backlog tăng lâu dài. Với ActiveMQ Artemis hoặc Classic, mục tiêu đúng là **giữ dữ liệu an toàn và để toàn pipeline hồi phục có kiểm soát**, thay vì đẩy nhiều request nhất có thể vào một downstream đang quá tải.
+**Conclusion:** Detecting slow consumers requires **measuring progress relative to incoming workload and downstream health**, not merely staring at queue depth or low ACK numbers. Consumer rate limits and concurrency caps directly protect APIs/DBs; prefetch/windows curb client-side in-flight exposure; redelivery backoff/DLQs tame retries; broker address policies and producer admission controls safeguard the system under sustained backlog growth. On both ActiveMQ Artemis and Classic, the right goal is **keeping data safe and letting the entire pipeline recover under control**, rather than slamming an overloaded downstream with as many requests as possible.

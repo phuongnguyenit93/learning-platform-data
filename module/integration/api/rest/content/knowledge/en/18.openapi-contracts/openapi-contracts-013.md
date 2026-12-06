@@ -1,39 +1,39 @@
-# Lint, phát hiện thay đổi phá vỡ tương thích và kiểm tra trong CI
+# Linting, Detecting Breaking Changes, and CI Verification
 
-## 1. Tại sao cần quality gate cho hợp đồng OpenAPI?
+## 1. Why Does an OpenAPI Contract Need Quality Gates?
 
-Một REST API được nhiều client sử dụng có thể hỏng dù server biên dịch và chạy thành công: endpoint đổi mã 201 sang 200, một trường JSON biến mất, tham số phân trang được đổi tên hoặc scope xác thực bị siết mà client cũ chưa biết. Các thay đổi ấy **không nhất thiết làm test đơn vị Java thất bại**. Đối với đối tác và SDK đã phát hành, hợp đồng HTTP quan trọng không kém mã nguồn.
+A REST API used by multiple clients can break even when the server compiles and runs cleanly: an endpoint changes status 201 to 200, a JSON field disappears, a pagination parameter is renamed, or an authentication scope is tightened without older clients knowing. Those changes **do not necessarily fail Java unit tests**. For partners and published SDKs, the HTTP contract matters just as much as source code.
 
-**OpenAPI Specification (OAS)** mô tả method, URI, tham số, media type, schema, header, status và security scheme. Đưa các kiểm tra OAS vào **Continuous Integration (CI)** giúp phát hiện sớm lỗi mô tả và thay đổi tương thích trước khi merge/deploy. Nhưng OpenAPI **không tự chứng minh** API tuân thủ đầy đủ ràng buộc REST, phân quyền chính xác hay giao dịch thực sự lũy đẳng.
+The **OpenAPI Specification (OAS)** describes methods, URIs, parameters, media types, schemas, headers, statuses, and security schemes. Integrating OAS checks into **Continuous Integration (CI)** catches documentation errors and compatibility shifts early before merge/deploy. However, OpenAPI **cannot by itself prove** the API satisfies all REST constraints, authorizes accurately, or executes transactions idempotently.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **validate**, **lint**, **diff tương thích** và **kiểm thử contract/runtime**.
-2. Phân loại thay đổi request/response theo hướng tương thích ngược đối với client hiện hữu.
-3. Thiết kế một pipeline CI có baseline đáng tin cậy, quality gates, báo cáo và quy trình ngoại lệ.
-4. Liên hệ OpenAPI với controller/DTO Java Spring, HTTP status, authentication/authorization và consumer-driven tests.
-5. Viết test ngăn lỗi schema, xung đột mã trạng thái, regression idempotency, phân trang và bảo mật.
+1. Distinguish **validation**, **linting**, **compatibility diffing**, and **contract/runtime testing**.
+2. Classify request/response changes by backward compatibility for existing clients.
+3. Design a CI pipeline with a trusted baseline, quality gates, reporting, and an exception process.
+4. Connect OpenAPI to Java Spring controllers/DTOs, HTTP status codes, authentication/authorization, and consumer-driven tests.
+5. Write tests that prevent schema bugs, status-code conflicts, and regressions in idempotency, pagination, and security.
 
-**Bài toán xuyên suốt:** OmniOrder có POST /api/orders tạo đơn, GET /api/orders/{id} đọc đơn và GET /api/orders phân trang. Một bản pull request chỉnh OpenAPI và Spring controller. Nhóm cần biết: *Tài liệu có hợp lệ không? Thiết kế có đúng quy ước không? Có phá client đang chạy không? Runtime có làm đúng những gì spec hứa?*
+**Running scenario:** OmniOrder exposes `POST /api/orders` to create orders, `GET /api/orders/{id}` to read an order, and `GET /api/orders` for pagination. A pull request updates both OpenAPI and the Spring controller. The team needs to know: *Is the document valid? Does the design follow conventions? Will it break running clients? Does runtime deliver what the spec promises?*
 
-## 2. Bốn lớp kiểm tra, bốn loại phát hiện
+## 2. Four Verification Layers, Four Kinds of Findings
 
-| Lớp | Câu hỏi | Công cụ/kỹ thuật | Điều không thể kết luận |
+| Layer | Question | Tools/Techniques | What It Cannot Conclude |
 |---|---|---|---|
-| **Validate OAS** | YAML/JSON và cấu trúc OpenAPI có đúng? | Parser, schema validation, kiểm tra $ref | HTTP runtime đúng hay không |
-| **Lint OAS** | Có theo quy ước thiết kế và bảo mật của tổ chức? | Rule engine, style guide, custom rules | Không có breaking change |
-| **Diff compatibility** | Bản ứng viên có phá người dùng của bản đã phát hành? | Semantic OpenAPI diff, review consumer | Không có thay đổi nghiệp vụ ẩn |
-| **Contract/runtime test** | Server thực trả đúng schema/status/header/quyền không? | MockMvc, integration, provider/consumer tests | Mọi ràng buộc REST đều đạt |
+| **Validate OAS** | Are YAML/JSON and OpenAPI structure valid? | Parsers, schema validation, `$ref` checks | Whether HTTP runtime works |
+| **Lint OAS** | Does it follow organizational design and security conventions? | Rule engines, style guides, custom rules | Absence of breaking changes |
+| **Diff compatibility** | Does the candidate break consumers of the released version? | Semantic OpenAPI diffs, consumer reviews | Absence of hidden behavioral changes |
+| **Contract/runtime tests** | Does the live server return right schemas/statuses/headers/permissions? | MockMvc, integration, provider/consumer tests | Every REST constraint satisfied |
 
-**Không thay thế lớp này bằng lớp khác.** Một file YAML parse được vẫn có thể thiếu mô tả 401. Một file đạt lint vẫn có thể xóa endpoint đã phát hành. Một diff không báo breaking vẫn có thể che đi việc GET âm thầm thay đổi dữ liệu. Một bộ contract test đạt vẫn có thể bỏ sót quyền truy cập chéo tenant nếu không có negative tests.
+**Never substitute one layer for another.** A parseable YAML file can still omit 401 documentation. A lint-clean file can still delete a published endpoint. A diff reporting no breaking changes can still hide a GET silently mutating data. A passing contract suite can still miss cross-tenant leaks if negative tests are absent.
 
-### 2.1. Luồng CI đề xuất
+### 2.1. Recommended CI Flow
 
-**Pull request → validate → lint → diff baseline → test runtime/security → review → publish artifact có version.** Các job độc lập có thể chạy song song, nhưng không publish nếu gate bắt buộc chưa đạt; breaking change có chủ đích cần migration và phê duyệt.
+**Pull request → validate → lint → diff baseline → test runtime/security → review → publish versioned artifact.** Independent jobs can run in parallel, yet nothing should publish if mandatory gates fail; intentional breaking changes require migration plans and approval.
 
-## 3. Validate tài liệu: hợp lệ trước khi nói tới “đúng”
+## 3. Document Validation: Valid Before "Correct"
 
-OpenAPI thường được viết bằng YAML; nhưng **YAML hợp lệ chưa đồng nghĩa OpenAPI hợp lệ**. Ví dụ một đoạn mô tả:
+OpenAPI is commonly written in YAML, yet **valid YAML does not equal valid OpenAPI**. Consider this excerpt:
 
 ~~~yaml
 openapi: 3.1.0
@@ -49,55 +49,55 @@ paths:
           description: Order representation
 ~~~
 
-Về cấu trúc, đoạn này có thể là tài liệu OAS hợp lệ tùy các thành phần còn lại, nhưng **không khai báo path parameter orderId** và không có schema dữ liệu. Một validator/linter tốt sẽ nhận diện thiếu hoặc lệch khai báo parameter theo quy tắc OAS và style guide. Nếu tài liệu thực có $ref tới component không tồn tại, phải chặn từ lớp validate.
+Structurally, this might pass basic OAS parsing depending on remaining fields, yet it **omits the `orderId` path parameter** and has no payload schema. A good validator/linter flags missing or mismatched parameter declarations per OAS rules and style guides. If the real document contains a `$ref` to a missing component, validation must block it immediately.
 
-Các kiểm tra tối thiểu:
+Minimum checks:
 
-- **YAML/JSON parsing:** thụt đầu dòng, dấu ngoặc, kiểu scalar, key trùng. Một số parser YAML có thể âm thầm nhận key trùng và giữ giá trị sau, nên cần chính sách từ chối duplicate keys.
-- **Phiên bản OAS:** biết tài liệu đang là 3.0.x hay 3.1.x; cú pháp JSON Schema/nullable không giống nhau hoàn toàn.
-- **Bắt buộc:** openapi, info, paths hoặc phần phù hợp với loại tài liệu, operation responses, path parameter required.
-- **Tham chiếu:** $ref đúng đích, không vòng tham chiếu gây lỗi tool, không trỏ tới component bị xóa.
-- **Kiểu và cú pháp:** HTTP status response keys, media types, parameter location, schema keyword/format.
-- **Tính duy nhất:** operationId duy nhất khi tổ chức dùng để sinh SDK; path template không gây xung đột mapping.
+- **YAML/JSON parsing:** indentation, brackets, scalar types, duplicate keys. Some YAML parsers silently accept duplicate keys and keep the last one, so configure policies rejecting duplicate keys.
+- **OAS version:** know whether the file is 3.0.x or 3.1.x; JSON Schema and nullability syntax differ.
+- **Required fields:** `openapi`, `info`, `paths` or document-appropriate sections, operation `responses`, and required path parameters.
+- **References:** `$ref` targets valid objects, no tool-breaking cycles, no references to deleted components.
+- **Types and syntax:** HTTP status response keys, media types, parameter locations, schema keywords/formats.
+- **Uniqueness:** unique `operationId` when used for SDK generation; non-conflicting path templates.
 
-**Thực hành:** chạy validator trên file đã bundle/resolve nếu công cụ downstream yêu cầu một tài liệu đơn; nhưng hãy giữ kiểm tra các file nguồn. Khi giải quyết external $ref, không cho PR tùy ý fetch URL không đáng tin hoặc tiết lộ token trong môi trường CI.
+**Practice:** run validators on bundled/resolved specs if downstream tools expect single files, while still validating source files. When resolving external `$ref`s, never let PRs arbitrarily fetch untrusted URLs or leak CI tokens.
 
-### 3.1. Chọn tool theo phiên bản
+### 3.1. Choosing Tools by Version
 
-Các hệ sinh thái thường có **Spectral** hoặc công cụ tương đương để lint, **OpenAPI parser/validator** để kiểm tra tài liệu và **oasdiff/openapi-diff** để so sánh phiên bản. Tên cụ thể, CLI options và khả năng hỗ trợ OAS 3.1 thay đổi theo phiên bản; **khóa dependency/tool version trong CI**, xác nhận bằng tài liệu công cụ và test một fixture cụ thể trước khi dùng như gate.
+Ecosystems typically offer **Spectral** or equivalents for linting, **OpenAPI parsers/validators** for document checks, and **oasdiff/openapi-diff** for version comparisons. Exact names, CLI flags, and OAS 3.1 support vary by version; **pin dependency/tool versions in CI**, verify against tool docs, and test a concrete fixture before making it a gate.
 
-**Linter chạy thành công không chứng minh hợp đồng đầy đủ**: quy tắc mặc định có thể thiếu yêu cầu riêng về phân trang, auth hoặc idempotency.
+**A passing linter does not prove a complete contract**: default rulesets often miss organization-specific rules for pagination, auth, or idempotency.
 
-## 4. Lint: biến style guide thành quy tắc kiểm tra được
+## 4. Linting: Turning Style Guides into Enforceable Rules
 
-Lint giúp team áp dụng một ngôn ngữ thiết kế API nhất quán. Các nhóm quy tắc thường thấy:
+Linting helps teams maintain a consistent API design language. Common rule categories:
 
-| Nhóm | Ví dụ quy tắc | Mức xử lý gợi ý |
+| Category | Example Rule | Suggested Severity |
 |---|---|---|
-| **Định danh & tài liệu** | operationId duy nhất; summary/description cho operation | Error hoặc warning tùy mức ảnh hưởng |
-| **URI & method** | URI resource rõ nghĩa; path param mô tả; không dùng GET để gây side effect | Review nghiệp vụ; lint chỉ bắt mẫu rõ ràng |
-| **Request/response** | Mọi response chính có schema và media type phù hợp; 204/304 không khai body | Error |
-| **Trạng thái lỗi** | Mô tả 400/401/403/404/409/412/422 khi endpoint có thể phát sinh | Rule có điều kiện theo loại endpoint |
-| **Security** | Khai báo security scheme và quyền theo operation; không vô tình công khai endpoint private | Error + runtime security test |
-| **Pagination** | Collection GET có limit/cursor hoặc chính sách rõ | Error/warning theo chuẩn tổ chức |
-| **Versioning** | Không dùng schema tên mơ hồ, có changelog/deprecation policy | Warning/review |
-| **Schema quality** | Định nghĩa required, type/format, enum, ví dụ, field deprecated | Error cho lỗi dữ liệu; warning cho tài liệu |
+| **Naming & docs** | Unique `operationId`; `summary`/`description` on operations | Error or warning based on impact |
+| **URI & method** | Clear resource URIs; documented path params; no side-effecting GETs | Business review; lint catches obvious patterns |
+| **Request/response** | Primary responses have schemas and media types; 204/304 declare no body | Error |
+| **Error statuses** | Document 400/401/403/404/409/412/422 where an endpoint can emit them | Conditional rules by endpoint type |
+| **Security** | Security schemes and per-operation permissions declared; no accidentally public private endpoints | Error + runtime security tests |
+| **Pagination** | Collection GETs declare `limit`/`cursor` or clear policy | Error/warning per org standards |
+| **Versioning** | Avoid ambiguous schema names; maintain changelog/deprecation policy | Warning/review |
+| **Schema quality** | Define `required`, type/format, enums, examples, deprecated fields | Error for data bugs; warning for docs |
 
-Không nên bắt tất cả operation khai **mọi** status 4xx, vì một endpoint không hỗ trợ một số hành vi. Rule cần theo **ngữ cảnh**: endpoint private nên có mô tả auth; endpoint tạo mới có thể cần 201 + Location; endpoint GET/HEAD có điều kiện có thể công bố 304 nhưng không bắt buộc.
+Do not force every operation to declare **all** 4xx statuses when an endpoint cannot produce them. Rules should be **context-aware**: private endpoints need auth docs; creation endpoints often need `201 + Location`; conditional GET/HEAD endpoints may publish 304 without forcing it everywhere.
 
-### 4.1. Lỗi và cảnh báo không có cùng trọng số
+### 4.1. Errors and Warnings Do Not Carry Equal Weight
 
-Một cách tổ chức:
+One way to organize severities:
 
-- **Error:** đặc tả sai; xóa schema bắt buộc; thiếu security ở endpoint private; response 204 có body; operationId trùng.
-- **Warning:** thiếu ví dụ thực tế, mô tả chưa rõ, tên chưa đúng style nhưng chưa phá hợp đồng.
-- **Information:** gợi ý cải thiện nhất quán/khả năng sinh SDK.
+- **Error:** invalid spec; deleting required schemas; missing security on private endpoints; 204 response with a body; duplicate `operationId`.
+- **Warning:** missing practical examples, unclear descriptions, non-standard naming that does not break contracts.
+- **Information:** hints for consistency or SDK ergonomics.
 
-Ban đầu nên bật bộ quy tắc nhỏ nhưng **đáng tin**; nhiều false positives sẽ khiến team bỏ qua cảnh báo. Với repo legacy, có thể tạo baseline các lỗi đã tồn tại và chặn **lỗi mới**, sau đó cải thiện dần. Tuy nhiên, baseline không nên biến lỗi bảo mật nghiêm trọng thành nợ không thời hạn.
+Start with a small, **reliable** ruleset; high false-positive rates cause teams to ignore warnings. For legacy repos, establish a baseline of existing violations and block **new errors**, then pay down debt over time. Never turn severe security gaps into permanent baseline debt.
 
-### 4.2. Ví dụ ruleset minh họa
+### 4.2. Illustrative Ruleset Example
 
-Ví dụ tệp rule config theo cú pháp của một linter kiểu Spectral (được đưa **trong bài** làm tham khảo, không ghi thành tệp riêng):
+Example rule config in a Spectral-style linter syntax (shown **inline** for reference, not saved as a separate file):
 
 ~~~yaml
 extends:
@@ -114,60 +114,60 @@ rules:
       function: truthy
 ~~~
 
-**Giới hạn:** tên built-in rules và JSONPath selector có thể khác theo bản Spectral/ruleset được cài; đoạn trên mô tả **ý tưởng cấu hình**. Kiểm tra bằng phiên bản đã pin và chạy với fixture trước khi đặt làm gate. Không copy một selector chưa được kiểm chứng rồi coi nó đã kiểm tra được tất cả operation, đặc biệt khi có path-item $ref.
+**Limitation:** built-in rule names and JSONPath selectors can vary by installed Spectral/ruleset version; this snippet illustrates **configuration intent**. Test with your pinned version and fixtures before making it a gate. Never copy an unverified selector assuming it covers every operation, especially with path-item `$ref`s.
 
-### 4.3. Quy tắc semantic không thể viết bằng regex đơn giản
+### 4.3. Semantic Rules Cannot Be Written as Simple Regexes
 
-Ví dụ GET /api/orders/{id}/cancel có thể mang side effect; linter có thể cảnh báo dựa trên tên path nhưng không thể chứng minh server thực sự hủy đơn. Ngược lại, POST /api/reports/generate có thể là operation nghiệp vụ hợp pháp. **REST là phong cách kiến trúc**, lint OpenAPI là kiểm tra mô tả; cần review use case và test runtime.
+For instance, `GET /api/orders/{id}/cancel` likely has side effects; a linter might warn on the path name, yet cannot prove the server actually cancels orders. Conversely, `POST /api/reports/generate` can be a valid business operation. **REST is an architectural style**, while OpenAPI linting checks descriptions; use-case reviews and runtime tests remain essential.
 
-Với lỗi ẩn sâu như “GET trả private data nhưng Cache-Control public”, một số header chỉ được quyết định ở gateway. Linter không thể đọc chính sách toàn hệ thống nếu chúng không nằm trong tài liệu.
+For subtle bugs like "GET returns private data with `Cache-Control: public`", some headers are set at the gateway. Linters cannot inspect system-wide policies missing from the spec.
 
-## 5. Breaking change là thay đổi phá lời hứa với client cũ
+## 5. Breaking Changes Break Promises to Legacy Clients
 
-Trong kiểm tra tương thích ngược, cần xác định góc nhìn: **client đã triển khai theo hợp đồng đã phát hành** tiếp tục gửi request cũ và xử lý response cũ. Nếu bản mới khiến những client đó không thể tương tác như trước, thay đổi có khả năng *breaking*.
+For backward compatibility checks, adopt this perspective: **clients built against the published contract** continue sending old requests and parsing old responses. If the new version prevents those clients from working as before, the change is likely *breaking*.
 
-Nguyên tắc thực hành thường dùng:
+Common practical rules:
 
-- **Đầu vào server (request):** nới rộng điều được chấp nhận thường tương thích hơn; siết điều kiện có thể phá client.
-- **Đầu ra server (response):** không bỏ những điều client được phép trông đợi; khi bổ sung giá trị/hình dạng mới, phải xét client cũ có xử lý được hay không.
-- **Hành vi ngoài schema:** mã trạng thái, quyền, header, pagination, lũy đẳng, độ trễ và sự tồn tại của liên kết cũng là một phần hợp đồng.
+- **Server input (requests):** widening what is accepted is usually more compatible; tightening conditions can break clients.
+- **Server output (responses):** never remove what clients are entitled to expect; when adding new values/shapes, assess whether old clients handle them.
+- **Behavior beyond schemas:** status codes, permissions, headers, pagination, idempotency, latency, and link availability are all part of the contract.
 
-### 5.1. Ma trận thay đổi request
+### 5.1. Request Change Matrix
 
-| Thay đổi ở request | Đánh giá sơ bộ | Lý do |
+| Request Change | Preliminary Assessment | Reason |
 |---|---|---|
-| Xóa path hoặc HTTP method | **Breaking** | Client cũ không gọi được |
-| Đổi tên path/query/header parameter | **Breaking** | Request cũ không còn khớp |
-| Thêm trường/parameter **required** | **Breaking** | Client cũ chưa gửi |
-| Đổi trường request từ integer thành string | **Breaking** | Payload cũ có thể bị từ chối |
-| Tăng minimum, giảm maximum, hạn chế enum được chấp nhận | **Breaking** | Thu hẹp tập dữ liệu hợp lệ |
-| Chuyển field required thành optional | Thường tương thích | Request cũ vẫn hợp lệ |
-| Thêm field request tùy chọn | Thường tương thích | Request cũ không cần đổi |
-| Thêm media type request mới trong khi giữ loại cũ | Thường tương thích | Không từ chối request cũ |
-| Bắt buộc header Idempotency-Key trước đây optional | **Breaking** | Client cũ thiếu header |
-| Siết authentication/scope | **Có thể breaking** | Token/permission hiện hữu không đủ |
+| Delete path or HTTP method | **Breaking** | Old clients can no longer call it |
+| Rename path/query/header parameter | **Breaking** | Old requests stop matching |
+| Add a **required** field/parameter | **Breaking** | Old clients do not send it |
+| Change request field from integer to string | **Breaking** | Old payloads may be rejected |
+| Raise `minimum`, lower `maximum`, restrict accepted enum | **Breaking** | Shrinks valid input domain |
+| Change required field to optional | Usually compatible | Old requests remain valid |
+| Add optional request field | Usually compatible | Old requests need no change |
+| Add new request media type while keeping old one | Usually compatible | Does not reject old requests |
+| Make previously optional `Idempotency-Key` header required | **Breaking** | Old clients omit the header |
+| Tighten authentication/scopes | **Potentially breaking** | Existing tokens/permissions become insufficient |
 
-### 5.2. Ma trận thay đổi response
+### 5.2. Response Change Matrix
 
-| Thay đổi ở response | Đánh giá sơ bộ | Lý do |
+| Response Change | Preliminary Assessment | Reason |
 |---|---|---|
-| Xóa field đã được schema hứa trả | **Breaking**, đặc biệt nếu required | Client cũ cần field |
-| Đổi kiểu dữ liệu từ string sang number | **Breaking** | Deserialize/logic cũ có thể lỗi |
-| Cho phép null ở field trước đây luôn có giá trị | **Có thể breaking** | Client cũ không kiểm tra null |
-| Thêm field response tùy chọn | Thường tương thích | Client khoan dung sẽ bỏ qua field lạ |
-| Thêm enum value trả về | **Có thể breaking** | Client dùng exhaustive switch/SDK enum đóng |
-| Bỏ một enum value trả về | Thường không phá parser, nhưng cần review | Client có thể đang phụ thuộc nghiệp vụ vào giá trị ấy |
-| Thay 201 + Location bằng 200 không Location | **Breaking** | Client dựa trên mã/hypermedia |
-| Bỏ Content-Type hoặc đổi media type | **Breaking** | Client không biết parse body |
-| Đổi JSON body sang rỗng (204) | **Breaking** | Client cần dữ liệu |
-| Thêm status hợp lệ 202 cho cùng thao tác | **Có thể breaking** | Client phải xử lý trạng thái pending |
-| Thêm field bí mật vào response | **Không nên chỉ xét compatibility** | Có thể thành lỗi bảo mật |
+| Remove a schema-promised field | **Breaking**, especially if required | Old clients depend on the field |
+| Change data type from string to number | **Breaking** | Old deserializers/logic may fail |
+| Allow `null` on a previously always-present field | **Potentially breaking** | Old clients may skip null checks |
+| Add optional response field | Usually compatible | Tolerant clients ignore unknown fields |
+| Add returned enum value | **Potentially breaking** | Exhaustive switches / closed-enum SDKs fail |
+| Remove returned enum value | Usually parser-safe, needs review | Clients may have business logic tied to that value |
+| Replace `201 + Location` with `200` without `Location` | **Breaking** | Clients depend on status/hypermedia |
+| Drop `Content-Type` or switch media type | **Breaking** | Clients cannot parse body |
+| Change JSON body to empty (`204`) | **Breaking** | Clients expect data |
+| Add valid status `202` for same operation | **Potentially breaking** | Clients must handle pending state |
+| Add secret field to response | **Do not evaluate compatibility alone** | Becomes a security vulnerability |
 
-**“Thường tương thích” không có nghĩa chắc chắn an toàn.** Generated SDK có thể từ chối unknown fields, custom enum deserializer có thể lỗi với giá trị mới; nhiều consumer không tuân thủ nguyên tắc tolerant reader. Do đó các công cụ diff nên trả về *tín hiệu cần review* thay vì là trọng tài duy nhất.
+**"Usually compatible" does not mean guaranteed safe.** Generated SDKs can reject unknown fields, custom enum deserializers can fail on new values, and many consumers are not tolerant readers. Diff tools should emit *signals for review* rather than acting as the sole arbiter.
 
-### 5.3. Ví dụ tối thiểu: thêm request field required
+### 5.3. Minimal Example: Adding a Required Request Field
 
-Hợp đồng phát hành:
+Published contract:
 
 ~~~yaml
 CreateOrderRequest:
@@ -182,7 +182,7 @@ CreateOrderRequest:
         $ref: '#/components/schemas/OrderItem'
 ~~~
 
-Trong PR, một người thêm:
+In a PR, someone adds:
 
 ~~~yaml
 CreateOrderRequest:
@@ -199,7 +199,7 @@ CreateOrderRequest:
       type: string
 ~~~
 
-Một client cũ vẫn gửi:
+An old client still sends:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -209,50 +209,50 @@ Authorization: Bearer <test-token>
 {"customerId":"cus-17","items":[{"sku":"BOOK-01","quantity":1}]}
 ~~~
 
-Nếu server mới từ chối thiếu promotionCode, API đã **phá tương thích**. Cách mở rộng thường an toàn hơn: làm promotionCode **optional**, có default nghiệp vụ được định nghĩa, hoặc triển khai version mới và kế hoạch chuyển đổi.
+If the new server rejects requests missing `promotionCode`, the API **broke compatibility**. Safer extensions make `promotionCode` **optional** with a defined business default, or roll out a new version with a migration plan.
 
-### 5.4. Ví dụ: đổi response enum
+### 5.4. Example: Changing a Response Enum
 
-Hợp đồng cũ chỉ trả status **PENDING_PAYMENT**, **CONFIRMED**, **CANCELLED**. Bản mới thêm **PAYMENT_REVIEW**. Một client dùng switch không có nhánh mặc định có thể gặp lỗi dù OAS chỉ “thêm enum value”.
+The old contract only returned **PENDING_PAYMENT**, **CONFIRMED**, **CANCELLED**. The new version adds **PAYMENT_REVIEW**. A client using a switch without a default branch can crash even though OAS only "added an enum value".
 
-Nên:
+Recommended steps:
 
-1. Xác định consumer SDK/ứng dụng có khả năng xử lý **unknown value**.
-2. Cân nhắc cung cấp trạng thái tương thích hoặc versioning.
-3. Cập nhật changelog và consumer contract tests.
-4. Bảo đảm UI không suy luận “unknown = đã thanh toán thành công”.
+1. Check whether consumer SDKs/apps handle **unknown values**.
+2. Consider offering compatibility states or versioning.
+3. Update changelogs and consumer contract tests.
+4. Ensure UIs never infer "unknown = payment succeeded".
 
-Thay đổi ngữ nghĩa của một giá trị cũ, ví dụ CONFIRMED trước kia nghĩa đã thanh toán nhưng nay chỉ nghĩa đã nhận đơn, thậm chí **không xuất hiện như diff schema**. Review nghiệp vụ là bắt buộc.
+Changing the meaning of an existing value—for example, `CONFIRMED` previously meant paid and now only means order received—does **not even show up in a schema diff**. Business review is mandatory.
 
-## 6. Diff không chỉ là so dòng YAML
+## 6. Diffing Is More Than Comparing YAML Lines
 
-Text diff rất hữu ích để review nhưng có thể tạo nhiễu khi:
+Text diffs help during review, yet create noise when:
 
-- Đổi thứ tự các property hoặc format YAML.
-- Di chuyển schema sang components và dùng $ref.
-- Đổi tên component nội bộ mà response schema thực tế không đổi.
-- Chia một file lớn thành nhiều file nhưng bundle giữ cùng contract.
+- Reordering properties or reformatting YAML.
+- Extracting schemas into `components` with `$ref`.
+- Renaming internal components without altering wire schemas.
+- Splitting a large file into multiple files whose bundle yields the same contract.
 
-**Semantic OpenAPI diff** cố gắng so sánh hành vi công bố: path/method, tham số, media type, schema, status, security và constraints. Nó thường phân loại thành **breaking**, **non-breaking** hoặc **potentially breaking** tùy tool/ruleset.
+**Semantic OpenAPI diffing** compares published surface behavior: paths/methods, parameters, media types, schemas, statuses, security, and constraints. Tools typically classify diffs as **breaking**, **non-breaking**, or **potentially breaking** depending on the ruleset.
 
-Tuy nhiên, kết quả phụ thuộc phiên bản công cụ, cách resolve $ref, ngữ nghĩa JSON Schema và cách tool hiểu các schema composition như oneOf/anyOf/allOf. Không có công cụ nào chứng minh toàn bộ compatibility của hệ thống phân tán.
+However, results depend on tool versions, `$ref` resolution, JSON Schema semantics, and how tools interpret compositions like `oneOf`/`anyOf`/`allOf`. No single tool proves full compatibility in a distributed system.
 
-### 6.1. Chọn baseline thật sự đã phát hành
+### 6.1. Choosing the Real Published Baseline
 
-So sánh:
+Compare:
 
 ~~~text
-base = hợp đồng hiện đang phục vụ client production/đối tác
-candidate = hợp đồng được build từ pull request
+base = contract currently serving production/partner clients
+candidate = contract built from the pull request
 ~~~
 
-Không tự chọn “file YAML trong nhánh main hôm nay” nếu nhánh main có những thay đổi chưa phát hành hoặc API có nhiều phiên bản đang cùng hoạt động. Một baseline đáng tin nên là **artifact bất biến theo release/version**, có checksum/tag và provenance rõ. Trong CI, nguồn baseline phải được xác thực, không do PR tự tùy tiện đổi để qua gate.
+Do not blindly pick "the YAML file on `main` today" if `main` has unreleased changes or multiple API versions are active concurrently. A reliable baseline should be an **immutable release/versioned artifact** with a clear checksum/tag and provenance. In CI, the baseline source must be authenticated so a PR cannot tamper with it to pass the gate.
 
-Nếu v1/v2 chạy song song, so candidate v1 với **v1 đã phát hành**, không phải v2.
+If v1 and v2 run in parallel, diff candidate v1 against **released v1**, not v2.
 
-### 6.2. Phân tích kết quả theo hướng request/response
+### 6.2. Analyzing Results by Request/Response Direction
 
-Một báo cáo diff có thể nói:
+A diff report might state:
 
 ~~~text
 BREAKING:
@@ -269,71 +269,71 @@ NON-BREAKING:
     optional response property added: displayLabel
 ~~~
 
-Đây là **định dạng báo cáo minh họa**, không phải output được bảo đảm của một CLI cụ thể. Khi xuất bản báo cáo PR nên kèm **đường dẫn operation, vị trí schema, loại thay đổi, mức nghiêm trọng, baseline version và đường dẫn migration**.
+This is an **illustrative report format**, not guaranteed output from a specific CLI. PR reports should include **operation path, schema location, change kind, severity, baseline version, and migration path**.
 
-### 6.3. Những thay đổi mà diff khó thấy
+### 6.3. Changes That Diffs Rarely Catch
 
-| Thay đổi thực | Vì sao OAS diff có thể bỏ sót? | Bằng chứng nên có |
+| Actual Change | Why OAS Diff May Miss It | Evidence Needed |
 |---|---|---|
-| GET bất ngờ ghi trạng thái hoặc gọi payment | OAS mô tả interface, không thấy side effect | Integration test, review domain |
-| POST retry cùng Idempotency-Key vẫn tạo hai orders | Header vẫn được mô tả như cũ | DB concurrency/failure-injection test |
-| GET list chỉ trả 10 item thay vì limit=50 | Schema response có thể không đổi | Pagination integration tests |
-| Query mặc định sort theo field khác | Không phải mọi semantic đều nằm trong schema | Consumer tests, changelog |
-| Tenant A đọc được resource tenant B | OAS security declaration không thực thi ACL | Authorization tests |
-| CORS/cache policy tại gateway thay đổi | Thường không nằm trong OAS source | Environment/infrastructure tests |
-| 504 tăng mạnh do query chậm | Contract schema vẫn nguyên | Performance/SLO regression |
+| GET unexpectedly writes state or calls payment | OAS describes interfaces, not side effects | Integration tests, domain review |
+| POST retry with same `Idempotency-Key` creates two orders | Header declaration stays identical | DB concurrency/failure-injection tests |
+| GET list caps at 10 items instead of `limit=50` | Response schema stays unchanged | Pagination integration tests |
+| Default query sort switches to another field | Not all semantics live in schemas | Consumer tests, changelog |
+| Tenant A reads Tenant B's resource | OAS security declaration does not enforce ACLs | Authorization tests |
+| Gateway CORS/cache policy changes | Usually absent from OAS source | Environment/infrastructure tests |
+| Spike in 504s due to slow queries | Contract schema stays intact | Performance/SLO regressions |
 
-Do đó **diff gate + runtime contract tests + human review** là tổ hợp cần thiết. Không nên “đổi spec cho khớp bug production” mà không thảo luận tác động và trách nhiệm tương thích.
+Hence **diff gates + runtime contract tests + human review** form an essential combination. Never "edit the spec to match a production bug" without discussing impact and compatibility ownership.
 
-## 7. Dựng pipeline CI từ đầu đến cuối
+## 7. Building an End-to-End CI Pipeline
 
-### 7.1. Những artifact cần có
+### 7.1. Artifacts Needed
 
-Giả sử dự án có một tài liệu hợp đồng dành cho Orders API:
+Suppose a project keeps a contract document for Orders API:
 
 ~~~text
-contracts/orders-v1.yaml          # candidate từ PR
-contracts/baselines/orders-v1.yaml # bản đã phát hành, read-only trong CI
-contracts/ruleset.yaml            # quy tắc lint đã phê duyệt
+contracts/orders-v1.yaml          # candidate from PR
+contracts/baselines/orders-v1.yaml # released version, read-only in CI
+contracts/ruleset.yaml            # approved lint ruleset
 ~~~
 
-Đây chỉ là **sơ đồ tệp minh họa trong bài học**, không yêu cầu tạo hoặc thay đổi tệp nào ngoài bài Markdown đang được viết. Trong thực tế, baseline có thể lấy từ API registry hoặc release artifact có xác minh checksum, thay vì để một bản sao cùng nhánh PR có thể sửa.
+This is an **illustrative lesson file layout**, not a requirement to create or modify files outside this Markdown article. In practice, baselines come from an API registry or checksum-verified release artifact rather than a copy in the same PR branch that could be edited.
 
-Các bước chất lượng:
+Quality steps:
 
-1. **Build candidate:** nếu code-first, sinh OpenAPI từ build/đường chạy kiểm soát; nếu design-first, bundle tài liệu nguồn để kiểm tra.
-2. **Validate:** kiểm tra cấu trúc và reference; dừng với lỗi parse/schema.
-3. **Lint:** áp rule set đã pin, tính severity và xuất vị trí lỗi.
-4. **Diff:** so với baseline đúng version mà client đang được hỗ trợ; chặn breaking ngoài chính sách.
-5. **Build/test Java/Spring:** biên dịch, unit test, MockMvc, integration test DB/auth và negative cases.
-6. **Review ngữ nghĩa:** người sở hữu API/consumer review logic mà máy không kiểm tra được.
-7. **Publish:** gắn contract artifact với cùng commit/build/release, có changelog.
+1. **Build candidate:** if code-first, emit OpenAPI from a controlled build/run; if design-first, bundle source docs for verification.
+2. **Validate:** verify structure and references; fail on parse/schema errors.
+3. **Lint:** run pinned ruleset, compute severities, report locations.
+4. **Diff:** compare against the baseline for the supported version; block unauthorized breaking changes.
+5. **Build/test Java/Spring:** compile, run unit tests, MockMvc, DB/auth integration tests, and negative cases.
+6. **Semantic review:** API owners/consumers review logic machines cannot check.
+7. **Publish:** attach contract artifact to the same commit/build/release with a changelog.
 
-Các job validate/lint/diff có thể chạy song song với build/test để giảm thời gian CI. Khi một job thất bại, merge gate vẫn phải coi **toàn bộ quality gate** là chưa đạt.
+Validate/lint/diff jobs can run in parallel with build/test to save CI time. Whenever any required job fails, the merge gate must fail **the entire quality gate**.
 
-### 7.2. Lệnh CLI tham khảo
+### 7.2. Reference CLI Commands
 
-Một pipeline dùng tool được cài và **pin version** có thể có ý tưởng tương tự:
+A pipeline using installed, **version-pinned** tools might look like:
 
 ~~~bash
-# 1. Lint / kiểm tra quy tắc OAS
+# 1. Lint / check OAS rules
 npx @stoplight/spectral-cli lint contracts/orders-v1.yaml \
   --ruleset contracts/ruleset.yaml
 
-# 2. Phát hiện thay đổi breaking so với bản đã phát hành
+# 2. Detect breaking changes against released baseline
 oasdiff breaking \
   contracts/baselines/orders-v1.yaml \
   contracts/orders-v1.yaml
 
-# 3. Chạy kiểm thử thực thi của API Spring
+# 3. Run Spring API execution tests
 ./gradlew test
 ~~~
 
-**Đây là chuỗi lệnh minh họa**, không phải bộ lệnh đã chạy trên repository của người học. Lệnh giả định dự án đã cài và khóa phiên bản Spectral, oasdiff, JDK/Gradle, có ruleset tương thích; cấu hình phụ thuộc phiên bản tool đang dùng. Trên môi trường không phải Unix, cách gọi wrapper/đường dẫn có thể khác. Trong pipeline thật, bổ sung validator OAS riêng nếu linter không bảo đảm tất cả kiểm tra cú pháp và reference.
+**This is an illustrative command sequence**, not commands executed against the learner's repository. It assumes Spectral, `oasdiff`, and JDK/Gradle are installed and version-pinned with compatible rulesets; exact flags depend on tool versions. On non-Unix platforms, wrapper syntax and paths differ. In real pipelines, add a dedicated OAS validator if the linter does not cover all syntax and reference checks.
 
-Không để **npx tự tải một phiên bản mới không kiểm soát** tại mỗi lần chạy; tránh tình huống hôm qua CI xanh nhưng hôm nay cùng commit CI đỏ chỉ vì thay đổi dependency. Phải đảm bảo công cụ có nguồn đáng tin, được pin, và cách lấy baseline không phụ thuộc dữ liệu PR chưa được duyệt.
+Never let **`npx` fetch an unpinned latest version** on every run; avoid CI passing yesterday and failing today on the exact same commit due to upstream tool updates. Ensure tools come from trusted, pinned sources and baselines never depend on untrusted PR edits.
 
-### 7.3. Pseudocode cho quality gate
+### 7.3. Quality Gate Pseudocode
 
 ~~~text
 candidate = buildOrLoadCandidateContract()
@@ -351,17 +351,17 @@ runSecurityAndFailureTests()
 publishOnlyAfterMergeAndReleaseApproval()
 ~~~
 
-Trình tự có thể khác; điều cần giữ là **nguồn baseline đáng tin** và **không cho một nhánh PR tự ghi đè baseline để khiến diff rỗng**. Báo cáo nên hiển thị cả diff được đánh giá là không phá tương thích, để consumer thấy các giá trị enum/response mới.
+Step ordering may vary; what must hold is a **trusted baseline source** and **preventing a PR branch from overwriting the baseline to produce an empty diff**. Reports should also surface changes classified as non-breaking so consumers spot new enum or response values.
 
-### 7.4. Gate cho repository lâu năm
+### 7.4. Gates for Legacy Repositories
 
-Với API legacy có nhiều warning, có thể chặn **lỗi cấu trúc và lỗi lint mới**, dùng warning baseline được kiểm soát rồi giảm dần nợ; vẫn chặn breaking change và xử lý ngay lỗi auth/PII nghiêm trọng. Mỗi ngoại lệ cần owner và hạn xử lý, không trở thành miễn trừ vô thời hạn.
+For legacy APIs with existing warnings, block **structural errors and new lint errors**, use a controlled warning baseline, and burn down debt gradually; continue blocking breaking changes and fix critical auth/PII issues immediately. Every exception needs an owner and expiration date—never an indefinite waiver.
 
-## 8. Java/Spring: giữ tài liệu và controller không lệch nhau
+## 8. Java/Spring: Keeping Docs and Controllers Aligned
 
-Giả sử hợp đồng đã công bố **POST /api/orders** nhận customerId, items và trả 201 + Location; GET có authentication và chỉ trả order thuộc quyền người dùng.
+Suppose the published contract states **`POST /api/orders`** accepts `customerId` and `items` and returns `201 + Location`; GET requires authentication and returns only orders authorized for the caller.
 
-Một implementation rút gọn:
+Abbreviated implementation:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -382,7 +382,7 @@ record CreateOrderInput(
 record OrderView(String id, String status, long totalAmount) {}
 
 interface OrdersUseCase {
-    // Thực hiện authz, tenant constraints và idempotency trong service.
+    // Enforce authz, tenant constraints, and idempotency in service.
     OrderView create(
             Authentication caller, String key, CreateOrderInput input);
     OrderView readVisible(Authentication caller, String orderId);
@@ -420,26 +420,26 @@ class OrdersController {
 }
 ~~~
 
-Đây là **fragment minh họa**, không tự chạy nếu chưa có OrdersUseCase, persistence, Spring Security configuration, xử lý exception hoặc bộ test. @Valid giúp kiểm tra DTO; nó **không tự bảo đảm** quyền tenant hoặc idempotency. Spring có thể trả 400 cho một số validation error theo mặc định; nếu OAS hứa 422 thì cần handler mapping đúng và test.
+This is an **illustrative fragment** that will not run without `OrdersUseCase`, persistence, Spring Security configuration, exception handling, and tests. `@Valid` validates DTOs; it **does not guarantee** tenant permissions or idempotency. Spring defaults to 400 for certain validation errors; if OAS promises 422, configure appropriate exception mappings and test them.
 
-### 8.1. Cách detect drift
+### 8.1. How to Detect Drift
 
-- **Design-first:** so controller thực với spec đã phê duyệt: mỗi path/method, response status, Content-Type, error schema, header, field type.
-- **Code-first:** sinh OpenAPI từ controller/annotation, so kết quả với artifact chuẩn và review diff. Generator có thể không suy được trạng thái lỗi hoặc semantics được xử lý bởi global advice/gateway.
-- **Contract testing:** gọi HTTP endpoint thật hoặc MockMvc và kiểm tra response. Đừng coi metadata annotation là hành vi runtime.
+- **Design-first:** verify real controllers against the approved spec: every path/method, response status, `Content-Type`, error schema, header, and field type.
+- **Code-first:** generate OpenAPI from controllers/annotations, diff against the baseline artifact, and review changes. Generators can miss error statuses or semantics handled by global advice or gateways.
+- **Contract testing:** invoke real HTTP endpoints or MockMvc and assert responses. Never equate annotation metadata with runtime behavior.
 
-Ví dụ một nhà phát triển đổi:
+Example developer mistake:
 
 ~~~java
-// Sai hợp đồng nếu 201 + Location đã được phát hành:
+// Violates contract if 201 + Location was published:
 return ResponseEntity.ok(created);
 ~~~
 
-Code vẫn biên dịch, unit test business vẫn có thể xanh, nhưng client phụ thuộc 201 hoặc Location sẽ lỗi. **Contract test phải bắt được**.
+The code compiles and business unit tests may stay green, yet clients expecting 201 or `Location` break. **Contract tests must catch this.**
 
-### 8.2. MockMvc test cho status, header và body
+### 8.2. MockMvc Tests for Status, Headers, and Body
 
-Fragment test JUnit với MockMvc đã cấu hình principal, OrdersUseCase giả lập và dữ liệu thử:
+JUnit MockMvc snippet assuming configured principal, mocked `OrdersUseCase`, and test data:
 
 ~~~java
 mockMvc.perform(post("/api/orders")
@@ -458,13 +458,13 @@ mockMvc.perform(post("/api/orders")
     .andExpect(jsonPath("$.totalAmount").isNumber());
 ~~~
 
-Các matcher và jwt() cần static imports/thiết lập từ Spring Test, Spring Security Test và Hamcrest. **Kiểm tra JSON bằng vài jsonPath chưa đủ** nếu contract có nhiều nhánh hoặc optional/required phức tạp: cần schema-based test hoặc kiểm thử dạng payload lớn/nhỏ khác nhau.
+Matchers and `jwt()` require static imports/setup from Spring Test, Spring Security Test, and Hamcrest. **Checking JSON with a few `jsonPath` assertions is not enough** when contracts have branches or complex optional/required fields: add schema-based tests or varied payload sizes.
 
-Nếu client phụ thuộc vào kết quả retry của POST khi mất phản hồi, integration test phải dùng **database transaction/unique key thật** để chứng minh không tạo hai đơn. Không thể xác minh lũy đẳng chỉ bằng việc thấy OpenAPI có tham số Idempotency-Key.
+If clients rely on POST retries after lost responses, integration tests must use **real DB transactions and unique keys** to prove a second order is never created. You cannot verify idempotency merely by seeing `Idempotency-Key` in OpenAPI.
 
-### 8.3. Lỗi HTTP và Problem Details
+### 8.3. HTTP Errors and Problem Details
 
-Nếu contract mô tả response lỗi application/problem+json, server cần thực trả cấu trúc phù hợp, ví dụ:
+When the contract specifies `application/problem+json` error responses, the server must actually return a matching structure, for example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -475,55 +475,55 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/idempotency-conflict",
   "title": "Idempotency key conflict",
   "status": 409,
-  "detail": "Khóa này đã được dùng cho một yêu cầu khác",
+  "detail": "This key has already been used for a different request",
   "code": "IDEMPOTENCY_KEY_REUSED"
 }
 ~~~
 
-Trường **code** là extension do API định nghĩa, không phải trường bắt buộc của Problem Details (RFC 9457). Test cần kiểm tra status/mime type, error code ổn định, thông báo không lộ stack trace, giá trị thanh toán hoặc PII. Không sửa tất cả 4xx/5xx thành HTTP 200 với success=false chỉ vì frontend muốn dễ parse.
+The **`code`** field is an API-defined extension, not a mandatory Problem Details (RFC 9457) member. Tests must check status/MIME type, stable error codes, and verify messages never leak stack traces, payment details, or PII. Never turn all 4xx/5xx into HTTP 200 with `success=false` just to make frontend parsing easier.
 
-## 9. Security và quality gate cho thay đổi không hiện trong schema
+## 9. Security and Quality Gates for Changes Invisible in Schemas
 
-Giả sử PR vẫn giữ nguyên GET /api/orders/{id} và schema Order, nhưng bỏ bộ lọc tenant ở repository. **Lint và OpenAPI diff có thể đều xanh**, trong khi tenant A đọc được đơn của B. Vì vậy CI phải kiểm thử hành vi:
+Suppose a PR leaves `GET /api/orders/{id}` and the `Order` schema untouched, yet drops the tenant filter in the repository. **Both linting and OpenAPI diff can pass green**, while Tenant A reads Tenant B's orders. Therefore CI must test runtime behavior:
 
-- **401:** token thiếu, không hợp lệ hoặc hết hạn bị từ chối.
-- **403/404:** không thể đọc/sửa resource không thuộc quyền; tránh enumeration theo policy.
-- **Field security:** response không xuất PII, secret hoặc internal notes ngoài quyền.
-- **Cache:** response riêng tư không bị shared cache phân phối sai người.
-- **Idempotency/rate limit:** retry không tạo giao dịch trùng, lỗi 429/503 được xử lý theo hợp đồng.
+- **401:** missing, invalid, or expired tokens are rejected.
+- **403/404:** unauthorized reads/writes are blocked; prevent ID enumeration per policy.
+- **Field security:** responses never leak PII, secrets, or internal notes outside caller permissions.
+- **Caching:** private responses are never served to another user by shared caches.
+- **Idempotency/rate limits:** retries do not duplicate transactions, and 429/503 responses obey the contract.
 
-Nếu PR tăng scope từ orders.read lên orders.admin thì phải review tác động client và tính đúng của resource authorization. Trong OpenAPI, mô tả securitySchemes **không tạo filter bảo mật thật**; test Spring/gateway phải có.
+If a PR tightens scope from `orders.read` to `orders.admin`, review consumer impact and resource authorization accuracy. In OpenAPI, `securitySchemes` **do not create real security filters**; Spring/gateway tests are mandatory.
 
-## 10. Xử lý breaking change có chủ đích
+## 10. Handling Intentional Breaking Changes
 
-Khi diff báo breaking, không mặc định chặn mọi đổi mới mãi mãi. Hãy yêu cầu một **migration decision** ghi rõ: endpoint/schema bị ảnh hưởng, consumer nào còn dùng, lý do đổi, kế hoạch tương thích (giữ version cũ/song song/adapter), ngày deprecate và sunset khi phù hợp, owner và người phê duyệt.
+When diffs report breaking changes, do not block all evolution forever. Require a **migration decision** documenting: affected endpoints/schemas, active consumers, rationale, compatibility plan (keeping old version/parallel run/adapters), deprecation and sunset dates where applicable, owner, and approvers.
 
-Ngoại lệ quality gate cần **có phạm vi và thời hạn**, ví dụ chỉ cho phép xóa một response field ở API v2 nội bộ sau khi toàn bộ consumer đã nâng cấp; không tắt global rule trong mọi API. Baseline và report phải được lưu cùng build để audit.
+Quality-gate exceptions must be **scoped and time-bound**—for example, allowing removal of a response field only on internal API v2 after all consumers have upgraded—never disabling global rules across all APIs. Store baselines and reports with each build for auditing.
 
-Trong CI của pull request từ nguồn chưa tin cậy, **không cấp production secret cho job lint/test**, không để tài liệu $ref tùy ý khiến pipeline truy cập endpoint nội bộ; pin tool/action dependencies và kiểm soát quyền ghi artifact.
+In CI for PRs from untrusted sources, **never expose production secrets to lint/test jobs**, never let arbitrary `$ref`s make pipelines probe internal endpoints, pin tool/action dependencies, and restrict artifact write permissions.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Phân loại thay đổi.** Bản mới thêm request property promotionCode vào danh sách required, đổi response totalAmount từ integer sang string và thêm optional displayLabel. **Đáp án:** Hai thay đổi đầu **breaking**, thay đổi cuối **thường tương thích** nếu client chịu được field lạ.
+**Exercise 1 — Classifying changes.** A new version adds request property `promotionCode` to `required`, changes response `totalAmount` from integer to string, and adds optional `displayLabel`. **Answer:** The first two are **breaking**; the last is **usually compatible** if clients tolerate extra fields.
 
-**Bài 2 — Lint có đủ không?** File OAS hợp lệ, operationId duy nhất, nhưng API GET /orders/{id} trả dữ liệu khác tenant. **Đáp án:** Không. Cần test quyền ở runtime/query; khai báo bearerAuth hoặc linter không bảo đảm authorization.
+**Exercise 2 — Is linting enough?** The OAS file is valid with unique `operationId`s, yet `GET /orders/{id}` returns another tenant's data. **Answer:** No. Test permissions at runtime/query level; declaring `bearerAuth` or passing a linter does not guarantee authorization.
 
-**Bài 3 — Chọn baseline.** Nhánh main đã có API v2 chưa phát hành; production vẫn chạy v1. PR chỉnh v1 phải so với bản nào? **Đáp án:** Bản **v1 đã phát hành** và còn được hỗ trợ, không chỉ main/v2.
+**Exercise 3 — Picking the baseline.** Branch `main` already holds unreleased v2 API changes; production still runs v1. Which version should a PR targeting v1 diff against? **Answer:** The **released, still-supported v1** artifact, not `main`/v2.
 
-**Bài 4 — Thay đổi enum.** Thêm PAYMENT_REVIEW vào response status, tool diff báo non-breaking. Có thể merge ngay không? **Đáp án:** Cần xem client exhaustive switch/SDK enum, thêm fallback và contract tests, đánh giá hành vi nghiệp vụ.
+**Exercise 4 — Enum changes.** Adding `PAYMENT_REVIEW` to response `status` passes the diff tool as non-breaking. Can we merge immediately? **Answer:** Check exhaustive switches/closed-enum SDKs in clients, add fallbacks and contract tests, and review business behavior.
 
-**Bài 5 — Drift trong Spring.** OAS hứa POST tạo đơn trả 201 + Location; controller được sửa thành 200 không Location. **Đáp án:** Build Java có thể vẫn xanh nhưng contract test phải thất bại; sửa implementation hoặc thảo luận migration trước khi đổi contract.
+**Exercise 5 — Drift in Spring.** OAS promises order creation returns `201 + Location`; the controller is changed to return `200` with no `Location`. **Answer:** Java builds may stay green, yet contract tests must fail; fix the implementation or discuss migration before altering the contract.
 
-## 12. Checklist và kết luận
+## 12. Checklist and Conclusion
 
-- [ ] Candidate OAS được parse/validate đúng phiên bản, $ref và parameter?
-- [ ] Ruleset lint đã pin, mức error/warning rõ, có owner xử lý?
-- [ ] Diff so với **artifact đã phát hành** của đúng API version?
-- [ ] Đã kiểm tra cả request và response, status/header/media type, security và enum?
-- [ ] Có review semantic changes ngoài OAS như pagination, lũy đẳng và side effects?
-- [ ] MockMvc/integration/consumer tests kiểm tra HTTP thực và quyền tenant?
-- [ ] Breaking change có migration/versioning, thông báo và ngoại lệ được duyệt?
-- [ ] CI không để PR sửa baseline, tải $ref không tin cậy hoặc dùng production secret?
-- [ ] Contract được publish gắn với đúng build/release sau khi gates đạt?
+- [ ] Candidate OAS parsed/validated for exact version, `$ref`, and parameters?
+- [ ] Lint ruleset pinned, error/warning levels clear, with assigned owners?
+- [ ] Diffed against the **published artifact** of the matching API version?
+- [ ] Checked both requests and responses, statuses/headers/media types, security, and enums?
+- [ ] Reviewed semantic changes outside OAS such as pagination, idempotency, and side effects?
+- [ ] MockMvc/integration/consumer tests verify real HTTP and tenant permissions?
+- [ ] Breaking changes have migration/versioning plans, notices, and approved exceptions?
+- [ ] CI prevents PRs from modifying baselines, fetching untrusted `$ref`s, or exposing production secrets?
+- [ ] Contract published alongside the exact verified build/release after gates pass?
 
-**Kết luận:** **Validate** kiểm tra cấu trúc, **lint** giữ quy ước, **semantic diff** phát hiện rủi ro tương thích và **contract/security tests** xác minh runtime. Kết hợp CI, baseline phát hành và review để API tiến hóa an toàn; không công cụ nào thay thế kiểm thử HTTP thực tế.
+**Conclusion:** **Validation** checks structure, **linting** enforces conventions, **semantic diffing** surfaces compatibility risks, and **contract/security tests** verify runtime. Combine CI, released baselines, and human review to evolve APIs safely; no tool replaces real HTTP testing.

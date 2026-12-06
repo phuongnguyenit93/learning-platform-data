@@ -1,75 +1,75 @@
-# Sinh tài liệu, mock server và SDK từ cùng hợp đồng
+# Generating Documentation, Mock Servers, and SDKs from One Contract
 
-## 1. Bài toán: ba nhóm làm việc trên ba cách hiểu khác nhau
+## 1. Problem: Three Teams Working from Three Different Interpretations
 
-Backend trả **201 Created** với trường **orderId**, docs nói **200 OK** với **id**, SDK gửi **totalAmount** nhưng server đòi **totalMinorUnit**: ba nhóm có ba bản hợp đồng khác nhau nên tích hợp thất bại.
+Backend returns **201 Created** with an **orderId** field, docs say **200 OK** with **id**, and the SDK sends **totalAmount** while the server expects **totalMinorUnit**: three teams hold three different contracts, so integration fails.
 
-Giải pháp: dùng **một hợp đồng OpenAPI có quản lý phiên bản**:
+Solution: use **one version-controlled OpenAPI contract**:
 
 ~~~mermaid
 flowchart TD
-    A["OpenAPI 3.1: hợp đồng gốc"] --> B["Tài liệu tương tác"]
+    A["OpenAPI 3.1: source contract"] --> B["Interactive docs"]
     A --> C["Mock server"]
-    A --> D["SDK và kiểu dữ liệu"]
+    A --> D["SDK and data types"]
     A --> E["Schema/contract tests"]
-    F["Backend Java/Spring"] --> E
-    E --> G{"Đúng hợp đồng?"}
-    G -->|Không| H["Sửa mã hoặc cập nhật hợp đồng có kiểm soát"]
-    G -->|Có| I["Phát hành"]
+    F["Java/Spring backend"] --> E
+    E --> G{"Matches contract?"}
+    G -->|No| H["Fix code or update contract under control"]
+    G -->|Yes| I["Release"]
 ~~~
 
-**Docs, mock và SDK phải được sinh từ cùng một phiên bản hợp đồng.** Khi API đổi field/status, phải review, kiểm chứng và phát hành đồng bộ.
+**Docs, mocks, and SDKs must be generated from the same contract version.** When the API changes fields or statuses, review, verify, and release them in sync.
 
-Bài thuộc chương **Hợp đồng OpenAPI** trong **INTEGRATION_API_REST**, kết nối resource/URI, HTTP methods/status, dữ liệu, phân trang, cache, idempotency, bảo mật, xử lý lỗi và Java/Spring. Trọng tâm là **chuỗi docs–mock–SDK**, không lặp lại toàn bộ cú pháp OpenAPI.
+This lesson belongs to the **OpenAPI Contracts** chapter in **INTEGRATION_API_REST**, connecting resources/URIs, HTTP methods/statuses, data, pagination, caching, idempotency, security, error handling, and Java/Spring. The focus is the **docs–mock–SDK chain**, rather than repeating all OpenAPI syntax.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **source of truth**, tài liệu render, mock và SDK được sinh.
-- Thiết kế một hợp đồng OpenAPI 3.1 đủ rõ để ba đầu ra có cùng semantics.
-- Xây quy trình **lint → validate → generate → test → publish** có thể tái lập.
-- Tích hợp với Java/Spring mà không coi annotation hoặc code generator là bằng chứng hợp đồng đúng.
-- Xác định giới hạn của mock, bảo vệ dữ liệu mẫu/secrets và kiểm thử breaking changes.
+- Distinguish the **source of truth**, rendered docs, mocks, and generated SDKs.
+- Design an OpenAPI 3.1 contract clear enough for all three outputs to share the same semantics.
+- Build a reproducible **lint → validate → generate → test → publish** workflow.
+- Integrate with Java/Spring without treating annotations or code generators as proof of contract correctness.
+- Identify mock limitations, protect sample data/secrets, and test breaking changes.
 
-## 2. Hợp đồng gốc phải mô tả những gì?
+## 2. What Must the Source Contract Describe?
 
-Một OpenAPI document không chỉ liệt kê path. Để làm nguồn chung cho tài liệu, mock và SDK, nó cần quy định:
+An OpenAPI document does not merely list paths. To serve as a single source for docs, mocks, and SDKs, it must define:
 
-| Thành phần | Ví dụ | Tại sao ảnh hưởng cả ba đầu ra? |
+| Component | Example | Why It Affects All Three Outputs |
 | --- | --- | --- |
-| **Paths và methods** | GET /orders/{orderId}, POST /orders | Định tuyến trong mock; hàm gọi trong SDK; trang endpoint trong tài liệu. |
-| **operationId** | getOrder, createOrder | Tên hàm ổn định hơn so với để generator tự suy đoán. |
-| **Parameters** | orderId dạng UUID; limit 1–100 | Mock kiểm tra input; SDK nhận đúng kiểu; người dùng biết giới hạn. |
-| **Request body** | CreateOrder, required fields | Sinh model và validation; minh họa payload hợp lệ. |
-| **Responses** | 200, 201, 400, 401, 404, 422 | SDK nhận diện kết quả/lỗi; mock phát được phản hồi; docs giải nghĩa. |
-| **Media type** | application/json, application/problem+json | Quyết định serialization và parse lỗi. |
-| **Security** | BearerAuth | Cho biết cơ chế xác thực; không tự cài phân quyền. |
-| **Examples** | Đơn CREATED với ID cụ thể | Dữ liệu dễ xem trong docs và dùng làm mock response. |
-| **Schema constraints** | enum, minimum, nullable | Kiểu sinh, validate contract và sinh dữ liệu mock. |
+| **Paths and methods** | `GET /orders/{orderId}`, `POST /orders` | Mock routing; SDK methods; endpoint pages in docs. |
+| **operationId** | `getOrder`, `createOrder` | Predictable function names instead of generator guesses. |
+| **Parameters** | UUID `orderId`; `limit` 1–100 | Mock checks input; SDK types parameters; readers learn limits. |
+| **Request body** | `CreateOrder`, required fields | Generates models and validation; illustrates valid payloads. |
+| **Responses** | `200`, `201`, `400`, `401`, `404`, `422` | SDK distinguishes outcomes/errors; mocks serve responses; docs explain them. |
+| **Media types** | `application/json`, `application/problem+json` | Determines serialization and error parsing. |
+| **Security** | `BearerAuth` | States authentication mechanism; does not implement authorization. |
+| **Examples** | `CREATED` order with concrete ID | Easy to read in docs and usable as mock responses. |
+| **Schema constraints** | `enum`, `minimum`, nullable | Generated types, contract validation, and mock data generation. |
 
-Phải phân biệt **hợp đồng mô tả** với **thực thi runtime**. Ghi **401** trong OpenAPI không làm endpoint tự bắt buộc đăng nhập; thêm **minimum: 1** không bảo đảm database đã chặn giá trị âm; khai báo **application/problem+json** không tự sinh bộ xử lý lỗi đúng.
+Distinguish **contract description** from **runtime enforcement**. Listing **401** in OpenAPI does not make an endpoint require login automatically; adding **minimum: 1** does not guarantee the database rejects negative values; declaring **application/problem+json** does not create a proper error handler.
 
-### 2.1. Nguồn sự thật và sản phẩm phái sinh
+### 2.1. Source of Truth and Derived Artifacts
 
-Ví dụ: **contracts/orders/openapi.yaml** là nguồn review; **dist/openapi.yaml**, **dist/docs/** và **generated/clients/** là đầu ra sinh theo cùng commit/toolchain. Không sửa SDK sinh thủ công rồi quên cập nhật contract gốc.
+For example: **`contracts/orders/openapi.yaml`** is the reviewed source; **`dist/openapi.yaml`**, **`dist/docs/`**, and **`generated/clients/`** are outputs built from the exact same commit and toolchain. Never edit generated SDKs manually and forget to update the source contract.
 
-### 2.2. Design-first, code-first và kết hợp
+### 2.2. Design-First, Code-First, and Hybrid
 
-- **Design-first:** viết OpenAPI, review hợp đồng trước, sau đó sinh docs/mock/SDK và triển khai backend. Phù hợp khi nhiều nhóm tiêu thụ API song song.
-- **Code-first:** dùng annotation/introspection của Java/Spring để sinh OpenAPI từ controller/DTO rồi tạo các sản phẩm khác. Nhanh cho backend đã chạy, nhưng tài liệu có thể vô tình phản ánh chi tiết framework hoặc thiếu lỗi/quyền không được khai báo.
-- **Hybrid:** duy trì contract gốc được review, đồng thời sinh bản quan sát được từ ứng dụng và **diff/kiểm thử** để phát hiện sai lệch. Không trộn hai nguồn mà không có bước hòa giải.
+- **Design-first:** write OpenAPI, review the contract first, then generate docs/mocks/SDKs and implement the backend. Best when multiple teams consume the API in parallel.
+- **Code-first:** use Java/Spring annotations/introspection to emit OpenAPI from controllers/DTOs and derive other outputs. Fast for an existing backend, yet documentation can accidentally leak framework details or omit undocumented errors/permissions.
+- **Hybrid:** maintain a reviewed source contract while also generating an observable spec from the app and **diffing/testing** to catch drift. Never mix two sources without a reconciliation step.
 
-Chọn hướng nào cũng cần **chỉ rõ artifact nào là bản hợp đồng được phát hành**, ai có quyền thay, và CI phát hiện khác biệt như thế nào.
+Whichever path you choose, **explicitly name which artifact is the published contract**, who may change it, and how CI detects divergence.
 
-## 3. Một ví dụ OpenAPI 3.1 dùng chung
+## 3. A Shared OpenAPI 3.1 Example
 
-Ví dụ Orders API gồm **POST tạo đơn** và **GET đọc đơn**, đủ minh họa mô hình, status, header và lỗi; UUID và dữ liệu đều giả định.
+This Orders API example covers **POST create order** and **GET read order**, sufficient to illustrate models, statuses, headers, and errors; UUIDs and data are synthetic.
 
 ~~~yaml
 openapi: 3.1.0
 info:
   title: Orders API
   version: 1.0.0
-  description: Quản lý đơn hàng của người dùng đã xác thực.
+  description: Manage orders for authenticated users.
 servers:
   - url: https://api.example.com
 tags:
@@ -81,7 +81,7 @@ paths:
     post:
       tags: [Orders]
       operationId: createOrder
-      summary: Tạo đơn hàng
+      summary: Create an order
       requestBody:
         required: true
         content:
@@ -94,11 +94,11 @@ paths:
               note: null
       responses:
         '201':
-          description: Đã tạo đơn
+          description: Order created
           headers:
             Location:
               required: true
-              description: URI của đơn mới.
+              description: URI of the new order.
               schema: {type: string, format: uri-reference}
           content:
             application/json:
@@ -112,11 +112,11 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
-          description: Chưa xác thực hợp lệ
+          description: Missing or invalid authentication
         '403':
-          description: Không được phép tạo đơn
+          description: Not permitted to create order
         '422':
-          description: Dữ liệu hợp lệ về cú pháp nhưng sai quy tắc nhập
+          description: Syntactically valid data violating input rules
           content:
             application/problem+json:
               schema:
@@ -125,7 +125,7 @@ paths:
     get:
       tags: [Orders]
       operationId: getOrder
-      summary: Đọc một đơn hàng
+      summary: Read an order
       parameters:
         - in: path
           name: orderId
@@ -133,17 +133,17 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         '200':
-          description: Đơn hàng có quyền truy cập
+          description: Accessible order
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
         '401':
-          description: Chưa xác thực hợp lệ
+          description: Missing or invalid authentication
         '403':
-          description: Không có quyền đọc đơn
+          description: Not permitted to read order
         '404':
-          description: Không tìm thấy hoặc được che theo chính sách
+          description: Not found or hidden by policy
 components:
   securitySchemes:
     BearerAuth:
@@ -177,7 +177,7 @@ components:
         code: {type: string}
   responses:
     BadRequest:
-      description: Request không hợp lệ
+      description: Invalid request
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
@@ -188,19 +188,19 @@ components:
             code: INVALID_REQUEST
 ~~~
 
-Ví dụ chỉ có một số endpoint; production cần thêm phân trang, lọc/sort, idempotency khi cần, rate limit, cache/ETag và lỗi 5xx. **BearerAuth** khai báo cơ chế xác thực, không tự thực thi quyền hay kiểm tra token.
+This example includes only a few endpoints; production also needs pagination, filtering/sorting, idempotency where required, rate limits, caching/ETags, and 5xx errors. **BearerAuth** declares the authentication mechanism without enforcing permissions or verifying tokens itself.
 
-### 3.1. Những chi tiết ảnh hưởng code generation
+### 3.1. Details That Affect Code Generation
 
-- **operationId** phải nhất quán và duy nhất: **getOrder** sinh thành method dễ đoán hơn tên tự suy diễn từ đường dẫn.
-- **required** là về việc field **phải xuất hiện**, còn **type: [string, 'null']** cho phép giá trị null. Với Order, **note** bắt buộc xuất hiện nhưng có thể null; với CreateOrder, **note** tùy chọn và cũng có thể null.
-- OpenAPI **3.1** dùng cách khai báo schema tương thích JSON Schema, nên không cần trường **nullable: true** kiểu 3.0 cho ví dụ này. Không phải generator nào cũng có cùng mức hỗ trợ 3.1; kiểm chứng với phiên bản toolchain đã pin.
-- **format: uuid, int64** giúp tooling diễn giải nhưng mức độ kiểm tra format có thể khác nhau. Không xem chúng là thay thế kiểm tra và giới hạn dữ liệu ở runtime.
-- **additionalProperties: false** trong CreateOrder là quyết định hợp đồng: client gửi field lạ không hợp lệ theo schema; backend phải thực thi nếu muốn giữ cam kết đó.
-- **201 + Location** là semantics tạo resource. SDK cần cho phép đọc cả body lẫn header quan trọng, không chỉ trả một model bỏ mất Location.
-- Dùng **application/problem+json** giúp client phân biệt lỗi có cấu trúc với body Order; client phải dựa vào status/media type, không giả định mọi response là Order.
+- **operationId** must be consistent and unique: **`getOrder`** generates far cleaner method names than guessing from the path.
+- **required** means the field **must appear**, whereas **type: [string, 'null']** permits a `null` value. In `Order`, **`note`** must appear and can be null; in `CreateOrder`, **`note`** is optional and can also be null.
+- OpenAPI **3.1** uses JSON Schema-compatible syntax, so 3.0-style **`nullable: true`** is unnecessary in this example. Not every generator shares the same 3.1 support level; verify with your pinned toolchain version.
+- **format: uuid, int64** helps tools interpret types, though format validation strictness varies. Never treat them as substitutes for runtime validation and bounds checking.
+- **additionalProperties: false** on `CreateOrder` is a contract choice: extra client fields are schema-invalid; the backend must enforce this if keeping the promise.
+- **201 + Location** expresses resource creation semantics. SDKs should expose both the body and key headers rather than returning only a model that drops `Location`.
+- Using **application/problem+json** helps clients distinguish structured errors from an `Order` body; clients must check status/media type instead of assuming every response is an `Order`.
 
-### 3.2. Bản ghi HTTP phải khớp với schema
+### 3.2. HTTP Transcripts Must Match the Schema
 
 ~~~http
 POST /orders HTTP/1.1
@@ -222,94 +222,94 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là hai thông điệp HTTP liên tiếp đặt chung để dễ đọc. **Contract test** phải xác minh server trả **201**, có **Location** và body tương thích với Order. Chỉ nhìn JSON không đủ; HTTP status và header cũng là hợp đồng.
+These are two consecutive HTTP messages shown together for readability. **Contract tests** must verify the server returns **201**, includes **Location**, and emits a body compatible with `Order`. Inspecting JSON alone is insufficient; HTTP status codes and headers are also part of the contract.
 
-## 4. Sinh tài liệu từ cùng contract
+## 4. Generating Documentation from the Same Contract
 
-Swagger UI, Redoc và các trình xem OpenAPI có thể sinh trang tham chiếu gồm:
+Swagger UI, Redoc, and OpenAPI viewers can generate reference portals showing:
 
-- Danh sách endpoint và method theo **tags**; mô tả từ **summary/description**.
-- Parameters, bắt buộc hay tùy chọn, kiểu dữ liệu và ví dụ.
-- Request/response schema, status và headers.
-- Cơ chế security được khai báo và giao diện thử request trong môi trường thích hợp.
+- Endpoints and methods grouped by **tags**, with descriptions from **summary/description**.
+- Parameters, required vs. optional flags, data types, and examples.
+- Request/response schemas, statuses, and headers.
+- Declared security schemes and interactive request runners in suitable environments.
 
-Quy trình: **review → lint/validate → bundle $ref → render docs → publish theo version** gắn với bản SDK/backend tương ứng.
+Workflow: **review → lint/validate → bundle `$ref` → render docs → versioned publish** tied to the matching SDK/backend release.
 
-Một bộ lệnh **minh họa** (cần cài đặt toolchain phù hợp, pin phiên bản và xem tài liệu CLI của công cụ đang dùng):
+An **illustrative** command set (install an appropriate toolchain, pin versions, and check CLI docs for your tool):
 
 ~~~bash
-# Kiểm tra quy tắc mô tả và cấu trúc.
+# Check description rules and structure.
 npx @redocly/cli lint openapi.yaml
 
-# Tạo bản bundle khi spec tách thành nhiều file $ref.
+# Produce a bundled spec when split across multiple $ref files.
 npx @redocly/cli bundle openapi.yaml --output dist/openapi.yaml
 
-# Ví dụ sinh HTML tài liệu tĩnh từ chính bản bundle.
+# Generate static HTML docs from the exact bundled spec.
 npx @redocly/cli build-docs dist/openapi.yaml --output dist/docs.html
 ~~~
 
-**Docs đúng cú pháp không chứng minh runtime đúng**: mô tả 201/401 nhưng server có thể trả 200 hoặc bỏ xác thực. Cần contract tests.
+**Syntactically valid docs do not prove runtime correctness**: docs might state 201/401 while the server returns 200 or skips authentication. Contract tests are required.
 
-### 4.1. Tài liệu cho con người cần thêm quyết định nghiệp vụ
+### 4.1. Human Documentation Still Needs Business Decisions
 
-Các quy tắc như TTL cursor, chuyển trạng thái, quyền xem đơn và nâng cấp SDK cần mô tả ở description/policy. **Examples phải dùng dữ liệu giả**, không chứa JWT, API key hay PII.
+Rules like cursor TTL, state transitions, order visibility, and SDK upgrade policies must be written in descriptions/policies. **Examples must use synthetic data**, never containing JWTs, API keys, or PII.
 
-## 5. Sinh mock server: tích hợp trước khi backend sẵn sàng
+## 5. Generating Mock Servers: Integrating Before the Backend Is Ready
 
-Mock trả response theo OpenAPI để frontend/mobile tích hợp sớm và thử trạng thái lỗi hiếm.
+Mocks return responses based on OpenAPI so frontend/mobile teams can integrate early and test rare error states.
 
-Ví dụ công cụ có thể dùng **Prism** hoặc một mock engine khác hiểu OpenAPI:
+For example, using **Prism** or another OpenAPI-aware mock engine:
 
 ~~~bash
-# Minh họa; cài đặt/pin phiên bản công cụ trong dự án.
+# Illustrative; install and pin the tool version in the project.
 npx @stoplight/prism-cli mock openapi.yaml
 ~~~
 
-Client gọi **GET /orders/{orderId}** hoặc **POST /orders** tới mock; hành vi tùy engine và cách chọn response.
+Clients call **GET /orders/{orderId}** or **POST /orders** against the mock; behavior depends on the engine and response-selection rules.
 
-### 5.1. Hai kiểu mock thường gặp
+### 5.1. Two Common Mock Modes
 
-| Kiểu | Kết quả | Khi dùng |
+| Mode | Result | When to Use |
 | --- | --- | --- |
-| **Static/example-based** | Trả example đã khai báo cho status/schema được chọn. | Demo, UI snapshot, hợp đồng với đối tác, test phản hồi dễ lặp lại. |
-| **Dynamic/schema-based** | Sinh dữ liệu hợp schema, có thể thay đổi mỗi lần. | Thử bộ hiển thị với nhiều giá trị, phát hiện null/enum/độ dài. |
+| **Static/example-based** | Returns declared examples for the selected status/schema. | Demos, UI snapshots, partner agreements, deterministic response tests. |
+| **Dynamic/schema-based** | Generates schema-valid data that can vary on each call. | Stress-testing UI rendering across varied values, catching null/enum/length issues. |
 
-Mock có thể dùng example **201 Order** từ POST, nhưng một mock stateless thường **không lưu đơn đã tạo để GET ở request sau**. Tương tự, nếu thêm API phân trang vào hợp đồng, example cursor không tự tạo cơ chế phân trang thật.
+A mock can serve the **201 Order** example from POST, yet a stateless mock usually **does not persist the created order for a subsequent GET**. Likewise, adding pagination to a contract does not make example cursors implement real paging.
 
-### 5.2. Mock được gì và không được gì?
+### 5.2. What Mocks Can and Cannot Prove
 
-**Mock có thể** kiểm tra route/schema và trả status, example, headers. **Mock thuần không chứng minh** phân quyền tenant, transaction, idempotency, cache, workflow, hiệu năng hay dữ liệu được lưu thật.
+**Mocks can** validate routes/schemas and return statuses, examples, and headers. **Stateless mocks cannot prove** tenant authorization, transactions, idempotency, caching, workflows, performance, or real persistence.
 
-Chẳng hạn, contract cho phép **201** khi POST, mock phát 201 dù không hề ghi đơn hàng. Nếu sau đó GET cùng ID, mock có thể trả dữ liệu ví dụ không liên quan. Khi cần kiểm tra workflow:
+For example, the contract specifies **201** on POST, so the mock emits 201 without saving anything. A follow-up GET with the same ID may return unrelated example data. When testing multi-step workflows:
 
-1. Dùng **stateful mock** với kịch bản xác định trạng thái nếu engine hỗ trợ.
-2. Hoặc bổ sung **integration test** trên backend/DB thật để chứng minh hành vi sau POST.
+1. Use a **stateful mock** with deterministic state scripts if the engine supports it.
+2. Or add **integration tests** against a real backend/DB to prove post-POST behavior.
 
-Mock phải dùng fixture giả và không được thay backend production.
+Mocks must use synthetic fixtures and must never replace a production backend.
 
-### 5.3. Client phải thử response lỗi
+### 5.3. Clients Must Test Error Responses
 
-Với Orders API, UI cần xử lý cả **400 Problem Details**, **401** khi thiếu token, **403** không có quyền, **404** khi đơn không tồn tại và **422** khi dữ liệu nhập không hợp lệ. Có thể cấu hình scenario hoặc response-selection của mock engine; **đừng mặc định gửi request lỗi sẽ khiến mọi mock tự sinh đúng mã lỗi**.
+For Orders API, the UI must handle **400 Problem Details**, **401** on missing tokens, **403** when unauthorized, **404** when missing, and **422** on invalid input. You can configure mock engine scenarios or response-selection headers; **do not assume sending an invalid request makes every mock emit the exact expected error code automatically**.
 
-Một phép thử nhanh với mock:
+A quick mock test plan:
 
 ~~~text
-Kịch bản A: GET order -> 200 Order
-Kịch bản B: POST order -> 201 + Location
-Kịch bản C: POST thiếu totalMinorUnit -> lỗi theo chính sách contract
-Kịch bản D: GET order chưa có quyền -> 403 hoặc 404 theo chính sách
+Scenario A: GET order -> 200 Order
+Scenario B: POST order -> 201 + Location
+Scenario C: POST missing totalMinorUnit -> error per contract policy
+Scenario D: GET unauthorized order -> 403 or 404 per policy
 ~~~
 
-**C/D cần cấu hình mock riêng** nếu engine chỉ phát example thành công; mock chạy được không chứng minh validation/security backend.
+**C/D require explicit mock configuration** if the engine defaults to returning success examples; a working mock does not prove backend validation or security.
 
-## 6. Sinh SDK từ contract
+## 6. Generating SDKs from the Contract
 
-SDK generator đọc OpenAPI để tạo **request builder, client method, models, serializer/deserializer và cơ chế xử lý HTTP** tùy ngôn ngữ/kiểu thư viện. Công cụ phổ biến là OpenAPI Generator; một hướng khác là generator chuyên biệt cho hệ sinh thái TypeScript/Java/Kotlin.
+SDK generators read OpenAPI to produce **request builders, client methods, models, serializers/deserializers, and HTTP handling** suited to each language/library style. OpenAPI Generator is common; ecosystem-specific generators for TypeScript/Java/Kotlin are another option.
 
-Ví dụ:
+Example:
 
 ~~~bash
-# Cần pin phiên bản generator trong package lock/container CI.
+# Pin generator versions in package locks / CI containers.
 npx @openapitools/openapi-generator-cli generate \
   -i dist/openapi.yaml \
   -g typescript-fetch \
@@ -321,35 +321,35 @@ npx @openapitools/openapi-generator-cli generate \
   -o generated/java-client
 ~~~
 
-Tên package và option cụ thể còn tùy phiên bản generator. **Không chạy sinh SDK vào thư mục mã viết tay** nếu chưa có chiến lược overwrite; output sinh lại nên cách ly và có tài liệu về việc người dùng được sửa phần nào.
+Package names and options vary by generator version. **Never generate an SDK into a hand-written source directory** without an overwrite strategy; isolate generated output and document what consumers may customize.
 
-### 6.1. Các đầu ra dự kiến
+### 6.1. Expected Outputs
 
-Từ **operationId: getOrder**, một SDK TypeScript có thể cung cấp method tương đương **getOrder(orderId)**; từ **CreateOrder**, nó sinh kiểu dữ liệu cho customerId, totalMinorUnit và note. SDK Java có thể sinh model, API class và lời gọi HTTP tương ứng.
+From **operationId: getOrder**, a TypeScript SDK may expose a method like **`getOrder(orderId)`**; from **CreateOrder**, it emits types for `customerId`, `totalMinorUnit`, and `note`. A Java SDK emits models, API classes, and HTTP calls.
 
-Đây là **mô tả ý tưởng**, không cam kết chữ ký method giống hệt giữa các generator/template. Có generator đặt API method trong lớp **OrdersApi**, có generator dùng optional object arguments; trường **nullable/optional** và enum cũng được ánh xạ khác nhau.
+This is a **conceptual illustration**, not a guarantee of identical method signatures across generators/templates. Some generators place methods on **`OrdersApi`**, others use optional parameter objects; **nullable/optional** fields and enums also map differently.
 
-**Bốn điểm phải kiểm tra SDK:**
+**Four areas to verify in generated SDKs:**
 
-1. **Kiểu:** UUID, số nguyên 64-bit, enum, null, optional được xử lý đúng. Ở JavaScript, số nguyên vượt **Number.MAX_SAFE_INTEGER** có thể mất độ chính xác; cần chính sách kiểu/serializer phù hợp.
-2. **HTTP:** response 201, Location, header Authorization, 400/422 Problem Details không bị mất hoặc bị parse như Order.
-3. **Runtime:** cấu hình base URL, timeout, retry, cancellation, TLS, proxy và phiên bản runtime được hỗ trợ.
-4. **Tương thích:** public SDK API có thể thay đổi giữa các bản generator **ngay cả khi OpenAPI không đổi**; cần test và version riêng cho SDK.
+1. **Types:** UUIDs, 64-bit integers, enums, nulls, and optionals are handled accurately. In JavaScript, integers above **`Number.MAX_SAFE_INTEGER`** lose precision; define a type/serialization policy if needed.
+2. **HTTP:** 201 responses, `Location`, `Authorization` headers, and 400/422 Problem Details are preserved instead of lost or misparsed as `Order`.
+3. **Runtime:** base URL config, timeouts, retries, cancellation, TLS, proxies, and supported runtime versions.
+4. **Compatibility:** public SDK APIs can change across generator releases **even when OpenAPI has not changed**; test and version SDKs independently.
 
-### 6.2. SDK không thay thế business logic
+### 6.2. SDKs Do Not Replace Business Logic
 
-Generator không thể tự quyết định:
+Generators cannot decide:
 
-- Token có còn hiệu lực hay phải refresh theo luồng OIDC/OAuth2 của ứng dụng.
-- Retry **POST /orders** có an toàn không nếu mạng đứt sau khi server đã commit.
-- Có được hiển thị đơn thuộc tenant khác không.
-- Client nên merge dữ liệu khi GET danh sách thay đổi giữa hai trang ra sao.
+- Whether a token is still valid or must be refreshed via the app's OIDC/OAuth2 flow.
+- Whether retrying **POST /orders** is safe after a network drop following server commit.
+- Whether another tenant's order may be displayed.
+- How the client should merge list pages when items shift between two page fetches.
 
-Đó là **quy tắc ứng dụng**, không được sinh tự động chỉ từ schema.
+Those are **application rules**, never auto-generated from schemas alone.
 
-## 7. Ghép contract với backend Java/Spring
+## 7. Connecting the Contract to a Java/Spring Backend
 
-Với Spring Boot, một controller có thể hiện thực POST và GET theo hợp đồng mẫu:
+With Spring Boot, a controller can implement POST and GET per the sample contract:
 
 ~~~java
 import java.net.URI;
@@ -388,46 +388,46 @@ class OrdersController {
 }
 ~~~
 
-**Mẫu minh họa** chưa có validation, Problem Details, transaction hay security. Service phải kiểm tra tenant/quyền, dữ liệu và trạng thái. JSON response phải có **note: null** khi schema yêu cầu field này, không cấu hình serializer loại bỏ.
+This **illustrative sample** omits validation, Problem Details, transactions, and security. The service must verify tenant/permissions, inputs, and state. JSON responses must include **`note: null`** when required by the schema—do not configure serializers to strip it.
 
-### 7.1. Đối chiếu Spring runtime với contract
+### 7.1. Checking Spring Runtime Against the Contract
 
-| Contract nói | Backend phải thực hiện |
+| Contract States | Backend Must Implement |
 | --- | --- |
-| POST /orders trả **201** | Không trả 200 theo mặc định; phát **Location** đúng. |
-| **totalMinorUnit >= 0**, customerId UUID | Kiểm tra input và quyết định lỗi **400/422** theo policy. |
-| POST có **BearerAuth** | Security filter xác thực; service phân quyền. |
-| GET ID không tồn tại trả **404** | Không để NullPointerException thành 500. |
-| Lỗi 400 là **Problem Details** | Exception handler dùng media type/schema đã công bố. |
-| **note** nullable trong Order | Serialization khớp schema kể cả khi null. |
+| `POST /orders` returns **201** | Do not return 200 by default; emit accurate **Location**. |
+| **`totalMinorUnit >= 0`**, `customerId` UUID | Validate inputs and map **400/422** per policy. |
+| POST requires **BearerAuth** | Security filter authenticates; service authorizes. |
+| GET missing ID returns **404** | Never let `NullPointerException` turn into 500. |
+| 400 error uses **Problem Details** | Exception handler emits published media type/schema. |
+| **`note`** nullable in `Order` | Serialization matches schema even when null. |
 
-Có thể sinh bản OpenAPI từ **springdoc/@Operation** rồi diff với contract gốc, nhưng annotation có thể thiếu lỗi nghiệp vụ, quyền và hành vi proxy. **/v3/api-docs** không phải runtime contract test.
+You can generate OpenAPI from **`springdoc`/`@Operation`** and diff it against the source contract, yet annotations can omit business errors, permissions, and proxy behavior. **`/v3/api-docs` is not a runtime contract test**.
 
-## 8. CI/CD: một đầu vào, nhiều đầu ra, không được drift
+## 8. CI/CD: One Input, Multiple Outputs, Zero Drift
 
-Quy trình triển khai nên coi OpenAPI là một **artifact có phiên bản và kiểm soát thay đổi**:
+Deployment pipelines should treat OpenAPI as a **versioned, change-controlled artifact**:
 
 ~~~mermaid
 flowchart TD
-    A["Pull request sửa openapi.yaml"] --> B["Parse + lint + validate + bundle"]
+    A["Pull request edits openapi.yaml"] --> B["Parse + lint + validate + bundle"]
     B --> C["Breaking-change check"]
-    C --> D["Sinh docs và SDK trong môi trường pin toolchain"]
-    D --> E["Build/typecheck SDK"]
-    E --> F["Contract + integration tests với backend"]
-    F --> G["Publish spec, docs và SDK có version"]
+    C --> D["Generate docs and SDKs in pinned toolchain"]
+    D --> E["Build/typecheck SDKs"]
+    E --> F["Contract + integration tests against backend"]
+    F --> G["Publish versioned spec, docs, and SDK"]
 ~~~
 
-### 8.1. Các cổng kiểm tra nên có
+### 8.1. Recommended Check Gates
 
-1. **Syntax/structure:** YAML hợp lệ, version OpenAPI đúng, các **$ref** resolve được, không trùng **operationId**, path parameters phù hợp với URI.
-2. **Lint style:** đường dẫn, tên, tag, status, header, lỗi, security và description theo convention của tổ chức.
-3. **Compatibility:** so bản mới với bản đang phát hành, xác định thay đổi phá vỡ consumer; review ngoại lệ có căn cứ.
-4. **Generation:** sinh docs và SDK từ **cùng bản bundle**; toolchain/version/config được pin và truy vết theo commit.
-5. **Build/typecheck:** SDK sinh được phải biên dịch, import được và chạy smoke test với runtime mục tiêu.
-6. **Runtime contract tests:** API đang chạy phải trả status, body, Content-Type, headers đúng hợp đồng, cả happy path và lỗi.
-7. **Publish:** gắn tag/version/commit cho OpenAPI, docs, mock fixture và SDK; không phát hành chéo phiên bản không tương thích.
+1. **Syntax/structure:** valid YAML, valid OpenAPI version, all **`$ref`** targets resolve, unique **`operationId`**, path parameters match URIs.
+2. **Lint style:** paths, names, tags, statuses, headers, errors, security, and descriptions follow organizational conventions.
+3. **Compatibility:** compare the candidate against the currently published version, flag consumer-breaking changes, and require justified review for exceptions.
+4. **Generation:** build docs and SDKs from the **exact same bundled spec**; pin toolchains/versions/configs and trace them to commits.
+5. **Build/typecheck:** generated SDKs compile, import cleanly, and pass smoke tests on target runtimes.
+6. **Runtime contract tests:** the running API returns matching statuses, bodies, `Content-Type`, and headers across both happy paths and errors.
+7. **Publish:** tag/version/commit OpenAPI, docs, mock fixtures, and SDKs together; never cross-publish incompatible versions.
 
-Một pipeline giả mã:
+Pseudocode pipeline:
 
 ~~~yaml
 steps:
@@ -445,46 +445,46 @@ steps:
     run: run-authenticated-contract-and-integration-tests
 ~~~
 
-**contract-diff**, **generate-from-contract** và hai lệnh test là **giả mã**, cần thay bằng tool thật. Nếu commit SDK sinh, CI nên sinh lại rồi fail nếu có diff chưa review.
+**`contract-diff`**, **`generate-from-contract`**, and the two test commands are **pseudocode**—replace them with real tools. If generated SDKs are committed, CI should regenerate them and fail on unreviewed diffs.
 
-### 8.2. Tính tái lập quan trọng hơn “máy tôi chạy được”
+### 8.2. Reproducibility Beats "Works on My Machine"
 
-Pin generator/template, Java/Node, lint rules và lockfile/container. Lưu **contract version, generator version, config**. Nâng generator có thể làm **SDK breaking** dù HTTP contract không đổi.
+Pin generators/templates, Java/Node versions, lint rules, and lockfiles/containers. Record **contract version, generator version, and config**. Upgrading a generator can introduce **breaking SDK changes** even when the HTTP contract stays identical.
 
-## 9. Bảo mật khi docs, mock và SDK dùng chung hợp đồng
+## 9. Security When Docs, Mocks, and SDKs Share a Contract
 
-**OpenAPI mô tả security; không tự thực thi quyền.** Ba rủi ro:
+**OpenAPI describes security; it does not enforce permissions.** Three risks:
 
-| Lớp | Rủi ro | Biện pháp |
+| Layer | Risk | Mitigation |
 | --- | --- | --- |
-| **Docs** | Công khai nội bộ endpoint, ví dụ chứa PII/JWT, nút “Try it out” gọi nhầm production. | Tách public/internal docs; dùng dữ liệu giả; cấu hình origin và auth theo môi trường; không nhúng secret. |
-| **Mock** | Mock trả dữ liệu từ production hoặc bị người ngoài dùng để giả mạo backend; auth mô phỏng bị hiểu là auth thật. | Fixture tổng hợp, môi trường cô lập, giới hạn truy cập, mock URL/hostname khác production. |
-| **SDK** | Ghi log token, chuyển Authorization sang host lạ, retry POST không an toàn, bỏ qua TLS. | Credential provider an toàn, allowlist base URL, TLS validation, log redaction và retry policy rõ ràng. |
+| **Docs** | Exposing internal endpoints, examples containing PII/JWTs, "Try it out" hitting production accidentally. | Separate public/internal docs; use synthetic data; configure per-environment origins and auth; never embed secrets. |
+| **Mock** | Mock serving production data or impersonating backend; simulated auth mistaken for real auth. | Synthetic fixtures, isolated environments, access controls, distinct mock URLs/hostnames from production. |
+| **SDK** | Logging tokens, forwarding `Authorization` to untrusted hosts, unsafe POST retries, disabling TLS. | Safe credential providers, base URL allowlists, TLS validation, log redaction, and explicit retry policies. |
 
-Runtime vẫn phải kiểm tra token, scope và **object-level authorization**; mock cho GET không token không chứng minh endpoint thật cho phép.
+Runtime must still validate tokens, scopes, and **object-level authorization**; a mock allowing unauthenticated GETs does not mean the real endpoint allows it.
 
-Tách **mock/staging/production base URL**, không gửi production token tới mock; test bằng dữ liệu giả.
+Separate **mock/staging/production base URLs**, never send production tokens to mocks, and test with synthetic data.
 
-## 10. Kiểm thử hợp đồng trên ba lớp
+## 10. Contract Testing Across Three Layers
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| ID | Kiểm chứng | Kỳ vọng |
+| ID | Verification | Expectation |
 | --- | --- | --- |
-| K01 | OpenAPI lint/resolve | Không lỗi cấu trúc, **$ref** hỏng hay operationId trùng. |
-| K02 | Sinh docs/mock/SDK từ cùng revision | Artifact ghi nhận cùng version/commit. |
-| K03 | SDK getOrder với UUID hợp lệ | Request tới đúng path và method GET. |
-| K04 | POST createOrder thành công | **201**, **Location**, JSON đúng Order. |
-| K05 | POST thiếu totalMinorUnit | Bị từ chối theo 400/422 đã công bố; không tạo đơn. |
-| K06 | GET order không tồn tại | **404** theo chính sách; không parse response như Order. |
-| K07 | Thiếu bearer token | **401** và không có dữ liệu; mock không thay thế test thật. |
-| K08 | Đọc order thuộc tenant khác | 403/404 theo policy, không lộ dữ liệu. |
-| K09 | Request chứa field lạ bị cấm theo CreateOrder | Bị từ chối theo chính sách thêm thuộc tính. |
-| K10 | Field note null và vắng mặt | SDK/parser phân biệt đúng quy tắc **required/nullable**. |
-| K11 | Số nguyên gần giới hạn an toàn của JavaScript | SDK không âm thầm làm tròn nếu nghiệp vụ hỗ trợ miền đó. |
-| K12 | Thay đổi spec như xóa field/đổi operationId | CI phát hiện breaking change ở wire hoặc SDK. |
+| K01 | OpenAPI lint/resolve | No structural errors, broken **`$ref`**, or duplicate `operationId`. |
+| K02 | Generate docs/mock/SDK from same revision | Artifacts record identical version/commit. |
+| K03 | SDK `getOrder` with valid UUID | Requests exact path and GET method. |
+| K04 | `POST createOrder` succeeds | **201**, **Location**, JSON matches `Order`. |
+| K05 | POST missing `totalMinorUnit` | Rejected with published 400/422; no order created. |
+| K06 | GET nonexistent order | **404** per policy; not parsed as `Order`. |
+| K07 | Missing bearer token | **401** and no data; mock never replaces real test. |
+| K08 | Read another tenant's order | 403/404 per policy, no data leaked. |
+| K09 | Request contains extra field forbidden by `CreateOrder` | Rejected per `additionalProperties` policy. |
+| K10 | Null vs. absent `note` field | SDK/parser enforces **`required/nullable`** rules accurately. |
+| K11 | Integers near JavaScript safe bounds | SDK does not silently round when domain supports that range. |
+| K12 | Spec changes like removing fields/renaming `operationId` | CI detects wire or SDK breaking changes. |
 
-### 10.2. Test HTTP trên Spring bằng MockMvc
+### 10.2. Testing Spring HTTP with MockMvc
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -505,64 +505,64 @@ mockMvc.perform(post("/orders")
     .andExpect(jsonPath("$.totalMinorUnit").value(125000));
 ~~~
 
-Test này giả định service trả đơn mới; bổ sung Spring Security context, kiểm tra Location URI, schema, lỗi và DB. **Principal giả không chứng minh phân quyền**.
+This test assumes the service returns a new order; add Spring Security context, `Location` URI verification, schema checks, errors, and DB assertions. **Mock principals do not prove authorization**.
 
-### 10.3. Schema-conformance chưa đủ
+### 10.3. Schema Conformance Is Not Enough
 
-Một response **201** hợp JSON Schema vẫn có thể sai nghiệp vụ: tạo đơn trùng, tổng tiền bị tính sai, dữ liệu tenant khác bị lộ, hoặc Location trỏ resource không tồn tại. Vì vậy:
+A **201** response valid under JSON Schema can still be wrong in business logic: creating duplicate orders, miscalculating totals, leaking another tenant's data, or returning a `Location` pointing to a nonexistent resource. Therefore:
 
-- **Contract test** xác minh request/response phù hợp OpenAPI.
-- **Integration test** chạy service và DB để xác minh ghi/đọc, quyền, transaction, cache/idempotency thực tế.
-- **Consumer test** dùng SDK sinh để gọi backend thử nghiệm, không chỉ gọi mock.
-- **Negative/security test** gửi thiếu token, token hết hạn, sai scope/tenant, giá trị vượt giới hạn.
+- **Contract tests** verify requests/responses match OpenAPI.
+- **Integration tests** run the service and DB to verify writes/reads, permissions, transactions, caching, and idempotency.
+- **Consumer tests** call a staging backend using the generated SDK, not just the mock.
+- **Negative/security tests** send missing tokens, expired tokens, wrong scopes/tenants, and out-of-range values.
 
-Mock giúp phát triển song song; **backend thật mới quyết định** hệ thống có thỏa hợp đồng và nghiệp vụ không.
+Mocks enable parallel work; **the real backend determines** whether the system fulfills both the contract and business rules.
 
-## 11. Quản lý thay đổi và tương thích
+## 11. Change Management and Compatibility
 
-Phải đánh giá breaking changes ở HTTP, mock/docs và **public SDK API**:
+Evaluate breaking changes across HTTP, mocks/docs, and **public SDK APIs**:
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Xóa/đổi tên endpoint hoặc field đang dùng | Thường phá client cũ. |
-| Đổi required field tùy chọn thành bắt buộc | Client cũ có thể không gửi, request bị từ chối. |
-| Đổi **201** thành **200** hoặc bỏ **Location** | Client dựa vào status/header có thể hỏng. |
-| Đổi kiểu integer sang string | Parse/schema và model SDK thay đổi. |
-| Thu hẹp enum hoặc tăng yêu cầu quyền/scope | Client cũ và workflows có thể thất bại. |
-| Thêm giá trị enum ở response | Client có switch kiểm hết các giá trị cũ có thể chưa xử lý. |
-| Đổi **operationId** nhưng giữ HTTP route | Wire API có thể không đổi, nhưng **method SDK sinh** bị đổi. |
-| Thêm field tùy chọn vào response | Thường dễ tương thích hơn, nhưng strict clients có thể từ chối field lạ. |
+| Removing/renaming an active endpoint or field | Usually breaks legacy clients. |
+| Turning an optional request field into required | Old clients may omit it and get rejected. |
+| Changing **201** to **200** or dropping **Location** | Clients depending on status/header break. |
+| Changing integer type to string | Parsing/schema and SDK models break. |
+| Narrowing enums or tightening auth/scopes | Legacy clients and workflows can fail. |
+| Adding an enum value to responses | Clients with exhaustive switches may not handle it. |
+| Changing **`operationId`** while keeping HTTP route | Wire API is unchanged, yet **generated SDK method names** break. |
+| Adding an optional field to responses | Usually safer, though strict clients may reject unknown fields. |
 
-Quy trình an toàn: **diff bản phát hành**, phân loại breaking/non-breaking, thông báo deprecation/migration khi cần, thử client sinh từ bản cũ trên backend mới, phát hành version SDK thích hợp. Không chỉ tăng **info.version** rồi coi mọi consumer đã nâng cấp.
+Safe process: **diff released versions**, classify breaking/non-breaking, announce deprecation/migration when needed, test older generated clients against the new backend, and release matching SDK versions. Never simply increment **`info.version`** and assume every consumer upgraded.
 
-OpenAPI **info.version** là phiên bản tài liệu/hợp đồng do đội API quản lý; nó không nhất thiết bằng URL **/v2** hay version package SDK. Hãy công bố mối quan hệ giữa ba loại phiên bản thay vì mặc định chúng luôn đồng nhất.
+OpenAPI **`info.version`** is the API contract/doc version managed by the API team; it does not necessarily equal URL **`/v2`** or SDK package versions. Publish the relationship between all three rather than assuming they are always identical.
 
-## 12. Bài tập: một nguồn cho ba nhóm
+## 12. Practice Exercise: One Source for Three Teams
 
-**Tình huống:** đội backend đổi **POST /orders** từ **totalAmount** (đơn vị tiền chính) sang **totalMinorUnit** (đơn vị tiền nhỏ nhất), thêm response **422** và yêu cầu bearer authentication. Web frontend, mobile SDK Java/Kotlin và đối tác cần tích hợp khi backend chưa hoàn tất.
+**Scenario:** the backend team changes **POST /orders** from **`totalAmount`** (major currency units) to **`totalMinorUnit`** (smallest currency units), adds a **422** response, and requires bearer authentication. Web frontend, Java/Kotlin mobile SDKs, and partners need to integrate before the backend finishes.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Những phần nào của OpenAPI phải sửa để docs, mock, SDK cùng phản ánh thay đổi?
-2. Nên phát hành mock thế nào để frontend thử được **201** và **422**?
-3. Phải kiểm tra gì khi sinh SDK mới, nhất là kiểu số và lỗi HTTP?
-4. Làm sao phát hiện server vẫn đang trả field cũ hoặc thiếu header Location?
-5. Nếu người dùng SDK cũ vẫn gửi **totalAmount**, thay đổi có breaking không và xử lý ra sao?
-6. Làm thế nào bảo đảm mock không phát dữ liệu production và SDK không chuyển bearer token sai host?
+1. Which parts of OpenAPI must be updated so docs, mocks, and SDKs all reflect the change?
+2. How should the mock be published so frontend can test both **201** and **422**?
+3. What must be verified when generating the new SDKs, especially numeric types and HTTP errors?
+4. How do you detect if the server still returns the old field or omits `Location`?
+5. If legacy SDK users still send **`totalAmount`**, is this breaking and how should it be handled?
+6. How do you ensure mocks never emit production data and SDKs never send bearer tokens to wrong hosts?
 
-**Hướng giải:** sửa **CreateOrder/Order**, description/units, example, response 201/422, Problem schema và security scheme trong **một pull request hợp đồng**. Lint, review compatibility, sinh lại docs/mock/SDK theo cùng version. Cấu hình mock trả example 201 và scenario 422; không coi response mock là kiểm chứng backend. Build/typecheck SDK, test parse số và Problem Details, gọi staging với SDK sinh. Contract/integration tests kiểm tra **201 + Location + JSON field đúng**, validate input và quyền. Đổi một field request đang được dùng là **breaking change**: cần lộ trình tương thích hoặc version mới, không âm thầm xóa field cũ. Dùng synthetic fixtures, môi trường mock tách biệt và credential provider an toàn.
+**Solution guide:** update **`CreateOrder`/`Order`**, descriptions/units, examples, 201/422 responses, the `Problem` schema, and security schemes in **one contract pull request**. Lint, review compatibility, and regenerate docs/mocks/SDKs from that same version. Configure the mock to return the 201 example and a 422 scenario; never treat mock responses as backend proof. Build/typecheck SDKs, test numeric parsing and Problem Details, and call staging with the generated SDK. Contract/integration tests check **201 + `Location` + exact JSON fields**, input validation, and permissions. Replacing an active request field is a **breaking change**: provide a compatibility path or new version rather than silently deleting the old field. Use synthetic fixtures, isolated mock environments, and safe credential providers.
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-Release Checklist
 
-- [ ] Có **một contract được review** và version hóa; chỉ rõ design-first/code-first/hybrid.
-- [ ] OpenAPI khai báo method/path, operationId, parameter, schema, status, headers, media types và security đúng.
-- [ ] **$ref**, required/nullable, enum, int64, examples được validate với toolchain đã pin.
-- [ ] Docs/mock/SDK được sinh từ **cùng revision hoặc cùng bundle**.
-- [ ] Mock có kịch bản thành công và lỗi; không được xem là chứng minh business logic/auth.
-- [ ] SDK được build, typecheck và thử gọi backend thật; null, int64, error handling, header Location được kiểm tra.
-- [ ] Spring backend có kiểm thử status, response headers, schema, authorization và persistence.
-- [ ] CI có lint, compatibility diff, generation reproducibility và contract/integration tests.
-- [ ] API/SDK versions, deprecation và migration được công bố khi có breaking change.
-- [ ] Không đưa JWT/secrets/PII vào spec/examples/mock; tách base URL và kiểm soát token ở runtime.
+- [ ] **One reviewed, versioned contract** exists; design-first/code-first/hybrid approach is explicit.
+- [ ] OpenAPI accurately declares methods/paths, `operationId`, parameters, schemas, statuses, headers, media types, and security.
+- [ ] **`$ref`**, required/nullable, enums, `int64`, and examples are validated with a pinned toolchain.
+- [ ] Docs, mocks, and SDKs are generated from the **exact same revision or bundle**.
+- [ ] Mocks cover both success and error scenarios; never treated as proof of business logic or auth.
+- [ ] SDKs are built, typechecked, and tested against a real backend; null, `int64`, error handling, and `Location` headers verified.
+- [ ] Spring backend has tests for statuses, response headers, schemas, authorization, and persistence.
+- [ ] CI runs linting, compatibility diffs, generation reproducibility, and contract/integration tests.
+- [ ] API/SDK versions, deprecation, and migration plans are published for breaking changes.
+- [ ] No JWTs/secrets/PII in specs/examples/mocks; base URLs separated and tokens validated at runtime.
 
-**Kết luận:** dùng **một hợp đồng OpenAPI có kiểm soát phiên bản** để sinh tài liệu, mock và SDK giúp giảm lệch cấu trúc giữa các nhóm, tạo điều kiện phát triển song song và kiểm soát phát hành. Giá trị thực sự đến từ **hợp đồng được review, đầu ra có thể tái lập và kiểm thử đối chiếu backend thật**. Generator không thay thế việc bảo vệ quyền, thực thi nghiệp vụ hay đánh giá tương thích; nó chỉ giúp tất cả các bên bắt đầu từ cùng một cam kết rõ ràng.
+**Conclusion:** Using **one version-controlled OpenAPI contract** to generate documentation, mocks, and SDKs reduces structural drift across teams, enables parallel development, and governs releases. Real value comes from **reviewed contracts, reproducible outputs, and tests against the real backend**. Generators do not replace authorization, business enforcement, or compatibility reviews—they simply ensure every party starts from the same clear commitment.

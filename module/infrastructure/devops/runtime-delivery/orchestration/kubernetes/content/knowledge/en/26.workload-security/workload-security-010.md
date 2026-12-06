@@ -1,57 +1,57 @@
-# Đánh giá ranh giới cách ly container, node và cụm khi chạy mã không tin cậy
+# Evaluating Container, Node, and Cluster Isolation Boundaries for Untrusted Code
 
-Một nền tảng Kubernetes cung cấp dịch vụ **chạy code người dùng tải lên**, thực thi bài kiểm tra tự động, phân tích notebook, build pull request từ Internet hoặc chạy plugin của đối tác. Mỗi lần thực thi được đặt trong một Pod riêng, có CPU/memory limits và chạy với UID không phải root. Nhóm kỹ thuật đặt câu hỏi: **“Nếu code đó cố tình phá cách ly, dữ liệu của các Pod khác, node và toàn cluster có an toàn không?”**
+A Kubernetes platform offers a service that **executes user-uploaded code**, runs automated tests, analyzes notebooks, builds pull requests from the Internet, or runs partner plugins. Each execution runs inside its own Pod with CPU/memory limits and a non-root UID. Engineering asks: **"If that code tries deliberately to break isolation, are other Pods' data, the node, and the whole cluster safe?"**
 
-Câu trả lời không thể rút gọn thành “container đã được cách ly” hay “đặt `runAsNonRoot: true` là đủ”. Container Linux thông thường **chia sẻ kernel với host**, Pod có thể chia sẻ namespace mạng và volume giữa nhiều container, node có kubelet/runtime/CNI/CSI cùng những credential hạ tầng, còn Kubernetes API có các cơ chế xác thực và phân quyền riêng. Giới hạn CPU/RAM giúp kiểm soát **tiêu thụ tài nguyên**, nhưng **không tự tạo ranh giới bảo mật mạnh giữa hai bên không tin nhau**.
+The answer cannot be boiled down to "containers are already isolated" or "setting `runAsNonRoot: true` is enough." Standard Linux containers **share the host kernel**, a Pod can share network namespaces and volumes across multiple containers, nodes host kubelet/runtimes/CNI/CSI alongside infrastructure credentials, and the Kubernetes API has separate authn/authz rules. CPU/RAM limits govern **resource consumption**, yet **do not create a strong security boundary between mutually untrusted parties**.
 
-Chủ đề thuộc chương **Bảo mật workload** của module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Mục tiêu module là hiểu điều phối Kubernetes từ Pod, Deployment, Service đến networking, storage, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố dựa trên **trạng thái mong muốn** và **vận hành an toàn**. Bài này tập trung vào **cách đánh giá ranh giới cách ly khi chạy mã không tin cậy**, không phải hướng dẫn khai thác lỗ hổng container hay thực thi mã nguy hiểm.
+This topic belongs to the **Workload Security** chapter of `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. The module focuses on understanding Kubernetes orchestration across Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling; practicing deploying, updating, monitoring, and troubleshooting based on **desired state** and **safe operations**. This lesson focuses on **how to evaluate isolation boundaries when running untrusted code**—not exploiting containers or executing dangerous payloads.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt **container, Pod, node, cluster và cloud account** là những phạm vi kỹ thuật và trust boundaries khác nhau.
-2. Giải thích vai trò và giới hạn của Linux namespaces, cgroups, seccomp, capabilities, AppArmor/SELinux, UID/GID và user namespaces.
-3. Nhận diện rủi ro `privileged`, `allowPrivilegeEscalation`, `hostPID`, `hostNetwork`, `hostIPC`, `hostPath`, device mounts, host socket và `mountPropagation`.
-4. Hiểu vì sao **Pod là đơn vị chia sẻ** và một sidecar cùng Pod không phải tenant cách ly mạnh.
-5. Đánh giá blast radius khi mã không tin cậy tiếp cận kubelet, container runtime, CNI/CSI agents, node metadata/credentials hoặc tài nguyên từ Kubernetes API.
-6. Kết hợp Pod Security Admission, SecurityContext, ServiceAccount/RBAC, NetworkPolicy, quotas và admission/supply-chain policies theo hướng **defense in depth**.
-7. Phân biệt runtime tiêu chuẩn với sandbox runtime như gVisor, Kata Containers hoặc cơ chế VM isolation của nền tảng; hiểu trade-off và điều kiện hỗ trợ.
-8. Chọn **dedicated nodes, dedicated clusters hoặc tài khoản/cloud project riêng** khi mức độ không tin cậy vượt quá bảo đảm của container thông thường.
-9. Viết cấu hình workload thử nghiệm với `runAsNonRoot`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault` và root filesystem read-only.
-10. Làm lab **không chạy code đối kháng**, chỉ quan sát SecurityContext và Pod Security Admission trong namespace riêng.
-11. Thiết kế checklist review, monitoring, phản ứng sự cố và quy trình xóa worker sandbox sau khi chạy tác vụ.
+1. Distinguish **container, Pod, node, cluster, and cloud account** as distinct technical scopes and trust boundaries.
+2. Explain roles and limits of Linux namespaces, cgroups, seccomp, capabilities, AppArmor/SELinux, UID/GID, and user namespaces.
+3. Recognize risks of `privileged`, `allowPrivilegeEscalation`, `hostPID`, `hostNetwork`, `hostIPC`, `hostPath`, device mounts, host sockets, and `mountPropagation`.
+4. Understand why **a Pod is a shared unit** and a sidecar inside the same Pod is not a strong tenant isolation boundary.
+5. Assess blast radius when untrusted code reaches kubelet, the container runtime, CNI/CSI agents, node metadata/credentials, or Kubernetes API resources.
+6. Combine Pod Security Admission, `SecurityContext`, `ServiceAccount`/RBAC, `NetworkPolicy`, quotas, and admission/supply-chain policies for **defense in depth**.
+7. Distinguish standard runtimes from sandboxed runtimes such as gVisor, Kata Containers, or platform VM isolation; understand trade-offs and support requirements.
+8. Choose **dedicated nodes, dedicated clusters, or separate cloud accounts/projects** when untrusted risk exceeds standard container guarantees.
+9. Write test workload configs with `runAsNonRoot`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, and a read-only root filesystem.
+10. Run a lab **without adversarial code**, inspecting only `SecurityContext` and Pod Security Admission inside an isolated namespace.
+11. Design review checklists, monitoring, incident response, and post-task sandbox worker teardown workflows.
 
-> **Nguyên tắc lớn:** container thông thường là đơn vị đóng gói và cách ly tiến trình/tài nguyên, **không tương đương một máy ảo hoặc ranh giới tuyệt đối trước attacker kiểm soát code**. Với code cố tình độc hại, bảo mật phải bắt đầu từ mô hình đe dọa, giới hạn credential và network, isolation của runtime/node/cluster, rồi mới đến YAML hardening.
+> **Core principle:** standard containers package and isolate processes/resources; **they do not equal virtual machines or absolute boundaries against an attacker controlling code**. For deliberately malicious code, security begins with threat modeling, credential and network bounds, and runtime/node/cluster isolation—then YAML hardening.
 
-## 1. “Mã không tin cậy” có thể kiểm soát những gì?
+## 1. What Can "Untrusted Code" Control?
 
-Không phải mọi workload đều có cùng độ rủi ro. Một ứng dụng nội bộ đã qua code review khác với đoạn code khách hàng tùy ý submit, và một image từ registry công cộng chưa kiểm chứng cũng khác ứng dụng nội bộ được ký, quét và pin digest.
+Not every workload carries identical risk. An internal code-reviewed app differs from arbitrary customer-submitted code, and an unverified public hub image differs from an internal signed, scanned, digest-pinned image.
 
-| Cấp độ đầu vào | Người/nguồn kiểm soát | Ví dụ | Định hướng cách ly |
+| Input Level | Who/What Controls It | Example | Isolation Direction |
 | --- | --- | --- | --- |
-| **Trusted, reviewed** | Team nội bộ, release pipeline được bảo vệ | API được build từ source đã review | Hardening tiêu chuẩn, least privilege, monitoring |
-| **Third-party dependency** | Vendor/open-source supply chain | Image phụ trợ/agent/plugin | Kiểm provenance, scan, pin digest, rights tối thiểu |
-| **Partially trusted** | PR từ cộng tác viên, code của tenant có hợp đồng | CI test của external PR | Isolated runner, không dùng production credentials, egress/quotas |
-| **Hostile/unknown** | Bất kỳ người dùng nào có thể nộp code | Code execution service, online judge, public notebook | Sandbox mạnh, hạn chế node/cluster blast radius, có thể cần VM/dedicated cluster |
-| **Compromised workload** | Attacker đã khai thác app | RCE trong một API Pod | Giả định process đã bị chiếm, kiểm credential/lateral movement |
+| **Trusted, reviewed** | Internal team, protected release pipeline | API built from reviewed source | Standard hardening, least privilege, monitoring |
+| **Third-party dependency** | Vendor / open-source supply chain | Helper image / agent / plugin | Verify provenance, scan, pin digest, minimal rights |
+| **Partially trusted** | Contributor PR, contracted tenant code | External PR CI tests | Isolated runner, zero prod credentials, egress/quotas |
+| **Hostile/unknown** | Any user can submit arbitrary code | Code runner service, online judge, public notebook | Strong sandbox, narrow node/cluster blast radius, possibly VMs/dedicated cluster |
+| **Compromised workload** | Attacker exploited the app | RCE inside an API Pod | Assume process compromise; contain creds and lateral movement |
 
-### 1.1. Đừng chỉ hỏi “container có chạy root không?”
+### 1.1. Never Ask Only "Does the Container Run as Root?"
 
-Một threat model đầy đủ cần trả lời:
+A complete threat model answers:
 
-- **Attacker controls:** source code? image? container command? environment variables? file writes? pipeline YAML? Pod manifest?
-- **Attacker không kiểm soát:** Kubernetes admission? scheduling? node image? CSI/CNI installation? IAM permissions? Những giả định này có được enforce không?
-- **Assets cần bảo vệ:** Secrets, database credentials, customer code/data, node host filesystem, kubelet credentials, Kubernetes API, cloud IAM account, network segments.
-- **Trust boundaries:** container→Pod khác, Pod→node, node→API server, cluster→cloud, tenant A→tenant B.
-- **Tác động có thể chấp nhận:** CPU abuse, crypto-mining, data exfiltration, denial-of-service, privilege escalation, supply-chain compromise, persistent foothold.
-- **Thời gian/quan sát:** tác vụ chạy vài giây hay nhiều giờ? Token hết hạn sau bao lâu? Audit/logs/metrics lưu ở đâu? Có thể thu hồi ngay không?
+- **Attacker controls:** source code? image? command/args? env vars? file writes? pipeline YAML? `Pod` manifest?
+- **Attacker does not control:** Kubernetes admission? scheduling? node image? CSI/CNI setup? IAM permissions? Are those assumptions actually enforced?
+- **Protected assets:** Secrets, DB credentials, customer code/data, node host filesystem, kubelet creds, Kubernetes API, cloud IAM account, network segments.
+- **Trust boundaries:** container→other Pod, Pod→node, node→API server, cluster→cloud, tenant A→tenant B.
+- **Unacceptable impacts:** CPU abuse, crypto-mining, data exfiltration, DoS, privilege escalation, supply-chain compromise, persistent foothold.
+- **Lifetime/observability:** seconds or hours? How soon do tokens expire? Where do logs/metrics/audits go? Can execution be killed immediately?
 
-Mức rủi ro thay đổi theo **quyền và reachability**. Một container không có Kubernetes token nhưng có egress tới database nội bộ vẫn có đường gây hại. Ngược lại, một container bị network deny nhưng được mount host runtime socket vẫn có rủi ro host takeover cực cao.
+Risk shifts with **privileges and reachability**. A container lacking Kubernetes tokens yet able to reach internal databases still poses high harm. Conversely, a network-denied container mounted with a host runtime socket faces extreme host-takeover risk.
 
-### 1.2. Mô hình ranh giới nhiều tầng
+### 1.2. Multi-Layer Boundary Model
 
 ~~~mermaid
 flowchart TB
-    U["Mã không tin cậy trong container"] --> CP["Container process / Linux isolation"]
+    U["Untrusted code inside container"] --> CP["Container process / Linux isolation"]
     CP --> POD["Pod: network namespace, volumes, identity"]
     POD --> NODE["Node: kernel, kubelet, CRI, CNI/CSI, filesystem"]
     NODE --> CLUSTER["Cluster: API server, RBAC, control plane, workloads"]
@@ -61,27 +61,27 @@ flowchart TB
     POLICY["Admission / PSA / image policy / RuntimeClass"] -.-> POD
 ~~~
 
-Mỗi mũi tên là **một câu hỏi đánh giá rủi ro**, không có nghĩa attacker mặc định có thể vượt mọi ranh giới. Các lớp guardrails khác nhau sẽ giảm khả năng và hậu quả của việc vượt ranh giới, nhưng không một field YAML đơn lẻ đảm bảo an toàn tuyệt đối.
+Each arrow represents **a risk-assessment question**, not proof an attacker automatically crosses every boundary. Guardrails reduce likelihood and blast radius at each boundary, though no single YAML field guarantees absolute isolation.
 
-## 2. Container Linux: namespace và cgroup bảo vệ điều gì?
+## 2. Linux Containers: What Do Namespaces and Cgroups Protect?
 
-Kubernetes thường chạy containers qua một container runtime tương thích CRI (ví dụ containerd/CRI-O) với cơ chế containerization Linux. Các kernel primitives là nền tảng quan trọng nhưng có **giới hạn bảo mật**.
+Kubernetes typically runs containers via a CRI-compatible runtime (such as containerd or CRI-O) using Linux kernel primitives. Those primitives are essential yet carry **hard security limits**.
 
-### 2.1. Linux namespaces
+### 2.1. Linux Namespaces
 
-| Namespace | Mục đích cách ly | Lưu ý khi chạy code không tin cậy |
+| Namespace | Isolation Purpose | Note for Untrusted Code |
 | --- | --- | --- |
-| **PID** | Tầm nhìn/định danh processes | HostPID hoặc shared process namespace tăng phạm vi nhìn tiến trình |
-| **Mount** | Cây mount và filesystem view | hostPath, host mounts hoặc mount propagation có thể xuyên boundary |
-| **Network** | Interfaces, routes, ports, network stack | Các containers trong cùng Pod thường **chia sẻ** network namespace |
-| **IPC** | Shared memory, message queues, semaphores | hostIPC hoặc IPC sharing tăng surface |
-| **UTS** | Hostname/domain name | Không phải isolation dữ liệu/credential |
-| **User** | UID/GID mapping trong user namespace | Có thể giảm host-root blast radius khi cấu hình/hỗ trợ đúng |
-| **Cgroup namespace** | Góc nhìn về cgroup hierarchy | Không tự bảo đảm CPU/memory quotas hoặc escape protection |
+| **PID** | Process visibility/IDs | `hostPID` or shared process namespace expands visibility |
+| **Mount** | Mount tree and filesystem view | `hostPath`, host mounts, or mount propagation can pierce boundary |
+| **Network** | Interfaces, routes, ports, stack | Containers in one Pod normally **share** a network namespace |
+| **IPC** | Shared memory, queues, semaphores | `hostIPC` or shared IPC increases attack surface |
+| **UTS** | Hostname/domain name | Not a data or credential isolation boundary |
+| **User** | UID/GID remapping inside user namespace | Can cut host-root blast radius if configured/supported properly |
+| **Cgroup namespace** | View of cgroup hierarchy | Does not enforce CPU/memory quotas or prevent escapes itself |
 
-Namespaces giới hạn khả năng nhìn/thao tác một số tài nguyên kernel nhưng **không tạo kernel riêng**. Code trong container vẫn thực hiện system calls vào **kernel của node** (trừ các runtime sandbox có cơ chế interception/kernel isolation bổ sung).
+Namespaces restrict visibility/control over certain kernel resources without **creating a separate kernel**. Containerized code still issues syscalls directly against the **node's host kernel** (unless running inside a sandboxed runtime adding syscall interception or a guest kernel).
 
-### 2.2. Cgroups và ResourceQuota giải quyết availability, không thay authorization
+### 2.2. Cgroups and ResourceQuota Govern Availability, Not Authorization
 
 ~~~yaml
 resources:
@@ -93,19 +93,19 @@ resources:
     memory: 128Mi
 ~~~
 
-**Requests** phục vụ scheduling/resource planning; **limits** có thể khiến CPU bị throttled và process bị OOM kill khi vượt memory limit. Chúng giúp giảm tài nguyên tiêu thụ không kiểm soát, nhưng:
+**Requests** guide scheduling/capacity planning; **limits** throttle CPU and trigger OOM kills when memory is exceeded. They curb unchecked resource consumption, yet:
 
-- Không ngăn process truy cập network endpoint nếu network path cho phép.
-- Không kiểm tra quyền đọc Kubernetes Secret hoặc hostPath.
-- Không tự giới hạn **mọi tài nguyên kernel/host**, ví dụ một số dạng disk I/O, ephemeral storage, network bandwidth, inode/PID exhaustion khi không có cơ chế bổ sung.
-- Không loại bỏ denial-of-service do nhiều Pods, tạo quá nhiều connections hoặc tác động shared dependencies.
-- Không tạo ranh giới kernel tương đương VM.
+- They do not stop network connections if network paths exist.
+- They do not restrict reading mounted Secrets or `hostPath`.
+- They do not automatically cap **every kernel/host resource**, such as certain disk I/O bursts, ephemeral storage without limits, network bandwidth, or inode/PID exhaustion without extra controls.
+- They do not stop multi-Pod DoS, connection floods, or shared-dependency saturation.
+- They do not create VM-grade kernel boundaries.
 
-Với workloads không tin cậy, còn cần **namespace ResourceQuota**, `LimitRange`, Pod count, ephemeral-storage quota, thời gian chạy tối đa, giới hạn số concurrent executions, cancellation và quota ở tầng platform.
+Untrusted workloads also need **namespace `ResourceQuota`**, `LimitRange`, Pod caps, `ephemeral-storage` quotas, max run durations, concurrency caps, cancellation, and platform quotas.
 
-### 2.3. Container “root” không đương nhiên là host root, nhưng vẫn nguy hiểm
+### 2.3. Container "Root" Is Not Host Root by Default, Yet Remains Dangerous
 
-UID 0 trong container dùng namespaces/capabilities mặc định không đồng nghĩa toàn quyền host; tuy nhiên **root trong container** làm tăng tác động nếu có mount bí mật, kernel vulnerability, host namespace, capability hoặc misconfiguration. `runAsNonRoot` giảm một lớp rủi ro nhưng **không bảo đảm escape không thể xảy ra**.
+UID `0` inside default container namespaces/capabilities does not grant full host privileges; however, **in-container root** increases impact during secret mounts, kernel bugs, host namespaces, extra capabilities, or misconfigs. `runAsNonRoot` removes one layer of risk without **making container escapes impossible**.
 
 ~~~yaml
 securityContext:
@@ -114,11 +114,11 @@ securityContext:
   runAsGroup: 10001
 ~~~
 
-Nếu image/app bắt buộc root để bind port 80 hoặc ghi vào root filesystem, nên sửa image/app (ví dụ bind cổng cao, cấp quyền thư mục đúng) thay vì mặc định thêm `privileged: true`. UID 10001 là **ví dụ**, cần phù hợp file ownership/entrypoint của image được dùng.
+If an image/app requires root to bind port `80` or write to the root filesystem, fix the image/app (bind an unprivileged port, fix directory ownership) instead of reaching for `privileged: true`. UID `10001` is **an example**—align with your image's file ownership and entrypoint.
 
-### 2.4. Linux capabilities: “không root” vẫn có thể có quyền kernel
+### 2.4. Linux Capabilities: "Non-Root" Can Still Hold Kernel Privileges
 
-Linux capabilities chia nhỏ một số đặc quyền truyền thống của root, chẳng hạn cấu hình network hoặc thao tác hệ thống. Container runtime có bộ capabilities mặc định theo cấu hình; một non-root user cũng có thể nhận capabilities qua cơ chế phù hợp nếu cấu hình cấp.
+Linux capabilities split traditional root powers into finer slices such as networking or system administration. Container runtimes grant a default set unless dropped; non-root processes can also acquire capabilities via config/file caps if allowed.
 
 ~~~yaml
 securityContext:
@@ -127,19 +127,19 @@ securityContext:
     drop: ["ALL"]
 ~~~
 
-`drop: ["ALL"]` loại bỏ default capabilities đã được cấp cho process; ứng dụng thật đôi khi cần **một capability rất cụ thể** được review, không phải cả `SYS_ADMIN` hay `NET_ADMIN`. Dùng `allowPrivilegeEscalation: false` giúp giảm khả năng tăng quyền qua exec/setuid/file capabilities trong phạm vi Linux semantics, nhưng không coi đây là sự thay thế của sandbox runtime.
+`drop: ["ALL"]` strips default capabilities; real apps occasionally need **one tightly reviewed capability**, never broad `SYS_ADMIN` or `NET_ADMIN`. `allowPrivilegeEscalation: false` blocks gaining extra privileges via `exec`/setuid/file caps under Linux semantics, yet never replaces a sandbox runtime.
 
-Một số điều kiện như `privileged: true` có thể làm cách hiểu `allowPrivilegeEscalation` không còn như kỳ vọng. Vì thế phải xem **toàn bộ PodSpec cuối cùng sau mutation/admission**, không chỉ một đoạn YAML securityContext.
+Settings like `privileged: true` alter how `allowPrivilegeEscalation` behaves. Always evaluate the **final post-mutation/post-admission `PodSpec`**, not an isolated YAML snippet.
 
-### 2.5. Seccomp, AppArmor và SELinux
+### 2.5. Seccomp, AppArmor, and SELinux
 
-Ba cơ chế bảo vệ khác nhau:
+Three distinct defense layers:
 
-- **seccomp** lọc/giới hạn tập syscalls theo profile. `RuntimeDefault` dùng profile do runtime cung cấp, không đồng nghĩa chặn mọi kernel exploit.
-- **AppArmor** là MAC (Mandatory Access Control) theo profile cho process: có thể giới hạn file/network/capabilities theo hỗ trợ của kernel/node.
-- **SELinux** dùng labels và policy MAC để kiểm soát tương tác giữa tiến trình/tệp/tài nguyên khi được cấu hình.
+- **seccomp** filters allowed syscalls per profile. `RuntimeDefault` selects the runtime's default profile—useful, yet not a block against every kernel flaw.
+- **AppArmor** enforces profile-based Mandatory Access Control (MAC) over files/network/capabilities depending on kernel/node support.
+- **SELinux** enforces label-based MAC policies over process/file/resource interactions when enabled.
 
-Ví dụ seccomp:
+Seccomp example:
 
 ~~~yaml
 securityContext:
@@ -147,16 +147,16 @@ securityContext:
     type: RuntimeDefault
 ~~~
 
-Để sử dụng Localhost seccomp/AppArmor profile, node phải có profile phù hợp được cài/triển khai an toàn. Profile mạnh có thể chặn app hợp lệ; profile không hỗ trợ hoặc không được enforce không tạo bảo vệ. Không tự coi tên annotation hoặc một field YAML là bằng chứng runtime thực sự đã enforce.
+Using a `Localhost` seccomp/AppArmor profile requires safely pre-installing that profile on nodes. Strict profiles can break legitimate apps; unsupported or un-enforced profiles give zero protection. Never treat an annotation or YAML field alone as proof the runtime enforced it.
 
-### 2.6. Read-only root filesystem không làm mọi volume read-only
+### 2.6. Read-Only Root Filesystems Do Not Make All Volumes Read-Only
 
 ~~~yaml
 securityContext:
   readOnlyRootFilesystem: true
 ~~~
 
-Điều này hạn chế ghi vào **root filesystem** của container. Nó **không tự** làm mọi mounted volume/Secret/PVC/`emptyDir` read-only và không ngăn ghi ra external storage/network. Nếu app cần đường dẫn tạm, có thể dùng `emptyDir` với sizeLimit và mount chỉ vào path cần:
+This blocks writes to the container's **root filesystem**. It **does not automatically** make mounted PVCs, Secrets, or `emptyDir`s read-only, nor prevent writing to external storage or network endpoints. When apps need temp scratch space, mount a size-bounded `emptyDir` strictly where needed:
 
 ~~~yaml
 volumes:
@@ -172,15 +172,15 @@ containers:
         mountPath: /tmp
 ~~~
 
-`emptyDir` vẫn là storage gắn vòng đời Pod, có thể sử dụng node disk/memory tùy medium và ảnh hưởng node capacity; `sizeLimit` có giới hạn thực tế tùy backend/quota/ephemeral storage accounting. Không dùng volume tạm để xử lý dữ liệu khách hàng cần lưu bền hoặc chứa credentials lâu dài.
+`emptyDir` still consumes node disk/memory depending on `medium` and affects node capacity; `sizeLimit` enforcement depends on backend, quotas, and ephemeral storage accounting. Never store durable customer data or long-lived secrets in scratch mounts.
 
-## 3. Pod: cùng một Pod không phải hai tenant độc lập
+## 3. Pods: Same Pod Does Not Mean Two Independent Tenants
 
-**Pod là đơn vị triển khai có ranh giới chia sẻ**. Nhiều containers trong cùng một Pod được thiết kế để phối hợp với nhau, không phải để đặt hai đoạn code đối kháng độc lập và kỳ vọng isolation tương đương hai VMs.
+**A Pod is a shared deployment boundary.** Co-located containers in a Pod are built to cooperate—not to host mutually adversarial code expecting VM-style isolation.
 
-### 3.1. Chia sẻ network namespace
+### 3.1. Shared Network Namespace
 
-Hai containers cùng Pod thường chia sẻ **Pod IP, network interfaces và port space**. Một container có thể gọi localhost tới cổng của container khác nếu dịch vụ lắng nghe và network stack cho phép.
+Containers in the same Pod typically share **Pod IP, interfaces, and port space**. One container can hit another container's listening port over `localhost` if permitted by the stack.
 
 ~~~text
 Pod IP: 10.x.y.z
@@ -190,11 +190,11 @@ Pod IP: 10.x.y.z
 Container B → http://127.0.0.1:8080
 ~~~
 
-Kubernetes NetworkPolicy thông thường áp trên **Pod endpoints**, không cung cấp một firewall chung cho traffic localhost giữa containers trong cùng Pod. Đặt code không tin cậy vào một sidecar cạnh container giữ secrets nhạy cảm là thiết kế sai trust boundary.
+Standard Kubernetes `NetworkPolicy` operates on **Pod endpoints**, not intra-Pod `localhost` traffic. Running untrusted code in a sidecar alongside a container holding sensitive secrets breaks the trust boundary.
 
-### 3.2. Chia sẻ volume có chủ đích
+### 3.2. Shared Volumes by Design
 
-Một Pod có thể mount cùng `emptyDir`/PVC vào nhiều containers. Nếu mã không tin cậy được mount read-write cùng volume chứa artifact/credential của sidecar, nó có thể đọc/sửa dữ liệu theo permission filesystem.
+A Pod can mount the same `emptyDir`/PVC into multiple containers. If untrusted code gets read-write access to a volume holding sidecar credentials/artifacts, filesystem permissions determine what it reads or tampers with.
 
 ~~~yaml
 volumes:
@@ -215,68 +215,68 @@ containers:
         mountPath: /work
 ~~~
 
-Manifest chỉ minh họa sharing, **không phải mẫu để chạy code không tin cậy**. Nếu có trust boundary giữa app/helper, tách Pods và giao tiếp qua API được xác thực/ủy quyền, không dựa vào việc chúng là hai container names.
+This snippet illustrates sharing only—**never run untrusted code this way**. When a trust boundary separates app and helper, use separate Pods communicating over authenticated, authorized APIs rather than two container names in one Pod.
 
-### 3.3. Process namespace sharing và debug containers
+### 3.3. Process Namespace Sharing and Debug Containers
 
-Mặc định containers trong Pod có process isolation riêng theo runtime/config; `shareProcessNamespace: true` cho phép chia sẻ PID namespace trong Pod. Điều đó hỗ trợ debugging nhưng có thể làm lộ process metadata, `/proc`, environment/arguments hoặc giao tiếp process tùy permissions.
+By default containers isolate PIDs per runtime config; `shareProcessNamespace: true` merges the Pod PID namespace. Useful for debugging, yet it can expose `/proc`, environment/command-line args, and cross-process signals depending on permissions.
 
 ~~~yaml
 spec:
-  shareProcessNamespace: true  # Chỉ khi có nhu cầu rõ, không mặc định cho untrusted.
+  shareProcessNamespace: true  # Only for explicit debug needs; never default for untrusted workloads.
 ~~~
 
-Ephemeral containers để debug cũng có thể tương tác với workload đang chạy và truy cập thông tin nhạy cảm tùy security context/process namespace. Vì vậy `pods/ephemeralcontainers` và `pods/exec` là **RBAC permissions nhạy cảm**, không cấp cho người dùng chạy code không tin cậy.
+Ephemeral debug containers also interact with live processes and potentially access sensitive state depending on security contexts. Hence **`pods/ephemeralcontainers` and `pods/exec` are sensitive RBAC rights**—never grant them to users submitting untrusted code.
 
-### 3.4. Init containers và sidecars cùng chia sẻ rủi ro
+### 3.4. Init Containers and Sidecars Share the Risk Surface
 
-Init container có thể chuẩn bị data/volume được main container dùng; nếu init script hoặc image từ nguồn không tin cậy bị chiếm, hậu quả có thể xảy ra **trước khi main app start**. Sidecar của service mesh/telemetry có thể cần kết nối hoặc credentials khác, làm tăng surface.
+An init container often prepares volumes/data consumed by the main container; a compromised untrusted init script/image acts **before the main app even starts**. Service-mesh or telemetry sidecars add network reachability or tokens that expand the surface.
 
-Review **tất cả** `containers[]`, `initContainers[]` và injected sidecars sau admission. Không chỉ harden container app mà bỏ qua sidecar có root, capabilities hoặc mounts rộng.
+Review **all** `containers[]`, `initContainers[]`, and injected sidecars post-admission. Hardening only the main app container while overlooking a privileged/rooted sidecar leaves the Pod exposed.
 
-## 4. Từ Pod tới node: những cấu hình làm thu hẹp hoặc biến mất ranh giới
+## 4. From Pod to Node: Settings That Shrink or Erase Boundaries
 
-Node vận hành **kubelet, container runtime, network/storage plugins, kernel và nhiều Pods của các workload khác nhau**. Khi code không tin cậy chạy chung kernel với node, phải đánh giá cả **quyền trong container** lẫn **khả năng tiếp cận thành phần trên host**.
+A node runs **kubelet, container runtime, network/storage plugins, the kernel, and Pods from multiple workloads**. When untrusted code shares that node kernel, inspect both **in-container rights** and **host component reachability**.
 
-### 4.1. Privileged container
+### 4.1. Privileged Containers
 
 ~~~yaml
-# PHẢN VÍ DỤ để nhận diện — KHÔNG ÁP DỤNG cho mã không tin cậy.
+# ANTI-PATTERN for identification — NEVER APPLY for untrusted code.
 securityContext:
   privileged: true
 ~~~
 
-Container privileged có thể nhận nhiều khả năng truy cập kernel/devices vượt cấu hình container mặc định; tùy runtime/OS, nó có thể vô hiệu hoặc làm yếu đáng kể một số confinement mechanisms. Đây là **ngưỡng rủi ro rất cao** khi code được thực thi do người không tin cậy kiểm soát.
+Privileged containers gain broad kernel/device access beyond default container bounds; depending on runtime/OS, this can disable or severely weaken confinement. It is an **extreme risk threshold** when executing user-controlled code.
 
-Không tự cấp `privileged: true` để sửa lỗi ứng dụng không mở được port, thiếu permission file, không mount được filesystem hoặc một test báo “operation not permitted”. Phải kiểm operation cụ thể rồi quyết định có thể thay image, thêm mount hẹp, capability hẹp hoặc dùng một service được quản trị thay thế không.
+Never set `privileged: true` because an app cannot bind a port, lacks file permissions, cannot mount a filesystem, or fails with `"operation not permitted"`. Diagnose the exact operation and switch images, add a narrow valid mount/capability, or use a platform-managed service.
 
-Các DaemonSets như CNI/CSI/monitoring/node agents đôi khi cần đặc quyền phục vụ hạ tầng. **Tư cách “system agent” phải đến từ supply-chain và platform ownership**, không phải vì workload tự gắn nhãn `system`.
+Infrastructure DaemonSets (CNI/CSI/monitoring/node agents) occasionally need host privileges. **"System agent" trust must come from supply-chain controls and platform ownership**, never self-assigned `system` labels on arbitrary workloads.
 
-### 4.2. Host namespaces
+### 4.2. Host Namespaces
 
 ~~~yaml
-# CÁC CỜ RỦI RO — không bật trong lab/production untrusted.
+# HIGH-RISK FLAGS — keep off in untrusted labs and production.
 spec:
   hostNetwork: true
   hostPID: true
   hostIPC: true
 ~~~
 
-| Field | Ranh giới bị ảnh hưởng | Hệ quả cần đánh giá |
+| Field | Boundary Crossed | Consequences to Assess |
 | --- | --- | --- |
-| `hostNetwork: true` | Pod dùng network namespace của node | Nhìn/thao tác trong network context của host theo process capabilities; NetworkPolicy có thể khác |
-| `hostPID: true` | Pod chia sẻ PID namespace host | Có thể quan sát processes host và tương tác tùy Linux permissions |
-| `hostIPC: true` | Pod chia sẻ IPC namespace host | Có thể tác động/đọc IPC resources tùy permissions |
-| `hostUsers: false` nếu được hỗ trợ | Pod dùng user namespace tách UID/GID khỏi host | Có thể giảm rủi ro UID 0 trong Pod ánh xạ sang root host, nhưng không thay sandbox/kernel isolation |
+| `hostNetwork: true` | Pod joins node network namespace | Sees/interacts with host networking per capabilities; `NetworkPolicy` differs |
+| `hostPID: true` | Pod joins host PID namespace | Observes host processes and interacts per Linux permissions |
+| `hostIPC: true` | Pod joins host IPC namespace | Reads/interacts with host IPC objects per permissions |
+| `hostUsers: false` (if supported) | Pod remaps UID/GID via user namespace | Reduces container UID 0 mapping to host root, yet never replaces sandbox/kernel isolation |
 
-Các cờ host namespaces thường bị hạn chế bởi Pod Security Standards. **Dùng Pod UID không phải root không tự xóa mọi rủi ro của hostNetwork/hostPID/hostIPC** nếu có lỗ hổng hoặc tương tác sai với host services.
+Host namespace flags are generally blocked by Pod Security Standards. **Using a non-root UID does not neutralize risks of `hostNetwork`/`hostPID`/`hostIPC`** when interacting with local host services.
 
-### 4.3. hostPath và host volumes
+### 4.3. `hostPath` and Host Volumes
 
-`hostPath` cho Pod mount một path từ filesystem của **node**. Nếu path chứa cấu hình kubelet, socket runtime, credentials, logs hay file của workload khác, Pod có thể tiếp xúc dữ liệu/vùng điều khiển vượt phạm vi ứng dụng.
+`hostPath` mounts paths from the **node filesystem** into a Pod. If the path holds kubelet configs, runtime sockets, credentials, logs, or other tenants' data, the Pod reaches outside application bounds.
 
 ~~~yaml
-# PHẢN VÍ DỤ NHẬN DIỆN — không áp dụng manifest này.
+# IDENTIFICATION ANTI-PATTERN — never apply this manifest.
 volumes:
   - name: host-root
     hostPath:
@@ -284,41 +284,41 @@ volumes:
       type: Directory
 ~~~
 
-Mount `/` từ host vào untrusted container là rủi ro nghiêm trọng; nếu container còn có quyền ghi hoặc capability cao, hậu quả có thể rất lớn. Ngay cả mount `readOnly: true` **không tự đủ** nếu bản thân dữ liệu host chứa secrets hoặc có các cơ chế mount khác.
+Mounting host `/` into an untrusted container is a critical exposure—even more so with write permissions or capabilities. Even `readOnly: true` **is insufficient** if host directories hold secrets or sensitive mounts.
 
-Đặc biệt lưu ý **runtime control sockets** như đường dẫn Docker socket trong môi trường dùng Docker, socket của containerd/CRI-O hoặc kubelet endpoints. Quyền truy cập một socket điều khiển runtime có thể tương đương quyền quản lý các containers/host, tùy socket API và access controls. **Không mount socket này vào Pod thực thi code không tin cậy**, kể cả để tiện build image.
+Pay special attention to **runtime control sockets** such as Docker sockets (where Docker is used), containerd/CRI-O sockets, or kubelet endpoints. Access to a runtime socket can equal full host/container control depending on socket permissions. **Never mount runtime sockets into untrusted code Pods**, not even "just for image builds."
 
-Khi CI cần build OCI image, ưu tiên **remote build service, rootless builder được kiểm chứng, ephemeral sandbox hoặc isolated dedicated runners**, không cấp full container-runtime socket của node production.
+When CI builds OCI images, use **remote builders, verified rootless builders, ephemeral sandboxes, or isolated dedicated runners**—never production node runtime sockets.
 
-### 4.4. Device mounts và mountPropagation
+### 4.4. Device Mounts and `mountPropagation`
 
-Gán thiết bị host, GPU, FUSE hoặc volume mounts với propagation rộng có thể tạo các đường chia sẻ ngoài dự kiến. Một số thiết bị cần node-level driver/plugin; tài nguyên GPU có cơ chế sharing và isolation riêng, không thể suy “chỉ định GPU resource limit” là bảo vệ toàn bộ device/kernel.
+Passing host devices, GPUs, FUSE devices, or broad mount propagation opens unexpected sharing paths. Devices depend on node drivers/plugins; GPUs carry separate sharing/isolation properties where setting a GPU resource limit doesn't isolate the driver/kernel.
 
-`mountPropagation: Bidirectional` cho phép propagation mount giữa host/container theo semantics và thường đòi quyền tương ứng, do đó **không dùng cho code untrusted**. Với CSI plugins/DaemonSets đặc quyền, chỉ platform owner được phép vận hành theo thiết kế driver; không đưa sidecar plugin đặc quyền vào Pod của người dùng tùy ý.
+`mountPropagation: Bidirectional` propagates mounts between host and container and requires elevated rights—**never enable it for untrusted code**. Privileged CSI plugins/DaemonSets must be run solely by platform owners per driver architecture, never injected as user Pod sidecars.
 
-### 4.5. Kernel là shared failure domain
+### 4.5. The Kernel Is a Shared Failure Domain
 
-Thông thường, **mọi container trên cùng Linux node dùng chung kernel**. RuntimeDefault seccomp và capabilities giảm attack surface, nhưng nếu attacker khai thác được một lỗi kernel/container runtime thích hợp, tác động có thể vượt container sang node. Không có YAML nào bảo đảm tuyệt đối “kernel escape không thể xảy ra”.
+Normally, **every container on the same Linux node shares the same kernel**. `RuntimeDefault` seccomp and dropped capabilities shrink attack surface, yet a kernel or runtime exploit can break container bounds onto the node. No YAML setting guarantees "zero kernel escape."
 
-Vì thế quản lý **node OS/kernel/container runtime patching**, image provenance, reboot/rollout có kế hoạch, runtime security telemetry và **node blast radius** quan trọng như securityContext trong Pod.
+Therefore **node OS/kernel/runtime patching**, image provenance, planned reboots/rollouts, runtime telemetry, and **node blast-radius limits** matter just as much as Pod `securityContext`.
 
-### 4.6. Node compromise ảnh hưởng những gì?
+### 4.6. What Does a Node Compromise Expose?
 
-Nếu một node bị chiếm quyền với đặc quyền cao, attacker có thể có cơ hội tiếp cận:
+When an attacker gains high privilege on a node, they may gain opportunities to reach:
 
-- Process/memory/files/volumes của các Pods trên node, tùy isolation/storage và kỹ thuật tấn công.
-- Kubelet credentials hoặc cấu hình node access; Node authorizer/NodeRestriction được thiết kế giới hạn identity node, nhưng không thay ranh giới host process.
-- ServiceAccount tokens/Secrets đang được sử dụng bởi workload trên node nếu cơ chế bảo vệ và lưu trữ cho phép.
-- Container runtime, plugin sockets, local logs và network traffic host.
-- Cloud instance identity, instance metadata service (IMDS) hoặc mounted cloud credentials nếu node có đường truy cập và quyền.
+- Processes, memory, files, and volumes of co-located Pods on that node (depending on isolation/storage/attack vector).
+- Kubelet credentials or node API access; `Node` authorizer and `NodeRestriction` limit node API identities yet cannot enforce host-level process boundaries.
+- Active `ServiceAccount` tokens and Secrets used by Pods scheduled onto that node, depending on runtime storage protections.
+- Container runtimes, plugin sockets, local logs, and host network traffic.
+- Cloud instance identities, instance metadata service (IMDS), or node-attached cloud IAM creds if reachable.
 
-**Không kết luận node compromise đồng nghĩa toàn cluster compromise trong mọi thiết kế**, nhưng cũng không cho rằng Node authorizer bảo vệ được mọi điều nếu attacker chiếm host. Cần xem RBAC/iam, workload credential scopes, trusted daemon workloads, control plane access và cloud IAM blast radius.
+**A node breach doesn't automatically equal full cluster breach in every architecture**, nor does `NodeRestriction` contain a host-root attacker by itself. Assess RBAC, workload credential scopes, privileged daemons, control-plane paths, and cloud IAM blast radius.
 
-## 5. Ranh giới node ↔ cluster: Kubernetes API, RBAC và identity
+## 5. Node ↔ Cluster Boundary: Kubernetes API, RBAC, and Identity
 
-### 5.1. ServiceAccount token trong container
+### 5.1. ServiceAccount Tokens Inside Containers
 
-Một Pod được auto-mount ServiceAccount token có thể dùng credential để gọi API server theo quyền của ServiceAccount đó. Mã không tin cậy chạy trong container **nên được giả định có thể đọc những file/token mà process được phép truy cập**.
+A Pod with an auto-mounted `ServiceAccount` token can call the Kubernetes API using that `ServiceAccount`'s permissions. Untrusted code running in a container **must be assumed capable of reading any file or token accessible to its process**.
 
 ~~~yaml
 apiVersion: v1
@@ -334,71 +334,71 @@ spec:
       command: ["sh", "-c", "sleep 3600"]
 ~~~
 
-`automountServiceAccountToken: false` giảm việc cấp credential API **tự động** khi Pod không cần. Đây **không phải một sandbox tuyệt đối**: người được phép tạo Pod có thể yêu cầu token projection tường minh hoặc dùng các sources khác tùy cluster/admission. Nếu Pod vẫn cần API, cấp projected token có audience phù hợp, thời hạn ngắn và **RBAC tối thiểu**.
+`automountServiceAccountToken: false` prevents **automatic** API credential injection when unused. It is **not a hard sandbox**: users permitted to create Pods can still request explicit token projection unless blocked by admission. When Pods genuinely need the API, issue short-lived audience-scoped projected tokens under **least-privilege RBAC**.
 
-### 5.2. Không gắn ServiceAccount mạnh cho Pod chạy code user
+### 5.2. Never Attach Privileged ServiceAccounts to User-Code Pods
 
-**Lỗi thiết kế nguy hiểm:** platform controller tạo Pod từ code người dùng nhưng gán `serviceAccountName: platform-operator` có quyền tạo/xóa workloads, đọc Secrets hoặc cập nhật RBAC toàn cluster. Nếu code của tenant đọc được token tương ứng, blast radius vượt xa một Pod.
+**Dangerous anti-pattern:** a platform controller spawns user-code Pods using `serviceAccountName: platform-operator` with rights to manage workloads, read Secrets, or edit cluster RBAC. Once tenant code reads that token, blast radius escapes the Pod immediately.
 
-Phương án phù hợp:
+Proper design:
 
-1. **Platform controller** dùng identity riêng với quyền quản lý lifecycle sandbox.
-2. **Sandbox Pod** dùng ServiceAccount riêng **không có RBAC grants cần thiết**, tắt auto-mount khi có thể.
-3. Admission chặn Pod untrusted chọn ServiceAccount tùy ý, đặc biệt ServiceAccount của controller.
-4. Tenant không được quyền chỉnh ClusterRoleBindings, admission policies hoặc RuntimeClass của platform.
-5. Token của controller không được mount vào container chạy user code, không truyền qua environment variables hoặc shared volume.
+1. **Platform controllers** keep their own narrow identity solely for managing sandbox lifecycles.
+2. **Sandbox Pods** use a dedicated `ServiceAccount` with **zero unnecessary RBAC grants** and token automount disabled whenever possible.
+3. Admission blocks untrusted Pods from picking arbitrary `ServiceAccount`s—especially controller `ServiceAccount`s.
+4. Tenants cannot edit `ClusterRoleBinding`s, admission policies, or platform `RuntimeClass`es.
+5. Controller tokens never enter user-code containers via mounts, environment variables, or shared volumes.
 
-Kubernetes RBAC cơ bản **không tự kiểm quyền “được dùng ServiceAccount X” khi tạo Pod**. Nếu một tenant có quyền tạo Pod và được phép chọn ServiceAccount có quyền cao trong cùng namespace, đây có thể là đường leo thang gián tiếp. Cần namespace separation và admission guardrails ngoài RBAC.
+Core Kubernetes RBAC **does not natively check "permission to use ServiceAccount X" upon Pod creation**. A tenant allowed to spawn Pods and select a powerful `ServiceAccount` inside the same namespace has an indirect escalation path. Enforce namespace isolation and admission checks alongside RBAC.
 
-### 5.3. Secrets và CSI storage
+### 5.3. Secrets and CSI Storage
 
-Pod có thể đọc dữ liệu trong Secret volume/env khi được mount hoặc inject, dù code trong container không có RBAC trực tiếp `get secrets`. **Không coi Secret mount là vùng bí mật an toàn trước process chạy bên trong Pod**. Tránh đặt production credentials hoặc signing keys cạnh code không tin cậy.
+A Pod reads Secret data via mounted volumes/env vars without needing direct `get secrets` RBAC. **Never treat Secret mounts as hidden from code running inside the same Pod.** Keep production credentials and signing keys out of untrusted-code Pods.
 
-PVC/CSI mount có thể chứa dữ liệu của tenant khác nếu cấu hình storage lifecycle, claim binding hoặc multi-writer sai; securityContext không sửa được lỗi chia sẻ volume. Cần cô lập PVC, ownership, retention, encryption, access mode và backup/cleanup theo thiết kế.
+Misconfigured PVC/CSI lifecycles, claim bindings, or multi-writer setups can leak prior tenants' data across volumes; `securityContext` cannot fix volume sharing flaws. Isolate PVCs, file ownership, retention, encryption, access modes, and cleanup/wiping by design.
 
-### 5.4. RBAC là quyền Kubernetes API, không phải tất cả cloud IAM
+### 5.4. RBAC Governs Kubernetes APIs, Not All Cloud IAM
 
-Một Pod không có RBAC vẫn có thể tiếp cận cloud APIs nếu được cấp workload identity federation/instance role hoặc metadata credentials. Ngược lại, RoleBinding cho phép `get pods` không tự cấp quyền object storage.
+A Pod with zero Kubernetes RBAC can still call cloud APIs via workload identity federation, instance IAM roles, or metadata endpoints. Conversely, a `RoleBinding` for `get pods` grants no cloud object storage access.
 
 ~~~text
 Pod → Kubernetes API          : Kubernetes authentication + RBAC
 Pod → Object store / Cloud IAM: Cloud workload identity / IAM policy
-Pod → Internal HTTP API        : App identity, network policy, mTLS/authz
-Pod → Secret mounted in Pod    : File permissions, mount/volume controls
-Pod → Node runtime socket      : Host/runtime access controls
+Pod → Internal HTTP API       : App identity, NetworkPolicy, mTLS/authz
+Pod → Mounted Secret in Pod   : File permissions, mount/volume controls
+Pod → Node runtime socket     : Host/runtime access controls
 ~~~
 
-Đánh giá từng đường riêng. **Không dùng một “no RBAC” check để tuyên bố Pod không có bất kỳ credential hoặc khả năng exfiltration nào**.
+Assess every path independently. **Never declare "zero RBAC" proves a Pod holds no credentials or exfiltration avenues.**
 
-### 5.5. Kubelet, CNI/CSI và node agents
+### 5.5. Kubelet, CNI/CSI, and Node Agents
 
-Kubelet và các DaemonSets privileged thực hiện chức năng điều phối trên node. Một số control planes/addons cấp các quyền cluster-scoped cho controllers. Khi code không tin cậy chạy gần những thành phần này:
+Kubelet and privileged DaemonSets perform node-level orchestration, sometimes holding cluster-scoped controller rights. When untrusted code runs nearby:
 
-- Đừng để nó mount sockets/host files của agents.
-- Không dùng cùng Pod/volume với trusted controller.
-- Dùng admission policy chặn host namespaces, hostPath, privileged và nguy cơ patch workload.
-- Cập nhật node, CNI/CSI drivers và rà quyền của DaemonSet.
-- Đặt node labels/taints quản trị bởi platform, không cho tenant tự thay security labels để được scheduler tin.
+- Never expose agent sockets or host files to untrusted Pods.
+- Never share Pods or volumes with trusted controllers.
+- Block host namespaces, `hostPath`, privileged mode, and workload patching via admission.
+- Patch nodes, CNI/CSI drivers, and audit DaemonSet permissions regularly.
+- Ensure node labels/taints are platform-controlled so tenants cannot forge security labels to influence placement.
 
-## 6. Network boundary: hạn chế egress và lateral movement
+## 6. Network Boundary: Restricting Egress and Lateral Movement
 
-Container không cần vượt kernel để gây hại nếu network cho phép nó kết nối đến database, APIs nội bộ, metadata service, DNS hoặc hệ thống của tenant khác.
+Containers never need a kernel exploit if networking lets them reach internal databases, internal APIs, cloud metadata endpoints, DNS, or sibling tenants.
 
-### 6.1. NetworkPolicy làm gì và không làm gì?
+### 6.1. What NetworkPolicy Does and Does Not Do
 
-`NetworkPolicy` chuẩn thường là chính sách **L3/L4 trên Pod traffic**: chọn Pods bằng labels/namespace selectors, quy định ingress/egress theo IP blocks, namespace/Pod selectors và ports. Nó phụ thuộc **CNI có thực thi NetworkPolicy**.
+Standard `NetworkPolicy` provides **L3/L4 Pod traffic filtering** via Pod/namespace selectors, IP blocks, and ports—assuming the **deployed CNI actually enforces `NetworkPolicy`**.
 
-NetworkPolicy **không tự**:
+`NetworkPolicy` **does not**:
 
-- Mã hóa traffic hoặc bật mTLS.
-- Xác thực HTTP user, JWT hoặc ứng dụng.
-- Bảo vệ node filesystem/runtime sockets.
-- Giới hạn truy cập localhost giữa containers trong cùng Pod theo cách tạo tenant isolation.
-- Bảo đảm lọc FQDN/HTTP path/L7 theo API chuẩn.
-- Áp dụng cùng semantics cho hostNetwork/node traffic, DNAT/SNAT và NodeLocal DNS trên mọi CNI.
-- Ngăn mọi dạng exfiltration khi vẫn cho egress tới proxy hoặc endpoint do attacker kiểm soát.
+- Encrypt traffic or enable mTLS.
+- Authenticate HTTP users, JWTs, or app callers.
+- Protect the node filesystem or runtime sockets.
+- Isolate `localhost` traffic between containers in the same Pod for multi-tenant isolation.
+- Provide native L7 FQDN/HTTP path filtering in the standard API.
+- Apply identically across `hostNetwork`/node traffic, DNAT/SNAT, and NodeLocal DNS across every CNI.
+- Stop data exfiltration over an allowed proxy or attacker-controlled egress endpoint.
 
-### 6.2. Default deny cần cả ingress lẫn egress
+### 6.2. Default Deny Must Cover Both Ingress and Egress
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -413,41 +413,41 @@ spec:
   egress: []
 ~~~
 
-Ví dụ này chỉ để giải thích chính sách; **không apply vào namespace có workload đang chạy hoặc vào namespace dùng chung** vì có thể làm mất DNS, API server access, metrics, HTTP traffic hoặc dependencies khác. Policy chỉ có hiệu quả nếu CNI thực thi. Những **allow NetworkPolicies khác được cộng dồn**, nên một deny-all policy không thể phủ định một allow policy đã tồn tại.
+Illustrative policy example only; **never apply to live or shared namespaces** without planning, as it cuts DNS, API access, metrics, HTTP calls, and dependencies. Only effective when the CNI enforces policies. Furthermore, **allow `NetworkPolicy` rules are additive**, so adding a deny-all policy never overrides an existing allow policy.
 
-NetworkPolicy là isolation của **network endpoint**, không là bằng chứng rằng code không thể tương tác với kernel, hostPath hoặc ServiceAccount token đã mount.
+`NetworkPolicy` isolates **network endpoints**, not kernel syscalls, `hostPath`, or mounted `ServiceAccount` tokens.
 
-### 6.3. DNS, NAT và metadata endpoints
+### 6.3. DNS, NAT, and Metadata Endpoints
 
-Egress isolation phải xem:
+Egress isolation must evaluate:
 
-- DNS resolver của cluster (`kube-dns/CoreDNS` hoặc NodeLocal DNSCache), cả UDP/TCP 53 khi có nhu cầu và cấu hình thực tế.
-- API server Service VIP vs API server endpoints ngoài cluster; các flow có thể trải qua NAT và được CNI đánh giá ở bước khác nhau.
-- Cloud metadata address, node-local agents, private network routes, IPv4/IPv6 và internet egress gateways.
-- Proxy chung, NAT gateways, external DNS-over-HTTPS và egress allowlists.
-- HostNetwork Pods/host services hoặc CNI-specific policies.
+- Cluster DNS resolvers (`kube-dns`/CoreDNS or NodeLocal DNSCache), including UDP/TCP port `53` paths as configured.
+- API server Service VIP vs. backend endpoints; NAT changes where CNIs enforce policies.
+- Cloud metadata IPs, node-local agents, private routes, IPv4/IPv6 dual-stack, and internet egress gateways.
+- Shared proxies, NAT gateways, DNS-over-HTTPS bypasses, and egress allowlists.
+- `hostNetwork` Pods/host services or CNI-specific rules.
 
-Không mặc định “default-deny egress” cắt được mọi đường cloud metadata trên mọi cloud/CNI. **Đo bằng probes an toàn, policy telemetry và tài liệu provider** trong môi trường thử nghiệm; không truy xuất credentials của instance metadata service để kiểm tra.
+Never assume "default-deny egress" blocks cloud metadata on every cloud/CNI setup. **Verify using safe probes, flow telemetry, and provider docs** in test envs—never fetch live instance metadata credentials to prove access.
 
-### 6.4. NetworkPolicy không đủ cho nhiều tenants có ý đồ đối kháng
+### 6.4. NetworkPolicy Alone Is Insufficient for Adversarial Multi-Tenancy
 
-Nếu attacker có thể chạy code trong Pod với quyền tùy ý mở network connections, cần một thiết kế egress policy **enforced**, private network isolation, workload identities hẹp, DNS/HTTP proxy được quản trị và giám sát exfiltration. Tùy môi trường, **dedicated node hoặc separate cluster/network account** mới đạt mục tiêu tenant isolation.
+When attackers control code opening arbitrary sockets, pair **enforced** egress policies with private network segmentation, scoped identities, governed DNS/HTTP proxies, and exfiltration monitoring. Depending on risk, **dedicated nodes or separate clusters/network accounts** are required for real tenant isolation.
 
-## 7. Pod Security Standards và Pod Security Admission
+## 7. Pod Security Standards and Pod Security Admission
 
-Kubernetes định nghĩa **Pod Security Standards (PSS)** với ba profiles:
+Kubernetes defines **Pod Security Standards (PSS)** with three profiles:
 
-| Profile | Mục tiêu | Dùng ở đâu? | Giới hạn |
+| Profile | Goal | Where Used | Limitation |
 | --- | --- | --- | --- |
-| **Privileged** | Chính sách gần như không hạn chế các trường Pod security | Namespaces hạ tầng cần đặc quyền có kiểm soát | Không an toàn để làm policy mặc định cho untrusted |
-| **Baseline** | Chặn những hình thức leo thang rõ ràng/đã biết | Workloads phổ thông cần chuyển đổi dần | Chưa đáp ứng mọi hardening của Restricted |
-| **Restricted** | Áp nhiều giới hạn theo best practices hardening Pod | Workload ứng dụng và lab untrusted có thể tương thích | Không thay VM boundary, NetworkPolicy, RBAC, supply chain hay runtime updates |
+| **Privileged** | Nearly unrestricted Pod security fields | Infrastructure namespaces needing controlled host rights | Unsafe as default for untrusted workloads |
+| **Baseline** | Blocks common/known privilege escalations | Mainstream workloads transitioning gradually | Misses stricter `Restricted` hardening |
+| **Restricted** | Enforces strong Pod hardening best practices | App workloads and compatible untrusted sandboxes | Never replaces VM bounds, NetworkPolicy, RBAC, supply chain, or patching |
 
-### 7.1. PSA là admission, không phải sandbox runtime
+### 7.1. PSA Is Admission Control, Not a Sandbox Runtime
 
-**Pod Security Admission (PSA)** kiểm các Pod security fields khi Pod hoặc Pod template liên quan được gửi tới API theo policy được cấu hình. PSA không tự vá kernel, không quét code/image, không mã hóa storage, không tạo NetworkPolicy, không thiết lập IAM và không kiểm tra toàn bộ các quan hệ giữa ServiceAccount/Secrets.
+**Pod Security Admission (PSA)** checks Pod security fields upon Pod/template API submission against configured policies. PSA does not patch kernels, scan code/images, encrypt storage, build NetworkPolicies, configure IAM, or inspect all `ServiceAccount`/Secret relationships.
 
-PSA namespace labels mẫu:
+Example PSA namespace labels:
 
 ~~~yaml
 apiVersion: v1
@@ -460,67 +460,67 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ~~~
 
-**KHÔNG apply namespace này trên một namespace đã có workload** mà chưa thử compatibility. `enforce` từ chối Pod mới không phù hợp, `warn` trả warning ở API response, `audit` thêm annotation/dữ liệu phù hợp trong audit flow. Những modes này **không tự sửa Pod đang chạy** thành an toàn hoặc kill Pods đã được tạo trước.
+**NEVER apply these labels to an existing workload namespace** without compatibility testing. `enforce` rejects non-compliant new Pods, `warn` returns API warnings, and `audit` annotates audit events. None of them **auto-remediate running Pods** or evict previously created Pods.
 
-Trong production, nên xem xét **pin version label** `pod-security.kubernetes.io/enforce-version`, `audit-version`, `warn-version` theo phiên bản Kubernetes đã kiểm tra để tránh tiêu chuẩn đổi theo upgrade, rồi chủ động review khi nâng version. Không bịa version label cụ thể khi không biết version cluster.
+In production, consider **pinning version labels** (`pod-security.kubernetes.io/enforce-version`, `audit-version`, `warn-version`) to a tested Kubernetes version to prevent surprise shifts during upgrades, then review intentionally when bumping versions. Never invent fake version labels without checking the live cluster version.
 
-### 7.2. Restricted yêu cầu những gì?
+### 7.2. What Does Restricted Require?
 
-Các kiểm soát thường được đánh giá trên Linux workloads theo version gồm:
+Common checks evaluated on Linux workloads by version include:
 
-- Không dùng privileged containers.
-- Không dùng hostPID/hostIPC/hostNetwork theo Restricted/Baseline controls.
-- Không dùng hostPath volumes và một số volume types không được phép.
-- Yêu cầu `allowPrivilegeEscalation: false` cho Linux containers trong các điều kiện áp dụng.
-- Yêu cầu non-root process theo `runAsNonRoot: true` hoặc bảo đảm phù hợp; không cho `runAsUser: 0` theo policy.
-- Yêu cầu capabilities drop `ALL` (chỉ cho phép bổ sung một số capability hạn chế khi policy hỗ trợ).
-- Yêu cầu seccomp profile phù hợp, không dùng `Unconfined` cho Linux.
-- Hạn chế AppArmor/SELinux settings, procMount và các tùy chọn khác theo profile/version.
+- No privileged containers.
+- No `hostPID`/`hostIPC`/`hostNetwork` per Restricted/Baseline rules.
+- No `hostPath` volumes or disallowed volume types.
+- `allowPrivilegeEscalation: false` required for Linux containers where applicable.
+- Non-root execution via `runAsNonRoot: true` or compliant settings; `runAsUser: 0` disallowed.
+- `capabilities.drop: ["ALL"]` (only narrow add-backs permitted when supported by policy).
+- Valid `seccompProfile`, forbidding `Unconfined` on Linux.
+- Restricted AppArmor/SELinux options, `procMount`, and similar fields per profile/version.
 
-**Chi tiết thay đổi theo Kubernetes/PSS version và OS field**. Ví dụ các field chỉ áp dụng Linux có cách đánh giá khác với Windows containers, và version tương thích cần được xác minh. Đừng áp copy-paste Linux `securityContext` như một cam kết an toàn trên Windows nodes.
+**Specifics vary by Kubernetes/PSS version and `spec.os`.** Linux-only fields evaluate differently for Windows containers, so check version compatibility. Never copy-paste a Linux `securityContext` assuming it protects Windows nodes identically.
 
-### 7.3. PSA không mặc định enforce Restricted trên toàn cluster
+### 7.3. PSA Does Not Enforce Restricted Cluster-Wide by Default
 
-Việc control plane có Pod Security Admission plugin không có nghĩa mọi namespace đang bị enforce Restricted. Cluster có thể dùng namespace labels khác, policy mặc định khác hoặc **exemptions** cho usernames/namespaces/runtime classes theo cấu hình quản trị.
+Enabling the PSA plugin in the control plane does not automatically mean every namespace enforces `Restricted`. Clusters may apply looser defaults, different namespace labels, or **exemptions** for usernames, namespaces, or `RuntimeClass`es.
 
 ~~~bash
 kubectl get namespace workload-security-lab --show-labels
 kubectl get namespace workload-security-lab -o yaml
 ~~~
 
-Chỉ nhìn một PodSpec có `runAsNonRoot` không chứng minh admission đang enforce. Để kiểm tra, cần xem namespace labels, API responses, cluster admission configuration và có thể thử **server-side dry-run** cho manifest vi phạm (trong namespace lab riêng, không chạy Pod không an toàn).
+Inspecting one Pod with `runAsNonRoot` does not prove admission enforces it. Check namespace labels, API behavior, cluster admission config, and test a violating manifest via **server-side dry-run** (in an isolated lab namespace, without creating unsafe Pods).
 
-### 7.4. Không sửa namespace labels để bypass policy
+### 7.4. Prevent Namespace Label Manipulation to Bypass Policy
 
-Một actor có quyền update namespace labels có thể làm thay đổi profile PSA được áp dụng trong mô hình tùy cấu hình. Vì vậy **quyền sửa Namespace** và các policy labels phải được kiểm soát bởi platform/security owner. Kubernetes có thêm protections với việc thay đổi PSA labels tùy authorizer/admission version, nhưng không dựa vào một cơ chế đơn lẻ để bảo vệ boundary.
+Any actor permitted to update namespace labels could potentially weaken the applied PSA profile depending on configuration. Restrict **namespace edit rights** and policy labels to platform/security owners. Kubernetes adds safeguards around PSA label edits depending on authorizer/version, yet never rely on one control alone.
 
-### 7.5. Restricted không nhất thiết đòi root filesystem read-only
+### 7.5. Restricted Does Not Inherently Mandate Read-Only Root Filesystems
 
-`readOnlyRootFilesystem: true` là hardening hữu ích, nhưng **không nên tuyên bố đó luôn là một requirement bắt buộc của PSS Restricted**. Cấu hình ứng dụng nên đặt root FS read-only khi tương thích, ngoài các field Restricted thực sự kiểm.
+`readOnlyRootFilesystem: true` is valuable hardening, yet **never claim it is always required by PSS `Restricted`**. Enable it wherever compatible alongside mandatory `Restricted` controls.
 
-## 8. Sandbox runtime và RuntimeClass: khi shared kernel không đủ
+## 8. Sandboxed Runtimes and RuntimeClass: When a Shared Kernel Isn't Enough
 
-Với code attacker có thể tùy ý thực thi, Linux container hardening chỉ là một phần của threat model. Một số nền tảng dùng **sandboxed container runtime** nhằm thêm ranh giới giữa process không tin cậy và host kernel, hoặc dùng **VM/microVM isolation**.
+For arbitrary attacker-controlled code, standard Linux container hardening addresses only part of the threat model. Platforms frequently add **sandboxed container runtimes** between untrusted code and the host kernel, or **VM/microVM isolation**.
 
-### 8.1. So sánh các mô hình isolation
+### 8.1. Comparing Isolation Models
 
-| Mô hình | Ranh giới chính | Điểm mạnh | Giới hạn/chi phí |
+| Model | Primary Boundary | Strengths | Limits / Costs |
 | --- | --- | --- | --- |
-| Container OCI tiêu chuẩn trên shared node | Linux namespaces/cgroups/LSM/seccomp, **chung kernel host** | Nhanh, mật độ cao, hệ sinh thái rộng | Kernel/runtime shared attack surface |
-| Container hardened + PSA Restricted | Như trên, thêm admission và SecurityContext | Giảm nhiều cấu hình dễ leo thang | Vẫn chung kernel; không thay tenant isolation mạnh |
-| **gVisor** hoặc user-space kernel sandbox | Interception/emulation nhiều syscalls, giảm tương tác trực tiếp với host kernel | Giảm một số host-kernel attack surface | Syscall/performance/compatibility trade-off; không bảo đảm tuyệt đối |
-| **Kata Containers** hoặc VM-backed sandbox | Guest kernel/VM isolation do hypervisor quản lý | Ranh giới kernel được tách tốt hơn cho nhiều threat models | Memory/startup overhead, thiết bị/storage/network integration, hypervisor vulnerabilities |
-| Dedicated nodes (per tenant/trust tier) | Host/kernel không dùng chung với tenant khác | Cắt rủi ro cross-tenant trên cùng node | Kube API/control plane/cloud account có thể vẫn chung |
-| Dedicated cluster + cloud/account boundary | API server/node pools/credentials & governance riêng | Thu hẹp blast radius cross-cluster, quản lý independent | Cost, vận hành, networking/organization trust vẫn cần thiết kế |
+| Standard OCI container on shared node | Linux namespaces/cgroups/LSM/seccomp, **shared host kernel** | Fast, high density, broad ecosystem | Shared kernel/runtime attack surface |
+| Hardened container + PSA Restricted | Same as above + admission and `SecurityContext` | Stops many escalation configs | Still shares host kernel; weak multi-tenant isolation |
+| **gVisor** or user-space kernel sandbox | Intercepts/emulates many syscalls, cutting direct host kernel exposure | Shrinks host-kernel attack surface | Syscall/perf/compatibility trade-offs; not absolute immunity |
+| **Kata Containers** or VM-backed sandbox | Hypervisor-managed guest kernel / VM isolation | Stronger kernel separation across threat models | RAM/boot overhead, device/storage/network plumbing, hypervisor bugs |
+| Dedicated nodes (per tenant/trust tier) | Host/kernel unshared across tenants | Stops same-node cross-tenant breaches | API/control plane/cloud account may stay shared |
+| Dedicated cluster + cloud/account boundary | Separate API server, node pools, creds, governance | Contains cluster-wide blast radius and governance | Cost, ops overhead, network/org trust still need design |
 
-Tên runtime không tự bảo đảm “cách ly an toàn”. Phải kiểm runtime version/patches, sandbox implementation, syscall compatibility, thiết bị được pass-through, image/startup behavior, kernel/guest kernel update, monitoring và **mức đối kháng cụ thể**. Một VM dùng chung credentials/proxy rộng vẫn có thể exfiltrate dữ liệu qua network.
+Runtime names alone don't guarantee "safe isolation." Audit runtime patches, sandbox implementation, syscall compatibility, passed-through devices, startup paths, guest-kernel updates, monitoring, and **adversarial threat level**. Even a VM sharing broad network proxies or IAM roles can exfiltrate data.
 
-### 8.2. RuntimeClass chọn runtime handler, không tự cài runtime
+### 8.2. RuntimeClass Selects a Handler; It Does Not Install One
 
-Kubernetes cung cấp API `RuntimeClass` để Pod có thể yêu cầu một runtime handler đã được platform thiết lập:
+Kubernetes offers `RuntimeClass` so Pods can request a platform-configured handler:
 
 ~~~yaml
-# VÍ DỤ KHÁI NIỆM cho cluster đã cài sandbox handler.
+# CONCEPTUAL EXAMPLE for clusters with a sandbox handler already installed.
 apiVersion: node.k8s.io/v1
 kind: RuntimeClass
 metadata:
@@ -528,52 +528,52 @@ metadata:
 handler: REPLACE_WITH_INSTALLED_RUNTIME_HANDLER
 ~~~
 
-Pod chỉ định:
+A Pod specifies:
 
 ~~~yaml
 spec:
   runtimeClassName: sandboxed
 ~~~
 
-**Không apply nguyên văn**: `REPLACE_WITH_INSTALLED_RUNTIME_HANDLER` là placeholder; runtime class chỉ hoạt động nếu runtime/CRI, nodes, handler và scheduling đã được platform owner cài/cấu hình. Đặt `runtimeClassName` đơn thuần **không biến runc/containerd tiêu chuẩn thành Kata hoặc gVisor**, và không có nghĩa cloud cluster chắc chắn hỗ trợ.
+**Do not apply verbatim:** `REPLACE_WITH_INSTALLED_RUNTIME_HANDLER` is a placeholder; `RuntimeClass` works only after platform owners install and configure the CRI handler, nodes, and scheduling. Simply setting `runtimeClassName` **never turns `runc`/containerd into Kata or gVisor**, nor do all managed clusters support custom handlers.
 
-RuntimeClass còn có thể khai báo **scheduling constraints** và **overhead** để phản ánh node availability và Pod resources. Chi tiết phải theo plugin/provider và workload compatibility; chọn RuntimeClass sai có thể làm Pod `Pending` hoặc container không start.
+`RuntimeClass` can also declare **scheduling constraints** and **pod overhead** for accurate node placement and resource accounting. Mismatched `RuntimeClass` settings stall Pods in `Pending` or fail container startup.
 
-### 8.3. RuntimeClassName không phải policy nếu tenant có thể bỏ field
+### 8.3. `runtimeClassName` Is Not a Policy if Tenants Can Omit It
 
-Một operator tạo runtime class `sandboxed` nhưng tenant có quyền tạo Pod và tùy ý bỏ `runtimeClassName`. Nếu không có admission policy bắt buộc, code untrusted có thể chạy bằng runtime mặc định.
+Suppose an operator creates `RuntimeClass` `sandboxed` while tenants creating Pods can omit `runtimeClassName`. Without mandatory admission enforcement, untrusted code falls back silently onto the default runtime.
 
-Để đạt policy “mọi Pod trong namespace untrusted phải dùng sandbox runtime”, cần:
+To enforce "every Pod in untrusted namespaces uses the sandbox runtime," require:
 
-1. Admission validation chặn Pod không dùng đúng `runtimeClassName` hoặc mutation đáng tin kết hợp validation.
-2. Quản lý quyền thay RuntimeClass/namespace labels/node placement của tenants.
-3. Kiểm runtime handler thực tế trên nodes và không cho fallback im lặng sang runtime yếu hơn.
-4. Thu thập evidence từ admission, PodSpec, scheduler và runtime telemetry.
-5. Thử thất bại khi runtime không có: **fail closed**, không tự chạy runc mặc định để “tạm phục vụ”.
+1. Validating admission blocking Pods missing the exact `runtimeClassName` (or trusted mutation paired with validation).
+2. Tight locks preventing tenants from editing `RuntimeClass`, namespace labels, or node placement.
+3. Live verification of CRI handlers on nodes, disallowing silent fallbacks to weaker runtimes.
+4. Correlated evidence from admission, `PodSpec`, scheduler, and runtime telemetry.
+5. **Fail closed** if the handler is absent—never fall back to default `runc` "just to keep serving."
 
-PSA có thể chấp nhận Restricted Pod dùng runtime mặc định; nó **không thay policy chọn sandbox runtime** theo thiết kế platform.
+PSA can admit a `Restricted` Pod running under the default runtime; it **never enforces sandbox runtime selection**.
 
-### 8.4. gVisor/Kata cũng cần least-privilege và network isolation
+### 8.4. gVisor/Kata Still Require Least Privilege and Network Isolation
 
-Sandbox runtime giảm một số risk classes liên quan syscall/host kernel, **không** tự bảo vệ:
+Sandboxed runtimes reduce host-kernel/syscall exposure; they **do not** automatically stop abuse of:
 
-- Token/Secret đã được đưa vào Pod.
-- Network egress đến private APIs/cloud metadata hoặc Internet.
-- Mã độc tự gửi dữ liệu hợp lệ mà nó có thể đọc.
-- Tài nguyên cloud được cấp qua IAM role quá rộng.
-- Side-channel, timing/resource contention hoặc hardware/device pass-through risk.
-- Thao tác API server được RBAC cho phép quá mức.
+- Tokens or Secrets injected into the Pod.
+- Network egress to internal APIs, cloud metadata, or the Internet.
+- Malicious code exporting authorized inputs it is permitted to read.
+- Overly broad cloud IAM roles.
+- Side-channel, timing/noisy-neighbor contention, or device pass-through risks.
+- Overly permissive Kubernetes API RBAC.
 
-Vì vậy phải kết hợp Sandbox + **PSA/Pod hardening + identity + RBAC + egress + quotas + dedicated placement** theo nhu cầu.
+Combine sandboxes with **PSA/Pod hardening, scoped identity, RBAC, egress locks, quotas, and dedicated placement** as risk dictates.
 
-## 9. Node placement, tenant isolation và dedicated clusters
+## 9. Node Placement, Tenant Isolation, and Dedicated Clusters
 
-### 9.1. Taints/tolerations và node affinity là cơ chế scheduling
+### 9.1. Taints/Tolerations and Node Affinity Are Scheduling Tools
 
-Node pool có label và taint để phân biệt workloads:
+Node pools use labels and taints to segregate workloads:
 
 ~~~yaml
-# TRÍCH PODSPEC minh họa placement; không áp dụng nếu không có node pool.
+# PODSPEC SNIPPET illustrating placement; do not apply without matching node pools.
 spec:
   nodeSelector:
     workload-isolation: sandbox
@@ -584,56 +584,56 @@ spec:
       effect: NoSchedule
 ~~~
 
-Điều này hướng scheduler đặt Pod vào nodes có label/taint phù hợp, nhưng **không tự là security boundary**:
+This guides the scheduler toward matching nodes, yet **is not a security boundary on its own**:
 
-- `NoSchedule` ngăn những Pods **không có toleration** đặt lên node, nhưng Pod được tenant kiểm soát có thể cố thêm toleration nếu không có admission restriction.
-- `nodeSelector` yêu cầu label đúng; nếu user có quyền sửa PodSpec, họ có thể bỏ/chỉnh selector nếu admission không enforce.
-- Node labels được tin dùng cho policy placement phải thuộc nhóm **platform quản trị**. Không cho tenant/kubelet không tin cậy tự tạo hoặc sửa những nhãn dùng để khẳng định security isolation.
-- `RuntimeClass.scheduling` có thể giúp chọn đúng nodes; vẫn cần validation/ownership.
+- `NoSchedule` repels Pods **lacking tolerations**, while untrusted tenants allowed to craft PodSpecs might add tolerations elsewhere unless blocked by admission.
+- `nodeSelector` requires matching labels; users editing `PodSpec` can drop or change selectors without admission checks.
+- Node labels relied upon for isolation placement must stay **platform-owned**. Never allow untrusted tenants or compromised kubelets to relabel nodes into trusted tiers.
+- `RuntimeClass.scheduling` helps steer Pods cleanly when paired with ownership/admission locks.
 
-Khi yêu cầu node pool dedicated cho code không tin cậy, hãy kiểm **scheduler enforcement và admission**, không chỉ nhìn cluster có taint.
+Verify **admission enforcement and scheduling locks**, not merely whether node pools carry taints.
 
-### 9.2. Dedicated nodes giảm cross-tenant kernel sharing
+### 9.2. Dedicated Nodes Reduce Cross-Tenant Kernel Sharing
 
-Nếu người dùng tùy ý submit code, đặt code untrusted trên node pool riêng giúp không chạy chung host kernel với dữ liệu production hoặc control-plane-adjacent workloads. Cần tiếp tục đánh giá:
+Running arbitrary user-submitted code on a dedicated node pool keeps it off host kernels serving production data or control-plane workloads. Still inspect:
 
-- Kubelet/node credential và quyền tương tác API server.
-- DaemonSets privileged được đặt tự động trên sandbox nodes.
-- Node metadata/instance IAM role có thể truy cập cloud services.
-- Network access giữa sandbox node subnet và production networks.
-- Storage volumes/CSI daemon host mounts.
-- Node egress gateways và logs có thể chứa data.
-- Node image/runtime patching, wipe/reprovision và thời gian sử dụng của node.
+- Kubelet/node credentials and API server reachability.
+- Privileged DaemonSets scheduled automatically onto sandbox nodes.
+- Node instance metadata / cloud IAM roles accessible from those hosts.
+- Network routing between sandbox node subnets and production networks.
+- Storage volumes and CSI daemon host mounts.
+- Node egress gateways and logs potentially holding sensitive data.
+- Node OS/runtime patching, wipe/reprovision intervals, and node lifetimes.
 
-**Dedicated node không tự chia tách Kubernetes API, namespaces, controllers hoặc cloud account**. Nó chủ yếu giảm blast radius và shared kernel giữa workload classes.
+**Dedicated nodes do not isolate the Kubernetes API, namespaces, controllers, or cloud accounts.** They primarily shrink host-kernel blast radius across workload tiers.
 
-### 9.3. Khi cần dedicated cluster?
+### 9.3. When Is a Dedicated Cluster Necessary?
 
-Các kịch bản nên cân nhắc cluster hoặc account/project riêng:
+Consider dedicated clusters or separate cloud accounts/projects when facing:
 
-- Dịch vụ công khai chạy code không xác minh nguồn với số lượng lớn tenants không tin nhau.
-- Dữ liệu production có mức nhạy cảm cao, không chấp nhận rủi ro shared control plane/cluster admin.
-- Build từ untrusted pull requests có thể cố đánh cắp pipeline secrets hoặc container runtime/registry creds.
-- Khách hàng có yêu cầu compliance/hard isolation độc lập với các tenants khác.
-- Runtime sandbox/patching/PSA/egress không thể được enforce và kiểm chứng đầy đủ trên cluster hiện tại.
+- Public services executing arbitrary unverified code across many mutually untrusted tenants.
+- High-sensitivity production data unable to tolerate shared control-plane or cluster-admin blast radius.
+- Untrusted PR CI builds targeting pipeline secrets, container runtime sockets, or registry creds.
+- Compliance mandates requiring hard tenant control-plane separation.
+- Environments unable to enforce/verify sandbox runtimes, patching, PSA, and egress cleanly on shared clusters.
 
-Kể cả dedicated cluster, vẫn cần **tách cloud IAM, secrets, networks, VPC peering, build caches, container registry permissions, KMS keys, billing quotas**. Nếu sandbox cluster dùng cùng cloud admin credentials với production, boundary có thể bị phá từ bên ngoài Kubernetes.
+Even with dedicated clusters, **separate cloud IAM, Secrets, VPCs/peering, build caches, container registry permissions, KMS keys, and billing quotas**. Sharing cloud admin identities across sandbox and prod lets compromises bypass Kubernetes boundaries from outside.
 
-### 9.4. Chọn cấp isolation theo risk appetite
+### 9.4. Match Isolation Tier to Risk Appetite
 
-| Mức code/asset | Mục tiêu | Lựa chọn hướng tới |
+| Code / Asset Tier | Objective | Recommended Controls |
 | --- | --- | --- |
-| App nội bộ đã review, không có user code execution | Hardening và guardrails cơ bản | PSA Restricted, least-privilege SA, seccomp, NetworkPolicy, patching |
-| Plugin/vendor code cần chạy trong hệ thống | Giảm quyền và tác động một plugin bị chiếm | Container hardening + sandbox/dedicated pool khi phù hợp |
-| CI cho PR từ fork bên ngoài, không tin build script | Tránh exfiltration CI/production secrets | Ephemeral runner, không có prod tokens, sandbox/VM, restricted egress/caches |
-| Public online judge hoặc notebook execute tùy ý | Chống code đối kháng và cross-tenant breach | Strong runtime isolation/VM + dedicated nodes/clusters tùy threat model |
-| Regulated data/high-value secrets trên cluster production | Không cho untrusted chia sẻ failure domain | Tách cluster/account/network, không co-locate với code không tin cậy |
+| Reviewed internal app, no user code exec | Baseline hardening & guardrails | PSA `Restricted`, minimal SA, seccomp, `NetworkPolicy`, patching |
+| Third-party plugin/vendor code | Contain plugin privilege and blast radius | Container hardening + sandbox/dedicated pool as needed |
+| External fork PR CI executing untrusted scripts | Prevent CI/prod secret theft | Ephemeral runners, zero prod tokens, sandbox/VM, locked egress/caches |
+| Public online judge or notebook runner | Contain adversarial cross-tenant attacks | Strong VM/runtime isolation + dedicated nodes/clusters per threat model |
+| Regulated data / high-value secrets in prod | Zero shared failure domain with untrusted code | Separate clusters, accounts, and networks—never co-locate |
 
-**Không dùng một nhãn “trusted” trong Kubernetes metadata làm bằng chứng đáng tin** nếu ai có quyền tạo/sửa Pod labels cũng có thể tự đặt nhãn ấy. Chính sách phải dựa trên nguồn cấp tin cậy hoặc admission/identity được quản trị.
+**Never trust a metadata label like `trusted=true`** if Pod creators can set labels themselves. Decisions must rest on verified origins, admission rules, and governed identities.
 
-## 10. SecurityContext: hardening thực tế nhưng phải kiểm cả Pod
+## 10. SecurityContext: Practical Hardening Across the Entire Pod
 
-### 10.1. Pod minh họa với các lớp bảo vệ phổ biến
+### 10.1. Illustrative Pod With Common Defense Layers
 
 ~~~yaml
 apiVersion: v1
@@ -663,8 +663,8 @@ spec:
       command: ["/bin/sh", "-c"]
       args:
         - |
-          echo "Đây là workload giả lập vô hại."
-          echo "Không thực thi code từ người dùng."
+          echo "Harmless simulated workload."
+          echo "Executes no user-submitted code."
           sleep 3600
       resources:
         requests:
@@ -685,153 +685,153 @@ spec:
           type: RuntimeDefault
 ~~~
 
-Đây là **mẫu cho lab vô hại**, không phải runtime sandbox production để chạy arbitrary code. Chỉ dùng trên cluster thử nghiệm, với image được phê duyệt. Với một ứng dụng thực, cần sửa UID/GID, filesystem permissions, writable mounts, networking và probe. `restartPolicy: Never` không hỗ trợ Deployment replicas theo cùng cách vì Deployment yêu cầu Always; ví dụ chủ ý dùng Pod thực hành chạy ngắn.
+This is a **harmless lab sample**, not a production sandbox for executing arbitrary code. Run solely on approved test clusters with approved images. Real apps need tailored UIDs/GIDs, filesystem ownership, writable mounts, networking, and probes. `restartPolicy: Never` doesn't fit Deployments (which require `Always`); a short-lived Pod is intentional for this exercise.
 
-### 10.2. Đọc từng trường securityContext
+### 10.2. Inspecting Each securityContext Field
 
-| Field | Bảo vệ mong muốn | Điều không bảo đảm |
+| Field | Intended Protection | What It Does Not Guarantee |
 | --- | --- | --- |
-| `runAsNonRoot: true` | Ngăn chạy root theo kiểm tra runtime tương ứng | Không tạo kernel boundary hay kiểm host mounts |
-| `runAsUser: 10001` | Chọn UID non-root cụ thể | Không tự tạo filesystem permissions phù hợp |
-| `runAsGroup: 10001` | Đặt primary GID | Không ngăn supplementary group hoặc mounts khác nếu được cấp |
-| `allowPrivilegeEscalation: false` | Hạn chế cơ chế tăng quyền qua exec theo Linux semantics | Không chữa hostPath/privileged hoặc code được phép gọi API |
-| `capabilities.drop: ALL` | Gỡ các Linux capabilities từ default set | Không chặn mọi syscall hoặc network |
-| `seccompProfile: RuntimeDefault` | Áp profile syscall của runtime | Không bảo đảm block mọi kernel exploit |
-| `readOnlyRootFilesystem: true` | Giảm khả năng sửa rootfs | Không làm mọi mounted volume hay network read-only |
-| `automountServiceAccountToken: false` | Không tự đưa API token vào Pod | Không ngăn user khai báo explicit token projection |
-| CPU/memory/ephemeral-storage limits | Giới hạn tiêu thụ một số tài nguyên | Không chặn mọi DoS/egress/credential leak |
-| `hostNetwork/hostPID/hostIPC:false` | Tránh chủ ý dùng host namespaces | Không tạo kernel riêng |
+| `runAsNonRoot: true` | Blocks UID `0` via runtime check | No kernel boundary or host mount protection |
+| `runAsUser: 10001` | Picks explicit non-root UID | Does not auto-fix image file permissions |
+| `runAsGroup: 10001` | Sets primary GID | Does not block extra groups or permissive mounts |
+| `allowPrivilegeEscalation: false` | Blocks exec privilege escalation per Linux rules | Does not mitigate `hostPath`, `privileged`, or permitted API calls |
+| `capabilities.drop: ALL` | Drops default Linux capabilities | Does not filter all syscalls or networking |
+| `seccompProfile: RuntimeDefault` | Applies runtime's syscall filter | Does not guarantee stopping every kernel exploit |
+| `readOnlyRootFilesystem: true` | Prevents tampering with rootfs | Does not lock down mounted volumes or networks |
+| `automountServiceAccountToken: false` | Suppresses automatic API token mount | Does not stop explicit token projection if permitted |
+| CPU/memory/ephemeral limits | Bounds specific resource usage | Does not prevent all DoS, egress, or leaks |
+| `hostNetwork/hostPID/hostIPC: false` | Avoids host namespace sharing | Does not isolate the shared host kernel |
 
-### 10.3. Kiểm file permissions trong image
+### 10.3. Check File Permissions Inside Images
 
-Ứng dụng chạy dưới UID 10001 chỉ hoạt động nếu entrypoint executable, thư viện, working directory và các mount paths có permission phù hợp. Nếu thiếu quyền, **đừng giải quyết bằng privileged: true hoặc chmod 777 trên hostPath**. Xây image với ownership phù hợp và writable `emptyDir` chỉ ở nơi cần, xác nhận file ownership mà không chạm host.
+Apps running as UID `10001` succeed only if entrypoints, libraries, workdirs, and mounts carry matching permissions. If writes fail, **never fix it with `privileged: true` or `chmod 777` on `hostPath`**. Build images with proper ownership and add bounded writable `emptyDir` mounts strictly where needed without touching the host.
 
-### 10.4. User namespaces `hostUsers: false`
+### 10.4. User Namespaces (`hostUsers: false`)
 
-Trên những Kubernetes versions, OS và container runtimes hỗ trợ Pod user namespaces theo cấu hình tương ứng, `spec.hostUsers: false` có thể ánh xạ UID/GID bên trong Pod sang một dải UID/GID khác ở host, giảm tác động khi container dùng UID 0. Tuy nhiên:
+On Kubernetes versions, OS kernels, and CRI runtimes supporting Pod user namespaces, `spec.hostUsers: false` maps in-Pod UIDs/GIDs onto unprivileged host UID/GID ranges, reducing blast radius if a container uses UID `0`. However:
 
-- Feature support/maturity thay đổi theo Kubernetes/runtime/node version.
-- CSI volumes, filesystem ownership, host mounts, SELinux và container behavior có thể có constraints.
-- Nó **không phải** thay thế hypervisor/user-space kernel sandbox đối với code đối kháng.
-- Không nên giả định field luôn được chấp nhận hoặc được enforce trong mọi managed cluster.
+- Feature maturity and support vary by Kubernetes, OS, and runtime version.
+- CSI volumes, file ownership, host mounts, SELinux, and app compatibility impose constraints.
+- It **does not** replace hypervisor or user-space kernel sandboxes against adversarial code.
+- Never assume the field is accepted or enforced on every managed cluster.
 
-Nếu cân nhắc user namespaces, kiểm version matrix và thử workload/storage compatibility trong cluster thử nghiệm, **không tự bật feature gate trên control plane production**.
+Test version compatibility and storage behavior in a lab cluster—**never toggle feature gates directly on production control planes**.
 
-### 10.5. Không bỏ sót mutation/injection
+### 10.5. Never Overlook Mutation/Injection
 
-Một mutating admission webhook có thể chèn proxy, init container hoặc mount. Cấu hình cuối cùng sau admission có thể khác manifest trong Git. Kiểm:
+Mutating admission webhooks can inject proxies, init containers, or extra mounts, changing the final live spec relative to Git. Inspect:
 
 ~~~bash
 kubectl -n workload-security-lab get pod hardened-demo -o yaml
 kubectl -n workload-security-lab describe pod hardened-demo
 ~~~
 
-PodSpec cuối cùng giúp thấy các container/volumes được thêm vào; telemetry runtime/node và policy status vẫn cần thiết để kiểm enforcement. Nếu sidecar được injection theo namespace labels, người thiết kế sandbox phải biết sidecar đó có quyền gì và có tin code người dùng trong cùng Pod không.
+The persisted `PodSpec` exposes injected containers/volumes, while runtime/node telemetry confirms actual enforcement. Whenever webhooks auto-inject sidecars by namespace label, evaluate the sidecar's privileges and whether it trusts co-located user code.
 
-## 11. Admission + RBAC + supply-chain: nhiều lớp guardrails, mỗi lớp một nhiệm vụ
+## 11. Admission + RBAC + Supply Chain: Layered Guardrails
 
-Một cluster có PSS Restricted mà vẫn cho tenant tạo image tùy ý, thêm ServiceAccount mạnh, chọn nodes tùy ý hoặc kết nối Internet có thể chưa đạt mục tiêu chạy code đối kháng. Cần thiết kế **policy stack** theo từng lớp rủi ro.
+Enabling PSS `Restricted` while letting tenants pick arbitrary images, powerful `ServiceAccount`s, arbitrary nodes, or open Internet egress leaves untrusted execution unsafe. Design a **layered policy stack**.
 
-| Vấn đề cần chặn | Cơ chế phù hợp | Giới hạn cần hiểu |
+| Risk to Block | Control Mechanism | Limits to Recognize |
 | --- | --- | --- |
-| Privileged, host namespaces, hostPath, capabilities | PSS Restricted qua PSA hoặc admission policy tương ứng | Không thay sandbox runtime hoặc RBAC |
-| Pod không chọn RuntimeClass đúng | Validating admission policy/webhook/tenant workflow | RuntimeClass chỉ hoạt động khi handler/nodes thực tế hỗ trợ |
-| Tenant chọn ServiceAccount có đặc quyền | Admission validation + namespace trust separation | RBAC cơ bản không kiểm “permission to use this SA” |
-| Image từ nguồn không được phép | Image admission + provenance/signature checks | Registry allowlist không chứng minh image không chứa mã độc |
-| Runtime socket/host mounts | PSA/PodSpec validation, runtime/node controls | Cần bảo vệ cả DaemonSets/sidecars |
-| Kubernetes API permission | ServiceAccount token policy + RBAC | RBAC không thay NetworkPolicy/cloud IAM |
-| Egress/lateral movement | NetworkPolicy được CNI enforce, proxy/firewall/network segmentation | DNS/metadata/hostNetwork/NAT khác theo môi trường |
-| CPU/memory/ephemeral storage | Limits, ResourceQuota, LimitRange, scheduler | Không ngăn mọi kernel, network hoặc dependency DoS |
-| Số job/chi phí/duration | Platform rate limits, quotas, `activeDeadlineSeconds`, TTL cleanup | TTL không phải cơ chế hard termination tuyệt đối của toàn bộ hạ tầng |
-| CVE node/runtime/image | Patch/rollout, vulnerability scanning, signed artifacts | Scan không ngăn zero-day; runtime isolation vẫn cần |
-| Dữ liệu tenant | Dedicated volumes/identity, encryption, retention/backup policy | Một mounted Secret readable vẫn đọc được từ process |
+| Privileged, host namespaces, `hostPath`, capabilities | PSS `Restricted` via PSA or custom admission | Doesn't replace sandbox runtimes or RBAC |
+| Pod omits required `RuntimeClass` | Validating admission / webhook / trusted controller | `RuntimeClass` needs real node CRI handler support |
+| Tenant chooses high-privilege `ServiceAccount` | Admission validation + namespace separation | Base RBAC doesn't restrict "permission to use SA X" |
+| Untrusted image sources | Image admission + provenance/signature checks | Registry allowlist doesn't guarantee benign contents |
+| Runtime sockets / host mounts | PSA / `PodSpec` validation, node/runtime locks | Must cover DaemonSets and injected sidecars |
+| Kubernetes API permissions | `ServiceAccount` token rules + RBAC | RBAC doesn't control `NetworkPolicy` or cloud IAM |
+| Egress / lateral movement | CNI-enforced `NetworkPolicy`, egress proxies, firewalls | DNS, metadata, `hostNetwork`, NAT vary by CNI |
+| CPU/memory/ephemeral consumption | Limits, `ResourceQuota`, `LimitRange`, scheduler | Doesn't stop all kernel, network, or downstream DoS |
+| Job volume/cost/runtime | Platform rate limits, quotas, `activeDeadlineSeconds`, TTL | TTL isn't an instant hardware kill switch across infra |
+| Node/runtime/image CVEs | Patching/rollouts, scanning, signed artifacts | Scanning doesn't block zero-days; isolation still required |
+| Tenant data exposure | Isolated volumes/identities, encryption, retention/wipe | Readable mounted Secrets are readable by container code |
 
-### 11.1. Admission có thể enforce các ràng buộc ngoài PSA
+### 11.1. Enforcing Constraints Beyond PSA at Admission
 
-Nếu platform cần quy tắc “untrusted namespace chỉ được dùng RuntimeClass `sandboxed` và ServiceAccount `sandbox-runner`”, Pod Security Admission Restricted **không tự bảo đảm** yêu cầu cụ thể ấy. Platform có thể dùng **ValidatingAdmissionPolicy (CEL)** hoặc validating admission webhook/policy engine phù hợp để kiểm:
+When platforms mandate *"untrusted namespaces may only use `RuntimeClass: sandboxed` and `ServiceAccount: sandbox-runner`"*, PSA `Restricted` **does not enforce those custom fields**. Use **`ValidatingAdmissionPolicy` (CEL)** or a validating webhook/engine:
 
 ~~~text
-Mục tiêu admission (pseudocode, KHÔNG phải YAML để apply):
-IF namespace thuộc trust-tier=untrusted:
+Admission objective (pseudocode — NOT YAML to apply):
+IF namespace belongs to trust-tier=untrusted:
   REQUIRE spec.runtimeClassName == "sandboxed"
   REQUIRE spec.serviceAccountName == "sandbox-runner"
   REQUIRE spec.automountServiceAccountToken == false
   REQUIRE spec.hostNetwork/hostPID/hostIPC == false
   DENY hostPath and dangerous volume/device mounts
-  REQUIRE all containers/initContainers/ephemeralContainers policy-compliant
-  DENY unauthorized image sources, privileged and capabilities
-  REQUIRE resource requests/limits and job deadline
+  REQUIRE all containers/initContainers/ephemeralContainers compliant
+  DENY unapproved image sources, privileged mode, and capabilities
+  REQUIRE resource requests/limits and Job deadline
 ~~~
 
-Điều kiện thực có thể phải áp ở các objects tạo Pod templates (Deployment, Job, CronJob), xử lý mutation order, object updates và đặc quyền của controllers. **Không sao chép pseudocode thành policy production**; CEL/webhook API có schema, match conditions, failure policy và version riêng cần kiểm thử.
+Real rules must cover Pod-generating templates (`Deployment`, `Job`, `CronJob`), mutation ordering, updates, and controller privileges. **Never turn pseudocode straight into prod configs**; test exact CEL/webhook schemas, match conditions, failure policies, and version quirks.
 
-### 11.2. Fail-closed hay fail-open?
+### 11.2. Fail-Closed or Fail-Open?
 
-Nếu validating webhook dùng để giữ tenant không chạy container privileged mà webhook bị timeout, `failurePolicy: Ignore` có thể khiến request được tiếp tục mà **không kiểm policy**. Với enforcement security-critical, platform thường muốn fail closed nếu hạ tầng đủ HA, có breaker/runbook và được thử nghiệm.
+If a validating webhook guards untrusted Pods against `privileged: true` yet times out, `failurePolicy: Ignore` lets requests proceed **unchecked**. Security-critical gates typically require `Fail` (fail-closed) backed by HA deployment, circuit breakers, runbooks, and testing.
 
-Đánh đổi:
+Trade-off:
 
-- Fail closed giảm khả năng bypass khi policy backend lỗi, nhưng có thể chặn toàn bộ Pod creation.
-- Fail open duy trì availability, nhưng ranh giới security có thể mất trong lúc webhook down.
-- PSA nội bộ và các admission modes khác có semantics khác với external webhooks; đánh giá riêng từng tầng.
+- Fail-closed blocks bypasses during backend failures at the risk of halting Pod creation.
+- Fail-open preserves availability while dropping guardrails during outages.
+- Built-in PSA and other mechanisms have distinct failure modes—evaluate each tier independently.
 
-Không đặt một policy engine không HA trên đường tạo mọi Pod production rồi quên monitoring; admission availability là một phần của control-plane reliability.
+Never place a single-replica policy webhook in front of all production Pod creation without HA or monitoring; admission uptime is part of control-plane reliability.
 
-### 11.3. RBAC cho tenant càng hẹp càng tốt
+### 11.3. Keep Tenant RBAC Minimal
 
-Tenant nên **không** có quyền:
+Tenants must **never** be allowed to:
 
-- Update Namespaces hoặc những labels điều khiển PSA/trust tier.
-- Create/patch arbitrary ClusterRoles/ClusterRoleBindings.
-- `bind`, `escalate`, `impersonate` hoặc create `serviceaccounts/token` cho ServiceAccount mạnh.
-- Patch DaemonSets hoặc privileged operators của platform.
-- Thay RuntimeClass/ValidatingAdmissionPolicy/mutating webhooks.
-- Điều khiển nodes, kubelets hoặc security-related node labels.
+- Update Namespaces or PSA/trust-tier labels.
+- Create/patch arbitrary `ClusterRole`s or `ClusterRoleBinding`s.
+- `bind`, `escalate`, `impersonate`, or mint `serviceaccounts/token` for privileged accounts.
+- Patch platform DaemonSets or privileged operators.
+- Edit `RuntimeClass`es, `ValidatingAdmissionPolicy` rules, or mutating webhooks.
+- Modify nodes, kubelets, or security-sensitive node labels.
 
-Nếu tenant có quyền tạo Pod, admission phải giữ PodSpec trong template do platform kiểm soát hoặc kiểm đầy đủ các fields nhạy cảm; **RBAC không có bộ lọc field-level tích hợp** để chỉ cho phép sửa image mà không sửa ServiceAccount/hostPath.
+When tenants can create raw Pods directly, admission must lock down sensitive fields or force platform-owned templates; **RBAC has no built-in field-level filter** letting a user set `image` without touching `serviceAccountName` or `hostPath`.
 
-### 11.4. Image provenance và build pipeline
+### 11.4. Image Provenance and Build Pipelines
 
-Đối với image/workloads:
+For images and workloads:
 
-1. Pin **immutable digest** khi phù hợp thay vì tin tag mutable như `latest`.
-2. Xác minh nguồn image/registry, chữ ký hoặc attestation của artifact theo supply-chain policy.
-3. Quét CVEs và rà dependency/script; cập nhật theo chu kỳ được kiểm soát.
-4. Build từ source không tin cậy bằng runner **không có production tokens**.
-5. Không đưa cloud credentials, registry write keys, Kubernetes kubeconfig hoặc signing keys vào môi trường build untrusted.
-6. Cách ly shared cache/artifact store giữa các trust tiers nếu có khả năng poisoning/credential leak.
-7. Dùng registry permissions tối thiểu và bảo đảm image được đưa vào runtime là artifact đã qua policy.
+1. Pin **immutable digests** rather than trusting mutable tags like `:latest`.
+2. Verify image registry, signatures, and attestations per supply-chain policy.
+3. Scan CVEs and audit dependencies/scripts on a controlled patch cadence.
+4. Build untrusted source code on runners holding **zero production tokens**.
+5. Keep cloud creds, registry write keys, kubeconfigs, and signing keys out of untrusted build workers.
+6. Isolate shared caches/artifact stores across trust tiers to stop cache poisoning and leaks.
+7. Grant least-privilege registry rights and allow only policy-verified artifacts at runtime.
 
-**Khi chạy code người dùng tùy ý, image scan/signed image không đủ**: image “sạch” có thể chứa interpreter hợp lệ và thực thi một script đối kháng được tải qua request. Phải giới hạn **runtime capability của đoạn code thực**, không chỉ kiểm image ở build time.
+**When executing arbitrary user code, signed/scanned images are never enough**: a clean, signed Python or Node runtime image will still execute hostile scripts submitted at runtime. Constrain **live execution capabilities**, not only build artifacts.
 
-### 11.5. Không xem `imagePullPolicy: Always` là chữ ký
+### 11.5. Never Mistake `imagePullPolicy: Always` for a Signature
 
-`Always` giúp runtime kiểm tra/cập nhật image theo registry resolution mỗi lần start theo semantics của runtime và cache, nhưng không tự xác minh chữ ký/provenance và không ngăn tag bị đổi sang một artifact không đáng tin. Chiến lược image integrity cần digest pinning và admission verification riêng theo tổ chức.
+`Always` instructs kubelet/runtime to re-resolve image tags against the registry on container starts per cache semantics—it checks no signatures/provenance and gladly pulls updated mutable tags. Integrity requires digest pinning and admission verification.
 
-## 12. Các dạng từ chối dịch vụ (DoS) ngoài CPU/RAM limits
+## 12. Denial-of-Service Vectors Beyond CPU/RAM Limits
 
-Một attacker có thể khai thác **khối lượng công việc** hoặc **tài nguyên chia sẻ** thay vì leo thang đặc quyền. Resource limits là nền tảng nhưng cần thiết kế quota nhiều lớp.
+Adversaries often exhaust **compute volume** or **shared dependencies** rather than attempting kernel escalation. Pod limits are a start, needing layered quotas.
 
-### 12.1. Những nguồn resource pressure
+### 12.1. Resource Pressure Surfaces
 
-| Bề mặt | Ví dụ rủi ro | Biện pháp |
+| Surface | Risk Example | Controls |
 | --- | --- | --- |
-| CPU | Busy loop, quá nhiều instances | CPU limits, namespace quotas, concurrency/rate limits |
-| RAM | Heap growth, memory bomb | Memory limits, OOM monitoring, max input size |
-| Ephemeral storage | Ghi logs/tmp quá lớn, fill node disk | Ephemeral-storage requests/limits/quota, log rotation |
-| PIDs/processes | Fork/process storm | PID limits theo node/runtime và job runtime policy |
-| Network | Flooding connections, egress bandwidth | Network egress limits/gateway quotas; NetworkPolicy không tự rate-limit |
-| DNS | QPS quá cao vào CoreDNS | DNS quotas/rate controls, monitoring, resolver caching |
-| Filesystem inodes | Tạo rất nhiều file nhỏ | Storage sizing/limits và thời gian chạy |
-| API server | Tạo/quét resources quá nhanh | RBAC, admission, API Priority and Fairness, tenant rate limits |
-| Storage | IOPS/latency tranh chấp trên shared backend | Storage QoS/pools, topology, quotas, noisy-neighbor isolation |
-| Cloud | Tạo quá nhiều Pods/nodes/disks | Namespace quotas, cluster node pool maxima, cloud budget alerts |
+| CPU | Tight loops, fan-out spawns | CPU limits, namespace quotas, concurrency/rate limits |
+| RAM | Heap bombs, memory leaks | Memory limits, OOM alerting, max input sizes |
+| Ephemeral storage | Massive logs/temp writes filling node disk | `ephemeral-storage` requests/limits/quotas, log rotation |
+| PIDs/processes | Fork bombs | Node/runtime PID limits, Job runtime caps |
+| Network | Connection floods, egress saturation | Egress shaping/gateway quotas (`NetworkPolicy` doesn't rate-limit) |
+| DNS | CoreDNS QPS floods | DNS rate limits, monitoring, resolver caching |
+| Filesystem inodes | Millions of tiny files | Storage sizing/limits and short task lifetimes |
+| API server | Rapid object polling/creation | RBAC, admission, API Priority and Fairness, tenant rate limits |
+| Storage | Shared backend IOPS/latency contention | Storage QoS/pools, topology, quotas, noisy-neighbor isolation |
+| Cloud | Runaway Pods/nodes/disks | Namespace quotas, node pool max bounds, cloud budget alerts |
 
-Không có field `limits.networkBandwidth` tiêu chuẩn, phổ quát trong Kubernetes Pod resource requests/limits. Network bandwidth control phụ thuộc CNI, shaping/egress gateways hoặc hạ tầng cloud.
+Kubernetes Pod specs offer no universal `limits.networkBandwidth` field; bandwidth shaping relies on CNI plugins, egress gateways, or cloud infra.
 
-### 12.2. ResourceQuota và LimitRange theo namespace
+### 12.2. Namespace `ResourceQuota` and `LimitRange`
 
-Ví dụ **chỉ áp dụng nếu namespace `workload-security-lab` là lab của bạn**:
+Example **for use only if `workload-security-lab` is your dedicated lab namespace**:
 
 ~~~yaml
 apiVersion: v1
@@ -867,14 +867,14 @@ spec:
         memory: 256Mi
 ~~~
 
-Quota/LimitRange không tự tạo CPU/memory limits “an toàn tuyệt đối”; tính **tổng số tasks đồng thời, session duration và ảnh hưởng CPU throttling/evictions**. Với production multi-tenant, cần policy ở tầng tenant/platform và cloud quota/budget ngoài namespace.
+Quotas/`LimitRange` alone do not guarantee "safe DoS bounds"; account for **max concurrent tasks, session length, CPU throttling, and eviction churn**. Multi-tenant production needs tenant/platform rate limits and cloud budgets outside namespaces too.
 
-### 12.3. Thời gian chạy hữu hạn với Job
+### 12.3. Bounded Execution With Jobs
 
-Khi chạy các tác vụ batch có giới hạn thời gian, platform có thể sử dụng `Job.spec.activeDeadlineSeconds` và `backoffLimit`, cùng `ttlSecondsAfterFinished` để cleanup Job/Pods đã kết thúc:
+For time-boxed batch execution, combine `Job.spec.activeDeadlineSeconds`, `backoffLimit`, and `ttlSecondsAfterFinished`:
 
 ~~~yaml
-# MẪU NHIỆM VỤ VÔ HẠI; không chạy code người dùng trong ví dụ.
+# HARMLESS TASK SAMPLE; executes no user-submitted code.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -911,93 +911,93 @@ spec:
               drop: ["ALL"]
 ~~~
 
-Các giới hạn **không thay một hệ thống giám sát/tạm dừng execution ở tầng platform**. Job deadline sẽ yêu cầu termination theo controller semantics nhưng có thể có độ trễ khi node unreachable. TTL controller xóa Job sau completion/failure và có thể ảnh hưởng log availability; cần external log/audit retention nếu data quan trọng.
+These bounds **do not replace platform-level execution monitoring and hard cancellation**. Job deadlines terminate per controller semantics and can lag if nodes go unreachable. TTL cleanup deletes finished Jobs/Pods and can drop local logs—ship important logs/audits externally before deletion.
 
-### 12.4. Đừng biến quota thành sự cố cho tenant khác
+### 12.4. Keep Quotas from Harming Other Tenants
 
-Các Pods cùng namespace hoặc nodes vẫn tranh chấp hệ thống. Với workloads không tin cậy, cân nhắc **priority classes, preemption policies, node pool dedicated**, quota tương đối nhỏ và tránh quyền tạo `PriorityClass`/sử dụng class cực cao. Nếu code untrusted được phép đặt priority cao tùy ý, nó có thể tác động việc scheduling/eviction của service cần ưu tiên.
+Co-located Pods share node health. For untrusted tasks, configure **PriorityClasses, preemption locks, dedicated node pools**, tight quotas, and block tenants from creating or selecting high-priority `PriorityClass`es so untrusted Pods can never preempt critical services.
 
-## 13. Bảo vệ dữ liệu, artifacts, logs và lifecycle của sandbox
+## 13. Protecting Data, Artifacts, Logs, and Sandbox Lifecycle
 
-### 13.1. Không đưa secrets vào môi trường untrusted
+### 13.1. Keep Secrets Out of Untrusted Environments
 
-Một đoạn code không tin cậy có thể đọc:
+Untrusted code running inside a Pod can read:
 
-- Environment variables và command-line arguments của process của nó.
-- Các files được mount trong container, bao gồm Secret volumes nếu được cấp quyền filesystem.
-- Inputs/source code/artifacts mà platform cung cấp cho execution.
-- Network endpoints mà Pod được phép truy cập và các credentials có thể lấy từ những endpoints đó.
+- Its own process environment variables and command-line flags.
+- Any mounted files inside the container, including Secret volumes readable under filesystem permissions.
+- Task inputs, source files, and artifacts passed to execution.
+- Reachable network endpoints and any credentials obtainable from them.
 
-**Không dùng Secret volume hoặc environment variables chứa production credentials trong Pod chạy user code**. Nếu cần một API key truy cập đối tượng test, sử dụng credential cực ngắn hạn, scoped vào dữ liệu lab, có rate limits và audit; cân nhắc qua trusted broker không gửi key gốc vào sandbox.
+**Never inject Secret volumes or env vars holding production credentials into user-code Pods.** If a task truly needs access to test fixtures, issue ultra-short-lived credentials scoped strictly to lab data with rate limits and audits—or route through a trusted broker keeping raw keys outside the sandbox.
 
-### 13.2. Artifact pipeline là đường ra dữ liệu
+### 13.2. Artifact Pipelines Are Deliberate Data Egress Channels
 
-Một hệ thống chạy code cần thu kết quả stdout/stderr, files và metrics. Đó là **egress channel có chủ đích**. Ngay cả khi tắt Internet egress, code có thể đưa data nhạy cảm vào logs/artifacts, để collector hoặc người dùng lấy sau.
+Code execution platforms collect `stdout`/`stderr`, output files, and metrics—forming an **intentional egress channel**. Even with Internet egress blocked, hostile code can exfiltrate any secrets it can read into logs or output artifacts.
 
-Thiết kế nên:
+Design guidelines:
 
-1. Giới hạn input được phép đưa vào sandbox, tránh cấp secrets ngay từ đầu.
-2. Limit stdout/stderr bytes và thời gian để tránh logging DoS.
-3. Validate/scan artifacts khi phục vụ khách hàng hoặc đẩy vào downstream processes.
-4. Tách quyền **ghi artifacts** từ sandbox và quyền **đọc artifacts** theo tenant.
-5. Dùng object store paths/identities riêng, giới hạn upload size và TTL.
-6. Không mount signing keys/production registry push credentials để sandbox tự publish artifacts tùy ý.
+1. Sanitize task inputs and keep secrets out of sandboxes from the start.
+2. Cap `stdout`/`stderr` byte volumes and durations to prevent logging DoS.
+3. Validate/scan output artifacts before serving to users or downstream pipelines.
+4. Separate sandbox **artifact write rights** from per-tenant **artifact read rights**.
+5. Scope object-store paths/identities per task with upload caps and short TTLs.
+6. Never mount signing keys or prod registry push tokens enabling sandboxes to publish artifacts freely.
 
-### 13.3. Filesystem cleanup và volume reuse
+### 13.3. Filesystem Cleanup and Volume Reuse
 
-Với disposable execution:
+Disposable execution flow:
 
 ~~~text
 Task finishes / times out
-  → ngừng process, revoke task lease
-  → thu logs/artifacts theo retention policy
-  → xóa Pod/Job theo owner
-  → xem PVC/PV/emptyDir và data retention
-  → thu hồi workload identity/egress policy liên quan
-  → node/VM được wipe/reprovision nếu threat model yêu cầu
+  → terminate processes, revoke task lease
+  → ship logs/artifacts under retention policy
+  → delete Pod/Job by owner
+  → inspect PVC/PV/emptyDir and data retention
+  → revoke associated workload identities / egress grants
+  → wipe/reprovision node or VM if threat model demands
 ~~~
 
-`emptyDir` dữ liệu gắn vòng đời Pod, còn PVC/PV có thể tồn tại qua Pod deletion. Reclaim policy `Retain` có thể để lại disk chứa dữ liệu tenant trước; `Delete` có thể xóa backend volume khi claim bị xóa. **Không tái cấp volume cho tenant khác trước khi có quy trình xóa dữ liệu được kiểm chứng**.
+`emptyDir` vanishes with the Pod, whereas PVCs/PVs can outlive Pod deletion. A `Retain` reclaim policy can leave prior tenant data on disk; `Delete` purges backend volumes once claims delete. **Never reassign a volume across tenants without a verified wipe workflow.**
 
-Khi dùng sandbox runtimes/VMs, xem liệu memory/disk state được tái sử dụng giữa executions hay không. Mục tiêu “ephemeral” cần được kiểm nghiệm bằng lifecycle thật, không chỉ đặt tên Job là ephemeral.
+With sandbox runtimes/VMs, verify whether memory snapshots or disk caches reuse across tasks. "Ephemeral" execution must be verified through lifecycle tests, not merely naming a Job `ephemeral`.
 
-### 13.4. Log pipeline và credential leaks
+### 13.4. Log Pipelines and Credential Leaks
 
-Secret không nên xuất hiện trong logs, nhưng code không tin cậy có thể **cố ý** ghi nội dung được đọc vào stdout. Vì vậy người đọc logs, log shipping agent, SIEM và artifact retention cũng thuộc trust boundary. Không lưu raw bearer token vào events/audit/body; phải redact/detect secrets trước khi phân phối.
+Secrets should stay out of logs, yet untrusted code can **deliberately** print anything it reads to `stdout`. Thus log readers, shipping agents, SIEMs, and retention buckets sit inside the trust boundary. Never record raw bearer tokens in events/audits/bodies, and enforce secret redaction before distribution.
 
-### 13.5. Tách nhiệm vụ control plane và executor
+### 13.5. Separate Control Plane From Executors
 
-Không chạy platform scheduler/controller, API credential broker và code người dùng trong **cùng Pod hoặc cùng container** để “dễ truyền file”. Giữ control plane có quyền tạo/xóa sandbox ở khu vực trusted và chỉ gửi **job description/inputs đã được kiểm soát** tới sandbox worker:
+Never co-locate platform schedulers/controllers, credential brokers, and user code inside **one Pod or container** "for easier file sharing." Keep control components with Pod/Job management permissions inside a trusted domain, passing only **validated task specs/inputs** to sandbox workers:
 
 ~~~mermaid
 flowchart LR
-    USER["Người dùng / external PR"] --> GATE["API: auth, quota, validation"]
+    USER["User / external PR"] --> GATE["API: auth, quota, validation"]
     GATE --> QUEUE["Task queue"]
     CTRL["Trusted controller: narrow cluster permissions"] --> QUEUE
-    QUEUE --> EXEC["Sandbox executor: isolated Pod/VM, no prod credentials"]
-    EXEC --> RESULT["Artifact broker: limited upload / retention"]
+    QUEUE --> EXEC["Sandbox executor: isolated Pod/VM, zero prod creds"]
+    EXEC --> RESULT["Artifact broker: bounded upload / retention"]
     RESULT --> USER
     CTRL -.->|"Create/delete bounded Jobs; cleanup"| EXEC
 ~~~
 
-**Controller có quyền Kubernetes API không truyền token của mình cho executor.** Sandbox nhận job/task identity hẹp nếu cần. Artifact broker phải kiểm tenant ownership; một object storage bucket công cộng hoặc shared writable volume có thể phá ranh giới dù compute isolation đúng.
+**Controllers holding Kubernetes API rights must never pass their tokens down to executors.** Give sandboxes minimal task identities only when necessary. Enforce tenant ownership at the artifact broker—a shared public bucket or writable shared volume breaks compute isolation effortlessly.
 
-## 14. Lab an toàn: kiểm tra PSA Restricted và SecurityContext
+## 14. Safe Lab: Testing PSA Restricted and SecurityContext
 
-**Mục tiêu:** quan sát chính sách Pod Security Admission và cấu hình Pod hardening trong namespace riêng **`workload-security-lab`**, không chạy bất kỳ đoạn code đối kháng nào, không yêu cầu privileged container, không mount hostPath/socket và không thu thập tokens.
+**Goal:** observe Pod Security Admission and Pod hardening inside a dedicated namespace **`workload-security-lab`**—running zero adversarial code, no privileged containers, no `hostPath`/sockets, and harvesting no tokens.
 
-Lab tạo một Pod BusyBox chạy lệnh `sleep` vô hại, sử dụng resource limits, ServiceAccount không có RoleBinding do lab cấp và tắt auto-mount token. Một manifest khác **cố ý không phù hợp Restricted** chỉ dùng với `--dry-run=server` để quan sát admission denial; không tạo Pod nguy hiểm.
+The lab creates one harmless BusyBox `sleep` Pod with resource limits, an unprivileged `ServiceAccount` carrying no lab-added RoleBindings, and `automountServiceAccountToken: false`. A second manifest **intentionally fails Restricted** and runs solely with `--dry-run=server` to observe admission denial without creating any unsafe Pod.
 
-### 14.1. Phạm vi an toàn và quyền cần có
+### 14.1. Safety Scope and Required Permissions
 
-Trước khi chạy:
+Before starting:
 
-1. Được phép dùng **cluster thử nghiệm**, không phải node chứa production secrets hoặc code khách hàng.
-2. Có quyền tạo một namespace riêng, ServiceAccount và Pod; không dùng credential chung.
-3. Cluster có Pod Security Admission hoặc chính sách tương đương phù hợp; nếu không, quan sát kết quả và dừng nhánh negative test thay vì sửa control plane.
-4. Image BusyBox được mirror/duyệt nếu registry công cộng không được phép.
-5. Không tồn tại namespace tên `workload-security-lab` của người khác. Nếu đã tồn tại và không do bạn sở hữu, dùng namespace khác và sửa **toàn bộ** references.
-6. Không có dữ liệu người khác cần giữ ở namespace lab.
+1. Use an authorized **sandbox/test cluster**, never nodes running prod secrets or customer workloads.
+2. Ensure permissions to create your own namespace, `ServiceAccount`, and Pod using your own identity.
+3. Confirm PSA (or matching policy) is enabled; if not, note observations and skip the negative denial branch rather than altering the control plane.
+4. Use an approved/mirrored BusyBox image if public registries are disallowed.
+5. Verify no existing `workload-security-lab` belongs to someone else; if taken, choose another name and update **all** references consistently.
+6. Verify no shared data needs preservation inside the lab namespace.
 
 Preflight:
 
@@ -1009,15 +1009,15 @@ kubectl get namespace workload-security-lab
 kubectl get nodes -o wide
 ~~~
 
-Lệnh `get namespace` có thể trả NotFound — điều này bình thường khi namespace mới chưa tồn tại. Nếu bị RBAC Forbidden, hỏi owner thay vì nâng quyền. Không chạy lệnh tiếp nếu context không phải cluster thử nghiệm được phép.
+`get namespace` returning `NotFound` is expected before creation. On RBAC `Forbidden`, ask the cluster owner rather than requesting escalated roles. Stop immediately if `current-context` does not point to an approved test cluster.
 
-### 14.2. Tạo namespace và enforce Restricted
+### 14.2. Create the Namespace and Enforce Restricted
 
 ~~~bash
-# CHỈ khi namespace chưa tồn tại và bạn có quyền tạo trong cluster test.
+# ONLY if namespace doesn't exist and you hold create rights on a test cluster:
 kubectl create namespace workload-security-lab
 
-# Chỉ gắn nhãn vào namespace lab do bạn tạo, KHÔNG vào namespace dùng chung.
+# Label ONLY your own lab namespace, NEVER a shared namespace:
 kubectl label namespace workload-security-lab \
   pod-security.kubernetes.io/enforce=restricted \
   pod-security.kubernetes.io/audit=restricted \
@@ -1026,20 +1026,20 @@ kubectl label namespace workload-security-lab \
 kubectl get namespace workload-security-lab --show-labels
 ~~~
 
-`enforce` sẽ từ chối Pod không phù hợp profile trong scope không được exempt; `warn` cho warning; `audit` giúp audit theo cấu hình. Lệnh label không chứng minh mọi request đều phải qua PSA nếu cluster có exemptions, policy thay thế hoặc admission settings đặc biệt.
+`enforce` rejects non-compliant Pods where unexempted; `warn` emits warnings; `audit` annotates audit pipelines. Setting labels does not prove every request hits PSA if cluster exemptions or alternative engines intervene.
 
-**Không áp Restricted vào namespace hiện có của team khác chỉ để demo**. Với cluster đa-OS hoặc upgrade, hãy xác minh và pin version policy phù hợp với version thực tế trước khi đưa vào production.
+**Never enforce `Restricted` onto another team's live namespace just for a demo.** Across multi-OS or upgrading clusters, verify and pin policy versions aligned to your server version before production use.
 
-### 14.3. Tạo ServiceAccount lab riêng và không cấp RoleBinding
+### 14.3. Create an Unprivileged Lab ServiceAccount With No RoleBindings
 
 ~~~bash
 kubectl -n workload-security-lab create serviceaccount sandbox-runner
 kubectl -n workload-security-lab get serviceaccount sandbox-runner -o yaml
 ~~~
 
-Lab **không tạo Role/ClusterRole/RoleBinding/ClusterRoleBinding** cho `sandbox-runner`. Trong cluster thực, các nhóm mặc định hoặc ClusterRoleBindings khác có thể đã cấp quyền, nên không tuyên bố “ServiceAccount chắc chắn không có quyền gì” chỉ vì lab không cấp quyền mới.
+This lab creates **no Role, ClusterRole, RoleBinding, or ClusterRoleBinding** for `sandbox-runner`. In real clusters, default groups or cluster-wide bindings might still grant permissions, so never claim a `ServiceAccount` has "zero privileges" merely because you created no new bindings.
 
-Pod mẫu ở mục 10.1 dùng:
+Section 10.1's Pod uses:
 
 ~~~yaml
 spec:
@@ -1047,19 +1047,19 @@ spec:
   automountServiceAccountToken: false
 ~~~
 
-Đây là hai quyết định khác nhau: **identity là ServiceAccount riêng**, nhưng Pod **không tự nhận bearer token Kubernetes API** khi nó không cần gọi API.
+Note the two distinct choices: **named dedicated identity (`ServiceAccount`)**, combined with **disabling automatic Kubernetes API bearer token mounting** when the workload needs no API calls.
 
-### 14.4. Lưu và thử mẫu Pod đã harden bằng server-side dry-run
+### 14.4. Save and Dry-Run the Hardened Pod Manifest
 
-Lưu **toàn bộ YAML Pod ở mục 10.1** thành `hardened-demo.yaml`. Trước khi tạo Pod, dùng:
+Save **section 10.1's complete Pod YAML** as `hardened-demo.yaml`. Before applying, run:
 
 ~~~bash
 kubectl apply --dry-run=server -f hardened-demo.yaml
 ~~~
 
-Server-side dry-run yêu cầu API server xử lý validation/admission ở mức tương ứng nhưng không lưu Pod. Một số admission webhooks phải hỗ trợ dry-run hoặc có failure behavior riêng; nếu bị từ chối, đọc nguyên nhân và kiểm cluster policy thay vì tắt PSA.
+Server-side dry-run runs API validation and admission without saving the Pod. Some webhooks follow custom dry-run/side-effect semantics; if denied, read the exact violation and adjust per cluster policy instead of turning off PSA.
 
-Nếu dry-run pass và cluster test cho phép tạo:
+Once dry-run passes on an authorized test cluster:
 
 ~~~bash
 kubectl apply -f hardened-demo.yaml
@@ -1069,9 +1069,9 @@ kubectl -n workload-security-lab get pod hardened-demo -o wide
 kubectl -n workload-security-lab describe pod hardened-demo
 ~~~
 
-Pod đang chạy lệnh `sleep 3600` để còn thời gian quan sát. Nó không dùng network services, API token hoặc host mounts. Nếu Pod bị Pending/không Ready do registry, node resource hoặc policy khác, hãy xem Events và các giới hạn của cluster thử nghiệm.
+The Pod sleeps for 3600 seconds for inspection, opening no network services, API tokens, or host mounts. If `Pending` or unready due to registry access, node capacity, or policy rules, inspect Events and cluster limits.
 
-### 14.5. Kiểm securityContext mà không cần vào shell node
+### 14.5. Verify `securityContext` Without Node Shell Access
 
 ~~~bash
 kubectl -n workload-security-lab get pod hardened-demo \
@@ -1090,17 +1090,17 @@ kubectl -n workload-security-lab get pod hardened-demo \
   -o jsonpath='{.spec.containers[0].resources}{"\n"}'
 ~~~
 
-Quan sát `sandbox-runner`, `false`, `runAsNonRoot`, `seccompProfile.type=RuntimeDefault`, `allowPrivilegeEscalation=false`, `readOnlyRootFilesystem=true`, `capabilities.drop=ALL` và requests/limits.
+Verify `sandbox-runner`, `false`, `runAsNonRoot`, `seccompProfile.type=RuntimeDefault`, `allowPrivilegeEscalation=false`, `readOnlyRootFilesystem=true`, `capabilities.drop=ALL`, and resource requests/limits.
 
-**Lưu ý:** đọc PodSpec chỉ xác nhận **cấu hình Kubernetes cuối cùng**, không là chứng minh tuyệt đối kernel/LSM/runtime đã enforce tất cả. Kiểm enforcement nghiêm ngặt cần runtime/node evidence và kiểm định sandbox theo platform owner.
+**Note:** reading `PodSpec` confirms **final Kubernetes API configuration**, not absolute proof of kernel/LSM/runtime execution. Strict enforcement verification relies on node/runtime telemetry and platform sandbox testing.
 
-### 14.6. Negative test: manifest không phù hợp Restricted, chỉ dry-run
+### 14.6. Negative Test: Non-Restricted Manifest via Dry-Run Only
 
-Lưu `psa-rejection-only.yaml`:
+Save `psa-rejection-only.yaml`:
 
 ~~~yaml
-# CHỈ DÙNG VỚI kubectl apply --dry-run=server.
-# KHÔNG tạo Pod thật với manifest này.
+# USE SOLELY WITH kubectl apply --dry-run=server.
+# NEVER create a real Pod with this manifest.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -1117,51 +1117,51 @@ spec:
         allowPrivilegeEscalation: true
 ~~~
 
-Manifest này cố ý thiếu một số yêu cầu Restricted và explicit cho phép root/privilege escalation, **không phù hợp để thực thi**. Chỉ chạy:
+This intentionally omits `Restricted` safeguards and enables root/privilege escalation—**unfit for real execution**. Run only:
 
 ~~~bash
 kubectl apply --dry-run=server -f psa-rejection-only.yaml
 ~~~
 
-Trên cluster/namespace đang **enforce Restricted** và không có exemptions, kết quả dự kiến là admission **từ chối** với thông tin về fields không tuân thủ. **Không chạy `kubectl apply -f psa-rejection-only.yaml` mà bỏ `--dry-run=server`**. Nếu dry-run lại PASS, điều đó có thể chỉ ra PSA chưa enforce như mong đợi, policy exceptions, API/version khác hoặc request không đi qua cơ chế bạn nghĩ; cần xác minh với platform owner, không biến dry-run thành Pod thật.
+On clusters/namespaces enforcing `Restricted` without exemptions, admission is expected to **deny** with details naming violating fields. **Never run `kubectl apply -f psa-rejection-only.yaml` without `--dry-run=server`.** If dry-run unexpectedly succeeds, PSA may be un-enforced, exempted, on a different API/version, or bypassed by another setting—investigate with the platform owner without deploying the Pod.
 
-Server-side dry-run cũng **không thể chứng minh container có thể bị escape hoặc không**. Nó chỉ là phép thử admission validation trên cấu hình API.
+Nor does server dry-run prove container escape feasibility; it checks API admission rules only.
 
-### 14.7. Quan sát logs và cleanup
+### 14.7. Inspect Logs and Clean Up
 
 ~~~bash
 kubectl -n workload-security-lab logs pod/hardened-demo
 kubectl -n workload-security-lab get pods,serviceaccounts
 ~~~
 
-Logs chỉ nên có hai dòng mô tả workload vô hại. Lab không tạo PVC hay image registry credentials. Dọn tài nguyên sau khi xác nhận namespace do mình sở hữu:
+Logs should print only the two harmless description lines. No PVCs or registry pull creds were created. After confirming namespace ownership, clean up:
 
 ~~~bash
 kubectl delete namespace workload-security-lab
 ~~~
 
-**Không xóa namespace dùng chung**, không dùng lệnh xóa cluster-scoped security policies, RuntimeClasses hoặc DaemonSets. Xóa namespace không thu hồi toàn bộ credentials ở ngoài cluster nếu một thực thể đã lưu chúng trước đó — cần incident response/rotation khi có rò rỉ.
+**Never delete shared namespaces**, cluster-scoped security policies, `RuntimeClass`es, or DaemonSets. Deleting a namespace also never revokes credentials already exfiltrated outside the cluster—always rotate compromised credentials.
 
-### 14.8. Khi lab không chạy, đừng “nới security để cho chạy”
+### 14.8. If the Lab Fails to Run, Never "Relax Security to Make It Work"
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách xử lý an toàn |
+| Symptom | Common Cause | Safe Fix |
 | --- | --- | --- |
-| Không tạo namespace được | RBAC không cho phép | Yêu cầu namespace lab do platform chuẩn bị |
-| Không gắn được PSA labels | Quyền Namespace/admission policy hạn chế | Không bypass; làm lab trong scope được cấp |
-| `PSA restricted` từ chối Pod hardening mẫu | Sidecar injection, field thiếu, OS profile, version policy | Đọc warning, PodSpec, policy và điều chỉnh đúng yêu cầu |
-| `ImagePullBackOff` | Registry access, image policy, tag/digest | Dùng mirror/image được phê duyệt |
-| `runAsNonRoot` gây lỗi khi start | Image entrypoint/user ownership sai | Sửa image/file permissions, không chạy root |
-| `Read-only file system` | App cố ghi rootfs | Cho writable ephemeral mount hẹp và quota |
-| `Operation not permitted` | Capabilities/seccomp/LSM chặn syscall | Hiểu syscall/app requirement và dùng giải pháp an toàn, không thêm privileged |
-| RuntimeClass không tồn tại | Handler chưa cài trên cluster | Không tự tạo placeholder RuntimeClass để “chạy” |
-| Negative test PASS bất ngờ | PSA enforcement/exemption/config chưa như dự kiến | Dừng ở dry-run, rà policy với owner |
-| Pod Running nhưng bị NetworkPolicy chặn API | Egress policy không cho flow | Điều chỉnh rule chỉ khi thực sự cần API, không bỏ default deny tùy tiện |
+| Cannot create namespace | RBAC forbids it | Request a platform-provisioned lab namespace |
+| Cannot apply PSA labels | Restricted namespace/admission rights | Don't bypass; run within granted scope |
+| `PSA restricted` denies hardened Pod | Injected sidecar, missing field, OS/version rule | Read warnings, live `PodSpec`, and policy; fix missing fields |
+| `ImagePullBackOff` | Registry access, image policy, tag/digest | Switch to platform-approved image/mirror |
+| `runAsNonRoot` crashes startup | Entrypoint/image file ownership requires root | Fix image/file permissions instead of running root |
+| `Read-only file system` | App writes to rootfs | Add bounded writable `emptyDir` with quotas |
+| `Operation not permitted` | Syscall blocked by capabilities/seccomp/LSM | Inspect syscall need and fix cleanly—never add `privileged` |
+| `RuntimeClass` missing | CRI handler not installed on nodes | Never invent fake `RuntimeClass`es just to schedule |
+| Negative test passes unexpectedly | PSA un-enforced, exempted, or misconfigured | Stop at dry-run; review config with platform owner |
+| Running Pod blocked by `NetworkPolicy` | Egress disallowed by policy | Open only required endpoints; never drop default deny arbitrarily |
 
-## 15. Troubleshooting ranh giới cách ly khi workload bị từ chối hoặc gặp sự cố
+## 15. Troubleshooting Isolation Boundaries Upon Denial or Incident
 
-Với security controls, một **Pod bị chặn** có thể là policy đang hoạt động đúng. Không coi mọi `Forbidden` hoặc `Operation not permitted` là lỗi cần giải quyết bằng privileged container.
+With security controls, a **blocked Pod** often proves policies are working properly. Never treat every `Forbidden` or `Operation not permitted` as a bug to fix with a privileged container.
 
-### 15.1. Quy trình quan sát read-only
+### 15.1. Read-Only Inspection Sequence
 
 ~~~bash
 kubectl config current-context
@@ -1173,417 +1173,411 @@ kubectl get namespace <NAMESPACE> --show-labels
 kubectl auth can-i create pods -n <NAMESPACE>
 ~~~
 
-Nếu Pod chưa tồn tại vì admission deny, `describe pod` không thể đọc Pod; xem thông báo từ yêu cầu create/apply, audit logs được phép hoặc policy logs của platform. Không cần in ServiceAccount token hoặc host credentials để bắt đầu điều tra.
+If admission blocked creation, no Pod object exists for `describe pod`; read apply/controller messages, authorized audit logs, or platform policy logs. Never print `ServiceAccount` tokens or host creds to start triage.
 
-### 15.2. Bảng triệu chứng và boundary
+### 15.2. Symptom-to-Boundary Diagnostic Table
 
-| Triệu chứng | Boundary liên quan | Kiểm tra và hướng xử lý |
+| Symptom | Related Boundary | Check and Remediation |
 | --- | --- | --- |
-| `violates PodSecurity restricted` | Admission/PSS | Namespace labels, PodSpec, init/sidecar/ephemeral fields |
-| `privileged containers are not allowed` | Pod security | Loại bỏ privileged, dùng feature/service được quản trị |
-| `hostPath volumes are forbidden` | Host filesystem | Thay bằng volume hợp lệ; không mount host runtime socket |
-| `runAsNonRoot` startup error | UID/image/process | Image user, UID/GID, permissions; không nới thành root |
-| `read-only file system` | Filesystem writable scope | Cho `emptyDir` tại path cụ thể nếu cần, size/quota |
-| `Permission denied` trên PVC/Secret | File permissions/CSI/SELinux | Kiểm UID/GID, fsGroup, mount flags, driver semantics |
-| `Operation not permitted` khi syscall | Seccomp/capabilities/LSM | Kiểm profile, syscall requirement, OS/runtime logs theo quyền |
-| `FailedCreatePodSandBox` | Runtime/CNI/RuntimeClass | Handler, node readiness, CNI configuration/conditions |
-| RuntimeClass sandbox Pod Pending | Scheduling/node handler | RuntimeClass, handler availability, nodeSelector/taints/overhead |
-| Pod có ServiceAccount token ngoài ý định | Identity projection | automount policy, explicit projected volume, mutating webhook |
-| `401 Unauthorized` khi app gọi Kubernetes API | Authentication/token | Audience/expiry/issuer, refresh, SA binding |
-| `403 Forbidden` khi gọi API | Authorization/RBAC | Quyền trên identity thực, RoleBindings, verb/resource/namespace |
-| Pod có quyền get Secrets ngoài ý định | RBAC/indirect privileges | Grants khác, SA identity, workload creation rights |
-| Workload dùng hostNetwork và egress policy không đúng | Node networking/CNI | CNI host traffic semantics, node/metadata paths |
-| `OOMKilled`/`Evicted` | Resource isolation/availability | Limits, node pressure, ephemeral storage, quota |
-| Node disk/CPU đầy dù Pod có limit | Shared resource/DoS | Logs/inodes/I/O/PID/ephemeral capacity, per-tenant rate limits |
-| Có kết nối cross-namespace dù dùng NetworkPolicy | CNI/allow policies | Selector, direction, additive policies, hostNetwork/NAT/DNS |
-| Pod trỏ RuntimeClass sandboxed nhưng không có isolation kỳ vọng | Runtime config | Kiểm CRI handler thực và monitoring, không chỉ PodSpec |
-| Secrets xuất hiện trong artifact/logs | Data egress pipeline | Thu hồi credential, hạn chế input, review collectors/retention |
-| Tenant tự đổi node placement | Scheduling/admission | Enforce required runtime/node pool, hạn chế namespace/node label permissions |
+| `violates PodSecurity restricted` | Admission/PSS | Namespace labels, `PodSpec`, init/sidecar/ephemeral fields |
+| `privileged containers are not allowed` | Pod security | Drop `privileged`; use platform-managed service/feature |
+| `hostPath volumes are forbidden` | Host filesystem | Switch to valid volume; never mount runtime sockets |
+| `runAsNonRoot` startup crash | UID/image/process | Image `USER`, UID/GID, permissions—don't revert to root |
+| `read-only file system` | Writable filesystem scope | Add narrow `emptyDir` at exact path with size limits/quota |
+| `Permission denied` on PVC/Secret | File permissions/CSI/SELinux | Check UID/GID, `fsGroup`, mount flags, driver rules |
+| `Operation not permitted` syscall | Seccomp/capabilities/LSM | Audit profile, syscall requirement, OS/runtime logs per access |
+| `FailedCreatePodSandBox` | Runtime/CNI/`RuntimeClass` | CRI handler, node readiness, CNI health |
+| Sandboxed `RuntimeClass` Pod `Pending` | Scheduling/node handler | `RuntimeClass`, handler presence, `nodeSelector`/taints/overhead |
+| Pod receives unwanted SA token | Identity projection | Automount policy, explicit projected volumes, mutating webhooks |
+| `401 Unauthorized` calling K8s API | Authn/token | Audience, expiry, issuer, token refresh, SA binding |
+| `403 Forbidden` calling K8s API | Authz/RBAC | Permissions on actual identity, `RoleBinding`s, verb/resource/ns |
+| Pod reads Secrets unexpectedly | RBAC/indirect grants | Extra bindings, SA identity, Pod creation privileges |
+| `hostNetwork` ignores expected egress rules | Node networking/CNI | CNI host-traffic semantics, node/metadata paths |
+| `OOMKilled` / `Evicted` | Resource isolation/availability | Limits, node pressure, ephemeral storage, quotas |
+| Node disk/CPU full despite Pod limits | Shared resources/DoS | Logs, inodes, I/O, PIDs, ephemeral capacity, per-tenant rate limits |
+| Cross-namespace traffic succeeds despite `NetworkPolicy` | CNI/additive policies | Selectors, direction, overlapping allow rules, `hostNetwork`/NAT/DNS |
+| Pod uses sandbox `RuntimeClass` yet lacks isolation | Runtime setup | Verify real CRI handler and monitoring, not just `PodSpec` |
+| Secrets appear in artifacts/logs | Data egress pipeline | Rotate leaked creds, lock inputs, audit collectors/retention |
+| Tenant manipulates node placement | Scheduling/admission | Enforce required runtime/pool; lock namespace/node labels |
 
-### 15.3. Không chạy “test escape” trên production
+### 15.3. Never Run "Escape Tests" on Production
 
-Để kiểm tra chính sách, dùng **conformance/admission tests, harmless syscalls, inspection và lab tách biệt**. Không chạy kernel exploits, container escape proof-of-concepts, DoS/fork bombs hoặc script thăm dò node credentials trên production/shared cluster. Nếu yêu cầu kiểm thử xâm nhập thực sự, cần phê duyệt, phạm vi, thời gian, snapshot/rollback, logging và người giám sát theo quy trình của tổ chức.
+Verify policies using **conformance/admission tests, harmless syscalls, spec inspection, and isolated labs**. Never execute kernel exploits, container-escape PoCs, DoS/fork bombs, or node-credential probes on production or shared clusters. Authorized penetration tests require explicit written scope, change windows, snapshots/rollbacks, full logging, and supervision.
 
-### 15.4. Khi nghi ngờ container bị chiếm quyền
+### 15.4. Responding to Suspected Container Compromise
 
-Không tự xóa sạch Pod và logs trước khi thu thập bằng chứng. Quy trình khái quát:
+Never delete the Pod and logs before capturing forensic evidence. High-level flow:
 
-1. Xác định namespace/Pod UID/node/tenant, thời điểm, image digest và runtime class.
-2. Phân loại rủi ro bị lộ token/Secrets, network egress và host mounts.
-3. Cô lập network/task scheduling hoặc node theo runbook; tránh biện pháp làm mất khả năng điều tra.
-4. Thu audit Kubernetes, node/runtime telemetry, egress flow logs và artifacts theo quyền.
-5. Rotate/revoke credentials có khả năng lộ và đánh giá cloud IAM cùng Kubernetes RBAC.
-6. Kiểm tra workloads khác cùng node/cluster theo blast radius và trust tier.
-7. Cập nhật runtime/kernel/image/admission/egress policy và kiểm soát tái diễn.
-8. Chỉ khôi phục service từ image/VM/node state đáng tin đã được kiểm định, không coi restart container là “dọn sạch” chắc chắn.
+1. Record namespace, Pod UID, node, tenant, timestamps, image digest, and `RuntimeClass`.
+2. Triage token/Secret exposure, network egress, and host mounts.
+3. Isolate networking, scheduling, or the node per incident runbooks without destroying forensic artifacts prematurely.
+4. Collect Kubernetes audits, node/runtime telemetry, network flow logs, and artifacts within authorization.
+5. Rotate/revoke potentially exposed credentials and inspect both cloud IAM and Kubernetes RBAC.
+6. Audit sibling workloads on the same node/cluster by blast radius and trust tier.
+7. Update runtime/kernel/image/admission/egress rules to prevent recurrence.
+8. Restore service solely from verified trusted images/VMs/nodes—never assume restarting a container cleans a compromised host.
 
-Nếu có bằng chứng host compromise, ưu tiên xử lý **node như một trust boundary đã bị mất** theo playbook của security/platform team; chỉ `kubectl delete pod` không đủ để xác nhận host sạch.
+With signs of host compromise, treat the **node as a breached trust boundary** per security/platform playbooks; `kubectl delete pod` alone never verifies the host is clean.
 
-## 16. Case study 1 — CI chạy pull request từ fork bên ngoài
+## 16. Case Study 1 — CI Running Pull Requests From External Forks
 
-**Bối cảnh:** nền tảng CI trên Kubernetes cho phép người ngoài gửi pull request. Pipeline cần chạy unit tests bằng code do PR tác giả kiểm soát, nhưng project còn có registry push token, cloud credentials và kubeconfig deploy production.
+**Context:** a Kubernetes CI platform lets external users open pull requests. Pipelines run unit tests controlled by PR authors, while the same CI cluster holds registry push tokens, cloud creds, and production deploy kubeconfigs.
 
-### 16.1. Sai lầm thiết kế
+### 16.1. Design Flaw
 
 ~~~text
 Trusted CI runner:
-  - has production kubeconfig
-  - has container runtime socket of the node
-  - mounts shared build cache with private repos
-  - executes scripts from unreviewed external PR
+  - holds production kubeconfig
+  - mounts the node's container runtime socket
+  - mounts shared build caches with private repos
+  - runs scripts from unreviewed external PRs
 ~~~
 
-Một script trong PR không cần escape container nếu credential đã được đưa vào environment hoặc shared filesystem của nó. Thậm chí container chạy non-root và có CPU limit vẫn có thể **sử dụng hợp lệ** các credentials mà process đọc được.
+A PR script never needs a container escape if secrets sit in its environment variables or mounted filesystem. Even a non-root container under CPU limits can **legitimately consume** every credential readable to its process.
 
-### 16.2. Thiết kế theo boundary
+### 16.2. Boundary-Driven Design
 
-- **Credential:** không cung cấp deploy keys, registry write token hoặc cloud production credential cho PR runner.
-- **Runner:** mỗi job hoặc trust tier có ephemeral sandbox/VM/node pool phù hợp; không mount container runtime socket.
-- **Network:** hạn chế egress tới nội bộ; dùng dependency proxy hoặc allowlist kiểm soát khi cần packages.
-- **Cache/artifacts:** không dùng shared writable cache có thể ảnh hưởng trusted main-branch build; kiểm integrity.
-- **Identity:** sandbox SA không có RBAC grants cần thiết, token auto-mount false.
-- **Lifetime:** Job deadline, rate limits, quotas, cleanup và log size limits.
-- **Promotion:** chỉ pipeline trusted sau review mới được quyền ký/push/deploy artifacts, dựa trên provenance.
+- **Credentials:** strip deploy keys, registry write tokens, and prod cloud creds from PR runners.
+- **Runners:** place each trust tier/job inside ephemeral sandboxes/VMs/dedicated node pools; never mount runtime sockets.
+- **Network:** block internal egress; route allowed packages through governed dependency proxies/allowlists.
+- **Caches/artifacts:** separate writable caches from main-branch release builds; verify integrity.
+- **Identity:** assign zero-RBAC sandbox SAs with token automount disabled.
+- **Lifetime:** enforce Job deadlines, rate limits, quotas, cleanup, and log size caps.
+- **Promotion:** only post-review trusted pipelines can sign/push/deploy using verified provenance.
 
-**Bài học:** đừng đưa code không tin cậy vào môi trường đã có secrets rồi hy vọng `securityContext` sẽ ngăn nó đọc các files/env mà chính app được phép dùng.
+**Lesson:** never place untrusted code inside environments holding secrets expecting `securityContext` to keep processes from reading files or env vars already granted to them.
 
-## 17. Case study 2 — Third-party sidecar cùng Pod với ứng dụng có Secret
+## 17. Case Study 2 — Third-Party Sidecar Co-Located With Secret-Bearing App
 
-**Bối cảnh:** một API xử lý thanh toán cần mount Secret chứa credentials truy cập backend. Team thêm sidecar do vendor cung cấp để debug request, và cho hai container cùng mount một `emptyDir` có transaction artifacts.
+**Context:** a payments API mounts a Secret carrying backend credentials. The team injects a vendor debugging sidecar and mounts a shared `emptyDir` holding transaction logs into both containers.
 
-**Rủi ro:** sidecar cùng Pod có thể gọi `localhost` tới app và truy cập shared volume. Nếu sidecar bị chiếm, container boundaries trong cùng Pod không phải isolation đủ mạnh giữa hai tenants. Nếu app vô tình ghi secrets vào shared logs/files, sidecar có thể lấy mà không cần `get secrets` qua Kubernetes API.
+**Risk:** the co-located sidecar can reach the app on `localhost` and access the shared volume. If the vendor sidecar is compromised, in-Pod container separation is not a tenant boundary. Even if the app accidentally logs secrets into the shared volume, the sidecar reads them without needing Kubernetes `get secrets` RBAC.
 
-### Phương án
+### Remediation
 
-1. Kiểm image provenance và quyền sidecar trước khi injection.
-2. Không share Secret volume hoặc writable artifacts nếu vendor không thật sự cần.
-3. Tách telemetry qua API/agent có authn/authz và nội dung được lọc/redact.
-4. Khi trust boundary không phù hợp, dùng Pod/process service riêng, có NetworkPolicy và workload identity hẹp.
-5. Với mã đối kháng, không cho chạy một container cạnh process giữ thông tin production nhạy cảm **ngay cả khi cả hai có UID khác nhau**.
+1. Verify sidecar image provenance and permissions prior to injection.
+2. Never share Secret volumes or writable artifact directories unnecessarily with vendor code.
+3. Export telemetry over authenticated, authorized APIs with field redaction.
+4. Across differing trust tiers, separate workloads into distinct Pods/services with `NetworkPolicy` and narrow workload identities.
+5. Never co-locate adversarial/untrusted code inside the same Pod as secret-bearing apps **even under different UIDs**.
 
-**Bài học:** mô hình sidecar phù hợp cho **các thành phần tin nhau và phối hợp**, không cho hai bên có yêu cầu cô lập bảo mật mạnh.
+**Lesson:** sidecars fit **mutually trusted cooperating components**, not parties requiring hard security separation.
 
-## 18. Case study 3 — Node pool có taint nhưng tenant vẫn đặt được Pod sai nơi
+## 18. Case Study 3 — Tainted Node Pool Fails to Contain Tenant Pods
 
-**Bối cảnh:** operator tạo node pool dành cho sandbox, thêm taint `workload-isolation=sandbox:NoSchedule` và label `workload-isolation=sandbox`. Platform tin rằng mọi user code chỉ chạy ở đây. Tuy nhiên tenant có quyền tạo Pod với spec tùy ý, và admission không bắt buộc nodeSelector/runtimeClassName.
+**Context:** operators build a sandbox pool tainted `workload-isolation=sandbox:NoSchedule` with label `workload-isolation=sandbox`, assuming all user code stays there. Tenants can still submit custom `Pod` specs, and admission fails to lock `nodeSelector` or `runtimeClassName`.
 
-**Rủi ro:** tenant có thể gửi Pod không có nodeSelector hoặc thêm toleration khác để tìm placement không như ý định, tùy cấu hình node pools. Taint là **scheduling mechanism**, không phải authorization rule buộc tenant phải chọn node sandbox.
+**Risk:** tenants can submit Pods omitting `nodeSelector` or adding extra tolerations to land elsewhere depending on pool configs. Taints are **scheduling hints/repellants**, not authorization forcing tenants onto sandbox nodes.
 
-### Phương án
+### Remediation
 
-- Platform tạo PodSpec từ template được kiểm, không tin Pod fields do tenant cung cấp.
-- Admission bắt buộc runtimeClassName, node placement và những SecurityContext fields cần thiết.
-- Chỉ cluster admin/platform owner sửa labels/taints dùng cho security.
-- Dedicated nodes không chạy trusted applications có dữ liệu nhạy cảm.
-- Audit Pod node assignment thực tế, không chỉ config từ Git.
-- Thử negative tests khi tenant bỏ/chỉnh selector/toleration bằng **server-side dry-run** hoặc unit test admission trên cluster test, không tự chạy workload privileged.
+- Have trusted platform controllers construct `PodSpec`s from locked templates rather than trusting tenant-authored specs.
+- Enforce `runtimeClassName`, node placement, and required `SecurityContext` settings at admission.
+- Restrict security-related node labels/taints strictly to cluster admins/platform owners.
+- Keep trusted sensitive apps off sandbox-capable nodes.
+- Audit actual Pod node placement, not solely Git templates.
+- Verify negative cases (tenants stripping/editing selectors or tolerations) via **server-side dry-run** or admission unit tests on test clusters without running privileged workloads.
 
-**Bài học:** runtime/placement chính sách phải được **enforce**, không chỉ được khuyến nghị trong ví dụ YAML.
+**Lesson:** runtime and placement boundaries must be **enforced at admission**, not merely suggested in sample YAML.
 
-## 19. Case study 4 — “Default deny egress” nhưng dữ liệu vẫn có đường ra
+## 19. Case Study 4 — "Default Deny Egress" Still Leaks Data
 
-**Bối cảnh:** namespace sandbox có NetworkPolicy `Egress: []` để default-deny. Admin cho rằng code không tin cậy không thể gửi dữ liệu ra bên ngoài.
+**Context:** a sandbox namespace applies `NetworkPolicy` `egress: []`, and admins assume untrusted code cannot exfiltrate anything.
 
-Các điểm cần kiểm:
+Items to verify:
 
-- Có NetworkPolicies **allow egress** khác cộng dồn không?
-- CNI đã enforce NetworkPolicy thật chưa?
-- Pod có `hostNetwork` hoặc cơ chế bypass network namespace không?
-- Node-local metadata/resolver/daemon hoặc traffic SNAT/DNAT có semantics khác theo plugin không?
-- Platform đã cấp dữ liệu/credentials nào cho sandbox và có **stdout/artifact upload** ra ngoài không?
-- API server/Ingress/egress proxy có expose endpoints mà attacker có thể dùng như kênh gửi dữ liệu không?
+- Are additive **allow `NetworkPolicy` rules** opening paths anyway?
+- Does the active CNI actually enforce `NetworkPolicy`?
+- Could Pods use `hostNetwork` or bypass network namespaces?
+- Do node-local DNS/metadata daemons or SNAT/DNAT behave differently under that CNI?
+- Which inputs/credentials entered the sandbox, and does the platform upload **`stdout`/artifacts** back to users?
+- Are API server, Ingress, or proxy paths reachable as covert channels?
 
-**Bài học:** NetworkPolicy là một lớp phòng thủ nhưng không phải tuyên bố tuyệt đối “không có data exfiltration”. Khi egress được chặn nhưng artifact pipeline cho tải stdout lên hệ thống chia sẻ, dữ liệu vẫn có thể rời sandbox qua kênh do platform chủ động cung cấp.
+**Lesson:** `NetworkPolicy` is one defense layer, never an absolute guarantee of zero exfiltration. Even with zero socket egress, if output pipelines publish `stdout` publicly, readable secrets leave via the platform's own output channel.
 
-## 20. Case study 5 — PSA Restricted đã bật nhưng node vẫn thiếu isolation cần thiết
+## 20. Case Study 5 — PSA Restricted Enabled, Yet Nodes Lack Kernel Separation
 
-**Bối cảnh:** một sản phẩm chạy code tùy ý đặt tất cả Pods trong namespace có `pod-security.kubernetes.io/enforce=restricted`. Pod có UID non-root, seccomp RuntimeDefault và drop capabilities. Cả production API Pods và untrusted Pods vẫn chạy chung Linux node.
+**Context:** a code-execution service deploys all untrusted Pods into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`, running non-root UIDs, `RuntimeDefault` seccomp, and dropped capabilities—yet co-locates them on the same Linux nodes as production APIs.
 
-### Đánh giá
+### Assessment
 
-PSA giúp **từ chối một số cấu hình Pod nguy hiểm**. Nó không tự tạo guest kernel riêng, không đánh giá mọi kernel vulnerability và không giữ production credentials khỏi shared node failure domain. Với threat model code có thể cố tình khai thác kernel, co-location giữa trusted production và untrusted là quyết định rủi ro cao.
+PSA **blocks dangerous Pod specs**; it does not create guest kernels, mitigate kernel zero-days, or remove production Secrets from the shared node failure domain. Under threat models covering kernel exploits, co-locating untrusted code with sensitive prod workloads carries high risk.
 
-### Phương án phù hợp hơn
+### Stronger Architecture
 
-- Tách untrusted sang dedicated sandbox nodes hoặc cluster.
-- Bắt buộc RuntimeClass có isolation mạnh hơn nếu tương thích và được platform kiểm chứng.
-- Patch kernel/runtime, giảm device passthrough, bảo vệ CSI/CNI/DaemonSet privileged agents.
-- Tách cloud IAM/node roles, mạng/metadata, Secrets, volumes và control-plane identities.
-- Chấp nhận rõ trade-off latency/cost/compatibility và kiểm định theo threat model.
+- Isolate untrusted workloads onto dedicated sandbox nodes or dedicated clusters.
+- Mandate stronger `RuntimeClass` sandboxes where compatible and platform-verified.
+- Patch host kernels/runtimes, block device passthrough, and lock down privileged CSI/CNI agents.
+- Separate cloud IAM/node roles, networks/metadata, Secrets, volumes, and control-plane identities.
+- Accept latency/cost/compatibility trade-offs consciously per threat model.
 
-**Bài học:** tuân thủ Restricted là **một lớp hardening**, không phải chứng nhận container sẽ giữ an toàn tuyệt đối trước mã đối kháng trên cùng host.
+**Lesson:** passing `Restricted` is **one hardening layer**, never proof containers stay contained against adversarial code sharing a host kernel.
 
-## 21. Ma trận đánh giá ranh giới trước khi cho chạy mã không tin cậy
+## 21. Boundary Assessment Matrix Before Running Untrusted Code
 
-Một báo cáo security review nên nêu **giả định, bằng chứng và mức rủi ro còn lại**, thay vì chỉ ghi “đã enable securityContext”.
+Security reviews must capture **assumptions, verification evidence, and residual risks**, never just "enabled `securityContext`."
 
-| Boundary | Câu hỏi kiểm tra | Bằng chứng nên thu thập | Khi không đạt |
+| Boundary | Review Question | Evidence to Collect | Remediation if Unmet |
 | --- | --- | --- | --- |
-| **Input/identity** | Ai có thể gửi code/image/PodSpec? | Authn, tenant mapping, task API validation | Chặn upload/creation hoặc thêm broker kiểm soát |
-| **Container process** | Có non-root, drop caps, no privilege escalation? | Final PodSpec, admission result, runtime config | Sửa image/Pod template, không thêm privileged |
-| **Kernel** | Code đối kháng có dùng chung host kernel với trusted workloads? | RuntimeClass/CRI handler/node inventory | Sandbox runtime/VM/dedicated nodes |
-| **Pod** | Có share volumes/localhost/process với trusted container? | Final PodSpec, volume mounts, sidecar injection | Tách Pods/identities và authenticated APIs |
-| **Host** | Có hostPath/runtime socket/device/host namespace? | Admission policy, Pod specs, node security inventory | Chặn qua policy, tách agent đặc quyền |
-| **Scheduling** | Code được bắt buộc đặt vào nodes đúng trust tier? | Node pools, labels/taints, admission tests, Pod assignment | Enforce placement, khóa quyền sửa labels |
-| **Network** | Egress tới API, DB, metadata và Internet như thế nào? | CNI policy, flow logs, network architecture | Default deny + allowlist đã kiểm, proxy/IAM controls |
-| **Kubernetes API** | Có token nào mount, SA có quyền gì? | Pod volumes, SA/RBAC grant audit, can-i tests | Automount false, SA riêng, RBAC hẹp |
-| **Cloud IAM** | Node/task có credentials cloud gì? | IAM policy, workload federation/metadata settings | Role/account boundary, short-lived credentials |
-| **Storage** | Có PVC/host volume/shared cache với tenant khác? | PV/PVC ownership, claim lifecycle, cache ACLs | Volume isolation, sanitize/wipe/reclaim |
-| **Resource availability** | Có giới hạn CPU/memory/PIDs/disk/log size/concurrency? | Quota/LimitRange/node settings, job deadline | Rate limit, node pool, job cancel/cleanup |
-| **Supply chain** | Image/runtime/kernel/plugin đã kiểm và patch? | Digest/attestation/scan/patch inventory | Deny release không đạt; update/rollout |
-| **Audit/incident** | Nếu mất quyền container, phát hiện và cô lập được không? | Audit logs, runtime/network telemetry, runbooks | Bổ sung signals và containment procedures |
-| **Lifecycle** | Dữ liệu còn ở đâu sau khi task kết thúc? | PVC/PV reclaim, artifact retention, sandbox teardown | Wipe, revoke, data isolation, cleanup |
+| **Input / identity** | Who submits code/images/`PodSpec`s? | Authn, tenant mapping, task API checks | Gate uploads/creation or broker tightly |
+| **Container process** | Non-root, dropped caps, no escalation? | Final `PodSpec`, admission logs, runtime config | Fix image/template; never use `privileged` |
+| **Kernel** | Does untrusted code share host kernel with trusted apps? | `RuntimeClass`/CRI handler/node inventory | Sandbox runtime/VM or dedicated nodes |
+| **Pod** | Shared volumes/`localhost`/PIDs with trusted containers? | Final `PodSpec`, volume mounts, sidecars | Split Pods/identities and authenticated APIs |
+| **Host** | Any `hostPath`/runtime sockets/devices/host namespaces? | Admission rules, Pod specs, node audits | Deny via policy; isolate privileged agents |
+| **Scheduling** | Are Pods forced onto the right trust-tier nodes? | Node pools, labels/taints, admission tests, node assignments | Enforce placement; lock label edits |
+| **Network** | Egress paths to APIs, DBs, metadata, Internet? | CNI rules, flow logs, network architecture | Tested default deny + allowlists, proxies/IAM |
+| **Kubernetes API** | Any mounted tokens or granted RBAC? | Pod volumes, SA/RBAC audits, `can-i` checks | Disable automount, dedicated SA, strict RBAC |
+| **Cloud IAM** | Cloud creds reachable by node or task? | IAM policies, federation/metadata configs | Account/role bounds, short-lived task creds |
+| **Storage** | Shared PVCs, host mounts, or cross-tenant caches? | PV/PVC ownership, lifecycle, cache ACLs | Volume separation, wipe/reclaim workflows |
+| **Resource availability** | Caps on CPU/RAM/PIDs/disk/logs/concurrency? | Quotas/`LimitRange`/node bounds, deadlines | Rate limits, pool isolation, cancellation/cleanup |
+| **Supply chain** | Images/runtimes/kernels/plugins scanned and patched? | Digests/attestations/scans/patch cadence | Block non-compliant releases; patch/roll out |
+| **Audit / incident** | Can breaches be detected and contained quickly? | Audit logs, runtime/net telemetry, runbooks | Wire alerts and containment playbooks |
+| **Lifecycle** | Where does data live after task exit? | PVC/PV reclaim, artifact TTLs, teardown | Wipe, revoke, isolate, clean up |
 
-### 21.1. Đánh giá theo mức độ tin cậy, không chọn một policy cho mọi nơi
+### 21.1. Evaluate by Trust Tier Rather Than One Blanket Policy
 
-Đặt một application backend đã code review và một public code interpreter vào cùng mô hình isolation là sai lầm phổ biến. Hai workload có thể dùng cùng Kubernetes API để quản lý Pods, nhưng **risk appetite và trust model** khác nhau.
+Putting a reviewed backend API and a public arbitrary-code runner under the exact same isolation model is a classic error. Both use Pods via Kubernetes APIs, yet their **risk appetites and threat models** differ dramatically.
 
-Một đánh giá hợp lý ghi:
+A rigorous threat summary reads like:
 
 ~~~text
-Threat actor: người dùng ngoài có thể chạy Python tùy ý.
-Assets: code/Secrets tenant khác, node kernel, Kubernetes API, cloud IAM.
-Allowed: đọc input của chính task, viết stdout giới hạn, timeout sau N giây.
-Not allowed: runtime socket, hostPath, serviceaccount tokens, cloud metadata,
-             egress nội bộ, privileged, co-locate với workloads production.
-Required isolation: sandbox runtime/VM, dedicated node pool/cluster theo risk.
-Evidence: admission tests, RuntimeClass handler, node/namespace audit,
-          network flow policy, quota/expiry/cost controls.
-Residual risks: sandbox/runtime vulnerabilities, metadata/network side channels,
-                implementation/configuration errors, third-party dependencies.
-Owner: platform security + service owner, review theo định kỳ và mỗi upgrade.
+Threat actor: external user submitting arbitrary Python code.
+Assets: sibling tenant data/Secrets, node kernel, Kubernetes API, cloud IAM.
+Allowed: read own task inputs, bounded stdout, timeout after N seconds.
+Disallowed: runtime sockets, hostPath, serviceaccount tokens, cloud metadata,
+            internal egress, privileged flags, prod co-location.
+Required isolation: sandbox runtime/VM, dedicated node pool/cluster per risk.
+Evidence: admission tests, RuntimeClass handler, node/namespace audits,
+          network flow rules, quota/TTL/budget guards.
+Residual risks: sandbox/runtime bugs, metadata/network side channels,
+                misconfigurations, third-party dependencies.
+Owner: platform security + service owner, reviewed periodically and on upgrades.
 ~~~
 
-Đây là **mẫu threat model**, không phải một yêu cầu bắt buộc cho mọi workload. Khi assets có mức nhạy cảm hoặc adversary capability cao hơn, chuyển sang boundary mạnh hơn; đừng ghi “residual risk = 0”.
+This is a **threat model template**, not a mandatory schema. Higher asset sensitivity or adversary skill demands stronger boundaries—never claim "residual risk = 0."
 
-## 22. Runbook triển khai hệ thống chạy code không tin cậy
+## 22. Runbook for Deploying Systems That Execute Untrusted Code
 
-### Bước 1 — Chốt rõ ai được phép gửi code và họ kiểm soát phần nào
+### Step 1 — Define Exactly Who Submits Code and What They Control
 
-Tách người dùng, IdP/groups, trust tiers và các mặt đầu vào: source snippets, uploaded files, arbitrary image, command/env, PodSpec, namespace hoặc plugin. **Không để người dùng tùy ý gửi PodSpec** rồi chỉ dựa vào “default securityContext” của template nếu họ có thể ghi đè nó.
+Map users, IdPs/groups, trust tiers, and input surfaces: source snippets, uploads, arbitrary images, commands/env, `PodSpec`, namespaces, or plugins. **Never let untrusted users submit raw `PodSpec`s** expecting template defaults to protect fields they can overwrite.
 
-### Bước 2 — Định nghĩa assets, hậu quả và boundary chấp nhận được
+### Step 2 — Inventory Assets, Unacceptable Impacts, and Boundaries
 
-Liệt kê code/dữ liệu khách hàng, production secrets, cloud credentials, node/kernel, Kubernetes API, registry keys, artifact store, logs, analytics và build caches. Nêu rõ mức độc hại giả định và tác động nào phải được ngăn: exfiltration, cross-tenant reads, kernel escape, denial-of-service, persistence hay crypto-mining.
+Catalog customer code/data, prod secrets, cloud creds, host nodes/kernels, Kubernetes API, registry keys, artifact stores, logs, analytics, and caches. Define attacker assumptions and blocked outcomes: exfiltration, cross-tenant reads, kernel escapes, DoS, persistence, or crypto-mining.
 
-### Bước 3 — Chọn runtime/nodes/clusters phù hợp
+### Step 3 — Choose Matching Runtimes, Nodes, and Clusters
 
-Đối với code đã review, container hardened với PSA Restricted có thể phù hợp khi rủi ro được chấp nhận. Với public arbitrary execution, đánh giá sandbox runtime/VM và **dedicated sandbox node pool** hoặc **cluster/account riêng** theo risk. Không co-locate untrusted và production sensitive workload trên cùng node nếu threat model không cho phép.
+Reviewed apps often fit hardened containers under PSA `Restricted`. Public arbitrary code execution should evaluate sandbox runtimes/VMs alongside **dedicated sandbox node pools** or **separate clusters/accounts** per risk. Never co-locate hostile code with sensitive production data on shared nodes unless explicitly risk-accepted.
 
-### Bước 4 — Tách control plane và executor
+### Step 4 — Separate Control Planes From Executors
 
-Giữ API/queue/controller có quyền quản lý Jobs trong một trust domain. Sandbox nhận input đúng phạm vi task, không nhận kubeconfig/operator token, signing key hoặc shared admin credentials. Controller lifecycle được audit, quota và rate limit; executor có thể chết/replace mà không ảnh hưởng owner.
+Keep APIs, task queues, and Job controllers inside a trusted domain. Executors get tightly scoped task inputs only—never controller kubeconfigs, operator tokens, signing keys, or shared admin creds. Rate-limit and audit controllers so worker crashes/kills leave control planes unharmed.
 
-### Bước 5 — Enforce PodSpec và namespace policy
+### Step 5 — Enforce PodSpec and Namespace Policies
 
-Áp PSA Restricted hoặc policy tương đương đã kiểm version. Enforce sandbox RuntimeClass, allowed ServiceAccount, không privileged/host namespaces/hostPath/sockets và resource bounds. Kiểm mutation sidecars/initContainers và các API tạo Pod templates. Với security-critical policy webhooks, xác định rõ failure behavior và availability.
+Apply PSA `Restricted` (version-pinned) or equivalent policies. Require sandbox `RuntimeClass`, exact allowed `ServiceAccount`, no privileged/host namespaces/`hostPath`/sockets, and strict resource caps. Inspect webhook-injected sidecars, `initContainers`, and controller Pod templates. For security-critical webhooks, engineer HA and fail-closed settings deliberately.
 
-### Bước 6 — Tạo identity tối thiểu
+### Step 6 — Issue Minimal Identities
 
-ServiceAccount riêng cho sandbox, không cấp ClusterRoleBinding hay Secrets read mặc định. Đặt `automountServiceAccountToken:false` nếu executor không cần Kubernetes API. Đối với cloud API, dùng credentials per task với IAM hẹp, ngắn hạn và không cho lấy instance metadata của node theo đường không mong muốn.
+Dedicate an isolated `ServiceAccount` with zero `ClusterRoleBinding`s or default Secret reads. Set `automountServiceAccountToken: false` unless API access is strictly required. For cloud APIs, issue short-lived, per-task scoped IAM creds while blocking unintended node metadata access.
 
-### Bước 7 — Giới hạn network và data movement
+### Step 7 — Lock Down Network and Data Flows
 
-Thiết kế CNI NetworkPolicy ingress/egress; đo thực tế DNS, API server, metadata service, node-local paths và NAT semantics. Dùng authenticated egress broker/allowlist nếu phải download dependencies. Giới hạn stdout/stderr/artifacts và tenant ownership của outputs. **Không mặc định policy L3/L4 đồng nghĩa “không thể xuất dữ liệu”.**
+Deploy CNI-enforced ingress/egress `NetworkPolicy`; verify DNS, API server, metadata endpoints, node-local agents, and NAT paths empirically. Use authenticated proxies/allowlists for required package downloads. Bound `stdout`/`stderr`/artifact uploads and lock tenant ownership. **Never assume L3/L4 rules alone stop all data exfiltration.**
 
-### Bước 8 — Quản trị CPU/RAM/disk/PIDs và thời gian chạy
+### Step 8 — Bound CPU, RAM, Disk, PIDs, and Run Times
 
-Đặt requests/limits, namespace quotas, LimitRanges, max concurrent tasks, max runtime/deadline, log/file limits, admission rate limits và node autoscaler budget. Với Jobs, đặt `activeDeadlineSeconds`/`backoffLimit` và cleanup. Đo node pressure, controller queues, storage IOPS và chi phí thực tế.
+Set requests/limits, namespace `ResourceQuota`, `LimitRange`, max concurrency, max task duration, log/file caps, admission rate limits, and autoscaler budgets. On Jobs, enforce `activeDeadlineSeconds`, `backoffLimit`, and cleanup. Track node pressure, queue backlogs, storage IOPS, and cloud spend.
 
-### Bước 9 — Kiểm supply chain và cập nhật node/runtime
+### Step 9 — Govern Supply Chains and Patch Nodes/Runtimes
 
-Quản lý node OS/kernel patches, CRI/runtime versions, sandbox guest kernel/monitor, CNI/CSI plugins, container images và ingress/egress proxy. Pin image digests khi phù hợp, xác minh provenance/signature, scan vulnerabilities và có rollout/rollback plan. Image scan không thay runtime sandbox cho arbitrary code.
+Track OS/kernel patches, CRI/runtime releases, sandbox guest kernels/monitors, CNI/CSI versions, container images, and proxies. Pin digests, validate provenance/signatures, scan CVEs, and test rollouts/rollbacks. Remember build-time image scans never replace runtime sandboxing for arbitrary code.
 
-### Bước 10 — Thực hiện positive/negative policy tests
+### Step 10 — Run Positive and Negative Policy Tests
 
-Kiểm một Pod hardened có thể chạy **vô hại**; một Pod không tuân thủ Restricted phải bị **server-side dry-run** từ chối. Kiểm fail-closed với RuntimeClass không hợp lệ, namespace PodSpec không đúng trust tier, ServiceAccount sai, vượt quota và egress policies. Đừng thực thi container escape test hoặc code đối kháng trên shared cluster.
+Confirm a hardened **harmless** Pod schedules cleanly while a non-Restricted manifest fails **server-side dry-run**. Verify fail-closed rejection on bad `RuntimeClass`, mismatched namespace `PodSpec`, wrong `ServiceAccount`, quota exhaustion, and egress probes. Never run live exploit/escape PoCs on shared clusters.
 
-### Bước 11 — Thu evidence, giám sát và diễn tập phản ứng sự cố
+### Step 11 — Wire Telemetry, Monitoring, and Incident Drills
 
-Theo dõi Pod admission denials, unexpected privileged/hostPath configurations, runtime class mismatch, node pressure, untrusted network flow anomalies, unusual SA token usage và credential leaks. Diễn tập node quarantine, credential rotation, isolate runner pool, rebuild node và artifact cleanup. Đặt alert thresholds có owner/on-call.
+Alert on Pod admission rejections, unexpected privileged/`hostPath` specs, `RuntimeClass` mismatches, node pressure, unexpected egress flows, abnormal SA token use, and leaked secrets. Drill node quarantine, credential rotation, pool isolation, node reprovisioning, and artifact cleanup with clear owners.
 
-### Bước 12 — Nghiệm thu và rà lại khi có thay đổi
+### Step 12 — Sign Off and Re-Review on Every Infrastructure Shift
 
-Ghi security review có **threat model, runtime/cluster topology, policy enforcement evidence, permissions matrix, test results, incident runbook và residual risks**. Rà lại khi thay Kubernetes version, CNI/CSI, runtime handler, OS kernel, node pool, feature gate, IdP/IAM hoặc bổ sung capabilities GPU/network/storage. Không dùng chứng nhận từ lần triển khai trước để suy bảo đảm cho môi trường đã thay đổi.
+Document security sign-offs covering **threat models, runtime/cluster topology, enforcement proof, permission matrices, test results, runbooks, and residual risks**. Re-evaluate on Kubernetes upgrades, CNI/CSI shifts, runtime handler updates, OS/kernel bumps, new node pools, feature gates, IdP/IAM changes, or GPU/device passthrough additions. Never carry stale approvals forward across architectural shifts.
 
-### 22.1. Tín hiệu cần theo dõi
+### 22.1. Signals to Monitor
 
-| Nhóm | Tín hiệu hoặc chỉ số | Câu hỏi vận hành |
+| Category | Signal / Metric | Operational Question |
 | --- | --- | --- |
-| Admission | PSA violation/rejection, policy webhook availability | Pod không đúng boundary có bị chặn thật không? |
-| Runtime | RuntimeClass distribution, sandbox startup failures | Pods untrusted có dùng đúng handler và node không? |
-| Pod security | privileged, hostPath/hostNetwork/hostPID, added capabilities | Có drift/ngoại lệ nào không? |
-| Identity | SA token automount, RBAC grants, token activity | Có credential dư hoặc role bị mở rộng? |
-| Network | Egress flows, DNS/metadata attempts, policy denies | Sandbox kết nối tới đâu? |
-| Host | Runtime/kernel patch age, CNI/CSI status, node anomalies | Shared host trust đã thay đổi chưa? |
-| Resources | OOMKilled, Evicted, disk pressure, Pod count, API QPS | Có noisy-neighbor/DoS risk? |
-| Data | Artifact volume, stdout/stderr size, secret scanning findings | Dữ liệu có rời sandbox qua output không? |
-| Lifecycle | Job deadline, leftover Pods/PVCs/VMs, node reuse | Có tài nguyên hoặc dữ liệu còn sót sau task? |
-| Tenant | Cross-tenant access checks, isolation violations | Ranh giới tenant có bị phá? |
-| Cloud | Node IAM role usage, unusual account API calls | Container/node có tác động vượt cluster không? |
-| Cost | Node/VM hours, storage, network egress | Có runaway executions hoặc quota thiếu không? |
+| Admission | PSA violations/denials, webhook uptime | Are non-compliant Pods truly blocked? |
+| Runtime | `RuntimeClass` breakdown, sandbox boot errors | Do untrusted Pods land on the right handler and nodes? |
+| Pod security | `privileged`, `hostPath`/`hostNetwork`/`hostPID`, extra caps | Any drift or unexpected exceptions? |
+| Identity | SA token automounts, RBAC grants, token usage | Any lingering creds or broadened roles? |
+| Network | Egress flows, DNS/metadata probes, denies | Where are sandboxes trying to connect? |
+| Host | Kernel/runtime patch age, CNI/CSI health, node anomalies | Has shared-host trust eroded? |
+| Resources | `OOMKilled`, `Evicted`, disk pressure, Pod counts, API QPS | Any noisy-neighbor or DoS risk? |
+| Data | Artifact byte volume, `stdout`/`stderr` size, secret-scan hits | Is sensitive data leaking through outputs? |
+| Lifecycle | Job deadlines, orphaned Pods/PVCs/VMs, node reuse | Any leftover state after task completion? |
+| Tenant | Cross-tenant access checks, isolation violations | Any cross-tenant boundary breaches? |
+| Cloud | Node IAM role activity, anomalous account API calls | Is impact escaping the Kubernetes cluster? |
+| Cost | Node/VM hours, storage, egress billing | Any runaway loops or missing quotas? |
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. Container Linux tiêu chuẩn có kernel riêng như VM không?**  
-Không. Các containers trên cùng Linux node thường dùng chung host kernel, chỉ được phân tách qua namespaces/cgroups/security mechanisms và runtime.
+**1. Do standard Linux containers carry their own dedicated kernel like VMs?**  
+No. Containers on the same Linux node share the host kernel, separated via namespaces, cgroups, LSMs, seccomp, and runtime configs.
 
-**2. CPU/memory limits có chặn một Pod lấy cắp Secret đã được mount không?**  
-Không. Limits chủ yếu giải quyết tài nguyên/availability; file/identity permission cần cơ chế riêng.
+**2. Do CPU/memory limits prevent a Pod from reading a mounted Secret?**  
+No. Limits manage resource availability; file and identity permissions require separate controls.
 
-**3. `runAsNonRoot: true` có chứng minh không thể container escape không?**  
-Không. Nó giảm quyền process nhưng không thay kernel/runtime isolation, seccomp, admission hay node controls.
+**3. Does `runAsNonRoot: true` prove container escapes are impossible?**  
+No. It lowers process privilege without replacing kernel/runtime isolation, seccomp, admission, or node patching.
 
-**4. `allowPrivilegeEscalation: false` và `capabilities.drop: ["ALL"]` có ý nghĩa gì?**  
-Hạn chế cách process tăng đặc quyền theo Linux semantics và loại bỏ default capabilities, nhưng không tự khóa network hoặc token đã mount.
+**4. What do `allowPrivilegeEscalation: false` and `capabilities.drop: ["ALL"]` do?**  
+They block Linux exec-based privilege escalation and drop default capabilities—without locking down networking or mounted tokens.
 
-**5. `seccompProfile: RuntimeDefault` có phải profile giống hệt trên mọi runtime không?**  
-Không. Nội dung profile và enforcement phụ thuộc runtime/node; cần kiểm runtime implementation và OS support.
+**5. Is `seccompProfile: RuntimeDefault` identical on every container runtime?**  
+No. Profile contents and enforcement vary by runtime and node; verify the live CRI implementation and OS support.
 
-**6. AppArmor/SELinux và seccomp có cùng chức năng không?**  
-Không hoàn toàn. Seccomp hạn chế syscalls; AppArmor/SELinux là Mandatory Access Control theo profile/labels/policy.
+**6. Do AppArmor/SELinux and seccomp perform the same job?**  
+Not entirely. Seccomp filters system calls; AppArmor/SELinux enforce label/profile-based Mandatory Access Control.
 
-**7. Hai containers cùng Pod có chia sẻ network namespace không?**  
-Thông thường có. Chúng cùng Pod IP và có thể tương tác qua localhost theo network/app behavior.
+**7. Do containers inside the same Pod share a network namespace?**  
+Typically yes. They share one Pod IP and can reach each other over `localhost` per stack/app setup.
 
-**8. Có nên đặt code khách hàng không tin cậy vào sidecar cạnh app chứa Secret không?**  
-Không khi yêu cầu tenant isolation mạnh. Pod có nhiều tài nguyên chia sẻ và không phải security boundary tương đương hai VMs.
+**8. Should untrusted user code run as a sidecar beside a Secret-holding app?**  
+No when strict tenant isolation is required. Pods share too many primitives to rival two VMs.
 
-**9. Tại sao `privileged: true` nguy hiểm với code không tin cậy?**  
-Nó mở rộng quyền kernel/host/device và làm yếu những bảo vệ container mặc định, tăng blast radius.
+**9. Why is `privileged: true` so dangerous for untrusted code?**  
+It exposes broad kernel/host/device capabilities and weakens default container confinement, dramatically expanding blast radius.
 
-**10. `hostPath: /` có phải giải pháp lưu file tạm cho sandbox không?**  
-Không. Nó liên kết filesystem host và có thể làm lộ dữ liệu/host control. Dùng storage ephemeral hẹp khi cần.
+**10. Is `hostPath: /` appropriate for sandbox temporary storage?**  
+No. It mounts the node root filesystem and risks host control/data theft; use bounded ephemeral storage instead.
 
-**11. Mount container runtime socket vào Pod build image có thể gây rủi ro gì?**  
-Actor có thể tiếp cận API điều khiển runtime với đặc quyền host/container khác, tùy socket access; cần builder/runner được cô lập.
+**11. What risk arises from mounting a container runtime socket into build Pods?**  
+Attackers gain access to the runtime control API across host/sibling containers; use isolated builders/runners instead.
 
-**12. `hostNetwork: true` có tác động tới NetworkPolicy không?**  
-Có thể. Traffic hostNetwork/host-level có semantics phụ thuộc CNI và không được đảm bảo cô lập giống Pod network chuẩn.
+**12. Does `hostNetwork: true` affect `NetworkPolicy`?**  
+Yes. Host-networked traffic behaves differently under CNIs and lacks standard Pod network isolation guarantees.
 
-**13. Một Pod có RoleBinding nào đó nhưng `automountServiceAccountToken: false` thì RoleBinding tự biến mất?**  
-Không. RBAC grant còn tồn tại; chỉ automatic token projection bị tắt. Nếu Pod nhận credential bằng nguồn được cho phép, quyền vẫn được xét.
+**13. If a Pod has a RoleBinding yet sets `automountServiceAccountToken: false`, does its RBAC vanish?**  
+No. The RBAC binding stays active; only auto-mounting the default token stops. Explicit projected tokens still inherit those grants.
 
-**14. Không có Kubernetes RBAC có nghĩa không có cloud credentials?**  
-Không. Workload identity, node instance metadata, IAM role hoặc application credentials là các đường khác.
+**14. Does zero Kubernetes RBAC mean a Pod holds zero cloud credentials?**  
+No. Workload identity federation, node IMDS, IAM roles, and app credentials provide separate paths.
 
-**15. Một user có quyền tạo Pod có thể chọn ServiceAccount mạnh không?**  
-Có thể nếu admission/trust boundaries không hạn chế; Kubernetes RBAC cơ bản không kiểm field này như một quyền “use SA” độc lập.
+**15. Can a user allowed to create Pods choose a high-privilege `ServiceAccount`?**  
+Yes unless admission/trust boundaries stop them; standard RBAC lacks a standalone "may use this SA" Pod check.
 
-**16. Secret mount có an toàn trước code không tin cậy chạy trong cùng container không?**  
-Không. Nếu process được phép đọc file, nó có thể đọc nội dung Secret mà không cần `get secrets` qua API.
+**16. Are mounted Secrets safe from untrusted code running inside the same container?**  
+No. Any process permitted by file modes can read mounted Secrets directly without API `get secrets` RBAC.
 
-**17. PSA `enforce=restricted` có tự mã hóa traffic không?**  
-Không. PSA kiểm cấu hình Pod; mã hóa/authn/network policy là các cơ chế khác.
+**17. Does PSA `enforce=restricted` encrypt Pod network traffic?**  
+No. PSA evaluates Pod fields; encryption, authn, and traffic isolation rely on other mechanisms.
 
-**18. PSA Restricted có tự chuyển container sang gVisor/Kata không?**  
-Không. RuntimeClass và CRI/runtime handler phải được platform cài và policy enforce riêng.
+**18. Does PSA `Restricted` automatically run containers inside gVisor or Kata?**  
+No. `RuntimeClass` and CRI handlers must be installed on nodes and enforced separately.
 
-**19. `RuntimeClass.handler` có được cài tự động chỉ vì tạo resource RuntimeClass không?**  
-Không. Handler phải tồn tại trên nodes/container runtime và được vận hành/scheduled đúng.
+**19. Does creating a `RuntimeClass` resource auto-install the runtime handler on nodes?**  
+No. Platform engineers must install and manage handlers on worker nodes first.
 
-**20. Taints/tolerations có đủ để ngăn người dùng cố tình chọn node production không?**  
-Không khi PodSpec/tolerations có thể bị chỉnh. Cần admission enforce placement và quyền sửa node/namespace labels bị hạn chế.
+**20. Are taints/tolerations alone enough to stop tenants from landing on production nodes?**  
+No if tenants can edit tolerations/`PodSpec`; enforce placement via admission and lock node/namespace labels.
 
-**21. Dedicated node có đồng nghĩa đã tách Kubernetes API/control plane không?**  
-Không. Pods vẫn có thể dùng chung API server, RBAC domain, cloud account và network; cluster/account tách biệt khi threat model cần.
+**21. Do dedicated nodes isolate the Kubernetes API and control plane?**  
+No. Workloads can still share the API server, RBAC plane, cloud account, and VPC; separate clusters/accounts when threat models require it.
 
-**22. NetworkPolicy default deny có thể coi là bảo đảm không còn đường exfiltration nào không?**  
-Không. CNI, hostNetwork, NAT/metadata, các allow policies khác và stdout/artifact pipeline đều phải được xem.
+**22. Does a default-deny `NetworkPolicy` guarantee zero data exfiltration?**  
+No. Check CNI enforcement, `hostNetwork`, NAT/metadata paths, additive allow rules, and `stdout`/artifact upload channels.
 
-**23. `readOnlyRootFilesystem: true` có tự biến PVC và Secret mount thành read-only không?**  
-Không. Nó điều khiển root filesystem của container; mounted volumes có semantics và permission riêng.
+**23. Does `readOnlyRootFilesystem: true` force mounted PVCs and Secrets to become read-only?**  
+No. It locks only the container rootfs; mounted volumes follow their own mount flags and permissions.
 
-**24. `emptyDir` tồn tại sau khi Pod bị xóa không?**  
-Không như PVC bền vững; `emptyDir` có vòng đời theo Pod, nhưng dữ liệu đã được gửi ra logs/artifacts có retention khác.
+**24. Does `emptyDir` survive Pod deletion?**  
+Not like persistent PVCs; `emptyDir` follows Pod lifetime, though exported logs and uploaded artifacts outlive it.
 
-**25. Một Job có `activeDeadlineSeconds` có bảo đảm node đã được wipe/reprovision không?**  
-Không. Deadline điều khiển vòng đời Job/Pods theo controller semantics, không phải cơ chế xóa host state/VM disks.
+**25. Does `Job.spec.activeDeadlineSeconds` wipe or reprovision the underlying node?**  
+No. It bounds Job/Pod execution lifetime in Kubernetes without sanitizing host state or VM disks.
 
-**26. Dùng `kubectl apply --dry-run=server` với manifest không đạt PSA có tác dụng gì?**  
-Kiểm validation/admission ở API mà không lưu Pod; không phải chạy container hoặc kiểm escape runtime.
+**26. What does `kubectl apply --dry-run=server` check on a non-PSA-compliant manifest?**  
+Tests API validation and admission without persisting the Pod; it neither boots containers nor tests runtime escapes.
 
-**27. Tại sao `kubectl get pod -o yaml` chưa đủ chứng minh seccomp/runtime isolation được enforce?**  
-Nó cho PodSpec cuối cùng ở API; enforcement phụ thuộc kubelet/runtime/node/LSM thực và cần telemetry/verification thêm.
+**27. Why isn't `kubectl get pod -o yaml` complete proof of seccomp/sandbox enforcement?**  
+It reflects the stored API `PodSpec`; actual enforcement depends on kubelet, CRI runtime, kernel, and LSMs—verify via runtime telemetry.
 
-**28. Nếu image đã ký và scan CVE, có thể tin code user submit chạy trong interpreter không?**  
-Không. Artifact provenance không biến input code không tin cậy thành code đáng tin; phải sandbox execution.
+**28. If an image is signed and CVE-clean, is arbitrary user code run inside its interpreter safe?**  
+No. Clean build provenance never sanitizes untrusted runtime scripts; sandbox execution itself.
 
-**29. Sự cố nghi node compromise có xử lý xong chỉ bằng `kubectl delete pod` không?**  
-Không. Cần node containment, kiểm credentials, audit, rebuild/reprovision đáng tin và điều tra ảnh hưởng workloads khác.
+**29. Is `kubectl delete pod` enough to resolve a suspected node compromise?**  
+No. Contain the node, audit/rotate credentials, reprovision cleanly from trusted images, and inspect sibling workloads.
 
-**30. Tại sao cần tách CI build runner của untrusted PR khỏi release signer?**  
-Để script chưa review không tiếp cận signing keys, registry push permissions, production kubeconfig hoặc cache trusted.
+**30. Why isolate untrusted PR CI runners away from release signers?**  
+To keep unreviewed PR scripts away from signing keys, registry push creds, prod kubeconfigs, and trusted caches.
 
-**31. `resourceNames` trong RBAC hoặc NetworkPolicy có thể giới hạn syscalls của container không?**  
-Không. RBAC và NetworkPolicy có phạm vi khác; syscall filtering do seccomp/runtime/OS mechanisms.
+**31. Can RBAC `resourceNames` or `NetworkPolicy` filter Linux syscalls?**  
+No. Syscall filtering belongs to seccomp, runtimes, and OS security modules.
 
-**32. Có thể dùng PDB/Deployment replicas để bảo vệ dữ liệu tenant khỏi code đối kháng không?**  
-Không. Chúng hỗ trợ availability/lifecycle, không là container isolation hoặc application/data authorization.
+**32. Can PDBs or Deployment replicas protect tenant data from hostile code?**  
+No. Those control availability and scheduling, not container isolation or data authorization.
 
-**33. Vì sao cần kiểm initContainers và injected sidecars?**  
-Chúng có thể có volumes/capabilities/credentials riêng và chạy trong cùng Pod boundary, mở thêm attack surface.
+**33. Why audit `initContainers` and injected sidecars?**  
+They run inside the same shared Pod boundary with their own images, capabilities, mounts, and network access.
 
-**34. Khi nào nên cân nhắc dedicated cluster hoặc account riêng?**  
-Khi nguy cơ code đối kháng hoặc yêu cầu dữ liệu/compliance không chấp nhận shared node/control-plane/cloud trust domain, hoặc khi policy/sandbox không enforce đủ mức cần.
+**34. When should teams adopt dedicated clusters or separate cloud accounts?**  
+When adversarial risk, compliance mandates, or shared control-plane/cloud blast radius cannot be safely mitigated on shared clusters.
 
-**35. Security review thành công có cần nêu residual risk không?**  
-Có. Không có chính sách/runtimes bảo đảm rủi ro bằng không; cần chủ sở hữu, evidence, assumptions và lịch review lại.
+**35. Must a completed security review explicitly state residual risks?**  
+Yes. No runtime or policy drives risk to zero; document owners, assumptions, evidence, and review cadences.
 
-## 24. Checklist cuối bài và tài liệu tham khảo
+## 24. Chapter-End Checklist and References
 
-| Cần xác minh | Giá trị/điểm quan sát |
+| Area to Verify | Checkpoints / Evidence |
 | --- | --- |
-| Đề bài security | Ai kiểm soát code/image/PodSpec và assets nào cần bảo vệ? |
-| Ranh giới container | Linux namespaces/cgroups, no root, no privilege escalation, drop capabilities |
-| Syscall/MAC | `seccompProfile: RuntimeDefault`, AppArmor/SELinux theo node/profile |
-| RootFS | `readOnlyRootFilesystem: true` và writable volumes hẹp nếu cần |
-| Host access | Không privileged, hostPath, hostPID/IPC/Network, runtime sockets, device mounts rộng |
-| Pod sharing | Containers/init/sidecar, localhost, shared volumes/process namespace |
-| Identity | ServiceAccount riêng, `automountServiceAccountToken: false` khi không cần |
-| API permission | RBAC least-privilege, không có broad ClusterRoleBinding |
-| Cloud | Không lộ metadata/instance role/production credentials |
-| Network | CNI-enforced NetworkPolicy, egress/DNS/metadata/proxy rõ ràng |
-| Pod Security | PSA `enforce/warn/audit` và policy version/exemptions được kiểm tra |
-| Custom admission | Enforce runtimeClassName, ServiceAccount, allowed images và node placement |
-| Runtime isolation | RuntimeClass handler thật, sandbox support/monitoring |
-| Node placement | Sandbox node pool, labels/taints platform-owned, không co-locate nhạy cảm |
-| Cluster isolation | Cân nhắc cluster/account riêng cho high-risk tenants |
-| Resource control | CPU/memory/ephemeral limits, quotas, PID/network controls |
-| Thời gian chạy | `activeDeadlineSeconds`, concurrency limit, cancellation/cleanup |
-| Supply chain | Image provenance, pin digest, signing/scan, patched kernel/runtime/plugins |
-| Data flow | Chỉ input được phép; logs/artifacts có size limits, retention và tenant ACLs |
-| Storage | Không shared PVC với trusted tenant, reclaim/wipe phù hợp |
-| Tests | Server dry-run allow/deny; không chạy PoC tấn công trên production |
-| Monitoring | Pod admission, runtime alerts, node health, network flows và audits |
-| Incident response | Credential rotate, node containment/reimage, evidence preservation |
-| Documentation | Owner, assumptions, residual risk, change/review cadence |
+| Threat definition | Who controls code/image/`PodSpec`, and which assets require protection? |
+| Container boundary | Linux namespaces/cgroups, non-root, no escalation, dropped capabilities |
+| Syscalls / MAC | `seccompProfile: RuntimeDefault`, AppArmor/SELinux per node/profile |
+| RootFS | `readOnlyRootFilesystem: true` and tight bounded writable mounts if needed |
+| Host access | Zero `privileged`, `hostPath`, `hostPID`/`IPC`/`Network`, runtime sockets, broad devices |
+| Pod sharing | Inspect all app/init/sidecar containers, `localhost`, shared volumes/PIDs |
+| Identity | Dedicated `ServiceAccount`, `automountServiceAccountToken: false` when unneeded |
+| API access | Least-privilege RBAC, zero broad `ClusterRoleBinding`s |
+| Cloud | Block unintended metadata, instance role, or production credential exposure |
+| Network | CNI-enforced `NetworkPolicy`, clear egress/DNS/metadata/proxy rules |
+| Pod Security | PSA `enforce`/`warn`/`audit`, pinned versions, and audited exemptions |
+| Custom admission | Enforce `runtimeClassName`, `ServiceAccount`, approved images, node placement |
+| Runtime sandbox | Real CRI `RuntimeClass` handler active, monitored, and fail-closed |
+| Node placement | Sandbox pool, platform-owned labels/taints, zero co-location with sensitive apps |
+| Cluster isolation | Dedicated cluster/account evaluated for high-risk multi-tenancy |
+| Resource bounds | CPU/memory/ephemeral limits, quotas, PIDs, network rate/egress caps |
+| Execution lifetime | `activeDeadlineSeconds`, concurrency bounds, clean cancellation/teardown |
+| Supply chain | Provenance, digest pinning, signatures/scans, patched kernels/runtimes/plugins |
+| Data flows | Validated inputs; capped logs/artifacts with retention and tenant ACLs |
+| Storage | No cross-tenant PVC sharing; verified reclaim/wipe workflows |
+| Testing | Server dry-run allow/deny tests; zero exploit PoCs on production |
+| Monitoring | Admission denials, runtime alerts, node health, flow logs, API audits |
+| Incident response | Credential rotation, node containment/re-imaging, forensic preservation |
+| Governance | Named owners, documented assumptions, residual risk, review cadence |
 
-Nguồn tham khảo chính thức (đối chiếu với **Kubernetes version, OS, CNI, CRI/runtime và platform implementation thực tế**):
+Official references (verify against your **live Kubernetes version, OS, CNI, CRI/runtime, and platform setup**):
 
 - [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — Baseline, Restricted, host namespaces/capabilities/seccomp.
-- [Enforce Pod Security Standards with Namespace Labels](https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/) — namespace enforce/warn/audit và cách kiểm.
-- [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/) — admission modes và policy versioning.
-- [Configure a Security Context for a Pod or Container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/) — UID/GID, capabilities, filesystem, seccomp và user namespaces.
-- [Runtime Class](https://kubernetes.io/docs/concepts/containers/runtime-class/) — API RuntimeClass, handler, overhead và scheduling.
-- [Seccomp in Kubernetes](https://kubernetes.io/docs/tutorials/security/seccomp/) — syscall filtering và profile behavior.
-- [AppArmor in Kubernetes](https://kubernetes.io/docs/tutorials/security/apparmor/) — AppArmor profile concepts và deployment considerations.
-- [Multi-Tenancy](https://kubernetes.io/docs/concepts/security/multi-tenancy/) — shared clusters, namespaces, node isolation và threat boundaries.
-- [Application Security Checklist](https://kubernetes.io/docs/concepts/security/application-security-checklist/) — workload hardening/security practices.
-- [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — Pod network isolation và CNI support.
-- [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — ServiceAccount API permissions, resource/subresource scope.
-- [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) — Pod workload identity và token lifecycle.
-- [Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/) — giới hạn tài nguyên theo namespace.
-- [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/) — deadlines, retries và lifecycle.
-- [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) — field-level CEL policy khi cần ngoài PSA.
-- [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) — ghi nhận API identities/operations và điều tra sự cố.
-- [gVisor Documentation](https://gvisor.dev/docs/) — cơ chế syscall isolation và compatibility theo runtime.
-- [Kata Containers](https://katacontainers.io/) — VM-backed sandbox containers và triển khai theo platform.
+- [Enforce Pod Security Standards with Namespace Labels](https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/) — namespace `enforce`/`warn`/`audit` setup and checks.
+- [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/) — admission modes and policy versioning.
+- [Configure a Security Context for a Pod or Container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/) — UID/GID, capabilities, filesystem, seccomp, and user namespaces.
+- [Runtime Class](https://kubernetes.io/docs/concepts/containers/runtime-class/) — `RuntimeClass` API, handlers, overhead, and scheduling.
+- [Seccomp in Kubernetes](https://kubernetes.io/docs/tutorials/security/seccomp/) — syscall filtering and profile behavior.
+- [AppArmor in Kubernetes](https://kubernetes.io/docs/tutorials/security/apparmor/) — AppArmor concepts and rollout notes.
+- [Multi-Tenancy](https://kubernetes.io/docs/concepts/security/multi-tenancy/) — shared clusters, namespaces, node isolation, and threat boundaries.
+- [Application Security Checklist](https://kubernetes.io/docs/concepts/security/application-security-checklist/) — workload hardening guidance.
+- [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — Pod network isolation and CNI requirements.
+- [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — `ServiceAccount` API permissions and resource/subresource scopes.
+- [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) — Pod workload identity and token lifecycle.
+- [Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/) — namespace-level resource bounds.
+- [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/) — deadlines, retries, and lifecycle controls.
+- [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) — field-level CEL rules beyond PSA.
+- [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) — recording API identities/operations for investigations.
+- [gVisor Documentation](https://gvisor.dev/docs/) — syscall interception and runtime compatibility.
+- [Kata Containers](https://katacontainers.io/) — VM-backed sandboxed containers and platform setup.
 
-**Kết luận:** Khi chạy mã không tin cậy, câu hỏi đúng không phải “Pod đã có securityContext chưa?” mà là **“attacker kiểm soát code có thể tác động đến những tài nguyên nào, qua boundary nào, và ai chứng minh các guardrails đang được enforce?”** Container tiêu chuẩn dùng chung kernel node; containers trong cùng Pod chia sẻ nhiều tài nguyên; node có runtime, kubelet, plugins và credentials; cluster/cloud có identity, network và data boundaries riêng. **PSA Restricted, non-root, seccomp, drop capabilities, RBAC, NetworkPolicy và quota** là lớp bảo vệ cần thiết nhưng không tự biến container thành VM. Với code đối kháng, phải cân nhắc **sandbox runtime/VM, dedicated nodes hoặc separate cluster/account**, kiểm soát data/artifact paths và giới hạn execution lifetime. Nghiệm thu cần **evidence từ admission, runtime, node placement, API permissions, egress, storage và incident runbook**, cùng sự chấp nhận rõ ràng đối với rủi ro còn lại.
-
-
-
-
-
-
+**Conclusion:** When running untrusted code, the right question is never *"Did we add `securityContext` to the Pod?"*—it is ***"Which resources can attacker-controlled code touch, across which trust boundaries, and how do we verify every guardrail is enforced live?"*** Standard containers share the node kernel; co-located containers inside one Pod share core resources; nodes host runtimes, kubelets, plugins, and credentials; clusters and cloud accounts hold distinct identity, network, and data domains. **PSA `Restricted`, non-root, seccomp, dropped capabilities, RBAC, `NetworkPolicy`, and quotas** form vital defenses, yet never turn standard containers into VMs. Adversarial execution demands evaluating **sandbox runtimes/VMs, dedicated nodes, or separate clusters/accounts**, tightly governing data/artifact pipelines and execution lifetimes. Production sign-off requires **verifiable evidence across admission, runtime, node placement, API grants, egress, storage, and incident runbooks**, alongside explicit acceptance of residual risks.

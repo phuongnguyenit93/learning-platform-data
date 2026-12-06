@@ -1,142 +1,142 @@
-# Chuẩn bị sơ đồ kiến trúc và bản đồ phụ thuộc có thể tra cứu
+# Preparing Searchable Architecture Diagrams and Dependency Maps
 
-> **Chương:** Chuẩn bị ứng phó  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Response Preparation  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-Lúc 02:10, hệ thống giám sát phát cảnh báo tỷ lệ đăng nhập thất bại tăng mạnh. Người trực thấy hàng chục dịch vụ trên dashboard, nhưng không biết ứng dụng đăng nhập dùng identity provider nào, phụ thuộc DNS ở vùng nào hoặc nhóm nào sở hữu lớp gateway. Nếu phải tìm sơ đồ trong cuộc trò chuyện cũ, mở file thiết kế đã lỗi thời rồi gọi từng người để hỏi kiến trúc, thời gian điều tra sẽ bị tiêu hao trước khi có hành động giảm thiểu.
+At 02:10, the monitoring system fires an alert for a sharp rise in login failures. The on-call engineer sees dozens of services on the dashboard, but does not know which identity provider the login app uses, which region's DNS it depends on, or which team owns the gateway layer. Searching through old chat threads, opening stale design files, and calling people one by one to ask about the architecture wastes investigation time before any mitigation begins.
 
-Một sơ đồ kiến trúc chỉ hữu ích trong ứng phó sự cố khi người xử lý **tìm được nhanh, đọc đúng, kiểm chứng được độ mới và chuyển từ một thành phần sang owner, tín hiệu, runbook và các phụ thuộc liên quan**. Bài học này tập trung vào cách **chuẩn bị, công bố, liên kết và duy trì** các bản đồ kiến trúc/phụ thuộc có thể tra cứu dưới áp lực incident.
+An architecture diagram is useful in incident response only when responders can **find it fast, read it accurately, verify its freshness, and pivot from a component to owners, telemetry, runbooks, and related dependencies**. This lesson focuses on how to **prepare, publish, link, and maintain** searchable architecture/dependency maps under incident pressure.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chọn loại sơ đồ và mức chi tiết phù hợp với câu hỏi điều tra, thay vì vẽ một hình bao quát nhưng khó sử dụng.
-2. Thiết kế ký hiệu, chiều mũi tên, định danh và metadata thống nhất để đọc quan hệ phụ thuộc không mơ hồ.
-3. Xây dựng bản đồ liên kết dịch vụ, hạ tầng, dữ liệu, luồng bất đồng bộ, bên thứ ba và owner vận hành.
-4. Tổ chức nguồn lưu trữ, đường dẫn từ cảnh báo/runbook, tìm kiếm và phân quyền để truy cập được trong tình huống khẩn.
-5. Đối chiếu sơ đồ với cấu hình, telemetry và thay đổi triển khai; quản lý phiên bản, độ tin cậy và dấu hiệu lỗi thời.
-6. Dùng bản đồ để ước lượng phạm vi ảnh hưởng, phân công trong Incident Command và kiểm chứng khôi phục.
+1. Select diagram types and detail levels suited to investigation questions, rather than drawing one comprehensive but unwieldy chart.
+2. Design consistent notation, arrow directions, identifiers, and metadata for unambiguous dependency reading.
+3. Build maps linking services, infrastructure, data, async flows, third parties, and operational owners.
+4. Organize storage, links from alerts/runbooks, searchability, and permissions for emergency access.
+5. Cross-check diagrams against configs, telemetry, and deployment changes; manage versions, confidence levels, and staleness signals.
+6. Use maps to estimate blast radius, assign Incident Command workstreams, and verify recovery.
 
-## 1. Sơ đồ sẵn sàng ứng phó khác sơ đồ dùng để trình bày như thế nào?
+## 1. How Do Response-Ready Diagrams Differ from Presentation Diagrams?
 
-Một hình kiến trúc đẹp có thể phù hợp buổi giới thiệu hệ thống nhưng thất bại khi cần trả lời “ai đang dùng database này?”, “lỗi certificate gây ảnh hưởng cho luồng nào?” hoặc “nếu tắt tính năng này thì có phá giao dịch không?”.
+A polished architecture slide may work well for a system overview presentation, yet fail when you need to answer "who uses this database?", "which flows break if this certificate expires?", or "will disabling this feature break transactions?".
 
-Sơ đồ sẵn sàng ứng phó cần phục vụ **các thao tác cụ thể**:
+Response-ready diagrams must support **specific operational actions**:
 
-| Câu hỏi khi có sự cố | Sơ đồ/dữ liệu cần có | Hành động được hỗ trợ |
+| Question during an incident | Diagram / data needed | Action supported |
 | --- | --- | --- |
-| Ảnh hưởng nằm ở đâu? | Ranh giới sản phẩm, hành trình, vùng triển khai và các dịch vụ | Ước lượng phạm vi người dùng, ưu tiên xác minh |
-| Một cảnh báo tương ứng với thành phần nào? | Mã dịch vụ ổn định, alias của workload và môi trường | Tìm hồ sơ dịch vụ, dashboard, log, trace |
-| Dịch vụ đang phụ thuộc vào gì? | Cạnh gọi đồng bộ, queue, data store, hạ tầng, vendor | Lập giả thuyết và thu hẹp hướng điều tra |
-| Nếu một phụ thuộc hỏng, ai bị ảnh hưởng? | Quan hệ upstream và downstream, nhánh tùy chọn/bắt buộc | Tìm blast radius và chủ động cảnh báo các đội |
-| Ai được gọi để xử lý? | Nhóm sở hữu, tuyến trực, người dự phòng, kênh leo thang | Giao việc đúng đội; IC phối hợp khi lỗi liên đội |
-| Khôi phục bằng cách nào? | Runbook và các điểm kiểm tra end-to-end liên quan | Lựa chọn giảm thiểu an toàn, xác nhận dịch vụ trở lại |
-| Sơ đồ có còn đúng không? | Nguồn chứng cứ, ngày kiểm chứng, commit/phiên bản, trạng thái | Biết đâu là dữ liệu tin cậy và đâu là giả thuyết |
+| Where is the impact? | Product boundaries, journeys, deployment regions, and services | Estimate user scope, prioritize verification |
+| Which component does an alert correspond to? | Stable service ID, workload aliases, and environment | Locate service profile, dashboards, logs, traces |
+| What does the service depend on? | Sync call edges, queues, data stores, infrastructure, vendors | Form hypotheses and narrow investigation |
+| If a dependency fails, who is affected? | Upstream and downstream relationships, optional/mandatory branches | Find blast radius and proactively alert teams |
+| Who should be paged to handle it? | Owning team, on-call route, backup, escalation path | Route work to the right team; IC coordinates cross-team issues |
+| How do we recover? | Runbooks and relevant end-to-end checkpoints | Choose safe mitigation, confirm service restoration |
+| Is the diagram still accurate? | Evidence sources, verification date, commit/version, status | Distinguish reliable data from hypotheses |
 
-**Đầu ra mong muốn không chỉ là một ảnh PNG.** Cần có sơ đồ có thể đọc, các nút/cạnh có thể tra cứu và liên kết điều hướng, metadata thể hiện độ tin cậy, cùng quy trình cập nhật. Hình ảnh là giao diện để hiểu quan hệ; dữ liệu có cấu trúc và đường dẫn là cơ sở để tìm kiếm và tự động hóa.
+**The desired deliverable is not just a PNG image.** You need readable diagrams, searchable and navigable nodes/edges, metadata showing confidence levels, and an update process. Visuals are the interface for understanding relationships; structured data and links are the foundation for search and automation.
 
-## 2. Chọn góc nhìn trước khi vẽ
+## 2. Choose the View Before Drawing
 
-Không có một sơ đồ duy nhất trả lời tốt mọi câu hỏi. Dùng nhiều góc nhìn có điểm nối bằng **mã định danh ổn định**.
+No single diagram answers every question well. Use multiple views linked by **stable identifiers**.
 
-| Góc nhìn | Phạm vi | Người dùng chính | Câu hỏi nên trả lời |
+| View | Scope | Primary audience | Questions it should answer |
 | --- | --- | --- | --- |
-| **System context** | Người dùng, hệ thống chính, đối tác bên ngoài | IC, product, truyền thông | Hệ thống này phục vụ ai, phụ thuộc tổ chức nào? |
-| **Service/container** | Dịch vụ, API, worker, queue, data store | On-call, developer, SRE | Dữ liệu/yêu cầu đi qua những dịch vụ nào? |
-| **Deployment/topology** | Region, AZ, cluster, namespace, load balancer, network | SRE, platform, network | Lỗi vùng hoặc thành phần dùng chung ảnh hưởng tới đâu? |
-| **Data/event flow** | Sự kiện, kho dữ liệu, producer/consumer, xử lý nền | Đội dữ liệu, vận hành ứng dụng | Dữ liệu đi đâu, backlog ở đâu, có nguy cơ mất/trùng không? |
-| **Dependency/ownership map** | Cạnh phụ thuộc có owner, chỉ số sức khỏe và runbook | Người trực, IC | Gọi ai, xem gì trước, chuyển nhánh điều tra thế nào? |
-| **Request/incident sequence** | Thứ tự thao tác trong một luồng cụ thể | Người điều tra | Lời gọi nào thất bại và trạng thái giao dịch ra sao? |
+| **System context** | Users, major systems, external partners | IC, product, comms | Who does this system serve, which external organizations does it rely on? |
+| **Service / container** | Services, APIs, workers, queues, data stores | On-call, developer, SRE | Which services do data/requests pass through? |
+| **Deployment / topology** | Regions, AZs, clusters, namespaces, load balancers, network | SRE, platform, network | How far does a regional or shared-component failure reach? |
+| **Data / event flow** | Events, data stores, producers/consumers, background processing | Data teams, app operations | Where does data go, where does backlog sit, is there loss/duplication risk? |
+| **Dependency / ownership map** | Dependency edges with owners, health metrics, and runbooks | On-call, IC | Who to call, what to check first, how to pivot investigation? |
+| **Request / incident sequence** | Order of operations within a specific flow | Investigators | Which call failed and what is the transaction state? |
 
-Góc nhìn **system context, container, component, deployment** gợi nhớ cách chia tầng của mô hình C4. Có thể dùng cách tổ chức này mà không buộc toàn bộ tổ chức chuyển sang một công cụ vẽ cụ thể. Quan trọng là **mục tiêu và ranh giới mỗi hình** được ghi rõ.
+The **system context, container, component, deployment** views echo the layering of the C4 model. You can adopt this organization without forcing the whole company onto one specific diagramming tool. What matters is clearly stating **each diagram's goal and boundary**.
 
-### 2.1. Chọn mức độ chi tiết theo người đọc
+### 2.1. Match Detail Level to the Reader
 
-- **IC hoặc người đánh giá ảnh hưởng:** Cần góc nhìn tổng thể gồm các dịch vụ bị ảnh hưởng, hành trình bị chặn và nhóm có trách nhiệm; ít lợi ích từ tên từng pod.
-- **Người trực dịch vụ:** Cần sơ đồ của dịch vụ đó, các phụ thuộc quan trọng, phương thức kết nối, dấu hiệu suy giảm, link dashboard/runbook.
-- **Người phụ trách nền tảng:** Cần quan hệ namespace–cluster–zone, mạng, DNS, secret, storage, IAM và cơ chế failover.
-- **Người điều tra tính đúng đắn dữ liệu:** Cần producer, event bus, consumer, trạng thái commit, replay, DLQ, thứ tự sự kiện và đối soát.
+- **IC or impact assessor:** Needs an overview showing affected services, blocked journeys, and accountable teams; little benefit from individual pod names.
+- **Service on-call responder:** Needs that service's diagram, key dependencies, connection types, degradation signals, and dashboard/runbook links.
+- **Platform engineer:** Needs namespace–cluster–zone relationships, networking, DNS, secrets, storage, IAM, and failover mechanisms.
+- **Data correctness investigator:** Needs producers, event buses, consumers, commit states, replays, DLQs, event ordering, and reconciliation.
 
-Không đưa mọi node vào một bức vẽ duy nhất. Chia thành **tổng quan một trang và các bản đồ chi tiết có liên kết đi sâu**. Giữ ranh giới rõ để tránh cùng một hình bị diễn giải khác nhau.
+Do not cram every node onto a single canvas. Split into a **one-page overview and drill-down detail maps with links**. Keep boundaries crisp so the same diagram is not interpreted in conflicting ways.
 
-### 2.2. Khác nhau giữa sơ đồ tĩnh và topology thời gian thực
+### 2.2. Differences Between Static Diagrams and Runtime Topology
 
-**Sơ đồ kiến trúc có chủ đích** mô tả thiết kế và mối quan hệ đã được review. **Topology quan sát được** thu thập từ hệ thống chạy thực tế qua service discovery, trace, metric hoặc cấu hình hạ tầng. Chúng bổ sung nhau:
+**Intended architecture diagrams** describe reviewed designs and relationships. **Observed topology** is gathered from live systems via service discovery, traces, metrics, or infrastructure configs. They complement each other:
 
-- Sơ đồ tĩnh chỉ ra đường đi **được dự kiến**, kể cả phương án failover hiếm khi kích hoạt.
-- Topology runtime cho biết các cạnh **đã quan sát thấy** trong một khoảng thời gian, có ích phát hiện drift.
-- Runtime graph có thể thiếu cạnh vì sampling, không có traffic, code path hiếm, chặn từ DNS, queue bất đồng bộ hoặc phụ thuộc lúc startup.
-- Sơ đồ tĩnh có thể lỗi thời sau deploy, thay đổi feature flag hoặc chuyển vùng.
+- Static diagrams show **intended** paths, including rarely triggered failover plans.
+- Runtime topology reveals edges **actually observed** over a time window, useful for spotting drift.
+- Runtime graphs may miss edges due to sampling, lack of traffic, rare code paths, DNS blocks, async queues, or startup-only dependencies.
+- Static diagrams can go stale after deploys, feature-flag changes, or region migrations.
 
-Khi có mâu thuẫn, **ghi nhận sai lệch cần điều tra**; không tự tuyên bố một bên luôn đúng. Với trạng thái service thời gian thực, hiển thị rõ thời điểm dữ liệu; “không thấy lỗi” cũng không đồng nghĩa phụ thuộc khỏe hoặc hành trình thành công.
+When conflicts appear, **log the discrepancy for investigation** rather than automatically declaring one side always right. For live service status, display the data timestamp clearly; "no errors seen" does not imply a dependency is healthy or a journey is succeeding.
 
-## 3. Quy ước để người khác đọc đúng bản đồ
+## 3. Conventions So Others Read the Map Correctly
 
-### 3.1. Gắn định danh ổn định cho nút
+### 3.1. Assign Stable Identifiers to Nodes
 
-Mỗi dịch vụ nên có **service_id** thống nhất giữa catalog, cảnh báo, trace, log, dashboard, tài liệu và ticket, ví dụ **checkout-api**. Nút kỹ thuật có thể có thêm:
+Every service should share a consistent **service_id** across the catalog, alerts, traces, logs, dashboards, docs, and tickets—for example, **checkout-api**. Technical nodes can carry additional attributes:
 
-| Thuộc tính nút | Ví dụ minh họa | Mục đích |
+| Node attribute | Illustrative example | Purpose |
 | --- | --- | --- |
-| **id** | checkout-api | Tra cứu, tránh trùng tên hiển thị |
-| **kind** | service / database / queue / provider / gateway | Biết đang nhìn đối tượng nào |
-| **environment** | production | Tránh điều tra nhầm môi trường |
-| **region / zone** | ap-southeast-1 / AZ cụ thể | Kiểm tra phạm vi sự cố vùng |
-| **owner_team** | commerce-reliability | Xác định nhóm chịu trách nhiệm |
-| **oncall_route** | commerce/checkout-primary | Dẫn đến lịch trực hiện tại |
-| **observability** | dashboard, log, trace | Có chỗ xác minh giả thuyết |
-| **runbook** | tài liệu điều tra/rollback | Đi từ nhận biết sang hành động |
-| **lifecycle** | active / deprecated / retired | Không điều tra nhầm hệ thống đã dừng |
-| **verified_at** | Ngày và thời điểm đã kiểm chứng | Cảnh báo thông tin có thể lỗi thời |
+| **id** | checkout-api | Lookup, avoiding display-name collisions |
+| **kind** | service / database / queue / provider / gateway | Know what kind of object you are looking at |
+| **environment** | production | Avoid investigating the wrong environment |
+| **region / zone** | ap-southeast-1 / specific AZ | Check regional incident scope |
+| **owner_team** | commerce-reliability | Identify accountable team |
+| **oncall_route** | commerce/checkout-primary | Point to current on-call rotation |
+| **observability** | dashboards, logs, traces | Place to verify hypotheses |
+| **runbook** | investigation/rollback docs | Move from awareness to action |
+| **lifecycle** | active / deprecated / retired | Avoid investigating decommissioned systems |
+| **verified_at** | Verification date and timestamp | Warn when information might be stale |
 
-Mã của node có thể không trùng với tên workload hoặc tên repository. Ghi alias/selector để tra từ một alert chứa Kubernetes deployment sang đúng service_id. **Không dùng tên pod thay cho mã dịch vụ**: pod có thể đổi sau mỗi lần rollout.
+A node's ID may differ from workload or repository names. Record aliases/selectors to map an alert containing a Kubernetes deployment name to the right service_id. **Never use pod names as service IDs**: pods change on every rollout.
 
-### 3.2. Đặt quy tắc rõ ràng cho chiều mũi tên
+### 3.2. Set Unambiguous Arrow-Direction Rules
 
-Với **quan hệ phụ thuộc**, quy ước thống nhất là:
+For **dependency relationships**, the consistent convention is:
 
-> **A → B** nghĩa là **A cần hoặc sử dụng B**; nếu B suy giảm, A có nguy cơ bị ảnh hưởng.
+> **A → B** means **A needs or uses B**; if B degrades, A is at risk of being affected.
 
-Ví dụ **checkout-api → payment-adapter** nghĩa là Checkout phụ thuộc Payment Adapter. Nếu Payment Adapter hỏng, để tìm bên bị ảnh hưởng cần đi **ngược chiều mũi tên** tới các bên sử dụng nó.
+For example, **checkout-api → payment-adapter** means Checkout depends on Payment Adapter. If Payment Adapter fails, finding affected parties requires walking **against the arrows** to its callers.
 
-Đồ thị **luồng dữ liệu** đôi khi dùng mũi tên theo hướng dữ liệu chảy, chẳng hạn producer → event bus → consumer; chiều này có thể khác quy ước phụ thuộc ở trên. Không nên trộn hai ý nghĩa vào cùng một loại mũi tên mà không ghi chú. Chọn một trong hai cách:
+**Data-flow** graphs sometimes point arrows in the direction data travels, e.g., producer → event bus → consumer; that direction can differ from the dependency convention above. Do not mix both meanings in the same arrow style without annotation. Choose one of two approaches:
 
-1. Tách hình **dependency graph** và **data-flow graph**, ghi quy ước ở đầu mỗi hình.
-2. Gắn nhãn loại cạnh như **calls**, **publishes-to**, **consumes-from**, **reads**, **writes**, **managed-by** và thêm phần chú giải.
+1. Separate **dependency graphs** and **data-flow graphs**, stating the convention at the top of each diagram.
+2. Label edge types such as **calls**, **publishes-to**, **consumes-from**, **reads**, **writes**, **managed-by** and include a legend.
 
-Một cạnh “Service A liên hệ Service B” nhưng không có chiều hoặc loại quan hệ rất khó dùng khi khoanh vùng sự cố. Đồng thời, **quan hệ gọi** không chứng minh rằng B là bước bắt buộc; cần metadata **required / optional / conditional** theo hành trình tương ứng.
+An edge saying "Service A connects to Service B" without direction or relationship type is hard to use during incident isolation. Also, a **call relationship** does not prove B is mandatory; include **required / optional / conditional** metadata per journey.
 
-### 3.3. Ghi metadata có giá trị trong incident cho từng cạnh
+### 3.3. Record Incident-Valuable Metadata per Edge
 
-| Thuộc tính cạnh | Ý nghĩa và ví dụ |
+| Edge attribute | Meaning and example |
 | --- | --- |
-| **source, target** | consumer và provider theo quy ước dependency; ví dụ checkout-api → inventory |
+| **source, target** | consumer and provider per dependency convention; e.g., checkout-api → inventory |
 | **relation** | calls, reads-from, writes-to, consumes-from, uses-dns, depends-on |
 | **mode** | sync, async, batch, startup-only, failover-only |
-| **criticality_for_journey** | Bắt buộc/tùy chọn/có điều kiện với luồng cụ thể |
-| **failure_mode** | Timeout, 5xx, lag, dữ liệu cũ, mất quyền, không khởi động được |
-| **timeout / retry / fallback** | Cơ chế ứng dụng thực sự làm khi phụ thuộc lỗi; có giới hạn an toàn |
-| **owner / escalation** | Bên được gọi khi cạnh trở thành nghi vấn |
-| **evidence** | Trace, deployment config, queue subscription, tài liệu đã kiểm chứng |
-| **last_verified** | Ngày xác nhận; có thể ghi phiên bản triển khai hoặc vùng áp dụng |
+| **criticality_for_journey** | Mandatory / optional / conditional for a specific flow |
+| **failure_mode** | Timeout, 5xx, lag, stale data, lost permissions, startup failure |
+| **timeout / retry / fallback** | What the application actually does when the dependency fails; safe bounds |
+| **owner / escalation** | Who to page when this edge becomes a suspect |
+| **evidence** | Traces, deployment config, queue subscriptions, verified docs |
+| **last_verified** | Confirmation date; optionally deployed version or applicable region |
 
-Không cần in tất cả metadata lên nét vẽ. Để hình **dễ đọc**, chỉ hiển thị nhãn loại cạnh và cảnh báo quan trọng; cho phép mở chi tiết hoặc link đến bảng dữ liệu cạnh.
+You do not need to print all metadata on the diagram lines. To keep charts **readable**, show only edge-type labels and key warnings; allow expanding details or linking to an edge table.
 
-### 3.4. Ký hiệu và chú giải thống nhất
+### 3.4. Consistent Symbols and Legends
 
-Chẳng hạn, dùng đường **liền** cho quan hệ đồng bộ, đường **đứt** cho quan hệ bất đồng bộ, khung ghi **external** cho vendor và nhóm theo **vùng triển khai**. Đây là quy ước nội bộ minh họa, không phải tiêu chuẩn bắt buộc. Cần một legend nhìn thấy ngay trên tài liệu; không dựa vào màu sắc duy nhất vì người dùng có thể xem bản in đen trắng hoặc gặp vấn đề phân biệt màu.
+For instance, use **solid** lines for synchronous relationships, **dashed** lines for asynchronous ones, boxes marked **external** for vendors, and groupings by **deployment region**. These are illustrative internal conventions, not mandatory standards. Include a visible legend directly on the document; never rely on color alone since readers may print in monochrome or have color-vision deficiency.
 
-Tên hiển thị nên ngắn nhưng có mã để tìm kiếm. Gắn trạng thái **đã xác minh / phỏng đoán / đang thay đổi** bằng chú thích chữ và thời điểm, đặc biệt với sơ đồ lấy từ telemetry thời gian thực.
+Display names should be concise yet carry searchable IDs. Mark **verified / inferred / changing** status with text notes and timestamps, especially on diagrams generated from live telemetry.
 
-## 4. Ví dụ sơ đồ kiến trúc phục vụ điều tra
+## 4. Example Investigation-Ready Architecture Diagram
 
-Hệ thống giả định gồm Web, API Gateway, Checkout API, Identity, Inventory, Payment Adapter, Order Database và các thành phần xử lý đơn bất đồng bộ.
+A hypothetical system includes Web, API Gateway, Checkout API, Identity, Inventory, Payment Adapter, Order Database, and asynchronous order-processing components.
 
 ~~~mermaid
 flowchart LR
-    USER["Khách mua hàng"] --> WEB["Web / Mobile"]
+    USER["Buyer"] --> WEB["Web / Mobile"]
     WEB --> EDGE["API Gateway"]
 
-    subgraph CORE["Vùng ứng dụng"]
+    subgraph CORE["Application Zone"]
         CHECKOUT["Checkout API"]
         ID["Identity"]
         INVENTORY["Inventory"]
@@ -158,15 +158,15 @@ flowchart LR
     WORKER -->|"calls: external"| EMAIL["Email Provider"]
 ~~~
 
-**Cách đọc có trách nhiệm:**
+**How to read responsibly:**
 
-- Đường **User → Web → Gateway → Checkout** là luồng truy cập của người dùng; các mũi tên từ Checkout sang những dịch vụ khác biểu diễn lời gọi/phụ thuộc.
-- Đường **Checkout → Event Bus** và **Notification Worker → Event Bus** là các quan hệ producer/consumer với bus; nét đứt ở đây chỉ tính bất đồng bộ, **không** có nghĩa bus bắt buộc để trả lời thành công cho người mua.
-- Mỗi cạnh có thể là bắt buộc hoặc tùy chọn ở một nhánh nghiệp vụ. Ví dụ guest checkout có thể có quy tắc xác thực khác checkout của người dùng đã đăng nhập.
-- Để xác định **blast radius** khi Identity lỗi, không chỉ đọc mũi tên từ Checkout sang Identity; cần tra **tất cả upstream của Identity**, các hành trình dùng chúng và vùng/tenant bị ảnh hưởng.
-- Đây là **hình khái niệm**, chưa thể suy ra thông số timeout, isolation hay phương án rollback. Chúng phải được mô tả ở bản đồ chi tiết/runbook.
+- **User → Web → Gateway → Checkout** represents user access flow; arrows from Checkout to other services represent calls/dependencies.
+- **Checkout → Event Bus** and **Notification Worker → Event Bus** are producer/consumer relationships with the bus; dashed lines here denote asynchronicity and **do not** imply the bus is required to return success to the buyer.
+- Each edge may be mandatory or optional depending on the business branch. For example, guest checkout may follow different auth rules than logged-in checkout.
+- To determine **blast radius** when Identity fails, do not just inspect the arrow from Checkout to Identity; trace **all upstreams of Identity**, the journeys using them, and affected regions/tenants.
+- This is a **conceptual diagram**; timeout values, isolation boundaries, and rollback steps cannot be inferred from it and must be documented in detail maps/runbooks.
 
-### 4.1. Một bản đồ triển khai giúp xử lý lỗi theo vùng
+### 4.1. A Deployment Map for Handling Regional Failures
 
 ~~~mermaid
 flowchart TB
@@ -190,81 +190,81 @@ flowchart TB
     DBA -. "Replication" .-> DBB
 ~~~
 
-Sơ đồ thứ hai **chỉ là tình huống minh họa**, không khẳng định Region B có thể tiếp nhận ghi ngay khi Region A hỏng. Trong thực tế phải nêu rõ primary/replica, độ trễ sao chép, quyền ghi, cơ chế promote, ràng buộc consistency, kiểm thử failover và người phê duyệt. Một mũi tên replication **không phải bằng chứng đã có chiến lược đa vùng an toàn**.
+This second diagram is **illustrative only** and does not claim Region B can immediately accept writes if Region A fails. In reality, you must specify primary/replica roles, replication lag, write permissions, promotion mechanics, consistency constraints, failover testing, and approvers. A replication arrow **is not proof of a safe multi-region strategy**.
 
-### 4.2. Trường hợp cần sequence diagram
+### 4.2. When Sequence Diagrams Are Needed
 
-Đối với sự cố “đã trừ tiền nhưng không có mã đơn”, đồ thị tĩnh chưa đủ. Dùng sequence diagram để làm rõ thứ tự tương tác:
+For "money deducted but no order ID" incidents, static graphs are not enough. Use a sequence diagram to clarify interaction order:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người mua
+    participant U as Buyer
     participant C as Checkout
     participant P as Payment Adapter
     participant D as Order Database
-    U->>C: Tạo đơn trả trước
+    U->>C: Create prepaid order
     C->>P: Authorize (idempotency key)
-    P-->>C: Thành công
-    C->>D: Lưu đơn và trạng thái thanh toán
-    alt Commit thành công
-        D-->>C: Đã lưu
-        C-->>U: Mã đơn
-    else Commit thất bại hoặc kết quả không rõ
-        D--xC: Lỗi / timeout
-        Note over C,P: Đối soát trạng thái trước khi retry
-        C-->>U: Chưa thể xác nhận kết quả
+    P-->>C: Success
+    C->>D: Persist order and payment state
+    alt Commit succeeds
+        D-->>C: Saved
+        C-->>U: Order ID
+    else Commit fails or outcome unknown
+        D--xC: Error / timeout
+        Note over C,P: Reconcile state before retrying
+        C-->>U: Unable to confirm outcome yet
     end
 ~~~
 
-Các tên bước là **mô hình diễn giải**, không phải thuật toán giao dịch hoàn chỉnh. Sequence cần liên kết tới runbook đối soát; **không retry thanh toán mù quáng** khi trạng thái chưa rõ vì có thể tạo giao dịch trùng.
+Step names are an **explanatory model**, not a complete transaction algorithm. The sequence must link to a reconciliation runbook; **never blindly retry payments** when status is unknown, as it can cause duplicate charges.
 
-## 5. Những phụ thuộc dễ bị bỏ sót
+## 5. Dependencies Easily Overlooked
 
-Sơ đồ chỉ gồm các lời gọi HTTP thường chưa đủ để điều tra một incident lớn. Cần xem ít nhất các nhóm sau:
+Diagrams showing only HTTP calls are usually insufficient for investigating major incidents. Check at least these categories:
 
-| Phụ thuộc | Triệu chứng có thể gây ra | Cách đưa vào bản đồ |
+| Dependency | Symptoms it can cause | How to include in the map |
 | --- | --- | --- |
-| **DNS / certificate / TLS** | Lỗi kết nối theo vùng/thiết bị, không thể cấp/đổi chứng chỉ | Nút nền tảng dùng chung, phạm vi domain và owner |
-| **Identity, IAM, secrets** | Không xác thực được hoặc workload mới khởi động thất bại | Đánh dấu phụ thuộc runtime và startup riêng |
-| **Database, cache, storage** | Ghi lỗi, stale read, mất tính nhất quán, pool cạn | Loại thao tác read/write, primary/replica, shard/region |
-| **Message broker, queue, scheduler** | 202 Accepted nhưng tác vụ hoàn tất muộn hoặc mất | Producer/consumer, backlog, queue age, DLQ, lịch chạy |
-| **Gateway, load balancer, network, NAT** | 5xx/timeout từ nhiều dịch vụ cùng lúc | Topology vùng, routing và các nhóm dùng chung |
-| **Cloud control plane / CI/CD** | Deploy, autoscale, tạo node hoặc rollback thất bại | Phụ thuộc chỉ kích hoạt khi thay đổi hay khôi phục |
-| **Feature flags / config service** | Phân nhánh traffic theo đối tượng, thay đổi không cần deploy | Vùng và đối tượng áp dụng, chủ sở hữu cấu hình |
-| **Nhà cung cấp bên thứ ba** | Lỗi thanh toán, email, SMS, chống gian lận, SSO | Hợp đồng hỗ trợ, endpoint và liên hệ nội bộ |
-| **Thành phần vận hành con người** | Không ai có quyền rollback, thiếu người xác nhận thay đổi | Owner, quyền quyết định, tuyến trực và leo thang |
+| **DNS / certificates / TLS** | Connection errors by region/device, inability to issue/renew certs | Shared platform node, domain scope, and owner |
+| **Identity, IAM, secrets** | Auth failures or new workloads failing to start | Mark runtime and startup dependencies separately |
+| **Database, cache, storage** | Write errors, stale reads, lost consistency, pool exhaustion | Operation types read/write, primary/replica, shard/region |
+| **Message broker, queue, scheduler** | 202 Accepted yet tasks finish late or drop | Producers/consumers, backlog, queue age, DLQ, schedules |
+| **Gateway, load balancer, network, NAT** | 5xx/timeouts across multiple services simultaneously | Regional topology, routing, and shared groups |
+| **Cloud control plane / CI/CD** | Deploys, autoscale, node provisioning, or rollbacks fail | Dependencies triggered only during change or recovery |
+| **Feature flags / config service** | Traffic branching by cohort, changes without deploys | Scope of regions/cohorts, config owner |
+| **Third-party providers** | Payment, email, SMS, anti-fraud, or SSO failures | Support contract, endpoints, and internal contact |
+| **Human operational elements** | No one has rollback rights, missing change approvers | Owners, decision authority, on-call and escalation routes |
 
-Đặc biệt phân biệt **phụ thuộc khi xử lý request** với **phụ thuộc chỉ xuất hiện khi khởi tạo, thay đổi cấu hình, deploy hoặc failover**. Một dịch vụ vẫn phục vụ traffic dù hệ thống quản lý secret tạm thời lỗi, nhưng có thể không scale được sau khi instance cũ bị thay. Nếu chỉ quan sát luồng hiện tại, cạnh phụ thuộc này dễ bị bỏ qua.
+Explicitly distinguish **request-handling dependencies** from **initialization, config-change, deploy, or failover dependencies**. A service may keep serving traffic even if the secret manager is temporarily down, yet fail to scale once old instances are replaced. Observing live request flows alone easily misses such edges.
 
-### 5.1. Theo dõi phụ thuộc có điều kiện
+### 5.1. Tracking Conditional Dependencies
 
-Không phải nhánh nào cũng chạy cho tất cả người dùng: payment provider có thể khác theo quốc gia, bản phát hành canary có thể gọi API mới, hoặc feature flag chỉ bật cho nhóm khách hàng cụ thể. Ghi phạm vi như **region, environment, traffic cohort, version, tenant class** trên cạnh quan trọng.
+Not every branch runs for all users: payment providers may vary by country, canary releases may call new APIs, or feature flags may be enabled only for specific customer cohorts. Record scopes such as **region, environment, traffic cohort, version, and tenant class** on critical edges.
 
-Trong incident, nhóm cần biết **nhánh nào đang kích hoạt**, không chỉ biết “hệ thống có kết nối tới B”. Với các hành trình có rủi ro cao, một bảng “hành trình → bước bắt buộc → dịch vụ → phương án dự phòng” giúp diễn giải đồ thị kỹ thuật thành ảnh hưởng nghiệp vụ.
+During an incident, the team needs to know **which branch is active**, not just "the system connects to B". For high-risk journeys, a "journey → mandatory step → service → fallback" table translates technical graphs into business impact.
 
-### 5.2. Phụ thuộc trực tiếp và gián tiếp
+### 5.2. Direct and Indirect Dependencies
 
-Ví dụ Checkout dùng Payment Adapter, Payment Adapter dùng DNS và nhà cung cấp thanh toán. Checkout **không gọi DNS một cách tường minh trong sơ đồ API**, nhưng vẫn có thể bị ảnh hưởng bởi lỗi DNS. Truy vết các cấp phụ thuộc để nhận diện **điểm chung** giữa nhiều dịch vụ cùng lỗi.
+For example, Checkout uses Payment Adapter, and Payment Adapter uses DNS and a payment provider. Checkout **does not explicitly call DNS in its API diagram**, yet can still be broken by DNS failures. Trace multiple dependency hops to identify **common points** among concurrently failing services.
 
-Tuy nhiên, “có đường đi trong đồ thị” mới là **khả năng ảnh hưởng**, không phải bằng chứng nguyên nhân gốc. Cần đối chiếu thời điểm lỗi, mã lỗi, metric, trace và phạm vi trước/sau thay đổi để kiểm tra giả thuyết.
+However, "a path exists in the graph" is only **potential impact**, not proof of root cause. Cross-check error timestamps, error codes, metrics, traces, and pre/post-change scope to test hypotheses.
 
-## 6. Biến sơ đồ thành bản đồ có thể tra cứu
+## 6. Turning Diagrams into Searchable Maps
 
-### 6.1. Cần tìm được bằng nhiều khóa
+### 6.1. Must Be Searchable by Multiple Keys
 
-Người trực thường bắt đầu bằng một cảnh báo không rõ tên sản phẩm. Bản đồ nên hỗ trợ tìm theo:
+Responders often start from an alert without a clear product name. The map should support lookup by:
 
-- **service_id** và alias của deployment, job, queue hoặc database;
-- mã môi trường, region, cluster, namespace, tên endpoint hoặc domain;
-- tên đội chủ sở hữu, tuyến on-call, mã hành trình nghiệp vụ;
-- tên nhà cung cấp ngoài và mã phụ thuộc dùng chung;
-- nhãn cảnh báo (alert labels), tên chỉ số, dashboard hoặc runbook;
-- trạng thái vòng đời và ngày kiểm chứng gần nhất.
+- **service_id** and aliases for deployments, jobs, queues, or databases;
+- environment codes, regions, clusters, namespaces, endpoint names, or domains;
+- owning team names, on-call routes, business journey IDs;
+- external vendor names and shared dependency IDs;
+- alert labels, metric names, dashboards, or runbooks;
+- lifecycle state and last verified date.
 
-Ví dụ cảnh báo chứa:
+Example alert payload:
 
 ~~~yaml
-# Nhãn minh họa của một alert, không phải cấu hình hệ thống giám sát cụ thể
+# Illustrative alert labels, not a specific monitoring tool config
 alertname: CheckoutHighErrorRate
 service_id: checkout-api
 environment: production
@@ -274,43 +274,43 @@ runbook_ref: docs://runbooks/checkout/high-error-rate
 service_map_ref: catalog://services/checkout-api/dependencies
 ~~~
 
-Hai trường **runbook_ref** và **service_map_ref** ở đây là đường dẫn ký hiệu; khi triển khai phải thay bằng liên kết thực hoạt động trong công cụ cảnh báo. **severity_hint** chỉ là nhãn định tuyến, không thay cho quyết định phân cấp incident theo ảnh hưởng.
+The two fields **runbook_ref** and **service_map_ref** here are symbolic paths; in implementation, replace them with real working links inside the alerting tool. **severity_hint** is only a routing label, not a substitute for deciding incident severity from impact.
 
-### 6.2. Thiết kế chuỗi điều hướng từ tín hiệu tới hành động
+### 6.2. Designing the Navigation Chain from Signal to Action
 
-Một lộ trình hữu dụng có thể là:
+A useful workflow looks like this:
 
 ~~~mermaid
 flowchart LR
-    ALERT["Alert / Incident ticket"] --> SERVICE["Hồ sơ dịch vụ"]
-    SERVICE --> MAP["Bản đồ phụ thuộc"]
-    MAP --> NODE["Nút nghi vấn"]
-    NODE --> OBS["Dashboard / Logs / Traces"]
+    ALERT["Alert / Incident ticket"] --> SERVICE["Service profile"]
+    SERVICE --> MAP["Dependency map"]
+    MAP --> NODE["Suspect node"]
+    NODE --> OBS["Dashboards / Logs / Traces"]
     NODE --> OWNER["Owner / On-call"]
-    NODE --> RUNBOOK["Runbook / Phục hồi"]
-    MAP --> JOURNEY["Hành trình bị ảnh hưởng"]
+    NODE --> RUNBOOK["Runbook / Recovery"]
+    MAP --> JOURNEY["Affected journeys"]
 ~~~
 
-Mỗi nút được chọn cần có đường dẫn tới các mục liên quan; tránh bắt người trực ghi nhớ URL hoặc truy tìm trong chat. Từ một database chung phải có cách **xem upstream** để biết những dịch vụ nào có thể bị ảnh hưởng; từ dịch vụ bị cảnh báo phải có cách **xem downstream** để điều tra phụ thuộc.
+Each selected node needs direct links to related items; avoid forcing responders to memorize URLs or hunt in chat. From a shared database, there must be a way to **view upstreams** to see which services could be affected; from an alerting service, there must be a way to **view downstreams** to investigate dependencies.
 
-**Thao tác mẫu khi 02:10 có cảnh báo:**
+**Sample workflow when an alert fires at 02:10:**
 
-1. Mở liên kết bản đồ từ alert, xác nhận đúng **production/region** và thời điểm sơ đồ được xác minh.
-2. Mở nút dịch vụ báo động; kiểm tra owner, tuyến trực đang hoạt động, dashboard và runbook.
-3. Từ dấu hiệu lỗi, xem downstream phù hợp (ví dụ payment, identity, DNS), đồng thời nhìn upstream để ước lượng vùng ảnh hưởng.
-4. Gọi owner liên quan bằng tuyến đã có; chia sẻ **đường dẫn hoặc snapshot có phiên bản** vào timeline incident.
-5. Đối chiếu dữ liệu thời gian thực, không lấy nét vẽ làm bằng chứng duy nhất.
-6. Sau biện pháp giảm thiểu, kiểm tra hành trình và trạng thái dữ liệu; cập nhật sơ đồ nếu phát hiện cạnh mới hoặc cạnh đã thay đổi.
+1. Open the map link from the alert, confirm the right **production/region** and when the diagram was last verified.
+2. Open the alerting service node; check owner, active on-call route, dashboards, and runbook.
+3. Based on error signals, inspect relevant downstreams (e.g., payment, identity, DNS) while checking upstreams to estimate blast radius.
+4. Page relevant owners via existing routes; share a **versioned link or snapshot** in the incident timeline.
+5. Cross-check live telemetry rather than taking diagram lines as sole proof.
+6. After mitigation, check journeys and data state; update the diagram if new or changed edges were discovered.
 
-Đội có thể chọn mục tiêu diễn tập như **mở được đúng map và tuyến trực trong 2 phút**. Đây là **mục tiêu nội bộ gợi ý**, không phải SLA/tiêu chuẩn phổ quát; cần đo theo quy mô hệ thống và khả năng hỗ trợ thực tế.
+Teams may set a drill target like **opening the right map and on-call route within 2 minutes**. This is a **suggested internal goal**, not a universal SLA/standard; calibrate it to system scale and actual support capacity.
 
-### 6.3. Tổ chức chỉ mục và đường dẫn bền vững
+### 6.3. Organizing Indexes and Durable Links
 
-Một cấu trúc tra cứu thường có:
+A typical lookup hierarchy:
 
-**Trang chỉ mục hệ thống → hồ sơ dịch vụ → sơ đồ tổng quan → các góc nhìn chi tiết → runbook/dashboard/owner.**
+**System index page → service profile → overview diagram → detail views → runbook/dashboard/owner.**
 
-Quy ước đặt tên nên đồng nhất với service_id và phân vùng truy cập. Ví dụ hệ thống tài liệu có thể dùng các đường dẫn logic:
+Naming conventions should align with service_id and access zones. For instance, documentation systems may use logical URIs:
 
 ~~~text
 catalog://services/checkout-api
@@ -320,28 +320,28 @@ docs://runbooks/checkout-api/high-error-rate
 observability://services/checkout-api
 ~~~
 
-Các URI trên là **minh họa**, không phải đường dẫn hợp lệ sẵn có. Khi áp dụng, cần thay bằng URL có thể mở từ máy và tài khoản trực sự cố; định nghĩa redirect/alias khi chuyển tài liệu để liên kết cũ không đứt.
+These URIs are **illustrative**, not live working links. In practice, replace them with URLs openable from on-call devices and accounts; define redirects/aliases when moving documents so old links do not break.
 
-Trường hợp không có ứng dụng catalog chuyên dụng, một tập tài liệu Markdown và chỉ mục được tạo tự động từ metadata cũng có thể đáp ứng yêu cầu, miễn là **dễ tìm, quản lý thay đổi và có người duy trì**.
+If no dedicated catalog application exists, a set of Markdown docs with an index generated automatically from metadata can suffice, provided it is **easy to search, change-managed, and actively maintained**.
 
-### 6.4. Quyền truy cập trong tình huống khẩn
+### 6.4. Access Permissions in Emergencies
 
-- Sơ đồ cho đội ứng phó phải truy cập được theo **nhóm quyền phù hợp với dữ liệu**; không yêu cầu quyền quản trị toàn hệ thống chỉ để xem bản đồ.
-- Người mới vào ca trực cần mở được link từ alert trên thiết bị và đường kết nối được hỗ trợ, kể cả ngoài giờ.
-- Thông tin nhạy cảm như token, khóa bí mật, chuỗi kết nối có mật khẩu, dữ liệu khách hàng và đường truy cập đặc quyền **không đặt vào hình hoặc metadata công khai**.
-- Với sơ đồ phân vùng mạng nhạy cảm, có thể dùng **góc nhìn đã giảm chi tiết** cho IC và liên kết tới bản chi tiết chỉ dành cho đội có thẩm quyền.
-- Nếu công cụ tài liệu cũng đang bị sự cố, cần phương án **break-glass** hoặc bản tra cứu dự phòng được kiểm soát, đủ tối thiểu để gọi người, nhận diện phụ thuộc và mở runbook. Quy trình dự phòng phải được kiểm thử và có cơ chế cập nhật.
-- Chú ý đăng nhập SSO: khi sự cố liên quan tới identity provider, người trực có thể **mất quyền đọc chính sơ đồ**. Dùng cơ chế truy cập khẩn đã được phê duyệt, quản lý kiểm toán và giới hạn quyền.
+- Diagrams for response teams must be accessible under **roles appropriate to the data**; do not require full admin rights just to view maps.
+- Newly onboarded on-call responders must be able to open links from alerts on supported devices and networks, including after hours.
+- Sensitive details like tokens, secret keys, connection strings with passwords, customer data, and privileged access paths **must never appear in public diagrams or metadata**.
+- For sensitive network-topology diagrams, provide a **redacted overview** for the IC and link to detailed versions restricted to authorized teams.
+- If the documentation platform itself goes down, maintain a controlled **break-glass** plan or backup lookup copy with at least enough info to page people, identify dependencies, and open runbooks. Backup procedures must be tested and kept updated.
+- Watch out for SSO login dependencies: during an identity-provider outage, responders may **lose access to read the diagrams themselves**. Establish an approved, audited, least-privilege emergency access mechanism.
 
-**Có thể tra cứu** gồm cả khả năng **truy cập, tìm kiếm, hiểu và tin cậy**; chỉ lưu file ở một wiki không đảm bảo bốn điều này.
+**Searchable** encompasses **accessible, findable, understandable, and trustworthy**; merely saving a file on a wiki does not guarantee these four qualities.
 
-## 7. Metadata và mẫu bản ghi để quản lý bản đồ
+## 7. Metadata and Record Templates for Managing Maps
 
-Nên lưu thông tin machine-readable bên cạnh sơ đồ để tìm kiếm, liên kết và kiểm tra tự động. Ví dụ dưới dùng một schema **minh họa**, không phải định dạng chuẩn của công cụ nào:
+Store machine-readable metadata alongside diagrams for search, linking, and automated checks. The example below uses an **illustrative** schema, not a standard format for any specific tool:
 
 ~~~yaml
 map_id: checkout-api-dependencies
-title: Phu thuoc cua Checkout API
+title: Dependencies of Checkout API
 scope:
   service_id: checkout-api
   environment: production
@@ -403,246 +403,246 @@ edges:
     verified_by:
       - tracing
 open_questions:
-  - Kiem chung dependency cua canary khi bat payment-provider-moi
+  - Verify canary dependency when enabling new-payment-provider
 review_policy:
   on_change: true
   after_relevant_incident: true
   scheduled_review_days: 90
 ~~~
 
-Trong hệ thống thực tế, **source_of_truth** phải chỉ rõ nguồn được chỉnh sửa, còn các bản HTML, PNG, đồ thị tự động là dữ liệu xuất bản. Nếu metadata owner đã tồn tại trong catalog, **tham chiếu** tới catalog thay vì bảo trì hai bản sao không đồng bộ. Nếu lịch trực thay đổi theo ca, mở nguồn on-call thật thay vì in tên cá nhân cố định vào YAML.
+In live systems, **source_of_truth** must identify the editable source, while HTML, PNG, and auto-generated graphs are published outputs. If owner metadata already lives in the catalog, **reference** the catalog instead of maintaining two copies that drift out of sync. Since on-call rotations change by shift, link to the live on-call source rather than hardcoding individual names in YAML.
 
-### 7.1. Làm rõ cấp độ “đã kiểm chứng”
+### 7.1. Clarifying "Verified" Levels
 
-Có thể áp dụng các trạng thái:
+These statuses can be applied:
 
-| Trạng thái | Ý nghĩa | Cách hiển thị |
+| Status | Meaning | How to display |
 | --- | --- | --- |
-| **verified** | Owner đã xác nhận, đối chiếu nguồn kỹ thuật phù hợp, ghi thời điểm | Dùng làm tham chiếu chính trong incident, vẫn kiểm tra telemetry |
-| **partially-verified** | Chỉ một số cạnh/nhánh đã đối chiếu | Đánh dấu cạnh chưa xác minh và giả định |
-| **inferred** | Suy ra từ trace/log/code hoặc phỏng vấn, chưa được owner xác nhận | Nhắc là giả thuyết, không làm cơ sở duy nhất cho thay đổi rủi ro |
-| **stale** | Quá kỳ review hoặc có thay đổi kiến trúc chưa cập nhật | Hiển thị cảnh báo nổi bật, ưu tiên xác minh |
-| **retired** | Kiến trúc đã ngừng sử dụng | Giữ cho điều tra lịch sử, tránh hiển thị như production hiện hành |
+| **verified** | Confirmed by owner, cross-checked against relevant technical sources, timestamped | Use as primary reference during incidents, still check telemetry |
+| **partially-verified** | Only some edges/branches cross-checked | Flag unverified edges and assumptions |
+| **inferred** | Derived from traces/logs/code or interviews, not yet owner-confirmed | Label as hypothesis, not sole basis for risky changes |
+| **stale** | Past review cycle or un-updated after architecture changes | Display prominent warning, prioritize verification |
+| **retired** | Architecture decommissioned | Retain for historical investigation, avoid showing as active prod |
 
-**Ngày review không tự chứng minh sơ đồ đúng.** Review cần quy định kiểm tra nội dung gì, nguồn bằng chứng nào và với những vùng/nhánh traffic nào.
+**A review date alone does not prove a diagram is accurate.** Reviews must specify what was checked, which evidence sources were used, and which regions/traffic branches were covered.
 
-## 8. Thu thập dữ liệu và kiểm chứng bản đồ
+## 8. Data Collection and Map Verification
 
-### 8.1. Nguồn thu thập
+### 8.1. Collection Sources
 
-| Nguồn | Điều kiểm chứng được | Giới hạn cần lưu ý |
+| Source | What it verifies | Limitations to note |
 | --- | --- | --- |
-| **Infrastructure as Code / cloud config** | VPC, subnet, load balancer, database, queue, cấu hình vùng | Không phản ánh đầy đủ giao tiếp ứng dụng; drift thủ công có thể tồn tại |
-| **Kubernetes / service discovery** | Namespace, workload, service, endpoint đang tồn tại | Tên kỹ thuật thay đổi; không mô tả ý nghĩa nghiệp vụ |
-| **Distributed tracing** | Lời gọi đồng bộ được instrument, latency, error theo trace | Sampling, thiếu instrumentation và path hiếm |
-| **Metrics / logs / service mesh** | Lưu lượng, lỗi, saturation, kết nối quan sát được | Thiếu quan hệ không có traffic; dữ liệu dễ nhiễu |
-| **Queue và event broker** | Subscription, backlog, consumer lag, DLQ | Không tự mô tả điều kiện thành công cuối cùng |
-| **Code/config review** | Client SDK, retry, timeout, feature flag, fallback | Code chưa triển khai hoặc nhánh chết có thể gây hiểu sai |
-| **Phỏng vấn owner và incident history** | Ý nghĩa nghiệp vụ, hành vi khi lỗi, phụ thuộc vận hành | Có thể dựa vào trí nhớ chủ quan hoặc kiến trúc cũ |
+| **Infrastructure as Code / cloud config** | VPCs, subnets, load balancers, databases, queues, regional setup | Does not fully reflect app-level calls; manual drift may exist |
+| **Kubernetes / service discovery** | Existing namespaces, workloads, services, endpoints | Technical names change; lacks business semantics |
+| **Distributed tracing** | Instrumented sync calls, latency, per-trace errors | Sampling, missing instrumentation, and rare paths |
+| **Metrics / logs / service mesh** | Observed traffic, errors, saturation, connections | Misses zero-traffic paths; data can be noisy |
+| **Queues and event brokers** | Subscriptions, backlogs, consumer lag, DLQs | Does not define end-to-end completion criteria |
+| **Code/config review** | Client SDKs, retries, timeouts, feature flags, fallbacks | Undeployed or dead code branches can mislead |
+| **Owner interviews & incident history** | Business meaning, failure behavior, operational dependencies | May rely on subjective memory or outdated architecture |
 
-Một cách kiểm chứng hiệu quả là **đối chiếu hai chiều**: từ sơ đồ tìm bằng chứng ngoài hệ thống, và từ dấu vết sản xuất tìm các cạnh chưa có trong sơ đồ. Với phụ thuộc hiếm, dùng game day có kiểm soát để kiểm tra fallback và tác động thực tế.
+An effective verification method is **two-way reconciliation**: look for system evidence backing the diagram, and inspect production telemetry for edges missing from the diagram. For rare dependencies, run controlled game days to validate fallbacks and real impact.
 
-### 8.2. Phát hiện sai lệch kiến trúc (drift)
+### 8.2. Detecting Architecture Drift
 
-Giả sử trong catalog ghi Checkout chỉ gọi Payment Adapter phiên bản cũ, nhưng trace sản xuất cho thấy 10% lưu lượng canary gọi endpoint mới. Một kiểm tra tự động có thể xuất **cạnh mới chưa có trong bản đồ**. Tuy nhiên chưa nên tự thêm ngay như quan hệ chuẩn; cần xác minh điều kiện feature flag, vùng, chủ sở hữu và cách rollback.
+Suppose the catalog states Checkout calls only the old Payment Adapter version, but production traces show 10% canary traffic calling a new endpoint. Automated checks can flag **a new unmapped edge**. However, do not automatically promote it to canonical truth; verify feature-flag conditions, regions, owners, and rollback steps first.
 
-Một quy trình xử lý drift thực tế:
+A practical drift-handling workflow:
 
-1. Phát hiện sự khác biệt giữa **declared topology** và **observed topology**.
-2. Phân loại: cạnh mới hợp lệ, cạnh cũ đã bỏ, sai tên/alias, thiếu instrument, hoặc traffic bất thường.
-3. Giao owner xác minh, ghi nguồn chứng cứ và phạm vi (environment, version, region).
-4. Cập nhật bản đồ/metadata và review thay đổi trước khi xuất bản nếu ảnh hưởng điều phối sự cố.
-5. Đảm bảo các liên kết ngược từ alert, runbook và catalog vẫn hoạt động.
+1. Detect differences between **declared topology** and **observed topology**.
+2. Classify: valid new edge, removed old edge, wrong name/alias, missing instrumentation, or anomalous traffic.
+3. Assign owner to verify, recording evidence source and scope (environment, version, region).
+4. Update map/metadata and review changes before publishing if they affect incident coordination.
+5. Ensure backlinks from alerts, runbooks, and the catalog still work.
 
-Không nên dùng đồ thị tạo tự động làm lý do bỏ review con người cho **quan hệ phụ thuộc quan trọng, quyền quyết định failover và tính đúng đắn dữ liệu**.
+Never use auto-generated graphs as an excuse to skip human review for **critical dependencies, failover authority, and data correctness**.
 
-### 8.3. Kiểm tra tính chính xác có mục tiêu
+### 8.3. Targeted Accuracy Checks
 
-Ưu tiên xác nhận các nút/cạnh có thể gây thiệt hại lớn:
+Prioritize validating nodes/edges capable of causing severe harm:
 
-- Dịch vụ dùng chung với nhiều upstream;
-- Primary database, hệ thống ghi dữ liệu hoặc thanh toán;
-- Identity, secrets, DNS, certificate và tuyến network quan trọng;
-- Quan hệ liên vùng, multi-tenant, read replica và failover;
-- Queue chứa giao dịch cần xử lý đúng một lần hoặc có nghĩa vụ thời gian;
-- Nhà cung cấp ngoài và tuyến liên hệ hỗ trợ khẩn;
-- Bất kỳ cạnh nào có biện pháp giảm thiểu thay đổi dữ liệu hoặc quyền truy cập.
+- Shared services with many upstreams;
+- Primary databases, data-writing, or payment systems;
+- Identity, secrets, DNS, certificates, and critical network routes;
+- Cross-region, multi-tenant, read-replica, and failover relationships;
+- Queues holding exactly-once or time-bound transactions;
+- External providers and emergency support contact lines;
+- Any edge whose mitigation alters data or access permissions.
 
-Các cạnh ít quan trọng có thể được rà soát theo lịch ít thường xuyên hơn. Chu kỳ **30/60/90 ngày** là lựa chọn quản trị tùy biến; đội có thể chọn theo tốc độ thay đổi và rủi ro, không có một thời hạn chung cho mọi hệ thống.
+Less critical edges can be reviewed on a slower cadence. Cycles like **30/60/90 days** are customizable governance choices; teams should pick based on rate of change and risk, as there is no single universal timeframe.
 
-## 9. Đưa việc cập nhật sơ đồ vào vòng đời thay đổi
+## 9. Embedding Map Updates into the Change Lifecycle
 
-Sơ đồ hỏng nhanh nhất khi chủ sở hữu chỉ cập nhật nó trong một đợt kiểm kê. Hãy gắn cập nhật bản đồ với những thay đổi có thể làm đổi quan hệ phụ thuộc.
+Diagrams decay fastest when owners only update them during periodic audits. Tie map updates to changes that can alter dependencies.
 
-| Tác nhân thay đổi | Câu hỏi cần rà soát | Bằng chứng hoàn tất |
+| Change trigger | Questions to review | Completion evidence |
 | --- | --- | --- |
-| **Tạo/tách/gộp dịch vụ** | Định danh, owner, on-call và downstream mới là gì? | Bản đồ và hồ sơ dịch vụ được review |
-| **Thêm API/queue/data store** | Luồng nào gọi, sync hay async, đường lỗi ra sao? | Cạnh mới và giám sát liên quan được cập nhật |
-| **Đổi cloud region/network/cluster** | Blast radius, tuyến kết nối, dữ liệu và failover thay đổi thế nào? | Deployment topology mới, kế hoạch khôi phục được kiểm tra |
-| **Thêm vendor/đổi provider** | Tác động, quyền chuyển vendor, kênh hỗ trợ và ràng buộc dữ liệu? | Nút external/owner nội bộ, runbook và SLI |
-| **Bật feature flag/canary** | Cạnh nào chỉ tồn tại với một phần lưu lượng? | Nhánh condition được ghi và có rollback |
-| **Sau incident** | Cạnh nào thiếu/sai, điều gì mất thời gian điều tra? | Action item có owner, hạn và phép kiểm tra |
-| **Ngừng dịch vụ** | Ai vẫn có thể phụ thuộc vào nó? Có alert/link nào còn trỏ tới? | Xác nhận không còn traffic, đánh dấu retired, lưu lịch sử |
+| **Create / split / merge service** | What are the new ID, owner, on-call, and downstreams? | Reviewed map and service profile |
+| **Add API / queue / data store** | Which flows call it, sync or async, what are the failure paths? | Updated new edge and monitoring |
+| **Change cloud region / network / cluster** | How do blast radius, routing, data, and failover change? | New deployment topology, tested recovery plan |
+| **Add vendor / switch provider** | Impact, provider-switch authority, support channels, data constraints? | External node / internal owner, runbook, and SLIs |
+| **Enable feature flag / canary** | Which edges exist only for a subset of traffic? | Condition branch documented with rollback plan |
+| **Post-incident** | Which edges were missing/wrong, what slowed investigation? | Action items with owners, due dates, and tests |
+| **Retire service** | Who might still depend on it? Any lingering alerts/links? | Confirmed zero traffic, marked retired, history archived |
 
-### 9.1. Quyền sở hữu và review
+### 9.1. Ownership and Review
 
-Với mỗi góc nhìn nên xác định rõ:
+For each view, clearly define:
 
-- **Người chịu trách nhiệm nội dung:** Thường là owner của dịch vụ hoặc nền tảng được vẽ.
-- **Người xác minh chéo:** Những owner của phụ thuộc quan trọng, nhất là database, network, security hoặc vendor.
-- **Người vận hành hệ thống công bố:** Đảm bảo link, quyền truy cập, tìm kiếm và xuất bản hoạt động.
-- **Người sử dụng trong incident:** On-call và IC được quyền báo thiếu/sai và mở yêu cầu cập nhật.
+- **Content maintainer:** Usually the owner of the service or platform depicted.
+- **Cross-verifier:** Owners of key dependencies, especially databases, networking, security, or vendors.
+- **Publishing platform operator:** Ensures links, permissions, search, and publishing work.
+- **Incident consumers:** On-call responders and ICs are empowered to report gaps/errors and file update requests.
 
-Không nhất thiết một người vẽ hết mọi hệ thống. Dùng **quy tắc đóng góp rõ** và cấu trúc dữ liệu có thể ghép được, tránh một “kiến trúc sư tổng” trở thành điểm nghẽn cập nhật.
+One person does not have to draw every system. Use **clear contribution rules** and composable data structures to avoid turning a single "chief architect" into an update bottleneck.
 
-### 9.2. Phiên bản hóa phục vụ postmortem
+### 9.2. Versioning for Postmortems
 
-Mỗi lần xuất bản nên có:
+Every published update should record:
 
-- định danh và phiên bản bản đồ;
-- người/nhóm phê duyệt;
-- thời điểm thay đổi có hiệu lực;
-- mô tả những nút/cạnh thay đổi;
-- liên kết tới thay đổi triển khai hoặc ticket liên quan;
-- khả năng xem lại **phiên bản tại thời điểm incident**.
+- map ID and version;
+- approver person/team;
+- effective timestamp of the change;
+- description of changed nodes/edges;
+- links to deployment changes or related tickets;
+- ability to view **the version at the time of an incident**.
 
-Ví dụ sau một sự cố ngày 1/12, đội cần biết dịch vụ lúc đó phụ thuộc endpoint cũ hay mới. Sơ đồ hiện tại có thể đã được sửa sau khôi phục. Bảo tồn snapshot/version trong hồ sơ incident giúp điều tra diễn biến **không đổ lỗi** dựa trên dữ kiện lịch sử thay vì quy trách nhiệm theo trí nhớ.
+For example, after an incident on December 1, the team needs to know whether the service depended on the old or new endpoint at that moment. The live diagram may already have been patched post-recovery. Preserving snapshots/versions in incident records supports **blameless** investigation grounded in historical facts rather than memory.
 
-## 10. Cách sử dụng bản đồ trong quy trình incident
+## 10. Using Maps in the Incident Workflow
 
-Sơ đồ là **công cụ hỗ trợ quyết định**, không thay người điều tra hay chính sách Incident Command.
+Diagrams are **decision-support tools**, not substitutes for investigators or Incident Command policies.
 
-### 10.1. Khi phát hiện và phân cấp
+### 10.1. During Detection and Triage
 
-1. Bắt đầu từ **dấu hiệu ảnh hưởng người dùng** và service_id trong cảnh báo.
-2. Mở map đúng môi trường/vùng, tìm dịch vụ và các upstream của nó.
-3. Ước lượng hành trình có thể bị ảnh hưởng; kiểm tra bằng SLI, ticket khách hàng và các phân đoạn traffic.
-4. Đánh giá severity theo **ảnh hưởng đang xảy ra** và chính sách, không tự suy từ việc node được đánh dấu “critical”.
-5. Khi sự cố lan nhiều đội, IC chỉ định người điều tra từng vùng/phụ thuộc và người phụ trách truyền thông.
+1. Start from **user-impact symptoms** and the service_id in the alert.
+2. Open the map for the right environment/region, locate the service and its upstreams.
+3. Estimate potentially affected journeys; check via SLIs, customer tickets, and traffic segments.
+4. Assess severity by **ongoing impact** and policy, never inferring it merely because a node is tagged "critical".
+5. When an incident spans teams, the IC assigns investigators per region/dependency and a communications lead.
 
-Một bản đồ cho thấy “A phụ thuộc B” chưa chứng minh B gây lỗi. Khi truyền thông, dùng ngôn ngữ chắc chắn: **“Đang xác minh khả năng ảnh hưởng từ B”** cho tới khi có metric, trace hoặc thử nghiệm xác nhận.
+A map showing "A depends on B" does not prove B caused the outage. In communications, use measured language: **"Investigating potential impact from B"** until metrics, traces, or tests confirm.
 
-### 10.2. Khi điều tra và giảm thiểu
+### 10.2. During Investigation and Mitigation
 
-Người điều tra có thể duyệt hai hướng:
+Investigators can traverse both directions:
 
-- **Đi xuống downstream:** Checkout có thể bị lỗi bởi Identity, Inventory, Payment Adapter, DNS hoặc Order Database. Ưu tiên theo triệu chứng thực, thời điểm đổi cấu hình và tín hiệu phụ thuộc.
-- **Đi lên upstream:** Nếu xác định database hoặc network gặp sự cố, xem những dịch vụ khác cũng phụ thuộc vào nó, dự đoán các cảnh báo sắp xuất hiện và huy động đội sở hữu.
+- **Traverse downstream:** Checkout may be failing due to Identity, Inventory, Payment Adapter, DNS, or Order Database. Prioritize by actual symptoms, config-change timestamps, and dependency signals.
+- **Traverse upstream:** If a database or network issue is confirmed, check which other services also depend on it, anticipate upcoming alerts, and mobilize owners.
 
-Khi chọn giảm thiểu, **không chỉ dựa vào hình** để tắt, bypass hoặc failover. Mở runbook có điều kiện an toàn, quyền quyết định, phương án hoàn tác và bước xác nhận. Ví dụ bypass kiểm tra tồn kho để hoàn tất checkout có thể gây bán quá số lượng; chuyển database replica sang primary cần đánh giá tính nhất quán.
+When choosing mitigations, **never rely solely on the diagram** to disable, bypass, or fail over. Open the runbook containing safety preconditions, decision authority, rollback steps, and verification checks. For instance, bypassing inventory checks to complete checkout can cause overselling; promoting a database replica to primary requires evaluating consistency.
 
-### 10.3. Khi xác nhận khôi phục
+### 10.3. During Recovery Verification
 
-Ngay cả khi node gây lỗi có metric trở lại bình thường, các upstream có thể còn backlog, retry storm, cache lỗi hoặc dữ liệu chưa đối soát. Sử dụng bản đồ để:
+Even when the failing node's metrics return to normal, upstreams may still suffer backlogs, retry storms, poisoned caches, or unreconciled data. Use the map to:
 
-1. Liệt kê những hành trình và phụ thuộc **đã bị ảnh hưởng thực tế**.
-2. Kiểm tra SLI đầu cuối của từng hành trình: đăng nhập thành công, đơn hàng nhất quán, thanh toán không trùng.
-3. Xem queue age, DLQ, tác vụ pending, trạng thái replica và dữ liệu phải bù trừ.
-4. Xác nhận các region/tenant/nhánh feature flag trước đó lỗi đã phục hồi.
-5. Ghi lại những cạnh chưa rõ hoặc lỗi thời làm chậm kết luận để sửa sau incident.
+1. List journeys and dependencies that were **actually affected**.
+2. Check end-to-end SLIs for each journey: login success, consistent orders, no duplicate payments.
+3. Inspect queue age, DLQs, pending tasks, replica states, and data needing compensation.
+4. Verify previously failing regions/tenants/feature-flag branches have recovered.
+5. Note unclear or stale edges that slowed conclusions so they are fixed after the incident.
 
-### 10.4. Khi viết postmortem và cải tiến runbook
+### 10.4. During Postmortems and Runbook Updates
 
-Sơ đồ có phiên bản hỗ trợ câu hỏi: **“Tại thời điểm đó, hệ thống được kỳ vọng vận hành ra sao, điều gì thực sự đã xảy ra, và vì sao đội không thấy sớm quan hệ này?”**
+Versioned diagrams help answer: **"At that moment, how was the system expected to behave, what actually happened, and why didn't the team spot this relationship sooner?"**
 
-Trong postmortem không đổ lỗi, phân biệt **sự thật quan sát**, **giả thuyết lúc xảy ra sự cố** và **kết luận có bằng chứng**. Các hành động cải tiến có thể là thêm instrument cho một cạnh, đưa link topology vào alert, tạo bản xem tổng thể cho IC hoặc diễn tập một nhánh failover chưa từng sử dụng.
+In a blameless postmortem, separate **observed facts**, **hypotheses held during the incident**, and **evidenced conclusions**. Improvement actions may include instrumenting an edge, adding topology links to alerts, creating an IC overview view, or drilling an unused failover branch.
 
-## 11. Diễn tập khả năng tra cứu, không chỉ khả năng vẽ
+## 11. Drill Lookup Usability, Not Just Drawing Ability
 
-**Kịch bản minh họa:** 03:00, có cảnh báo 5xx tăng ở Checkout tại một vùng. Cùng lúc Identity và Search phát vài cảnh báo timeout. Người trực mới không tham gia thiết kế hệ thống; một đội nghi ngờ Payment Provider, đội khác nghi ngờ DNS.
+**Illustrative scenario:** At 03:00, an alert fires for rising 5xx on Checkout in one region. Simultaneously, Identity and Search emit several timeout alerts. The new on-call engineer was not involved in designing the system; one team suspects Payment Provider, another suspects DNS.
 
-**Nhiệm vụ của người tham gia:**
+**Participant tasks:**
 
-1. Từ alert tìm đúng sơ đồ production, phiên bản, thời điểm kiểm chứng và nhóm owner của Checkout.
-2. Chỉ ra các phụ thuộc downstream của Checkout, những dịch vụ **cùng dùng DNS** và nhánh nào chỉ tồn tại khi thanh toán trả trước.
-3. Tìm tuyến trực của DNS/network, Payment Adapter và các nhóm upstream có thể bị ảnh hưởng.
-4. Mở dashboard/log/trace để đối chiếu xem lỗi có cùng thời điểm, vùng hoặc mã DNS resolution error không.
-5. Nêu ít nhất hai giả thuyết, dữ liệu nào bác bỏ/xác nhận mỗi giả thuyết, tránh kết luận chỉ vì cảnh báo xuất hiện đồng thời.
-6. Nếu dùng phương án chuyển traffic vùng khác, chỉ ra runbook, giới hạn an toàn và những phụ thuộc cần kiểm chứng trước khi thực hiện.
-7. Mô tả bằng chứng chứng minh checkout đã khôi phục end-to-end cùng các công việc đối soát còn lại.
+1. From the alert, find the correct production diagram, version, verification timestamp, and Checkout owning team.
+2. Identify Checkout's downstream dependencies, which services **share DNS**, and which branch applies only to prepaid payments.
+3. Find the on-call routes for DNS/network, Payment Adapter, and potentially affected upstream teams.
+4. Open dashboards/logs/traces to check whether errors share timestamps, regions, or DNS resolution error codes.
+5. State at least two hypotheses and what data refutes/confirms each, avoiding conclusions based purely on simultaneous alerts.
+6. If considering shifting traffic to another region, point out the runbook, safety limits, and dependencies that must be verified beforehand.
+7. Describe the evidence proving Checkout has recovered end-to-end along with remaining reconciliation tasks.
 
-**Kết quả cần ghi:** Thời gian tìm được bản đồ, số lần link lỗi hoặc thiếu quyền, node/cạnh không tìm thấy, owner nhận cuộc gọi hay không, số thông tin đã lỗi thời và những giả định nguy hiểm. Nếu người tham gia chỉ hoàn thành vì có mặt người thiết kế sơ đồ, kết quả chưa chứng minh được khả năng tự tra cứu.
+**Results to record:** Time to locate the map, count of broken links or missing permissions, unfound nodes/edges, whether owners answered pages, count of stale items, and dangerous assumptions. If participants succeeded only because the diagram's author was in the room, self-service lookup is not yet proven.
 
-### Phiếu đánh giá diễn tập
+### Drill Evaluation Rubric
 
-| Tiêu chí | Đạt khi | Hướng sửa nếu không đạt |
+| Criterion | Pass condition | Remediation if failed |
 | --- | --- | --- |
-| Tìm đúng bản đồ | Mở được từ alert và chọn đúng environment/region | Bổ sung nhãn, index và deep link |
-| Hiểu chiều quan hệ | Chỉ ra đúng upstream/downstream và ý nghĩa mũi tên | Sửa legend, tách dependency với data flow |
-| Gọi được owner | Có route primary/backup còn hiệu lực | Sửa catalog và lịch trực, thử gọi lại |
-| Kiểm chứng giả thuyết | Tìm được dashboard/trace phù hợp | Thêm liên kết và telemetry |
-| Nhận diện rủi ro | Nhìn thấy phụ thuộc dùng chung, conditional path, data correctness | Bổ sung view/metadata và runbook |
-| Kiểm chứng khôi phục | Nêu được journey SLI, backlog và trạng thái dữ liệu | Cải tiến tiêu chí recovery và kiểm thử |
-| Truy cập khi sự cố lớn | Mở được bản xem khẩn theo quyền phù hợp | Kiểm thử break-glass và dự phòng tài liệu |
+| Find the right map | Opened from alert and selected right environment/region | Add labels, index, and deep links |
+| Read relationship direction | Correctly identified upstream/downstream and arrow meaning | Fix legend, separate dependency from data flow |
+| Reach owners | Valid active primary/backup routes | Fix catalog and on-call schedule, re-test paging |
+| Verify hypotheses | Found relevant dashboards/traces | Add links and telemetry |
+| Spot risks | Identified shared dependencies, conditional paths, data correctness | Add views/metadata and runbooks |
+| Verify recovery | Cited journey SLIs, backlog, and data state | Improve recovery criteria and checks |
+| Access during major outage | Opened emergency view with right permissions | Test break-glass and backup docs |
 
-## 12. Chỉ số đo chất lượng và khả năng duy trì
+## 12. Quality and Maintainability Metrics
 
-Thay vì đếm số bức hình, hãy đo hiệu quả sử dụng:
+Instead of counting diagrams, measure operational effectiveness:
 
-| Chỉ số | Cách tính/kiểm tra | Ý nghĩa |
+| Metric | Calculation / test | Meaning |
 | --- | --- | --- |
-| **Độ phủ dịch vụ trọng yếu** | Số dịch vụ ưu tiên có map được review / tổng dịch vụ ưu tiên | Chỗ nào chưa được chuẩn bị |
-| **Độ phủ cạnh trọng yếu** | Cạnh quan trọng có loại, chiều, owner và nguồn chứng cứ / tổng cạnh quan trọng đã biết | Đồ thị có đủ để điều tra không |
-| **Khả năng truy cập** | Tỷ lệ người trực thử mở map, runbook và route thành công | Có thể sử dụng thật trong ca khẩn không |
-| **Thời gian tra cứu** | Thời gian từ alert tới đúng map và owner trong diễn tập | Hệ thống tìm kiếm/link có hiệu quả không |
-| **Độ mới và drift** | Bản đồ quá kỳ review; số cạnh runtime chưa được giải thích | Sai lệch tăng ở đâu |
-| **Chất lượng liên kết** | Tỷ lệ URL hỏng, quyền truy cập từ chối ngoài dự kiến | Điểm nghẽn thực tế của điều tra |
-| **Sai lệch phát hiện sau incident** | Số phụ thuộc thiếu/sai làm chậm phản ứng, kèm mức ảnh hưởng | Ưu tiên đầu tư cải tiến |
-| **Khả năng tái dựng lịch sử** | Có thể xem phiên bản map tương ứng thời điểm incident | Postmortem có đủ dữ kiện không |
+| **Critical service coverage** | Priority services with reviewed maps / total priority services | Where preparation is missing |
+| **Critical edge coverage** | Critical edges with type, direction, owner, and evidence / total known critical edges | Is the graph sufficient for investigation? |
+| **Accessibility** | Percentage of on-call responders able to open maps, runbooks, and routes successfully | Usable in real emergencies? |
+| **Lookup time** | Time from alert to correct map and owner in drills | Are search and links effective? |
+| **Freshness and drift** | Overdue maps; unexplained runtime edges | Where divergence is growing |
+| **Link quality** | Broken URL rate, unexpected permission denials | Practical investigation bottlenecks |
+| **Post-incident discrepancies** | Missing/wrong dependencies that slowed response, with impact level | Where to prioritize fixes |
+| **Historical reconstruction** | Ability to view map version corresponding to incident time | Do postmortems have adequate facts? |
 
-Mục tiêu có thể khác nhau giữa tổ chức. Chỉ số **được đo đúng mẫu số, cùng điều kiện diễn tập và có hành động sửa lỗi** hữu ích hơn việc công bố “100% sơ đồ đã hoàn thành” nhưng không có người kiểm chứng.
+Targets may vary by organization. Metrics **measured with proper denominators, consistent drill conditions, and follow-up actions** are far more useful than claiming "100% of diagrams completed" with no verification.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Một hình khổng lồ chứa mọi thứ.** Quá nhiều node khiến người mới không nhận ra đường đi trọng yếu. Cách sửa: hệ thống nhiều tầng, có index và liên kết đi sâu.
-2. **Mũi tên không có ý nghĩa rõ.** Người trực nhầm hướng dữ liệu với hướng phụ thuộc. Cách sửa: ghi loại cạnh, chiều và legend, tách đồ thị nếu cần.
-3. **Ảnh tĩnh không có node ID hoặc owner.** Không thể đi từ lỗi tới người chịu trách nhiệm. Cách sửa: metadata có cấu trúc và deep link.
-4. **Chỉ dùng dependency graph tự động từ trace.** Thiếu queue, data, DNS, startup, failover hoặc đường ít traffic. Cách sửa: đối chiếu telemetry với cấu hình và review chủ sở hữu.
-5. **Chỉ vẽ production “bình thường”.** Không thể xử lý lỗi ở canary, vùng failover hoặc thay đổi feature flag. Cách sửa: lưu biến thể, vùng và phiên bản quan trọng.
-6. **Lưu sơ đồ trong cùng hệ thống SSO dễ bị sự cố.** Khi identity hỏng, đội mất khả năng tra cứu. Cách sửa: chuẩn bị đường truy cập khẩn có kiểm soát và diễn tập.
-7. **Để link và owner lỗi thời.** Điều phối viên gọi sai người dù bản vẽ vẫn đẹp. Cách sửa: kết nối hệ thống on-call làm nguồn chuẩn và kiểm tra link định kỳ.
-8. **Cập nhật hình nhưng không lưu lịch sử.** Không thể tái dựng hệ thống tại lúc xảy ra incident. Cách sửa: phiên bản hóa và gắn snapshot với ticket sự cố.
-9. **Coi liên kết trên đồ thị là bằng chứng nguyên nhân.** Gây lệch hướng điều tra hoặc truyền thông chắc chắn quá mức. Cách sửa: cần xác minh bằng telemetry, thời gian và kiểm thử giả thuyết.
-10. **Dùng sơ đồ để quyết định thay đổi nhạy cảm mà không xem runbook.** Có thể gây lỗi dữ liệu hoặc hỏng an toàn. Cách sửa: gắn link runbook, quyền quyết định và phép kiểm tra trước/sau thao tác.
+1. **One giant chart containing everything.** Too many nodes prevent newcomers from seeing critical paths. Fix: multi-level hierarchy with indexes and drill-down links.
+2. **Arrows without clear meaning.** Responders confuse data flow with dependency direction. Fix: label edge types, direction, and legend; split graphs if needed.
+3. **Static images lacking node IDs or owners.** Impossible to pivot from failure to accountable team. Fix: structured metadata and deep links.
+4. **Relying solely on trace-generated dependency graphs.** Misses queues, data stores, DNS, startup, failover, and low-traffic paths. Fix: reconcile telemetry with configs and owner reviews.
+5. **Drawing only "normal" production.** Fails during canary issues, region failover, or feature-flag changes. Fix: capture key variants, regions, and versions.
+6. **Storing diagrams behind the same SSO prone to outages.** When identity breaks, teams lose lookup access. Fix: prepare controlled emergency access and drill it.
+7. **Letting links and owners rot.** Coordinators page the wrong team despite a pretty drawing. Fix: link to live on-call tools as source of truth and audit links periodically.
+8. **Updating diagrams without version history.** Cannot reconstruct system state at incident time. Fix: version maps and attach snapshots to incident tickets.
+9. **Treating graph edges as proof of causality.** Misdirects investigation or creates overconfident comms. Fix: verify using telemetry, timing, and hypothesis tests.
+10. **Using diagrams to authorize sensitive changes without reading runbooks.** Risks data loss or safety failures. Fix: link runbooks, decision authority, and pre/post-action checks.
 
-## 14. Bài tập thực hành: bản đồ cho hệ thống đặt lịch khám
+## 14. Practical Exercise: Map for an Appointment Booking System
 
-**Bối cảnh:** Một nền tảng đặt lịch có Web/Mobile, API Gateway, Identity, Appointment API, Slot Database, Payment Adapter, nhà cung cấp thanh toán, Event Bus, Notification Worker và SMS Provider. Nền tảng chạy tại hai region; chỉ một region có quyền ghi dữ liệu đặt lịch chính. Hành trình **đặt lịch trả trước** cần Identity, kiểm tra slot, xác nhận thanh toán và ghi lịch. Hành trình **đặt lịch trả tại cơ sở** bỏ qua Payment Adapter. SMS gửi bất đồng bộ sau khi lịch đã được xác nhận.
+**Context:** A booking platform has Web/Mobile, API Gateway, Identity, Appointment API, Slot Database, Payment Adapter, payment provider, Event Bus, Notification Worker, and SMS Provider. It runs in two regions; only one region has primary write authority for bookings. The **prepaid booking** journey requires Identity, slot check, payment confirmation, and saving the appointment. The **pay-at-clinic booking** journey skips Payment Adapter. SMS is sent asynchronously after booking confirmation.
 
-Người trực nhận cảnh báo “Appointment API 5xx increased” tại region A, nhưng ở cùng thời điểm Notification Worker có queue backlog; bộ phận hỗ trợ báo một số khách đã được chấp thuận thanh toán nhưng chưa thấy mã lịch.
+The on-call engineer receives an alert "Appointment API 5xx increased" in Region A, while Notification Worker shows queue backlog; support reports some users had payments approved without seeing an appointment code.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Vẽ **system context** và **service/dependency view** bằng Mermaid hoặc công cụ tương đương; ghi rõ **chiều mũi tên, nhãn sync/async**, các đường gọi bắt buộc và những nhánh có điều kiện.
-2. Vẽ một **deployment view** cho hai region, xác định vai trò của database primary/replica và chỉ ra thông tin **chưa biết** cần tìm trước khi quyết định failover.
-3. Tạo bảng tối thiểu gồm **node ID, environment, region, owner, on-call route, dashboard và runbook** cho Appointment API, Slot Database và Payment Adapter; dùng dữ liệu minh họa và đánh dấu điểm phải xác minh.
-4. Tạo ít nhất sáu cạnh có **source, target, loại, điều kiện, hậu quả khi lỗi và nguồn chứng cứ**. Bổ sung DNS, secrets hoặc networking là một phụ thuộc dùng chung có thể bị quên.
-5. Thiết kế đường tra cứu từ alert tới **bản đồ production → node → owner → dashboard → runbook**. Đề xuất cách truy cập nếu SSO không hoạt động.
-6. Trình bày cách dùng đồ thị để tránh suy đoán sai rằng backlog SMS là nguyên nhân trực tiếp của lỗi tạo lịch.
-7. Xác định tiêu chí khôi phục: đặt lịch trả trước/trả tại cơ sở thành công, không tạo lịch hoặc thu tiền trùng, backlog được xử lý theo cam kết và giao dịch pending đã được đối soát.
-8. Lập một buổi tabletop: giao bản đồ cho người trực chưa quen hệ thống, đo khả năng tìm kiếm và ghi ít nhất ba cải tiến có owner/hạn hoàn thành.
+1. Draw **system context** and **service/dependency views** using Mermaid or equivalent; clearly indicate **arrow direction, sync/async labels**, mandatory call paths, and conditional branches.
+2. Draw a **deployment view** for two regions, identify primary/replica database roles, and point out **unknowns** to check before deciding on failover.
+3. Create a minimal table with **node ID, environment, region, owner, on-call route, dashboard, and runbook** for Appointment API, Slot Database, and Payment Adapter; use illustrative data and flag items needing verification.
+4. Document at least six edges with **source, target, type, condition, failure consequence, and evidence source**. Add DNS, secrets, or networking as an easily forgotten shared dependency.
+5. Design a lookup path from alert to **production map → node → owner → dashboard → runbook**. Propose access options if SSO is down.
+6. Explain how to use the graph to avoid falsely assuming SMS backlog directly caused booking failures.
+7. Define recovery criteria: prepaid/pay-at-clinic bookings succeed, no duplicate bookings or double charges, backlog drains per commitment, and pending transactions are reconciled.
+8. Plan a tabletop session: hand the map to an unfamiliar responder, measure lookup ability, and log at least three improvements with owners/due dates.
 
-**Gợi ý tự đối chiếu:**
+**Self-check hints:**
 
-- Tính “bắt buộc” phải gắn với **nhánh trả trước/trả tại cơ sở**, không gắn vĩnh viễn cho toàn bộ Appointment API.
-- Event Bus và SMS có thể là hậu xử lý **không chặn xác nhận lịch** trong mô hình đề bài; backlog SMS vẫn là vấn đề cần xử lý và giám sát riêng.
-- Khi người dùng đã bị chấp thuận thanh toán nhưng lịch chưa có, phải **đối soát và kiểm tra idempotency**; không retry giao dịch mù quáng.
-- Bản đồ hai region phải làm rõ **đường ghi, trạng thái replication và quyền promote**. Không suy ra region B sẵn sàng ghi chỉ từ việc có một replica.
-- Nếu chưa có bằng chứng cho cạnh phụ thuộc hoặc quy trình failover, đánh dấu **chưa xác minh** thay vì vẽ như cấu hình đã chắc chắn đúng.
+- "Mandatory" must be tied to **prepaid vs. pay-at-clinic branches**, not permanently attached to all of Appointment API.
+- Event Bus and SMS may be post-processing steps that **do not block booking confirmation** in this prompt; SMS backlog remains a separate issue to monitor and resolve.
+- When payment is approved without an appointment, **reconcile and check idempotency**; do not blindly retry transactions.
+- The two-region map must clarify **write path, replication lag, and promotion authority**. Never assume Region B is write-ready just because a replica exists.
+- If evidence is missing for an edge or failover procedure, mark it **unverified** instead of drawing it as confirmed configuration.
 
-## 15. Checklist nghiệm thu bản đồ có thể tra cứu
+## 15. Acceptance Checklist for a Searchable Map
 
-- [ ] Có **sơ đồ tổng quan** đúng phạm vi và các sơ đồ chi tiết cho service, deployment, data/event flow quan trọng.
-- [ ] Các nút có **mã định danh ổn định**, environment, region và trạng thái vòng đời; có thể tìm từ nhãn cảnh báo.
-- [ ] Các mũi tên có **quy ước chiều và loại quan hệ**, chú giải không phụ thuộc màu.
-- [ ] Các phụ thuộc quan trọng gồm **đồng bộ, bất đồng bộ, dữ liệu, hạ tầng, control plane, vendor** và điều kiện kích hoạt.
-- [ ] Có cách **xem upstream/downstream**, nhánh theo region, version hoặc feature flag khi cần.
-- [ ] Có **owner, tuyến trực và escalation** thông qua nguồn dữ liệu đang hoạt động.
-- [ ] Có link tới **dashboard, log/trace, runbook và kiểm tra khôi phục** của dịch vụ.
-- [ ] Có **nguồn dữ liệu chuẩn**, phiên bản, thời điểm review, tình trạng xác minh và cách tái dựng bản đồ ở thời điểm incident.
-- [ ] Có quy trình cập nhật khi **thay đổi kiến trúc, triển khai và sau incident**; các cạnh chưa chắc chắn được gắn cờ.
-- [ ] Quyền truy cập phù hợp và có phương án **truy cập khẩn**, không phơi lộ secrets hay dữ liệu khách hàng.
-- [ ] Người trực không tham gia vẽ sơ đồ đã **diễn tập tìm map, owner, downstream và runbook** thành công.
-- [ ] Việc dùng sơ đồ để đánh giá impact, điều tra và xác nhận khôi phục dựa trên **bằng chứng thực tế**, không chỉ suy đoán từ nét vẽ.
+- [ ] Has a properly scoped **overview diagram** and detail diagrams for key services, deployments, and data/event flows.
+- [ ] Nodes have **stable identifiers**, environment, region, and lifecycle state; searchable from alert labels.
+- [ ] Arrows follow **direction and relationship-type conventions**, with a color-independent legend.
+- [ ] Critical dependencies cover **sync, async, data, infrastructure, control plane, vendors**, and activation conditions.
+- [ ] Supports **viewing upstreams/downstreams**, and regional, version, or feature-flag variants where needed.
+- [ ] Lists **owners, on-call routes, and escalations** via active data sources.
+- [ ] Links to service **dashboards, logs/traces, runbooks, and recovery checks**.
+- [ ] Records **authoritative source, version, review timestamp, verification status**, and how to reconstruct the map at incident time.
+- [ ] Has update workflows for **architecture changes, deployments, and post-incidents**; uncertain edges are flagged.
+- [ ] Access permissions are appropriate with an **emergency access** plan, exposing no secrets or customer data.
+- [ ] Responders uninvolved in drawing the diagram have **successfully drilled finding maps, owners, downstreams, and runbooks**.
+- [ ] Using the map for impact assessment, investigation, and recovery confirmation relies on **actual evidence**, not just guesses from diagram lines.
 
-**Điểm cốt lõi:** Một bản đồ sẵn sàng ứng phó cho phép người xử lý đi nhanh từ **triệu chứng → đúng dịch vụ và vùng → phụ thuộc có thể liên quan → owner/on-call → nguồn kiểm chứng → runbook → bằng chứng khôi phục**. Khi sơ đồ có thể tra cứu, được kiểm chứng và cập nhật qua thay đổi lẫn postmortem, nó mới thực sự hỗ trợ Incident Command, giảm thời gian chẩn đoán và giúp các đội phối hợp hiệu quả trong sự cố.
+**Core point:** A response-ready map lets responders move rapidly from **symptom → right service and region → potentially related dependencies → owner/on-call → verification source → runbook → recovery evidence**. Only when diagrams are searchable, verified, and updated through changes and postmortems do they genuinely support Incident Command, shorten diagnosis time, and help teams coordinate effectively during incidents.

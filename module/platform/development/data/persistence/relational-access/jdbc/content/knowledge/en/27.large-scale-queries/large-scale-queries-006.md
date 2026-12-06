@@ -1,13 +1,13 @@
-# Giữ kết nối và giao dịch trong suốt thời gian tiêu thụ kết quả trong JDBC
+# Holding Connections and Transactions Open While Consuming Results in JDBC
 
-## 1. Bài toán: truy vấn trả hàng triệu bản ghi nhưng ứng dụng phải xử lý từng hàng
+## 1. The problem: a query returns millions of records while the app must process row by row
 
-Giả sử một ứng dụng Java cần xuất dữ liệu của 5 triệu đơn hàng để tính tổng, xây dựng báo cáo hoặc chuyển sang một hệ thống phân tích. Nếu gọi `PreparedStatement.executeQuery()` rồi dùng `ResultSet.next()`, ứng dụng có thể **xử lý từng hàng** mà không phải chủ động tạo `List<Order>` chứa toàn bộ kết quả. Cách làm này đặc biệt quan trọng trong chương **Truy vấn quy mô lớn**.
+Suppose a Java application needs to export 5 million orders to compute totals, build a report, or feed an analytics system. By calling `PreparedStatement.executeQuery()` and using `ResultSet.next()`, the application can **process row by row** without explicitly creating a `List<Order>` holding the entire result. This pattern is especially important in the **Large-scale Queries** chapter.
 
-Tuy nhiên, một thiết kế tưởng chừng hợp lý có thể gây lỗi:
+However, a seemingly reasonable design causes a bug:
 
 ```java
-// SAI: ResultSet được trả ra sau khi Connection và Statement đã đóng.
+// WRONG: ResultSet is returned after Connection and Statement have closed.
 ResultSet findOrders(DataSource dataSource) throws SQLException {
     try (Connection connection = dataSource.getConnection();
          PreparedStatement statement = connection.prepareStatement(
@@ -18,19 +18,19 @@ ResultSet findOrders(DataSource dataSource) throws SQLException {
 }
 ```
 
-Đối tượng `ResultSet` được trả về về mặt cú pháp, nhưng khối `try-with-resources` đã đóng nó và các tài nguyên liên quan. Caller không còn một tập kết quả hợp lệ để đọc.
+The `ResultSet` reference is returned syntactically, yet the `try-with-resources` block has already closed it and its associated resources. The caller no longer has a valid result set to read.
 
-Ngay cả khi bỏ `ResultSet` ra khỏi khối `try`, việc đóng `Statement` hoặc `Connection` quá sớm vẫn có thể đóng cursor trên DB. Nếu chỉ dựa vào việc một driver tình cờ đã nạp toàn bộ dữ liệu vào bộ nhớ để tiếp tục đọc được, chương trình sẽ phụ thuộc vào hành vi triển khai không ổn định.
+Even if `ResultSet` is omitted from the `try` header, closing `Statement` or `Connection` too early can still close the DB cursor. Relying on a driver that happens to preload everything into memory so reading still works ties the program to fragile implementation behavior.
 
-**Nguyên tắc trung tâm của bài học:**
+**Central principle of this lesson:**
 
-> Với một tập kết quả được tiêu thụ dần qua JDBC, phải duy trì `ResultSet`, `Statement`, `Connection` và — khi cursor/đặc tính nhất quán yêu cầu — **transaction** ở trạng thái phù hợp **cho tới khi kết thúc việc duyệt và xử lý dữ liệu**.
+> For a result set consumed incrementally via JDBC, `ResultSet`, `Statement`, `Connection`, and — when cursor or consistency semantics require it — the **transaction** must remain in an appropriate open state **until traversal and data processing finish**.
 
-Bài thuộc module **JDBC**: dùng driver, `DataSource`, `PreparedStatement`, `ResultSet`, SQL tham số hóa, quản lý kết nối, transaction, batching, lỗi và hiệu năng. Sau bài này, bạn sẽ biết khi nào cần giữ transaction mở, cách viết một API tiêu thụ dữ liệu theo từng hàng, tránh rò rỉ connection và cân bằng giữa truy vấn lớn với giới hạn tài nguyên.
+This lesson belongs to the **JDBC** module: using drivers, `DataSource`, `PreparedStatement`, `ResultSet`, parameterized SQL, connection management, transactions, batching, error handling, and performance. After this lesson, you will know when to hold a transaction open, how to write a row-by-row consumption API, avoid connection leaks, and balance large queries against resource limits.
 
-## 2. Vòng đời của một truy vấn tiêu thụ tuần tự
+## 2. Lifecycle of a sequentially consumed query
 
-Một truy vấn có kết quả lớn thường trải qua các bước:
+A query with a large result typically passes through these steps:
 
 ```mermaid
 sequenceDiagram
@@ -41,69 +41,69 @@ sequenceDiagram
     participant R as ResultSet
     A->>D: getConnection()
     D-->>A: Connection
-    A->>C: setAutoCommit(false) nếu cần transaction
+    A->>C: setAutoCommit(false) if transaction needed
     A->>C: prepareStatement(sql)
-    A->>S: bind tham số, setFetchSize()
+    A->>S: bind parameters, setFetchSize()
     A->>S: executeQuery()
     S-->>A: ResultSet
-    loop Khi còn hàng
+    loop While rows remain
         A->>R: next()
         R-->>A: true + current row
         A->>R: getXxx(...)
-        A->>A: xử lý DTO/aggregate của hàng
+        A->>A: process DTO/aggregate for row
     end
     A->>R: close()
     A->>S: close()
-    alt Thành công
-        A->>C: commit() nếu quản lý transaction
-    else Lỗi
-        A->>C: rollback() nếu cần
+    alt Success
+        A->>C: commit() if managing transaction
+    else Failure
+        A->>C: rollback() if needed
     end
-    A->>C: close() / trả về pool
+    A->>C: close() / return to pool
 ```
 
-Các điểm cần hiểu:
+Points to understand:
 
-- `executeQuery()` trả `ResultSet`, nhưng **không bảo đảm** tất cả các hàng đã được chuyển từ DB sang JVM vào thời điểm phương thức trả về. Driver có thể lấy dữ liệu từng đợt, sử dụng server cursor hoặc đệm toàn bộ tùy cấu hình.
-- `ResultSet.next()` có thể phát sinh I/O và ném `SQLException` ngay ở hàng thứ 10.000, dù `executeQuery()` đã thành công.
-- `Statement.close()` thường đóng các `ResultSet` do statement tạo; `Connection.close()` có thể làm các result set và cursor liên quan mất hiệu lực.
-- Khi có transaction tường minh, thao tác `commit()` hoặc `rollback()` có thể khiến cursor bị đóng, phụ thuộc **holdability** và driver.
-- Với `DataSource` có pool, `Connection.close()` thường trả kết nối logic về pool, nhưng **không** có nghĩa dữ liệu của `ResultSet` đã được tách rời khỏi kết nối đó.
+- `executeQuery()` returns a `ResultSet`, yet **does not guarantee** all rows have transferred from DB to JVM when the method returns. Depending on configuration, the driver may fetch in batches, use a server cursor, or buffer everything.
+- `ResultSet.next()` can perform I/O and throw `SQLException` at the 10,000th row, even though `executeQuery()` succeeded.
+- `Statement.close()` typically closes `ResultSet`s created by that statement; `Connection.close()` can invalidate associated result sets and cursors.
+- Within an explicit transaction, calling `commit()` or `rollback()` can close cursors, depending on **holdability** and driver behavior.
+- With a pooled `DataSource`, `Connection.close()` usually returns the logical connection to the pool, yet **does not** detach the `ResultSet`'s data from that connection.
 
-### 2.1. Đọc theo từng hàng không đồng nghĩa driver luôn streaming
+### 2.1. Reading row by row does not mean the driver always streams
 
-Hai mẫu sau khác nhau về **bộ nhớ do code ứng dụng sử dụng**:
+These two patterns differ in **memory used by application code**:
 
 ```java
-// Tích lũy toàn bộ hàng tại Java.
+// Accumulates every row in Java.
 List<OrderRow> rows = new ArrayList<>();
 while (rs.next()) {
     rows.add(mapOrder(rs));
 }
 
-// Xử lý từng hàng, không giữ toàn bộ DTO.
+// Processes row by row without keeping all DTOs.
 while (rs.next()) {
     process(mapOrder(rs));
 }
 ```
 
-Mẫu thứ hai có thể giữ số lượng DTO đang dùng rất nhỏ, nhưng driver vẫn **có thể đệm dữ liệu**. Muốn biết query thực sự dùng server-side cursor/fetch theo từng đợt hay không, cần xem driver và cấu hình, đo bộ nhớ, lưu lượng mạng và cách hoạt động của DB.
+The second pattern keeps active DTO count tiny, yet the driver **may still buffer data**. To know whether the query actually uses a server-side cursor or batched fetch, check driver documentation and settings, and measure memory, network traffic, and DB activity.
 
-`mapOrder` và `process` trong đoạn trên là các hàm minh họa do ứng dụng định nghĩa.
+`mapOrder` and `process` above are illustrative application-defined helpers.
 
-## 3. Mối quan hệ giữa ResultSet, Connection và transaction
+## 3. Relationship among ResultSet, Connection, and transaction
 
-### 3.1. Auto-commit mặc định và thời điểm kết thúc giao dịch
+### 3.1. Default auto-commit and when transactions end
 
-Theo JDBC, `Connection` mới thường ở chế độ `autoCommit=true`. Trong chế độ này, một statement được commit khi hoàn thành theo hợp đồng JDBC. Với statement trả `ResultSet`, việc hoàn thành có liên quan đến thời điểm **đã lấy hết kết quả hoặc đóng ResultSet**; tuy nhiên cách cursor được giữ và việc driver đệm dữ liệu có thể khác nhau.
+In JDBC, a newly obtained `Connection` usually starts with `autoCommit=true`. In this mode, a statement commits upon completion per the JDBC contract. For statements returning a `ResultSet`, completion relates to when **all rows have been retrieved or the ResultSet is closed**; however, how cursors are held and whether the driver buffers data can differ.
 
-Đối với truy vấn chỉ đọc có kết quả nhỏ, chế độ auto-commit mặc định thường đủ. Nhưng một số driver cần **transaction tường minh** để hỗ trợ cursor lấy hàng từng đợt. Ví dụ điển hình là cấu hình cursor-based fetching của PostgreSQL JDBC, thường yêu cầu connection không ở auto-commit cùng với fetch size dương và loại result set phù hợp.
+For small read-only queries, default auto-commit is usually sufficient. Some drivers, however, require an **explicit transaction** to support batched cursor fetching. A classic example is PostgreSQL JDBC's cursor-based fetching configuration, which typically requires `autoCommit=false` along with a positive fetch size and a matching result set type.
 
-**Không suy ra quy tắc này áp dụng cho mọi DB**: MySQL Connector/J, SQL Server JDBC, Oracle JDBC và các driver khác có cơ chế đọc lớn, tính chất fetch và điều kiện streaming riêng.
+**Do not generalize this rule to every DB**: MySQL Connector/J, SQL Server JDBC, Oracle JDBC, and other drivers each have their own large-read mechanisms, fetch semantics, and streaming prerequisites.
 
-### 3.2. Transaction phải sống tới đâu?
+### 3.2. How long must the transaction live?
 
-Khi cần cursor gắn với transaction, trình tự an toàn là:
+When a cursor depends on a transaction, the safe sequence is:
 
 ```text
 getConnection()
@@ -114,21 +114,21 @@ prepareStatement(... TYPE_FORWARD_ONLY, CONCUR_READ_ONLY)
     |
 executeQuery()
     |
-  next() -> xử lý
-  next() -> xử lý
+  next() -> process
+  next() -> process
   ...
-  next() -> false   (đã tiêu thụ hết)
+  next() -> false   (exhausted)
     |
 close(ResultSet)
 close(PreparedStatement)
     |
-commit() hoặc rollback()
+commit() or rollback()
     |
-khôi phục trạng thái nếu cần
+restore state if needed
 close(Connection)
 ```
 
-Tuyệt đối tránh:
+Strictly avoid:
 
 ```text
 executeQuery()
@@ -137,19 +137,19 @@ commit()
 next(), next(), ...
 ```
 
-Sau `commit()`, cursor có thể không còn hợp lệ. Dù driver hỗ trợ `HOLD_CURSORS_OVER_COMMIT`, dùng đặc tính đó **không phải lý do mặc định** để commit giữa chừng: hành vi giữ cursor, bộ nhớ và tính nhất quán dữ liệu vẫn cần được chứng minh.
+After `commit()`, the cursor may no longer be valid. Even if a driver supports `HOLD_CURSORS_OVER_COMMIT`, that capability is **no default reason** to commit mid-read: cursor retention, memory usage, and data consistency still require verification.
 
-**Phân biệt:** “Giữ connection” và “giữ transaction” là hai quyết định liên quan nhưng không đồng nhất. Có truy vấn chỉ cần connection còn mở; có kiểu cursor cần cả transaction còn sống. Hãy chọn theo yêu cầu của driver và tính nhất quán nghiệp vụ.
+**Distinction:** "Holding a connection" and "holding a transaction" are related decisions, not identical ones. Some queries only need an open connection; some cursor modes require a live transaction as well. Decide based on driver requirements and business consistency.
 
-### 3.3. Một connection không thể tự do được chia sẻ cho nhiều luồng
+### 3.3. A single connection cannot be freely shared across threads
 
-`Connection`, `PreparedStatement` và `ResultSet` có trạng thái. Khi một thread đang duyệt `rs.next()`, thread khác không nên đồng thời commit/rollback/đóng cùng connection hoặc điều khiển chính statement đó theo cách không được driver bảo đảm.
+`Connection`, `PreparedStatement`, and `ResultSet` are stateful. While one thread iterates `rs.next()`, another thread must not concurrently commit, rollback, or close the same connection, or manipulate that statement in ways not guaranteed by the driver.
 
-Trong ứng dụng xử lý song song, đừng gửi một `ResultSet` cho nhiều worker thread để cùng đọc. Nếu cần phân chia công việc, có thể biến mỗi hàng thành DTO rồi chuyển sang một queue **có giới hạn** hoặc phân chia truy vấn thành các vùng khóa với transaction riêng, nhưng phải kiểm soát tính nhất quán và thứ tự.
+In parallel applications, never hand one `ResultSet` to multiple worker threads to read together. To parallelize work, map each row to a DTO and pass it into a **bounded** queue, or partition the query into key ranges across separate transactions, while controlling consistency and ordering.
 
-## 4. Chuẩn bị ví dụ: quét đơn hàng theo thứ tự khóa
+## 4. Setting up an example: scanning orders in key order
 
-Giả sử bảng có cấu trúc logic:
+Suppose a table has this logical structure:
 
 ```sql
 CREATE TABLE orders (
@@ -159,7 +159,7 @@ CREATE TABLE orders (
 );
 ```
 
-DDL trên là ví dụ khái quát; cú pháp và giới hạn kiểu có thể thay đổi theo DB. Ứng dụng cần quét mọi đơn hàng có khóa lớn hơn một giá trị đầu vào:
+This DDL is an illustrative outline; exact syntax and type limits vary across DBs. The application needs to scan all orders whose key exceeds an input threshold:
 
 ```sql
 SELECT order_id, total_amount
@@ -168,20 +168,20 @@ WHERE order_id > ?
 ORDER BY order_id
 ```
 
-Hai lý do lựa chọn SQL này:
+Two reasons for this SQL design:
 
-1. `WHERE order_id > ?` cho phép giới hạn phạm vi và dùng `PreparedStatement.setLong(...)` thay vì nối trực tiếp giá trị vào SQL.
-2. `ORDER BY order_id` làm thứ tự duyệt xác định trong một lần truy vấn. Khi phân chia dữ liệu theo khóa ở các giai đoạn khác, đây cũng là cơ sở để tránh phụ thuộc vào thứ tự trả ngẫu nhiên của DB.
+1. `WHERE order_id > ?` bounds the range and uses `PreparedStatement.setLong(...)` instead of concatenating values into SQL.
+2. `ORDER BY order_id` makes traversal deterministic within a single query execution. When partitioning data by key in other scenarios, it also avoids depending on arbitrary DB return order.
 
-Không thêm `SELECT *` khi chỉ cần hai cột: các cột BLOB/CLOB hoặc chuỗi dài không cần thiết làm tăng lượng dữ liệu truyền và bộ nhớ.
+Never add `SELECT *` when only two columns are needed: unneeded BLOB/CLOB columns or long strings inflate network transfer and memory usage.
 
-## 5. Ví dụ Java đầy đủ: tiêu thụ từng hàng bên trong transaction
+## 5. Complete Java example: row-by-row consumption inside a transaction
 
-Đây là một mẫu **callback**: API bên ngoài cung cấp hàm xử lý mỗi hàng, còn tầng JDBC sở hữu hoàn toàn vòng đời của connection và transaction. Nhờ vậy, caller không bao giờ nhận một `ResultSet` đã đóng.
+This is a **callback** pattern: external callers supply the per-row handler, while the JDBC layer owns the entire lifecycle of the connection and transaction. Consequently, callers never receive a closed `ResultSet`.
 
-### 5.1. Triển khai với DataSource và PreparedStatement
+### 5.1. Implementation with DataSource and PreparedStatement
 
-Ví dụ Java 17+, JDBC chuẩn:
+Java 17+, standard JDBC example:
 
 ```java
 import javax.sql.DataSource;
@@ -215,8 +215,8 @@ public final class OrderScanner {
     }
 
     /**
-     * Đọc từng hàng trong một transaction tường minh.
-     * Caller xử lý DTO đồng bộ và không giữ lại ResultSet.
+     * Reads row by row inside an explicit transaction.
+     * Caller processes DTO synchronously and does not retain ResultSet.
      */
     public long scanAfter(
             long lastSeenId, RowHandler handler
@@ -224,12 +224,12 @@ public final class OrderScanner {
         Objects.requireNonNull(handler, "handler");
 
         try (Connection connection = dataSource.getConnection()) {
-            // Runner này tự sở hữu transaction.
-            // Nếu caller đã mở transaction, phải dùng một overload
-            // nhận Connection do caller sở hữu thay vì mở ở đây.
+            // This runner owns the transaction itself.
+            // If the caller already opened a transaction, provide an overload
+            // taking the caller-owned Connection instead of starting one here.
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "DataSource trả Connection đang manual transaction");
+                        "DataSource returned Connection already in manual transaction");
             }
             connection.setAutoCommit(false);
 
@@ -244,11 +244,11 @@ public final class OrderScanner {
                         ResultSet.TYPE_FORWARD_ONLY,
                         ResultSet.CONCUR_READ_ONLY)) {
 
-                    // Đây là hint; driver có thể xử lý khác nhau.
+                    // This is a hint; drivers may behave differently.
                     ps.setFetchSize(200);
 
-                    // Áp dụng cho thực thi statement theo hỗ trợ
-                    // của driver; không phải deadline tổng cho vòng duyệt.
+                    // Applies to statement execution per driver support;
+                    // not a total deadline for the entire iteration loop.
                     ps.setQueryTimeout(60);
 
                     ps.setLong(1, lastSeenId);
@@ -258,25 +258,25 @@ public final class OrderScanner {
                             long id = rs.getLong("order_id");
                             if (rs.wasNull()) {
                                 throw new SQLException(
-                                        "order_id không được NULL");
+                                        "order_id must not be NULL");
                             }
 
                             BigDecimal amount =
                                     rs.getBigDecimal("total_amount");
                             if (amount == null) {
                                 throw new SQLException(
-                                        "total_amount không được NULL");
+                                        "total_amount must not be NULL");
                             }
 
-                            // DTO chỉ chứa giá trị, không giữ JDBC resources.
+                            // DTO holds only values, no JDBC resources.
                             handler.accept(new OrderRow(id, amount));
                             consumed++;
                         }
                     }
                 }
 
-                // Chỉ commit sau khi ResultSet/Statement đã đóng
-                // và toàn bộ callback hoàn tất.
+                // Commit only after ResultSet/Statement have closed
+                // and every callback invocation has completed.
                 connection.commit();
                 resolved = true;
                 return consumed;
@@ -292,9 +292,9 @@ public final class OrderScanner {
 
                 throw failure;
             } finally {
-                // Chỉ khôi phục autoCommit nếu commit/rollback
-                // đã thành công; bật autoCommit khi transaction còn
-                // mở có thể gây commit ngoài ý muốn.
+                // Restore autoCommit only if commit/rollback succeeded;
+                // enabling autoCommit while a transaction remains open
+                // could trigger an unintended commit.
                 if (resolved) {
                     try {
                         connection.setAutoCommit(true);
@@ -312,25 +312,25 @@ public final class OrderScanner {
 }
 ```
 
-**Giải thích các điểm thiết kế:**
+**Explanation of design points:**
 
-- `Connection` được mở **trước** khi tạo statement và sống đến **sau** lần `rs.next()` cuối cùng.
-- `setAutoCommit(false)` tạo ngữ cảnh transaction tường minh, phù hợp với những driver yêu cầu giao dịch để giữ server cursor.
-- `TYPE_FORWARD_ONLY` và `CONCUR_READ_ONLY` nói rõ yêu cầu chỉ tiến tới trước và chỉ đọc. Chúng không tự bảo đảm driver sẽ streaming.
-- `setFetchSize(200)` là **gợi ý kích thước lấy hàng**; không phải giới hạn tổng số hàng và không phải cam kết giới hạn bộ nhớ 200 DTO.
-- `setQueryTimeout(60)` là một cơ chế thời hạn của statement; ở một số driver, nó không giới hạn toàn bộ thời gian xử lý dữ liệu ở Java hoặc từng lần gọi `ResultSet.next()`.
-- `ResultSet` và `PreparedStatement` đóng **trước** `commit()`, tránh dựa vào cursor còn sống sau commit.
-- Nếu getter, `next()` hoặc `handler.accept(...)` ném lỗi, tầng sở hữu transaction sẽ thử rollback. Khi rollback cũng thất bại, lỗi thứ hai được gắn vào exception ban đầu bằng `addSuppressed(...)`.
-- Nếu `commit()` báo lỗi kết nối, trạng thái commit có thể **chưa chắc chắn**; việc thử rollback không chứng minh transaction chưa được commit trước khi kết nối đứt.
-- `try-with-resources` đóng hoặc trả connection về pool kể cả khi callback thất bại. Trong môi trường pooled connection, phải tuân theo chính sách cấu hình và reset trạng thái của pool.
+- `Connection` is opened **before** preparing the statement and lives **past** the final `rs.next()`.
+- `setAutoCommit(false)` establishes an explicit transaction context, suitable for drivers requiring a transaction to maintain a server cursor.
+- `TYPE_FORWARD_ONLY` and `CONCUR_READ_ONLY` declare forward-only, read-only intent. By themselves, they do not guarantee driver streaming.
+- `setFetchSize(200)` is a **fetch-batch hint**, neither a total row limit nor a promise of capping memory at 200 DTOs.
+- `setQueryTimeout(60)` is a statement-level time limit; on some drivers, it does not cover total Java processing time or individual `ResultSet.next()` calls.
+- `ResultSet` and `PreparedStatement` close **before** `commit()`, avoiding reliance on cursors outliving commit.
+- If a getter, `next()`, or `handler.accept(...)` throws, the transaction owner attempts a rollback. If rollback also fails, the secondary exception is attached via `addSuppressed(...)`.
+- If `commit()` throws a connection error, commit outcome may be **indeterminate**; attempting rollback does not prove the transaction had not already committed before the link dropped.
+- `try-with-resources` closes or returns the connection to the pool even if the callback throws. In pooled environments, follow pool configuration and state-reset policies.
 
-Đoạn mã giả định DataSource cấp connection có `autoCommit=true`. Nếu ứng dụng dùng framework transaction manager hoặc cấu hình pool mặc định `autoCommit=false`, **không được mở một transaction lồng mới tùy tiện**. Khi đó nên chuyển phần quét dữ liệu thành phương thức nhận `Connection` do transaction owner cấp và để owner quyết định commit/rollback.
+The code assumes `DataSource` yields connections with `autoCommit=true`. If the application uses a framework transaction manager or a pool defaulting to `autoCommit=false`, **never arbitrarily start a nested transaction**. Instead, accept a `Connection` supplied by the transaction owner and let the owner decide commit/rollback.
 
-Một số driver có thể ném `SQLFeatureNotSupportedException` cho `setFetchSize`, `setQueryTimeout` hoặc tổ hợp kiểu result set được yêu cầu. Cần xác định chính xác tính năng được hỗ trợ; không bắt mọi `SQLException` rồi âm thầm coi như thành công.
+Some drivers throw `SQLFeatureNotSupportedException` for `setFetchSize`, `setQueryTimeout`, or the requested result set type/concurrency combination. Verify supported capabilities explicitly; never catch every `SQLException` and silently treat it as success.
 
-### 5.2. Gọi scanner mà không xây List hàng triệu phần tử
+### 5.2. Calling the scanner without building a million-element List
 
-Ví dụ tính tổng tiền và đếm hàng bằng accumulator nhỏ:
+Example summing amounts and counting rows with a small accumulator:
 
 ```java
 import java.math.BigDecimal;
@@ -347,21 +347,21 @@ long scanned = scanner.scanAfter(0L, order -> {
     summary.total = summary.total.add(order.totalAmount());
 });
 
-// Khi scanAfter trả về bình thường, ResultSet đã tiêu thụ,
-// transaction đã kết thúc và Connection đã đóng/trả về pool.
+// When scanAfter returns normally, ResultSet is consumed,
+// transaction has ended, and Connection is closed/returned to pool.
 System.out.println(
         "Scanned=" + scanned
         + ", rows=" + summary.rows
         + ", total=" + summary.total);
 ```
 
-`scanner` là `OrderScanner` đã được tạo bằng `DataSource` phù hợp; `SummaryAccumulator` là một kiểu nội bộ nhỏ. Ví dụ lưu **một số đếm và một số tổng**, thay vì giữ toàn bộ các đơn hàng trong một collection.
+`scanner` is an `OrderScanner` constructed with a suitable `DataSource`; `SummaryAccumulator` is a tiny internal holder. The example keeps **one counter and one sum**, instead of retaining all orders in a collection.
 
-Có thể thực hiện tổng ngay trong SQL bằng `SUM(total_amount)` nếu chỉ cần kết quả tổng và DB có thể làm hiệu quả hơn. Ví dụ quét từng hàng được chọn ở đây để minh họa trường hợp **nghiệp vụ thật sự cần xử lý riêng từng bản ghi**, chẳng hạn biến đổi, kiểm tra hoặc xuất dữ liệu.
+Summing can be pushed straight into SQL via `SUM(total_amount)` if only the aggregate is needed and the DB can compute it efficiently. Row-by-row scanning is shown here to illustrate cases where **business logic genuinely needs per-record handling**, such as transformation, validation, or export.
 
-### 5.3. Vì sao callback phải xử lý đồng bộ?
+### 5.3. Why must callbacks process synchronously?
 
-Không nên viết:
+Avoid writing:
 
 ```java
 scanner.scanAfter(0L, order -> {
@@ -369,200 +369,200 @@ scanner.scanAfter(0L, order -> {
 });
 ```
 
-Mẫu trên không làm DB xử lý song song một cách an toàn; nó chỉ đẩy công việc tới executor và có thể tích lũy hàng triệu task trong bộ nhớ. Scanner sẽ kết thúc/đóng connection khi đã gọi hết callback, trong khi các tác vụ chưa chắc đã hoàn thành.
+This pattern does not safely parallelize DB work; it simply queues tasks into an executor and can accumulate millions of pending tasks in memory. The scanner will finish and close the connection once every callback returns, while submitted tasks may not yet be complete.
 
-Một callback có thể đưa **DTO bất biến** vào hàng đợi có backpressure, nhưng nếu việc xử lý downstream cần là một phần của chính transaction, phải hoàn tất và kiểm tra kết quả trước khi commit. Nếu downstream là HTTP, message broker hoặc file, rollback JDBC **không hoàn tác** những tác động bên ngoài đó.
+A callback can push **immutable DTOs** into a backpressure-bounded queue, yet if downstream work must be part of the same transaction, it must finish and be verified before commit. If downstream is HTTP, a message broker, or a file, JDBC rollback **does not undo** those external side effects.
 
-## 6. Các anti-pattern về vòng đời tài nguyên
+## 6. Resource lifecycle anti-patterns
 
-### 6.1. Trả ResultSet ra ngoài khối try-with-resources
+### 6.1. Returning ResultSet outside try-with-resources
 
 ```java
 ResultSet load() throws SQLException {
     try (Connection connection = dataSource.getConnection();
          PreparedStatement ps = connection.prepareStatement(SQL)) {
-        return ps.executeQuery(); // Sai: ps/connection sắp đóng.
+        return ps.executeQuery(); // Wrong: ps/connection are about to close.
     }
 }
 ```
 
-`ResultSet` phụ thuộc statement và connection. Giải pháp: **ánh xạ dữ liệu và gọi callback bên trong phạm vi tài nguyên đang mở**, rồi trả DTO, tổng hợp hoặc kết quả độc lập.
+`ResultSet` depends on both statement and connection. Fix: **map data and invoke callbacks inside the open resource scope**, then return DTOs, aggregates, or independent results.
 
-### 6.2. Trả Java Stream lười rồi đóng Connection
+### 6.2. Returning a lazy Java Stream after closing Connection
 
 ```java
 Stream<OrderRow> streamOrders() throws SQLException {
     try (Connection connection = dataSource.getConnection();
          PreparedStatement ps = connection.prepareStatement(SQL);
          ResultSet rs = ps.executeQuery()) {
-        return createLazyStream(rs); // Sai về vòng đời.
+        return createLazyStream(rs); // Broken lifecycle.
     }
 }
 ```
 
-Một `Stream` lười không xử lý dữ liệu tại thời điểm trả về. Khi caller thực hiện `stream.forEach(...)`, `ResultSet` đã đóng.
+A lazy `Stream` does not consume data upon return. By the time the caller runs `stream.forEach(...)`, `ResultSet` is already closed.
 
-Nếu thực sự cần API lazy, phải thiết kế một đối tượng `AutoCloseable` sở hữu **cả Connection, Statement, ResultSet** và buộc caller dùng `try-with-resources`. Ngoài ra còn cần cách đóng khi duyệt hết, khi callback lỗi, khi caller hủy giữa chừng và khi stream không được tiêu thụ. Mô hình callback ở mục 5 tránh phần lớn rủi ro đó.
+If a lazy API is truly needed, design an `AutoCloseable` wrapper owning **Connection, Statement, and ResultSet together** and require callers to use `try-with-resources`. You also need cleanup on exhaustion, callback error, early termination, and unconsumed streams. The callback pattern in section 5 avoids most of those hazards.
 
-### 6.3. Commit ngay sau executeQuery rồi mới duyệt
+### 6.3. Committing right after executeQuery before iterating
 
 ```java
 connection.setAutoCommit(false);
 ResultSet rs = ps.executeQuery();
 
-connection.commit(); // Sai nếu cursor cần transaction còn sống.
+connection.commit(); // Wrong if cursor requires a live transaction.
 
 while (rs.next()) {
-    // Driver có thể báo cursor đã bị đóng.
+    // Driver may report the cursor is already closed.
 }
 ```
 
-Giải pháp: xử lý hết hàng, đóng `ResultSet`/`PreparedStatement` rồi commit. Đối với các DB có holdable cursor, vẫn phải kiểm tra ngữ nghĩa và chi phí, không dựa vào đó làm mặc định.
+Fix: finish reading all rows, close `ResultSet`/`PreparedStatement`, and then commit. Even on DBs offering holdable cursors, inspect semantics and overhead rather than relying on them by default.
 
-### 6.4. Đóng Connection trong repository con
+### 6.4. Closing Connection in a child repository
 
-Một API scanner đang dùng transaction của service không thể để hàm xử lý từng hàng tự gọi `connection.close()`. Repository con cũng không được tự `commit()` hay `rollback()` trên connection của caller. Một chủ sở hữu phải quản lý ranh giới transaction, các tầng còn lại chỉ **mượn** connection nếu cần.
+A scanner API participating in a service's transaction must not let a per-row handler call `connection.close()`. Nor may a child repository call `commit()` or `rollback()` on a caller-owned connection. One owner manages transaction boundaries; subordinate layers only **borrow** the connection when needed.
 
-### 6.5. Gọi getConnection() cho mỗi hàng
+### 6.5. Calling getConnection() for every row
 
 ```java
 while (rs.next()) {
     try (Connection other = dataSource.getConnection()) {
-        // Thêm một connection và query phụ cho từng hàng...
+        // Extra connection and secondary query for every single row...
     }
 }
 ```
 
-Đây là dạng N+1 query, tiêu thụ pool và tăng round-trip. Nếu số hàng lớn, hãy thiết kế SQL JOIN hoặc xử lý dữ liệu thành các nhóm, hoặc dùng một chiến lược phân lô riêng. Không giữ hàng triệu vòng lặp mượn connection mới trong khi một cursor lớn đang mở nếu không có lý do và giới hạn rõ ràng.
+This is an N+1 query pattern, draining the pool and multiplying round trips. For large row counts, use a SQL JOIN, batch lookup, or separate chunking strategy. Never borrow new connections across millions of loop iterations while a large cursor stays open unless there is a clear rationale and strict bound.
 
-## 7. Tương tác với fetch size, cursor và driver
+## 7. Interaction with fetch size, cursors, and drivers
 
-### 7.1. Fetch size là gợi ý chứ không phải cam kết
+### 7.1. Fetch size is a hint, not a guarantee
 
-`Statement.setFetchSize(int rows)` hoặc `ResultSet.setFetchSize(int rows)` đưa ra gợi ý số hàng nên lấy từ DB khi cần thêm dữ liệu:
+`Statement.setFetchSize(int rows)` or `ResultSet.setFetchSize(int rows)` hints how many rows to retrieve from the DB when more rows are needed:
 
 ```java
 ps.setFetchSize(200);
 ```
 
-Không nhầm:
+Do not confuse:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `setFetchSize(200)` | Gợi ý **mỗi đợt** lấy bao nhiêu hàng; driver có thể bỏ qua hoặc diễn giải riêng |
-| `setMaxRows(200)` | Đặt giới hạn **tổng số hàng** mà ResultSet có thể chứa theo hợp đồng API |
-| `setQueryTimeout(60)` | Thời hạn chạy câu lệnh theo driver, dùng **giây** |
-| `DataSource.setLoginTimeout(5)` | Thời gian chờ **thiết lập kết nối**, không giới hạn vòng đọc |
-| `ResultSet.TYPE_FORWARD_ONLY` | Định hướng con trỏ chỉ tiến tới trước, **không tự kích hoạt server cursor** |
+| `setFetchSize(200)` | Hints how many rows to fetch **per batch**; driver may ignore or interpret differently |
+| `setMaxRows(200)` | Caps **total rows** a ResultSet may contain per API contract |
+| `setQueryTimeout(60)` | Statement execution timeout per driver, in **seconds** |
+| `DataSource.setLoginTimeout(5)` | Timeout for **establishing a connection**, does not bound read loops |
+| `ResultSet.TYPE_FORWARD_ONLY` | Restricts cursor movement to forward-only, **does not enable server cursors by itself** |
 
-Một driver có thể trả kết quả theo từng đợt ngay cả khi `setFetchSize` không được gọi, hoặc đệm toàn bộ dù có hint. Với dữ liệu lớn, cần kiểm thử driver và đo bộ nhớ/throughput thực tế.
+A driver may stream rows in chunks even without `setFetchSize`, or buffer everything despite the hint. With large data, test your driver and measure real memory and throughput.
 
-### 7.2. Các hệ quản trị không có cùng điều kiện streaming
+### 7.2. Different DBMSs have different streaming prerequisites
 
-| Hệ thống / driver | Điều cần kiểm tra |
+| System / driver | What to verify |
 |---|---|
-| PostgreSQL JDBC | Cursor-based fetch thường cần `autoCommit=false`, fetch size dương, ResultSet kiểu forward-only và điều kiện query phù hợp |
-| MySQL Connector/J | Có các cơ chế và tùy chọn fetch/cursor riêng theo phiên bản, không nhất thiết chỉ gọi `setFetchSize(200)` là đủ |
-| Microsoft SQL Server JDBC | Cách driver quản lý server cursor và buffering khác; cần xem cấu hình/result set cụ thể |
-| Oracle JDBC | Cơ chế prefetch/fetch size và vòng đời cursor cần xác minh theo driver |
-| DB/driver khác | Không suy ra từ API chuẩn rằng RAM được giới hạn cứng hoặc cursor sẽ sống sau commit |
+| PostgreSQL JDBC | Cursor-based fetching typically requires `autoCommit=false`, positive fetch size, forward-only ResultSet, and compatible queries |
+| MySQL Connector/J | Has version-dependent fetch/cursor mechanisms and options; simply calling `setFetchSize(200)` is not necessarily enough |
+| Microsoft SQL Server JDBC | Driver's server-cursor and response-buffering handling differs; check specific properties/result-set types |
+| Oracle JDBC | Prefetch/fetch size mechanics and cursor lifecycle must be verified per driver |
+| Other DB/driver | Do not infer from standard APIs that RAM is hard-capped or cursors survive commit |
 
-Thông tin trên là **định hướng kiểm chứng**, không phải bảo đảm cho mọi phiên bản và cấu hình. Một số loại SQL, `ResultSet` cuộn được hoặc cấu hình pooling có thể khiến driver thực hiện theo cách khác với một `SELECT` forward-only đơn giản.
+The table above provides **verification guidance**, not guarantees across all versions and configurations. Certain SQL constructs, scrollable `ResultSet`s, or pooling configurations can alter driver behavior relative to a simple forward-only `SELECT`.
 
-### 7.3. Những yếu tố cần đo khi chọn fetch size
+### 7.3. What to measure when choosing fetch size
 
-Giả sử query trả hàng triệu bản ghi, mỗi hàng trung bình 200 byte (chỉ là ví dụ). Fetch size 200 gợi ý mỗi đợt có khoảng 40 KB dữ liệu hàng chưa tính protocol/metadata. Nhưng **không được suy ra heap chỉ dùng 40 KB**: driver có bộ đệm riêng, đối tượng Java có overhead, và callback có thể tạo thêm dữ liệu.
+Suppose a query returns millions of rows, averaging 200 bytes per row (illustrative). A fetch size of 200 suggests around 40 KB of row data per batch before protocol/metadata overhead. Yet **never conclude the heap only uses 40 KB**: drivers maintain internal buffers, Java objects have overhead, and callbacks may allocate additional data.
 
-Mức fetch size nhỏ có thể tạo nhiều lượt đi/về DB; mức lớn có thể tăng bộ nhớ và thời gian nhận một đợt. Hãy thử `100`, `500`, `1000` (chỉ là các ứng viên đo) trên dữ liệu thực để so sánh:
+Small fetch sizes can increase DB round trips; large ones raise memory and per-batch wait time. Test candidates like `100`, `500`, `1000` (purely test values) on real data to compare:
 
-- Số hàng/giây và tổng thời gian quét.
-- Peak heap và allocation rate của ứng dụng.
-- Round-trip/độ trễ network và mức tải DB.
-- Thời gian connection bị giữ trong pool.
-- Độ trễ khi hủy và khi có lỗi giữa vòng đọc.
-- Cách driver phản ứng khi callback cố tình chậm.
+- Rows/second and total scan duration.
+- Peak heap and application allocation rate.
+- Network round trips/latency and DB load.
+- Connection hold duration in the pool.
+- Latency on cancellation and mid-loop errors.
+- How the driver behaves when callbacks are deliberately slow.
 
-Không có một fetch size luôn tối ưu cho mọi hệ thống.
+No single fetch size is optimal for all systems.
 
-## 8. Transaction dài: đảm bảo đúng dữ liệu nhưng có chi phí
+## 8. Long transactions: ensuring data correctness comes at a price
 
-### 8.1. Transaction chỉ đọc vẫn có thể tiêu thụ tài nguyên
+### 8.1. Read-only transactions still consume resources
 
-Một truy vấn chỉ đọc rất dài có thể giữ connection và cursor trong nhiều phút hoặc nhiều giờ, và tùy DB/isolation còn giữ snapshot, tài nguyên MVCC, bộ nhớ server, khóa hoặc khả năng giải phóng phiên bản dữ liệu cũ.
+A very long read-only query can hold a connection and cursor for minutes or hours, and depending on the DB and isolation level, can retain snapshots, MVCC resources, server memory, locks, or block cleanup of old row versions.
 
-Do đó, việc giữ transaction mở cho tới khi kết quả được tiêu thụ là **điều kiện kỹ thuật khi cần cursor**, không phải lời khuyên “càng dài càng tốt”. Cần giảm thời gian quét, tránh những công việc không liên quan ở trong callback và cân nhắc phân đoạn truy vấn khi dữ liệu quá lớn.
+Thus, keeping a transaction open until results are consumed is a **technical prerequisite when cursors demand it**, not advice to "make transactions as long as possible." Shorten scan times, keep heavy unrelated work out of callbacks, and consider chunking queries when data is huge.
 
-### 8.2. Isolation level ảnh hưởng tính nhất quán
+### 8.2. Isolation levels affect consistency
 
-Các hằng JDBC:
+JDBC constants:
 
 - `Connection.TRANSACTION_READ_COMMITTED`.
 - `Connection.TRANSACTION_REPEATABLE_READ`.
 - `Connection.TRANSACTION_SERIALIZABLE`.
 
-Có thể ảnh hưởng cách dữ liệu được nhìn thấy trong transaction dài, nhưng ngữ nghĩa cụ thể khác nhau giữa DB. Không nên khẳng định rằng `REPEATABLE_READ` luôn bảo đảm cùng một kết quả cho mọi câu truy vấn tiếp theo hoặc rằng `READ_COMMITTED` luôn đủ để xuất một snapshot báo cáo cố định.
+These influence how data is seen during long transactions, though exact semantics differ across DBs. Do not claim that `REPEATABLE_READ` always gives identical results across subsequent queries or that `READ_COMMITTED` always suffices for exporting a fixed report snapshot.
 
-Nếu cần snapshot nhất quán giữa nhiều câu SQL hoặc trong một luồng quét dài, phải chọn isolation và ranh giới transaction theo hành vi của DB thực tế. Tầng sở hữu connection thiết lập isolation vào thời điểm hợp lệ, khôi phục trước khi trả vào pool nếu chính sách yêu cầu; repository con không tự ý thay isolation giữa khi quét.
+When a consistent snapshot is needed across multiple SQL statements or a long scan, pick isolation and transaction boundaries according to actual DB behavior. The connection owner sets isolation at a valid point and restores it before returning to the pool if policy requires; child repositories should not mutate isolation mid-scan.
 
-### 8.3. Holdability: commit có giữ ResultSet không?
+### 8.3. Holdability: does commit keep a ResultSet open?
 
-JDBC có:
+JDBC defines:
 
 - `ResultSet.CLOSE_CURSORS_AT_COMMIT`.
 - `ResultSet.HOLD_CURSORS_OVER_COMMIT`.
 
-Có thể kiểm tra `connection.getHoldability()`, `rs.getHoldability()` và metadata về hỗ trợ holdability. Chúng mô tả liệu cursor có được giữ qua commit theo khả năng driver/DB.
+You can check `connection.getHoldability()`, `rs.getHoldability()`, and metadata for holdability support. They indicate whether cursors stay open across commits per driver/DB capabilities.
 
-**Không xem holdability là giải pháp mặc định cho long-running export**: nếu cần giữ snapshot nhất quán hoặc driver không hỗ trợ, commit giữa chừng có thể gây lỗi hoặc thay đổi ngữ nghĩa. Trong code mục 5, mọi hàng được tiêu thụ và result set đã đóng trước khi commit, nên không phụ thuộc vào holdability.
+**Do not treat holdability as a default solution for long-running exports**: if a consistent snapshot is needed or the driver lacks support, committing mid-read can fail or change semantics. In section 5's code, all rows are consumed and the result set is closed before commit, so it does not depend on holdability.
 
-## 9. Khi người tiêu thụ chậm hơn nguồn dữ liệu
+## 9. When the consumer is slower than the data source
 
-### 9.1. Không làm I/O chậm tùy ý trong callback
+### 9.1. Do not perform arbitrary slow I/O inside callbacks
 
-Ví dụ:
+Example:
 
 ```java
 scanner.scanAfter(0L, order -> {
-    slowHttpClient.send(order); // Không nên gọi mạng chậm mỗi hàng
+    slowHttpClient.send(order); // Avoid slow per-row network calls
 });
 ```
 
-Đây là đoạn minh họa ý tưởng; `slowHttpClient` do ứng dụng cung cấp. Trong mô hình này, connection và transaction sẽ **bị giữ** cho tới khi mọi request HTTP kết thúc. Nếu phải gửi một triệu hàng và mỗi lần gọi mạng mất 50 ms, việc giữ cursor sẽ trở nên không phù hợp. Ngoài ra, rollback JDBC không thể hủy các request HTTP đã gửi.
+This snippet illustrates the concept; `slowHttpClient` is application-supplied. In this model, the connection and transaction stay **held** until every HTTP request finishes. Sending one million rows at 50 ms per network call makes holding a cursor untenable. Furthermore, JDBC rollback cannot undo already-sent HTTP requests.
 
-Tương tự, việc chờ người dùng tương tác, gọi API ngoài, tải file từ mạng hay sleep trong callback có thể khiến connection pool bị thiếu và thời gian giữ snapshot tăng.
+Likewise, waiting on user interaction, external APIs, network downloads, or sleeps inside callbacks can starve the connection pool and prolong snapshot retention.
 
-### 9.2. Bounded queue và backpressure
+### 9.2. Bounded queues and backpressure
 
-Nếu cần tách bước đọc DB và bước xử lý:
+If DB reading and downstream processing must be decoupled:
 
-1. Tầng JDBC đọc hàng và ánh xạ thành DTO.
-2. Đưa DTO vào một hàng đợi **có sức chứa giới hạn**.
-3. Consumer xử lý DTO, giải phóng chỗ trong queue.
-4. Producer phải chờ khi queue đầy để không giữ hàng triệu DTO.
-5. Nếu consumer lỗi hoặc bị hủy, producer phải biết và đóng `ResultSet`/`Connection`, rollback nếu đang ở transaction.
+1. The JDBC layer reads rows and maps them to DTOs.
+2. Push DTOs into a **bounded-capacity** queue.
+3. The consumer processes DTOs, freeing slots in the queue.
+4. The producer blocks when the queue is full so millions of DTOs do not pile up.
+5. If the consumer fails or cancels, the producer must notice, close `ResultSet`/`Connection`, and rollback if inside a transaction.
 
-Nhưng backpressure có nghĩa producer bị chậm, **và connection vẫn có thể phải mở trong suốt thời gian chờ**. Đây là đánh đổi có chủ đích, không phải cách tự động giải quyết mọi vấn đề của giao dịch dài. Muốn rút ngắn thời gian dùng connection, có thể ghi dữ liệu vào tệp tạm hoặc xử lý theo các trang độc lập.
+Note that backpressure slows down the producer, **and the connection can still stay open throughout the wait**. This is an intentional trade-off, not an automatic cure for long transactions. To shorten connection hold times, spool data to temporary files or process independent pages.
 
-### 9.3. Xuất CSV/file: tài nguyên ngoài DB không nằm trong transaction
+### 9.3. Exporting CSV/files: external resources are outside the transaction
 
-Giả sử đang đọc ResultSet và ghi từng dòng ra `Writer`. Nếu dòng thứ 500.000 làm driver lỗi, rollback transaction JDBC **không thu hồi** những dòng CSV đã viết ra file hoặc HTTP response.
+Suppose you read a `ResultSet` and write rows to a `Writer`. If row 500,000 triggers a driver error, rolling back the JDBC transaction **does not erase** CSV lines already written to a file or HTTP response.
 
-Với file xuất báo cáo cần trọn vẹn, một cách thiết kế là:
+For report exports that must be complete, a common design is:
 
-- Viết tạm vào file ở cùng vùng lưu trữ đích.
-- Đọc hết dữ liệu, đóng statement, commit/rollback transaction và hoàn tất/đóng file tạm theo thứ tự thích hợp.
-- Chỉ công bố/đổi tên file tạm thành kết quả cuối khi đã xác minh tất cả bước đều thành công.
-- Nếu lỗi, xóa hoặc đánh dấu file tạm không hoàn chỉnh; giữ nguyên kết quả cũ.
+- Write to a **temporary file** on the same destination storage.
+- Read all data, close statements, commit/rollback the transaction, and finalize/close the temporary file in proper order.
+- Publish/rename the temporary file to the final path only after all steps succeed.
+- On error, delete or flag the temporary file as incomplete; keep any prior output intact.
 
-Đổi tên file **không phải** một commit nguyên tử chung với transaction DB. Nếu yêu cầu tính nguyên tử giữa DB và file/message broker, cần một giao thức hoặc thiết kế nghiệp vụ riêng như outbox và đối soát.
+Renaming a file **is not** an atomic commit shared with the DB transaction. If atomicity between DB and files/message brokers is required, use a dedicated protocol or business design such as outbox and reconciliation.
 
-Với HTTP streaming, sau khi header/body đã gửi một phần, không thể “rollback” các byte client đã nhận. API cần hợp đồng về response bị ngắt, checksum/trailer hoặc cách tạo export trước rồi cung cấp URL tải xuống.
+With HTTP streaming, once headers/body have partially streamed, you cannot "rollback" bytes the client already received. APIs need a contract for aborted responses, checksums/trailers, or pre-generating exports and serving download URLs.
 
-## 10. Timeout, hủy và lỗi trong lúc đọc hàng
+## 10. Timeouts, cancellation, and errors while reading rows
 
-### 10.1. Query timeout không phải deadline cho toàn bộ callback
+### 10.1. Query timeout is not a deadline for the entire callback
 
-`PreparedStatement.setQueryTimeout(int seconds)` thiết lập thời hạn chờ thực thi statement theo cơ chế JDBC/driver. Nhưng không mặc định nó giới hạn **mọi lần `rs.next()`, chi phí mapping và callback Java**.
+`PreparedStatement.setQueryTimeout(int seconds)` sets an execution timeout per JDBC/driver mechanics. Do not assume it bounds **every `rs.next()`, mapping overhead, and Java callback**.
 
 ```java
 ps.setQueryTimeout(60);
@@ -573,45 +573,45 @@ try (ResultSet rs = ps.executeQuery()) {
 }
 ```
 
-Nếu `processRow` mất 10 phút, `setQueryTimeout(60)` không có nhiệm vụ tự động ngắt đoạn code Java đó. Ngoài ra, socket timeout/network timeout và deadline của request/job có thể là cơ chế khác, với đơn vị và hành vi riêng.
+If `processRow` takes 10 minutes, `setQueryTimeout(60)` is not meant to automatically interrupt that Java code. Socket/network timeouts and request/job deadlines are also separate mechanisms with their own units and behavior.
 
-### 10.2. Cancellation là yêu cầu, không phải bảo đảm rollback
+### 10.2. Cancellation is a request, not a rollback guarantee
 
-JDBC có `Statement.cancel()` để yêu cầu hủy câu lệnh đang thực thi, nhưng mức hỗ trợ và cách nó tương tác với thread/connection là **phụ thuộc driver**. Một timeout có thể làm statement thất bại; sau đó ứng dụng vẫn phải:
+JDBC provides `Statement.cancel()` to request canceling a running statement, though support and thread/connection interactions are **driver-dependent**. A timeout may fail a statement; afterward the application must still:
 
-- Đóng result set và statement.
-- Xem transaction còn dùng được hay đã bị DB đánh dấu thất bại.
-- Thử rollback ở tầng sở hữu transaction nếu có lỗi.
-- Không trả connection không rõ trạng thái cho hoạt động tiếp theo.
-- Ghi rõ liệu công việc đã xử lý những tác động ngoài DB (file/HTTP/message) nào.
+- Close the result set and statement.
+- Check whether the transaction is still usable or marked aborted by the DB.
+- Attempt rollback in the transaction-owning layer on error.
+- Never return a connection in an unknown state for reuse.
+- Record which external side effects (files/HTTP/messages) were already processed.
 
-Nếu dùng thread interruption hoặc `Future.cancel(true)` để hủy job, không suy ra JDBC driver chắc chắn dừng I/O ngay lập tức. Hãy dùng timeout được driver hỗ trợ và kiểm thử fault injection.
+If using thread interruption or `Future.cancel(true)` to cancel a job, do not assume the JDBC driver immediately aborts blocking I/O. Use driver-supported timeouts and test with fault injection.
 
-### 10.3. Lỗi xảy ra ở hàng thứ N
+### 10.3. Errors occurring at row N
 
-`ResultSet.next()`, getter hoặc callback có thể ném lỗi sau khi đã xử lý hàng nghìn phần tử. Ví dụ:
+`ResultSet.next()`, getters, or callbacks can throw after thousands of elements have already been processed. Example:
 
 ```java
 long seen = 0;
 try (ResultSet rs = ps.executeQuery()) {
     while (rs.next()) {
         seen++;
-        // Lỗi chuyển đổi ở hàng thứ 100_000 vẫn có thể xảy ra.
+        // Conversion error at row 100_000 can still happen.
         OrderRow order = mapOrder(rs);
         process(order);
     }
 }
 ```
 
-Với code ứng dụng chỉ đọc từ DB, rollback có thể giải phóng snapshot và cursor, nhưng những sự kiện bên ngoài đã xuất ra không tự mất đi. Khi retry, cần biết nơi bắt đầu, tính ổn định của snapshot và yêu cầu idempotency. Không nên chỉ ghi “quét được 100.000 hàng” rồi tự tiếp tục từ vị trí thứ 100.001 nếu dữ liệu nền có thể thay đổi thứ tự.
+For read-only DB code, rollback releases snapshots and cursors, yet external side effects already emitted do not disappear. On retry, know where to resume, snapshot stability, and idempotency requirements. Never simply record "scanned 100,000 rows" and resume at position 100,001 if underlying data can change order.
 
-Ghi nhận **khóa chính cuối cùng đã xử lý thành công**, request/job ID, version/snapshot nếu có, số hàng, thời gian bắt đầu và nguyên nhân lỗi sẽ giúp thiết kế resume an toàn hơn.
+Recording the **last primary key processed successfully**, request/job ID, version/snapshot if any, row count, start time, and failure cause supports safer resume design.
 
-## 11. Kết nối và transaction của những truy vấn con
+## 11. Connections and transactions of child queries
 
-### 11.1. N+1 query trong lúc một ResultSet lớn đang mở
+### 11.1. N+1 queries while a large ResultSet is open
 
-Nếu với mỗi đơn hàng, ứng dụng lấy thêm chi tiết khách hàng bằng một query:
+If for every order, the application queries customer details separately:
 
 ```java
 while (rs.next()) {
@@ -621,23 +621,23 @@ while (rs.next()) {
 }
 ```
 
-Repository có thể tự mở connection mới. Cách này tạo N+1 query, tăng round-trip, chiếm pool và có thể khiến hai query đọc dữ liệu từ **hai transaction khác nhau** với mức nhất quán không mong muốn.
+The repository may open a fresh connection each time. This creates N+1 queries, strains the pool, multiplies round trips, and can cause the two queries to read from **two different transactions** with inconsistent visibility.
 
-Các phương án:
+Alternatives:
 
-- Dùng SQL `JOIN` để trả các cột thật sự cần, lưu ý cardinality và tránh nhân bản hàng do join 1–N.
-- Nạp thông tin tra cứu có kích thước nhỏ vào map trước khi bắt đầu quét, với giới hạn bộ nhớ.
-- Chia truy vấn thành batch ID, lấy dữ liệu liên quan theo nhóm.
-- Với nghiệp vụ cần một snapshot nhất quán, giữ các query thuộc cùng transaction/connection theo đúng hợp đồng driver, nhưng không tự mở nhiều active result set trên một connection nếu driver không hỗ trợ.
+- Use a SQL `JOIN` returning only needed columns, watching cardinality to avoid row multiplication on 1-to-N joins.
+- Preload small lookup data into a memory-bounded map before starting the scan.
+- Batch IDs and fetch related data in groups.
+- When business logic needs a single consistent snapshot, run queries within the same transaction/connection per driver contract, without opening concurrent active result sets on one connection if the driver disallows it.
 
-Không giả định có thể mở một `PreparedStatement` khác để chạy SQL trong khi một server cursor của connection đang được duyệt: driver và DB có thể không cho phép các result set đồng thời hoặc có thể làm thay đổi cách buffering.
+Do not assume you can open another `PreparedStatement` to execute SQL on the same connection while iterating a server cursor: the driver and DB may disallow concurrent result sets or alter buffering behavior.
 
-## 12. Khi nào nên chia truy vấn thành từng trang thay vì giữ một transaction dài?
+## 12. When to split queries into pages instead of holding a long transaction
 
-Đối với dữ liệu rất lớn hoặc callback chậm, **keyset pagination** thường là lựa chọn cần xem xét. Ví dụ theo khóa duy nhất `order_id`:
+For very large datasets or slow callbacks, **keyset pagination** is often worth considering. Example using unique key `order_id`:
 
 ```sql
--- Ví dụ cú pháp PostgreSQL/MySQL; LIMIT không phải SQL chung mọi DB.
+-- PostgreSQL/MySQL syntax example; LIMIT is not universal across all DBs.
 SELECT order_id, total_amount
 FROM orders
 WHERE order_id > ?
@@ -645,103 +645,103 @@ ORDER BY order_id
 LIMIT ?;
 ```
 
-Quy trình:
+Workflow:
 
-1. Bắt đầu `lastSeenId` từ một giá trị phù hợp với miền khóa hoặc bookmark đã lưu.
-2. Query tối đa `pageSize` hàng theo `order_id > lastSeenId`.
-3. Tiêu thụ/ghi nhận kết quả trang khi `ResultSet`, statement và connection vẫn mở.
-4. Đóng tài nguyên hoặc kết thúc transaction của trang.
-5. Cập nhật `lastSeenId` thành **khóa cuối đã xử lý thành công** và mở trang tiếp theo.
-6. Dừng khi trang trả ít hàng hơn page size, hoặc theo điều kiện kết thúc được thiết kế.
+1. Start `lastSeenId` at a value matching the key domain or saved bookmark.
+2. Query up to `pageSize` rows with `order_id > lastSeenId`.
+3. Consume/persist page results while `ResultSet`, statement, and connection are open.
+4. Close resources or finish the page transaction.
+5. Update `lastSeenId` to the **last successfully processed key** and fetch the next page.
+6. Stop when a page returns fewer rows than `pageSize`, or per designed termination rules.
 
-**Lợi ích:** connection và transaction được giữ cho từng trang thay vì toàn bộ hàng triệu bản ghi; có thể checkpoint để resume và đặt timeout theo trang.
+**Benefits:** connections and transactions are held per page rather than across millions of rows; checkpoints enable resume and per-page timeouts.
 
-**Đánh đổi:** các trang được truy vấn ở **các thời điểm khác nhau**. Nếu có hàng được chèn/xóa/cập nhật giữa các trang, kết quả không nhất thiết tương đương với một snapshot duy nhất. Với khóa tăng dần, có thể chốt `maxId` đầu kỳ và dùng điều kiện `order_id <= maxId` để tránh một số bản ghi mới có ID cao hơn, nhưng điều đó **không** giải quyết mọi thay đổi (update/delete, chèn ID thấp, thay đổi thuộc tính lọc). Nếu yêu cầu xuất chính xác snapshot tại một thời điểm, cần chiến lược snapshot/isolation hay cơ chế xuất được DB hỗ trợ.
+**Trade-offs:** pages are queried at **different points in time**. If rows are inserted, deleted, or updated between pages, results do not necessarily match a single snapshot. For monotonically increasing keys, you can capture `maxId` at start and add `order_id <= maxId` to exclude newly created higher IDs, though that does **not** eliminate all mutations (updates/deletes, lower-ID inserts, filter attribute changes). If an exact point-in-time snapshot is required, use DB-supported snapshot/isolation or export tools.
 
-### 12.1. Keyset khác OFFSET
+### 12.1. Keyset vs. OFFSET
 
-Với `OFFSET` lớn, DB có thể phải đi qua nhiều hàng trước đó để lấy trang tiếp theo. Keyset với `WHERE order_id > ?` thường có thể tận dụng index hiệu quả hơn khi khóa sắp xếp phù hợp. Nhưng performance cần đo trên schema, index và workload thật.
+With large `OFFSET`, the DB may have to traverse many preceding rows before returning the next page. Keyset with `WHERE order_id > ?` can often utilize an index efficiently when sort keys align. Still, measure performance on your real schema, indexes, and workload.
 
-Không bao giờ dùng `ORDER BY` không duy nhất để làm bookmark duy nhất; nếu cần sắp theo `created_at`, dùng khóa tổng hợp như `(created_at, order_id)` và điều kiện phân trang tương ứng với dialect DB.
+Never use a non-unique `ORDER BY` as a sole bookmark; if sorting by `created_at`, use a composite key like `(created_at, order_id)` and matching pagination predicates per DB dialect.
 
-### 12.2. Đặt ranh giới commit theo mục đích
+### 12.2. Setting commit boundaries by goal
 
-| Yêu cầu | Hướng chọn |
+| Requirement | Recommended direction |
 |---|---|
-| Cần snapshot duy nhất trong suốt quét | Một transaction/cursor nhất quán theo DB; đo chi phí transaction dài |
-| Cần xử lý mọi bản ghi nhưng cho phép thay đổi giữa các đợt | Keyset pagination và checkpoint có kiểm chứng |
-| Cần chạy batch xử lý ghi dữ liệu | Chia phạm vi và transaction ghi rõ ràng; tránh giữ transaction đọc mở vô hạn |
-| Cần trả HTTP response streaming ngay | Xem deadline, backpressure, hủy và khả năng response dở dang |
-| Cần xuất file trọn vẹn | Ghi file tạm, xác minh, chỉ công bố khi thành công; DB snapshot theo yêu cầu |
-| Cần dữ liệu chỉ một lần và tập nhỏ | `List<DTO>` có giới hạn đôi khi đơn giản hơn cursor streaming |
+| Single consistent snapshot across entire scan | One consistent transaction/cursor per DB; measure long-transaction cost |
+| Process all records while allowing mutations between chunks | Keyset pagination and verified checkpoints |
+| Run write-batch processing | Partition ranges and explicit write transactions; avoid indefinitely open read transactions |
+| Stream immediate HTTP response | Address deadlines, backpressure, cancellation, and partial responses |
+| Export a complete file | Write temp file, verify, publish only on success; DB snapshot per requirement |
+| Data needed once and small dataset | Bounded `List<DTO>` is sometimes simpler than cursor streaming |
 
-Không có một lựa chọn chung tối ưu mọi tình huống. Giữ transaction đúng **trong thời gian cần thiết**, nhưng cân nhắc thay đổi kiến trúc nếu thời gian đó vượt giới hạn hạ tầng.
+No single choice fits every scenario. Hold transactions only **as long as necessary**, and change architecture if that duration exceeds infrastructure limits.
 
-## 13. Giám sát khả năng cạn pool và xử lý sự cố
+## 13. Monitoring pool exhaustion and troubleshooting
 
-Một ResultSet được tiêu thụ trong 2 phút sẽ giữ connection khoảng 2 phút (thường dài hơn do thời gian thiết lập, cleanup, transaction). Nếu có 30 job cùng lúc và pool chỉ cho phép 20 connection, các request khác có thể phải chờ mượn connection.
+A `ResultSet` consumed over 2 minutes holds a connection for roughly 2 minutes (often longer including setup, cleanup, and transaction overhead). If 30 jobs run concurrently against a 20-connection pool, other requests wait for connections.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-| Chỉ số | Cho biết điều gì? |
+| Metric | What it reveals |
 |---|---|
-| Thời gian `DataSource.getConnection()` | Pool wait, kết nối vật lý hoặc lỗi hạ tầng theo cấu hình |
-| Số connection active/idle/pending | Mức bão hòa pool |
-| Thời gian giữ connection/transaction | Mức chiếm dụng tài nguyên và nguy cơ transaction dài |
-| Số hàng đã đọc/giây | Throughput vòng lặp |
-| Thời gian `executeQuery()` và tổng thời gian `ResultSet.next()` | Tách thời gian khởi chạy query và lấy dữ liệu |
-| Peak heap và GC | Có thực sự xử lý theo luồng hay đang giữ nhiều DTO/buffer |
-| Số lần timeout, cancellation, connection reset | Độ ổn định driver/network |
-| Thời gian callback trên mỗi hàng | Bước tiêu thụ có đang làm chậm việc giải phóng connection? |
-| Last processed key và job ID | Khả năng đối soát/resume sau lỗi |
+| `DataSource.getConnection()` duration | Pool wait, physical connect latency, or infrastructure errors per config |
+| Active/idle/pending connections | Pool saturation |
+| Connection/transaction hold duration | Resource occupancy and long-transaction risk |
+| Rows read per second | Loop throughput |
+| `executeQuery()` time vs. total `ResultSet.next()` time | Separates query startup from data retrieval |
+| Peak heap and GC | Whether processing truly streams or retains DTOs/buffers |
+| Timeouts, cancellations, connection resets | Driver/network stability |
+| Per-row callback duration | Whether the consumer delays connection release |
+| Last processed key and job ID | Reconciliation/resume capability after failures |
 
-Đừng ghi toàn bộ dữ liệu đơn hàng hay các trường nhạy cảm vào log. Ưu tiên tên operation, số hàng, độ trễ, `SQLException.getSQLState()`, vendor code, request/job ID và một số khóa tương quan được phép ghi.
+Never log full order payloads or sensitive fields. Favor operation name, row counts, latencies, `SQLException.getSQLState()`, vendor code, request/job ID, and permitted correlation keys.
 
-Một số connection pool có cảnh báo **leak detection** theo ngưỡng thời gian giữ connection. Một job quét hợp lệ nhưng rất dài có thể kích hoạt cảnh báo; không nên tắt toàn bộ cảnh báo chỉ vì quét lớn, mà cần phân biệt long-running work hợp lệ với leak thật và giới hạn số job đồng thời.
+Some connection pools provide **leak detection** alerts based on connection hold thresholds. A legitimate long scan can trigger warnings; do not disable leak detection altogether just because of large scans — distinguish valid long-running jobs from real leaks and cap job concurrency.
 
-## 14. Kiểm thử tích hợp cho ResultSet lớn
+## 14. Integration testing for large ResultSets
 
-Nên kiểm thử với đúng DB/driver và connection pool gần production, vì mock `ResultSet` không xác nhận được cursor, fetch size hay thời điểm đóng kết nối thật.
+Test against a DB/driver and connection pool close to production, because mock `ResultSet`s cannot validate real cursors, fetch size, or connection close timing.
 
-| Tình huống | Cách kiểm thử | Kỳ vọng |
+| Scenario | How to test | Expected outcome |
 |---|---|---|
-| Tập kết quả rỗng | `WHERE` không khớp hàng nào | Callback không chạy, `scanAfter` trả 0, tài nguyên đóng |
-| Tập nhỏ | 3–10 hàng đúng thứ tự | Mỗi hàng xử lý một lần, DTO và thứ tự đúng |
-| Tập lớn | Hàng trăm nghìn hoặc triệu hàng thử nghiệm | Heap giữ mức phù hợp; không tạo `List` toàn bộ |
-| Driver dùng fetch theo đợt | Cấu hình fetch size và transaction thích hợp | Quan sát hành vi và chi phí thực tế |
-| Callback ném lỗi ở hàng N | Handler ném `SQLException` sau một số hàng | Dừng quét, đóng ResultSet/Statement, rollback transaction |
-| Getter lỗi giữa chừng | Dữ liệu/driver giả lập lỗi đọc | Không rò connection; ngoại lệ được báo |
-| Hủy job | Yêu cầu dừng giữa vòng đọc qua cơ chế hỗ trợ | Dọn statement/connection, xử lý transaction |
-| Query timeout | DB chạy truy vấn chậm | Quan sát timeout thực tế, phân biệt với thời gian callback |
-| Client đọc rất chậm | Export ra nguồn output có backpressure | Connection bị giữ bao lâu; có kế hoạch ngắt và cleanup |
-| Pool nhỏ | Chạy nhiều job song song | Quan sát thời gian chờ connection, không vượt ngân sách |
-| Commit trước khi hết hàng | Thử riêng trong môi trường kiểm soát | Quan sát holdability và khả năng cursor đóng |
-| Isolation và thay đổi đồng thời | Transaction khác sửa dữ liệu trong lúc quét | Kết quả phù hợp mức nhất quán DB cung cấp |
-| Mất mạng ở hàng N | Fault injection trong test DB | Kết quả job dở dang được ghi nhận, không tự retry tác động ngoài DB |
-| Commit báo lỗi kết nối | Giả lập lỗi ở thời điểm commit | Không khẳng định chắc rollback/commit nếu outcome không rõ |
-| Trang keyset | Vài trang và bản ghi thay đổi giữa trang | Nắm rõ trade-off tính nhất quán và bookmark |
+| Empty result set | `WHERE` matches zero rows | Callback never runs, `scanAfter` returns 0, resources close |
+| Small set | 3–10 rows in exact order | Each row processed once, DTOs and order match |
+| Large set | Hundreds of thousands or millions of test rows | Heap stays bounded; no full `List` created |
+| Driver batched fetching | Configure fetch size and transaction appropriately | Observe actual behavior and cost |
+| Callback throws at row N | Handler throws `SQLException` after several rows | Scan stops, ResultSet/Statement close, transaction rolls back |
+| Getter error mid-scan | Corrupt data/driver fault simulation | No connection leak; exception propagates |
+| Job cancellation | Trigger mid-loop stop via supported mechanism | Statement/connection cleaned up, transaction handled |
+| Query timeout | DB executes slow query | Observe real timeout, distinct from callback duration |
+| Very slow client read | Export to backpressure-throttled sink | Track connection hold time; verify abort and cleanup plan |
+| Small pool | Run multiple concurrent jobs | Observe connection wait time within budget |
+| Commit before exhausting rows | Test separately in controlled environment | Observe holdability and cursor closure |
+| Isolation and concurrent changes | Concurrent transaction modifies data mid-scan | Results align with DB's consistency guarantees |
+| Network drop at row N | Fault injection in DB test | Partial job recorded; external side effects not blindly retried |
+| Commit fails with connection error | Simulate failure at commit | Do not assert rollback/commit when outcome is indeterminate |
+| Keyset pages | Multiple pages with mutations between pages | Understand consistency trade-offs and bookmarks |
 
-### Bài tập tự thực hành
+### Hands-on exercises
 
-Hãy tạo bảng `orders` và viết một service xuất danh sách đơn hàng:
+Create an `orders` table and write an order export service:
 
-1. Dùng `PreparedStatement` với placeholder `?` và `ORDER BY order_id`; thử quét 100, 10.000 và 1.000.000 hàng.
-2. Thiết kế callback xử lý `OrderRow` như mục 5, chỉ giữ số đếm và tổng, không giữ danh sách toàn bộ.
-3. Cấu hình `TYPE_FORWARD_ONLY`, `CONCUR_READ_ONLY` và vài giá trị `setFetchSize`; đo total runtime, heap và round-trip nếu công cụ cho phép.
-4. Với driver hỗ trợ cursor-based fetch khi `autoCommit=false`, thử quét trong transaction tường minh, xác minh `ResultSet` còn sống cho tới khi kết thúc duyệt.
-5. Cố tình đóng `Connection` hoặc `PreparedStatement` trước khi `rs.next()`; quan sát loại lỗi thật trong DB/driver thử nghiệm.
-6. Cho handler ném `SQLException` tại hàng thứ 50; kiểm tra transaction rollback và pool không còn connection bị mượn sau khi kết thúc.
-7. Đưa một bước xử lý chậm có giới hạn vào callback, theo dõi thời gian connection bị giữ; đề xuất phiên bản sử dụng keyset pagination.
-8. Viết export ra tệp tạm, giả lập lỗi sau khi đã ghi một phần, xác minh file kết quả cuối không bị công bố khi export thất bại.
-9. Thử chạy 10 job quét cùng lúc với pool nhỏ và quan sát request khác bị ảnh hưởng như thế nào.
+1. Use `PreparedStatement` with `?` placeholders and `ORDER BY order_id`; test scanning 100, 10,000, and 1,000,000 rows.
+2. Design an `OrderRow` callback as in section 5, keeping only count and sum rather than a full list.
+3. Configure `TYPE_FORWARD_ONLY`, `CONCUR_READ_ONLY`, and several `setFetchSize` values; measure total runtime, heap, and round trips if tooling permits.
+4. On a driver supporting cursor-based fetch with `autoCommit=false`, scan inside an explicit transaction and verify `ResultSet` stays valid until iteration completes.
+5. Intentionally close `Connection` or `PreparedStatement` before `rs.next()`; observe the actual error thrown by the test DB/driver.
+6. Make the handler throw `SQLException` at row 50; verify transaction rollback and zero borrowed connections remaining in the pool afterward.
+7. Introduce a bounded slow step inside the callback and track connection hold time; propose a keyset-paginated version.
+8. Export to a temporary file, simulate a failure after partial output, and verify the final file is not published on failure.
+9. Run 10 concurrent scan jobs against a small pool and observe how other requests are affected.
 
-## 15. Tổng kết và checklist
+## 15. Summary and checklist
 
-- **Phải giữ `Connection`, `PreparedStatement` và `ResultSet` còn mở tới khi tiêu thụ kết quả hoàn tất**; không trả `ResultSet` hoặc `Stream` lười ra ngoài phạm vi đã đóng tài nguyên.
-- **Một số driver cần transaction tường minh để dùng cursor/fetch theo đợt.** Khi đó commit/rollback **sau** khi duyệt và đóng ResultSet, không commit giữa chừng theo thói quen.
-- **`setFetchSize` là gợi ý**, không phải bảo đảm RAM nhỏ, giới hạn tổng số hàng hoặc cơ chế bật streaming thống nhất giữa mọi driver.
-- **Dùng callback đồng bộ hoặc đối tượng sở hữu tài nguyên rõ ràng**; chỉ đưa DTO tách khỏi JDBC sang tầng xử lý khác.
-- **Tránh callback quá chậm**, truy vấn N+1 và hàng đợi không giới hạn khi connection còn đang bị giữ.
-- **Transaction dài có giá phải trả:** connection pool, snapshot, cursor, khóa và khả năng phục hồi; dùng keyset pagination/chunking nếu tính nhất quán nghiệp vụ cho phép.
-- **Xử lý lỗi ngay cả khi đã đọc được nhiều hàng:** rollback, cleanup, logging, idempotency và đối soát dữ liệu hoặc tác động ngoài DB.
-- **Kiểm thử driver, DB và pool thực tế:** quan sát tài nguyên, timeout, holdability, isolation và hiệu năng trước khi tin rằng quét hàng triệu hàng an toàn.
+- **Keep `Connection`, `PreparedStatement`, and `ResultSet` open until result consumption finishes**; never return a `ResultSet` or lazy `Stream` outside a closed resource scope.
+- **Some drivers require an explicit transaction for batched cursors.** In that case, commit/rollback **after** iterating and closing ResultSet, rather than committing mid-read by habit.
+- **`setFetchSize` is a hint**, not a guarantee of small RAM usage, a total row limit, or a uniform streaming switch across all drivers.
+- **Use synchronous callbacks or explicit resource-owning wrappers**; pass only JDBC-detached DTOs to downstream layers.
+- **Avoid overly slow callbacks**, N+1 queries, and unbounded queues while a connection remains held.
+- **Long transactions have a cost:** connection pool capacity, snapshots, cursors, locks, and recoverability; prefer keyset pagination/chunking when business consistency permits.
+- **Handle errors even after reading many rows:** rollback, cleanup, logging, idempotency, and reconciling data or external side effects.
+- **Test the real driver, DB, and pool:** observe resources, timeouts, holdability, isolation, and performance before assuming multi-million-row scans are safe.

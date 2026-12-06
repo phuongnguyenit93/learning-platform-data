@@ -1,23 +1,23 @@
-# `assign` trực tiếp và khác biệt với tham gia consumer group
+# Direct `assign` and Differences from Joining a Consumer Group
 
-## Hai cách consumer nhận partition
+## Two Ways a Consumer Receives Partitions
 
-Kafka Java Consumer có hai cách xác định partition sẽ đọc. Ứng dụng có thể đăng ký topic bằng `subscribe()` để tham gia cơ chế quản lý consumer group, hoặc chỉ định chính xác partition bằng `assign()`. Cả hai cách đều dùng `poll()` để lấy record, nhưng quyền phân công partition, hành vi khi scale và trách nhiệm vận hành rất khác nhau.
+The Kafka Java Consumer has two ways to determine which partitions it will read. The application can subscribe to topics with `subscribe()` to participate in consumer group management, or specify exact partitions with `assign()`. Both approaches use `poll()` to fetch records, but partition assignment control, scaling behavior, and operational responsibilities differ significantly.
 
-- **`subscribe()`**: consumer đăng ký topic với một `group.id`. Group coordinator và partition assignor phối hợp chia partition giữa các thành viên cùng group. Khi thành viên hoặc partition thay đổi, group có thể rebalance.
-- **`assign()`**: ứng dụng tự chỉ định danh sách `TopicPartition` cho consumer. Consumer không tham gia cơ chế group membership để Kafka tự phân công partition; ứng dụng chịu trách nhiệm quyết định ai đọc partition nào và cập nhật assignment khi topology thay đổi.
+- **`subscribe()`**: the consumer subscribes to topics with a `group.id`. The group coordinator and partition assignor coordinate dividing partitions among members in the same group. When members or partitions change, the group may rebalance.
+- **`assign()`**: the application directly specifies the list of `TopicPartition`s for the consumer. The consumer does not participate in group membership for Kafka to automatically distribute partitions; the application is responsible for deciding who reads which partition and updating assignments when the topology changes.
 
-`assign()` phù hợp với các pipeline cần quyền kiểm soát rõ ràng, xử lý partition theo cấu hình cố định hoặc tích hợp với bộ điều phối bên ngoài. `subscribe()` thường phù hợp hơn khi muốn thêm/bớt instance mà Kafka tự cân bằng tải trong consumer group.
+`assign()` fits pipelines that need explicit control, read partitions according to fixed configuration, or integrate with an external orchestrator. `subscribe()` is generally better when you want to add or remove instances and let Kafka automatically load-balance within the consumer group.
 
-Trong module KAFKA, hiểu khác biệt này giúp triển khai consumer Java/Spring Kafka đúng cách, kiểm soát offset, ordering, retry và khả năng mở rộng khi xử lý event streaming.
+In the KAFKA module, understanding this difference helps implement Java/Spring Kafka consumers properly, controlling offsets, ordering, retries, and scalability in event streaming.
 
-## 1. Consumer group hoạt động với `subscribe()` như thế nào?
+## 1. How Does a Consumer Group Work with `subscribe()`?
 
-### 1.1 Group coordinator phân công partition
+### 1.1 Group Coordinator Assigns Partitions
 
-Các consumer dùng cùng `group.id` tạo thành một consumer group. Mỗi consumer đăng ký các topic cần đọc. Group coordinator phối hợp quá trình group membership và rebalance; partition assignor xác định partition nào được giao cho thành viên nào.
+Consumers using the same `group.id` form a consumer group. Each consumer subscribes to the topics to read. The group coordinator coordinates group membership and rebalancing; the partition assignor determines which partitions are assigned to which members.
 
-Trong cùng một consumer group, một partition chỉ được gán cho tối đa một consumer member tại một thời điểm. Nhiều consumer group khác nhau vẫn có thể đọc độc lập cùng một topic.
+Within a single consumer group, a partition is assigned to at most one consumer member at a time. Multiple different consumer groups can still independently read the same topic.
 
 ```mermaid
 flowchart TB
@@ -28,11 +28,11 @@ flowchart TB
     G --> C3[Consumer 3: P3]
 ```
 
-Khi một consumer mới tham gia, một consumer rời group, hoặc số partition của topic thay đổi, Kafka có thể chạy rebalance để phân công lại partition. Rebalance giúp group thích nghi với thay đổi membership, nhưng trong khoảng chuyển giao có thể làm giảm hoặc tạm dừng việc xử lý tùy assignor và giao thức rebalance.
+When a new consumer joins, a consumer leaves the group, or the topic's partition count changes, Kafka may run a rebalance to reassign partitions. Rebalancing helps the group adapt to membership changes, though during the transition it can slow down or pause processing depending on the assignor and rebalance protocol.
 
-### 1.2 Đăng ký topic bằng `subscribe()`
+### 1.2 Subscribing to Topics with `subscribe()`
 
-Ví dụ consumer đăng ký topic `orders`:
+Example of a consumer subscribing to topic `orders`:
 
 ```java
 Properties props = new Properties();
@@ -66,13 +66,13 @@ try {
 }
 ```
 
-`subscribe()` khai báo ý định đọc topic; việc phân công partition diễn ra qua group protocol và có thể cần các lần `poll()` để hoàn tất quá trình tham gia group. Ứng dụng không nên giả định rằng ngay sau lệnh `subscribe()` thì `assignment()` đã chứa đầy đủ partition.
+`subscribe()` declares the intent to read topics; partition assignment takes place via the group protocol and may require `poll()` calls to complete joining the group. The application should not assume that immediately after `subscribe()`, `assignment()` already contains all partitions.
 
-## 2. `assign()` chỉ định partition trực tiếp
+## 2. `assign()` Directly Specifies Partitions
 
-### 2.1 Tạo `TopicPartition` và gán cho consumer
+### 2.1 Creating `TopicPartition`s and Assigning Them to the Consumer
 
-`TopicPartition` gồm tên topic và số partition. Ứng dụng tạo danh sách các partition cần đọc rồi gọi `assign()`:
+A `TopicPartition` consists of a topic name and a partition number. The application builds a list of partitions to read and calls `assign()`:
 
 ```java
 String topic = "orders";
@@ -82,9 +82,9 @@ TopicPartition partition1 = new TopicPartition(topic, 1);
 consumer.assign(List.of(partition0, partition1));
 ```
 
-Consumer này sẽ đọc đúng hai partition được chỉ định. Kafka không tự chọn thêm partition khác cho consumer, cũng không tự chuyển partition sang instance khác khi consumer dừng.
+This consumer will read the exact two specified partitions. Kafka does not automatically pick other partitions for the consumer, nor does it automatically move partitions to another instance when the consumer stops.
 
-Một ví dụ đầy đủ với manual assignment:
+A complete example with manual assignment:
 
 ```java
 Properties props = new Properties();
@@ -119,52 +119,52 @@ try {
 }
 ```
 
-Ví dụ dùng `group.id` để lưu offset của consumer trong một namespace group ổn định. `group.id` không khiến Kafka tự phân công partition cho consumer đang dùng `assign()`; việc gán partition vẫn do ứng dụng quyết định.
+The example uses `group.id` to store the consumer's offsets in a stable group namespace. `group.id` does not cause Kafka to automatically assign partitions to a consumer using `assign()`; partition assignment remains up to the application.
 
-### 2.2 `assign()` không kích hoạt group rebalance
+### 2.2 `assign()` Does Not Trigger Group Rebalancing
 
-Khi dùng `assign()`, consumer không tham gia group membership protocol để nhận partition từ group coordinator. Vì vậy:
+When using `assign()`, the consumer does not participate in the group membership protocol to receive partitions from the group coordinator. Therefore:
 
-- Kafka không tự cân bằng partition giữa các consumer dùng manual assignment.
-- Consumer mới khởi động không tự nhận phần partition của consumer đã dừng.
-- Thay đổi số partition của topic không tự cập nhật danh sách `TopicPartition` mà ứng dụng đã gán.
-- Ứng dụng cần tự quản lý ownership, phân phối assignment và chuyển giao khi instance thay đổi.
+- Kafka does not automatically balance partitions across consumers using manual assignment.
+- A newly started consumer does not automatically take over partitions from a stopped consumer.
+- Changes in a topic's partition count do not automatically update the `TopicPartition` list assigned by the application.
+- The application must manage ownership, distribute assignments, and handle handoffs when instances change.
 
-Điều này tạo ra quyền kiểm soát cao hơn, nhưng cũng chuyển trách nhiệm điều phối từ Kafka sang ứng dụng hoặc hệ thống quản lý bên ngoài.
+This provides finer-grained control, but shifts coordination responsibility from Kafka to the application or an external management system.
 
-### 2.3 Không trộn `subscribe()` và `assign()` cho cùng consumer
+### 2.3 Do Not Mix `subscribe()` and `assign()` on the Same Consumer
 
-`subscribe()` và `assign()` là hai cơ chế xác định partition assignment. Hãy chọn một chế độ cho mỗi consumer. Gọi `subscribe()` sau khi đã manual assign sẽ thay đổi subscription state; gọi `assign()` sau khi đã subscribe sẽ chuyển sang assignment tường minh. Không nên luân phiên hai API như thể chúng là hai bộ lọc có thể cộng dồn.
+`subscribe()` and `assign()` are two distinct modes for determining partition assignment. Choose one mode per consumer. Calling `subscribe()` after manual assignment alters subscription state; calling `assign()` after subscribing switches to explicit assignment. Do not alternate between the two APIs as if they were additive filters.
 
-Nếu muốn đổi chế độ, hãy thực hiện như một thay đổi trạng thái có chủ đích, xử lý offset và ownership trước khi chuyển. Trong thiết kế thông thường, một consumer instance nên duy trì một chế độ rõ ràng trong suốt vòng đời.
+If you need to switch modes, treat it as an intentional state transition, handling offsets and ownership before switching. In typical designs, a consumer instance should maintain one clear mode throughout its lifecycle.
 
-## 3. So sánh `assign()` và `subscribe()`
+## 3. Comparing `assign()` and `subscribe()`
 
-| Khía cạnh | `subscribe()` | `assign()` |
+| Aspect | `subscribe()` | `assign()` |
 |---|---|---|
-| Cách nhận partition | Group coordinator/assignor phân công | Ứng dụng chỉ định `TopicPartition` |
-| Tham gia group membership | Có | Không tham gia group protocol để phân công partition |
-| Rebalance tự động | Có | Không |
-| Scale instance | Group tự phân công lại khi membership thay đổi | Ứng dụng/hệ thống ngoài phải cập nhật assignment |
-| Xử lý consumer chết | Group có thể giao partition cho member còn lại | Cần hệ thống bên ngoài phát hiện và gán lại partition |
-| Phát hiện partition mới | Subscription topic được group quản lý; rebalance có thể cập nhật assignment | Ứng dụng phải refresh metadata và gọi `assign()` lại |
-| Quyền kiểm soát | Ít chi tiết hơn, vận hành đơn giản hơn | Kiểm soát chính xác partition và thời điểm gán |
-| Nguy cơ trùng partition giữa instance | Group protocol ngăn cùng partition được giao cho hai member trong cùng group | Có thể xảy ra nếu ứng dụng gán trùng partition |
-| Trường hợp phù hợp | Worker pool, service scale ngang, consumer thông thường | Đọc partition cố định, xử lý chuyên biệt, orchestration tự quản lý |
+| How partitions are received | Assigned by group coordinator/assignor | Application specifies `TopicPartition`s |
+| Joins group membership | Yes | Does not join group protocol for partition assignment |
+| Automatic rebalance | Yes | No |
+| Scaling instances | Group automatically reassigns when membership changes | Application/external system must update assignments |
+| Handling dead consumer | Group can hand partitions to remaining members | External system needed to detect and reassign partitions |
+| Discovering new partitions | Topic subscription managed by group; rebalance can update assignment | Application must refresh metadata and call `assign()` again |
+| Control | Less granular, simpler operations | Exact control over partitions and when they are assigned |
+| Risk of duplicate partitions across instances | Group protocol prevents assigning the same partition to two members in the same group | Can occur if the application assigns overlapping partitions |
+| Suitable use cases | Worker pools, horizontally scaled services, standard consumers | Reading fixed partitions, specialized processing, self-managed orchestration |
 
-Điểm quan trọng: `group.id` vẫn có thể được dùng để lưu/commit offset khi manual assignment, nhưng nó không biến `assign()` thành cơ chế group-managed assignment. Offset được lưu theo group ID và partition; ownership của partition vẫn do ứng dụng tự quyết.
+Important point: `group.id` can still be used to store/commit offsets with manual assignment, but it does not turn `assign()` into group-managed assignment. Offsets are stored per group ID and partition; partition ownership remains under the application's control.
 
-## 4. Quản lý offset khi dùng manual assignment
+## 4. Managing Offsets When Using Manual Assignment
 
-### 4.1 Offset vẫn được lưu theo group ID
+### 4.1 Offsets Are Still Stored by Group ID
 
-Khi consumer có `group.id`, offset đã commit được lưu theo cặp group ID và topic-partition. Consumer dùng `assign()` có thể tiếp tục từ offset đã commit của partition nếu không seek sang vị trí khác và cấu hình reset phù hợp.
+When a consumer has a `group.id`, committed offsets are stored by the pair of group ID and topic-partition. A consumer using `assign()` can resume from the partition's committed offset if it does not seek elsewhere and the reset policy is configured appropriately.
 
-`auto.offset.reset` chỉ áp dụng khi group chưa có offset hợp lệ cho partition hoặc offset hiện tại không còn trong log. Ví dụ `earliest` yêu cầu bắt đầu từ offset sớm nhất còn được giữ; `latest` bắt đầu từ cuối log tại thời điểm reset cần thiết. Nó không tự ghi đè offset đã commit hợp lệ.
+`auto.offset.reset` applies only when the group has no valid offset for the partition or the current offset is no longer in the log. For example, `earliest` requests starting from the earliest retained offset; `latest` starts from the end of the log at the time a reset is needed. It does not overwrite a valid committed offset.
 
-### 4.2 Commit sau khi xử lý thành công
+### 4.2 Committing After Successful Processing
 
-Với manual assignment, ứng dụng vẫn cần chọn thời điểm commit. Một cách đơn giản là tắt auto commit, xử lý hết batch trả về từ `poll()`, rồi gọi `commitSync()`:
+With manual assignment, the application still needs to decide when to commit. A simple pattern is to disable auto commit, process the entire batch returned by `poll()`, and then call `commitSync()`:
 
 ```java
 props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
@@ -173,7 +173,7 @@ ConsumerRecords<String, String> records =
         consumer.poll(Duration.ofMillis(500));
 
 for (ConsumerRecord<String, String> record : records) {
-    processOrder(record); // Chỉ trả về khi xử lý nghiệp vụ thành công
+    processOrder(record); // Returns only when business processing succeeds
 }
 
 if (!records.isEmpty()) {
@@ -181,11 +181,11 @@ if (!records.isEmpty()) {
 }
 ```
 
-Nếu `processOrder()` ném lỗi giữa batch, không nên commit toàn bộ vị trí đã poll một cách mù quáng. Cần xác định record nào đã xử lý thành công, record nào chưa xử lý, và commit offset an toàn cho từng partition. Nếu side effect ở database đã thành công nhưng commit offset thất bại, record có thể được đọc lại; handler nên idempotent.
+If `processOrder()` throws an error mid-batch, do not blindly commit the entire polled position. Determine which records succeeded and which did not, and commit safe offsets per partition. If a database side effect succeeded but the offset commit failed, the record may be read again; handlers should be idempotent.
 
-### 4.3 Commit offset cụ thể
+### 4.3 Committing Specific Offsets
 
-Offset commit là vị trí tiếp theo mà consumer muốn đọc. Nếu record cuối cùng xử lý thành công ở offset 41, offset cần commit là 42:
+The committed offset is the next position the consumer wants to read. If the last successfully processed record is at offset 41, the offset to commit is 42:
 
 ```java
 Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
@@ -193,38 +193,38 @@ offsets.put(partition, new OffsetAndMetadata(lastProcessedOffset + 1));
 consumer.commitSync(offsets);
 ```
 
-Khi xử lý nhiều record song song trong cùng partition, chỉ commit offset cao nhất của chuỗi liên tục đã xử lý thành công. Nếu offset 42 chưa xong nhưng offset 43 đã xong, commit 44 có thể làm lần khởi động sau bỏ qua record 42. Vì vậy, quản lý offset phải gắn với thứ tự hoàn tất nghiệp vụ, không chỉ thứ tự nhận record.
+When processing multiple records in parallel within the same partition, only commit the highest offset of a contiguous sequence that has completed successfully. If offset 42 is not done yet while offset 43 is done, committing 44 could cause a subsequent startup to skip record 42. Thus, offset management must follow business completion order, not just record arrival order.
 
-### 4.4 Seek để điều khiển vị trí đọc
+### 4.4 Using Seek to Control the Reading Position
 
-Manual assignment thường đi kèm `seek()` khi cần replay hoặc bắt đầu ở vị trí cụ thể:
+Manual assignment often pairs with `seek()` when replaying or starting at a specific position:
 
 ```java
 consumer.assign(List.of(partition));
 consumer.seek(partition, 100L);
 ```
 
-Lệnh này đặt vị trí đọc về offset 100 của partition. `seekToBeginning()` và `seekToEnd()` có thể đưa consumer về đầu hoặc cuối log hiện có. Việc seek không xóa offset đã commit; nó thay đổi vị trí đọc trong consumer hiện tại. Nếu sau đó commit, offset mới sẽ trở thành tiến độ được lưu cho group ID.
+This sets the reading position to offset 100 of the partition. `seekToBeginning()` and `seekToEnd()` can position the consumer at the beginning or end of the currently available log. Seeking does not delete committed offsets; it changes the reading position in the current consumer. If committed afterward, the new offset becomes the saved progress for the group ID.
 
-Trước khi seek về offset cũ, hãy kiểm tra retention. Nếu offset đã bị xóa do retention, broker có thể báo lỗi out-of-range và consumer phải xử lý theo chính sách reset phù hợp.
+Before seeking back to an old offset, check retention. If the offset has already been deleted due to retention, the broker may raise an out-of-range error and the consumer must handle it according to the appropriate reset policy.
 
-## 5. Phân phối partition khi có nhiều consumer dùng `assign()`
+## 5. Distributing Partitions Across Multiple Consumers Using `assign()`
 
-### 5.1 Ứng dụng phải tự chia partition
+### 5.1 The Application Must Divide Partitions Itself
 
-Giả sử topic `orders` có 6 partition và có 3 instance. Một kế hoạch manual assignment có thể là:
+Suppose topic `orders` has 6 partitions and there are 3 instances. A manual assignment plan might be:
 
-| Instance | Partition được gán |
+| Instance | Assigned Partitions |
 |---|---|
 | consumer-1 | 0, 1 |
 | consumer-2 | 2, 3 |
 | consumer-3 | 4, 5 |
 
-Kế hoạch này phải được lưu ở cấu hình hoặc tạo bởi một bộ điều phối bên ngoài. Nếu cả ba instance đều gọi `assign()` với danh sách partition 0 đến 5, cả ba sẽ đọc cùng toàn bộ dữ liệu. Kafka không phát hiện và không ngăn việc gán trùng như group coordinator.
+This plan must be stored in configuration or generated by an external orchestrator. If all three instances call `assign()` with partitions 0 through 5, all three will read the entire dataset. Kafka does not detect or prevent overlapping assignments the way the group coordinator does.
 
-### 5.2 Dùng metadata để khám phá partition
+### 5.2 Using Metadata to Discover Partitions
 
-Consumer có thể gọi `partitionsFor(topic)` để lấy metadata partition hiện có:
+A consumer can call `partitionsFor(topic)` to retrieve current partition metadata:
 
 ```java
 List<PartitionInfo> metadata = consumer.partitionsFor("orders");
@@ -236,11 +236,11 @@ List<TopicPartition> partitions = metadata.stream()
 consumer.assign(partitions);
 ```
 
-Đoạn code trên gán tất cả partition của topic cho một consumer. Nếu chạy trên nhiều instance, mỗi instance cần lọc danh sách theo một quy tắc chia partition riêng. Không dùng nguyên đoạn code trên cho mọi instance trong một cụm worker nếu không muốn tất cả đọc trùng dữ liệu.
+The code above assigns all partitions of the topic to one consumer. If running across multiple instances, each instance must filter the list according to its own partitioning rule. Do not run that exact snippet across every instance in a worker cluster unless you want all of them to read duplicate data.
 
-### 5.3 Ví dụ chia partition theo instance index
+### 5.3 Example: Dividing Partitions by Instance Index
 
-Với số lượng instance cố định, có thể chia partition theo `instanceIndex` và `instanceCount`:
+With a fixed number of instances, partitions can be divided using `instanceIndex` and `instanceCount`:
 
 ```java
 List<TopicPartition> owned = metadata.stream()
@@ -251,49 +251,49 @@ List<TopicPartition> owned = metadata.stream()
 consumer.assign(owned);
 ```
 
-Ví dụ 6 partition và 3 instance: instance 0 nhận 0, 3; instance 1 nhận 1, 4; instance 2 nhận 2, 5. Đây chỉ là cách chia minh họa. Khi `instanceCount` thay đổi, phần lớn partition có thể đổi chủ; ứng dụng cần phối hợp dừng xử lý, commit offset và chuyển giao ownership an toàn.
+For example, with 6 partitions and 3 instances: instance 0 gets 0, 3; instance 1 gets 1, 4; instance 2 gets 2, 5. This is only an illustrative split. When `instanceCount` changes, most partitions may change owners; the application must coordinate stopping processing, committing offsets, and safely handing off ownership.
 
-Một phép chia đơn giản theo modulo không cân bằng theo throughput nếu partition có lưu lượng khác nhau. Với workload lệch tải, bộ điều phối có thể dùng trọng số hoặc mapping ổn định hơn, nhưng vẫn phải bảo đảm mỗi partition chỉ có một owner hoạt động tại một thời điểm nếu nghiệp vụ yêu cầu xử lý đơn nhất.
+A simple modulo split does not balance throughput if partitions have uneven traffic. For skewed workloads, the orchestrator can use weights or a more stable mapping, while still ensuring each partition has only one active owner at a time if business logic requires single-owner processing.
 
-## 6. Xử lý consumer restart và ownership
+## 6. Handling Consumer Restarts and Ownership
 
-Vì Kafka không quản lý assignment cho consumer dùng `assign()`, ứng dụng cần có quy trình ownership rõ ràng:
+Because Kafka does not manage assignments for consumers using `assign()`, the application needs a clear ownership workflow:
 
-1. Bộ điều phối quyết định instance nào sở hữu partition.
-2. Instance owner tạo consumer và gọi `assign()` với danh sách partition được giao.
-3. Consumer đọc record, xử lý tuần tự theo partition và commit offset sau khi hoàn tất.
-4. Khi instance cần dừng, nó ngừng nhận việc mới, hoàn tất hoặc hủy xử lý đang chạy theo chính sách, rồi commit offset an toàn.
-5. Bộ điều phối chuyển ownership cho instance khác.
-6. Instance mới gán partition và tiếp tục từ offset đã commit.
+1. The orchestrator decides which instance owns each partition.
+2. The owner instance creates a consumer and calls `assign()` with its assigned partition list.
+3. The consumer reads records, processes them sequentially per partition, and commits offsets after completion.
+4. When the instance needs to stop, it stops taking new work, finishes or cancels running work per policy, and commits offsets safely.
+5. The orchestrator transfers ownership to another instance.
+6. The new instance assigns the partitions and resumes from the committed offsets.
 
-Nếu instance cũ vẫn chạy sau khi lease/ownership hết hạn, hai instance có thể cùng đọc partition. Đây là split-brain ở tầng ứng dụng. Kafka manual assignment không cung cấp fencing ownership tổng quát cho nhiều consumer độc lập cùng group. Hệ thống điều phối cần lease, fencing token hoặc cơ chế khóa/epoch ở hệ thống đích nếu yêu cầu chỉ một owner được phép tạo side effect.
+If the old instance keeps running after its lease/ownership expires, two instances can read the same partition simultaneously. This is application-level split-brain. Kafka manual assignment does not provide general ownership fencing across multiple independent consumers in the same group. The orchestration system needs leases, fencing tokens, or a lock/epoch mechanism at the target system if only one owner is allowed to produce side effects.
 
-Đặc biệt, commit offset theo cùng group ID không phải khóa độc quyền. Hai consumer manual assign cùng partition có thể cùng đọc và commit; commit sau có thể ghi đè tiến độ trước. Hãy bảo đảm assignment không trùng và chuyển giao owner có kiểm soát.
+In particular, committing offsets under the same group ID is not an exclusive lock. Two consumers manually assigned the same partition can both read and commit; the later commit can overwrite earlier progress. Ensure assignments do not overlap and owner handoffs are controlled.
 
-## 7. Khi nào nên chọn `assign()`?
+## 7. When Should You Choose `assign()`?
 
-### 7.1 Trường hợp phù hợp
+### 7.1 Suitable Cases
 
-- Một ứng dụng chỉ cần đọc một partition cố định để kiểm tra, backfill hoặc replay dữ liệu.
-- Một pipeline có bộ điều phối riêng đã quyết định owner của từng partition.
-- Cần gán partition cụ thể theo shard, tenant hoặc ranh giới xử lý đặc biệt.
-- Một tác vụ quản trị cần đọc một phạm vi partition rõ ràng và không cần group rebalance.
-- Ứng dụng muốn kiểm soát chính xác partition và vị trí seek trong một quy trình chuyên biệt.
+- An application only needs to read a fixed partition for inspection, backfill, or data replay.
+- A pipeline has its own orchestrator that already determines the owner of each partition.
+- Specific partitions must be assigned by shard, tenant, or special processing boundary.
+- An administrative job needs to read a clear range of partitions and does not need group rebalancing.
+- The application wants exact control over partitions and seek positions in a specialized workflow.
 
-### 7.2 Trường hợp nên dùng `subscribe()`
+### 7.2 Cases Where `subscribe()` Should Be Used
 
-- Nhiều instance cùng xử lý một topic và cần tự cân bằng khi scale.
-- Service chạy trên Kubernetes, số replica thay đổi thường xuyên.
-- Muốn Kafka quản lý group membership, partition assignment và rebalance.
-- Muốn giảm phần logic orchestration và ownership tự viết trong ứng dụng.
+- Multiple instances process a topic together and need automatic load balancing when scaling.
+- Services run on Kubernetes where replica counts change frequently.
+- You want Kafka to manage group membership, partition assignment, and rebalancing.
+- You want to reduce custom orchestration and ownership logic in the application.
 
-`assign()` không nhanh hơn `subscribe()` một cách mặc định. Nó bỏ qua group assignment/rebalance, nhưng ứng dụng phải tự giải quyết discovery, ownership, failover và scale. Tổng chi phí vận hành có thể cao hơn nếu hệ thống không thực sự cần quyền kiểm soát thủ công.
+`assign()` is not inherently faster than `subscribe()`. It skips group assignment/rebalancing, but the application must solve discovery, ownership, failover, and scaling itself. Total operational cost can be higher if the system does not genuinely need manual control.
 
-## 8. Sử dụng manual assignment trong Spring Kafka
+## 8. Using Manual Assignment in Spring Kafka
 
-Với Spring Kafka, listener có thể được cấu hình để đăng ký topic và tham gia group management, hoặc chỉ định partition trực tiếp.
+With Spring Kafka, a listener can be configured to subscribe to topics and participate in group management, or specify partitions directly.
 
-Listener dùng group management thường khai báo topic và group ID:
+A listener using group management typically declares topics and a group ID:
 
 ```java
 @KafkaListener(topics = "orders", groupId = "order-workers")
@@ -302,7 +302,7 @@ public void listen(OrderEvent event) {
 }
 ```
 
-Listener chỉ định partition tường minh bằng `topicPartitions`:
+A listener explicitly specifying partitions using `topicPartitions`:
 
 ```java
 @KafkaListener(
@@ -317,39 +317,39 @@ public void listenAssigned(OrderEvent event) {
 }
 ```
 
-Khi dùng `topicPartitions`, Spring Kafka tạo container với assignment cụ thể thay vì để group assignor chia partition như listener `topics`. `groupId` vẫn có thể dùng cho offset management. Nếu chạy nhiều instance, cần bảo đảm cấu hình partition của từng instance không trùng ngoài chủ đích.
+When using `topicPartitions`, Spring Kafka creates the container with explicit assignments instead of letting the group assignor divide partitions as with a `topics` listener. `groupId` can still be used for offset management. If running multiple instances, ensure each instance's partition configuration does not unintentionally overlap.
 
-Với manual assignment và `concurrency` lớn hơn số partition được gán, một số child container có thể không có partition để đọc. Hãy tính số partition trên mỗi listener container và xác nhận cách Spring Kafka phân chia assignment trong phiên bản đang sử dụng.
+With manual assignment and `concurrency` greater than the number of assigned partitions, some child containers may have no partitions to read. Calculate the partitions per listener container and verify how Spring Kafka distributes assignments in the version you are using.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ `assign()` tự cân bằng partition | Instance mới không nhận partition của instance cũ | Tự quản lý ownership hoặc chuyển sang `subscribe()` |
-| Tất cả instance assign cùng danh sách | Nhiều instance đọc trùng record | Chia partition rõ ràng và kiểm tra assignment thực tế |
-| Dùng cùng `group.id` và gán trùng partition | Offset commit có thể xung đột, side effect trùng | Một owner cho mỗi partition và cơ chế fencing nếu cần |
-| Tăng số instance nhưng không đổi assignment | Instance mới không có việc hoặc owner cũ quá tải | Cập nhật mapping và chuyển giao partition |
-| Topic tăng partition nhưng danh sách assign không đổi | Partition mới không được đọc | Refresh metadata và cập nhật assignment |
-| Commit trước khi xử lý thành công | Có thể bỏ qua record sau restart | Commit sau xử lý và thiết kế idempotency |
-| Commit offset cao hơn record chưa hoàn tất | Record chưa xử lý bị bỏ qua | Chỉ commit offset của chuỗi xử lý liên tục đã hoàn tất |
-| Seek về offset đã hết retention | Consumer gặp offset out-of-range | Kiểm tra earliest/latest và chính sách replay |
-| Dùng `subscribe()` rồi `assign()` tùy tiện | Subscription/assignment state bị thay thế | Chọn một chế độ rõ ràng cho vòng đời consumer |
+| Thinking `assign()` automatically balances partitions | New instances do not receive partitions from old instances | Manage ownership yourself or switch to `subscribe()` |
+| All instances assign the same list | Multiple instances read duplicate records | Split partitions clearly and verify actual assignments |
+| Using the same `group.id` with overlapping partition assignments | Offset commits can conflict, causing duplicate side effects | One owner per partition and fencing mechanisms if needed |
+| Scaling up instances without updating assignments | New instances sit idle or old owners stay overloaded | Update mapping and hand off partitions |
+| Topic adds partitions but assign list stays unchanged | New partitions are never read | Refresh metadata and update assignments |
+| Committing before processing succeeds | Records may be skipped after restart | Commit after processing and design for idempotency |
+| Committing an offset higher than unfinished records | Unprocessed records are skipped | Commit only the offset of a contiguously completed processing sequence |
+| Seeking to an offset past retention | Consumer hits offset out-of-range | Check earliest/latest and replay policy |
+| Mixing `subscribe()` and `assign()` arbitrarily | Subscription/assignment state gets overwritten | Pick one clear mode for the consumer lifecycle |
 
-## 10. Checklist trước khi đưa manual assignment vào production
+## 10. Checklist Before Moving Manual Assignment to Production
 
-- Danh sách partition được giao cho mỗi instance có nguồn quản lý rõ ràng.
-- Không có hai instance cùng sở hữu một partition ngoài chủ đích.
-- Có cơ chế phát hiện instance chết và chuyển ownership.
-- Có quy trình graceful shutdown, commit offset và bàn giao partition.
-- Tắt auto commit nếu cần kiểm soát offset theo kết quả xử lý.
-- Consumer xử lý tuần tự theo partition hoặc quản lý contiguous completed offset khi chạy bất đồng bộ.
-- Side effect có idempotency hoặc fencing khi có nguy cơ hai owner cùng chạy.
-- Có kế hoạch khi topic tăng partition hoặc số instance thay đổi.
-- Giám sát assignment, offset commit, lag, lỗi poll và thời gian xử lý.
-- Kiểm thử restart, network partition và tình huống instance cũ chưa dừng nhưng owner mới đã nhận partition.
+- The list of partitions assigned to each instance has a clear source of truth.
+- No two instances unintentionally own the same partition.
+- There is a mechanism to detect dead instances and transfer ownership.
+- There is a graceful shutdown, offset commit, and partition handoff procedure.
+- Auto commit is disabled if offsets need to be controlled by processing outcomes.
+- Consumer processes sequentially per partition or manages contiguous completed offsets when running asynchronously.
+- Side effects have idempotency or fencing when there is a risk of two owners running simultaneously.
+- A plan exists for when topic partitions increase or instance counts change.
+- Assignments, offset commits, lag, poll errors, and processing durations are monitored.
+- Restarts, network partitions, and scenarios where an old instance has not stopped before a new owner receives the partition are tested.
 
-## Kết luận
+## Conclusion
 
-`subscribe()` đăng ký topic và tham gia consumer group để Kafka tự quản lý membership, phân công partition và rebalance. `assign()` chỉ định trực tiếp `TopicPartition`; nó không tham gia group protocol để phân công, không tự cân bằng khi instance thay đổi và không ngăn hai consumer manual assignment đọc trùng partition.
+`subscribe()` subscribes to topics and joins a consumer group so Kafka automatically manages membership, partition assignment, and rebalancing. `assign()` directly specifies `TopicPartition`s; it does not participate in the group protocol for assignment, does not automatically rebalance when instances change, and does not prevent two manually assigned consumers from reading overlapping partitions.
 
-`group.id` vẫn có thể dùng làm namespace lưu offset khi gọi `assign()`, nhưng không phải cơ chế khóa hay ownership. Nếu chọn manual assignment, ứng dụng phải tự chia partition, phát hiện lỗi, chuyển giao owner, cập nhật khi topic thay đổi và commit offset an toàn. Với worker pool cần scale ngang thông thường, `subscribe()` thường đơn giản hơn; hãy dùng `assign()` khi có yêu cầu rõ ràng về quyền kiểm soát partition và đã có thiết kế orchestration tương ứng.
+`group.id` can still serve as an offset storage namespace when calling `assign()`, but it is not a lock or ownership mechanism. If you choose manual assignment, the application must split partitions, detect failures, hand off ownership, update when topics change, and commit offsets safely. For typical horizontally scaled worker pools, `subscribe()` is usually simpler; use `assign()` when you have clear requirements for partition control and an orchestration design to match.

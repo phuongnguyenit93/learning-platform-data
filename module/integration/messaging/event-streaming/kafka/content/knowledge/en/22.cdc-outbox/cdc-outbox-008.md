@@ -1,25 +1,25 @@
-# Đọc outbox bằng polling hoặc CDC
+# Reading the Outbox via Polling or CDC
 
-Transactional outbox giải quyết một lỗi phổ biến khi ứng dụng vừa cập nhật database vừa phát sự kiện Kafka: database commit thành công nhưng việc gửi Kafka thất bại, hoặc Kafka đã nhận sự kiện nhưng database rollback. Thay vì ghi database rồi gửi Kafka bằng hai thao tác độc lập, ứng dụng ghi thay đổi nghiệp vụ và một bản ghi outbox trong cùng transaction database. Một tiến trình relay đọc outbox và chuyển sự kiện sang Kafka.
+The transactional outbox solves a common bug when an application both updates a database and emits a Kafka event: the database commit succeeds while sending to Kafka fails, or Kafka receives the event while the database rolls back. Instead of writing to the database and sending to Kafka as two independent operations, the application persists the business change and an outbox record within the same database transaction. A relay process reads the outbox and forwards events to Kafka.
 
-Có hai cách triển khai relay thường gặp: **polling publisher** truy vấn các hàng chưa gửi theo chu kỳ, còn **CDC (Change Data Capture)** đọc log thay đổi đã commit của database như PostgreSQL WAL hoặc MySQL binlog. Cả hai đều dùng outbox làm ranh giới bền vững giữa transaction nghiệp vụ và việc phát sự kiện, nhưng khác nhau về độ trễ, tải database, cơ chế checkpoint và vận hành.
+Two common relay implementations exist: a **polling publisher** periodically queries unsent rows, while **CDC (Change Data Capture)** reads the database's committed change log such as PostgreSQL WAL or MySQL binlog. Both use the outbox as a durable boundary between business transactions and event emission, yet they differ in latency, database load, checkpointing mechanisms, and operations.
 
-## 1. Outbox bảo đảm điều gì?
+## 1. What Does the Outbox Guarantee?
 
-Giả sử một request xác nhận đơn hàng cần cập nhật bảng `orders` và phát `OrderConfirmed` sang Kafka. Nếu code làm hai thao tác riêng:
+Suppose a request to confirm an order needs to update the `orders` table and emit `OrderConfirmed` to Kafka. If code performs two separate operations:
 
 ```text
 UPDATE orders ...;       -- database commit
-KafkaTemplate.send(...); -- gửi Kafka
+KafkaTemplate.send(...); -- send to Kafka
 ```
 
-thì có một cửa sổ lỗi giữa hai hệ thống. Database có thể đã commit nhưng ứng dụng chết trước khi gửi Kafka. Nếu gửi Kafka trước rồi database rollback, consumer lại nhận một sự kiện cho thay đổi chưa tồn tại.
+there is a failure window between the two systems. The database may commit while the application crashes before sending to Kafka. Conversely, if sending to Kafka first and the database rolls back, consumers receive an event for a change that never existed.
 
-Outbox chuyển hai thay đổi database thành một transaction:
+The outbox collapses the two database writes into one transaction:
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant DB as Database
     participant R as Relay (polling/CDC)
     participant K as Kafka
@@ -27,31 +27,31 @@ sequenceDiagram
     A->>DB: UPDATE orders
     A->>DB: INSERT outbox_event
     A->>DB: COMMIT
-    Note over DB: Thay đổi nghiệp vụ và outbox cùng commit
-    R->>DB: Đọc outbox đã commit
+    Note over DB: Business change and outbox commit together
+    R->>DB: Read committed outbox
     DB-->>R: Event + metadata
     R->>K: Publish event
     K-->>R: Broker acknowledge
 ```
 
-Nếu transaction database rollback, cả thay đổi nghiệp vụ lẫn outbox đều không xuất hiện. Nếu commit, outbox tồn tại bền vững để relay có thể gửi sau, kể cả ứng dụng đã kết thúc request. Outbox không tạo một transaction phân tán giữa database và Kafka; nó lưu ý định phát sự kiện cùng transaction nghiệp vụ rồi chuyển tiếp theo cơ chế retry.
+If the database transaction rolls back, neither the business change nor the outbox record appears. If it commits, the outbox record persists durably so the relay can deliver it later, even after the application finishes the request. The outbox does not create a distributed transaction across the database and Kafka; it persists event emission intent inside the business transaction and forwards it with retries.
 
-## 2. Thiết kế bảng outbox
+## 2. Outbox Table Design
 
-Một bảng outbox thường có các trường sau:
+An outbox table typically has the following columns:
 
-| Trường | Vai trò |
+| Column | Role |
 |---|---|
-| `id` | Event ID duy nhất, dùng truy vết và deduplicate |
-| `aggregatetype` | Loại aggregate, ví dụ `Order` |
-| `aggregateid` | ID aggregate, ví dụ `order-42`; thường dùng làm Kafka key |
-| `type` | Loại sự kiện, ví dụ `OrderConfirmed` |
-| `payload` | Nội dung event, thường là JSON hoặc dữ liệu theo schema |
-| `created_at` | Thời điểm tạo outbox record |
-| `published_at` | Thời điểm polling relay xác nhận đã publish, nếu dùng polling |
-| `attempts` | Số lần relay thử gửi, nếu cần quản lý retry trong bảng |
+| `id` | Unique event ID, used for tracing and deduplication |
+| `aggregatetype` | Aggregate type, e.g., `Order` |
+| `aggregateid` | Aggregate ID, e.g., `order-42`; commonly used as the Kafka key |
+| `type` | Event type, e.g., `OrderConfirmed` |
+| `payload` | Event body, usually JSON or schema-compliant data |
+| `created_at` | Creation timestamp of the outbox record |
+| `published_at` | Time the polling relay confirmed publish, if using polling |
+| `attempts` | Number of relay send attempts, if managing retries in the table |
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE outbox_event (
@@ -72,15 +72,15 @@ CREATE INDEX idx_outbox_unpublished
     WHERE published_at IS NULL;
 ```
 
-Đây là schema minh họa cho polling. Nếu dùng CDC, cột `published_at` không bắt buộc vì connector theo dõi vị trí trong transaction log; việc đánh dấu mỗi hàng là đã gửi thường không thuộc đường đi CDC. Có thể vẫn cần cột thời gian tạo và cơ chế retention/cleanup riêng.
+This is an illustrative schema for polling. When using CDC, `published_at` is optional because the connector tracks its position in the transaction log; marking each row as sent is usually not part of the CDC path. You may still need a creation timestamp column and a separate retention/cleanup mechanism.
 
-Chọn kiểu `payload` và schema theo hợp đồng dữ liệu của hệ thống. Event nên chứa dữ liệu đủ để consumer hiểu sự kiện mà không cần truy vấn ngược trạng thái hiện tại nếu nghiệp vụ yêu cầu event bất biến. Không nên lưu password, token hoặc dữ liệu cá nhân không cần thiết trong outbox vì nội dung này sẽ được sao chép sang Kafka và các hệ thống downstream.
+Choose the `payload` type and schema according to your system's data contract. Events should carry enough data for consumers to understand the event without querying back current state if business rules require immutable events. Avoid storing passwords, tokens, or unnecessary personal data in the outbox since this content gets copied to Kafka and downstream systems.
 
-## 3. Ghi thay đổi nghiệp vụ và outbox trong cùng transaction
+## 3. Writing Business Changes and Outbox in the Same Transaction
 
-Điều kiện cốt lõi là thao tác cập nhật aggregate và insert outbox phải dùng cùng database transaction, cùng transaction manager và cùng database resource.
+The core requirement is that updating the aggregate and inserting into the outbox must share the same database transaction, the same transaction manager, and the same database resource.
 
-Ví dụ với Spring:
+Spring example:
 
 ```java
 @Service
@@ -119,26 +119,26 @@ public class OrderApplicationService {
 }
 ```
 
-Ví dụ giả định các repository cùng tham gia một transaction do Spring quản lý. Nếu outbox nằm ở database khác, hoặc một phần thao tác dùng transaction manager khác, atomicity không còn được bảo đảm. `KafkaTemplate.send()` không nên được xem là phần thay thế cho insert outbox trong transaction này.
+The example assumes all repositories participate in a single Spring-managed transaction. If the outbox resides in a different database, or part of the operation uses a different transaction manager, atomicity is no longer guaranteed. `KafkaTemplate.send()` should not be treated as a substitute for inserting into the outbox inside this transaction.
 
-Nếu serialize event thất bại trước khi commit, transaction nên rollback để không có thay đổi nghiệp vụ thiếu outbox. Một lựa chọn khác là lưu payload dạng cấu trúc trong database rồi serialize ở relay, nhưng khi đó cần quản lý schema/version và lỗi serialize ở đường relay.
+If serializing the event fails before commit, the transaction should roll back so no business change commits without an outbox entry. An alternative is storing structured payloads in the database and serializing in the relay, which requires managing schema/versioning and serialization errors on the relay path.
 
-## 4. Cách 1: Polling publisher
+## 4. Approach 1: Polling Publisher
 
-Polling publisher là một tiến trình hoặc scheduled job định kỳ truy vấn outbox để tìm các hàng chưa publish. Nó claim một batch, gửi event sang Kafka, đợi broker xác nhận rồi đánh dấu hàng tương ứng đã publish.
+A polling publisher is a process or scheduled job that periodically queries the outbox for unpublished rows. It claims a batch, sends events to Kafka, waits for broker acknowledgement, and then marks the corresponding rows as published.
 
-Luồng xử lý:
+Processing flow:
 
-1. Poller truy vấn các hàng `published_at IS NULL` theo thứ tự cần thiết.
-2. Claim hàng để nhiều poller không đồng thời xử lý cùng một batch.
-3. Publish từng event sang Kafka, dùng `aggregateid` làm key khi cần ordering theo aggregate.
-4. Chờ kết quả gửi thành công theo chính sách producer.
-5. Chỉ sau khi broker xác nhận, cập nhật `published_at`.
-6. Nếu gửi lỗi, giữ hàng ở trạng thái có thể retry và áp dụng backoff.
+1. Poller queries rows with `published_at IS NULL` in the required order.
+2. Claims rows so multiple pollers do not process the same batch concurrently.
+3. Publishes each event to Kafka, using `aggregateid` as the key when per-aggregate ordering is needed.
+4. Awaits successful delivery results per producer policy.
+5. Only after broker acknowledgement, updates `published_at`.
+6. If sending fails, keeps the row retryable and applies backoff.
 
-### Claim hàng an toàn với nhiều instance
+### Safely Claiming Rows Across Multiple Instances
 
-Nếu nhiều poller cùng chạy, một mẫu thường dùng trong PostgreSQL là `FOR UPDATE SKIP LOCKED`. Mỗi transaction claim một nhóm hàng mà poller khác chưa khóa:
+When multiple pollers run concurrently, a common PostgreSQL pattern is `FOR UPDATE SKIP LOCKED`. Each transaction claims a set of rows not locked by another poller:
 
 ```sql
 BEGIN;
@@ -163,9 +163,9 @@ RETURNING e.*;
 COMMIT;
 ```
 
-Đoạn SQL trên claim batch bằng lease rồi commit transaction trước khi gửi Kafka. Poller chỉ được xử lý các hàng mang `locked_by` của chính nó; nếu xử lý lâu hơn lease, cần gia hạn `locked_until`. Khi worker chết, lease hết hạn và worker khác có thể claim lại. Chọn lease dài hơn thời gian xử lý batch thông thường và có metric/cảnh báo cho lease hết hạn. Nếu giữ row lock trong suốt lúc gọi Kafka, transaction database sẽ dài và giữ lock khi chờ mạng; cách này thường làm tăng contention và không nên dùng cho thời gian gửi không giới hạn.
+The SQL above claims a batch via a lease and commits the transaction before sending to Kafka. A poller may only process rows bearing its own `locked_by`; if processing exceeds the lease, it must extend `locked_until`. When a worker dies, the lease expires so another worker can reclaim the rows. Choose a lease longer than typical batch processing time and emit metrics/alerts for expired leases. Holding row locks throughout Kafka network calls creates long database transactions that hold locks while waiting on the network; this usually increases contention and should not be used with unbounded send times.
 
-Ví dụ cập nhật trạng thái sau khi publish thành công:
+Example status update after a successful publish:
 
 ```sql
 UPDATE outbox_event
@@ -175,38 +175,38 @@ WHERE id = :event_id
   AND published_at IS NULL;
 ```
 
-Điều kiện claim token ngăn một worker cũ cập nhật trạng thái của lease đã được worker khác tiếp quản. Khi worker lỗi, lease hết hạn để event có thể được claim lại. Trong triển khai thực tế, nên kiểm tra số hàng được cập nhật; nếu bằng 0 thì lease đã bị thu hồi hoặc event đã được xử lý bởi tiến trình khác.
+The claim condition prevents an older worker from updating the state of a lease already taken over by another worker. When a worker fails, the lease expires so the event can be reclaimed. In production code, check the updated row count; if it is `0`, the lease was revoked or the event was handled by another process.
 
-### Cửa sổ duplicate của polling
+### Polling's Duplicate Window
 
-Giả sử Kafka đã nhận event và trả acknowledge, nhưng poller crash trước khi cập nhật `published_at`. Lần poll tiếp theo thấy hàng vẫn chưa publish và gửi lại event. Đây là cửa sổ duplicate bình thường của mô hình polling at-least-once.
+Suppose Kafka receives the event and returns an acknowledgement, yet the poller crashes before updating `published_at`. The next poll sees the row is still unpublished and re-sends the event. This is a normal duplicate window in an at-least-once polling model.
 
-Không thể khắc phục cửa sổ này bằng cách đánh dấu `published_at` trước khi gửi: nếu poller crash sau khi đánh dấu nhưng trước khi Kafka nhận event, sự kiện sẽ bị mất khỏi luồng retry. Vì vậy, thứ tự an toàn là publish trước, đánh dấu sau và thiết kế consumer idempotent theo `id`.
+You cannot close this window by marking `published_at` before sending: if the poller crashes after marking but before Kafka receives the event, the event is lost from the retry flow. Therefore, the safe order is publish first, mark afterward, and design consumers to be idempotent on `id`.
 
-### Ordering và polling
+### Ordering and Polling
 
-`ORDER BY created_at, id` chỉ xác định thứ tự lấy batch, chưa đủ để bảo đảm thứ tự phát ra Kafka khi có nhiều poller, nhiều batch hoặc retry. Ví dụ, event version 2 của một đơn hàng có thể được gửi trước version 1 nếu hai poller xử lý song song và một lần gửi bị chậm.
+`ORDER BY created_at, id` only determines batch selection order; it is not enough to guarantee Kafka emission order when there are multiple pollers, multiple batches, or retries. For example, version 2 of an order's event could be sent before version 1 if two pollers run in parallel and one send is delayed.
 
-Nếu cần ordering theo aggregate:
+If per-aggregate ordering is needed:
 
-- Dùng `aggregateid` làm Kafka record key để cùng aggregate đi vào cùng partition.
-- Không để hai poller phát đồng thời các event của cùng aggregate nếu thứ tự là bắt buộc.
-- Có thể claim theo aggregate hoặc partition công việc, hoặc chỉ cho phép một publisher xử lý tuần tự mỗi nhóm key.
-- Đưa `aggregate_version`/sequence vào event để consumer phát hiện event thiếu hoặc đến sai thứ tự.
+- Use `aggregateid` as the Kafka record key so the same aggregate lands in the same partition.
+- Do not let two pollers concurrently emit events for the same aggregate when ordering is mandatory.
+- Claim by aggregate, partition the work, or allow only one publisher to process each key group sequentially.
+- Include `aggregate_version`/sequence in events so consumers can detect missing or out-of-order events.
 
-Kafka chỉ bảo đảm thứ tự trong một partition theo thứ tự record được ghi vào partition. Kafka không thể sửa thứ tự đã bị relay đảo trước khi publish.
+Kafka only guarantees order within a partition in the order records were appended to that partition. Kafka cannot fix order scrambled by the relay prior to publishing.
 
-## 5. Cách 2: Đọc outbox bằng CDC
+## 5. Approach 2: Reading the Outbox via CDC
 
-CDC relay đọc các thay đổi đã commit từ transaction log của database thay vì liên tục truy vấn bảng outbox. Với PostgreSQL, nguồn log thường là WAL thông qua logical decoding; với MySQL là binlog. Debezium là lựa chọn phổ biến để đọc CDC và phát record vào Kafka.
+A CDC relay reads committed changes from the database transaction log rather than repeatedly querying the outbox table. For PostgreSQL, the log source is typically WAL via logical decoding; for MySQL, it is the binlog. Debezium is a popular choice for reading CDC and emitting records to Kafka.
 
-Luồng CDC:
+CDC flow:
 
-1. Ứng dụng commit thay đổi nghiệp vụ và insert outbox trong cùng transaction.
-2. Database ghi transaction vào log bền vững.
-3. Debezium connector đọc log và nhận các thay đổi đã commit.
-4. Outbox Event Router SMT chuyển row outbox thành Kafka event với topic, key, payload và metadata phù hợp.
-5. Kafka Connect lưu source offset của connector để tiếp tục đọc sau restart.
+1. Application commits business changes and outbox inserts in the same transaction.
+2. Database writes the transaction to a durable log.
+3. Debezium connector reads the log and picks up committed changes.
+4. Outbox Event Router SMT transforms outbox rows into Kafka events with appropriate topic, key, payload, and metadata.
+5. Kafka Connect saves the connector's source offset to resume reading after restarts.
 
 ```mermaid
 flowchart LR
@@ -221,21 +221,21 @@ flowchart LR
     K --> C[Consumers]
 ```
 
-CDC quan sát thay đổi đã commit trong log nên không cần query liên tục `WHERE published_at IS NULL`. Nó cũng không cần cập nhật từng outbox row thành published; checkpoint là source offset trong Kafka Connect. Tuy nhiên, database log retention, replication slot/binlog position và connector health trở thành thành phần quan trọng của độ bền dữ liệu.
+CDC observes committed changes in the log, eliminating continuous `WHERE published_at IS NULL` queries. It also avoids updating every outbox row as published; the checkpoint is the source offset in Kafka Connect. However, database log retention, replication slots/binlog positions, and connector health become critical components of data durability.
 
-## 6. Outbox Event Router với Debezium
+## 6. Outbox Event Router with Debezium
 
-Debezium cung cấp Outbox Event Router SMT để biến change event của bảng outbox thành message nghiệp vụ. Một convention phổ biến dùng các cột:
+Debezium provides the Outbox Event Router SMT to convert change events from the outbox table into business messages. A common convention uses these columns:
 
-| Cột | Ý nghĩa trong Outbox Event Router mặc định |
+| Column | Meaning in default Outbox Event Router |
 |---|---|
-| `id` | Event ID, thường được đưa vào header để truy vết |
-| `aggregatetype` | Loại aggregate, thường dùng để định tuyến topic |
-| `aggregateid` | Khóa aggregate, thường trở thành Kafka message key |
-| `type` | Loại event, ví dụ `OrderConfirmed` |
-| `payload` | Nội dung event |
+| `id` | Event ID, typically placed into headers for tracing |
+| `aggregatetype` | Aggregate type, typically used for topic routing |
+| `aggregateid` | Aggregate key, typically becomes the Kafka message key |
+| `type` | Event type, e.g., `OrderConfirmed` |
+| `payload` | Event body |
 
-Ví dụ worker connector config rút gọn cho PostgreSQL:
+Simplified connector worker config example for PostgreSQL:
 
 ```json
 {
@@ -256,83 +256,83 @@ Ví dụ worker connector config rút gọn cho PostgreSQL:
 }
 ```
 
-Đây là cấu hình minh họa dựa trên convention mặc định của Outbox Event Router. Cần đối chiếu tên thuộc tính, quyền database, publication/replication slot và phiên bản Debezium đang triển khai. Không gửi password dạng rõ trong REST request hoặc lưu trong Git; dùng ConfigProvider/secret store và phân quyền phù hợp.
+This is an illustrative configuration based on Outbox Event Router's default conventions. Verify property names, database privileges, publication/replication slot settings, and the exact Debezium version deployed. Never send plaintext passwords in REST requests or store them in Git; use a `ConfigProvider`/secret store and proper access controls.
 
-Với convention mặc định, Event Router thường định tuyến theo `aggregatetype` và dùng `aggregateid` làm key. Có thể tùy chỉnh tên cột, route topic, header và cách expand JSON payload bằng các thuộc tính SMT. Nếu bảng thực tế dùng tên khác, phải cấu hình mapping khớp với schema bảng. Không đổi tên cột trong database rồi giả định SMT tự nhận diện.
+Under default conventions, Event Router typically routes by `aggregatetype` and uses `aggregateid` as the key. Column names, topic routing, headers, and JSON payload expansion can be customized via SMT properties. If the actual table uses different column names, configure the mappings to match the table schema. Never rename columns in the database assuming the SMT will detect them automatically.
 
-Payload JSON nên được giữ dưới dạng cấu trúc mong muốn. Nếu database trả payload dưới dạng JSON string, cấu hình SMT/Converter cần bảo đảm consumer nhận được JSON object hay bytes đúng theo hợp đồng; tránh vô tình serialize JSON thành chuỗi có dấu ngoặc kép bao ngoài. Hãy kiểm thử record thực tế từ topic bằng consumer và kiểm tra key, header, topic cùng schema.
+JSON payloads should retain their intended structure. If the database returns the payload as a JSON string, configure the SMT/Converter to ensure consumers receive a JSON object or bytes matching the contract; avoid accidentally serializing JSON as a string wrapped in outer quotes. Verify actual records from the topic with a consumer and inspect key, headers, topic, and schema.
 
-## 7. Polling và CDC khác nhau như thế nào?
+## 7. How Do Polling and CDC Differ?
 
-| Tiêu chí | Polling publisher | CDC với Debezium |
+| Criterion | Polling publisher | CDC with Debezium |
 |---|---|---|
-| Cách đọc | Query các hàng chưa publish theo chu kỳ | Đọc transaction log của database |
-| Độ trễ | Phụ thuộc polling interval, batch và tải query | Thường gần thời gian thực sau khi transaction commit và log được đọc |
-| Tải database | Query/index, lock hoặc lease trên bảng outbox | Đọc WAL/binlog; cần duy trì log và replication slot |
-| Trạng thái checkpoint | Trạng thái publish/claim trong bảng outbox | Source offset trong Kafka Connect |
-| Duplicate | Có thể xảy ra sau Kafka ack trước khi đánh dấu published | Có thể xảy ra khi record đã được phát nhưng source offset chưa commit/flush, tùy semantics và cấu hình |
-| Ordering | Cần thiết kế claim và publisher concurrency | Theo thứ tự log/partition mà connector phát; ordering toàn cục vẫn không tự có giữa các Kafka partition |
-| Cleanup | Có thể xóa/partition dữ liệu đã publish theo retention | Cần cleanup outbox và quản lý WAL/binlog retention độc lập |
-| Vận hành | Đơn giản hơn nếu ứng dụng đã có scheduler và Kafka producer | Cần Connect cluster, Debezium plugin, replication slot và quyền CDC |
-| Phù hợp | Lưu lượng vừa phải, muốn ít thành phần và kiểm soát query | Cần độ trễ thấp, lưu lượng lớn hoặc muốn tách relay khỏi ứng dụng |
+| Read mechanism | Periodically queries unpublished rows | Reads the database transaction log |
+| Latency | Depends on polling interval, batching, and query load | Typically near real-time after transaction commit and log read |
+| Database load | Queries/indexes, locks, or leases on the outbox table | Reads WAL/binlog; requires maintaining logs and replication slots |
+| Checkpoint state | Publish/claim status in the outbox table | Source offset in Kafka Connect |
+| Duplicates | Can occur after Kafka ack before marking published | Can occur when records are emitted before source offset commit/flush, depending on semantics and config |
+| Ordering | Requires designing claims and publisher concurrency | Follows log/partition order emitted by connector; global ordering across Kafka partitions is still not automatic |
+| Cleanup | Can delete/partition published data per retention | Needs outbox cleanup and independent WAL/binlog retention management |
+| Operations | Simpler if application already has a scheduler and Kafka producer | Requires Connect cluster, Debezium plugin, replication slots, and CDC permissions |
+| Best fit | Moderate traffic, wanting fewer components and query control | Low latency, high throughput, or decoupling relay from application |
 
-Không có lựa chọn tốt nhất cho mọi trường hợp. Polling thường dễ triển khai và dễ hiểu, nhưng query/claim có thể tạo tải lên database khi lưu lượng lớn. CDC giảm query polling và tận dụng transaction log, nhưng thêm hạ tầng Connect và yêu cầu vận hành log retention/replication slot.
+There is no single best choice for every case. Polling is typically easier to implement and understand, but queries/claims can burden the database at high throughput. CDC reduces polling queries and leverages transaction logs, yet adds Connect infrastructure and requires operating log retention/replication slots.
 
-## 8. Chọn polling khi nào?
+## 8. When to Choose Polling?
 
-Polling phù hợp khi:
+Polling fits when:
 
-- Hệ thống có lượng event vừa phải và polling interval đáp ứng SLA.
-- Muốn dùng database hiện có mà chưa cần triển khai Kafka Connect/Debezium.
-- Outbox table có thể đánh index tốt theo trạng thái và thời gian tạo.
-- Team cần kiểm soát trực tiếp batch size, retry, lease và logic phát event.
-- Có thể chấp nhận độ trễ theo chu kỳ poll và thiết kế idempotency cho duplicate.
+- Event volume is moderate and the polling interval satisfies SLAs.
+- You want to use the existing database without deploying Kafka Connect/Debezium yet.
+- The outbox table can be well indexed by status and creation time.
+- The team wants direct control over batch sizes, retries, leases, and emission logic.
+- Poll-cycle latency is acceptable and idempotency is designed for duplicates.
 
-Một số điểm cần thiết kế:
+Design considerations:
 
-- Index phù hợp với điều kiện lọc, ví dụ partial index cho `published_at IS NULL`.
-- Batch size vừa phải để không giữ quá nhiều row lock hoặc lease.
-- Lease timeout lớn hơn thời gian xử lý batch dự kiến và có cơ chế gia hạn nếu cần.
-- Retry có backoff, giới hạn và cảnh báo cho event lỗi lâu ngày.
-- Cleanup theo retention sau khi đã publish và có thời gian phục hồi cần thiết.
-- Metric về số hàng chờ, tuổi event cũ nhất, thời gian publish và số lần retry.
+- Appropriate indexes for filter predicates, such as a partial index on `published_at IS NULL`.
+- Moderate batch sizes so too many row locks or leases are not held at once.
+- Lease timeouts longer than expected batch processing time, with renewal if needed.
+- Retries with backoff, limits, and alerts for long-failing events.
+- Cleanup per retention after publishing and required recovery windows.
+- Metrics for pending row count, oldest event age, publish duration, and retry count.
 
-Nếu poller chạy trong cùng ứng dụng Spring, có thể dùng `@Scheduled` để kích hoạt job. Nhưng cần tránh một instance chạy job chồng lấn với chính nó và cần cơ chế claim an toàn khi có nhiều replica. `@Scheduled` không tự bảo đảm distributed lock.
+If the poller runs inside the same Spring application, `@Scheduled` can trigger the job. Avoid a single instance running overlapping jobs with itself and ensure safe claiming across multiple replicas. `@Scheduled` does not automatically provide a distributed lock.
 
-## 9. Chọn CDC khi nào?
+## 9. When to Choose CDC?
 
-CDC phù hợp khi:
+CDC fits when:
 
-- Cần độ trễ thấp và lưu lượng event lớn.
-- Database hỗ trợ transaction log/CDC ổn định.
-- Tổ chức đã vận hành Kafka Connect hoặc sẵn sàng triển khai worker cluster.
-- Muốn tách việc đọc outbox khỏi vòng đời ứng dụng nghiệp vụ.
-- Có thể quản lý replication slot, WAL/binlog retention, connector offset và plugin version.
+- Low latency and high event throughput are needed.
+- The database supports stable transaction log/CDC mechanisms.
+- The organization already operates Kafka Connect or is ready to run a worker cluster.
+- You want to decouple reading the outbox from the business application lifecycle.
+- You can manage replication slots, WAL/binlog retention, connector offsets, and plugin versions.
 
-Với PostgreSQL, cần cấu hình logical replication và quyền cho user CDC, chọn plugin output phù hợp như `pgoutput`, và theo dõi replication slot. Nếu connector ngừng đọc quá lâu, slot có thể giữ WAL khiến dung lượng đĩa tăng. Cần cảnh báo về retained WAL, slot lag và trạng thái connector.
+With PostgreSQL, configure logical replication and CDC user permissions, choose an output plugin like `pgoutput`, and monitor the replication slot. If the connector stops reading for too long, the slot can retain WAL and cause disk usage to grow. Set alerts for retained WAL, slot lag, and connector status.
 
-Với MySQL, cần bật binlog theo định dạng và row image mà connector yêu cầu, cấp quyền replication phù hợp và bảo đảm binlog retention đủ dài để connector phục hồi sau gián đoạn. Nếu binlog cần thiết đã bị xóa trước khi connector resume, có thể phải chạy snapshot/backfill.
+With MySQL, enable binlog in the format and row image required by the connector, grant appropriate replication privileges, and ensure binlog retention is long enough for the connector to recover after outages. If needed binlogs are purged before the connector resumes, you may need a snapshot/backfill.
 
-CDC không loại bỏ nhu cầu quản lý outbox table. Các hàng outbox vẫn tăng theo thời gian nếu không có retention/cleanup. Cleanup cần được thiết kế để không làm mất dữ liệu trước khi connector đã đọc log tương ứng và cần kiểm thử cách connector xử lý delete/tombstone event của bảng outbox.
+CDC does not remove the need to manage the outbox table. Outbox rows still grow over time without retention/cleanup. Cleanup must be designed so data is not lost before the connector has read the corresponding log entries, and you must test how the connector handles delete/tombstone events on the outbox table.
 
-## 10. Ordering và nhiều event của cùng aggregate
+## 10. Ordering and Multiple Events for the Same Aggregate
 
-Nếu một đơn hàng có các event `OrderCreated`, `OrderPaid`, `OrderShipped`, consumer thường cần nhận theo thứ tự. Dùng `aggregateid` làm Kafka key giúp các event của cùng đơn hàng đi vào cùng partition. Tuy nhiên, key chỉ bảo đảm chúng cùng partition; relay vẫn phải phát theo đúng thứ tự tạo.
+If an order produces `OrderCreated`, `OrderPaid`, and `OrderShipped`, consumers usually need them in order. Using `aggregateid` as the Kafka key routes events for the same order to the same partition. However, the key only ensures they share a partition; the relay must still emit them in creation order.
 
-Với polling, nhiều worker có thể claim các event cùng aggregate và gửi không theo thứ tự nếu không có khóa/partitioning công việc. Có thể:
+With polling, multiple workers can claim events for the same aggregate and send them out of order unless work is locked or partitioned. You can:
 
-- Dùng một poller tuần tự khi throughput thấp và ordering đơn giản.
-- Chia aggregate vào các lane cố định để mỗi lane xử lý tuần tự.
-- Claim theo aggregate và chỉ cho phép một event chưa hoàn tất trên mỗi aggregate.
-- Thêm `aggregate_version` để consumer kiểm tra version tiếp theo.
+- Use a single sequential poller when throughput is low and ordering is simple.
+- Partition aggregates into fixed lanes so each lane processes sequentially.
+- Claim by aggregate and allow at most one in-flight event per aggregate.
+- Add `aggregate_version` so consumers verify the next sequence.
 
-Với CDC, thứ tự commit trong database log được Debezium đọc theo transaction log, nhưng record có thể được phân phối sang nhiều Kafka partition nếu topic/key không được cấu hình đúng. Dùng aggregate ID làm key và kiểm tra partitioner/converter thực tế. Không giả định consumer đọc nhiều partition sẽ có thứ tự toàn cục.
+With CDC, commit order in the database log is read by Debezium per the transaction log, yet records can spread across multiple Kafka partitions if topics/keys are misconfigured. Use the aggregate ID as the key and verify the actual partitioner/converter. Do not assume a consumer reading multiple partitions receives global order.
 
-## 11. Duplicate và idempotency ở consumer
+## 11. Duplicates and Consumer Idempotency
 
-Cả polling lẫn CDC có thể phát lại event trong một số cửa sổ lỗi. Consumer nên coi event delivery là at-least-once trừ khi có một bảo đảm exactly-once cụ thể đã được chứng minh cho toàn bộ đường đi.
+Both polling and CDC can re-emit events in certain failure windows. Consumers should treat event delivery as at-least-once unless a specific end-to-end exactly-once guarantee has been proven across the entire path.
 
-Một mẫu deduplication trong database:
+A database deduplication pattern:
 
 ```sql
 CREATE TABLE processed_event (
@@ -341,66 +341,66 @@ CREATE TABLE processed_event (
 );
 ```
 
-Consumer xử lý trong cùng transaction database:
+Consumer processes within the same database transaction:
 
-1. Insert `event_id` vào `processed_event`.
-2. Nếu vi phạm unique key, event đã được xử lý; không áp dụng side effect lần nữa.
-3. Nếu insert thành công, thực hiện cập nhật nghiệp vụ.
-4. Commit cả dấu deduplicate và thay đổi nghiệp vụ cùng nhau.
+1. Insert `event_id` into `processed_event`.
+2. If a unique key violation occurs, the event was already processed; do not apply the side effect again.
+3. If the insert succeeds, apply business updates.
+4. Commit both the deduplication marker and business changes together.
 
-Nếu xử lý side effect ở hệ thống khác, unique table trong database consumer không tự làm side effect đó atomic. Cần idempotency key ở API đích, outbox tiếp theo hoặc một quy trình bù trừ phù hợp.
+If applying side effects in an external system, a unique table in the consumer's database does not make that external side effect atomic. You need an idempotency key on the target API, a downstream outbox, or an appropriate compensation process.
 
-## 12. Cleanup và retention của outbox
+## 12. Outbox Cleanup and Retention
 
-Outbox là bảng tăng liên tục. Nếu không cleanup, index và dung lượng database sẽ tăng, làm chậm cả transaction nghiệp vụ lẫn relay.
+The outbox is an append-heavy growing table. Without cleanup, indexes and database storage grow, slowing both business transactions and the relay.
 
-Với polling:
+With polling:
 
-- Chỉ cleanup những event đã được xác nhận publish và đã qua thời gian giữ lại phục vụ điều tra/replay.
-- Có thể partition bảng theo thời gian và drop partition cũ nếu chính sách retention cho phép.
-- Không xóa hàng chỉ vì đã gửi request Kafka; cần xác nhận broker đã acknowledge và trạng thái publish đã được lưu.
+- Clean up only events confirmed published that have passed the retention window for investigation/replay.
+- Consider partitioning the table by time and dropping old partitions if retention policy permits.
+- Never delete a row solely because a Kafka request was sent; confirm the broker acknowledged it and published state was persisted.
 
-Với CDC:
+With CDC:
 
-- Theo dõi connector đã đọc qua các transaction chứa outbox event trước khi xóa hàng.
-- Có thể cleanup theo thời gian/partition sau một khoảng retention an toàn.
-- Kiểm thử việc phát sinh delete/tombstone khi xóa hàng và cấu hình SMT để không phát nhầm event nghiệp vụ.
-- Quản lý WAL/binlog retention riêng; cleanup outbox table không thay thế việc kiểm soát replication slot.
+- Verify the connector has read past transactions containing the outbox events before deleting rows.
+- Clean up by time/partition after a safe retention margin.
+- Test delete/tombstone generation when deleting rows and configure SMTs so business events are not emitted by mistake.
+- Manage WAL/binlog retention separately; cleaning up the outbox table does not replace monitoring replication slots.
 
-Không nên xóa thủ công Connect offset hoặc Kafka internal topic để giải phóng dung lượng. Hãy dùng cơ chế retention của database, Kafka và connector đúng mục đích.
+Do not manually delete Connect offsets or Kafka internal topics to reclaim space. Use database, Kafka, and connector retention mechanisms as intended.
 
-## 13. Quan sát và xử lý sự cố
+## 13. Observability and Troubleshooting
 
-| Chỉ số/tình trạng | Polling | CDC |
+| Metric / condition | Polling | CDC |
 |---|---|---|
-| Backlog | Số hàng chưa publish | Độ trễ connector so với transaction log và tốc độ topic output |
-| Tuổi event cũ nhất | `now() - min(created_at)` trong hàng chưa publish | So sánh timestamp commit/source với thời điểm hiện tại nếu có |
-| Lỗi gửi | Kafka producer error, số attempts, lease hết hạn | Connector/task FAILED, producer/transaction error trong worker log |
-| Tiến độ checkpoint | `published_at` và trạng thái claim | Source offset/connector offset và replication position |
-| Tài nguyên nguồn | Query latency, lock wait, index/table growth | WAL/binlog retained, replication slot lag, disk usage |
-| Duplicate | Kafka ack trước khi đánh dấu published | Replay sau restart hoặc source offset chưa được commit |
+| Backlog | Count of unpublished rows | Connector lag behind transaction log and output topic rate |
+| Oldest event age | `now() - min(created_at)` for unpublished rows | Compare commit/source timestamp with current time if available |
+| Send errors | Kafka producer errors, attempts, expired leases | Connector/task `FAILED`, producer/transaction errors in worker logs |
+| Checkpoint progress | `published_at` and claim states | Source/connector offsets and replication position |
+| Source resources | Query latency, lock waits, index/table growth | Retained WAL/binlog, replication slot lag, disk usage |
+| Duplicates | Kafka ack before marking published | Replay after restart or uncommitted source offset |
 
-Khi event không xuất hiện trong Kafka:
+When an event does not appear in Kafka:
 
-1. Xác nhận transaction nghiệp vụ đã commit và hàng outbox tồn tại.
-2. Nếu polling, kiểm tra điều kiện query, claim/lease, lỗi producer và cập nhật `published_at`.
-3. Nếu CDC, kiểm tra connector status, task log, table include list, replication slot/binlog, source offset và SMT routing.
-4. Kiểm tra topic, key, converter và schema; event có thể đã được phát sang topic khác do routing.
-5. Sau khi khắc phục, xác định event nào cần replay và kiểm tra consumer idempotency trước khi chạy lại.
+1. Confirm the business transaction committed and the outbox row exists.
+2. For polling, check query predicates, claim/lease state, producer errors, and `published_at` updates.
+3. For CDC, check connector status, task logs, table include list, replication slot/binlog, source offsets, and SMT routing.
+4. Check topic, key, converter, and schema; the event may have routed to another topic due to routing rules.
+5. After fixing the root cause, identify which events need replay and verify consumer idempotency before re-running.
 
-Nếu event bị phát trùng, tìm event ID trong outbox và Kafka, so sánh thời điểm broker acknowledge với thời điểm poller đánh dấu publish hoặc source offset được commit. Không xóa event trùng trực tiếp khỏi topic để che vấn đề; xử lý duplicate ở consumer hoặc bằng quy trình sửa dữ liệu có kiểm soát.
+If an event was emitted in duplicate, locate the event ID in the outbox and Kafka, and compare broker acknowledgement timing against when the poller marked published or when the source offset committed. Never delete duplicate events directly from a topic to hide the issue; handle duplicates in consumers or via controlled data remediation.
 
-## 14. Checklist chọn và triển khai relay
+## 14. Relay Selection and Implementation Checklist
 
-- Ghi thay đổi nghiệp vụ và outbox trong cùng một database transaction.
-- Đặt event ID ổn định, aggregate ID, event type và payload theo hợp đồng dữ liệu.
-- Chọn polling nếu cần đơn giản và lưu lượng/SLA phù hợp; chọn CDC nếu cần log-based capture và sẵn sàng vận hành Connect.
-- Với polling, claim batch an toàn giữa nhiều instance, dùng lease, retry/backoff và chỉ đánh dấu published sau Kafka acknowledge.
-- Với CDC, cấu hình Debezium đúng database log, table filter, source offset, SMT và secret provider.
-- Dùng aggregate ID làm Kafka key khi cần ordering theo aggregate; kiểm tra thứ tự phát của relay.
-- Thiết kế consumer idempotent vì duplicate vẫn có thể xảy ra.
-- Theo dõi backlog, tuổi event, task status, source offset, producer error và database log retention.
-- Có retention/cleanup cho outbox, nhưng chỉ xóa sau khi đã qua cửa sổ phục hồi và điều tra.
-- Kiểm thử các tình huống crash ở từng ranh giới: trước publish, sau broker ack, trước checkpoint/đánh dấu published và trong lúc cleanup.
+- Persist business changes and outbox rows within the same database transaction.
+- Include stable event ID, aggregate ID, event type, and payload conforming to the data contract.
+- Choose polling for simplicity when throughput/SLAs allow; choose CDC for log-based capture when ready to operate Connect.
+- For polling, claim batches safely across instances, use leases, retry/backoff, and mark published only after Kafka acknowledgement.
+- For CDC, configure Debezium properly for database logs, table filters, source offsets, SMTs, and secret providers.
+- Use aggregate ID as the Kafka key when per-aggregate ordering is needed; verify relay emission order.
+- Design idempotent consumers since duplicates can still happen.
+- Monitor backlog, event age, task status, source offsets, producer errors, and database log retention.
+- Maintain outbox retention/cleanup, deleting only after recovery and investigation windows have elapsed.
+- Test crash scenarios at every boundary: before publish, after broker ack, before checkpoint/marking published, and during cleanup.
 
-Polling đọc các hàng outbox chưa publish bằng query và trạng thái claim; CDC đọc thay đổi đã commit từ WAL/binlog rồi chuyển thành Kafka event. Cả hai tận dụng transaction database để không mất mối liên hệ giữa thay đổi nghiệp vụ và ý định phát sự kiện. Lựa chọn phụ thuộc độ trễ, tải database, khả năng vận hành CDC và yêu cầu ordering; trong cả hai trường hợp, cần xử lý duplicate, idempotency và retention như những phần cốt lõi của thiết kế.
+Polling reads unpublished outbox rows via queries and claim states; CDC reads committed changes from WAL/binlog and converts them into Kafka events. Both leverage database transactions so the link between business changes and event intent is never lost. The choice depends on latency, database load, CDC operational readiness, and ordering requirements; in either case, treat duplicates, idempotency, and retention as core parts of the design.

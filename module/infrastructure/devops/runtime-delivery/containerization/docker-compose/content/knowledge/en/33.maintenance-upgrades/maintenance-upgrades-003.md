@@ -1,85 +1,85 @@
-# Nâng cấp Compose CLI và kiểm tra thay đổi tính năng trước khi áp dụng
+# Upgrading Compose CLI and Checking Feature Changes Before Applying
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Bảo trì và nâng cấp** của module **DEVOPS_DOCKER_COMPOSE**, Docker Compose là công cụ để khai báo và vận hành nhiều container cùng nhau: API, database/cache, network, named volume, cấu hình môi trường, secrets, dependency, healthcheck và các thao tác tạo/dừng/nâng cấp stack. Khi ứng dụng đã chạy ổn định, thay đổi phiên bản **Compose CLI** cũng là một thay đổi hạ tầng cần kiểm soát, ngay cả khi không đổi một dòng trong `compose.yaml`.
+In the **Maintenance and Upgrades** chapter of module **DEVOPS_DOCKER_COMPOSE**, Docker Compose is the tool used to declare and operate multi-container applications together: APIs, databases/caches, networks, named volumes, environment configuration, secrets, dependencies, healthchecks, and stack creation/stop/upgrade operations. Once an application is running stably, changing the **Compose CLI** version is itself an infrastructure change that must be controlled—even without changing a single line in `compose.yaml`.
 
-Các sự cố có thể gặp sau khi cập nhật công cụ:
+Incidents that can occur after updating the tool include:
 
-- Một khóa Compose mới được hỗ trợ ở máy phát triển nhưng **runner CI cũ** không nhận ra, hoặc ngược lại.
-- Hai bản CLI ghép `-f compose.yaml -f compose.prod.yaml` cho model khác kỳ vọng; một host port cũ vẫn được publish vì sequence `ports` bị **append**.
-- Container bị recreate không cần thiết khi `up` do thay đổi cách chuẩn hóa hoặc phát hiện sai khác config; một restart có thể làm gián đoạn API.
-- Script CI parse output dạng bảng/tiến trình rồi hỏng khi format thay đổi.
-- Cập nhật Docker Desktop làm đổi cả Compose, Docker CLI/Engine hoặc Buildx, nên không thể đổ mọi lỗi cho Compose.
-- Một tính năng trong Compose Specification có thể được tài liệu hiện hành mô tả nhưng **CLI cụ thể** vẫn chưa hỗ trợ.
-- Thay đổi image tag/digest, environment, volumes, secrets hoặc project name bị lẫn với việc nâng cấp CLI, khiến việc xác định nguyên nhân khó hơn.
+- A new Compose key is supported on a developer's machine, yet **an older CI runner** does not recognize it, or vice versa.
+- Two CLI versions merging `-f compose.yaml -f compose.prod.yaml` produce an unexpected model; an old host port stays published because the `ports` sequence was **appended**.
+- Containers are unexpectedly recreated during `up` due to changes in normalization or config diff detection; a restart can disrupt the API.
+- CI scripts that parse table/progress output break when output formatting changes.
+- Updating Docker Desktop upgrades Compose, Docker CLI/Engine, or Buildx together, so not every failure can be blamed on Compose alone.
+- A feature in the Compose Specification may be documented online while **the specific installed CLI** does not support it yet.
+- Changes to image tags/digests, environment, volumes, secrets, or project names get mixed in with the CLI upgrade, making root-cause analysis harder.
 
-**Mục tiêu bài học:** nâng cấp **Compose CLI có kế hoạch**, so sánh release notes và feature gates, kiểm tra model cuối, chạy regression lab trước khi áp dụng vào project thật, và chuẩn bị rollback mà không làm mất dữ liệu.
+**Lesson goal:** upgrade the **Compose CLI deliberately**, compare release notes and feature gates, inspect the final model, run regression labs before applying to real projects, and prepare rollback without losing data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Compose CLI/plugin, Docker CLI, Docker Engine/API, Buildx, Docker Desktop, Compose Specification và legacy `docker-compose`.
-2. Ghi nhận **bản CLI đang được thực thi** và đường dẫn plugin, Docker context/daemon, Buildx, môi trường runner.
-3. Xác định tính năng có **ngưỡng phiên bản tối thiểu**, thay vì suy từ trường `version:` trong YAML.
-4. Lập ma trận tương thích và đọc release notes theo thay đổi CLI/schema/parser, network/volume, build, flags, API, logging và security.
-5. Cài/nâng cấp bằng nguồn tin cậy, pin phiên bản, kiểm tra checksum/supply chain và tránh đè nhầm plugin của người dùng.
-6. So sánh model trước–sau bằng `docker compose config --quiet`, `--format json`, `--hash` (nếu có), kiểm tra thay đổi về ports, mounts, secrets, dependencies và services.
-7. Hiểu giới hạn của `--dry-run`: dự báo hành động nhưng không thay thế runtime smoke test hoặc backup.
-8. Làm lab **Python API + Redis AOF + config + secret + healthcheck** với project baseline và preview riêng, dùng `!override` để chứng minh thay đổi merge behavior.
-9. Kiểm chứng volume không bị mất, Redis data bền vững, profile tool chạy đúng, secret không bị in ra, API healthy/ready và network service DNS đúng.
-10. Tổ chức canary, rollout CI/dev→staging→production, tiêu chí go/no-go, theo dõi sau triển khai và rollback công cụ.
-11. Phân biệt rollback Compose CLI với rollback image/application schema/database.
-12. Viết runbook khi CLI không nhận YAML, xung đột plugin, sai Docker context, lệnh `up` bất ngờ recreate hoặc CI thay đổi output.
+1. Distinguish Compose CLI/plugin, Docker CLI, Docker Engine/API, Buildx, Docker Desktop, Compose Specification, and legacy `docker-compose`.
+2. Record the **exact Compose CLI being executed**, plugin path, Docker context/daemon, Buildx, and runner environment.
+3. Identify features that require a **minimum CLI version**, rather than inferring behavior from the `version:` field in YAML.
+4. Build a compatibility matrix and read release notes across CLI/schema/parser, network/volume, build, flags, API, logging, and security changes.
+5. Install/upgrade from trusted sources, pin versions, verify checksums/supply chain, and avoid accidentally overriding user plugins.
+6. Compare before/after models with `docker compose config --quiet`, `--format json`, `--hash` (when available), checking ports, mounts, secrets, dependencies, and services.
+7. Understand the limits of `--dry-run`: it previews actions, not replaces runtime smoke tests or backups.
+8. Complete a **Python API + Redis AOF + config + secret + healthcheck** lab with separate baseline and preview projects, using `!override` to demonstrate merge behavior changes.
+9. Verify that volumes are preserved, Redis data persists, profile tools run accurately, secrets are never printed, the API is healthy/ready, and network service DNS works.
+10. Organize canary rollouts, CI/dev→staging→production promotion, go/no-go criteria, post-deployment monitoring, and tool rollback.
+11. Distinguish rolling back Compose CLI from rolling back images, application schemas, or databases.
+12. Write a runbook for cases where CLI rejects YAML, plugins conflict, Docker context is wrong, `up` unexpectedly recreates containers, or CI output changes.
 
-**Ràng buộc an toàn:** Bài tập **không nâng cấp Docker Engine/host thật**, không chạy `docker compose down --volumes` trên project có dữ liệu thật, không đưa production secrets vào bản so sánh config. Các thao tác làm thay đổi stack chỉ thực hiện trên Docker host sandbox có quyền phù hợp.
+**Safety constraints:** Exercises **must not upgrade a real Docker Engine/host**, must never run `docker compose down --volumes` on projects with real data, and must never put production secrets into config comparisons. Operations modifying stacks run only on an authorized sandbox Docker host.
 
-## 1. Phân biệt các phiên bản trước khi quyết định nâng cấp
+## 1. Distinguish Versions Before Deciding to Upgrade
 
-Tên “Docker Compose” có thể chỉ nhiều thành phần khác nhau:
+The name "Docker Compose" can refer to several distinct components:
 
-| Thành phần | Lệnh/đối tượng nhận diện | Vai trò | Nâng cấp cái này có tác động gì? |
+| Component | Identifying Command / Object | Role | What Does Upgrading This Affect? |
 | --- | --- | --- | --- |
-| **Compose CLI** (plugin hiện đại) | `docker compose version` | Parse/normalize Compose model; gửi thao tác tạo/chạy/update container tới Engine | Có thể đổi cờ CLI, tính năng và cách ánh xạ model thành Engine requests |
-| **Docker CLI** | `docker --version` | Frontend gọi Docker API và các CLI plugins | Có thể đổi plugin discovery, CLI options, API negotiation |
-| **Docker Engine/daemon** | `docker version` (Server) | Quản lý container/network/volume thực tế trên host | Có thể đổi runtime/storage/network/Engine API; **không tự thay đổi chỉ vì nâng Compose plugin** |
-| **Buildx/BuildKit** | `docker buildx version` | Build images, caching, multi-platform | Có thể tác động `docker compose build` nếu thay cùng lúc |
-| **Docker Desktop** | Phiên bản Desktop trong UI | Phân phối và quản lý Docker CLI/Engine VM/Compose/Buildx theo platform | Một upgrade Desktop **có thể nâng nhiều thành phần cùng lúc** |
-| **Compose Specification** | Các thuộc tính được mô tả trong Compose file reference | Định nghĩa cách diễn giải Compose model | Tài liệu có thể mô tả thuộc tính mà bản CLI cũ chưa thực thi |
-| **Standalone legacy** | `docker-compose version` | Lệnh dấu gạch nối, từng phổ biến với Python V1 | Không nên coi tương đương `docker compose` hoặc plugin hiện đại |
-| **Image và runtime ứng dụng** | `image: ...@sha256:...` hoặc tag | Chạy code API/Postgres/Redis cụ thể | Thay image **khác** nâng Compose CLI |
-| **Repository/package nguồn** | `docker-compose-plugin`/Desktop/manual binary | Kênh phân phối binary Compose | Cách cập nhật, pin/rollback và quyền vận hành phụ thuộc nguồn |
+| **Compose CLI** (modern plugin) | `docker compose version` | Parses/normalizes Compose model; sends create/run/update container operations to Engine | Can change CLI flags, features, and how models map to Engine requests |
+| **Docker CLI** | `docker --version` | Frontend calling Docker API and CLI plugins | Can affect plugin discovery, CLI options, API negotiation |
+| **Docker Engine/daemon** | `docker version` (Server) | Manages actual containers/networks/volumes on the host | Can change runtime/storage/network/Engine API; **does not change automatically just by upgrading the Compose plugin** |
+| **Buildx/BuildKit** | `docker buildx version` | Builds images, caching, multi-platform | Can affect `docker compose build` if changed simultaneously |
+| **Docker Desktop** | Desktop version in UI | Bundles and manages Docker CLI/Engine VM/Compose/Buildx per platform | A Desktop upgrade **can upgrade multiple components at once** |
+| **Compose Specification** | Attributes documented in the Compose file reference | Defines how the Compose model is interpreted | Docs may describe attributes an older CLI does not yet execute |
+| **Legacy standalone** | `docker-compose version` | Hyphenated command, formerly common with Python V1 | Should not be treated as equivalent to `docker compose` or the modern plugin |
+| **Application image and runtime** | `image: ...@sha256:...` or tag | Runs specific API/Postgres/Redis code | Changing images **is distinct from** upgrading Compose CLI |
+| **Package/repository source** | `docker-compose-plugin`/Desktop/manual binary | Distribution channel for Compose binary | Update, pin/rollback, and operational permissions depend on source |
 
-**Đặc biệt về thuật ngữ “V2”:** `docker compose` thường được gọi là Compose V2 để phân biệt với standalone Python V1. Theo thời gian, chính phiên bản của công cụ plugin có thể tiếp tục tiến qua **major mới**; điều bạn cần ghi là kết quả thực của `docker compose version`, **không** giả định lúc nào cũng là `v2.x`. Các ngưỡng trong tài liệu như “Requires Docker Compose 2.24.0” là mốc lịch sử tính năng xuất hiện; cần đánh giá cả release notes của bản định nâng lên.
+**Note on the term "V2":** `docker compose` is commonly called Compose V2 to distinguish it from standalone Python V1. Over time, the plugin itself can continue advancing to **new major versions**; always record the actual output of `docker compose version` instead of assuming it is always `v2.x`. Thresholds in documentation like "Requires Docker Compose 2.24.0" mark the historical version where a feature appeared; always review release notes for the full target version range.
 
-### 1.1. Những lệnh inventory trước change window
+### 1.1. Inventory Commands Before the Change Window
 
-Chạy từ terminal sẽ thực hiện thao tác nâng cấp, ghi lại kết quả **đã được duyệt và loại dữ liệu nhạy cảm**:
+Run from the terminal that will perform the upgrade, recording output **that is reviewed and scrubbed of sensitive data**:
 
 ~~~bash
-# 1. Đúng Docker daemon nào?
+# 1. Which Docker daemon?
 docker context show
 docker version
 
-# 2. Version Compose đang được Docker CLI gọi:
+# 2. Compose version invoked by Docker CLI:
 docker compose version
 
-# 3. Kiểm tra plugin path phía Client nếu CLI/daemon cung cấp trường này:
+# 3. Inspect client plugin path if exposed by CLI/daemon:
 docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}'
 
-# 4. Nếu có build:
+# 4. If building images:
 docker buildx version
 
-# 5. Legacy command có tồn tại hay không? (lỗi command not found là bình thường)
+# 5. Does the legacy command exist? (command not found is normal)
 docker-compose version
 ~~~
 
-Không phải hệ thống nào cũng cài `docker-compose` dấu gạch nối. **Đừng tự chạy lệnh nâng cấp V1 rồi tưởng đã cập nhật plugin cho `docker compose`.**
+Not every system installs hyphenated `docker-compose`. **Never upgrade V1 and assume you updated the `docker compose` plugin.**
 
-Với nhiều Docker contexts, output `docker compose version` là version client local đang thực thi, còn phần Server của `docker version` là Engine ở **context được chọn**, có thể là remote host. Nâng plugin trên laptop không tự cập nhật plugin được cài trong runner CI hoặc trên các máy của người vận hành khác.
+With multiple Docker contexts, `docker compose version` prints the local client version being executed, whereas the Server section of `docker version` reports the Engine in **the selected context**, which may be a remote host. Upgrading a plugin on a laptop does not automatically update plugins installed on CI runners or other operators' machines.
 
-### 1.2. Trường `version:` trong Compose YAML không pin CLI
+### 1.2. The `version:` Field in Compose YAML Does Not Pin the CLI
 
-Một file cũ có thể viết:
+An older file might say:
 
 ~~~yaml
 version: "3.8"
@@ -88,89 +88,89 @@ services:
     image: nginx:alpine
 ~~~
 
-Theo Compose Specification hiện đại, top-level `version` là thuộc tính **obsolete/informative**: Compose vẫn dùng schema hiện hành của công cụ để phân tích, không chuyển về một parser cũ chỉ vì bạn ghi `3.8`.
+Under the modern Compose Specification, top-level `version` is **obsolete/informative**: Compose uses the tool's current schema to parse, rather than switching back to an older parser simply because you wrote `3.8`.
 
-**Không** dùng `version: "3.8"` để làm khóa tương thích. Hãy pin phiên bản Compose CLI trong runner/image/managed installation, validate thực tế và kiểm tra feature floor. Nếu cần bỏ `version` để giảm warning, tách thành **một thay đổi model riêng**, không trộn cùng lúc với upgrade CLI khi đang điều tra regression.
+**Do not** use `version: "3.8"` as a compatibility lock. Pin the Compose CLI version in runners/images/managed installations, validate empirically, and check feature floors. If removing `version` to silence warnings, make it **a separate model change** rather than mixing it with a CLI upgrade while investigating regressions.
 
-### 1.3. Tại sao Engine API vẫn quan trọng?
+### 1.3. Why the Engine API Still Matters
 
-CLI là client kết nối Engine API. Một tính năng Compose mới có thể parse thành công nhưng:
+The CLI is a client talking to the Engine API. A newer Compose feature can parse cleanly yet still fail if:
 
-- Engine quá cũ không nhận API field hoặc runtime option.
-- Plugin mới và Docker CLI cũ có vấn đề tương thích.
-- Buildx/BuildKit quá cũ cho build feature.
-- Remote Engine khác platform/architecture với máy chạy CLI.
-- Docker Desktop VM có lựa chọn network/filesystem khác Linux native.
+- The Engine is too old to accept the API field or runtime option.
+- A new plugin and an old Docker CLI have compatibility issues.
+- Buildx/BuildKit is too old for a build feature.
+- A remote Engine has a different platform/architecture from the machine running the CLI.
+- The Docker Desktop VM has different network/filesystem characteristics than native Linux.
 
-Vì vậy **`docker compose config --quiet` thành công chưa đủ**: bước sau phải thử `up`, healthcheck, networking, volumes/secrets và các thao tác được dùng thật trên Engine tương đương production.
+Therefore, **`docker compose config --quiet` passing is not enough**: the next step must exercise `up`, healthchecks, networking, volumes/secrets, and real operations on an Engine equivalent to production.
 
-## 2. Lập hồ sơ thay đổi trước khi chọn bản nâng cấp
+## 2. Profile the Change Before Selecting a Target Version
 
-Một đề xuất nâng Compose CLI nên có tối thiểu:
+A Compose CLI upgrade proposal should include at least:
 
 ~~~text
 Change: Upgrade Compose CLI
 Component scope: Compose CLI plugin only / Desktop bundle / tool image
-Old Compose version:  (điền từ lệnh version thực)
-New Compose version:  (điền bản đã được phê duyệt)
-Docker CLI/Engine:    (ghi cả Client và Server)
-Buildx:               (nếu ảnh hưởng build)
+Old Compose version:  (fill from actual version command)
+New Compose version:  (fill approved target version)
+Docker CLI/Engine:    (record both Client and Server)
+Buildx:               (if affecting builds)
 Architecture/OS:      Linux amd64/arm64, macOS, Windows, CI runner...
-Docker context:       đúng host sandbox/staging/production
+Docker context:       exact sandbox/staging/production host
 Affected projects:    project name, -f list, profiles, env-file, images
-Features required:    khóa YAML/cờ CLI và min version
+Features required:    YAML keys/CLI flags and min version
 Expected behavior:    parse, ports, volumes, networks, health, secrets, build, logs
-Backup/rollback:      binary/package cũ, application/data safeguards
+Backup/rollback:      old binary/package, application/data safeguards
 Acceptance:           model parity + smoke + no unintended recreate + monitoring
 Owners/approvals:     ...
 ~~~
 
-### 2.1. Release notes phải được đọc theo **khoảng phiên bản**
+### 2.1. Read Release Notes Across the **Entire Version Span**
 
-Nếu hiện tại là A và mục tiêu B, xem **tất cả thay đổi từ A đến B**, không chỉ nội dung bản B. Ưu tiên nguồn:
+If current is A and target is B, review **all changes from A to B**, not just B's notes. Prioritize official sources:
 
-- [Docker Compose release notes chính thức](https://docs.docker.com/compose/release-notes/).
-- [GitHub Releases của docker/compose](https://github.com/docker/compose/releases) để xem tags, assets, SHA-256/checksums, thay đổi, regression fixes và provenance khi có.
-- [Compose File Reference](https://docs.docker.com/reference/compose-file/) và tài liệu từng field.
-- [Docker Engine release notes](https://docs.docker.com/engine/release-notes/) **chỉ khi** change window cũng động đến Engine.
-- Release notes của Docker Desktop/Buildx nếu hai công cụ đó cũng thay.
+- [Official Docker Compose release notes](https://docs.docker.com/compose/release-notes/).
+- [GitHub Releases for docker/compose](https://github.com/docker/compose/releases) for tags, assets, SHA-256/checksums, breaking changes, regression fixes, and provenance when available.
+- [Compose File Reference](https://docs.docker.com/reference/compose-file/) and per-field documentation.
+- [Docker Engine release notes](https://docs.docker.com/engine/release-notes/) **only when** the change window also touches Engine.
+- Release notes for Docker Desktop/Buildx if those tools also change.
 
-**Không hard-code “latest version” trong pipeline nâng cấp.** Bản mới nhất tại lúc viết có thể khác lúc chạy. Ghi **version/tag/digest được phép** trong change request và thử chính bản đó.
+**Never hardcode "latest version" in an upgrade pipeline.** The latest version when written may differ when run. Record the **approved version/tag/digest** in the change request and test that exact release.
 
-### 2.2. Ma trận rủi ro cần kiểm tra
+### 2.2. Risk Matrix to Check
 
-| Nhóm thay đổi | Ví dụ | Thử nghiệm bắt buộc |
+| Change Area | Examples | Mandatory Checks |
 | --- | --- | --- |
-| Parser/Compose Specification | Field/tag mới, validation/unknown keys | `config --quiet` và expected model |
-| Merge và interpolation | `-f` order, `!override`, `!reset`, shell env priority | So sánh ports, environment, configs/secrets/mount targets |
-| Project identity | `-p`, `name:`, `COMPOSE_PROJECT_NAME` | Không vô tình tạo project/network/volume mới |
-| Startup/dependency | `depends_on`, `service_healthy`, `restart` | Kiểm tra thứ tự và readiness thực |
-| Secrets/configs | File-backed secrets, service grants, permissions | Tệp mount đúng service, không log secret |
-| Network/ports | Host bind IP, port uniqueness, DNS alias | Không mở ngoài ý muốn, không xung đột host port |
-| Volumes/mounts | Named/external/bind volumes, relative paths | Data giữ nguyên sau recreate, không nhầm storage |
-| Image management | Pull policy, digest, Buildx cache | Không thay image khi chỉ định nâng CLI |
-| Service lifecycle | `up`/`down`/`restart`/`rm`/orphans | Không remove/recreate trái dự kiến |
-| CLI flags/outputs | `--dry-run`, `--format`, log/progress | CI scripts không parse nhầm |
-| Engine/API compatibility | Remote daemon/OS/version | Canary runtime trên Engine tương đương |
-| Security | Sửa bug hoặc thay default behavior | Least privilege, socket access, CVE và supply chain |
-| Performance | Parallel pulls/creates, build concurrency | Disk/CPU/memory/network không vượt ngưỡng |
+| Parser/Compose Specification | New fields/tags, validation/unknown keys | `config --quiet` and expected model |
+| Merge and interpolation | `-f` order, `!override`, `!reset`, shell env precedence | Compare ports, environment, configs/secrets/mount targets |
+| Project identity | `-p`, `name:`, `COMPOSE_PROJECT_NAME` | Never accidentally create new projects/networks/volumes |
+| Startup/dependency | `depends_on`, `service_healthy`, `restart` | Verify ordering and real readiness |
+| Secrets/configs | File-backed secrets, service grants, permissions | Files mounted in right services, secrets never logged |
+| Network/ports | Host bind IP, port uniqueness, DNS aliases | No unintended exposure, no host port conflicts |
+| Volumes/mounts | Named/external/bind volumes, relative paths | Data preserved across recreate, no wrong storage |
+| Image management | Pull policy, digest, Buildx cache | No image change during CLI-only upgrade |
+| Service lifecycle | `up`/`down`/`restart`/`rm`/orphans | No unexpected removal/recreation |
+| CLI flags/outputs | `--dry-run`, `--format`, logs/progress | CI scripts do not misparse output |
+| Engine/API compatibility | Remote daemon/OS/version | Canary runtime on equivalent Engine |
+| Security | Bug fixes or changed default behavior | Least privilege, socket access, CVEs, and supply chain |
+| Performance | Parallel pulls/creates, build concurrency | Disk/CPU/memory/network stay within thresholds |
 
-### 2.3. Feature gates là **yêu cầu phiên bản CLI**, không phải version của YAML
+### 2.3. Feature Gates Are **CLI Version Requirements**, Not YAML Versions
 
-Dưới đây là các mốc được nêu trong Docker Compose reference/Compose specification. Chúng giúp nhận diện một model đòi **mức CLI tối thiểu**; vẫn phải xác minh trên bản thực tế và đọc notes khi có thay đổi lớn.
+Below are version milestones noted in the Docker Compose reference/Compose Specification. They help identify when a model requires a **minimum CLI level**; still verify on the actual target version and check notes for major changes.
 
-| Thuộc tính / tính năng | Mốc được tài liệu nêu | Rủi ro khi dùng CLI cũ hơn |
+| Attribute / Feature | Documented Milestone | Risk on Older CLIs |
 | --- | --- | --- |
-| `depends_on.<dep>.restart: true` | Docker Compose 2.17.0 | Không có semantics restart dependency như kỳ vọng |
-| `depends_on.<dep>.required: false` | Docker Compose 2.20.0 | CLI cũ không hiểu/không áp optional dependency |
-| `services.<name>.attach: false` | Docker Compose 2.20.0 | Log handling khác hoặc field không nhận |
-| `services.<name>.develop` | Docker Compose 2.22.0 | Dev/watch synchronization model không được hỗ trợ |
-| `env_file` long syntax `required: false` | Docker Compose 2.24.0 | Optional env file có thể bị xem là bắt buộc |
-| Merge tag `!override` | Docker Compose 2.24.4 | YAML tag bị từ chối hoặc không thể thay hoàn toàn sequence |
-| `env_file` long syntax `format: raw` | Docker Compose 2.30.0 | Chuỗi có dấu `$`/quotes có thể bị parse khác |
-| Global `--dry-run` | Kiểm tra trong `docker compose --help` của phiên bản mục tiêu | Không phải mọi bản cũ đều có cùng flag hoặc hành vi |
+| `depends_on.<dep>.restart: true` | Docker Compose 2.17.0 | Restart dependency semantics missing as expected |
+| `depends_on.<dep>.required: false` | Docker Compose 2.20.0 | Old CLI fails to recognize/apply optional dependency |
+| `services.<name>.attach: false` | Docker Compose 2.20.0 | Different log handling or unrecognized field |
+| `services.<name>.develop` | Docker Compose 2.22.0 | Dev/watch sync model unsupported |
+| `env_file` long syntax `required: false` | Docker Compose 2.24.0 | Optional env file may be treated as mandatory |
+| Merge tag `!override` | Docker Compose 2.24.4 | YAML tag rejected or sequence cannot be fully replaced |
+| `env_file` long syntax `format: raw` | Docker Compose 2.30.0 | Strings with `$`/quotes parsed differently |
+| Global `--dry-run` | Check `docker compose --help` on target version | Not all older versions share the exact flag or behavior |
 
-**Ví dụ optional dependency:**
+**Optional dependency example:**
 
 ~~~yaml
 services:
@@ -186,9 +186,9 @@ services:
     profiles: [metrics]
 ~~~
 
-Trên bản hỗ trợ `required: false`, thiếu service metrics tùy chọn không nhất thiết ngăn web start; nhưng phiên bản cũ hơn phải được kiểm tra rõ. Ví dụ chỉ trình bày schema, không phải mô hình production hoàn chỉnh.
+On versions supporting `required: false`, omitting the optional metrics service need not block `web` from starting; older versions must be tested explicitly. This example illustrates schema only, not a complete production model.
 
-**Ví dụ env file raw:**
+**Raw env file example:**
 
 ~~~yaml
 services:
@@ -199,11 +199,11 @@ services:
         format: raw
 ~~~
 
-`format: raw` phục vụ giữ nguyên giá trị có quotes/`$`; đây **không phải cơ chế mã hóa secret**. Nếu nội dung chứa credential thật, việc đưa vào environment vẫn có rủi ro lộ qua runtime/metadata.
+`format: raw` preserves values containing quotes/`$`; it is **not a secret encryption mechanism**. If contents include real credentials, injecting them into the environment still poses exposure risks via runtime/metadata.
 
-### 2.4. `!override` và bug “mở thêm port ngoài ý muốn”
+### 2.4. `!override` and the "Accidentally Opened Another Port" Bug
 
-Xét base:
+Consider the base:
 
 ~~~yaml
 services:
@@ -213,7 +213,7 @@ services:
       - "127.0.0.1:18080:80"
 ~~~
 
-Nếu override chỉ viết:
+If the override writes only:
 
 ~~~yaml
 services:
@@ -222,9 +222,9 @@ services:
       - "127.0.0.1:18443:80"
 ~~~
 
-Theo merge rules, các phần tử `ports` có unique key tương ứng tuple `{ip,target,published,protocol}`. Port 18080 và 18443 khác nhau nên có thể **cả hai được giữ** trong model sau merge.
+Per merge rules, `ports` items have a unique key matching the tuple `{ip,target,published,protocol}`. Because 18080 and 18443 differ, **both can remain** in the merged model.
 
-Muốn **chỉ** còn port mới trên bản CLI hỗ trợ:
+To keep **only** the new port on supporting CLIs:
 
 ~~~yaml
 services:
@@ -233,15 +233,15 @@ services:
       - "127.0.0.1:18443:80"
 ~~~
 
-Vì vậy upgrade để dùng `!override` không chỉ là “thêm cú pháp đẹp”: nó thay đổi **security posture của host ports**. Chỉ tin vào cấu hình cuối được `docker compose config` render và kiểm thử runtime; không dựa vào mắt nhìn hai YAML fragments.
+Thus upgrading to use `!override` is not merely "prettier syntax": it alters **the security posture of host ports**. Trust only the final configuration rendered by `docker compose config` and verified at runtime; never rely on eyeballing two YAML fragments.
 
-**Ghi chú:** `!reset` xóa giá trị theo default type, còn `!override` thay hoàn toàn giá trị theo chỉ định; đây là YAML tags riêng của Compose, nên một generic YAML linter chưa biết constructor của tags có thể báo lỗi dù Compose mới hiểu được. CI cần công cụ/lint configuration phù hợp, không xóa tags bừa.
+**Note:** `!reset` clears a value to its default type, while `!override` completely replaces the value with the specified one; these are Compose-specific YAML tags, so a generic YAML linter unaware of those constructors may report errors even though modern Compose understands them. Configure CI tools/linters appropriately instead of blindly deleting tags.
 
-## 3. Chọn kênh nâng cấp phù hợp môi trường
+## 3. Choose an Upgrade Channel Suited to the Environment
 
-### 3.1. Linux cài Compose plugin qua Docker package repository
+### 3.1. Linux Installing Compose Plugin via Docker Package Repository
 
-Với Debian/Ubuntu có repository Docker chính thức, tài liệu Docker hướng dẫn cập nhật plugin như sau:
+On Debian/Ubuntu with the official Docker repository, Docker docs describe updating the plugin as:
 
 ~~~bash
 sudo apt-get update
@@ -249,13 +249,13 @@ sudo apt-get install docker-compose-plugin
 docker compose version
 ~~~
 
-**Lệnh này chọn phiên bản package phù hợp repository hiện tại**, không tự pin phiên bản được change control phê duyệt. Nếu cần một bản chính xác:
+**This command selects the package version currently offered by the repository**, rather than pinning a version approved under change control. If a specific version is needed:
 
 ~~~bash
 apt-cache madison docker-compose-plugin
 ~~~
 
-Chọn đúng package version có trong repository, xét dependency, rồi **thực hiện thay đổi trên host được phê duyệt**. Ví dụ mẫu (không copy nguyên placeholder):
+Pick the exact available package version from the repository, check dependencies, and **apply the change on an approved host**. Template example (do not copy placeholder verbatim):
 
 ~~~bash
 APPROVED_PKG_VERSION="REPLACE_WITH_EXACT_APT_PACKAGE_VERSION"
@@ -263,51 +263,51 @@ sudo apt-get install "docker-compose-plugin=$APPROVED_PKG_VERSION"
 docker compose version
 ~~~
 
-Đừng suy version dạng `v2.24.4` là một package version có thể dùng trực tiếp; Debian package version thường có hậu tố/build metadata. Không tự nâng `docker-ce`/Engine hoặc `containerd.io` chỉ vì cần update CLI, trừ khi đã xét tương thích/dependencies và duyệt trong cùng change.
+Do not assume a version string like `v2.24.4` is directly usable as an apt package version; Debian package versions often include suffixes/build metadata. Do not upgrade `docker-ce`/Engine or `containerd.io` solely to update the CLI unless compatibility/dependencies are reviewed and approved in the same change.
 
-Trên hệ RPM, có thể dùng nguồn package Docker đã được quản lý:
+On RPM-based systems, use the managed Docker package source:
 
 ~~~bash
 dnf list --showduplicates docker-compose-plugin
-# Chọn version được phép rồi nâng package theo tooling của distro.
+# Select the approved version and upgrade the package using your distro's tooling.
 ~~~
 
-Tên package, hệ thống `dnf/yum` và repository có thể khác theo distro. Trên host production, dùng cơ chế package manager, fleet management hoặc base image chuẩn của tổ chức thay vì thao tác ad hoc.
+Package names, `dnf/yum` tooling, and repositories vary by distribution. On production hosts, use your organization's package management, fleet management, or standard base images rather than ad hoc manual steps.
 
-### 3.2. Docker Desktop: thay đổi có thể rộng hơn Compose
+### 3.2. Docker Desktop: Scope May Extend Beyond Compose
 
-Trên macOS, Windows và một số môi trường Desktop Linux, Docker Desktop **đóng gói Compose**. Việc upgrade Desktop thường không phải nâng một binary plugin đơn độc; nó có thể thay Docker Engine trong VM, Docker CLI, networking, filesystem sharing và Buildx.
+On macOS, Windows, and some Linux Desktop setups, Docker Desktop **bundles Compose**. Upgrading Desktop is usually not a standalone plugin binary update; it can alter Docker Engine inside the VM, Docker CLI, networking, filesystem sharing, and Buildx.
 
-Trước khi cập nhật:
+Before updating:
 
-1. Ghi Docker Desktop version và Compose/Engine/Buildx Client+Server.
-2. Kiểm tra release notes/Desktop compatibility OS.
-3. Đánh giá ảnh hưởng đến volumes, contexts, Kubernetes nếu bật, proxies, filesystem mounts và VPN.
-4. Backup dữ liệu quan trọng; không giả định snapshot VM tự đủ phục hồi.
-5. Thử trên máy sandbox hoặc CI runner tương tự.
-6. Có phương án hỗ trợ/rollback cho đúng Desktop version, **không** tự downgrade Engine data directory.
+1. Record Docker Desktop version and Compose/Engine/Buildx Client+Server versions.
+2. Check release notes and Desktop OS compatibility.
+3. Assess impact on volumes, contexts, Kubernetes (if enabled), proxies, filesystem mounts, and VPNs.
+4. Back up critical data; never assume a VM snapshot alone suffices for recovery.
+5. Test on a sandbox machine or comparable CI runner.
+6. Have support/rollback plans for that Desktop version; **do not** blindly downgrade an Engine data directory.
 
-Trong Docker Desktop, không mặc định lệnh `apt-get install docker-compose-plugin` trên host sẽ thay phiên bản CLI thực sự được Desktop phân phối.
+Under Docker Desktop, do not assume `apt-get install docker-compose-plugin` on the host will replace the CLI version distributed by Desktop.
 
-### 3.3. Manual plugin: kiểm tra nguồn, hash và quyền ưu tiên
+### 3.3. Manual Plugin: Check Source, Hash, and Precedence
 
-Docker docs cho phép cài Compose plugin thủ công, nhưng **manual installs không tự động update**. Những đường dẫn plugin thường thấy:
+Docker docs allow manual installation of the Compose plugin, but **manual installs do not auto-update**. Common plugin paths:
 
 ~~~text
 $HOME/.docker/cli-plugins/docker-compose
 /usr/local/lib/docker/cli-plugins/docker-compose
 /usr/local/libexec/docker/cli-plugins/docker-compose
-... đường dẫn package theo distro
+... distro-specific package paths
 ~~~
 
-Một binary trong user-level CLI plugin directory có thể được CLI ưu tiên so với package plugin, khiến `apt upgrade` thành công nhưng `docker compose version` vẫn trả bản cũ. Dùng plugin path inspection, kiểm tra owner/quyền và loại bỏ nguồn xung đột **sau khi có rollback plan**; không xóa file bất kỳ theo phỏng đoán.
+A binary in a user-level CLI plugin directory can take precedence over the package plugin, causing `apt upgrade` to succeed while `docker compose version` still returns the old version. Inspect the active plugin path, check ownership/permissions, and remove conflicting sources **only after having a rollback plan**; never delete files by guesswork.
 
-**Không thực hiện `curl ... | sh` hoặc tải binary không kiểm tra nguồn/chữ ký.** Nếu cần cài side-by-side để test, dùng release tag đã duyệt, asset phù hợp OS/architecture, checksum hoặc signature/provenance từ nguồn chính thức, và lưu binary ở đường dẫn **không phải** thư mục plugin đang hoạt động.
+**Never run `curl ... | sh` or download binaries without verifying source/signature.** When installing side-by-side for testing, use an approved release tag, the matching OS/architecture asset, checksum or signature/provenance from the official source, and save the binary in a path **outside** active plugin directories.
 
-Ví dụ quy trình **chỉ dành cho sandbox Linux x86_64**, bắt buộc thay placeholder trước khi chạy:
+Example procedure **strictly for a Linux x86_64 sandbox**—replace placeholders before running:
 
 ~~~bash
-# Giữ tag version được duyệt trong ticket/release lock.
+# Pin the approved release tag from your ticket/release lock.
 RELEASE_TAG="vREPLACE_WITH_APPROVED_RELEASE"
 ASSET="docker-compose-linux-x86_64"
 mkdir -p tools
@@ -323,56 +323,56 @@ curl -fL --retry 3 \
 (cd tools && sha256sum -c "$ASSET.sha256")
 chmod 0755 "tools/$ASSET"
 
-# Không cài đè plugin system:
+# Do not overwrite the system plugin:
 ./tools/docker-compose-linux-x86_64 version
 ~~~
 
-Với Linux arm64, chọn asset `docker-compose-linux-aarch64`, không lấy nhầm x86_64. Trên macOS/Windows dùng assets và phương thức kiểm chứng phù hợp platform. Nếu asset checksum/signature không xác thực, **dừng**, không chmod và chạy thử binary.
+On Linux arm64, pick `docker-compose-linux-aarch64` instead of x86_64. On macOS/Windows, use platform-appropriate assets and verification methods. If checksum/signature verification fails, **stop**—do not `chmod` or execute the binary.
 
-**Phân biệt checksum với trust:** Hash phải được đối chiếu từ nguồn phát hành tin cậy; nếu attacker thay cả binary và checksum trên kênh phân phối thì kiểm tra cục bộ không chứng minh publisher identity. Cần áp dụng chính sách chữ ký/provenance và software supply chain của tổ chức.
+**Distinguish checksums from trust:** Hashes must be verified against a trusted release source; if an attacker replaces both binary and checksum on the distribution channel, local verification alone does not prove publisher identity. Enforce your organization's signing/provenance and software supply-chain policies.
 
-### 3.4. Giữ binary cũ để rollback, không chỉ ghi nhớ số version
+### 3.4. Keep the Old Binary for Rollback, Not Just the Version Number
 
-Trước upgrade:
+Before upgrading:
 
-- Lưu chính xác package/binary artifact đã được cấp phép (hoặc registry/image runner cũ có digest), version, SHA, platform và vị trí truy xuất.
-- Ghi rõ nơi plugin được tìm thấy, các PATH/user-level plugin overrides.
-- Ghi Docker Engine/CLI/Buildx versions tương thích của bản đã qua kiểm thử.
-- Có quyền và hướng dẫn khôi phục package/binary cũ trong change window.
-- Không chạm vào data directory của Docker Engine trong thao tác rollback Compose CLI.
-- Nếu đã thay Docker Desktop/Engine cùng lúc, rollback phức tạp hơn nhiều; đó là **change scope khác**, cần phương án riêng.
+- Save the exact authorized old package/binary artifact (or old runner registry/image with digest), version, SHA, platform, and retrieval location.
+- Record where the plugin was found, including any PATH/user-level plugin overrides.
+- Record the tested compatible Docker Engine/CLI/Buildx versions.
+- Ensure permissions and tested instructions to restore the old package/binary during the change window.
+- Do not touch Docker Engine's data directory during a Compose CLI rollback.
+- If Docker Desktop/Engine changed simultaneously, rollback is much more complex—that is a **different change scope** requiring its own plan.
 
-## 4. Quy trình nâng cấp có kiểm soát
+## 4. Controlled Upgrade Workflow
 
 ~~~mermaid
 flowchart TD
-    I["Inventory CLI / Engine / contexts"] --> R["Review release notes + CVE + feature floor"]
-    R --> B["Lấy binary/package candidate đã verify"]
+    I["Inventory CLI / Engine / contexts"] --> R["Review release notes + CVEs + feature floor"]
+    R --> B["Fetch verified candidate binary/package"]
     B --> V["Static validation: config/merge/interpolation"]
-    V --> D["Diff semantic model + dry-run"]
+    V --> D["Semantic model diff + dry-run"]
     D --> S["Sandbox runtime: network/volumes/secrets/health"]
-    S --> C{"Gate PASS?"}
-    C -->|"Không"| X["Dừng rollout, giữ bản cũ, chẩn đoán"]
-    C -->|"Có"| T["CI + staging/canary"]
-    T --> P["Phê duyệt production rollout"]
-    P --> O["Quan sát sau nâng + rollback readiness"]
+    S --> C{"Gates PASS?"}
+    C -->|"No"| X["Halt rollout, keep old version, diagnose"]
+    C -->|"Yes"| T["CI + staging/canary"]
+    T --> P["Approve production rollout"]
+    P --> O["Post-upgrade observation + rollback readiness"]
 ~~~
 
-### 4.1. Trước nâng cấp (preflight)
+### 4.1. Pre-Upgrade (Preflight)
 
-- Đúng Docker context và host? Có phải Engine remote không?
-- Đúng project names và Compose file list `-f` theo thứ tự?
-- Shell/CI variables `COMPOSE_FILE`, `COMPOSE_PROFILES`, `COMPOSE_PROJECT_NAME` có ghi đè dự kiến?
-- Các `--env-file` chứa dữ liệu nào? Có secret bị nội suy trực tiếp vào `environment` và sẽ lộ khi render config?
-- CLI đang dùng plugin từ package, Desktop hay user-level override?
-- Cập nhật có đổi Engine/Buildx/images cùng lúc không?
-- Dữ liệu quan trọng đã có backup/off-host và restore plan chưa?
-- Có migration database hoặc thay secret không? Nếu có, **tách change** hoặc có matrix phục hồi phối hợp.
-- Có người duyệt ngưỡng outage, test rollback và canary behavior không?
+- Right Docker context and host? Is it a remote Engine?
+- Right project names and `-f` Compose file list in order?
+- Are shell/CI variables `COMPOSE_FILE`, `COMPOSE_PROFILES`, `COMPOSE_PROJECT_NAME` overriding expectations?
+- What data do `--env-file` files hold? Are secrets interpolated directly into `environment` where rendering config could expose them?
+- Is the CLI loading the plugin from a package, Desktop, or a user-level override?
+- Does the update also change Engine/Buildx/images at the same time?
+- Do critical datasets have off-host backups and a tested restore plan?
+- Are there database migrations or secret changes? If so, **separate the changes** or prepare a coordinated recovery matrix.
+- Have stakeholders approved outage thresholds, rollback tests, and canary criteria?
 
-### 4.2. Static validation: không được thay thế bằng “YAML parse OK”
+### 4.2. Static Validation: Never Substitute "YAML Parses OK"
 
-Ví dụ trong project thật (chỉ khi đã kiểm soát secrets/output):
+Example in a real project (only when secrets/output are controlled):
 
 ~~~bash
 docker compose \
@@ -388,9 +388,9 @@ docker compose \
   config --services
 ~~~
 
-Đây là **mẫu cú pháp**; cần những file được đặt tên thực sự trước khi chạy. `config --quiet` kiểm tra model/merge/interpolation nhưng **không tạo container** và **không chứng minh app chạy được**.
+This is a **syntax pattern**; ensure the named files actually exist before running. `config --quiet` checks model/merge/interpolation, but **creates no containers** and **does not prove the app runs**.
 
-Với config không chứa secret thật, có thể xuất JSON để so sánh:
+For configs without real secrets, export JSON for comparison:
 
 ~~~bash
 docker compose -p review-project \
@@ -399,33 +399,33 @@ docker compose -p review-project \
   config --format json > model-candidate.json
 ~~~
 
-**Chỉ lưu `model-candidate.json` vào khu vực có quyền phù hợp.** Compose config có thể chứa environment được nội suy, đường dẫn secret, mount paths hoặc hostname. Không commit hoặc upload raw config chứa credentials vào artifact công khai.
+**Save `model-candidate.json` only in an area with appropriate permissions.** Compose config can include interpolated environments, secret paths, mount paths, or hostnames. Never commit or upload raw configs containing credentials to public artifacts.
 
-### 4.3. So sánh theo **ngữ nghĩa**, không phải chỉ text diff
+### 4.3. Compare **Semantically**, Not Just Text Diffs
 
-Một bản CLI mới có thể thay thứ tự keys, format/normalization, tiến trình in output hoặc thông điệp warning. Text diff lớn không tự nghĩa deployment thay đổi.
+A newer CLI may change key ordering, formatting/normalization, progress output, or warning messages. A large text diff does not automatically mean the deployment changed.
 
-Các đối tượng cần đối chiếu:
+Objects to compare:
 
-| Nhóm | Điều so sánh thực |
+| Category | What to Actually Compare |
 | --- | --- |
-| Project/service identity | Project name, tên service, replica intent, profiles |
+| Project/service identity | Project name, service names, replica intent, profiles |
 | Images | Tag/digest, pull/build policy, platform |
 | Ports | Host IP, published port, target port, protocol, exposure |
 | Network | Network aliases, service DNS, `internal`, external names |
 | Mounts/volumes | Source/target, read-only, named vs external, volume names |
-| Configs/secrets | Logical name, file source/target, service grants, permission intent |
-| Environment | Chỉ key và non-secret values được phép kiểm tra |
+| Configs/secrets | Logical names, file sources/targets, service grants, permission intent |
+| Environment | Only keys and permitted non-secret values |
 | Health/dependencies | Probe command, interval/timeout/retries, `depends_on` conditions |
 | Restart/resources | Policies, memory/CPU/PIDs, security opts |
-| Orphans/lifecycle | Những container có nguy cơ bị remove/recreate |
-| Tool output | CI parsers dùng JSON hay parse bảng bằng `awk`/`grep` |
+| Orphans/lifecycle | Containers at risk of being removed/recreated |
+| Tool output | Whether CI parsers use JSON or parse tables with `awk`/`grep` |
 
-**Đừng xem `docker compose config --hash` là checksum của dữ liệu runtime.** Hash có thể giúp nhận diện service config model nhưng không chứng minh storage state hoặc tính tương thích ứng dụng; nếu cách tính thay giữa các bản, phải phân tích field semantic trước khi quyết định recreate.
+**Do not treat `docker compose config --hash` as a checksum of runtime data.** Hashes can help identify service config models, yet do not prove storage state or application compatibility; if hash calculation changes across versions, inspect semantic fields before deciding to recreate.
 
-### 4.4. `--dry-run`: dự báo thay đổi, không phải runtime test
+### 4.4. `--dry-run`: Forecasts Changes, Not a Runtime Test
 
-Trên CLI hỗ trợ, lệnh ví dụ:
+On supporting CLIs, example command:
 
 ~~~bash
 docker compose \
@@ -434,42 +434,42 @@ docker compose \
   --dry-run up -d
 ~~~
 
-Trước khi dùng trên bản cũ, kiểm tra `docker compose --help` có flag `--dry-run`. Theo Docker CLI docs, dry-run trình bày kế hoạch thao tác mà không áp thay đổi application stack; dùng để nhìn pull/build/create/start/recreate dự kiến.
+Before running on older versions, check `docker compose --help` for the `--dry-run` flag. Per Docker CLI docs, dry-run previews planned operations without modifying the application stack; use it to spot expected pulls/builds/creates/starts/recreates.
 
-Nó **không** kiểm chứng được DB connectivity, secret permissions, healthcheck runtime, migration hay dữ liệu bền vững. Hơn nữa, nó có thể cần kết nối Engine để đọc trạng thái. Đừng dùng dry-run với Docker context production khi chưa có quyền truy cập hoặc khi thông tin project nhạy cảm.
+It **does not** verify DB connectivity, secret permissions, runtime healthchecks, migrations, or persistent data. Moreover, it may connect to the Engine to read state. Do not run dry-run against a production Docker context without authorization or when project info is sensitive.
 
-### 4.5. Canary và production rollout
+### 4.5. Canary and Production Rollout
 
-Một thứ tự thực tế:
+A practical sequence:
 
-1. **CI sandbox:** validation và smoke test với pinned candidate CLI.
-2. **Dev/test:** thử project thật không có dữ liệu production, dữ liệu synthetic.
-3. **Staging:** cùng topology/Engine version gần production, backup/restore dress rehearsal.
-4. **Canary production:** đổi CLI trên một **runner/host được phép** xử lý một phạm vi nhỏ; không tác động toàn fleet cùng lúc.
-5. **Production rộng hơn:** theo change window, kiểm tra trước/sau bằng cùng bộ script.
-6. **Theo dõi:** events, process restarts, unexpected recreation, port binding, network, resource IO và lỗi nghiệp vụ.
-7. **Đóng change:** ghi version thực đang chạy, artifact hash, kết quả gates và quyết định giữ/rollback.
+1. **CI sandbox:** validation and smoke tests using the pinned candidate CLI.
+2. **Dev/test:** test a real project structure without production data, using synthetic data.
+3. **Staging:** matching topology and an Engine version close to production, plus a backup/restore dress rehearsal.
+4. **Production canary:** swap the CLI on one **authorized runner/host** handling a small scope; never touch the whole fleet at once.
+5. **Broader production:** within the change window, run identical pre/post verification scripts.
+6. **Observe:** events, process restarts, unexpected recreations, port bindings, networking, resource IO, and business errors.
+7. **Close the change:** record actual running version, artifact hashes, gate results, and keep/rollback decision.
 
-Một dự án Compose dùng **một Docker host** không mặc nhiên có rolling update zero-downtime. Khi CLI mới chạy `up -d`, một container đơn có thể bị recreate và ngắt kết nối. Nếu có SLA cao, cần load balancer, nhiều replica/hosts, traffic draining hoặc maintenance window phù hợp.
+A Compose project on **a single Docker host** does not inherently provide zero-downtime rolling updates. When a new CLI runs `up -d`, a single container can be recreated and drop connections. High SLAs require load balancers, multiple replicas/hosts, traffic draining, or appropriate maintenance windows.
 
-## 5. Lab kiểm chứng tương thích: CLI hiện tại và CLI ứng viên
+## 5. Compatibility Verification Lab: Current CLI vs. Candidate CLI
 
-Lab này tách **thay công cụ** khỏi **thay application image**, sử dụng:
+This lab separates **changing the tool** from **changing the application image**, using:
 
-- `cache`: Redis 7, healthcheck `PING`, AOF trên named volume.
-- `app`: Python 3 HTTP server đọc biến môi trường, file config và file secret, kết nối Redis qua service DNS.
-- `inspector`: service theo profile `diagnostics`, chỉ kiểm tra DNS và xác nhận **không** được cấp app secret.
-- `compose.yaml`: model cơ sở tương thích với nhiều bản Compose V2.
-- `compose.preview.yaml`: sử dụng `ports: !override`, yêu cầu CLI hỗ trợ tag này, để **chỉ publish cổng mới**.
-- `env/lab.env`: giá trị nội suy không bí mật.
-- Hai project: `compose-upgrade-base` và `compose-upgrade-preview`, không chia sẻ network/volume.
-- Hai CLI: bản đang có qua `docker compose` và bản ứng viên được gọi bằng **đường dẫn binary đã xác minh**, không thay binary mặc định.
+- `cache`: Redis 7, `PING` healthcheck, AOF on a named volume.
+- `app`: Python 3 HTTP server reading environment variables, a config file, and a secret file, connecting to Redis over service DNS.
+- `inspector`: service under the `diagnostics` profile, verifying DNS and confirming it is **not** granted the app secret.
+- `compose.yaml`: baseline model compatible with many Compose V2 releases.
+- `compose.preview.yaml`: uses `ports: !override`, requiring a CLI that supports the tag, to **publish only the new port**.
+- `env/lab.env`: non-secret interpolation values.
+- Two projects: `compose-upgrade-base` and `compose-upgrade-preview`, sharing no networks or volumes.
+- Two CLIs: the existing one via `docker compose` and the candidate invoked by **verified binary path**, without replacing the default binary.
 
-**Không cần nâng cấp thật plugin hệ thống để học lab.** Nếu chưa có binary ứng viên đã verify, thực hiện các bước với CLI hiện tại và ghi rõ đây là kiểm tra hành vi **một phiên bản**, không phải A/B upgrade.
+**You do not need to actually upgrade the system plugin to do this lab.** If you do not have a verified candidate binary yet, run the steps with your current CLI and note that it tests **single-version** behavior rather than an A/B upgrade.
 
-### 5.1. Điều kiện và thư mục
+### 5.1. Prerequisites and Directory Structure
 
-Yêu cầu: Docker Engine/Desktop hỗ trợ Linux containers, Docker Compose CLI hiện tại, quyền chạy sandbox containers, internet/pull đã được phê duyệt hoặc image đã có sẵn; host ports TCP **18661** và **18662** chưa bị chiếm. Có Python 3 trên host cho bước tạo token demo và kiểm tra JSON, `curl` cho HTTP smoke tests.
+Requirements: Docker Engine/Desktop supporting Linux containers, current Docker Compose CLI, permission to run sandbox containers, approved internet/pull access or pre-cached images; TCP host ports **18661** and **18662** free. Python 3 on the host for generating the demo token and checking JSON, plus `curl` for HTTP smoke tests.
 
 ~~~text
 compose-cli-upgrade-lab/
@@ -483,14 +483,14 @@ compose-cli-upgrade-lab/
 ├── private/
 │   └── lab_token
 ├── tools/
-│   └── docker-compose-linux-x86_64    # tùy chọn, bản ứng viên đã verify
-├── .audit/                             # JSON models từ lab, không commit
+│   └── docker-compose-linux-x86_64    # optional, verified candidate
+├── .audit/                             # JSON models from lab, do not commit
 └── .gitignore
 ~~~
 
-Các đường dẫn shell bên dưới dành cho Linux/macOS/WSL với shell POSIX. Với Windows PowerShell, dùng biến và path phù hợp platform. Nếu chạy Docker Engine remote, published `127.0.0.1` thuộc **Docker host**, không nhất thiết truy cập được từ laptop chạy CLI.
+Shell paths below target Linux/macOS/WSL with a POSIX shell. On Windows PowerShell, adjust variables and paths for the platform. If running a remote Docker Engine, published `127.0.0.1` binds on the **Docker host**, not necessarily reachable from your laptop running the CLI.
 
-Tạo thư mục phụ:
+Create subdirectories:
 
 ~~~bash
 mkdir -p env config private tools .audit
@@ -508,7 +508,7 @@ tools/
 *.key
 ~~~
 
-**Không chạy lab trên Docker context production.** Kiểm tra:
+**Never run the lab on a production Docker context.** Check:
 
 ~~~bash
 docker context show
@@ -516,7 +516,7 @@ docker compose version
 docker version
 ~~~
 
-### 5.2. Tạo input cấu hình không bí mật
+### 5.2. Create Non-Secret Configuration Inputs
 
 `env/lab.env`:
 
@@ -532,7 +532,7 @@ LAB_PREVIEW_PORT=18662
 COMPOSE_UPGRADE_COMPATIBILITY_LAB
 ~~~
 
-Dùng token giả được sinh trên máy lab, không in nội dung:
+Generate a dummy token on the lab machine without printing its contents:
 
 ~~~bash
 python3 - <<'PY'
@@ -549,9 +549,9 @@ print("Lab token created: [REDACTED]")
 PY
 ~~~
 
-File token **không chứa production credential**. Trong Compose local, secret file-backed không phải vault/KMS và nguồn file trên host vẫn cần bảo vệ. Python image trong lab dùng user mặc định để đọc được secret source file; khi chạy non-root production cần thiết kế owner/ACL/secret provider và kiểm tra quyền thực.
+The token file **contains no production credentials**. In local Compose, file-backed secrets are not a vault/KMS and the host source file still requires protection. The lab Python image uses the default user so it can read the secret source file; when running non-root in production, design ownership/ACLs/secret providers and verify actual permissions.
 
-### 5.3. Viết `app.py`
+### 5.3. Write `app.py`
 
 ~~~python
 import os
@@ -585,7 +585,7 @@ def cache_ready():
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        # Không in headers, token hoặc request body.
+        # Never print headers, tokens, or request bodies.
         pass
 
     def send_text(self, code, value):
@@ -626,9 +626,9 @@ print("Lab app started; secret is not logged", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-App không xuất token qua HTTP/logs; chỉ công bố một cờ cho biết secret đã load. Nó không có TLS/auth/rate limiting nên chỉ dành cho loopback sandbox. `/readyz` thử `PING` qua service DNS, còn `/healthz` chỉ kiểm tra process HTTP còn đáp ứng.
+The app never prints the token to HTTP/logs; it only outputs a flag indicating the secret loaded. It lacks TLS/auth/rate limiting and is strictly for a loopback sandbox. `/readyz` checks `PING` over service DNS, whereas `/healthz` checks only that the HTTP process responds.
 
-### 5.4. Tạo `compose.yaml` cơ sở
+### 5.4. Create Baseline `compose.yaml`
 
 ~~~yaml
 services:
@@ -713,18 +713,18 @@ secrets:
     file: ./private/lab_token
 ~~~
 
-**Những ranh giới cần kiểm tra:**
+**Boundaries to verify:**
 
-- `cache_data` là volume logical. Khi hai project khác `-p`, Compose tự đặt tên volume vật lý khác nhau, trừ khi bạn dùng `external: true` hoặc `name:` cố định.
-- `private_app` là network của project; service `app` tìm `cache` qua service-name DNS.
-- `app` được cấp config `app_banner` và secret `lab_token`; `inspector` không được cấp secret.
-- `cache` không publish Redis port ra host; `app` chỉ publish trên loopback.
-- `depends_on.condition: service_healthy` có ý nghĩa khi Compose điều phối `up`, không bảo đảm Engine tự khởi động lại các container theo dependency order sau host reboot.
-- `restart: "no"` cố tình tránh tự restart che mất exit state trong lab; production có thể chọn policy khác sau khi đánh giá.
-- Không khai báo `container_name` cố định, tránh xung đột giữa hai project.
-- Không có top-level `version:`; CLI hiện hành đọc Compose Specification phù hợp khả năng bản đó.
+- `cache_data` is a logical volume. When two projects have different `-p` names, Compose creates distinct physical volume names unless you use `external: true` or a fixed `name:`.
+- `private_app` is the project network; `app` locates `cache` via service-name DNS.
+- `app` is granted config `app_banner` and secret `lab_token`; `inspector` is not granted the secret.
+- `cache` does not publish the Redis port to the host; `app` publishes only on loopback.
+- `depends_on.condition: service_healthy` governs Compose `up` orchestration; it does not guarantee the Engine restarts containers in dependency order after a host reboot.
+- `restart: "no"` intentionally avoids automatic restarts masking exit states in the lab; production may pick another policy after assessment.
+- No fixed `container_name` is set, preventing collisions between the two projects.
+- No top-level `version:` key; the running CLI interprets the Compose Specification per its capabilities.
 
-### 5.5. Tạo override dùng tính năng cần kiểm chứng: `compose.preview.yaml`
+### 5.5. Create Override Using the Target Feature: `compose.preview.yaml`
 
 ~~~yaml
 services:
@@ -735,23 +735,23 @@ services:
       - "127.0.0.1:${LAB_PREVIEW_PORT:?LAB_PREVIEW_PORT is required}:8000"
 ~~~
 
-**Kết quả mong muốn sau merge:**
+**Expected merged outcome:**
 
-- `APP_FLAVOR=preview` ghi đè giá trị base.
-- **Chỉ một** published port 18662 của preview, **không còn port 18661** trong project preview.
-- Service cache, named volume, config, secret, healthcheck và dependency còn nguyên.
+- `APP_FLAVOR=preview` overrides the baseline value.
+- **Only one** published port 18662 for preview, **with port 18661 absent** in the preview project.
+- The cache service, named volume, config, secret, healthcheck, and dependency remain untouched.
 
-Một CLI quá cũ có thể từ chối YAML tag `!override`; điều đó là bằng chứng feature gate chưa đáp ứng, **không phải lý do xóa tag** mà vô tình mở thêm cổng.
+A CLI that is too old may reject the `!override` YAML tag; that is proof the feature gate is unmet, **not a reason to delete the tag** and accidentally open an extra port.
 
-### 5.6. Chuẩn bị bản CLI ứng viên **không đè bản đang chạy**
+### 5.6. Prepare the Candidate CLI **Without Overwriting the Running One**
 
-Nếu tổ chức đã phân phối binary ứng viên đã verify, đặt tại:
+If your organization provides a verified candidate binary, place it at:
 
 ~~~text
 ./tools/docker-compose-linux-x86_64
 ~~~
 
-Trên Linux x86_64:
+On Linux x86_64:
 
 ~~~bash
 CANDIDATE="./tools/docker-compose-linux-x86_64"
@@ -759,13 +759,13 @@ CANDIDATE="./tools/docker-compose-linux-x86_64"
 docker compose version
 ~~~
 
-Hai kết quả phải ghi rõ **candidate** và **baseline hiện tại**. Nếu chưa có candidate, dùng quy trình nguồn+checksum ở mục 3.3 sau khi chọn real release tag. **Không chạy script tải placeholder `vREPLACE_WITH_APPROVED_RELEASE` nguyên văn**.
+Record both **candidate** and **current baseline** outputs. If you don't have a candidate yet, use the source + checksum procedure from Section 3.3 after choosing a real release tag. **Never run the placeholder download script `vREPLACE_WITH_APPROVED_RELEASE` verbatim.**
 
-Với ARM/Windows/macOS, binary name và invocation khác. Chạy đúng binary executable theo OS/architecture; đừng đổi tên asset x86_64 rồi thử trên CPU khác.
+For ARM/Windows/macOS, binary names and invocations differ. Run the binary matching your OS/architecture; do not rename an x86_64 asset and try it on a different CPU.
 
-Cũng phải kiểm tra Docker context/`DOCKER_HOST`/`DOCKER_CONTEXT` của phiên shell. Một binary standalone bản mới có thể kết nối Engine remote hiện hành và thao tác lên **cùng daemon**; nó không tạo “sandbox Engine riêng” chỉ vì nằm trong thư mục `tools`.
+Also check the shell session's Docker context/`DOCKER_HOST`/`DOCKER_CONTEXT`. A standalone new binary still talks to the current/remote Engine and operates on **the same daemon**; sitting in `tools/` does not create a "separate Engine sandbox".
 
-### 5.7. Baseline CLI: kiểm tra model cơ sở **không tạo container**
+### 5.7. Baseline CLI: Check Baseline Model **Without Creating Containers**
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -784,9 +784,9 @@ docker compose -p compose-upgrade-base \
   config --profiles
 ~~~
 
-Kỳ vọng có `app`, `cache` và profile `diagnostics` cho inspector. Output `config --services` có thể liệt kê cả service tùy chọn trong model, không đồng nghĩa inspector sẽ chạy khi `up -d` mặc định.
+Expect `app`, `cache`, and profile `diagnostics` for `inspector`. `config --services` lists optional services in the model too, which does not mean `inspector` starts during a default `up -d`.
 
-Để ghi một bản JSON model **chỉ dùng data giả của lab**:
+To record a JSON model **using only dummy lab data**:
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -795,9 +795,9 @@ docker compose -p compose-upgrade-base \
   config --format json > .audit/base-current.json
 ~~~
 
-**Không áp dụng cách xuất JSON raw vào thư mục artifact public nếu model production có secret nội suy.** Lab có file-backed secret nên JSON model chứa source path, không chứa token value được đọc trong process.
+**Do not export raw JSON into public artifact directories if a production model has interpolated secrets.** The lab uses a file-backed secret, so the JSON model contains the source path rather than the token value read in-process.
 
-### 5.8. Candidate CLI: kiểm tra cùng model trước khi thử tag mới
+### 5.8. Candidate CLI: Check the Same Model Before Testing the New Tag
 
 ~~~bash
 "$CANDIDATE" -p compose-upgrade-base \
@@ -811,15 +811,15 @@ docker compose -p compose-upgrade-base \
   config --format json > .audit/base-candidate.json
 ~~~
 
-So sánh model baseline/candidate:
+Compare baseline and candidate models:
 
 ~~~bash
 diff -u .audit/base-current.json .audit/base-candidate.json
 ~~~
 
-Lệnh `diff` có thể trả exit code `1` nếu khác nhau; **không kết luận ngay là upgrade thất bại**. Đọc semantic differences: image, ports, mounts, environment, secret grants, service names, healthcheck, network và volume sources. Có thể chỉ khác key order/chuẩn hóa output giữa các phiên bản.
+`diff` returns exit code `1` if differences exist; **do not immediately assume the upgrade failed**. Read the semantic differences: images, ports, mounts, environment, secret grants, service names, healthchecks, networks, and volume sources. It may simply be key order or output normalization differences between versions.
 
-Nếu cần so sánh sau khi sắp xếp key, dùng `jq -S` nếu đã cài:
+To compare with sorted keys, use `jq -S` if installed:
 
 ~~~bash
 jq -S . .audit/base-current.json > .audit/base-current.sorted.json
@@ -827,9 +827,9 @@ jq -S . .audit/base-candidate.json > .audit/base-candidate.sorted.json
 diff -u .audit/base-current.sorted.json .audit/base-candidate.sorted.json
 ~~~
 
-Đây là đối chiếu output JSON, **không thay** việc kiểm tra semantic model. Nếu output có secret values thật, hạn chế file/quyền và **không** lưu vào CI artifacts không bảo vệ.
+This compares JSON output, **not replacing** semantic model verification. If output contains real secret values, restrict file permissions and **never** store it in unprotected CI artifacts.
 
-### 5.9. Candidate CLI: validate `!override` và xuất model preview
+### 5.9. Candidate CLI: Validate `!override` and Export Preview Model
 
 ~~~bash
 "$CANDIDATE" -p compose-upgrade-preview \
@@ -843,7 +843,7 @@ diff -u .audit/base-current.sorted.json .audit/base-candidate.sorted.json
   config --format json > .audit/preview-candidate.json
 ~~~
 
-Dùng script Python trên host để kiểm tra **chính xác một published port** trong JSON candidate:
+Use a host Python script to verify **exactly one published port** in the candidate JSON:
 
 ~~~bash
 python3 - <<'PY'
@@ -870,9 +870,9 @@ print("Semantic model gate PASS: ports and APP_FLAVOR")
 PY
 ~~~
 
-Nếu parser output trong bản CLI có schema JSON khác kỳ vọng, **đừng âm thầm bỏ qua gate**; điều chỉnh parser dựa trên schema thực và review thay đổi. Mục tiêu là chứng minh port 18661 **không rò** vào preview sau khi merge.
+If the CLI output uses a different JSON schema than expected, **do not silently skip the gate**; adjust the parser based on the real schema and review the change. The goal is to prove port 18661 **does not leak** into preview after merge.
 
-Có thể kiểm thử CLI cũ với override:
+You can test the old CLI with the override too:
 
 ~~~bash
 docker compose -p compose-upgrade-preview \
@@ -881,11 +881,11 @@ docker compose -p compose-upgrade-preview \
   config --quiet
 ~~~
 
-Nếu bản baseline **cũ hơn mốc hỗ trợ `!override`**, việc fail khi parse là kết quả đúng với feature gate. Nếu baseline cũng đã hỗ trợ, cả hai cùng pass — không phải lỗi và cũng không chứng minh candidate tốt hơn.
+If the baseline version **predates `!override` support**, failing to parse is the expected feature-gate result. If baseline already supports it, both pass—not an error, and not proof on its own that the candidate is superior.
 
-### 5.10. Xem kế hoạch bằng `--dry-run`
+### 5.10. Preview the Plan with `--dry-run`
 
-Chỉ khi candidate hỗ trợ trong `--help`:
+Only when the candidate supports it in `--help`:
 
 ~~~bash
 "$CANDIDATE" --help
@@ -895,21 +895,21 @@ Chỉ khi candidate hỗ trợ trong `--help`:
   --dry-run up -d
 ~~~
 
-Kỳ vọng CLI mô tả những thao tác có thể thực hiện mà không đưa application stack vào trạng thái deployed. Kiểm tra có pull/create/start, dependency health readiness, port/volume/network nào.
+Expect the CLI to describe planned actions without moving the application stack into a deployed state. Inspect planned pull/create/start steps, dependency health readiness, and ports/volumes/networks.
 
-**Không đọc output dry-run rồi kết luận:**
+**Do not look at dry-run output and assume:**
 
-- Secret file chắc chắn đọc được khi Python start.
-- Healthcheck đã thành công ở runtime thật.
-- Redis data sẽ giữ nguyên khi recreate.
-- `docker compose up` tương lai chắc chắn không gián đoạn request.
-- App image/Engine API đều tương thích dưới tải production.
+- The secret file will definitely be readable when Python starts.
+- Healthchecks succeed in real runtime.
+- Redis data will survive a recreate.
+- Future `docker compose up` runs will never drop requests.
+- App image and Engine API are fully compatible under production load.
 
-Dry-run là **một gate trong chuỗi**, không phải toàn bộ bài test.
+Dry-run is **one gate in the chain**, not the entire test suite.
 
-### 5.11. Deploy baseline project bằng CLI hiện tại
+### 5.11. Deploy Baseline Project with Current CLI
 
-**Chỉ thực hiện trên Docker Engine sandbox**:
+**Run only on a sandbox Docker Engine**:
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -918,7 +918,7 @@ docker compose -p compose-upgrade-base \
   up -d
 ~~~
 
-Xem trạng thái/log:
+Check status/logs:
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -929,7 +929,7 @@ docker compose -p compose-upgrade-base \
   logs --timestamps --tail=30 app cache
 ~~~
 
-Trên **Docker host**:
+On the **Docker host**:
 
 ~~~bash
 curl -i http://127.0.0.1:18661/healthz
@@ -937,7 +937,7 @@ curl -i http://127.0.0.1:18661/readyz
 curl http://127.0.0.1:18661/
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 flavor=baseline
@@ -946,11 +946,11 @@ cache_ready=True
 secret_loaded=yes
 ~~~
 
-Thời điểm ban đầu Redis có thể chưa sẵn sàng vài giây; hãy chờ healthcheck và thử lại. `cache_ready=True` đến từ Python boolean, không phải trạng thái health của Docker.
+Initially Redis may take a few seconds to become ready; wait for its healthcheck and retry. `cache_ready=True` comes from a Python boolean, not Docker health status.
 
-Nếu chạy từ laptop nối remote Docker Engine, `127.0.0.1:18661` có thể nằm trên remote host; cần truy cập qua kênh được cấp quyền (ví dụ SSH tunnel) thay vì mở published port công khai.
+If running from a laptop connected to a remote Docker Engine, `127.0.0.1:18661` is on the remote host; access it through an authorized channel (e.g., SSH tunnel) instead of opening the published port publicly.
 
-### 5.12. Deploy project preview bằng candidate CLI
+### 5.12. Deploy Preview Project with Candidate CLI
 
 ~~~bash
 "$CANDIDATE" -p compose-upgrade-preview \
@@ -959,7 +959,7 @@ Nếu chạy từ laptop nối remote Docker Engine, `127.0.0.1:18661` có thể
   up -d
 ~~~
 
-Đọc trạng thái:
+Check status:
 
 ~~~bash
 "$CANDIDATE" -p compose-upgrade-preview \
@@ -973,7 +973,7 @@ Nếu chạy từ laptop nối remote Docker Engine, `127.0.0.1:18661` có thể
   logs --timestamps --tail=30 app cache
 ~~~
 
-Kiểm tra HTTP trên Docker host:
+Check HTTP on the Docker host:
 
 ~~~bash
 curl -i http://127.0.0.1:18662/healthz
@@ -981,7 +981,7 @@ curl -i http://127.0.0.1:18662/readyz
 curl http://127.0.0.1:18662/
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 flavor=preview
@@ -990,11 +990,11 @@ cache_ready=True
 secret_loaded=yes
 ~~~
 
-**Quan trọng:** Trên project preview, `ports: !override` bảo đảm service app chỉ publish port 18662 theo model. Tuy nhiên **project baseline riêng** vẫn có thể publish port 18661 cùng lúc. Nếu thấy 18661 đang lắng nghe trên host, kiểm tra **container/project owner** trước khi kết luận preview vô tình giữ port cũ.
+**Important:** In the preview project, `ports: !override` ensures the `app` service publishes only port 18662 per the model. However, **the separate baseline project** may still be publishing port 18661 simultaneously. If you see 18661 listening on the host, verify the **container/project owner** before concluding preview accidentally kept the old port.
 
-### 5.13. Chứng minh network, volume và secrets không bị trộn giữa projects
+### 5.13. Prove Networks, Volumes, and Secrets Are Not Mixed Across Projects
 
-Ghi key Redis ở baseline:
+Write a Redis key in baseline:
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -1002,7 +1002,7 @@ docker compose -p compose-upgrade-base \
   exec cache redis-cli SET lesson:cli baseline
 ~~~
 
-Đọc baseline:
+Read from baseline:
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -1010,9 +1010,9 @@ docker compose -p compose-upgrade-base \
   exec cache redis-cli GET lesson:cli
 ~~~
 
-Kỳ vọng `baseline`.
+Expect `baseline`.
 
-Đọc cùng key từ preview:
+Read the same key from preview:
 
 ~~~bash
 "$CANDIDATE" -p compose-upgrade-preview \
@@ -1021,9 +1021,9 @@ Kỳ vọng `baseline`.
   exec cache redis-cli GET lesson:cli
 ~~~
 
-Kỳ vọng `(nil)`. Do `-p` khác nhau, hai stack dùng network và volume riêng mặc định.
+Expect `(nil)`. Because `-p` differs, the two stacks use separate default networks and volumes.
 
-Liệt kê có lọc:
+Filtered listing:
 
 ~~~bash
 docker network ls --filter "label=com.docker.compose.project=compose-upgrade-base"
@@ -1033,9 +1033,9 @@ docker volume ls --filter "label=com.docker.compose.project=compose-upgrade-base
 docker volume ls --filter "label=com.docker.compose.project=compose-upgrade-preview"
 ~~~
 
-Lưu ý: project name tách biệt **không** tự ngăn chia sẻ `external` volume hoặc Docker daemon quyền cao. Trong lab không có external volumes và không đặt physical name cố định.
+Note: distinct project names **do not** prevent sharing `external` volumes or high-privilege Docker daemon access. The lab uses no external volumes and no fixed physical names.
 
-Kiểm tra app secret file **tồn tại nhưng không in giá trị**:
+Verify the app secret file **exists without printing its value**:
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -1044,9 +1044,9 @@ docker compose -p compose-upgrade-base \
   "from pathlib import Path; print(Path('/run/secrets/lab_token').is_file())"
 ~~~
 
-Kỳ vọng `True`.
+Expect `True`.
 
-Chạy inspector từ preview, không có secret grant:
+Run `inspector` from preview, which has no secret grant:
 
 ~~~bash
 "$CANDIDATE" -p compose-upgrade-preview \
@@ -1055,18 +1055,18 @@ Chạy inspector từ preview, không có secret grant:
   run --rm --no-deps inspector
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 cache_dns_resolved=yes
 inspector_secret_present=no
 ~~~
 
-Điều đó chứng minh service DNS trong network hoạt động và inspector **không nhận file secret theo service grant**. Nó **không** chứng minh người có quyền quản trị Docker Engine không đọc được file nguồn.
+This proves service DNS works on the network and `inspector` **did not receive the secret file per service grants**. It **does not** prove someone with Docker Engine admin privileges cannot read the source file.
 
-### 5.14. Kiểm tra persistence qua stop/start
+### 5.14. Verify Persistence Across stop/start
 
-Dừng **chỉ Redis baseline**, không xóa volume:
+Stop **only baseline Redis**, without deleting volumes:
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -1074,9 +1074,9 @@ docker compose -p compose-upgrade-base \
   stop cache
 ~~~
 
-Trong lúc Redis stopped, `GET /readyz` của baseline có thể trả HTTP 503. Điều này không nhất thiết do CLI nâng cấp: app vẫn sống nhưng cache dependency không sẵn sàng.
+While Redis is stopped, baseline `GET /readyz` should return HTTP 503. This is not necessarily caused by a CLI upgrade: the app is alive while the cache dependency is unavailable.
 
-Start lại:
+Start it again:
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -1084,7 +1084,7 @@ docker compose -p compose-upgrade-base \
   start cache
 ~~~
 
-Sau khi cache ready, đọc key:
+Once cache is ready, read the key:
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -1092,13 +1092,13 @@ docker compose -p compose-upgrade-base \
   exec cache redis-cli GET lesson:cli
 ~~~
 
-Kỳ vọng `baseline` còn tồn tại. Named volume Redis AOF giúp dữ liệu qua **dừng sạch**, nhưng không bảo đảm mọi write đã fsync trong một power-loss đột ngột. Với production cần backup/restore plan, không xem named volume là bản backup ngoài host.
+Expect `baseline` to still exist. Redis AOF on a named volume preserves data across **clean stops**, but does not guarantee every write is fsynced during sudden power loss. Production needs a backup/restore plan; never treat a named volume as an off-host backup.
 
-### 5.15. Kiểm tra candidate CLI trên **container được tạo bởi bản cũ**
+### 5.15. Test the Candidate CLI Against **Containers Created by the Old Version**
 
-Đây là phép thử có giá trị cao: thay Compose CLI mà **không** thay model/app image, xem nó có muốn recreate container đã có không.
+This is a high-value test: change only the Compose CLI **without** changing the model or app image, and check whether it wants to recreate existing containers.
 
-Ghi ID của app baseline:
+Record baseline app's ID:
 
 ~~~bash
 BEFORE="$(docker compose -p compose-upgrade-base \
@@ -1106,7 +1106,7 @@ BEFORE="$(docker compose -p compose-upgrade-base \
 printf 'before=%s\n' "$BEFORE"
 ~~~
 
-Chạy `config` với candidate trên **cùng project và cùng file set**:
+Run `config` with candidate on **the exact same project and file set**:
 
 ~~~bash
 "$CANDIDATE" -p compose-upgrade-base \
@@ -1114,7 +1114,7 @@ Chạy `config` với candidate trên **cùng project và cùng file set**:
   config --quiet
 ~~~
 
-Sau đó dùng dry-run của candidate nếu được hỗ trợ:
+Then use candidate's dry-run if supported:
 
 ~~~bash
 "$CANDIDATE" -p compose-upgrade-base \
@@ -1122,9 +1122,9 @@ Sau đó dùng dry-run của candidate nếu được hỗ trợ:
   --dry-run up -d
 ~~~
 
-**Gate:** Nếu candidate đề nghị recreate app/cache bất ngờ dù image/model không cố ý đổi, không áp ngay trên production. Điều tra service config, image/platform, Compose labels, plugin behavior và Engine version. Trong sandbox riêng, có thể thử áp `up -d` thật để hiểu vì sao.
+**Gate:** If the candidate proposes recreating `app`/`cache` unexpectedly even though image/model did not intentionally change, do not apply it in production yet. Investigate service configs, image/platform, Compose labels, plugin behavior, and Engine version. In an isolated sandbox, you can run actual `up -d` to see why.
 
-Để kiểm chứng có thực sự giữ ID trong sandbox, **chỉ khi được phép thay đổi lab containers**:
+To verify in the sandbox whether the ID actually holds, **only when permitted to modify lab containers**:
 
 ~~~bash
 "$CANDIDATE" -p compose-upgrade-base \
@@ -1136,15 +1136,15 @@ AFTER="$("$CANDIDATE" -p compose-upgrade-base \
 printf 'after=%s\n' "$AFTER"
 ~~~
 
-- Nếu `BEFORE == AFTER` và health vẫn tốt, ứng dụng không bị recreate trong trường hợp đã kiểm tra.
-- Nếu ID khác, ứng dụng đã bị recreate; điều này **có thể là regression hoặc một thay đổi dự kiến**, cần xem events/logs/model diff và phát hiện tác nhân thực.
-- Không lấy việc cùng ID làm bằng chứng mọi request không gián đoạn; kiểm tra metrics, health/ready và user-visible behavior.
+- If `BEFORE == AFTER` and health remains good, the app was not recreated in this tested case.
+- If the ID changed, the app was recreated; this **could be a regression or an intended change**, so inspect events/logs/model diffs to find the real trigger.
+- Never treat an identical ID as proof that no requests were disrupted; inspect metrics, health/ready, and user-visible behavior.
 
-**Quan trọng:** `--no-deps` chỉ điều khiển dependency của thao tác `up`, không đảm bảo client process không bị restart; nó không phải flag “no disruption”.
+**Important:** `--no-deps` only controls `up`'s dependency handling; it does not guarantee client processes aren't restarted and is not a "no disruption" flag.
 
-### 5.16. Dọn hai project chính xác, không đụng dữ liệu khác
+### 5.16. Clean Up Both Projects Precisely Without Touching Other Data
 
-Sau lab, để giữ named volumes:
+After the lab, to keep named volumes:
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -1157,67 +1157,67 @@ docker compose -p compose-upgrade-base \
   down
 ~~~
 
-Mặc định `down` xóa containers/network nhưng **giữ named volumes**. Chỉ với dữ liệu **hoàn toàn disposable** của lab và đã kiểm tra đúng hai project, mới dùng `down --volumes` để xóa volumes.
+By default `down` removes containers and networks while **preserving named volumes**. Only for **completely disposable** lab data after confirming both projects should you run `down --volumes` to delete volumes.
 
-Đừng chạy `docker system prune` hay `docker volume prune` trên Engine dùng chung chỉ để “dọn sau upgrade”. Hai lệnh có thể tác động tài nguyên của project khác và làm mất dữ liệu chưa có backup.
+Never run `docker system prune` or `docker volume prune` on a shared Engine just to "clean up after an upgrade". Both commands can affect other projects' resources and destroy unbacked-up data.
 
-Sau khi cleanup, bạn có thể xóa các file tạm `.audit/` và candidate binary **theo chính sách giữ chứng cứ change**. Không đẩy JSON model có paths/credentials hoặc private token vào Git.
+After cleanup, you may delete `.audit/` temporary files and the candidate binary **per your change evidence retention policy**. Never push JSON models containing paths/credentials or private tokens to Git.
 
-## 6. Phân biệt “kiểm tra tính năng CLI” và “kiểm tra nâng cấp cả hệ thống”
+## 6. Distinguish "Testing a CLI Feature" from "Testing a Full System Upgrade"
 
-Bài lab đã tạo được một số bằng chứng, nhưng mỗi loại có phạm vi:
+The lab produced several pieces of evidence, each with a specific scope:
 
-| Kiểm tra | Có thể chứng minh | Không chứng minh được |
+| Check | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| `compose version` | Binary version được gọi | Engine đúng bản, API tương thích với mọi feature |
-| `config --quiet` | Model parse/resolve/merge thành công | App process/secret permissions/DB thực sự chạy |
-| JSON model semantic gate | Port, env, service grants sau merge đúng ý định | Kernel networking hoặc host port thực tế chắc chắn mở đúng |
-| `--dry-run up -d` | Những thao tác Compose dự kiến | Mọi runtime path và data integrity khi recreate |
-| `up -d` trên sandbox | Pull/create/start và service lifecycle cơ bản | Tải production, latency, failure recovery hoàn chỉnh |
-| Health/readiness | Probe hiện tại thành công | 100% nghiệp vụ/downstreams tốt |
-| Redis GET sau stop/start | Key trong volume còn qua dừng sạch | Durability khi power-loss hoặc backup off-host |
-| Inspector không thấy secret | Không được grant secret file vào service cụ thể | Host/Docker admin không thể đọc source secret |
-| Same container ID | Không bị recreate ở phép thử cụ thể | Không có downtime, không có restart/process glitch nào |
-| Log/metrics sau canary | Có bằng chứng vận hành ngắn hạn | Tương thích với mọi khối lượng/case chưa thử |
-| Restore drill | Có thể phục hồi data/version được thử | Mọi backup tương lai đều tốt |
+| `compose version` | Which binary version was invoked | That Engine matches or API supports every feature |
+| `config --quiet` | Model parsed/resolved/merged successfully | That app processes/secret permissions/DB actually run |
+| JSON model semantic gate | Merged ports, env, service grants match intent | That kernel networking or host ports bind properly in reality |
+| `--dry-run up -d` | Planned Compose operations | All runtime paths and data integrity during recreation |
+| `up -d` in sandbox | Pull/create/start and basic service lifecycle | Production load, latency, or complete failure recovery |
+| Health/readiness | Current probe succeeds | 100% of business flows/downstreams are healthy |
+| Redis GET after stop/start | Key in volume survives a clean stop | Durability under power loss or off-host backup |
+| Inspector lacks secret | Secret file was not granted to that service | That host/Docker admins cannot read the source secret |
+| Same container ID | Not recreated in that specific test | Zero downtime or absence of restarts/process glitches |
+| Logs/metrics after canary | Short-term operational evidence | Compatibility across untested volumes/edge cases |
+| Restore drill | Tested data/version can be restored | That every future backup will succeed |
 
-Một upgrade Compose CLI thành công cần **tập bằng chứng**: version + model parity + runtime smoke + operation-specific tests + observation + rollback readiness. Không biến một dòng `docker compose config --quiet` trả 0 thành tiêu chuẩn duy nhất.
+A successful Compose CLI upgrade needs a **suite of evidence**: version + model parity + runtime smoke + operation-specific tests + observation + rollback readiness. Never make a single `docker compose config --quiet` returning 0 the sole criterion.
 
-## 7. CI/CD gate cho một Compose CLI mới
+## 7. CI/CD Gate for a New Compose CLI
 
-Một tổ chức có nhiều môi trường nên biến kiểm chứng thành **job bắt buộc** thay vì phụ thuộc vào người vận hành mở terminal và nhìn bằng mắt.
+Organizations with multiple environments should turn verification into a **mandatory job** instead of relying on operators opening terminals and eyeballing output.
 
-### 7.1. Ma trận kiểm thử theo môi trường
+### 7.1. Environment Testing Matrix
 
-| Trục | Những trường hợp cần chọn | Vì sao |
+| Axis | Cases to Select | Why |
 | --- | --- | --- |
-| Compose CLI | Đang chạy, candidate được duyệt | Đo compatibility delta |
-| Docker Engine | Bản cùng loại với staging/production; remote Engine nếu dùng | Phát hiện API/runtime incompatibility |
-| OS/architecture | Linux amd64, Linux arm64, Desktop/Windows theo fleet | Binary/plugin paths và mount behavior khác |
-| Compose file combinations | Base, base+dev, base+test, base+staging, base+prod | Merge semantics phụ thuộc thứ tự `-f` |
-| Profiles | Mặc định, debug, migrations, backup, integration | Optional services có thể chưa từng được test |
-| Env file/interpolation | Giá trị đủ, giá trị thiếu, shell override | Phát hiện source precedence/required variables |
-| Feature gates | Model dùng field/tag mới và model cũ | Không cho parser silently ignore behavior cần thiết |
-| Service lifecycle | Up, start/stop, restart, recreate, down không xóa volume | Tìm khác biệt vận hành |
-| Storage | Named/bind/external volumes, dữ liệu trước/sau recreate | Phát hiện đổi tên project/volume gây mất dữ liệu nhìn thấy |
-| Network | DNS, internal network, published ports, loopback | Đặc biệt ngăn exposure ngoài ý muốn |
-| Secrets/configs | Chỉ grant cho service cần thiết, UID/mode thực | Ngăn lộ/không đọc được secret |
-| CI output | JSON, logs và exit code | Pipeline không phụ thuộc text format tự do |
+| Compose CLI | Running version, approved candidate | Measure compatibility delta |
+| Docker Engine | Same version family as staging/production; remote Engine if used | Catch API/runtime incompatibilities |
+| OS/architecture | Linux amd64, Linux arm64, Desktop/Windows per fleet | Binary/plugin paths and mount behaviors differ |
+| Compose file combinations | Base, base+dev, base+test, base+staging, base+prod | Merge semantics depend on `-f` order |
+| Profiles | Default, debug, migrations, backup, integration | Optional services might never have been tested |
+| Env file/interpolation | Complete values, missing values, shell overrides | Catch source precedence/required variables |
+| Feature gates | Models using new fields/tags and legacy models | Prevent parser from silently ignoring needed behavior |
+| Service lifecycle | Up, start/stop, restart, recreate, down without deleting volumes | Spot operational differences |
+| Storage | Named/bind/external volumes, data before/after recreate | Catch project/volume renames causing apparent data loss |
+| Network | DNS, internal networks, published ports, loopback | Especially prevent unintended exposure |
+| Secrets/configs | Granted only to needed services, real UID/mode | Prevent leaks or unreadable secrets |
+| CI output | JSON, logs, and exit codes | Pipelines must not rely on free-form text formatting |
 
-**Không cần chạy tổ hợp đầy đủ nếu chi phí quá cao**, nhưng mọi đường triển khai có thể chạm production phải có tối thiểu một test được đại diện. Với tính năng mới rủi ro cao, như merge ports, bắt buộc có **test đầu ra cụ thể**, không chỉ `config --quiet`.
+**You need not run every full combination if cost is prohibitive**, yet every deployment path touching production must have at least a representative test. For high-risk new features like port merging, require **explicit output tests**, not just `config --quiet`.
 
-### 7.2. Chặn merge khi CLI của runner quá cũ
+### 7.2. Block Merges When Runner CLIs Are Too Old
 
-Một pipeline có thể pin image runner chứa Docker CLI/Compose plugin version đã phê duyệt. Nếu dùng feature mới:
+A pipeline can pin a runner image containing the approved Docker CLI/Compose plugin version. When adopting new features:
 
-- Ghi **minimum supported Compose release** trong tài liệu repository.
-- Bảo đảm developer, CI, staging và deploy runner đều hỗ trợ hoặc fail-fast trước thao tác `up`.
-- Với `!override`, không “fallback” sang override sequence không có tag nếu điều đó làm mở thêm host port.
-- Với `env_file.required:false`, kiểm tra file optional thực sự bị bỏ qua khi vắng, không khiến startup fail hoặc lén lấy .env khác.
-- Với `depends_on.required:false`, kiểm tra đúng service graph và cảnh báo.
-- Với `env_file.format: raw`, thử chuỗi chứa `$`/quotes bằng dữ liệu test; tránh dùng giá trị production làm test fixture.
+- Document the **minimum supported Compose release** in the repository docs.
+- Ensure developer, CI, staging, and deploy runners all support it or fail fast before `up`.
+- With `!override`, never "fall back" to an untagged override sequence if doing so exposes extra host ports.
+- With `env_file.required:false`, verify missing optional files are actually skipped without breaking startup or silently pulling another `.env`.
+- With `depends_on.required:false`, verify service graphs and warnings.
+- With `env_file.format: raw`, test strings with `$`/quotes using test fixtures; avoid production values in test fixtures.
 
-Ví dụ một gate tối thiểu kiểu shell POSIX (chạy trong repository chứa đúng các file của lab, không phải production):
+Minimal POSIX shell gate example (run inside a repo containing the lab files, not production):
 
 ~~~sh
 #!/bin/sh
@@ -1242,45 +1242,45 @@ mkdir -p .audit
   config --format json > .audit/model-ci.json
 ~~~
 
-**Chú ý:** Gate trên ghi model JSON vào thư mục `.audit` với `umask 077`, không in trực tiếp ra stdout. Trong lab dữ liệu đều là giả; với production **không** in resolved environment/secret paths lên CI log công khai. Hãy phân tích những trường an toàn trong workspace được cấp quyền rồi xóa theo retention; không tự đưa thư mục `.audit` vào CI artifacts.
+**Note:** This gate writes JSON models into `.audit` with `umask 077`, without printing directly to stdout. Lab data is dummy; in production **never** print resolved environments/secret paths to public CI logs. Inspect only safe fields within an authorized workspace and purge per retention; do not automatically upload `.audit` to CI artifacts.
 
-### 7.3. Dừng pipeline khi feature gate không pass
+### 7.3. Halt the Pipeline When a Feature Gate Fails
 
-Thay vì “try next version” tự động khi parser từ chối, chọn một trong ba hướng có phê duyệt:
+Rather than automatically falling back to "try next version" when the parser rejects a file, choose one of three approved paths:
 
-1. **Nâng CLI runner** lên release đã kiểm thử hỗ trợ field/tag mới.
-2. **Không đưa feature mới vào model** cho đến khi fleet hoàn thành nâng cấp.
-3. **Tạo model khác có semantic tương đương** với CLI cũ, đã test security và lifecycle — không chỉ xóa tag hoặc field để YAML hết lỗi.
+1. **Upgrade the runner CLI** to a tested release supporting the new field/tag.
+2. **Keep the new feature out of the model** until fleet upgrades finish.
+3. **Author an alternative model semantically equivalent** on the older CLI, tested for security and lifecycle—never just strip a tag or field to make YAML errors vanish.
 
-Trường hợp `!override` nguy hiểm vì cách “sửa nhanh” bằng xóa tag có thể **thêm published ports**, làm rộng exposure. Một parser chấp nhận YAML chưa chứng minh **ngữ nghĩa bảo mật** chính xác.
+`!override` is dangerous because "quick-fixing" by deleting the tag can **add published ports**, widening exposure. A parser accepting YAML does not prove **security semantics** are correct.
 
-## 8. Runbook rollout Compose CLI trên host/runner được phép
+## 8. Runbook for Rolling Out Compose CLI on Authorized Hosts/Runners
 
-### Giai đoạn A — chuẩn bị trước change window
+### Phase A — Pre-Change-Window Preparation
 
-1. Đặt **phạm vi**: chỉ Compose CLI plugin, hay bao gồm Docker Desktop/Engine/Buildx?
-2. Ghi **bản cũ, bản mới được duyệt**, OS/architecture, Docker context, package source và binary path.
-3. Ghi **Docker Engine Server version**, kiểm tra min API requirements của ứng dụng.
-4. Freeze Compose file revisions, `-f` order, env files, profiles, image digests và các flags deploy.
-5. Tạo **backup/off-host** cho database/uploads và xác minh restore plan nếu có rủi ro recreate.
-6. Kiểm tra tình trạng hiện tại: `docker compose ps --all`, logs, health, container IDs, volume/network names.
-7. Chạy `config --quiet`, lưu **semantic baseline** ở nơi có quyền phù hợp.
-8. Kiểm tra release notes/CVE và compatibility matrix; nêu rõ các thay đổi có nguy cơ security.
-9. Chuẩn bị artifact/package **bản cũ** và lệnh rollback đã thử.
-10. Phân công owner, người phê duyệt, điều kiện dừng/rollback và thời điểm quan sát sau update.
+1. Define **scope**: Compose CLI plugin only, or also Docker Desktop/Engine/Buildx?
+2. Record **old version, approved new version**, OS/architecture, Docker context, package source, and binary path.
+3. Record **Docker Engine Server version** and verify the app's minimum API requirements.
+4. Freeze Compose file revisions, `-f` order, env files, profiles, image digests, and deployment flags.
+5. Create **off-host backups** of databases/uploads and verify restore plans if recreation risk exists.
+6. Capture current state: `docker compose ps --all`, logs, health, container IDs, volume/network names.
+7. Run `config --quiet` and save a **semantic baseline** in an authorized location.
+8. Review release notes/CVEs and compatibility matrix; highlight changes carrying security risk.
+9. Stage the **old binary/package** artifact and tested rollback commands.
+10. Assign owner, approver, stop/rollback triggers, and post-update observation window.
 
-### Giai đoạn B — test candidate
+### Phase B — Test the Candidate
 
 ~~~bash
-# Chỉ đọc: xác định đúng Docker context/Engine.
+# Read-only: verify exact Docker context/Engine.
 docker context show
 docker version
 docker compose version
 
-# Candidate standalone đã verify (ví dụ Linux x86_64 từ lab).
+# Verified standalone candidate (e.g., Linux x86_64 from lab).
 ./tools/docker-compose-linux-x86_64 version
 
-# Validate model trong sandbox, không tạo containers.
+# Validate model in sandbox without creating containers.
 ./tools/docker-compose-linux-x86_64 \
   -p compose-upgrade-preview \
   -f compose.yaml -f compose.preview.yaml \
@@ -1288,33 +1288,33 @@ docker compose version
   config --quiet
 ~~~
 
-Đây là lệnh **lab**; trên project thật thay đường dẫn theo quyền và tài nguyên thực. Không tự chuyển Docker context sang production chỉ vì candidate pass.
+These are **lab** commands; on real projects substitute authorized paths and resources. Never switch Docker context to production simply because the candidate passed.
 
-Thứ tự gate:
+Gate order:
 
-- `config` và semantic model diff.
-- `--dry-run` khi có, xem container nào dự kiến recreate/pull/build.
-- Sandbox `up` và HTTP/DB/cache/service DNS/healthcheck.
-- Thao tác `stop/start`, persistence và không làm mất named volumes.
-- Test output CI và scripts phụ thuộc Compose.
-- Staging/canary tương ứng với production.
+- `config` and semantic model diff.
+- `--dry-run` where available, inspecting containers slated for recreate/pull/build.
+- Sandbox `up` and HTTP/DB/cache/service DNS/healthchecks.
+- `stop/start`, persistence, and confirmation that named volumes are intact.
+- CI output and script compatibility tests.
+- Staging/canary matching production.
 
-### Giai đoạn C — áp package/CLI change có kiểm soát
+### Phase C — Controlled Package/CLI Application
 
-Trên Linux repository-managed hosts, dùng package manager theo chính sách version pin. Với manual install, kiểm tra asset hash/signature và plugin path; với Docker Desktop, theo kênh update/chính sách Fleet và backup riêng của Desktop.
+On Linux repository-managed hosts, use the package manager per version-pinning policy. For manual installs, verify asset hashes/signatures and plugin paths; for Docker Desktop, follow fleet update channels/policies and Desktop-specific backups.
 
-**Thao tác nâng Compose plugin thường không buộc xóa hoặc recreate containers đang chạy**, vì Engine tiếp tục quản lý chúng. Nhưng **lần gọi `docker compose up` tiếp theo** có thể phát hiện config/image thay đổi và tạo lại container. Vì vậy:
+**Upgrading the Compose plugin typically does not force removal or recreation of running containers**, since the Engine continues managing them. However, **the next `docker compose up` call** may detect config/image changes and recreate containers. Therefore:
 
-- Không gộp việc cập nhật plugin, đổi image tag, database migration và cleanup volume vào một thao tác duy nhất.
-- Không dùng `docker compose down` như bước “chuyển phiên bản CLI”.
-- Không dùng `docker compose down --volumes` hoặc `docker volume prune` để “làm sạch cache”.
-- Không thêm `--remove-orphans` trừ khi đã liệt kê và phê duyệt những containers sẽ bị gỡ.
-- Không dùng `docker compose pull` trong change “CLI only” nếu việc tải image mới chưa nằm trong kế hoạch.
-- Không dùng `docker compose up --force-recreate` chỉ để chứng minh CLI mới hoạt động; đó là một thay đổi lifecycle khác.
+- Never combine plugin upgrade, image tag change, database migration, and volume cleanup into one step.
+- Never run `docker compose down` as a "switch CLI version" step.
+- Never run `docker compose down --volumes` or `docker volume prune` to "clear cache".
+- Never add `--remove-orphans` unless the containers to be removed are listed and approved.
+- Never run `docker compose pull` during a "CLI only" change if fetching new images is out of scope.
+- Never run `docker compose up --force-recreate` just to prove the new CLI works; that is a separate lifecycle change.
 
-### Giai đoạn D — postflight và quan sát
+### Phase D — Postflight and Observation
 
-Ghi:
+Record:
 
 ~~~bash
 docker compose version
@@ -1324,7 +1324,7 @@ docker compose ls --all
 docker compose ps --all
 ~~~
 
-Trong đúng thư mục và tham số project:
+In the exact directory and project arguments:
 
 ~~~bash
 docker compose -p approved-project \
@@ -1340,113 +1340,113 @@ docker compose -p approved-project \
   logs --timestamps --since 10m --tail=100
 ~~~
 
-Các lệnh chỉ minh họa; phải dùng **đúng list `-f`, profiles và `--env-file` mà production thật sử dụng**. Dùng sai project name khi postflight có thể khiến CLI không tìm thấy service, rồi người vận hành tưởng phải `up` lại.
+These commands are illustrative; use **the exact `-f` list, profiles, and `--env-file` used by real production**. Using the wrong project name during postflight can make the CLI miss services, leading an operator to think they must run `up` again.
 
-Quan sát:
+Observe:
 
-- Container IDs có thay đổi ngoài kế hoạch không?
-- Health/readiness và endpoint nghiệp vụ có pass?
-- Event stream có `destroy/create` hoặc restart loop không?
-- Host ports, bind IP và DNS routing có đúng?
-- Named volumes/external volumes vẫn mount đúng source?
-- DB/readiness và secrets/credentials có được cấp đúng service?
-- Ảnh hưởng tới build pipeline, pulls, logs, Docker Compose output parsers?
-- Chênh CPU/RAM/I/O/disk do thay runtime behavior có nằm trong ngưỡng?
-- Có lỗi mới ở Docker Engine daemon logs không?
+- Did any container IDs change unexpectedly?
+- Do health/readiness and business endpoints pass?
+- Are there `destroy/create` events or restart loops?
+- Are host ports, bind IPs, and DNS routing accurate?
+- Are named volumes/external volumes still mounted to the right sources?
+- Are DB/readiness and secrets/credentials provisioned to the right services?
+- Any impacts on build pipelines, pulls, logs, or Compose output parsers?
+- Do CPU/RAM/I/O/disk deltas remain within thresholds?
+- Are there new errors in Docker Engine daemon logs?
 
-## 9. Kế hoạch rollback nếu gặp regression
+## 9. Rollback Plan If Regressions Occur
 
-Rollback cần **tách ba trường hợp**:
+Rollback must **separate these cases**:
 
-| Mức lỗi | Giải pháp | Điều không được giả định |
+| Failure Level | Resolution | What Must Not Be Assumed |
 | --- | --- | --- |
-| CLI mới parse/model sai nhưng chưa `up` | Không rollout; chạy lại binary/package cũ trong sandbox để xác minh | Không cần xóa containers/volumes |
-| Đã nâng CLI trên host, containers vẫn ổn | Khôi phục plugin package/binary cũ đã duyệt, kiểm tra version/path, revalidate model | Plugin rollback **không tự rollback** application image/config |
-| Đã `up` và recreate/upgraded app/data | Kế hoạch application rollback/restore riêng; kiểm tra schema/data compatibility | Đổi Compose CLI về bản cũ **không đảo ngược** migration, dữ liệu mới hay volume changes |
-| Cập nhật Docker Desktop/Engine cùng lúc | Dùng rollback/backup theo platform/vendor, kiểm tra Engine data directory và VM | Không tự downgrade Engine storage/metadata bằng cách ghi đè binary |
-| Secret bị gắn nhầm hoặc lộ | Thu hồi/rotate credential, sửa grants/target, audit | Chỉ rollback CLI không xóa được secret đã lộ |
-| Published port bị mở thêm | Chặn exposure qua firewall/proxy được phê duyệt, sửa merge, deploy model đúng | `config --quiet` pass không có nghĩa port đã an toàn |
+| New CLI parses/models wrongly before `up` | Halt rollout; re-run old binary/package in sandbox to confirm | No need to delete containers/volumes |
+| CLI upgraded on host, containers still healthy | Restore approved old plugin package/binary, verify version/path, revalidate model | Plugin rollback **does not roll back** application images/configs |
+| Already ran `up` and recreated/upgraded app/data | Separate application rollback/restore plan; check schema/data compatibility | Reverting Compose CLI **does not reverse** migrations, new data, or volume changes |
+| Docker Desktop/Engine upgraded simultaneously | Use platform/vendor rollback/backup, check Engine data directory and VM | Never downgrade Engine storage/metadata by overwriting binaries |
+| Secret mis-mounted or exposed | Revoke/rotate credentials, fix grants/targets, audit | CLI rollback alone does not scrub an exposed secret |
+| Extra published port opened | Block exposure via approved firewall/proxy, fix merge, deploy clean model | `config --quiet` passing does not mean ports are safe |
 
-### 9.1. Các điều kiện dừng rollout sớm
+### 9.1. Early Rollout Abort Triggers
 
-Dừng ngay việc mở rộng rollout nếu gặp một trong các điều sau:
+Immediately halt further rollout if any of these occur:
 
-- Candidate không parse được model cần dùng, hoặc silently bỏ qua field bắt buộc.
-- Model sau merge có **thêm host port** hoặc đổi host bind IP ngoài kế hoạch.
-- Service nhận thừa secret/config grant hoặc mount nhầm volume.
-- Candidate muốn recreate DB/cache/app ngoài phạm vi được phê duyệt.
-- Health/readiness/smoke test fail, crash loops hoặc lỗi authorization tăng.
-- Chuyển project/volume identity làm dữ liệu trông như “biến mất”.
-- Engine không tương thích API, Docker daemon lỗi hoặc Buildx không xây được image chuẩn.
-- Không thể lấy binary cũ/restore state cần thiết theo RTO.
-- Logs/monitoring không đủ để quyết định có nên tiếp tục.
-- Change window hết hoặc không còn người chịu trách nhiệm theo dõi.
+- Candidate fails to parse a required model, or silently drops a mandatory field.
+- Merged model has an **extra host port** or unplanned host bind IP change.
+- A service gets extra secret/config grants or mounts the wrong volume.
+- Candidate wants to recreate DB/cache/app outside approved scope.
+- Health/readiness/smoke tests fail, crash loops appear, or authorization errors spike.
+- Project/volume identity shifts making data appear "missing".
+- Engine API incompatibility, Docker daemon errors, or Buildx failing to build standard images.
+- Unable to retrieve the old binary or restore required state within RTO.
+- Logs/monitoring lack visibility to decide whether to proceed.
+- Change window expires or nobody remains on-call to observe.
 
-### 9.2. Rollback một CLI plugin được quản lý bằng package
+### 9.2. Rolling Back a Package-Managed CLI Plugin
 
-Cách chính xác phụ thuộc package repo và distro:
+Exact steps depend on package repository and distro:
 
-1. Xem package version **trước upgrade** đã ghi trong change request.
-2. Kiểm tra artifact/package đó còn sẵn và có checksum/nguồn tin cậy.
-3. Áp package version cũ bằng cơ chế quản lý package chính thức, nếu được vendor hỗ trợ.
-4. Kiểm tra plugin path và `docker compose version` thực sau rollback.
-5. Chạy `config --quiet`/semantic diff và đánh giá state container **trước khi gọi `up`**.
-6. Ghi lại hành động trong change audit.
+1. Look up the **pre-upgrade** package version recorded in the change request.
+2. Verify that artifact/package is still available with trusted checksum/source.
+3. Apply the old package version using the official package manager if vendor-supported.
+4. Check the actual plugin path and `docker compose version` after rollback.
+5. Run `config --quiet`/semantic diff and inspect container state **before calling `up`**.
+6. Record the action in the change audit log.
 
-**Không tự chạy `apt-get remove docker-compose-plugin` trên host để rollback** nếu chưa kiểm tra rằng lệnh này sẽ làm mất CLI cần cho các deploy/CI khác. Và đừng xóa một binary user-level override mà chưa biết nó có phải bản duy nhất được dùng hay không.
+**Never run `apt-get remove docker-compose-plugin` on a host to roll back** without verifying it won't strip the CLI needed by other deployments/CI jobs. And never delete a user-level override binary without confirming it isn't the only working version in use.
 
-### 9.3. Rollback không phải “down tất cả rồi up bản cũ”
+### 9.3. Rollback Is Not "Down Everything Then Up the Old Version"
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~bash
-# KHÔNG LÀM trên production chỉ để rollback CLI:
+# DO NOT DO THIS in production just to roll back CLI:
 docker compose down --volumes
 docker compose up -d --build --force-recreate
 ~~~
 
-Lệnh trên có thể xóa database/uploads named volumes, build/pull image khác và recreate mọi container. Nó không phải quy trình rollback CLI.
+That sequence can wipe database/uploads named volumes, build/pull different images, and recreate every container. It is not a CLI rollback procedure.
 
-Rollback công cụ ưu tiên khôi phục **executable/plugin selection** và đánh giá model, để Engine tiếp tục giữ data/runtime không bị can thiệp ngoài ý muốn. Nếu cần restore application/database, đó phải là một change/incident procedure riêng với backup/approval.
+Tool rollback prioritizes restoring **executable/plugin selection** and evaluating the model, letting the Engine keep data/runtime undisturbed. If application/database restoration is needed, that must follow a separate change/incident procedure with backups and approvals.
 
-## 10. Các sự cố nâng cấp thường gặp
+## 10. Common Upgrade Incidents
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và hướng xử lý |
+| Symptom | Likely Cause | Check and Resolution |
 | --- | --- | --- |
-| `docker compose` vẫn in version cũ sau khi cập nhật package | User-level plugin path đang override bản package | `docker info --format` plugin path, kiểm tra quyền/path, sửa theo change |
-| `docker-compose` và `docker compose` khác kết quả | Hai executable khác nhau (V1 legacy/plugin/standalone) | Ghi cả hai version, chuẩn hóa lệnh dùng trong CI |
-| CI runner hiểu YAML nhưng laptop không | Mismatch Compose CLI feature floor | Pin bản CLI min trong runners/dev image |
-| Parser báo unknown tag `!override` | Compose trước ngưỡng hỗ trợ hoặc dùng generic YAML linter | Nâng CLI/linter đúng loại, không xóa tag vô điều kiện |
-| Merge làm hai ports cùng published | Không dùng `!override` hoặc kỳ vọng sequence bị thay khi thực tế append | Xem `config` canonical ports, thêm test ngữ nghĩa |
-| `version: "3.8"` có warning obsolete | Top-level version không còn chọn schema | Review và bỏ field trong change riêng khi an toàn |
-| `env_file.required:false` fail | CLI cũ hoặc path sai | Kiểm tra min version và file resolution |
-| `env_file.format: raw` có biến khác kỳ vọng | Bản CLI thiếu feature hoặc parser format khác | Dùng test fixture non-secret chứa `$`/quotes |
-| `config --quiet` pass nhưng `up` fail | Engine API/image/mount/secret/runtime khác | Dùng sandbox runtime, logs, Engine/Buildx versions |
-| `--dry-run` là unknown flag | CLI cũ/khác | Kiểm tra `--help`, không dùng flag không hỗ trợ |
-| `config --format json` diff lớn | Key order, normalization, serializer thay | So sánh semantic fields và JSON sorted |
-| Project mới tự xuất hiện | Thiếu `-p` hoặc `name`/working directory thay | Ghi project name, `docker compose ls --all` |
-| Container ID thay bất ngờ | `up` recreate theo config/image/policy, CLI behavior khác | Event timeline, diff config, image digest, labels |
-| Named volume dường như trống | Project name đổi tạo volume vật lý mới | Kiểm tra `docker volume ls` theo project; đừng xóa volume cũ |
-| Cache/DB chưa ready | Startup race, healthcheck/dependency khác | Logs, `service_healthy`, retry/reconnect trong app |
-| CLI mới build lỗi | Buildx/BuildKit/Engine/architecture incompatibility | `docker buildx version`, builder info, CI build regression |
-| Docker Desktop upgrade làm mount khác | Thay VM/filesystem sharing/OS behavior | Tách kiểm thử Desktop khỏi plugin-only |
-| Docker context đang trỏ production | User chạy lệnh trên Engine remote khác | `docker context show` trước mọi lệnh làm thay đổi state |
-| Service inspector nhìn thấy secret | Grant thừa hoặc mount host quá rộng | Review `services.<name>.secrets`/volumes, giảm quyền |
-| Bind port thay từ loopback sang 0.0.0.0 | Model merge/interpolation sai | So sánh host_ip/published và firewall |
-| CI script phụ thuộc bảng `ps` rồi lỗi | Output format thay theo CLI | Dùng `--format json` khi được hỗ trợ, parser có schema check |
-| Log mới bị mất trường timestamp | CLI flags/driver/format khác | Kiểm tra `logs --timestamps` và retention |
-| Plugin binary chạy sai architecture | Tải nhầm linux x86_64/arm64 | Chọn đúng release asset và checksum |
-| Checksum không khớp | Binary bị lỗi hoặc nguồn không tin cậy | Dừng, tải lại từ nguồn chính thức, verify signature |
-| Client và Engine API không tương thích | Docker CLI/Engine quá cũ hoặc remote daemon khác | Ghi Client/Server versions, thử Engine tương đương |
-| Bản cũ không rollback được | Không lưu artifact/package/đổi Desktop cả Engine | Chuẩn bị rollback trước rollout; không downgrade data dir tùy tiện |
-| `down --volumes` làm mất DB data | Dùng cleanup sai trong change window | Restore từ backup; loại bỏ lệnh phá hủy khỏi runbook |
-| API vẫn running nhưng readiness 503 | Dependency hoặc credential lỗi | Health/ready, logs, DNS, secret paths, DB/cache |
-| `--remove-orphans` xóa service ngoài ý định | Profile/file set khác giữa lệnh | Liệt kê containers/orphans trước, không tự động remove |
-| Registry image bị đổi trong lúc upgrade CLI | Dùng mutable tag hoặc gọi `pull` không kiểm soát | Pin digest, tách image rollout khỏi CLI rollout |
+| `docker compose` still prints old version after package update | User-level plugin path overrides package binary | Check `docker info --format` plugin path, permissions/paths, fix per change |
+| `docker-compose` and `docker compose` behave differently | Two distinct executables (legacy V1/plugin/standalone) | Record both versions, standardize CI invocation |
+| CI runner accepts YAML while laptop fails | Mismatched Compose CLI feature floor | Pin minimum CLI version in runners/dev images |
+| Parser reports unknown tag `!override` | Compose below support floor or generic YAML linter | Upgrade CLI/linter appropriately, never strip tag blindly |
+| Merge publishes two ports simultaneously | Missing `!override` or expecting list replace when appending | Inspect canonical `config` ports, add semantic tests |
+| `version: "3.8"` triggers obsolete warning | Top-level version no longer picks schema | Review and remove field in a separate safe change |
+| `env_file.required:false` fails | Older CLI or wrong path | Verify min version and file resolution |
+| `env_file.format: raw` alters variables unexpectedly | CLI lacks feature or parser formats differ | Test non-secret fixtures containing `$`/quotes |
+| `config --quiet` passes yet `up` fails | Engine API/image/mount/secret/runtime differences | Test sandbox runtime, logs, Engine/Buildx versions |
+| `--dry-run` is an unknown flag | Older/different CLI | Check `--help`, omit unsupported flags |
+| Large `config --format json` diff | Key order, normalization, serializer changed | Compare semantic fields and sorted JSON |
+| New project appears unexpectedly | Missing `-p` or changed `name`/working directory | Pin project name, check `docker compose ls --all` |
+| Container ID changes unexpectedly | `up` recreated due to config/image/policy or CLI behavior | Check event timeline, config diff, image digest, labels |
+| Named volume appears empty | Changed project name created a new physical volume | Check `docker volume ls` by project; never delete old volume |
+| Cache/DB not ready | Startup race, differing healthcheck/dependency handling | Check logs, `service_healthy`, app retry/reconnect |
+| New CLI fails builds | Buildx/BuildKit/Engine/architecture incompatibility | Check `docker buildx version`, builder info, CI build regression |
+| Docker Desktop upgrade changes mounts | VM/filesystem sharing/OS behavior changed | Separate Desktop testing from plugin-only tests |
+| Docker context points to production | User ran commands on a remote Engine | Run `docker context show` before any state-changing command |
+| Inspector service sees secrets | Excessive grant or overly broad host mount | Review `services.<name>.secrets`/volumes, reduce privileges |
+| Bind port shifts from loopback to `0.0.0.0` | Wrong model merge/interpolation | Compare `host_ip`/published and firewall rules |
+| CI script parsing `ps` table breaks | CLI output format changed | Use `--format json` where supported, schema-checked parsers |
+| New logs lose timestamp fields | Differing CLI flags/drivers/formats | Check `logs --timestamps` and retention |
+| Plugin binary fails wrong architecture | Downloaded wrong linux x86_64/arm64 asset | Match release asset and checksum |
+| Checksum mismatch | Corrupted binary or untrusted source | Stop, re-download from official source, verify signature |
+| Client and Engine API mismatch | Docker CLI/Engine too old or remote daemon differs | Record Client/Server versions, test equivalent Engine |
+| Unable to roll back old version | Old artifact/package not saved or Desktop changed Engine too | Stage rollback pre-rollout; never blindly downgrade data dir |
+| `down --volumes` wipes DB data | Wrong cleanup run during change window | Restore from backup; remove destructive command from runbooks |
+| API running yet readiness returns 503 | Dependency or credential failure | Check health/ready, logs, DNS, secret paths, DB/cache |
+| `--remove-orphans` removes unintended service | Differing profiles/file sets across commands | List containers/orphans first, never auto-remove |
+| Registry image changed during CLI upgrade | Floating tag or unguarded `pull` | Pin digests, separate image rollout from CLI rollout |
 
-### 10.1. Cách chẩn đoán theo ít thay đổi nhất
+### 10.1. Least-Disruptive Diagnostic Approach
 
-Trước khi “sửa nhanh” bằng `up --force-recreate`:
+Before "quick-fixing" with `up --force-recreate`:
 
 ~~~bash
 docker context show
@@ -1457,7 +1457,7 @@ docker compose ls --all
 docker compose ps --all
 ~~~
 
-Với đúng model/project (lab minh họa):
+With the exact model/project (illustrative lab):
 
 ~~~bash
 docker compose -p compose-upgrade-base \
@@ -1472,157 +1472,157 @@ docker compose -p compose-upgrade-base \
   logs --timestamps --tail=100 app cache
 ~~~
 
-Dùng `docker inspect` khi cần trạng thái/container ID và mount thực, nhưng **chỉ trích trường cần thiết**, tránh in environment/secrets đầy đủ. Nếu dữ liệu cần forensics, thu thập snapshot trước khi `down`/`rm`, vì xóa container sẽ làm mất metadata cần điều tra.
+Use `docker inspect` when container IDs, status, and actual mounts are needed, **extracting only required fields** and avoiding printing full environments/secrets. If forensics are needed, collect snapshots before `down`/`rm`, since removing containers destroys metadata needed for investigation.
 
-## 11. Checklist duyệt trước khi áp dụng CLI mới
+## 11. Pre-Approval Checklist Before Adopting a New CLI
 
-1. **Xác định đúng CLI executable path**, không chỉ ghi lệnh `docker compose`.
-2. **Ghi phiên bản hiện tại và ứng viên**, nguồn package/binary, checksum và kiến trúc OS.
-3. **Ghi Docker context/Engine Client+Server**; phân biệt CLI local với daemon remote.
-4. **Xác định change scope**: plugin-only hay Desktop/Engine/Buildx.
-5. **Đọc release notes cho toàn bộ khoảng nâng cấp**, không chỉ bản đích.
-6. **Liệt kê feature floors** của model mới, đặc biệt parser tags và long syntax.
-7. **Không dựa vào top-level `version:`** để pin parser.
-8. **Giữ exact `-f` order, `-p`, profiles, env files và cwd** ở mọi phép thử.
-9. **Kiểm tra interpolation precedence**, không để shell variables âm thầm override target.
-10. **`config --quiet` pass** trên mọi tổ hợp file/target cần deploy.
-11. **Diff model JSON theo ngữ nghĩa**, không chỉ diff text/YAML.
-12. **Kiểm tra published ports và host IP** để không mở ngoài ý muốn.
-13. **Kiểm tra secret/config service grants và mount targets**, không đưa secret value vào logs.
-14. **Kiểm tra named/external volumes và project identity** không dẫn tới đổi storage.
-15. **Kiểm tra networks/service DNS** giữa các service cần liên lạc.
-16. **Kiểm tra healthcheck/depends_on** bằng runtime trên sandbox.
-17. **Kiểm tra `--dry-run` nếu CLI hỗ trợ**, phân tích proposed actions.
-18. **Kiểm tra Buildx/images** nếu pipeline thực dùng `compose build/pull`.
-19. **Chạy smoke test** API, DB, cache, network, config và secret mounts.
-20. **Kiểm tra stop/start/data persistence**, không nhầm named volume là backup.
-21. **Không tự thêm `--force-recreate` hoặc `--remove-orphans`** nếu chưa duyệt.
-22. **Không chạy `down --volumes` để chuyển CLI version**.
-23. **Giữ bản CLI cũ đã verify** và quy trình rollback từng package/platform.
-24. **Có backup/restore plan** cho dữ liệu quan trọng nếu hành động sau upgrade có thể recreate/migrate.
-25. **Kiểm thử CI parsers/logs và exit codes**, nhất là scripts dùng output tự do.
-26. **Stage rollout** qua CI/dev/staging/canary trước production.
-27. **Đặt điều kiện go/no-go** rõ: features, model, uptime, errors, latency, resource usage.
-28. **Có người theo dõi** sau change window và đường liên lạc xử lý sự cố.
-29. **Ghi lại outcome**: binary SHA/version, project IDs, test results, diff và quyết định.
-30. **Đưa min CLI version vào repository policy** để ngăn model dùng feature vượt khả năng runner.
+1. **Identify exact CLI executable path**, not just the `docker compose` command.
+2. **Record current and candidate versions**, package/binary source, checksum, and OS architecture.
+3. **Record Docker context/Engine Client+Server**; distinguish local CLI from remote daemon.
+4. **Define change scope**: plugin-only vs Desktop/Engine/Buildx.
+5. **Read release notes across the entire upgrade range**, not only the target version.
+6. **List feature floors** of the current model, especially parser tags and long syntax.
+7. **Do not rely on top-level `version:`** to pin parser behavior.
+8. **Preserve exact `-f` order, `-p`, profiles, env files, and cwd** across all tests.
+9. **Check interpolation precedence** so shell variables do not silently override targets.
+10. **Verify `config --quiet` passes** for every deployable file/target combination.
+11. **Diff JSON models semantically**, not just raw YAML text.
+12. **Check published ports and host IPs** to prevent unintended exposure.
+13. **Check secret/config service grants and mount targets** without printing secret values to logs.
+14. **Check named/external volumes and project identity** to ensure storage never shifts.
+15. **Verify networks/service DNS** across communicating services.
+16. **Verify healthchecks/`depends_on`** in sandbox runtime.
+17. **Check `--dry-run` if supported by CLI** and review proposed actions.
+18. **Test Buildx/images** if the real pipeline uses `compose build/pull`.
+19. **Run smoke tests** covering API, DB, cache, network, config, and secret mounts.
+20. **Verify stop/start/data persistence**, never mistaking named volumes for backups.
+21. **Do not add `--force-recreate` or `--remove-orphans`** unapproved.
+22. **Never run `down --volumes` to switch CLI versions.**
+23. **Stage the verified old CLI** and per-package/platform rollback procedures.
+24. **Have backup/restore plans** for critical data if post-upgrade actions could recreate/migrate.
+25. **Test CI parsers/logs and exit codes**, especially scripts parsing free-form output.
+26. **Stage rollout** through CI/dev/staging/canary before production.
+27. **Set clear go/no-go criteria**: features, model, uptime, errors, latency, resource usage.
+28. **Assign post-change-window monitoring** and incident contact channels.
+29. **Record outcomes**: binary SHA/version, project IDs, test results, diffs, and final decision.
+30. **Enforce minimum CLI version in repository policy** to block models using features beyond runner support.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** `docker compose version` và `docker version` kiểm tra cùng một thứ không?  
-**Đáp án:** Không. Lệnh đầu hiển thị Compose CLI; lệnh sau hiển thị Docker CLI/Engine Client và Server.
+**Q1.** Do `docker compose version` and `docker version` check the same thing?  
+**A:** No. The first displays the Compose CLI; the second displays Docker CLI/Engine Client and Server.
 
-**Câu 2.** Nâng Compose plugin trên laptop có tự nâng remote Docker Engine không?  
-**Đáp án:** Không. Plugin là client, daemon thuộc host/context riêng.
+**Q2.** Does upgrading the Compose plugin on a laptop automatically upgrade a remote Docker Engine?  
+**A:** No. The plugin is a client; the daemon lives on its own host/context.
 
-**Câu 3.** Nâng Docker Desktop có nhất thiết là plugin-only không?  
-**Đáp án:** Không. Desktop có thể cập nhật Compose, Engine, CLI, VM/networking và Buildx cùng lúc.
+**Q3.** Is upgrading Docker Desktop guaranteed to be plugin-only?  
+**A:** No. Desktop can update Compose, Engine, CLI, VM/networking, and Buildx simultaneously.
 
-**Câu 4.** Lệnh `docker-compose` dấu gạch nối luôn là V1 cũ không?  
-**Đáp án:** Không nhất thiết, nhưng có thể trỏ executable khác. Cần kiểm tra version/path, không suy từ tên lệnh.
+**Q4.** Is the hyphenated `docker-compose` command always legacy V1?  
+**A:** Not necessarily, though it may point to a different executable. Inspect version/path rather than guessing from the command name.
 
-**Câu 5.** Ghi `version: "3.8"` có bắt bản CLI mới dùng schema 3.8 không?  
-**Đáp án:** Không. Top-level version hiện là informative/obsolete, không pin Compose CLI parser.
+**Q5.** Does writing `version: "3.8"` force newer CLIs to use schema 3.8?  
+**A:** No. Top-level `version` is now informative/obsolete and does not pin the Compose CLI parser.
 
-**Câu 6.** Để biết CLI có hiểu `!override` hay không, nên làm gì?  
-**Đáp án:** Xem feature floor/release notes và chạy `config --quiet` trên file dùng tag với binary thực.
+**Q6.** How do you verify whether a CLI understands `!override`?  
+**A:** Check feature floors/release notes and run `config --quiet` on a file using the tag with the actual binary.
 
-**Câu 7.** Khi override thêm port 18443 nhưng base có 18080, vì sao có thể xuất hiện cả hai?  
-**Đáp án:** `ports` merge theo unique port key, hai published ports khác nhau thường được giữ cả hai trừ khi replace rõ bằng `!override`.
+**Q7.** When an override adds port 18443 while base has 18080, why can both appear?  
+**A:** `ports` merges by unique port key; two different published ports are both kept unless explicitly replaced with `!override`.
 
-**Câu 8.** `!override` là tag YAML chung mà mọi linter đều hiểu không?  
-**Đáp án:** Không. Đây là Compose-specific tag; generic YAML parser cần hỗ trợ hoặc cấu hình phù hợp.
+**Q8.** Is `!override` a standard YAML tag understood by every YAML linter?  
+**A:** No. It is a Compose-specific tag; generic YAML parsers need appropriate support or configuration.
 
-**Câu 9.** `config --quiet` pass đã chứng minh secret file có permission đúng trong container chưa?  
-**Đáp án:** Chưa, cần runtime test của service được cấp secret.
+**Q9.** Does passing `config --quiet` prove secret files have the right permissions inside containers?  
+**A:** No, runtime tests on the secret-granted service are needed.
 
-**Câu 10.** `--dry-run up -d` có thay runtime smoke test không?  
-**Đáp án:** Không. Nó dự báo thao tác, không đảm bảo app health/DB/network/secret thực.
+**Q10.** Does `--dry-run up -d` replace runtime smoke tests?  
+**A:** No. It previews operations without proving real app health/DB/network/secrets.
 
-**Câu 11.** Vì sao so sánh JSON models cần xét semantic fields?  
-**Đáp án:** Key order/normalization có thể đổi giữa CLI versions mà không đổi runtime intent.
+**Q11.** Why must JSON model comparisons examine semantic fields?  
+**A:** Key ordering and normalization can vary between CLI versions without altering runtime intent.
 
-**Câu 12.** Vì sao kiểm tra host IP của ports ngoài số port?  
-**Đáp án:** Bind `127.0.0.1` khác `0.0.0.0` về phạm vi truy cập và rủi ro bảo mật.
+**Q12.** Why check host IPs on ports in addition to port numbers?  
+**A:** Binding `127.0.0.1` differs from `0.0.0.0` in exposure scope and security risk.
 
-**Câu 13.** Trong lab, project base và preview có cùng named volume không?  
-**Đáp án:** Không theo default project-scoped naming; chúng chỉ chia sẻ nếu cố ý dùng external/fixed name.
+**Q13.** In the lab, do the base and preview projects share a named volume?  
+**A:** Not under default project-scoped naming; they would only share if explicitly configured as `external` or given a fixed physical name.
 
-**Câu 14.** Token trong lab được cấp cho inspector không?  
-**Đáp án:** Không. Chỉ app có `services.app.secrets`; inspector chỉ kiểm tra không thấy secret file.
+**Q14.** Is the lab token granted to `inspector`?  
+**A:** No. Only `app` declares `services.app.secrets`; `inspector` verifies the secret file is absent.
 
-**Câu 15.** Vì sao không in `docker compose config` của production vào log CI?  
-**Đáp án:** Có thể chứa environment resolved, secret paths và dữ liệu nhạy cảm.
+**Q15.** Why not print production `docker compose config` into CI logs?  
+**A:** It may expose resolved environments, secret paths, and sensitive data.
 
-**Câu 16.** Một candidate parser không hiểu field bắt buộc thì nên tự bỏ field để deploy không?  
-**Đáp án:** Không. Cần nâng CLI tương thích, hoãn feature hoặc thiết kế model tương đương đã review.
+**Q16.** If a candidate parser rejects a required field, should you drop that field to deploy?  
+**A:** No. Upgrade to a compatible CLI, defer the feature, or design a reviewed semantically equivalent model.
 
-**Câu 17.** Thay đổi Compose CLI có bắt buộc recreate mọi container đang chạy không?  
-**Đáp án:** Không mặc định; containers do Engine quản lý. Nhưng `up` sau đó có thể recreate theo model/behavior và phải được kiểm tra.
+**Q17.** Does upgrading the Compose CLI force all running containers to recreate?  
+**A:** Not by default; containers are managed by the Engine. However, subsequent `up` commands can recreate based on model/behavior and must be tested.
 
-**Câu 18.** `docker compose restart` có áp dụng Compose YAML mới không?  
-**Đáp án:** Không; khi cần cập nhật service config phải dùng `up` đúng model để recreate khi thích hợp.
+**Q18.** Does `docker compose restart` apply new Compose YAML changes?  
+**A:** No; to apply updated service configurations, run `up` with the exact model to recreate when appropriate.
 
-**Câu 19.** Vì sao không gọi `docker compose pull` khi change scope chỉ là CLI?  
-**Đáp án:** Pull có thể làm đổi image khi tag mutable, tạo thêm biến gây khó chẩn đoán.
+**Q19.** Why avoid calling `docker compose pull` when the change scope is CLI-only?  
+**A:** Pulling can swap images on mutable tags, introducing extra variables that complicate diagnosis.
 
-**Câu 20.** `down --volumes` có phải bước rollback CLI không?  
-**Đáp án:** Không. Nó có thể xóa dữ liệu named volumes và không thay CLI binary.
+**Q20.** Is `down --volumes` a CLI rollback step?  
+**A:** No. It can delete named volume data and does not revert the CLI binary.
 
-**Câu 21.** Nếu `apt-get install docker-compose-plugin` thành công nhưng `docker compose version` không đổi, kiểm tra gì?  
-**Đáp án:** Plugin path/overrides, package version thực và Docker CLI plugin discovery.
+**Q21.** If `apt-get install docker-compose-plugin` succeeds yet `docker compose version` stays unchanged, what should you check?  
+**A:** Plugin paths/overrides, actual package version, and Docker CLI plugin discovery.
 
-**Câu 22.** Vì sao cần bản binary/package cũ đã verify trước rollout?  
-**Đáp án:** Để rollback CLI nhanh và có thể kiểm chứng provenance, không phải tìm một bản cũ bất kỳ sau sự cố.
+**Q22.** Why stage the verified old binary/package before rollout?  
+**A:** For fast CLI rollback with verified provenance, rather than hunting for an arbitrary old build during an incident.
 
-**Câu 23.** Nếu CLI rollback rồi DB migration vẫn ở phiên bản mới, vấn đề được giải quyết chưa?  
-**Đáp án:** Chưa chắc. Application/data rollback và schema compatibility là quy trình riêng.
+**Q23.** If the CLI is rolled back while a DB migration stays at the new version, is the issue resolved?  
+**A:** Not necessarily. Application/data rollback and schema compatibility are separate procedures.
 
-**Câu 24.** `on-failure`, healthcheck và startup order có thể được kiểm tra bằng `config` thôi không?  
-**Đáp án:** Không. Model parse chỉ một phần; cần thử lifecycle/runtime và dependency readiness.
+**Q24.** Can `on-failure`, healthchecks, and startup order be fully verified with `config` alone?  
+**A:** No. Model parsing checks only part of it; runtime lifecycle and dependency readiness must be tested.
 
-**Câu 25.** Nếu CI runner pin CLI cũ còn developer dùng bản mới, rủi ro là gì?  
-**Đáp án:** Developer commit field/tag mà runner không hiểu hoặc xử lý khác, làm deploy fail/sai.
+**Q25.** If CI runners pin an old CLI while developers use a newer one, what is the risk?  
+**A:** Developers may commit fields/tags that runners reject or interpret differently, breaking or corrupting deployments.
 
-**Câu 26.** Vì sao cần test các Compose profiles?  
-**Đáp án:** Service tùy chọn có thể chứa feature/mount/secret chưa từng được parse hoặc chạy trong model mặc định.
+**Q26.** Why test Compose profiles too?  
+**A:** Optional services may contain features/mounts/secrets never parsed or exercised in the default model.
 
-**Câu 27.** Một project Docker Compose có thể rolling update zero-downtime chỉ nhờ đổi CLI không?  
-**Đáp án:** Không. Cần topology, replicas, load balancer, traffic draining và kế hoạch rollout riêng.
+**Q27.** Can a Docker Compose project gain zero-downtime rolling updates merely by upgrading the CLI?  
+**A:** No. That requires topology, replicas, load balancing, traffic draining, and dedicated rollout orchestration.
 
-**Câu 28.** Sau upgrade muốn biết app đã bị recreate hay chưa, so sánh gì?  
-**Đáp án:** Container ID, events `destroy/create`, config/image, timestamps và deployment logs.
+**Q28.** After an upgrade, what do you compare to see whether the app was recreated?  
+**A:** Container IDs, `destroy/create` events, config/image, timestamps, and deployment logs.
 
-**Câu 29.** Khi binary asset checksum thất bại, hành động đúng là gì?  
-**Đáp án:** Dừng, kiểm tra nguồn/cơ chế xác thực, không cài hoặc chạy binary chưa được tin cậy.
+**Q29.** When a binary asset checksum fails, what is the right action?  
+**A:** Stop, verify source/authentication mechanisms, and never install or execute an untrusted binary.
 
-**Câu 30.** Tiêu chí kết thúc một change Compose CLI nên là gì?  
-**Đáp án:** Version/path xác nhận, model semantic gates pass, runtime smoke pass, không có lifecycle/data/security regression, monitoring ổn và rollback sẵn sàng.
+**Q30.** What should the exit criteria be for a Compose CLI change?  
+**A:** Confirmed version/path, passing semantic model gates, passing runtime smoke tests, zero lifecycle/data/security regressions, stable monitoring, and ready rollback.
 
-**Ghi nhớ:** **Nâng Compose CLI không chỉ là chạy lệnh update package.** Một thay đổi an toàn bắt đầu từ inventory đúng CLI/daemon/context, đọc release notes và feature floor, pin verified candidate, so sánh model theo ngữ nghĩa, thử trên project sandbox, kiểm tra data/secret/network/health, rồi mới rollout có quan sát và rollback. **Đừng để một thao tác cập nhật công cụ âm thầm biến thành thay image, recreate database hoặc xóa volumes.**
+**Key takeaway:** **Upgrading the Compose CLI is more than running a package update command.** A safe change starts by inventorying the exact CLI/daemon/context, reading release notes and feature floors, pinning a verified candidate, comparing models semantically, testing in a sandbox project, checking data/secrets/networks/health, and rolling out with monitoring and rollback ready. **Never let a tool update silently turn into image replacement, database recreation, or deleted volumes.**
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Overview of installing Docker Compose](https://docs.docker.com/compose/install/): Desktop, Linux CLI plugin và legacy standalone.
-- Docker Docs — [Install/update Compose plugin on Linux](https://docs.docker.com/compose/install/linux/): package repository, manual install và verify version.
-- Docker Docs — [Uninstall Compose](https://docs.docker.com/compose/install/uninstall/): plugin locations và cách xác định executable được cài.
-- Docker Docs — [Compose release notes](https://docs.docker.com/compose/release-notes/) và [GitHub docker/compose releases](https://github.com/docker/compose/releases): thay đổi theo phiên bản, release assets và checksums.
-- Docker Docs — [`docker compose` CLI reference](https://docs.docker.com/reference/cli/docker/compose/): `--dry-run`, `-f`, `-p`, profiles và flags.
+- Docker Docs — [Overview of installing Docker Compose](https://docs.docker.com/compose/install/): Desktop, Linux CLI plugin, and legacy standalone.
+- Docker Docs — [Install/update Compose plugin on Linux](https://docs.docker.com/compose/install/linux/): package repository, manual install, and version verification.
+- Docker Docs — [Uninstall Compose](https://docs.docker.com/compose/install/uninstall/): plugin locations and identifying the installed executable.
+- Docker Docs — [Compose release notes](https://docs.docker.com/compose/release-notes/) and [GitHub docker/compose releases](https://github.com/docker/compose/releases): version changes, release assets, and checksums.
+- Docker Docs — [`docker compose` CLI reference](https://docs.docker.com/reference/cli/docker/compose/): `--dry-run`, `-f`, `-p`, profiles, and flags.
 - Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): interpolation, canonical model, `--quiet`, `--format json`, service hashes.
-- Docker Docs — [Compose Specification](https://docs.docker.com/reference/compose-file/): cấu trúc model hiện hành.
-- Docker Docs — [Version and name elements](https://docs.docker.com/reference/compose-file/version-and-name/): top-level `version` obsolete/informative.
-- Docker Docs — [Compose merge rules](https://docs.docker.com/reference/compose-file/merge/): mapping, sequence, ports uniqueness, `!reset` và `!override`.
-- Docker Docs — [Multiple Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/): thứ tự `-f`, đường dẫn tương đối, merge.
+- Docker Docs — [Compose Specification](https://docs.docker.com/reference/compose-file/): current model structure.
+- Docker Docs — [Version and name elements](https://docs.docker.com/reference/compose-file/version-and-name/): obsolete/informative top-level `version`.
+- Docker Docs — [Compose merge rules](https://docs.docker.com/reference/compose-file/merge/): mappings, sequences, ports uniqueness, `!reset`, and `!override`.
+- Docker Docs — [Multiple Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/): `-f` order, relative paths, merging.
 - Docker Docs — [Compose services](https://docs.docker.com/reference/compose-file/services/): `develop`, `attach`, runtime options.
-- Docker Docs — [Compose container specification: env_file](https://docs.docker.com/reference/compose-file/container-spec/): optional `env_file.required` và `format: raw` cùng version floors.
-- Docker Docs — [Compose workload specification: depends_on](https://docs.docker.com/reference/compose-file/workload-spec/): `restart: true`, `required: false` và health dependencies.
-- Docker Docs — [Environment variable interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/): `--env-file` và precedence.
-- Docker Docs — [Project names](https://docs.docker.com/compose/how-tos/project-name/): project identity và resource naming.
-- Docker Docs — [Use profiles](https://docs.docker.com/compose/how-tos/profiles/): service profile selection và target behavior.
-- Docker Docs — [Secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): file-backed secrets và service-specific grants.
-- Docker Docs — [Volumes in Compose](https://docs.docker.com/compose/how-tos/volumes/): named volumes và persistence.
-- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): create/recreate và lifecycle.
-- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): tác động lên network, volumes và orphan resources.
-- Docker Docs — [`docker compose events`](https://docs.docker.com/reference/cli/docker/compose/events/): timeline create/start/die/destroy.
-- Docker Docs — [Docker Engine release notes](https://docs.docker.com/engine/release-notes/): đọc riêng nếu upgrade Engine trong cùng change.
-- Docker Docs — [Buildx](https://docs.docker.com/build/buildx/): công cụ build và mối liên hệ với BuildKit.
+- Docker Docs — [Compose container specification: env_file](https://docs.docker.com/reference/compose-file/container-spec/): optional `env_file.required` and `format: raw` with version floors.
+- Docker Docs — [Compose workload specification: depends_on](https://docs.docker.com/reference/compose-file/workload-spec/): `restart: true`, `required: false`, and health dependencies.
+- Docker Docs — [Environment variable interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/): `--env-file` and precedence.
+- Docker Docs — [Project names](https://docs.docker.com/compose/how-tos/project-name/): project identity and resource naming.
+- Docker Docs — [Use profiles](https://docs.docker.com/compose/how-tos/profiles/): service profile selection and target behavior.
+- Docker Docs — [Secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): file-backed secrets and service-specific grants.
+- Docker Docs — [Volumes in Compose](https://docs.docker.com/compose/how-tos/volumes/): named volumes and persistence.
+- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): create/recreate and lifecycle.
+- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): impact on networks, volumes, and orphan resources.
+- Docker Docs — [`docker compose events`](https://docs.docker.com/reference/cli/docker/compose/events/): `create/start/die/destroy` timeline.
+- Docker Docs — [Docker Engine release notes](https://docs.docker.com/engine/release-notes/): read separately if upgrading Engine in the same change.
+- Docker Docs — [Buildx](https://docs.docker.com/build/buildx/): build tooling and relationship with BuildKit.

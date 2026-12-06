@@ -1,31 +1,31 @@
-# Phân biệt xóa component với xóa từng asset
+# Distinguishing Component Deletion from Individual Asset Deletion
 
-> **Chương:** Chính sách lưu giữ  
+> **Chapter:** Retention Policies  
 > **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS  
-> **Phạm vi:** Hiểu quan hệ component–asset trong Sonatype Nexus Repository; chọn xóa cả component hay một asset, sử dụng UI/REST API đúng đối tượng, đánh giá ảnh hưởng của asset dùng chung, Trash/restore, cleanup policy, blob store compaction và quy trình xóa an toàn theo format.
+> **Scope:** Understanding the component–asset relationship in Sonatype Nexus Repository; choosing whether to delete an entire component or a single asset, using UI/REST APIs on the right target, evaluating shared-asset impacts, Trash/restore, cleanup policies, blob store compaction, and safe deletion workflows by format.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt component và asset trong mô hình dữ liệu Nexus.
-2. Giải thích vì sao một component có thể chứa nhiều asset.
-3. Chọn thao tác xóa component hoặc asset đơn lẻ theo mục đích.
-4. Dự đoán ảnh hưởng của việc xóa component lên các asset liên quan.
-5. Nhận biết asset có thể được chia sẻ giữa nhiều component, đặc biệt với Docker layers.
-6. Tìm đúng component ID/asset ID trước khi gọi REST DELETE.
-7. Phân biệt xóa thủ công, cleanup policy, Trash, purge và blob store compaction.
-8. Xác định giới hạn repository type/edition/version cho khả năng khôi phục.
-9. Kiểm thử tác động với Maven, npm, Docker/OCI, Helm và Raw.
-10. Thiết kế quy trình approval, audit, backup và retention để tránh xóa nhầm.
+1. Distinguish components and assets in the Nexus data model.
+2. Explain why a single component can contain multiple assets.
+3. Choose component deletion or single-asset deletion according to intent.
+4. Predict the impact of component deletion on associated assets.
+5. Recognize that assets can be shared across multiple components, especially Docker layers.
+6. Locate the exact component ID/asset ID before calling REST DELETE.
+7. Distinguish manual deletion, cleanup policies, Trash, purge, and blob store compaction.
+8. Identify repository type/edition/version limits for recoverability.
+9. Test impacts across Maven, npm, Docker/OCI, Helm, and Raw.
+10. Design approval, audit, backup, and retention workflows to prevent accidental deletion.
 
-**Nguyên tắc:** component là đơn vị package/version ở mức logic; asset là một file hoặc đối tượng nội dung cụ thể thuộc component. Xóa component thường xóa các asset liên quan; xóa một asset chỉ tác động tới đúng asset đó. Phải xác định đúng đối tượng trước khi thao tác.
+**Principle:** a component is a logical package/version unit; an asset is a specific file or content object belonging to a component. Deleting a component typically deletes its associated assets; deleting one asset affects only that specific asset. Always verify the exact target before acting.
 
-## 2. Component và asset khác nhau thế nào?
+## 2. How Do Components and Assets Differ?
 
-Trong Nexus, component đại diện một package ở mức format và tọa độ/version. Asset là file được lưu và phân phối cho component đó. Component thường tập hợp metadata và một hoặc nhiều assets.
+In Nexus, a component represents a package at the format and coordinate/version level. An asset is a file stored and distributed for that component. A component typically groups metadata and one or more assets.
 
-Ví dụ Maven:
+Maven example:
 
 ```text
 Component:
@@ -38,22 +38,22 @@ Assets:
   billing-client-2.4.1.jar
   billing-client-2.4.1-sources.jar
   billing-client-2.4.1-javadoc.jar
-  checksum/metadata files (tùy format và cách publish)
+  checksum/metadata files (depending on format and publishing method)
 ```
 
-Ví dụ npm:
-- Component: package name và version.
-- Asset: tarball package, ví dụ billing-client-2.4.1.tgz.
+npm example:
+- Component: package name and version.
+- Asset: package tarball, e.g., billing-client-2.4.1.tgz.
 
-Ví dụ Docker:
-- Component: image/repository reference được Nexus quản lý.
-- Assets: manifest, config và layer blobs liên quan; một số blob có thể dùng chung giữa nhiều image.
+Docker example:
+- Component: image/repository reference managed by Nexus.
+- Assets: manifest, config, and associated layer blobs; some blobs may be shared across multiple images.
 
-Ví dụ Raw:
-- Mỗi file thường là một asset.
-- Không phải mọi repository format đều có cùng mức grouping component như Maven; phải xem cách Nexus biểu diễn format đó.
+Raw example:
+- Each file is typically an asset.
+- Not every repository format has the same level of component grouping as Maven; check how Nexus represents that format.
 
-### 2.1. Quan hệ một component – nhiều assets
+### 2.1. One Component – Many Assets Relationship
 
 ```mermaid
 flowchart TD
@@ -64,56 +64,56 @@ flowchart TD
   C --> A5["Asset: checksum/metadata"]
 ```
 
-Nếu release Maven bị lỗi và cần loại bỏ toàn bộ version, xóa component thường phù hợp hơn xóa từng file. Nếu chỉ một file phụ bị publish nhầm và các asset khác vẫn phải phục vụ, cần đánh giá xóa asset cụ thể.
+If a Maven release is defective and the entire version must be removed, deleting the component is usually more appropriate than deleting individual files. If only an auxiliary file was mistakenly uploaded while other assets must continue being served, evaluate deleting that specific asset.
 
-### 2.2. Asset dùng chung
+### 2.2. Shared Assets
 
-Không luôn tồn tại quan hệ một-một giữa asset và component. Với một số format, một asset có thể được nhiều component tham chiếu hoặc được dùng chung. Sonatype nêu ví dụ Docker layers: xóa một Docker image component không xóa các layer còn được image khác dùng.
+A one-to-one relationship between assets and components does not always exist. In some formats, an asset can be referenced or shared by multiple components. Sonatype cites Docker layers as an example: deleting one Docker image component does not delete layers still used by other images.
 
-Vì vậy:
-- Xóa component không đồng nghĩa chắc chắn mọi blob vật lý liên quan lập tức biến mất.
-- Xóa một asset không có nghĩa toàn bộ package/version đã biến mất.
-- Cleanup blob và reclaim dung lượng là giai đoạn riêng.
-- Cần đánh giá reference và format-specific behavior trước khi suy luận dung lượng thu hồi.
+Therefore:
+- Deleting a component does not guarantee all associated physical blobs vanish immediately.
+- Deleting one asset does not mean the entire package/version has vanished.
+- Blob cleanup and storage reclamation are separate stages.
+- Evaluate references and format-specific behavior before inferring reclaimed capacity.
 
-## 3. Khi nào xóa component?
+## 3. When to Delete a Component?
 
-Xóa component phù hợp khi muốn loại bỏ toàn bộ package/version logic khỏi repository.
+Deleting a component is appropriate when removing an entire logical package/version from the repository.
 
-Ví dụ:
-- Maven version bị publish sai hoặc chứa binary lỗi.
-- npm version bị thu hồi khỏi hosted repository nội bộ.
-- Docker image tag/component không còn được phép phân phối.
-- Một release candidate bị reject và cần loại khỏi repository candidate.
-- Một version cũ đáp ứng cleanup policy và không còn cần cho rollback.
+Examples:
+- A Maven version was published incorrectly or contains broken binaries.
+- An npm version is revoked from an internal hosted repository.
+- A Docker image tag/component is no longer permitted for distribution.
+- A release candidate is rejected and must be removed from the candidate repository.
+- An old version qualifies under a cleanup policy and is no longer needed for rollback.
 
-Khi xóa component, Nexus xóa component record và các assets liên quan theo semantics của format. Một số asset được chia sẻ có thể vẫn tồn tại vì còn được component khác tham chiếu.
+When deleting a component, Nexus removes the component record and associated assets per format semantics. Some shared assets may persist if still referenced by other components.
 
-Trong UI, thao tác Delete component chỉ khả dụng với component thuộc hosted hoặc proxy repository; group repository là endpoint hợp nhất để đọc, không phải nơi quản lý/xóa component trực tiếp. Việc xóa trên proxy cũng không phải cơ chế xóa package khỏi upstream remote. Trash/restore có phạm vi hẹp hơn: chỉ áp dụng cho hosted repository đủ điều kiện theo version/entitlement.
+In the UI, the Delete component action is only available for components in hosted or proxy repositories; a group repository is a consolidated read endpoint, not a place to manage/delete components directly. Deleting on a proxy is also not a mechanism to delete packages from the remote upstream. Trash/restore has a narrower scope: it only applies to eligible hosted repositories per version/entitlement.
 
-### 3.1. Tác động của component deletion
+### 3.1. Impact of Component Deletion
 
-| Hạng mục | Tác động thường gặp |
+| Item | Typical Impact |
 |---|---|
-| Component record | Bị loại khỏi active repository view |
-| Associated assets | Bị xóa cùng component theo quan hệ của format |
-| Consumer resolve | Có thể không tải được version đó nữa |
-| Maven metadata/index | Có thể cần thời gian/cơ chế cập nhật tùy repository/client |
-| Docker layers dùng chung | Có thể tiếp tục tồn tại nếu image khác còn tham chiếu |
-| Search/cache | Kết quả hoặc metadata có thể cần được cập nhật |
-| Rollback | Có thể mất nguồn tải version cũ nếu không còn bản lưu |
+| Component record | Removed from active repository view |
+| Associated assets | Deleted alongside the component per format relationships |
+| Consumer resolution | May no longer download that version |
+| Maven metadata/index | May require time/mechanism to update depending on repository/client |
+| Shared Docker layers | May continue existing if other images still reference them |
+| Search/cache | Results or metadata may need updating |
+| Rollback | May lose download source for older versions if no copy remains |
 
-Xóa component có blast radius lớn hơn khi component chứa nhiều classifier/assets. Trước khi chạy, kiểm tra component detail và danh sách associated assets.
+Component deletion has a larger blast radius when the component holds multiple classifiers/assets. Before executing, inspect component details and the list of associated assets.
 
-### 3.2. API xóa component
+### 3.2. Component Deletion API
 
-Nexus REST API có endpoint:
+Nexus REST API provides the endpoint:
 
 ```http
 DELETE /service/rest/v1/components/{id}
 ```
 
-Ví dụ dùng ID đã lấy từ API tìm kiếm hoặc component detail:
+Example using an ID obtained from Search API or component details:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -122,31 +122,31 @@ curl --fail-with-body --silent --show-error \
   "https://nexus.example.com/service/rest/v1/components/COMPONENT_ID"
 ```
 
-Theo Components API, endpoint này xóa một component cùng các assets liên quan; phản hồi thành công thường là HTTP 204 No Content. [Sonatype — Components API](https://help.sonatype.com/en/components-api.html)
+Per the Components API, this endpoint deletes a component along with its associated assets; a successful response is typically HTTP 204 No Content. [Sonatype — Components API](https://help.sonatype.com/en/components-api.html)
 
-Không đoán hoặc tự tạo component ID. Lấy ID từ Search API, component detail hoặc API Reference của đúng instance; đối chiếu repository, format, name và version trước khi DELETE.
+Do not guess or fabricate component IDs. Obtain the ID from Search API, component details, or the exact instance's API Reference; verify repository, format, name, and version before issuing DELETE.
 
-## 4. Khi nào xóa một asset?
+## 4. When to Delete a Single Asset?
 
-Xóa asset phù hợp khi chỉ một file cụ thể cần loại bỏ mà vẫn muốn giữ các asset khác của component.
+Deleting an asset is appropriate when only one specific file must be removed while keeping the component's other assets intact.
 
-Ví dụ:
-- Một file phụ bị upload nhầm.
-- Một classifier artifact bị sai, trong khi các file khác còn cần giữ.
-- Một Raw file đơn lẻ không còn hợp lệ.
-- Một asset metadata hoặc archive cần được thu hồi theo quy trình riêng.
+Examples:
+- An auxiliary file was uploaded by mistake.
+- One classifier artifact is wrong while other files must be retained.
+- A single Raw file is no longer valid.
+- A metadata or archive asset must be revoked via a dedicated workflow.
 
-Tuy nhiên, asset có thể là file cần thiết để package manager sử dụng component. Xóa nhầm POM, metadata, manifest hoặc tarball có thể khiến component không còn resolve/install được dù component record vẫn còn.
+However, an asset may be essential for a package manager to consume the component. Accidentally deleting a POM, metadata, manifest, or tarball can prevent the component from resolving/installing even though the component record still exists.
 
-### 4.1. API xóa asset
+### 4.1. Asset Deletion API
 
-Nexus REST API có endpoint:
+Nexus REST API provides the endpoint:
 
 ```http
 DELETE /service/rest/v1/assets/{id}
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -155,58 +155,58 @@ curl --fail-with-body --silent --show-error \
   "https://nexus.example.com/service/rest/v1/assets/ASSET_ID"
 ```
 
-Theo Assets API, endpoint xóa một asset cụ thể và trả HTTP 204 khi thành công. Với deployment hỗ trợ Trash, asset hosted đủ điều kiện có thể được giữ trong Trash trong thời hạn cấu hình để restore. [Sonatype — Assets API](https://help.sonatype.com/en/assets-api.html)
+Per the Assets API, this endpoint deletes a specific asset and returns HTTP 204 upon success. On deployments supporting Trash, eligible hosted assets may be retained in Trash for a configured period for restoration. [Sonatype — Assets API](https://help.sonatype.com/en/assets-api.html)
 
-Asset ID phải lấy từ danh sách/detail asset; không dùng component ID thay thế. Trước khi xóa, kiểm tra path, filename, repository, format, size và checksum để chắc chắn đúng file.
+The Asset ID must be obtained from the asset list/details; do not substitute a component ID. Before deleting, verify path, filename, repository, format, size, and checksum to confirm the exact file.
 
-### 4.2. Rủi ro xóa asset riêng lẻ
+### 4.2. Risks of Deleting Individual Assets
 
-| Asset bị xóa | Rủi ro có thể gặp |
+| Deleted Asset | Potential Risk |
 |---|---|
-| Maven POM | Client không đọc được metadata/coordinates như mong đợi |
-| Maven main JAR | Dependency không có binary chính |
-| Sources/Javadoc JAR | Compile có thể vẫn chạy nhưng IDE/source docs thiếu |
-| npm tarball | Package version có metadata nhưng không cài được |
-| Docker manifest | Tag/digest có thể không resolve được |
-| Docker layer dùng chung | Image phụ thuộc layer có thể bị ảnh hưởng nếu asset bị xóa sai |
-| Helm chart archive | Không tải hoặc cài chart version đó |
-| Raw file | URL trực tiếp trả not found |
+| Maven POM | Clients cannot read expected metadata/coordinates |
+| Maven main JAR | Dependency lacks its primary binary |
+| Sources/Javadoc JAR | Compilation may still work, but IDE/source docs are missing |
+| npm tarball | Package version has metadata yet cannot be installed |
+| Docker manifest | Tag/digest may fail to resolve |
+| Shared Docker layer | Images depending on the layer may break if asset is deleted improperly |
+| Helm chart archive | Cannot pull or install that chart version |
+| Raw file | Direct URL returns not found |
 
-Các hậu quả cụ thể phụ thuộc format, recipe và quan hệ reference. Đừng áp dụng cùng một quy tắc xóa asset cho mọi định dạng.
+Specific consequences depend on format, recipe, and reference relationships. Do not apply the same asset-deletion rule across all formats.
 
-## 5. So sánh xóa component và xóa asset
+## 5. Comparing Component Deletion and Asset Deletion
 
-| Tiêu chí | Delete component | Delete asset |
+| Criterion | Delete Component | Delete Asset |
 |---|---|---|
-| Đơn vị | Package/version logic | File/object đơn lẻ |
+| Unit | Logical package/version | Individual file/object |
 | API | DELETE /components/{id} | DELETE /assets/{id} |
-| Phạm vi | Component và associated assets | Một asset được chỉ định |
-| Khi phù hợp | Thu hồi toàn bộ version | Loại một file cụ thể |
-| Rủi ro | Mất tất cả file liên quan | Component có thể bị thiếu file bắt buộc |
-| Kiểm tra trước | Coordinates, version, asset list | Path, filename, checksum |
-| Reclaim storage | Không nhất thiết ngay lập tức | Không nhất thiết ngay lập tức |
-| Trash/restore | Phụ thuộc entitlement/version/repository | Phụ thuộc entitlement/version/repository |
+| Scope | Component and associated assets | One specified asset |
+| When suitable | Revoking an entire version | Removing one specific file |
+| Risk | Losing all related files | Component may lack required files |
+| Pre-checks | Coordinates, version, asset list | Path, filename, checksum |
+| Reclaim storage | Not necessarily immediate | Not necessarily immediate |
+| Trash/restore | Depends on entitlement/version/repository | Depends on entitlement/version/repository |
 
-Quy tắc lựa chọn:
-- Muốn loại bỏ một package version hoàn chỉnh: xem xét delete component.
-- Muốn loại bỏ một file đơn lẻ và hiểu rõ component còn hoạt động: xem xét delete asset.
-- Không chắc quan hệ file/package hoặc image layer: dừng lại, inspect component/asset và kiểm thử ở lab.
-- Nếu mục tiêu chỉ là giảm dung lượng: dùng cleanup policy và quy trình blob-store maintenance, không xóa thủ công từng file tùy tiện.
+Selection rules:
+- To remove a complete package version: consider deleting the component.
+- To remove a single file while confirming the component stays functional: consider deleting the asset.
+- When unsure about file/package or image layer relationships: stop, inspect components/assets, and test in lab.
+- If the sole goal is reducing storage: use cleanup policies and blob-store maintenance procedures, not ad-hoc manual file deletions.
 
-## 6. Xác định đúng đối tượng trước khi xóa
+## 6. Identifying the Right Target Before Deleting
 
-### 6.1. Tra cứu component
+### 6.1. Looking Up Components
 
-Dùng Search API hoặc giao diện Browse:
-1. Chọn repository chính xác.
-2. Lọc format.
-3. Tìm component bằng coordinates/name/version.
-4. Mở component detail.
-5. Ghi component ID.
-6. Xem toàn bộ asset path/ID thuộc component.
-7. Đối chiếu với release manifest hoặc incident ticket.
+Use Search API or the Browse UI:
+1. Select the exact repository.
+2. Filter by format.
+3. Search for the component by coordinates/name/version.
+4. Open component details.
+5. Record the component ID.
+6. Inspect all asset paths/IDs belonging to the component.
+7. Cross-reference against release manifests or incident tickets.
 
-Ví dụ tìm theo repository:
+Example searching by repository:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -214,19 +214,19 @@ curl --fail-with-body --silent --show-error \
   "https://nexus.example.com/service/rest/v1/search?repository=maven-releases"
 ```
 
-Query cụ thể cần theo API Reference của version đang chạy. Kết quả search có thể phân trang; phải lấy đủ trang trước khi kết luận component hoặc asset không tồn tại.
+Exact query parameters must follow the running version's API Reference. Search results may be paginated; retrieve all pages before concluding a component or asset does not exist.
 
-### 6.2. Tra cứu asset
+### 6.2. Looking Up Assets
 
-Asset detail thường cho biết repository, format, path, content type, file size, blob created/updated, checksum, download URL và component liên quan nếu format cung cấp association.
+Asset details typically show repository, format, path, content type, file size, blob created/updated, checksums, download URL, and associated component if the format provides associations.
 
-Các thuộc tính này giúp tránh xóa nhầm asset có tên gần giống hoặc cùng filename ở repository khác. [Sonatype — Viewing Asset Information](https://help.sonatype.com/en/viewing-asset-information.html)
+These attributes help prevent accidentally deleting similarly named assets or identical filenames in another repository. [Sonatype — Viewing Asset Information](https://help.sonatype.com/en/viewing-asset-information.html)
 
-### 6.3. Component ID và Asset ID không thay thế nhau
+### 6.3. Component IDs and Asset IDs Are Not Interchangeable
 
-Hai loại ID có endpoint và phạm vi khác nhau. Một component có thể chứa nhiều asset ID. Nếu lấy asset ID rồi gọi endpoint component, request sẽ không đại diện đúng đối tượng; ngược lại component ID không dùng để xóa asset riêng.
+The two ID types have different endpoints and scopes. A component can contain multiple asset IDs. Taking an asset ID and calling the component endpoint will not target the right object; conversely, a component ID cannot be used to delete an individual asset.
 
-Lưu mapping trước thao tác:
+Save a mapping prior to acting:
 
 ```text
 Repository: maven-releases
@@ -242,288 +242,288 @@ Asset path                         Asset ID
 ...javadoc.jar                    <asset-id-4>
 ```
 
-Đây là bảng minh họa; ID thật phải lấy từ Nexus.
+This is an illustrative table; actual IDs must be retrieved from Nexus.
 
-## 7. Quyền xóa và repository scope
+## 7. Delete Permissions and Repository Scope
 
-Không phải mọi user có quyền browse/read đều có quyền delete. Quyền hiệu lực phụ thuộc repository, format, action và loại endpoint.
+Not every user with browse/read access has delete permission. Effective permissions depend on repository, format, action, and endpoint type.
 
-Repository view privilege thường có dạng:
+Repository view privileges typically take the form:
 
 ```text
 nx-repository-view-<format>-<repository>-delete
 ```
 
-Ví dụ minh họa:
+Illustrative examples:
 - nx-repository-view-maven2-maven-releases-delete
 - nx-repository-view-npm-npm-hosted-delete
 - nx-repository-view-raw-raw-archive-delete
 
-ID phải xác minh từ Security → Privileges hoặc API Reference của instance. Không gán delete toàn bộ repositories cho account CI nếu chỉ cần cleanup một hosted repository.
+IDs must be verified from Security → Privileges or the instance's API Reference. Do not grant delete across all repositories to a CI account that only needs to clean up one hosted repository.
 
-Tách nhiệm vụ:
+Separation of duties:
 - Consumer: read/browse.
-- Publisher: add/read theo nhu cầu.
-- Cleanup operator: delete trong repository được chỉ định, nếu cần.
-- Administrator: cấu hình cleanup policy/task và quyền quản trị liên quan.
+- Publisher: add/read as needed.
+- Cleanup operator: delete in designated repositories, if required.
+- Administrator: configure cleanup policies/tasks and related administrative privileges.
 
-Một thao tác UI có thể yêu cầu quyền khác với REST endpoint; kiểm tra permission thực tế và negative test trong lab. Không cấp nx-admin chỉ để giải quyết lỗi 403 khi xóa asset.
+A UI action may require different permissions than a REST endpoint; verify actual permissions and perform negative tests in lab. Never grant `nx-admin` merely to resolve a 403 error when deleting an asset.
 
-## 8. Trash và khả năng khôi phục
+## 8. Trash and Recoverability
 
-### 8.1. Trash là gì?
+### 8.1. What Is Trash?
 
-Theo tài liệu Sonatype hiện hành, **Trash là tính năng mới trong Nexus Repository 3.99.0**, thuộc các licensed entitlements được hỗ trợ như Pro, Pro+, Enterprise Sonatype Cloud/Self-Hosted. Cần xác minh edition và version của instance.
+According to current Sonatype documentation, **Trash is a new feature in Nexus Repository 3.99.0**, available under supported licensed entitlements such as Pro, Pro+, and Enterprise for Sonatype Cloud/Self-Hosted. Verify your instance's edition and version.
 
-Trash lưu hosted repository, component và asset đã xóa trong một thời hạn để administrator có thể tìm và restore:
-- Delete component: component và associated assets vào Trash như một đơn vị.
-- Delete asset: chỉ asset được chọn vào Trash.
-- Delete hosted repository: repository được chuyển vào Trash.
-- Entity không còn hiển thị trong active view bình thường trong thời gian nằm trong Trash.
+Trash stores deleted hosted repositories, components, and assets for a retention period so administrators can search and restore them:
+- Delete component: component and associated assets enter Trash as a unit.
+- Delete asset: only the selected asset enters Trash.
+- Delete hosted repository: the repository moves to Trash.
+- Entities no longer appear in normal active views while in Trash.
 
-Thời hạn mặc định 30 ngày; self-hosted có thể cấu hình từ 1 đến 30 ngày bằng property nexus.trash.retentionDays trong nexus.properties và cần restart. [Sonatype — Recover Deleted Entities From Trash](https://help.sonatype.com/en/trash.html)
+The default retention period is 30 days; self-hosted instances can configure 1 to 30 days via the `nexus.trash.retentionDays` property in `nexus.properties`, requiring a restart. [Sonatype — Recover Deleted Entities From Trash](https://help.sonatype.com/en/trash.html)
 
-### 8.2. Giới hạn quan trọng
+### 8.2. Key Limitations
 
-- Trash áp dụng cho hosted repository và nội dung của chúng.
-- Proxy và group repository không phải đối tượng có thể restore từ Trash theo mô hình này.
-- Cleanup policies và các system-driven cleanup operations không đưa nội dung đã xóa vào Trash.
-- Hết thời hạn, Purge task xử lý database records và soft-delete blob records.
-- Blob storage có thể chưa giảm ngay; compact blob store mới giải phóng dữ liệu blob đã soft-delete.
-- Upload nội dung mới vào path đang nằm trong Trash có thể khiến bản cũ không còn restore được; restore bản cũ trước khi upload thay thế nếu cần giữ dữ liệu.
+- Trash applies to hosted repositories and their contents.
+- Proxy and group repositories are not restorable from Trash under this model.
+- Cleanup policies and system-driven cleanup operations do not move deleted content into Trash.
+- Once retention expires, the Purge task deletes database records and soft-deletes blob records.
+- Blob storage may not decrease immediately; compact blob store frees soft-deleted blob data.
+- Uploading new content to a path currently in Trash can render the old copy un-restorable; restore the old copy before uploading a replacement if you need to preserve data.
 
-Không giả định mọi DELETE trong mọi version/edition đều có Trash. Với Nexus cũ hoặc deployment không có entitlement, thao tác xóa có thể không có đường phục hồi UI tương ứng. [Sonatype — Trash](https://help.sonatype.com/en/trash.html)
+Do not assume every DELETE in every version/edition has Trash. On older Nexus versions or deployments without the entitlement, deletion may lack a corresponding UI recovery path. [Sonatype — Trash](https://help.sonatype.com/en/trash.html)
 
-### 8.3. Khác biệt giữa delete, Trash, purge và compaction
+### 8.3. Differences Between Delete, Trash, Purge, and Compaction
 
 ```mermaid
 flowchart TD
-  A["Delete component/asset trên hosted"] --> B["Trash nếu feature áp dụng"]
-  B --> C{"Còn trong retention period?"}
-  C -->|Có| D["Administrator có thể restore"]
-  C -->|Hết hạn| E["Purge task"]
+  A["Delete component/asset on hosted"] --> B["Trash if feature applies"]
+  B --> C{"Within retention period?"}
+  C -->|Yes| D["Administrator can restore"]
+  C -->|Expired| E["Purge task"]
   E --> F["DB records removed; blobs soft-deleted"]
   F --> G["Blob store compaction"]
-  G --> H["Physical storage reclaimed theo backend"]
+  G --> H["Physical storage reclaimed per backend"]
 ```
 
-Với cleanup policy hoặc system cleanup, dữ liệu có thể bị soft-delete theo quy trình riêng và không xuất hiện trong Trash. Cần phân biệt rõ retention của Trash với retention policy của artifact.
+With cleanup policies or system cleanup, data may be soft-deleted via a separate workflow without appearing in Trash. Clearly distinguish Trash retention from artifact retention policies.
 
-## 9. Cleanup policy không giống thao tác delete thủ công
+## 9. Cleanup Policies Are Not Like Manual Deletion
 
-Cleanup policy tự động chọn component thỏa các điều kiện như tuổi, trạng thái release, loại version, lần download hoặc tiêu chí format. Administrator tạo policy, gắn policy vào repository và cấu hình cleanup task.
+Cleanup policies automatically select components satisfying conditions such as age, release status, version type, last download, or format criteria. Administrators create policies, assign them to repositories, and configure cleanup tasks.
 
-Workflow tổng quát:
-1. Tạo cleanup policy phù hợp format/retention.
-2. Gắn policy vào hosted hoặc proxy repository phù hợp.
-3. Preview kết quả để xem component dự kiến bị chọn.
-4. Schedule/chạy task cleanup.
-5. Cleanup task đánh dấu component để soft-delete.
-6. Cleanup unused asset blobs xử lý asset mồ côi không còn cần.
-7. Compact blob store trong thời điểm phù hợp để reclaim storage.
+General workflow:
+1. Create a cleanup policy matching format/retention.
+2. Assign the policy to appropriate hosted or proxy repositories.
+3. Preview results to inspect components expected to be selected.
+4. Schedule/run the cleanup task.
+5. Cleanup task marks components for soft deletion.
+6. Cleanup unused asset blobs handles orphaned assets no longer needed.
+7. Compact blob store at an appropriate time to reclaim storage.
 
-Sonatype lưu ý preview là snapshot tại một thời điểm, không phải audit bảo đảm kết quả thực thi; nội dung có thể đổi trước khi task chạy. Criteria của một policy được kết hợp để chọn component thỏa mọi điều kiện. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html)
+Sonatype notes preview is a point-in-time snapshot, not an audit guaranteeing execution outcomes; content may change before the task runs. Criteria within one policy combine to select components meeting all conditions. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html)
 
-### 9.1. Vì sao cleanup thường chọn component?
+### 9.1. Why Does Cleanup Usually Select Components?
 
-Retention thường được quyết định theo package version: giữ N bản mới nhất, xóa snapshot quá cũ hoặc loại component không được tải trong khoảng thời gian nhất định. Chọn component giữ tính nhất quán hơn so với xóa một file tùy ý.
+Retention is usually decided by package version: keep the N latest versions, delete overly old snapshots, or remove components not downloaded within a time window. Selecting components preserves consistency better than deleting arbitrary individual files.
 
-Nếu policy xóa component, Nexus xử lý associated assets theo semantics format và sau đó cleanup asset/blob không còn được tham chiếu. Một số format cần task bổ sung để xử lý asset mồ côi; Docker có task/criteria riêng cho image/tag, manifest và layer.
+When a policy deletes a component, Nexus processes associated assets per format semantics and subsequently cleans up unreferenced assets/blobs. Some formats require additional tasks for orphaned assets; Docker has dedicated tasks/criteria for images/tags, manifests, and layers.
 
-### 9.2. Preview trước khi áp dụng production
+### 9.2. Previewing Before Applying to Production
 
-Trước khi chạy:
-- Chọn đúng repository và format.
-- Kiểm tra release/snapshot criteria.
-- Kiểm tra số version cần giữ.
-- Xem danh sách component/path dự kiến bị xóa.
-- Đối chiếu release list, deployment inventory và rollback window.
-- Chạy thử trong repository lab hoặc giai đoạn ít rủi ro.
-- Ghi policy owner, thời điểm và kết quả preview.
+Before running:
+- Select the exact repository and format.
+- Verify release/snapshot criteria.
+- Verify version counts to retain.
+- Inspect the list of components/paths planned for deletion.
+- Cross-reference release lists, deployment inventories, and rollback windows.
+- Test in a lab repository or low-risk phase.
+- Record policy owner, timestamp, and preview results.
 
-Không coi preview như danh sách bất biến: component mới publish/download hoặc metadata thay đổi trước khi chạy có thể làm kết quả thực tế khác.
+Do not treat preview as an immutable list: newly published/downloaded components or metadata changes before execution can make actual results differ.
 
-### 9.3. Quyền quản trị cleanup
+### 9.3. Cleanup Administrative Privileges
 
-Theo tài liệu Sonatype:
-- Tạo/sửa cleanup policy cần quyền admin phù hợp.
-- Gắn policy vào repository cần repository admin edit privilege tương ứng.
-- Thay đổi cleanup tasks cần privilege task phù hợp, ví dụ nx-tasks-update hoặc nx-tasks-all.
+Per Sonatype documentation:
+- Creating/editing cleanup policies requires appropriate admin privileges.
+- Assigning policies to repositories requires corresponding repository admin edit privileges.
+- Modifying cleanup tasks requires appropriate task privileges, such as `nx-tasks-update` or `nx-tasks-all`.
 
-Tách quyền tạo policy, chỉnh repository và vận hành task; không cấp quyền rộng cho service account chỉ dùng resolve dependency.
+Separate privileges for policy creation, repository editing, and task operations; do not grant broad permissions to service accounts used solely for dependency resolution.
 
-## 10. Khác biệt theo format
+## 10. Differences by Format
 
-| Format | Component | Asset | Lưu ý khi xóa |
+| Format | Component | Asset | Deletion Notes |
 |---|---|---|---|
-| Maven | GAV hoặc package coordinates | POM, JAR, classifiers, metadata/checksum | Xóa component có thể loại toàn bộ classifiers; xóa POM/JAR riêng có thể làm dependency hỏng |
-| npm | Package name/version | Tarball và metadata liên quan | Xóa tarball có thể làm version không cài được |
-| Docker/OCI | Image/repository/tag/digest theo model Nexus | Manifest, config, layer blobs | Layers có thể dùng chung; xóa image không nhất thiết reclaim layers |
-| Helm | Chart name/version | Chart archive hoặc OCI artifacts | Xóa archive/manifest có thể làm chart version không pull được |
-| Raw | Thường mỗi file là asset riêng | File tại path cụ thể | Cần manifest/path convention để nhóm nhiều file của một release |
-| NuGet/PyPI | Package/version | Nupkg, wheel/sdist và metadata tùy format | Xóa asset riêng có thể làm package manager resolve nhưng download thất bại |
+| Maven | GAV or package coordinates | POM, JAR, classifiers, metadata/checksums | Deleting component may remove all classifiers; deleting POM/JAR individually may break dependencies |
+| npm | Package name/version | Tarball and associated metadata | Deleting tarball can make the version uninstallable |
+| Docker/OCI | Image/repository/tag/digest per Nexus model | Manifest, config, layer blobs | Layers may be shared; deleting an image does not necessarily reclaim layers |
+| Helm | Chart name/version | Chart archive or OCI artifacts | Deleting archive/manifest can prevent pulling that chart version |
+| Raw | Typically each file is a separate asset | File at a specific path | Needs manifest/path convention to group multiple files of a release |
+| NuGet/PyPI | Package/version | Nupkg, wheel/sdist, and format metadata | Deleting individual assets can allow package manager resolution while download fails |
 
-Không suy luận từ filename. Dùng Browse/component detail/API theo format để xác định association thật trên instance.
+Do not infer from filenames. Use Browse/component details/format APIs to verify true associations on the instance.
 
-### 10.1. Docker đặc biệt cần thận trọng
+### 10.1. Docker Requires Special Caution
 
-Một image có thể dùng chung layer với image khác. Xóa component/image không đảm bảo xóa layer được image khác tham chiếu. Cleanup Docker có thể cần xử lý tag/component cũ, manifest không còn tham chiếu, layer orphan và digest-only reference.
+One image can share layers with other images. Deleting a component/image does not guarantee deleting layers referenced by other images. Docker cleanup may need to handle old tags/components, unreferenced manifests, orphaned layers, and digest-only references.
 
-Tài liệu cleanup của Sonatype cảnh báo manifest request theo digest không có tag reference; task dọn manifest/image không còn tag có thể ảnh hưởng consumer dùng digest trực tiếp. Vì vậy chỉ chạy task Docker cleanup khi hiểu chiến lược pin digest và retention của deployment. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html)
+Sonatype's cleanup documentation warns that manifest requests by digest have no tag reference; tasks cleaning untagged manifests/images can impact consumers using digests directly. Therefore, only run Docker cleanup tasks once you understand digest-pinning strategies and deployment retention. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html)
 
-## 11. Quy trình xóa an toàn
+## 11. Safe Deletion Workflow
 
-### 11.1. Trước khi xóa
+### 11.1. Before Deleting
 
-1. Xác nhận repository, format và environment.
-2. Xác định component ID hoặc asset ID từ instance.
-3. Mở detail, kiểm tra coordinates/path/version và associated assets.
-4. Đối chiếu release manifest, deployment inventory và rollback requirement.
-5. Kiểm tra repository có phải hosted hay proxy; Trash có áp dụng không.
-6. Xác định endpoint/privilege và người phê duyệt.
-7. Xuất evidence: ID, path, size, checksum, publisher, thời điểm và ticket.
-8. Với Docker/shared assets, đánh giá reference và image phụ thuộc.
-9. Thử thao tác trong lab nếu ảnh hưởng rộng hoặc association chưa rõ.
+1. Confirm repository, format, and environment.
+2. Obtain component ID or asset ID from the instance.
+3. Open details and check coordinates/path/version and associated assets.
+4. Cross-reference release manifests, deployment inventories, and rollback requirements.
+5. Check whether the repository is hosted or proxy; whether Trash applies.
+6. Verify endpoint/privileges and approver.
+7. Export evidence: ID, path, size, checksum, publisher, timestamp, and ticket.
+8. For Docker/shared assets, evaluate references and dependent images.
+9. Test in lab if impact is broad or associations are unclear.
 
-### 11.2. Khi xóa
+### 11.2. During Deletion
 
-- Dùng component DELETE nếu muốn loại package/version hoàn chỉnh.
-- Dùng asset DELETE nếu chỉ muốn loại một file cụ thể và đã đánh giá ảnh hưởng.
-- Dùng cleanup policy cho retention tự động theo tiêu chí.
-- Dùng Trash/restore khi feature áp dụng và cần phục hồi thao tác nhầm.
-- Không dùng database SQL trực tiếp để xóa component/blob.
-- Không chạy compact blob store chỉ để thử giảm dung lượng trước khi đánh giá retention và khả năng phục hồi.
+- Use component DELETE when removing a complete package/version.
+- Use asset DELETE only when removing one specific file after impact analysis.
+- Use cleanup policies for automated criteria-based retention.
+- Use Trash/restore when supported and recovery from mistakes is needed.
+- Never use direct database SQL to delete components/blobs.
+- Never run compact blob store simply to test capacity reduction before evaluating retention and recoverability.
 
-### 11.3. Sau khi xóa
+### 11.3. After Deleting
 
-1. Xác minh component/asset không còn trong active search/browse.
-2. Kiểm tra endpoint download trả kết quả mong đợi.
-3. Nếu có Trash, xác nhận entity và thời hạn restore.
-4. Kiểm tra consumer, build và deployment không phụ thuộc file vừa xóa.
-5. Theo dõi cleanup, orphan blob và blob store compaction theo lịch.
-6. Cập nhật release manifest/inventory và ticket.
-7. Lưu người thực hiện, approval, endpoint, thời gian và kết quả.
+1. Verify component/asset no longer appears in active search/browse.
+2. Check download endpoints return expected responses.
+3. If Trash applies, verify the entity and restore expiration.
+4. Verify consumers, builds, and deployments do not depend on the deleted file.
+5. Monitor cleanup, orphan blob, and blob store compaction tasks on schedule.
+6. Update release manifests/inventories and tickets.
+7. Record operator, approval, endpoint, timestamp, and outcome.
 
-HTTP 204 chỉ cho biết DELETE request hoàn tất thành công theo API; không chứng minh toàn bộ dung lượng vật lý đã được reclaim.
+HTTP 204 only indicates the DELETE request completed per API; it does not prove all physical storage has been reclaimed.
 
-## 12. Ví dụ quyết định thực tế
+## 12. Practical Decision Examples
 
-### Tình huống A — Maven version lỗi
+### Scenario A — Defective Maven Version
 
-Component org.example:billing-client:2.4.1 có POM, JAR, sources và javadoc. Release bị lỗi và phải thu hồi hoàn toàn.
+Component `org.example:billing-client:2.4.1` has POM, JAR, sources, and javadoc. The release is defective and must be completely revoked.
 
-Hành động:
-- Xác minh component coordinates/repository/ID.
-- Xem toàn bộ assets.
-- Kiểm tra deployment nào đã dùng version đó.
-- Nếu policy yêu cầu xóa khỏi hosted, delete component.
-- Nếu Trash hỗ trợ, giữ trong recovery window theo policy.
-- Phát hành version mới và cập nhật consumer.
-- Không xóa riêng JAR rồi để lại POM như thể release còn hợp lệ.
+Actions:
+- Verify component coordinates/repository/ID.
+- Inspect all assets.
+- Check which deployments used that version.
+- If policy requires removal from hosted, delete the component.
+- If Trash is supported, keep within the recovery window per policy.
+- Release a new version and update consumers.
+- Do not delete just the JAR and leave the POM behind as if the release were still valid.
 
-### Tình huống B — Maven sources JAR sai
+### Scenario B — Wrong Maven Sources JAR
 
-Main JAR và POM đúng; chỉ sources classifier bị đóng gói sai.
+The main JAR and POM are valid; only the sources classifier was packaged incorrectly.
 
-Hành động:
-- Xác nhận source asset ID chính xác.
-- Kiểm tra version immutable/redeploy policy.
-- Đánh giá client/IDE có phụ thuộc sources asset không.
-- Xóa asset riêng nếu format/version policy cho phép; phát hành classifier/version thay thế theo release policy.
-- Không xóa cả component nếu main binary vẫn được dùng và policy cho phép giữ.
+Actions:
+- Confirm the exact sources asset ID.
+- Check version immutability/redeploy policy.
+- Evaluate whether clients/IDEs depend on the sources asset.
+- Delete the individual asset if format/version policy permits; release a replacement classifier/version per release policy.
+- Do not delete the entire component if the main binary is still used and policy allows keeping it.
 
-### Tình huống C — Docker image tag cũ
+### Scenario C — Old Docker Image Tag
 
-Image tag cũ không còn được triển khai, nhưng layer có thể được image khác dùng chung.
+An old image tag is no longer deployed, though its layers may be shared with other images.
 
-Hành động:
-- Tìm tag/component và digest.
-- Xác định runtime đang dùng tag hay digest.
-- Kiểm tra các image khác có dùng chung layer.
-- Xóa component/tag theo policy.
-- Chạy task cleanup Docker phù hợp sau khi đánh giá digest-only consumers.
-- Theo dõi compaction/dung lượng thực tế; không kỳ vọng delete tag lập tức giải phóng mọi layer.
+Actions:
+- Locate tag/component and digest.
+- Check whether runtime uses tags or digests.
+- Check whether other images share layers.
+- Delete component/tag per policy.
+- Run appropriate Docker cleanup tasks after evaluating digest-only consumers.
+- Monitor compaction/actual usage; do not expect deleting a tag to instantly free all layers.
 
-### Tình huống D — Raw release chứa một file sai
+### Scenario D — Raw Release Containing One Wrong File
 
-Một release bundle gồm manifest, archive và signature; chỉ archive upload nhầm.
+A release bundle consists of manifest, archive, and signature; only the archive was uploaded incorrectly.
 
-Hành động:
-- Dùng release manifest xác định path/hash.
-- Xóa asset archive đúng ID.
-- Xác nhận manifest/signature còn lại có còn gây hiểu nhầm hay cần cập nhật/xóa theo cùng change.
-- Upload bản thay thế tại version/path mới theo immutable release policy.
-- Ghi audit evidence và checksum.
+Actions:
+- Use the release manifest to identify exact path/hash.
+- Delete the archive asset using the exact ID.
+- Check whether the remaining manifest/signature would be misleading or must be updated/deleted in the same change.
+- Upload replacement at a new version/path per immutable release policy.
+- Record audit evidence and checksums.
 
-### Tình huống E — Cleanup policy đánh dấu nhầm component
+### Scenario E — Cleanup Policy Mistakenly Flagged a Component
 
-- Dừng hoặc điều chỉnh cleanup schedule theo change process.
-- Nếu Trash hỗ trợ và đây là deletion thủ công đủ điều kiện, kiểm tra Trash; cleanup policy không đưa item vào Trash.
-- Kiểm tra backup/replica và release evidence.
-- Restore từ Trash nếu có; nếu không, republish từ nguồn chuẩn.
-- Sửa criteria, preview và kiểm thử policy trước khi schedule lại.
+- Stop or adjust cleanup schedules per change process.
+- If Trash is supported and this was an eligible manual deletion, check Trash; cleanup policies do not place items into Trash.
+- Check backups/replicas and release evidence.
+- Restore from Trash if present; otherwise republish from authoritative source.
+- Fix criteria, preview, and test policy before re-scheduling.
 
-## 13. Xử lý sự cố
+## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Component DELETE trả 403 | Thiếu delete privilege hoặc repository scope sai | Kiểm tra role, repository, format và endpoint |
-| Asset DELETE trả 404 | Asset ID sai, đã xóa hoặc endpoint/repository khác | Tra lại Search/Asset detail |
-| Xóa component nhưng một số blob còn tồn tại | Asset dùng chung hoặc chưa compaction | Kiểm tra reference, cleanup task và blob store |
-| Xóa asset làm package resolve lỗi | Đã xóa POM/manifest/tarball cần thiết | Restore nếu có Trash; republish đúng release |
-| Không thấy item trong Trash | Version/entitlement không hỗ trợ, repository không phải hosted hoặc cleanup-driven delete | Kiểm tra version, edition và delete path |
-| Restore bị từ chối | Hết retention, path đã upload mới hoặc permission thiếu | Kiểm tra Trash state, write policy và admin privilege |
-| Disk usage không giảm sau cleanup | Soft delete chưa compact hoặc blob còn reference | Chạy task compaction theo runbook và kiểm tra storage backend |
-| Cleanup preview khác số thực tế | Preview là snapshot; nội dung thay đổi trước khi task chạy | Đối chiếu timestamp, concurrency và log |
-| Docker image vẫn pull theo digest | Layer/manifest còn reference hoặc task cleanup chưa chạy | Kiểm tra tag, digest, shared layers và cleanup tasks |
-| Docker digest pull fail sau cleanup | Task xóa manifest không còn tag reference | Điều tra cleanup task và digest-only deployments |
-| Proxy asset bị xóa nhưng fetch lại xuất hiện | Remote upstream vẫn còn artifact và proxy fetch lại | Review proxy behavior và remote source |
-| Component bị xóa khỏi một instance nhưng replica còn | Cleanup không tự propagate sang replicated repository | Cấu hình cleanup riêng trên từng instance |
+| Component DELETE returns 403 | Missing delete privilege or wrong repository scope | Check roles, repository, format, and endpoint |
+| Asset DELETE returns 404 | Wrong Asset ID, already deleted, or different endpoint/repo | Re-check Search/Asset details |
+| Component deleted but some blobs still exist | Shared assets or not yet compacted | Check references, cleanup tasks, and blob store |
+| Asset deletion broke package resolution | Deleted required POM/manifest/tarball | Restore if Trash exists; republish proper release |
+| Item not found in Trash | Version/entitlement unsupported, non-hosted repo, or cleanup-driven delete | Check version, edition, and deletion path |
+| Restore rejected | Retention expired, new upload on path, or missing permission | Check Trash state, write policy, and admin privileges |
+| Disk usage unchanged after cleanup | Soft delete not compacted or blobs still referenced | Run compaction task per runbook and check storage backend |
+| Cleanup preview differs from actual count | Preview is a snapshot; content changed before task ran | Compare timestamps, concurrency, and logs |
+| Docker image still pulls by digest | Layers/manifests still referenced or cleanup task not run | Check tags, digests, shared layers, and cleanup tasks |
+| Docker digest pull fails after cleanup | Task deleted manifests without tag references | Investigate cleanup task and digest-only deployments |
+| Proxy asset deleted but reappears on fetch | Remote upstream still hosts artifact and proxy re-fetched it | Review proxy behavior and remote source |
+| Component deleted on one instance, replica still has it | Cleanup does not propagate to replicated repositories | Configure separate cleanup on each instance |
 
-Không dùng database deletion hoặc thao tác filesystem/blob store thủ công để xử lý component. Dùng UI, REST API và task được hỗ trợ để Nexus giữ đồng bộ metadata và blob references.
+Never use database deletion or manual filesystem/blob store operations to manage components. Use supported UI, REST APIs, and tasks so Nexus keeps metadata and blob references synchronized.
 
-## 14. Lab: xóa component và asset có kiểm soát
+## 14. Lab: Controlled Component and Asset Deletion
 
-**Bối cảnh:** repository Maven hosted lab có một component với POM, JAR và sources JAR. Tạo thêm một component Raw chứa nhiều file để so sánh asset model.
+**Context:** A lab Maven hosted repository contains a component with POM, JAR, and sources JAR. Also create a Raw component containing multiple files to compare the asset model.
 
-### Phần A — quan sát component/asset
+### Part A — Observe Components/Assets
 
-1. Publish một Maven test component.
-2. Mở component detail và ghi component ID.
-3. Ghi ID, path, size và checksum của từng asset.
-4. Dùng Components API GET để xác minh associated assets.
-5. Không dùng admin credential trong script nếu role lab đủ quyền.
+1. Publish a Maven test component.
+2. Open component details and record component ID.
+3. Record ID, path, size, and checksum of each asset.
+4. Use Components API GET to verify associated assets.
+5. Do not use admin credentials in scripts if a lab role has sufficient privileges.
 
-### Phần B — xóa một asset
+### Part B — Delete a Single Asset
 
-1. Chọn sources JAR trong lab.
-2. Đọc lại path, repository và checksum.
-3. Gọi DELETE asset endpoint với đúng asset ID.
-4. Xác nhận response và active search.
-5. Kiểm tra main JAR/POM vẫn còn.
-6. Nếu instance có Trash và asset thuộc hosted đủ điều kiện, thử restore trước khi retention hết hạn.
+1. Select the sources JAR in lab.
+2. Re-verify path, repository, and checksum.
+3. Call DELETE asset endpoint with the exact asset ID.
+4. Verify response and active search.
+5. Verify main JAR/POM remain.
+6. If the instance has Trash and the hosted asset qualifies, test restoring before retention expires.
 
-### Phần C — xóa component
+### Part C — Delete a Component
 
-1. Tạo component test khác có nhiều assets.
-2. Lấy component ID và list tất cả asset IDs.
-3. Gọi DELETE component endpoint.
-4. Xác nhận component và associated assets không còn trong active browse.
-5. Kiểm tra Trash nếu feature hỗ trợ.
-6. Restore component để so sánh; sau restore kiểm tra lại asset list.
+1. Create another test component with multiple assets.
+2. Get component ID and list all asset IDs.
+3. Call DELETE component endpoint.
+4. Verify component and associated assets no longer appear in active browse.
+5. Check Trash if supported by feature.
+6. Restore the component for comparison; re-check the asset list afterward.
 
-### Phần D — cleanup policy
+### Part D — Cleanup Policy
 
-1. Tạo cleanup policy dành riêng repository lab.
-2. Chọn criterion có thể tạo được bằng test artifact.
-3. Preview kết quả và lưu danh sách.
-4. Gắn policy vào repository lab.
-5. Chạy cleanup task theo change/test plan.
-6. Xác định component được soft-delete.
-7. Chạy blob compaction chỉ khi lab đã xác nhận không cần restore.
-8. So sánh metadata view và blob storage trước/sau.
+1. Create a cleanup policy dedicated to the lab repository.
+2. Select a criterion reproducible with test artifacts.
+3. Preview results and save the list.
+4. Assign policy to the lab repository.
+5. Run the cleanup task per change/test plan.
+6. Verify components are soft-deleted.
+7. Run blob compaction only after lab confirms restore is not needed.
+8. Compare metadata view and blob storage before/after.
 
-### Bảng kết quả lab
+### Lab Results Table
 
 ```text
 Nexus version / edition: _________________________________
@@ -546,36 +546,36 @@ Shared asset/Docker impact: ________________________________
 Approval / evidence / owner: ______________________________
 ```
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Component khác asset ở điểm nào?
-2. Vì sao một Maven component có thể chứa nhiều asset?
-3. DELETE component endpoint xóa những gì?
-4. DELETE asset endpoint ảnh hưởng phạm vi nào?
-5. Vì sao không được dùng component ID thay cho asset ID?
-6. Khi nào xóa component phù hợp hơn xóa từng asset?
-7. Trường hợp nào xóa asset riêng có thể làm package manager thất bại?
-8. Vì sao Docker layer có thể còn sau khi xóa image component?
-9. Trash hỗ trợ những loại entity nào?
-10. Trash được giới thiệu từ Nexus version nào theo tài liệu hiện hành?
-11. Cleanup policy có đưa entity vào Trash không?
-12. Purge khác blob store compaction thế nào?
-13. Vì sao HTTP 204 không đồng nghĩa dung lượng disk đã được reclaim?
-14. Vì sao cleanup preview không phải audit cố định?
-15. Cần quyền gì để tạo policy, gắn policy và thay đổi task?
-16. Vì sao production cleanup phải xem deployment inventory và rollback window?
-17. Trường hợp nào cần restore trước khi upload lại cùng path?
-18. Cần lưu evidence gì cho một deletion change?
+1. How does a component differ from an asset?
+2. Why can a single Maven component contain multiple assets?
+3. What does the DELETE component endpoint delete?
+4. What scope does the DELETE asset endpoint affect?
+5. Why must you never use a component ID in place of an asset ID?
+6. When is deleting a component more suitable than deleting individual assets?
+7. In what cases can deleting an individual asset cause a package manager to fail?
+8. Why can Docker layers remain after deleting an image component?
+9. Which entity types does Trash support?
+10. Starting from which Nexus version was Trash introduced per current documentation?
+11. Does a cleanup policy move entities into Trash?
+12. How does Purge differ from blob store compaction?
+13. Why does HTTP 204 not mean disk space has been reclaimed?
+14. Why is cleanup preview not a fixed audit?
+15. Which privileges are needed to create policies, assign policies, and modify tasks?
+16. Why must production cleanup inspect deployment inventories and rollback windows?
+17. When must you restore before re-uploading to the same path?
+18. What evidence must be preserved for a deletion change?
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-1. [Sonatype — Components API](https://help.sonatype.com/en/components-api.html) — lấy component detail và DELETE component cùng associated assets.
-2. [Sonatype — Assets API](https://help.sonatype.com/en/assets-api.html) — lấy asset detail và DELETE asset đơn lẻ.
-3. [Sonatype — Viewing Component Information](https://help.sonatype.com/en/viewing-component-information.html) — quan hệ component/assets và lưu ý asset dùng chung.
-4. [Sonatype — Viewing Asset Information](https://help.sonatype.com/en/viewing-asset-information.html) — path, content type, size, blob date và checksum.
-5. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) — criteria, preview, cleanup tasks, soft delete và blob compaction.
-6. [Sonatype — Recover Deleted Entities From Trash](https://help.sonatype.com/en/trash.html) — Trash, retention 1–30 ngày, restore và purge; feature mới từ 3.99.0.
-7. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) — endpoint REST theo version.
-8. [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html) — cleanup, purge và compact blob store tasks.
+1. [Sonatype — Components API](https://help.sonatype.com/en/components-api.html) — retrieve component details and DELETE components along with associated assets.
+2. [Sonatype — Assets API](https://help.sonatype.com/en/assets-api.html) — retrieve asset details and DELETE individual assets.
+3. [Sonatype — Viewing Component Information](https://help.sonatype.com/en/viewing-component-information.html) — component/asset relationships and shared-asset notes.
+4. [Sonatype — Viewing Asset Information](https://help.sonatype.com/en/viewing-asset-information.html) — path, content type, size, blob date, and checksums.
+5. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) — criteria, preview, cleanup tasks, soft delete, and blob compaction.
+6. [Sonatype — Recover Deleted Entities From Trash](https://help.sonatype.com/en/trash.html) — Trash, 1–30 day retention, restore, and purge; new feature in 3.99.0.
+7. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) — REST endpoints by version.
+8. [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html) — cleanup, purge, and compact blob store tasks.
 
-> **Tiêu chí hoàn thành:** người học xác định đúng component ID và asset ID; giải thích phạm vi xóa của từng endpoint; đánh giá shared assets và format-specific impact; biết Trash có điều kiện version/entitlement và không áp dụng cho cleanup policy; phân biệt soft delete, purge và compaction; thực hiện positive/negative verification và lưu đầy đủ deletion evidence.
+> **Completion Criteria:** learners identify exact component IDs and asset IDs; explain the deletion scope of each endpoint; evaluate shared assets and format-specific impacts; know Trash has version/entitlement requirements and does not apply to cleanup policies; distinguish soft delete, purge, and compaction; perform positive/negative verification; and preserve complete deletion evidence.

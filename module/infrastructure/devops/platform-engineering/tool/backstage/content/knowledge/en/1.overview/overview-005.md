@@ -1,65 +1,65 @@
-# Quan hệ giữa Software Catalog, Software Templates, TechDocs và plugins trong Backstage
+# Relationship Between Software Catalog, Software Templates, TechDocs, and Plugins in Backstage
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Backstage là nền tảng để xây dựng **cổng thông tin dành cho lập trình viên** (internal developer portal). Trong module `DEVOPS_BACKSTAGE`, mục tiêu là kết hợp thông tin về phần mềm, quyền sở hữu, thao tác tạo dự án, tài liệu kỹ thuật và công cụ DevOps vào một trải nghiệm tự phục vụ. Bốn khái niệm thường xuất hiện cùng nhau nhưng đảm nhận các trách nhiệm khác nhau:
+Backstage is a platform for building an **internal developer portal**. Within the `DEVOPS_BACKSTAGE` module, the goal is to combine software information, ownership, project scaffolding actions, technical documentation, and DevOps tools into a single self-service experience. Four concepts frequently appear together while serving distinct responsibilities:
 
-| Thành phần | Câu hỏi chính được giải quyết | Dữ liệu hoặc kết quả tiêu biểu |
+| Component | Primary Question Addressed | Typical Data or Output |
 | --- | --- | --- |
-| **Software Catalog** | “Chúng ta đang có phần mềm nào và ai chịu trách nhiệm?” | Entity `Component`, `API`, `System`, `Resource`, `Group`; metadata, quan hệ và liên kết |
-| **Software Templates / Scaffolder** | “Tạo một dịch vụ mới theo tiêu chuẩn tổ chức như thế nào?” | Biểu mẫu, các bước khởi tạo mã nguồn, tạo repository và đăng ký entity |
-| **TechDocs** | “Tìm và đọc hướng dẫn kỹ thuật của dịch vụ ở đâu?” | Tài liệu Markdown được dựng thành website và gắn với entity |
-| **Plugins** | “Mở rộng portal để tương tác với hệ thống nào?” | Trang, tab, thẻ thông tin, API và tích hợp như CI/CD, Kubernetes, quan sát hệ thống |
+| **Software Catalog** | "What software do we have and who is responsible for it?" | `Component`, `API`, `System`, `Resource`, `Group` entities; metadata, relations, and links |
+| **Software Templates / Scaffolder** | "How do we create a new service following organizational standards?" | Forms, source initialization steps, repository creation, and entity registration |
+| **TechDocs** | "Where do we find and read technical guides for a service?" | Markdown documentation built into a static site and attached to an entity |
+| **Plugins** | "Which systems should the portal integrate with and extend into?" | Pages, tabs, info cards, APIs, and integrations such as CI/CD, Kubernetes, and observability |
 
-**Ý quan trọng:** Catalog mô tả và liên kết đối tượng; Templates tạo đối tượng và tài nguyên ban đầu; TechDocs hiển thị tri thức gắn với đối tượng; plugins là cơ chế mở rộng và kết nối các khả năng này. Về mặt kiến trúc, bản thân Catalog, Scaffolder và TechDocs cũng được triển khai bằng những plugin Backstage.
+**Key idea:** Catalog describes and connects objects; Templates create objects and initial resources; TechDocs presents knowledge attached to objects; plugins are the extension mechanism that connects and expands these capabilities. Architecturally, Catalog, Scaffolder, and TechDocs themselves are implemented as Backstage plugins.
 
-Một ví dụ xuyên suốt: nhóm `payments-team` tạo dịch vụ `payment-api` từ Software Template. Scaffolder sinh repository có `catalog-info.yaml`, `mkdocs.yml` và `docs/index.md`; một bước workflow đăng ký dịch vụ vào Catalog. Sau đó, trang entity của `payment-api` hiển thị đội sở hữu, quan hệ API, đường dẫn tài liệu TechDocs và các tab do plugin CI/CD hoặc Kubernetes cung cấp khi đã tích hợp.
+An end-to-end example: `payments-team` creates the `payment-api` service from a Software Template. Scaffolder generates a repository containing `catalog-info.yaml`, `mkdocs.yml`, and `docs/index.md`; a workflow step registers the service in the Catalog. Afterward, the `payment-api` entity page displays the owning team, API relationships, TechDocs documentation link, and tabs provided by CI/CD or Kubernetes plugins once integrated.
 
-## 2. Quan hệ kiến trúc và luồng dữ liệu
+## 2. Architectural Relationships and Data Flow
 
 ```mermaid
 flowchart LR
-    U["Lập trình viên"] --> T["Software Templates / Scaffolder"]
-    T -->|"Sinh mã và publish"| R[("Repository Git")]
+    U["Developer"] --> T["Software Templates / Scaffolder"]
+    T -->|"Generate code and publish"| R[("Git Repository")]
     T -->|"catalog:register"| C["Software Catalog"]
-    R -->|"catalog-info.yaml: nguồn metadata"| C
+    R -->|"catalog-info.yaml: metadata source"| C
     R -->|"Markdown + mkdocs.yml"| B["TechDocs build / CI"]
-    B -->|"Xuất tài liệu tĩnh"| S[("Storage tài liệu")]
-    C --> E["Trang Catalog Entity"]
-    E -->|"Entity ref và techdocs-ref"| D["TechDocs Reader"]
+    B -->|"Publish static docs"| S[("Docs Storage")]
+    C --> E["Catalog Entity Page"]
+    E -->|"Entity ref and techdocs-ref"| D["TechDocs Reader"]
     S --> D
-    E --> P["Plugin bổ sung: CI/CD, Kubernetes, Monitoring"]
-    P --> X["API công cụ DevOps bên ngoài"]
+    E --> P["Additional plugins: CI/CD, Kubernetes, Monitoring"]
+    P --> X["External DevOps tool APIs"]
 ```
 
-Sơ đồ thể hiện **luồng điển hình có cấu hình đầy đủ**, không phải hành vi tự động mặc định của mọi Backstage. Ví dụ, bước `catalog:register` chỉ xảy ra nếu template định nghĩa bước đó; việc build và publish TechDocs cần được cấu hình; một plugin Kubernetes không thể hiện dữ liệu hữu ích nếu chưa kết nối cluster và ánh xạ entity phù hợp.
+The diagram depicts a **typical fully configured flow**, not automatic out-of-the-box behavior in every Backstage instance. For example, the `catalog:register` step only runs if the template defines it; TechDocs building and publishing must be configured; a Kubernetes plugin cannot show useful data until clusters are connected and entities are properly mapped.
 
-Có hai hướng sử dụng cần phân biệt:
+Two usage paths must be distinguished:
 
-1. **Tạo mới (write path):** người dùng mở `/create` → chạy Template → Scaffolder tạo repository → đăng ký metadata vào Catalog → hệ thống build tài liệu → các plugin bổ sung truy xuất dữ liệu liên quan.
-2. **Khám phá và vận hành (read path):** người dùng tìm entity trong Catalog → xem đội sở hữu, các thành phần phụ thuộc → mở TechDocs hoặc tab plugin để đọc tài liệu, xem pipeline, triển khai và tình trạng vận hành.
+1. **Creation path (write path):** User opens `/create` → runs Template → Scaffolder creates repository → registers metadata in Catalog → documentation pipeline builds docs → additional plugins query related data.
+2. **Discovery and operations path (read path):** User finds an entity in Catalog → checks owning team and dependencies → opens TechDocs or plugin tabs to read docs, view pipelines, deployments, and operational status.
 
-Catalog là **điểm neo nhận dạng** cho nhiều màn hình, thông qua entity reference như `component:default/payment-api`. Repository Git giữ mã nguồn và thường giữ các khai báo metadata, còn CI/CD, Kubernetes, Git và hệ thống monitoring tiếp tục là nguồn dữ liệu vận hành riêng.
+The Catalog serves as the **identity anchor** across screens via entity references such as `component:default/payment-api`. Git repositories hold source code and usually metadata declarations, while CI/CD, Kubernetes, Git, and monitoring systems remain the authoritative operational data sources.
 
-## 3. Software Catalog: điểm nối giữa metadata và các tính năng
+## 3. Software Catalog: The Junction Between Metadata and Features
 
-### 3.1. Entity là gì?
+### 3.1. What Is an Entity?
 
-Backstage biểu diễn một đối tượng bằng **entity descriptor**, thường viết trong `catalog-info.yaml`. Các trường gốc tiêu biểu gồm:
+Backstage represents an object using an **entity descriptor**, typically written in `catalog-info.yaml`. Common root fields include:
 
-- `apiVersion`, `kind`: xác định kiểu entity; ví dụ `kind: Component` cho một dịch vụ.
-- `metadata.name`, `metadata.namespace`: định danh đối tượng; namespace thường ngầm định là `default`.
-- `metadata.description`, `metadata.tags`, `metadata.links` và `metadata.annotations`: thông tin hỗ trợ hiển thị hoặc tích hợp.
-- `spec`: dữ liệu theo từng `kind`, chẳng hạn `type`, `lifecycle`, `owner`, `system`, `providesApis`, `dependsOn`.
+- `apiVersion`, `kind`: Identify the entity schema and type; for example, `kind: Component` for a service.
+- `metadata.name`, `metadata.namespace`: Identify the object; namespace typically defaults to `default`.
+- `metadata.description`, `metadata.tags`, `metadata.links`, and `metadata.annotations`: Information supporting display or integrations.
+- `spec`: Kind-specific fields, such as `type`, `lifecycle`, `owner`, `system`, `providesApis`, `dependsOn`.
 
-Ví dụ `catalog-info.yaml` của một dịch vụ:
+Example `catalog-info.yaml` for a service:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payment-api
-  description: API xử lý thanh toán của hệ thống thương mại
+  description: Payment processing API for the commerce system
   annotations:
     backstage.io/techdocs-ref: dir:.
   tags:
@@ -74,59 +74,59 @@ spec:
     - api:default/payment-public-api
 ```
 
-Các tham chiếu `group:default/payments-team`, `system:default/commerce` và `api:default/payment-public-api` là quan hệ đến entity tương ứng; nhóm, hệ thống và API cần được khai báo và đăng ký để người dùng điều hướng được đầy đủ. `spec.owner` ghi nhận **đội chịu trách nhiệm** và hỗ trợ quan hệ `ownedBy/ownerOf`; riêng trường này không tự cấp quyền truy cập cho nhóm trong GitHub, Kubernetes hay Backstage.
+References `group:default/payments-team`, `system:default/commerce`, and `api:default/payment-public-api` link to their respective entities; groups, systems, and APIs must be declared and registered so users can navigate seamlessly. `spec.owner` records the **accountable team** and drives `ownedBy/ownerOf` relations; this field alone does not grant the team access permissions in GitHub, Kubernetes, or Backstage.
 
-### 3.2. Catalog lấy thông tin từ đâu?
+### 3.2. Where Does the Catalog Get Information?
 
-Catalog có thể đọc entity descriptor từ các **Location** được đăng ký, bộ cung cấp dữ liệu (entity providers), hoặc các luồng đăng ký do plugin thực hiện. Hệ thống xử lý, chuẩn hóa và lưu các entity cùng quan hệ để phục vụ tìm kiếm, lọc, hiển thị.
+The Catalog reads entity descriptors from registered **Locations**, entity providers, or registration flows triggered by plugins. The system processes, normalizes, and stores entities and relations to power search, filtering, and rendering.
 
-**Catalog không phải bản sao runtime của hạ tầng.** Metadata như tên dịch vụ, owner hay hệ thống liên quan có thể ở Catalog; trạng thái pod, lần deploy gần nhất hoặc kết quả pipeline thường được plugin lấy từ hệ thống tương ứng. Vì vậy, có tên dịch vụ trong Catalog không đồng nghĩa rằng plugin CI/CD, Kubernetes hoặc TechDocs đã sẵn sàng.
+**The Catalog is not a runtime replica of infrastructure.** Metadata such as service name, owner, or parent system lives in the Catalog; pod status, latest deployments, or pipeline outcomes are usually fetched by plugins from their respective systems. Thus, having a service name in the Catalog does not mean CI/CD, Kubernetes, or TechDocs plugins are ready.
 
-### 3.3. Quan hệ và nhận dạng dùng chung
+### 3.3. Relationships and Shared Identity
 
-Entity có thể liên hệ với entity khác thông qua `spec.system`, `spec.providesApis`, `spec.consumesApis`, `spec.dependsOn` hoặc `spec.owner`. Ví dụ, `payment-api` thuộc `commerce`, thuộc quyền sở hữu của `payments-team` và cung cấp `payment-public-api`. Trang Catalog có thể hiển thị các liên hệ này để người vận hành xác định thành phần phụ thuộc hoặc đầu mối hỗ trợ.
+An entity can reference other entities via `spec.system`, `spec.providesApis`, `spec.consumesApis`, `spec.dependsOn`, or `spec.owner`. For instance, `payment-api` belongs to `commerce`, is owned by `payments-team`, and provides `payment-public-api`. The Catalog page can display these relationships so operators can trace dependencies or support contacts.
 
-Các plugin sử dụng metadata và entity reference làm **ngữ cảnh điều hướng**. Chúng có thể đọc annotation, labels hoặc thông tin quan hệ để quyết định dữ liệu nào cần truy vấn. Điều này giúp một trang dịch vụ hợp nhất nhiều loại thông tin, dù chúng thuộc các nguồn khác nhau.
+Plugins use metadata and entity references as **navigation context**. They can read annotations, labels, or relation info to decide which external data to query. This lets a single service page unify diverse data despite coming from different sources.
 
-## 4. Software Templates: đưa tiêu chuẩn vào luồng tạo mới
+## 4. Software Templates: Embedding Standards into the Creation Flow
 
-### 4.1. Template cũng là một entity
+### 4.1. A Template Is Also an Entity
 
-Software Template được mô tả bằng `kind: Template` và thường dùng `apiVersion: scaffolder.backstage.io/v1beta3`. Một template có `metadata` để hiển thị trong trang Create, `spec.parameters` định nghĩa biểu mẫu, và `spec.steps` định nghĩa những **Scaffolder actions** cần chạy. Template được đăng ký vào Catalog để Scaffolder tìm và trình bày cho người dùng.
+A Software Template is described using `kind: Template` and typically uses `apiVersion: scaffolder.backstage.io/v1beta3`. A template has `metadata` for display on the Create page, `spec.parameters` defining the form, and `spec.steps` specifying the **Scaffolder actions** to run. Templates are registered in the Catalog so Scaffolder can discover and present them to users.
 
-Quan hệ hai chiều ở đây là:
+The bidirectional relationship works as follows:
 
-- **Catalog → Templates:** Catalog lưu entity `Template` để người dùng có thể tìm thấy quy trình tạo mới.
-- **Templates → Catalog:** quy trình Scaffolder có thể gọi `catalog:register` sau khi tạo repository, nhờ đó kết quả trở thành entity có thể tra cứu trong Catalog.
+- **Catalog → Templates:** The Catalog stores `Template` entities so users can find creation workflows.
+- **Templates → Catalog:** A Scaffolder workflow can call `catalog:register` after creating a repository, turning the output into a searchable entity in the Catalog.
 
-Không nên nhầm **Template entity** (bản thiết kế tạo phần mềm) với **Component entity** (phần mềm đã được tạo hoặc được khai báo). Chúng có vòng đời và mục đích khác nhau.
+Do not confuse a **Template entity** (a blueprint for creating software) with a **Component entity** (software that has been created or declared). They have different lifecycles and purposes.
 
-### 4.2. Ví dụ template tạo dịch vụ kèm metadata và docs
+### 4.2. Example Template Creating a Service with Metadata and Docs
 
-File `template.yaml` dưới đây minh họa phần cốt lõi. Ví dụ giả sử tổ chức đã cấu hình tích hợp GitHub, quyền publish, plugin Scaffolder và một thư mục `./skeleton` có mã nguồn mẫu.
+The `template.yaml` below illustrates the core structure. The example assumes the organization has configured GitHub integration, publish permissions, the Scaffolder plugin, and a `./skeleton` directory containing starter source code.
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: spring-service-with-docs
-  title: Tạo Spring Boot service kèm TechDocs
-  description: Tạo repository, khai báo Catalog và chuẩn bị docs
+  title: Create Spring Boot service with TechDocs
+  description: Create repository, Catalog descriptor, and prepare docs
 spec:
   owner: group:default/platform-team
   type: service
   parameters:
-    - title: Thông tin dịch vụ
+    - title: Service Information
       required:
         - name
         - repoUrl
       properties:
         name:
-          title: Tên dịch vụ
+          title: Service Name
           type: string
-          description: Dùng làm tên component trong Catalog
+          description: Used as the component name in the Catalog
         repoUrl:
-          title: Vị trí repository
+          title: Repository Location
           type: string
           ui:field: RepoUrlPicker
           ui:options:
@@ -134,21 +134,21 @@ spec:
               - github.com
   steps:
     - id: fetch
-      name: Kết xuất skeleton
+      name: Render skeleton
       action: fetch:template
       input:
         url: ./skeleton
         values:
           name: ${{ parameters.name }}
     - id: publish
-      name: Tạo repository
+      name: Create repository
       action: publish:github
       input:
         repoUrl: ${{ parameters.repoUrl }}
-        description: Dịch vụ được tạo từ Backstage
+        description: Service created from Backstage
         defaultBranch: main
     - id: register
-      name: Đăng ký Component
+      name: Register Component
       action: catalog:register
       input:
         repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
@@ -157,28 +157,28 @@ spec:
     links:
       - title: Repository
         url: ${{ steps.publish.output.remoteUrl }}
-      - title: Component trong Catalog
+      - title: Component in Catalog
         icon: catalog
         entityRef: ${{ steps.register.output.entityRef }}
 ```
 
-Trong thư mục skeleton, `catalog-info.yaml` có thể sử dụng giá trị template như `${{ values.name }}` cho `metadata.name`. Có thể chuẩn bị sẵn `mkdocs.yml`, `docs/index.md`, pipeline build/publish docs, tệp CI và các quy ước dự án khác. Đoạn ví dụ cố ý giữ ít input để làm rõ mối quan hệ; môi trường thực tế nên bổ sung lựa chọn owner từ Catalog, kiểm tra tên và chính sách repository.
+Inside the skeleton directory, `catalog-info.yaml` can use template variables such as `${{ values.name }}` for `metadata.name`. You can also pre-populate `mkdocs.yml`, `docs/index.md`, docs build/publish pipelines, CI configs, and other project conventions. This snippet intentionally keeps inputs minimal to highlight the relationships; real environments should add Catalog owner selection, naming validation, and repository policies.
 
-Trình tự tác động:
+Execution sequence:
 
-1. Scaffolder nhận dữ liệu người dùng, thay biến trong skeleton.
-2. Action `publish:github` đưa nội dung đã kết xuất lên repository.
-3. Action `catalog:register` đăng ký đường dẫn `catalog-info.yaml` trong repository với Catalog.
-4. Catalog nạp metadata; khi thành công, entity mới xuất hiện trong màn hình tìm kiếm và trang chi tiết.
-5. Nếu skeleton có cấu hình TechDocs hợp lệ và quy trình dựng tài liệu hoạt động, liên kết Docs của entity sẽ dẫn đến nội dung đã publish.
+1. Scaffolder receives user inputs and substitutes variables in the skeleton.
+2. The `publish:github` action pushes rendered contents to a repository.
+3. The `catalog:register` action registers the `catalog-info.yaml` path in that repository with the Catalog.
+4. Catalog ingests metadata; on success, the new entity appears in search and detail views.
+5. If the skeleton includes valid TechDocs configuration and the documentation build workflow works, the entity's Docs link opens the published content.
 
-**Giới hạn quan trọng:** Scaffolder là công cụ thực thi các bước được khai báo; nó không mặc định tạo repository, đăng ký entity, triển khai ứng dụng hay publish TechDocs nếu template không chỉ định hoặc môi trường chưa cung cấp các action/tích hợp phù hợp.
+**Important limitation:** Scaffolder executes declared steps; it does not automatically create repositories, register entities, deploy apps, or publish TechDocs unless the template specifies those steps and the environment provides the corresponding actions and integrations.
 
-## 5. TechDocs: tài liệu gắn theo entity trong Catalog
+## 5. TechDocs: Documentation Attached to Catalog Entities
 
-TechDocs theo hướng **docs-as-code**: tài liệu Markdown được quản lý cùng mã nguồn, thường dùng MkDocs để sinh HTML tĩnh. Catalog cung cấp entity và annotation liên kết đến nguồn tài liệu; TechDocs cung cấp cơ chế build, lưu trữ và đọc nội dung.
+TechDocs follows a **docs-as-code** approach: Markdown documentation is managed alongside source code and typically uses MkDocs to generate static HTML. The Catalog supplies the entity and annotation linking to the doc source; TechDocs provides the build, storage, and reading mechanisms.
 
-Trong ví dụ `payment-api`, repository tối thiểu có thể tổ chức như sau:
+In the `payment-api` example, a minimal repository can be structured as:
 
 ```text
 payment-api/
@@ -190,17 +190,17 @@ payment-api/
     └── ...
 ```
 
-File `mkdocs.yml` minh họa:
+Illustrative `mkdocs.yml` file:
 
 ```yaml
 site_name: Payment API
 nav:
-  - Giới thiệu: index.md
+  - Overview: index.md
 plugins:
   - techdocs-core
 ```
 
-Annotation trong `catalog-info.yaml`:
+Annotation in `catalog-info.yaml`:
 
 ```yaml
 metadata:
@@ -208,87 +208,87 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ```
 
-Giá trị `dir:.` yêu cầu TechDocs xác định nguồn tài liệu ở thư mục cùng vị trí với descriptor. Cấu hình `mkdocs.yml` chỉ ra file Markdown và cấu trúc điều hướng. Khi mở tab Docs, TechDocs Reader dùng định danh entity để yêu cầu `techdocs-backend` cung cấp các tệp tài liệu tĩnh tương ứng.
+The `dir:.` value tells TechDocs to locate documentation sources in the same directory as the descriptor. The `mkdocs.yml` config specifies Markdown files and navigation structure. When opening the Docs tab, TechDocs Reader uses the entity identifier to request the corresponding static documentation files from `techdocs-backend`.
 
-Hai cách dựng tài liệu thường gặp:
+Two common build approaches:
 
-| Cách dựng | Cơ chế | Phù hợp |
+| Build Mode | Mechanism | Best Suited For |
 | --- | --- | --- |
-| `techdocs.builder: local` | Backend của Backstage có thể build docs khi người dùng truy cập | Học tập, thử nghiệm, triển khai đơn giản |
-| `techdocs.builder: external` | CI/CD của repository build và publish ra storage; Backend đọc kết quả | Mô hình được khuyến nghị cho production, dễ kiểm soát tài nguyên và độ ổn định |
+| `techdocs.builder: local` | Backstage backend can build docs on demand when visited | Learning, experimentation, simple deployments |
+| `techdocs.builder: external` | Repository CI/CD builds and publishes to storage; Backend reads the output | Recommended for production; easier resource control and stability |
 
-Ở production, có thể lưu bản build trong S3, Google Cloud Storage hoặc Azure Blob Storage; giới hạn quyền ghi cho pipeline và quyền đọc cho TechDocs backend. Annotation chỉ **liên kết nguồn**; riêng nó không bảo đảm rằng docs được sinh, được publish hay người dùng đã được cấp quyền xem.
+In production, built outputs can be stored in S3, Google Cloud Storage, or Azure Blob Storage; restrict write access to pipelines and read access to the TechDocs backend. The annotation only **links the source**; by itself it does not guarantee docs were built, published, or authorized for viewing.
 
-## 6. Plugins: lớp mở rộng kết nối Catalog, Templates và TechDocs
+## 6. Plugins: The Extension Layer Connecting Catalog, Templates, and TechDocs
 
-Backstage được ghép từ nhiều plugin. Nhìn từ người dùng cuối:
+Backstage is composed of many plugins. From an end user's perspective:
 
-- **Catalog plugin** cung cấp màn hình khám phá và trang chi tiết entity; backend Catalog xử lý metadata.
-- **Scaffolder plugin** cung cấp biểu mẫu Create, lịch sử tác vụ và chạy các action tạo tài nguyên.
-- **TechDocs plugin** cung cấp trình đọc tài liệu; backend TechDocs phục vụ nội dung đã build.
-- **Plugin DevOps khác** bổ sung dữ liệu hoặc thao tác liên quan như trạng thái build, deployment, giám sát và quản lý hạ tầng.
+- **Catalog plugin** provides the discovery screen and entity detail pages; Catalog backend processes metadata.
+- **Scaffolder plugin** provides the Create form, task history, and executes resource-creation actions.
+- **TechDocs plugin** provides the documentation reader; TechDocs backend serves built content.
+- **Other DevOps plugins** add relevant data or actions such as build status, deployments, monitoring, and infrastructure management.
 
-Plugin có thể là **frontend plugin** (trang, thành phần React, extension, API phía giao diện), **backend plugin/module** (API, logic kết nối dịch vụ, xử lý nền) hoặc phối hợp cả hai. Một module backend có thể bổ sung processor cho Catalog, action cho Scaffolder hoặc điểm mở rộng được hệ thống plugin hỗ trợ. Trên giao diện entity, plugin có thể gắn thêm tab/card theo điều kiện và cấu hình của ứng dụng.
+A plugin can be a **frontend plugin** (pages, React components, extensions, frontend APIs), a **backend plugin/module** (APIs, service integration logic, background processing), or a combination of both. A backend module can add processors to the Catalog, actions to Scaffolder, or extension points supported by the plugin system. On the entity UI, plugins can conditionally attach tabs or cards based on app configuration.
 
-Ví dụ, một plugin CI/CD có thể dùng liên kết repository hoặc annotation của `payment-api` để tìm pipeline tương ứng; plugin Kubernetes có thể dựa vào annotation, namespace và cấu hình cluster để hiển thị workloads. **Trang entity cung cấp ngữ cảnh**, còn mỗi plugin vẫn cần quyền truy cập, cấu hình, API và ánh xạ dữ liệu riêng.
+For example, a CI/CD plugin can use `payment-api`'s repository link or annotation to find the matching pipeline; a Kubernetes plugin can use annotations, namespaces, and cluster configurations to show workloads. **The entity page supplies context**, while each plugin still requires its own access permissions, configuration, APIs, and data mappings.
 
-Các phiên bản Backstage có cách cấu hình frontend và backend khác nhau. Frontend system mới dùng plugin và extension; backend system mới dùng backend plugin, module, service và extension point. Do đó, khi viết plugin, cần theo đúng API của phiên bản Backstage đang triển khai; không giả định rằng một ví dụ cấu hình plugin từ kiến trúc cũ áp dụng nguyên vẹn cho ứng dụng mới.
+Backstage versions vary in how frontend and backend plugins are configured. The new frontend system uses plugins and extensions; the new backend system uses backend plugins, modules, services, and extension points. Therefore, when writing plugins, follow the exact APIs of the Backstage version you are deploying; do not assume a plugin config snippet from an older architecture applies unchanged to a newer app.
 
-### Ranh giới trách nhiệm cần nhớ
+### Responsibility Boundaries to Remember
 
-| Nhu cầu | Thành phần nên chịu trách nhiệm | Không nên suy diễn |
+| Need | Responsible Component | Do Not Assume |
 | --- | --- | --- |
-| Xác định ai sở hữu dịch vụ | `Component.spec.owner` và quan hệ Catalog | Owner tự động có quyền admin ở các hệ thống |
-| Tạo repository đúng cấu trúc | Template + Scaffolder actions + Git integration | Mọi Template đều có thể publish |
-| Đăng ký dịch vụ sau khi tạo | `catalog:register` hoặc cơ chế đăng ký Catalog khác | Repository mới luôn xuất hiện trong Catalog |
-| Hiển thị hướng dẫn vận hành | Annotation Catalog + TechDocs build/storage/reader | Chỉ thêm annotation là Docs hiện đầy đủ |
-| Xem pipeline và workload thực | Plugin tương ứng + API + thông tin ánh xạ | Catalog tự theo dõi trạng thái runtime |
-| Kiểm soát truy cập portal, action và tài liệu | Auth, permissions, identity, cấu hình tích hợp và storage | `spec.owner` thay thế chính sách phân quyền |
+| Identify who owns a service | `Component.spec.owner` and Catalog relations | Owners automatically have admin permissions in other systems |
+| Create a properly structured repository | Template + Scaffolder actions + Git integration | Every Template can publish out of the box |
+| Register a service after creation | `catalog:register` or another Catalog ingestion mechanism | New repositories always appear in the Catalog |
+| Display operational guides | Catalog annotation + TechDocs build/storage/reader | Adding the annotation alone renders full Docs |
+| View real pipelines and workloads | Matching plugin + API + mapping metadata | Catalog tracks runtime status itself |
+| Control access to portal, actions, and docs | Auth, permissions, identity, integration and storage configs | `spec.owner` replaces authorization policies |
 
-## 7. Tình huống thực hành: một dịch vụ mới đi vào sử dụng
+## 7. Practical Scenario: A New Service Going Live
 
-Giả sử công ty muốn các nhóm có thể tự tạo Spring Boot service theo chuẩn chung.
+Suppose a company wants teams to self-serve standardized Spring Boot services.
 
-**Giai đoạn thiết lập của platform team:** chuẩn bị entity `Group` cho các đội; xây Template với skeleton có `catalog-info.yaml`, `mkdocs.yml` và hướng dẫn vận hành ban đầu; cài Catalog, Scaffolder, TechDocs cùng các plugin cần thiết; cấu hình tích hợp Git, action và quyền; chuẩn bị pipeline build/publish TechDocs. Nếu cần quan sát deployment, tích hợp thêm plugin Kubernetes/CI/CD và các annotation hoặc cấu hình liên kết.
+**Platform team setup phase:** Prepare `Group` entities for teams; build a Template whose skeleton includes `catalog-info.yaml`, `mkdocs.yml`, and initial operational guides; install Catalog, Scaffolder, TechDocs, and required plugins; configure Git integrations, actions, and permissions; set up the TechDocs build/publish pipeline. If deployment visibility is needed, integrate Kubernetes/CI/CD plugins and matching annotations or link configs.
 
-**Giai đoạn lập trình viên tự phục vụ:** người dùng vào Create và nhập tên `payment-api`, repository, đội sở hữu; Scaffolder chạy các action, tạo mã nguồn và đăng ký Catalog. Nhóm bắt đầu bổ sung code, tài liệu, API entity và các quan hệ cần thiết. Catalog trở thành địa chỉ để người khác tìm ra dịch vụ và đội phụ trách; TechDocs cung cấp hướng dẫn sử dụng và runbook; các plugin vận hành hiển thị dữ liệu từ hệ thống thật.
+**Developer self-service phase:** A user visits Create and enters `payment-api`, repository details, and owning team; Scaffolder runs actions, generates source code, and registers in the Catalog. The team adds code, docs, API entities, and needed relations. The Catalog becomes where others discover the service and responsible team; TechDocs provides usage guides and runbooks; operational plugins surface data from real systems.
 
-**Giai đoạn thay đổi và bảo trì:** khi owner chuyển sang nhóm khác, sửa metadata nguồn và để Catalog đồng bộ. Khi tài liệu thay đổi, cập nhật Markdown và chạy lại pipeline docs. Khi công cụ CI/CD đổi, sửa hoặc thay plugin/tích hợp. Bốn phần liên quan nhau bằng định danh và cấu hình, nhưng mỗi phần có chu kỳ cập nhật riêng.
+**Change and maintenance phase:** When ownership transfers to another team, update source metadata and let the Catalog sync. When documentation changes, update Markdown and rerun the docs pipeline. When CI/CD tools change, update or swap plugins/integrations. The four parts connect through shared identifiers and configs, yet each maintains its own update cadence.
 
-### Các lỗi thường gặp khi ghép nối
+### Common Integration Troubleshooting
 
-| Hiện tượng | Nơi nên kiểm tra trước | Hướng xử lý |
+| Symptom | Where to Check First | Remediation |
 | --- | --- | --- |
-| Template không thấy ở `/create` | Template entity, Location, trạng thái xử lý Catalog, quyền hiển thị | Đăng ký/refresh template, kiểm tra `kind` và plugin Scaffolder |
-| Tạo repo thành công nhưng không thấy Component | Log task Scaffolder, action `catalog:register`, đường dẫn `catalog-info.yaml` | Kiểm tra output URL, lỗi xử lý entity và quyền truy cập repository |
-| Component có nhưng không thấy Docs | Annotation `backstage.io/techdocs-ref`, `mkdocs.yml`, TechDocs plugin | Sửa nguồn docs, bảo đảm frontend TechDocs được tích hợp vào entity page |
-| Có tab Docs nhưng lỗi tải trang | Job build/publish, storage, cấu hình `techdocs-backend` và quyền đọc | Chạy lại pipeline docs, kiểm tra đường dẫn và storage |
-| Trang entity không có trạng thái CI/Kubernetes | Cấu hình plugin, credential, annotation/labels hoặc ánh xạ entity | Kết nối đúng hệ thống và đối tượng vận hành |
-| Owner hiện đúng nhưng thao tác bị từ chối | Identity và Backstage permission policy hoặc quyền phía hệ thống đích | Kiểm tra quyền thực tế; không dùng owner metadata để suy quyền |
+| Template does not appear at `/create` | Template entity, Location, Catalog processing status, visibility permissions | Register/refresh template, verify `kind` and Scaffolder plugin |
+| Repo created successfully but Component missing | Scaffolder task logs, `catalog:register` action, `catalog-info.yaml` path | Inspect output URL, entity processing errors, and repo read permissions |
+| Component exists but Docs are missing | `backstage.io/techdocs-ref` annotation, `mkdocs.yml`, TechDocs plugin | Fix docs source, ensure TechDocs frontend is mounted on the entity page |
+| Docs tab exists but page fails to load | Build/publish job, storage, `techdocs-backend` config, and read permissions | Rerun docs pipeline, verify paths and storage access |
+| Entity page lacks CI/Kubernetes status | Plugin config, credentials, annotations/labels, or entity mappings | Connect the right system and operational objects |
+| Owner displays correctly yet action is denied | Identity and Backstage permission policy or target system permissions | Verify actual permissions; never infer permissions from owner metadata |
 
-Các lỗi trên cần được chẩn đoán theo ranh giới thành phần. Ví dụ, khi Docs không mở được, việc sửa `spec.owner` sẽ không giải quyết lỗi build hoặc storage của TechDocs.
+Diagnose these failures along component boundaries. For instance, when Docs fail to open, editing `spec.owner` will not fix a TechDocs build or storage issue.
 
-## 8. Thiết kế cổng thông tin Backstage có thể mở rộng
+## 8. Designing an Extensible Backstage Portal
 
-Để giữ trải nghiệm tự phục vụ nhất quán, platform team nên quy ước cách đặt tên entity, namespace, owner, lifecycle, annotation và cấu trúc skeleton; đưa các quy ước đó vào Template để những dịch vụ mới tự mang metadata chuẩn. Việc áp dụng quy ước vào Template chỉ kiểm soát tốt **luồng tạo mới**, nên những repository cũ vẫn cần cơ chế khai báo, nhập và cải thiện Catalog riêng.
+To keep the self-service experience consistent, the platform team should standardize entity naming, namespaces, owners, lifecycles, annotations, and skeleton layouts; embed those conventions into Templates so new services carry standard metadata automatically. Enforcing conventions in Templates only covers **new creation flows**, so existing repositories still require dedicated onboarding, ingestion, and Catalog remediation processes.
 
-Thiết lập kiểm soát truy cập cũng phải đi qua nhiều lớp: danh tính người dùng, Backstage permission framework, quyền API backend, quyền Git provider, credential dùng khi Scaffolder chạy action, khả năng truy cập cụm hạ tầng và nơi lưu TechDocs. Không gắn quyền runtime trực tiếp với `spec.owner` nếu chưa có chính sách và cơ chế xác thực/ủy quyền độc lập.
+Access control must span multiple layers: user identity, Backstage permission framework, backend API permissions, Git provider permissions, credentials used when Scaffolder executes actions, infrastructure cluster access, and TechDocs storage. Never tie runtime privileges directly to `spec.owner` without independent policies and authentication/authorization checks.
 
-Có thể đánh giá portal theo những dấu hiệu đo lường được: tỷ lệ dịch vụ có `owner` hợp lệ, tỷ lệ entity có Docs truy cập được, tỷ lệ Template task hoàn tất, thời gian từ “Create” đến khi Component xuất hiện, và mức độ bao phủ các plugin vận hành. Đây là những thước đo riêng cho từng lớp, giúp tìm đúng điểm nghẽn thay vì coi portal là một màn hình duy nhất.
+You can evaluate the portal using measurable indicators: percentage of services with valid `owner`, percentage of entities with accessible Docs, Template task completion rate, time from "Create" to Component visibility, and coverage of operational plugins. These layer-specific metrics pinpoint bottlenecks instead of treating the portal as a monolithic screen.
 
-## 9. Bài tập kiểm chứng hiểu biết
+## 9. Knowledge Verification Exercise
 
-Hãy phác thảo quy trình tạo `inventory-service` bằng Backstage, với yêu cầu repository có tài liệu vận hành, entity `Component` thuộc `inventory-team` và có trang xem pipeline.
+Sketch the workflow to create `inventory-service` with Backstage, requiring a repository with operational docs, a `Component` entity owned by `inventory-team`, and a pipeline status view.
 
-1. Xác định những file phải có trong skeleton; nêu nơi khai báo owner và annotation TechDocs.
-2. Chỉ ra action nào tạo repository, action nào đưa Component vào Catalog và bước nào build/publish Docs.
-3. Phân biệt các dữ liệu Catalog lưu với dữ liệu plugin CI/CD cần gọi từ provider bên ngoài.
-4. Giải thích điều gì xảy ra nếu `catalog:register` bị bỏ khỏi template hoặc `techdocs.builder: external` được bật nhưng pipeline chưa publish tài liệu.
-5. Mô tả cách kiểm tra quyền của người dùng muốn tạo repository và truy cập tài liệu của dịch vụ.
+1. List the files required in the skeleton; specify where owner and the TechDocs annotation are declared.
+2. Identify which action creates the repository, which action registers the Component in the Catalog, and which step builds/publishes Docs.
+3. Distinguish data stored by the Catalog from data the CI/CD plugin must fetch from an external provider.
+4. Explain what happens if `catalog:register` is omitted from the template or if `techdocs.builder: external` is enabled before the pipeline publishes docs.
+5. Describe how to verify permissions for a user who wants to create a repository and read the service's documentation.
 
-**Tiêu chí đạt:** người học vẽ được luồng Template → Repository → Catalog → TechDocs/plugins, xác định được entity làm điểm nối, nêu rõ các bước cần cấu hình và giải thích vì sao quyền sở hữu trong metadata khác với quyền truy cập thực tế.
+**Completion criteria:** Learners can trace Template → Repository → Catalog → TechDocs/plugins, identify the entity acting as the anchor, state required configuration steps, and explain why metadata ownership differs from actual access permissions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Backstage: Software Catalog – Entity Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage: Well-known Relations between Catalog Entities](https://backstage.io/docs/features/software-catalog/well-known-relations/)

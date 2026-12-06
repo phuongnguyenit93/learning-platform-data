@@ -1,28 +1,28 @@
-# Quản lý tác vụ và theo dõi kết quả tự động hóa
+# Managing Tasks and Tracking Automation Results
 
-> **Chương:** API và tự động hóa. **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành, gồm hosted/proxy/group repository, Maven, npm, Docker registry, retention, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** API and Automation. **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — operating Sonatype Nexus Repository to manage, distribute, and govern artifacts across build/release pipelines, covering hosted/proxy/group repositories, Maven, npm, Docker registry, retention, access permissions, CI/CD, backup, and troubleshooting.
 
-## 1. Bài toán: tự động hóa bảo trì nhưng phải biết việc đã hoàn tất
+## 1. Problem Statement: Automating Maintenance While Confirming Completion
 
-Một tổ chức vận hành Nexus Repository với hàng chục repository Maven, npm, NuGet, Docker và Raw. Nhóm platform cần chạy các tác vụ định kỳ như cleanup, reconcile metadata, rebuild browse/search index hoặc bảo trì repository. Tạo task thủ công trên UI cho từng môi trường gây sai lệch cấu hình; gọi API chạy task mà không kiểm tra kết quả lại khiến pipeline báo thành công dù task thất bại ở phía server.
+An organization operates Nexus Repository with dozens of Maven, npm, NuGet, Docker, and Raw repositories. The platform team needs to run periodic tasks such as cleanup, metadata reconciliation, browse/search index rebuilds, or repository maintenance. Creating tasks manually in the UI per environment causes configuration drift; calling an API to run a task without checking the outcome causes pipelines to report success even when the task fails server-side.
 
-REST API của Nexus cho phép liệt kê, tạo, cập nhật, chạy, dừng và xóa scheduled task. Tự động hóa đúng cần quản lý cả vòng đời cấu hình lẫn kết quả chạy: xác định đúng task type, lấy template, cấu hình frequency, lưu task ID, kích hoạt, theo dõi state/result, thu thập log/metric và xử lý lỗi.
+The Nexus REST API lets you list, create, update, run, stop, and delete scheduled tasks. Proper automation manages both the configuration lifecycle and execution outcomes: identifying the exact task type, fetching the template, configuring frequency, storing the task ID, triggering execution, tracking state/result, collecting logs/metrics, and handling errors.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Khám phá REST API và task templates đúng với phiên bản Nexus đang chạy.
-2. Liệt kê/lọc task, đọc trạng thái và nhận diện task đang chạy hoặc đã thất bại.
-3. Tạo/cập nhật task với frequency manual, once, hourly, daily, weekly, monthly hoặc cron.
-4. Chạy/dừng task bằng API và hiểu HTTP response của từng thao tác.
-5. Xây dựng workflow theo dõi task bằng ID, polling có giới hạn và lưu execution record.
-6. Bảo vệ API credential, phân quyền tối thiểu và tránh chạy trùng task phá hoại.
-7. Giám sát automation qua log, status/metrics endpoint và alert.
+1. Discover the REST API and task templates matching your running Nexus version.
+2. List/filter tasks, read statuses, and identify running or failed tasks.
+3. Create/update tasks with `manual`, `once`, `hourly`, `daily`, `weekly`, `monthly`, or `cron` frequency.
+4. Run/stop tasks via API and understand the HTTP response of each operation.
+5. Build a workflow that tracks tasks by ID, polls within bounds, and stores execution records.
+6. Protect API credentials, apply least privilege, and avoid duplicate execution of destructive tasks.
+7. Monitor automation through logs, status/metrics endpoints, and alerts.
 
-Tên host, task, type ID, repository và giá trị cấu hình là ví dụ. API contract của instance đang vận hành là nguồn quyết định cuối cùng.
+Hostnames, task names, type IDs, repositories, and configuration values are examples. The running instance's API contract is the final authority.
 
-## 2. Kiến trúc điều khiển automation
+## 2. Automation Control Architecture
 
-Một task trong Nexus có hai phần: **định nghĩa** (type, cấu hình, lịch chạy, enabled) và **execution** (trạng thái hiện tại, lần chạy gần nhất, kết quả, thông điệp). API quản lý cả hai phần nhưng request chạy task thường hoàn tất trước khi công việc nền kết thúc.
+A Nexus task has two parts: its **definition** (type, configuration, schedule, enabled state) and its **execution** (current state, last run, result, message). The API manages both parts, though a run request normally finishes before background work completes.
 
 ```mermaid
 flowchart TD
@@ -39,41 +39,41 @@ flowchart TD
     H -- "Unexpected state" --> K["Inspect task schedule and history"]
 ```
 
-Đừng đồng nhất HTTP 204 từ Run endpoint với kết quả task thành công. 204 cho biết yêu cầu chạy đã được chấp nhận; phải theo dõi task tới trạng thái/kết quả cuối và đối chiếu log khi cần.
+Do not equate an HTTP `204` from the Run endpoint with a successful task outcome. `204` indicates the run request was accepted; you must track the task to its final state/result and cross-check logs when needed.
 
-## 3. REST API, Swagger và quyền truy cập
+## 3. REST API, Swagger, and Access Permissions
 
-### 3.1. API base path
+### 3.1. API Base Path
 
-Với Nexus Repository 3, REST API thường có base path:
+For Nexus Repository 3, the REST API typically uses the base path:
 
 ```text
 https://nexus.example.internal/service/rest/v1/
 ```
 
-Tài liệu OpenAPI theo đúng instance có thể lấy từ:
+The instance-specific OpenAPI document can be retrieved from:
 
 ```text
 https://nexus.example.internal/service/rest/swagger.json
 ```
 
-Swagger UI có trong Nexus, thường ở Settings → System → API. Tài liệu instance giúp kiểm tra endpoint, schema, required fields và response code của đúng phiên bản. Từ Nexus Repository 3.81.0, Jetty 12 áp dụng URL parsing nghiêm ngặt hơn; query parameter chứa ký tự đặc biệt cần percent-encode theo RFC 3986. Xem [Automation](https://help.sonatype.com/en/automation.html).
+Swagger UI is available in Nexus, typically under **Settings → System → API**. Instance docs let you verify endpoints, schemas, required fields, and response codes for your exact version. Starting in Nexus Repository 3.81.0, Jetty 12 enforces stricter URL parsing; query parameters containing special characters must be percent-encoded per RFC 3986. See [Automation](https://help.sonatype.com/en/automation.html).
 
-### 3.2. Xác thực và least privilege
+### 3.2. Authentication and Least Privilege
 
-Task API cần quyền phù hợp để view/create/update/delete task. Tài liệu Tasks nêu privilege nexus-tasks cho truy cập cấu hình task. Endpoint cụ thể vẫn có thể yêu cầu privilege khác tùy thao tác và phiên bản.
+The Task API requires appropriate permissions to view/create/update/delete tasks. Tasks documentation notes the `nexus-tasks` privilege for task configuration access. Specific endpoints may still require distinct privileges depending on the operation and version.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Dùng service account riêng cho automation; không dùng tài khoản admin mặc định.
-- Cấp privilege vừa đủ cho workflow: đọc task, tạo/cập nhật task hoặc chạy task theo trách nhiệm.
-- Bảo vệ token/password bằng CI secret store hoặc vault.
-- Không ghi Authorization header, password hoặc token vào log.
-- Dùng HTTPS với certificate chain được tin cậy.
-- Rotate/revoke credential theo quy trình quản trị.
-- Tách credential read-only monitoring khỏi credential có thể sửa/xóa task.
+- Use a dedicated service account for automation; never use the default admin account.
+- Grant only the privileges needed for the workflow: reading tasks, creating/updating tasks, or running tasks by responsibility.
+- Protect tokens/passwords in a CI secret store or vault.
+- Never write `Authorization` headers, passwords, or tokens to logs.
+- Use HTTPS with a trusted certificate chain.
+- Rotate/revoke credentials per governance procedures.
+- Separate read-only monitoring credentials from credentials that can modify or delete tasks.
 
-Ví dụ đặt thông tin xác thực vào environment của runner:
+Example setting credentials in a runner environment:
 
 ```bash
 export NEXUS_URL="https://nexus.example.internal"
@@ -81,29 +81,29 @@ export NEXUS_USER="ci-task-operator"
 export NEXUS_PASSWORD="$SECRET_FROM_CI"
 ```
 
-Trong pipeline thật, SECRET_FROM_CI phải được inject từ secret manager; không commit giá trị hoặc echo ra console. Không đặt secret trực tiếp trong URL query string vì URL có thể bị ghi log.
+In real pipelines, `SECRET_FROM_CI` must be injected from a secret manager; never commit values or echo them to the console. Never place secrets directly in URL query strings, as URLs can be logged.
 
-### 3.3. Task API và task-specific payload
+### 3.3. Task API and Task-Specific Payloads
 
-Task API cung cấp các endpoint chung, nhưng payload phụ thuộc task type. Trước khi tạo task, lấy task template và dùng đúng field do instance trả về. Không tự đoán tên field, enum, repository ID hoặc default value từ ví dụ của phiên bản khác.
+The Task API exposes generic endpoints, while payloads depend on the task type. Before creating a task, fetch the task template and use the exact fields returned by the instance. Never guess field names, enums, repository IDs, or default values from examples for another version.
 
-## 4. Khám phá task và templates
+## 4. Discovering Tasks and Templates
 
-Các endpoint chính:
+Primary endpoints:
 
-| Method | Endpoint | Mục đích |
+| Method | Endpoint | Purpose |
 | --- | --- | --- |
-| GET | /service/rest/v1/tasks | Liệt kê task |
-| GET | /service/rest/v1/tasks/{id} | Lấy task theo ID |
-| GET | /service/rest/v1/tasks/templates | Liệt kê template |
-| GET | /service/rest/v1/tasks/templates/{typeId} | Lấy template của một type |
-| POST | /service/rest/v1/tasks | Tạo task |
-| PUT | /service/rest/v1/tasks/{taskId} | Cập nhật task |
-| POST | /service/rest/v1/tasks/{id}/run | Chạy task |
-| POST | /service/rest/v1/tasks/{id}/stop | Yêu cầu dừng task |
-| DELETE | /service/rest/v1/tasks/{id} | Xóa định nghĩa task |
+| `GET` | `/service/rest/v1/tasks` | List tasks |
+| `GET` | `/service/rest/v1/tasks/{id}` | Get task by ID |
+| `GET` | `/service/rest/v1/tasks/templates` | List templates |
+| `GET` | `/service/rest/v1/tasks/templates/{typeId}` | Get template for a type |
+| `POST` | `/service/rest/v1/tasks` | Create task |
+| `PUT` | `/service/rest/v1/tasks/{taskId}` | Update task |
+| `POST` | `/service/rest/v1/tasks/{id}/run` | Run task |
+| `POST` | `/service/rest/v1/tasks/{id}/stop` | Request task stop |
+| `DELETE` | `/service/rest/v1/tasks/{id}` | Delete task definition |
 
-### 4.1. Liệt kê task
+### 4.1. Listing Tasks
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -112,7 +112,7 @@ curl --fail-with-body --silent --show-error \
   "$NEXUS_URL/service/rest/v1/tasks"
 ```
 
-Có thể lọc theo type:
+Can filter by `type`:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -121,7 +121,7 @@ curl --fail-with-body --silent --show-error \
   "$NEXUS_URL/service/rest/v1/tasks?type=assetBlob.cleanup"
 ```
 
-Ví dụ response:
+Sample response:
 
 ```json
 {
@@ -141,21 +141,21 @@ Ví dụ response:
 }
 ```
 
-Các trường quan trọng:
+Key fields:
 
-- id: định danh task; lưu lại để chạy/đọc/cập nhật.
-- name: tên hiển thị do quản trị viên đặt.
-- type: task type ID; dùng để tìm template.
-- currentState: trạng thái scheduler/execution hiện tại.
-- lastRunResult: kết quả lần chạy gần nhất.
-- lastRun: thời điểm chạy gần nhất.
-- nextRun: lần chạy theo lịch tiếp theo.
-- message: thông tin bổ sung nếu có.
-- continuationToken: token tiếp tục khi kết quả được phân trang.
+- `id`: task identifier; save it to run, read, or update the task.
+- `name`: display name assigned by an administrator.
+- `type`: task type ID; used to look up the template.
+- `currentState`: current scheduler/execution state.
+- `lastRunResult`: result of the most recent run.
+- `lastRun`: timestamp of the most recent run.
+- `nextRun`: next scheduled run.
+- `message`: additional details if available.
+- `continuationToken`: continuation token when results are paginated.
 
-Nếu response có continuationToken khác null, làm theo contract trong OpenAPI của instance để lấy trang tiếp theo; không giả định danh sách luôn đầy đủ trong một request. Không tự ghép tham số pagination nếu API của phiên bản không khai báo.
+If the response has a non-null `continuationToken`, follow your instance's OpenAPI contract to fetch subsequent pages; never assume the list is complete in one request. Do not invent pagination parameters if not declared by your version's API.
 
-### 4.2. Lấy task theo ID
+### 4.2. Getting a Task by ID
 
 ```bash
 TASK_ID="3f0173a8-c379-44c3-8ba3-2f0d0290bbfa"
@@ -166,9 +166,9 @@ curl --fail-with-body --silent --show-error \
   "$NEXUS_URL/service/rest/v1/tasks/$TASK_ID"
 ```
 
-Dùng endpoint này sau khi Run để theo dõi tiến trình. Task list phù hợp inventory; GET theo ID phù hợp poll một execution đã được kích hoạt.
+Use this endpoint after Run to monitor progress. Task list is for inventory; `GET` by ID is for polling a triggered execution.
 
-### 4.3. Lấy templates trước khi tạo task
+### 4.3. Fetching Templates Before Creating a Task
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -177,7 +177,7 @@ curl --fail-with-body --silent --show-error \
   "$NEXUS_URL/service/rest/v1/tasks/templates"
 ```
 
-Lấy một template cụ thể:
+Fetching a specific template:
 
 ```bash
 TASK_TYPE="tags.cleanup"
@@ -187,17 +187,17 @@ curl --fail-with-body --silent --show-error \
   "$NEXUS_URL/service/rest/v1/tasks/templates/$TASK_TYPE"
 ```
 
-Template mô tả field task type yêu cầu, kiểu dữ liệu, giá trị mặc định và field đặc thù. Với Cleanup, Repair, Rebuild hoặc task plugin, cấu hình khác nhau. Lấy template trước khi tạo/cập nhật thay vì sao chép payload từ bài blog cũ.
+Templates describe required fields for the task type, data types, defaults, and specialized fields. Cleanup, Repair, Rebuild, and plugin tasks all have different configurations. Fetch the template before creating/updating rather than copying payloads from old blog posts.
 
-## 5. Tạo task qua REST API
+## 5. Creating Tasks via REST API
 
-API tạo task được Sonatype ghi nhận từ Nexus Repository 3.70.0. Endpoint:
+The task creation API is documented by Sonatype starting in Nexus Repository 3.70.0. Endpoint:
 
 ```text
 POST /service/rest/v1/tasks
 ```
 
-Payload task thường chứa type, name, enabled, frequency và các field đặc thù theo template. Ví dụ dưới đây minh họa cấu trúc cơ bản; phần task-specific phải lấy từ template của instance:
+Task payloads typically include `type`, `name`, `enabled`, `frequency`, and task-specific fields from the template. The example below illustrates the basic structure; task-specific fields must come from your instance's template:
 
 ```json
 {
@@ -213,11 +213,11 @@ Payload task thường chứa type, name, enabled, frequency và các field đ�
 }
 ```
 
-Đây là skeleton để giải thích frequency. Nếu template trả về field bắt buộc khác, phải thêm đúng field đó. Ví dụ tags.cleanup có thể cần field riêng tùy phiên bản; không gửi payload trên như cấu hình production hoàn chỉnh.
+This is a skeleton illustrating `frequency`. If the template returns additional required fields, supply those exact fields. For example, `tags.cleanup` may require version-specific fields; do not send the payload above as a complete production config.
 
-### 5.1. Tạo task bằng curl
+### 5.1. Creating a Task with `curl`
 
-Lưu request body thành file JSON được review, sau đó gửi:
+Save the reviewed request body as a JSON file, then send it:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -229,57 +229,57 @@ curl --fail-with-body --silent --show-error \
   "$NEXUS_URL/service/rest/v1/tasks"
 ```
 
-Tài liệu Sonatype minh họa create/update với header NX-ANTI-CSRF-TOKEN và X-Nexus-UI. Một số request từ UI cần các header này; API contract và cách xác thực của instance quyết định header nào cần thiết. Dùng đúng Swagger/example do instance cung cấp, không copy token CSRF tĩnh từ ví dụ. CSRF token không phải API credential.
+Sonatype documentation illustrates create/update examples with `NX-ANTI-CSRF-TOKEN` and `X-Nexus-UI` headers. Some UI-originated requests require these headers; the instance's API contract and auth mechanism determine which headers are needed. Use the exact Swagger/examples provided by your instance and never copy static CSRF tokens from examples. A CSRF token is not an API credential.
 
-### 5.2. Tạo theo kiểu idempotent
+### 5.2. Idempotent Creation
 
-REST create không nên được gọi lặp mỗi lần pipeline chạy nếu task đã tồn tại. Nếu tạo trùng task, scheduler có thể chạy nhiều bản cleanup/rebuild giống nhau.
+REST create should not be called blindly on every pipeline run if the task already exists. Creating duplicate tasks can cause the scheduler to run multiple identical cleanup/rebuild jobs.
 
-Workflow reconcile an toàn:
+Safe reconciliation workflow:
 
-1. GET task list.
-2. Tìm task theo tên convention ổn định và type ID.
-3. Nếu chưa có, lấy template rồi POST create.
-4. Lưu task ID vào configuration/state store.
-5. Nếu đã có, GET task theo ID và so sánh desired configuration.
-6. Chỉ PUT update khi cấu hình thực sự khác.
-7. Không tạo task mới chỉ vì request create trước đó timeout; tìm lại task theo name/type trước khi retry.
+1. `GET` task list.
+2. Search for the task by stable naming convention and type ID.
+3. If missing, fetch template and `POST` create.
+4. Persist the task ID in your configuration/state store.
+5. If present, `GET` task by ID and compare against desired configuration.
+6. `PUT` update only when configuration actually differs.
+7. Never create a new task solely because a prior create request timed out; search by name/type before retrying.
 
-Tên task không thay thế task ID. Hai task khác nhau có thể dùng cùng display name; automation nên duy trì mapping giữa task name, type, ID, environment và owner.
+A task name does not replace a task ID. Two distinct tasks can share a display name; automation should maintain a mapping between task name, type, ID, environment, and owner.
 
-## 6. Cấu hình lịch chạy
+## 6. Configuring Run Schedules
 
-Task API dùng field frequency. Các schedule được Sonatype liệt kê:
+The Task API uses the `frequency` field. Schedules listed by Sonatype:
 
-| Schedule | Ý nghĩa |
+| Schedule | Meaning |
 | --- | --- |
-| manual | Chỉ chạy thủ công/API |
-| once | Chạy một lần vào thời điểm bắt đầu |
-| hourly | Lặp theo giờ |
-| daily | Lặp hằng ngày |
-| weekly | Lặp theo ngày trong tuần |
-| monthly | Lặp theo ngày trong tháng |
-| cron | Lịch theo CRON expression; tương ứng Advanced trong UI |
+| `manual` | Run manually or via API only |
+| `once` | Run once at the start time |
+| `hourly` | Repeat hourly |
+| `daily` | Repeat daily |
+| `weekly` | Repeat on specified days of the week |
+| `monthly` | Repeat on specified days of the month |
+| `cron` | Schedule via CRON expression; corresponds to Advanced in the UI |
 
-Các thuộc tính thường gặp:
+Common properties:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| schedule | Kiểu lịch |
-| startDate | Unix timestamp milliseconds cho thời điểm bắt đầu; không áp dụng với manual |
-| timeZoneOffset | Offset timezone; mặc định GMT/0 nếu không truyền |
-| recurringDays | Các ngày lặp; weekly dùng 1–7, monthly dùng 1–31 theo tài liệu |
-| cronExpression | CRON expression khi schedule là cron |
+| `schedule` | Schedule type |
+| `startDate` | Unix timestamp in milliseconds for start time; not applicable to `manual` |
+| `timeZoneOffset` | Timezone offset; defaults to GMT/0 if omitted |
+| `recurringDays` | Recurring days; `weekly` uses 1–7, `monthly` uses 1–31 per documentation |
+| `cronExpression` | CRON expression when `schedule` is `cron` |
 
-### 6.1. Chú ý timezone
+### 6.1. Timezone Considerations
 
-Không mặc định task chạy theo timezone người thao tác hoặc browser. Tài liệu API nêu mặc định GMT (0) nếu không truyền timezone offset. Với hệ thống tại Việt Nam, nếu muốn schedule theo giờ địa phương, truyền +07:00 nếu instance chấp nhận và xác minh trên UI/GET task.
+Never assume tasks run in the operator's or browser's local timezone. API documentation states GMT (`0`) is the default if `timeZoneOffset` is omitted. For systems in Vietnam, if you want local-time scheduling, pass `+07:00` if accepted by the instance and verify in the UI/`GET` task response.
 
-Lịch once không có nghĩa chạy ngay lập tức nếu startDate đặt ở tương lai. Với manual, dùng endpoint Run để kích hoạt khi cần.
+A `once` schedule does not run immediately if `startDate` is in the future. For `manual`, use the Run endpoint when execution is needed.
 
-### 6.2. Cron expression
+### 6.2. Cron Expressions
 
-Ví dụ cấu hình theo kiểu Quartz CRON được UI/API Nexus minh họa:
+Example Quartz CRON configuration illustrated by the Nexus UI/API:
 
 ```json
 {
@@ -289,21 +289,21 @@ Ví dụ cấu hình theo kiểu Quartz CRON được UI/API Nexus minh họa:
 }
 ```
 
-Ví dụ biểu đạt chạy lúc 02:00 theo timezone cấu hình. Xác nhận cú pháp CRON và timezone với template/help của phiên bản; đừng lấy biểu thức cron 5 field của Linux rồi mặc định tương thích với Quartz 6 field. Kiểm tra nextRun sau khi lưu task.
+This expression runs at 02:00 in the configured timezone. Verify CRON syntax and timezone handling against your version's template/help; do not copy a 5-field Linux cron expression and assume compatibility with 6-field Quartz syntax. Check `nextRun` after saving the task.
 
-### 6.3. Lịch bảo trì và tác động vận hành
+### 6.3. Maintenance Windows and Operational Impact
 
-Tránh đặt nhiều task nặng chạy đồng thời như blob cleanup, rebuild index, compaction/maintenance và backup. Trước khi lên lịch:
+Avoid scheduling heavy tasks simultaneously, such as blob cleanup, index rebuilds, compaction/maintenance, and backups. Before scheduling:
 
-- Kiểm tra task chạy lâu trong giờ cao điểm.
-- Tránh overlap với backup/restore hoặc migration.
-- Đặt cửa sổ bảo trì và owner.
-- Xem tác động task trên blob store, database, CPU, heap và I/O.
-- Với task ảnh hưởng dữ liệu, chạy thử trên staging và review release note.
+- Check whether long-running tasks overlap peak hours.
+- Avoid overlapping backup/restore or migration windows.
+- Assign a maintenance window and owner.
+- Assess task impact on blob stores, database, CPU, heap, and I/O.
+- For data-modifying tasks, test on staging and review release notes.
 
-## 7. Chạy, theo dõi và dừng task
+## 7. Running, Tracking, and Stopping Tasks
 
-### 7.1. Chạy task
+### 7.1. Running a Task
 
 Endpoint:
 
@@ -311,7 +311,7 @@ Endpoint:
 POST /service/rest/v1/tasks/{id}/run
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl --include --silent --show-error \
@@ -320,21 +320,21 @@ curl --include --silent --show-error \
   "$NEXUS_URL/service/rest/v1/tasks/$TASK_ID/run"
 ```
 
-Tài liệu Tasks API minh họa response 204 No Content. Response này chỉ xác nhận yêu cầu Run được chấp nhận; không chứa kết quả cuối cùng của task.
+Tasks API documentation shows a `204 No Content` response. This response confirms only that the Run request was accepted; it does not contain the final task outcome.
 
-### 7.2. Theo dõi execution
+### 7.2. Tracking Execution
 
-Sau Run, gọi GET task theo ID và đọc:
+After Run, call `GET` task by ID and inspect:
 
-- currentState: task đang WAITING, RUNNING hoặc trạng thái tương ứng của phiên bản.
-- lastRunResult: kết quả lần chạy cuối khi có.
-- lastRun: thời điểm chạy gần nhất.
-- message: thông tin tiến trình hoặc lỗi nếu task cung cấp.
-- nextRun: lịch tiếp theo nếu task được schedule.
+- `currentState`: whether the task is `WAITING`, `RUNNING`, or your version's equivalent state.
+- `lastRunResult`: outcome of the last run when available.
+- `lastRun`: timestamp of the most recent run.
+- `message`: progress or error details if provided by the task.
+- `nextRun`: next scheduled run if the task has a schedule.
 
-Không hardcode toàn bộ state enum nếu API version có thêm trạng thái. Xử lý trạng thái chưa biết như trạng thái cần điều tra, không tự coi là success.
+Do not hardcode the entire state enum if newer API versions add states. Treat unknown states as requiring investigation rather than assuming success.
 
-### 7.3. Polling có deadline và backoff
+### 7.3. Polling with Deadline and Backoff
 
 ```text
 run task → record accepted time
@@ -355,11 +355,11 @@ if deadline exceeded:
     inspect Nexus logs and state before retry
 ```
 
-Dùng backoff tăng dần, có jitter và deadline tổng. Ví dụ poll mỗi 2, 5, 10, 20 rồi 30 giây thay vì gọi API liên tục mỗi 100 ms. Với task chạy nhiều giờ, polling thưa hơn và dùng monitoring/alert bổ sung.
+Use increasing backoff with jitter and an overall deadline. For example, poll at 2, 5, 10, 20, then 30 seconds instead of hammering the API every 100 ms. For multi-hour tasks, poll less frequently and supplement with monitoring/alerts.
 
-Một GET response có thể trả lastRunResult của lần chạy trước nếu task mới chỉ vừa nhận yêu cầu Run. Vì thế nên lưu baseline trước khi kích hoạt, ghi timestamp/request ID, sau đó xác định lastRun đã tiến lên và trạng thái kết quả thuộc lần chạy mới. Không chỉ kiểm tra lastRunResult == OK mà không đối chiếu timestamp.
+A `GET` response may still show `lastRunResult` from the previous run if the task has only just received the Run request. Therefore, record a baseline before triggering, log timestamp/request ID, and confirm `lastRun` advanced and the result belongs to the new run. Never just check `lastRunResult == OK` without comparing timestamps.
 
-### 7.4. Dừng task
+### 7.4. Stopping a Task
 
 Endpoint:
 
@@ -367,7 +367,7 @@ Endpoint:
 POST /service/rest/v1/tasks/{id}/stop
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl --include --silent --show-error \
@@ -376,13 +376,13 @@ curl --include --silent --show-error \
   "$NEXUS_URL/service/rest/v1/tasks/$TASK_ID/stop"
 ```
 
-Không phải task nào cũng phản hồi cancellation. Sonatype minh họa HTTP 409 Conflict khi gửi Stop cho task không chạy. 409 trong tình huống này có nghĩa task không ở trạng thái running khi yêu cầu dừng được xử lý; không nhất thiết là lỗi server.
+Not every task responds immediately to cancellation. Sonatype documents HTTP `409 Conflict` when sending Stop to a non-running task. `409` in this case means the task was not in a running state when the stop request was processed; it is not necessarily a server error.
 
-Stop là yêu cầu hủy, không đảm bảo mọi thay đổi đã thực hiện trước đó được rollback. Với cleanup hoặc task đã ghi dữ liệu, xác minh trạng thái repository sau khi dừng.
+Stop is a cancellation request and does not guarantee rolling back changes already performed. For cleanup or data-writing tasks, verify repository state after stopping.
 
-## 8. Cập nhật và xóa task an toàn
+## 8. Updating and Deleting Tasks Safely
 
-### 8.1. Cập nhật
+### 8.1. Updating
 
 Endpoint:
 
@@ -390,7 +390,7 @@ Endpoint:
 PUT /service/rest/v1/tasks/{taskId}
 ```
 
-Ví dụ cập nhật schedule:
+Example updating schedule:
 
 ```json
 {
@@ -405,17 +405,17 @@ Ví dụ cập nhật schedule:
 }
 ```
 
-Payload minh họa field chung; dùng schema GET/template cho task type thực tế. Task type có thể immutable khi update. Giữ field task-specific mà template yêu cầu; không gửi payload thiếu field rồi giả định Nexus giữ nguyên mọi cấu hình cũ.
+This payload illustrates common fields; use the `GET`/template schema for the actual task type. Task type may be immutable on update. Preserve task-specific fields required by the template; do not send partial payloads assuming Nexus retains all prior settings.
 
-Trước PUT:
+Before `PUT`:
 
-1. GET task hiện tại và lưu snapshot cấu hình.
-2. Lấy template nếu chưa rõ field.
-3. So desired state với current state.
-4. Nếu task đang RUNNING, cân nhắc đợi hoàn tất hoặc dừng có kiểm soát.
-5. PUT update, sau đó GET lại và xác minh schedule/enabled.
+1. `GET` the current task and save a configuration snapshot.
+2. Fetch the template if any fields are unclear.
+3. Compare desired state against current state.
+4. If the task is `RUNNING`, consider waiting for completion or performing a controlled stop.
+5. `PUT` update, then re-`GET` to verify schedule/enabled state.
 
-### 8.2. Xóa
+### 8.2. Deleting
 
 Endpoint:
 
@@ -423,11 +423,11 @@ Endpoint:
 DELETE /service/rest/v1/tasks/{id}
 ```
 
-Chỉ xóa task definition khi đã xác nhận đúng task ID/name/type, task không đang chạy, owner xác nhận task không còn được sử dụng, cấu hình đã được lưu và tác động đã được đánh giá. Xóa task không đồng nghĩa xóa artifact hay hoàn tác công việc task từng thực hiện.
+Delete a task definition only after confirming the exact task ID/name/type, confirming the task is not running, confirming with the owner that it is unused, saving its configuration, and assessing impact. Deleting a task does not delete artifacts or undo work previously performed by the task.
 
-Không dùng DELETE như cách reset khi task báo lỗi. Giữ task và execution evidence để điều tra trước.
+Never use `DELETE` as a reset mechanism when a task reports an error. Preserve the task and execution evidence for investigation first.
 
-## 9. Workflow quản lý task bằng automation client
+## 9. Task Management Workflow via Automation Client
 
 ```mermaid
 flowchart TD
@@ -450,162 +450,162 @@ flowchart TD
     N --> O
 ```
 
-### 9.1. Bản ghi execution
+### 9.1. Execution Records
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Nexus instance/environment | Phân biệt dev/staging/prod |
-| Task ID, name, type | Nhận diện task |
-| Config hash/version | Biết cấu hình nào đã chạy |
+| Nexus instance/environment | Distinguish dev/staging/prod |
+| Task ID, name, type | Identify the task |
+| Config hash/version | Know which configuration ran |
 | Trigger source | Manual, CI pipeline, schedule |
-| Requested at/by | Audit |
-| Run accepted response | HTTP code và thời điểm |
-| LastRun before/after | Xác định execution mới |
-| Current state/result/message | Kết quả |
-| Duration | Phát hiện task chạy lâu |
-| Log reference | Điều tra lỗi |
-| Correlation/build ID | Liên kết với CI release |
+| Requested at/by | Audit trail |
+| Run accepted response | HTTP status and timestamp |
+| `lastRun` before/after | Verify new execution |
+| Current state/result/message | Outcome |
+| Duration | Detect long-running tasks |
+| Log reference | Error investigation |
+| Correlation/build ID | Link to CI release |
 
-Lưu dữ liệu ở monitoring database, artifact hoặc hệ thống log được tổ chức phê duyệt. Không lưu secret hoặc response có dữ liệu nhạy cảm ngoài nhu cầu.
+Store records in an organization-approved monitoring database, artifact store, or logging system. Never store secrets or sensitive response data beyond what is necessary.
 
-### 9.2. Tránh chạy trùng và race condition
+### 9.2. Preventing Duplicate Runs and Race Conditions
 
-Hai pipeline có thể cùng phát hiện task cần chạy và cùng POST Run. Nếu task không cho chạy đồng thời, một request có thể bị từ chối; nếu task cho phép overlap, repository chịu tải không cần thiết.
+Two pipelines may simultaneously determine a task needs to run and both `POST` Run. If the task forbids concurrent execution, one request may be rejected; if the task allows overlap, the repository takes unnecessary load.
 
-Kiểm soát:
+Controls:
 
-- Dùng distributed lock ở orchestration layer theo Nexus instance + task ID.
-- Trước Run, GET task và xác nhận trạng thái phù hợp.
-- Ghi execution intent/idempotency key trong hệ thống gọi API, dù endpoint task không tự cung cấp idempotency key.
-- Không retry POST Run mù sau network timeout; GET task trước để xác định request đầu có được nhận không.
-- Giới hạn số task nặng chạy song song.
+- Use a distributed lock in the orchestration layer keyed by `Nexus instance + task ID`.
+- Before Run, `GET` the task and verify an appropriate state.
+- Record an execution intent/idempotency key in the calling system, even though the task endpoint itself does not supply an idempotency key.
+- Never blindly retry `POST` Run after a network timeout; `GET` the task first to verify whether the initial request was received.
+- Limit how many heavy tasks execute in parallel.
 
-Không giả định POST lặp là idempotent. Với cleanup/rebuild task, chạy trùng có thể tăng tải hoặc cạnh tranh storage.
+Never assume repeated `POST` calls are idempotent. For cleanup/rebuild tasks, duplicate runs increase load or cause storage contention.
 
-## 10. Theo dõi kết quả, log và metrics
+## 10. Monitoring Results, Logs, and Metrics
 
-Task API cho biết state/result ở mức task. Khi task thất bại, liên kết thời điểm với Nexus application logs, request logs, database/blob store metrics và system status.
+The Task API reports state/result at the task level. When a task fails, correlate timestamps with Nexus application logs, request logs, database/blob store metrics, and system status.
 
-Thông tin cần theo dõi: currentState, lastRunResult, message, lastRun, nextRun; số lần thất bại liên tiếp; duration; task RUNNING lâu hơn baseline; task WAITING quá lâu; task bị disable ngoài kế hoạch; CPU, heap/GC, thread pool, database latency và blob store free space/IOPS.
+Metrics/fields to monitor: `currentState`, `lastRunResult`, `message`, `lastRun`, `nextRun`; consecutive failure count; duration; tasks `RUNNING` longer than baseline; tasks stuck `WAITING` past `nextRun`; tasks disabled outside plans; CPU, heap/GC, thread pools, database latency, and blob store free space/IOPS.
 
-### 10.1. System status và metrics API
+### 10.1. System Status and Metrics API
 
-Sonatype công bố status và metrics endpoint theo version:
+Sonatype publishes status and metrics endpoints by version:
 
-| Endpoint | Có từ | Dùng để |
+| Endpoint | Available Since | Used For |
 | --- | --- | --- |
-| /service/rest/v1/status | 3.16.0 | Sẵn sàng cho read operations |
-| /service/rest/v1/status/writable | 3.16.0 | Instance có thể nhận write (không frozen) |
-| /service/rest/v1/status/check | 3.20.0 | System status checks; yêu cầu quyền |
-| /service/rest/metrics/data | 3.81.0 | JSON metrics |
-| /service/rest/metrics/ping | 3.81.0 | HTTP connector ping |
-| /service/rest/metrics/threads | 3.81.0 | Thread dump |
-| /service/rest/metrics/prometheus | 3.81.0 | Metrics định dạng Prometheus |
+| `/service/rest/v1/status` | 3.16.0 | Readiness for read operations |
+| `/service/rest/v1/status/writable` | 3.16.0 | Whether instance accepts writes (not frozen) |
+| `/service/rest/v1/status/check` | 3.20.0 | System status checks; requires permissions |
+| `/service/rest/metrics/data` | 3.81.0 | JSON metrics |
+| `/service/rest/metrics/ping` | 3.81.0 | HTTP connector ping |
+| `/service/rest/metrics/threads` | 3.81.0 | Thread dump |
+| `/service/rest/metrics/prometheus` | 3.81.0 | Prometheus-formatted metrics |
 
-Trước 3.81.0, metrics endpoint dùng path /service/metrics/... theo tài liệu Sonatype. Các metrics endpoint yêu cầu administrator hoặc privilege nx-metrics-all. /status/check cũng cần quyền; response 200 không đồng nghĩa mọi check đều pass, phải đọc body chi tiết. /status và /status/writable biểu diễn lỗi bằng 503. Kiểm tra version trước khi tích hợp. Xem [System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository).
+Prior to 3.81.0, metrics endpoints used `/service/metrics/...` per Sonatype documentation. Metrics endpoints require administrator or `nx-metrics-all` privileges. `/status/check` also requires permissions; HTTP `200` does not mean every check passed—read the detailed body. `/status` and `/status/writable` indicate errors with `503`. Check your version before integrating. See [System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository).
 
-### 10.2. Alert
+### 10.2. Alerts
 
-| Điều kiện | Phản ứng |
+| Condition | Response |
 | --- | --- |
-| lastRunResult là failure | Alert owner và đính task ID/log reference |
-| Task RUNNING vượt timeout baseline | Kiểm tra tiến trình, tài nguyên và task log |
-| Task WAITING sau nextRun bất thường | Kiểm tra scheduler/lifecycle và server state |
-| Task disabled ngoài change window | Xác minh thay đổi và owner |
-| Task failure lặp liên tiếp | Dừng auto-retry, mở incident |
-| Nexus writable status 503 | Dừng workflow ghi/publish và kiểm tra instance |
-| Blob store gần đầy | Escalate trước khi cleanup task hoặc upload mới gây lỗi |
+| `lastRunResult` is failure | Alert owner and attach task ID/log reference |
+| Task `RUNNING` exceeds baseline timeout | Check progress, resources, and task logs |
+| Task `WAITING` abnormally past `nextRun` | Check scheduler/lifecycle and server state |
+| Task disabled outside change window | Verify change and owner |
+| Consecutive repeated task failures | Halt auto-retries, open incident |
+| Nexus writable status `503` | Halt write/publish workflows and inspect instance |
+| Blob store nearly full | Escalate before cleanup tasks or new uploads fail |
 
-## 11. Script và automation: chọn REST API trước
+## 11. Scripts and Automation: Choose the REST API First
 
-Một số use case cũ dùng Groovy script trong Nexus để tạo repository, user, task hoặc logic quản trị. Sonatype thông báo hỗ trợ Groovy scripting dự kiến end-of-life vào tháng 12/2026 và khuyến nghị dùng UI/REST API làm phương án được hỗ trợ cho tự động hóa cấu hình. Nếu chức năng chưa có API/UI, gửi feature request thay vì xây thêm phụ thuộc lâu dài vào script.
+Some legacy use cases used Groovy scripts inside Nexus to create repositories, users, tasks, or administrative logic. Sonatype announced Groovy scripting support is scheduled for end-of-life in December 2026 and recommends using the UI/REST API as the supported approach for configuration automation. If a capability lacks an API/UI, submit a feature request rather than building new long-term dependencies on scripts.
 
-Khi phải duy trì script legacy trong giai đoạn chuyển đổi:
+When maintaining legacy scripts during migration:
 
-- Inventory script, task gọi script, owner và tác động.
-- Xác định API/UI thay thế.
-- Không cho script chạy với admin quyền rộng nếu không cần.
-- Version control source, review và audit execution.
-- Lập thời hạn chuyển đổi theo thông báo Sonatype.
+- Inventory scripts, tasks invoking scripts, owners, and impacts.
+- Identify API/UI replacements.
+- Never run scripts with overly broad admin permissions unnecessarily.
+- Version-control source code, review, and audit execution.
+- Set a migration deadline aligned with Sonatype announcements.
 
-Task API quản lý lịch/chạy task; nó không biến mọi script thành API được hỗ trợ lâu dài. Xem [Managing and Running Scripts](https://help.sonatype.com/en/managing-and-running-scripts.html).
+The Task API manages task schedules/execution; it does not turn arbitrary scripts into long-term supported APIs. See [Managing and Running Scripts](https://help.sonatype.com/en/managing-and-running-scripts.html).
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| 401 Unauthorized | Credential sai/hết hạn hoặc endpoint yêu cầu auth khác | Kiểm tra service account, token và HTTPS |
-| 403 Forbidden | Thiếu nexus-tasks hoặc privilege thao tác | Kiểm tra role và endpoint permission |
-| 404 khi gọi API | Sai path/base URL, task ID không tồn tại hoặc URL encoding sai | Đối chiếu swagger.json và task ID |
-| 400 khi create/update | Payload thiếu field hoặc sai type | GET task template và so schema |
-| 409 khi stop | Task không chạy tại thời điểm Stop | GET task state; không coi là server failure mặc định |
-| 204 từ Run nhưng không thấy success | 204 chỉ accepted; task vẫn chạy hoặc sau đó thất bại | GET theo ID và xem lastRunResult |
-| Task create bị trùng | Pipeline retry sau response timeout | List tasks, tìm theo name/type trước POST lại |
-| Task chạy sai giờ | timeZoneOffset/startDate không đúng | GET task, kiểm tra nextRun/timezone |
-| Task không chạy theo cron | Sai dialect hoặc timezone | Lấy template, kiểm tra cronExpression/nextRun |
-| Task dừng không được | Task type không hỗ trợ cancellation hoặc đã hoàn tất | Đọc task docs/log và state |
-| List task thiếu item | Response có continuationToken | Tiếp tục theo pagination contract |
-| GET task báo result cũ | Lần Run mới chưa bắt đầu/lastRun chưa cập nhật | So baseline và timestamp |
-| API query trả 404 trên Nexus mới | URL không RFC 3986 compliant | Percent-encode ký tự đặc biệt |
-| Metrics endpoint 404 | Dùng path không phù hợp version | Kiểm tra version và endpoint path |
+| `401 Unauthorized` | Wrong/expired credentials or endpoint requires different auth | Check service account, token, and HTTPS |
+| `403 Forbidden` | Missing `nexus-tasks` or operation privilege | Check role and endpoint permissions |
+| `404` when calling API | Wrong path/base URL, nonexistent task ID, or bad URL encoding | Cross-check `swagger.json` and task ID |
+| `400` on create/update | Payload missing fields or wrong type | `GET` task template and compare schema |
+| `409` on stop | Task was not running at Stop time | `GET` task state; do not treat as server failure by default |
+| `204` from Run, no success yet | `204` means accepted only; task still running or later failed | `GET` by ID and inspect `lastRunResult` |
+| Duplicate task created | Pipeline retried after response timeout | List tasks, search by name/type before re-POSTing |
+| Task runs at wrong hour | Wrong `timeZoneOffset`/`startDate` | `GET` task, check `nextRun`/timezone |
+| Task does not fire on cron | Wrong dialect or timezone | Fetch template, check `cronExpression`/`nextRun` |
+| Task fails to stop | Task type lacks cancellation support or already finished | Read task docs/logs and state |
+| Task list missing items | Response has `continuationToken` | Continue per pagination contract |
+| `GET` task shows stale result | New Run hasn't started/`lastRun` unchanged | Compare baseline and timestamps |
+| API query returns `404` on newer Nexus | URL not RFC 3986 compliant | Percent-encode special characters |
+| Metrics endpoint `404` | Path mismatches Nexus version | Verify version and endpoint path |
 
-### Quy trình điều tra nhanh
+### Quick Investigation Procedure
 
-1. Đọc swagger.json của instance và xác nhận endpoint.
-2. GET task list; lọc đúng type/name và lấy task ID.
-3. GET task template nếu create/update payload lỗi.
-4. Kiểm tra quyền nexus-tasks và quyền cụ thể.
-5. Đối chiếu currentState, lastRun, lastRunResult, nextRun và message.
-6. Mở Nexus application log tại timestamp execution.
-7. Kiểm tra system status, database và blob store nếu task thất bại do backend.
-8. Sửa nguyên nhân trước khi retry; không tạo task mới để che lỗi.
+1. Read the instance's `swagger.json` and confirm the endpoint.
+2. `GET` task list; filter by exact type/name and retrieve task ID.
+3. `GET` task template if create/update payload fails.
+4. Check `nexus-tasks` and specific permissions.
+5. Compare `currentState`, `lastRun`, `lastRunResult`, `nextRun`, and `message`.
+6. Open Nexus application logs at the execution timestamp.
+7. Check system status, database, and blob store if the task failed due to backend issues.
+8. Fix the root cause before retrying; never create a new task to mask failures.
 
-## 13. Bài thực hành: tạo và theo dõi task cleanup qua API
+## 13. Lab: Creating and Tracking a Cleanup Task via API
 
-**Bối cảnh lab:** Nexus self-hosted có một repository test riêng, service account ci-task-operator với quyền task phù hợp và một task cleanup test. Chỉ thao tác trên repository/dữ liệu thử nghiệm; không chạy cleanup thử nghiệm trên production.
+**Lab scenario:** A self-hosted Nexus instance has a dedicated test repository, a `ci-task-operator` service account with appropriate task permissions, and a test cleanup task. Operate only on test repositories/data; never run experimental cleanup against production.
 
-### Thực hiện
+### Execution
 
-1. **Khám phá:** tải /service/rest/swagger.json và /service/rest/v1/tasks/templates; lưu version Nexus và type ID có sẵn.
-2. **Inventory:** GET /service/rest/v1/tasks; ghi ID/name/type/state/last result/next run.
-3. **Template:** GET template của task cleanup được chọn; xác định required fields và field đặc thù.
-4. **Tạo task:** POST task với tên nhận diện rõ, schedule manual hoặc daily/cron trong lab và config repository test.
-5. **Persist:** lưu task ID, type, desired config hash và owner trong hệ thống automation.
-6. **Run:** POST /tasks/{id}/run; ghi HTTP response và thời điểm accepted.
-7. **Poll:** GET /tasks/{id} theo backoff có deadline; lưu currentState, lastRun, lastRunResult và message.
-8. **Verify effect:** kiểm tra kết quả chức năng trên repository test; không chỉ dựa status field.
-9. **Failure test:** dùng cấu hình không hợp lệ trên task lab để quan sát failure; thu thập log và alert.
-10. **Stop test:** với task chạy đủ lâu trong lab, POST stop và xác nhận behavior; thử stop khi task không chạy để quan sát 409.
-11. **Update:** PUT sửa frequency hoặc enabled; GET lại để xác nhận cấu hình mới.
-12. **Delete:** xóa task test sau khi xác nhận không chạy; lưu execution evidence trước khi xóa.
-13. **Monitoring:** gọi status endpoint/metrics phù hợp phiên bản và thử alert task failure.
-14. **Runbook:** ghi task owner, purpose, schedule/timezone, repository scope, privilege, timeout và rollback/disable steps.
+1. **Discover:** download `/service/rest/swagger.json` and `/service/rest/v1/tasks/templates`; record Nexus version and available type IDs.
+2. **Inventory:** `GET /service/rest/v1/tasks`; record ID/name/type/state/last result/next run.
+3. **Template:** `GET` template for the chosen cleanup task; identify required fields and specialized fields.
+4. **Create task:** `POST` task with a clear identifying name, `manual` or `daily`/`cron` schedule in lab, targeting the test repository.
+5. **Persist:** store task ID, type, desired config hash, and owner in your automation system.
+6. **Run:** `POST /tasks/{id}/run`; record HTTP response and accepted timestamp.
+7. **Poll:** `GET /tasks/{id}` with backoff and deadline; save `currentState`, `lastRun`, `lastRunResult`, and `message`.
+8. **Verify effect:** verify functional outcome on the test repository; do not rely solely on status fields.
+9. **Failure test:** apply an invalid config on a lab task to observe failure; collect logs and alerts.
+10. **Stop test:** on a long-enough lab task, `POST` stop and observe behavior; also test stop when idle to observe `409`.
+11. **Update:** `PUT` to change frequency or `enabled`; re-`GET` to confirm the updated config.
+12. **Delete:** delete the test task after confirming it is idle; save execution evidence before deletion.
+13. **Monitoring:** call version-appropriate status/metrics endpoints and test task failure alerting.
+14. **Runbook:** document task owner, purpose, schedule/timezone, repository scope, privileges, timeout, and rollback/disable steps.
 
-### Phiếu nghiệm thu
+### Acceptance Sheet
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| Code | PASS Condition | Evidence |
 | --- | --- | --- |
-| API-TASK-01 | Khám phá đúng OpenAPI của instance | swagger.json và version |
-| API-TASK-02 | Liệt kê task và xử lý continuationToken | Inventory hoàn chỉnh |
-| API-TASK-03 | Lấy template đúng task type | Template response |
-| API-TASK-04 | Tạo task với payload hợp lệ | HTTP response và task ID |
-| API-TASK-05 | Task schedule/timezone đúng yêu cầu | GET task và nextRun |
-| API-TASK-06 | Run được yêu cầu thành công | HTTP response 204 hoặc contract |
-| API-TASK-07 | Theo dõi đúng execution mới | currentState/lastRun/lastRunResult |
-| API-TASK-08 | Verify tác động cleanup thực tế | Repository test evidence |
-| API-TASK-09 | Stop/409 được xử lý đúng | Task state và request log |
-| API-TASK-10 | Update/delete đúng task ID | GET sau update và delete record |
-| API-TASK-11 | Credential/role least privilege | Service account và permission review |
-| API-TASK-12 | Có alert, dashboard và runbook | Monitoring evidence |
+| API-TASK-01 | Discovered exact instance OpenAPI | `swagger.json` and version |
+| API-TASK-02 | Listed tasks and handled `continuationToken` | Complete inventory |
+| API-TASK-03 | Fetched template for exact task type | Template response |
+| API-TASK-04 | Created task with valid payload | HTTP response and task ID |
+| API-TASK-05 | Task schedule/timezone matches requirement | `GET` task and `nextRun` |
+| API-TASK-06 | Run request succeeded | HTTP `204` response or contract |
+| API-TASK-07 | Tracked exact new execution | `currentState`/`lastRun`/`lastRunResult` |
+| API-TASK-08 | Verified actual cleanup effect | Test repository evidence |
+| API-TASK-09 | Handled Stop/`409` properly | Task state and request logs |
+| API-TASK-10 | Updated/deleted exact task ID | Post-update `GET` and deletion record |
+| API-TASK-11 | Least-privilege credentials/roles | Service account and permission review |
+| API-TASK-12 | Alerts, dashboard, and runbook present | Monitoring evidence |
 
-**Câu hỏi tự kiểm tra:** Vì sao phải lấy task template trước khi POST create? HTTP 204 từ Run chứng minh điều gì? Vì sao phải so lastRun trước/sau khi chạy task? nexus-tasks dùng cho mục đích gì? Schedule cron trong API khác gì schedule hiển thị trong UI? Vì sao phải lưu task ID thay vì chỉ lưu name? Khi nào response 409 từ Stop là kết quả dự kiến? Metrics endpoint khác task status endpoint thế nào? Vì sao không nên retry POST Run mù sau network timeout?
+**Self-check questions:** Why must you fetch the task template before `POST` create? What does HTTP `204` from Run prove? Why must you compare `lastRun` before and after running a task? What is `nexus-tasks` used for? How does a `cron` schedule in the API differ from schedules displayed in the UI? Why must you store task ID rather than only name? When is a `409` response from Stop expected? How do metrics endpoints differ from task status endpoints? Why should you never blindly retry `POST` Run after a network timeout?
 
-Người học đạt yêu cầu khi tạo được task đúng schema, kích hoạt task, theo dõi đúng execution mới đến kết quả cuối, xác minh tác động trên repository thử nghiệm và lưu bằng chứng vận hành có thể audit.
+The learner passes when able to create a schema-compliant task, trigger execution, track the exact new run to its terminal outcome, verify effects on a test repository, and retain auditable operational evidence.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Sonatype — Tasks API](https://help.sonatype.com/en/tasks-api.html): list/get/create/update/run/stop/delete task, templates, frequency và response fields.
-- [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): quyền nexus-tasks, trạng thái, lịch, lần chạy gần nhất và task maintenance.
-- [Sonatype — Automation](https://help.sonatype.com/en/automation.html): REST API, OpenAPI/Swagger theo instance và URL parsing.
-- [Sonatype Support — System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository): status và metrics endpoints theo version.
-- [Sonatype — Managing and Running Scripts](https://help.sonatype.com/en/managing-and-running-scripts.html): script execution hiện tại và mốc EOL Groovy scripting.
+- [Sonatype — Tasks API](https://help.sonatype.com/en/tasks-api.html): listing/getting/creating/updating/running/stopping/deleting tasks, templates, frequency, and response fields.
+- [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): `nexus-tasks` privilege, states, schedules, last run, and task maintenance.
+- [Sonatype — Automation](https://help.sonatype.com/en/automation.html): REST API, per-instance OpenAPI/Swagger, and URL parsing.
+- [Sonatype Support — System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository): status and metrics endpoints by version.
+- [Sonatype — Managing and Running Scripts](https://help.sonatype.com/en/managing-and-running-scripts.html): current script execution and Groovy scripting EOL timeline.

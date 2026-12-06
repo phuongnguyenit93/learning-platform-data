@@ -1,44 +1,44 @@
-# Phân biệt Nexus Repository với Sonatype Lifecycle và Repository Firewall
+# Distinguishing Nexus Repository from Sonatype Lifecycle and Repository Firewall
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một chuỗi CI/CD, đội phát triển thường vừa cần nơi lưu và phân phối package, vừa cần biết dependency có rủi ro hay không, vừa cần ngăn package nguy hiểm lọt vào môi trường build. Ba nhu cầu này liên quan nhưng **không đồng nghĩa**. Sonatype cung cấp các khả năng tương ứng qua **Nexus Repository**, **Sonatype Lifecycle** và **Sonatype Repository Firewall**.
+In a CI/CD pipeline, development teams often simultaneously need a place to store and distribute packages, visibility into whether dependencies carry risks, and a mechanism to stop dangerous packages from entering the build environment. These three needs are related, but they are **not synonymous**. Sonatype provides the corresponding capabilities through **Nexus Repository**, **Sonatype Lifecycle**, and **Sonatype Repository Firewall**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt nhiệm vụ **quản lý artifact**, **đánh giá rủi ro ứng dụng** và **kiểm soát đầu vào của dependency**.
-- Chọn đúng sản phẩm cho các tình huống Maven, npm, Docker registry và CI/CD.
-- Giải thích mối quan hệ giữa hosted/proxy/group repository, chính sách bảo mật, kiểm tra license và cơ chế quarantine.
-- Hiểu giới hạn của từng lớp kiểm soát để thiết kế vận hành, phân quyền và xử lý sự cố hợp lý.
+- Distinguish the responsibilities of **artifact management**, **application risk assessment**, and **dependency ingress control**.
+- Choose the right product for Maven, npm, Docker registry, and CI/CD scenarios.
+- Explain the relationship between hosted/proxy/group repositories, security policies, license checks, and quarantine mechanisms.
+- Understand the limitations of each control layer to design appropriate operations, access control, and incident response.
 
-> **Quy tắc ghi nhớ:** **Nexus Repository** trả lời “artifact được lưu, lấy và phát hành ở đâu?”; **Repository Firewall** trả lời “dependency bên ngoài có được đi vào proxy hay không?”; **Lifecycle** trả lời “các thành phần đang có trong ứng dụng này có đáp ứng chính sách ở giai đoạn phát triển/phát hành hay không?”.
+> **Rule of thumb:** **Nexus Repository** answers "where are artifacts stored, retrieved, and published?"; **Repository Firewall** answers "are external dependencies allowed into the proxy?"; **Lifecycle** answers "do the components currently in this application meet policies at the development/release stage?".
 
-## 1. Ba sản phẩm giải quyết ba bài toán khác nhau
+## 1. Three Products Solve Three Different Problems
 
-| Khía cạnh | Nexus Repository | Sonatype Lifecycle | Repository Firewall |
+| Aspect | Nexus Repository | Sonatype Lifecycle | Repository Firewall |
 |---|---|---|---|
-| Mục tiêu chính | Lưu trữ, cache, tổ chức, phân phối artifact/package/image | Phân tích thành phần phần mềm của **ứng dụng**, đánh giá rủi ro và thực thi chính sách theo vòng đời phát triển | Đánh giá dependency **khi được yêu cầu qua proxy**, cách ly thành phần mới vi phạm chính sách |
-| Đối tượng trọng tâm | Repository, asset, component, đường dẫn tải lên/tải xuống | Application, dependency và kết quả đánh giá theo stage | Thành phần bên ngoài được proxy repository tiếp nhận |
-| Vị trí thường dùng | Dev/CI tải dependency; pipeline đẩy build output; CD lấy artifact | IDE/SCM/CI, cổng kiểm soát trước release và theo dõi ứng dụng | Ngay điểm lấy dependency từ upstream thông qua proxy |
-| Đầu ra/hiệu ứng | URL registry, cache, package nội bộ, quyền đọc/ghi và quản trị lưu giữ | Báo cáo rủi ro, vi phạm policy, hướng khắc phục; có thể yêu cầu CI chặn build/release | Audit, cảnh báo hoặc **quarantine** thành phần mới; yêu cầu tải có thể bị từ chối |
-| Cần kho artifact? | Bản thân nó là kho artifact | Không bắt buộc phải dùng Nexus Repository để quét ứng dụng | Tính năng bảo vệ tải qua proxy cần tích hợp với kho tương thích |
-| Có thay thế hai sản phẩm còn lại? | Không tự động thực hiện toàn bộ SCA/policy gate | Không là kho phân phối package | Không là kho lưu artifact hoặc bộ quét đầy đủ ứng dụng |
+| Primary goal | Store, cache, organize, and distribute artifacts/packages/images | Analyze the software composition of an **application**, assess risk, and enforce policies across the development lifecycle | Evaluate dependencies **when requested through a proxy**, isolating new components that violate policies |
+| Primary target | Repositories, assets, components, upload/download paths | Applications, dependencies, and stage-based evaluation results | External components ingested by proxy repositories |
+| Typical placement | Dev/CI pulls dependencies; pipelines push build outputs; CD retrieves artifacts | IDE/SCM/CI, pre-release quality gates, and application monitoring | Directly at the point of fetching dependencies from upstream through a proxy |
+| Output/effect | Registry URLs, cache, internal packages, read/write permissions, and retention management | Risk reports, policy violations, remediation guidance; can instruct CI to block builds/releases | Audit, alerts, or **quarantine** of new components; download requests may be rejected |
+| Requires an artifact repository? | It is the artifact repository itself | Does not require Nexus Repository to scan an application | Proxy download protection requires integration with a compatible repository |
+| Replaces the other two products? | Does not automatically perform full SCA/policy gating | Not a package distribution repository | Not an artifact storage repository or full application scanner |
 
-**Điểm dễ nhầm:** Nexus Repository có thể được tích hợp tính năng an ninh và Firewall tùy **edition, license, phiên bản và cách triển khai**. Vì vậy, câu “Nexus có Firewall” có thể đúng với một gói sản phẩm cụ thể, nhưng không có nghĩa mọi bản Nexus Repository đều mặc định cung cấp đầy đủ chức năng Firewall. Tương tự, các khả năng phân tích ứng dụng của Lifecycle vẫn có mục tiêu và cách kích hoạt riêng.
+**Common misconception:** Nexus Repository can include security and Firewall capabilities depending on **edition, license, version, and deployment model**. Therefore, saying "Nexus has Firewall" may be true for a specific product tier, but it does not mean every Nexus Repository edition provides full Firewall capabilities by default. Similarly, Lifecycle's application analysis capabilities have their own objectives and activation methods.
 
-## 2. Nexus Repository: hệ thống quản lý và phân phối artifact
+## 2. Nexus Repository: Artifact Management and Distribution System
 
-Nexus Repository là một **repository manager** cho các hệ sinh thái như Maven, npm, Docker/OCI và nhiều định dạng khác. Nhiệm vụ chính là tạo điểm truy cập tập trung cho đội phát triển, giảm phụ thuộc trực tiếp vào kho công cộng và kiểm soát việc phát hành artifact nội bộ.
+Nexus Repository is a **repository manager** for ecosystems such as Maven, npm, Docker/OCI, and many other formats. Its primary role is to provide a centralized access point for development teams, reduce direct reliance on public repositories, and control internal artifact publishing.
 
-### 2.1. Ba loại repository phải hiểu trước
+### 2.1. Three Repository Types to Understand First
 
-| Loại | Cách hoạt động | Ví dụ | Quy tắc vận hành |
+| Type | How It Works | Examples | Operational Rules |
 |---|---|---|---|
-| **Hosted** | Lưu artifact được tổ chức tải lên hoặc phát hành | `maven-releases`, `maven-snapshots`, `npm-hosted`, `docker-hosted` | Pipeline **publish/deploy** vào kho được cấp quyền ghi |
-| **Proxy** | Làm trung gian tới upstream; cache nội dung khi được yêu cầu theo cấu hình | `maven-central-proxy`, `npm-proxy`, `dockerhub-proxy` | Dev/CI tải dependency qua Nexus; theo dõi kết nối upstream và cache |
-| **Group** | Gộp các repository thành một URL tải dependency; việc tra cứu phụ thuộc thứ tự member | `maven-public`, `npm-all` | Dev/CI thường **resolve/download** qua group; group không phải đích publish artifact nội bộ |
+| **Hosted** | Stores artifacts uploaded or published by the organization | `maven-releases`, `maven-snapshots`, `npm-hosted`, `docker-hosted` | Pipelines **publish/deploy** to repositories granted write permissions |
+| **Proxy** | Acts as an intermediary to an upstream; caches content on demand as configured | `maven-central-proxy`, `npm-proxy`, `dockerhub-proxy` | Dev/CI downloads dependencies through Nexus; monitor upstream connectivity and cache |
+| **Group** | Combines multiple repositories into a single dependency download URL; lookup depends on member order | `maven-public`, `npm-all` | Dev/CI typically **resolves/downloads** through a group; groups are not targets for publishing internal artifacts |
 
-Ví dụ tổ chức dùng Maven:
+Example for an organization using Maven:
 
 ~~~text
 Maven Central ──> maven-central-proxy ──┐
@@ -46,14 +46,14 @@ Maven Central ──> maven-central-proxy ──┐
 maven-releases (hosted) ────────────────┤
 maven-snapshots (hosted) ───────────────┘
 
-Build thành công ──> Maven deploy ──> maven-releases hoặc maven-snapshots
+Successful build ──> Maven deploy ──> maven-releases or maven-snapshots
 ~~~
 
-Với npm, mô hình tương tự: npm client lấy package qua một group chứa `npm-proxy` và `npm-hosted`; khi phát hành package riêng, pipeline hướng tới hosted repository phù hợp. Với Docker, pipeline đẩy image vào Docker hosted registry, còn các lần pull image từ registry bên ngoài có thể được phục vụ qua Docker proxy. Cần cấu hình endpoint, TLS, cổng và quyền đăng nhập phù hợp với Docker client.
+With npm, the model is similar: the npm client retrieves packages through a group containing `npm-proxy` and `npm-hosted`; when publishing private packages, the pipeline targets the appropriate hosted repository. With Docker, the pipeline pushes images to a Docker hosted registry, while image pulls from external registries can be served through a Docker proxy. Appropriate endpoints, TLS, ports, and login permissions must be configured for the Docker client.
 
-### 2.2. Ví dụ cấu hình Maven và npm
+### 2.2. Maven and npm Configuration Examples
 
-Ví dụ `settings.xml` cho **đường tải dependency** của Maven (URL mang tính minh họa):
+Example `settings.xml` for Maven's **dependency download path** (URLs are illustrative):
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -67,7 +67,7 @@ Ví dụ `settings.xml` cho **đường tải dependency** của Maven (URL mang
 </settings>
 ~~~
 
-Đối với **đường publish**, `pom.xml` có thể khai báo:
+For the **publish path**, `pom.xml` can declare:
 
 ~~~xml
 <distributionManagement>
@@ -82,81 +82,81 @@ Ví dụ `settings.xml` cho **đường tải dependency** của Maven (URL mang
 </distributionManagement>
 ~~~
 
-Định danh trong `distributionManagement` phải khớp cấu hình xác thực tương ứng của Maven khi deploy. Không nhúng mật khẩu/token vào `pom.xml` hoặc đưa credential vào Git; dùng cơ chế secret của CI và tài khoản dịch vụ có quyền tối thiểu.
+The identifiers in `distributionManagement` must match the corresponding Maven authentication configuration when deploying. Do not embed passwords/tokens in `pom.xml` or commit credentials to Git; use CI secret mechanisms and least-privilege service accounts.
 
-Ví dụ cấu hình registry để tải npm package qua group:
+Example registry configuration to download npm packages through a group:
 
 ~~~ini
-# .npmrc, chỉ minh họa URL registry
+# .npmrc, illustrative registry URL only
 registry=https://nexus.example.org/repository/npm-all/
 ~~~
 
-Khi phát hành một package nội bộ, chỉ định registry hosted cho bước publish (và thiết lập credential qua cơ chế an toàn của CI):
+When publishing an internal package, specify the hosted registry for the publish step (and supply credentials through a secure CI mechanism):
 
 ~~~bash
 npm publish --registry=https://nexus.example.org/repository/npm-hosted/
 ~~~
 
-Các ví dụ trên minh họa **phân phối và phát hành artifact**. Chúng không tự bảo đảm rằng dependency hợp lệ về lỗ hổng bảo mật hoặc giấy phép mã nguồn mở.
+The examples above illustrate **artifact distribution and publishing**. They do not by themselves guarantee that dependencies are compliant with security vulnerability or open-source license requirements.
 
-### 2.3. Nexus Repository quản lý điều gì trong vận hành?
+### 2.3. What Does Nexus Repository Manage in Operations?
 
-- **Truy cập và phân quyền:** cấp quyền đọc/browse cho developer, quyền thêm artifact cho tài khoản publish, quyền quản trị cấu hình cho nhóm vận hành; tách tài khoản CI với tài khoản người dùng.
-- **Availability và hiệu năng:** proxy/cache giảm tải trực tiếp lên upstream; nhóm vận hành quan sát lỗi upstream, dung lượng blob storage, thời gian đáp ứng và các nhu cầu backup/khôi phục.
-- **Release và tính nhất quán:** tổ chức kho snapshot/release, chọn chính sách deploy lại hoặc không cho deploy lại theo yêu cầu bất biến của artifact.
-- **Retention và cleanup:** quản lý tuổi đời và số lượng artifact, tránh xóa thành phần đang được tham chiếu; xác minh việc dọn database/asset và blob storage theo tài liệu phiên bản đang dùng.
-- **Nguồn gốc:** truy vết component được lấy từ đâu hoặc pipeline nào phát hành; kết hợp checksum, provenance, chữ ký và log/audit nơi có hỗ trợ.
+- **Access and permissions:** grant read/browse permissions to developers, artifact-add permissions to publishing accounts, and configuration admin permissions to the operations team; separate CI accounts from user accounts.
+- **Availability and performance:** proxy/cache reduces direct load on upstreams; operations teams monitor upstream errors, blob storage capacity, response times, and backup/recovery needs.
+- **Releases and consistency:** organize snapshot/release repositories and choose redeploy vs. non-redeploy policies according to artifact immutability requirements.
+- **Retention and cleanup:** manage artifact age and count, avoiding deletion of referenced components; verify database/asset and blob storage cleanup according to the documentation for the version in use.
+- **Provenance:** trace where a component was retrieved from or which pipeline published it; combine checksums, provenance, signatures, and logs/audits where supported.
 
-Nexus Repository là lớp **lưu trữ và luân chuyển** của chuỗi cung ứng phần mềm. Để phát hiện rủi ro trên toàn bộ dependency của một ứng dụng và thực thi chính sách xuyên CI/CD, cần thêm lớp phân tích phù hợp.
+Nexus Repository is the **storage and transit** layer of the software supply chain. To detect risks across an application's full set of dependencies and enforce policies throughout CI/CD, an appropriate analysis layer is needed.
 
-## 3. Sonatype Lifecycle: đánh giá thành phần trong ngữ cảnh ứng dụng
+## 3. Sonatype Lifecycle: Evaluating Components in Application Context
 
-**Sonatype Lifecycle** tập trung vào **Software Composition Analysis (SCA)** và quản trị rủi ro của thành phần bên thứ ba/mã nguồn mở đang được ứng dụng sử dụng. Đối tượng làm việc chính là một **application** được định danh trong hệ thống chính sách. Đánh giá có thể dựa trên manifest, artifact và/hoặc dữ liệu quét do tích hợp cung cấp, tùy hệ sinh thái và loại scan.
+**Sonatype Lifecycle** focuses on **Software Composition Analysis (SCA)** and risk governance for third-party/open-source components used by an application. The primary working entity is an **application** identified in the policy system. Evaluation can be based on manifests, artifacts, and/or scan data provided by integrations, depending on the ecosystem and scan type.
 
-Một báo cáo Lifecycle có thể giúp đội kỹ thuật trả lời:
+A Lifecycle report helps engineering teams answer:
 
-- Ứng dụng chứa những dependency nào, kể cả dependency gián tiếp trong phạm vi quét?
-- Thành phần nào có lỗ hổng đã biết, vấn đề giấy phép hoặc vi phạm tiêu chí chất lượng/chính sách đã cấu hình?
-- Rủi ro liên quan đến ứng dụng nào, đội nào và giai đoạn nào?
-- Nên nâng cấp, thay thế, rà soát hoặc xin chấp thuận ngoại lệ cho thành phần nào?
+- Which dependencies does the application contain, including transitive dependencies within scan scope?
+- Which components have known vulnerabilities, license issues, or violations of configured quality/policy criteria?
+- Which application, team, and stage are affected by the risk?
+- Which components should be upgraded, replaced, reviewed, or granted an exception waiver?
 
-### 3.1. Chính sách dựa trên giai đoạn
+### 3.1. Stage-Based Policies
 
-Lifecycle có thể áp dụng hành động khác nhau theo các stage, chẳng hạn:
+Lifecycle can apply different actions by stage, for example:
 
-| Stage | Ngữ cảnh sử dụng | Câu hỏi cần trả lời |
+| Stage | Usage Context | Question to Answer |
 |---|---|---|
-| **Develop** | IDE/build trong phát triển | Developer cần được cảnh báo sớm về dependency nào? |
-| **Source** | Tích hợp source control | Commit hoặc nhánh chính có phát sinh rủi ro mới không? |
-| **Build** | Maven/Gradle/npm hoặc CI scanner | Build ứng dụng có vi phạm chính sách đến mức cần chặn không? |
-| **Stage Release / Release** | Kiểm tra trước phát hành | Bản ứng dụng sắp phát hành có đủ điều kiện qua cổng chất lượng không? |
-| **Operate** | Đánh giá/giám sát ứng dụng đang vận hành | Rủi ro mới ảnh hưởng các ứng dụng đã phát hành ra sao? |
-| **Proxy** | Kênh Repository Firewall | Thành phần mới qua proxy có được tiếp nhận không? |
+| **Develop** | IDE/builds during development | Which dependencies should developers be warned about early? |
+| **Source** | Source control integration | Does a commit or main branch introduce new risks? |
+| **Build** | Maven/Gradle/npm or CI scanner | Does the application build violate policy severely enough to block? |
+| **Stage Release / Release** | Pre-release verification | Is the application release candidate eligible to pass the quality gate? |
+| **Operate** | Evaluation/monitoring of running applications | How do newly disclosed risks affect already-released applications? |
+| **Proxy** | Repository Firewall channel | Should a new component coming through a proxy be admitted? |
 
-Các action chính là **No Action**, **Warn** và **Fail**. Đối với Lifecycle, việc `Fail` có làm pipeline thực sự thất bại hay không còn phụ thuộc scanner/plugin/CI có được tích hợp và cấu hình để thực thi quyết định đó. Một báo cáo có violation **không đồng nghĩa** Jenkins/GitLab CI tự động dừng nếu chưa cấu hình cổng kiểm soát.
+The main actions are **No Action**, **Warn**, and **Fail**. For Lifecycle, whether `Fail` actually causes a pipeline to fail depends on whether the scanner/plugin/CI is integrated and configured to enforce that decision. A report containing violations **does not automatically mean** Jenkins/GitLab CI will stop if the enforcement gate is not configured.
 
-Ví dụ chính sách của một tổ chức (chỉ để minh họa, cần tinh chỉnh theo khẩu vị rủi ro):
+Example organizational policy (illustrative only; tune according to risk appetite):
 
 ~~~text
-Policy: Chặn component vượt ngưỡng rủi ro bảo mật nghiêm trọng
-  Develop: Warn       # cảnh báo developer sớm
-  Build:   Fail       # chặn pipeline CI nếu tích hợp thực thi action
-  Release: Fail       # không phát hành ứng dụng vi phạm
+Policy: Block components exceeding critical security risk threshold
+  Develop: Warn       # warn developers early
+  Build:   Fail       # fail CI pipeline if integration enforces action
+  Release: Fail       # do not release non-compliant applications
 ~~~
 
-Việc quản trị waiver/exception phải có người phê duyệt, lý do, phạm vi áp dụng và thời hạn xem xét lại. Chấp nhận một ngoại lệ **không vá lỗ hổng** của component.
+Waiver/exception governance must have an approver, justification, scope, and review expiration date. Granting an exception **does not patch the vulnerability** in the component.
 
-### 3.2. Lifecycle nằm ở đâu trong CI/CD?
+### 3.2. Where Does Lifecycle Fit in CI/CD?
 
-Với ứng dụng Java dùng Maven, luồng khái niệm:
+For a Java application using Maven, the conceptual flow is:
 
-1. Pipeline lấy source và tải dependency qua Nexus Repository (group/proxy).
-2. Maven build, chạy test và sinh artifact.
-3. Tích hợp Lifecycle quét/đánh giá ứng dụng với **application ID** và stage `build`.
-4. CI đọc kết quả policy; dừng hoặc tiếp tục theo cấu hình enforcement.
-5. Nếu đạt yêu cầu, pipeline publish artifact sang Nexus **hosted**; CD sử dụng artifact đã được kiểm tra.
+1. The pipeline checks out source code and resolves dependencies through Nexus Repository (group/proxy).
+2. Maven builds, runs tests, and produces artifacts.
+3. The Lifecycle integration scans/evaluates the application with an **application ID** and the `build` stage.
+4. CI reads the policy result and stops or proceeds according to enforcement configuration.
+5. If compliant, the pipeline publishes the artifact to Nexus **hosted**; CD deploys the verified artifact.
 
-Ví dụ cấu trúc pipeline ở mức **pseudocode**, tên bước không phải lệnh CLI có thể chạy trực tiếp:
+Example pipeline structure at the **pseudocode** level (step names are not directly executable CLI commands):
 
 ~~~yaml
 stages:
@@ -169,148 +169,148 @@ stages:
   - publish_artifact_to_nexus_hosted
 ~~~
 
-Ở hệ sinh thái npm, tương tự: `npm ci` lấy package qua Nexus; kiểm tra Lifecycle đánh giá tập dependency của ứng dụng theo phương pháp tích hợp được hỗ trợ; `npm publish` hoặc khâu đóng gói chỉ thực hiện sau cổng kiểm soát phù hợp. Với Docker, Lifecycle có các cách đánh giá application/container theo tính năng tích hợp được cấp phép; đừng suy từ việc image đã được push thành công vào registry rằng mọi thành phần trong image đã được quét và chấp thuận.
+In the npm ecosystem, it works similarly: `npm ci` fetches packages through Nexus; the Lifecycle check evaluates the application's dependency set via a supported integration method; `npm publish` or packaging runs only after the appropriate control gate. With Docker, Lifecycle provides ways to evaluate applications/containers according to licensed integration features; do not assume from a successful image push to a registry that every component inside the image has been scanned and approved.
 
-### 3.3. Lifecycle khác phần mềm quét lỗ hổng “một lần” ở điểm nào?
+### 3.3. How Lifecycle Differs from a "One-Off" Vulnerability Scanner
 
-Lifecycle gắn kết quả với **ứng dụng, tổ chức, stage và chính sách**; dùng dữ liệu này để hỗ trợ xử lý vi phạm trong quá trình phát triển và phát hành. Khi có lỗ hổng mới được công bố cho một dependency vốn đã nằm trong ứng dụng, tính năng giám sát liên tục (khi được cấp phép và cấu hình) có thể đánh giá lại snapshot trước đó. Để nhận diện dependency vừa thêm/bớt hoặc thay đổi thành phần ứng dụng, vẫn cần **scan mới**; chỉ đánh giá lại báo cáo cũ không thể khám phá source hay dependency mới.
+Lifecycle ties results to **applications, organizations, stages, and policies**, using that data to support remediation across development and release workflows. When a new vulnerability is disclosed for a dependency already present in an application, continuous monitoring (when licensed and configured) can re-evaluate previous snapshots. To detect newly added/removed dependencies or changes in application components, a **new scan** is still required; re-evaluating an old report alone cannot discover new source code or dependencies.
 
-## 4. Repository Firewall: bảo vệ lúc dependency đi vào proxy
+## 4. Repository Firewall: Protection as Dependencies Enter the Proxy
 
-**Sonatype Repository Firewall** áp dụng thông tin rủi ro và chính sách để **đánh giá các component được yêu cầu qua proxy repository**. Khi một dependency mới từ upstream vi phạm policy có hành động `Fail` ở stage **Proxy**, Firewall có thể **quarantine** component đó trước khi nó sẵn có cho các lần tải qua proxy.
+**Sonatype Repository Firewall** applies risk intelligence and policies to **evaluate components requested through proxy repositories**. When a new dependency from upstream violates a policy with a `Fail` action at the **Proxy** stage, Firewall can **quarantine** that component before it becomes available for downloads through the proxy.
 
-Trong mô hình self-hosted, Firewall được cung cấp bởi thành phần đánh giá/chính sách liên quan đến **Sonatype IQ Server** và tích hợp với repository manager; ở mô hình cloud, cách triển khai dịch vụ sẽ khác. Firewall hiện hỗ trợ kết hợp phù hợp với Nexus Repository và một số mô hình tích hợp JFrog Artifactory. Khả năng hỗ trợ package format, Docker và cơ chế bảo vệ cụ thể phải được kiểm tra theo **edition, phiên bản, license, repository type**.
+In a self-hosted model, Firewall is delivered by the evaluation/policy component associated with **Sonatype IQ Server** and integrated with the repository manager; in a cloud model, service deployment differs. Firewall currently supports appropriate integrations with Nexus Repository and certain JFrog Artifactory configurations. Specific package format support, Docker support, and protection mechanisms must be verified against **edition, version, license, and repository type**.
 
-### 4.1. Ví dụ: package npm chưa có trong cache
+### 4.1. Example: An npm Package Not Yet in Cache
 
-Giả sử đội phát triển chạy `npm ci`, trong dependency tree có package giả định `example-risky-lib@2.0.0`:
+Suppose the development team runs `npm ci`, and the dependency tree contains a hypothetical package `example-risky-lib@2.0.0`:
 
-1. npm client gửi yêu cầu qua `npm-all`, Nexus chuyển tới `npm-proxy`.
-2. Nếu đây là component **mới được yêu cầu**, tích hợp Firewall đánh giá theo chính sách repository/Proxy.
-3. Component vi phạm một policy có action `Fail` ở stage `Proxy` bị cách ly.
-4. npm client không tải được thành phần qua proxy đó; log có thể hiện lỗi HTTP và/hoặc đường dẫn tới báo cáo quarantine tùy client/format.
-5. Nhóm phụ trách kiểm tra thông tin rủi ro, chọn phiên bản an toàn hơn hoặc xem xét **waiver có phạm vi và thời hạn**; sau đó đánh giá lại để xác nhận trạng thái.
+1. The npm client sends a request through `npm-all`, and Nexus routes it to `npm-proxy`.
+2. Because this is a **newly requested** component, the Firewall integration evaluates it against repository/Proxy policies.
+3. A component violating a policy with action `Fail` at stage `Proxy` is quarantined.
+4. The npm client cannot download the component through that proxy; logs may show an HTTP error and/or a link to the quarantine report depending on the client/format.
+5. The responsible team reviews the risk details, selects a safer version, or considers a **scoped, time-bound waiver**, then re-evaluates to confirm status.
 
 ~~~mermaid
 flowchart LR
-    U["Registry công cộng"] --> P["Nexus proxy"]
-    F["Repository Firewall / IQ"] -. "đánh giá policy ở stage Proxy" .-> P
-    P --> Q{"Vi phạm policy Fail?"}
-    Q -->|Có| X["Quarantine: từ chối tải"]
-    Q -->|Không| C["Cache / cung cấp package"]
-    C --> D["Developer hoặc CI"]
-    X --> R["Đội bảo mật rà soát, thay version hoặc waiver"]
+    U["Public Registry"] --> P["Nexus proxy"]
+    F["Repository Firewall / IQ"] -. "evaluate policy at Proxy stage" .-> P
+    P --> Q{"Violates Fail policy?"}
+    Q -->|Yes| X["Quarantine: deny download"]
+    Q -->|No| C["Cache / serve package"]
+    C --> D["Developer or CI"]
+    X --> R["Security team reviews, changes version or grants waiver"]
 ~~~
 
-**Lưu ý khi đọc sơ đồ:** Firewall là **khả năng được tích hợp** vào đường proxy, không nhất thiết là một máy chủ registry phải đặt trực tiếp giữa upstream và Nexus. Sơ đồ thể hiện vị trí **quyết định chính sách**, không mô tả topology triển khai vật lý.
+**Note on reading the diagram:** Firewall is a **capability integrated** into the proxy path, not necessarily a separate registry server placed physically between upstream and Nexus. The diagram illustrates the **policy decision** point, not physical deployment topology.
 
-### 4.2. Quarantine không đồng nghĩa mọi bản đã có đều bị chặn
+### 4.2. Quarantine Does Not Mean All Existing Cached Versions Are Blocked
 
-Một giới hạn rất quan trọng trong vận hành: **Repository Firewall không tự cách ly các component đã có sẵn trong proxy repository trước đó chỉ vì vừa bật tính năng**. Những component này có thể được **audit**, nhưng cơ chế quarantine chủ yếu áp dụng cho **component mới được yêu cầu**. Nếu xóa một thành phần khỏi cache và nó được yêu cầu lại, lần yêu cầu mới có thể chịu quarantine theo chính sách hiện tại.
+A critical operational limitation: **Repository Firewall does not automatically quarantine components already present in a proxy repository simply because the feature was just enabled**. Those components can be **audited**, but quarantine primarily applies to **newly requested components**. If a component is deleted from cache and requested again, the new request can be subject to quarantine under current policies.
 
-Hệ quả:
+Consequences:
 
-- Không dùng Firewall như bằng chứng rằng **toàn bộ artifact đang được lưu trong Nexus đều an toàn**.
-- Để quản lý dependency đã tồn tại trong các ứng dụng, tích hợp **Lifecycle** với CI/CD và các quy trình kiểm soát ứng dụng.
-- Khi Firewall vừa được bật, phải rà soát báo cáo audit, chính sách và phạm vi proxy được bảo vệ; kiểm thử hành vi cho từng package ecosystem.
-- Khi proxy không liên lạc được với dịch vụ đánh giá, chính sách cách ly có thể tác động tới các lần tải thành phần mới (cơ chế “fail closed” khi quarantine đang bật). Vì vậy cần giám sát kết nối IQ/Firewall, tính sẵn sàng và hướng xử lý sự cố.
+- Do not use Firewall as proof that **all artifacts currently stored in Nexus are safe**.
+- To govern dependencies already existing in applications, integrate **Lifecycle** with CI/CD and application governance workflows.
+- Once Firewall is enabled, review audit reports, policies, and protected proxy scope, and test behavior for each package ecosystem.
+- When the proxy cannot reach the evaluation service, quarantine policies can affect downloads of new components ("fail-closed" behavior while quarantine is active). Therefore, monitor IQ/Firewall connectivity, availability, and incident procedures.
 
-### 4.3. Chính sách tại đầu vào khác cổng kiểm tra ứng dụng
+### 4.3. Ingress Policy vs. Application Gate
 
-| Tình huống | Firewall | Lifecycle |
+| Scenario | Firewall | Lifecycle |
 |---|---|---|
- Developer lần đầu yêu cầu package bị đánh giá rủi ro cao qua npm proxy | Có thể quarantine ngay tại `Proxy` nếu policy áp dụng | Có thể cảnh báo thêm khi dependency xuất hiện trong ứng dụng được quét |
- Package cũ đã nằm trong cache trước khi bật Firewall | Có thể audit; **không mặc định quarantine hồi tố** | Phát hiện và đánh giá khi scan ứng dụng chứa package đó |
- Ứng dụng dùng nhiều thư viện, cần báo cáo rủi ro theo ứng dụng | Không thay thế báo cáo application | Đây là phạm vi chính |
- Pipeline phải dừng khi chính sách bảo mật ứng dụng bị vi phạm | Có thể gián tiếp khiến build lỗi do không tải được dependency | Có thể chặn rõ ràng tại stage `Build`/`Release` khi CI được cấu hình |
- Image do nhóm tự build và đẩy lên Docker hosted | Kiểm soát **Docker proxy ingress** là một trường hợp khác; không nên giả định Firewall đã quét image nội bộ mới push | Đánh giá application/container bằng workflow phù hợp |
+| Developer first requests a high-risk package through the npm proxy | Can quarantine immediately at `Proxy` if policy applies | Can also alert when the dependency appears in a scanned application |
+| Old package already in cache before Firewall was enabled | Can audit; **does not retroactively quarantine by default** | Detects and evaluates when scanning applications containing that package |
+| Application uses many libraries and needs risk reporting per application | Does not replace application reporting | This is its primary scope |
+| Pipeline must stop when application security policy is violated | May indirectly fail a build because a dependency cannot be downloaded | Can explicitly block at `Build`/`Release` stage when CI is configured |
+| Image built by the team and pushed to Docker hosted | Controlling **Docker proxy ingress** is a separate case; do not assume Firewall scanned a newly pushed internal image | Evaluates applications/containers through the appropriate workflow |
 
-## 5. Cách ghép ba lớp vào kiến trúc CI/CD
+## 5. Combining All Three Layers in a CI/CD Architecture
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ~~~mermaid
 flowchart TB
     EXT["Upstream: Maven Central / npm / container registry"] --> PROXY["Nexus proxy repositories"]
-    FW["Repository Firewall / IQ Server"] -. "policy và quarantine khi nhập qua proxy" .-> PROXY
-    H["Nexus hosted: thư viện và artifact nội bộ"] --> GROUP["Nexus group (nếu format hỗ trợ)"]
+    FW["Repository Firewall / IQ Server"] -. "policy and quarantine on proxy ingress" .-> PROXY
+    H["Nexus hosted: internal libraries and artifacts"] --> GROUP["Nexus group (if format supports)"]
     PROXY --> GROUP
     GROUP --> CI["Dev / CI resolve dependencies"]
     CI --> BUILD["Build + Test"]
-    BUILD --> LC["Sonatype Lifecycle: đánh giá application"]
-    LC --> DEC{"Policy gate đạt?"}
-    DEC -->|Đạt| PUBLISH["Publish artifact -> Nexus hosted"]
-    DEC -->|Không đạt| FIX["Sửa dependency hoặc xử lý ngoại lệ"]
-    PUBLISH --> CD["CD: triển khai artifact được chọn"]
+    BUILD --> LC["Sonatype Lifecycle: evaluate application"]
+    LC --> DEC{"Policy gate passed?"}
+    DEC -->|Pass| PUBLISH["Publish artifact -> Nexus hosted"]
+    DEC -->|Fail| FIX["Fix dependency or handle exception"]
+    PUBLISH --> CD["CD: deploy selected artifact"]
 ~~~
 
-Đường **publish** có thể sử dụng hosted riêng ngoài group, như sơ đồ đã thể hiện. Việc Lifecycle dùng chung nền tảng chính sách/IQ Server với Firewall **không có nghĩa** hai năng lực này là cùng một sản phẩm hoặc cùng một license.
+The **publish** path can use a separate hosted repository outside the group, as shown in the diagram. The fact that Lifecycle shares the policy platform/IQ Server with Firewall **does not mean** these two capabilities are the same product or covered by the same license.
 
-### 5.1. Thứ tự triển khai thực tế
+### 5.1. Practical Implementation Sequence
 
-1. **Chuẩn hóa Nexus Repository trước:** xác định repository format, hosted/proxy/group, upstream hợp lệ, URL cho dev/CI, chiến lược cache, quyền và phương án backup/restore.
-2. **Tách resolve khỏi publish:** developer và build job được quyền lấy package từ group; job phát hành riêng có quyền ghi vào hosted. Tránh cấp quyền publish diện rộng.
-3. **Tích hợp Firewall tại các proxy cần bảo vệ:** xác nhận quyền sử dụng tính năng, kết nối IQ/Firewall, chọn repository bảo vệ và đặt policy Proxy phù hợp trước khi bật quarantine.
-4. **Tích hợp Lifecycle theo application:** gán application ID, cấu hình policy/stage, thử scan/report, rồi bật enforcement ở các pipeline có khả năng xử lý vi phạm.
-5. **Lập quy trình ngoại lệ:** ai phê duyệt waiver, thời hạn, lý do, cách theo dõi và kế hoạch thay dependency; lưu chứng cứ để audit.
-6. **Quan sát cả ba lớp:** lỗi đăng nhập/kho trên Nexus, yêu cầu bị quarantine của Firewall, kết quả vi phạm ứng dụng trong Lifecycle; phân loại vấn đề theo lớp để tránh xử lý sai.
+1. **Standardize Nexus Repository first:** define repository formats, hosted/proxy/group, approved upstreams, URLs for dev/CI, cache strategy, permissions, and backup/restore plans.
+2. **Separate resolve from publish:** developers and build jobs get read access to groups; dedicated release jobs get write access to hosted repositories. Avoid granting broad publish permissions.
+3. **Integrate Firewall on proxies requiring protection:** verify feature entitlement, connect IQ/Firewall, select protected repositories, and configure appropriate Proxy policies before turning on quarantine.
+4. **Integrate Lifecycle per application:** assign application IDs, configure policies/stages, run trial scans/reports, and then enable enforcement on pipelines equipped to handle violations.
+5. **Establish an exception workflow:** define who approves waivers, expiration periods, justifications, tracking, and dependency replacement plans; retain evidence for audits.
+6. **Monitor all three layers:** login/repository errors in Nexus, quarantined requests in Firewall, and application violations in Lifecycle; classify issues by layer to avoid misdirected troubleshooting.
 
-### 5.2. Quyết định chọn sản phẩm theo yêu cầu
+### 5.2. Choosing Products by Requirement
 
-| Yêu cầu | Năng lực ưu tiên | Lý do |
+| Requirement | Primary Capability | Rationale |
 |---|---|---|
- Cache Maven Central/npm registry để build ổn định hơn | Nexus Repository **proxy** | Giảm truy cập trực tiếp upstream và tạo endpoint nội bộ |
- Phân phối JAR nội bộ hoặc private npm package | Nexus Repository **hosted** | Cho phép publish, cấp quyền và tổ chức phiên bản |
- Một URL Maven cho package nội bộ và công cộng | Nexus Repository **group** | Tổng hợp nguồn tải với thứ tự member đã cấu hình |
- Không cho package nguy hiểm mới qua proxy | Repository Firewall | Quyết định tại điểm nhập và quarantine theo policy Proxy |
- Báo cáo lỗ hổng/license của ứng dụng trước khi release | Sonatype Lifecycle | Phân tích trong ngữ cảnh ứng dụng, giai đoạn và chính sách |
- Dừng build vì thành phần trong ứng dụng vi phạm chính sách | Lifecycle + tích hợp CI/CD | Cổng policy dành cho ứng dụng |
- Đã có nhiều package cũ trong cache, muốn kiểm soát rủi ro | Lifecycle cho ứng dụng + audit kho | Firewall không thay thế kiểm tra hồi tố ở mức ứng dụng |
+| Cache Maven Central/npm registry for more stable builds | Nexus Repository **proxy** | Reduces direct upstream calls and provides an internal endpoint |
+| Distribute internal JARs or private npm packages | Nexus Repository **hosted** | Enables publishing, permissions, and version organization |
+| Single Maven URL for internal and public packages | Nexus Repository **group** | Aggregates download sources in configured member order |
+| Prevent new dangerous packages from entering via proxy | Repository Firewall | Makes decisions at ingress and quarantines per Proxy policy |
+| Report application vulnerabilities/licenses before release | Sonatype Lifecycle | Analyzes in application, stage, and policy context |
+| Stop builds when an application component violates policy | Lifecycle + CI/CD integration | Policy gate designed for applications |
+| Many old packages already in cache and need risk control | Lifecycle for applications + repository audit | Firewall does not replace retroactive application-level checks |
 
-## 6. Vận hành và xử lý sự cố: tìm đúng lớp chịu trách nhiệm
+## 6. Operations and Troubleshooting: Finding the Responsible Layer
 
-Các hiện tượng thường gặp có nguyên nhân rất khác nhau, ngay cả khi developer chỉ thấy chung một biểu hiện là **build thất bại**.
+Common symptoms have very different root causes, even when developers only see the same generic symptom of a **failed build**.
 
-| Hiện tượng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First Check | Resolution Path |
 |---|---|---|
- Maven/npm nhận `401` hoặc `403` khi đọc package | Credential, realm, role/privilege Nexus, **và** dashboard Firewall/quarantine | Phân biệt lỗi phân quyền với policy block; đọc log/request ID trước khi đổi quyền |
- Maven báo không tìm thấy artifact | URL group/proxy, thứ tự member, version, upstream connectivity, cache và negative cache | Kiểm tra tọa độ package, đường đi từ client đến repository và upstream |
- Component mới bị từ chối tải dù upstream còn tồn tại | Dashboard Firewall và action `Fail` ở stage `Proxy` | Đối chiếu violation; thử bản khác; xin waiver có kiểm soát nếu cần |
- Maven build/test hoàn tất nhưng CI thất bại ở bước security check | Application ID, stage, report và policy action của Lifecycle | Xác định dependency vi phạm; cập nhật version hoặc xử lý waiver theo quy trình |
- Docker pull lỗi | Registry endpoint/TLS/port, authentication, proxy cache, tương thích Firewall theo phiên bản/format | Tách lỗi kết nối registry khỏi quarantine/policy |
- Artifact publish thất bại | Đích hosted, quyền deploy, version đã tồn tại, chính sách redeploy | Sửa cấu hình publish hoặc version thay vì mở quyền read/write bừa bãi |
- Dung lượng Nexus tăng nhanh | Retention/cleanup task, blob store, snapshot và chính sách giữ artifact | Xác định artifact còn cần trước khi xóa; kiểm chứng backup và quy trình restore |
+| Maven/npm receives `401` or `403` when reading a package | Credentials, realm, Nexus role/privilege, **and** Firewall/quarantine dashboard | Distinguish permission errors from policy blocks; read logs/request IDs before changing permissions |
+| Maven reports artifact not found | Group/proxy URL, member order, version, upstream connectivity, cache, and negative cache | Check package coordinates, path from client to repository, and upstream |
+| New component download rejected even though upstream exists | Firewall dashboard and `Fail` action at `Proxy` stage | Review violation; try another version; request a controlled waiver if necessary |
+| Maven build/test completes but CI fails at security check step | Lifecycle application ID, stage, report, and policy action | Identify offending dependency; update version or process waiver per workflow |
+| Docker pull fails | Registry endpoint/TLS/port, authentication, proxy cache, Firewall compatibility by version/format | Separate registry connectivity errors from quarantine/policy blocks |
+| Artifact publish fails | Hosted target, deploy permissions, existing version, redeploy policy | Fix publish configuration or version instead of granting excessive read/write access |
+| Nexus storage grows rapidly | Retention/cleanup tasks, blob store, snapshots, and artifact retention policies | Identify still-needed artifacts before deletion; verify backup and restore procedures |
 
-**Ví dụ phân tích chuỗi lỗi:**
+**Example error-chain analysis:**
 
-- **Lỗi A:** `npm ci` không tải được một dependency mới, màn hình Firewall ghi `Proxy Failing` → bắt đầu từ chính sách/quarantine, không cố sửa bằng cách cấp thêm quyền Nexus.
-- **Lỗi B:** `npm ci` chạy xong, đến stage Sonatype Lifecycle thì job bị chặn → dependency đã tải thành công nhưng **ứng dụng** không qua chính sách ở stage `Build`.
-- **Lỗi C:** Artifact hợp lệ nhưng CI không thể `mvn deploy` vào `maven-releases` → tập trung vào credential, quyền ghi, đường hosted và quy định phiên bản trong Nexus.
+- **Error A:** `npm ci` fails to download a new dependency, and the Firewall screen shows `Proxy Failing` → start with policy/quarantine rather than trying to fix it by granting more Nexus permissions.
+- **Error B:** `npm ci` completes, then the job is blocked at the Sonatype Lifecycle stage → the dependency was downloaded successfully, but the **application** failed policy at the `Build` stage.
+- **Error C:** The artifact is valid, but CI cannot `mvn deploy` to `maven-releases` → focus on credentials, write permissions, the hosted path, and version rules in Nexus.
 
-## 7. Giới hạn cần ghi nhớ khi thiết kế bảo mật
+## 7. Limitations to Keep in Mind When Designing Security
 
-1. **Có Nexus Repository không mặc nhiên có SCA đầy đủ.** Kho có thể quản lý và phân phối artifact đúng cách mà không đánh giá rủi ro của toàn bộ ứng dụng.
-2. **Có Firewall không bảo đảm mọi thứ trong cache đều đã được chặn theo chính sách hiện tại.** Component tồn tại từ trước có cách xử lý khác component vừa được tải lần đầu.
-3. **Có Lifecycle không tự động chặn build.** Phải gắn đúng application/stage, bật tích hợp và xác nhận CI thực thi hành động `Fail`.
-4. **Sản phẩm bảo mật không thay thế kiểm soát truy cập, backup, TLS, secret và retention.** Đây vẫn là trách nhiệm vận hành repository và pipeline.
-5. **Phạm vi hỗ trợ thay đổi theo format, phiên bản và license.** Đặc biệt phải xác minh khả năng Firewall cho Docker/OCI và edition Nexus đang chạy; không suy từ Maven/npm sang mọi loại registry.
-6. **Waiver là chấp nhận rủi ro có kiểm soát, không phải bản vá.** Ưu tiên dependency/version an toàn hơn; với ngoại lệ bắt buộc, ghi rõ lý do, chủ sở hữu và hạn xem xét lại.
+1. **Having Nexus Repository does not automatically give you full SCA.** A repository can manage and distribute artifacts properly without evaluating risks across an entire application.
+2. **Having Firewall does not guarantee everything in cache is blocked under current policies.** Pre-existing components are handled differently from components requested for the first time.
+3. **Having Lifecycle does not automatically block builds.** You must bind the right application/stage, enable integration, and verify CI enforces the `Fail` action.
+4. **Security products do not replace access control, backups, TLS, secrets, and retention.** These remain core repository and pipeline operational responsibilities.
+5. **Support scope varies by format, version, and license.** In particular, verify Firewall capabilities for Docker/OCI and the running Nexus edition; do not extrapolate from Maven/npm to every registry type.
+6. **A waiver is controlled risk acceptance, not a patch.** Prefer safer dependencies/versions; for mandatory exceptions, record the justification, owner, and review deadline.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Nếu muốn một URL để ứng dụng Maven lấy thư viện nội bộ và từ Maven Central, bạn tạo repository loại nào? **Group**, chứa hosted và proxy phù hợp.
-2. Nếu đội bảo mật muốn chặn dependency mới từ npm registry trước khi developer tải về, cần đặt enforcement ở đâu? **Repository Firewall** tại proxy, với policy action thích hợp ở stage **Proxy**.
-3. Một thư viện đã có trong cache 6 tháng trước vừa được phát hiện có CVE. Firewall có mặc định quarantine nó ngay không? **Không**; cần audit và đánh giá ứng dụng qua **Lifecycle** cùng các biện pháp bổ sung.
-4. Vì sao pipeline vẫn publish JAR dù báo cáo Lifecycle có violation? Có thể stage/action chưa thiết lập thành cổng chặn hoặc CI chưa thực thi kết quả `Fail`.
-5. Nếu cần lưu image Docker do tổ chức tự build để triển khai, thành phần cốt lõi là gì? **Docker hosted repository** trên Nexus, đi kèm các kiểm soát bảo mật và đánh giá image phù hợp.
+1. If you want a single URL for a Maven application to retrieve both internal libraries and artifacts from Maven Central, which repository type do you create? **Group**, containing the appropriate hosted and proxy repositories.
+2. If the security team wants to block new dependencies from the npm registry before developers download them, where should enforcement be placed? **Repository Firewall** on the proxy, with an appropriate policy action at the **Proxy** stage.
+3. A library cached 6 months ago was just found to have a CVE. Does Firewall automatically quarantine it immediately? **No**; you need auditing and application evaluation via **Lifecycle** along with supplemental controls.
+4. Why does a pipeline still publish a JAR even though the Lifecycle report shows violations? The stage/action may not be configured as a blocking gate, or CI may not be enforcing the `Fail` result.
+5. If you need to store organization-built Docker images for deployment, what is the core component? A **Docker hosted repository** in Nexus, paired with appropriate security controls and image evaluation.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype Platform Overview](https://help.sonatype.com/en/sonatype-product-overview.html) — vai trò các sản phẩm.
-- [Nexus Repository: Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted, proxy và group.
-- [Nexus Repository: Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html) — tính năng theo edition.
-- [Sonatype Lifecycle: Policy Concepts](https://help.sonatype.com/en/policy-concepts.html) và [Policy Actions](https://help.sonatype.com/en/policy-actions.html) — stage và enforcement.
-- [Sonatype Repository Firewall](https://help.sonatype.com/en/repository-firewall.html), [Firewall Quarantine](https://help.sonatype.com/en/firewall-quarantine.html) — phạm vi bảo vệ, audit, quarantine và giới hạn.
-- [Firewall for Docker](https://help.sonatype.com/en/firewall-for-docker.html) — điều kiện và khả năng bảo vệ image qua proxy.
+- [Sonatype Platform Overview](https://help.sonatype.com/en/sonatype-product-overview.html) — roles of the products.
+- [Nexus Repository: Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted, proxy, and group.
+- [Nexus Repository: Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html) — capabilities by edition.
+- [Sonatype Lifecycle: Policy Concepts](https://help.sonatype.com/en/policy-concepts.html) and [Policy Actions](https://help.sonatype.com/en/policy-actions.html) — stages and enforcement.
+- [Sonatype Repository Firewall](https://help.sonatype.com/en/repository-firewall.html), [Firewall Quarantine](https://help.sonatype.com/en/firewall-quarantine.html) — protection scope, audit, quarantine, and limitations.
+- [Firewall for Docker](https://help.sonatype.com/en/firewall-for-docker.html) — prerequisites and image protection capabilities via proxy.
 
-*Các URL, định danh repository, application và policy trong ví dụ đều mang tính minh họa. Khi triển khai, hãy kiểm tra tài liệu ứng với phiên bản/edition thực tế của hệ thống.*
+*All URLs, repository identifiers, applications, and policies in the examples are illustrative. When implementing, always verify documentation matching your actual system version and edition.*

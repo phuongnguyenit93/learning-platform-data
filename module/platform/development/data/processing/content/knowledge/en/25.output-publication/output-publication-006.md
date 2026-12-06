@@ -1,95 +1,95 @@
-# Dùng định danh lần chạy hoặc phiên bản kết quả để đối soát
+# Using Run IDs or Result Versions for Reconciliation
 
-> **Công bố đầu ra · DATA_PROCESSING** — Một pipeline xử lý dữ liệu có thể chạy mỗi giờ, được retry sau khi crash, được chạy bù cho dữ liệu đến muộn hoặc thay đổi định nghĩa nghiệp vụ. Nếu chỉ lưu một con số doanh thu cuối, rất khó biết **kết quả được tạo bởi lần chạy nào, từ tập nguồn nào, theo thuật toán nào và có nên thay thế kết quả đang hiển thị không**. Định danh lần chạy (*run ID*), định danh generation và phiên bản kết quả (*result version*) giúp tạo đường truy vết để **đối soát từ nguồn tới đầu ra**, nhận diện bản cũ, phát hiện tính toán khác thường và công bố có kiểm soát. Bài này thuộc module **DATA_PROCESSING**: chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp với Java Collections/Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời quản lý state, cửa sổ thời gian, backpressure, lỗi và kiểm chứng kết quả.
+> **Output Publication · DATA_PROCESSING** — A data processing pipeline may run hourly, retry after crashes, backfill late data, or evolve business definitions. Storing only a final revenue number makes it hard to tell **which run produced the result, from which source set, under which algorithm, and whether it should replace what is currently displayed**. Run IDs, generation IDs, and result versions provide a traceability chain to **reconcile from source to output**, detect stale versions, spot abnormal computations, and publish under control. This lesson sits in **DATA_PROCESSING**: normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections/Stream API; distinguishing batch, streaming, and distributed processing while managing state, time windows, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **runId**, **attemptId**, **sourceSnapshot/offset**, **generation**, **resultVersion**, **eventId**, **mutationId** và **business version** theo đúng phạm vi.
-2. Xây dựng một **hợp đồng công bố kết quả** có định danh báo cáo, phạm vi dữ liệu, thuật toán, reference snapshot, trạng thái, cửa sổ, group key, phiên bản và bằng chứng đối soát.
-3. Kiểm tra tính **tái lập**: hai run trên cùng nguồn và hợp đồng phải cho cùng các nhóm, số dòng, số tiền và fingerprint chuẩn hóa.
-4. So sánh hai run trên **snapshot khác nhau** để xác định thêm/xóa/thay đổi nhóm và lượng tiền chênh lệch, thay vì chỉ so tổng tiền.
-5. Hiểu vì sao **runId mới không đồng nghĩa dữ liệu mới**, và vì sao **resultVersion cao hơn không tự chứng minh tính đúng**.
-6. Công bố một generation bằng **staging → validation → READY → conditional publish**, giữ lịch sử mà không cộng lặp các generation.
-7. Sử dụng Java 17, `record`, `BigDecimal`, `Stream API` và SHA-256 để mô phỏng ba run, chênh lệch một nhóm, phiên bản cập nhật và một yêu cầu publish cũ bị từ chối.
-8. Xác định cách xử lý retry, node failure, checkpoint, replay, CDC, event-time window và late correction theo nguyên tắc idempotency/fencing.
-9. Thiết lập phép đối soát theo nhiều lớp: **source coverage → parse/validate → dedup → filter → join → aggregate → sink → published view**.
-10. Thiết kế metric, kiểm thử lỗi và runbook **GO/NO-GO** trước khi công bố.
+1. Distinguish **runId**, **attemptId**, **sourceSnapshot/offset**, **generation**, **resultVersion**, **eventId**, **mutationId**, and **business version** within their proper scopes.
+2. Build a **result publication contract** carrying report identity, data scope, algorithm, reference snapshot, states, windows, group keys, versions, and reconciliation evidence.
+3. Verify **reproducibility**: two runs over the same source and contract must produce identical groups, row counts, monetary amounts, and normalized fingerprints.
+4. Diff two runs across **different snapshots** to identify added/removed/changed groups and revenue deltas rather than comparing grand totals alone.
+5. Understand why a **new runId does not mean new data**, and why a **higher resultVersion does not automatically prove correctness**.
+6. Publish a generation via **staging -> validation -> READY -> conditional publish**, retaining history without double-summing generations.
+7. Use Java 17, `record`, `BigDecimal`, the `Stream API`, and SHA-256 to simulate three runs, a single-group delta, versioned updates, and a rejected stale publish request.
+8. Determine how to handle retries, node failures, checkpoints, replays, CDC, event-time windows, and late corrections using idempotency/fencing principles.
+9. Establish multi-layer reconciliation: **source coverage -> parse/validate -> dedup -> filter -> join -> aggregate -> sink -> published view**.
+10. Design metrics, fault tests, and a **GO/NO-GO** runbook prior to publication.
 
-## 2. Vấn đề: có ba báo cáo “đúng” nhưng đâu là bản đang sử dụng?
+## 2. The Problem: Three "Valid" Reports—Which One Is Active?
 
-Giả sử hệ thống tính doanh thu thanh toán theo cửa sổ năm phút và khu vực.
+Suppose a system calculates payment revenue by five-minute window and region.
 
-- Run `R101` từ snapshot `S42` tạo generation `G1`: doanh thu **480.000 VND**.
-- Run `R102` đọc lại **cùng S42**, cùng thuật toán và cùng bảng khách, tạo `G2`: doanh thu **480.000 VND**.
-- Sau đó nguồn được sửa một giao dịch trong snapshot `S43`; run `R103` tính lại thành `G3`: doanh thu **485.000 VND**.
+- Run `R101` from snapshot `S42` produces generation `G1`: revenue **480,000 VND**.
+- Run `R102` re-reads the **same S42**, same algorithm, and same customer table, producing `G2`: revenue **480,000 VND**.
+- Later the source corrects one transaction in snapshot `S43`; run `R103` recomputes `G3`: revenue **485,000 VND**.
 
-Một bảng lịch sử có thể chứa:
+A history table may hold:
 
-| runId | generation | sourceSnapshot | KPI revenue | Trạng thái |
+| runId | generation | sourceSnapshot | KPI revenue | Status |
 |---|---|---|---:|---|
-| R101 | G1 | S42 | 480000 | Đã từng công bố |
-| R102 | G2 | S42 | 480000 | Bản tái tính tương đương |
-| R103 | G3 | S43 | 485000 | Bản hiện hành |
+| R101 | G1 | S42 | 480000 | Previously published |
+| R102 | G2 | S42 | 480000 | Equivalent recomputation |
+| R103 | G3 | S43 | 485000 | Current version |
 
-**Doanh thu hiện hành là 485.000 VND**, không phải:
+**Current revenue is 485,000 VND**, not:
 
 \[
 480000+480000+485000=1445000\ \text{VND}.
 \]
 
-Ba dòng là **ba lần tạo ra ảnh chụp của cùng một báo cáo/phạm vi logic**, không phải ba nhóm giao dịch độc lập để cộng. Một chỉ số về **khối lượng công việc đã xử lý** có thể đếm cả ba run; một chỉ số **doanh thu hiện hành** phải chọn đúng generation được công bố.
+The three rows are **three snapshots produced for the same logical report/scope**, not three independent transaction batches to sum. A metric tracking **compute workload processed** can count all three runs; a **current revenue** metric must pick the active published generation.
 
-### 2.1. Ba câu hỏi phải trả lời riêng
+### 2.1. Three Questions to Answer Separately
 
-1. **“Lần chạy nào tạo dữ liệu này?”** → `runId` và `attemptId`.
-2. **“Bản dữ liệu nào đang có hiệu lực?”** → `publishedGeneration` và `resultVersion` trong phạm vi của nó.
-3. **“Bản này có đúng với nguồn và hợp đồng không?”** → snapshot/offset, lineage, counters, checksum, đối soát theo group và business contract.
+1. **"Which run generated this data?"** -> `runId` and `attemptId`.
+2. **"Which version is currently in effect?"** -> `publishedGeneration` and `resultVersion` within its scope.
+3. **"Does this match the source and contract?"** -> snapshot/offsets, lineage, counters, checksums, per-group reconciliation, and business contract.
 
-Không thể chỉ dùng một trường `version` không rõ phạm vi để thay cả ba.
+You cannot overload a single scope-less `version` field to answer all three.
 
-## 3. Phân biệt các loại định danh và phiên bản
+## 3. Distinguishing Identifiers and Versions
 
-| Trường | Ví dụ | Định danh điều gì? | Không được dùng thay |
+| Field | Example | What Does It Identify? | Do Not Use In Place Of |
 |---|---|---|---|
-| `reportId` | `paid-revenue-5m-region` | Một sản phẩm dữ liệu/metric logic | runId |
-| `runId` | `R103` | Một lần thực thi công việc theo bộ tham số được chốt | eventId; thế hệ report |
-| `attemptId` | `P1#2` | Một lần thử của một logical partition/task trong run | runId; mutationId |
-| `logicalPartitionId` | `P1` | Một phần phạm vi nguồn phải xử lý một lần về logic | workerId |
-| `sourceSnapshot` | `S43` | Phiên bản tập dữ liệu nguồn | `processedAt` |
-| `sourcePosition` | `topic-2/P0/offset=191` | Tiến độ đọc/replay theo partition | eventId nghiệp vụ |
-| `eventId` | `orders:E10` | Một event logic, có thể được gửi lại | output result key |
-| `businessVersion` | `O110/v3` | Trạng thái/phiên bản của thực thể nghiệp vụ | attempt number |
-| `contractVersion` | `revenue-v2` | Ngữ nghĩa KPI, parser, filter, join, cửa sổ... | output generation |
-| `referenceSnapshot` | `customers-R7` | Phiên bản dữ liệu được dùng khi làm giàu/join | ngày hệ thống |
-| `generation` | `G3` | Một tập kết quả hoàn chỉnh, có thể công bố nguyên khối | nhiều lần phát event output |
-| `resultKey` | `(metric,windowStart,region)` | Nhóm kết quả thuộc phạm vi metric | eventId |
-| `resultVersion` | `v2` | Thứ tự cập nhật của **một resultKey trong một generation** theo quy ước bài | generation của cả báo cáo |
-| `mutationId` | `G3:09h00:Nam:v2` | Một thông báo thay đổi cần áp dụng idempotent ở sink | random ID mới mỗi retry |
-| `publishedGeneration` | `G3` | Con trỏ bản báo cáo hiện hành của `reportId` | SUM của lịch sử |
+| `reportId` | `paid-revenue-5m-region` | One logical data product / metric | runId |
+| `runId` | `R103` | One job execution with pinned parameters | eventId; report generation |
+| `attemptId` | `P1#2` | One retry attempt of a logical partition/task in a run | runId; mutationId |
+| `logicalPartitionId` | `P1` | One portion of source scope to process logically once | workerId |
+| `sourceSnapshot` | `S43` | Input dataset snapshot version | `processedAt` |
+| `sourcePosition` | `topic-2/P0/offset=191` | Read/replay progress per partition | business eventId |
+| `eventId` | `orders:E10` | One logical event, which may be redelivered | output result key |
+| `businessVersion` | `O110/v3` | State/version of a business entity | attempt number |
+| `contractVersion` | `revenue-v2` | Semantics of KPI, parser, filter, join, windows... | output generation |
+| `referenceSnapshot` | `customers-R7` | Reference data version used in enrichment/joins | system date |
+| `generation` | `G3` | One complete result set publishable as a unit | repeated output event emissions |
+| `resultKey` | `(metric,windowStart,region)` | One result group within the metric scope | eventId |
+| `resultVersion` | `v2` | Update sequence of **one resultKey inside one generation** per lesson convention | report-wide generation |
+| `mutationId` | `G3:09h00:Nam:v2` | Change message applied idempotently at sink | random ID per retry |
+| `publishedGeneration` | `G3` | Pointer to the active report version of `reportId` | SUM over history |
 
-**Hợp đồng cần định nghĩa phạm vi tăng phiên bản.** Trong bài, `resultVersion` tăng **trong cùng `(reportId,generation,resultKey)`**. Phiên bản `v2` ở G1 không được so trực tiếp với `v1` ở G3 để quyết định generation nào “mới hơn”. Chọn generation phải theo **quy trình công bố có thẩm quyền**.
+**Contracts must define version increment scope.** In this lesson, `resultVersion` increments **within `(reportId,generation,resultKey)`**. Version `v2` in G1 must not be compared directly against `v1` in G3 to decide which generation is "newer". Selecting the active generation must follow the **authoritative publication protocol**.
 
-### 3.1. Run mới không phải event mới
+### 3.1. A New Run Is Not a New Event
 
-Nếu `R102` chạy lại tập nguồn `S42` giống `R101`, nó có thể tạo **cùng giá trị ở mọi nhóm**. Không được tăng doanh thu chỉ vì `runId` khác.
+If `R102` reruns the same `S42` source set as `R101`, it should produce **identical values across every group**. Revenue must never rise merely because `runId` changed.
 
-### 3.2. Generation khác runId
+### 3.2. Generation Differs from runId
 
-Một run có thể tạo **một generation ứng viên**. Trong hệ thống khác, nhiều attempt hoặc run phối hợp tạo một generation; cũng có thể run thất bại **không tạo generation công bố**. Vì vậy không dựa vào công thức bắt buộc “mỗi run sinh một generation được công bố”.
+One run can build **one candidate generation**. In other systems, multiple attempts or runs collaborate to produce one generation; conversely, a failed run may **produce no published generation**. Never rely on a rigid assumption of "every run produces one published generation".
 
-### 3.3. Business version khác resultVersion
+### 3.3. Business Version Differs from resultVersion
 
-Một đơn `O101/v2` thay `O101/v1` có thể làm KPI tăng 20.000 VND. Đó là thay đổi **đầu vào**. Sau khi tính lại group, sink có thể nhận `resultVersion=3` của nhóm. Hai phiên bản liên hệ qua lineage nhưng **không cùng trục đếm**.
+Order `O101/v2` replacing `O101/v1` may increase a KPI by 20,000 VND. That is an **input** change. After recomputing the group, the sink may receive `resultVersion=3` for that group. The two versions link via lineage yet **live on different numbering axes**.
 
-### 3.4. Epoch/fencing không phải resultVersion
+### 3.4. Epoch/Fencing Is Not resultVersion
 
-Khi một worker mất quyền sở hữu partition, sink cần từ chối writer cũ theo **epoch/fencing token**. Một writer cũ có thể cố gửi một `resultVersion` lớn giả tạo; chỉ so số version mà không kiểm tra quyền commit sẽ không an toàn.
+When a worker loses partition ownership, the sink must reject the stale writer using an **epoch/fencing token**. A stale worker could send a bogus high `resultVersion`; checking only version numbers without commit authority is unsafe.
 
-## 4. Chọn khóa để không làm mất grain của dữ liệu
+## 4. Choosing Keys to Preserve Data Grain
 
-Định danh run giúp truy vết, còn khóa nhóm giúp tính đúng:
+Run IDs give traceability; group keys ensure accurate math:
 
 ```text
 reportId       = paid-revenue-5m-region
@@ -102,39 +102,39 @@ orderCount     = 2
 revenueVnd     = 175000
 ```
 
-Một report nhiều khu vực phải giữ **mỗi nhóm một khóa**. Chỉ lưu `(runId,totalRevenue)` không thể chứng minh Bắc/Nam đúng, dù tổng bằng nhau.
+A multi-region report must maintain **one key per group**. Saving only `(runId,totalRevenue)` cannot prove North/South figures are right even if the grand total matches.
 
-### 4.1. Một resultKey không đủ nếu thiếu metric/contract
+### 4.1. One resultKey Is Insufficient Without Metric/Contract
 
-Khi ghi vào bảng có nhiều KPI, phải thêm `metricId`. Khi thay nghĩa KPI, cần `contractVersion`/generation. Nếu chỉ định danh bằng `(windowStart,region)` rồi ghi chồng `grossRevenue` lên `netRevenue`, kết quả có thể sai dù version tăng đều.
+When writing to a table holding multiple KPIs, include `metricId`. When KPI semantics change, include `contractVersion`/generation. Keying solely by `(windowStart,region)` and overwriting `grossRevenue` with `netRevenue` corrupts results even as version numbers climb cleanly.
 
-### 4.2. Khoảng thời gian nửa mở
+### 4.2. Half-Open Time Intervals
 
-Với tumbling window năm phút UTC:
+With five-minute UTC tumbling windows:
 
 ```text
 [09:00:00, 09:05:00)
 [09:05:00, 09:10:00)
 ```
 
-Một event đúng `09:05:00` thuộc cửa sổ **thứ hai**. Dùng `[start,end)` giúp không đếm event biên hai lần.
+An event at exactly `09:05:00` belongs to the **second** window. Using `[start,end)` prevents double-counting boundary events.
 
-Nếu KPI theo ngày địa phương, `ZoneId` phải được chốt trong contract. Không đổi `UTC` thành `Asia/Ho_Chi_Minh` ở một phần worker rồi dùng cùng `resultKey`; các nhóm theo ngày có thể thay đổi.
+For local-day KPIs, pin `ZoneId` in the contract. Never switch `UTC` to `Asia/Ho_Chi_Minh` on only a subset of workers while keeping the same `resultKey`; daily buckets will shift.
 
-### 4.3. Source position và eventId khác nhau
+### 4.3. Source Position vs. eventId
 
-Cùng `E02` có thể xuất hiện ở hai vị trí nguồn vì producer gửi lặp:
+The same `E02` can appear at two source positions due to producer retries:
 
 ```text
 source P0:offset=1 → E02
-source P1:offset=2 → E02 (duplicate cùng payload)
+source P1:offset=2 → E02 (duplicate with same payload)
 ```
 
-Đối soát **source coverage** phải ghi nhận **cả hai vị trí**, nhưng KPI chỉ có một đóng góp của `E02` theo hợp đồng dedup.
+**Source coverage** reconciliation must account for **both positions**, while the KPI takes only one contribution from `E02` per the dedup contract.
 
-## 5. Đối soát theo các lớp, không chỉ so một tổng
+## 5. Multi-Layer Reconciliation Rather Than Comparing a Single Total
 
-Một pipeline có thể có nhiều điểm kiểm soát:
+A pipeline can feature multiple checkpoints:
 
 ```mermaid
 flowchart LR
@@ -150,9 +150,9 @@ flowchart LR
     U --> V["Current view<br/>generation + version"]
 ```
 
-### 5.1. Đối soát số bản ghi
+### 5.1. Record Count Reconciliation
 
-Với thứ tự của ví dụ:
+Following the example's pipeline order:
 
 \[
 \begin{aligned}
@@ -164,97 +164,97 @@ paid &= unmatched+included,\\
 \end{aligned}
 \]
 
-Ở đây `duplicate` là bản trùng giữa các **vị trí nguồn**, còn `unique` là số event hợp lệ sau global dedup. `filtered` và `unmatched` không được vừa đếm là `included`, vừa thêm vào phương trình như một tập con. Với sliding windows, một event có thể đóng góp nhiều cửa sổ; phương trình `SUM(group counts)=included` cần đổi theo **số đóng góp hợp lệ**, không giữ nguyên máy móc.
+Here `duplicate` counts duplicates across **source positions**, while `unique` counts valid events after global dedup. `filtered` and `unmatched` must never be counted as `included` while also added into the equation as subsets. With sliding windows, one event can contribute to multiple windows; `SUM(group counts)=included` must adjust to **valid window memberships** rather than being applied blindly.
 
-### 5.2. Đối soát số tiền theo nhóm
+### 5.2. Per-Group Amount Reconciliation
 
-Cần so từng `resultKey`:
+Check every `resultKey`:
 
-- Group có xuất hiện đủ không?
-- `count`, `sum` có đúng không?
-- Có group được **thêm**, **xóa**, hoặc **thay đổi** giữa hai run không?
-- Hai group có thay đổi ngược chiều khiến tổng toàn cục vẫn bằng nhau không?
+- Are all expected groups present?
+- Are `count` and `sum` accurate?
+- Were groups **added**, **removed**, or **changed** between two runs?
+- Did two groups shift in opposite directions leaving the global total unchanged?
 
-Ví dụ sai phân nhóm:
+Example of a misgrouping bug:
 
 ```text
-Run A: Bắc=200000, Nam=280000, tổng=480000
-Run B: Bắc=180000, Nam=300000, tổng=480000
+Run A: Bắc=200000, Nam=280000, total=480000
+Run B: Bắc=180000, Nam=300000, total=480000
 
-Tổng bằng nhau nhưng cả hai nhóm đã thay đổi.
+Grand totals match yet both groups changed.
 ```
 
-Nếu business contract yêu cầu giữ vùng, `totalRevenue equal` không chứng minh hai run tương đương.
+If the business contract relies on regional breakdowns, `totalRevenue equal` does not prove the two runs are equivalent.
 
-### 5.3. Đối soát nguồn và lineage
+### 5.3. Source and Lineage Reconciliation
 
-Một fingerprint của output giúp phát hiện khác biệt nhanh nhưng **không thay thế bằng chứng đọc đủ nguồn**. Cần ghi:
+An output fingerprint flags differences fast yet **does not replace proof of reading the entire source**. Record:
 
-- `sourceSnapshotId` hoặc danh sách source ranges/manifest có checksum.
-- `sourcePartitionExpected/Accepted`, offsets hoặc batch file count.
-- `schema/algorithm/referenceSnapshot` và time zone/window policy.
+- `sourceSnapshotId` or checksummed source ranges/manifests.
+- `sourcePartitionExpected/Accepted`, offsets, or batch file counts.
+- `schema/algorithm/referenceSnapshot` plus timezone/window policy.
 - `raw,invalid,duplicate,filtered,unmatched,included`.
-- `resultKey,groupCount,groupAmount` và digest canonical.
+- `resultKey,groupCount,groupAmount` and canonical digest.
 - `runId,generation,publicationState,publishedAt`.
 
-Một nguồn thiếu bản ghi trị giá 100.000 và dư bản ghi khác cũng 100.000 vẫn có thể cho cùng tổng. Lineage/checksum/source coverage giúp phát hiện sai mà phép tổng đơn thuần bỏ qua.
+A source missing a 100,000 record while duplicating another 100,000 record can yield the exact same total. Lineage, checksums, and source coverage catch errors that pure summation misses.
 
-## 6. Khi nào hai run được kỳ vọng cho kết quả giống hệt?
+## 6. When Should Two Runs Yield Identical Results?
 
-Hai run nên có kết quả ngữ nghĩa tương đương khi:
+Two runs should produce semantically equivalent results when they share:
 
-1. **Cùng input snapshot bất biến** (hoặc source log positions nhất quán).
-2. **Cùng schema/parser/validation/dedup contract**.
-3. **Cùng business filter và cách tính KPI**.
-4. **Cùng reference snapshot hoặc temporal join semantics**.
-5. **Cùng time basis, ZoneId, window boundaries**.
-6. **Cùng quy tắc update/retraction, order, tie-break và xử lý null**.
-7. **Cùng grain/groupKey và precision/rounding**.
-8. **Cùng phạm vi output**, không trộn các generation.
-9. **Không có side effect hoặc dữ liệu ngoài thay đổi không được version hóa**.
-10. **Không có nguồn ngẫu nhiên không cố định** tác động vào kết quả.
+1. **The same immutable input snapshot** (or consistent source log positions).
+2. **The same schema/parser/validation/dedup contract**.
+3. **The same business filters and KPI formulas**.
+4. **The same reference snapshot or temporal join semantics**.
+5. **The same time basis, ZoneId, and window boundaries**.
+6. **The same update/retraction, ordering, tie-break, and null-handling rules**.
+7. **The same grain/groupKey and precision/rounding**.
+8. **The same output scope**, without mixing generations.
+9. **No side effects or unversioned external mutating data**.
+10. **No non-deterministic randomness** influencing output.
 
-Ví dụ không xác định được:
+Non-deterministic anti-example:
 
 ```java
-// Không nên dùng để gán ngày nghiệp vụ trong một run tái lập:
+// Do not use to assign business dates in a reproducible run:
 LocalDate processingDate = LocalDate.now();
 
-// Cần dùng event time + ZoneId theo contract:
+// Use event time + ZoneId per contract:
 LocalDate businessDate = occurredAt
     .atZone(ZoneId.of("Asia/Ho_Chi_Minh"))
     .toLocalDate();
 ```
 
-**Mục tiêu:** runId khác vẫn có thể cho **cùng canonical result** nếu mọi điều kiện bất biến được giữ.
+**Goal:** distinct `runId`s can still yield the **same canonical result** when all invariants hold.
 
-### 6.1. Tiền và số thực
+### 6.1. Money and Floating-Point Numbers
 
-Dùng `BigDecimal` hoặc integer đơn vị nhỏ nhất khi tính tiền. Nếu dùng `double`, phép cộng có thể không kết hợp **bit-for-bit** khi đổi thứ tự partition:
+Use `BigDecimal` or minor-unit integers for currency. With `double`, addition is not associative **bit-for-bit** across partition reorderings:
 
 ```java
 double a = 1e16, b = -1e16, c = 1.0;
-double left = (a + b) + c;  // thường 1.0
-double right = a + (b + c); // thường 0.0
+double left = (a + b) + c;  // typically 1.0
+double right = a + (b + c); // typically 0.0
 ```
 
-Đối soát với `double` cần tolerance và thuật toán số học tương thích. `BigDecimal` của tiền VND nguyên trong ví dụ không làm tròn giữa các partial, cho giá trị chính xác theo miền dữ liệu.
+Reconciling `double` requires tolerances and compatible arithmetic. `BigDecimal` over integer VND in our example avoids intermediate rounding and stays exact over its domain.
 
-### 6.2. SHA-256 không thay kiểm chứng ngữ nghĩa
+### 6.2. SHA-256 Does Not Replace Semantic Verification
 
-Hash canonical giúp so nhanh **cùng một biểu diễn đã chuẩn hóa**. Nó không chứng minh dữ liệu nguồn đã đầy đủ, thuật toán đúng hay reference snapshot hợp lệ. Một lỗi xử lý lặp lại nhất quán ở hai run vẫn có thể tạo **cùng hash sai**.
+Canonical hashes quickly compare **identical normalized representations**. They do not prove the source was complete, the algorithm is right, or the reference snapshot was valid. A bug repeated identically across two runs produces the **same wrong hash**.
 
-Để so hash đáng tin:
+To make hash comparisons trustworthy:
 
-- Dùng thứ tự sort theo key xác định, không duyệt `HashMap` tùy ý.
-- Chuẩn hóa đơn vị tiền, số chữ số, timestamp, encoding và null semantics.
-- Xác định trường nào **thuộc ngữ nghĩa report**. `runId` thường **không** nằm trong digest nghiệp vụ so giữa hai run.
-- Ghi phiên bản định dạng canonical/fingerprint để sau nâng cấp không so sai.
-- Nếu dùng hash nội dung nguồn, phải tính trên bytes/manifest/version **thực**, không tự tạo chuỗi “S42” và coi là bằng chứng mật mã nguồn.
+- Sort deterministically by key—never iterate arbitrary `HashMap` order.
+- Normalize currency units, decimal scale, timestamps, encoding, and null semantics.
+- Specify which fields **belong to report semantics**. `runId` usually stays **out** of the business digest compared across runs.
+- Version the canonical/fingerprint format so future upgrades do not miscompare.
+- When hashing source content, compute over **actual bytes/manifests/versions**, never hashing a literal string `"S42"` and calling it cryptographic source proof.
 
-## 7. Tập kết quả nên có hai tầng: lịch sử và hiện hành
+## 7. Result Sets Should Have Two Layers: History and Current
 
-Một thiết kế dễ kiểm toán là:
+An auditable design:
 
 ```text
 report_runs
@@ -273,29 +273,29 @@ report_current
   (reportId -> activeGeneration)
 ```
 
-Người đọc dùng:
+Readers resolve:
 
 ```text
 reportId → report_current.activeGeneration
-         → các resultKey thuộc generation đó
-         → bản rowVersion hiện hành của mỗi resultKey
+         → resultKeys belonging to that generation
+         → current rowVersion of each resultKey
 ```
 
-Không dùng:
+Never run:
 
 ```text
 SUM(revenue) FROM all_report_generations
 ```
 
-trừ khi chính nghiệp vụ muốn **tổng chi phí chạy job** hoặc một metric khác mà mỗi generation là một đơn vị độc lập.
+unless the business genuinely wants **total job-execution cost** or a metric where every generation is an independent unit.
 
-### 7.1. History là nhật ký công bố, không phải ledger nghiệp vụ
+### 7.1. History Is a Publication Log, Not a Business Ledger
 
-Nếu G1/G2/G3 cùng mô tả doanh thu của ngày 01/11, giữ ba generation để audit là hợp lý. Nhưng chúng không tương đương ba thanh toán độc lập. Ledger của sự kiện nguồn phải lưu eventId/business version, không dùng runId làm định danh giao dịch.
+If G1/G2/G3 all describe November 1 revenue, retaining all three generations for auditing makes sense. They are not three separate payments. The source event ledger must store `eventId/businessVersion`, never using `runId` as a transaction ID.
 
-### 7.2. Trạng thái công bố phải rõ
+### 7.2. Publication States Must Be Explicit
 
-Một generation có thể đi qua:
+A generation can transition through:
 
 ```text
 CREATED
@@ -304,14 +304,14 @@ CREATED
   → RECONCILED
   → READY
   → PUBLISHED
-  → SUPERSEDED (khi generation mới được publish)
+  → SUPERSEDED (when a new generation publishes)
 ```
 
-Nếu đối soát lỗi: `BLOCKED/FAILED`, không tự chuyển sang `PUBLISHED`. Nếu publish bị timeout với outcome không rõ, cần **kiểm tra con trỏ activeGeneration** rồi mới retry với cùng token; không tạo một generation mới chỉ vì mất ACK.
+If reconciliation fails: `BLOCKED/FAILED`—never automatically promote to `PUBLISHED`. If publish times out with an uncertain outcome, **check the activeGeneration pointer** before retrying with the same token; never mint a new generation just for a lost ACK.
 
-### 7.3. Version bên trong một generation
+### 7.3. Versions Inside a Generation
 
-Một cửa sổ có thể có kết quả tạm trước khi đủ dữ liệu:
+A window may carry provisional results before all data arrives:
 
 ```text
 (reportId, G1, window=09:00, region=Nam)
@@ -319,11 +319,11 @@ Một cửa sổ có thể có kết quả tạm trước khi đủ dữ liệu:
   v2 ON_TIME     count=2 revenue=170000
 ```
 
-Khi một thông báo `v1` tới sink **sau** `v2`, sink phải giữ `v2`. Không cộng `80000+170000`, vì đây là **snapshot thay thế**. Với output dạng delta, hợp đồng khác: áp dụng từng `mutationId` đúng một lần, không đơn thuần chọn số version lớn nhất rồi bỏ các delta khác.
+If a `v1` message reaches the sink **after** `v2`, the sink must retain `v2`. Never add `80000+170000`, as these are **replacement snapshots**. For delta outputs, the contract differs: apply each `mutationId` once rather than picking the highest version and discarding earlier deltas.
 
-## 8. Chốt hợp đồng đối soát trước khi triển khai
+## 8. Pin the Reconciliation Contract Before Implementing
 
-Một manifest công bố minh họa:
+An illustrative publication manifest:
 
 ```yaml
 reportId: paid-revenue-5m-region
@@ -353,20 +353,20 @@ reconciliation:
 publicationStatus: READY
 ```
 
-Đây là **cấu hình minh họa** trong bài, không phải manifest có sẵn. Một manifest sản xuất cần bổ sung object versions/checksums, nguồn/partition offset theo thực tế, author/epoch và bằng chứng audit. `sourceScope.expectedRows` phải lấy từ nguồn đáng tin, không do pipeline tự đếm rồi tự chấp nhận làm kỳ vọng.
+This is an **illustrative configuration** for the lesson, not a pre-existing manifest. Production manifests add real object versions/checksums, actual source/partition offsets, author/epoch, and audit proofs. `sourceScope.expectedRows` must come from an independent authoritative source, never counted by the pipeline itself and rubber-stamped as expected.
 
-### 8.1. Cần so snapshot và algorithm *trước* khi so output
+### 8.1. Compare Snapshot and Algorithm *Before* Comparing Outputs
 
-- **S42/revenue-v2 vs S42/revenue-v2:** cùng phạm vi và contract → kỳ vọng số liệu tương đương.
-- **S42/revenue-v2 vs S43/revenue-v2:** nguồn thay đổi → báo khác biệt có thể **hợp lệ**, nhưng phải xác minh lineage.
-- **S42/revenue-v2 vs S42/revenue-v3:** thuật toán thay đổi → không đòi kết quả bằng nhau máy móc; cần phân tích tác động.
-- **S42/REF7 vs S42/REF8:** nhóm vùng có thể đổi do bảng tham chiếu; phải có chính sách as-of hoặc rebuild.
+- **S42/revenue-v2 vs S42/revenue-v2:** same scope and contract -> expect equivalent figures.
+- **S42/revenue-v2 vs S43/revenue-v2:** source changed -> differences may be **valid**, yet lineage must be verified.
+- **S42/revenue-v2 vs S42/revenue-v3:** algorithm changed -> do not blindly demand identical outputs; run impact analysis.
+- **S42/REF7 vs S42/REF8:** regional groups can shift due to reference table changes; enforce as-of or rebuild policies.
 
-Nếu một nguồn mới cập nhật nhưng cùng `sourceSnapshot=S42` bị tái sử dụng sai, đối soát từ metadata sẽ gây hiểu lầm. Snapshot phải có **cơ chế khóa/kiểm chứng phiên bản thực sự**.
+If an updated source improperly reuses `sourceSnapshot=S42`, metadata-driven reconciliation misleads operators. Snapshots need **real immutability locks/checksum verification**.
 
-### 8.2. Mốc nguồn nhiều partition là một vector
+### 8.2. Multi-Partition Source Progress Is a Vector
 
-Đối với log streaming, thường phải lưu tiến độ **theo từng partition**:
+For streaming logs, store progress **per partition**:
 
 ```text
 P0 nextOffset=1050
@@ -374,17 +374,17 @@ P1 nextOffset=890
 P2 nextOffset=1230
 ```
 
-Không lấy `maxOffset=1230` rồi nói mọi partition đã xử lý tới 1230. Offset của hai partition không nhất thiết nằm trên cùng một trục tuyệt đối. Reconciliation coverage cần biết vector offset và checkpoint tương ứng với state/sink.
+Never take `maxOffset=1230` and claim all partitions processed up to 1230. Offsets across two partitions do not share one absolute axis. Coverage reconciliation needs the full offset vector and checkpoints aligned with state/sink.
 
-## 9. Java 17: ba run, hai snapshot, một nhóm thay đổi
+## 9. Java 17: Three Runs, Two Snapshots, One Group Changed
 
-Ta mô phỏng phép tính doanh thu `PAID` theo `(tumbling 5-minute window, region)` trên Java 17. Chương trình **không phải streaming engine**; dữ liệu nằm trong `List`. Mục đích là chỉ ra cách dùng **runId và sourceSnapshot để so tính tái lập**, **generation để công bố**, **resultVersion để bỏ update cũ** và **bộ đếm để đối soát**.
+We simulate `PAID` revenue by `(tumbling 5-minute window, region)` on Java 17. The program is **not a streaming engine**; data lives in `List`s. Its goal is to demonstrate using **runId and sourceSnapshot to verify reproducibility**, **generation for publication**, **resultVersion to drop stale updates**, and **counters for reconciliation**.
 
-### 9.1. Đầu vào của ba run
+### 9.1. Inputs Across the Three Runs
 
-Run đầu `R101/G1` đọc snapshot `S42` gồm 11 dòng từ ba partition mô phỏng:
+First run `R101/G1` reads snapshot `S42` containing 11 rows across three simulated partitions:
 
-| Partition | Event | Status | Customer | Amount (VND) | eventTime UTC | Kết quả |
+| Partition | Event | Status | Customer | Amount (VND) | eventTime UTC | Result |
 |---|---|---|---|---:|---|---|
 | P0 | E01 | PAID | C01 | 100000 | 09:00:10 | Bắc / 09:00 |
 | P0 | E02 | PAID | C02 | 80000 | 09:01:20 | Nam / 09:00 |
@@ -398,23 +398,23 @@ Run đầu `R101/G1` đọc snapshot `S42` gồm 11 dòng từ ba partition mô 
 | P2 | E09 | PAID | C02 | 60000 | 09:08:00 | Nam / 09:05 |
 | P2 | E10 | PAID | C02 | 90000 | 09:04:40 | Nam / 09:00 |
 
-Run `R102/G2` đọc lại **cùng 11 dòng của S42**, cùng `revenue-v2` và `customers-R7`.
+Run `R102/G2` re-reads the **same 11 rows of S42**, same `revenue-v2`, and `customers-R7`.
 
-Run `R103/G3` đọc `S43`: có cùng phạm vi 11 dòng nhưng **E10 được sửa từ 90.000 thành 95.000 VND** theo bản snapshot nguồn mới. Không trộn E10/S42 với E10/S43 trong một generation.
+Run `R103/G3` reads `S43`: same 11-row scope, except **E10 is amended from 90,000 to 95,000 VND** in the new source snapshot. Never mix E10/S42 and E10/S43 inside one generation.
 
-Kết quả dự kiến:
+Expected results:
 
-| Group | R101/G1 và R102/G2 | R103/G3 | Chênh lệch |
+| Group | R101/G1 and R102/G2 | R103/G3 | Difference |
 |---|---:|---:|---:|
 | Bắc / 09:00 | 150000 | 150000 | 0 |
 | Nam / 09:00 | 170000 | 175000 | +5000 |
 | Bắc / 09:05 | 30000 | 30000 | 0 |
 | Nam / 09:05 | 130000 | 130000 | 0 |
-| **Toàn báo cáo** | **480000** | **485000** | **+5000** |
+| **Full report** | **480000** | **485000** | **+5000** |
 
-**Cả ba run đều có** 11 raw → 10 valid → 1 duplicate → 9 unique → 1 filtered → 8 paid → 1 unmatched → **7 included**. Việc source snapshot sửa amount **không đổi số event được tính**, chỉ đổi tiền của một nhóm.
+**All three runs share** 11 raw -> 10 valid -> 1 duplicate -> 9 unique -> 1 filtered -> 8 paid -> 1 unmatched -> **7 included**. Amending the amount in the source snapshot **leaves included event counts unchanged**, updating only one group's revenue.
 
-### 9.2. Chương trình Java 17 độc lập
+### 9.2. Standalone Java 17 Program
 
 ```java
 import java.math.BigDecimal;
@@ -570,8 +570,8 @@ public class RunIdVersionedPublicationDemo {
         }
     }
 
-    // Canonical fingerprint KHÔNG chứa runId/generation:
-    // cho phép so ngữ nghĩa hai run trên cùng input/contract.
+    // Canonical fingerprint EXCLUDES runId/generation:
+    // allows semantic comparison across runs on same input/contract.
     static String fingerprint(
         RunSpec spec, Counts counts,
         Map<GroupKey, Totals> groups
@@ -613,7 +613,7 @@ public class RunIdVersionedPublicationDemo {
             .map(r -> ((Good) r).event())
             .toList();
 
-        // Dedup xuyên tất cả partition mô phỏng của run.
+        // Dedup across all simulated partitions of the run.
         Map<String, Event> unique = new LinkedHashMap<>();
         int duplicates = 0;
         for (Event event : valid) {
@@ -631,7 +631,7 @@ public class RunIdVersionedPublicationDemo {
             .filter(e -> e.status() == Status.PAID)
             .toList();
 
-        // Snapshot tham chiếu cố định customers-R7.
+        // Pinned reference snapshot customers-R7.
         Map<String, String> regions =
             Map.of("C01", "Bắc", "C02", "Nam");
 
@@ -710,8 +710,8 @@ public class RunIdVersionedPublicationDemo {
             newer.revenue().subtract(old.revenue()));
     }
 
-    // Minimized materialized view: mỗi generation/key giữ
-    // bản snapshot có version cao nhất, không cộng lại bản cũ.
+    // Minimal materialized view: each generation/key retains
+    // the highest-version snapshot without summing older versions.
     static final class VersionedView {
         private final Map<VersionKey, VersionedRow> rows =
             new HashMap<>();
@@ -730,7 +730,7 @@ public class RunIdVersionedPublicationDemo {
                         throw new IllegalStateException(
                             "SAME_VERSION_DIFFERENT_PAYLOAD");
                     }
-                    return; // retry idempotent
+                    return; // idempotent retry
                 }
             }
             rows.put(incoming.key(), incoming);
@@ -759,8 +759,8 @@ public class RunIdVersionedPublicationDemo {
                 generation, report.spec().runId());
         }
 
-        // Trong production: transaction/CAS, kiểm tra READY,
-        // writer epoch/fencing và lineage tại storage có thẩm quyền.
+        // In production: transaction/CAS, READY check,
+        // writer epoch/fencing, and lineage in authoritative storage.
         synchronized boolean publish(
             String expectedActive, String target
         ) {
@@ -771,7 +771,7 @@ public class RunIdVersionedPublicationDemo {
             }
 
             if (Objects.equals(activeGeneration, target)) {
-                return true; // retry đã publish, idempotent
+                return true; // already published retry, idempotent
             }
 
             Report current = history.get(activeGeneration);
@@ -838,7 +838,7 @@ public class RunIdVersionedPublicationDemo {
     }
 
     public static void main(String[] args) {
-        // 11 raw rows thuộc snapshot S42.
+        // 11 raw rows belonging to snapshot S42.
         List<RawEvent> s42 = List.of(
             row("E01", "C01", "PAID", "100000",
                 "2026-11-01T09:00:10Z"),
@@ -864,7 +864,7 @@ public class RunIdVersionedPublicationDemo {
                 "2026-11-01T09:04:40Z")
         );
 
-        // S43 sửa E10 theo source snapshot mới.
+        // S43 amends E10 per the new source snapshot.
         List<RawEvent> s43 = s42.stream()
             .map(r -> r.eventId().equals("E10")
                 ? row("E10", "C02", "PAID", "95000",
@@ -900,8 +900,8 @@ public class RunIdVersionedPublicationDemo {
             change.changed(),
             change.deltaRevenue().toPlainString());
 
-        // Một nhóm trong G1 phát v1 tạm, rồi v2 hiện hành.
-        // v1 tới muộn sau v2 không được ghi đè.
+        // A group in G1 emits provisional v1, then current v2.
+        // Late-arriving v1 after v2 must not overwrite.
         GroupKey nam0900 = new GroupKey(
             Instant.parse("2026-11-01T09:00:00Z"),
             "Nam");
@@ -915,7 +915,7 @@ public class RunIdVersionedPublicationDemo {
             versionKey, 2, r1.groups().get(nam0900));
         view.apply(v1);
         view.apply(v2);
-        view.apply(v1); // mạng gửi bản cũ sau bản mới
+        view.apply(v1); // network delivers stale version after newer
         VersionedRow visible = view.get(versionKey);
         System.out.printf(
             "VERSIONED_VIEW G1 Nam09 v%d count=%d " +
@@ -932,7 +932,7 @@ public class RunIdVersionedPublicationDemo {
         publication.stage(r3);
         publication.publish("G2", "G3");
 
-        // Một yêu cầu cũ đến sau khi G3 đã active.
+        // A stale request arrives after G3 is already active.
         boolean staleAccepted =
             publication.publish("G2", "G2");
         System.out.println(
@@ -983,7 +983,7 @@ public class RunIdVersionedPublicationDemo {
 }
 ```
 
-### 9.3. Kết quả dự kiến
+### 9.3. Expected Output
 
 ```text
 RUN R101 G1 S42 raw=11 valid=10 invalid=1 duplicate=1 unique=9 filtered=1 paid=8 unmatched=1 included=7 groups=4 count=7 revenue=480000
@@ -1007,15 +1007,15 @@ CURRENT 2026-11-01T09:05:00Z | Nam | count=2 | revenue=130000
 CURRENT_GENERATION=G3 groups=4 count=7 revenue=485000 historyGenerations=3 naiveHistorySum=1445000
 ```
 
-### 9.4. Ý nghĩa của những dòng quan trọng
+### 9.4. Meaning of the Key Lines
 
-- **`R101` và `R102` khác runId/generation**, nhưng cùng `S42`, `revenue-v2`, `customers-R7` và các sự kiện giống nhau → **equivalent=true**. Fingerprint của chúng không chứa runId/generation nên bằng nhau.
-- **`R103` đọc S43** với E10 tăng 5.000 VND → chỉ nhóm **Nam/09:00** thay đổi, số event included vẫn là 7. Đây là **khác biệt cần giải thích qua lineage**, không phải mặc nhiên bug.
-- **`VERSIONED_VIEW`** minh họa một output snapshot thuộc **G1** có v1 tạm và v2 đầy đủ. Sau khi v2 đã được áp dụng, v1 tới muộn bị từ chối; không được cộng `80000+170000`.
-- **`PUBLISH_REJECT`** thể hiện yêu cầu cũ muốn quay activeGeneration về G2 sau khi G3 đã công bố. Quy tắc expected-current và thứ tự generation của mô hình chặn yêu cầu ấy.
-- **`CURRENT_GENERATION=G3`** là câu trả lời cho báo cáo hiện hành. Tổng `naiveHistorySum=1445000` chỉ cho biết **ba ảnh báo cáo lịch sử cộng lại**, không phải doanh thu của nguồn.
+- **`R101` and `R102` have different runId/generation**, yet identical `S42`, `revenue-v2`, `customers-R7`, and events -> **`equivalent=true`**. Their fingerprints omit runId/generation so they match.
+- **`R103` reading S43** with E10 up 5,000 VND -> only group **Nam/09:00** changes; included event count remains 7. This is a **difference explainable by lineage**, not automatically a bug.
+- **`VERSIONED_VIEW`** illustrates a single output snapshot inside **G1** having provisional v1 and complete v2. Once v2 is applied, late v1 is rejected; never add `80000+170000`.
+- **`PUBLISH_REJECT`** shows an old request trying to revert `activeGeneration` to G2 after G3 published. The model's expected-current and generation-order rules block that request.
+- **`CURRENT_GENERATION=G3`** answers what the active report is. `naiveHistorySum=1445000` only sums **three historical report snapshots**, not source revenue.
 
-### 9.5. Đối soát đầy đủ trên S42
+### 9.5. Full Reconciliation on S42
 
 ```text
 Raw positions: 11
@@ -1052,7 +1052,7 @@ sum = 150000+170000+30000+130000
     = 480000 VND
 ```
 
-Với **S43**, chỉ E10 từ `90000` thành `95000`:
+With **S43**, only E10 changes from `90000` to `95000`:
 
 ```text
 Nam / 09:00: 80000 + 95000 = 175000
@@ -1061,31 +1061,31 @@ newRevenue = 480000 + 5000 = 485000 VND
 groupAdded = 0
 groupRemoved = 0
 groupChanged = 1
-included = 7 (không đổi)
+included = 7 (unchanged)
 ```
 
-Một phép đối soát nghiêm túc cần kiểm tra **những nhóm cụ thể thay đổi và lý do trong nguồn**, không đơn thuần “chênh lệch 5.000 là nhỏ, chấp nhận”.
+Serious reconciliation inspects **which exact groups changed and why in the source**, rather than waving away "a 5,000 diff is tiny, accept it".
 
-### 9.6. Điểm cần giới hạn khi dùng demo
+### 9.6. Limitations to Keep in Mind When Using the Demo
 
-- Mọi `List`, `Map` và `PublicationStore` nằm trong **một JVM**. Chúng không có storage bền vững, transaction đa máy hay crash recovery thật.
-- Bảng đầu vào mô phỏng ba partition bằng thứ tự dòng, nhưng code không chạy ba worker thật và không xử lý offset/manifest checksum.
-- `S42` và `S43` là **nhãn snapshot mô phỏng**; code không chứng minh bytes nguồn hay đồng bộ CDC. Production cần manifest/ETag/checksum có thẩm quyền.
-- SHA-256 chỉ dùng để so canonical aggregate **và counter/metadata đã chọn**; không bảo đảm business logic đúng hoặc snapshot nguồn đủ record.
-- `generationOrder=1,2,3` là thứ tự được **điều phối sẵn trong ví dụ**. Trong production không tin giá trị thứ tự do worker tùy ý gửi; cần coordinator/transaction/epoch và chính sách phát hành có thẩm quyền.
-- `PublicationStore.stage` giả định `build` đã kiểm tra các bất biến chính. Production cần manifest coverage, checksums, expected partitions, source lineage và trạng thái `READY` có transaction.
-- `VersionedView` áp dụng một snapshot cho đúng một nhóm trong G1, tách khỏi bước build generation để minh họa stale update. Một snapshot version không phải delta; nếu output là delta phải dùng mutation ID và quy tắc apply khác.
-- `BigDecimal` nhận VND nguyên; ví dụ không bao gồm currency conversion, refund, dữ liệu thay version của cùng order, multi-source duplicate conflict hay join 1:N.
-- Demo chưa triển khai event-time watermark, allowed lateness, checkpoint, source offset commit, outbox, retry network thực hoặc phân tán. Các cơ chế này cần engine/storage cụ thể.
-- Đối chiếu `Report.equals` giữa hai run **không phù hợp** nếu record chứa runId/generation; vì thế chương trình dùng `equivalent` so **business evidence**.
-- Kết quả mẫu được trình bày như **expected output**, chưa qua vòng QA chuyên môn/biên dịch trong bước viết knowledge.
+- All `List`, `Map`, and `PublicationStore` instances reside in **one JVM**. They lack durable storage, multi-machine transactions, or real crash recovery.
+- Input rows simulate three partitions via ordering, yet code does not run three real workers or process offsets/manifest checksums.
+- `S42` and `S43` are **simulated snapshot labels**; code does not verify raw source bytes or CDC synchronization. Production needs authoritative manifests/ETags/checksums.
+- SHA-256 compares only canonical aggregates **and selected counters/metadata**; it does not prove business logic is right or the source snapshot had all records.
+- `generationOrder=1,2,3` is **pre-assigned in the example**. In production, never trust arbitrary worker-submitted order numbers; use an authoritative coordinator/transaction/epoch and release policy.
+- `PublicationStore.stage` assumes `build` verified core invariants. Production needs manifest coverage, checksums, expected partitions, source lineage, and a transactional `READY` state.
+- `VersionedView` applies snapshots for a single group inside G1, separated from generation building to illustrate stale updates. Snapshot versions are not deltas; delta outputs require mutation IDs and different apply rules.
+- `BigDecimal` handles integer VND; the example excludes currency conversions, refunds, order-level revisions, multi-source duplicate conflicts, or 1:N joins.
+- The demo does not implement event-time watermarks, allowed lateness, checkpoints, source offset commits, outboxes, real network retries, or distributed execution. Those require concrete engines/storage.
+- Comparing `Report.equals` across two runs **is unsuitable** if records carry `runId/generation`; hence the program uses `equivalent` to compare **business evidence**.
+- Sample outputs are presented as **expected output**, without having gone through a formal QA/compilation pass during authoring.
 
-## 10. SQL minh họa: lưu lịch sử và chọn một bản hiện hành
+## 10. Illustrative SQL: Storing History and Selecting One Active Version
 
-Một schema quan hệ có thể có:
+A relational schema could look like:
 
 ```sql
--- Cú pháp mang tính định hướng PostgreSQL.
+-- PostgreSQL-oriented syntax.
 CREATE TABLE report_generation (
     report_id TEXT NOT NULL,
     generation_id TEXT NOT NULL,
@@ -1122,9 +1122,9 @@ CREATE TABLE report_active_generation (
 );
 ```
 
-Các bảng là **một mô hình khái niệm**. Production cần thêm khóa ngoại, kiểm tra sự tồn tại READY, transaction, quyền tác giả, index, bảo vệ ghi vào generation đã khóa và ràng buộc version/epoch.
+These tables are a **conceptual model**. Production needs foreign keys, READY-existence checks, transactions, write permissions, indexes, immutability guards on locked generations, and version/epoch constraints.
 
-### 10.1. Truy vấn chọn bản mới nhất theo khóa trong generation active
+### 10.1. Query Selecting the Latest Version per Key in the Active Generation
 
 ```sql
 WITH current_gen AS (
@@ -1149,14 +1149,14 @@ FROM latest
 WHERE rank_in_group = 1;
 ```
 
-Điều kiện **generation active** phải được áp dụng trước khi chọn version. Nếu bỏ điều kiện này, một version thuộc G1 có thể chen vào kết quả G3.
+The **active generation** filter must apply before picking the version. Omitting it lets a G1 version leak into G3 results.
 
-### 10.2. Upsert version có điều kiện
+### 10.2. Conditional Version Upsert
 
-Khi sink giữ đúng một bản hiện hành trên mỗi key, có thể dùng:
+When a sink stores strictly one current version per key:
 
 ```sql
--- Minh họa bảng materialized current riêng.
+-- Illustrates a separate materialized current table.
 INSERT INTO result_current AS cur (
     report_id, generation_id, window_start, region,
     result_version, order_count, revenue_vnd
@@ -1175,13 +1175,13 @@ DO UPDATE SET
 WHERE cur.result_version < EXCLUDED.result_version;
 ```
 
-Nếu cùng resultVersion nhưng payload khác nhau, nên phát hiện **conflict**, không chỉ `DO NOTHING` rồi lặng lẽ bỏ qua. Hệ thống cũng phải kiểm tra writer epoch, status của generation và source lineage. Một câu upsert không thay thế toàn bộ giao thức công bố.
+If `resultVersion` matches yet payload differs, detect a **conflict** rather than `DO NOTHING` and silently ignoring it. The system must also check writer epoch, generation status, and source lineage. A single upsert statement does not replace the whole publication protocol.
 
-### 10.3. Atomic cutover và chống writer cũ
+### 10.3. Atomic Cutover and Blocking Stale Writers
 
 ```sql
--- Chạy trong transaction phù hợp, kèm kiểm tra READY,
--- quyền writer/epoch và số dòng đã cập nhật.
+-- Run inside an appropriate transaction, alongside READY check,
+-- writer/epoch authority check, and updated row count check.
 UPDATE report_active_generation
 SET active_generation = 'G3',
     active_epoch = active_epoch + 1
@@ -1190,42 +1190,42 @@ WHERE report_id = 'paid-revenue-5m-region'
   AND active_epoch = :expected_epoch;
 ```
 
-Nếu update trả 0 dòng, writer phải **kiểm tra lại trạng thái**, không tự ép con trỏ về bản mong muốn. Một yêu cầu cũ ghi G2 sau khi G3 đã active phải bị từ chối hoặc được nhận diện là retry đã hoàn tất, không được rollback generation.
+If the update affects 0 rows, the writer must **re-read state** rather than forcing the pointer back. A stale request trying to write G2 after G3 became active must be rejected or recognized as an already-completed retry—never rolling back the generation.
 
-### 10.4. Bước publish phải kiểm tra READY
+### 10.4. Publish Step Must Check READY
 
-Chỉ vì `report_generation` có một dòng G3 không có nghĩa G3 đủ điều kiện công bố. Cần kiểm tra:
+Simply having a G3 row in `report_generation` does not make G3 eligible to publish. Check:
 
-- Source coverage đủ partition/file/offset theo manifest.
-- Không có partial thiếu/chưa commit.
-- Dữ liệu valid/invalid/duplicate/unmatched có policy rõ.
-- Group totals và fingerprint khớp các bất biến.
-- Tham chiếu/algorithm/snapshot đúng phiên bản.
-- Các output row version có hiệu lực nhất quán.
-- Con trỏ active được chuyển trong giao thức transaction/fencing.
+- Source coverage satisfies partition/file/offset manifest.
+- No missing/uncommitted partials.
+- Valid/invalid/duplicate/unmatched policies respected.
+- Group totals and fingerprint match invariants.
+- Reference/algorithm/snapshot versions match.
+- Output row versions are consistently valid.
+- Active pointer transitions inside a transactional/fenced protocol.
 
-Một generation **STAGED** không được hiển thị như **READY/PUBLISHED** chỉ vì đã ghi xong một số bản ghi.
+A **STAGED** generation must never display as **READY/PUBLISHED** just because some rows finished writing.
 
-## 11. Đối soát khi hai run không đồng nhất
+## 11. Reconciling When Two Runs Disagree
 
-Khác biệt không nhất thiết là lỗi; cần phân loại:
+Differences are not always bugs; classify them:
 
-| Quan sát | Khả năng | Hành động |
+| Observation | Likely Cause | Action |
 |---|---|---|
-| Cùng snapshot/contract, khác digest hoặc group | Có thể thiếu dữ liệu, race, nondeterminism, sai join | **BLOCKED**, tìm nguyên nhân |
-| Cùng snapshot/contract, cùng digest và coverage | Tái lập được trên các bằng chứng đã chọn | Có thể dùng làm điều kiện GO tiếp theo |
-| Snapshot mới, một nhóm tăng 5000 | Source correction có thể hợp lệ | Kiểm tra E10/version, đối chiếu chứng từ |
-| Algorithm version mới, nhiều nhóm đổi | Đổi định nghĩa KPI | Lập báo cáo diff/migration, phê duyệt |
-| Reference snapshot đổi, vùng bị chuyển | Làm giàu khác thời điểm | Kiểm tra temporal join và version |
-| Source count giảm nhưng total bằng | Có thể mất và đếm thừa bù nhau | Kiểm tra ID/coverage/checksum, không cho GO |
-| ResultVersion giảm trong cùng generation/key | Stale update | Từ chối và ghi metric |
-| Cùng version khác payload | Xung đột/ghi không xác định | Quarantine, không chọn ngẫu nhiên |
-| Run hoàn tất sau nhưng snapshot cũ | Backfill đến sau live | Không dùng finish time quyết định current |
-| Sink chưa nhận đủ group dù run READY | Công bố chưa bền vững | Giữ STAGED hoặc rollback/repair |
+| Same snapshot/contract, different digest or groups | Missing data, race, nondeterminism, bad join | **BLOCKED**, find root cause |
+| Same snapshot/contract, matching digest and coverage | Reproducible against chosen evidence | Can serve as input to GO gate |
+| New snapshot, one group up by 5000 | Possibly valid source correction | Verify E10/version, check supporting source evidence |
+| New algorithm version, many groups changed | KPI definition changed | Produce diff/migration report, seek approval |
+| Reference snapshot changed, regions shifted | Different enrichment snapshot | Verify temporal join and version |
+| Source count dropped yet total matches | Offsetting loss and over-count | Verify IDs/coverage/checksums; NO-GO |
+| resultVersion decreased within same generation/key | Stale update | Reject and emit metric |
+| Same version, different payload | Conflict / non-deterministic write | Quarantine; never pick randomly |
+| Run finished later yet used older snapshot | Backfill completed after live | Never use finish time to pick current |
+| Sink lacks full groups despite READY run | Publication not durable | Stay STAGED or rollback/repair |
 
-### 11.1. So diff theo key, không chỉ một scalar
+### 11.1. Key-by-Key Diff, Not One Scalar
 
-Giả sử group key `(windowStart,region)`:
+Given group key `(windowStart,region)`:
 
 ```text
 old.keys = {A,B,C,D}
@@ -1233,67 +1233,67 @@ new.keys = {A,B,C,D,E}
 
 added   = {E}
 removed = {}
-changed = các key chung có count/sum/version nghiệp vụ khác
+changed = shared keys with differing count/sum/business version
 ```
 
-Khi một nhóm bị đổi từ Bắc sang Nam, có thể xuất hiện **removed** ở khóa cũ và **added** ở khóa mới; tổng tiền toàn báo cáo không đổi. Vì thế diff phải hỗ trợ cả **thêm, xóa, sửa nhóm**.
+When a group shifts from Bắc to Nam, you may see **removed** on the old key and **added** on the new key while report total stays constant. Diffs must track **added, removed, and changed groups**.
 
-### 11.2. Dung sai phải được ghi trong hợp đồng
+### 11.2. Tolerances Must Be Written in the Contract
 
-Với tiền VND nguyên, kỳ vọng bằng chính xác. Với metric thống kê dùng `double`, có thể đặt tolerance theo absolute/relative error, nhưng phải giải thích vì sao sai số xuất hiện và có phù hợp KPI không. Không tự bỏ qua mọi chênh lệch nhỏ khi đó là tiền thực.
+With integer VND, exact equality is expected. For statistical metrics using `double`, you may define absolute/relative error tolerances, explaining why drift occurs and whether it suits the KPI. Never wave off small differences when dealing with real money.
 
-### 11.3. Khi report có nhiều metric
+### 11.3. When Reports Contain Multiple Metrics
 
-Một report có thể có:
+A report may contain:
 
 ```text
 orderCount, grossRevenue, netRevenue,
 distinctCustomers, avgTicket, refundRate
 ```
 
-Không đối soát mỗi `grossRevenue` rồi coi toàn bộ report PASS. `AVG` cần `(sum,count)` hợp lệ; `COUNT DISTINCT` không thể cộng local distinct vô điều kiện; `refundRate` cần mẫu số đúng. Mỗi metric cần partial state/đối soát phù hợp.
+Do not reconcile only `grossRevenue` and pass the entire report. `AVG` requires valid `(sum,count)`; `COUNT DISTINCT` cannot sum local distincts unconditionally; `refundRate` requires the right denominator. Each metric needs suitable partial state and reconciliation.
 
-## 12. Batch: runId giúp quản lý retry partition và partial
+## 12. Batch: `runId` Helps Manage Partition Retries and Partials
 
-Một batch được chia thành nhiều partition có thể phát nhiều attempt:
+A batch split across partitions can spawn multiple attempts:
 
 ```text
 runId = R101
 manifest = S42
 logicalPartition = P1
 
-P1#1: worker A chậm
-P1#2: worker B hoàn tất trước
-coordinator: chấp nhận P1#2
-P1#1: trả về muộn → không cộng thêm
+P1#1: worker A slow
+P1#2: worker B finishes first
+coordinator: accepts P1#2
+P1#1: returns late → do not add again
 ```
 
-Không dùng `attemptId` như một nhóm khác trong aggregate. Cần:
+Never use `attemptId` as an extra grouping key in aggregates. Instead:
 
-1. Gắn partial với `(runId,manifest,logicalPartition,attemptId)`.
-2. Ghi partial vào staging **có version/checksum**.
-3. Coordinator chỉ chấp nhận **một winner** theo `(runId,manifest,logicalPartition)`.
-4. Đối soát đủ các partition trước khi merge và publish generation.
-5. Sau retry, không cộng cả partial cũ và mới chỉ vì phép `SUM` có tính kết hợp.
+1. Tag partials with `(runId,manifest,logicalPartition,attemptId)`.
+2. Write partials to staging **with version/checksum**.
+3. Coordinator accepts **one winner** per `(runId,manifest,logicalPartition)`.
+4. Reconcile all partitions before merging and publishing the generation.
+5. On retries, never sum both old and new partials merely because `SUM` is associative.
 
-Nếu một eventId xuất hiện ở nhiều **logical partitions**, chọn một partial per partition vẫn không tự bảo đảm global dedup. Cần áp dụng dedup theo eventId ở phạm vi dataset, có thể shuffle/repartition hoặc dùng store bền vững.
+If one `eventId` appears across multiple **logical partitions**, picking one partial per partition still does not guarantee global dedup. Apply dataset-wide eventId dedup via shuffling/repartitioning or a durable store.
 
-### 12.1. Phân biệt retry cùng run và rerun mới
+### 12.1. Distinguishing Same-Run Retry vs. New Rerun
 
-- **Retry attempt P1**: cùng runId R101, cùng manifest S42, thêm attempt ID.
-- **Resume R101**: vẫn runId R101, tái sử dụng partial/checkpoint đủ điều kiện.
-- **Full rerun R102**: runId mới, có thể cùng S42, thường build generation mới.
-- **Rebuild R103**: runId mới, snapshot S43 hoặc contract khác, cần so lineage trước cutover.
+- **Retry attempt P1**: same runId R101, same manifest S42, incremented attempt ID.
+- **Resume R101**: still runId R101, reusing eligible staged partials/checkpoints.
+- **Full rerun R102**: new runId, possibly same S42, usually building a new generation.
+- **Rebuild R103**: new runId, snapshot S43 or different contract, requiring lineage comparison before cutover.
 
-Không mặc nhiên tạo một generation công bố mới cho mỗi retry attempt.
+Do not create a new published generation for every retry attempt by default.
 
-### 12.2. Partial có thể hợp lệ nhưng chưa được công bố
+### 12.2. Partials Can Be Valid Yet Unpublished
 
-Giả sử run cần P0/P1/P2, mới accept P0 và P1. `resultRow` của P0/P1 được staged không có nghĩa toàn bộ report **COMPLETED**. Nếu UI muốn hiển thị một chỉ số tạm, phải gắn `PRELIMINARY`, completeness và phạm vi, không ngụy trang thành report hoàn chỉnh.
+Suppose a run needs P0/P1/P2 and has accepted only P0 and P1. Having `resultRow` staged for P0/P1 does not mean the report is **COMPLETED**. If the UI displays provisional numbers, label `PRELIMINARY`, completeness, and scope—never disguise it as a complete report.
 
-## 13. Streaming: runId, checkpoint, offset và resultVersion
+## 13. Streaming: `runId`, Checkpoints, Offsets, and `resultVersion`
 
-Trong streaming liên tục, “run” có thể là phiên triển khai/cấu hình pipeline thay vì một batch hữu hạn. Một checkpoint có:
+In continuous streaming, a "run" may be a pipeline deployment/configuration generation rather than a finite batch. A checkpoint captures:
 
 ```text
 executionRunId = stream-run-87
@@ -1304,19 +1304,19 @@ algorithmVersion = revenue-v2
 sinkTransaction = txn-1024
 ```
 
-Khi crash, engine restore state và tiến độ nguồn theo checkpoint đã commit. RunId vẫn giúp audit, nhưng **không đủ để xác định offset/state/sink đã phối hợp đúng**.
+On crash, the engine restores state and source positions from the committed checkpoint. `runId` aids auditing, yet **is insufficient alone to verify offset/state/sink coordination**.
 
-### 13.1. Replay sau checkpoint
+### 13.1. Replay After Checkpoint
 
 ```text
-E01 đã được cộng state và ghi output.
-Worker crash trước khi source offset được commit.
-Consumer nhận lại E01 sau restart.
+E01 added to state and written to output.
+Worker crashes before source offset commits.
+Consumer receives E01 again after restart.
 ```
 
-Cần idempotency/transactional protocol. Nếu mỗi retry dùng mutationId mới dựa trên runId mới, sink có thể cộng E01 hai lần. Định danh mutation cần dựa trên **event logic + business contract** hoặc một sequence đã được phối hợp bền vững, không tạo tùy tiện theo attempt.
+You need idempotency/transactional protocols. If every retry generates a fresh `mutationId` from a new `runId`, the sink may double-count E01. Mutation identities must stem from **logical event + business contract** or durably coordinated sequences—never generated arbitrarily per attempt.
 
-### 13.2. Version của cửa sổ khi có late event
+### 13.2. Window Versions Under Late Events
 
 ```text
 (window=09:00, region=Bắc, G3)
@@ -1325,103 +1325,103 @@ v2 ON_TIME     revenue=100000
 v3 CORRECTION  revenue=120000
 ```
 
-Với **snapshot/upsert**, current là v3=120000. Các bản v1/v2 còn trong lịch sử để audit nhưng không cộng vào doanh thu. Với **changelog/delta**, mỗi mutation phải có ID/sequence để đảm bảo apply một lần.
+With **snapshot/upsert**, current is v3=120000. v1/v2 remain in history for audit without summing into revenue. With **changelog/delta**, each mutation needs an ID/sequence to apply once.
 
-Watermark giúp quyết định mốc công bố theo event time; nó **không phải runId, resultVersion hoặc processing timestamp**. Một cửa sổ có thể chốt theo policy nhưng vẫn cần business correction sau này qua generation mới.
+Watermarks help drive event-time publication triggers; they are **not runId, resultVersion, or processing timestamps**. A window can close per policy yet still require later business corrections via a new generation.
 
-### 13.3. State TTL và khoảng có thể chạy lại
+### 13.3. State TTL and Replay Horizon
 
-Nếu seen-event ID chỉ giữ bảy ngày nhưng nguồn có thể replay ba mươi ngày, một event lịch sử có thể bị tính mới khi quay lại. Hợp đồng idempotency cần tương thích **source retention, backfill horizon và kết quả đã công bố**.
+If seen-event IDs are retained for seven days while the source can replay thirty days, historical events return looking brand new. Idempotency contracts must cover **source retention, backfill horizons, and published outputs**.
 
-Không xóa state/dedup chỉ vì đã tăng resultVersion. Versioning output không tự khắc phục đầu vào bị đếm lặp.
+Never purge dedup state merely because `resultVersion` incremented. Output versioning does not fix double-counted inputs.
 
-### 13.4. Snapshot lịch sử kết hợp CDC
+### 13.4. Historical Snapshots Combined with CDC
 
-Một rebuild thường:
-
-```text
-1. Lấy snapshot S43 và source log position H nhất quán.
-2. Rebuild nhóm đến mốc H trong G3 staging.
-3. Catch-up những thay đổi CDC sau H.
-4. Dedup/áp dụng update và retraction đúng business version.
-5. Đối soát G3 với nguồn/live ở mốc cutover.
-6. CAS chuyển activeGeneration sang G3.
-```
-
-Nếu chỉ đọc snapshot cũ và publish sau live mà không catch-up, report mới có thể **lùi dữ liệu** dù generationId mới hơn. Một generation mới không tự đồng nghĩa “nguồn gần hiện tại nhất”.
-
-## 14. Phân tán: độ trễ, node failure và writer cũ
-
-Ở hệ thống đa node, một output có thể đến muộn vì:
-
-- Worker A xử lý chậm hơn worker B.
-- Network đưa message v1 tới sau v2.
-- Worker cũ hồi phục sau khi coordinator đã chuyển quyền cho worker khác.
-- Sink retry sau timeout không rõ đã commit.
-- Batch rebuild lịch sử hoàn tất sau live.
-
-Một so sánh `resultVersion` chỉ hợp lệ trong đúng phạm vi; cần thêm:
-
-- **Logical task ownership** và fencing epoch.
-- **Transaction/CAS** tại nơi có thẩm quyền.
-- **One accepted partial per partition**, không per attempt.
-- **Idempotency key** cho bản mutation/delta.
-- **Generation cutover** để không trộn source versions.
-- **Checkpoint/source position** cùng state.
-- **Sink acknowledgement** và cơ chế kiểm tra unknown commit outcome.
-
-### 14.1. Timeout không chứng minh đã ghi thất bại
-
-Ví dụ:
+A typical rebuild:
 
 ```text
-Worker gửi UPSERT G3:v2 tới DB.
-DB commit.
-Response bị mất; worker timeout.
-Worker retry cùng G3:v2.
+1. Take snapshot S43 and consistent source log position H.
+2. Rebuild groups up to H in G3 staging.
+3. Catch up CDC changes after H.
+4. Dedup/apply updates and retractions by business version.
+5. Reconcile G3 against source/live at cutover.
+6. CAS activeGeneration to G3.
 ```
 
-Nếu thao tác là snapshot có điều kiện theo version và cùng payload, retry có thể idempotent. Nếu thao tác là `revenue += 5000` không có mutationId duy nhất, retry có thể cộng hai lần.
+Reading an old snapshot and publishing after live without catching up makes the new report **regress data** despite a higher `generationId`. A newer generation does not automatically mean "freshest source state".
 
-**RunId và resultVersion là metadata hữu ích, nhưng không thay thế transaction/idempotency của sink.**
+## 14. Distributed Processing: Delays, Node Failures, and Stale Writers
 
-### 14.2. Fencing trước khi publish
+In multi-node systems, outputs arrive late due to:
 
-Đừng tin một worker còn quyền chỉ vì nó mang `runId=R103`. Một coordinator khác có thể đã công bố `G4` và thu hồi epoch của R103. Nơi ghi con trỏ current phải kiểm tra **expectedGeneration, epoch và trạng thái READY**.
+- Worker A running slower than worker B.
+- Network delivering v1 after v2.
+- An old worker recovering after the coordinator handed ownership to another worker.
+- A sink retrying after an uncertain-commit timeout.
+- A historical batch rebuild finishing after live.
 
-## 15. Backpressure, chi phí phiên bản và vòng đời lưu trữ
+Comparing `resultVersion` works only within its proper scope; you also need:
 
-Mỗi run/generation/version tạo thêm dữ liệu:
+- **Logical task ownership** and fencing epochs.
+- **Transactions/CAS** at the authoritative store.
+- **One accepted partial per partition**, not per attempt.
+- **Idempotency keys** for mutations/deltas.
+- **Generation cutovers** so source versions never mix.
+- **Checkpoints/source positions** aligned with state.
+- **Sink acknowledgments** and unknown-commit reconciliation.
 
-- History report rows.
-- Changelog và outbox.
-- Fingerprint/manifest/lineage.
-- Partial state/checkpoint.
-- Audit logs và reconciliation diff.
-- Các bản correction của cửa sổ.
+### 14.1. Timeouts Do Not Prove Writes Failed
 
-Nếu sink chỉ ghi được 3.000 event/s còn nguồn gửi 5.000 event/s trong 10 phút, backlog lý tưởng hóa tăng:
+Example:
+
+```text
+Worker sends UPSERT G3:v2 to DB.
+DB commits.
+Response drops; worker times out.
+Worker retries same G3:v2.
+```
+
+If the operation is a version-conditional snapshot with matching payload, retrying is idempotent. If the operation is `revenue += 5000` without a unique `mutationId`, retrying double-adds.
+
+**`runId` and `resultVersion` are helpful metadata, but do not replace sink transactions/idempotency.**
+
+### 14.2. Fencing Before Publish
+
+Never trust a worker still holds authority just because it carries `runId=R103`. Another coordinator may have already published `G4` and revoked R103's epoch. The current-pointer store must check **expectedGeneration, epoch, and READY status**.
+
+## 15. Backpressure, Versioning Costs, and Storage Lifecycle
+
+Every run/generation/version adds storage:
+
+- Historical report rows.
+- Changelogs and outboxes.
+- Fingerprints/manifests/lineage.
+- Partial state/checkpoints.
+- Audit logs and reconciliation diffs.
+- Window corrections.
+
+If the sink writes 3,000 events/s while the source feeds 5,000 events/s for 10 minutes, the idealized backlog grows by:
 
 \[
-(5000-3000)\times600=1{,}200{,}000\ \text{event}.
+(5000-3000)\times600=1{,}200{,}000\ \text{events}.
 \]
 
-Các cơ chế cần thiết:
+Necessary controls:
 
-1. **Bounded queue, in-flight limit, rate limit** theo tài nguyên downstream.
-2. **Backpressure** tới nguồn hoặc broker bền vững.
-3. **Batching và checkpoint** trong giới hạn latency.
-4. **Retry budget, backoff, jitter** để tránh retry storm.
-5. **Quota theo generation/backfill** để không làm nghẽn live.
-6. **Retention có chính sách**: giữ lineage và ID chống trùng đủ lâu cho cửa sổ replay/kiểm toán.
-7. **Compaction** các version snapshot cũ nếu phù hợp, nhưng không xóa bằng chứng cần cho đối soát.
-8. **Cảnh báo lag** của broker, outbox và các generation chưa READY.
+1. **Bounded queues, in-flight limits, rate limits** matched to downstream resources.
+2. **Backpressure** to sources or durable brokers.
+3. **Batching and checkpointing** within latency bounds.
+4. **Retry budgets, backoff, jitter** to avoid retry storms.
+5. **Quotas per generation/backfill** so backfills do not starve live traffic.
+6. **Policy-driven retention**: keep lineage and dedup IDs long enough for replay/audit windows.
+7. **Compaction** of old snapshot versions where appropriate, without deleting reconciliation evidence.
+8. **Lag alerts** on brokers, outboxes, and un-READY generations.
 
-Đừng tăng version liên tục chỉ để báo “đã tiến bộ” mà không có sự thay đổi dữ liệu hoặc trạng thái có nghĩa. Số lượng version rất lớn làm storage, query current và audit phức tạp hơn.
+Do not bump versions continuously just to report "making progress" when neither data nor meaningful state changed. Excessive versions bloat storage, slow current queries, and complicate audits.
 
-## 16. Phương án tổ chức đối soát nhiều cấp
+## 16. Organizing Multi-Level Reconciliation
 
-### 16.1. Cấp nguồn
+### 16.1. Source Level
 
 ```text
 expectedSourcePartitions
@@ -1431,9 +1431,9 @@ sourceObjectVersion / checksum
 sourceSnapshotId
 ```
 
-Cần nguồn kỳ vọng **độc lập** với pipeline tính output. Nếu parser chỉ đọc 9/11 dòng rồi tự ghi `expectedRows=9`, đối soát nội bộ có thể PASS giả.
+Expected counts must come from an **independent** source outside the computation pipeline. If a parser reads 9/11 rows and writes `expectedRows=9`, internal reconciliation passes falsely.
 
-### 16.2. Cấp xử lý
+### 16.2. Processing Level
 
 ```text
 raw, valid, invalid
@@ -1443,9 +1443,9 @@ joinOutputRows, fanout
 window/groupCount
 ```
 
-Một phép join 1:N có thể nhân dòng làm `SUM(order.amount)` sai. Versioning không sửa được lỗi logic; phải kiểm tra grain và cardinality trước khi xác nhận.
+A 1:N join multiplies rows and corrupts `SUM(order.amount)`. Versioning cannot fix logic bugs; verify grain and cardinality before confirming.
 
-### 16.3. Cấp partial/partition
+### 16.3. Partial/Partition Level
 
 ```text
 logicalPartitionExpected
@@ -1456,9 +1456,9 @@ sourceRangePerPartition
 algorithm/referenceVersion
 ```
 
-Nếu có speculative execution, chỉ chấp nhận **một winner per logical partition**, dù có nhiều attempts. Nếu cùng một event nằm ở nhiều partition, vẫn cần global dedup riêng.
+Under speculative execution, accept **one winner per logical partition** despite multiple attempts. If the same event appears across partitions, global dedup is still required separately.
 
-### 16.4. Cấp report row
+### 16.4. Report Row Level
 
 ```text
 resultKey
@@ -1468,9 +1468,9 @@ rowFingerprint
 sourceLineage
 ```
 
-Có thể so nhóm ở bản A và B bằng full outer join theo key để phát hiện thêm/xóa/sửa. Không chỉ nhìn hash toàn báo cáo.
+Compare groups between A and B using a full outer join on key to catch additions, removals, and modifications—never look solely at a whole-report hash.
 
-### 16.5. Cấp công bố
+### 16.5. Publication Level
 
 ```text
 reportId, generation, runId
@@ -1481,27 +1481,27 @@ publishedAt
 writerEpoch
 ```
 
-Người dùng cuối phải có thể nhìn thấy tối thiểu **thời điểm dữ liệu, phạm vi, trạng thái provisional/final, generation/run và nguồn kiểm toán** tùy nhu cầu. Đừng để giao diện lẫn một bản preview với bản đã chốt.
+End users should be able to inspect at least **data timestamp, scope, provisional/final status, generation/run, and audit lineage** as needed. Never let the UI confuse previews with finalized releases.
 
-## 17. Khi resultVersion không tăng đúng
+## 17. When `resultVersion` Fails to Advance Properly
 
-### 17.1. Thứ tự version phải do nơi có thẩm quyền cấp
+### 17.1. Version Ordering Must Be Issued Authoritatively
 
-Giả sử hai worker cùng đọc v2, cùng tính và muốn ghi v3 khác nhau. Nếu cả hai chỉ tự dùng `version+1` trong RAM, chúng có thể tranh chấp. Sink cần transaction/CAS hoặc sequence có thẩm quyền, và phải phát hiện **cùng version khác payload**.
+Suppose two workers read v2, compute, and try writing differing v3s. If both just compute `version+1` in RAM, they collide. The sink needs transactions/CAS or authoritative sequences, and must detect **same version with differing payload**.
 
-### 17.2. Version cao hơn có thể vẫn sai
+### 17.2. Higher Versions Can Still Be Wrong
 
-Một bản v999 được tính từ snapshot nguồn **cũ hơn** không mặc nhiên đáng tin hơn v5 của generation mới. Tăng version không chứng minh data quality. Quy tắc đúng là:
+A v999 computed from an **older** source snapshot is not automatically more trustworthy than v5 of a newer generation. Higher versions do not prove data quality. The right rule is:
 
 ```text
-Chọn generation do publish protocol quyết định.
-Trong generation đó, chọn resultVersion hợp lệ
-của từng resultKey theo contract.
+Pick the generation decided by the publish protocol.
+Within that generation, pick the valid resultVersion
+of each resultKey per contract.
 ```
 
-### 17.3. Từ chối stale mà không làm mất khả năng điều tra
+### 17.3. Rejecting Stale Updates Without Losing Diagnostic Trails
 
-Một sink có thể ghi:
+A sink can log:
 
 ```text
 STALE_IGNORED:
@@ -1514,40 +1514,40 @@ STALE_IGNORED:
   reason
 ```
 
-Không cộng dữ liệu cũ và không âm thầm xóa bằng chứng nếu stale update xuất hiện bất thường nhiều lần.
+Do not add stale data and do not silently discard evidence if stale updates spike abnormally.
 
-## 18. Metric và dashboard để theo dõi công bố
+## 18. Metrics and Dashboards for Tracking Publication
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `pipeline_run_started_total` | Số run bắt đầu, bao gồm retry/rebuild |
-| `pipeline_run_completed_total` | Số run hoàn thành xử lý |
-| `pipeline_run_failed_total{reason}` | Lỗi theo loại |
-| `logical_partitions_expected` | Phạm vi partition bắt buộc |
-| `logical_partitions_accepted` | Số partial winner đã chốt |
-| `source_input_rows` | Dòng đầu vào được nhìn thấy |
-| `source_coverage_gap_total` | Partition/range chưa bao phủ |
-| `rows_invalid/duplicate/conflict_total` | Lỗi parser/dedup |
-| `rows_filtered/unmatched/included_total` | Phân loại nghiệp vụ |
-| `join_fanout_rows` | Phát hiện nở dòng sau join |
-| `report_group_count` | Số group kết quả |
-| `report_revenue_vnd` | Tổng tiền theo contract |
-| `result_fingerprint_mismatch_total` | Run cùng snapshot/contract nhưng khác digest |
-| `result_group_diff_total{type}` | Nhóm thêm/xóa/thay đổi |
-| `result_version_stale_ignored_total` | Update cũ bị bỏ |
-| `result_version_conflict_total` | Cùng version khác payload |
-| `generation_staged_total` | Generation đã build staging |
-| `generation_ready_total` | Generation đối soát PASS |
-| `generation_publish_failed_total` | CAS/fencing/transaction lỗi |
-| `generation_active_age_seconds` | Bản hiện hành đã cũ bao lâu |
-| `outbox_pending_total` | Mutation cần chuyển chưa xong |
-| `checkpoint_duration_ms` | Tốc độ chốt state |
-| `source_lag/watermark_lag` | Độ trễ nguồn và event time |
-| `backfill_catchup_lag` | Generation rebuild còn cách live bao xa |
+| `pipeline_run_started_total` | Runs started, including retries/rebuilds |
+| `pipeline_run_completed_total` | Runs finishing processing |
+| `pipeline_run_failed_total{reason}` | Failures by category |
+| `logical_partitions_expected` | Required partition scope |
+| `logical_partitions_accepted` | Finalized partial winners |
+| `source_input_rows` | Observed input rows |
+| `source_coverage_gap_total` | Uncovered partitions/ranges |
+| `rows_invalid/duplicate/conflict_total` | Parser/dedup errors |
+| `rows_filtered/unmatched/included_total` | Business classification |
+| `join_fanout_rows` | Detects post-join row multiplication |
+| `report_group_count` | Output group count |
+| `report_revenue_vnd` | Contract total revenue |
+| `result_fingerprint_mismatch_total` | Runs on same snapshot/contract with differing digests |
+| `result_group_diff_total{type}` | Added/removed/changed groups |
+| `result_version_stale_ignored_total` | Stale updates dropped |
+| `result_version_conflict_total` | Same version with differing payload |
+| `generation_staged_total` | Generations built in staging |
+| `generation_ready_total` | Generations passing reconciliation |
+| `generation_publish_failed_total` | CAS/fencing/transaction errors |
+| `generation_active_age_seconds` | Age of current active version |
+| `outbox_pending_total` | Pending outbound mutations |
+| `checkpoint_duration_ms` | State checkpointing speed |
+| `source_lag/watermark_lag` | Source and event-time lag |
+| `backfill_catchup_lag` | Distance from rebuild generation to live |
 
-Không đặt `runId`, `eventId` hoặc `resultKey` tự do thành metric label nếu cardinality có thể quá lớn. Dùng log/trace/bảng audit có retention; metric chỉ mang các chiều có số giá trị được kiểm soát.
+Never make `runId`, `eventId`, or arbitrary `resultKey` a metric label if cardinality can explode. Put granular IDs in retained logs/traces/audit tables; keep metrics on bounded dimensions.
 
-### 18.1. Một bản audit đủ để truy vết
+### 18.1. An Audit Record Sufficient for Traceability
 
 ```json
 {
@@ -1566,125 +1566,125 @@ Không đặt `runId`, `eventId` hoặc `resultKey` tự do thành metric label 
   "orderCount": 2,
   "revenueVnd": "175000",
   "reconciliation": "PASS",
-  "sourceChecksum": "gia-tri-thuc-can-dien"
+  "sourceChecksum": "actual-computed-value-required"
 }
 ```
 
-`sourceChecksum` ở đây là **placeholder minh họa**, không phải checksum được tính trong code. Audit thực phải lấy checksum từ source bytes/manifest đáng tin, không dùng một chuỗi placeholder khi đưa vào production.
+`sourceChecksum` here is an **illustrative placeholder**, not a checksum computed in code. Real audits must pull checksums from trustworthy source bytes/manifests—never deploy placeholder strings to production.
 
-## 19. Kiểm thử lỗi và điều kiện GO/NO-GO
+## 19. Fault Testing and GO/NO-GO Criteria
 
-### 19.1. Ma trận tình huống
+### 19.1. Scenario Matrix
 
-| Tình huống | Kiểm tra | Kết quả mong đợi |
+| Scenario | Check | Expected Result |
 |---|---|---|
-| Hai run cùng S42 và contract | So counts, group keys, digest | Tương đương |
-| Run mới dùng S43 | So diff và chứng từ source | +5000 ở Nam/09:00 |
-| Cùng snapshot nhưng thiếu 1 partition | Đối soát manifest | BLOCKED, không publish |
-| Cùng snapshot nhưng đổi reference | So referenceSnapshot | Không gọi là rerun tương đương |
-| Invalid tăng bất ngờ | So reason code và source coverage | Chặn hoặc cảnh báo theo policy |
-| Duplicate xuyên partition | Hai vị trí cùng E02 | Chỉ một đóng góp |
-| EventId conflict | Cùng E02 khác payload trong một snapshot | Quarantine, không chọn ngẫu nhiên |
-| Join N:M fan-out | Một đơn có nhiều item/promo | Không nhân doanh thu |
-| AVG từ partial | Shard có count khác nhau | Merge sum/count, không avg(avg) |
-| Floating point order | Đổi cách merge double | Sai số theo tolerance định nghĩa |
-| Same version different payload | Hai writer ghi v2 khác số | Conflict, không tự ghi đè |
-| Stale version sau bản mới | v1 tới sau v2 | Giữ v2 |
-| Stale generation publish | G2 yêu cầu publish sau G3 | CAS/fencing từ chối |
-| Publish timeout không rõ | ACK response mất | Đọc active pointer, retry idempotent |
-| Retry một partition | Hai attempt cùng logical task | Chỉ một accepted partial |
-| Sink commit trước ACK nguồn | Source redelivery | Không cộng mutation hai lần |
-| Outbox relay gửi lặp | Mất ACK sink | Unique mutationId ngăn trùng |
-| Checkpoint offset không khớp state | Crash/replay | Khôi phục nhất quán |
-| Late event sau ON_TIME | Phát correction | resultVersion tăng đúng trong generation |
-| Business correction sau FINAL | Rebuild/adjustment | Generation có lineage và phê duyệt |
-| Backfill chạy xong sau live | Snapshot cũ hơn | Không tự chuyển active sang bản lùi |
-| Source log hết retention | Cần replay nhưng offset mất | BLOCKED hoặc chọn nguồn rebuild khác |
-| Queue backlog tăng | Sink bị throttling | Backpressure, không ACK mất dữ liệu |
-| History có G1,G2,G3 | Query tổng | Chỉ lấy G3 hiện hành |
-| Đồng tổng nhưng sai phân nhóm | Bắc giảm, Nam tăng | Diff theo key phát hiện |
+| Two runs on same S42 and contract | Compare counts, group keys, digest | Equivalent |
+| New run using S43 | Diff and source proof | +5000 in Nam/09:00 |
+| Same snapshot missing 1 partition | Reconcile manifest | BLOCKED, do not publish |
+| Same snapshot with changed reference | Compare `referenceSnapshot` | Do not label equivalent rerun |
+| Unexpected invalid spike | Inspect reason codes and source coverage | Block or alert per policy |
+| Cross-partition duplicate | Two positions share E02 | Single contribution |
+| EventId conflict | Same E02 differing payload in one snapshot | Quarantine; never pick arbitrarily |
+| N:M join fan-out | Order has multiple items/promos | Do not multiply revenue |
+| AVG from partials | Shards have different counts | Merge sum/count, never avg(avg) |
+| Floating-point ordering | Permute double merge order | Within defined tolerance |
+| Same version different payload | Two writers emit differing v2 | Conflict; never auto-overwrite |
+| Stale version after newer | v1 arrives after v2 | Retain v2 |
+| Stale generation publish | G2 requests publish after G3 | CAS/fencing rejects |
+| Uncertain publish timeout | ACK response lost | Read active pointer, idempotent retry |
+| Partition retry | Two attempts for same logical task | Only one accepted partial |
+| Sink commit before source ACK | Source redelivery | Mutation not applied twice |
+| Outbox relay duplicate delivery | Sink ACK lost | Unique mutationId prevents duplication |
+| Checkpoint offset mismatches state | Crash/replay | Consistent recovery |
+| Late event after ON_TIME | Emit correction | `resultVersion` advances cleanly inside generation |
+| Business correction after FINAL | Rebuild/adjustment | Lineage-tracked approved generation |
+| Backfill finishes after live | Older snapshot | Do not regress active to older data |
+| Source log retention expired | Replay needed but offsets gone | BLOCKED or pick another rebuild source |
+| Queue backlog growing | Sink throttled | Backpressure; never ACK away data |
+| History holds G1,G2,G3 | Total query | Select active G3 only |
+| Matching total yet wrong grouping | Bắc down, Nam up | Key-level diff catches it |
 
-### 19.2. GO khi có những bằng chứng nào?
+### 19.2. What Evidence Qualifies for GO?
 
-Trước khi publish, tối thiểu:
+Before publishing, at minimum:
 
-1. **Source coverage** đúng manifest/offset, các partition bắt buộc đã hoàn tất.
-2. **Contract** rõ: schema, algorithm, reference snapshot, time basis, ZoneId, group key, grain.
-3. **Input classifications** đối soát: raw, invalid, duplicate, filtered, unmatched, included.
-4. **Group-level values** khớp các bất biến và chính sách số học.
-5. **Diff với generation hiện hành** được giải thích, gồm chênh lệch mong đợi hoặc phê duyệt nghiệp vụ.
-6. **Output staging** có checksum/lineage/version, không thiếu group.
-7. **Sink commit/idempotency** được thiết kế, các lỗi chưa rõ đã được xử lý.
-8. **Publication protocol** có CAS/fencing và trạng thái READY.
-9. **Audit** lưu runId/generation/source snapshot/version đầy đủ.
-10. **Khả năng rollback/correction** được quy định, không làm mất history.
+1. **Source coverage** matches manifest/offsets; required partitions finished.
+2. **Contract** explicit: schema, algorithm, reference snapshot, time basis, ZoneId, group key, grain.
+3. **Input classifications** reconciled: raw, invalid, duplicate, filtered, unmatched, included.
+4. **Group-level values** match invariants and arithmetic policy.
+5. **Diff against active generation** explained, including expected deltas or business approvals.
+6. **Staging output** carries checksum/lineage/version with no missing groups.
+7. **Sink commit/idempotency** designed, uncertain failures handled.
+8. **Publication protocol** enforces CAS/fencing and READY state.
+9. **Audit** stores full runId/generation/source snapshot/versions.
+10. **Rollback/correction capability** defined without destroying history.
 
-Nếu không đạt, đánh dấu `BLOCKED` hoặc `FAILED` theo nguyên nhân; không dùng tên `G3` lớn hơn `G2` làm cớ bỏ qua đối soát.
+If criteria fail, mark `BLOCKED` or `FAILED` with the reason; never use `G3 > G2` as an excuse to skip reconciliation.
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **“runId mới nghĩa là doanh thu mới.”** Một rerun có thể đọc lại cùng sự kiện.
-2. **“Có resultVersion là đủ biết source nào đúng.”** Version không thay thế lineage.
-3. **“Bản v99 luôn tốt hơn v2.”** Phải xác định cùng phạm vi và nguồn hợp lệ.
-4. **“Thời điểm job hoàn thành quyết định bản nào mới nhất.”** Backfill snapshot cũ có thể hoàn tất sau live.
-5. **“SUM mọi generation để lấy current revenue.”** Cộng chồng các ảnh chụp.
-6. **“Hash hai report giống nhau nghĩa là đã đọc đủ nguồn.”** Có thể cùng thiếu bản ghi.
-7. **“Chỉ so tổng tiền.”** Có thể sai vùng/window với tổng không đổi.
-8. **“Đếm số row đầu ra là đếm số giao dịch.”** Một event có thể tạo nhiều group/sliding window.
-9. **“Bản trùng across partition sẽ tự mất khi merge SUM.”** Cần global dedup.
-10. **“Version có thể tăng từ worker nào cũng được.”** Cần concurrency/CAS/authority.
-11. **“Cùng resultVersion nhưng khác payload thì bỏ lặng lẽ.”** Đó là conflict cần điều tra.
-12. **“Retry có thể dùng mutationId mới.”** Dễ cộng lại side effect.
-13. **“G1 v3 có thể so với G3 v1 để chọn bản mới.”** Hai trục version khác nhau.
-14. **“Đã có output staging nghĩa là published.”** Còn cần reconciliation và cutover.
-15. **“Một attempt thắng nghĩa là dữ liệu không trùng.”** Dedup event ở tầng khác.
-16. **“Chạy lại từ nguồn sẽ tự sửa join sai.”** Nếu thuật toán vẫn sai, output vẫn sai.
-17. **“Thay tên ZoneId không đổi số liệu.”** Group theo ngày địa phương có thể khác.
-18. **“Lấy current runId từ `Instant.now()` trong output.”** Không phải định danh ổn định hay lineage.
-19. **“Một offset cao nhất đại diện mọi partition.”** Cần vector nguồn.
-20. **“Checkpoint của engine tự bảo đảm external sink.”** Cần giao thức tương thích.
-21. **“Mark FINAL nghĩa là không bao giờ có correction.”** Business correction có thể cần generation mới.
-22. **“Chỉ cần version của file output, không cần algorithmVersion.”** Đổi semantics tạo kết quả khó so.
-23. **“Không cần lưu resultVersion cũ.”** Mất bằng chứng kiểm toán khi có correction.
-24. **“Tăng số worker không ảnh hưởng correctness.”** Retry/race/hot key có thể làm ghi trùng, lệch order.
-25. **“Mọi sai lệch nhỏ được chấp nhận.”** 5.000 VND có thể là một khoản sai nghiệp vụ cần truy vết.
+1. **"New runId means new revenue."** A rerun may read the exact same events.
+2. **"Having resultVersion is enough to know which source is right."** Versions do not replace lineage.
+3. **"v99 is always better than v2."** Must verify matching scope and valid source.
+4. **"Job completion time decides which version is newest."** A backfill over an old snapshot can finish after live.
+5. **"SUM all generations for current revenue."** Double-counts snapshots.
+6. **"Matching hashes on two reports proves full source coverage."** Both could miss the same records.
+7. **"Compare only total revenue."** Regions/windows can shift with an unchanged total.
+8. **"Output row count equals transaction count."** One event can populate multiple groups or sliding windows.
+9. **"Cross-partition duplicates disappear automatically during SUM merge."** Global dedup is required.
+10. **"Any worker can increment versions."** Concurrency/CAS/authority are needed.
+11. **"Same resultVersion with different payload can be silently ignored."** That is a conflict needing investigation.
+12. **"Retries can mint new mutationIds."** Risks double-applying side effects.
+13. **"G1 v3 compares with G3 v1 to pick newer."** Two distinct version axes.
+14. **"Staging output exists means published."** Still needs reconciliation and cutover.
+15. **"One winning attempt means no duplicate data."** Event dedup operates at another layer.
+16. **"Rerunning from source fixes a buggy join."** If the algorithm stays buggy, output stays wrong.
+17. **"Changing ZoneId does not change numbers."** Local-day groupings can shift.
+18. **"Generating current runId from `Instant.now()` inside output."** Not a stable ID or lineage.
+19. **"One highest offset represents all partitions."** Need a source vector.
+20. **"Engine checkpoints automatically protect external sinks."** Need compatible protocols.
+21. **"Marking FINAL means zero future corrections."** Business corrections may require new generations.
+22. **"Only output file version matters, not algorithmVersion."** Changing semantics makes results incomparable.
+23. **"No need to keep old resultVersions."** Loses audit proof during corrections.
+24. **"Adding workers does not affect correctness."** Retries/races/hot keys can cause duplicate writes and order skew.
+25. **"Tiny discrepancies are fine."** 5,000 VND may be a real business discrepancy needing tracing.
 
-## 21. Câu hỏi và bài tập vận dụng
+## 21. Questions and Practice Exercises
 
-1. Giải thích riêng `runId`, `attemptId`, `generation`, `resultVersion`, `eventId`, `mutationId`.
-2. R101 và R102 dùng cùng S42 và hợp đồng. Có cần tổng doanh thu gấp đôi không? Vì sao?
-3. Nếu R103/S43 thay E10 tăng 5.000 VND, group nào khác đi? Những counter nào vẫn giữ nguyên?
-4. Tính bốn nhóm S42 và S43 từ bảng dữ liệu; chứng minh `480000→485000`.
-5. Vì sao `naiveHistorySum=1445000` không phải current revenue?
-6. Nếu G1 có v2 và G3 có v1, so `2>1` để chọn G1 có hợp lệ không? Giải thích phạm vi version.
-7. Một versioned sink nhận `v1=80000`, `v2=170000` rồi lại `v1`. Giá trị nào phải hiển thị?
-8. Nếu hai writer cùng ghi v2 nhưng một payload 170000, một payload 175000, nên làm gì?
-9. Thiết kế khóa unique cho bảng `report_result_version` có reportId, generation, window và region.
-10. Viết truy vấn chọn version mới nhất từng nhóm trong **activeGeneration**.
-11. Cho dữ liệu Bắc=200000/Nam=280000 và Bắc=180000/Nam=300000. Tổng bằng nhau có nghĩa report tương đương không?
-12. Tại sao fingerprint phải canonical-sort theo key thay vì dùng thứ tự duyệt `HashMap`?
-13. Hash output giống nhau có chứng minh input snapshot đủ không? Cần thêm nguồn bằng chứng nào?
-14. Khi reference snapshot đổi vùng của C01, nên so R101 và R103 theo quy trình nào?
-15. Tại sao source offset và eventId không thể dùng thay nhau khi producer gửi lại event?
-16. Nếu worker A và B cùng xử lý partition P1, cần bảo đảm nào trước khi merge partial?
-17. Nếu E02 có mặt ở P0 và P1, việc chỉ chọn một partial mỗi partition có đủ không?
-18. Một output v3 là **delta +5000** hay **snapshot 175000**? Cách consumer phải xử lý khác nhau thế nào?
-19. Một event `occurredAt=09:02` được nhận lúc `09:30`. ResultVersion và watermark liên hệ thế nào?
-20. Một batch đã có 3/4 partition, có thể publish FULL report không? Nếu muốn preview cần metadata nào?
-21. Một job G4 chạy backfill từ snapshot S42 nhưng G3 live đã dùng S43. Có được publish G4 chỉ vì ID lớn hơn?
-22. Khi publish G3 timeout và client không biết CAS đã commit chưa, nên kiểm tra điều gì?
-23. Nếu `REPORT_COUNT=7` nhưng `included=6`, cần kiểm tra join, sliding windows và grain nào?
-24. Thiết kế metric cho stale version, same-version conflict, generation CAS fail và source coverage gap.
-25. Khi `COUNT DISTINCT` chạy nhiều partition, vì sao tổng các local distinct counts có thể sai?
-26. Một report có `AVG(orderAmount)`, thiết kế partial state để chạy song song và so giữa các run.
-27. Với dữ liệu tài chính, khi nào có thể dùng tolerance và khi nào bắt buộc bằng chính xác?
-28. Một worker cũ cố ghi sau rescale/rebalance. Fencing token phải được kiểm tra tại đâu?
-29. Thiết kế quy trình G2 từ snapshot + CDC catch-up rồi công bố thay G1, chỉ rõ mốc source position.
-30. Một source snapshot S43 sửa amount nhưng giữ cùng eventId E10. Vì sao không được trộn hai payload E10/S42 và E10/S43 trong một run rồi chọn theo thứ tự tới?
-31. Nêu những trường quan trọng của một audit record có thể trả lời “ai chạy, dữ liệu nào, thuật toán gì, chốt lúc nào”.
-32. Viết property test tạo hai cách chia partition cho cùng tập đã dedup, kiểm chứng group totals và canonical fingerprint.
-33. Giải thích tại sao thay thế output generation khác với append các giao dịch ledger thật.
-34. Xây checklist GO/NO-GO cho một report tài chính trước khi cho dashboard đọc generation mới.
-35. Đề xuất chính sách retention của run history, row versions, outbox IDs và source manifest khi có yêu cầu backfill 90 ngày.
+1. Separately explain `runId`, `attemptId`, `generation`, `resultVersion`, `eventId`, and `mutationId`.
+2. R101 and R102 use the same S42 and contract. Should total revenue double? Why?
+3. If R103/S43 raises E10 by 5,000 VND, which group changes? Which counters remain unchanged?
+4. Compute all four groups for S42 and S43 from the data table; verify `480000 -> 485000`.
+5. Why is `naiveHistorySum=1445000` not current revenue?
+6. If G1 has v2 and G3 has v1, is comparing `2>1` to pick G1 valid? Explain version scopes.
+7. A versioned sink receives `v1=80000`, `v2=170000`, and then `v1` again. Which value must display?
+8. If two writers both emit v2—one with payload 170000, one with 175000—what should happen?
+9. Design a unique key for `report_result_version` holding reportId, generation, window, and region.
+10. Write a query selecting the latest version per group within **activeGeneration**.
+11. Given Bắc=200000/Nam=280000 vs. Bắc=180000/Nam=300000: does matching total mean equivalent reports?
+12. Why must fingerprints sort keys canonically instead of iterating `HashMap` order?
+13. Do matching output hashes prove the input snapshot was complete? What extra evidence is needed?
+14. When a reference snapshot changes C01's region, how should R101 and R103 be compared?
+15. Why can source offset and `eventId` not substitute for each other when producers resend events?
+16. If workers A and B both process partition P1, what must be guaranteed before merging partials?
+17. If E02 appears in P0 and P1, is picking one partial per partition sufficient?
+18. Is an output v3 a **+5000 delta** or a **175000 snapshot**? How must consumers process each differently?
+19. An event with `occurredAt=09:02` arrives at `09:30`. How do `resultVersion` and watermarks relate?
+20. A batch has 3/4 partitions; can it publish a FULL report? What metadata does a preview require?
+21. Job G4 backfills from snapshot S42 while live G3 already used S43. May G4 publish merely because its ID is higher?
+22. When publishing G3 times out and the client does not know if CAS committed, what should it inspect?
+23. If `REPORT_COUNT=7` yet `included=6`, which joins, sliding windows, and grain must be checked?
+24. Design metrics for stale versions, same-version conflicts, generation CAS failures, and source coverage gaps.
+25. When `COUNT DISTINCT` runs across multiple partitions, why can summing local distinct counts be wrong?
+26. A report computes `AVG(orderAmount)`; design partial state for parallel execution and cross-run comparison.
+27. With financial data, when are tolerances acceptable vs. exact equality mandatory?
+28. An old worker tries writing after a rescale/rebalance. Where must fencing tokens be checked?
+29. Design the workflow to build G2 from snapshot + CDC catch-up and publish replacing G1, specifying source positions.
+30. Source snapshot S43 amends an amount while keeping `eventId=E10`. Why must you never mix E10/S42 and E10/S43 in one run and pick by arrival order?
+31. List key fields in an audit record answering "who ran it, which data, which algorithm, finalized when".
+32. Write a property test partitioning the same deduplicated dataset two ways, verifying group totals and canonical fingerprints.
+33. Explain why replacing an output generation differs from appending real ledger transactions.
+34. Build a GO/NO-GO checklist for a financial report before letting dashboards read a new generation.
+35. Propose a retention policy for run history, row versions, outbox IDs, and source manifests under a 90-day backfill requirement.
 
-**Ghi nhớ:** **runId** dùng để biết **lần xử lý nào** tạo dữ liệu; **sourceSnapshot/contractVersion** giải thích **nguồn và cách tính nào**; **generation** xác định **toàn bộ bản báo cáo nào đang có hiệu lực**; còn **resultVersion** giúp chọn **phiên bản đúng của từng nhóm trong generation**. Chúng hỗ trợ đối soát nhưng **không tự chứng minh kết quả đúng**: phải kiểm tra phạm vi nguồn, các nhánh parse/dedup/filter/join, nhóm/cửa sổ, số tiền, fingerprint và giao thức sink. Trong **DATA_PROCESSING**, hãy giữ lịch sử để audit, dùng conditional publish/CAS và idempotency khi retry, không cộng các bản snapshot hay generation thay thế, và chỉ công bố khi **dữ liệu nguồn, trạng thái và đầu ra đã được đối soát nhất quán**.
+**Key Takeaways:** **`runId`** tells you **which execution** produced the data; **`sourceSnapshot/contractVersion`** explains **which inputs and formulas**; **`generation`** determines **which complete report version is in effect**; and **`resultVersion`** selects the **right version of each group inside that generation**. Together they enable reconciliation, yet **do not automatically prove correctness**: verify source scope, parse/dedup/filter/join branches, groups/windows, amounts, fingerprints, and sink protocols. In **DATA_PROCESSING**, keep history for audits, use conditional publish/CAS and idempotent retries, never sum replacement snapshots or generations, and publish only when **source data, state, and outputs are consistently reconciled**.

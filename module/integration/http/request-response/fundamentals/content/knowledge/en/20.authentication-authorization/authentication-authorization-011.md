@@ -1,6 +1,6 @@
-# Tránh đưa thông tin xác thực vào URL, log và phản hồi lỗi
+# Avoiding credentials in URLs, logs, and error responses
 
-Một API hoạt động đúng về chức năng vẫn có thể bị lộ thông tin xác thực chỉ vì cách xây URL, ghi log hoặc trả lỗi. Ví dụ:
+A functionally working API can still leak credentials solely because of how it constructs URLs, writes logs, or returns errors. For example:
 
 ```http
 GET /v1/orders/812?access_token=<SECRET_ACCESS_TOKEN> HTTP/1.1
@@ -9,9 +9,9 @@ Accept: application/json
 
 ```
 
-Nếu server chấp nhận cách gọi này, URL có thể xuất hiện trong **browser history, access log, proxy log, APM trace, hệ thống phân tích, ảnh chụp màn hình hoặc đường dẫn được chia sẻ**. Dù request đi qua HTTPS, bí mật vẫn có thể bị lưu ở những nơi khác ngoài kết nối mạng.
+If a server accepts this pattern, the URL can end up in **browser history, access logs, proxy logs, APM traces, analytics systems, screenshots, or shared links**. Even when the request runs over HTTPS, the secret gets persisted outside the network connection.
 
-Một lỗi khác là server ghi lại toàn bộ request khi xác thực thất bại:
+Another flaw is logging the entire request upon authentication failure:
 
 ```text
 2026-11-29T10:00:00Z WARN failed auth:
@@ -20,7 +20,7 @@ Authorization: Bearer <SECRET_ACCESS_TOKEN>
 Cookie: __Host-session=<SECRET_SESSION_ID>
 ```
 
-Hoặc trả phản hồi chứa token nguyên văn:
+Or returning a response containing the verbatim token:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -29,60 +29,60 @@ Content-Type: application/problem+json
 
 {
   "title": "Unauthorized",
-  "detail": "Token <SECRET_ACCESS_TOKEN> hết hạn",
+  "detail": "Token <SECRET_ACCESS_TOKEN> expired",
   "status": 401
 }
 ```
 
-**Cả ba trường hợp đều không an toàn.** Một người có quyền xem URL, log hoặc body lỗi có thể không phải là người được phép dùng credential ấy. Những giá trị như API key, Bearer token, session ID, refresh token, mật khẩu hoặc mã cấp quyền OAuth phải được coi là dữ liệu nhạy cảm có thể cấp quyền truy cập.
+**All three cases are unsafe.** Someone authorized to view URLs, logs, or error bodies might not be authorized to exercise that credential. Values like API keys, Bearer tokens, session IDs, refresh tokens, passwords, or OAuth authorization codes must be treated as sensitive access-granting data.
 
-Bài **“Tránh đưa thông tin xác thực vào URL, log và phản hồi lỗi”** thuộc chương **Xác thực và phân quyền** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Theo phạm vi module, bài bám vào **hành trình HTTP request–response qua URL, method, status, headers, body, phiên bản giao thức và kết nối**, đồng thời giải thích ảnh hưởng của cache, redirect, content negotiation, gateway và lỗi truyền tải đến việc bảo vệ credential.
+The lesson **“Avoiding credentials in URLs, logs, and error responses”** belongs to the **Authentication and Authorization** chapter in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. Within the module scope, it follows the **HTTP request–response journey across URL, method, status, headers, body, protocol versions, and connections**, explaining how caching, redirects, content negotiation, gateways, and transport errors affect credential protection.
 
-Mọi hostname `example.test`, ID, token, key và mật khẩu trong bài đều chỉ là **placeholder giả định**; không dùng credential thật trong ví dụ hoặc ảnh chụp màn hình.
+All `example.test` hostnames, IDs, tokens, keys, and passwords in this lesson are **hypothetical placeholders**; never use real credentials in examples or screenshots.
 
-> **Nguyên tắc trung tâm:** **Không đưa bí mật vào URL**, trừ khi giao thức/contract buộc phải sử dụng một giá trị tạm thời với các biện pháp bảo vệ cụ thể; **không ghi bí mật vào log hoặc trace**; **không phản chiếu bí mật trở lại thông báo lỗi**. Chuyển secret sang header/body giúp tránh một số kênh rò rỉ của URL nhưng **không tự động làm secret an toàn** nếu headers/body vẫn bị ghi log hoặc chuyển sai đích.
+> **Central principle:** **Never put secrets in URLs**, unless a protocol/contract requires a temporary value with specific mitigations; **never write secrets into logs or traces**; **never reflect secrets back in error messages**. Moving secrets to headers/bodies closes several URL leak channels yet **does not automatically keep secrets safe** if headers/bodies still get logged or forwarded to the wrong destination.
 
-## 1. Đâu là “thông tin xác thực” cần bảo vệ?
+## 1. Which “credentials” need protection?
 
-Trong HTTP, thông tin xác thực (*credentials*) là các giá trị mà một bên chấp nhận để nhận diện, cấp quyền hoặc liên kết phiên. Không phải giá trị nào cũng giống nhau, nhưng nhiều giá trị **có thể bị tái sử dụng** nếu rơi vào tay người khác.
+In HTTP, credentials are values accepted by a party to identify, authorize, or bind sessions. Not every value is alike, yet many **can be reused** if captured by someone else.
 
-| Loại dữ liệu | Ví dụ hình thức | Mức độ cần bảo vệ / nguy cơ |
+| Data type | Example form | Required protection / risk |
 |---|---|---|
-| **Bearer access token** | `Authorization: Bearer <TOKEN>` | Bên nắm giữ có thể replay trong phạm vi token nếu chưa có sender constraint |
-| **Refresh token** | Giá trị trao đổi tại OAuth token endpoint | Có thể xin access token mới; thường có vòng đời/quyền đặc biệt |
-| **API key** | `X-API-Key: <KEY>` theo API contract | Có thể đại diện project/service và quota/quyền được cấp |
-| **Session ID / session cookie** | `Cookie: __Host-session=<SID>` | Có thể chiếm phiên nếu session còn hiệu lực |
-| **Mật khẩu / Basic credentials** | `Authorization: Basic <BASE64>` | Base64 là encoding, **không mã hóa** mật khẩu |
-| **Proxy credentials** | `Proxy-Authorization: Basic <...>` | Có thể cho phép sử dụng forward proxy |
-| **OAuth authorization code** | `/callback?code=<CODE>` | Giá trị tạm thời để đổi token, cần bảo vệ và ràng buộc transaction |
-| **One-time reset / verification token** | `/reset?token=<RESET_TOKEN>` | Có thể cho phép đổi mật khẩu/xác nhận thao tác |
-| **Signed / pre-signed URL** | `...?X-Signature=<SIGNATURE>` | URL có thể là **bearer capability** cho một tài nguyên trong thời gian/phạm vi nhất định |
-| **Mã OTP, recovery code, mTLS private key** | Giá trị hoặc tệp bí mật | Không bao giờ được phơi bày trong logs/error responses |
-| **CSRF token** | Field/header được kiểm tra theo phiên | Không nên tùy tiện ghi lộ; không thay thế authentication |
+| **Bearer access token** | `Authorization: Bearer <TOKEN>` | Holder can replay within token scope unless sender-constrained |
+| **Refresh token** | Value exchanged at OAuth token endpoint | Can mint new access tokens; often longer-lived/privileged |
+| **API key** | `X-API-Key: <KEY>` per API contract | Can represent project/service and granted quotas/permissions |
+| **Session ID / session cookie** | `Cookie: __Host-session=<SID>` | Can hijack session while active |
+| **Passwords / Basic credentials** | `Authorization: Basic <BASE64>` | Base64 is encoding, **not encrypting** passwords |
+| **Proxy credentials** | `Proxy-Authorization: Basic <...>` | Can grant forward proxy access |
+| **OAuth authorization code** | `/callback?code=<CODE>` | Temporary value exchanged for tokens; needs protection and transaction binding |
+| **One-time reset / verification token** | `/reset?token=<RESET_TOKEN>` | Can allow password reset / action confirmation |
+| **Signed / pre-signed URL** | `...?X-Signature=<SIGNATURE>` | The URL itself acts as a **bearer capability** for a resource within a time/scope window |
+| **OTP codes, recovery codes, mTLS private keys** | Secret values or files | Must never be exposed in logs/error responses |
+| **CSRF token** | Session-bound field/header | Should not be arbitrarily logged; does not replace authentication |
 
-### 1.1. “Token đã ký” không có nghĩa nội dung bí mật
+### 1.1. “Signed token” does not mean secret contents
 
-Một JWT dùng JWS Compact Serialization thường gồm:
+A JWT using JWS Compact Serialization typically consists of:
 
 ```text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Payload có thể **đọc được** sau khi Base64URL decode dù signature hợp lệ; chữ ký giúp kiểm tra tính toàn vẹn/xuất xứ theo mô hình tin cậy, **không mã hóa payload**. Vì vậy:
+The payload is **readable** after Base64URL decoding even with a valid signature; signatures verify integrity/provenance under a trust model, **not encrypt the payload**. Therefore:
 
-- Không đưa password, API key hay thông tin riêng không cần thiết vào JWT claims.
-- Không giả định một JWT đã ký được phép ghi log nguyên văn.
-- Không tin dữ liệu từ JWT chỉ vì decode được; verifier vẫn cần signature, issuer, audience, time, token type/purpose và authorization policy.
+- Never put passwords, API keys, or unnecessary private info in JWT claims.
+- Never assume a signed JWT is safe to log verbatim.
+- Never trust JWT data merely because it decodes; verifiers still check signature, issuer, audience, timestamps, token type/purpose, and authorization policies.
 
-### 1.2. Hash của secret có thể vẫn là dữ liệu nhạy cảm
+### 1.2. Hashes of secrets can still be sensitive data
 
-Thay secret bằng `SHA256(secret)` không phải lúc nào cũng an toàn. Với **token entropy thấp**, hash có thể bị dò qua từ điển; với một fingerprint ổn định, logs có thể liên kết hành vi của cùng principal lâu dài. Khi cần correlation, ưu tiên **request ID ngẫu nhiên**, key ID an toàn do server cấp hoặc **HMAC fingerprint** với khóa riêng được quản lý, giới hạn truy cập và retention.
+Replacing a secret with `SHA256(secret)` is not always safe. With **low-entropy tokens**, hashes can be dictionary-cracked; with stable fingerprints, logs can link a principal's activity long-term. For correlation, prefer **random request IDs**, server-issued safe key IDs, or **HMAC fingerprints** with managed private keys, access control, and retention limits.
 
-Không coi việc che vài ký tự cuối là đủ: `Bearer abc...xyz` có thể vẫn tiết lộ cấu trúc, account identifier hoặc làm lộ token qua một kênh khác. **Tốt nhất là không ghi giá trị credential**.
+Never treat masking a few trailing characters as sufficient: `Bearer abc...xyz` can still reveal structure, account identifiers, or aid leakage via another channel. **Best practice is logging no credential values at all.**
 
-### 1.3. Những trường không được xem là bằng chứng quyền
+### 1.3. Fields that must not be treated as proof of permission
 
-User ID, email hoặc tenant ID trong URL **không phải credential** tự nó, nhưng vẫn có thể là **dữ liệu cá nhân/nhạy cảm**. Một request:
+User IDs, emails, or tenant IDs in URLs **are not credentials** themselves, yet can still be **personal/sensitive data**. A request:
 
 ```http
 GET /v1/users/123/orders HTTP/1.1
@@ -90,11 +90,11 @@ Authorization: Bearer <ACCESS_TOKEN>
 
 ```
 
-vẫn cần kiểm tra owner/tenant/permissions, không chỉ vì `123` xuất hiện trong đường dẫn. Khi log route, ưu tiên template `/v1/users/{userId}/orders` hơn là URL chứa ID cụ thể nếu có nguy cơ phơi bày thông tin.
+still requires owner/tenant/permission checks, never relying on `123` appearing in the path. When logging routes, prefer templates like `/v1/users/{userId}/orders` over URLs carrying concrete IDs if information exposure is a concern.
 
-## 2. Mổ xẻ URL: những vị trí có thể làm lộ secret
+## 2. Dissecting URLs: where secrets leak
 
-Một URI/URL có thể có:
+A URI/URL can have:
 
 ```text
 https://user:password@api.example.test:443/v1/orders/812?token=<TOKEN>#section
@@ -102,11 +102,11 @@ https://user:password@api.example.test:443/v1/orders/812?token=<TOKEN>#section
 scheme    userinfo      host           port      path         query      fragment
 ```
 
-Đây là **hình minh họa rủi ro**, không phải URL nên sử dụng.
+This is a **risk illustration**, not a URL to use.
 
-### 2.1. Query string: lỗi thường gặp nhất
+### 2.1. Query strings: the most common mistake
 
-**Không nên:**
+**Avoid:**
 
 ```http
 GET /v1/orders/812?api_key=<SECRET_API_KEY>&access_token=<TOKEN> HTTP/1.1
@@ -114,9 +114,9 @@ Host: api.example.test
 
 ```
 
-Query có thể được lưu cùng URI trong access logs, browser history, analytics và cache keys. Việc request dùng HTTPS **không xóa** những bản sao ở client/proxy/server.
+Queries get saved alongside URIs in access logs, browser history, analytics, and cache keys. Running over HTTPS **does not erase** copies at clients/proxies/servers.
 
-**Nên dùng theo API contract:**
+**Prefer per API contract:**
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -126,7 +126,7 @@ Accept: application/json
 
 ```
 
-Với API key custom header, có thể là:
+For custom API key headers, it might be:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -135,11 +135,11 @@ X-API-Key: <SECRET_API_KEY>
 
 ```
 
-**Không có chuẩn chung bắt buộc mọi API key phải dùng `X-API-Key`**; header thực tế phụ thuộc API contract. Điều quan trọng là **không tự đưa secret vào URL** vì tiện gõ.
+**There is no universal standard forcing every API key to use `X-API-Key`**; the exact header follows the API contract. What matters is **never putting secrets into URLs** for typing convenience.
 
-### 2.2. Path segment cũng là URL
+### 2.2. Path segments are also URLs
 
-Một lối tắt khác:
+Another shortcut:
 
 ```http
 GET /v1/session/<SECRET_SESSION_ID>/profile HTTP/1.1
@@ -147,53 +147,53 @@ Host: api.example.test
 
 ```
 
-Path cũng xuất hiện trong route/access logs, metrics, tracing, browser history và link previews. Đổi từ query sang path **không làm bí mật an toàn**.
+Paths also appear in route/access logs, metrics, tracing, browser history, and link previews. Moving a secret from query to path **does not make it safe**.
 
-Với thông tin thường như `orderId`, path có thể là resource identifier hợp lệ nhưng vẫn phải xét privacy và authorization. Với **session ID, password, refresh token, API key**, không đưa vào path.
+For ordinary identifiers like `orderId`, paths are valid resource identifiers, though privacy and authorization still apply. For **session IDs, passwords, refresh tokens, and API keys**, keep them out of paths.
 
-### 2.3. Userinfo trong URL đặc biệt dễ bị lộ
+### 2.3. Userinfo in URLs is especially leak-prone
 
-**Không nên:**
+**Avoid:**
 
 ```text
 https://alice:<PASSWORD>@api.example.test/v1/orders/812
 ```
 
-Userinfo có thể bị lưu trong browser history, shell history, process arguments, logs, lỗi HTTP client hoặc bị làm lộ khi URL được chia sẻ. Một số clients loại bỏ/giới hạn userinfo hoặc chuyển thành Basic header; **đừng phụ thuộc vào việc thư viện có che nó trong một ngữ cảnh**.
+Userinfo gets recorded in browser history, shell history, process arguments, logs, HTTP client errors, or exposed when URLs are shared. Some clients strip/restrict userinfo or convert it to Basic headers; **never depend on a library hiding it in one context**.
 
-Nếu API sử dụng Basic authentication theo contract, dùng HTTP authentication mechanism được hỗ trợ **qua TLS được xác minh**, kết hợp secret management và log redaction; không hard-code password vào URL.
+If an API uses Basic authentication per contract, use the supported HTTP authentication mechanism **over verified TLS**, paired with secret management and log redaction; never hard-code passwords in URLs.
 
-### 2.4. Fragment không tự được gửi trong HTTP request nhưng vẫn có rủi ro
+### 2.4. Fragments are not sent in HTTP requests, yet still carry risk
 
 ```text
 https://app.example.test/callback#access_token=<TOKEN>
 ```
 
-Thông thường **URI fragment không nằm trong request-target HTTP gửi tới server**, nên origin access log của request HTTP ban đầu không nhận fragment như query. Tuy nhiên fragment:
+Normally **URI fragments do not appear in the HTTP request-target sent to the server**, so initial origin access logs do not capture fragments like queries. However, fragments:
 
-- Nằm trong **browser address bar/history**.
-- Có thể được **JavaScript của trang** đọc qua `location.hash`.
-- Có thể bị lộ qua XSS, extension, screenshots, analytics hoặc code frontend gửi nó đi.
-- Có thể xuất hiện trong đường dẫn được copy/chia sẻ.
+- Appear in the **browser address bar/history**.
+- Are readable by **page JavaScript** via `location.hash`.
+- Can leak via XSS, extensions, screenshots, analytics, or frontend forwarding code.
+- Appear in copied/shared links.
 
-Vì vậy **“đưa token vào #fragment để tránh server log” không phải một giải pháp tổng quát**. Các luồng OAuth/OIDC hiện đại cho browser thường ưu tiên **Authorization Code + PKCE** theo security profile hiện hành thay vì tự thiết kế token trong fragment.
+Thus **“put the token in `#fragment` to avoid server logs” is not a general solution**. Modern browser OAuth/OIDC flows prefer **Authorization Code + PKCE** per current security profiles instead of designing fragment-delivered tokens.
 
-### 2.5. URL trong QR code, email, thông báo và ảnh chụp
+### 2.5. URLs in QR codes, emails, notifications, and screenshots
 
-Một đường dẫn chứa reset token hoặc signed URL có thể bị lộ ngay cả khi không có request HTTP:
+A link carrying a reset token or signed URL can leak even without an HTTP request:
 
-- QR code in công khai.
-- Email được chuyển tiếp hoặc hộp thư bị xâm nhập.
-- Screenshot của trình duyệt.
-- Copy/paste link vào chat, ticket hỗ trợ hay công cụ phân tích.
-- Link preview bot tự truy cập URL.
-- Dữ liệu clipboard và trình quản lý bookmark/history.
+- Publicly printed QR codes.
+- Forwarded emails or compromised inboxes.
+- Browser screenshots.
+- Links copy/pasted into chats, support tickets, or analytics tools.
+- Link-preview bots automatically fetching URLs.
+- Clipboard contents and bookmark/history managers.
 
-**Đổi POST thành GET hay ngược lại không giải quyết được rò rỉ do URL đã được phân phối**; phải thiết kế lại cách cấp giá trị, phạm vi sử dụng và vòng đời token.
+**Switching POST to GET or vice versa does not fix leaks caused by distributed URLs**; redesign how values are issued, scoped, and expired.
 
-### 2.6. Query không phải dữ liệu bí mật nhưng vẫn cần giới hạn
+### 2.6. Non-secret query parameters still need limits
 
-Query phù hợp cho **filters, pagination, search keywords không nhạy cảm**:
+Queries suit **filters, pagination, and non-sensitive search keywords**:
 
 ```http
 GET /v1/orders?status=PAID&page=2&size=20 HTTP/1.1
@@ -202,13 +202,13 @@ Authorization: Bearer <ACCESS_TOKEN>
 
 ```
 
-Tuy nhiên search terms có thể chứa thông tin sức khỏe, tài chính hoặc cá nhân, nên **không mặc định toàn bộ query được phép log nguyên văn**. Dù không phải authentication secret, dữ liệu query vẫn cần privacy policy và retention phù hợp.
+However, search terms can contain health, financial, or personal info, so **never assume all query parameters are safe to log verbatim**. Even when not authentication secrets, query data requires privacy and retention policies.
 
-## 3. Tại sao URL bị rò rỉ dù dùng HTTPS?
+## 3. Why do URLs leak even over HTTPS?
 
-**HTTPS/TLS** bảo vệ nội dung request và response trên **chặng kết nối đã mã hóa và xác minh đúng**. Nó không bảo đảm mọi thành phần sau khi giải mã tại endpoint đều không ghi lại URI.
+**HTTPS/TLS** protects request and response payloads across **properly verified encrypted connection hops**. It does not stop components from recording URIs after decryption at endpoints.
 
-### 3.1. Những nơi URL thường xuất hiện
+### 3.1. Places URLs commonly appear
 
 ```mermaid
 flowchart TD
@@ -219,63 +219,63 @@ flowchart TD
     E --> F["Origin application"]
     F --> G["Service / Data store"]
     E --> H["Access logs / APM / tracing / analytics"]
-    F --> I["Application logs / exception / metrics"]
+    F --> I["Application logs / exceptions / metrics"]
     B --> J["Screenshots / tickets / link sharing"]
     H --> K["Log storage / SIEM / exports"]
     I --> K
 ```
 
-Không phải mỗi thành phần đều thấy **toàn bộ URL** trong mọi cấu hình. Ví dụ forward proxy **chỉ chuyển CONNECT HTTPS tunnel** thường chỉ thấy destination hostname/port ở CONNECT, không mặc định thấy path/query bên trong TLS tới origin; nếu có TLS interception thì khả năng quan sát khác. Nhưng **CDN/reverse proxy/origin nơi TLS kết thúc** thường có thể thấy request-target đã giải mã.
+Not every component sees the **full URL** in every setup. For example, a forward proxy **merely forwarding an HTTPS CONNECT tunnel** normally sees only destination hostname/port in CONNECT, not path/query inside TLS to the origin unless TLS interception runs. By contrast, **CDNs/reverse proxies/origins terminating TLS** normally see the decrypted request-target.
 
-### 3.2. Access logs thường ghi request target
+### 3.2. Access logs typically record the request target
 
-Một dòng access log giả định:
+A hypothetical access log line:
 
 ```text
 2026-11-29T10:00:00Z 203.0.113.17 "GET /v1/orders/812?api_key=<SECRET> HTTP/1.1" 200 821
 ```
 
-Log template kiểu “request line” hoặc “full URL” có thể lưu query nguyên văn, khiến credential được sao chép vào log storage, backups, SIEM, dashboards và support exports.
+Log formats recording “request line” or “full URL” store queries verbatim, copying credentials into log storage, backups, SIEMs, dashboards, and support exports.
 
-**Giải pháp ưu tiên:** không truyền secret bằng URL từ đầu. Bổ sung **allowlist log fields** và redaction ở gateway/app để phòng khi client cũ hoặc attacker vẫn gửi query nhạy cảm.
+**Primary fix:** stop passing secrets in URLs altogether. Add **allowlisted log fields** and gateway/app redaction in case legacy clients or attackers still send sensitive queries.
 
-### 3.3. Browser history, bookmarks và link sharing
+### 3.3. Browser history, bookmarks, and link sharing
 
-Browser có thể lưu URL khi navigation, tạo history, bookmark hoặc autocomplete. Một link có token khi được copy vào email/chat có thể được **người khác hoặc bot preview** truy cập.
+Browsers save URLs during navigation, history, bookmarks, and autocomplete. A token-bearing link pasted into email/chat can be visited by **other people or preview bots**.
 
-Việc gọi `history.replaceState` để bỏ query sau callback có thể **giảm tiếp xúc trong history/address bar**, nhưng **không xóa** những bản sao đã đi qua server/proxy/logs, và không thay cho PKCE/state/one-time code handling.
+Calling `history.replaceState` to scrub queries after callback **reduces exposure in history/address bars**, yet **does not erase** copies already written by servers/proxies/logs, nor replace PKCE/state/one-time code controls.
 
-### 3.4. Referer: không chỉ là chuyện cross-origin
+### 3.4. Referer: not only a cross-origin concern
 
-Khi một trang điều hướng hoặc tải subresource, browser có thể gửi header:
+When a page navigates or loads subresources, browsers can send:
 
 ```http
 Referer: https://app.example.test/reset?token=<RESET_TOKEN>
 ```
 
-Đó là ví dụ rủi ro trong một số chính sách referrer/hành vi, **không phải cam kết mọi browser luôn gửi query đầy đủ**. Chính sách mặc định hiện đại thường giảm thông tin khi đi cross-origin (ví dụ chỉ gửi origin), nhưng **same-origin requests** hoặc cấu hình nới lỏng vẫn có thể gửi URL đầy đủ.
+That illustrates risk under certain referrer policies/behaviors, **not a guarantee browsers always send full queries**. Modern defaults typically trim cross-origin info (e.g., origin only), yet **same-origin requests** or permissive configs can still transmit full URLs.
 
-Các biện pháp:
+Mitigations:
 
-- Không tạo tài liệu chứa secret trong URL nếu tránh được.
-- Áp dụng `Referrer-Policy` phù hợp, có thể `no-referrer` cho trang nhạy cảm.
-- Tránh third-party scripts/assets trên trang xử lý token nhạy cảm.
-- Sau khi xử lý một code/token tạm thời, **điều hướng về URL sạch**.
-- Không coi referrer policy là bằng chứng mọi link không thể rò rỉ.
+- Avoid generating documents with secrets in URLs whenever avoidable.
+- Apply an appropriate `Referrer-Policy`, such as `no-referrer` on sensitive pages.
+- Avoid third-party scripts/assets on pages handling sensitive tokens.
+- After handling a temporary code/token, **navigate to a clean URL**.
+- Never treat referrer policy as a guarantee links cannot leak.
 
-### 3.5. Cache key và URL
+### 3.5. Cache keys and URLs
 
-Một CDN/reverse proxy có thể dùng query làm một phần cache key và lưu URL ở request logs/metrics. Credential trong query vừa tạo rủi ro **lộ secret**, vừa có thể:
+A CDN/reverse proxy may include queries in cache keys and log URLs in metrics. Credentials in queries both risk **leaking secrets** and can:
 
-- Tạo nhiều cache entries vô ích cho cùng tài nguyên.
-- Bị vô tình xuất hiện trong cache diagnostics.
-- Dẫn tới policy cache sai nếu bỏ qua/chuẩn hóa query không phù hợp.
+- Fragment caches into useless entries for the same resource.
+- Accidentally surface inside cache diagnostics.
+- Trigger broken caching policies if queries are stripped/normalized improperly.
 
-Đừng “giải quyết” bằng cách bỏ query khỏi cache key một cách bừa bãi khi response riêng tư; điều đó có thể **trộn dữ liệu giữa principals**. Phải sửa phương thức truyền credential và thiết kế cache isolation cho dữ liệu được phân quyền.
+Never “fix” this by blindly dropping query params from cache keys on private responses; that can **mix data across principals**. Fix the credential transport and enforce cache isolation for authorized data.
 
-### 3.6. Redirect và URI sang origin khác
+### 3.6. Redirects and URIs crossing origins
 
-Một response:
+A response:
 
 ```http
 HTTP/1.1 302 Found
@@ -284,17 +284,17 @@ Content-Length: 0
 
 ```
 
-có thể **chuyển secret trong URL** sang một origin khác. Ngoài query, client HTTP cũng có thể tự forward `Authorization` qua redirect nếu thư viện/cấu hình không kiểm soát đúng.
+can **carry secrets inside URLs** to another origin. Beyond queries, HTTP clients can also forward `Authorization` across redirects unless libraries/configs block it.
 
-Kiểm tra **scheme, hostname, port, audience và credential forwarding policy**; với API nhạy cảm, có thể tắt auto-follow redirects để quyết định từng hop. **Không tự thêm token vào Location** chỉ để đỡ truyền headers.
+Check **scheme, hostname, port, audience, and credential-forwarding policies**; for sensitive APIs, disable auto-follow redirects to inspect each hop. **Never append tokens to `Location`** merely to avoid passing headers.
 
-## 4. Ngoại lệ quan trọng: OAuth callback, reset link và signed URL
+## 4. Important exceptions: OAuth callbacks, reset links, and signed URLs
 
-Có những protocol **thực sự dùng URL chứa một giá trị có khả năng cấp quyền**. Không thể sửa bằng câu “cấm mọi mã bí mật trong query” nếu nó làm hỏng giao thức. Cần hiểu **lý do ngoại lệ, thời hạn và các biện pháp giảm thiểu bắt buộc**.
+Certain protocols **genuinely place a capability-granting value in a URL**. You cannot fix that with “ban all secret codes in queries” if it breaks the protocol. Understand **why the exception exists, its lifetime, and mandatory mitigations**.
 
-### 4.1. Authorization Code Flow thường trả code trong callback
+### 4.1. Authorization Code Flow returns codes in callbacks
 
-Sau khi user xác thực và authorization server xử lý ủy quyền, browser có thể được redirect:
+After user authentication and authorization server processing, the browser can be redirected:
 
 ```http
 HTTP/1.1 302 Found
@@ -304,26 +304,26 @@ Content-Length: 0
 
 ```
 
-Đây là một **cấu trúc được giao thức OAuth 2.0 Authorization Code Flow sử dụng**, không phải lời khuyên thay access token bằng code trong mọi request. Authorization code:
+This is a **construct used by the OAuth 2.0 Authorization Code Flow**, not advice to replace access tokens with codes on every request. An authorization code:
 
-- Được cấp cho client và redirect URI đã đăng ký phù hợp.
-- Có **thời hạn ngắn** và **chỉ đổi token một lần** theo contract.
-- Phải được liên kết với `state`/transaction của client.
-- Với Authorization Code + PKCE, token endpoint xác minh **code_verifier** tương ứng code_challenge.
-- **Không phải access token** và không gửi tới resource API.
+- Is issued to a registered client and matching redirect URI.
+- Is **short-lived** and **single-use for token exchange** per contract.
+- Must be bound to client `state`/transaction.
+- Under Authorization Code + PKCE, the token endpoint verifies **`code_verifier`** against `code_challenge`.
+- **Is not an access token** and is never sent to resource APIs.
 
-Vì code nằm trong URL callback, cần đặc biệt tránh **ghi log nguyên query, open redirect, third-party scripts, referrer leak, copy link và browser history** ở trang callback.
+Because the code sits in the callback URL, guard especially against **raw query logging, open redirects, third-party scripts, referrer leaks, link copying, and browser history** on the callback page.
 
-### 4.2. Xử lý callback an toàn
+### 4.2. Handling callbacks safely
 
-Một backend web app có thể:
+A web-app backend can:
 
-1. Nhận request `GET /callback?code=...&state=...` qua HTTPS.
-2. Xác minh `state` ràng buộc với authorization transaction và issuer dự kiến.
-3. Dùng code một lần tại token endpoint, kèm PKCE/client authentication và redirect URI theo flow.
-4. Xác minh ID token nếu dùng OIDC.
-5. Thiết lập session ứng dụng theo chính sách.
-6. Trả **`303 See Other`** chuyển browser đến URL không có code:
+1. Receive `GET /callback?code=...&state=...` over HTTPS.
+2. Verify `state` matches the authorization transaction and expected issuer.
+3. Exchange the code once at the token endpoint with PKCE/client auth and redirect URI per flow.
+4. Verify the ID token when using OIDC.
+5. Establish an application session per policy.
+6. Return **`303 See Other`** redirecting the browser to a code-free URL:
 
 ```http
 HTTP/1.1 303 See Other
@@ -335,11 +335,11 @@ Content-Length: 0
 
 ```
 
-**Làm sạch URL ở browser sau xử lý không đủ** nếu reverse proxy đã ghi `/callback?code=...` nguyên văn. Cần bảo vệ tại **mọi tầng logging**.
+**Cleaning the URL in the browser afterward is not enough** if reverse proxies already logged `/callback?code=...` verbatim. Protect **every logging layer**.
 
-### 4.3. Không trộn authorization code với access token
+### 4.3. Never mix authorization codes with access tokens
 
-Một access token dùng để gọi Orders API nên đi theo phương thức thích hợp:
+An access token calling Orders API belongs in the proper place:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -348,7 +348,7 @@ Authorization: Bearer <ACCESS_TOKEN>
 
 ```
 
-Không dùng:
+Avoid:
 
 ```http
 GET /v1/orders/812?code=<AUTHORIZATION_CODE> HTTP/1.1
@@ -356,62 +356,62 @@ Host: api.example.test
 
 ```
 
-Authorization code dành cho **token exchange ở authorization server**, còn access token dành cho resource server **đúng audience**. OIDC ID token cũng không phải access token API chỉ vì có JWT.
+Authorization codes belong to **token exchange at the authorization server**, while access tokens target an **audience-matched resource server**. OIDC ID tokens are likewise not API access tokens just for being JWTs.
 
-### 4.4. Password reset link và email verification link
+### 4.4. Password reset links and email verification links
 
-Nhiều ứng dụng gửi link một lần qua email:
+Many apps email single-use links:
 
 ```text
 https://app.example.test/reset-password?token=<ONE_TIME_RESET_TOKEN>
 ```
 
-Nếu thiết kế buộc dùng link:
+If design requires a link:
 
-- Token phải **ngẫu nhiên khó đoán**, ngắn hạn và **single-use**.
-- Server gắn token với mục đích cụ thể, tài khoản và trạng thái.
-- Không đưa password hoặc session cookie vào URL.
-- Trang xử lý dùng HTTPS, `Referrer-Policy` hạn chế và tránh tải third-party resources trước khi xóa/tiêu thụ token.
-- Sau xác nhận/đổi mật khẩu, xóa token khỏi URL bằng redirect về trang sạch.
-- Request **GET chỉ mở trang không nên tự thực hiện một thao tác nhạy cảm không thể đảo ngược**, vì link scanners/prefetchers có thể tự truy cập URL.
-- Server không phản chiếu token trong message lỗi, logs hay email support.
+- Tokens must be **unpredictably random**, short-lived, and **single-use**.
+- Bind tokens server-side to explicit purpose, account, and state.
+- Never put passwords or session cookies in URLs.
+- Serve the landing page over HTTPS with restrictive `Referrer-Policy`, avoiding third-party resources before consuming/clearing the token.
+- After confirming/changing the password, remove the token from the URL by redirecting to a clean page.
+- **A GET opening the page must not execute irreversible sensitive actions**, because link scanners/prefetchers automatically fetch URLs.
+- Never reflect the token in server errors, logs, or support emails.
 
-Đặt reset token vào query có rủi ro nhưng là một mẫu triển khai có thể gặp; nó phải được bảo vệ như **bearer capability tạm thời**, không thể coi là một query parameter thông thường.
+Putting reset tokens in queries carries risk yet is an established pattern; treat it as a **temporary bearer capability**, never an ordinary query parameter.
 
-### 4.5. Signed/pre-signed URLs cho tải tài nguyên
+### 4.5. Signed/pre-signed URLs for resource downloads
 
-Một object storage có thể cung cấp một signed URL:
+Object storage can issue a signed URL:
 
 ```text
 https://files.example.test/download/812?expires=<TIME>&signature=<SIGNED_CAPABILITY>
 ```
 
-Khác với Bearer header, **toàn bộ URL có thể là credential cấp quyền truy cập một đối tượng**. Người có link có thể truy cập trong phạm vi/ thời gian đã cấp, tùy hệ thống.
+Unlike Bearer headers, **the entire URL acts as a capability granting object access**. Anyone holding the link can access it within the granted scope/window depending on the system.
 
-Giảm rủi ro bằng:
+Mitigate risk by:
 
-1. Chỉ cấp cho **resource/method/quyền tối thiểu**.
-2. **Expiry ngắn**, có thể dùng one-time token hoặc nonce nếu kiến trúc hỗ trợ.
-3. HTTPS/TLS và giới hạn redirect.
-4. Không chèn signed URL nguyên văn trong logs, tickets, analytics hoặc referrers.
-5. Cân nhắc revocation, download audit và bảo vệ response body.
-6. Không giả định URL hết hạn đồng nghĩa các bản sao file đã tải tự biến mất.
+1. Scoping strictly to **minimum resource/method/permissions**.
+2. Using **short expiry**, and one-time tokens or nonces if supported.
+3. Enforcing HTTPS/TLS and limiting redirects.
+4. Never logging raw signed URLs in logs, tickets, analytics, or referrers.
+5. Considering revocation, download auditing, and body protection.
+6. Never assuming URL expiration deletes copies already downloaded.
 
-**Signed URL là ngoại lệ có chủ đích**, không phải lý do để mọi API tự cho phép `?api_key=...` hoặc `?access_token=...`.
+**Signed URLs are an intentional exception**, not permission for arbitrary APIs to accept `?api_key=...` or `?access_token=...`.
 
-### 4.6. OAuth state và nonce có phải secret không?
+### 4.6. Are OAuth state and nonce secrets?
 
-`state` là giá trị khó đoán liên kết authorization transaction; `nonce` được dùng trong OIDC để ràng buộc authentication response khi flow yêu cầu hoặc client gửi. Chúng **không phải access token** nhưng có ý nghĩa bảo mật, nên không ghi lộ tùy tiện.
+`state` is an unpredictable value binding an authorization transaction; `nonce` is used in OIDC to bind authentication responses when required by flow or sent by the client. They **are not access tokens** yet hold security significance, so avoid logging them carelessly.
 
-Không dựa vào việc mọi query parameter của callback đều là công khai; hãy sử dụng **route-specific redaction** cho `code`, `state` và bất kỳ `id_token`/`access_token` nào do legacy flow hoặc response mode có thể đưa vào URI.
+Do not assume all callback query parameters are public; apply **route-specific redaction** for `code`, `state`, and any `id_token`/`access_token` that legacy flows or response modes might put in URIs.
 
-## 5. Chọn nơi truyền credential: header, cookie, body và rủi ro riêng
+## 5. Choosing where to send credentials: headers, cookies, bodies, and their specific risks
 
-**Không đưa credential vào URL** là điều kiện quan trọng nhưng **không phải điều kiện đủ**. Header và body cũng bị lộ nếu giao thức, endpoint, TLS hoặc logging được thiết kế sai.
+**Keeping credentials out of URLs** is vital yet **not sufficient**. Headers and bodies also leak when protocols, endpoints, TLS, or logging are misdesigned.
 
-### 5.1. Bearer access token trong Authorization
+### 5.1. Bearer access tokens in `Authorization`
 
-Theo OAuth 2.0 Bearer Token Usage (RFC 6750), cách khuyến nghị cho resource requests là header:
+Per OAuth 2.0 Bearer Token Usage (RFC 6750), the recommended channel for resource requests is the header:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -421,17 +421,17 @@ Accept: application/json
 
 ```
 
-Ưu điểm so với URL là token **không nằm trực tiếp trong request-target**, tránh nhiều kênh rò rỉ theo URL. Nhưng:
+Compared to URLs, the token **stays out of the request-target**, avoiding many URL leak paths. Still:
 
-- Access logs/HTTP traces **có thể** được cấu hình ghi headers.
-- Proxy hoặc CDN ở nơi kết thúc TLS có thể thấy header.
-- Application debug logs có thể dump request headers.
-- Redirect sai chính sách có thể gửi header tới origin ngoài phạm vi.
-- Token bị trộm vẫn có thể replay nếu là Bearer thuần và chưa hết hạn/thu hồi.
+- Access logs/HTTP traces **can** be configured to record headers.
+- TLS-terminating proxies or CDNs see headers.
+- Application debug logs can dump request headers.
+- Misconfigured redirects can forward headers to out-of-scope origins.
+- Stolen pure Bearer tokens can still be replayed while unexpired/unrevoked.
 
-Phải xác minh TLS, origin/audience, secret storage, redaction và authorization policy.
+Verify TLS, origin/audience, secret storage, redaction, and authorization policies.
 
-### 5.2. API key trong header theo contract
+### 5.2. API keys in contract-defined headers
 
 ```http
 GET /v1/usage HTTP/1.1
@@ -440,13 +440,13 @@ X-API-Key: <PROJECT_API_KEY>
 
 ```
 
-Đây chỉ là **ví dụ tùy nhà cung cấp**. Một API khác có thể sử dụng `Authorization: ApiKey ...` hoặc scheme riêng. Không giả định header name là chuẩn chung. Key có thể gắn với project/service chứ không chứng minh end user đã đăng nhập.
+This is only a **provider-specific example**. Another API might use `Authorization: ApiKey ...` or a custom scheme. Never assume a header name is universal. Keys often bind to projects/services without proving an end user logged in.
 
-**Không hard-code API key bí mật trong JavaScript frontend**: mọi người có thể xem source/network, kể cả key được đặt trong header thay vì query. Nếu API chủ động có public project key, key đó không được dùng như một bí mật cấp quyền truy cập dữ liệu riêng.
+**Never hard-code secret API keys in frontend JavaScript**: anyone can inspect source/network traffic, even when placed in headers instead of queries. If an API explicitly issues public project keys, never treat them as secrets authorizing private data access.
 
-### 5.3. Cookie/session qua Cookie và Set-Cookie
+### 5.3. Session cookies via `Cookie` and `Set-Cookie`
 
-Server có thể thiết lập:
+A server can set:
 
 ```http
 HTTP/1.1 200 OK
@@ -456,7 +456,7 @@ Content-Length: 0
 
 ```
 
-Browser sau đó gửi:
+Browsers subsequently send:
 
 ```http
 GET /v1/account HTTP/1.1
@@ -465,20 +465,20 @@ Cookie: __Host-session=<SESSION_ID>
 
 ```
 
-Cookie session cũng là credential. **Cả `Cookie` và `Set-Cookie` đều không được ghi nguyên văn vào logs**, vì Set-Cookie cũng có thể chứa session ID vừa cấp.
+Session cookies are also credentials. **Neither `Cookie` nor `Set-Cookie` must ever be logged verbatim**, because `Set-Cookie` reveals newly issued session IDs.
 
-Cookie attributes giải quyết các nguy cơ khác nhau:
+Cookie attributes address distinct risks:
 
-- **`Secure`** yêu cầu browser giới hạn cookie theo kết nối bảo mật theo cookie policy.
-- **`HttpOnly`** hạn chế JavaScript đọc cookie trực tiếp.
-- **`SameSite`** giúp kiểm soát một số tình huống cross-site.
-- **`Path=/`**, bỏ `Domain` và `__Host-` khi phù hợp giúp thu hẹp scope.
+- **`Secure`** restricts cookies to secure connections per browser cookie policy.
+- **`HttpOnly`** restricts JavaScript from reading cookies directly.
+- **`SameSite`** helps govern certain cross-site situations.
+- **`Path=/`**, omitting `Domain`, and `__Host-` narrow scope where supported.
 
-**HttpOnly không ngăn CSRF** vì browser vẫn có thể tự gửi cookie theo policy. CSRF token/Origin checks và authorization là các trách nhiệm riêng.
+**`HttpOnly` does not prevent CSRF** because browsers still attach cookies per policy. CSRF tokens/Origin checks and authorization remain distinct responsibilities.
 
-### 5.4. Username/password ở request body của login
+### 5.4. Usernames/passwords in login request bodies
 
-Một endpoint login có thể nhận:
+A login endpoint may accept:
 
 ```http
 POST /login HTTP/1.1
@@ -489,13 +489,13 @@ Accept: application/json
 username=alice&password=<USER_PASSWORD>
 ```
 
-Đây là body form-urlencoded chứ không phải URL query. Nó tránh một số rò rỉ qua request-target, nhưng **chỉ an toàn khi dùng HTTPS và server không log request body**. Không dùng GET để gửi password trong query.
+This is a form-urlencoded body rather than a URL query. It avoids request-target leaks, yet **is safe only when using HTTPS and the server does not log request bodies**. Never use GET to pass passwords in queries.
 
-Server vẫn cần chống brute force, rate limiting, password hashing ở phía lưu trữ, session management và kiểm soát lỗi đăng nhập — không có phương thức HTTP nào tự giải quyết tất cả.
+Servers still need brute-force defense, rate limiting, password hashing at rest, session management, and safe login error handling—no single HTTP method solves all of that.
 
-### 5.5. OAuth refresh token ở token endpoint
+### 5.5. OAuth refresh tokens at the token endpoint
 
-Ví dụ token endpoint theo OAuth contract có thể nhận:
+An OAuth token endpoint per contract may accept:
 
 ```http
 POST /token HTTP/1.1
@@ -506,26 +506,26 @@ Accept: application/json
 grant_type=refresh_token&refresh_token=<REFRESH_TOKEN>&client_id=web-app
 ```
 
-Refresh token **không** được gửi cho Orders API dưới dạng Bearer access token, không được gửi cho proxy authentication và không được đưa vào URL query. Token endpoint có thể yêu cầu client authentication bổ sung theo loại client; ví dụ trên chỉ minh họa cách truyền, không phải flow đầy đủ.
+Refresh tokens **must not** be sent to Orders API as Bearer access tokens, sent for proxy authentication, or placed in URL queries. Token endpoints may require additional client authentication depending on client type; the snippet illustrates transport only, not the complete flow.
 
-Phải bảo vệ body tại gateway/APM/tracing và response token mới bằng `Cache-Control: no-store` cùng secret management.
+Protect bodies at gateways/APM/tracing and mark new token responses with `Cache-Control: no-store` alongside secret management.
 
-### 5.6. Không kết luận “POST = an toàn tuyệt đối”
+### 5.6. Do not conclude “POST = completely safe”
 
-Một POST qua HTTPS vẫn có thể rò credential khi:
+An HTTPS POST can still leak credentials when:
 
-- Proxy ghi request body.
-- Framework log request payload ở mức DEBUG.
-- Exception dump object chứa password/token.
-- APM thu thập toàn bộ request/response.
-- CI pipeline ghi stdout/stderr và lưu artifacts lâu dài.
-- Client gửi body sang origin sai qua redirect.
+- Proxies log request bodies.
+- Frameworks log request payloads at `DEBUG` level.
+- Exception dumps serialize objects containing passwords/tokens.
+- APM captures full requests/responses.
+- CI pipelines print stdout/stderr and retain artifacts long-term.
+- Clients send bodies to the wrong origin via redirects.
 
-**Method POST chỉ giúp phân biệt request body khỏi URL**, không phải một cơ chế mã hóa hay che log.
+**The POST method only separates request bodies from URLs**; it is neither encryption nor log redaction.
 
-### 5.7. Proxy credentials là một cặp header khác
+### 5.7. Proxy credentials use a separate header pair
 
-Nếu forward proxy yêu cầu:
+If a forward proxy demands:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -534,21 +534,21 @@ Content-Length: 0
 
 ```
 
-credential đáp lại thuộc:
+the credential reply belongs in:
 
 ```http
 Proxy-Authorization: Basic <PROXY_USER_PASSWORD_BASE64>
 ```
 
-**Không copy origin Bearer token sang Proxy-Authorization** hoặc ghi giá trị này vào access log. Đặc biệt, một HTTP proxy plaintext có thể thấy Basic credential trước khi tunnel TLS tới HTTPS origin được thiết lập. HTTPS của origin **không bảo vệ tự động chặng client–proxy**.
+**Never copy origin Bearer tokens into `Proxy-Authorization`** or log this header into access logs. Notably, a plaintext HTTP proxy can observe Basic credentials before a TLS tunnel to an HTTPS origin opens. Origin HTTPS **does not automatically protect the client–proxy hop**.
 
-## 6. Thiết kế logging mặc định an toàn
+## 6. Designing safe-by-default logging
 
-Một hệ thống HTTP có thể ghi access log, application log, error log, audit trail, metrics, distributed trace, exception dump và debug capture. **Mỗi luồng quan sát là một bản sao dữ liệu có retention và quyền truy cập riêng**.
+An HTTP system may produce access logs, application logs, error logs, audit trails, metrics, distributed traces, exception dumps, and debug captures. **Each observability stream is a separate copy with its own retention and access controls.**
 
-### 6.1. Chọn allowlist thay vì dump nguyên request
+### 6.1. Prefer allowlists over dumping raw requests
 
-**Không nên**:
+**Avoid:**
 
 ```text
 log.info("HTTP request: " + request);
@@ -557,9 +557,9 @@ log.warn("Auth failed for URL: " + request.url());
 log.error("Request body: " + request.body());
 ```
 
-Các ví dụ trên là **mã giả**, không phải API Java chuẩn. Tùy framework, `toString()` của request hoặc headers có thể chứa URI, Cookie, Authorization và body.
+These examples are **pseudocode**, not standard Java APIs. Depending on framework, `toString()` on requests or headers can serialize URIs, Cookies, Authorization, and bodies.
 
-**Nên thiết kế allowlist sự kiện**:
+**Prefer allowlisted event schemas:**
 
 ```json
 {
@@ -574,44 +574,44 @@ Các ví dụ trên là **mã giả**, không phải API Java chuẩn. Tùy fram
 }
 ```
 
-Đây là log minh họa. Nó **không chứa token, session ID, password, raw query, nguyên request headers hoặc payload**.
+This is an illustrative log. It **contains no tokens, session IDs, passwords, raw queries, raw request headers, or payloads**.
 
-### 6.2. Route template thay vì full URL
+### 6.2. Route templates instead of full URLs
 
-Thay vì:
+Instead of:
 
 ```text
 method=GET url=https://api.example.test/v1/users/123/orders?token=<SECRET>
 ```
 
-ghi:
+log:
 
 ```text
 method=GET route=/v1/users/{userId}/orders status=401 requestId=req-8f0d2a
 ```
 
-Route template giúp vừa giảm rò rỉ ID/query vừa tránh **cardinality explosion** trong metrics. Với route chưa match, ghi **một sentinel** như `route=unmatched` hoặc một giá trị đã chuẩn hóa có giới hạn, không dump raw path tùy ý.
+Route templates both curb ID/query leaks and prevent **cardinality explosion** in metrics. For unmatched routes, log **a sentinel** like `route=unmatched` or a bounded normalized placeholder rather than dumping arbitrary raw paths.
 
-### 6.3. Những trường nên mặc định loại bỏ
+### 6.3. Fields to exclude by default
 
-**Danh sách tối thiểu** (cần mở rộng theo hệ thống):
+**Minimum list** (extend per system):
 
-| Nguồn | Các giá trị cần loại khỏi logs/traces |
+| Source | Values to strip from logs/traces |
 |---|---|
-| HTTP request headers | `Authorization`, `Proxy-Authorization`, `Cookie`, `X-API-Key` và custom auth headers |
+| HTTP request headers | `Authorization`, `Proxy-Authorization`, `Cookie`, `X-API-Key`, custom auth headers |
 | HTTP response headers | `Set-Cookie`, token headers, credential-bearing `Location` |
 | Query parameters | `access_token`, `api_key`, `token`, `code`, `state`, `signature`, `password`, reset/verification tokens |
-| Request bodies | `password`, `client_secret`, `refresh_token`, `code_verifier`, OTP, recovery code |
-| Response bodies | `access_token`, `refresh_token`, `id_token`, PII nhạy cảm, lỗi có debug values |
-| Exceptions | Original headers, HTTP client request object, token endpoint payload, signed URLs |
-| Traces/APM baggage | Credential, full raw URI, user secret, session state |
-| CLI/CI output | cURL verbose/trace, môi trường secret, token JSON, exit logs |
+| Request bodies | `password`, `client_secret`, `refresh_token`, `code_verifier`, OTPs, recovery codes |
+| Response bodies | `access_token`, `refresh_token`, `id_token`, sensitive PII, errors with debug values |
+| Exceptions | Raw headers, HTTP client request objects, token endpoint payloads, signed URLs |
+| Traces/APM baggage | Credentials, full raw URIs, user secrets, session state |
+| CLI/CI output | cURL verbose/traces, environment secrets, token JSON, exit logs |
 
-Không coi chỉ chặn đúng `Authorization` là đủ: schemes/custom fields, cookie và JSON body còn có thể chứa credentials.
+Never assume stripping only exact `Authorization` suffices: custom schemes/fields, cookies, and JSON bodies also carry credentials.
 
-### 6.4. Tên header không phân biệt chữ hoa/chữ thường
+### 6.4. Header names are case-insensitive
 
-HTTP field names case-insensitive. Bộ lọc che secret phải nhận diện:
+HTTP field names are case-insensitive. Secret redactors must recognize:
 
 ```text
 Authorization
@@ -620,35 +620,35 @@ AUTHORIZATION
 aUtHoRiZaTiOn
 ```
 
-như cùng một trường. Với query parameters, nhiều ứng dụng có các tên khác nhau như `api-key`, `apikey`, `apiKey`, `accessToken`, v.v.; policy cần chuẩn hóa tên theo contract và test các biến thể.
+as the exact same field. For query parameters, apps often see variants like `api-key`, `apikey`, `apiKey`, `accessToken`, etc.; policies should canonicalize names per contract and test variants.
 
-### 6.5. Redaction trước khi dữ liệu rời tiến trình
+### 6.5. Redact before data leaves the process
 
-Thứ tự ưu tiên:
+Priority order:
 
-1. **Không thu thập** dữ liệu nhạy cảm nếu không cần.
-2. **Allowlist** field được phép ghi.
-3. **Redact/mask trước khi xuất** sang logger, collector hoặc APM SDK.
-4. Áp dụng **kiểm soát truy cập và retention** ở hệ thống lưu log.
-5. Dò rỉ bằng scanner/test, có quy trình xử lý khi rule bị bỏ sót.
+1. **Do not collect** sensitive data unless necessary.
+2. **Allowlist** fields permitted for logging.
+3. **Redact/mask before exporting** to loggers, collectors, or APM SDKs.
+4. Enforce **access control and retention** in log storage.
+5. Scan with leak detectors/tests, with remediation steps when rules miss something.
 
-**Chỉ dựa vào regex ở cuối pipeline là dễ sai** khi có encoding, nested JSON, field names tùy biến, URL-encoding hoặc multiline. Redaction tại nguồn vẫn là biện pháp chính.
+**Relying solely on regex at the end of a pipeline breaks easily** under encoding, nested JSON, custom field names, URL-encoding, or multiline payloads. Redaction at the source remains primary.
 
-### 6.6. Sanitization còn liên quan log injection
+### 6.6. Sanitization also protects against log injection
 
-Một attacker có thể đưa CRLF hoặc ký tự điều khiển vào dữ liệu được log để **giả mạo các dòng log**:
+An attacker can inject CRLF or control characters into logged inputs to **forge log lines**:
 
 ```text
 input = "bad-user\r\n2026-11-29 INFO login_success admin"
 ```
 
-Structured logging và escaping/sanitization giúp tránh format bị phá. Nhưng **escaping không biến secret thành dữ liệu có thể công khai**: token đã escape vẫn là token. Phải loại bỏ hoặc che giá trị theo allowlist.
+Structured logging and escaping/sanitization prevent format tampering. Yet **escaping does not make a secret public-safe**: an escaped token is still a token. Strip or mask values via allowlists.
 
-## 7. Logging tại nhiều tầng: proxy, gateway, ứng dụng, APM, audit
+## 7. Multi-layer logging: proxies, gateways, apps, APM, and audits
 
-Một thay đổi ở application logger không đủ nếu CDN hoặc gateway vẫn ghi full URL. **Mỗi tầng có cấu hình log riêng**.
+Changing the application logger alone fails if a CDN or gateway still logs full URLs. **Every layer has its own logging configuration.**
 
-### 7.1. Sơ đồ các bản sao có thể được tạo
+### 7.1. Diagram of copies that can be created
 
 ```mermaid
 flowchart LR
@@ -668,18 +668,18 @@ flowchart LR
     DL --> S
 ```
 
-Để bảo vệ secret:
+To protect secrets:
 
-- **Forward proxy:** không ghi `Proxy-Authorization`; với CONNECT thông thường, chỉ cần metadata đã được cho phép về destination.
-- **Gateway/WAF:** hạn chế query/header/body capture, nhất là `Authorization`, `Cookie`, `Set-Cookie` và `Location` chứa token.
-- **Application:** log route template, status, request ID và policy decision thay vì toàn bộ request object.
-- **APM:** cấu hình URL sanitization, HTTP header filters, span attributes, exception capture và sampling.
-- **Downstream:** không tự đưa nguyên credentials của upstream vào log hoặc event payload.
-- **Storage:** RBAC, mã hóa khi lưu, retention, audit ai đọc/export logs, tránh copy sang hệ thống kém bảo vệ.
+- **Forward proxy:** never log `Proxy-Authorization`; for normal CONNECT, record only permitted destination metadata.
+- **Gateway/WAF:** restrict query/header/body capture, especially `Authorization`, `Cookie`, `Set-Cookie`, and token-bearing `Location`.
+- **Application:** log route templates, statuses, request IDs, and policy decisions rather than whole request objects.
+- **APM:** configure URL sanitization, HTTP header filters, span attributes, exception capture, and sampling.
+- **Downstream:** never echo upstream credentials into logs or event payloads.
+- **Storage:** RBAC, encryption at rest, retention, auditing who reads/exports logs, avoiding copies into weakly protected systems.
 
-### 7.2. Debug mode không phải ngoại lệ bảo mật
+### 7.2. Debug mode is not a security exemption
 
-Trong production, bật mức `TRACE` cho HTTP client để điều tra 401 có thể làm lộ:
+In production, turning on `TRACE` for an HTTP client to investigate a 401 can expose:
 
 ```text
 Authorization: Bearer <ACCESS_TOKEN>
@@ -688,13 +688,13 @@ POST /token
 grant_type=refresh_token&refresh_token=<REFRESH_TOKEN>
 ```
 
-Không bật “log toàn bộ headers/body 10 phút” nếu pipeline chưa kiểm soát redaction. Một khoảng ngắn vẫn đủ để sao chép token còn hiệu lực; backups hoặc export có thể tồn tại rất lâu.
+Never enable “log all headers/bodies for 10 minutes” unless redaction is verified across the pipeline. Even a short window suffices to copy live tokens; backups or exports can persist far longer.
 
-Hãy phát sinh **diagnostic event an toàn**: auth scheme, status, challenge error code đã cho phép, issuer alias, route template, timestamp và request ID. Tránh ghi raw `WWW-Authenticate` nếu challenge của một hệ thống không tin có thể chứa dữ liệu nhạy cảm.
+Emit **safe diagnostic events**: auth scheme, status, allowed challenge error code, safe issuer alias, route template, timestamp, and request ID. Avoid logging raw `WWW-Authenticate` if challenges from untrusted systems could carry sensitive values.
 
-### 7.3. Error tracking/exception có thể vô tình serialize request
+### 7.3. Error tracking/exceptions can inadvertently serialize requests
 
-Một exception được ghi:
+A logged exception:
 
 ```text
 HttpRequestException:
@@ -703,65 +703,65 @@ HttpRequestException:
   response.body = {"message":"Bad token <TOKEN>"}
 ```
 
-có thể được upload tự động tới error tracking service. Hãy dùng **exception message an toàn**, cấu hình sanitizer cho HTTP integrations và tests chứng minh secret không vào event attachment/breadcrumb.
+may be uploaded automatically to an error-tracking service. Use **safe exception messages**, configure sanitizers on HTTP integrations, and write tests proving secrets never reach event attachments/breadcrumbs.
 
-Một exception an toàn hơn:
+A safer exception:
 
 ```text
 error=UPSTREAM_AUTH_FAILURE route=GET_/v1/orders/{id}
 upstreamStatus=401 requestId=req-8f0d2a
 ```
 
-### 7.4. Audit log cần đủ truy vết nhưng không cần secret
+### 7.4. Audit logs need traceability without secrets
 
-Audit có thể cần biết:
+Audits may need:
 
-- Sự kiện `token_issued`, `token_revoked`, `login_failed` hoặc `access_denied`.
-- **Issuer ID, client ID/key ID đã được định nghĩa an toàn**, principal/tenant ID theo quyền truy cập audit.
-- Action/resource route hoặc object ID khi thật sự cần điều tra.
-- Quyết định policy (ALLOW/DENY), status và request ID.
-- Time, source IP theo retention/privacy policy.
+- Events such as `token_issued`, `token_revoked`, `login_failed`, or `access_denied`.
+- **Safe issuer IDs, client IDs/key IDs**, principal/tenant IDs scoped to audit access.
+- Action/resource route or object ID when genuinely needed for investigation.
+- Policy decision (ALLOW/DENY), status, and request ID.
+- Timestamp and source IP per retention/privacy policy.
 
-Audit **không cần nguyên access token, refresh token, session ID hoặc password**. Nếu cần liên kết một token qua nhiều requests, thiết kế một token identifier nội bộ có phạm vi hẹp; không tự lấy raw token làm correlation ID.
+Audits **do not need raw access tokens, refresh tokens, session IDs, or passwords**. If correlating a token across requests is necessary, design a narrow internal token identifier rather than using the raw token as a correlation ID.
 
-### 7.5. Logging sau khi xác thực thất bại càng cần thận trọng
+### 7.5. Logging after authentication failure demands extra care
 
-Credential sai/cố ý độc hại là **đầu vào do attacker kiểm soát**. Một endpoint login hoặc API có thể nhận token dài bất thường, URL percent-encoded, control characters và dữ liệu nhị phân. Nếu dump nguyên token khi fail, attacker có thể:
+Invalid or malicious credentials are **attacker-controlled input**. Login or API endpoints can receive abnormally long tokens, URL percent-encoded strings, control characters, and binary bytes. Dumping raw failing tokens lets attackers:
 
-1. Gây **log injection** hoặc phá JSON.
-2. Làm tăng chi phí log storage.
-3. Đưa thông tin bí mật của người khác vào logs dễ truy xuất.
-4. Gây từ chối dịch vụ nếu log collector quá tải.
-5. Tạo strings khiến secret scanner/alerting bị nhiễu.
+1. Cause **log injection** or break JSON.
+2. Inflate log storage costs.
+3. Inject other people's secrets into accessible logs.
+4. Cause denial of service if log collectors saturate.
+5. Trigger noisy false positives in secret scanners/alerts.
 
-Nên giới hạn độ dài credential được parse, xử lý lỗi an toàn, ghi **mã lỗi đã chuẩn hóa** và không phản chiếu input giá trị.
+Bound parsed credential lengths, handle errors safely, log **normalized error codes**, and never reflect input values.
 
-### 7.6. Test redaction bằng canary giả
+### 7.6. Testing redaction with dummy canaries
 
-Trong sandbox, có thể dùng **chuỗi giả không cấp quyền** với prefix dễ tìm:
+In sandboxes, use **unprivileged dummy strings** with an easily searchable prefix:
 
 ```text
 FAKE-SECRET-CANARY-DO-NOT-USE-011
 ```
 
-Gửi canary giả vào các trường có thể bị log (query, `Authorization`, cookie, form body, response error test). Sau đó **kiểm tra log/traces/test artifacts được phép** xem chuỗi giả có xuất hiện không. Đừng dùng token production thật làm “mồi dò rỉ”.
+Send the dummy canary in potentially logged fields (query, `Authorization`, cookies, form bodies, test error responses). Then **inspect permitted logs/traces/test artifacts** to confirm the dummy string never appears. Never use real production tokens as “leak bait.”
 
-Canary nên được thiết kế độc lập và rõ là **không phải credential hợp lệ**. Tránh đặt canary vào query production để kiểm tra nếu chưa có môi trường/ủy quyền phù hợp.
+Canaries must be isolated and clearly **invalid as real credentials**. Avoid injecting canaries into production queries unless authorized and controlled.
 
-## 8. Phản hồi lỗi: nói đủ để sửa, không tiết lộ credential
+## 8. Error responses: give enough to fix it, never expose credentials
 
-Client cần một lỗi **có thể hành động** nhưng không cần raw token hoặc chi tiết nội bộ. Một response tốt thường gồm:
+Clients need **actionable** errors without raw tokens or internal details. Good responses typically include:
 
-- **HTTP status** phù hợp.
-- **Authentication challenge** khi HTTP semantics yêu cầu.
-- **Mã lỗi ổn định** do API định nghĩa hoặc chuẩn protocol.
-- **Thông báo ngắn, không phản chiếu secret**.
-- **Request ID** hoặc correlation reference an toàn.
-- **Cache-Control** phù hợp với dữ liệu nhạy cảm.
+- An appropriate **HTTP status**.
+- An **authentication challenge** when required by HTTP semantics.
+- A **stable error code** defined by the API or protocol standard.
+- A **concise message that never echoes secrets**.
+- A safe **request ID** or correlation reference.
+- Appropriate **`Cache-Control`** for sensitive data.
 
-### 8.1. 401 khi thiếu hoặc token không hợp lệ
+### 8.1. 401 on missing or invalid tokens
 
-Ví dụ Bearer token sai:
+Invalid Bearer token example:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -779,13 +779,13 @@ X-Request-ID: req-8f0d2a
 }
 ```
 
-Ở đây `code` và `requestId` là **extension fields theo contract** của API, không phải members bắt buộc trong RFC 9457. `status` trong Problem Details là thông tin advisory; client xử lý theo **HTTP response status thực nhận**.
+Here `code` and `requestId` are **API-contract extension fields**, not mandatory RFC 9457 members. `status` inside Problem Details is advisory; clients handle the **actual received HTTP response status**.
 
-Với HTTP authentication framework, **response 401 phải có ít nhất một `WWW-Authenticate` challenge phù hợp** (RFC 9110). Không bỏ challenge rồi thay bằng body JSON có chữ “unauthorized”.
+Under the HTTP authentication framework, **a 401 response must carry at least one appropriate `WWW-Authenticate` challenge** (RFC 9110). Never omit the challenge and replace it with a JSON body containing “unauthorized.”
 
-### 8.2. Không phản chiếu giá trị token
+### 8.2. Never echo token values
 
-**Không nên:**
+**Avoid:**
 
 ```json
 {
@@ -796,7 +796,7 @@ Với HTTP authentication framework, **response 401 phải có ít nhất một 
 }
 ```
 
-**Nên:**
+**Prefer:**
 
 ```json
 {
@@ -807,24 +807,24 @@ Với HTTP authentication framework, **response 401 phải có ít nhất một 
 }
 ```
 
-Không đưa vào lỗi:
+Keep out of errors:
 
-- Raw Bearer/access/refresh/ID token.
-- Secret dùng để ký JWT, HMAC key hoặc JWKS private key.
-- Raw cookie/session ID hoặc API key.
-- Mật khẩu, OTP, recovery code, CSRF token.
-- Full signed URL hoặc OAuth callback URI chứa code/state.
-- Nội dung request body của login/token exchange.
+- Raw Bearer/access/refresh/ID tokens.
+- Secrets used to sign JWTs, HMAC keys, or JWKS private keys.
+- Raw cookies/session IDs or API keys.
+- Passwords, OTPs, recovery codes, CSRF tokens.
+- Full signed URLs or OAuth callback URIs containing codes/states.
+- Request body contents of login/token exchanges.
 
-### 8.3. Có nên nói “token đã hết hạn” không?
+### 8.3. Should errors say “token expired”?
 
-Một API có thể sử dụng `error="invalid_token"` theo Bearer, trong khi thông điệp cụ thể “expired” là quyết định **security/diagnostic contract**. Có nơi client cần phân biệt refresh được hay không; có nơi cần tránh tiết lộ chi tiết xác minh để giảm thông tin cho attacker.
+An API may return `error="invalid_token"` per Bearer, while disclosing “expired” specifically is a **security/diagnostic contract** decision. Some clients need to tell whether refresh applies; others minimize verification details to give attackers less feedback.
 
-**Không bắt buộc phải phân biệt cryptographic failure, revoked token, bad audience, unknown issuer trong thông báo công khai.** Những nguyên nhân chi tiết có thể được ghi dưới dạng **reason code an toàn** trong audit nội bộ đã kiểm soát quyền truy cập, không bao giờ kèm raw credential.
+**Public messages need not distinguish cryptographic failures, revoked tokens, wrong audiences, or unknown issuers.** Detailed causes can be recorded as **safe reason codes** inside access-controlled internal audits, never paired with raw credentials.
 
-### 8.4. 403 thiếu quyền và nguy cơ lộ thông tin
+### 8.4. 403 insufficient permissions and information disclosure risks
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -839,19 +839,19 @@ Cache-Control: no-store
 }
 ```
 
-Scope trong `WWW-Authenticate` là ví dụ khi API chọn chỉ ra phạm vi cần thiết theo Bearer contract; nó phải được cân nhắc như metadata policy, **không tiết lộ role/tenant hay danh tính người khác không cần thiết**.
+Scope in `WWW-Authenticate` illustrates when an API opts to advertise the needed scope per Bearer contract; treat it as policy metadata and **avoid disclosing roles/tenants or other users' identities unnecessarily**.
 
-Không trả:
+Never return:
 
 ```json
 {
-  "detail": "Alice không thể xem order 913 vì owner là Bob, email bob@example.test"
+  "detail": "Alice cannot view order 913 because the owner is Bob, email bob@example.test"
 }
 ```
 
-vì body có thể tiết lộ tài nguyên tồn tại, chủ sở hữu hoặc thông tin cá nhân. Với object ngoài quyền, API có thể trả **403 hoặc 404 để che giấu** theo policy.
+because the body reveals resource existence, ownership, and personal info. For out-of-scope objects, APIs can return **403 or 404 to conceal** per policy.
 
-### 8.5. 404 masked resource
+### 8.5. 404 masked resources
 
 ```http
 HTTP/1.1 404 Not Found
@@ -861,7 +861,7 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Not Found","status":404}
 ```
 
-404 có thể là tài nguyên không tồn tại hoặc bị cố ý che giấu; client không nên suy ra chính xác tình trạng ownership từ nội dung lỗi. Server **vẫn phải kiểm tra quyền trên object**, không dùng 404 như “màn che” thay thế phân quyền.
+404 can mean the resource does not exist or is intentionally concealed; clients must not deduce exact ownership from the error text. Servers **still must verify object-level permissions**, never using 404 as a “curtain” replacing authorization.
 
 ### 8.6. 407 Proxy Authentication Required
 
@@ -873,9 +873,9 @@ Cache-Control: no-store
 
 ```
 
-407 là challenge của **forward proxy**, không phải access token origin. Không đưa proxy password vào body lỗi, không forward `Proxy-Authorization` tới origin, không log raw Basic value. Nếu proxy dùng HTTP plaintext, Basic được Base64-encode **chứ không mã hóa**; cần bảo vệ chặng client–proxy.
+407 is a **forward proxy** challenge, not an origin access token. Never put proxy passwords in error bodies, forward `Proxy-Authorization` to the origin, or log raw Basic values. If a proxy uses plaintext HTTP, Basic is Base64-encoded **not encrypted**; protect the client–proxy hop.
 
-### 8.7. 429 và 503 không cần lộ token hay quota nội bộ
+### 8.7. 429 and 503 need not leak tokens or internal quotas
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -886,11 +886,11 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Too Many Requests","status":429}
 ```
 
-Một lỗi rate limit có thể cho client biết khoảng chờ mà **không cần tiết lộ đầy đủ client ID/tenant/billing plan/secret key**. `503 Service Unavailable` cũng có thể dùng `Retry-After`. Không gắn nguyên `Authorization` vào log để “xác minh ai vượt quota”.
+Rate-limit errors can inform the client how long to wait without **disclosing full client IDs/tenants/billing plans/secret keys**. `503 Service Unavailable` may also carry `Retry-After`. Never attach raw `Authorization` in logs to “verify who exceeded quota.”
 
-### 8.8. 500 và lỗi framework: không gửi stack trace công khai
+### 8.8. 500 and framework errors: never emit stack traces publicly
 
-**Không nên:**
+**Avoid:**
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -902,7 +902,7 @@ java.lang.IllegalArgumentException: Invalid token <SECRET>
  Environment: AUTH_SIGNING_SECRET=<SECRET>
 ```
 
-**Nên:**
+**Prefer:**
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -918,11 +918,11 @@ X-Request-ID: req-39a61b
 }
 ```
 
-Stack trace, source paths, SQL/connection strings và secrets không cần xuất hiện trong phản hồi công khai. **Ngay cả internal error log cũng không được ghi nguyên secret**; có thể giữ exception type và request ID trong log có quyền truy cập hạn chế.
+Stack traces, source paths, SQL/connection strings, and secrets do not belong in public responses. **Even internal error logs must never log raw secrets**; retain exception types and request IDs in access-controlled logs.
 
-### 8.9. Không trả client secret hay access token trong error của token endpoint
+### 8.9. Never return client secrets or access tokens in token endpoint errors
 
-Token endpoint có thể trả lỗi theo OAuth:
+Token endpoints can return OAuth errors:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -932,11 +932,11 @@ Cache-Control: no-store
 {"error":"invalid_grant"}
 ```
 
-Không đưa `refresh_token`, authorization code, code_verifier, client_secret hay raw request body vào `error_description`/`error_uri`. `invalid_grant` của token endpoint khác `invalid_token` trong Bearer challenge của resource server; không nhầm hai context.
+Keep `refresh_token`, authorization codes, `code_verifier`, `client_secret`, and raw request bodies out of `error_description`/`error_uri`. Token-endpoint `invalid_grant` differs from resource-server Bearer challenge `invalid_token`; never mix the two contexts.
 
-### 8.10. Content negotiation không bảo đảm lỗi luôn JSON
+### 8.10. Content negotiation does not guarantee JSON errors
 
-Client gửi:
+Client sends:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -946,7 +946,7 @@ Accept: application/json
 
 ```
 
-Nhưng gateway có thể trả HTML lỗi:
+Yet a gateway might return an HTML error:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -955,17 +955,17 @@ Content-Type: text/html
 <html><body>Request denied</body></html>
 ```
 
-Client cần kiểm tra **status + Content-Type thực nhận** trước khi parse. Không dump HTML body vào log nếu nó có thể chứa thông tin request nhạy cảm hoặc data từ upstream.
+Clients must inspect **actual received status + Content-Type** before parsing. Never dump HTML bodies to logs if they might echo sensitive request details or upstream data.
 
-### 8.11. Các status không có response content
+### 8.11. Statuses with no response content
 
-`HEAD`, `204 No Content` và `304 Not Modified` có quy tắc không mang response content. Không “chữa lỗi” bằng cách nhét credential vào body của HEAD/204 hoặc parse JSON từ response không có content.
+`HEAD`, `204 No Content`, and `304 Not Modified` carry no response content by rule. Never “fix errors” by stuffing credentials into HEAD/204 bodies or parsing JSON from contentless responses.
 
-`304` không bỏ qua authentication/authorization: **ETag khớp không cho phép trả dữ liệu cache của một user khác**. Việc không có body không khiến các quy tắc bảo mật credentials trở nên không cần thiết.
+`304` does not bypass authentication/authorization: **a matching ETag never allows serving another user's cached data**. Having no body does not remove credential-security requirements.
 
-## 9. Java 11: HTTP client không ghi token và URL nhạy cảm vào log
+## 9. Java 11: an HTTP client that keeps tokens and sensitive URLs out of logs
 
-Ví dụ Java 11 dưới đây minh họa client gửi Bearer token theo contract **mà chỉ log route template, status và một request ID mới được sinh**. Không log raw URI, header, body, exception message hoặc token. Đoạn code chỉ dùng endpoint giả định, không cấp access token thật.
+The Java 11 example below illustrates a client sending a Bearer token per contract **while logging only route template, status, and a newly generated request ID**. It does not log raw URIs, headers, bodies, exception messages, or tokens. The code uses a hypothetical endpoint and issues no real access tokens.
 
 ```java
 import java.io.IOException;
@@ -989,7 +989,7 @@ public final class SafeLoggingHttpClient {
     public static void main(String[] args) {
         String accessToken = System.getenv("ACCESS_TOKEN");
         if (accessToken == null || accessToken.isBlank()) {
-            System.err.println("Thiếu access token thử nghiệm.");
+            System.err.println("Missing test access token.");
             return;
         }
 
@@ -1008,12 +1008,12 @@ public final class SafeLoggingHttpClient {
                 .GET()
                 .build();
 
-        // Mỗi thao tác có request ID ngẫu nhiên độc lập với token.
+        // Each operation gets a random request ID independent of the token.
         String requestId = UUID.randomUUID().toString();
         Instant begin = Instant.now();
 
         try {
-            // Đọc hết rồi bỏ body hữu hạn để tránh giữ tài nguyên.
+            // Drain and discard finite body to avoid holding resources.
             HttpResponse<Void> response = client.send(
                     request, HttpResponse.BodyHandlers.discarding());
             int status = response.statusCode();
@@ -1027,19 +1027,19 @@ public final class SafeLoggingHttpClient {
                     + Duration.between(begin, Instant.now()).toMillis());
 
             if (status == 401) {
-                System.out.println("Authentication không được chấp nhận.");
-                // Không in WWW-Authenticate nếu server không tin cậy.
-                // Parser challenge phải tuân theo HTTP grammar.
+                System.out.println("Authentication rejected.");
+                // Do not print WWW-Authenticate if server is untrusted.
+                // Challenge parsers must follow HTTP grammar.
             } else if (status == 403) {
-                System.out.println("Không có quyền truy cập tài nguyên.");
+                System.out.println("No permission to access resource.");
             } else if (status >= 300 && status < 400) {
-                System.out.println("Kiểm tra redirect trước khi follow.");
+                System.out.println("Inspect redirect before following.");
             } else if (status >= 200 && status < 300) {
                 System.out.println("HTTP success.");
             }
         } catch (IOException ex) {
-            // Exception message có thể chứa host/URL/header;
-            // chỉ log loại lỗi, không tự serialize cả request.
+            // Exception messages may contain host/URL/headers;
+            // log exception type only, never serialize entire request.
             LOG.log(Level.WARNING,
                     "event=http_transport_failure requestId=" + requestId
                     + " route=" + ROUTE
@@ -1053,38 +1053,38 @@ public final class SafeLoggingHttpClient {
 }
 ```
 
-### 9.1. Vì sao ví dụ này an toàn hơn khi log?
+### 9.1. Why is this example safer for logging?
 
-- URI thực được dùng trong HTTP request nhưng **không được ghi vào log**; log chỉ chứa route template.
-- `accessToken` chỉ đi qua request header, **không được nối vào thông điệp log**.
-- `UUID.randomUUID()` tạo request ID không liên quan token/session/user, tránh dùng secret làm correlation ID.
-- `BodyHandlers.discarding()` xử lý response body hữu hạn mà không dump body lỗi ra log.
-- Redirect tự động bị tắt để không chuyển Authorization sang origin lạ theo cấu hình bất ngờ.
-- Không vô hiệu hóa TLS certificate/hostname verification.
-- `IOException` được log theo exception type, tránh framework tự in nguyên request headers/URL qua `ex.getMessage()` hoặc stack trace attachments.
+- The actual URI goes in the HTTP request yet is **never written to logs**; logs contain only the route template.
+- `accessToken` passes solely through the request header, **never concatenated into log messages**.
+- `UUID.randomUUID()` generates a request ID unrelated to tokens/sessions/users, avoiding secrets as correlation IDs.
+- `BodyHandlers.discarding()` handles finite response bodies without dumping error bodies into logs.
+- Auto-redirects are disabled so Authorization cannot hop to unfamiliar origins under unexpected configurations.
+- TLS certificate/hostname verification is not disabled.
+- `IOException` logs only the exception class name, preventing frameworks from printing raw request headers/URLs via `ex.getMessage()` or stack trace attachments.
 
-### 9.2. Giới hạn của ví dụ
+### 9.2. Limitations of the example
 
-Đoạn code **không** tự thực hiện OAuth login/refresh, JWT validation hoặc object-level authorization ở server. Token từ environment variable chỉ minh họa nguồn cấp bí mật đã có; production nên dùng secret management phù hợp, bảo vệ environment/process dumps và không để token tồn tại trong file cấu hình công khai.
+The snippet **does not** perform OAuth login/refresh, JWT validation, or server object-level authorization. Reading the token from an environment variable only illustrates an existing secret source; production should use proper secret management, protect environment/process dumps, and keep tokens out of public config files.
 
-Một `HttpClient.send()` thường trả `HttpResponse` đối với HTTP 401/403; chỉ lỗi transport mới thường ném `IOException`. **Không gán mọi IOException thành 401 hoặc “token hết hạn”**.
+`HttpClient.send()` typically returns an `HttpResponse` for HTTP 401/403; only transport faults throw `IOException`. **Never map every `IOException` to 401 or “token expired.”**
 
-Đoạn code dùng route hằng; production nên lấy **route template đáng tin từ router/client metadata**, không tự ghép raw path hoặc query khi log. Nếu log exception type cần chính sách allowlist cho loại lỗi để không lộ tên lớp/tài nguyên nội bộ không phù hợp.
+The snippet uses a constant route string; production should take **trusted route templates from router/client metadata**, never concatenating raw paths or queries into logs. If logging exception types, use an allowlist of error types to avoid disclosing sensitive internal class or resource names.
 
-### 9.3. Đừng log response headers nguyên bản
+### 9.3. Never log raw response headers
 
-Một thư viện có thể log:
+A library might log:
 
 ```java
-// CỐ Ý SAI trong một hệ thống không có sanitizer:
+// INTENTIONALLY WRONG in a system without sanitizers:
 // LOG.info(response.headers().map().toString());
 ```
 
-Response headers có thể chứa `Set-Cookie`, `Location` mang token hoặc challenge metadata. Ngay cả khi request header đã được redact, response header vẫn có thể rò session ID vừa cấp. Cần **allowlist response metadata**, ví dụ status, content type đã chuẩn hóa và request ID an toàn.
+Response headers can hold `Set-Cookie`, token-carrying `Location`, or challenge metadata. Even when request headers are redacted, response headers can still leak newly issued session IDs. Use **allowlisted response metadata**, such as status, normalized content type, and a safe request ID.
 
-## 10. Java server: tạo lỗi 401 an toàn, không phản chiếu credential
+## 10. Java server: generating a safe 401 without echoing credentials
 
-Ví dụ sau sử dụng `com.sun.net.httpserver.HttpServer` trong Java 11 để **minh họa cách trả một lỗi 401 cố định**. Nó **không phải một hệ thống authentication hoàn chỉnh**: route demo này cố ý từ chối mọi request, không xác minh JWT, không có TLS listener hay phân quyền dữ liệu. Production phải đặt logic validation/authorization ở lớp phù hợp và sử dụng framework có security middleware.
+The following example uses `com.sun.net.httpserver.HttpServer` in Java 11 to **illustrate returning a fixed 401 error**. It is **not a complete authentication system**: this demo route intentionally rejects all requests, does not verify JWTs, and has no TLS listener or data authorization. Production must place validation/authorization logic in proper layers using frameworks with security middleware.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -1113,8 +1113,8 @@ public final class SafeUnauthorizedDemo {
             throws IOException {
         String requestId = UUID.randomUUID().toString();
 
-        // Không log exchange.getRequestURI(), toàn bộ headers,
-        // Cookie, Authorization hoặc body của request.
+        // Never log exchange.getRequestURI(), full headers,
+        // Cookie, Authorization, or request body.
         LOG.info("event=auth_denied"
                 + " route=/v1/orders/{orderId}"
                 + " status=401 requestId=" + requestId);
@@ -1136,8 +1136,8 @@ public final class SafeUnauthorizedDemo {
                 "Bearer realm=\"orders\"");
         exchange.getResponseHeaders().set("X-Request-ID", requestId);
 
-        // Demo chỉ minh họa GET-like error response có body.
-        // HTTP HEAD phải được xử lý riêng, không gửi content.
+        // Demo illustrates only GET-like error responses with bodies.
+        // HTTP HEAD must be handled separately without sending content.
         exchange.sendResponseHeaders(401, bytes.length);
         try (OutputStream out = exchange.getResponseBody()) {
             out.write(bytes);
@@ -1146,31 +1146,31 @@ public final class SafeUnauthorizedDemo {
 }
 ```
 
-### 10.1. Những gì mẫu server này chứng minh
+### 10.1. What this server sample demonstrates
 
-1. Lỗi `401` trả **`WWW-Authenticate`** challenge phù hợp với Bearer resource.
-2. Body `application/problem+json` có **mã status và request ID**, không chứa raw token.
-3. `Cache-Control: no-store` tránh yêu cầu cache lưu lỗi nhạy cảm.
-4. Không ghi header Authorization, cookie, raw URI hoặc request body vào log.
-5. Request ID được tạo ở server; không tự đưa giá trị arbitrary từ client vào logs/body.
-6. Local demo chạy ở `127.0.0.1` không thay cho HTTPS/TLS, authentication và production authorization.
+1. A `401` error returns an appropriate **`WWW-Authenticate`** challenge for a Bearer resource.
+2. The `application/problem+json` body contains **status code and request ID**, with no raw token.
+3. `Cache-Control: no-store` prevents caches from storing sensitive errors.
+4. No Authorization headers, cookies, raw URIs, or request bodies are logged.
+5. The request ID is generated server-side; never inject arbitrary client values into logs/bodies.
+6. Local demo running on `127.0.0.1` does not replace HTTPS/TLS, authentication, or production authorization.
 
-### 10.2. Những gì phải làm thêm trong sản phẩm thật
+### 10.2. What production requires in addition
 
-- **Xác thực access token đúng issuer, audience, expiry, signature/introspection và purpose**.
-- Kiểm tra quyền owner/tenant/scope trên từng operation.
-- Áp dụng HTTP HEAD/OPTIONS và bodyless responses theo semantics.
-- Giới hạn request/response size; không tự xử lý mọi content type như JSON.
-- Dùng TLS ở đúng trust boundary và giới hạn network listener.
-- Rate-limit, monitoring/audit an toàn, xử lý exception không lộ stack trace.
-- CORS/CSRF policy khi tương tác với browser.
-- Vòng đời response streams, timeout và cancellation.
+- **Verify access tokens for exact issuer, audience, expiry, signature/introspection, and purpose**.
+- Enforce owner/tenant/scope permissions per operation.
+- Handle HTTP HEAD/OPTIONS and bodyless responses per semantics.
+- Cap request/response sizes; never treat all content types as JSON.
+- Enforce TLS at proper trust boundaries and restrict network listeners.
+- Apply rate limiting, safe monitoring/auditing, and stack-trace-free exception handling.
+- Enforce CORS/CSRF policies when interacting with browsers.
+- Manage response stream lifecycles, timeouts, and cancellation.
 
-Trong môi trường Java 11 có module `jdk.httpserver`; nếu công cụ biên dịch yêu cầu, cấu hình module đó theo JDK đang dùng. Không dùng class demo như một authentication gateway production.
+Java 11 provides the `jdk.httpserver` module; if required by build tools, configure that module per your JDK. Never deploy this demo class as a production authentication gateway.
 
-### 10.3. Cẩn trọng với lỗi do middleware tạo
+### 10.3. Watch out for middleware-generated errors
 
-Ngay cả khi controller trả Problem Details an toàn, một middleware có thể tạo HTML stack trace hoặc framework error JSON chứa:
+Even when controllers return safe Problem Details, middleware might emit an HTML stack trace or framework error JSON containing:
 
 ```text
 path = /login?password=<SECRET>
@@ -1178,11 +1178,11 @@ message = "Authentication failed: supplied token <SECRET>"
 stackTrace = ...
 ```
 
-Hãy cấu hình **global exception handler**, authentication filters, gateway error pages và logging adapters để **không phản chiếu raw inputs**. Không chỉ kiểm tra một nhánh 401.
+Configure **global exception handlers**, authentication filters, gateway error pages, and logging adapters **never to reflect raw inputs**. Test beyond just one 401 branch.
 
-## 11. JavaScript fetch: URL sạch, lỗi sạch và browser pitfalls
+## 11. JavaScript fetch: clean URLs, clean errors, and browser pitfalls
 
-### 11.1. Gửi Bearer token bằng header, không đưa vào query
+### 11.1. Sending Bearer tokens in headers, not queries
 
 ```javascript
 async function fetchOrder(orderId, accessToken) {
@@ -1203,87 +1203,87 @@ async function fetchOrder(orderId, accessToken) {
   );
 
   if (response.status === 401) {
-    // Không in accessToken, request object hay body lỗi nguyên văn.
+    // Do not log accessToken, request object, or raw error body.
     console.warn("Auth failed", {
       route: "GET /v1/orders/{orderId}",
       operationId,
       status: 401
     });
-    throw new Error("Credential không được chấp nhận");
+    throw new Error("Credential rejected");
   }
 
   if (response.status === 403) {
-    throw new Error("Không đủ quyền trên tài nguyên");
+    throw new Error("Insufficient permission on resource");
   }
   if (response.status === 404) {
-    throw new Error("Không tìm thấy hoặc không thể truy cập");
+    throw new Error("Not found or inaccessible");
   }
   if (!response.ok) {
-    throw new Error("Yêu cầu thất bại, HTTP " + response.status);
+    throw new Error("Request failed, HTTP " + response.status);
   }
 
   const type = (response.headers.get("content-type") ?? "")
     .split(";", 1)[0].trim().toLowerCase();
   if (type !== "application/json") {
-    throw new Error("Response không đúng media type theo contract");
+    throw new Error("Response media type mismatch per contract");
   }
   return await response.json();
 }
 ```
 
-**Giới hạn:** token ở đây **đã có từ luồng được phép**; code không nói cách lưu an toàn, không tạo OAuth access token. Trong browser, XSS có thể đánh cắp token mà JavaScript có quyền đọc, dù token truyền bằng header; một BFF/session cookie có thể giúp giảm một số nguy cơ nhưng cần CSRF/session protections.
+**Limitations:** the token here **already comes from a permitted flow**; the code covers neither secure storage nor minting OAuth access tokens. In browsers, XSS can steal any token readable by JavaScript even when sent in headers; a BFF/session cookie can mitigate some risks yet still requires CSRF/session protections.
 
-### 11.2. Không log `window.location.href` nếu có code/token
+### 11.2. Never log `window.location.href` when it can hold codes/tokens
 
-**Không nên:**
+**Avoid:**
 
 ```javascript
 console.log("Current URL:", window.location.href);
 analytics.track("page_view", { url: window.location.href });
 ```
 
-Nếu user vừa tới trang:
+If the user just landed on:
 
 ```text
 https://app.example.test/callback?code=<AUTH_CODE>&state=<STATE>
 ```
 
-thì logger/analytics có thể ghi authorization code trước khi được sử dụng. Với signed URL hoặc reset token cũng tương tự. Chỉ gửi **page name/route template**, không gửi raw href/query/fragment.
+loggers/analytics can capture the authorization code before it is exchanged. The same applies to signed URLs and reset tokens. Send only **page names/route templates**, never raw href/query/fragment.
 
-### 11.3. Làm sạch URL sau OAuth callback
+### 11.3. Cleaning URLs after OAuth callbacks
 
-Với một ứng dụng đã xử lý và xác minh callback đúng flow, có thể điều hướng:
+Once an app has handled and verified the callback per flow, it can update navigation:
 
 ```javascript
-// Chỉ gọi sau khi server/client đã xử lý authorization
-// transaction và không còn cần code/state trong URL.
+// Call only after server/client has handled the authorization
+// transaction and no longer needs code/state in the URL.
 window.history.replaceState(
   null, "",
   "/dashboard"
 );
 ```
 
-Hành động này làm URL hiển thị sạch hơn, nhưng **không xóa** access logs, browser history đã đồng bộ, analytics đã gửi hoặc bất kỳ bản sao trước đó. Với backend login, trả `303 Location: /dashboard` kèm chính sách referrer/cache thường thích hợp hơn một trang callback giữ code lâu.
+This makes the displayed URL cleaner, yet **does not delete** access logs, synced browser history, already-sent analytics, or prior copies. For backend logins, returning `303 Location: /dashboard` with fitting referrer/cache policies is usually preferable to a callback page lingering with the code.
 
-### 11.4. Fetch rejection không phải phản hồi lỗi 401
+### 11.4. Fetch rejections are not 401 error responses
 
-`fetch()` thường **resolve** Promise với HTTP response 401/403/500; mã phía client đọc `response.status`. Nhưng lỗi DNS, TLS, CORS hoặc redirect bị chặn có thể khiến Promise **reject** mà không có HTTP status:
+`fetch()` typically **resolves** its Promise on HTTP 401/403/500 responses; client code reads `response.status`. Yet DNS, TLS, CORS, or blocked redirects make the Promise **reject** without an HTTP status:
 
 ```javascript
 try {
   const result = await fetchOrder("812", accessToken);
-  console.log("Đã nhận dữ liệu");
+  console.log("Data received");
 } catch (error) {
-  // Không console.error(error) kèm request/URL/token context.
-  console.warn("Request failed; kiểm tra network hoặc HTTP policy");
+  // Never console.error(error) with request/URL/token context.
+  console.warn("Request failed; check network or HTTP policy");
 }
 ```
 
-Không tự refresh token khi gặp mọi `TypeError: Failed to fetch`; trước hết cần phân biệt **transport/CORS** và HTTP 401 thực nhận.
+Never auto-refresh tokens on every `TypeError: Failed to fetch`; separate **transport/CORS** from confirmed HTTP 401s first.
 
-### 11.5. Browser có thể tự gửi cookie
+### 11.5. Browsers can attach cookies automatically
 
-Khi API dùng cookie session:
+When APIs use session cookies:
 
 ```javascript
 const response = await fetch("/v1/account", {
@@ -1292,11 +1292,11 @@ const response = await fetch("/v1/account", {
 });
 ```
 
-JavaScript thường **không tự đặt header `Cookie`** vì browser quản lý cookie theo scope và security policy. Đừng ghi `document.cookie` vào logs, analytics hoặc error reports. `HttpOnly` giúp hạn chế JS đọc session cookie, nhưng không ngăn các request CSRF do browser tự gửi trong những điều kiện phù hợp.
+JavaScript normally **does not set the `Cookie` header** because the browser manages cookies per scope and security policies. Never log `document.cookie` into logs, analytics, or error reports. `HttpOnly` blocks JS from reading session cookies, yet does not prevent browser-sent CSRF requests under matching conditions.
 
-### 11.6. CORS không phải giải pháp bảo vệ secret trong URL
+### 11.6. CORS is not a solution for protecting secrets in URLs
 
-Trong cross-origin requests, server có thể cấu hình:
+For cross-origin requests, servers can configure:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -1305,22 +1305,22 @@ Vary: Origin
 
 ```
 
-CORS ảnh hưởng **quyền JavaScript ở browser được gửi/đọc request/response cross-origin**; nó không ngăn cURL/backend clients gửi request, không xóa query khỏi logs và không thay JWT validation/authorization.
+CORS governs **browser JavaScript permissions to send/read cross-origin requests/responses**; it does not stop cURL/backend clients, strip queries from logs, or replace JWT validation/authorization.
 
-Nếu origin gửi `WWW-Authenticate` mà frontend cần đọc, có thể cần `Access-Control-Expose-Headers: WWW-Authenticate` theo policy; tuyệt đối không đưa token vào challenge để “frontend debug dễ hơn”.
+If the origin sends `WWW-Authenticate` that frontends must read, `Access-Control-Expose-Headers: WWW-Authenticate` may be needed per policy; never put tokens in challenges to “make frontend debugging easier.”
 
-## 12. cURL: kiểm tra HTTP mà không phơi bày credential
+## 12. cURL: inspecting HTTP without exposing credentials
 
-cURL rất hữu ích để xem request/response, nhưng cũng dễ lộ secret qua command history, process arguments, terminal recording, verbose/trace output và support tickets. Các lệnh sau chỉ dùng hostname giả định và credential **đã được cấp cho môi trường thử nghiệm**.
+cURL is invaluable for inspecting requests/responses, yet easily leaks secrets via command history, process arguments, terminal recordings, verbose/trace output, and support tickets. Commands below use hypothetical hostnames and **credentials issued for test environments**.
 
-### 12.1. Quan sát response không cần credential
+### 12.1. Observing responses without credentials
 
 ```bash
 curl --http1.1 --max-time 10 -i \
   https://api.example.test/v1/orders/812
 ```
 
-Nếu API dùng Bearer authentication, có thể thấy:
+If the API uses Bearer authentication, you may see:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1330,9 +1330,9 @@ Content-Length: 0
 
 ```
 
-Không có token trong URL hay command line. Status và challenge giúp biết endpoint yêu cầu loại credentials nào theo contract.
+No token appears in the URL or command line. Status and challenge reveal which credential type the endpoint expects per contract.
 
-### 12.2. Gửi Bearer bằng header khi cần
+### 12.2. Sending Bearer via header when needed
 
 ```bash
 curl --http1.1 --max-time 10 \
@@ -1343,11 +1343,11 @@ curl --http1.1 --max-time 10 \
   https://api.example.test/v1/orders/812
 ```
 
-Ví dụ trên **không in response body**, nhưng shell có thể expand `$ACCESS_TOKEN` vào process arguments. Nó **không bảo đảm secret tuyệt đối không xuất hiện trong process inspection, debug tools hay lịch sử terminal recording**. Với production, dùng credential provider/secret manager hoặc cách cung cấp header an toàn hơn theo công cụ/hạ tầng.
+The command above **suppresses printing the response body**, yet the shell still expands `$ACCESS_TOKEN` into process arguments. It **does not guarantee secrets stay hidden from process inspection, debug tools, or terminal recordings**. In production, use credential providers/secret managers or safer header-passing mechanisms per tooling/infrastructure.
 
-**Không bật `-v`/`--trace` trong hệ thống thật nếu chưa kiểm soát masking**. cURL có thể hiển thị headers hoặc URL, kể cả credentials, trong diagnostic output tùy phiên bản/tùy chọn.
+**Never enable `-v`/`--trace` on live systems without verified masking.** cURL can print headers or URLs—including credentials—in diagnostic output depending on version/flags.
 
-### 12.3. API key trong header theo contract
+### 12.3. API keys in contract headers
 
 ```bash
 curl --http1.1 --max-time 10 \
@@ -1357,25 +1357,25 @@ curl --http1.1 --max-time 10 \
   https://api.example.test/v1/usage
 ```
 
-Vẫn cần bảo vệ `TEST_API_KEY` trong process/environment và logs. Tránh:
+`TEST_API_KEY` still needs protection in processes/environments and logs. Avoid:
 
 ```bash
-# CỐ Ý SAI: đừng đưa API key vào URL.
+# INTENTIONALLY WRONG: never put API keys in URLs.
 curl 'https://api.example.test/v1/usage?api_key=<SECRET_KEY>'
 ```
 
-Lệnh sai chỉ dùng để minh họa rủi ro, không chạy với secret thật.
+The wrong command only illustrates the risk; never run it with real secrets.
 
-### 12.4. HEAD không có response content
+### 12.4. HEAD has no response content
 
 ```bash
 curl --http1.1 -I --max-time 10 \
   https://api.example.test/v1/orders/812
 ```
 
-`-I` gửi HEAD, không phải GET “chỉ in headers”. Response HEAD không có content body theo semantics. Không cần yêu cầu server phản chiếu token trong body để phân tích lỗi 401.
+`-I` sends HEAD, not a GET that “prints headers only.” HEAD responses carry no content body per semantics. Never ask servers to reflect tokens in bodies to debug 401 errors.
 
-### 12.5. Tránh follow redirect khi có credential nhạy cảm
+### 12.5. Avoid following redirects with sensitive credentials
 
 ```bash
 curl --http1.1 --max-time 10 \
@@ -1385,11 +1385,11 @@ curl --http1.1 --max-time 10 \
   https://api.example.test/v1/legacy-orders/812
 ```
 
-**Chú ý:** `%{redirect_url}` có thể chứa **query hoặc signed URL nhạy cảm** do server trả; lệnh ví dụ này chỉ phù hợp khi redirect destination **đã được biết là không chứa secret** trong sandbox. Với production, **không in full redirect URL**; quan sát/chuẩn hóa host/scheme/route an toàn qua tooling.
+**Note:** `%{redirect_url}` can contain **sensitive queries or signed URLs** returned by the server; this command suits only sandboxes where redirect destinations are **known to carry no secrets**. In production, **never print full redirect URLs**; inspect/normalize host/scheme/route safely via tooling.
 
-Không tự thêm `-L`/auto-follow với Bearer token hoặc API key trừ khi client có chính sách origin/audience rõ ràng. Một số HTTP clients tự bỏ Authorization khi cross-origin, nhưng hành vi cụ thể phụ thuộc phiên bản/cấu hình.
+Never blindly add `-L`/auto-follow with Bearer tokens or API keys unless the client enforces explicit origin/audience policies. Some HTTP clients strip Authorization cross-origin, yet exact behavior depends on version/configuration.
 
-### 12.6. Đọc status và exit code riêng
+### 12.6. Reading status and exit code separately
 
 ```bash
 curl --http1.1 -sS \
@@ -1398,50 +1398,50 @@ curl --http1.1 -sS \
   https://api.example.test/v1/orders/812
 ```
 
-Nếu TLS/DNS/connection thất bại trước khi có HTTP response, cURL có thể in `HTTP=000` theo write-out, nhưng **000 không phải HTTP status do server gửi**. Cần xem cURL exit code và diagnostic **đã được làm sạch**, không mặc định đó là 401 hoặc 407.
+If TLS/DNS/connection fails before an HTTP response arrives, cURL write-out may print `HTTP=000`, yet **000 is not an HTTP status sent by the server**. Check the cURL exit code and **sanitized** diagnostics rather than assuming 401 or 407.
 
-### 12.7. Cẩn thận với shell history và interactive prompts
+### 12.7. Watch shell history and interactive prompts
 
-Không chạy:
+Avoid running:
 
 ```bash
-# CỐ Ý SAI: password/token xuất hiện nguyên văn trong arguments.
+# INTENTIONALLY WRONG: password/token appears verbatim in arguments.
 curl --user 'alice:<REAL_PASSWORD>' \
   'https://api.example.test/v1/private'
 ```
 
-Nếu API sử dụng Basic, một cách của nhiều phiên bản cURL là chỉ cung cấp username bằng `--user 'alice'` để được hỏi password tương tác. **Kiểm tra hành vi của phiên bản thực tế**, vì interactive prompt, process arguments và cấu hình proxy có thể khác nhau. Dù nhập qua prompt, HTTP client vẫn phải gửi credential qua TLS được xác minh và không log nó.
+If an API uses Basic, many cURL versions prompt interactively when given only username via `--user 'alice'`. **Verify your actual version's behavior**, because interactive prompts, process arguments, and proxy configs vary. Even when prompted, the HTTP client must still send credentials over verified TLS and avoid logging them.
 
-### 12.8. Không tắt kiểm tra chứng chỉ
+### 12.8. Never disable certificate verification
 
-**Không dùng `curl -k` hoặc `--insecure`** để bỏ qua certificate/hostname validation chỉ vì gặp lỗi xác thực hoặc proxy. TLS failure là lỗi tầng kết nối, không phải HTTP 401/403; việc bỏ kiểm tra chứng chỉ có thể gửi secret tới endpoint giả mạo.
+**Never use `curl -k` or `--insecure`** to bypass certificate/hostname validation just because an authentication or proxy error occurred. TLS failures are transport-layer errors, not HTTP 401/403; skipping validation risks sending secrets to spoofed endpoints.
 
-### 12.9. Không in response body lỗi tùy tiện
+### 12.9. Never print error response bodies carelessly
 
-`curl -i` có thể in toàn bộ response body, kể cả dữ liệu cá nhân hoặc lỗi server lộ secret. Với kiểm tra status, dùng `-o /dev/null` hoặc công cụ giới hạn/che nội dung. Nếu cần body để chẩn đoán, thực hiện trên sandbox và **redact trước khi chia sẻ**.
+`curl -i` prints the entire response body, including personal data or server errors leaking secrets. When checking status, use `-o /dev/null` or bounded/masked tools. When bodies are needed for debugging, inspect in sandboxes and **redact before sharing**.
 
-### 12.10. Shell syntax và HTTP request là hai lớp khác nhau
+### 12.10. Shell syntax and HTTP requests are two separate layers
 
-Ví dụ dùng `$ACCESS_TOKEN`, dấu `\\` nối dòng và `/dev/null` theo shell Unix. PowerShell dùng biến môi trường kiểu `$env:ACCESS_TOKEN`, quy tắc quoting/null device khác. **Không vì shell lỗi trích dẫn mà đưa token vào URL để “chạy cho nhanh”.**
+Examples use `$ACCESS_TOKEN`, `\` line continuations, and `/dev/null` for Unix shells. PowerShell uses `$env:ACCESS_TOKEN` and different quoting/null device rules. **Never shove a token into a URL just to dodge shell quoting errors.**
 
-## 13. Gateway, reverse proxy, forward proxy và secret forwarding
+## 13. Gateways, reverse proxies, forward proxies, and secret forwarding
 
-Một request thường đi qua nhiều tầng HTTP. Cùng một credential có thể bị lộ ở một tầng dù tầng khác đã chặn logs.
+Requests typically cross multiple HTTP layers. A single credential can leak at one layer even when another blocks logs.
 
-### 13.1. Sơ đồ trust boundaries
+### 13.1. Diagram of trust boundaries
 
 ```text
 Browser / Mobile / Java client
     |
-    | TLS/HTTPS (theo proxy/client routing thực tế)
+    | TLS/HTTPS (per actual proxy/client routing)
     v
-Forward Proxy (nếu có)
+Forward Proxy (if present)
     | 407 + Proxy-Authenticate
-    | Proxy-Authorization thuộc proxy
+    | Proxy-Authorization belongs to proxy
     v
 CDN / WAF / API Gateway
-    | TLS termination nếu có
-    | Authorization, Cookie, URL có thể nhìn thấy tại đây
+    | TLS termination if present
+    | Authorization, Cookie, URL visible here
     v
 Origin Service
     | AuthN/AuthZ, route, request body
@@ -1449,56 +1449,56 @@ Origin Service
 Downstream service / database / event
 ```
 
-**Không mặc định forward proxy luôn thấy path/query của HTTPS qua CONNECT** khi không intercept TLS; tuy nhiên nếu TLS được chấm dứt/kiểm tra ở một tầng, tầng ấy có thể quan sát nội dung HTTP.
+**Never assume a forward proxy always sees HTTPS paths/queries through CONNECT** when TLS is not intercepted; however, wherever TLS terminates or is inspected, that layer observes HTTP contents.
 
-### 13.2. 401 khác 407 nhưng cả hai đều có thể lộ credential
+### 13.2. 401 differs from 407, yet both can leak credentials
 
-| Phản hồi | Bên yêu cầu | Header challenge | Bí mật client không được log |
+| Response | Requesting party | Challenge header | Client secrets never to log |
 |---|---|---|---|
-| `401 Unauthorized` | Origin/protected resource | `WWW-Authenticate` | `Authorization`, `Cookie`, auth body |
-| `407 Proxy Authentication Required` | Forward proxy | `Proxy-Authenticate` | `Proxy-Authorization`, proxy account secret |
+| `401 Unauthorized` | Origin/protected resource | `WWW-Authenticate` | `Authorization`, `Cookie`, auth bodies |
+| `407 Proxy Authentication Required` | Forward proxy | `Proxy-Authenticate` | `Proxy-Authorization`, proxy account secrets |
 
-Proxy password không được chuyển thành Origin `Authorization`; Bearer token của Orders API không được gửi làm proxy credential. Một gateway kiểm tra token thay origin vẫn phải dùng **đúng authentication/authorization contract** của API, không tự đổi mọi 401 thành 407.
+Proxy passwords must never become Origin `Authorization`; Orders API Bearer tokens must never be sent as proxy credentials. A gateway validating tokens on the origin's behalf must still obey the API's **exact authentication/authorization contract**, never converting 401s into 407s.
 
-### 13.3. Gateway tạo lỗi phải tuân thủ chính sách che dữ liệu
+### 13.3. Gateway-generated errors must follow data-masking policies
 
-Một WAF/gateway có thể phát `403`, `429` hoặc `502/503/504` trước origin. Cấu hình error templates nên **không phản chiếu**:
+A WAF/gateway can emit `403`, `429`, or `502/503/504` before the origin. Error templates must **never echo**:
 
-- Request-target đầy đủ chứa query.
-- Authorization/Proxy-Authorization/Cookie.
-- Request body chứa password, OTP hoặc token.
-- Internal upstream hostname, access credentials hoặc stack trace.
-- Rule expressions nhạy cảm có thể hỗ trợ bypass policy.
+- Full request-targets containing queries.
+- `Authorization`/`Proxy-Authorization`/`Cookie`.
+- Request bodies carrying passwords, OTPs, or tokens.
+- Internal upstream hostnames, access credentials, or stack traces.
+- Sensitive rule expressions that could aid policy bypass.
 
-Gateway có thể cung cấp **request ID** và mã lỗi nội bộ có kiểm soát để hỗ trợ điều tra mà không phát tán bí mật.
+Gateways can include a **request ID** and controlled internal error codes to aid diagnosis without leaking secrets.
 
-### 13.4. Header identity của client không được tin chỉ vì qua proxy
+### 13.4. Client identity headers must not be trusted just for passing a proxy
 
-Một client có thể tự gửi:
+A client can inject:
 
 ```http
 X-Authenticated-User: admin
 X-Tenant-ID: other-tenant
 ```
 
-Nếu reverse proxy định nghĩa verified identity headers gửi vào origin, nó phải **strip/overwrite** các giá trị do Internet client tự khai và bảo vệ hop nội bộ. Nếu không, một request có thể bypass authorization mà không cần đánh cắp token.
+If a reverse proxy emits verified identity headers toward the origin, it must **strip/overwrite** self-declared values from Internet clients and protect internal hops. Otherwise requests bypass authorization without stealing tokens.
 
-Thêm header `X-Request-ID` do client tự chọn cũng cần **kiểm tra format, giới hạn độ dài và chống log injection** trước khi log. Có thể sinh request ID mới tại trusted ingress thay vì tin dữ liệu tùy ý của client.
+Client-supplied `X-Request-ID` headers also require **format validation, length limits, and log-injection protection** prior to logging. Generate fresh request IDs at trusted ingress rather than trusting arbitrary client inputs.
 
-### 13.5. Đừng chuyển secrets qua service-to-service nếu không cần
+### 13.5. Avoid forwarding secrets across service-to-service calls unnecessarily
 
-Một backend đã xác thực user có thể gọi downstream:
+A backend authenticating a user may call downstream services:
 
 ```text
 Browser -- session --> BFF
 BFF -- service access token / scoped user token --> Orders API
 ```
 
-Không tự forward toàn bộ `Cookie`/`Authorization` của browser tới mọi downstream service. Dùng **credential có audience/scope phù hợp** và explicit delegation nếu được yêu cầu; từng downstream xác minh identity/authorization riêng.
+Never blindly forward all browser `Cookie`/`Authorization` headers to every downstream service. Use **audience/scope-matched credentials** and explicit delegation where needed; each downstream verifies identity/authorization independently.
 
-### 13.6. Distributed tracing có thể làm secret lan rộng
+### 13.6. Distributed tracing can spread secrets widely
 
-Một span tự động có thể chứa attributes như:
+Automatic spans may capture attributes like:
 
 ```text
 http.url=https://api.example.test/orders?token=<SECRET>
@@ -1506,7 +1506,7 @@ http.request.header.authorization=Bearer <SECRET>
 http.response.header.set_cookie=__Host-session=<SID>
 ```
 
-Thay bằng attributes an toàn:
+Replace with safe attributes:
 
 ```text
 http.request.method=GET
@@ -1516,13 +1516,13 @@ server.address=api.example.test
 auth.scheme=Bearer
 ```
 
-Các tên attributes tùy phiên bản OpenTelemetry/instrumentation, nhưng nguyên tắc là **không tự thu thập giá trị credential**. Tránh gửi user-supplied token vào baggage, vì baggage có thể được truyền **qua nhiều services**.
+Exact attribute names vary by OpenTelemetry/instrumentation version, yet the principle is **never capture credential values**. Avoid putting user-supplied tokens into baggage, as baggage propagates **across many services**.
 
-## 14. Cache, redirect, Referer và HTTP versions
+## 14. Caching, redirects, Referer, and HTTP versions
 
-### 14.1. HTTP Cache-Control bảo vệ cache, không xóa logs
+### 14.1. HTTP `Cache-Control` protects caches, not logs
 
-Một response login/token endpoint thường nên có:
+Login/token endpoint responses should usually carry:
 
 ```http
 HTTP/1.1 200 OK
@@ -1533,13 +1533,13 @@ Pragma: no-cache
 {"access_token":"<ACCESS_TOKEN>","token_type":"Bearer","expires_in":900}
 ```
 
-`no-store` hướng cache không lưu message theo HTTP caching rules. Nó **không làm mất** access log, error report, browser history, screenshot hoặc body đã bị debug logger ghi trước đó.
+`no-store` instructs caches not to store messages per HTTP caching rules. It **does not erase** access logs, error reports, browser history, screenshots, or bodies already written by debug loggers.
 
-Không trả thông tin nhạy cảm trong cacheable public response. Với shared cache, request có `Authorization` chịu các quy tắc đặc biệt theo **RFC 9111**; với custom API key/Cookie, cần xét riêng cache key/isolation/directives. **`Vary: Accept` không tách được data Alice khỏi Bob**.
+Never return sensitive info in publicly cacheable responses. For shared caches, requests with `Authorization` obey special rules per **RFC 9111**; for custom API keys/Cookies, explicitly design cache keys/isolation/directives. **`Vary: Accept` does not separate Alice's data from Bob's.**
 
-### 14.2. Redirect có thể làm lộ secrets qua Location
+### 14.2. Redirects can leak secrets via `Location`
 
-**Không nên:**
+**Avoid:**
 
 ```http
 HTTP/1.1 302 Found
@@ -1548,13 +1548,13 @@ Content-Length: 0
 
 ```
 
-**Nên:** dùng một resource authorization flow phù hợp, hoặc cấp **signed URL giới hạn phạm vi/thời hạn** chỉ khi API contract thực sự cần, với redaction tại mọi tầng. Nếu client có Bearer token, không tự append nó vào Location cho host mới.
+**Prefer:** use a proper resource authorization flow, or issue a **scope/time-bounded signed URL** only when required by the API contract, with redaction across all layers. If a client holds a Bearer token, never append it to `Location` for new hosts.
 
-Một `307`/`308` giữ method/body theo semantics, nên càng cần kiểm tra đích trước khi phát lại request có password/refresh token trong body. Không để token endpoint POST bị redirect tới một origin không tin cậy với body secret.
+`307`/`308` preserve method/body per semantics, making destination verification critical before replaying requests carrying passwords/refresh tokens in bodies. Never let a token-endpoint POST redirect to an untrusted origin carrying body secrets.
 
-### 14.3. Referrer-Policy giúp giảm một kênh rò rỉ
+### 14.3. `Referrer-Policy` reduces one leak channel
 
-Ví dụ response cho trang reset/callback nhạy cảm:
+Example response for a sensitive reset/callback page:
 
 ```http
 HTTP/1.1 200 OK
@@ -1565,35 +1565,35 @@ Cache-Control: no-store
 <html><body>Continue securely</body></html>
 ```
 
-`no-referrer` ngăn user agent gửi header Referer cho requests từ tài liệu theo policy. Tuy nhiên nó **không xóa URL khỏi request đã vào server log**, không ngăn JS trong trang đọc `location.href`, không thu hồi reset token đã bị sao chép.
+`no-referrer` stops user agents from sending the `Referer` header on requests originating from the document per policy. Yet it **does not delete URLs already written to server logs**, stop in-page JS from reading `location.href`, or revoke an already copied reset token.
 
-### 14.4. HTTP/1.1, HTTP/2, HTTP/3 vẫn mang cùng ngữ nghĩa
+### 14.4. HTTP/1.1, HTTP/2, and HTTP/3 preserve the same semantics
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Request target | Request line, ví dụ `GET /v1/orders?token=... HTTP/1.1` | `:path: /v1/orders?token=...` | Tương tự HTTP semantics với header block QPACK |
+| Request target | Request line, e.g., `GET /v1/orders?token=... HTTP/1.1` | `:path: /v1/orders?token=...` | Similar HTTP semantics with QPACK header block |
 | Scheme/authority | URI/Host header | `:scheme`, `:authority` | `:scheme`, `:authority` |
-| Authorization | `Authorization: Bearer ...` | `authorization: Bearer ...` | Cùng ngữ nghĩa |
+| Authorization | `Authorization: Bearer ...` | `authorization: Bearer ...` | Same semantics |
 | Response status | `HTTP/1.1 401 Unauthorized` | `:status: 401` | `:status: 401` |
-| Body | Message framing theo Content-Length/chunked/close | DATA frames và stream completion | QUIC streams và HTTP/3 frames |
-| Rủi ro logging | Raw request-target và headers | `:path` và headers có thể bị log | `:path` và headers có thể bị log |
+| Body | Framing via Content-Length/chunked/close | DATA frames and stream completion | QUIC streams and HTTP/3 frames |
+| Logging risk | Raw request-target and headers | `:path` and headers may be logged | `:path` and headers may be logged |
 
-**Đổi lên HTTP/2/3 không làm query biến mất khỏi URI**. HTTP/2/3 không dùng reason phrase trên wire, nhưng một logger vẫn có thể dựng lại URI và ghi path/query nguyên vẹn. TLS/QUIC bảo vệ chặng truyền phù hợp, không ngăn lộ dữ liệu sau khi giải mã ở endpoint.
+**Upgrading to HTTP/2/3 does not make queries vanish from URIs.** HTTP/2/3 drops wire reason phrases, yet loggers can still reconstruct URIs and log paths/queries verbatim. TLS/QUIC protects encrypted transport hops, not decrypted data logged at endpoints.
 
-### 14.5. TLS transport failure không có status HTTP
+### 14.5. TLS transport failures have no HTTP status
 
-Nếu certificate/hostname verification thất bại trước khi có HTTP response:
+If certificate/hostname verification fails prior to an HTTP response:
 
 ```text
 TLS handshake failed
 No authenticated HTTP response available
 ```
 
-Đừng báo đây là `401 invalid_token` hoặc in toàn bộ request/token để debug. Sửa trust chain/hostname và route một cách đúng đắn; không dùng `curl -k` hoặc trust-all SSLContext.
+Never report this as `401 invalid_token` or dump entire requests/tokens to debug. Fix trust chains/hostnames and routing properly; never use `curl -k` or trust-all SSLContexts.
 
-### 14.6. Body bị cắt và lỗi truyền tải
+### 14.6. Truncated bodies and transport errors
 
-Một server có thể đã trả:
+A server may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -1603,11 +1603,11 @@ Content-Length: 12000
 <PARTIAL_BODY_BEFORE_CONNECTION_RESET>
 ```
 
-Client mới nhận một phần representation. Không dump body lỗi hoặc raw HTTP trace chứa credentials, và không coi JSON chưa hoàn chỉnh là dữ liệu hợp lệ. Với GET theo semantics an toàn có thể retry có giới hạn; với POST/PATCH có side effect, cần **idempotency/reconciliation** nếu kết quả thao tác không chắc chắn.
+The client received only part of the representation. Never dump error bodies or raw HTTP traces containing credentials, and never treat incomplete JSON as valid data. For semantically safe GETs, bounded retries are possible; for side-effecting POST/PATCH, **idempotency/reconciliation** is required when outcomes are uncertain.
 
-### 14.7. 304 không cấp quyền và HEAD không có body
+### 14.7. 304 grants no permission and HEAD has no body
 
-Một conditional GET:
+A conditional GET:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1617,89 +1617,89 @@ If-None-Match: "order-812-v4"
 
 ```
 
-chỉ có thể trả 304 theo cache/revalidation rules **khi authentication/authorization của request được xử lý đúng**; validator không thay quyền. Với HEAD, client không có body để parse, nhưng headers vẫn có thể chứa nhạy cảm như `Set-Cookie` hoặc `Location` và cần chính sách redaction.
+can return 304 under cache/revalidation rules **only after authentication/authorization succeed**; validators do not replace permissions. For HEAD, clients have no body to parse, yet headers may still carry sensitive fields like `Set-Cookie` or `Location` requiring redaction.
 
-## 15. Khi secret đã lộ vào URL/log/error: xử lý sự cố
+## 15. When secrets leak into URLs/logs/errors: incident handling
 
-Nếu token thật đã xuất hiện trong access logs, support ticket hoặc response lỗi, **không đủ chỉ sửa code để các request tương lai không lặp lỗi**. Secret cũ có thể vẫn còn hiệu lực và tồn tại trong nhiều bản sao.
+If a real token appeared in access logs, support tickets, or error responses, **patching code so future requests stop leaking is not enough**. The old secret may remain valid and persist across multiple copies.
 
-### 15.1. Quy trình xử lý theo mức độ rủi ro
+### 15.1. Risk-driven response workflow
 
 ```mermaid
 flowchart TD
-    A["Phát hiện secret trong URL/log/error"] --> B["Xác minh loại secret, phạm vi và thời gian"]
-    B --> C["Ngăn lộ tiếp: tắt capture/redact/sửa response"]
-    C --> D["Thu hồi/rotate/invalidate credential nếu phù hợp"]
-    D --> E["Kiểm tra truy cập bất thường và tác động"]
-    E --> F["Dọn bản sao logs, exports, tickets, traces theo policy"]
-    F --> G["Kiểm thử canary, kiểm soát tái diễn, báo cáo sự cố"]
+    A["Secret detected in URL/log/error"] --> B["Identify secret type, scope, and timeframe"]
+    B --> C["Stop ongoing leaks: disable capture/redact/fix response"]
+    C --> D["Revoke/rotate/invalidate credential as appropriate"]
+    D --> E["Audit anomalous access and impact"]
+    E --> F["Purge copies in logs, exports, tickets, traces per policy"]
+    F --> G["Canary test, prevent recurrence, file incident report"]
 ```
 
-Đây là quy trình khái niệm, không thay thế chính sách incident response của tổ chức. Với môi trường thực, cần phối hợp chủ sở hữu hệ thống, an ninh và người có quyền quản lý credential/logs.
+This is a conceptual workflow, not a substitute for organizational incident response policies. In live environments, coordinate with system owners, security teams, and credential/log administrators.
 
-### 15.2. Phân loại secret trước khi thu hồi
+### 15.2. Classify secrets before revoking
 
-| Loại bị lộ | Biện pháp khẩn cấp có thể cần | Lưu ý |
+| Leaked type | Urgent steps possibly needed | Note |
 |---|---|---|
-| Bearer access token | Revoke nếu hỗ trợ, giảm lifetime hoặc chặn token; điều tra usage | JWT self-contained có thể chưa bị chặn tức thì nếu resource server chỉ verify cục bộ |
-| Refresh token | Thu hồi token family/session theo issuer policy, kiểm tra reuse | Rotation/reuse detection có thể ảnh hưởng các sessions liên quan |
-| API key | Rotate/revoke key, kiểm tra quota/audit, cập nhật services | Cần rollout an toàn không tạo outage không cần thiết |
-| Session ID | Invalidate session ở server, rotate ID, kiểm tra login events | Xóa cookie trong browser **chưa đủ** nếu session ID vẫn hoạt động |
-| Password / Basic credential | Đổi/reset password, vô hiệu hóa credential cũ, kiểm tra reused accounts | Có thể ảnh hưởng nhiều hệ thống nếu password dùng chung |
-| OAuth authorization code | Hết hạn/one-time, xác minh không bị đổi trái phép, bảo vệ callback | PKCE giảm nguy cơ code interception khi verifier vẫn bí mật |
-| Signed URL | Revoke/hạ TTL nếu hỗ trợ, thay object permission/key theo policy | File đã tải về có thể còn bản sao ngoài hệ thống |
-| Reset/verification link | Invalidate one-time token, cấp link mới, kiểm tra kết quả action | Link scanners/forwarding cũng có thể kích hoạt truy cập |
+| Bearer access token | Revoke if supported, shorten lifetime or block token; audit usage | Self-contained JWTs may not block immediately if resource servers verify locally only |
+| Refresh token | Revoke token family/session per issuer policy; check reuse | Rotation/reuse detection may affect linked sessions |
+| API key | Rotate/revoke key, check quota/audit, update services | Roll out safely without causing unnecessary outages |
+| Session ID | Invalidate session on server, rotate IDs, check login events | Clearing browser cookies **is insufficient** while session ID stays active |
+| Password / Basic credential | Reset/change password, invalidate old credentials, check reused accounts | May impact multiple systems if password was reused |
+| OAuth authorization code | Short-lived/one-time; verify no unauthorized exchange; guard callback | PKCE reduces code-interception impact while verifier stayed secret |
+| Signed URL | Revoke/lower TTL if supported; change object permissions/keys per policy | Downloaded file copies may remain outside the system |
+| Reset/verification link | Invalidate one-time token, issue new link, verify action outcomes | Link scanners/forwarding may also trigger visits |
 
-Không chia sẻ raw token bị lộ trong kênh incident response rộng rãi. Dùng **secret reference an toàn**, fingerprint có policy và request ID để trao đổi.
+Never share leaked raw tokens across broad incident channels. Communicate using **safe secret references**, policy-governed fingerprints, and request IDs.
 
-### 15.3. Dừng nguồn rò trước, sau đó xử lý bản sao
+### 15.3. Stop the leak source first, then handle existing copies
 
-Các nguồn thường gặp:
+Common leak sources:
 
-1. Application code ghép token vào URL.
-2. Gateway access log ghi raw query.
-3. Framework debug capture headers/body.
-4. APM tự collect HTTP URLs, exception metadata hoặc request payload.
-5. Error handler phản chiếu input sai vào `detail`.
-6. Client analytics gửi raw `location.href`.
-7. Shell/CI logs in command line chứa secret.
-8. Support tickets/export traces không được redact.
+1. App code appending tokens into URLs.
+2. Gateway access logs recording raw queries.
+3. Framework debug mode capturing headers/bodies.
+4. APM auto-collecting HTTP URLs, exception metadata, or payloads.
+5. Error handlers echoing invalid inputs inside `detail`.
+6. Client analytics shipping raw `location.href`.
+7. Shell/CI logs printing command lines containing secrets.
+8. Unredacted support tickets or exported traces.
 
-Nếu chỉ xóa một bản log mà **nguồn vẫn tiếp tục ghi**, secret mới sẽ xuất hiện ngay. Nếu chỉ sửa code nhưng không xem log archives/exports, bản sao cũ vẫn có thể còn.
+Deleting one log entry while **the source keeps writing** lets new secrets leak right away. Fixing code without inspecting log archives/exports leaves old copies exposed.
 
-### 15.4. Xóa logs cần theo đúng policy, không xóa bừa bằng script
+### 15.4. Purge logs per policy, not ad-hoc scripts
 
-Log systems có thể có:
+Log systems often span:
 
-- Hot storage và long-term archive.
-- Replication, backups, snapshot, object storage.
-- Security audit retention hoặc legal holds.
-- Bản xuất cho SIEM, ticketing hoặc vendor support.
+- Hot storage and long-term archives.
+- Replicas, backups, snapshots, and object storage.
+- Security audit retention or legal holds.
+- Exports to SIEMs, ticketing systems, or vendor support.
 
-Xử lý phải theo quy trình có thẩm quyền, tránh phá hủy bằng chứng cần cho điều tra. **Thu hồi credential** thường quan trọng hơn việc cố xóa sạch một secret đã bị copy ở mọi nơi nếu điều đó không khả thi.
+Follow authorized procedures so forensic evidence is preserved. **Revoking the credential** is usually more urgent than attempting to scrub every copy of a widely replicated secret where complete purging is impractical.
 
-### 15.5. Kiểm tra lạm dụng sau khi lộ
+### 15.5. Check for abuse after exposure
 
-Tìm trong telemetry an toàn:
+Search safe telemetry for:
 
-- Credential/key ID hoặc principal đã được xác minh có hoạt động bất thường không.
-- Địa chỉ nguồn/môi trường mới, route nhạy cảm hoặc quyền cao bất thường.
-- Mẫu API call sau thời điểm token bị lộ.
-- Thay đổi dữ liệu, payment, token issuance hoặc session creation đáng ngờ.
-- Credential bị dùng sau logout/revocation hay không.
+- Anomalous activity under the credential/key ID or verified principal.
+- New source addresses/environments, sensitive routes, or unusual privilege use.
+- API call patterns occurring after the leak timestamp.
+- Suspicious data mutations, payments, token issuances, or session creations.
+- Credential use after logout/revocation.
 
-Không làm hành động “gửi token thật tới một service kiểm tra token online” ngoài trust boundary để điều tra. Điều đó tự tạo thêm một lần lộ.
+Never “send a real token to an online token-debugger site” outside your trust boundary to investigate. That creates a second exposure.
 
-### 15.6. Chính sách monitoring không nên làm lộ tiếp
+### 15.6. Monitoring alerts must not leak further
 
-Một alert:
+An alert reading:
 
 ```text
 [SECURITY] Token leaked:
   Authorization: Bearer <ACTUAL_TOKEN>
 ```
 
-vô tình phát tán credential tới email, chat ops hoặc phone notifications. Nên báo:
+accidentally broadcasts the credential into email, chat ops, or mobile alerts. Report instead:
 
 ```text
 [SECURITY] Credential exposure detected
@@ -1710,44 +1710,44 @@ severity=high
 secretValue=[REDACTED]
 ```
 
-Alert nhận diện incident bằng reference an toàn để người có thẩm quyền xử lý qua hệ thống chuyên trách.
+Alerts identify incidents via safe references so authorized responders handle them in dedicated systems.
 
-## 16. Kiểm thử tự động: secret phải biến mất khỏi mọi bề mặt không được phép
+## 16. Automated testing: secrets must vanish from every unauthorized surface
 
-### 16.1. Ma trận kiểm thử các nguồn rò
+### 16.1. Matrix for testing leak channels
 
-| Nơi đưa canary giả | Quan sát cần kiểm tra | Tiêu chí đạt |
+| Where dummy canary is placed | Observation to check | Pass criterion |
 |---|---|---|
-| Query `?access_token=CANARY` | CDN/gateway/app access logs | Không có raw canary |
-| Query `?api_key=CANARY` | WAF logs, cache diagnostics | Không có raw canary |
-| Path `/session/CANARY` | Route logs/APM span | Route template hoặc dữ liệu đã loại bỏ |
-| URL userinfo `user:CANARY@host` | HTTP client exceptions, shell/logs | Không ghi nguyên userinfo |
-| Fragment `#token=CANARY` | Browser analytics/console | Không gửi raw fragment |
-| Header `Authorization: Bearer CANARY` | Client/server/gateway traces | Credential được loại bỏ trước export |
-| Header `authorization` chữ thường | Case-insensitive redaction | Không bị bỏ qua vì chữ hoa/thường |
-| Header `Proxy-Authorization` | Proxy logs/CONNECT diagnostics | Không lộ Basic/Negotiate material |
-| Request `Cookie: session=CANARY` | Access logs, APM | Không lộ session ID |
-| Response `Set-Cookie: session=CANARY` | Response logs/traces | Không lộ cookie mới cấp |
-| Login form `password=CANARY` | Request-body logger | Không ghi raw password |
-| OAuth token form `refresh_token=CANARY` | AS/app logs | Không ghi refresh token |
-| OAuth callback `code=CANARY` | Redirect logs, Referer, analytics | Không lộ code qua các bề mặt được kiểm tra |
-| Signed URL query `signature=CANARY` | Cache/click tracking/export | Không lộ capability |
-| JWT claim nhạy cảm trong error | 401 body, debug logs | Không phản chiếu token/claim nhạy cảm |
-| Endpoint lỗi 500 | Response body, exception logs | Không có stack trace/secret |
-| 403 cross-tenant | Body và request trace | Không lộ owner/email/object fields của user khác |
-| 407 proxy challenge | Response body và proxy logs | Không lộ proxy secret |
-| HTML error do gateway | Body + Content-Type | Không phản chiếu raw query/header |
-| 302 redirect | Location header | Không nhét origin token vào URL khác |
-| 204/304/HEAD | Response handling | Không parse body không có; không lộ headers |
-| Retry/refresh vòng lặp | Logs ở nhiều attempts | Không lặp ghi token ở bất kỳ attempt nào |
-| Broken TLS | Error report/stack metadata | Không dump credential để debug |
-| cURL verbose/trace test | CI logs/artifacts | Chỉ xuất dữ liệu đã được làm sạch trong sandbox |
+| Query `?access_token=CANARY` | CDN/gateway/app access logs | No raw canary |
+| Query `?api_key=CANARY` | WAF logs, cache diagnostics | No raw canary |
+| Path `/session/CANARY` | Route logs/APM spans | Route template or stripped data |
+| URL userinfo `user:CANARY@host` | HTTP client exceptions, shell/logs | No raw userinfo logged |
+| Fragment `#token=CANARY` | Browser analytics/console | Raw fragment not transmitted |
+| Header `Authorization: Bearer CANARY` | Client/server/gateway traces | Credential stripped before export |
+| Lowercase `authorization` header | Case-insensitive redaction | Not missed due to casing |
+| Header `Proxy-Authorization` | Proxy logs/CONNECT diagnostics | No Basic/Negotiate material leaked |
+| Request `Cookie: session=CANARY` | Access logs, APM | Session ID not leaked |
+| Response `Set-Cookie: session=CANARY` | Response logs/traces | Newly issued cookie not leaked |
+| Login form `password=CANARY` | Request-body logger | Raw password not logged |
+| OAuth token form `refresh_token=CANARY` | AS/app logs | Refresh token not logged |
+| OAuth callback `code=CANARY` | Redirect logs, Referer, analytics | Code not leaked on tested surfaces |
+| Signed URL query `signature=CANARY` | Cache/click tracking/exports | Capability not leaked |
+| Sensitive JWT claim in error | 401 body, debug logs | Sensitive token/claims not echoed |
+| Endpoint throwing 500 | Response body, exception logs | No stack traces/secrets |
+| Cross-tenant 403 | Body and request traces | Other user's owner/email/fields not leaked |
+| Proxy challenge 407 | Response body and proxy logs | Proxy secret not leaked |
+| Gateway HTML error | Body + Content-Type | Raw queries/headers not echoed |
+| 302 redirect | `Location` header | Origin token not stuffed into another URL |
+| 204/304/HEAD | Response handling | No parsing nonexistent bodies; no header leaks |
+| Retry/refresh loops | Logs across multiple attempts | Token never logged on any attempt |
+| Broken TLS | Error reports/stack metadata | Credentials not dumped to debug |
+| cURL verbose/trace test | CI logs/artifacts | Only sanitized data emitted in sandbox |
 
-Canary phải **không phải credential thật**. Tests cần quyền đọc các sinks được kiểm chứng và tránh tự tạo bản sao canary không được phép trong production.
+Canaries must **never be real credentials**. Tests require authorized read access to verified sinks and must avoid creating unapproved canary copies in production.
 
-### 16.2. Test phản hồi lỗi không phản chiếu dữ liệu đầu vào
+### 16.2. Testing error responses do not reflect inputs
 
-Ví dụ client giả gửi:
+Suppose a dummy client sends:
 
 ```http
 GET /v1/orders/812?access_token=FAKE-CANARY-011 HTTP/1.1
@@ -1756,17 +1756,17 @@ Authorization: Bearer FAKE-CANARY-011
 
 ```
 
-Response không được chứa:
+The response must never contain:
 
 ```text
 FAKE-CANARY-011
 ```
 
-trong body hoặc headers. Các nội dung khác có thể phụ thuộc API contract; **401** với challenge hợp lệ hoặc **400** để từ chối credential truyền sai vị trí có thể là chính sách hợp lý. Tránh giả định hệ thống buộc phải trả cùng status cho mọi loại input.
+in bodies or headers. Other contents depend on API contract; **`401`** with a valid challenge or **`400`** rejecting misplaced credentials may be appropriate policy. Avoid assuming systems must return the same status for every input form.
 
-### 16.3. Test percent-encoding và aliases
+### 16.3. Testing percent-encoding and aliases
 
-Một secret có thể bị encode:
+Secrets can be encoded:
 
 ```text
 token=FAKE-CANARY-011
@@ -1775,11 +1775,11 @@ access_token=FAKE%2DCANARY%2D011
 AccessToken=FAKE-CANARY-011
 ```
 
-Bộ lọc ở một tầng có thể đọc raw query, tầng khác đọc query đã decode. Cần áp dụng canonicalization/allowlist **ở đúng ranh giới dữ liệu** và kiểm thử các dạng tên trường được contract cho phép, không để attacker vượt sanitizer chỉ bằng encoding.
+Filters at one layer might inspect raw queries while another inspects decoded queries. Apply canonicalization/allowlists **at proper data boundaries** and test contract-allowed field variants so attackers cannot evade sanitizers via encoding.
 
-Không nên log raw input như “fallback” khi parse lỗi; chính các request malformed có thể chứa secret và payload injection.
+Never log raw input as a “fallback” on parse errors; malformed requests themselves often carry secrets and injection payloads.
 
-### 16.4. Test cấu trúc lồng nhau
+### 16.4. Testing nested structures
 
 Body:
 
@@ -1795,64 +1795,64 @@ Body:
 }
 ```
 
-Regex chỉ kiểm tra key `password` ở cấp top-level có thể bỏ sót nested fields. Hãy giới hạn logging ở **business event schema allowlist**, thay vì cố “xóa tất cả key nhạy cảm” khỏi một JSON arbitrary.
+A regex checking only top-level `password` keys misses nested fields. Restrict logging to **allowlisted business event schemas** rather than trying to “strip every sensitive key” from arbitrary JSON.
 
-### 16.5. Test phản hồi 401/403/404 không lộ việc tài nguyên tồn tại
+### 16.5. Testing 401/403/404 responses do not leak resource existence
 
-Giả sử Bob gửi request với token hợp lệ nhưng order 812 thuộc Alice. Một lỗi:
+Suppose Bob sends a valid token yet order 812 belongs to Alice. An error like:
 
 ```json
 {"detail":"order 812 exists and is owned by alice@example.test"}
 ```
 
-là thông tin không cần thiết; API nên trả phản hồi **theo policy che giấu** như generic 403/404 mà không lộ email người khác.
+is unnecessary disclosure; APIs should return responses **per concealment policy** such as generic 403/404 without leaking another user's email.
 
-Không cố bảo đảm **mọi** API đều phải trả 404: lựa chọn 403 hay masked 404 phụ thuộc contract/threat model. Nhưng bất kể status, **không phản chiếu dữ liệu riêng** ngoài quyền.
+Do not insist **every** API must return 404: choosing 403 vs. masked 404 depends on contract/threat model. Regardless of status, **never echo unauthorized private data**.
 
-### 16.6. Kiểm tra thay đổi trong monitoring pipeline
+### 16.6. Re-testing changes in the monitoring pipeline
 
-Khi nâng cấp logging library, gateway, HTTP SDK hoặc APM agent:
+Whenever upgrading logging libraries, gateways, HTTP SDKs, or APM agents:
 
 1. Re-run canary tests.
-2. Kiểm tra các span attributes/headers mới được instrument.
-3. Kiểm tra thay đổi access log format hoặc default capture.
-4. Kiểm tra debug flags và production environment profile.
-5. Kiểm tra error handlers ở nhánh 4xx/5xx/timeout.
-6. Kiểm tra sample/export/retention ở log collector.
-7. Đánh giá token claims/headers mới của feature vừa bổ sung.
+2. Check newly instrumented span attributes/headers.
+3. Check changes to access log formats or default captures.
+4. Check debug flags and production environment profiles.
+5. Check error handlers on 4xx/5xx/timeout paths.
+6. Check sampling/export/retention in log collectors.
+7. Review new token claims/headers introduced by features.
 
-Không vì tất cả tests application pass mà bỏ qua gateway/CDN/telemetry regression.
+Never skip gateway/CDN/telemetry regression checks just because application unit tests pass.
 
-### 16.7. Phân loại coverage theo HTTP response lifecycle
+### 16.7. Categorizing coverage across the HTTP response lifecycle
 
 ```text
 Request construction:
-  URL/query/header/body chứa gì?
+  What is in URL/query/headers/body?
 
 Transport:
-  TLS, proxy CONNECT, redirect, retries?
+  TLS, proxy CONNECT, redirects, retries?
 
 Ingress:
-  gateway/WAF access log ghi gì?
+  What do gateway/WAF access logs record?
 
 Application:
-  auth filter, controller, exception, debug log?
+  Auth filter, controller, exceptions, debug logs?
 
 Response:
-  status, WWW-Authenticate, Location, Set-Cookie, body?
+  Status, WWW-Authenticate, Location, Set-Cookie, body?
 
 Observation:
-  APM, tracing, metrics, SIEM, ticket export?
+  APM, tracing, metrics, SIEM, ticket exports?
 
 Retention:
-  backup, archive, access rights, incident process?
+  Backups, archives, access rights, incident process?
 ```
 
-Một thiết kế an toàn cần **kiểm tra từ đầu đến cuối**; chặn lỗi ở controller không đủ nếu ingress đã ghi raw request trước khi controller chạy.
+Secure designs require **end-to-end verification**; fixing the controller is insufficient if ingress already logged the raw request before the controller ran.
 
-## 17. Bài tập tình huống
+## 17. Scenario exercises
 
-### A — API key trong query qua HTTPS
+### A — API key in query over HTTPS
 
 ```http
 GET /v1/usage?api_key=<SECRET_API_KEY> HTTP/1.1
@@ -1860,9 +1860,9 @@ Host: api.example.test
 
 ```
 
-**Hỏi:** Vì sao HTTPS vẫn chưa đủ để bảo vệ key? Cần sửa ở đâu?
+**Question:** Why is HTTPS alone insufficient to protect the key? Where must fixes happen?
 
-### B — Token trong path thay query
+### B — Token in path instead of query
 
 ```http
 GET /session/<SECRET_SESSION_ID>/profile HTTP/1.1
@@ -1870,23 +1870,23 @@ Host: app.example.test
 
 ```
 
-**Hỏi:** Đổi token từ query sang path có loại bỏ nguy cơ logging không?
+**Question:** Does moving the token from query to path eliminate logging risks?
 
-### C — Mật khẩu trong URL userinfo
+### C — Password in URL userinfo
 
 ```text
 https://alice:<PASSWORD>@api.example.test/v1/orders
 ```
 
-**Hỏi:** Vì sao cách xây URL này nguy hiểm ngay cả khi origin dùng TLS?
+**Question:** Why is constructing URLs this way dangerous even when the origin uses TLS?
 
-### D — Fragment có access token
+### D — Fragment carrying an access token
 
 ```text
 https://app.example.test/callback#access_token=<TOKEN>
 ```
 
-**Hỏi:** Fragment có được gửi nguyên vào request-target HTTP không? Nếu không thì token có hoàn toàn an toàn không?
+**Question:** Are fragments sent verbatim in the HTTP request-target? If not, is the token completely safe?
 
 ### E — OAuth Authorization Code callback
 
@@ -1895,47 +1895,47 @@ HTTP/1.1 302 Found
 Location: https://app.example.test/callback?code=<ONE_TIME_CODE>&state=<STATE>
 ```
 
-**Hỏi:** Có thể cấm mọi `code` trong query mà không ảnh hưởng OAuth Authorization Code Flow không? Cần bảo vệ ngoại lệ này thế nào?
+**Question:** Can you ban all `code` query parameters without breaking OAuth Authorization Code Flow? How should this exception be protected?
 
-### F — Code đã xử lý nhưng URL vẫn còn
+### F — Code handled yet URL remains
 
 ```text
-Browser đang ở /callback?code=<CODE>&state=<STATE>.
-Ứng dụng đã đổi code thành công nhưng không redirect về URL sạch.
-Trang tải third-party analytics.
+Browser is at /callback?code=<CODE>&state=<STATE>.
+App exchanged the code successfully yet did not redirect to a clean URL.
+Page loads third-party analytics.
 ```
 
-**Hỏi:** Những nguy cơ gì còn tồn tại?
+**Question:** What risks remain?
 
-### G — Signed URL được chia sẻ
+### G — Shared signed URL
 
 ```text
 https://files.example.test/download/812?expires=...&signature=<SIGNED_CAPABILITY>
 ```
 
-**Hỏi:** Đây có thể được xem là credential không? Vì sao không nên gửi link đầy đủ vào ticket?
+**Question:** Should this be treated as a credential? Why shouldn't the full link be pasted into tickets?
 
-### H — Reset link và email scanner
+### H — Reset link and email scanner
 
 ```text
-User nhận một link reset-password.
-GET link tự đổi mật khẩu ngay khi mở.
-Email security scanner tự truy cập link trước user.
+User receives a reset-password link.
+GETting the link immediately resets the password upon opening.
+Email security scanner visits the link before the user.
 ```
 
-**Hỏi:** Có vấn đề gì với thiết kế kích hoạt side effect chỉ bằng GET?
+**Question:** What is wrong with triggering side effects solely on GET?
 
-### I — JWT đã ký
+### I — Signed JWT
 
 ```text
 JWT compact = header.payload.signature.
-Payload chứa email và role của user.
-Logger lưu nguyên JWT vì cho rằng "đã mã hóa".
+Payload contains user's email and role.
+Logger stores raw JWT assuming it is "encrypted."
 ```
 
-**Hỏi:** Cách hiểu đó có đúng không?
+**Question:** Is that understanding correct?
 
-### J — Authorization ở header
+### J — Authorization in header
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1944,63 +1944,63 @@ Authorization: Bearer <ACCESS_TOKEN>
 
 ```
 
-**Hỏi:** Đặt token trong header đã bảo đảm nó không bị log chưa?
+**Question:** Does placing the token in a header guarantee it will never be logged?
 
-### K — Logger case-sensitive
+### K — Case-sensitive logger
 
 ```text
-Sanitizer chỉ xóa "Authorization".
-Request dùng header "authorization".
+Sanitizer strips only "Authorization".
+Request uses header "authorization".
 ```
 
-**Hỏi:** Vì sao đây là một lỗ hổng redaction?
+**Question:** Why is this a redaction vulnerability?
 
-### L — Logging toàn bộ query vì muốn debug
+### L — Logging full query for debugging
 
 ```text
 WARN HTTP request failed:
   url=https://api.example.test/search?access_token=<TOKEN>&q=...
 ```
 
-**Hỏi:** Có thể thay log này bằng thông tin nào vẫn giúp chẩn đoán?
+**Question:** What information can replace this log while still aiding diagnosis?
 
-### M — Cookie không xuất hiện trong request URL
+### M — Cookies absent from request URL
 
 ```http
 Cookie: __Host-session=<SID>
 Set-Cookie: __Host-session=<NEW_SID>; Secure; HttpOnly; Path=/
 ```
 
-**Hỏi:** Request/response header logging có thể làm lộ phiên không?
+**Question:** Can request/response header logging expose the session?
 
-### N — HttpOnly cookie và XSS
+### N — HttpOnly cookie and XSS
 
 ```text
-Session cookie có HttpOnly.
-Ứng dụng ghi Set-Cookie vào browser network trace export.
-Trace gửi cho bên không được quyền.
+Session cookie has HttpOnly.
+App writes Set-Cookie into a browser network trace export.
+Trace is sent to an unauthorized party.
 ```
 
-**Hỏi:** HttpOnly có bảo vệ session ID trong trace không?
+**Question:** Does `HttpOnly` protect the session ID inside the trace?
 
-### O — Basic authentication là Base64
+### O — Basic authentication is Base64
 
 ```http
 Authorization: Basic <BASE64_USER_PASSWORD>
 ```
 
-**Hỏi:** Tại sao không được log header này dù nó không hiển thị plaintext password?
+**Question:** Why must this header never be logged even though it does not show a plaintext password?
 
-### P — Proxy Basic credential
+### P — Proxy Basic credentials
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
 Proxy-Authorization: Basic <PROXY_PASSWORD_BASE64>
 ```
 
-**Hỏi:** HTTPS tới origin có tự bảo vệ proxy password gửi trong CONNECT qua HTTP proxy plaintext không?
+**Question:** Does origin HTTPS automatically protect proxy passwords sent in CONNECT over a plaintext HTTP proxy?
 
-### Q — 401 phản chiếu raw Bearer
+### Q — 401 reflecting raw Bearer
 
 ```json
 {
@@ -2010,9 +2010,9 @@ Proxy-Authorization: Basic <PROXY_PASSWORD_BASE64>
 }
 ```
 
-**Hỏi:** Nên sửa body lỗi và challenge ra sao?
+**Question:** How should the error body and challenge be fixed?
 
-### R — 403 tiết lộ owner
+### R — 403 disclosing owner
 
 ```json
 {
@@ -2020,9 +2020,9 @@ Proxy-Authorization: Basic <PROXY_PASSWORD_BASE64>
 }
 ```
 
-**Hỏi:** Vì sao thông điệp này nguy hiểm khi Alice không có quyền xem order?
+**Question:** Why is this message dangerous when Alice lacks permission to view the order?
 
-### S — 500 chứa stack trace và secret
+### S — 500 containing stack trace and secret
 
 ```text
 java.lang.IllegalArgumentException: JWT <TOKEN> invalid
@@ -2030,9 +2030,9 @@ at AuthFilter.java:91
 AUTH_SIGNING_SECRET=<SECRET>
 ```
 
-**Hỏi:** Điều gì không nên có trong response 500 và public logs?
+**Question:** What must never appear in 500 responses and public logs?
 
-### T — Bearer 401 và WWW-Authenticate
+### T — Bearer 401 and `WWW-Authenticate`
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -2041,9 +2041,9 @@ Content-Type: application/problem+json
 {"title":"Unauthorized","status":401}
 ```
 
-**Hỏi:** Thiếu thành phần gì đối với HTTP authentication framework?
+**Question:** Which component is missing per the HTTP authentication framework?
 
-### U — 407 của forward proxy
+### U — Forward proxy 407
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -2052,9 +2052,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Client có được dùng Orders API Bearer access token để đáp lại `Proxy-Authenticate` không?
+**Question:** Can the client use the Orders API Bearer access token to answer `Proxy-Authenticate`?
 
-### V — 429 được gửi kèm thông tin tài khoản
+### V — 429 sent with account details
 
 ```json
 {
@@ -2064,9 +2064,9 @@ Content-Length: 0
 }
 ```
 
-**Hỏi:** Response lỗi cần giữ/bỏ trường nào?
+**Question:** Which fields should be kept/removed in the error response?
 
-### W — APM tự thu thập query
+### W — APM auto-collecting queries
 
 ```text
 Span:
@@ -2074,75 +2074,75 @@ Span:
   http.status_code=401
 ```
 
-**Hỏi:** Thay những trường nào bằng metadata an toàn hơn?
+**Question:** Which fields should replace those with safer metadata?
 
-### X — CORS không cho JS đọc response
+### X — CORS preventing JS from reading response
 
 ```text
-Gateway đã trả HTTP 401.
-Response thiếu CORS allow-origin phù hợp.
-Browser JS chỉ thấy TypeError: Failed to fetch.
+Gateway returned HTTP 401.
+Response lacks fitting CORS allow-origin.
+Browser JS sees only TypeError: Failed to fetch.
 ```
 
-**Hỏi:** Có thể nói chắc request chưa đến gateway không? Có nên log raw token để debug?
+**Question:** Can you say for sure the request never reached the gateway? Should raw tokens be logged to debug?
 
-### Y — Redirect chuyển token sang host khác
+### Y — Redirect forwarding token to another host
 
 ```http
 HTTP/1.1 302 Found
 Location: https://other.example.test/collect?access_token=<TOKEN>
 ```
 
-**Hỏi:** Lỗi thiết kế là gì? Có nên auto-follow redirect?
+**Question:** What is the design bug? Should redirects be auto-followed?
 
-### Z — 304 với dữ liệu Alice đã cache
-
-```text
-Alice từng nhận order 812 và cache body.
-Alice mất quyền truy cập.
-Server trả 304 chỉ vì ETag khớp.
-```
-
-**Hỏi:** Vì sao ETag không thay kiểm tra quyền?
-
-### AA — Canary test chỉ kiểm tra một header
+### Z — 304 with Alice's cached data
 
 ```text
-Test xác nhận Authorization đã được redact.
-Không test Cookie, Set-Cookie, X-API-Key, Location hoặc request body.
+Alice previously received order 812 and cached body.
+Alice loses access permission.
+Server returns 304 merely because ETag matches.
 ```
 
-**Hỏi:** Vì sao chưa thể kết luận hệ thống an toàn?
+**Question:** Why does ETag not replace permission checks?
 
-### AB — Redact bằng regex sau khi đã gửi log ra cloud
+### AA — Canary test checks only one header
 
 ```text
-App log nguyên Authorization sang external collector.
-Batch job 24 giờ sau mới mask token trong file export.
+Test confirms Authorization is redacted.
+Does not test Cookie, Set-Cookie, X-API-Key, Location, or request body.
 ```
 
-**Hỏi:** Vì sao biện pháp này quá muộn?
+**Question:** Why can't you conclude the system is safe yet?
 
-### AC — Secret lộ trong ticket hỗ trợ
+### AB — Regex redaction after shipping logs to cloud
 
 ```text
-Một nhân viên dán cURL -v output với Bearer token thật vào ticket.
-Sau đó xóa token khỏi nội dung ticket.
+App logs raw Authorization to external collector.
+Batch job 24 hours later masks tokens in exported files.
 ```
 
-**Hỏi:** Chỉ xóa dòng khỏi ticket đã đủ chưa?
+**Question:** Why is this measure too late?
 
-### AD — Credential lộ trong log archive
+### AC — Secret leaked in support ticket
 
 ```text
-API key thật được ghi ở access log và backup.
-Key vẫn còn hiệu lực 90 ngày.
-Code đã được sửa để không ghi key nữa.
+An employee pastes cURL -v output with a real Bearer token into a ticket.
+Later deletes the token from the ticket text.
 ```
 
-**Hỏi:** Cần làm gì với key và bản sao cũ?
+**Question:** Is deleting the line from the ticket sufficient?
 
-### AE — Client truyền password bằng POST body
+### AD — Credential leaked in log archive
+
+```text
+Real API key was recorded in access logs and backups.
+Key remains valid for 90 days.
+Code was fixed so it no longer logs keys.
+```
+
+**Question:** What must be done with the key and old copies?
+
+### AE — Client sends password via POST body
 
 ```http
 POST /login HTTP/1.1
@@ -2151,181 +2151,181 @@ Content-Type: application/x-www-form-urlencoded
 username=alice&password=<PASSWORD>
 ```
 
-**Hỏi:** POST body có tự bảo vệ password khỏi gateway/APM logs không?
+**Question:** Does POST body automatically protect passwords from gateway/APM logs?
 
-### AF — Đổi từ query sang custom header
-
-```text
-Trước: GET /usage?api_key=<SECRET>
-Sau:   GET /usage với X-API-Key: <SECRET>
-Gateway vẫn log tất cả request headers.
-```
-
-**Hỏi:** Thiết kế đã giải quyết trọn vẹn rò rỉ chưa?
-
-### AG — Body bị cắt giữa response
+### AF — Moving from query to custom header
 
 ```text
-GET /orders/812 nhận status 200.
-Mới nhận nửa body thì connection reset.
-HTTP client dump toàn bộ error context gồm Authorization.
+Before: GET /usage?api_key=<SECRET>
+After:  GET /usage with X-API-Key: <SECRET>
+Gateway still logs all request headers.
 ```
 
-**Hỏi:** Lỗi transport có biện minh cho việc ghi credential vào log không?
+**Question:** Has the design fully fixed the leak?
 
-### AH — Request ID từ client chứa newline
+### AG — Body truncated mid-response
+
+```text
+GET /orders/812 gets status 200.
+Connection resets halfway through body.
+HTTP client dumps full error context including Authorization.
+```
+
+**Question:** Does a transport failure justify logging credentials?
+
+### AH — Client Request ID contains newlines
 
 ```text
 X-Request-ID: user-value-with-CRLF-and-fake-log-line
-Application ghi nguyên giá trị vào audit log.
+Application writes raw value to audit log.
 ```
 
-**Hỏi:** Có rủi ro gì ngoài lộ token?
+**Question:** What risk exists besides token leakage?
 
-### AI — Hash secret làm correlation ID
+### AI — Hashing secret as correlation ID
 
 ```text
-Logger ghi SHA256(accessToken) cho mỗi request.
-Token có entropy thấp và dùng nhiều ngày.
+Logger records SHA256(accessToken) on every request.
+Token has low entropy and is used for many days.
 ```
 
-**Hỏi:** Vì sao hash không tự bảo đảm an toàn? Lựa chọn thay thế là gì?
+**Question:** Why isn't hashing automatically safe? What are alternatives?
 
-### AJ — Browser gửi raw href vào analytics
+### AJ — Browser sends raw `href` to analytics
 
 ```javascript
 analytics.track("page_view", { href: window.location.href });
 ```
 
-**Hỏi:** Điều gì có thể xảy ra ở trang callback OAuth/reset-password?
+**Question:** What can happen on OAuth callback or password-reset pages?
 
-### Đáp án và diễn giải
+### Answers and explanations
 
-1. **A:** HTTPS bảo vệ đường truyền, nhưng query có thể vào history, access logs, proxy/CDN, analytics và cache diagnostics. Chuyển key sang header theo contract và **redact mọi tầng**.
-2. **B:** Không. Path vẫn nằm trong request-target và có thể được log, cache, chia sẻ. Session ID nên đi qua session cookie/cơ chế được phép, không nằm trong path.
-3. **C:** Userinfo có thể lộ trong history, process arguments, logs và URL được chia sẻ. Dùng authentication mechanism riêng qua TLS và secret storage, không đưa password vào URI.
-4. **D:** Fragment thường **không được gửi trong HTTP request-target**, nhưng browser JS/history, XSS, extension, screenshots và copy link vẫn có thể làm lộ token. Không tự dùng fragment làm secret store.
-5. **E:** OAuth Authorization Code Flow có thể trả code qua query callback như một **ngoại lệ protocol**. Bảo vệ bằng PKCE, state, one-time/short-lived code, redirect URI validation, HTTPS, URL cleanup và log redaction.
-6. **F:** Code/state có thể còn trong address bar/history, analytics/third-party scripts hoặc Referrer tùy policy; chuyển về URL sạch sau khi xử lý và không ghi callback query tại ingress.
-7. **G:** Signed URL có thể là **bearer capability**. Ai có link có thể truy cập trong TTL/scope. Không đưa link đầy đủ vào ticket; giới hạn method/resource/expiry và redaction.
-8. **H:** Link scanners/prefetchers có thể tự truy cập GET. GET không nên thực hiện side effect không mong muốn; tách trang xác nhận và hành động POST/flow hợp lệ.
-9. **I:** Sai. Signed JWT JWS thường chứa payload Base64URL **đọc được**, chữ ký không mã hóa. Không log token nguyên văn; không đưa claims nhạy cảm không cần thiết vào token.
-10. **J:** Chưa. HTTP headers cũng có thể bị debug logger, gateway/APM hoặc TLS terminator ghi lại. Header giảm rủi ro riêng của URL nhưng vẫn cần TLS và redaction.
-11. **K:** HTTP field names **case-insensitive**. Redactor phân biệt chữ hoa/thường có thể bỏ sót `authorization` và làm lộ token.
-12. **L:** Log route template, method, status, request ID, policy/error code và duration; không ghi raw URL/query/headers/body.
-13. **M:** Có. `Cookie` chứa session ID đang dùng, `Set-Cookie` có thể chứa ID mới cấp. Cả hai đều cần redaction.
-14. **N:** Không. HttpOnly hạn chế JS đọc cookie, không che nó trong network trace hoặc export đã chứa headers. Cần kiểm soát dữ liệu trace và thu hồi phiên nếu lộ.
-15. **O:** Basic dùng Base64 encoding, không encryption. Giá trị đó có thể decode và tái sử dụng password; phải được bảo vệ như secret.
-16. **P:** Không. TLS tới origin chỉ được thiết lập **sau CONNECT**; nếu chặng client–proxy HTTP plaintext, Basic có thể lộ ở chặng đó.
-17. **Q:** Không phản chiếu token; trả lỗi ngắn, status 401, `WWW-Authenticate: Bearer ...` với error code phù hợp, request ID an toàn và cache controls.
-18. **R:** Lộ việc order tồn tại/owner/email của Bob cho Alice. Dùng generic 403 hoặc masked 404 theo policy, không tiết lộ thông tin ngoài quyền.
-19. **S:** Không gửi stack trace, raw token, signing secret, đường dẫn/source internals hoặc DB credentials ra public response. Internal logs cũng phải redact secrets.
-20. **T:** Thiếu `WWW-Authenticate` challenge; theo HTTP semantics, 401 của HTTP authentication framework phải có challenge phù hợp.
-21. **U:** Không. 407 là proxy challenge; credential riêng của proxy theo scheme/trust được cấp mới hợp lệ. Orders API Bearer token có audience/purpose khác.
-22. **V:** Bỏ raw API key và dữ liệu billing riêng. Giữ status 429, message an toàn, có thể `Retry-After` và request ID theo contract.
-23. **W:** Thay raw `http.url` có query bằng route template/method/status/server name phù hợp; không thu thập header Authorization, chỉ ghi `auth.scheme=Bearer` nếu được phép.
-24. **X:** Không. Gateway có thể đã xử lý và trả HTTP 401 nhưng browser CORS không expose. Kiểm tra CORS/network/gateway logs bằng metadata an toàn, không log token.
-25. **Y:** Location đã mang token sang origin khác; rủi ro lộ query/credential. Không auto-follow mù; bỏ secret khỏi redirect hoặc dùng signed URL hạn chế nếu contract cần.
-26. **Z:** ETag/304 chỉ nói về representation/cache validation, không cấp quyền. Server/cache phải tuân thủ authentication/authorization hiện tại và cô lập principal.
-27. **AA:** Chưa. Session ID, API key, redirect Location, body và proxy credential là các kênh lộ độc lập. Test allowlist/redaction end-to-end.
-28. **AB:** Quá muộn vì external collector đã giữ/có thể sao chép secret. Cần **không thu thập hoặc redact tại nguồn/trước export**, sau đó retention/access controls.
-29. **AC:** Không chắc. Ticket có revisions, attachments, notifications hoặc backups. Cần thông báo đội bảo mật, revoke token nếu còn giá trị, kiểm tra access và xử lý bản sao theo policy.
-30. **AD:** Rotate/revoke key còn hiệu lực, xem usage bất thường, ngăn lộ mới, xử lý logs/backups/exports theo incident response và retention policy.
-31. **AE:** Không. POST body có thể bị log bởi gateway, framework hoặc APM. Vẫn cần TLS, redaction và policy không thu thập body nhạy cảm.
-32. **AF:** Chưa. Dù key không còn trong URL, gateway vẫn ghi header `X-API-Key`. Cần sửa log policy và test redaction qua toàn bộ đường đi.
-33. **AG:** Không. Transport failure có thể không có status/response hoàn chỉnh; không biện minh dump Authorization. Log exception type/status/route/request ID an toàn.
-34. **AH:** Có nguy cơ **log injection/forgery**, phá cấu trúc log và làm sai audit. Giới hạn format/length, escape/sanitize hoặc tạo request ID mới ở trusted ingress.
-35. **AI:** Hash có thể bị brute-force nếu secret entropy thấp, còn fingerprint ổn định liên kết hành vi. Ưu tiên request ID ngẫu nhiên, key ID an toàn hoặc HMAC fingerprint có policy khi thực sự cần.
-36. **AJ:** Raw `window.location.href` có thể chứa code/state/reset token hoặc fragment, gửi chúng sang analytics vendor. Gửi route/page name đã chuẩn hóa, không raw href.
+1. **A:** HTTPS protects in-transit payloads, yet queries land in history, access logs, proxies/CDNs, analytics, and cache diagnostics. Move the key to a contract header and **redact across all layers**.
+2. **B:** No. Paths are still part of the request-target and get logged, cached, and shared. Session IDs belong in session cookies/authorized mechanisms, never in paths.
+3. **C:** Userinfo can leak into history, process arguments, logs, and shared URLs. Use a dedicated authentication mechanism over TLS and secret storage; never put passwords in URIs.
+4. **D:** Fragments normally **are not sent in HTTP request-targets**, yet browser JS/history, XSS, extensions, screenshots, and copied links can still leak tokens. Never treat fragments as secret vaults.
+5. **E:** OAuth Authorization Code Flow returns codes in callback queries as a **protocol exception**. Guard with PKCE, `state`, single-use/short-lived codes, redirect URI validation, HTTPS, URL cleanup, and log redaction.
+6. **F:** Codes/states can linger in address bars/history, analytics/third-party scripts, or Referrer per policy; redirect to a clean URL once processed and suppress callback query logging at ingress.
+7. **G:** Signed URLs act as **bearer capabilities**. Anyone holding the link gains access within its TTL/scope. Never paste full links into tickets; constrain method/resource/expiry and redact.
+8. **H:** Link scanners/prefetchers automatically fetch GETs. GET must never execute irreversible side effects; separate confirmation pages from POST actions/valid flows.
+9. **I:** Incorrect. Signed JWS JWTs usually hold **readable** Base64URL payloads; signing does not encrypt. Never log raw tokens; keep unnecessary sensitive claims out of tokens.
+10. **J:** Not yet. HTTP headers can still be captured by debug loggers, gateways/APMs, or TLS terminators. Headers avoid URL-specific leaks yet still require TLS and redaction.
+11. **K:** HTTP field names are **case-insensitive**. Case-sensitive redactors miss `authorization` and leak tokens.
+12. **L:** Log route template, method, status, request ID, policy/error code, and duration; omit raw URL/query/headers/body.
+13. **M:** Yes. `Cookie` carries active session IDs and `Set-Cookie` can carry newly issued IDs. Both require redaction.
+14. **N:** No. `HttpOnly` restricts JS cookie reading, not network traces or header-containing exports. Protect trace data and revoke sessions if leaked.
+15. **O:** Basic uses Base64 encoding, not encryption. The value decodes directly to the reusable password and must be protected as a secret.
+16. **P:** No. Origin TLS starts **after CONNECT**; over a plaintext HTTP proxy hop, Basic can leak on that hop.
+17. **Q:** Never echo tokens; return concise error details, status 401, `WWW-Authenticate: Bearer ...` with fitting error code, safe request ID, and cache controls.
+18. **R:** Discloses order existence/owner/email of Bob to Alice. Return generic 403 or masked 404 per policy without disclosing unauthorized info.
+19. **S:** Never emit stack traces, raw tokens, signing secrets, internal source paths, or DB credentials in public responses. Internal logs must redact secrets too.
+20. **T:** Missing `WWW-Authenticate` challenge; under HTTP semantics, HTTP-auth 401 responses must include an appropriate challenge.
+21. **U:** No. 407 is a proxy challenge; only proxy-specific credentials matching its scheme/trust apply. Orders API Bearer tokens have a different audience/purpose.
+22. **V:** Strip raw API keys and private billing info. Keep status 429, safe message, optional `Retry-After`, and request ID per contract.
+23. **W:** Replace raw `http.url` containing queries with safe route template/method/status/server name; do not capture Authorization headers, recording only `auth.scheme=Bearer` if permitted.
+24. **X:** No. A gateway may have processed and returned HTTP 401 yet browser CORS blocked exposure. Inspect CORS/network/gateway logs using safe metadata without logging tokens.
+25. **Y:** `Location` carries the token to another origin; query/credential leak risk. Never auto-follow blindly; omit secrets from redirects or use bounded signed URLs when contractually needed.
+26. **Z:** ETag/304 concerns representation/cache validation, never granting permissions. Servers/caches must enforce current authentication/authorization and principal isolation.
+27. **AA:** Not yet. Session IDs, API keys, redirect `Location`, bodies, and proxy credentials are independent leak channels. Test allowlists/redaction end to end.
+28. **AB:** Too late because the external collector already holds and may replicate the secret. **Do not collect or redact at the source/prior to export**, followed by retention/access controls.
+29. **AC:** Uncertain. Tickets have revision histories, attachments, notifications, and backups. Notify security, revoke the token if still active, audit access, and handle copies per policy.
+30. **AD:** Rotate/revoke the active key, inspect for anomalous usage, stop further leaks, and handle logs/backups/exports per incident response and retention policies.
+31. **AE:** No. POST bodies can be logged by gateways, frameworks, or APMs. TLS, redaction, and policies against capturing sensitive bodies are still needed.
+32. **AF:** Not completely. Although removed from URLs, the gateway still logs the `X-API-Key` header. Fix logging policies and verify redaction across the entire path.
+33. **AG:** No. Transport failures may lack complete responses/statuses; never justify dumping Authorization. Log exception type/status/route/request ID safely.
+34. **AH:** Risk of **log injection/forgery**, corrupting log structures and falsifying audits. Enforce format/length limits, escape/sanitize, or mint fresh request IDs at trusted ingress.
+35. **AI:** Hashes can be brute-forced on low-entropy secrets, while stable fingerprints correlate behavior. Prefer random request IDs, safe key IDs, or policy-governed HMAC fingerprints when truly needed.
+36. **AJ:** Raw `window.location.href` can carry codes/states/reset tokens or fragments, leaking them to analytics vendors. Send normalized route/page names instead of raw hrefs.
 
-## 18. Checklist tránh lộ thông tin xác thực
+## 18. Checklist for avoiding credential exposure
 
-### Vị trí truyền và quản lý credential
+### Credential transport and management
 
-1. **Không đưa Bearer/access/refresh token vào URL query hoặc path** của API nghiệp vụ.
-2. **Không đưa password vào URL userinfo** hoặc command line.
-3. **Không coi fragment là nơi giữ secret an toàn:** JS/history/copy link vẫn có thể đọc nó.
-4. **Dùng Authorization theo đúng API contract**; không gửi token sai audience/origin.
-5. **Dùng custom API key header chỉ theo contract** và bảo vệ key như secret.
-6. **Dùng Cookie/Set-Cookie với scope phù hợp**; không đưa session ID vào URL.
-7. **Không gửi refresh token tới resource API hoặc proxy**, chỉ token endpoint được phép.
-8. **Đánh giá ngoại lệ OAuth code trong query callback:** PKCE/state/HTTPS/one-time/short lifetime và log redaction.
-9. **Đánh giá reset/verification links:** one-time, expiry, no-referrer và tránh GET side effect.
-10. **Signed URL là bearer capability:** hạn chế resource/method/TTL và không chia sẻ nguyên link.
-11. **POST body không tự bí mật:** không log password/client_secret/refresh_token.
-12. **Dùng TLS được xác minh ở mọi trust boundary**, kể cả proxy hop cần bảo vệ.
-13. **Không tắt certificate/hostname verification** để xử lý lỗi mạng/auth.
+1. **Never place Bearer/access/refresh tokens in business API URL queries or paths.**
+2. **Never place passwords in URL userinfo** or command lines.
+3. **Never treat fragments as secure secret storage:** JS/history/copied links can still read them.
+4. **Use `Authorization` per exact API contract**; never send tokens to wrong audiences/origins.
+5. **Use custom API key headers only per contract** and guard keys as secrets.
+6. **Use `Cookie`/`Set-Cookie` with proper scoping**; never place session IDs in URLs.
+7. **Never send refresh tokens to resource APIs or proxies**; send only to permitted token endpoints.
+8. **Handle OAuth query callback exceptions carefully:** PKCE/state/HTTPS/single-use/short lifetime and log redaction.
+9. **Protect reset/verification links:** single-use, short expiry, `no-referrer`, and avoid GET side effects.
+10. **Signed URLs are bearer capabilities:** limit resource/method/TTL and never share raw links.
+11. **POST bodies are not inherently secret:** never log `password`/`client_secret`/`refresh_token`.
+12. **Enforce verified TLS at every trust boundary**, including proxy hops needing protection.
+13. **Never disable certificate/hostname verification** to work around network/auth errors.
 
-### Logging và observability
+### Logging and observability
 
-14. **Không dump nguyên HTTP request/response object** trong application logs.
-15. **Không log raw URI/query/fragment** của trang/callback nhạy cảm.
-16. **Dùng route template thay full path** khi có dữ liệu cá nhân hoặc secret.
-17. **Allowlist event fields:** method, route, status, duration, request ID, mã lỗi an toàn.
-18. **Redact request headers:** Authorization, Proxy-Authorization, Cookie, X-API-Key và custom headers.
-19. **Redact response headers:** Set-Cookie, Location có credential và token-bearing headers.
-20. **Redact body:** password, refresh token, client_secret, code_verifier, OTP và dữ liệu nhạy cảm.
-21. **Case-insensitive header filtering** và kiểm thử query aliases/encoding/nested structures.
-22. **Không log raw JWT** dù nó đã được ký; payload có thể đọc được.
-23. **Không dùng raw token làm correlation ID**; cân nhắc fingerprint có policy nếu bắt buộc.
-24. **Kiểm soát debug/TRACE và exception serialization** trước khi bật production diagnostics.
-25. **Sanitize logs để tránh injection**, nhưng nhớ escaping không thay redaction.
-26. **Kiểm soát APM/trace attributes và baggage**; không tự gửi secret xuyên services.
-27. **Kiểm tra gateway, proxy, CDN, WAF, app và downstream logs** chứ không chỉ controller.
-28. **Giới hạn access/retention/export logs**, backups và SIEM theo policy.
-29. **Dùng canary giả để kiểm thử redaction**, không dùng token production.
+14. **Never dump raw HTTP request/response objects** into application logs.
+15. **Never log raw URIs/queries/fragments** of sensitive pages/callbacks.
+16. **Use route templates instead of full paths** when personal data or secrets may appear.
+17. **Allowlist event fields:** method, route, status, duration, request ID, safe error codes.
+18. **Redact request headers:** `Authorization`, `Proxy-Authorization`, `Cookie`, `X-API-Key`, and custom headers.
+19. **Redact response headers:** `Set-Cookie`, credential-carrying `Location`, and token-bearing headers.
+20. **Redact bodies:** passwords, refresh tokens, `client_secret`, `code_verifier`, OTPs, and sensitive data.
+21. **Case-insensitive header filtering** and test query aliases/encodings/nested structures.
+22. **Never log raw JWTs** even when signed; payloads are readable.
+23. **Never use raw tokens as correlation IDs**; consider policy-governed fingerprints if strictly needed.
+24. **Control debug/`TRACE` and exception serialization** before enabling production diagnostics.
+25. **Sanitize logs against injection**, remembering escaping does not replace redaction.
+26. **Control APM/trace attributes and baggage**; never propagate secrets across services.
+27. **Check gateway, proxy, CDN, WAF, app, and downstream logs**, not just controllers.
+28. **Restrict log access/retention/exports**, backups, and SIEMs per policy.
+29. **Use dummy canaries to test redaction**, never production tokens.
 
-### Lỗi HTTP và response
+### HTTP errors and responses
 
-30. **HTTP status phải là nguồn xử lý chính**, không dựa vào body `"status"`.
-31. **401 của HTTP auth có WWW-Authenticate challenge phù hợp**; body không cần raw credential.
-32. **403 thiếu quyền không tiết lộ owner/tenant/PII**; cân nhắc masked 404 khi phù hợp.
-33. **407 dùng Proxy-Authenticate/Proxy-Authorization** và bảo vệ secret của proxy.
-34. **429/503 có thể dùng Retry-After** nhưng không lộ API key/quota/account nhạy cảm.
-35. **500 không chứa stack trace, SQL string, env var hay signing key** trong public response.
-36. **Problem Details nên có type/title/status/requestId an toàn**, không raw token/secret.
-37. **Không phản chiếu raw `Authorization`, `Cookie` hoặc request body vào error_description/detail**.
-38. **Đọc Content-Type thực nhận**, không giả định `Accept: application/json` buộc mọi gateway lỗi trả JSON.
-39. **Tuân thủ HEAD/204/304 không có response content**; không parse body không tồn tại.
-40. **Không dùng ETag/304 thay auth hoặc phục vụ dữ liệu cache của principal khác**.
+30. **HTTP status must be the primary decision source**, never body `"status"`.
+31. **HTTP-auth 401 includes appropriate `WWW-Authenticate` challenges**; bodies need no raw credentials.
+32. **403 insufficient permissions must not disclose owner/tenant/PII**; consider masked 404 where fitting.
+33. **407 uses `Proxy-Authenticate`/`Proxy-Authorization`** and protects proxy secrets.
+34. **429/503 may use `Retry-After`** without leaking API keys/quotas/sensitive accounts.
+35. **500 responses omit stack traces, SQL strings, env vars, and signing keys** from public bodies.
+36. **Problem Details should use safe `type`/`title`/`status`/`requestId`**, never raw tokens/secrets.
+37. **Never echo raw `Authorization`, `Cookie`, or request bodies inside `error_description`/`detail`.**
+38. **Inspect actual received `Content-Type`**, never assuming `Accept: application/json` forces every error gateway to emit JSON.
+39. **Respect contentless `HEAD`/`204`/`304` rules**; never parse nonexistent bodies.
+40. **Never use ETag/304 to bypass auth or serve another principal's cached data.**
 
-### Browser, redirect, vận hành và ứng cứu
+### Browsers, redirects, operations, and incident response
 
-41. **Trên browser, không gửi raw `location.href` vào analytics** ở callback/reset page.
-42. **Áp dụng Referrer-Policy thích hợp** nhưng không coi nó là giải pháp duy nhất.
-43. **Dọn URL callback sau khi xử lý** bằng redirect/replaceState, đồng thời chặn logging trước đó.
-44. **Kiểm tra redirect scheme/host/port/audience**, không forward credential ngoài phạm vi.
-45. **CORS không ngăn rò secret trong URL/log**, không thay server authorization.
-46. **Phân biệt HTTP 401/403/407 với lỗi TLS/DNS/timeout** trước khi debug.
-47. **Giải phóng response stream** khi xảy ra 401/403/407 để tránh cạn connection pool.
-48. **Không retry POST/PATCH chỉ vì mất response**, dùng idempotency/reconciliation theo contract.
-49. **Khi phát hiện lộ: chặn nguồn, revoke/rotate/invalidate credential**, kiểm tra usage bất thường.
-50. **Xử lý logs, exports, tickets, backups theo incident policy**, không giả định xóa một dòng là hết rủi ro.
-51. **Kiểm thử lại khi nâng cấp instrumentation/gateway/framework**, vì default capture có thể đổi.
-52. **Giám sát bằng request ID và mã sự kiện an toàn**, không đưa secret thật vào alert.
+41. **In browsers, never send raw `location.href` to analytics** on callback/reset pages.
+42. **Apply appropriate `Referrer-Policy`**, without treating it as a sole safeguard.
+43. **Clean callback URLs after processing** via redirect/`replaceState`, while blocking earlier logging.
+44. **Verify redirect scheme/host/port/audience**; never forward credentials out of scope.
+45. **CORS does not stop secret leaks in URLs/logs** or replace server authorization.
+46. **Separate HTTP 401/403/407 from TLS/DNS/timeouts** before debugging.
+47. **Release response streams** on 401/403/407 to prevent exhausting connection pools.
+48. **Never retry POST/PATCH merely for lost responses**; use idempotency/reconciliation per contract.
+49. **Upon leak detection: stop the source, revoke/rotate/invalidate credentials**, and audit anomalous usage.
+50. **Handle logs, exports, tickets, and backups per incident policy**; never assume deleting one line eliminates risk.
+51. **Re-test after upgrading instrumentation/gateways/frameworks**, since default captures can change.
+52. **Alert using request IDs and safe event codes**, never real secrets.
 
-### 18.1. Bảng nhớ nhanh
+### 18.1. Quick reference table
 
 ```text
 URL query/path/userinfo:
-    Không để credential thường trú ở đó.
-    OAuth callback/signed URL là ngoại lệ có contract và bảo vệ riêng.
+    Never store persistent credentials there.
+    OAuth callbacks/signed URLs are contract-governed exceptions with dedicated protections.
 
 Authorization / Cookie / Proxy-Authorization:
-    Header không phải URL, nhưng vẫn phải bảo vệ và redact.
+    Headers are not URLs, yet still require protection and redaction.
 
-Request/response body:
-    Không tự được che trong logs vì dùng POST hoặc HTTPS.
+Request/response bodies:
+    Not automatically hidden from logs just for using POST or HTTPS.
 
-401 / 403 / 407 / 500 error:
-    Trả status, challenge khi cần, mã lỗi và request ID an toàn;
-    không phản chiếu raw token, cookie, password hoặc stack trace.
+401 / 403 / 407 / 500 errors:
+    Return status, challenge when needed, safe error code, and request ID;
+    never echo raw tokens, cookies, passwords, or stack traces.
 
-Log/APM/trace:
-    Thu thập allowlist metadata; không dump raw URL, headers, body.
+Logs/APM/traces:
+    Collect allowlisted metadata; never dump raw URLs, headers, or bodies.
 
-Khi credential đã lộ:
-    Không chỉ sửa source; cần revoke/rotate, audit và xử lý bản sao.
+Once a credential leaks:
+    Do not just patch source code; revoke/rotate, audit, and address copies.
 ```
 
-**Kết luận:** Đưa thông tin xác thực vào **URL** tạo nhiều kênh rò rỉ qua browser history, referrer, logs, proxy/CDN, analytics, cache và redirect, ngay cả khi kết nối dùng HTTPS. Chuyển credential sang **`Authorization`, cookie hoặc body** theo API contract giúp tách nó khỏi request-target, nhưng **headers/body cũng phải được bảo vệ khỏi logging và chuyển sai đích**. Một phản hồi lỗi an toàn sử dụng **HTTP status, challenge phù hợp, mã lỗi và request ID đã chuẩn hóa**, không phản chiếu token, session ID, password hoặc stack trace. Với OAuth callback, reset link hoặc signed URL vốn có giá trị nhạy cảm trong URI, cần **thời hạn ngắn, ràng buộc mục đích, one-time/PKCE khi thích hợp, URL cleanup và redaction ngay tại ingress**. Sự an toàn phải được kiểm chứng **trên toàn hành trình HTTP request–response**, qua client, proxy, gateway, application, cache, logs và telemetry — và khi secret đã lộ, phải xử lý cả **credential đang còn hiệu lực lẫn những bản sao đã phát tán**.
+**Conclusion:** Putting credentials into **URLs** opens numerous leak channels across browser history, referrers, logs, proxies/CDNs, analytics, caches, and redirects—even over HTTPS. Moving credentials into **`Authorization`, cookies, or bodies** per API contract removes them from the request-target, yet **headers and bodies still need protection against logging and misdirected forwarding**. Safe error responses provide **HTTP status, fitting challenges, normalized error codes, and request IDs**, without echoing tokens, session IDs, passwords, or stack traces. For OAuth callbacks, reset links, and signed URLs that legitimately place sensitive capabilities in URIs, enforce **short lifetimes, purpose binding, single-use/PKCE where applicable, URL cleanup, and redaction right at ingress**. Safety must be verified **across the entire HTTP request–response journey**—clients, proxies, gateways, apps, caches, logs, and telemetry—and once a secret leaks, address both the **active credential and its distributed copies**.

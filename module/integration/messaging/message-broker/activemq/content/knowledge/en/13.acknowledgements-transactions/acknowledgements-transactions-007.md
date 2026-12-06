@@ -1,25 +1,25 @@
-# Phân biệt giao dịch JMS cục bộ với giao dịch cơ sở dữ liệu
+# Distinguishing Local JMS Transactions from Database Transactions
 
-> **Chương:** Xác nhận và giao dịch  
-> **Phạm vi:** Ứng dụng Java dùng JMS với Apache ActiveMQ Classic hoặc Apache ActiveMQ Artemis, đồng thời đọc/ghi cơ sở dữ liệu quan hệ qua JDBC/Spring. Bài tập trung vào ranh giới commit, các cửa sổ lỗi và những mẫu thiết kế đảm bảo tính đúng đắn nghiệp vụ.  
-> **Kết quả cần đạt:** Giải thích được vì sao `session.commit()` của JMS không commit dữ liệu JDBC; xác định chính xác nơi có thể xảy ra mất hoặc lặp công việc; chọn idempotency, transactional outbox hoặc XA/JTA theo yêu cầu.
+> **Chapter:** Acknowledgments and Transactions  
+> **Scope:** Java applications using JMS with Apache ActiveMQ Classic or Apache ActiveMQ Artemis while reading/writing a relational database via JDBC/Spring. Focuses on commit boundaries, failure windows, and design patterns ensuring business correctness.  
+> **Learning Outcome:** Explain why JMS `session.commit()` does not commit JDBC data; pinpoint exactly where lost or duplicate work can happen; and choose idempotency, transactional outbox, or XA/JTA according to requirements.
 
-## 1. Một nghiệp vụ, hai tài nguyên, hai giao dịch
+## 1. One Business Action, Two Resources, Two Transactions
 
-Dịch vụ Billing nhận lệnh từ queue `billing.commands`, tạo yêu cầu phát hành hóa đơn trong PostgreSQL rồi xác nhận message:
+The Billing service receives a command from queue `billing.commands`, inserts an invoice issuance request into PostgreSQL, and then acknowledges the message:
 
 ```text
 1. MessageConsumer.receive() -> InvoiceRequested(eventId=evt-42)
-2. INSERT invoice_requests vào PostgreSQL
+2. INSERT invoice_requests into PostgreSQL
 3. dbConnection.commit()
 4. jmsSession.commit()
 ```
 
-Nhìn qua, đây là “một lần xử lý hóa đơn”. Nhưng **bước 3 và bước 4 là hai commit độc lập**:
+At first glance, this is “one invoice processing step”. However, **step 3 and step 4 are two independent commits**:
 
-- `dbConnection.commit()` chỉ commit những thay đổi trong **transaction của connection PostgreSQL**.
-- `jmsSession.commit()` chỉ commit **transaction cục bộ của JMS Session**: với consumer, broker được báo rằng các delivery thuộc transaction đã hoàn tất; với producer, các message gửi trong transaction được commit theo hợp đồng của JMS provider.
-- Nếu tiến trình chết **sau bước 3, trước bước 4**, database có thể đã ghi hóa đơn nhưng broker chưa được xác nhận. Message sẽ có thể được giao lại; một consumer thiếu idempotency sẽ phát hành hóa đơn lần thứ hai.
+- `dbConnection.commit()` commits only changes inside the **PostgreSQL connection's transaction**.
+- `jmsSession.commit()` commits only the **JMS Session's local transaction**: for a consumer, the broker is told that deliveries in the transaction are finished; for a producer, messages sent in the transaction are committed per the JMS provider's contract.
+- If the process dies **after step 3 and before step 4**, the database may have already recorded the invoice while the broker has not been acknowledged. The message can be redelivered; a consumer lacking idempotency will issue the invoice a second time.
 
 ```mermaid
 sequenceDiagram
@@ -28,33 +28,33 @@ sequenceDiagram
     participant DB as PostgreSQL
     B->>C: Deliver evt-42
     C->>DB: INSERT invoice_request + processed_event
-    DB-->>C: COMMIT thành công
-    Note over C: JVM có thể crash tại đây
+    DB-->>C: COMMIT succeeds
+    Note over C: JVM may crash here
     C->>B: JMS session.commit()
-    B-->>C: Đã xác nhận message
+    B-->>C: Message acknowledged
 ```
 
-**Điểm quan trọng nhất:** bật `SESSION_TRANSACTED`, `DeliveryMode.PERSISTENT`, redelivery hay DLQ **không tự tạo transaction nguyên tử giữa JMS và database**. Chúng xử lý các phần khác nhau của hệ thống.
+**Most important point:** enabling `SESSION_TRANSACTED`, `DeliveryMode.PERSISTENT`, redelivery, or DLQ **does not automatically create an atomic transaction between JMS and the database**. They solve different parts of the system.
 
-## 2. Phạm vi thực sự của transaction JMS và JDBC
+## 2. The Actual Scope of JMS and JDBC Transactions
 
-| Thuộc tính | JMS local transaction | JDBC local transaction |
+| Property | JMS Local Transaction | JDBC Local Transaction |
 |---|---|---|
-| Tạo qua | `connection.createSession(true, Session.SESSION_TRANSACTED)` | `db.setAutoCommit(false)` hoặc DB transaction manager |
-| Đơn vị sở hữu trạng thái | **Một JMS Session** | **Một JDBC Connection / DB transaction context** |
-| Các thao tác tham gia | `send` và `receive` trong cùng JMS Session | SQL `INSERT/UPDATE/DELETE/SELECT ... FOR UPDATE` dùng cùng DB connection |
+| Created via | `connection.createSession(true, Session.SESSION_TRANSACTED)` | `db.setAutoCommit(false)` or DB transaction manager |
+| Unit owning state | **One JMS Session** | **One JDBC Connection / DB transaction context** |
+| Participating operations | `send` and `receive` within the same JMS Session | SQL `INSERT/UPDATE/DELETE/SELECT ... FOR UPDATE` on the same DB connection |
 | Commit | `session.commit()` | `db.commit()` |
 | Rollback | `session.rollback()` | `db.rollback()` |
-| Tác dụng khi nhận message | Hoàn tất acknowledgment các delivery trong transaction JMS | Không tự xác nhận message với broker |
-| Tác dụng khi gửi message | Commit các message đã gửi trong transaction JMS | Không tự publish event vào broker |
-| Dữ liệu bền vững | Theo persistence, journal/store và cấu hình broker | Theo DBMS, transaction isolation, WAL/fsync/replication |
-| Có tự gộp với transaction bên kia? | **Không** | **Không** |
+| Effect when receiving | Completes acknowledgment of deliveries in the JMS transaction | Does not acknowledge messages to the broker |
+| Effect when sending | Commits messages sent in the JMS transaction | Does not publish events to the broker |
+| Data durability | Per persistence, journal/store, and broker config | Per DBMS, transaction isolation, WAL/fsync/replication |
+| Automatically merges with the other transaction? | **No** | **No** |
 
-Kể cả khi JMS broker và database cùng chạy trên một máy, hai commit vẫn độc lập. Một Connection JMS có nhiều Session cũng **không tạo transaction chung cho mọi Session**. Transaction JMS local thuộc về Session được dùng.
+Even when the JMS broker and database run on the same host, the two commits remain independent. A JMS Connection with multiple Sessions also **does not create a shared transaction across all Sessions**. A local JMS transaction belongs to the Session used.
 
-### 2.1. Trường hợp chỉ có thao tác JMS
+### 2.1. When Only JMS Operations Are Involved
 
-Nếu một worker **nhận message A rồi gửi message B bằng cùng một transacted Session**, `session.commit()` có thể commit việc nhận A và gửi B như **một transaction JMS cục bộ**, theo khả năng của provider/broker:
+If a worker **receives message A and sends message B using the same transacted Session**, `session.commit()` can commit receiving A and sending B as **one local JMS transaction**, according to provider/broker capabilities:
 
 ```java
 Session session = connection.createSession(
@@ -72,7 +72,7 @@ if (received != null) {
         output.setStringProperty(
                 "eventId", received.getStringProperty("eventId"));
         producer.send(output);
-        session.commit(); // JMS receive + JMS send của chính Session này.
+        session.commit(); // JMS receive + JMS send of this same Session.
     } catch (JMSException | RuntimeException error) {
         session.rollback();
         throw error;
@@ -80,63 +80,63 @@ if (received != null) {
 }
 ```
 
-Mẫu này không gộp bất kỳ `INSERT` vào PostgreSQL nào. Nếu muốn một transaction JMS local chứa cả send lẫn receive, **phải sử dụng cùng transacted Session**; hai Session khác nhau không tự tham gia một local transaction.
+This pattern does not include any `INSERT` into PostgreSQL. If a local JMS transaction must span both send and receive, **you must use the same transacted Session**; two different Sessions do not automatically join one local transaction.
 
-### 2.2. Local transaction không đồng nghĩa acknowledgment mode khác
+### 2.2. Local Transaction Differs from Other Acknowledgment Modes
 
 ```java
 Session session = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 ```
 
-Khi `transacted=true`, tham số acknowledge mode mang tính bị bỏ qua theo ngữ nghĩa JMS; `Session.SESSION_TRANSACTED` thường được truyền cho rõ ý. `message.acknowledge()` không thay thế `session.commit()` của transacted Session.
+When `transacted=true`, the acknowledge mode argument is ignored per JMS semantics; `Session.SESSION_TRANSACTED` is usually passed for clarity. `message.acknowledge()` does not replace `session.commit()` on a transacted Session.
 
-Với `AUTO_ACKNOWLEDGE` trong synchronous receive, message có thể đã được acknowledge khi `receive()` trả về thành công. Nếu sau đó DB ghi lỗi, không thể mặc định broker sẽ redeliver. Với `CLIENT_ACKNOWLEDGE`, việc ack có phạm vi Session, không phải một Java object riêng lẻ. Các khác biệt này giải thích vì sao một consumer cần nghiệp vụ tin cậy thường chọn **JMS transaction riêng kết hợp idempotency ở DB**.
+With `AUTO_ACKNOWLEDGE` in synchronous receive, a message may already be acknowledged when `receive()` returns successfully. If the DB write fails afterward, you cannot assume the broker will redeliver. With `CLIENT_ACKNOWLEDGE`, acking is Session-scoped, not scoped to a single Java object. These differences explain why a consumer requiring reliable business logic often chooses **a separate JMS transaction paired with DB idempotency**.
 
-## 3. Hai thứ tự commit đều có một cửa sổ lỗi
+## 3. Both Commit Orders Have a Failure Window
 
-Giả sử consumer cần **vừa ghi DB vừa ack một message**. Không có transaction coordinator chung, ta buộc phải chọn thứ tự.
+Suppose a consumer must **both write to a DB and ack a message**. Without a shared transaction coordinator, we are forced to pick an order.
 
-### 3.1. Ghi DB trước, ack JMS sau
+### 3.1. Write DB First, Ack JMS Second
 
 ```text
 JMS receive -> DB BEGIN -> business UPDATE -> DB COMMIT
                                      |
-                                     | crash trước JMS commit
+                                     | crash before JMS commit
                                      v
                                  JMS rollback/redelivery
-                                 => DB có thể bị cập nhật lại
+                                 => DB may be updated again
 ```
 
-| Sự cố | Trạng thái DB | Trạng thái JMS | Hậu quả |
+| Failure | DB State | JMS State | Consequence |
 |---|---|---|---|
-| Crash trước DB commit | DB rollback hoặc chưa commit | Chưa ack JMS | Redelivery; thường có thể xử lý lại |
-| Crash sau DB commit, trước JMS commit | **DB đã commit** | Chưa ack JMS | **Giao lại**; dễ tạo tác dụng phụ trùng |
-| Crash trong JMS commit/timeout phản hồi | DB đã commit | **Kết quả JMS có thể chưa rõ** từ phía client | Retry phải chịu được lặp |
-| Cả hai commit thành công | DB đã commit | Đã ack/commit | Đã hoàn tất bình thường |
+| Crash before DB commit | DB rolled back or uncommitted | JMS unacked | Redelivery; usually safely reprocessable |
+| Crash after DB commit, before JMS commit | **DB committed** | JMS unacked | **Redelivery**; easy to produce duplicate side effects |
+| Crash during JMS commit/response timeout | DB committed | **JMS outcome may be unknown** from client | Retry must tolerate duplicates |
+| Both commits succeed | DB committed | Acked/committed | Completed normally |
 
-Đây thường là **thứ tự phù hợp hơn** cho consumer có side effect DB nếu kết hợp xử lý idempotent. Khi broker redeliver, DB nhận ra `eventId` đã xử lý và không làm lại side effect.
+This is usually **the better order** for consumers with DB side effects when combined with idempotent processing. When the broker redelivers, the DB sees `eventId` was already processed and skips repeating the side effect.
 
-### 3.2. Ack JMS trước, ghi DB sau
+### 3.2. Ack JMS First, Write DB Second
 
 ```text
 JMS receive -> JMS COMMIT -> DB BEGIN -> business UPDATE -> DB COMMIT
                     |
-                    | crash trước DB commit
+                    | crash before DB commit
                     v
-              Broker coi message đã hoàn tất
-              => DB chưa thực hiện nghiệp vụ
+              Broker considers message complete
+              => DB did not execute business work
 ```
 
-Thứ tự này có cửa sổ **mất công việc**: message đã được ack, DB chưa ghi. Vì vậy không dùng “commit JMS ngay khi nhận rồi mới xử lý DB” cho lệnh nghiệp vụ bắt buộc hoàn thành, trừ khi đã lưu công việc vào một **nguồn bền vững khác** trước khi ack.
+This order has a **lost-work** window: the message is acked while the DB has not written. Therefore, do not use “commit JMS immediately on receipt and then process DB” for mandatory business commands, unless the work has already been saved to **another durable source** before acking.
 
-**Không tồn tại cách đảo thứ tự hai local commit để vừa loại bỏ cả mất lẫn trùng message**. Vấn đề cần giải bằng một trong hai chiến lược: chấp nhận at-least-once với **idempotency**, hoặc dùng **transaction coordinator** thật sự nếu yêu cầu nguyên tử giữa nhiều resource managers.
+**There is no way to reorder two local commits to eliminate both lost messages and duplicate messages.** The problem must be solved via one of two strategies: accept at-least-once with **idempotency**, or use a genuine **transaction coordinator** if atomicity across multiple resource managers is required.
 
-## 4. Producer cũng có hai cửa sổ lỗi: DB state và outgoing event
+## 4. Producers Also Have Two Failure Windows: DB State and Outgoing Event
 
-Một yêu cầu API chuyển trạng thái đơn hàng sang `PAID` rồi gửi `OrderPaid`:
+An API request transitions an order to `PAID` and then sends `OrderPaid`:
 
-### 4.1. DB commit trước, JMS send/commit sau
+### 4.1. DB Commit First, JMS Send/Commit Second
 
 ```text
 DB UPDATE orders SET status='PAID'
@@ -146,38 +146,38 @@ JMS send OrderPaid
 JMS COMMIT
 ```
 
-DB đã cập nhật nhưng event **không được publish**. Billing, Inventory hoặc Notification có thể mãi không biết trạng thái mới. Retry HTTP đôi khi bù được nhưng không phải một đảm bảo tin cậy.
+The DB is updated, but the event **is never published**. Billing, Inventory, or Notification may never learn of the new state. HTTP retries can sometimes compensate, but are not a reliable guarantee.
 
-### 4.2. JMS send/commit trước, DB commit sau
+### 4.2. JMS Send/Commit First, DB Commit Second
 
 ```text
 JMS send OrderPaid
 JMS COMMIT
-        <-- crash hoặc DB rollback -->
+        <-- crash or DB rollback -->
 DB UPDATE orders SET status='PAID'
 DB COMMIT
 ```
 
-Consumer có thể thấy `OrderPaid` dù DB chưa từng commit `PAID`: một **ghost event**. Điều này có thể dẫn đến email xác nhận thanh toán sai hoặc ghi nhận doanh thu không có thật.
+Consumers may see `OrderPaid` even though the DB never committed `PAID`: a **ghost event**. This can lead to false payment confirmation emails or recording nonexistent revenue.
 
-### 4.3. Bốn trường hợp khác nhau cần nhận diện
+### 4.3. Four Distinct Cases to Recognize
 
-| Luồng | Thứ tự | Lỗi nằm giữa hai commit | Hậu quả chính |
+| Flow | Order | Failure Between the Two Commits | Primary Consequence |
 |---|---|---|---|
-| **Consumer** | DB → JMS ack | DB xong, JMS chưa | **Duplicate side effect** nếu không idempotent |
-| **Consumer** | JMS ack → DB | JMS xong, DB chưa | **Lost work** |
-| **Producer** | DB → JMS publish | DB xong, message chưa được commit | **Missing event** |
-| **Producer** | JMS publish → DB | Event đã hiện, DB chưa | **Ghost event** |
+| **Consumer** | DB -> JMS ack | DB done, JMS not yet | **Duplicate side effect** if not idempotent |
+| **Consumer** | JMS ack -> DB | JMS done, DB not yet | **Lost work** |
+| **Producer** | DB -> JMS publish | DB done, message uncommitted | **Missing event** |
+| **Producer** | JMS publish -> DB | Event visible, DB not yet | **Ghost event** |
 
-Cả Classic và Artemis đều có thể bảo đảm message persistence, acknowledgment và transaction **trong miền broker** nhưng không thể thay `COMMIT` của PostgreSQL bằng `session.commit()`.
+Both Classic and Artemis guarantee message persistence, acknowledgment, and transactions **within the broker domain**, but cannot substitute `session.commit()` for PostgreSQL's `COMMIT`.
 
-## 5. Mẫu xử lý consumer: DB idempotency trước JMS commit
+## 5. Consumer Pattern: DB Idempotency Before JMS Commit
 
-Khi message có thể redeliver, một consumer cần trả lời câu hỏi **“event này đã gây tác dụng phụ nghiệp vụ chưa?”** bằng dữ liệu bền vững. Dùng khóa `(consumer_name, event_id)` giúp nhiều nhóm consumer độc lập xử lý cùng event mà không ảnh hưởng nhau.
+When a message can be redelivered, a consumer must answer **“has this event already caused its business side effect?”** using durable storage. Keying by `(consumer_name, event_id)` lets multiple independent consumer groups process the same event without interfering with one another.
 
-### 5.1. Bảng DB với ràng buộc unique
+### 5.1. DB Table with a Unique Constraint
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -193,11 +193,11 @@ CREATE TABLE invoice_requests (
 );
 ```
 
-Mỗi event nghiệp vụ do producer tạo phải có `eventId` **ổn định qua retry, redelivery, DLQ và redrive**. Không dùng `JMSMessageID` làm khóa duy nhất xuyên republish, vì một message mới có thể được provider cấp ID khác.
+Each business event created by a producer must carry an `eventId` **stable across retries, redeliveries, DLQ, and redrive**. Do not use `JMSMessageID` as a deduplication key across republishes, because a new message may be assigned a different ID by the provider.
 
-### 5.2. Trong một DB transaction: ghi dấu đã xử lý và business effect
+### 5.2. Inside One DB Transaction: Record Processed Marker and Business Effect
 
-Lệnh PostgreSQL dưới đây dùng `ON CONFLICT DO NOTHING` làm hàng rào chống xử lý trùng. Hai consumer nhận cùng `eventId` sẽ được DB unique constraint điều phối:
+The PostgreSQL snippet below uses `ON CONFLICT DO NOTHING` as a deduplication guard. Two consumers receiving the same `eventId` are serialized/coordinated by the DB unique constraint:
 
 ```sql
 BEGIN;
@@ -206,7 +206,7 @@ INSERT INTO processed_events(consumer_name, event_id)
 VALUES ('billing', 'evt-42')
 ON CONFLICT DO NOTHING;
 
--- Chỉ khi INSERT ở trên thêm được 1 row mới tạo business effect:
+-- Execute the business effect ONLY when the INSERT above added 1 row:
 INSERT INTO invoice_requests(order_id)
 VALUES ('ORD-42')
 ON CONFLICT (order_id) DO NOTHING;
@@ -214,13 +214,13 @@ ON CONFLICT (order_id) DO NOTHING;
 COMMIT;
 ```
 
-Đoạn SQL chỉ mô tả luồng; **trong code phải kiểm tra số row được INSERT ở lệnh đầu** rồi mới chạy lệnh business effect. Nếu là duplicate (0 row), bỏ qua side effect và vẫn commit DB để có thể ack JMS. Nếu business effect thất bại, rollback **cả dấu processed_events** trong cùng transaction; không được ghi “đã xử lý” rồi commit trước khi ghi invoice.
+This SQL only illustrates the flow; **in code you must check the row count inserted by the first statement** before running the business effect statement. If it is a duplicate (0 rows), skip the side effect and still commit the DB so JMS can be acked. If the business effect fails, roll back **the `processed_events` marker too** within the same transaction; never mark “processed” and commit before writing the invoice.
 
-Mẫu này bảo vệ **side effect nằm trong cùng DB**. Nếu handler gọi REST API thanh toán, gửi email hoặc ghi sang database khác, cần idempotency/transaction phù hợp ở hệ thống ngoài đó; ràng buộc DB local không tự rollback side effect ngoài.
+This pattern protects **side effects in the same DB**. If the handler calls a payment REST API, sends an email, or writes to another database, appropriate idempotency/transactions are needed in those external systems; a local DB constraint does not automatically roll back external side effects.
 
-### 5.3. Ví dụ Java JMS + JDBC đầy đủ cho một message
+### 5.3. Complete Java JMS + JDBC Example for One Message
 
-Ví dụ dùng `javax.jms` và `javax.sql.DataSource`, phù hợp các client Classic/Artemis cung cấp namespace đó. Một worker dùng **một JMS Session transacted** và **một JDBC transaction**; chúng được commit theo hai bước riêng.
+This example uses `javax.jms` and `javax.sql.DataSource`, fitting Classic/Artemis clients that provide that namespace. A worker uses **one transacted JMS Session** and **one JDBC transaction**; they commit in two separate steps.
 
 ```java
 import javax.jms.ConnectionFactory;
@@ -267,7 +267,7 @@ public final class InvoiceConsumer {
                         }
 
                         processInDatabase(ds, eventId, orderId);
-                        // DB đã commit; JMS vẫn là transaction khác.
+                        // DB has committed; JMS is still a separate transaction.
                         session.commit();
                     } catch (JMSException | SQLException |
                              RuntimeException error) {
@@ -314,7 +314,7 @@ public final class InvoiceConsumer {
                         write.executeUpdate();
                     }
                 }
-                // Nếu already processed, không tạo invoice lần hai.
+                // If already processed, do not create a second invoice.
                 db.commit();
             } catch (SQLException | RuntimeException error) {
                 try {
@@ -329,34 +329,34 @@ public final class InvoiceConsumer {
 }
 ```
 
-**Phân tích đúng ranh giới:**
+**Accurate Boundary Analysis:**
 
-1. `receive()` đưa message vào transaction của JMS Session.
-2. `processInDatabase` kiểm tra `eventId` và ghi thay đổi trong **cùng transaction DB**.
-3. `db.commit()` thành công nhưng `session.commit()` chưa chạy: có **cửa sổ redelivery**.
-4. Nếu JMS commit thất bại hoặc không rõ kết quả, lần delivery sau sẽ thấy `eventId` đã có trong DB và **không lặp side effect**.
-5. Nếu JDBC rollback trước khi JMS commit, phiên xử lý gọi JMS rollback; broker có thể redeliver theo chính sách.
+1. `receive()` places the message into the JMS Session's transaction.
+2. `processInDatabase` checks `eventId` and writes changes inside **the same DB transaction**.
+3. `db.commit()` succeeds while `session.commit()` has not run yet: there is a **redelivery window**.
+4. If JMS commit fails or has an unknown outcome, the next delivery finds `eventId` already present in the DB and **does not repeat the side effect**.
+5. If JDBC rolls back before JMS commit, the handler calls JMS rollback; the broker may redeliver per policy.
 
-**Không coi đoạn mẫu là bộ xử lý hóa đơn hoàn chỉnh.** Payload ở đây chỉ là `orderId` trong `TextMessage`; ứng dụng thật phải validate schema và quyền truy cập. JDBC commit có thể mất kết nối và cho kết quả chưa rõ; uniqueness/idempotency vẫn cần. Nếu domain cho phép nhiều event khác nhau cùng tác động một order, phải thiết kế ràng buộc nghiệp vụ phù hợp thay vì `ON CONFLICT DO NOTHING` tùy tiện.
+**Do not treat this sample as a complete invoice processor.** The payload here is just `orderId` inside a `TextMessage`; real applications must validate schemas and permissions. JDBC commit can also lose connectivity and yield an unknown outcome; uniqueness/idempotency is still required. If the domain allows multiple distinct events to affect the same order, design appropriate business constraints rather than arbitrary `ON CONFLICT DO NOTHING`.
 
-### 5.4. Khi phát hiện một duplicate
+### 5.4. When a Duplicate Is Detected
 
-Nếu lần đầu DB commit thành công nhưng JMS commit chưa hoàn tất, consumer nhận lại:
+If the first attempt committed the DB but failed to complete the JMS commit, the consumer receives it again:
 
 ```text
 Redeliver evt-42
   -> INSERT processed_events ON CONFLICT DO NOTHING
   -> affected rows = 0
-  -> không INSERT invoice_requests lần hai
+  -> do not INSERT invoice_requests a second time
   -> DB COMMIT
-  -> JMS COMMIT (ack bản được giao lại)
+  -> JMS COMMIT (ack the redelivered copy)
 ```
 
-Ghi metric `deduplicated_events_total` và `JMSRedelivered`/`JMSXDeliveryCount` nếu có để điều tra; không phân loại duplicate hợp lệ là poison message rồi rollback mãi đến DLQ.
+Record a `deduplicated_events_total` metric and `JMSRedelivered`/`JMSXDeliveryCount` if available for investigation; do not classify valid duplicates as poison messages and keep rolling back until DLQ.
 
-## 6. Mẫu phát event sau DB commit: transactional outbox
+## 6. Pattern for Publishing Events After DB Commit: Transactional Outbox
 
-Idempotent consumer xử lý được chuyện **giao lại**, nhưng không sửa được chuyện producer **quên phát event** sau khi DB đã commit. Mẫu **transactional outbox** giải quyết bằng cách ghi state nghiệp vụ và event cần phát vào **cùng một DB transaction**.
+An idempotent consumer handles **redeliveries**, but does not fix a producer **forgetting to publish an event** after the DB commits. The **transactional outbox** pattern solves this by writing business state and the event to publish into **the same DB transaction**.
 
 ```mermaid
 flowchart LR
@@ -365,12 +365,12 @@ flowchart LR
     TX --> OUT[("outbox_events")]
     OUT --> RELAY["Relay/CDC/poller"]
     RELAY --> MQ["ActiveMQ queue/topic"]
-    MQ --> C["Consumer idempotent"]
+    MQ --> C["Idempotent consumer"]
 ```
 
-### 6.1. Một commit DB cho state và ý định gửi event
+### 6.1. One DB Commit for State and Intent to Publish
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -400,34 +400,34 @@ INSERT INTO outbox_events (
 COMMIT;
 ```
 
-Nếu DB transaction rollback, cả trạng thái đơn và outbox record đều không được ghi. Nếu DB commit, luôn còn một **bằng chứng bền vững** rằng sự kiện phải được phát, kể cả JVM chết ngay sau đó.
+If the DB transaction rolls back, neither the order status nor the outbox record is persisted. If the DB commits, **durable proof** remains that the event must be published, even if the JVM dies right afterward.
 
-Ở production, cần kiểm tra `UPDATE` thực sự đổi đúng order theo trạng thái hợp lệ (ví dụ `WHERE status='PENDING'`) và chỉ ghi outbox khi business transition được chấp nhận. `event_id` phải được sinh **một lần** cho event logic đó, không đổi mỗi khi relay retry.
+In production, verify `UPDATE` actually changed the order from a valid state (e.g., `WHERE status='PENDING'`) and only insert into the outbox when the business transition is accepted. `event_id` must be generated **once** for that logical event, not regenerated on each relay retry.
 
-### 6.2. Relay publish ra JMS theo cơ chế at-least-once
+### 6.2. Relay Publishes to JMS with At-Least-Once Semantics
 
-Một relay điển hình:
+A typical relay:
 
-1. **Claim** các outbox rows chưa publish bằng cách an toàn cho nhiều instance (row lock, lease có thời hạn, `FOR UPDATE SKIP LOCKED` hoặc CDC offset).
-2. Publish từng event vào JMS theo destination hợp lệ, mang nguyên `eventId`.
-3. Commit JMS send; chờ kết quả theo hợp đồng provider.
-4. Đánh dấu outbox `published_at` hoặc tiến offset trong **transaction DB riêng**.
-5. Nếu relay chết, giải phóng claim/lease và thử lại event chưa có xác nhận bền vững.
+1. **Claims** unpublished outbox rows safely across multiple instances (row lock, timed lease, `FOR UPDATE SKIP LOCKED`, or CDC offset).
+2. Publishes each event to JMS at the appropriate destination, carrying the original `eventId`.
+3. Commits the JMS send; waits for result per provider contract.
+4. Marks outbox `published_at` or advances the offset in a **separate DB transaction**.
+5. If the relay dies, releases the claim/lease and retries events lacking durable confirmation.
 
-Có cửa sổ ngược lại:
+There is a reverse window:
 
 ```text
-JMS COMMIT success
-   | crash trước khi UPDATE outbox.published_at
+JMS COMMIT succeeds
+   | crash before UPDATE outbox.published_at
    v
-Outbox vẫn NEW -> relay lần sau publish lại cùng eventId
+Outbox still NEW -> next relay pass republishes the same eventId
 ```
 
-**Outbox đảm bảo không đánh rơi ý định publish đã commit cùng DB, nhưng thường chấp nhận duplicate publication.** Consumer dùng `eventId` để idempotent. Khi JMS commit bị timeout, relay không tự kết luận “chưa gửi”; nó retry an toàn với cùng business ID.
+**Outbox guarantees not dropping a publish intent committed with the DB, while generally accepting duplicate publications.** Consumers use `eventId` for idempotency. When a JMS commit times out, the relay does not assume “not sent”; it safely retries with the same business ID.
 
-Nếu nhiều relay chạy song song, cần xử lý lock/lease expiration và ordering theo aggregate. Một số hệ thống dùng CDC thay cho polling; cả hai vẫn cần giải quyết retries, duplicate và việc theo dõi backlog. Không giữ DB transaction mở vô hạn chỉ để chờ broker reconnect.
+If multiple relays run in parallel, handle lock/lease expiration and per-aggregate ordering. Some systems use CDC instead of polling; both must still handle retries, duplicates, and backlog monitoring. Never hold a DB transaction open indefinitely waiting for a broker reconnect.
 
-### 6.3. Java producer tối thiểu trong outbox relay
+### 6.3. Minimal Java Producer Inside an Outbox Relay
 
 ```java
 import javax.jms.ConnectionFactory;
@@ -461,7 +461,7 @@ public final class OutboxJmsPublisher {
 
                     try {
                         producer.send(message);
-                        session.commit(); // Chỉ commit JMS send.
+                        session.commit(); // Commits only the JMS send.
                     } catch (JMSException | RuntimeException error) {
                         try {
                             session.rollback();
@@ -483,11 +483,11 @@ public final class OutboxJmsPublisher {
 }
 ```
 
-Đây là **bộ phận gửi** trong relay, chưa phải toàn bộ claim/lease/mark-published scheduler. Chỉ khi nó trả về thành công mới đánh dấu sent trong DB; nếu lỗi/timeout, không xóa outbox row, retry cùng `eventId`. Dùng client Classic hoặc Artemis tương ứng với broker/protocol và namespace `javax.jms`; với Jakarta Messaging chuyển import và chọn đúng client artifact.
+This is the **sending component** of a relay, not the full claim/lease/mark-published scheduler. Only when it returns successfully should the DB mark the row sent; on error/timeout, do not delete the outbox row and retry with the same `eventId`. Use the Classic or Artemis client matching your broker/protocol and the `javax.jms` namespace; for Jakarta Messaging, update imports and choose the matching client artifact.
 
-## 7. Khi nào dùng XA/JTA để có một transaction phối hợp?
+## 7. When to Use XA/JTA for a Coordinated Transaction
 
-Nếu nghiệp vụ yêu cầu **commit nguyên tử giữa JMS resource manager và database**, có thể dùng **XA** (giao thức phối hợp nhiều resource) dưới **JTA transaction manager**. Đây là một giải pháp khác về kiến trúc, không phải bật một flag trên `Session` local là xong.
+If business requirements demand an **atomic commit between the JMS resource manager and the database**, **XA** (a multi-resource coordination protocol) under a **JTA transaction manager** can be used. This is a different architectural solution, not merely flipping a flag on a local `Session`.
 
 ```mermaid
 flowchart TD
@@ -500,33 +500,33 @@ flowchart TD
     P2 --> DEC
 ```
 
-Trong two-phase commit (2PC) điển hình:
+In a typical two-phase commit (2PC):
 
-1. **Begin global transaction:** coordinator tạo một transaction toàn cục và enlist các XA resources.
-2. **Prepare:** mỗi resource xác nhận có thể commit và giữ trạng thái phục hồi.
-3. **Decision:** coordinator ghi quyết định commit/rollback.
-4. **Commit/rollback:** coordinator yêu cầu từng resource hoàn tất; nếu có crash, thực hiện recovery những transaction *in-doubt*.
+1. **Begin global transaction:** coordinator creates a global transaction and enlists XA resources.
+2. **Prepare:** each resource confirms it can commit and persists recovery state.
+3. **Decision:** coordinator persists the commit/rollback decision.
+4. **Commit/rollback:** coordinator instructs each resource to finish; if a crash occurs, recovery resolves *in-doubt* transactions.
 
-Với JMS+DB XA, cả việc acknowledgment/send JMS và thay đổi SQL nằm trong **global transaction** khi được enlist đúng. Nếu chuẩn bị hoặc commit có lỗi, transaction manager điều phối kết quả và phục hồi theo giao thức.
+With JMS+DB XA, both JMS acknowledgment/send and SQL changes sit inside the **global transaction** when properly enlisted. If prepare or commit fails, the transaction manager coordinates the outcome and recovers per protocol.
 
-**Giới hạn thực tế của XA:**
+**Practical Limits of XA:**
 
-- Broker, client, JDBC driver, DataSource, transaction manager và deployment topology đều phải hỗ trợ XA phù hợp.
-- Có chi phí prepare, locking, logging và recovery; transaction dài dễ gây lock contention.
-- Phải vận hành **recovery logs, XA resource identity, restart/failover, in-doubt transactions**. Mất coordinator state có thể làm recovery khó khăn.
-- XA không làm HTTP call, gửi email, cache invalidate hay mọi tác dụng phụ bên ngoài DB/JMS tự động thành XA resource.
-- Ngay cả khi XA bảo đảm atomic outcome trong các resource tham gia, consumer vẫn nên **idempotent** trước retry, duplicate từ upstream, redrive hoặc những workflow nằm ngoài transaction toàn cục.
+- Broker, client, JDBC driver, DataSource, transaction manager, and deployment topology must all properly support XA.
+- Adds prepare, locking, logging, and recovery overhead; long transactions easily cause lock contention.
+- Requires operating **recovery logs, XA resource identities, restart/failover, and in-doubt transactions**. Losing coordinator state makes recovery difficult.
+- XA does not automatically turn HTTP calls, email sending, cache invalidations, or external side effects outside DB/JMS into XA resources.
+- Even when XA guarantees atomic outcomes across participating resources, consumers should still be **idempotent** against retries, upstream duplicates, redrive, or workflows outside the global transaction.
 
-Không lựa chọn XA chỉ vì “muốn exactly once” chung chung. Hãy định nghĩa invariant nào cần atomic, RTO/RPO và khả năng vận hành 2PC trước.
+Do not choose XA simply because you vaguely “want exactly once”. Define which invariants must be atomic, RTO/RPO, and operational readiness for 2PC first.
 
-### 7.1. Cách phân biệt bằng API
+### 7.1. How to Distinguish by API
 
 **Local JMS:**
 
 ```java
 Session session = connection.createSession(
         true, Session.SESSION_TRANSACTED);
-session.commit(); // Chỉ giao dịch cục bộ của Session này.
+session.commit(); // Only this Session's local transaction.
 ```
 
 **Global transaction:**
@@ -538,149 +538,149 @@ JTA begin
   update DB
   send/receive JMS
 JTA commit
-  -> transaction manager phối hợp cả DB và broker
+  -> transaction manager coordinates both DB and broker
 ```
 
-Phần global chỉ là **pseudocode kiến trúc**: ứng dụng container-managed không tự trộn `session.commit()` của local Session bên trong một JTA transaction đang được framework quản lý. Phải cấu hình XA-capable `ConnectionFactory`/`DataSource` và recovery với transaction manager tương thích (ví dụ trong ứng dụng server hoặc framework hỗ trợ).
+The global snippet is **architectural pseudocode**: container-managed applications must not manually mix local Session `session.commit()` inside a framework-managed JTA transaction. You must configure XA-capable `ConnectionFactory`/`DataSource` and recovery with a compatible transaction manager (e.g., inside an application server or supporting framework).
 
-## 8. Spring `@Transactional` có đồng nghĩa DB + JMS nguyên tử?
+## 8. Does Spring `@Transactional` Mean DB + JMS Are Atomic?
 
-Không mặc định. Chú ý **transaction manager nào** đứng sau annotation.
+Not by default. Pay attention to **which transaction manager** backs the annotation.
 
-Ví dụ:
+Example:
 
 ```java
-@Transactional // Thông thường quản lý một DB transaction manager.
+@Transactional // Typically manages a single DB transaction manager.
 public void payOrder(String orderId) {
     orderRepository.markPaid(orderId);
     jmsTemplate.convertAndSend("orders.events", orderId);
 }
 ```
 
-Nếu `@Transactional` đang chọn **JDBC/JPA transaction manager**, phần SQL được commit theo transaction DB. JMS send có thể dùng một JMS Session độc lập và không tham gia vào DB transaction đó. Vì vậy, nếu gửi JMS trước khi DB commit, consumer có thể thấy event rồi DB lại rollback.
+If `@Transactional` selects a **JDBC/JPA transaction manager**, SQL work commits with the DB transaction. The JMS send may use an independent JMS Session and not participate in that DB transaction. Thus, if JMS sends before the DB commits, a consumer can see the event and then the DB rolls back.
 
-Nếu listener container được cấu hình `sessionTransacted=true` và handler có `@Transactional` cho DB:
+If a listener container is configured with `sessionTransacted=true` and the handler has `@Transactional` for the DB:
 
 ```text
-JMS listener nhận message
+JMS listener receives message
   -> @Transactional DB begin
   -> DB work
-  -> @Transactional DB commit khi method return
-  -> JMS container commit session sau callback
+  -> @Transactional DB commit when method returns
+  -> JMS container commits session after callback
 ```
 
-Đây thường là **hai local transactions theo thứ tự**, không phải một global XA transaction. Crash giữa DB commit và JMS commit vẫn có thể làm broker redeliver; cần idempotent DB processing.
+This is typically **two sequential local transactions**, not a global XA transaction. A crash between DB commit and JMS commit can still cause broker redelivery; idempotent DB processing is required.
 
-**Quy tắc review code:**
+**Code Review Rules:**
 
-- Ghi rõ `PlatformTransactionManager` nào áp cho `@Transactional` ở từng method.
-- Kiểm tra `JmsTemplate`/listener container dùng connection/session/ack mode gì; container có thể là chủ thể gọi `commit()`.
-- Nếu muốn transaction global thật, xác nhận **cả JDBC và JMS resource được enlist vào cùng JTA transaction**.
-- Không tự ý gọi `session.commit()` ở bên trong callback khi container đang quản lý transaction.
-- Với Spring Boot 3 và Jakarta Messaging, chọn client `jakarta.jms` và dependency/provider tương thích; không trộn `javax.jms` và `jakarta.jms`.
+- Explicitly verify which `PlatformTransactionManager` applies to `@Transactional` on each method.
+- Check what connection/session/ack mode `JmsTemplate`/listener container uses; the container itself may be calling `commit()`.
+- If a true global transaction is desired, confirm **both JDBC and JMS resources are enlisted in the same JTA transaction**.
+- Do not manually call `session.commit()` inside a callback when the container manages the transaction.
+- With Spring Boot 3 and Jakarta Messaging, pick `jakarta.jms` clients and compatible dependencies/providers; do not mix `javax.jms` and `jakarta.jms`.
 
-“Chained transaction managers” hoặc việc gọi hai transaction manager nối tiếp không biến hai local commit thành **atomic 2PC**. Nếu có cửa sổ commit thất bại, phải thiết kế bù đắp hoặc idempotency.
+“Chained transaction managers” or invoking two transaction managers sequentially does not turn two local commits into **atomic 2PC**. Where commit failure windows exist, design compensation or idempotency.
 
-## 9. Chọn giải pháp cho từng yêu cầu
+## 9. Choosing the Solution per Requirement
 
-| Bối cảnh | Thiết kế phù hợp | Bất biến được bảo vệ | Rủi ro còn phải xử lý |
+| Context | Appropriate Design | Invariant Protected | Remaining Risk to Handle |
 |---|---|---|---|
-| Consume message rồi ghi **một** DB | DB transaction + unique `eventId` + JMS commit sau DB | Không lặp side effect trong DB dù message redeliver | Retry và DLQ; DB/JMS commit kết quả chưa rõ |
-| Ghi DB rồi phát event | **Transactional outbox** + relay | Không quên publish event đã được ghi nhận bền vững | Có thể phát event trùng; consumer idempotent |
-| Nhận JMS A rồi gửi JMS B, **không ghi DB** | Cùng transacted JMS Session | Receive/send thuộc một local JMS transaction | Provider/broker availability; upstream duplicates |
-| Đòi atomic JDBC + JMS vì ràng buộc kiến trúc | JTA/XA với 2PC và recovery | Atomic outcome giữa các XA resources tham gia | Chi phí vận hành, lock, in-doubt recovery |
-| Gửi email/call HTTP sau khi ghi DB | DB outbox + idempotent worker/external API | DB ghi được ý định thực hiện | Dịch vụ ngoài có thể thành công rồi client timeout |
-| Analytics chấp nhận xử lý lại | At-least-once + deterministic upsert | Kết quả cuối có thể hội tụ | Thứ tự, duplicate, rebuild/retention |
+| Consume message and write **one** DB | DB transaction + unique `eventId` + JMS commit after DB | No duplicate DB side effects even on message redelivery | Retries and DLQ; unknown DB/JMS commit outcome |
+| Write DB and emit event | **Transactional outbox** + relay | Never forget to publish an event durably recorded | May publish duplicate events; idempotent consumer |
+| Receive JMS A and send JMS B, **no DB write** | Same transacted JMS Session | Receive/send belong to one local JMS transaction | Provider/broker availability; upstream duplicates |
+| Atomic JDBC + JMS required by architectural constraint | JTA/XA with 2PC and recovery | Atomic outcome across participating XA resources | Operational overhead, locks, in-doubt recovery |
+| Send email/HTTP call after DB write | DB outbox + idempotent worker/external API | DB durably records execution intent | External service may succeed while client times out |
+| Analytics tolerating reprocessing | At-least-once + deterministic upsert | Final state can converge | Ordering, duplicates, rebuild/retention |
 
-**Định nghĩa đúng “exactly once”:** nhiều kiến trúc đạt được **“một lần tác dụng phụ có thể quan sát trong DB”** nhờ unique constraint, bất chấp message được giao nhiều lần. Điều đó khác với tuyên bố **mạng chỉ truyền message một lần** hoặc không bao giờ có duplicate publication.
+**Correct definition of “exactly once”:** many architectures achieve **“one observable side effect in the DB”** via unique constraints despite messages being delivered multiple times. That differs from claiming **the network delivers messages only once** or that duplicate publications never occur.
 
-## 10. Kiểm chứng bằng fault injection ở đúng ranh giới
+## 10. Verifying with Fault Injection at the Exact Boundaries
 
-Kiểm thử chỉ chạy thành công trong đường đi bình thường **không chứng minh** transaction giữa broker và DB an toàn. Cần cố tình tạo lỗi ngay trước/sau commit.
+Testing only the happy path **does not prove** transactions between broker and DB are safe. You must intentionally inject failures right before/after commit.
 
-### 10.1. Bộ bài tập thực hành
+### 10.1. Practice Exercise Matrix
 
-| Case | Điểm cắt lỗi | Kỳ vọng nếu thiết kế đúng |
+| Case | Fault Injection Point | Expectation if Designed Correctly |
 |---|---|---|
-| C1 | Consumer crash **trước DB commit** | DB không có side effect; JMS có thể redeliver |
-| C2 | Consumer crash **sau DB commit, trước JMS commit** | JMS redeliver; DB unique `eventId` ngăn side effect trùng |
-| C3 | Network rớt **khi JMS commit** | Client có thể không biết commit thành công; retry an toàn, không nhân đôi DB effect |
-| C4 | Consumer cố tình rollback 5 lần | Broker áp redelivery policy rồi chuyển DLQ theo cấu hình; không coi mọi retry là giao dịch DB mới |
-| P1 | Producer crash **sau DB commit, trước JMS publish** | Outbox còn record; relay phát sự kiện sau khi phục hồi |
-| P2 | Relay crash **sau JMS commit, trước outbox mark sent** | Publish lại có thể tạo duplicate; consumer dedupe theo `eventId` |
-| P3 | Hai relay cùng tranh một outbox row | Claim/lease/row locking ngăn xử lý đồng thời ngoài chính sách; retry vẫn được quản lý |
-| X1 | Với XA: kill coordinator ở prepare/commit | Recovery xử lý transaction in-doubt, không tùy tiện gọi local commit |
-| S1 | Spring listener có DB transaction, JMS local transaction | Quan sát thứ tự commit và chứng minh vẫn có cửa sổ redelivery |
+| C1 | Consumer crashes **before DB commit** | DB has no side effect; JMS may redeliver |
+| C2 | Consumer crashes **after DB commit, before JMS commit** | JMS redelivers; DB unique `eventId` prevents duplicate side effect |
+| C3 | Network drops **during JMS commit** | Client may not know commit succeeded; retry safely without doubling DB effect |
+| C4 | Consumer intentionally rolls back 5 times | Broker applies redelivery policy then moves to DLQ per config; does not treat every retry as a new DB transaction |
+| P1 | Producer crashes **after DB commit, before JMS publish** | Outbox keeps record; relay publishes event after recovery |
+| P2 | Relay crashes **after JMS commit, before outbox mark sent** | Republish may create duplicate; consumer dedupes by `eventId` |
+| P3 | Two relays contend for the same outbox row | Claim/lease/row locking prevents unauthorized concurrent processing; retries stay managed |
+| X1 | With XA: kill coordinator during prepare/commit | Recovery resolves in-doubt transactions, never arbitrarily calling local commit |
+| S1 | Spring listener with DB transaction and local JMS transaction | Observe commit order and demonstrate redelivery window still exists |
 
-### 10.2. Hướng dẫn tái hiện case C2
+### 10.2. Guide to Reproducing Case C2
 
-1. Tạo queue test `billing.commands` và làm sạch **theo quy trình test**; bật persistence.
-2. Gửi một message có `eventId=evt-42` và body `ORD-42`.
-3. Thêm một điểm dừng có kiểm soát **ngay sau `db.commit()` nhưng trước `session.commit()`** trong worker test.
-4. Kill JVM consumer; khởi động lại worker khác cùng queue.
-5. Đối chiếu: `invoice_requests` chỉ có **một row** cho `ORD-42`; `processed_events` chỉ có một khóa `(billing, evt-42)`; message được ack sau lần redelivery thành công.
-6. Ghi log `eventId`, `JMSRedelivered` và `JMSXDeliveryCount` khi provider hỗ trợ; không lấy delivery count làm bằng chứng một lần side effect.
+1. Create test queue `billing.commands` and clean it **per test procedure**; enable persistence.
+2. Send a message with `eventId=evt-42` and body `ORD-42`.
+3. Add a controlled pause **right after `db.commit()` and before `session.commit()`** in the test worker.
+4. Kill the consumer JVM; start another worker on the same queue.
+5. Verify: `invoice_requests` has only **one row** for `ORD-42`; `processed_events` has only one `(billing, evt-42)` key; message is acked after successful redelivery.
+6. Log `eventId`, `JMSRedelivered`, and `JMSXDeliveryCount` when supported by the provider; do not use delivery count as proof of single side effect.
 
-### 10.3. Hướng dẫn tái hiện case P2
+### 10.3. Guide to Reproducing Case P2
 
-1. Trong DB, ghi đơn hàng `PAID` và một outbox record `eventId=evt-99` cùng transaction.
-2. Cho relay publish event và JMS commit thành công.
-3. Kill relay trước khi nó cập nhật `published_at`.
-4. Khởi động lại relay, để nó phát lại outbox record.
-5. Consumer có thể nhận event lặp nhưng chỉ tạo **một side effect** nhờ unique `eventId`.
-6. Xác minh outbox cuối cùng được đánh dấu sent và không tồn đọng vô hạn.
+1. In the DB, write order `PAID` and an outbox record `eventId=evt-99` in the same transaction.
+2. Let the relay publish the event and commit JMS successfully.
+3. Kill the relay before it updates `published_at`.
+4. Restart the relay and let it republish the outbox record.
+5. The consumer may receive the event twice, yet produces only **one side effect** thanks to unique `eventId`.
+6. Verify the outbox is eventually marked sent and does not accumulate endlessly.
 
-**Không diễn tập kill/đầy disk trên production.** Dùng staging có database/broker riêng; ghi rõ phiên bản client, protocol, broker persistence, cấu hình retry và trạng thái queue/outbox.
+**Do not rehearse process kills or disk-full scenarios in production.** Use staging with isolated database/broker instances; document client versions, protocol, broker persistence, retry config, and queue/outbox state.
 
-## 11. Vận hành và đối soát sau lỗi
+## 11. Operations and Post-Failure Reconciliation
 
-Độ tin cậy không kết thúc ở `commit()`. Cần đo các trạng thái ở cả DB và broker:
+Reliability does not end at `commit()`. Monitor state in both DB and broker:
 
-| Nguồn | Chỉ số/đối soát | Mục đích |
+| Source | Metric/Reconciliation | Purpose |
 |---|---|---|
-| DB `processed_events` | Tỷ lệ duplicate `eventId`, lỗi unique conflict, số business effects | Chứng minh consumer idempotency |
-| DB `outbox_events` | Pending count, oldest pending age, retry attempts, stuck lease, published latency | Phát hiện DB đã commit nhưng event chưa ra broker |
-| JMS broker | Queue pending/delivering, commit/rollback, redelivery, DLQ count, disk pressure | Phát hiện lỗi delivery và consumer failure |
-| App logs/tracing | `eventId`, `JMSMessageID`, correlation/trace ID, DB commit phase, JMS commit phase | Nối một event qua nhiều lần gửi/nhận |
-| Reconciliation job | So sánh business transition với outbox/event và kết quả consumer | Tìm message bị kẹt, lỗi schema hoặc workflow bỏ sót |
+| DB `processed_events` | Duplicate `eventId` rate, unique conflict errors, business effect count | Prove consumer idempotency |
+| DB `outbox_events` | Pending count, oldest pending age, retry attempts, stuck leases, publish latency | Detect DB commits whose events haven't reached the broker |
+| JMS broker | Queue pending/delivering, commits/rollbacks, redeliveries, DLQ count, disk pressure | Detect delivery errors and consumer failures |
+| App logs/tracing | `eventId`, `JMSMessageID`, correlation/trace ID, DB commit phase, JMS commit phase | Correlate one event across sends/receives |
+| Reconciliation job | Compare business transitions with outbox/events and consumer outcomes | Find stuck messages, schema errors, or dropped workflows |
 
-Nếu DLQ có message, **đừng xóa hoặc redrive mù**. Kiểm tra lỗi SQL, schema, quyền hoặc business validation; bảo toàn `eventId` khi gửi lại để tránh side effect lặp. Các tiêu chí lưu giữ, mã hóa dữ liệu, TLS, ACL và quyền xem payload trong DLQ phải được áp giống đường message bình thường.
+If messages land in the DLQ, **do not blindly delete or redrive them**. Inspect SQL errors, schema errors, permissions, or business validation; preserve `eventId` when resending to avoid duplicate side effects. Retention, data encryption, TLS, ACLs, and payload access permissions in the DLQ must match the main message path.
 
-### 11.1. Một số lỗi review thường gặp
+### 11.1. Common Code Review Mistakes
 
-| Giả định sai | Thực tế |
+| False Assumption | Reality |
 |---|---|
-| “Đã bật `SESSION_TRANSACTED` nên DB và JMS commit cùng lúc” | JMS local transaction chỉ bao thao tác trong Session đó |
-| “Đổi thứ tự commit là có exactly-once” | DB-first có duplicate window; JMS-first có lost-work window |
-| “Gửi persistent message là consumer sẽ xử lý đúng một lần” | Persistence không thay DB idempotency hoặc consumer ack |
-| “Đánh dấu event đã xử lý trước khi gọi DB” | Crash có thể đánh dấu thành công nhưng business effect chưa có |
-| “Dùng `JMSMessageID` làm dedupe key xuyên outbox retry” | Republish có thể cấp JMSMessageID khác; cần `eventId` nghiệp vụ |
-| “`@Transactional` luôn bao cả JmsTemplate và JPA” | Phụ thuộc transaction manager/enlistment thực tế |
-| “Outbox nghĩa là broker không bao giờ nhận trùng” | Relay có thể publish lại sau JMS commit nhưng trước DB mark |
-| “XA không cần vận hành recovery” | 2PC có in-doubt state, transaction logs và yêu cầu recovery |
+| “`SESSION_TRANSACTED` is enabled, so DB and JMS commit together” | JMS local transaction only covers operations in that Session |
+| “Swapping commit order gives exactly-once” | DB-first has a duplicate window; JMS-first has a lost-work window |
+| “Sending persistent messages ensures the consumer processes once” | Persistence does not replace DB idempotency or consumer ack |
+| “Marking event processed before calling DB” | A crash can record success without creating the business effect |
+| “Using `JMSMessageID` as dedupe key across outbox retries” | Republishes may assign a different JMSMessageID; use business `eventId` |
+| “`@Transactional` always wraps both JmsTemplate and JPA” | Depends on the actual transaction manager/enlistment |
+| “Outbox means the broker never receives duplicates” | Relay can republish after JMS commit and before DB mark |
+| “XA needs no recovery operations” | 2PC has in-doubt states, transaction logs, and recovery requirements |
 
-## 12. Checklist quyết định trước production
+## 12. Pre-Production Decision Checklist
 
-- [ ] Đã chỉ rõ tài nguyên nào thuộc **JMS local transaction** và tài nguyên nào thuộc **DB transaction**.
-- [ ] Đã vẽ hai commit và các điểm crash giữa chúng cho cả consumer và producer.
-- [ ] Consumer DB-first có `eventId` bền vững và unique constraint cùng business side effect trong **một DB transaction**.
-- [ ] Message redelivery sau DB commit không gây tác dụng phụ trùng; test bằng kill JVM.
-- [ ] Nếu DB mutation phải phát event, đã có **outbox record** ghi cùng DB transaction.
-- [ ] Relay giữ `eventId` ổn định qua retry, xử lý commit outcome chưa rõ và có cơ chế claim/lease.
-- [ ] DLQ/retry được cấu hình và redrive bảo toàn ID; không rollback vô hạn với duplicate đã xử lý.
-- [ ] Với Spring, đã xác nhận `@Transactional` chọn đúng transaction manager và listener container sở hữu ack/commit.
-- [ ] Nếu chọn XA/JTA, đã chứng minh cả JDBC và JMS là XA resources, có recovery/failover tests.
-- [ ] Có metrics/outbox age, dedupe rate, JMS redelivery/DLQ và reconciliation job.
-- [ ] Đã phân biệt **nguyên tử giữa DB/JMS**, **độ bền của message**, **at-least-once delivery** và **một lần side effect nghiệp vụ**.
+- [ ] Clearly identified which resources belong to **JMS local transactions** and which belong to **DB transactions**.
+- [ ] Diagrammed both commits and the crash points between them for both consumers and producers.
+- [ ] DB-first consumers persist `eventId` with a unique constraint alongside business side effects in **one DB transaction**.
+- [ ] Message redelivery after DB commit causes no duplicate side effects; tested by killing the JVM.
+- [ ] When a DB mutation must emit an event, an **outbox record** is written in the same DB transaction.
+- [ ] Relays preserve stable `eventId` across retries, handle unknown commit outcomes, and use claim/lease mechanisms.
+- [ ] DLQ/retries are configured and redrive preserves IDs; processed duplicates do not roll back infinitely.
+- [ ] With Spring, verified `@Transactional` selects the right transaction manager and the listener container owns ack/commit.
+- [ ] If XA/JTA was chosen, verified both JDBC and JMS are XA resources, with recovery/failover tests.
+- [ ] Metrics exist for outbox age, dedupe rate, JMS redelivery/DLQ, and a reconciliation job.
+- [ ] Distinguished **DB/JMS atomicity**, **message durability**, **at-least-once delivery**, and **once-only business side effects**.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-1. [JMS `Session` API](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html) — local transacted Session, `commit`, `rollback` và acknowledgment.
-2. [Jakarta Messaging specification](https://jakarta.ee/specifications/messaging/3.1/) — phạm vi transaction và các yêu cầu của Messaging API hiện đại.
-3. [Jakarta Transactions specification](https://jakarta.ee/specifications/transactions/2.0/) — transaction manager, JTA/XA và phối hợp nhiều resource managers.
-4. [Apache ActiveMQ Classic — Message Redelivery and DLQ](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling) — xử lý lại message chưa được commit/ack.
-5. [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html) — redelivery và dead-letter address.
-6. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html) — listener containers, transacted sessions và transaction management.
-7. [Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox.html) — ghi state và ý định phát event trong cùng DB transaction.
+1. [JMS `Session` API](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html) — local transacted Session, `commit`, `rollback`, and acknowledgment.
+2. [Jakarta Messaging specification](https://jakarta.ee/specifications/messaging/3.1/) — transaction scope and requirements of the modern Messaging API.
+3. [Jakarta Transactions specification](https://jakarta.ee/specifications/transactions/2.0/) — transaction manager, JTA/XA, and coordinating multiple resource managers.
+4. [Apache ActiveMQ Classic — Message Redelivery and DLQ](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling) — reprocessing uncommitted/unacked messages.
+5. [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html) — redelivery and dead-letter addresses.
+6. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html) — listener containers, transacted sessions, and transaction management.
+7. [Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox.html) — persisting state and publish intent in the same DB transaction.
 
-> **Ghi nhớ:** `JMS Session commit` và `JDBC Connection commit` là **hai giao dịch local độc lập**. Với consumer ghi một database, dùng **DB-first + idempotent side effect + JMS ack sau**; với producer cập nhật DB rồi phát event, dùng **transactional outbox**; chỉ dùng **XA/JTA** khi thực sự cần nguyên tử giữa hai resource và có khả năng vận hành recovery. Cách chứng minh đúng đắn là thử crash giữa hai commit, không phải chỉ kiểm tra đường chạy thành công.
+> **Remember:** `JMS Session commit` and `JDBC Connection commit` are **two independent local transactions**. For a consumer writing to one database, use **DB-first + idempotent side effects + JMS ack afterward**; for a producer updating a DB and emitting events, use **transactional outbox**; only use **XA/JTA** when true atomicity across two resources is required and you can operate recovery. The proper way to prove correctness is crash testing between the two commits, not just testing the happy path.

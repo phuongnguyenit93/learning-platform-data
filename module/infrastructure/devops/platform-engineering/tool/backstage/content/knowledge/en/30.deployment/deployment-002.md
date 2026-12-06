@@ -1,38 +1,38 @@
-# Đóng gói Docker image theo hướng dẫn cho ứng dụng đang sử dụng
+# Packaging a Docker Image for Your Current Application
 
-## 1. Mục tiêu đóng gói Backstage thành Docker image
+## 1. Objective of packaging Backstage into a Docker image
 
-Docker image là artifact triển khai của một Backstage app. Image cần chứa backend đã được build, frontend bundle mà backend phục vụ, các production dependencies và những file cấu hình không bí mật cần thiết ở runtime. Khi image được build và kiểm tra, cùng một artifact có thể được đưa qua các môi trường sandbox, staging và production bằng cấu hình runtime tương ứng.
+A Docker image is the deployment artifact of a Backstage app. The image needs to contain the built backend, the frontend bundle served by the backend, production dependencies, and non-secret configuration files needed at runtime. Once built and verified, the same artifact can be promoted through sandbox, staging, and production environments using the corresponding runtime configuration.
 
-Trong module **DEVOPS_BACKSTAGE**, mục tiêu của bài này là đóng gói đúng ứng dụng Backstage đang sử dụng. Mỗi app có thể có phiên bản Node.js, Yarn, plugin, workspace, Dockerfile và build scripts khác nhau. Vì vậy, Dockerfile được tạo cùng app và cấu hình package hiện tại là điểm xuất phát; ví dụ trong tài liệu Backstage dùng để giải thích quy trình và các phần cần điều chỉnh.
+In the **DEVOPS_BACKSTAGE** module, the goal of this lesson is to package the exact Backstage application you are using. Each app may have different Node.js versions, Yarn versions, plugins, workspaces, Dockerfiles, and build scripts. Therefore, the Dockerfile generated with the app and the current package configuration are the starting point; examples from Backstage documentation serve to explain the workflow and areas that may need adjustment.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định những file và artifact cần cho Docker build.
-- Build frontend/backend bundle theo đúng workspace và phiên bản Node.js.
-- Sử dụng Dockerfile tại `packages/backend/Dockerfile` với build context ở root repository.
-- Hiểu `skeleton.tar.gz`, `bundle.tar.gz` và cách cài production dependencies.
-- Cấu hình `.dockerignore` để tránh gửi dữ liệu thừa hoặc secret vào build context.
-- Build, chạy thử, gắn tag và đẩy image lên registry.
-- Kiểm tra cấu hình runtime, database, authentication và các lỗi thường gặp.
+- Identify the files and artifacts required for a Docker build.
+- Build frontend/backend bundles matching the workspace and Node.js version.
+- Use the Dockerfile at `packages/backend/Dockerfile` with the repository root as the build context.
+- Understand `skeleton.tar.gz`, `bundle.tar.gz`, and how production dependencies are installed.
+- Configure `.dockerignore` to avoid sending unnecessary data or secrets into the build context.
+- Build, test locally, tag, and push images to a registry.
+- Verify runtime configuration, database, authentication, and troubleshoot common errors.
 
-## 2. Phân biệt source code, Docker image và container
+## 2. Distinguishing source code, Docker image, and container
 
-Ba khái niệm cần được phân biệt:
+Three concepts must be distinguished:
 
-| Khái niệm | Nội dung | Vai trò |
+| Concept | Contents | Role |
 | --- | --- | --- |
-| Source repository | TypeScript/React, plugin, config, package manifests và lockfile | Đầu vào cho build |
-| Docker image | Backend bundle, frontend assets, production dependencies và runtime files | Artifact bất biến để phát hành |
-| Container | Một instance đang chạy từ image với runtime config, network và storage | Đơn vị chạy ứng dụng |
+| Source repository | TypeScript/React, plugins, config, package manifests, and lockfile | Input to the build |
+| Docker image | Backend bundle, frontend assets, production dependencies, and runtime files | Immutable artifact for release |
+| Container | A running instance from an image with runtime config, network, and storage | Application runtime unit |
 
-Docker image không phải là bản sao nguyên repository. Image production không cần source code, test fixtures, dev dependencies hoặc toàn bộ cache của quá trình phát triển. Nó cần đúng những gì process backend cần để khởi động và phục vụ frontend/API.
+A Docker image is not a raw copy of the repository. A production image does not need source code, test fixtures, dev dependencies, or full development caches. It needs precisely what the backend process requires to start up and serve the frontend/APIs.
 
-Một image có thể tạo nhiều container. Mỗi container có thể dùng cấu hình môi trường và secret khác nhau mà không cần build image mới, miễn là các biến cấu hình được thiết kế để nhận tại runtime.
+One image can spawn multiple containers. Each container can use different environment variables and secrets without rebuilding the image, provided configuration variables are designed to be resolved at runtime.
 
-## 3. Quy trình tổng thể
+## 3. Overall workflow
 
-Backstage khuyến nghị host build cho phần lớn ứng dụng: cài dependencies và build bundle trên máy build hoặc CI runner, sau đó Docker chỉ đóng gói artifact. Cách này thường nhanh hơn và tận dụng cache dependencies tốt hơn.
+Backstage recommends a host build for most applications: install dependencies and build the bundle on the build machine or CI runner, then have Docker solely package the artifacts. This approach is typically faster and leverages dependency caching better.
 
 ~~~mermaid
 flowchart TD
@@ -48,35 +48,35 @@ flowchart TD
     REG --> DEPLOY[Deploy same image with runtime config]
 ~~~
 
-Quy trình chuẩn gồm:
+Standard workflow:
 
-1. Chuẩn bị Node.js, Corepack/Yarn và Docker.
-2. Cài dependencies đúng theo lockfile.
-3. Tạo type definitions.
-4. Build backend package để sinh bundle.
-5. Build Docker image với đúng Dockerfile và build context.
-6. Chạy container để xác minh startup và HTTP access.
-7. Gắn tag có thể truy vết và push image lên registry.
+1. Prepare Node.js, Corepack/Yarn, and Docker.
+2. Install dependencies strictly per the lockfile.
+3. Generate type definitions.
+4. Build the backend package to produce the bundle.
+5. Build the Docker image using the right Dockerfile and build context.
+6. Run the container to verify startup and HTTP access.
+7. Tag with a traceable identifier and push the image to the registry.
 
-Không nên bỏ qua bước kiểm tra image sau build. Một Docker build thành công chỉ chứng minh các layer được tạo; nó chưa chứng minh app kết nối được database, đăng nhập được hoặc các plugin tích hợp hoạt động.
+Do not skip verifying the image after building. A successful Docker build only proves the layers were created; it does not prove the app can connect to the database, sign in, or operate integrated plugins.
 
-## 4. Điều kiện tiên quyết của ứng dụng
+## 4. Application prerequisites
 
-Trước khi đóng gói cho production, cần có:
+Before packaging for production, you need:
 
-- Backstage app đã được tạo và chạy được trong môi trường phát triển.
-- Backend có plugin cần thiết và frontend đã được build.
-- Một authentication provider phù hợp với tổ chức.
-- Database production, thường là PostgreSQL, có thể truy cập từ môi trường chạy container.
-- Các file cấu hình production đã được kiểm tra.
-- Docker engine/BuildKit và quyền truy cập registry.
-- Quy trình cấp secret runtime cho container.
+- A Backstage app created and running in the development environment.
+- A backend with required plugins and a built frontend.
+- An authentication provider suited to the organization.
+- A production database, usually PostgreSQL, reachable from the container runtime environment.
+- Reviewed production configuration files.
+- Docker engine/BuildKit and registry access permissions.
+- A process for supplying runtime secrets to containers.
 
-Guest authentication provider mặc định chỉ phù hợp để phát triển. Tài liệu Docker của Backstage khuyến nghị cấu hình authentication provider thật trước khi chạy app trong container. Tương tự, production deployment cần database phù hợp và được quản lý; không nên dùng SQLite local như database dùng chung cho nhiều replicas.
+The default Guest authentication provider is only suitable for development. Backstage's Docker documentation recommends configuring a real authentication provider before running the app in a container. Likewise, a production deployment needs a proper managed database; do not use local SQLite as a shared database across multiple replicas.
 
-## 5. Xác định các file đóng gói của app hiện tại
+## 5. Identifying packaging files in the current app
 
-App được tạo bằng `@backstage/create-app` thường có cấu trúc gần như:
+An app created with `@backstage/create-app` typically has a structure like:
 
 ~~~text
 backstage-app/
@@ -96,34 +96,34 @@ backstage-app/
       src/
 ~~~
 
-Các file quan trọng:
+Key files:
 
-| File/thư mục | Tác dụng trong build |
+| File/directory | Role in build |
 | --- | --- |
-| `package.json` | Khai báo scripts, workspace và dependencies |
-| `yarn.lock` | Khóa phiên bản dependencies |
-| `.yarn`, `.yarnrc.yml` | Cấu hình Yarn được workspace sử dụng |
-| `backstage.json` | Metadata/manifest của Backstage app |
-| `packages/backend/Dockerfile` | Đóng gói backend bundle thành image |
-| `packages/backend/dist/` | Artifact được tạo sau backend build |
-| `app-config*.yaml` | Cấu hình được Dockerfile đưa vào image theo mẫu mặc định |
-| `.dockerignore` | Giới hạn dữ liệu gửi vào Docker build context |
+| `package.json` | Declares scripts, workspaces, and dependencies |
+| `yarn.lock` | Locks dependency versions |
+| `.yarn`, `.yarnrc.yml` | Yarn configuration used by the workspace |
+| `backstage.json` | Metadata/manifest of the Backstage app |
+| `packages/backend/Dockerfile` | Packages the backend bundle into an image |
+| `packages/backend/dist/` | Artifacts produced after the backend build |
+| `app-config*.yaml` | Configurations copied into the image per the default template |
+| `.dockerignore` | Limits data sent to the Docker build context |
 
-Tên scripts và vị trí file có thể khác nếu app đã được tùy chỉnh hoặc nâng cấp từ cấu trúc cũ. Kiểm tra `scripts` trong root `package.json` và Dockerfile hiện có của app trước khi chọn lệnh build. Không tạo một Dockerfile mới chỉ vì ví dụ trên tài liệu có vài dòng khác với app.
+Script names and file locations may differ if the app has been customized or upgraded from an older structure. Inspect `scripts` in the root `package.json` and the app's existing Dockerfile before choosing build commands. Do not create a new Dockerfile just because documentation examples differ by a few lines from your app.
 
-## 6. Đồng bộ Node.js giữa build host và Docker image
+## 6. Aligning Node.js between the build host and Docker image
 
-Native Node.js modules có thể được biên dịch theo ABI và môi trường của Node.js đang dùng. Nếu build bundle trên Node.js khác major version với Node.js trong image, module native có thể lỗi khi container khởi động.
+Native Node.js modules can be compiled against the ABI and environment of the active Node.js version. If you build the bundle on a different major Node.js version than the one inside the image, native modules may fail when the container starts.
 
-Dockerfile mẫu hiện hành của Backstage dùng base image Node.js 24 trên Debian Trixie, ví dụ:
+Backstage's current sample Dockerfile uses a Node.js 24 base image on Debian Trixie, for example:
 
 ~~~dockerfile
 FROM node:24-trixie-slim
 ~~~
 
-Đây là ví dụ theo tài liệu hiện hành, không phải yêu cầu buộc mọi Backstage app phải dùng Node.js 24. Hãy đọc dòng `FROM` trong Dockerfile của chính app, sau đó dùng cùng major version và môi trường tương thích trên host/CI runner.
+This is an example from current documentation, not a requirement forcing every Backstage app to use Node.js 24. Read the `FROM` line in your own app's Dockerfile, then use the same major version and compatible environment on the host/CI runner.
 
-Kiểm tra môi trường build:
+Check the build environment:
 
 ~~~bash
 node --version
@@ -131,54 +131,54 @@ yarn --version
 docker version
 ~~~
 
-Nếu thay Node.js base image, hãy kiểm tra lại native dependencies, BuildKit cache và toàn bộ image smoke test. Không dùng tag base image khác major version một cách tùy tiện.
+If changing the Node.js base image, re-verify native dependencies, BuildKit caching, and the full image smoke test. Do not change the base image major version tag arbitrarily.
 
-## 7. Cài dependencies theo lockfile
+## 7. Installing dependencies per lockfile
 
-Chạy các lệnh từ root repository, nơi có root `package.json` và `yarn.lock`:
+Run commands from the repository root, where the root `package.json` and `yarn.lock` live:
 
 ~~~bash
 yarn install --immutable
 ~~~
 
-`--immutable` yêu cầu Yarn không tự sửa lockfile khi quá trình cài đặt diễn ra. Nếu lockfile không khớp manifest, lệnh thất bại để báo rằng dependency state cần được cập nhật có chủ đích.
+`--immutable` instructs Yarn not to modify the lockfile during installation. If the lockfile does not match the manifests, the command fails to signal that the dependency state must be updated intentionally.
 
-Trong CI, dùng lockfile là điều kiện để các lần build có thể tái lập. Tránh dùng `yarn install` không có kiểm soát phiên bản hoặc sửa lockfile ngầm trong Docker build.
+In CI, using the lockfile is essential for reproducible builds. Avoid running `yarn install` without version control or silently modifying the lockfile during a Docker build.
 
-## 8. Tạo TypeScript definitions
+## 8. Generating TypeScript definitions
 
-Chạy:
+Run:
 
 ~~~bash
 yarn tsc
 ~~~
 
-Backstage dùng type definitions được sinh ra ở root, thường nằm trong `dist-types/`, khi build các package. Vì vậy, bước này phải hoàn tất trước khi build backend bundle theo host-build flow.
+Backstage uses type definitions generated at the root, typically in `dist-types/`, when building packages. Therefore, this step must finish before building the backend bundle in the host-build flow.
 
-Trong CI nghiêm ngặt, có thể dùng:
+In strict CI, you can use:
 
 ~~~bash
 yarn tsc:full
 ~~~
 
-Lệnh `tsc:full` thường thực hiện type check đầy đủ, không dựa vào incremental cache. Dùng script thực tế được khai báo trong app và workflow CI của tổ chức.
+`tsc:full` typically performs a full type check without relying on incremental caches. Use the actual scripts declared in your app and your organization's CI workflow.
 
-## 9. Build backend bundle
+## 9. Building the backend bundle
 
-Sau khi dependencies và type definitions sẵn sàng:
+Once dependencies and type definitions are ready:
 
 ~~~bash
 yarn build:backend
 ~~~
 
-Trong app được tạo theo template Backstage, script này gọi build backend workspace. Artifact được sinh trong `packages/backend/dist/`, gồm các gói cần cho runtime như:
+In an app created from the Backstage template, this script invokes the backend workspace build. Artifacts are generated in `packages/backend/dist/`, containing the archives needed for runtime such as:
 
-- `skeleton.tar.gz`: cấu trúc package manifests cần để cài dependencies production.
-- `bundle.tar.gz`: backend code và các package đã được build/bundle.
+- `skeleton.tar.gz`: package manifest structure needed to install production dependencies.
+- `bundle.tar.gz`: built/bundled backend code and packages.
 
-Một số app dùng script `yarn build:all` để build toàn bộ packages, bao gồm backend. Đây là lệnh được CI guide của Backstage sử dụng. Nếu dùng `build:all`, xác nhận backend bundle đã được tạo trước khi chạy Docker build.
+Some apps use the `yarn build:all` script to build all packages, including the backend. This is the command used in Backstage's CI guide. If using `build:all`, confirm the backend bundle has been created before running Docker build.
 
-Kiểm tra thư mục output:
+Check the output directory:
 
 ~~~text
 packages/backend/dist/
@@ -186,24 +186,24 @@ packages/backend/dist/
   bundle.tar.gz
 ~~~
 
-Nếu thiếu một trong hai artifact, Dockerfile mẫu sẽ không có đầu vào cần thiết. Hãy kiểm tra build log và script build của backend package.
+If either artifact is missing, the sample Dockerfile will lack required inputs. Inspect the build logs and the backend package's build script.
 
-## 10. Hiểu skeleton và bundle
+## 10. Understanding skeleton and bundle
 
-Hai archive có mục đích khác nhau:
+The two archives serve different purposes:
 
-| Archive | Nội dung | Dùng ở bước nào |
+| Archive | Contents | Used in which step |
 | --- | --- | --- |
-| `skeleton.tar.gz` | Cây package và các `package.json` cần cho production install | Cài dependencies, tận dụng Docker layer cache |
-| `bundle.tar.gz` | Code đã build và cấu trúc runtime của backend | Copy vào final image để chạy ứng dụng |
+| `skeleton.tar.gz` | Package tree and `package.json` files needed for production install | Installing dependencies, leveraging Docker layer cache |
+| `bundle.tar.gz` | Built code and backend runtime structure | Copied into the final image to run the application |
 
-Dockerfile giải nén skeleton trước, sau đó chạy Yarn production focus. Khi manifest không thay đổi, layer cài dependencies có thể được cache dù source code thay đổi. Sau đó Dockerfile copy bundle mới vào image.
+The Dockerfile extracts the skeleton first, then runs Yarn production focus. When manifests do not change, the dependency installation layer can be cached even when source code changes. Afterward, the Dockerfile copies the new bundle into the image.
 
-Thiết kế này giúp giảm thời gian build và không đưa toàn bộ source/dev dependencies vào final image. Nếu app có plugin export binary riêng, cần xem hướng dẫn Docker của Backstage về việc đưa các file binary cần thiết vào production install; skeleton chỉ chứa package manifests.
+This design reduces build time and avoids placing all source code and dev dependencies into the final image. If the app has plugins exporting custom binaries, check Backstage's Docker guide on including required binary files in the production install; the skeleton only contains package manifests.
 
-## 11. Dockerfile mặc định của Backstage làm gì?
+## 11. What does Backstage's default Dockerfile do?
 
-Dockerfile tại `packages/backend/Dockerfile` được tạo cùng app. Các phần chính thường gồm:
+The Dockerfile at `packages/backend/Dockerfile` is scaffolded with the app. Its main parts typically include:
 
 ~~~dockerfile
 FROM node:24-trixie-slim
@@ -228,57 +228,57 @@ RUN tar xzf bundle.tar.gz && rm bundle.tar.gz
 CMD ["node", "packages/backend", "--config", "app-config.yaml", "--config", "app-config.production.yaml"]
 ~~~
 
-Đây là trích đoạn giải thích cấu trúc, không phải Dockerfile hoàn chỉnh để thay thế file của app. Dockerfile thực tế có thể cài system libraries, dùng BuildKit cache mount, copy thêm examples hoặc runtime files.
+This is an illustrative excerpt explaining structure, not a complete Dockerfile meant to replace your app's file. The actual Dockerfile may install system libraries, use BuildKit cache mounts, or copy additional examples or runtime files.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Base image cung cấp Node.js runtime.
-- `NODE_ENV=production` chuyển dependencies và runtime sang chế độ production.
-- User `node` giảm quyền của process.
-- Skeleton được copy và giải nén trước khi cài dependencies.
-- `yarn workspaces focus --all --production` cài các production workspaces cần thiết.
-- Bundle và app config được đưa vào image.
-- `CMD` khởi động backend và nạp cả config mặc định lẫn production config.
+- The base image provides the Node.js runtime.
+- `NODE_ENV=production` switches dependencies and runtime to production mode.
+- The `node` user lowers process privileges.
+- The skeleton is copied and extracted before installing dependencies.
+- `yarn workspaces focus --all --production` installs the required production workspaces.
+- The bundle and app configs are placed into the image.
+- `CMD` starts the backend and loads both default and production configs.
 
-## 12. Quyền file và BuildKit
+## 12. File permissions and BuildKit
 
-Dockerfile mặc định dùng `USER node` và `COPY --chown=node:node` để process không cần chạy bằng root. Đây là lựa chọn tốt cho image production.
+The default Dockerfile uses `USER node` and `COPY --chown=node:node` so the process does not need to run as root. This is a good practice for production images.
 
-Nếu gặp lỗi:
+If you encounter the error:
 
 ~~~text
 can't create directory 'packages/': Permission denied
 ~~~
 
-hãy kiểm tra BuildKit có được bật hay không và các thư mục trong image có owner đúng không. Trên môi trường Docker hỗ trợ BuildKit, có thể build với:
+check whether BuildKit is enabled and whether directories inside the image have proper ownership. On Docker environments supporting BuildKit, you can build with:
 
 ~~~bash
 DOCKER_BUILDKIT=1 docker image build . -f packages/backend/Dockerfile --tag backstage:local
 ~~~
 
-Trên Windows PowerShell, cách đặt biến môi trường khác cú pháp shell Linux; hãy dùng cấu hình BuildKit của Docker Desktop hoặc cú pháp PowerShell phù hợp. Không sửa quyền toàn bộ filesystem thành writable cho root chỉ để che lỗi ownership.
+On Windows PowerShell, setting environment variables differs from Linux shell syntax; use Docker Desktop's BuildKit setting or appropriate PowerShell syntax. Do not make the entire filesystem root-writable just to mask ownership errors.
 
-## 13. Chọn đúng Docker build context
+## 13. Choosing the right Docker build context
 
-Đây là lỗi phổ biến khi mới đóng gói Backstage. Dockerfile nằm trong `packages/backend/` nhưng build context phải là root repository:
+This is a common mistake when first packaging Backstage. The Dockerfile lives in `packages/backend/`, but the build context must be the repository root:
 
 ~~~bash
 docker image build . -f packages/backend/Dockerfile --tag backstage:local
 ~~~
 
-Trong lệnh này:
+In this command:
 
-- `.` cuối lệnh là build context, tức root repository.
-- `-f packages/backend/Dockerfile` chỉ định Dockerfile cần dùng.
-- `--tag backstage:local` đặt tên image đầu ra.
+- The trailing `.` is the build context, i.e., the repository root.
+- `-f packages/backend/Dockerfile` specifies which Dockerfile to use.
+- `--tag backstage:local` names the output image.
 
-Dockerfile cần truy cập root `package.json`, `yarn.lock`, `.yarn`, `.yarnrc.yml` và có thể cả `.npmrc`. Nếu dùng `packages/backend` làm context, các file root nằm ngoài context và lệnh `COPY` sẽ thất bại.
+The Dockerfile needs access to the root `package.json`, `yarn.lock`, `.yarn`, `.yarnrc.yml`, and possibly `.npmrc`. If you use `packages/backend` as the context, root files sit outside the context and `COPY` commands will fail.
 
-Không nhầm vị trí Dockerfile với build context. Chúng là hai tham số độc lập.
+Do not confuse the Dockerfile location with the build context. They are two independent parameters.
 
-## 14. Cấu hình .dockerignore cho host build
+## 14. Configuring .dockerignore for host builds
 
-`.dockerignore` ở root repository loại bỏ các file không cần gửi cho Docker daemon. Template create-app thường có cấu hình tương tự:
+`.dockerignore` at the repository root excludes files that do not need to be sent to the Docker daemon. The create-app template typically has a configuration like:
 
 ~~~text
 .git
@@ -291,77 +291,77 @@ plugins
 *.local.yaml
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Không gửi Git history.
-- Không gửi Yarn cache và install state.
-- Không gửi node_modules trên host.
-- Không gửi source/package folders đã được đóng gói trong backend bundle của host build.
-- Không gửi file cấu hình local có thể chứa dữ liệu môi trường hoặc secret.
+- Do not send Git history.
+- Do not send Yarn cache and install state.
+- Do not send host `node_modules`.
+- Do not send source/package folders already packaged inside the host-built backend bundle.
+- Do not send local config files that may contain environment data or secrets.
 
-Nếu app có asset hoặc file runtime riêng cần copy bằng Dockerfile, kiểm tra chúng không bị ignore. Đừng thêm một pattern rộng mà không xem tác động tới các file cần cho build. Nếu workspace có file secret local khác, bổ sung pattern tương ứng, ví dụ `.env*`, `*.pem`, `*.key` hoặc thư mục secrets không cần cho build. Các pattern này cần được rà soát cùng các lệnh COPY thực tế.
+If your app has custom assets or runtime files that must be copied by the Dockerfile, verify they are not ignored. Do not add broad patterns without checking their impact on files needed by the build. If the workspace has other local secret files, add corresponding patterns such as `.env*`, `*.pem`, `*.key`, or secret directories not needed for the build. Review these patterns alongside the actual `COPY` commands.
 
-Host-build ignore và multi-stage-build ignore khác nhau. Multi-stage build cần source code của các package để build bên trong Docker; vì thế không được áp dụng nguyên danh sách ignore của host build.
+A host-build ignore list differs from a multi-stage-build ignore list. A multi-stage build needs package source code to build inside Docker; therefore, never apply the host-build ignore list verbatim.
 
-## 15. Đóng gói Docker image
+## 15. Building the Docker image
 
-Sau khi build backend thành công, chạy từ root repository:
+After a successful backend build, run from the repository root:
 
 ~~~bash
 docker image build . -f packages/backend/Dockerfile --tag backstage:local
 ~~~
 
-Docker đọc build context, thực hiện các lệnh trong Dockerfile, cài production dependencies và tạo image. Tag `backstage:local` phù hợp cho kiểm tra tại máy; trước khi phát hành, dùng tag có version hoặc commit SHA.
+Docker reads the build context, executes the Dockerfile instructions, installs production dependencies, and creates the image. The `backstage:local` tag works well for local testing; before releasing, use a tag with a version or commit SHA.
 
-Để xem log chi tiết:
+To see detailed logs:
 
 ~~~bash
 docker image build . -f packages/backend/Dockerfile --tag backstage:local --progress=plain
 ~~~
 
-Nếu nghi ngờ cache đang giữ layer lỗi:
+If you suspect cache is holding a broken layer:
 
 ~~~bash
 docker image build . -f packages/backend/Dockerfile --tag backstage:local --progress=plain --no-cache
 ~~~
 
-`--no-cache` buộc Docker build lại các layer thay vì dùng cache. Không cần bật thường xuyên vì có thể làm build chậm đáng kể.
+`--no-cache` forces Docker to rebuild layers instead of reusing cache. Do not enable it routinely as it can significantly slow down builds.
 
-## 16. Chạy thử image local
+## 16. Testing the image locally
 
-Sau khi build:
+After building:
 
 ~~~bash
 docker run --rm --name backstage-local -p 7007:7007 backstage:local
 ~~~
 
-Nếu image cần biến môi trường runtime, truyền chúng bằng cơ chế local phù hợp, ví dụ file env chỉ dành cho máy kiểm thử:
+If the image needs runtime environment variables, pass them using a local-appropriate mechanism, such as an env file strictly for a test machine:
 
 ~~~bash
 docker run --rm --name backstage-local -p 7007:7007 --env-file .env.e2e backstage:local
 ~~~
 
-File `.env.e2e` phải nằm ngoài source control và không được copy vào image. Với production, cấp secret qua secret manager hoặc cơ chế secret của nền tảng container.
+`.env.e2e` must remain outside source control and must not be copied into the image. In production, supply secrets via a secret manager or the container platform's secret mechanism.
 
-Mở:
+Open:
 
 ~~~text
 http://localhost:7007
 ~~~
 
-Xem log khởi động và kiểm tra trang portal, backend API, authentication và database. Nếu container thoát ngay, xem exit code và log trước khi thay đổi Dockerfile.
+Inspect startup logs and verify the portal page, backend APIs, authentication, and database. If the container exits immediately, inspect the exit code and logs before modifying the Dockerfile.
 
-## 17. Cấu hình runtime và app-config.production.yaml
+## 17. Runtime configuration and app-config.production.yaml
 
-Dockerfile mặc định chạy backend với:
+The default Dockerfile runs the backend with:
 
 ~~~bash
 node packages/backend --config app-config.yaml --config app-config.production.yaml
 ~~~
 
-Do đó image cần có các file cấu hình được tham chiếu. Config production nên chứa cấu trúc và biến môi trường reference, còn secret thật được inject lúc container chạy.
+Thus the image must contain the referenced configuration files. Production config should hold structure and environment variable references, while real secrets are injected when the container runs.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ~~~yaml
 app:
@@ -385,85 +385,85 @@ auth:
   environment: production
 ~~~
 
-Đây là ví dụ về cách tham chiếu biến; schema cụ thể của database, TLS, auth provider và plugin cần theo cấu hình của app. Kiểm tra bằng Config Schema của Backstage trước khi deploy.
+This is an example of variable referencing; exact schemas for database, TLS, auth providers, and plugins must follow your app's configuration. Validate with Backstage's Config Schema before deploying.
 
-Một image nên được tái sử dụng giữa các môi trường. Khác biệt môi trường nằm trong config/secret runtime, không nằm trong source code hoặc image tag được build riêng chỉ vì có mật khẩu khác.
+One image should be reused across environments. Environment differences belong in runtime config/secrets, not in source code or separately built image tags differing only by passwords.
 
-## 18. Không đưa secret vào image
+## 18. Do not bake secrets into the image
 
-Docker image có thể được tải xuống, kiểm tra layer và lưu trong registry. Bất kỳ secret nào được copy vào image đều có thể bị lộ cho người có quyền pull hoặc inspect image.
+Docker images can be pulled, have their layers inspected, and be stored in registries. Any secret copied into an image can be exposed to anyone with permission to pull or inspect the image.
 
-Không đưa các giá trị sau vào Docker build:
+Do not include the following in a Docker build:
 
-- GitHub/GitLab access token.
-- OAuth client secret.
-- Database password.
-- Kubernetes service account token.
-- Signing key hoặc private key.
-- Credential của cloud/storage provider.
+- GitHub/GitLab access tokens.
+- OAuth client secrets.
+- Database passwords.
+- Kubernetes service account tokens.
+- Signing keys or private keys.
+- Cloud/storage provider credentials.
 
-Không dùng Dockerfile `ARG` hoặc `ENV` để truyền secret build-time. Không commit secret trong `app-config.production.yaml`, file env, build args hoặc script.
+Do not use Dockerfile `ARG` or `ENV` to pass build-time secrets. Do not commit secrets in `app-config.production.yaml`, env files, build args, or scripts.
 
-Hãy dùng environment variable reference trong config và cấp giá trị qua secret manager, Kubernetes Secret, container platform secret hoặc CI/CD deployment environment. Kiểm tra log và Docker build context để chắc chắn secret không bị gửi vào daemon.
+Use environment variable references in config and supply values via a secret manager, Kubernetes Secrets, container platform secrets, or the CI/CD deployment environment. Check logs and the Docker build context to make sure secrets are not sent to the daemon.
 
-Lưu ý Dockerfile mặc định có thể dùng wildcard `COPY app-config*.yaml`. Kiểm tra tất cả file khớp wildcard trước khi build; chỉ giữ các file cấu hình an toàn để đưa vào image. `.dockerignore` mặc định loại `*.local.yaml`, nhưng không tự động nhận diện mọi loại file secret khác.
+Note that the default Dockerfile may use the wildcard `COPY app-config*.yaml`. Check every file matching the wildcard before building; keep only safe configuration files for inclusion in the image. The default `.dockerignore` excludes `*.local.yaml`, but does not automatically detect every other type of secret file.
 
-## 19. Database và authentication trong production
+## 19. Database and authentication in production
 
-Docker image chỉ đóng gói ứng dụng; nó không tự tạo database production hoặc identity provider. Trước khi triển khai:
+The Docker image only packages the application; it does not provision a production database or identity provider. Before deploying:
 
-- Provision PostgreSQL hoặc database được Backstage hỗ trợ cho workload.
-- Cấp database user với quyền tối thiểu cần thiết.
-- Cấu hình network/TLS từ container tới database.
-- Cấu hình auth provider production và callback URL đúng domain.
-- Cấp OAuth client ID/secret ở runtime.
-- Cấu hình app/backend base URL và CORS đúng môi trường.
+- Provision PostgreSQL or a Backstage-supported database for the workload.
+- Grant the database user least-privilege permissions.
+- Configure networking/TLS from the container to the database.
+- Configure a production auth provider and callback URL for the right domain.
+- Supply the OAuth client ID/secret at runtime.
+- Configure app/backend base URLs and CORS for the target environment.
 
-Không để mỗi replica dùng một SQLite file cục bộ nếu cần dữ liệu dùng chung hoặc scale nhiều replicas. Container filesystem có thể ephemeral và không phải nơi lưu trữ dữ liệu Catalog lâu dài.
+Do not let each replica use a local SQLite file if shared data or multi-replica scaling is needed. Container filesystems can be ephemeral and are not suitable for long-term Catalog data storage.
 
-## 20. Native dependencies và SQLite
+## 20. Native dependencies and SQLite
 
-Dockerfile mặc định của Backstage có thể cài `libsqlite3-dev` để hỗ trợ `better-sqlite3`. Nếu ứng dụng không dùng SQLite trong image, có thể bỏ phần cài system library tương ứng và chuyển `better-sqlite3` sang `devDependencies` theo hướng dẫn của Backstage.
+Backstage's default Dockerfile may install `libsqlite3-dev` to support `better-sqlite3`. If the application does not use SQLite inside the image, you can remove the corresponding system library installation and move `better-sqlite3` to `devDependencies` per Backstage's guide.
 
-Nếu app vẫn dùng SQLite runtime, không bỏ thư viện native chỉ để giảm image size; backend sẽ lỗi khi load module hoặc kết nối database.
+If the app still uses SQLite at runtime, do not remove the native library just to shrink image size; the backend will fail when loading the module or connecting to the database.
 
-Với native dependencies:
+For native dependencies:
 
-- Build và runtime cần Node.js ABI tương thích.
-- Build image đúng kiến trúc CPU đích.
-- Cài runtime libraries mà binary cần.
-- Test khởi động container trong cùng loại architecture với production.
-- Không copy node_modules build trên Windows host vào Linux image.
+- Build and runtime require compatible Node.js ABIs.
+- Build the image for the target CPU architecture.
+- Install runtime libraries required by the binaries.
+- Test container startup on the same architecture type as production.
+- Do not copy `node_modules` built on a Windows host into a Linux image.
 
-## 21. Tối ưu cache và kích thước image
+## 21. Optimizing cache and image size
 
-Dockerfile mẫu copy skeleton trước bundle để layer cài production dependencies có thể được cache. Khi source code đổi nhưng package manifests không đổi, Docker có thể tái sử dụng layer dependencies.
+The sample Dockerfile copies the skeleton before the bundle so the production dependency installation layer can be cached. When source code changes without package manifest changes, Docker can reuse the dependency layer.
 
-Các cách tối ưu:
+Optimization practices:
 
-- Dùng .dockerignore phù hợp với build strategy.
-- Giữ thứ tự COPY: lockfile/manifest trước, source/bundle sau.
-- Dùng BuildKit cache mounts cho Yarn và apt khi Dockerfile hỗ trợ.
-- Chỉ cài system packages cần cho runtime.
-- Không copy test output, source code hoặc dev dependencies vào final image.
-- Loại bỏ examples nếu ứng dụng không cần ở runtime và Dockerfile có dòng copy riêng.
-- Dùng base image slim đã được tổ chức chấp thuận.
+- Use a `.dockerignore` suited to your build strategy.
+- Maintain COPY ordering: lockfile/manifests first, source/bundle later.
+- Use BuildKit cache mounts for Yarn and apt when the Dockerfile supports them.
+- Install only system packages needed at runtime.
+- Do not copy test outputs, source code, or dev dependencies into the final image.
+- Remove `examples` if the app does not need them at runtime and the Dockerfile has a dedicated copy line.
+- Use a slim base image approved by your organization.
 
-Không xóa một thư viện chỉ vì nó chiếm dung lượng trước khi kiểm tra dependency graph và native runtime requirements. Image nhỏ nhưng không khởi động được không phải là tối ưu.
+Do not delete a library solely because it takes up space before checking the dependency graph and native runtime requirements. A small image that fails to start is not an optimization.
 
-### TechDocs ảnh hưởng đến runtime image
+### How TechDocs affects the runtime image
 
-Nếu app có TechDocs, kiểm tra cả hai cấu hình: builder quyết định nơi tạo tài liệu; generator quyết định công cụ tạo tài liệu chạy ở đâu.
+If the app includes TechDocs, inspect both settings: `builder` determines where docs are built; `generator` determines where the doc generation tool runs.
 
-| Cấu hình | Nơi tạo docs | Yêu cầu đối với Backstage container |
+| Configuration | Where docs are built | Requirements for the Backstage container |
 | --- | --- | --- |
-| `techdocs.builder: local` + `techdocs.generator.runIn: docker` | TechDocs backend yêu cầu Docker image MkDocs | Container cần truy cập Docker daemon; nếu chạy trong Docker có thể phát sinh Docker-in-Docker |
-| `techdocs.builder: local` + `techdocs.generator.runIn: local` | TechDocs backend chạy MkDocs ngay trong process environment | Image cần Python và các package MkDocs/TechDocs tương thích |
-| `techdocs.builder: external` | CI/CD hoặc pipeline bên ngoài tạo và publish docs | Backend chỉ đọc site đã publish; không cần cài MkDocs generator vào image |
+| `techdocs.builder: local` + `techdocs.generator.runIn: docker` | TechDocs backend requires the MkDocs Docker image | Container needs access to a Docker daemon; running inside Docker may require Docker-in-Docker |
+| `techdocs.builder: local` + `techdocs.generator.runIn: local` | TechDocs backend runs MkDocs directly in the process environment | Image needs Python and compatible MkDocs/TechDocs packages |
+| `techdocs.builder: external` | CI/CD or an external pipeline builds and publishes docs | Backend only reads the published site; no need to install MkDocs generator in the image |
 
-Backstage khuyến nghị tạo TechDocs trong CI/CD cho production. Với `builder: external`, publisher thường là object storage dùng chung như S3 hoặc Google Cloud Storage; credential storage được cấp cho backend lúc runtime. Khi đó image Backstage không cần mount Docker socket hoặc cài toolchain Python chỉ để tạo docs.
+Backstage recommends building TechDocs in CI/CD for production. With `builder: external`, the publisher is typically shared object storage such as S3 or Google Cloud Storage; storage credentials are supplied to the backend at runtime. In that case, the Backstage image does not need a mounted Docker socket or a Python toolchain just to generate docs.
 
-Nếu bắt buộc dùng `builder: local` và `generator.runIn: local`, Dockerfile cần cài Python 3.11 trở lên, tạo virtual environment và cài `mkdocs-techdocs-core` cùng các plugin mà tài liệu sử dụng. Ví dụ cấu hình package:
+If you must use `builder: local` and `generator.runIn: local`, the Dockerfile must install Python 3.11 or newer, create a virtual environment, and install `mkdocs-techdocs-core` along with any plugins your docs use. Example package setup:
 
 ~~~dockerfile
 RUN apt-get update && \
@@ -476,19 +476,19 @@ ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 RUN pip3 install mkdocs-techdocs-core
 ~~~
 
-Đây là phần bổ sung cần đặt trước `USER node` trong Dockerfile và phải pin/kiểm tra phiên bản Python packages theo TechDocs version của app. Cài thêm Graphviz hoặc PlantUML chỉ khi docs thực sự dùng chúng. Trên Debian, cài Python packages trong virtual environment thay vì ghi đè Python hệ thống.
+This addition must be placed before `USER node` in the Dockerfile, and Python package versions must be pinned/verified to match your app's TechDocs version. Install Graphviz or PlantUML only if your docs actually use them. On Debian, install Python packages in a virtual environment rather than overwriting system Python.
 
-Nếu giữ `builder: local` + `generator.runIn: docker`, xác nhận container runtime có Docker daemon và quyền truy cập phù hợp. Không mount Docker socket vào production container theo mặc định; quyền điều khiển Docker daemon có thể tương đương quyền cao trên host. Đánh giá kỹ ranh giới bảo mật hoặc chuyển sang external builder.
+If keeping `builder: local` + `generator.runIn: docker`, confirm the container runtime has a Docker daemon and appropriate access rights. Do not mount the Docker socket into a production container by default; control over the Docker daemon can be equivalent to root-level host privileges. Carefully evaluate the security boundary or switch to an external builder.
 
 ## 22. Multi-stage Docker build
 
-Nếu CI runner không thể build bundle trên host hoặc tổ chức muốn toàn bộ quá trình nằm trong Docker, có thể dùng multi-stage build. Backstage mô tả quy trình ba stage:
+If the CI runner cannot build the bundle on the host or the organization wants the entire build inside Docker, you can use a multi-stage build. Backstage describes a three-stage workflow:
 
-| Stage | Trách nhiệm | Artifact |
+| Stage | Responsibility | Artifact |
 | --- | --- | --- |
-| packages | Copy manifest và tạo install skeleton | Workspace manifests |
-| build | Cài full dependencies, type-check và build backend | Skeleton và bundle |
-| runtime | Cài production dependencies, copy bundle/config | Final runtime image |
+| packages | Copy manifests and create install skeleton | Workspace manifests |
+| build | Install full dependencies, type-check, and build backend | Skeleton and bundle |
+| runtime | Install production dependencies, copy bundle/config | Final runtime image |
 
 ~~~mermaid
 flowchart TD
@@ -500,38 +500,38 @@ flowchart TD
     F --> G[Final image]
 ~~~
 
-Multi-stage build thường chậm hơn host build nhưng hữu ích khi build toolchain phải được đóng gói trong môi trường container hoặc runner không có đủ toolchain.
+Multi-stage builds are generally slower than host builds, but are useful when the build toolchain must be containerized or runners lack the required toolchain.
 
-Nếu dùng multi-stage:
+If using multi-stage:
 
-- Tạo Dockerfile ở root theo hướng dẫn Backstage.
-- Dùng cùng Node base version giữa build stages và runtime stage.
-- Copy `plugins/` nếu app thực sự có internal plugin source; bỏ dòng đó nếu folder không tồn tại.
-- Dùng `.dockerignore` riêng: không ignore source package cần build.
-- Đảm bảo stage cuối chỉ có production dependencies và bundle.
-- Chạy smoke test final image, không chỉ test build stage.
+- Create the root Dockerfile per Backstage's guide.
+- Use the same Node base version across build stages and the runtime stage.
+- Copy `plugins/` only if the app actually has internal plugin source; omit that line if the folder does not exist.
+- Use a separate `.dockerignore`: do not ignore package source code needed for building.
+- Ensure the final stage contains only production dependencies and the bundle.
+- Smoke test the final image, not just the build stage.
 
-Không copy nguyên `.dockerignore` host-build sang multi-stage build. Làm vậy có thể khiến Docker không nhận được source code cần để build.
+Do not copy the host-build `.dockerignore` verbatim to a multi-stage build. Doing so can prevent Docker from receiving the source code required to build.
 
-## 23. Tách frontend và backend thành hai image
+## 23. Separating frontend and backend into two images
 
-Backstage hỗ trợ lựa chọn phục vụ frontend riêng, ví dụ bằng NGINX hoặc static hosting, trong khi backend chạy trong một image khác. Đây là kiến trúc tùy chọn, không phải bước bắt buộc khi đóng gói.
+Backstage supports serving the frontend separately, such as with NGINX or static hosting, while the backend runs in another image. This is an optional architecture, not a mandatory packaging step.
 
-Khi tách frontend:
+When separating the frontend:
 
-- Phải bỏ `@backstage/plugin-app-backend` khỏi backend theo hướng dẫn.
-- Build frontend thành static assets và phục vụ bằng web server/CDN.
-- Điều chỉnh `.dockerignore` để frontend dist không bị loại khỏi build context.
-- Cấu hình frontend đúng với backend URL và các biến public cần thiết.
-- Tự xử lý frontend config injection và deployment routing.
+- Remove `@backstage/plugin-app-backend` from the backend per the guide.
+- Build the frontend into static assets and serve them with a web server/CDN.
+- Adjust `.dockerignore` so frontend `dist` is not excluded from the build context.
+- Configure the frontend properly with the backend URL and required public variables.
+- Handle frontend config injection and deployment routing yourself.
 
-Đổi lại, app không còn các tính năng của `@backstage/plugin-app-backend`, đặc biệt là cơ chế backend inject frontend configuration. Kiến trúc tách image cần được thiết kế và kiểm thử riêng. Với app mới hoặc app chưa có yêu cầu scale frontend độc lập, giữ mô hình image đơn thường dễ vận hành hơn.
+In return, the app loses `@backstage/plugin-app-backend` features, especially the backend's runtime frontend configuration injection mechanism. A split-image architecture must be designed and tested independently. For new apps or apps without independent frontend scaling needs, keeping the single-image model is usually easier to operate.
 
-## 24. Đặt tag image có thể truy vết
+## 24. Tagging images for traceability
 
-Không phát hành mọi image với tag `latest` duy nhất. Dùng version hoặc Git commit SHA để xác định chính xác source đã tạo image.
+Do not release every image under a single `latest` tag. Use versions or Git commit SHAs to pinpoint the exact source that produced the image.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker image build . -f packages/backend/Dockerfile --tag backstage:1.4.0
@@ -539,37 +539,37 @@ docker image tag backstage:1.4.0 registry.example.com/platform/backstage:1.4.0
 docker image tag backstage:1.4.0 registry.example.com/platform/backstage:git-a1b2c3d
 ~~~
 
-Tag nên gắn với:
+Tags should correlate with:
 
 - Backstage app release/version.
 - Git commit SHA.
-- Build number hoặc pipeline run ID.
-- Node/base image version tương ứng.
+- Build number or pipeline run ID.
+- Corresponding Node/base image version.
 
-Trong production deployment, ưu tiên pin image theo digest nếu nền tảng hỗ trợ. Tag dễ đọc cho con người; digest xác định nội dung image bất biến.
+In production deployments, prefer pinning images by digest if the platform supports it. Tags are human-readable; digests identify immutable image contents.
 
-## 25. Đẩy image lên container registry
+## 25. Pushing the image to a container registry
 
-Đăng nhập registry bằng cơ chế của tổ chức hoặc CI:
+Log in to the registry using your organization's or CI's mechanism:
 
 ~~~bash
 docker login registry.example.com
 ~~~
 
-Push image:
+Push the image:
 
 ~~~bash
 docker push registry.example.com/platform/backstage:1.4.0
 docker push registry.example.com/platform/backstage:git-a1b2c3d
 ~~~
 
-Trong CI, dùng registry login action hoặc credential helper/secret store. Không ghi password vào command history, file pipeline hoặc log. Chỉ cấp quyền push cho pipeline build; runtime workload chỉ cần pull quyền đọc.
+In CI, use a registry login action or credential helper/secret store. Do not record passwords in command history, pipeline files, or logs. Grant push permissions only to build pipelines; runtime workloads only need read pull access.
 
-Sau khi push, xác nhận registry có manifest/tag đúng và image digest khớp với artifact đã kiểm tra.
+After pushing, confirm the registry has the right manifest/tag and that the image digest matches the tested artifact.
 
-## 26. Tích hợp quy trình đóng gói vào CI
+## 26. Integrating the packaging workflow into CI
 
-CI nên kiểm tra code, config và image build theo thứ tự hợp lý. Backstage CI guide hiện gợi ý:
+CI should validate code, config, and image builds in a logical order. Backstage's current CI guide suggests:
 
 ~~~bash
 yarn install --immutable
@@ -581,13 +581,13 @@ yarn backstage-cli config:check --lax --strict --config app-config.yaml --config
 yarn build-image
 ~~~
 
-`yarn build-image` là script có thể được template app cung cấp để gọi Docker build với đúng context và Dockerfile. Kiểm tra script trong root package.json; nếu app không có script này, dùng lệnh Docker build tương đương theo Dockerfile hiện tại.
+`yarn build-image` is a script that may be provided by the template app to invoke Docker build with the right context and Dockerfile. Check the scripts in the root `package.json`; if your app lacks this script, use the equivalent Docker build command for your current Dockerfile.
 
-Không nhất thiết chạy Docker build trên mọi pull request nếu chi phí cao. Có thể chạy lint/type/test/config trên mỗi PR, Docker image build khi merge hoặc trên release branch. Quyết định phải dựa trên tốc độ feedback và rủi ro thay đổi Dockerfile/dependencies.
+You do not necessarily need to run Docker builds on every pull request if the cost is high. You can run lint/type/test/config checks on every PR, and build Docker images on merge or on release branches. Base the decision on feedback speed and the risk of Dockerfile/dependency changes.
 
-## 27. Ví dụ pipeline CI tổng quát
+## 27. General CI pipeline example
 
-Pipeline minh họa cho một app có script chuẩn:
+Illustrative pipeline for an app with standard scripts:
 
 ~~~yaml
 steps:
@@ -613,42 +613,42 @@ steps:
     run: docker image build . -f packages/backend/Dockerfile --tag backstage:${GIT_SHA}
 ~~~
 
-Đây là pseudoconfiguration; cú pháp environment variable và secret phụ thuộc GitHub Actions, GitLab CI, Jenkins hoặc hệ thống CI của tổ chức. Đảm bảo biến `GIT_SHA` được tạo từ commit đang build và không được dùng để đưa secret vào Dockerfile.
+This is pseudoconfiguration; environment variable and secret syntax depend on GitHub Actions, GitLab CI, Jenkins, or your organization's CI system. Ensure the `GIT_SHA` variable is generated from the commit being built and is not used to pass secrets into the Dockerfile.
 
-## 28. Kiểm tra cấu hình trước khi phát hành
+## 28. Validating configuration before release
 
-Dùng Config CLI để kiểm tra schema của nhiều config files:
+Use the Config CLI to check schemas across multiple config files:
 
 ~~~bash
 yarn backstage-cli config:check --lax --strict --config app-config.yaml --config app-config.production.yaml
 ~~~
 
-`--strict` kiểm tra cấu trúc theo config schema; `--lax` cho phép biến môi trường chưa được resolve trong CI, khi runner không có secret production. Lệnh này giúp bắt lỗi key, type và cấu trúc config trước khi image chạy.
+`--strict` checks structure against the config schema; `--lax` allows unresolved environment variables in CI where runners lack production secrets. This command catches key, type, and config structure errors before the image runs.
 
-Config check không xác nhận rằng secret runtime có giá trị hợp lệ, database reachable hoặc OAuth callback đã cấu hình đúng trên IdP. Các kiểm tra đó cần smoke test ở môi trường có đủ runtime dependencies.
+Config check does not verify that runtime secrets have valid values, that the database is reachable, or that OAuth callbacks are properly configured on the IdP. Those checks require a smoke test in an environment with full runtime dependencies.
 
-## 29. Bảo mật Docker image
+## 29. Securing the Docker image
 
-Một số kiểm soát nên có trước khi phát hành:
+Controls to have in place before release:
 
-- Dùng base image Node.js được duy trì và cập nhật bảo mật.
-- Ưu tiên base image pin theo digest để tái lập build.
-- Chạy backend bằng user không phải root.
-- Không nhúng secret hoặc private config vào image layer.
-- Giới hạn production dependencies và system packages.
-- Scan image để phát hiện OS/package vulnerabilities.
-- Tạo SBOM nếu pipeline hỗ trợ.
-- Ký image hoặc xác thực provenance theo quy trình supply chain của tổ chức.
-- Giới hạn quyền push/pull registry.
-- Có lịch cập nhật base image và rebuild khi có security fix.
+- Use a maintained Node.js base image that receives security updates.
+- Prefer pinning base images by digest for reproducible builds.
+- Run the backend as a non-root user.
+- Do not embed secrets or private config in image layers.
+- Limit production dependencies and system packages.
+- Scan images for OS/package vulnerabilities.
+- Generate an SBOM if your pipeline supports it.
+- Sign images or verify provenance per your organization's supply chain process.
+- Restrict registry push/pull permissions.
+- Maintain a schedule to update base images and rebuild when security fixes arrive.
 
-Dockerfile mặc định của Backstage đã chuyển sang user `node`; không thay bằng root nếu không có lý do được review. Nếu muốn chạy read-only filesystem hoặc drop capabilities, kiểm tra trước xem plugin/runtime có cần ghi vào `/tmp`, cache hoặc thư mục khác không và mount writable path tối thiểu.
+Backstage's default Dockerfile switches to user `node`; do not change back to root without a reviewed reason. If you want to run with a read-only filesystem or drop capabilities, first check whether plugins/runtime need to write to `/tmp`, caches, or other directories, and mount minimal writable paths.
 
-Backstage có một số Dockerfile hardened do cộng đồng đóng góp. Chúng không được maintain cùng nhịp với Dockerfile mặc định của app; nếu sử dụng, phải pin version/digest và tự chịu trách nhiệm cập nhật, kiểm thử tương thích.
+Backstage has some community-contributed hardened Dockerfiles. They are not maintained at the same cadence as the app's default Dockerfile; if you use them, pin versions/digests and take responsibility for updates and compatibility testing.
 
-## 30. Kiểm tra image trước khi deploy
+## 30. Inspecting the image before deployment
 
-Sau khi build, thực hiện các kiểm tra:
+After building, run the following checks:
 
 ~~~bash
 docker image inspect backstage:local
@@ -656,124 +656,124 @@ docker history backstage:local
 docker run --rm -p 7007:7007 backstage:local
 ~~~
 
-Kiểm tra:
+Verify:
 
-- Image architecture và base image đúng.
-- Process chạy bằng user không phải root.
-- `NODE_ENV` là production.
-- Backend start thành công.
-- Frontend được phục vụ tại backend URL nếu app dùng app-backend.
-- Không có config key hoặc secret bị lộ trong image history/layers.
-- Database/auth provider có thể truy cập khi chạy trong môi trường tích hợp.
-- Container dừng đúng cách khi nhận SIGTERM.
+- Image architecture and base image are correct.
+- Process runs as a non-root user.
+- `NODE_ENV` is `production`.
+- Backend starts successfully.
+- Frontend is served at the backend URL if the app uses app-backend.
+- No config keys or secrets are exposed in image history/layers.
+- Database/auth providers are reachable when running in an integrated environment.
+- Container stops cleanly upon receiving `SIGTERM`.
 
-Port mặc định trong ví dụ Backstage là 7007. Nếu app cấu hình port khác, điều chỉnh mapping và health probe theo port thực tế.
+The default port in Backstage examples is `7007`. If your app configures a different port, adjust port mappings and health probes to match the actual port.
 
-## 31. Runtime readiness và vận hành container
+## 31. Runtime readiness and container operations
 
-Image build thành công chưa chứng minh service đã sẵn sàng phục vụ. Khi chạy trong Docker Compose, Kubernetes hoặc nền tảng container, cấu hình:
+A successfully built image does not prove the service is ready to serve traffic. When running in Docker Compose, Kubernetes, or a container platform, configure:
 
-- Port container và service mapping đúng.
-- Environment variables/secret được inject trước khi process khởi động.
-- Database đã sẵn sàng và có kết nối mạng.
-- Readiness probe kiểm tra endpoint thực sự phù hợp với app.
-- Startup probe đủ thời gian cho plugin/backend khởi động.
-- Liveness probe không quá nhạy khiến container restart liên tục.
-- Log được gửi ra stdout/stderr để nền tảng thu thập.
-- SIGTERM được chuyển tới Node process và thời gian graceful shutdown phù hợp.
+- Accurate container and service port mappings.
+- Environment variables/secrets injected before the process starts.
+- Database ready with network connectivity.
+- Readiness probes checking an endpoint actually suited to the app.
+- Startup probes allowing enough time for plugins/backend to initialize.
+- Liveness probes that are not overly sensitive and causing continuous container restarts.
+- Logs sent to stdout/stderr for platform collection.
+- `SIGTERM` forwarded to the Node process with an appropriate graceful shutdown period.
 
-Không mặc định endpoint `/health` tồn tại trong mọi Backstage app. Dùng health endpoint đã cấu hình hoặc endpoint được tổ chức triển khai và kiểm thử.
+Do not assume a `/health` endpoint exists in every Backstage app. Use a configured health endpoint or one implemented and tested by your organization.
 
 ## 32. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Docker không tìm thấy `yarn.lock` | Build context đặt ở `packages/backend` | Chạy Docker build từ root repository |
-| Không tìm thấy `skeleton.tar.gz` | Chưa build backend hoặc sai output path | Chạy `yarn tsc` và `yarn build:backend` |
-| Không tìm thấy `bundle.tar.gz` | Backend bundle chưa được tạo | Kiểm tra build log và backend package script |
-| Yarn install trong image lỗi | Thiếu `.yarn`, `.yarnrc.yml`, manifest hoặc sai Yarn version | So khớp file copy với app workspace |
-| Permission denied khi giải nén | BuildKit/ownership sai | Bật BuildKit và kiểm tra `USER`/`COPY --chown` |
-| Native module không load | Node version/architecture không khớp | Đồng bộ Node base và build host; build đúng architecture |
-| `better-sqlite3` load lỗi | Thiếu system library hoặc native dependency | Cài runtime library hoặc điều chỉnh dependency theo DB sử dụng |
-| Image không tìm thấy config | Dockerfile không copy config được tham chiếu | Kiểm tra `COPY app-config*.yaml` và `CMD` |
-| Config placeholder chưa resolve | Thiếu env runtime | Cấp biến qua secret/config manager và chạy config check |
-| Container khởi động rồi thoát | Backend startup error hoặc DB/auth không sẵn sàng | Xem container logs và dependency connectivity |
-| Frontend không được phục vụ | App backend plugin bị gỡ hoặc bundle frontend không được build | Kiểm tra app-backend và build pipeline |
-| Image quá lớn | Context/layer chứa cache hoặc dependencies thừa | Kiểm tra `.dockerignore`, `docker history`, production focus |
-| Image chứa file secret | Secret bị copy trong context hoặc config | Xóa khỏi source, ignore file và rebuild image sạch |
-| Build dùng code cũ | Cache hoặc backend dist không được cập nhật | Build backend lại; thử `--no-cache` để chẩn đoán |
-| Registry push bị từ chối | Sai quyền hoặc tag/registry path | Kiểm tra registry credential và repository permission |
+| Docker cannot find `yarn.lock` | Build context set to `packages/backend` | Run Docker build from repository root |
+| Cannot find `skeleton.tar.gz` | Backend not built or wrong output path | Run `yarn tsc` and `yarn build:backend` |
+| Cannot find `bundle.tar.gz` | Backend bundle was not generated | Check build logs and backend package scripts |
+| Yarn install in image fails | Missing `.yarn`, `.yarnrc.yml`, manifests, or wrong Yarn version | Match copied files against the app workspace |
+| Permission denied while extracting | Wrong BuildKit/ownership | Enable BuildKit and check `USER`/`COPY --chown` |
+| Native module fails to load | Mismatched Node version/architecture | Align Node base and build host; build for target architecture |
+| `better-sqlite3` load error | Missing system library or native dependency | Install runtime library or adjust dependency per DB used |
+| Image cannot find config | Dockerfile does not copy referenced config | Check `COPY app-config*.yaml` and `CMD` |
+| Unresolved config placeholder | Missing runtime env | Supply variable via secret/config manager and run config check |
+| Container starts then exits | Backend startup error or DB/auth not ready | Inspect container logs and dependency connectivity |
+| Frontend not served | App backend plugin removed or frontend bundle not built | Check app-backend and build pipeline |
+| Image too large | Context/layers contain caches or extra dependencies | Check `.dockerignore`, `docker history`, production focus |
+| Image contains secret file | Secret copied in context or config | Remove from source, ignore file, and rebuild clean image |
+| Build uses stale code | Cache or backend dist not updated | Rebuild backend; try `--no-cache` to diagnose |
+| Registry push rejected | Wrong permissions or tag/registry path | Check registry credentials and repository permissions |
 
-Thứ tự điều tra nên là **Node/Yarn version → install → type definitions → backend bundle → Docker context/ignore → image layers → runtime config → database/auth/network → registry**.
+The recommended investigation order is **Node/Yarn version → install → type definitions → backend bundle → Docker context/ignore → image layers → runtime config → database/auth/network → registry**.
 
-## 33. Bài thực hành
+## 33. Hands-on exercise
 
-Đóng gói một image cho DEVOPS_BACKSTAGE:
+Package an image for DEVOPS_BACKSTAGE:
 
-1. Xác nhận app đang dùng Node.js và Yarn version nào.
-2. Kiểm tra Dockerfile tại `packages/backend/Dockerfile` và `.dockerignore` ở root.
-3. Xác định root scripts cho install, type-check, backend build và image build.
-4. Chạy `yarn install --immutable`.
-5. Chạy `yarn tsc`.
-6. Chạy `yarn build:backend` hoặc script build backend tương đương của app.
-7. Xác nhận `packages/backend/dist/skeleton.tar.gz` và `bundle.tar.gz` tồn tại.
-8. Build image bằng root build context.
-9. Kiểm tra image metadata và user runtime.
-10. Chạy container local với test runtime config.
-11. Kiểm tra TechDocs builder/generator mode và các runtime dependencies tương ứng.
-12. Kiểm tra frontend, backend API, authentication và database connection.
-13. Gắn tag release và commit SHA.
-14. Push image lên registry test.
-15. Kéo image từ registry và chạy lại smoke test.
-16. Kiểm tra image không chứa secret và có scan result.
+1. Confirm which Node.js and Yarn versions the app uses.
+2. Inspect the Dockerfile at `packages/backend/Dockerfile` and `.dockerignore` at the root.
+3. Identify root scripts for install, type-check, backend build, and image build.
+4. Run `yarn install --immutable`.
+5. Run `yarn tsc`.
+6. Run `yarn build:backend` or the app's equivalent backend build script.
+7. Confirm `packages/backend/dist/skeleton.tar.gz` and `bundle.tar.gz` exist.
+8. Build the image using the root build context.
+9. Inspect image metadata and runtime user.
+10. Run the container locally with test runtime config.
+11. Verify the TechDocs builder/generator mode and corresponding runtime dependencies.
+12. Test frontend, backend APIs, authentication, and database connection.
+13. Tag with release version and commit SHA.
+14. Push the image to a test registry.
+15. Pull the image from the registry and re-run the smoke test.
+16. Verify the image contains no secrets and has scan results.
 
-Bảng ghi nhận:
+Recording table:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to confirm | Notes |
 | --- | --- | --- |
-| Node/Yarn | Host build tương thích Docker base image | ... |
-| Dependencies | Install immutable thành công | ... |
-| Type check | Type definitions được tạo | ... |
-| Backend build | Skeleton và bundle được tạo | ... |
-| Docker context | Root repository được dùng | ... |
-| Docker image | Build hoàn tất và có tag | ... |
-| Runtime | Container start và phục vụ app | ... |
-| Config | Production config được validate | ... |
-| Database/Auth | Dependency kết nối thành công | ... |
-| Registry | Image push/pull thành công | ... |
-| Security | Không có secret; image scan được lưu | ... |
+| Node/Yarn | Host build compatible with Docker base image | ... |
+| Dependencies | Immutable install succeeded | ... |
+| Type check | Type definitions generated | ... |
+| Backend build | Skeleton and bundle generated | ... |
+| Docker context | Repository root used | ... |
+| Docker image | Build completed and tagged | ... |
+| Runtime | Container starts and serves app | ... |
+| Config | Production config validated | ... |
+| Database/Auth | Dependencies connected successfully | ... |
+| Registry | Image push/pull succeeded | ... |
+| Security | No secrets; image scan saved | ... |
 
-## 34. Checklist trước khi merge hoặc release
+## 34. Checklist before merging or releasing
 
-- [ ] Dockerfile của app hiện tại đã được đọc và hiểu.
-- [ ] Node.js host version khớp Node base image.
-- [ ] Yarn version và lockfile được giữ đồng bộ.
-- [ ] `yarn install --immutable` thành công.
-- [ ] Type definitions được build trước backend bundle.
-- [ ] Backend bundle có skeleton và bundle archive.
-- [ ] Docker build dùng root repository làm context.
-- [ ] `.dockerignore` khớp host build hoặc multi-stage build đang dùng.
-- [ ] Không gửi secret hoặc file local config vào build context.
-- [ ] Dockerfile chỉ cài production dependencies trong final image.
-- [ ] Runtime process chạy bằng user không phải root.
-- [ ] Native dependencies có runtime libraries tương ứng.
-- [ ] Production config được validate bằng Config CLI.
-- [ ] Secret được cấp lúc runtime, không nằm trong image.
-- [ ] TechDocs builder/generator mode đã được phản ánh đúng trong Dockerfile và runtime config.
-- [ ] Nếu TechDocs generator chạy local, Python/MkDocs packages được cài và pin tương thích.
-- [ ] Nếu TechDocs builder external, CI publish docs và backend có quyền đọc storage.
-- [ ] Nếu TechDocs generator chạy trong Docker, Docker daemon access được thiết kế và bảo vệ rõ ràng.
-- [ ] Database production và authentication provider đã sẵn sàng.
-- [ ] Container smoke test qua HTTP thành công.
-- [ ] Image tag có version/commit SHA và có thể truy vết.
-- [ ] Image được push lên registry và digest được ghi nhận.
-- [ ] Vulnerability scan/SBOM/signature được thực hiện theo policy.
-- [ ] Readiness/liveness và graceful shutdown được kiểm tra.
-- [ ] Có quy trình rebuild khi base image hoặc dependency có security fix.
+- [ ] Read and understood the current app's Dockerfile.
+- [ ] Host Node.js version matches the Node base image.
+- [ ] Yarn version and lockfile are kept in sync.
+- [ ] `yarn install --immutable` succeeds.
+- [ ] Type definitions are built before the backend bundle.
+- [ ] Backend bundle contains both skeleton and bundle archives.
+- [ ] Docker build uses the repository root as the context.
+- [ ] `.dockerignore` matches the host build or multi-stage build in use.
+- [ ] No secrets or local config files are sent to the build context.
+- [ ] Dockerfile installs only production dependencies in the final image.
+- [ ] Runtime process runs as a non-root user.
+- [ ] Native dependencies have matching runtime libraries.
+- [ ] Production config is validated with Config CLI.
+- [ ] Secrets are supplied at runtime, not baked into the image.
+- [ ] TechDocs builder/generator mode is properly reflected in the Dockerfile and runtime config.
+- [ ] If TechDocs generator runs locally, Python/MkDocs packages are installed and pinned compatibly.
+- [ ] If TechDocs builder is external, CI publishes docs and the backend has storage read permissions.
+- [ ] If TechDocs generator runs in Docker, Docker daemon access is explicitly designed and secured.
+- [ ] Production database and authentication provider are ready.
+- [ ] Container smoke test over HTTP succeeds.
+- [ ] Image tag includes version/commit SHA and is traceable.
+- [ ] Image is pushed to the registry and the digest is recorded.
+- [ ] Vulnerability scan/SBOM/signing are executed per policy.
+- [ ] Readiness/liveness and graceful shutdown are verified.
+- [ ] A rebuild process exists when base images or dependencies receive security fixes.
 
-Người học hoàn thành chủ đề **Triển khai — Đóng gói Docker image theo hướng dẫn cho ứng dụng đang sử dụng** khi có thể tạo backend bundle, đóng gói bằng Dockerfile phù hợp với workspace hiện tại, chạy thử container với runtime configuration và phát hành image có thể truy vết. Đây là bước tạo artifact chuẩn để **DEVOPS_BACKSTAGE** được triển khai nhất quán trên các môi trường container.
+Learners complete the **Deployment — Packaging a Docker Image for Your Current Application** topic when they can generate a backend bundle, package it using a Dockerfile suited to their current workspace, test-run the container with runtime configuration, and release a traceable image. This establishes the standard artifact for deploying **DEVOPS_BACKSTAGE** consistently across container environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Building a Docker image](https://backstage.io/docs/deployment/docker/)
 - [Backstage — Building a Docker image (Golden Path)](https://backstage.io/docs/golden-path/deployment/docker/)

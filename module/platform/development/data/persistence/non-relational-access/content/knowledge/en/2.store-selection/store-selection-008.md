@@ -1,236 +1,236 @@
-# Xây dựng tiêu chí đo thử trước khi quyết định giải pháp
+# Defining Benchmark Criteria Before Deciding on a Solution
 
-## 1. Đo thử là một phần của quyết định kiến trúc
+## 1. Benchmarking Is Part of Architectural Decision-Making
 
-Trong dự án Java cần truy cập các kho NoSQL, nhóm phát triển có thể đưa ra nhận định như “Redis nhanh”, “Cassandra chịu ghi tốt”, “MongoDB linh hoạt” hoặc “Neo4j phù hợp với quan hệ”. Các nhận định này chỉ giúp **lập danh sách ứng viên**. Chúng chưa chứng minh rằng ứng viên nào đáp ứng được hành vi của ứng dụng khi dữ liệu tăng, nhiều người dùng truy cập đồng thời hoặc một nút lưu trữ gặp sự cố.
+In a Java project accessing NoSQL stores, teams often make statements like "Redis is fast", "Cassandra handles writes well", "MongoDB is flexible", or "Neo4j fits relationships". Such claims only help **build a shortlist of candidates**. They do not prove which candidate satisfies application behavior when data grows, concurrent users spike, or a storage node fails.
 
-Đối với module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, chúng ta học cách lựa chọn driver và thiết kế đọc/ghi với các mô hình document, key-value, wide-column, graph; đồng thời xem xét chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Vì vậy, việc **xây dựng tiêu chí đo thử trước khi quyết định giải pháp** phải trả lời được ba câu hỏi:
+For the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, we learn how to choose drivers and design reads/writes across document, key-value, wide-column, and graph models—while considering indexes, consistency, transactions, scaling, and error handling. Therefore, **defining benchmark criteria before deciding on a solution** must answer three questions:
 
-1. **Đúng hay không?** Giải pháp có giữ được các bất biến nghiệp vụ, mức nhất quán, bảo mật và yêu cầu khôi phục đã cam kết?
-2. **Đủ tốt hay không?** Ở tải và kích thước dữ liệu dự kiến, độ trễ, thông lượng, tỷ lệ lỗi, dung lượng và chi phí có nằm trong giới hạn cho phép?
-3. **Chứng minh bằng cách nào?** Thí nghiệm nào có dữ liệu, điều kiện, phép đo và quy tắc đạt/trượt đủ rõ để người khác chạy lại?
+1. **Is it correct?** Does the solution preserve business invariants, consistency levels, security, and committed recovery requirements?
+2. **Is it good enough?** At projected load and dataset size, do latency, throughput, error rate, storage footprint, and cost stay within allowed limits?
+3. **How do we prove it?** What experiment has clear enough data, conditions, measurements, and pass/fail rules for someone else to reproduce?
 
-Mục tiêu của đo thử không phải tìm “cơ sở dữ liệu nhanh nhất” nói chung, mà là **loại những lựa chọn không đáp ứng ràng buộc** và thu thập bằng chứng để so sánh những lựa chọn còn lại.
+The goal of benchmarking is not finding "the fastest database" in the abstract, but **eliminating options that violate constraints** and collecting evidence to compare the remaining candidates.
 
-> **Nguyên tắc:** Viết ngưỡng chấp nhận và phương pháp đo **trước khi** nhìn kết quả benchmark. Nếu đặt lại ngưỡng sau khi đã thấy số liệu, ta rất dễ hợp thức hóa sản phẩm mình thích.
+> **Rule:** Write acceptance thresholds and measurement methods **before** looking at benchmark numbers. Adjusting thresholds after seeing results makes it far too easy to rationalize a favorite product.
 
-## 2. Bắt đầu từ hợp đồng nghiệp vụ, không bắt đầu từ benchmark
+## 2. Start from Business Contracts, Not Benchmarks
 
-Xét hệ thống theo dõi vận chuyển viết bằng Java. Ứng dụng cần:
+Consider a shipment tracking system written in Java. The application needs to:
 
-- Tra cứu trạng thái của một kiện hàng theo `shipmentId`.
-- Liệt kê sự kiện quét hàng trong một kho theo `warehouseId` và khoảng thời gian.
-- Ghi trạng thái mới từ thiết bị quét; một sự kiện có thể được gửi lại khi mạng không ổn định.
-- Tìm các tuyến kết nối từ kho A đến kho B, có thể phải đi qua nhiều trạm.
-- Giữ được lịch sử đã xác nhận và cho phép khôi phục dịch vụ sau sự cố.
+- Look up a package's status by `shipmentId`.
+- List scan events in a warehouse by `warehouseId` and time range.
+- Record new statuses from scanning devices; an event may be resent when networks are unstable.
+- Find connecting routes from warehouse A to warehouse B, potentially passing through multiple hubs.
+- Preserve confirmed history and restore service after an outage.
 
-Đừng biến yêu cầu này thành mệnh đề “phải triển khai MongoDB, Redis, Cassandra và Neo4j”. Trước tiên, chuyển thành **các thao tác và điều kiện quan sát được**:
+Do not turn these requirements into "we must deploy MongoDB, Redis, Cassandra, and Neo4j". First, translate them into **observable operations and conditions**:
 
-| Mã thử | Tác vụ nghiệp vụ | Đầu vào → kết quả | Đặc điểm cần đo |
+| Test ID | Business Task | Input → Output | Characteristics to Measure |
 | --- | --- | --- | --- |
-| R1 | Xem một kiện hàng | `shipmentId` → trạng thái, thời điểm cập nhật, thông tin tóm tắt | Đọc theo khóa, độ mới, khóa phổ biến |
-| R2 | Xem lịch sử quét của kho | `warehouseId`, mốc thời gian, con trỏ → 50 sự kiện mới nhất | Bộ lọc, thứ tự, phân trang, phân vùng lớn |
-| W1 | Ghi sự kiện quét | `eventId`, `shipmentId`, thời điểm, trạng thái → kết quả xác nhận | Lượng ghi, ghi trùng, retry, độ bền |
-| W2 | Chuyển trạng thái kiện hàng | Trạng thái hiện tại + thay đổi hợp lệ → trạng thái mới | Ghi đồng thời, điều kiện cập nhật, bất biến |
-| G1 | Tìm tuyến vận chuyển | Kho xuất phát, kho đích, ràng buộc tuyến → danh sách đường đi | Số bước duyệt, độ phân nhánh, giới hạn kết quả |
+| R1 | View one shipment | `shipmentId` → status, last updated timestamp, summary info | Key lookup, freshness, hot keys |
+| R2 | View warehouse scan history | `warehouseId`, time range, cursor → 50 latest events | Filtering, ordering, pagination, large partitions |
+| W1 | Record scan event | `eventId`, `shipmentId`, timestamp, status → acknowledgement | Write volume, duplicates, retries, durability |
+| W2 | Transition shipment state | Current status + valid transition → new status | Concurrent writes, conditional updates, invariants |
+| G1 | Find shipping routes | Origin warehouse, destination warehouse, route constraints → path list | Traversal hops, branching factor, result limits |
 
-Ví dụ: với **W1**, việc đẩy sự kiện từ thiết bị có thể dùng ngữ nghĩa gửi *ít nhất một lần* (*at-least-once*). Do đó, **cùng một `eventId` không được tạo hai sự kiện nghiệp vụ**, kể cả khi yêu cầu đầu đã ghi thành công nhưng phản hồi bị mất. Đây là bài kiểm thử tính đúng đắn, không phải chỉ số tốc độ.
+For example, with **W1**, event delivery from scanners may use *at-least-once* semantics. Consequently, **the same `eventId` must never create two business events**, even if the first request succeeded yet the response was lost. This is a correctness test, not a speed metric.
 
-Với **R2**, câu “xem sự kiện theo kho” cần nói rõ khoảng ngày, sắp xếp giảm dần theo thời gian, khóa phân trang ổn định và quyền truy cập. Nếu không, các ứng viên có thể được đánh giá bằng những truy vấn khác nhau và kết quả sẽ thiếu giá trị so sánh.
+For **R2**, "view events by warehouse" must specify date bounds, descending chronological order, stable pagination keys, and access permissions. Otherwise, candidates could be evaluated using different queries, making results incomparable.
 
-## 3. Tách điều kiện bắt buộc khỏi mục tiêu tối ưu
+## 3. Separate Mandatory Gates from Optimization Goals
 
-Hai loại tiêu chí cần được công bố ngay trong kế hoạch:
+Two categories of criteria must be published directly in the test plan:
 
-- **Điều kiện bắt buộc (hard gate):** Sai một điều kiện là giải pháp chưa đủ điều kiện đưa vào vận hành, dù điểm benchmark cao. Ví dụ: không được mất sự kiện đã xác nhận trong phạm vi cam kết, không tạo sự kiện trùng, không rò dữ liệu giữa các khách hàng.
-- **Mục tiêu hiệu năng và vận hành:** Có thể so sánh giữa các ứng viên sau khi đã vượt điều kiện bắt buộc, chẳng hạn độ trễ, chi phí, công sức vận hành và khả năng tăng tải.
+- **Hard gates:** failing even one disqualifies the solution from production, regardless of high benchmark scores. For example: zero loss of acknowledged events within committed scope, no duplicate business events, and zero cross-tenant data leaks.
+- **Performance and operational targets:** can be compared across candidates after passing hard gates—such as latency, cost, operational effort, and scaling headroom.
 
-Cần phân biệt **SLO** (mục tiêu chất lượng dịch vụ do nhóm đặt ra), **SLA** (cam kết dịch vụ với bên sử dụng, nếu có) và **ngưỡng đo thử** (điều kiện cụ thể trong một bài thí nghiệm). Một kết quả đạt SLO ở môi trường thử nghiệm không tự động chứng minh hệ thống đạt SLA trong mọi tình huống thực tế.
+Distinguish **SLO** (service quality objective set by the team), **SLA** (service commitment to consumers, if applicable), and **benchmark thresholds** (specific pass conditions in an experiment). Meeting an SLO in a test environment does not automatically prove the system meets an SLA under all real-world conditions.
 
-### 3.1. Ví dụ bộ tiêu chí cho một hệ thống giả định
+### 3.1. Example Criteria Set for a Hypothetical System
 
-Bảng dưới chỉ chứa **giá trị minh họa để thực hành thiết kế**, hoàn toàn không phải hiệu năng được bảo đảm của MongoDB, Redis, Cassandra hay Neo4j.
+The table below contains **illustrative values for design practice only** and is by no means guaranteed performance of MongoDB, Redis, Cassandra, or Neo4j.
 
-| Tiêu chí | Phạm vi và ngưỡng minh họa | Cách đo hoặc xác minh | Loại |
+| Criterion | Illustrative Scope and Threshold | Measurement or Verification Method | Category |
 | --- | --- | --- | --- |
-| Tính đúng đắn W1 | Cùng `eventId` xử lý lặp không tạo thêm sự kiện nghiệp vụ | Gửi lại sau timeout, kiểm tra dữ liệu lưu | Bắt buộc |
-| Bất biến W2 | Không chấp nhận hai chuyển trạng thái xung đột | Chạy nhiều client cập nhật đồng thời, đối chiếu trạng thái cuối | Bắt buộc |
-| Độ mới R1 | Sau khi W2 được xác nhận, lần đọc có yêu cầu nhất quán phải thấy phiên bản đã cam kết | Đo chuỗi write → read theo cấu hình nhất quán đã chọn | Bắt buộc |
-| Tốc độ R1 | `p95 ≤ 80 ms`, `p99 ≤ 200 ms` ở 1.500 yêu cầu/giây | Đo đầu cuối trên tuyến Java → kho dữ liệu tại tải mục tiêu | Tối ưu |
-| Tốc độ R2 | `p95 ≤ 150 ms` ở quy mô dữ liệu mục tiêu | Đo truy vấn có chỉ mục/khóa phân vùng và phân trang thật | Tối ưu |
-| Tỷ lệ lỗi | Ít hơn 0,1% yêu cầu không hoàn thành trong phép thử ổn định | Phân biệt timeout, phản hồi sai, từ chối và lỗi client | Tối ưu |
-| Phục hồi | Sau lỗi nút, dữ liệu đã xác nhận đáp ứng RPO đã chốt; dịch vụ trở lại trong RTO | Thử khôi phục theo kịch bản sự cố và kiểm đếm dữ liệu | Bắt buộc |
-| Giới hạn chi phí | Không vượt ngân sách hàng tháng với dự phòng dung lượng | Tính tài nguyên, sao lưu, mạng, giấy phép và nhân công | Tối ưu |
+| W1 Correctness | Duplicate `eventId` processing creates no extra business events | Resend after timeout, inspect stored records | Hard gate |
+| W2 Invariant | Rejects conflicting state transitions | Run concurrent clients updating the same item, verify final state | Hard gate |
+| R1 Freshness | After W2 is acknowledged, consistency-required reads observe the committed version | Measure write → read sequence under chosen consistency config | Hard gate |
+| R1 Speed | `p95 ≤ 80 ms`, `p99 ≤ 200 ms` at 1,500 requests/sec | Measure end-to-end across Java → data store at target load | Optimization |
+| R2 Speed | `p95 ≤ 150 ms` at target data scale | Measure indexed/partitioned queries with realistic pagination | Optimization |
+| Error rate | Under 0.1% failed requests during steady-state test | Distinguish timeouts, bad responses, rejections, and client errors | Optimization |
+| Recovery | After node failure, acknowledged data meets RPO; service recovers within RTO | Run fault recovery drill and audit record counts | Hard gate |
+| Cost ceiling | Within monthly budget including capacity headroom | Account for compute/storage, backups, network, licenses, and labor | Optimization |
 
-Ngưỡng trên sẽ vô nghĩa nếu thiếu **điều kiện tải**. Phải ghi “p95 ≤ 80 ms tại 1.500 yêu cầu/giây trên tập dữ liệu X và cấu hình Y”, thay vì chỉ ghi “đọc dưới 80 ms”.
+Thresholds are meaningless without **load conditions**. Write "p95 ≤ 80 ms at 1,500 requests/sec on dataset X and config Y", rather than simply "read under 80 ms".
 
-**RPO** (*Recovery Point Objective*) là lượng dữ liệu tối đa có thể mất theo mục tiêu phục hồi, thường biểu diễn bằng thời gian; **RTO** (*Recovery Time Objective*) là thời gian tối đa để khôi phục dịch vụ theo mục tiêu đã đặt. Cần mô tả rõ loại sự cố đang xét. Không được tự suy rằng “có replication” nghĩa là RPO bằng không.
+**RPO** (*Recovery Point Objective*) is the maximum tolerable data loss under recovery goals, usually expressed in time; **RTO** (*Recovery Time Objective*) is the maximum target time to restore service. Clearly state the failure class under consideration. Never assume "having replication" means RPO equals zero.
 
-### 3.2. Đọc đúng các chỉ số
+### 3.2. Reading Metrics Properly
 
-- **Throughput:** số thao tác *hoàn thành* mỗi giây, đồng thời báo số thao tác được phát sinh và số bị từ chối. Số yêu cầu gửi đi cao không chứng minh hệ thống xử lý được tương đương.
-- **Latency:** thời gian từ khi gửi thao tác đến lúc nhận được kết quả theo điểm đo đã định; công bố `p50`, `p95`, `p99` và thời gian timeout. Nếu đã retry, phải báo cả độ trễ đầu cuối bao gồm các lần thử.
-- **Error rate:** nêu mẫu số và cách phân loại. Trả dữ liệu sai, thiếu hoặc cũ quá ngưỡng là lỗi về tính đúng đắn, có thể không hiện ra dưới dạng HTTP 5xx.
-- **Resource usage:** CPU, bộ nhớ, I/O, dung lượng đĩa, mạng, số kết nối, bộ nhớ đệm, số thao tác nền và vùng dự phòng còn lại.
-- **Staleness:** thời gian hoặc số phiên bản chênh lệch giữa ghi đã được xác nhận và giá trị đọc được, đo theo kịch bản nhất quán đã yêu cầu.
-- **Cost per useful operation:** tổng chi phí cho một lượng thao tác thành công ở ngưỡng độ trễ và độ bền đã chấp nhận; tránh chỉ nhìn chi phí mỗi máy chủ.
+- **Throughput:** operations *completed* per second, while also reporting offered load and rejected operations. A high send rate does not prove the system processed an equal rate.
+- **Latency:** time from sending an operation to receiving the result at the defined measurement boundary; publish `p50`, `p95`, `p99`, and timeout thresholds. If retries occurred, report end-to-end latency including retries.
+- **Error rate:** state the denominator and classification. Returning wrong, missing, or overly stale data is a correctness failure that may not show up as an HTTP 5xx.
+- **Resource usage:** CPU, memory, I/O, disk capacity, network, connection counts, cache memory, background tasks, and remaining headroom.
+- **Staleness:** time or version lag between an acknowledged write and observed read value, measured under the required consistency scenario.
+- **Cost per useful operation:** total cost per volume of successful operations meeting latency and durability targets; avoid looking only at per-server price.
 
-Phân vị `p99` biểu thị giá trị mà khoảng 99% mẫu quan sát không vượt quá, trong tập mẫu được đo. Không suy nó từ trung bình hoặc cộng các `p99` của nhiều dịch vụ để ra `p99` đầu cuối. Đặt ngưỡng cho các tuyến truy cập quan trọng riêng biệt, thay vì gộp tất cả thao tác vào một phân vị chung.
+The `p99` percentile indicates the value not exceeded by roughly 99% of observed samples in the measured set. Never extrapolate it from averages or sum multiple services' `p99` values to get an end-to-end `p99`. Set thresholds per critical access path instead of lumping all operations into one aggregate percentile.
 
-## 4. Thiết kế dữ liệu thử nghiệm giống các điểm khó của sản xuất
+## 4. Design Test Data Reflecting Production Pain Points
 
-Benchmark trên vài nghìn bản ghi ngẫu nhiên thường không phát hiện vấn đề về chỉ mục, phân vùng nóng, document lớn, quan hệ dày hoặc compaction. Trước khi chạy, cần khai báo ít nhất:
+Benchmarks on a few thousand uniform records rarely uncover issues with indexes, hot partitions, oversized documents, dense relationships, or compaction. Before running tests, declare at minimum:
 
-1. **Quy mô hiện tại và dự báo:** số kiện hàng, sự kiện, kho, tuyến, số bản ghi/ngày, thời gian lưu và tăng trưởng 12–24 tháng.
-2. **Phân bố kích thước:** payload nhỏ/trung bình/lớn, trường tùy chọn, lịch sử rất dài, số cạnh trung bình và cực đại của nút đồ thị.
-3. **Độ lệch truy cập:** đa số mã được đọc ít, nhưng một số mã vận đơn hoặc kho có tần suất rất cao (*hot keys/partitions*).
-4. **Độ tương quan:** sự kiện đến cùng một kho theo ca, dữ liệu mới được đọc nhiều hơn dữ liệu cũ, trạng thái thay đổi trong thời gian ngắn.
-5. **Tỷ lệ tải hỗn hợp:** ví dụ R1 55%, R2 20%, W1 20%, W2 4%, G1 1%; đây là số minh họa và phải thay bằng dữ liệu vận hành.
-6. **Vòng đời dữ liệu:** tạo, cập nhật, phân trang, hết hạn, xóa, lưu trữ lạnh, nạp lại và khôi phục.
+1. **Current and projected scale:** counts of shipments, events, warehouses, routes, records/day, retention period, and 12–24 month growth.
+2. **Size distributions:** small/medium/large payloads, optional fields, very long histories, average and max edge counts on graph nodes.
+3. **Access skew:** most IDs are rarely read, while certain shipment IDs or warehouses see extreme traffic (*hot keys/partitions*).
+4. **Correlation:** events arriving at one warehouse by shift, recent data read far more than old data, rapid status transitions in short windows.
+5. **Mixed workload ratios:** e.g., R1 55%, R2 20%, W1 20%, W2 4%, G1 1%; these are illustrative figures to be replaced with operational data.
+6. **Data lifecycle:** creation, updates, pagination, expiration, deletion, cold archiving, reloads, and restores.
 
-Giả sử hệ thống nhận **5 triệu sự kiện/ngày**, mỗi sự kiện có kích thước trung bình **800 byte**. Phần payload thô xấp xỉ:
+Suppose the system receives **5 million events/day**, averaging **800 bytes** each. Raw payload is roughly:
 
 ```text
-5.000.000 × 800 B ≈ 4 GB/ngày (hệ thập phân)
-90 ngày dữ liệu thô ≈ 360 GB
+5,000,000 × 800 B ≈ 4 GB/day (decimal)
+90 days of raw data ≈ 360 GB
 ```
 
-Đây chỉ là phép tính *payload thô*. Dung lượng thực tế còn chịu ảnh hưởng của chỉ mục, metadata, encoding, nén, replica, tombstone, log, snapshot, backup và hệ số dự phòng. Không dùng 360 GB làm kích cỡ đĩa cần mua.
+This is solely a *raw payload* calculation. Actual storage is impacted by indexes, metadata, encoding, compression, replicas, tombstones, logs, snapshots, backups, and headroom. Do not use 360 GB as the disk size to provision.
 
-**Quan trọng với từng mô hình:**
+**Critical per model:**
 
-| Ứng viên | Dữ liệu khó cần tạo trong benchmark | Rủi ro nếu bỏ qua |
+| Candidate | Hard Data to Generate in Benchmark | Risk If Omitted |
 | --- | --- | --- |
-| Document / MongoDB | Document lớn, trường không đồng nhất, nhiều bộ lọc và sắp xếp, chỉ mục ghép | Kết quả trên dữ liệu nhỏ có thể che chi phí cập nhật chỉ mục và truy vấn quét |
-| Key-value / Redis | Tập khóa nóng, khóa có TTL, eviction dưới áp lực bộ nhớ, dữ liệu sau restart | Tỷ lệ cache hit giả tạo và cấu hình lưu bền không đúng yêu cầu |
-| Wide-column / Cassandra | Phân vùng có kích thước rất lệch, nhiều bản ghi theo thời gian, xóa/TTL, tombstone | Độ trễ tốt trên partition nhỏ nhưng giảm mạnh khi quét partition nóng/lớn |
-| Graph / Neo4j | Nút bậc cao, đường đi dài, quan hệ có thuộc tính, truy vấn nhiều bước | Thời gian duyệt tăng khi số cạnh cần mở rộng vượt dự kiến |
+| Document / MongoDB | Large documents, heterogeneous fields, multiple filters and sorts, compound indexes | Small-dataset tests hide index maintenance costs and collection scans |
+| Key-value / Redis | Hot key sets, TTL keys, eviction under memory pressure, post-restart data | Artificially high cache hit ratios and unverified persistence settings |
+| Wide-column / Cassandra | Highly skewed partition sizes, deep time-series records, deletes/TTLs, tombstones | Good latency on small partitions masks sharp degradation on hot/wide partitions |
+| Graph / Neo4j | High-degree nodes, long paths, attributed relationships, multi-hop queries | Traversal time spikes once expanded edge counts exceed expectations |
 
-Nếu ứng viên dùng **cấu trúc dữ liệu khác nhau**, hãy đảm bảo cả hai cùng trả lời một câu hỏi nghiệp vụ và có cùng cam kết dữ liệu. Không nhất thiết ép cùng schema vật lý vì như vậy có thể làm một mô hình bị đánh giá sai thế mạnh.
+If candidates use **different data structures**, ensure all of them answer the exact same business question with identical data guarantees. Do not force identical physical schemas across models, which can misrepresent an engine's strengths.
 
-## 5. Viết ma trận phép thử trước khi chạy
+## 5. Write the Test Matrix Before Running
 
-Một phép thử có thể được mô tả bằng bộ thông số:
+A test case can be specified by this parameter tuple:
 
 ```text
 test_id
-  = nghiệp vụ + loại thao tác + dữ liệu đầu vào
-  + quy mô & phân bố dữ liệu
-  + tỷ lệ đọc/ghi và số client đồng thời
-  + mức nhất quán/độ bền đã cấu hình
-  + điều kiện bình thường hoặc sự cố
-  + chỉ số cần đo + quy tắc đạt/trượt
+  = business action + operation type + input data
+  + data scale & distribution
+  + read/write ratio and concurrent clients
+  + configured consistency/durability levels
+  + normal or fault conditions
+  + metrics to measure + pass/fail rule
 ```
 
-Ví dụ ma trận cho hệ thống vận chuyển:
+Example matrix for the shipping system:
 
-| Thử nghiệm | Điều kiện | Bằng chứng mong đợi |
+| Test | Conditions | Expected Evidence |
 | --- | --- | --- |
-| T1 — R1 ổn định | Dữ liệu được nạp đủ; 1.500 req/s trong giai đoạn ổn định | Đạt `p95`, `p99`, lỗi và mức CPU/đĩa yêu cầu |
-| T2 — R2 dữ liệu lệch | Kho rất bận, lịch sử 90 ngày, truy vấn trang đầu và trang sâu | Không quét ngoài dự kiến, phân trang đúng, không vượt ngưỡng |
-| T3 — W1 gửi trùng | 50 client gửi cùng `eventId`, có timeout và retry | Chỉ một sự kiện nghiệp vụ; kết quả retry được xác định rõ |
-| T4 — W2 ghi cạnh tranh | Nhiều yêu cầu đổi cùng kiện từ một phiên bản ban đầu | Bất biến giữ nguyên; xung đột có kết quả có kiểm soát |
-| T5 — lỗi nút | Ngắt một thành viên theo kịch bản được phép; tiếp tục tải | Ghi nhận lỗi, hành vi phục hồi, RPO/RTO và dữ liệu sau phục hồi |
-| T6 — tăng tải | Tăng lần lượt 50%, 100%, 150%, 200% tải mục tiêu | Xác định điểm bão hòa và cách độ trễ/lỗi tăng |
-| T7 — chạy dài | Tải hỗn hợp kéo dài đủ để xuất hiện công việc nền | Không suy giảm mất kiểm soát vì compaction, GC, TTL hoặc tích lũy hàng đợi |
-| T8 — truy vấn đồ thị | G1 với nút ít cạnh và nút nhiều cạnh; giới hạn độ sâu | Đường đi đúng; lượng cạnh duyệt và độ trễ trong ngân sách |
+| T1 — R1 steady state | Full dataset loaded; 1,500 req/s steady phase | Meets required `p95`, `p99`, error rate, and CPU/disk bounds |
+| T2 — R2 skewed data | Very busy warehouse, 90-day history, first and deep pages | No unexpected scans, accurate pagination, within latency bounds |
+| T3 — W1 duplicate sends | 50 clients sending identical `eventId`, with timeouts and retries | Only one business event created; retry outcomes clearly resolved |
+| T4 — W2 concurrent writes | Multiple requests updating same shipment from same initial version | Invariant preserved; conflicts resolved deterministically |
+| T5 — node failure | Stop one member per allowed fault scenario; sustain load | Errors, recovery behavior, RPO/RTO, and post-recovery data audited |
+| T6 — load ramp | Step up 50%, 100%, 150%, 200% of target load | Identify saturation point and how latency/errors degrade |
+| T7 — soak run | Mixed load sustained long enough for background tasks to trigger | No runaway degradation from compaction, GC, TTL, or queue buildup |
+| T8 — graph queries | G1 across low-degree and high-degree nodes; bounded depth | Valid paths; traversed edges and latency within budget |
 
-Tách **trường hợp phổ biến**, **trường hợp cực trị có thể xảy ra** và **trường hợp sự cố**. Mỗi nhóm được đo và đánh giá riêng; không dùng số trung bình của tất cả nhóm để che trường hợp xấu.
+Separate **common cases**, **plausible extreme cases**, and **failure cases**. Measure and evaluate each group individually; never average across groups to mask bad cases.
 
-## 6. Quy trình đo thử có thể chạy lại
+## 6. Repeatable Benchmarking Procedure
 
-### Bước 1 — Khóa giả thuyết và điều kiện chấp nhận
+### Step 1 — Lock Hypotheses and Acceptance Criteria
 
-Ví dụ:
+Example:
 
-> “Với 90 ngày dữ liệu, workload R2 có thể trả 50 sự kiện mới nhất theo `warehouseId` và khoảng ngày, phân trang đúng, `p95 ≤ 150 ms` tại tải dự kiến, ngay cả khi 10% kho tạo 70% lượng sự kiện.”
+> "With 90 days of data, workload R2 returns the 50 latest events by `warehouseId` and date range with accurate pagination at `p95 ≤ 150 ms` under projected load, even when 10% of warehouses generate 70% of events."
 
-Ghi ngưỡng và giả định, người chịu trách nhiệm, phiên bản dự kiến của cơ sở dữ liệu, driver Java, phương pháp xác nhận dữ liệu và điều kiện dừng thử nghiệm.
+Document thresholds and assumptions, owners, target database and Java driver versions, data verification methods, and abort conditions.
 
-### Bước 2 — Chuẩn hóa môi trường và mức bảo đảm
+### Step 2 — Standardize Environment and Guarantees
 
-Ghi đầy đủ:
+Record completely:
 
-- Phiên bản Java/JDK, runtime, driver, framework, hệ điều hành, số vCPU, RAM, loại đĩa, mạng, vùng triển khai và số nút.
-- Kích thước connection pool, số luồng, chính sách retry/timeout, batching, giới hạn concurrency và tracing.
-- Replica, read/write concern hoặc consistency level, cơ chế transaction, persistence, backup và cấu hình mã hóa.
-- Schema, partition key, index, TTL, định nghĩa truy vấn và số liệu cardinality.
-- Cách sinh tải: máy phát tải riêng hay chung tài nguyên với kho, vùng mạng đi qua, vị trí bắt đầu/kết thúc đo thời gian.
+- Java/JDK version, runtime, drivers, frameworks, OS, vCPUs, RAM, disk type, network, deployment regions, and node counts.
+- Connection pool sizes, thread counts, retry/timeout policies, batching, concurrency caps, and tracing.
+- Replicas, read/write concerns or consistency levels, transaction mechanisms, persistence, backups, and encryption config.
+- Schemas, partition keys, indexes, TTLs, query definitions, and cardinality stats.
+- Load generation setup: dedicated load generators vs. shared hosts, network hops, and timer start/stop points.
 
-Không so sánh MongoDB với cấu hình bảo vệ ghi nghiêm ngặt cùng Redis được cấu hình chỉ giữ dữ liệu trong RAM rồi kết luận ứng viên nào “nhanh hơn” cho dữ liệu bắt buộc phải bền. Nếu các hệ có mức bảo đảm khác nhau, phải nêu rõ đó là **những phương án kiến trúc khác nhau**, đồng thời kiểm chứng phương án nào đạt hợp đồng nghiệp vụ.
+Never compare MongoDB configured with strict write durability against Redis configured purely in RAM and conclude which is "faster" for data that must be durable. If systems offer differing guarantees, classify them as **distinct architectural options** and verify which satisfies the business contract.
 
-### Bước 3 — Nạp dữ liệu đầy đủ và làm ấm
+### Step 3 — Full Data Load and Warm-Up
 
-Nạp dữ liệu trước khi chạy tải ổn định. Sau đó thực hiện giai đoạn warm-up để JVM JIT, driver pool, các cache và kế hoạch truy vấn đạt trạng thái phù hợp. Nếu hệ thống thực tế thường xuyên gặp cache lạnh hoặc khởi động mới, thiết kế **bài thử cold start riêng**, không loại bỏ hành vi đó bằng warm-up.
+Load the dataset prior to steady-state traffic. Then run a warm-up phase so JVM JIT, driver pools, caches, and query plans stabilize appropriately. If production regularly experiences cold caches or fresh restarts, design a **dedicated cold-start test** instead of hiding it with warm-up.
 
-Phân biệt số liệu khi dữ liệu mới nạp, khi cache nóng và sau thời gian chạy dài. Thứ tự chạy thử các ứng viên phải được kiểm soát để giảm tác động từ điều kiện môi trường.
+Separate metrics collected right after data load, with warm caches, and after long soak runs. Control test execution order across candidates to minimize environmental interference.
 
-### Bước 4 — Phát tải theo kế hoạch, tránh sai lệch phương pháp đo
+### Step 4 — Generate Load by Plan, Avoid Measurement Bias
 
-Sử dụng tốc độ đến (*arrival rate*) khi muốn mô phỏng người dùng/thiết bị tạo yêu cầu theo nhịp độc lập với tốc độ trả lời. Mô hình client luôn đợi phản hồi rồi mới gửi yêu cầu tiếp có thể làm **giảm tải phát sinh lúc hệ thống chậm**; khi đó báo cáo latency có nguy cơ bỏ qua những khoảng chờ quan trọng (*coordinated omission*).
+Use an **arrival-rate** model when simulating users or devices generating requests independently of response speed. A closed-loop client that waits for each reply before sending the next can **throttle offered load when the server slows down**; latency reports then miss crucial queueing delays (**coordinated omission**).
 
-Phải kiểm tra **máy phát tải không bão hòa** trước hệ thống được thử. Theo dõi độ trễ ở client và server; ghi cả yêu cầu xếp hàng, timeout, retry, kết quả sai và tải đạt được.
+Verify that **load generators do not saturate** before the system under test. Monitor latency at both client and server; record queued requests, timeouts, retries, incorrect results, and achieved throughput.
 
-Một lịch trình minh họa:
+Illustrative schedule:
 
-1. Nạp dữ liệu, xác nhận số lượng và phân bố.
-2. Warm-up trong khoảng thời gian xác định; không dùng số warm-up để tuyên bố đạt SLO.
-3. Chạy tải ổn định đến khi đạt lượng mẫu và khoảng thời gian đã đặt.
-4. Tăng tải theo bậc để tìm điểm bão hòa.
-5. Chạy dài đủ để quan sát tác vụ nền và biến động tài nguyên.
-6. Chèn lỗi đã định trước, ghi kết quả khi lỗi và sau phục hồi.
-7. Đối chiếu dữ liệu và tổng hợp số liệu theo cùng một biểu mẫu.
+1. Load data, verify record counts and distribution.
+2. Warm up for a fixed duration; never use warm-up numbers to claim SLO compliance.
+3. Run steady-state load until target sample count and duration are reached.
+4. Step up load to find saturation point.
+5. Run long enough to observe background tasks and resource drift.
+6. Inject predefined faults; record behavior during faults and after recovery.
+7. Reconcile data and compile metrics using the exact same template.
 
-### Bước 5 — Lặp lại và lưu bằng chứng
+### Step 5 — Repeat and Preserve Evidence
 
-Chạy nhiều lần trong điều kiện tương đương, báo sự dao động thay vì chỉ chọn “lần đẹp nhất”. Lưu:
+Repeat runs under equivalent conditions and report variance rather than cherry-picking the "best run". Archive:
 
-- Mã phiên bản của ứng dụng và chương trình phát tải.
-- Cấu hình cơ sở dữ liệu/driver, truy vấn/index và seed dữ liệu.
-- Thời gian thí nghiệm, điểm đo, biểu đồ thông lượng, độ trễ, lỗi, CPU, RAM, I/O, số kết nối.
-- Log sự cố, thao tác chèn lỗi, thời điểm phát hiện, thời điểm phục hồi và số lượng đối tượng sai/lặp/mất.
-- Kết quả kiểm tra đúng đắn độc lập với báo cáo tốc độ.
+- Version tags of the application and load generator.
+- Database/driver configurations, queries/indexes, and data seeds.
+- Test timestamps, measurement points, and charts for throughput, latency, errors, CPU, RAM, I/O, and connections.
+- Incident logs, fault injection actions, detection times, recovery times, and counts of corrupt/duplicate/lost records.
+- Correctness audit results separated from speed reports.
 
-Kết quả cần đủ thông tin để một kỹ sư khác hiểu **điều gì đã được đo**, không chỉ đọc một ảnh dashboard.
+Evidence must give another engineer enough detail to understand **what was actually measured**, beyond a single dashboard screenshot.
 
-## 7. Đo đúng đắn, nhất quán và khả năng chịu lỗi
+## 7. Measuring Correctness, Consistency, and Fault Tolerance
 
-Benchmark hiệu năng không thay cho kiểm thử tính đúng đắn. Với ứng dụng truy cập NoSQL qua Java, tối thiểu cần các nhóm phép thử sau.
+Performance benchmarks do not replace correctness testing. For Java applications accessing NoSQL stores, at minimum cover the following test groups.
 
-### 7.1. Ghi đồng thời và thao tác có điều kiện
+### 7.1. Concurrent Writes and Conditional Operations
 
-Tạo nhiều client đọc cùng một trạng thái và cùng gửi cập nhật xung đột. Kiểm tra kết quả sau cùng bằng truy vấn độc lập. Với một luồng trạng thái vận chuyển, có thể yêu cầu trạng thái chỉ tiến theo một quy tắc chuyển hợp lệ. Nếu cài đặt dùng so sánh phiên bản (*optimistic concurrency*), hãy bảo đảm chỉ một cập nhật có thể thành công cho phiên bản cũ, các cập nhật còn lại bị từ chối hoặc xử lý lại theo quy tắc.
+Have multiple clients read the same state and issue conflicting updates simultaneously. Inspect final state via an independent query. In a shipment workflow, transitions might only advance along valid state rules. If using *optimistic concurrency* via version comparison, verify only one update succeeds for a given prior version while others are rejected or re-processed per rules.
 
-**Không suy tính nguyên tử từ việc gọi một API Java.** Phải biết phạm vi nguyên tử của thao tác bên dưới: một giá trị, một document, một tập bản ghi, một transaction hoặc quy trình qua nhiều dịch vụ.
+**Never infer atomicity from calling a single Java API.** Know the atomic boundary of the underlying operation: one value, one document, one record set, one transaction, or a cross-service workflow.
 
-### 7.2. Timeout, retry và idempotency
+### 7.2. Timeouts, Retries, and Idempotency
 
-Mô phỏng trường hợp server đã ghi nhưng client mất phản hồi. Client retry cùng `idempotencyKey` hoặc `eventId`. Đối chiếu xem có bao nhiêu hiệu ứng nghiệp vụ được tạo. “Driver hỗ trợ retry” không đồng nghĩa thao tác nghiệp vụ tự nhiên không bị lặp; thiết kế khóa duy nhất, cập nhật có điều kiện hoặc lưu dấu yêu cầu vẫn có thể cần thiết.
+Simulate cases where the server committed a write yet the client lost the response. Have the client retry with the same `idempotencyKey` or `eventId`. Verify how many business effects were produced. "Driver supports retries" does not mean business operations are naturally deduplicated; unique keys, conditional updates, or request tracking may still be needed.
 
-Nên ghi riêng ba kết quả: **đã hoàn thành**, **đã thất bại chắc chắn**, **không xác định được sau timeout**. Với kết quả cuối, ứng dụng cần cơ chế kiểm tra trước khi tự động thực hiện lại tác vụ có tác dụng phụ.
+Separate three outcomes: **completed**, **definitely failed**, and **indeterminate after timeout**. For the last outcome, the application needs a verification mechanism before automatically re-executing side-effecting work.
 
-### 7.3. Nhất quán nhìn từ người dùng
+### 7.3. User-Observed Consistency
 
-Kiểm tra những hành vi được hợp đồng yêu cầu:
+Verify behaviors required by the contract:
 
-- **Read-your-writes:** sau khi nhận xác nhận cập nhật, phiên đọc tiếp theo có nhìn thấy giá trị mới không?
-- **Monotonic reads:** một người dùng có nhìn thấy phiên bản cũ hơn sau khi đã thấy phiên bản mới không?
-- **Đọc trong lỗi mạng:** hệ thống trả dữ liệu cũ, từ chối đọc hay chờ đủ replica? Kịch bản nào được nghiệp vụ cho phép?
-- **Giao dịch nhiều thực thể:** các thay đổi ràng buộc với nhau có cùng thành công hoặc thất bại theo cam kết không?
+- **Read-your-writes:** after receiving an update acknowledgement, does the next read observe the new value?
+- **Monotonic reads:** can a user observe an older version after already reading a newer one?
+- **Reads during network faults:** does the system return stale data, reject reads, or wait for replicas? Which scenarios are business-permitted?
+- **Multi-entity transactions:** do coupled changes succeed or fail together as committed?
 
-Hãy kiểm tra với **cấu hình và đường đi ứng dụng thật**. “Quorum”, “strong consistency” hoặc “transaction” là tên cơ chế; tính chất thực tế phụ thuộc mức nhất quán, số replica, phạm vi thao tác và giả thiết lỗi. Ví dụ, chọn consistency level `QUORUM` của Cassandra không tự nó biến mọi phép đọc/ghi phức hợp thành giao dịch tuyến tính hóa; cập nhật có điều kiện cần được thiết kế riêng.
+Test using **real application configurations and routing paths**. "Quorum", "strong consistency", and "transaction" are mechanism names; actual properties depend on consistency settings, replica counts, operation scope, and failure assumptions. For example, setting Cassandra consistency level `QUORUM` does not by itself turn compound read/writes into linearizable transactions; conditional updates must be designed explicitly.
 
-### 7.4. Sự cố và phục hồi
+### 7.4. Outages and Recovery
 
-Thử ngắt kết nối client, làm chậm replica, khởi động lại nút, lỗi thiết bị lưu trữ theo khả năng môi trường thử nghiệm và khôi phục từ backup. Phải đo ở ba giai đoạn: **trước lỗi**, **trong lỗi**, **sau khôi phục**.
+Test dropping client connections, slowing replicas, restarting nodes, storage failures permitted in the test environment, and restoring from backups. Measure across three phases: **before fault**, **during fault**, and **after recovery**.
 
-Đo RTO từ thời điểm theo định nghĩa được chốt; tính RPO bằng cách đối chiếu dữ liệu đã được xác nhận trước sự cố với dữ liệu phục hồi. Không thay thế phép kiểm bằng việc nhìn thấy cụm chuyển sang trạng thái “healthy”.
+Measure RTO according to the agreed start/end definition; calculate RPO by comparing acknowledged pre-fault data against recovered data. Never substitute watching a cluster turn "healthy" for real data verification.
 
-## 8. Ghi nhận số liệu tại ranh giới ứng dụng Java
+## 8. Recording Metrics at the Java Application Boundary
 
-Trong ứng dụng thực tế, có thể dùng thư viện quan sát như Micrometer và OpenTelemetry để tách metric và trace cho các đường R1, R2, W1, W2, G1. Dù chọn công cụ nào, các phép đo phải phân loại cùng một hợp đồng nghiệp vụ.
+In production applications, observability libraries like Micrometer and OpenTelemetry can separate metrics and traces for paths R1, R2, W1, W2, and G1. Regardless of tooling, measurements must classify the exact same business contract.
 
-Ví dụ Java 17 dưới đây minh họa **cách bao một thao tác đọc đã có implementation** để đo thời gian và phân loại kết quả. Nó chưa phải công cụ benchmark hoàn chỉnh:
+The Java 17 snippet below illustrates **wrapping an existing read operation** to time execution and classify outcomes. It is not a complete benchmarking tool:
 
 ```java
 import java.util.ArrayList;
@@ -264,7 +264,7 @@ class ReadProbe {
         }
     }
 
-    // Chỉ minh họa phép tính nearest-rank trên dữ liệu đã thu thập.
+    // Illustrates nearest-rank calculation on collected samples only.
     static long percentileMillis(List<Long> nanos, double p) {
         if (nanos.isEmpty() || p <= 0 || p > 1) {
             throw new IllegalArgumentException("invalid samples or percentile");
@@ -277,127 +277,127 @@ class ReadProbe {
 }
 ```
 
-Mẫu này đo thời gian từ lúc gọi repository đến lúc nhận kết quả hoặc lỗi, với một ID **đã biết là tồn tại** để phân biệt dữ liệu thiếu bất thường. Nó không tính thời gian yêu cầu nằm trong hàng đợi trước lời gọi, không phát tải đồng thời, không tự xử lý coordinated omission và không tự xác định dữ liệu trả về có đúng phiên bản. Muốn kết luận đạt SLO, cần chương trình phát tải có kiểm soát, đồng hồ đơn điệu, histogram đủ chính xác và bộ kiểm tra dữ liệu độc lập.
+This sample times from repository invocation to result or error using an ID **known to exist** so unexpected missing data is surfaced. It omits queue time prior to the call, does not generate concurrent load, does not handle coordinated omission, and does not verify whether returned data has the expected version. To claim SLO compliance, you need a controlled load generator, monotonic clocks, accurate histograms, and independent data validation.
 
-Nếu API có retry ở tầng driver hoặc ứng dụng, cần đo **tổng thời gian người dùng chờ** ngoài thời gian từng attempt. Không được bỏ mẫu timeout ra khỏi báo cáo để làm `p99` đẹp hơn; hãy nêu rõ cách phân loại chúng.
+If the API retries at the driver or application layer, measure **total user wait time** in addition to per-attempt duration. Never exclude timeout samples to make `p99` look prettier; document explicitly how they are classified.
 
-### 8.1. Chỉ số theo ứng viên
+### 8.1. Evidence per Candidate
 
-| Công nghệ | Bằng chứng nên thu thập | Điều không thể suy ra chỉ từ số latency |
+| Technology | Evidence to Collect | What Cannot Be Inferred from Latency Alone |
 | --- | --- | --- |
-| **MongoDB** | `explain` cho truy vấn quan trọng; index scan/collection scan; write concern, read concern, thời gian giao dịch, replication lag | Có chỉ mục không bảo đảm mọi bộ lọc và sort đều tối ưu; ghi thành công không tự diễn đạt mức bền nếu chưa biết write concern |
-| **Redis** | Cache hit/miss, eviction, memory fragmentation, hot key, độ trễ command, persistence/restart, replica lag | Đọc từ RAM nhanh không chứng minh dữ liệu đã bền hoặc nhất quán với nguồn gốc |
-| **Cassandra** | Phân bố partition, số partition chạm tới, read/write latency, compaction, tombstone, pending tasks, consistency level | Thông lượng ghi cao không chứng minh truy vấn ngoài partition key hiệu quả |
-| **Neo4j** | Kế hoạch `PROFILE`, số dòng trung gian, số lần mở rộng quan hệ, page cache, thời gian duyệt ở nút nhiều cạnh | Truy vấn trên đồ thị nhỏ không cho biết chi phí với nút bậc cao hoặc đường đi dài |
+| **MongoDB** | `explain` for key queries; index scans vs. collection scans; write/read concern, transaction times, replication lag | Having an index does not guarantee every filter/sort is optimal; write success does not indicate durability without knowing write concern |
+| **Redis** | Cache hit/miss, eviction, memory fragmentation, hot keys, command latency, persistence/restart, replica lag | Fast RAM reads do not prove data durability or consistency with the source of truth |
+| **Cassandra** | Partition distribution, partitions touched, read/write latency, compaction, tombstones, pending tasks, consistency levels | High write throughput does not prove queries outside partition keys are efficient |
+| **Neo4j** | `PROFILE` plans, intermediate row counts, db hits/relationship expansions, page cache, traversal time on high-degree nodes | Queries on a small graph do not reveal cost on high-degree nodes or long paths |
 
-Đừng dùng cùng một truy vấn nhân tạo để ép mọi kho hoạt động giống nhau. Hãy dùng **cùng kết quả nghiệp vụ, cùng yêu cầu đúng đắn và cùng bộ dữ liệu tương đương**, cho phép mỗi ứng viên có schema và chỉ mục hợp lý của riêng nó.
+Do not force every store to run the same artificial query. Use **identical business outputs, identical correctness rules, and equivalent datasets**, allowing each candidate its own sensible schema and indexes.
 
-## 9. Chấm kết quả theo luật quyết định đã công bố
+## 9. Scoring Results Under Published Decision Rules
 
-Một cách diễn giải có trách nhiệm:
+A disciplined interpretation:
 
-1. **Kiểm tra hard gate trước:** ứng viên nào sai bất biến, không đáp ứng phục hồi, phân quyền hoặc yêu cầu nhất quán thì bị loại hoặc cần thay đổi thiết kế rồi đo lại.
-2. **Kiểm tra ngưỡng từng tác vụ:** R1 đạt nhưng R2 trượt nghĩa là chưa đạt hợp đồng tổng thể, trừ khi nghiệp vụ có thể chấp nhận một kiến trúc bổ sung đã được đo thử.
-3. **So sánh vận hành và chi phí:** với các ứng viên đủ điều kiện, tính tổng tài nguyên, nhân lực, sao lưu, nâng cấp, giám sát và độ phức tạp đồng bộ.
-4. **Báo độ không chắc chắn:** phân biệt số đo thật, ước lượng và điều chưa thử; các giả định quan trọng cần một lần đo tiếp theo.
+1. **Check hard gates first:** any candidate violating invariants, recovery, authorization, or consistency requirements is eliminated or must be redesigned and re-tested.
+2. **Check per-task thresholds:** passing R1 while failing R2 means failing the overall contract, unless the business accepts a measured complementary architecture.
+3. **Compare operations and cost:** among qualifying candidates, tally total compute/storage, staffing, backups, upgrades, monitoring, and synchronization complexity.
+4. **Report uncertainty:** distinguish real measurements, estimates, and untested areas; major assumptions require follow-up testing.
 
-Ví dụ bảng tổng hợp **giả lập để minh họa cách đọc**, không phải kết quả benchmark của sản phẩm:
+Example summary table **simulated to illustrate how to read results**, not real product benchmarks:
 
-| Tiêu chí tại cùng tải, dữ liệu và cam kết nghiệp vụ | Ứng viên A | Ứng viên B | Ngưỡng |
+| Criterion Under Identical Load, Data, and Commitments | Candidate A | Candidate B | Threshold |
 | --- | ---: | ---: | ---: |
 | R1 p95 | 58 ms | 71 ms | ≤ 80 ms |
 | R2 p95 | 184 ms | 92 ms | ≤ 150 ms |
-| W1 xử lý trùng và W2 cạnh tranh | Đạt | Đạt | Bắt buộc đạt |
-| Khôi phục theo RPO/RTO | Đạt | Chưa thử | Bắt buộc đạt |
-| Tổng chi phí dự kiến/tháng | 1,0 đơn vị | 1,3 đơn vị | ≤ 1,5 đơn vị |
+| W1 deduplication and W2 concurrency | Pass | Pass | Mandatory pass |
+| RPO/RTO recovery | Pass | Untested | Mandatory pass |
+| Projected total monthly cost | 1.0 unit | 1.3 units | ≤ 1.5 units |
 
-Từ bảng trên, không thể chốt chọn B ngay vì **B chưa được xác minh phục hồi**; A hiện trượt ngưỡng R2. Công việc tiếp theo là thử khôi phục B và điều tra xem A có thể tối ưu R2 mà vẫn giữ yêu cầu đúng đắn và chi phí hay không. Đây là một ví dụ tốt về việc kết quả đo thử điều khiển bước tiếp theo thay vì biến thành bảng quảng cáo.
+From this table, you cannot finalize B immediately because **B's recovery is untested**; A currently misses the R2 threshold. Next steps are testing recovery on B and investigating whether A can optimize R2 while preserving correctness and cost. This is a good example of test results guiding next actions rather than becoming a marketing chart.
 
-**Không dùng tổng điểm có trọng số để bù cho lỗi tính đúng đắn.** Một lựa chọn đạt 95/100 điểm nhưng làm mất sự kiện xác nhận vẫn không phù hợp nếu đó là hard gate.
+**Never use weighted scores to offset correctness failures.** An option scoring 95/100 that loses acknowledged events still fails if zero loss is a hard gate.
 
-## 10. Những sai lầm phổ biến khi benchmark NoSQL
+## 10. Common Benchmarking Pitfalls
 
-| Sai lầm | Vì sao kết quả gây hiểu nhầm | Cách sửa |
+| Pitfall | Why Results Mislead | Fix |
 | --- | --- | --- |
-| Đo chỉ một thao tác `getById` | Bỏ qua truy vấn lịch sử, lọc, sắp xếp, ghi và giao dịch | Lấy tỷ lệ thao tác từ các luồng nghiệp vụ |
-| Dữ liệu quá nhỏ, phân bố đều | Mọi thứ vừa cache, không có partition/nút nóng | Nạp đủ dung lượng, lịch sử dài, độ lệch thực tế |
-| Chỉ đo request thành công | Timeout, retry và dữ liệu sai bị bỏ qua | Báo mọi kết quả, kiểm thử tính đúng đắn độc lập |
-| So sánh cấu hình bền với cấu hình tạm | Các hệ đang cung cấp cam kết khác nhau | Công bố cam kết và cấu hình cho từng phương án |
-| Máy phát tải bão hòa | Thông lượng đo được là giới hạn máy phát tải | Giám sát và tăng năng lực máy phát tải |
-| Đánh giá ở cache luôn nóng | Không phản ánh restart, cache miss hay thay đổi tập truy cập | Thêm cold-start và bài thử vận hành dài |
-| Chạy một lần rồi chọn số tốt nhất | Khó phân biệt nhiễu với khác biệt có ý nghĩa | Lặp lại, báo phân tán số liệu và điều kiện chạy |
-| Không thử khi có lỗi | Không biết hệ thống phản ứng với mất nút, retry, replica chậm | Có bài test lỗi, phục hồi, đối soát dữ liệu |
-| Chỉ xem chi phí máy chủ | Bỏ qua sao lưu, băng thông, vận hành, giấy phép | So sánh tổng chi phí sở hữu với khoảng dự báo |
+| Measuring only a `getById` call | Ignores history, filter, sort, write, and transaction queries | Derive operation ratios from real business flows |
+| Dataset too small and uniform | Everything fits in cache; no hot partitions/nodes | Load sufficient volume, long history, and realistic skew |
+| Measuring only successful requests | Timeouts, retries, and wrong data are hidden | Report all outcomes; verify correctness independently |
+| Comparing durable vs. ephemeral configs | Systems are delivering different guarantees | State exact guarantees and configs for every option |
+| Load generator saturates | Measured throughput reflects generator ceiling | Monitor and scale out load generators |
+| Evaluating only with warm caches | Misses restarts, cache misses, or working-set shifts | Add cold-start and long soak tests |
+| Running once and picking the best number | Hard to separate noise from real differences | Repeat runs; report variance and run conditions |
+| Skipping fault tests | Unknown behavior on node loss, retries, lagging replicas | Run fault injection, recovery, and reconciliation tests |
+| Looking only at server compute cost | Omits backups, bandwidth, operations, licenses | Compare TCO across projected growth ranges |
 
-## 11. Mẫu kế hoạch đo thử có thể dùng ngay
+## 11. Ready-to-Use Benchmark Plan Template
 
-Mỗi phương án nên có một hồ sơ ngắn. Ví dụ cho **R2 — lịch sử sự kiện của kho**:
+Each option should have a concise profile. Example for **R2 — warehouse scan history**:
 
 ```text
-Tên:
-  Đọc 50 sự kiện mới nhất theo kho và khoảng thời gian
+Name:
+  Read 50 latest events by warehouse and time range
 
-Hợp đồng:
+Contract:
   warehouseId + timeRange + cursor
-    -> danh sách 50 sự kiện đúng thứ tự và nextCursor
-  Quyền truy cập phải được kiểm tra.
-  Không bỏ sót hoặc lặp bản ghi khi duyệt trên tập dữ liệu tĩnh.
+    -> ordered list of 50 events and nextCursor
+  Access permissions must be enforced.
+  No skipped or duplicated records when paginating static data.
 
-Dữ liệu:
-  90 ngày, giả định 5 triệu sự kiện/ngày.
-  Có kho rất bận và kho rất ít sự kiện.
-  Có sự kiện đến trễ, bản ghi lớn và các khoảng thời gian rỗng.
+Data:
+  90 days, assuming 5 million events/day.
+  Includes very busy warehouses and sparse warehouses.
+  Includes late-arriving events, large records, and empty intervals.
 
 Workload:
-  Có tỷ lệ R1/R2/W1/W2/G1 đã xác nhận.
-  Đo R2 ở mức tải mục tiêu và khi toàn hệ thống có ghi nền.
-  Thử trang đầu, trang tiếp theo và kho có nhiều sự kiện nhất.
+  Confirmed R1/R2/W1/W2/G1 ratios.
+  Measure R2 at target load while background writes run.
+  Test first page, next pages, and highest-volume warehouse.
 
-Ngưỡng:
-  p95 R2 <= 150 ms tại tải mục tiêu; tỷ lệ lỗi theo SLO.
-  Đúng thứ tự, đúng lọc và phân trang; không truy cập trái quyền.
+Thresholds:
+  p95 R2 <= 150 ms at target load; error rate within SLO.
+  Accurate ordering, filtering, and pagination; no unauthorized access.
 
-Ứng viên:
-  Mỗi ứng viên khai báo schema, index/partition, driver,
-  mức nhất quán, số replica và giới hạn truy vấn.
+Candidates:
+  Each candidate declares schema, indexes/partitions, driver,
+  consistency level, replica count, and query limits.
 
-Kịch bản lỗi:
-  Query timeout, replica chậm, restart nút và retry theo chính sách.
+Fault scenarios:
+  Query timeout, lagging replica, node restart, and policy-driven retries.
 
-Bằng chứng:
-  Kế hoạch truy vấn, histogram latency, throughput hoàn thành,
-  error rate, số dữ liệu đã đối soát, CPU/RAM/IO,
-  dung lượng, chi phí và cấu hình tái hiện.
+Evidence:
+  Query plans, latency histograms, completed throughput,
+  error rates, reconciled data counts, CPU/RAM/IO,
+  storage footprint, cost, and reproducible config.
 
-Quyết định:
-  PASS / FAIL / INCONCLUSIVE cho từng tiêu chí.
-  Vấn đề còn mở và phép thử cần chạy trước khi chốt.
+Decision:
+  PASS / FAIL / INCONCLUSIVE per criterion.
+  Open questions and tests required before finalizing.
 ```
 
-Có thể dùng ba trạng thái **PASS**, **FAIL**, **INCONCLUSIVE**. Trạng thái cuối nghĩa là chưa đủ bằng chứng, ví dụ chưa chạy được lỗi nút hoặc dữ liệu thử quá nhỏ. Nó không được tính là đạt.
+You can use three statuses: **PASS**, **FAIL**, and **INCONCLUSIVE**. The last status means insufficient evidence—for example, node failures were not tested or the dataset was too small. It never counts as a pass.
 
-## 12. Bài tập áp dụng
+## 12. Practice Exercise
 
-Một đội Java đang cân nhắc MongoDB, Cassandra và PostgreSQL cho lịch sử sự kiện; Redis được đề xuất làm cache màn hình hiện trạng, còn Neo4j được đề xuất cho tính năng phân tích mạng lưới kho. Đội có 4 tuần để chứng minh quyết định và không thể đưa cả năm kho vào vận hành chỉ vì mỗi kho có một ưu điểm.
+A Java team is evaluating MongoDB, Cassandra, and PostgreSQL for event history; Redis is proposed to cache the current-status screen, and Neo4j is proposed for warehouse network analysis. The team has 4 weeks to prove its decision and cannot deploy all five stores in production simply because each has one strength.
 
-Hãy tạo kế hoạch thí nghiệm trả lời các câu hỏi sau:
+Create an experiment plan answering:
 
-1. Chọn ba **hard gate** và ba **ngưỡng đo hiệu năng** có quan hệ trực tiếp với R1, R2, W1, W2 hoặc G1. Giải thích vì sao từng ngưỡng cần thiết.
-2. Mô tả dữ liệu thử bao gồm quy mô, độ lệch theo kho, số bản ghi/ngày và các điểm cực trị.
-3. Thiết kế hai bài thử ghi cạnh tranh hoặc retry để bắt lỗi mà benchmark tốc độ có thể bỏ sót.
-4. Nêu cơ chế xác nhận từng ứng viên dùng đúng index/partition hoặc cách duyệt quan hệ hợp lý.
-5. Xây dựng bảng kết quả có cột PASS/FAIL/INCONCLUSIVE và quyết định bước tiếp theo. Cần thêm bằng chứng gì trước khi chọn kiến trúc cuối cùng?
+1. Choose three **hard gates** and three **performance thresholds** tied directly to R1, R2, W1, W2, or G1. Explain why each threshold is necessary.
+2. Describe the test dataset including scale, per-warehouse skew, records/day, and extreme cases.
+3. Design two concurrent-write or retry tests to catch bugs a speed benchmark would miss.
+4. State how to verify each candidate actually uses proper indexes/partitions or sensible graph traversals.
+5. Build a results table with PASS/FAIL/INCONCLUSIVE columns and next-step decisions. What additional evidence is needed before locking the final architecture?
 
-**Gợi ý tự kiểm:** Nếu lời giải có tên sản phẩm và số đo latency nhưng chưa có thao tác nghiệp vụ, ràng buộc đúng đắn, phân bố dữ liệu, điều kiện lỗi và cách tái hiện thì kế hoạch đo vẫn chưa hoàn chỉnh.
+**Self-check hint:** if your solution lists product names and latency numbers without business operations, correctness constraints, data distributions, fault conditions, and reproducibility details, the test plan is incomplete.
 
-## 13. Tiêu chuẩn hoàn tất quyết định
+## 13. Decision Completion Standard
 
-Một đề xuất lựa chọn kho chỉ nên được xem là có đủ cơ sở khi có:
+A store selection proposal should only be considered well-founded when it contains:
 
-- **Hợp đồng nghiệp vụ:** mô tả rõ những mẫu đọc/ghi quan trọng và các bất biến không được vi phạm.
-- **Điều kiện chấp nhận đặt trước:** gồm hard gate và mục tiêu đo tại tải/kích thước dữ liệu xác định.
-- **Thí nghiệm có thể tái hiện:** có cấu hình Java/driver, schema/index/partition, dataset, lịch phát tải và kịch bản lỗi.
-- **Bằng chứng cả đúng đắn lẫn hiệu năng:** phân vị độ trễ, throughput hoàn thành, lỗi, kết quả đối soát, phục hồi, tài nguyên và chi phí.
-- **Kết luận gắn với giới hạn:** nêu rõ điều đã chứng minh, điều chưa chứng minh và điều kiện cần đánh giá lại khi tải hoặc nghiệp vụ thay đổi.
+- **Business contract:** clear description of critical read/write patterns and invariants that must hold.
+- **Pre-defined acceptance criteria:** hard gates and measurement targets at specified load/data scale.
+- **Reproducible experiments:** Java/driver config, schemas/indexes/partitions, dataset, load schedule, and fault scenarios.
+- **Both correctness and performance evidence:** latency percentiles, completed throughput, errors, reconciliation results, recovery, resources, and cost.
+- **Bounded conclusions:** clearly stating what was proven, what remains unproven, and conditions requiring re-evaluation when load or requirements change.
 
-**Quyết định công nghệ là kết quả của phép kiểm chứng có tiêu chí, không phải kết quả của một con số benchmark đơn lẻ.** Điều quan trọng nhất là giải pháp lưu trữ giúp ứng dụng Java thực hiện đúng cam kết với người dùng trong điều kiện vận hành có thể dự báo và kiểm soát.
+**Technology decisions are the output of criterion-based verification, not a single benchmark number.** What matters most is that the storage solution enables the Java application to uphold user commitments under predictable and controllable operating conditions.

@@ -1,54 +1,54 @@
-# Thiết kế module có tính lặp lại không đổi và hỗ trợ check mode
+# Designing Idempotent Modules with Check Mode Support
 
-Ansible nổi bật nhờ cách mô tả **trạng thái mong muốn**: playbook yêu cầu một gói phần mềm đã được cài, một dịch vụ đang chạy, một tài khoản tồn tại hoặc một đối tượng cloud có cấu hình cụ thể. Nhưng khi viết **module tùy chỉnh**, tác giả phải tự hiện thực nguyên tắc đó. Nếu module ghi lại cùng một tệp hoặc gọi API cập nhật vào mọi lần chạy, nó có thể luôn báo `changed: true`, làm handler restart dịch vụ, gây drift hoặc khiến CI/CD mất khả năng dự báo thay đổi.
+Ansible stands out for describing **desired state**: a playbook declares that a package is installed, a service is running, an account exists, or a cloud object has a specific configuration. However, when writing a **custom module**, the author must implement that principle manually. If a module rewrites the same file or calls an update API on every run, it may always report `changed: true`, forcing handlers to restart services, causing drift, or stripping CI/CD pipelines of predictable change reporting.
 
-Hai phẩm chất quan trọng là **tính lặp lại không đổi (idempotency)** và **hỗ trợ check mode**. Idempotency bảo đảm chạy lại cùng yêu cầu trên trạng thái đã đạt không tạo thay đổi không cần thiết. Check mode giúp **dự báo việc cần làm mà không thực hiện thao tác thay đổi** khi người vận hành dùng `--check`. Một module tốt còn phải báo `changed` trung thực, có khả năng xác minh trạng thái, xử lý lỗi rõ ràng và không tiết lộ thông tin nhạy cảm trong diff/log.
+Two essential qualities are **idempotency** and **check mode support**. Idempotency ensures re-running the same request on an already-converged state produces no unnecessary mutations. Check mode lets operators **predict what needs to be done without performing mutating operations** when running with `--check`. A well-designed module must also report `changed` honestly, verify state, handle errors clearly, and never expose sensitive data in diffs or logs.
 
-Bài học thuộc chương **Mở rộng Ansible** của module tự động hóa cấu hình hạ tầng: inventory, kết nối, playbook, module, biến Jinja2, roles/collections, Ansible Vault và kiểm tra trước khi áp dụng trên nhiều máy. Trọng tâm là **thiết kế hợp đồng hành vi và hiện thực một custom module có thể kiểm thử**, không chỉ thêm một tùy chọn `supports_check_mode=True` rồi coi như đã an toàn.
+This lesson belongs to the **Extending Ansible** chapter of the infrastructure configuration automation module: inventory, connections, playbooks, modules, Jinja2 variables, roles/collections, Ansible Vault, and pre-run checks across multiple hosts. The focus is on **designing the behavioral contract and implementing a testable custom module**, rather than simply setting `supports_check_mode=True` and assuming safety.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phát biểu rõ **trạng thái mong muốn**, **trạng thái quan sát được**, **điều kiện thay đổi** và **hậu điều kiện** của một module.
-- Phân biệt idempotency với việc module chỉ «không báo lỗi», và phân biệt `changed: false` với việc thực sự không có side effect.
-- Dùng `AnsibleModule`, `argument_spec`, `supports_check_mode=True`, `module.check_mode`, `exit_json` và `fail_json` đúng vai trò.
-- Chia logic thành **observe → compare/plan → apply → verify**, cùng một phép so sánh cho normal mode và check mode.
-- Viết module Python ví dụ quản lý một file revision nhỏ trên Linux, hỗ trợ check mode, báo `changed` và diff có giới hạn.
-- Xây ma trận thử nghiệm cho create, update, no-op, check mode, lỗi quyền, dữ liệu đầu vào và chạy lặp lại.
-- Nhận biết vấn đề đặc thù của API/cloud, race condition, eventual consistency, ownership, bí mật và thao tác không thể rollback.
+- Clearly state a module's **desired state**, **observed state**, **change conditions**, and **postconditions**.
+- Distinguish idempotency from a module merely "not failing," and distinguish `changed: false` from genuinely having zero side effects.
+- Use `AnsibleModule`, `argument_spec`, `supports_check_mode=True`, `module.check_mode`, `exit_json`, and `fail_json` in their proper roles.
+- Structure logic into **observe → compare/plan → apply → verify**, sharing one comparison path between normal mode and check mode.
+- Write an example Python module managing a small revision file on Linux with check mode, accurate `changed`, and bounded diff support.
+- Build a test matrix covering create, update, no-op, check mode, permission errors, bad inputs, and repeated runs.
+- Recognize API/cloud-specific challenges: race conditions, eventual consistency, ownership, secrets, and non-rollbackable actions.
 
-## 2. Hợp đồng của một module trạng thái mong muốn
+## 2. The contract of a desired-state module
 
-Một module trạng thái mong muốn cần giải quyết bốn câu hỏi:
+A desired-state module must answer four questions:
 
-1. **Đầu vào muốn gì?** Ví dụ «file `/etc/widget/revision` chứa chính xác SHA đã duyệt».
-2. **Hiện tại đang như thế nào?** File chưa có, đã có và giống yêu cầu, hay khác nội dung.
-3. **Có thực sự cần thay đổi không?** Nếu bằng yêu cầu, trả `changed: false` và không viết lại.
-4. **Sau khi áp dụng, làm sao biết đã thành công?** Xử lý lỗi, xác thực kết quả hoặc kiểm tra hậu điều kiện theo loại tài nguyên.
+1. **What does the input request?** For example, "file `/etc/widget/revision` contains the exact approved SHA."
+2. **What is the current state?** File is missing, exists and matches, or has different contents.
+3. **Is a change actually needed?** If it already matches, return `changed: false` and do not rewrite.
+4. **After applying, how do we know it succeeded?** Handle errors, validate results, or check postconditions appropriate to the resource type.
 
 ~~~text
-Input đã validate
+Validated input
        |
        v
 Observe current state
        |
        v
-Normalize + compare với desired state
+Normalize + compare with desired state
        |
    +---+--------------------------+
    |                              |
    v                              v
-Đã đúng                        Chưa đúng
+Already matches               Does not match
    |                              |
    v                              v
 changed=false                 Check mode?
-Không ghi gì                 /          \
-                           Có            Không
+Write nothing                /          \
+                           Yes            No
                             |               |
                             v               v
                       changed=true     Apply change
-                      Không ghi gì          |
+                      Write nothing         |
                                             v
                                      Verify / handle error
                                             |
@@ -56,88 +56,88 @@ Không ghi gì                 /          \
                                        changed=true
 ~~~
 
-**Idempotency** không có nghĩa «mỗi lần chạy phải trả `changed: false`». Lần đầu tạo tài nguyên cần báo `changed: true`; lần sau cùng đầu vào và cùng trạng thái mới là no-op. Khi đầu vào thay đổi, module cần thực hiện thay đổi phù hợp.
+**Idempotency** does not mean "every run must return `changed: false`." Creating a resource the first time must report `changed: true`; the next run with identical inputs and untouched state becomes a no-op. When inputs change, the module must apply the appropriate update.
 
-### 2.1. Định nghĩa dưới dạng trạng thái
+### 2.1. Formal state definition
 
-Gọi `D` là trạng thái mong muốn, `S` là trạng thái đang có, `F(D, S)` là kết quả áp dụng module.
+Let `D` be the desired state, `S` the current state, and `F(D, S)` the result of applying the module.
 
-- Nếu `S` đã thỏa mãn `D`, thì `F(D, S) = S`: không cần thay đổi.
-- Nếu `S` chưa thỏa mãn `D`, module tìm cách đưa `S` về `S'` thỏa mãn `D`.
-- Khi chạy tiếp với cùng `D`, `F(D, S') = S'`: không tiếp tục tạo tác động ngoài ý muốn.
+- If `S` already satisfies `D`, then `F(D, S) = S`: no changes needed.
+- If `S` does not yet satisfy `D`, the module moves `S` to `S'` satisfying `D`.
+- On subsequent runs with the same `D`, `F(D, S') = S'`: no unintended side effects occur.
 
-Đây là định nghĩa ở mức **hành vi quan sát được**. Khi quản lý API bất đồng bộ hoặc hệ thống có trạng thái bên ngoài thay đổi liên tục, cần nêu rõ **những trường trạng thái mà module chịu trách nhiệm**; không được giả định mọi byte của tài nguyên đều phải giống đầu vào.
+This is defined at the **observable behavior** level. When managing asynchronous APIs or systems with continuously shifting external metadata, explicitly state **which state fields the module owns**; never assume every byte of a resource must match the inputs.
 
-### 2.2. Ví dụ: quản lý một revision marker
+### 2.2. Example: managing a revision marker
 
-| Trạng thái hiện có | Revision yêu cầu | Hành động | `changed` |
+| Current state | Requested revision | Action | `changed` |
 | --- | --- | --- | --- |
-| File chưa tồn tại | `a1b2...` | Tạo file | `true` |
-| File chứa chính xác revision yêu cầu | Cùng revision | Không làm gì | `false` |
-| File chứa revision cũ | Revision mới | Cập nhật file | `true` |
-| File là thư mục hoặc symlink ngoài hợp đồng | Bất kỳ | Dừng với lỗi có nghĩa | Không báo thành công |
-| Thiếu quyền ghi khi cần cập nhật | Bất kỳ | Dừng, không che lỗi | `failed` |
+| File does not exist | `a1b2...` | Create file | `true` |
+| File holds exact requested revision | Same revision | Do nothing | `false` |
+| File holds old revision | New revision | Update file | `true` |
+| Path is directory or out-of-contract symlink | Any | Stop with meaningful error | Never report success |
+| Missing write permission when update needed | Any | Stop; never mask error | `failed` |
 
-Nếu module luôn mở file ở chế độ ghi rồi gán `changed: false`, nó **không idempotent thực sự**: mtime có thể đổi, watcher kích hoạt, hệ thống backup ghi thêm bản mới hoặc ACL/ownership bị ảnh hưởng.
+If a module always opens a file in write mode and then hardcodes `changed: false`, it is **not truly idempotent**: mtime may update, file watchers may fire, backup agents may snapshot a new copy, or ACLs/ownership may be altered.
 
-## 3. Check mode là gì và không phải là gì?
+## 3. What check mode is and is not
 
-Người dùng chạy:
+Users run:
 
 ~~~bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/configure.yml --check
 ~~~
 
-Trong check mode, module hỗ trợ phải **đánh giá trạng thái hiện có** và đưa ra kết quả dự kiến mà **không thực hiện thao tác thay đổi**. Một module có thể trả:
+In check mode, a supporting module must **evaluate current state** and return predicted results **without performing mutating operations**. A module may return:
 
-- `changed: false`: trạng thái hiện tại đã phù hợp, không dự kiến đổi.
-- `changed: true`: trạng thái chưa phù hợp, nếu chạy thật sẽ cần tác động.
-- `failed`: input không hợp lệ, không đọc được trạng thái hoặc không đủ dữ liệu để dự báo đáng tin.
+- `changed: false`: current state already matches; no change predicted.
+- `changed: true`: current state does not match; running for real would modify it.
+- `failed`: invalid input, unable to read state, or insufficient data to predict reliably.
 
-**Không được hứa quá mức:** check mode không phải sandbox hoặc cơ chế giao dịch. Nó không thay thế staging, không mô phỏng mọi tác dụng phụ của hệ thống và không bảo đảm normal mode sẽ thành công. Thời điểm chạy thật có thể khác check mode do drift, race condition, network, API quota, quyền, trạng thái đồng thời hoặc dữ liệu bí mật.
+**Do not overpromise:** check mode is not a sandbox or transaction engine. It does not replace staging, does not simulate all system side effects, and does not guarantee normal mode will succeed. Actual execution may differ from check mode due to drift, race conditions, network issues, API quotas, permissions, concurrent state, or secret values.
 
-### 3.1. Idempotency và check mode là hai tính chất riêng
+### 3.1. Idempotency and check mode are separate properties
 
-| Module | Normal mode | Check mode | Đánh giá |
+| Module behavior | Normal mode | Check mode | Assessment |
 | --- | --- | --- | --- |
-| Không kiểm tra trạng thái, luôn ghi | Luôn `changed=true` | Có thể bỏ qua | Không idempotent |
-| So trạng thái đúng, chỉ ghi khi cần | No-op khi đã đúng | Không hỗ trợ | Idempotent nhưng chưa hỗ trợ dự báo |
-| Luôn báo `changed=false` dù âm thầm ghi | Thay đổi bị che | Có thể gây side effect | Sai hợp đồng |
-| Quan sát và so sánh, check mode chỉ dự báo | Chỉ ghi khi cần | Không ghi và báo dự kiến | Mục tiêu thiết kế |
+| Skips state check, always writes | Always `changed=true` | May be skipped | Not idempotent |
+| Compares state properly, writes only when needed | No-op when compliant | Unsupported | Idempotent, lacks prediction |
+| Always reports `changed=false` despite silent writes | Changes masked | May cause side effects | Broken contract |
+| Observes and compares; check mode predicts only | Writes only when needed | No writes, predicts changes | Design target |
 
-### 3.2. `--diff` khác `--check`
+### 3.2. `--diff` is distinct from `--check`
 
-`--check` yêu cầu mô phỏng thay đổi; `--diff` yêu cầu hiển thị khác biệt khi module hỗ trợ. Có thể chạy:
+`--check` requests change simulation; `--diff` requests displaying differences where supported by the module. They can be combined:
 
 ~~~bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/configure.yml --check --diff
 ~~~
 
-Một module có thể hỗ trợ check mode mà **không** có diff, hoặc cung cấp diff nhưng chỉ trong một số thao tác. Với module tùy chỉnh, tác giả cần xác định **nên hiển thị gì, khi nào và có nguy cơ lộ bí mật không**.
+A module may support check mode **without** diffs, or emit diffs only on certain operations. For custom modules, authors must decide **what to display, when, and whether it risks exposing secrets**.
 
-Không dùng output diff làm bằng chứng duy nhất rằng thay đổi chắc chắn an toàn: nó cho thấy dữ liệu dự kiến khác, chưa chứng minh dịch vụ, hệ thống mạng hoặc API sau apply còn hoạt động bình thường.
+Never treat diff output as sole proof that a change is safe: it shows predicted data differences, not that the service, network, or API will remain healthy post-apply.
 
-## 4. Kiến trúc triển khai: observe → plan → apply → verify
+## 4. Implementation architecture: observe → plan → apply → verify
 
-### 4.1. Observe: chỉ đọc trạng thái
+### 4.1. Observe: read-only inspection
 
-Thu thập đúng dữ liệu cần quản lý:
+Gather only the state needed for management:
 
-- File: có tồn tại, loại tài nguyên, nội dung, quyền nếu module chịu trách nhiệm quyền.
-- Service: trạng thái đang chạy, enable/disable, thông số cần quản lý.
-- API resource: ID, tồn tại hay chưa, các thuộc tính có trong hợp đồng trạng thái mong muốn.
-- Cloud object: region/account, identity, field được phép thay và trạng thái hội tụ.
+- File: existence, entry type, contents, permissions if owned by the module.
+- Service: running status, enabled/disabled, managed settings.
+- API resource: ID, existence, attributes included in the desired-state contract.
+- Cloud object: region/account, identity, mutable fields, convergence status.
 
-Thao tác đọc **không nên kích hoạt mutation**. Lưu ý một số API GET có thể tạo audit record hoặc cache; mục tiêu là không thực hiện **thay đổi trạng thái mà module được giao quản lý**.
+Reading **should not trigger mutations**. Note that some API GET requests create audit logs or alter caches; the goal is avoiding **mutations to the state the module manages**.
 
-### 4.2. Normalize: loại nhiễu không liên quan
+### 4.2. Normalize: strip irrelevant noise
 
-Đừng so sánh JSON trả về từ cloud theo từng byte nếu API trả timestamp, trạng thái truy cập hoặc thứ tự mảng không có ý nghĩa. Hãy xác định những trường module **quản lý**.
+Do not compare cloud JSON responses byte-for-byte if the API returns timestamps, access counters, or arbitrary array orderings. Identify the exact fields the module **manages**.
 
 ~~~yaml
-# Ví dụ dữ liệu mô tả logic, không phải schema sẵn có của Ansible
+# Conceptual data example; not a built-in Ansible schema
 desired:
   name: widget-api
   replicas: 3
@@ -154,11 +154,11 @@ observed:
   last_heartbeat: "2026-01-01T00:00:10Z"
 ~~~
 
-`created_at` và `last_heartbeat` thay đổi không nhất thiết yêu cầu module gọi update. Nếu module chỉ quản `name`, `replicas` và nhãn `owner`, so sánh theo **projection** của ba trường đó.
+Changing `created_at` and `last_heartbeat` should not trigger an update call. If the module owns only `name`, `replicas`, and the `owner` label, compare using a **projection** of those fields.
 
-### 4.3. Plan: quyết định cần làm trước khi thực hiện
+### 4.3. Plan: decide before acting
 
-Tạo biến logic:
+Structure the logic clearly:
 
 ~~~text
 current = read_resource()
@@ -176,21 +176,21 @@ verify()
 return changed=true
 ~~~
 
-Đây là **pseudocode**, không phải module Ansible chạy trực tiếp. Điểm quan trọng là **normal mode và check mode dùng cùng một phép so sánh**. Nếu code có hai nhánh tính trạng thái khác nhau, chúng dễ lệch nhau theo thời gian.
+This is **pseudocode**, not a runnable Ansible module. The critical point is that **normal mode and check mode use the exact same comparison**. Maintaining two separate state-calculation branches inevitably leads to drift between them over time.
 
-### 4.4. Apply: ghi đúng phần thuộc hợp đồng
+### 4.4. Apply: write only what belongs to the contract
 
-Phần áp dụng phải tránh overwrite những trường do người hoặc hệ thống khác quản lý. Với file, ưu tiên cơ chế ghi an toàn/atomic, quyền file và khôi phục khi lỗi. Với API, dùng idempotency key, precondition/ETag hoặc read-after-write theo khả năng dịch vụ.
+The apply step must avoid overwriting fields owned by other people or systems. For files, prefer atomic writes, proper permissions, and cleanup on failure. For APIs, use idempotency keys, preconditions/ETags, or read-after-write as supported by the service.
 
-### 4.5. Verify: kiểm tra sau khi ghi
+### 4.5. Verify: check after writing
 
-Sau một API update, HTTP 200 có thể chỉ là **đã nhận yêu cầu**, còn trạng thái thực cần thời gian hội tụ. Sau khi ghi file, cần đảm bảo không có partial write và nội dung cuối đáp ứng kỳ vọng. Với dịch vụ, cần kiểm tra việc restart/reload và chức năng qua một task hậu kiểm phù hợp.
+After an API update, HTTP 200 may mean only **request accepted**, while actual state needs time to converge. After writing a file, verify no partial write occurred and final content matches expectations. For services, verify restarts/reloads and functionality via a post-check task.
 
-**Tách trách nhiệm:** module nên xác minh tài nguyên mà nó quản lý; playbook/workflow chịu trách nhiệm điều phối các kiểm tra nghiệp vụ rộng hơn, như một website có còn phục vụ người dùng không.
+**Separation of concerns:** a module should verify the resource it manages; the playbook/workflow orchestrates broader business checks, such as verifying a website still serves users.
 
-## 5. Các thành phần API cơ bản khi viết custom module Python
+## 5. Core API primitives for Python custom modules
 
-Mô hình module Python thường dùng:
+Standard Python module pattern:
 
 ~~~python
 from ansible.module_utils.basic import AnsibleModule
@@ -205,45 +205,45 @@ def main():
         supports_check_mode=True,
     )
 
-    # Đọc trạng thái, so sánh, mô phỏng hoặc ghi tùy yêu cầu.
+    # Read state, compare, simulate or write as needed.
     module.exit_json(changed=False)
 
 if __name__ == "__main__":
     main()
 ~~~
 
-Các thành phần:
+Key components:
 
-| API/khái niệm | Chức năng | Ghi nhớ |
+| API / concept | Function | Remember |
 | --- | --- | --- |
-| `argument_spec` | Khai báo và validate input (type, required, default, choices...) | Hạn chế input sai trước khi mutate |
-| `AnsibleModule(...)` | Đối tượng điều phối vòng đời module | Cung cấp `params`, `check_mode`, `exit_json` |
-| `supports_check_mode=True` | Báo với engine module có khả năng check mode | **Chưa đủ** nếu code vẫn ghi |
-| `module.check_mode` | Cho biết lượt chạy hiện tại đang ở check mode | Phải kiểm tra **trước** mọi mutation |
-| `module.exit_json(changed=...)` | Trả kết quả thành công theo giao thức module | Giá trị `changed` phải phản ánh đúng thao tác |
-| `module.fail_json(msg=...)` | Trả lỗi có cấu trúc | Không che lỗi bằng `changed=false` |
-| `diff={before, after}` | Mô tả khác biệt trước/sau khi phù hợp | Không xuất nội dung secret |
-| `no_log` (trong argument spec/task) | Hạn chế tiết lộ trường nhạy cảm | Không thay thế bảo mật toàn hệ thống |
+| `argument_spec` | Declare and validate inputs (type, required, default, choices, etc.) | Reject invalid input before mutating |
+| `AnsibleModule(...)` | Module lifecycle controller object | Provides `params`, `check_mode`, `exit_json` |
+| `supports_check_mode=True` | Tells engine the module handles check mode | **Insufficient** if your code still writes |
+| `module.check_mode` | Indicates whether the current run is in check mode | Must be checked **before** any mutation |
+| `module.exit_json(changed=...)` | Return success per module protocol | `changed` must accurately reflect actions |
+| `module.fail_json(msg=...)` | Return structured failure | Never hide errors behind `changed=false` |
+| `diff={before, after}` | Describe before/after differences where appropriate | Never emit secret contents |
+| `no_log` (in argument spec/task) | Restrict display of sensitive fields | Does not replace end-to-end security |
 
-Khi `supports_check_mode=False`, Ansible thường **bỏ qua module** trong lượt `--check`; kết quả này không phải bằng chứng không có thay đổi. Cài `supports_check_mode=True` có nghĩa tác giả **chịu trách nhiệm tự chặn ghi** và cung cấp kết quả dự báo hữu ích.
+When `supports_check_mode=False`, Ansible normally **skips the module** during `--check`; a skipped result is not proof of zero changes. Setting `supports_check_mode=True` means the author **takes responsibility for blocking writes** and returning accurate predictions.
 
-## 6. Ví dụ thực hành: module quản lý revision marker
+## 6. Hands-on example: revision marker module
 
-Ta viết một module lab tên `release_marker` nhằm bảo đảm file `/var/tmp/widget-revision` chứa chính xác một Git commit SHA (40 ký tự hex, ký tự thường) và newline cuối.
+Let's write a lab module named `release_marker` ensuring `/var/tmp/widget-revision` contains an exact lowercase 40-hex-character Git commit SHA followed by a trailing newline.
 
-**Hợp đồng rõ ràng:**
+**Explicit contract:**
 
-- Input: `path` là đường dẫn tuyệt đối, `revision` là SHA-1 dạng 40 ký tự hex (ví dụ Git SHA-1; dự án dùng object format SHA-256 cần điều chỉnh contract).
-- Nếu file chưa tồn tại: dự kiến tạo.
-- Nếu nội dung khác revision chuẩn hóa: dự kiến cập nhật.
-- Nếu nội dung đã đúng: no-op, không động tới mtime/ownership.
-- Trong check mode: đọc và so sánh, nhưng **không tạo, sửa hay xóa file**.
-- Khi apply: cố gắng ghi file thay thế atomically trong cùng thư mục.
-- Nếu path là symlink, thư mục hoặc input không hợp lệ: fail thay vì tự lần theo đường dẫn.
+- Inputs: `path` as an absolute path, `revision` as a 40-hex-character SHA-1 (e.g., Git SHA-1; projects using SHA-256 object format must adapt the contract).
+- If file is missing: predicted create.
+- If content differs from normalized revision: predicted update.
+- If content already matches: no-op, leaving mtime/ownership untouched.
+- In check mode: read and compare, **never create, modify, or delete files**.
+- On apply: atomically replace the file inside the same directory.
+- If path is a symlink, directory, or invalid input: fail instead of traversing or guessing.
 
-Đây là **ví dụ học thuật trên Linux/Unix POSIX**, không phải module quản lý file production hoàn chỉnh. Với nhu cầu quản lý nội dung file thực tế, `ansible.builtin.copy`, `template` và `file` thường an toàn, đầy đủ và dễ bảo trì hơn. Viết module tùy chỉnh chỉ khi cần logic tài nguyên chưa được module sẵn có đáp ứng.
+This is a **Linux/Unix POSIX learning example**, not a complete production file-management module. For real file management, `ansible.builtin.copy`, `template`, and `file` are safer, fuller, and easier to maintain. Write custom modules only when built-ins cannot express the resource logic.
 
-### 6.1. Cấu trúc thử nghiệm
+### 6.1. Lab directory layout
 
 ~~~text
 ansible-module-lab/
@@ -255,11 +255,11 @@ ansible-module-lab/
     └── marker.yml
 ~~~
 
-Module đặt trong thư mục `library/` có thể được Ansible tìm qua cấu hình project phù hợp hoặc biến `ANSIBLE_LIBRARY`. Khi chuyển sang production, nên đóng gói module vào **collection** với FQCN và tài liệu/kiểm thử riêng; không sao chép code tùy chỉnh vô danh vào nhiều repository.
+Modules in `library/` are discovered via project config or `ANSIBLE_LIBRARY`. Moving to production, package modules into a **collection** with FQCNs, documentation, and dedicated tests rather than copying unversioned custom scripts across repositories.
 
-### 6.2. Viết module Python
+### 6.2. Writing the Python module
 
-Nội dung `library/release_marker.py`:
+Contents of `library/release_marker.py`:
 
 ~~~python
 #!/usr/bin/python
@@ -402,26 +402,26 @@ if __name__ == "__main__":
     main()
 ~~~
 
-### 6.3. Vì sao code làm như vậy?
+### 6.3. Why the code is structured this way
 
-1. **Validate input trước:** không để SHA tùy tiện, path tương đối hoặc parent không tồn tại tạo ra kết quả khó đoán.
-2. **Quan sát trước:** dùng `os.path.lexists` để nhận diện symlink kể cả khi đích không còn tồn tại. Symlink không được module này tự đi theo.
-3. **Đọc và so sánh nội dung:** `previous != desired_bytes` là điều kiện duy nhất quyết định `needs_change`.
-4. **No-op thật:** khi bytes đã đúng, `exit_json(changed=False)` được gọi **trước thao tác ghi**.
-5. **Check mode thật:** nếu cần đổi, `module.check_mode` trả `changed=True`/diff trước khi tạo tempfile, chạm file hoặc gọi `os.replace`.
-6. **Apply cùng một kế hoạch:** normal mode thực hiện thay đổi chỉ khi so sánh cho biết cần đổi.
-7. **Tránh partial write phổ biến:** ghi tempfile cùng thư mục và dùng `os.replace` để thay file đích trên filesystem hỗ trợ tính nguyên tử phù hợp.
-8. **Giữ mode/owner/group của file có sẵn:** tránh vô tình đổi metadata mỗi lần update, trong phạm vi POSIX lab.
+1. **Validate inputs first:** prevent arbitrary SHAs, relative paths, or missing parent directories from causing unpredictable outcomes.
+2. **Observe first:** `os.path.lexists` detects symlinks even if dangling. This module refuses to follow symlinks.
+3. **Read and compare contents:** `previous != desired_bytes` is the sole condition governing `needs_change`.
+4. **True no-op:** when bytes match, `exit_json(changed=False)` is called **before any write operation**.
+5. **True check mode:** if a change is needed, `module.check_mode` returns `changed=True`/diff before creating tempfiles, touching files, or calling `os.replace`.
+6. **Apply from the same plan:** normal mode mutates only when the comparison requires it.
+7. **Avoid common partial writes:** writing a temp file in the same directory and calling `os.replace` swaps the target atomically on filesystems supporting atomic rename.
+8. **Preserve existing file mode/owner/group:** avoids accidentally altering metadata on updates within POSIX lab scope.
 
-**Không nên mang nguyên mẫu này lên production mà không mở rộng kiểm thử.** Đoạn code giả định có quyền `chown` và target là POSIX; chưa xử lý đầy đủ ACL, SELinux context, extended attributes, hardlinks, filesystem đặc biệt, race condition giữa lần đọc và lần thay thế, đồng bộ metadata của directory, rủi ro path nằm trong thư mục ghi được bởi người không tin cậy hoặc giới hạn kích thước file. Nếu yêu cầu quản trị file production, ưu tiên module file/template/copy có sẵn và các helper thao tác file an toàn của Ansible thay vì tự viết lại toàn bộ logic filesystem.
+**Do not take this prototype straight to production without expanded testing.** The code assumes `chown` privileges and POSIX targets; it does not cover ACLs, SELinux contexts, extended attributes, hardlinks, special filesystems, read-to-replace race conditions, directory fsyncs, untrusted writable parent directories, or file size limits. For production file management, use built-in `file`/`template`/`copy` modules and Ansible's safe file helpers instead of rewriting filesystem logic.
 
-### 6.4. Dùng module qua playbook
+### 6.4. Calling the module from a playbook
 
-Nội dung `playbooks/marker.yml`:
+Contents of `playbooks/marker.yml`:
 
 ~~~yaml
 ---
-- name: Ghi revision ứng dụng vào marker ở lab
+- name: Write application revision to lab marker
   hosts: lab_linux
   gather_facts: false
   become: true
@@ -430,22 +430,22 @@ Nội dung `playbooks/marker.yml`:
     approved_revision: "0123456789abcdef0123456789abcdef01234567"
 
   tasks:
-    - name: Bảo đảm revision marker đúng phiên bản mong muốn
+    - name: Ensure revision marker matches desired version
       release_marker:
         path: /var/tmp/widget-revision
         revision: "{{ approved_revision }}"
       register: marker_result
 
-    - name: Xem module có dự kiến thay đổi không
+    - name: Inspect whether module predicted or applied a change
       ansible.builtin.debug:
         msg:
           - "changed={{ marker_result.changed }}"
           - "revision={{ marker_result.revision }}"
 ~~~
 
-`become: true` ở đây nhằm thử thao tác POSIX và quyền file trong lab; không phải mọi module cần quyền root. Không in các đầu vào nhạy cảm vào `debug`. Trong production, revision phải đến từ Git commit hoặc release manifest được xác nhận chứ không phải chuỗi «đã được phê duyệt» do người chạy tự nhập.
+`become: true` here tests POSIX file ownership operations in the lab; not every module needs root. Never print sensitive inputs to `debug`. In production, revisions must come from verified Git commits or release manifests, not arbitrary operator-entered "approved" strings.
 
-Inventory ví dụ:
+Example inventory:
 
 ~~~yaml
 # inventory/hosts.yml
@@ -458,76 +458,76 @@ all:
           ansible_host: 192.0.2.61
 ~~~
 
-Tên `.invalid` và dải `192.0.2.0/24` dành cho tài liệu, không có host thật. Dùng VM thử nghiệm được cấp quyền, có Python POSIX và cấu hình SSH/credential thích hợp.
+The `.invalid` TLD and `192.0.2.0/24` range are reserved for documentation, not real hosts. Use an authorized test VM with POSIX Python and valid SSH/credential setup.
 
-### 6.5. Chạy normal mode, check mode và diff
+### 6.5. Running normal mode, check mode, and diff
 
 ~~~bash
-# Đứng tại thư mục gốc của lab
+# From the lab root directory
 export ANSIBLE_LIBRARY=./library
 
-# Xác nhận host và cú pháp trước khi chạy
+# Verify target hosts and syntax before running
 ansible-playbook -i inventory/hosts.yml \
   playbooks/marker.yml --list-hosts
 
 ansible-playbook -i inventory/hosts.yml \
   playbooks/marker.yml --syntax-check
 
-# Chỉ dự báo: file không được thay đổi
+# Predict only: file remains untouched
 ansible-playbook -i inventory/hosts.yml \
   playbooks/marker.yml --check --diff
 
-# Áp dụng thật trên host lab
+# Apply for real on lab host
 ansible-playbook -i inventory/hosts.yml \
   playbooks/marker.yml --diff
 
-# Áp dụng lại: phải không đổi nếu file vẫn đúng
+# Re-apply: must report unchanged if file still matches
 ansible-playbook -i inventory/hosts.yml \
   playbooks/marker.yml --diff
 ~~~
 
-Trong check mode trước khi có file, module sẽ trả `changed=True` vì **dự kiến cần tạo**. Nhưng file vẫn không tồn tại sau lần `--check`; nếu bạn chạy kiểm tra tệp tồn tại **ngay sau** task mô phỏng trong cùng play, phép kiểm tra đó có thể thất bại. Đây là giới hạn chung khi dự báo các task phụ thuộc trạng thái mà task trước chưa thực sự tạo.
+In check mode before the file exists, the module returns `changed=True` because **creation is predicted**. Yet the file still does not exist after `--check`; if a later task in the same play asserts the file exists, that check will fail. This is a general limitation when simulating tasks whose downstream checks depend on resources not yet created.
 
-## 7. Ma trận kết quả kỳ vọng
+## 7. Expected results matrix
 
-| Kịch bản | Normal mode | Check mode | Sau check mode |
+| Scenario | Normal mode | Check mode | After check mode |
 | --- | --- | --- | --- |
-| Marker chưa có | Tạo, `changed=true` | Dự báo tạo, `changed=true` | Marker vẫn chưa có |
-| Marker đã đúng | Không ghi, `changed=false` | `changed=false` | Không đổi nội dung/mtime |
-| Marker chứa SHA cũ | Ghi SHA mới, `changed=true` | Dự báo cập nhật, `changed=true` | File vẫn chứa SHA cũ |
-| Input SHA sai format | `failed` | `failed` | Không đổi |
-| Parent không tồn tại | `failed` | `failed` | Không tạo thư mục |
-| Path là symlink | `failed` | `failed` | Không đi theo link |
-| File cần đổi nhưng thiếu quyền ghi | Có thể `failed` khi apply | Có thể dự báo `changed=true` | Không thay đổi |
+| Marker missing | Created, `changed=true` | Predicts create, `changed=true` | Marker still absent |
+| Marker already matches | No write, `changed=false` | `changed=false` | Content and mtime untouched |
+| Marker holds old SHA | Writes new SHA, `changed=true` | Predicts update, `changed=true` | File still holds old SHA |
+| Malformed SHA input | `failed` | `failed` | Unchanged |
+| Parent directory missing | `failed` | `failed` | Directory not created |
+| Path is a symlink | `failed` | `failed` | Symlink not followed |
+| File needs update but lacks write permission | May `failed` on apply | May predict `changed=true` | Unchanged |
 
-**Điểm quan trọng:** check mode có thể trả `changed=true` trên đường dẫn mà normal mode sau đó **không có quyền ghi**. Nó là phép **dự báo thay đổi dựa trên thông tin đọc được**, không phải cam kết apply sẽ thành công. Nếu cần kiểm chứng quyền ghi, phải làm ở bước riêng nhưng cũng không được thực hiện mutation trái tinh thần check mode.
+**Key point:** check mode can report `changed=true` on a path where normal mode subsequently **lacks write permission**. It is a **prediction based on readable information**, not a guarantee that apply will succeed. If writeability must be verified, handle it separately without performing mutations that violate check mode.
 
-## 8. Kiểm tra idempotency bằng thực nghiệm
+## 8. Empirically verifying idempotency
 
-Một chuỗi kiểm thử tốt cần quan sát **cả nội dung và tác động**:
+A thorough test sequence inspects **both contents and side effects**:
 
-1. Xác nhận marker chưa tồn tại trên VM lab.
-2. Chạy `--check --diff`, xác nhận module báo dự kiến thay đổi nhưng marker vẫn vắng mặt.
-3. Chạy normal mode, xác nhận marker được tạo đúng nội dung và chỉ một newline cuối.
-4. Chạy normal mode **lần hai**, xác nhận `changed=false` và mtime không đổi.
-5. Đổi SHA mong muốn, chạy `--check --diff`: báo `changed=true` nhưng nội dung/mtime cũ không đổi.
-6. Chạy normal mode với SHA mới: nội dung đổi, `changed=true`.
-7. Chạy lại SHA mới: `changed=false`.
-8. Thử input không hợp lệ, đường dẫn thiếu parent, symlink, file không đọc được và giả lập lỗi ghi.
+1. Verify the marker does not yet exist on the lab VM.
+2. Run `--check --diff`; confirm the module predicts a change while the marker remains absent.
+3. Run normal mode; confirm the marker is created with exact contents and a single trailing newline.
+4. Run normal mode **a second time**; confirm `changed=false` and unchanged mtime.
+5. Change the desired SHA and run `--check --diff`: reports `changed=true` while old content and mtime remain untouched.
+6. Run normal mode with the new SHA: content updates, `changed=true`.
+7. Re-run with the new SHA: `changed=false`.
+8. Test invalid inputs, missing parent paths, symlinks, unreadable files, and simulated write errors.
 
-Ví dụ phép kiểm tra bên ngoài Ansible **chỉ dùng trong lab**:
+Example out-of-band check **for lab use only**:
 
 ~~~bash
-# Thực thi trên VM lab, không phải trên máy production
+# Execute on the lab VM, never on production servers
 cat /var/tmp/widget-revision
 stat /var/tmp/widget-revision
 ~~~
 
-Không chỉ kiểm tra output `changed`: nếu module báo `changed=false` nhưng mtime/owner/file contents vẫn thay đổi, nó không đạt hợp đồng.
+Do not check only the `changed` output: if a module reports `changed=false` while mtime, owner, or file contents still change, it violates the contract.
 
-### 8.1. Tại sao cần thử trên ít nhất hai trạng thái?
+### 8.1. Why test across at least two initial states?
 
-Một module chạy tốt khi tài nguyên chưa tồn tại chưa chứng minh idempotency. Ngược lại, chỉ thử trên tài nguyên sẵn đúng chưa chứng minh nhánh create/update. Phải thử đầy đủ:
+A module working when a resource is absent does not prove idempotency. Conversely, testing only on an already-compliant resource fails to prove create/update paths. Test the full set:
 
 ~~~text
 Absent -> Present
@@ -535,27 +535,27 @@ Present correct -> Present correct
 Present old -> Present desired
 Present desired -> Present desired
 Check mode absent/old/correct
-Input invalid / permission denied / conflicting state
+Invalid input / permission denied / conflicting state
 ~~~
 
-Với API còn có trạng thái `creating`, `updating`, `deleting` và rate limit; đây cũng là trạng thái cần thiết kế riêng.
+For APIs, also design specifically for `creating`, `updating`, `deleting`, and rate-limit states.
 
-## 9. Thử nghiệm tự động bằng test matrix
+## 9. Automated testing via a test matrix
 
-Ở cấp module, có hai lớp kiểm thử quan trọng:
+At the module level, two testing layers are crucial:
 
-| Lớp | Kiểm tra gì? | Cách tiếp cận |
+| Layer | What is verified? | Approach |
 | --- | --- | --- |
-| **Unit test** | Normalize, compare, plan, validation và error path | Mock state/API, không thao tác host thật |
-| **Integration test** | Module chạy qua Ansible trên target và trả kết quả chính xác | Lab/CI test environment, file/API thật được cô lập |
-| **Sanity test** | Convention, tài liệu module, metadata/argument spec, coding checks | `ansible-test sanity` trong cấu trúc collection phù hợp |
-| **End-to-end playbook test** | Handler, check/diff mode, playbook dependency, post-check | Chạy playbook nhiều lần, đo kết quả và side effect |
+| **Unit test** | Normalize, compare, plan, validation, error paths | Mock state/APIs; touch no real hosts |
+| **Integration test** | Module executes via Ansible on target and returns proper results | Isolated lab/CI test environment with real files/APIs |
+| **Sanity test** | Conventions, module docs, metadata/argument spec, coding checks | `ansible-test sanity` inside proper collection layout |
+| **End-to-end playbook test** | Handlers, check/diff mode, playbook dependencies, post-checks | Run playbooks repeatedly, measuring results and side effects |
 
-Một kiểm thử hội tụ cơ bản có thể viết theo lối playbook trên **host lab chuyên dụng**:
+A basic convergence test written as a playbook for a **dedicated lab host**:
 
 ~~~yaml
 ---
-- name: Thử tính idempotent của custom module
+- name: Test custom module idempotency
   hosts: lab_linux
   gather_facts: false
   become: true
@@ -563,175 +563,175 @@ Một kiểm thử hội tụ cơ bản có thể viết theo lối playbook tr�
     revision_for_test: "0123456789abcdef0123456789abcdef01234567"
 
   tasks:
-    - name: Đưa marker về trạng thái cần kiểm tra
+    - name: Converge marker to test state
       release_marker:
         path: /var/tmp/widget-revision
         revision: "{{ revision_for_test }}"
       register: first_result
 
-    - name: Gọi lại với đúng trạng thái
+    - name: Re-run with identical state
       release_marker:
         path: /var/tmp/widget-revision
         revision: "{{ revision_for_test }}"
       register: second_result
 
-    - name: Xác nhận lần thứ hai không làm thay đổi
+    - name: Confirm second run makes no change
       ansible.builtin.assert:
         that:
           - not second_result.changed
-        fail_msg: "Module không idempotent trên trạng thái đã đạt"
+        fail_msg: "Module is not idempotent on converged state"
 ~~~
 
-Đây là phép thử **normal mode** trên lab, không phải test check mode: nếu chạy toàn playbook này với `--check` khi marker chưa có, cả hai lần có thể dự báo `changed=true` vì không có bước nào tạo file. Để kiểm tra check mode, dùng một phép thử riêng và so trạng thái/mtime trước–sau, hoặc unit/integration test gọi module trong check mode và xác nhận không có mutation.
+This is a **normal mode** lab test, not a check-mode test: running this entire playbook with `--check` when the marker is absent would predict `changed=true` on both tasks because neither creates the file. To verify check mode, write a separate test comparing state/mtime before and after, or use unit/integration tests calling the module in check mode and asserting zero mutations.
 
-### 9.1. Bộ câu hỏi để review code module
+### 9.1. Code review questions for modules
 
-- Có thao tác ghi nào xảy ra **trước** khi kiểm tra `module.check_mode` không?
-- Có dùng chính xác **cùng phép so sánh** cho normal và check mode không?
-- Có trường nào trong observed data làm drift giả vì timestamp/order không?
-- Nếu API từ chối, module có `fail_json` hay giả vờ `changed=false`?
-- Sau successful write, trạng thái cuối có thực sự khớp desired không?
-- Có tạo log, thay mtime, gửi event hoặc restart dịch vụ khi trạng thái đã đúng không?
-- Khi người khác thay tài nguyên giữa observe và apply, module có nguy cơ ghi đè không?
-- Nếu chạy hai lần đồng thời, kết quả có gây xung đột hoặc duplicate resource không?
-- Khi `--diff`, có lộ secret/password/certificate/private key không?
+- Does any write happen **before** checking `module.check_mode`?
+- Do normal mode and check mode use the exact **same comparison logic**?
+- Do any observed fields cause false drift due to timestamps or ordering?
+- If the API rejects a request, does the module call `fail_json` instead of faking `changed=false`?
+- After a successful write, does final state genuinely match desired state?
+- Are logs, mtimes, events, or service restarts triggered when state already matches?
+- If someone modifies the resource between observe and apply, could the module silently overwrite it?
+- If two runs execute concurrently, could they conflict or create duplicate resources?
+- Under `--diff`, could secrets, passwords, certificates, or private keys leak?
 
-## 10. `changed_when` và `creates/removes` không thay thế module đúng thiết kế
+## 10. `changed_when` and `creates/removes` cannot replace well-designed modules
 
-Một lỗi thường gặp là dùng:
+A common anti-pattern is:
 
 ~~~yaml
-- name: Ghi file revision bằng shell, che trạng thái thay đổi
+- name: Write revision file via shell, masking changed status
   ansible.builtin.shell: "echo example > /var/tmp/widget-revision"
   changed_when: false
 ~~~
 
-Task này vẫn có thể ghi lại file mỗi lần, thay mtime và gây side effect. `changed_when: false` chỉ **đổi cách Ansible báo kết quả**, không làm lệnh shell idempotent.
+This task still rewrites the file on every run, updates mtime, and creates side effects. `changed_when: false` only **changes how Ansible reports the result**—it does not make a shell command idempotent.
 
-Một cải thiện đơn giản với command có thể dùng `creates` hoặc `removes`, nhưng chúng chỉ giải quyết một số điều kiện tồn tại file; không tự so sánh giá trị:
+A simple improvement for commands uses `creates` or `removes`, though they only check file existence, not value comparison:
 
 ~~~yaml
-- name: Ví dụ command chỉ chạy khi marker chưa tồn tại
+- name: Example command running only when marker is absent
   ansible.builtin.command:
     cmd: /usr/local/bin/create-marker
     creates: /var/tmp/widget-revision
 ~~~
 
-`creates` có thể giúp tránh chạy lần hai nếu file đã tồn tại, nhưng nếu marker chứa **revision sai**, task vẫn có thể bỏ qua và không hội tụ. Lệnh `/usr/local/bin/create-marker` là placeholder, không có sẵn trên hệ thống. Khi nhu cầu chỉ là quản lý file, dùng module `copy`/`template` có sẵn thường tốt hơn tự thiết kế module.
+`creates` skips a second run if the file already exists, yet if the marker holds the **wrong revision**, the task still skips and fails to converge. `/usr/local/bin/create-marker` is a placeholder, not an actual system binary. When the task is purely managing files, built-in `copy`/`template` modules are almost always better than writing a custom module.
 
-### 10.1. Không thay đổi «ảo» để kích hoạt handler
+### 10.1. Avoid "phantom" changes triggering handlers
 
-Nếu custom module báo `changed=true` mọi lần, Ansible sẽ thông báo handler qua `notify`:
+If a custom module returns `changed=true` every time, Ansible notifies handlers via `notify`:
 
 ~~~yaml
-- name: Đảm bảo revision marker đúng
+- name: Ensure revision marker matches
   release_marker:
     path: /var/tmp/widget-revision
     revision: "{{ approved_revision }}"
   notify: Restart Widget
 ~~~
 
-Handler có thể restart service không cần thiết khi revision thực tế không đổi. Việc thiết kế `changed` đúng giúp tránh downtime hoặc load tăng, nhất là khi playbook chạy định kỳ trên hàng trăm host.
+The handler may restart the service needlessly when the revision did not actually change. Accurate `changed` reporting avoids unnecessary downtime and load spikes, especially during scheduled runs across hundreds of hosts.
 
-## 11. Diff mode: hữu ích nhưng không được tiết lộ bí mật
+## 11. Diff mode: helpful, but never expose secrets
 
-Với marker SHA không chứa secret, diff có thể là:
+For a non-secret SHA marker, a diff might look like:
 
 ~~~text
 before: 0123456789abcdef0123456789abcdef01234567
 after:  89abcdef0123456789abcdef0123456789abcdef
 ~~~
 
-Nhưng nếu module quản lý:
+However, if a module manages:
 
-- Password, API token, private key hoặc connection string chứa credential.
-- File cấu hình có giá trị được Vault giải mã.
-- Chứng chỉ, thông tin khách hàng hoặc dữ liệu cá nhân.
+- Passwords, API tokens, private keys, or credential-bearing connection strings.
+- Config files containing decrypted Vault secrets.
+- Certificates, customer info, or personal data.
 
-thì **không trả nguyên before/after**. Thay vào đó có thể:
+then **never return raw before/after values**. Instead, you can:
 
-- Chỉ báo trường bị thay, không trả giá trị.
-- Trả hash/định danh không đủ để khôi phục secret nếu phù hợp.
-- Dùng `no_log: true` cho task hoặc `no_log=True` trong argument spec với tham số nhạy cảm.
-- Đặt chính sách log/retention cho Ansible Runner, AWX hoặc Automation Controller.
+- Report only which fields changed without showing values.
+- Return a non-reversible hash/identifier where appropriate.
+- Set `no_log: true` on tasks or `no_log=True` in the argument spec for sensitive options.
+- Enforce log/retention controls on Ansible Runner, AWX, or Automation Controller.
 
-**Lưu ý:** `no_log` không thể ngăn mọi kênh lộ dữ liệu do custom module viết ra stderr, ngoại lệ, external log hoặc một hệ thống bên ngoài. Phải kiểm tra hành vi của code và callback, không dựa hoàn toàn vào cấu hình hiển thị.
+**Note:** `no_log` cannot stop leaks if a custom module writes to stderr, exceptions, external loggers, or third-party systems. Always audit module code and callbacks rather than relying solely on display flags.
 
-### 11.1. Diff chỉ dự báo trường thực sự sẽ thay
+### 11.1. Diffs should show only fields that will actually change
 
-Đối với API, response thường có timestamp, ID, version tự tăng và trạng thái vận hành. Diff nên trình bày **những thuộc tính được module quản lý** thay vì toàn bộ object API; nếu không, output vừa ồn vừa có thể lộ metadata nội bộ.
+API responses often include timestamps, IDs, auto-incrementing versions, and operational metadata. Diffs should display **only attributes owned by the module** rather than the whole API object; otherwise output becomes noisy and risks exposing internal metadata.
 
-## 12. Thiết kế module cho API/cloud: các bẫy idempotency
+## 12. Designing API/cloud modules: idempotency traps
 
-Module file lab có thể so bytes rất rõ ràng. Với cloud resource, câu chuyện phức tạp hơn:
+Comparing bytes in a lab file module is straightforward. Cloud resources introduce subtler traps:
 
-### 12.1. «Create» không được gọi lại mỗi lần
+### 12.1. "Create" must not run every time
 
-Nếu API tạo resource trả ID mới trong mỗi request, gọi create ở mỗi run sẽ tạo nhiều tài nguyên trùng tên. Module cần:
+If a create API mints a new ID per request, calling create on every run spawns duplicate resources with identical names. A module must:
 
-1. Tìm tài nguyên theo **khóa định danh ổn định** trong đúng account/region/namespace.
-2. Nếu đã có, đọc các trường thuộc hợp đồng và so sánh.
-3. Chỉ gọi create nếu tài nguyên chưa tồn tại, và chỉ gọi update nếu trường quản lý khác mong muốn.
-4. Dùng API idempotency key nếu provider hỗ trợ; key cần có phạm vi/vòng đời thích hợp.
+1. Look up the resource by a **stable identifying key** in the right account/region/namespace.
+2. If found, read contract-owned fields and compare.
+3. Call create only if missing, and call update only when managed fields diverge from desired.
+4. Use API idempotency keys when supported by the provider, scoped with an appropriate lifecycle.
 
 ### 12.2. Eventual consistency
 
-Sau khi API chấp nhận create, `GET` có thể chưa thấy resource ngay. Không vội gọi create lần hai và tạo duplicate. Cần xác định trạng thái `pending`, poll có timeout/backoff và nhận diện request/resource ID theo API contract.
+Right after an API accepts a create, `GET` may not immediately return the resource. Do not immediately retry create and cause duplicates. Identify `pending` states, poll with bounded timeouts/backoff, and track request/resource IDs per the API contract.
 
-### 12.3. So sánh dữ liệu có nghĩa
+### 12.3. Meaningful data comparison
 
-Ví dụ một API trả thứ tự labels thay đổi nhưng nội dung không đổi. So raw JSON string sẽ tạo `changed=true` giả. Hãy chuẩn hóa map/set theo ý nghĩa, nhưng **không sắp xếp những danh sách mà thứ tự thực sự ảnh hưởng tới behavior**, như firewall rules hoặc routing policy.
+Suppose an API returns labels in a shuffled order while contents remain identical. Raw JSON string comparison causes false `changed=true`. Normalize maps/sets by semantics, but **never sort lists where order affects behavior**, such as firewall rules or routing policies.
 
-### 12.4. Concurrency và race condition
+### 12.4. Concurrency and race conditions
 
-Giữa `GET` và `PUT`, một controller khác có thể sửa resource. Nếu API hỗ trợ `ETag`, version precondition hoặc compare-and-swap, dùng chúng để tránh **lost update**. Nếu không, cần chính sách lock/coordination hoặc chấp nhận eventual reconciliation với cảnh báo phù hợp.
+Between `GET` and `PUT`, another controller might update the resource. When the API supports `ETag`, version preconditions, or compare-and-swap, use them to avoid **lost updates**. Otherwise, establish locking/coordination policies or accept eventual reconciliation with explicit warnings.
 
-### 12.5. Delete có thể là thay đổi nguy hiểm
+### 12.5. Deletion can be a destructive change
 
-Với `state: absent`, nếu resource không tồn tại thì `changed=false`; nếu tồn tại thì check mode **dự báo xóa** nhưng không được xóa. Normal mode chỉ xóa trong scope được xác minh, tránh xóa nhầm theo tên không duy nhất và cần chấp nhận policy backup/retention.
+With `state: absent`, if the resource does not exist, return `changed=false`; if it exists, check mode **predicts deletion** without deleting. Normal mode deletes only within verified scope—avoiding accidental deletion by non-unique names—and accounts for backup/retention policies.
 
-## 13. Check mode và các tác vụ có side effect khó tránh
+## 13. Check mode and operations with unavoidable side effects
 
-| Loại thao tác | Điều cần làm trong check mode |
+| Operation type | What to do in check mode |
 | --- | --- |
-| Tạo/sửa/xóa file | Chỉ đọc và dự báo; không tạo tempfile |
-| Gọi API update/create/delete | Chỉ gọi API đọc hoặc endpoint dry-run được nhà cung cấp hỗ trợ và xác minh không thay đổi |
-| Restart/reload service | Dự báo cần restart nếu điều kiện áp dụng; không thực hiện |
-| Gửi notification/email | Không gửi, trừ khi nghiệp vụ công khai coi phép kiểm tra đó là side effect được phép và không gọi nó là check mode an toàn |
-| Chạy migration database | Không thực hiện mutation; yêu cầu kế hoạch/apply thật riêng |
-| Rotate secret | Không đổi secret, không đưa secret mới ra diff |
-| Upload artifact | Không upload; chỉ dự báo điều kiện cần và checksum |
+| Create/update/delete file | Read and predict only; create no tempfiles |
+| Call API update/create/delete | Call read-only APIs or provider-supported dry-run endpoints verified to mutate nothing |
+| Restart/reload service | Predict restart if conditions hold; do not execute |
+| Send notification/email | Do not send, unless business rules explicitly accept it as an allowed side effect and never label it safe check mode |
+| Run database migration | Perform no mutations; require a separate plan/real apply |
+| Rotate secret | Do not rotate secrets or print new secrets in diffs |
+| Upload artifact | Do not upload; validate preconditions and checksums only |
 
-**Không gọi một API «validate» là an toàn chỉ dựa vào tên endpoint.** Có API validation thực sự ghi audit hoặc tạo transaction; phải đọc hợp đồng API và kiểm tra side effect nếu muốn tuyên bố check mode không thay đổi tài nguyên.
+**Never assume a "validate" API is safe based solely on its endpoint name.** Some validation endpoints write audit logs or create transactions; read the API contract and verify side effects before claiming check mode makes no changes.
 
-Khi không thể dự báo đáng tin mà không thay đổi hệ thống, module nên **thành thật về giới hạn**, tránh trả `changed=false` một cách giả tạo. Có thể báo kết quả không xác định theo giao diện được module thiết kế, hoặc không quảng cáo hỗ trợ check mode cho hành động đó nếu Ansible không thể mô phỏng hợp lý.
+When reliable prediction is impossible without mutating the system, the module should **be honest about its limits** rather than falsely returning `changed=false`. Return an explicit uncertain state per module design, or do not advertise check-mode support for that action if Ansible cannot simulate it meaningfully.
 
-## 14. Quản lý lỗi và tính nguyên tử của thay đổi
+## 14. Error handling and atomicity of changes
 
-Một module có thể fail sau khi **đã thay đổi một phần**. Ví dụ:
+A module may fail after making a **partial change**. For example:
 
 ~~~text
-1. Tạo user trên hệ thống A
-2. Cập nhật nhóm trên hệ thống B
-3. Gọi API C thất bại
+1. Create user on system A
+2. Update group on system B
+3. API C call fails
 ~~~
 
-Ansible sẽ nhận `failed`, nhưng trạng thái hệ thống A có thể đã đổi. Vì vậy:
+Ansible receives `failed`, yet system A's state has already changed. Therefore:
 
-- Giảm số bước mutation trong một module nếu không thể bảo đảm giao dịch.
-- Xác minh từng precondition trước khi ghi; dùng transaction/atomic API khi có.
-- Khi cần nhiều hệ thống, cân nhắc tách thành nhiều task, có checkpoint và kế hoạch phục hồi ở playbook/workflow.
-- Không trả `changed=false` để che trạng thái đã đổi một phần.
-- Định nghĩa rõ **ngữ nghĩa retry**: một request bị timeout có thể đã được server xử lý dù client không nhận phản hồi.
-- Nếu thực hiện rollback, xác minh **trạng thái sau phục hồi** chứ không chỉ log lệnh rollback thành công.
+- Minimize multiple mutations inside a single module if transactions are unavailable.
+- Check all preconditions before writing; use transactional/atomic APIs when offered.
+- When spanning multiple systems, consider splitting into separate tasks with checkpoints and recovery plans in the playbook/workflow.
+- Never return `changed=false` to hide a partial mutation.
+- Clarify **retry semantics**: a timed-out request may still have been processed server-side despite the client seeing no response.
+- If rolling back, verify **post-recovery state** rather than just logging that a rollback call succeeded.
 
-### 14.1. Check mode không cần tạo «file thử» để xem có ghi được không
+### 14.1. Check mode must not create a "test file" to check writeability
 
-Việc tạo rồi xóa một file tạm trong check mode đã là một mutation — có thể kích hoạt watcher, audit, quota hoặc ACL; với nhiều hệ thống, thao tác đó còn có nguy cơ không dọn được khi lỗi. Check mode đúng phải **không thực hiện ghi thử** vào tài nguyên quản lý. Nó có thể đọc metadata để dự đoán quyền, nhưng không hứa chắc kết quả normal mode khi có race hoặc policy runtime khác.
+Creating and immediately deleting a temporary file in check mode is already a mutation—it can trigger watchers, audits, quotas, or ACLs, and fail to clean up if interrupted. Proper check mode **must never perform trial writes** on managed resources. It can inspect metadata to estimate permissions without promising normal mode will succeed under runtime races or policies.
 
-### 14.2. Thông báo lỗi có ích
+### 14.2. Actionable error messages
 
-Nên ghi rõ:
+Write clear messages:
 
 ~~~text
 path is not a regular file
@@ -741,11 +741,11 @@ revision must be 40 hex characters
 cannot update marker: no space left on device
 ~~~
 
-Không nên dùng thông điệp kiểu «unknown error» nếu biết rõ bước lỗi, nhưng cũng không in nội dung bí mật, HTTP Authorization header hoặc nguyên response chứa credentials vào `fail_json(msg=...)`.
+Avoid vague messages like "unknown error" when the failing step is known, and never leak secret values, HTTP Authorization headers, or credential-bearing responses inside `fail_json(msg=...)`.
 
-## 15. Mối liên hệ với role, collection và Execution Environment
+## 15. Relationship with roles, collections, and Execution Environments
 
-Khi dùng module tùy chỉnh nhiều lần, nên đóng gói trong collection có cấu trúc rõ:
+When reusing a custom module, package it into a clearly structured collection:
 
 ~~~text
 ansible_collections/
@@ -762,55 +762,55 @@ ansible_collections/
         └── README.md
 ~~~
 
-Đây là **cấu trúc khái niệm**; tập tệp và cấu trúc test harness cụ thể theo quy ước `ansible-test`/collection version. Khi đóng gói, module được gọi bằng FQCN như `example.platform.release_marker` thay vì một tên ngắn dễ va chạm.
+This is a **conceptual layout**; exact files and test harnesses follow `ansible-test` and collection version conventions. Once packaged, invoke the module by FQCN such as `example.platform.release_marker` instead of collision-prone short names.
 
-Các kiểm soát cần có:
+Required controls:
 
-- **Phiên bản collection** được chốt trong `requirements.yml` và phát hành từ nguồn tin cậy.
-- **Execution Environment** có ansible-core, collections và dependencies tương thích; module chạy trên loại target có Python/OS phù hợp.
-- **Tài liệu module** đủ tham số, check/diff behavior, return values và lỗi.
-- **CI** chạy sanity/unit/integration, đặc biệt tình huống chạy lại không đổi và check mode không mutate.
-- **Playbook/role** có các task hậu kiểm riêng để chứng minh dịch vụ hoạt động sau khi module quản lý xong một tài nguyên.
+- **Collection versions** pinned in `requirements.yml` and distributed from trusted sources.
+- **Execution Environment** built with compatible ansible-core, collections, and dependencies; target hosts carry matching Python/OS support.
+- **Module docs** thoroughly cover parameters, check/diff behavior, return values, and errors.
+- **CI** runs sanity/unit/integration tests, specifically verifying idempotent re-runs and non-mutating check mode.
+- **Playbooks/roles** include separate post-check tasks verifying the service actually functions after the module manages a resource.
 
-Đừng sao chép một custom module với tên khác vào hàng chục role: rất dễ xuất hiện các biến thể cùng chức năng nhưng khác tiêu chí `changed` và check mode, khó kiểm thử và vá lỗi.
+Never copy a custom module under renamed filenames across dozens of roles: diverging copies quickly develop inconsistent `changed` and check-mode behaviors, becoming hard to test and patch.
 
-## 16. Hiệu năng và tính đúng khi chạy nhiều host
+## 16. Performance and correctness at scale
 
-Một module idempotent tốt giảm thay đổi không cần thiết, nhưng **không đồng nghĩa module nhanh nhất**. Nó có thể phải gọi API đọc hoặc tải metadata để biết trạng thái hiện có.
+A well-designed idempotent module prevents needless changes, though it is **not necessarily the fastest**. It often must issue read calls or fetch metadata to observe current state.
 
-| Lựa chọn | Lợi ích | Đánh đổi |
+| Choice | Benefit | Trade-off |
 | --- | --- | --- |
-| Luôn update, không đọc | Ít round-trip lúc đầu | Không idempotent, gây thay đổi giả, API quota/handlers |
-| Đọc rồi so sánh | Tránh update khi đã đúng | Chi phí đọc và khả năng race |
-| Batch read API | Giảm nhiều request | Cần thiết kế cache và phạm vi dữ liệu |
-| Dùng ETag/conditional write | Tránh lost update | Phụ thuộc API provider |
-| Cache state | Giảm chi phí đọc | Dữ liệu stale, dễ báo changed sai |
-| Tăng forks nhiều host | Có thể tăng throughput | Giới hạn API rate, network, controller và target |
+| Always update without reading | Fewer initial round-trips | Non-idempotent, phantom changes, wasted API quota/handlers |
+| Read then compare | Skips update when compliant | Read overhead and potential race window |
+| Batch read API | Reduces request count | Requires caching and scoping design |
+| ETag / conditional write | Prevents lost updates | Depends on API provider support |
+| Cached state | Lowers read cost | Stale data risks wrong `changed` reporting |
+| High forks across hosts | Higher throughput | Risks API rate limits, network, controller, or target saturation |
 
-Trong CI/CD, **độ tin cậy của changed signal** quan trọng vì nó quyết định notify handlers, review diff, xác định drift và đánh giá release. Đừng tối ưu bằng cách bỏ đọc trạng thái hoặc bỏ xác minh mà chưa có cách khác bảo đảm contract.
+In CI/CD, **reliability of the `changed` signal** matters because it drives handler notifications, diff reviews, drift detection, and release gates. Never optimize by skipping state reads or verification without another guarantee upholding the contract.
 
-## 17. Xử lý sự cố thường gặp ở custom module
+## 17. Troubleshooting common custom module issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to inspect |
 | --- | --- | --- |
-| Cứ chạy lại là `changed=true` | So sánh sai, thời gian/ID động, luôn ghi file | Đối chiếu observed/desired và side effect |
-| Luôn `changed=false` dù file khác | `changed_when` che lỗi hoặc không so dữ liệu | Đọc nội dung thực, review compare |
-| Check mode vẫn làm thay file | Mutation xảy ra trước nhánh `module.check_mode` | Đặt checkpoint trước mọi thao tác ghi, kiểm tra mtime |
-| Check mode báo không đổi khi file thiếu | Module không hỗ trợ hoặc không đọc trạng thái | Xem `supports_check_mode`, output skipped/changed |
-| Check mode báo changed nhưng normal fail | Quyền/đĩa/API/race chưa thể mô phỏng | Xem lỗi apply thật, không đánh đồng dự báo với cam kết |
-| Module không được tìm thấy | `library` path hoặc FQCN/collection sai | Xem project structure, `ansible-doc`, EE |
-| Lỗi Python/ImportError trên target | Interpreter hoặc dependency không có | Kiểm tra target Python/ansible-core, không chỉ controller |
-| Handler restart quá nhiều | Module báo changed giả hoặc state drift | Chạy lại, kiểm tra event và file mtime |
-| API tạo đối tượng trùng | Không tìm theo stable identity, retry create sai | Dùng resource ID/idempotency key và xử lý pending |
-| Diff lộ mật khẩu/token | Trả raw data trong `diff`/`fail_json` | Lọc giá trị, `no_log`, kiểm tra job logs |
-| Hai job cùng sửa resource | Race condition, thiếu version precondition | Dùng ETag/lock/scheduling phù hợp |
-| Module báo success nhưng dịch vụ lỗi | Chỉ xác minh file/API response, chưa test chức năng | Thêm post-check ở playbook/workflow |
+| Every re-run reports `changed=true` | Faulty comparison, dynamic timestamps/IDs, unconditional writes | Compare observed/desired states and side effects |
+| Always `changed=false` despite differing files | `changed_when` masking errors or missing comparison | Inspect actual contents; review comparison logic |
+| Check mode modifies files | Mutation happens before `module.check_mode` check | Place check-mode guard before all writes; check mtimes |
+| Check mode reports unchanged when file missing | Module lacks support or fails to read state | Check `supports_check_mode` and skipped/changed output |
+| Check mode predicts changed but normal fails | Permissions/disk/API/race impossible to simulate fully | Inspect real apply error; do not equate prediction with guarantee |
+| Module not found | Wrong `library` path or collection/FQCN | Check project layout, `ansible-doc`, and EE |
+| Python/ImportError on target | Missing interpreter or library remotely | Check target Python/ansible-core, not just controller |
+| Handlers restart excessively | False `changed` reporting or real state drift | Re-run and inspect events and file mtimes |
+| API creates duplicate objects | Missing stable identity lookup or unsafe create retries | Use resource IDs/idempotency keys and handle pending state |
+| Diff leaks passwords/tokens | Raw data returned in `diff`/`fail_json` | Redact values, apply `no_log`, audit job logs |
+| Concurrent jobs overwrite resource | Race condition, missing version precondition | Add ETags, locks, or job serialization |
+| Module succeeds yet service breaks | Verified file/API response only, not service health | Add post-check tasks in playbook/workflow |
 
-Một debug có ích thường gồm: **input không nhạy cảm**, normalized desired, projected observed, đường so sánh, kết quả changed, lỗi ở bước apply/verify và trạng thái sau thao tác. Không cần in toàn bộ đối tượng API hoặc biến Vault để tìm lỗi idempotency.
+Useful debug output includes: **non-sensitive inputs**, normalized desired state, projected observed state, comparison path, `changed` verdict, apply/verify step errors, and post-op state. You never need to print full API objects or Vault secrets to debug idempotency bugs.
 
-## 18. Tình huống thực tế: module cấu hình API báo thay đổi liên tục
+## 18. Real-world scenario: API configuration module reporting constant drift
 
-Đội hạ tầng viết custom module để quản lý một policy qua REST API. Mỗi lần job chạy, API trả:
+An infrastructure team wrote a custom module to manage a policy over a REST API. On every job run, the API returned:
 
 ~~~json
 {
@@ -821,100 +821,100 @@ Một debug có ích thường gồm: **input không nhạy cảm**, normalized 
 }
 ~~~
 
-Module ban đầu so toàn bộ JSON với input chỉ gồm `name` và `enabled`. Vì `updated_at` thường thay, module luôn gọi `PUT`, báo `changed=true`, gây thêm audit events và làm pipeline hiểu rằng có drift.
+Initially, the module compared the entire JSON against inputs containing only `name` and `enabled`. Because `updated_at` kept changing, the module issued a `PUT` every time, reported `changed=true`, flooded audit logs, and convinced the pipeline of perpetual drift.
 
-**Thiết kế sửa:**
+**Remediation design:**
 
-1. Xác định module chỉ **sở hữu** các trường `name` và `enabled`.
-2. Lấy resource theo ID ổn định và project về hai trường đó.
-3. So sánh trạng thái đã normalize; nếu bằng nhau trả `changed=false` và không gọi `PUT`.
-4. Nếu khác và check mode đang bật, trả `changed=true` cùng diff của hai trường, không gọi API update.
-5. Nếu khác và normal mode, gửi update có điều kiện về version/ETag nếu API hỗ trợ, rồi đọc/xác minh kết quả.
-6. Viết tests: absent/create, existing/correct, existing/drift, check mode, HTTP 409 conflict, API timeout sau update và eventual consistency.
-7. Dùng staging và canary trước khi cập nhật policy production trên nhiều tài nguyên.
+1. Declare that the module **owns** only `name` and `enabled`.
+2. Fetch the resource by stable ID and project down to those two fields.
+3. Compare normalized states; if equal, return `changed=false` and skip `PUT`.
+4. If different and check mode is active, return `changed=true` with a diff of just those two fields, making no update call.
+5. If different and in normal mode, send a version/ETag-conditional update if supported, then re-read to verify.
+6. Write tests covering: absent/create, existing/matching, existing/drift, check mode, HTTP 409 conflict, post-update timeout, and eventual consistency.
+7. Run staging and canary rollouts before updating production policies at scale.
 
-Kết quả cần đạt: job chỉ báo changed khi có thay đổi thật trong hợp đồng quản lý, check mode không đổi policy và các lỗi cạnh tranh được báo minh bạch.
+Target outcome: jobs report `changed` only when contract-owned state changes, check mode never mutates policies, and concurrency errors surface cleanly.
 
-## 19. Checklist thiết kế module trước khi đưa vào production
+## 19. Pre-production module design checklist
 
-### 19.1. Hợp đồng trạng thái
+### 19.1. State contract
 
-- Đầu vào và schema rõ; trường nào thuộc desired state?
-- Stable identity của resource là gì? Có trùng tên nhưng khác account/namespace không?
-- Những trường response nào phải bỏ qua khi so sánh?
-- Có thao tác delete hay thay đổi không đảo ngược được không?
+- Are inputs and schema clear; which fields belong to desired state?
+- What is the resource's stable identity? Can identical names collide across accounts/namespaces?
+- Which response fields must be ignored during comparison?
+- Are there destructive deletions or irreversible mutations?
 
-### 19.2. Hành vi bình thường
+### 19.2. Normal mode behavior
 
-- Có read/compare trước mutation?
-- No-op **không tạo side effect**?
-- Sau apply có xác minh hậu điều kiện?
-- API error, permission error và partial update có `fail_json` đúng?
-- Đồng thời nhiều job có gây duplicate hoặc lost update không?
+- Does it read/compare before mutating?
+- Is a no-op **genuinely free of side effects**?
+- Does it verify postconditions after applying?
+- Do API errors, permission errors, and partial updates call `fail_json` properly?
+- Can concurrent jobs cause duplicates or lost updates?
 
 ### 19.3. Check/diff mode
 
-- Khai báo `supports_check_mode=True` chỉ khi xử lý được?
-- `module.check_mode` được kiểm tra **trước** mutation?
-- `changed` trong check mode phản ánh kế hoạch hợp lý?
-- Không tạo file tạm, gửi update/delete hoặc restart trong check mode?
-- Diff chỉ có trường cần thiết, không chứa secret?
-- Có tài liệu về điều không thể dự báo (API race, quyền, eventual consistency)?
+- Is `supports_check_mode=True` declared only when actually supported?
+- Is `module.check_mode` checked **before** any mutation?
+- Does `changed` in check mode reflect a valid plan?
+- Are tempfiles, updates/deletes, and restarts avoided in check mode?
+- Does diff include only necessary fields without leaking secrets?
+- Are non-predictable limitations (API races, permissions, eventual consistency) documented?
 
-### 19.4. Vận hành và kiểm thử
+### 19.4. Operations and testing
 
-- Có unit/sanity/integration tests theo collection và target version?
-- Thử lặp lại nhiều lần trên trạng thái đúng/sai/absent?
-- Thử check mode trước và sau create/update, xác minh trạng thái không đổi?
-- Thử negative cases: quyền, path, input, network, API conflict?
-- Chốt collection/EE version và kiểm thử Ansible controller hỗ trợ?
-- Gắn pre-check, post-check và rollback vào playbook/workflow khi tài nguyên ảnh hưởng dịch vụ?
+- Are unit/sanity/integration tests present for supported collections and target versions?
+- Tested repeatedly across compliant, drifted, and absent states?
+- Tested check mode before and after create/update, confirming zero state changes?
+- Tested negative cases: permissions, paths, bad inputs, network errors, API conflicts?
+- Pinned collection/EE versions and tested against supported Ansible controllers?
+- Attached pre-checks, post-checks, and rollback plans in playbooks/workflows for service-impacting resources?
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-1. **Phân tích idempotency:** cho một module luôn gọi API update dù dữ liệu đã đúng. Viết điều kiện observe/compare tối thiểu và chỉ ra hậu quả đối với handlers, quota và audit logs.
-2. **Hoàn thiện module lab:** tạo `library/release_marker.py` theo ví dụ, chạy trên một VM Linux thử nghiệm và ghi kết quả của create, rerun, update và check mode.
-3. **Xác minh no-op:** quan sát SHA nội dung, mode/owner và mtime trước và sau hai lần chạy với cùng input. Chỉ ra vì sao `changed=false` không đủ nếu mtime vẫn đổi.
-4. **Thử check mode:** chạy trên file chưa có và file chứa SHA cũ; dùng `stat` xác minh trạng thái không đổi sau `--check --diff`.
-5. **Tạo negative tests:** dùng revision không đủ 40 ký tự, path tương đối, symlink, parent không tồn tại và môi trường thiếu quyền. Mô tả fail mode dự kiến.
-6. **Đánh giá diff:** giả định marker chứa token bí mật thay vì SHA công khai. Thiết kế cách báo thay đổi mà không xuất dữ liệu nhạy cảm.
-7. **Mở rộng API module:** cho API trả `id`, `updated_at`, `name`, `enabled`. Định nghĩa projection, cách xử lý resource absent/correct/drift và precondition để tránh lost update.
-8. **Thử concurrency:** mô phỏng hai job sửa cùng resource. Đề xuất lock, ETag hoặc policy triển khai tuần tự phù hợp.
-9. **Đóng gói collection:** phác thảo thư mục `plugins/modules`, documentation, unit/integration/sanity tests và cách gọi bằng FQCN.
-10. **Bài toán CI/CD:** thiết kế gate `lint/sanity → integration idempotency → check mode → staging apply → post-check → production approval`. Giải thích vì sao kết quả check mode một mình chưa đủ.
+1. **Idempotency analysis:** Given a module that calls an update API even when data matches, write minimal observe/compare logic and explain the impact on handlers, quotas, and audit logs.
+2. **Complete the lab module:** Build `library/release_marker.py` per the example, run it on a test Linux VM, and record results for create, re-run, update, and check mode.
+3. **Verify true no-op:** Inspect content SHA, mode/owner, and mtime before and after two runs with identical inputs. Explain why `changed=false` is insufficient if mtime still changes.
+4. **Test check mode:** Run against an absent file and a file with an old SHA; verify via `stat` that state remains unchanged after `--check --diff`.
+5. **Write negative tests:** Pass a revision shorter than 40 characters, a relative path, a symlink, a missing parent directory, and a read-only environment. Document expected fail modes.
+6. **Evaluate diff safety:** Suppose the marker held a secret token instead of a public SHA. Design a way to report changes without exposing sensitive data.
+7. **Extend an API module:** Given an API returning `id`, `updated_at`, `name`, and `enabled`, define the projection, absent/matching/drift handling, and preconditions to prevent lost updates.
+8. **Test concurrency:** Simulate two jobs editing the same resource. Propose suitable locking, ETag, or serialized deployment policies.
+9. **Package into a collection:** Sketch `plugins/modules`, docs, unit/integration/sanity tests, and FQCN invocation.
+10. **CI/CD pipeline problem:** Design a gate flow `lint/sanity → integration idempotency → check mode → staging apply → post-check → production approval`. Explain why check mode alone is never enough.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**Hỏi:** Một module báo `changed=false` có chắc idempotent không?
+**Q:** Is a module reporting `changed=false` guaranteed to be idempotent?
 
-**Đáp:** Không. Nó có thể vẫn ghi file, gọi API hoặc gây side effect nhưng che kết quả. Cần kiểm tra trạng thái/mtime và hành vi thực tế, không chỉ dựa vào trường `changed`.
+**A:** No. It might still write files, call APIs, or cause side effects while masking the flag. Always verify actual state/mtime and side effects, not just `changed`.
 
-**Hỏi:** Chỉ cần đặt `supports_check_mode=True` đã đủ hỗ trợ check mode?
+**Q:** Is setting `supports_check_mode=True` enough to support check mode?
 
-**Đáp:** Chưa. Module phải đọc trạng thái, dự báo kết quả và kiểm tra `module.check_mode` **trước thao tác thay đổi**. Nếu vẫn tạo tempfile hoặc gọi API update trong check mode thì sai contract.
+**A:** Not yet. The module must read state, predict results, and check `module.check_mode` **before any mutating operation**. Creating tempfiles or calling update APIs in check mode violates the contract.
 
-**Hỏi:** Vì sao phải có cùng phép so sánh cho check mode và normal mode?
+**Q:** Why must check mode and normal mode share the same comparison logic?
 
-**Đáp:** Để dự báo thay đổi và quyết định thay đổi thật dựa trên cùng định nghĩa trạng thái mong muốn; tránh check mode báo một kết quả, normal mode lại hành động khác chỉ vì logic phân nhánh lệch nhau.
+**A:** So predictions and actual mutations rely on the exact same definition of desired state; diverging branches cause check mode to predict one outcome while normal mode does another.
 
-**Hỏi:** Check mode báo `changed=true` rồi normal mode thất bại vì permission denied có phải lỗi Ansible không?
+**Q:** If check mode returns `changed=true` and normal mode later fails with permission denied, is that an Ansible bug?
 
-**Đáp:** Không nhất thiết. Check mode dự báo thay đổi cần làm, không cam kết có thể ghi thật trong mọi trạng thái quyền, network hoặc race. Module cần báo lỗi apply trung thực và ghi rõ giới hạn.
+**A:** Not necessarily. Check mode predicts needed changes rather than guaranteeing writeability under all permission, network, or race conditions. The module should report the real apply error honestly and document limits.
 
-**Hỏi:** Dùng `changed_when: false` có làm lệnh shell idempotent không?
+**Q:** Does `changed_when: false` make a shell command idempotent?
 
-**Đáp:** Không. Nó chỉ đổi status Ansible. Lệnh shell vẫn có thể ghi file, restart dịch vụ hoặc gửi request mỗi lần chạy.
+**A:** No. It only alters Ansible's reported status. The shell command may still rewrite files, restart services, or send requests every run.
 
-**Hỏi:** Khi nào cần bỏ qua `updated_at` trong phép so sánh?
+**Q:** When should `updated_at` be excluded from comparisons?
 
-**Đáp:** Khi đó là metadata chỉ đọc/không thuộc hợp đồng module quản lý và việc nó thay đổi không có nghĩa desired state bị sai. Trường ảnh hưởng hành vi hoặc thực sự do module quản lý vẫn phải được so sánh.
+**A:** When it is read-only metadata outside the module's ownership contract whose change does not mean desired state is violated. Fields affecting behavior or owned by the module must still be compared.
 
-**Hỏi:** Tại sao không nên tự viết module để quản lý một file thông thường?
+**Q:** Why shouldn't you write a custom module to manage an ordinary file?
 
-**Đáp:** Vì `copy`, `template` và `file` đã có cơ chế quản lý nội dung, quyền, check mode và các edge case an toàn hơn một mẫu Python nhỏ. Custom module phù hợp khi cần mô hình tài nguyên/logic mà module sẵn có chưa đáp ứng.
+**A:** Because `copy`, `template`, and `file` already handle content, permissions, check mode, and edge cases far more safely than a small Python script. Custom modules fit resource models/logic that built-ins cannot address.
 
-**Hỏi:** Module check mode đúng có thay thế staging hoặc post-check không?
+**Q:** Does an accurate check-mode module replace staging or post-checks?
 
-**Đáp:** Không. Nó chỉ dự báo từ trạng thái đang đọc; không thực thi đầy đủ thay đổi và không chứng minh ứng dụng, mạng hay API sau apply sẽ hoạt động. Vẫn cần staging apply thật, kiểm thử chức năng và kế hoạch phục hồi.
+**A:** No. It only predicts from readable state without executing full changes or proving the application, network, or API will remain healthy after apply. Real staging applies, functional tests, and recovery plans remain essential.
 
-**Ghi nhớ:** Một custom module Ansible đáng tin cậy phải **mô tả rõ desired state, đọc current state, so sánh theo trường có ý nghĩa, chỉ mutate khi cần và báo `changed` trung thực**. Để hỗ trợ check mode, dùng `supports_check_mode=True` cùng nhánh `module.check_mode` **trước mọi ghi**, trả dự báo và diff được bảo vệ. Kiểm thử absent/correct/drift, chạy lặp lại, lỗi và concurrency để biến idempotency và check mode thành **hợp đồng được chứng minh**, không chỉ là nhãn trong mã nguồn.
+**Key takeaway:** A trustworthy custom Ansible module must **clearly define desired state, read current state, compare meaningful fields, mutate only when necessary, and report `changed` honestly**. To support check mode, combine `supports_check_mode=True` with `module.check_mode` guards **before every write**, returning safe predictions and redacted diffs. Test absent/matching/drift states, repeated runs, failures, and concurrency so idempotency and check mode become **proven contracts**, not merely labels in code.

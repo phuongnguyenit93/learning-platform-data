@@ -1,18 +1,18 @@
-# Quản lý khởi động, dừng và phục hồi kết nối của listener container
+# Managing Listener Container Start, Stop, and Connection Recovery
 
-## 1. Ba trạng thái phải theo dõi riêng: lifecycle, kết nối và tiến độ xử lý
+## 1. Three States to Monitor Separately: Lifecycle, Connectivity, and Processing Progress
 
-Trong Spring JMS, **@JmsListener** không tự sở hữu một vòng lặp đọc message độc lập. Spring đăng ký endpoint và tạo **message listener container**, thường là **DefaultMessageListenerContainer (DMLC)**. Container quản lý việc tạo JMS Connection/Session/Consumer, điều phối luồng nhận, khởi động, dừng và thử khôi phục khi kết nối tới broker lỗi.
+In Spring JMS, **`@JmsListener`** does not own an independent message-reading loop by itself. Spring registers an endpoint and creates a **message listener container**, typically **`DefaultMessageListenerContainer` (DMLC)**. The container manages creating the JMS Connection/Session/Consumer, scheduling receive threads, starting, stopping, and attempting recovery when the broker connection fails.
 
-Với ActiveMQ Artemis hoặc ActiveMQ Classic, “listener đang chạy” có thể mang ba nghĩa rất khác:
+With ActiveMQ Artemis or ActiveMQ Classic, "the listener is running" can mean three very different things:
 
-| Khía cạnh | Câu hỏi đúng | Bằng chứng nên kiểm tra |
+| Aspect | Right Question | Evidence to Check |
 | --- | --- | --- |
-| **Lifecycle** | Container đã được yêu cầu start hay stop? | **isRunning()**, autoStartup, trạng thái trong **JmsListenerEndpointRegistry** |
-| **Connectivity** | Container tạo được Connection/Session/Consumer tới broker và đăng ký nhận chưa? | Log recovery/connection, **consumer count** phía broker, lỗi authentication/TLS |
-| **Progress** | Consumer có thực sự xử lý và ACK message đúng SLA? | ACK/dequeue rate, backlog age, delivering/in-flight, lỗi handler và downstream |
+| **Lifecycle** | Has the container been told to start or stop? | **`isRunning()`**, `autoStartup`, state in **`JmsListenerEndpointRegistry`** |
+| **Connectivity** | Did the container establish a Connection/Session/Consumer to the broker and register to receive? | Recovery/connection logs, **consumer count** on the broker, authentication/TLS errors |
+| **Progress** | Is the consumer actually processing and ACKing messages within SLA? | ACK/dequeue rate, backlog age, delivering/in-flight counts, handler and downstream errors |
 
-**isRunning() = true không phải health check cho broker**: DMLC có thể đã được yêu cầu start nhưng đang ở chu kỳ kết nối lại. Ngược lại, một listener bị stop có chủ đích có thể không có consumer trên broker dù ứng dụng HTTP vẫn khỏe.
+**`isRunning() = true` is not a broker health check**: DMLC may have been asked to start yet be stuck in a reconnect loop. Conversely, an intentionally stopped listener has no consumer on the broker even while the HTTP app stays healthy.
 
 ~~~mermaid
 stateDiagram-v2
@@ -20,106 +20,106 @@ stateDiagram-v2
     CREATED --> STOPPED: autoStartup=false
     CREATED --> STARTING: autoStartup=true
     STOPPED --> STARTING: start()
-    STARTING --> ACTIVE: đăng ký consumer thành công
-    STARTING --> RECOVERING: broker chưa sẵn sàng
-    ACTIVE --> RECOVERING: mất kết nối
-    RECOVERING --> ACTIVE: tái tạo resources thành công
+    STARTING --> ACTIVE: consumer registered successfully
+    STARTING --> RECOVERING: broker not ready yet
+    ACTIVE --> RECOVERING: connection lost
+    RECOVERING --> ACTIVE: resources recreated successfully
     RECOVERING --> STOPPED: stop()
     ACTIVE --> STOPPING: stop()
-    STOPPING --> STOPPED: ngừng nhận theo lifecycle
+    STOPPING --> STOPPED: stopped receiving per lifecycle
     STOPPED --> DESTROYED: application context shutdown
     ACTIVE --> DESTROYED: application context shutdown
 ~~~
 
-Sơ đồ là **mô hình vận hành**, không phải các giá trị enum chính thức của Spring. **ACTIVE** ở đây là container có consumer dùng được; **isRunning()** chỉ nói tới trạng thái lifecycle và không bảo đảm ACTIVE.
+This diagram is an **operational model**, not official Spring enum values. **ACTIVE** here means the container has usable consumers; **`isRunning()`** reflects lifecycle state only and does not guarantee ACTIVE.
 
-Bài thuộc chương **Spring JMS** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. Trọng tâm là **khởi động, tạm dừng, shutdown và phục hồi kết nối listener container** trên ActiveMQ Classic/Artemis, với Java/Spring Boot và cách kiểm chứng khi broker mất rồi khôi phục.
+This lesson belongs to the **Spring JMS** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. The focus is on **starting, pausing, shutting down, and connection recovery of listener containers** on ActiveMQ Classic/Artemis with Java/Spring Boot, and verifying behavior when the broker goes down and recovers.
 
-## 2. Ai sở hữu @JmsListener container?
+## 2. Who Owns the `@JmsListener` Container?
 
-Luồng tạo một endpoint annotation-based:
+Flow for creating an annotation-based endpoint:
 
 ~~~mermaid
 flowchart TD
-    APP["Spring ApplicationContext"] --> EN["@EnableJms / cấu hình JMS"]
+    APP["Spring ApplicationContext"] --> EN["@EnableJms / JMS configuration"]
     EN --> POST["JmsListenerAnnotationBeanPostProcessor"]
     POST --> REG["JmsListenerEndpointRegistry"]
     REG --> END["Endpoint id=ordersListener"]
     END --> FACTORY["DefaultJmsListenerContainerFactory"]
     FACTORY --> DMLC["DefaultMessageListenerContainer"]
     DMLC --> CF["ConnectionFactory"]
-    CF --> BROKER[("Artemis hoặc Classic")]
+    CF --> BROKER[("Artemis or Classic")]
     DMLC --> HANDLER["@JmsListener method"]
 ~~~
 
-Với **@JmsListener**:
+With **`@JmsListener`**:
 
-- **@EnableJms** kích hoạt hạ tầng nhận diện annotation và đăng ký endpoint; Spring Boot có thể tự cấu hình một phần hạ tầng nhưng khai báo tường minh dễ kiểm chứng.
-- **DefaultJmsListenerContainerFactory** tạo và cấu hình từng container: connection factory, transaction, concurrency, recovery, auto-start.
-- **JmsListenerEndpointRegistry** quản lý container theo **id** của endpoint annotation; không buộc ứng dụng tự tìm một bean DMLC độc lập.
-- **DefaultMessageListenerContainer** quản lý consumer tasks và logic khôi phục kết nối/tài nguyên JMS.
-- **ConnectionFactory** tạo kết nối; nó không phải registry và không điều khiển start/stop của từng listener.
+- **`@EnableJms`** activates annotation detection and endpoint registration; Spring Boot auto-configures part of this infrastructure, though explicit declaration is easy to verify.
+- **`DefaultJmsListenerContainerFactory`** builds and configures each container: connection factory, transactions, concurrency, recovery, auto-start.
+- **`JmsListenerEndpointRegistry`** manages containers by the annotation endpoint's **`id`**; the application does not need to locate a standalone DMLC bean.
+- **`DefaultMessageListenerContainer`** manages consumer tasks and JMS connection/resource recovery logic.
+- **`ConnectionFactory`** creates connections; it is not a registry and does not control per-listener start/stop.
 
-Container do registry tạo **không nhất thiết là một bean Spring độc lập có tên giống listener id**. Với endpoint từ annotation, truy cập:
+Containers created by the registry **are not necessarily standalone Spring beans named after the listener id**. For annotation endpoints, access them via:
 
 ~~~java
 MessageListenerContainer container =
         registry.getListenerContainer("ordersListener");
 ~~~
 
-Đừng giả định có thể **@Autowired DefaultMessageListenerContainer ordersListener** chỉ vì đã gắn **@JmsListener(id = "ordersListener")**.
+Never assume you can **`@Autowired DefaultMessageListenerContainer ordersListener`** simply because you wrote **`@JmsListener(id = "ordersListener")`**.
 
-### DMLC và SimpleMessageListenerContainer
+### DMLC vs. SimpleMessageListenerContainer
 
-| Tiêu chí | DefaultMessageListenerContainer | SimpleMessageListenerContainer |
+| Criterion | DefaultMessageListenerContainer | SimpleMessageListenerContainer |
 | --- | --- | --- |
-| Mô hình nhận | Receive tasks/consumer do container quản lý | JMS MessageListener bất đồng bộ |
-| Concurrency | Có cơ chế số consumer tối thiểu/tối đa theo cấu hình | Cơ chế đơn giản hơn, ít khả năng co giãn |
-| Recovery | Có chiến lược recovery và khởi tạo lại resources | Ít tùy chọn phục hồi/tối ưu hơn |
-| Phù hợp broker gián đoạn | Thường chọn DMLC | Chỉ chọn khi đã xác nhận yêu cầu |
-| Transaction | Hỗ trợ quản lý Session transacted/transaction manager | Tùy chế độ, cấu hình và giới hạn provider |
+| Reception model | Container-managed receive tasks/consumers | Asynchronous JMS MessageListener |
+| Concurrency | Configurable min/max consumer scaling | Simpler mechanism, limited scaling |
+| Recovery | Recovery strategy and resource reinitialization | Fewer recovery/tuning options |
+| Intermittent brokers | Typically choose DMLC | Choose only when requirements are verified |
+| Transactions | Supports transacted Session / transaction manager management | Depends on mode, configuration, and provider limits |
 
-Với ứng dụng cần **start/stop có kiểm soát và tự phục hồi khi broker gián đoạn**, DMLC là điểm xuất phát thực dụng. Đừng suy từ tên lớp rằng nó tự bảo đảm exactly-once business processing.
+For applications needing **controlled start/stop and automatic recovery across broker outages**, DMLC is the practical starting point. Never infer from the class name that it guarantees exactly-once business processing.
 
-## 3. Auto-start, explicit start và thứ tự khởi động
+## 3. Auto-Start, Explicit Start, and Startup Order
 
-Một listener có thể bắt đầu consume **khi Spring ApplicationContext vẫn đang khởi tạo**, trước khi các dependency nghiệp vụ sẵn sàng. Điều này nguy hiểm nếu callback cần DB/schema, cache cấu hình hoặc downstream API.
+A listener can start consuming **while the Spring ApplicationContext is still initializing**, before business dependencies are ready. That is dangerous if callbacks depend on DB schemas, configuration caches, or downstream APIs.
 
-Các lựa chọn:
+Options:
 
-- **autoStartup=true**: container tham gia lifecycle **SmartLifecycle** của Spring, được start tự động khi context refresh.
-- **autoStartup=false**: container được tạo/đăng ký nhưng không tự bắt đầu nhận; phải được ứng dụng/operator gọi **start()**.
-- **phase** của SmartLifecycle: xác định thứ tự start/stop tương đối. Phase thấp thường start trước, stop sau phase cao; cần kiểm tra dependency đầy đủ.
-- **ApplicationReadyEvent**: mốc Spring Boot hoàn tất khởi tạo ứng dụng, **không tự chứng minh broker, DB, downstream đã khỏe**.
+- **`autoStartup=true`**: the container participates in Spring's **`SmartLifecycle`** and starts automatically on context refresh.
+- **`autoStartup=false`**: the container is created/registered without starting consumption; the application or operator must call **`start()`**.
+- **`SmartLifecycle` `phase`**: controls relative start/stop ordering. Lower phases typically start earlier and stop later than higher phases; verify full dependencies.
+- **`ApplicationReadyEvent`**: marks Spring Boot finishing app startup; **does not prove broker, DB, or downstream services are healthy**.
 
-Một startup gate phù hợp:
+An appropriate startup gate:
 
 ~~~text
-Spring beans và ConnectionFactory được tạo
+Spring beans and ConnectionFactory created
     ↓
-Migration/schema/config đã sẵn sàng
+Migrations/schemas/configuration ready
     ↓
-Downstream readiness/business preconditions đã được xác minh
+Downstream readiness/business preconditions verified
     ↓
-Có chủ đích start ordersListener
+Intentionally start ordersListener
     ↓
-Broker consumer count > 0 và listener có tiến độ
+Broker consumer count > 0 and listener making progress
 ~~~
 
-Nếu đặt **autoStartup=false** nhưng không có code/operator gọi **start()**, ứng dụng có thể vẫn phục vụ HTTP nhưng không nhận một message nào.
+If **`autoStartup=false`** is set without code or an operator calling **`start()`**, the app may serve HTTP traffic while consuming zero messages.
 
-### Stop listener không dừng cả ứng dụng
+### Stopping a Listener Does Not Stop the Whole Application
 
-Một app vừa phục vụ HTTP vừa consume JMS có thể dừng riêng listener để bảo trì downstream. **stop()** ngừng công việc JMS mới theo lifecycle mà không đóng HTTP server hoặc ApplicationContext. Tuy nhiên stop không phải một lệnh rollback tức thì mọi transaction đang in-flight; cần quản lý drain và shutdown như mục 8.
+An app that both serves HTTP and consumes JMS can stop just its listener for downstream maintenance. **`stop()`** halts new JMS work per lifecycle without shutting down the HTTP server or ApplicationContext. However, `stop()` does not immediately roll back all in-flight transactions; manage draining and shutdown as covered in Section 8.
 
 
-## 4. Cấu hình Spring Boot 3 + Artemis: tắt tự khởi động có chủ đích
+## 4. Spring Boot 3 + Artemis Setup: Intentionally Disabling Auto-Start
 
-Ví dụ nhất quán cho **Spring Boot 3.x / Spring Framework 6.x / Jakarta Messaging / JDK 17+**. Nếu dự án đang dùng Spring Boot 2.x với **javax.jms** hoặc ActiveMQ Classic 5.x, không trộn package import với đoạn này; đối chiếu starter và JMS API tương thích.
+Consistent example for **Spring Boot 3.x / Spring Framework 6.x / Jakarta Messaging / JDK 17+**. If your project uses Spring Boot 2.x with **`javax.jms`** or ActiveMQ Classic 5.x, do not mix package imports with this code; check compatible starters and JMS APIs.
 
 ### 4.1. Maven
 
-POM minh họa với Spring Boot **3.3.5**; đây là bản chọn để mô tả API, **không phải lời khẳng định đó là release nên dùng trong production**. Khi triển khai, chọn release còn được hỗ trợ bảo mật và tương thích JDK/broker:
+Illustrative POM with Spring Boot **3.3.5**; this version demonstrates the API and is **not an assertion that it is the release to run in production**. In deployments, pick a security-supported release compatible with your JDK and broker:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -160,7 +160,7 @@ POM minh họa với Spring Boot **3.3.5**; đây là bản chọn để mô t�
 </project>
 ~~~
 
-**spring-boot-starter-artemis** cung cấp khả năng tạo **Jakarta JMS ConnectionFactory** cho Artemis. Không thêm riêng Classic 5.x **activemq-client** vào demo, tránh hai loại ConnectionFactory và hai JMS namespace cạnh tranh trên classpath.
+**`spring-boot-starter-artemis`** provides a **Jakarta JMS ConnectionFactory** for Artemis. Do not separately add Classic 5.x **`activemq-client`** to this demo, avoiding competing ConnectionFactories and dual JMS namespaces on the classpath.
 
 ### 4.2. application.yml
 
@@ -177,11 +177,11 @@ logging:
     org.springframework.jms.listener: INFO
 ~~~
 
-Credential broker không hardcode trong YAML. Khi chạy, cung cấp **SPRING_ARTEMIS_USER** và **SPRING_ARTEMIS_PASSWORD** qua environment/secret manager. URL **61617** chỉ là ví dụ Artemis publish host port riêng khi chạy song song ActiveMQ Classic; nếu Artemis publish 61616 hoặc dùng service DNS trong Docker, chỉnh theo môi trường.
+Never hardcode broker credentials in YAML. At runtime, supply **`SPRING_ARTEMIS_USER`** and **`SPRING_ARTEMIS_PASSWORD`** via environment variables or a secret manager. Port **61617** is just an example where Artemis exposes a separate host port alongside ActiveMQ Classic; adjust to 61616 or your Docker service DNS as needed.
 
-### 4.3. Application và listener factory
+### 4.3. Application and Listener Factory
 
-Tệp **src/main/java/lab/messaging/InventoryJmsApplication.java**:
+File **`src/main/java/lab/messaging/InventoryJmsApplication.java`**:
 
 ~~~java
 package lab.messaging;
@@ -199,7 +199,7 @@ public class InventoryJmsApplication {
 }
 ~~~
 
-Tệp **OrdersListenerConfiguration.java** cùng package:
+File **`OrdersListenerConfiguration.java`** in the same package:
 
 ~~~java
 package lab.messaging;
@@ -219,20 +219,20 @@ public class OrdersListenerConfiguration {
                 new DefaultJmsListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
 
-        // Không consume chỉ vì context vừa được tạo.
+        // Do not consume merely because the context just initialized.
         factory.setAutoStartup(false);
 
-        // DMLC quản lý 2-4 consumers theo nhu cầu.
+        // DMLC scales between 2 and 4 consumers based on demand.
         factory.setConcurrency("2-4");
 
-        // Listener exception dẫn tới rollback transaction JMS.
+        // Listener exception triggers JMS transaction rollback.
         factory.setSessionTransacted(true);
 
-        // Thử khôi phục kết nối/tài nguyên sau lỗi hạ tầng.
+        // Attempt to recover connections/resources after infrastructure failure.
         factory.setRecoveryInterval(5_000L);
 
-        // Ghi nhận exception khi xử lý listener;
-        // KHÔNG thay thế phần recovery của DMLC.
+        // Captures listener processing exceptions;
+        // DOES NOT replace DMLC recovery.
         factory.setErrorHandler(t ->
                 System.err.println("JMS listener error: " + t));
 
@@ -241,29 +241,29 @@ public class OrdersListenerConfiguration {
 }
 ~~~
 
-Các cấu hình có phạm vi khác nhau:
+Each setting has a distinct scope:
 
-| Cấu hình | Điều nó thay đổi | Điều nó không làm |
+| Setting | What It Changes | What It Does Not Do |
 | --- | --- | --- |
-| **setAutoStartup(false)** | Không tự start khi context khởi tạo | Không tự start nếu chẳng ai gọi start |
-| **setConcurrency("2-4")** | DMLC quản lý số consumer có thể co giãn | Không giới hạn số request xuống DB/API |
-| **setSessionTransacted(true)** | ACK receive thuộc JMS local transaction | Không tạo transaction chung với JDBC/HTTP |
-| **setRecoveryInterval(5000L)** | Nhịp thử phục hồi JMS infrastructure khi lỗi | Không phải broker redelivery-delay |
-| **setErrorHandler(...)** | Thu nhận lỗi callback của listener | Không phải connection recovery hook |
+| **`setAutoStartup(false)`** | Prevents automatic start on context initialization | Will not start if nothing ever calls `start` |
+| **`setConcurrency("2-4")`** | DMLC dynamically scales consumer count | Does not throttle request load against DB/APIs |
+| **`setSessionTransacted(true)`** | Receive ACK participates in local JMS transaction | Does not create a shared transaction with JDBC/HTTP |
+| **`setRecoveryInterval(5000L)`** | Interval for retrying JMS infrastructure recovery on error | Not broker `redelivery-delay` |
+| **`setErrorHandler(...)`** | Captures exceptions from listener callbacks | Not a connection recovery hook |
 
-Trong ví dụ này, **autoStartup=false** đặt trên **factory được annotation lựa chọn**. Nếu bạn có nhiều listener factory, cần kiểm tra **containerFactory** tương ứng thay vì chỉ thay một property mặc định của Boot rồi cho rằng mọi listener đã tạm dừng.
+In this example, **`autoStartup=false`** is set on **the factory referenced by the annotation**. If you have multiple listener factories, check each corresponding **`containerFactory`** rather than changing one Boot default property and assuming every listener is paused.
 
-### 4.4. Connection pooling và caching có thể che giấu recovery
+### 4.4. Connection Pooling and Caching Can Mask Recovery
 
-DMLC quản lý JMS Connection/Session/Consumer trong quá trình nhận và phục hồi. Có thể kết hợp với managed ConnectionFactory hoặc connection pool được framework hỗ trợ, nhưng cần kiểm tra cache và pool có **giữ connection hỏng** sau failover không.
+DMLC manages JMS Connections/Sessions/Consumers during reception and recovery. It can work alongside managed ConnectionFactories or framework-supported pools, but verify whether caches/pools **hold onto broken connections** across failovers.
 
-- Không tự bọc nhiều lớp **CachingConnectionFactory + vendor pool + DMLC caching** khi chưa hiểu ownership.
-- Khi dùng **JTA/XA**, chiến lược cache/transaction khác local Session transacted; không suy **setSessionTransacted(true)** biến JDBC + JMS thành một giao dịch.
-- ConnectionFactory bean được tạo thành công **không chứng minh broker đang online**. Chỉ có kết nối sử dụng thật và broker consumer registration mới là bằng chứng thêm.
+- Never stack **`CachingConnectionFactory` + vendor pool + DMLC caching** without clear ownership.
+- With **JTA/XA**, caching/transaction rules differ from local transacted Sessions; never assume **`setSessionTransacted(true)`** merges JDBC + JMS into one transaction.
+- Successful ConnectionFactory bean creation **does not prove the broker is online**. Only an actual connection attempt and broker consumer registration prove connectivity.
 
-## 5. @JmsListener và điều khiển theo id qua registry
+## 5. `@JmsListener` and Controlling by ID via Registry
 
-Tệp **OrderPaidListener.java** (cùng package):
+File **`OrderPaidListener.java`** (same package):
 
 ~~~java
 package lab.messaging;
@@ -291,16 +291,16 @@ public class OrderPaidListener {
         String text = message.getText();
         System.out.println("Processing " + eventId + ": " + text);
 
-        // LAB: không tạo side effect DB/HTTP.
-        // PRODUCTION: gọi service idempotent theo eventId
-        // rồi chỉ return bình thường khi side effect đã bền vững.
+        // LAB: no DB/HTTP side effects.
+        // PRODUCTION: call idempotent service keyed by eventId
+        // and return normally only after side effects are durable.
     }
 }
 ~~~
 
-Do factory đã bật **sessionTransacted=true**, callback **trả về bình thường** cho phép DMLC hoàn tất/commit JMS transaction; **exception thoát khỏi callback** dẫn tới xử lý rollback theo transaction của container. Nếu bạn **catch Exception rồi chỉ log và return**, container có thể coi message là thành công và ACK/commit; đừng nuốt lỗi nghiệp vụ cần retry.
+Because the factory enables **`sessionTransacted=true`**, a **normal return** lets DMLC complete/commit the JMS transaction; an **exception escaping the callback** triggers container rollback per transaction semantics. If you **catch Exception, only log, and return**, the container may treat the message as succeeded and ACK/commit it; never swallow retryable business errors.
 
-Tệp **OrdersListenerLifecycle.java** (cùng package):
+File **`OrdersListenerLifecycle.java`** (same package):
 
 ~~~java
 package lab.messaging;
@@ -328,7 +328,7 @@ public class OrdersListenerLifecycle {
                 "ordersListener was not registered");
     }
 
-    // Bản demo chọn start sau khi Spring Boot đã ready.
+    // Demo chooses to start once Spring Boot is ready.
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {
         startConsumption();
@@ -356,34 +356,34 @@ public class OrdersListenerLifecycle {
 }
 ~~~
 
-**Chú ý thiết kế:** gọi **startConsumption()** ở **ApplicationReadyEvent** là ví dụ khởi động sau khi Spring Boot hoàn tất các runner. Trong production, chỉ làm vậy **sau khi các dependency nghiệp vụ thực sự đạt điều kiện**: DB migrations hoàn tất, secret/cấu hình sẵn sàng, downstream hợp lệ. Nếu việc mở consumer cần operator approve, bỏ **@EventListener** và gọi start qua một bước điều phối **có xác thực, phân quyền và audit**; đừng tạo endpoint HTTP công khai để bất kỳ ai gọi start/stop.
+**Design note:** calling **`startConsumption()`** on **`ApplicationReadyEvent`** demonstrates starting after Spring Boot finishes runners. In production, do this **only once business dependencies genuinely meet preconditions**: DB migrations done, secrets/config ready, downstream healthy. If consumer activation requires operator approval, omit **`@EventListener`** and trigger start via an **authenticated, authorized, audited** operational control; never expose a public HTTP endpoint allowing anyone to toggle start/stop.
 
-### Khi nào dừng một listener, khi nào dừng cả registry?
+### When to Stop One Listener vs. the Whole Registry
 
 ~~~java
-// Chỉ điều khiển listener có id cụ thể:
+// Control only the listener with a specific id:
 registry.getListenerContainer("ordersListener").stop();
 registry.getListenerContainer("ordersListener").start();
 
-// Điều khiển toàn bộ các listener container do registry quản lý:
+// Control all listener containers managed by the registry:
 registry.stop();
 registry.start();
 ~~~
 
-Đây là các lời gọi minh họa trong thành phần có reference đến **registry**. Dừng toàn registry có thể ảnh hưởng listener khác, kể cả queue quan trọng khác. Nên dùng id rõ ràng để bảo trì phạm vi nhỏ.
+These are illustrative calls inside a component holding a reference to **`registry`**. Stopping the entire registry affects other listeners too, including other critical queues. Prefer explicit IDs to keep maintenance narrowly scoped.
 
-**registry.getListenerContainer(id)** có thể trả về null nếu id bị viết sai, annotation chưa đăng ký hoặc factory/scan cấu hình không đúng. Vì vậy code trên cần null-check hoặc đi qua helper **listener()** như ví dụ.
+**`registry.getListenerContainer(id)`** can return `null` if the ID is misspelled, annotations were not registered, or factory/scanning configuration failed. That is why the example uses a null-check or helper **`listener()`**.
 
-### Start không phải kết nối đã thành công
+### Start Does Not Mean Connected Successfully
 
-Ngay sau **c.start()**, method **c.isRunning()** có thể trả true trong khi DMLC vẫn đang thử tạo Session/Consumer do broker down. Hãy kiểm tra **consumer count** trên queue, log kết nối và tiến độ xử lý thay vì báo readiness thành công chỉ dựa vào isRunning.
+Immediately after **`c.start()`**, **`c.isRunning()`** can return true even while DMLC is still failing to create a Session/Consumer because the broker is down. Always check **consumer count** on the queue, connection logs, and processing progress rather than reporting readiness based solely on `isRunning`.
 
 
-## 6. Phục hồi sau khi broker mất kết nối: DMLC làm gì?
+## 6. Recovery After Broker Disconnection: What Does DMLC Do?
 
-Khi Artemis/Classic broker restart, đường truyền TCP bị cắt, broker failover hoặc consumer resource không còn dùng được, **DefaultMessageListenerContainer** có thể đi vào chu trình recovery: thử tạo lại kết nối, session và consumer phù hợp, rồi tiếp tục receive khi broker sẵn sàng.
+When an Artemis/Classic broker restarts, TCP drops, failover triggers, or consumer resources become invalid, **`DefaultMessageListenerContainer`** enters its recovery loop: attempting to recreate the connection, session, and consumer, then resuming receives once the broker is available.
 
-Mô hình:
+Model:
 
 ~~~mermaid
 sequenceDiagram
@@ -393,96 +393,96 @@ sequenceDiagram
     participant B as Artemis broker
     participant OPS as Operations
 
-    L->>CF: Tạo Connection/Session/Consumer
+    L->>CF: Create Connection/Session/Consumer
     CF->>B: Connect + subscribe/consume
-    B-->>L: Đã đăng ký consumer
-    B--xL: Broker restart, mất kết nối
-    L->>L: Ghi nhận lỗi hạ tầng, huỷ resources không còn dùng được
-    loop Recovery attempt, ví dụ 5 giây mỗi lần
-        L->>CF: Thử tạo lại JMS resources
+    B-->>L: Consumer registered
+    B--xL: Broker restarts, connection lost
+    L->>L: Record infrastructure error, discard stale resources
+    loop Recovery attempt, e.g. every 5 seconds
+        L->>CF: Attempt to recreate JMS resources
         CF->>B: Reconnect
-        alt Broker chưa sẵn sàng
-            B--xCF: Connect fail
+        alt Broker not ready yet
+            B--xCF: Connect fails
             L->>OPS: Recovery log/metric
-        else Broker đã sẵn sàng
-            B-->>L: Consumer registration thành công
+        else Broker ready
+            B-->>L: Consumer registration succeeds
         end
     end
-    L->>B: Tiếp tục receive
+    L->>B: Resume receiving
 ~~~
 
-**setRecoveryInterval(5_000L)** thiết lập khoảng chờ phục hồi kiểu cố định của DMLC, tính bằng mili giây. Nó **không** quy định thời gian chờ trước redelivery một message lỗi nghiệp vụ ở broker. Cũng không có nghĩa mỗi năm giây sẽ có một lần nhận message thành công: một attempt có thể tốn thêm thời gian vì DNS, socket timeout, authentication hoặc provider failover.
+**`setRecoveryInterval(5_000L)`** sets DMLC's fixed recovery wait in milliseconds. It **does not** dictate how long the broker waits before redelivering a failed business message. Nor does it guarantee a successful receive every five seconds: a single attempt can take longer due to DNS, socket timeouts, authentication, or provider failover.
 
-### Recoverable và không recoverable phải phân biệt
+### Distinguish Recoverable From Non-Recoverable Failures
 
-| Nguyên nhân | DMLC có thể làm gì | Phần operator/ứng dụng phải sửa |
+| Cause | What DMLC Can Do | What Operators / App Must Fix |
 | --- | --- | --- |
-| Broker restart có kiểm soát | Thử tạo lại JMS resources và consumer | Đảm bảo broker quay lại với queue, quyền, storage đúng |
-| TCP reset/network partition ngắn | Thử recovery hoặc dựa vào provider reconnect | Xác minh DNS, TLS, firewall, idle timeout |
-| Artemis/Classic HA failover | Tiếp tục sau khi provider/broker và DMLC phục hồi | Kiểm chứng failover URI/topology và transaction outcome |
-| Sai username/password | Có thể lặp lỗi authentication | Sửa credential/secret và bảo đảm factory dùng secret mới |
-| Chứng chỉ TLS hết hạn | Recovery liên tục có thể vẫn thất bại | Cập nhật trust/key material và reload theo client |
-| Destination bị xóa hoặc không có quyền consume | Có thể connect được nhưng tạo consumer thất bại | Khôi phục queue/subscription và authorization |
-| Handler ném IllegalStateException | Session transacted có thể rollback message | Sửa nghiệp vụ, idempotency, bounded retry/DLQ; không phải reconnect loop |
-| DB/API phía consumer không sẵn sàng | Broker connection vẫn có thể hoàn toàn khỏe | Throttle, circuit breaker hoặc stop intake theo SLA |
+| Controlled broker restart | Attempt to recreate JMS resources and consumers | Ensure broker returns with valid queues, permissions, storage |
+| TCP reset / brief network partition | Attempt recovery or rely on provider reconnect | Check DNS, TLS, firewalls, idle timeouts |
+| Artemis/Classic HA failover | Resume after provider/broker and DMLC recover | Verify failover URI/topology and transaction outcomes |
+| Wrong username/password | Keeps looping on authentication errors | Fix credentials/secrets and ensure factory reloads new secrets |
+| Expired TLS certificate | Recovery keeps failing | Update trust/key material and reload per client rules |
+| Deleted destination or missing consume permission | May connect yet fail consumer creation | Restore queue/subscription and authorization |
+| Handler throws `IllegalStateException` | Transacted session can roll back message | Fix business logic, idempotency, bounded retry/DLQ; not a reconnect loop |
+| Consumer-side DB/API unavailable | Broker connection may remain completely healthy | Throttle, circuit-break, or stop intake per SLA |
 
-**ErrorHandler không phải recovery manager.** ErrorHandler của listener chủ yếu thu nhận exception từ callback; nó không tự cấp lại chứng chỉ, không tạo DLQ và không khẳng định session hỏng do broker. Ngược lại, lỗi connectivity có thể xuất hiện ở log DMLC/provider ngay cả khi method **@JmsListener** không được gọi lần nào.
+**`ErrorHandler` is not a recovery manager.** Listener `ErrorHandler` mainly captures exceptions from callbacks; it does not renew certificates, create DLQs, or inspect broker-broken sessions. Conversely, connectivity failures appear in DMLC/provider logs even when **`@JmsListener`** is never invoked once.
 
-### Recovery interval hay BackOff?
+### Recovery Interval or BackOff?
 
-DMLC hỗ trợ cơ chế **recoveryInterval** và, trong các Spring Framework release tương thích, cấu hình **BackOff** để điều chỉnh các lần phục hồi. Với bài lab, một interval cố định 5 giây giúp dễ quan sát. Với nhiều replica production, nên có backoff/jitter thích hợp để tránh đồng loạt reconnect khi broker mới quay lại.
+DMLC supports **`recoveryInterval`** and, in compatible Spring Framework releases, **`BackOff`** configuration to pace recovery attempts. In the lab, a fixed 5-second interval is easy to observe. With many production replicas, use backoff/jitter to avoid a thundering herd of reconnects when a broker comes back up.
 
-Không đặt **recoveryInterval** quá nhỏ đến mức hàng trăm replica mỗi giây đều thử connect, gây auth/log/connection storm. Một interval lớn quá lại kéo dài thời gian phục hồi so với SLO.
+Never set **`recoveryInterval`** so low that hundreds of replicas reconnect every second, causing auth/log/connection storms. Conversely, an overly long interval stretches recovery time past your SLO.
 
-### Failover của JMS provider và recovery của Spring là hai tầng
+### JMS Provider Failover and Spring Recovery Are Two Layers
 
-Artemis client hoặc Classic failover transport có thể tự thử reconnect với broker thay thế. DMLC cũng có cơ chế phục hồi khi JMS resources thất bại. Khi phối hợp:
+The Artemis client or Classic failover transport can itself attempt reconnects to an alternate broker. DMLC also has recovery logic when JMS resources fail. When combining them:
 
-- Provider cần chính sách **connection timeout, topology, failover/retry** rõ ràng.
-- DMLC cần chiến lược **recreate/refresh resources** sau lỗi mà provider không che giấu được.
-- Không để cả hai tầng giữ tài nguyên lỗi vô hạn mà không phát tín hiệu vận hành.
-- **JMS transaction đang chạy** tại lúc kết nối đứt có thể rollback hoặc có kết quả commit không xác định; reconnect không chứng minh message đã được ACK thành công.
-- Một consumer được phục hồi có thể nhận **redelivered message**. Vì vậy business handler cần idempotent theo **eventId**, bất kể connection recovery hoạt động tốt.
+- The provider needs clear **connection timeout, topology, and failover/retry** settings.
+- DMLC needs a strategy to **recreate/refresh resources** after errors the provider cannot hide.
+- Do not let both layers hold broken resources indefinitely without raising operational alerts.
+- Any **in-flight JMS transaction** during a disconnect may roll back or leave its commit outcome indeterminate; reconnecting never proves an ACK succeeded.
+- A recovered consumer can receive **redelivered messages**. Therefore business handlers must be idempotent by **`eventId`**, regardless of how smoothly connection recovery works.
 
-## 7. Listener transaction, exception và các lần nhận lại sau recovery
+## 7. Listener Transactions, Exceptions, and Redeliveries After Recovery
 
-Với **setSessionTransacted(true)**, mỗi lần listener xử lý message gắn với một JMS local transaction do DMLC quản lý. Spring hoàn tất transaction JMS khi handler trả về bình thường, còn exception thoát khỏi handler sẽ làm đường xử lý lỗi/rollback kích hoạt theo semantics container.
+With **`setSessionTransacted(true)`**, each listener message execution runs inside a DMLC-managed local JMS transaction. Spring commits the JMS transaction when the handler returns normally, whereas an exception escaping the handler triggers container error handling / rollback semantics.
 
 ~~~mermaid
 flowchart TD
-    M["Broker deliver event E1"] --> H["@JmsListener handler"]
-    H --> DB{"Side effect nghiệp vụ"}
-    DB -->|Lỗi chưa commit| ERR["Ném exception"]
-    ERR --> RB["DMLC rollback JMS transaction"]
+    M["Broker delivers event E1"] --> H["@JmsListener handler"]
+    H --> DB{"Business side effect"}
+    DB -->|Uncommitted error| ERR["Throw exception"]
+    ERR --> RB["DMLC rolls back JMS transaction"]
     RB --> RETRY["Broker redelivery policy"]
-    DB -->|Đã commit/idempotent| ACK["Handler return bình thường"]
-    ACK --> COMMIT["DMLC commit JMS session"]
-    COMMIT --> X{"Connection mất ngay commit?"}
-    X -->|Không| DONE["Broker ACK confirmed"]
-    X -->|Có| UNKNOWN["Kết quả ACK có thể UNKNOWN"]
+    DB -->|Committed/idempotent| ACK["Handler returns normally"]
+    ACK --> COMMIT["DMLC commits JMS session"]
+    COMMIT --> X{"Connection lost right at commit?"}
+    X -->|No| DONE["Broker ACK confirmed"]
+    X -->|Yes| UNKNOWN["ACK outcome may be UNKNOWN"]
     UNKNOWN --> RETRY
 ~~~
 
-Nhánh **UNKNOWN** ở đây nói message **có thể** được giao lại, không phải broker chắc chắn sẽ redeliver. Có thể broker đã commit ACK nhưng phản hồi mất. Để không áp dụng side effect hai lần:
+The **UNKNOWN** branch indicates the message **may** be redelivered, not that the broker is guaranteed to redeliver. The broker may have committed the ACK while the response packet was lost. To prevent applying side effects twice:
 
 ~~~text
 BEGIN DB TRANSACTION
     INSERT processed_events(consumer_name, event_id)
-    IF mới:
-        thực hiện side effect trong CÙNG DB transaction
+    IF new:
+        apply side effect inside the SAME DB transaction
     ELSE:
-        bỏ qua side effect
+        skip side effect
 COMMIT DB TRANSACTION
 
-Handler return bình thường
-DMLC commit JMS transaction
+Handler returns normally
+DMLC commits JMS transaction
 ~~~
 
-Trong một transaction PostgreSQL, dùng unique constraint trên **(consumer_name, event_id)**. Nếu DB commit thành công rồi JMS connection mất trước ACK, lần nhận lại sẽ phát hiện event đã xử lý và chỉ xác nhận JMS.
+In a PostgreSQL transaction, enforce a unique constraint on **`(consumer_name, event_id)`**. If the DB commits and the JMS connection drops before ACK, redelivery detects the event was already processed and simply acknowledges JMS.
 
-**Không dùng mỗi JMSRedelivered hoặc JMSMessageID như business idempotency key**: producer retry sau commit outcome UNKNOWN có thể tạo JMS message mới với JMSMessageID khác nhưng mang cùng eventId.
+**Never use `JMSRedelivered` or `JMSMessageID` alone as a business idempotency key**: a producer retrying after an UNKNOWN commit outcome can send a brand-new JMS message with a different `JMSMessageID` yet the same `eventId`.
 
-### Vì sao nuốt exception là nguy hiểm?
+### Why Swallowing Exceptions Is Dangerous
 
 ~~~java
 @JmsListener(
@@ -495,81 +495,81 @@ public void wrong(TextMessage message) {
         callInventoryApi(message);
     } catch (Exception failure) {
         System.err.println(failure);
-        // Sai: return bình thường dù downstream chưa xử lý.
+        // Wrong: returns normally even though downstream never processed.
     }
 }
 ~~~
 
-Đây là **minh họa phản ví dụ**, không phải đoạn source để gắn vào lab; callInventoryApi là một thao tác giả định. Với Session transacted, method return bình thường có thể dẫn đến JMS commit và mất cơ hội retry message đó. Phải **throw** lỗi cần retry hoặc dùng cơ chế quyết định hoàn tất có chủ đích.
+This is an **anti-pattern illustration**, not code to add to the lab; `callInventoryApi` is a hypothetical call. In a transacted Session, returning normally leads to a JMS commit and loses the chance to retry that message. You must **throw** retryable errors or apply an explicit completion policy.
 
-**Ngược lại, không retry vô hạn mọi lỗi.** Payload thiếu field bắt buộc hoặc contract sai cần được chuyển vào quarantine/DLQ sau số lần thử phù hợp; outage toàn cục của downstream có thể cần **stop intake/circuit breaker** thay vì làm tất cả message hợp lệ hết attempts trong DLQ.
+**Conversely, never retry every error forever.** Payloads missing required fields or violating contracts belong in quarantine/DLQ after bounded attempts; a global downstream outage calls for **stopping intake / circuit breaking** rather than exhausting attempts on valid messages into the DLQ.
 
-## 8. Dừng có kiểm soát: stop, drain và shutdown khác nhau
+## 8. Controlled Stopping: Stop, Drain, and Shutdown Are Distinct
 
-Khi rolling deployment, xoay secret, bảo trì DB hoặc broker, mục tiêu là:
+During rolling deployments, secret rotation, or DB/broker maintenance, the goals are:
 
-1. Ngăn **nhận công việc mới**.
-2. Cho các tác vụ đang chạy **cơ hội hoàn tất** trong khoảng shutdown budget.
-3. Không ACK message trước khi side effect đã được commit.
-4. Giải phóng JMS resources theo lifecycle và để broker có thể redeliver message chưa hoàn tất.
+1. Prevent **receiving new work**.
+2. Give running tasks a **chance to complete** within the shutdown budget.
+3. Never ACK a message before its side effects are committed.
+4. Release JMS resources per lifecycle so the broker can redeliver unfinished messages.
 
-### stop() không phải “drain đã xong”
+### `stop()` Does Not Mean "Drain Complete"
 
-**MessageListenerContainer.stop()** yêu cầu container ngừng chạy theo cơ chế của implementation. Tuy nhiên callback đang chạy, receive timeout và transaction in-flight có thể khiến việc dừng diễn ra không tức thì. Với các Spring version/container có callback **SmartLifecycle.stop(Runnable)**, cơ chế shutdown callback hữu ích khi phối hợp; đừng dùng một lời gọi stop rồi mặc định mọi handler đã hoàn tất trong một mili giây.
+**`MessageListenerContainer.stop()`** asks the container to stop per its implementation mechanics. Running callbacks, receive timeouts, and in-flight transactions mean stopping is not instantaneous. With Spring versions/containers providing **`SmartLifecycle.stop(Runnable)`**, shutdown callbacks help coordinate completion; never call `stop()` and assume every handler finished within one millisecond.
 
-Một tiến trình shutdown:
+A shutdown sequence:
 
 ~~~text
-Kubernetes/Operator yêu cầu giảm tải
+Kubernetes/Operator requests scale-down / termination
     ↓
-Readiness cho HTTP (nếu có) chuyển NOT_READY theo chính sách
+HTTP readiness (if present) flips NOT_READY per policy
     ↓
-Ngừng intake JMS bằng container.stop()
+Stop JMS intake via container.stop()
     ↓
-Đợi handler hiện có hoàn thành trong shutdown budget
+Wait for active handlers to finish within shutdown budget
     ↓
-Kiểm tra in-flight, commit/rollback, metrics
+Verify in-flight, commit/rollback, metrics
     ↓
-Spring ApplicationContext shutdown; resources được destroy
+Spring ApplicationContext shuts down; resources destroyed
     ↓
-Consumer replica khác có thể nhận lại message chưa ACK
+Other consumer replicas can receive any unacked messages
 ~~~
 
-Khi không còn đủ shutdown budget, application có thể bị kill trước khi ACK. Trong trường hợp đó, **at-least-once/redelivery + idempotency** mới đảm bảo nghiệp vụ không sai. Không hứa graceful shutdown sẽ làm mọi message hoàn tất nếu pod có deadline ngắn hoặc downstream chậm.
+When the shutdown budget expires, the process may be killed before ACK. In that event, **at-least-once/redelivery + idempotency** keeps business state accurate. Never promise graceful shutdown will finish every message if pods have short deadlines or slow downstreams.
 
-### Những khái niệm khác nhau
+### Distinct Operations
 
-| Thao tác | Phạm vi | Có thể khởi động lại bằng start()? |
+| Operation | Scope | Can It Restart via `start()`? |
 | --- | --- | --- |
-| **listenerContainer.stop()** | Ngừng container được chỉ định | Thông thường có, khi context/container còn sống |
-| **listenerContainer.start()** | Yêu cầu container tiếp tục consumer lifecycle | Có, nhưng có thể còn đang recovery |
-| **registry.stop()** | Tạm dừng nhiều listener container của registry | Thường có, với registry còn tồn tại |
-| **context.close()/destroy()** | Kết thúc ApplicationContext và destroy resources | Không dùng start() trên các bean đã bị destroy như một app đang chạy |
-| **broker restart** | Hạ tầng JMS, ảnh hưởng mọi client | DMLC có thể recovery nếu vẫn đang được yêu cầu chạy |
-| **Spring app restart** | Toàn bộ JVM/context | Tạo bean và container mới theo autoStartup/gate |
+| **`listenerContainer.stop()`** | Stops the specified container | Usually yes, while context/container remain alive |
+| **`listenerContainer.start()`** | Requests container to resume consumer lifecycle | Yes, though it may still be recovering |
+| **`registry.stop()`** | Pauses all listener containers in the registry | Usually yes, while registry remains live |
+| **`context.close()/destroy()`** | Terminates ApplicationContext and destroys resources | Do not call `start()` on destroyed beans as if the app were running |
+| **`broker restart`** | JMS infrastructure, affects all clients | DMLC can recover if still requested to run |
+| **`Spring app restart`** | Entire JVM/context | Rebuilds beans and containers per `autoStartup`/gates |
 
-**Điểm rủi ro:** stop một listener rồi restart application khi **autoStartup=false** nhưng gate start chưa được gọi sẽ làm consumer tiếp tục offline dù broker khỏe. Runbook phải ghi rõ điều kiện mở intake trở lại.
+**Risk point:** stopping a listener and restarting an app configured with **`autoStartup=false`** before the start gate triggers leaves the consumer offline even when the broker is healthy. Runbooks must state what re-opens intake.
 
-### Tránh dừng connection factory dùng chung trước listener
+### Avoid Stopping a Shared ConnectionFactory Before Listeners
 
-Nếu một ConnectionFactory/pool phục vụ nhiều JMS listener và JmsTemplate, việc đóng pool sớm có thể cắt ngang transaction đang xử lý. Với Spring, ưu tiên lifecycle/shutdown ordering do framework quản lý. Nếu có resource manager tự viết, kiểm tra thứ tự **stop listeners → hoàn tất in-flight → close shared connection/pool**; tránh gọi close trực tiếp trên Connection đang do DMLC sở hữu.
+If a ConnectionFactory/pool serves multiple JMS listeners and `JmsTemplate`, closing the pool prematurely can sever in-flight transactions. Let Spring manage lifecycle/shutdown ordering. With custom resource managers, enforce **stop listeners → drain in-flight → close shared connection/pool**; never call `close()` directly on a Connection owned by DMLC.
 
 
-## 9. Artemis và Classic: Spring recovery là một tầng, transport là tầng khác
+## 9. Artemis vs. Classic: Spring Recovery Is One Layer, Transport Is Another
 
-**DefaultMessageListenerContainer** thực hiện consumer lifecycle và thử phục hồi khi JMS infrastructure lỗi. Nhưng **ConnectionFactory/client của broker** quyết định cách tạo connection, socket timeout, xác thực, failover URI/topology và phản ứng với phiên đang bị cắt.
+**`DefaultMessageListenerContainer`** handles consumer lifecycle and tries to recover when JMS infrastructure fails. Meanwhile, the **broker's `ConnectionFactory`/client** determines connection setup, socket timeouts, authentication, failover URI/topology, and broken-session handling.
 
-| Vấn đề | Artemis với Jakarta client/Spring Boot 3 | ActiveMQ Classic với client tương thích |
+| Aspect | Artemis with Jakarta Client / Spring Boot 3 | ActiveMQ Classic with Compatible Client |
 | --- | --- | --- |
-| ConnectionFactory | Có thể dùng **spring-boot-starter-artemis** | Chọn Classic client/starter và JMS namespace phù hợp |
-| @JmsListener và DMLC | Spring quản lý | Spring quản lý |
-| Recovery interval | Cấu hình ở Spring DMLC | Cấu hình ở Spring DMLC |
+| ConnectionFactory | Can use **`spring-boot-starter-artemis`** | Choose matching Classic client/starter and JMS namespace |
+| `@JmsListener` and DMLC | Managed by Spring | Managed by Spring |
+| Recovery interval | Configured on Spring DMLC | Configured on Spring DMLC |
 | Transport reconnect | Artemis client/topology/HA policy | Classic failover transport URI/policy |
-| Broker destination | Address + queue, ANYCAST/MULTICAST | Queue/topic và destination policy |
-| Commit khi mất đường truyền | Có thể redelivery hoặc kết quả commit chưa rõ | Cùng nhu cầu phòng trùng, không hứa exactly-once |
-| Storage sau restart | Persistent + durable queue/subscription + journal | Persistent + durable destination/subscription + persistence adapter |
+| Broker destinations | Address + queue, ANYCAST/MULTICAST | Queues/topics and destination policies |
+| Commit on link drop | Possible redelivery or uncertain commit outcome | Same duplicate protection needed; no exactly-once promise |
+| Survival across restarts | Persistent + durable queue/subscription + journal | Persistent + durable destination/subscription + persistence adapter |
 
-Classic 5.x có kiểu URI **failover:(tcp://broker-a:61616,tcp://broker-b:61616)** khi dùng đúng Classic client. **Không sao chép URI đó sang Artemis** rồi mặc định hai client diễn giải giống nhau. Artemis dùng cấu hình reconnect/HA riêng, và việc client tự reconnect không loại bỏ khả năng transaction cũ đang có kết quả **UNKNOWN**.
+Classic 5.x supports URIs like **`failover:(tcp://broker-a:61616,tcp://broker-b:61616)`** with the matching Classic client. **Never copy that URI onto Artemis** expecting both clients to interpret it identically. Artemis uses its own reconnect/HA configuration, and client auto-reconnect never eliminates the possibility of an in-flight transaction having an **UNKNOWN** outcome.
 
 ~~~text
 ConnectionFactory / broker transport
@@ -585,27 +585,27 @@ Broker policy
    → redelivery-delay, DLQ, expiry
 
 Operations
-   → queue/storage, secret rotation, alert, SLO
+   → queues/storage, secret rotation, alerts, SLOs
 ~~~
 
-Nếu handler ném exception vì DB tạm thời quá tải, DMLC không phải một rate limiter DB. Có thể **stop intake có chủ đích**, giảm concurrency hoặc dùng circuit breaker. Khi phục hồi cần điểm **start()** rõ và xác minh consumer thực sự đăng ký ở broker.
+If handlers throw because a DB is temporarily overloaded, DMLC is not a DB rate limiter. You can **intentionally stop intake**, lower concurrency, or use a circuit breaker. On recovery, provide a clear **`start()`** trigger and verify consumers actually re-registered on the broker.
 
-## 10. Quan sát: isRunning, consumer count và business progress
+## 10. Observability: `isRunning`, Consumer Count, and Business Progress
 
-### 10.1. Các chỉ số tối thiểu
+### 10.1. Minimum Signals
 
-| Nguồn | Chỉ báo | Cần kết luận gì? |
+| Source | Signal | What to Conclude |
 | --- | --- | --- |
-| Spring registry | **getListenerContainerIds()** | Listener annotation-based nào đã đăng ký |
-| Spring container | **isRunning()** | Đang được yêu cầu chạy hay đã stop |
-| Spring JMS log | Recovery attempts/connection exceptions | Có đang cố tái tạo JMS resources không |
-| Broker log | Connection, authentication và consumer registration | Có consumer dùng được đúng destination không |
-| Broker management | Consumer count, delivering, pending | Có backlog và có consumer đăng ký không |
-| Application metrics | Handler success/error, latency, commit outcome | Công việc có tiến độ hay không |
-| Reliability | Oldest message age, redelivery, DLQ | Có message kẹt hay đang retry bất thường không |
-| Downstream | Pool saturation, 429/503, timeout | Có bị nghẽn sau consumer không |
+| Spring registry | **`getListenerContainerIds()`** | Which annotation-based listeners are registered |
+| Spring container | **`isRunning()`** | Whether start was requested or stopped |
+| Spring JMS logs | Recovery attempts / connection exceptions | Whether it is trying to recreate JMS resources |
+| Broker logs | Connections, authentication, and consumer registration | Whether usable consumers exist on the right destination |
+| Broker management | Consumer count, delivering, pending | Whether backlog exists and consumers are attached |
+| Application metrics | Handler success/error, latency, commit outcomes | Whether business work is progressing |
+| Reliability | Oldest message age, redeliveries, DLQ | Whether messages are stuck or retrying abnormally |
+| Downstream | Pool saturation, 429/503, timeouts | Whether bottlenecks lie beyond the consumer |
 
-Code quan sát các listener trong registry:
+Snippet inspecting listeners in the registry:
 
 ~~~java
 for (String id : registry.getListenerContainerIds()) {
@@ -616,43 +616,43 @@ for (String id : registry.getListenerContainerIds()) {
 }
 ~~~
 
-**isRunning() chỉ là lifecycle signal**, không đủ cho một quyết định readiness:
+**`isRunning()` is only a lifecycle signal**, insufficient on its own for readiness decisions:
 
 ~~~text
 A. running=false, consumerCount=0
-   → stop có chủ đích hoặc chưa gọi start
+   → intentional stop or start never called
 
 B. running=true, consumerCount=0
-   → có thể recovery, sai credential hoặc queue/binding
+   → possible recovery loop, bad credentials, or missing queue/binding
 
 C. running=true, consumerCount>0, ACK rate=0
-   → có thể queue rỗng HOẶC handler kẹt
+   → either queue is empty OR handler is stuck
 
-D. running=true, consumerCount>0, backlog age giảm
-   → có thêm bằng chứng tiến độ
+D. running=true, consumerCount>0, backlog age shrinking
+   → stronger evidence of real progress
 ~~~
 
-Với C, phải kiểm tra queue đang có message không. Consumer rảnh vì queue rỗng không phải consumer bị lỗi.
+For C, check whether the queue actually has messages. An idle consumer on an empty queue is not broken.
 
-### 10.2. Phân biệt liveness, readiness và JMS consumption
+### 10.2. Distinguishing Liveness, Readiness, and JMS Consumption
 
-Khi broker down ngắn, JVM có thể vẫn đủ khỏe để chờ DMLC tự recovery. Nếu **liveness probe** phụ thuộc tuyệt đối vào broker, Kubernetes có thể restart pod liên tục, gây nhiều reconnect hơn. Một cách phân tách:
+During brief broker outages, the JVM can stay healthy waiting for DMLC to recover. Making a **liveness probe** strictly depend on the broker causes Kubernetes to restart pods repeatedly, amplifying reconnect storms. Separate them:
 
-- **Liveness**: tiến trình còn hoạt động, không bị deadlock nghiêm trọng.
-- **Readiness**: ứng dụng có nên nhận traffic mới hay không theo policy.
-- **JMS consumption**: container có được phép nhận, broker consumer có tồn tại và nghiệp vụ có tiến độ.
+- **Liveness**: the process is alive and not deadlocked.
+- **Readiness**: whether the app should accept new traffic per policy.
+- **JMS consumption**: whether the container is allowed to consume, broker consumers exist, and business progress is occurring.
 
-**HTTP readiness=false không tự dừng @JmsListener.** Nếu phải ngừng tiêu thụ khi Inventory API down, dùng **container.stop()** hoặc một cơ chế điều tiết intake khác; Kubernetes ngừng route HTTP không có nghĩa JMS broker ngừng dispatch.
+**`HTTP readiness=false` does not automatically stop `@JmsListener`.** If intake must halt while the Inventory API is down, invoke **`container.stop()`** or another intake-throttling mechanism; Kubernetes stopping HTTP routing does not stop the JMS broker from dispatching.
 
-### 10.3. Cảnh giác connection pooling
+### 10.3. Watch Out for Connection Pooling
 
-Một probe tự tạo connection có thể thành công trong khi listener vẫn đang hồi phục một Session cũ, hoặc ngược lại. Khi dùng pool/caching, theo dõi **chính listener** qua registry id, broker consumer count, handler progress và logs, không chỉ một ping tới broker.
+A probe opening its own connection might succeed while the listener is still recovering an old Session, or vice versa. With pooling/caching, monitor **the listener itself** via registry ID, broker consumer count, handler progress, and logs rather than just pinging the broker.
 
-## 11. Demo gửi trước khi listener start
+## 11. Demo: Publishing Before the Listener Starts
 
-Tệp **OrdersListenerConfiguration.java** đặt **autoStartup=false** và **OrdersListenerLifecycle.onReady()** chỉ start khi có **ApplicationReadyEvent**. Để quan sát message chờ trước thời điểm Ready, dùng **ApplicationRunner** chỉ bật ở profile demo.
+`OrdersListenerConfiguration.java` sets **`autoStartup=false`** and **`OrdersListenerLifecycle.onReady()`** starts only on **`ApplicationReadyEvent`**. To observe messages waiting prior to Ready, use an **`ApplicationRunner`** active only under the `demo` profile.
 
-Tệp **DemoPublisher.java** cùng package:
+File **`DemoPublisher.java`** in the same package:
 
 ~~~java
 package lab.messaging;
@@ -680,11 +680,11 @@ public class DemoPublisher {
 }
 ~~~
 
-**ApplicationRunner** chạy trong startup trước **ApplicationReadyEvent**. Khi autoStartup=false, listener chưa tự nhận chỉ vì runner gửi xong. Sau khi Ready event phát và gate gọi start, listener có thể nhận event đã ở queue.
+**`ApplicationRunner`** executes during startup before **`ApplicationReadyEvent`**. With `autoStartup=false`, the listener does not immediately consume right after the runner sends. Once Ready fires and the gate calls `start`, the listener consumes the queued event.
 
-**Điều kiện:** Broker phải sẵn sàng khi dùng demo profile vì ApplicationRunner trực tiếp gửi message. Nếu broker down khi app start, runner có thể gây startup failure **trước cả ApplicationReadyEvent**; khi thử broker-down-at-start cần chạy **không có demo profile**.
+**Condition:** The broker must be up when using the `demo` profile because `ApplicationRunner` sends immediately. If the broker is down at startup, the runner can fail startup **before `ApplicationReadyEvent`**; for broker-down-at-start tests, run **without the `demo` profile**.
 
-### 11.1. Lệnh khởi động
+### 11.1. Startup Command
 
 ~~~powershell
 $env:SPRING_ARTEMIS_USER = "artemis_app"
@@ -693,117 +693,117 @@ $env:SPRING_ARTEMIS_PASSWORD = "<your-artemis-password>"
 mvn spring-boot:run "-Dspring-boot.run.profiles=demo"
 ~~~
 
-Broker Artemis cần có queue ANYCAST **orders.in** hoặc cho phép auto-create, cùng quyền send/consume. Đổi URL trong application.yml nếu broker không publish host port 61617. Đây là lệnh hướng dẫn, **chưa được chạy trong quá trình viết tài liệu**.
+The Artemis broker needs an ANYCAST queue **`orders.in`** (or auto-create allowed) with send/consume permissions. Update the URL in `application.yml` if the broker does not expose port 61617 on the host. These are instructional commands, **not executed during authoring of this document**.
 
-Trình tự logic mong đợi:
+Expected logical sequence:
 
 ~~~text
-ApplicationRunner gửi OrderPaid
-ApplicationReadyEvent được phát
-OrdersListenerLifecycle yêu cầu start
-Broker đăng ký consumer orders.in
-OrderPaidListener nhận message và ghi log
-DMLC commit JMS khi callback trả về bình thường
+ApplicationRunner sends OrderPaid
+ApplicationReadyEvent is published
+OrdersListenerLifecycle requests start
+Broker registers consumer on orders.in
+OrderPaidListener receives message and logs
+DMLC commits JMS upon normal callback return
 ~~~
 
-Log thực tế giữa các thread có thể xen nhau; không kiểm tra chỉ bằng thứ tự dòng console. **Demo handler chỉ log, không có side effect**; ở production phải thay bằng service idempotent theo eventId.
+Actual console lines across threads may interleave; do not validate solely by log order. **The demo handler only logs with no side effects**; in production, replace it with an idempotent service keyed by `eventId`.
 
 
-## 12. Lab broker outage: stop, recovery và restart
+## 12. Broker Outage Lab: Stop, Recovery, and Restart
 
-Thử nghiệm trên **broker lab và queue riêng**, không cắt kết nối production. Nếu Docker Compose định nghĩa Artemis service là **artemis**, có thể dùng:
+Test on an **isolated lab broker and queue**, never cutting production links. If Docker Compose defines the Artemis service as **`artemis`**, you can run:
 
 ~~~powershell
 docker compose stop artemis
 docker compose start artemis
 ~~~
 
-Thay tên service theo môi trường. **Không dùng docker compose down -v** trong phép thử persistence/recovery: lệnh này có thể xóa volume làm mất dữ liệu.
+Substitute your service name. **Never run `docker compose down -v`** during persistence/recovery tests: that deletes volumes and wipes data.
 
-### A. Broker down sau khi listener start
+### A. Broker Goes Down After Listener Starts
 
-1. Khởi động Spring Boot, xác minh **ordersListener** đã start và broker consumer count của **orders.in** lớn hơn 0.
-2. Stop Artemis. Quan sát log DMLC/provider: connection failure và các recovery attempts.
-3. **isRunning() có thể vẫn true** trong lúc broker đã offline. Đây là trạng thái container được yêu cầu chạy, không phải dấu hiệu consumer đang connected.
-4. Start lại Artemis với queue/storage cũ. Chờ DMLC tái tạo consumer; kiểm tra consumer count và message flow.
-5. Gửi message mới với **eventId riêng**, xác minh handler tiếp tục nhận và commit. Message chưa ACK trước outage có thể redeliver.
+1. Start Spring Boot and verify **`ordersListener`** started and the broker consumer count on **`orders.in`** is greater than 0.
+2. Stop Artemis. Watch DMLC/provider logs: connection failures and recovery attempts appear.
+3. **`isRunning()` can stay `true`** while the broker is offline. That shows the container was asked to run, not that a consumer is connected.
+4. Start Artemis again with the same queue/storage. Wait for DMLC to recreate consumers; check consumer count and message flow.
+5. Send a new message with a **unique `eventId`** and verify the handler resumes receiving and committing. Any messages unacked before the outage may redeliver.
 
-**PASS** khi listener khôi phục mà không cần restart JVM, broker có consumer thực, message được xử lý đúng và không ACK sai. Không PASS nếu chỉ thấy **isRunning=true**.
+**PASS** when the listener recovers without a JVM restart, the broker shows real consumers, messages process cleanly, and nothing ACKs wrongly. Not PASS if you only see **`isRunning=true`**.
 
-### B. Broker down trước khi Spring Boot start
+### B. Broker Is Down Before Spring Boot Starts
 
-1. Stop broker.
-2. Start ứng dụng **không bật profile demo**, vì ApplicationRunner gửi JMS có thể làm startup thất bại khi broker offline.
-3. Quan sát context có tạo thành công hay không; hành vi phụ thuộc ConnectionFactory, fail-fast policy và các startup beans khác.
-4. Nếu ứng dụng khởi tạo được, gate sẽ gọi start; DMLC có thể vào vòng recovery cho đến khi broker quay lại.
-5. Start broker, kiểm tra consumer registration và một event test được ACK.
+1. Stop the broker.
+2. Start the app **without the `demo` profile**, since a JMS-sending `ApplicationRunner` would fail startup when the broker is offline.
+3. Observe whether the context initializes; behavior depends on the `ConnectionFactory`, fail-fast settings, and startup beans.
+4. If the app starts, the gate calls `start`; DMLC enters its recovery loop until the broker returns.
+5. Start the broker and verify consumer registration and a test event ACK.
 
-**Không cam kết mọi cấu hình Boot đều start được khi broker down.** Nếu app lỗi trước ApplicationReadyEvent, kiểm tra các bean có kết nối sớm, authentication/TLS, ApplicationRunner, migration, và connection factory/provider; không đổ lỗi cho DMLC khi chưa có bằng chứng.
+**Never promise every Boot configuration starts up cleanly when the broker is down.** If the app fails before `ApplicationReadyEvent`, inspect early-connecting beans, auth/TLS, `ApplicationRunner`s, migrations, and connection factories/providers rather than blaming DMLC without evidence.
 
-### C. Stop listener mà không dừng broker
+### C. Stop Listener Without Stopping the Broker
 
-Trong thành phần quản trị nội bộ có xác thực/ủy quyền:
+Inside an authenticated/authorized internal admin component:
 
 ~~~java
 lifecycle.stopForMaintenance();
-// Khi downstream sẵn sàng:
+// Once downstream is ready:
 lifecycle.startConsumption();
 ~~~
 
-Khi stop, producer vẫn có thể gửi vào durable queue; backlog có thể tăng. Sau start, consumer tiếp tục nhận. Đừng gọi stop/start liên tục như một vòng reconnect thủ công; DMLC đã có recovery loop cho lỗi hạ tầng.
+While stopped, producers can still send to the durable queue and backlog grows. After starting, the consumer resumes reading. Never call stop/start in a loop as a manual reconnect mechanism; DMLC already has a recovery loop for infrastructure errors.
 
-### D. Mất connection ngay lúc JMS commit
+### D. Connection Lost Right at JMS Commit
 
-Nếu DB đã commit side effect nhưng phản hồi **JMS commit** thất lạc, broker có thể đã ACK hoặc chưa. Consumer sau recovery **có thể** nhận lại message. Inbox/idempotency theo eventId bảo vệ kết quả. Cắt TCP ở thời điểm bất kỳ không bảo đảm luôn tái hiện được nhánh mất phản hồi commit; cần fault injection/tracing phù hợp.
+If the DB committed side effects yet the **JMS commit** response was lost, the broker may or may not have ACKed. After recovery, the consumer **may** receive the message again. An inbox/idempotency check by `eventId` protects the outcome. Cutting TCP at random does not reliably hit the lost-commit-response branch; use proper fault injection/tracing.
 
-| Mốc | isRunning | Consumer tại broker | Bằng chứng chính |
+| Milestone | `isRunning` | Broker Consumer | Key Evidence |
 | --- | --- | --- | --- |
-| autoStartup=false, chưa start | false | 0 | Không consume |
-| Đã gọi start, broker online | true | Có consumer | Xử lý và ACK có tiến độ |
-| Broker offline | Có thể true | Không còn consumer hoạt động | Log recovery, không ACK sai |
-| Broker trở lại | true | Đăng ký lại | Message mới/cũ đủ điều kiện được nhận |
-| Operator stop | false sau khi ngừng | Giảm về 0 theo lifecycle | Không nhận thêm việc mới |
-| App context destroyed | Không còn container sống | Không có consumer của JVM | Unacked có thể được redeliver |
+| `autoStartup=false`, before start | `false` | 0 | No consumption |
+| `start` called, broker online | `true` | Consumer present | Active processing and ACKs |
+| Broker offline | Can remain `true` | No active consumers | Recovery logs, no false ACKs |
+| Broker returns | `true` | Re-registered | New/eligible old messages consumed |
+| Operator stop | `false` once stopped | Drops to 0 per lifecycle | No new work accepted |
+| App context destroyed | Container no longer alive | No consumer from this JVM | Unacked messages may redeliver |
 
-Các trạng thái trong bảng mang ý nghĩa vận hành; Spring không cung cấp một enum mang đúng các từ mô tả này. Với concurrency > 1, consumer count có thể dao động trong lúc recovery, cần quan sát theo cửa sổ thời gian.
+The milestone labels in this table are operational descriptions; Spring does not expose an enum with these exact words. With concurrency > 1, consumer counts can fluctuate during recovery, so observe over a time window.
 
-## 13. Chẩn đoán lifecycle và recovery theo triệu chứng
+## 13. Diagnosing Lifecycle and Recovery by Symptom
 
-| Triệu chứng | Nguyên nhân hay gặp | Bước kiểm tra |
+| Symptom | Common Cause | Check Step |
 | --- | --- | --- |
-| App khỏe nhưng queue không giảm | autoStartup=false, gate chưa start | Registry ids, isRunning, ApplicationReadyEvent |
-| Gọi start nhưng consumer count=0 | Recovery, sai URL/queue, auth, TLS | DMLC logs và broker management |
-| Registry không tìm thấy listener id | Annotation không scan hoặc id khác | @EnableJms, component scan, getListenerContainerIds() |
-| Broker đã lên nhưng listener chưa về | Provider/connection cache lỗi, retry timeout | Recovery logs, pool, TCP/auth, consumer registration |
-| Handler lỗi mà message biến mất | Catch/log exception rồi return | Session transacted, exception path |
-| Message bị áp dụng nghiệp vụ hai lần | JMS ACK outcome không chắc chắn | Inbox/unique key theo eventId |
-| Stop app mất lâu | Handler đang chờ DB/HTTP, receive timeout | In-flight, thread dump, shutdown budget |
-| Pod restart liên tục khi broker offline | Liveness bị buộc vào broker | Tách liveness và readiness |
-| Pause một queue làm dừng nhiều queue | Gọi registry.stop() toàn cục | Dùng getListenerContainer(id).stop() |
-| Credential đã đổi nhưng vẫn auth fail | Factory giữ secret cũ | Reload/recreate factory/session có kiểm soát |
-| Consumer tăng tải sau reconnect | Backlog burst, concurrency quá lớn | Quota downstream, rate limiting, consumer settings |
+| App healthy yet queue never drains | `autoStartup=false`, gate never called start | Registry IDs, `isRunning`, `ApplicationReadyEvent` |
+| Called start yet consumer count = 0 | Recovering, wrong URL/queue, auth, TLS | DMLC logs and broker management |
+| Registry cannot find listener id | Annotation not scanned or different id | `@EnableJms`, component scan, `getListenerContainerIds()` |
+| Broker back up yet listener hasn't returned | Provider/connection cache bug, retry timeout | Recovery logs, pool, TCP/auth, consumer registration |
+| Handler errors yet message vanishes | Caught/logged exception then returned | `sessionTransacted`, exception path |
+| Message applied twice in business DB | Uncertain JMS ACK outcome | Inbox/unique key by `eventId` |
+| App takes a long time to stop | Handler waiting on DB/HTTP, receive timeout | In-flight count, thread dump, shutdown budget |
+| Pod restarts continuously during broker outage | Liveness tied to broker | Separate liveness from readiness |
+| Pausing one queue stops multiple queues | Called global `registry.stop()` | Use `getListenerContainer(id).stop()` |
+| Credentials rotated yet auth keeps failing | Factory cached old secret | Controlled factory/session reload/recreation |
+| Consumer overloaded after reconnect | Backlog burst, excessive concurrency | Downstream quotas, rate limiting, consumer settings |
 
-DMLC nên tự recovery với lỗi kết nối **có thể hồi phục**, nhưng retry không thể sửa cấu hình sai vĩnh viễn như user không có quyền, password đã hết hạn hoặc chứng chỉ TLS không tin cậy. Cần cảnh báo khi recovery vượt ngưỡng SLO, xác định nguyên nhân và sửa cấu hình; restart pod liên tục không giúp nếu secret/authorization chưa thay đổi.
+DMLC recovers automatically from **recoverable** connectivity glitches, yet retries cannot fix permanent misconfigurations such as unauthorized users, expired passwords, or untrusted TLS certificates. Alert when recovery exceeds your SLO, diagnose root cause, and fix configuration; endless pod restarts will not help if secrets or authorization remain broken.
 
-Nếu có nhiều listener như **ordersListener**, **paymentsListener**, **auditListener**, nên đặt id và container factory rõ ràng, điều khiển từng nhóm theo dependency. SmartLifecycle phase giúp sắp xếp thứ tự start/stop tương đối, nhưng không thay kiểm tra readiness của DB/API ở ngoài JVM.
+With multiple listeners such as **`ordersListener`**, **`paymentsListener`**, and **`auditListener`**, assign clear IDs and container factories and control each group by its dependencies. `SmartLifecycle` phases order relative startup/shutdown, yet do not replace checking readiness of external DBs/APIs outside the JVM.
 
-## 14. Checklist nghiệm thu trước production
+## 14. Pre-Production Acceptance Checklist
 
-| Câu hỏi | Điều phải chứng minh |
+| Question | What Must Be Proven |
 | --- | --- |
-| Ai tạo listener container? | @JmsListener, endpoint registry và factory đúng |
-| Listener được start khi nào? | autoStartup/explicit gate có định nghĩa và có trigger |
-| Có nhầm running với connected? | Kiểm tra broker consumer count và progress |
-| Broker restart có tự phục hồi không? | DMLC khôi phục Session/Consumer trong lab |
-| Retry recovery có phù hợp? | Interval/backoff có giới hạn storm và có alert |
-| Failover transport đúng provider? | Artemis/Classic client/URI/namespace không bị trộn |
-| ErrorHandler có thay reconnect không? | Không; phân biệt callback error với connection error |
-| Handler exception làm gì? | Rollback JMS khi transacted; không nuốt lỗi |
-| Nếu DB commit nhưng JMS ACK UNKNOWN? | Idempotency theo eventId, redelivery an toàn |
-| Stop có mất message không? | ACK sau side effect, queue bền và retry phù hợp |
-| Shutdown có drain được không? | Budget/timeout và in-flight được kiểm tra |
-| Liveness và readiness tách nhau không? | Broker offline ngắn không tạo restart loop vô ích |
-| Khi start/recovery có giám sát? | Registry state + broker consumers + ACK/backlog/logs |
-| Ai được start/stop trong production? | Operator/admin có xác thực, phân quyền, audit |
+| Who creates the listener container? | `@JmsListener`, endpoint registry, and matching factory |
+| When does the listener start? | `autoStartup`/explicit gate defined and triggered reliably |
+| Is running confused with connected? | Verified broker consumer count and processing progress |
+| Does it recover across broker restarts? | DMLC recreates Session/Consumer in lab tests |
+| Is recovery retry pacing safe? | Interval/backoff prevents storms and triggers alerts |
+| Does failover transport match the provider? | Artemis/Classic client, URI, and namespace are unmixed |
+| Is `ErrorHandler` mistaken for reconnect? | No; callback errors separated from connection errors |
+| What do handler exceptions do? | Roll back JMS when transacted; never swallowed |
+| What if DB commits yet JMS ACK is UNKNOWN? | Idempotency by `eventId`, safe redelivery |
+| Does stopping drop messages? | ACK after side effects, durable queues, proper retry |
+| Can shutdown drain cleanly? | Budget/timeouts and in-flight work verified |
+| Are liveness and readiness separated? | Short broker outage causes no useless restart loop |
+| Are start/recovery observed? | Registry state + broker consumers + ACKs/backlog/logs |
+| Who can start/stop in production? | Authenticated, authorized, audited operator/admin |
 
-**Kết luận:** quản lý listener container trong Spring JMS là quản lý **một tiến trình tiêu thụ có vòng đời riêng**, không chỉ khởi tạo ConnectionFactory. **autoStartup, start và stop** điều khiển lúc listener được phép nhận; **DefaultMessageListenerContainer recovery** giúp tái tạo connection/session/consumer khi broker gián đoạn; còn **transaction, idempotency và shutdown policy** bảo vệ nghiệp vụ khi sự cố xảy ra giữa lúc xử lý. Trên ActiveMQ Artemis và Classic, nghiệm thu phải dựa trên **consumer thực sự được đăng ký, tiến độ nhận/ACK và side effect chính xác**, không chỉ nhìn **isRunning() trả true**.
+**Conclusion:** managing listener containers in Spring JMS means managing **a consumer process with its own lifecycle**, not merely instantiating a `ConnectionFactory`. **`autoStartup`, `start`, and `stop`** govern when the listener may consume; **`DefaultMessageListenerContainer` recovery** recreates connections/sessions/consumers across broker disruptions; and **transactions, idempotency, and shutdown policies** protect business integrity when failures hit mid-flight. Across ActiveMQ Artemis and Classic, sign-off must rest on **registered broker consumers, receive/ACK progress, and accurate side effects**—never just **`isRunning()` returning true**.

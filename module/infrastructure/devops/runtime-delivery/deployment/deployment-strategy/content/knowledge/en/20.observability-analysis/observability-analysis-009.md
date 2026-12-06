@@ -1,124 +1,124 @@
-# Nhận diện tín hiệu nhiễu do autoscaling, thay đổi tải hoặc phụ thuộc bên ngoài
+# Identifying Noise Signals from Autoscaling, Load Shifts, or External Dependencies
 
-**Chương: Quan sát và phân tích**
+**Chapter: Observability and Analysis**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, tập trung vào triển khai an toàn và đánh giá release trên Kubernetes hoặc cloud. Sau khi phát hành, dashboard có thể cho thấy latency tăng, error rate thay đổi, CPU cao hoặc queue lag kéo dài. Những tín hiệu này chưa đủ để kết luận phiên bản mới gây ra sự cố. Cùng thời điểm đó, hệ thống có thể scale-out, traffic tăng đột biến, cơ cấu request thay đổi, cache bị làm lạnh hoặc một dịch vụ bên ngoài gặp vấn đề.
+This lesson belongs to `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, focusing on safe deployment and release evaluation on Kubernetes or cloud. After a release, dashboards may show rising latency, shifting error rates, high CPU, or growing queue lag. Those signals alone do not prove the new version caused an outage. At the exact same time, the system might scale out, encounter a traffic spike, shift request mix, run on cold caches, or hit an external dependency issue.
 
-Mục tiêu của bài học là tách **tác động của release** khỏi **các yếu tố gây nhiễu**. Muốn làm được điều đó, cần so sánh các nhóm trong cùng điều kiện, chuẩn hóa metric theo khối lượng và loại traffic, đối chiếu sự kiện autoscaling, theo dõi dependency theo từng hop, và ghi nhận mức độ chắc chắn trước khi tiếp tục, tạm dừng hoặc rollback.
+The objective of this lesson is to separate **release impact** from **confounding factors**. Doing so requires comparing groups under equivalent conditions, normalizing metrics by traffic volume and type, correlating autoscaling events, tracing dependencies hop by hop, and recording confidence levels before continuing, pausing, or rolling back.
 
-## 1. Tín hiệu quan sát không đồng nghĩa với nguyên nhân
+## 1. Observed Signals Do Not Equal Root Causes
 
-Observability cung cấp bằng chứng về trạng thái hệ thống thông qua metrics, logs và traces. Một tín hiệu thay đổi có thể là:
+Observability provides evidence of system state via metrics, logs, and traces. A metric shift can break down into:
 
-- **Triệu chứng:** p95 latency tăng sau deploy.
-- **Nguyên nhân có thể:** code mới chậm hơn, CPU throttling, cache lạnh, traffic mix khác, database chậm hoặc network bất ổn.
-- **Yếu tố gây nhiễu:** autoscaler tăng số Pod cùng lúc, campaign làm request nặng hơn, một region chuyển traffic sang region khác.
-- **Bằng chứng phân biệt:** latency theo release và route, thời gian scale event, CPU/request, trace waterfall, dependency latency và traffic share.
+- **Symptom:** p95 latency rises post-deploy.
+- **Possible causes:** slower new code, CPU throttling, cold caches, different traffic mix, slow database, or unstable network.
+- **Confounders:** autoscaler adds Pods simultaneously, a campaign sends heavier requests, or traffic fails over across regions.
+- **Distinguishing evidence:** latency by release and route, scale event timestamps, CPU/request, trace waterfalls, dependency latency, and traffic share.
 
-Không được suy ra nguyên nhân chỉ từ việc hai sự kiện xảy ra gần nhau. Nếu p95 tăng đúng lúc deploy, đó là tương quan thời gian; cần kiểm tra các thay đổi đồng thời và so sánh nhóm phù hợp.
+Never infer causation solely from two events happening close together. If p95 rises right at deploy time, that is temporal correlation; inspect concurrent changes and compare proper control groups.
 
-Một chuỗi phân tích có thể dùng:
+A structured analysis sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện metric thay đổi"] --> B["Xác định thời điểm và phạm vi"]
-    B --> C["Đối chiếu release và traffic"]
-    C --> D["Kiểm tra autoscaling / capacity"]
-    D --> E["Kiểm tra dependency và network"]
-    E --> F["Phân tầng theo route, region, cohort"]
-    F --> G["So sánh Control và Candidate"]
-    G --> H{"Bằng chứng đủ quy kết?"}
-    H -->|Có| I["Đánh giá tác động release"]
-    H -->|Chưa| J["Giữ trạng thái Inconclusive, thu thập thêm"]
-    I --> K["Tiếp tục / dừng / rollback theo guardrail"]
+    A["Detect metric shift"] --> B["Identify timeframe and scope"]
+    B --> C["Correlate release and traffic"]
+    C --> D["Check autoscaling / capacity"]
+    D --> E["Check dependencies and network"]
+    E --> F["Stratify by route, region, cohort"]
+    F --> G["Compare Control and Candidate"]
+    G --> H{"Evidence sufficient for attribution?"}
+    H -->|Yes| I["Evaluate release impact"]
+    H -->|Not yet| J["Keep Inconclusive state, gather more data"]
+    I --> K["Continue / halt / rollback per guardrails"]
 ~~~
 
-## 2. Phân loại các nguồn nhiễu phổ biến
+## 2. Classifying Common Sources of Noise
 
-| Nguồn nhiễu | Tín hiệu dễ thấy | Vì sao có thể gây hiểu nhầm |
+| Noise source | Visible signal | Why it misleads |
 |---|---|---|
-| Autoscaling | Pod count, CPU, memory và latency thay đổi cùng lúc | Pod mới cần warm-up; capacity và traffic distribution thay đổi |
-| Traffic volume | RPS, concurrency, queue depth tăng | Tải cao làm latency tăng dù code không đổi |
-| Traffic mix | Route, payload, tenant hoặc region thay đổi | Request nặng hơn làm p95 tăng dù từng loại request không chậm hơn |
-| External dependency | DB/API/provider latency hoặc error tăng | Ứng dụng chờ dependency nên latency tăng ở mọi version |
-| Cache behavior | Hit ratio giảm, miss tăng | Cache lạnh sau rollout hoặc scale-out làm tăng backend reads |
-| Infrastructure | Node pressure, CPU throttling, disk/network saturation | Sự cố hạ tầng có thể trùng với thời điểm phát hành |
-| Data pipeline | Metrics trễ, missing samples hoặc label thay đổi | Dashboard có thể hiển thị spike giả hoặc mất dữ liệu |
-| Regional routing | Traffic chuyển giữa region | Network distance, capacity và data locality khác nhau |
-| Background jobs | Queue lag, retry và worker count tăng | Job backlog có thể tranh chấp CPU/DB với API |
-| Scheduled activity | Cron, batch, backup hoặc campaign | Tạo tải theo lịch không liên quan đến code mới |
+| Autoscaling | Pod count, CPU, memory, and latency change together | New Pods need warm-up; capacity and traffic distribution shift |
+| Traffic volume | RPS, concurrency, queue depth rise | Higher load raises latency even with unchanged code |
+| Traffic mix | Route, payload, tenant, or region shifts | Heavier requests lift p95 even if individual request types did not slow |
+| External dependency | DB/API/provider latency or errors rise | Apps wait on dependencies, raising latency across all versions |
+| Cache behavior | Hit ratio drops, misses rise | Cold caches after rollout or scale-out increase backend reads |
+| Infrastructure | Node pressure, CPU throttling, disk/network saturation | Infra faults can coincide with release timing |
+| Data pipeline | Delayed metrics, missing samples, or label changes | Dashboards can show false spikes or missing series |
+| Regional routing | Traffic shifts across regions | Network distance, capacity, and data locality differ |
+| Background jobs | Queue lag, retries, and worker counts rise | Job backlogs compete with APIs for CPU/DB |
+| Scheduled activity | Cron, batch, backups, or campaigns | Periodic load unrelated to new code |
 
-Một tín hiệu có thể chịu nhiều nguồn nhiễu cùng lúc. Ví dụ scale-out tạo Pod mới, Pod mới làm cache lạnh, cache miss làm database tăng tải, rồi database latency kéo dài request. Cần phân tích cả chuỗi thay vì chỉ xử lý metric cuối cùng.
+A single signal can reflect multiple noise sources simultaneously. For instance, scale-out adds new Pods, new Pods start with cold caches, cache misses increase database load, and database latency slows requests. Analyze the entire chain rather than reacting solely to the final metric.
 
-## 3. Xây dựng baseline trước khi rollout
+## 3. Establishing a Pre-Rollout Baseline
 
-Baseline là dữ liệu tham chiếu của hệ thống trước khi thay đổi. Baseline tốt phải phản ánh những điều kiện mà release sẽ gặp.
+A baseline is reference data capturing system behavior prior to changes. Good baselines reflect conditions the release will actually face.
 
-Thu thập tối thiểu:
+Collect at minimum:
 
-- Request rate, concurrency và request size.
-- p50, p95, p99 latency theo route và traffic class.
-- Error rate theo status/error category.
-- CPU, memory, throttling, network và connection pool.
-- Replica count, desired/ready/available replicas và autoscaler decisions.
-- Cache hit ratio, cache warm-up và eviction.
-- Database query latency, connection count, lock wait và replication lag.
-- External dependency latency, error, timeout và rate limit.
-- Queue depth, oldest message age, consumer lag và retry.
-- Region, zone, node pool, client platform và tenant cohort.
+- Request rate, concurrency, and request size.
+- p50, p95, p99 latency by route and traffic class.
+- Error rate by status/error category.
+- CPU, memory, throttling, network, and connection pools.
+- Replica counts, desired/ready/available replicas, and autoscaler decisions.
+- Cache hit ratio, cache warm-up, and evictions.
+- Database query latency, connection count, lock waits, and replication lag.
+- External dependency latency, errors, timeouts, and rate limits.
+- Queue depth, oldest message age, consumer lag, and retries.
+- Region, zone, node pool, client platform, and tenant cohort.
 
-Baseline cần bao phủ các chu kỳ tải có ý nghĩa như giờ cao điểm, cuối tuần, batch window hoặc lịch campaign. Không so sánh release mới vào giờ cao điểm với baseline chỉ lấy từ giờ thấp điểm.
+Baselines must span meaningful load cycles such as peak hours, weekends, batch windows, or campaign schedules. Never compare a peak-hour release against an off-peak baseline.
 
-Nên lưu lại release ID, image digest, config revision, feature flag variant và autoscaler configuration để tái tạo điều kiện so sánh.
+Record release ID, image digest, config revision, feature flag variants, and autoscaler settings to reproduce comparison conditions.
 
-## 4. So sánh cùng thời điểm và cùng nhóm traffic
+## 4. Comparing Concurrently Across Matching Traffic Groups
 
-Một cách giảm nhiễu hiệu quả là cho Control và Candidate chạy đồng thời trong cùng cửa sổ quan sát, cùng region và cùng loại traffic nếu thiết kế cho phép.
+An effective way to cut noise is running Control and Candidate concurrently over the same observation window, region, and traffic class where architecture permits.
 
-Ví dụ:
+Example:
 
-| Nhóm | Release | Region | Route | Traffic share |
+| Group | Release | Region | Route | Traffic share |
 |---|---|---|---|---:|
 | Control | 4.8.1 | ap-southeast-1 | /checkout | 90% |
 | Candidate | 4.8.2 | ap-southeast-1 | /checkout | 10% |
 
-Nếu cả hai nhóm cùng chịu một sự cố của payment provider, latency có thể tăng ở cả hai. Nếu Candidate tăng nhiều hơn Control trong cùng thời điểm và cùng traffic class, đó là bằng chứng mạnh hơn cho thấy có tác động liên quan đến release.
+If both groups suffer a payment provider outage, latency rises on both. If Candidate degrades more than Control within the same window and traffic class, that gives much stronger evidence of release-related impact.
 
-Không nên so sánh hai khoảng thời gian khác nhau nếu có thể tránh. Nếu buộc phải so sánh trước/sau, cần ghi nhận các yếu tố thay đổi giữa hai khoảng và thận trọng khi diễn giải.
+Avoid comparing two separate time intervals whenever possible. If before/after comparison is unavoidable, document every factor that shifted between intervals and interpret cautiously.
 
-### 4.1. Giữ các điều kiện so sánh tương đương
+### 4.1. Keeping Comparison Conditions Equivalent
 
-Cố gắng cân bằng hoặc phân tầng theo:
+Balance or stratify by:
 
-- Region và availability zone.
-- Route/endpoint và loại nghiệp vụ.
-- Payload size hoặc request complexity.
-- Client platform và API version.
-- Tenant tier hoặc cohort.
-- Cache state nếu có thể quan sát.
-- Traffic class: user, synthetic, batch hoặc internal.
-- Tỷ lệ read/write và loại truy vấn.
+- Region and availability zone.
+- Route/endpoint and business operation type.
+- Payload size or request complexity.
+- Client platform and API version.
+- Tenant tier or cohort.
+- Cache state when observable.
+- Traffic class: user, synthetic, batch, or internal.
+- Read/write ratio and query type.
 
-Không cần tạo mọi tổ hợp phân tầng nếu dữ liệu quá thưa. Ưu tiên những chiều có ảnh hưởng lớn đến latency hoặc error rate.
+Avoid generating every sparse combination; focus on dimensions that strongly affect latency or error rates.
 
-### 4.2. Tránh Simpson's paradox
+### 4.2. Avoiding Simpson's Paradox
 
-Một metric tổng hợp có thể cải thiện dù mọi nhóm con đều xấu đi, hoặc xấu đi dù từng nhóm con đều tốt hơn, nếu tỷ trọng traffic giữa các nhóm thay đổi.
+An aggregate metric can improve even as every subgroup worsens—or worsen even as every subgroup improves—when subgroup traffic proportions shift.
 
-Ví dụ, Candidate nhận nhiều request nhẹ hơn nên latency tổng hợp thấp hơn, dù với cùng loại request Candidate thực ra chậm hơn. Khi traffic mix thay đổi, cần xem metric theo route/complexity trước khi kết luận.
+For example, Candidate receives lighter requests so overall latency looks lower, even though Candidate is actually slower per request type. Whenever traffic mix shifts, inspect metrics by route/complexity before concluding.
 
-Báo cáo nên có cả:
+Reports should include:
 
-- Metric tổng hợp.
-- Metric theo nhóm traffic quan trọng.
-- Tỷ trọng traffic của từng nhóm.
-- Phương pháp tổng hợp và trọng số đã dùng.
+- Aggregate metric.
+- Metrics by key traffic segments.
+- Traffic share per segment.
+- Aggregation method and weighting used.
 
-## 5. Chuẩn hóa metric theo tải và capacity
+## 5. Normalizing Metrics by Load and Capacity
 
-Metric tuyệt đối thường khó so sánh khi số request hoặc số replica thay đổi. Cần xem thêm metric trên mỗi request, mỗi replica hoặc mỗi đơn vị công việc.
+Absolute metrics are hard to compare when request counts or replica counts change. Inspect metrics normalized per request, per replica, or per unit of work.
 
-Ví dụ:
+Examples:
 
 ~~~text
 Error rate = Failed requests / Total requests
@@ -136,29 +136,29 @@ Retry ratio =
 Retried messages / Total delivered messages
 ~~~
 
-Các tỷ lệ này vẫn cần diễn giải theo workload. CPU/request có thể tăng nếu Candidate xử lý nhiều request phức tạp hơn; throughput/replica có thể giảm do partition skew hoặc dependency chậm.
+These ratios still require workload context. CPU/request can rise if Candidate serves more complex requests; throughput/replica can drop due to partition skew or slow dependencies.
 
-Không chia metric cho replica count một cách máy móc khi một phần replica chưa Ready hoặc chưa nhận traffic. Dùng số replica thực sự phục vụ request trong cùng cửa sổ, và hiển thị cả capacity available lẫn demand.
+Never mechanically divide metrics by replica count when some replicas are not Ready or not receiving traffic. Use the count of replicas actually serving traffic in that window, and show both available capacity and demand.
 
-## 6. Autoscaling tạo ra những tín hiệu gì?
+## 6. What Signals Does Autoscaling Create?
 
-Autoscaler thay đổi số replica hoặc instance để đáp ứng tải. Trong Kubernetes, Horizontal Pod Autoscaler (HPA) thường điều chỉnh replica dựa trên CPU, memory hoặc custom/external metrics. Cluster Autoscaler hoặc node autoscaling có thể bổ sung node khi cluster thiếu capacity.
+Autoscalers adjust replica or instance counts to match demand. In Kubernetes, Horizontal Pod Autoscaler (HPA) typically scales replicas based on CPU, memory, or custom/external metrics. Cluster Autoscaler or node autoscalers add nodes when cluster capacity runs out.
 
-Các sự kiện autoscaling ảnh hưởng đến quan sát:
+Observability effects of autoscaling events:
 
-- Scale-out làm tăng số Pod nhưng Pod mới chưa chắc nhận traffic ngay.
-- Pod mới có thể cần tải config, mở connection pool, warm cache hoặc JIT.
-- Trong lúc scheduler tìm node, Pending Pod làm desired replicas khác available replicas.
-- HPA có thể phản ứng sau khi tải đã tăng, tạo scale lag.
-- Scale-in có thể rút Pod đang giữ connection hoặc cache nóng.
-- Metrics CPU trung bình có thể giảm khi thêm replica, dù latency vẫn cao do dependency.
-- Thay đổi số Pod có thể làm thay đổi connection count đến database hoặc provider.
+- Scale-out increases Pod count, yet new Pods may not take traffic immediately.
+- New Pods may load configs, open connection pools, warm caches, or JIT-compile code.
+- While the scheduler finds nodes, Pending Pods create a gap between desired and available replicas.
+- HPA reacts after load rises, creating scale lag.
+- Scale-in can drain Pods holding active connections or warm caches.
+- Average CPU metrics may drop as replicas join while latency remains high due to dependencies.
+- Changing Pod counts shifts connection counts against databases or external providers.
 
-Vì vậy, cần đặt annotation/event hoặc telemetry để liên kết thời điểm autoscaler quyết định, Pod được tạo, Pod Ready và Pod bắt đầu nhận traffic.
+Therefore, emit annotations/events or telemetry linking autoscaler decisions, Pod creation, Pod Ready, and traffic admission timestamps.
 
-### 6.1. Đọc HPA cùng workload metrics
+### 6.1. Reading HPA Alongside Workload Metrics
 
-Ví dụ kiểm tra:
+Inspection commands:
 
 ~~~bash
 kubectl get hpa -n production
@@ -168,414 +168,414 @@ kubectl get pods -n production -l app=catalog-api -o wide
 kubectl get events -n production --sort-by=.lastTimestamp
 ~~~
 
-Đối chiếu:
+Cross-check:
 
-- Desired replicas và current replicas.
+- Desired vs. current replicas.
 - Ready/available replicas.
-- Metric hiện tại và target.
-- Thời điểm HPA scale.
-- Pod Pending, startup duration và restart.
+- Current vs. target metrics.
+- HPA scale timestamps.
+- Pod Pending states, startup duration, and restarts.
 - Node CPU/memory pressure.
-- CPU throttling và request/limit configuration.
+- CPU throttling and requests/limits configuration.
 
-Không dùng current replica count riêng lẻ để giải thích latency. Cần biết bao nhiêu replica thực sự Ready và bao nhiêu replica nhận traffic.
+Never use current replica count alone to explain latency. You need to know how many replicas are actually Ready and receiving traffic.
 
-### 6.2. Scale lag và warm-up
+### 6.2. Scale Lag and Warm-Up
 
-Một hệ thống có thể nhận traffic tăng từ 100 lên 300 RPS trong vài giây, nhưng autoscaler cần thời gian để thu thập metrics, quyết định, schedule Pod, pull image, startup và cập nhật endpoint.
+Traffic can jump from 100 to 300 RPS in seconds, while autoscalers need time to scrape metrics, decide, schedule Pods, pull images, boot, and update endpoints.
 
-Trong khoảng này:
+During that interval:
 
-- Existing Pod chịu tải cao hơn.
-- Queue hoặc connection pool có thể bão hòa.
-- p95/p99 tăng tạm thời.
-- Pod mới có thể nhận traffic khi cache chưa nóng nếu readiness không bao gồm warm-up.
-- Sau khi scale-out, latency có thể giảm dần.
+- Existing Pods absorb higher load.
+- Queues or connection pools may saturate.
+- p95/p99 spikes temporarily.
+- New Pods may receive traffic with cold caches if readiness checks skip warm-up.
+- Once scale-out completes, latency subsides.
 
-Đây là hiện tượng capacity response, không nhất thiết là regression của release. Tuy nhiên, nếu Candidate làm tăng CPU/request hoặc startup duration, release có thể đang làm autoscaling kém hiệu quả. Phải đo cả thời gian scale và hiệu suất trên mỗi đơn vị tải.
+This is a capacity-response effect, not necessarily a release regression. However, if Candidate increases CPU/request or startup duration, the release may degrade autoscaling efficiency. Measure both scale duration and efficiency per unit of load.
 
-## 7. Thay đổi tải và traffic mix
+## 7. Load Shifts and Traffic Mix
 
-RPS không mô tả đầy đủ workload. Cùng 1.000 request/giây nhưng chi phí có thể khác nhiều nếu:
+RPS alone does not describe workload cost. The same 1,000 requests/second can cost vastly different amounts if:
 
-- Tỷ lệ endpoint read/write thay đổi.
-- Payload lớn hơn.
-- Một số tenant chạy truy vấn nặng.
-- Tỷ lệ cache hit giảm.
-- Request fan-out gọi nhiều dependency hơn.
-- Batch hoặc export job chạy cùng lúc.
-- Retry tăng làm số lần xử lý thực tế cao hơn request đầu vào.
+- Read/write endpoint ratios shift.
+- Payloads grow larger.
+- Specific tenants execute heavy queries.
+- Cache hit ratios fall.
+- Requests fan out to more dependencies.
+- Batch or export jobs run concurrently.
+- Retries amplify actual processing above ingress request counts.
 
-Nên theo dõi:
+Monitor:
 
-| Chiều tải | Metric gợi ý |
+| Load dimension | Suggested metrics |
 |---|---|
 | Volume | RPS, messages/s, bytes/s |
 | Concurrency | In-flight requests, active workers |
 | Complexity | Route, payload size bucket, query class |
-| Mix | Tỷ lệ read/write, event type, status code |
-| Retry | Attempts/request, retry ratio |
+| Mix | Read/write ratio, event type, status code |
+| Retries | Attempts/request, retry ratio |
 | Queue | Depth, oldest age, consumer lag |
 | Distribution | Region, zone, tenant cohort, client platform |
 
-Không gắn raw user ID hoặc tenant ID có cardinality cao vào metric labels. Dùng cohort/tier hoặc dimension đã giới hạn; chi tiết truy vết nên để trong logs/traces với kiểm soát truy cập.
+Never attach raw user IDs or high-cardinality tenant IDs as metric labels. Use cohorts/tiers or bounded dimensions; keep granular tracing in access-controlled logs/traces.
 
-## 8. Cache warm-up và hiệu ứng scale-out
+## 8. Cache Warm-Up and Scale-Out Effects
 
-Cache hit ratio có thể giảm sau deployment vì:
+Cache hit ratios can drop after deployment because:
 
-- Pod mới có cache local rỗng.
-- Rolling Update thay dần Pod cũ bằng Pod mới.
-- Scale-out tạo nhiều cache instance chưa có dữ liệu.
-- Cache key hoặc serialization format thay đổi.
-- TTL đồng loạt hết hạn.
-- Eviction tăng do working set lớn hơn.
-- Một vùng traffic chuyển sang region chưa có cache nóng.
+- New Pods start with empty local caches.
+- Rolling Updates gradually replace warm Pods with fresh Pods.
+- Scale-out spins up empty cache instances.
+- Cache keys or serialization formats changed.
+- TTLs expire simultaneously.
+- Evictions climb due to larger working sets.
+- Traffic shifts to a region without a warm cache.
 
-Cache miss làm tăng request đến database hoặc downstream service. Vì vậy latency của Candidate có thể tăng không phải vì handler chậm mà vì cache chưa được warm.
+Cache misses increase hits to databases or downstream services. Candidate latency can rise not from slow handlers, but from cold caches.
 
-Cần phân biệt:
+Distinguish:
 
-- Cache hit ratio theo release/Pod.
-- Cache hit ratio tổng thể.
-- Miss rate theo key family hoặc route.
-- Database QPS và query latency.
+- Cache hit ratio by release/Pod.
+- Overall cache hit ratio.
+- Miss rate by key family or route.
+- Database QPS and query latency.
 - Cache warm-up duration.
-- Eviction rate và memory pressure.
+- Eviction rate and memory pressure.
 
-Nếu warm-up tạo tải lớn, có thể làm prewarm theo cohort hoặc ramp traffic từ từ. Không prewarm toàn bộ cache cùng lúc nếu nó gây thundering herd lên database.
+If warm-up creates heavy load, prewarm by cohort or ramp traffic gradually. Never prewarm all caches at once if it triggers a thundering herd on the database.
 
-## 9. Dependency bên ngoài có thể làm nhiễu release analysis
+## 9. External Dependencies Confounding Release Analysis
 
-Ứng dụng thường phụ thuộc vào database, payment provider, identity service, DNS, object storage, message broker hoặc API của đối tác.
+Applications rely on databases, payment providers, identity services, DNS, object storage, message brokers, and partner APIs.
 
-Khi dependency chậm:
+When a dependency slows down:
 
-- Application request duration tăng.
-- Thread/connection pool bị giữ lâu hơn.
-- Timeout và retry tăng.
-- Queue lag tăng vì worker xử lý chậm.
-- CPU có thể thấp dù latency cao do request đang chờ I/O.
-- Nhiều version cùng bị ảnh hưởng nếu dùng chung dependency.
+- Application request duration climbs.
+- Threads/connections stay held longer.
+- Timeouts and retries increase.
+- Queue lag grows as workers slow down.
+- CPU may stay low despite high latency because requests wait on I/O.
+- Multiple versions suffer together when sharing the dependency.
 
-Để xác định nguồn, theo dõi mỗi dependency theo:
+To isolate the source, track each dependency by:
 
-- Connect latency và connection errors.
-- DNS lookup và TLS handshake.
+- Connect latency and connection errors.
+- DNS lookup and TLS handshake.
 - Request/response latency.
-- Error code, timeout và rate limit.
-- Retry count và circuit breaker state.
+- Error codes, timeouts, and rate limits.
+- Retry counts and circuit breaker states.
 - Connection pool utilization.
 - Region/endpoint/provider.
-- Dependency version hoặc config revision nếu có.
+- Dependency version or config revision if available.
 
-Nếu Control và Candidate cùng tăng latency ở đúng dependency và cùng thời điểm, khả năng cao có yếu tố chung. Nếu chỉ Candidate có thêm một hop hoặc retry nhiều hơn, có thể release đã thay đổi cách sử dụng dependency.
+If Control and Candidate see latency climb on the exact same dependency simultaneously, a shared factor is likely. If only Candidate adds an extra hop or retries more aggressively, the release likely altered how the dependency is called.
 
-## 10. Dùng traces để tách thời gian trong từng hop
+## 10. Using Traces to Isolate Per-Hop Duration
 
-Distributed tracing giúp phân rã thời gian request:
+Distributed tracing breaks down request latency:
 
 ~~~text
-Request total: 1.800 ms
+Request total: 1,800 ms
   API gateway:       40 ms
   Application:      260 ms
     Cache lookup:    20 ms
     Database:       140 ms
-    Payment API:  1.300 ms
+    Payment API:  1,300 ms
     Serialization:   30 ms
 ~~~
 
-Trong ví dụ, payment API chiếm phần lớn thời gian. Nếu cùng trace pattern xuất hiện ở Control và Candidate, cần kiểm tra provider trước khi quy kết code mới.
+In this trace, the payment API dominates duration. If Control and Candidate traces show the identical pattern, check the provider before blaming new code.
 
-So sánh traces theo:
+Compare traces by:
 
-- Release ID và version.
-- Route và operation.
+- Release ID and version.
+- Route and operation.
 - Dependency span duration.
 - Retry/attempt count.
 - Error status.
-- Region và network path.
+- Region and network path.
 - Cache hit/miss.
 - Payload/response size bucket.
 
-Không chỉ xem trace chậm nhất; lấy phân phối span duration và tỷ lệ request có dependency chậm. Sampling có thể làm mất các request hiếm hoặc lỗi; điều chỉnh tail-based sampling hoặc error sampling nếu cần, đồng thời lưu ý chi phí và privacy.
+Do not inspect only the single slowest trace; check span duration distributions and the share of requests hitting slow dependencies. Sampling can miss rare or failing requests; tune tail-based or error sampling if needed while watching cost and privacy.
 
-## 11. Phân biệt common-mode failure và release-specific regression
+## 11. Distinguishing Common-Mode Failures from Release-Specific Regressions
 
-**Common-mode signal** là thay đổi ảnh hưởng đồng thời đến nhiều version hoặc nhiều service dùng chung một dependency/hạ tầng.
+**Common-mode signals** affect multiple versions or services sharing a dependency or infrastructure layer simultaneously.
 
-**Release-specific signal** là thay đổi tập trung ở Candidate, một route mới hoặc một nhánh code cụ thể.
+**Release-specific signals** cluster on Candidate, a new route, or a specific code branch.
 
-| Quan sát | Khả năng cần kiểm tra |
+| Observation | Possibilities to check |
 |---|---|
-| Control và Candidate cùng tăng latency | Traffic chung, dependency, region hoặc hạ tầng |
-| Chỉ Candidate tăng CPU/request | Code path mới, serialization, algorithm hoặc retry |
-| Mọi version ở một region cùng lỗi | Network, node pool, DNS hoặc dependency region |
-| Chỉ route mới lỗi ở Candidate | Logic hoặc dependency mới của route |
-| Latency tăng khi Pod count tăng rồi giảm | Warm-up/scale lag hoặc cache cold |
-| CPU giảm nhưng latency tăng | Dependency wait, lock, queueing hoặc saturation ngoài CPU |
-| Queue lag tăng ở mọi consumer | Producer burst, broker hoặc downstream chung |
-| Chỉ một partition lag | Hot partition, key skew hoặc consumer assignment |
-| Error tăng cùng provider 429 | Rate limit của dependency |
-| Error tăng sau config change ở mọi version | Config/shared policy thay đổi |
+| Both Control and Candidate latency rise | Shared traffic, dependency, region, or infrastructure |
+| Only Candidate CPU/request rises | New code path, serialization, algorithm, or retries |
+| All versions in one region fail | Network, node pool, DNS, or regional dependency |
+| Only a new route fails on Candidate | New route logic or dependency |
+| Latency rises during Pod count growth then falls | Warm-up/scale lag or cold caches |
+| CPU drops while latency rises | Dependency waits, locks, queueing, or non-CPU saturation |
+| Queue lag rises across all consumers | Producer burst, broker, or shared downstream |
+| Only one partition lags | Hot partition, key skew, or consumer assignment |
+| Errors rise alongside provider 429s | Dependency rate limiting |
+| Errors rise across all versions after config change | Shared config/policy change |
 
-Đây là hướng điều tra, không phải kết luận tự động. Cần kiểm tra bằng traces, event timeline và nhóm so sánh.
+These are diagnostic leads, not automatic conclusions. Confirm with traces, event timelines, and control comparisons.
 
-## 12. Tách ảnh hưởng của autoscaling khỏi ảnh hưởng của release
+## 12. Separating Autoscaling Impact from Release Impact
 
-Một quy trình hữu ích:
+A useful workflow:
 
-1. Ghi thời điểm Candidate bắt đầu nhận traffic.
-2. Ghi thời điểm HPA/cluster autoscaler thay đổi desired capacity.
-3. Ghi Pod start, Ready, Available và first request timestamps.
-4. So sánh latency theo release và theo Pod age.
-5. So sánh CPU/request, memory/request và downstream calls/request.
-6. Tách cửa sổ warm-up khỏi cửa sổ steady state.
-7. Kiểm tra traffic share và load per ready replica.
-8. Kiểm tra có scale-in/drain trong cùng khoảng hay không.
+1. Record when Candidate starts receiving traffic.
+2. Record when HPA/cluster autoscaler adjusts desired capacity.
+3. Record Pod start, Ready, Available, and first-request timestamps.
+4. Compare latency by release and Pod age.
+5. Compare CPU/request, memory/request, and downstream calls/request.
+6. Separate warm-up windows from steady-state windows.
+7. Check traffic share and load per ready replica.
+8. Check for concurrent scale-in/draining in the window.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Release | Ready replicas | RPS | p95 |
+| Time | Release | Ready replicas | RPS | p95 |
 |---|---|---:|---:|---:|
 | 10:00 | Stable | 4 | 400 | 180 ms |
 | 10:05 | Stable + Candidate | 4 | 600 | 260 ms |
 | 10:07 | Stable + Candidate | 8 | 600 | 340 ms |
 | 10:10 | Stable + Candidate | 8 | 600 | 210 ms |
 
-p95 tăng mạnh ngay sau scale-out rồi giảm. Cần kiểm tra cache warm-up, Pod age, request distribution và dependency load trước khi kết luận Candidate chậm. Nếu Candidate vẫn có p95 cao hơn Stable sau khi cùng ở steady state và cùng workload, đó là tín hiệu đáng điều tra sâu hơn.
+p95 spikes right during scale-out and then drops. Check cache warm-up, Pod age, request distribution, and dependency load before declaring Candidate slow. If Candidate retains higher p95 than Stable under steady state and matched workload, investigate further.
 
-## 13. Chuẩn hóa so sánh theo cohort và steady state
+## 13. Normalizing Comparisons by Cohort and Steady State
 
-Có thể chia quan sát thành các giai đoạn:
+Break observation into phases:
 
-- **Pre-rollout baseline:** trước khi Candidate nhận traffic.
-- **Admission:** Candidate vừa được đưa vào traffic.
-- **Warm-up:** cache/connection pool/runtime đang ổn định.
-- **Steady state:** capacity và traffic mix đã ổn định.
-- **Scale event:** có thay đổi replica/node trong cửa sổ.
-- **Dependency incident:** dependency có dấu hiệu bất thường.
-- **Post-rollout:** sau khi hoàn tất và traffic đã hội tụ.
+- **Pre-rollout baseline:** before Candidate receives traffic.
+- **Admission:** Candidate newly enters rotation.
+- **Warm-up:** caches/connection pools/runtimes stabilizing.
+- **Steady state:** capacity and traffic mix have stabilized.
+- **Scale event:** replica/node counts change during the window.
+- **Dependency incident:** dependencies show anomalies.
+- **Post-rollout:** rollout completed and traffic converged.
 
-Không trộn các giai đoạn này thành một con số duy nhất nếu câu hỏi là Candidate có regression hay không.
+Never average these distinct phases into one number when evaluating Candidate regressions.
 
-Ví dụ phân tích theo cohort:
+Example cohort breakdown:
 
-| Cohort | Stable p95 | Candidate p95 | Khác biệt | Ghi chú |
+| Cohort | Stable p95 | Candidate p95 | Difference | Notes |
 |---|---:|---:|---:|---|
-| Region A, route read, steady | 120 ms | 124 ms | +3,3% | Gần tương đương |
-| Region A, route write, steady | 210 ms | 285 ms | +35,7% | Cần điều tra |
-| Region B, mọi route, scale-out | 300 ms | 315 ms | +5,0% | Cùng cửa sổ warm-up |
-| Region A, payment dependency slow | 900 ms | 920 ms | +2,2% | Có common-mode dependency latency |
+| Region A, read route, steady | 120 ms | 124 ms | +3.3% | Roughly equivalent |
+| Region A, write route, steady | 210 ms | 285 ms | +35.7% | Needs investigation |
+| Region B, all routes, scale-out | 300 ms | 315 ms | +5.0% | Same warm-up window |
+| Region A, slow payment dependency | 900 ms | 920 ms | +2.2% | Common-mode dependency latency |
 
-Bảng này chỉ là ví dụ. Cần kiểm tra cỡ mẫu, độ biến động, confidence interval và business impact trước khi quyết định.
+This table is illustrative. Check sample size, variance, confidence intervals, and business impact before deciding.
 
-## 14. Phân tích thống kê và mức độ chắc chắn
+## 14. Statistical Analysis and Confidence Levels
 
-Metric quan sát luôn có biến động tự nhiên. Trước khi gọi một thay đổi là regression, cần xem:
+Observed metrics always carry natural variance. Before calling a change a regression, inspect:
 
-- Sample size và số request độc lập.
-- Phân phối latency, không chỉ mean.
-- Confidence interval hoặc khoảng bất định.
-- Seasonality và traffic mix.
-- Số lần kiểm tra metric/subgroup.
-- Thời gian ổn định sau scale event.
-- MDE hoặc mức thay đổi có ý nghĩa thực tiễn.
-- Tỷ lệ missing/stale telemetry.
+- Sample size and independent request count.
+- Full latency distribution, not mean alone.
+- Confidence intervals or uncertainty bounds.
+- Seasonality and traffic mix.
+- Number of metrics/subgroups inspected.
+- Stabilization time after scale events.
+- MDE or practically meaningful effect size.
+- Missing/stale telemetry rates.
 
-Không dùng một p-value đơn lẻ làm quyết định release. Nếu liên tục xem dashboard và dừng ngay khi một metric vượt ngưỡng ngẫu nhiên, false alarm sẽ tăng. Đặt guardrail và cửa sổ đánh giá trước rollout.
+Never make release decisions on a single p-value. Repeated peeking and halting on random fluctuations inflates false alarms. Lock guardrails and evaluation windows upfront.
 
-Với p95/p99, cần đủ mẫu và phương pháp ước lượng phù hợp. Một vài request chậm không đủ để kết luận p99 tăng bền vững. Nhưng lỗi nghiêm trọng, mất dữ liệu hoặc vi phạm security không cần chờ đủ mẫu mới hành động.
+For p95/p99, ensure adequate samples and proper estimators. A handful of slow requests cannot prove sustained p99 degradation. Conversely, severe failures, data loss, or security breaches require action without waiting for statistical thresholds.
 
-## 15. Thiết kế guardrail để quyết định tiếp tục hoặc rollback
+## 15. Designing Guardrails for Continue or Rollback Decisions
 
-Guardrail nên phân thành:
+Separate guardrails into:
 
 **Release-specific guardrails**
 
-- Error rate theo Candidate.
-- Latency Candidate so với Control trong cùng cohort.
-- CPU time/request hoặc downstream calls/request.
-- Business invariant theo release.
-- Crash/restart và readiness failure theo version.
+- Candidate error rate.
+- Candidate latency vs. Control in the same cohort.
+- CPU time/request or downstream calls/request.
+- Per-release business invariants.
+- Crashes/restarts and readiness failures by version.
 
 **System-wide guardrails**
 
 - SLO error budget burn.
-- Database saturation và connection pool.
-- External provider error/latency.
-- Queue oldest age và consumer lag.
-- Node pressure, throttling và capacity headroom.
-- Region availability và failover readiness.
+- Database saturation and connection pools.
+- External provider errors/latency.
+- Queue oldest age and consumer lag.
+- Node pressure, throttling, and capacity headroom.
+- Regional availability and failover readiness.
 
-Khi system-wide guardrail vi phạm do dependency hoặc traffic spike, có thể cần pause rollout dù chưa chứng minh Candidate gây ra sự cố. Mục tiêu là không mở rộng rủi ro khi hệ thống đang không ổn định. Sau đó điều tra nguyên nhân riêng.
+When system-wide guardrails trip due to dependencies or traffic spikes, you may need to pause rollout even before proving Candidate caused the issue. The goal is to avoid compounding risk during instability, then isolate the root cause separately.
 
-Quy tắc quyết định:
+Decision rules:
 
-| Tình huống | Hành động phù hợp |
+| Scenario | Appropriate action |
 |---|---|
-| Candidate xấu rõ rệt, Control ổn định, điều kiện tương đương | Dừng rollout và rollback Candidate theo policy |
-| Cả hai nhóm cùng xấu do dependency chung | Pause rollout, xử lý dependency và đánh giá lại |
-| Spike chỉ trong warm-up ngắn, steady state đạt | Tiếp tục có kiểm soát nếu guardrail cho phép |
-| Traffic mix không cân bằng hoặc telemetry stale | Không kết luận; khôi phục dữ liệu/so sánh |
-| Error nghiêm trọng hoặc business invariant bị phá | Dừng/rollback ngay theo incident policy |
-| Metric cải thiện nhưng sample quá nhỏ | Giữ cohort, thu thập thêm theo kế hoạch |
+| Candidate clearly degraded, Control stable, equivalent conditions | Stop rollout and rollback Candidate per policy |
+| Both groups degrade from a shared dependency | Pause rollout, mitigate dependency, and re-evaluate |
+| Brief warm-up spike only, steady state healthy | Proceed cautiously if guardrails permit |
+| Skewed traffic mix or stale telemetry | Do not conclude; restore data/comparison validity |
+| Severe errors or broken business invariants | Stop/rollback immediately per incident policy |
+| Metrics improve yet sample is tiny | Hold cohort, continue gathering per plan |
 
-## 16. Observability cho autoscaling và release correlation
+## 16. Observability for Autoscaling and Release Correlation
 
-Nên gắn release metadata vào logs/traces và metric labels có cardinality được kiểm soát:
+Attach release metadata to logs/traces and bounded-cardinality metric labels:
 
-- service, environment, region và cluster.
-- release ID hoặc version.
+- service, environment, region, and cluster.
+- release ID or version.
 - rollout wave/phase.
-- traffic class và route template.
-- autoscaler event hoặc scale phase.
-- Pod age bucket thay vì mọi Pod UID làm label.
-- dependency name và operation.
+- traffic class and route template.
+- autoscaler event or scale phase.
+- Pod age buckets rather than every Pod UID as a label.
+- dependency name and operation.
 
-Các metric quan trọng:
+Key metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Desired/ready/available replicas | Biết capacity đang yêu cầu và thực tế |
-| HPA current/target metric | Hiểu lý do scale |
-| Pod startup duration | Đo tốc độ thêm capacity |
-| Time to first request | Đo admission sau khi Ready |
-| CPU throttling / CPU per request | Phát hiện giới hạn CPU hoặc code path tốn CPU |
-| Memory working set / OOM | Phát hiện memory pressure |
-| Requests per ready replica | Chuẩn hóa tải theo capacity |
-| Cache hit/miss by release | Nhận diện cold cache |
-| Dependency span duration | Xác định thời gian chờ bên ngoài |
-| Error/retry by release | Phân biệt lỗi Candidate và common mode |
-| Queue lag by consumer/partition | Phát hiện backlog và hot partition |
+| Desired/ready/available replicas | Compare requested vs. active capacity |
+| HPA current/target metrics | Understand scaling triggers |
+| Pod startup duration | Measure capacity spin-up speed |
+| Time to first request | Measure admission after Ready |
+| CPU throttling / CPU per request | Catch CPU limits or expensive code paths |
+| Memory working set / OOM | Catch memory pressure |
+| Requests per ready replica | Normalize load against active capacity |
+| Cache hit/miss by release | Detect cold caches |
+| Dependency span duration | Isolate external wait times |
+| Errors/retries by release | Separate Candidate faults from common-mode faults |
+| Queue lag by consumer/partition | Spot backlogs and hot partitions |
 
-Tránh gắn raw request ID, user ID, full URL có ID động hoặc mọi Pod UID vào metric labels. Các giá trị đó làm cardinality tăng nhanh. Dùng route template, bounded cohort và logs/traces để điều tra chi tiết.
+Avoid putting raw request IDs, user IDs, full dynamic URLs, or every Pod UID into metric labels. Those explode cardinality. Use route templates, bounded cohorts, and logs/traces for deep inspection.
 
-## 17. Runbook nhận diện tín hiệu nhiễu trong rollout
+## 17. Runbook for Filtering Noise During Rollouts
 
-**Bước 1 – Chụp trạng thái trước rollout**
+**Step 1 — Capture Pre-Rollout State**
 
-- Ghi release, config và feature flag hiện tại.
-- Lưu baseline theo route, region và traffic class.
-- Ghi replica count, autoscaler target và capacity headroom.
-- Ghi dependency latency/error và queue lag.
+- Record active release, config, and feature flags.
+- Save baselines by route, region, and traffic class.
+- Record replica counts, autoscaler targets, and capacity headroom.
+- Record dependency latency/errors and queue lag.
 
-**Bước 2 – Đánh dấu sự kiện**
+**Step 2 — Mark Events**
 
-- Ghi thời điểm Candidate nhận traffic.
-- Ghi scale-out/scale-in và Pod Ready timestamps.
-- Ghi campaign, batch, scheduled job và routing change.
-- Ghi incident hoặc provider status nếu có.
+- Log when Candidate starts receiving traffic.
+- Log scale-out/scale-in and Pod Ready timestamps.
+- Log campaigns, batches, scheduled jobs, and routing changes.
+- Log active incidents or provider notices.
 
-**Bước 3 – Phân tầng metric**
+**Step 3 — Stratify Metrics**
 
-- So sánh Control/Candidate cùng route, region và cohort.
-- Xem traffic mix, payload và concurrency.
-- Tách warm-up khỏi steady state.
-- Chuẩn hóa theo request và ready replica.
-- Không gộp nhóm có workload khác biệt rõ rệt.
+- Compare Control/Candidate on matching routes, regions, and cohorts.
+- Check traffic mix, payloads, and concurrency.
+- Separate warm-up from steady state.
+- Normalize per request and per ready replica.
+- Never pool groups with starkly different workloads.
 
-**Bước 4 – Truy tìm dependency**
+**Step 4 — Trace Dependencies**
 
-- So sánh trace waterfall.
-- Kiểm tra connect/read latency, timeout, retry và rate limit.
-- So sánh dependency span giữa Stable và Candidate.
-- Xác định common-mode hay release-specific.
+- Compare trace waterfalls.
+- Check connect/read latency, timeouts, retries, and rate limits.
+- Compare dependency spans between Stable and Candidate.
+- Determine common-mode vs. release-specific behavior.
 
-**Bước 5 – Đánh giá chất lượng dữ liệu**
+**Step 5 — Assess Data Quality**
 
-- Kiểm tra missing/stale samples.
-- Kiểm tra label/schema change.
-- Xác minh timestamp và clock alignment.
-- Xác định sample size và độ bất định.
+- Check missing/stale samples.
+- Check label/schema changes.
+- Verify timestamps and clock alignment.
+- Quantify sample sizes and uncertainty.
 
-**Bước 6 – Quyết định**
+**Step 6 — Decide**
 
-- Tiếp tục nếu Candidate đạt guardrail trong điều kiện có thể so sánh.
-- Pause nếu system-wide condition không ổn định.
-- Rollback nếu có bằng chứng regression hoặc vi phạm guardrail nghiêm trọng.
-- Giữ Inconclusive nếu chưa tách được các yếu tố gây nhiễu.
+- Continue if Candidate passes guardrails under comparable conditions.
+- Pause if system-wide stability is compromised.
+- Rollback on confirmed regressions or critical guardrail breaches.
+- Mark Inconclusive if confounders remain unseparated.
 
-**Bước 7 – Lưu kết luận**
+**Step 7 — Archive Conclusions**
 
-- Ghi giả thuyết, dữ liệu, khoảng thời gian và cohort.
-- Ghi các nguồn nhiễu đã loại trừ hoặc chưa loại trừ.
-- Ghi người quyết định và release ID.
-- Lưu dashboard/trace query để tái kiểm tra.
+- Record hypothesis, data, time window, and cohorts.
+- List confounders ruled out and still open.
+- Record decision maker and release ID.
+- Save dashboard/trace queries for auditability.
 
-## 18. Bài thực hành: phân biệt regression với scale event và dependency slowdown
+## 18. Lab: Distinguishing Regressions from Scale Events and Dependency Slowdowns
 
-Thực hiện trong lab hoặc staging với Stable và Candidate, traffic tổng hợp và một dependency giả lập. Không gây quá tải production hoặc dependency dùng chung.
+Run in lab or staging with Stable and Candidate, synthetic traffic, and a mock dependency. Never overload production or shared dependencies.
 
-**Bước 1 – Tạo baseline**
+**Step 1 — Build Baseline**
 
-- Chạy Stable ở tải thấp và cao.
-- Thu thập p50/p95/p99, error rate, CPU/request, cache hit ratio.
-- Ghi desired/ready replicas và dependency latency.
-- Chia metric theo route và region.
+- Run Stable at low and high load.
+- Collect p50/p95/p99, error rate, CPU/request, cache hit ratio.
+- Record desired/ready replicas and dependency latency.
+- Break down metrics by route and region.
 
-**Bước 2 – Triển khai Candidate**
+**Step 2 — Deploy Candidate**
 
-- Đưa một cohort nhỏ vào Candidate.
-- Ghi release ID, traffic share và thời điểm admission.
-- Theo dõi Pod age, startup duration và first request.
+- Route a small cohort to Candidate.
+- Record release ID, traffic share, and admission timestamp.
+- Monitor Pod age, startup duration, and first request.
 
-**Bước 3 – Mô phỏng autoscaling**
+**Step 3 — Simulate Autoscaling**
 
-- Tăng traffic theo một kịch bản có kiểm soát.
-- Quan sát HPA scale-out và Pod startup.
-- Ghi latency trong warm-up và steady state.
-- So sánh requests/ready replica và CPU/request.
+- Ramp traffic using a controlled profile.
+- Watch HPA scale-out and Pod startup.
+- Record latency across warm-up and steady state.
+- Compare requests/ready replica and CPU/request.
 
-**Bước 4 – Mô phỏng traffic mix change**
+**Step 4 — Simulate Traffic Mix Shift**
 
-- Tăng tỷ trọng request write hoặc payload lớn.
-- So sánh metric tổng hợp với metric theo route.
-- Xác định liệu thay đổi mix có giải thích spike hay không.
+- Increase share of write requests or large payloads.
+- Compare aggregate metrics against per-route metrics.
+- Verify whether the mix shift explains the spike.
 
-**Bước 5 – Mô phỏng external dependency slowdown**
+**Step 5 — Simulate External Dependency Slowdown**
 
-- Làm dependency giả lập chậm hoặc trả lỗi có kiểm soát.
-- So sánh traces của Stable và Candidate.
-- Kiểm tra timeout/retry và connection pool.
-- Xác định common-mode signal hay Candidate gọi dependency khác.
+- Inject controlled latency or errors into the mock dependency.
+- Compare Stable and Candidate traces.
+- Inspect timeouts/retries and connection pools.
+- Determine whether it is a common-mode signal or Candidate calling differently.
 
-**Bước 6 – Ra quyết định**
+**Step 6 — Decide**
 
-- Chỉ kết luận release regression khi có so sánh đủ tương đương.
-- Pause nếu dependency/system-wide guardrail vi phạm.
-- Rollback Candidate nếu regression có bằng chứng.
-- Ghi lại trường hợp Inconclusive nếu dữ liệu chưa đủ.
+- Declare a release regression only under equivalent comparison conditions.
+- Pause if dependency/system-wide guardrails trip.
+- Rollback Candidate on proven regressions.
+- Document Inconclusive cases when data is insufficient.
 
-### Phiếu ghi nhận
+### Record Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Output to record |
 |---|---|
-| Release | Stable/Candidate, release ID và traffic share |
-| Baseline | Cửa sổ thời gian, route, region và cohort |
-| Load | RPS, concurrency, payload mix và queue rate |
+| Release | Stable/Candidate, release ID, and traffic share |
+| Baseline | Time window, route, region, and cohort |
+| Load | RPS, concurrency, payload mix, and queue rate |
 | Autoscaling | Desired/ready replicas, scale events, Pod age |
 | Warm-up | Startup, first request, cache hit ratio |
-| Dependency | Latency, error, timeout, retry và trace spans |
-| Normalization | Per request, per ready replica và traffic strata |
-| Data quality | Sample size, missing/stale data và timestamp |
-| Guardrails | Release-specific và system-wide |
-| Kết luận | Release regression / common-mode / load-related / inconclusive |
+| Dependencies | Latency, errors, timeouts, retries, and trace spans |
+| Normalization | Per request, per ready replica, and traffic strata |
+| Data quality | Sample size, missing/stale data, and timestamps |
+| Guardrails | Release-specific and system-wide |
+| Conclusion | Release regression / common-mode / load-related / inconclusive |
 
-## 19. Tiêu chí hoàn thành
+## 19. Completion Criteria
 
-Nhóm vận hành có thể nhận diện tín hiệu nhiễu khi chứng minh được:
+Operations teams demonstrate noise-filtering competence when they show:
 
-- Baseline bao phủ chu kỳ tải và traffic class có ý nghĩa.
-- Release ID, config revision và thời điểm nhận traffic được ghi lại.
-- Autoscaling events, Pod startup, Ready và traffic admission được liên kết theo thời gian.
-- Metric được phân tầng theo route, region, cohort và workload complexity.
-- Tải được chuẩn hóa theo request, concurrency hoặc ready capacity khi phù hợp.
-- Cache warm-up, scale lag, scale-in và queue backlog được kiểm tra.
-- Dependency latency, error, timeout, retry và trace spans được phân tích riêng.
-- Common-mode signal được phân biệt với Candidate-specific regression.
-- Sample size, độ bất định, missing telemetry và traffic mix được xem xét.
-- Guardrail và điều kiện dừng/rollback được xác định trước.
-- Kết luận có bằng chứng và nêu rõ các yếu tố chưa loại trừ.
+- Baselines span meaningful load cycles and traffic classes.
+- Release IDs, config revisions, and traffic admission timestamps are recorded.
+- Autoscaling events, Pod startup, Ready, and traffic admission are aligned on timelines.
+- Metrics are stratified by route, region, cohort, and workload complexity.
+- Load is normalized per request, concurrency, or ready capacity where appropriate.
+- Cache warm-up, scale lag, scale-in, and queue backlogs are verified.
+- Dependency latency, errors, timeouts, retries, and trace spans are analyzed separately.
+- Common-mode signals are distinguished from Candidate-specific regressions.
+- Sample size, uncertainty, missing telemetry, and traffic mix are accounted for.
+- Guardrails and stop/rollback conditions are pre-defined.
+- Conclusions cite evidence and list uneliminated factors.
 
-Một metric xấu đi sau deployment là tín hiệu cần điều tra, chưa phải bằng chứng release gây lỗi. Autoscaling thay đổi capacity, traffic mix thay đổi độ khó của request, còn dependency bên ngoài có thể kéo dài thời gian xử lý ở mọi version. Khi các yếu tố này được gắn vào cùng timeline và so sánh theo cohort tương đương, nhóm vận hành mới có thể phân biệt regression thực sự với biến động bình thường và đưa ra quyết định rollout có căn cứ.
+A metric worsening after deployment is a clue to investigate, not automatic proof of a faulty release. Autoscaling changes capacity, traffic mix alters request difficulty, and external dependencies can slow every version. Only by aligning these factors on a shared timeline and comparing equivalent cohorts can teams separate true regressions from normal variance and make sound rollout decisions.

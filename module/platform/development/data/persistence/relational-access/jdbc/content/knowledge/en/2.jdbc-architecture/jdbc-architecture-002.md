@@ -1,14 +1,14 @@
-# Mối quan hệ giữa `Connection`, `Statement` và `ResultSet` trong JDBC
+# Relationship Between `Connection`, `Statement`, and `ResultSet` in JDBC
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-**JDBC (Java Database Connectivity)** là API Java để truy cập cơ sở dữ liệu quan hệ thông qua driver JDBC. Khi một chương trình cần lấy danh sách khách hàng, cập nhật số lượng tồn kho hoặc lưu một đơn hàng, ba giao diện xuất hiện thường xuyên là:
+**JDBC (Java Database Connectivity)** is the Java API for accessing relational databases through a JDBC driver. When a program needs to retrieve a customer list, update stock quantities, or save an order, three interfaces appear frequently:
 
-- **`Connection`**: đại diện cho một phiên làm việc/kết nối JDBC đến nguồn dữ liệu. Nó tạo statement và quản lý các thiết lập giao dịch.
-- **`Statement`**: đại diện cho thao tác thực thi câu lệnh SQL trên một `Connection`. Các biến thể gồm `PreparedStatement` và `CallableStatement`.
-- **`ResultSet`**: đại diện cho tập kết quả dạng bảng do một lần thực thi truy vấn trả về. Nó cho phép di chuyển con trỏ và đọc cột của dòng hiện tại.
+- **`Connection`**: represents a JDBC session/connection to a data source. It creates statements and manages transaction settings.
+- **`Statement`**: represents the execution of an SQL statement on a `Connection`. Variants include `PreparedStatement` and `CallableStatement`.
+- **`ResultSet`**: represents the tabular result set returned by a query execution. It lets you move a cursor and read columns of the current row.
 
-Chúng có quan hệ tạo lập và sử dụng rõ ràng:
+They have a clear creation and usage relationship:
 
 ```mermaid
 flowchart TD
@@ -16,18 +16,18 @@ flowchart TD
     DS -->|getConnection| C[Connection]
     C -->|prepareStatement / createStatement| S[Statement / PreparedStatement]
     S -->|executeQuery| R[ResultSet]
-    R -->|next và getXxx| O[Java objects]
-    S -->|executeUpdate| N[Số dòng bị tác động]
+    R -->|next and getXxx| O[Java objects]
+    S -->|executeUpdate| N[Affected row count]
     C -->|commit / rollback| TX[Transaction]
 ```
 
-**Một kết nối có thể tạo nhiều statement, và mỗi statement có thể thực thi nhiều lần.** Tuy nhiên, các `ResultSet` nhận được vẫn gắn với tài nguyên của statement và kết nối đã tạo ra chúng. Không được xem chúng là các danh sách Java tồn tại độc lập.
+**One connection can create multiple statements, and each statement can be executed multiple times.** However, the returned `ResultSet` objects remain tied to the resources of the statement and connection that created them. Do not treat them as independent Java lists.
 
-Trong bài này, mục tiêu là hiểu **ai tạo ai, ai sở hữu thao tác gì, khi nào dữ liệu còn đọc được và khi nào phải đóng tài nguyên**. Các ví dụ dùng JDBC thuần, không phụ thuộc Spring hay thư viện ORM.
+In this lesson, the goal is to understand **who creates whom, who owns which operations, when data remains readable, and when resources must be closed**. Examples use plain JDBC without depending on Spring or ORM libraries.
 
-## 2. `Connection`: ngữ cảnh kết nối và giao dịch
+## 2. `Connection`: Connection and Transaction Context
 
-`Connection` thuộc `java.sql`. Thông thường, ứng dụng lấy đối tượng này từ `javax.sql.DataSource`:
+`Connection` belongs to `java.sql`. Typically, applications obtain this object from `javax.sql.DataSource`:
 
 ```java
 import java.sql.Connection;
@@ -40,39 +40,39 @@ public void inspectConnection(DataSource dataSource)
         System.out.println("Auto-commit: " + connection.getAutoCommit());
         System.out.println("Isolation: " + connection.getTransactionIsolation());
         System.out.println("Read-only hint: " + connection.isReadOnly());
-    } // Tự đóng hoặc trả kết nối về pool, tùy DataSource.
+    } // Automatically closes or returns connection to pool, depending on DataSource.
 }
 ```
 
-`DataSource` là cách lấy kết nối thông dụng trong ứng dụng. Với ví dụ nhỏ, `DriverManager.getConnection(url, user, password)` cũng trả về `Connection`. Việc driver quản lý socket, giao thức mạng hoặc kết nối thực tế như thế nào phụ thuộc triển khai; `Connection` là giao diện mà mã Java làm việc cùng.
+`DataSource` is the standard way to obtain connections in applications. For small examples, `DriverManager.getConnection(url, user, password)` also returns a `Connection`. How the driver manages sockets, network protocols, or actual connections depends on the implementation; `Connection` is the interface Java code works with.
 
-Các trách nhiệm tiêu biểu của `Connection`:
+Typical responsibilities of `Connection`:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `createStatement()` | Tạo `Statement` cho SQL tĩnh |
-| `prepareStatement(sql)` | Tạo `PreparedStatement` với câu SQL và tham số |
-| `prepareCall(sql)` | Tạo `CallableStatement` cho lời gọi thủ tục hoặc function theo khả năng driver |
-| `getAutoCommit()` / `setAutoCommit(boolean)` | Đọc/đổi chế độ tự động commit |
-| `commit()` / `rollback()` | Kết thúc hoặc hủy giao dịch khi auto-commit đã tắt |
-| `getTransactionIsolation()` / `setTransactionIsolation(level)` | Đọc/đặt mức cô lập giao dịch |
-| `getMetaData()` | Lấy `DatabaseMetaData` để khảo sát khả năng cơ sở dữ liệu/driver |
-| `close()` | Giải phóng tài nguyên của connection theo contract JDBC/DataSource |
+| `createStatement()` | Creates a `Statement` for static SQL |
+| `prepareStatement(sql)` | Creates a `PreparedStatement` with an SQL string and parameters |
+| `prepareCall(sql)` | Creates a `CallableStatement` for calling procedures or functions as supported by the driver |
+| `getAutoCommit()` / `setAutoCommit(boolean)` | Reads/changes auto-commit mode |
+| `commit()` / `rollback()` | Ends or aborts a transaction when auto-commit is disabled |
+| `getTransactionIsolation()` / `setTransactionIsolation(level)` | Reads/sets the transaction isolation level |
+| `getMetaData()` | Retrieves `DatabaseMetaData` to inspect database/driver capabilities |
+| `close()` | Releases connection resources per the JDBC/DataSource contract |
 
-**Không có `Connection` hợp lệ thì không thể tiếp tục dùng statement và result set phụ thuộc vào nó.** Khi dùng connection pool, `connection.close()` thường trả kết nối logic về pool thay vì đóng socket vật lý. Người gọi vẫn phải đóng `Connection` đúng lúc; không giữ reference để dùng tiếp sau khi trả pool.
+**Without a valid `Connection`, you cannot continue using statements and result sets that depend on it.** When using a connection pool, `connection.close()` normally returns the logical connection to the pool instead of closing the physical socket. The caller must still close the `Connection` on time; do not keep a reference to use after returning it to the pool.
 
-### Connection và phạm vi giao dịch
+### Connection and Transaction Scope
 
-Theo JDBC, connection mới thường bật **auto-commit** theo mặc định; có thể kiểm tra bằng `getAutoCommit()`. Khi auto-commit bật, mỗi SQL statement được commit khi hoàn tất theo quy tắc JDBC và driver (với câu trả kết quả, việc hoàn tất có thể gắn với việc xử lý/đóng kết quả). Vì vậy không nên mặc định một chuỗi câu SQL chạy trên cùng connection sẽ tạo ra một giao dịch nguyên tử.
+According to JDBC, a new connection usually starts with **auto-commit** enabled by default; you can check with `getAutoCommit()`. When auto-commit is enabled, each SQL statement is committed upon completion per JDBC and driver rules (for statements returning results, completion may be tied to processing/closing the result). Therefore, do not assume a sequence of SQL statements executed on the same connection forms an atomic transaction.
 
-Muốn các thay đổi cùng thành công hoặc cùng thất bại, phải quản lý transaction:
+To make changes succeed or fail together, manage the transaction explicitly:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
     try {
-        // Các PreparedStatement sử dụng cùng connection này.
-        // Thực hiện các câu INSERT/UPDATE liên quan.
+        // PreparedStatements using this same connection.
+        // Execute related INSERT/UPDATE statements.
         connection.commit();
     } catch (SQLException | RuntimeException failure) {
         try {
@@ -85,26 +85,26 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đây là khuôn mẫu minh họa ranh giới transaction, không chứa SQL cụ thể. Việc đổi `autoCommit`, isolation hay đóng connection trong một hệ thống có transaction manager phải tuân theo tầng quản lý transaction của ứng dụng. Các phương thức `commit()/rollback()` dùng cho chế độ auto-commit đã tắt và một nguồn dữ liệu hỗ trợ transaction. Không chia một transaction nghiệp vụ thành nhiều connection độc lập rồi kỳ vọng mọi lệnh sẽ commit/rollback cùng nhau.
+This is a template illustrating transaction boundaries, without specific SQL. Changing `autoCommit`, isolation, or closing the connection in a system with a transaction manager must follow the application's transaction management layer. `commit()/rollback()` are used when auto-commit is off on a transaction-capable data source. Do not split a business transaction across multiple independent connections and expect every command to commit/rollback together.
 
-## 3. `Statement`: nơi câu SQL được thực thi
+## 3. `Statement`: Where SQL Is Executed
 
-`Statement` được tạo **từ `Connection`**, không phải từ `ResultSet`. Nó mang ngữ cảnh thực thi SQL: query timeout, giới hạn số dòng, fetch size, loại `ResultSet` yêu cầu và các thiết lập khác mà driver hỗ trợ.
+`Statement` is created **from `Connection`**, not from `ResultSet`. It carries the SQL execution context: query timeout, row limit, fetch size, requested `ResultSet` type, and other settings supported by the driver.
 
-### Ba giao diện liên quan
+### Three Related Interfaces
 
-| Giao diện | Khởi tạo từ `Connection` | Dùng khi nào |
+| Interface | Created from `Connection` | When to Use |
 | --- | --- | --- |
-| `Statement` | `createStatement()` | SQL cố định, không chứa dữ liệu đầu vào thay đổi |
-| `PreparedStatement` | `prepareStatement(sql)` | SQL có dấu `?` để bind dữ liệu; lựa chọn mặc định cho truy vấn nghiệp vụ có tham số |
-| `CallableStatement` | `prepareCall(sql)` | Gọi stored procedure/function khi hệ quản trị và driver hỗ trợ |
+| `Statement` | `createStatement()` | Fixed SQL containing no varying input data |
+| `PreparedStatement` | `prepareStatement(sql)` | SQL with `?` placeholders to bind data; default choice for parameterized business queries |
+| `CallableStatement` | `prepareCall(sql)` | Calling stored procedures/functions when supported by the DBMS and driver |
 
-`PreparedStatement` **kế thừa `Statement`**, và `CallableStatement` **kế thừa `PreparedStatement`**. Vì vậy các giao diện chuyên biệt vẫn có những khả năng chung của `Statement` nhưng bổ sung thao tác truyền tham số.
+`PreparedStatement` **extends `Statement`**, and `CallableStatement` **extends `PreparedStatement`**. Thus, the specialized interfaces retain general `Statement` capabilities while adding parameter passing operations.
 
-Ví dụ hai cách thực thi một truy vấn:
+Examples of two ways to execute a query:
 
 ```java
-// Câu SQL cố định, không cần tham số:
+// Fixed SQL, no parameters needed:
 try (Statement statement = connection.createStatement();
      ResultSet rs = statement.executeQuery(
              "SELECT id, full_name FROM app_user")) {
@@ -114,7 +114,7 @@ try (Statement statement = connection.createStatement();
     }
 }
 
-// Câu SQL có tham số được bind an toàn:
+// Parameterized SQL with safely bound parameters:
 String sql = "SELECT id, full_name FROM app_user WHERE id = ?";
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setLong(1, 42L);
@@ -126,24 +126,24 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Các đoạn mã giả định biến `connection` đã được mở và còn hợp lệ. Dữ liệu do người dùng nhập **không được nối trực tiếp vào SQL**, chẳng hạn `"... WHERE id = " + userInput`. Dùng placeholder `?` và `setXxx(index, value)` giúp tách giá trị khỏi cấu trúc SQL và giảm nguy cơ SQL injection. Các chỉ số tham số JDBC bắt đầu từ **1**.
+The snippets assume `connection` is already open and valid. User-supplied input **must not be concatenated directly into SQL**, such as `"... WHERE id = " + userInput`. Using `?` placeholders and `setXxx(index, value)` separates values from SQL structure and reduces SQL injection risk. JDBC parameter indices start at **1**.
 
-### Chọn phương thức thực thi
+### Choosing an Execution Method
 
-| Phương thức | Kết quả chính | Ví dụ sử dụng |
+| Method | Primary Result | Example Usage |
 | --- | --- | --- |
-| `executeQuery(sql)` / `PreparedStatement.executeQuery()` | `ResultSet` | `SELECT` trả tập bản ghi |
-| `executeUpdate(sql)` / `PreparedStatement.executeUpdate()` | Số dòng chịu ảnh hưởng, hoặc `0` với lệnh không trả số dòng cập nhật như một số DDL | `INSERT`, `UPDATE`, `DELETE`, DDL theo hỗ trợ |
-| `execute(...)` | `boolean`: `true` nếu kết quả đầu tiên là `ResultSet`, `false` nếu kết quả đầu tiên là update count hoặc không có kết quả | Câu lệnh có thể trả về nhiều kiểu kết quả |
-| `executeBatch()` | Mảng update count/trạng thái batch | Gửi nhiều lệnh cập nhật đã thêm qua `addBatch()` |
+| `executeQuery(sql)` / `PreparedStatement.executeQuery()` | `ResultSet` | `SELECT` returning a record set |
+| `executeUpdate(sql)` / `PreparedStatement.executeUpdate()` | Affected row count, or `0` for statements returning no row count such as some DDL | `INSERT`, `UPDATE`, `DELETE`, DDL as supported |
+| `execute(...)` | `boolean`: `true` if the first result is a `ResultSet`, `false` if the first result is an update count or there are no results | Statements that may return multiple result types |
+| `executeBatch()` | Array of update counts/batch statuses | Sending multiple update commands added via `addBatch()` |
 
-Chú ý: `execute() == false` **không đồng nghĩa với câu lệnh thất bại**. Nếu sử dụng `execute()`, cần gọi `getResultSet()`, `getUpdateCount()` và khi cần `getMoreResults()` để xử lý kiểu kết quả thực tế. Phương thức được chọn còn phụ thuộc driver/hệ quản trị; không được dùng `executeQuery()` cho câu lệnh không trả `ResultSet` rồi giả định driver luôn chấp nhận.
+Note: `execute() == false` **does not mean the statement failed**. If using `execute()`, call `getResultSet()`, `getUpdateCount()`, and `getMoreResults()` when needed to process the actual result types. Which method to use also depends on the driver/DBMS; do not call `executeQuery()` for statements that do not return a `ResultSet` and assume the driver will always accept it.
 
-`Statement` không tự tạo ra các đối tượng domain như `User`. Nó chỉ giao tiếp với nguồn dữ liệu và trả về kết quả theo API JDBC; phần diễn giải dòng dữ liệu là trách nhiệm của mã ứng dụng.
+`Statement` does not automatically create domain objects like `User`. It only communicates with the data source and returns results via the JDBC API; interpreting row data is the responsibility of application code.
 
-## 4. `ResultSet`: con trỏ và dữ liệu của lần truy vấn
+## 4. `ResultSet`: Cursor and Data of a Query Execution
 
-Một lệnh `executeQuery()` trả `ResultSet` nếu thành công. Có thể hình dung kết quả là một bảng:
+An `executeQuery()` call returns a `ResultSet` on success. You can think of the result as a table:
 
 | id | full_name | active |
 | ---: | --- | --- |
@@ -151,9 +151,9 @@ Một lệnh `executeQuery()` trả `ResultSet` nếu thành công. Có thể h�
 | 11 | Bình Trần | false |
 | 12 | Chi Lê | true |
 
-Tuy nhiên, `ResultSet` **không phải `List<User>` đã được nạp sẵn**. Nó là giao diện truy cập các dòng kết quả. Driver có thể tải trước, nhận từng khối hoặc dùng con trỏ phía máy chủ tùy cấu hình và triển khai.
+However, `ResultSet` **is not a preloaded `List<User>`**. It is an interface for accessing result rows. The driver may prefetch, receive in chunks, or use a server-side cursor depending on configuration and implementation.
 
-Đối với `ResultSet` thông thường, con trỏ lúc bắt đầu nằm **trước dòng đầu tiên**. Phương thức `next()` di chuyển đến dòng kế tiếp và trả về `true` nếu có dòng:
+For a standard `ResultSet`, the cursor starts **before the first row**. Calling `next()` moves to the next row and returns `true` if a row exists:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -169,20 +169,20 @@ try (PreparedStatement statement = connection.prepareStatement(
 }
 ```
 
-Các bước của vòng lặp:
+Steps of the loop:
 
-1. `next()` lần đầu: con trỏ chuyển từ trước kết quả đến dòng thứ nhất.
-2. `getLong("id")`, `getString("full_name")` và `getBoolean("active")` đọc cột của **dòng hiện tại**.
-3. `next()` lần tiếp: chuyển sang dòng kế.
-4. `next()` trả `false`: không còn dòng để đọc; vòng lặp kết thúc.
+1. First `next()`: cursor moves from before the results to the first row.
+2. `getLong("id")`, `getString("full_name")`, and `getBoolean("active")` read columns of the **current row**.
+3. Subsequent `next()`: moves to the next row.
+4. `next()` returns `false`: no more rows to read; the loop ends.
 
-Trong lúc con trỏ ở trước dòng đầu tiên hoặc sau dòng cuối, gọi `getXxx()` để đọc cột có thể gây `SQLException`. Không gọi `rs.next()` thêm lần nữa trong một phương thức mapper vốn được gọi bên trong vòng `while (rs.next())`, vì sẽ bỏ qua dòng.
+While the cursor is before the first row or after the last row, calling `getXxx()` to read a column may throw `SQLException`. Do not call `rs.next()` again inside a mapper method that is already invoked inside a `while (rs.next())` loop, as that will skip rows.
 
-### Đọc theo tên cột hay theo vị trí?
+### Reading by Column Name or by Position?
 
-`ResultSet` hỗ trợ cả `rs.getString("full_name")` và `rs.getString(2)`. Chỉ số cột bắt đầu từ **1**, không phải 0. Đọc bằng nhãn cột thường dễ bảo trì hơn khi thay đổi thứ tự cột trong câu `SELECT`.
+`ResultSet` supports both `rs.getString("full_name")` and `rs.getString(2)`. Column indices start at **1**, not 0. Reading by column label is usually easier to maintain when column order in the `SELECT` changes.
 
-Nhãn cột chịu ảnh hưởng bởi alias:
+Column labels are affected by aliases:
 
 ```sql
 SELECT id, full_name AS display_name
@@ -190,25 +190,25 @@ FROM app_user
 WHERE id = ?;
 ```
 
-Với câu SQL trên, dùng `rs.getString("display_name")`. Mã phụ thuộc nhãn `full_name` có thể thất bại vì nhãn trả về đã đổi. Khi ghép nhiều bảng, dùng alias rõ ràng để tránh hai cột cùng tên.
+With the SQL above, use `rs.getString("display_name")`. Code relying on the `full_name` label may fail because the returned label changed. When joining multiple tables, use explicit aliases to avoid two columns with the same name.
 
-### Giá trị `NULL` và getter kiểu nguyên thủy
+### `NULL` Values and Primitive Getters
 
-Các phương thức như `getLong()`, `getInt()`, `getBoolean()` trả kiểu nguyên thủy. Khi cột SQL có giá trị `NULL`, `getLong()` trả `0` và `getBoolean()` trả `false`, nên không thể tự phân biệt giá trị thật với `NULL`. Dùng `wasNull()` **ngay sau lượt đọc cột đó**:
+Methods like `getLong()`, `getInt()`, and `getBoolean()` return primitives. When an SQL column has `NULL`, `getLong()` returns `0` and `getBoolean()` returns `false`, so you cannot tell a real value apart from `NULL` by the return value alone. Call `wasNull()` **immediately after reading that column**:
 
 ```java
 long managerIdValue = rs.getLong("manager_id");
 Long managerId = rs.wasNull() ? null : managerIdValue;
 
 String nickname = rs.getString("nickname");
-// Với getString, SQL NULL được trả về dưới dạng Java null.
+// With getString, SQL NULL is returned as Java null.
 ```
 
-Các getter kiểu đối tượng như `getString()` hoặc `getBigDecimal()` trả `null` khi SQL `NULL`. Với kiểu ngày/giờ hoặc kiểu JDBC đặc thù, cần thiết kế ánh xạ cẩn thận và kiểm tra khả năng driver.
+Object getters such as `getString()` or `getBigDecimal()` return `null` on SQL `NULL`. For date/time or specialized JDBC types, design mappings carefully and verify driver capabilities.
 
-### Kiểu `ResultSet`, concurrency và holdability
+### `ResultSet` Type, Concurrency, and Holdability
 
-Mặc định, statement thông thường yêu cầu `ResultSet.TYPE_FORWARD_ONLY` và `ResultSet.CONCUR_READ_ONLY`, phù hợp với cách duyệt một chiều. Có thể yêu cầu kiểu cuộn và mức concurrency khác bằng overload của `createStatement()` hoặc `prepareStatement()`:
+By default, standard statements request `ResultSet.TYPE_FORWARD_ONLY` and `ResultSet.CONCUR_READ_ONLY`, suited for one-way iteration. You can request other scroll types and concurrency modes via overloads of `createStatement()` or `prepareStatement()`:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -223,35 +223,35 @@ try (PreparedStatement statement = connection.prepareStatement(
 }
 ```
 
-Ví dụ chỉ đúng khi driver/DB hỗ trợ kiểu kết quả này. Kiểm tra bằng `connection.getMetaData().supportsResultSetType(...)`, và có thể kiểm tra `statement.getResultSetType()` hoặc `rs.getType()` để biết kiểu thực tế. Một số driver không đáp ứng được kiểu đã yêu cầu hoặc từ chối với `SQLException`.
+This example only works if the driver/DB supports this result set type. Check using `connection.getMetaData().supportsResultSetType(...)`, and inspect `statement.getResultSetType()` or `rs.getType()` to see the actual type. Some drivers downgrade the requested type or reject it with `SQLException`.
 
-**Holdability** quyết định con trỏ kết quả có được giữ qua `commit()` hay không, tùy khả năng driver và cấu hình statement. Hai hằng số JDBC là `HOLD_CURSORS_OVER_COMMIT` và `CLOSE_CURSORS_AT_COMMIT`. Vì vậy không nên giả định mọi `ResultSet` luôn tồn tại sau `commit()` hoặc luôn bị đóng khi commit. Cách an toàn với luồng truy vấn thông thường là tiêu thụ dữ liệu và đóng `ResultSet` trong phạm vi rõ ràng.
+**Holdability** determines whether the result cursor is kept open across `commit()`, depending on driver support and statement configuration. The two JDBC constants are `HOLD_CURSORS_OVER_COMMIT` and `CLOSE_CURSORS_AT_COMMIT`. Therefore, do not assume every `ResultSet` always survives `commit()` or always closes on commit. The safe pattern for normal query flows is to consume the data and close the `ResultSet` within an explicit scope.
 
-## 5. Quan hệ vòng đời: ai tạo, ai đóng?
+## 5. Lifecycle Relationships: Who Creates, Who Closes?
 
-Sơ đồ phụ thuộc tài nguyên:
+Resource dependency diagram:
 
 ```mermaid
 flowchart LR
-    subgraph scope[Phạm vi try-with-resources]
-      C[Connection đang mở] --> S[Statement đang mở]
-      S --> R[ResultSet đang mở]
+    subgraph scope[try-with-resources scope]
+      C[Open Connection] --> S[Open Statement]
+      S --> R[Open ResultSet]
     end
-    R --> M[Đọc và ánh xạ sang Java objects]
-    M --> X[Đóng ResultSet]
-    X --> Y[Đóng Statement]
-    Y --> Z[Đóng Connection]
+    R --> M[Read and map to Java objects]
+    M --> X[Close ResultSet]
+    X --> Y[Close Statement]
+    Y --> Z[Close Connection]
 ```
 
-Các mối quan hệ đáng nhớ:
+Key relationships to remember:
 
-- `Connection` tạo `Statement` hoặc `PreparedStatement`. Một connection có thể dùng nhiều statement trong cùng phiên/giao dịch.
-- `Statement` thực thi truy vấn để tạo `ResultSet`. **Một statement có thể được dùng lại**, nhưng theo quy tắc JDBC, việc thực thi lại statement thường đóng `ResultSet` hiện tại do chính statement đó tạo; không đọc result set cũ sau khi thực thi lại statement.
-- Đóng `Statement` sẽ đóng `ResultSet` hiện tại gắn với nó. Dù thế, mã rõ ràng vẫn nên đóng riêng `ResultSet` bằng `try-with-resources`, đặc biệt để giải phóng tài nguyên sớm.
-- Đóng `Connection` khiến các hoạt động trên statement/result set còn phụ thuộc nó không còn hợp lệ. Với pooled connection, gọi `close()` vẫn là bắt buộc để trả tài nguyên về pool.
-- Một số API như `getGeneratedKeys()` hoặc `DatabaseMetaData.getTables()` cũng tạo `ResultSet`, dù không phải từ một lệnh `SELECT` thông thường. Chúng cũng phải được đóng.
+- `Connection` creates `Statement` or `PreparedStatement`. One connection can use multiple statements within the same session/transaction.
+- `Statement` executes queries to produce `ResultSet`. **A statement can be reused**, but according to JDBC rules, re-executing a statement normally closes the current `ResultSet` created by that statement; do not read an old result set after re-executing the statement.
+- Closing `Statement` closes the current `ResultSet` attached to it. Even so, clear code should still close `ResultSet` explicitly via `try-with-resources`, especially to release resources early.
+- Closing `Connection` invalidates operations on statements/result sets that depend on it. With pooled connections, calling `close()` is still required to return resources to the pool.
+- Some APIs like `getGeneratedKeys()` or `DatabaseMetaData.getTables()` also create a `ResultSet`, even though not from a regular `SELECT`. They must also be closed.
 
-### `try-with-resources` đúng cách
+### Proper `try-with-resources`
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -261,18 +261,18 @@ try (Connection connection = dataSource.getConnection();
 
     try (ResultSet rs = statement.executeQuery()) {
         while (rs.next()) {
-            // Ánh xạ dữ liệu khi ResultSet còn mở.
+            // Map data while ResultSet is open.
         }
     } // ResultSet.close()
-} // Statement.close() rồi Connection.close()
+} // Statement.close() then Connection.close()
 ```
 
-`try-with-resources` đóng tài nguyên theo **thứ tự ngược với thứ tự khai báo** và vẫn thực hiện đóng khi phát sinh ngoại lệ. Trong ví dụ, `ResultSet` được khai báo trong `try` lồng, nên nó đóng trước khi thoát khỏi khối statement/connection. Nếu thao tác đọc hoặc đóng ném `SQLException`, mã bên gọi cần xử lý hoặc truyền ngoại lệ phù hợp.
+`try-with-resources` closes resources in **reverse order of declaration** and still closes them when an exception occurs. In the example, `ResultSet` is declared in a nested `try`, so it closes before leaving the statement/connection block. If reading or closing throws `SQLException`, caller code must handle or propagate the exception appropriately.
 
-### Phản ví dụ: trả `ResultSet` ra khỏi phạm vi tài nguyên
+### Anti-pattern: Returning `ResultSet` Outside Resource Scope
 
 ```java
-// SAI: trả con trỏ ra ngoài khi statement và connection đã đóng.
+// WRONG: returning the cursor after statement and connection are closed.
 public ResultSet findUsers(DataSource dataSource) throws SQLException {
     try (Connection connection = dataSource.getConnection();
          Statement statement = connection.createStatement()) {
@@ -282,11 +282,11 @@ public ResultSet findUsers(DataSource dataSource) throws SQLException {
 }
 ```
 
-Lời gọi có thể nhận một `ResultSet` đã mất khả năng sử dụng. **Hãy đọc hết dữ liệu và ánh xạ sang đối tượng Java trước khi đóng tài nguyên**, hoặc thiết kế một callback nhận `ResultSet` và chạy hoàn toàn bên trong phạm vi tài nguyên đang mở.
+The caller may receive an unusable `ResultSet`. **Read all data and map it to Java objects before closing resources**, or design a callback that receives the `ResultSet` and runs completely inside the open resource scope.
 
-## 6. Ví dụ đầy đủ: repository đọc nhiều bản ghi
+## 6. Complete Example: Repository Reading Multiple Records
 
-Giả sử có bảng ví dụ:
+Suppose there is an example table:
 
 ```sql
 CREATE TABLE app_user (
@@ -296,7 +296,7 @@ CREATE TABLE app_user (
 );
 ```
 
-Tên kiểu SQL/cú pháp DDL có thể thay đổi giữa các hệ quản trị. Mã Java 17+ dưới đây mô tả trọn vẹn đường đi từ `Connection` đến đối tượng ứng dụng:
+SQL type names/DDL syntax may vary across DBMSs. The Java 17+ code below illustrates the full path from `Connection` to application objects:
 
 ```java
 import java.sql.Connection;
@@ -348,25 +348,25 @@ public final class JdbcUserRepository {
 }
 ```
 
-Đọc luồng mã theo quan hệ:
+Reading the code flow by relationships:
 
-| Bước | Đối tượng | Hành động | Kết quả |
+| Step | Object | Action | Result |
 | --- | --- | --- | --- |
-| 1 | `DataSource` | `getConnection()` | Mở một phạm vi làm việc với cơ sở dữ liệu |
-| 2 | `Connection` | `prepareStatement(sql)` | Tạo statement gắn với connection |
-| 3 | `PreparedStatement` | `setBoolean(1, active)` | Bind dữ liệu vào placeholder thứ nhất |
-| 4 | `PreparedStatement` | `executeQuery()` | Nhận `ResultSet` |
-| 5 | `ResultSet` | `next()` và `getXxx()` | Đọc từng dòng đang hợp lệ |
-| 6 | Mã ứng dụng | `new User(...)` | Tạo đối tượng Java độc lập |
-| 7 | `try-with-resources` | `close()` theo phạm vi | Giải phóng tài nguyên JDBC |
+| 1 | `DataSource` | `getConnection()` | Opens a database working scope |
+| 2 | `Connection` | `prepareStatement(sql)` | Creates a statement bound to the connection |
+| 3 | `PreparedStatement` | `setBoolean(1, active)` | Binds data to the first placeholder |
+| 4 | `PreparedStatement` | `executeQuery()` | Obtains `ResultSet` |
+| 5 | `ResultSet` | `next()` and `getXxx()` | Reads each valid row |
+| 6 | Application code | `new User(...)` | Creates an independent Java object |
+| 7 | `try-with-resources` | `close()` by scope | Releases JDBC resources |
 
-Điểm quan trọng là **`List<User>` vẫn dùng được sau khi connection đóng**, vì danh sách chứa dữ liệu đã ánh xạ; bản thân `ResultSet` thì không còn được truy cập sau phạm vi `try`.
+The key point is that **`List<User>` remains usable after the connection closes**, because the list holds mapped data; the `ResultSet` itself can no longer be accessed outside the `try` scope.
 
-Ứng dụng lớn có thể tách đoạn `new User(...)` thành `RowMapper<User>` để tái sử dụng, nhưng quy tắc không đổi: bộ duyệt gọi `rs.next()`, mapper chỉ đọc dòng hiện tại.
+Larger applications may extract `new User(...)` into a reusable `RowMapper<User>`, but the rule stays the same: the iterator calls `rs.next()`, and the mapper only reads the current row.
 
-## 7. Cập nhật dữ liệu: khi nào không có `ResultSet`?
+## 7. Updating Data: When Is There No `ResultSet`?
 
-Không phải mọi SQL statement đều trả các dòng dữ liệu. Với `UPDATE`, phần lớn trường hợp ta cần số dòng bị ảnh hưởng:
+Not every SQL statement returns data rows. For `UPDATE`, in most cases you want the number of affected rows:
 
 ```java
 public int renameUser(DataSource dataSource, long id, String name)
@@ -382,9 +382,9 @@ public int renameUser(DataSource dataSource, long id, String name)
 }
 ```
 
-Nếu kết quả là `0`, truy vấn `UPDATE` không tác động đến dòng nào theo ngữ nghĩa/driver của câu lệnh đó. Không cần tạo `ResultSet` để đọc số dòng đã cập nhật.
+If the result is `0`, the `UPDATE` affected no rows according to that statement's semantics/driver. No `ResultSet` is needed to read the updated row count.
 
-Một câu `INSERT` có thể tạo khóa tự sinh và trả về một **`ResultSet` khác** từ `getGeneratedKeys()`:
+An `INSERT` statement can generate keys automatically and return **another `ResultSet`** from `getGeneratedKeys()`:
 
 ```java
 String sql = "INSERT INTO app_user(full_name, active) VALUES (?, ?)";
@@ -405,13 +405,13 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Ví dụ này giả định bảng được cấu hình sinh `id` tự động và driver hỗ trợ lấy khóa; bảng DDL ở mục trước chỉ định `BIGINT PRIMARY KEY` để minh họa cấu trúc, **chưa tự thiết lập cách sinh khóa**. Không được kết luận câu `INSERT` trên sẽ tạo khóa nếu chưa cấu hình identity/sequence phù hợp với hệ quản trị.
+This example assumes the table is configured to auto-generate `id` and the driver supports retrieving keys; the DDL table in the previous section specified `BIGINT PRIMARY KEY` for structural illustration, **not setting up key generation**. Do not conclude that the `INSERT` above will generate a key unless an identity/sequence appropriate for the DBMS is configured.
 
-## 8. Một statement có thể có nhiều kết quả?
+## 8. Can One Statement Have Multiple Results?
 
-Có. Một số thủ tục hoặc câu SQL đặc thù có thể tạo nhiều `ResultSet`, update count hoặc chuỗi kết quả hỗn hợp. Với `Statement.execute(...)`, hãy hiểu giá trị `boolean` là **loại kết quả đầu tiên**, không phải trạng thái thành công của toàn câu lệnh.
+Yes. Some stored procedures or specialized SQL statements can produce multiple `ResultSet`s, update counts, or mixed result sequences. With `Statement.execute(...)`, treat the `boolean` return value as **the type of the first result**, not the success status of the whole statement.
 
-Mô hình xử lý tổng quát:
+General handling pattern:
 
 ```java
 boolean hasResultSet = statement.execute(sql);
@@ -420,66 +420,66 @@ while (true) {
     if (hasResultSet) {
         try (ResultSet rs = statement.getResultSet()) {
             while (rs.next()) {
-                // Đọc kết quả hiện tại.
+                // Read current result.
             }
         }
     } else {
         int count = statement.getUpdateCount();
         if (count == -1) {
-            break; // Không còn kết quả.
+            break; // No more results.
         }
-        // Xử lý update count hiện tại.
+        // Process current update count.
     }
     hasResultSet = statement.getMoreResults();
 }
 ```
 
-Ví dụ yêu cầu biến `statement` còn mở và `sql` là câu lệnh hợp lệ, có thể tạo nhiều kết quả. `getMoreResults()` chuyển đến kết quả tiếp theo và theo mặc định đóng `ResultSet` hiện tại của statement; chúng ta cũng đóng `ResultSet` một cách chủ động. Một số driver/DB không hỗ trợ tất cả dạng nhiều kết quả, nên đây là luồng nâng cao cần kiểm thử riêng.
+The example requires `statement` to be open and `sql` to be a valid statement capable of producing multiple results. `getMoreResults()` moves to the next result and by default closes the statement's current `ResultSet`; we also proactively close `ResultSet`. Some drivers/DBs do not support all multiple-result forms, so this is an advanced flow that needs dedicated testing.
 
-## 9. Các câu hỏi khó gặp trong ứng dụng thực tế
+## 9. Tricky Questions in Real-World Applications
 
-### Có thể chia sẻ một `Connection` cho nhiều thread không?
+### Can one `Connection` be shared across multiple threads?
 
-Không nên mặc định là an toàn. Giao diện JDBC không bảo đảm mọi driver hỗ trợ thao tác đồng thời an toàn trên cùng connection; các statement cùng connection cũng có thể ảnh hưởng đến trạng thái transaction và kết quả. Thông thường mỗi tác vụ được cấp connection theo phạm vi từ pool, rồi trả về pool khi hoàn tất. Việc chia sẻ connection phải dựa trên contract cụ thể của driver và thiết kế transaction.
+Do not assume it is safe. The JDBC interface does not guarantee every driver supports safe concurrent operations on the same connection; statements on the same connection can also affect transaction state and results. Normally, each task is given a scoped connection from the pool and returns it upon completion. Sharing a connection must be based on the driver's specific contract and transaction design.
 
-### Một `Statement` có giữ được hai `ResultSet` đang đọc cùng lúc không?
+### Can one `Statement` hold two active `ResultSet`s being read simultaneously?
 
-Không nên dựa vào điều đó. Theo quy tắc chung, mỗi `Statement` chỉ có một `ResultSet` hiện tại. Việc thực thi lại statement thường đóng result set hiện tại; `getMoreResults()` cũng điều khiển vòng đời kết quả. Nếu cần xử lý hai truy vấn cùng lúc, cân nhắc tạo hai statement riêng trên connection phù hợp, hoặc đọc kết quả thứ nhất vào cấu trúc Java rồi mới thực thi truy vấn thứ hai. Khả năng duy trì nhiều result set còn phụ thuộc driver và phương thức JDBC được sử dụng.
+Do not rely on it. As a general rule, each `Statement` has only one current `ResultSet`. Re-executing the statement normally closes the current result set; `getMoreResults()` also controls result lifecycle. If you need to process two queries simultaneously, consider creating two separate statements on an appropriate connection, or reading the first result into a Java structure before executing the second query. Retaining multiple result sets also depends on the driver and JDBC method used.
 
-### Có phải `ResultSet` luôn tải toàn bộ dữ liệu vào RAM?
+### Does `ResultSet` always load all data into RAM?
 
-Không. Driver quyết định phương thức tải/buffer dữ liệu; `setFetchSize(...)` chỉ là một **gợi ý** và không bắt buộc driver phải streaming. Khi cần đọc dữ liệu lớn, phải kiểm tra cấu hình cursor, transaction, fetch size và đặc điểm driver. Dù streaming, vẫn phải đóng `ResultSet` đúng hạn.
+No. The driver decides how data is fetched/buffered; `setFetchSize(...)` is only a **hint** and does not force the driver to stream. When reading large datasets, check cursor configuration, transaction settings, fetch size, and driver behavior. Even when streaming, you must still close `ResultSet` on time.
 
-### Nếu `ResultSet` đã đóng thì có cần đóng `Statement` nữa không?
+### If `ResultSet` is closed, do we still need to close `Statement`?
 
-Có. Chúng là những tài nguyên riêng trong contract JDBC. Đóng result set không thay thế trách nhiệm đóng statement và connection. Ngoại lệ là các chế độ quản lý tài nguyên do API/driver có quy định riêng, chẳng hạn `closeOnCompletion()`, nhưng mã JDBC thông thường nên dùng `try-with-resources` rõ ràng.
+Yes. They are separate resources in the JDBC contract. Closing the result set does not replace the responsibility to close the statement and connection. Exceptions include API/driver-specific resource modes such as `closeOnCompletion()`, but ordinary JDBC code should use explicit `try-with-resources`.
 
-### Có thể giữ statement để dùng lại nhiều lần không?
+### Can a statement be kept for reuse multiple times?
 
-Có thể dùng một `PreparedStatement` nhiều lần khi connection còn mở bằng cách bind lại tham số và thực thi lại, nhưng **không tiếp tục đọc `ResultSet` của lần trước sau lần thực thi mới**. Không chia sẻ statement tùy tiện giữa các tác vụ bất đồng bộ. Nếu có connection pool và statement cache, việc tái sử dụng vật lý có thể do pool/driver quản lý; mã ứng dụng vẫn phải tuân thủ vòng đời logic.
+A `PreparedStatement` can be reused multiple times while the connection remains open by rebinding parameters and re-executing, but **do not continue reading the previous `ResultSet` after a new execution**. Do not arbitrarily share statements across asynchronous tasks. With a connection pool and statement cache, physical reuse may be managed by the pool/driver; application code must still adhere to the logical lifecycle.
 
-## 10. Lỗi thường gặp và cách khắc phục
+## 10. Common Errors and Fixes
 
-| Dấu hiệu | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `ResultSet closed`, `Statement closed` | Đọc kết quả sau khi statement/connection đã đóng hoặc thực thi lại statement | Ánh xạ kết quả trong khối `try`, không trả `ResultSet` ra ngoài |
-| `Invalid cursor state` | Gọi getter trước `next()` hoặc sau khi hết dữ liệu | Kiểm tra `rs.next()` trước khi đọc |
-| Bỏ qua các dòng trong kết quả | Có hai nơi cùng gọi `rs.next()` | Chỉ một vòng duyệt quản lý con trỏ |
-| Lỗi tham số SQL | Nhầm vị trí tham số hoặc quên bind placeholder | Đếm dấu `?`; JDBC bắt đầu chỉ số từ 1 |
-| SQL injection | Nối input trực tiếp vào chuỗi SQL | Dùng `PreparedStatement` với `setXxx()` |
-| Hết connection trong pool | Quên đóng hoặc giữ connection lâu ngoài phạm vi | Dùng `try-with-resources` và giới hạn thời gian sử dụng |
-| `commit()` không như kỳ vọng | Hiểu nhầm `autoCommit` hoặc dùng nhiều connection | Kiểm soát transaction trên đúng connection |
-| Câu `UPDATE` không có dữ liệu để duyệt | Dùng `executeQuery()` cho câu cập nhật | Dùng `executeUpdate()` và đọc update count |
-| Sai dữ liệu khi SQL `NULL` | Dùng primitive getter mà bỏ qua `wasNull()` | Kiểm tra `wasNull()` ngay sau getter |
-| Kết quả truy vấn lớn gây áp lực bộ nhớ | Nạp tất cả dòng dù chỉ cần xử lý tuần tự | Thiết kế xử lý theo dòng/paging; kiểm tra khả năng fetch của driver |
+| `ResultSet closed`, `Statement closed` | Reading results after statement/connection closed or statement re-executed | Map results inside the `try` block; do not return `ResultSet` outside |
+| `Invalid cursor state` | Calling getters before `next()` or after data ends | Check `rs.next()` before reading |
+| Skipping rows in results | Calling `rs.next()` in two places | Let only one loop manage the cursor |
+| SQL parameter error | Wrong parameter index or forgot to bind a placeholder | Count `?` placeholders; JDBC indices start at 1 |
+| SQL injection | Concatenating input directly into SQL strings | Use `PreparedStatement` with `setXxx()` |
+| Pool exhausted of connections | Forgot to close or held connections too long out of scope | Use `try-with-resources` and limit hold time |
+| `commit()` behaves unexpectedly | Misunderstanding `autoCommit` or using multiple connections | Control the transaction on the right connection |
+| `UPDATE` has no data to iterate | Used `executeQuery()` for an update statement | Use `executeUpdate()` and read the update count |
+| Wrong data on SQL `NULL` | Using primitive getters without `wasNull()` | Check `wasNull()` right after the getter |
+| Large query results cause memory pressure | Loading all rows when only sequential processing is needed | Design row-by-row processing/paging; verify driver fetch capabilities |
 
-## 11. Bài tập thực hành và câu hỏi tự kiểm tra
+## 11. Practice Exercises and Self-Check Questions
 
-**Bài tập 1 – Tìm một bản ghi:** Viết `Optional<User> findById(DataSource ds, long id)` với `PreparedStatement`. Trả `Optional.empty()` nếu `rs.next()` là `false`, nếu có thì tạo `User` ngay trong phạm vi mở `ResultSet`. Nếu `id` là khóa chính thì một lần `next()` đủ để nhận tối đa một bản ghi.
+**Exercise 1 – Find one record:** Write `Optional<User> findById(DataSource ds, long id)` using `PreparedStatement`. Return `Optional.empty()` if `rs.next()` is `false`; otherwise create `User` immediately while `ResultSet` is open. If `id` is a primary key, one `next()` call suffices to retrieve at most one record.
 
-**Bài tập 2 – Hai statement cùng một connection:** Trong một transaction, cập nhật số dư của hai tài khoản bằng hai `PreparedStatement` khác nhau trên cùng connection. Tại sao dùng chung connection và điều phối `commit()/rollback()` lại quan trọng? Nếu chuyển một statement sang connection khác, điều gì thay đổi?
+**Exercise 2 – Two statements on one connection:** Within a single transaction, update the balances of two accounts using two different `PreparedStatement`s on the same connection. Why is sharing the connection and coordinating `commit()/rollback()` important? If you move one statement to a different connection, what changes?
 
-**Bài tập 3 – Phát hiện lỗi:** Đọc ví dụ sau và nêu ít nhất hai vấn đề:
+**Exercise 3 – Spot the bugs:** Read the following example and identify at least two issues:
 
 ```java
 ResultSet rs;
@@ -492,8 +492,8 @@ while (rs.next()) {
 }
 ```
 
-Gợi ý: `Statement` và `Connection` đã đóng trước khi vòng lặp bắt đầu; `ResultSet` không được quản lý bằng `try-with-resources` ở nơi nó được sử dụng.
+Hint: `Statement` and `Connection` are closed before the loop starts; `ResultSet` is not managed with `try-with-resources` where it is used.
 
-**Câu hỏi tự kiểm tra:** Nếu thay `executeQuery()` bằng `executeUpdate()` thì kiểu kết quả thay đổi ra sao? Khi nào cần `getGeneratedKeys()`? `ResultSet` có còn hợp lệ sau khi đóng statement không? Khi nào driver có thể từ chối một loại result set đã yêu cầu?
+**Self-check questions:** If you replace `executeQuery()` with `executeUpdate()`, how does the result type change? When do you need `getGeneratedKeys()`? Is `ResultSet` still valid after closing the statement? When might a driver reject a requested result set type?
 
-Trục quan hệ cốt lõi là: **`Connection` cung cấp ngữ cảnh kết nối/giao dịch → `Statement` thực thi SQL trên kết nối đó → `ResultSet` cho phép duyệt và đọc kết quả của lần thực thi**. Đặt mỗi đối tượng trong một phạm vi tài nguyên rõ ràng giúp mã JDBC đúng, dễ bảo trì và dễ xác định nguyên nhân khi có lỗi.
+The core relationship axis is: **`Connection` provides connection/transaction context → `Statement` executes SQL on that connection → `ResultSet` lets you iterate and read results of that execution**. Placing each object in a clear resource scope makes JDBC code correct, maintainable, and easy to diagnose when errors occur.

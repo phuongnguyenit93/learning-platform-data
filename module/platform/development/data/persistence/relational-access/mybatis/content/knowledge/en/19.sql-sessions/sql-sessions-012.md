@@ -1,24 +1,24 @@
-# Tránh giữ Mapper hoặc kết quả tải lười vượt vòng đời phiên
+# Avoiding Holding Mappers or Lazy-Loaded Results Beyond Session Lifecycle
 
-Một Mapper lấy từ `SqlSession` thuần là proxy dùng session đã cấp cho nó. Một kết quả có quan hệ lazy lại có thể mang logic nạp dữ liệu chưa được thực thi. Cả hai đều không nên bị coi như dữ liệu Java hoàn chỉnh có thể giữ lại hoặc chuyển sang nơi khác mà không quan tâm vòng đời truy cập database.
+A Mapper obtained from a plain `SqlSession` is a proxy using the session that issued it. A result with lazy relations may still carry unexecuted data-loading logic. Neither should be treated as complete Java data that can be retained or passed elsewhere without regard to the database-access lifecycle.
 
-Mục tiêu không phải giữ session mở lâu hơn để mọi đối tượng tiếp tục hoạt động. Mục tiêu là đặt việc truy cập database vào một phạm vi rõ, rồi trả ra dữ liệu đã đủ cho nơi sử dụng. Cần phân biệt raw Mapper, Mapper bean do MyBatis-Spring quản lý, DTO đã nạp đầy đủ và đối tượng còn quan hệ chưa tải.
+The goal is not keeping sessions open longer so all objects keep working. The goal is placing database access inside a clear scope, then returning data that is already sufficient for the consumer. Distinguish raw Mappers, MyBatis-Spring managed Mapper beans, fully loaded DTOs, and objects still holding unloaded relations.
 
-## 1. Phân loại đúng thứ đang được giữ lại
+## 1. Classify what is being retained accurately
 
-| Đối tượng | Có thể mang phụ thuộc thực thi? | Cách quản lý phù hợp |
+| Object | Can it carry execution dependencies? | Appropriate management |
 |---|---|---|
-| Mapper lấy từ raw `SqlSession` | Có, proxy giữ session | Dùng trong phạm vi raw session sở hữu nó |
-| Mapper bean MyBatis-Spring | Đi qua template quản lý session | Có thể inject theo vòng đời framework đã cấu hình |
-| DTO chỉ có các giá trị đã nạp | Không cần truy vấn thêm để đọc các giá trị đó | Có thể trả khỏi phạm vi session |
-| Đối tượng có quan hệ lazy chưa tải | Có logic nạp khi truy cập thuộc tính/trigger | Hoàn thiện dữ liệu cần dùng trước khi ra ranh giới |
-| Cursor/luồng kết quả chưa tiêu thụ | Còn phụ thuộc tài nguyên đọc | Tiêu thụ và đóng trong phạm vi tài nguyên phù hợp |
+| Mapper obtained from raw `SqlSession` | Yes, the proxy holds the session | Use within the raw session scope that owns it |
+| MyBatis-Spring Mapper bean | Goes through the session-managing template | Can be injected per configured framework lifecycle |
+| DTO containing only loaded values | Needs no further queries to read those values | Can be returned out of session scope |
+| Object with unloaded lazy relations | Has loading logic triggered on property access/triggers | Materialize needed data before crossing the boundary |
+| Unconsumed Cursor/result stream | Still depends on reading resources | Consume and close within proper resource scope |
 
-Một object có field `id`, `status` đã được nạp không chứng minh `customer` hoặc `lines` cũng đã được nạp. Tương tự, một interface Mapper không có field trong mã nguồn không có nghĩa proxy của nó không giữ tài nguyên thực thi.
+Having scalar fields `id` and `status` loaded does not prove `customer` or `lines` are loaded too. Similarly, a Mapper interface having no fields in source code does not mean its proxy holds no execution resources.
 
-## 2. Raw Mapper không tự chuyển sang session khác
+## 2. A raw Mapper does not automatically move to another session
 
-Ví dụ lỗi:
+Bug example:
 
 ```java
 public OrderMapper createOrderMapper() {
@@ -28,26 +28,26 @@ public OrderMapper createOrderMapper() {
 }
 ```
 
-Khi phương thức trả về, session đã đóng. Mapper vẫn gắn với session cũ; việc gọi SQL sau đó không tự tạo session mới cho proxy.
+When the method returns, the session is closed. The Mapper remains attached to the old session; calling SQL afterward will not create a new session for the proxy.
 
-Một biến thể khác là lưu raw Mapper vào field của một service sống lâu dài hoặc cache static. Nếu session đóng, proxy hết phạm vi sử dụng; nếu giữ session mở mãi, tài nguyên, giao dịch và cache cục bộ bị kéo dài qua các công việc không liên quan.
+Another variant is storing a raw Mapper in a field of a long-lived service or a static cache. If the session closes, the proxy goes out of usable scope; if the session stays open forever, resources, transactions, and local caches extend across unrelated tasks.
 
-Với MyBatis thuần, giữ factory và lấy Mapper tại phạm vi công việc:
+With plain MyBatis, retain the factory and obtain the Mapper within the work scope:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
     OrderMapper mapper = session.getMapper(OrderMapper.class);
-    // Gọi Mapper trong khối này.
+    // Call Mapper inside this block.
 }
 ```
 
-Mapper không cần close riêng. Session được mở bởi mã gọi phải được đóng. Phạm vi Mapper và session được mô tả trong [hướng dẫn MyBatis](https://mybatis.org/mybatis-3/getting-started.html#scope-and-lifecycle).
+The Mapper does not need a separate close. The session opened by the calling code must be closed. Mapper and session scopes are described in the [MyBatis guide](https://mybatis.org/mybatis-3/getting-started.html#scope-and-lifecycle).
 
-## 3. Tải lười có thể xảy ra sau khi truy vấn cha đã hoàn tất
+## 3. Lazy loading can happen after the parent query has finished
 
-Giả sử `purchase_order` và `customer` đều có `tenant_id`; định danh được phân biệt trong từng tenant. Đối tượng đơn hàng chứa một thuộc tính `Customer customer`.
+Assume `purchase_order` and `customer` both have `tenant_id`; identifiers are scoped within each tenant. The order object contains a `Customer customer` property.
 
-Mapper khách hàng:
+Customer mapper:
 
 ```java
 package com.example.orders;
@@ -65,7 +65,7 @@ public interface CustomerMapper {
 }
 ```
 
-Mapper đơn hàng:
+Order mapper:
 
 ```java
 package com.example.orders;
@@ -100,7 +100,7 @@ public interface OrderMapper {
 }
 ```
 
-Các lớp nhận kết quả dùng JavaBean có thể tạo proxy:
+Result classes using proxy-capable JavaBeans:
 
 ```java
 package com.example.orders;
@@ -137,35 +137,35 @@ public class OrderDetail {
 }
 ```
 
-Ví dụ giả định hai Mapper được đăng ký đúng và cơ chế proxy lazy phù hợp có sẵn. Lớp chứa thuộc tính lazy và các phương thức cần được chặn không nên bị thiết kế theo cách ngăn proxy hoạt động.
+The example assumes both Mappers are properly registered and a suitable lazy-proxy mechanism is available. Classes holding lazy properties and methods requiring interception should not be designed in ways that prevent proxies from working.
 
-Khi gọi `findById`, truy vấn đơn hàng có thể hoàn tất trong khi `customer` chưa được truy vấn. Lời gọi `getCustomer()` sau đó có thể là thời điểm database được truy cập.
+When `findById` is called, the order query may complete while `customer` has not yet been queried. The subsequent `getCustomer()` call can be the moment the database is accessed.
 
-## 4. MyBatis không luôn báo lỗi ngay khi lazy load sau close
+## 4. MyBatis does not always fail immediately on lazy load after close
 
-Một hiểu nhầm là “mọi truy cập lazy sau khi session đóng chắc chắn ném lỗi”. Với MyBatis, không thể dựa vào quy tắc đó cho mọi cấu hình.
+A common misconception is "every lazy access after session close definitely throws an error." With MyBatis, you cannot rely on that rule across all configurations.
 
-Trong triển khai tải lười, nếu executor gốc đã đóng hoặc việc tải diễn ra ở thread khác, MyBatis có thể tạo executor mới dựa trên `Environment`, datasource và transaction factory. Nếu thiếu cấu hình hoặc tài nguyên cần thiết, việc nạp có thể thất bại. Cơ chế này được thể hiện trong [ResultLoader của MyBatis](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/loader/ResultLoader.html).
+In the lazy-loading implementation, if the original executor is closed or loading occurs on another thread, MyBatis may create a new executor based on the `Environment`, datasource, and transaction factory. If required configuration or resources are missing, loading can fail. This mechanism is implemented in [MyBatis's ResultLoader](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/loader/ResultLoader.html).
 
-Điều cần rút ra:
+Takeaway:
 
 ```text
-Đọc quan hệ ngoài phạm vi ban đầu
-    -> Có thể lỗi.
-    -> Cũng có thể phát sinh SQL mới với ngữ cảnh thực thi khác.
+Reading a relation outside the original scope
+    -> May fail.
+    -> May also emit new SQL under a different execution context.
 ```
 
-Trường hợp chạy được vẫn có thể không đáp ứng hợp đồng ứng dụng:
+Cases that succeed may still violate the application contract:
 
-- Truy vấn con không còn thuộc giao dịch đọc cha ban đầu.
-- Một connection khác có thể cần được cấp.
-- Dữ liệu con có thể được đọc tại thời điểm khác dữ liệu cha.
-- Lỗi database có thể xuất hiện ở bước serialize hoặc xử lý phản hồi.
-- Số lượng truy vấn bị dời sang một tầng mà service không còn kiểm soát rõ.
+- The child query no longer belongs to the original parent read transaction.
+- Another connection may have to be acquired.
+- Child data may be read at a different point in time than parent data.
+- Database errors may surface during serialization or response handling.
+- Query count is shifted to a layer where the service no longer has clear control.
 
-Không cần kỳ vọng một exception mang tên của một ORM khác để phát hiện vấn đề. Với MyBatis, kiểm tra thời điểm và ngữ cảnh chạy SQL quan trọng hơn việc chỉ chờ “lỗi lazy”.
+Do not expect an exception named after another ORM to catch the problem. With MyBatis, inspecting when and in what context SQL runs matters more than just waiting for a "lazy error."
 
-## 5. Ví dụ trả đồ thị lazy ra ngoài service
+## 5. Example of returning a lazy graph out of a service
 
 ```java
 public OrderDetail findOrder(Long tenantId, Long orderId) {
@@ -176,20 +176,20 @@ public OrderDetail findOrder(Long tenantId, Long orderId) {
 }
 ```
 
-Đoạn mã không trả Mapper, nhưng vẫn có thể trả một đối tượng chưa hoàn thiện. Controller hoặc serializer gọi:
+This code does not return a Mapper, yet it can still return an incomplete object. The controller or serializer calls:
 
 ```java
 OrderDetail order = service.findOrder(10L, 100L);
 String customerName = order.getCustomer().getName();
 ```
 
-Việc lấy tên có thể kích hoạt truy vấn sau khi session đọc cha đã đóng. Ngoài vấn đề vòng đời còn có trường hợp không có khách hàng phù hợp, nên mã dùng kết quả cũng phải xử lý null theo nghiệp vụ.
+Fetching the name can trigger a query after the parent-reading session has closed. Besides lifecycle issues, there is also the case where no matching customer exists, so consuming code must handle null per business rules.
 
-Nếu một giao dịch khác đổi tên khách hàng giữa hai lần đọc, phản hồi có thể chứa trạng thái đơn hàng ở thời điểm trước và tên khách hàng ở thời điểm sau. Việc object Java đã được tạo không biến toàn bộ đồ thị thành một snapshot nhất quán.
+If another transaction renames the customer between the two reads, the response can contain the order status from an earlier point in time and the customer name from a later point in time. Having the Java object created does not turn the whole graph into a consistent snapshot.
 
-## 6. Trả DTO hoàn chỉnh trước khi rời phạm vi đọc
+## 6. Return a complete DTO before leaving the read scope
 
-Với Java 17, một DTO phản hồi đơn giản có thể là record:
+With Java 17, a simple response DTO can be a record:
 
 ```java
 package com.example.orders;
@@ -198,7 +198,7 @@ public record OrderResponse(Long id, String status, String customerName) {
 }
 ```
 
-Hàm chuyển đổi chủ động truy cập quan hệ cần cho phản hồi:
+A converter actively accesses the relations needed for the response:
 
 ```java
 package com.example.orders;
@@ -214,7 +214,7 @@ public final class OrderResponses {
 }
 ```
 
-Với MyBatis thuần, thực hiện chuyển đổi trước khi đóng session:
+With plain MyBatis, perform the conversion before closing the session:
 
 ```java
 public OrderResponse findOrderResponse(Long tenantId, Long orderId) {
@@ -222,20 +222,20 @@ public OrderResponse findOrderResponse(Long tenantId, Long orderId) {
         OrderMapper mapper = session.getMapper(OrderMapper.class);
         OrderDetail order = mapper.findById(tenantId, orderId);
         if (order == null) {
-            throw new java.util.NoSuchElementException("Không tìm thấy đơn hàng");
+            throw new java.util.NoSuchElementException("Order not found");
         }
         return OrderResponses.from(order);
     }
 }
 ```
 
-Sau khi phương thức trả về, `OrderResponse` chỉ chứa các giá trị đã đọc. Việc serializer truy cập record không cần gọi lại Mapper hoặc lazy loader của mô hình persistence.
+Once the method returns, `OrderResponse` holds only already-read values. When the serializer accesses the record, it does not need to invoke a Mapper or persistence model lazy loader again.
 
-Nếu DTO chứa danh sách, cần chuyển từng phần tử thành DTO đã hoàn chỉnh và sao chép collection theo hợp đồng. Chỉ sao chép một `List` nhưng giữ các phần tử còn proxy/lazy bên trong chưa tạo ra ranh giới dữ liệu đầy đủ.
+If a DTO contains a list, convert each element into a completed DTO and copy the collection per contract. Merely copying a `List` while leaving proxy/lazy elements inside does not establish a full data boundary.
 
-Nạp trong cùng phạm vi đọc giúp kiểm soát transaction, nhưng mức nhất quán giữa nhiều statement còn phụ thuộc mức cô lập và hành vi database. Nếu yêu cầu một snapshot nghiêm ngặt, phải thiết kế thêm chiến lược đọc/giao dịch phù hợp; DTO không tự tạo snapshot database.
+Loading within the same read scope helps control the transaction, though consistency across multiple statements still depends on isolation level and database behavior. If a strict snapshot is required, design an appropriate read/transaction strategy; a DTO does not create a database snapshot on its own.
 
-## 7. Với Spring, nạp và chuyển đổi trong phương thức service có giao dịch
+## 7. With Spring, load and convert inside a transactional service method
 
 ```java
 package com.example.orders;
@@ -255,68 +255,68 @@ public class OrderQueryService {
     public OrderResponse findResponse(Long tenantId, Long orderId) {
         OrderDetail order = orderMapper.findById(tenantId, orderId);
         if (order == null) {
-            throw new java.util.NoSuchElementException("Không tìm thấy đơn hàng");
+            throw new java.util.NoSuchElementException("Order not found");
         }
         return OrderResponses.from(order);
     }
 }
 ```
 
-Ví dụ giả định service được gọi qua proxy giao dịch Spring, Mapper được quản lý bởi MyBatis-Spring và factory dùng đúng datasource/transaction manager. `readOnly = true` diễn đạt cách dùng giao dịch đọc; nó không tự bảo đảm mọi statement thấy một snapshot bất biến ở mọi database.
+The example assumes the service is called through Spring's transaction proxy, the Mapper is managed by MyBatis-Spring, and the factory uses the right datasource/transaction manager. `readOnly = true` expresses read-transaction intent; it does not automatically guarantee all statements see an immutable snapshot on every database.
 
-Mapper inject ở field là Mapper bean của framework, không phải raw Mapper được tạo rồi tách khỏi session. `SqlSessionTemplate` quản lý việc chọn session theo giao dịch hiện tại. Vì vậy, có thể giữ bean này trong service theo cấu hình thông thường; không đánh đồng nó với việc cache raw Mapper. Xem [tài liệu SqlSessionTemplate](https://mybatis.org/spring/sqlsession.html).
+The Mapper injected in the field is a framework Mapper bean, not a raw Mapper created and detached from a session. `SqlSessionTemplate` manages selecting the session for the current transaction. Thus, keeping this bean in a service under normal configuration is valid; do not equate it with caching a raw Mapper. See the [SqlSessionTemplate documentation](https://mybatis.org/spring/sqlsession.html).
 
-Đừng mở raw session khác bên trong hàm chuyển DTO rồi kỳ vọng nó thuộc cùng giao dịch đọc đang có. Mục đích của hàm chuyển đổi là hoàn tất dữ liệu theo phạm vi đã được service quản lý.
+Do not open another raw session inside the DTO conversion function expecting it to join the active read transaction. The converter's purpose is finalizing data within the scope already managed by the service.
 
-## 8. Chọn chiến lược nạp theo dữ liệu thực sự cần
+## 8. Choose a fetching strategy based on data actually needed
 
-DTO không phải lý do để tải toàn bộ đồ thị rồi mới bỏ phần lớn dữ liệu. Có thể chọn một chiến lược thích hợp ngay từ truy vấn:
+A DTO is not an excuse to load an entire graph only to discard most of it. You can select a suitable strategy right from the query:
 
-| Nhu cầu | Hướng đọc đáng cân nhắc |
+| Need | Read approach worth considering |
 |---|---|
-| Một chi tiết cần khách hàng và vài quan hệ | Nạp có chủ đích trong service, rồi tạo DTO |
-| Màn hình chỉ cần tên khách hàng | Projection join lấy đúng các cột cần dùng |
-| Danh sách nhiều đơn hàng và dòng hàng | Đọc theo tập khóa, nhóm kết quả, kiểm soát N+1 |
-| Quan hệ luôn được dùng trong ca sử dụng | Mapping eager hoặc truy vấn riêng phục vụ ca đó |
-| Quan hệ ít khi được dùng ở bên trong một phạm vi kiểm soát | Lazy có thể hữu ích nếu kiểm chứng thời điểm tải |
+| One detail needs customer and a few relations | Load deliberately in the service, then build a DTO |
+| Screen only needs customer name | Join projection selecting only the required columns |
+| List of many orders and order lines | Read by key set, group results, control N+1 |
+| Relation is always used in the use case | Eager mapping or a dedicated query serving that case |
+| Relation is rarely used inside a controlled scope | Lazy can be useful if loading timing is verified |
 
-Chuyển mọi quan hệ thành eager có thể làm tăng lượng dữ liệu và số truy vấn. Giữ mọi quan hệ lazy rồi để serializer quyết định cũng làm chi phí khó dự đoán. Điều cần chọn là hợp đồng dữ liệu của từng ca sử dụng.
+Making every relation eager can increase data volume and query count. Keeping every relation lazy and letting the serializer decide makes cost unpredictable. What needs to be chosen is the data contract for each use case.
 
-Với nested select, danh sách `N` bản ghi cha và việc truy cập quan hệ của mọi phần tử vẫn có thể dẫn đến N+1. Lazy chỉ trì hoãn việc tải; không tự gom các khóa thành một truy vấn batch.
+With nested selects, a list of `N` parent records where every element's relation is accessed can still lead to N+1 queries. Lazy only defers loading; it does not automatically batch keys into one query.
 
-## 9. Logger, debugger và serializer có thể kích hoạt tải
+## 9. Loggers, debuggers, and serializers can trigger loading
 
-Tải lười không chỉ xuất hiện tại một dòng mã nghiệp vụ gọi getter một cách dễ thấy. Những thao tác sau có thể truy cập thuộc tính hoặc kích hoạt trigger:
+Lazy loading does not only occur on an obvious business-code line calling a getter. These operations can access properties or fire triggers:
 
-- In cả đối tượng bằng `toString()`.
-- Serializer đọc các getter để tạo JSON.
-- Debugger tự mở rộng hoặc đánh giá đối tượng.
-- `equals`/`hashCode` được thiết kế dựa trên quan hệ.
-- Đưa đối tượng vào một cấu trúc dữ liệu làm gọi các phương thức đó.
+- Printing the entire object with `toString()`.
+- A serializer invoking getters to produce JSON.
+- A debugger automatically expanding or evaluating objects.
+- `equals`/`hashCode` implemented based on relations.
+- Placing the object into a data structure that invokes those methods.
 
-MyBatis có các thiết lập `aggressiveLazyLoading` và `lazyLoadTriggerMethods`. Chúng ảnh hưởng hành vi nạp, vì vậy cần kiểm soát khi đếm truy vấn hoặc chẩn đoán lazy loading. Xem [cấu hình lazy loading](https://mybatis.org/mybatis-3/configuration.html#settings).
+MyBatis has `aggressiveLazyLoading` and `lazyLoadTriggerMethods` settings. They affect loading behavior, so control them when counting queries or diagnosing lazy loading. See [lazy loading configuration](https://mybatis.org/mybatis-3/configuration.html#settings).
 
-Không dùng `toString()` như một kỹ thuật “khởi tạo toàn bộ đồ thị” trước khi đóng session. Nó phụ thuộc cấu hình, có thể nạp nhiều hơn cần thiết và không làm lộ hợp đồng dữ liệu mà phản hồi thật sự yêu cầu.
+Do not use `toString()` as a trick to "initialize the whole graph" before closing the session. It depends on configuration, may load more than needed, and obscures the data contract the response actually requires.
 
-Khi kiểm thử thời điểm SQL chạy, ghi nhận số truy vấn trước khi in hoặc serialize đối tượng. Nếu không, chính bước quan sát có thể thay đổi hành vi đang đo.
+When testing SQL execution timing, record query counts before printing or serializing objects. Otherwise, the act of observing can alter the behavior being measured.
 
-## 10. Cache, hàng đợi và tác vụ bất đồng bộ cần dữ liệu rõ ràng
+## 10. Caches, queues, and async tasks need explicit data
 
-Không lưu raw Mapper hoặc raw session vào cache, HTTP session hay thông điệp công việc. Cũng không mặc định một object có thể serialize là một payload persistence độc lập và ổn định.
+Do not store raw Mappers or raw sessions in caches, HTTP sessions, or job messages. Nor should you assume a serializable object is an independent, stable persistence payload.
 
-Nếu gửi việc sang thread khác, ưu tiên một trong hai hợp đồng:
+When sending work to another thread, prefer one of two contracts:
 
 ```text
-Gửi định danh + ngữ cảnh nghiệp vụ cần thiết
-    -> Task mở phạm vi đọc/ghi riêng tại thời điểm thực thi.
+Send ID + required business context
+    -> Task opens its own read/write scope at execution time.
 
-Gửi DTO snapshot đã hoàn chỉnh
-    -> Task xử lý đúng dữ liệu tại thời điểm snapshot được tạo.
+Send a completed snapshot DTO
+    -> Task processes the exact data captured when the snapshot was built.
 ```
 
-Hai cách này có ý nghĩa khác nhau: gửi id nghĩa là task có thể đọc trạng thái mới hơn; gửi snapshot nghĩa là task dùng dữ liệu đã chụp. Cần chọn theo nghiệp vụ, không để quyết định vô tình phụ thuộc một getter lazy.
+These two approaches have different meanings: sending an ID means the task may read newer state; sending a snapshot means the task uses captured data. Choose based on business logic; do not let the decision accidentally depend on a lazy getter.
 
-Ví dụ sai phạm vi raw Mapper:
+Raw Mapper scope violation example:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -325,39 +325,39 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Task có thể chạy sau close hoặc cùng lúc với thread sở hữu session. Mỗi tác vụ cần tài nguyên của chính phạm vi công việc, không capture raw Mapper từ tác vụ gọi.
+The task may run after close or concurrently with the session-owning thread. Each task needs resources for its own work scope, rather than capturing a raw Mapper from the calling task.
 
-Việc lazy loader có thể tạo executor khác khi đổi thread không làm toàn bộ đồ thị mutable trở thành an toàn cho truy cập đồng thời. Với Spring, transaction gắn với thread thông thường cũng không tự đi theo một task mới.
+That a lazy loader can create another executor when switching threads does not make the whole mutable graph safe for concurrent access. With Spring, thread-bound transactions also do not automatically follow into a new task.
 
-## 11. Không kéo dài session chỉ để trì hoãn thiết kế dữ liệu
+## 11. Do not extend sessions just to postpone data design
 
-Giữ session mở đến lúc render phản hồi có thể khiến truy vấn phát sinh ở tầng giao diện, giữ tài nguyên lâu hơn và làm điểm lỗi database xuất hiện muộn. Một kiến trúc có chủ đích có thể quy định phạm vi đọc rộng hơn, nhưng cần nắm rõ số truy vấn, giao dịch và trách nhiệm đóng tài nguyên.
+Keeping a session open until response rendering can cause queries to fire at the UI layer, hold resources longer, and make database errors appear late. An intentional architecture can define a broader read scope, provided query counts, transactions, and resource-closing responsibilities are well understood.
 
-Trong phần lớn service truy vấn có hợp đồng phản hồi rõ, cách dễ kiểm soát là kết thúc việc lấy dữ liệu ở service. Đừng để controller, template, serializer hoặc tác vụ log trở thành nơi ngầm quyết định dữ liệu nào phải nạp.
+In most query services with a clear response contract, the easiest path to control is finishing data retrieval in the service. Do not let controllers, templates, serializers, or logging tasks implicitly decide what data must be loaded.
 
-Nếu phản hồi quá lớn để nạp hết vào bộ nhớ, thiết kế streaming/chunking hoặc Cursor với phạm vi tài nguyên tường minh. Không trả một con trỏ đọc chưa tiêu thụ sau khi đã đóng session rồi kỳ vọng nó hoạt động như một danh sách hoàn chỉnh.
+If a response is too large to load entirely into memory, design streaming/chunking or a `Cursor` with an explicit resource scope. Do not return an unconsumed read cursor after closing the session expecting it to behave like a complete list.
 
-Đóng session đúng hạn và trả dữ liệu đã hoàn tất là hai việc bổ sung nhau. Không cần hy sinh việc đóng tài nguyên để che một hợp đồng lazy chưa rõ.
+Closing sessions on time and returning completed data complement each other. Do not sacrifice resource cleanup to mask an unclear lazy contract.
 
-## 12. Kiểm chứng ranh giới dữ liệu và thời điểm truy vấn
+## 12. Verifying data boundaries and query timing
 
-Một mục tiêu kiểm chứng hữu ích là: sau khi service trả DTO, việc đọc hoặc serialize DTO không tạo thêm SQL.
+A useful verification goal is: after the service returns a DTO, reading or serializing the DTO produces no additional SQL.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Raw Mapper bị gọi sau close trong fixture kiểm thử | Phát hiện việc dùng proxy ngoài phạm vi |
-| Chỉ đọc trường scalar đã có | Không nạp quan hệ ngoài ý muốn theo cấu hình đã chọn |
-| Truy cập customer trong service | SQL quan hệ chạy tại phạm vi đọc được quản lý |
-| Serialize OrderResponse sau service | Không phát sinh truy vấn mới |
-| Không có customer phù hợp | DTO biểu diễn null hoặc trạng thái thay thế theo hợp đồng |
-| Logger/debugger đụng đồ thị lazy | Nhận biết các trigger làm thay đổi số truy vấn |
-| Danh sách nhiều bản ghi cha | Đếm truy vấn để phát hiện N+1 |
-| Chuyển sang thread khác | Không capture raw Mapper hoặc đồ thị chưa hoàn tất |
-| Dữ liệu bị đổi giữa đọc cha và con | Đáp ứng mức nhất quán mà sản phẩm yêu cầu |
-| Cache payload phản hồi | Không giữ proxy chưa tải hoặc tài nguyên persistence |
+| Raw Mapper called after close in a test fixture | Out-of-scope proxy usage is caught |
+| Reading only already-present scalar fields | Does not load unintended relations under the chosen config |
+| Accessing customer inside the service | Relation SQL runs within the managed read scope |
+| Serializing OrderResponse after service | No new queries are emitted |
+| No matching customer | DTO represents null or alternative state per contract |
+| Logger/debugger touches lazy graph | Triggers changing query counts are recognized |
+| List of many parent records | Count queries to detect N+1 |
+| Passing to another thread | Does not capture raw Mapper or incomplete graph |
+| Data modified between parent and child reads | Meets the consistency level the product requires |
+| Caching response payload | Does not store unloaded proxies or persistence resources |
 
-Không viết kiểm thử mặc định rằng mọi lazy access sau close đều phải ném cùng một exception; hành vi còn phụ thuộc cấu hình và khả năng mở executor mới. Thay vào đó, kiểm chứng hợp đồng ứng dụng: SQL diễn ra ở đâu, kết quả đã đầy đủ chưa và có truy vấn nào rò ra ngoài phạm vi service không.
+Do not write tests assuming every lazy access after close must throw the same exception; behavior depends on configuration and ability to open a new executor. Instead, verify the application contract: where SQL runs, whether results are complete, and whether any query leaks outside service scope.
 
-Mock Mapper không tái hiện được proxy lazy hay ngữ cảnh session. Cần dùng cấu hình MyBatis thực tế, kiểm soát cache và quan sát truy vấn theo đúng đường tích hợp đang dùng.
+Mocking a Mapper cannot reproduce lazy proxies or session context. Use a real MyBatis configuration, control caches, and observe queries along the actual integration path in use.
 
-Ranh giới nên rõ ở cả hai phía: proxy thực thi ở lại với cơ chế quản lý session của nó, còn dữ liệu đưa ra ngoài là dữ liệu đã được chuẩn bị cho nơi sử dụng. Cách tổ chức đó giúp MyBatis giữ quyền kiểm soát SQL mà ứng dụng không phụ thuộc các lần tải ngầm vượt khỏi vòng đời phiên.
+Boundaries should be clear on both sides: execution proxies stay with their session management mechanism, while data passed outward is already prepared for the consumer. Organizing things this way lets MyBatis keep control of SQL without the application depending on hidden loads beyond the session lifecycle.

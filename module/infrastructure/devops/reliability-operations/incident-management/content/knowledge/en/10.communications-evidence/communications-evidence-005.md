@@ -1,155 +1,155 @@
-# Lưu truy vấn, biểu đồ, log và dấu vết liên quan đến triệu chứng
+# Saving Queries, Charts, Logs, and Traces Related to Symptoms
 
-Khi một dịch vụ sản xuất xuất hiện lỗi, đội ứng phó có thể nhìn thấy hàng chục biểu đồ, hàng nghìn dòng log và các distributed trace khác nhau. Câu “HTTP 5xx tăng” chưa đủ để người nhận ca tiếp tục điều tra: tăng ở dịch vụ, route, vùng, phiên bản nào; trong cửa sổ thời gian nào; metric đo theo công thức nào; truy vấn và kết quả có còn mở lại được không? Một ảnh chụp mất trục hoặc liên kết dashboard để mặc định “Last 1 hour” có thể trở thành vô dụng vài giờ sau, dù lúc gửi nó trông rất thuyết phục.
+When a production service starts failing, the response team may face dozens of charts, thousands of log lines, and disparate distributed traces. Saying "HTTP 5xx is rising" is not enough for an incoming shift to continue investigating: which service, route, region, and version are affected; in which time window; by what formula is the metric calculated; and can the query and its results still be reopened later? An axis-less screenshot or a dashboard link defaulting to `"Last 1 hour"` can become useless a few hours later, even if it looked convincing when sent.
 
-Bài thuộc chương **Thông tin và bằng chứng** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun hướng tới năng lực phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; kết hợp truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Lưu lại **truy vấn, biểu đồ, log và trace có thể tái kiểm chứng** là cách nối quyết định trong sự cố với dữ kiện quan sát được, giúp người nhận ca tin tưởng thông tin và người hậu kiểm có thể tái dựng diễn biến.
+This lesson belongs to the **Communications and Evidence** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds capabilities in detection, impact classification, Incident Command organization, investigation, mitigation, and recovery verification, alongside emergency communications, blameless postmortems, runbook improvements, and response drills. Saving **re-verifiable queries, charts, logs, and traces** connects incident decisions to observable facts, helping incoming responders trust the data and postmortem reviewers reconstruct what happened.
 
-> **Nguyên tắc:** Một mục bằng chứng tốt luôn có **nguồn gốc + truy vấn/bộ lọc + cửa sổ thời gian UTC cố định + phương pháp đo/đơn vị + thời điểm thu thập + giới hạn diễn giải + quyền truy cập**. Bằng chứng giúp kiểm tra phát biểu; một tương quan hoặc một trace lỗi đơn lẻ chưa tự chứng minh nguyên nhân gốc.
+> **Principle:** A solid evidence entry always includes **source + query/filters + fixed UTC time window + measurement method/units + capture timestamp + interpretation limits + access permissions**. Evidence tests claims; a correlation or a single failing trace does not prove root cause on its own.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt dữ liệu gốc, truy vấn tái lập, kết quả tổng hợp, ảnh chụp biểu đồ, trích đoạn log và distributed trace.
-2. Tạo **evidence manifest** dùng mã bằng chứng nhất quán, mô tả triệu chứng, thời điểm, nguồn, phương pháp đo và người phụ trách.
-3. Ghi chính xác một truy vấn metric với time range, label/filter, aggregation, step, numerator/denominator và baseline.
-4. Lưu biểu đồ có trục, đơn vị, legend, timezone và chú thích thay đổi hệ thống để tránh diễn giải sai.
-5. Chọn log và trace đại diện, giữ correlation ID và sampling policy nhưng không làm lộ dữ liệu nhạy cảm.
-6. Đối chiếu metric–log–trace–deployment–synthetic để kiểm chứng triệu chứng và hiệu quả giảm thiểu.
-7. Bảo toàn bằng chứng khi nguồn thay đổi hoặc hết retention, đồng thời bàn giao được cho ca trực và postmortem không đổ lỗi.
+1. Distinguish primary source data, reproducible queries, aggregate results, chart snapshots, log excerpts, and distributed traces.
+2. Create an **evidence manifest** with consistent evidence IDs, describing symptoms, timestamps, sources, measurement methods, and owners.
+3. Accurately record a metric query with time range, labels/filters, aggregation, step, numerator/denominator, and baseline.
+4. Capture charts with axes, units, legend, timezone, and system-change annotations to prevent misinterpretation.
+5. Select representative logs and traces, preserving correlation IDs and sampling policies without exposing sensitive data.
+6. Cross-check metrics–logs–traces–deployments–synthetics to verify symptoms and mitigation effectiveness.
+7. Preserve evidence when sources change or retention expires, and hand it off cleanly to the next shift and blameless postmortem.
 
-## 2. “Lưu bằng chứng” thực chất là lưu những gì?
+## 2. What Does "Saving Evidence" Actually Mean?
 
-Trong sự cố, bằng chứng là thông tin có nguồn cụ thể giúp kiểm tra một nhận định như “checkout đang trả lỗi”, “rollback đã hoàn tất”, “một request timeout tại dependency” hay “luồng thanh toán đã phục hồi”. Bằng chứng quan sát không nhất thiết đồng nghĩa nguyên nhân đã được xác nhận.
+During an incident, evidence is source-backed information used to test a statement such as "checkout is returning errors," "rollback completed," "a request timed out at a dependency," or "the payment flow has recovered." Observational evidence does not automatically mean the cause is confirmed.
 
-| Nguồn | Trả lời câu hỏi chính | Thông tin cần lưu |
+| Source | Primary question answered | Information to retain |
 | --- | --- | --- |
-| **Metric/query** | Lỗi, latency, throughput, saturation thay đổi thế nào? | Metric, công thức, labels, cửa sổ UTC, step/aggregation, đơn vị và mẫu số |
-| **Dashboard/chart** | Xu hướng trước/trong/sau sự cố ra sao? | Panel link, query, khoảng hiển thị, trục, legend, timezone, snapshot |
-| **Log** | Request/job nào báo lỗi gì, ở đâu? | Truy vấn, event time, error type, service/version, correlation ID, sample/limit |
-| **Distributed trace** | Request đi qua thành phần nào, span nào lỗi/chậm? | Trace ID, span, start/duration, service, attributes liên quan, sampling |
-| **Alert** | Điều kiện cảnh báo kích hoạt và được giao khi nào? | Rule/alert ID, trigger window, triggered/sent/acknowledged timestamps |
-| **Deployment/change** | Bản nào được triển khai, cấu hình nào thay đổi? | Change ID, version, rollout scope, started/completed at và audit link |
-| **Synthetic/business check** | Người dùng có hoàn tất hành trình chính không? | Test run ID, vùng, assertions, kết quả, thời điểm và mẫu giao dịch |
-| **Customer report** | Người dùng gặp triệu chứng gì? | Ticket ID, người xác nhận, phạm vi/thời gian; link có phân quyền |
-| **Decision/action** | Ai quyết định và thực hiện thao tác nào? | Decision/action ID, owner, thời điểm, kết quả trước/sau |
+| **Metric/query** | How did errors, latency, throughput, or saturation change? | Metric, formula, labels, UTC window, step/aggregation, units, and denominator |
+| **Dashboard/chart** | What was the trend before/during/after the incident? | Panel link, query, display range, axes, legend, timezone, snapshot |
+| **Log** | Which requests/jobs reported what error and where? | Query, event time, error type, service/version, correlation ID, sample/limit |
+| **Distributed trace** | Which components did the request traverse, and which span failed/slowed? | Trace ID, span, start/duration, service, relevant attributes, sampling |
+| **Alert** | When did the alert condition trigger and get delivered? | Rule/alert ID, trigger window, triggered/sent/acknowledged timestamps |
+| **Deployment/change** | Which version was deployed, and what configuration changed? | Change ID, version, rollout scope, started/completed times, and audit link |
+| **Synthetic/business check** | Can users complete key journeys? | Test run ID, region, assertions, outcome, timestamp, and transaction sample |
+| **Customer report** | What symptoms are users encountering? | Ticket ID, confirmer, scope/time; access-controlled link |
+| **Decision/action** | Who decided and executed which operation? | Decision/action ID, owner, timestamp, pre/post outcomes |
 
-Ví dụ, một dashboard 5xx có thể xác nhận lỗi HTTP tăng ở một route; một trace xác nhận một request cụ thể timeout ở bước gọi thanh toán. Không nên suy “mọi lỗi đều do provider” chỉ từ trace đó. Cũng không nên suy “19% người dùng thất bại” từ metric “19% request trả 5xx”, vì một người có thể gửi nhiều request hoặc bị retry.
+For example, a 5xx dashboard can confirm elevated HTTP errors on a route; a trace confirms a specific request timed out on a payment call. Do not conclude "all errors come from the provider" from that trace alone. Equally, do not infer "19% of users failed" from "19% of requests returned 5xx," because a single user can send multiple requests or trigger retries.
 
-### 2.1. Bốn lớp cần quản lý riêng
+### 2.1. Four Layers to Manage Separately
 
-1. **Nguồn gốc (*source of record*):** metric trong monitoring backend, log trong log store, trace trong tracing backend, job trong deploy system. Đây là dữ liệu có phương thức truy cập và retention riêng.
-2. **Truy vấn tái lập:** cú pháp hoặc URL chứa bộ lọc, giá trị các biến panel, cửa sổ thời gian tuyệt đối, đơn vị, bước lấy mẫu.
-3. **Snapshot/export được phép lưu:** ảnh hoặc tập kết quả đã ghi rõ thời gian tạo, phạm vi và cách xử lý dữ liệu nhạy cảm; hữu ích khi nguồn hết TTL hoặc dashboard được chỉnh sửa.
-4. **Evidence manifest tại tài liệu sự cố:** chỉ mục có mã `E01`, `E02`… dẫn đến nguồn và snapshot, gắn với timeline, decision log và action tracker.
+1. **Source of record:** metrics in the monitoring backend, logs in the log store, traces in the tracing backend, jobs in the deploy system. These have their own access controls and retention.
+2. **Reproducible query:** syntax or URL containing filters, resolved panel variable values, absolute time window, units, and sampling step.
+3. **Permitted snapshot/export:** an image or result set noting creation time, scope, and sensitive-data handling; helpful when sources expire or dashboards are edited.
+4. **Evidence manifest in the incident document:** an index using IDs `E01`, `E02`… pointing to sources and snapshots, cross-linked to the timeline, decision log, and action tracker.
 
-Tài liệu sự cố trung tâm đóng vai trò **chỉ mục điều phối**, không thay thế hệ thống lưu log/trace. Nếu bằng chứng nhạy cảm, giữ bản gốc ở kho đúng quyền và chỉ lưu tham chiếu an toàn trong tài liệu.
+The central incident document acts as a **coordination index**, not a replacement for log/trace storage systems. If evidence is sensitive, keep originals in appropriately permissioned storage and store only safe references in the document.
 
-### 2.2. Ba thời điểm dễ bị nhầm
+### 2.2. Three Easily Confused Timestamps
 
-- **Event time:** lúc request lỗi, alert condition xảy ra hoặc deployment hoàn tất.
-- **Captured at:** lúc kỹ sư thực sự chạy truy vấn, xem trace hoặc chụp ảnh.
-- **Recorded at:** lúc Scribe thêm bằng chứng vào incident document.
+- **Event time:** when the request failed, alert condition occurred, or deployment completed.
+- **Captured at:** when the engineer actually ran the query, inspected the trace, or took the screenshot.
+- **Recorded at:** when the Scribe added the evidence to the incident document.
 
-Log của một request phát sinh 14:04 UTC có thể được tìm thấy lúc 14:12 và được ghi vào tài liệu lúc 14:14. Cả ba mốc đều hợp lệ. Đừng ghi “14:12 request bắt đầu lỗi” chỉ vì lúc đó mới thấy log. Dùng ngày giờ với offset, ưu tiên ISO 8601 UTC như `2026-10-14T14:04:13Z`.
+Logs of a request at 14:04 UTC might be found at 14:12 and recorded in the document at 14:14. All three milestones are valid. Never write "14:12 errors started" just because the logs were seen then. Use date-times with offsets, preferring ISO 8601 UTC such as `2026-10-14T14:04:13Z`.
 
-## 3. Vì sao chỉ giữ URL hoặc screenshot là chưa đủ?
+## 3. Why Keeping Only a URL or Screenshot Is Not Enough
 
-Giả sử On-call SRE gửi “checkout lỗi 20%” kèm URL dashboard đang mặc định `Last 1 hour`. Sau ba giờ, người nhận ca mở link và thấy một đoạn thời gian hoàn toàn khác, vì biểu đồ chỉ luôn hiển thị một giờ gần nhất. Một số dashboard còn lấy region từ session người xem, thay đổi múi giờ theo trình duyệt hoặc thay đổi query khi phiên bản panel được cập nhật.
+Suppose an On-call SRE sends "checkout errors 20%" with a dashboard URL defaulting to `Last 1 hour`. Three hours later, the incoming responder opens the link and sees a completely different time slice because the chart always shows the trailing hour. Some dashboards also inherit region from the viewer's session, convert timezones to the browser's local time, or alter queries when panel definitions update.
 
-Những rủi ro khác:
+Other risks include:
 
-- Query có biến như `$service`, `$region` nhưng không giữ giá trị đã dùng lúc chụp.
-- Khung giờ bị chuyển từ UTC sang local time; sự cố qua nửa đêm hoặc DST bị đọc sai.
-- Dashboard tự giảm độ phân giải khi xem thời gian dài, khiến spike ngắn bị biến mất.
-- Retention xóa log/trace hoặc bucket metric chi tiết trước postmortem.
-- Panel thay đổi nguồn dữ liệu, công thức hoặc aggregation sau sự cố.
-- Signed URL/token hết hạn; link có quyền của người gửi nhưng ca sau không mở được.
-- Ảnh bị cắt mất trục Y, đơn vị, legend, timestamp hoặc bộ lọc.
+- Queries containing variables like `$service`, `$region` without saving the values active at capture time.
+- Time windows shifted from UTC to local time; incidents crossing midnight or DST get misread.
+- Dashboards downsampling resolution over longer ranges, hiding brief spikes.
+- Retention purging detailed logs, traces, or metric buckets before the postmortem.
+- Panels changing data sources, formulas, or aggregations post-incident.
+- Expiring signed URLs/tokens; links accessible to the sender fail for the next shift.
+- Screenshots cropped without Y-axis, units, legend, timestamps, or filters.
 
-Bản ghi tốt hơn:
+A better record reads:
 
-> **E04 — Tỷ lệ HTTP 5xx checkout vùng Singapore:** cửa sổ `2026-10-14T14:08:00Z` đến `2026-10-14T14:13:00Z`; scope `env=prod, service=checkout-api, region=sg, route=/checkout`; truy vấn Q01 tính 5xx/total request bằng counter increase trong 5 phút; số liệu minh họa khoảng 19% trên 25.000 request. Captured lúc `14:13:30Z`. Giữ query đầy đủ, permalink thời gian tuyệt đối, snapshot S01 có trục và legend. Chưa biết tỷ lệ người dùng riêng biệt thất bại và chưa biết nguyên nhân gốc.
+> **E04 — Singapore checkout HTTP 5xx rate:** window `2026-10-14T14:08:00Z` to `2026-10-14T14:13:00Z`; scope `env=prod, service=checkout-api, region=sg, route=/checkout`; query Q01 computes 5xx/total requests via 5-minute counter increase; illustrative reading ~19% across 25,000 requests. Captured at `14:13:30Z`. Retained full query, absolute-time permalink, and snapshot S01 with axes and legend. Unique affected user rate and root cause remain unknown.
 
-Mốc và số liệu trong ví dụ là **giả định phục vụ học**, không phải dữ liệu sản xuất.
+Timestamps and figures in this example are **hypothetical for learning**, not production data.
 
-## 4. Thiết kế Evidence ID và manifest có thể kiểm tra
+## 4. Designing an Auditable Evidence ID and Manifest
 
-Một mục bằng chứng nên có các trường sau:
+An evidence entry should contain the following fields:
 
-| Trường | Nội dung ghi | Ví dụ |
+| Field | What to record | Example |
 | --- | --- | --- |
-| `incident_id`, `evidence_id` | Định danh duy nhất, ổn định | `INC-20261014-031 / E04` |
+| `incident_id`, `evidence_id` | Unique, stable identifier | `INC-20261014-031 / E04` |
 | `type` | Metric, chart, log, trace, alert, deploy, synthetic… | `METRIC_QUERY` |
-| `question` | Câu hỏi cần được kiểm tra | “Checkout 5xx vùng sg tăng bao nhiêu?” |
-| `finding` | Điều nguồn thực sự hiển thị | “5xx khoảng 19% request trong 5 phút” |
-| `scope` | Env, service, route, region, version, tenant nếu phù hợp | `prod/checkout-api/sg//checkout` |
-| `event_window_utc` | Khoảng thời gian sự kiện | 14:08–14:13 UTC ngày 14/10/2026 |
-| `captured_at_utc` | Lúc chạy truy vấn/chụp | `2026-10-14T14:13:30Z` |
-| `recorded_at_utc` | Lúc nhập manifest | `2026-10-14T14:14:15Z` |
-| `source_ref` | Nguồn dữ liệu, link/query ID | Dashboard với range cố định + Q01 |
-| `query_and_filters` | Cú pháp nguyên vẹn, biến panel đã resolve | PromQL, labels và time range |
-| `measurement` | Unit, aggregation, sample, denominator, step | %, 4.750/25.000 request, 5 phút |
-| `confidence_limits` | Độ tin cậy và giới hạn | “Metric xác nhận trong scope; không đo unique users” |
-| `owner` | Người lưu/xác minh | On-call SRE |
-| `storage_and_access` | Nơi lưu, quyền, retention | Observability backend, snapshot nội bộ |
-| `related_ids` | Tham chiếu timeline, hypothesis, decision/action | `T07, H01, D02, A03` |
+| `question` | Question being checked | "How much did sg checkout 5xx rise?" |
+| `finding` | What the source actually displays | "5xx ~19% of requests over 5 minutes" |
+| `scope` | Env, service, route, region, version, tenant if relevant | `prod/checkout-api/sg//checkout` |
+| `event_window_utc` | Event time span | 14:08–14:13 UTC on 2026-10-14 |
+| `captured_at_utc` | When query was run / snapshot taken | `2026-10-14T14:13:30Z` |
+| `recorded_at_utc` | When entered into manifest | `2026-10-14T14:14:15Z` |
+| `source_ref` | Data source, link/query ID | Dashboard with fixed range + Q01 |
+| `query_and_filters` | Verbatim query, resolved panel variables | PromQL, labels, and time range |
+| `measurement` | Unit, aggregation, sample, denominator, step | %, 4,750/25,000 requests, 5 min |
+| `confidence_limits` | Confidence and limitations | "Metric confirmed in scope; does not measure unique users" |
+| `owner` | Collector / verifier | On-call SRE |
+| `storage_and_access` | Storage location, permissions, retention | Observability backend, internal snapshot |
+| `related_ids` | Cross-references to timeline, hypotheses, decisions/actions | `T07, H01, D02, A03` |
 
-Một số hệ thống cung cấp trường `source_recorded_at` hoặc `ingested_at`. Nếu dữ liệu có độ trễ, giữ thêm hai mốc này để tránh xếp sai thứ tự. Thời điểm “event time” từ metric bucket chỉ có độ phân giải theo cửa sổ, không thể coi chính xác tới mili giây.
+Some systems expose `source_recorded_at` or `ingested_at`. If data experiences lag, retain those two timestamps as well to avoid misordering. An "event time" from a metric bucket only has window-level resolution and cannot be treated as millisecond-exact.
 
-### 4.1. Khi không có dữ liệu chính xác
+### 4.1. When Exact Data Is Unavailable
 
-Một báo cáo từ Support có thể được ghi:
+A report from Support can be logged as:
 
-> “E07 — Support báo có người dùng checkout thất bại trong khoảng 14:05–14:12 UTC. Phạm vi và thời điểm chính xác chưa được đối chiếu transaction logs. Trạng thái: `REPORTED`; owner Payments SME; ticket T-114 nằm trong hệ thống có phân quyền, hẹn cập nhật lúc 14:30 UTC.”
+> "E07 — Support reports users failing checkout around 14:05–14:12 UTC. Exact scope and timing not yet cross-checked against transaction logs. Status: `REPORTED`; owner Payments SME; ticket T-114 resides in restricted system, next update due 14:30 UTC."
 
-Giữ `REPORTED` khác `CONFIRMED_BY_TELEMETRY`. Khi đối chiếu xong, lưu dòng cập nhật/đính chính và căn cứ; không tự điền con số hay thời điểm do người trực nhớ lại.
+Keep `REPORTED` distinct from `CONFIRMED_BY_TELEMETRY`. Once cross-checked, log an update/correction entry with basis; never fill in numbers or timestamps from responder memory.
 
-## 5. Quy trình thu thập từ triệu chứng tới hậu kiểm
+## 5. Collection Workflow from Symptom to Postmortem
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện triệu chứng, mở Incident ID"] --> B["Xác định service, scope, cửa sổ UTC"]
-    B --> C["Lưu query và nguồn metric, log, trace, alert, deploy"]
-    C --> D["Gắn Evidence ID, captured_at, owner, quyền"]
-    D --> E["Điều tra và chọn biện pháp giảm thiểu"]
-    E --> F["Đo trước, trong, sau bằng cùng cách đo"]
-    F --> G["Đối chiếu telemetry và trải nghiệm người dùng"]
-    G --> H{"Đủ căn cứ xác nhận phục hồi?"}
-    H -- "Chưa" --> I["Ghi điều chưa biết, thu thêm bằng chứng"]
+    A["Detect symptom, open Incident ID"] --> B["Define service, scope, UTC window"]
+    B --> C["Save queries and metric, log, trace, alert, deploy sources"]
+    C --> D["Assign Evidence ID, captured_at, owner, permissions"]
+    D --> E["Investigate and choose mitigation"]
+    E --> F["Measure before, during, after with same method"]
+    F --> G["Correlate telemetry and user experience"]
+    G --> H{"Enough evidence to confirm recovery?"}
+    H -- "No" --> I["Record unknowns, collect more evidence"]
     I --> F
-    H -- "Có" --> J["IC xác nhận trạng thái, truyền thông và bàn giao"]
-    J --> K["Bảo toàn gói bằng chứng cho postmortem"]
+    H -- "Yes" --> J["IC confirms status, communicates, hands off"]
+    J --> K["Preserve evidence package for postmortem"]
 ~~~
 
-### 5.1. Ngay khi sự cố được khai báo
+### 5.1. Immediately Upon Incident Declaration
 
-Scribe và các owner cần ghi **scope** và **thời gian UTC** đang điều tra. Nên lưu baseline trước sự cố, hiện trạng trong sự cố, rule alert, thay đổi deployment gần đây, các log lỗi điển hình và một số trace tương quan; đồng thời ghi nguồn nào **chưa có**.
+The Scribe and owners must record the **scope** and **UTC time window** under investigation. Save pre-incident baselines, current incident state, alert rules, recent deployment changes, representative error logs, and correlated traces—while also recording which sources are **unavailable**.
 
-Khi lỗi đang ảnh hưởng nghiêm trọng, việc cứu hệ thống không phải dừng lại để chụp toàn bộ log. IC có thể phân công Scribe/SME thu thập song song hoặc bổ sung hồi cứu có mốc rõ ràng. Tránh để thao tác giảm thiểu làm mất những dấu vết vốn dễ biến mất trước khi có ai lưu.
+When errors cause severe impact, system recovery must not pause to capture every log. The IC can assign the Scribe/SME to collect in parallel or backfill retrospectively with clear timestamps. Avoid letting mitigation steps destroy ephemeral traces before anyone captures them.
 
-### 5.2. Trước và sau quyết định giảm thiểu
+### 5.2. Before and After Mitigation Decisions
 
-Với rollback, failover, chuyển traffic hoặc thay rate limit:
+For rollbacks, failovers, traffic shifts, or rate-limit changes:
 
-1. Ghi quyết định, người chốt, action owner, `started_at` và `completed_at` tách biệt.
-2. Giữ **cùng query, bộ lọc, aggregation và đơn vị** trước/sau; nếu scope thay đổi thì nêu rõ.
-3. Đo SLI, độ trễ, throughput/số request, synthetic và hàng đợi tồn đọng.
-4. Theo dõi đủ cửa sổ ổn định theo SLO/runbook; không coi job hoàn tất là dịch vụ đã khôi phục.
-5. Ghi phiên bản query nếu buộc phải sửa công thức; không bí mật thay cả hai phía so sánh.
-6. Dẫn Evidence ID tới decision/action để người nhận ca hiểu vì sao đội đổi hướng.
+1. Record decision, approver, action owner, `started_at`, and `completed_at` separately.
+2. Keep the **same query, filters, aggregation, and units** before and after; if scope changes, state it explicitly.
+3. Measure SLIs, latency, throughput/request counts, synthetics, and queue backlogs.
+4. Observe an adequate stability window per SLO/runbook; never treat job completion as service recovery.
+5. Version the query if formulas must be modified; never silently alter only one side of a comparison.
+6. Link Evidence IDs to decisions/actions so incoming shifts understand why the team pivoted.
 
-Nếu hành động không giúp giảm lỗi, ghi lại cả bằng chứng **không ủng hộ** giả thuyết ban đầu. Không xóa nó để câu chuyện “đúng” hơn.
+If an action fails to reduce errors, keep the evidence that **contradicts** the initial hypothesis. Never delete unfavorable data to make the postmortem look neat.
 
-### 5.3. Khi kết thúc hoặc bàn giao
+### 5.3. At Closure or Handoff
 
-Kiểm tra link còn mở được với quyền của người nhận, nêu nguồn sắp hết retention, lưu bản snapshot/export **được phép** vào kho phù hợp, và cập nhật owner cho các việc còn mở. Ghi rõ bằng chứng đã mất hoặc chưa thể xác nhận, không dùng trí nhớ để thay dữ liệu gốc. Postmortem sẽ dựa trên manifest cùng timeline, decision log và thông tin nhận biết tại từng thời điểm.
+Verify links open with the recipient's permissions, flag sources nearing retention expiry, save **permitted** snapshots/exports into appropriate storage, and update owners for open items. Explicitly note lost or unconfirmed evidence rather than relying on memory. Postmortems depend on the manifest alongside the timeline, decision log, and point-in-time awareness.
 
-## 6. Lưu truy vấn metric sao cho thực sự tái lập
+## 6. Saving Metric Queries So They Are Truly Reproducible
 
-### 6.1. Ví dụ PromQL: tỷ lệ 5xx của checkout
+### 6.1. PromQL Example: Checkout 5xx Rate
 
-Giả sử ứng dụng xuất counter `http_requests_total` có labels `service`, `env`, `region`, `route`, `status`. Truy vấn mẫu tính phần trăm phản hồi 5xx trên tất cả phản hồi của route checkout trong cửa sổ 5 phút:
+Suppose the application emits counter `http_requests_total` with labels `service`, `env`, `region`, `route`, `status`. Sample query computing the percentage of 5xx responses out of all checkout route responses in a 5-minute window:
 
 ~~~promql
 100 *
@@ -177,20 +177,20 @@ sum(
 )
 ~~~
 
-Đối với Q01, ghi thời điểm đánh giá `2026-10-14T14:13:00Z`; query nhìn cửa sổ 14:08–14:13 UTC. Trong dữ liệu giả định, khoảng **4.750 phản hồi lỗi / 25.000 request = 19%**. Truy vấn PromQL thực tế có thể trả ước lượng khác đôi chút tùy scrape interval, counter reset và các mẫu sẵn có; đừng làm tròn số rồi nói đó là dữ liệu chính xác tuyệt đối.
+For Q01, record the evaluation timestamp `2026-10-14T14:13:00Z`; the query inspects the 14:08–14:13 UTC window. In the hypothetical data, roughly **4,750 error responses / 25,000 requests = 19%**. Real PromQL queries can return slightly different estimates depending on scrape intervals, counter resets, and available samples; do not round numbers and present them as exact counts.
 
-Phải lưu các chú thích:
+Always save these caveats:
 
-- Metric/labels chỉ là ví dụ; tên thực tế tùy instrumentation.
-- Tỷ lệ **HTTP request** không phải tỷ lệ **người dùng hoặc giao dịch thanh toán** thất bại.
-- Retry có thể làm một giao dịch tạo nhiều request.
-- Nếu denominator bằng 0 hoặc metric thiếu dữ liệu, tỷ lệ không xác định; không tự ép thành “0% lỗi”.
-- Nếu status labels ghi `5xx` theo dạng khác, phải sửa expression cho đúng.
-- Time range của dashboard và evaluation timestamp có thể khác: cùng query `[5m]` chạy ở thời điểm khác sẽ trả cửa sổ khác.
+- Metric/label names are examples; actual names depend on instrumentation.
+- **HTTP request** rate is not **failed user or payment transaction** rate.
+- Retries can make one transaction generate multiple requests.
+- If the denominator is 0 or metrics are missing, the rate is undefined; never force it to `"0% errors"`.
+- If status labels format `5xx` differently, adjust the expression accordingly.
+- Dashboard range and evaluation timestamp can differ: running the same `[5m]` query at another timestamp evaluates a different window.
 
-### 6.2. Ví dụ đo độ trễ p95
+### 6.2. Example Measuring p95 Latency
 
-Với **classic histogram** có bucket tính bằng giây:
+For a **classic histogram** with buckets in seconds:
 
 ~~~promql
 histogram_quantile(
@@ -208,59 +208,59 @@ histogram_quantile(
 )
 ~~~
 
-Kết quả có đơn vị **giây**. Ghi rõ đây là p95 ước tính từ histogram buckets, không phải thời gian mọi request đều trải qua; nếu hệ thống dùng native histogram hoặc tên metric khác, cú pháp sẽ thay đổi. Giữ cùng scope và khoảng thời gian khi so sánh trước/sau rollback.
+The result is in **seconds**. Explicitly note this is an estimated p95 from histogram buckets, not the latency every request experiences; if the system uses native histograms or different metric names, syntax changes. Maintain identical scope and window when comparing pre/post-rollback.
 
-### 6.3. Baseline, trong sự cố, sau giảm thiểu
+### 6.3. Baseline, During Incident, Post-Mitigation
 
-| Cửa sổ ví dụ UTC | Mục đích | Cần so sánh thêm |
+| Example UTC window | Purpose | Additional comparisons needed |
 | --- | --- | --- |
-| 13:45–13:55 | Mức bình thường trước khi lỗi tăng | Request count, traffic pattern, route/region |
-| 14:08–14:13 | Mức lỗi ngay trước quyết định | 5xx numerator/denominator, p95, business success |
-| 14:24–14:34 | Mức lỗi và độ ổn định sau giảm thiểu | Cùng query, synthetic, queue/backlog |
+| 13:45–13:55 | Normal level prior to error increase | Request count, traffic pattern, route/region |
+| 14:08–14:13 | Error level immediately prior to decision | 5xx numerator/denominator, p95, business success |
+| 14:24–14:34 | Error level and stability post-mitigation | Identical query, synthetics, queue/backlog |
 
-Khi failover chuyển lưu lượng từ vùng sg sang jp, việc 5xx ở sg giảm có thể chỉ nghĩa lưu lượng đã rời sg. Phải kiểm tra **vùng đích, tổng request, tỷ lệ giao dịch thành công** và rủi ro mới. Tỷ lệ lỗi nhỏ trên mẫu vài request có độ tin cậy thực dụng khác tỷ lệ lỗi nhỏ trên hàng chục nghìn request.
+When failover shifts traffic from sg to jp, sg 5xx dropping might only mean traffic left sg. Check **destination region, total requests, transaction success rate**, and new risks. A low error rate over a handful of requests carries very different practical weight than over tens of thousands of requests.
 
-### 6.4. Lưu query và link song song
+### 6.4. Saving Queries and Links Together
 
-- **Permalink có absolute time range:** tiện mở nhanh nếu hệ thống còn dữ liệu và link không chứa token nhạy cảm.
-- **Cú pháp truy vấn được lưu:** giúp tái dựng khi panel hoặc datasource được sửa; ghi time range, datasource, label filters, step/interval, aggregation và các biến đã resolve.
-- **Snapshot có chú thích:** giữ kết quả hiển thị ở một thời điểm, hỗ trợ postmortem khi retention đã xóa dữ liệu chi tiết.
+- **Permalink with absolute time range:** convenient for quick access while data persists and the link holds no sensitive tokens.
+- **Saved query text:** enables reconstruction if panels or datasources change; record time range, datasource, label filters, step/interval, aggregation, and resolved variables.
+- **Annotated snapshot:** preserves displayed results at a point in time, supporting postmortems after retention purges detailed data.
 
-Một link động “Last 1 hour” đơn lẻ không đủ; một screenshot mất trục cũng không đủ. Nên lưu cả query lẫn snapshot khi dữ liệu quan trọng và chính sách cho phép.
+A dynamic `"Last 1 hour"` link alone is insufficient; an axis-less screenshot alone is also insufficient. Save both query and snapshot when data is critical and policy allows.
 
-## 7. Biểu đồ: chụp đúng ngữ cảnh, tránh đánh lừa thị giác
+## 7. Charts: Capturing Proper Context and Avoiding Visual Misleading
 
-Ảnh biểu đồ cần cho người khác biết nó đo gì mà không phải hỏi người chụp:
+A chart image should let others see what it measures without asking the person who took it:
 
-| Thành phần | Phải thể hiện |
+| Element | Must display |
 | --- | --- |
-| Tiêu đề | Metric và phạm vi: “HTTP 5xx / total request, checkout, prod, sg” |
-| Trục thời gian | Ngày, từ/đến tuyệt đối, múi giờ UTC hoặc offset rõ ràng |
-| Trục giá trị | %, requests/s, ms, seconds, items… và thang Y |
-| Legend | Service, route, region, version, nhóm traffic |
-| Bộ lọc | Datasource, biến panel, aggregation, query version |
-| Độ phân giải | Step, bucket, smoothing/downsampling |
-| Mốc sự kiện | Deploy, rollback, failover có nguồn và timestamp |
-| Metadata | Captured_at, người chụp, link nguồn và snapshot ID |
+| Title | Metric and scope: "HTTP 5xx / total requests, checkout, prod, sg" |
+| Time axis | Date, absolute start/end, explicit UTC or offset |
+| Value axis | %, requests/s, ms, seconds, items… and Y scale |
+| Legend | Service, route, region, version, traffic cohort |
+| Filters | Datasource, panel variables, aggregation, query version |
+| Resolution | Step, bucket, smoothing/downsampling |
+| Event markers | Deploy, rollback, failover with source and timestamp |
+| Metadata | Captured_at, capturer, source link, and snapshot ID |
 
-Các lỗi dễ gặp:
+Common mistakes:
 
-- Trục Y bắt đầu 18% thay vì 0%, khiến biến động 18–21% nhìn như gấp đôi.
-- Biểu đồ tổng hợp che sự cố ở một route hoặc một vùng nhỏ.
-- Downsampling làm mất spike dưới một phút.
-- Chỉ số về 0 vì traffic giảm gần bằng 0, nhưng lại được kết luận “hệ thống khỏe”.
-- Annotation “rollback 14:18” được hiểu thành bằng chứng rollback **gây** hồi phục.
-- Cùng màu line nhưng dashboard tự đổi legend hoặc biến region theo session.
+- Y-axis starting at 18% instead of 0%, making an 18–21% shift look doubled.
+- Aggregated chart hiding an outage in one route or small region.
+- Downsampling smoothing away sub-minute spikes.
+- Metric dropping to 0 because traffic fell near 0, misread as "system healthy."
+- Annotation `"rollback 14:18"` interpreted as proof rollback **caused** recovery.
+- Identical line colors while dashboard alters legends or session-based region variables.
 
-Một biểu đồ tốt nên kèm **số request, tỷ lệ lỗi và latency**, phân đoạn theo phạm vi cần thiết. Nếu có nghi ngờ dữ liệu bị thiếu, ghi **NO DATA/đang xác minh** thay vì vẽ nối hoặc thay bằng số 0 mà không giải thích.
+Good charts accompany **request volume, error rate, and latency**, segmented by relevant scope. When missing data is suspected, mark **NO DATA / verifying** rather than interpolating lines or substituting zero without explanation.
 
-## 8. Lưu log: truy vấn, phân bố lỗi và ví dụ đại diện
+## 8. Saving Logs: Queries, Error Breakdowns, and Representative Examples
 
-Log cho biết error code, exception, retry, instance, phiên bản, correlation ID. Nhưng log dễ rất lớn và có thể chứa token, cookie, request body, email, số điện thoại, dữ liệu tài chính hoặc thông tin khách hàng. Do vậy, cần **truy vấn có thể tái lập** và kho có quyền phù hợp, không dán nguyên khối log lên tài liệu chia sẻ rộng.
+Logs reveal error codes, exceptions, retries, instances, versions, and correlation IDs. Yet logs quickly grow huge and can contain tokens, cookies, request bodies, emails, phone numbers, financial data, or customer details. Therefore, keep **reproducible queries** and access-controlled storage—do not paste raw log blocks onto broadly shared pages.
 
-### 8.1. Mẫu truy vấn log có phạm vi
+### 8.1. Scoped Log Query Example
 
-Một cú pháp SQL minh họa (cần chỉnh cho đúng backend thực tế):
+An illustrative SQL syntax (adapt to your actual backend):
 
 ~~~sql
 SELECT
@@ -282,60 +282,59 @@ ORDER BY event_time_utc ASC
 LIMIT 200;
 ~~~
 
-Khi lưu mục log, ghi nguồn/table/index, timestamp được lọc là **event time** hay **ingestion time**, timezone, scope, error type, cách sort, giới hạn trả về, tổng số match và sampling. `LIMIT 200` chỉ lấy 200 bản ghi đầu theo thứ tự, không phải mẫu ngẫu nhiên đại diện cho mọi lỗi. Nếu phải lấy một mẫu, ghi cách chọn và lý do.
+When saving a log entry, note the source/table/index, whether the filtered timestamp is **event time** or **ingestion time**, timezone, scope, error types, sort order, return limit, total match count, and sampling. `LIMIT 200` fetches only the first 200 ordered rows, not a random representative sample of all errors. When sampling, document selection method and rationale.
 
-### 8.2. Chọn log giúp trả lời một câu hỏi
+### 8.2. Selecting Logs That Answer a Specific Question
 
-Thay vì lưu hàng chục nghìn dòng, hãy:
+Instead of saving tens of thousands of lines:
 
-1. Xem phân bố lỗi theo `error_type`, status code, service/version/instance.
-2. Chọn một số lỗi tiêu biểu cho **từng cụm triệu chứng**.
-3. Chọn thêm request **thành công cùng cửa sổ** để so sánh.
-4. Dùng request/trace/correlation ID để mở lại đường đi của request trong tracing.
-5. Ghi nguồn và giới hạn mẫu để tránh suy một trường hợp riêng thành tỷ lệ của toàn incident.
+1. View error distribution by `error_type`, status code, service/version/instance.
+2. Pick a few representative errors for **each symptom cluster**.
+3. Also pick **successful requests from the same window** for comparison.
+4. Use request/trace/correlation IDs to trace the request path in tracing tools.
+5. Note source and sample limits to avoid extrapolating one case to the whole incident.
 
-Ví dụ bảng so sánh:
+Example comparison table:
 
-| Góc nhìn | Trước giảm thiểu | Sau giảm thiểu | Cần kiểm tra |
+| Perspective | Pre-mitigation | Post-mitigation | Check needed |
 | --- | --- | --- | --- |
-| Error type | Timeout từ payment dependency | Timeout còn hay giảm? | Có chuyển sang lỗi khác không? |
-| Service/version | Gateway v4.8.2 | Gateway v4.8.1 | Bản cũ đã chạy trên mọi instance mục tiêu chưa? |
-| Retry count | Retry trên request lỗi | Retry sau thay đổi | Có retry storm hoặc giao dịch trùng không? |
-| Correlation ID | Request lỗi E05 | Request thành công/không thành công E06 | Có thể mở trace tương ứng? |
+| Error type | Timeout from payment dependency | Timeouts still present or reduced? | Did it shift to another error type? |
+| Service/version | Gateway v4.8.2 | Gateway v4.8.1 | Is old version running on all target instances? |
+| Retry count | Retries on failed requests | Retries after change | Any retry storm or duplicate transactions? |
+| Correlation ID | Failed request E05 | Successful/failed request E06 | Can the corresponding trace be opened? |
 
-### 8.3. Không thấy log chưa có nghĩa không có lỗi
+### 8.3. Seeing No Logs Does Not Mean No Errors
 
-Truy vấn không trả kết quả có thể do log level thấp, collector bị nghẽn, index sai, time range sai, sampling/drop log, retention đã xóa dữ liệu, hoặc request lỗi trước khi tới ứng dụng. Kiểm tra collector health, metric, edge logs, tracing và thời gian ingest trước khi kết luận “service không có lỗi”. Lưu khoảng trống quan sát với owner kiểm tra.
+An empty log query can stem from low log levels, collector congestion, wrong index, wrong time range, log sampling/dropping, retention expiry, or requests failing before reaching the app. Check collector health, metrics, edge logs, tracing, and ingestion lag before concluding "service has no errors." Record observability gaps with an assigned owner to check.
 
-### 8.4. Bảo vệ dữ liệu nhạy cảm trong log
+### 8.4. Protecting Sensitive Data in Logs
 
-Không đưa token, cookie, password, private key, request/response body chứa PII hoặc dữ liệu thanh toán vào incident document rộng quyền. Với dữ liệu cần giữ phục vụ điều tra, dùng kho có access control, redaction/masking và retention phù hợp. Không tự coi một mã định danh khách hàng đã được băm là hoàn toàn vô danh nếu vẫn có khả năng liên kết lại với cá nhân.
+Never place tokens, cookies, passwords, private keys, or request/response bodies with PII or payment data into broad-access incident documents. For data needed during investigation, use storage with access control, redaction/masking, and proper retention. Never treat a hashed customer identifier as fully anonymous if it can still be linked back to an individual.
 
+## 9. Saving Distributed Traces and Linking Symptoms
 
-## 9. Lưu distributed trace và liên kết triệu chứng
+**Distributed tracing** follows a request across gateways, applications, dependent services, and synchronous or asynchronous tasks. A trace typically contains multiple spans with start times, durations, statuses, and context attributes. It is invaluable for locating where a request spent time or which step threw an error.
 
-**Distributed tracing** giúp theo một request qua gateway, ứng dụng, service phụ thuộc và các tác vụ đồng bộ hoặc bất đồng bộ. Một trace thường có nhiều span với mốc bắt đầu, duration, trạng thái và thuộc tính ngữ cảnh. Nó rất hữu ích khi cần biết request mất thời gian ở đâu hoặc bước nào báo lỗi.
+### 9.1. Fields to Retain for a Trace
 
-### 9.1. Những trường cần giữ cho một trace
-
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `trace_id` | Định danh đường đi của một request qua các span |
-| `span_id` / parent-child | Xác định span lỗi và quan hệ gọi giữa các thành phần |
-| Service, operation | Tên dịch vụ và bước thực thi |
-| Start/end/duration | Đo vị trí chậm, đối chiếu trình tự và clock skew |
-| Span status, error | Biết thành phần nào trả mã lỗi, timeout hoặc exception |
-| Environment, region, version | So sánh request theo môi trường/cấu hình |
-| Sampling policy | Biết khả năng trace bị thiếu hoặc mẫu lệch về lỗi |
-| Correlation/request ID | Tìm log tương ứng, nối telemetry từ nhiều nguồn |
-| Link/tracing backend | Mở trace, xem đầy đủ span khi còn retention |
+| `trace_id` | Identifies a request's path across spans |
+| `span_id` / parent-child | Pinpoints failing spans and caller–callee relationships |
+| Service, operation | Service name and execution step |
+| Start/end/duration | Measures latency location, verifies ordering and clock skew |
+| Span status, error | Shows which component returned an error code, timeout, or exception |
+| Environment, region, version | Compares requests across environments/configs |
+| Sampling policy | Reveals potential missing traces or error-biased sampling |
+| Correlation/request ID | Finds matching logs, stitches multi-source telemetry |
+| Tracing backend link | Opens trace to inspect full spans while retention lasts |
 
-Nếu một span gọi bên ngoài không xuất hiện, điều đó có thể do propagation lỗi, instrumentation chưa đầy đủ, sampling hoặc phía phụ thuộc không cung cấp trace; **không tự kết luận lời gọi ấy không xảy ra**.
+If an outbound call span is missing, it may be due to broken context propagation, incomplete instrumentation, sampling, or an uninstrumented dependency; **never conclude the call did not happen**.
 
-### 9.2. Trace minh họa
+### 9.2. Illustrative Trace
 
 ~~~text
-trace_id: 7f2c...ab91     (ID đã rút gọn, chỉ minh họa)
+trace_id: 7f2c...ab91     (truncated ID, illustrative only)
 time:     2026-10-14T14:10:12.000Z
 route:    POST /checkout
 region:   sg
@@ -348,110 +347,110 @@ gateway.receive          0 - 860 ms   OK
 gateway.respond        842 - 860 ms   HTTP 503
 ~~~
 
-Kết luận **đủ căn cứ trong phạm vi trace** là: “Request mẫu trả 503 sau khi span `payments.authorize` timeout”. Chưa thể kết luận nhà cung cấp thanh toán bị lỗi gốc. Timeout còn có thể xuất phát từ DNS, mạng, pool kết nối phía client, retry, giới hạn tài nguyên hoặc cấu hình timeout.
+The conclusion **supported within the trace's scope** is: "The sample request returned 503 after span `payments.authorize` timed out." One cannot yet conclude the payment provider itself has the root bug. Timeouts can also stem from DNS, networking, client connection pools, retries, resource limits, or timeout configuration.
 
-### 9.3. Chọn mẫu trace có chủ đích
+### 9.3. Purposeful Trace Sampling
 
-Để giảm thiên kiến chọn mẫu, nên giữ:
+To reduce sampling bias, keep:
 
-- Vài trace lỗi **cùng loại** để kiểm tra tính lặp lại.
-- Trace lỗi **khác loại** nếu tỷ lệ lỗi có nhiều cụm.
-- Trace **thành công cùng cửa sổ** để so sánh đường đi.
-- Trace **trước và sau** giảm thiểu trong cùng route/vùng nếu dữ liệu cho phép.
-- Trace **độ trễ cao** nhưng vẫn thành công để phân biệt chậm với lỗi.
-- Chính sách sampling của tracing backend, phần trăm sample nếu biết, và giới hạn khả năng đại diện.
+- Several failed traces **of the same type** to check repeatability.
+- Failed traces **of different types** if errors fall into multiple clusters.
+- **Successful traces from the same window** to compare paths.
+- Traces **before and after** mitigation on the same route/region if data permits.
+- **High-latency yet successful** traces to distinguish slowness from errors.
+- Tracing backend sampling policy, sample percentage if known, and representativeness limits.
 
-Nếu hệ thống dùng tail-based sampling ưu tiên request lỗi, tỷ lệ trace lỗi không tương đương tỷ lệ request lỗi trong thực tế. Không lấy “80% trace bị lỗi” để báo “80% người dùng bị ảnh hưởng” nếu không có thiết kế đo thích hợp.
+If the system uses tail-based sampling biased toward failed requests, the share of failing traces does not match the real-world failure rate. Never turn "80% of sampled traces failed" into "80% of users are impacted" without proper measurement design.
 
-### 9.4. Kết nối biểu đồ tới trace và log
+### 9.4. Connecting Charts to Traces and Logs
 
-Một luồng điều tra có thể là:
+An investigation flow might look like:
 
-> E04 metric cho thấy 5xx của `/checkout` tăng ở `region=sg` → chọn trace lỗi trong khoảng 14:08–14:13 UTC → xem span `payments.authorize` timeout → tra log theo `trace_id` để biết mã lỗi và version → so sánh trace thành công cùng điều kiện → đối chiếu release job và metric theo version.
+> E04 metric shows `/checkout` 5xx rising in `region=sg` → pick failed traces in 14:08–14:13 UTC → observe `payments.authorize` span timing out → query logs by `trace_id` for error code and version → compare successful traces under the same conditions → cross-check release jobs and per-version metrics.
 
-Mỗi bước bổ sung ngữ cảnh cho bước trước. Nếu trace và log mâu thuẫn về thời gian, kiểm tra **clock skew**, timezone, event vs ingestion time và sự đầy đủ của instrumentation. Không “sửa” timestamp để hợp giả thuyết nếu chưa có bằng chứng đo độ lệch.
+Each step adds context to the previous one. If traces and logs conflict on timestamps, check **clock skew**, timezones, event vs. ingestion time, and instrumentation completeness. Never "adjust" timestamps to fit a hypothesis without measured skew evidence.
 
-## 10. Đối chiếu nhiều nguồn mà không biến suy đoán thành nguyên nhân
+## 10. Cross-Checking Multiple Sources Without Turning Speculation Into Cause
 
-Khi ứng phó, cần tách ba câu hỏi:
+During response, keep three questions distinct:
 
-1. **Triệu chứng có thật không và đang nặng đến đâu?** Metric, synthetic và báo cáo người dùng giúp đo tác động.
-2. **Triệu chứng biểu hiện thế nào trong hệ thống?** Log, trace, alert, saturation metrics giúp chỉ ra bước lỗi, phân bố và cơ chế có thể.
-3. **Vì sao xảy ra?** Cần kết nối bằng chứng nhân quả, kiểm tra giả thuyết thay thế và hiểu những yếu tố góp phần.
+1. **Is the symptom real and how severe is it?** Metrics, synthetics, and user reports measure impact.
+2. **How does the symptom manifest in the system?** Logs, traces, alerts, and saturation metrics reveal failing steps, distribution, and candidate mechanisms.
+3. **Why did it happen?** Requires linking causal evidence, testing alternative hypotheses, and understanding contributing factors.
 
-| Phát biểu | Bằng chứng có thể hỗ trợ | Giới hạn phải giữ |
+| Claim | Supporting evidence | Limit to maintain |
 | --- | --- | --- |
-| “5xx tăng trong checkout” | Metric counter với công thức và time range; log theo mã lỗi | Chỉ đúng phạm vi request/route/vùng đo được |
-| “Một số request timeout ở payment call” | Trace và log có correlation ID | Không có nghĩa tất cả request hoặc provider đều lỗi |
-| “Lỗi xuất hiện sau deploy” | Event time của release + dữ liệu lỗi được chuẩn hóa UTC | Thứ tự thời gian không tự chứng minh nhân quả |
-| “Rollback hoàn tất” | Deployment job, version trên instance mục tiêu | Không đồng nghĩa dịch vụ phục hồi |
-| “Biện pháp giảm lỗi” | SLI và business success trước/sau cùng scope, synthetic | Cần xem thay đổi đồng thời như traffic, failover, autoscaling |
-| “Đã khôi phục theo runbook” | 5xx, latency, throughput, synthetic, backlog và người xác nhận | Không tự động kết luận nguyên nhân gốc đã biết |
+| "5xx rose in checkout" | Counter metric with formula and time range; logs by error code | Applies only to measured requests/routes/regions |
+| "Some requests timed out on payment call" | Traces and logs with correlation IDs | Does not mean every request or the provider itself is failing |
+| "Errors appeared after deploy" | Release event time + UTC-normalized error data | Temporal order does not prove causation |
+| "Rollback completed" | Deployment job, version on target instances | Does not mean service recovered |
+| "Mitigation reduced errors" | Pre/post SLI and business success in same scope, synthetics | Check concurrent shifts like traffic, failover, autoscaling |
+| "Recovered per runbook" | 5xx, latency, throughput, synthetics, backlog, and confirmer | Does not automatically mean root cause is known |
 
-### 10.1. Giữ bằng chứng phản bác
+### 10.1. Preserving Refuting Evidence
 
-Giả sử IC chọn rollback vì lỗi tăng sau deploy. Đến lúc job rollback xong, 5xx vẫn cao. Đây là một bằng chứng làm yếu giả thuyết “chỉ phiên bản mới gây ra lỗi”. Cần giữ link metric cùng cửa sổ sau rollback và update hypothesis log. Không nên xóa kết quả không thuận lợi để hậu kiểm trông như mọi quyết định đều theo một đường thẳng.
+Suppose the IC chose rollback because errors rose after deploy. Once the rollback job completes, 5xx remains high. This evidence weakens the hypothesis "only the new version caused errors." Keep the post-rollback metric link across the same window and update the hypothesis log. Never delete unfavorable results to make the postmortem read like a straight line.
 
-Một cách ghi:
+Example entry:
 
-> “E09 — Sau rollback về v4.8.1, trong cửa sổ 14:18–14:22 UTC, tỷ lệ 5xx vẫn ở mức cao theo query Q01. Trạng thái: xác nhận trong scope quan sát; chưa đủ kết luận rollback không liên quan mọi cơ chế. H01 chuyển từ OPEN sang WEAKENED. Owner: Technical Lead.”
+> "E09 — Post-rollback to v4.8.1, in 14:18–14:22 UTC, 5xx rate remains elevated per query Q01. Status: confirmed within observed scope; insufficient to conclude rollback is unrelated to all mechanisms. H01 moved from OPEN to WEAKENED. Owner: Technical Lead."
 
-Nếu kết quả sau đó cải thiện, vẫn cần kiểm tra dependency, tải, các thay đổi cùng thời điểm và phạm vi đã chuyển lưu lượng.
+Even if metrics later improve, still check dependencies, load, concurrent changes, and where traffic was shifted.
 
-### 10.2. Cách ghi phát biểu có trách nhiệm
+### 10.2. Writing Responsible Statements
 
-**Không nên:**
+**Avoid:**
 
-> “Bằng chứng rõ ràng provider P làm sập checkout; deploy gần thời điểm sự cố.”
+> "Evidence clearly shows provider P crashed checkout; deploy happened nearby."
 
-**Nên:**
+**Prefer:**
 
-> “Metric E04 xác nhận 5xx checkout vùng sg tăng ở cửa sổ 14:08–14:13 UTC. Trace E05 của một request lỗi ghi nhận timeout trên span gọi provider P. Release job E01 cho thấy bản v4.8.2 đã được triển khai lúc 14:02 UTC. Đội đang kiểm tra H01 (thay đổi version), H02 (đường gọi dependency) và H03 (saturation), chưa xác nhận nguyên nhân gốc.”
+> "Metric E04 confirms sg checkout 5xx increased in 14:08–14:13 UTC. Sample failed trace E05 shows timeout on span calling provider P. Release job E01 shows v4.8.2 deployed at 14:02 UTC. Team is testing H01 (version change), H02 (dependency call path), and H03 (saturation); root cause unconfirmed."
 
-Kiểu viết này đủ rõ để IC phân công kiểm tra và đưa ra quyết định giảm tác động, đồng thời không biến tương quan thành kết luận.
+This phrasing is clear enough for the IC to assign checks and take mitigation decisions without turning correlation into a conclusion.
 
-## 11. Tình huống xuyên suốt: bộ bằng chứng cho checkout 5xx
+## 11. End-to-End Scenario: Evidence Package for Checkout 5xx
 
-Tình huống sau **hoàn toàn giả định để học**. Checkout API chạy ở Singapore gặp lỗi tăng trong ngày 14/10/2026. Đội mở `INC-20261014-031`, chỉ định Incident Commander, Scribe, On-call SRE và Payments SME.
+The following scenario is **entirely hypothetical for learning**. The Checkout API in Singapore sees elevated errors on 2026-10-14. The team opens `INC-20261014-031`, assigning Incident Commander, Scribe, On-call SRE, and Payments SME.
 
-### 11.1. Timeline có liên kết Evidence ID
+### 11.1. Timeline Linked with Evidence IDs
 
-| Event time UTC | Sự kiện/quan sát | Bằng chứng cần lưu | Điều không được tự suy ra |
+| Event time UTC | Event/observation | Evidence to save | What must not be inferred |
 | --- | --- | --- | --- |
-| 14:02 | Gateway v4.8.2 được deploy hoàn tất | **E01**: job ID, version, instance/region scope | Deploy là root cause |
-| Khoảng 14:05 | Metric ghi nhận 5xx bắt đầu tăng | **E02**: query chart theo bucket phút, time range | Thời điểm ảnh hưởng chính xác đến giây |
-| 14:08 | Alert condition kích hoạt | **E03**: alert ID, rule, trigger/sent timestamp | Alert time = impact start |
-| 14:10 | IC khai báo SEV-2 tạm thời | **D01**, timeline và E02 | Severity thể hiện độ chắc chắn về nguyên nhân |
-| 14:13 | 5xx của checkout khoảng 19% trong 5 phút | **E04**: Q01, ~4.750/25.000 request, snapshot S01 | 19% khách hàng duy nhất bị ảnh hưởng |
-| 14:14 | SME mở trace mẫu có timeout | **E05**: trace ID/span, sampling, log correlation | Provider P chắc chắn lỗi từ phía họ |
-| 14:16 | Tra log theo route và version | **E06**: query, số match, mẫu đại diện | Đã điều tra tất cả lỗi |
-| 14:18 | Rollback từ v4.8.2 hoàn tất | **E07**: deploy job và target version | Dịch vụ đã phục hồi |
-| 14:24 | Metric bắt đầu trở về ngưỡng mục tiêu | **E08**: query cùng scope với E04 | Đã ổn định hoàn toàn |
-| 14:34 | Duy trì ngưỡng kiểm tra 10 phút, synthetic checkout thành công | **E09**: metric, test run, backlog | Root cause được xác nhận |
-| 14:37 | IC chốt kết thúc ứng phó chủ động | **D03** với E08–E09 | Mọi follow-up đã xong |
+| 14:02 | Gateway v4.8.2 deploy completed | **E01**: job ID, version, instance/region scope | Deploy is root cause |
+| ~14:05 | Metric records 5xx starting to rise | **E02**: 1-min bucket chart query, time range | Impact start time accurate to the second |
+| 14:08 | Alert condition triggers | **E03**: alert ID, rule, triggered/sent timestamps | Alert time = impact start |
+| 14:10 | IC declares provisional SEV-2 | **D01**, timeline, and E02 | Severity expresses causal certainty |
+| 14:13 | Checkout 5xx ~19% over 5 minutes | **E04**: Q01, ~4,750/25,000 requests, snapshot S01 | 19% of unique customers affected |
+| 14:14 | SME opens sample trace with timeout | **E05**: trace ID/span, sampling, log correlation | Provider P is definitely faulty on their side |
+| 14:16 | Log query by route and version | **E06**: query, match count, representative samples | All error types investigated |
+| 14:18 | Rollback from v4.8.2 completes | **E07**: deploy job and target version | Service has recovered |
+| 14:24 | Metrics begin returning to target threshold | **E08**: query with identical scope to E04 | Completely stabilized |
+| 14:34 | Held verification threshold 10 min, synthetic checkout passed | **E09**: metric, test run, backlog | Root cause confirmed |
+| 14:37 | IC closes active response | **D03** with E08–E09 | All follow-ups finished |
 
-Trong thực tế, event time của trace E05 có thể là 14:10:12 nhưng trace chỉ được SME **tìm thấy lúc 14:14**. Lưu hai trường riêng để hậu kiểm không tưởng đội đã biết thông tin đó ngay từ 14:10.
+In reality, trace E05's event time might be 14:10:12 yet the SME only **found it at 14:14**. Keep those two timestamps distinct so the postmortem does not think the team knew that data at 14:10.
 
-### 11.2. Ba cửa sổ chỉ số có thể đối chiếu
+### 11.2. Three Comparable Metric Windows
 
-| Cửa sổ UTC | Chỉ số minh họa | Cách hiểu đúng |
+| UTC window | Illustrative metrics | Proper interpretation |
 | --- | --- | --- |
-| 13:45–13:55 | 5xx khoảng 0,5%, traffic bình thường | Baseline có phạm vi tương đương |
-| 14:08–14:13 | 5xx khoảng 19% trên 25.000 request | Đã xác nhận triệu chứng request lỗi cao |
-| 14:24–14:34 | 5xx khoảng 0,8%; synthetic xanh, traffic còn đủ | Chỉ số phục hồi theo điều kiện giả định; kiểm tra backlog trước khi chốt |
+| 13:45–13:55 | 5xx ~0.5%, normal traffic | Comparable baseline |
+| 14:08–14:13 | 5xx ~19% across 25,000 requests | Confirmed elevated failed-request symptom |
+| 14:24–14:34 | 5xx ~0.8%; synthetics green, adequate traffic | Recovery metrics under hypothetical criteria; check backlog before closing |
 
-Các tỷ lệ này **không phải SLO chung**. Khi áp dụng, dùng ngưỡng/runbook của tổ chức và ghi số mẫu thật. Thời điểm hoàn tất rollback 14:18 không được thay thế thời điểm bắt đầu vùng ổn định 14:24 hay mốc IC xác nhận 14:37.
+These percentages are **not universal SLOs**. In practice, apply organizational thresholds/runbooks and record actual sample counts. Rollback completion at 14:18 must not replace stability-window start at 14:24 or IC confirmation at 14:37.
 
-### 11.3. Bản ghi E04 theo dạng YAML
+### 11.3. E04 Record in YAML Format
 
-Mẫu có thể đặt ngay trong tài liệu sự cố hoặc xuất từ nền tảng quản lý incident. Các chuỗi như `SOURCE_LINK` là placeholder cần điền bằng giá trị đã được kiểm tra trong hệ thống thực.
+Templates can sit directly in the incident document or be exported from an incident platform. Strings like `SOURCE_LINK` are placeholders to replace with verified values in real systems.
 
 ~~~yaml
 incident_id: INC-20261014-031
 evidence_id: E04
 type: METRIC_QUERY
-question: "Ty le HTTP 5xx checkout truoc khi giam thieu?"
-finding: "5xx xap xi 19% HTTP request trong cua so 5 phut"
+question: "Checkout HTTP 5xx rate before mitigation?"
+finding: "5xx approximately 19% of HTTP requests in 5-minute window"
 scope:
   env: prod
   service: checkout-api
@@ -466,21 +465,21 @@ recorded_at_utc: "2026-10-14T14:14:15Z"
 source:
   system: "Internal metrics backend"
   query_id: Q01
-  query_text_ref: "PromQL o muc 6.1"
+  query_text_ref: "PromQL in section 6.1"
   dashboard_permalink: SOURCE_LINK_WITH_ABSOLUTE_RANGE
 snapshot:
   id: S01
   location: INTERNAL_ACCESS_CONTROLLED_STORAGE
 measurement:
-  numerator: "Xap xi 4750 HTTP responses 5xx"
-  denominator: "Xap xi 25000 total HTTP responses"
+  numerator: "Approximately 4750 HTTP 5xx responses"
+  denominator: "Approximately 25000 total HTTP responses"
   unit: percent
   aggregation: "increase(counter[5m])"
 confidence: CONFIRMED_IN_SOURCE
 limitations:
-  - "Tinh tren request, khong do unique users"
-  - "Scrape interval/counter reset co the lam so dem xap xi"
-  - "Chua chung minh nguyen nhan"
+  - "Calculated per request, does not measure unique users"
+  - "Scrape interval/counter resets may make counts approximate"
+  - "Does not prove causation"
 owner_role: On-call SRE
 related:
   timeline_ids: [T06]
@@ -489,137 +488,137 @@ related:
 access: INTERNAL_ONLY
 ~~~
 
-Bản ghi này cố tình tách **nội dung truy vấn** (Q01), **snapshot** (S01) và **dòng bằng chứng** (E04). Nếu panel mất dữ liệu do retention, snapshot và query vẫn giúp giải thích số đo đã sử dụng, với điều kiện snapshot được lưu có quyền phù hợp.
+This record intentionally separates **query text** (Q01), **snapshot** (S01), and **evidence entry** (E04). If the panel loses granular data due to retention, the snapshot and query still explain the measurement used, provided the snapshot is stored with proper permissions.
 
-### 11.4. Bảng đối chiếu chứng cứ
+### 11.4. Evidence Cross-Check Table
 
-| ID | Khẳng định được hỗ trợ | Điều chưa đủ chứng minh |
+| ID | Supported claim | What remains unproven |
 | --- | --- | --- |
-| E01 | Job deploy đã áp dụng version theo phạm vi báo cáo | Version mới gây lỗi |
-| E04 | 5xx của request checkout ở sg tăng trong cửa sổ đã đo | 19% người dùng thất bại, mọi vùng đều lỗi |
-| E05 | Trace mẫu timeout ở `payments.authorize` | Lỗi phía provider P là root cause |
-| E06 | Log được truy vấn cho nhóm lỗi trong thời gian xác định | Không có loại lỗi khác, mẫu đại diện toàn bộ |
-| E07 | Rollback triển khai hoàn tất | Người dùng khôi phục ngay |
-| E08/E09 | Chỉ số và synthetic đáp ứng tiêu chí mô phỏng | Toàn bộ hệ quả tồn đọng đã xử lý nếu chưa đối soát |
+| E01 | Deploy job applied version within reported scope | New version caused errors |
+| E04 | sg checkout request 5xx rose in measured window | 19% of users failed, all regions failing |
+| E05 | Sample trace timed out at `payments.authorize` | Bug at provider P is root cause |
+| E06 | Logs queried for error cluster in defined window | No other error types exist; sample represents all errors |
+| E07 | Rollback deployment completed | Users recovered immediately |
+| E08/E09 | Metrics and synthetics met simulation criteria | All lingering fallout resolved if backlog unchecked |
 
-Khi chuyển từ `MITIGATING` sang `MONITORING` hoặc `RESOLVED`, IC cần xem **E08/E09 và các phép kiểm tra nghiệp vụ**, không chỉ E07. Các câu hỏi root cause tiếp tục được xử lý trong postmortem với bằng chứng còn hạn chế.
+When transitioning from `MITIGATING` to `MONITORING` or `RESOLVED`, the IC must review **E08/E09 and business checks**, not just E07. Remaining root cause questions continue into the postmortem with documented evidence limits.
 
-## 12. Mẫu evidence manifest để dùng lại
+## 12. Reusable Evidence Manifest Template
 
-Mẫu Markdown ngắn cho một mục chứng cứ:
+Short Markdown template for an evidence item:
 
 ~~~markdown
-### E<NN> — <triệu chứng / câu hỏi>
-- **Loại:** METRIC / CHART / LOG / TRACE / ALERT / DEPLOY / SYNTHETIC
-- **Tình trạng:** CONFIRMED_IN_SOURCE / REPORTED / PROVISIONAL / DISPUTED
-- **Nguồn gốc:** <backend + project/index + link đã kiểm tra>
-- **Query nguyên văn:** <PromQL, SQL, LogQL hoặc query ID/version>
+### E<NN> — <symptom / question>
+- **Type:** METRIC / CHART / LOG / TRACE / ALERT / DEPLOY / SYNTHETIC
+- **Status:** CONFIRMED_IN_SOURCE / REPORTED / PROVISIONAL / DISPUTED
+- **Source:** <backend + project/index + verified link>
+- **Verbatim query:** <PromQL, SQL, LogQL, or query ID/version>
 - **Filter/scope:** <env, service, route, region, version, tags>
 - **Event window (UTC):** <YYYY-MM-DDTHH:mm:ssZ → ...>
-- **Captured at (UTC):** <thời gian chạy query/chụp>
-- **Recorded at (UTC):** <thời gian bổ sung vào incident document>
-- **Kết quả:** <giá trị có unit + numerator/denominator + step>
-- **Snapshot/export:** <link kho nội bộ được phân quyền nếu có>
-- **Giới hạn:** <sampling, mất dữ liệu, clock skew, chưa rõ nhân quả>
-- **Owner:** <người xác minh, thời hạn kiểm tra còn lại>
-- **Tham chiếu:** <T01, H02, D01, A03>
+- **Captured at (UTC):** <time query run/captured>
+- **Recorded at (UTC):** <time added to incident document>
+- **Result:** <value with unit + numerator/denominator + step>
+- **Snapshot/export:** <restricted internal storage link if any>
+- **Limitations:** <sampling, missing data, clock skew, causality unclear>
+- **Owner:** <verifier, remaining check deadline>
+- **References:** <T01, H02, D01, A03>
 ~~~
 
-Không cần đòi mọi trường trước khi điều phối khẩn cấp. Phút đầu có thể tạo một mục với câu hỏi, nguồn, time window và owner; hoàn thiện sampling, snapshot và các giới hạn khi đã có dữ liệu. Tuy nhiên, **không tự tạo link, số đo, owner hay mốc thời gian** chỉ để lấp biểu mẫu.
+Do not demand every field before emergency coordination. In the first minute, an entry only needs the question, source, time window, and owner; fill in sampling, snapshots, and limits once data arrives. However, **never fabricate links, numbers, owners, or timestamps** just to fill out the template.
 
-### 12.1. Bảng tóm tắt cho IC và người nhận ca
+### 12.1. Summary Table for IC and Incoming Shift
 
-| ID | Nguồn | Câu hỏi | Kết quả đã kiểm tra | Người phụ trách |
+| ID | Source | Question | Verified finding | Owner |
 | --- | --- | --- | --- | --- |
-| E04 | Dashboard + PromQL Q01 | 5xx bao nhiêu? | ~19% request trong 14:08–14:13 UTC | SRE |
-| E05 | Distributed trace | Request lỗi ở bước nào? | Một trace timeout tại payment span | Payments SME |
-| E06 | Log store | Timeout có lặp trên nhiều instance? | Đang thống kê, chưa kết luận | Technical Lead |
-| E07 | Deployment history | Rollback xong chưa? | Hoàn tất 14:18 UTC | Gateway Lead |
-| E09 | Metric + synthetic | Đã ổn định chưa? | Đạt tiêu chí ví dụ tới 14:34 UTC | Verification Owner |
+| E04 | Dashboard + PromQL Q01 | What is 5xx rate? | ~19% of requests in 14:08–14:13 UTC | SRE |
+| E05 | Distributed trace | Which step failed? | One trace timed out in payment span | Payments SME |
+| E06 | Log store | Are timeouts across many instances? | Aggregating, unconcluded | Technical Lead |
+| E07 | Deployment history | Is rollback complete? | Completed 14:18 UTC | Gateway Lead |
+| E09 | Metric + synthetic | Is it stable yet? | Met example criteria by 14:34 UTC | Verification Owner |
 
-Bảng tóm tắt giữ ít chữ để IC đọc nhanh, nhưng mọi kết luận phải trỏ tới mục chi tiết. Nếu E06 chưa có kết quả, ghi **đang kiểm tra**; không biến nó thành “đa số instance bị lỗi” từ cảm giác người xem log.
+Keep the summary table brief for rapid IC scanning, while pointing every conclusion to the detailed entry. If E06 has no results yet, write **checking**—never turn a log-viewer's hunch into "most instances failing."
 
-## 13. Quyền truy cập, retention và tính toàn vẹn
+## 13. Access Permissions, Retention, and Integrity
 
-Gói bằng chứng có giá trị khi người cần xem **thực sự mở được**, nhưng lưu càng nhiều không đồng nghĩa càng an toàn. Phân quyền, thời hạn giữ và cách redaction phải tuân thủ chính sách của tổ chức và phạm vi dữ liệu.
+An evidence package is useful only when authorized people **can actually open it**, yet keeping more is not automatically safer. Access controls, retention periods, and redaction must obey organizational policy and data classification.
 
-### 13.1. Những thông tin cần bảo vệ
+### 13.1. Information Requiring Protection
 
-Không đưa các nội dung sau vào trang chia sẻ rộng:
+Never put the following onto a broadly shared page:
 
-- Token, API key, mật khẩu, session cookie, private key, connection string chứa secret.
-- Raw request/response chứa email, số điện thoại, địa chỉ, thông tin thẻ/thanh toán hoặc dữ liệu cá nhân.
-- Link query chứa credential ở URL, signed URL có quyền rộng hoặc hết hạn mà không có biện pháp thay thế.
-- Trace attributes chứa thông tin khách hàng chưa được rà soát.
-- Danh sách người dùng/giao dịch bị ảnh hưởng khi có thể dùng thống kê tổng hợp và link phân quyền.
+- Tokens, API keys, passwords, session cookies, private keys, connection strings with secrets.
+- Raw requests/responses containing emails, phone numbers, addresses, card/payment info, or personal data.
+- Query links containing URL credentials, overly broad signed URLs, or expiring links without fallback.
+- Unreviewed trace attributes containing customer details.
+- Lists of affected users/transactions when aggregate statistics and restricted links suffice.
 
-Nếu bằng chứng nhạy cảm thật sự cần cho điều tra, lưu ở kho có quyền và audit trail thích hợp; chỉ để metadata hoặc link có kiểm soát trong manifest. Khi tạo bản redacted, nêu rõ bản nào đã xử lý và phần nào bị loại; không tuyên bố đã ẩn danh hoàn toàn nếu vẫn có cách tái định danh.
+If sensitive evidence is genuinely needed for investigation, keep it in storage with appropriate access controls and audit trails; place only metadata or controlled links in the manifest. When creating redacted copies, document which copy was sanitized and what was removed; never claim full anonymization if re-identification remains possible.
 
-### 13.2. Những điều làm mất khả năng tái kiểm chứng
+### 13.2. Things That Break Re-Verifiability
 
-| Rủi ro | Cách xử lý |
+| Risk | Handling |
 | --- | --- |
-| Logs/traces hết thời hạn lưu nóng | Xác định TTL; trích/export phần cần thiết **khi được phép**, ghi rõ phạm vi và thời điểm |
-| Metrics bị downsampling | Lưu step, bucket, aggregation và snapshot nếu cần độ phân giải ban đầu |
-| Dashboard/query được sửa | Lưu query nguyên văn và version; giữ ảnh kèm filter |
-| Link phụ thuộc phiên đăng nhập | Kiểm tra link với quyền của người nhận ca; không chia sẻ tài khoản |
-| Signed URL hết hạn | Giữ mã evidence và vị trí lưu có phân quyền, tạo lại link theo quy trình |
-| Export bị chỉnh trong khi làm sạch PII | Ghi bản raw/bản redacted, người tạo, thời gian và phương pháp |
-| Cần kiểm tra file không bị thay đổi | Lưu version/checksum/audit nếu quy trình yêu cầu; không tự nhận bảo đảm pháp lý |
-| Chính sách retention khác giữa hệ thống | Ghi từng nguồn giữ được tới khi nào, không tự mở rộng lưu dữ liệu nhạy cảm |
+| Hot retention expires for logs/traces | Identify TTL; extract/export needed subset **when permitted**, noting scope and timestamp |
+| Metrics get downsampled | Save step, bucket, aggregation, and snapshot if original resolution is needed |
+| Dashboards/queries get edited | Save verbatim query and version; keep chart with filters |
+| Links depend on login session | Test links under incoming shift's permissions; never share accounts |
+| Signed URLs expire | Keep evidence ID and restricted storage path; regenerate links per procedure |
+| Exports altered during PII scrubbing | Record raw/redacted copies, creator, timestamp, and method |
+| Need to verify file integrity | Save version/checksum/audit if required; do not claim legal chain-of-custody automatically |
+| Retention policies differ across systems | Record how long each source lasts; do not arbitrarily extend sensitive data storage |
 
-Giữ toàn bộ log một cách vô hạn có thể tăng rủi ro bảo mật và chi phí; manifest tốt giúp lưu **đủ phần có giá trị** và tìm lại nguồn gốc, trong giới hạn retention hợp lệ. Với yêu cầu chứng cứ đặc biệt của bộ phận bảo mật/pháp lý, thực hiện theo quy trình chuyên trách; một screenshot tự nó không tạo thành chuỗi bảo toàn chứng cứ có kiểm soát hoàn chỉnh.
+Keeping all logs indefinitely increases security risk and cost; a solid manifest preserves **just enough valuable evidence** and links back to primary sources within valid retention limits. For specialized security/legal evidence demands, follow dedicated procedures; a screenshot alone does not constitute a complete controlled chain of custody.
 
-## 14. Phân vai và cách bàn giao gói bằng chứng
+## 14. Roles and Handing Off the Evidence Package
 
-| Vai trò | Trách nhiệm với dữ kiện |
+| Role | Responsibility for factual data |
 | --- | --- |
-| **Incident Commander (IC)** | Xác định câu hỏi quan trọng, tiêu chí kiểm chứng, yêu cầu nguồn đủ tin cậy trước khi chốt trạng thái/truyền thông |
-| **Scribe** | Gắn Evidence ID, event/captured/recorded times, owner, link, giả định và giới hạn; nối với timeline/decision log |
-| **On-call SRE / Observability Owner** | Giữ query/dashboard, xác nhận scope, aggregation, số mẫu, time range, ingestion delay và retention |
-| **Technical Lead / SME** | Điều tra log/trace, correlation ID, kiểm tra các giả thuyết cạnh tranh và bằng chứng phản bác |
-| **Action Owner** | Ghi release/job/change ID, mốc thao tác và bằng chứng hiệu quả trước/sau |
-| **Verification Owner** | Đối chiếu SLI, synthetic, business success, backlog để xác nhận phục hồi |
-| **Communications Lead** | Dùng dữ kiện được xác nhận phù hợp đối tượng nhận; lưu nội dung và mốc gửi chính thức |
-| **Security/Privacy/Data Owner khi cần** | Xác nhận phân quyền, redaction, retention hoặc xử lý bằng chứng nhạy cảm |
+| **Incident Commander (IC)** | Identifies key questions, verification criteria, demands reliable sources before locking status/comms |
+| **Scribe** | Assigns Evidence IDs, event/captured/recorded times, owners, links, assumptions, and limits; links to timeline/decision log |
+| **On-call SRE / Observability Owner** | Maintains queries/dashboards, confirms scope, aggregation, sample size, time range, ingestion delay, and retention |
+| **Technical Lead / SME** | Investigates logs/traces, correlation IDs, tests competing hypotheses and refuting evidence |
+| **Action Owner** | Logs release/job/change IDs, execution timestamps, and pre/post effectiveness evidence |
+| **Verification Owner** | Cross-checks SLIs, synthetics, business success, and backlog to verify recovery |
+| **Communications Lead** | Uses confirmed facts suited to target audience; logs official sent content and timestamps |
+| **Security/Privacy/Data Owner as needed** | Confirms access controls, redaction, retention, or handling of sensitive evidence |
 
-Có thể kiêm nhiều vai trò trong sự cố nhỏ, nhưng mỗi bằng chứng quan trọng vẫn nên có **một owner đầu mối**. Người bàn giao cần chỉ ra mục nào đã kiểm tra, mục nào chỉ mới reported, nguồn nào có nguy cơ hết hạn và việc còn thiếu thuộc về ai.
+Roles can be combined in small incidents, yet each critical evidence item should have **one single-point owner**. The outgoing responder must flag which items are verified, which are merely reported, which sources risk expiring, and who owns remaining gaps.
 
-Một gói bàn giao đủ dùng:
+An adequate handoff package includes:
 
-1. Incident ID và link tài liệu chuẩn.
-2. Trạng thái/tác động hiện tại với **bằng chứng mới nhất** và thời gian UTC.
-3. Ba đến năm Evidence ID chính: metric triệu chứng, một log/trace quan trọng, bằng chứng thao tác và kiểm chứng phục hồi.
-4. Bảng giả thuyết còn mở và bằng chứng phản bác; owner, thời gian báo lại.
-5. Cảnh báo về quyền truy cập, retention, dữ liệu bị thiếu hoặc clock skew.
-6. Kênh liên lạc, mốc cập nhật tiếp theo và người xác nhận.
+1. Incident ID and canonical document link.
+2. Current status/impact with **latest evidence** and UTC timestamps.
+3. Three to five key Evidence IDs: symptom metric, one key log/trace, mitigation action evidence, and recovery verification.
+4. Open hypotheses table and refuting evidence; owners and report-back times.
+5. Warnings on access permissions, retention, missing data, or clock skew.
+6. Contact channels, next update time, and confirmer.
 
-Khi Communications Lead cần viết thông báo, nên trích **kết quả và phạm vi đã được IC xác nhận**, ví dụ: “Hệ thống checkout đang ghi nhận tỷ lệ lỗi tăng tại một khu vực; nhóm triển khai giảm thiểu và tiếp tục theo dõi.” Tránh công bố nguyên nhân chỉ vì một dashboard có annotation “deploy trước lỗi”.
+When the Communications Lead drafts an update, pull **IC-confirmed outcomes and scope**, e.g., "The checkout system is experiencing elevated error rates in one region; the team has deployed a mitigation and continues monitoring." Never announce a cause simply because a dashboard carries a `"deploy before error"` annotation.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Biểu hiện | Hậu quả | Cách sửa |
+| Symptom | Consequence | Fix |
 | --- | --- | --- |
-| Gửi link “Last 1 hour” | Ca sau thấy cửa sổ khác | Dùng absolute range và lưu query |
-| Chụp biểu đồ mất trục, đơn vị, legend | Không xác định được số đo | Chụp kèm context và metadata |
-| Query đổi aggregation trước/sau | So sánh sai mức tác động | Giữ query version, công thức và scope |
-| Có tỷ lệ lỗi nhưng thiếu mẫu số | Nhầm traffic thấp là phục hồi | Ghi numerator/denominator và RPS |
-| Một trace lỗi đại diện toàn sự cố | Kết luận cơ chế quá sớm | Chọn mẫu lỗi/thành công, ghi sampling |
-| Log giới hạn `LIMIT 100` được coi là toàn bộ | Bỏ sót các loại lỗi khác | Ghi tổng match, sampling, cách lấy mẫu |
-| Không thấy log nên nói “không có lỗi” | Bỏ qua mất telemetry | Kiểm tra collector, ingest, index và nguồn khác |
-| Screenshot chứa token/PII | Rò rỉ dữ liệu | Redact và dùng kho phân quyền |
-| Không giữ event/captured/recorded time | Dựng sai timeline | Ghi rõ từng mốc |
-| Không liên kết release/job | Không biết bản nào được áp dụng | Lưu change ID, version, phạm vi |
-| 5xx giảm sau failover | Có thể traffic bị chuyển đi hoặc drop | Đo cả nguồn/đích, request count, business success |
-| Xóa bằng chứng trái giả thuyết | Postmortem thiên lệch | Giữ cả dữ kiện hỗ trợ và phản bác |
-| Link hết quyền hoặc TTL đã xóa trace | Không thể kiểm chứng hậu kiểm | Kiểm tra quyền, retention, snapshot hợp lệ |
-| Đóng incident vì job rollback complete | Người dùng có thể vẫn lỗi | Đối chiếu synthetic, latency, SLI và tồn đọng |
+| Sending `"Last 1 hour"` link | Next shift sees a different window | Use absolute range and save query |
+| Capturing charts without axes, units, legend | Cannot determine what is measured | Capture with full context and metadata |
+| Changing query aggregation pre/post | Invalid impact comparison | Keep query version, formula, and scope fixed |
+| Reporting error rate without denominator | Low traffic mistaken for recovery | Record numerator/denominator and RPS |
+| Treating one failing trace as the whole incident | Concludes mechanism prematurely | Sample failed/successful traces, note sampling |
+| Treating `LIMIT 100` logs as everything | Misses other error clusters | Record total matches, sampling, selection method |
+| Seeing no logs and saying "no errors" | Misses lost telemetry | Check collector, ingest, index, and other sources |
+| Screenshot contains tokens/PII | Data leak | Redact and use access-controlled storage |
+| Failing to separate event/captured/recorded times | Builds wrong timeline | Record each milestone explicitly |
+| Failing to link release/job IDs | Unknown which build was applied | Save change ID, version, and scope |
+| 5xx drops after failover | Traffic may have shifted away or dropped | Measure source/destination, request count, business success |
+| Deleting evidence contradicting hypothesis | Biased postmortem | Retain both supporting and refuting data |
+| Links expire or TTL deletes traces | Cannot re-verify in postmortem | Check permissions, retention, permitted snapshots |
+| Closing incident because rollback job completed | Users may still be failing | Verify synthetics, latency, SLIs, and backlog |
 
-## 16. Bài tập thực hành: lập gói bằng chứng cho lỗi đăng nhập
+## 16. Hands-On Exercise: Building an Evidence Package for Login Errors
 
-### 16.1. Dữ kiện giả định
+### 16.1. Hypothetical Facts
 
-Trong sự cố `auth-service` ngày 14/10/2026, nhóm nhận:
+During an `auth-service` incident on 2026-10-14, the team receives:
 
 ~~~text
 09:00 UTC | Deploy bot: config auth-service cfg-17 applied.
@@ -633,29 +632,29 @@ Trong sự cố `auth-service` ngày 14/10/2026, nhóm nhận:
 09:22 UTC | SRE: 5xx still elevated in the following window.
 ~~~
 
-### 16.2. Nhiệm vụ
+### 16.2. Tasks
 
-1. Tạo ít nhất sáu mục E01–E06: deployment, metric, alert, log, trace và synthetic/business check; có ID, scope, owner và nguồn.
-2. Chỉ ra vì sao screenshot `Last 15m` không đủ để tái kiểm chứng; bổ sung absolute range, query, timezone, đơn vị và thời điểm chụp.
-3. Nêu ít nhất hai thông tin cần có để phân biệt **request lỗi** với **người dùng không đăng nhập được**.
-4. Xác định điều nào chỉ là giả thuyết: “cfg-17 gây lỗi”, “upstream bị hỏng”. Đề xuất kiểm tra có thể bác bỏ.
-5. Ghi bằng chứng hiệu quả rollback ở mốc 09:22. Có được xác nhận `RESOLVED` chỉ vì job hoàn tất lúc 09:19 không?
-6. Nêu những dữ liệu cần giữ nếu log store chỉ lưu được 24 giờ, tuân thủ quyền và retention của tổ chức.
+1. Create at least six entries E01–E06: deployment, metric, alert, log, trace, and synthetic/business check; include ID, scope, owner, and source.
+2. Explain why a `Last 15m` screenshot is insufficient for re-verification; add absolute range, query, timezone, unit, and capture timestamp.
+3. Name at least two pieces of data needed to separate **failed requests** from **users unable to log in**.
+4. Identify which statements are hypotheses only: "cfg-17 caused errors," "upstream is broken." Propose falsifying checks.
+5. Record post-rollback effectiveness evidence at 09:22. Can `RESOLVED` be declared solely because the job finished at 09:19?
+6. List what data should be retained if the log store only keeps 24 hours, respecting organizational permissions and retention.
 
-### 16.3. Đáp án gợi ý
+### 16.3. Suggested Answer Key
 
-| ID | Nguồn | Mục đích | Lưu ý |
+| ID | Source | Purpose | Notes |
 | --- | --- | --- | --- |
-| E01 | Deploy system | Ghi cfg-17, phạm vi, 09:00 UTC | Chỉ chứng minh thay đổi xảy ra |
-| E02 | Metrics/dashboard | Đo 5xx `/login` sg, baseline/trong/sau, mẫu số | Đề không cho tỷ lệ, ghi CHƯA XÁC NHẬN |
-| E03 | Alert | Rule và triggered_at 09:07 UTC | Alert time không tự động là impact start |
-| E04 | Logs | Timeout/error type theo route/version/time range | Chọn mẫu, ghi total match và giới hạn |
-| E05 | Tracing | Span upstream timeout; so với request thành công | Cần trace ID, sampling, correlation |
-| E06 | Synthetic/business | Login success rate và test luồng đăng nhập | Kiểm tra theo vùng, mốc và quyền |
-| E07 | Deploy rollback | Job cfg-17 → cfg-16, completed 09:19 UTC | Job hoàn tất khác khôi phục |
-| E08 | Metric sau rollback | 5xx vẫn cao ở cửa sổ sau thao tác | Là dữ kiện phản bác giả thuyết “rollback sẽ chữa ngay” |
+| E01 | Deploy system | Log cfg-17, scope, 09:00 UTC | Proves only that change occurred |
+| E02 | Metrics/dashboard | Measure `/login` sg 5xx, baseline/during/after, denominator | Prompt gives no percentage; write UNCONFIRMED |
+| E03 | Alert | Rule and triggered_at 09:07 UTC | Alert time is not automatically impact start |
+| E04 | Logs | Timeouts/error types by route/version/time range | Pick samples, record total matches and limits |
+| E05 | Tracing | Upstream timeout span; compare with successful requests | Need trace IDs, sampling, correlation |
+| E06 | Synthetic/business | Login success rate and login flow check | Verify by region, timestamp, and permissions |
+| E07 | Deploy rollback | Job cfg-17 → cfg-16, completed 09:19 UTC | Job complete differs from recovery |
+| E08 | Post-rollback metric | 5xx still high in post-action window | Refuting evidence against "rollback fixes immediately" |
 
-Một mục E02 chưa đủ dữ liệu phải ghi đúng sự thật:
+An incomplete E02 entry must reflect the truth accurately:
 
 ~~~yaml
 incident_id: INC-EXERCISE-AUTH
@@ -666,53 +665,53 @@ scope:
   region: sg
   route: /login
 event_window_utc:
-  from: CHUA_XAC_NHAN
-  to: CHUA_XAC_NHAN
+  from: UNCONFIRMED
+  to: UNCONFIRMED
 captured_at_utc: "2026-10-14T09:13:00Z"
-query: CAN_BO_SUNG_CU_PHAP_CHINH_XAC
-filter: CAN_XAC_NHAN_ENV_VERSION_STATUS
-value: CHUA_XAC_NHAN
-numerator: CHUA_XAC_NHAN
-denominator: CHUA_XAC_NHAN
-source_ref: CAN_THAY_LAST_15M_BANG_ABSOLUTE_RANGE
-snapshot_ref: CAN_LUU_SNAPSHOT_DUOC_PHAN_QUYEN
+query: NEEDS_EXACT_QUERY_SYNTAX
+filter: NEEDS_CONFIRMED_ENV_VERSION_STATUS
+value: UNCONFIRMED
+numerator: UNCONFIRMED
+denominator: UNCONFIRMED
+source_ref: REPLACE_LAST_15M_WITH_ABSOLUTE_RANGE
+snapshot_ref: STORE_IN_ACCESS_CONTROLLED_LOCATION
 confidence: PROVISIONAL
 limitations:
-  - "Last 15m thay doi theo thoi diem mo link"
-  - "Khong co query, sample count va time range co dinh"
+  - "Last 15m shifts depending on when the link is opened"
+  - "Missing query, sample count, and fixed time range"
 owner_role: On-call SRE
-next_action: "Lay query, range, don vi va volume request"
+next_action: "Retrieve query, range, unit, and request volume"
 ~~~
 
-Trong dữ kiện bài tập **không có số 5xx chính xác**, nên không được tự tạo tỷ lệ hoặc URL. `Captured_at=09:13` chỉ là lúc chụp, không phải lúc ảnh hưởng bắt đầu. Theo E08, rollback hoàn tất nhưng lỗi vẫn cao; IC cần kiểm tra và điều phối tiếp, chưa đủ căn cứ tuyên bố phục hồi.
+Because the exercise facts contain **no exact 5xx figure**, do not fabricate a percentage or URL. `Captured_at=09:13` is only when captured, not when impact started. Per E08, rollback finished yet errors remain high; the IC must continue checking and coordinating—insufficient basis to declare recovery.
 
-### 16.4. Tự đánh giá
+### 16.4. Self-Assessment
 
-Một bài thực hành đạt yêu cầu khi người nhận ca có thể:
+An exercise solution meets expectations when incoming responders can:
 
-- Mở lại metric và xác định **cùng** cửa sổ, scope, đơn vị và mẫu số.
-- Đối chiếu log/trace bằng correlation ID, hiểu sampling và giới hạn nguồn.
-- Phân biệt deploy, alert, quyết định, thao tác và kết quả kiểm chứng.
-- Biết bằng chứng nào mới là reported, evidence nào đã confirmed, ai bổ sung.
-- Không khẳng định root cause hoặc phục hồi nếu phép đo chưa đủ.
-- Tìm được kho dữ liệu có phân quyền và biết phần bằng chứng nào sắp hết hạn.
+- Reopen the metric and verify the **exact same** window, scope, unit, and denominator.
+- Correlate logs/traces via correlation IDs, understanding sampling and source limits.
+- Distinguish deployment, alert, decision, execution, and verification outcome.
+- Tell which evidence is merely reported, which is confirmed, and who added it.
+- Avoid claiming root cause or recovery when measurements are insufficient.
+- Locate access-controlled storage and know which evidence items are near expiration.
 
-## 17. Checklist áp dụng ngay trong một incident
+## 17. In-Incident Checklist
 
-Trước khi coi một gói bằng chứng là hoàn chỉnh, kiểm tra:
+Before considering an evidence package complete, check:
 
-- **Định danh:** Incident ID, Evidence ID, câu hỏi/triệu chứng, loại nguồn và owner đã rõ?
-- **Thời gian:** event window có ngày và UTC/offset, captured_at và recorded_at được tách?
-- **Phạm vi:** environment, service, region, route, version/tenant và labels có được giữ?
-- **Truy vấn:** cú pháp, datasource, biến panel, time range tuyệt đối, step và aggregation có đủ để chạy lại?
-- **Phép đo:** tỷ lệ có numerator/denominator, đơn vị, độ phân giải, traffic và điều kiện no-data?
-- **Biểu đồ:** trục, legend, time range, timezone, link nguồn và chú thích thay đổi còn nguyên?
-- **Log:** query, error type, sample size, total match, giới hạn sampling và correlation IDs có được nêu?
-- **Trace:** trace/span ID, version, lỗi/duration, sampling và link tới log/metric có thể mở lại?
-- **Trước/sau:** so cùng phép đo, có kiểm tra throughput và hành trình người dùng thay vì chỉ job status?
-- **Độ bất định:** giả thuyết, dữ kiện phản bác, ingest delay, clock skew và chỗ thiếu telemetry được ghi?
-- **An toàn:** không làm lộ secrets/PII; export và link có quyền truy cập/retention phù hợp?
-- **Bàn giao:** người đến sau mở được nguồn, biết việc chưa xong và mốc cập nhật kế tiếp?
-- **Hậu kiểm:** timeline, decision log, recovery checks và postmortem đều tham chiếu cùng Evidence ID?
+- **Identity:** Incident ID, Evidence ID, question/symptom, source type, and owner are clear?
+- **Timestamps:** Event window has date and UTC/offset; `captured_at` and `recorded_at` are separate?
+- **Scope:** Environment, service, region, route, version/tenant, and labels are preserved?
+- **Queries:** Syntax, datasource, panel variables, absolute time range, step, and aggregation suffice to re-run?
+- **Measurements:** Rates include numerator/denominator, units, resolution, traffic volume, and no-data handling?
+- **Charts:** Axes, legend, time range, timezone, source link, and change annotations are intact?
+- **Logs:** Query, error type, sample size, total matches, sampling limits, and correlation IDs are stated?
+- **Traces:** Trace/span IDs, version, errors/duration, sampling, and links to logs/metrics can be reopened?
+- **Before/after:** Compared with identical measurements, verifying throughput and user journeys rather than just job status?
+- **Uncertainty:** Hypotheses, refuting data, ingest lag, clock skew, and telemetry gaps are recorded?
+- **Security:** No leaked secrets/PII; exports and links carry proper access permissions and retention?
+- **Handoff:** Next responder can open sources, sees open items, and knows the next update milestone?
+- **Postmortem:** Timeline, decision log, recovery checks, and postmortem all reference the same Evidence IDs?
 
-**Ghi nhớ:** **Có ảnh biểu đồ không đồng nghĩa có bằng chứng tái kiểm chứng.** Cần lưu cách đo, phạm vi, thời gian, dữ liệu nguồn, giới hạn và quyền truy cập. Khi mỗi truy vấn, biểu đồ, log và trace đều gắn được với một triệu chứng cụ thể và người chịu trách nhiệm, Incident Command có thể đưa ra quyết định dựa trên dữ kiện, xác nhận khôi phục có cơ sở, truyền thông trung thực và rút kinh nghiệm qua postmortem không đổ lỗi cũng như các buổi cải tiến runbook, diễn tập ứng phó.
+**Remember:** **Having a chart screenshot does not mean having re-verifiable evidence.** Preserve measurement method, scope, timestamps, primary source, limitations, and access controls. When every query, chart, log, and trace ties back to a specific symptom and accountable owner, Incident Command can make fact-based decisions, confirm recovery with proof, communicate honestly, and learn through blameless postmortems as well as runbook and drill improvements.

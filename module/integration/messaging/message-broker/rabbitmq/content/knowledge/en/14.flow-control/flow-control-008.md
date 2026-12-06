@@ -1,112 +1,112 @@
-# Xử lý `connection.blocked` và tránh tiếp tục tích lũy dữ liệu vô hạn
+# Handling `connection.blocked` and Avoiding Unbounded Data Accumulation
 
-Trong hệ thống bất đồng bộ, RabbitMQ thường được dùng làm nơi tách nhịp độ giữa publisher và consumer. Khi tốc độ publish vượt khả năng lưu trữ hoặc xử lý, message có thể tích lũy trong queue; broker tiêu thụ thêm RAM, disk và tài nguyên I/O. Nếu vượt các ngưỡng an toàn, RabbitMQ có thể phát **resource alarm** và **chặn các publishing connection** để bảo vệ chính broker. Ứng dụng lúc này có thể nhận sự kiện **`connection.blocked`**, gửi chậm bất thường hoặc ngừng nhận publisher confirms.
+In asynchronous systems, RabbitMQ often decouples the pace of publishers and consumers. When publish rates exceed storage or processing capacity, messages accumulate in queues; the broker consumes more RAM, disk, and I/O resources. If safety thresholds are breached, RabbitMQ can raise a **resource alarm** and **block publishing connections** to protect itself. Applications may then receive **`connection.blocked`** events, experience unusually slow sends, or stop receiving publisher confirms.
 
-Sai lầm nguy hiểm là tiếp tục nhận mọi yêu cầu vào một `LinkedBlockingQueue` không giới hạn, hoặc tăng số luồng, connection và retry để “đẩy nhanh” lượng message đang ùn. Cách làm ấy chỉ **dời điểm nghẽn** từ RabbitMQ sang RAM/DB của ứng dụng, có thể dẫn tới OOM, quá tải database, đẩy dài thời gian shutdown và nhân bản message khi retry.
+A dangerous mistake is continuing to accept every request into an unbounded `LinkedBlockingQueue`, or spawning more threads, connections, and retries to "push through" the jam. That merely **relocates the bottleneck** from RabbitMQ into application RAM or the database, risking OOM crashes, database overload, prolonged shutdowns, and duplicated messages on retry.
 
-Bài thuộc chương **Điều tiết tải** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Nội dung tập trung vào ý nghĩa của `connection.blocked`, cách phản ứng trong **Java RabbitMQ client và Spring AMQP**, và kiến trúc **backpressure xuyên suốt từ producer đến broker**. Những kiến thức liên quan gồm exchange, queue, binding/routing, publisher confirms, consumer acknowledgements, retry/DLX, quorum queue, giới hạn tải, bảo mật và vận hành RabbitMQ cluster.
+This lesson belongs to the **Flow Control** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. It focuses on what `connection.blocked` means, how to react in **Java RabbitMQ client and Spring AMQP**, and how to architect **end-to-end backpressure from producer to broker**. Related concepts include exchanges, queues, bindings/routing, publisher confirms, consumer acknowledgements, retries/DLX, quorum queues, load limits, security, and RabbitMQ cluster operations.
 
-> **Nguyên tắc:** `connection.blocked` là **tín hiệu phải ngừng/giảm đưa thêm dữ liệu** và điều tra tình trạng tài nguyên broker, **không** phải chỉ thị mở vô hạn connection mới. Khi không thể publish, hệ thống phải chọn rõ: **từ chối yêu cầu**, **tạm dừng lấy việc**, hoặc **ghi ý định công việc vào nguồn bền vững có giới hạn và chính sách khôi phục**. Không được ACK/thông báo thành công cho dữ liệu chỉ đang nằm trong bộ đệm RAM không giới hạn.
+> **Principle:** `connection.blocked` is a **signal to halt/throttle adding more data** and investigate broker resources—**not** an instruction to open unlimited new connections. When unable to publish, the system must choose explicitly: **reject requests**, **pause work intake**, or **persist job intent into a bounded durable store with a recovery policy**. Never ACK/report success for data sitting only in an unbounded RAM buffer.
 
-## 1. Mô hình nguyên nhân: publisher nhanh hơn khả năng hệ thống
+## 1. Cause Model: Publishers Outpace System Capacity
 
 ```mermaid
 flowchart LR
     API["HTTP API / event source"] --> IN["Publisher admission<br/>rate limit + bounded buffer"]
     IN --> P["Java/Spring publisher<br/>publisher confirms"]
     P --> X["Exchange / routing"]
-    X --> Q["Durable hoặc quorum queue<br/>ready + unacked"]
+    X --> Q["Durable or quorum queue<br/>ready + unacked"]
     Q --> C["Consumer workers<br/>prefetch + ACK"]
     C --> DB["DB / downstream service"]
-    Q -. "Backlog và tài nguyên tăng" .-> AL["RabbitMQ<br/>memory / disk alarm"]
+    Q -. "Backlog and resource growth" .-> AL["RabbitMQ<br/>memory / disk alarm"]
     AL -. "connection.blocked" .-> P
 ```
 
-Về bản chất:
+Fundamentally:
 
-- **Tốc độ đầu vào** là số message/giây mà publisher muốn gửi.
-- **Tốc độ phục vụ** là khả năng broker định tuyến/lưu và consumer hoàn tất công việc trong điều kiện thực tế.
-- Nếu đầu vào liên tục cao hơn tốc độ phục vụ, backlog tăng, bất kể queue được cấu hình durable hay publisher có retry.
-- Nếu broker/cluster chịu áp lực tài nguyên, publishing có thể bị điều tiết từ nhiều tầng trước khi alarm chính thức xuất hiện.
+- **Ingress rate** is how many messages/second publishers want to emit.
+- **Service rate** is the broker's capacity to route/store and consumers' capacity to complete work under real conditions.
+- If ingress persistently exceeds service rate, backlog grows regardless of whether queues are durable or publishers retry.
+- When the broker/cluster faces resource pressure, publishing can be throttled at multiple layers before an official alarm even fires.
 
-Ví dụ đơn giản: nguồn phát **1.500 message/giây**, còn downstream chỉ xử lý ổn định **600 message/giây**. Nếu không có giới hạn hay bổ sung capacity, backlog tăng khoảng **900 message/giây**. Sau 30 giây đã có thêm khoảng **27.000 message**. Giả sử payload trung bình 8 KiB, riêng phần body đã khoảng **211 MiB**, **chưa** tính metadata, index, replication, RAM, các lần retry hay overhead của ứng dụng.
+Simple example: an upstream generates **1,500 messages/second**, while downstream steadily handles **600 messages/second**. Without caps or added capacity, backlog grows at ~**900 messages/second**. After 30 seconds, ~**27,000 messages** have accumulated. Assuming an average 8 KiB payload, bodies alone take ~**211 MiB**, **before** metadata, indexes, replication, RAM, retries, or application overhead.
 
-Điểm then chốt: **message không biến mất khỏi nhu cầu lưu trữ chỉ vì publisher có thêm threads**. Điều tiết tải phải được thiết kế từ **nguồn sinh việc** cho tới **nơi xác nhận công việc đã hoàn tất**.
+Key insight: **messages do not shed their storage footprint simply because publishers spawn more threads**. Load control must be designed from **work origination** all the way to **work completion acknowledgement**.
 
-## 2. Phân biệt `connection.blocked` với các loại điều tiết tải khác
+## 2. Distinguishing `connection.blocked` from Other Throttling Forms
 
-Không phải mỗi lần `basicPublish` chậm hay queue dài đều sinh ra thông báo `connection.blocked`. RabbitMQ và TCP có các tín hiệu khác nhau:
+Not every slow `basicPublish` or long queue emits a `connection.blocked` notification. RabbitMQ and TCP emit different signals:
 
-| Cơ chế | Nguyên nhân thường gặp | Điều ứng dụng quan sát | Biện pháp phù hợp |
+| Mechanism | Typical Cause | What the App Observes | Appropriate Action |
 | --- | --- | --- | --- |
-| **Resource alarm / `connection.blocked`** | Memory vượt watermark, disk free thấp hơn giới hạn | Broker thông báo blocked trên publishing connection hỗ trợ capability; publish có thể bị chặn | Ngừng gửi mới, backpressure, điều tra alarm, chờ unblocked |
-| **Internal flow control** | Các thành phần broker không theo kịp nhau, cần điều tiết luồng | Connection có thể có trạng thái `flow`, throughput thấp hoặc dao động | Quan sát publish rate, disk/queue/CPU; giảm tốc độ/giới hạn in-flight |
-| **TCP backpressure** | Peer/kernel không đọc kịp socket hoặc network nghẽn | `basicPublish`/socket write chậm, buffer/timeout | Giới hạn buffer/threads, timeout, không spam retry |
-| **Publisher confirms chậm** | Broker lưu/replicate chậm, quorum không sẵn sàng, I/O cao | Số outstanding confirms tăng; ACK đến muộn | Cửa sổ in-flight hữu hạn, timeout và `UNKNOWN` |
-| **Consumer prefetch** | Giới hạn số delivery chưa ACK | `messages_unacknowledged` và tốc độ giao bị điều tiết | Chỉnh prefetch/concurrency theo tốc độ handler |
-| **Queue length/overflow policy** | Queue đạt giới hạn message/byte | Reject/drop/dead-letter tùy policy | Cảnh báo, xử lý quá tải theo hợp đồng dữ liệu |
-| **Network/connection failure** | Broker down, mất mạng, heartbeat lỗi | Shutdown/recovery exception, timeout | Recovery có backoff, không nhầm với `connection.unblocked` |
+| **Resource alarm / `connection.blocked`** | Memory over watermark, free disk below limit | Broker sends blocked on capability-enabled publishing connections; publishing may stall | Stop new sends, apply backpressure, investigate alarm, await unblocked |
+| **Internal flow control** | Broker internals can't keep up, throttling stream | Connection may enter `flow` state; throughput drops or fluctuates | Monitor publish rate, disk/queue/CPU; throttle rate/in-flight |
+| **TCP backpressure** | Peer/kernel not reading socket fast enough or network congestion | Slow `basicPublish`/socket writes, buffer fills/timeouts | Bound buffers/threads, apply timeouts, don't spam retries |
+| **Slow publisher confirms** | Slow broker storage/replication, unavailable quorum, high I/O | Outstanding confirms rise; ACKs arrive late | Finite in-flight window, timeouts and `UNKNOWN` |
+| **Consumer prefetch** | Limit on unacked deliveries | `messages_unacknowledged` and delivery rate throttled | Tune prefetch/concurrency to handler speed |
+| **Queue length/overflow policy** | Queue hits message/byte limit | Reject/drop/dead-letter per policy | Alert, handle overload per data contract |
+| **Network/connection failure** | Broker down, network drop, heartbeat miss | Shutdown/recovery exceptions, timeouts | Backoff recovery, don't confuse with `connection.unblocked` |
 
-**`basic.qos`/prefetch** điều tiết số delivery chưa ACK ở **phía consumer**; nó **không** giới hạn số message publisher đã gửi hoặc chờ confirm. Ngược lại, `connection.blocked` là tín hiệu broker tác động tới **publishing connection**, không tự động điều khiển tốc độ sinh việc ở HTTP API, database outbox hay cron job.
+**`basic.qos`/prefetch** throttles unacked deliveries on the **consumer side**; it **does not** cap how many messages publishers send or leave pending confirm. Conversely, `connection.blocked` acts on **publishing connections**, without automatically slowing work generation in HTTP APIs, database outboxes, or cron jobs.
 
-### Hai trạng thái thường bị nhầm
+### Two Frequently Confused States
 
-**`blocked`**: liên quan resource alarm, RabbitMQ chặn hoạt động publish trên connection chịu ảnh hưởng. Đây là một tình trạng cần phản ứng ở lớp publisher.
+**`blocked`**: tied to resource alarms; RabbitMQ halts publishing on affected connections. This requires publisher-layer reaction.
 
-**`flow`**: trạng thái do flow control nội bộ khi broker điều tiết tốc độ nhận dữ liệu; có thể thay đổi rất nhanh. Không nên chỉ đăng ký `BlockedListener` rồi tin rằng mọi dạng giảm throughput đều phát sinh `handleBlocked`.
+**`flow`**: state from internal flow control as the broker throttles ingestion speed; it can fluctuate rapidly. Do not register only `BlockedListener` and assume every throughput drop triggers `handleBlocked`.
 
-Nếu ứng dụng chỉ nhìn log `connection.blocked`, nó có thể **bỏ sót** các trường hợp queue tăng nhanh, publisher confirms chậm hoặc consumer xử lý quá tải **trước khi** broker phát resource alarm.
+If an application watches only `connection.blocked` logs, it can **miss** growing queues, lagging publisher confirms, or overloaded consumers **long before** the broker triggers a resource alarm.
 
-## 3. Resource alarms: memory và disk
+## 3. Resource Alarms: Memory and Disk
 
-RabbitMQ có các ngưỡng bảo vệ tài nguyên. Khi một node chạm ngưỡng memory hoặc dung lượng disk trống xuống thấp, broker có thể kích hoạt **alarm** và ngăn publisher tiếp tục đưa dữ liệu làm tình trạng tệ hơn. Trong **cluster**, resource alarms có thể được truyền tới các node khác để chặn các publishing connections liên quan; không nên giả định đổi địa chỉ connection sang node khác là đủ thoát alarm.
+RabbitMQ enforces resource-protection thresholds. When a node hits its memory limit or runs low on free disk, the broker can trigger an **alarm** and prevent publishers from adding load. In a **cluster**, resource alarms propagate across nodes to block relevant publishing connections; never assume pointing connections at another node bypasses an alarm.
 
-### 3.1. Memory alarm
+### 3.1. Memory Alarm
 
-Khi memory consumption vượt ngưỡng watermark, RabbitMQ có thể block các publishing connections. Không phải mọi byte RAM dùng đều là **message body chưa tiêu thụ**: metadata, indexes, Erlang processes, connections/channels, queues và các cấu trúc khác cũng dùng bộ nhớ.
+When memory consumption crosses the watermark, RabbitMQ blocks publishing connections. Not every byte of RAM is **unconsumed message bodies**: metadata, indexes, Erlang processes, connections/channels, queues, and other internals also use memory.
 
-Hành động phù hợp:
+Appropriate response:
 
-1. Ngừng hoặc giảm nguồn publish mới thay vì tăng số connection.
-2. Đo queue backlog, unacked, publish/ack rates và memory breakdown bằng công cụ vận hành.
-3. Kiểm tra consumer đang chậm vì DB, external API, prefetch quá lớn, poison message hoặc retry loop.
-4. Kiểm tra queue/message size, stream/quorum queue behavior, workload burst và giới hạn hạ tầng.
-5. Khắc phục nguyên nhân tải, sau đó quan sát alarm biến mất và **throughput phục hồi có kiểm soát**.
+1. Stop or throttle new publishing sources instead of opening more connections.
+2. Measure queue backlog, unacked counts, publish/ack rates, and memory breakdown via ops tools.
+3. Inspect slow consumers caused by DBs, external APIs, excessive prefetch, poison messages, or retry loops.
+4. Check queue/message sizes, stream/quorum queue behavior, burst patterns, and infrastructure limits.
+5. Fix the load cause, then verify the alarm clears and **restore throughput gradually**.
 
-Không chỉ tăng memory watermark để né alarm: việc thay đổi ngưỡng khi máy thực sự thiếu RAM có thể làm broker chịu rủi ro OOM nghiêm trọng hơn.
+Never just raise the memory watermark to dodge alarms: raising thresholds when a host genuinely lacks RAM increases severe OOM risk.
 
-### 3.2. Disk alarm
+### 3.2. Disk Alarm
 
-Nếu lượng disk trống xuống dưới ngưỡng được cấu hình, broker có thể block publishing. Disk pressure không nhất thiết xuất hiện vì **queue ready** lớn: dữ liệu queue, quorum logs, streams, database/index files, temporary files và chính sách lưu giữ đều có thể đóng góp.
+If free disk falls below the configured threshold, the broker blocks publishing. Disk pressure need not come solely from huge **ready** queues: queue payloads, quorum logs, streams, database/index files, temp files, and retention policies all contribute.
 
-Hành động phù hợp:
+Appropriate response:
 
-- Kiểm tra disk free, filesystem, volume/PVC, dung lượng/sức khỏe node và các queue/stream giữ dữ liệu.
-- Giải quyết backlog qua **consumer hoạt động đúng**, retention, TTL và cleanup theo chính sách đã được phê duyệt.
-- Xem việc mở rộng disk/capacity nếu backlog hợp lệ và dự báo tăng.
-- **Không xóa/purge queue production** hoặc xóa file dữ liệu broker trực tiếp để “thông disk” khi chưa có kế hoạch bảo toàn/khôi phục dữ liệu.
+- Inspect free disk, filesystems, volumes/PVCs, node health, and data-heavy queues/streams.
+- Drain backlog via **properly functioning consumers**, approved retention, TTL, and cleanup policies.
+- Expand disk/capacity if legitimate backlog and growth forecasts require it.
+- **Never delete/purge production queues** or delete broker storage files directly to "free disk" without an approved data-preservation/recovery plan.
 
-### 3.3. Tại sao broker chặn publisher nhưng vẫn cần consumer?
+### 3.3. Why Does the Broker Block Publishers Yet Still Need Consumers?
 
-Broker cần cho dữ liệu hiện có được **tiêu thụ và ACK** để giải phóng tài nguyên. Vì vậy, trên nhiều trường hợp, **connection chỉ tiêu thụ** vẫn có thể tiếp tục nhận/ACK khi publishing bị chặn. Điều này dẫn đến một nguyên tắc kiến trúc rất quan trọng: **tách publishing connection khỏi consuming connection** khi dịch vụ vừa consume vừa publish, đặc biệt để tránh deadlock ở những workflow phụ thuộc nhau.
+The broker needs existing data **consumed and ACKed** to free resources. Thus, in many cases, **consume-only connections** keep receiving and ACKing while publishing is blocked. This leads to a vital architectural rule: **separate publishing connections from consuming connections** in services doing both, preventing deadlocks across coupled workflows.
 
-Chi tiết block/flow/consumer delivery tùy loại queue, trạng thái node và phiên bản; **không** hiểu rằng resource alarm bảo đảm consumer sẽ luôn chạy bình thường trong mọi tình huống disk/network lỗi.
+Exact blocking/flow/delivery behavior depends on queue type, node state, and version; do **not** assume resource alarms guarantee consumers always run smoothly through severe disk/network faults.
 
-## 4. `connection.blocked`/`connection.unblocked`: ý nghĩa giao thức
+## 4. `connection.blocked` / `connection.unblocked`: Protocol Semantics
 
-RabbitMQ hỗ trợ mở rộng AMQP 0-9-1 **connection blocked notifications**. Nếu client thỏa thuận capability phù hợp, broker có thể gửi:
+RabbitMQ supports the AMQP 0-9-1 **connection blocked notifications** extension. When clients negotiate the capability, the broker can send:
 
 ```text
 connection.blocked(reason)
-    # Publishing connection đang bị broker block do resource alarm.
+    # Publishing connection is blocked by a broker resource alarm.
 
 connection.unblocked
-    # Alarm gây block đã được giải tỏa cho connection tương ứng.
+    # Blocking alarms cleared for this connection.
 ```
 
-`reason` là chuỗi mô tả từ broker, hỗ trợ logging/chẩn đoán; **không** nên parse chính xác câu chữ rồi dựa vào đó để thực hiện các thao tác nguy hiểm. Với Java client, dùng `BlockedListener`; với Spring AMQP, có thể quan sát các sự kiện blocked/unblocked mà ConnectionFactory phát ra theo phiên bản/framework.
+`reason` is a descriptive broker string for logging/diagnostics; **never** parse its exact wording to drive risky actions. In Java client, use `BlockedListener`; in Spring AMQP, listen to blocked/unblocked events emitted by the `ConnectionFactory` per version/framework support.
 
-### Timeline minh họa
+### Illustrative Timeline
 
 ```mermaid
 sequenceDiagram
@@ -116,121 +116,121 @@ sequenceDiagram
     participant Q as Queue
     API->>PUB: New work evt-42
     PUB->>MQ: basic.publish(evt-42)
-    MQ->>Q: Route/lưu message
+    MQ->>Q: Route/store message
     MQ-->>PUB: Publisher confirm ACK evt-42
-    Note over MQ: Memory hoặc disk alarm kích hoạt
+    Note over MQ: Memory or disk alarm triggers
     MQ-->>PUB: connection.blocked(reason)
-    PUB-->>API: Bắt đầu backpressure / tạm ngừng admission
-    Note over PUB: Không mở thêm hàng đợi RAM vô hạn
-    Note over Q: Consumer tiếp tục xử lý nếu khả dụng
-    Q-->>MQ: ACK từ consumer giải phóng tài nguyên
-    Note over MQ: Alarm được giải tỏa
+    PUB-->>API: Start backpressure / pause admission
+    Note over PUB: Do not grow unbounded RAM queues
+    Note over Q: Consumers keep processing if available
+    Q-->>MQ: Consumer ACKs free resources
+    Note over MQ: Alarm clears
     MQ-->>PUB: connection.unblocked
-    PUB->>PUB: Chỉ mở lại có kiểm soát
+    PUB->>PUB: Reopen strictly throttled
 ```
 
-**Các giới hạn cần nhớ:**
+**Limits to remember:**
 
-- Callback `blocked` **không đồng nghĩa mọi message trước đó đều thất bại**; phải kiểm publisher confirms/returns cho từng publish.
-- Khi connection bị chặn, một lần publish đã phát nhưng **chưa có confirm** có trạng thái không chắc chắn; không retry vô hạn để tạo message trùng.
-- `unblocked` **không** có nghĩa broker và consumers đã trở lại hoàn toàn bình thường; nên ramp-up theo ngưỡng, quan sát confirm latency, backlog và alarms.
-- Nếu connection **đóng** trong lúc blocked, có thể không nhận `unblocked`; phải xử lý shutdown/recovery và đồng bộ lại trạng thái sau reconnect.
-- Nếu client không hỗ trợ/không thỏa thuận capability, hoặc nguồn chậm là flow/TCP thay vì alarm, callback có thể không xuất hiện. Cần **timeout, metrics và backpressure chủ động** ngoài blocked listener.
+- A `blocked` callback **does not mean earlier messages failed**; check publisher confirms/returns per publish.
+- While blocked, an already-sent publish **lacking a confirm** has uncertain status; do not retry blindly and duplicate messages.
+- `unblocked` does **not** mean the broker and consumers are completely healthy again; ramp up gradually while watching confirm latency, backlog, and alarms.
+- If the connection **closes** while blocked, `unblocked` may never arrive; handle shutdown/recovery and resync state on reconnect.
+- If a client lacks capability negotiation, or slowdowns stem from flow/TCP rather than alarms, callbacks may never fire. You still need **timeouts, metrics, and proactive backpressure** beyond blocked listeners.
 
-## 5. Thiết kế phản ứng: `RUNNING → PAUSED → RECOVERING`
+## 5. Designing the Reaction State Machine: `RUNNING → PAUSED → RECOVERING`
 
-Một publisher có thể quản lý trạng thái như sau:
+A publisher can manage states like this:
 
 ```mermaid
 stateDiagram-v2
     [*] --> RUNNING
     RUNNING --> PAUSED: connection.blocked / resource alarm
-    RUNNING --> DEGRADED: confirm latency, backlog quá ngưỡng
-    DEGRADED --> PAUSED: Quá tải kéo dài hoặc budget hết
-    PAUSED --> RECOVERING: connection.unblocked và broker sẵn sàng
-    RECOVERING --> RUNNING: Confirm/queue metrics ổn định
-    RECOVERING --> PAUSED: Alarm quay lại / latency quá lớn
+    RUNNING --> DEGRADED: confirm latency or backlog over threshold
+    DEGRADED --> PAUSED: Prolonged overload or budget exhausted
+    PAUSED --> RECOVERING: connection.unblocked and broker ready
+    RECOVERING --> RUNNING: Confirm/queue metrics steady
+    RECOVERING --> PAUSED: Alarm returns / latency spikes
     RUNNING --> STOPPING: SIGTERM / deploy
     PAUSED --> STOPPING: SIGTERM / deploy
     DEGRADED --> STOPPING: SIGTERM / deploy
     RECOVERING --> STOPPING: SIGTERM / deploy
-    STOPPING --> STOPPED: Bảo toàn công việc và đóng kết nối
+    STOPPING --> STOPPED: Preserve work and close connections
 ```
 
-### Mỗi trạng thái làm gì?
+### What Does Each State Do?
 
-| Trạng thái | Admission mới | Publish từ outbox | Tín hiệu chuyển |
+| State | New Admission | Outbox Publishing | Transition Trigger |
 | --- | --- | --- | --- |
-| `RUNNING` | Nhận trong quota | Gửi theo in-flight limit | Broker healthy, capacity còn |
-| `DEGRADED` | Hạn chế tốc độ/ưu tiên | Giảm batch và concurrency | Queue age, confirm latency tăng |
-| `PAUSED` | Từ chối hoặc chỉ lưu bền vững trong quota còn | Dừng lấy batch mới, giữ pending/unknown | `connection.blocked`, alarm hoặc ngưỡng ứng dụng |
-| `RECOVERING` | Mở giới hạn nhỏ | Thử lại theo backoff và ramp-up | Unblocked + checks đạt |
-| `STOPPING` | Không nhận việc mới không có nguồn bền vững | Hoàn tất/đối soát phần đã nhận trong deadline | Lifecycle của ứng dụng |
+| `RUNNING` | Accept within quota | Send up to in-flight limit | Broker healthy, capacity available |
+| `DEGRADED` | Restrict rate/priority | Reduce batch size and concurrency | Queue age, confirm latency climbing |
+| `PAUSED` | Reject or persist durably within remaining quota | Stop claiming new batches; retain pending/unknown | `connection.blocked`, alarms, or app thresholds |
+| `RECOVERING` | Open small cap | Retry with backoff and ramp-up | Unblocked + checks pass |
+| `STOPPING` | Reject unpersisted work | Settle/reconcile active work within deadline | Application lifecycle |
 
-**Không biến `unblocked` thành lệnh `drainAll()` bằng cách publish hàng triệu message ngay lập tức.** Khi broker vừa hồi phục, lượng message dồn ở outbox có thể lớn; nếu tất cả replica cùng xả hết, alarm có thể lập tức tái xuất hiện. Dùng **rate limit, concurrency cap, jitter và ramp-up**.
+**Never treat `unblocked` as a `drainAll()` command flushing millions of messages instantly.** After recovery, outbox backlogs can be huge; if every replica dumps simultaneously, alarms will immediately re-trigger. Use **rate limits, concurrency caps, jitter, and ramp-up**.
 
-## 6. Backpressure phải đi ngược tới nguồn tạo công việc
+## 6. Backpressure Must Propagate Back to Work Origination
 
-Nếu `connection.blocked` chỉ được xử lý bằng việc ngừng gọi `basicPublish()` nhưng HTTP API vẫn nhận thêm vô hạn sự kiện vào RAM, publisher **chưa thực sự có backpressure**. Tắc nghẽn vẫn tăng theo thời gian, chỉ chuyển từ broker tới heap hoặc database.
+If handling `connection.blocked` only pauses `basicPublish()` while the HTTP API keeps shoving unlimited events into RAM, the publisher **does not have true backpressure**. Congestion still grows over time, just shifting from broker to heap or database.
 
-### 6.1. Đường dữ liệu có giới hạn
+### 6.1. Bounded Data Path
 
 ```mermaid
 flowchart LR
     API["HTTP / scheduled producer"] --> AD{"Admission gate<br/>quota + deadline"}
-    AD -->|Còn capacity| O["Outbox DB<br/>bounded retention/quotas"]
-    AD -->|Hết capacity| REJ["429 / 503 / defer"]
-    O --> R["Outbox relay<br/>claim batch có giới hạn"]
-    R --> W{"Blocked? Có permit?"}
-    W -->|Có| P["Publisher<br/>in-flight limit"]
-    W -->|Không| PAUSE["Không lấy thêm batch<br/>backoff + alert"]
+    AD -->|Capacity available| O["Outbox DB<br/>bounded retention/quotas"]
+    AD -->|Out of capacity| REJ["429 / 503 / defer"]
+    O --> R["Outbox relay<br/>claim bounded batches"]
+    R --> W{"Blocked? Permit available?"}
+    W -->|Yes| P["Publisher<br/>in-flight limit"]
+    W -->|No| PAUSE["Stop claiming batches<br/>backoff + alert"]
     P --> MQ["RabbitMQ"]
     MQ -. "blocked/unblocked" .-> W
 ```
 
-Mỗi điểm có **giới hạn rõ ràng**:
+Every stage needs **explicit bounds**:
 
-| Tầng | Giới hạn cần đặt | Hậu quả nếu không đặt |
+| Layer | Limits to Enforce | Consequence if Missing |
 | --- | --- | --- |
-| HTTP/API admission | Request rate, concurrent requests, request body size | Request backlog, thread pool cạn, API timeout |
-| Local publish buffer | Số item/bytes tối đa, thời gian chờ enqueue | OOM khi broker bị block |
-| Outbox/database | Dung lượng/tuổi record, write throughput, storage quota, retention | Disk/DB nghẽn khi backlog kéo dài |
-| Relay | Batch size, số workers, số leased records, retry rate | Nhiều record bị claim nhưng không bao giờ gửi xong |
-| Publisher confirm window | Số message/bytes đang chờ confirm | Map outstanding và client memory không giới hạn |
-| RabbitMQ queue | TTL, max-length/bytes, consumer capacity và policies | Resource alarm, backlog vượt SLA |
-| Consumer/downstream | Prefetch, worker concurrency, DB/API rate limits | Unacked backlog, DB quá tải, retry nóng |
+| HTTP/API admission | Request rate, concurrent requests, request body size | Request backlog, exhausted thread pools, API timeouts |
+| Local publish buffer | Max item count/bytes, enqueue wait time | OOM when broker is blocked |
+| Outbox/database | Table/byte quotas, max record age, write throughput, retention | Disk/DB saturation during long backlogs |
+| Relay | Batch size, worker count, leased records, retry rate | Many records leased without ever completing |
+| Publisher confirm window | Pending message count/bytes | Unbounded outstanding map and client memory |
+| RabbitMQ queue | TTL, max-length/bytes, consumer capacity, policies | Resource alarms, SLA-breaching backlog |
+| Consumer/downstream | Prefetch, worker concurrency, DB/API rate limits | Unacked backlog, DB overload, hot retries |
 
-Nếu không thể giảm nguồn phát, **tổng dữ liệu phải nằm ở đâu đó**: broker, RAM, DB, object storage hoặc bị từ chối/loại theo chính sách. Không có cách dùng RabbitMQ nào khiến tốc độ tích lũy dương vô hạn mà vẫn giữ mọi message trong dung lượng hữu hạn.
+If the ingress source cannot slow down, **accumulated data has to live somewhere**: broker, RAM, DB, object storage, or rejected/dropped per policy. No RabbitMQ setting lets net positive backlog grow forever inside finite storage.
 
-### 6.2. Ba lựa chọn hợp lệ khi không còn capacity
+### 6.2. Three Valid Options When Out of Capacity
 
-**Lựa chọn A — Từ chối ngay:** trả HTTP `429 Too Many Requests` nếu khách hàng vượt quota hoặc `503 Service Unavailable` khi hạ tầng tạm không phục vụ; có thể kèm `Retry-After` theo chính sách. Chỉ được nói “yêu cầu bị từ chối” khi ứng dụng **chưa cam kết lưu bền vững** công việc đó.
+**Option A — Reject immediately:** return HTTP `429 Too Many Requests` when clients exceed quotas or `503 Service Unavailable` when infrastructure is temporarily unavailable; optionally include `Retry-After` per contract. Only report rejection when the application **has not committed durable storage** for that work.
 
-**Lựa chọn B — Nhận vào nguồn bền vững có giới hạn:** ghi yêu cầu vào **transactional outbox/job store** cùng transaction nghiệp vụ, sau đó trả `202 Accepted` theo hợp đồng. Outbox vẫn phải có quota, expiry/retention và cách ngừng admission khi chạm trần. Không được dùng database như một “queue vô hạn” chỉ vì nó bền vững hơn RAM.
+**Option B — Accept into bounded durable storage:** persist the request in a **transactional outbox/job store** within the business transaction, then return `202 Accepted` per contract. The outbox still requires quotas, expiry/retention, and admission cutoff when full. Never treat a database as an "infinite queue" merely because it is more durable than RAM.
 
-**Lựa chọn C — Tạm dừng lấy việc từ nguồn:** nếu công việc đến từ một queue khác, stream, scheduler hoặc file batch, có thể **pause poll**, giảm prefetch, dừng claim batch mới hoặc giảm concurrency; không ACK input trước khi bảo toàn hiệu ứng/ý định output.
+**Option C — Pause upstream polling:** if work comes from another queue, stream, scheduler, or batch file, **pause polling**, lower prefetch, stop claiming new batches, or reduce concurrency; never ACK inputs before securing output effects/intent.
 
-Ba lựa chọn có thể được phối hợp theo ưu tiên nghiệp vụ: lệnh thanh toán quan trọng ưu tiên outbox có quota; metrics không quan trọng có thể sampling/drop theo chính sách; batch import có thể dừng lấy việc rồi tiếp tục sau.
+These three options can combine by business priority: critical payments use a quota-bounded outbox; non-critical metrics use controlled sampling/dropping; batch imports pause intake and resume later.
 
-### 6.3. Khi nào nên trả 429, 503, 202?
+### 6.3. When to Return 429, 503, or 202?
 
-| Trường hợp | Phản hồi gợi ý | Điều kiện |
+| Case | Suggested Response | Condition |
 | --- | --- | --- |
-| Client vượt quota riêng | `429 Too Many Requests` | Request chưa được tiếp nhận; client có cách retry |
-| Broker bị alarm và không còn chỗ giữ bền vững | `503 Service Unavailable` | Không hứa đã nhận công việc; retry theo policy |
-| DB/outbox đã commit yêu cầu bền vững | `202 Accepted` | Có ID để tra cứu và lịch xử lý lại rõ ràng |
-| Đồng bộ nghiệp vụ yêu cầu hoàn tất tức thời nhưng downstream chưa xong | Không trả `200 Completed` chỉ vì đã publish | Dùng async status, timeout/correlation phù hợp |
-| Sự kiện có thể mất theo thiết kế | Có thể drop/sampling có kiểm soát | Được phê duyệt rõ, có metric dropped |
+| Client exceeds own quota | `429 Too Many Requests` | Request not accepted; client can retry |
+| Broker in alarm and durable capacity full | `503 Service Unavailable` | No promise made to retain work; retry per policy |
+| DB/outbox committed request durably | `202 Accepted` | Lookup ID and clear asynchronous processing contract |
+| Sync caller expects instant finish, downstream lags | Do not return `200 Completed` just for publishing | Use async status, proper timeouts/correlation |
+| Events droppable by design | Controlled drop/sampling | Explicitly approved, with `dropped` metrics |
 
-**Tránh bẫy:** `202 Accepted` không phải “RabbitMQ đã xác nhận lưu và consumer xử lý”. Nó chỉ là **cam kết API đã nhận yêu cầu theo hợp đồng**, thường sau khi commit vào một nơi bền vững. Nếu ứng dụng chỉ `queue.offer()` vào heap rồi trả 202, có thể làm mất việc khi pod bị kill.
+**Avoid the trap:** `202 Accepted` does not mean "RabbitMQ stored it and consumers finished." It is an **API commitment that the request was accepted per contract**, usually after persisting to durable storage. If the app merely calls `queue.offer()` into heap and returns 202, killing the pod loses work.
 
-## 7. Thiết kế hàng đợi nội bộ: giới hạn theo **count và bytes**
+## 7. Designing Internal Queues: Bound by **Count and Bytes**
 
-Một hàng đợi bounded theo số message chưa chắc đủ an toàn nếu body size biến động lớn. Ví dụ 10.000 message 1 KiB khác hẳn 10.000 message 1 MiB.
+Bounding a queue purely by message count is unsafe when body sizes vary widely. 10,000 messages of 1 KiB behave nothing like 10,000 messages of 1 MiB.
 
-### 7.1. Chọn cấu trúc bounded
+### 7.1. Choosing Bounded Structures
 
-Với Java:
+In Java:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -241,39 +241,39 @@ record OutgoingEvent(String eventId, byte[] body) {}
 BlockingQueue<OutgoingEvent> buffer =
         new ArrayBlockingQueue<>(500);
 
-// Không chờ vô hạn khi broker không thể nhận thêm dữ liệu.
+// Never wait forever when the broker cannot ingest more data.
 boolean acceptedIntoRam = buffer.offer(event);
 if (!acceptedIntoRam) {
-    // Không báo accepted với request chưa lưu bền vững.
+    // Do not return accepted for unpersisted requests.
     throw new IllegalStateException("Local outbound buffer is full");
 }
 ```
 
-`event` là dữ liệu do ứng dụng cấp. Đoạn code chỉ chứng minh **bounded count**, không đảm bảo độ bền, và không đưa ra một API production hoàn chỉnh. Với payload lớn, cần **max body size** và giới hạn tổng memory; có thể dùng **claim-check pattern** (body ở object storage, message chỉ chứa tham chiếu) khi phù hợp.
+`event` represents application-supplied data. This snippet proves only **bounded count**—not durability, nor a complete production API. For large payloads, enforce **max body size** and total memory caps; consider the **claim-check pattern** (store body in object storage, message carries reference) where suitable.
 
-### 7.2. Điều kiện race giữa block và enqueue
+### 7.2. Race Conditions Between Block and Enqueue
 
 ```text
-T0  API kiểm tra gate=RUNNING
-T1  RabbitMQ gửi connection.blocked
-T2  Callback đặt gate=PAUSED
-T3  API vẫn enqueue từ quyết định T0
+T0  API checks gate=RUNNING
+T1  RabbitMQ sends connection.blocked
+T2  Callback sets gate=PAUSED
+T3  API still enqueues based on T0 decision
 ```
 
-Đây là race phổ biến. Không thể coi một `if (!blocked)` đơn lẻ là **transaction admission**:
+This is a classic race. A standalone `if (!blocked)` is not **transactional admission**:
 
-- Nếu buffer đã được chấp nhận, đảm bảo event có **nơi lưu bền vững** hoặc được theo dõi để xử lý.
-- Admission logic phải có **giới hạn cứng**, kể cả khi block vừa xuất hiện.
-- Với yêu cầu “không nhận thêm sau khi pause”, cần coordinator/lock hoặc transaction trạng thái nhận việc; dù vậy, **cửa sổ broker block sau khi đã chọn gửi** vẫn tồn tại.
-- Trong mọi trường hợp, sự cố sau admission không được làm ứng dụng **im lặng đánh rơi dữ liệu mà API đã cam kết**.
+- Once accepted into buffers, ensure events have **durable backing** or tracked processing.
+- Admission logic needs **hard bounds**, even when a block just arrived.
+- For strict "zero new intake after pause," use a coordinator/lock or transactional admission state; even then, **a window where the broker blocks after send initiation** still exists.
+- Under no circumstances should post-admission failures cause the app to **silently drop data the API promised to accept**.
 
-### 7.3. Bounded buffer không thay thế rate control
+### 7.3. Bounded Buffers Do Not Replace Rate Control
 
-Một buffer 500 messages có thể đầy trong vài mili giây nếu spike quá lớn. Sau khi hết buffer phải có **policy rõ**: block request trong thời hạn nhỏ, trả 429/503, chuyển công việc tới durable store có quota, hoặc giảm upstream rate. Không mở thêm 500.000 `CompletableFuture` để “chờ sau” vì future cũng tiêu tốn memory và có thể kéo dài vô hạn.
+A 500-message buffer fills in milliseconds under heavy spikes. Once full, enforce an **explicit policy**: block briefly up to a tight deadline, return 429/503, route to a quota-bounded durable store, or throttle upstream. Never spawn 500,000 `CompletableFuture`s to "wait for later," since futures also consume memory and can pile up indefinitely.
 
-## 8. Java client: nhận thông báo broker blocked/unblocked
+## 8. Java Client: Receiving Broker Blocked/Unblocked Notifications
 
-RabbitMQ Java client cung cấp `BlockedListener` cho một **connection**. Đây là chỗ ứng dụng biết broker đang block publishing. **Callback chỉ cập nhật trạng thái/metric và đánh tín hiệu**, không được giữ callback thread bằng sleep, truy vấn database kéo dài hoặc thử publish liên tục.
+RabbitMQ Java client exposes `BlockedListener` per **connection**. This tells the application when the broker blocks publishing. **Callbacks must only update state/metrics and signal**—never stall callback threads with sleeps, long DB queries, or retry loops.
 
 ```java
 import com.rabbitmq.client.BlockedListener;
@@ -289,7 +289,7 @@ public final class BrokerBlockGate {
             @Override
             public void handleBlocked(String reason) {
                 brokerBlocked.set(true);
-                // Không log payload/credentials; chỉ reason và connection name.
+                // Do not log payloads/credentials; only reason and connection name.
                 System.err.println("RabbitMQ publisher connection blocked: "
                         + reason);
                 // Metric: blocked=1, blocked_since_timestamp, alert.
@@ -299,7 +299,7 @@ public final class BrokerBlockGate {
             public void handleUnblocked() {
                 brokerBlocked.set(false);
                 System.out.println("RabbitMQ publisher connection unblocked");
-                // Đánh tín hiệu cho relay có kiểm soát, không drain ồ ạt.
+                // Signal relay for controlled ramp-up, not a flood drain.
             }
         });
     }
@@ -314,30 +314,30 @@ public final class BrokerBlockGate {
 }
 ```
 
-**Ý nghĩa:**
+**Key points:**
 
-1. Listener gắn với **connection publisher** và theo dõi trạng thái resource alarm được broker thông báo.
-2. `AtomicBoolean` giúp luồng relay nhìn thấy thay đổi mà không phụ thuộc một biến thường thiếu visibility.
-3. `mayStartPublishAttempt()` chỉ là **một trong nhiều gate**: ứng dụng vẫn cần **in-flight limit**, timeout và capacity check.
-4. `handleUnblocked()` cho biết nguyên nhân blocked đã được broker giải tỏa cho connection, **không phải cam kết** mọi queue/disk/consumer đã khỏe hoặc có thể gửi vô hạn.
-5. Nếu connection đóng trong khi blocked, một **connection mới cần được khởi tạo/tích hợp gate lại** theo lifecycle; không đợi unblocked của connection đã mất.
+1. The listener attaches to the **publisher connection** and tracks broker-reported resource alarms.
+2. `AtomicBoolean` ensures visibility across relay threads without unsafe plain-field reads.
+3. `mayStartPublishAttempt()` is **only one gate**: the app still needs **in-flight limits**, timeouts, and capacity checks.
+4. `handleUnblocked()` means the block cause cleared on that connection—**not a guarantee** every queue/disk/consumer is healthy or ready for unlimited publishing.
+5. If a connection closes while blocked, any **new connection must re-attach/re-integrate the gate** per lifecycle; never wait for `unblocked` on a dead connection.
 
-### Chú ý vòng đời connection
+### Connection Lifecycle Note
 
-Nếu ứng dụng dùng **automatic connection recovery**, cần xác minh phiên bản Java client có duy trì listeners và theo dõi blocked/unblocked thế nào sau recovery. Kể cả có khôi phục callback, **trạng thái `brokerBlocked=false` cục bộ sau reconnect không chứng minh tài nguyên cluster đã ổn**; chỉ bắt đầu gửi theo policy với giới hạn nhỏ và xác minh confirms/alarm. Không dùng `isOpen()` hoặc `BlockedListener` làm một health check duy nhất.
+If using **automatic connection recovery**, verify how your Java client version preserves listeners and blocked/unblocked states across recovery. Even with restored callbacks, **local `brokerBlocked=false` after reconnect does not prove cluster resources recovered**; start sending cautiously with small limits and verify confirms/alarms. Never treat `isOpen()` or `BlockedListener` as a complete health check.
 
-## 9. Java: publisher relay chỉ thử gửi khi còn permit và còn capacity
+## 9. Java: Publisher Relay Sends Only When Permits and Capacity Remain
 
-Đây là **mẫu một luồng publish một lần**, sử dụng record từ **outbox bền vững** (không lấy từ RAM-only queue). Thứ tự quan trọng là:
+This is a **single-threaded publish-once pattern** reading records from a **durable outbox** (not a RAM-only queue). The ordering matters:
 
-1. Relay claim một record đã commit trong outbox, có lease/timeout.
-2. Chỉ thử publish khi admission gate cho phép.
-3. Đặt `messageId=eventId`, `deliveryMode=2`, bật confirm mode trên channel.
-4. Khi confirm ACK **và routing outcome phù hợp**, ghi trạng thái broker-confirmed vào outbox.
-5. Khi NACK/timeout/connection lỗi, **không xóa event**; ghi trạng thái cần retry/unknown để phục hồi.
-6. Giới hạn số record in-flight, không claim hàng triệu record khi blocked.
+1. Relay claims a committed outbox record with a lease/timeout.
+2. Attempts publishing only when the admission gate allows.
+3. Sets `messageId=eventId`, `deliveryMode=2`, with confirm mode active on the channel.
+4. Upon confirm ACK **and valid routing outcome**, marks broker-confirmed in the outbox.
+5. Upon NACK/timeout/connection error, **never deletes the event**; marks retryable/unknown for recovery.
+6. Caps in-flight records; never claims millions of records while blocked.
 
-### Khung code Java
+### Java Code Skeleton
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -367,8 +367,8 @@ public final class SingleThreadedOutboxSender {
                 });
     }
 
-    // Chỉ MỘT luồng gọi hàm này trên channel; mỗi lần chỉ một
-    // publish outstanding để dễ giải thích correlation/timeout.
+    // Only ONE thread calls this on the channel; one outstanding
+    // publish at a time to keep correlation/timeouts simple.
     public Outcome sendOne(String eventId, byte[] jsonPayload)
             throws InterruptedException {
         if (!gate.mayStartPublishAttempt()) {
@@ -391,52 +391,52 @@ public final class SingleThreadedOutboxSender {
             }
             return Outcome.BROKER_CONFIRMED;
         } catch (IOException | TimeoutException failure) {
-            // Không được coi các attempt này chắc chắn chưa tới broker.
+            // Never assume these attempts did not reach the broker.
             return Outcome.NEEDS_RECONCILIATION;
         }
     }
 }
 ```
 
-**Giới hạn thiết kế có chủ ý:** khung này chỉ phù hợp minh họa **một publishing channel do một thread sở hữu và tối đa một message outstanding**. `returnedIds` được dùng để tương quan với `eventId` trong phạm vi demo; phiên thật phải đảm bảo **eventId duy nhất**, xử lý late callbacks sau timeout, reset/hủy session có trạng thái chưa rõ, và không reuse channel khi outcome mơ hồ. Timeout không nhất thiết đi kèm broker NACK; ví dụ gộp vào `NEEDS_RECONCILIATION` để **không tuyên bố một false success**.
+**Intentional design limits:** this skeleton illustrates **one publishing channel owned by one thread with at most one outstanding message**. `returnedIds` correlates via `eventId` within demo scope; production must guarantee **unique `eventId`s**, handle late callbacks after timeout, reset/retire ambiguous channels, and never reuse a channel after an uncertain outcome. Timeouts need not arrive with broker NACKs; the example maps them to `NEEDS_RECONCILIATION` to **avoid false-success claims**.
 
-Hàm `sendOne` **không tự ghi DB**. Phần gọi phải có transaction outbox/lease và cập nhật status theo `Outcome`; nếu `BROKER_CONFIRMED` mà ghi DB thất bại thì retry có thể tạo bản sao trùng, nên consumer phải **idempotent**. Nếu `PAUSED`, relay nên **release/để nguyên lease** theo chính sách mà **không tạo thêm record trong RAM**. Không chạy sender thử gửi lại ngay trong một vòng `while(true)` không sleep/backoff.
+`sendOne` **does not write to the DB itself**. Callers must manage outbox transactions/leases and persist status per `Outcome`; if `BROKER_CONFIRMED` fails to save to DB, retries can duplicate deliveries, so consumers must be **idempotent**. On `PAUSED`, the relay should **release/preserve leases** per policy **without accumulating RAM records**. Never spin `while(true)` retries without sleep/backoff.
 
-### Vì sao vẫn cần timeout nếu đã có BlockedListener?
+### Why Are Timeouts Still Needed When `BlockedListener` Exists?
 
-Một cuộc gọi bắt đầu **trước lúc** block notification tới vẫn có thể bị trì hoãn. Các trường hợp network partition, node restart, quorum unavailable hoặc flow/TCP backpressure cũng có thể **không phát blocked callback**. Chờ confirms với deadline hữu hạn và giữ nguồn bền vững để retry sau là biện pháp độc lập.
+A send begun **before** the block notification arrives can still hang. Network partitions, node restarts, unavailable quorums, or flow/TCP backpressure can also occur **without firing blocked callbacks**. Waiting for confirms with bounded deadlines and keeping durable records for retry is an independent safeguard.
 
-## 10. Throughput cao: giới hạn số publisher confirms đang chờ
+## 10. High Throughput: Bounding Pending Publisher Confirms
 
-Mẫu Java ở mục 9 gửi tuần tự nên dễ hiểu nhưng có throughput hạn chế. Trong hệ thống thực, publisher thường dùng **asynchronous publisher confirms** với nhiều message in-flight. Cách này **phải có cửa sổ hữu hạn**, nếu không broker blocked sẽ làm map outstanding/futures tăng mãi.
+Section 9's sequential sender is easy to understand but throughput-limited. Real systems typically use **asynchronous publisher confirms** with multiple messages in-flight. This **must enforce a finite window**, otherwise broker blocking causes outstanding maps/futures to grow forever.
 
-### 10.1. Mô hình cửa sổ in-flight
+### 10.1. In-Flight Window Model
 
 ```text
-Outbox relay (đã có durable records)
+Outbox relay (durable records)
      |
      v
-Semaphore(200 permits)  -> Hết permit: không claim thêm/gửi thêm
+Semaphore(200 permits)  -> No permits: stop claiming/sending
      |
      v
 publish(seqNo,eventId)  -> pending[seqNo] = eventId
      |
      +--- Broker basic.ack/nack(seqNo, multiple)
      |      |
-     |      +--> Ghi outcome vào durable outbox
-     |      +--> Giải phóng đúng permit của event tương ứng
+     |      +--> Write outcome to durable outbox
+     |      +--> Release exact permit for corresponding event
      |
      +--- Timeout / channel close
             |
-            +--> Đánh dấu UNKNOWN, đối soát phiên/generation
-            +--> Không gửi lại hàng loạt trong callback
+            +--> Mark UNKNOWN, reconcile session/generation
+            +--> Do not mass-republish inside callbacks
 ```
 
-Ví dụ, giới hạn **200 message đang chờ confirm** không có nghĩa broker chỉ chứa 200 message; nó chỉ hạn chế những publish đã phát nhưng **chưa có kết quả** từ phía client. Nếu mỗi payload rất lớn, nên giới hạn **tổng bytes outstanding** ngoài giới hạn số lượng.
+For example, capping **200 unconfirmed messages** does not mean the broker holds only 200 messages; it limits client-side **in-flight sends awaiting outcomes**. When payloads are large, enforce **total outstanding bytes** alongside message counts.
 
-### 10.2. Cẩn thận với `multiple`
+### 10.2. Be Careful with `multiple`
 
-RabbitMQ có thể xác nhận nhiều publish bằng một confirm ACK/NACK có `multiple=true`. Nếu map sequence là:
+RabbitMQ can confirm multiple publishes with one ACK/NACK setting `multiple=true`. If the sequence map is:
 
 ```text
 pending:
@@ -448,26 +448,26 @@ pending:
 basic.ack(deliveryTag=103, multiple=true)
 ```
 
-Ứng dụng phải giải quyết **các sequence outstanding <= 103** trong cùng publishing channel, không chỉ event `103`. Cần **giải phóng permit đúng một lần cho mỗi item**; không giải phóng thêm permit khi callback tới trễ, channel reconnect hoặc cùng item bị xử lý hai lần.
+The application must settle **all outstanding sequences <= 103** on that publishing channel, not just `103`. Release **exactly one permit per item**; never double-release permits on late callbacks, channel reconnects, or duplicate handling.
 
-### 10.3. Giới hạn không phải chỉ là biến `inFlightCount`
+### 10.3. Limits Are More Than One `inFlightCount` Variable
 
-Một triển khai production cần kiểm soát:
+Production implementations must guard:
 
-- **Atomic admission:** không có nhiều publishing threads cùng vượt ngưỡng permit trước khi tăng counter.
-- **Channel ownership:** không tùy tiện chia sẻ một `Channel` giữa nhiều threads; nếu dùng nhiều channel thì mỗi channel có sequence/map/generation riêng.
-- **Kết quả durable:** trước khi loại bỏ event khỏi nguồn outbox, cần trạng thái confirm/return đủ điều kiện và xử lý lỗi ghi DB.
-- **Late confirms:** callback đến sau timeout không được giải phóng permit hai lần hoặc cập nhật sai một event đã được retry trên channel thế hệ mới.
-- **Connection lost:** outstanding từ channel cũ phải được phân loại `UNKNOWN`/reconciliation; không đem sequence cũ sang channel mới.
-- **Callback non-blocking:** không làm DB I/O kéo dài ngay trong callback AMQP; đưa việc cập nhật DB qua executor/queue kết quả **cũng có giới hạn** và có phương án phục hồi nếu kết quả chưa được persist.
+- **Atomic admission:** prevent concurrent publishing threads from breaching permit limits before incrementing counters.
+- **Channel ownership:** never share one `Channel` carelessly across threads; if using multiple channels, keep separate sequence maps and generations per channel.
+- **Durable outcomes:** require valid confirm/return results and handle DB write errors before deleting outbox events.
+- **Late confirms:** callbacks arriving post-timeout must never double-release permits or overwrite newer retry attempts on a fresh channel generation.
+- **Connection loss:** classify old-channel outstanding attempts as `UNKNOWN`/reconcile; never carry stale sequence numbers onto new channels.
+- **Non-blocking callbacks:** never run slow DB I/O directly inside AMQP callbacks; offload DB updates through a **bounded** result executor/queue with recovery if persistence fails.
 
-**Publisher confirm ACK không chứng minh consumer xử lý thành công**; nếu một queue có backlog lớn, broker vẫn có thể xác nhận publish hợp lệ trong khi API downstream đã không theo kịp. Vì vậy, điều tiết theo **confirm latency** là cần thiết nhưng chưa đủ: cần xem **message age, backlog và business completion lag**.
+**Publisher confirm ACK does not prove consumer success**; even with huge queue backlogs, the broker can confirm valid publishes while downstream APIs lag. Throttling by **confirm latency** helps, yet is insufficient alone: monitor **message age, backlog, and business completion lag** as well.
 
-## 11. Spring AMQP: theo dõi blocked/unblocked và điều tiết `RabbitTemplate`
+## 11. Spring AMQP: Observing Blocked/Unblocked and Throttling `RabbitTemplate`
 
-Trong Spring AMQP, publisher thường dùng `RabbitTemplate` với `CachingConnectionFactory`. Có thể theo dõi **connection blocked/unblocked application events** được phát bởi phần kết nối hỗ trợ tính năng này.
+In Spring AMQP, publishers typically use `RabbitTemplate` backed by `CachingConnectionFactory`. You can subscribe to **connection blocked/unblocked application events** published by capable connections.
 
-### 11.1. Ví dụ nhận sự kiện Spring
+### 11.1. Receiving Spring Events Example
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -483,14 +483,14 @@ public final class RabbitPublishAlarmState {
     @EventListener
     public void onBlocked(ConnectionBlockedEvent event) {
         blocked.set(true);
-        // Cập nhật metric và đánh tín hiệu pause cho outbox relay.
+        // Update metric and signal outbox relay to pause.
         System.err.println("RabbitMQ publishing connection BLOCKED");
     }
 
     @EventListener
     public void onUnblocked(ConnectionUnblockedEvent event) {
         blocked.set(false);
-        // Ramp-up sau khi xác minh connectivity/metrics; không drain vô hạn.
+        // Ramp up after verifying connectivity/metrics; no unbounded drain.
         System.out.println("RabbitMQ publishing connection UNBLOCKED");
     }
 
@@ -500,11 +500,11 @@ public final class RabbitPublishAlarmState {
 }
 ```
 
-Các class/event và cơ chế phát phụ thuộc **phiên bản Spring AMQP, ConnectionFactory thực tế và cấu hình connection**; cần kiểm tra dependency của dự án. Đoạn mã nêu cách dùng `@EventListener`, **không** cam kết mọi sự cố flow control, network hoặc mọi connection khác nhau luôn tạo cùng một event.
+Exact classes/events and emission behavior depend on **Spring AMQP version, ConnectionFactory implementation, and connection config**; check your project dependencies. This shows `@EventListener` usage and **does not** promise every flow-control, network, or connection issue emits the exact same event.
 
-Nếu ứng dụng có **nhiều ConnectionFactory**, một `AtomicBoolean` toàn cục có thể không đủ để biết **connection publisher nào** bị blocked. Hãy gắn **identity của connection/factory**, theo dõi trạng thái theo đúng đường gửi và tránh việc `unblocked` của connection A làm ứng dụng bỏ qua `blocked` còn tồn tại trên connection B.
+If an application uses **multiple ConnectionFactories**, one global `AtomicBoolean` cannot identify **which publisher connection** is blocked. Attach **connection/factory identity**, track per-path state, and ensure an `unblocked` on connection A doesn't mask an active `blocked` on connection B.
 
-### 11.2. Cấu hình confirms và returns
+### 11.2. Configuring Confirms and Returns
 
 ```yaml
 spring:
@@ -515,9 +515,9 @@ spring:
       mandatory: true
 ```
 
-Ví dụ trên chỉ thể hiện **publisher confirm/return**, **không tự bật backpressure ở API hoặc outbox relay**. Những thuộc tính cần kiểm tra với phiên bản Spring Boot/Spring AMQP hiện hành của dự án, đặc biệt khi dùng ConnectionFactory tự tạo và nhiều connection.
+This snippet configures **publisher confirms/returns** only—**it does not turn on API or outbox-relay backpressure**. Verify properties against your Spring Boot/Spring AMQP version, especially with custom ConnectionFactories and multiple connections.
 
-### 11.3. `RabbitTemplate` gửi có correlation
+### 11.3. `RabbitTemplate` Sending with Correlation
 
 ```java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -528,7 +528,7 @@ import org.springframework.stereotype.Service;
 public class OrdersPublisher {
     private final RabbitTemplate template;
     private final RabbitPublishAlarmState alarmState;
-    private final OutboxRepository outbox; // Interface nghiệp vụ tự cài đặt.
+    private final OutboxRepository outbox; // Custom business interface.
 
     public OrdersPublisher(
             RabbitTemplate template,
@@ -540,7 +540,7 @@ public class OrdersPublisher {
     }
 
     public void trySendFromOutbox(String eventId, Object event) {
-        // Record phải đã được ghi bền vững trước khi tới đây.
+        // Record must already be durably persisted before reaching here.
         if (alarmState.brokerBlocked()) {
             outbox.defer(eventId, "rabbitmq-blocked");
             return;
@@ -577,21 +577,21 @@ public class OrdersPublisher {
 }
 ```
 
-**Các giới hạn phải bổ sung trước production:**
+**Limits to address before production:**
 
-1. `OutboxRepository` và các phương thức `defer/mark...` là **hợp đồng chưa có implementation**; ví dụ này **không** phải class tự chạy. Thao tác cập nhật DB phải bền vững, có retry, xử lý lỗi và không chặn thread callback quá lâu.
-2. Chỉ thử gửi khi **còn permit/in-flight budget** và record outbox được claim hợp lệ. Ví dụ chưa có semaphore, lease hoặc durable result executor.
-3. `RabbitTemplate.convertAndSend` trả về bình thường **không chứng minh broker đã xác nhận**; chỉ `CorrelationData`/confirm callback mới phản ánh chặng ấy.
-4. `ConnectionBlockedEvent` có thể xảy ra **sau bước kiểm gate**. Nếu broker chặn giữa lúc gửi, outbox record phải giữ trạng thái cần retry/unknown theo deadline.
-5. Callback confirm/return có thể đến muộn hoặc không đến trước shutdown; không bỏ record outbox khi future chưa có outcome.
-6. Nếu nhiều lần gửi lại cùng `eventId` chạy đồng thời, phải quản lý attempts/generation để một callback cũ không ghi đè kết quả mới. Dùng `eventId` cho business identity và attempt ID cho correlation nếu cần.
-7. `event` cần converter/schema phù hợp; không log nguyên payload nhạy cảm.
+1. `OutboxRepository` and `defer/mark...` are **unimplemented contracts**; this is **not** a runnable standalone class. DB updates must be durable, retried, error-handled, and never block callback threads long.
+2. Send only when **permits/in-flight budget remain** and the outbox record holds a valid lease. This example lacks semaphores, leases, and a durable result executor.
+3. `RabbitTemplate.convertAndSend` returning normally **does not prove broker confirmation**; only `CorrelationData`/confirm callbacks report that.
+4. `ConnectionBlockedEvent` can arrive **after the gate check**. If the broker blocks mid-send, keep the outbox record retryable/unknown by deadline.
+5. Confirm/return callbacks may arrive late or not before shutdown; never discard outbox records while futures remain unsettled.
+6. If multiple retries of `eventId` overlap, track attempts/generations so stale callbacks never overwrite newer results. Use `eventId` for business identity and `attemptId` for correlation if needed.
+7. `event` needs a valid converter/schema; never log sensitive raw payloads.
 
-### 11.4. Listener container và ACK không phải publisher confirm
+### 11.4. Listener Containers and Consumer ACKs Are Not Publisher Confirms
 
-`@RabbitListener` phía consumer có **ACK mode và prefetch** riêng. `AcknowledgeMode.AUTO` trong Spring thường ACK sau khi listener xử lý thành công; nó **khác** AMQP `autoAck=true`. Nếu consumer không xử lý kịp, tăng publisher threads không làm tăng tốc độ hoàn tất nghiệp vụ.
+`@RabbitListener` on the consumer has its own **ACK mode and prefetch**. Spring's `AcknowledgeMode.AUTO` normally ACKs after listener success; it **differs** from AMQP `autoAck=true`. If consumers fall behind, adding publisher threads will not speed up business completion.
 
-Khi ứng dụng vừa nhận message vừa publish sự kiện mới:
+When an application both consumes messages and publishes new events:
 
 ```text
 RabbitMQ input queue → Spring @RabbitListener → DB transaction
@@ -599,39 +599,39 @@ RabbitMQ input queue → Spring @RabbitListener → DB transaction
                                          +→ outbox → RabbitTemplate → output exchange
 ```
 
-Nếu connection dùng để publish bị blocked, việc **dùng cùng physical connection cho consumer và publisher** có thể khiến thao tác ACK/response của consumer cũng bị ảnh hưởng, tạo nguy cơ vòng chờ lẫn nhau. Cân nhắc **publisher connection riêng** với consumer connection theo khả năng cấu hình của `CachingConnectionFactory`/framework; kiểm thử thực tế trên phiên bản đang triển khai.
+If the publishing connection gets blocked, **sharing the same physical connection for consuming and publishing** can interfere with consumer ACKs/responses, risking circular stalls. Consider **separate publisher and consumer connections** per `CachingConnectionFactory`/framework capabilities; test on your deployed version.
 
-Đặc biệt, không ACK message đầu vào **chỉ vì đã enqueue output vào RAM**. Nếu việc tạo event output là một phần của nghiệp vụ, nên commit **DB change + outbox intent** trước khi ACK input, sau đó relay tiếp tục gửi khi broker unblocked.
+Specifically, never ACK an input message **merely because output was enqueued in RAM**. If generating output is part of the business action, commit **DB changes + output outbox intent** before ACKing input, then let the relay publish output once the broker unblocks.
 
-## 12. Tách publishing connection khỏi consuming connection
+## 12. Separating Publishing Connections from Consuming Connections
 
-Đây là một kiến trúc giảm nguy cơ deadlock quan trọng:
+This is a critical deadlock-mitigation pattern:
 
 ```mermaid
 flowchart TB
-    APP["Service vừa consume vừa publish"] --> CC["Consumer connection riêng"]
-    APP --> PC["Publisher connection riêng"]
+    APP["Service consuming & publishing"] --> CC["Dedicated consumer connection"]
+    APP --> PC["Dedicated publisher connection"]
     CC <-->|"deliver / consumer ACK"| IQ["Input queue"]
     PC -->|"publish + publisher confirms"| EX["Output exchange"]
     EX --> OQ["Output queue"]
     RM["Resource alarm"] -. "connection.blocked" .-> PC
 ```
 
-**Tình huống nguy hiểm nếu dùng chung connection:**
+**Dangerous scenario with a shared connection:**
 
-1. Consumer nhận `job-A` từ queue vào.
-2. Handler phải publish `result-A` trước khi ACK `job-A`.
-3. RabbitMQ phát resource alarm và block connection cũng đang publish.
-4. Publisher không lấy được confirm; handler tiếp tục chờ.
-5. Consumer chưa ACK `job-A`, nên message còn unacked, tài nguyên có thể không được giải phóng như mong đợi.
+1. Consumer receives `job-A` from input queue.
+2. Handler must publish `result-A` before ACKing `job-A`.
+3. RabbitMQ raises a resource alarm and blocks that connection because it is also publishing.
+4. Publisher cannot get a confirm; handler stalls waiting.
+5. Consumer hasn't ACKed `job-A`, leaving it unacked and preventing expected resource release.
 
-Tách connection **không tự giải quyết** mọi dạng deadlock nghiệp vụ, nhưng giúp thao tác consumer ACK có đường vận hành độc lập hơn với blocked publisher. Giải pháp tốt hơn cho hiệu ứng output quan trọng là **durable outbox**: handler commit business result + outbox, ACK input, rồi relay publish output sau khi resource alarm giải tỏa.
+Splitting connections **does not fix** every business deadlock, yet it gives consumer ACKs an independent operational path from blocked publishers. An even stronger pattern for critical outputs is a **durable outbox**: handler commits business result + outbox, ACKs input, and the relay publishes output once the alarm clears.
 
-**Không mở một connection mới mỗi khi nhận `connection.blocked`.** Connection mới vẫn có thể bị block vì alarm cluster-wide, đồng thời làm tăng sockets, Erlang processes, memory và tải broker. Tách **theo vai trò từ thiết kế**, không phải luân phiên kết nối để né hạn chế bảo vệ tài nguyên.
+**Never open a new connection every time `connection.blocked` fires.** New connections can also be blocked by cluster-wide alarms, while multiplying sockets, Erlang processes, memory, and broker load. Separate **by role by design**, not by connection-churning to evade resource safeguards.
 
-## 13. Transactional outbox: nguồn công việc bền vững, **không phải nơi tích lũy vô hạn**
+## 13. Transactional Outbox: Durable Work Source, **Not an Unbounded Dump**
 
-Khi sự kiện xuất phát từ một **database transaction**, cách giảm nguy cơ mất message là ghi **business change + outbox event** trong cùng transaction. Một relay khác gửi record từ outbox sang RabbitMQ. Nếu broker blocked, relay tạm ngừng, còn record đã commit vẫn nằm trong DB để gửi sau.
+When events originate in a **database transaction**, reducing message-loss risk means saving **business changes + outbox events** inside the same transaction. A separate relay forwards records from the outbox to RabbitMQ. If the broker blocks, the relay pauses while committed records stay safe in the DB for later delivery.
 
 ```mermaid
 sequenceDiagram
@@ -639,207 +639,207 @@ sequenceDiagram
     participant DB as Orders DB + outbox
     participant RELAY as Outbox relay
     participant MQ as RabbitMQ
-    API->>DB: Transaction: ghi order + event evt-42
+    API->>DB: Transaction: save order + event evt-42
     DB-->>API: Commit OK
-    API-->>API: Trả ACCEPTED theo hợp đồng
-    RELAY->>DB: Claim batch nhỏ, có lease
+    API-->>API: Return ACCEPTED per contract
+    RELAY->>DB: Claim small batch with lease
     MQ-->>RELAY: connection.blocked
-    RELAY->>RELAY: Tạm ngừng gửi/claim batch mới
-    Note over DB: evt-42 vẫn là record cần gửi
+    RELAY->>RELAY: Pause sending/claiming new batches
+    Note over DB: evt-42 remains pending send
     MQ-->>RELAY: connection.unblocked
-    RELAY->>RELAY: Ramp-up, lấy permit
+    RELAY->>RELAY: Ramp up, acquire permits
     RELAY->>MQ: basic.publish(evt-42)
     MQ-->>RELAY: publisher confirm ACK
-    RELAY->>DB: Đánh dấu broker-confirmed
+    RELAY->>DB: Mark broker-confirmed
 ```
 
-### 13.1. Trạng thái outbox đề xuất
+### 13.1. Recommended Outbox States
 
-| State | Ý nghĩa | Khi broker blocked |
+| State | Meaning | When Broker Blocked |
 | --- | --- | --- |
-| `PENDING` | Ý định publish đã commit | Giữ nguyên, chưa claim thêm nếu gate đóng |
-| `LEASED`/`IN_FLIGHT` | Một relay đã claim và đang chuẩn bị/gửi | Lease hữu hạn; chờ trong budget |
-| `BROKER_CONFIRMED` | Confirm ACK + routing outcome đạt hợp đồng | Có thể không retry, chờ business processing riêng |
-| `RETRYABLE` | Cần thử lại theo policy | Backoff, không retry nóng khi broker blocked |
-| `UNKNOWN` | Timeout/mất connection, không rõ đã được broker nhận chưa | Reconcile hoặc retry cùng eventId với consumer idempotent |
-| `ROUTING_FAILED` | Return/no route theo hợp đồng | Cảnh báo topology, không spam gửi lại ngay |
-| `FAILED_FINAL` | Lỗi validation/business contract cần can thiệp | Không tự tái gửi vô hạn |
+| `PENDING` | Committed publish intent | Retain; stop claiming when gate closed |
+| `LEASED`/`IN_FLIGHT` | Relay claimed and preparing/sending | Finite lease; wait within budget |
+| `BROKER_CONFIRMED` | Confirm ACK + valid routing outcome | Done retrying publish; awaits separate business processing |
+| `RETRYABLE` | Needs retry per policy | Backoff; no hot retries while blocked |
+| `UNKNOWN` | Timeout/connection loss; uncertain broker receipt | Reconcile or retry with same `eventId` and idempotent consumer |
+| `ROUTING_FAILED` | Return/no route per contract | Alert topology; don't spam retries |
+| `FAILED_FINAL` | Validation/business contract error needing intervention | Stop infinite auto-retries |
 
-Các trạng thái trên là **thiết kế của ứng dụng**, không phải trạng thái RabbitMQ tự cung cấp. Nếu nhiều replicas relay, cần lease/claim atomically và deadline để tránh xử lý một record cùng lúc ngoài ý muốn. Một relay crash có thể để lại `LEASED` nhưng không gửi; lease expiry/recovery phải cho phép phiên mới nhận lại record.
+These states are **application design**, not built-in RabbitMQ states. With multiple relay replicas, use atomic claim/leases and deadlines to prevent simultaneous duplicate processing. A crashed relay can strand records in `LEASED`; lease expiry/recovery must let healthy instances reclaim them.
 
-### 13.2. Outbox cũng phải giới hạn dung lượng
+### 13.2. Outboxes Must Also Be Bounded
 
-Một outbox không giới hạn có thể làm đầy database khi broker bị blocked nhiều giờ. Cần đặt:
+An unbounded outbox can fill the database during multi-hour broker blocks. Enforce:
 
-- **Ngưỡng dung lượng tổng** cho table/partition, theo số record và tổng bytes.
-- **Quotas theo tenant, workload hoặc priority**, tránh một client làm tất cả công việc khác kẹt.
-- **Tuổi outbox pending tối đa theo SLA**, kèm alert sớm, *không chỉ tự xóa* record nghiệp vụ quan trọng khi hết SLA.
-- **Backpressure ở thời điểm transaction/admission**, nếu không còn dung lượng bền vững để nhận thêm yêu cầu.
-- **Retention cho record confirmed** có kế hoạch, đồng thời giữ đủ dữ liệu để đối soát/replay theo chính sách.
-- **Batch claim nhỏ và hữu hạn**, có lease timeout, job visibility và retry backoff.
-- **Phân lớp bảo mật/PII**, tránh lưu body nhạy cảm lâu hơn cần thiết; có thể lưu tham chiếu object storage thay vì nhúng payload lớn.
+- **Total capacity thresholds** on tables/partitions by row count and bytes.
+- **Per-tenant, workload, or priority quotas** so one noisy client doesn't stall everyone else.
+- **Max pending outbox age per SLA** with early alerts—*never auto-deleting* critical business records silently at SLA expiration.
+- **Backpressure at transaction/admission time** when durable capacity runs out.
+- **Planned retention for confirmed records**, keeping enough history for reconciliation/replay per policy.
+- **Small, finite claim batches** with lease timeouts, job visibility, and retry backoff.
+- **Security/PII layering** to avoid storing sensitive bodies longer than necessary; consider object storage references instead of huge embedded payloads.
 
-### 13.3. Tình huống tưởng là an toàn nhưng không an toàn
+### 13.3. A Setup That Looks Safe Yet Isn't
 
 ```text
 HTTP 200 OK
    |
-   +-- đã thêm event vào ConcurrentLinkedQueue trong heap
+   +-- added event to ConcurrentLinkedQueue in heap
    |
    +-- RabbitMQ connection.blocked
    |
-   +-- Pod bị SIGKILL / OOM
+   +-- Pod killed by SIGKILL / OOM
    |
-   +-- Toàn bộ event còn ở heap biến mất
+   +-- Every event in heap vanishes
 ```
 
-Không được đồng nhất **“đã queue trong Java”** với **“đã lưu bền vững”**. Nếu API đã hứa tiếp nhận công việc quan trọng, nó phải có cơ chế ghi vào DB/durable job store trước khi trả thành công; nếu quota đã đầy và không thể ghi thì phải từ chối minh bạch.
+Never equate **"queued in Java"** with **"durably persisted."** If an API promises intake of critical work, it must write to a DB/durable job store before returning success; if quotas are full and persistence cannot happen, reject transparently.
 
-### 13.4. RabbitMQ bị blocked trong lúc relay xử lý batch
+### 13.4. RabbitMQ Blocked Mid-Batch During Relay Processing
 
-Không nên đánh dấu toàn bộ batch là `FAILED` chỉ vì blocked event. Có thể một số message đã được broker nhận và confirm, số khác chưa được gửi hoặc chưa có kết quả. Cần phân biệt:
+Do not mark an entire batch `FAILED` simply because a blocked event fired. Some messages may already have been received and confirmed, others not sent yet, and others still unresolved. Separate:
 
-1. **Chưa gọi publish:** record vẫn pending/leased, dễ thử lại.
-2. **Đã publish, nhận confirm ACK:** ghi confirmed theo ID.
-3. **Đã publish, nhận confirm NACK/return:** xử lý theo loại lỗi, không tuyên bố confirmed.
-4. **Đã publish, confirm chưa tới vì blocked/connection down:** ghi `UNKNOWN` nếu quá thời hạn; retry idempotent, tránh kết luận broker chưa nhận.
+1. **Not yet called publish:** remains pending/leased, safe to retry.
+2. **Published and received confirm ACK:** mark confirmed by ID.
+3. **Published and received confirm NACK/return:** handle by error type; do not mark confirmed.
+4. **Published, confirm missing due to blocked/disconnect:** mark `UNKNOWN` on timeout; retry idempotently rather than assuming broker never got it.
 
-Nếu message được publish **hai lần** trong quá trình recover, một queue có thể nhận **hai bản sao từ hai publish attempts**. Consumer cần chống trùng bằng `eventId`/business key; publisher confirms **không** cung cấp exactly-once end-to-end.
+If a message is published **twice** during recovery, a queue can receive **two copies from two publish attempts**. Consumers must deduplicate by `eventId`/business key; publisher confirms **do not** provide end-to-end exactly-once.
 
-## 14. Tính toán capacity và thời gian được phép tích lũy
+## 14. Calculating Capacity and Allowed Accumulation Time
 
-Để tránh hệ thống đầy dần mà không biết, cần xác định **tốc độ tăng tồn kho công việc** và **ngân sách dung lượng**.
+To avoid silently filling up, calculate **backlog growth rate** and **storage budgets**.
 
-### 14.1. Công thức tốc độ backlog
+### 14.1. Backlog Growth Formula
 
-Trong một khoảng có tốc độ tương đối ổn định:
+Over an interval with relatively steady rates:
 
 \[
 \Delta Q \approx (\lambda_{\mathrm{in}}-\lambda_{\mathrm{out}})\times T
 \]
 
-Trong đó:
+Where:
 
-- \(\lambda_{\mathrm{in}}\): tốc độ nhận công việc, message/giây.
-- \(\lambda_{\mathrm{out}}\): tốc độ công việc được xử lý/loại khỏi backlog hợp lệ, message/giây.
-- \(T\): thời gian trạng thái này kéo dài, giây.
-- Nếu \(\lambda_{\mathrm{in}}\le\lambda_{\mathrm{out}}\), backlog có thể không tăng trong điều kiện giả định; nếu broker **đang blocked**, tốc độ publish tới broker có thể gần 0 và backlog chuyển sang tầng outbox/upstream.
+- \(\lambda_{\mathrm{in}}\): work intake rate, messages/second.
+- \(\lambda_{\mathrm{out}}\): rate work is validly processed/cleared from backlog, messages/second.
+- \(T\): duration in seconds.
+- If \(\lambda_{\mathrm{in}}\le\lambda_{\mathrm{out}}\), backlog does not grow under model assumptions; if the broker **is blocked**, publish rate to the broker drops near 0 and backlog shifts into the outbox/upstream.
 
-Ví dụ:
+Example:
 
 ```text
-Tốc độ nguồn:              1.500 event/s
-Tốc độ relay xử lý được:     600 event/s
-Tốc độ tăng backlog:         900 event/s
-Trong 30 giây:             27.000 event
-Payload trung bình:         8 KiB/event
-Chỉ riêng body:            ~211 MiB
+Source rate:              1,500 events/s
+Relay throughput:           600 events/s
+Backlog growth rate:        900 events/s
+Over 30 seconds:         27,000 events
+Average payload:           8 KiB/event
+Bodies alone:             ~211 MiB
 ```
 
-Con số trên **không phải dung lượng thực tế cần cấp** vì còn index, properties, retention, replication, overhead, retries, DB pages, WAL, compression và biến động payload. Cần đo **p95/p99 payload size**, burst traffic và recovery throughput khi chọn ngưỡng.
+This is **not total storage to provision** because indexes, properties, retention, replication, overhead, retries, DB pages, WAL, compression, and payload variance add more. Measure **p95/p99 payload sizes**, bursts, and recovery throughput when sizing limits.
 
-### 14.2. Tốc độ phục hồi sau khi broker unblocked
+### 14.2. Recovery Speed After Broker Unblocks
 
-Giả sử nguồn trở lại mức **500 event/s**, relay có thể an toàn đẩy **1.000 event/s** và consumer/downstream cũng chịu được. Tốc độ **drain backlog ròng** chỉ khoảng **500 event/s**; để giảm 27.000 event về 0 sẽ cần ít nhất khoảng **54 giây** trong mô hình lý tưởng, chưa kể retry hay bottleneck khác.
+Suppose ingress drops to **500 events/s**, while the relay safely pushes **1,000 events/s** and consumers/downstream handle it. **Net drain rate** is only ~**500 events/s**; draining 27,000 events to 0 takes at least ~**54 seconds** ideally, excluding retries or other bottlenecks.
 
-Nếu nguồn vẫn phát **1.500 event/s** nhưng capacity thực chỉ **1.000 event/s**, backlog **không bao giờ giảm** chỉ vì `connection.unblocked`. Phải **giảm admission, tăng năng lực xử lý end-to-end, điều chỉnh retention/quota có chủ đích** hoặc thay đổi mô hình nghiệp vụ.
+If ingress stays **1,500 events/s** while true capacity is **1,000 events/s**, backlog **will never drain** just because `connection.unblocked` arrived. You must **reduce admission, increase end-to-end capacity, adjust retention/quotas intentionally**, or redesign the workflow.
 
-### 14.3. Các ngưỡng thiết kế nên có
+### 14.3. Design Thresholds to Define
 
-| Thông số | Câu hỏi cần trả lời |
+| Parameter | Question to Answer |
 | --- | --- |
-| `maxInFlightMessages` | Broker confirm chậm bao lâu thì map/futures bị đầy? |
-| `maxInFlightBytes` | Nếu có một message 10 MiB, count limit còn đủ an toàn không? |
-| `maxOutboxBytes` | Nếu broker bị block 15 phút, database còn bao nhiêu dung lượng? |
-| `maxOutboxAge` | Sau bao lâu yêu cầu bị coi là vi phạm SLA? |
-| `maxHttpRequestWait` | API có được chờ broker unblocked không, hay trả 429/503/202? |
-| `maxPublishConfirmWait` | Khi nào chuyển state thành `UNKNOWN`? |
-| `maxDrainRateAfterUnblocked` | Có tránh tạo alarm lần thứ hai không? |
-| `maxRetriesAndBackoff` | Có bảo vệ broker khi tiếp tục lỗi không? |
+| `maxInFlightMessages` | How long can broker confirms stall before maps/futures fill? |
+| `maxInFlightBytes` | If a 10 MiB message arrives, is a count limit still safe? |
+| `maxOutboxBytes` | If the broker blocks for 15 minutes, how much DB disk remains? |
+| `maxOutboxAge` | After how long does a queued request violate SLA? |
+| `maxHttpRequestWait` | Should the API wait for broker unblock, or return 429/503/202? |
+| `maxPublishConfirmWait` | When do attempts transition to `UNKNOWN`? |
+| `maxDrainRateAfterUnblocked` | Does recovery avoid triggering a second alarm? |
+| `maxRetriesAndBackoff` | Are retries protecting the broker during ongoing faults? |
 
-Không lựa chọn những con số này theo mặc định thiếu căn cứ. Cần **load test trên môi trường tương đương production**, đo khả năng xử lý của **slowest downstream**, và có khoảng dự phòng cho rolling deployment, node failover hoặc maintenance.
+Never pick these values by blind guesswork. **Load-test in a production-like environment**, measure the **slowest downstream**, and keep headroom for rolling deploys, node failovers, or maintenance.
 
-### 14.4. Ưu tiên theo nghiệp vụ
+### 14.4. Business-Driven Prioritization
 
-Không phải message nào cũng có cùng chính sách:
+Not every message shares the same policy:
 
-- **Thanh toán/đơn hàng:** ưu tiên lưu ý định vào outbox bền vững, có quota và cảnh báo, không drop âm thầm.
-- **Thông báo không quan trọng:** có thể chấp nhận sampling/coalescing khi tải cao nếu hợp đồng cho phép.
-- **Telemetry:** có thể tổng hợp, giới hạn kích thước hoặc bỏ mẫu theo policy, nhưng phải đo **dropped_count**.
-- **Batch import:** tạm dừng nguồn lấy job và resume sau, tránh phát hàng triệu tác vụ vào broker đang blocked.
+- **Payments/orders:** prioritize durable outbox storage with quotas and alerts; never drop silently.
+- **Non-critical notifications:** sampling/coalescing under high load may be acceptable if contracts permit.
+- **Telemetry:** aggregate, cap size, or sample per policy, always tracking `dropped_count`.
+- **Batch imports:** pause job fetching and resume later instead of dumping millions of tasks into a blocked broker.
 
-Quyết định mất/bảo toàn dữ liệu là **chính sách nghiệp vụ**, không nên để `ArrayBlockingQueue.offer()` hoặc RabbitMQ queue overflow tự quyết định khi lập trình viên chưa định nghĩa hậu quả.
+Data preservation vs. dropping is a **business policy decision**—never leave it to `ArrayBlockingQueue.offer()` or RabbitMQ queue overflow by accident.
 
-## 15. RabbitMQ queue limits, retry và dead-letter **không** thay admission control
+## 15. RabbitMQ Queue Limits, Retries, and Dead-Lettering Do **Not** Replace Admission Control
 
-RabbitMQ có thể áp dụng queue length/byte limits, overflow behavior, TTL và dead-letter exchange. Chúng giúp đặt **ranh giới tài nguyên** ở tầng broker nhưng **không giảm lượng công việc mà API đã hứa nhận**.
+RabbitMQ enforces queue length/byte limits, overflow behavior, TTL, and dead-letter exchanges. They establish **broker-level resource boundaries** yet **do not reduce work the API already promised to accept**.
 
-### 15.1. Queue max-length/overflow
+### 15.1. Queue `max-length` / Overflow
 
-| Policy | Điều cần hiểu | Hệ quả nghiệp vụ cần kiểm tra |
+| Policy | What to Understand | Business Effect to Verify |
 | --- | --- | --- |
-| `max-length`, `max-length-bytes` | Giới hạn số message hoặc dung lượng queue theo cơ chế tương ứng | Queue có thể giữ ít hơn số event đã publish trong lịch sử |
-| `drop-head` | Loại các message cũ theo policy khi vượt giới hạn | Có thể mất công việc quan trọng nếu không có thiết kế thay thế |
-| `reject-publish` | Từ chối publish vượt giới hạn theo semantics queue | Publisher phải xử lý confirms/NACK và retry có kiểm soát |
-| TTL | Message có thể hết hạn trước khi consumer nhận | Có thể không còn message dù publisher đã nhận ACK |
-| DLX/DLQ | Định tuyến message khi có điều kiện dead-letter được hỗ trợ | Không tự bảo đảm đường dead-letter nhận được mọi message |
+| `max-length`, `max-length-bytes` | Caps message count or bytes per queue semantics | Queue can hold fewer messages than historically published |
+| `drop-head` | Evicts oldest messages per policy on overflow | Risks losing critical work without alternative storage |
+| `reject-publish` | Rejects publishes past limit per queue semantics | Publishers must handle confirms/NACKs and controlled retries |
+| TTL | Messages expire before consumer pickup | Messages may vanish despite publisher ACK |
+| DLX/DLQ | Routes messages on supported dead-letter triggers | Does not automatically guarantee every message lands in DLQ |
 
-**Không tăng queue max-length để “chữa” `connection.blocked`** nếu broker đang thiếu disk/memory; làm vậy có thể gia tăng mức sử dụng tài nguyên. Khi cần tăng capacity, phải đo dung lượng, tốc độ tiêu thụ, loại queue, replication và nguồn dữ liệu được phép lưu.
+**Never raise queue max-length to "fix" `connection.blocked`** when the broker lacks disk/memory; that worsens resource usage. Expanding capacity requires measuring storage, drain speed, queue type, replication, and permitted data retention.
 
-### 15.2. Retry có thể làm tình trạng tệ hơn
+### 15.2. Retries Can Make Things Worse
 
-Một vòng lặp sau sẽ tạo **retry storm**:
+This loop causes a **retry storm**:
 
 ```text
 connection.blocked
    -> publisher timeout
-   -> retry ngay cùng message
-   -> mở connection/channel mới
-   -> timeout tiếp
-   -> spawn 10 threads để thử lại
-   -> pending requests và RAM tăng mãi
+   -> retry same message immediately
+   -> open new connection/channel
+   -> timeout again
+   -> spawn 10 threads to retry
+   -> pending requests and RAM grow forever
 ```
 
-Phản ứng đúng:
+Proper reaction:
 
-1. **Ngừng claim dữ liệu mới** từ outbox/queue nguồn khi broker chưa sẵn sàng.
-2. Giữ record bền vững và **retry sau backoff có jitter**.
-3. Giới hạn số attempts đồng thời, tránh tất cả replicas cùng retry một lúc.
-4. Theo dõi `UNKNOWN`: message có thể đã tới broker trước timeout; consumer idempotent để chịu duplicate.
-5. Nếu lỗi kéo dài, **escalate/alert**, không tự tăng số threads và connection vô hạn.
+1. **Stop claiming new data** from outbox/source queues when the broker isn't ready.
+2. Keep records durable and **retry with backoff and jitter**.
+3. Cap concurrent attempts so replicas don't retry simultaneously.
+4. Track `UNKNOWN`: messages may have reached the broker pre-timeout; idempotent consumers handle duplicates.
+5. For prolonged faults, **escalate/alert** rather than infinitely scaling threads and connections.
 
-### 15.3. DLQ phải được quan sát và vận hành
+### 15.3. DLQs Must Be Monitored and Operated
 
-Một DLQ durable có thể giữ message lỗi, nhưng nếu không ai xử lý, **DLQ cũng tăng backlog và tiêu thụ disk**. Đặt retention/giới hạn theo mục tiêu nghiệp vụ, alert dựa vào **oldest message age** và số lượng, và có runbook triage/re-drive.
+A durable DLQ holds failed messages, yet if nobody drains it, **the DLQ also grows backlog and consumes disk**. Set business-appropriate retention/limits, alert on **oldest message age** and count, and maintain a triage/redrive runbook.
 
-Re-drive một event lỗi từ DLQ vào exchange gốc có thể khiến **các queue đã xử lý thành công nhận lại event**. Dùng idempotency hoặc tuyến retry riêng theo consumer group; không coi queue-level DLQ là một cơ chế xóa duplicate.
+Redriving a failed event from DLQ back to the original exchange can make **queues that already succeeded receive the event again**. Enforce idempotency or per-consumer-group retry routes; never treat queue-level DLQs as duplicate eliminators.
 
-## 16. Monitoring và alert trước khi broker phải block
+## 16. Monitoring and Alerting Before the Broker Blocks
 
-**Không chờ đến `connection.blocked` mới phát hiện quá tải.** Tín hiệu đó thường xuất hiện khi broker đã chạm một ngưỡng bảo vệ. Tốt hơn là theo dõi **tốc độ tăng tồn kho, độ trễ confirm, tiêu thụ tài nguyên và kết quả nghiệp vụ** để giảm tải từ trước.
+**Do not wait for `connection.blocked` to discover overload.** That signal fires after the broker crosses a protective threshold. Track **backlog growth rate, confirm latency, resource consumption, and business outcomes** to throttle earlier.
 
-### 16.1. Bộ metric tối thiểu
+### 16.1. Minimum Metric Suite
 
-| Tầng | Tín hiệu | Diễn giải / điều kiện cần chú ý |
+| Layer | Signal | Interpretation / What to Watch |
 | --- | --- | --- |
-| Connection | `publisher_connection_blocked` theo connection | Connection đang bị broker chặn publish |
-| Connection | Thời gian blocked liên tục, số lần blocked/unblocked | Alarm kéo dài hoặc lặp nhiều lần |
-| Broker node | Memory used/watermark, disk free/disk limit, active alarms | Broker đang gần hoặc vượt ngưỡng bảo vệ |
-| Broker node | Connections, channels, Erlang processes, CPU và I/O | Churn hoặc thiếu tài nguyên |
-| Exchange/queue | Publish rate, deliver rate, ACK rate | Đầu vào có cao hơn throughput xử lý không |
-| Queue | `messages_ready`, `messages_unacknowledged`, oldest message age | Backlog và độ trễ công việc |
-| Quorum queue | Leader/members availability, quorum health, confirms latency | Replication và khả năng chấp nhận publish |
-| Publisher | In-flight confirms count/bytes, oldest unconfirmed age | Cửa sổ outstanding đang bị kẹt |
-| Publisher | Confirm ACK/NACK rates, return count, timeout count | Phân loại kết quả publish |
-| API/relay | Admission rejected/deferred, in-memory buffer count/bytes | Backpressure có thực sự chặn upstream không |
-| Outbox | Pending count/bytes, oldest pending age, leased/unknown records | Việc đang tích lũy ở DB hay không |
-| Retry | Retry attempts, next retry delay, retry storms | Có bị lặp nóng khi broker lỗi không |
-| Consumer | Actual consumer count, prefetch/unacked, handler latency/error rate | Có bottleneck downstream không |
-| Nghiệp vụ | End-to-end latency, SLA breach, pending business tasks | Broker đã khỏe nhưng nghiệp vụ đã xong chưa |
+| Connection | `publisher_connection_blocked` per connection | Connection currently blocked by broker |
+| Connection | Continuous blocked duration, block/unblock counts | Prolonged alarms or frequent flapping |
+| Broker node | Memory used/watermark, disk free/limit, active alarms | Broker nearing or breaching protective bounds |
+| Broker node | Connections, channels, Erlang processes, CPU, I/O | Churn or resource scarcity |
+| Exchange/queue | Publish rate, deliver rate, ACK rate | Does ingress exceed processing throughput? |
+| Queue | `messages_ready`, `messages_unacknowledged`, oldest message age | Backlog and job latency |
+| Quorum queue | Leader/members availability, quorum health, confirm latency | Replication and publish acceptance capacity |
+| Publisher | In-flight confirms count/bytes, oldest unconfirmed age | Outstanding window stalling |
+| Publisher | Confirm ACK/NACK rates, return count, timeout count | Publish outcome classification |
+| API/relay | Admission rejected/deferred, in-memory buffer count/bytes | Is backpressure truly stopping upstream? |
+| Outbox | Pending count/bytes, oldest pending age, leased/unknown records | Is work piling up in DB? |
+| Retry | Retry attempts, next retry delay, retry storms | Spinning hot during broker errors? |
+| Consumer | Actual consumer count, prefetch/unacked, handler latency/error rate | Downstream bottlenecks? |
+| Business | End-to-end latency, SLA breaches, pending business tasks | Broker healthy, yet is business work finishing? |
 
-Lấy metric từ **RabbitMQ Management/Prometheus exporter, application instrumentation và database/outbox** theo hạ tầng đang dùng. Tên metric cụ thể có thể khác giữa các plugin/phiên bản; bảng này ghi **khái niệm cần đo**, không khẳng định mọi tên đều được RabbitMQ xuất trực tiếp.
+Gather metrics from **RabbitMQ Management/Prometheus exporter, app instrumentation, and database/outbox** for your stack. Exact names vary by plugin/version; this table defines **concepts to measure**, not guarantees of exact native RabbitMQ metric names.
 
-### 16.2. Ví dụ metric và log ở phía ứng dụng
+### 16.2. Application Metric and Log Example
 
 ```text
 INFO publish-accepted eventId=evt-42 source=http outboxStatus=PENDING
@@ -854,80 +854,80 @@ INFO publish-confirm eventId=evt-42 outcome=ACK latencyMs=112
 INFO publisher-gate-changed state=RUNNING rateLimit=500msgPerSec
 ```
 
-Các số và chuỗi log là **minh họa**; ứng dụng phải log **ID/correlation và số liệu tổng**, không ghi raw payment payload, token, password hoặc dữ liệu cá nhân. Với hệ thống nhiều tenants, tránh đưa `eventId` hoặc `userId` làm label có cardinality không giới hạn trong Prometheus.
+Values and log lines are **illustrative**; log **IDs/correlations and aggregate metrics**, never raw payment payloads, tokens, passwords, or PII. In multi-tenant systems, avoid unbounded-cardinality Prometheus labels like `eventId` or `userId`.
 
-### 16.3. Thiết kế alert theo tiến độ xử lý, không chỉ số lượng
+### 16.3. Alert on Progress, Not Just Counts
 
-Một số nguyên tắc:
+Principles:
 
-- Cảnh báo **disk free/memory usage** trước khi chạm alarm, dựa trên tốc độ sử dụng và khoảng dự phòng.
-- Cảnh báo nếu blocked **kéo dài** hơn ngưỡng cho phép, có số lần blocked/unblocked liên tục bất thường.
-- Cảnh báo khi `oldest_outbox_age` hoặc `oldest_queue_message_age` vượt SLO; backlog 5.000 message có thể bình thường với throughput cao nhưng nguy hiểm nếu oldest age quá lớn.
-- Cảnh báo khi tốc độ nguồn **liên tục** vượt tốc độ xử lý và dung lượng dự kiến sắp cạn.
-- Cảnh báo khi consumer count = 0 ở queue bắt buộc có người xử lý, hoặc ACK rate giảm trong khi ready age tăng.
-- Cảnh báo trên **business-completion lag**, vì broker confirm ACK không đồng nghĩa tác vụ hoàn tất.
+- Alert on **free disk / memory usage** before alarms trigger, based on burn rate and headroom.
+- Alert if `blocked` lasts beyond thresholds or flaps abnormally.
+- Alert when `oldest_outbox_age` or `oldest_queue_message_age` breaches SLOs; 5,000 messages may be fine at high throughput yet critical if oldest age is huge.
+- Alert when ingress **persistently** outpaces processing and capacity will soon exhaust.
+- Alert when consumer count = 0 on active queues, or ACK rate drops as ready age climbs.
+- Alert on **business-completion lag**, because broker confirm ACK does not mean tasks finished.
 
-Đừng tạo automation làm hệ thống tự purge queue hay restart hàng loạt pod khi một alert nổ. Automation hữu ích thường là **giảm admission, pause relay, tăng mức cảnh báo và cung cấp runbook**, còn thao tác có nguy cơ mất dữ liệu phải được kiểm soát.
+Never automate pod restarts or queue purges on alert fires. Useful automation **throttles admission, pauses relays, escalates alerts, and links runbooks**, keeping destructive data actions human-controlled.
 
-## 17. Runbook xử lý `connection.blocked` trong production
+## 17. Runbook for `connection.blocked` in Production
 
-Khi nhận tín hiệu blocked, mục tiêu là **ổn định hệ thống trước**, bảo vệ dữ liệu đã được tiếp nhận, chẩn đoán alarm và phục hồi có giới hạn.
+When blocked fires, aim to **stabilize first**, preserve accepted data, diagnose the alarm, and recover within bounds.
 
-### Bước 1 — Xác định nguồn và phạm vi
+### Step 1 — Identify Source and Scope
 
-Thu thập:
+Gather:
 
-- Thời điểm blocked, broker node, application/pod/instance, client-provided connection name.
-- Publishing connection nào bị block? Có bao nhiêu ConnectionFactory/vhost/workloads bị ảnh hưởng?
-- Publisher confirms đang chờ bao nhiêu, có NACK/return/timeout không?
-- RAM buffer, outbox pending bytes, oldest pending age, API 429/503 rate.
-- RabbitMQ memory/disk alarms trên **tất cả node liên quan** và các queue có backlog tăng.
-- Consumer count, ACK throughput, DB/downstream latency, retry/DLQ.
+- Block timestamp, broker node, app/pod/instance, client-provided connection name.
+- Which publishing connections blocked? How many ConnectionFactories/vhosts/workloads affected?
+- Pending publisher confirms count, any NACKs/returns/timeouts?
+- RAM buffers, outbox pending bytes, oldest pending age, API 429/503 rates.
+- RabbitMQ memory/disk alarms across **all relevant nodes** and queues with rising backlogs.
+- Consumer counts, ACK throughput, DB/downstream latency, retries/DLQs.
 
-**Đừng chẩn đoán chỉ từ chuỗi `reason` trong blocked callback.** Lấy thêm metrics và thông tin node để phân biệt memory alarm, disk alarm, queue/consumer bottleneck và cluster-wide effect.
+**Never diagnose solely from the blocked callback's `reason` string.** Gather node metrics to distinguish memory alarms, disk alarms, queue/consumer bottlenecks, and cluster-wide effects.
 
-### Bước 2 — Giảm áp lực ngay tại nguồn
+### Step 2 — Relieve Pressure at the Source
 
-1. Chuyển publishing gate sang `PAUSED` hoặc `DEGRADED` theo policy.
-2. Ngừng claim outbox batch mới; tránh phát triển map outstanding.
-3. Với API mới, **giảm admission** hoặc ghi vào outbox còn quota; khi hết quota thì trả **429/503 minh bạch**.
-4. Tạm dừng batch/scheduler hoặc giảm rate của các sự kiện ít ưu tiên.
-5. Giữ những event đã nhận trong nguồn bền vững; **không xóa pending vì confirm chậm**.
-6. Không mở ồ ạt connection/channel/threads hoặc bật retry nóng.
+1. Transition publishing gates to `PAUSED` or `DEGRADED` per policy.
+2. Stop claiming new outbox batches; prevent outstanding maps from growing.
+3. For incoming APIs, **throttle admission** or persist to outbox while quota remains; once full, return **transparent 429/503**.
+4. Pause low-priority schedulers/batches or lower their rates.
+5. Keep accepted events in durable storage; **never delete pending items just because confirms lag**.
+6. Never flood connections/channels/threads or trigger hot retries.
 
-### Bước 3 — Kiểm tra broker bằng lệnh đọc
+### Step 3 — Inspect the Broker with Read-Only Commands
 
-Ví dụ các lệnh kiểm tra theo phiên bản RabbitMQ, dành cho người vận hành được cấp quyền:
+Example version-dependent commands for authorized operators:
 
 ```bash
-# Hiện trạng và alarms của node/cluster.
+# Node/cluster status and alarms.
 rabbitmq-diagnostics status
 rabbitmq-diagnostics alarms
 
-# Kiểm tra connections có trạng thái blocked/flow và vhost.
+# Check connections with blocked/flow state and vhost.
 rabbitmqctl list_connections name state user vhost
 
-# Queue backlog và consumers trong vhost /orders.
+# Queue backlog and consumers in vhost /orders.
 rabbitmqctl list_queues -p /orders \
   name type consumers messages_ready messages_unacknowledged
 
-# Kiểm tra channels và consumers theo khả năng của phiên bản.
+# Check channels and consumers as supported by version.
 rabbitmqctl list_channels connection number consumer_count
 ```
 
-Dấu `\` nối dòng dành cho POSIX shell; trên PowerShell đặt mỗi lệnh trên một dòng. Tên trường CLI có thể khác theo RabbitMQ version và quyền; kiểm tra `rabbitmqctl help` trên broker đang vận hành. Các lệnh trên **chỉ đọc**, không sửa queue/message.
+Trailing `\` line continuations are POSIX shell style; in PowerShell, place each command on a single line. CLI field names vary by RabbitMQ version and permissions; check `rabbitmqctl help` on the running broker. These commands are **read-only** and do not modify queues/messages.
 
-### Bước 4 — Kiểm tra Management UI và HTTP API
+### Step 4 — Inspect Management UI and HTTP API
 
-Trong RabbitMQ Management UI:
+In RabbitMQ Management UI:
 
-1. Vào **Overview/Nodes** để kiểm memory/disk alarms và tài nguyên từng node.
-2. Vào **Connections** để xem connection state (`blocked`/`flow`/`running` theo thông tin phiên bản).
-3. Vào **Queues and Streams** để xác định queue nào có oldest-message age/backlog/unacked cao.
-4. Kiểm tra **Consumers/Channels** và hiệu suất xử lý, không chỉ queue depth.
-5. Đối chiếu **publish/confirm/return** logs từ ứng dụng với broker metrics.
+1. Check **Overview/Nodes** for memory/disk alarms and per-node resources.
+2. Check **Connections** for states (`blocked`/`flow`/`running` per version).
+3. Check **Queues and Streams** to locate queues with high oldest-message age/backlog/unacked.
+4. Inspect **Consumers/Channels** and actual processing rates, not just queue depth.
+5. Correlate application **publish/confirm/return** logs with broker metrics.
 
-Các endpoint HTTP Management API đọc metadata ví dụ:
+Example read-only HTTP Management API endpoints:
 
 ```http
 GET /api/nodes
@@ -936,67 +936,67 @@ GET /api/queues/%2Forders
 GET /api/queues/%2Forders/billing.jobs
 ```
 
-`%2Forders` là vhost `/orders` đã URL-encode. HTTP API cần tài khoản có quyền, TLS và chính sách bảo mật; không để credential trực tiếp trong command history. **Không sử dụng các API purge/delete trong runbook chẩn đoán**.
+`%2Forders` is URL-encoded vhost `/orders`. The HTTP API requires authorized accounts, TLS, and security controls; keep credentials out of shell history. **Never run purge/delete APIs in diagnostic runbooks**.
 
-### Bước 5 — Sửa nguyên nhân theo nhóm
+### Step 5 — Fix Root Cause by Category
 
-| Bằng chứng | Nguyên nhân thường gặp | Biện pháp có kiểm soát |
+| Evidence | Likely Cause | Controlled Remediation |
 | --- | --- | --- |
-| Memory alarm, queue backlog lớn | Consumer chậm, burst, message lớn, retention không phù hợp | Giảm nguồn, tăng capacity tiêu thụ an toàn, tối ưu payload |
-| Disk alarm, disk free thấp | Quorum/stream logs, queue backlog, disk sizing | Kiểm tra/ mở rộng storage hoặc xử lý retention được duyệt |
-| Consumer count = 0 | Consumer offline, queue missing, lỗi quyền/channel | Khôi phục listener/topology theo owner; tránh auto-delete nhầm |
-| `messages_unacknowledged` cao | Handler chậm, prefetch quá lớn, DB/API downstream lỗi | Kiểm DB/API, timeout, ACK placement, prefetch |
-| Publisher confirms chậm nhưng chưa alarm | Disk I/O, queue throughput, quorum latency, flow control | Giảm in-flight/rate, xem I/O/leader/quorum |
-| Nhiều replica cùng retry nóng | Không có backoff/jitter/circuit breaker | Đóng admission, tắt retry storm, giới hạn attempts |
-| Connection blocked nhưng consumer ACK cũng kẹt | Connection chia sẻ publishing/consuming, dependency deadlock | Tách connection theo vai trò, dùng outbox, drain input hợp lệ |
-| Alarm cluster-wide | Một node gặp resource pressure ảnh hưởng connections toàn cluster | Điều tra **mọi node**, không chuyển connection để né alarm |
+| Memory alarm, huge queue backlog | Slow consumers, bursts, big messages, bad retention | Shed ingress, safely scale consumers, trim payloads |
+| Disk alarm, low free disk | Quorum/stream logs, backlog, undersized disk | Check/expand storage or run approved retention cleanup |
+| Consumer count = 0 | Consumers offline, missing queue, auth/channel error | Restore listeners/topology per owner; avoid accidental auto-delete |
+| High `messages_unacknowledged` | Slow handlers, excessive prefetch, failing DB/API | Check DB/API, timeouts, ACK placement, prefetch |
+| Slow publisher confirms without alarms | Disk I/O, queue throughput, quorum latency, flow control | Lower in-flight/rate, check I/O/leader/quorum |
+| Multiple replicas hot-retrying | Missing backoff/jitter/circuit breakers | Close admission, stop retry storm, cap attempts |
+| Connection blocked and consumer ACKs stuck | Shared publish/consume connection, dependency deadlock | Separate connections by role, use outbox, drain valid inputs |
+| Cluster-wide alarm | One node under resource pressure affects whole cluster | Investigate **every node**; don't switch connections to dodge |
 
-Không sửa “disk full” bằng cách trực tiếp xóa dữ liệu RabbitMQ storage files: có thể làm hỏng queue/quorum state. Không tăng watermarks bất chấp memory/volume thực. Khi mở rộng tài nguyên, cần thẩm định loại queue, dung lượng replication, dự phòng và kế hoạch bảo trì.
+Never "fix disk full" by deleting RabbitMQ storage files directly: it can corrupt queue/quorum state. Never raise watermarks recklessly past actual memory/volumes. When expanding resources, check queue type, replication factor, headroom, and maintenance plans.
 
-### Bước 6 — Phục hồi và ramp-up sau `connection.unblocked`
+### Step 6 — Recover and Ramp Up After `connection.unblocked`
 
-1. Xác minh alarm thực sự đã clear trên các node liên quan và connection đang khả dụng.
-2. Đo tình trạng **confirm latency, in-flight, queue ready/unacked, consumer ACK rate**.
-3. Mở relay với **rate thấp ban đầu**, sử dụng semaphore/byte budget.
-4. Tăng rate theo từng mức nếu broker/consumer/downstream ổn định; dùng hysteresis/cooldown khi blocked tái phát.
-5. Theo dõi outbox age/backlog **giảm thực sự**, không chỉ publisher throughput tăng.
-6. Duy trì API quota để tránh backlog mới tích lũy nhanh hơn tốc độ drain.
-7. Đối soát `UNKNOWN` records; consumer idempotent khi replay, không giả định chưa gửi.
+1. Verify alarms genuinely cleared on all relevant nodes and connections are healthy.
+2. Check **confirm latency, in-flight count, queue ready/unacked, and consumer ACK rate**.
+3. Reopen relays at a **low initial rate**, bounded by semaphores/byte budgets.
+4. Step up rates incrementally while broker/consumers/downstream stay stable; apply hysteresis/cooldown if blocking recurs.
+5. Verify outbox age/backlog **actually shrinks**, not just publisher throughput rising.
+6. Keep API quotas enforced so new backlog doesn't grow faster than drain speed.
+7. Reconcile `UNKNOWN` records; idempotent consumers handle replays safely without assuming messages weren't sent.
 
-**Không dùng `unblocked` như một tín hiệu duy nhất để khởi động lại vô hạn publishers**. Nếu disk vừa được giải phóng nhưng consumer vẫn chậm, burst phục hồi có thể đẩy broker trở lại alarm ngay sau đó.
+**Never treat `unblocked` as a lone signal to unleash unbounded publishers.** If disk just freed up while consumers are still slow, a recovery burst will push the broker right back into alarm.
 
-### Bước 7 — Tổng kết incident
+### Step 7 — Post-Incident Review
 
-Ghi rõ **nguyên nhân gốc** (memory/disk, message size, thiếu consumer, retries, bug, missing quorum...), khoảng thời gian blocked, số API bị từ chối, số event pending/unknown, thời gian drain, tác động nghiệp vụ và cách ngăn tái diễn. Một incident chỉ nên đóng khi **độ trễ công việc và business processing** phục hồi trong SLA, không chỉ khi icon connection trở lại xanh.
+Document **root cause** (memory/disk, message size, missing consumers, retries, bug, lost quorum...), blocked duration, rejected API calls, pending/unknown event counts, drain duration, business impact, and prevention steps. Close an incident only once **job latency and business processing** return within SLA—not merely when the connection icon turns green.
 
-## 18. Kubernetes, rolling deploy và shutdown khi publisher đang bị block
+## 18. Kubernetes, Rolling Deploys, and Shutdown While Publishers Are Blocked
 
-Trong Kubernetes, Pod có thể nhận `SIGTERM` ngay khi RabbitMQ đang blocked. Nếu ứng dụng shutdown bằng cách chờ mọi publisher confirm vô hạn, Pod có thể vượt `terminationGracePeriodSeconds` và bị force-kill. Ngược lại, đóng connection ngay lập tức có thể khiến các publish chưa confirm mang trạng thái không rõ.
+In Kubernetes, a Pod can receive `SIGTERM` right while RabbitMQ is blocked. If shutdown waits indefinitely for all publisher confirms, the Pod can exceed `terminationGracePeriodSeconds` and get force-killed. Conversely, closing connections instantly leaves unconfirmed publishes ambiguous.
 
-### 18.1. Quy trình dừng có thời hạn
+### 18.1. Time-Bounded Shutdown Sequence
 
 ```mermaid
 flowchart TD
-    A["SIGTERM / rolling deploy"] --> B["Set state STOPPING, readiness=false"]
-    B --> C["Dừng nhận HTTP/job và đừng claim outbox mới"]
-    C --> D["Cho handler đang chạy commit DB/outbox"]
-    D --> E["Chờ confirms in-flight trong deadline còn lại"]
-    E --> F{"Tất cả đã có kết quả?"}
-    F -->|Có| G["Lưu ACK/NACK/returns"]
-    F -->|Không, hết deadline| H["Giữ records UNKNOWN/PENDING trong outbox"]
-    G --> I["Đóng publisher channel/connection"]
+    A["SIGTERM / rolling deploy"] --> B["Set STOPPING, readiness=false"]
+    B --> C["Stop HTTP/job intake and stop claiming new outbox"]
+    C --> D["Let in-flight handlers commit DB/outbox"]
+    D --> E["Await in-flight confirms within remaining deadline"]
+    E --> F{"All settled?"}
+    F -->|Yes| G["Save ACK/NACK/returns"]
+    F -->|No, deadline expired| H["Keep UNKNOWN/PENDING records in outbox"]
+    G --> I["Close publisher channel/connection"]
     H --> I
-    I --> J["Đóng consumer connection/nguồn lực theo lifecycle"]
+    I --> J["Close consumer connection/resources per lifecycle"]
 ```
 
-**Không đồng nhất** “đóng connection thành công” với “mọi message đã được broker lưu bền vững”. Điều quyết định là đã **có confirm outcome** hoặc **giữ nguồn công việc bền vững** để phục hồi. Khi `connection.blocked` kéo dài, shutdown thành công có thể đơn giản là **dừng intake, lưu toàn bộ pending vào outbox rồi thoát** trong deadline.
+**Do not equate** "connection closed cleanly" with "every message durably saved by broker." What matters is having **confirm outcomes** or **durable work preservation** for recovery. During prolonged `connection.blocked`, a clean shutdown may simply mean **halting intake, keeping all pending work in the outbox, and exiting** before the deadline.
 
-### 18.2. Grace period là ngân sách tổng
+### 18.2. Grace Period Is a Shared Budget
 
-Ví dụ:
+Example:
 
 ```yaml
-# Trích đoạn PodSpec trong Deployment, không phải manifest đầy đủ.
+# PodSpec excerpt inside a Deployment, not a full manifest.
 spec:
   template:
     spec:
@@ -1011,293 +1011,293 @@ spec:
             periodSeconds: 5
 ```
 
-`45` giây là **ngân sách minh họa** bao gồm giảm traffic, request drain, relay shutdown, chờ confirms, close resources và khoảng dự phòng. Nếu broker blocked suốt quá trình, không thể giả định có confirm trước hạn; **outbox và idempotency** trở thành cơ chế phục hồi quan trọng.
+`45` seconds is an **illustrative budget** covering traffic draining, request drain, relay shutdown, confirm waits, resource close, and safety margin. If the broker stays blocked throughout, confirms cannot finish in time; **outbox and idempotency** become your primary recovery guarantee.
 
-Nếu dùng `preStop` hook, thời gian hook **tiêu tốn cùng grace period**. Tránh chờ/sleep lâu trong `preStop` rồi để Java chỉ còn vài giây xử lý. Với ứng dụng có cả consumer và publisher, ngừng lấy delivery mới, cho handler **commit output intent vào outbox**, ACK input hợp lệ, sau đó dừng publisher relay; không đóng publisher trước khi handler đang chạy bảo toàn output.
+When using a `preStop` hook, hook time **consumes the same grace period**. Avoid long `preStop` sleeps leaving Java only a few seconds to shut down. In apps that both consume and publish, stop taking new deliveries, let active handlers **commit output intent to outbox**, ACK valid inputs, and then stop publisher relays—never close publishers before running handlers preserve outputs.
 
-### 18.3. Readiness và liveness phải có ý nghĩa khác nhau
+### 18.3. Readiness and Liveness Must Mean Different Things
 
-| Tín hiệu | Khi RabbitMQ bị blocked | Mục đích |
+| Signal | When RabbitMQ Is Blocked | Purpose |
 | --- | --- | --- |
-| Liveness | Không nhất thiết fail nếu process và supervisor vẫn hoạt động | Tránh restart storm khi broker đang thiếu tài nguyên |
-| Readiness | Có thể fail/giảm chức năng nhận việc khi không còn capacity | Tránh tiếp nhận thêm tải không xử lý được |
-| Business readiness | Dựa trên outbox lag, queue age và SLA | Không báo mọi thứ bình thường chỉ vì TCP còn mở |
+| Liveness | Should not automatically fail if process and supervisor are healthy | Avoid restart storms while broker lacks resources |
+| Readiness | Can fail/shed work intake when out of capacity | Prevent accepting more unprocessable load |
+| Business readiness | Based on outbox lag, queue age, and SLAs | Avoid claiming full health just because TCP is open |
 
-**Restart Pod không giải quyết resource alarm của broker**; nếu nhiều Pod cùng restart, chúng có thể tạo thêm connection churn, khởi tạo recovery đồng thời và làm sự cố khó chẩn đoán hơn.
+**Restarting Pods does not cure broker resource alarms**; mass restarts create connection churn, simultaneous recoveries, and harder incident diagnosis.
 
-## 19. Ma trận tình huống: phải giữ gì, dừng gì và phục hồi ra sao?
+## 19. Scenario Matrix: What to Keep, What to Stop, and How to Recover
 
-| Tình huống | Phản ứng với việc gửi mới | Trạng thái các publish đang dở | Điều kiện phục hồi |
+| Scenario | New Send Handling | In-Flight Publishes | Recovery Condition |
 | --- | --- | --- | --- |
-| Nhận `connection.blocked` do disk alarm | Pause relay; API 503 hoặc outbox còn quota | Chờ confirm trong deadline; lưu `UNKNOWN` khi cần | Disk alarm clear, ramp-up |
-| Nhận `connection.blocked` do memory alarm | Giảm upstream; không tạo thêm connection | Phân loại từng confirm/return | Memory an toàn, consumer throughput ổn |
-| Connection có trạng thái `flow` nhưng không blocked | Throttle dựa trên latency/backlog | Có thể confirm chậm, cần limit | Throughput và latency ổn định |
-| TCP/network nghẽn không có callback | Cửa sổ in-flight/timeout hữu hạn | Có thể UNKNOWN | Kết nối phục hồi, retry idempotent |
-| Publisher NACK | Không retry nóng | Event liên quan không có confirm ACK | Backoff, điều tra queue/alarm |
-| Publisher confirm timeout | Chặn tăng pending | **Không rõ broker nhận hay chưa** | Reconcile/replay cùng eventId |
-| Broker unblocked nhưng outbox rất lớn | Mở relay với rate thấp, không drain ồ ạt | Tiếp tục từng batch có permit | Outbox age giảm, consumer ổn |
-| Consumer offline, broker chưa alarm | Điều tiết chủ động theo backlog/SLA | Confirms có thể vẫn ACK | Consumer phục hồi, backlog drain |
-| Queue đạt max-length/overflow | Không coi ACK là business completion | Có thể reject/drop theo policy | Sửa capacity/policy, replay nếu hợp đồng cần |
-| Một node cluster alarm, publishers kết nối node khác | Không mở connection để lách | Phụ thuộc alarm toàn cluster | Giải quyết node gốc |
-| Quorum queue thiếu quorum | Pause/rate limit, không phá queue | Confirm có thể chậm/timeout | Quorum/leader availability trở lại |
-| Pod `SIGTERM` khi broker blocked | Chặn admission, dừng claim batch | Lưu outstanding UNKNOWN/PENDING bền vững | Replica sau restart tiếp tục theo lease/retry |
-| API vẫn nhận việc vào RAM vô hạn | **Chặn ngay và sửa admission** | RAM buffer có thể mất khi process chết | Bounded queue + durable outbox/429/503 |
-| Consumer vừa nhận input vừa phải publish output | Dừng input mới; commit DB + output outbox | Output chờ broker | Separate connections + relay |
+| `connection.blocked` from disk alarm | Pause relay; API 503 or quota-bounded outbox | Wait confirms up to deadline; mark `UNKNOWN` if needed | Disk alarm clears, ramp up |
+| `connection.blocked` from memory alarm | Throttle upstream; don't open extra connections | Classify each confirm/return | Safe memory, steady consumer throughput |
+| Connection in `flow` without blocked | Throttle based on latency/backlog | Confirms may lag; enforce limits | Steady throughput and latency |
+| TCP/network congestion without callbacks | Finite in-flight window/timeouts | May become `UNKNOWN` | Connectivity restored, idempotent retries |
+| Publisher NACK | No hot retries | Event lacked confirm ACK | Backoff, inspect queue/alarms |
+| Publisher confirm timeout | Stop growing pending | **Uncertain if broker received it** | Reconcile/replay with same `eventId` |
+| Broker unblocked with huge outbox | Reopen relay at low rate; no flood drain | Continue bounded batches with permits | Outbox age drops, consumers stable |
+| Consumers offline, broker not yet in alarm | Throttle proactively by backlog/SLA | Confirms may still ACK | Consumers return, backlog drains |
+| Queue hits max-length/overflow | Don't treat ACK as business completion | May reject/drop per policy | Fix capacity/policy, replay if contract needs |
+| One cluster node alarms, publishers on another | Don't open connections to evade | Subject to cluster-wide alarm | Fix originating node |
+| Quorum queue lacks quorum | Pause/rate limit, don't destroy queue | Confirms may lag/time out | Quorum/leader returns |
+| Pod `SIGTERM` while broker blocked | Stop admission, stop batch claims | Persist `UNKNOWN`/`PENDING` durably | New replica resumes by lease/retry |
+| API keeps accepting into unbounded RAM | **Stop immediately and fix admission** | RAM buffers lost on crash | Bounded queues + durable outbox/429/503 |
+| Consumer reads input and must publish output | Stop new input; commit DB + output outbox | Output waits for broker | Separate connections + relay |
 
-**Nguyên tắc chung:** không ai có thể khôi phục một event chỉ tồn tại trong RAM đã bị OOM mà không có bản lưu nào khác. Một kiến trúc tin cậy phải xác định **điểm cam kết tiếp nhận** trước khi API báo thành công.
+**General rule:** nobody can recover an event stored solely in OOM-killed RAM with no backup. Reliable architectures establish the **durable commitment point** before APIs report success.
 
-## 20. Bộ bài thực hành kiểm chứng backpressure
+## 20. Hands-On Verification Exercises for Backpressure
 
-**Phạm vi an toàn:** mọi bài tập dùng **RabbitMQ development/test hoặc broker container độc lập có quota**, vhost test và dữ liệu giả. Không cố tình làm đầy disk, ép RAM hoặc tắt quorum trên broker/cluster production. Nếu không có broker lab an toàn để tạo resource alarm, có thể **giả lập blocked/unblocked tại coordinator** để kiểm logic admission/backpressure, rồi kiểm tra trên môi trường tích hợp được phép.
+**Safety scope:** perform all exercises on **development/test RabbitMQ or an isolated quota-bounded broker container**, test vhost, and synthetic data. Never deliberately fill disks, exhaust RAM, or kill quorums on production brokers/clusters. Without a safe lab broker for alarms, **mock blocked/unblocked on a coordinator** to test admission/backpressure logic, then validate on an authorized integration environment.
 
-### Bài 1 — Quan sát `BlockedListener`
+### Exercise 1 — Observing `BlockedListener`
 
-1. Dùng Java client tạo một **publishing connection** với tên rõ ràng, đăng ký `BlockedListener` trước khi phát traffic.
-2. Bật publisher confirms và giám sát in-flight/confirm latency.
-3. Trong broker lab cô lập, gây một resource alarm theo quy trình test đã được phép **mà không làm cạn tài nguyên dùng chung**.
-4. Quan sát `handleBlocked(reason)` và việc gate chuyển sang `PAUSED`.
-5. Cố yêu cầu gửi một event mới: relay phải **không phát batch mới**, không tạo thêm job trong RAM vô hạn.
-6. Giải tỏa alarm trong lab, quan sát `handleUnblocked()`.
-7. Xác minh relay trở lại bằng **rate limit nhỏ**, không xả backlog ồ ạt.
+1. Use Java client to open a named **publishing connection** and register `BlockedListener` before sending traffic.
+2. Enable publisher confirms and monitor in-flight/confirm latency.
+3. On an isolated lab broker, trigger a resource alarm using an approved test method **without exhausting shared resources**.
+4. Observe `handleBlocked(reason)` and gate transition to `PAUSED`.
+5. Attempt sending a new event: the relay must **not emit new batches** or grow RAM jobs unboundedly.
+6. Clear the lab alarm and observe `handleUnblocked()`.
+7. Verify the relay resumes at a **small rate limit** rather than dumping the backlog.
 
-**PASS:** blocked listener được ghi nhận, nguồn gửi mới bị giảm/tạm dừng, số in-flight/bytes không vượt trần, relay ramp-up sau unblocked.
+**PASS:** blocked listener recorded, new intake throttled/paused, in-flight count/bytes stay within bounds, relay ramps up after unblocked.
 
-### Bài 2 — Bounded queue khi downstream không tiến triển
+### Exercise 2 — Bounded Queue When Downstream Stalls
 
-1. Tạo `ArrayBlockingQueue` dung lượng 50 và một publisher worker mô phỏng broker blocked bằng gate test.
-2. Đưa 200 yêu cầu thử vào admission.
-3. Đo số **accepted/rejected**; không dùng unbounded `LinkedBlockingQueue`.
-4. Kiểm tra heap không tăng theo số yêu cầu mới sau khi chạm 50 item.
-5. Thêm giới hạn kích thước body và tổng bytes để xử lý trường hợp payload lớn.
-6. Định nghĩa khi nào trả 429/503 và khi nào được phép trả 202.
+1. Create an `ArrayBlockingQueue` of capacity 50 and a publisher worker simulating broker block via a test gate.
+2. Send 200 test requests through admission.
+3. Count **accepted/rejected**; never use an unbounded `LinkedBlockingQueue`.
+4. Confirm heap stops growing with new requests once 50 items are reached.
+5. Add body size and total byte limits to cover large payloads.
+6. Define when to return 429/503 vs. 202.
 
-**PASS:** số item và tổng bytes nằm trong budget; yêu cầu bị từ chối rõ ràng hoặc đã được ghi bền vững. Không báo “accepted” chỉ vì `offer()` vào heap.
+**PASS:** item count and total bytes stay within budget; excess requests are explicitly rejected or persisted durably. Never report "accepted" solely from heap `offer()`.
 
-### Bài 3 — Outbox giữ công việc khi RabbitMQ bị block
+### Exercise 3 — Outbox Preserves Work While RabbitMQ Is Blocked
 
-1. Tạo database thử có bảng outbox và record `evt-1` đến `evt-100`.
-2. Cho relay claim batch size 10, với lease timeout.
-3. Khi blocked gate bật, relay phải dừng claim batch mới; records còn `PENDING`/`LEASED` hợp lệ.
-4. Mô phỏng relay process chết trong thời gian blocked.
-5. Khởi động relay khác sau khi lease hết hạn; cho broker unblocked và tiếp tục publish.
-6. Đối chiếu ID được publisher-confirmed với các record DB và kết quả nghiệp vụ.
+1. Create a test database with an outbox table holding `evt-1` through `evt-100`.
+2. Configure the relay to claim batch size 10 with lease timeouts.
+3. When the blocked gate activates, the relay stops claiming batches; records stay validly `PENDING`/`LEASED`.
+4. Simulate a relay crash while blocked.
+5. Start another relay after lease expiry; unblock the broker and continue publishing.
+6. Reconcile publisher-confirmed IDs against DB records and business effects.
 
-**PASS:** không mất event đã commit; retries dùng cùng event ID; consumer idempotent nếu một publish đã tới broker trước khi relay crash.
+**PASS:** zero committed events lost; retries preserve `eventId`; idempotent consumer handles any pre-crash duplicate publishes.
 
-### Bài 4 — Mất publisher confirm không giống broker NACK
+### Exercise 4 — Lost Publisher Confirm Differs from Broker NACK
 
-1. Publish một message persistent vào durable queue test, có `eventId` cố định.
-2. Mô phỏng connection close hoặc timeout trước khi client thấy confirm.
-3. Ghi outbox state `UNKNOWN`, không đánh dấu chắc chắn `FAILED`.
-4. Sau reconnect, retry với backoff và kiểm tra ID ở consumer.
-5. Đối chiếu các lần publish và chứng minh duplicate business effects được chống bằng idempotency.
+1. Publish a persistent message to a test durable queue with a fixed `eventId`.
+2. Simulate connection close or timeout before the client sees confirm.
+3. Record outbox state `UNKNOWN`, never conclusively `FAILED`.
+4. After reconnecting, retry with backoff and inspect IDs at the consumer.
+5. Reconcile publish attempts and prove duplicate business effects are prevented by idempotency.
 
-**PASS:** không có vòng retry nóng và không xóa record khi confirm không rõ; kết quả cuối được kiểm chứng riêng ở consumer.
+**PASS:** no hot retry loops and no deleted records on uncertain confirms; final state verified independently at the consumer.
 
-### Bài 5 — Flow control/TCP chậm nhưng không có blocked callback
+### Exercise 5 — Slow Flow Control/TCP Without Blocked Callbacks
 
-1. Trong test, làm chậm downstream có kiểm soát và phát một batch có giới hạn.
-2. Quan sát confirm latency, in-flight size, queue age và `flow` state nếu broker cung cấp.
-3. Không ép buộc phải thấy `connection.blocked`; nếu **không** có callback, controller vẫn phải giảm tải khi chỉ số vượt ngưỡng.
-4. Tắt tạm tính năng giảm tải dựa trên metrics trong môi trường mô phỏng để so sánh memory/in-flight growth.
-5. Phục hồi metric-based gate và kiểm tra hệ thống ổn định.
+1. In test, throttle downstream controllably and emit a bounded batch.
+2. Observe confirm latency, in-flight size, queue age, and `flow` state if reported by the broker.
+3. Do not require `connection.blocked`; even **without** callbacks, the controller must shed load when metrics cross thresholds.
+4. Temporarily disable metric-based throttling in simulation to compare memory/in-flight growth.
+5. Re-enable metric-based gating and verify stability.
 
-**PASS:** backpressure chủ động hoạt động **kể cả khi không có** `BlockedListener` event.
+**PASS:** proactive backpressure works **even without** `BlockedListener` events.
 
-### Bài 6 — Shared connection và nguy cơ deadlock
+### Exercise 6 — Shared Connection and Deadlock Risk
 
-1. Tạo một service lab vừa consume `input.jobs` vừa publish `output.events`.
-2. Handler giả lập cần tạo output trước khi ACK input.
-3. Thử shared connection dưới tình huống publisher blocked mô phỏng, đo handler có bị chờ confirm và số unacked không.
-4. Chuyển sang **publisher và consumer connections riêng**.
-5. Thiết kế `DB change + output outbox` rồi ACK input; relay gửi output sau khi broker unblocked.
-6. So sánh kết quả shutdown, ACK và backlog.
+1. Build a lab service consuming `input.jobs` and publishing `output.events`.
+2. Have the handler require creating output before ACKing input.
+3. Test a shared connection under simulated publisher block; measure handler confirm waits and Unacked counts.
+4. Switch to **separate publisher and consumer connections**.
+5. Refactor to `DB change + output outbox` then ACK input; relay sends output after unblock.
+6. Compare shutdown, ACK, and backlog behavior.
 
-**PASS:** handler không phụ thuộc vô thời hạn vào khả năng gửi output tại đúng thời điểm broker blocked; dữ liệu output được bảo toàn trong outbox.
+**PASS:** handlers never block indefinitely on output sends during broker blocks; output intent is preserved in the outbox.
 
-### Bài 7 — Spring AMQP `ConnectionBlockedEvent`
+### Exercise 7 — Spring AMQP `ConnectionBlockedEvent`
 
-1. Tạo Spring Boot test với `RabbitTemplate`, correlated confirms và `RabbitPublishAlarmState`.
-2. Kiểm tra `@EventListener` nhận blocked/unblocked khi connection/factory hỗ trợ trên broker lab, hoặc test logic gate bằng ứng dụng phát event thử với nguồn được kiểm soát.
-3. Khi blocked, `OrdersPublisher.trySendFromOutbox` không gửi batch mới.
-4. Chạy thử với nhiều ConnectionFactory; xem một boolean global có phản ánh đúng connection publish đang dùng không.
-5. Khi unblocked, chỉ cho outbox relay chạy với quota/rate limit.
+1. Write a Spring Boot test with `RabbitTemplate`, correlated confirms, and `RabbitPublishAlarmState`.
+2. Verify `@EventListener` receives blocked/unblocked when supported on a lab broker, or drive gate logic via controlled test events.
+3. While blocked, `OrdersPublisher.trySendFromOutbox` sends no new batches.
+4. Test multiple `ConnectionFactory` beans; evaluate whether a single global boolean accurately reflects the active publishing connection.
+5. Once unblocked, allow outbox relay to run only under quotas/rate limits.
 
-**PASS:** blocked event đúng scope và lifecycle, không tạo publisher mới vô hạn, correlation futures luôn được theo dõi với timeout.
+**PASS:** blocked events match scope and lifecycle, no unbounded publishers spawned, correlation futures tracked with timeouts.
 
-### Bài 8 — Queue overflow và retry policy
+### Exercise 8 — Queue Overflow and Retry Policy
 
-1. Tạo queue test với max-length/overflow policy hợp lệ, consumer tạm dừng.
-2. Publish message có event ID và publisher confirms.
-3. Quan sát behavior theo policy: reject/drop/dead-letter tùy queue type và cấu hình.
-4. Kiểm tra DLQ/bindings/retention thực tế.
-5. Không retry tất cả message bị từ chối cùng lúc; đặt backoff và giảm admission khi queue age tăng.
-6. So sánh với trường hợp tăng queue capacity mà không tăng consumer throughput.
+1. Create a test queue with valid max-length/overflow policies and pause consumers.
+2. Publish messages with event IDs and publisher confirms.
+3. Observe policy behavior: reject/drop/dead-letter per queue type and config.
+4. Check actual DLQ/bindings/retention.
+5. Never retry all rejected messages simultaneously; add backoff and throttle admission as queue age rises.
+6. Compare against simply raising queue capacity without raising consumer throughput.
 
-**PASS:** ứng dụng hiểu chính sách overflow, không nói “broker ACK là business completed” và không tích lũy vô hạn ở client.
+**PASS:** app respects overflow semantics, never claims "broker ACK = business completed," and avoids unbounded client accumulation.
 
-### Bài 9 — Quota outbox và HTTP semantics
+### Exercise 9 — Outbox Quota and HTTP Semantics
 
-1. Trong DB test, giới hạn capacity outbox ở một ngưỡng nhỏ có thể tái hiện.
-2. Khi broker blocked và outbox còn chỗ, API có thể commit và trả `202 Accepted` với ID tra cứu.
-3. Khi outbox đạt quota, API trả `429` hoặc `503` theo nguyên nhân và policy.
-4. Kiểm tra các request bị từ chối **không** xuất hiện dưới trạng thái `ACCEPTED`.
-5. Mô phỏng Pod restart, bảo đảm các request đã commit vẫn được retry.
+1. In a test DB, cap outbox capacity at a small reproducible threshold.
+2. While broker is blocked and outbox has room, API commits and returns `202 Accepted` with a lookup ID.
+3. Once outbox hits quota, API returns `429` or `503` per cause and policy.
+4. Verify rejected requests **never** appear as `ACCEPTED`.
+5. Simulate Pod restart and verify committed requests still retry.
 
-**PASS:** không có “success giả” khi buffer RAM hoặc DB đã hết chỗ; mọi accepted event có nguồn bền vững để phục hồi.
+**PASS:** no "fake success" when RAM or DB is full; every accepted event has durable recovery backing.
 
-### Bài 10 — Ramp-up sau khi alarm giải tỏa
+### Exercise 10 — Ramp-Up After Alarm Clears
 
-1. Tạo 5.000 records trong outbox test với event ID riêng.
-2. Giả lập blocked lâu để có backlog, sau đó phát unblocked.
-3. Dùng rate limiter mở từ 50 → 100 → 200 message/giây nếu confirm latency và consumer lag đạt SLO.
-4. Khi latency vượt ngưỡng, giảm rate hoặc quay `DEGRADED/PAUSED`.
-5. Đo thời gian oldest pending age giảm và số event được xử lý nghiệp vụ.
-6. Thử nhiều replica relay với jitter/capacity share, tránh chúng cùng tăng tốc đồng loạt.
+1. Seed 5,000 test outbox records with distinct event IDs.
+2. Simulate prolonged blocking to build backlog, then trigger unblock.
+3. Use a rate limiter stepping 50 → 100 → 200 messages/second while confirm latency and consumer lag meet SLOs.
+4. If latency crosses thresholds, reduce rate or fall back to `DEGRADED/PAUSED`.
+5. Measure oldest pending age dropping and business completion counts.
+6. Test multiple relay replicas with jitter/capacity sharing so they don't surge simultaneously.
 
-**PASS:** backlog giảm theo khả năng hệ thống, không xuất hiện vòng blocked–unblocked lặp lại do burst khôi phục, số permit không vượt trần.
+**PASS:** backlog drains within system capacity, no repeated blocked–unblocked oscillation from recovery bursts, permits never exceed limits.
 
-### Bảng kiểm chứng sau test
+### Post-Test Verification Table
 
-| Tiêu chí | Cách xác minh |
+| Criterion | How to Verify |
 | --- | --- |
-| Blocked được quan sát đúng | Java callback/Spring event, node alarm metric |
-| Không chấp nhận RAM vô hạn | Queue count/bytes và heap ổn định tại limit |
-| Không báo accepted sai | HTTP response khớp DB/outbox commit |
-| Không claim/gửi khi paused | Outbox lease/publish attempt metrics |
-| In-flight confirms hữu hạn | Map size, permits, oldest unconfirmed |
-| Timeout được phân loại đúng | `UNKNOWN`/reconciliation thay vì “chắc chắn thất bại” |
-| Không gây retry storm | Backoff/jitter và attempt rate |
-| Business output không mất | Outbox replay + idempotent consumer |
-| Unblocked có ramp-up | Publish rate tăng dần, queue age/lag giảm |
-| Shutdown không vượt budget | Deadline đo được, pending records còn bền vững |
+| Blocked observed accurately | Java callbacks/Spring events, node alarm metrics |
+| No unbounded RAM intake | Queue count/bytes and heap stabilize at limit |
+| No false accepted responses | HTTP responses match DB/outbox commits |
+| No claiming/sending while paused | Outbox lease/publish attempt metrics |
+| Bounded in-flight confirms | Map size, permits, oldest unconfirmed |
+| Timeouts classified properly | `UNKNOWN`/reconciliation instead of "definitely failed" |
+| No retry storms | Backoff/jitter and attempt rates |
+| Zero lost business output | Outbox replay + idempotent consumers |
+| Ramp-up after unblocked | Publish rate steps up gradually; queue age/lag drops |
+| Shutdown within budget | Measured deadline; pending records remain durable |
 
-## 21. Bảo mật, phân quyền và ranh giới vận hành khi broker quá tải
+## 21. Security, Permissions, and Operational Boundaries Under Broker Overload
 
-Resource alarm là một **cơ chế bảo vệ broker**, không phải lỗi mà ứng dụng được quyền lách. Việc tự tăng watermarks, xóa queue hoặc mở nhiều publishing connections có thể ảnh hưởng **những service khác cùng cluster**.
+Resource alarms are **broker safety controls**, not bugs for apps to circumvent. Raising watermarks, deleting queues, or spawning many publishing connections can disrupt **other services sharing the cluster**.
 
-### 21.1. Quyền tối thiểu
+### 21.1. Least Privilege
 
-- Publisher cần quyền **write** phù hợp đối với exchange đích, quyền kết nối và vhost tương ứng; không cấp quyền **configure/delete** diện rộng chỉ để publish.
-- Consumer cần quyền **read** queue phù hợp; nếu không phải topology owner, không tự tạo/xóa queue trong vòng recovery.
-- Service quản trị topology và tài khoản vận hành có quyền cấu hình cần được quản lý riêng, audit được thay đổi.
-- API/debug dashboard cần bảo vệ bằng TLS, authentication/authorization và không công khai toàn bộ connection names, payload, header chứa token hoặc thông tin riêng tư.
-- Với RabbitMQ cluster dùng chung, định nghĩa **quota/priority theo tenant/workload** ở lớp ứng dụng và chính sách tài nguyên để một workload không thể liên tục làm mọi publisher khác bị block.
+- Publishers need appropriate **write** access to target exchanges, connection, and vhost permissions; never grant broad **configure/delete** permissions just to publish.
+- Consumers need appropriate **read** permissions on queues; if not the topology owner, never auto-create/delete queues during recovery loops.
+- Topology management services and privileged ops accounts must stay separate with audited changes.
+- Protect APIs/debug dashboards with TLS and authN/authZ, never exposing full connection names, payloads, token-bearing headers, or private data.
+- On shared RabbitMQ clusters, enforce **per-tenant/workload quotas/priorities** at the application layer and resource policies so one workload cannot continually push all peer publishers into `blocked`.
 
-### 21.2. Đừng chữa disk alarm bằng cách xóa dữ liệu tùy tiện
+### 21.2. Never Fix Disk Alarms with Reckless Data Deletion
 
-Khi disk đầy, có thể hấp dẫn nếu xóa DLQ, purge ready messages hoặc xóa trực tiếp các file queue. Nhưng:
+When disk fills, deleting DLQs, purging ready messages, or deleting queue files directly can look tempting. However:
 
-1. DLQ có thể chứa công việc nghiệp vụ chưa được giải quyết.
-2. Quorum queue có log/replication metadata cần được broker quản lý nhất quán.
-3. Xóa file ở filesystem có thể làm hỏng dữ liệu và khiến broker không khôi phục được.
-4. Dữ liệu từng được publisher confirmed có thể vẫn cần để giải quyết incident.
+1. DLQs may contain unresolved business work.
+2. Quorum queues maintain replication/log metadata requiring broker-managed consistency.
+3. Deleting filesystem files can corrupt broker state beyond recovery.
+4. Previously publisher-confirmed data may still be needed for incident resolution.
 
-Nếu bắt buộc cleanup/retention, phải qua **topology/data owner**, có thống kê dữ liệu bị ảnh hưởng, thời gian giữ, backup/replay và kế hoạch khôi phục. Không để một `connection.blocked` event tự động kích hoạt purge hoặc delete.
+If cleanup/retention is unavoidable, go through the **topology/data owner** with impacted counts, retention windows, backups/replays, and recovery plans. Never let a `connection.blocked` event auto-trigger purges or deletes.
 
-### 21.3. Giảm dữ liệu nhạy cảm khi backlog dài
+### 21.3. Minimize Sensitive Data During Long Backlogs
 
-Khi RabbitMQ bị blocked lâu, outbox có thể giữ dữ liệu lâu hơn bình thường. Đừng lưu access token hoặc thông tin thanh toán nhạy cảm trực tiếp trong message body khi có thể dùng **reference/tokenization** phù hợp. Xác định rõ retention, mã hóa tại nơi lưu, quyền đọc, privacy rules và cách xóa dữ liệu hết hạn theo hợp đồng.
+During prolonged RabbitMQ blocks, outboxes retain data longer than normal. Avoid embedding access tokens or sensitive payment details directly in message bodies when **references/tokenization** work instead. Define retention, encryption at rest, read permissions, privacy rules, and expiry cleanup per contract.
 
-Giải pháp claim-check (payload lớn lưu object storage, message chỉ chứa reference) giúp giảm áp lực **message size**, nhưng nó tạo thêm yêu cầu về **lifetime, bảo mật reference, quyền truy cập, consistency, retry và cleanup**. Nó không tự thay admission control hoặc quota.
+The claim-check pattern (large payloads in object storage, reference in message) relieves **message size** pressure, yet adds requirements around **reference lifetimes, security, access control, consistency, retries, and cleanup**. It does not replace admission control or quotas.
 
-## 22. Những sai lầm thường gặp khi xử lý `connection.blocked`
+## 22. Common Mistakes Handling `connection.blocked`
 
-| Sai lầm | Vì sao nguy hiểm | Cách thay thế |
+| Mistake | Why Is It Dangerous? | Alternative |
 | --- | --- | --- |
-| Thấy `blocked` thì mở connection sang node khác | Cluster alarm có thể áp dụng rộng; thêm connection làm tăng overhead | Xử lý alarm gốc và giảm tải |
-| Dùng `while(blocked) Thread.sleep(...)` ngay trong callback | Chặn callback thread, cản sự kiện khác | Callback chỉ cập nhật state/metric |
-| Ngừng publish nhưng vẫn nhận request vào queue RAM vô hạn | Dời backlog từ broker sang heap, gây OOM | Admission quota, bounded queue, durable outbox |
-| Không có giới hạn số `CompletableFuture` chờ confirm | Futures/map tăng không giới hạn khi broker chậm | In-flight permits và byte budget |
-| Retry mọi timeout lập tức | Confirm có thể thất lạc trong khi broker đã nhận | `UNKNOWN`, backoff, idempotent retry |
-| Cho rằng `unblocked` nghĩa đã có vô hạn capacity | Consumer, disk, quorum có thể vẫn là bottleneck | Ramp-up dựa trên confirm lag + queue age |
-| Chỉ theo dõi blocked events | Bỏ sót flow/TCP và bottleneck trước alarm | Theo dõi latency, backlog, DB, broker metrics |
-| Chỉ tăng watermark để hết blocked | Tăng nguy cơ OOM hoặc hết disk | Đo memory/disk, xử lý tải và capacity thật |
-| Chia cùng connection cho consume và publish rồi chờ output confirm trước ACK input | Có nguy cơ vòng chờ khi publishing blocked | Separate connections và transactional outbox |
-| Coi publisher ACK là business completed | Consumer còn có thể offline hoặc xử lý lỗi | Business completion event/status |
-| Sử dụng `autoAck=true` để queue giảm nhanh | Broker mất khả năng redeliver nếu handler crash | ACK sau xử lý hoặc durable handoff |
-| Purge/delete queue khi disk alarm | Mất message chưa xử lý và ảnh hưởng dịch vụ khác | Owner approval, retention/backup/replay |
-| Set outbox retention vô hạn vì “DB đủ lớn” | Database có thể cạn disk/WAL, ảnh hưởng mọi transaction | Quota, alert, backpressure upstream |
-| Không đặt TTL cho lease relay | Record bị giữ `IN_FLIGHT` mãi sau crash | Lease expiry + recovery |
-| Dùng `eventId` làm metric label | Cardinality bùng nổ, tốn memory monitoring | Log correlation và aggregate metrics |
-| Thấy readiness fail là restart tất cả pod | Restart storm, broker càng chịu nhiều connection churn | Cảnh báo, rate control, xử lý broker trước |
-| `SIGTERM` rồi chờ confirms vô hạn | Bị force-kill và mất trạng thái in-flight trong RAM | Bounded drain + durable `UNKNOWN`/outbox |
-| Không giới hạn body size | Một vài message lớn chiếm hết budget | Body size limits, byte budget, claim-check |
-| Dùng message max-length làm chính sách nhận việc | Đã hứa accepted có thể bị drop trong queue | Ràng buộc admission và chính sách dữ liệu rõ |
-| Không phân biệt broker block và auth failure | Có thể retry mãi khi sai vhost/permission | Phân loại resource/network/protocol/configuration |
+| On `blocked`, connect to another node | Cluster alarms apply broadly; extra connections add overhead | Fix underlying alarm and shed load |
+| Call `while(blocked) Thread.sleep(...)` inside callback | Blocks callback thread, stalling other events | Keep callbacks strictly to state/metric updates |
+| Stop publishing yet keep queuing into unbounded RAM | Shifts backlog from broker to heap, causing OOM | Admission quotas, bounded queues, durable outbox |
+| Leave confirm-awaiting `CompletableFuture`s unbounded | Futures/maps grow indefinitely when broker slows | In-flight permits and byte budgets |
+| Retry all timeouts immediately | Confirm may be lost while broker accepted message | `UNKNOWN`, backoff, idempotent retries |
+| Treat `unblocked` as infinite capacity | Consumers, disk, or quorum may still be bottlenecks | Ramp up based on confirm lag + queue age |
+| Monitor only blocked events | Misses flow/TCP and pre-alarm bottlenecks | Track latency, backlog, DB, broker metrics |
+| Raise watermarks just to clear `blocked` | Increases OOM or disk-full danger | Measure memory/disk, fix load and true capacity |
+| Share connection for consume+publish and wait for output confirm before input ACK | Deadlock risk when publishing blocks | Separate connections and transactional outbox |
+| Treat publisher ACK as business completed | Consumers may be offline or erroring | Separate business completion event/status |
+| Enable `autoAck=true` so queues drain faster | Broker loses redelivery if handler crashes | ACK after processing or durable handoff |
+| Purge/delete queues on disk alarm | Loses unprocessed messages and disrupts peers | Owner approval, retention/backup/replay |
+| Infinite outbox retention because "DB is huge" | Database can run out of disk/WAL, breaking everything | Quotas, alerts, upstream backpressure |
+| Omit TTL on relay leases | Records stay `IN_FLIGHT` forever after crash | Lease expiry + recovery |
+| Use `eventId` as a metric label | Cardinality explosion, blows up monitoring memory | Log correlation and aggregate metrics |
+| Restart every pod when readiness fails | Restart storm worsens broker connection churn | Alerting, rate control, fix broker first |
+| Wait forever for confirms on `SIGTERM` | Force-killed, losing in-RAM in-flight state | Bounded drain + durable `UNKNOWN`/outbox |
+| Omit body size limits | A few huge messages blow the budget | Body size caps, byte budgets, claim-check |
+| Use message `max-length` as admission policy | Accepted API work gets silently dropped in queue | Enforce admission bounds and clear data policies |
+| Confuse broker blocks with auth failures | Endless retries on wrong vhost/permissions | Classify resource/network/protocol/config errors |
 
-## 23. Câu hỏi ôn tập
+## 23. Review Questions
 
-1. **`connection.blocked` là gì?** Broker thường gửi sự kiện này khi gặp loại vấn đề tài nguyên nào? Nó có chứng minh mọi publish trước đó đều thất bại không?
-2. **`connection.unblocked` có đồng nghĩa “được publish vô hạn” không?** Tại sao nên ramp-up thay vì drain mọi outbox record cùng lúc?
-3. Phân biệt **resource alarm**, **internal flow control**, **TCP backpressure** và **consumer prefetch** theo hướng tác động.
-4. Một dịch vụ chỉ ngừng `basicPublish` khi blocked nhưng vẫn nhận 50.000 request/giây vào `LinkedBlockingQueue` không giới hạn. Tại sao đây **chưa phải backpressure**?
-5. Với tốc độ sinh 1.500 event/s, xử lý 600 event/s và 30 giây quá tải, backlog tăng bao nhiêu? Vì sao số body bytes không đủ để tính tổng memory/disk?
-6. Một outbox còn capacity 1.000 records, nhưng RabbitMQ bị blocked một giờ. API có nên tiếp tục trả `202 Accepted` sau khi outbox đầy không?
-7. Publisher bật confirms, connection bị blocked và một `basicPublish` đã phát trước đó chưa có ACK/NACK. Có thể đánh dấu event chắc chắn thất bại không?
-8. Vì sao tách physical publishing connection và consuming connection có thể giảm deadlock khi một handler vừa consume vừa publish?
-9. Một consumer đã commit DB nhưng mất ACK input trước khi broker nhận. Vì sao cần idempotency? Liên quan gì tới resource alarm?
-10. Java `BlockedListener.handleBlocked` có nên sleep/retry mở thêm connection hoặc query DB trong callback không?
-11. Trong Spring AMQP, `ConnectionBlockedEvent` đã đủ để biết mọi loại chậm publish chưa? Cần theo dõi thêm những metric nào?
-12. Vì sao cần giới hạn **số** và **bytes** message đang chờ confirm? `Semaphore(200)` đã đủ nếu payload rất lớn chưa?
-13. Khi một node trong cluster bị disk alarm nhưng publisher kết nối qua node khác, có thể né alarm bằng DNS/connection rotation không?
-14. Một queue durable có TTL và max-length, publisher nhận confirm ACK. Tại sao message vẫn có thể không được xử lý nghiệp vụ?
-15. Outbox record trạng thái `UNKNOWN` khác `PENDING` ở điểm nào? Khi replay, cần giữ ID nào ổn định?
-16. Nếu `connection.unblocked` đến sau một network flap, có được dùng callback ấy để xác nhận các publisher confirms còn outstanding không?
-17. Khi Pod nhận `SIGTERM` giữa thời gian blocked, làm sao kết thúc trong grace period mà không bỏ những công việc đã nhận bền vững?
-18. Một DLQ nhận message lỗi liên tục và không có consumer xử lý. Nó có thể tự trở thành nguồn disk alarm không? Cần metric/retention gì?
-19. Tại sao `messages_ready=0` không đủ chứng minh broker/consumer đã khỏe sau unblocked?
-20. Khi incident kết thúc, tiêu chí **nghiệp vụ** nào cần đạt ngoài “connection đã running” và “alarm đã clear”?
+1. **What is `connection.blocked`?** Which broker resource issues typically trigger it? Does it prove earlier publishes failed?
+2. **Does `connection.unblocked` mean "publish infinitely"?** Why ramp up instead of draining the whole outbox at once?
+3. Distinguish **resource alarms**, **internal flow control**, **TCP backpressure**, and **consumer prefetch** by direction of effect.
+4. A service pauses `basicPublish` when blocked yet accepts 50,000 requests/second into an unbounded `LinkedBlockingQueue`. Why is this **not backpressure**?
+5. With 1,500 events/s ingress, 600 events/s processing, and 30 seconds overload, how much backlog grows? Why are body bytes alone insufficient for memory/disk sizing?
+6. An outbox has capacity for 1,000 records, while RabbitMQ blocks for an hour. Should the API keep returning `202 Accepted` once the outbox fills?
+7. With confirms on, connection blocks while an earlier `basicPublish` lacks ACK/NACK. Can you mark that event definitively failed?
+8. Why does separating physical publishing and consuming connections reduce deadlocks when handlers both consume and publish?
+9. A consumer commits DB changes yet loses the input ACK before broker receipt. Why is idempotency needed, and how does it relate to resource alarms?
+10. Should Java `BlockedListener.handleBlocked` sleep, open new connections, or query the DB inside the callback?
+11. In Spring AMQP, is `ConnectionBlockedEvent` enough to detect all slow publishing? What other metrics are needed?
+12. Why bound both **count and bytes** of confirm-pending messages? Is `Semaphore(200)` enough for huge payloads?
+13. When one cluster node hits a disk alarm while publishers connect to a peer node, can DNS/connection rotation dodge the alarm?
+14. A durable queue has TTL and max-length; publisher gets confirm ACK. Why might the message still never be processed?
+15. How does outbox state `UNKNOWN` differ from `PENDING`? Which ID must stay stable on replay?
+16. If `connection.unblocked` arrives after a network flap, can that callback settle outstanding publisher confirms?
+17. When a Pod gets `SIGTERM` while blocked, how does it exit within its grace period without losing durably accepted work?
+18. A DLQ receives failing messages continuously with no consumer. Can it become a source of disk alarms? What metrics/retention are needed?
+19. Why is `messages_ready=0` insufficient to prove broker/consumers recovered after unblocking?
+20. When closing an incident, what **business** criteria must pass beyond "connection running" and "alarms clear"?
 
-**Gợi ý trả lời:** (1) resource alarm memory/disk, không kết luận các publish cũ; (2) không, ramp-up theo capacity; (3) block publisher, điều tiết nội bộ/TCP và consumer outstanding; (4) heap vẫn tăng không giới hạn; (5) 27.000 event, còn overhead/replication; (6) không, phải reject/defer theo policy; (7) không, outcome `UNKNOWN`; (8) tránh ACK cùng connection bị block và dùng outbox; (9) redelivery có thể tạo hiệu ứng trùng; (10) không, callback nên ngắn; (11) không, cần confirms/queue age/resource metrics; (12) còn max bytes/payload limit; (13) không đáng tin; (14) retention/overflow/ACK quá sớm; (15) đã phát nhưng không rõ broker nhận, giữ `eventId`; (16) không, confirms vẫn cần đối soát; (17) bounded drain và outbox; (18) có, cần DLQ backlog/oldest age; (19) có thể unacked/TTL/DLQ/ACK lỗi; (20) backlog/oldest age và business completion SLO phục hồi.
+**Suggested answers:** (1) memory/disk resource alarm, draws no conclusion on prior publishes; (2) no, ramp up within capacity; (3) block publishers, internal/TCP throttling, and consumer outstanding; (4) heap still grows infinitely; (5) 27,000 events, plus overhead/replication; (6) no, reject/defer per policy; (7) no, `UNKNOWN` outcome; (8) avoids ACKing on blocked connection and uses outbox; (9) redeliveries can duplicate effects; (10) no, keep callbacks brief; (11) no, need confirms/queue age/resource metrics; (12) still need max bytes/payload caps; (13) unreliable; (14) retention/overflow/early ACK; (15) sent yet receipt unknown, keep `eventId`; (16) no, confirms still require settlement; (17) bounded drain and outbox; (18) yes, track DLQ backlog/oldest age; (19) unacked/TTL/DLQ/broken ACKs may exist; (20) backlog/oldest age and business completion SLOs restored.
 
-## 24. Checklist triển khai production
+## 24. Production Readiness Checklist
 
-| Câu hỏi | Điều kiện nghiệm thu |
+| Question | Acceptance Criterion |
 | --- | --- |
-| Có phân biệt resource alarm, flow, TCP và confirm slow? | Có metrics và phản ứng riêng |
-| Java client/Spring có quan sát blocked/unblocked? | Có listener/events ở đúng publishing connection |
-| Callback blocked có ngắn và không làm I/O nặng? | Có, chỉ cập nhật state/metric/signal |
-| Admission có chặn nguồn sinh công việc khi hết capacity? | Có, 429/503 hoặc durable outbox có quota |
-| Bộ đệm RAM có giới hạn **count và bytes**? | Có, không unbounded queue/future list |
-| Outbox có quota, tuổi tối đa và cảnh báo? | Có, không làm DB cạn tài nguyên |
-| `202 Accepted` có dựa trên durable commit? | Có, không chỉ enqueue RAM |
-| Relay có lease, batch size và retry backoff? | Có, recovery được sau crash |
-| Publisher confirms có in-flight cap và timeout? | Có, cả số messages và bytes |
-| Có phân biệt ACK, NACK, RETURN, UNKNOWN? | Có, không coi timeout là chắc chắn chưa gửi |
-| Consumer có idempotency theo event ID? | Có, chịu được retry/duplicate |
-| Có tách publish/consume connections khi cùng service? | Có hoặc đã kiểm chứng không gây deadlock |
-| Có metric memory/disk/alarms trên các node? | Có, cảnh báo sớm |
-| Có metric queue age, ready/unacked và consumer ACK rate? | Có, không chờ alarm mới giảm tải |
-| Quorum queue leader/members health được theo dõi? | Có, giới hạn theo khả năng quorum |
-| Queue overflow/TTL/DLQ được phê duyệt theo nghiệp vụ? | Có, không drop message quan trọng bất ngờ |
-| Unblocked có rate ramp-up/hysteresis? | Có, không restart flood |
-| `SIGTERM` có bounded drain và giữ pending bền vững? | Có, thử dưới tải và trong blocked state |
-| Không tự purge/delete để giải resource alarm? | Có runbook và phân quyền rõ |
-| Đã kiểm thử blocked, flow without callback, confirm timeout? | Có trên môi trường test độc lập |
-| Có SLO **business completion**, không chỉ publish rate? | Có, theo dõi được backlog end-to-end |
+| Distinguish resource alarms, flow, TCP, and slow confirms? | Separate metrics and reactions exist |
+| Java client/Spring observes blocked/unblocked? | Listeners/events attached to exact publishing connections |
+| Blocked callback brief with no heavy I/O? | Only updates state/metrics/signals |
+| Admission stops work intake when capacity full? | Returns 429/503 or quota-bounded durable outbox |
+| RAM buffers bounded by **count and bytes**? | No unbounded queues or future lists |
+| Outbox has quotas, max age, and alerts? | Cannot exhaust DB resources |
+| `202 Accepted` backed by durable commit? | Not merely RAM enqueue |
+| Relay uses leases, batch sizes, and retry backoff? | Recovers cleanly after crashes |
+| Publisher confirms have in-flight caps and timeouts? | Both message count and bytes bounded |
+| Distinguishes ACK, NACK, RETURN, UNKNOWN? | Never treats timeouts as guaranteed unsent |
+| Consumers idempotent by event ID? | Tolerates retries and duplicates |
+| Publish/consume connections separated in same service? | Separated or proven deadlock-free |
+| Node memory/disk/alarm metrics tracked? | Early alerts configured |
+| Queue age, ready/unacked, consumer ACK rates tracked? | Sheds load before alarms hit |
+| Quorum queue leader/members health monitored? | Rate-limited within quorum capacity |
+| Queue overflow/TTL/DLQ business-approved? | No surprise dropping of critical messages |
+| Unblocked uses rate ramp-up/hysteresis? | Avoids restart floods |
+| `SIGTERM` uses bounded drain and durable pending state? | Tested under load and blocked state |
+| Never auto-purges/deletes to clear resource alarms? | Clear runbooks and scoped permissions |
+| Tested blocked, callback-less flow, confirm timeouts? | Verified in isolated test environment |
+| **Business completion** SLO tracked beyond publish rate? | End-to-end backlog visibility exists |
 
-## 25. Tổng kết
+## 25. Summary
 
-**`connection.blocked` là tín hiệu RabbitMQ đang bảo vệ tài nguyên bằng cách chặn publishing connection**, thường liên quan memory/disk alarm. Nó khác flow control nội bộ, TCP backpressure, publisher confirm timeout và consumer prefetch. Đăng ký `BlockedListener` trong Java hoặc theo dõi các blocked/unblocked events trong Spring AMQP giúp ứng dụng phản ứng nhanh, nhưng **không thay thế cơ chế giới hạn tải chủ động**.
+**`connection.blocked` signals RabbitMQ is protecting its resources by halting a publishing connection**, typically due to memory/disk alarms. It differs from internal flow control, TCP backpressure, publisher confirm timeouts, and consumer prefetch. Registering Java's `BlockedListener` or subscribing to Spring AMQP blocked/unblocked events helps applications react quickly, yet **never replaces proactive load limiting**.
 
-Để tránh tiếp tục tích lũy dữ liệu vô hạn, cần phối hợp **admission gate, bounded buffer theo count/bytes, outbox bền vững có quota, in-flight confirms limit, timeout, backoff/jitter, separate publisher/consumer connections, metrics và cảnh báo backlog theo tuổi**. Khi blocked, giảm/đóng đầu vào và bảo toàn công việc đã nhận; khi unblocked, **ramp-up theo khả năng xử lý thực**, không dồn backlog ồ ạt. Trong cả hai trường hợp, giữ `eventId` bền vững và consumer idempotent để xử lý những publish có trạng thái chưa rõ.
+To prevent unbounded data accumulation, combine **admission gates, count/byte-bounded buffers, quota-bounded durable outboxes, in-flight confirm caps, timeouts, backoff/jitter, separate publisher/consumer connections, metrics, and age-based backlog alerts**. When blocked, throttle/close intake and safeguard accepted work; when unblocked, **ramp up within actual processing capacity** rather than dumping backlogs en masse. Keep `eventId` stable and consumers idempotent to handle ambiguous publish outcomes cleanly.
 
-Mục tiêu cuối cùng không phải “làm biến mất log `connection.blocked`”, mà là **bảo vệ broker, ứng dụng và database trước quá tải**, không hứa nhận dữ liệu vượt khả năng giữ, và khôi phục được công việc nghiệp vụ mà không gây duplicate/loss không kiểm soát.
+The ultimate goal is not "hiding `connection.blocked` logs," but **protecting the broker, application, and database from overload**, never accepting promises beyond durable capacity, and recovering business work without uncontrolled duplicates or loss.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ – Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): resource alarms và ảnh hưởng tới publishing connections.
-- [RabbitMQ – Flow Control](https://www.rabbitmq.com/docs/flow-control): backpressure nội bộ, connection `flow` và các tầng điều tiết.
+- [RabbitMQ – Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): resource alarms and effects on publishing connections.
+- [RabbitMQ – Flow Control](https://www.rabbitmq.com/docs/flow-control): internal backpressure, connection `flow`, and throttling layers.
 - [RabbitMQ – Connection Blocked Notifications](https://www.rabbitmq.com/docs/connection-blocked): `connection.blocked` / `connection.unblocked`.
-- [RabbitMQ – Connections](https://www.rabbitmq.com/docs/connections): connection lifecycle, blocked state và connection management.
-- [RabbitMQ – Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): ACK/NACK hai chặng và giới hạn của publisher confirms.
-- [RabbitMQ – Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, quorum availability và publish confirms.
-- [RabbitMQ – Queues](https://www.rabbitmq.com/docs/queues): queue capacity, ready/unacked và vòng đời queue.
-- [RabbitMQ – Time-to-Live](https://www.rabbitmq.com/docs/ttl): expiration và retention.
-- [RabbitMQ – Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing và failure handling.
-- [RabbitMQ – Monitoring](https://www.rabbitmq.com/docs/monitoring): monitoring và quan sát brokers/queues.
-- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): Java channel/connection, listeners và confirms.
-- [Spring AMQP – RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publishing template và correlated confirms/returns.
-- [Spring AMQP – Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): connection factories và publish/consume resources.
-- [Kubernetes – Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): termination grace period và vòng đời Pod.
+- [RabbitMQ – Connections](https://www.rabbitmq.com/docs/connections): connection lifecycle, blocked states, and connection management.
+- [RabbitMQ – Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): two-stage ACK/NACK and limits of publisher confirms.
+- [RabbitMQ – Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, quorum availability, and publish confirms.
+- [RabbitMQ – Queues](https://www.rabbitmq.com/docs/queues): queue capacity, ready/unacked, and queue lifecycles.
+- [RabbitMQ – Time-to-Live](https://www.rabbitmq.com/docs/ttl): expiration and retention.
+- [RabbitMQ – Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing and failure handling.
+- [RabbitMQ – Monitoring](https://www.rabbitmq.com/docs/monitoring): monitoring and observing brokers/queues.
+- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): Java channels/connections, listeners, and confirms.
+- [Spring AMQP – RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publishing template and correlated confirms/returns.
+- [Spring AMQP – Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): connection factories and publish/consume resources.
+- [Kubernetes – Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): termination grace periods and Pod lifecycles.

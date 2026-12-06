@@ -1,77 +1,77 @@
-# Failback, khởi động lại có kiểm soát và diễn tập lỗi
+# Failback, Controlled Restart, and Fault Drills
 
-> **Chương:** Sẵn sàng cao  
-> **Phạm vi:** Quy trình vận hành **failover**, **failback**, rolling/controlled restart và fault drill cho **Apache ActiveMQ Classic** và **ActiveMQ Artemis** khi dùng queue/topic, JMS, persistent message, transaction và redelivery. Tập trung vào quyết định **khi nào an toàn chuyển vai trò**, cách quan sát trạng thái dữ liệu/client, tiêu chí PASS/FAIL và kế hoạch quay lui. Các cấu hình mẫu dành cho **môi trường lab/staging**, phải đối chiếu schema phiên bản broker và topology thực tế trước khi áp dụng production.
+> **Chapter:** High Availability  
+> **Scope:** Operational procedures for **failover**, **failback**, rolling/controlled restarts, and fault drills for **Apache ActiveMQ Classic** and **ActiveMQ Artemis** using queues/topics, JMS, persistent messages, transactions, and redelivery. Focuses on deciding **when role handback is safe**, observing data/client state, PASS/FAIL criteria, and rollback plans. Sample configs target **lab/staging environments** and must be checked against your actual broker version schema and topology before production use.
 
-## 1. Failover không đồng nghĩa failback
+## 1. Failover Does Not Mean Failback
 
-Giả sử một nhóm ActiveMQ có hai node: `broker-a` đang phục vụ producer/consumer, `broker-b` đang dự phòng. Khi `broker-a` gặp sự cố, hệ thống muốn `broker-b` trở thành node active để duy trì xử lý. Sau khi sửa `broker-a`, **không nhất thiết nên tự chuyển traffic trở lại nó ngay**.
+Suppose an ActiveMQ group has two nodes: `broker-a` serving producers/consumers and `broker-b` on standby. When `broker-a` fails, the system wants `broker-b` to become active to keep processing running. After repairing `broker-a`, **you should not necessarily shift traffic straight back to it immediately**.
 
-| Thuật ngữ | Sự kiện | Câu hỏi vận hành cần trả lời |
+| Term | Event | Operational Question to Answer |
 |---|---|---|
-| **Failover** | Node active mất khả dụng, node dự phòng tiếp quản | Có đúng **một active** và message durable/transaction còn an toàn không? |
-| **Failback** | Trả vai trò active về node gốc hoặc node được chỉ định | Node cũ đã an toàn, dữ liệu đã đồng bộ, và quá trình bàn giao có kiểm soát chưa? |
-| **Controlled restart** | Dừng/khởi động có kế hoạch nhằm bảo trì, nâng cấp hoặc khôi phục | Có đủ dự phòng, còn giao dịch dang dở không, rollback được không? |
-| **Fault drill** | Cố ý mô phỏng lỗi trong lab/staging để đo khả năng phục hồi | Có log, metric và điều kiện PASS/FAIL thực tế, không chỉ “service lại xanh” không? |
-| **Client reconnect** | JMS client kết nối lại sau lỗi transport/broker | Session, transaction và các message in-flight được xử lý ra sao? |
+| **Failover** | Active node becomes unavailable, standby node takes over | Is there exactly **one active**, and are durable messages/transactions still safe? |
+| **Failback** | Return active role to original or designated node | Is the old node healthy, data synced, and the handover controlled? |
+| **Controlled restart** | Planned stop/start for maintenance, upgrades, or recovery | Is redundancy sufficient, are transactions in-flight, and can we roll back? |
+| **Fault drill** | Deliberately simulating failures in lab/staging to measure recovery | Do logs, metrics, and real PASS/FAIL criteria back it up, beyond "services look green"? |
+| **Client reconnect** | JMS client reconnects after transport/broker error | How are sessions, transactions, and in-flight messages handled? |
 
-**Failover của client** là khả năng JMS client reconnect. **Failover của broker** là việc node khác sở hữu tập dữ liệu phục vụ. Một URI `failover:(...)` không tự xây dựng HA, replication hay cơ chế ngăn split-brain ở phía broker.
+**Client failover** is the JMS client's ability to reconnect. **Broker failover** is another node taking ownership of the served dataset. A `failover:(...)` URI does not build HA, replication, or split-brain protection on the broker side.
 
 ```mermaid
 flowchart LR
-    C["JMS producers / consumers"] -->|"Trước lỗi"| A["Broker A<br/>ACTIVE"]
-    B["Broker B<br/>STANDBY"] -.->|"Phát hiện A mất"| T{"Chọn owner hợp lệ"}
-    A -.->|"Dừng / hỏng"| T
+    C["JMS producers / consumers"] -->|"Before failure"| A["Broker A<br/>ACTIVE"]
+    B["Broker B<br/>STANDBY"] -.->|"Detects loss of A"| T{"Select valid owner"}
+    A -.->|"Stops / fails"| T
     T -->|"Failover"| BA["Broker B<br/>ACTIVE"]
-    BA -->|"A quay lại"| D{"Có đủ điều kiện<br/>failback?"}
-    D -->|"Chưa"| S["A tiếp tục STANDBY"]
-    D -->|"Đã chuẩn bị"| F["Bàn giao có kiểm soát"]
+    BA -->|"A returns"| D{"Eligible for<br/>failback?"}
+    D -->|"Not yet"| S["A stays STANDBY"]
+    D -->|"Prepared"| F["Controlled handover"]
     F --> AA["Broker A<br/>ACTIVE"]
 ```
 
-**Kết luận then chốt:** một lần chuyển vai trò thành công cần chứng minh **quyền sở hữu dữ liệu duy nhất**, **khả năng phục hồi trạng thái**, **client tái kết nối được**, và **nghiệp vụ chịu được redelivery/unknown commit**. Ping tới TCP port hoặc JVM đã chạy **không chứng minh** điều đó.
+**Core takeaway:** a successful role transition must prove **exclusive data ownership**, **state recoverability**, **client reconnection**, and **business tolerance for redelivery/unknown commits**. Pinging a TCP port or checking that a JVM is running **does not prove** those.
 
-### 1.1 RTO, RPO và tác động nghiệp vụ không phải cùng một thước đo
+### 1.1 RTO, RPO, and Business Impact Are Not the Same Metric
 
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để dịch vụ messaging trở lại **trạng thái phục vụ được**, tính từ thời điểm lỗi theo định nghĩa đo đã thống nhất.
-- **RPO (Recovery Point Objective):** lượng dữ liệu được phép mất tính theo thời điểm hoặc message đã được chấp nhận/commit. Cần định nghĩa rõ “message thành công” ở đâu: producer `send` trả về, JMS `Session.commit` trả về, hay giao dịch nguồn/outbox đã commit.
-- **Duplicate/redelivery:** số lần xử lý lại có thể tăng dù RPO=0 theo nghĩa message committed không mất. Không lấy “message còn đủ” suy ra “nghiệp vụ thực thi đúng một lần”.
-- **Transaction ambiguity:** request/commit mất phản hồi có thể đã thành công hoặc chưa; ứng dụng cần `eventId` ổn định, inbox/idempotency và đối soát.
+- **RTO (Recovery Time Objective):** maximum acceptable time for messaging service to return to a **servable state**, measured from failure onset per agreed measurement definitions.
+- **RPO (Recovery Point Objective):** permitted data loss measured by time window or accepted/committed messages. Clearly define where "message succeeded" occurs: producer `send` return, JMS `Session.commit` return, or source/outbox DB commit.
+- **Duplicate/redelivery:** re-processing counts can climb even when RPO=0 in terms of zero lost committed messages. Never infer "exactly-once business execution" from "all messages present".
+- **Transaction ambiguity:** a request/commit whose reply is lost may or may not have succeeded; applications need a stable `eventId`, inbox/idempotency, and reconciliation.
 
-Một SLO mẫu cho lab: “Trong vòng 45 giây sau khi active bị dừng, ít nhất một producer gửi được message persistent mới và consumer commit được message; không xuất hiện hai broker đồng thời nhận ghi cùng một store; không mất message `JMS commit` đã được xác nhận trong điều kiện lưu trữ/HA đã định.” Con số 45 giây **chỉ là target thử nghiệm**; không phải bảo đảm của ActiveMQ.
+Sample lab SLO: "Within 45 seconds of stopping the active, at least one producer can send a new persistent message and a consumer can commit a message; never two brokers concurrently writing to the same store; zero loss of `JMS commit`-confirmed messages within the defined storage/HA assumptions." The 45-second figure is **strictly a test target**, not an ActiveMQ guarantee.
 
-## 2. Điều kiện an toàn trước khi cho node chuyển vai trò
+## 2. Safety Prerequisites Before Switching Node Roles
 
-### 2.1 Bốn bất biến bắt buộc
+### 2.1 Four Mandatory Invariants
 
-| Bất biến | Cách kiểm chứng | Nếu vi phạm |
+| Invariant | How to Verify | If Violated |
 |---|---|---|
-| **Một owner có quyền ghi tại một thời điểm** | Trạng thái lock/quorum/primary, broker log, endpoint client, fencing đối với storage | Dừng thay đổi; **nguy cơ split-brain** và store corruption |
-| **Standby sở hữu trạng thái đủ dùng** | Shared-store mount nhất quán hoặc replication state/synchronization được xác nhận | Không thúc ép promotion hoặc failback |
-| **Uncommitted work được xử lý theo semantics JMS** | In-flight, prepared XA, transaction/reconnect logs, redelivery và DB dedupe | Có thể mất tác động, lặp hoặc in-doubt |
-| **End-to-end traffic thực sự phục hồi** | Persistent send+commit, consume+commit, queue depth, DLQ và nghiệp vụ idempotent | Service “UP” nhưng không phục vụ |
+| **One owner holds write authority at a time** | Lock/quorum/primary status, broker logs, client endpoints, storage fencing | Halt changes; **split-brain** and store corruption risk |
+| **Standby possesses usable state** | Consistent shared-store mount or confirmed replication sync state | Do not force promotion or failback |
+| **Uncommitted work handled per JMS semantics** | In-flight, prepared XA, transaction/reconnect logs, redelivery, DB dedupe | Risk of lost effects, duplicates, or in-doubt state |
+| **End-to-end traffic genuinely recovers** | Persistent send+commit, consume+commit, queue depth, DLQ, idempotent business logic | Service appears "UP" yet does not serve |
 
-**Split-brain** là tình trạng có hai broker cùng tin mình là active cho cùng một tài nguyên logic khi topology yêu cầu duy nhất một owner. Đó là lỗi ưu tiên phòng ngừa hơn là cố giảm vài giây RTO. Khi không chắc node cũ đã bị cách ly khỏi store/clients, **không ép standby thành active bằng cách xóa lock, sửa metadata hay tắt quorum**.
+**Split-brain** is when two brokers both believe they are active for the same logical resource in a single-owner topology. Preventing it always takes precedence over shaving a few seconds off RTO. Whenever uncertain whether the old node is isolated from store/clients, **never force the standby active by deleting locks, editing metadata, or disabling quorum**.
 
-### 2.2 Điều kiện GO/NO-GO cho controlled failback
+### 2.2 GO/NO-GO Criteria for Controlled Failback
 
-Trước khi chuyển từ active B về A, người điều phối cần xác minh:
+Before switching active from B back to A, the coordinator must verify:
 
-1. **A khỏe thực sự:** máy, JVM, network, storage, certificate và cấu hình broker đã sửa; không chỉ TCP port mở.
-2. **B đang là active duy nhất:** log/trạng thái HA không còn một node thứ ba cùng nhận ghi.
-3. **Dữ liệu đã sẵn sàng:** với shared store, cơ chế lock/fencing hoạt động; với replication, bản backup có trạng thái đồng bộ thích hợp.
-4. **Không còn thao tác quản trị xung đột:** snapshot/restore, upgrade schema store, thay đổi storage mount hoặc xử lý XA recovery chưa hoàn tất.
-5. **Client có đường reconnect:** đúng broker endpoints, security/TLS, name resolution và reconnect policy; broker mới không bị chặn bởi ACL.
-6. **Nghiệp vụ chịu được retry:** consumer idempotent, producer retry giữ `eventId`, có DLQ/monitoring và người phụ trách đối soát.
-7. **Có cửa sổ thay đổi, rollback path và người quyết định:** nếu thử nghiệm smoke thất bại, biết sẽ giữ node nào active và khi nào dừng thay đổi.
+1. **A is genuinely healthy:** host, JVM, network, storage, certificates, and broker config fixed; not merely an open TCP port.
+2. **B is the sole active:** HA logs/state show no third node accepting writes.
+3. **Data is ready:** for shared store, locking/fencing works; for replication, backup/replica has valid sync state.
+4. **No conflicting admin work:** snapshots/restores, store schema upgrades, storage mount changes, or pending XA recovery are finished.
+5. **Clients have a reconnect path:** accurate broker endpoints, security/TLS, name resolution, and reconnect policy; new broker is not blocked by ACLs.
+6. **Business handles retries:** idempotent consumers, producer retries preserve `eventId`, DLQ/monitoring and reconciliation owners ready.
+7. **Change window, rollback path, and decision owner exist:** if smoke tests fail, you know which node stays active and when to abort.
 
-`NO-GO` nếu replication chưa catch up, không kiểm soát được quyền ghi vào shared filesystem, transaction manager còn XA prepared chưa xử lý mà quy trình dự kiến không chịu được, hay đã xuất hiện dấu hiệu hai owner. **Failback có thể trì hoãn**; tính sẵn sàng không đòi trả vai trò về node gốc ngay lập tức.
+`NO-GO` if replication has not caught up, shared filesystem write access is uncontrolled, the TM holds unresolved prepared XA transactions incompatible with the procedure, or dual-owner signs appear. **Failback can wait**; availability does not require rushing ownership back to the original node.
 
-## 3. Classic và Artemis có hành vi failback khác nhau
+## 3. Classic and Artemis Behave Differently During Failback
 
-### 3.1 ActiveMQ Classic: shared file system master/slave
+### 3.1 ActiveMQ Classic: Shared File System Master/Slave
 
-Một topology Classic phổ biến dùng **KahaDB đặt trên shared filesystem có locking phù hợp**. Hai broker process trỏ đến **cùng một persistent store**; chỉ broker giữ được lock hợp lệ mới hoạt động như master/active đối với store đó.
+A common Classic topology places **KahaDB on a shared filesystem with appropriate locking**. Two broker processes point to the **same persistent store**; only the broker holding a valid lock operates as master/active for that store.
 
 ```text
             Shared persistent storage
@@ -83,35 +83,35 @@ Một topology Classic phổ biến dùng **KahaDB đặt trên shared filesyste
     holds store lock    waits for lock
 ```
 
-**Phải là một shared store thực sự**, không phải hai thư mục local có đường dẫn giống nhau. Shared filesystem phải hỗ trợ lock bền và có semantics phù hợp, không dùng một NFS/config không bảo đảm locking hoặc copy dữ liệu thủ công giữa hai broker rồi gọi là shared-store HA.
+**It must be a real shared store**, not two local directories with identical path strings. The shared filesystem must support durable locking with proper semantics—never use an NFS/config lacking lock guarantees or copy files manually between brokers calling it shared-store HA.
 
-Một **đoạn cấu hình KahaDB trên cả hai node** (ví dụ Classic 5.x) trong `activemq.xml`:
+A **KahaDB configuration fragment on both nodes** (e.g., Classic 5.x) in `activemq.xml`:
 
 ```xml
-<!-- Snippet: đặt trong broker XBean đã có, chỉ một persistenceAdapter.
-     Thư mục là volume shared mount thực và hỗ trợ exclusive lock. -->
+<!-- Snippet: placed inside existing XBean <broker>, only one persistenceAdapter.
+     Directory must be a real shared mount supporting exclusive locks. -->
 <persistenceAdapter>
     <kahaDB directory="/srv/activemq-ha/kahadb"/>
 </persistenceAdapter>
 ```
 
-Các node còn cần broker config riêng cho transport connector/port, security, broker identity, monitoring và system limits. Việc cả hai trỏ cùng `directory` **không tự chứng minh HA**: phải kiểm quá trình giành lock, dừng/restart, lỗi storage và giao thức lock thực tế.
+Nodes still need their own broker config for transport connectors/ports, security, broker identity, monitoring, and system limits. Pointing both to the same `directory` **does not prove HA**: test lock acquisition, stop/restart, storage errors, and actual lock protocol behavior.
 
-**Đặc điểm failback:** nếu B đã giữ lock và hoạt động, việc A quay lại **không có nghĩa A tự cướp quyền active**. A thông thường phải chờ; muốn chuyển vai trò có kiểm soát, cần cho B giải phóng lock đúng cách và kiểm A giành lock rồi phục vụ. Không xóa lock file hoặc ép song song hai JVM mở cùng KahaDB để “chuyển về nhanh”.
+**Failback characteristic:** once B holds the lock and operates, A returning **does not mean A preempts active authority**. A normally waits; to switch roles cleanly, stop B so it releases the lock properly and verify A acquires the lock and serves. Never delete lock files or run two JVMs concurrently on the same KahaDB to "switch back faster".
 
-### 3.2 Artemis: shared store và replication không cùng quy trình
+### 3.2 Artemis: Shared Store and Replication Follow Different Procedures
 
-Artemis hỗ trợ những kiểu HA khác nhau; quy trình failback phụ thuộc topology:
+Artemis supports different HA modes; failback procedure depends on topology:
 
-| Kiểu HA | Nguồn sự thật của dữ liệu | Điều phải đợi khi failback |
+| HA Mode | Data Source of Truth | What to Wait For on Failback |
 |---|---|---|
-| **Shared store** | Primary/backup sử dụng cùng durable storage theo locking/HA coordination | Owner đang hoạt động nhả quyền; backup có quyền hợp lệ; shared storage nhất quán |
-| **Replication** | Primary phát sinh journal state; backup nhận bản sao, cần synchronization và giao thức quorum/failover | Kiểm tình trạng replication/catch-up, không cho node từng lỗi chạy với state cũ như primary độc lập |
-| **Cluster phân phối workload** | Nhiều address/queue/các node khác nhau; có thể không có một shared store logic | Không được coi cluster/load balancing là automatic HA cho một queue chưa thiết kế đúng |
+| **Shared store** | Primary/backup share durable storage via locking/HA coordination | Active owner releases authority; backup valid; shared storage consistent |
+| **Replication** | Primary generates journal state; backup receives copies, needing sync and quorum/failover protocol | Verify replication/catch-up; never let previously failed node run with stale state as standalone primary |
+| **Workload-distributing cluster** | Multiple addresses/queues across nodes; may lack a single logical shared store | Never treat clustering/load balancing as automatic HA for an improperly designed queue |
 
-Một cặp Artemis 2.x **primary/backup replication** có thể dùng `ha-policy` với chính sách tương ứng. Các nhánh Artemis cũ dùng tên `master/slave`, một số nhánh mới dùng `primary/backup`; **không sao chép XML qua phiên bản mà chưa kiểm schema thực của broker**. Những option như `allow-failback`, kiểm tra primary còn sống và quorum/lock manager là **điều kiện thay đổi ownership**, không phải một “lệnh chuyển nhanh”.
+An Artemis 2.x **primary/backup replication** pair uses `<ha-policy>` with matching rules. Older Artemis branches use `master/slave` naming while newer branches use `primary/backup`; **never copy XML across versions without checking your broker's exact schema**. Options like `allow-failback`, checking for an active server, and quorum/lock managers are **ownership transition conditions**, not a "quick switch command".
 
-Ví dụ khái niệm sơ đồ:
+Conceptual sequence:
 
 ```mermaid
 sequenceDiagram
@@ -119,90 +119,90 @@ sequenceDiagram
     participant B as Artemis backup B
     participant C as JMS clients
     A->>B: Replicate durable state
-    A--xB: A lỗi / mất kết nối
-    Note over B: Kiểm HA coordination, đồng bộ<br/>và điều kiện activation
-    B->>B: Promote nếu hợp lệ
-    C->>B: Reconnect + tiếp tục gửi/nhận
-    A->>B: A trở lại
-    Note over A,B: Không tự chạy song song hai primary
-    B->>A: Failback có điều kiện / phối hợp role
-    C->>A: Reconnect khi role đã ổn định
+    A--xB: A fails / disconnects
+    Note over B: Check HA coordination, sync<br/>and activation conditions
+    B->>B: Promote if eligible
+    C->>B: Reconnect + continue send/receive
+    A->>B: A returns
+    Note over A,B: Never run two primaries concurrently
+    B->>A: Conditional failback / role coordination
+    C->>A: Reconnect once roles stabilize
 ```
 
-**Không đồng nhất replication “đã kết nối TCP” với “đã đồng bộ trạng thái”.** Đối với Artemis, phải đọc trạng thái HA/synchronization, quorum/vote/lock và broker logs, nhất là sau lỗi network partition. Một cặp chỉ có hai node mà không có cơ chế chống split-brain thích hợp là rủi ro kiến trúc; không “giải” bài toán quorum bằng cách buộc backup active bằng mọi giá.
+**Never equate replication "TCP connected" with "state synchronized".** On Artemis, inspect HA/synchronization status, quorum/voting/locks, and broker logs, especially after network partitions. A two-node pair without adequate split-brain protection is an architectural risk; never "solve" quorum by forcing the backup active at all costs.
 
-### 3.3 Tự động failback hay thủ công?
+### 3.3 Automatic or Manual Failback?
 
-Một số cấu hình Artemis cho phép failback tự động, chẳng hạn tùy chọn `allow-failback` trong các chính sách HA/phiên bản hỗ trợ. **Không khẳng định một default chung cho mọi topology/phiên bản**. Nếu tự động failback bật, cần đo:
+Some Artemis configs enable automatic failback, such as `allow-failback` in supported HA policies/versions. **Do not assume one universal default across every topology/version.** When automatic failback is enabled, measure:
 
-- Khi A tái xuất hiện, B có dừng phục vụ/đồng bộ để nhường vai trò không?
-- Có thêm một đợt reconnect của client, mất bao lâu và tác động latency ra sao?
-- Các message in-flight, JMS transaction, XA recovery và subscriber được xử lý thế nào?
-- Có nguy cơ failover–failback lặp lại (*flapping*) khi A chưa thực sự khỏe?
+- When A reappears, does B pause serving/sync to hand back the role?
+- Does a second wave of client reconnects occur, how long does it take, and what is the latency impact?
+- How are in-flight messages, JMS transactions, XA recovery, and subscribers handled?
+- Is there a risk of repeated failover–failback (*flapping*) if A is not genuinely stable?
 
-Với workload nhạy cảm, **ưu tiên policy hạn chế flapping và có cửa sổ failback** nếu topology/version cho phép. Cần mô tả rõ auto failback trong runbook; không áp quy trình thủ công lên một cặp đang cấu hình tự chuyển về mà không biết.
+For sensitive workloads, **prefer policies that prevent flapping and confine failback to maintenance windows** where topology/version permits. Document auto-failback clearly in the runbook; never apply manual procedures unknowingly to a pair configured to auto-failback.
 
-## 4. Chuẩn bị một diễn tập có giá trị đo
+## 4. Preparing a Drill with Measurable Value
 
-### 4.1 Cố định “phạm vi được phá”
+### 4.1 Fix the "Blast Radius"
 
-Trong staging có thể thử dừng process active, rút mạng **client** khỏi active, mô phỏng mất kết nối broker-to-broker hoặc cô lập đường storage trong điều kiện có fencing. Nhưng chỉ làm khi:
+In staging you can stop the active process, sever **client** networking to the active, simulate broker-to-broker link loss, or isolate storage paths where fencing exists. Only do so when:
 
-- Môi trường lab tách production và có thể khôi phục.
-- Có quyền truy cập console của **cả hai node** và storage/quorum dashboard.
-- Đã ghi lại broker/client version, HA policy, destination, data store, persistent mode, transport URIs.
-- Có snapshot/backup **nhất quán với database và broker** nếu mục đích bài cần restore.
-- Có người theo dõi transaction recovery, consumer state, queue depth/DLQ, network và storage.
+- The lab environment is isolated from production and recoverable.
+- Console access exists for **both nodes** and storage/quorum dashboards.
+- Broker/client versions, HA policy, destinations, data stores, persistent mode, and transport URIs are recorded.
+- Snapshots/backups **consistent across database and broker** exist if restoration is needed.
+- Observers track transaction recovery, consumer state, queue depth/DLQ, network, and storage.
 
-**Không chạy thử phá mạng shared storage, xóa lock, kill cả cặp hoặc tạo disk full trên production** chỉ để “chứng minh” HA. Một drill tốt có **blast radius xác định**, ngưỡng dừng và cách khôi phục.
+**Never break shared storage networking, delete locks, kill both nodes, or induce disk-full in production** just to "prove" HA. A good drill has a **defined blast radius**, stop thresholds, and a recovery plan.
 
-### 4.2 Đồng hồ đo và nguồn chứng cứ
+### 4.2 Clocks and Evidence Sources
 
-| Dấu mốc | Cách ghi | Ý nghĩa |
+| Milestone | How to Record | Meaning |
 |---|---|---|
-| `T0` | Thời điểm fault injection có xác nhận | Mốc bắt đầu RTO thử nghiệm |
-| `T1` | Active mất quyền phục vụ / mất lease hoặc lock | Chứng minh node cũ không tiếp tục ghi |
-| `T2` | Backup đạt trạng thái active hợp lệ | Chứng minh broker role transition |
-| `T3` | Client producer `Session.commit` thành công | End-to-end write đã phục hồi |
-| `T4` | Client consumer `Session.commit` thành công | End-to-end read/ACK đã phục hồi |
-| `T5` | State/outbox/DB đối soát ổn | Chứng minh nghiệp vụ không mất hoặc nhân đôi tác động |
+| `T0` | Confirmed timestamp of fault injection | Starting point for RTO measurement |
+| `T1` | Active loses serving authority / lease or lock | Proves old node ceased writing |
+| `T2` | Backup reaches valid active state | Proves broker role transition |
+| `T3` | Client producer `Session.commit` succeeds | End-to-end write recovered |
+| `T4` | Client consumer `Session.commit` succeeds | End-to-end read/ACK recovered |
+| `T5` | State/outbox/DB reconciled clean | Proves business work neither lost nor duplicated |
 
-RTO thực tế nên đo theo `T3/T4` và ứng dụng có thể phục vụ, **không chỉ `T2`**. Dùng timestamp UTC kèm host, đồng bộ NTP và trace ID; nếu muốn đo dưới giây, cần tránh so sánh đồng hồ hai host không đồng bộ.
+Measure real RTO by `T3/T4` and servable app state, **not just `T2`**. Use UTC timestamps with hostnames, NTP sync, and trace IDs; for sub-second measurement, avoid comparing unsynchronized clocks across hosts.
 
-### 4.3 Mức dữ liệu cần có trong drill
+### 4.3 Data Mix Needed in a Drill
 
-Gửi một lô `PERSISTENT` có `eventId` ổn định, một số message được tiêu thụ/commit, một số còn pending và một số được giữ in-flight khi cắt active. Đưa vào tối thiểu một trường hợp:
+Send a batch of `PERSISTENT` messages with stable `eventId`s: some consumed/committed, some pending, and some held in-flight when cutting the active. Include at least one of each:
 
-1. JMS producer gửi rồi **commit thành công** trước sự cố.
-2. Consumer nhận message nhưng **chưa JMS commit** khi sự cố xảy ra.
-3. DB nghiệp vụ **đã commit** nhưng JMS ACK chưa rõ kết quả.
-4. Producer nhận **timeout/unknown commit outcome**, giữ nguyên event ID nếu retry.
-5. Có DLQ/expiry và durable subscription khi workload thực tế sử dụng chúng.
+1. JMS producer sent and **committed successfully** before failure.
+2. Consumer received message yet **had not committed JMS** when failure struck.
+3. Business DB **committed**, yet JMS ACK outcome was unknown.
+4. Producer hit **timeout/unknown commit outcome**, keeping the same event ID on retry.
+5. Include DLQ/expiry and durable subscriptions where real workloads use them.
 
-Một drill không có dữ liệu in-flight hoặc đang transaction chỉ chứng minh rằng hai broker có thể đổi trạng thái, **chưa kiểm chứng độ tin cậy messaging**.
+A drill without in-flight or active transaction data only proves two brokers can flip states, **without verifying messaging reliability**.
 
-## 5. Runbook Classic shared-store: chuyển active rồi trả vai trò có kiểm soát
+## 5. Classic Shared-Store Runbook: Controlled Switchover and Handback
 
-Giả sử **A đang giữ lock KahaDB**, B đã khởi động và chờ lock trên **cùng shared filesystem**, hai transport endpoint là `broker-a:61616` và `broker-b:61616`. Runbook này chỉ áp dụng khi đã **xác minh topology shared-store master/slave**; không áp cho Classic network of brokers rời nhau hoặc hai KahaDB độc lập.
+Assume **A holds the KahaDB lock**, B is started waiting on the lock on the **same shared filesystem**, and transport endpoints are `broker-a:61616` and `broker-b:61616`. This runbook applies only to a **verified shared-store master/slave topology**; never apply it to standalone Classic networks of brokers or two independent KahaDB stores.
 
-### 5.1 Chuẩn bị trước khi dừng A
+### 5.1 Preparation Before Stopping A
 
-1. **Đóng băng thay đổi khác:** dừng deploy đồng thời, schema migration và job quản trị store không cần thiết.
-2. **Ghi trạng thái ban đầu:** A active, B standby, KahaDB directory cùng mount thực, chỉ A nắm lock; broker logs và health checks được lưu.
-3. **Xác minh B đủ điều kiện tiếp quản:** Java, credentials, broker config, network, store access, quota disk, connector availability và quyền chạy service.
-4. **Kiểm pending/in-flight và XA:** drain hoặc giảm tốc producer có kiểm soát nếu cần, xác định các giao dịch còn mở và phương án xử lý in-doubt.
-5. **Kiểm client URI:** producer và consumer biết **cả hai endpoint**; DNS/firewall/TLS và chứng chỉ của B không lỗi.
-6. **Đặt rollback criteria:** RTO tối đa, số transaction unknown được phép, queue lag, DLQ và ngưỡng split-brain.
+1. **Freeze unrelated changes:** halt concurrent deployments, schema migrations, and unnecessary store maintenance jobs.
+2. **Capture baseline:** A active, B standby, KahaDB directory on same real mount, only A holds lock; save broker logs and health checks.
+3. **Verify B is eligible to take over:** Java, credentials, broker config, network, store access, disk quota, connector availability, and service permissions.
+4. **Check pending/in-flight and XA:** drain or throttle producers in a controlled manner if needed; identify open transactions and in-doubt handling plans.
+5. **Verify client URIs:** producers and consumers know **both endpoints**; B's DNS/firewall/TLS and certs are healthy.
+6. **Define rollback criteria:** max RTO, allowed unknown transactions, queue lag, DLQ, and split-brain thresholds.
 
-Ví dụ **client ActiveMQ Classic failover transport**, không phải cấu hình HA của broker:
+Example **ActiveMQ Classic failover transport client** (not broker HA config):
 
 ```properties
 BROKER_URL=failover:(tcp://broker-a.example:61616,tcp://broker-b.example:61616)?randomize=false&initialReconnectDelay=1000&maxReconnectDelay=30000&useExponentialBackOff=true
 ```
 
-Các giá trị `initialReconnectDelay`/`maxReconnectDelay` là **mốc thử nghiệm**, đơn vị mili giây. `randomize=false` ưu tiên thử các URI theo thứ tự cấu hình khi client tìm kết nối; **không ép broker A trở thành primary** và không bảo đảm client đã kết nối B sẽ tự chuyển về A khi A quay lại. Với cấu hình TLS, URI thực tế có thể là `ssl://...` và cần truststore/hostname verification phù hợp. Trong lab không để client retry mãi mà không có SLO/circuit breaker ở ứng dụng.
+`initialReconnectDelay`/`maxReconnectDelay` are **test tuning values** in milliseconds. `randomize=false` orders URI attempts when the client looks for a connection; it **does not force broker A to become primary** and does not pull clients stably connected to B back to A when A returns. With TLS, URIs may use `ssl://...` requiring proper truststore/hostname verification. In labs, avoid letting clients retry forever without application SLOs/circuit breakers.
 
-### 5.2 Controlled switchover A → B
+### 5.2 Controlled Switchover A → B
 
 ```mermaid
 sequenceDiagram
@@ -211,67 +211,67 @@ sequenceDiagram
     participant S as Shared KahaDB
     participant B as Classic broker B
     participant C as JMS clients
-    O->>A: Graceful stop trong maintenance window
+    O->>A: Graceful stop in maintenance window
     A->>S: Flush, close store, release lock
-    A--xC: Transport A đóng
-    Note over B,S: B đợi rồi giành exclusive lock
-    B->>S: Open store và recovery hợp lệ
-    B-->>C: Transport B phục vụ
+    A--xC: Transport A closes
+    Note over B,S: B waits then acquires exclusive lock
+    B->>S: Open store and valid recovery
+    B-->>C: Transport B serves
     C->>B: Reconnect / send / consume / commit
-    O->>B: Kiểm role, backlog, DLQ và smoke test
+    O->>B: Verify role, backlog, DLQ, and smoke test
 ```
 
-Thao tác trên **broker đã được xác nhận active**, ví dụ bản Classic chạy dưới script phân phối tiêu chuẩn:
+Operate on the **confirmed active broker**, e.g., standard Classic distribution script:
 
 ```bash
-# Chỉ minh họa trong maintenance lab; thay bằng service manager của hệ thống.
+# Illustrative for maintenance lab only; substitute your system's service manager.
 ./bin/activemq stop
 ```
 
-Nếu broker chạy dưới systemd/Kubernetes/Windows Service, sử dụng **cơ chế stop của chính deployment** và kiểm trạng thái thật; không áp lệnh trên vào shell tùy ý. Một `stop` trả exit code 0 **chưa chứng minh** store lock đã được giải phóng.
+If the broker runs under systemd/Kubernetes/Windows Service, use **your deployment's native stop command** and verify real status; never run arbitrary shell scripts. A `stop` returning exit code 0 **does not prove** the store lock was released.
 
-**Sau khi stop A, theo thứ tự:**
+**After stopping A, in order:**
 
-1. Xác nhận **A không còn chấp nhận producer/consumer**, tiến trình/service dừng hoặc ở trạng thái đã định. Nếu chỉ mất heartbeat nhưng A vẫn có quyền ghi store, đây là **NO-GO** cho việc ép B.
-2. Kiểm broker log **B đã lấy được lock** và recovery KahaDB thành công, mở transport connector. Không can thiệp thủ công vào file lock.
-3. Kiểm **không có hai active** qua log/state và kiểm tra nguồn dữ liệu, không chỉ qua cổng TCP.
-4. Thử producer `PERSISTENT` `Session.commit` và consumer `Session.commit` qua URI failover; theo dõi unacknowledged delivery.
-5. Đối soát eventId đã commit trước lỗi với tập message/DB sau chuyển vai trò; ghi RTO/T0–T4, duplicate/redelivery và DLQ.
+1. Confirm **A no longer accepts producers/consumers** and its process/service stopped or reached expected state. If only heartbeats dropped while A still holds store write access, **NO-GO** on forcing B.
+2. Check broker logs that **B acquired the lock**, recovered KahaDB cleanly, and opened its transport connector. Never manually tamper with lock files.
+3. Confirm **no two actives** via logs/state and data source checks, not just TCP ports.
+4. Test producer `PERSISTENT` `Session.commit` and consumer `Session.commit` over the failover URI; watch unacknowledged deliveries.
+5. Reconcile pre-failure committed `eventId`s against post-switch messages/DB; record RTO/T0–T4, duplicates/redeliveries, and DLQ.
 
-**Nếu B không lên:** không vội cho A và B mở store cùng lúc. Thu thập lỗi storage/quyền/lock/recovery; chỉ khởi động lại một owner khi đã xác nhận B không giữ lock và A an toàn. Escalate nếu tình trạng quyền sở hữu store không thể chứng minh.
+**If B fails to come up:** never rush to let A and B open the store together. Collect storage/permission/lock/recovery errors; restart only one owner after verifying B does not hold the lock and A is safe. Escalate if store ownership cannot be proven.
 
-### 5.3 A quay lại: thường là standby, chưa phải failback
+### 5.3 A Returns: Normally Standby, Not Yet Failback
 
-Sau khi B active ổn định, có thể đưa A quay lại **để chờ lock** (nếu config shared-store và hạ tầng cho phép). Kiểm rằng A không tự phục vụ ghi vào KahaDB khi B còn giữ lock. **Đây là khôi phục năng lực dự phòng, chưa phải trả active về A.**
+Once B is stably active, you can bring A back **to wait for the lock** (if shared-store config and infrastructure allow). Verify A does not write to KahaDB while B holds the lock. **That restores standby redundancy, not active ownership back to A.**
 
-Nếu doanh nghiệp thực sự cần A làm active trở lại:
+If business truly requires A to be active again:
 
-1. Chọn maintenance window thứ hai, xác nhận A đã khỏe và có thể giành lock khi B nhả.
-2. Xác nhận B là **owner duy nhất** hiện hành, client và dữ liệu ổn; không có storage maintenance/backup xung đột.
-3. Dừng **B đang active** bằng phương pháp graceful, kiểm B nhả lock và ngừng phục vụ.
-4. Chờ **A lấy lock và hoàn tất KahaDB recovery**, sau đó kiểm producer/consumer reconnect và JMS commit.
-5. Đưa B trở lại làm **standby**, xác nhận một active duy nhất; chấm dứt cửa sổ thay đổi sau khi metric ổn định.
+1. Schedule a second maintenance window; verify A is healthy and able to acquire the lock when B releases it.
+2. Confirm B is the **sole current owner**, with stable clients and data and no conflicting storage maintenance/backups.
+3. Gracefully stop **active B**; verify B releases the lock and stops serving.
+4. Wait for **A to acquire the lock and finish KahaDB recovery**, then verify producer/consumer reconnection and JMS commits.
+5. Return B as **standby**, confirm single active, and close the change window once metrics stabilize.
 
-**Không đồng nghĩa “failback thành công” nếu A chỉ khởi động được nhưng B vẫn active.** Trong shared-store Classic, **quyền sở hữu lock** mới là tiêu chí quan trọng. Ngay cả khi chủ động đặt A trước trong URI failover, client đang ở B không chắc sẽ reconnect về A khi B chưa ngừng hoạt động.
+**Never declare "failback succeeded" just because A booted while B stayed active.** In Classic shared-store, **lock ownership** is the decisive criterion. Even with A listed first in the failover URI, clients already on B will not automatically leave B while B stays up.
 
-### 5.4 Kế hoạch quay lui khi failback không đạt
+### 5.4 Rollback Plan If Failback Fails
 
-Nếu sau khi B đã dừng mà A không thể phục vụ:
+If after stopping B, A cannot serve:
 
-- **Dừng tiến trình A nếu nó đã chiếm lock nhưng chưa khỏe**, xác minh quyền sở hữu store được nhả đúng cách.
-- Kiểm B có thể giành lại lock và recovery trạng thái an toàn.
-- Cho client nối lại B, làm smoke test và đối soát. Giữ A ở ngoài luồng cho đến khi nguyên nhân được xử lý.
-- **Không chạy hai broker ghi vào cùng store để cứu RTO**; điều đó có thể biến một outage có thể phục hồi thành lỗi toàn vẹn dữ liệu.
+- **Stop A's process if it grabbed the lock yet is unhealthy**, ensuring store ownership is cleanly released.
+- Verify B can reacquire the lock and recover state safely.
+- Let clients reconnect to B, run smoke tests, and reconcile. Keep A out of rotation until root cause is fixed.
+- **Never run two brokers writing to the same store to rescue RTO**; that turns a recoverable outage into data integrity corruption.
 
-## 6. Runbook Artemis: replication và điều kiện failback
+## 6. Artemis Runbook: Replication and Failback Conditions
 
-### 6.1 Cấu hình tham khảo chỉ là một phần của HA policy
+### 6.1 Reference Config Is Only Part of an HA Policy
 
-Với các nhánh Artemis 2.x sử dụng tên **`primary/backup`** trong `broker.xml`, phần HA policy replication trên **node backup** có thể chứa:
+In Artemis 2.x branches using **`primary/backup`** naming in `broker.xml`, the replication HA policy on the **backup node** may contain:
 
 ```xml
-<!-- Snippet minh họa cấu trúc HA policy Artemis sử dụng primary/backup.
-     Chỉ dùng khi schema của bản Artemis đang chạy hỗ trợ các tên này. -->
+<!-- Illustrative snippet of Artemis HA policy structure using primary/backup.
+     Use only when your running Artemis schema supports these names. -->
 <ha-policy>
     <replication>
         <backup>
@@ -282,86 +282,86 @@ Với các nhánh Artemis 2.x sử dụng tên **`primary/backup`** trong `broke
 </ha-policy>
 ```
 
-Đây **không phải cấu hình HA hoàn chỉnh có thể copy-paste**: còn cần một policy tương ứng ở primary, cấu hình cluster/discovery/connectors, cơ chế lock/quorum và dữ liệu/journal thích hợp. Với bản Artemis dùng tên `master/slave` hoặc mô hình lock manager khác, **phải viết lại theo schema/version thực** chứ không thay mỗi URL.
+This is **not a copy-pasteable complete HA config**: you still need a matching policy on the primary, cluster/discovery/connectors config, lock/quorum mechanisms, and proper data/journals. For Artemis versions using `master/slave` or a different lock manager model, **rewrite for the actual schema/version** rather than swapping URLs alone.
 
-**`allow-failback` không đồng nghĩa “cho phép hai primary”**; trong topology hỗ trợ, nó liên quan việc backup đang phục vụ có nhường vai trò khi primary dự kiến quay lại. Cách hoạt động cụ thể, thời điểm đồng bộ và việc có thể failback tự động phải kiểm tra theo HA policy và phiên bản thực tế.
+**`allow-failback` does not mean "allow two primaries"**; in supported topologies, it governs whether a serving backup yields control when the intended primary returns. Exact behavior, sync timing, and whether failback happens automatically must be checked against your HA policy and version.
 
-### 6.2 Sau khi B được promote, đừng đưa A lên primary với dữ liệu cũ
+### 6.2 Once B Promoted, Never Bring A Up as Primary with Stale Data
 
-Trong replication:
+In replication:
 
-1. Khi A lỗi, kiểm B **đủ điều kiện activation**, không chỉ nhìn thấy A mất TCP. Quorum/coordination/fencing phải chứng minh không có A active khác.
-2. B tiếp quản, client reconnect, broker xử lý recovery và message in-flight theo policy.
-3. Khi A quay lại, xác nhận cơ chế **đồng bộ/catch-up** và vai trò mà A sẽ tham gia theo HA topology. Một bản copy journal cũ của A **không được tự mở như một primary độc lập** trong khi B đang phục vụ.
-4. Nếu cấu hình cho phép failback tự động, đo **đợt chuyển vai trò thứ hai** và mức client reconnect/transaction rollback. Nếu cần manual control, chỉ làm theo quy trình chính thức của version đang chạy.
-5. Chỉ đánh dấu PASS khi đúng một primary phục vụ, role backup khỏe, dữ liệu và client smoke test đạt.
+1. When A fails, verify B is **eligible for activation**, not just seeing A drop TCP. Quorum/coordination/fencing must prove no other active A exists.
+2. B takes over, clients reconnect, and the broker handles recovery and in-flight messages per policy.
+3. When A returns, confirm **sync/catch-up** and the role A will assume per HA topology. A's old journal copy **must never open as an independent primary** while B serves.
+4. If config permits automatic failback, measure the **second role switch** plus client reconnects/transaction rollbacks. If manual control is needed, follow the official procedure for your exact version.
+5. Mark PASS only when a single primary serves, the backup role is healthy, and data/client smoke tests pass.
 
-Với **shared-store Artemis**, trình tự gần ý tưởng shared-store Classic: xác nhận owner duy nhất và lock/HA coordination. Nhưng **không dùng câu lệnh Classic `./bin/activemq stop`, không áp Classic KahaDB/XML** sang instance Artemis.
+For **Artemis shared-store**, the sequence resembles Classic shared-store conceptually: confirm single owner and lock/HA coordination. However, **never run Classic `./bin/activemq stop` or apply Classic KahaDB/XML** to an Artemis instance.
 
-### 6.3 Trường hợp NO-GO cần rõ ràng
+### 6.3 Explicit NO-GO Conditions
 
-| Tình trạng | Quyết định |
+| Condition | Decision |
 |---|---|
-| Primary cũ mất kết nối nhưng chưa được fencing/xác nhận dừng | **NO-GO** cho promote cưỡng bức |
-| Backup replication chưa đồng bộ hoặc chưa rõ nguồn dữ liệu mới nhất | **NO-GO** cho failback/restore tùy tiện |
-| Quorum không đủ, backup không được quyền active | **Không tắt quorum để thử vận may** |
-| Broker B active ổn, A mới hồi phục nhưng có dấu hiệu flapping | **Giữ B active**, theo dõi A trước |
-| Client certificate chỉ đúng A, sai hostname của B | Sửa TLS/truststore trước switchover |
-| XA transaction prepared/in-doubt chưa có chủ xử lý | Chuyển cho transaction manager recovery; đừng force commit/rollback |
-| Replication connection vừa khôi phục nhưng catch-up chưa có bằng chứng | Chờ trạng thái HA/backup synchronization đạt yêu cầu |
+| Old primary lost connectivity yet is not fenced/confirmed stopped | **NO-GO** for forced promotion |
+| Backup replication unsynced or newest data source unclear | **NO-GO** for arbitrary failback/restore |
+| Quorum insufficient, backup lacks active authority | **Never disable quorum to try your luck** |
+| Broker B stably active, newly recovered A shows flapping signs | **Keep B active**, monitor A first |
+| Client cert matches only A, wrong hostname for B | Fix TLS/truststore before switchover |
+| Prepared/in-doubt XA transaction lacks an owner | Hand to transaction manager recovery; never force commit/rollback |
+| Replication connection just restored, catch-up unproven | Wait for HA/backup synchronization state to pass |
 
-### 6.4 Vì sao restart primary theo kiểu “stop–start thật nhanh” có thể nguy hiểm?
+### 6.4 Why "Quick Stop–Start" Restart of a Primary Can Be Dangerous
 
-Một lệnh restart có thể tạo hai lần mất kết nối: khi primary dừng, backup được promote; khi primary quay lại, **failback tự động** có thể kích hoạt thêm một lần chuyển vai trò. Nếu đang có nhiều JMS transactions hoặc nhiều client, “độ dài restart process” không đại diện “độ dài outage của ứng dụng”.
+A single restart can cause two outages: when primary stops, backup promotes; when primary returns, **automatic failback** can trigger another switchover. Under heavy JMS transactions or many clients, "process restart duration" does not represent "application outage duration".
 
-Do đó **controlled restart** phải tính trạng thái backup, chính sách auto failback, thời gian reconnect, persistent store recovery, client transaction rollback và DLQ. Với storage/replication, **lỗi một phía có thể làm thay đổi dữ liệu cần đồng bộ**, không thể chỉ đo thời gian JVM start.
+Therefore a **controlled restart** must account for backup state, auto-failback policy, reconnect duration, persistent store recovery, client transaction rollbacks, and DLQs. With storage/replication, **one-sided faults alter data needing synchronization**, so never measure only JVM start time.
 
-## 7. Nguồn dữ liệu và transaction qua failover
+## 7. Data Sources and Transactions Across Failover
 
-### 7.1 Bốn trạng thái message dễ nhầm
+### 7.1 Four Easily Confused Message States
 
-| Trước lỗi | Phía producer/consumer có thể thấy | Sau failover |
+| Pre-Failure | What Producer/Consumer Sees | Post-Failover |
 |---|---|---|
-| Producer chưa `Session.commit` | Chưa có kết quả publish cuối cùng | Message chưa được commit không được xem là chắc chắn tồn tại |
-| Producer `Session.commit` đã trả thành công | Ứng dụng coi message đã chốt theo JMS | Phải xác minh HA store giữ dữ liệu trong phạm vi bảo đảm đã thiết kế |
-| Producer gửi commit nhưng **mất phản hồi** | Outcome **không chắc chắn** | Có thể đã chốt hoặc chưa; retry phải giữ business ID |
-| Consumer đã commit DB nhưng chưa JMS commit | DB có tác động, broker chưa chắc đã ACK | Message có thể redeliver; DB phải có idempotency |
+| Producer has not called `Session.commit` | No final publish result yet | Uncommitted messages must not be assumed guaranteed present |
+| Producer `Session.commit` returned success | App treats message as finalized in JMS | Verify HA store retains data within designed guarantee scope |
+| Producer sent commit yet **lost reply** | **Uncertain** outcome | May or may not have finalized; retry must keep business ID |
+| Consumer committed DB yet not JMS commit | DB updated, broker may not have ACK | Message may redeliver; DB must be idempotent |
 
-`PERSISTENT` + store/replication đúng giúp chống mất message theo phạm vi thiết kế, **không cung cấp exactly-once business processing**. Nếu consumer bị ngắt sau DB commit nhưng trước JMS ACK, nó hoặc worker mới có thể xử lý lại. Do đó drill cần theo dõi **eventId** và trạng thái business, không dựa hoàn toàn vào `JMSMessageID` hay `JMSRedelivered`.
+`PERSISTENT` + proper store/replication prevents message loss within designed scope, **without providing exactly-once business processing**. If a consumer disconnects after DB commit yet before JMS ACK, it or another worker may re-process. Drills must therefore track **`eventId` and business state**, not rely solely on `JMSMessageID` or `JMSRedelivered`.
 
-### 7.2 Phiên JMS cũ không phải transaction mới
+### 7.2 Old JMS Sessions Are Not New Transactions
 
-Khi transport reconnect, client có thể tái tạo connection/session/consumer, nhưng không được giả định một transaction JMS đang dang dở sẽ tự commit thành công sau failover. Các exception như `JMSException` và transaction rollback ở thời điểm broker đổi vai trò có thể yêu cầu ứng dụng **rollback/retry theo transaction boundary**, tra business idempotency và kiểm trạng thái unknown outcome.
+When transport reconnects, clients can recreate connections/sessions/consumers, yet must never assume an interrupted JMS transaction automatically commits cleanly post-failover. `JMSException`s and transaction rollbacks during role changes can require apps to **rollback/retry at the transaction boundary**, query business idempotency, and reconcile unknown outcomes.
 
 ```text
-t0  JMS consumer nhận E-17
-t1  Database commit E-17
-t2  Active broker chết, JMS commit chưa được xác nhận
-t3  Backup phục vụ, E-17 có thể được redeliver
-t4  Consumer tra processed_events(E-17), không ghi nghiệp vụ lần hai
-t5  JMS commit để ACK E-17 sau khi nhận diện idempotent
+t0  JMS consumer receives E-17
+t1  Database commits E-17
+t2  Active broker dies, JMS commit unconfirmed
+t3  Backup serves; E-17 may redeliver
+t4  Consumer checks processed_events(E-17), skips second business write
+t5  JMS commit ACKs E-17 after idempotent detection
 ```
 
-Nếu producer cũng retry sau timeout bằng **eventId mới**, inbox sẽ không nhận diện được cùng một nghiệp vụ. Tạo business ID ở **đầu giao dịch nguồn**, giữ nguyên qua mọi retry và outbox relay.
+If the producer also retries after timeout using a **new `eventId`**, the inbox cannot recognize it as the same business action. Generate the business ID at the **source transaction start** and preserve it across all retries and outbox relays.
 
-### 7.3 XA/JTA cần người chịu trách nhiệm recovery
+### 7.3 XA/JTA Requires a Recovery Owner
 
-Một XA transaction đã `prepare` nhưng chưa resolve có thể giữ trạng thái trên broker store trong quá trình failover. Đừng dùng câu “broker mới active, chắc tất cả transaction đã rollback” để bỏ qua XA recovery. Cần transaction coordinator, recovery log, `Xid` và trạng thái XA của database/ActiveMQ được đối soát.
+A `prepare`d yet unresolved XA transaction can retain state in the broker store across failover. Never use "new broker is active, all transactions must have rolled back" to skip XA recovery. Reconcile the transaction coordinator, recovery logs, `Xid`, and database/ActiveMQ XA state.
 
-**Không force rollback/commit prepared XA** để làm broker “đẹp metric” nếu chưa có bằng chứng nghiệp vụ và sự phê duyệt của chủ sở hữu global transaction.
+**Never force rollback/commit on prepared XA** just to make broker metrics "look clean" without business evidence and approval from the global transaction owner.
 
-## 8. Lab Java JMS Classic: quan sát reconnect, commit và redelivery
+## 8. Classic Java JMS Lab: Observing Reconnect, Commit, and Redelivery
 
-Lab minh họa **client side** trên một cặp ActiveMQ Classic 5.x đã được cấu hình HA đúng ở các phần trước. Không dùng ứng dụng này để tạo topology HA hay thay thế xác minh lock/quorum.
+Lab illustrates the **client side** against an ActiveMQ Classic 5.x pair already configured properly for HA per earlier lessons. Never use this app to build HA topology or replace lock/quorum verification.
 
-**Môi trường:**
+**Environment:**
 
-- JDK 17, Gradle 8.x, broker A và B cung cấp OpenWire ở hai endpoint mà ứng dụng nhìn thấy.
-- Hai broker Classic phải **thực sự chia sẻ persistent store có khóa hợp lệ** nếu kiểm chứng shared-store; hai broker độc lập có queue trùng tên **không hợp lệ** cho lab mất dữ liệu/HA.
-- Queue test `lab.ha.failback` chỉ có dữ liệu giả, và tài khoản được cấp quyền tạo/gửi/nhận thích hợp.
-- Bật giám sát queue depth, enqueue/dequeue, consumer connections và trạng thái active/standby; chuẩn bị người điều phối để dừng node đúng mục tiêu.
+- JDK 17, Gradle 8.x, brokers A and B exposing OpenWire on two app-reachable endpoints.
+- Both Classic brokers must **genuinely share a persistent store with valid locking** when verifying shared-store; two independent brokers with same-named queues are **invalid** for data-loss/HA labs.
+- Test queue `lab.ha.failback` contains only dummy data, and the account holds create/send/receive permissions.
+- Enable monitoring for queue depth, enqueue/dequeue, consumer connections, and active/standby status; have a coordinator ready to stop the target node.
 
-### 8.1 Cấu trúc Gradle
+### 8.1 Gradle Structure
 
 ```text
 classic-ha-probe/
@@ -404,11 +404,11 @@ application {
 }
 ```
 
-Đây là **mốc phiên bản API minh họa**, không phải xác nhận phiên bản mới nhất hoặc bản build đã được duyệt cho production. Cần đối chiếu Classic broker/client compatibility, bản vá bảo mật và JMS namespace nếu chuyển sang Spring Boot 3/Jakarta.
+These are **illustrative API version pins**, not assertions of latest or production-approved builds. Check Classic broker/client compatibility, security patches, and JMS namespace if moving to Spring Boot 3/Jakarta.
 
-### 8.2 Mã Java producer và consumer
+### 8.2 Java Producer and Consumer Code
 
-Tạo `src/main/java/lab/HaProbe.java`:
+Create `src/main/java/lab/HaProbe.java`:
 
 ```java
 package lab;
@@ -462,7 +462,7 @@ public final class HaProbe {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
 
-        // Giữ ít message ở client để dễ quan sát in-flight.
+        // Keep client prefetch small to observe in-flight messages easily.
         ActiveMQPrefetchPolicy prefetch = new ActiveMQPrefetchPolicy();
         prefetch.setQueuePrefetch(1);
         factory.setPrefetchPolicy(prefetch);
@@ -516,7 +516,7 @@ public final class HaProbe {
                             "%s SEND_COMMITTED eventId=%s%n",
                             Instant.now(), eventId);
                 } catch (JMSException uncertain) {
-                    // Không giả định commit thất bại => broker chưa nhận.
+                    // Do not assume failed commit => broker never received.
                     System.err.printf(
                             "%s SEND_OUTCOME_UNKNOWN eventId=%s%n",
                             Instant.now(), eventId);
@@ -560,7 +560,7 @@ public final class HaProbe {
                         Instant.now(), workerId, eventId,
                         redelivered, deliveryCount);
 
-                // Cửa sổ lỗi: đã receive, chưa JMS commit.
+                // Failure window: received, JMS uncommitted.
                 if (haltBeforeAck) {
                     System.err.println(
                             "LAB HALT before JMS commit: " + eventId);
@@ -569,7 +569,7 @@ public final class HaProbe {
 
                 try {
                     Thread.sleep(holdMs);
-                    // Thực tế phải commit DB idempotent TRƯỚC JMS commit.
+                    // Real apps must commit idempotent DB BEFORE JMS commit.
                     session.commit();
                     committed++;
                     System.out.printf(
@@ -579,7 +579,7 @@ public final class HaProbe {
                     try {
                         session.rollback();
                     } catch (JMSException ignored) {
-                        // Có thể connection đã mất trong lúc rollback.
+                        // Connection may already be lost during rollback.
                     }
                     Thread.currentThread().interrupt();
                     return;
@@ -587,11 +587,11 @@ public final class HaProbe {
                     System.err.printf(
                             "%s JMS_COMMIT_UNKNOWN worker=%s eventId=%s%n",
                             Instant.now(), workerId, eventId);
-                    // Không tự nhận là đã ACK hay chưa ACK.
+                    // Do not claim ACKed or un-ACKed.
                     try {
                         session.rollback();
                     } catch (JMSException ignored) {
-                        // Phiên cũ có thể không còn hợp lệ sau failover.
+                        // Old session may be invalid post-failover.
                     }
                     throw error;
                 }
@@ -615,31 +615,31 @@ public final class HaProbe {
 }
 ```
 
-**Ranh giới của code:** đây là **JMS-level probe**, không có database nghiệp vụ. `RECEIVE_COMMITTED` chỉ chứng minh client đã nhận kết quả commit JMS, **không chứng minh** một lần duy nhất ghi vào DB. Với bài kiểm tra end-to-end thật, thêm bảng `processed_events(event_id PRIMARY KEY)` và xử lý/idempotency trong cùng DB transaction rồi mới gọi `session.commit()`. Nếu sau DB commit nhưng trước JMS commit broker failover, lần redelivery phải phát hiện event đã xử lý và không ghi lặp.
+**Code scope:** this is a **JMS-level probe** with no business database. `RECEIVE_COMMITTED` only proves the client received the JMS commit result—**not** a single DB write. For real end-to-end verification, add a `processed_events(event_id PRIMARY KEY)` table and execute business/idempotency inside one DB transaction before calling `session.commit()`. If broker failover hits between DB commit and JMS commit, redelivery must detect the already-processed event and skip writing twice.
 
-`Runtime.halt(77)` cố ý kết thúc JVM **không chạy finally/shutdown hook**, chỉ để mô phỏng crash của **consumer lab**. Không đưa cơ chế này vào ứng dụng production; không dùng cùng biến trên nhiều worker nếu không muốn chúng liên tục tự chết.
+`Runtime.halt(77)` intentionally terminates the JVM **without running `finally`/shutdown hooks**, strictly to simulate a **lab consumer** crash. Never put this into production apps; never share this flag across workers unless you want them crashing continuously.
 
-### 8.3 Build và chạy baseline
+### 8.3 Build and Baseline Run
 
 ```bash
-# Sau khi cài Gradle 8.x, đứng trong thư mục classic-ha-probe.
+# After installing Gradle 8.x, inside classic-ha-probe directory.
 gradle wrapper --gradle-version 8.10.2
 ./gradlew installDist
 ```
 
-Trên Windows dùng `.\gradlew.bat installDist`; script ứng dụng tương ứng nằm trong `build/install/classic-ha-probe/bin`. Ví dụ **Linux/macOS với hai endpoint lab**:
+On Windows use `.\gradlew.bat installDist`; the generated script resides in `build/install/classic-ha-probe/bin`. Example **Linux/macOS with two lab endpoints**:
 
 ```bash
-# Terminal 1: consumer, giữ chạy liên tục.
+# Terminal 1: consumer, keep running continuously.
 ./build/install/classic-ha-probe/bin/classic-ha-probe consume W1 0
 
-# Terminal 2: producer, chạy sau khi W1 kết nối.
+# Terminal 2: producer, run after W1 connects.
 ./build/install/classic-ha-probe/bin/classic-ha-probe send runA 20
 ```
 
-Trong lab với endpoint/credentials khác, đặt `BROKER_URL` và `BROKER_USER`/`BROKER_PASSWORD` trong môi trường tiến trình. Đừng chứa credentials trực tiếp trong URL hoặc đưa password lên lệnh command line. Windows PowerShell đặt biến theo cú pháp `$env:BROKER_URL = "..."`.
+In labs with custom endpoints/credentials, export `BROKER_URL` and `BROKER_USER`/`BROKER_PASSWORD` in the process environment. Never embed credentials in URLs or pass passwords on command lines. In Windows PowerShell set variables via `$env:BROKER_URL = "..."`.
 
-Kỳ vọng có các dòng:
+Expected output lines:
 
 ```text
 2026-... SEND_COMMITTED eventId=runA-0001
@@ -647,197 +647,197 @@ Kỳ vọng có các dòng:
 2026-... RECEIVE_COMMITTED worker=W1 eventId=runA-0001
 ```
 
-Kết quả trên chỉ là **hình thức log**, không bảo đảm thứ tự dòng, timestamp hay cờ redelivery tại mọi broker/version. Trong nhiều terminal, thứ tự xuất hiện trên màn hình không thay thế event ordering ở nguồn dữ liệu.
+This output only shows **log formatting**, not guaranteed line ordering, timestamps, or redelivery flags across every broker/version. Across multiple terminals, screen print order does not replace source-of-truth event ordering.
 
-### 8.4 Diễn tập failover active khi còn message in-flight
+### 8.4 Drilling Active Failover with In-Flight Messages
 
-1. Dùng queue lab sạch, `LAB_HOLD_MS=20000` ở terminal consumer để tạo khoảng đang xử lý. Producer gửi một lô `send runB 30`.
-2. Khi W1 in `RECEIVE` cho message đầu tiên nhưng **chưa `RECEIVE_COMMITTED`**, người điều phối **dừng/kill broker ACTIVE đúng node của staging** theo kịch bản đã được duyệt.
-3. Quan sát standby được promote **chỉ sau khi ownership hợp lệ**, client reconnect, in-flight có thể redeliver hoặc có exception/transaction rollback.
-4. Nếu ứng dụng probe thoát vì `JMS_COMMIT_UNKNOWN`, **khởi động lại consumer**. Không đánh dấu event là đã xong chỉ vì nó từng in `RECEIVE`.
-5. Khi queue lab được drain, đối chiếu tập `SEND_COMMITTED eventId` với event đã consume/ACK; nếu producer có unknown outcome, phải kiểm riêng từ broker và dedupe theo eventId.
+1. Use a clean lab queue, setting `LAB_HOLD_MS=20000` in the consumer terminal to create a processing window. Producer sends a batch `send runB 30`.
+2. Right as W1 prints `RECEIVE` for the first message yet **before `RECEIVE_COMMITTED`**, the coordinator **stops/kills the exact staging ACTIVE broker node** per the approved scenario.
+3. Observe standby promotion **only after valid ownership**, client reconnect, and in-flight redelivery or exception/transaction rollback.
+4. If the probe exits on `JMS_COMMIT_UNKNOWN`, **restart the consumer**. Never mark an event completed just because it printed `RECEIVE`.
+5. Once the lab queue drains, reconcile `SEND_COMMITTED eventId`s against consumed/ACKed events; if the producer hit an unknown outcome, inspect the broker separately and dedupe by `eventId`.
 
-**Nếu một node dừng nhưng standby không lấy được lock/quorum:** diễn tập nên ghi **FAIL/NO-GO**, thu thập log và dừng thay đổi. Không “đạt” bằng cách tắt safeguard để làm broker còn lại mở cổng.
+**If one node stops yet the standby cannot acquire lock/quorum:** record **FAIL/NO-GO**, collect logs, and halt changes. Never "pass" by disabling safeguards to force the remaining broker's port open.
 
-### 8.5 Diễn tập consumer crash trước ACK, không cần kill broker
+### 8.5 Drilling Consumer Crash Before ACK Without Killing the Broker
 
-Chạy consumer **trên lab** với:
+Run the consumer **in the lab** with:
 
 ```bash
-# Terminal consumer: chỉ bật biến trong shell thử nghiệm.
+# Consumer terminal: enable variable only in test shell.
 export LAB_HALT_BEFORE_ACK=true
 ./build/install/classic-ha-probe/bin/classic-ha-probe consume CRASH 1
 
-# Terminal producer khác, nếu queue test trống:
+# Another producer terminal, if test queue is empty:
 ./build/install/classic-ha-probe/bin/classic-ha-probe send runCrash 1
 ```
 
-Sau khi thấy log `LAB HALT before JMS commit`, mở lại consumer **không có biến crash**:
+Once `LAB HALT before JMS commit` prints, relaunch the consumer **without the crash variable**:
 
 ```bash
 unset LAB_HALT_BEFORE_ACK
 ./build/install/classic-ha-probe/bin/classic-ha-probe consume RECOVER 1
 ```
 
-Kỳ vọng broker giao lại message chưa commit sau khi phát hiện connection chết, và consumer `RECOVER` commit thành công. `JMSRedelivered`/`JMSXDeliveryCount` hỗ trợ chẩn đoán nhưng phải kiểm provider/version, không coi đây là business dedup. Thử nghiệm này mô phỏng **consumer failure**, khác với **broker failover**; nó dùng để kiểm phần client/idempotency độc lập trước khi kết hợp hai lỗi.
+Expect the broker to redeliver the uncommitted message upon detecting the dead connection, and `RECOVER` consumer to commit successfully. `JMSRedelivered`/`JMSXDeliveryCount` aid diagnostics yet depend on provider/version—never use them as business dedup. This test simulates **consumer failure**, distinct from **broker failover**; use it to validate client/idempotency independently before combining both faults.
 
-### 8.6 Diễn tập failback về node gốc
+### 8.6 Drilling Failback to the Original Node
 
-Sau khi failover A → B:
+After A → B failover:
 
-1. Giữ producer gửi tốc độ thấp, vẫn mang `runId`, record `SEND_COMMITTED`/`UNKNOWN`.
-2. Kiểm A đã khỏe và không còn quyền active, B đang xử lý bình thường.
-3. Thực hiện **quy trình failback tương ứng**: Classic shared store theo mục 5.3, Artemis theo topology/HA policy mục 6.
-4. Ghi lại **một đợt gián đoạn/reconnect thứ hai**, không chỉ dùng thời gian từ lần failover đầu.
-5. So khớp eventId, queue size, in-flight, durable subscriptions (nếu dùng), DLQ và trạng thái DB nghiệp vụ.
-6. Kiểm node không active trở về standby, **không có hai owner**; chỉ sau đó kết thúc maintenance window.
+1. Keep a slow producer sending, still carrying `runId` and logging `SEND_COMMITTED`/`UNKNOWN`.
+2. Verify A is healthy and holds no active authority, while B serves normally.
+3. Execute the **appropriate failback procedure**: Classic shared store per section 5.3, Artemis per topology/HA policy in section 6.
+4. Record a **second interruption/reconnect wave**, never reusing timings from the initial failover.
+5. Reconcile `eventId`s, queue size, in-flight, durable subscriptions (if used), DLQ, and business DB state.
+6. Confirm the inactive node returned to standby with **never two owners**; only then close the maintenance window.
 
-**Điểm đo riêng cho failback:** một lần failover thành công không bảo đảm lần failback thành công. Node gốc có thể vẫn có cấu hình cũ, stale journal/replica, chứng chỉ sai hoặc không tham gia lại được HA group.
+**Dedicated measurement for failback:** a passing initial failover does not guarantee failback will pass. The original node might retain stale config, stale journals/replicas, bad certificates, or fail to rejoin the HA group.
 
-## 9. Tiêu chí nghiệm thu: kiểm trạng thái, dữ liệu và hành vi client
+## 9. Acceptance Criteria: Checking State, Data, and Client Behavior
 
-### 9.1 Bảng quan sát bắt buộc
+### 9.1 Mandatory Observation Matrix
 
-| Tín hiệu | Trước lỗi | Trong failover/failback | Khi ổn định |
+| Signal | Pre-Failure | During Failover/Failback | Once Stabilized |
 |---|---|---|---|
-| Role active/standby | Chính xác một active | Transition được giải thích bằng lock/quorum | Chính xác một active, backup khỏe |
-| Shared-store owner / replication sync | Hợp lệ | Không có hai bên ghi đồng thời; trạng thái chuyển được ghi | Store/replica đủ điều kiện cho failover tiếp |
-| Producer JMS commit latency và error | Baseline | Có thể tăng/unknown outcome | Quay về ngưỡng SLO |
-| Consumer reconnect/ACK | Baseline | Có thể rollback/re-deliver | Tiêu thụ và commit trở lại |
-| Pending + in-flight | Phù hợp workload | Có thể tăng tạm thời | Hồi phục hoặc giảm về mức chấp nhận |
-| Redelivery/DLQ | Baseline | Có thể tăng | Không tăng vô hạn; có quy trình xử lý |
-| DB inbox/outbox | Không có gap bất thường | Dedupe/retry hoạt động | Không phát sinh side effect trùng |
-| XA recovery | Không có in-doubt không kiểm soát | Theo dõi branch tồn tại | Mỗi branch có trạng thái xử lý xác định |
-| TLS/ACL trên node mới | Hoạt động | Không có handshake/authz regression | Positive/negative tests đạt |
+| Active/standby role | Exactly one active | Transitions explained by lock/quorum | Exactly one active, backup healthy |
+| Shared-store owner / replication sync | Valid | No dual concurrent writes; transitions logged | Store/replica eligible for next failover |
+| Producer JMS commit latency & errors | Baseline | May spike/unknown outcomes | Returns within SLO |
+| Consumer reconnect/ACK | Baseline | May roll back/redeliver | Consuming and committing again |
+| Pending + in-flight | Matches workload | May rise temporarily | Recovers or drains to acceptable level |
+| Redelivery/DLQ | Baseline | May rise | Does not climb endlessly; handled per procedure |
+| DB inbox/outbox | No abnormal gaps | Dedupe/retries active | Zero duplicate side effects |
+| XA recovery | No uncontrolled in-doubt | Track remaining branches | Every branch resolved deterministically |
+| TLS/ACL on new node | Working | No handshake/authz regressions | Positive/negative tests pass |
 
-Đừng chỉ dùng `BrokerService.isStarted`, health endpoint, TCP port hoặc trạng thái container `Running` làm tiêu chí phục hồi. Một broker mở cổng nhưng không ghi store, không có quyền active hợp lệ hoặc không thể ACK message **chưa đạt tiêu chí thành công**.
+Never rely solely on `BrokerService.isStarted`, health endpoints, TCP ports, or `Running` container status as recovery criteria. A broker with an open port that cannot write its store, lacks valid active authority, or fails to ACK messages **fails acceptance criteria**.
 
-### 9.2 Cách tính RTO và phân tích RPO
+### 9.2 Computing RTO and Analyzing RPO
 
-Với cùng một phép diễn tập, có thể định nghĩa:
+For a single drill, you can define:
 
 ```text
-T0 = thời điểm tác động lỗi xác nhận
-T3 = thời điểm producer đầu tiên JMS commit thành công sau lỗi
-T4 = thời điểm consumer đầu tiên JMS commit thành công sau lỗi
+T0 = confirmed fault injection timestamp
+T3 = first successful producer JMS commit after failure
+T4 = first successful consumer JMS commit after failure
 
-RTO cho messaging read+write = max(T3, T4) - T0
+RTO for messaging read+write = max(T3, T4) - T0
 ```
 
-Đây là **định nghĩa phục vụ lab**, không thay toàn bộ SLO nghiệp vụ. Với user-facing service, thời điểm thật cần đo có thể là **khi nghiệp vụ đã đọc/ghi database và trả kết quả hợp lệ**, muộn hơn `T4`.
+This is a **lab-oriented definition**, not a replacement for full business SLOs. For user-facing services, the true endpoint to measure may be **when business logic reads/writes the database and returns a valid result**, later than `T4`.
 
-Để kiểm RPO, giữ tập `expectedCommittedEvents` từ các lệnh producer **đã trả `Session.commit` thành công trước lỗi**, rồi đối chiếu với dữ liệu tồn tại sau khôi phục:
+To check RPO, retain the `expectedCommittedEvents` set from producer calls **where `Session.commit` returned success prior to the failure**, then reconcile against post-recovery state:
 
-- Event **thiếu** trong queue và **chưa được tiêu thụ/ghi kết quả** là dấu hiệu cần điều tra.
-- Event đã được ACK/consume thành công **không cần còn trong queue**; phải đối chiếu business record/inbox.
-- Message có **unknown outcome** khi producer mất phản hồi phải được tách riêng; không tự đếm là “mất” hoặc “chắc chắn đã lưu”.
-- Event được tiêu thụ nhiều lần nhưng chỉ một business effect **có thể phù hợp thiết kế at-least-once**.
-- Tính đúng của RPO còn phụ thuộc độ bền của shared storage, replication policy, disk flush, HA fencing và các failure mode được đặt trong giả định.
+- Events **missing** from the queue that were **not consumed/recorded** require investigation.
+- Events already **ACKed/consumed successfully do not belong in the queue**; verify against business records/inbox.
+- Messages with **unknown outcomes** when producer lost responses must be tracked separately; never count them automatically as "lost" or "definitely saved".
+- Events consumed multiple times producing only one business effect **may align with at-least-once design**.
+- RPO validity also rests on shared-storage durability, replication policies, disk flushes, HA fencing, and the stated failure-mode assumptions.
 
-### 9.3 PASS không chỉ nghĩa là “tự hồi phục”
+### 9.3 PASS Does Not Mean Merely "Self-Recovered"
 
-Một ca failback đạt **PASS** khi đồng thời:
+A failback case **PASSes** only when simultaneously:
 
-1. Không phát hiện hai node active ghi vào cùng tập dữ liệu logic.
-2. Người điều phối chứng minh node tiếp quản đã hoàn thành recovery/synchronization hợp lệ.
-3. Producer và consumer kết nối lại, `Session.commit` hoạt động.
-4. Không mất event committed trong phạm vi bảo đảm đã chọn, các unknown outcome được đối soát.
-5. Tác động nghiệp vụ không bị lặp nhờ idempotency; DLQ/poison message không bị bỏ quên.
-6. Node còn lại sẵn sàng làm standby để chịu được một lỗi tiếp theo.
-7. RTO/RPO/latency và error budget đạt mục tiêu đã ghi **trước** phép thử.
+1. No two active nodes are detected writing to the same logical dataset.
+2. Coordinators prove the takeover node completed valid recovery/synchronization.
+3. Producers and consumers reconnect and `Session.commit` works.
+4. Zero committed events lost within the chosen guarantee scope, with unknown outcomes reconciled.
+5. Business side effects are not duplicated thanks to idempotency; DLQ/poison messages are not neglected.
+6. The remaining node is ready as standby to survive a subsequent failure.
+7. RTO/RPO/latency and error budgets meet targets set **before** the test.
 
-Nếu broker chỉ lên lại sau thao tác can thiệp thủ công ngoài runbook, ghi **PASS có điều kiện/FAIL theo tiêu chí tự động hóa**, không sửa tiêu chí sau sự cố để làm đẹp báo cáo.
+If a broker only came back after manual intervention outside the runbook, record **conditional PASS / automation FAIL**, never relaxing criteria post-incident to polish a report.
 
-## 10. Ma trận diễn tập lỗi theo mức độ rủi ro
+## 10. Risk-Ordered Fault Drill Matrix
 
-| Mã | Fault/drill | Quan sát trọng tâm | Điều kiện dừng |
+| Code | Fault/Drill | Core Observation | Stop Condition |
 |---|---|---|---|
-| H1 | Graceful stop active Classic shared store | Lock release, standby acquire lock, client reconnect | B không nhận lock; A vẫn có quyền ghi |
-| H2 | Active process crash trong staging | KahaDB recovery, unacked redelivery, RTO | Split-brain hoặc recovery lỗi |
-| H3 | Consumer chết trước JMS ACK | Redelivery và dedupe theo eventId | Handler tạo side effect lặp |
-| H4 | Producer mất phản hồi ở JMS commit | Unknown outcome, retry cùng eventId | App tự xác nhận “mất” không đối soát |
-| H5 | Standby bị restart khi A vẫn active | A tiếp tục phục vụ, backup quay lại khỏe | A bị ảnh hưởng ngoài SLO |
-| H6 | A quay lại khi B đang active Classic | A chờ lock/standby, **không preempt** B | Hai active hoặc A ghi sai store |
-| H7 | Controlled failback B → A Classic | B nhả lock, A tiếp quản, B standby | Không xác định owner/lock |
-| H8 | Artemis replication: A lỗi, B promote | Sync/quorum hợp lệ, client reconnect | B promote khi thiếu điều kiện fencing |
-| H9 | Artemis primary cũ quay lại | Catch-up, policy allow-failback, không flapping | A phục vụ stale state |
-| H10 | Network partition giữa các node | Chỉ một node được phép ghi, quorum/fencing | Đồng thời nhận write ở hai phía |
-| H11 | Storage latency/lỗi mount giả lập có kiểm soát | Store write block, lock timeout, failover behavior | Nguy cơ corruption hoặc mất volume |
-| H12 | XA prepared trong giai đoạn chuyển node | Recovery coordinator, Xid còn theo dõi được | Force heuristic commit/rollback trái quy trình |
-| H13 | Durable topic subscriber offline và broker switchover | Backlog đúng subscription, reconnect/drain | Backlog biến mất không được giải thích |
-| H14 | Mất credential/TLS khi chuyển sang B | Kết nối/authorization trên endpoint mới | Failover xong nhưng app không gửi/nhận |
-| H15 | Failover rồi failback liên tiếp | Hai lần reconnect, RTO từng lần và flapping | Quá SLO hoặc backup mất đồng bộ |
+| H1 | Graceful stop active Classic shared store | Lock release, standby acquires lock, client reconnect | B fails to take lock; A retains write access |
+| H2 | Active process crash in staging | KahaDB recovery, unacked redelivery, RTO | Split-brain or recovery error |
+| H3 | Consumer dies before JMS ACK | Redelivery and dedupe by `eventId` | Handler creates duplicate side effect |
+| H4 | Producer loses reply at JMS commit | Unknown outcome, retry with same `eventId` | App declares "lost" without reconciling |
+| H5 | Standby restarted while A remains active | A keeps serving, backup returns healthy | A impacted outside SLO |
+| H6 | A returns while B is active Classic | A waits for lock/standby, **does not preempt** B | Two actives or A writes wrong store |
+| H7 | Controlled failback B → A Classic | B releases lock, A takes over, B standby | Owner/lock indeterminate |
+| H8 | Artemis replication: A fails, B promotes | Valid sync/quorum, client reconnect | B promotes lacking fencing conditions |
+| H9 | Old Artemis primary returns | Catch-up, `allow-failback` policy, no flapping | A serves stale state |
+| H10 | Network partition between nodes | Only one node permitted to write, quorum/fencing | Concurrent writes on both sides |
+| H11 | Controlled storage latency/mount fault | Store write blocks, lock timeouts, failover behavior | Corruption or volume loss risk |
+| H12 | Prepared XA during node switch | Recovery coordinator, `Xid` remains tracked | Out-of-process forced heuristic commit/rollback |
+| H13 | Offline durable topic subscriber & switchover | Backlog matches subscription, reconnect/drain | Unexplained backlog loss |
+| H14 | Missing credentials/TLS on switch to B | Connect/authorization on new endpoint | Failover completes yet app cannot send/receive |
+| H15 | Back-to-back failover then failback | Two reconnect waves, per-switch RTO, flapping | Exceeds SLO or backup loses sync |
 
-**Thứ tự triển khai:** H1/H3/H5/H6 trên lab trước; H2/H7 khi đã đo được baseline và có rollback; các kịch bản partition/storage/quorum chỉ trong staging chuyên dụng và được duyệt bởi chủ sở hữu hạ tầng. **Không thực hiện phân đoạn network/storage hoặc giả lập disk full trên production** để lấy chỉ số.
+**Execution order:** H1/H3/H5/H6 in lab first; H2/H7 once baselines and rollbacks are verified; partition/storage/quorum scenarios strictly in dedicated staging approved by infrastructure owners. **Never induce network/storage partitions or simulated disk-full in production** to gather metrics.
 
-### 10.1 Nhật ký diễn tập dùng để bàn giao
+### 10.1 Handover Drill Log Template
 
 ```text
-Drill ID / người phụ trách / môi trường:
-Broker: Classic hay Artemis, version, topology, HA policy:
+Drill ID / owner / environment:
+Broker: Classic or Artemis, version, topology, HA policy:
 Client version + URI/protocol + auth/TLS:
 Source of truth: shared store / replication / quorum owner:
-Active trước lỗi / standby trước lỗi:
-Failure injection (chỉ thị, thời điểm T0, phương tiện):
+Pre-fault active / pre-fault standby:
+Failure injection (command, T0 timestamp, mechanism):
 Owner/fencing evidence:
-Time standby active T2:
+Standby active timestamp T2:
 First successful send commit T3:
 First successful receive commit T4:
-RTO; RPO assumption; số unknown transactions:
+RTO; RPO assumptions; unknown transaction count:
 Expected committed event IDs / observed business outcomes:
 In-flight, redelivery, DLQ, XA recovery:
-Failback steps; active sau failback / standby sau failback:
-Kết quả từng điều kiện PASS/FAIL:
-Rollback thực hiện hay không; incident link:
-Lesson learned / action owner / due date:
+Failback steps; post-failback active / post-failback standby:
+PASS/FAIL per criterion:
+Rollback executed or not; incident link:
+Lessons learned / action owner / due date:
 ```
 
-**Chứng cứ cần tồn tại đủ lâu** để người khác tái lập đánh giá: broker log, replication/lock state, queue counters, producer/consumer traces, DB inbox/outbox record và sự thay đổi cấu hình. Không lưu mật khẩu, token, message body chứa PII hoặc private key vào báo cáo diễn tập.
+**Evidence must be retained long enough** for independent review: broker logs, replication/lock states, queue counters, producer/consumer traces, DB inbox/outbox records, and config diffs. Never store passwords, tokens, PII-bearing message bodies, or private keys in drill reports.
 
-## 11. Chẩn đoán nhanh khi failback không như mong muốn
+## 11. Quick Diagnostics When Failback Misbehaves
 
-| Triệu chứng | Nguyên nhân cần phân biệt | Hành động ưu tiên |
+| Symptom | Causes to Distinguish | Priority Action |
 |---|---|---|
-| A khởi động nhưng không thành active | Classic B vẫn giữ shared-store lock; Artemis A chưa ở role hợp lệ | Xem owner/HA state, **không xóa lock** |
-| B không promote | Shared mount lỗi/không lấy lock; replication chưa sync/quorum không đủ | Kiểm storage/quorum/recovery log, không force takeover |
-| A và B đều mở port | Có thể không đồng nghĩa cả hai active, nhưng nguy cơ ownership sai | Kiểm nguồn dữ liệu và quyền ghi, cô lập nếu split-brain |
-| Client vẫn gửi vào B sau khi A quay lại | Failover transport không ép chuyển về preferred URI khi connection khỏe | Xác định failback policy và chuyển traffic có kế hoạch |
-| Broker B active nhưng consumer không chạy | Sai TLS/ACL/destination/credentials; JMS session cần reconnect | Kiểm authN/authZ, client logs, URI và listener state |
-| Producer báo timeout dù broker đã lưu | Commit reply bị mất trong lúc chuyển vai trò | Đối soát eventId, không retry bằng ID mới |
-| Message lặp sau failover | JMS chưa ACK/commit trước lỗi; producer retry | Inbox/idempotency, kiểm delivery count/redelivery |
-| RTO lớn dù B lên nhanh | DNS/TLS reconnect, client backoff, listener startup, DB dependency | Đo T2 vs T3/T4, tối ưu client/app path |
-| Failback nhiều lần trong vài phút | Node gốc chưa khỏe hoặc tự động failback/flapping | Giữ node ổn định active, sửa health policy |
-| Queue trống nhưng nghiệp vụ thiếu | ACK trước DB commit, DLQ/expiry, dữ liệu khác node | Đối soát nguồn dữ liệu, transaction và DLQ |
-| Prepared XA chưa rõ sau chuyển vai trò | Recovery manager chưa resolve branch | Dùng transaction manager/Xid, không tự rollback |
+| A boots yet does not become active | Classic B still holds shared-store lock; Artemis A not in eligible role | Inspect owner/HA state; **never delete locks** |
+| B fails to promote | Shared mount error/lock unavailable; replication unsynced/insufficient quorum | Check storage/quorum/recovery logs; do not force takeover |
+| Both A and B have open ports | Might not mean both active, yet ownership risk exists | Verify data source and write access; isolate if split-brain |
+| Clients still send to B after A returns | Failover transport does not force switch to preferred URI while connection is healthy | Check failback policy and shift traffic deliberately |
+| Broker B active yet consumers fail to run | Bad TLS/ACL/destination/credentials; JMS session needs reconnect | Check authN/authZ, client logs, URI, and listener state |
+| Producer times out though broker stored message | Commit reply lost during role switch | Reconcile `eventId`, never retry with new ID |
+| Duplicate messages after failover | Un-ACKed/uncommitted JMS pre-failure; producer retry | Inbox/idempotency; check delivery count/redelivery |
+| High RTO despite B promoting quickly | DNS/TLS reconnect, client backoff, listener startup, DB dependency | Compare T2 vs. T3/T4; optimize client/app path |
+| Multiple failbacks within minutes | Original node unhealthy or auto-failback/flapping | Keep stable node active; fix health policy |
+| Empty queue yet missing business records | ACK before DB commit, DLQ/expiry, data on other node | Reconcile data source, transactions, and DLQ |
+| Unresolved prepared XA after role switch | Recovery manager has not resolved branch | Use transaction manager/`Xid`; never manually roll back |
 
-## 12. Câu hỏi áp dụng và checklist trước giờ bảo trì
+## 12. Applied Questions and Pre-Maintenance Checklist
 
-### Câu hỏi tình huống
+### Scenario Questions
 
-1. Classic A/B dùng **chung KahaDB volume**. A hỏng, B đã active. Nếu A khởi động lại và chỉ đứng chờ lock, đó là **failback** hay khôi phục standby? Khi nào mới chuyển vai trò hợp lệ?
-2. Vì sao đặt `broker-a` trước `broker-b` trong URI `failover:(...)` không tự buộc broker A trở lại active?
-3. Artemis B đã được promote khi A mất kết nối. Bạn cần bằng chứng gì về **quorum, fencing và synchronization** trước khi cho A quay lại?
-4. Một producer ghi log `SEND_COMMITTED` cho E1 trước lỗi, rồi consumer ACK E1 sau failover. Có bắt buộc E1 vẫn nằm trong queue để chứng minh RPO=0 không? Vì sao?
-5. Consumer đã commit DB E2 nhưng chưa JMS commit khi active chết. Đâu là rủi ro chính, và unique key theo `eventId` giải quyết được phần nào?
-6. Một bài drill chỉ kiểm ping, TCP port và `systemctl status`. Những yêu cầu nào của end-to-end recovery vẫn chưa được kiểm chứng?
-7. Tại sao failback tự động có thể **làm tăng** số lần reconnect so với giữ B active đến hết giờ cao điểm?
-8. Với hai node không có quorum/witness hay fencing đủ mạnh, tại sao không được “nâng” cả hai bên thành primary khi network partition?
-9. Sau controlled restart, broker mới active nhưng client không thể consume do ACL. Phân biệt lỗi **HA transition** và lỗi **readiness của ứng dụng**.
-10. Một XA branch ở trạng thái prepared xuất hiện sau failover. Vì sao runbook phải chỉ định transaction coordinator thay vì dự đoán rollback?
+1. Classic A/B share a **common KahaDB volume**. A fails, B is active. If A restarts and simply waits for the lock, is that **failback** or standby restoration? When does role handback validly occur?
+2. Why doesn't listing `broker-a` before `broker-b` in a `failover:(...)` URI force broker A back to active?
+3. Artemis B promoted when A lost connectivity. What evidence of **quorum, fencing, and synchronization** do you need before letting A return?
+4. A producer logs `SEND_COMMITTED` for E1 before failure, and a consumer ACKs E1 after failover. Must E1 still sit in the queue to prove RPO=0? Why or why not?
+5. A consumer committed DB work for E2 yet died before JMS commit when the active died. What is the main risk, and how much of it does a unique key on `eventId` solve?
+6. A drill only checks ping, TCP ports, and `systemctl status`. Which end-to-end recovery requirements remain unverified?
+7. Why can automatic failback **increase** client reconnect counts compared to keeping B active until peak hours end?
+8. With two nodes lacking strong quorum/witnesses or fencing, why must you never "promote" both sides to primary during a network partition?
+9. After a controlled restart, the new broker is active yet clients cannot consume due to ACLs. Distinguish an **HA transition** failure from an **application readiness** failure.
+10. A prepared XA branch appears post-failover. Why must the runbook point to the transaction coordinator rather than guessing rollback?
 
-### Checklist GO/NO-GO
+### GO/NO-GO Checklist
 
-- [ ] Xác định đúng topology: Classic shared-store hay Artemis shared-store/replication; không nhầm cluster thông thường với HA.
-- [ ] Có cơ chế và bằng chứng **single active owner**, lock/quorum/fencing.
-- [ ] Backup khỏe, storage/replication state phù hợp, không có stale primary được phép ghi.
-- [ ] Có endpoint/transport/client reconnect policy, TLS/ACL và quyền gửi/nhận được kiểm trên node mới.
-- [ ] Định nghĩa rõ `T0`/`T3`/`T4`, RTO/RPO target, data evidence và các ngưỡng phải dừng.
-- [ ] Có trường hợp persistent send, in-flight receive, unknown commit và redelivery; không chỉ kiểm message mới.
-- [ ] Producer retry giữ nguyên business eventId; consumer có DB idempotency/transaction boundary.
-- [ ] XA prepared/in-doubt có owner recovery; DLQ/durable topic được theo dõi.
-- [ ] Có kế hoạch failback hoặc quyết định **không failback ngay**, tránh flapping.
-- [ ] Có câu lệnh/service manager đúng deployment, backup nhất quán và runbook quay lui.
-- [ ] Có negative tests khi B không đủ điều kiện nhận ownership; không tắt safeguard để đạt tỷ lệ PASS giả.
-- [ ] Sau bảo trì xác nhận **một active + một standby**, JMS send/consume/commit và nghiệp vụ thực đều đạt.
+- [ ] Topology accurately identified: Classic shared-store vs. Artemis shared-store/replication; never confusing ordinary clustering with HA.
+- [ ] Mechanism and evidence exist for **single active owner**, locking/quorum/fencing.
+- [ ] Backup is healthy, storage/replication state valid, no stale primary allowed to write.
+- [ ] Endpoints/transport/client reconnect policy, TLS/ACLs, and send/receive permissions verified on new node.
+- [ ] Explicit definitions for `T0`/`T3`/`T4`, RTO/RPO targets, data evidence, and abort thresholds.
+- [ ] Tests cover persistent sends, in-flight receives, unknown commits, and redelivery—not just new messages.
+- [ ] Producer retries preserve business `eventId`; consumers enforce DB idempotency/transaction boundaries.
+- [ ] Prepared/in-doubt XA has a recovery owner; DLQs/durable topics monitored.
+- [ ] Failback plan exists—or explicit decision **not to fail back immediately**—to avoid flapping.
+- [ ] Deployment-appropriate commands/service managers, consistent backups, and rollback runbooks exist.
+- [ ] Negative tests verify B refuses ownership when ineligible; never disable safeguards for fake PASS rates.
+- [ ] Post-maintenance confirms **one active + one standby**, working JMS send/consume/commit, and real business health.
 
-**Kết luận:** **Failover** là chuyển xử lý sang broker dự phòng khi active mất khả dụng; **failback** là một lần chuyển vai trò bổ sung, không phải hệ quả tự động của việc khởi động lại node cũ. Với **Classic shared-store**, chỉ một broker được giữ lock KahaDB, nên controlled failback đòi owner hiện hành giải phóng store trước khi node khác tiếp quản. Với **Artemis**, điều kiện khác nhau giữa shared store và replication: cần tính đến đồng bộ, quorum/fencing và chính sách tự động failback của phiên bản đang chạy. Diễn tập đạt yêu cầu chỉ khi chứng minh **single owner, recovery state, JMS commit end-to-end, RTO/RPO và nghiệp vụ idempotent**, đồng thời có đường dừng/quay lui an toàn khi điều kiện chuyển vai trò không đạt.
+**Conclusion:** **Failover** transfers processing to a standby broker when the active fails; **failback** is an additional role switch, never an automatic side effect of restarting the old node. In **Classic shared-store**, only one broker holds the KahaDB lock, so controlled failback requires the current owner to release the store before the peer takes over. In **Artemis**, requirements differ between shared store and replication: synchronization, quorum/fencing, and version-specific auto-failback policies all matter. A drill only passes when it proves **single ownership, state recovery, end-to-end JMS commits, RTO/RPO, and idempotent business processing**, paired with a safe abort/rollback path if transition prerequisites fail.

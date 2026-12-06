@@ -1,24 +1,24 @@
-# Viết Dockerfile đầu tiên và đối chiếu RUN, CMD, ENTRYPOINT
+# Writing Your First Dockerfile and Comparing RUN, CMD, and ENTRYPOINT
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi thực hành, bạn có thể:
+After practicing, you will be able to:
 
-- Tự viết một `Dockerfile` chạy được, dùng `FROM`, `WORKDIR`, `COPY`, `RUN`, `ENV`, `USER`, `ENTRYPOINT` và `CMD` ở đúng vai trò.
-- Giải thích chính xác **`RUN` chạy trong quá trình build**, còn **`CMD` và `ENTRYPOINT` xác định hành vi khi tạo/chạy container**.
-- Chứng minh bằng lệnh thực tế rằng thay arguments sau tên image trong `docker run` có thể **ghi đè `CMD`**, nhưng thường **không thay `ENTRYPOINT` dạng exec**.
-- Dùng `docker run --entrypoint` để thay executable mặc định; biết rằng override này **xóa default `CMD`** của image.
-- Phân biệt **exec form JSON array** và **shell form**, bao gồm shell expansion, command chaining, sự khác nhau về PID 1 và xử lý `SIGTERM`.
-- Dùng `docker image inspect` và `docker container inspect` đối chiếu `.Config.Entrypoint`, `.Config.Cmd`, `.Path`, `.Args`, build history và runtime behavior.
-- Hiểu tác động của image cha, Dockerfile chỉ định nhiều `CMD`/`ENTRYPOINT`, build cache, `ARG`/`ENV`, working directory và user permissions.
-- Build/run một chương trình Python standard library nhỏ, quan sát file được tạo bởi `RUN`, chạy các mode khác nhau bằng `CMD`/`ENTRYPOINT` và kiểm tra stop signal.
-- Thử một image **chỉ có CMD**, một image có **ENTRYPOINT + CMD**, một image dùng **shell-form CMD**, và Compose overrides mà không động đến workload thật.
-- Tránh các lỗi khởi đầu phổ biến: `RUN cd ...` không duy trì working directory, chạy app trong `RUN`, `CMD ["echo", "$VAR"]` không expand variable, shell wrapper nuốt tín hiệu, nhầm `EXPOSE` với publish port và đưa secrets vào build args.
-- Hoàn tất một checklist đánh giá Dockerfile, tái hiện kết quả và dọn đúng container/images của lab.
+- Write a working `Dockerfile` using `FROM`, `WORKDIR`, `COPY`, `RUN`, `ENV`, `USER`, `ENTRYPOINT`, and `CMD` in their proper roles.
+- Accurately explain that **`RUN` executes during the build**, while **`CMD` and `ENTRYPOINT` define behavior when creating/running a container**.
+- Prove with actual commands that passing arguments after the image name in `docker run` can **override `CMD`**, while normally **not replacing an exec-form `ENTRYPOINT`**.
+- Use `docker run --entrypoint` to replace the default executable; understand that this override **clears the image's default `CMD`**.
+- Distinguish **exec form JSON array** from **shell form**, including shell expansion, command chaining, PID 1 differences, and `SIGTERM` handling.
+- Use `docker image inspect` and `docker container inspect` to compare `.Config.Entrypoint`, `.Config.Cmd`, `.Path`, `.Args`, build history, and runtime behavior.
+- Understand the effects of parent images, multiple `CMD`/`ENTRYPOINT` directives in a Dockerfile, build cache, `ARG`/`ENV`, working directory, and user permissions.
+- Build/run a small Python standard library program, observe files created by `RUN`, run different modes using `CMD`/`ENTRYPOINT`, and test stop signals.
+- Experiment with a **CMD-only** image, an **ENTRYPOINT + CMD** image, a **shell-form CMD** image, and Compose overrides without touching real workloads.
+- Avoid common beginner mistakes: `RUN cd ...` not persisting the working directory, running an app inside `RUN`, `CMD ["echo", "$VAR"]` not expanding variables, shell wrappers swallowing signals, confusing `EXPOSE` with port publishing, and passing secrets in build args.
+- Complete a Dockerfile review checklist, reproduce results, and clean up only lab containers/images.
 
-## 1. Bài toán thực tế: cùng một Dockerfile có ba thời điểm dễ nhầm
+## 1. Real-World Problem: One Dockerfile, Three Easily Confused Moments
 
-Một người mới thường viết:
+A beginner often writes:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -26,43 +26,43 @@ RUN echo "Hello Docker"
 CMD echo "Hello again"
 ~~~
 
-rồi thắc mắc:
+and then wonders:
 
-- Vì sao `RUN echo` hiện trong build logs nhưng **không in lại** mỗi lần `docker run`?
-- Vì sao `CMD echo` không được thực thi khi build image?
-- Nếu người dùng chạy `docker run IMAGE sh`, câu `CMD` có còn hiệu lực không?
-- Tại sao có image `docker run IMAGE --help` truyền `--help` cho chương trình chính, còn image khác lại báo không tìm thấy executable?
-- Vì sao một ứng dụng khó dừng sau khi viết `ENTRYPOINT sh -c "..."`?
+- Why does `RUN echo` appear in the build logs but **not print again** on every `docker run`?
+- Why isn't `CMD echo` executed during the image build?
+- If a user runs `docker run IMAGE sh`, does the `CMD` statement still apply?
+- Why does `docker run IMAGE --help` pass `--help` to the main program for one image, while another reports executable not found?
+- Why is an application hard to stop after writing `ENTRYPOINT sh -c "..."`?
 
-Để trả lời, cần tách **ba khái niệm**: thao tác tạo filesystem của image, cấu hình command mặc định và tiến trình thực tế của container.
+To answer these, we must separate **three concepts**: operations that build the image filesystem, default command configuration, and the container's actual running process.
 
-## 2. Sơ đồ build-time và run-time
+## 2. Build-Time and Run-Time Diagram
 
 ~~~mermaid
 flowchart TD
     D["Dockerfile + source context"] --> B["docker build / BuildKit"]
     B --> F["FROM, COPY, RUN, WORKDIR, ENV, USER"]
     F --> I["Image: filesystem layers + config metadata"]
-    I --> R["docker run tạo container mới"]
+    I --> R["docker run creates a new container"]
     R --> C["ENTRYPOINT + CMD + runtime overrides"]
-    C --> P["PID 1 process của container"]
+    C --> P["Container's PID 1 process"]
     P --> O["stdout, stderr, exit status, stop signal"]
 ~~~
 
-| Chỉ thị | Xảy ra lúc nào? | Mục đích chủ yếu | Tạo kết quả thấy ở đâu? |
+| Instruction | When does it happen? | Primary purpose | Where is the result visible? |
 | --- | --- | --- | --- |
-| `RUN` | **Build time**. | Thực thi lệnh trong bước build, tạo/thay đổi filesystem state cho image. | Build output và image layer/cache. |
-| `CMD` | **Ghi cấu hình lúc build, sử dụng lúc run**. | Đặt executable/arguments mặc định cho container. | Image `Config.Cmd` và lệnh process khi run. |
-| `ENTRYPOINT` | **Ghi cấu hình lúc build, sử dụng lúc run**. | Đặt executable chính/wrapper cho container. | Image `Config.Entrypoint` và process khi run. |
+| `RUN` | **Build time**. | Executes a command during the build step, creating/modifying filesystem state for the image. | Build output and image layer/cache. |
+| `CMD` | **Recorded at build time, used at run time**. | Sets the default executable/arguments for the container. | Image `Config.Cmd` and the process command when running. |
+| `ENTRYPOINT` | **Recorded at build time, used at run time**. | Sets the main executable/wrapper for the container. | Image `Config.Entrypoint` and the process when running. |
 
-**Câu nhớ nhanh:** `RUN = làm gì để tạo image`; `CMD = mặc định chạy gì/đưa args gì`; `ENTRYPOINT = chương trình chính là gì`.
+**Quick mnemonic:** `RUN = what to do to create the image`; `CMD = what to run by default / what args to pass`; `ENTRYPOINT = what the main program is`.
 
-Tuy nhiên, `CMD` và `ENTRYPOINT` có hai cú pháp khác nhau nên câu “cộng hai cái lại” phải được hiểu **đúng dạng exec/shell**, không áp máy móc.
+However, `CMD` and `ENTRYPOINT` have two different syntaxes, so "combining the two" must be understood **specifically for exec/shell forms**, not applied mechanically.
 
-## 3. Image, container và build context không phải một thứ
+## 3. Image, Container, and Build Context Are Not the Same Thing
 
 ~~~text
-Project trên máy học viên:
+Project on learner's machine:
   Dockerfile
   app.py
   .dockerignore
@@ -76,28 +76,28 @@ Image df002-demo:exec
        | docker run --rm df002-demo:exec
        v
 Container instance
-  - process được thực thi
+  - executed process
   - stdout/stderr
-  - writable layer tạm nếu có writes
+  - temporary writable layer if writes occur
 ~~~
 
-Dấu chấm cuối lệnh `docker build ... .` là **build context**: thư mục mà BuildKit được phép dùng làm đầu vào, chịu sự kiểm soát của `.dockerignore`. Nó **không đồng nghĩa Dockerfile hiện tại sẽ tự có mặt bên trong image**.
+The dot at the end of `docker build ... .` is the **build context**: the directory BuildKit is allowed to use as input, governed by `.dockerignore`. It **does not mean the current Dockerfile will automatically be present inside the image**.
 
-`COPY app.py /app/app.py` mới là lệnh đưa source file từ context vào image. `RUN` làm việc với filesystem của giai đoạn build; `docker run` tạo process từ image đã có.
+`COPY app.py /app/app.py` is the instruction that brings the source file from the context into the image. `RUN` operates on the build-stage filesystem; `docker run` spawns a process from the built image.
 
-## 4. Chuẩn bị trước khi làm lab
+## 4. Preparation Before the Lab
 
-### Yêu cầu
+### Requirements
 
-- Có Docker Engine hoặc Docker Desktop ở **Linux container mode**, có thể chạy `docker build` và `docker run`.
-- Có quyền kéo image `python:3.12-alpine`, hoặc image đã tồn tại trong local cache.
-- Thư mục lab mới nằm ở vị trí mà bạn sở hữu, không chứa source/secrets sản xuất.
-- Có một ít dung lượng trống cho Python Alpine image và build cache.
-- Không sử dụng Docker context production/remote shared Engine chưa được cấp phép.
-- Không cần tài khoản registry, không cần publish image, không cần host port, volume, Docker socket hay quyền `--privileged`.
-- Đã kiểm tra các tên/tag `df002-demo:*` và container `df002-signal` chưa thuộc tài nguyên của người khác.
+- Docker Engine or Docker Desktop in **Linux container mode**, able to run `docker build` and `docker run`.
+- Ability to pull the `python:3.12-alpine` image, or have it already present in the local cache.
+- A new lab directory in a location you own, containing no production source/secrets.
+- Some free disk space for the Python Alpine image and build cache.
+- Do not use a production or unauthorized remote shared Engine Docker context.
+- No registry account, image publishing, host ports, volumes, Docker socket, or `--privileged` access required.
+- Verified that names/tags `df002-demo:*` and container `df002-signal` do not belong to anyone else's resources.
 
-### Preflight chỉ đọc
+### Read-only preflight
 
 ~~~bash
 docker context show
@@ -107,13 +107,13 @@ docker image ls df002-demo
 docker ps -a --filter name=df002-
 ~~~
 
-Nếu context không phải Engine lab mà bạn kiểm soát, **dừng thực hành thay đổi image/container**. Nếu tên đã bị dùng, hãy đổi prefix cho **toàn bộ** ví dụ; đừng xóa tài nguyên người khác để giải phóng tên.
+If the context is not a lab Engine you control, **stop performing image/container changes**. If a name is already taken, change the prefix for **all** examples; do not delete someone else's resources to free up the name.
 
-Các lệnh nhiều dòng dùng **Bash/Zsh/WSL**; trên PowerShell Windows hãy viết Docker CLI thành một dòng hoặc dùng backtick PowerShell đúng cách.
+Multi-line commands use **Bash/Zsh/WSL**; on Windows PowerShell, write Docker CLI commands on a single line or use PowerShell backticks properly.
 
-## 5. Bố cục lab cuối cùng
+## 5. Final Lab Layout
 
-Trong thư mục riêng `dockerfile-002-lab/`, người học sẽ tạo:
+In a dedicated directory `dockerfile-002-lab/`, the learner will create:
 
 ~~~text
 dockerfile-002-lab/
@@ -126,271 +126,271 @@ dockerfile-002-lab/
 └── .dockerignore
 ~~~
 
-**Không cần tạo hết từ đầu.** Trước tiên chỉ cần `app.py`, `Dockerfile` và `.dockerignore`. Những files bổ sung ở các mục sau dùng để so sánh các biến thể.
+**No need to create everything upfront.** Initially only `app.py`, `Dockerfile`, and `.dockerignore` are needed. The additional files in later sections are for comparing variants.
 
-Mọi file trong bài chỉ là **mẫu người học tạo trong lab riêng**, không phải các file được tạo trực tiếp trong dự án học liệu.
+All files in this lesson are **samples the learner creates in their own lab**, not files created directly in the curriculum repository.
 
-## 6. Chọn base image và hiểu `FROM`
+## 6. Choosing a Base Image and Understanding `FROM`
 
 ~~~dockerfile
 FROM python:3.12-alpine
 ~~~
 
-`FROM` khởi đầu build stage bằng một base image, từ đó thừa hưởng filesystem, runtime binary và một số metadata. `python:3.12-alpine` chứa Python interpreter cùng Alpine Linux userspace nên có `/bin/sh` để dùng trong các minh họa shell form.
+`FROM` starts a build stage with a base image, inheriting its filesystem, runtime binaries, and certain metadata. `python:3.12-alpine` includes the Python interpreter and Alpine Linux userspace, providing `/bin/sh` for shell-form demonstrations.
 
-### Vì sao không dùng `FROM scratch` cho bài đầu?
+### Why not use `FROM scratch` for the first lesson?
 
-`scratch` không chứa shell, Python hoặc tiện ích Unix. Muốn dùng nó phải tự đưa binary và runtime dependencies thích hợp. Tốt cho một số production minimal images, nhưng làm phức tạp bài giải thích `RUN` và shell.
+`scratch` contains no shell, Python, or Unix utilities. Using it requires supplying your own binaries and appropriate runtime dependencies. It is great for certain minimal production images, but complicates explaining `RUN` and the shell.
 
-### Tag của base image không bất biến
+### Base image tags are not immutable
 
-`python:3.12-alpine` có thể được cập nhật patch/security revisions tại registry. Nếu cần reproducible hoặc supply-chain assurance, nên pin/verify **base digest** phù hợp platform và ghi provenance. Bài lab chỉ giả định môi trường test có thể pull base; **không khẳng định cùng tag luôn cho cùng image digest ở mọi thời điểm**.
+`python:3.12-alpine` may receive patch/security updates in the registry. When reproducibility or supply-chain assurance is needed, pin/verify a platform-appropriate **base digest** and record provenance. This lab only assumes the test environment can pull the base; **do not claim the same tag always resolves to the same image digest at all times**.
 
-## 7. `WORKDIR`: chọn working directory có hiệu lực
+## 7. `WORKDIR`: Choosing the Active Working Directory
 
 ~~~dockerfile
 WORKDIR /app
 ~~~
 
-`WORKDIR` đặt working directory cho các `RUN`, `CMD`, `ENTRYPOINT`, `COPY` và `ADD` theo các quy tắc Dockerfile. Path thiếu có thể được tạo. Một image cũng có thể đã định nghĩa `WORKDIR` từ trước, nên **dùng path tuyệt đối** để tránh phụ thuộc ngầm vào base.
+`WORKDIR` sets the working directory for subsequent `RUN`, `CMD`, `ENTRYPOINT`, `COPY`, and `ADD` instructions per Dockerfile rules. Missing paths can be created. An image might also have a pre-existing `WORKDIR`, so **use an absolute path** to avoid implicit dependence on the base.
 
-### So sánh với `RUN cd`
+### Comparing with `RUN cd`
 
 ~~~dockerfile
-# Không tạo ra working directory lâu dài cho các RUN steps sau:
+# Does NOT persist the working directory for later RUN steps:
 RUN cd /tmp
 RUN pwd
 ~~~
 
-Mỗi `RUN` tạo một build step/process riêng. Đổi **shell current directory** trong một `RUN` không tự đổi `WORKDIR` của bước sau.
+Each `RUN` creates a separate build step/process. Changing the **shell current directory** inside one `RUN` does not automatically change the `WORKDIR` of the next step.
 
 ~~~dockerfile
-# Đúng: đổi WORKDIR hoặc cùng một RUN kết hợp các lệnh.
+# Correct: change WORKDIR or combine commands in a single RUN.
 WORKDIR /tmp
 RUN pwd
 ~~~
 
-**Nguyên tắc:** File được tạo bởi `RUN` có thể tồn tại trong image; nhưng **shell session/process/environment biến tạm** của lệnh `RUN` không sống sang bước tiếp theo.
+**Principle:** Files created by `RUN` can persist in the image; however, **the shell session/process/temporary environment variables** of a `RUN` command do not survive into the next step.
 
-## 8. `COPY`: đưa code từ build context vào image
+## 8. `COPY`: Bringing Code from the Build Context into the Image
 
 ~~~dockerfile
 COPY app.py /app/app.py
 ~~~
 
-`COPY` lấy file từ build context đã lọc bởi `.dockerignore`; nó không thực hiện Python app. Nếu file không tồn tại hoặc bị ignore, build có thể thất bại trước khi tạo image.
+`COPY` takes files from the build context filtered by `.dockerignore`; it does not execute the Python app. If the file does not exist or is ignored, the build may fail before creating an image.
 
-### Vì sao không dùng `COPY . .` ngay từ đầu?
+### Why not use `COPY . .` from the start?
 
-Copy toàn bộ project dễ vô tình đưa:
+Copying the entire project easily accidentally includes:
 
 - `.env`/API keys, private keys.
-- `.git` history và thông tin không cần thiết.
-- Local database/cache/build outputs.
-- Filesystem artifacts không ổn định giữa các lần build.
+- `.git` history and unnecessary information.
+- Local databases/caches/build outputs.
+- Filesystem artifacts that vary between builds.
 
-Bài dùng `COPY app.py /app/app.py` để tập trung vào command semantics và giảm rủi ro. Production có thể dùng `COPY` theo nhóm file để tối ưu caching, nhưng luôn review build context và `.dockerignore`.
+This lesson uses `COPY app.py /app/app.py` to focus on command semantics and reduce risk. Production can use `COPY` by file groups to optimize caching, but always review the build context and `.dockerignore`.
 
-## 9. `RUN`: lệnh thực thi trong lúc build
+## 9. `RUN`: Commands Executed During Build
 
 ~~~dockerfile
 RUN printf 'marker=created-by-RUN\n' > /app/build-marker.txt
 ~~~
 
-Đây là một lệnh **shell form**. Builder chạy nó trong build environment, ghi file `/app/build-marker.txt` vào image filesystem snapshot/layer.
+This is a **shell-form** command. The builder runs it in the build environment, writing `/app/build-marker.txt` into the image filesystem snapshot/layer.
 
-Khi tạo ba containers từ cùng image, **file marker đều đã có**; Docker không chạy lại lệnh `RUN printf` cho mỗi container.
+When creating three containers from the same image, **the marker file is already there**; Docker does not re-run `RUN printf` for each container.
 
-### `RUN` không phải nơi khởi động server để phục vụ request
+### `RUN` is not for starting a server to handle requests
 
 ~~~dockerfile
-# Sai mục đích: server cần tồn tại khi CONTAINER RUN, không phải trong image build.
+# Wrong purpose: the server needs to run when the CONTAINER RUNS, not during image build.
 RUN python /app/server.py
 ~~~
 
-Nếu command là long-running server, build có thể treo/chờ vô hạn. Nếu nó tạo file tạm rồi exit, các file cần thiết có thể được giữ, nhưng **process server không còn tồn tại** ở container runtime.
+If the command is a long-running server, the build may hang/wait indefinitely. If it creates a temporary file and exits, those files may be kept, but **the server process no longer exists** at container runtime.
 
-`RUN` phù hợp hơn cho tạo directories, cài dependencies, compile code và chuẩn bị artifacts. **`CMD`/`ENTRYPOINT`** mới mô tả ứng dụng được gọi khi run.
+`RUN` is better suited for creating directories, installing dependencies, compiling code, and preparing artifacts. **`CMD`/`ENTRYPOINT`** describe the application invoked at run time.
 
-## 10. `RUN` và layers/cache
+## 10. `RUN` and Layers/Cache
 
-BuildKit có thể tái dùng cache cho một `RUN` nếu các inputs/cache keys chưa đổi. Khi bạn build lại Dockerfile và thấy dòng `RUN` đã cached, không có nghĩa lệnh vừa chạy lại.
+BuildKit can reuse cache for a `RUN` if its inputs/cache keys have not changed. When you rebuild a Dockerfile and see a `RUN` line marked cached, it does not mean the command just ran again.
 
 ~~~bash
 docker build --progress=plain -t df002-demo:exec .
 docker build --progress=plain -t df002-demo:exec .
 ~~~
 
-Quan sát logs để biết bước nào được build mới hay lấy từ cache. **Không phụ thuộc một chuỗi log cố định**: Docker/Buildx versions có thể hiển thị cách khác nhau.
+Inspect logs to see which steps were built fresh versus taken from cache. **Do not rely on fixed log strings**: Docker/Buildx versions may format output differently.
 
-### Ba điều cần nhớ
+### Three things to remember
 
-1. `RUN` tạo filesystem changes trong **build output**; image layers/snapshots có thể được cache.
-2. `CMD` và `ENTRYPOINT` chủ yếu ghi **image config metadata**; chúng không chạy lệnh khi build.
-3. Một `RUN` có tác động tới nguồn ngoài (ví dụ download URL/tag mutable) không bảo đảm luôn cập nhật chỉ vì bạn chạy `docker build` lần nữa.
+1. `RUN` creates filesystem changes in the **build output**; image layers/snapshots may be cached.
+2. `CMD` and `ENTRYPOINT` mainly record **image config metadata**; they do not run commands during the build.
+3. A `RUN` fetching external sources (e.g., downloading a URL or mutable tag) is not guaranteed to stay up to date merely by running `docker build` again.
 
-Tùy workload, cần pin dependency versions, dùng lockfile, kiểm soát cache và security provenance. **Không lạm dụng `--no-cache` như giải pháp duy nhất** cho builds khó tái lập.
+Depending on the workload, pin dependency versions, use lockfiles, and control cache and security provenance. **Do not abuse `--no-cache` as the sole fix** for non-reproducible builds.
 
-## 11. `CMD`: executable hoặc arguments mặc định
+## 11. `CMD`: Default Executable or Arguments
 
-Với image **không định nghĩa `ENTRYPOINT`**:
+For an image **with no `ENTRYPOINT` defined**:
 
 ~~~dockerfile
 CMD ["python", "-u", "/app/app.py", "greet", "--name", "CmdOnly"]
 ~~~
 
-Docker dùng giá trị này làm command mặc định khi `docker run IMAGE`.
+Docker uses this value as the default command when running `docker run IMAGE`.
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 docker run --rm IMAGE python -u /app/app.py inspect
 ~~~
 
-phần `python -u ... inspect` sau tên image sẽ **thay thế CMD mặc định**.
+the `python -u ... inspect` part after the image name **replaces the default CMD**.
 
-### Nếu có `ENTRYPOINT`
+### When `ENTRYPOINT` is present
 
 ~~~dockerfile
 ENTRYPOINT ["python", "-u", "/app/app.py"]
 CMD ["greet", "--name", "Docker"]
 ~~~
 
-Khi đó `CMD` đóng vai trò **bộ arguments mặc định** cho executable `python -u /app/app.py`. Người dùng có thể thay args bằng `docker run IMAGE inspect` nhưng không tự thay executable chính.
+In this case, `CMD` acts as the **default arguments** for the executable `python -u /app/app.py`. Users can replace the args with `docker run IMAGE inspect`, without replacing the main executable itself.
 
-### Nhiều `CMD` trong một Dockerfile?
+### Multiple `CMD` directives in one Dockerfile?
 
 ~~~dockerfile
 CMD ["echo", "first"]
 CMD ["echo", "second"]
 ~~~
 
-**Chỉ `CMD` cuối cùng có hiệu lực** trong image config của stage đó. Đây không phải hai lệnh chạy tuần tự. Nếu muốn chạy nhiều thao tác, tạo script/executable phù hợp, không xếp nhiều `CMD`.
+**Only the last `CMD` takes effect** in that stage's image config. These are not two sequential commands. If you want to run multiple operations, create an appropriate script/executable instead of stacking multiple `CMD`s.
 
-## 12. `ENTRYPOINT`: executable chính của image
+## 12. `ENTRYPOINT`: The Image's Main Executable
 
-Mẫu thường dùng cho công cụ dòng lệnh:
+A common pattern for CLI-style tools:
 
 ~~~dockerfile
 ENTRYPOINT ["python", "-u", "/app/app.py"]
 CMD ["greet", "--name", "Docker"]
 ~~~
 
-Khi người dùng chạy:
+When the user runs:
 
 ~~~bash
 docker run --rm df002-demo:exec inspect
 ~~~
 
-Docker giữ executable trong `ENTRYPOINT` và chuyển `inspect` làm argument thay cho toàn bộ `CMD` mặc định.
+Docker keeps the executable in `ENTRYPOINT` and passes `inspect` as an argument replacing the entire default `CMD`.
 
-### So sánh ngắn
+### Brief comparison
 
-- `CMD`: **điều chỉnh dễ dàng qua positional args** sau image name.
-- `ENTRYPOINT`: **xác định chương trình chính**; thay đổi bằng `docker run --entrypoint` hoặc orchestration overrides.
-- `ENTRYPOINT + CMD`: **chương trình cố định + args mặc định có thể tùy chỉnh**.
+- `CMD`: **easily overridden via positional args** after the image name.
+- `ENTRYPOINT`: **defines the main program**; replaced via `docker run --entrypoint` or orchestration overrides.
+- `ENTRYPOINT + CMD`: **fixed program + customizable default args**.
 
-“Cố định” ở đây nghĩa là **mặc định của image**, không phải cơ chế bảo mật ngăn người chạy container thay executable.
+"Fixed" here means the **image default**, not a security mechanism preventing a container runner from changing the executable.
 
-## 13. Công thức command thực thi (exec form)
+## 13. Command Execution Formula (Exec Form)
 
-Khi cả hai đều là exec form:
+When both are in exec form:
 
 ~~~dockerfile
 ENTRYPOINT ["python", "-u", "/app/app.py"]
 CMD ["greet", "--name", "Docker"]
 ~~~
 
-Kết quả mặc định về mặt arguments:
+Default combined arguments:
 
 ~~~text
 python -u /app/app.py greet --name Docker
 ~~~
 
-Đổi command:
+Changing the command:
 
 ~~~bash
 docker run --rm df002-demo:exec inspect
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 python -u /app/app.py inspect
 ~~~
 
-Đây là **sự nối `ENTRYPOINT + CMD` khi cả hai dùng exec form**, không áp cho shell-form ENTRYPOINT trong mọi trường hợp.
+This is the **concatenation of `ENTRYPOINT + CMD` when both use exec form**; it does not apply in all cases to a shell-form ENTRYPOINT.
 
-### Bảng quyết định
+### Decision table
 
 | Image config | `docker run IMAGE` | `docker run IMAGE x y` |
 | --- | --- | --- |
-| Chỉ `CMD ["prog","a"]`, không ENTRYPOINT | `prog a` | Chạy executable `x` với arg `y`. |
+| Only `CMD ["prog","a"]`, no ENTRYPOINT | `prog a` | Runs executable `x` with arg `y`. |
 | `ENTRYPOINT ["prog"]`, `CMD ["a"]` | `prog a` | `prog x y`. |
 | `ENTRYPOINT ["prog","fixed"]`, `CMD ["a"]` | `prog fixed a` | `prog fixed x y`. |
-| Shell-form `ENTRYPOINT prog fixed` | Shell chạy `prog fixed`. | Args `x y` **không tự được chuyển** tới chương trình `prog`. |
+| Shell-form `ENTRYPOINT prog fixed` | Shell runs `prog fixed`. | Args `x y` **are not automatically passed** to program `prog`. |
 
-Nếu không có `ENTRYPOINT`, một `CMD` chứa **args không có executable** như `CMD ["--port","8080"]` không tự chạy được; pattern đó cần một `ENTRYPOINT` tương ứng. Base image có thể đã có `CMD`/`ENTRYPOINT`, nên inspect thay vì chỉ nhìn Dockerfile con.
+Without an `ENTRYPOINT`, a `CMD` containing **args without an executable** like `CMD ["--port","8080"]` cannot run by itself; that pattern requires a matching `ENTRYPOINT`. Base images may already define `CMD`/`ENTRYPOINT`, so inspect instead of looking only at the child Dockerfile.
 
-## 14. Shell form và exec form
+## 14. Shell Form and Exec Form
 
-Cả `RUN`, `CMD` và `ENTRYPOINT` đều có hai dạng:
+`RUN`, `CMD`, and `ENTRYPOINT` all have two forms:
 
 ~~~dockerfile
-# Shell form: thực thi qua shell theo image/OS/SHELL directive.
+# Shell form: executes via a shell per image/OS/SHELL directive.
 RUN echo hello && echo world
 CMD echo hello
 ENTRYPOINT echo hello
 
-# Exec form: JSON array; không tự khởi động shell.
+# Exec form: JSON array; does not automatically spawn a shell.
 RUN ["sh", "-c", "echo hello && echo world"]
 CMD ["echo", "hello"]
 ENTRYPOINT ["echo", "hello"]
 ~~~
 
-### Exec form chuẩn JSON
+### Valid JSON exec form
 
-- Bắt buộc dùng **dấu nháy kép** trong JSON array, không dùng nháy đơn.
-- Mỗi phần tử là executable hoặc argument.
-- Không tự parse dấu `&&`, `|`, `>`, glob `*` hay biến `$VAR` như shell.
-- Trên Windows containers, đường dẫn backslash trong JSON strings cần escape đúng; lab này chỉ dành cho Linux images.
+- Must use **double quotes** in the JSON array, not single quotes.
+- Each element is an executable or an argument.
+- Does not automatically parse `&&`, `|`, `>`, glob `*`, or `$VAR` variables like a shell.
+- On Windows containers, backslashes in JSON strings must be escaped properly; this lab is for Linux images only.
 
 ### Shell form
 
-- Hỗ trợ expansion, pipes, redirection, chains theo shell.
-- Trên Linux thường chạy qua `/bin/sh -c` (trừ khi đã thay `SHELL`).
-- Với `CMD`/`ENTRYPOINT` dài hạn, shell có thể trở thành PID 1 và **không forward stop signals** như mong đợi.
+- Supports variable expansion, pipes, redirection, and chains via the shell.
+- On Linux, typically runs via `/bin/sh -c` (unless `SHELL` was changed).
+- For long-running `CMD`/`ENTRYPOINT`, the shell may become PID 1 and **not forward stop signals** as expected.
 
-**Khuyến nghị:** Dùng exec form cho `CMD`/`ENTRYPOINT` của ứng dụng dài hạn. Dùng shell form cho `RUN` khi cần biến, pipes/chaining và một số thao tác build.
+**Recommendation:** Use exec form for `CMD`/`ENTRYPOINT` of long-running applications. Use shell form for `RUN` when you need variables, pipes/chaining, and certain build operations.
 
-## 15. Vì sao `CMD ["echo", "$APP_NAME"]` không expand biến?
+## 15. Why Does `CMD ["echo", "$APP_NAME"]` Not Expand Variables?
 
 ~~~dockerfile
 ENV APP_NAME="Docker"
 
-# Exec form, không gọi shell:
+# Exec form, does not invoke a shell:
 CMD ["echo", "$APP_NAME"]
 ~~~
 
-Output là literal `$APP_NAME` (nếu executable `echo` chỉ in arguments). Nó không tự thay bằng `Docker`.
+The output is literal `$APP_NAME` (assuming the `echo` executable simply prints its arguments). It is not automatically replaced with `Docker`.
 
-Nếu cần shell expansion:
+If shell expansion is needed:
 
 ~~~dockerfile
 CMD ["sh", "-c", "echo \"$APP_NAME\""]
 ~~~
 
-hoặc:
+or:
 
 ~~~dockerfile
 CMD echo "$APP_NAME"
 ~~~
 
-**Lưu ý:** Biến từ `ENV` vẫn có trong process environment khi dùng exec form; code Python/Node/Java có thể tự đọc chúng. Việc **shell expansion không diễn ra** không có nghĩa biến môi trường biến mất.
+**Note:** Variables from `ENV` are still present in the process environment when using exec form; Python/Node/Java code can read them directly. The fact that **shell expansion does not occur** does not mean environment variables disappear.
 
-## 16. PID 1 và tín hiệu dừng container
+## 16. PID 1 and Container Stop Signals
 
-Docker chạy process chính của container với vai trò PID 1 trong PID namespace của nó. Khi `docker stop`, Docker gửi stop signal đã cấu hình (mặc định thường `SIGTERM`), chờ một khoảng grace period rồi force stop nếu process chưa exit.
+Docker runs the container's main process as PID 1 inside its PID namespace. On `docker stop`, Docker sends the configured stop signal (default usually `SIGTERM`), waits a grace period, and then force-stops if the process has not exited.
 
 ### Exec form
 
@@ -398,29 +398,29 @@ Docker chạy process chính của container với vai trò PID 1 trong PID name
 ENTRYPOINT ["python", "-u", "/app/app.py"]
 ~~~
 
-Python process trực tiếp là process chính; ứng dụng có thể nhận tín hiệu `SIGTERM` và graceful shutdown nếu code xử lý đúng.
+The Python process is directly the main process; the application can receive `SIGTERM` and shut down gracefully if the code handles it properly.
 
-### Shell form không `exec`
+### Shell form without `exec`
 
 ~~~dockerfile
 ENTRYPOINT python -u /app/app.py serve
 ~~~
 
-Process chính thường là `/bin/sh -c ...`. Shell không mặc định forward `SIGTERM` cho child theo cách nhiều người kỳ vọng; app có thể không nhận được stop signal và container bị kill sau timeout.
+The main process is typically `/bin/sh -c ...`. By default, the shell does not forward `SIGTERM` to child processes the way many people expect; the app may never receive the stop signal and get killed after timeout.
 
-### Shell form có `exec`
+### Shell form with `exec`
 
 ~~~dockerfile
 ENTRYPOINT exec python -u /app/app.py serve
 ~~~
 
-Trên shell tương thích, `exec` thay thế shell bằng Python process, cải thiện xử lý tín hiệu. Nhưng trong Dockerfile thực hành và production, **exec-form trực tiếp** thường đơn giản, rõ ràng hơn.
+On a compatible shell, `exec` replaces the shell with the Python process, improving signal handling. However, in both practice and production Dockerfiles, **direct exec form** is usually simpler and clearer.
 
-### Không phải chỉ đổi syntax là đủ
+### Changing syntax alone is not enough
 
-Ứng dụng vẫn phải implement graceful shutdown, release locks, hoàn tất jobs và không bỏ qua signal. Nếu app có child processes, PID 1 phải reap zombies hoặc dùng init thích hợp (ví dụ Docker `--init` khi cần). **Exec form là điều kiện tốt, không phải một bảo đảm SLO.**
+The application still needs to implement graceful shutdown, release locks, finish jobs, and not ignore signals. If the app spawns child processes, PID 1 must reap zombies or use an appropriate init (such as Docker `--init` when needed). **Exec form is a good prerequisite, not an SLO guarantee.**
 
-## 17. `ARG` và `ENV` khác thế nào với RUN/CMD?
+## 17. How `ARG` and `ENV` Differ from RUN/CMD
 
 ~~~dockerfile
 ARG BUILD_MODE=demo
@@ -429,63 +429,63 @@ RUN printf 'build-mode=%s\n' "$BUILD_MODE" > /app/build-mode.txt
 CMD ["greet"]
 ~~~
 
-| Chỉ thị | Thời điểm/độ bền | Dùng để làm gì? |
+| Instruction | Timing / persistence | What is it for? |
 | --- | --- | --- |
-| `ARG` | Tham số build, không mặc định là runtime environment. | Chọn build options/version trong Dockerfile stage. |
-| `ENV` | Có trong build environment của các bước sau và được giữ trong runtime image config. | Cấu hình mặc định cho app/process. |
-| `RUN` | Thực thi tại build và lưu filesystem changes. | Build artifacts, install dependencies, chuẩn bị files. |
-| `CMD` | Cấu hình command/default args runtime. | Entry command có thể override. |
-| `ENTRYPOINT` | Cấu hình executable mặc định. | Program chính. |
+| `ARG` | Build parameter; not in the default runtime environment. | Selecting build options/versions within a Dockerfile stage. |
+| `ENV` | Present in the build environment of subsequent steps and persisted in runtime image config. | Default configuration for the app/process. |
+| `RUN` | Executes at build time and saves filesystem changes. | Building artifacts, installing dependencies, preparing files. |
+| `CMD` | Runtime command/default args configuration. | Overridable entry command. |
+| `ENTRYPOINT` | Default executable configuration. | Main program. |
 
-`docker run -e APP_NAME=...` có thể override `ENV` của image khi chạy. `docker build --build-arg BUILD_MODE=...` chỉ cấp giá trị build arg khi Dockerfile khai báo/nhận nó.
+`docker run -e APP_NAME=...` can override the image's `ENV` at runtime. `docker build --build-arg BUILD_MODE=...` only supplies a build arg value if the Dockerfile declares/accepts it.
 
-**Không dùng `ARG`/`ENV` để truyền secrets**: giá trị có thể lộ qua image metadata, build history, build cache hoặc provenance. Dùng cơ chế BuildKit secrets/SSH mounts và runtime secret management phù hợp.
+**Do not use `ARG`/`ENV` to pass secrets**: values can leak via image metadata, build history, build cache, or provenance. Use BuildKit secret/SSH mounts and appropriate runtime secret management instead.
 
-## 18. `USER` và quyền truy cập khi thực thi
+## 18. `USER` and Execution Permissions
 
 ~~~dockerfile
 USER 10001:10001
 ~~~
 
-Dockerfile `USER` chọn user/group cho các build `RUN` tiếp theo và runtime process (theo semantics của instruction). Trong image lab, đặt `USER` **sau `RUN` và `COPY`** để có thể tạo file bằng quyền build mặc định rồi chạy app bằng user không đặc quyền.
+Dockerfile `USER` selects the user/group for subsequent `RUN` build instructions and the runtime process (per instruction semantics). In the lab image, `USER` is placed **after `RUN` and `COPY`** so files can be created with default build privileges and the app can run as an unprivileged user.
 
-Nếu app cần ghi files:
+If the app needs to write files:
 
-- Đảm bảo user có quyền ghi vào directory cần thiết.
-- Tách state ra volume/bind mount có ownership phù hợp.
-- Đừng xử lý `Permission denied` bằng `chmod -R 777` hoặc đổi cả container sang `--privileged`.
-- Khi dùng numeric UID không có entry trong `/etc/passwd`, một vài framework cần username/home directory có thể cần xử lý thêm; Python demo này không cần.
+- Ensure the user has write permissions to the required directory.
+- Separate state into volumes/bind mounts with proper ownership.
+- Never "fix" `Permission denied` with `chmod -R 777` or switching the entire container to `--privileged`.
+- When using a numeric UID without an `/etc/passwd` entry, some frameworks needing a username/home directory may require additional handling; this Python demo does not.
 
-Image lab chỉ **đọc marker, in logs và ngủ chờ tín hiệu**; nó không cần root và không cần mount host resources.
+The lab image only **reads the marker, prints logs, and sleeps waiting for signals**; it does not need root and does not mount host resources.
 
-## 19. Quan sát image config, runtime config và build history
+## 19. Observing Image Config, Runtime Config, and Build History
 
-Ba công cụ phục vụ ba câu hỏi:
+Three tools answer three distinct questions:
 
 ~~~bash
-# 1) Image nói mặc định chạy gì?
+# 1) What does the image say it runs by default?
 docker image inspect \
   --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}} Workdir={{.Config.WorkingDir}} User={{.Config.User}}' \
   df002-demo:exec
 
-# 2) Một container cụ thể được cấu hình thực sự thế nào?
+# 2) How is a specific container actually configured?
 docker container inspect \
   --format 'Path={{.Path}} Args={{json .Args}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' \
   CONTAINER_NAME
 
-# 3) Image được xây qua các bước nào?
+# 3) Through which steps was the image built?
 docker image history --no-trunc df002-demo:exec
 ~~~
 
-`CONTAINER_NAME` là placeholder: chỉ dùng khi đã tạo container và biết đúng tên/ID. Một image chỉ chứa **defaults**; runtime có thể override config qua `docker run` hoặc Compose.
+`CONTAINER_NAME` is a placeholder: only use it once a container is created and you know its exact name/ID. An image only holds **defaults**; runtime can override config via `docker run` or Compose.
 
-### Không suy diễn từ `docker history`
+### Do not over-infer from `docker history`
 
-History hữu ích để xem build commands/metadata, nhưng không chứng minh một `RUN` đã chạy **ngay trong lần build hiện tại** nếu BuildKit dùng cache. Không in toàn bộ `history --no-trunc` trên CI logs công khai nếu image có metadata/env nhạy cảm.
+History is useful to see build commands/metadata, but it does not prove a `RUN` actually executed **during the current build** if BuildKit used cache. Do not print full `history --no-trunc` into public CI logs if the image contains sensitive metadata/env.
 
-## 20. Lab A — tạo chương trình Python dùng chung cho mọi biến thể
+## 20. Lab A — Create a Shared Python Program for All Variants
 
-Trong thư mục `dockerfile-002-lab`, tạo `app.py`:
+Inside `dockerfile-002-lab`, create `app.py`:
 
 ~~~python
 import argparse
@@ -555,23 +555,23 @@ elif args.action == "wait":
     print("stopped-cleanly", flush=True)
 ~~~
 
-### Chương trình có ba chế độ
+### The program has three modes
 
-| Action | Chức năng | Thời gian chạy |
+| Action | Function | Runtime duration |
 | --- | --- | --- |
-| `greet` | In thông điệp, tên và nội dung marker từ build. | Kết thúc ngay. |
-| `inspect` | In `PID`, `UID`, working directory, process arguments và env. | Kết thúc ngay. |
-| `wait` | Chờ tín hiệu `SIGTERM`/`SIGINT`, in thông báo graceful stop. | Chạy đến khi được dừng. |
+| `greet` | Prints greeting message, name, and build marker content. | Exits immediately. |
+| `inspect` | Prints `PID`, `UID`, working directory, process arguments, and env. | Exits immediately. |
+| `wait` | Waits for `SIGTERM`/`SIGINT` signals, prints graceful stop message. | Runs until stopped. |
 
-Không chạy HTTP server, không mở cổng, không cần secrets. `--repeat` được giới hạn tối đa 5 để tránh in log vô hạn do nhập sai.
+No HTTP server is run, no ports are opened, and no secrets are required. `--repeat` is capped at 5 to avoid unbounded log output from typos.
 
-### Tại sao cần file marker?
+### Why is a marker file needed?
 
-`RUN` sẽ tạo `build-marker.txt` **khi build**, còn Python chỉ **đọc file đó khi run**. Nhìn thấy cùng marker ở nhiều lần chạy **không chứng minh RUN chạy lại**.
+`RUN` creates `build-marker.txt` **at build time**, whereas Python only **reads that file at run time**. Seeing the same marker across multiple runs **does not prove `RUN` executed again**.
 
-## 21. Lab B — viết Dockerfile đầu tiên
+## 21. Lab B — Write Your First Dockerfile
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -579,41 +579,41 @@ FROM python:3.12-alpine
 
 WORKDIR /app
 
-# RUN thực thi tại build: tạo file được giữ trong image.
+# RUN executes at build time: creates a file persisted in the image.
 RUN printf 'marker=created-by-RUN\n' > /app/build-marker.txt
 
-# COPY đưa đúng chương trình cần chạy từ context vào image.
+# COPY brings only the program to run from context into the image.
 COPY app.py /app/app.py
 
-# ENV được giữ cho runtime, không phải lệnh chạy ứng dụng.
+# ENV is preserved for runtime, not a command that runs the app.
 ENV PYTHONDONTWRITEBYTECODE=1 APP_NAME=ImageDefault
 
-# Demo chỉ cần quyền đọc source/marker, không cần root ở runtime.
+# Demo only needs read permissions for source/marker, not root at runtime.
 USER 10001:10001
 
-# Chương trình chính, exec form.
+# Main program, exec form.
 ENTRYPOINT ["python", "-u", "/app/app.py"]
 
-# Arguments mặc định khi docker run IMAGE.
+# Default arguments for docker run IMAGE.
 CMD ["greet", "--name", "Docker"]
 ~~~
 
-### Giải thích theo trình tự
+### Sequential explanation
 
-1. `FROM` lấy Python runtime có Alpine userspace.
-2. `WORKDIR /app` tạo/chọn cwd.
-3. `RUN printf` tạo marker **trong image**.
-4. `COPY` đưa `app.py` vào `/app/app.py`.
-5. `ENV` đặt biến mặc định; `PYTHONDONTWRITEBYTECODE=1` tránh Python ghi `__pycache__` không cần thiết.
-6. `USER` khiến process runtime chạy bằng UID/GID 10001.
-7. `ENTRYPOINT` chọn Python chạy script như chương trình chính.
-8. `CMD` đặt action/args mặc định.
+1. `FROM` pulls the Python runtime with Alpine userspace.
+2. `WORKDIR /app` creates/selects the cwd.
+3. `RUN printf` creates the marker **inside the image**.
+4. `COPY` places `app.py` at `/app/app.py`.
+5. `ENV` sets default variables; `PYTHONDONTWRITEBYTECODE=1` avoids unnecessary `__pycache__` writes by Python.
+6. `USER` makes the runtime process run under UID/GID 10001.
+7. `ENTRYPOINT` sets Python running the script as the main program.
+8. `CMD` sets the default action/args.
 
-**Không có `RUN python /app/app.py`** vì mục tiêu là chạy app **khi container được tạo**, không phải trong build.
+**There is no `RUN python /app/app.py`** because the goal is to run the app **when the container is created**, not during the build.
 
-## 22. Lab C — giới hạn build context bằng `.dockerignore`
+## 22. Lab C — Restrict the Build Context with `.dockerignore`
 
-Tạo `.dockerignore`:
+Create `.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -630,21 +630,21 @@ secrets/
 output/
 ~~~
 
-**Không tạo file secrets thật để thử**. `.dockerignore` giảm nguy cơ vô tình gửi/copy nội dung nhạy cảm vào build context, nhưng không thay thế kiểm soát source, Dockerfile `COPY` và quyền truy cập builder.
+**Do not create real secret files to test this.** `.dockerignore` reduces the risk of accidentally sending/copying sensitive content into the build context, but does not replace source control hygiene, selective Dockerfile `COPY`, and builder access controls.
 
-### Kiểm tra thông thường
+### Basic check
 
-Tại `dockerfile-002-lab`:
+Inside `dockerfile-002-lab`:
 
 ~~~bash
 docker build --progress=plain --tag df002-demo:exec .
 ~~~
 
-Nếu bạn chạy ở thư mục cha, `.` sẽ không trỏ đúng context và `COPY app.py` có thể báo không tìm thấy file. **Luôn xác định context path và Dockerfile path** khi debug.
+If you run from the parent directory, `.` will not point to the right context and `COPY app.py` may report file not found. **Always verify the context path and Dockerfile path** when debugging.
 
-## 23. Lab D — build image và xác minh build-time marker
+## 23. Lab D — Build the Image and Verify the Build-Time Marker
 
-Sau khi build thành công:
+After a successful build:
 
 ~~~bash
 docker image ls df002-demo
@@ -658,22 +658,22 @@ docker image inspect \
   df002-demo:exec
 ~~~
 
-### Output được kỳ vọng ở Config
+### Expected Config output
 
 ~~~text
 WorkingDir=/app User=10001:10001
 Entrypoint=["python","-u","/app/app.py"] Cmd=["greet","--name","Docker"]
 ~~~
 
-**Không cần exact whitespace** của output. Điều quan trọng là `ENTRYPOINT` chứa interpreter + script, còn `CMD` chỉ chứa arguments.
+**Exact whitespace matching** in the output is not required. What matters is that `ENTRYPOINT` holds the interpreter + script, while `CMD` holds only arguments.
 
-### Chạy kiểm tra file do RUN tạo
+### Run a check on the file created by RUN
 
 ~~~bash
 docker run --rm df002-demo:exec inspect
 ~~~
 
-Ví dụ một phần JSON:
+Partial JSON example:
 
 ~~~json
 {
@@ -686,11 +686,11 @@ Ví dụ một phần JSON:
 }
 ~~~
 
-Đây là **output mong đợi** của lab trên Linux, không phải output đã thực thi trong bài học. `pid=1` cho thấy process Python được chọn làm main process của container với exec-form ENTRYPOINT.
+This is the **expected output** of the lab on Linux, not output captured from running in this lesson. `pid=1` shows that the Python process was chosen as the container's main process via exec-form ENTRYPOINT.
 
-### Bằng chứng `RUN` không chạy lại
+### Evidence that `RUN` does not run again
 
-Chạy `inspect` hai lần: cả hai đều đọc được marker. Nhưng khi `docker run` không có build step, **lệnh tạo marker không chạy lại**; nó đã tạo file trong image. Người học nên xác nhận bằng:
+Run `inspect` twice: both read the marker. When `docker run` executes without a build step, **the marker creation command does not run again**; it already created the file in the image. Learners should confirm with:
 
 ~~~bash
 docker image history df002-demo:exec
@@ -698,87 +698,87 @@ docker run --rm df002-demo:exec inspect
 docker run --rm df002-demo:exec inspect
 ~~~
 
-`history` cho biết bước build đã ghi vào image, còn hai container chỉ đọc artifact.
+`history` shows the build step wrote into the image, while the two containers merely read the artifact.
 
-## 24. Lab E — chạy mặc định và override `CMD`
+## 24. Lab E — Default Run and Overriding `CMD`
 
-### Mặc định
+### Default
 
 ~~~bash
 docker run --rm df002-demo:exec
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 greeting[1]=Xin chao Docker; marker=created-by-RUN
 ~~~
 
-Lệnh logic:
+Logical command:
 
 ~~~text
 python -u /app/app.py greet --name Docker
 ~~~
 
-### Override toàn bộ arguments từ CMD
+### Override all arguments from CMD
 
 ~~~bash
 docker run --rm df002-demo:exec greet --name Lan --repeat 2
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 greeting[1]=Xin chao Lan; marker=created-by-RUN
 greeting[2]=Xin chao Lan; marker=created-by-RUN
 ~~~
 
-Docker **không thêm** `greet --name Lan --repeat 2` sau `greet --name Docker`. Phần sau tên image **thay thế toàn bộ CMD**, nhưng `ENTRYPOINT ["python","-u","/app/app.py"]` vẫn còn.
+Docker **does not append** `greet --name Lan --repeat 2` after `greet --name Docker`. Everything after the image name **replaces the entire CMD**, while `ENTRYPOINT ["python","-u","/app/app.py"]` remains intact.
 
-### Chạy action khác
+### Run another action
 
 ~~~bash
 docker run --rm df002-demo:exec inspect
 docker run --rm df002-demo:exec --help
 ~~~
 
-Vì entrypoint luôn chạy Python script, `inspect` và `--help` được truyền cho parser của `app.py`. Đây là ưu điểm của pattern “image hoạt động như một CLI executable”.
+Because the entrypoint always runs the Python script, `inspect` and `--help` are passed to `app.py`'s parser. This is the advantage of the "image acting as a CLI executable" pattern.
 
-## 25. Lab F — thử `ENV` và tham số mặc định của chương trình
+## 25. Lab F — Test `ENV` and Program Default Arguments
 
-`Dockerfile` đặt:
+The `Dockerfile` sets:
 
 ~~~dockerfile
 ENV APP_NAME=ImageDefault
 CMD ["greet", "--name", "Docker"]
 ~~~
 
-`CMD` đã truyền `--name Docker`, nên default parser lấy từ `APP_NAME` **không được sử dụng** ở chế độ mặc định.
+`CMD` explicitly passes `--name Docker`, so the parser default sourced from `APP_NAME` **is not used** in default mode.
 
-### So sánh
+### Comparison
 
 ~~~bash
-# Dùng CMD: --name Docker thắng parser default từ ENV.
+# Uses CMD: --name Docker wins over the ENV-backed parser default.
 docker run --rm -e APP_NAME=FromRun df002-demo:exec
 
-# Override CMD bằng action greet, không truyền --name.
+# Overrides CMD with action greet, without passing --name.
 docker run --rm -e APP_NAME=FromRun df002-demo:exec greet
 
-# Override tên trực tiếp bằng flag --name của app.
+# Overrides name directly via the app's --name flag.
 docker run --rm -e APP_NAME=FromRun df002-demo:exec greet --name Explicit
 ~~~
 
-| Cách chạy | Tên ứng dụng in ra | Vì sao? |
+| Run invocation | Printed name | Why? |
 | --- | --- | --- |
-| Default CMD, `APP_NAME=FromRun` | `Docker` | `--name Docker` đã có trong CMD. |
-| `greet`, `APP_NAME=FromRun` | `FromRun` | Parser dùng default từ env. |
-| `greet --name Explicit` | `Explicit` | Flag ứng dụng ưu tiên hơn parser default. |
+| Default CMD, `APP_NAME=FromRun` | `Docker` | `--name Docker` is already in CMD. |
+| `greet`, `APP_NAME=FromRun` | `FromRun` | Parser uses default from env. |
+| `greet --name Explicit` | `Explicit` | App flag takes precedence over parser default. |
 
-**Lưu ý ranh giới:** Docker chỉ cấp env/arguments; thứ tự ưu tiên giữa `APP_NAME` và `--name` là **quy tắc do app.py lập trình**, không phải một luật cố định cho mọi ứng dụng.
+**Boundary note:** Docker only provides env/arguments; the precedence order between `APP_NAME` and `--name` is **logic programmed into app.py**, not a universal rule across all applications.
 
-## 26. Lab G — thay executable bằng `--entrypoint`
+## 26. Lab G — Replace the Executable with `--entrypoint`
 
-Nếu muốn chạy shell thay vì Python script:
+To run a shell instead of the Python script:
 
 ~~~bash
 docker run --rm \
@@ -787,32 +787,32 @@ docker run --rm \
   -c 'printf "override-entrypoint\n"; id; ls -la /app'
 ~~~
 
-Kết quả:
+Result:
 
-- Executable là `/bin/sh`, không phải Python script từ Dockerfile.
-- `-c ...` là arguments cho shell.
-- `CMD ["greet","--name","Docker"]` **không được append** vào shell command: **`docker run --entrypoint` clears image default `CMD`**.
-- User vẫn là UID 10001 theo image config, trừ khi thêm runtime `--user` override.
-- Files từ `RUN` và `COPY` vẫn nằm trong filesystem image.
+- The executable is `/bin/sh`, not the Python script from the Dockerfile.
+- `-c ...` are arguments to the shell.
+- `CMD ["greet","--name","Docker"]` **is not appended** to the shell command: **`docker run --entrypoint` clears the image default `CMD`**.
+- The user is still UID 10001 per image config, unless a runtime `--user` override is added.
+- Files from `RUN` and `COPY` remain in the image filesystem.
 
-### Kiểm tra marker qua shell
+### Check the marker via shell
 
 ~~~bash
 docker run --rm --entrypoint /bin/sh df002-demo:exec \
   -c 'cat /app/build-marker.txt'
 ~~~
 
-### Khi nào nên dùng?
+### When should it be used?
 
-- Chẩn đoán entrypoint/permissions trong **lab hoặc container được phép**.
-- Chạy migration/one-shot command **đã được thiết kế và cấp quyền**.
-- Thử chạy utility khác mà image đã chứa.
+- Diagnosing entrypoints/permissions in a **lab or authorized container**.
+- Running a **designed and authorized** migration/one-shot command.
+- Testing another utility already included in the image.
 
-**Không dùng `--entrypoint /bin/sh` để vượt chính sách bảo mật của production** hoặc chạy lệnh xóa dữ liệu. EntryPoint của image **không phải security boundary**; cần policy/authorization độc lập.
+**Do not use `--entrypoint /bin/sh` to bypass production security policies** or run data-deletion commands. An image's `ENTRYPOINT` **is not a security boundary**; independent policies/authorization are required.
 
-## 27. Lab H — CMD-only image để thấy sự khác nhau
+## 27. Lab H — CMD-Only Image to See the Difference
 
-Tạo `Dockerfile.cmd-only`:
+Create `Dockerfile.cmd-only`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -823,7 +823,7 @@ COPY app.py /app/app.py
 ENV PYTHONDONTWRITEBYTECODE=1 APP_NAME=ImageDefault
 USER 10001:10001
 
-# KHÔNG có ENTRYPOINT trong image này.
+# NO ENTRYPOINT in this image.
 CMD ["python", "-u", "/app/app.py", "greet", "--name", "CmdOnly"]
 ~~~
 
@@ -835,45 +835,45 @@ docker build \
   --tag df002-demo:cmd-only .
 ~~~
 
-### Chạy mặc định
+### Default run
 
 ~~~bash
 docker run --rm df002-demo:cmd-only
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 greeting[1]=Xin chao CmdOnly; marker=created-by-RUN
 ~~~
 
-### Muốn gọi action `inspect` phải đưa executable đầy đủ
+### Calling the `inspect` action requires supplying the full executable
 
 ~~~bash
 docker run --rm df002-demo:cmd-only \
   python -u /app/app.py inspect
 ~~~
 
-Vì **không có ENTRYPOINT**, phần sau tên image **thay toàn bộ CMD**. Nếu chỉ chạy:
+Because there is **no ENTRYPOINT**, arguments after the image name **replace the entire CMD**. If you run only:
 
 ~~~bash
 docker run --rm df002-demo:cmd-only inspect
 ~~~
 
-Docker sẽ cố thực thi một binary có tên `inspect` (theo PATH) và thường lỗi `executable file not found`. Nó **không tự biết `inspect` là action của `app.py`**.
+Docker will try to execute a binary named `inspect` (on `PATH`) and normally fail with `executable file not found`. It **does not automatically know `inspect` is an action of `app.py`**.
 
-### Kết luận của phép đối chiếu
+### Comparison conclusion
 
 | Image | `docker run IMAGE inspect` |
 | --- | --- |
-| `df002-demo:exec` có ENTRYPOINT Python | Chạy `app.py inspect`. |
-| `df002-demo:cmd-only` chỉ có CMD | Tìm executable `inspect`, thường thất bại. |
+| `df002-demo:exec` with Python ENTRYPOINT | Runs `app.py inspect`. |
+| `df002-demo:cmd-only` with only CMD | Looks for executable `inspect`, usually fails. |
 
-Đây là khác biệt có giá trị nhất khi lựa chọn `CMD-only` và `ENTRYPOINT + CMD`.
+This is the most valuable distinction when choosing between `CMD-only` and `ENTRYPOINT + CMD`.
 
-## 28. Lab I — shell-form CMD và biến môi trường
+## 28. Lab I — Shell-Form CMD and Environment Variables
 
-Tạo `Dockerfile.shell-cmd`:
+Create `Dockerfile.shell-cmd`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -884,11 +884,11 @@ COPY app.py /app/app.py
 ENV PYTHONDONTWRITEBYTECODE=1 APP_NAME=ShellDefault
 USER 10001:10001
 
-# Shell form: /bin/sh -c thực hiện expansion của APP_NAME.
+# Shell form: /bin/sh -c performs expansion of APP_NAME.
 CMD python -u /app/app.py greet --name "$APP_NAME"
 ~~~
 
-Build và chạy:
+Build and run:
 
 ~~~bash
 docker build -f Dockerfile.shell-cmd -t df002-demo:shell-cmd .
@@ -896,24 +896,24 @@ docker run --rm df002-demo:shell-cmd
 docker run --rm -e APP_NAME=RuntimeOverride df002-demo:shell-cmd
 ~~~
 
-Kỳ vọng tên lần lượt là `ShellDefault` và `RuntimeOverride`, vì shell **expand `$APP_NAME` khi container chạy**.
+Expect the names `ShellDefault` and `RuntimeOverride` respectively, because the shell **expands `$APP_NAME` when the container runs**.
 
-### Override shell-form CMD
+### Overriding shell-form CMD
 
 ~~~bash
 docker run --rm df002-demo:shell-cmd \
   python -u /app/app.py inspect
 ~~~
 
-Khi không có ENTRYPOINT, phần command sau image **thay thế toàn bộ shell-form CMD** bằng một executable/arguments mới.
+When there is no ENTRYPOINT, the command after the image **replaces the entire shell-form CMD** with a new executable/arguments.
 
-### Lưu ý PID 1
+### PID 1 note
 
-Trong mặc định `CMD python ...`, shell process có thể là PID 1. Vì ví dụ chỉ in một dòng và exit, rủi ro nhỏ. Nhưng nếu thay bằng server lâu dài, **nên dùng exec form** hoặc wrapper shell có `exec` khi phù hợp.
+In the default `CMD python ...`, the shell process may be PID 1. Because this example only prints one line and exits, the risk is small. However, for a long-running server, **use exec form** or a shell wrapper using `exec` when appropriate.
 
-## 29. Lab J — shell-form ENTRYPOINT và arguments bị bỏ qua
+## 29. Lab J — Shell-Form ENTRYPOINT and Ignored Arguments
 
-Tạo `Dockerfile.shell-entry`:
+Create `Dockerfile.shell-entry`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -924,7 +924,7 @@ COPY app.py /app/app.py
 ENV PYTHONDONTWRITEBYTECODE=1 APP_NAME=ShellEntry
 USER 10001:10001
 
-# Phản ví dụ có chủ đích; không dùng cho ứng dụng lâu dài.
+# Intentional anti-pattern; do not use for long-running apps.
 ENTRYPOINT python -u /app/app.py greet --name "$APP_NAME"
 CMD ["inspect"]
 ~~~
@@ -935,28 +935,28 @@ Build:
 docker build -f Dockerfile.shell-entry -t df002-demo:shell-entry .
 ~~~
 
-Chạy hai lệnh:
+Run both commands:
 
 ~~~bash
 docker run --rm df002-demo:shell-entry
 docker run --rm df002-demo:shell-entry inspect
 ~~~
 
-Cả hai thường đều chạy **`app.py greet --name ShellEntry`**, không chạy action `inspect`. Theo Dockerfile reference, **shell-form ENTRYPOINT không tự nhận `CMD` hoặc `docker run` positional args làm arguments của chương trình**.
+Both typically run **`app.py greet --name ShellEntry`**, not the `inspect` action. Per the Dockerfile reference, **a shell-form ENTRYPOINT does not automatically receive `CMD` or `docker run` positional args as program arguments**.
 
-### Tại sao?
+### Why?
 
-Docker đưa command qua shell, tương đương hình thức:
+Docker passes the command through the shell, logically equivalent to:
 
 ~~~text
 /bin/sh -c 'python -u /app/app.py greet --name "$APP_NAME"'
 ~~~
 
-Các args bổ sung ở container config không tự được shell script đó forward thành `argv` cho Python. Có thể viết shell wrapper chủ động xử lý `"$@"`, nhưng trong bài đầu tiên **hãy dùng exec-form ENTRYPOINT**.
+Extra args in the container config are not automatically forwarded by that shell script into `argv` for Python. You can write a shell wrapper that explicitly handles `"$@"`, but in a first lesson **use exec-form ENTRYPOINT**.
 
-**Đây là anti-pattern minh họa**, không phải pattern khuyến nghị. BuildKit/Docker có thể cảnh báo kết hợp shell ENTRYPOINT và CMD vì arguments không hoạt động như kỳ vọng.
+**This is an illustrative anti-pattern**, not a recommended pattern. BuildKit/Docker may warn against combining shell ENTRYPOINT and CMD because arguments do not work as expected.
 
-## 30. Lab K — kiểm tra chính xác metadata của bốn images
+## 30. Lab K — Inspect Exact Metadata of the Four Images
 
 ~~~bash
 docker image inspect \
@@ -976,20 +976,20 @@ docker image inspect \
   df002-demo:shell-entry
 ~~~
 
-### Ghi vào bảng sau khi chạy
+### Fill in the table after running
 
-| Image | `Config.Entrypoint` | `Config.Cmd` | Khi đổi args sau image |
+| Image | `Config.Entrypoint` | `Config.Cmd` | When passing args after image |
 | --- | --- | --- | --- |
-| `exec` | Python script array | `greet --name Docker` | Truyền cho Python script. |
-| `cmd-only` | Không có ENTRYPOINT (nếu base không áp một entrypoint khác) | Python executable + args | Thay cả executable + args. |
-| `shell-cmd` | Không có ENTRYPOINT | Shell command string đã chuẩn hóa | Thay toàn bộ default CMD. |
-| `shell-entry` | Shell command qua `/bin/sh -c` | `inspect` trong config nhưng không được entrypoint dùng | Không tự truyền cho Python. |
+| `exec` | Python script array | `greet --name Docker` | Passed to Python script. |
+| `cmd-only` | No ENTRYPOINT (unless base sets one) | Python executable + args | Replaces both executable + args. |
+| `shell-cmd` | No ENTRYPOINT | Normalized shell command string | Replaces entire default CMD. |
+| `shell-entry` | Shell command via `/bin/sh -c` | `inspect` in config but unused by entrypoint | Not automatically passed to Python. |
 
-**Đừng ghi đoán kết quả như một output thực.** `docker image inspect` là nguồn sự thật về metadata đã build; runtime process còn cần `docker container inspect`/`docker top`.
+**Do not record guessed values as actual output.** `docker image inspect` is the source of truth for built metadata; runtime processes still require `docker container inspect`/`docker top`.
 
-## 31. Lab L — quan sát PID 1 và graceful `docker stop`
+## 31. Lab L — Observing PID 1 and Graceful `docker stop`
 
-Image `df002-demo:exec` có action `wait` được thiết kế **chỉ chờ signal và exit sạch**:
+Image `df002-demo:exec` has a `wait` action designed **purely to wait for a signal and exit cleanly**:
 
 ~~~bash
 docker run -d --name df002-signal df002-demo:exec wait
@@ -997,13 +997,13 @@ docker logs --tail 10 df002-signal
 docker top df002-signal
 ~~~
 
-Lệnh `docker top` xem process chạy trong container. Trong log, kỳ vọng:
+`docker top` shows processes running in the container. In the logs, expect:
 
 ~~~text
 started-wait pid=1
 ~~~
 
-### Dừng container
+### Stopping the container
 
 ~~~bash
 docker stop --timeout 5 df002-signal
@@ -1013,30 +1013,30 @@ docker container inspect \
   df002-signal
 ~~~
 
-Với Python app.py hoạt động như dự kiến, log có:
+With Python `app.py` behaving as expected, the log contains:
 
 ~~~text
 received-signal=15
 stopped-cleanly
 ~~~
 
-và container thường `Exited (0)`. Stop timeout 5s là giá trị dành cho lab; production cần đo shutdown deadlines theo workload thực.
+and the container normally reaches `Exited (0)`. A 5s stop timeout is a lab value; production needs shutdown deadlines measured against real workloads.
 
-### Dọn đúng container
+### Clean up the exact container
 
 ~~~bash
 docker rm df002-signal
 ~~~
 
-Nếu container đã bị stop, `docker rm` là đủ. **Không dùng `docker rm -f`** hoặc xóa một container khác có tên trùng khi chưa xác minh ownership.
+If the container is already stopped, `docker rm` suffices. **Do not use `docker rm -f`** or delete another container with a matching name without verifying ownership.
 
-### Nếu vẫn thấy shell là PID 1
+### If you still see a shell as PID 1
 
-Kiểm tra bạn có thật sự dùng `df002-demo:exec` không, đã build Dockerfile đúng chưa, và có runtime `--entrypoint`/Compose override không. Đừng vội sửa Python signal handler trước khi đọc `.Config.Entrypoint`, `.Path`, `.Args` và `docker top`.
+Check whether you actually used `df002-demo:exec`, built the right Dockerfile, and had any runtime `--entrypoint`/Compose override. Do not jump to modifying the Python signal handler before reading `.Config.Entrypoint`, `.Path`, `.Args`, and `docker top`.
 
-## 32. Lab M — chạy container theo tên để inspect cấu hình runtime
+## 32. Lab M — Running a Named Container to Inspect Runtime Config
 
-Khi container `--rm` thoát, `docker container inspect` không còn truy cập được container đó. Muốn đọc config, tạo **one-shot container với tên riêng, không dùng `--rm`**, rồi xóa:
+When a `--rm` container exits, `docker container inspect` can no longer access that container. To read its config, create a **named one-shot container without `--rm`**, then remove it:
 
 ~~~bash
 docker run --name df002-one-shot df002-demo:exec inspect
@@ -1054,24 +1054,24 @@ docker container inspect \
   df002-one-shot
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Container đã ở `exited` với exit code `0`.
-- `Path` trỏ interpreter/entrypoint command.
-- `Args` thể hiện các arguments mà Docker đưa tới executable.
-- Runtime `Cmd` là `["inspect"]` vì command sau image **đã override default CMD**.
+- The container is `exited` with exit code `0`.
+- `Path` points to the interpreter/entrypoint command.
+- `Args` shows the arguments Docker passed to the executable.
+- Runtime `Cmd` is `["inspect"]` because the command after the image **overrode the default CMD**.
 
-Sau khi xác nhận đây là container do lab vừa tạo:
+After confirming this is the container just created by the lab:
 
 ~~~bash
 docker rm df002-one-shot
 ~~~
 
-**Phân biệt:** `docker image inspect` xem defaults được nhúng vào image; `docker container inspect` xem cấu hình sau runtime overrides.
+**Distinction:** `docker image inspect` inspects defaults baked into the image; `docker container inspect` inspects configuration after runtime overrides.
 
-## 33. Lab N — Compose có thể override `CMD` mà giữ `ENTRYPOINT`
+## 33. Lab N — Compose Can Override `CMD` While Keeping `ENTRYPOINT`
 
-Tạo `compose.yaml` trong **thư mục lab**:
+Create `compose.yaml` in the **lab directory**:
 
 ~~~yaml
 name: df002compose
@@ -1084,15 +1084,15 @@ services:
     command: ["greet", "--name", "Compose"]
 ~~~
 
-Không có port, volume, secret hoặc privileged mode. Service chỉ chạy action `greet` và thoát.
+No ports, volumes, secrets, or privileged mode. The service only runs the `greet` action and exits.
 
-### Đọc Compose model
+### Read the Compose model
 
 ~~~bash
 docker compose config
 ~~~
 
-### Chạy one-shot
+### Run one-shot
 
 ~~~bash
 docker compose run --rm demo
@@ -1100,13 +1100,13 @@ docker compose run --rm demo inspect
 docker compose run --rm demo greet --name ComposeOverride
 ~~~
 
-Kết quả lần lượt:
+Outputs respectively:
 
-- Mặc định Compose `command` → in `Compose`.
-- `inspect` đặt sau service name trong `docker compose run` → app nhận action `inspect`.
-- `greet --name ComposeOverride` → app nhận tên mới.
+- Default Compose `command` → prints `Compose`.
+- `inspect` placed after the service name in `docker compose run` → app receives the `inspect` action.
+- `greet --name ComposeOverride` → app receives the new name.
 
-**Giải thích:** Image giữ exec-form `ENTRYPOINT` Python. Compose `command` thay **CMD**. `docker compose run SERVICE COMMAND...` lại có thể thay command cho một **one-off container**. Chạy `docker compose up` là một workflow khác; với app one-shot, container sẽ kết thúc sau khi in.
+**Explanation:** The image retains its Python exec-form `ENTRYPOINT`. Compose `command` replaces **CMD**. `docker compose run SERVICE COMMAND...` can further replace the command for a **one-off container**. Running `docker compose up` is a different workflow; for a one-shot app, the container exits after printing.
 
 ### Cleanup
 
@@ -1115,11 +1115,11 @@ docker compose ps -a
 docker compose down
 ~~~
 
-`docker compose down` ở đây không xóa dữ liệu quan trọng vì demo không dùng volumes. Dù vậy **chỉ chạy trong đúng project lab** và không thêm `-v` như phản xạ.
+`docker compose down` here deletes no important data because the demo uses no volumes. Even so, **run it only in the exact lab project** and do not add `-v` out of habit.
 
-## 34. Compose `command`, `entrypoint` và giá trị `null`/rỗng
+## 34. Compose `command`, `entrypoint`, and `null`/Empty Values
 
-Docker Compose Specification cho phép override Dockerfile defaults:
+The Docker Compose Specification allows overriding Dockerfile defaults:
 
 ~~~yaml
 services:
@@ -1128,9 +1128,9 @@ services:
     command: ["inspect"]
 ~~~
 
-Kết quả thông thường: entrypoint từ image + `inspect`.
+Normal result: entrypoint from image + `inspect`.
 
-### Khi dùng `null`
+### When using `null`
 
 ~~~yaml
 services:
@@ -1140,9 +1140,9 @@ services:
     entrypoint: null
 ~~~
 
-`null` nghĩa là sử dụng **default của image** tại trường tương ứng.
+`null` means using the **image's default** for the corresponding field.
 
-### Khi dùng mảng rỗng
+### When using an empty array
 
 ~~~yaml
 services:
@@ -1151,9 +1151,9 @@ services:
     command: []
 ~~~
 
-`[]` (hoặc empty string ở trường hợp được Compose hỗ trợ) nghĩa là **override thành empty command**, khác với `null`. Nếu image entrypoint cần arguments nhưng không có defaults, có thể lỗi application parser/usage.
+`[]` (or an empty string where supported by Compose) means **overriding to an empty command**, different from `null`. If the image entrypoint expects arguments and has no defaults, the application parser/usage may error.
 
-### Override executable ở Compose
+### Overriding the executable in Compose
 
 ~~~yaml
 services:
@@ -1163,47 +1163,47 @@ services:
     command: ["id; cat /app/build-marker.txt"]
 ~~~
 
-Khi `entrypoint` được đặt **non-null**, Compose bỏ qua image default `CMD`; ở đây phải khai báo `command` rõ ràng. Đây là ví dụ chẩn đoán **trong lab**, không dùng cấu hình thay entrypoint để chạy shell trên production nếu không có authorization.
+When `entrypoint` is set to **non-null**, Compose ignores the image default `CMD`; here `command` must be declared explicitly. This is a diagnostic example **for the lab**; do not override the entrypoint to run a shell in production without authorization.
 
-**Lưu ý:** Compose `command` dạng string **không tự dùng Dockerfile `SHELL`** giống shell-form `CMD`; muốn shell expansion/chaining thì gọi shell một cách tường minh, ví dụ `["/bin/sh","-c","echo ..."]` trong `command`.
+**Note:** A string-form Compose `command` **does not automatically use Dockerfile `SHELL`** like shell-form `CMD`; to use shell expansion/chaining, invoke the shell explicitly, e.g., `["/bin/sh","-c","echo ..."]` in `command`.
 
-## 35. Bảng lệnh `docker run` và Compose: thay đổi ở tầng nào?
+## 35. `docker run` and Compose Command Table: Which Layer Changes?
 
-| Tình huống | Thay đổi gì? | Còn giữ gì? |
+| Scenario | What changes? | What is preserved? |
 | --- | --- | --- |
-| `docker run IMAGE inspect` với exec ENTRYPOINT | Thay `CMD` bằng `inspect`. | `ENTRYPOINT` của image. |
-| `docker run IMAGE python ...` không ENTRYPOINT | Thay toàn bộ CMD. | Filesystem và image env/user/workingdir defaults. |
-| `docker run --entrypoint /bin/sh IMAGE -c ...` | Thay ENTRYPOINT và clear default CMD. | Image filesystem và những config khác nếu không override. |
-| Compose `command: ["inspect"]` | Thay image CMD. | Image ENTRYPOINT nếu `entrypoint` không được override. |
-| Compose `entrypoint: ["/bin/sh","-c"]` | Thay image ENTRYPOINT; image CMD không còn default theo Compose. | Image filesystem. |
-| Compose `command: null` | Không override image CMD. | Defaults từ image. |
-| Compose `command: []` | Override command thành empty. | Image ENTRYPOINT nếu không đổi. |
+| `docker run IMAGE inspect` with exec ENTRYPOINT | Replaces `CMD` with `inspect`. | Image's `ENTRYPOINT`. |
+| `docker run IMAGE python ...` without ENTRYPOINT | Replaces entire CMD. | Filesystem and image env/user/workingdir defaults. |
+| `docker run --entrypoint /bin/sh IMAGE -c ...` | Replaces ENTRYPOINT and clears default CMD. | Image filesystem and other configs unless overridden. |
+| Compose `command: ["inspect"]` | Replaces image CMD. | Image ENTRYPOINT if `entrypoint` is not overridden. |
+| Compose `entrypoint: ["/bin/sh","-c"]` | Replaces image ENTRYPOINT; image CMD default is dropped by Compose. | Image filesystem. |
+| Compose `command: null` | Does not override image CMD. | Defaults from image. |
+| Compose `command: []` | Overrides command to empty. | Image ENTRYPOINT if unchanged. |
 
-### Một bước tự kiểm tra quan trọng
+### An important self-check
 
-**Khi thay ENTRYPOINT, đừng kỳ vọng CMD cũ tự đính kèm.** Đây là nơi nhiều debugging lệnh bỏ sót arguments. Hãy inspect runtime `.Config.Entrypoint`, `.Config.Cmd`, `.Path`, `.Args` và đối chiếu CLI/Compose config thực.
+**When replacing ENTRYPOINT, do not expect the old CMD to remain attached.** This is where many debugging commands drop arguments. Inspect runtime `.Config.Entrypoint`, `.Config.Cmd`, `.Path`, `.Args`, and cross-check actual CLI/Compose configs.
 
-## 36. Kế thừa cấu hình từ base image có thể gây ngạc nhiên
+## 36. Config Inherited from Base Images Can Be Surprising
 
-Một image cha có thể đã đặt:
+A parent image may have set:
 
 ~~~dockerfile
 ENTRYPOINT ["tool"]
 CMD ["serve"]
 ~~~
 
-Dockerfile con:
+Child Dockerfile:
 
 ~~~dockerfile
 FROM example/base:1.0
 CMD ["--help"]
 ~~~
 
-**Chỉ mang tính minh họa**: `example/base:1.0` không phải một image bắt buộc tồn tại. Nếu image con **không reset ENTRYPOINT**, `CMD ["--help"]` sẽ được đưa làm arguments cho executable `tool` đã kế thừa.
+**Illustrative only**: `example/base:1.0` is not an image required to exist. If the child image **does not reset ENTRYPOINT**, `CMD ["--help"]` will be passed as arguments to the inherited `tool` executable.
 
-### Đổi ENTRYPOINT ở image con
+### Changing ENTRYPOINT in the child image
 
-Theo Dockerfile reference, nếu base image có `CMD`, việc **định nghĩa ENTRYPOINT mới** ở Dockerfile con sẽ **reset CMD inherited thành empty**; cần khai báo lại CMD nếu muốn có defaults:
+Per the Dockerfile reference, if a base image defines `CMD`, **defining a new ENTRYPOINT** in the child Dockerfile **resets the inherited CMD to empty**; you must redeclare CMD if you want defaults:
 
 ~~~dockerfile
 FROM example/base:1.0
@@ -1211,7 +1211,7 @@ ENTRYPOINT ["/usr/local/bin/newtool"]
 CMD ["serve"]
 ~~~
 
-**Không đoán dựa trên `FROM` hoặc Dockerfile con**. Image config cuối cùng mới là nguồn đáng tin:
+**Do not guess based on `FROM` or the child Dockerfile.** The final image config is the reliable source:
 
 ~~~bash
 docker image inspect \
@@ -1219,39 +1219,39 @@ docker image inspect \
   IMAGE_NAME
 ~~~
 
-Đây là một trong những lý do nhiều image chính thức có **entrypoint script** dù Dockerfile ứng dụng chỉ thấy `CMD`.
+This is one reason many official images have an **entrypoint script** even when the application Dockerfile only shows `CMD`.
 
-## 37. `SHELL` instruction đổi shell mặc định của các shell forms
+## 37. The `SHELL` Instruction Changes the Default Shell of Shell Forms
 
-Trên Linux, shell-form instructions thường chạy bằng `/bin/sh -c`. Có thể thay bằng:
+On Linux, shell-form instructions normally run using `/bin/sh -c`. This can be changed to:
 
 ~~~dockerfile
 SHELL ["/bin/sh", "-c"]
 RUN echo "running with sh"
 ~~~
 
-Hoặc trên image có Bash:
+Or on an image that includes Bash:
 
 ~~~dockerfile
-# Chỉ chạy nếu image thật sự chứa /bin/bash.
+# Only run if the image actually contains /bin/bash.
 SHELL ["/bin/bash", "-c"]
 RUN echo "running with bash"
 ~~~
 
-`SHELL` chỉ ảnh hưởng **shell form** của `RUN`, `CMD`, `ENTRYPOINT` tương ứng, không khiến exec-form `CMD ["echo","$APP_NAME"]` tự thực hiện variable expansion.
+`SHELL` only affects the **shell form** of corresponding `RUN`, `CMD`, and `ENTRYPOINT` directives; it does not make exec-form `CMD ["echo","$APP_NAME"]` perform variable expansion.
 
-**Đừng thêm `SHELL ["/bin/bash", "-c"]` vào Alpine image** nếu chưa cài Bash. Lab dùng `python:3.12-alpine`, mặc định có `/bin/sh` là đủ.
+**Do not add `SHELL ["/bin/bash", "-c"]` to an Alpine image** without installing Bash. The lab uses `python:3.12-alpine`, which defaults to `/bin/sh` and needs no Bash.
 
-## 38. Shell script wrapper: luôn cân nhắc `exec "$@"`
+## 38. Shell Script Wrappers: Always Consider `exec "$@"`
 
-Ứng dụng thực có thể cần init config trước khi chạy main process:
+Real applications may need config initialization before running the main process:
 
 ~~~sh
 #!/bin/sh
 set -eu
 
 echo "Preparing application startup..."
-# Các bước chuẩn bị an toàn, idempotent, đã kiểm chứng...
+# Safe, idempotent, verified preparation steps...
 exec "$@"
 ~~~
 
@@ -1264,41 +1264,41 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["python", "-u", "/app/app.py", "wait"]
 ~~~
 
-Đây là **mẫu kiến trúc**, không phải file lab bắt buộc. `exec "$@"` thay shell bằng executable cùng arguments nhận được từ CMD hoặc `docker run`. Nếu shell không `exec`, Python có thể trở thành child process của PID 1 shell và stop signals không được chuyển tiếp đúng.
+This is an **architectural pattern**, not a required lab file. `exec "$@"` replaces the shell with the executable and arguments received from CMD or `docker run`. If the shell does not `exec`, Python may become a child process of the PID 1 shell and stop signals will not be forwarded properly.
 
-### Rủi ro từ wrapper
+### Risks from wrappers
 
-- Script quên shebang hoặc thiếu executable bit.
-- Script có CRLF line endings làm interpreter path bị sai.
-- Image distroless/scratch không có `/bin/sh`.
-- Script thực thi migration phá dữ liệu ở mọi replica startup.
-- `"$@"` bị bỏ quotes thành `$@` hoặc `$*`, làm split arguments sai.
-- Script chạy một background process rồi exit, khiến container dừng dù server vẫn muốn phục vụ.
+- Script forgets a shebang or lacks the executable bit.
+- Script has CRLF line endings corrupting the interpreter path.
+- Distroless/scratch images lack `/bin/sh`.
+- Script runs destructive migrations on every replica startup.
+- `"$@"` loses its quotes and becomes `$@` or `$*`, splitting arguments improperly.
+- Script starts a background process and exits, causing the container to stop while the server wants to stay running.
 
-**Tránh để entrypoint script tự chạy migration nguy hiểm/không idempotent** khi nhiều replicas khởi động đồng thời. Điều phối migrations riêng theo runbook.
+**Avoid letting an entrypoint script automatically run risky/non-idempotent migrations** when multiple replicas start simultaneously. Coordinate migrations separately via a runbook.
 
-## 39. `EXPOSE` không phải `docker run -p`
+## 39. `EXPOSE` Is Not `docker run -p`
 
-Một Dockerfile cho HTTP service có thể có:
+A Dockerfile for an HTTP service might contain:
 
 ~~~dockerfile
 EXPOSE 8080
 CMD ["python", "-u", "/app/server.py"]
 ~~~
 
-`EXPOSE` là **metadata khai báo cổng mà ứng dụng dự kiến lắng nghe**; bản thân nó không làm service chạy hoặc publish port ra host.
+`EXPOSE` is **metadata declaring the port the application intends to listen on**; by itself it does not start a service or publish ports to the host.
 
-Khi chạy HTTP server thật:
+When running an actual HTTP server:
 
 ~~~bash
 docker run --publish 127.0.0.1:18002:8080 IMAGE_NAME
 ~~~
 
-`--publish` tạo host port mapping. Nhưng image lab của bài **không có HTTP server**, nên **không cần `EXPOSE` hoặc `-p`**.
+`--publish` creates the host port mapping. However, the lab image in this lesson **has no HTTP server**, so **neither `EXPOSE` nor `-p` is needed**.
 
-### Tránh một suy luận sai
+### Avoiding a false inference
 
-Nếu container được xây:
+If a container is built with:
 
 ~~~dockerfile
 RUN echo "configured port 8080"
@@ -1306,9 +1306,9 @@ EXPOSE 8080
 CMD ["sleep", "600"]
 ~~~
 
-nó vẫn **không phục vụ HTTP requests**. `RUN` chỉ in build log, `EXPOSE` chỉ mô tả metadata, `sleep` chỉ làm process giữ container sống.
+it still **does not serve HTTP requests**. `RUN` only prints to the build log, `EXPOSE` only describes metadata, and `sleep` is simply a process keeping the container alive.
 
-## 40. Build args không tự trở thành runtime CLI arguments
+## 40. Build Args Do Not Automatically Become Runtime CLI Arguments
 
 ~~~dockerfile
 ARG APP_VERSION=1.0
@@ -1320,54 +1320,54 @@ CMD ["greet"]
 docker build --build-arg APP_VERSION=2.0 -t df002-demo:versioned .
 ~~~
 
-Ở đây `--build-arg` ảnh hưởng quá trình build/file output nếu Dockerfile đã khai báo/đọc `APP_VERSION`, **không tự thêm `2.0` vào CMD hoặc truyền cho Python argparse**.
+Here `--build-arg` affects the build process/file output if the Dockerfile declared/read `APP_VERSION`; **it does not automatically append `2.0` to CMD or pass it to Python argparse**.
 
-Nếu muốn app runtime biết version, có thể đưa version vào **file/OCI label/ENV** theo policy rồi cho app đọc, hoặc truyền `--env`/CLI args khi chạy. **Không dùng build arg chứa secrets hoặc thứ chỉ nên có tại runtime**.
+If you want the runtime app to know the version, put the version into a **file/OCI label/ENV** per policy for the app to read, or pass `--env`/CLI args at run time. **Do not use build args to hold secrets or things that should only exist at runtime.**
 
-### Lưu ý về ví dụ
+### Note on the example
 
-Đoạn Dockerfile trên là snippet nên không build độc lập nếu không có các phần `FROM`, `WORKDIR`, `COPY`, `ENTRYPOINT` của một Dockerfile hoàn chỉnh. Các lệnh trong bài chỉ nên chạy theo lab có đầy đủ files, không chép một đoạn minh họa vào production.
+The Dockerfile snippet above is incomplete and cannot be built standalone without `FROM`, `WORKDIR`, `COPY`, and `ENTRYPOINT` of a full Dockerfile. Only run commands in this lesson according to a lab with complete files; do not copy illustrative snippets into production.
 
-## 41. Lúc nào chọn CMD-only, lúc nào chọn ENTRYPOINT + CMD?
+## 41. When to Choose CMD-Only vs. ENTRYPOINT + CMD?
 
-| Kiểu image | Thiết kế khuyến nghị | Ví dụ use case |
+| Image type | Recommended design | Example use case |
 | --- | --- | --- |
-| Web/API service đơn giản | Thường `CMD ["python","-u","app.py"]` nếu không cần wrapper. | Server với startup command rõ. |
-| Image làm công cụ CLI | `ENTRYPOINT ["tool"]` + `CMD ["default-subcommand"]` nếu phù hợp. | Linters, migrations, command tools. |
-| Image có initialization script chuẩn | Exec-form `ENTRYPOINT ["/entrypoint.sh"]` với `exec "$@"`. | Tạo config/kiểm preflight rồi chạy server. |
-| Image dành cho nhiều tasks | Một ENTRYPOINT CLI có subcommands, Compose/service command chọn args. | `api`, `worker`, `migrate` từ một artifact. |
-| Image chỉ chạy một thao tác mặc định | `CMD ["executable","arg"]` có thể đủ. | Một one-shot batch đơn giản. |
+| Simple Web/API service | Often `CMD ["python","-u","app.py"]` if no wrapper is needed. | Server with a clear startup command. |
+| CLI tool image | `ENTRYPOINT ["tool"]` + `CMD ["default-subcommand"]` if appropriate. | Linters, migrations, command tools. |
+| Image with standard init script | Exec-form `ENTRYPOINT ["/entrypoint.sh"]` with `exec "$@"`. | Generate config/run preflight checks then launch server. |
+| Image for multiple tasks | One CLI ENTRYPOINT with subcommands; Compose/service command picks args. | `api`, `worker`, `migrate` from one artifact. |
+| Image running one default task | `CMD ["executable","arg"]` may be enough. | Simple one-shot batch job. |
 
-**Đừng dùng ENTRYPOINT chỉ để ngăn người chạy image đổi command**: đó không phải security boundary. Runtime orchestrators vẫn có thể override.
+**Do not use ENTRYPOINT solely to stop users from changing the container command**: it is not a security boundary. Runtime orchestrators can still override it.
 
-### Một Dockerfile có thể thiếu cả CMD lẫn ENTRYPOINT không?
+### Can a Dockerfile omit both CMD and ENTRYPOINT?
 
-Nếu image cha có sẵn một trong hai, image con có thể kế thừa. Nếu **kết quả cuối không xác định executable/entrypoint/command hợp lệ** và người dùng không chỉ định command khi run, Docker không biết phải thực thi gì. Dùng `docker image inspect` để biết cấu hình thực, thay vì suy rằng Dockerfile nhất thiết tự ghi một CMD.
+If the parent image defines one of them, the child image can inherit it. If **the final result specifies no valid executable/entrypoint/command** and the user provides no command at run time, Docker will not know what to execute. Use `docker image inspect` to check the effective config instead of assuming a Dockerfile must always write a CMD itself.
 
-## 42. Những thao tác không thuộc trách nhiệm của `RUN`
+## 42. Operations That Do Not Belong to `RUN`
 
-| Mục tiêu | Cách nghĩ đúng |
+| Goal | Correct way of thinking |
 | --- | --- |
-| Tải dependency/cài compiler | `RUN` tại build (pin versions, cache hợp lý). |
-| Biên dịch binary | `RUN` trong build stage; cân nhắc multi-stage. |
-| Sao chép source code | `COPY`/`ADD` tùy mục đích, không dùng shell copy từ host ngoài context. |
-| Chọn executable lúc container start | `ENTRYPOINT`/`CMD`. |
-| Chọn env/secret lúc deploy | `docker run -e`, Compose environment/secrets hoặc orchestrator. |
-| Chạy DB migrations production | Migration job/runbook riêng, không mặc định `RUN` hay mỗi entrypoint. |
-| Ghi dữ liệu người dùng/runtime | Volume/database, không ghi cố định vào image build. |
-| Dừng server sạch khi deploy | Exec-form PID 1 + signal handler + grace period. |
+| Download dependencies / install compiler | `RUN` at build time (pin versions, cache properly). |
+| Compile binaries | `RUN` in a build stage; consider multi-stage. |
+| Copy source code | `COPY`/`ADD` per purpose; do not shell-copy from host outside context. |
+| Choose executable at container start | `ENTRYPOINT`/`CMD`. |
+| Set env/secrets at deploy time | `docker run -e`, Compose environment/secrets, or orchestrator. |
+| Run production DB migrations | Separate migration job/runbook, not default `RUN` or every entrypoint. |
+| Write user/runtime data | Volume/database, not baked statically into image build. |
+| Cleanly stop server on deploy | Exec-form PID 1 + signal handler + grace period. |
 
-### Phản ví dụ thường thấy
+### Common anti-pattern
 
 ~~~dockerfile
 RUN echo "ready" && sleep 3600
 ~~~
 
-Nếu image build xong, `sleep` đã kết thúc trong build. Container sau đó vẫn cần `CMD`/`ENTRYPOINT` riêng; `RUN` không duy trì process.
+Once the image build finishes, `sleep` has already ended during the build. Subsequent containers still need their own `CMD`/`ENTRYPOINT`; `RUN` does not keep a process alive.
 
-## 43. Multi-stage build: RUN của stage build khác runtime image
+## 43. Multi-Stage Builds: Build-Stage `RUN` Differs from the Runtime Image
 
-Khi dự án lớn hơn, bạn có thể:
+As a project grows, you can write:
 
 ~~~dockerfile
 # Build stage
@@ -1382,71 +1382,71 @@ COPY --from=builder /src/artifact.txt /app/artifact.txt
 CMD ["cat", "/app/artifact.txt"]
 ~~~
 
-**Lệnh `RUN` ở builder stage** tạo artifact, nhưng final image chỉ nhận file được `COPY --from`. Các build tools/temporary files không tự xuất hiện trong final stage.
+**The `RUN` instruction in the builder stage** creates the artifact, while the final image receives only the file copied via `COPY --from`. Build tools and temporary files do not automatically appear in the final stage.
 
-### Điều cần hiểu
+### Key points
 
-- Mỗi `FROM` bắt đầu stage có filesystem/config riêng.
-- `RUN` thuộc stage hiện tại.
-- `CMD`/`ENTRYPOINT` của **final image** quyết định runtime command.
-- Nếu không đưa artifact sang final stage, runtime sẽ không nhìn thấy nó dù build stage có tạo thành công.
+- Each `FROM` begins a stage with its own filesystem/config.
+- `RUN` belongs to the current stage.
+- The **final image's `CMD`/`ENTRYPOINT`** determines the runtime command.
+- If an artifact is not copied into the final stage, runtime will not see it even if the build stage created it successfully.
 
-Đoạn này là ví dụ độc lập dùng Alpine, không thay Dockerfile Python lab. Nó minh họa cách tư duy build-time/runtime vẫn đúng khi BuildKit dùng multi-stage.
+This is a standalone Alpine example and does not replace the Python lab Dockerfile. It illustrates that the build-time/runtime mental model still holds when BuildKit uses multi-stage builds.
 
-## 44. Security và supply chain: lệnh chạy lúc build cũng có quyền lực
+## 44. Security and Supply Chain: Build-Time Commands Carry Power Too
 
-Trong CI, `RUN` có thể thực thi code/scripts tải từ nguồn ngoài hoặc build dependencies. Điều đó mở ra supply-chain risks:
+In CI, `RUN` can execute code/scripts fetched externally or build dependencies. That introduces supply-chain risks:
 
-- `RUN curl URL | sh` có thể thực thi content không được pin/verify.
-- Sử dụng `latest` cho base/dependency làm rebuild khó kiểm soát.
-- Truyền token qua `ARG` có thể lộ trong build metadata/history.
-- Chạy build với privileged Docker socket trên CI runner không tin cậy có thể cấp quyền điều khiển host.
-- `COPY . .` dễ đưa secrets hoặc local configs vào image.
-- ENTRYPOINT được thiết kế để chạy dưới root dù không cần quyền.
+- `RUN curl URL | sh` can execute unpinned/unverified content.
+- Using `latest` for bases/dependencies makes rebuilds hard to control.
+- Passing tokens via `ARG` can leak them into build metadata/history.
+- Running builds with a privileged Docker socket on an untrusted CI runner can grant host control.
+- `COPY . .` easily pulls secrets or local configs into the image.
+- An ENTRYPOINT designed to run as root even when privileges are unnecessary.
 
-### Thực hành nhỏ nhưng hiệu quả
+### Small but effective practices
 
-1. Chọn base image từ registry tin cậy, theo dõi patches và cân nhắc pin digest.
-2. Có `.dockerignore` và `COPY` chọn lọc.
-3. Không chạy scripts không rõ nguồn chỉ vì Dockerfile build thành công.
-4. Dùng BuildKit secret mounts cho secrets cần trong build; runtime secrets từ công cụ orchestrator.
-5. Chạy app bằng user không đặc quyền khi khả thi.
-6. Gắn image provenance/version metadata theo CI và kiểm artifact digest.
-7. Dùng healthchecks/readiness ngoài lệnh `CMD` khi ứng dụng phục vụ traffic.
+1. Select base images from trusted registries, track patches, and consider pinning digests.
+2. Maintain `.dockerignore` and selective `COPY`.
+3. Do not run scripts from unknown sources merely because the Dockerfile builds.
+4. Use BuildKit secret mounts for build-time secrets; inject runtime secrets via orchestrator tooling.
+5. Run apps as an unprivileged user whenever feasible.
+6. Attach CI provenance/version metadata and verify artifact digests.
+7. Use healthchecks/readiness probes beyond `CMD` when serving traffic.
 
-**Image build success không đồng nghĩa image an toàn hoặc vận hành tốt.** Bài lab chỉ kiểm chứng command semantics với source nhỏ, không thay security audit.
+**Image build success does not equal a secure or well-operated image.** This lab only verifies command semantics on a small source; it does not replace a security audit.
 
-## 45. Bảng troubleshooting RUN, CMD và ENTRYPOINT
+## 45. Troubleshooting Table for RUN, CMD, and ENTRYPOINT
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xác minh/hướng xử lý |
+| Symptom | Common cause | Verification / resolution |
 | --- | --- | --- |
-| `docker build` chạy mãi không xong | `RUN` khởi động server/sleep không kết thúc. | Xem Dockerfile step và build logs; server đặt ở CMD/ENTRYPOINT. |
-| `RUN echo` xuất hiện lúc build nhưng không khi run | `RUN` chỉ được chạy trong build. | Đọc image marker/layer, phân biệt runtime logging. |
-| `RUN cd /app` rồi `RUN pwd` không ở /app | Các RUN commands dùng shells khác nhau. | Dùng `WORKDIR /app` hoặc kết hợp trong cùng RUN. |
-| Build lần 2 không in output của `RUN` | BuildKit cache hit. | `docker build --progress=plain`, kiểm cache inputs. |
-| `COPY app.py` báo not found | Sai build context hoặc bị `.dockerignore` loại. | Kiểm thư mục chạy `docker build ... .` và ignore rules. |
-| Image build OK nhưng `docker run` báo no command | Không có CMD/ENTRYPOINT hiệu lực và không đưa command ở CLI. | `docker image inspect .Config.Cmd/.Entrypoint`. |
-| `docker run IMAGE inspect` báo executable not found | Image không có ENTRYPOINT script, CMD bị thay bởi `inspect`. | Dùng executable đầy đủ hoặc ENTRYPOINT phù hợp. |
-| `docker run IMAGE inspect` vẫn chạy `greet` | Shell-form ENTRYPOINT không forward arguments. | Inspect entrypoint, chuyển sang exec form. |
-| `docker run IMAGE --help` không hiển thị help của app | CMD-only image cố chạy `--help` như executable. | Có ENTRYPOINT CLI hoặc đưa executable trong command. |
-| `CMD ["echo","$APP_NAME"]` in nguyên dấu `$` | Exec form không tự shell-expand. | Đọc env trong app hoặc gọi `sh -c` tường minh. |
-| `ENTRYPOINT` và CMD kết hợp sai arguments | Shell/exec forms bị trộn, hoặc base có metadata inherited. | Inspect full image config, xem docs matrix. |
-| `CMD` thứ nhất không hoạt động | Có nhiều CMD; chỉ cái cuối hiệu lực. | Chỉ giữ một CMD cuối trong stage. |
-| Image con không dùng CMD từ base | Định nghĩa ENTRYPOINT mới reset CMD inherited. | Đặt lại CMD trong Dockerfile con. |
-| `docker run --entrypoint sh` mất default args | Flag `--entrypoint` xóa image CMD. | Truyền arguments mới sau tên image. |
-| Compose `command: null` khác `command: []` | `null` dùng image default; `[]` xóa default. | `docker compose config`, thử one-shot. |
-| Compose `entrypoint` mới làm image CMD bị bỏ | Compose non-null entrypoint ignore image CMD. | Đặt `command` tường minh khi override. |
-| Container restart/stop chậm | Shell PID 1 không forward `SIGTERM`, app không xử lý signal. | `docker top`, logs, entrypoint form, signal handler. |
-| Container exit ngay dù dự kiến chạy lâu | App action one-shot, hoặc shell script background rồi exit. | `docker ps -a`, `docker logs`, exit code. |
-| Runtime `Permission denied` khi chạy script | File mode/shebang/UID hoặc mount permission sai. | `docker image inspect .Config.User`, `ls -l`, file line endings. |
-| `python: can't open file` | `COPY` sai path, `WORKDIR` khác, image file thiếu. | Inspect image via authorized `--entrypoint /bin/sh`. |
-| Python vẫn thấy biến ENV cũ | CLI override chưa áp hoặc Compose environment override. | `docker image inspect .Config.Env`, runtime env/Compose config. |
-| `EXPOSE` có rồi nhưng HTTP không vào được | Không có server hoặc thiếu port publish. | Kiểm process/listener, `docker run -p`, network policy. |
-| Image từ remote registry khác local | Tag đã đổi, base image digest/platform khác. | Image digest, registry reference, `docker version`. |
-| Build ARG có secret trong history | Truyền secret qua ARG/ENV không phù hợp. | Secret incident response, BuildKit secret mounts, rotation. |
-| Dọn lab ảnh hưởng tài nguyên khác | Dùng prune/force remove hoặc tên trùng. | Kiểm ownership, xóa theo tên cụ thể. |
+| `docker build` hangs indefinitely | `RUN` starts a server or sleep that never exits. | Check Dockerfile steps and build logs; put servers in CMD/ENTRYPOINT. |
+| `RUN echo` appears at build time but not at run time | `RUN` only executes during build. | Check image marker/layer; distinguish from runtime logging. |
+| `RUN cd /app` then `RUN pwd` is not in `/app` | Separate `RUN` commands use separate shells. | Use `WORKDIR /app` or chain inside the same RUN. |
+| Second build does not print `RUN` output | BuildKit cache hit. | `docker build --progress=plain`; check cache inputs. |
+| `COPY app.py` reports not found | Wrong build context or excluded by `.dockerignore`. | Check directory where `docker build ... .` runs and ignore rules. |
+| Image builds OK but `docker run` reports no command | No effective CMD/ENTRYPOINT and no CLI command provided. | `docker image inspect .Config.Cmd/.Entrypoint`. |
+| `docker run IMAGE inspect` says executable not found | Image has no ENTRYPOINT script; CMD was replaced by `inspect`. | Supply full executable or appropriate ENTRYPOINT. |
+| `docker run IMAGE inspect` still runs `greet` | Shell-form ENTRYPOINT does not forward arguments. | Inspect entrypoint; switch to exec form. |
+| `docker run IMAGE --help` does not show app help | CMD-only image tries to run `--help` as an executable. | Use a CLI ENTRYPOINT or supply executable in command. |
+| `CMD ["echo","$APP_NAME"]` prints literal `$` | Exec form does not perform shell expansion. | Read env inside app or invoke `sh -c` explicitly. |
+| `ENTRYPOINT` and CMD combine arguments unexpectedly | Mixed shell/exec forms, or base image has inherited metadata. | Inspect full image config; review docs matrix. |
+| First `CMD` does not take effect | Multiple CMDs present; only the last applies. | Keep only one final CMD per stage. |
+| Child image ignores base CMD | Defining a new ENTRYPOINT resets inherited CMD. | Re-declare CMD in the child Dockerfile. |
+| `docker run --entrypoint sh` loses default args | `--entrypoint` clears image CMD. | Pass new arguments after the image name. |
+| Compose `command: null` differs from `command: []` | `null` uses image default; `[]` overrides to empty. | `docker compose config`; test one-shot. |
+| New Compose `entrypoint` drops image CMD | Compose non-null entrypoint ignores image CMD. | Specify `command` explicitly when overriding. |
+| Slow container restart/stop | Shell PID 1 does not forward `SIGTERM`, or app lacks signal handler. | `docker top`, logs, entrypoint form, signal handler. |
+| Container exits immediately though meant to stay up | One-shot app action, or shell script backgrounds and exits. | `docker ps -a`, `docker logs`, exit code. |
+| Runtime `Permission denied` running script | Wrong file mode/shebang/UID or mount permissions. | `docker image inspect .Config.User`, `ls -l`, file line endings. |
+| `python: can't open file` | Wrong `COPY` path, different `WORKDIR`, missing file in image. | Inspect image via authorized `--entrypoint /bin/sh`. |
+| Python still sees old `ENV` variable | CLI override not applied or Compose environment override present. | `docker image inspect .Config.Env`, runtime env/Compose config. |
+| `EXPOSE` is set but HTTP is unreachable | No server running or missing port publish. | Check process/listener, `docker run -p`, network policy. |
+| Remote registry image differs from local | Tag mutated, or different base digest/platform. | Check image digest, registry reference, `docker version`. |
+| Build ARG left secret in history | Passing secrets via ARG/ENV is unsafe. | Secret incident response, BuildKit secret mounts, rotation. |
+| Lab cleanup affects other resources | Used global prune/force remove or colliding names. | Verify ownership; delete by specific name. |
 
-### Lệnh chẩn đoán ngắn, phần lớn chỉ đọc
+### Short diagnostic commands, mostly read-only
 
 ~~~bash
 docker context show
@@ -1458,7 +1458,7 @@ docker ps -a --filter name=df002-
 docker compose config
 ~~~
 
-Với container đang chạy:
+For a running container:
 
 ~~~bash
 docker top CONTAINER_NAME
@@ -1466,11 +1466,11 @@ docker container inspect --format '{{json .Args}}' CONTAINER_NAME
 docker logs --tail 30 CONTAINER_NAME
 ~~~
 
-`CONTAINER_NAME` là placeholder. `docker compose config` chỉ có ý nghĩa khi đang ở đúng Compose project/`-f` inputs.
+`CONTAINER_NAME` is a placeholder. `docker compose config` is only meaningful inside the right Compose project/`-f` inputs.
 
-## 46. Case study: một `RUN` tưởng khởi động server nhưng container không phục vụ
+## 46. Case Study: A `RUN` That Looks Like It Starts a Server, Yet the Container Serves Nothing
 
-### Tình huống
+### Scenario
 
 Dockerfile:
 
@@ -1481,13 +1481,13 @@ RUN python /app/server.py
 CMD ["echo", "image-ready"]
 ~~~
 
-Nếu `server.py` chạy mãi, quá trình **build** có thể không kết thúc. Nếu nó chỉ chạy ngắn và exit, image vẫn chỉ có `CMD echo` làm startup default. Container không có server.
+If `server.py` runs forever, the **build** process may never finish. If it runs briefly and exits, the image still only has `CMD echo` as its startup default. The container has no server.
 
-### Nguyên nhân gốc
+### Root cause
 
-`RUN` thực thi lệnh trong build environment; nó **không giữ một daemon từ build sống qua runtime**. Docker image chỉ giữ filesystem snapshots/config, không giữ live process.
+`RUN` executes commands in the build environment; it **does not keep a build-time daemon alive into runtime**. A Docker image only stores filesystem snapshots/config, not live processes.
 
-### Sửa
+### Fix
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -1495,34 +1495,34 @@ COPY server.py /app/server.py
 CMD ["python", "-u", "/app/server.py"]
 ~~~
 
-Đây vẫn là snippet; production server cần port, healthcheck, non-root user, resource/security config và graceful signal handling phù hợp.
+This is still a snippet; a production server needs ports, healthchecks, a non-root user, resource/security configs, and proper graceful signal handling.
 
-**Tiêu chí kiểm chứng:** `docker build` kết thúc, `docker run` tạo server process, endpoint/healthcheck có thể được kiểm tra, stop signal được xử lý. Không kết luận từ build output “server started” một mình.
+**Verification criterion:** `docker build` finishes, `docker run` spawns the server process, endpoints/healthchecks can be verified, and stop signals are handled. Do not conclude success from build output saying "server started" alone.
 
-## 47. Case study: ứng dụng không nhận `SIGTERM` vì shell-form ENTRYPOINT
+## 47. Case Study: Application Misses `SIGTERM` Because of Shell-Form ENTRYPOINT
 
-### Tình huống
+### Scenario
 
 ~~~dockerfile
 ENTRYPOINT python -u /app/server.py
 ~~~
 
-Container chạy, nhưng khi deployment dừng/recreate thì đợi hết timeout rồi bị `SIGKILL`. Các requests đang chạy bị ngắt và worker không flush state.
+The container runs, but on deployment stop/recreation it waits out the entire timeout and receives `SIGKILL`. In-flight requests are aborted and the worker fails to flush state.
 
-### Nguyên nhân có thể
+### Possible causes
 
-- PID 1 là `/bin/sh -c`, Python là child.
-- Shell không forward stop signal như chương trình mong đợi.
-- Python app chưa có SIGTERM handler/graceful shutdown.
-- Timeout ứng dụng cần lớn hơn grace period đã cấp.
+- PID 1 is `/bin/sh -c`, with Python as a child process.
+- The shell does not forward the stop signal as the program expects.
+- The Python app lacks a SIGTERM handler/graceful shutdown.
+- The shutdown timeout needed by the app exceeds the configured grace period.
 
-### Sửa có kiểm chứng
+### Verified fix
 
 ~~~dockerfile
 ENTRYPOINT ["python", "-u", "/app/server.py"]
 ~~~
 
-Hoặc một script wrapper:
+Or a wrapper script:
 
 ~~~sh
 #!/bin/sh
@@ -1530,40 +1530,40 @@ set -eu
 exec python -u /app/server.py
 ~~~
 
-Sau đó **test bằng `docker stop`** với timeouts hữu hạn, đọc logs/exit status và thử request drain trong staging. **Không giả định chỉ đổi syntax đã xử lý hết mọi vấn đề gracefully shutdown**.
+Then **test with `docker stop`** using finite timeouts, check logs/exit status, and test request draining in staging. **Do not assume changing syntax alone solves every graceful shutdown issue.**
 
-## 48. Case study: người vận hành nhập argument nhưng image khởi động sai tool
+## 48. Case Study: Operator Passes an Argument, Image Launches the Wrong Tool
 
-### Tình huống
+### Scenario
 
-Một CLI image định chạy:
+A CLI image is intended to be run as:
 
 ~~~text
 docker run my-cli --help
 ~~~
 
-nhưng Dockerfile chỉ có:
+but the Dockerfile only has:
 
 ~~~dockerfile
 CMD ["/usr/local/bin/my-cli", "serve"]
 ~~~
 
-Khi gọi `docker run my-cli --help`, Docker cố tìm executable tên `--help`. Lỗi có thể giống "executable file not found in $PATH".
+When calling `docker run my-cli --help`, Docker tries to find an executable named `--help`. The error may resemble "executable file not found in $PATH".
 
-### Giải pháp
+### Solution
 
 ~~~dockerfile
 ENTRYPOINT ["/usr/local/bin/my-cli"]
 CMD ["serve"]
 ~~~
 
-Giờ `docker run my-cli --help` truyền `--help` cho đúng program. Người dùng vẫn có thể dùng `docker run --entrypoint ...` nếu thật sự cần thay executable.
+Now `docker run my-cli --help` passes `--help` to the right program. Users can still use `docker run --entrypoint ...` if they genuinely need to swap the executable.
 
-**Đừng chuyển mọi image server sang ENTRYPOINT theo phản xạ**; chọn pattern theo mục tiêu UX và deployment workflow.
+**Do not convert every server image to ENTRYPOINT reflexively**; choose the pattern based on UX goals and deployment workflow.
 
-## 49. Case study: Compose ghi đè command nhưng thiếu args quan trọng
+## 49. Case Study: Compose Overrides Command but Drops Crucial Args
 
-### Tình huống
+### Scenario
 
 Image:
 
@@ -1581,24 +1581,24 @@ services:
     command: ["--name", "Compose"]
 ~~~
 
-Compose `command` **thay** CMD; nó không tự thêm phần `greet` từ CMD cũ. Process thực chạy gần như:
+Compose `command` **replaces** CMD; it does not keep `greet` from the old CMD. The actual process runs roughly as:
 
 ~~~text
 python -u /app/app.py --name Compose
 ~~~
 
-Với `app.py` của lab, vì action có default `greet`, lệnh này **vẫn có thể chạy thành công**, nhưng với một CLI khác yêu cầu positional subcommand thì có thể lỗi. Đó là ví dụ cho lý do cần xem **chính xác argv runtime**, không tự đoán.
+With the lab's `app.py`, because `action` defaults to `greet`, this command **may still succeed**, whereas another CLI requiring a positional subcommand would fail. This illustrates why you must inspect **exact runtime argv**, rather than guessing.
 
-### Thói quen tốt
+### Good habits
 
-- Viết toàn bộ list arguments cần thiết vào Compose `command`.
-- Dùng `docker compose config` để xem model hiệu lực.
-- Chạy one-shot test và inspect `Path/Args`.
-- Không dùng một config override từng phần với giả định Docker sẽ “merge” mảng CMD từ image.
+- Write the complete argument list needed in Compose `command`.
+- Use `docker compose config` to inspect the effective model.
+- Run a one-shot test and inspect `Path/Args`.
+- Never write a partial override assuming Docker will "merge" the image's CMD array.
 
-## 50. Case study: một Dockerfile build được nhưng bị copy secrets
+## 50. Case Study: A Dockerfile Builds Successfully but Copies Secrets
 
-### Tình huống
+### Scenario
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -1607,7 +1607,7 @@ COPY . .
 CMD ["python", "app.py"]
 ~~~
 
-Trong build context tình cờ có:
+The build context happens to contain:
 
 ~~~text
 .env
@@ -1615,264 +1615,264 @@ id_rsa
 private-config.json
 ~~~
 
-Nếu không có `.dockerignore` hoặc rule `COPY` chọn lọc, các files có thể nằm trong image filesystem/layers và được phát tán khi push.
+Without `.dockerignore` or selective `COPY` rules, those files can end up in image filesystem/layers and be distributed upon push.
 
-### Hướng xử lý
+### Remediation
 
-1. Không push image có khả năng chứa secrets.
-2. Nếu đã publish, thực hiện incident response: revoke/rotate credentials, xác định phạm vi image/registry cache và phối hợp xóa artifact theo policy.
-3. Dùng `.dockerignore`, `COPY` chọn lọc và checks kiểm build context.
-4. Với secrets trong build, dùng BuildKit `RUN --mount=type=secret`, không `ARG TOKEN`.
-5. Với runtime secrets, dùng secret manager/orchestrator, không bake token vào Dockerfile.
+1. Do not push an image that may contain secrets.
+2. If already published, execute incident response: revoke/rotate credentials, determine image/registry cache scope, and coordinate artifact deletion per policy.
+3. Use `.dockerignore`, selective `COPY`, and build-context checks.
+4. For build-time secrets, use BuildKit `RUN --mount=type=secret`, not `ARG TOKEN`.
+5. For runtime secrets, use a secret manager/orchestrator; do not bake tokens into the Dockerfile.
 
-**Một image đã chứa secret trong layer cũ không trở nên an toàn chỉ nhờ thêm `RUN rm /app/.env` ở layer sau.** Layer history có thể vẫn chứa bytes. Cần build lại từ nguồn sạch và xử lý artifact cũ.
+**An image that already contains a secret in an earlier layer does not become safe by adding `RUN rm /app/.env` in a later layer.** Layer history can still retain the bytes. You must rebuild from a clean source and remediate the old artifact.
 
-## 51. Lab checklist đánh giá kết quả thực hành
+## 51. Practice Evaluation Checklist for Your First Dockerfile
 
-Trước khi kết luận đã hiểu ba chỉ thị, tự điền bằng chứng:
+Before concluding you understand all three directives, fill in the evidence yourself:
 
-| Bằng chứng | Lệnh/phép thử | Đạt khi |
+| Evidence | Command/test | Pass condition |
 | --- | --- | --- |
-| Image build được | `docker build -t df002-demo:exec .` | Build exit 0. |
-| RUN tạo marker | `docker run --rm df002-demo:exec inspect` | `build_marker` có nội dung đúng. |
-| User không root | `inspect` output | `uid=10001` trong Linux lab. |
-| WORKDIR đúng | `inspect` output | `cwd=/app`. |
-| Exec-form entrypoint | `docker image inspect` | Python + app.py ở `Entrypoint`. |
-| CMD default | `docker run --rm df002-demo:exec` | In tên `Docker`. |
-| CMD override | `docker run ... greet --name Lan` | In tên `Lan`, không chạy default thêm. |
-| ENTRYPOINT giữ nguyên khi đổi args | `docker run ... inspect` | Chạy app.py inspect. |
-| ENTRYPOINT override | `--entrypoint /bin/sh ... -c ...` | Shell được chạy, không thêm CMD cũ. |
-| CMD-only không có EP | `docker image inspect df002-demo:cmd-only` | Defaults đúng pattern CMD-only. |
-| CMD-only override executable | `docker run ... python ... inspect` | Chạy Python inspect. |
-| Shell CMD expand env | `-e APP_NAME=RuntimeOverride` | Output có RuntimeOverride. |
-| Shell ENTRYPOINT bỏ positional args | `docker run ...shell-entry inspect` | Không chuyển thành app inspect. |
-| Stop signal tới PID 1 | `docker stop df002-signal` | Log `received-signal`/`stopped-cleanly`. |
-| Compose command override | `docker compose run --rm demo` | In tên Compose. |
-| Không còn container lab | `docker ps -a --filter name=df002-` | Không còn container ngoài dự kiến. |
+| Image builds | `docker build -t df002-demo:exec .` | Build exits 0. |
+| RUN creates marker | `docker run --rm df002-demo:exec inspect` | `build_marker` has expected content. |
+| Non-root user | `inspect` output | `uid=10001` in Linux lab. |
+| Correct WORKDIR | `inspect` output | `cwd=/app`. |
+| Exec-form entrypoint | `docker image inspect` | Python + `app.py` in `Entrypoint`. |
+| Default CMD | `docker run --rm df002-demo:exec` | Prints name `Docker`. |
+| Override CMD | `docker run ... greet --name Lan` | Prints name `Lan`, does not also run default. |
+| ENTRYPOINT preserved on arg change | `docker run ... inspect` | Runs `app.py inspect`. |
+| ENTRYPOINT override | `--entrypoint /bin/sh ... -c ...` | Shell runs, old CMD is not appended. |
+| CMD-only lacks EP | `docker image inspect df002-demo:cmd-only` | Defaults match CMD-only pattern. |
+| CMD-only executable override | `docker run ... python ... inspect` | Runs Python inspect. |
+| Shell CMD expands env | `-e APP_NAME=RuntimeOverride` | Output contains `RuntimeOverride`. |
+| Shell ENTRYPOINT ignores positional args | `docker run ...shell-entry inspect` | Does not turn into app inspect. |
+| Stop signal reaches PID 1 | `docker stop df002-signal` | Logs `received-signal`/`stopped-cleanly`. |
+| Compose command override | `docker compose run --rm demo` | Prints name `Compose`. |
+| No leftover lab containers | `docker ps -a --filter name=df002-` | No unexpected containers remain. |
 
-**Lưu ý:** Output/ID/version phụ thuộc môi trường. Bảng là tiêu chí kỳ vọng, **không phải báo cáo đã chạy lab** trong quá trình biên soạn.
+**Note:** Outputs/IDs/versions depend on the environment. This table lists expected criteria, **not a report of lab runs executed during authoring**.
 
-## 52. Bài tập biến thể
+## 52. Variant Exercises
 
-### Bài tập 1 — Đổi command mặc định
+### Exercise 1 — Change the default command
 
-Trong `Dockerfile`, đổi:
+In `Dockerfile`, change:
 
 ~~~dockerfile
 CMD ["inspect"]
 ~~~
 
-Rebuild dưới tag **mới** `df002-demo:inspect-default`, chạy `docker run --rm ...` và giải thích vì sao `ENTRYPOINT` vẫn là Python script.
+Rebuild under a **new** tag `df002-demo:inspect-default`, run `docker run --rm ...`, and explain why `ENTRYPOINT` is still the Python script.
 
-**Tiêu chí:** Không chỉnh `ENTRYPOINT`, chỉ đổi default arguments.
+**Criterion:** Do not edit `ENTRYPOINT`, only change the default arguments.
 
-### Bài tập 2 — Thay biến môi trường
+### Exercise 2 — Change the environment variable
 
-Giữ Dockerfile gốc, chạy:
+Keep the original Dockerfile and run:
 
 ~~~bash
 docker run --rm -e APP_NAME=EnvTest df002-demo:exec greet
 ~~~
 
-Giải thích vì sao tên là `EnvTest` nhưng:
+Explain why the name is `EnvTest`, yet:
 
 ~~~bash
 docker run --rm -e APP_NAME=EnvTest df002-demo:exec
 ~~~
 
-lại in tên `Docker`.
+still prints `Docker`.
 
-### Bài tập 3 — Shell expansion có chủ đích
+### Exercise 3 — Intentional shell expansion
 
-So sánh:
+Compare:
 
 ~~~dockerfile
 CMD ["echo", "$APP_NAME"]
 ~~~
 
-và:
+and:
 
 ~~~dockerfile
 CMD ["sh", "-c", "echo \"$APP_NAME\""]
 ~~~
 
-Tự dự đoán output, rồi build một image **chỉ có CMD** để tránh ENTRYPOINT của image lab thêm args ngoài ý muốn.
+Predict the output yourself, then build a **CMD-only** image so the lab image's ENTRYPOINT does not add unexpected args.
 
-### Bài tập 4 — PID 1/stop
+### Exercise 4 — PID 1/stop
 
-Chạy `df002-demo:exec wait` với container name riêng, quan sát `docker top`, dừng bằng `docker stop` rồi đọc logs. Thử phiên bản shell form **chỉ trong lab** và so sánh process tree/stop behavior; đừng biến thử nghiệm thành vòng lặp liên tục.
+Run `df002-demo:exec wait` with a dedicated container name, observe `docker top`, stop via `docker stop`, and read logs. Try a shell-form version **only in the lab** and compare the process tree/stop behavior; do not turn the test into an infinite loop.
 
-### Bài tập 5 — Truy tìm lỗi trước khi sửa Dockerfile
+### Exercise 5 — Diagnose before editing the Dockerfile
 
-Image build xong nhưng CLI báo `executable file not found`. Trước khi rebuild, thu:
+An image builds successfully, but the CLI reports `executable file not found`. Before rebuilding, collect:
 
 ~~~bash
 docker image inspect --format '{{json .Config.Entrypoint}}' IMAGE
 docker image inspect --format '{{json .Config.Cmd}}' IMAGE
 ~~~
 
-Giải thích image có ENTRYPOINT không, lệnh `docker run IMAGE ARG` đang override gì và executable còn tồn tại ở đường dẫn nào.
+Explain whether the image has an ENTRYPOINT, what `docker run IMAGE ARG` is overriding, and where the executable actually exists.
 
-## 53. Câu hỏi tự đánh giá
+## 53. Self-Assessment Questions
 
-**Câu 1.** `RUN` có chạy lại mỗi lần `docker run` không?
+**Question 1.** Does `RUN` execute again on every `docker run`?
 
-*Gợi ý:* Không; nó là build-time instruction.
+*Hint:* No; it is a build-time instruction.
 
-**Câu 2.** File do `RUN printf ... > /app/x` tạo có thể tồn tại trong image không?
+**Question 2.** Can a file created by `RUN printf ... > /app/x` persist in the image?
 
-*Gợi ý:* Có; thay đổi filesystem được snapshot vào image nếu không bị che/xóa ở step sau.
+*Hint:* Yes; filesystem changes are snapshotted into the image unless masked/deleted in a later step.
 
-**Câu 3.** `RUN cd /app` có thay working directory vĩnh viễn không?
+**Question 3.** Does `RUN cd /app` change the working directory permanently?
 
-*Gợi ý:* Không; dùng `WORKDIR`.
+*Hint:* No; use `WORKDIR`.
 
-**Câu 4.** `CMD` có thực thi khi builder gặp chỉ thị đó không?
+**Question 4.** Does `CMD` execute when the builder encounters that instruction?
 
-*Gợi ý:* Không; nó định nghĩa runtime command/defaults.
+*Hint:* No; it defines runtime command/defaults.
 
-**Câu 5.** Có thể có hai `CMD` cùng hiệu lực trong một Dockerfile stage không?
+**Question 5.** Can two `CMD` instructions both take effect in a single Dockerfile stage?
 
-*Gợi ý:* Không; chỉ cái cuối có hiệu lực.
+*Hint:* No; only the last one takes effect.
 
-**Câu 6.** Với `ENTRYPOINT ["tool"]` và `CMD ["run"]`, `docker run IMAGE test` chạy gì?
+**Question 6.** With `ENTRYPOINT ["tool"]` and `CMD ["run"]`, what does `docker run IMAGE test` run?
 
-*Gợi ý:* `tool test`, không phải `tool run test`.
+*Hint:* `tool test`, not `tool run test`.
 
-**Câu 7.** Khi không có ENTRYPOINT, `docker run IMAGE test` có nghĩa gì?
+**Question 7.** With no ENTRYPOINT, what does `docker run IMAGE test` mean?
 
-*Gợi ý:* Dùng `test` làm executable/command override CMD.
+*Hint:* Uses `test` as the executable/command overriding CMD.
 
-**Câu 8.** `docker run --entrypoint /bin/sh IMAGE -c '...'` có giữ CMD mặc định không?
+**Question 8.** Does `docker run --entrypoint /bin/sh IMAGE -c '...'` keep the default CMD?
 
-*Gợi ý:* Không; Docker clears default CMD.
+*Hint:* No; Docker clears the default CMD.
 
-**Câu 9.** Shell form `ENTRYPOINT tool run` có tự forward CMD args tới `tool` không?
+**Question 9.** Does shell-form `ENTRYPOINT tool run` automatically forward CMD args to `tool`?
 
-*Gợi ý:* Không theo cách exec-form ENTRYPOINT làm.
+*Hint:* Not the way exec-form ENTRYPOINT does.
 
-**Câu 10.** JSON array `CMD ['echo','hi']` hợp lệ không?
+**Question 10.** Is the JSON array `CMD ['echo','hi']` valid?
 
-*Gợi ý:* Không; exec form cần JSON double quotes.
+*Hint:* No; exec form requires JSON double quotes.
 
-**Câu 11.** `CMD ["echo", "$HOME"]` có shell expansion không?
+**Question 11.** Does `CMD ["echo", "$HOME"]` perform shell expansion?
 
-*Gợi ý:* Không; trừ khi chủ động gọi shell.
+*Hint:* No; unless a shell is explicitly invoked.
 
-**Câu 12.** `RUN echo "$HOME"` có thể expand `$HOME` không?
+**Question 12.** Can `RUN echo "$HOME"` expand `$HOME`?
 
-*Gợi ý:* Shell-form RUN trên Linux gọi shell.
+*Hint:* Shell-form RUN on Linux invokes a shell.
 
-**Câu 13.** Vì sao exec-form ENTRYPOINT thường tốt hơn shell form cho server dài hạn?
+**Question 13.** Why is exec-form ENTRYPOINT usually better than shell form for long-running servers?
 
-*Gợi ý:* Main process nhận signals trực tiếp và PID 1 behavior rõ hơn.
+*Hint:* The main process receives signals directly and PID 1 behavior is clearer.
 
-**Câu 14.** Dùng exec form có tự làm app graceful shutdown không?
+**Question 14.** Does using exec form automatically make an app shut down gracefully?
 
-*Gợi ý:* Không; app phải handle signals, child processes và deadlines.
+*Hint:* No; the app must handle signals, child processes, and deadlines.
 
-**Câu 15.** `--build-arg` có tự trở thành env runtime không?
+**Question 15.** Does `--build-arg` automatically become a runtime environment variable?
 
-*Gợi ý:* Không; `ARG` và `ENV` khác nhau.
+*Hint:* No; `ARG` and `ENV` are distinct.
 
-**Câu 16.** `ENV APP_NAME=Demo` có tự expand khi trong exec-form CMD chứa `"$APP_NAME"` không?
+**Question 16.** Does `ENV APP_NAME=Demo` expand `"$APP_NAME"` inside an exec-form CMD?
 
-*Gợi ý:* Không; biến tồn tại trong environment nhưng không có shell expansion.
+*Hint:* No; the variable exists in the environment, but no shell expansion occurs.
 
-**Câu 17.** `COPY app.py` lấy file từ đâu?
+**Question 17.** Where does `COPY app.py` get the file from?
 
-*Gợi ý:* Build context, sau khi áp `.dockerignore`.
+*Hint:* The build context, after applying `.dockerignore`.
 
-**Câu 18.** Tại sao `COPY . .` có rủi ro?
+**Question 18.** Why is `COPY . .` risky?
 
-*Gợi ý:* Có thể đưa secrets/cache/local files vào image.
+*Hint:* It can pull secrets/caches/local files into the image.
 
-**Câu 19.** `EXPOSE 8080` có tự tạo host port 8080 không?
+**Question 19.** Does `EXPOSE 8080` automatically create host port 8080?
 
-*Gợi ý:* Không; cần publish/mapping và thực sự có server listening.
+*Hint:* No; port publishing/mapping and an actual listening server are required.
 
-**Câu 20.** `docker compose command: null` và `command: []` giống nhau không?
+**Question 20.** Are Compose `command: null` and `command: []` the same?
 
-*Gợi ý:* Không; một cái dùng default image, cái còn lại override thành empty.
+*Hint:* No; one uses the image default, the other overrides to empty.
 
-**Câu 21.** Compose `entrypoint` non-null có tự giữ image CMD không?
+**Question 21.** Does a non-null Compose `entrypoint` automatically keep the image CMD?
 
-*Gợi ý:* Không; Compose ignores default CMD when overriding entrypoint.
+*Hint:* No; Compose ignores the default CMD when overriding entrypoint.
 
-**Câu 22.** Vì sao `docker build` lần thứ hai có thể không thực thi lại `RUN`?
+**Question 22.** Why might a second `docker build` not re-execute `RUN`?
 
-*Gợi ý:* BuildKit cache.
+*Hint:* BuildKit cache.
 
-**Câu 23.** Khi image cha có CMD và Dockerfile con đổi ENTRYPOINT, điều gì cần kiểm tra?
+**Question 23.** When a parent image has CMD and a child Dockerfile changes ENTRYPOINT, what needs to be checked?
 
-*Gợi ý:* CMD inherited có thể bị reset; đặt lại CMD ở image con.
+*Hint:* Inherited CMD may be reset; redeclare CMD in the child image.
 
-**Câu 24.** `docker image inspect .Config.Cmd` và `docker container inspect .Args` trả cùng loại dữ liệu?
+**Question 24.** Do `docker image inspect .Config.Cmd` and `docker container inspect .Args` return the same kind of data?
 
-*Gợi ý:* Không; một cái là image defaults, cái kia là args của container được tạo.
+*Hint:* No; one shows image defaults, the other shows args of the created container.
 
-## 54. Checklist đánh giá Dockerfile đầu tiên
+## 54. First Dockerfile Review Checklist
 
-- [ ] Đã chọn Docker context/Engine lab, không phải production.
-- [ ] Có source `app.py`, `Dockerfile` và `.dockerignore` trong context đúng.
-- [ ] `FROM` dùng base image tin cậy, nhận thức tag có thể mutable.
-- [ ] `WORKDIR` là path rõ ràng, không phụ thuộc `RUN cd`.
-- [ ] `COPY` chỉ đưa những files cần thiết vào image.
-- [ ] `.dockerignore` loại secrets, repository metadata và local artifacts không cần.
-- [ ] `RUN` chỉ làm build-time setup/artifact creation, không chạy server vô hạn.
-- [ ] Đã xác minh file tạo bởi RUN còn trong image sau build.
-- [ ] Hiểu BuildKit cache và không coi build success là RUN luôn thực thi lại.
-- [ ] `CMD` chỉ có một định nghĩa hiệu lực cho final stage.
-- [ ] `ENTRYPOINT`/`CMD` dùng exec form đúng JSON khi muốn rõ arguments/signals.
-- [ ] Không dùng single quotes trong JSON array.
-- [ ] Biết `docker run IMAGE args...` thay toàn bộ CMD, giữ exec ENTRYPOINT.
-- [ ] Biết `docker run --entrypoint` thay executable và clear image default CMD.
-- [ ] Phân biệt CMD-only image với ENTRYPOINT + CMD image.
-- [ ] Shell-form CMD có shell expansion; exec-form không tự expand.
-- [ ] Không dùng shell-form ENTRYPOINT khi cần pass positional arguments trực tiếp tới app.
-- [ ] Nếu bắt buộc dùng shell wrapper, cân nhắc `exec "$@"` và signal handling.
-- [ ] Process dài hạn có graceful shutdown/stop timeout phù hợp.
-- [ ] Có thể đọc `docker image inspect` và `docker container inspect` để xác minh cấu hình.
-- [ ] Hiểu `ENV` và `ARG` khác nhau về runtime persistence.
-- [ ] Không chứa token/credentials trong `ARG`, `ENV`, build logs và image layers.
-- [ ] App chạy non-root khi có thể, files/path có permissions đúng.
-- [ ] Không nhầm `EXPOSE` với host port publishing.
-- [ ] Compose `command`/`entrypoint` overrides được test và đọc qua `docker compose config`.
-- [ ] Không nhầm `null` với `[]` trong Compose command/entrypoint.
-- [ ] Đã thử ít nhất một mode default, một CMD override và một ENTRYPOINT override.
-- [ ] Đã thử `docker stop` trên process demo và đọc logs/exit code.
-- [ ] Không tạo named volumes, published ports hoặc Docker socket mounts không cần thiết cho lab.
-- [ ] Đã kiểm tra image/user/working directory qua metadata.
-- [ ] Những ví dụ anti-pattern không bị áp lên production.
-- [ ] Cleanup theo chính xác tên containers/images lab, không dùng prune toàn cục.
-- [ ] Nếu Dockerfile thay đổi sau build, đã rebuild image tag/version đúng trước khi test.
-- [ ] Test output được ghi là kết quả **thực đã chạy** hoặc kỳ vọng; không trộn lẫn.
+- [ ] Selected a lab Docker context/Engine, not production.
+- [ ] Source `app.py`, `Dockerfile`, and `.dockerignore` exist in the proper context.
+- [ ] `FROM` uses a trusted base image, recognizing tags can be mutable.
+- [ ] `WORKDIR` is an explicit path, not dependent on `RUN cd`.
+- [ ] `COPY` brings only necessary files into the image.
+- [ ] `.dockerignore` excludes secrets, repository metadata, and unnecessary local artifacts.
+- [ ] `RUN` only performs build-time setup/artifact creation, not infinite server processes.
+- [ ] Verified files created by RUN remain in the image after build.
+- [ ] Understands BuildKit cache and does not assume build success means RUN re-executed.
+- [ ] `CMD` has only one effective definition for the final stage.
+- [ ] `ENTRYPOINT`/`CMD` use valid JSON exec form when clear arguments/signals are desired.
+- [ ] No single quotes used inside JSON arrays.
+- [ ] Knows `docker run IMAGE args...` replaces entire CMD while keeping exec ENTRYPOINT.
+- [ ] Knows `docker run --entrypoint` replaces the executable and clears image default CMD.
+- [ ] Distinguishes a CMD-only image from an ENTRYPOINT + CMD image.
+- [ ] Shell-form CMD performs shell expansion; exec form does not auto-expand.
+- [ ] Does not use shell-form ENTRYPOINT when passing positional arguments directly to the app.
+- [ ] If a shell wrapper is required, considers `exec "$@"` and signal handling.
+- [ ] Long-running processes have proper graceful shutdown/stop timeouts.
+- [ ] Can read `docker image inspect` and `docker container inspect` to verify config.
+- [ ] Understands `ENV` and `ARG` differ in runtime persistence.
+- [ ] No tokens/credentials in `ARG`, `ENV`, build logs, or image layers.
+- [ ] App runs non-root when feasible; files/paths have proper permissions.
+- [ ] Does not confuse `EXPOSE` with host port publishing.
+- [ ] Compose `command`/`entrypoint` overrides tested and inspected via `docker compose config`.
+- [ ] Does not confuse `null` with `[]` in Compose command/entrypoint.
+- [ ] Tested at least one default mode, one CMD override, and one ENTRYPOINT override.
+- [ ] Tested `docker stop` on the demo process and read logs/exit code.
+- [ ] Created no unnecessary named volumes, published ports, or Docker socket mounts for the lab.
+- [ ] Checked image/user/working directory via metadata.
+- [ ] Anti-pattern examples are not applied to production.
+- [ ] Cleanup targets exact lab container/image names; no global prune used.
+- [ ] If Dockerfile changed after build, rebuilt the right image tag/version before testing.
+- [ ] Test outputs are recorded as **actually executed** or expected; not mixed together.
 
-## 55. Dọn tất cả tài nguyên lab đúng phạm vi
+## 55. Cleaning Up All Lab Resources Within Scope
 
-### Bước 1 — xác nhận ownership trước khi xóa
+### Step 1 — verify ownership before deletion
 
 ~~~bash
 docker ps -a --filter name=df002-
 docker image ls df002-demo
 ~~~
 
-Nếu `df002-signal` hoặc `df002-one-shot` chưa được dọn trong các lab trước, xác minh chúng thuộc bài rồi dùng `docker stop`/`docker rm` theo trạng thái, **không dùng `-f` hoặc xóa container không rõ owner**.
+If `df002-signal` or `df002-one-shot` were not cleaned up in earlier steps, verify they belong to the lesson and use `docker stop`/`docker rm` per their state; **do not use `-f` or delete containers with unclear owners**.
 
-### Bước 2 — dọn Compose project thử nghiệm
+### Step 2 — clean up the test Compose project
 
-Trong thư mục `dockerfile-002-lab`:
+Inside `dockerfile-002-lab`:
 
 ~~~bash
 docker compose ps -a
 docker compose down
 ~~~
 
-Không chạy `docker compose down -v`; lab không cần volume, nhưng nên giữ thói quen tránh thao tác xóa dữ liệu nếu cấu hình đã được sửa.
+Do not run `docker compose down -v`; the lab needs no volumes, and it is good habit to avoid data-deletion operations in case config was modified.
 
-### Bước 3 — dọn các image tags do lab tạo
+### Step 3 — clean up image tags created by the lab
 
-Nếu chắc chắn đây là những tags do bạn vừa tạo và không container nào còn dùng:
+If certain these are the tags you just created and no containers still reference them:
 
 ~~~bash
 docker image rm \
@@ -1882,50 +1882,50 @@ docker image rm \
   df002-demo:shell-entry
 ~~~
 
-Nếu bạn tự tạo thêm `df002-demo:inspect-default` hoặc `:versioned` cho bài biến thể, chỉ xóa tag đó **sau khi xác minh ownership**.
+If you created extra tags `df002-demo:inspect-default` or `:versioned` for the variant exercises, delete those tags **only after verifying ownership**.
 
-**Không dùng** `docker image prune -a`, `docker system prune --volumes` hay xóa Docker data-root trực tiếp. Image `python:3.12-alpine` có thể được project khác sử dụng; không tự xóa nó.
+**Do not run** `docker image prune -a`, `docker system prune --volumes`, or delete the Docker data-root directly. The `python:3.12-alpine` image may be used by other projects; do not delete it arbitrarily.
 
-### Bước 4 — kiểm tra sau cleanup
+### Step 4 — verify after cleanup
 
 ~~~bash
 docker ps -a --filter name=df002-
 docker image ls df002-demo
 ~~~
 
-Những file `app.py`, `Dockerfile*`, `compose.yaml` và `.dockerignore` là **file học viên tạo trong thư mục lab**; chỉ tự xóa thư mục này nếu nó còn đúng nội dung lab và không có files quan trọng.
+The `app.py`, `Dockerfile*`, `compose.yaml`, and `.dockerignore` files are **learner-created files in the lab directory**; only delete this directory yourself if it contains solely lab contents and no important files.
 
-## 56. Tổng kết
+## 56. Summary
 
-Một Dockerfile đầu tiên đáng tin cậy không chỉ là file “build được image”, mà phải khiến người học hiểu **thời điểm nào lệnh được thực thi** và **lệnh nào sẽ trở thành main process**.
+A reliable first Dockerfile is not just a file that "builds an image," but one that makes clear **when each instruction executes** and **which command becomes the main process**.
 
-**`RUN` thực thi trong build** và lưu filesystem changes, nên phù hợp chuẩn bị artifacts/cài dependencies. **`CMD` ghi default command hoặc args của image** và được override bằng command/arguments sau tên image trong `docker run`. **`ENTRYPOINT` ghi chương trình chính**; khi dùng exec form với CMD exec form, Docker kết hợp executable + default args, còn `--entrypoint` có thể thay executable và xóa default CMD.
+**`RUN` executes during build** and saves filesystem changes, making it suitable for preparing artifacts/installing dependencies. **`CMD` records the image's default command or args** and is overridden by commands/arguments after the image name in `docker run`. **`ENTRYPOINT` records the main program**; when used in exec form with an exec-form CMD, Docker combines executable + default args, whereas `--entrypoint` replaces the executable and clears the default CMD.
 
-**Exec form và shell form không chỉ là khác cách viết.** Shell form có expansion/pipes nhưng có thể gây hành vi bất ngờ với arguments và PID 1. Exec form rõ hơn cho ứng dụng dài hạn và thuận tiện để kiểm soát graceful shutdown; ứng dụng vẫn phải xử lý signals đúng.
+**Exec form and shell form are not merely stylistic differences.** Shell form supports expansion/pipes but can cause unexpected behavior with arguments and PID 1. Exec form is clearer for long-running applications and convenient for controlling graceful shutdown; the application still needs to handle signals properly.
 
-Lab với Python và bốn biến thể image giúp tự kiểm chứng bằng `docker build`, `docker run`, `docker image inspect`, `docker container inspect` và `docker stop`. Những thao tác đó tạo nền tảng để tiến tới Docker Compose, BuildKit, multi-stage builds, bảo mật image và triển khai/khôi phục an toàn.
+The Python lab and four image variants let you self-verify using `docker build`, `docker run`, `docker image inspect`, `docker container inspect`, and `docker stop`. These practices form the foundation for moving into Docker Compose, BuildKit, multi-stage builds, image security, and safe deployment/recovery.
 
-**Chuỗi thực hành cần nhớ:** **viết Dockerfile → build image → inspect defaults → run mặc định → override CMD → override ENTRYPOINT → quan sát PID 1/signals → so sánh shell/exec → thử Compose → cleanup**.
+**Practice sequence to remember:** **write Dockerfile → build image → inspect defaults → run default → override CMD → override ENTRYPOINT → observe PID 1/signals → compare shell/exec → test Compose → cleanup**.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `RUN`, `CMD`, `ENTRYPOINT`, shell/exec forms và bảng kết hợp.
-- [Docker Docs — Dockerfile overview](https://docs.docker.com/build/concepts/dockerfile/): `FROM`, `WORKDIR`, `COPY`, `RUN`, `CMD` và build context.
-- [Docker Learn — Write your first Dockerfile](https://docs.docker.com/learn/content/write-your-first-dockerfile/): quy trình Dockerfile đầu tiên, build/run và kiểm tra command defaults.
-- [Docker Docs — Overriding container defaults](https://docs.docker.com/get-started/docker-concepts/running-containers/overriding-container-defaults/): thay `CMD`/`ENTRYPOINT` khi chạy container hoặc Compose.
+- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `RUN`, `CMD`, `ENTRYPOINT`, shell/exec forms, and combination matrix.
+- [Docker Docs — Dockerfile overview](https://docs.docker.com/build/concepts/dockerfile/): `FROM`, `WORKDIR`, `COPY`, `RUN`, `CMD`, and build context.
+- [Docker Learn — Write your first Dockerfile](https://docs.docker.com/learn/content/write-your-first-dockerfile/): first Dockerfile workflow, build/run, and checking command defaults.
+- [Docker Docs — Overriding container defaults](https://docs.docker.com/get-started/docker-concepts/running-containers/overriding-container-defaults/): overriding `CMD`/`ENTRYPOINT` at container run or in Compose.
 - [Docker CLI — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `[COMMAND] [ARG...]`, `--entrypoint`, `--env`, `--rm`.
-- [Docker Docs — Running containers](https://docs.docker.com/engine/containers/run/): default entrypoint và lưu ý `--entrypoint` clears image CMD.
-- [Docker CLI — docker image inspect](https://docs.docker.com/reference/cli/docker/image/inspect/): `Config.Entrypoint`, `Config.Cmd`, `Config.WorkingDir` và `Config.User`.
-- [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): runtime `Path`, `Args`, `State` và config.
-- [Docker CLI — docker image history](https://docs.docker.com/reference/cli/docker/image/history/): build history và các layer metadata.
-- [Docker CLI — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signals, timeouts và container lifecycle.
-- [Docker Docs — Build variables](https://docs.docker.com/build/building/variables/): `ARG`/`ENV`, persistence và bảo mật.
-- [Docker Docs — Docker build cache](https://docs.docker.com/build/cache/): cache behavior và quản lý build layers.
-- [Docker Docs — Build context](https://docs.docker.com/build/concepts/context/): build context, `.dockerignore` và nguồn của `COPY`.
-- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): BuildKit secret mounts thay vì `ARG`/`ENV`.
-- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): phân biệt artifacts ở build stage và final runtime image.
-- [Docker Build Check — JSON args recommended](https://docs.docker.com/reference/build-checks/json-args-recommended/): rủi ro signals từ shell-form CMD/ENTRYPOINT.
-- [Docker Compose Specification — Container spec command and entrypoint](https://docs.docker.com/reference/compose-file/container-spec/): `command`, `entrypoint`, `null` và empty overrides.
-- [Docker Compose Specification — Merge](https://docs.docker.com/reference/compose-file/merge/): `command`/`entrypoint` bị override khi merge Compose files.
+- [Docker Docs — Running containers](https://docs.docker.com/engine/containers/run/): default entrypoint and noting `--entrypoint` clears image CMD.
+- [Docker CLI — docker image inspect](https://docs.docker.com/reference/cli/docker/image/inspect/): `Config.Entrypoint`, `Config.Cmd`, `Config.WorkingDir`, and `Config.User`.
+- [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): runtime `Path`, `Args`, `State`, and config.
+- [Docker CLI — docker image history](https://docs.docker.com/reference/cli/docker/image/history/): build history and layer metadata.
+- [Docker CLI — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signals, timeouts, and container lifecycle.
+- [Docker Docs — Build variables](https://docs.docker.com/build/building/variables/): `ARG`/`ENV`, persistence, and security.
+- [Docker Docs — Docker build cache](https://docs.docker.com/build/cache/): cache behavior and managing build layers.
+- [Docker Docs — Build context](https://docs.docker.com/build/concepts/context/): build context, `.dockerignore`, and `COPY` sources.
+- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): BuildKit secret mounts instead of `ARG`/`ENV`.
+- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): separating build-stage artifacts from the final runtime image.
+- [Docker Build Check — JSON args recommended](https://docs.docker.com/reference/build-checks/json-args-recommended/): signal risks from shell-form CMD/ENTRYPOINT.
+- [Docker Compose Specification — Container spec command and entrypoint](https://docs.docker.com/reference/compose-file/container-spec/): `command`, `entrypoint`, `null`, and empty overrides.
+- [Docker Compose Specification — Merge](https://docs.docker.com/reference/compose-file/merge/): `command`/`entrypoint` overrides when merging Compose files.
 - [Docker CLI — docker compose run](https://docs.docker.com/reference/cli/docker/compose/run/): one-off service run/command overrides.
-- [Docker CLI — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): kiểm tra Compose model sau merge và interpolation.
+- [Docker CLI — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): checking the Compose model after merge and interpolation.

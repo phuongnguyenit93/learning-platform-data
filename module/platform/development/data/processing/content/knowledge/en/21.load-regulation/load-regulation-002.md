@@ -1,69 +1,69 @@
-# Hàng đợi có giới hạn và chính sách khi đầy
+# Bounded Queues and Full-Queue Policies
 
-Trong một pipeline **DATA_PROCESSING**, nguồn dữ liệu có thể tạo ra bản ghi nhanh hơn khả năng chuẩn hóa, lọc, biến đổi, join, gom nhóm, tổng hợp hoặc ghi kết quả. Nếu cứ tiếp nhận mọi bản ghi vào bộ nhớ, hàng đợi sẽ lớn dần, độ trễ tăng, JVM phải dành nhiều thời gian cho GC, rồi có thể gặp `OutOfMemoryError`. Khi đó một vấn đề tốc độ ban đầu có thể biến thành **mất dữ liệu, xử lý trùng hoặc checkpoint sai** sau khi hệ thống khởi động lại.
+In a **DATA_PROCESSING** pipeline, data sources can produce records faster than downstream stages can normalize, filter, transform, join, group, aggregate, or write results. If every record is accepted into memory unconditionally, queues grow, latency climbs, the JVM spends excessive time in GC, and `OutOfMemoryError` can occur. An initial speed mismatch can then escalate into **data loss, duplicate processing, or corrupted checkpoints** after a restart.
 
-**Hàng đợi có giới hạn** (*bounded queue*) đặt một mức chứa tối đa cho các phần việc đang chờ. Nhưng bản thân dung lượng không quyết định điều gì xảy ra khi hàng đợi **đã đầy**. Một hệ thống có thể chặn producer, chờ có giới hạn, từ chối nhận, giảm tốc upstream, đẩy sang kho bền vững, gộp thay thế những bản cập nhật cũ hoặc bỏ bớt dữ liệu không bắt buộc — mỗi lựa chọn có **hệ quả nghiệp vụ khác nhau**.
+A **bounded queue** sets a maximum capacity for pending work items. However, capacity alone does not decide what happens once the queue is **full**. A system may block the producer, wait with a timeout, reject intake, slow down upstream, spill to durable storage, coalesce older updates, or shed non-essential data — each choice carries **different business consequences**.
 
-Bài thuộc chương **Điều tiết tải** này giải thích cách thiết kế hàng đợi, lựa chọn chính sách khi đầy, kiểm soát dòng vào và bảo toàn kết quả xử lý bằng **Java Collections, Java 17, Stream API**, trong **batch, micro-batch, streaming và môi trường phân tán**. Trọng tâm là giữ đúng các hợp đồng về bản ghi, thứ tự, trạng thái, cửa sổ thời gian, lỗi, replay, backpressure và checkpoint — không chỉ ngăn ứng dụng hết RAM.
+This lesson in the **Load Regulation** chapter explains how to design queues, choose full-queue policies, control ingress flow, and preserve processing correctness using **Java Collections, Java 17, and the Stream API** across **batch, micro-batch, streaming, and distributed environments**. The focus is upholding contracts for records, ordering, state, time windows, failures, replay, backpressure, and checkpoints — not merely preventing the application from running out of RAM.
 
-## 1. Hàng đợi là ranh giới giữa hai tốc độ
+## 1. A Queue Is the Boundary Between Two Speeds
 
-Một pipeline có thể được nhìn như sau:
+A pipeline can be viewed as follows:
 
 ~~~mermaid
 flowchart LR
-    A[Nguồn / producer] --> B[Validate và admission]
+    A[Source / producer] --> B[Validate and admission]
     B --> C[Bounded queue]
     C --> D[Workers: transform / join / aggregate]
     D --> E[Sink / database]
-    C -- đầy --> F{Chính sách}
-    F --> G[Chờ / giảm tốc nguồn]
-    F --> H[Từ chối có tín hiệu]
+    C -- full --> F{Policy}
+    F --> G[Wait / slow down source]
+    F --> H[Reject with signal]
     F --> I[Spill / durable backlog]
-    F --> J[Coalesce / drop theo hợp đồng]
+    F --> J[Coalesce / drop per contract]
 ~~~
 
-Hàng đợi là vùng đệm giữa **tốc độ vào** và **tốc độ phục vụ**. Giả sử:
+A queue acts as a buffer between **arrival rate** and **service rate**. Suppose:
 
-- Producer đưa vào trung bình `1.200 bản ghi/giây`.
-- Các worker và sink cùng nhau hoàn thành bền vững tối đa `1.000 bản ghi/giây`.
-- Hàng đợi chứa tối đa `5.000 bản ghi`.
+- The producer feeds an average of `1,200 records/second`.
+- Workers and the sink together sustainably complete at most `1,000 records/second`.
+- The queue holds at most `5,000 records`.
 
-Nếu tốc độ duy trì ổn định và hàng đợi ban đầu rỗng, mức tăng xấp xỉ:
+If rates remain steady and the queue starts empty, growth is approximately:
 
 ~~~text
 backlogGrowth = arrivalRate - sustainableServiceRate
-              = 1.200 - 1.000
-              = 200 bản ghi/giây
+              = 1,200 - 1,000
+              = 200 records/second
 
 timeUntilFull ≈ queueCapacity / backlogGrowth
-              = 5.000 / 200
-              = 25 giây
+              = 5,000 / 200
+              = 25 seconds
 ~~~
 
-Đây là **ước lượng khi tốc độ không đổi**, không phải SLA. Trong thực tế bản ghi có kích thước khác nhau, xử lý có độ trễ biến thiên, sink có thể tắc từng đợt và nhiều worker tranh chấp tài nguyên. Nếu nguồn cứ chạy nhanh hơn năng lực đầu-cuối trong thời gian dài, **không có kích thước hàng đợi hữu hạn nào tự khắc phục được sự mất cân bằng**.
+This is a **constant-rate estimate**, not an SLA. In practice, record sizes vary, processing latency fluctuates, sinks may stall intermittently, and multiple workers contend for resources. If the source continuously outpaces end-to-end capacity over long periods, **no finite queue size can fix the imbalance on its own**.
 
-**Mục tiêu đúng:** cho pipeline chịu được các **đỉnh tải ngắn hạn** trong ngân sách tài nguyên, đồng thời đưa ra phản ứng minh bạch nếu quá tải kéo dài.
+**Right goal:** let the pipeline absorb **short load spikes** within a resource budget while providing a transparent response during sustained overload.
 
-## 2. Phân biệt bounded queue, backpressure và load shedding
+## 2. Distinguishing Bounded Queue, Backpressure, and Load Shedding
 
-Ba khái niệm liên quan nhưng không đồng nhất.
+These three concepts are related but not identical.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| **Bounded queue** | Được giữ bao nhiêu phần việc đang chờ? | Chứa nhiều nhất 2.000 event |
-| **Backpressure** | Làm sao báo phía tạo dữ liệu giảm/dừng tốc độ? | Không cấp thêm demand; tạm dừng poll; blocking offer |
-| **Load shedding** | Dữ liệu nào được phép **không xử lý** khi không đủ năng lực? | Bỏ mẫu telemetry không bắt buộc theo chính sách |
-| **Admission control** | Có chấp nhận phần việc ngay từ đầu không? | Từ chối yêu cầu mới với tín hiệu retry |
-| **Rate limiting** | Giới hạn tốc độ đầu vào bằng cách nào? | Token bucket 800 request/giây |
-| **Bulkhead/concurrency limit** | Có bao nhiêu tác vụ chạy đồng thời? | Tối đa 16 lookup cùng lúc |
-| **Durable buffering** | Phần việc đã nhận có sống qua crash không? | Log/queue bền vững với retention |
+| **Bounded queue** | How many pending work items may be held? | Hold at most 2,000 events |
+| **Backpressure** | How do we tell the data producer to slow down or stop? | Grant no extra demand; pause polling; blocking offer |
+| **Load shedding** | Which data may be **skipped** when capacity is insufficient? | Drop non-mandatory telemetry samples per policy |
+| **Admission control** | Should a work item be accepted in the first place? | Reject new requests with a retry signal |
+| **Rate limiting** | How is the input rate capped? | Token bucket at 800 requests/second |
+| **Bulkhead / concurrency limit** | How many tasks run simultaneously? | At most 16 concurrent lookups |
+| **Durable buffering** | Do accepted items survive a crash? | Durable log/queue with retention |
 
-Một queue có capacity = 2.000 giúp tránh giữ 10 triệu phần tử **trong queue đó**, nhưng không tạo backpressure nếu producer tiếp tục nhân hàng nghìn `CompletableFuture` ở nơi khác. Tương tự, một queue bounded ở consumer **không giới hạn** buffer của HTTP client, broker fetch cache, retry queue, staging results hay output buffers.
+A queue with capacity = 2,000 prevents holding 10 million elements **inside that queue**, yet does not create backpressure if the producer keeps spawning thousands of `CompletableFuture`s elsewhere. Likewise, a bounded queue on the consumer **does not bound** HTTP client buffers, broker fetch caches, retry queues, staging results, or output buffers.
 
-### Bounded ở đâu?
+### Bounded Where?
 
-Một pipeline có thể có nhiều điểm phát sinh backlog:
+A pipeline can accumulate backlog at multiple points:
 
 ~~~text
 Broker/log
@@ -76,38 +76,38 @@ Broker/log
   -> retry/DLQ backlog
 ~~~
 
-Giới hạn một queue nhưng để các tầng còn lại tăng không giới hạn chỉ **dời vấn đề bộ nhớ** sang vị trí khác. Cần xác định toàn bộ số bản ghi/byte đang **chờ**, **đang chạy**, **đang retry** và **đã commit**.
+Bounding one queue while leaving other layers unbounded merely **relocates the memory problem** elsewhere. You must account for all records/bytes that are **waiting**, **in-flight**, **retrying**, and **committed**.
 
-## 3. Hàng đợi đầy là điều kiện dự kiến, không phải ngoại lệ hiếm
+## 3. A Full Queue Is an Expected Condition, Not a Rare Exception
 
-Ngay cả khi năng lực trung bình của consumer lớn hơn tốc độ producer, một spike ngắn vẫn có thể làm đầy queue.
+Even when average consumer capacity exceeds producer speed, a brief spike can still fill a queue.
 
-Ví dụ worker bình thường xử lý 1.000 events/s, nhưng sink dừng 10 giây vì failover; trong khoảng đó producer vẫn đưa tới 800 events/s. Nếu không còn output nào hoàn tất thì backlog tăng khoảng 8.000 events. Một queue 5.000 không chứa đủ toàn bộ spike.
+For instance, workers normally process 1,000 events/s, but the sink pauses for 10 seconds during failover while the producer continues sending 800 events/s. With no outputs completing, the backlog grows by roughly 8,000 events. A 5,000-slot queue cannot hold the entire spike.
 
-Đưa ra **chính sách khi đầy** trước khi triển khai:
+Define the **full-queue policy** before implementation:
 
-1. Producer có thể **chờ** bao lâu?
-2. Có phải trả kết quả ngay cho upstream không?
-3. Nguồn có thể **replay** dữ liệu chưa nhận không?
-4. Bản ghi có được **bỏ/gộp** mà không vi phạm hợp đồng?
-5. Khi từ chối, upstream có nhận được tín hiệu **rõ ràng và đủ thông tin để retry** không?
-6. Khi xử lý lỗi, có làm nghẽn những bản ghi/khóa khác không?
-7. Khi queue có chỗ trống lại, consumer có an toàn để tiếp tục từ checkpoint không?
+1. How long can the producer **wait**?
+2. Must a response be returned immediately to upstream?
+3. Can the source **replay** unadmitted data?
+4. Can records be **dropped or coalesced** without violating the contract?
+5. Upon rejection, does upstream receive a signal that is **clear and informative enough to retry**?
+6. When handling errors, does it block other records or keys?
+7. When queue space frees up again, is the consumer safe to resume from a checkpoint?
 
-Một chính sách là **thành phần của tính đúng dữ liệu**, không đơn thuần là tuning JVM.
+A policy is **part of data correctness**, not merely JVM tuning.
 
-## 4. Kích thước queue theo số phần tử không phải giới hạn bộ nhớ theo byte
+## 4. Queue Size by Element Count Is Not a Memory Limit in Bytes
 
-Java `ArrayBlockingQueue<>(1000)` cho biết số **tham chiếu phần tử** tối đa trong queue. Nó **không** cam kết mỗi phần tử chiếm cùng lượng RAM.
+Java's `ArrayBlockingQueue<>(1000)` specifies the maximum number of **element references** in the queue. It does **not** guarantee every element uses the same amount of RAM.
 
-Ví dụ:
+For example:
 
-- 1.000 message nhỏ, mỗi payload khoảng 200 byte: dữ liệu thô khoảng 200 KB.
-- 1.000 message lớn, mỗi payload khoảng 1 MiB: dữ liệu thô khoảng 1 GiB.
-- DTO chứa String, List, JSON tree, tham chiếu tới object gốc và metadata có thể làm heap thực tế lớn hơn payload thô.
-- Một phần tử duy nhất có thể giữ một Map chứa hàng triệu entry; `size()==1` không có nghĩa dùng ít bộ nhớ.
+- 1,000 small messages, ~200 bytes payload each: ~200 KB raw data.
+- 1,000 large messages, ~1 MiB payload each: ~1 GiB raw data.
+- DTOs holding Strings, Lists, JSON trees, references to original objects, and metadata can make actual heap usage exceed raw payload size.
+- A single element could hold a Map with millions of entries; `size()==1` does not mean low memory usage.
 
-Mô hình ước lượng:
+Estimation model:
 
 ~~~text
 queueMemory ≈ sum(retainedBytes(element_i))
@@ -120,96 +120,96 @@ processMemory ≈ queueMemory
                 + runtimeAndGCMargin
 ~~~
 
-Nếu nghiệp vụ có payload biến thiên mạnh, nên có **giới hạn số bản ghi lẫn số byte**. Ví dụ dùng budget theo byte với semaphore/weighted permits hoặc một bộ điều phối có khả năng quản lý memory footprint; phải định nghĩa quy tắc khi kích thước một record **lớn hơn toàn bộ budget**.
+If payload sizes vary widely, enforce **both record count and byte limits**. For instance, use a byte budget with semaphores/weighted permits or a coordinator tracking memory footprint; define rules for when a single record **exceeds the entire budget**.
 
-### Không giữ raw payload khi không cần
+### Do Not Retain Raw Payloads Unnecessarily
 
-Sau khi validate/normalize, có thể lưu một DTO nhỏ trong queue thay vì cả JSON tree, file attachment hoặc reference tới buffer mạng. Nhưng đừng xóa trường gốc cần cho audit hoặc correction trước khi đã lưu an toàn ở nơi khác.
+After validation/normalization, store a compact DTO in the queue instead of keeping the whole JSON tree, file attachment, or network buffer reference. However, do not discard original fields needed for audit or correction before safely persisting them elsewhere.
 
-Một bounded queue giúp giảm áp lực bộ nhớ chỉ khi dữ liệu giữ trong queue và **mọi biến liên quan** đều có vòng đời rõ ràng.
+A bounded queue reduces memory pressure only when the data kept in the queue and **all related references** have clear lifecycles.
 
-## 5. Tính queue capacity: đỉnh tải, độ trễ và độ bền
+## 5. Sizing Queue Capacity: Spikes, Latency, and Durability
 
-Gọi:
+Let:
 
-- `λ`: tốc độ đến được **chấp nhận** vào hệ thống (records/s).
-- `μ`: tốc độ xử lý **thành công tới điểm hoàn tất theo hợp đồng** (records/s).
-- `B`: độ dài queue, không tính in-flight nếu báo riêng.
-- `C`: dung lượng tối đa.
-- `T`: thời gian một đỉnh tải hoặc một sự cố sink kéo dài.
+- `λ`: arrival rate **admitted** into the system (records/s).
+- `μ`: rate of processing **successfully to contractual completion** (records/s).
+- `B`: queue length, excluding in-flight items if reported separately.
+- `C`: maximum capacity.
+- `T`: duration of a load spike or sink outage.
 
-Với tốc độ gần hằng số và `λ > μ`, backlog tăng xấp xỉ `(λ-μ)T`, tới khi đạt capacity. Để chịu một spike dài `T`, cần xét:
+With nearly constant rates and `λ > μ`, the backlog grows by roughly `(λ-μ)T` until reaching capacity. To absorb a spike of duration `T`, consider:
 
 ~~~text
 requiredFreeSlots ≳ max(0, λ - μ) × T + safetyMargin
 ~~~
 
-Đây là **ước lượng sơ bộ**. Cần tính peak/burst, phân phối kích thước, retry, latency và throughput thực. Nếu queue ban đầu đã chứa nhiều record, dùng **capacity còn trống**, không dùng toàn bộ `C`.
+This is a **rough estimate**. Account for peaks/bursts, size distribution, retries, latency, and actual throughput. If the queue already holds records initially, use **remaining free capacity**, not total `C`.
 
 ### Little's Law
 
-Ở **trạng thái ổn định**, nếu xác định rõ phạm vi hệ thống và các giả định tương ứng:
+In a **steady-state system**, given clearly defined boundaries and matching assumptions:
 
 ~~~text
 L = λ × W
 ~~~
 
-Trong đó `L` là số công việc trung bình **trong phạm vi đo**, `λ` là throughput hoàn tất ổn định và `W` là thời gian trung bình một công việc ở trong phạm vi đó.
+where `L` is the average number of work items **within the measured boundary**, `λ` is steady completion throughput, and `W` is the average time a work item stays within that boundary.
 
-Ví dụ throughput ổn định 800 records/s và thời gian một record **chờ trong queue** trung bình 0,2 giây thì queue length trung bình xấp xỉ 160 records. Nếu `W` bao gồm cả xử lý in-flight thì `L` phải bao gồm in-flight, không chỉ queue.
+For example, steady throughput of 800 records/s with an average **queue wait time** of 0.2 seconds yields an average queue length of roughly 160 records. If `W` includes in-flight processing, `L` must also include in-flight items, not just the queue.
 
-**Không áp dụng máy móc Little's Law cho hàng đợi đang tăng mãi vì quá tải.** Khi nguồn nhiều hơn năng lực xử lý kéo dài, hệ thống không ở trạng thái ổn định thích hợp để suy queue size từ thời gian chờ trung bình.
+**Do not mechanically apply Little's Law to a queue growing endlessly from overload.** When input exceeds capacity over long periods, the system is not in a steady state suitable for inferring queue size from average wait times.
 
-### Capacity không bảo đảm latency
+### Capacity Does Not Guarantee Latency
 
-Một queue rất lớn có thể làm request **không bị từ chối ngay**, nhưng phải chờ hàng phút hoặc hàng giờ. Nếu nghiệp vụ yêu cầu phản hồi trong 2 giây, để message chờ 10 phút rồi xử lý vẫn vi phạm SLA. Cần giới hạn **queue wait time / deadline** bên cạnh capacity.
+A huge queue may prevent requests from **being rejected immediately**, yet force them to wait minutes or hours. If the business requires a 2-second response, letting messages wait 10 minutes before processing still violates the SLA. Bound **queue wait time / deadline** alongside capacity.
 
-## 6. Các chính sách khi queue đầy
+## 6. Policies When the Queue Is Full
 
-| Chính sách | Cách hoạt động | Phù hợp khi | Rủi ro/cảnh báo |
+| Policy | How It Works | Best Suited When | Risks / Caveats |
 |---|---|---|---|
-| **Block vô hạn** | Producer chờ đến khi có chỗ | Nguồn có thể bị chặn an toàn | Deadlock, giữ connection/thread vô hạn |
-| **Block có timeout** | Chờ tối đa khoảng đã định | Cho phép hấp thu burst ngắn | Khi hết giờ vẫn phải quyết định reject/retry |
-| **Reject/fail fast** | Từ chối ngay và trả tín hiệu | Upstream retry/durable log, deadline ngắn | Nếu upstream coi là ACK thì mất dữ liệu |
-| **Retry later / pause** | Không lấy thêm hoặc không ACK nguồn | Broker/stream có thể replay | Backlog ngoài hệ tăng, retention cần đủ |
-| **Caller-runs** | Thread submit tự thực hiện task | Có thể làm chậm upstream | Không phù hợp mọi thread; khi executor shutdown có thể bỏ task |
-| **Drop newest** | Loại phần việc mới đến | Telemetry best effort có thỏa thuận | Mất event, sai count/window nếu nghiệp vụ cần đủ |
-| **Drop oldest** | Đuổi phần tử cũ để nhận mới | Trạng thái hiển thị chỉ cần mới nhất | Phá thứ tự, mất delta hoặc tác vụ chưa ACK |
-| **Coalesce by key** | Gộp/cập nhật phần việc cùng key | Full-state snapshot latest-value | Không hợp lệ với delta/events cần giữ đủ |
-| **Sampling** | Chọn một phần dữ liệu theo chính sách | Observability/analytics chấp nhận sai số | Kết quả không còn exact, cần metadata sampling |
-| **Spill/durable queue** | Ghi phần việc chờ vào disk/log | Muốn không mất và có đủ storage | I/O, retention, commit và replay phức tạp |
-| **Shed theo ưu tiên** | Bảo vệ dòng critical, giảm dòng ít quan trọng | Nhiều lớp SLA rõ ràng | Starvation, fairness và audit phần bị bỏ |
+| **Unbounded block** | Producer waits until space frees up | Source can be paused safely | Deadlock, holding connections/threads indefinitely |
+| **Timed block** | Wait up to a configured duration | Short bursts are acceptable to absorb | Must still decide reject/retry upon timeout |
+| **Reject / fail fast** | Reject immediately and return signal | Upstream retry/durable log, tight deadlines | Data loss if upstream treats rejection as ACK |
+| **Retry later / pause** | Stop fetching or do not ACK source | Broker/stream supports replay | External backlog grows; retention must suffice |
+| **Caller-runs** | Submitting thread executes the task itself | Slowing down upstream is viable | Unsafe for some threads; executor shutdown may drop tasks |
+| **Drop newest** | Discard incoming item | Best-effort telemetry under agreement | Event loss, skewed counts/windows if completeness required |
+| **Drop oldest** | Evict oldest queued item for new one | Display state needing latest only | Breaks order, loses deltas or unACKed tasks |
+| **Coalesce by key** | Merge/replace queued items with same key | Latest-value full-state snapshots | Invalid for deltas/events needing full retention |
+| **Sampling** | Keep a subset per policy | Observability/analytics tolerating margin of error | Results are no longer exact; requires sampling metadata |
+| **Spill / durable queue** | Write pending work to disk/log | Zero loss desired with sufficient storage | I/O, retention, commit, and replay complexity |
+| **Priority shedding** | Protect critical traffic, shed lower priority | Multiple clear SLA tiers | Starvation, fairness, and auditing dropped items |
 
-**Không có chính sách “tốt nhất” tuyệt đối.** Với event kế toán, thanh toán hoặc DELETE làm thay đổi trạng thái hiện tại, **bỏ message im lặng thường không được chấp nhận**. Với telemetry mẫu chỉ phục vụ biểu đồ gần đúng, sampling hoặc drop có thể đúng nếu được ghi rõ tỷ lệ và cách diễn giải.
+**There is no universal “best” policy.** For accounting, payments, or state-mutating DELETEs, **silent message drops are generally unacceptable**. For sampled telemetry powering approximate charts, sampling or dropping may be valid if rates and interpretation rules are documented.
 
-### Bảng quyết định theo hợp đồng dữ liệu
+### Decision Matrix by Data Contract
 
-| Loại dữ liệu | Chính sách thường ưu tiên | Điều kiện |
+| Data Type | Typically Preferred Policy | Conditions |
 |---|---|---|
-| Thanh toán/audit append-only | Không ACK trước commit; pause/retry/durable backlog | Event ID ổn định, retention và idempotent sink |
-| UPSERT trạng thái thiết bị | Coalesce latest theo key **nếu** không cần mọi chuyển trạng thái | Version/sequence đáng tin, không có delta ẩn |
-| Hệ thống cảnh báo critical | Reject upstream có retry hoặc durable handoff | Deadline, thứ tự ưu tiên và trách nhiệm xử lý rõ |
-| Log debug không quan trọng | Drop/sample có metrics | Không dùng để kiểm toán tính đầy đủ |
-| API synchronous có SLA | Timeout admission/fail fast | Client có cách retry/circuit breaker, không ACK giả |
-| Job batch có thể chạy lại | Pause scheduler, giới hạn chunk/in-flight | Input snapshot bất biến, retry idempotent |
+| Append-only payments / audit | Never ACK before commit; pause/retry/durable backlog | Stable event IDs, retention, and idempotent sink |
+| Device state UPSERT | Coalesce latest by key **only if** intermediate transitions aren't needed | Reliable version/sequence, no hidden deltas |
+| Critical alerting systems | Reject upstream with retry or durable handoff | Clear deadlines, priority ordering, and ownership |
+| Non-critical debug logs | Drop/sample with metrics | Not used for completeness auditing |
+| Synchronous API with SLA | Admission timeout / fail fast | Client has retry/circuit breaker, no fake ACKs |
+| Re-runnable batch jobs | Pause scheduler, bound chunks/in-flight | Immutable input snapshot, idempotent retries |
 
-## 7. Chặn vô hạn, chờ có hạn và từ chối ngay trong Java
+## 7. Unbounded Blocking, Timed Waiting, and Immediate Rejection in Java
 
-Java `BlockingQueue` có những API với ngữ nghĩa khác nhau:
+Java's `BlockingQueue` provides APIs with distinct semantics:
 
-| Phương thức | Khi queue đầy | Khi có chỗ | Lưu ý |
+| Method | When Queue Is Full | When Space Available | Notes |
 |---|---|---|---|
-| `add(e)` | Ném `IllegalStateException` | Thêm phần tử | Không dùng như cơ chế backpressure |
-| `offer(e)` | Trả `false` ngay | Thêm, trả `true` | Thích hợp fail-fast |
-| `put(e)` | Chờ cho đến khi có chỗ hoặc bị interrupt | Thêm phần tử | Có thể block vô hạn |
-| `offer(e, timeout, unit)` | Chờ tối đa deadline, rồi trả `false` | Thêm, trả `true` | Có thể ném `InterruptedException` |
-| `take()` | Nếu rỗng thì chờ | Lấy phần tử | Cần shutdown/cancellation policy |
-| `poll()` | Trả `null` khi rỗng | Lấy phần tử | Không phân biệt rỗng tạm thời với EOF |
-| `poll(timeout, unit)` | Chờ có hạn, quá hạn trả `null` | Lấy phần tử | Hữu ích cho vòng consumer có tín hiệu kết thúc |
+| `add(e)` | Throws `IllegalStateException` | Inserts element | Do not use as backpressure mechanism |
+| `offer(e)` | Returns `false` immediately | Inserts, returns `true` | Suitable for fail-fast |
+| `put(e)` | Blocks until space available or interrupted | Inserts element | Can block indefinitely |
+| `offer(e, timeout, unit)` | Waits up to deadline, then returns `false` | Inserts, returns `true` | Can throw `InterruptedException` |
+| `take()` | Waits if empty | Removes element | Needs shutdown/cancellation policy |
+| `poll()` | Returns `null` when empty | Removes element | Does not distinguish temporarily empty from EOF |
+| `poll(timeout, unit)` | Waits up to deadline, returns `null` on expiry | Removes element | Useful for consumer loops checking termination signals |
 
-Trên `ArrayBlockingQueue`, kích thước được đặt lúc tạo queue và không tự tăng. Một `put` bị block có thể giữ thread, HTTP request hoặc transaction của producer quá lâu. Một `offer(timeout)` cho phép đặt giới hạn thời gian chờ, nhưng **cần xử lý `false`** thay vì làm như sự kiện đã được tiếp nhận.
+On `ArrayBlockingQueue`, size is fixed at construction and never grows automatically. A blocked `put` can stall a producer thread, HTTP request, or transaction for too long. `offer(timeout)` lets you cap the wait, but **you must handle `false`** instead of acting as if the event was accepted.
 
-### Ví dụ ngữ nghĩa ngắn
+### Brief Semantics Example
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -221,99 +221,99 @@ BlockingQueue<String> queue = new ArrayBlockingQueue<>(1);
 System.out.println(queue.offer("E1"));                  // true
 System.out.println(queue.offer("E2"));                  // false
 System.out.println(queue.offer("E2", 10, TimeUnit.MILLISECONDS));
-                                                       // false nếu E1 chưa được lấy
+                                                       // false if E1 was not taken
 System.out.println(queue.take());                       // E1
 System.out.println(queue.offer("E2"));                  // true
 ~~~
 
-Đây là đoạn mã **đặt trong method có `throws InterruptedException` hoặc bắt exception**; thời gian 10 ms là minh họa, không phải con số cấu hình khuyến nghị. Trong thử nghiệm thực, một thread consumer khác có thể lấy phần tử giữa hai lần `offer` nên kết quả phải hiểu theo trạng thái đồng thời.
+This snippet **belongs inside a method declaring `throws InterruptedException` or catching exceptions**; the 10 ms duration is illustrative, not a recommended production configuration. In real runs, another consumer thread could take an element between two `offer` calls, so outcomes depend on concurrent state.
 
-## 8. Block không phải lúc nào cũng tạo backpressure hữu ích
+## 8. Blocking Does Not Always Create Useful Backpressure
 
-Nếu một producer chạy trong thread riêng chỉ có nhiệm vụ đọc dữ liệu và có thể tạm dừng, `put` có thể là cơ chế đơn giản. Nhưng block có thể nguy hiểm khi producer đang giữ tài nguyên mà consumer cần:
+If a producer runs on a dedicated thread whose sole job is reading data and can safely pause, `put` can be simple. However, blocking can be dangerous when the producer holds a resource the consumer needs:
 
 ~~~text
-Thread A giữ lock L
-  -> gọi queue.put(...) trên queue đầy
-  -> đợi consumer giải phóng slot
+Thread A holds lock L
+  -> calls queue.put(...) on a full queue
+  -> waits for consumer to free a slot
 
 Thread B (consumer)
-  -> muốn xử lý record phải lấy lock L
-  -> đợi A nhả L
+  -> needs lock L to process record
+  -> waits for A to release L
 
-Kết quả: deadlock
+Result: deadlock
 ~~~
 
-Tương tự, nếu producer là callback trên event loop chỉ có một thread, `put` có thể chặn chính event loop dùng để hoàn tất I/O/tiến độ downstream. Nếu producer là worker trong thread pool đã bão hòa, những consumer/task cần chạy để giải phóng queue có thể không có thread.
+Similarly, if the producer is a callback on a single-threaded event loop, `put` can block the very event loop needed to complete downstream I/O and progress. If the producer is a worker in an already saturated thread pool, tasks needed to drain the queue might have no available threads.
 
-**Quy tắc:** không dùng `put` trên một thread/lock mà consumer, broker heartbeat, checkpoint hoặc completion callback phụ thuộc để tiếp tục.
+**Rule:** do not call `put` on a thread or while holding a lock upon which consumers, broker heartbeats, checkpoints, or completion callbacks depend to make progress.
 
-### Deadline và interrupt
+### Deadlines and Interruption
 
-Nếu dùng `offer(timeout)`:
+When using `offer(timeout)`:
 
-- chọn timeout phù hợp **deadline còn lại** của request, không chỉ timeout cố định từng lần;
-- phân biệt `false` vì full timeout với `InterruptedException` do hủy/shutdown;
-- khi bắt interrupt, thường phải **trả lại cờ interrupt** bằng `Thread.currentThread().interrupt()` trước khi thoát hoặc chuyển lỗi, nếu không rethrow;
-- khi timeout, không cố enqueue lần nữa vô hạn mà không có backoff/budget;
-- trả tín hiệu rõ cho upstream: `RETRY_LATER`, `THROTTLED` hoặc response status tương ứng.
+- Choose a timeout matching the **remaining deadline** of the request, not just a fixed per-attempt timeout;
+- Distinguish `false` from a full timeout versus `InterruptedException` from cancellation/shutdown;
+- When catching an interrupt, generally **restore the interrupt flag** via `Thread.currentThread().interrupt()` before exiting or propagating, if not rethrowing;
+- On timeout, do not retry enqueueing infinitely without backoff/budget;
+- Return a clear signal upstream: `RETRY_LATER`, `THROTTLED`, or the appropriate response status.
 
-Không biến trường hợp `false` thành “xử lý thành công” chỉ để giảm error rate.
+Never turn a `false` return into “processed successfully” just to hide error rates.
 
-## 9. Reject: không nhận phải có dấu vết và hợp đồng ACK
+## 9. Reject: Refusal Must Leave a Trail and Respect the ACK Contract
 
-Một policy **fail fast** có thể phù hợp khi phía trước đã có **durable source**:
+A **fail-fast** policy fits well when there is an upstream **durable source**:
 
 ~~~text
 Broker record E100
      |
      v
-Consumer thử enqueue -> FULL
+Consumer tries enqueue -> FULL
      |
-     +--> KHÔNG ACK / KHÔNG commit vị trí vượt E100
+     +--> DO NOT ACK / DO NOT commit position past E100
                 |
                 v
           Pause / retry later
 ~~~
 
-Nếu queue không nhận E100 nhưng consumer **đã commit next offset** qua E100, bản ghi có thể bị **mất khỏi luồng xử lý** sau restart.
+If the queue rejects E100 yet the consumer **already committed the next offset** past E100, the record may be **lost from the stream** after a restart.
 
-### Những trường hợp từ chối khác nhau
+### Distinct Rejection Scenarios
 
-- **Trước khi nhận trách nhiệm:** API trả tín hiệu quá tải; client retry hoặc xử lý theo hợp đồng.
-- **Đã ghi vào broker nhưng chưa enqueue worker:** broker giữ dữ liệu tới khi consumer đọc lại; chưa commit position.
-- **Đã ACK nguồn, đưa vào RAM queue:** nếu crash làm mất RAM, dữ liệu có thể mất trừ khi có cơ chế durable ownership khác.
-- **Đã ghi vào staging bền vững:** ACK có thể an toàn theo hợp đồng nếu staging đã commit và có quy trình tiếp tục xử lý.
-- **Đã xử lý/ghi sink nhưng checkpoint chưa tiến:** replay có thể lặp; sink phải idempotent.
+- **Before accepting responsibility:** API returns an overload signal; client retries or handles per contract.
+- **Written to broker, not yet enqueued to worker:** broker retains data until consumer reads again; position uncommitted.
+- **Source ACKed, placed in RAM queue:** if a crash wipes RAM, data can be lost unless another durable ownership mechanism exists.
+- **Written to durable staging:** ACK may be contractually safe if staging committed and a recovery continuation flow exists.
+- **Processed/written to sink, checkpoint not yet advanced:** replay may duplicate; sink must be idempotent.
 
-Vì vậy **admitted-to-memory không đồng nghĩa durable-accepted**. Phải xác định chính xác thời điểm hệ thống nhận trách nhiệm không làm mất bản ghi.
+Thus **admitted-to-memory does not equal durable-accepted**. Define the exact point where the system assumes responsibility for not losing records.
 
-### Retry storm
+### Retry Storms
 
-Khi hàng đợi đầy, tất cả client retry ngay lập tức có thể làm tốc độ yêu cầu tăng thêm và khiến queue càng không thoát nghẽn. Cần:
+When a queue is full, all clients retrying immediately can surge the request rate further and keep the queue congested. You need:
 
-- retry có backoff và jitter;
-- hạn mức số lần và deadline;
-- tín hiệu `Retry-After` nếu giao thức hỗ trợ;
-- circuit breaker hoặc rate limit upstream;
-- retry queue có giới hạn và giám sát;
-- idempotency key để retry không tạo cùng công việc nghiệp vụ nhiều lần.
+- Retries with backoff and jitter;
+- Attempt caps and deadlines;
+- `Retry-After` signals where supported by the protocol;
+- Circuit breakers or upstream rate limits;
+- Bounded and monitored retry queues;
+- Idempotency keys so retries do not create duplicate business work.
 
-**Không tạo một retry queue không giới hạn chỉ để “giải quyết” queue chính có giới hạn.**
+**Never create an unbounded retry queue just to “solve” a bounded primary queue.**
 
-## 10. Khi nào được phép drop hoặc coalesce?
+## 10. When Is Dropping or Coalescing Allowed?
 
-### Drop newest
+### Drop Newest
 
-Một event mới bị bỏ nếu queue đầy. Policy này phù hợp với dữ liệu **không bắt buộc đầy đủ**, ví dụ một số mẫu debug đã có quy tắc lấy mẫu. Với doanh thu theo event, drop newest làm sum/count thấp đi, và chưa chắc có thể biết record nào mất nếu không có audit.
+A new event is discarded if the queue is full. This policy fits data that **does not require completeness**, such as debug samples following a sampling rule. For event-based revenue, drop-newest lowers sums/counts, and you may not even know which records were lost without an audit trail.
 
-### Drop oldest
+### Drop Oldest
 
-Khi queue đầy, lấy/bỏ phần tử chờ cũ nhất để tạo chỗ cho phần tử mới. Việc này có thể hợp lý khi queue chứa **ảnh trạng thái hiển thị mới nhất** và các ảnh trước đã lỗi thời. Nhưng nếu các phần tử là delta `+10`, `-3`, `+7` hoặc event vòng đời `CREATED→PAID→REFUNDED`, xóa bản cũ có thể khiến state mất tính hợp lệ.
+When the queue is full, remove/discard the oldest queued item to make room for the newest. This can make sense when the queue holds **latest display state snapshots** and earlier snapshots are obsolete. However, if items are deltas `+10`, `-3`, `+7` or lifecycle events `CREATED→PAID→REFUNDED`, deleting older items corrupts state validity.
 
-### Coalesce theo entity key
+### Coalesce by Entity Key
 
-Ví dụ message:
+Example messages:
 
 ~~~text
 key=D-7, version=10, temperature=20
@@ -321,30 +321,30 @@ key=D-7, version=11, temperature=21
 key=D-7, version=12, temperature=22
 ~~~
 
-Nếu downstream **chỉ cần trạng thái đo mới nhất** và version=12 mang **full snapshot**, có thể thay các bản chờ v10/v11 bằng v12, với điều kiện policy chấp nhận mất lịch sử trung gian. Nếu downstream tính số lần vượt ngưỡng hoặc tổng mức biến động, **không** được gộp như vậy.
+If downstream **needs only the latest measurement state** and version=12 carries a **full snapshot**, pending v10/v11 items can be replaced by v12, provided policy permits losing intermediate history. If downstream counts threshold breaches or total fluctuation, **do not** coalesce like this.
 
-Cần bảo đảm:
+Ensure that:
 
-1. Update mới có **thứ tự/version đáng tin**.
-2. Gộp **trong phạm vi khóa** đúng tenant/entity.
-3. Phần tử đang xử lý và phần tử chờ được phối hợp để không ghi lùi version.
-4. Bản ghi bị gộp được tính vào metric/lineage.
-5. Việc coalesce không xóa mất DELETE, tombstone hay sự kiện điều khiển cần thiết.
-6. Nếu là delta, chỉ gộp khi phép gộp có tính kết hợp và giao hoán được chứng minh.
+1. Newer updates carry **reliable ordering/versions**.
+2. Coalescing stays **scoped to the exact key** of the tenant/entity.
+3. In-flight and queued items coordinate so versions never regress.
+4. Superseded records are counted in metrics/lineage.
+5. Coalescing does not drop DELETEs, tombstones, or required control events.
+6. For deltas, merge only if the merge operation is proven associative and commutative.
 
-### Sampling khác với “đếm đủ nhưng xử lý nhanh hơn”
+### Sampling Differs From “Counting Everything Faster”
 
-Nếu sampling 10% dữ liệu telemetry, báo cáo phải ghi tỷ lệ/weight và giới hạn thống kê; một count của mẫu **không tự bằng** count tổng. Với cửa sổ cần exact count hay kiểm toán đầy đủ, không dùng sampling/ dropping như một tối ưu không ảnh hưởng correctness.
+If sampling 10% of telemetry data, reports must state the sampling rate/weight and statistical bounds; a sample count **does not automatically equal** the total count. For windows requiring exact counts or full auditing, never treat sampling/dropping as a correctness-preserving optimization.
 
-## 11. Spill xuống đĩa và durable buffering
+## 11. Spill to Disk and Durable Buffering
 
-Khi upstream không thể tạm dừng và event không được phép mất, có thể dùng **bộ đệm bền vững** hoặc hàng đợi trên đĩa/log:
+When upstream cannot pause and events must not be lost, use a **durable buffer** or disk/log-backed queue:
 
 ~~~text
 Ingress
    |
    v
-Durable log / staging  -- ack sau durable commit
+Durable log / staging  -- ack after durable commit
    |
    v
 Bounded in-memory read buffer
@@ -356,47 +356,47 @@ Workers -> transactional/idempotent sink
 Commit consumer position
 ~~~
 
-Giới hạn bộ nhớ nhưng chuyển backlog sang storage bền vững **không xóa rủi ro quá tải**:
+Bounding memory by moving backlog to durable storage **does not eliminate overload risk**:
 
-- Disk có quota và có thể đầy.
-- Append/flush/fsync có giới hạn throughput.
-- Log retention có thể hết trước khi consumer theo kịp.
-- Replay có thể phát lại bản đã ghi sink.
-- Một bản ghi lớn hoặc schema lỗi có thể chặn partition lâu.
-- Cần quyết định thao tác ACK khi staging đã commit và khi sink commit.
+- Disk has quotas and can fill up.
+- Append/flush/fsync have throughput limits.
+- Log retention can expire before consumers catch up.
+- Replay can re-emit records already written to the sink.
+- One oversized record or bad schema can block a partition for a long time.
+- ACK semantics must be decided both when staging commits and when the sink commits.
 
-Nếu hệ dùng broker bền vững sẵn có, thường nên **giữ backlog ở broker và giới hạn poll/in-flight của consumer** hơn là đọc tất cả rồi tự tạo một disk spool không cần thiết.
+If the system already uses a durable broker, it is usually better to **leave backlog in the broker and bound consumer polling/in-flight** rather than reading everything out only to build a redundant disk spool.
 
-### Chia mức ưu tiên
+### Separating Priority Tiers
 
-Có thể tách hàng đợi `critical` và `best-effort` với quota riêng. Điều này giúp log debug không chiếm hết slot của lệnh thanh toán. Tuy nhiên, ưu tiên tuyệt đối cho dòng critical có thể khiến best-effort **bị đói**; cần fairness, deadline và cảnh báo theo lớp.
+You can separate `critical` and `best-effort` queues with distinct quotas, preventing debug logs from exhausting slots needed for payment commands. However, strict priority for critical flows can **starve** best-effort traffic; apply fairness, deadlines, and per-class alerts.
 
-Một cách khác là admission token per tenant để một tenant quá tải không làm cả hệ mất khả năng xử lý các tenant còn lại. Khi áp chính sách cho multi-tenant, cần bảo đảm không vô tình cho phép một tenant truy cập dữ liệu/khóa xử lý của tenant khác.
+Another approach is per-tenant admission tokens so one overloaded tenant cannot take down capacity for all others. When enforcing multi-tenant policies, ensure one tenant can never accidentally access another tenant's data or processing keys.
 
-## 12. Chọn cấu trúc Java phù hợp
+## 12. Choosing the Right Java Data Structure
 
-| Cấu trúc | Có bounded sẵn không? | Đặc điểm |
+| Structure | Bounded Out of the Box? | Characteristics |
 |---|---|---|
-| `ArrayBlockingQueue<>(capacity)` | **Có**, số phần tử cố định | Mảng, FIFO, API block/timeout, tùy chọn fairness |
-| `LinkedBlockingQueue<>(capacity)` | **Có** khi truyền capacity | Node-linked; nếu không cấu hình, capacity mặc định rất lớn |
-| `LinkedBlockingDeque<>(capacity)` | **Có** khi truyền capacity | Hỗ trợ hai đầu, chú ý chính sách thứ tự |
-| `SynchronousQueue<>` | Không lưu phần tử chờ | Handoff trực tiếp producer↔consumer, không phải buffer N>0 |
-| `PriorityBlockingQueue<>` | **Không** có bounded capacity thông thường | Có thể tăng bộ nhớ; ưu tiên có thể gây starvation |
-| `DelayQueue<>` | **Không** bounded thông thường | Phù hợp delayed scheduling, không thay giới hạn backlog |
-| `ConcurrentLinkedQueue<>` | **Không** | Không block, có thể tăng vô hạn |
-| `ArrayDeque<>` | Không bounded và không thread-safe | Dùng local sequential, không làm queue concurrent mặc định |
-| `Executors.newFixedThreadPool(n)` | Worker count cố định, queue **thực tế không bounded nhỏ** | `LinkedBlockingQueue` mặc định capacity rất lớn |
-| `ThreadPoolExecutor` với bounded queue | **Có** theo cấu hình | Kiểm soát pool size, queue, rejection policy |
+| `ArrayBlockingQueue<>(capacity)` | **Yes**, fixed element count | Array-backed, FIFO, blocking/timeout API, optional fairness |
+| `LinkedBlockingQueue<>(capacity)` | **Yes** when capacity passed | Node-linked; without capacity argument, default is huge |
+| `LinkedBlockingDeque<>(capacity)` | **Yes** when capacity passed | Double-ended, mind ordering policy |
+| `SynchronousQueue<>` | Stores zero waiting elements | Direct producer↔consumer handoff, not an N>0 buffer |
+| `PriorityBlockingQueue<>` | **No** typical bounded capacity | Can grow memory; priorities can cause starvation |
+| `DelayQueue<>` | **No** typical bounds | Fits delayed scheduling, does not replace backlog bounds |
+| `ConcurrentLinkedQueue<>` | **No** | Non-blocking, can grow unboundedly |
+| `ArrayDeque<>` | Neither bounded nor thread-safe | Local sequential use only, not a default concurrent queue |
+| `Executors.newFixedThreadPool(n)` | Fixed worker count, queue **effectively unboundedly large** | Default `LinkedBlockingQueue` has huge capacity |
+| `ThreadPoolExecutor` with bounded queue | **Yes** by configuration | Controls pool size, queue, and rejection policy |
 
-`ArrayBlockingQueue` có chế độ fairness nếu dùng constructor thích hợp. Fairness có thể cải thiện tính công bằng giữa các thread chờ nhưng có thể giảm throughput; nó **không** tự bảo đảm fairness theo tenant, entity key hoặc event time.
+`ArrayBlockingQueue` supports a fairness mode via its constructor. Fairness can improve thread waiting equity at the cost of throughput; it **does not** automatically enforce fairness by tenant, entity key, or event time.
 
-**Tránh nhầm “số worker cố định” với “số công việc đang chờ có giới hạn”.** Một fixed thread pool có 8 thread vẫn có thể xếp hàng hàng triệu `Runnable` nếu queue của executor không được cấu hình bounded.
+**Avoid confusing “fixed worker count” with “bounded pending work”.** A fixed thread pool with 8 threads can still queue millions of `Runnable`s if the executor's queue is not configured as bounded.
 
-## 13. Java 17: pipeline một producer, một consumer và queue bounded
+## 13. Java 17: Single-Producer, Single-Consumer Pipeline With a Bounded Queue
 
-Ví dụ dưới đây chạy độc lập bằng **Java 17**, minh họa **`offer(timeout)`**, giới hạn bộ nhớ của queue, phản ứng khi không thể admission, consumer xử lý chậm và tín hiệu nguồn đã kết thúc.
+The standalone **Java 17** example below demonstrates **`offer(timeout)`**, bounding queue memory, reacting when admission fails, a slow consumer, and an end-of-input signal.
 
-Đặt trong file `BoundedQueueDemo.java`:
+Save in `BoundedQueueDemo.java`:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -435,10 +435,10 @@ public final class BoundedQueueDemo {
                     Event event = queue.poll(
                             100, TimeUnit.MILLISECONDS);
                     if (event == null) {
-                        continue; // Queue rỗng tạm thời.
+                        continue; // Queue temporarily empty.
                     }
 
-                    // Mô phỏng sink chậm; chưa có commit bền vững.
+                    // Simulate slow sink; no durable commit yet.
                     Thread.sleep(60);
                     System.out.println("PROCESSED " + event.eventId());
                     processed.incrementAndGet();
@@ -458,7 +458,7 @@ public final class BoundedQueueDemo {
                 for (int i = 0; i < 12; i++) {
                     Event event = new Event("E-" + i, 100L + i);
 
-                    // Không chờ mãi khi consumer chậm.
+                    // Do not wait forever when consumer is slow.
                     boolean accepted = queue.offer(
                             event, 25, TimeUnit.MILLISECONDS);
 
@@ -466,9 +466,9 @@ public final class BoundedQueueDemo {
                         admitted++;
                     } else {
                         rejected++;
-                        // Ví dụ chỉ log REJECTED. Hệ thật phải
-                        // giữ record ở nguồn bền vững để retry,
-                        // hoặc trả NACK trước khi ACK nguồn.
+                        // Example only logs REJECTED. Real systems must
+                        // keep records in a durable source for retry,
+                        // or NACK before ACKing the source.
                         System.out.println(
                                 "REJECTED " + event.eventId());
                     }
@@ -477,7 +477,7 @@ public final class BoundedQueueDemo {
                 producerFinished.set(true);
             }
 
-            // Chỉ đợi consumer sau khi đã báo producer hết đầu vào.
+            // Wait for consumer only after signaling producer completion.
             consumer.get();
 
             System.out.printf(
@@ -495,7 +495,7 @@ public final class BoundedQueueDemo {
 }
 ~~~
 
-Mã minh họa **không** có một output cố định vì scheduler có thể cho consumer tiến nhanh hoặc chậm khác nhau. Nhưng trong một lượt chạy kết thúc thành công, các bất biến dưới đây cần đúng:
+This illustration does **not** have one fixed output because the scheduler can advance the consumer faster or slower. However, in any run that finishes successfully, these invariants must hold:
 
 ~~~text
 ADMITTED + REJECTED = 12
@@ -503,27 +503,27 @@ PROCESSED = ADMITTED
 queue.size() <= 3
 ~~~
 
-**Lưu ý:** bất biến `PROCESSED=ADMITTED` chỉ mô tả ví dụ xử lý trong RAM khi consumer hoàn tất thành công, **không phải chứng minh event đã commit bền vững**. Nếu tiến trình crash, các event admitted nhưng còn trong queue có thể mất. Nếu nguồn đã ACK khi `offer` trả true, hệ thống thật vẫn có nguy cơ mất dữ liệu.
+**Note:** the invariant `PROCESSED=ADMITTED` describes only in-RAM processing in this example upon successful completion; **it is not proof that events durably committed**. If the process crashes, admitted events still in the queue can be lost. If the source ACKed when `offer` returned true, a real system still risks data loss.
 
-### Những điểm đáng học từ ví dụ
+### Key Takeaways From the Example
 
-1. `offer` trả `false` rõ ràng khi đầy quá timeout; producer không được coi là thành công.
-2. Consumer dùng `poll(timeout)` để quan sát cờ kết thúc; **poll trả null không có nghĩa EOF**.
-3. `AtomicBoolean` cung cấp tín hiệu cross-thread; `BlockingQueue` cung cấp đồng bộ cho phần tử được trao.
-4. Consumer chậm giả lập bằng `Thread.sleep` **chỉ trong ví dụ kiểm thử**, không phải giải pháp điều tiết tải production.
-5. Queue có capacity ba **không giới hạn toàn bộ bộ nhớ**: mọi event khác có thể nằm trong producer, network buffer hoặc nguồn.
-6. Ví dụ sử dụng một consumer, nên không có tranh chấp thứ tự commit giữa nhiều worker.
-7. `shutdownNow()` chỉ gọi sau khi `consumer.get()` thành công; nếu có lỗi/cancel, cần thiết kế drain/requeue và trách nhiệm với event còn tồn, không chỉ tắt thread.
-8. Bộ đếm `admitted` và `rejected` là số event của **một lần chạy mẫu**; trong hệ thật cần metric và trạng thái nguồn/ACK bền vững.
-9. Nếu event `E-5` bị từ chối, kết quả cuối của những event **đã nhận** vẫn có thể đúng, nhưng không được gọi là “đã xử lý đủ 12 event” nếu nguồn chưa retry nó.
+1. `offer` explicitly returns `false` when full beyond the timeout; the producer must not treat it as success.
+2. The consumer uses `poll(timeout)` to check the completion flag; **`poll` returning null does not mean EOF**.
+3. `AtomicBoolean` provides a cross-thread signal; `BlockingQueue` synchronizes the handed-off elements.
+4. Simulating a slow consumer with `Thread.sleep` is **for test examples only**, not a production load-regulation mechanism.
+5. A queue capacity of three **does not bound total memory**: other events could sit in the producer, network buffers, or source.
+6. The example uses a single consumer, avoiding commit-ordering contention across multiple workers.
+7. `shutdownNow()` is called only after `consumer.get()` succeeds; on error/cancellation, design drain/requeue and ownership for remaining events rather than merely killing threads.
+8. Counters `admitted` and `rejected` belong to **one sample run**; production requires metrics and durable source/ACK state.
+9. If event `E-5` is rejected, the final result of **admitted** events may be right, but you cannot claim “all 12 events processed” until the source retries it.
 
-### Ranh giới ACK là điểm quan trọng nhất
+### The ACK Boundary Matters Most
 
-Với dữ liệu từ broker, giả sử consumer đọc được event nhưng chưa enqueue, phải **không commit** vị trí vượt qua nó khi queue đầy. Nếu queue nhận record vào RAM nhưng chưa ghi sink, vẫn phải bảo đảm replay khi crash hoặc dùng staging bền vững. Mã demo không triển khai giao thức này, nên không thể dùng nó nguyên trạng để tiêu thụ dữ liệu tài chính.
+With broker data, if a consumer reads an event but fails to enqueue it, it must **not commit** the position past it when the queue is full. If the queue accepts the record into RAM without writing to the sink yet, crash replay or durable staging must still be guaranteed. The demo does not implement this protocol, so it cannot be used as-is for financial data ingestion.
 
-## 14. ThreadPoolExecutor: queue đầy và chính sách từ chối tác vụ
+## 14. ThreadPoolExecutor: Full Queues and Task Rejection Policies
 
-Bên cạnh `BlockingQueue` tự quản lý, nhiều ứng dụng dùng executor để chạy song song các công việc parse, transform, HTTP lookup hoặc ghi sink. Cấu hình minh họa:
+Besides self-managed `BlockingQueue`s, many applications use executors to parallelize parsing, transforms, HTTP lookups, or sink writes. Example setup:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -538,29 +538,29 @@ ThreadPoolExecutor executor = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ~~~
 
-Khi có task mới, `ThreadPoolExecutor` thường:
+When a new task arrives, `ThreadPoolExecutor` generally:
 
-1. Tạo worker nếu số thread hiện có chưa đạt `corePoolSize`.
-2. Nếu đã đủ core workers, thử **đưa task vào queue**.
-3. Nếu queue đầy, tạo thêm worker đến `maximumPoolSize`.
-4. Nếu vẫn không thể nhận, áp dụng `RejectedExecutionHandler`.
+1. Creates a worker if current threads are below `corePoolSize`.
+2. Once core workers are full, tries to **place the task into the queue**.
+3. If the queue is full, creates extra workers up to `maximumPoolSize`.
+4. If still unable to accept, invokes `RejectedExecutionHandler`.
 
-**Không mặc định executor tạo đủ max workers rồi mới dùng queue.** Trong ví dụ, sau khi có 2 core workers, queue 100 phần tử có thể được sử dụng trước khi pool tăng lên 4 worker.
+**Do not assume the executor spins up all max workers before using the queue.** In this example, once 2 core workers exist, the 100-item queue is used before the pool grows to 4 workers.
 
-### Các rejection policy dựng sẵn
+### Built-In Rejection Policies
 
-| Policy | Khi executor bão hòa | Rủi ro và lưu ý |
+| Policy | When Executor Is Saturated | Risks and Notes |
 |---|---|---|
-| `AbortPolicy` | Ném `RejectedExecutionException` | Rõ ràng để NACK/retry; caller phải xử lý |
-| `CallerRunsPolicy` | Thread submit tự chạy task nếu executor chưa shutdown | Giảm tốc upstream nhưng có thể block thread quan trọng; shutdown có thể bỏ task |
-| `DiscardPolicy` | Bỏ task âm thầm | Rất rủi ro với event nghiệp vụ |
-| `DiscardOldestPolicy` | Loại task đầu queue rồi thử đưa task mới | Có thể phá ordering và mất task |
+| `AbortPolicy` | Throws `RejectedExecutionException` | Clear signal to NACK/retry; caller must handle it |
+| `CallerRunsPolicy` | Submitting thread runs task itself if not shut down | Slows upstream but can block critical threads; shutdown can drop tasks |
+| `DiscardPolicy` | Silently drops task | Very risky for business events |
+| `DiscardOldestPolicy` | Drops head of queue and retries enqueue | Can break ordering and lose tasks |
 
-Không chọn `DiscardPolicy` hoặc `DiscardOldestPolicy` chỉ để “hết lỗi” nếu pipeline phải xử lý đủ bản ghi. Mọi chính sách loại bỏ dữ liệu cần hợp đồng nghiệp vụ và metric/audit riêng.
+Never pick `DiscardPolicy` or `DiscardOldestPolicy` just to “make errors disappear” when the pipeline must process every record. Any data-dropping policy requires a business contract and dedicated metrics/audits.
 
-### Java 17: tạo saturation có kiểm soát
+### Java 17: Creating Controlled Saturation
 
-Đặt trong file `BoundedExecutorDemo.java`:
+Save in `BoundedExecutorDemo.java`:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -581,7 +581,7 @@ public final class BoundedExecutorDemo {
         CountDownLatch releaseFirst = new CountDownLatch(1);
 
         try {
-            // Task 1 giữ worker duy nhất.
+            // Task 1 holds the single worker.
             Future<?> first = executor.submit(() -> {
                 firstStarted.countDown();
                 try {
@@ -595,11 +595,11 @@ public final class BoundedExecutorDemo {
 
             firstStarted.await();
 
-            // Task 2 chiếm slot queue duy nhất.
+            // Task 2 occupies the single queue slot.
             Future<?> second = executor.submit(
                     () -> System.out.println("SECOND_DONE"));
 
-            // Task 3 bị từ chối vì worker và queue đều đầy.
+            // Task 3 is rejected because both worker and queue are full.
             try {
                 executor.execute(
                         () -> System.out.println("THIRD_DONE"));
@@ -619,7 +619,7 @@ public final class BoundedExecutorDemo {
 }
 ~~~
 
-Output dự kiến:
+Expected output:
 
 ~~~text
 THIRD_REJECTED
@@ -627,125 +627,125 @@ FIRST_DONE
 SECOND_DONE
 ~~~
 
-Bằng `CountDownLatch`, ví dụ chắc chắn task 1 đang giữ worker trước khi submit task 2 và 3. Đây là cách thử saturation có thể tái lập, thay vì hy vọng scheduler ngẫu nhiên gây quá tải bằng `Thread.sleep`.
+Using `CountDownLatch`, the example guarantees task 1 holds the worker before tasks 2 and 3 are submitted. This creates a reproducible saturation test instead of hoping random scheduling triggers overload via `Thread.sleep`.
 
-Mã chỉ minh họa rejection. Trong production, caller phải **NACK, giữ tại nguồn bền vững hoặc đăng ký retry** cho task thứ ba nếu hệ thống đã nhận trách nhiệm xử lý nó.
+The code only demonstrates rejection. In production, the caller must **NACK, retain at a durable source, or schedule a retry** for task 3 if the system already accepted responsibility for it.
 
-## 15. CallerRunsPolicy: feedback hữu ích nhưng phải xét thread gọi
+## 15. CallerRunsPolicy: Useful Feedback but Must Consider the Calling Thread
 
-Khi pool đầy và chưa shutdown, `CallerRunsPolicy` có thể bắt thread đang gọi `execute` tự thực hiện task. Vì phải xử lý trước khi submit tiếp, producer tạm chậm lại — một hình thức backpressure trực tiếp.
+When the pool is full and not shut down, `CallerRunsPolicy` forces the thread calling `execute` to run the task itself. Since it must execute before submitting more work, the producer temporarily slows down — a direct form of backpressure.
 
-Nhưng caller có thể là:
+However, the caller might be:
 
-- **Ingest worker** được phép chạy business work: caller-runs có thể hợp lý.
-- **HTTP event loop:** không nên block lâu vì nhiều kết nối khác phụ thuộc thread này.
-- **Broker heartbeat/coordinator:** block có thể gây timeout, mất quyền sở hữu partition hoặc rebalance.
-- **Thread giữ lock/transaction:** chạy task inline có thể giữ lock quá lâu hoặc tạo deadlock.
-- **Thread pool khác đang bão hòa:** caller-runs có thể làm lan truyền starvation.
+- **An ingest worker** permitted to run business work: caller-runs can make sense.
+- **An HTTP event loop:** must not block for long because many other connections depend on that thread.
+- **A broker heartbeat/coordinator:** blocking can cause timeouts, lost partition ownership, or rebalances.
+- **A thread holding locks/transactions:** running tasks inline can hold locks too long or cause deadlocks.
+- **Another saturated thread pool:** caller-runs can propagate starvation.
 
-Với executor đã **shutdown**, `CallerRunsPolicy` không mặc nhiên ném lỗi và có thể bỏ task. Không được coi nó là bằng chứng “mọi task chắc chắn được chạy khi reject”.
+Once an executor is **shut down**, `CallerRunsPolicy` does not throw by default and can drop tasks. Never treat it as proof that “every task is guaranteed to run on rejection”.
 
-Khi cần phản hồi admission rõ ràng, `AbortPolicy` cộng hợp đồng retry/backpressure thường dễ kiểm soát hơn.
+When clear admission feedback is needed, `AbortPolicy` paired with a retry/backpressure contract is usually easier to control.
 
-## 16. Thứ tự xử lý và checkpoint khi nhiều consumer
+## 16. Processing Order and Checkpoints With Multiple Consumers
 
-Queue FIFO chỉ bảo đảm **thứ tự lấy ra**, không bảo đảm **thứ tự xử lý xong** với nhiều worker:
+A FIFO queue guarantees only **dequeue order**, not **completion order** across multiple workers:
 
 ~~~text
 Queue: offset 10 -> 11 -> 12
 
-Worker A lấy 10: ghi sink xong.
-Worker B lấy 11: còn đợi reference.
-Worker C lấy 12: ghi sink xong trước 11.
+Worker A takes 10: sink write completes.
+Worker B takes 11: still waiting on reference lookup.
+Worker C takes 12: sink write completes before 11.
 ~~~
 
-Nếu commit `nextOffset=13` trong khi 11 còn dở dang, restart có thể bỏ qua offset 11.
+If `nextOffset=13` is committed while 11 is still unfinished, a restart may skip offset 11.
 
-### Contiguous committed frontier
+### Contiguous Committed Frontier
 
-Giả sử trong một partition các vị trí trước 10 đã an toàn:
+Suppose positions prior to 10 in a partition are already safe:
 
 ~~~text
 offset 10: SAFE
 offset 11: PENDING
 offset 12: SAFE
 
-Checkpoint nextOffset an toàn: 11
-Không phải 13.
+Safe nextOffset checkpoint: 11
+Not 13.
 ~~~
 
-Chỉ sau khi 11 an toàn mới được tiến qua 12 nếu không có lỗ khác. Cần bộ theo dõi **frontier không có lỗ** hoặc framework checkpoint có bảo đảm tương ứng.
+Only once 11 becomes safe can the checkpoint advance past 12 if no other gaps exist. You need a **gap-free frontier tracker** or a checkpointing framework providing that guarantee.
 
-| Mốc tiến độ | Ý nghĩa |
+| Progress Milestone | Meaning |
 |---|---|
-| Fetched | Broker đã gửi record tới client |
-| Admitted | Đã nhận vào queue/worker |
-| Processed | Logic đã chạy trong JVM |
-| Sink committed | Kết quả bắt buộc đã ghi an toàn |
-| Source checkpointed | Vị trí đọc đã commit để phục hồi |
+| Fetched | Broker delivered record to client |
+| Admitted | Accepted into queue/worker |
+| Processed | Logic ran inside JVM |
+| Sink committed | Required results safely persisted |
+| Source checkpointed | Read position committed for recovery |
 
-**Admitted-to-RAM không phải durable-accepted.** Nếu đã ACK broker sau enqueue rồi crash trước sink commit, phần tử vẫn có thể mất.
+**Admitted-to-RAM is not durable-accepted.** If you ACK the broker after enqueueing and then crash before sink commit, items can still be lost.
 
-Với event cùng entity có delta state, nhiều worker còn có thể áp dụng version 3 trước version 2. Cần per-key sequencer/state owner hoặc kiểm tra version, không chỉ dựa vào queue FIFO.
+For same-entity events with delta state, multiple workers could also apply version 3 before version 2. A per-key sequencer/state owner or version check is required rather than relying on FIFO queues alone.
 
-## 17. Shutdown, cancellation và phần tử chưa hoàn tất
+## 17. Shutdown, Cancellation, and Unfinished Items
 
-Không nên gọi `shutdownNow()` rồi coi mọi record đã được xử lý. Chúng có thể ở source fetch buffer, queue, worker in-flight, write buffer, retry queue hoặc đang commit checkpoint.
+Never call `shutdownNow()` and assume every record was processed. Items may sit in source fetch buffers, queues, in-flight workers, write buffers, retry queues, or mid-checkpoint commits.
 
-Một graceful shutdown có thể:
+A graceful shutdown can:
 
-1. **Ngừng admission mới**, pause nguồn.
-2. Đợi producer ngừng enqueue theo shutdown deadline.
-3. Cho consumer drain queue và in-flight trong thời hạn.
-4. Flush/commit sink và quarantine/side output bắt buộc.
-5. Commit source position **chỉ đến frontier an toàn**.
-6. Với việc chưa xong, xác minh nguồn có thể replay hoặc staging bền vững.
-7. Đóng resource và báo rõ nếu deadline hết trước khi drain xong.
+1. **Stop new admissions**, pause the source.
+2. Wait for producers to stop enqueueing within a shutdown deadline.
+3. Let consumers drain queues and in-flight work within a timeout.
+4. Flush/commit the sink and required quarantine/side outputs.
+5. Commit source positions **only up to the safe frontier**.
+6. For unfinished work, verify the source can replay or durable staging holds it.
+7. Close resources and clearly report if the deadline expired before draining finished.
 
-### Poison pill cần thiết kế cẩn thận
+### Poison Pills Require Careful Design
 
-Một marker `STOP` có thể không enqueue được khi queue đầy. Nếu có 4 consumer mà chỉ gửi 1 marker, 3 consumer có thể chờ mãi. Nếu dùng drop-oldest để nhét marker, có thể mất record thật.
+A `STOP` marker might fail to enqueue when the queue is full. With 4 consumers and only 1 marker sent, 3 consumers could block forever. Using drop-oldest to force the marker in could discard real records.
 
-Cần định nghĩa marker không trùng event nghiệp vụ, số consumer cần tín hiệu, cách xử lý khi queue đầy và điều kiện producer đã dừng. Với một consumer, cờ producer-finished kết hợp `poll(timeout)` (như ví dụ trước) là một lựa chọn; nó không thay durable checkpoint/rebalance của hệ streaming.
+Define markers that never collide with business events, match the number of consumers needing the signal, handle full queues, and check producer termination conditions. For a single consumer, a producer-finished flag combined with `poll(timeout)` (as in the earlier example) is an option; it does not replace durable checkpoints/rebalancing in streaming systems.
 
-## 18. Batch: giới hạn chunk đang chạy và đang chờ
+## 18. Batch: Bounding In-Flight and Queued Chunks
 
-Một batch 1 triệu record chia thành 100 chunk 10.000 record. Nếu scheduler submit tất cả rồi preload dữ liệu vào mỗi task, hàng trăm chunk có thể cùng chiếm heap.
+A 1-million-record batch splits into 100 chunks of 10,000 records. If the scheduler submits all of them and preloads data into every task, hundreds of chunks can occupy the heap simultaneously.
 
 ~~~text
-Manifest: 100 chunk theo source snapshot
+Manifest: 100 chunks from source snapshot
                  |
                  v
-Admission: tối đa 8 chunk (4 running + 4 waiting)
+Admission: max 8 chunks (4 running + 4 waiting)
                  |
                  v
 Worker -> commit partial result
                  |
                  v
-Release slot -> nhận chunk tiếp theo
+Release slot -> accept next chunk
 ~~~
 
-Hợp đồng:
+Contract:
 
-- **Manifest:** danh sách chunk/snapshot có thể tái lập.
-- **In-flight limit:** giới hạn chunk đọc nguồn và giữ DTO.
-- **Output commit:** stable chunk key, attempt ID và idempotency.
-- **Retry:** chunk lỗi không tạo vô hạn task chờ.
-- **Global merge:** chỉ khi mọi chunk bắt buộc đã commit.
-- **Per-stage limits:** parse, join, tổng hợp và sink có thể có năng lực khác nhau.
+- **Manifest:** reproducible list of chunks/snapshots.
+- **In-flight limit:** bounds chunks read from source and held as DTOs.
+- **Output commit:** stable chunk key, attempt ID, and idempotency.
+- **Retry:** failed chunks do not spawn unbounded waiting tasks.
+- **Global merge:** only after all required chunks commit.
+- **Per-stage limits:** parsing, joining, aggregation, and sink may have distinct capacities.
 
-Nếu scheduler queue đầy, **không cần bỏ chunk**: giữ ở trạng thái PENDING trong manifest bền vững rồi cấp khi còn slot. Nếu nguồn không replay được, cần staging snapshot trước khi thả quyền sở hữu.
+If the scheduler queue is full, **no need to drop chunks**: keep them `PENDING` in a durable manifest and dispatch when slots open. If the source is non-replayable, stage a snapshot before releasing source ownership.
 
-Một record có thể `flatMap` thành 10.000 dòng con; bounded queue tính theo record **trước flatMap** không bảo đảm output còn bounded. Cần giới hạn output/in-flight theo số dòng hoặc byte sau fanout.
+One record might `flatMap` into 10,000 child rows; a bounded queue counting **pre-flatMap** records does not keep output bounded. Bound output/in-flight by post-fanout row counts or bytes.
 
-## 19. Streaming và micro-batch: giữ backlog tại nguồn có thể replay
+## 19. Streaming and Micro-Batch: Keep Backlog at Replayable Sources
 
-Với broker/log bền vững, thường nên giới hạn fetch/admission ở consumer và cho backlog nằm tại nguồn:
+With a durable broker/log, usually bound consumer fetch/admission and let backlog remain at the source:
 
 ~~~text
 Durable broker log
    |
-   | poll/request có giới hạn
+   | bounded poll/request
    v
 Bounded queue -> stateful processing / window / join
    |
@@ -756,56 +756,56 @@ Idempotent/transactional sink
 Checkpoint per partition
 ~~~
 
-Luồng liên tục **không có EOF tổng quát**. Queue tạm rỗng không có nghĩa nguồn đã kết thúc.
+A continuous stream **has no global EOF**. A temporarily empty queue does not mean the source has finished.
 
-### Flow/reactive demand
+### Flow / Reactive Demand
 
-Java 17 có `java.util.concurrent.Flow`; `Subscription.request(n)` cho phép subscriber báo mức demand. Backpressure thật cần cấp demand phù hợp năng lực xử lý và giải phóng slot, không gọi `request(Long.MAX_VALUE)` rồi giữ mọi event trong buffer không giới hạn.
+Java 17 includes `java.util.concurrent.Flow`; `Subscription.request(n)` lets subscribers signal demand. True backpressure issues demand matching processing capacity and slot releases, rather than calling `request(Long.MAX_VALUE)` and holding all events in an unbounded buffer.
 
-Demand chỉ có tác dụng nếu publisher tuân thủ protocol. Nó cũng không cung cấp transaction hoặc khôi phục offset nguồn khi JVM crash.
+Demand only works if the publisher obeys the protocol. It also does not provide transactions or source offset recovery on JVM crashes.
 
-### Micro-batch không phải event-time window
+### Micro-Batches Are Not Event-Time Windows
 
-Một micro-batch offsets `[1000,1500)` có thể chứa fact thuộc nhiều event-time windows; một window cũng có thể nhận dữ liệu từ nhiều micro-batch. Khi consumer pause vì queue đầy, **event time không thay đổi**. Watermark/allowed lateness vẫn phải theo source và policy, không tự chuyển event sang window mới do nhận muộn.
+A micro-batch of offsets `[1000,1500)` can contain facts from many event-time windows; one window can also receive data from multiple micro-batches. When consumers pause due to full queues, **event time does not change**. Watermarks/allowed lateness must still follow the source and policy, never shifting events into a new window just because they were received late.
 
-**Watermark không phải cách dọn queue**: nếu watermark vượt event chưa đọc rồi loại event đó, kết quả window có thể sai. Cần giám sát source lag, event-time progress và retention của log/state.
+**Watermarks are not a queue-cleaning tool**: if a watermark advances past unread events and drops them, window results will be wrong. Monitor source lag, event-time progress, and log/state retention.
 
-## 20. Phân tán: hot partition, fairness và rebalance
+## 20. Distributed: Hot Partitions, Fairness, and Rebalancing
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 P0 -> worker A -> 600 events/s
 P1 -> worker B -> 500 events/s
-P2 -> worker C -> 50.000 events/s  (hot key)
+P2 -> worker C -> 50,000 events/s  (hot key)
 P3 -> worker D -> 400 events/s
 ~~~
 
-Tăng worker toàn cluster không nhất thiết giải quyết P2 nếu một hot key cần xử lý tuần tự theo version.
+Adding workers cluster-wide does not necessarily fix P2 if a hot key requires sequential per-version processing.
 
-Các hướng:
+Approaches:
 
-1. Theo dõi queue depth/oldest age **theo partition và worker**.
-2. Giới hạn in-flight và checkpoint per partition.
-3. Dùng keyed state/repartition đúng ngữ nghĩa; không băm ngẫu nhiên delta cần thứ tự.
-4. Local pre-aggregation cho phép toán kết hợp được.
-5. Quota/fairness giữa tenant, priority class và partition.
-6. Giám sát retention để backlog không vượt khả năng replay.
-7. Dự phòng fanout correction từ thay đổi reference của hot key.
+1. Monitor queue depth / oldest age **by partition and worker**.
+2. Bound in-flight work and checkpoints per partition.
+3. Use semantically valid keyed state / repartitioning; never hash-shard ordered deltas randomly.
+4. Use local pre-aggregation for associative operations.
+5. Enforce quotas/fairness across tenants, priority classes, and partitions.
+6. Monitor retention so backlog never exceeds replay limits.
+7. Guard against reference-change correction fanouts on hot keys.
 
-### Tổng capacity là tổng các queue
+### Total Capacity Is the Sum of All Queues
 
-Nếu có 500 partition và mỗi partition queue 10.000 phần tử, lý thuyết có **5 triệu slot**. Cần giới hạn ngân sách toàn cục cùng giới hạn per partition, không chỉ đặt mỗi queue “nhỏ” rồi kết luận cluster đủ RAM.
+With 500 partitions and a 10,000-element queue per partition, there are theoretically **5 million slots**. Bound global budgets alongside per-partition limits rather than setting each queue “small” and assuming the cluster has enough RAM.
 
-### Rebalance và zombie worker
+### Rebalancing and Zombie Workers
 
-Worker A có thể còn phần tử đã fetch khi partition chuyển sang B. B đọc lại từ checkpoint hợp lệ; sink cần chống replay trùng. Nếu A vẫn ghi sau khi mất quyền, cần **fencing/epoch/lease hoặc conditional commit** để hai owner không cùng sửa state. Bounded queue tại mỗi JVM không quản lý ownership giữa các máy.
+Worker A may still hold fetched items when a partition moves to B. B resumes from a valid checkpoint; the sink must guard against duplicate replays. If A still writes after losing ownership, use **fencing/epochs/leases or conditional commits** so two owners cannot mutate state concurrently. JVM-local bounded queues do not manage ownership across machines.
 
-## 21. Tình huống nghiệp vụ: thanh toán và telemetry cần hai chính sách khác nhau
+## 21. Business Scenarios: Payments and Telemetry Need Opposite Policies
 
-Hai luồng cùng gặp queue đầy nhưng lựa chọn hợp lý có thể trái ngược nhau.
+Two streams facing the same full queue may require opposite choices.
 
-### A. Thanh toán — không được mất sự kiện
+### A. Payments — Zero Event Loss Allowed
 
 ~~~text
 payment-events log -> bounded consumer queue
@@ -814,91 +814,91 @@ payment-events log -> bounded consumer queue
                    -> safe partition checkpoint
 ~~~
 
-Hợp đồng:
+Contract:
 
-- Mỗi `eventId` duy nhất phải tạo **đúng một hiệu quả nghiệp vụ** tại ledger sink, trong phạm vi bảo đảm được xác định.
-- Khi hàng đợi đầy, **không ACK/commit** các event chưa hoàn tất. Tạm dừng admission hoặc trả tín hiệu retry.
-- Nguồn bền vững giữ sự kiện cho tới khi xử lý; giám sát retention và lag.
-- Sink phải chống replay sau crash bằng event ID/transaction hoặc conditional upsert.
-- Không drop, sample hoặc coalesce các **delta tài chính** chỉ để giảm queue length.
-- Nếu retry/poison message gây nghẽn, có fail/quarantine có kiểm soát, không âm thầm bỏ record.
-- Mọi báo cáo doanh thu cần đối soát với source và trạng thái đã commit, không chỉ so số task chạy.
+- Each unique `eventId` must produce **exactly one business effect** at the ledger sink within defined guarantees.
+- When queues fill, **do not ACK/commit** unfinished events. Pause admission or return a retry signal.
+- Durable source retains events until processed; monitor retention and lag.
+- Sink must guard against post-crash replay via event IDs, transactions, or conditional upserts.
+- Never drop, sample, or coalesce **financial deltas** just to shrink queue length.
+- If retries/poison messages cause congestion, apply controlled fail/quarantine rather than silently dropping records.
+- All revenue reports must reconcile against the source and committed state, not just task execution counts.
 
-Đẩy toàn bộ backlog từ broker vào `LinkedBlockingQueue` mặc định không có capacity nhỏ làm giảm giá trị của broker: nguy cơ mất dữ liệu từ log bền vững chuyển thành nguy cơ heap overflow ở consumer.
+Dumping the entire broker backlog into a default `LinkedBlockingQueue` without a small capacity undermines the broker's value: the risk shifts from durable log lag to consumer heap overflow.
 
-### B. Telemetry chỉ cần snapshot hiện hành
+### B. Telemetry Needing Only Current Snapshots
 
 ~~~text
 device-state events -> bounded latest-by-device state
                     -> dashboard snapshot
 ~~~
 
-Nếu hợp đồng chỉ muốn **nhiệt độ mới nhất** của mỗi thiết bị:
+If the contract only wants the **latest temperature** per device:
 
 ~~~text
 D7 v10 temp=20
 D7 v11 temp=21
 D7 v12 temp=22
 
-Kết quả hiện hành của D7: v12 temp=22
+Current result for D7: v12 temp=22
 ~~~
 
-Có thể **coalesce** những bản đang chờ nếu chúng là **full-state snapshots**, có version/sequence đáng tin và không cần quan sát mọi trạng thái trung gian.
+Pending updates can be **coalesced** if they are **full-state snapshots** with reliable versions/sequences and intermediate states are unneeded.
 
-Nhưng nếu downstream cần tính **số lần vượt ngưỡng nhiệt độ** hoặc quãng thời gian thiết bị quá nóng, việc gộp v10/v11/v12 có thể làm mất event quan trọng. Khi đó phải giữ lịch sử hoặc dùng một phép gộp **đã chứng minh bảo toàn thống kê cần thiết**.
+However, if downstream counts **threshold breaches** or total overheating duration, coalescing v10/v11/v12 loses critical events. In that case, preserve history or use an aggregation **proven to retain the required statistics**.
 
-Cả hai trường hợp đều nên ghi metric của record bị drop/coalesce, tuổi state cuối và mức lag. Chỉ khác là ở luồng A mọi sự kiện cần được bảo toàn, còn ở luồng B hợp đồng có thể chấp nhận bỏ các snapshot đã lỗi thời.
+In both scenarios, track metrics for dropped/coalesced records, latest state age, and lag. The difference is that stream A must preserve every event, whereas stream B's contract can discard stale snapshots.
 
-### Vì sao không thể chỉ đặt một policy chung?
+### Why Can One Shared Policy Not Fit Everything?
 
-Giả sử có 100.000 event/giây:
+Suppose traffic is 100,000 events/second:
 
-- 99.000 event là telemetry chỉ cần latest.
-- 1.000 event là payment cần đủ mọi event.
+- 99,000 events are latest-only telemetry.
+- 1,000 events are payments where every event is mandatory.
 
-Nếu cùng dùng queue với `DiscardOldestPolicy`, khi telemetry tràn queue nó có thể đuổi những payment task đang chờ. Nên **tách workload classes**, đặt quota/dedicated queues và định nghĩa mức ưu tiên hoặc admission để một dòng ít quan trọng không chiếm hết dung lượng dòng critical.
+If both share a queue with `DiscardOldestPolicy`, a telemetry flood can evict pending payment tasks. **Separate workload classes**, assign dedicated quotas/queues, and define priorities or admission rules so low-criticality traffic never crowds out critical capacity.
 
-## 22. Lỗi, retry và poison messages cũng có thể làm queue đầy
+## 22. Errors, Retries, and Poison Messages Can Also Fill Queues
 
-Không phải queue nào đầy cũng do nguồn phát nhanh. Một phần tử xử lý thất bại liên tục có thể chặn một partition hoặc khiến retry backlog tăng.
+Not every full queue comes from a fast source. A repeatedly failing item can block a partition or swell the retry backlog.
 
 ~~~text
 Offset 100: valid
-Offset 101: JSON malformed -> retry vô hạn
+Offset 101: malformed JSON -> infinite retry
 Offset 102: valid
 Offset 103: valid
 ...
 ~~~
 
-Nếu cần giữ thứ tự trong partition, 101 có thể chặn 102/103. Nếu skip 101 nhưng không ghi reason/audit, có thể mất dữ liệu bắt buộc.
+If partition ordering must be preserved, 101 can block 102/103. Skipping 101 without recording a reason/audit loses mandatory data.
 
-| Lỗi | Chính sách khuyến nghị theo hợp đồng |
+| Failure | Contract-Aligned Policy |
 |---|---|
-| DB/network tạm lỗi | Retry có backoff, jitter, deadline, giới hạn số lần |
-| Schema/parse luôn sai | Quarantine/DLQ có reason hoặc fail partition/run |
-| Reference chưa sẵn | PENDING/buffer trong giới hạn hoặc retry, không mặc định giá 0 |
-| Sink timeout, không rõ đã commit | Idempotency key và kiểm tra trạng thái ghi |
-| Memory pressure | Giảm admission/nguồn, không chỉ tăng heap mãi |
-| Poison message lặp | Có policy fail-stop/quarantine và cảnh báo |
-| Source checkpoint hết retention | Báo lỗi/resnapshot/backfill; không tự reset latest |
+| Transient DB/network failure | Retry with backoff, jitter, deadline, attempt cap |
+| Consistently invalid schema/parse | Quarantine/DLQ with reason or fail partition/run |
+| Reference not ready yet | Bounded PENDING/buffer or retry, never default to 0 |
+| Sink timeout, uncertain commit | Idempotency key and write-status check |
+| Memory pressure | Reduce admission/source rate, don't just keep growing heap |
+| Repeated poison message | Fail-stop/quarantine policy and alerting |
+| Source checkpoint expired retention | Report error / resnapshot / backfill; never silently reset to latest |
 
-### DLQ cũng có thể đầy
+### The DLQ Can Fill Up Too
 
-Dead-letter queue hoặc quarantine sink **không phải nơi chứa vô hạn**. Nếu việc ghi nhánh lỗi là kết quả bắt buộc theo hợp đồng, không được ACK record khi DLQ đang lỗi hoặc đầy mà chưa ghi bền vững.
+A dead-letter queue or quarantine sink is **not infinite storage**. If writing error branches is contractually mandatory, do not ACK records when the DLQ is failing or full without durable persistence.
 
-Có thể dùng giới hạn và retry riêng cho DLQ, nhưng phải tính toán nguy cơ **retry storms thứ cấp**: sink chính lỗi làm nhiều record bị gửi vào DLQ, DLQ nghẽn, rồi các task chờ/quarantine tăng thêm.
+You can set dedicated bounds and retries for the DLQ, but watch for **secondary retry storms**: primary sink failures push surges into the DLQ, the DLQ congests, and tasks awaiting quarantine pile up further.
 
-### Retry phải có thứ tự khi stateful
+### Retries Must Preserve Order When Stateful
 
-Nếu một event cập nhật entity version 11 lỗi tạm thời nhưng version 12 được xử lý và commit trước, việc retry 11 sau đó có thể làm lùi trạng thái hoặc mất delta. Cần kiểm soát version gap, per-key order và checkpoint frontier; bounded retry queue không tự giữ đúng semantics.
+If an event updating entity version 11 fails temporarily while version 12 processes and commits first, retrying 11 afterward can regress state or lose deltas. Enforce version gaps, per-key ordering, and checkpoint frontiers; bounded retry queues do not enforce state semantics by themselves.
 
-## 23. Bất biến dữ liệu và giới hạn tài nguyên
+## 23. Data Invariants and Resource Limits
 
-Một thiết kế tốt cần khẳng định được các bất biến, không chỉ đo “ứng dụng vẫn còn chạy”.
+A sound design must assert invariants rather than merely observing “the app is still running”.
 
-### Bất biến admission
+### Admission Invariant
 
-Với một tập các lần chào nhận vào queue (*offer attempts*) hữu hạn, được phân loại đúng một lần:
+For a finite set of queue admission attempts (`offer` attempts), classified exclusively once:
 
 ~~~text
 offeredAttempts
@@ -906,7 +906,7 @@ offeredAttempts
     + rejectedBeforeAdmission
 ~~~
 
-Nếu policy cho phép drop sau khi đã nhận:
+If policy allows post-admission drops:
 
 ~~~text
 admittedLogicalItems
@@ -916,9 +916,9 @@ admittedLogicalItems
     + failedAwaitingRecovery
 ~~~
 
-Các nhóm trạng thái phải **loại trừ lẫn nhau tại cùng một mốc quan sát**. Khi retry, một sự kiện logic có thể có nhiều attempts; vì vậy nên theo dõi cả **event key** và **attempt count**, không cộng đơn giản các lần submit thành số sự kiện nghiệp vụ.
+Status buckets must be **mutually exclusive at the same observation point**. With retries, one logical event can have multiple attempts; track both **event keys** and **attempt counts** instead of naively summing submission counts as business events.
 
-### Bất biến capacity
+### Capacity Invariants
 
 ~~~text
 0 <= queueSize <= configuredQueueSlots
@@ -926,171 +926,169 @@ Các nhóm trạng thái phải **loại trừ lẫn nhau tại cùng một mố
 retainedBytes <= configuredByteBudget
 ~~~
 
-Bất biến thứ ba chỉ đúng khi thực sự có **byte-aware admission/accounting**. Một `ArrayBlockingQueue` đếm số phần tử, không thể tự chứng minh giới hạn bộ nhớ tính bằng byte.
+The third invariant holds only with actual **byte-aware admission/accounting**. An `ArrayBlockingQueue` counting element slots cannot prove byte-level memory bounds on its own.
 
-### Bất biến checkpoint
+### Checkpoint Invariant
 
 ~~~text
 checkpoint(nextOffset)
     <= highestContiguousSafelyCommittedPosition
 ~~~
 
-Áp dụng theo **từng partition** và theo ngữ nghĩa `nextOffset` của connector. Không được gộp offset khác partition thành một số lớn nhất và checkpoint chung.
+Applied **per partition** and according to the connector's `nextOffset` semantics. Never take the max offset across distinct partitions and commit it globally.
 
-### Bất biến kết quả
+### Result Invariant
 
 ~~~text
 finalAggregate
     = aggregate(uniqueEventsAppliedAccordingToBusinessPolicy)
 ~~~
 
-Với nguồn có thể replay, cần chứng minh **mỗi event duy nhất chỉ đóng góp một lần về mặt logic**. Với latest-state UPSERT cần sửa/thu hồi đóng góp cũ. Với sampling hoặc shedding có chủ đích, kết quả chỉ là kết quả **theo dữ liệu được giữ và chính sách công bố**, không phải tổng exact của toàn nguồn.
+With replayable sources, prove **each unique event contributes logically once**. For latest-state UPSERTs, retract or update prior contributions. Under deliberate sampling or shedding, results represent only **retained data under the declared policy**, not an exact total over the whole source.
 
-## 24. Ma trận kiểm thử chính sách khi đầy
+## 24. Full-Queue Policy Test Matrix
 
-| Ca thử | Tạo tình huống | Kỳ vọng |
+| Test Case | Setup | Expected Outcome |
 |---|---|---|
-| Capacity không hợp lệ | `new ArrayBlockingQueue<>(0)` | Ném lỗi cấu hình |
-| Queue rỗng tạm thời | `poll(timeout)` khi chưa có record | Trả null, không coi là EOF |
-| Queue vừa đủ | Capacity=2, offer 2 item | Cả hai được nhận |
-| Queue đầy fail-fast | Capacity=1, có 1 item | `offer` trả false |
-| Queue đầy có timeout | Consumer chưa lấy | `offer(timeout)` đợi tối đa deadline rồi false |
-| Consumer giải phóng trước timeout | Đang chờ rồi có `take` | `offer(timeout)` có thể thành công |
-| Producer bị interrupt | Block trong `put` hoặc timed offer | Thoát đúng, không ACK giả, phản ánh interrupt |
-| Executor saturation | 1 worker, queue 1, task 3 | `AbortPolicy` reject xác định |
-| Caller-runs | Worker+queue đầy | Submitter chạy task, đo tác động latency |
-| Caller-runs sau shutdown | Pool đã shutdown | Không mặc định task đã chạy |
-| Discard policy | Event critical khi queue đầy | Cấu hình bị từ chối hoặc cảnh báo theo policy |
-| Drop newest | Best-effort telemetry | Drop được đếm, không báo đủ dữ liệu |
-| Drop oldest | State snapshot có version | Không làm lùi latest state hoặc xóa control event |
-| Coalesce full-state | D7 v10, v11, v12 | State cuối v12, đúng contract |
-| Coalesce delta | Các phép +10, -3, +7 | Không tự bỏ delta cần thiết |
-| Payload quá lớn | Một event nhiều MB | Byte budget/oversize policy hoạt động |
-| Fanout | Một record tạo 10.000 child | Queue downstream/in-flight vẫn bounded |
-| Burst ngắn | Spike gấp 5 trong vài giây | Bounded, latency/rejection đúng policy |
-| Quá tải kéo dài | `λ>μ` nhiều phút | Không OOM, upstream bị giảm tốc/từ chối |
-| Sink dừng 10 giây | Không có output commit | Checkpoint không tiến vượt dữ liệu |
-| Retry storm | Nhiều client retry ngay | Backoff/jitter/rate limit có hiệu quả |
-| Hot partition | P2 tải gấp 100 lần P1 | Theo dõi riêng, không nghẽn mọi partition |
-| Commit lệch thứ tự | Offset 10/12 done, 11 pending | Next offset không vượt 11 |
-| Crash sau sink trước checkpoint | Event được replay | Không double count |
-| Crash sau ACK trước sink | Cố tình mô phỏng thiết kế sai | Test phát hiện mất output |
-| DLQ đầy | Record lỗi cần quarantine | Không ACK sai, fail/pause có báo cáo |
-| Queue đầy lúc shutdown | Marker dừng không enqueue được | Không treo hoặc mất record im lặng |
-| Restart | RAM queue mất | Replay/staging đúng phạm vi |
-| Retention hết | Nguồn không còn vị trí cần đọc | Cảnh báo, resnapshot/backfill |
-| Event time đến muộn | Event cũ nhận sau window | Watermark/lateness/retraction theo policy |
-| Reference chậm | Fact vào nhanh, lookup nghẽn | Pending/backpressure bounded |
-| Rebalance | Partition chuyển owner khi còn in-flight | Fencing/restore checkpoint đúng |
-| Multi-tenant fairness | Tenant A chiếm 99% lưu lượng | Tenant B vẫn phục vụ theo quota/SLA |
-| Empty input chưa xác nhận EOF | Source tạm idle | Không công bố nguồn đã hoàn tất |
+| Invalid capacity | `new ArrayBlockingQueue<>(0)` | Throws configuration error |
+| Temporarily empty queue | `poll(timeout)` before records arrive | Returns null, not treated as EOF |
+| Queue exact fit | Capacity=2, offer 2 items | Both admitted |
+| Full queue fail-fast | Capacity=1, 1 item present | `offer` returns false |
+| Full queue with timeout | Consumer hasn't taken item | `offer(timeout)` waits up to deadline then returns false |
+| Consumer frees slot before timeout | Waiting then `take` occurs | `offer(timeout)` can succeed |
+| Producer interrupted | Blocked in `put` or timed offer | Exits cleanly, no fake ACK, preserves interrupt |
+| Executor saturation | 1 worker, queue 1, task 3 | `AbortPolicy` deterministically rejects |
+| Caller-runs | Worker+queue full | Submitter runs task, measure latency impact |
+| Caller-runs after shutdown | Pool already shut down | Do not assume task executed |
+| Discard policy | Critical events when queue full | Configuration rejected or alerted per policy |
+| Drop newest | Best-effort telemetry | Drops counted, completeness not claimed |
+| Drop oldest | Versioned state snapshots | Does not regress latest state or drop control events |
+| Coalesce full-state | D7 v10, v11, v12 | Final state v12, matches contract |
+| Coalesce delta | Operations +10, -3, +7 | Required deltas are not discarded |
+| Oversized payload | Multi-MB single event | Byte budget / oversize policy triggers |
+| Fanout | One record creates 10,000 children | Downstream queue / in-flight stays bounded |
+| Short burst | 5× spike for a few seconds | Bounded, latency/rejection matches policy |
+| Sustained overload | `λ>μ` for minutes | No OOM, upstream slowed/rejected |
+| Sink down 10 seconds | No committed output | Checkpoint does not advance past data |
+| Retry storm | Many clients retry immediately | Backoff/jitter/rate limits take effect |
+| Hot partition | P2 load 100× P1 | Monitored separately, doesn't stall all partitions |
+| Out-of-order commits | Offsets 10/12 done, 11 pending | Next offset does not exceed 11 |
+| Crash after sink before checkpoint | Event replayed | No double counting |
+| Crash after ACK before sink | Deliberate flawed-design simulation | Test catches output loss |
+| Full DLQ | Bad records need quarantine | No false ACK, fail/pause reported |
+| Full queue on shutdown | Stop marker cannot enqueue | No hang or silent record loss |
+| Restart | RAM queue lost | Replay/staging covers exact scope |
+| Expired retention | Source no longer holds read offset | Alert, resnapshot/backfill |
+| Late event time | Old event arrives after window | Watermark/lateness/retraction per policy |
+| Slow reference | Facts arrive fast, lookup stalls | Bounded pending/backpressure |
+| Rebalance | Partition changes owner while in-flight | Correct fencing / checkpoint restore |
+| Multi-tenant fairness | Tenant A takes 99% traffic | Tenant B still served per quota/SLA |
+| Empty input before EOF | Source temporarily idle | Do not declare source complete |
 
-### Kiểm thử có thể tái lập, không phụ thuộc race ngẫu nhiên
+### Reproducible Tests Without Random Races
 
-Dùng `CountDownLatch` để giữ một worker, lấp đầy queue rồi submit task kế tiếp và assert rejection. Dùng fake broker/sink/checkpoint để gây lỗi ở cả hai phía commit. Với backpressure, đo queue size, in-flight, rejected count và thời gian chờ ở tải duy trì, không chỉ nhìn log console.
+Use `CountDownLatch` to hold a worker busy, fill the queue, submit the next task, and assert rejection. Use fake brokers/sinks/checkpoints to inject failures on both sides of a commit. For backpressure, measure queue size, in-flight counts, rejected counts, and wait times under sustained load rather than eyeballing console logs.
 
-Nên so sánh output với một **reference implementation chạy tuần tự, có dedup và cùng input snapshot**, thay vì chỉ xác nhận không ném exception.
+Compare outputs against a **sequential reference implementation with deduplication over the same input snapshot**, instead of merely asserting no exceptions were thrown.
 
-## 25. Metric, cảnh báo và SLO
+## 25. Metrics, Alerts, and SLOs
 
-Các metric cần tách số bản ghi **đã nhận vào RAM** khỏi số bản ghi **đã commit an toàn**.
+Metrics must separate records **admitted to RAM** from records **safely committed**.
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `queue_capacity` | Dung lượng queue cấu hình |
-| `queue_depth` | Số phần tử chờ hiện tại |
-| `queue_utilization_ratio` | Tỷ lệ sử dụng capacity |
-| `queue_oldest_item_age_seconds` | Record chờ lâu nhất |
-| `queue_wait_duration_seconds` | p50/p95/p99 thời gian đợi |
-| `queue_offer_attempts_total` | Số lần xin admission |
-| `queue_offer_timeouts_total` | Hết thời gian chờ admission |
-| `queue_rejected_total{reason}` | Số reject theo nguyên nhân |
-| `queue_dropped_total{policy}` | Số item bị drop theo chính sách |
-| `queue_coalesced_total` | Số update được gộp |
-| `processing_in_flight` | Task đang chạy ngoài queue |
-| `processing_committed_total` | Số kết quả logic đã commit |
-| `processing_failure_total{reason}` | Lỗi xử lý |
-| `source_input_rate` | Tốc độ nguồn vào |
-| `sink_committed_rate` | Throughput ghi an toàn |
-| `source_consumer_lag_records` | Backlog ở nguồn |
-| `checkpoint_age_seconds` | Thời gian từ checkpoint thành công |
-| `checkpoint_frontier_gap_records` | Vị trí hoàn tất lệch đang chờ lấp lỗ |
-| `retry_backlog_records` | Queue retry có tăng không |
-| `durable_spool_bytes` | Dữ liệu chờ trên đĩa/log |
-| `worker_heap_used_bytes` | Bộ nhớ JVM |
-| `gc_pause_seconds` | GC ảnh hưởng throughput |
-| `backpressure_seconds_total` | Thời gian upstream bị giảm tốc |
+| `queue_capacity` | Configured queue capacity |
+| `queue_depth` | Current waiting items |
+| `queue_utilization_ratio` | Capacity utilization ratio |
+| `queue_oldest_item_age_seconds` | Longest-waiting record |
+| `queue_wait_duration_seconds` | p50/p95/p99 wait time |
+| `queue_offer_attempts_total` | Total admission attempts |
+| `queue_offer_timeouts_total` | Timed-out admissions |
+| `queue_rejected_total{reason}` | Rejections by reason |
+| `queue_dropped_total{policy}` | Drops by policy |
+| `queue_coalesced_total` | Coalesced updates |
+| `processing_in_flight` | Tasks running outside queue |
+| `processing_committed_total` | Logical results committed |
+| `processing_failure_total{reason}` | Processing failures |
+| `source_input_rate` | Source arrival rate |
+| `sink_committed_rate` | Safe write throughput |
+| `source_consumer_lag_records` | Backlog at source |
+| `checkpoint_age_seconds` | Time since last successful checkpoint |
+| `checkpoint_frontier_gap_records` | Out-of-order completions awaiting gap fill |
+| `retry_backlog_records` | Whether retry queue is growing |
+| `durable_spool_bytes` | Data waiting on disk/log |
+| `worker_heap_used_bytes` | JVM memory usage |
+| `gc_pause_seconds` | GC impact on throughput |
+| `backpressure_seconds_total` | Duration upstream was throttled |
 
-**Không chỉ đo queue depth.** Depth thấp có thể do hệ thống bỏ record hoặc producer ngừng vì lỗi. Depth cao có thể chấp nhận trong spike ngắn nếu oldest age và latency vẫn trong SLA. Cần xem đồng thời **age, offered, rejected, dropped, committed, lag và heap/GC**.
+**Do not monitor queue depth alone.** Low depth can occur because the system is dropping records or the producer stopped on errors. High depth can be acceptable during a brief spike if oldest age and latency remain within SLA. Watch **age, offered, rejected, dropped, committed, lag, and heap/GC** together.
 
-### Cảnh báo đáng ưu tiên
+### High-Priority Alerts
 
-- Queue trên 80% capacity kéo dài **kèm** tốc độ xử lý thấp hơn tốc độ vào.
-- Oldest queued age vượt ngân sách chờ.
-- Rejection/timeout tăng ở dòng critical.
-- Sink committed rate gần 0 trong khi input rate vẫn lớn.
-- Retry/DLQ backlog tăng hoặc poison event chặn partition.
-- Checkpoint không tiến, hoặc source lag tăng tới gần log retention.
-- Một tenant/hot key chiếm đa số capacity của toàn cluster.
-- GC pause tăng cùng heap pressure.
-- Run batch công bố COMPLETED khi còn chunk PENDING/FAILED.
+- Queue sustained above 80% capacity **alongside** processing rate below arrival rate.
+- Oldest queued age exceeds wait budget.
+- Rising rejections/timeouts on critical traffic.
+- Sink committed rate near 0 while input rate stays high.
+- Growing retry/DLQ backlog or poison event stalling a partition.
+- Stalled checkpoints, or source lag approaching log retention.
+- One tenant or hot key consuming most cluster capacity.
+- Increasing GC pauses alongside heap pressure.
+- Batch run reporting `COMPLETED` while chunks remain `PENDING`/`FAILED`.
 
-Tránh đưa `eventId`, `orderId` hoặc mã khách hàng cụ thể làm metric labels vì cardinality lớn. Dùng log/trace có kiểm soát để tra một record, offset, attempt và reason cụ thể.
+Avoid putting `eventId`, `orderId`, or specific customer IDs into metric labels due to high cardinality. Use access-controlled logs/traces to inspect individual records, offsets, attempts, and reasons.
 
-## 26. Các sai lầm phổ biến
+## 26. Common Pitfalls
 
-1. **Dùng queue không giới hạn** để tránh rejection: chỉ hoãn lỗi tới lúc hết RAM.
-2. **Cho rằng fixed thread pool có backlog bounded nhỏ:** `newFixedThreadPool` không có giới hạn chờ nhỏ mặc định.
-3. **Bound một queue nhưng để in-flight/future/retry unbounded:** tắc nghẽn chuyển sang nơi khác.
-4. **Chỉ đo capacity theo record count:** một payload khổng lồ vẫn gây OOM.
-5. **Tăng queue size để chữa quá tải kéo dài:** khi `λ>μ` lâu dài, queue nào cũng sẽ đầy.
-6. **Chỉ nhìn queue depth mà bỏ qua oldest age và deadline:** xử lý quá muộn vẫn sai SLA.
-7. **Dùng `put` trên event loop hoặc dưới lock consumer cần:** gây deadlock/thread starvation.
-8. **Bỏ qua `false` từ `offer`:** bản ghi mất nhưng code báo thành công.
-9. **Nuốt `InterruptedException` rồi tiếp tục:** shutdown/rebalance sai.
-10. **Dùng `DiscardPolicy` cho event thanh toán:** mất record âm thầm.
-11. **Dùng drop-oldest với delta/event history:** phá tính đúng của state.
-12. **CallerRunsPolicy không kiểm tra thread submit và shutdown:** block thread quan trọng hoặc bỏ task.
-13. **ACK source sau khi enqueue RAM:** crash trước sink commit có thể mất dữ liệu.
-14. **Checkpoint fetched position thay vì committed frontier:** bỏ record xử lý chậm.
-15. **Retry liên tục không backoff:** tạo retry storm.
-16. **Tạo retry queue không giới hạn:** mất bounded end-to-end.
-17. **Coi queue rỗng tức nguồn kết thúc:** sai với stream không có EOF.
-18. **Dùng watermark để loại backlog:** làm mất event time cần xử lý.
-19. **Gộp mọi event cùng key:** sai nếu đó là delta hoặc cần toàn bộ lịch sử.
-20. **Drop/sample mà không công bố policy:** không thể giải thích sai số.
-21. **Tăng worker khi sink mới là nút thắt:** chỉ tăng tranh chấp và backlog.
-22. **Quên hot partition, tenant fairness:** một dòng tải cao làm nghẽn cả cluster.
-23. **Tắt executor khi queue còn record không thể replay:** dữ liệu đã nhận có thể mất.
-24. **Coi DLQ luôn ghi được:** side output cũng có thể đầy hoặc lỗi.
-25. **Gọi exactly-once chỉ vì dùng BlockingQueue:** không có transaction xuyên source/state/sink.
-26. **Quên retention broker khi consumer pause lâu:** có thể không còn dữ liệu để replay.
-27. **Không thử saturation xác định:** chạy tải nhỏ mãi không bộc lộ lỗi.
+1. **Using unbounded queues** to avoid rejections: only delays failure until RAM runs out.
+2. **Assuming a fixed thread pool has a small bounded backlog:** `newFixedThreadPool` does not have a small default wait bound.
+3. **Bounding one queue while leaving in-flight/futures/retries unbounded:** congestion moves elsewhere.
+4. **Measuring capacity only by record count:** a single huge payload can still cause OOM.
+5. **Increasing queue size to cure sustained overload:** under long-term `λ>μ`, any queue will fill up.
+6. **Checking queue depth while ignoring oldest age and deadlines:** processing too late still violates SLAs.
+7. **Calling `put` on an event loop or under a consumer-needed lock:** causes deadlock / thread starvation.
+8. **Ignoring `false` from `offer`:** records are lost while code reports success.
+9. **Swallowing `InterruptedException` and continuing:** breaks shutdown/rebalance.
+10. **Using `DiscardPolicy` for payment events:** silent record loss.
+11. **Using drop-oldest with deltas/event history:** corrupts state correctness.
+12. **Using `CallerRunsPolicy` without checking caller thread and shutdown:** blocks vital threads or drops tasks.
+13. **ACKing the source after RAM enqueue:** crashing before sink commit loses data.
+14. **Checkpointing fetched position instead of committed frontier:** skips slow-processing records.
+15. **Retrying immediately without backoff:** causes retry storms.
+16. **Creating unbounded retry queues:** breaks end-to-end boundedness.
+17. **Treating an empty queue as source end:** wrong for streams without EOF.
+18. **Using watermarks to drop backlog:** discards valid event times needing processing.
+19. **Coalescing all events with the same key:** wrong for deltas or when full history is required.
+20. **Dropping/sampling without declaring the policy:** renders discrepancies unexplainable.
+21. **Adding workers when the sink is the bottleneck:** only increases contention and backlog.
+22. **Forgetting hot partitions and tenant fairness:** one heavy stream stalls the cluster.
+23. **Shutting down executors while queues hold non-replayable records:** accepted data can be lost.
+24. **Assuming the DLQ is always writable:** side outputs can also fill up or fail.
+25. **Claiming exactly-once merely by using a `BlockingQueue`:** lacks transactions across source/state/sink.
+26. **Forgetting broker retention during long consumer pauses:** replay data may expire.
+27. **Never testing deterministic saturation:** light tests fail to expose overload bugs.
 
-## 27. Checklist thiết kế bounded queue và chính sách khi đầy
+## 27. Checklist for Designing Bounded Queues and Full-Queue Policies
 
-- [ ] Đã xác định nguồn, tốc độ vào, năng lực xử lý bền vững, SLA và burst.
-- [ ] Đã xác định **đơn vị công việc**, queue và in-flight ở mọi stage.
-- [ ] Có giới hạn theo slot, đánh giá payload size/byte budget.
-- [ ] Đã chọn policy khi đầy: timed block, reject/pause, caller-runs, spill, coalesce hoặc drop có hợp đồng.
-- [ ] Event bắt buộc không bị **drop im lặng**; reject có tín hiệu và lộ trình retry.
-- [ ] `offer` trả false/exception được xử lý; không ACK nguồn giả.
-- [ ] Không dùng blocking calls trên event loop, heartbeat hoặc trong lock gây deadlock.
-- [ ] Có timeout, deadline, retry backoff/jitter và giới hạn retry.
-- [ ] Có giao thức ACK/commit source theo mức bền vững đã nhận trách nhiệm.
-- [ ] Khi xử lý bất đồng bộ, checkpoint không vượt **contiguous committed frontier** của từng partition.
-- [ ] Nếu coalesce, input là full-state hoặc phép gộp được chứng minh đúng nghiệp vụ.
-- [ ] Nếu drop/sample, đã công bố tác động tới count/sum/window/audit và metric.
-- [ ] Nếu durable buffering, đã tính quota, retention, I/O, restore và backfill.
-- [ ] Có kiểm soát trạng thái join/window, output fanout và mọi queue downstream.
-- [ ] Batch có manifest bền vững, giới hạn chunk chờ/chạy và retry idempotent.
-- [ ] Streaming có backpressure về publisher/broker; pause không bị hiểu là EOF.
-- [ ] Phân tán có xử lý hot key, fairness, rebalance/fencing và state restore.
-- [ ] Có graceful shutdown, drain, replay cho record đang chờ/đang chạy.
-- [ ] Có kiểm thử queue đầy, timeout, interrupt, retry, crash, DLQ full, oversized payload và source lag.
-- [ ] Theo dõi queue depth, oldest age, wait latency, rejection/drop/coalesce, in-flight, source và sink throughput.
-- [ ] Không gắn nhãn `COMPLETED` hay “xử lý đầy đủ” khi còn event critical chưa ghi an toàn.
+- [ ] Identified source, arrival rate, sustainable processing capacity, SLA, and bursts.
+- [ ] Defined the **unit of work**, queues, and in-flight work at every stage.
+- [ ] Enforced slot limits and evaluated payload size / byte budgets.
+- [ ] Selected full-queue policies: timed block, reject/pause, caller-runs, spill, coalesce, or contracted drop.
+- [ ] Mandatory events are never **silently dropped**; rejections carry signals and retry paths.
+- [ ] `offer` false returns and exceptions are handled; no false source ACKs.
+- [ ] No blocking calls on event loops, heartbeats, or inside deadlock-prone locks.
+- [ ] Configured timeouts, deadlines, retry backoff/jitter, and retry limits.
+- [ ] Aligned source ACK/commit protocols with the durability boundary assumed.
+- [ ] Under async processing, checkpoints never pass each partition's **contiguous committed frontier**.
+- [ ] If coalescing, inputs are full-state or merge operations are proven business-correct.
+- [ ] If dropping/sampling, impacts on counts/sums/windows/audits and metrics are documented.
+- [ ] If using durable buffering, accounted for quotas, retention, I/O, restore, and backfill.
+- [ ] Controlled join/window state, output fanout, and all downstream queues.
+- [ ] Batch pipelines have durable manifests, bounded pending/running chunks, and idempotent retries.
+- [ ] Streaming pipelines propagate backpressure to publishers/brokers; pauses are not treated as EOF.
+- [ ] Distributed setups handle hot keys, fairness, rebalance/fencing, and state restore.
+- [ ] Graceful shutdown drains, checkpoints, or safely replays pending/in-flight records.
+- [ ] Tested full queues, timeouts, interrupts, retries, crashes, full DLQs, oversized payloads, and source lag.
+- [ ] Tracked queue depth, oldest age, wait latency, rejections/drops/coalesces, in-flight, and source/sink throughput.
+- [ ] Never mark `COMPLETED` or “fully processed” while critical events remain uncommitted.
 
-**Ghi nhớ:** **Bounded queue** trả lời *“giữ tối đa bao nhiêu công việc đang chờ?”*, còn **chính sách khi đầy** trả lời *“điều gì xảy ra với công việc tiếp theo?”*. Một pipeline đáng tin cậy phải kết hợp cả hai với khả năng giảm tốc upstream, ACK/checkpoint an toàn, idempotency, giới hạn tài nguyên và quan sát tính đầy đủ. Trong **DATA_PROCESSING**, từ Java Collections và Stream API tới batch, streaming và phân tán, mục tiêu là **biến quá tải thành một trạng thái có giới hạn, có thể quan sát, có thể phục hồi và đúng hợp đồng dữ liệu**.
-
-
+**Takeaway:** A **bounded queue** answers *“how much pending work may we hold?”*, while a **full-queue policy** answers *“what happens to the next piece of work?”*. A reliable pipeline combines both with upstream throttling, safe ACKs/checkpoints, idempotency, resource limits, and completeness observability. In **DATA_PROCESSING**, from Java Collections and Stream API to batch, streaming, and distributed pipelines, the objective is to **turn overload into a bounded, observable, recoverable, and contract-compliant state**.

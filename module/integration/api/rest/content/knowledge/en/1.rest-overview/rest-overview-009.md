@@ -1,83 +1,83 @@
-# Lộ trình thiết kế, triển khai và kiểm chứng một API hoàn chỉnh
+# Roadmap to Design, Implement, and Verify a Complete API
 
-Một API hoàn chỉnh cho một phạm vi nghiệp vụ không chỉ có các endpoint chạy được. Người gọi cần biết phải gửi gì, thành công nghĩa là gì, lỗi được diễn đạt ra sao và việc thử lại có an toàn không. Người vận hành cần triển khai, quan sát và khôi phục dịch vụ. Nhóm phát triển cần có bằng chứng rằng hành vi thực tế phù hợp với hợp đồng đã công bố.
+A complete API for a business scope is more than just running endpoints. Callers need to know what to send, what success means, how errors are expressed, and whether retrying is safe. Operators need to deploy, observe, and recover the service. The development team needs evidence that actual behavior matches the published contract.
 
-Bài học thuộc chương **Tổng quan** của module **INTEGRATION_API_REST**. Lộ trình dưới đây kết nối thiết kế theo resource, URI, phương thức và mã trạng thái HTTP với hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử. Ví dụ triển khai hướng đến Java/Spring hoặc công nghệ tương đương; các mốc không phụ thuộc vào một phiên bản framework cụ thể.
+This lesson belongs to the **Overview** chapter of the **INTEGRATION_API_REST** module. The roadmap below connects design around resources, URIs, HTTP methods and status codes with data contracts, pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing. Implementation examples target Java/Spring or equivalent technology; milestones do not depend on a specific framework version.
 
-Mục tiêu là biết **làm việc gì, tạo ra sản phẩm gì và dựa vào bằng chứng nào để đi tiếp**. Đây là lộ trình thực hành; các đoạn HTTP minh họa hợp đồng, còn phần xử lý bên trong được mô tả ở mức thiết kế.
+The goal is knowing **what to do, what artifacts to produce, and what evidence justifies moving forward**. This is a practical roadmap; HTTP snippets illustrate the contract, while internal processing is described at design level.
 
-## 1. Chốt phạm vi và định nghĩa “hoàn chỉnh”
+## 1. Lock down scope and define "complete"
 
-Ta xây dựng API quản lý danh mục sách của một thư viện:
+We are building a library book catalog management API:
 
-- Người đọc được xem danh sách và chi tiết sách công khai.
-- Người đã được xác thực và có quyền `CATALOG_EDITOR` được thêm, sửa, xóa sách.
-- Mỗi sách có định danh do máy chủ cấp, mã sách `code`, tên `title` và tác giả `author`.
-- `code` không trùng với sách đang tồn tại và không được sửa sau khi tạo.
-- Khi sửa hoặc xóa, người biên tập phải cung cấp phiên bản đã đọc để tránh ghi đè thay đổi của người khác.
-- Việc tạo sách có cơ chế chống tạo trùng khi client gửi lại cùng một yêu cầu do mất response.
+- Readers can view the public book list and book details.
+- Authenticated users with the `CATALOG_EDITOR` role can add, edit, and delete books.
+- Each book has a server-assigned identifier, a book code `code`, a `title`, and an `author`.
+- `code` must not duplicate an existing book and cannot be edited after creation.
+- When editing or deleting, editors must supply the version they read to prevent overwriting someone else's changes.
+- Book creation has duplicate-creation protection when a client resends the same request due to a lost response.
 
-Ví dụ không quản lý bản sao vật lý, lượt mượn, người mượn, đặt chỗ hoặc tiền phạt. Một sách trong danh mục không đồng nghĩa với một bản sách đang sẵn sàng cho mượn.
+The example does not manage physical copies, loans, borrowers, reservations, or fines. A book in the catalog is not synonymous with a physical copy available for borrowing.
 
-Chốt thêm các quy ước để có thể kiểm chứng:
+Lock down additional verifiable conventions:
 
-| Nội dung | Quyết định cho API ví dụ |
-|---|---|
-| Định dạng trao đổi | JSON, truyền qua HTTPS |
-| Mã sách | Chuỗi 3–32 ký tự, chỉ gồm `A-Z`, `0-9`, dấu `-`; từ chối đầu vào không đúng mẫu |
-| Tên sách | Chuỗi không chỉ chứa khoảng trắng, tối đa 200 ký tự |
-| Tác giả | Chuỗi không chỉ chứa khoảng trắng, tối đa 120 ký tự |
-| Phân trang | Phân trang theo `page` và `size`, có thứ tự ổn định |
-| Dữ liệu công khai được cache | Chi tiết sách được phép cũ tối đa 60 giây theo chính sách cache đã chọn |
-| Dữ liệu cần thay đổi chính xác | Sửa/xóa kiểm tra phiên bản hiện tại tại máy chủ |
-| Lỗi | HTTP status đúng ý nghĩa, body có mã lỗi ổn định và mã đối chiếu request |
+| Item | Decision for the example API |
+| --- | --- |
+| Exchange format | JSON, transmitted over HTTPS |
+| Book code | 3–32 character string, containing only `A-Z`, `0-9`, `-`; reject inputs not matching the pattern |
+| Book title | Non-whitespace-only string, maximum 200 characters |
+| Author | Non-whitespace-only string, maximum 120 characters |
+| Pagination | Paginated by `page` and `size`, with stable ordering |
+| Cacheable public data | Book details may be stale up to 60 seconds per chosen cache policy |
+| Data needing exact updates | Edits/deletes verify current version on the server |
+| Errors | Semantically accurate HTTP status, body with stable error code and request correlation ID |
 
-Giới hạn ký tự cần được quy định nhất quán giữa validation, lưu trữ và kiểm thử, nhất là với Unicode. Đừng để một tầng hiểu độ dài theo byte trong khi tầng khác hiểu theo số ký tự mà không có chủ đích.
+Character limits must be specified consistently across validation, persistence, and tests, especially for Unicode. Do not let one layer measure length in bytes while another measures character count unintentionally.
 
-“Hoàn chỉnh” ở đây có nghĩa là hoàn tất phạm vi đã chốt với hợp đồng, triển khai, kiểm thử và hướng dẫn vận hành tương ứng. Nó không có nghĩa phải bổ sung mọi tính năng của một hệ thống thư viện thực tế.
+"Complete" here means finishing the agreed scope with its contract, implementation, tests, and operational guide. It does not mean adding every feature of a real-world library system.
 
-**Sản phẩm của mốc này:** danh sách tác nhân, quy tắc nghiệp vụ, phạm vi loại trừ và tiêu chí chấp nhận. Nếu chưa biết sách có công khai hay không, chưa nên quyết định cache hoặc phân quyền theo thói quen.
+**Milestone artifact:** list of actors, business rules, exclusions, and acceptance criteria. If it is not yet clear whether books are public, do not decide caching or authorization by habit.
 
-## 2. Thiết kế resource, URI và ngữ nghĩa HTTP
+## 2. Design resources, URIs, and HTTP semantics
 
-Tài nguyên trung tâm là `Book`, được nhận diện bằng URI của nó. Cấu trúc API xuất phát từ cách người dùng thao tác với tài nguyên, không xuất phát trực tiếp từ tên bảng hoặc tên phương thức Java.
+The central resource is `Book`, identified by its URI. API structure derives from how users interact with resources, not directly from table names or Java method names.
 
-| Nhu cầu | Operation | Kết quả thành công | Quyền |
-|---|---|---|---|
-| Xem danh sách | `GET /books` | `200 OK`, danh sách có phân trang | Công khai |
-| Xem một sách | `GET /books/{bookId}` | `200 OK`, biểu diễn sách | Công khai |
-| Thêm sách | `POST /books` | `201 Created`, `Location`, biểu diễn sách mới | `CATALOG_EDITOR` |
-| Sửa tên hoặc tác giả | `PATCH /books/{bookId}` | `200 OK`, biểu diễn sau sửa | `CATALOG_EDITOR`, điều kiện phiên bản |
-| Xóa sách | `DELETE /books/{bookId}` | `204 No Content`, không có body | `CATALOG_EDITOR`, điều kiện phiên bản |
+| Need | Operation | Success outcome | Permission |
+| --- | --- | --- | --- |
+| View list | `GET /books` | `200 OK`, paginated list | Public |
+| View single book | `GET /books/{bookId}` | `200 OK`, book representation | Public |
+| Add book | `POST /books` | `201 Created`, `Location`, new book representation | `CATALOG_EDITOR` |
+| Edit title or author | `PATCH /books/{bookId}` | `200 OK`, updated representation | `CATALOG_EDITOR`, version precondition |
+| Delete book | `DELETE /books/{bookId}` | `204 No Content`, empty body | `CATALOG_EDITOR`, version precondition |
 
-Một số quyết định cần được viết thành lời:
+Several decisions should be written down explicitly:
 
-- `GET` chỉ phục vụ đọc; không dùng nó để thêm hoặc xóa sách.
-- `PATCH` trong ví dụ nhận JSON gồm các trường muốn sửa. Trường vắng mặt được giữ nguyên, `null` bị từ chối, và phải có ít nhất một trường được phép sửa. Đây là định dạng cập nhật riêng của hợp đồng, không phải JSON Patch hoặc JSON Merge Patch.
-- `id`, `code`, thời điểm tạo và các trường nội bộ không được sửa bằng `PATCH`.
-- `DELETE` lần đầu có thể trả `204`, lần sau trả `404`; hiệu ứng xóa vẫn idempotent. Idempotency không yêu cầu các lần gọi phải có response giống hệt nhau.
-- `POST` không có bảo đảm idempotent theo ngữ nghĩa chung của HTTP. Khả năng thử lại an toàn trong ví dụ đến từ hợp đồng bổ sung được thiết kế ở mốc sau.
+- `GET` is strictly for reading; never use it to add or delete books.
+- `PATCH` in this example accepts JSON containing fields to modify. Omitted fields remain unchanged, `null` is rejected, and at least one editable field must be present. This is a custom update format defined by the contract, not JSON Patch or JSON Merge Patch.
+- `id`, `code`, creation timestamp, and internal fields cannot be modified via `PATCH`.
+- The first `DELETE` may return `204`, a subsequent one `404`; the delete effect remains idempotent. Idempotency does not require calls to return identical responses.
+- `POST` has no idempotency guarantee under general HTTP semantics. Safe retrying in the example comes from a supplementary contract designed in a later milestone.
 
-Không cần tạo `/getAllBooks`, `/createBook` hoặc `/deleteBookById` chỉ vì các phương thức nội bộ có tên như vậy. URI xác định tài nguyên; phương thức HTTP biểu đạt thao tác trong hợp đồng này.
+There is no need to create `/getAllBooks`, `/createBook`, or `/deleteBookById` just because internal methods bear those names. URIs identify resources; HTTP methods express operations in this contract.
 
-**Sản phẩm của mốc này:** bảng operation, quyền, tác động và mã thành công. Mỗi operation phải giải thích được nó đọc hay thay đổi tài nguyên nào.
+**Milestone artifact:** table of operations, permissions, effects, and success codes. Every operation must explain which resource it reads or modifies.
 
-## 3. Chốt biểu diễn và hợp đồng trước khi triển khai
+## 3. Finalize representations and contracts before implementing
 
-### 3.1. Tách dữ liệu được nhận và dữ liệu được trả
+### 3.1. Separate accepted input from returned output
 
-| Nhóm dữ liệu | Các trường | Nguồn quyết định |
-|---|---|---|
-| Tạo sách | `code`, `title`, `author` | Client gửi; máy chủ kiểm tra |
-| Sửa sách | Một hoặc cả hai trường `title`, `author` | Client gửi; máy chủ kiểm tra |
-| Biểu diễn sách | `id`, `code`, `title`, `author`, `createdAt`, `updatedAt` | Máy chủ trả theo trạng thái đã lưu |
-| Phiên bản biểu diễn | Header `ETag` | Máy chủ tạo; client xem như giá trị opaque |
+| Data group | Fields | Source of truth |
+| --- | --- | --- |
+| Create book | `code`, `title`, `author` | Client sends; server validates |
+| Edit book | One or both of `title`, `author` | Client sends; server validates |
+| Book representation | `id`, `code`, `title`, `author`, `createdAt`, `updatedAt` | Server returns per persisted state |
+| Representation version | `ETag` header | Server generates; client treats as opaque value |
 
-Trong ví dụ, trường ngoài hợp đồng bị từ chối bằng lỗi validation. Không bind trực tiếp JSON đầu vào vào entity rồi mặc nhiên cho phép khách sửa mọi thuộc tính của entity đó.
+In this example, out-of-contract fields are rejected with a validation error. Do not bind input JSON directly onto an entity and implicitly allow clients to modify any entity property.
 
-Định danh sách là một chuỗi do máy chủ cấp. Client không phân tích ý nghĩa từ `b_42` hoặc tự suy ra định danh tiếp theo. Thời gian trả về có thông tin múi giờ; ví dụ dùng UTC với hậu tố `Z`.
+The book identifier is a server-assigned string. Clients must not parse meaning out of `b_42` or guess the next identifier. Returned timestamps include timezone info; the example uses UTC with suffix `Z`.
 
-### 3.2. Viết trước một cặp request/response chuẩn
+### 3.2. Draft a canonical request/response pair upfront
 
 ```http
 POST /books HTTP/1.1
@@ -89,12 +89,12 @@ Accept: application/json
 
 {
   "code": "JAVA-001",
-  "title": "Nhập môn Java",
-  "author": "Nguyễn An"
+  "title": "Introduction to Java",
+  "author": "Nguyen An"
 }
 ```
 
-Sau khi dữ liệu và kết quả chống trùng đã được ghi nhận nhất quán, response thành công có thể là:
+After data and deduplication records are committed consistently, a success response can be:
 
 ```http
 HTTP/1.1 201 Created
@@ -106,84 +106,84 @@ Cache-Control: no-store
 {
   "id": "b_42",
   "code": "JAVA-001",
-  "title": "Nhập môn Java",
-  "author": "Nguyễn An",
+  "title": "Introduction to Java",
+  "author": "Nguyen An",
   "createdAt": "2026-11-17T03:00:00Z",
   "updatedAt": "2026-11-17T03:00:00Z"
 }
 ```
 
-`201` xác nhận tài nguyên đã được tạo; `Location` chỉ URI tài nguyên mới. `Content-Type` mô tả body được gửi, còn `Accept` trong request mô tả loại biểu diễn client mong muốn nhận. Các giá trị header có vai trò riêng, không được thay bằng một trường `success: true` trong JSON.
+`201` confirms the resource was created; `Location` indicates the new resource URI. `Content-Type` describes the body being sent, while `Accept` in the request describes the representation type the client wishes to receive. Headers serve distinct roles and must not be replaced by a `success: true` field in JSON.
 
-Token trong ví dụ là chỗ giữ chỗ. Khóa idempotency là dữ liệu minh họa, không phải bí mật đăng nhập và không thay thế kiểm tra quyền.
+The token in the example is a placeholder. The idempotency key is illustrative data, not a login secret and not a substitute for permission checks.
 
-### 3.3. Đưa hợp đồng vào OpenAPI
+### 3.3. Capture the contract in OpenAPI
 
-Tài liệu OpenAPI cần mô tả các operation đã chốt, gồm:
+The OpenAPI document must describe the agreed operations, including:
 
-- Path parameter, query parameter, header bắt buộc và media type.
-- Schema tạo, sửa, biểu diễn, trang kết quả và lỗi.
-- Trường bắt buộc, độ dài, mẫu mã sách, chính sách trường lạ và `null`.
-- Response thành công, `Location`, `ETag` và các nhánh lỗi cần thiết.
-- Security scheme và yêu cầu bảo mật ở từng operation; đọc công khai khác với ghi có bảo vệ.
-- Ví dụ hợp lệ và mô tả các quy tắc như mã không trùng hoặc xử lý cùng khóa idempotency.
+- Path parameters, query parameters, required headers, and media types.
+- Schemas for creation, editing, representations, paginated results, and errors.
+- Required fields, lengths, book code pattern, unknown-field policy, and `null` handling.
+- Success responses, `Location`, `ETag`, and necessary error branches.
+- Security schemes and security requirements per operation; public reads differ from protected writes.
+- Valid examples and descriptions of rules like unique codes or handling duplicate idempotency keys.
 
-OpenAPI không tự chứng minh rằng database có ràng buộc duy nhất hoặc service kiểm tra đúng quyền. Có thể dùng nó để sinh tài liệu hoặc công cụ client, nhưng vẫn phải kiểm chứng hành vi chạy thật.
+OpenAPI does not automatically prove the database has a unique constraint or that the service checks permissions properly. You can use it to generate documentation or client tools, yet runtime behavior must still be verified.
 
-**Sản phẩm của mốc này:** hợp đồng đủ để một người khác viết client mẫu mà không đọc mã nguồn máy chủ.
+**Milestone artifact:** a contract complete enough for someone else to build a sample client without reading server source code.
 
-## 4. Triển khai một luồng hoàn chỉnh trước khi mở rộng
+## 4. Implement one complete vertical slice before expanding
 
-Thay vì viết toàn bộ controller, rồi toàn bộ service, rồi mới thử lưu dữ liệu, hãy hoàn tất một luồng nhỏ đi qua các tầng: người biên tập tạo một sách hợp lệ và người đọc lấy lại được sách đó. Đường ghi đầu tiên cần có xác thực, phân quyền và validation; không để đến cuối dự án mới gắn bảo vệ vào một endpoint đã đưa ra sử dụng.
+Instead of writing all controllers, then all services, and only then trying to save data, complete one small slice through all layers: an editor creates a valid book and a reader fetches it back. The first write path must include authentication, authorization, and validation; do not wait until project end to bolt protection onto an already exposed endpoint.
 
 ```mermaid
 flowchart LR
-    A[HTTP request] --> B[Xác thực và phân quyền]
-    B --> C[Đọc và kiểm tra DTO]
-    C --> D[Xử lý nghiệp vụ]
-    D --> E[Giao dịch và lưu trữ]
-    E --> F[Biểu diễn kết quả]
+    A[HTTP request] --> B[Authentication & authorization]
+    B --> C[Read & validate DTO]
+    C --> D[Business processing]
+    D --> E[Transaction & persistence]
+    E --> F[Format representation]
     F --> G[HTTP response]
 ```
 
-Sơ đồ thể hiện các trách nhiệm logic. Thứ tự thực thi chi tiết có thể khác tùy cơ chế bảo mật và framework; không phải mọi thao tác đều cần xác thực nếu hợp đồng cho phép đọc công khai.
+The diagram depicts logical responsibilities. Exact execution order may vary by security mechanism and framework; not every operation requires authentication if the contract allows public reads.
 
-Trong một ứng dụng Java/Spring, có thể phân chia như sau:
+In a Java/Spring application, responsibilities can be divided as follows:
 
-| Thành phần | Trách nhiệm chính | Dấu hiệu đang làm quá nhiều |
-|---|---|---|
-| Lớp bảo mật | Xác thực thông tin đăng nhập, áp dụng chính sách quyền | Tin role do client gửi trong body |
-| Controller và request DTO | Ánh xạ HTTP, đọc dữ liệu, kiểm tra cấu trúc | Chứa toàn bộ SQL và quy tắc nghiệp vụ |
-| Service | Điều phối nghiệp vụ, ranh giới giao dịch, chống trùng và kiểm tra phiên bản | Chỉ chuyển tiếp lời gọi, để quy tắc rải rác nhiều nơi |
-| Repository | Truy vấn và lưu dữ liệu | Tự quyết định mã HTTP trả cho client |
-| Response DTO và bộ ánh xạ lỗi | Giữ hợp đồng đầu ra ổn định | Trả entity hoặc stack trace trực tiếp |
+| Component | Primary responsibility | Signs it is doing too much |
+| --- | --- | --- |
+| Security layer | Verify credentials, enforce permission policies | Trusting a role sent by client in body |
+| Controller & request DTO | HTTP mapping, reading input, structural validation | Containing all SQL and business rules |
+| Service | Orchestrate business logic, transaction boundaries, deduplication, version checks | Simply forwarding calls while rules scatter everywhere |
+| Repository | Query and persist data | Deciding HTTP status codes returned to clients |
+| Response DTO & error mapper | Keep output contract stable | Returning entities or stack traces directly |
 
-Đây là cách phân chia trách nhiệm thường hữu ích, không phải yêu cầu phải tạo một lớp cho từng dòng trong bảng. Một API nhỏ vẫn cần hợp đồng rõ và quy tắc đúng, ngay cả khi cấu trúc mã nguồn gọn hơn.
+This division of responsibilities is a helpful guideline, not a mandate to create a separate class for every row in the table. A small API still needs clear contracts and correct rules even with a leaner codebase layout.
 
-Ở cuối luồng đầu tiên, phải quan sát được rằng `POST` trả `201`, có `Location`, và `GET` tại URI đó trả đúng sách vừa tạo. Không báo thành công chỉ vì controller đã nhận được body hoặc vì câu lệnh lưu được đưa vào hàng đợi.
+At the end of the first slice, it must be observable that `POST` returns `201` with `Location`, and `GET` on that URI returns the exact newly created book. Do not report success merely because the controller received the body or because a save command was queued.
 
-**Sản phẩm của mốc này:** một luồng tạo–đọc hoạt động trong môi trường phát triển và có kiểm thử tích hợp phù hợp. Chỉ mở rộng sang danh sách, sửa và xóa sau khi hiểu được đường đi của dữ liệu và lỗi trong luồng đầu tiên.
+**Milestone artifact:** a working create–read slice in development with appropriate integration tests. Expand to listing, editing, and deleting only after understanding the data flow and error paths in this first slice.
 
-## 5. Bảo đảm dữ liệu đúng khi có lỗi và cạnh tranh
+## 5. Ensure data correctness under errors and concurrency
 
-### 5.1. Ràng buộc lưu trữ bảo vệ quy tắc nghiệp vụ
+### 5.1. Storage constraints protect business rules
 
-Kiểm tra trước “mã sách đã tồn tại chưa” có ích để phản hồi sớm, nhưng không đủ để chống hai request đồng thời cùng tạo một mã. Giữa lúc kiểm tra và lúc ghi, một request khác có thể đã tạo sách đó.
+Pre-checking "does this book code already exist?" is useful for early feedback, yet insufficient to prevent two concurrent requests from creating the same code. Between checking and writing, another request could have created that book.
 
-Vì vậy cần phối hợp:
+Therefore, combine:
 
-- Validation và kiểm tra nghiệp vụ trong ứng dụng.
-- Ràng buộc duy nhất phù hợp ở nơi lưu trữ cho `code`.
-- Giao dịch bao phủ các thay đổi phải thành công hoặc thất bại cùng nhau.
-- Ánh xạ vi phạm ràng buộc đã nhận diện thành `409 Conflict`, tránh để lộ thông báo database.
+- Validation and business checks in the application.
+- Appropriate unique constraint in storage for `code`.
+- Transactions covering changes that must succeed or fail together.
+- Mapping recognized constraint violations to `409 Conflict`, avoiding leaking database error messages.
 
-Không ánh xạ mọi ngoại lệ database thành “mã trùng”. Mất kết nối, hết dung lượng và vi phạm một quy tắc khác cần được phân loại đúng.
+Do not map every database exception to "duplicate code." Dropped connections, out-of-space errors, and violations of other rules must be classified accurately.
 
-### 5.2. Tránh mất cập nhật bằng điều kiện phiên bản
+### 5.2. Prevent lost updates with version preconditions
 
-Giả sử hai người cùng đọc sách `b_42` với ETag `"book-b_42-v1"`. Người thứ nhất sửa tên, sau đó người thứ hai sửa tác giả dựa trên dữ liệu cũ. Nếu hệ thống ghi mà không kiểm tra phiên bản, một lần cập nhật có thể vô tình ghi đè dữ liệu vừa đổi.
+Suppose two users both read book `b_42` with ETag `"book-b_42-v1"`. The first edits the title, then the second edits the author based on stale data. If the system writes without checking versions, one update can silently overwrite the newly changed data.
 
-Hợp đồng yêu cầu người sửa gửi ETag đã đọc:
+The contract requires editors to send the ETag they read:
 
 ```http
 PATCH /books/b_42 HTTP/1.1
@@ -194,55 +194,55 @@ Content-Type: application/json
 Accept: application/json
 
 {
-  "title": "Nhập môn Java thực hành"
+  "title": "Practical Introduction to Java"
 }
 ```
 
-Nếu phiên bản vẫn phù hợp và cập nhật thành công, response trả `200`, biểu diễn mới và ETag mới, ví dụ `"book-b_42-v2"`. Nếu phiên bản đã thay đổi, trả `412 Precondition Failed`. Nếu thiếu điều kiện bắt buộc, hợp đồng này trả `428 Precondition Required`. Với tài nguyên không tồn tại, trả `404` theo chính sách đã công bố.
+If the version still matches and the update succeeds, the response returns `200`, the new representation, and a new ETag, e.g., `"book-b_42-v2"`. If the version has changed, return `412 Precondition Failed`. If the required precondition is missing, this contract returns `428 Precondition Required`. For a nonexistent resource, return `404` per published policy.
 
-Kiểm tra phiên bản và ghi thay đổi phải gắn với nhau một cách nguyên tử, chẳng hạn cập nhật có điều kiện theo phiên bản trong database hoặc cơ chế khóa lạc quan phù hợp. Đọc phiên bản, so sánh trong bộ nhớ rồi cập nhật không điều kiện vẫn có cửa sổ cạnh tranh.
+Checking the version and writing the change must be bound together atomically, such as a version-conditional database update or suitable optimistic locking. Reading the version, comparing in memory, and running an unconditional update still leaves a race window.
 
-Client coi ETag là giá trị opaque, gửi lại nguyên giá trị đã nhận; không tự tăng số phiên bản. Ví dụ dùng strong ETag cho `If-Match`; cơ chế tạo ETag cần phản ánh đúng biểu diễn và các biến thể mà máy chủ phục vụ. Không gắn nhãn một ETag yếu rồi kỳ vọng nó đáp ứng strong comparison của `If-Match`.
+Clients treat ETag as an opaque value and send back the exact value received; they do not increment version numbers themselves. The example uses strong ETags for `If-Match`; ETag generation must accurately reflect the representation and variants served by the server. Do not mark an ETag as weak and expect it to satisfy strong comparison in `If-Match`.
 
-Khi nhận `412`, client đọc lại và cho người dùng xử lý khác biệt. Không tự lấy ETag mới rồi ghi đè ngay chỉ để request tiếp theo thành công. `DELETE` cũng áp dụng điều kiện phiên bản theo hợp đồng này.
+Upon receiving `412`, the client re-reads and lets the user resolve differences. Do not automatically fetch the new ETag and immediately overwrite just to make the next request succeed. `DELETE` also enforces version preconditions under this contract.
 
-**Sản phẩm của mốc này:** kiểm thử được trường hợp mã trùng, rollback và hai người cập nhật cạnh tranh; chỉ một thay đổi phù hợp với cùng phiên bản ban đầu được chấp nhận.
+**Milestone artifact:** verified tests for duplicate codes, rollbacks, and two concurrent updates; only one change matching the same initial version is accepted.
 
-## 6. Kiểm chứng xác thực, phân quyền và lỗi
+## 6. Verify authentication, authorization, and errors
 
-### 6.1. Viết ma trận quyền trước khi viết nhánh kiểm tra
+### 6.1. Write a permission matrix before writing check branches
 
-| Chủ thể | Đọc danh sách/chi tiết | Thêm/sửa/xóa |
-|---|---|---|
-| Không có thông tin đăng nhập | Được | `401 Unauthorized` |
-| Đã xác thực, thiếu `CATALOG_EDITOR` | Được | `403 Forbidden` |
-| Đã xác thực, có `CATALOG_EDITOR` | Được | Được nếu thỏa các điều kiện còn lại |
+| Actor | Read list/detail | Add/edit/delete |
+| --- | --- | --- |
+| Unauthenticated | Allowed | `401 Unauthorized` |
+| Authenticated, missing `CATALOG_EDITOR` | Allowed | `403 Forbidden` |
+| Authenticated, has `CATALOG_EDITOR` | Allowed | Allowed if remaining conditions are met |
 
-Xác thực trả lời “người gọi là ai”; phân quyền trả lời “người đó được làm gì”. Tên role được máy chủ lấy từ nguồn danh tính tin cậy theo cơ chế đã chọn, không lấy từ trường `role` trong body. Endpoint công khai cũng cần chính sách xử lý credential sai rõ ràng; không suy diễn rằng “đọc công khai” đồng nghĩa với bỏ qua mọi thông tin xác thực không hợp lệ.
+Authentication answers "who is the caller"; authorization answers "what is that person allowed to do." Role names are obtained by the server from a trusted identity source per the chosen mechanism, never from a `role` field in the request body. Public endpoints also need clear handling policies for malformed credentials; never assume "public read" means ignoring invalid authentication credentials.
 
-Nếu dùng bearer token, response `401` phải có challenge `WWW-Authenticate` phù hợp. Không chỉ giải mã nội dung token rồi tin dùng; phải xác minh token theo cơ chế và cấu hình bảo mật tương ứng.
+If using bearer tokens, `401` responses must include an appropriate `WWW-Authenticate` challenge. Do not merely decode token contents and trust them; verify tokens according to the corresponding security mechanism and configuration.
 
-### 6.2. Chuẩn hóa lỗi quan sát được
+### 6.2. Standardize observable errors
 
-| Tình huống | Mã HTTP của ví dụ |
-|---|---|
-| JSON sai cú pháp hoặc tham số phân trang không phân tích được | `400 Bad Request` |
-| Body dùng media type không được hỗ trợ | `415 Unsupported Media Type` |
-| JSON đúng cú pháp nhưng vi phạm schema hoặc quy tắc validation | `422 Unprocessable Content` |
-| Chưa xác thực hợp lệ cho thao tác được bảo vệ | `401 Unauthorized` |
-| Đã xác thực nhưng thiếu quyền | `403 Forbidden` |
-| Không có sách tại URI được yêu cầu | `404 Not Found` |
-| Mã sách trùng hoặc khóa idempotency bị dùng sai nội dung | `409 Conflict` |
-| Điều kiện phiên bản không khớp | `412 Precondition Failed` |
-| Thiếu điều kiện phiên bản bắt buộc | `428 Precondition Required` |
-| Lỗi ngoài dự kiến | `500 Internal Server Error` |
+| Scenario | Example HTTP status |
+| --- | --- |
+| Malformed JSON or unparseable pagination parameters | `400 Bad Request` |
+| Request body uses an unsupported media type | `415 Unsupported Media Type` |
+| Syntactically valid JSON violating schema or validation rules | `422 Unprocessable Content` |
+| Not validly authenticated for a protected operation | `401 Unauthorized` |
+| Authenticated but lacking permission | `403 Forbidden` |
+| No book exists at the requested URI | `404 Not Found` |
+| Duplicate book code or idempotency key reused with different payload | `409 Conflict` |
+| Version precondition mismatch | `412 Precondition Failed` |
+| Missing mandatory version precondition | `428 Precondition Required` |
+| Unexpected error | `500 Internal Server Error` |
 
-Một body lỗi riêng của API có thể là:
+A custom API error body might look like:
 
 ```json
 {
   "code": "BOOK_CODE_EXISTS",
-  "message": "Mã sách đã được sử dụng.",
+  "message": "Book code is already in use.",
   "requestId": "req_81c2",
   "errors": [
     {
@@ -253,17 +253,17 @@ Một body lỗi riêng của API có thể là:
 }
 ```
 
-Trả body trên cùng `409` và chính sách không lưu cache phù hợp. Client dùng `code` để quyết định hành vi, không phân tích câu chữ trong `message`. Không trả `200` cho mọi lỗi rồi yêu cầu client tự tìm lỗi trong JSON.
+Return the body above with `409` and an appropriate no-cache policy. Clients use `code` to drive behavior, not by parsing prose in `message`. Never return `200` for all errors and ask clients to hunt for errors inside JSON.
 
-Các mã ở bảng là hợp đồng của ví dụ. Nếu framework mặc định trả một mã khác cho validation, cần cấu hình ánh xạ hoặc điều chỉnh hợp đồng có chủ đích và cập nhật các bên liên quan. Tránh để tài liệu nói `422` còn chương trình luôn trả `400` mà không ai nhận ra.
+The codes in the table belong to the example contract. If a framework defaults to another code for validation, configure mapping or intentionally adjust the contract and notify stakeholders. Avoid having docs say `422` while the program always returns `400` unnoticed.
 
-**Sản phẩm của mốc này:** kiểm thử cả được phép và bị từ chối, body lỗi nhất quán, không lộ stack trace, câu SQL hoặc token.
+**Milestone artifact:** tests covering both permitted and denied access, consistent error bodies, and no leaked stack traces, SQL statements, or tokens.
 
-## 7. Hoàn thiện đọc dữ liệu: phân trang và cache
+## 7. Complete data reading: pagination and caching
 
-### 7.1. Danh sách phải có giới hạn và thứ tự
+### 7.1. Lists must be bounded and ordered
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /books?page=0&size=20 HTTP/1.1
@@ -271,9 +271,9 @@ Host: library-api.example
 Accept: application/json
 ```
 
-Hợp đồng chọn `page` bắt đầu từ 0, `size` mặc định 20, tối đa 100. Giá trị âm, `size` bằng 0, vượt trần hoặc không phân tích được đều trả `400`; không âm thầm biến đầu vào sai thành một giá trị khác.
+The contract selects `page` starting at 0, default `size` 20, maximum 100. Negative values, `size` equal to 0, exceeding the cap, or unparseable values all return `400`; do not silently coerce bad inputs into other values.
 
-Response có thể là:
+The response might be:
 
 ```json
 {
@@ -281,8 +281,8 @@ Response có thể là:
     {
       "id": "b_42",
       "code": "JAVA-001",
-      "title": "Nhập môn Java",
-      "author": "Nguyễn An"
+      "title": "Introduction to Java",
+      "author": "Nguyen An"
     }
   ],
   "page": 0,
@@ -291,15 +291,15 @@ Response có thể là:
 }
 ```
 
-Các sách được sắp theo `createdAt` giảm dần và `id` giảm dần để phá hòa. Phải quy định rõ hướng và khóa sắp xếp; database không có nghĩa vụ tự trả thứ tự ổn định khi truy vấn không chỉ định thứ tự.
+Books are sorted by `createdAt` descending with `id` descending as a tie-breaker. Sort direction and keys must be specified explicitly; a database is under no obligation to return a stable order when a query omits ordering.
 
-`hasNext` cho biết còn trang sau, không ngụ ý API đã tính tổng toàn bộ bản ghi. Danh sách rỗng trả `200` với `items: []`, không phải `404`.
+`hasNext` indicates whether a next page exists, without implying the API counted every total record. An empty list returns `200` with `items: []`, not `404`.
 
-Phân trang theo số trang vẫn có thể trùng hoặc bỏ qua bản ghi khi dữ liệu thay đổi giữa hai lần đọc. Thứ tự ổn định không biến nhiều request thành một snapshot. Nếu cần duyệt tập dữ liệu lớn hoặc đang thay đổi liên tục, có thể chọn cursor và quy định tính nhất quán tương ứng; không đổi cơ chế âm thầm khi client đã phụ thuộc vào hợp đồng cũ.
+Page-number pagination can still duplicate or skip records when data changes between two reads. Stable ordering does not turn multiple requests into a snapshot. If traversing large or rapidly changing datasets is required, cursor pagination can be chosen with corresponding consistency rules; do not silently switch mechanisms once clients depend on the old contract.
 
-### 7.2. Cache dựa trên độ mới mà nghiệp vụ chấp nhận
+### 7.2. Caching based on business-acceptable staleness
 
-Ví dụ cho phép cache công khai chi tiết sách:
+Example enabling public caching for book details:
 
 ```http
 HTTP/1.1 200 OK
@@ -308,135 +308,135 @@ Cache-Control: public, max-age=60
 ETag: "book-b_42-v1"
 ```
 
-Đoạn trên chỉ minh họa các header; response `200` thực tế còn có body biểu diễn sách. Danh sách trong ví dụ dùng `Cache-Control: no-store` để giữ phạm vi chính sách cache ban đầu đơn giản.
+The snippet only illustrates headers; an actual `200` response also includes the book representation body. The list endpoint in the example uses `Cache-Control: no-store` to keep the initial cache policy scope simple.
 
-Khi bản cache đã cần kiểm tra lại, client có thể gửi `If-None-Match` với ETag đã nhận. Nếu biểu diễn chưa đổi, máy chủ trả `304 Not Modified` không có body, cùng ETag và thông tin cache phù hợp; nếu đã đổi, trả `200` với biểu diễn mới.
+When a cached entry needs revalidation, the client can send `If-None-Match` with the received ETag. If the representation has not changed, the server returns `304 Not Modified` without a body, along with matching ETag and cache headers; if changed, it returns `200` with the new representation.
 
-`If-None-Match` phục vụ điều kiện đọc/cache ở đây, còn `If-Match` bảo vệ thao tác ghi ở mốc trước. Chúng không thay thế nhau.
+`If-None-Match` serves read/cache conditions here, whereas `If-Match` protects write operations in the earlier milestone. They do not substitute for one another.
 
-Sau sửa hoặc xóa, các bản cache chi tiết có thể vẫn phục vụ dữ liệu cũ trong thời gian còn tươi theo chính sách đã công bố. Chọn `max-age=60` nghĩa là nghiệp vụ chấp nhận độ trễ đó; nếu yêu cầu phản ánh ngay ở mọi nơi, phải đổi chính sách và có cách vô hiệu hóa phù hợp. Không giả định một response ghi tự xóa mọi bản cache của mọi URI liên quan.
+After an edit or delete, cached detail entries may still serve stale data while still fresh under the published policy. Choosing `max-age=60` means the business accepts that lag; if immediate reflection everywhere is required, change the policy and add appropriate invalidation. Never assume a write response automatically purges caches for every related URI.
 
-Chỉ dùng chính sách cache công khai khi biểu diễn thực sự công khai và không phụ thuộc người gọi. Nếu bổ sung ghi chú nội bộ hoặc dữ liệu theo tài khoản, phải xem lại biểu diễn, khóa cache và header trước khi đưa ra sử dụng.
+Use public caching policies only when the representation is genuinely public and caller-independent. If internal notes or account-specific data are ever added, revisit the representation, cache keys, and headers before releasing.
 
-**Sản phẩm của mốc này:** kiểm thử được trang rỗng, giới hạn trang, thứ tự khi trùng thời gian, `200`/`304` và độ trễ dữ liệu đã cam kết.
+**Milestone artifact:** tests covering empty pages, page-size bounds, tie-breaker ordering on identical timestamps, `200`/`304`, and promised staleness bounds.
 
-## 8. Thiết kế thử lại an toàn cho thao tác tạo
+## 8. Design safe retries for creation
 
-Tình huống cần giải quyết là máy chủ đã tạo sách nhưng response bị mất. Timeout ở client chỉ có nghĩa là client chưa nhận được kết quả đúng hạn; nó không chứng minh database chưa ghi gì.
+The problem to solve is when the server created the book yet the response was lost. A client timeout only means the client did not receive an outcome in time; it does not prove the database wrote nothing.
 
-Hợp đồng `POST /books` trong ví dụ yêu cầu header `Idempotency-Key` và có các quy tắc:
+The `POST /books` contract in the example requires the `Idempotency-Key` header with these rules:
 
-| Nội dung | Quyết định |
-|---|---|
-| Định dạng khóa | Chuỗi không rỗng, tối đa 128 ký tự; client tạo khóa mới khó trùng cho mỗi ý định tạo mới |
-| Thiếu khóa hoặc khóa sai định dạng | `400` với mã lỗi ứng dụng phù hợp |
-| Phạm vi khóa | Chủ thể đã xác thực, operation tạo sách và giá trị khóa |
-| Dấu vân tay nội dung | Tạo từ nội dung nghiệp vụ đã được phân tích và chuẩn hóa nhất quán |
-| Cùng khóa, cùng nội dung, đã hoàn tất | Phát lại kết quả tạo đã ghi nhận, không tạo sách mới |
-| Cùng khóa, khác nội dung | `409`, mã `IDEMPOTENCY_KEY_REUSED` |
-| Request cùng khóa vẫn đang xử lý | Chờ có giới hạn; nếu chưa có kết quả, trả `409`, mã `REQUEST_IN_PROGRESS`, có thể kèm `Retry-After` |
-| Thời hạn giữ kết quả hoàn tất | Ít nhất 24 giờ từ khi hoàn tất; ngoài cửa sổ này không bảo đảm phát lại |
+| Item | Decision |
+| --- | --- |
+| Key format | Non-empty string, maximum 128 characters; client generates a fresh low-collision key per creation intent |
+| Missing or malformed key | `400` with appropriate application error code |
+| Key scope | Authenticated actor, book-creation operation, and key value |
+| Payload fingerprint | Generated from parsed and consistently canonicalized business payload |
+| Same key, same payload, completed | Replay the recorded creation result without creating a new book |
+| Same key, different payload | `409`, code `IDEMPOTENCY_KEY_REUSED` |
+| Request with same key still in progress | Wait briefly; if still unresolved, return `409`, code `REQUEST_IN_PROGRESS`, optionally with `Retry-After` |
+| Retention window for completed results | At least 24 hours from completion; replay not guaranteed beyond this window |
 
-Client cần gửi lại **cùng khóa và cùng ý định dữ liệu** khi thử lại một request chưa rõ kết quả. Nếu tạo khóa mới cho mỗi lần thử, máy chủ sẽ nhìn thấy các yêu cầu khác nhau.
+The client must resend **the same key and the same data intent** when retrying an uncertain request. Generating a new key per attempt causes the server to see distinct requests.
 
-Dấu vân tay không nên thay đổi chỉ vì thứ tự thuộc tính JSON khác nhau. Ngược lại, nó phải thay đổi khi tên hoặc tác giả gửi vào thực sự khác theo quy tắc chuẩn hóa đã chọn. Không đưa access token vào dấu vân tay để rồi một lần làm mới token vô tình biến cùng yêu cầu thành nội dung khác.
+The fingerprint should not change solely due to differing JSON property order. Conversely, it must change when the submitted title or author genuinely differs under the chosen canonicalization rules. Do not include the access token in the fingerprint lest a token refresh accidentally turn the same request into a different payload.
 
-Tại máy chủ, cần bảo đảm đồng thời:
+On the server, simultaneously ensure:
 
-1. Kiểm tra xác thực và quyền trước khi trả kết quả, kể cả kết quả phát lại.
-2. Chặn hai xử lý cùng khóa tạo hai sách.
-3. Ghi sách và bản ghi kết quả dùng để phát lại trong cùng ranh giới nhất quán phù hợp. Với ví dụ một database, có thể dùng giao dịch cho cả hai.
-4. Lưu đủ status, body và các header cần thiết như `Location`, `ETag` để phát lại kết quả tạo.
-5. Xử lý rollback, khóa đang xử lý bị bỏ dở và dọn dữ liệu hết hạn có chủ đích.
+1. Check authentication and permissions before returning any result, including replayed results.
+2. Prevent two handlers with the same key from creating two books.
+3. Persist the book and the replayable result record within the same appropriate consistency boundary. With a single database in this example, one transaction can cover both.
+4. Store sufficient status, body, and required headers such as `Location` and `ETag` to replay the creation result.
+5. Handle rollbacks, abandoned in-progress keys, and intentional cleanup of expired records.
 
-Validation thất bại không tạo sách và không được ghi thành một kết quả tạo thành công. Nếu giao dịch tạo bị rollback thì cũng không để lại một bản ghi khẳng định đã tạo xong.
+Failed validation does not create a book and must not be recorded as a successful creation result. If the creation transaction rolls back, no record claiming completion may remain either.
 
-Kết quả phát lại là kết quả của lần tạo ban đầu, không phải một lần đọc trạng thái hiện tại. Nếu sách đã được sửa sau đó, body hoặc ETag trong kết quả phát lại có thể cũ; client đọc URI tài nguyên khi cần trạng thái mới nhất. Việc tài nguyên đã bị xóa sau khi tạo cũng không cho phép âm thầm tạo lại nó bằng một khóa còn hiệu lực.
+A replayed result is the outcome of the original creation, not a fresh read of current state. If the book was edited later, the body or ETag in the replayed result may be older; clients read the resource URI when needing latest state. Deleting a resource after creation also must not allow silently recreating it using a still-valid key.
 
-Ràng buộc mã sách duy nhất và idempotency bổ sung cho nhau. Ràng buộc duy nhất ngăn vi phạm nghiệp vụ; bản ghi idempotency giúp client nhận lại kết quả của đúng yêu cầu cũ. Chỉ phát hiện “mã đã tồn tại” không tự chứng minh đó là kết quả của lần gửi trước của cùng client.
+A unique book-code constraint and idempotency complement each other. The unique constraint prevents business-rule violations; the idempotency record lets the client recover the exact result of its prior request. Merely detecting "code already exists" does not prove it resulted from the same client's prior attempt.
 
-**Sản phẩm của mốc này:** mô phỏng được mất response sau commit, gửi lại cùng khóa nhận cùng kết quả tạo, và hai request đồng thời không tạo hai tài nguyên.
+**Milestone artifact:** tests simulating a lost response after commit, resending the same key returns the same creation result, and two concurrent requests do not create two resources.
 
-## 9. Tạo bằng chứng kiểm chứng ở nhiều ranh giới
+## 9. Produce verification evidence across multiple boundaries
 
-Không đánh giá API chỉ bằng một lần gọi thành công trong công cụ thử HTTP. Mỗi loại kiểm thử phát hiện một nhóm sai lệch khác nhau.
+Do not evaluate an API solely from one successful call in an HTTP client tool. Each testing layer detects a different class of bugs.
 
-| Loại kiểm thử | Câu hỏi chính | Ví dụ có giá trị |
-|---|---|---|
-| Kiểm thử đơn vị cho nghiệp vụ | Quy tắc có đúng với các đầu vào và trạng thái liên quan không? | Không cho sửa `code`, từ chối tên chỉ có khoảng trắng |
-| Kiểm thử tích hợp lưu trữ | Giao dịch, truy vấn và ràng buộc có hoạt động với database dùng thực tế không? | Hai tạo trùng mã, rollback, cập nhật cạnh tranh |
-| Kiểm thử tại ranh giới HTTP | Request được ánh xạ sang status, header, body đúng không? | `201` có `Location`, `204` không có body, lỗi validation đúng schema |
-| Kiểm thử bảo mật | Chủ thể có đúng quyền ở từng operation không? | Người thiếu role không sửa được dù biết định danh |
-| Kiểm thử hợp đồng | Triển khai có khớp OpenAPI và quy ước đã công bố không? | Trường bắt buộc, response schema, header điều kiện |
-| Kiểm thử hành trình | Các thao tác nối với nhau có đáp ứng nhu cầu thực tế không? | Tạo, đọc, sửa có phiên bản, đọc lại, xóa |
-| Kiểm thử tải có mục tiêu | Hệ thống có đáp ứng tải và giới hạn đã chốt không? | Danh sách có giới hạn, thời gian đáp ứng khi có nhiều người đọc |
+| Test type | Primary question | High-value examples |
+| --- | --- | --- |
+| Business unit tests | Do rules hold across relevant inputs and states? | Disallow editing `code`, reject whitespace-only titles |
+| Persistence integration tests | Do transactions, queries, and constraints work with the real database type? | Two duplicate code creations, rollbacks, concurrent updates |
+| HTTP boundary tests | Do requests map to proper statuses, headers, and bodies? | `201` with `Location`, `204` without body, schema-compliant validation errors |
+| Security tests | Does each actor have proper permissions per operation? | User lacking role cannot edit even when knowing the ID |
+| Contract tests | Does implementation match OpenAPI and published conventions? | Required fields, response schemas, precondition headers |
+| Journey tests | Do chained operations meet real usage flows? | Create, read, versioned edit, re-read, delete |
+| Targeted load tests | Does the system meet agreed load and bounds? | Bounded lists, response times under concurrent readers |
 
-Mock repository có thể hữu ích cho kiểm thử đơn vị, nhưng không chứng minh unique constraint hoặc transaction thật hoạt động đúng. Nếu database kiểm thử khác loại hoặc cấu hình quá khác môi trường chạy, cần hiểu phần hành vi nào chưa được kiểm chứng.
+Mocking repositories helps unit testing, yet does not prove real unique constraints or transactions work properly. If the test database differs in engine or configuration from production, note which behaviors remain unverified.
 
-### 9.1. Ma trận kiểm chứng tối thiểu cho ví dụ
+### 9.1. Minimum verification matrix for the example
 
-| Kịch bản | Bằng chứng cần có |
-|---|---|
-| Tạo hợp lệ | `201`, URI hợp lệ, đọc lại đúng dữ liệu, chỉ một bản ghi |
-| Mã đã tồn tại | `409`, không tạo thêm tài nguyên |
-| Trường lạ hoặc dữ liệu sai quy tắc | `422`, chi tiết lỗi nhất quán, không ghi dữ liệu |
-| Chưa đăng nhập khi tạo | `401` và challenge phù hợp |
-| Có đăng nhập nhưng thiếu quyền ghi | `403`, không có thay đổi |
-| Danh sách rỗng hoặc trang vượt dữ liệu | `200`, `items: []`, thông tin trang đúng |
-| Phân trang sai tham số | `400`, không truy vấn không giới hạn |
-| Hai cập nhật dùng cùng ETag | Một cập nhật thành công, cập nhật còn lại bị từ chối `412` |
-| Sửa/xóa thiếu `If-Match` | `428`, không thay đổi tài nguyên |
-| Đọc có ETag chưa đổi | `304`, không có body, header cache phù hợp |
-| Cùng khóa tạo và cùng dữ liệu | Cùng kết quả tạo trong cửa sổ hiệu lực, không tạo thêm sách |
-| Cùng khóa tạo nhưng khác dữ liệu | `409`, không áp dụng dữ liệu mới |
-| Mất response sau commit rồi thử lại | Không nhân đôi sách; nhận lại kết quả đã ghi nhận |
-| Lỗi giữa các thao tác lưu cùng giao dịch | Không có dữ liệu dở dang hoặc kết quả chống trùng giả |
-| Xóa thành công | `204`, body rỗng; đọc trực tiếp từ origin sau đó trả `404` |
+| Scenario | Evidence required |
+| --- | --- |
+| Valid creation | `201`, valid URI, reading back matches data, single record only |
+| Existing code | `409`, no extra resource created |
+| Unknown field or rule violation | `422`, consistent error details, nothing persisted |
+| Unauthenticated creation | `401` and appropriate challenge |
+| Authenticated without write permission | `403`, no mutation |
+| Empty list or page beyond data | `200`, `items: []`, accurate pagination info |
+| Invalid pagination parameters | `400`, no unbounded query |
+| Two updates using the same ETag | One succeeds, the other is rejected with `412` |
+| Edit/delete missing `If-Match` | `428`, resource unchanged |
+| Read with unchanged ETag | `304`, empty body, proper cache headers |
+| Same creation key and same payload | Same creation result within validity window, no extra book |
+| Same creation key with different payload | `409`, new payload not applied |
+| Lost response after commit then retry | No duplicate book; recorded result returned |
+| Failure mid-transaction across saves | No partial data or fake deduplication record |
+| Successful deletion | `204`, empty body; direct origin read afterward returns `404` |
 
-Đọc từ một cache còn tươi ngay sau xóa có thể chưa trả `404` theo chính sách đã chốt. Kiểm thử phải phân biệt đọc trực tiếp origin với đọc qua cache, thay vì vô tình xem một hành vi cache đã cho phép là lỗi hoặc bỏ qua một lỗi ở origin.
+Reading from a fresh cache immediately after deletion may not yet return `404` under the agreed policy. Tests must distinguish direct origin reads from cached reads, rather than mistaking permitted cache behavior for a bug or overlooking an origin bug.
 
-Khi kiểm thử cạnh tranh, nên điều khiển để hai tác vụ thực sự chạm vào cùng trạng thái ban đầu, dùng điểm đồng bộ hoặc cơ chế tương đương. Chạy hai request nối tiếp rồi gọi đó là kiểm thử cạnh tranh sẽ bỏ sót vấn đề cần tìm.
+When testing concurrency, coordinate two tasks to actually contend on the same initial state using a synchronization barrier or equivalent mechanism. Running two sequential requests and calling it a concurrency test misses the exact races you need to catch.
 
-Lưu bằng chứng dưới dạng kết quả kiểm thử tự động, request/response đã làm sạch và điều kiện môi trường cần thiết. Một ảnh chụp response `200` không chứng minh các nhánh quyền, rollback hoặc chống trùng đã đúng.
+Archive evidence as automated test results, sanitized request/response samples, and required environment conditions. A screenshot of a `200` response does not prove permission branches, rollbacks, or deduplication work.
 
-**Sản phẩm của mốc này:** các tiêu chí nghiệp vụ quan trọng đều có kiểm chứng tương ứng; những phần chưa kiểm chứng được ghi rõ để tránh hiểu nhầm về mức hoàn tất.
+**Milestone artifact:** key business criteria each have corresponding verification; unverified areas are explicitly noted to avoid misunderstandings about completeness.
 
-## 10. Chuẩn bị triển khai và vận hành
+## 10. Prepare for deployment and operations
 
-API cần chạy được ngoài máy của người viết. Trước khi bàn giao, hoàn thiện những phần gắn trực tiếp với cách dịch vụ sẽ được sử dụng:
+An API must run outside its author's machine. Before handover, complete the items directly tied to how the service will run:
 
-- **Cấu hình:** tách endpoint database, cấu hình xác thực và bí mật khỏi mã nguồn; tài liệu nêu rõ biến cấu hình bắt buộc và giá trị mẫu an toàn.
-- **Migration:** tạo bảng, chỉ mục, unique constraint và dữ liệu cần thiết bằng cơ chế có quản lý phiên bản; kiểm tra việc nâng cấp từ phiên bản đang có.
-- **Giới hạn:** giới hạn kích thước request, số phần tử trả về, thời gian chờ và tài nguyên kết nối phù hợp với mục tiêu tải.
-- **Quan sát:** ghi request ID, operation, status, độ trễ và mã lỗi cần thiết; theo dõi lỗi lưu trữ, xung đột và độ trễ. Không ghi access token hoặc bí mật vào log.
-- **Kiểm tra sức khỏe:** phân biệt tiến trình đang sống với dịch vụ sẵn sàng nhận lưu lượng theo các phụ thuộc cần thiết; tránh một endpoint sức khỏe trả thành công vô điều kiện.
-- **Phát hành:** có bước kiểm tra cấu hình, migration, smoke test và cách xử lý khi phiên bản mới không đạt yêu cầu.
-- **Tài liệu dùng API:** có OpenAPI, ví dụ HTTP, cách lấy quyền trong môi trường kiểm thử, quy tắc thử lại, cache và thông tin liên hệ vận hành phù hợp.
+- **Configuration:** externalize database endpoints, authentication configuration, and secrets from source code; document required config variables and safe sample values.
+- **Migrations:** create tables, indexes, unique constraints, and required data via versioned migrations; test upgrading from existing versions.
+- **Limits:** cap request sizes, returned item counts, timeouts, and connection pools to match load targets.
+- **Observability:** log request ID, operation, status, latency, and needed error codes; monitor storage errors, conflicts, and latency. Never log access tokens or secrets.
+- **Health checks:** distinguish process liveness from readiness to serve traffic based on critical dependencies; avoid a health endpoint returning unconditional success.
+- **Release:** include steps for verifying config, migrations, smoke tests, and handling a failing new version.
+- **API consumer docs:** include OpenAPI, HTTP examples, how to obtain credentials in test environments, retry rules, caching, and operational contact info.
 
-Không mặc nhiên cho rằng quay lại bản ứng dụng cũ sẽ đảo ngược được mọi migration. Kế hoạch phát hành phải xét tính tương thích giữa mã nguồn và dữ liệu, đặc biệt với thay đổi xóa hoặc chuyển đổi dữ liệu.
+Do not assume rolling back to an older application version reverses every database migration. Release plans must consider backward/forward compatibility between code and data, especially for destructive or transformative migrations.
 
-Mục tiêu tải cần được chốt bằng con số phù hợp với môi trường và nhu cầu thực tế: lượng request, phân bố đọc/ghi, kích thước dữ liệu và ngưỡng độ trễ. Không dùng một mục tiêu tùy ý như “luôn dưới 100 ms” để thay cho yêu cầu đã được thống nhất.
+Load targets should be set with concrete numbers fitting the environment and real demand: request rate, read/write split, dataset size, and latency thresholds. Do not substitute an arbitrary goal like "always under 100 ms" for agreed requirements.
 
-### 10.1. Giữ hợp đồng khi API thay đổi
+### 10.1. Keep the contract intact as the API evolves
 
-Sau khi có người dùng, đổi tên trường, đổi kiểu dữ liệu, thêm trường đầu vào bắt buộc hoặc đổi cách phân trang có thể làm client hỏng. Những thay đổi như tăng mức bảo vệ, đổi độ mới cache hoặc thay thời hạn idempotency cũng có thể tác động đến cách client hoạt động.
+Once consumers exist, renaming fields, changing types, adding required input fields, or altering pagination can break clients. Changes like tightening authorization, altering cache freshness, or shortening idempotency windows can also affect client behavior.
 
-Mỗi thay đổi cần được xem xét trên hợp đồng đã công bố, kiểm thử tương thích và kế hoạch chuyển đổi. Không cho rằng mọi trường đầu ra mới đều được mọi client chấp nhận, nhất là khi client dùng schema đóng. Việc chọn chiến lược phiên bản phải dựa trên cách các bên sử dụng và nâng cấp API.
+Every change must be reviewed against the published contract, compatibility tests, and migration plans. Do not assume every new output field is accepted by every client, especially clients using closed schemas. Choosing a versioning strategy must reflect how consumers use and upgrade the API.
 
-**Sản phẩm của mốc này:** một phiên bản có thể triển khai lặp lại, có hướng dẫn vận hành và có bằng chứng hoạt động trong môi trường đích.
+**Milestone artifact:** a repeatable deployable release with operational runbooks and verification evidence in the target environment.
 
-## 11. Dùng các mốc để tổ chức việc học và thực hành
+## 11. Use milestones to structure learning and practice
 
-Không cần triển khai mọi cơ chế cùng một lúc, nhưng phải giữ hợp đồng cuối cùng rõ ràng và không công bố một bảo đảm chưa tồn tại. Có thể chia bài thực hành thành các lần hoàn thiện sau:
+You do not need to build every mechanism simultaneously, provided the final contract stays clear and never advertises guarantees that do not exist yet. Practice can be split into the following increments:
 
-| Lần hoàn thiện | Phần việc chính | Điều kiện đi tiếp |
-|---|---|---|
-| A | Chốt phạm vi, resource, operation, schema và lỗi | Giải thích được hành vi thành công và thất bại của từng operation |
-| B | Tạo–đọc với xác thực, quyền ghi, validation và lưu trữ | Có luồng hoàn chỉnh, không trả thành công trước khi commit |
-| C | Danh sách, sửa, xóa, unique constraint và kiểm tra phiên bản | Đọc có giới hạn; ghi cạnh tranh không làm mất cập nhật |
-| D | Cache, idempotency và các ca lỗi khó | Có kiểm chứng cache, thử lại, rollback và request đồng thời |
-| E | Hoàn thiện hợp đồng, kiểm thử, cấu hình và phát hành thử | Hành vi chạy thật khớp tài liệu, có thể bàn giao và vận hành |
+| Increment | Main work | Gate to proceed |
+| --- | --- | --- |
+| A | Lock scope, resources, operations, schemas, and errors | Can explain success and failure behavior for every operation |
+| B | Create–read with auth, write permissions, validation, and storage | End-to-end slice works; never returns success before commit |
+| C | Listing, editing, deleting, unique constraints, and version checks | Reads are bounded; concurrent writes never lose updates |
+| D | Caching, idempotency, and hard failure cases | Verified tests for cache, retries, rollbacks, and concurrent requests |
+| E | Finalize contract, test suite, config, and trial release | Runtime behavior matches docs; ready for handover and operations |
 
-Nếu một giai đoạn tạm thời chưa có idempotency hoặc chưa có cache, tài liệu của phiên bản đó phải phản ánh đúng trạng thái hiện tại. Không ghi “đã hỗ trợ” chỉ vì tính năng nằm trong kế hoạch.
+If a stage temporarily lacks idempotency or caching, that version's documentation must reflect the current state accurately. Never write "supported" merely because a feature is planned.
 
-Trước khi coi bài thực hành hoàn tất, hãy tự giải thích một hành trình từ đầu đến cuối: ai được gửi request, tài nguyên nào được tác động, dữ liệu nào do máy chủ quyết định, khi nào được commit, client nhận status/header/body nào, và điều gì xảy ra nếu request trùng hoặc response bị mất. Khả năng nối các quyết định đó với bằng chứng kiểm thử là mục tiêu của lộ trình này.
+Before considering the exercise done, walk through an end-to-end journey yourself: who may send the request, which resource is affected, which fields the server decides, when commit occurs, which status/headers/body the client receives, and what happens on duplicate requests or lost responses. Connecting those decisions to test evidence is the goal of this roadmap.

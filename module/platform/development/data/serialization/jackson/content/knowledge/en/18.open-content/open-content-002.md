@@ -1,10 +1,10 @@
-# Ghi thuộc tính mở rộng bằng JsonAnyGetter
+# Writing Extension Properties with JsonAnyGetter
 
-Trong nhiều API, một object có một số thuộc tính cố định nhưng cũng cần mang theo các thuộc tính mở rộng do hệ thống khác cung cấp. Ví dụ, một sự kiện luôn có `eventId`, `eventType` và `createdAt`, nhưng mỗi loại sự kiện lại có thêm một tập dữ liệu riêng. Nếu không muốn tạo một field Java riêng cho từng thuộc tính động, ta có thể lưu chúng trong `Map<String, Object>`.
+In many APIs, an object has several fixed properties but also needs to carry extension properties provided by other systems. For example, an event always has `eventId`, `eventType`, and `createdAt`, yet each event type carries an additional set of data. If you do not want to create a separate Java field for every dynamic property, you can store them in a `Map<String, Object>`.
 
-Jackson cung cấp annotation `@JsonAnyGetter` để ghi các entry của map đó thành **các thuộc tính ngang hàng** với những thuộc tính cố định của object khi serialize. Nhờ vậy, JSON đầu ra có cấu trúc phẳng theo hợp đồng mong muốn, thay vì lồng map vào một property riêng như `attributes`.
+Jackson provides the `@JsonAnyGetter` annotation to write the entries of that map as **sibling properties** alongside the object's fixed properties during serialization. As a result, the output JSON has a flat structure matching the desired contract, rather than nesting the map inside a separate property like `attributes`.
 
-Ví dụ, object Java có thể chứa `eventId` và map `attributes`, nhưng JSON đầu ra sẽ có dạng:
+For example, the Java object might contain `eventId` and an `attributes` map, while the output JSON looks like:
 
 ```json
 {
@@ -15,11 +15,11 @@ Ví dụ, object Java có thể chứa `eventId` và map `attributes`, nhưng JS
 }
 ```
 
-`region`, `retryCount` và `source` đến từ map mở rộng. Chúng được ghi như các property thông thường của JSON object. Đây là vai trò chính của `@JsonAnyGetter` trong nhóm tính năng cấu trúc mở của Jackson.
+`region`, `retryCount`, and `source` come from the extension map. They are written as regular properties of the JSON object. This is the primary role of `@JsonAnyGetter` in Jackson's open-content feature set.
 
-## 1. Vấn đề khi object có thuộc tính động
+## 1. The Problem When an Object Has Dynamic Properties
 
-Với mô hình cố định, ta thường khai báo mỗi thuộc tính thành một field:
+With a fixed model, you typically declare each property as a field:
 
 ```java
 public class Device {
@@ -29,15 +29,15 @@ public class Device {
 }
 ```
 
-Nhưng có những trường hợp danh sách thuộc tính không thể biết trước:
+However, there are cases where the list of properties cannot be known in advance:
 
-- Metadata của sự kiện phụ thuộc vào từng `eventType`.
-- Các thuộc tính tùy biến do người dùng cấu hình.
-- Thông tin mở rộng đến từ nhiều đối tác có schema khác nhau.
-- Một gateway cần chuyển tiếp các trường chưa biết mà không thay đổi DTO mỗi khi upstream bổ sung field.
-- Một object có phần lõi ổn định và một vùng metadata linh hoạt.
+- Event metadata depends on each `eventType`.
+- Custom properties configured by users.
+- Extension information coming from multiple partners with different schemas.
+- A gateway that needs to forward unknown fields without changing DTOs whenever upstream adds a field.
+- An object with a stable core and a flexible metadata section.
 
-Ta có thể dùng map để giữ phần động:
+You can use a map to hold the dynamic part:
 
 ```java
 public class Event {
@@ -46,7 +46,7 @@ public class Event {
 }
 ```
 
-Nếu không có cấu hình đặc biệt, Jackson serialize `attributes` thành một property lồng nhau:
+Without special configuration, Jackson serializes `attributes` as a nested property:
 
 ```json
 {
@@ -58,17 +58,17 @@ Nếu không có cấu hình đặc biệt, Jackson serialize `attributes` thàn
 }
 ```
 
-Cấu trúc này hoàn toàn hợp lệ và có thể là lựa chọn tốt nếu hợp đồng API muốn gom dữ liệu mở rộng vào một object con. Nhưng nếu hợp đồng yêu cầu `region` và `retryCount` nằm trực tiếp cùng cấp với `eventId`, `@JsonAnyGetter` giúp tạo ra cấu trúc đó.
+This structure is completely valid and can be a good choice if the API contract wants to group extension data inside a child object. However, if the contract requires `region` and `retryCount` to sit directly at the same level as `eventId`, `@JsonAnyGetter` helps produce that structure.
 
-## 2. @JsonAnyGetter hoạt động như thế nào?
+## 2. How Does @JsonAnyGetter Work?
 
-`@JsonAnyGetter` đánh dấu một accessor (thường là method getter) trả về các thuộc tính bổ sung cần được ghi vào JSON object đang serialize. Thông thường accessor trả về `Map<String, ?>` hoặc một map tương thích, trong đó:
+`@JsonAnyGetter` marks an accessor (usually a getter method) that returns additional properties to be written into the JSON object currently being serialized. Typically, the accessor returns `Map<String, ?>` or a compatible map, where:
 
-- Key trở thành tên property trong JSON.
-- Value được serialize theo serializer phù hợp với kiểu runtime hoặc kiểu generic đã biết.
-- Mỗi entry được ghi như một property ngang hàng với các property thông thường của object.
+- The key becomes the property name in JSON.
+- The value is serialized using the serializer matching its runtime type or known generic type.
+- Each entry is written as a sibling property alongside the object's regular properties.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
@@ -99,7 +99,7 @@ public class Event {
 }
 ```
 
-Tạo object và serialize:
+Creating and serializing the object:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -113,7 +113,7 @@ String json = mapper.writeValueAsString(event);
 System.out.println(json);
 ```
 
-JSON có cấu trúc tương đương:
+The JSON has the equivalent structure:
 
 ```json
 {
@@ -124,16 +124,16 @@ JSON có cấu trúc tương đương:
 }
 ```
 
-Lưu ý rằng JSON không có property tên `any` hoặc `attributes`. Tên method `any()` chỉ là accessor để Jackson lấy map; annotation yêu cầu Jackson ghi các entry của map trực tiếp vào object đầu ra.
+Note that the JSON has no property named `any` or `attributes`. The `any()` method name is merely the accessor for Jackson to retrieve the map; the annotation instructs Jackson to write the map's entries directly into the output object.
 
-## 3. So sánh không dùng và có dùng JsonAnyGetter
+## 3. Comparing Without and With JsonAnyGetter
 
-| Cách khai báo | JSON đầu ra minh họa | Ý nghĩa |
+| Declaration | Illustrative Output JSON | Meaning |
 | --- | --- | --- |
-| Getter map thông thường | `{"eventId":"EVT-1","attributes":{"region":"north"}}` | Map được ghi như một property lồng nhau. |
-| Getter có `@JsonAnyGetter` | `{"eventId":"EVT-1","region":"north"}` | Các entry của map được trải phẳng thành property cùng cấp. |
+| Regular map getter | `{"eventId":"EVT-1","attributes":{"region":"north"}}` | The map is written as a nested property. |
+| Getter with `@JsonAnyGetter` | `{"eventId":"EVT-1","region":"north"}` | Map entries are flattened into sibling properties. |
 
-Ví dụ hai kiểu accessor:
+Example of the two accessor styles:
 
 ```java
 public Map<String, Object> getAttributes() {
@@ -141,7 +141,7 @@ public Map<String, Object> getAttributes() {
 }
 ```
 
-và:
+and:
 
 ```java
 @JsonAnyGetter
@@ -150,13 +150,13 @@ public Map<String, Object> getAttributes() {
 }
 ```
 
-Khác biệt nằm ở annotation. Getter thông thường tạo property `attributes`; getter có `@JsonAnyGetter` phát các entry của map vào object JSON hiện tại.
+The difference lies in the annotation. A regular getter creates an `attributes` property; a getter with `@JsonAnyGetter` emits the map's entries into the current JSON object.
 
-## 4. Dùng kiểu value cụ thể thay cho Object khi có thể
+## 4. Using Concrete Value Types Instead of Object When Possible
 
-Ví dụ trên dùng `Map<String, Object>` để minh họa dữ liệu động. Đây là lựa chọn linh hoạt, nhưng value có thể là nhiều kiểu khác nhau: string, number, boolean, list, map hoặc object Java khác.
+The example above uses `Map<String, Object>` to illustrate dynamic data. This is a flexible choice, but values can have many different types: string, number, boolean, list, map, or other Java objects.
 
-Nếu vùng mở rộng có schema rõ hơn, hãy dùng kiểu cụ thể:
+If the extension area has a clearer schema, use a concrete type:
 
 ```java
 private final Map<String, String> labels = new LinkedHashMap<>();
@@ -167,7 +167,7 @@ public Map<String, String> labels() {
 }
 ```
 
-Hoặc nếu cần giữ cấu trúc JSON động:
+Or if you need to preserve dynamic JSON structure:
 
 ```java
 private final Map<String, JsonNode> extensions = new LinkedHashMap<>();
@@ -178,23 +178,23 @@ public Map<String, JsonNode> extensions() {
 }
 ```
 
-Chọn kiểu value phù hợp đem lại lợi ích:
+Choosing an appropriate value type offers benefits:
 
-- `Map<String, String>` giới hạn dữ liệu mở rộng vào chuỗi.
-- `Map<String, Object>` linh hoạt, nhưng code sử dụng phải chấp nhận nhiều kiểu runtime.
-- `Map<String, JsonNode>` phù hợp khi dữ liệu đã ở dạng JSON tree và cần giữ kiểu node rõ ràng.
-- `Map<String, CustomValue>` phù hợp khi mỗi entry có một cấu trúc Java xác định.
+- `Map<String, String>` restricts extension data to strings.
+- `Map<String, Object>` is flexible, though consuming code must accept multiple runtime types.
+- `Map<String, JsonNode>` is suitable when data is already in JSON tree form and explicit node types must be preserved.
+- `Map<String, CustomValue>` is suitable when every entry has a defined Java structure.
 
-`@JsonAnyGetter` không yêu cầu mọi value phải là scalar. Value có thể là object hoặc array; Jackson sẽ serialize chúng thành JSON object/array lồng bên dưới property tương ứng.
+`@JsonAnyGetter` does not require every value to be a scalar. Values can be objects or arrays; Jackson will serialize them as nested JSON objects/arrays under their corresponding property names.
 
-Ví dụ map:
+Example map:
 
 ```java
 event.addAttribute("tags", List.of("java", "jackson"));
 event.addAttribute("location", Map.of("city", "HCMC", "country", "VN"));
 ```
 
-JSON đầu ra có thể là:
+The output JSON can be:
 
 ```json
 {
@@ -207,63 +207,63 @@ JSON đầu ra có thể là:
 }
 ```
 
-Map ngoài được trải phẳng; cấu trúc của từng value vẫn được giữ theo kiểu dữ liệu tương ứng.
+The outer map is flattened; the structure of each value is still preserved according to its data type.
 
-## 5. Tên property động phải là tên JSON hợp lệ
+## 5. Dynamic Property Names Must Be Valid JSON Names
 
-Key của map trở thành tên field JSON. Jackson sẽ escape các ký tự cần thiết trong tên property khi ghi JSON, ví dụ dấu nháy kép hoặc dấu gạch chéo ngược. Tuy nhiên, ứng dụng vẫn nên kiểm soát key theo hợp đồng dữ liệu.
+Map keys become JSON field names. Jackson escapes necessary characters in property names when writing JSON, such as double quotes or backslashes. However, the application should still control keys according to the data contract.
 
-Ví dụ key:
+Example keys:
 
 ```java
 event.addAttribute("display name", "Sensor A");
 event.addAttribute("custom\"key", "value");
 ```
 
-Jackson có thể escape tên field để tạo JSON hợp lệ. Nhưng một key hợp lệ về cú pháp JSON chưa chắc hợp lệ về nghiệp vụ. API có thể yêu cầu tên key theo mẫu nhất định, giới hạn độ dài, cấm prefix nội bộ hoặc cấm các tên reserved.
+Jackson can escape field names to produce valid JSON. Yet a key that is syntactically valid in JSON is not necessarily valid for business logic. An API may require keys to follow a specific pattern, enforce length limits, forbid internal prefixes, or disallow reserved names.
 
-Nên validate key tại method thêm dữ liệu hoặc tầng nghiệp vụ:
+You should validate keys in the insertion method or business layer:
 
 ```java
 public void addAttribute(String name, Object value) {
     if (name == null || name.isBlank()) {
-        throw new IllegalArgumentException("Tên thuộc tính không được để trống");
+        throw new IllegalArgumentException("Property name must not be blank");
     }
     if (name.equals("eventId")) {
-        throw new IllegalArgumentException("Tên thuộc tính bị trùng với field cố định");
+        throw new IllegalArgumentException("Property name collides with fixed field");
     }
     attributes.put(name, value);
 }
 ```
 
-Ví dụ này minh họa kiểm tra một tên reserved. Trong ứng dụng thực tế, có thể cần một tập tên reserved, quy tắc ký tự, độ dài và chính sách phân biệt chữ hoa/chữ thường.
+This example illustrates checking one reserved name. In a real application, you may need a set of reserved names, character rules, length limits, and a case-sensitivity policy.
 
-## 6. Tránh trùng key giữa thuộc tính cố định và map mở rộng
+## 6. Avoiding Key Collisions Between Fixed Properties and Extension Maps
 
-Một điểm cần đặc biệt chú ý là map có thể chứa key trùng với property thông thường của class.
+One point requiring special attention is that the map may contain a key matching a regular property of the class.
 
-Ví dụ object có property cố định `eventId`, nhưng map cũng chứa key `eventId`:
+For example, the object has a fixed property `eventId`, while the map also contains the key `eventId`:
 
 ```java
 Event event = new Event("EVT-1001");
 event.addAttribute("eventId", "OVERRIDE");
 ```
 
-Khi serialize, cả property thông thường và entry any-getter có thể cùng tạo ra tên field `eventId` trong JSON. JSON object không nên chứa các tên property trùng lặp vì consumer có thể diễn giải khác nhau: có parser giữ giá trị đầu, có parser giữ giá trị cuối, hoặc từ chối payload theo chính sách duplicate detection.
+During serialization, both the regular property and the any-getter entry may emit the field name `eventId` in JSON. A JSON object should not contain duplicate property names because consumers may interpret them differently: some parsers keep the first value, some keep the last value, or reject the payload under a duplicate detection policy.
 
-Jackson không nên được dùng như cơ chế giải quyết xung đột tên giữa map mở rộng và property cố định. Hãy ngăn xung đột trước khi serialize:
+Jackson should not be relied upon as a conflict-resolution mechanism between an extension map and fixed properties. Prevent collisions before serialization:
 
-- Đặt danh sách tên reserved cho các field cố định.
-- Từ chối key trùng trong `addAttribute()`.
-- Hoặc đặt namespace/prefix cho key mở rộng, ví dụ `ext_region`, nếu hợp đồng cho phép.
+- Maintain a reserved names list for fixed fields.
+- Reject duplicate keys inside `addAttribute()`.
+- Or add a namespace/prefix for extension keys, such as `ext_region`, if the contract allows it.
 
-Nếu API có schema công khai, hãy ghi rõ vùng tên nào dành cho property cố định và vùng nào dành cho property mở rộng. Điều này giúp tránh xung đột khi phiên bản DTO bổ sung field mới trong tương lai.
+If the API has a public schema, document clearly which key space is reserved for fixed properties and which is for extension properties. This helps prevent collisions when future DTO versions add new fields.
 
-## 7. Thứ tự thuộc tính khi ghi
+## 7. Property Ordering When Writing
 
-Nếu map dùng `LinkedHashMap`, thứ tự iteration giữ thứ tự thêm entry. Vì vậy, các thuộc tính được ghi qua `@JsonAnyGetter` thường xuất hiện theo thứ tự iteration của map, sau các property thông thường theo thứ tự serializer đã chọn.
+If the map uses `LinkedHashMap`, iteration order preserves insertion order. Therefore, properties written via `@JsonAnyGetter` typically appear in the map's iteration order, after regular properties in the order chosen by the serializer.
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Object> attributes = new LinkedHashMap<>();
@@ -272,19 +272,19 @@ attributes.put("second", 2);
 attributes.put("third", 3);
 ```
 
-`HashMap` không bảo đảm thứ tự iteration ổn định. Nếu consumer hoặc snapshot test cần output dễ dự đoán, hãy chọn `LinkedHashMap` hoặc map có thứ tự phù hợp.
+`HashMap` does not guarantee a stable iteration order. If consumers or snapshot tests require predictable output, choose `LinkedHashMap` or an appropriately ordered map.
 
-Tuy nhiên, theo mô hình dữ liệu JSON, thứ tự property của object không nên mang ý nghĩa nghiệp vụ. Nếu thứ tự là một phần của dữ liệu, hãy biểu diễn bằng JSON array. Các cấu hình như `@JsonPropertyOrder` có thể điều khiển thứ tự property được databind ghi, nhưng không nên dựa vào thứ tự object như một giao thức thay thế array.
+However, under the JSON data model, object property order should not carry business meaning. If ordering is part of the data, represent it with a JSON array. Configurations like `@JsonPropertyOrder` can control the order of properties written by databind, but object ordering should not be relied upon as a substitute for arrays.
 
-## 8. Giá trị null trong map mở rộng
+## 8. Null Values in Extension Maps
 
-Một entry map có value `null` có thể được serialize thành property có giá trị JSON null, tùy chính sách inclusion và cấu hình serializer:
+A map entry with a `null` value may be serialized as a property with a JSON null value, depending on inclusion policies and serializer configuration:
 
 ```java
 event.addAttribute("description", null);
 ```
 
-JSON có thể chứa:
+The JSON may contain:
 
 ```json
 {
@@ -293,20 +293,20 @@ JSON có thể chứa:
 }
 ```
 
-Nếu hợp đồng muốn bỏ các entry null, có thể dùng cấu hình inclusion phù hợp trên kiểu hoặc mapper, nhưng cần hiểu phạm vi ảnh hưởng. Ví dụ `@JsonInclude(JsonInclude.Include.NON_NULL)` trên class có thể ảnh hưởng các property của class theo quy tắc inclusion; hành vi cụ thể với any-getter/map content còn phụ thuộc phiên bản và cách serializer xử lý map.
+If the contract wants to omit null entries, you can use an appropriate inclusion configuration on the type or mapper, but you must understand its scope. For example, `@JsonInclude(JsonInclude.Include.NON_NULL)` on a class may affect the class's properties according to inclusion rules; specific behavior for any-getter/map contents also depends on the Jackson version and how the serializer handles maps.
 
-Không nên mặc định rằng `@JsonInclude` trên getter any-getter sẽ luôn có cùng ý nghĩa với annotation trên một map property thông thường. Nếu cần bỏ null trong vùng mở rộng, hãy cấu hình và kiểm thử đúng phiên bản Jackson của dự án. Một cách đơn giản khác là không đưa entry null vào map ngay từ tầng nghiệp vụ.
+Do not assume that `@JsonInclude` on an any-getter always carries the exact same semantics as placing the annotation on a regular map property. If you need to omit nulls in the extension area, configure and test against your project's exact Jackson version. Another simple approach is to avoid inserting null entries into the map in the business layer.
 
-## 9. JsonAnyGetter chỉ điều khiển serialization
+## 9. JsonAnyGetter Only Controls Serialization
 
-`@JsonAnyGetter` là cơ chế **ghi** thuộc tính động ra JSON. Nó không tự động thu thập các trường lạ khi đọc JSON.
+`@JsonAnyGetter` is a mechanism for **writing** dynamic properties out to JSON. It does not automatically collect unknown fields when reading JSON.
 
-Nếu cần cả hai chiều, thường kết hợp:
+If you need both directions, you typically combine:
 
-- `@JsonAnyGetter` để phát các entry của map thành sibling properties khi serialize.
-- `@JsonAnySetter` để nhận các property chưa được ánh xạ vào field cố định khi deserialize.
+- `@JsonAnyGetter` to emit map entries as sibling properties during serialization.
+- `@JsonAnySetter` to capture properties not mapped to fixed fields during deserialization.
 
-Ví dụ đầy đủ:
+Full example:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
@@ -339,7 +339,7 @@ public class ExtensibleEvent {
 }
 ```
 
-Deserialize JSON:
+Deserializing JSON:
 
 ```json
 {
@@ -349,27 +349,27 @@ Deserialize JSON:
 }
 ```
 
-`eventId` được ánh xạ vào property cố định. Các trường chưa được nhận diện như `region` và `retryCount` được chuyển đến any-setter và lưu trong `extensions`. Khi serialize lại, `@JsonAnyGetter` phát chúng thành sibling properties, tạo cấu trúc tương tự input.
+`eventId` is mapped to the fixed property. Unrecognized fields such as `region` and `retryCount` are passed to the any-setter and stored in `extensions`. When serialized back, `@JsonAnyGetter` emits them as sibling properties, producing a structure similar to the input.
 
-Đây là một mẫu hữu ích cho DTO có vùng mở rộng. Tuy nhiên, nếu cần phân biệt trường lạ với lỗi đánh máy, hãy cân nhắc chính sách unknown property và validation thay vì thu thập mọi trường một cách vô điều kiện.
+This is a useful pattern for DTOs with an extensible area. However, if you need to distinguish unknown fields from typos, consider your unknown-property policy and validation instead of collecting all fields unconditionally.
 
-## 10. So sánh JsonAnyGetter và JsonAnySetter
+## 10. Comparing JsonAnyGetter and JsonAnySetter
 
-| Annotation | Hướng | Vai trò | Hình thức thường dùng |
+| Annotation | Direction | Role | Common Form |
 | --- | --- | --- | --- |
-| `@JsonAnyGetter` | Serialize: Java → JSON | Lấy map và ghi từng entry thành property của object JSON | Method trả về `Map<String, ?>` |
-| `@JsonAnySetter` | Deserialize: JSON → Java | Nhận property chưa ánh xạ vào property cố định | Method nhận `(String name, value)` hoặc map phù hợp |
+| `@JsonAnyGetter` | Serialize: Java → JSON | Takes a map and writes each entry as a JSON object property | Method returning `Map<String, ?>` |
+| `@JsonAnySetter` | Deserialize: JSON → Java | Accepts properties not mapped to fixed properties | Method taking `(String name, value)` or suitable map |
 
-Hai annotation bổ sung cho nhau nhưng không thay thế nhau. Chỉ có `@JsonAnyGetter` thì map có thể được ghi phẳng, nhưng Jackson không tự biết phải đưa trường lạ từ JSON vào map khi đọc. Chỉ có `@JsonAnySetter` thì có thể thu thập trường lạ khi đọc, nhưng việc ghi map thành sibling properties cần any-getter.
+The two annotations complement each other but do not replace each other. With only `@JsonAnyGetter`, the map can be written flat, but Jackson does not automatically know to put unknown fields from JSON into the map when reading. With only `@JsonAnySetter`, unknown fields can be collected when reading, but writing the map as sibling properties requires an any-getter.
 
-## 11. JsonAnyGetter không phải JsonUnwrapped
+## 11. JsonAnyGetter Is Not JsonUnwrapped
 
-Hai tính năng có thể tạo JSON phẳng nhưng phục vụ mô hình khác nhau:
+Both features can produce flat JSON, but they serve different models:
 
-- `@JsonAnyGetter` phát các entry của map thành các property động. Tên property đến từ key trong map.
-- `@JsonUnwrapped` trải các property của một object con vào object cha theo quy tắc tên/tiền tố/hậu tố. Nó phù hợp khi object con có kiểu Java xác định.
+- `@JsonAnyGetter` emits entries of a map as dynamic properties. Property names come from the keys in the map.
+- `@JsonUnwrapped` flattens the properties of a child object into the parent object according to naming/prefix/suffix rules. It fits when the child object has a defined Java type.
 
-Ví dụ `@JsonUnwrapped`:
+Example of `@JsonUnwrapped`:
 
 ```java
 public class Address {
@@ -385,48 +385,48 @@ public class Customer {
 }
 ```
 
-JSON có thể có các field `address_city` và `address_country` cùng cấp với `name`. Trong khi đó, `@JsonAnyGetter` phù hợp với map có tên field chỉ biết tại runtime.
+The JSON can have `address_city` and `address_country` fields at the same level as `name`. Meanwhile, `@JsonAnyGetter` is suited for a map whose field names are known only at runtime.
 
-Hãy chọn `@JsonUnwrapped` khi cấu trúc object con có kiểu cố định; chọn `@JsonAnyGetter` khi các property mở rộng được lưu theo key động.
+Choose `@JsonUnwrapped` when the child object structure has a fixed type; choose `@JsonAnyGetter` when extension properties are stored by dynamic keys.
 
-## 12. Tổ chức API an toàn với vùng mở rộng
+## 12. Organizing Safe APIs with Extension Areas
 
-Một vùng mở rộng làm DTO linh hoạt hơn nhưng cũng làm hợp đồng API khó dự đoán hơn. Nên xác định rõ:
+An extension area makes a DTO more flexible, but it also makes the API contract less predictable. Clearly define:
 
-1. **Nguồn dữ liệu:** ai được phép thêm property động — client, đối tác hay service nội bộ?
-2. **Tên field:** có quy tắc ký tự, độ dài, prefix hoặc danh sách reserved không?
-3. **Kiểu value:** chấp nhận mọi kiểu JSON hay chỉ string/number/boolean?
-4. **Kích thước:** giới hạn số entry, độ sâu object lồng nhau và tổng kích thước payload.
-5. **Xung đột:** xử lý thế nào nếu key map trùng với field cố định?
-6. **Đọc lại:** trường không biết có được thu thập bằng `@JsonAnySetter` hay phải báo lỗi?
-7. **Versioning:** khi DTO bổ sung property cố định mới, có thể xung đột với key mở rộng cũ hay không?
+1. **Data source:** who is allowed to add dynamic properties — clients, partners, or internal services?
+2. **Field names:** are there character rules, length limits, prefixes, or a reserved list?
+3. **Value types:** accept all JSON types or only strings/numbers/booleans?
+4. **Size:** limit entry count, nested object depth, and total payload size.
+5. **Collisions:** how to handle a map key colliding with a fixed field?
+6. **Re-reading:** should unknown fields be collected via `@JsonAnySetter` or trigger an error?
+7. **Versioning:** when a DTO adds a new fixed property, could it collide with old extension keys?
 
-Không nên cho phép map mở rộng ghi đè các trường điều khiển như `role`, `ownerId`, `status` hoặc `permissions` nếu chúng có ý nghĩa bảo mật/nghiệp vụ. Hãy validate key và value tại ranh giới nhận dữ liệu, không dựa vào thứ tự serialize để quyết định giá trị nào thắng.
+Do not allow an extension map to override control fields such as `role`, `ownerId`, `status`, or `permissions` if they carry security/business significance. Validate keys and values at the data intake boundary rather than relying on serialization order to decide which value wins.
 
-## 13. Khi nào nên dùng JsonAnyGetter?
+## 13. When Should You Use JsonAnyGetter?
 
-`@JsonAnyGetter` phù hợp khi:
+`@JsonAnyGetter` is appropriate when:
 
-- JSON contract yêu cầu thuộc tính mở rộng nằm cùng cấp với các field cố định.
-- Tên property chỉ biết tại runtime.
-- Một object có phần lõi ổn định và metadata động.
-- Cần chuyển tiếp dữ liệu mở rộng mà không định nghĩa trước từng field.
-- Dữ liệu bổ sung có thể được quản lý trong map và validate theo quy tắc riêng.
+- The JSON contract requires extension properties to sit at the same level as fixed fields.
+- Property names are known only at runtime.
+- An object has a stable core and dynamic metadata.
+- You need to forward extension data without predefining every field.
+- Additional data can be managed in a map and validated by specific rules.
 
-Không nhất thiết phải dùng annotation này nếu hợp đồng API muốn giữ map trong một property rõ ràng như `metadata` hoặc `attributes`. Cấu trúc lồng nhau thường dễ phân biệt vùng mở rộng với field lõi hơn và giảm nguy cơ trùng tên.
+You do not necessarily need this annotation if the API contract prefers keeping the map inside an explicit property such as `metadata` or `attributes`. A nested structure often makes it easier to distinguish the extension area from core fields and reduces the risk of name collisions.
 
-Nếu schema cần kiểm soát chặt, DTO có field rõ ràng có thể phù hợp hơn. Nếu chỉ một số loại sự kiện có thêm thuộc tính, có thể dùng subtype hoặc DTO riêng. Hãy chọn cấu trúc JSON theo hợp đồng và khả năng kiểm soát dữ liệu, không chỉ vì annotation có sẵn.
+If the schema requires strict control, a DTO with explicit fields may be more suitable. If only certain event types have extra properties, subtypes or dedicated DTOs can be used. Choose the JSON structure based on the contract and data-control needs, not merely because an annotation is available.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- `@JsonAnyGetter` đánh dấu accessor trả về map các thuộc tính mở rộng cần được serialize.
-- Mỗi entry của map được ghi thành property ngang hàng trong JSON object, không tạo một property map lồng nhau.
-- Key của map trở thành tên field JSON; value được serialize theo kiểu tương ứng.
-- Dùng kiểu value cụ thể khi có thể; `Map<String, Object>` linh hoạt nhưng cần kiểm tra kiểu runtime.
-- Tránh key trùng với field cố định để không tạo JSON có tên property trùng lặp.
-- `LinkedHashMap` giúp thứ tự iteration ổn định hơn, nhưng thứ tự property của JSON object không nên mang ý nghĩa nghiệp vụ.
-- `@JsonAnyGetter` chỉ phục vụ serialization; kết hợp `@JsonAnySetter` nếu cần thu thập trường mở rộng khi deserialize.
-- `@JsonAnyGetter` khác `@JsonUnwrapped`: một bên trải map động, một bên trải property của object con có kiểu xác định.
-- Validate tên key, kiểu value, kích thước và quyền ghi dữ liệu mở rộng ở tầng ứng dụng.
+- `@JsonAnyGetter` marks an accessor returning a map of extension properties to be serialized.
+- Each map entry is written as a sibling property in the JSON object instead of creating a nested map property.
+- Map keys become JSON field names; values are serialized according to their respective types.
+- Use concrete value types when possible; `Map<String, Object>` is flexible but requires runtime type checking.
+- Avoid keys colliding with fixed fields so you do not produce JSON with duplicate property names.
+- `LinkedHashMap` provides more stable iteration order, though JSON object property order should not carry business meaning.
+- `@JsonAnyGetter` handles serialization only; combine it with `@JsonAnySetter` if you need to collect extension fields during deserialization.
+- `@JsonAnyGetter` differs from `@JsonUnwrapped`: one flattens a dynamic map, while the other flattens properties of a child object with a defined type.
+- Validate key names, value types, size, and write permissions for extension data at the application layer.
 
-Khi thiết kế cấu trúc mở, hãy giữ phần lõi của object rõ ràng và quản lý vùng mở rộng như một hợp đồng riêng. `@JsonAnyGetter` giúp biểu diễn map thành các field cùng cấp một cách thuận tiện, còn việc kiểm soát tên field, xung đột và dữ liệu đầu vào vẫn thuộc trách nhiệm của ứng dụng.
+When designing open structures, keep the object's core clear and manage the extension area as a distinct contract. `@JsonAnyGetter` provides a convenient way to represent a map as sibling fields, while controlling field names, collisions, and incoming data remains the application's responsibility.

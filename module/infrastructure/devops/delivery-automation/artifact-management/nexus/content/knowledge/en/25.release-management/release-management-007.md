@@ -1,78 +1,78 @@
-# Khôi phục ứng dụng bằng artifact đã phát hành và xác minh được
+# Recovering Applications Using Published and Verified Artifacts
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi một release gây lỗi production, đội vận hành cần đưa ứng dụng về trạng thái ổn định bằng artifact đã được phát hành, có định danh rõ ràng và có thể xác minh. Sonatype Nexus Repository lưu trữ, quản lý và phân phối artifact; pipeline triển khai chịu trách nhiệm chọn phiên bản, tải đúng asset, xác minh tính toàn vẹn/nguồn gốc và triển khai trở lại môi trường.
+When a release causes a production failure, operations teams must restore the application to a stable state using a published, clearly identified, and verifiable artifact. Sonatype Nexus Repository stores, manages, and distributes artifacts; the deployment pipeline is responsible for selecting the version, downloading the right assets, verifying integrity/provenance, and redeploying to the environment.
 
-Bài học thuộc chương **Quản lý phát hành**, tập trung **khôi phục ứng dụng bằng artifact đã phát hành và xác minh được**. Nội dung mô tả quy trình phục hồi có thể kiểm toán từ release manifest, GAV hoặc Docker digest, kiểm tra checksum/signature/provenance, tải artifact từ Nexus, triển khai canary/rollback, xử lý database compatibility và xác minh dịch vụ sau khôi phục.
+This lesson belongs to the **Release Management** chapter and focuses on **recovering applications using published and verified artifacts**. It covers an auditable recovery workflow starting from release manifests, GAVs or Docker digests, checking checksums/signatures/provenance, downloading artifacts from Nexus, canary/rollback deployment, handling database compatibility, and verifying services after recovery.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định release known-good từ metadata và bằng chứng production trước sự cố.
-2. Chọn artifact đúng repository, coordinates, version, asset và digest.
-3. Phân biệt checksum, cryptographic signature, provenance và manifest.
-4. Tải component/asset từ Nexus qua URL repository hoặc REST API.
-5. Khôi phục Maven, Docker và các package release theo format.
-6. Kiểm tra tính tương thích của schema/database/config trước khi rollback binary.
-7. Triển khai lại theo canary/blue-green hoặc rollback có kiểm soát.
-8. Xác minh health, smoke tests, dependency và behavior sau deployment.
-9. Ghi lại incident timeline, artifact identity và kết quả phục hồi.
+1. Identify a known-good release from metadata and pre-incident production evidence.
+2. Select artifacts with the right repository, coordinates, version, assets, and digest.
+3. Distinguish checksums, cryptographic signatures, provenance, and manifests.
+4. Download components/assets from Nexus via repository URLs or REST APIs.
+5. Recover Maven, Docker, and other release packages by format.
+6. Check schema/database/configuration compatibility before rolling back binaries.
+7. Redeploy via canary/blue-green or controlled rollback.
+8. Verify health, smoke tests, dependencies, and behavior post-deployment.
+9. Document incident timelines, artifact identities, and recovery outcomes.
 
-> **Phạm vi:** Nexus Repository là nguồn artifact đã phát hành. Bài học giả định ứng dụng và hạ tầng triển khai có pipeline/Orchestrator riêng. Nexus không tự rollback ứng dụng production chỉ bằng việc chọn một component; cần phối hợp với Kubernetes, VM deployment, application server hoặc công cụ release của tổ chức.
+> **Scope:** Nexus Repository is the source of published artifacts. This lesson assumes the application and deployment infrastructure have their own pipelines/orchestrators. Nexus does not roll back production applications merely by selecting a component; it must be coordinated with Kubernetes, VM deployments, application servers, or the organization's release tooling.
 
-## 2. Nguyên tắc phục hồi: chọn artifact đã biết là tốt
+## 2. Recovery Principle: Select a Known-Good Artifact
 
-Không nên chọn phiên bản chỉ vì nó có số version thấp hơn hoặc là tag latest. Bản khôi phục phải có bằng chứng cho thấy đã từng được phê duyệt và hoạt động trong môi trường mục tiêu.
+Do not choose a version merely because it has a lower version number or the `latest` tag. A recovery build must have evidence showing it was previously approved and operated cleanly in the target environment.
 
-Nguồn bằng chứng có thể gồm:
+Evidence sources can include:
 
-- Release manifest được pipeline lưu cùng release.
-- Git tag và commit source tương ứng.
-- Build ID, workflow run và approval record.
-- GAV/version, repository và đường dẫn asset trong Nexus.
-- SHA-256 hoặc Docker image digest.
-- Signature, SBOM và provenance attestation nếu tổ chức yêu cầu.
-- Lịch sử deploy và health metrics của lần phát hành trước.
+- The release manifest stored alongside the release by the pipeline.
+- Corresponding Git tag and source commit.
+- Build ID, workflow run, and approval record.
+- GAV/version, repository, and asset paths in Nexus.
+- SHA-256 or Docker image digest.
+- Signature, SBOM, and provenance attestation if required by the organization.
+- Deployment history and health metrics from the previous release.
 
-Chọn phiên bản gần nhất đã chạy ổn định, có thể tương thích với database và cấu hình hiện tại. Nếu release lỗi chỉ xảy ra ở một service, đánh giá phạm vi dependency trước khi rollback toàn bộ hệ thống.
+Select the most recent version that ran stably and is compatible with the current database and configuration. If the faulty release affects only one service, assess dependency scope before rolling back the entire system.
 
-### 2.1. Mô hình luồng khôi phục
+### 2.1. Recovery Flow Model
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện incident / release lỗi"] --> B["Đóng băng rollout và ghi nhận trạng thái"]
-    B --> C["Chọn release known-good từ manifest"]
-    C --> D["Định danh artifact trong Nexus"]
-    D --> E["Tải asset / image theo version hoặc digest"]
-    E --> F["Kiểm tra checksum, signature, provenance"]
-    F --> G{"Bằng chứng hợp lệ?"}
-    G -->|Không| H["Dừng phục hồi, điều tra artifact/source"]
-    G -->|Có| I["Kiểm tra DB/config/runtime compatibility"]
-    I --> J["Deploy canary hoặc rollback theo runbook"]
+    A["Detect incident / faulty release"] --> B["Freeze rollout and capture current state"]
+    B --> C["Select known-good release from manifest"]
+    C --> D["Identify artifact in Nexus"]
+    D --> E["Download asset / image by version or digest"]
+    E --> F["Verify checksum, signature, provenance"]
+    F --> G{"Evidence valid?"}
+    G -->|No| H["Halt recovery, investigate artifact/source"]
+    G -->|Yes| I["Check DB/config/runtime compatibility"]
+    I --> J["Deploy canary or rollback per runbook"]
     J --> K["Health + smoke + business tests"]
-    K --> L{"Dịch vụ ổn định?"}
-    L -->|Không| M["Rollback tiếp / chuyển traffic về bản an toàn"]
-    L -->|Có| N["Mở traffic và theo dõi"]
-    N --> O["Lưu evidence, timeline và post-incident review"]
+    K --> L{"Service stable?"}
+    L -->|No| M["Roll back further / shift traffic to safe version"]
+    L -->|Yes| N["Open traffic and monitor"]
+    N --> O["Save evidence, timeline, and post-incident review"]
 ~~~
 
-### 2.2. Phân biệt các bằng chứng
+### 2.2. Distinguishing Types of Evidence
 
-| Bằng chứng | Câu hỏi được trả lời | Giới hạn |
+| Evidence | Question answered | Limitation |
 |---|---|---|
-| Version/GAV/tag | Đây là release nào? | Tên định danh có thể bị tái sử dụng nếu policy yếu |
-| SHA-256 | Nội dung tải về có giống nội dung được hash không? | Cần nguồn hash đáng tin cậy |
-| Docker digest | Manifest/image content được định danh nào? | Không tự chứng minh ai phát hành |
-| Digital signature | Có khóa ký được tin cậy ký nội dung này không? | Cần quản lý trust/key/revocation |
-| Provenance attestation | Artifact được build từ source/workflow nào? | Cần xác minh signer, identity và policy |
-| SBOM | Artifact khai báo thành phần phụ thuộc nào? | Không tự chứng minh artifact an toàn |
-| Release approval | Phiên bản đã được phép phát hành chưa? | Cần liên kết đúng artifact digest/version |
+| Version/GAV/tag | Which release is this? | Identifiers can be reused if policies are weak |
+| SHA-256 | Do downloaded bytes match hashed bytes? | Requires a trusted hash source |
+| Docker digest | Which manifest/image content is identified? | Does not independently prove who published it |
+| Digital signature | Did a trusted signing key sign this content? | Requires trust/key/revocation management |
+| Provenance attestation | From which source/workflow was the artifact built? | Requires verifying signer, identity, and policy |
+| SBOM | Which dependencies does the artifact declare? | Does not independently prove artifact safety |
+| Release approval | Was the version authorized for release? | Must link to the exact artifact digest/version |
 
-Checksum phát hiện thay đổi nội dung so với giá trị tham chiếu; signature/provenance tăng khả năng xác định nguồn phát hành. Không dùng checksum do cùng một kênh không tin cậy cung cấp làm bằng chứng duy nhất.
+Checksums detect content changes relative to a reference value; signatures/provenance strengthen verification of the publishing origin. Never rely on a checksum served from the same untrusted channel as sole proof.
 
-## 3. Chuẩn hóa release manifest trước khi có incident
+## 3. Standardizing Release Manifests Before an Incident Occurs
 
-Mỗi release nên tạo manifest bất biến và lưu cùng release record hoặc hệ thống quản lý triển khai. Ví dụ:
+Every release should generate an immutable manifest stored with the release record or deployment management system. Example:
 
 ~~~yaml
 release:
@@ -107,46 +107,46 @@ release:
     database_schema: "orders-schema-42"
 ~~~
 
-Đây là cấu trúc minh họa do tổ chức quản lý, không phải schema bắt buộc của Nexus. Không để placeholder REPLACE_WITH_REAL_SHA256 trong manifest production; phải thay bằng digest thực được pipeline tính tại thời điểm publish.
+This is an organization-managed illustrative structure, not a mandatory Nexus schema. Never leave placeholders like `REPLACE_WITH_REAL_SHA256` in production manifests; replace them with real digests computed by the pipeline at publish time.
 
-Manifest cần liên kết release identity với asset thực trong Nexus: repository name và format; component identity (Maven GAV, package name/version hoặc Docker image); asset path và checksum từng file; Docker manifest digest; source commit/tag, build run và build time; signature/SBOM/provenance reference; approval/change record và môi trường đã deploy; config revision và database schema compatibility.
+Manifests must link release identity to live assets in Nexus: repository name and format; component identity (Maven GAV, package name/version, or Docker image); asset paths and per-file checksums; Docker manifest digest; source commit/tag, build run, and build time; signature/SBOM/provenance references; approval/change records and deployed environments; and config revision and database schema compatibility.
 
-Lưu manifest ở vị trí có retention phù hợp, backup độc lập với release đang deploy và bảo vệ quyền sửa/xóa.
+Store manifests in a location with proper retention, backed up independently of the active deployment, and protected against edit/delete.
 
-## 4. Chọn artifact known-good từ lịch sử phát hành
+## 4. Selecting a Known-Good Artifact from Release History
 
-### 4.1. Thu thập trạng thái trước incident
+### 4.1. Capturing Pre-Incident State
 
-Trước khi thay đổi deployment, ghi service/pod/VM hiện tại và artifact version/digest đang chạy; release gần nhất và thời điểm bắt đầu lỗi; deployment ID, Git commit, configuration revision; database schema version và migration đã chạy; image tag/digest hoặc Maven coordinates; số instance, traffic routing, health/error rate; cùng thay đổi đồng thời ở secret, network, dependency và feature flags.
+Before changing deployments, record the currently running services/pods/VMs and artifact versions/digests; the latest release and failure onset time; deployment ID, Git commit, and configuration revision; database schema version and executed migrations; image tag/digest or Maven coordinates; instance count, traffic routing, and health/error rates; as well as concurrent changes in secrets, network, dependencies, and feature flags.
 
-Không xóa deployment cũ hoặc release bị lỗi trước khi thu thập log/metrics và giữ bằng chứng phục vụ điều tra.
+Never delete old deployments or the faulty release before capturing logs/metrics and preserving investigative evidence.
 
-### 4.2. Chọn release
+### 4.2. Selecting the Release
 
-| Tiêu chí | Release đang lỗi | Candidate rollback |
+| Criterion | Faulty release | Rollback candidate |
 |---|---|---|
 | Version | 2.7.5 | 2.7.4 |
-| Source commit | Commit mới | Commit đã deploy ổn định |
-| Artifact identity | GAV/digest cụ thể | GAV/digest cụ thể |
-| Production history | Phát hành gần đây | Đã chạy ổn định |
-| DB schema | Có migration mới | Tương thích schema hiện tại? |
-| Config | Revision mới | Có tương thích config đang dùng? |
-| Verification | Checksum/signature | Checksum/signature/provenance có sẵn |
-| Decision | Stop rollout | Chọn nếu đạt compatibility |
+| Source commit | New commit | Stably deployed commit |
+| Artifact identity | Specific GAV/digest | Specific GAV/digest |
+| Production history | Recently released | Previously ran stably |
+| DB schema | Added new migration | Compatible with current schema? |
+| Config | New revision | Compatible with active config? |
+| Verification | Checksum/signature | Checksum/signature/provenance available |
+| Decision | Stop rollout | Select if compatibility holds |
 
-Candidate chỉ được chọn khi người vận hành xác minh đủ identity và điều kiện runtime. Không đoán tên version từ dashboard hoặc tag có thể thay đổi.
+Select a candidate only after operators verify full identity and runtime prerequisites. Never guess version names from dashboards or mutable tags.
 
-## 5. Định danh component và asset trong Nexus
+## 5. Identifying Components and Assets in Nexus
 
-Nexus phân biệt **component** và **asset**. Một component có thể gồm nhiều asset liên quan:
+Nexus distinguishes **components** and **assets**. One component can contain multiple related assets:
 
-- Maven component có thể gồm POM, JAR, source JAR, javadoc và checksum/signature files cùng GAV.
-- Docker component là manifest/tag; layers là blob được manifest tham chiếu.
-- Raw component có thể tương ứng một file/object tùy format.
+- A Maven component may include POM, JAR, source JAR, javadoc, and checksum/signature files sharing a GAV.
+- A Docker component is a manifest/tag; layers are blobs referenced by the manifest.
+- A Raw component may correspond to a file/object depending on format.
 
-Vì vậy, chỉ tải JAR mà bỏ qua POM hoặc file metadata/signature có thể làm release không đầy đủ. Kiểm tra release manifest để biết tất cả asset bắt buộc.
+Consequently, downloading only the JAR while omitting the POM or metadata/signature files can leave a release incomplete. Inspect the release manifest for all mandatory assets.
 
-### 5.1. Maven coordinates
+### 5.1. Maven Coordinates
 
 ~~~text
 groupId    = com.acme.platform
@@ -155,31 +155,31 @@ version    = 2.7.4
 packaging  = jar
 ~~~
 
-Đường dẫn thường có cấu trúc:
+Typical path layout:
 
 ~~~text
 com/acme/platform/orders-api/2.7.4/orders-api-2.7.4.jar
 com/acme/platform/orders-api/2.7.4/orders-api-2.7.4.pom
 ~~~
 
-Kiểm tra classifier và extension nếu release có sources, javadoc, test fixtures hoặc signature. Không lấy nhầm snapshot cùng version base.
+Check classifiers and extensions if the release includes sources, javadoc, test fixtures, or signatures. Never mistakenly pull a snapshot with the same base version.
 
-### 5.2. Docker image
+### 5.2. Docker Images
 
-Không chỉ ghi image tag. Tag là alias có thể thay đổi; digest định danh nội dung manifest:
+Do not record only the image tag. Tags are mutable aliases; digests identify manifest content:
 
 ~~~text
 repo.example.com/docker-release/orders-api:2.7.4
 repo.example.com/docker-release/orders-api@sha256:<manifest-digest>
 ~~~
 
-Release record nên lưu cả tag để dễ đọc và digest để triển khai đúng nội dung. Nếu tag đã bị cập nhật, digest vẫn cho biết content cần khôi phục, miễn registry còn giữ manifest/layers tương ứng.
+Release records should store both the tag for readability and the digest for exact-content deployment. Even if a tag has been updated, the digest still specifies the content to restore, provided the registry retains the corresponding manifest/layers.
 
-### 5.3. Kiểm tra search result
+### 5.3. Inspecting Search Results
 
-Search API có thể tìm component hoặc asset theo repository, group, name, version và format-specific fields. Kết quả asset gồm repository, path, download URL và checksum được Nexus cung cấp. Với một asset duy nhất, endpoint Search and Download Asset có thể redirect tới download URL của asset đó.
+The Search API can find components or assets by repository, group, name, version, and format-specific fields. Asset results include repository, path, download URL, and checksums provided by Nexus. For a single asset, the Search and Download Asset endpoint can redirect to that asset's download URL.
 
-Các endpoint cần đối chiếu trong runtime OpenAPI của instance:
+Endpoints to verify in your instance's runtime OpenAPI spec:
 
 ~~~text
 GET /service/rest/v1/search
@@ -191,13 +191,13 @@ GET /service/rest/v1/assets/{id}
 GET /service/rest/v1/components/{id}
 ~~~
 
-Không giả định tất cả endpoint hoặc query parameter giống nhau trên mọi build. Xem spec runtime trước khi automation.
+Do not assume all endpoints or query parameters are identical across every build. Inspect the runtime spec before automating.
 
-## 6. Tải artifact từ Nexus
+## 6. Downloading Artifacts from Nexus
 
-### 6.1. Tải qua repository URL
+### 6.1. Downloading via Repository URL
 
-Đây là cách đơn giản cho known path:
+This is straightforward for a known path:
 
 ~~~bash
 NEXUS_BASE="https://repo.example.com"
@@ -211,11 +211,11 @@ curl --fail --location --silent --show-error \
   "${NEXUS_BASE}/repository/${REPOSITORY}/${ASSET_PATH}"
 ~~~
 
-Nếu repository yêu cầu authentication, cung cấp credential từ secret manager bằng cơ chế phù hợp. Không ghi username/password literal trong script, URL hoặc command log.
+If the repository requires authentication, supply credentials from a secret manager via an appropriate mechanism. Never put literal usernames/passwords in scripts, URLs, or command logs.
 
-### 6.2. Tải asset qua REST Search API
+### 6.2. Downloading Assets via REST Search API
 
-Khi chỉ biết coordinates và muốn xác nhận asset, dùng Search API để thu hẹp kết quả. Ví dụ minh họa Maven:
+When you only know coordinates and want to confirm the asset, use the Search API to narrow results. Illustrative Maven example:
 
 ~~~bash
 curl --fail --silent --show-error --get \
@@ -228,9 +228,9 @@ curl --fail --silent --show-error --get \
   "https://repo.example.com/service/rest/v1/search/assets"
 ~~~
 
-Đọc response và kiểm tra chỉ có đúng asset cần khôi phục. Không chọn item đầu tiên nếu search trả nhiều classifier/extension hoặc nhiều repository.
+Parse the response and verify it matches only the exact asset needed for recovery. Never blindly pick the first item if search returns multiple classifiers/extensions or multiple repositories.
 
-Có thể dùng Search and Download Asset nếu operation được công bố trong runtime spec và filter đảm bảo chỉ có một kết quả:
+You can use Search and Download Asset if the operation is published in your runtime spec and filters guarantee a single result:
 
 ~~~bash
 curl --fail --location --silent --show-error --get \
@@ -244,152 +244,152 @@ curl --fail --location --silent --show-error --get \
   --output orders-api-2.7.4.jar
 ~~~
 
-Search and Download Asset chuyển hướng tới asset download URL. Dùng --location để curl theo redirect. Nếu filter match nhiều assets, endpoint không thể xác định duy nhất asset mong muốn; refine query.
+Search and Download Asset redirects to the asset download URL. Pass `--location` so `curl` follows redirects. If filters match multiple assets, the endpoint cannot uniquely resolve the desired asset; refine the query.
 
-### 6.3. Pagination khi inventory lớn
+### 6.3. Pagination for Large Inventories
 
-Assets API có thể trả từng trang và continuation token. Khi kiểm kê hoặc tìm asset trên repository lớn:
+The Assets API returns pages and continuation tokens. When inventorying or searching assets in large repositories:
 
-1. Gọi endpoint theo repository và filters.
-2. Xử lý items trong trang hiện tại.
-3. Lưu continuationToken.
-4. Gọi trang kế tiếp theo đúng API contract.
-5. Dừng khi token null/không còn.
-6. Chống duplicate và ghi tổng số trang/items.
+1. Call the endpoint with repository and filters.
+2. Process items in the current page.
+3. Save `continuationToken`.
+4. Request the next page per the API contract.
+5. Stop when the token is null/absent.
+6. Deduplicate and log total pages/items.
 
-Không coi trang đầu là toàn bộ repository. Pagination default/behavior có thể khác theo endpoint và version.
+Never treat the first page as the entire repository. Pagination defaults/behaviors can differ by endpoint and version.
 
-## 7. Xác minh integrity và provenance trước deploy
+## 7. Verifying Integrity and Provenance Before Deployment
 
-### 7.1. Kiểm tra checksum
+### 7.1. Checking Checksums
 
-Tính checksum file tải về:
+Compute the checksum of the downloaded file:
 
 ~~~bash
 sha256sum orders-api-2.7.4.jar
 ~~~
 
-So sánh với SHA-256 trong release manifest đã được lưu/approval. Nếu Nexus response cung cấp SHA-1 hoặc MD5, có thể dùng như thông tin bổ sung để phát hiện hỏng dữ liệu khi truyền, nhưng ưu tiên SHA-256 hoặc thuật toán mạnh hơn theo security policy.
+Compare against the SHA-256 in the stored/approved release manifest. If Nexus responses provide SHA-1 or MD5, they can serve as supplementary checks against transit corruption, but prefer SHA-256 or stronger algorithms per security policy.
 
-Ví dụ kiểm tra file bằng manifest:
+Example validating a file against the manifest:
 
 ~~~bash
 printf '%s  %s\n' "$EXPECTED_SHA256" "orders-api-2.7.4.jar" | sha256sum --check
 ~~~
 
-Kết quả phải là OK. Nếu checksum không khớp, không deploy artifact đó; kiểm tra manifest, repository metadata và audit log; so sánh checksum từ independent release record/signature; mở incident integrity; không tự cập nhật expected checksum để làm test pass.
+The result must be OK. If checksums mismatch, do not deploy that artifact; inspect the manifest, repository metadata, and audit logs; compare checksums from independent release records/signatures; open an integrity incident; and never update expected checksums just to make the check pass.
 
-### 7.2. Verify digital signature
+### 7.2. Verifying Digital Signatures
 
-Nếu release có detached signature, verify bằng public key hoặc trust policy được quản lý ngoài artifact:
+If the release has a detached signature, verify it using a public key or trust policy managed independently of the artifact:
 
 ~~~bash
 gpg --verify orders-api-2.7.4.jar.asc orders-api-2.7.4.jar
 ~~~
 
-Xác minh fingerprint signer nằm trong trust store/key inventory được phê duyệt, thời hạn/revocation và ý nghĩa signature. Không tải public key cùng thư mục artifact rồi tin nó ngay mà không xác minh fingerprint độc lập.
+Verify the signer's fingerprint resides in an approved trust store/key inventory, check expiry/revocation, and understand signature semantics. Never download a public key from the same directory as the artifact and trust it immediately without verifying its fingerprint independently.
 
-### 7.3. Verify provenance và SBOM
+### 7.3. Verifying Provenance and SBOMs
 
-Nếu tổ chức phát hành provenance/SBOM, kiểm tra subject digest trong attestation trùng SHA-256/image digest; xác minh signer/workflow identity và repository/source commit; kiểm tra build workflow nằm trong policy; đối chiếu Git tag và commit với release manifest; xem SBOM để đánh giá dependency/vulnerability liên quan incident.
+If the organization publishes provenance/SBOMs, confirm the subject digest in the attestation matches the SHA-256/image digest; verify signer/workflow identity and repository/source commit; verify the build workflow complies with policy; cross-check Git tag and commit against the release manifest; and inspect the SBOM to assess dependencies/vulnerabilities relevant to the incident.
 
-Artifact có checksum đúng vẫn có thể được build từ source không đáng tin. Integrity và provenance trả lời hai câu hỏi khác nhau.
+An artifact with a valid checksum can still have been built from untrusted source code. Integrity and provenance answer two distinct questions.
 
-## 8. Khôi phục Maven release
+## 8. Recovering a Maven Release
 
-Maven release gồm GAV và một hoặc nhiều assets. Quy trình:
+A Maven release comprises a GAV and one or more assets. Procedure:
 
-1. Xác minh GAV từ release manifest.
-2. Tìm component trong Release Hosted.
-3. Liệt kê các assets của component.
-4. Tải JAR/POM/classifier/signature cần thiết.
-5. Kiểm tra checksum của từng asset.
-6. Kiểm tra dependency/POM có resolve qua Maven Group.
-7. Triển khai JAR hoặc dùng Maven/Gradle deployment pipeline để deploy app.
+1. Verify GAV from the release manifest.
+2. Locate the component in Release Hosted.
+3. List all assets of the component.
+4. Download required JAR/POM/classifiers/signatures.
+5. Verify checksums of every asset.
+6. Confirm dependencies/POM resolve through the Maven Group.
+7. Deploy the JAR or run the Maven/Gradle deployment pipeline to deploy the app.
 
-Nếu ứng dụng được đóng gói thành executable JAR:
+If the application is packaged as an executable JAR:
 
 ~~~bash
 java -jar orders-api-2.7.4.jar
 ~~~
 
-Ví dụ này chỉ phù hợp khi ứng dụng được thiết kế chạy trực tiếp. Trong production, dùng service manager/container/orchestrator hiện hữu, config externalized, secret injection và health checks chuẩn.
+This example only applies when the app is designed to run directly. In production, use your existing service manager/container/orchestrator, externalized config, secret injection, and standard health checks.
 
-### 8.1. Không chỉ khôi phục mỗi JAR
+### 8.1. Do Not Recover Only the JAR
 
-Maven component có thể có POM, sources, javadoc, signatures và các asset khác. Runtime cần đúng POM/dependency graph nếu build hoặc deploy phụ thuộc metadata. Lưu checksum từng asset và xác minh asset set không thiếu.
+A Maven component may include POM, sources, javadoc, signatures, and other assets. Runtime or downstream pipelines may require exact POM/dependency metadata. Record checksums for each asset and verify the asset set is complete.
 
-Không sửa POM release trong Nexus để workaround dependency. Nếu release metadata sai, xử lý bằng release mới hoặc quy trình correction có audit.
+Never edit a release POM in Nexus to work around dependency issues. If release metadata is flawed, address it via a new release or an audited correction workflow.
 
-## 9. Khôi phục Docker image
+## 9. Recovering a Docker Image
 
-Docker image được nhận diện bằng registry path và manifest digest:
+Docker images are identified by registry path and manifest digest:
 
-1. Đọc image name, tag và digest từ deployment/release manifest.
-2. Kiểm tra registry/repository còn manifest và layers.
-3. Xác minh digest trước khi pull/deploy.
-4. Pull bằng digest thay vì chỉ tag.
-5. Deploy image digest đã chọn.
-6. Chạy health/smoke checks trước khi chuyển traffic.
+1. Read image name, tag, and digest from the deployment/release manifest.
+2. Verify the registry/repository still retains the manifest and layers.
+3. Verify the digest before pulling/deploying.
+4. Pull by digest rather than by tag alone.
+5. Deploy the selected image digest.
+6. Run health/smoke checks before shifting traffic.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker pull repo.example.com/docker-release/orders-api@sha256:REPLACE_WITH_DIGEST
 ~~~
 
-Thay REPLACE_WITH_DIGEST bằng digest thực lấy từ manifest tin cậy. Không dùng placeholder trong lệnh production.
+Replace `REPLACE_WITH_DIGEST` with the actual digest from a trusted manifest. Never use placeholders in production commands.
 
-Nếu deployment chỉ cho phép tag, xác minh tag đang trỏ tới digest kỳ vọng trước khi dùng và khóa redeploy/mutable alias theo policy. Tag latest không phải bằng chứng release identity.
+If deployment tooling only accepts tags, verify the tag currently points to the expected digest before using it and lock redeploys/mutable aliases per policy. The `latest` tag is never proof of release identity.
 
-### 9.1. Image multi-architecture
+### 9.1. Multi-Architecture Images
 
-Với manifest list/index nhiều architecture, xác minh digest của index và platform manifest tương ứng. Một digest index có thể tham chiếu manifest amd64/arm64. Đảm bảo runner/node target kéo đúng platform và các layer vẫn tồn tại trong registry.
+For multi-architecture manifest lists/indexes, verify both the index digest and the corresponding platform manifest digest. An index digest may reference `amd64`/`arm64` manifests. Ensure target runners/nodes pull the right platform and all layers remain in the registry.
 
-Không xóa tag cũ hoặc chạy cleanup trong khi đang khôi phục; manifest/layer được dùng chung có thể ảnh hưởng nhiều image.
+Never delete old tags or run cleanup during recovery; shared manifests/layers can impact multiple images.
 
-## 10. Database và backward compatibility
+## 10. Database and Backward Compatibility
 
-Rollback binary không đảm bảo rollback toàn bộ ứng dụng. Database migration có thể tiến về schema mà binary cũ không hiểu.
+Rolling back a binary does not guarantee rolling back the entire application. Database migrations may have advanced to a schema the old binary cannot understand.
 
-| Migration pattern | Khả năng rollback binary | Cách xử lý |
+| Migration pattern | Binary rollback feasibility | Handling approach |
 |---|---|---|
-| Additive, backward-compatible | Thường có thể | Cũ và mới cùng đọc/ghi theo contract đã test |
-| Expand-contract | Có thể trong giai đoạn expand | Chưa loại bỏ cột/API cũ trước khi hết rollback window |
-| Destructive (drop/rename/change type) | Có thể không | Cần forward fix hoặc restore DB backup đã kiểm thử |
-| Data transformation một chiều | Rủi ro cao | Có backup, reversible migration hoặc recovery plan |
+| Additive, backward-compatible | Usually possible | Old and new versions read/write under a tested contract |
+| Expand-contract | Possible during expand phase | Do not drop old columns/APIs before the rollback window closes |
+| Destructive (drop/rename/change type) | Often impossible | Requires forward fix or restoring a tested DB backup |
+| One-way data transformation | High risk | Require backups, reversible migrations, or a recovery plan |
 
-### 10.1. Expand-contract
+### 10.1. Expand-Contract
 
-1. **Expand:** thêm cột/index/API mới mà vẫn giữ schema cũ.
-2. Deploy phiên bản có thể đọc cả schema cũ và mới.
-3. Chuyển traffic/ghi dữ liệu theo kế hoạch.
-4. Xác minh không còn binary cũ phụ thuộc cấu trúc cũ.
-5. **Contract:** chỉ xóa/đổi cấu trúc cũ sau rollback window.
+1. **Expand:** add new columns/indexes/APIs while preserving the old schema.
+2. Deploy a version able to read both old and new schemas.
+3. Shift traffic/writes as planned.
+4. Confirm no old binaries still depend on old structures.
+5. **Contract:** remove/alter old structures only after the rollback window ends.
 
-Nếu release lỗi sau destructive migration, dừng và đánh giá DB backup/PITR. Không tự chạy migration ngược chưa được kiểm thử trên dữ liệu bản sao.
+If a release fails after a destructive migration, pause and evaluate DB backup/PITR. Never run untested down-migrations directly against production data.
 
-### 10.2. Cấu hình và secret
+### 10.2. Configuration and Secrets
 
-Artifact chỉ nên chứa executable/package đã build; environment-specific config và secrets được inject từ hệ thống quản lý cấu hình/secret manager.
+Artifacts should contain only built executables/packages; environment-specific configs and secrets are injected from configuration/secret managers.
 
-Khi rollback, đồng bộ config revision phù hợp với binary cũ; feature flags và compatibility mode; secret/schema/API contract; runtime/JDK/base image và sidecar dependencies; network route, service discovery và message schema.
+When rolling back, align the config revision compatible with the old binary; feature flags and compatibility modes; secret/schema/API contracts; runtime/JDK/base image and sidecar dependencies; and network routes, service discovery, and message schemas.
 
-Không rollback secret/password về giá trị đã bị compromise chỉ vì release trước dùng giá trị đó.
+Never roll back a secret/password to a compromised value simply because the prior release used it.
 
-## 11. Deployment rollback có kiểm soát
+## 11. Controlled Deployment Rollback
 
-### 11.1. Stop the bleeding
+### 11.1. Stop the Bleeding
 
-1. Dừng rollout đang chạy.
-2. Giữ lại deployment/pod/log/metrics và event gần nhất.
-3. Tắt feature flag hoặc route lỗi nếu đây là cách giảm tác động ít rủi ro.
-4. Xác định service và traffic bị ảnh hưởng.
-5. Thông báo incident commander/owner theo runbook.
+1. Halt the ongoing rollout.
+2. Preserve recent deployments/pods/logs/metrics and events.
+3. Disable faulty feature flags or routes if that is the lowest-risk mitigation.
+4. Identify affected services and traffic.
+5. Notify the incident commander/owner per runbook.
 
-Không cùng lúc thay binary, config, DB và network nếu chưa hiểu nguyên nhân; thay đổi đồng thời sẽ làm mất khả năng xác định yếu tố khắc phục.
+Do not change binaries, config, DB, and network simultaneously without understanding the root cause; simultaneous changes obscure which factor resolved the issue.
 
-### 11.2. Canary hoặc blue-green
+### 11.2. Canary or Blue-Green
 
 ~~~mermaid
 flowchart LR
@@ -404,11 +404,11 @@ flowchart LR
     F -->|Yes| A["Complete rollback"]
 ~~~
 
-Khi blue-green khả thi, deploy artifact đã xác minh vào green environment, chạy test, rồi chuyển traffic. Giữ blue version để có đường quay lại nếu green không đạt.
+When blue-green is feasible, deploy the verified artifact to the green environment, run tests, then switch traffic. Retain the blue version as a fallback if green fails.
 
-### 11.3. Kubernetes ví dụ
+### 11.3. Kubernetes Example
 
-Nếu release triển khai bằng Deployment và image identity đã kiểm chứng:
+If the release deploys via Deployment with a verified image identity:
 
 ~~~bash
 kubectl set image deployment/orders-api \
@@ -417,162 +417,162 @@ kubectl set image deployment/orders-api \
 kubectl rollout status deployment/orders-api --timeout=180s
 ~~~
 
-Lệnh là ví dụ; thay namespace, container name và digest thực tế. Trước khi chạy, xác minh cluster/context đúng, quyền RBAC và rollout strategy. Có thể dùng GitOps controller thay đổi manifest trong source of truth thay vì thay trực tiếp bằng kubectl.
+Commands are illustrative; substitute actual namespace, container name, and digest. Before running, verify the right cluster/context, RBAC permissions, and rollout strategy. A GitOps controller can modify manifests in the source of truth rather than mutating directly with `kubectl`.
 
-Không coi kubectl rollout undo luôn chọn đúng artifact đã verify; nó phụ thuộc revision history và có thể trỏ tới tag mutable. So manifest image digest trước khi chấp nhận.
+Do not assume `kubectl rollout undo` always selects the verified artifact; it relies on revision history and might point to mutable tags. Compare manifest image digests before accepting.
 
-## 12. Xác minh sau khôi phục
+## 12. Post-Recovery Verification
 
-Chỉ coi recovery hoàn tất sau khi bằng chứng vận hành đạt:
+Consider recovery complete only after operational evidence passes:
 
-### 12.1. Health checks
+### 12.1. Health Checks
 
-- Process/pod ready và đủ replica.
-- Dependency như database/cache/message broker reachable.
-- Error rate và restart/crash rate trở lại ngưỡng.
-- CPU/memory/latency không bất thường.
-- Liveness/readiness endpoint phản hồi đúng.
+- Processes/pods are ready with sufficient replicas.
+- Dependencies such as database/cache/message broker are reachable.
+- Error rates and restart/crash rates return within thresholds.
+- CPU/memory/latency show no anomalies.
+- Liveness/readiness endpoints respond properly.
 
-### 12.2. Smoke tests
+### 12.2. Smoke Tests
 
-Kiểm thử luồng business quan trọng, không chỉ HTTP 200:
+Test critical business flows, not merely HTTP 200:
 
-| Nhóm | Ví dụ |
+| Group | Example |
 |---|---|
-| Authentication | Token/session hợp lệ, authorization đúng |
-| Read path | Truy vấn dữ liệu hiện hữu |
-| Write path | Tạo bản ghi test có thể cleanup |
-| Integration | Gửi/nhận message, gọi downstream |
-| Artifact dependency | Module/service tải đúng release dependency |
-| Background jobs | Scheduler/consumer tiếp tục xử lý |
-| Data integrity | Không mất/trùng dữ liệu vượt ngưỡng |
+| Authentication | Valid tokens/sessions, accurate authorization |
+| Read path | Query existing records |
+| Write path | Create a cleanable test record |
+| Integration | Send/receive messages, call downstream services |
+| Artifact dependency | Module/service pulls exact release dependencies |
+| Background jobs | Schedulers/consumers continue processing |
+| Data integrity | No data loss/duplication beyond thresholds |
 
-Không dùng thao tác có side effect production trong smoke test nếu không có dữ liệu/đường cleanup được chuẩn bị.
+Avoid operations with production side effects in smoke tests unless dedicated test data/cleanup paths exist.
 
-### 12.3. So khớp deployment identity
+### 12.3. Matching Deployment Identity
 
-Sau deploy, lấy image digest hoặc application version từ runtime và đối chiếu recovery manifest. Lưu artifact version, digest/checksum và repository; deployment ID/environment/cluster; start time/rollout result/traffic-shift timestamps; health metrics trước/sau; smoke-test result và người xác minh.
+After deployment, read the running image digest or application version from runtime and compare against the recovery manifest. Record artifact version, digest/checksum, and repository; deployment ID/environment/cluster; start time/rollout result/traffic-shift timestamps; before/after health metrics; smoke-test results; and verifier.
 
-Nếu runtime báo version đúng nhưng digest khác, không coi recovery pass.
+If runtime reports the right version but a different digest, do not consider recovery passed.
 
-## 13. Nếu artifact không còn trong Nexus
+## 13. If the Artifact Is Missing from Nexus
 
-Có thể asset đã bị cleanup, xóa nhầm hoặc blob/database issue. Thực hiện:
+Assets may have been cleaned up, accidentally deleted, or affected by a blob/database issue. Execute:
 
-1. Tìm kiếm theo coordinates/path/version và repository chính xác.
-2. Kiểm tra release manifest, artifact retention và audit records.
-3. Kiểm tra Hosted repository, không chỉ Group/Proxy.
-4. Kiểm tra asset pagination và search filters.
-5. Kiểm tra backup/restore của Nexus theo runbook riêng.
-6. Tìm bản phát hành ở mirror/replica hoặc immutable registry backup được tổ chức phê duyệt.
+1. Search by exact coordinates/path/version and repository.
+2. Check release manifests, artifact retention, and audit records.
+3. Inspect the Hosted repository, not just Group/Proxy.
+4. Check asset pagination and search filters.
+5. Check Nexus backup/restore per its dedicated runbook.
+6. Locate the release in an organization-approved mirror/replica or immutable registry backup.
 
-Không lấy artifact từ cache local của developer hoặc CI runner làm nguồn thay thế mặc định. Chỉ dùng bản đó nếu có provenance độc lập, checksum/signature hợp lệ và approval incident.
+Never pull artifacts from a developer's or CI runner's local cache as a default fallback. Use such copies only with independent provenance, valid checksums/signatures, and incident approval.
 
-Không ghi trực tiếp vào blob store filesystem hoặc tự sửa metadata database để đưa artifact trở lại. Thực hiện restore qua quy trình hỗ trợ bởi Nexus/backup system; kiểm tra consistency database/blob store sau phục hồi.
+Never write directly into blob store filesystems or manually edit the metadata database to restore an artifact. Perform restores through procedures supported by Nexus/backup systems; verify database/blob store consistency after recovery.
 
-## 14. Troubleshooting recovery
+## 14. Troubleshooting Recovery
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Search không thấy release | Sai repository/filter/version hoặc asset đã cleanup | Kiểm tra manifest, Hosted repository, pagination và audit |
-| Search có nhiều asset cùng tên | Classifier/extension hoặc repository khác nhau | Chọn bằng coordinates + path + repository; không lấy item đầu |
-| Download trả 401 | Credential thiếu/sai/hết hạn | Dùng read-only recovery principal hợp lệ |
-| Download trả 403 | Thiếu read privilege | Cấp read/browse đúng repository scope |
-| Download 404 | Sai path/context hoặc asset không tồn tại | Dùng downloadUrl từ Search/Assets API |
-| SHA-256 mismatch | Tải nhầm file, artifact corruption hoặc manifest sai | Dừng deploy, điều tra nguồn checksum và asset |
-| Signature invalid | Sai key, file thay đổi hoặc signature không tương ứng | Xác minh signer/fingerprint và lấy lại asset |
-| Docker digest unavailable | Manifest/layer đã bị cleanup hoặc sai registry | Kiểm tra retention, replication và manifest inventory |
-| Image tag đúng nhưng content sai | Tag mutable đã đổi digest | Pull/deploy theo digest được manifest xác minh |
-| Maven dependency resolve fail | POM/assets thiếu hoặc Group membership/cache | Kiểm tra toàn component và repository member |
-| App cũ không start sau rollback | JDK/runtime/config incompatibility | Khôi phục runtime/config compatible; xem startup logs |
-| Binary cũ lỗi với database | Migration không backward-compatible | Forward fix hoặc restore DB theo approved recovery plan |
-| Rollout healthy nhưng business flow fail | Chỉ kiểm tra liveness, chưa smoke business | Chạy integration/synthetic tests và giữ traffic hạn chế |
-| Nexus Group không thấy artifact vừa publish | Group membership/order/cache hoặc wrong Hosted | Kiểm tra member, component path và cache metadata |
+| Search cannot find release | Wrong repository/filter/version or asset cleaned up | Check manifest, Hosted repository, pagination, and audits |
+| Search returns multiple same-named assets | Different classifiers/extensions or repositories | Select by coordinates + path + repository; never take the first item |
+| Download returns 401 | Missing/invalid/expired credentials | Use a valid read-only recovery principal |
+| Download returns 403 | Missing read privilege | Grant read/browse on exact repository scope |
+| Download 404 | Wrong path/context or asset absent | Use `downloadUrl` from Search/Assets API |
+| SHA-256 mismatch | Wrong file downloaded, artifact corruption, or wrong manifest | Halt deploy, investigate checksum source and asset |
+| Signature invalid | Wrong key, altered file, or mismatched signature | Verify signer/fingerprint and re-fetch asset |
+| Docker digest unavailable | Manifest/layers cleaned up or wrong registry | Check retention, replication, and manifest inventory |
+| Image tag matches but content wrong | Mutable tag changed digest | Pull/deploy by manifest-verified digest |
+| Maven dependency resolution fails | Missing POM/assets or Group membership/cache | Check complete component and repository members |
+| Old app fails to start after rollback | JDK/runtime/config incompatibility | Restore compatible runtime/config; check startup logs |
+| Old binary errors against database | Non-backward-compatible migration | Forward fix or restore DB per approved recovery plan |
+| Rollout healthy but business flow fails | Only checked liveness, skipped business smoke tests | Run integration/synthetic tests and limit traffic |
+| Nexus Group hides newly published artifact | Group membership/order/cache or wrong Hosted | Check members, component paths, and metadata caches |
 
-## 15. Bài thực hành: rollback release lỗi về artifact đã xác minh
+## 15. Lab Exercise: Rolling Back a Faulty Release to a Verified Artifact
 
-**Bối cảnh:** orders-api version 2.7.5 vừa được deploy và phát sinh lỗi tăng mạnh. Release 2.7.4 đã chạy ổn định trước đó. Nexus có Maven Release Hosted và Docker Release Hosted. Hệ thống dùng PostgreSQL; bản 2.7.5 đã thêm migration schema additive.
+**Context:** `orders-api` version 2.7.5 was just deployed and triggered spiking errors. Release 2.7.4 ran stably previously. Nexus hosts Maven Release Hosted and Docker Release Hosted. The system uses PostgreSQL; version 2.7.5 added an additive schema migration.
 
-### Nhiệm vụ A — xác định candidate
+### Task A — Identify Candidate
 
-1. Dừng rollout 2.7.5 và ghi trạng thái hiện tại.
-2. Tìm release manifest 2.7.4.
-3. Đối chiếu Git tag, commit, GAV và image digest.
-4. Kiểm tra 2.7.4 từng chạy ở production và có approval.
-5. Xác nhận migration 2.7.5 là additive, giữ backward compatibility.
+1. Halt the 2.7.5 rollout and record current state.
+2. Locate the 2.7.4 release manifest.
+3. Cross-check Git tag, commit, GAV, and image digest.
+4. Confirm 2.7.4 previously ran in production and holds approval.
+5. Confirm the 2.7.5 migration is additive and maintains backward compatibility.
 
-### Nhiệm vụ B — tải và xác minh
+### Task B — Download and Verify
 
-1. Tải JAR/POM hoặc image 2.7.4 từ Nexus Release Hosted.
-2. Kiểm tra đúng repository/path/version.
-3. Tính SHA-256 hoặc kiểm tra Docker digest.
-4. Verify signature/provenance nếu release có.
-5. Ghi lại bằng chứng và người xác minh.
+1. Download the JAR/POM or image 2.7.4 from Nexus Release Hosted.
+2. Verify exact repository/path/version.
+3. Compute SHA-256 or verify Docker digest.
+4. Verify signatures/provenance if present on the release.
+5. Record evidence and verifier.
 
-### Nhiệm vụ C — triển khai
+### Task C — Deploy
 
-1. Kiểm tra config revision và runtime JDK/base image.
-2. Deploy 2.7.4 vào canary/green environment.
-3. Chạy health, smoke và business integration tests.
-4. Chuyển traffic từng bước.
-5. Theo dõi error rate, latency, saturation và database errors.
-6. Giữ lại deployment 2.7.5/logs để phân tích nguyên nhân.
+1. Check config revision and runtime JDK/base image.
+2. Deploy 2.7.4 to canary/green environment.
+3. Run health, smoke, and business integration tests.
+4. Shift traffic incrementally.
+5. Monitor error rate, latency, saturation, and database errors.
+6. Retain the 2.7.5 deployment/logs for root-cause analysis.
 
-### Nhiệm vụ D — hoàn tất incident
+### Task D — Close the Incident
 
-1. Ghi version/digest thực tế sau rollback.
-2. Ghi deployment start/finish và traffic shift.
-3. Lưu checksum/signature evidence.
-4. Kiểm tra không còn job tự động rollout lại 2.7.5.
-5. Mở follow-up để xử lý release 2.7.5, test coverage và migration policy.
+1. Record actual post-rollback version/digest.
+2. Record deployment start/finish and traffic shifts.
+3. Save checksum/signature evidence.
+4. Ensure no automated job re-rolls out 2.7.5.
+5. Open follow-ups for fixing 2.7.5, test coverage, and migration policy.
 
-### Kết quả cần nộp
+### Deliverables
 
-| Bằng chứng | Yêu cầu |
+| Evidence | Requirement |
 |---|---|
-| Incident timeline | Phát hiện, stop rollout, rollback và phục hồi |
-| Known-good manifest | Release 2.7.4 với source/build identity |
-| Artifact evidence | Repository, GAV/tag, path và digest |
+| Incident timeline | Detection, stop rollout, rollback, and recovery |
+| Known-good manifest | Release 2.7.4 with source/build identity |
+| Artifact evidence | Repository, GAV/tag, path, and digest |
 | Integrity evidence | SHA-256/signature/provenance verification |
-| Compatibility review | DB/config/runtime tương thích |
-| Deployment evidence | Canary/blue-green rollout và traffic shift |
-| Validation | Health, smoke và business test pass |
-| Audit | Người thực hiện, người phê duyệt và outcome |
+| Compatibility review | DB/config/runtime compatibility |
+| Deployment evidence | Canary/blue-green rollout and traffic shift |
+| Validation | Health, smoke, and business tests pass |
+| Audit | Executor, approver, and outcome |
 
-**Tiêu chí đạt:** khôi phục đúng artifact đã từng được phát hành và có thể truy nguyên; checksum/digest hợp lệ; database/config tương thích; dịch vụ vượt health và business tests; deployment record phản ánh chính xác version thực tế.
+**Pass criteria:** recovered the exact previously released, traceable artifact; valid checksums/digests; compatible database/config; service passed health and business tests; and deployment records accurately reflect the live version.
 
-## 16. Checklist production recovery
+## 16. Production Recovery Checklist
 
-- [ ] Incident commander/owner và phạm vi dịch vụ đã xác định.
-- [ ] Rollout mới đã dừng; trạng thái/log/metrics trước thay đổi được lưu.
-- [ ] Known-good release được chọn từ manifest và lịch sử deploy.
-- [ ] Version, GAV/path hoặc Docker digest được xác định chính xác.
-- [ ] Repository là nguồn được phê duyệt và có retention phù hợp.
-- [ ] Đã tải đầy đủ asset cần thiết của component.
-- [ ] SHA-256 hoặc digest khớp manifest tin cậy.
-- [ ] Signature/provenance được kiểm tra theo policy nếu có.
-- [ ] SBOM/vulnerability impact được xem xét khi liên quan incident.
-- [ ] Database migration backward compatibility đã được xác minh.
-- [ ] Config revision, secrets và runtime tương thích artifact cũ.
-- [ ] Backup/PITR được kiểm tra nếu DB rollback có thể cần.
-- [ ] Deploy qua canary/blue-green hoặc runbook có kiểm soát.
-- [ ] Health, smoke và business tests đạt.
-- [ ] Runtime version/digest khớp recovery manifest.
-- [ ] Traffic và metrics ổn định trong observation window.
-- [ ] Release lỗi và evidence được giữ lại cho điều tra.
-- [ ] Incident timeline, approval và recovery outcome đã ghi.
-- [ ] Cleanup không xóa artifact/deployment cần cho rollback tiếp theo.
+- [ ] Incident commander/owner and service scope identified.
+- [ ] New rollout halted; pre-change state/logs/metrics preserved.
+- [ ] Known-good release chosen from manifest and deploy history.
+- [ ] Version, GAV/path, or Docker digest precisely identified.
+- [ ] Repository is an approved source with suitable retention.
+- [ ] All required assets of the component downloaded.
+- [ ] SHA-256 or digest matches trusted manifest.
+- [ ] Signatures/provenance checked per policy if present.
+- [ ] SBOM/vulnerability impact reviewed when relevant to the incident.
+- [ ] Database migration backward compatibility verified.
+- [ ] Config revision, secrets, and runtime compatible with old artifact.
+- [ ] Backup/PITR verified in case DB rollback becomes necessary.
+- [ ] Deployed via canary/blue-green or controlled runbook.
+- [ ] Health, smoke, and business tests pass.
+- [ ] Runtime version/digest matches recovery manifest.
+- [ ] Traffic and metrics stable throughout observation window.
+- [ ] Faulty release and evidence preserved for investigation.
+- [ ] Incident timeline, approvals, and recovery outcome recorded.
+- [ ] Cleanup will not delete artifacts/deployments needed for further rollback.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-1. [Sonatype — Assets API](https://help.sonatype.com/en/assets-api.html): list asset, continuation token, download URL và checksum metadata.
-2. [Sonatype — Components API](https://help.sonatype.com/en/components-api.html): component/asset identity và upload/component format behavior.
-3. [Sonatype — Search API](https://help.sonatype.com/en/search-api.html): tìm components/assets và Search and Download Asset.
-4. [Sonatype — Download Artifacts Using URI](https://help.sonatype.com/en/download-artifacts-using-uri.html): download trực tiếp qua repository-specific URI.
-5. [Sonatype — How Components are Defined](https://help.sonatype.com/en/nexus-repository-component-definitions.html): component, asset, Maven GAV và Docker manifest/tag/layer.
-6. [Sonatype — Repository Actions](https://help.sonatype.com/en/repository-actions.html): invalidate cache và rebuild search index; phân biệt cache với dữ liệu lưu trữ.
-7. [Sonatype — API Reference](https://help.sonatype.com/en/api-reference.html): xác minh endpoint và schema của Nexus instance/build.
-8. [SLSA — Provenance](https://slsa.dev/spec/v1.1/provenance): mô hình provenance và subject digest.
-9. [NIST — Secure Software Development Framework (SSDF)](https://csrc.nist.gov/Projects/ssdf): quản lý phát hành phần mềm an toàn và bằng chứng quy trình.
+1. [Sonatype — Assets API](https://help.sonatype.com/en/assets-api.html): list assets, continuation tokens, download URLs, and checksum metadata.
+2. [Sonatype — Components API](https://help.sonatype.com/en/components-api.html): component/asset identity and upload/component format behavior.
+3. [Sonatype — Search API](https://help.sonatype.com/en/search-api.html): searching components/assets and Search and Download Asset.
+4. [Sonatype — Download Artifacts Using URI](https://help.sonatype.com/en/download-artifacts-using-uri.html): direct download via repository-specific URI.
+5. [Sonatype — How Components are Defined](https://help.sonatype.com/en/nexus-repository-component-definitions.html): components, assets, Maven GAV, and Docker manifests/tags/layers.
+6. [Sonatype — Repository Actions](https://help.sonatype.com/en/repository-actions.html): invalidate cache and rebuild search index; distinguishing cached vs. stored data.
+7. [Sonatype — API Reference](https://help.sonatype.com/en/api-reference.html): verifying endpoints and schemas for a Nexus instance/build.
+8. [SLSA — Provenance](https://slsa.dev/spec/v1.1/provenance): provenance model and subject digests.
+9. [NIST — Secure Software Development Framework (SSDF)](https://csrc.nist.gov/Projects/ssdf): secure software release management and process evidence.
 
-**Ghi nhớ:** Khôi phục bắt đầu từ một release known-good có manifest, source/build identity và lịch sử triển khai. Tìm đúng component/asset trong Nexus, tải từ repository đã phê duyệt, xác minh checksum/digest và signature/provenance trước khi deploy. Kiểm tra database migration, configuration và runtime compatibility; triển khai qua canary/blue-green; xác minh health cùng business flows và đối chiếu digest/version đang chạy. Giữ lại evidence và release lỗi cho điều tra; không xóa hoặc ghi đè artifact để che sự cố.
+**Takeaway:** Recovery starts with a known-good release backed by a manifest, source/build identity, and deployment history. Locate the exact component/asset in Nexus, download from an approved repository, and verify checksums/digests and signatures/provenance before deploying. Verify database migrations, configuration, and runtime compatibility; deploy via canary/blue-green; verify health alongside business flows; and reconcile the live digest/version. Preserve evidence and the faulty release for investigation; never delete or overwrite artifacts to mask an incident.

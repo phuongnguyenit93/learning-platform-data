@@ -1,10 +1,10 @@
-# Lựa chọn image theo tag hoặc digest và kiểm soát tính bất biến
+# Choosing Images by Tag or Digest and Controlling Immutability
 
-## Mục tiêu và vấn đề thực tế
+## Objectives and Real-World Problem
 
-Trong chương **Image và registry** của module **DEVOPS_DOCKER_COMPOSE**, bạn cần chọn image cho các service trong một stack phát triển hoặc kiểm thử tích hợp gồm ứng dụng web, Redis, cơ sở dữ liệu, network, volume và healthcheck. Một cấu hình có thể chạy tốt hôm nay nhưng tạo container với phiên bản image khác vào tháng sau, mặc dù tệp `compose.yaml` hoàn toàn không thay đổi.
+In the **Images and Registries** chapter of the **DEVOPS_DOCKER_COMPOSE** module, you need to select images for services in a development or integration testing stack consisting of a web application, Redis, a database, networks, volumes, and healthchecks. A configuration may run fine today yet create containers with a different image version next month, even though the `compose.yaml` file has not changed at all.
 
-Ví dụ:
+For example:
 
 ~~~yaml
 services:
@@ -12,22 +12,22 @@ services:
     image: redis:7-alpine
 ~~~
 
-Chuỗi `redis:7-alpine` trông như một phiên bản, nhưng tag này có thể được nhà phát hành gán lại cho image mới. Trên máy khác hoặc sau lần `pull` tiếp theo, cùng một cấu hình có thể chạy mã và thư viện khác. Đối với kiểm thử có thể tái tạo, việc này gây khó xác định nguyên nhân thay đổi hành vi.
+The string `redis:7-alpine` looks like a version, but this tag can be reassigned to a new image by the publisher. On another machine or after the next `pull`, the same configuration may run different code and libraries. For reproducible testing, this makes it difficult to determine the cause of behavioral changes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích image reference gồm **registry, repository, tag và digest**.
-- Phân biệt **tag có thể thay đổi** với **digest định danh nội dung**, cũng như sự khác nhau giữa **image digest**, **image ID** và version của ứng dụng.
-- Chọn chiến lược phù hợp cho dev, CI và môi trường cần triển khai có kiểm soát.
-- Dùng `docker pull`, `docker image inspect`, `docker compose config`, `docker compose pull` và `docker compose up` để xác minh image thực tế.
-- Pin một service Docker Compose bằng digest, ghi nhận nguồn gốc, cập nhật có chủ đích và kiểm tra tương thích nền tảng.
-- Hiểu giới hạn của tính bất biến: pin digest **không đồng nghĩa** image an toàn, registry luôn còn giữ image hoặc dữ liệu trong volume bất biến.
+- Explain an image reference composed of **registry, repository, tag, and digest**.
+- Distinguish between a **mutable tag** and a **content-addressed digest**, as well as the difference between **image digest**, **image ID**, and the application version.
+- Choose an appropriate strategy for dev, CI, and environments requiring controlled deployment.
+- Use `docker pull`, `docker image inspect`, `docker compose config`, `docker compose pull`, and `docker compose up` to verify the actual image.
+- Pin a Docker Compose service by digest, record its provenance, update it intentionally, and check platform compatibility.
+- Understand the limits of immutability: pinning a digest **does not guarantee** that the image is secure, that the registry will always retain the image, or that data in volumes is immutable.
 
-**Ý chính:** tag giúp **chọn nhánh phiên bản dễ đọc**, còn digest giúp **chỉ định một hiện vật image cụ thể**. Chọn digest có nghĩa bạn chủ động quyết định **khi nào thay phiên bản**, thay vì để việc thay đổi tag từ registry quyết định ngầm.
+**Key takeaway:** a tag helps **select a human-readable release line**, whereas a digest helps **specify a concrete image artifact**. Choosing a digest means you actively decide **when to change versions**, rather than letting a tag change on the registry make that decision implicitly.
 
-## 1. Image reference được cấu thành như thế nào?
+## 1. How Is an Image Reference Structured?
 
-Dạng thường gặp:
+Common formats:
 
 ~~~text
 [registry[:port]/][namespace/]repository[:tag]
@@ -35,102 +35,102 @@ Dạng thường gặp:
 [registry[:port]/][namespace/]repository:tag@sha256:<64-hex>
 ~~~
 
-Một số ví dụ:
+Some examples:
 
-| Image reference | Ý nghĩa |
+| Image reference | Meaning |
 | --- | --- |
-| `nginx` | Repository `nginx` trên registry mặc định; nếu không ghi tag thì Docker thường dùng `latest` |
+| `nginx` | Repository `nginx` on the default registry; if no tag is specified, Docker typically defaults to `latest` |
 | `nginx:alpine` | Repository `nginx`, tag `alpine` |
-| `redis:7-alpine` | Repository `redis`, tag chỉ dòng phát hành 7 trên nền Alpine |
-| `docker.io/library/redis:7-alpine` | Cùng kiểu tham chiếu nhưng ghi rõ registry và namespace |
-| `registry.example.com/team/api:1.4.2` | Image ứng dụng của một tổ chức, dùng tag dễ đọc |
-| `registry.example.com/team/api@sha256:<digest>` | Chọn image theo digest của repository đó |
-| `registry.example.com/team/api:1.4.2@sha256:<digest>` | Giữ tag làm ngữ cảnh con người, digest là nội dung được pin |
+| `redis:7-alpine` | Repository `redis`, tag indicating release line 7 on Alpine |
+| `docker.io/library/redis:7-alpine` | Same type of reference, but explicitly specifying the registry and namespace |
+| `registry.example.com/team/api:1.4.2` | An organization's application image, using a human-readable tag |
+| `registry.example.com/team/api@sha256:<digest>` | Selecting an image by the digest in that repository |
+| `registry.example.com/team/api:1.4.2@sha256:<digest>` | Keeping the tag as human context, while the digest is the pinned content |
 
-**Lưu ý:** `<digest>` trong các ví dụ là chỗ cần thay bằng chuỗi SHA-256 thực tế do registry cung cấp; không phải giá trị có thể chạy nguyên văn.
+**Note:** `<digest>` in the examples is a placeholder to be replaced with the actual SHA-256 string provided by the registry; it is not a literal value you can run as-is.
 
-- **Registry** lưu và phân phối image; ví dụ Docker Hub hoặc registry riêng của doanh nghiệp.
-- **Repository** là tên kho image bên trong registry; có thể có namespace/nhóm.
-- **Tag** là tên tham chiếu con người dễ nhớ, do nhà phát hành quản lý.
-- **Digest** thường có dạng `sha256:` theo sau bởi 64 ký tự hex, gắn với nội dung manifest hoặc image index trong registry.
+- **Registry** stores and distributes images; for example, Docker Hub or an enterprise private registry.
+- **Repository** is the image storage name within a registry; it may include a namespace/group.
+- **Tag** is a human-memorable reference name managed by the publisher.
+- **Digest** typically has the form `sha256:` followed by 64 hexadecimal characters, tied to the content of a manifest or image index in the registry.
 
-Khi ghi `nginx` mà bỏ tag, Docker dùng `latest` theo quy tắc mặc định; chữ `latest` **không bảo đảm** đó là bản mới nhất theo số phiên bản, ổn định nhất hoặc an toàn nhất. Đây chỉ là **tên tag**, phụ thuộc cách nhà phát hành gắn nhãn.
+When you write `nginx` without a tag, Docker defaults to `latest`; the word `latest` **does not guarantee** it is the newest by version number, the most stable, or the safest. It is merely a **tag name**, depending on how the publisher labels releases.
 
-## 2. Vì sao tag không mang tính bất biến?
+## 2. Why Are Tags Not Immutable?
 
-Tag là một **tham chiếu có thể được gán lại**. Hôm nay `api:1.4` có thể trỏ đến digest A, ngày mai nhà phát hành sửa lỗi rồi xuất bản lại cùng tag trỏ đến digest B.
+A tag is a **reference that can be reassigned**. Today `api:1.4` may point to digest A; tomorrow the publisher fixes a bug and republishes the same tag pointing to digest B.
 
 ~~~mermaid
 flowchart LR
-    T["Tag api:1.4"] -->|"Ngày 1"| A["Manifest digest A"]
-    T -->|"Ngày 15: tag được cập nhật"| B["Manifest digest B"]
+    T["Tag api:1.4"] -->|"Day 1"| A["Manifest digest A"]
+    T -->|"Day 15: tag updated"| B["Manifest digest B"]
     PA["compose.yaml<br/>image: api:1.4"] --> T
     PB["compose.yaml<br/>image: api@sha256:A"] --> A
 ~~~
 
-Vì thế, **đặt số phiên bản trong tag không tự làm tag bất biến**. Các nhà cung cấp có thể dùng chiến lược tag khác nhau:
+Therefore, **putting a version number in a tag does not automatically make the tag immutable**. Providers may use different tagging strategies:
 
-| Kiểu tag | Ưu điểm | Điều phải kiểm tra |
+| Tag style | Advantage | What to check |
 | --- | --- | --- |
-| `latest` | Ngắn, thuận tiện cho thử nghiệm nhanh | Không mô tả phiên bản rõ ràng; có thể thay đổi ngoài dự kiến |
-| `7` | Chọn dòng major | Có thể tự chuyển sang minor/patch mới trong dòng đó |
-| `7-alpine` | Chọn dòng major và họ hệ điều hành | Vẫn có thể thay đổi base image, bản vá và gói |
-| `7.4` | Thu hẹp đến dòng minor | Vẫn có thể được gán lại cho patch/build mới |
-| `7.4.2` | Mô tả cụ thể hơn | Không có quy tắc chung buộc tag này bất biến |
-| `build-4821` hoặc commit SHA | Hữu ích cho truy vết pipeline | Chỉ bất biến nếu quy trình push/registry thực sự cấm ghi đè |
-| `@sha256:...` | Pin manifest/index theo nội dung | Cần quản lý cập nhật, nền tảng và khả năng truy xuất từ registry |
+| `latest` | Short, convenient for quick experiments | Does not clearly describe a version; can change unexpectedly |
+| `7` | Selects a major line | May automatically shift to a new minor/patch within that line |
+| `7-alpine` | Selects a major line and OS family | Base image, patches, and packages can still change |
+| `7.4` | Narrows down to a minor line | Can still be reassigned to a new patch/build |
+| `7.4.2` | More specific description | No universal rule forces this tag to be immutable |
+| `build-4821` or commit SHA | Useful for pipeline traceability | Only immutable if the push workflow/registry genuinely forbids overwriting |
+| `@sha256:...` | Pins manifest/index by content | Requires managing updates, platforms, and availability from the registry |
 
-Một số registry có **chính sách immutable tag** để ngăn push đè tag đã tồn tại. Đây là một **cơ chế kiểm soát phía registry**, không phải tính chất vốn có của cú pháp `:tag`. Chính sách thường cần quản trị viên cấu hình và kiểm tra quyền xóa/tag retention riêng.
+Some registries have **immutable tag policies** to prevent pushing over an existing tag. This is a **registry-side control mechanism**, not an inherent property of the `:tag` syntax. Such policies typically require administrator configuration and separate checks for deletion/tag retention permissions.
 
-### Cùng tag nhưng hai môi trường có thể chạy image khác nhau
+### The Same Tag Can Run Different Images in Two Environments
 
-Giả sử máy Dev đã tải `redis:7-alpine` tuần trước, còn máy CI pull hôm nay sau khi tag được cập nhật. Nếu cả hai dùng image cache khác nhau hoặc pull policy khác nhau, phiên bản thực tế có thể không trùng nhau.
+Suppose a Dev machine pulled `redis:7-alpine` last week, while a CI machine pulls today after the tag was updated. If the two use different image caches or different pull policies, the actual running versions may not match.
 
-Ngược lại, chỉ sửa `compose.yaml` nhưng chưa pull image mới hoặc chưa tạo lại container thì container đang chạy vẫn có thể dùng image cũ. Muốn biết **cái gì đang chạy**, phải kiểm tra image và container thực tế; tên tag trong YAML chỉ là **đầu vào mong muốn**.
+Conversely, merely editing `compose.yaml` without pulling the new image or recreating the container means the running container may still use the old image. To know **what is actually running**, you must inspect the actual image and container; the tag name in YAML is only the **desired input**.
 
-## 3. Digest: tham chiếu theo nội dung của manifest hoặc image index
+## 3. Digest: Content-Addressed Reference to a Manifest or Image Index
 
-Digest là dấu vân tay mật mã của một đối tượng trong registry: cùng nội dung đối tượng sẽ có cùng giá trị băm. Docker cho phép tham chiếu image bằng digest:
+A digest is a cryptographic fingerprint of an object in a registry: the same object content yields the same hash value. Docker allows referencing an image by digest:
 
 ~~~yaml
 services:
   cache:
-    # Minh họa cú pháp: thay bằng digest thực từ registry trước khi chạy.
-    image: redis@sha256:<digest-thuc-te>
+    # Syntax illustration: replace with an actual digest from the registry before running.
+    image: redis@sha256:<actual-digest>
 ~~~
 
-Nếu registry gán lại tag `7-alpine` cho một bản Redis mới, tham chiếu **digest cũ không tự đổi**. Docker sẽ yêu cầu đúng hiện vật ứng với digest đã ghi, hoặc báo lỗi nếu không lấy được.
+If the registry reassigns the `7-alpine` tag to a new Redis release, the **old digest reference does not change automatically**. Docker will request the exact artifact corresponding to the recorded digest, or fail with an error if it cannot be retrieved.
 
-**Đừng nhầm ba thông tin sau:**
+**Do not confuse these three pieces of information:**
 
-| Thông tin | Nó định danh gì? | Thường thấy ở đâu? |
+| Information | What does it identify? | Where is it commonly seen? |
 | --- | --- | --- |
-| `redis:7-alpine` | Tag tham chiếu trong registry; có thể được cập nhật | Compose YAML, `docker images` |
-| `redis@sha256:...` | Manifest hoặc image index trong registry theo nội dung | Kết quả `docker pull`, `RepoDigests` |
-| `sha256:...` của **image ID** | Image configuration cụ thể trong kho image cục bộ | `docker image inspect --format '{{.Id}}'` |
+| `redis:7-alpine` | A reference tag in the registry; can be updated | Compose YAML, `docker images` |
+| `redis@sha256:...` | A manifest or image index in the registry by content | `docker pull` output, `RepoDigests` |
+| `sha256:...` of an **image ID** | A specific image configuration in the local image store | `docker image inspect --format '{{.Id}}'` |
 
-**Digest của image reference và image ID không nhất thiết giống nhau.** Manifest có metadata/layers và trỏ đến image config; image ID thường là digest của cấu hình image. Khi pin Compose, dùng **repository digest** lấy từ kết quả pull/registry, thay vì lấy `docker images -q` rồi coi đó là digest có thể dùng sau dấu `@`.
+**An image reference digest and an image ID are not necessarily the same.** A manifest contains metadata/layers and points to an image config; the image ID is typically the digest of the image configuration. When pinning in Compose, use the **repository digest** obtained from pull/registry output, rather than taking `docker images -q` and treating it as a digest usable after `@`.
 
-### Digest cố định nội dung, nhưng không đảm bảo mọi thứ
+### A Digest Fixes Content, but Does Not Guarantee Everything
 
-Pin digest **giúp**:
+Pinning a digest **helps**:
 
-- Chạy lại đúng hiện vật image đã được tham chiếu, thay vì một image mới gắn lại cùng tag.
-- Truy vết build/triển khai bằng giá trị cụ thể trong code review, log, manifest hoặc release record.
-- Giảm sai khác do thay đổi tag ngoài ý muốn giữa máy Dev, CI và môi trường kiểm thử.
+- Re-run the exact referenced image artifact, rather than a new image retagged with the same tag.
+- Trace builds/deployments with a concrete value in code reviews, logs, manifests, or release records.
+- Reduce drift caused by unintended tag changes between Dev machines, CI, and test environments.
 
-Pin digest **không tự bảo đảm**:
+Pinning a digest **does not automatically guarantee**:
 
-- Image không chứa lỗ hổng, mã độc hoặc cấu hình yếu; vẫn cần tin cậy nguồn, quét lỗ hổng và kiểm tra chữ ký/provenance khi phù hợp.
-- Registry sẽ lưu giữ hiện vật mãi mãi; quyền truy cập, retention, xóa repository hoặc lỗi mạng vẫn có thể khiến pull thất bại.
-- Ứng dụng chạy giống nhau nếu biến môi trường, volume, dữ liệu, secrets, kiến trúc CPU, Docker Engine hoặc dịch vụ phụ thuộc khác nhau.
-- Image tự nhận bản vá bảo mật mới; muốn cập nhật bản vá phải **chọn digest mới**, kiểm thử và triển khai lại.
+- That the image is free of vulnerabilities, malware, or weak configurations; you still need to trust the source, scan for vulnerabilities, and verify signatures/provenance where appropriate.
+- That the registry will retain the artifact forever; access permissions, retention, repository deletion, or network errors can still cause pulls to fail.
+- That the application behaves identically if environment variables, volumes, data, secrets, CPU architecture, Docker Engine, or dependent services differ.
+- That the image automatically receives new security patches; to apply patches, you must **select a new digest**, test, and redeploy.
 
-Tính bất biến ở đây áp dụng cho **đối tượng image đã định danh**; nó không làm cho container hoặc dữ liệu runtime trở thành bất biến.
+Immutability here applies to the **identified image object**; it does not make containers or runtime data immutable.
 
-## 4. Multi-platform: cùng một digest có thể chọn image khác nhau theo kiến trúc
+## 4. Multi-Platform: One Digest Can Select Different Images by Architecture
 
-Nhiều image công khai hỗ trợ `linux/amd64`, `linux/arm64` và những nền tảng khác. Registry có thể lưu một **image index/manifest list** trỏ đến nhiều manifest tương ứng từng nền tảng.
+Many public images support `linux/amd64`, `linux/arm64`, and other platforms. A registry can store an **image index/manifest list** pointing to multiple manifests corresponding to each platform.
 
 ~~~mermaid
 flowchart TB
@@ -141,43 +141,43 @@ flowchart TB
     B --> LB["Layers + config arm64"]
 ~~~
 
-Nếu pin **digest của index**, bạn đã cố định **tập biến thể nền tảng** được index tham chiếu. Khi máy AMD64 và ARM64 tải cùng index digest, Docker vẫn chọn **hai manifest con và bộ layer khác nhau** phù hợp từng kiến trúc.
+If you pin the **index digest**, you have fixed the **set of platform variants** referenced by that index. When an AMD64 host and an ARM64 host pull the same index digest, Docker still selects **two different child manifests and sets of layers** suited to each architecture.
 
-Nếu yêu cầu kiểm thử cùng một binary/nền tảng, cần ghi nhận hoặc cố định `platform` khi phù hợp:
+If testing requires the exact same binary/platform, record or pin `platform` where appropriate:
 
 ~~~yaml
 services:
   worker:
-    image: registry.example.com/team/worker@sha256:<index-digest-thuc-te>
+    image: registry.example.com/team/worker@sha256:<actual-index-digest>
     platform: linux/amd64
 ~~~
 
-Cú pháp trên chỉ minh họa, phải thay digest thật. Không chọn `linux/amd64` một cách máy móc trên máy ARM: có thể cần giả lập, tốn tài nguyên hoặc không chạy được. Chọn nền tảng theo yêu cầu ứng dụng, image và môi trường chạy.
+The syntax above is illustrative only; you must replace the digest with a real value. Do not blindly force `linux/amd64` on an ARM host: it may require emulation, consume extra resources, or fail to run. Choose the platform based on the application, image, and runtime environment requirements.
 
-Có thể dùng công cụ Buildx nếu đã cài để kiểm tra manifest/index trên registry:
+You can use Buildx if installed to inspect a manifest/index on a registry:
 
 ~~~bash
 docker buildx imagetools inspect redis:7-alpine
 ~~~
 
-Lệnh này hữu ích để xem digest cấp index, các manifest con và `Platform` mà registry công bố. Nếu chỉ có Docker CLI cơ bản, có thể xem `RepoDigests` sau khi `docker pull`, nhưng không nên suy đoán từ đó rằng mọi kiến trúc có cùng binary.
+This command is useful for viewing the index-level digest, child manifests, and the `Platform` published by the registry. If only basic Docker CLI is available, you can inspect `RepoDigests` after `docker pull`, though you should not infer from it that all architectures share the same binary.
 
-## 5. Chọn tag hay digest theo nhu cầu
+## 5. Choosing Tag or Digest by Use Case
 
-| Nhu cầu | Gợi ý ban đầu | Lý do |
+| Need | Initial recommendation | Reason |
 | --- | --- | --- |
-| Thử nhanh image trong môi trường tạm | Tag có ngữ nghĩa, ví dụ `redis:7-alpine` | Dễ đọc và nhận phiên bản vá mới khi chủ động cập nhật |
-| Dev dùng chung stack cần ổn định vài ngày/tuần | Tag đủ hẹp, có ghi nhận digest đang dùng | Cân bằng tiện dụng và truy vết |
-| CI kiểm thử hồi quy cần cùng image giữa các lần chạy | **Digest đã duyệt**, hoặc release tag có bảo đảm immutable + bằng chứng digest | Giảm sai khác do registry cập nhật tag |
-| Release/staging/production cần kiểm toán | Digest của image đã được build, quét và phê duyệt | Triển khai đúng hiện vật đã qua kiểm thử |
-| Cần tự động nhận bản vá bảo mật | Quy trình cập nhật có lịch, PR thay digest, kiểm thử và phê duyệt | Tránh đóng băng image lỗi thời |
-| Registry nội bộ có immutable tags | Tag theo build ID/commit, vẫn ghi nhận digest | Immutable tag có thể hỗ trợ quy trình; digest là bằng chứng nội dung |
+| Quickly trying an image in a temporary environment | Semantic tag, e.g., `redis:7-alpine` | Easy to read and picks up new patch versions when intentionally updated |
+| Dev team sharing a stack needing stability for days/weeks | Narrow enough tag, with the active digest recorded | Balances convenience and traceability |
+| CI regression testing needing the same image across runs | **Approved digest**, or a release tag with immutability guarantees + digest evidence | Reduces drift from registry tag updates |
+| Release/staging/production requiring auditability | Digest of an image that has been built, scanned, and approved | Deploys the exact artifact that passed testing |
+| Need to receive security patches periodically | Scheduled update workflow, PR to update digest, testing, and approval | Avoids freezing outdated images |
+| Internal registry with immutable tags | Tag by build ID/commit, while still recording digest | Immutable tags support the workflow; the digest is proof of content |
 
-**Không có một lựa chọn tối ưu cho mọi hoàn cảnh.** Với môi trường thực thi cần ổn định và truy vết, digest là cách mạnh để cố định hiện vật. Với môi trường dev muốn cập nhật thường xuyên, tag có thể tiện hơn, nhưng cần hiểu cơ chế pull và rủi ro thay đổi ngầm.
+**There is no single optimal choice for every situation.** For execution environments requiring stability and traceability, a digest is a strong way to pin an artifact. For dev environments wanting frequent updates, tags can be more convenient, provided you understand pull behavior and the risk of silent changes.
 
-## 6. `pull_policy`: khi nào Compose kiểm tra registry?
+## 6. `pull_policy`: When Does Compose Check the Registry?
 
-Trường `pull_policy` điều khiển cách Compose lấy image cho service:
+The `pull_policy` field controls how Compose retrieves the image for a service:
 
 ~~~yaml
 services:
@@ -186,50 +186,50 @@ services:
     pull_policy: missing
 ~~~
 
-| Chính sách | Hành vi chính | Ứng dụng điển hình |
+| Policy | Main behavior | Typical use |
 | --- | --- | --- |
-| `missing` | Pull khi image cần thiết chưa có trong cache; tag `latest` là trường hợp đặc biệt vẫn được kiểm tra/pull | Dev, tiết kiệm thời gian và băng thông |
-| `always` | Yêu cầu Compose pull image từ registry | Muốn kiểm tra/nhận bản mới của tag đang dùng |
-| `never` | Không pull; cần image có sẵn ở local cache, nếu không sẽ lỗi | Kiểm thử offline hoặc dùng image đã được nạp sẵn và kiểm tra |
-| `daily`, `weekly`, `every_12h` | Kiểm tra registry theo chu kỳ được hỗ trợ bởi Compose | Cập nhật định kỳ có kiểm soát hơn |
+| `missing` | Pulls when the required image is not in cache; the `latest` tag is a special case that is still checked/pulled | Dev, saving time and bandwidth |
+| `always` | Instructs Compose to pull the image from the registry | Checking/getting a newer build of the current tag |
+| `never` | Does not pull; requires the image in local cache, otherwise fails | Offline testing or using pre-loaded and verified images |
+| `daily`, `weekly`, `every_12h` | Checks the registry at intervals supported by Compose | More controlled periodic updates |
 
-**Đặt `pull_policy: always` không làm tag bất biến.** Ngược lại, nếu tag đã được nhà phát hành cập nhật thì `always` có thể kéo về một image khác khi cấu hình Compose vẫn giữ nguyên.
+**Setting `pull_policy: always` does not make a tag immutable.** On the contrary, if the publisher has updated the tag, `always` can pull a different image even while the Compose configuration remains unchanged.
 
-**Đặt `pull_policy: never` không làm tag thành digest.** Nó chỉ tránh pull ngầm và sử dụng image đang nằm trong cache của host; hai máy có cache khác nhau vẫn có thể chạy image khác nhau. Nếu cần cùng hiện vật, hãy pin digest và bảo đảm hiện vật đó khả dụng trên các máy.
+**Setting `pull_policy: never` does not turn a tag into a digest.** It only avoids implicit pulls and uses whatever image is in the host cache; two machines with different caches can still run different images. If you need the exact same artifact, pin by digest and ensure that artifact is available across machines.
 
-### Các lệnh CLI liên quan
+### Related CLI Commands
 
 ~~~bash
-# Tải/cập nhật image của service được khai báo, không khởi động container
+# Download/update the declared service image without starting containers
 docker compose pull cache
 
-# Yêu cầu pull tất cả service images cần thiết trước khi chạy
+# Request pulling all required service images before running
 docker compose up -d --pull always
 
-# Chỉ dùng image đã có trong cache; thiếu sẽ báo lỗi
+# Use only images already in cache; fail if missing
 docker compose up -d --pull never
 
-# Xem image mà Compose hiểu từ cấu hình
+# View images resolved by Compose from the configuration
 docker compose config --images
 ~~~
 
-`docker compose pull` không tự thay image bên trong container **đang chạy**. Khi cần triển khai image mới, chạy `docker compose up -d` để Compose so sánh model/image và tạo lại container khi cần. `docker compose restart` chỉ khởi động lại container hiện có, **không tự chuyển sang image mới**.
+`docker compose pull` does not automatically replace the image inside **running** containers. When you need to deploy the new image, run `docker compose up -d` so Compose compares the model/image and recreates containers as needed. `docker compose restart` only restarts existing containers; it **does not switch them to a new image**.
 
-Nếu cùng khai báo `build:` và `image:`, Compose còn có quy tắc ưu tiên build/pull; hãy đặt `pull_policy` tường minh, xác định image thực sự được tạo và đẩy lên registry, tránh mặc định rằng `up` luôn sử dụng bản build local mới nhất.
+If both `build:` and `image:` are declared, Compose also has build/pull precedence rules; set `pull_policy` explicitly, identify which image is actually built and pushed to the registry, and avoid assuming `up` always uses the latest local build.
 
-## 7. Xác định digest thực tế và tạo tham chiếu pin
+## 7. Determining the Actual Digest and Creating a Pinned Reference
 
-Giả sử bạn cần cố định Redis đang dùng ở `redis:7-alpine`.
+Suppose you need to pin the Redis currently used at `redis:7-alpine`.
 
-### Bước 1: Pull tag đã chọn
+### Step 1: Pull the Chosen Tag
 
 ~~~bash
 docker pull redis:7-alpine
 ~~~
 
-Docker thường in dòng `Digest: sha256:...` trong kết quả. Đó là dữ liệu có thể ghi nhận cho lần pull hiện tại; **không chép một digest cũ từ bài hướng dẫn** rồi giả định nó vẫn là digest hiện hành.
+Docker typically prints a `Digest: sha256:...` line in the output. That is the value you can record for this pull; **do not copy an old digest from a tutorial** and assume it is still current.
 
-### Bước 2: Xem repository digest và image ID
+### Step 2: Inspect Repository Digest and Image ID
 
 ~~~bash
 docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' redis:7-alpine
@@ -237,24 +237,24 @@ docker image inspect --format '{{.Id}}' redis:7-alpine
 docker image ls --digests redis
 ~~~
 
-Ví dụ cấu trúc kết quả (giá trị `...` chỉ để minh họa):
+Example output structure (`...` values are illustrative only):
 
 ~~~text
 docker.io/library/redis@sha256:...
 sha256:...
 ~~~
 
-Chọn **toàn bộ** tham chiếu `repository@sha256:digest` tương ứng registry/repository mà bạn thực sự định triển khai. Một image local có thể có nhiều `RepoDigests`; hãy xác định đúng tên repository, đừng tự động lấy phần tử đầu tiên khi có nhiều nguồn.
+Select the **full** `repository@sha256:digest` reference corresponding to the registry/repository you actually intend to deploy. A local image can have multiple `RepoDigests`; identify the right repository name instead of blindly taking the first item when multiple sources exist.
 
-`RepoDigests` có thể trống nếu image chỉ được build ở local mà chưa có manifest từ registry. Trong trường hợp đó, cần push image vào registry trước hoặc dùng thông tin digest của manifest/index do pipeline publish cung cấp.
+`RepoDigests` may be empty if the image was only built locally without a manifest from a registry. In that case, push the image to a registry first or use the manifest/index digest published by your pipeline.
 
-### Bước 3: Pin digest trong Compose
+### Step 3: Pin the Digest in Compose
 
 ~~~yaml
 services:
   cache:
-    # Thay placeholder bằng repository digest thật từ lệnh inspect.
-    image: docker.io/library/redis@sha256:<digest-thuc-te>
+    # Replace placeholder with the real repository digest from inspect.
+    image: docker.io/library/redis@sha256:<actual-digest>
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - cache_data:/data
@@ -263,17 +263,17 @@ volumes:
   cache_data:
 ~~~
 
-Khi cấu hình đã pin đúng digest, việc người phát hành thay đổi tag `redis:7-alpine` **không tự đổi** image được yêu cầu cho service `cache`.
+Once the configuration properly pins the digest, changes by the publisher to the `redis:7-alpine` tag **do not automatically change** the image requested for the `cache` service.
 
-Để tài liệu dễ đọc, một số dự án ghi thêm tag dưới dạng chú thích hoặc dùng `repository:tag@sha256:digest`. Trong trường hợp có cả tag và digest, **digest** xác định hiện vật cần lấy; hãy bảo đảm tag chú thích vẫn mô tả đúng version để tránh đánh lừa người đọc.
+For readability, some projects document the tag in a comment or use `repository:tag@sha256:digest`. When both tag and digest are present, the **digest** determines the artifact to retrieve; make sure the comment/tag still accurately reflects the version to avoid misleading readers.
 
-## 8. Thực hành có thể tái tạo: chuyển Redis từ tag sang digest
+## 8. Reproducible Practice: Switching Redis from Tag to Digest
 
-Bài lab dùng hai service **Nginx** và **Redis** chạy trong cùng một Compose project. Nginx publish cổng host 18080; Redis có healthcheck và named volume để chứng minh đổi cách chọn image **không tự xóa dữ liệu runtime**.
+This lab uses two services, **Nginx** and **Redis**, running in the same Compose project. Nginx publishes host port 18080; Redis has a healthcheck and a named volume to demonstrate that changing how an image is selected **does not automatically delete runtime data**.
 
-**Điều kiện:** Docker Engine/Desktop đang chạy, `docker compose version` thành công, máy có quyền pull image từ registry và cổng TCP `18080` trên host đang trống. Tạo thư mục thực hành riêng; không dùng volume có dữ liệu quan trọng.
+**Prerequisites:** Docker Engine/Desktop running, `docker compose version` succeeds, the host can pull images from the registry, and TCP port `18080` on the host is free. Create a dedicated practice directory; do not use volumes containing important data.
 
-### Bước 1: Tạo `compose.yaml`
+### Step 1: Create `compose.yaml`
 
 ~~~yaml
 name: digest-choice-lab
@@ -302,15 +302,15 @@ volumes:
   cache_data:
 ~~~
 
-Ở đây `CACHE_IMAGE` được Compose **nội suy** để chọn image Redis; nó không phải biến do Redis tự dùng trong container. `web` phụ thuộc Redis healthy để minh họa điều phối startup; Nginx mặc định **chưa được cấu hình** truy vấn Redis, nên không suy đoán rằng việc `depends_on` chứng minh ứng dụng có kết nối cache.
+Here `CACHE_IMAGE` is **interpolated** by Compose to choose the Redis image; it is not an environment variable used by Redis inside the container. `web` depends on Redis being healthy to illustrate startup orchestration; default Nginx is **not configured** to query Redis, so do not assume `depends_on` proves the app connects to the cache.
 
-### Bước 2: Tạo file `.env.tag` và chạy bằng tag
+### Step 2: Create `.env.tag` and Run by Tag
 
 ~~~dotenv
 CACHE_IMAGE=redis:7-alpine
 ~~~
 
-Chạy các lệnh sau trong cùng thư mục chứa `compose.yaml` và `.env.tag`:
+Run the following commands in the directory containing `compose.yaml` and `.env.tag`:
 
 ~~~bash
 docker compose --env-file .env.tag config --quiet
@@ -320,35 +320,35 @@ docker compose --env-file .env.tag up -d
 docker compose --env-file .env.tag ps
 
 docker compose --env-file .env.tag exec cache redis-cli PING
-docker compose --env-file .env.tag exec cache redis-cli SET lesson_data "du-lieu-can-giu"
+docker compose --env-file .env.tag exec cache redis-cli SET lesson_data "data-to-keep"
 docker compose --env-file .env.tag exec cache redis-cli GET lesson_data
 ~~~
 
-Kết quả mong đợi: `PING` trả `PONG`, `SET` trả `OK` và `GET` trả `"du-lieu-can-giu"`. Nginx phục vụ ở `http://localhost:18080` (trên chính máy chạy Docker).
+Expected results: `PING` returns `PONG`, `SET` returns `OK`, and `GET` returns `"data-to-keep"`. Nginx serves on `http://localhost:18080` (on the machine running Docker).
 
-### Bước 3: Ghi lại digest Redis đã pull
+### Step 3: Record the Pulled Redis Digest
 
 ~~~bash
 docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' redis:7-alpine
 docker image inspect --format '{{.Id}}' redis:7-alpine
 ~~~
 
-Sao chép **một reference đầy đủ** có dạng:
+Copy **one full reference** of the form:
 
 ~~~text
-docker.io/library/redis@sha256:<64-ky-tu-hex-thuc-te>
+docker.io/library/redis@sha256:<actual-64-hex-chars>
 ~~~
 
-Giá trị do chính Docker trả về mới là dữ liệu cần dùng. Nếu không có `RepoDigests`, xem lại cách image được pull hoặc kiểm tra digest được registry công bố. Không tự biến image ID thành repository digest.
+The value returned by Docker itself is what you need. If `RepoDigests` is empty, review how the image was pulled or check the digest published by the registry. Do not turn an image ID into a repository digest.
 
-### Bước 4: Tạo file `.env.digest` theo digest vừa ghi nhận
+### Step 4: Create `.env.digest` Using the Recorded Digest
 
 ~~~dotenv
-# DÁN DIGEST THỰC; dòng dưới chỉ là khuôn mẫu, chưa chạy nguyên văn được.
-CACHE_IMAGE=docker.io/library/redis@sha256:<digest-thuc-te>
+# PASTE REAL DIGEST; the line below is a template only and will not run literally.
+CACHE_IMAGE=docker.io/library/redis@sha256:<actual-digest>
 ~~~
 
-Sau khi thay `<digest-thuc-te>` bằng đúng chuỗi 64 ký tự hex, hãy so sánh hai cấu hình:
+After replacing `<actual-digest>` with the exact 64-character hex string, compare the two configurations:
 
 ~~~bash
 docker compose --env-file .env.tag config --images
@@ -356,9 +356,9 @@ docker compose --env-file .env.digest config --images
 docker compose --env-file .env.digest config --quiet
 ~~~
 
-Khác biệt của service `cache` bây giờ là **cách xác định image**: tag so với digest. Bản thân `docker compose config` chỉ kiểm tra cấu hình, không chứng minh registry có thể cung cấp digest đó.
+The difference for the `cache` service is now **how the image is identified**: tag versus digest. By itself, `docker compose config` only validates configuration and does not prove the registry can serve that digest.
 
-### Bước 5: Kiểm chứng pull bằng digest và cập nhật service
+### Step 5: Verify Pulling by Digest and Updating the Service
 
 ~~~bash
 docker compose --env-file .env.digest pull cache
@@ -367,76 +367,76 @@ docker compose --env-file .env.digest ps
 docker compose --env-file .env.digest exec cache redis-cli GET lesson_data
 ~~~
 
-Dữ liệu Redis vẫn được giữ nhờ `cache_data` nếu volume của project chưa bị xóa và Redis vẫn dùng đường dẫn `/data`. Compose có thể tạo lại container khi image reference/cấu hình thay đổi; **đổi container không đồng nghĩa xóa named volume**.
+Redis data is preserved thanks to `cache_data` as long as the project's volume has not been deleted and Redis still uses the `/data` path. Compose may recreate the container when the image reference/configuration changes; **replacing a container does not delete a named volume**.
 
-Kiểm tra container đang chạy từ image nào bằng cách lấy container ID của service:
+Check which image the container is running from by obtaining the service's container ID:
 
 ~~~bash
 docker compose --env-file .env.digest ps -q cache
 ~~~
 
-Với ID nhận được, dùng:
+With the returned ID, run:
 
 ~~~bash
-docker inspect --format '{{.Image}}' <container-id-thuc-te>
+docker inspect --format '{{.Image}}' <actual-container-id>
 ~~~
 
-Giá trị `.Image` của container là ID image/config đã dùng để tạo container; nó có thể **khác repository digest** đã pin. Ghi nhận cả **reference trong Compose**, **repository digest** và **image ID thực tế** khi cần audit.
+The container's `.Image` value is the image/config ID used to create the container; it can **differ from the pinned repository digest**. Record the **Compose reference**, the **repository digest**, and the **actual image ID** when auditing is required.
 
-### Bước 6: Chứng minh cập nhật tag và cập nhật digest là hai quyết định khác nhau
+### Step 6: Show That Updating a Tag and Updating a Digest Are Two Different Decisions
 
-Khi người phát hành có một build mới cho `redis:7-alpine`:
+When the publisher releases a new build for `redis:7-alpine`:
 
-- `.env.tag` vẫn chỉ chứa `redis:7-alpine`. Nếu chạy `docker compose pull` hoặc `up --pull always`, tham chiếu đó có thể chuyển tới image mới.
-- `.env.digest` chứa reference **cũ** `redis@sha256:...`. Dù pull lại, Docker vẫn yêu cầu hiện vật ở digest cũ, trừ khi chính bạn **sửa digest** trong cấu hình.
-- Nếu registry không còn cung cấp digest cũ và máy không có image cache tương ứng, pull có thể **thất bại**. Tính bất biến không đồng nghĩa tính sẵn có vĩnh viễn.
+- `.env.tag` still contains only `redis:7-alpine`. If you run `docker compose pull` or `up --pull always`, that reference can shift to the new image.
+- `.env.digest` contains the **old** reference `redis@sha256:...`. Even if pulled again, Docker still requests the artifact at the old digest unless you explicitly **edit the digest** in the configuration.
+- If the registry no longer serves the old digest and the host lacks that image in cache, pulling can **fail**. Immutability does not mean eternal availability.
 
-Lab không yêu cầu chờ tag của Redis thay đổi thật; bạn có thể so sánh quy tắc tham chiếu và ghi nhận digest để chứng minh quyết định lựa chọn image đã được cố định.
+The lab does not require waiting for the Redis tag to actually change; you can compare the reference rules and record the digest to demonstrate that image selection has been pinned.
 
-### Bước 7: Dọn môi trường
+### Step 7: Clean Up the Environment
 
 ~~~bash
 docker compose --env-file .env.digest down
 ~~~
 
-`down` gỡ container và network do project quản lý, nhưng **mặc định giữ named volume**. Chỉ khi bạn chắc chắn dữ liệu Redis của lab có thể xóa:
+`down` removes containers and networks managed by the project, but **keeps named volumes by default**. Only when you are certain the lab Redis data can be deleted:
 
 ~~~bash
 docker compose --env-file .env.digest down -v
 ~~~
 
-Lệnh `-v` xóa cả named volume do Compose quản lý; không dùng với database có dữ liệu cần bảo tồn.
+The `-v` flag also deletes named volumes managed by Compose; do not use it on databases whose data must be preserved.
 
-## 9. Chiến lược cập nhật digest có kiểm soát trong CI/CD
+## 9. Controlled Digest Update Strategy in CI/CD
 
-Pin digest giải quyết vấn đề **thay đổi ngầm**, nhưng có thể khiến image **không nhận bản vá mới** cho đến khi được cập nhật. Vì vậy cần một quy trình đổi digest minh bạch.
+Pinning a digest solves **silent changes**, but can cause images to **miss new patches** until updated. Therefore, a transparent digest-update workflow is needed.
 
 ~~~mermaid
 flowchart LR
-    A["Phát hiện bản image mới<br/>từ registry/nhà phát hành"]
-    B["Kiểm tra tag, digest,<br/>platform, nguồn gốc"]
-    C["Quét lỗ hổng và kiểm thử<br/>trên image mới"]
-    D["PR đổi digest<br/>trong Compose/lock config"]
-    E["Code review và phê duyệt"]
-    F["Triển khai, healthcheck,<br/>theo dõi và rollback"]
+    A["Detect new image release<br/>from registry/publisher"]
+    B["Verify tag, digest,<br/>platform, provenance"]
+    C["Vulnerability scan and test<br/>on new image"]
+    D["PR to update digest<br/>in Compose/lock config"]
+    E["Code review and approval"]
+    F["Deploy, healthcheck,<br/>monitor and rollback"]
     A --> B --> C --> D --> E --> F
 ~~~
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Lựa chọn tag nguồn** theo chính sách: ví dụ `redis:7-alpine` hoặc tag release được nhóm đã duyệt.
-2. **Xác định digest** sau pull/tra cứu registry. Ghi nhận repository, tag, digest, thời điểm và platform.
-3. **Đánh giá nguồn và bảo mật**: xem release note, scan lỗ hổng, kiểm tra chữ ký/SBOM/provenance nếu có cơ chế hỗ trợ. Digest chỉ chỉ ra *nội dung nào*, không chứng minh *ai tin cậy nội dung ấy*.
-4. **Chạy test**: cú pháp `docker compose config`, healthcheck, API/integration tests, tương thích dữ liệu và migration.
-5. **Mở PR thay digest**: ghi rõ digest cũ → mới và lý do, giữ lại lịch sử review.
-6. **Triển khai bằng cấu hình đã duyệt**: chạy `docker compose pull` và `docker compose up -d` theo chính xác project, `-f`, biến môi trường và image reference.
-7. **Quan sát và khôi phục nếu cần**: lưu digest cũ để có thể chọn lại image cũ. Với database, rollback image có thể **không đảo ngược** thay đổi schema/dữ liệu; phải có kế hoạch migration/backup riêng.
+1. **Select the source tag** according to policy: e.g., `redis:7-alpine` or a team-approved release tag.
+2. **Determine the digest** after pulling/querying the registry. Record the repository, tag, digest, timestamp, and platform.
+3. **Evaluate source and security**: check release notes, scan for vulnerabilities, and verify signatures/SBOM/provenance if supported. A digest only identifies *what content*, not *who trusts that content*.
+4. **Run tests**: `docker compose config` syntax, healthchecks, API/integration tests, data compatibility, and migrations.
+5. **Open a PR to update the digest**: clearly note old → new digest and rationale, preserving review history.
+6. **Deploy with the approved configuration**: run `docker compose pull` and `docker compose up -d` with the exact project, `-f`, environment variables, and image reference.
+7. **Observe and recover if needed**: retain the old digest so you can re-select the previous image. For databases, rolling back an image may **not reverse** schema/data changes; maintain a separate migration/backup plan.
 
-Với image do nhóm tự build, CI có thể gắn tag theo commit/build, push lên registry, lấy **digest được registry xác nhận sau push**, rồi ghi giá trị đó vào cấu hình triển khai. Không lấy digest trước khi push rồi giả định luôn đồng nhất với manifest/index cuối cùng trên registry.
+For images built by your own team, CI can tag by commit/build, push to the registry, retrieve the **digest confirmed by the registry after push**, and write that value into deployment configuration. Do not compute a digest before pushing and assume it is identical to the final manifest/index on the registry.
 
-### Pin base image trong Dockerfile cũng quan trọng
+### Pinning the Base Image in Dockerfile Also Matters
 
-Ngay cả khi Compose pin digest của image ứng dụng được triển khai, quá trình **build lại ứng dụng** vẫn có thể thay đổi nếu Dockerfile dùng base image mutable tag:
+Even when Compose pins the digest of the deployed application image, **rebuilding the application** can still change if the Dockerfile uses a mutable base image tag:
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -445,83 +445,83 @@ COPY . .
 CMD ["python", "app.py"]
 ~~~
 
-Để tái tạo build sát hơn, có thể pin base image bằng digest thực:
+For closer build reproducibility, pin the base image using an actual digest:
 
 ~~~dockerfile
-# Minh họa; thay digest bằng giá trị thật của image đã kiểm tra.
-FROM python:3.12-alpine@sha256:<digest-thuc-te>
+# Illustrative; replace digest with the real value of a verified image.
+FROM python:3.12-alpine@sha256:<actual-digest>
 WORKDIR /app
 COPY . .
 CMD ["python", "app.py"]
 ~~~
 
-Pin base image không giải quyết hết mọi nguồn không xác định: `apk add`, `pip install`, `npm install`, tải file bên ngoài và bản thân mã nguồn vẫn có thể thay đổi nếu không cố định phiên bản/checksum. Cần kết hợp lockfile, nguồn phụ thuộc đáng tin và build provenance nếu yêu cầu tái tạo nghiêm ngặt.
+Pinning the base image does not eliminate every source of non-determinism: `apk add`, `pip install`, `npm install`, external file downloads, and the source code itself can still vary unless versions/checksums are pinned. Combine this with lockfiles, trusted dependency sources, and build provenance when strict reproducibility is required.
 
-## 10. Các lỗi phổ biến và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible cause | Check / remediation |
 | --- | --- | --- |
-| `manifest unknown` khi pull digest | Copy sai digest, sai repository hoặc registry đã xóa hiện vật | Xác minh `repository@sha256:...` với manifest/index thực tế; kiểm tra retention |
-| `unauthorized` hoặc `denied` | Thiếu quyền pull, credential hết hạn hoặc sai registry | `docker login` vào đúng registry bằng tài khoản/credential phù hợp; kiểm tra quyền |
-| `no matching manifest for linux/arm64` | Digest chỉ có manifest cho platform khác hoặc image không hỗ trợ kiến trúc | Kiểm tra image index, platform của host và cấu hình `platform:` |
-| Dùng tag như cũ nhưng image trên CI khác Dev | Tag đã đổi hoặc cache/pull policy khác | So sánh `RepoDigests`, image ID, chính sách pull và thời điểm pull |
-| Đã `docker compose pull` nhưng app vẫn phiên bản cũ | Container hiện tại chưa được tạo lại | Kiểm tra `docker compose ps`, `docker compose up -d`, rồi xác minh image ID container |
-| `docker compose restart` không lên phiên bản mới | Restart không cập nhật container từ image mới | Chạy `docker compose up -d` sau khi pull/sửa reference |
-| `pull_policy: never` chạy máy A nhưng lỗi máy B | Image có trong cache A, thiếu ở B | Nạp/pull trước đúng reference, hoặc chọn policy phù hợp |
-| Pin digest lâu ngày nhưng scan có CVE mới | Image không tự nhận patch | Lập PR nâng digest qua test và phê duyệt |
-| Dùng digest nhưng chạy khác trên AMD64 và ARM64 | Pin index nhiều nền tảng; mỗi host chọn manifest con riêng | Ghi nhận hoặc cố định platform khi bài toán đòi cùng biến thể |
-| Thay digest mà Redis mất dữ liệu | Có thể đổi project name, volume name, mount path hoặc chương trình migration/khởi tạo khác | Kiểm tra `volumes`, `docker compose config`, mount và backup; không quy hết cho digest |
-| `docker compose config` hợp lệ nhưng pull thất bại | Config không chứng minh registry có thể phục vụ reference | Chạy `docker compose pull`, kiểm tra network, quyền, digest và platform |
+| `manifest unknown` when pulling by digest | Copied wrong digest, wrong repository, or registry deleted the artifact | Verify `repository@sha256:...` against the actual manifest/index; check retention |
+| `unauthorized` or `denied` | Missing pull permissions, expired credentials, or wrong registry | `docker login` to the right registry with an appropriate account/credentials; check permissions |
+| `no matching manifest for linux/arm64` | Digest only has manifests for other platforms or image does not support that architecture | Check the image index, host platform, and `platform:` configuration |
+| Same tag used, but CI image differs from Dev | Tag changed or cache/pull policy differs | Compare `RepoDigests`, image ID, pull policy, and pull time |
+| Ran `docker compose pull` but app still runs old version | Existing container was not recreated | Check `docker compose ps`, run `docker compose up -d`, then verify the container image ID |
+| `docker compose restart` does not switch to new version | Restart does not update a container from a new image | Run `docker compose up -d` after pulling/updating the reference |
+| `pull_policy: never` works on machine A, fails on B | Image exists in A's cache, missing on B | Pre-load/pull the exact reference first, or choose an appropriate policy |
+| Digest pinned long ago now flags new CVEs | Image does not receive patches automatically | Open a PR to bump the digest through testing and approval |
+| Uses digest but behaves differently on AMD64 vs ARM64 | Pinned a multi-platform index; each host selects a different child manifest | Record or pin `platform` when the workload requires the same variant |
+| Changing digest caused Redis to lose data | Possibly changed project name, volume name, mount path, or initialization/migration behavior | Check `volumes`, `docker compose config`, mounts, and backups; do not blame the digest alone |
+| `docker compose config` valid, but pull fails | Config does not prove the registry can serve the reference | Run `docker compose pull`, check network, permissions, digest, and platform |
 
-## 11. Checklist chọn image cho một service Compose
+## 11. Checklist for Choosing an Image for a Compose Service
 
-Trước khi commit một dòng `image:`, trả lời:
+Before committing an `image:` line, answer:
 
-- **Nguồn:** image đến từ registry/repository nào, có được tin cậy và cập nhật thường xuyên không?
-- **Chọn phiên bản:** dùng tag theo major/minor/patch hay digest? Ai được phép đổi tag ở registry?
-- **Kiểm soát hiện vật:** có ghi nhận digest đầy đủ được registry công bố không? Có nhầm image ID với repository digest không?
-- **Platform:** index có hỗ trợ các máy đang chạy không? Có yêu cầu khóa `platform` cụ thể không?
-- **Pull policy:** máy Dev/CI có thể dùng cache khác nhau không? Có cần pull thường xuyên hay triển khai bằng digest đã duyệt?
-- **Chất lượng:** image có qua kiểm thử, quét CVE, đánh giá provenance/chữ ký khi phù hợp không?
-- **Bản vá:** ai theo dõi image lỗi thời và tạo PR cập nhật digest? Có lịch cập nhật an toàn không?
-- **Runtime:** phiên bản image mới có tương thích với biến môi trường, network, volume, healthcheck, secrets và dữ liệu hiện có không?
-- **Khôi phục:** có ghi lại reference trước khi đổi và có kế hoạch rollback/migration an toàn không?
+- **Source:** Which registry/repository does the image come from; is it trusted and regularly updated?
+- **Version selection:** Using a major/minor/patch tag or a digest? Who is allowed to update tags on the registry?
+- **Artifact control:** Is the full digest published by the registry recorded? Are you confusing image ID with repository digest?
+- **Platform:** Does the index support all target machines? Is locking a specific `platform` required?
+- **Pull policy:** Could Dev/CI machines use different caches? Should you pull frequently or deploy via an approved digest?
+- **Quality:** Has the image passed testing, CVE scanning, and provenance/signature checks where applicable?
+- **Patches:** Who monitors outdated images and creates PRs to update digests? Is there a safe update cadence?
+- **Runtime:** Is the new image version compatible with existing environment variables, networks, volumes, healthchecks, secrets, and data?
+- **Recovery:** Was the previous reference recorded, and is there a safe rollback/migration plan?
 
-Đừng coi việc chọn image là thao tác độc lập với Compose stack. Một image được pin vẫn có thể **không healthy** nếu healthcheck không hợp lệ, **không kết nối** service phụ thuộc do DNS/credentials sai, hoặc **không đọc được dữ liệu cũ** sau migration. Khi nâng digest, kiểm tra cả hệ thống nhiều container, không chỉ việc pull thành công.
+Do not treat image selection in isolation from the Compose stack. A pinned image can still be **unhealthy** if the healthcheck is invalid, **fail to connect** to dependent services due to wrong DNS/credentials, or **fail to read old data** after a migration. When bumping a digest, test the entire multi-container system, not just whether the pull succeeds.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Self-Check
 
-**Câu 1.** `image: redis:7-alpine` có đảm bảo hai lần pull cách nhau ba tháng cho ra cùng một image không?  
-**Đáp án:** Không. Nhà phát hành có thể cập nhật tag sang digest mới.
+**Question 1.** Does `image: redis:7-alpine` guarantee that two pulls three months apart produce the same image?  
+**Answer:** No. The publisher can update the tag to a new digest.
 
-**Câu 2.** Digest `sha256:...` và image ID từ `docker images -q` có luôn giống nhau không?  
-**Đáp án:** Không. Repository digest thường định danh manifest/index; image ID thường định danh cấu hình image. Không thể thay thế tùy ý.
+**Question 2.** Are the `sha256:...` digest and the image ID from `docker images -q` always the same?  
+**Answer:** No. The repository digest typically identifies a manifest/index; the image ID typically identifies the image configuration. They are not interchangeable.
 
-**Câu 3.** `image: redis@sha256:<digest>` có tự nhận bản vá bảo mật khi `redis:7-alpine` được cập nhật không?  
-**Đáp án:** Không. Muốn cập nhật, phải chọn digest mới, kiểm thử rồi sửa cấu hình.
+**Question 3.** Does `image: redis@sha256:<digest>` automatically receive security patches when `redis:7-alpine` is updated?  
+**Answer:** No. To update, you must select a new digest, test it, and update the configuration.
 
-**Câu 4.** `pull_policy: always` và digest pin khác nhau thế nào?  
-**Đáp án:** Policy quyết định *khi nào pull*; digest quyết định *hiện vật nào được yêu cầu*. Với tag mutable, `always` có thể lấy image mới; với digest đã pin, nó yêu cầu đúng digest đó.
+**Question 4.** How do `pull_policy: always` and digest pinning differ?  
+**Answer:** Policy controls *when to pull*; digest controls *which artifact is requested*. With a mutable tag, `always` can fetch a new image; with a pinned digest, it requests that exact digest.
 
-**Câu 5.** Pin image index digest có đảm bảo máy AMD64 và ARM64 chạy cùng bytecode/binary không?  
-**Đáp án:** Không nhất thiết. Một index có thể chứa nhiều manifest riêng theo platform; Docker chọn biến thể tương ứng.
+**Question 5.** Does pinning an image index digest guarantee that AMD64 and ARM64 hosts run the same bytecode/binary?  
+**Answer:** Not necessarily. An index can contain multiple platform-specific manifests; Docker picks the corresponding variant.
 
-**Câu 6.** Khi muốn kiểm chứng image đang chạy, chỉ đọc `compose.yaml` đã đủ chưa?  
-**Đáp án:** Chưa. Cần đối chiếu image reference/digest và image ID của container thực tế sau `up`.
+**Question 6.** To verify which image is currently running, is reading `compose.yaml` enough?  
+**Answer:** No. You need to compare the image reference/digest and the actual container's image ID after `up`.
 
-**Câu 7.** Vì sao dùng digest vẫn cần quét lỗ hổng và kiểm tra nguồn?  
-**Đáp án:** Digest cố định danh tính nội dung, nhưng nội dung được cố định có thể vẫn không an toàn hoặc không được phát hành bởi nguồn đáng tin.
+**Question 7.** Why do you still need vulnerability scanning and source verification when using a digest?  
+**Answer:** A digest fixes content identity, but the pinned content could still be insecure or published by an untrusted source.
 
-**Câu 8.** Dùng `down -v` để cập nhật image có cần thiết không?  
-**Đáp án:** Không. `-v` xóa named/anonymous volume trong phạm vi được quản lý và có thể làm mất dữ liệu; thay image không yêu cầu xóa volume.
+**Question 8.** Is running `down -v` necessary to update an image?  
+**Answer:** No. `-v` removes managed named/anonymous volumes and can cause data loss; changing an image does not require deleting volumes.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Pull an image by digest](https://docs.docker.com/reference/cli/docker/image/pull/): ý nghĩa tag/digest và cú pháp tham chiếu image.
-- Docker Docs — [Compose container specification: `image`, `pull_policy`, `platform`](https://docs.docker.com/reference/compose-file/container-spec/): điều khiển image trong service.
-- Docker Docs — [`docker compose pull`](https://docs.docker.com/reference/cli/docker/compose/pull/), [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): pull image và tạo lại container.
-- Docker Docs — [Image listing and digests](https://docs.docker.com/reference/cli/docker/image/ls/): xem digest và image ID.
-- Docker Docs — [Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): manifest list/index và image theo kiến trúc.
-- Docker Docs — [Image digests and multi-platform manifests](https://docs.docker.com/dhi/explore/security-concepts/digests/): phân biệt digest của image index và manifest cho từng platform.
-- Docker Docs — [Building best practices: Pin base image versions](https://docs.docker.com/build/building/best-practices/): tag mutable, pin digest và quy trình cập nhật.
-- Docker Docs — [Compose Build Specification](https://docs.docker.com/reference/compose-file/build/): tương tác giữa `build`, `image` và việc push image ứng dụng.
+- Docker Docs — [Pull an image by digest](https://docs.docker.com/reference/cli/docker/image/pull/): meaning of tags/digests and image reference syntax.
+- Docker Docs — [Compose container specification: `image`, `pull_policy`, `platform`](https://docs.docker.com/reference/compose-file/container-spec/): controlling images in services.
+- Docker Docs — [`docker compose pull`](https://docs.docker.com/reference/cli/docker/compose/pull/), [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): pulling images and recreating containers.
+- Docker Docs — [Image listing and digests](https://docs.docker.com/reference/cli/docker/image/ls/): viewing digests and image IDs.
+- Docker Docs — [Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): manifest lists/indexes and per-architecture images.
+- Docker Docs — [Image digests and multi-platform manifests](https://docs.docker.com/dhi/explore/security-concepts/digests/): distinguishing image index digests from per-platform manifest digests.
+- Docker Docs — [Building best practices: Pin base image versions](https://docs.docker.com/build/building/best-practices/): mutable tags, digest pinning, and update workflows.
+- Docker Docs — [Compose Build Specification](https://docs.docker.com/reference/compose-file/build/): interaction between `build`, `image`, and pushing application images.

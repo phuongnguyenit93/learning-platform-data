@@ -1,19 +1,19 @@
-# Kiểm thử khóa lạc quan, khóa bi quan và giao dịch đồng thời
+# Testing Optimistic Locking, Pessimistic Locking, and Concurrent Transactions
 
-Khi nhiều request cùng đọc và sửa một bản ghi, kết quả cuối cùng phụ thuộc vào cách ứng dụng và database phối hợp các giao dịch. Hai người cùng sửa một đơn hàng, hai request cùng trừ tồn kho hoặc hai worker cùng nhận một công việc đều có thể tạo ra xung đột. Nếu không kiểm soát, một lần ghi có thể ghi đè kết quả của lần ghi khác, hoặc một invariant nghiệp vụ có thể bị phá vỡ dù từng transaction riêng lẻ đều chạy thành công.
+When multiple requests read and modify the same record concurrently, the final outcome depends on how the application and database coordinate transactions. Two people editing an order simultaneously, two requests deducting inventory together, or two workers claiming the same job can all cause conflicts. Without proper control, one write can silently overwrite another, or a business invariant can break even though each individual transaction succeeded.
 
-Hibernate và Jakarta Persistence hỗ trợ hai nhóm cơ chế thường dùng:
+Hibernate and Jakarta Persistence support two common mechanisms:
 
-- **Khóa lạc quan (optimistic locking):** cho phép nhiều transaction cùng đọc và làm việc độc lập; khi ghi, kiểm tra dữ liệu có bị transaction khác thay đổi từ lúc đọc hay không. Cách phổ biến là dùng thuộc tính `@Version`.
-- **Khóa bi quan (pessimistic locking):** yêu cầu database khóa row hoặc tập rows trong transaction. Transaction khác cần lock xung đột phải chờ hoặc thất bại theo timeout/deadlock policy.
+- **Optimistic locking:** lets multiple transactions read and work independently; when writing, checks whether data was modified by another transaction since being read. The standard approach uses a `@Version` attribute.
+- **Pessimistic locking:** instructs the database to lock a row or set of rows during a transaction. Another transaction needing a conflicting lock must wait or fail per timeout/deadlock policy.
 
-Kiểm thử hai cơ chế này không thể chỉ gọi repository hai lần tuần tự. Cần tạo **các transaction thực sự độc lập**, mỗi transaction có Persistence Context/EntityManager riêng, rồi điều phối thời điểm đọc, khóa, ghi và commit. Nếu test không tái hiện được cạnh tranh thực tế, nó có thể xanh dù production vẫn gặp lost update.
+Testing these two mechanisms cannot simply call a repository twice sequentially. You must create **genuinely independent transactions**, each with its own Persistence Context/EntityManager, and coordinate when reads, locks, writes, and commits happen. If a test fails to reproduce real contention, it can pass even while production suffers lost updates.
 
-Bài học thuộc chương **Kiểm thử** của module *Data Persistence Relational Access ORM Hibernate*. Các ví dụ sử dụng Hibernate ORM 6.x, Jakarta Persistence, JUnit 5 và Spring transaction infrastructure. Lock timeout, SQL locking và isolation behavior cần được kiểm trên DBMS/driver thực tế vì có khác biệt giữa các hệ quản trị.
+This lesson belongs to the **Testing** chapter of the *Data Persistence Relational Access ORM Hibernate* module. Examples use Hibernate ORM 6.x, Jakarta Persistence, JUnit 5, and Spring transaction infrastructure. Lock timeouts, SQL locking, and isolation behaviors must be verified on your real DBMS/driver because differences exist across management systems.
 
-## 1. Vấn đề cần kiểm thử
+## 1. The Problem to Test
 
-Giả sử bảng accounts:
+Suppose an `accounts` table:
 
 ~~~text
 accounts
@@ -21,7 +21,7 @@ id | balance | version
 7  | 1000    | 0
 ~~~
 
-Hai transaction cùng đọc balance 1000:
+Two transactions both read balance 1000:
 
 ~~~mermaid
 sequenceDiagram
@@ -36,41 +36,41 @@ sequenceDiagram
     DB-->>B: Commit or conflict
 ~~~
 
-Nếu B ghi giá trị tính từ snapshot cũ mà không phát hiện A đã commit, kết quả có thể là **lost update**. Hai thao tác rút 100 phải tạo balance 800; nếu cả hai cùng tính từ 1000 rồi ghi 900, một lần rút đã bị mất.
+If B writes a value computed from the stale snapshot without detecting that A already committed, the result can be a **lost update**. Two withdrawals of 100 must yield a balance of 800; if both calculate from 1000 and write 900, one withdrawal is lost.
 
-Một test concurrency cần trả lời:
+A concurrency test must answer:
 
-1. Hai transaction có thực sự đọc cùng version/state không?
-2. Transaction nào được phép commit?
-3. Transaction còn lại phải chờ, thất bại hay retry?
-4. Dữ liệu cuối cùng có giữ invariant không?
-5. Transaction lỗi có rollback sạch không?
-6. Kết quả có tương ứng DBMS production không?
+1. Did both transactions genuinely read the same version/state?
+2. Which transaction is allowed to commit?
+3. Should the other transaction wait, fail, or retry?
+4. Does the final data preserve the invariant?
+5. Does the failed transaction roll back cleanly?
+6. Does the outcome match the production DBMS?
 
-## 2. Phân biệt isolation level và locking
+## 2. Distinguish Isolation Levels and Locking
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| Transaction isolation | Quy định transaction quan sát thay đổi của transaction khác ở mức nào |
-| Optimistic locking | Phát hiện entity đã đổi so với version đã đọc |
-| Pessimistic locking | Giữ database lock trên tài nguyên trong transaction |
-| Database constraints | Chặn state vi phạm invariant dù nhiều writers cạnh tranh |
-| Atomic SQL update | Gộp điều kiện và mutation trong một statement |
+| Transaction isolation | Governs how much a transaction observes changes from other transactions |
+| Optimistic locking | Detects whether an entity changed relative to the version read |
+| Pessimistic locking | Holds a database lock on resources during a transaction |
+| Database constraints | Blocks invariant-violating states even across competing writers |
+| Atomic SQL update | Combines condition check and mutation into a single statement |
 
-Các isolation levels phổ biến là READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ và SERIALIZABLE. Chi tiết anomaly được phép khác nhau theo DBMS. Isolation level cao không tự động bảo vệ mọi business invariant.
+Common isolation levels are READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ, and SERIALIZABLE. Permitted anomalies differ by DBMS. Higher isolation levels do not automatically protect every business invariant.
 
-### 2.1. Các anomaly cần hiểu
+### 2.1. Anomalies to Understand
 
-- **Lost update:** hai transactions ghi dựa trên cùng state cũ và một write ghi đè write kia.
-- **Non-repeatable read:** cùng transaction đọc một row hai lần và nhận hai giá trị khác nhau sau khi transaction khác commit.
-- **Phantom rows:** một query theo predicate được chạy lại và thấy rows mới/xóa rows do transaction khác thay đổi.
-- **Write skew:** hai transactions đọc nhiều rows rồi sửa các rows khác nhau, nhưng kết quả kết hợp vi phạm invariant chung. Version trên từng row có thể không phát hiện vì không row nào bị cả hai cùng sửa.
+- **Lost update:** two transactions write based on the same stale state and one write overwrites the other.
+- **Non-repeatable read:** the same transaction reads a row twice and receives two different values after another transaction commits.
+- **Phantom rows:** a predicate query re-runs and sees new or deleted rows committed by another transaction.
+- **Write skew:** two transactions read multiple rows and modify different rows, yet the combined result violates a shared invariant. Per-row versions may miss this because neither row is modified by both.
 
-Với write skew, có thể cần khóa aggregate/root row, database constraint hoặc SERIALIZABLE isolation, chứ không chỉ thêm `@Version` vào mọi entity.
+For write skew, you may need to lock an aggregate/root row, add a database constraint, or use SERIALIZABLE isolation rather than merely adding `@Version` to every entity.
 
-## 3. Optimistic locking với @Version
+## 3. Optimistic Locking with @Version
 
-Jakarta Persistence hỗ trợ version attribute để phát hiện xung đột khi update/delete entity.
+Jakarta Persistence supports a version attribute to detect conflicts when updating/deleting an entity.
 
 ~~~java
 @Entity
@@ -102,7 +102,7 @@ public class Product {
 }
 ~~~
 
-Hibernate quản lý version khi entity được ghi. SQL có hình dạng khái niệm:
+Hibernate manages the version when writing the entity. Conceptual SQL shape:
 
 ~~~sql
 update products
@@ -112,48 +112,48 @@ where id = :id
   and version = :versionReadEarlier;
 ~~~
 
-Nếu row đã có version mới, predicate không match. Hibernate nhận ra không có row được cập nhật như mong đợi và báo optimistic locking conflict, thường qua `OptimisticLockException` hoặc exception được Spring dịch tương ứng.
+If the row already has a newer version, the predicate matches nothing. Hibernate sees no row updated as expected and reports an optimistic locking conflict, typically via `OptimisticLockException` or its corresponding Spring-translated exception.
 
-### 3.1. Version attribute
+### 3.1. The Version Attribute
 
-JPA hỗ trợ một số kiểu version numeric và temporal theo specification/provider. Numeric version thường dễ kiểm thử và ít phụ thuộc độ chính xác timestamp của DB/driver.
+JPA supports numeric and temporal version types per specification/provider. Numeric versions are usually easier to test and less sensitive to DB/driver timestamp precision.
 
-Không tự tăng version bằng setter nghiệp vụ. Hibernate quản lý version của entity versioned; ghi đè thủ công có thể làm sai semantics.
+Never increment versions manually via business setters. Hibernate owns the version of versioned entities; manual overwrites corrupt semantics.
 
-### 3.2. Exception xuất hiện ở đâu?
+### 3.2. Where Do Exceptions Surface?
 
-Conflict có thể được phát hiện tại:
+Conflicts can be detected at:
 
-- `EntityManager.merge()` hoặc quá trình đồng bộ detached state.
-- `flush()` khi Hibernate thực hiện UPDATE/DELETE.
-- `commit()` vì commit có thể kích hoạt flush.
+- `EntityManager.merge()` or synchronization of detached state.
+- `flush()` when Hibernate executes UPDATE/DELETE.
+- `commit()` because commit can trigger flush.
 
-Một setter chỉ thay Java state; SQL thường chưa chạy cho đến flush/commit. Vì vậy test không nên chỉ assert exception ngay tại dòng gọi setter.
+A setter only changes Java state; SQL normally does not execute until flush/commit. Tests should not assert exceptions right on the setter line.
 
-### 3.3. Detached entity và merge
+### 3.3. Detached Entities and Merge
 
-`merge(detached)` copy state của detached object vào một managed instance và trả về instance managed ấy. Không tiếp tục dùng detached object như thể nó đã được attach.
+`merge(detached)` copies the detached object's state into a managed instance and returns that managed instance. Never keep using the detached object as if it were attached.
 
-Nếu detached instance mang version cũ, conflict có thể được phát hiện tại merge/flush/commit. Test phải tạo hai snapshots trong các persistence contexts riêng để tái hiện tình huống này.
+If the detached instance carries an old version, conflict detection can occur at merge/flush/commit. Tests must create two snapshots in separate persistence contexts to reproduce this scenario.
 
-## 4. Kiểm thử optimistic conflict với hai EntityManagers
+## 4. Testing Optimistic Conflicts with Two EntityManagers
 
-Một test đáng tin phải dùng hai EntityManagers độc lập và hai transactions độc lập. Không chia sẻ một EntityManager giữa threads vì EntityManager/Hibernate Session không thread-safe.
+A trustworthy test must use two independent EntityManagers and two independent transactions. Never share an EntityManager across threads because EntityManager/Hibernate Session are not thread-safe.
 
-Giả sử Product 42 ban đầu có price 100 và version 0:
+Suppose Product 42 starts with price 100 and version 0:
 
 ~~~text
-Transaction A đọc price=100, version=0
-Transaction B đọc price=100, version=0
-Transaction A đổi price=120 và commit
-Transaction B đổi price=110 rồi flush/commit
-Kết quả mong đợi: B nhận optimistic conflict
-Database cuối cùng: price=120
+Transaction A reads price=100, version=0
+Transaction B reads price=100, version=0
+Transaction A changes price=120 and commits
+Transaction B changes price=110 then flushes/commits
+Expected outcome: B receives optimistic conflict
+Final database state: price=120
 ~~~
 
-### 4.1. Điều phối bằng CountDownLatch
+### 4.1. Coordinating with CountDownLatch
 
-Ví dụ JUnit 5 dưới đây minh họa cách tạo race có kiểm soát. Fixture Product 42 phải được commit trước khi test chạy. Mỗi worker mở EntityManager riêng:
+The JUnit 5 example below demonstrates creating a controlled race. Fixture Product 42 must be committed before the test runs. Each worker opens its own EntityManager:
 
 ~~~java
 @Test
@@ -241,9 +241,9 @@ void staleWriterMustFailWithOptimisticLocking() throws Exception {
 }
 ~~~
 
-Các helper `await` và `containsOptimisticLockFailure` cần được triển khai trong test fixture. Helper nhận diện exception nên duyệt cause chain để tìm `OptimisticLockException` hoặc exception provider/Spring tương ứng; không coi mọi RuntimeException là conflict.
+Helpers `await` and `containsOptimisticLockFailure` must be implemented in the test fixture. The exception helper should walk the cause chain looking for `OptimisticLockException` or the corresponding provider/Spring exception; never treat every `RuntimeException` as a conflict.
 
-Ví dụ helper chờ có timeout:
+Bounded wait helper example:
 
 ~~~java
 private static void await(CountDownLatch latch) {
@@ -260,30 +260,30 @@ private static void await(CountDownLatch latch) {
 }
 ~~~
 
-### 4.2. Vì sao test này có ý nghĩa?
+### 4.2. Why Is This Test Meaningful?
 
-- Writer cũ đọc xong trước khi writer mới commit.
-- Writer mới commit trên EntityManager khác.
-- Writer cũ chỉ tiếp tục sau commit của writer mới.
-- Hai transactions không chia sẻ Persistence Context.
-- Conflict được quan sát tại flush/commit boundary, nơi version check thực sự xảy ra.
-- Một EntityManager mới xác minh database state cuối cùng.
+- The stale writer finishes reading before the newer writer commits.
+- The newer writer commits on a different EntityManager.
+- The stale writer proceeds only after the newer writer commits.
+- The two transactions do not share a Persistence Context.
+- The conflict is observed at the flush/commit boundary, where the version check actually happens.
+- A fresh EntityManager verifies the final database state.
 
-Fixture phải được commit trước khi hai workers bắt đầu. Nếu test dùng Spring transaction mặc định và rollback cuối test, fixture chưa commit có thể không nhìn thấy từ connection/thread khác.
+The fixture must commit before both workers start. If the test uses Spring's default transaction that rolls back at test end, the uncommitted fixture may be invisible to other connections/threads.
 
-### 4.3. Tránh test giả
+### 4.3. Avoid Fake Tests
 
-- Không dùng cùng EntityManager cho hai “transactions”.
-- Không chạy hai updates tuần tự trong cùng Persistence Context.
-- Không bắt mọi RuntimeException rồi coi là optimistic conflict.
-- Không chỉ assert exception mà bỏ qua database state cuối.
-- Không kiểm kết quả qua object còn nằm trong L1 cache cũ.
+- Do not use the same EntityManager for two "transactions."
+- Do not run two updates sequentially inside the same Persistence Context.
+- Do not catch any `RuntimeException` and treat it as an optimistic conflict.
+- Do not assert only the exception while ignoring the final database state.
+- Do not verify outcomes through an object still sitting in the old L1 cache.
 
-## 5. Kiểm thử optimistic locking với Spring TransactionTemplate
+## 5. Testing Optimistic Locking with Spring TransactionTemplate
 
-Trong Spring, `TransactionTemplate` có thể tạo transaction tường minh cho từng task. Một shared EntityManager proxy được inject qua `@PersistenceContext` có thể resolve target EntityManager gắn với transaction/thread hiện hành khi transaction manager được cấu hình đúng.
+In Spring, `TransactionTemplate` creates explicit transactions per task. A shared EntityManager proxy injected via `@PersistenceContext` resolves to the target EntityManager bound to the active transaction/thread when the transaction manager is configured properly.
 
-Khung ví dụ:
+Example skeleton:
 
 ~~~java
 TransactionTemplate tx =
@@ -294,7 +294,7 @@ Future<?> writer = executor.submit(() ->
         Product product =
                 entityManager.find(Product.class, 42L);
 
-        // Đọc, điều phối barrier và thay đổi entity.
+        // Read, coordinate barrier, and mutate entity.
         product.changePrice(new BigDecimal("120.00"));
         entityManager.flush();
 
@@ -303,9 +303,9 @@ Future<?> writer = executor.submit(() ->
 );
 ~~~
 
-Đây chỉ là khung; test đầy đủ phải có hai task, barriers và exception assertions như phần trước. Không truyền raw EntityManager đang được mở ở thread test sang worker. Với test concurrency phức tạp, dùng `EntityManagerFactory.createEntityManager()` trong từng task giúp lifecycle rõ hơn.
+This is only a skeleton; a full test requires two tasks, barriers, and exception assertions as shown earlier. Never pass a raw EntityManager opened on the test thread to a worker. For complex concurrency tests, calling `EntityManagerFactory.createEntityManager()` inside each task clarifies lifecycle ownership.
 
-## 6. Kiểm thử lost update bằng bộ đếm
+## 6. Testing Lost Updates with a Counter
 
 ~~~java
 @Entity
@@ -331,42 +331,42 @@ public class DownloadCounter {
 }
 ~~~
 
-Giả sử count ban đầu là 0. Hai transactions cùng đọc 0 và cùng increment.
+Suppose the initial count is 0. Two transactions both read 0 and both increment.
 
-Không có optimistic locking, cả hai có thể ghi 1; một increment bị mất. Có `@Version`, một transaction commit và transaction stale nhận conflict.
+Without optimistic locking, both can write 1; one increment is lost. With `@Version`, one transaction commits and the stale transaction receives a conflict.
 
-Assertions nên xác nhận:
+Assertions should confirm:
 
-- Có ít nhất một transaction thành công.
-- Writer stale nhận đúng optimistic failure.
-- Count cuối là 1 nếu không retry.
-- Version tăng theo số update được commit.
-- Không có write nào âm thầm ghi đè state của transaction khác.
+- At least one transaction succeeds.
+- The stale writer receives an optimistic failure.
+- Final count is 1 without retries.
+- Version increments with the number of committed updates.
+- No write silently overwrites the other transaction's state.
 
-### 6.1. Retry có thể làm count cuối cùng bằng 2
+### 6.1. Retries Can Make Final Count Equal 2
 
-Nếu nghiệp vụ cho phép retry, transaction thất bại phải **đọc lại state mới và tính lại command** trong transaction mới. Sau retry thành công, count có thể bằng 2.
+If the business permits retries, the failed transaction must **re-read fresh state and recompute the command** in a new transaction. After a successful retry, count can equal 2.
 
-Không retry bằng cách flush lại detached snapshot cũ. Với inventory decrement, retry phải kiểm lại quantity; nếu không còn đủ, kết quả đúng là business rejection. Các side effects như gửi email, chuyển tiền hoặc phát message cần idempotency/outbox để tránh lặp khi transaction được retry.
+Never retry by re-flushing the old detached snapshot. For inventory decrements, retries must re-check available quantity; if insufficient, the right outcome is a business rejection. Side effects like sending email, transferring funds, or publishing messages require idempotency/outbox to avoid duplicates on retry.
 
-### 6.2. Chỉ retry lỗi có thể retry
+### 6.2. Retry Only Retryable Errors
 
-Optimistic conflict, deadlock, connection loss, constraint violation và business validation failure có chính sách khác nhau. Phân loại exception, giới hạn attempts và dùng backoff phù hợp; không retry vô hạn hoặc retry mọi RuntimeException.
+Optimistic conflicts, deadlocks, lost connections, constraint violations, and business validation failures have different policies. Classify exceptions, cap retry attempts, and apply appropriate backoff; never retry infinitely or retry every `RuntimeException`.
 
-## 7. Pessimistic locking với LockModeType
+## 7. Pessimistic Locking with LockModeType
 
-Jakarta Persistence cung cấp các lock modes:
+Jakarta Persistence provides lock modes:
 
-| Lock mode | Ý nghĩa tổng quát |
+| Lock mode | General meaning |
 | --- | --- |
-| `PESSIMISTIC_READ` | Yêu cầu lock đọc để ngăn các thay đổi xung đột theo khả năng DB/provider |
-| `PESSIMISTIC_WRITE` | Yêu cầu lock ghi, thường dùng khi chuẩn bị sửa row |
-| `PESSIMISTIC_FORCE_INCREMENT` | Khóa pessimistic và buộc tăng version trên entity versioned |
-| `OPTIMISTIC` | Yêu cầu optimistic version check |
-| `OPTIMISTIC_FORCE_INCREMENT` | Optimistic check và buộc tăng version |
-| `READ` / `WRITE` | Tên legacy alias cho optimistic lock modes |
+| `PESSIMISTIC_READ` | Requests a read lock to prevent conflicting writes per DB/provider capability |
+| `PESSIMISTIC_WRITE` | Requests a write lock, typically used before modifying a row |
+| `PESSIMISTIC_FORCE_INCREMENT` | Acquires a pessimistic lock and forces version increment on versioned entities |
+| `OPTIMISTIC` | Requests an optimistic version check |
+| `OPTIMISTIC_FORCE_INCREMENT` | Optimistic check plus forced version increment |
+| `READ` / `WRITE` | Legacy aliases for optimistic lock modes |
 
-Ví dụ khóa Inventory trước khi reserve:
+Example locking Inventory before reserving:
 
 ~~~java
 @Transactional
@@ -385,9 +385,9 @@ public void reserve(Long inventoryId, int quantity) {
 }
 ~~~
 
-Hibernate thường yêu cầu database lock tương ứng, ví dụ SQL có `FOR UPDATE` trên DBMS hỗ trợ. Lock thường được giữ đến transaction commit/rollback.
+Hibernate normally requests the matching database lock, such as SQL `FOR UPDATE` on supporting DBMSs. The lock is normally held until transaction commit/rollback.
 
-### 7.1. Khóa qua query
+### 7.1. Locking via Queries
 
 ~~~java
 List<Inventory> rows = entityManager.createQuery(
@@ -403,15 +403,15 @@ List<Inventory> rows = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Nếu query trả nhiều rows, lock footprint có thể lớn. Ordering ổn định giúp các code paths nhất quán hơn về thứ tự xử lý, nhưng database execution plan và lock behavior vẫn phụ thuộc DBMS.
+If the query returns many rows, the lock footprint can be large. Stable ordering makes processing order consistent across code paths, though database execution plans and lock behavior still depend on the DBMS.
 
-### 7.2. PESSIMISTIC_READ không luôn là shared lock
+### 7.2. PESSIMISTIC_READ Is Not Always a Shared Lock
 
-Một số DBMS/provider không hỗ trợ shared row locks với semantics giống nhau; Hibernate có thể dùng strategy khác hoặc nâng thành lock mạnh hơn. Kiểm tra SQL và behavior thực tế, không suy ra chỉ từ tên enum.
+Some DBMSs/providers do not support shared row locks with identical semantics; Hibernate may choose another strategy or escalate to a stronger lock. Inspect actual SQL and behavior rather than inferring solely from the enum name.
 
-### 7.3. Lock timeout
+### 7.3. Lock Timeout
 
-JPA có hint `jakarta.persistence.lock.timeout`, thường biểu diễn milliseconds:
+JPA defines the `jakarta.persistence.lock.timeout` hint, typically expressed in milliseconds:
 
 ~~~java
 Map<String, Object> hints = Map.of(
@@ -427,13 +427,13 @@ Inventory inventory = entityManager.find(
 );
 ~~~
 
-Database/driver/provider có thể không hỗ trợ hoặc không tuân thủ chính xác hint. Test cần chạy trên DBMS production-equivalent.
+Databases/drivers/providers may not support or strictly honor the hint. Tests must run on a production-equivalent DBMS.
 
-JPA có thể báo `LockTimeoutException` hoặc `PessimisticLockException` tùy phạm vi transaction bị rollback. Spring có thể dịch exception thành các kiểu locking failure riêng. Assert theo contract của layer đang test và provider/DBMS mục tiêu.
+JPA can throw `LockTimeoutException` or `PessimisticLockException` depending on whether the transaction rolls back. Spring may translate exceptions into specific locking failure types. Assert per the layer under test and the target provider/DBMS.
 
-## 8. Kiểm thử pessimistic locking với hai transaction
+## 8. Testing Pessimistic Locking with Two Transactions
 
-Một test cần chứng minh transaction B chỉ tiếp tục sau khi A nhả lock, hoặc B thất bại khi timeout.
+A test must prove transaction B proceeds only after A releases the lock, or B fails on timeout.
 
 ~~~mermaid
 sequenceDiagram
@@ -452,7 +452,7 @@ sequenceDiagram
     B->>DB: Commit
 ~~~
 
-Khung test sử dụng EntityManagers khác nhau:
+Test skeleton using separate EntityManagers:
 
 ~~~java
 CountDownLatch firstHasLock = new CountDownLatch(1);
@@ -515,26 +515,26 @@ first.get(10, TimeUnit.SECONDS);
 second.get(10, TimeUnit.SECONDS);
 ~~~
 
-Đây là khung minh họa serialized access. Để chứng minh thời gian chờ một cách đáng tin cậy, dùng DB lock timeout hoặc quan sát lock state trong database. Latch báo “thread B sắp gọi find” chưa chứng minh SQL đã đến DB. Không dùng `Thread.sleep()` tùy ý rồi suy luận B chắc chắn đã chạm lock.
+This is a skeleton demonstrating serialized access. To reliably prove blocking wait behavior, use a DB lock timeout or inspect database lock views. A latch signaling "thread B is about to call find" does not prove SQL has reached the DB. Never use arbitrary `Thread.sleep()` calls and assume B has definitely hit the lock.
 
-### 8.1. Test lock timeout theo DBMS
+### 8.1. Testing Lock Timeout per DBMS
 
-Một test cụ thể có thể:
+A concrete test can:
 
-1. Transaction A lấy `PESSIMISTIC_WRITE` và giữ transaction bằng latch.
-2. Transaction B dùng connection khác yêu cầu cùng lock với timeout ngắn.
-3. B nhận timeout/locking failure theo DBMS.
-4. Xác nhận B rollback hoặc transaction state đúng contract.
-5. A commit/rollback và nhả lock.
-6. Một transaction mới xác minh row state.
+1. Transaction A acquires `PESSIMISTIC_WRITE` and holds the transaction via a latch.
+2. Transaction B on another connection requests the same lock with a short timeout.
+3. B receives a timeout/locking failure per DBMS.
+4. Confirm B rolls back or enters the expected contract state.
+5. A commits/rolls back and releases the lock.
+6. A new transaction verifies row state.
 
-Với PostgreSQL, có thể đặt `lock_timeout` trong transaction. Đây là DB-specific; không dùng làm giả định portable cho mọi provider.
+With PostgreSQL, `lock_timeout` can be set inside the transaction. This is DB-specific; do not treat it as a portable assumption across all providers.
 
-### 8.2. Phân biệt chờ lock với chờ connection
+### 8.2. Distinguishing Lock Wait from Connection Wait
 
-Nếu pool chỉ có một connection, worker B có thể đang chờ lấy connection chứ chưa hề yêu cầu row lock. Pool test phải đủ connections cho các transactions cạnh tranh. Khi test timeout, xem thread dump, pool metrics và DB sessions để phân biệt hai loại wait.
+If the pool has only one connection, worker B may be waiting for a connection from the pool rather than waiting on the row lock. Test pools must have enough connections for competing transactions. When diagnosing timeouts, inspect thread dumps, pool metrics, and DB sessions to distinguish the two waits.
 
-## 9. Deadlock khi khóa nhiều rows
+## 9. Deadlocks When Locking Multiple Rows
 
 ~~~mermaid
 flowchart TD
@@ -547,42 +547,42 @@ flowchart TD
     G --> H["Database aborts a transaction"]
 ~~~
 
-Ví dụ A khóa Account 1 rồi muốn Account 2; B khóa Account 2 rồi muốn Account 1. Mỗi transaction chờ lock do transaction kia giữ. Database phát hiện cycle và hủy một transaction theo chính sách của nó.
+For example, A locks Account 1 then requests Account 2; B locks Account 2 then requests Account 1. Each transaction waits on a lock held by the other. The database detects the cycle and aborts one transaction per its policy.
 
-### 9.1. Tái hiện deadlock trong test
+### 9.1. Reproducing Deadlocks in Tests
 
-- A mở transaction, khóa row 1 rồi báo latch.
-- B mở transaction, khóa row 2 rồi báo latch.
-- Sau khi cả hai đã giữ lock đầu tiên, mở barrier để A yêu cầu row 2 và B yêu cầu row 1.
-- Xác nhận ít nhất một transaction nhận deadlock/locking failure.
-- Xác nhận transaction bị abort không để partial committed state.
-- Dùng bounded timeout và cleanup để test không treo.
+- A opens a transaction, locks row 1, and signals a latch.
+- B opens a transaction, locks row 2, and signals a latch.
+- Once both hold their first lock, open a barrier so A requests row 2 and B requests row 1.
+- Confirm at least one transaction receives a deadlock/locking failure.
+- Confirm the aborted transaction leaves no partial committed state.
+- Use bounded timeouts and cleanup so the test never hangs.
 
-Deadlock tests phụ thuộc DBMS và scheduling. Latches giúp tạo trạng thái ban đầu, còn DB lock monitor/timeout giúp xác nhận database thực sự nhận các requests cạnh tranh.
+Deadlock tests depend on the DBMS and scheduling. Latches establish initial state, while DB lock monitors/timeouts confirm the database actually received competing requests.
 
-### 9.2. Giảm deadlocks
+### 9.2. Reducing Deadlocks
 
-- Khóa rows theo cùng một thứ tự ổn định ở mọi code path.
-- Giữ transaction ngắn.
-- Không gọi HTTP/service ngoài khi đang giữ row locks.
-- Tạo index phù hợp với predicates.
-- Khóa ít rows nhất có thể.
-- Đặt timeout và retry policy cho transaction có thể chạy lại an toàn.
+- Lock rows in the same consistent order across every code path.
+- Keep transactions short.
+- Never make external HTTP/service calls while holding row locks.
+- Create indexes matching lock predicates.
+- Lock as few rows as possible.
+- Set timeouts and retry policies for safely retryable transactions.
 
-## 10. Invariant nhiều rows và write skew
+## 10. Multi-Row Invariants and Write Skew
 
-Khóa một entity không nhất thiết bảo vệ invariant liên quan nhiều entities.
+Locking one entity does not necessarily protect invariants spanning multiple entities.
 
-Ví dụ quy tắc: phòng họp chỉ được có một booking trùng giờ. Hai transactions có thể cùng query “không có booking xung đột”, rồi insert hai Booking rows khác nhau. Không row nào bị cả hai cùng update, nên `@Version` trên từng Booking có thể không phát hiện.
+Example rule: a meeting room may have only one booking per time slot. Two transactions can both query "no conflicting bookings," then insert two separate Booking rows. Neither row is updated by both, so `@Version` on individual Bookings fails to detect the conflict.
 
-Các cách bảo vệ có thể gồm:
+Protections can include:
 
-- Database exclusion/unique constraint nếu DBMS hỗ trợ biểu diễn invariant.
-- Khóa một Room/aggregate root row trước khi kiểm tra và insert.
+- Database exclusion/unique constraints if the DBMS can express the invariant.
+- Locking a Room/aggregate root row before checking and inserting.
 - Serializable isolation.
-- Reservation/slot table với unique key.
+- A reservation/slot table with a unique key.
 
-Ví dụ khóa root row:
+Root-row locking example:
 
 ~~~java
 Room room = em.find(
@@ -595,11 +595,11 @@ bookingService.assertAvailable(room, start, end);
 em.persist(new Booking(room, start, end));
 ~~~
 
-Transaction thứ hai phải chờ khóa Room; sau khi A commit, B đọc lại bookings và thấy conflict. Tất cả code paths tạo Booking phải tuân thủ cùng protocol; writer ngoài có thể bypass, nên DB constraint vẫn là lớp bảo vệ tốt nếu có thể.
+The second transaction must wait on the Room lock; after A commits, B re-reads bookings and sees the conflict. Every code path creating Bookings must follow this protocol; external writers could bypass it, so a DB constraint remains a strong safeguard when feasible.
 
-## 11. Atomic SQL có thể thay cho read-then-write
+## 11. Atomic SQL Can Replace Read-Then-Write
 
-Không phải counter/inventory update nào cũng cần lock entity riêng. Một câu UPDATE atomic có thể đủ:
+Not every counter/inventory update requires locking an entity separately. An atomic UPDATE statement may suffice:
 
 ~~~sql
 update inventory
@@ -609,34 +609,34 @@ where tenant_id = :tenantId
   and available >= :quantity;
 ~~~
 
-Kiểm affected count:
+Check affected row count:
 
-- 1: update thành công.
-- 0: không có row phù hợp, không đủ hàng hoặc không thuộc tenant hiện hành.
+- 1: update succeeded.
+- 0: no matching row, insufficient stock, or outside the current tenant.
 
-Test concurrency có thể chạy nhiều requests đồng thời và xác minh available không âm, tổng lượng reserve không vượt lượng ban đầu. DB constraint `CHECK(available >= 0)` bổ sung bảo vệ nếu phù hợp.
+Concurrency tests can fire concurrent requests and confirm `available` never goes negative and total reserved never exceeds initial supply. A DB `CHECK(available >= 0)` constraint adds protection where suitable.
 
-Atomic statement vẫn dùng internal database locks khi thực thi, nhưng không giống một application-managed `SELECT FOR UPDATE` protocol kéo dài qua nhiều bước.
+Atomic statements still use internal database locks while executing, yet differ from an application-managed multi-step `SELECT FOR UPDATE` protocol.
 
-## 12. Spring @Transactional và test concurrency
+## 12. Spring @Transactional and Concurrency Tests
 
-Spring transactions thường gắn với thread hiện hành. Mỗi worker cần transaction và Persistence Context riêng.
+Spring transactions are normally bound to the current thread. Each worker needs its own transaction and Persistence Context.
 
-### 12.1. Tránh transaction bao ngoài test
+### 12.1. Avoid Outer Test Transactions
 
-Spring TestContext có thể mở transaction cho test thread và rollback khi test kết thúc. Worker threads không tự tham gia transaction đó. Nếu fixture được tạo trong test transaction chưa commit, transaction khác có thể không nhìn thấy.
+Spring TestContext may open a transaction on the test thread and roll it back when the test ends. Worker threads do not automatically join that transaction. If fixtures were inserted in the uncommitted test transaction, other transactions may not see them.
 
-Một pattern dễ hiểu:
+A clean pattern:
 
-1. Tạo fixture và commit trước.
-2. Chạy workers, mỗi worker mở transaction riêng.
-3. Chờ workers hoàn tất.
-4. Mở EntityManager mới để verify.
-5. Cleanup fixture trong transaction riêng.
+1. Create and commit fixtures beforehand.
+2. Run workers, each opening its own transaction.
+3. Wait for workers to complete.
+4. Open a fresh EntityManager to verify.
+5. Clean up fixtures in a separate transaction.
 
-### 12.2. Không chia sẻ EntityManager giữa threads
+### 12.2. Never Share an EntityManager Across Threads
 
-Không viết:
+Do not write:
 
 ~~~java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -645,29 +645,29 @@ executor.submit(() -> em.find(Product.class, 42L));
 executor.submit(() -> em.find(Product.class, 42L));
 ~~~
 
-EntityManager/Hibernate Session không thread-safe. Mỗi task cần EntityManager riêng, transaction riêng và close đúng cách.
+EntityManager/Hibernate Session are not thread-safe. Each task needs its own EntityManager, its own transaction, and proper closing.
 
-### 12.3. Shared EntityManager proxy
+### 12.3. Shared EntityManager Proxy
 
-Một proxy inject qua `@PersistenceContext` có thể resolve target EntityManager gắn với transaction hiện hành trên thread khi Spring transaction manager được cấu hình đúng. Nhưng không truyền raw target EntityManager giữa threads. Với test phức tạp, tạo EntityManager trực tiếp từ EntityManagerFactory trong mỗi worker làm ownership rõ hơn.
+A proxy injected via `@PersistenceContext` resolves to the target EntityManager bound to the active transaction on the current thread when Spring's transaction manager is properly configured. Still, never pass a raw target EntityManager across threads. For complex tests, creating an EntityManager directly from `EntityManagerFactory` in each worker makes ownership explicit.
 
-## 13. Rollback và exception handling
+## 13. Rollback and Exception Handling
 
-Sau optimistic/pessimistic lock failure:
+After an optimistic/pessimistic lock failure:
 
-- Không tiếp tục dùng transaction như thể vẫn hợp lệ.
-- Rollback hoặc để transaction manager hoàn tất rollback.
-- Đóng Persistence Context hoặc clear theo lifecycle phù hợp.
-- Retry, nếu được phép, phải dùng transaction mới.
-- Đọc state mới trước khi tính lại command.
+- Never continue using the transaction as if still valid.
+- Roll back or let the transaction manager complete rollback.
+- Close the Persistence Context or clear per appropriate lifecycle.
+- Retries, if permitted, must start a fresh transaction.
+- Read fresh state before recomputing the command.
 
-`OptimisticLockException` thường dẫn tới rollback transaction. `PessimisticLockException` và `LockTimeoutException` có semantics khác nhau về phạm vi rollback theo JPA/database. Spring có thể dịch exception tại service boundary.
+`OptimisticLockException` normally triggers transaction rollback. `PessimisticLockException` and `LockTimeoutException` differ in rollback scope across JPA/databases. Spring may translate exceptions at service boundaries.
 
-Test ở JPA layer có thể assert exception JPA; test ở service layer có thể assert exception Spring đã translate. Đừng bắt mọi exception rồi coi là locking failure.
+Tests at the JPA layer can assert JPA exceptions; tests at the service layer can assert Spring-translated exceptions. Never catch any exception and assume it is a locking failure.
 
-## 14. Retry sau optimistic conflict
+## 14. Retrying After an Optimistic Conflict
 
-Một retry an toàn phải đọc state mới và tính lại command:
+A safe retry must read fresh state and recompute the command:
 
 ~~~text
 Attempt 1:
@@ -682,29 +682,29 @@ Attempt 2:
   Commit -> success or another conflict
 ~~~
 
-Không dùng lại snapshot/version cũ. Giới hạn số attempts và dùng backoff phù hợp. Retry chỉ an toàn khi command idempotent hoặc có operation ID/idempotency key.
+Never reuse the old snapshot/version. Cap retry attempts and use appropriate backoff. Retries are only safe when the command is idempotent or guarded by an operation ID/idempotency key.
 
-Với inventory decrement, retry phải kiểm lại quantity. Nếu không còn đủ, trả business rejection. Với gửi email, thanh toán hoặc phát message, dùng outbox/idempotency để ngăn side effects lặp.
+For inventory decrements, retries must re-verify quantity. If insufficient, return a business rejection. For sending emails, processing payments, or emitting messages, use outbox/idempotency to prevent duplicate side effects.
 
-## 15. Kiểm thử trên database thật
+## 15. Testing Against a Real Database
 
-H2 hữu ích cho test nhanh nhưng lock semantics, isolation, SQL dialect và deadlock behavior có thể khác PostgreSQL, MySQL, Oracle hoặc SQL Server.
+H2 is useful for fast tests, yet lock semantics, isolation, SQL dialects, and deadlock behavior can differ from PostgreSQL, MySQL, Oracle, or SQL Server.
 
-Với code concurrency-critical, ưu tiên integration tests trên DBMS production-equivalent, có thể dùng Testcontainers.
+For concurrency-critical code, prioritize integration tests on a production-equivalent DBMS, e.g., using Testcontainers.
 
-Cần khớp:
+Match:
 
 - Database version.
 - JDBC driver.
 - Hibernate dialect/version.
 - Transaction isolation.
 - Connection pool.
-- Schema, indexes và constraints.
+- Schema, indexes, and constraints.
 - Lock timeout configuration.
 - Database roles/permissions.
-- Cache provider nếu cache ảnh hưởng behavior.
+- Cache provider if caches affect behavior.
 
-Ví dụ cấu trúc JUnit 5:
+JUnit 5 structure example:
 
 ~~~java
 @Testcontainers
@@ -714,60 +714,60 @@ class InventoryConcurrencyIT {
     static PostgreSQLContainer<?> postgres =
             new PostgreSQLContainer<>("postgres:16");
 
-    // Tạo DataSource/EntityManagerFactory trỏ vào container.
-    // Mỗi worker mở EntityManager và transaction riêng.
+    // Create DataSource/EntityManagerFactory pointing to container.
+    // Each worker opens its own EntityManager and transaction.
 }
 ~~~
 
-### 15.1. Pool cần đủ connections
+### 15.1. Pool Needs Enough Connections
 
-Nếu test có hai transactions đồng thời, pool một connection có thể khiến transaction thứ hai chờ lấy connection trước khi cạnh tranh row lock. Khi đó test đo pool starvation thay vì database locking.
+If a test runs two concurrent transactions, a 1-connection pool forces the second transaction to wait for a connection before ever competing for the row lock. The test then measures pool starvation instead of database locking.
 
-Cấu hình test pool đủ cho tất cả concurrent transactions và connections phụ. Khi timeout, kiểm thread dump, pool metrics và database sessions.
+Size the test pool adequately for all concurrent transactions plus auxiliary connections. On timeouts, inspect thread dumps, pool metrics, and database sessions.
 
-### 15.2. Testcontainers không tự tạo concurrency
+### 15.2. Testcontainers Does Not Create Concurrency by Itself
 
-Testcontainers chỉ cung cấp database instance. Test vẫn phải mở nhiều physical connections/transactions và điều phối thời điểm thực sự cạnh tranh.
+Testcontainers only provides the database instance. The test itself must open multiple physical connections/transactions and coordinate timing to create real contention.
 
-## 16. Lock timeout, query timeout và transaction timeout
+## 16. Lock Timeout, Query Timeout, and Transaction Timeout
 
-| Timeout | Phạm vi |
+| Timeout | Scope |
 | --- | --- |
-| Lock timeout | Thời gian chờ lấy lock |
-| Query/statement timeout | Thời gian thực thi statement |
-| Transaction timeout | Thời gian cho transaction theo framework/configuration |
+| Lock timeout | Time spent waiting to acquire a lock |
+| Query/statement timeout | Time spent executing a statement |
+| Transaction timeout | Overall transaction time per framework/configuration |
 
-Query timeout không nhất thiết giống lock timeout. Transaction timeout của Spring cũng không luôn được gửi xuống database như cùng một setting.
+Query timeouts are not necessarily lock timeouts. Spring transaction timeouts are not always propagated down to the database as the same setting either.
 
-Một test tốt:
+A good test:
 
-1. Cấu hình timeout ở layer phù hợp.
-2. Giữ lock A bằng latch.
-3. Yêu cầu transaction B lấy cùng lock.
-4. Xác nhận exception và rollback theo DBMS.
-5. Xác nhận connection được trả pool và transaction sau vẫn hoạt động.
-6. Dùng bounded waits để test không treo.
+1. Configures timeout at the right layer.
+2. Holds lock A with a latch.
+3. Has transaction B request the same lock.
+4. Verifies exception and rollback per DBMS.
+5. Verifies connections return cleanly to the pool and subsequent transactions succeed.
+6. Uses bounded waits so the test never hangs.
 
-## 17. Những lỗi khiến test concurrency không đáng tin
+## 17. Mistakes That Make Concurrency Tests Unreliable
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| Dùng một EntityManager cho nhiều threads | Persistence Context không thread-safe | Mỗi worker một EntityManager |
-| Chỉ gọi hai service tuần tự | Không tạo race window | Transactions thật đồng thời |
-| Fixture chưa commit | Worker không thấy dữ liệu | Commit fixture trước |
-| Dùng `Thread.sleep()` để sắp lịch | Timing không xác định | CountDownLatch/CyclicBarrier |
-| Bắt mọi RuntimeException | Che lỗi SQL/connection/assertion | Kiểm cause chain và exception contract |
-| Chỉ assert exception | Không biết DB state cuối | Verify bằng context mới |
-| Chỉ test H2 | Behavior khác production | Test DBMS production-equivalent |
-| Pool chỉ có một connection | Worker chờ pool thay vì lock | Tăng pool capacity |
-| Không cleanup latch/threads | Test có thể treo | finally, shutdown và bounded Future.get |
-| Retry cùng detached entity | Version/state vẫn cũ | Transaction mới và load lại |
-| Test transaction rollback bao ngoài | Fixture không commit | Dùng transaction setup tường minh |
-| Không kiểm invariants nhiều rows | Bỏ sót write skew | Constraint/root lock/serializable tests |
+| Sharing one EntityManager across threads | Persistence Context is not thread-safe | One EntityManager per worker |
+| Calling two services sequentially | Creates no race window | Real concurrent transactions |
+| Uncommitted fixtures | Workers cannot see data | Commit fixtures first |
+| Using `Thread.sleep()` for scheduling | Non-deterministic timing | `CountDownLatch`/`CyclicBarrier` |
+| Catching any `RuntimeException` | Hides SQL/connection/assertion bugs | Check cause chain and exception contract |
+| Asserting only the exception | Unknown final DB state | Verify in a fresh context |
+| Testing only on H2 | Differs from production behavior | Test on production-equivalent DBMS |
+| Pool has only one connection | Worker waits on pool rather than lock | Increase pool capacity |
+| Missing latch/thread cleanup | Tests can hang | `finally`, shutdown, and bounded `Future.get` |
+| Retrying with same detached entity | Version/state remains stale | New transaction and reload |
+| Outer rollback test transaction | Fixtures never committed | Explicit setup transaction |
+| Ignoring multi-row invariants | Misses write skew | Constraint/root lock/serializable tests |
 
-## 18. Kiểm thử tenant scope cùng concurrency
+## 18. Testing Tenant Scope Alongside Concurrency
 
-Với shared-table tenancy, hai tenants có thể có cùng local SKU:
+With shared-table tenancy, two tenants can share the same local SKU:
 
 ~~~text
 inventory
@@ -776,7 +776,7 @@ alpha     | X-1 | 10        | 0
 beta      | X-1 | 20        | 0
 ~~~
 
-Mutation phải có tenant predicate:
+Mutations must include the tenant predicate:
 
 ~~~sql
 update inventory
@@ -787,130 +787,130 @@ where tenant_id = :tenantId
   and available >= :amount;
 ~~~
 
-Test alpha reserve 3 units rồi xác minh:
+Test alpha reserving 3 units and verify:
 
-- Alpha còn 7.
-- Beta vẫn 20.
-- Affected count của alpha là 1.
-- Transaction không giữ lock/EntityManager của tenant khác.
-- RLS/tenant context được thiết lập đúng nếu có.
+- Alpha has 7 left.
+- Beta still has 20.
+- Alpha's affected count is 1.
+- Transaction holds no locks/EntityManagers for the other tenant.
+- RLS/tenant context is properly set if applicable.
 
-Với database-per-tenant hoặc schema-per-tenant, test connection routing thay vì chỉ kiểm predicate.
+With database-per-tenant or schema-per-tenant, test connection routing rather than only predicates.
 
-## 19. Quan sát khi test concurrency thất bại
+## 19. Observability When Concurrency Tests Fail
 
-Thông tin hữu ích:
+Useful diagnostics:
 
-- SQL statements liên quan đến row.
-- Hibernate SQL/bind logs ở môi trường test có kiểm soát.
+- SQL statements targeting the row.
+- Hibernate SQL/bind logs in controlled test environments.
 - Transaction begin/commit/rollback timestamps.
 - Thread/task IDs.
-- Entity ID và version đã đọc.
-- Lock mode, timeout và isolation level.
-- Database lock/wait information.
+- Entity ID and version read.
+- Lock mode, timeout, and isolation level.
+- Database lock/wait views.
 - Connection pool active/idle/pending counts.
-- Exception class và cause chain.
-- Final row state sau khi workers kết thúc.
+- Exception class and cause chain.
+- Final row state after workers finish.
 
-Không log dữ liệu nhạy cảm hoặc mọi bind values ở production chỉ để debug lock. Dùng operation IDs và identifiers được phép ghi log.
+Do not log sensitive data or all bind values in production merely to debug locks. Log operation IDs and permitted identifiers.
 
-## 20. Checklist thiết kế test
+## 20. Test Design Checklist
 
-1. Có ít nhất hai transactions độc lập thật sự không?
-2. Mỗi transaction có EntityManager/Session riêng không?
-3. Fixture đã commit trước khi workers đọc chưa?
-4. Thời điểm đọc/lock có được đồng bộ bằng latch/barrier không?
-5. Latches và futures có timeout không?
-6. Optimistic test có xác nhận hai writers đọc cùng version không?
-7. Conflict được assert tại flush/commit boundary thích hợp không?
-8. Pessimistic test có xác minh lock được giữ đến transaction completion không?
-9. Lock timeout đã được kiểm trên DBMS mục tiêu chưa?
-10. Có test deadlock khi khóa nhiều rows không?
-11. Final state được verify bằng EntityManager mới không?
-12. Transaction lỗi có rollback sạch không?
-13. Retry có đọc lại state trong transaction mới không?
-14. Invariants nhiều rows/write skew đã được xét chưa?
-15. Bulk DML có test riêng về version/cache behavior không?
-16. Pool đủ connections cho concurrent transactions không?
-17. Tenant scope được kiểm nếu dùng shared tables không?
-18. Test chạy trên DBMS/driver gần production không?
-19. Có tránh Thread.sleep làm synchronization không?
-20. Logs đủ chẩn đoán mà không lộ dữ liệu nhạy cảm không?
+1. Are there at least two genuinely independent transactions?
+2. Does each transaction have its own EntityManager/Session?
+3. Did fixtures commit before workers read them?
+4. Is read/lock timing synchronized via latches/barriers?
+5. Do all latches and futures have timeouts?
+6. Do optimistic tests prove both writers read the same version?
+7. Are conflicts asserted at the proper flush/commit boundary?
+8. Do pessimistic tests prove locks are held until transaction completion?
+9. Are lock timeouts verified on the target DBMS?
+10. Are deadlocks tested when locking multiple rows?
+11. Is final state verified via a fresh EntityManager?
+12. Do failed transactions roll back cleanly?
+13. Do retries re-read state in a fresh transaction?
+14. Are multi-row invariants/write skew considered?
+15. Does bulk DML have dedicated version/cache behavior tests?
+16. Does the pool have enough connections for concurrent transactions?
+17. Is tenant scope checked when using shared tables?
+18. Do tests run on a production-like DBMS/driver?
+19. Is `Thread.sleep` avoided as synchronization?
+20. Are logs diagnostic without exposing sensitive data?
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1 — Optimistic conflict
+### Exercise 1 — Optimistic Conflict
 
-Product có price=100 và version=0. Hai EntityManagers đọc cùng row. A commit price=120 trước, B sau đó cố ghi 110. Mô tả version predicate và exception mong đợi.
+A Product has `price=100` and `version=0`. Two EntityManagers read the same row. A commits `price=120` first; B then attempts to write `110`. Describe the version predicate and expected exception.
 
-### Bài 2 — Lost update
+### Exercise 2 — Lost Update
 
-Viết test hai threads cùng increment DownloadCounter có `@Version`. Assertions nào chứng minh không mất increment?
+Write a test with two threads concurrently incrementing a `@Version`-annotated `DownloadCounter`. Which assertions prove no increment was lost?
 
-### Bài 3 — Flush hay commit?
+### Exercise 3 — Flush or Commit?
 
-Tại sao test chỉ gọi setter rồi assert exception ngay lập tức là sai? Optimistic exception có thể xuất hiện ở những điểm nào?
+Why is calling a setter and immediately asserting an exception wrong? At which points can optimistic exceptions surface?
 
-### Bài 4 — Detached merge
+### Exercise 4 — Detached Merge
 
-Hai detached copies cùng Product có cùng version. A merge và commit; B merge sau. Giải thích managed instance trả về từ merge và thời điểm conflict có thể xảy ra.
+Two detached copies of the same Product share the same version. A merges and commits; B merges afterward. Explain the managed instance returned by `merge` and when the conflict can occur.
 
-### Bài 5 — Pessimistic write
+### Exercise 5 — Pessimistic Write
 
-Hai transactions gọi `find(Product.class, id, PESSIMISTIC_WRITE)`. Điều gì xảy ra khi A giữ lock còn B yêu cầu cùng lock? Vì sao cần test DBMS thật?
+Two transactions call `find(Product.class, id, PESSIMISTIC_WRITE)`. What happens while A holds the lock and B requests the same lock? Why is testing on a real DBMS required?
 
-### Bài 6 — Lock timeout
+### Exercise 6 — Lock Timeout
 
-Thiết kế test A giữ lock, B dùng timeout ngắn. Những exception JPA/Spring nào có thể xuất hiện và vì sao class có thể khác giữa providers?
+Design a test where A holds a lock and B uses a short timeout. Which JPA/Spring exceptions can occur and why might classes differ across providers?
 
-### Bài 7 — Deadlock
+### Exercise 7 — Deadlock
 
-A khóa row 1 rồi row 2; B khóa row 2 rồi row 1. Thiết kế latch choreography và xác minh rollback.
+A locks row 1 then row 2; B locks row 2 then row 1. Design the latch choreography and verify rollback.
 
-### Bài 8 — Write skew
+### Exercise 8 — Write Skew
 
-Hai transactions cùng kiểm tra còn một chỗ rồi mỗi transaction insert một booking khác nhau. Vì sao version trên từng Booking có thể không đủ? Đề xuất constraint hoặc root lock.
+Two transactions both check that one slot remains and each inserts a separate booking. Why might per-Booking versions be insufficient? Propose a constraint or root lock.
 
-### Bài 9 — Spring test transaction
+### Exercise 9 — Spring Test Transaction
 
-Test method có `@Transactional` tạo fixture chưa commit, sau đó worker thread đọc. Vì sao worker có thể không thấy fixture? Sửa transaction setup.
+A `@Transactional` test method inserts an uncommitted fixture, then a worker thread reads. Why might the worker miss the fixture? Fix the transaction setup.
 
-### Bài 10 — Pool starvation
+### Exercise 10 — Pool Starvation
 
-Concurrency test chỉ có một connection. Vì sao nó có thể không kiểm tra row lock? Cần bao nhiêu connections cho hai writers?
+A concurrency test has only one connection. Why might it fail to test row locking? How many connections are needed for two writers?
 
-### Bài 11 — Retry
+### Exercise 11 — Retry
 
-Sau optimistic conflict, vì sao không nên retry cùng detached entity? Mô tả transaction mới đọc lại state và tính lại command.
+After an optimistic conflict, why should you not retry with the same detached entity? Describe a new transaction reading fresh state and recomputing the command.
 
-### Bài 12 — Bulk SQL
+### Exercise 12 — Bulk SQL
 
-Bulk UPDATE thay đổi entity có `@Version`. Viết SQL expected-version predicate và nêu assertions về affected count/version.
+A bulk UPDATE modifies a `@Version` entity. Write the expected-version SQL predicate and list assertions on affected count/version.
 
-### Bài 13 — Tenant concurrency
+### Exercise 13 — Tenant Concurrency
 
-Alpha và beta có cùng SKU. Alpha reserve inventory. Test phải xác minh gì để beta stock và locks không bị ảnh hưởng?
+Alpha and beta share a SKU. Alpha reserves inventory. What must the test verify to prove beta's stock and locks were unaffected?
 
-### Bài 14 — Isolation levels
+### Exercise 14 — Isolation Levels
 
-Phân biệt non-repeatable read, phantom và lost update. Nêu choreography hai transactions cho từng tình huống.
+Distinguish non-repeatable reads, phantoms, and lost updates. Sketch the two-transaction choreography for each scenario.
 
-### Bài 15 — Production parity
+### Exercise 15 — Production Parity
 
-Test H2 pass nhưng PostgreSQL production deadlock. Những khác biệt DBMS/driver/lock strategy nào cần đưa vào test environment?
+A test passes on H2 yet deadlocks on production PostgreSQL. Which DBMS/driver/lock-strategy differences should be brought into the test environment?
 
-**Gợi ý:** (1) version mismatch; (2) một commit và một conflict; (3) flush/commit mới chạy SQL; (4) merge trả managed instance; (5) B chờ hoặc timeout; (6) LockTimeoutException/PessimisticLockException tùy transaction rollback; (7) barrier sau mỗi lock; (8) root lock/constraint/serializable; (9) thread-bound test transaction chưa commit; (10) pool đủ connections; (11) state cũ; (12) expected version predicate; (13) tenant predicate và verify beta unchanged; (14) mô phỏng từng anomaly; (15) DBMS/driver thật.
+**Hints:** (1) version mismatch; (2) one commits and one conflicts; (3) SQL only runs at flush/commit; (4) merge returns a managed instance; (5) B waits or times out; (6) `LockTimeoutException`/`PessimisticLockException` depending on transaction rollback; (7) barriers after each lock; (8) root lock/constraint/serializable; (9) thread-bound test transaction uncommitted; (10) pool with enough connections; (11) stale state; (12) expected-version predicate; (13) tenant predicate and verifying beta unchanged; (14) simulate each anomaly; (15) real DBMS/driver.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): locking, versioning, transactions, persistence context và batching.
-- [Hibernate ORM 6.6 Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/): Session lock APIs, LockOptions và provider behavior.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): version attributes, optimistic/pessimistic lock modes, lock timeout và transaction semantics.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction propagation, rollback và TransactionTemplate.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): assertions, lifecycle và test execution.
-- [Java Concurrency Utilities](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html): ExecutorService, CountDownLatch, CyclicBarrier, Future và timeout coordination.
-- [Testcontainers Documentation](https://java.testcontainers.org/): integration tests với database thật trong container.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locks, deadlocks và lock conflicts.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): isolation levels và concurrent transaction behavior.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): locking, versioning, transactions, persistence context, and batching.
+- [Hibernate ORM 6.6 Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/): Session lock APIs, `LockOptions`, and provider behavior.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): version attributes, optimistic/pessimistic lock modes, lock timeouts, and transaction semantics.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction propagation, rollback, and `TransactionTemplate`.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): assertions, lifecycle, and test execution.
+- [Java Concurrency Utilities](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html): `ExecutorService`, `CountDownLatch`, `CyclicBarrier`, `Future`, and timeout coordination.
+- [Testcontainers Documentation](https://java.testcontainers.org/): integration tests with real databases in containers.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locks, deadlocks, and lock conflicts.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): isolation levels and concurrent transaction behavior.
 
-**Kết luận:** kiểm thử concurrency phải tái hiện nhiều transactions độc lập trên database thật. Với optimistic locking, dùng `@Version` và xác minh writer giữ version cũ nhận conflict tại flush/commit, sau đó kiểm state cuối bằng context mới. Với pessimistic locking, dùng `PESSIMISTIC_WRITE`/lock mode phù hợp, giữ transaction có kiểm soát và xác minh transaction cạnh tranh chờ hoặc timeout theo DBMS. Latches/barriers tạo thứ tự đọc và ghi; bounded timeouts ngăn test treo. Ngoài exception, luôn kiểm rollback, version, dữ liệu cuối, invariants nhiều rows, tenant scope và retry behavior. Không chia sẻ EntityManager giữa threads, không dùng Thread.sleep để đồng bộ và không coi H2 là bằng chứng thay thế DBMS production.
+**Conclusion:** concurrency tests must reproduce multiple independent transactions against a real database. For optimistic locking, use `@Version` and confirm stale writers receive conflicts at flush/commit, then verify final state in a fresh context. For pessimistic locking, use `PESSIMISTIC_WRITE`/matching lock modes, hold transactions under controlled coordination, and confirm competing transactions wait or time out per DBMS. Latches/barriers control read and write ordering; bounded timeouts prevent hanging tests. Beyond exceptions, always check rollbacks, versions, final data, multi-row invariants, tenant scope, and retry behavior. Never share an EntityManager across threads, never use `Thread.sleep` to synchronize, and never treat H2 as a substitute for the production DBMS.

@@ -1,135 +1,135 @@
-# ValidatingAdmissionPolicy, CEL và điều kiện phiên bản hỗ trợ
+# ValidatingAdmissionPolicy, CEL, and Version Support Prerequisites
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Kubernetes, kiểm tra manifest trước khi triển khai không chỉ là bảo đảm YAML đúng cú pháp. Một đối tượng có thể hợp lệ với API schema nhưng vẫn vi phạm chính sách của tổ chức: Deployment yêu cầu quá nhiều replicas, Pod thiếu nhãn chủ sở hữu, workload dùng image không được phê duyệt hoặc một thay đổi vô tình phá ranh giới giữa các môi trường. Kubernetes có **admission control** để đánh giá những yêu cầu này **trước khi trạng thái được lưu vào API server**.
+In Kubernetes, checking manifests before deployment is not merely ensuring valid YAML syntax. An object can pass API schema checks yet still violate organizational policies: a Deployment requests too many replicas, a Pod lacks an owner label, a workload pulls an unapproved image, or a change accidentally breaches environment boundaries. Kubernetes provides **admission control** to evaluate these requirements **before state is persisted in the API server**.
 
-**ValidatingAdmissionPolicy (VAP)** cho phép định nghĩa những quy tắc xác thực theo ngôn ngữ **Common Expression Language (CEL)**, sau đó dùng **ValidatingAdmissionPolicyBinding** để chọn phạm vi áp dụng và hành động khi vi phạm. Điểm mạnh của VAP là quy tắc khai báo, chạy trong cơ chế admission của API server và **không cần triển khai một validating webhook server riêng** cho những điều kiện có thể diễn đạt bằng CEL. Nhưng nó không thay toàn bộ cơ chế authorization, Pod Security Admission, validating webhook hay reconciliation; phiên bản Kubernetes, admission plugin và quyền quản trị phải phù hợp.
+**ValidatingAdmissionPolicy (VAP)** allows defining validation rules in **Common Expression Language (CEL)**, then using **ValidatingAdmissionPolicyBinding** to select the scope and enforcement actions on violations. VAP's strength is that rules are declarative, execute within the API server's admission mechanism, and **do not require deploying a separate validating webhook server** for conditions expressible in CEL. However, it does not replace all authorization, Pod Security Admission, validating webhooks, or reconciliation; Kubernetes version, admission plugins, and governance permissions must align.
 
-Bài thuộc chương **Admission và chính sách** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, tiếp nối Pod, Deployment, Service, RBAC, storage, scheduling và autoscaling. Mục tiêu cuối cùng là viết, thử, quan sát và triển khai policy một cách an toàn theo nguyên tắc **trạng thái mong muốn, phạm vi tối thiểu, có thể kiểm chứng và có đường rollback**.
+This lesson belongs to the **Admission and Policies** chapter of the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, building on Pods, Deployments, Services, RBAC, storage, scheduling, and autoscaling. The ultimate goal is to write, test, observe, and roll out policies safely according to **desired state, least privilege, verifiability, and rollback readiness**.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Mô tả vị trí của VAP trong luồng xử lý một yêu cầu đến Kubernetes API server, đặc biệt sau authentication/authorization và các bước mutation cần thiết.
-2. Phân biệt `ValidatingAdmissionPolicy` với `ValidatingAdmissionPolicyBinding`, `ValidatingWebhookConfiguration`, Pod Security Admission (PSA), RBAC và CEL trong CRD schema.
-3. Viết biểu thức CEL trả về boolean với `object`, `oldObject`, `request`, `namespaceObject`, `params` và `variables` khi ngữ cảnh hỗ trợ.
-4. Dùng `matchConstraints`, `matchResources`, `matchConditions`, selectors và resource rules để khống chế chính xác policy đánh giá đối tượng nào.
-5. Giải thích khác biệt giữa **validation false**, **lỗi đánh giá CEL**, `failurePolicy`, `validationActions` (`Deny`, `Warn`, `Audit`) và tham số tùy chọn.
-6. Kiểm tra **điều kiện phiên bản hỗ trợ**: feature VAP trải qua alpha, beta, stable; phiên bản API `admissionregistration.k8s.io/v1` phải được API server phục vụ và admission plugin phải có hiệu lực.
-7. Triển khai lab trên cluster kind riêng với VAP giới hạn Deployment replicas **chỉ trong namespace có nhãn chỉ định**, thử manifest hợp lệ và không hợp lệ bằng `--dry-run=server`.
-8. Phân tích những rủi ro: policies cluster-scoped áp nhầm phạm vi, selector có thể bị người dùng thay đổi, lỗi `oldObject` trên CREATE, `deployments/scale` không được match, CEL evaluation cost, và tác động lên controller/HPA/GitOps.
-9. Quan sát admission errors, warnings, audit/Events và trạng thái policy; xây runbook rollout **Audit/Warn → Deny** có review/rollback thay vì chặn toàn cluster ngay.
-10. Làm các bài tập phân tích phiên bản, rule matching, bảo mật và tình huống vận hành thực tế.
+1. Describe VAP's position in a Kubernetes API server request flow, specifically after authentication/authorization and necessary mutation steps.
+2. Distinguish `ValidatingAdmissionPolicy` from `ValidatingAdmissionPolicyBinding`, `ValidatingWebhookConfiguration`, Pod Security Admission (PSA), RBAC, and CEL in CRD schemas.
+3. Write boolean-returning CEL expressions using `object`, `oldObject`, `request`, `namespaceObject`, `params`, and `variables` when supported by the context.
+4. Use `matchConstraints`, `matchResources`, `matchConditions`, selectors, and resource rules to precisely constrain which objects a policy evaluates.
+5. Explain the differences between **validation false**, **CEL evaluation errors**, `failurePolicy`, `validationActions` (`Deny`, `Warn`, `Audit`), and optional parameters.
+6. Verify **version support prerequisites**: the VAP feature progressed through alpha, beta, and stable; the `admissionregistration.k8s.io/v1` API version must be served by the API server and the admission plugin must be active.
+7. Deploy a lab on a private kind cluster with a VAP limiting Deployment replicas **only in a designated labeled namespace**, testing valid and invalid manifests with `--dry-run=server`.
+8. Analyze risks: cluster-scoped policies mis-scoped, user-mutable selectors, `oldObject` errors on CREATE, `deployments/scale` not matched, CEL evaluation cost, and impact on controllers/HPA/GitOps.
+9. Observe admission errors, warnings, audit/Events, and policy status; build an **Audit/Warn → Deny** rollout runbook with review/rollback instead of blocking the entire cluster immediately.
+10. Complete exercises analyzing version support, rule matching, security, and real-world operational scenarios.
 
-**Giới hạn thực hành:** VAP và VAP Binding là **resource cấp cluster**; dù policy được cấu hình chỉ tác động tới một namespace trong lab, việc tạo/xóa resource vẫn cần quyền cluster-scoped. Chỉ làm lab trên cluster kind **thuộc riêng bạn**, không áp policy demo vào cluster production/chia sẻ. Không chỉnh admission plugins, API server flags hoặc cluster-wide policy đang phục vụ người khác để làm bài.
+**Practice Boundaries:** VAP and VAP Binding are **cluster-level resources**; even when configured to affect only a single lab namespace, creating/deleting them requires cluster-scoped permissions. Perform the lab only on a kind cluster **dedicated to you**; never apply demo policies to production/shared clusters. Do not modify admission plugins, API server flags, or cluster-wide policies serving others to complete this lesson.
 
-## 1. Admission control nằm ở đâu trong API request?
+## 1. Where Does Admission Control Sit in an API Request?
 
-### 1.1. Từ kubectl tới tài nguyên đã lưu
+### 1.1. From kubectl to Persisted Resource
 
-Hãy xét thao tác:
+Consider the operation:
 
 ```bash
 kubectl apply -f deployment.yaml
 ```
 
-Ở mức khái niệm, API server xử lý:
+Conceptually, the API server processes:
 
 ```mermaid
 flowchart TD
     A["Client: kubectl / controller / GitOps"] --> B["Authentication"]
-    B --> C["Authorization: RBAC và cơ chế khác"]
-    C --> D["Decode, defaulting, API validation,<br/>conversion và admission processing"]
-    D --> M["Mutating admission<br/>có thể sửa object"]
-    M --> V["Validating admission<br/>VAP / webhooks / PSA theo cấu hình"]
-    V --> X{"Được phép?"}
-    X -->|"Không"| E["API error: không persist request"]
-    X -->|"Có"| S["Persist vào storage của API server"]
+    B --> C["Authorization: RBAC and other mechanisms"]
+    C --> D["Decode, defaulting, API validation,<br/>conversion, and admission processing"]
+    D --> M["Mutating admission<br/>may modify object"]
+    M --> V["Validating admission<br/>VAP / webhooks / PSA per config"]
+    V --> X{"Allowed?"}
+    X -->|"No"| E["API error: request not persisted"]
+    X -->|"Yes"| S["Persist to API server storage"]
     S --> R["Controllers reconcile desired state"]
 ```
 
-Sơ đồ biểu diễn **các vai trò chính**, không cam kết thứ tự tuyệt đối giữa mọi plugin, mọi bước conversion/defaulting và mọi webhook trong từng phiên bản. Điều quan trọng đối với VAP là: policy đánh giá **yêu cầu admission** với đối tượng được cung cấp trong ngữ cảnh tương ứng, sau các mutation có liên quan, trước khi request được chấp thuận để lưu.
+The diagram depicts **main roles**, without promising absolute ordering across every plugin, conversion/defaulting step, and webhook in every version. What matters for VAP is that the policy evaluates the **admission request** against the object provided in that context, after relevant mutations and before the request is approved for storage.
 
-### 1.2. Ba câu hỏi không được trộn
+### 1.2. Three Questions Never to Mix Up
 
-| Câu hỏi | Hệ thống thường phụ trách | Ví dụ |
+| Question | System Typically Responsible | Example |
 |---|---|---|
-| **Ai được gửi yêu cầu?** | Authentication | User, ServiceAccount, OIDC identity |
-| **Ai có quyền thực hiện động tác này?** | Authorization: RBAC và cơ chế khác | Có quyền `create deployments`? |
-| **Đối tượng mới có thỏa chính sách?** | Admission: VAP/PSA/webhook… | Deployment có quá 3 replicas không? |
+| **Who is sending the request?** | Authentication | User, ServiceAccount, OIDC identity |
+| **Who has permission to perform this action?** | Authorization: RBAC and other mechanisms | Allowed to `create deployments`? |
+| **Does the new object satisfy policy?** | Admission: VAP/PSA/webhook… | Does the Deployment exceed 3 replicas? |
 
-Ví dụ một developer có RBAC `create deployments` nhưng policy giới hạn tối đa 3 replicas: API server có thể **cho phép về RBAC nhưng từ chối về admission** khi manifest yêu cầu 6 replicas.
+For example, a developer has RBAC `create deployments` while a policy caps replicas at 3: the API server may **allow via RBAC yet reject via admission** when a manifest requests 6 replicas.
 
-**VAP không cấp quyền RBAC.** Nếu một người không có quyền tạo Deployment, tạo VAP `expression: "true"` không giúp họ vượt authorization.
+**VAP does not grant RBAC permissions.** If someone lacks permission to create Deployments, creating a VAP with `expression: "true"` will not let them bypass authorization.
 
-### 1.3. Admission khác reconciliation
+### 1.3. Admission Differs from Reconciliation
 
-VAP được đánh giá khi có **yêu cầu API phù hợp với rules**, như CREATE hoặc UPDATE. Nó không chạy như controller định kỳ duyệt toàn bộ object cũ rồi tự sửa những Deployment đã tồn tại. Vì vậy:
+VAP is evaluated when an **API request matching its rules** arrives, such as CREATE or UPDATE. It does not run as a periodic controller scanning all old objects and automatically fixing existing Deployments. Thus:
 
-- Policy mới không tự sửa các Pod/Deployments đã được lưu trước đây.
-- Workload có thể tồn tại với spec không tuân chính sách mới cho tới lần UPDATE phù hợp.
-- Một request chỉ sửa status, scale subresource hoặc namespace khác có thể **không match** rules của policy.
-- Một controller (HPA, operator, GitOps) cũng là API client; nếu request của controller match rule thì có thể bị policy chặn.
+- New policies do not automatically fix previously stored Pods/Deployments.
+- A workload can exist with a spec violating a new policy until a matching UPDATE occurs.
+- A request touching only status, scale subresource, or another namespace may **not match** the policy rules.
+- Controllers (HPA, operators, GitOps) are also API clients; if a controller's request matches a rule, it can be blocked by the policy.
 
-VAP là **điểm kiểm tra tại admission**, không phải một replacement controller để liên tục điều hòa spec đã vi phạm.
+VAP is a **checkpoint at admission**, not a replacement controller continuously reconciling non-compliant specs.
 
-### 1.4. Validating khác mutating
+### 1.4. Validating Differs from Mutating
 
-**ValidatingAdmissionPolicy không sửa object.** CEL expression trả boolean cho validation, chọn có/không/cảnh báo/audit dựa trên binding.
+**ValidatingAdmissionPolicy does not modify objects.** CEL expressions return booleans for validation, choosing deny/warn/audit based on the binding.
 
-Nếu muốn **thêm nhãn mặc định** hoặc **thay đổi spec** trước khi lưu, cần cơ chế mutation tương ứng (ví dụ built-in defaulting hoặc mutating admission phù hợp với nền tảng/version). Không thể dùng VAP để đặt:
+If you want to **add default labels** or **alter specs** prior to storage, you need an appropriate mutation mechanism (such as built-in defaulting or platform/version-supported mutating admission). You cannot use VAP to assign:
 
 ```text
 object.metadata.labels["owner"] = "platform"
 ```
 
-CEL trong VAP có chủ đích **không cho side effects/mutation** kiểu trên; kiểm tra có nhãn và *từ chối nếu thiếu* là thiết kế phù hợp hơn.
+CEL in VAP intentionally **disallows side effects/mutations** like that; checking whether a label exists and *rejecting if missing* is the intended design.
 
-## 2. ValidatingAdmissionPolicy khác webhook ở điểm nào?
+## 2. How Does ValidatingAdmissionPolicy Differ from Webhooks?
 
-### 2.1. Kiến trúc hai resource
+### 2.1. Two-Resource Architecture
 
-VAP dùng ít nhất hai object:
+VAP uses at least two objects:
 
 ```text
 ValidatingAdmissionPolicy  [cluster-scoped]
-    ├── matchConstraints: những API requests có thể áp dụng
-    ├── validations: biểu thức CEL / message
-    ├── matchConditions: điều kiện lọc bổ sung (nếu dùng)
-    ├── variables: khai báo biến trung gian (nếu dùng)
-    ├── paramKind: tham số hóa (nếu dùng)
-    └── failurePolicy: cách xử lý lỗi đánh giá
+    ├── matchConstraints: which API requests may apply
+    ├── validations: CEL expressions / messages
+    ├── matchConditions: extra filtering conditions (if used)
+    ├── variables: intermediate variable declarations (if used)
+    ├── paramKind: parameterization (if used)
+    └── failurePolicy: how to handle evaluation errors
 
 ValidatingAdmissionPolicyBinding  [cluster-scoped]
-    ├── policyName: tham chiếu policy
-    ├── matchResources: giới hạn đối tượng/namespace áp dụng
+    ├── policyName: references the policy
+    ├── matchResources: limits target objects/namespaces
     ├── validationActions: Deny / Warn / Audit
-    └── paramRef: tài nguyên cấu hình tham số (nếu policy dùng)
+    └── paramRef: parameter configuration resource (if policy uses params)
 
-Yêu cầu API → phải match policy và binding → đánh giá CEL → action
+API Request → must match policy and binding → evaluate CEL → action
 ```
 
-**Policy định nghĩa quy tắc; Binding kích hoạt quy tắc ở một phạm vi**. Một policy không có binding tương ứng thường **không được áp dụng để từ chối yêu cầu**. Một policy có thể có nhiều binding khác nhau cho nhiều môi trường với actions khác nhau, nhưng phải quản lý overlap/cost và tính nhất quán.
+**Policy defines the rule; Binding activates the rule over a scope.** A policy without a matching binding typically **is not applied to reject requests**. One policy can have multiple bindings for different environments with different actions, though overlaps/costs and consistency must be managed.
 
-### 2.2. VAP so với ValidatingWebhookConfiguration
+### 2.2. VAP vs. ValidatingWebhookConfiguration
 
-| Tiêu chí | VAP + CEL | Validating webhook |
+| Criterion | VAP + CEL | Validating Webhook |
 |---|---|---|
-| Nơi chạy logic | API server admission CEL evaluation | HTTP(S) service nhận AdmissionReview |
-| Triển khai server riêng | Không cần cho logic CEL | Có, cần server/cert/network/HA |
-| Ngôn ngữ | CEL có giới hạn, typed context | Code tùy chọn theo webhook implementation |
-| Thay đổi object | Không, validation | Validating webhook cũng không mutate |
-| Tra cứu external systems | Không gọi API/service tùy ý từ expression | Webhook service có thể truy cập ngoài theo thiết kế và quyền |
-| Availability | Dựa vào API server, CEL và policies | Thêm dependency webhook network/endpoint/TLS |
-| Tác động hiệu năng | Giới hạn bởi CEL evaluation budget | Tính cả HTTP latency, timeout, dependency |
-| Logic phức tạp | Thích hợp kiểm tra khai báo, rule theo object/context | Phù hợp khi cần logic không diễn đạt được an toàn bằng CEL |
+| Where logic runs | API server admission CEL evaluation | HTTP(S) service receiving `AdmissionReview` |
+| Separate server needed | Not needed for CEL logic | Yes, needs server/cert/network/HA |
+| Language | Constrained CEL, typed context | Arbitrary code per webhook implementation |
+| Modifies object | No, validation only | Validating webhooks do not mutate either |
+| External system lookups | Cannot call arbitrary APIs/services from expressions | Webhook service can call external systems per design/permissions |
+| Availability | Depends on API server, CEL, and policies | Adds webhook network/endpoint/TLS dependencies |
+| Performance impact | Bounded by CEL evaluation budget | Includes HTTP latency, timeouts, dependencies |
+| Complex logic | Best for declarative checks on object/context | Fits logic unexpressible safely in CEL |
 | Rollout | Policy/Binding/actions/scoping | Webhook config + service + cert + versions |
 
-Không có lựa chọn “luôn tốt nhất”. VAP thường phù hợp **quy tắc thuần kiểm tra, không side effects, không cần external data**. Webhook vẫn cần thiết khi điều kiện vượt khả năng CEL hoặc cần tích hợp hệ thống khác, nhưng tăng độ phức tạp vận hành.
+Neither is "always best". VAP suits **pure inspection rules without side effects or external data**. Webhooks remain necessary when conditions exceed CEL or need external integration, at the cost of higher operational complexity.
 
-### 2.3. VAP so với CEL trong CustomResourceDefinition
+### 2.3. VAP vs. CEL in CustomResourceDefinitions
 
-Kubernetes CRDs có thể dùng:
+Kubernetes CRDs can use:
 
 ```yaml
 x-kubernetes-validations:
@@ -137,65 +137,65 @@ x-kubernetes-validations:
     message: "minReplicas must not exceed maxReplicas"
 ```
 
-Đây là **CEL schema validation của một CRD**, chủ yếu ràng buộc cấu trúc/giá trị của custom resources theo schema tương ứng.
+This is **CEL schema validation on a CRD**, primarily constraining the structure/values of custom resources according to their schema.
 
-**VAP** là resource admission chung, có thể nhắm đến nhiều loại đối tượng API (Deployment, Pod, Secret, ConfigMap hoặc CRDs) qua match rules. Nó dùng `object/oldObject/request/params` theo admission context, không dùng nguyên mô hình `self` của CRD schema rule.
+**VAP** is a general admission resource capable of targeting many API object types (Deployments, Pods, Secrets, ConfigMaps, or CRDs) via match rules. It uses `object`/`oldObject`/`request`/`params` in admission context, not the CRD schema rule's `self` model.
 
-Đừng sao chép nguyên biểu thức `self.spec.foo` từ CRD validation sang VAP mà không đổi kiểu biến/ngữ cảnh. Ngược lại, VAP không thay schema/API validation bắt buộc của CRD.
+Do not copy `self.spec.foo` verbatim from CRD validation into VAP without adapting variable types/context. Conversely, VAP does not replace mandatory CRD schema/API validation.
 
-### 2.4. VAP so với Pod Security Admission
+### 2.4. VAP vs. Pod Security Admission
 
-PSA áp các Pod Security Standards như Baseline/Restricted qua namespace policy và admission plugin. Nó đặc biệt phù hợp ràng buộc mức bảo mật Pod theo những chuẩn dựng sẵn.
+PSA enforces Pod Security Standards like Baseline/Restricted through namespace policies and a built-in admission plugin. It is specifically tailored to constrain Pod security levels using pre-built standards.
 
-VAP cho phép tạo **policy riêng theo nghiệp vụ**, ví dụ yêu cầu Deployment ở namespace được chỉ định có không quá ba replicas hoặc có nhãn vận hành.
+VAP lets you author **custom organizational policies**, such as requiring Deployments in designated namespaces to have at most three replicas or carry operational labels.
 
-**Không dùng VAP viết lại toàn bộ PSA Restricted một cách tùy tiện**. Cách kiểm soát các field Pod khác nhau theo OS/version và các trường hợp init/ephemeral containers rất phức tạp; tận dụng PSA cho baseline, dùng VAP bổ sung nếu thật sự cần.
+**Do not arbitrarily rewrite all of PSA Restricted in VAP.** Handling Pod fields across OSes/versions plus init/ephemeral containers is complex; leverage PSA for the baseline and use VAP to supplement only where genuinely needed.
 
-### 2.5. VAP so với policy engine của bên thứ ba
+### 2.5. VAP vs. Third-Party Policy Engines
 
-Kyverno, OPA Gatekeeper hoặc những công cụ tương đương có thể cung cấp thư viện policies, reporting, mutation, audit, supply-chain checks và quy trình quản trị riêng. VAP là tính năng API server native, **không đòi phải cài policy engine để evaluate biểu thức CEL hỗ trợ**.
+Kyverno, OPA Gatekeeper, or similar tools can provide policy libraries, reporting, mutation, auditing, supply-chain checks, and governance workflows. VAP is an API-server-native feature that **does not require installing a policy engine to evaluate supported CEL expressions**.
 
-Nếu cluster đã có policy engine khác, cần định nghĩa trách nhiệm:
+If the cluster already runs another policy engine, define clear responsibilities:
 
-- Ai enforce chính sách nào?
-- Có validation trùng lặp hoặc thông báo lỗi mâu thuẫn không?
-- Có mutating webhook thay đổi object trước khi VAP kiểm tra không?
-- Controller nào quản lý GitOps/revision của policies?
-- Làm sao thử không khóa deployment pipeline khi thay đổi policy?
+- Who enforces which policies?
+- Are there duplicate validations or conflicting error messages?
+- Do mutating webhooks alter objects before VAP inspects them?
+- Which controller manages GitOps/policy revisions?
+- How do you test without locking deployment pipelines on policy changes?
 
-**Không tự cài thêm policy engine** chỉ để thử một CEL expression trong lab.
+**Do not install another policy engine yourself** just to test a CEL expression in a lab.
 
-## 3. Điều kiện phiên bản hỗ trợ: không bỏ qua preflight
+## 3. Version Support Prerequisites: Never Skip Preflight
 
-### 3.1. Lịch sử tính năng
+### 3.1. Feature History
 
-Các mốc phát triển chính:
+Key milestones:
 
-| Giai đoạn Kubernetes | Tình trạng VAP | Ý nghĩa cho người viết manifest |
+| Kubernetes Release | VAP Status | Meaning for Manifest Authors |
 |---|---|---|
-| **v1.26** | Alpha, sau feature gate/admission configuration tương ứng | API/cú pháp/semantics thử nghiệm, không coi như stable |
-| **v1.28** | Beta, feature được bật mặc định theo tài liệu release tương ứng | Kiểm tra version API beta và plugin thực tế |
-| **v1.30** | **Stable/GA** | VAP và Binding dùng `admissionregistration.k8s.io/v1` |
-| **Sau v1.30** | Chức năng stable, nhưng các tính năng nhỏ và policies còn có thay đổi | Kiểm tra API discovery, schema và release notes của cluster |
+| **v1.26** | Alpha, behind feature gate/corresponding admission config | Experimental API/syntax/semantics, not considered stable |
+| **v1.28** | Beta, feature enabled by default per release docs | Check beta API version and actual active plugin |
+| **v1.30** | **Stable/GA** | VAP and Binding use `admissionregistration.k8s.io/v1` |
+| **Post-v1.30** | Feature stable, though minor capabilities and policies still evolve | Check cluster API discovery, schema, and release notes |
 
-Các mốc trên là **lịch sử tính năng**, không phải cam kết rằng một cluster chạy đúng release đó **chắc chắn đã bật plugin** hoặc có mọi option. Cloud managed distribution có thể có cấu hình/availability riêng; không suy từ `kubectl` client version.
+These milestones are **feature history**, not a guarantee that any cluster running that release **definitely has the plugin enabled** or every option available. Cloud managed distributions may have distinct configurations/availability; never infer support from `kubectl` client version alone.
 
-### 3.2. Bộ điều kiện phải đạt
+### 3.2. Prerequisites That Must Be Met
 
-Để dùng ví dụ `admissionregistration.k8s.io/v1` trong bài:
+To use the `admissionregistration.k8s.io/v1` examples in this lesson:
 
-1. **API server** chạy release hỗ trợ VAP v1 (thông thường Kubernetes v1.30 trở lên).
-2. API discovery có các resource `validatingadmissionpolicies` và `validatingadmissionpolicybindings` trong đúng group/version.
-3. **ValidatingAdmissionPolicy admission plugin** và những thành phần liên quan có hiệu lực theo cấu hình cluster.
-4. Người thao tác có **RBAC cluster-scoped** phù hợp để tạo Policy/Binding, và quyền đối tượng thử nghiệm trong namespace.
-5. CEL expression/resource rules hợp schema của bản API server.
-6. Namespace/Binding match đúng request cần bảo vệ và không mở rộng ngoài phạm vi phê duyệt.
+1. **API server** runs a release supporting VAP v1 (typically Kubernetes v1.30+).
+2. API discovery serves `validatingadmissionpolicies` and `validatingadmissionpolicybindings` in the exact group/version.
+3. The **ValidatingAdmissionPolicy admission plugin** and related components are enabled in cluster configuration.
+4. The operator holds appropriate **cluster-scoped RBAC** to create Policies/Bindings, plus permissions on test objects in the target namespace.
+5. CEL expressions/resource rules match the API server's schema.
+6. Namespace/Binding matches only the intended requests and does not expand beyond approved scope.
 
-Một câu hỏi “có dùng được VAP không?” **không thể trả lời chỉ bằng kết quả `kubectl version --client`**.
+The question "can we use VAP?" **cannot be answered solely from `kubectl version --client`**.
 
-### 3.3. Lệnh kiểm tra server và discovery
+### 3.3. Server and Discovery Inspection Commands
 
-Chỉ đọc:
+Read-only:
 
 ```bash
 kubectl config get-contexts
@@ -215,35 +215,35 @@ kubectl --context <APPROVED_CONTEXT> \
   explain validatingadmissionpolicy.spec
 ```
 
-Đọc resource/API group/version và phần schema. Với `kubectl explain`, nếu client/server version có mismatch hoặc CRDs/API unavailable, kết quả có thể khác; so với raw API discovery/version từ server là quan trọng.
+Inspect resource/API group/version and schema fields. For `kubectl explain`, if client/server versions mismatch or CRDs/APIs are unavailable, results may vary; comparing against raw server API discovery/version is vital.
 
-**Không dùng quyền cluster-admin thường trực để “kiểm tra”**. Nếu RBAC cấm xem Policies/Bindings, yêu cầu platform team cung cấp thông tin hoặc cluster lab riêng.
+**Do not use permanent `cluster-admin` privileges just to "check"**. If RBAC forbids viewing Policies/Bindings, ask the platform team for details or a dedicated lab cluster.
 
-### 3.4. Phân biệt API object tồn tại với plugin đang thực thi
+### 3.4. Distinguish API Object Existence from Active Plugin Execution
 
-Có trường hợp API resource được phục vụ nhưng admission plugin hoặc cấu hình phân phối không xử lý requests như mong đợi. Vì vậy:
+Sometimes the API resource is served, yet the admission plugin or distribution setup does not process requests as expected. Therefore:
 
-- `kubectl api-resources` xác nhận khả năng **gọi loại object**.
-- Tạo Policy+Binding cho một namespace lab xác nhận **manifest được chấp nhận**.
-- Gửi request **chủ đích vi phạm** bằng `--dry-run=server` xác nhận **thực sự được evaluate/deny**.
+- `kubectl api-resources` confirms ability to **query the object type**.
+- Creating Policy+Binding for a lab namespace confirms **manifests are accepted**.
+- Sending an **intentionally violating** request with `--dry-run=server` confirms it is **actually evaluated/denied**.
 
-Một dry-run được **chấp nhận** khi lẽ ra phải bị Deny là tín hiệu cần điều tra: plugin, binding selector, rules, CEL logic, propagation hoặc exemptions. Không tuyên bố policy đã bảo vệ production chỉ vì Binding tồn tại.
+A dry-run being **accepted** when it ought to be Denied signals investigation: plugin status, binding selector, rules, CEL logic, propagation, or exemptions. Do not claim a policy protects production merely because a Binding exists.
 
-### 3.5. Không sửa API server flags để thỏa lab
+### 3.5. Do Not Modify API Server Flags for Lab Compliance
 
-Nếu cluster cũ không hỗ trợ, giải pháp đúng là:
+If an older cluster lacks support, the proper solution is:
 
-- Dùng một cluster lab/phiên bản phù hợp.
-- Hoặc dùng cơ chế admission hiện có đã được platform phê duyệt.
-- Hoặc lên kế hoạch nâng cấp control plane theo quy trình riêng.
+- Use a suitable lab cluster/version.
+- Or use existing platform-approved admission mechanisms.
+- Or plan a control plane upgrade through proper change processes.
 
-**Không tự thay `--enable-admission-plugins`, `--feature-gates`, restart kube-apiserver hay sửa manifests control plane trên production**. Admission là thành phần có ảnh hưởng diện rộng tới mọi namespace.
+**Never alter `--enable-admission-plugins`, `--feature-gates`, restart `kube-apiserver`, or edit control plane manifests in production yourself.** Admission affects every namespace broadly.
 
-## 4. Cấu trúc ValidatingAdmissionPolicy và Binding
+## 4. Structure of ValidatingAdmissionPolicy and Binding
 
-### 4.1. Ví dụ tối thiểu: giới hạn Deployment replicas
+### 4.1. Minimal Example: Limiting Deployment Replicas
 
-Một policy có thể yêu cầu Deployment **không vượt quá 3 replicas khi được tạo/cập nhật qua resource `deployments`**:
+A policy can require Deployments **not to exceed 3 replicas when created/updated via the `deployments` resource**:
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -264,18 +264,18 @@ spec:
       message: "Deployment must not request more than three replicas"
 ```
 
-**Điểm quan trọng:**
+**Key points:**
 
-- `apiVersion` là API của VAP object (stable/v1), **không phải** API của resource Deployment được kiểm tra.
-- `matchConstraints.resourceRules` chọn nhóm API `apps/v1`, resource `deployments`, operations CREATE/UPDATE, namespaced.
-- `validations[].expression` là CEL boolean; nếu biểu thức trả `false` thì validation không đạt.
-- `!has(object.spec.replicas)` tránh truy cập trường replicas không có trong object trước khi so sánh. Kubernetes có defaulting cho Deployment replicas nhưng không nên dựa tuyệt đối vào một field tùy chọn khi expression được tái sử dụng.
-- `failurePolicy: Fail` xử lý lỗi đánh giá/khởi tạo policy theo ngữ cảnh; **không có nghĩa chỉ cần policy tồn tại là mọi request bị Deny**.
-- Chính sách này **chưa có Binding**, nên chưa được áp thực tế cho namespace nào.
+- `apiVersion` is the VAP object's API (stable/v1), **not** the Deployment resource's API.
+- `matchConstraints.resourceRules` targets API group `apps/v1`, resource `deployments`, operations CREATE/UPDATE, namespaced.
+- `validations[].expression` is a boolean CEL expression; if it evaluates to `false`, validation fails.
+- `!has(object.spec.replicas)` guards against accessing an absent `replicas` field before comparing. Kubernetes defaults Deployment replicas, yet you should not rely blindly on optional fields when expressions are reused.
+- `failurePolicy: Fail` handles policy evaluation/initialization errors per context; **it does not mean simply having the policy Denies all requests**.
+- This policy **has no Binding yet**, so it is not actively enforced on any namespace.
 
-**Giới hạn của ví dụ:** Rule chỉ match resource chính `deployments`. Request tới subresource `deployments/scale` (được HPA hoặc `kubectl scale` sử dụng) **không tự nằm trong `resources: ["deployments"]`**. Đây là bài test về tạo/cập nhật Deployment, **không phải hàng rào tuyệt đối chống mọi cách scale replicas**. Phần nâng cao sẽ phân tích subresources.
+**Scope limitation of the example:** The rule matches only the main `deployments` resource. Requests to the `deployments/scale` subresource (used by HPA or `kubectl scale`) **are not automatically covered by `resources: ["deployments"]`**. This tests creating/updating Deployments, **not an absolute barrier against every way to scale replicas**. Advanced sections cover subresources.
 
-### 4.2. Binding cho phép deny trong namespace được chọn
+### 4.2. Binding Enables Deny in Selected Namespaces
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -292,64 +292,64 @@ spec:
         workshop.example.com/replica-limit: "enabled"
 ```
 
-Binding này **chỉ kích hoạt policy đối với requests namespaced trong những namespace có nhãn phù hợp**, theo semantics namespace selector.
+This Binding **activates the policy only for namespaced requests in namespaces carrying the matching label**, per namespace selector semantics.
 
-- `policyName` phải khớp tên VAP.
-- `validationActions: [Deny]` khiến một validation failure thuộc binding có thể trả API error để chặn request.
-- `matchResources.namespaceSelector` giới hạn scope; namespace label phải được quản lý bằng RBAC/admission.
-- Tên Binding là cluster-scoped và phải được quản lý như tài nguyên hạ tầng.
+- `policyName` must match the VAP's name.
+- `validationActions: [Deny]` causes validation failures under this binding to return an API error blocking the request.
+- `matchResources.namespaceSelector` constrains scope; namespace labels must be governed via RBAC/admission.
+- The Binding name is cluster-scoped and must be managed as an infrastructure resource.
 
-**Cảnh báo:** Đừng đưa Binding có `namespaceSelector` rỗng/toàn cluster lên production trước khi có đủ bằng chứng. VAP và Binding đều cluster-scoped; một lỗi selector có thể chặn Deployments trong nhiều namespace.
+**Warning:** Do not push a Binding with an empty/cluster-wide `namespaceSelector` to production without solid evidence. Both VAP and Binding are cluster-scoped; a selector mistake can block Deployments across many namespaces.
 
-### 4.3. Sơ đồ điều kiện kết hợp
+### 4.3. Combined Matching Flow Diagram
 
 ```mermaid
 flowchart TB
-    R["API request CREATE/UPDATE"] --> P{"Match policy<br/>resourceRules?"}
-    P -->|"Không"| S["Skip policy"]
-    P -->|"Có"| B{"Có Binding phù hợp?<br/>matchResources selectors"}
-    B -->|"Không"| S
-    B -->|"Có"| C{"matchConditions<br/>cho phép evaluate?"}
-    C -->|"Không"| S
-    C -->|"Có"| E["Đánh giá validations CEL"]
-    E --> V{"Các expressions<br/>đều true?"}
-    V -->|"Có"| A["Policy chấp nhận request<br/>(còn checks khác)"]
-    V -->|"Không"| X["Deny / Warn / Audit<br/>theo Binding"]
+    R["API request CREATE/UPDATE"] --> P{"Matches policy<br/>resourceRules?"}
+    P -->|"No"| S["Skip policy"]
+    P -->|"Yes"| B{"Matching Binding?<br/>matchResources selectors"}
+    B -->|"No"| S
+    B -->|"Yes"| C{"matchConditions<br/>allow evaluation?"}
+    C -->|"No"| S
+    C -->|"Yes"| E["Evaluate CEL validations"]
+    E --> V{"All expressions<br/>true?"}
+    V -->|"Yes"| A["Policy accepts request<br/>(other checks remain)"]
+    V -->|"No"| X["Deny / Warn / Audit<br/>per Binding"]
 ```
 
-Sơ đồ chưa biểu diễn đầy đủ **lỗi CEL, params không tìm thấy và failurePolicy**. Những trường hợp đó có lộ trình xử lý khác với expression trả boolean false, xem mục 8.
+The diagram omits **CEL errors, missing params, and `failurePolicy`**. Those cases take different paths than an expression returning boolean `false` (see Section 8).
 
-### 4.4. Một policy, nhiều bindings
+### 4.4. One Policy, Multiple Bindings
 
-Một VAP có thể áp ở staging theo action `Warn`, rồi ở production theo `Deny`:
+A VAP can apply in staging with `Warn` and in production with `Deny`:
 
 ```text
-Policy P: kiểm tra Deployment <= 3 replicas
+Policy P: checks Deployment <= 3 replicas
     |
-    +-- Binding staging: namespaceSelector environment=staging
+    +-- Staging Binding: namespaceSelector environment=staging
     |       validationActions: ["Warn"]
     |
-    +-- Binding production: namespaceSelector environment=production
-            validationActions: ["Deny", "Audit"] (nếu hợp lệ theo API)
+    +-- Production Binding: namespaceSelector environment=production
+            validationActions: ["Deny", "Audit"] (if valid per API)
 ```
 
-Đây là **mẫu tổ chức**, không phải đề nghị áp rộng ngay. Phải kiểm soát ai được gắn/đổi label `environment`; nếu developer có thể tự sửa namespace label để thoát policy, việc tách môi trường **không phải ranh giới bảo mật**.
+This is an **organizational pattern**, not a recommendation to apply broadly at once. You must control who can attach/change the `environment` label; if developers can edit namespace labels themselves to escape policy, environment separation **is not a security boundary**.
 
-Nếu hai bindings cùng match một request, có thể nhận nhiều evaluations/warnings/audit events và hành vi khó dự đoán hơn khi sửa rules. Chọn scopes **rõ và không chồng lấp ngoài chủ đích**.
+If two bindings match the same request, multiple evaluations/warnings/audit events can fire, making behavior harder to predict when rules change. Keep scopes **clear and intentionally non-overlapping**.
 
-### 4.5. Validation actions hỗ trợ gì?
+### 4.5. What Do Validation Actions Support?
 
-| Action | Tác động khi policy validation fail | Người vận hành thấy |
+| Action | Impact When Validation Fails | What Operators See |
 |---|---|---|
-| `Deny` | Từ chối request API theo cơ chế policy | Status error và message |
-| `Warn` | Trả HTTP warning trong response, không deny chỉ vì action đó | kubectl/client warnings nếu hiển thị |
-| `Audit` | Ghi audit annotation theo cơ chế API audit khi được cấu hình | Audit logs/sink nếu có |
+| `Deny` | Rejects the API request per policy mechanism | Status error and message |
+| `Warn` | Returns HTTP warning in response; does not deny from this action alone | `kubectl`/client warnings if displayed |
+| `Audit` | Records audit annotation via API audit mechanism when configured | Audit logs/sink if configured |
 
-Tùy version, các actions có **quy tắc kết hợp**, đặc biệt `Deny` và `Warn` **không được dùng cùng nhau trong một Binding** vì sẽ trùng thông báo từ chối. `Deny` có thể kết hợp `Audit` nếu API chấp nhận; `Warn` có thể kết hợp `Audit` để quan sát trước khi enforce.
+Depending on version, actions have **combination rules**; specifically, `Deny` and `Warn` **must not be used together in the same Binding** because rejection and warning messages would overlap. `Deny` can pair with `Audit` if accepted by the API; `Warn` can pair with `Audit` to observe before enforcing.
 
-**Không coi Audit đồng nghĩa Kubernetes Event hay stdout log tự động xuất hiện**. Audit cần cấu hình audit logging/pipeline của API server; có thể không truy cập được bởi user namespace.
+**Do not assume `Audit` automatically creates a Kubernetes Event or stdout log.** Audit relies on API server audit logging/pipeline configuration and may not be accessible to namespace-level users.
 
-### 4.6. Khi validation false, message được tạo ra sao?
+### 4.6. How Are Messages Generated When Validation Is False?
 
 ```yaml
 validations:
@@ -357,71 +357,71 @@ validations:
     message: "The number of requested replicas exceeds the approved lab limit"
 ```
 
-Thông báo nên:
+Messages should:
 
-- Nêu **đối tượng/quy tắc** bị vi phạm.
-- Tránh tiết lộ nội dung Secret/token, internal architecture hoặc account identifiers.
-- Cho developer một cách sửa đúng (giảm replicas hoặc request ngoại lệ).
-- Không phụ thuộc vào tên controller cụ thể nếu policy match nhiều clients.
+- State the **violated target/rule**.
+- Avoid exposing Secret/token contents, internal architecture, or account identifiers.
+- Give developers a clear fix (reduce replicas or request an exception).
+- Avoid hardcoding a specific controller name if the policy matches multiple clients.
 
-Có thể dùng `messageExpression` để tạo message động trong phiên bản hỗ trợ, nhưng phải kiểm tra semantics/schema, tính an toàn của dữ liệu xuất trong message và expression errors. Đối với lab, dùng **message cố định** để giảm độ phức tạp.
+You can use `messageExpression` for dynamic messages in supported versions, though you must check schema/semantics, output data safety, and expression errors. For the lab, use a **static message** to minimize complexity.
 
-### 4.7. Policy và Binding có vòng đời độc lập
+### 4.7. Policy and Binding Have Independent Lifecycles
 
-Việc sửa Policy có thể thay đổi hành vi **tất cả bindings** của policy đó. Vì vậy rollout một expression mới trong policy đang được production Binding với Deny sử dụng có rủi ro rộng.
+Editing a Policy can alter behavior across **all bindings** referencing it. Thus, rolling out a new expression directly on a policy used by a production `Deny` Binding carries broad risk.
 
-Một chiến lược an toàn:
+A safer strategy:
 
-1. Tạo policy tên/version mới.
-2. Thử trên namespace lab với Binding Warn/Audit.
-3. So sánh expected deny/allow cases.
-4. Chuyển dần bindings của môi trường mục tiêu.
-5. Giữ rollback và dọn Policy cũ khi không còn binding.
+1. Create a newly named/versioned policy.
+2. Test on a lab namespace with a `Warn`/`Audit` Binding.
+3. Verify expected deny/allow cases.
+4. Gradually switch bindings for target environments.
+5. Keep rollback available and clean up old Policies once unreferenced.
 
-Tránh chỉnh Policy sản xuất trực tiếp và giả định chỉ ảnh hưởng một workload đang quan sát.
+Avoid editing a live production Policy assuming it only affects a single observed workload.
 
-## 5. CEL căn bản dành cho ValidatingAdmissionPolicy
+## 5. CEL Basics for ValidatingAdmissionPolicy
 
-### 5.1. CEL trả giá trị gì?
+### 5.1. What Does CEL Return?
 
-Trong `validations[].expression`, CEL cần đánh giá thành **boolean**:
+In `validations[].expression`, CEL must evaluate to a **boolean**:
 
 ```cel
 object.spec.replicas <= 3
 ```
 
-CEL có các phép:
+CEL supports:
 
-- So sánh: `==`, `!=`, `<`, `<=`, `>`, `>=`.
+- Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`.
 - Logic: `&&`, `||`, `!`.
-- Kiểm tra sự có mặt field: `has(...)`.
-- Membership: `'key' in map` hoặc `value in list`.
-- Các hàm collection/macro thường gặp: `all`, `exists`, `exists_one`, `filter`, `map`.
-- Một số thao tác string được môi trường CEL cung cấp: `startsWith`, `endsWith`, `matches`.
+- Field presence checks: `has(...)`.
+- Membership: `'key' in map` or `value in list`.
+- Common collection/macro functions: `all`, `exists`, `exists_one`, `filter`, `map`.
+- Certain string operations provided by the CEL environment: `startsWith`, `endsWith`, `matches`.
 
-**CEL không phải shell, JavaScript hay Go template**. Không dùng cú pháp gán, nhập thư viện hoặc gọi HTTP để lấy dữ liệu tùy ý từ expression.
+**CEL is not shell, JavaScript, or Go templates.** Do not use assignment syntax, library imports, or HTTP calls to fetch arbitrary data from expressions.
 
-### 5.2. Kiểm tra field tùy chọn an toàn
+### 5.2. Safely Checking Optional Fields
 
-Ví dụ replicas:
+Example for replicas:
 
 ```cel
 !has(object.spec.replicas) || object.spec.replicas <= 3
 ```
 
-Ý nghĩa: Nếu field chưa có, không áp so sánh; nếu có, giá trị không vượt 3. Cần quyết định policy có muốn **cho phép trường bị bỏ trống** (dùng default Kubernetes) hay buộc manifest chỉ định cụ thể.
+Meaning: if the field is absent, skip the comparison; if present, it must not exceed 3. Decide whether policy should **allow omitting the field** (using Kubernetes defaults) or force manifests to specify it explicitly.
 
-Nếu muốn buộc người dùng khai báo:
+If you want to require users to declare it:
 
 ```cel
 has(object.spec.replicas) && object.spec.replicas >= 1 && object.spec.replicas <= 3
 ```
 
-Nhưng nhớ rằng **API defaulting có thể đã thêm trường** trước khi CEL đánh giá, nên `has(...)` trên object sau defaulting không chắc chứng minh YAML client **đã ghi** trường. VAP không tái dựng byte-for-byte manifest ban đầu.
+Keep in mind **API defaulting may already have populated the field** before CEL runs, so `has(...)` on the defaulted object does not guarantee the client YAML **explicitly wrote** it. VAP does not reconstruct the original client bytes.
 
-### 5.3. Kiểm tra nhãn bắt buộc
+### 5.3. Checking Mandatory Labels
 
-Ví dụ Deployment phải có nhãn `app.kubernetes.io/part-of`:
+For example, a Deployment must have label `app.kubernetes.io/part-of`:
 
 ```cel
 has(object.metadata.labels) &&
@@ -429,7 +429,7 @@ has(object.metadata.labels) &&
   object.metadata.labels['app.kubernetes.io/part-of'] != ''
 ```
 
-Khi chép vào YAML:
+When placed into YAML:
 
 ```yaml
 validations:
@@ -440,71 +440,71 @@ validations:
     message: "Set the app.kubernetes.io/part-of label"
 ```
 
-**Đừng bỏ qua `has` và kiểm tra map membership** khi truy cập field/key có thể không xuất hiện. Một CEL runtime error có thể làm API request bị xử lý theo `failurePolicy`, khác với validation false có message rõ ràng.
+**Do not skip `has` and map membership checks** when accessing potentially absent fields/keys. A CEL runtime error can cause API requests to hit `failurePolicy`, unlike a clean boolean `false` validation with a clear message.
 
-### 5.4. Kiểm tra mọi container trong Pod
+### 5.4. Checking Every Container in a Pod
 
-Ví dụ kiểm tra image reference không kết thúc đúng bằng tag `:latest`:
+Example checking that image references do not end literally with `:latest`:
 
 ```cel
 object.spec.containers.all(c, !c.image.endsWith(':latest'))
 ```
 
-**Giới hạn có chủ đích:** Biểu thức chỉ phát hiện image reference **kết thúc đúng bằng `:latest`**. Nó không kiểm tra implicit latest khi không có tag, digest, registry rewriting, image pull policy hay init/ephemeral containers. **Đừng đưa nó vào production rồi quảng bá là policy bắt buộc image digest**.
+**Intentional limitation:** this expression only catches image references **ending literally with `:latest`**. It does not handle implicit latest tags, digests, registry rewriting, image pull policy, or init/ephemeral containers. **Do not deploy it to production claiming it enforces image digests.**
 
-Một chính sách image provenance đúng cần parse/validate reference cẩn thận, quan tâm `initContainers`, runtime mutators và admission của subresources. Nếu yêu cầu signature verification hoặc kết nối registry, CEL thuần VAP không tự kiểm tra chữ ký và cần lớp khác.
+A proper image provenance policy must carefully parse/validate references, cover `initContainers`, runtime mutators, and subresource admission. If signature verification or registry lookups are required, pure VAP CEL cannot check signatures itself and needs another layer.
 
-### 5.5. CEL macros all và exists
+### 5.5. CEL Macros `all` and `exists`
 
-Cho một list Pod containers:
+Given a Pod's container list:
 
 ```cel
 object.spec.containers.all(c, c.image != '')
 ```
 
-nghĩa mọi container đều có image khác chuỗi rỗng (schema Pod vốn đã có kiểm tra riêng).
+means every container has a non-empty image (Pod schema already validates this separately).
 
 ```cel
 object.spec.containers.exists(c, c.image.endsWith(':debug'))
 ```
 
-nghĩa có ít nhất một container dùng image reference kết thúc bằng chuỗi đó.
+means at least one container uses an image reference ending with that string.
 
-Tuy nhiên, macro trên collection lớn hoặc biểu thức lồng nhau có thể tiêu tốn tài nguyên đánh giá. **Không dựng policy regex/loops quá phức tạp** chỉ vì CEL hỗ trợ macro; API server áp giới hạn cost để ngăn admission bị quá tải.
+However, macros over large collections or nested expressions consume evaluation budget. **Do not construct overly complex regex/loops** just because CEL supports macros; the API server enforces cost limits to protect admission performance.
 
-### 5.6. Từ data type sang biểu thức
+### 5.6. Data Types in Expressions
 
-CEL ở admission sử dụng kiểu dữ liệu dựa trên schema của object. Các giá trị có thể là string, bool, int, list, map, null hoặc object fields, với quy tắc conversion của môi trường.
+CEL in admission uses types derived from the object schema. Values can be strings, booleans, ints, lists, maps, nulls, or object fields following environment conversion rules.
 
-Ví dụ dễ sai:
+Common mistake:
 
 ```cel
 object.spec.replicas <= '3'
 ```
 
-Đây là so sánh số với **chuỗi**, có thể bị type checking từ chối. Viết:
+This compares an integer to a **string** and may be rejected by type checking. Write:
 
 ```cel
 object.spec.replicas <= 3
 ```
 
-Với Kubernetes Quantity như `resources.requests.cpu`, **không coi nó là số thập phân đơn giản** rồi so `<= '500m'` theo thứ tự từ điển. Muốn kiểm tra resource quantities, cần hiểu kiểu CEL/Kubernetes quantity helpers được hỗ trợ và version, hoặc dùng một policy mechanism phù hợp khác.
+For Kubernetes Quantities like `resources.requests.cpu`, **never treat them as plain decimals or strings** and compare `<= '500m'` lexicographically. Checking resource quantities requires understanding supported CEL/Kubernetes quantity helpers and versions, or using another suitable policy mechanism.
 
-### 5.7. Tránh regex quá rộng
+### 5.7. Avoid Overly Broad Regexes
 
-CEL có string `matches`, nhưng regex cần được review:
+CEL offers string `matches`, but regexes require review:
 
-- Regex có kiểm tra toàn chuỗi hay chỉ substring?
-- Có tránh false positives với image ports, registry paths, tags/digests không?
-- Có đảm bảo evaluation cost chấp nhận được?
-- Có kiểm tra được field absent/null không?
-- Có test cả CREATE/UPDATE và nhiều API versions?
+- Does the regex match the full string or just a substring?
+- Does it avoid false positives with image ports, registry paths, and tags/digests?
+- Is evaluation cost acceptable?
+- Are absent/null fields handled safely?
+- Is it tested across CREATE/UPDATE and multiple API versions?
 
-Ở cấp admission control, một lỗi expression có thể chặn hàng loạt Deployments; **đơn giản và testable** quan trọng hơn regex “bao trọn mọi trường hợp” chưa kiểm chứng.
+At admission control, an expression bug can block waves of Deployments; **simple and testable** beats an untested "catch-all" regex.
 
-### 5.8. Thực hành đọc biểu thức, không cần chạy lệnh
+### 5.8. Reading Practice Without Running Commands
 
-Xem:
+Inspect:
 
 ```cel
 has(object.metadata.labels) &&
@@ -512,38 +512,38 @@ has(object.metadata.labels) &&
   object.metadata.labels['owner'] in ['team-a', 'team-b']
 ```
 
-Bạn cần tự trả lời:
+Ask yourself:
 
-1. Khi labels absent → expression có false an toàn không?
-2. Có nhãn owner nhưng giá trị rỗng → kết quả gì?
-3. owner=team-c → bị chặn không?
-4. Nếu user có quyền sửa labels tùy ý, nhãn owner tự khai có phải security identity đáng tin không?
+1. When `labels` is absent → does the expression safely return `false`?
+2. Label `owner` present with empty value → what is the result?
+3. `owner=team-c` → blocked?
+4. If users can freely edit labels, is a self-declared `owner` label a trustworthy security identity?
 
-**Đáp án định hướng:** Rule xác minh **dữ liệu trong object**, không xác thực quyền sở hữu ngoài hệ thống. Khi dùng label như security boundary, phải hạn chế người dùng tự giả nhãn.
+**Guidance:** The rule verifies **data inside the object**, not external ownership authority. When using labels as a security boundary, prevent users from forging labels.
 
-## 6. Ngữ cảnh CEL: object, oldObject, request, namespaceObject
+## 6. CEL Context: object, oldObject, request, namespaceObject
 
-### 6.1. object là đối tượng được yêu cầu
+### 6.1. `object` Is the Requested Object
 
-Trong validation của VAP, `object` đại diện object liên quan đến request hiện tại. Với rule `apps/v1 deployments`, bạn có thể kiểm tra:
+Inside VAP validations, `object` represents the object in the current request. For an `apps/v1 deployments` rule, you can check:
 
 ```cel
 object.metadata.name.startsWith('team-')
 ```
 
-hoặc:
+or:
 
 ```cel
 !has(object.spec.replicas) || object.spec.replicas <= 3
 ```
 
-**Không áp thuộc tính của Deployment cho Pod một cách mù quáng**: `object.spec.template.spec.containers` tồn tại trên Deployment, còn `object.spec.containers` tồn tại trực tiếp trên Pod. Với `deployments/scale`, object schema lại là Scale, không phải Deployment đầy đủ.
+**Do not blindly apply Deployment attributes to Pods**: `object.spec.template.spec.containers` exists on Deployments, whereas `object.spec.containers` sits directly on Pods. For `deployments/scale`, the object schema is `Scale`, not the full Deployment.
 
-### 6.2. oldObject khi UPDATE
+### 6.2. `oldObject` on UPDATE
 
-`oldObject` đại diện trạng thái cũ trong các hoạt động có đối tượng cũ, đặc biệt UPDATE. Với CREATE, có thể không có oldObject (null); biểu thức phải phòng trường hợp đó.
+`oldObject` represents the prior state in operations having an old object, notably `UPDATE`. For `CREATE`, `oldObject` may be absent (null); expressions must guard against that.
 
-Ví dụ **minh họa điều kiện không tăng replicas quá 2 trong một UPDATE**:
+**Illustrative condition allowing replicas to increase by at most 2 per UPDATE**:
 
 ```cel
 oldObject == null ||
@@ -552,41 +552,41 @@ oldObject == null ||
   object.spec.replicas <= oldObject.spec.replicas + 2
 ```
 
-**Giới hạn:** Việc defaulting và resource subresources khiến policy khó bảo đảm một hạn mức tuyệt đối về replicas. Nếu áp expression này vào resource khác, oldObject có thể không tương thích field. Những UPDATE do controller thực hiện cũng có thể bị chặn, khiến workload không tiến triển.
+**Limitations:** Defaulting and subresources make it hard for this policy to guarantee an absolute replica cap. If applied to other resources, `oldObject` may lack compatible fields. Controller-issued UPDATEs can also be blocked, stalling workloads.
 
-### 6.3. request chứa thông tin về admission request
+### 6.3. `request` Holds Admission Request Metadata
 
-Ngữ cảnh `request` có thể cho phép kiểm tra operation, namespace, resource, subResource và thông tin user đã được xác thực:
+The `request` context exposes operation, namespace, resource, subResource, and authenticated user info:
 
 ```cel
 request.operation == 'CREATE'
 ```
 
-hoặc:
+or:
 
 ```cel
 request.namespace == 'team-a'
 ```
 
-Sử dụng đúng semantics của resource namespaced/cluster-scoped: request namespace có thể rỗng đối với một số tài nguyên cấp cluster. Đừng so sánh `request.namespace` như một thuộc tính bắt buộc của mọi request.
+Respect namespaced vs. cluster-scoped semantics: `request.namespace` may be empty for cluster-scoped resources. Do not treat `request.namespace` as mandatory across every request.
 
-### 6.4. request.userInfo và bảo mật danh tính
+### 6.4. `request.userInfo` and Identity Security
 
-Ví dụ nhận diện thông tin user:
+Example checking user info:
 
 ```cel
 request.userInfo.username.startsWith('system:serviceaccount:')
 ```
 
-Đây là nguồn từ authentication đã diễn ra trước admission, **không phải nhãn tùy ý trong PodSpec**. Nhưng việc dựa hoàn toàn vào username strings để tạo ngoại lệ admission có thể rủi ro do hệ thống xác thực và tài khoản service thay đổi. Quy tắc quyền **nên nằm ở RBAC/authorization khi phù hợp**, và các ngoại lệ policy phải được review riêng.
+This comes from pre-admission authentication, **not an arbitrary PodSpec label**. Still, relying solely on username strings for admission exemptions can be fragile as auth systems and service accounts evolve. Permission rules **belong in RBAC/authorization where appropriate**, and policy exceptions must be reviewed independently.
 
-Một người được RBAC quyền update Deployment vẫn có thể bị VAP chặn; ngược lại VAP `true` không cấp thêm quyền cho ServiceAccount.
+Someone with RBAC permission to update Deployments can still be blocked by VAP; conversely, VAP returning `true` grants no extra RBAC permissions to a ServiceAccount.
 
-### 6.5. namespaceObject
+### 6.5. `namespaceObject`
 
-`namespaceObject` có thể đưa object Namespace chứa resource đang được yêu cầu vào ngữ cảnh evaluation khi phù hợp. Điều đó cho phép đọc metadata/labels namespace mà không gọi HTTP tới Kubernetes API trong CEL.
+`namespaceObject` brings the Namespace object containing the requested resource into evaluation context when applicable. This lets CEL read namespace metadata/labels without making HTTP calls to the Kubernetes API.
 
-Tuy nhiên, với **cluster-scoped object**, request tạo Namespace hoặc các trường hợp đặc thù, `namespaceObject` có thể không có. Cần guard null và xem semantics API hỗ trợ:
+However, for **cluster-scoped objects**, Namespace creation requests, or special cases, `namespaceObject` may be unavailable. Guard for null and check API semantics:
 
 ```cel
 namespaceObject != null &&
@@ -594,40 +594,40 @@ namespaceObject != null &&
   'environment' in namespaceObject.metadata.labels
 ```
 
-Nếu chỉ cần chọn namespace theo nhãn, **ưu tiên `matchResources.namespaceSelector` của Binding** vì rõ phạm vi hơn, thay vì dùng validation expression false để chặn mọi namespace không match.
+If you only need to select namespaces by label, **prefer `matchResources.namespaceSelector` on the Binding** for clearer scope, rather than rejecting non-matching namespaces via a `false` validation expression.
 
-### 6.6. authorizer trong CEL
+### 6.6. `authorizer` in CEL
 
-Kubernetes hỗ trợ ngữ cảnh CEL liên quan đến authorization checks trong VAP ở những phiên bản tương ứng, cho phép tham chiếu `authorizer` theo cú pháp/phương thức chuyên dụng.
+Kubernetes supports CEL context for authorization checks in VAP in applicable versions, allowing references to `authorizer` via dedicated syntax/methods.
 
-Nó **không phải HTTP client tùy ý** và không nên thay mọi policy RBAC. Trước khi áp dụng:
+It is **not an arbitrary HTTP client** and should not replace all RBAC policies. Before using it:
 
-- Xác minh API version và các helper methods có trong server.
-- Hiểu danh tính đang được kiểm tra và phạm vi resource.
-- Kiểm thử cả allow và deny đối với người dùng/ServiceAccount thật.
-- Không tạo circular/expensive logic hoặc ngoại lệ dựa trên label có thể tự thay.
+- Verify API version and available helper methods on the server.
+- Understand which identity and resource scope are being checked.
+- Test both allow and deny with real users/ServiceAccounts.
+- Avoid circular/expensive logic or exemptions tied to user-mutable labels.
 
-Vì bài tập tập trung tính năng cơ bản, lab **không phụ thuộc vào authorizer**. Đây là lựa chọn tránh đưa quyền không cần thiết vào một policy demo.
+Because this lesson focuses on core features, the lab **does not rely on `authorizer`**, avoiding introducing unnecessary permissions into a demo policy.
 
-### 6.7. Những biến không thể giả định có mọi lúc
+### 6.7. Variables You Cannot Assume Are Always Present
 
-| Biến/ngữ cảnh | Khi dùng | Cần phòng lỗi |
+| Variable/Context | When Used | Error Guards Needed |
 |---|---|---|
-| `object` | Giá trị của request hiện tại | Schema khác nhau theo resource/subresource |
-| `oldObject` | So sánh khi UPDATE | Null khi CREATE hoặc operation không có old object |
-| `request` | Operation/user/resource metadata | Không coi namespaced là bắt buộc mọi resource |
-| `namespaceObject` | Đọc Namespace metadata khi phù hợp | Có thể null với cluster-scoped/Namespace |
-| `params` | Policy tham số hóa có Binding paramRef | Có thể null/missing theo param resolution và policy |
-| `variables` | Tái sử dụng biểu thức trung gian trong Policy | Phải khai báo tên/kiểu đúng, tránh vòng phụ thuộc |
-| `authorizer` | Kiểm tra quyền theo khả năng CEL admission | Scope/performance/security review |
+| `object` | Current request payload | Schema varies by resource/subresource |
+| `oldObject` | Comparisons during UPDATE | Null on CREATE or operations without an old object |
+| `request` | Operation/user/resource metadata | Do not assume `namespace` is set on every resource |
+| `namespaceObject` | Reading Namespace metadata when applicable | May be null for cluster-scoped/Namespace objects |
+| `params` | Parameterized policies with Binding `paramRef` | May be null/missing depending on resolution and policy |
+| `variables` | Reusing intermediate expressions in Policy | Must declare right names/types, avoid cycles |
+| `authorizer` | Permission checks via CEL admission capabilities | Scope/performance/security review |
 
-**Cách viết CEL bền vững:** guard field có thể thiếu, giữ expression đơn giản, test CREATE/UPDATE, và test object đã qua defaulting/mutation thay vì chỉ một JSON viết tay.
+**How to write resilient CEL:** guard potentially absent fields, keep expressions simple, test CREATE/UPDATE, and test objects post-defaulting/mutation rather than only handcrafted JSON.
 
-## 7. Match constraints: chính sách áp cho yêu cầu nào?
+## 7. Match Constraints: Which Requests Does the Policy Cover?
 
-### 7.1. resourceRules
+### 7.1. `resourceRules`
 
-Ví dụ:
+Example:
 
 ```yaml
 matchConstraints:
@@ -639,28 +639,28 @@ matchConstraints:
       scope: Namespaced
 ```
 
-Nó xác định nhóm **requests có khả năng được evaluate**, không phải quyền RBAC của policy. Một policy yêu cầu kiểm tra Deployments **không áp** cho CronJobs/Pods hoặc Scale subresource chỉ vì chúng cũng vận hành workload.
+This defines the set of **requests eligible for evaluation**, not RBAC permissions. A policy targeting Deployments **does not apply** to CronJobs/Pods or the Scale subresource simply because they also run workloads.
 
-### 7.2. include/exclude rules
+### 7.2. Include/Exclude Rules
 
-Những trường `resourceRules` và `excludeResourceRules` cho phép mô tả các resource rules được bao gồm/loại trừ theo cấu trúc MatchResources.
+`resourceRules` and `excludeResourceRules` describe included and excluded resource rules under the `MatchResources` structure.
 
-**Cẩn thận với exclusions:** Nếu mục tiêu chính sách là bảo vệ production workloads, loại trừ theo tên/namespace hoặc label có thể tạo lỗ hổng. Đừng dùng exclusion khái quát kiểu “mọi update của namespace system” mà chưa hiểu controller paths.
+**Be careful with exclusions:** if a policy aims to protect production workloads, excluding by name/namespace or label can open loopholes. Do not add broad exclusions like "skip all updates from system namespaces" without understanding controller paths.
 
-### 7.3. matchPolicy Exact và Equivalent
+### 7.3. `matchPolicy` Exact and Equivalent
 
-`matchPolicy` ảnh hưởng cách admission matching xử lý requests ở các phiên bản API tương đương:
+`matchPolicy` determines how admission matching handles requests across equivalent API versions:
 
-- `Exact`: match theo group/version/resource được nêu trực tiếp.
-- `Equivalent`: có thể match requests qua các API versions tương đương cho **cùng tài nguyên**, với conversion tương ứng khi được API server hỗ trợ.
+- `Exact`: matches only the exact group/version/resource listed.
+- `Equivalent`: can match requests across equivalent API versions of the **same resource**, with conversion handled by the API server when supported.
 
-**Equivalent không có nghĩa match mọi loại resource liên quan**. Deployment và Pod không trở thành một object chỉ vì Pod là phần template của Deployment; `deployments/scale` cũng cần được xem như subresource riêng.
+**`Equivalent` does not match different related resource kinds.** Deployments and Pods do not merge into one object just because a Deployment embeds a Pod template; `deployments/scale` must also be treated as its own subresource.
 
-Nếu một CRD có conversion webhook, version equivalence có thể phức tạp; test requests theo từng API version mà client thật sử dụng.
+If a CRD uses a conversion webhook, version equivalence can be subtle; test requests for every API version real clients use.
 
-### 7.4. namespaceSelector và objectSelector
+### 7.4. `namespaceSelector` and `objectSelector`
 
-Một Binding có thể dùng:
+A Binding can use:
 
 ```yaml
 matchResources:
@@ -669,7 +669,7 @@ matchResources:
       workshop.example.com/replica-limit: "enabled"
 ```
 
-hoặc theo object labels:
+or filter by object labels:
 
 ```yaml
 matchResources:
@@ -678,33 +678,33 @@ matchResources:
       app.kubernetes.io/managed-by: platform
 ```
 
-**Bẫy bảo mật:** Nếu user có quyền tự chọn/sửa object labels, họ có thể **bỏ nhãn để request không match objectSelector**, qua đó lách một chính sách bắt buộc. ObjectSelector thích hợp cho **opt-in chính sách hoặc đối tượng mà labels được kiểm soát**, không phải ranh giới bảo mật cho data do chính user nắm.
+**Security trap:** If users can set/edit object labels themselves, they can **omit the label so the request skips `objectSelector`**, bypassing a mandatory policy. `objectSelector` fits **opt-in policies or objects with controlled labels**, not security boundaries over user-controlled metadata.
 
-Với `namespaceSelector`, người có quyền sửa Namespace labels cũng có thể ảnh hưởng scope. Vì vậy policy security cần **RBAC và admission cho quyền đổi Namespace labels**.
+With `namespaceSelector`, anyone permitted to edit Namespace labels can also alter scope. Security policies therefore require **RBAC and admission protecting Namespace label edits**.
 
-### 7.5. Phạm vi đồng thời của Policy và Binding
+### 7.5. Combined Scope of Policy and Binding
 
-Nếu Policy match Deployments/UPDATE, Binding chỉ match Namespace có nhãn thì **giao của hai bộ lọc** mới bị evaluate. Không đọc một rule rồi quên filter còn lại.
+If the Policy matches `deployments/UPDATE` and the Binding matches labeled Namespaces, **the intersection of both filters** is evaluated. Never read one rule while forgetting the other filter.
 
-Ví dụ:
+Example:
 
 ```text
 Policy:  CREATE/UPDATE apps/v1 deployments
-Binding: namespaces có label workshop.example.com/replica-limit=enabled
+Binding: namespaces with label workshop.example.com/replica-limit=enabled
 
-CREATE Deployment ở lab namespace được label    → match
-UPDATE Deployment ở lab namespace được label    → match
-CREATE ConfigMap ở lab namespace                 → không match
-CREATE Deployment ở namespace khác               → không match
-UPDATE deployments/status                        → không match theo rule cơ bản
-UPDATE deployments/scale                         → không match theo rule cơ bản
+CREATE Deployment in labeled lab namespace    → matches
+UPDATE Deployment in labeled lab namespace    → matches
+CREATE ConfigMap in lab namespace             → no match
+CREATE Deployment in another namespace        → no match
+UPDATE deployments/status                     → no match under basic rule
+UPDATE deployments/scale                      → no match under basic rule
 ```
 
-**Không nhầm việc Binding match namespace với một yêu cầu Namespace resource CREATE**; Namespaces là cluster-scoped và có semantics selector riêng.
+**Do not confuse a Binding matching a namespace with a Namespace resource CREATE request**; Namespaces are cluster-scoped and have distinct selector semantics.
 
-### 7.6. matchConditions: điều kiện CEL để bỏ qua request
+### 7.6. `matchConditions`: CEL Conditions to Skip Requests
 
-Policy có thể thêm:
+Policies can add:
 
 ```yaml
 matchConditions:
@@ -712,122 +712,122 @@ matchConditions:
     expression: "request.operation == 'CREATE'"
 ```
 
-Khi expression false, policy có thể **không evaluate validations** cho request đó. Đây là khác biệt với một validation expression trả false, vốn tạo violation.
+When the expression returns false, the policy **skips evaluating validations** for that request. This differs from a validation expression returning false, which triggers a violation.
 
-Một lý do dùng matchConditions là tránh đánh giá một rule nặng hoặc không phù hợp với một subset requests. Nhưng:
+One reason to use `matchConditions` is avoiding running expensive or inapplicable rules on a subset of requests. However:
 
-- Đừng tạo ngoại lệ dựa trên field dễ giả mạo.
-- Guard null/missing request context.
-- Đặt tên condition rõ ràng.
-- Đọc tương tác của **lỗi evaluation** và `failurePolicy`.
+- Do not build exemptions on easily forged fields.
+- Guard against null/missing request context.
+- Name conditions clearly.
+- Understand how **evaluation errors** interact with `failurePolicy`.
 
-### 7.7. Điều kiện sai và lỗi điều kiện là hai chuyện khác nhau
+### 7.7. A False Condition and an Errored Condition Are Two Different Things
 
-Với nhiều matchConditions, nếu có condition được đánh giá **false**, policy được coi là không match theo semantics tương ứng. Nếu không condition nào false nhưng có lỗi đánh giá, lỗi sẽ được xử lý theo `failurePolicy`.
+With multiple `matchConditions`, if any condition evaluates to **false**, the policy is treated as non-matching per semantics. If none evaluate to false and an evaluation error occurs, the error is handled according to `failurePolicy`.
 
-**Không cố tạo một CEL error để “skip” policy**. Một expression không kiểm tra field nullable có thể gây fail-closed đúng lúc cluster đang bảo trì và chặn requests quan trọng.
+**Never intentionally cause a CEL error to "skip" a policy.** An expression lacking nullable field guards can fail closed during cluster maintenance and block critical requests.
 
-### 7.8. Matching cần lập bảng trước khi enforce
+### 7.8. Tabulate Matching Before Enforcing
 
-Trước khi đưa Binding Deny vào production, liệt kê:
+Before moving a `Deny` Binding to production, list:
 
-| API request | Có nên match? | Lý do |
+| API Request | Should It Match? | Reason |
 |---|---|---|
-| Tạo Deployment ở team namespace | Có/không theo policy | Đây là đối tượng chính |
-| Update Deployment image | Có nếu rule kiểm tra mọi UPDATE | Controller/GitOps sẽ bị ảnh hưởng |
-| HPA update Deployment scale | Cần quyết định rõ | `deployments/scale` là subresource |
-| Update Deployment status | Thường không nên bị rule spec-only chặn | Tránh ảnh hưởng status controller |
-| Tạo Pod trực tiếp | Policy Deployment không match | Cần policy riêng nếu muốn kiểm tra Pod |
-| Tạo CronJob tạo Pods về sau | Không match tự động | Cần xét workload hierarchy |
-| Tạo Namespace mới | Thường không match với namespace-scoped Deployment rule | Có thể cần policy namespace riêng |
-| DELETE Deployment | Không match trong ví dụ CREATE/UPDATE | Policy không chặn deletes ở đây |
+| Create Deployment in team namespace | Yes/no per policy | Primary target |
+| Update Deployment image | Yes if rule checks all UPDATEs | Controllers/GitOps will be affected |
+| HPA updates Deployment scale | Explicit decision needed | `deployments/scale` is a subresource |
+| Update Deployment status | Usually should not be blocked by spec-only rules | Avoid breaking status controllers |
+| Create standalone Pod | Deployment policy does not match | Needs separate policy if Pods must be checked |
+| Create CronJob spawning Pods later | Does not match automatically | Account for workload hierarchy |
+| Create new Namespace | Usually does not match namespace-scoped Deployment rule | May need separate namespace policy |
+| DELETE Deployment | Does not match CREATE/UPDATE example | Policy does not block deletes here |
 
-Một policy rõ ràng cần nói **nó không bảo vệ điều gì**, không chỉ mô tả happy path.
+A clear policy documents **what it does not protect**, not only the happy path.
 
-## 8. failurePolicy, validationActions và lỗi CEL
+## 8. `failurePolicy`, `validationActions`, and CEL Errors
 
-### 8.1. Ba kết quả cần phân biệt
+### 8.1. Three Outcomes to Distinguish
 
-Giả sử Binding match và expression:
+Suppose the Binding matches and the expression is:
 
 ```cel
 !has(object.spec.replicas) || object.spec.replicas <= 3
 ```
 
-Hệ thống có thể thấy:
+The system can observe:
 
-1. **True:** validation đạt; Binding này không cản yêu cầu (admission policies khác vẫn có thể từ chối).
-2. **False:** yêu cầu **vi phạm quy tắc**, cần áp `validationActions` của Binding.
-3. **Evaluation/type/parameter error:** không có kết quả boolean thành công; `failurePolicy` quyết định cách lỗi này đi vào xử lý admission theo ngữ cảnh, sau đó action thích hợp quyết định mức tác động.
+1. **True:** validation passes; this Binding does not impede the request (other admission policies may still reject).
+2. **False:** the request **violates the rule**; apply the Binding's `validationActions`.
+3. **Evaluation/type/parameter error:** no clean boolean result; `failurePolicy` governs how this error enters admission handling in context, then the applicable action determines impact.
 
-**False không đồng nghĩa lỗi evaluator.** Nếu cấu hình `failurePolicy: Ignore`, các **vi phạm thật được evaluate thành false** vẫn có thể bị Deny. `Ignore` không phải là “tắt policy cho mọi trường hợp”.
+**False does not mean evaluator error.** Even with `failurePolicy: Ignore`, **genuine violations evaluating to false** can still be Denied. `Ignore` does not mean "disable policy for everything".
 
-### 8.2. failurePolicy: Fail
+### 8.2. `failurePolicy: Fail`
 
 ```yaml
 spec:
   failurePolicy: Fail
 ```
 
-Ý định fail-closed: khi có lỗi đánh giá policy theo các điều kiện được Kubernetes quy định, lỗi đó được coi là failure thay vì lặng lẽ bỏ qua. Với Binding có `validationActions: [Deny]`, điều này có thể **chặn** requests do expression không xử lý được dữ liệu mới, params sai hoặc lỗi evaluation.
+Fail-closed intent: when a policy evaluation error occurs under Kubernetes-defined conditions, the error is treated as a failure instead of being silently skipped. With a Binding carrying `validationActions: [Deny]`, this can **block** requests when an expression mishandles new data, invalid params, or evaluation errors.
 
-**Rủi ro vận hành:** Một expression `object.metadata.labels['owner']` không guard field/key có thể lỗi khi object thiếu labels, từ đó chặn cả những requests mà tác giả chỉ định cảnh báo. Luôn test **missing fields, null, wrong types, CREATE/UPDATE** trước khi bật Deny.
+**Operational risk:** An expression like `object.metadata.labels['owner']` without field/key guards can error when an object lacks labels, blocking requests even if the author only intended to warn. Always test **missing fields, nulls, wrong types, CREATE/UPDATE** before enabling `Deny`.
 
-### 8.3. failurePolicy: Ignore
+### 8.3. `failurePolicy: Ignore`
 
 ```yaml
 spec:
   failurePolicy: Ignore
 ```
 
-Ý định fail-open **đối với một số lỗi đánh giá**: cho phép admission tiếp tục thay vì chặn request do evaluator error, theo semantics API.
+Fail-open intent **for certain evaluation errors**: lets admission proceed rather than rejecting requests on evaluator errors per API semantics.
 
-**Giới hạn:** Nếu expression đã đánh giá thành boolean false hợp lệ thì validation vẫn **fail** và Binding Deny vẫn có thể từ chối. `Ignore` không bảo đảm “mỗi khi có sự cố hệ thống sẽ cho qua” nếu request vi phạm rõ ràng.
+**Limitation:** If the expression validly evaluates to boolean `false`, validation still **fails** and a `Deny` Binding still rejects. `Ignore` does not ensure "every system glitch lets requests pass" when a request clearly violates the rule.
 
-**Rủi ro bảo mật:** Nếu kẻ xấu có thể tạo object/field gây lỗi đánh giá và failurePolicy Ignore bỏ qua lỗi đó, có thể tạo đường bypass cho policy. Do đó:
+**Security risk:** If an attacker can craft an object/field triggering an evaluation error while `failurePolicy: Ignore` skips it, that creates a policy bypass. Therefore:
 
-- Guard nullable fields thay vì dựa vào Ignore.
-- Dùng Fail khi muốn fail-closed và đã chứng minh tính sẵn sàng.
-- Theo dõi evaluation errors; không chuyển sang Ignore chỉ để ẩn lỗi expression.
+- Guard nullable fields instead of relying on `Ignore`.
+- Use `Fail` when fail-closed is required and availability is proven.
+- Monitor evaluation errors; never flip to `Ignore` just to hide expression bugs.
 
-### 8.4. Bảng hành vi đơn giản
+### 8.4. Simple Behavior Table
 
-Giả sử **Binding Deny**, request đã match policy/binding, không có các policy khác:
+Assuming a **`Deny` Binding**, matching policy/binding, and no other policies:
 
-| Kết quả CEL | `failurePolicy: Fail` | `failurePolicy: Ignore` |
+| CEL Result | `failurePolicy: Fail` | `failurePolicy: Ignore` |
 |---|---|---|
-| True | Validation đạt | Validation đạt |
-| False | Deny theo Binding | Deny theo Binding |
-| Evaluation error | Fail/error được xử lý theo Deny → có thể từ chối request | Lỗi được bỏ qua theo semantics → không Deny chỉ vì lỗi đó |
-| Không match rules/conditions | Policy bỏ qua request | Policy bỏ qua request |
+| True | Validation passes | Validation passes |
+| False | Denied per Binding | Denied per Binding |
+| Evaluation error | Failure/error handled per Deny → may reject request | Error ignored per semantics → not Denied solely from this error |
+| Does not match rules/conditions | Policy skips request | Policy skips request |
 
-Đây là mô hình học tập; với nhiều `validations`, `auditAnnotations`, tham số nhiều đối tượng, `matchConditions` và actions khác, kết quả cụ thể cần xem API server version.
+This is a learning model; with multiple `validations`, `auditAnnotations`, multi-object parameters, `matchConditions`, and other actions, verify exact behavior against your API server version.
 
-### 8.5. Warn và Audit không cùng mức với Deny
+### 8.5. `Warn` and `Audit` Are Not at the Same Level as `Deny`
 
-Binding chỉ `Warn`:
+A Binding with only `Warn`:
 
 ```yaml
 validationActions:
   - Warn
 ```
 
-có thể trả warning dù expression false, để developer nhận feedback nhưng request không bị chặn **chỉ vì policy đó**. Những admission checks khác vẫn có thể Deny.
+returns warnings when expressions evaluate to `false`, giving developers feedback without blocking requests **solely from that policy**. Other admission checks may still `Deny`.
 
-Binding `Audit`:
+A Binding with `Audit`:
 
 ```yaml
 validationActions:
   - Audit
 ```
 
-đặt thông tin về policy violation trong đường audit, tùy cấu hình audit của cluster. Nếu không có audit policy/sink phù hợp, người namespace có thể **không thấy log nào**.
+records policy violation info in the audit path depending on cluster audit configuration. Without an appropriate audit policy/sink, namespace users may **see no logs at all**.
 
-**Chiến lược triển khai:** bắt đầu Warn/Audit để thấy tỉ lệ vi phạm, sau đó Deny khi đã sửa workloads và test controllers.
+**Rollout strategy:** start with `Warn`/`Audit` to measure violation rates, then enable `Deny` once workloads are fixed and controllers are tested.
 
-### 8.6. message và messageExpression
+### 8.6. `message` and `messageExpression`
 
-Thông báo cố định:
+Static message:
 
 ```yaml
 validations:
@@ -835,7 +835,7 @@ validations:
     message: "Deployment replicas must be at most 3"
 ```
 
-Thông báo động (mẫu tham khảo, cần kiểm tra version/schema):
+Dynamic message (reference sample, verify version/schema):
 
 ```yaml
 validations:
@@ -843,47 +843,47 @@ validations:
     messageExpression: "'Requested replicas exceed the approved maximum for ' + object.metadata.name"
 ```
 
-**Không đưa thông tin nhạy cảm vào messageExpression**, nhất là Secret data, token, nội dung annotations riêng tư hoặc danh tính nội bộ nếu không được phép. Admission errors có thể hiển thị trong CI logs và terminal của nhiều người.
+**Never expose sensitive data in `messageExpression`**, especially Secret data, tokens, private annotation values, or restricted internal identities. Admission errors can appear in CI logs and across many users' terminals.
 
-### 8.7. Lỗi type checking trước runtime
+### 8.7. Type Checking Errors Before Runtime
 
-CEL expression có thể bị type checking cảnh báo hoặc không thể compile:
+A CEL expression may trigger type-checking warnings or fail to compile:
 
 ```cel
 object.spec.replicas < 'three'
 ```
 
-Một chuỗi không phải số. Trên VAP, có thể thấy thông tin kiểu/cảnh báo tại trạng thái policy hoặc API error tùy version và policy. **Không dựa vào việc API object tạo thành công để kết luận CEL đã chạy đúng**. Luôn có ít nhất:
+A string is not a number. On VAP, type info/warnings may appear in policy status or API errors depending on version and policy. **Never assume a successfully created API object means CEL executes cleanly.** Always test at least:
 
-- Một request **phải được allow**.
-- Một request **phải bị deny/warn**.
-- Một request với field **absent** hoặc unusual object.
-- Một request từ controller/subresource nếu policy dự định bao phủ.
+- A request that **must be allowed**.
+- A request that **must be denied/warned**.
+- A request with **absent fields** or unusual objects.
+- A request from controllers/subresources if intended to be covered.
 
-### 8.8. Cost và resource budget
+### 8.8. Cost and Resource Budget
 
-VAP CEL được evaluate trên đường admission của API server, nên expressions cần được **ràng buộc chi phí tính toán**. Các cơ chế validation/limits có thể từ chối hoặc ngăn policy quá tốn resources.
+VAP CEL runs in the API server's admission path, so expressions must be **computationally bounded**. Validation/budget limits can reject or prevent overly expensive policies.
 
-Ví dụ dễ gây cost:
+Example causing unnecessary cost:
 
 ```cel
 object.spec.template.spec.containers.all(c,
   object.spec.template.spec.containers.exists(d, c.name == d.name))
 ```
 
-Expression ở đây lặp lồng nhau qua cùng list, **không cần thiết** cho mục tiêu kiểm tra đơn giản và còn không phát hiện duplicate names như mong muốn (mỗi container thường match chính nó).
+This expression nests iterations over the same list **unnecessarily** for a simple check and does not even catch duplicate names as intended (each container matches itself).
 
-Đừng tối ưu bằng cách tăng API server limits tùy tiện. Thay vào đó:
+Do not optimize by arbitrarily raising API server limits. Instead:
 
-1. Loại bỏ phép lặp không có giá trị.
-2. Dùng schema built-in/CRD validations khi bài toán thuộc cấu trúc dữ liệu.
-3. Dùng variables cho phần kiểm tra tái sử dụng.
-4. Hạn chế policy scope bằng rules/matchConditions.
-5. Test trên object lớn nhất mà workload thật cho phép.
+1. Remove pointless loops.
+2. Use built-in/CRD schema validations for structural constraints.
+3. Use `variables` for reused sub-expressions.
+4. Narrow policy scope via `rules`/`matchConditions`.
+5. Test against the largest objects real workloads produce.
 
-### 8.9. Quan hệ giữa nhiều validations
+### 8.9. Relationship Between Multiple `validations`
 
-Một policy có thể có nhiều expressions:
+A policy can hold multiple expressions:
 
 ```yaml
 validations:
@@ -893,15 +893,15 @@ validations:
     message: "Replicas must be at most 3"
 ```
 
-Đây là các điều kiện kiểm tra **cùng một object**; về mặt mục tiêu, phải thỏa toàn bộ để không vi phạm. **Không coi danh sách validations là if/else**, và không suy việc có expression thứ hai sẽ bỏ qua expression đầu.
+These checks apply to **the same object**; all must be satisfied to pass without violation. **Do not treat the `validations` list like `if/else`**, and do not assume a second expression bypasses the first.
 
-Nếu cần logic phân nhánh, biểu diễn bằng CEL boolean rõ ràng hoặc tách policy/binding theo scope. Không gộp hàng trăm yêu cầu không liên quan vào một VAP khó debug.
+If branching logic is needed, write explicit boolean CEL or split into separate policies/bindings by scope. Do not cram hundreds of unrelated rules into a single hard-to-debug VAP.
 
-## 9. Variables và tham số hóa policy
+## 9. Variables and Parameterizing Policies
 
-### 9.1. variables giúp expression dễ đọc
+### 9.1. `variables` Make Expressions More Readable
 
-Khi biểu thức được lặp lại, `variables` có thể khai báo tính toán chung:
+When an expression is repeated, `variables` can define shared computations:
 
 ```yaml
 spec:
@@ -913,13 +913,13 @@ spec:
       message: "Replicas must not exceed three"
 ```
 
-Đây là **trích spec**, không phải VAP hoàn chỉnh. Biến được tham chiếu qua `variables.<name>` trong ngữ cảnh CEL hỗ trợ. Biểu thức ternary bảo vệ field optional, dùng default 1 cho minh họa Deployment.
+This is a **spec snippet**, not a complete VAP. Variables are referenced as `variables.<name>` in supported CEL contexts. The ternary guards the optional field, defaulting to 1 for the Deployment illustration.
 
-**Đừng tạo biến để che schema mismatch**: Nếu policy match Pod thay vì Deployment, `object.spec.replicas` vẫn không phải field của Pod, bất kể bạn đặt tên biến dễ hiểu.
+**Do not use variables to mask schema mismatches:** if a policy matches Pods instead of Deployments, `object.spec.replicas` still does not exist on Pods regardless of a friendly variable name.
 
-### 9.2. Parameterized policy giải quyết bài toán gì?
+### 9.2. What Problem Do Parameterized Policies Solve?
 
-Bạn có cùng một quy tắc “replicas <= giới hạn”, nhưng:
+You have the same rule "replicas <= limit", yet:
 
 ```text
 namespace team-a  → maxReplicas=3
@@ -927,25 +927,25 @@ namespace team-b  → maxReplicas=5
 namespace staging → maxReplicas=10
 ```
 
-Thay vì copy ba VAP expressions, có thể dùng **`paramKind` + `params` + Binding `paramRef`** để truyền tham số từ resource được API server đọc theo cơ chế VAP.
+Instead of duplicating three VAP expressions, **`paramKind` + `params` + Binding `paramRef`** inject parameters from a resource read by the API server through VAP mechanisms.
 
-Lưu ý: **đây không phải đọc tùy ý một ConfigMap bằng HTTP từ expression**. API server phải biết loại parameter resource, schema, reference và quyền cần thiết.
+Note: **this is not arbitrary HTTP reads of a ConfigMap from an expression.** The API server must know the parameter resource kind, schema, reference, and required permissions.
 
-### 9.3. Sơ đồ parameter flow
+### 9.3. Parameter Flow Diagram
 
 ```mermaid
 flowchart TB
     P["ValidatingAdmissionPolicy<br/>paramKind: ReplicaLimit"] --> B["Binding<br/>paramRef: team-a-limits"]
     B --> K["Param resource<br/>ReplicaLimit team-a-limits"]
     K --> CEL["CEL: object.spec.replicas <=<br/>params.spec.maxReplicas"]
-    CEL --> R["Deny / Warn / Audit<br/>theo binding"]
+    CEL --> R["Deny / Warn / Audit<br/>per binding"]
 ```
 
-**Không có tham số** nếu policy không khai `paramKind`; khi đó không thể dùng `params.spec...` như thể biến luôn tồn tại.
+**No parameters are available** if the policy omits `paramKind`; you cannot reference `params.spec...` as if it always exists.
 
-### 9.4. Trích policy tham số hóa
+### 9.4. Parameterized Policy Excerpt
 
-Giả sử tổ chức **đã định nghĩa CRD `ReplicaLimit`** có trường integer `spec.maxReplicas` và đã công bố kiểu schema:
+Suppose the organization **already defined CRD `ReplicaLimit`** with integer field `spec.maxReplicas` and published its schema:
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -968,9 +968,9 @@ spec:
       message: "Requested replicas exceed the configured limit"
 ```
 
-**KHÔNG áp dụng trích này khi chưa có CRD**: `policy.example.com/v1 ReplicaLimit` chỉ là loại giả định cho minh họa; bài không tạo/sửa CRD ngoài phạm vi được giao. Nếu param kind/schema không tồn tại hoặc không được hỗ trợ, Policy có thể không evaluate hợp lệ.
+**DO NOT apply this excerpt without the CRD existing**: `policy.example.com/v1 ReplicaLimit` is a hypothetical type for illustration; this lesson does not create/edit CRDs outside scope. If the param kind/schema does not exist or is unsupported, the Policy cannot evaluate properly.
 
-### 9.5. Trích Binding paramRef
+### 9.5. Binding `paramRef` Excerpt
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -990,40 +990,40 @@ spec:
         policy.example.com/group: team-a
 ```
 
-Đây là ví dụ tham khảo, **không phải một lab runnable**. Khi sử dụng:
+This is a reference example, **not a runnable lab**. When using parameters:
 
-- Parameter object phải tồn tại, đúng `apiVersion/kind` và schema.
-- Cần hiểu parameter **namespaced hay cluster-scoped** để cấu hình namespace phù hợp.
-- API server/VAP cần đọc parameter theo cơ chế/ủy quyền được hỗ trợ; quản lý RBAC và quyền sửa param.
-- `parameterNotFoundAction` quyết định xử lý khi không tìm được params trong trường hợp phù hợp; cần phối hợp `failurePolicy` và `validationActions`.
-- Policy có thể evaluate nhiều params khi dùng selector; kết quả/hiệu năng cần test.
+- The parameter object must exist with the right `apiVersion/kind` and schema.
+- Know whether parameters are **namespaced or cluster-scoped** to configure namespaces properly.
+- API server/VAP needs to resolve the parameter under supported delegation/mechanisms; govern RBAC and param edit rights.
+- `parameterNotFoundAction` decides handling when params are missing under matching conditions; coordinate with `failurePolicy` and `validationActions`.
+- A policy can evaluate multiple params when using selectors; test outcomes and performance.
 
-### 9.6. parameterNotFoundAction và sự cố cấu hình
+### 9.6. `parameterNotFoundAction` and Configuration Incidents
 
-Giả sử team xóa resource parameter mà policy đang tham chiếu:
+Suppose a team deletes the parameter resource referenced by a live policy:
 
-- Chọn `Deny` có thể biến lỗi thiếu param thành tình trạng chặn requests theo semantics policy/failurePolicy.
-- Chọn `Allow` có thể làm bỏ qua kiểm tra, nên có nguy cơ **không còn hàng rào bảo vệ**.
+- Choosing `Deny` can turn a missing param into blocked requests per policy/`failurePolicy` semantics.
+- Choosing `Allow` can skip the check, risking **an unguarded gap**.
 
-Không chọn Allow chỉ vì “tránh incident” nếu policy điều khiển quyền có tác động bảo mật. Đồng thời, không chọn Deny mà không có runbook để tránh khóa toàn bộ deploy khi cấu hình param bị xóa.
+Do not choose `Allow` just to "avoid incidents" if the policy enforces a security control. Equally, do not choose `Deny` without a recovery runbook, lest an accidental param deletion lock all deployments.
 
-### 9.7. Cách dùng params an toàn trong production
+### 9.7. Safe Production Usage of Params
 
-1. Định nghĩa CRD/schema parameter theo phiên bản hỗ trợ (nếu sử dụng).
-2. Tách quyền **sửa parameter** khỏi quyền **deploy workload**, tránh tự nâng hạn mức.
-3. Dùng GitOps/IaC quản lý params và bindings, có approval history.
-4. Test khi param tồn tại, không tồn tại, sai schema, giá trị zero/negative và nhiều matching params.
-5. Xác minh policy được compile/evaluate sau mỗi update.
-6. Theo dõi errors và có runbook khôi phục parameter.
-7. Không đưa tài liệu bí mật vào param values/messages nếu không cần thiết.
+1. Define the parameter CRD/schema per supported version (if used).
+2. Separate permissions to **edit parameters** from permissions to **deploy workloads**, preventing self-raised limits.
+3. Manage params and bindings via GitOps/IaC with approval history.
+4. Test when params exist, are missing, have wrong schemas, hold zero/negative values, and match multiple params.
+5. Verify the policy compiles/evaluates after every update.
+6. Monitor errors and keep a parameter recovery runbook.
+7. Avoid putting confidential material in param values/messages unless necessary.
 
-**Nếu policy chỉ cần giới hạn replicas cố định trong một namespace**, cách dễ vận hành hơn có thể là **không dùng parameters**. Sự đơn giản là biện pháp bảo vệ reliability.
+**If a policy only needs a fixed replica cap in one namespace**, **avoiding parameters** can be easier and more reliable to operate. Simplicity protects reliability.
 
-## 10. Trường hợp đặc biệt: scale subresource và controllers
+## 10. Special Case: Scale Subresource and Controllers
 
-### 10.1. Vì sao `deployments` khác `deployments/scale`?
+### 10.1. Why Is `deployments` Different from `deployments/scale`?
 
-Kubernetes có nhiều **subresources**, ví dụ:
+Kubernetes exposes multiple **subresources**, such as:
 
 ```text
 apps/v1 /namespaces/ns/deployments/web
@@ -1031,61 +1031,61 @@ apps/v1 /namespaces/ns/deployments/web/scale
 apps/v1 /namespaces/ns/deployments/web/status
 ```
 
-Request cập nhật Deployment qua resource chính thường chứa `apps/v1 Deployment`. Request tới `/scale` thường dùng đối tượng **Scale** với schema không giống Deployment đầy đủ; `/status` mang mục đích cập nhật trạng thái của controller.
+Updates via the main Deployment resource carry an `apps/v1 Deployment`. Requests to `/scale` carry a **`Scale`** object whose schema differs from a full Deployment; `/status` handles controller status updates.
 
-Nếu rule VAP chỉ ghi:
+If a VAP rule only specifies:
 
 ```yaml
 resources: ["deployments"]
 ```
 
-thì **không tự match `deployments/scale` hoặc `deployments/status`**.
+it **does not automatically match `deployments/scale` or `deployments/status`**.
 
-### 10.2. Vì sao HPA liên quan?
+### 10.2. Why Is HPA Relevant?
 
-HPA thường điều chỉnh replicas qua **scale subresource** của target workload. Một policy chỉ chặn tạo/update Deployment chính có thể bị bỏ qua bởi requests vào `/scale`.
+HPA normally adjusts replicas via the target workload's **scale subresource**. A policy blocking only main Deployment creates/updates can be bypassed by requests to `/scale`.
 
-Hệ quả:
+Consequence:
 
-- Developer tạo Deployment 3 replicas thành công.
-- HPA sau đó yêu cầu Scale object 8 replicas.
-- Nếu không có rule nào match scale subresource, **VAP giới hạn Deployment chính không đánh giá request đó**.
+- A developer creates a 3-replica Deployment successfully.
+- HPA later updates the `Scale` object to 8 replicas.
+- Without a rule matching the scale subresource, **the main Deployment VAP does not evaluate that request**.
 
-**Không tuyên bố giới hạn replicas của §4 là bất biến hệ thống**. Đó là giới hạn cụ thể trong phạm vi API request rule đã cấu hình.
+**Do not claim Section 4's replica cap is a system-wide invariant.** It is a specific limit scoped to the configured API request rules.
 
-### 10.3. Muốn bảo vệ scale: cần rules và expression khác
+### 10.3. Protecting Scale Requires Different Rules and Expressions
 
-Về mặt thiết kế có thể cần policy match `deployments/scale` (và các workload scale subresources liên quan), nhưng phải xác minh:
+By design, you may need policies matching `deployments/scale` (and related workload scale subresources), while verifying:
 
-- Resource/subresource và group/version mà API server đưa vào admission.
-- **Object schema của Scale**, không phải Deployment đầy đủ.
-- HPA, `kubectl scale`, GitOps/operator và các controllers sử dụng subresource nào.
-- Tác động khi Deny: HPA không tăng đủ replicas dưới peak load có thể gây outage.
-- Ranh giới RBAC và ngoại lệ/service account theo chính sách được phê duyệt.
+- Exact resource/subresource and group/version routed into admission by the API server.
+- **The `Scale` object schema**, not the full Deployment schema.
+- Which subresources HPA, `kubectl scale`, GitOps/operators, and controllers call.
+- Impact when Denied: HPA failing to scale up during peak load can cause outages.
+- RBAC boundaries and approved exemptions/service accounts.
 
-Ví dụ concept CEL đối với một **Scale object**:
+Conceptual CEL example for a **`Scale` object**:
 
 ```cel
 object.spec.replicas <= 3
 ```
 
-Đừng copy nguyên toàn bộ VAP dành cho Deployment rồi bổ sung string `deployments/scale` vào resourceRules mà không thử **API discovery, schema, request version và controller behavior**. Mỗi resource type cần một ma trận allow/deny test riêng.
+Do not copy a full Deployment VAP and simply append `deployments/scale` to `resourceRules` without testing **API discovery, schema, request version, and controller behavior**. Each resource type needs its own allow/deny test matrix.
 
-### 10.4. Status update thường không nên bị chặn tùy tiện
+### 10.4. Status Updates Should Usually Not Be Blocked Arbitrarily
 
-Controllers cập nhật `status` để phản ánh observed state. Một validation chỉ quan tâm user-provided desired state không nên vô tình ngăn các status updates. Nếu chặn status vì một field không liên quan, **Deployment controller có thể không cập nhật trạng thái** và dashboard/GitOps có thể báo lỗi khó giải thích.
+Controllers update `status` to reflect observed state. A validation focused on user-provided desired state should not accidentally block status updates. Blocking status because of an unrelated field can prevent **the Deployment controller from updating status**, causing confusing errors in dashboards/GitOps.
 
-Chỉ match UPDATE của `.../status` nếu thật sự có policy dành cho status operation và đã được controller owners review. Admission không phải nơi thuận tiện để thay logic reconciliation của controller.
+Only match `.../status` UPDATEs if there is a specific policy for status operations reviewed by controller owners. Admission is not the right place to rewrite controller reconciliation logic.
 
-### 10.5. Pod template không đồng nghĩa Pod creation
+### 10.5. Pod Templates Do Not Equal Pod Creation
 
-Một Deployment có Pod template được chấp nhận, ReplicaSet controller mới tạo Pods. Nếu chỉ có VAP match Deployments, **Pod được tạo bởi một đường khác** (Pod trực tiếp, Job/CronJob/DaemonSet/StatefulSet) có thể không được kiểm tra bởi rule đó.
+Once a Deployment's Pod template is accepted, the ReplicaSet controller creates Pods. If a VAP matches only Deployments, **Pods created through other paths** (direct Pods, Jobs/CronJobs/DaemonSets/StatefulSets) are not checked by that rule.
 
-Nếu policy muốn bảo vệ **mọi Pod runtime spec**, phải xem admission trên Pods hoặc dùng PSA/other policies phù hợp. Nếu muốn bảo vệ **template ở từng parent resource**, phải xem riêng từng schema, tránh bỏ sót initContainers/containers.
+To protect **all Pod runtime specs**, check admission on Pods or use PSA/other appropriate policies. To protect **templates on each parent resource**, handle each schema individually without missing `initContainers`/`containers`.
 
-### 10.6. Policy thay đổi có thể ảnh hưởng cả automation
+### 10.6. Policy Changes Can Affect Automation Too
 
-Những clients gửi request:
+Clients sending API requests:
 
 ```text
 kubectl apply → API server
@@ -1095,54 +1095,54 @@ Deployment/StatefulSet/Job controllers → resources/subresources
 Cluster operators → API server
 ```
 
-Nếu policy Deny một UPDATE từ controller, controller thường retry và tiếp tục báo lỗi. **Nhiều requests bị chặn có thể tạo retry noise, lag và giảm availability**, không chỉ làm developer “bị lỗi kubectl”.
+If a policy Denies a controller's UPDATE, the controller typically retries and keeps reporting errors. **Waves of blocked requests generate retry noise, lag, and degraded availability**, not merely a failed `kubectl` command for a developer.
 
-Trước enforce, thu thập những paths controllers sử dụng và **test ở min/max scale** theo SLO, nhất là policy liên quan replicas, resource requests, taints/affinity hoặc images.
+Before enforcing, map all controller request paths and **test at min/max scale** against SLOs—especially for policies touching replicas, resource requests, taints/affinity, or images.
 
-### 10.7. Không tạo ngoại lệ bằng cách tự do thay đổi labels
+### 10.7. Do Not Create Exemptions via Freely Mutable Labels
 
-Một user có thể bị Deny khi namespace có label policy enabled; họ muốn tự gỡ nhãn namespace hoặc object để bypass.
+A user may be Denied in a policy-labeled namespace and attempt to remove the namespace or object label to bypass it.
 
-**Mô hình an toàn phải bảo vệ quyền chỉnh nhãn** bằng RBAC/authorization/admission và review, hoặc dùng một cách scoping không phụ thuộc field do user toàn quyền sửa. Một selector chỉ hữu ích cho security khi **metadata quyết định scope có nguồn đáng tin**.
+**A secure model must protect label-editing rights** with RBAC/authorization/admission and reviews, or use scoping independent of user-editable fields. A selector is only reliable for security when **the scoping metadata comes from a trusted source**.
 
-## 11. Lab kind: ValidatingAdmissionPolicy + Binding + CEL
+## 11. Kind Lab: ValidatingAdmissionPolicy + Binding + CEL
 
-Lab chứng minh bốn điều:
+This lab demonstrates four things:
 
-1. Có thể tạo **VAP v1 và Binding** trên cluster hỗ trợ.
-2. Binding chỉ bật `Deny` đối với Deployment CREATE/UPDATE trong **namespace lab được gắn nhãn riêng**.
-3. Deployment 2 replicas được API server chấp nhận qua `--dry-run=server`.
-4. Deployment 5 replicas bị Deny qua `--dry-run=server`, **không thực sự tạo** Deployment vi phạm.
+1. Creating a **VAP v1 and Binding** on a supporting cluster.
+2. Having the Binding enable `Deny` on Deployment CREATE/UPDATE only in **a uniquely labeled lab namespace**.
+3. A 2-replica Deployment is accepted by the API server via `--dry-run=server`.
+4. A 5-replica Deployment is Denied via `--dry-run=server`, **without actually creating** the violating Deployment.
 
-**Không cần cài ValidatingWebhook server, Pod Security exception, policy engine bên thứ ba hay tạo Pod privileged**. Để test admission không cần kéo image thật hoặc chạy Deployment; API server chỉ nhận yêu cầu dry-run. Tuy nhiên, việc tạo VAP/Binding vẫn là **thay đổi cấp cluster**, chỉ làm trên cluster kind hoàn toàn riêng.
+**No ValidatingWebhook server, Pod Security exception, third-party policy engine, or privileged Pod is required.** Testing admission does not require pulling real images or running Deployments; the API server only evaluates dry-run requests. Still, creating VAP/Binding is a **cluster-level change**, so run this solely on a completely private kind cluster.
 
-### 11.1. Danh sách resource và ranh giới sở hữu
+### 11.1. Resource List and Ownership Boundaries
 
 ```text
-Cluster kind:              vap-lab
+Kind cluster:              vap-lab
 kubectl context:           kind-vap-lab
 Namespace:                 vap-lab
 Namespace label:           workshop.example.com/replica-limit=enabled
-Policy cluster-scoped:     replica-limit.vap-lab.example.com
-Binding cluster-scoped:    replica-limit-binding.vap-lab.example.com
-Deployment allow:          replicas-allowed (server dry-run)
-Deployment deny:           replicas-denied (server dry-run)
+Cluster-scoped Policy:     replica-limit.vap-lab.example.com
+Cluster-scoped Binding:    replica-limit-binding.vap-lab.example.com
+Allowed Deployment:        replicas-allowed (server dry-run)
+Denied Deployment:         replicas-denied (server dry-run)
 Policy constraint:         CREATE/UPDATE apps/v1 deployments, <= 3 replicas
-Binding action:            Deny (chỉ namespace được gắn label)
+Binding action:            Deny (labeled namespace only)
 ```
 
-Chỉ tạo resource này trên cluster thuộc chính bạn; đặt tên cụ thể và cleanup chính xác. Không dùng `kubectl delete validatingadmissionpolicies --all`, không xóa Binding do người khác sở hữu và không áp cùng policy lên cluster sản xuất.
+Create these resources only on a cluster you own; use explicit names for clean teardown. Never run `kubectl delete validatingadmissionpolicies --all`, never delete Bindings owned by others, and never apply this policy to a production cluster.
 
-### 11.2. Chuẩn bị kubectl, kind và một cluster mới
+### 11.2. Prepare kubectl, kind, and a Fresh Cluster
 
-Yêu cầu:
+Prerequisites:
 
-- `kubectl` và `kind` đã sẵn sàng.
-- Container engine tương thích kind, có thể chạy một control-plane và một worker.
-- Cluster kind được tạo bằng một image node **có Kubernetes server hỗ trợ VAP v1**, thông thường v1.30+.
-- Quyền tạo cluster kind và quyền cluster admin **chỉ trong cluster lab**.
+- `kubectl` and `kind` ready.
+- Container engine compatible with kind, able to run a control-plane and worker.
+- Kind cluster created with a node image **whose Kubernetes server supports VAP v1**, typically v1.30+.
+- Permission to create a kind cluster and cluster-admin rights **inside the lab cluster only**.
 
-Đọc:
+Inspect:
 
 ```bash
 kubectl version --client
@@ -1150,7 +1150,7 @@ kind version
 kind get clusters
 ```
 
-**Nếu tên cluster `vap-lab` đã tồn tại và không chắc thuộc quyền bạn, chọn tên khác; không xóa cluster đang tồn tại.** Với tên trống và cluster chỉ dành cho lab:
+**If cluster `vap-lab` already exists and you are unsure whether it belongs to you, choose another name; do not delete an existing cluster.** With an unused name and a lab-only cluster:
 
 ```bash
 kind create cluster --name vap-lab
@@ -1162,9 +1162,9 @@ kubectl --context kind-vap-lab cluster-info
 kubectl --context kind-vap-lab get nodes -o wide
 ```
 
-kind tự chọn node image theo phiên bản kind/config cục bộ nếu không chỉ định image. **Không mặc định image hiện tại sẽ chạy Kubernetes v1.30+**. Cần xem server thực và API discovery trước khi tiến hành.
+kind chooses a node image according to your local kind version/config if unspecified. **Do not assume the default image runs Kubernetes v1.30+.** Inspect the actual server version and API discovery before proceeding.
 
-### 11.3. Kiểm tra server version, VAP API và RBAC
+### 11.3. Verify Server Version, VAP API, and RBAC
 
 ```bash
 kubectl --context kind-vap-lab version
@@ -1185,25 +1185,25 @@ kubectl --context kind-vap-lab \
   auth can-i create validatingadmissionpolicybindings.admissionregistration.k8s.io
 ```
 
-**Điều kiện dừng:**
+**Stop conditions:**
 
-- Kubernetes server không phục vụ `admissionregistration.k8s.io/v1` cho hai types trên.
-- API server quá cũ, dùng bản alpha/beta với schema khác.
-- RBAC không cho phép tạo Policy/Binding.
-- Cluster kind không phải của bạn hoặc có workloads quan trọng.
+- Kubernetes server does not serve `admissionregistration.k8s.io/v1` for these two types.
+- API server is too old and uses alpha/beta versions with a different schema.
+- RBAC forbids creating Policies/Bindings.
+- The kind cluster is not yours or hosts important workloads.
 
-Nếu v1 API không sẵn có, **dừng lab** hoặc dùng một kind node image/version được platform hỗ trợ theo quy trình riêng; không chép ví dụ v1 vào cluster alpha/beta rồi đoán fields.
+If the v1 API is unavailable, **stop the lab** or use a platform-supported kind node image/version per procedure; do not copy v1 examples onto alpha/beta clusters and guess fields.
 
-### 11.4. Tạo namespace lab và label scope
+### 11.4. Create the Lab Namespace and Scope Label
 
-Kiểm tra:
+Check:
 
 ```bash
 kubectl --context kind-vap-lab \
   get namespace vap-lab
 ```
 
-Nếu namespace chưa có, trên cluster riêng:
+If absent, on your private cluster:
 
 ```bash
 kubectl --context kind-vap-lab \
@@ -1217,13 +1217,13 @@ kubectl --context kind-vap-lab \
   get namespace vap-lab --show-labels
 ```
 
-Nhãn ở **Namespace**, không phải Deployment. Binding dùng `namespaceSelector` nên việc Deployment có/không có nhãn cùng key không làm nó match nếu namespace chưa được gắn nhãn.
+The label belongs on the **Namespace**, not the Deployment. Because the Binding uses `namespaceSelector`, adding or omitting the label on a Deployment makes no difference if the namespace itself is unlabeled.
 
-Nếu namespace đã tồn tại và có tài nguyên của người khác, chọn tên riêng khác và thay **tất cả** metadata.namespace/commands, không xóa namespace để “giành tên”.
+If the namespace already exists and holds someone else's resources, pick a different unique name and update **all** `metadata.namespace`/commands rather than deleting their namespace to "claim the name".
 
-### 11.5. Manifest Policy: vap-policy.yaml
+### 11.5. Policy Manifest: vap-policy.yaml
 
-Lưu file local `vap-policy.yaml`:
+Save local file `vap-policy.yaml`:
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -1249,19 +1249,19 @@ spec:
       message: "Lab Deployment must request no more than three replicas"
 ```
 
-Các điểm cần kiểm:
+Points to verify:
 
-- `kind: ValidatingAdmissionPolicy` là **cluster-scoped**, không khai `metadata.namespace`.
-- `failurePolicy: Fail` giúp quan sát tình huống evaluator error dưới hành động Deny nếu có, nhưng lab chỉ dùng expression guard trường optional.
-- Rules chỉ match `apps/v1 deployments` trên CREATE/UPDATE, không match Pod/ConfigMap/Scale.
-- Validation false khi replicas=5.
-- Policy có tên prefix demo độc nhất để cleanup an toàn.
+- `kind: ValidatingAdmissionPolicy` is **cluster-scoped**; do not set `metadata.namespace`.
+- `failurePolicy: Fail` lets you observe evaluator error behavior under `Deny` if triggered, though the lab expression guards the optional field.
+- Rules match only `apps/v1 deployments` on CREATE/UPDATE, not Pods/ConfigMaps/Scale.
+- Validation returns false when `replicas=5`.
+- Policy has a unique demo prefix name for safe cleanup.
 
-**Không dùng policy này để giới hạn HPA tuyệt đối**; `deployments/scale` không được match ở đây.
+**Do not rely on this policy to strictly cap HPA**; `deployments/scale` is not matched here.
 
-### 11.6. Manifest Binding: vap-binding.yaml
+### 11.6. Binding Manifest: vap-binding.yaml
 
-Lưu file local `vap-binding.yaml`:
+Save local file `vap-binding.yaml`:
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -1278,9 +1278,9 @@ spec:
         workshop.example.com/replica-limit: "enabled"
 ```
 
-Nhắc lại: **Binding cũng cluster-scoped**, nhưng scope evaluation được giới hạn qua `matchResources.namespaceSelector`. Không thêm `objectSelector` có thể bị user tự thay labels để bypass; policy match Deployments trong namespace lab đã label.
+Reminder: **Binding is also cluster-scoped**, though evaluation scope is narrowed via `matchResources.namespaceSelector`. Avoid adding a user-editable `objectSelector` that could be bypassed; the policy matches Deployments inside the labeled lab namespace.
 
-### 11.7. Đọc diff và dry-run của chính hai policy objects
+### 11.7. Inspect Diff and Dry-Run of the Two Policy Objects Themselves
 
 ```bash
 kubectl --context kind-vap-lab \
@@ -1296,13 +1296,13 @@ kubectl --context kind-vap-lab \
   diff -f vap-binding.yaml
 ```
 
-`kubectl diff` có thể trả exit code 1 khi có khác biệt. Dry-run **không kích hoạt một policy mới**, vì object chỉ tồn tại tạm trong request. Để kiểm tra Deny thật, cần tạo Policy và Binding trên **cluster lab** trước.
+`kubectl diff` may exit with code 1 when differences exist. Dry-run **does not activate a new policy**, because objects only exist transiently for the request. To test real `Deny` behavior, create the Policy and Binding in the **lab cluster** first.
 
-Đặc biệt, nếu Binding dry-run báo không tìm thấy Policy chưa được tạo, hãy apply **Policy trước** rồi test Binding; đừng kết luận mọi phiên bản cho phép tạo Binding tham chiếu một policy chưa tồn tại. Xác nhận exact API error.
+Specifically, if Binding dry-run reports the Policy does not exist yet, apply the **Policy first** and then test the Binding; do not assume every version lets you dry-run a Binding referencing an absent policy. Check exact API errors.
 
-### 11.8. Apply Policy trước, Binding sau
+### 11.8. Apply Policy First, Binding Second
 
-Chỉ trên kind riêng:
+On private kind only:
 
 ```bash
 kubectl --context kind-vap-lab \
@@ -1319,20 +1319,20 @@ kubectl --context kind-vap-lab \
     replica-limit-binding.vap-lab.example.com -o yaml
 ```
 
-Đọc kỹ:
+Read carefully:
 
-- Policy và Binding tên đúng.
-- Expression và message đúng.
-- Resource rules đúng `apps/v1 deployments`.
-- Binding action `Deny`.
-- Namespace selector chỉ match nhãn lab.
-- Bất kỳ type-checking warnings hoặc status conditions do server báo.
+- Policy and Binding names match.
+- Expression and message are accurate.
+- Resource rules match `apps/v1 deployments`.
+- Binding action is `Deny`.
+- Namespace selector matches only the lab label.
+- Any type-checking warnings or status conditions reported by the server.
 
-Một số thành phần cập nhật bất đồng bộ; sau khi apply, không được coi Binding xuất hiện là bằng chứng policy đã evaluate. **Negative test là phép kiểm chứng cuối**.
+Some components reconcile asynchronously; right after applying, do not assume seeing the Binding proves the policy is already evaluating. **The negative test is the final proof.**
 
-### 11.9. Deployment hợp lệ: deploy-allowed.yaml
+### 11.9. Valid Deployment: deploy-allowed.yaml
 
-Lưu file local `deploy-allowed.yaml`:
+Save local file `deploy-allowed.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -1359,11 +1359,11 @@ spec:
             - containerPort: 80
 ```
 
-Không cần chạy NGINX để đánh giá VAP. Manifest Deployment hợp lệ với Kubernetes schema; bài **chỉ gửi server-side dry-run**, nên không kéo image hay tạo Pod thật.
+You do not need to run NGINX to evaluate VAP. The Deployment manifest satisfies Kubernetes schema; the lab **only sends server-side dry-runs**, so no images are pulled and no real Pods are created.
 
-### 11.10. Deployment vi phạm: deploy-denied.yaml
+### 11.10. Violating Deployment: deploy-denied.yaml
 
-Lưu file local `deploy-denied.yaml`:
+Save local file `deploy-denied.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -1390,9 +1390,9 @@ spec:
             - containerPort: 80
 ```
 
-**Không apply bình thường manifest vi phạm**. Chỉ gửi nó dưới dạng `--dry-run=server` để quan sát admission Deny.
+**Do not run a normal apply on the violating manifest.** Submit it only with `--dry-run=server` to observe the admission Deny.
 
-### 11.11. Positive test bằng server-side dry-run
+### 11.11. Positive Test via Server-Side Dry-Run
 
 ```bash
 kubectl --context kind-vap-lab -n vap-lab \
@@ -1400,22 +1400,22 @@ kubectl --context kind-vap-lab -n vap-lab \
   -f deploy-allowed.yaml -o name
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 deployment.apps/replicas-allowed
 ```
 
-hoặc thông báo dry-run thành công tùy kubectl version. Điều này chứng minh schema/admission chấp nhận request hợp lệ; **không chứng minh deployment đã tạo Pods hoặc Service có traffic**.
+or a dry-run success message depending on kubectl version. This proves schema/admission accepts the valid request; **it does not prove the deployment created Pods or that a Service has traffic**.
 
-Nếu request hợp lệ vẫn bị Deny:
+If the valid request is unexpectedly Denied:
 
-- Đọc exact error và xem policy nào từ chối.
-- Kiểm tra có policy khác trên cluster lab không.
-- Xác minh CEL expression type, namespace label và Binding.
-- Đọc server version/feature support.
+- Read the exact error to see which policy rejected it.
+- Check if other policies exist on the lab cluster.
+- Verify CEL expression types, namespace labels, and Binding.
+- Check server version/feature support.
 
-### 11.12. Negative test bằng server-side dry-run
+### 11.12. Negative Test via Server-Side Dry-Run
 
 ```bash
 kubectl --context kind-vap-lab -n vap-lab \
@@ -1423,18 +1423,18 @@ kubectl --context kind-vap-lab -n vap-lab \
   -f deploy-denied.yaml -o name
 ```
 
-Kỳ vọng khi VAP plugin thực sự hoạt động và scope đúng:
+Expected when the VAP plugin is active and properly scoped:
 
 ```text
 Error from server (Forbidden/Invalid/...):
   ... Lab Deployment must request no more than three replicas ...
 ```
 
-**Wording/status reason có thể khác** theo API server/kubectl version và các admission plugins khác. Tiêu chí là **request không được chấp nhận do VAP validation**, có policy/message phù hợp, **không phải** chỉ đơn thuần lệnh exit nonzero vì thiếu RBAC hoặc YAML sai.
+**Exact wording/status reason may vary** by API server/kubectl version and other admission plugins. The pass criterion is that **the request is rejected due to VAP validation**, carrying the matching policy/message, **not** merely exiting non-zero from missing RBAC or invalid YAML.
 
-**Không chạy `kubectl apply -f deploy-denied.yaml`** để lấy bằng chứng Deny. Server dry-run đã đủ để kiểm tra admission mà không tạo deployment vi phạm.
+**Do not run `kubectl apply -f deploy-denied.yaml`** just to get a Deny proof. Server dry-run suffices to test admission without creating a violating deployment.
 
-### 11.13. Xác minh dry-run không tạo Deployments
+### 11.13. Verify Dry-Run Created No Deployments
 
 ```bash
 kubectl --context kind-vap-lab -n vap-lab \
@@ -1447,11 +1447,11 @@ kubectl --context kind-vap-lab -n vap-lab \
   get deployment replicas-denied
 ```
 
-Trên namespace lab mới, kỳ vọng không có hai Deployments trên vì tất cả requests đều dùng dry-run. **NotFound không tự chứng minh VAP deny**: cả allow dry-run và deny dry-run đều không persist; phải lưu output/exit code của hai phép thử để phân biệt.
+In the fresh lab namespace, expect neither Deployment to exist because all requests used dry-run. **`NotFound` alone does not prove VAP denied it**: both allowed dry-runs and denied dry-runs persist nothing; capture the output/exit code of both tests to distinguish them.
 
-### 11.14. Kiểm chứng điều kiện namespace selector
+### 11.14. Verify Namespace Selector Scope
 
-Kiểm tra:
+Check:
 
 ```bash
 kubectl --context kind-vap-lab \
@@ -1462,36 +1462,36 @@ kubectl --context kind-vap-lab \
   replica-limit-binding.vap-lab.example.com -o yaml
 ```
 
-Kỳ vọng Binding chọn namespace có label `workshop.example.com/replica-limit=enabled`. **Không tự nhãn thêm namespace khác** chỉ để thử policy. Nếu muốn test exclusion, tạo một namespace control disposable trên cùng kind và file deployment khác đúng namespace, nhưng đây là phần mở rộng tùy chọn, không cần cho kết quả chính.
+Expect the Binding to select only namespaces carrying `workshop.example.com/replica-limit=enabled`. **Do not label another namespace** just to test the policy. If you want an exclusion test, create a disposable control namespace on the same kind cluster with a separate deployment manifest in that namespace, though that is optional and not required for the core result.
 
-### 11.15. Nếu negative test unexpectedly được allow
+### 11.15. If the Negative Test Is Unexpectedly Allowed
 
-Không vội áp policy vào production. Kiểm tra theo thứ tự:
+Do not rush to deploy the policy to production. Check in order:
 
-1. Server có hỗ trợ VAP v1 và admission plugin thực sự hoạt động?
-2. `vap-policy.yaml` có được persist thật, không chỉ dry-run?
-3. `vap-binding.yaml` đã được persist, `policyName` đúng chưa?
-4. Namespace `vap-lab` có label đúng chính tả/value chưa?
-5. ResourceRule match `apps/v1 deployments CREATE` chưa?
-6. Expression có thật trả false với `replicas: 5` không?
-7. Có lỗi type-checking/params được log ở Policy status không?
-8. Có propagation delay hoặc API server config đặc biệt không?
+1. Does the server support VAP v1 and is the admission plugin actually active?
+2. Was `vap-policy.yaml` actually persisted, not only dry-run?
+3. Was `vap-binding.yaml` persisted with the exact right `policyName`?
+4. Does namespace `vap-lab` carry the exact right label key/value?
+5. Does `resourceRules` match `apps/v1 deployments CREATE`?
+6. Does the expression truly return false for `replicas: 5`?
+7. Are type-checking/param errors logged in Policy status?
+8. Is there propagation delay or special API server config?
 
-**Đừng sửa bằng cách bỏ namespaceSelector trên Binding**: điều đó tăng blast radius lên mọi namespaces và không giải quyết nguyên nhân gốc.
+**Do not "fix" it by removing `namespaceSelector` from the Binding**: that expands the blast radius to every namespace without fixing the root cause.
 
-### 11.16. Nếu negative test bị chặn do nguyên nhân khác
+### 11.16. If the Negative Test Is Blocked by Another Cause
 
-Ví dụ API trả:
+For example, the API returns:
 
 ```text
 Error from server (Forbidden): User cannot create deployments
 ```
 
-Đây là **RBAC denial**, không phải VAP success. Một lỗi schema như selector Pod labels không match template labels cũng có thể gây reject.
+This is an **RBAC denial**, not VAP succeeding. Schema errors like selector Pod labels mismatching template labels can also cause rejections.
 
-Chỉ kết luận VAP Deny khi error/message/evidence **gắn với chính policy/CEL**. Dùng namespace lab và quyền đủ trong cluster kind, không leo thang quyền production.
+Conclude VAP Deny only when the error/message/evidence **ties directly to the policy/CEL**. Use the lab namespace and adequate permissions inside the kind cluster; do not escalate production permissions.
 
-### 11.17. Đọc Policy status và các cảnh báo CEL
+### 11.17. Read Policy Status and CEL Warnings
 
 ```bash
 kubectl --context kind-vap-lab \
@@ -1506,13 +1506,13 @@ kubectl --context kind-vap-lab \
   get validatingadmissionpolicybindings
 ```
 
-Tùy phiên bản và tính năng, Policy status có thể chứa thông tin type checking/expression warnings; API có thể không điền ngay mọi trường. **Không lấy việc không thấy warning làm bằng chứng duy nhất** rằng expression đúng. Kết hợp positive/negative admission tests và exact errors.
+Depending on version and features, Policy status may report type-checking/expression warnings; the API may not populate every field immediately. **Do not rely on the absence of warnings alone** as proof the expression is valid. Combine positive/negative admission tests with exact error checks.
 
-Nếu cần audit logs của API server, chỉ đọc qua platform/admin quyền phù hợp; **không bật API server debug logging, không trích Secret values** làm dữ liệu test.
+If API server audit logs are needed, read them only through authorized platform/admin channels; **never enable API server debug logging or extract Secret values** as test data.
 
-### 11.18. Mở rộng có điều kiện: đổi action sang Warn
+### 11.18. Conditional Extension: Switch Action to Warn
 
-**Tùy chọn trên cluster kind riêng**: Sau khi đã xác nhận `Deny` hoạt động, có thể thử rollout từ cảnh báo sang cưỡng chế bằng việc sửa **file binding lab**:
+**Optional on private kind cluster:** After confirming `Deny` works, you can simulate rolling from warning to enforcement by editing the **lab binding file**:
 
 ```yaml
 spec:
@@ -1525,7 +1525,7 @@ spec:
         workshop.example.com/replica-limit: "enabled"
 ```
 
-Đây là **trích** chỉ phần spec cần thay, không phải Binding hoàn chỉnh. Cần sửa `vap-binding.yaml` tương ứng, sau đó:
+This is an **excerpt** of only the `spec` section to change, not a full Binding. Update `vap-binding.yaml` accordingly, then:
 
 ```bash
 kubectl --context kind-vap-lab \
@@ -1534,7 +1534,7 @@ kubectl --context kind-vap-lab \
 kubectl --context kind-vap-lab \
   diff -f vap-binding.yaml
 
-# Chỉ trong cluster kind riêng sau khi xác minh diff:
+# Only on private kind cluster after checking diff:
 kubectl --context kind-vap-lab \
   apply -f vap-binding.yaml
 
@@ -1542,25 +1542,25 @@ kubectl --context kind-vap-lab -n vap-lab \
   apply --dry-run=server -f deploy-denied.yaml -o name
 ```
 
-Khi Binding thật sự ở `Warn`, request 5 replicas có thể **được admission chấp nhận nhưng kèm warning**, vì policy này không Deny. Không gọi hành vi đó là bypass: đây chính là ý nghĩa của Warn.
+Once the live Binding uses `Warn`, the 5-replica request may be **accepted by admission alongside a warning**, because this policy does not Deny. Do not call that a bypass: that is the exact purpose of `Warn`.
 
-**Sau phép thử, phục hồi file Binding về `validationActions: [Deny]` nếu tiếp tục dùng lab**, và xác minh Deny lại. Không đổi action từ Deny sang Warn trên production mà chưa có change approval.
+**After testing, restore the Binding file to `validationActions: [Deny]` if continuing the lab**, and re-verify `Deny`. Never switch production actions from `Deny` to `Warn` without change approval.
 
-### 11.19. Mở rộng khác: test UPDATE không cần tạo Pod thật
+### 11.19. Another Extension: Testing UPDATE Without Creating Real Pods
 
-Lab chính chứng minh CREATE. Nếu muốn kiểm thử UPDATE thì cần một Deployment thật đang tồn tại. Tuy nhiên, việc tạo Deployment sẽ khiến ReplicaSet controller tạo Pod, có thể kéo image và tiêu tốn tài nguyên.
+The main lab proves `CREATE`. Testing `UPDATE` requires a real existing Deployment. However, creating a real Deployment makes the ReplicaSet controller create Pods, pulling images and consuming resources.
 
-**Thay vì làm điều đó trong bài bắt buộc**, hãy:
+**Instead of doing that in the required exercise**, do this:
 
-- Ghi rõ UPDATE là một operation được rules chọn nhưng chưa được lab này thực thi.
-- Trong staging/CI test cluster riêng, nếu có nhu cầu, dùng workload disposable được kiểm soát, có quota và cleanup.
-- Khi chuyển resource/version, test update paths của kubectl, GitOps và controller tương ứng.
+- Explicitly document that `UPDATE` is selected by the rules yet untested by this dry-run lab.
+- In a separate staging/CI test cluster, if needed, use a controlled disposable workload with quotas and cleanup.
+- When changing resources/versions, test update paths across `kubectl`, GitOps, and controllers.
 
-**Không tuyên bố CREATE dry-run chứng minh UPDATE, HPA và Scale subresource đều đã hoạt động đúng.** Kiểm thử phải theo từng API request path thật.
+**Do not claim CREATE dry-run proves UPDATE, HPA, and the Scale subresource all work properly.** Testing must cover each real API request path.
 
-### 11.20. Cleanup theo đúng thứ tự, phạm vi và quyền sở hữu
+### 11.20. Cleanup in Proper Order, Scope, and Ownership
 
-Trước cleanup, xác nhận chỉ có hai cluster-scoped objects **do chính lab tạo**:
+Before cleanup, confirm only the two cluster-scoped objects **created by this lab** exist:
 
 ```bash
 kubectl --context kind-vap-lab \
@@ -1574,7 +1574,7 @@ kubectl --context kind-vap-lab \
   get namespace vap-lab --show-labels
 ```
 
-Nếu đã thay đổi Binding sang Warn, không cần đưa Deny trở lại chỉ để dọn; **xóa Binding trước** để vô hiệu hóa phạm vi policy:
+Even if you changed the Binding to `Warn`, you do not need to revert it to `Deny` just to clean up; **delete the Binding first** to deactivate policy scope:
 
 ```bash
 kubectl --context kind-vap-lab \
@@ -1584,9 +1584,9 @@ kubectl --context kind-vap-lab \
   delete -f vap-policy.yaml
 ```
 
-Lưu ý: Kubernetes delete áp theo `kind`, `metadata.name` trong file, không phụ thuộc các validationActions cuối cùng trong file. **Chỉ sử dụng những file chứa tên riêng của lab và đã đối chiếu với API objects**.
+Note: Kubernetes delete acts on `kind` and `metadata.name` in the file, regardless of the final `validationActions` value in the file. **Use only files carrying unique lab names cross-checked against live API objects.**
 
-Nếu namespace được tạo riêng cho lab và không còn resource quan trọng:
+If the namespace was created solely for this lab and holds no important resources:
 
 ```bash
 kubectl --context kind-vap-lab \
@@ -1599,68 +1599,68 @@ kubectl --context kind-vap-lab \
   get validatingadmissionpolicybindings
 ```
 
-Không dùng lệnh xóa theo `--all`, tránh xóa Policies/Bindings của người khác. Các objects cluster-scoped có thể vẫn tồn tại khi xóa namespace: **namespace cleanup không tự xóa VAP hoặc Binding**.
+Never delete with `--all` to avoid deleting other people's Policies/Bindings. Cluster-scoped objects persist even when a namespace is deleted: **namespace cleanup does not automatically delete VAPs or Bindings**.
 
-Chỉ khi **toàn bộ cluster kind vap-lab thuộc riêng bạn**, không chứa dữ liệu/lab của người khác:
+Only if **the entire `vap-lab` kind cluster belongs solely to you** and holds no one else's data/labs:
 
 ```bash
 kind delete cluster --name vap-lab
 ```
 
-Lệnh cuối hủy **toàn bộ cluster kind**, không phải chỉ namespace. Không bao giờ đổi tên cluster trong lệnh thành một cluster production có tên gần giống.
+The last command destroys **the entire kind cluster**, not just the namespace. Never substitute a similarly named production cluster in that command.
 
-### 11.21. Bảng ghi kết quả thực hành
+### 11.21. Practice Results Record Table
 
-| Phép thử | Kết quả kỳ vọng | Khẳng định được | Không khẳng định được |
+| Test | Expected Outcome | Can Assert | Cannot Assert |
 |---|---|---|---|
-| Server v1 discovery | VAP/Binding được serve | API version hỗ trợ các types | Admission plugin thực thi đúng |
-| RBAC can-i | yes trong cluster kind | Người lab có quyền thao tác | User production có quyền |
-| Policy apply | Object được lưu | Policy schema được chấp nhận | Policy có tác dụng ngay khi chưa Binding |
-| Binding apply | Binding tồn tại, scope đúng | Policy được liên kết | CEL đã chạy với request thực |
-| Positive dry-run | Deployment 2 replicas được allow | Request này không bị policy Deny | Deployment đang chạy/Ready |
-| Negative dry-run | Deployment 5 replicas bị VAP Deny | CEL/rules/action match trường hợp này | Các subresources đều được bảo vệ |
-| Không có Deployment objects | NotFound | Dry-run không persist | Không tự phân biệt allow với deny |
-| Warn thử nghiệm | Có warning, request có thể được allow | Action rollout có thể quan sát | Cùng policy đã enforce Deny |
-| Cleanup | Xóa đúng Binding/Policy/Namespace | Không còn objects lab | Cluster khác cũng đã sạch |
+| Server v1 discovery | VAP/Binding served | API version supports types | Admission plugin executes properly |
+| RBAC can-i | `yes` in kind cluster | Lab user has permission | Production user has permission |
+| Policy apply | Object stored | Policy schema accepted | Policy takes effect without a Binding |
+| Binding apply | Binding exists, right scope | Policy is bound | CEL has evaluated on a real request |
+| Positive dry-run | 2-replica Deployment allowed | This request is not Denied by policy | Deployment is running/Ready |
+| Negative dry-run | 5-replica Deployment VAP Denied | CEL/rules/action match this case | All subresources are protected |
+| No Deployment objects | `NotFound` | Dry-run persists nothing | Does not distinguish allow vs. deny alone |
+| `Warn` test | Warning issued, request may pass | Rollout action is observable | Same policy enforces `Deny` |
+| Cleanup | Exact Binding/Policy/Namespace removed | Lab objects gone | Other clusters are also clean |
 
-**Bằng chứng quan trọng nhất là cặp positive/negative admission response có thể tái hiện trên cluster lab**; đừng chọn một thông báo có lợi rồi bỏ qua phép thử còn lại.
+**The most important evidence is a reproducible positive/negative admission response pair on the lab cluster**; never cherry-pick one favorable message and skip the other test.
 
-### 11.22. Những điều lab không kiểm chứng
+### 11.22. What the Lab Does Not Verify
 
-Lab **không**:
+The lab **does not**:
 
-- Chạy Kubernetes autoscaler, HPA hay kiểm tra `deployments/scale`.
-- Chặn Pod, CronJob, Job, DaemonSet hoặc StatefulSet bằng policy này.
-- Dùng parameter CRD/paramRef.
-- Tạo audit pipeline hay đối chiếu external policy engine.
-- Benchmark CEL evaluation cost trên production-size objects.
-- Chứng minh mọi distribution/provider của Kubernetes hỗ trợ VAP.
-- Chứng minh một policy chỉ có VAP đủ chống mọi security attack.
+- Run Kubernetes autoscalers, HPA, or test `deployments/scale`.
+- Block Pods, CronJobs, Jobs, DaemonSets, or StatefulSets via this policy.
+- Use parameter CRDs/`paramRef`.
+- Build an audit pipeline or compare against external policy engines.
+- Benchmark CEL evaluation cost on production-sized objects.
+- Prove every Kubernetes distribution/provider supports VAP.
+- Prove a VAP-only policy stops every security attack.
 
-Nêu đúng phạm vi giúp người học hiểu admission là **một tập requests được match và đánh giá**, không phải phép bảo vệ tự động trên mọi hành vi Kubernetes.
+Stating exact scope helps learners understand admission as **a matched and evaluated set of requests**, not automatic protection over every Kubernetes behavior.
 
-## 12. Troubleshooting VAP theo lớp
+## 12. Layered VAP Troubleshooting
 
-### 12.1. Cây quyết định
+### 12.1. Decision Tree
 
 ```mermaid
 flowchart TB
-    A["Request không có kết quả mong đợi"] --> B{"API có hỗ trợ<br/>VAP v1?"}
-    B -->|"Không"| BV["Server/version/API discovery<br/>không phù hợp"]
-    B -->|"Có"| C{"Policy và Binding<br/>được persist?"}
-    C -->|"Không"| CV["RBAC, YAML schema,<br/>resource names"]
-    C -->|"Có"| D{"Rules và selector<br/>có match request?"}
-    D -->|"Không"| DV["Group/version/resource/<br/>subresource, ns labels"]
-    D -->|"Có"| E{"CEL compile/evaluate<br/>đúng kiểu và giá trị?"}
-    E -->|"Không"| EV["Status warnings, missing fields,<br/>params, failurePolicy"]
-    E -->|"Có"| F{"Binding action<br/>đúng Deny/Warn/Audit?"}
-    F -->|"Không"| FV["Xem validationActions,<br/>policy overlap và audit config"]
-    F -->|"Có"| G["Đọc chính xác API response<br/>và các admission checks khác"]
+    A["Request lacks expected outcome"] --> B{"Does API support<br/>VAP v1?"}
+    B -->|"No"| BV["Server/version/API discovery<br/>incompatible"]
+    B -->|"Yes"| C{"Are Policy and Binding<br/>persisted?"}
+    C -->|"No"| CV["RBAC, YAML schema,<br/>resource names"]
+    C -->|"Yes"| D{"Do rules and selectors<br/>match request?"}
+    D -->|"No"| DV["Group/version/resource/<br/>subresource, ns labels"]
+    D -->|"Yes"| E{"Does CEL compile/evaluate<br/>right types and values?"}
+    E -->|"No"| EV["Status warnings, missing fields,<br/>params, failurePolicy"]
+    E -->|"Yes"| F{"Are Binding actions<br/>right Deny/Warn/Audit?"}
+    F -->|"No"| FV["Inspect validationActions,<br/>policy overlap, audit config"]
+    F -->|"Yes"| G["Read exact API response<br/>and other admission checks"]
 ```
 
-Mỗi nhánh có thể có **nhiều nguyên nhân cùng lúc**. Ví dụ Binding match nhưng policy expression lỗi, trong khi quyền RBAC của user cũng bị từ chối trước admission. Hãy xác định **request đi được tới bước nào** thay vì sửa expression mù.
+Any branch may involve **multiple causes simultaneously**. For instance, a Binding matches while a policy expression errors, at the same time user RBAC fails before admission. Determine **how far the request actually progressed** rather than blindly editing expressions.
 
-### 12.2. Bắt đầu từ context và API discovery
+### 12.2. Start from Context and API Discovery
 
 ```bash
 kubectl config get-contexts
@@ -1677,26 +1677,26 @@ kubectl --context <APPROVED_CONTEXT> \
   get validatingadmissionpolicybindings
 ```
 
-Nếu resource type không tồn tại:
+If resource types do not exist:
 
-- Server có thể quá cũ hoặc chưa serve API.
-- API group/version khác cú pháp ví dụ.
-- Cluster có cấu hình distribution/version không hỗ trợ.
+- Server may be too old or not serving the API.
+- API group/version differs from example syntax.
+- Cluster distribution/version configuration does not support it.
 
-**Không đọc `kubectl version --client` rồi kết luận control plane có tính năng stable**.
+**Do not check `kubectl version --client` and conclude the control plane has the stable feature.**
 
-### 12.3. Binding không tham chiếu đúng Policy
+### 12.3. Binding References the Wrong Policy
 
-Một Binding:
+A Binding has:
 
 ```yaml
 spec:
   policyName: replica-limt.example.com
 ```
 
-trong khi Policy tên `replica-limit.example.com`. Đây là lỗi tên, không phải CEL.
+while the Policy is named `replica-limit.example.com`. That is a naming typo, not a CEL error.
 
-Điều tra:
+Investigate:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
@@ -1706,17 +1706,17 @@ kubectl --context <APPROVED_CONTEXT> \
   get validatingadmissionpolicybinding <BINDING_NAME> -o yaml
 ```
 
-So sánh `metadata.name` và `spec.policyName` chính xác, kể cả dấu chấm/gạch nối. Không sửa một Binding production đang dùng mà chưa review impacts.
+Compare `metadata.name` and `spec.policyName` character-by-character, including dots and hyphens. Never edit a live production Binding without reviewing impact.
 
-### 12.4. Binding không match namespace
+### 12.4. Binding Does Not Match the Namespace
 
-Nếu label:
+If the label is:
 
 ```text
 workshop.example.com/replica-limit=enabled
 ```
 
-nhưng Binding match value `"enforce"`, request bị skip. Đọc:
+yet the Binding matches `"enforce"`, requests are skipped. Inspect:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
@@ -1726,56 +1726,56 @@ kubectl --context <APPROVED_CONTEXT> \
   get validatingadmissionpolicybinding <BINDING_NAME> -o yaml
 ```
 
-**Không bỏ namespaceSelector để thử trên production**. Chọn namespace staging có label đã review, hoặc xem exact mismatch.
+**Do not remove `namespaceSelector` to test in production.** Use a staging namespace with reviewed labels, or inspect the exact mismatch.
 
-### 12.5. Policy match Deployment nhưng request đi qua Scale
+### 12.5. Policy Matches Deployment, Yet Requests Go Through Scale
 
-Một người dùng chạy:
+A user runs:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   scale deployment/<DEPLOYMENT_NAME> --replicas=8
 ```
 
-**Chỉ là ví dụ khái niệm, không chạy lên production từ bài này.** Nếu Policy rules chỉ `resources: ["deployments"]`, Scale subresource không được match.
+**Conceptual example only; do not run against production from this lesson.** If Policy rules specify only `resources: ["deployments"]`, the `Scale` subresource is not matched.
 
-Đọc audit/request path hoặc controller behavior để xác nhận operation. Nếu muốn giới hạn /scale, cần rule mới, expression phù hợp với Scale object và test HPA. Không nên sửa policy đang hoạt động giữa lúc autoscaling đang khắc phục tải cao.
+Inspect audit/request paths or controller behavior to confirm the operation. To limit `/scale`, add a new rule and expression matching the `Scale` object schema and test HPA. Never modify an active policy while autoscaling is mitigating a traffic spike.
 
-### 12.6. Violation Deny hay RBAC Forbidden?
+### 12.6. Violation Deny vs. RBAC Forbidden?
 
-Hai lỗi nhìn có thể tương tự:
+Two errors can look similar:
 
 ```text
 Forbidden: User cannot create deployments
 ```
 
-và:
+and:
 
 ```text
 Denied by validating admission policy:
   Deployment must request no more than three replicas
 ```
 
-Lỗi thứ nhất thường đến từ authorization; lỗi thứ hai từ validation. **RBAC deny xảy ra trước admission**, nên không được dùng một request thiếu quyền làm phép thử VAP.
+The first comes from authorization; the second from validation. **RBAC denial runs before admission**, so never use an unauthorized request as a VAP test.
 
-### 12.7. Syntax/type error CEL
+### 12.7. CEL Syntax/Type Errors
 
-Ví dụ:
+Example:
 
 ```cel
 object.spec.replicas < 'three'
 ```
 
-Số và string không tương thích. Xem:
+Numbers and strings are incompatible. Check:
 
-- Policy `status`/type-checking warnings khi được expose.
-- API error khi tạo/sửa Policy.
-- Logs của admission subsystem qua platform nếu có quyền.
-- Minimal expression và positive/negative dry-run test.
+- Policy `status`/type-checking warnings when exposed.
+- API errors when creating/editing the Policy.
+- Admission subsystem logs via platform team if permitted.
+- Minimal expressions and positive/negative dry-run tests.
 
-Không lấy việc một request khác thành công làm bằng chứng expression hiện tại đã evaluate: nó có thể **không match Binding**.
+Do not take another request succeeding as proof that the current expression evaluated cleanly: it may simply **not match the Binding**.
 
-### 12.8. Missing field và failurePolicy Fail
+### 12.8. Missing Fields and `failurePolicy: Fail`
 
 Expression:
 
@@ -1783,9 +1783,9 @@ Expression:
 object.metadata.labels['owner'] == 'platform'
 ```
 
-có thể lỗi khi thiếu map/key. Nếu `failurePolicy: Fail` và action Deny, API có thể từ chối vì evaluator error, không phải message mong muốn “owner label required”.
+can error when the map/key is missing. With `failurePolicy: Fail` and `Deny`, the API may reject with an evaluator error rather than the intended `"owner label required"` message.
 
-Sửa theo hướng guard:
+Fix with guards:
 
 ```cel
 has(object.metadata.labels) &&
@@ -1793,105 +1793,105 @@ has(object.metadata.labels) &&
   object.metadata.labels['owner'] == 'platform'
 ```
 
-Test cả object thiếu labels, labels rỗng, owner khác platform và owner đúng. **Không chuyển Fail sang Ignore để né việc viết guard**.
+Test objects with absent labels, empty labels, wrong owner, and right owner. **Do not switch `Fail` to `Ignore` to avoid writing guards.**
 
-### 12.9. params không tìm thấy
+### 12.9. `params` Not Found
 
-Khi Policy dùng `paramKind` và Binding dùng `paramRef`, kiểm tra:
+When a Policy uses `paramKind` and a Binding uses `paramRef`, check:
 
-- ParamKind apiVersion/kind và CRD/schema.
-- Param object name/namespace có tồn tại?
-- Binding có đúng `paramRef.name` hoặc selector không?
-- Các quyền cần thiết để resolve parameter đã sẵn sàng?
-- `parameterNotFoundAction`, `failurePolicy` và `validationActions` phối hợp thế nào?
+- `paramKind` `apiVersion/kind` and CRD/schema.
+- Does the param object name/namespace exist?
+- Does the Binding have the right `paramRef.name` or selector?
+- Are required permissions to resolve parameters ready?
+- How do `parameterNotFoundAction`, `failurePolicy`, and `validationActions` interact?
 
-Một thay đổi param namespace/name có thể khiến policy **fail-open hoặc fail-closed** khác kỳ vọng. Không xóa param trước khi di chuyển tất cả Binding references.
+A change to param namespace/name can flip a policy **fail-open or fail-closed** unexpectedly. Never delete a param before migrating all Binding references.
 
-### 12.10. Warn không xuất hiện ở terminal
+### 12.10. `Warn` Does Not Appear in Terminal
 
-Nếu Binding action Warn và CEL false, kubectl/client có thể hiển thị HTTP warning. Nhưng logs/format/transport có thể ảnh hưởng cách trình bày; một CI tool có thể ẩn warnings.
+If a Binding uses `Warn` and CEL returns false, `kubectl`/clients can display HTTP warnings. However, logs/formatting/transport can alter presentation; CI tools may hide warnings.
 
-Kiểm tra exact Binding/action, request match, client stderr/warnings và API server behavior. Không dựa vào việc “không thấy warning ở dashboard” để tuyên bố policy không chạy.
+Verify the exact Binding/action, request match, client stderr/warnings, and API server behavior. Do not claim a policy isn't running solely because "no warning showed up on a dashboard".
 
-### 12.11. Audit không có Kubernetes Event
+### 12.11. `Audit` Does Not Produce Kubernetes Events
 
-`Audit` trong Binding liên quan **API audit record annotations** khi audit logging được cấu hình. Nó **không nhất thiết sinh Event object** ở namespace và không tự tạo Prometheus metric tùy tên.
+`Audit` in a Binding writes **API audit record annotations** when audit logging is configured. It **does not automatically create `Event` objects** in a namespace or arbitrary Prometheus metrics.
 
-Nếu cần theo dõi vi phạm:
+To track violations:
 
-1. Định nghĩa audit policy/sink/retention với đội platform.
-2. Kết nối pipeline tới dashboard/alerting.
-3. Phân loại theo policy, binding, namespace và client.
-4. Tránh log raw Secret/object payload.
-5. Test một request vi phạm ở namespace lab và xác nhận audit sink có record.
+1. Define audit policy/sink/retention with the platform team.
+2. Wire the pipeline to dashboards/alerting.
+3. Group by policy, binding, namespace, and client.
+4. Avoid logging raw Secret/object payloads.
+5. Test a violating request in a lab namespace and verify the audit sink records it.
 
-### 12.12. HPA hoặc controller liên tục bị Deny
+### 12.12. HPA or Controllers Continuously Denied
 
-Biểu hiện:
+Symptoms:
 
-- HPA báo lỗi update scale.
-- GitOps controller retry cùng manifest.
-- Operator báo reconcile failures.
-- Deployment rollout không tiến được.
+- HPA reports errors updating scale.
+- GitOps controller keeps retrying the same manifest.
+- Operators report reconciliation failures.
+- Deployment rollouts fail to progress.
 
-Điều tra request path, operation, policy scope và những clients đang match. **Không vô hiệu hóa toàn bộ VAPs**, hãy tách policy có lỗi và sử dụng runbook rollback Binding chính xác theo owner.
+Investigate request paths, operations, policy scope, and matching clients. **Do not disable all VAPs**; isolate the faulty policy and follow the owner-approved Binding rollback runbook.
 
-### 12.13. Một policy chặn mọi Deployment trong nhiều namespaces
+### 12.13. One Policy Blocks Every Deployment Across Many Namespaces
 
-Có thể vì:
+Possible reasons:
 
-- Binding không có namespaceSelector phù hợp.
-- Namespace labels quá rộng hoặc được tái sử dụng.
-- Một Binding thứ hai match toàn cluster.
-- Policy `matchConstraints` bao phủ nhiều resource rules hơn dự định.
-- Expression lỗi + Fail/Deny.
+- Binding lacks an appropriate `namespaceSelector`.
+- Namespace labels are too broad or reused.
+- A second Binding matches cluster-wide.
+- Policy `matchConstraints` covers more resource rules than intended.
+- Expression error combined with `Fail`/`Deny`.
 
-**Ưu tiên dừng rollout và giảm blast radius theo change plan**, không sửa một nhãn ở tất cả namespaces mà chưa hiểu tác động.
+**Prioritize halting rollout and shrinking blast radius per change plan**, rather than mass-editing labels across all namespaces without understanding impact.
 
-### 12.14. Bảng triage nhanh
+### 12.14. Quick Triage Table
 
-| Triệu chứng | Nguyên nhân cần xem | Bằng chứng |
+| Symptom | Causes to Check | Evidence |
 |---|---|---|
-| `no matches for kind ValidatingAdmissionPolicy` | API server cũ hoặc API group/version không serve | version, api-resources, explain |
-| `unknown field` khi apply Policy | Schema/API version/indentation sai | server-side dry-run, explain |
-| Binding có nhưng request không bị Deny | Selector/rules không match, action Warn/Audit | Policy+Binding YAML, namespace labels |
-| Vi phạm bằng `kubectl scale` nhưng không bị Deny | /scale subresource không match | resources rules, request path |
-| Request chuẩn bị bị Deny không rõ | CEL error, other admission policy | Error body, policy status, logs |
-| Policy có type-check warnings | Expression/schema mismatch | status.typeChecking, dry-run cases |
-| `failurePolicy: Ignore` nhưng false vẫn bị Deny | Ignore chỉ cho evaluation errors | validation result vs error |
-| ParamRef trỏ object không có | Missing param action, RBAC, namespace | Binding paramRef, param kind/object |
-| Warn không chặn | Action chỉ warning | Binding validationActions |
-| Audit không thấy Events | Audit pipeline khác Event API | API audit logs/config |
-| Deployments của controller stuck | Policy deny CREATE/UPDATE trên controller path | Events, controller logs, resourceRules |
-| Scope mở rộng bất ngờ | Label permissions/Binding overlap | All Bindings, namespace labels |
-| Regex/cost error | Expression quá phức tạp/limits | Policy warnings, API error |
-| Request deny vì RBAC | Authorization trước VAP | auth can-i, error |
-| Existing resources vẫn vi phạm | Admission không phải periodic reconciliation | Rule triggers, object update history |
+| `no matches for kind ValidatingAdmissionPolicy` | Older API server or API group/version not served | `version`, `api-resources`, `explain` |
+| `unknown field` when applying Policy | Wrong schema/API version/indentation | Server-side dry-run, `explain` |
+| Binding exists, yet request not Denied | Selector/rules mismatch, action `Warn`/`Audit` | Policy+Binding YAML, namespace labels |
+| Violates via `kubectl scale` yet not Denied | `/scale` subresource unmatched | Resource rules, request path |
+| Request unexpectedly Denied without clarity | CEL error, other admission policy | Error body, policy status, logs |
+| Policy shows type-check warnings | Expression/schema mismatch | `status.typeChecking`, dry-run cases |
+| `failurePolicy: Ignore`, yet `false` still Denied | `Ignore` only handles evaluation errors | Validation result vs. error |
+| `paramRef` points to missing object | Missing param action, RBAC, namespace | Binding `paramRef`, param kind/object |
+| `Warn` does not block | Action only warns | Binding `validationActions` |
+| `Audit` shows no Events | Audit pipeline differs from Event API | API audit logs/config |
+| Controller Deployments stuck | Policy denies CREATE/UPDATE on controller path | Events, controller logs, `resourceRules` |
+| Scope expands unexpectedly | Label permissions/Binding overlap | All Bindings, namespace labels |
+| Regex/cost error | Expression too complex/hits limits | Policy warnings, API error |
+| Request denied by RBAC | Authorization runs before VAP | `auth can-i`, error |
+| Existing resources still non-compliant | Admission is not periodic reconciliation | Rule triggers, object update history |
 
-## 13. Runbook production: từ đề xuất policy đến Deny an toàn
+## 13. Production Runbook: From Policy Proposal to Safe Deny
 
-Một ValidatingAdmissionPolicy có thể ảnh hưởng trực tiếp khả năng **deploy, scale và khắc phục sự cố**. Từ chối một thay đổi có thể là chính sách đúng, nhưng từ chối nhầm API request của HPA/operator khi hệ thống đang tải cao có thể gây outage. Vì vậy rollout policy phải theo **change management có bằng chứng, phạm vi nhỏ và rollback rõ**.
+A `ValidatingAdmissionPolicy` directly affects **deployment, scaling, and incident recovery**. Rejecting an invalid change can be right, while wrongly rejecting an HPA/operator API call under heavy load can trigger an outage. Therefore, policy rollouts must follow **evidence-based change management with narrow scope and clear rollback**.
 
-### 13.1. Giai đoạn 0 — xác định yêu cầu và owner
+### 13.1. Phase 0 — Define Requirements and Owners
 
-Trước khi viết CEL, trả lời:
+Before writing CEL, answer:
 
-1. Bài toán nghiệp vụ là gì: tiêu chuẩn tên, nhãn owner, hạn mức replicas, image source hay resource requests?
-2. Vì sao API schema/PSA/RBAC hiện có chưa đáp ứng?
-3. Chính sách áp cho **CREATE**, **UPDATE**, **DELETE**, **CONNECT** hay subresource cụ thể nào?
-4. Những resource types/group/versions nào cần match?
-5. Những namespace/team/môi trường nào phải enforce?
-6. User có thể sửa metadata dùng để chọn scope hay không?
-7. Controller nào cũng gửi cùng loại request? HPA/GitOps/operator có bị ảnh hưởng?
-8. Failure mode nên là Deny hay Warn/Audit? Vì sao?
-9. Có exception được thiết kế theo quy trình không?
-10. Ai sở hữu policy, Binding, audit dashboard và rollback?
+1. What is the business requirement: naming standards, owner labels, replica caps, image sources, or resource requests?
+2. Why do existing API schemas/PSA/RBAC not already cover it?
+3. Does the policy apply to **CREATE**, **UPDATE**, **DELETE**, **CONNECT**, or specific subresources?
+4. Which resource types/groups/versions must match?
+5. Which namespaces/teams/environments must enforce it?
+6. Can users edit the metadata used to select scope?
+7. Which controllers also send the same request? Are HPA/GitOps/operators affected?
+8. Should failure mode be `Deny` or `Warn`/`Audit`? Why?
+9. Is there a governed exception workflow?
+10. Who owns the policy, Binding, audit dashboard, and rollback?
 
-**Không lấy “vì VAP làm được” làm lý do xây một policy**; cần so sánh với PSA, API validation, Namespace ResourceQuota/LimitRange, RBAC và controller khác. Ví dụ giới hạn CPU/memory tổng thể của namespace có thể phù hợp với ResourceQuota hơn một CEL kiểm tra mỗi Deployment riêng lẻ.
+**Never build a policy "just because VAP can do it"**; compare against PSA, API validation, Namespace `ResourceQuota`/`LimitRange`, RBAC, and other controllers. For instance, capping total namespace CPU/memory fits `ResourceQuota` better than a CEL rule checking each Deployment individually.
 
-### 13.2. Giai đoạn 1 — điều tra tính năng trên cluster
+### 13.2. Phase 1 — Inspect Capabilities on the Cluster
 
-Chỉ đọc:
+Read-only:
 
 ```bash
 kubectl config get-contexts
@@ -1908,190 +1908,190 @@ kubectl --context <APPROVED_CONTEXT> \
   get validatingadmissionpolicybindings
 ```
 
-Kiểm tra:
+Verify:
 
-- API v1 VAP/Binding được server hỗ trợ không?
-- Feature/admission plugin được platform bật không?
-- Policy/controller nào đã enforce các rules tương tự?
-- RBAC có cho nhóm quản lý policy thực hiện change không?
-- Audit configuration có cung cấp dữ liệu để đánh giá không?
+- Does the server support VAP/Binding v1?
+- Are the feature/admission plugins enabled by the platform?
+- Which existing policies/controllers enforce similar rules?
+- Does RBAC allow the policy management group to apply changes?
+- Does audit configuration provide data to evaluate impact?
 
-Nếu thiếu RBAC, **không đề xuất cấp cluster-admin cho cả developer team**. Chỉ một pipeline/service account chuyên quản lý admission policies nên có quyền cluster-scoped phù hợp, và yêu cầu phải được review.
+If RBAC is missing, **do not propose granting `cluster-admin` to the entire developer team**. Only a dedicated pipeline/service account managing admission policies should hold appropriate cluster-scoped rights, subject to review.
 
-### 13.3. Giai đoạn 2 — viết threat model và failure model
+### 13.3. Phase 2 — Write a Threat Model and Failure Model
 
-Nêu rõ:
+Specify:
 
-- **Tài sản cần bảo vệ:** production workload availability, dữ liệu, Secret, cluster control plane.
-- **Chủ thể:** developer, service account CI, GitOps controller, operators và người có quyền sửa namespace labels.
-- **Đường bypass:** update subresources, resource type khác, objectSelector user mutable, paramRef bị đổi hoặc vắng mặt, failurePolicy Ignore.
-- **Rủi ro availability:** lỗi CEL type checking, cost, fail-closed trong đợt incident, policy đánh nhầm system namespace.
-- **Đường xử lý ngoại lệ:** ticket, approver, thời hạn, điều kiện giới hạn và audit.
+- **Assets to protect:** production workload availability, data, Secrets, cluster control plane.
+- **Actors:** developers, CI service accounts, GitOps controllers, operators, and anyone permitted to edit namespace labels.
+- **Bypass paths:** updating subresources, alternate resource kinds, user-mutable `objectSelector`, altered or missing `paramRef`, `failurePolicy: Ignore`.
+- **Availability risks:** CEL type-checking bugs, cost limits, fail-closed during incidents, policy accidentally targeting system namespaces.
+- **Exception path:** ticket, approver, expiration, bounding conditions, and auditing.
 
-Một policy chặn Deployment replicas trên main resource chỉ bảo vệ **một đường cập nhật**; threat model phải nói rõ nếu HPA /scale được phép vượt giới hạn vì SLO hoặc cần kiểm soát khác.
+A policy blocking Deployment replicas on the main resource protects **only one update path**; the threat model must clarify whether HPA `/scale` is permitted to exceed the cap for SLOs or needs separate controls.
 
-### 13.4. Giai đoạn 3 — chọn đúng mechanism
+### 13.4. Phase 3 — Choose the Right Mechanism
 
-| Nhu cầu | Cơ chế nên xem trước | Lý do |
+| Need | Mechanism to Consider First | Reason |
 |---|---|---|
-| Chỉ cho team X tạo Deployment | RBAC | Bài toán authorization |
-| Chống Pod privileged/hostPath | PSA Restricted/Baseline | Có policy dựng sẵn |
-| Mặc định thêm annotation | Mutating admission/defaulting | VAP không mutate |
-| Ràng buộc một field trên CRD | CRD schema + CEL | Đặt constraint gần data type |
-| Yêu cầu một nhãn tên cụ thể trên Deployment | VAP CEL | Đơn giản, không cần webhook riêng |
-| Giới hạn tổng tài nguyên namespace | ResourceQuota/LimitRange | Bộ điều khiển quota chuyên dụng |
-| Xác minh image chữ ký từ registry | Signature admission solution/webhook được duyệt | CEL không gọi registry để verify |
-| Kiểm tra tình trạng external ticket/database | Webhook/service integration được duyệt | Cần dữ liệu ngoài request |
-| Tự bảo đảm replicas và workload Ready | Deployment/HPA/controllers | Reconciliation, không phải chỉ admission |
+| Allow only team X to create Deployments | RBAC | Authorization problem |
+| Block privileged Pods/hostPath | PSA Restricted/Baseline | Built-in standardized policy |
+| Add default annotations | Mutating admission/defaulting | VAP does not mutate |
+| Constrain a field on a CRD | CRD schema + CEL | Places constraint right on the data type |
+| Require a specific label on Deployments | VAP CEL | Simple, no separate webhook server needed |
+| Cap total namespace resources | `ResourceQuota`/`LimitRange` | Purpose-built quota controllers |
+| Verify image signatures from registry | Approved signature admission solution/webhook | CEL cannot call registries to verify |
+| Check external ticket/database state | Approved webhook/service integration | Needs data external to request |
+| Maintain replicas and Ready workloads | Deployment/HPA/controllers | Reconciliation, not admission alone |
 
-Không phải mọi chính sách “nên có” đều là VAP. Một mô hình kết hợp đúng lớp **dễ vận hành hơn** một VAP cố giải quyết toàn bộ bảo mật.
+Not every "nice-to-have" policy belongs in VAP. A properly layered model **is easier to operate** than forcing VAP to handle all security alone.
 
-### 13.5. Giai đoạn 4 — thiết kế Policy và Binding riêng
+### 13.5. Phase 4 — Design Policy and Binding Separately
 
-Quyết định:
+Decisions:
 
-- **Policy name/version:** tách bản thay đổi lớn để rollback.
-- **ResourceRules:** chính xác group/version/resources/operations/scope.
-- **matchPolicy:** Exact/Equivalent theo API versions cần hỗ trợ.
-- **MatchConditions:** nếu cần filter bổ sung, không dùng như ngoại lệ giả nhãn.
-- **Validation expressions:** bool, guard missing fields và null.
-- **FailurePolicy:** Fail/Ignore theo yêu cầu bảo vệ và SLO.
-- **Binding scope:** namespaceSelector/objectSelector chỉ trên metadata đáng tin.
-- **Validation actions:** Warn/Audit khi thử, Deny khi đã được duyệt.
-- **Parameters:** chỉ khi cần dùng chung với nhiều giới hạn và đã có CRD schema/quyền.
+- **Policy name/version:** separate major changes for clean rollback.
+- **ResourceRules:** exact group/version/resources/operations/scope.
+- **matchPolicy:** `Exact`/`Equivalent` per supported API versions.
+- **MatchConditions:** if extra filtering is needed; never use as fake label-based exemptions.
+- **Validation expressions:** boolean, guarding missing fields and nulls.
+- **FailurePolicy:** `Fail`/`Ignore` per protection requirements and SLOs.
+- **Binding scope:** `namespaceSelector`/`objectSelector` on trusted metadata only.
+- **Validation actions:** `Warn`/`Audit` during trials, `Deny` after approval.
+- **Parameters:** only when sharing across varied limits with existing CRD schema/permissions.
 
-**Không lưu cả policy và binding Deny toàn cluster trong một tệp rồi apply không kiểm tra**; tách vòng đời giúp triển khai Policy chưa enforce, sau đó mới bật Binding có phạm vi.
+**Do not bundle both policy and cluster-wide `Deny` binding in one unreviewed apply**; separating lifecycles lets you deploy an unenforced Policy first, then enable scoped Bindings.
 
-### 13.6. Giai đoạn 5 — lập ma trận allow/deny có edge cases
+### 13.6. Phase 5 — Build an Allow/Deny Test Matrix with Edge Cases
 
-Một change review không đủ nếu chỉ có “tạo Deployment 2 replicas thành công”.
+A change review is inadequate if it only tests "creating a 2-replica Deployment succeeds".
 
-| Test | Kỳ vọng | Bẫy cần kiểm tra |
+| Test | Expected | Traps to Check |
 |---|---|---|
-| CREATE Deployment replicas=2 ở namespace target | Allow | API/Binding đúng |
-| CREATE Deployment replicas=5 ở namespace target | Deny/Warn tùy phase | CEL trả false đúng |
-| CREATE Deployment không khai replicas | Kết quả được thiết kế | Defaulting/has |
-| CREATE Deployment ở namespace ngoài scope | Skip | namespaceSelector đúng |
-| CREATE ConfigMap cùng namespace | Skip | ResourceRule đúng |
-| UPDATE Deployment từ 2 sang 5 | Deny nếu match UPDATE | Operation rules |
-| UPDATE Deployment chỉ đổi image, replicas hợp lệ | Allow | Không chặn vô cớ |
-| UPDATE /scale từ 2 lên 5 | Theo chính sách riêng | Subresource bypass/controller |
-| UPDATE /status | Skip nếu rule chỉ main resource | Không chặn controller status |
-| HPA scale-up khi tải cao | SLO-safe theo thiết kế | Controller rights và subresource |
-| Param missing/null, nếu dùng | Fail/allow có chủ đích | ParamRef/failurePolicy |
-| CEL invalid type/missing label | Không gây lỗi không dự đoán | Expression guards |
-| Namespace label bị đổi bởi user | Không bypass nếu là security policy | RBAC/admission label ownership |
+| CREATE Deployment `replicas=2` in target namespace | Allow | Right API/Binding |
+| CREATE Deployment `replicas=5` in target namespace | Deny/Warn per phase | CEL returns false cleanly |
+| CREATE Deployment omitting `replicas` | Designed outcome | Defaulting/`has` |
+| CREATE Deployment in out-of-scope namespace | Skip | Right `namespaceSelector` |
+| CREATE ConfigMap in same namespace | Skip | Right `ResourceRule` |
+| UPDATE Deployment from 2 to 5 | Deny if matching UPDATE | Operation rules |
+| UPDATE Deployment changing image only, valid replicas | Allow | No false blocking |
+| UPDATE `/scale` from 2 to 5 | Per separate policy | Subresource bypass/controller |
+| UPDATE `/status` | Skip if rule is main-resource only | Do not block status controllers |
+| HPA scale-up under high load | SLO-safe by design | Controller rights and subresources |
+| Param missing/null, if used | Intentional fail/allow | `paramRef`/`failurePolicy` |
+| CEL invalid type/missing label | No unpredictable errors | Expression guards |
+| Namespace label edited by user | Cannot bypass if security policy | RBAC/admission label ownership |
 
-Mỗi dòng cần **kết quả thực từ staging/CI**, không chỉ suy từ tên trường.
+Each row requires **real results from staging/CI**, not guesses from field names.
 
-### 13.7. Giai đoạn 6 — bật Warn/Audit trên phạm vi nhỏ
+### 13.7. Phase 6 — Enable `Warn`/`Audit` on a Small Scope
 
-Trên cluster staging hoặc namespace canary:
+In a staging cluster or canary namespace:
 
-1. Apply Policy (không binding Deny).
-2. Apply Binding chọn **namespace label riêng**, `validationActions: ["Warn"]` hoặc Warn+Audit theo version.
-3. Tạo test requests hợp lệ/không hợp lệ bằng `--dry-run=server`.
-4. Đọc HTTP warnings và API audit records nếu có.
-5. Ghi nhận các controller requests bị đánh dấu vi phạm.
-6. Kiểm tra errors/typeChecking và time cost.
-7. Sửa policy expression/matching thay vì nới toàn bộ scope.
+1. Apply Policy (no `Deny` Binding).
+2. Apply Binding targeting a **dedicated namespace label**, `validationActions: ["Warn"]` or `Warn`+`Audit` per version.
+3. Send valid/invalid test requests with `--dry-run=server`.
+4. Read HTTP warnings and API audit records if available.
+5. Record controller requests flagged with violations.
+6. Check `typeChecking` errors and evaluation cost.
+7. Fix policy expressions/matching before widening scope.
 
-**Warn không bảo vệ production**, nó là công cụ thử trước enforcement. Không triển khai một policy security-critical chỉ ở Warn rồi báo cáo đã “bật bảo vệ”.
+**`Warn` does not protect production**; it is a pre-enforcement testing tool. Never deploy a security-critical policy in `Warn` only and report that "protection is enabled".
 
-### 13.8. Giai đoạn 7 — canary Deny
+### 13.8. Phase 7 — Canary `Deny`
 
-Chọn namespace production có owner đồng ý, workload ít phụ thuộc và khả năng rollback tốt. Xác minh các clients thật:
+Pick a production namespace with owner consent, low-dependency workloads, and clean rollback. Verify real clients:
 
-- Kubectl/manual deployment.
+- `kubectl`/manual deployments.
 - GitOps reconciliation.
-- HPA/scale subresource khi policy liên quan replicas.
-- Operators và update controllers.
-- Namespace lifecycle/tên nhãn.
+- HPA/scale subresource if policy touches replicas.
+- Operators and update controllers.
+- Namespace lifecycle/labels.
 
-Chỉ đổi Binding sang Deny trong **phạm vi canary** nếu:
+Switch the Binding to `Deny` inside **canary scope** only when:
 
-- Không có violations ngoài dự kiến.
-- Không có controller bị mắc retry.
-- Audit/readiness/SLO bình thường.
-- Có người trực và kế hoạch rollback.
+- No unexpected violations appear.
+- No controllers get stuck retrying.
+- Audit/readiness/SLOs remain healthy.
+- On-call staff and a rollback plan are ready.
 
-**Không thực hiện “Deny toàn cluster” trong một bước vì lab 2 manifests đã pass**.
+**Never jump straight to "cluster-wide Deny" in one step just because 2 lab manifests passed.**
 
-### 13.9. Giai đoạn 8 — mở rộng với quyền giới hạn
+### 13.9. Phase 8 — Expand with Constrained Permissions
 
-Sau canary:
+After canary:
 
-1. Mở sang nhóm namespaces kế tiếp.
-2. So sánh admission deny rate và workloads SLO.
-3. Tránh scope trùng lặp giữa bindings/các policy engines.
-4. Tài liệu hóa ngoại lệ từng namespace/môi trường.
-5. Gắn owner trên Policy/Binding trong GitOps.
-6. Lưu version baseline để rollback.
+1. Expand to the next namespace cohort.
+2. Compare admission deny rates and workload SLOs.
+3. Avoid overlapping scopes across bindings/policy engines.
+4. Document per-namespace/environment exceptions.
+5. Attach owners on Policy/Binding in GitOps.
+6. Save baseline version for rollback.
 
-Nếu policy có `failurePolicy: Fail`, cần có on-call có khả năng xử lý một evaluator error khiến deploy bị block. Fail-closed là lựa chọn bảo vệ, **không miễn yêu cầu khả dụng và quan sát**.
+If the policy sets `failurePolicy: Fail`, on-call responders must be able to handle an evaluator error blocking deploys. Fail-closed is a protective choice that **does not waive availability and observability requirements**.
 
-### 13.10. Giai đoạn 9 — rollback khi có sự cố
+### 13.10. Phase 9 — Rollback During an Incident
 
-Nếu một policy mới gây chặn requests quan trọng:
+If a new policy blocks critical requests:
 
-- Xác định **Binding cụ thể** đang tạo hiệu ứng và policy nào nó tham chiếu.
-- Giảm phạm vi hoặc tạm chuyển action theo **quy trình ứng cứu được duyệt**, ưu tiên thay đổi nhỏ nhất có thể rollback.
-- Không sửa mọi namespace labels tùy tiện.
-- Không xóa tất cả VAP policies hay tắt admission plugin ở control plane.
-- Nếu cần loại bỏ policy, **xóa/disable Binding trước** để ngừng enforcement, sau đó xử lý Policy sau khi điều tra.
-- Ghi lại deny/audit logs và khôi phục rule đúng trước khi enable lại.
+- Identify the **exact Binding** producing the effect and which policy it references.
+- Narrow scope or temporarily shift action per **approved emergency procedure**, favoring the smallest reversible change.
+- Do not randomly alter all namespace labels.
+- Do not delete all VAP policies or disable admission plugins on the control plane.
+- If removing the policy is necessary, **delete/disable the Binding first** to halt enforcement, then handle the Policy after investigation.
+- Capture deny/audit logs and fix the rule before re-enabling.
 
-**Phân quyền rollback là vấn đề quan trọng**: quyền sửa các object cluster-scoped không nên mở rộng cho tất cả developers, nhưng on-call/platform phải có đường break-glass có kiểm soát để khôi phục khả năng deploy khi incident.
+**Rollback authorization matters**: permissions to edit cluster-scoped objects should not be given to all developers, yet on-call/platform engineers need a governed break-glass path to restore deployment capability during incidents.
 
-### 13.11. Giai đoạn 10 — hậu kiểm
+### 13.11. Phase 10 — Post-Rollout Verification
 
-Sau mỗi đợt rollout:
+After every rollout wave:
 
-- So sánh intended vs observed scope: những namespaces/resources nào đã bị evaluate?
-- Có false positives/false negatives hoặc bypass qua subresource không?
-- Warning volume, denial rate và timeouts như thế nào?
-- Controller/GitOps/HPA có retry/failure do admission không?
-- Audit logs có chứa dữ liệu nhạy cảm ngoài ý muốn không?
-- Có cần tối ưu CEL complexity và giới hạn scope không?
-- Chứng minh policy version đang lưu trùng với source of truth?
+- Compare intended vs. observed scope: which namespaces/resources were evaluated?
+- Any false positives/false negatives or subresource bypasses?
+- What are warning volumes, denial rates, and timeouts?
+- Are Controllers/GitOps/HPA hitting retries/failures due to admission?
+- Do audit logs accidentally capture sensitive data?
+- Should CEL complexity or scope be tuned further?
+- Confirm live policy versions match source of truth.
 
-Định kỳ test policy sau nâng cấp Kubernetes/CRI/policy engine, vì **hành vi API và schema của resource được validate có thể thay đổi**, ngay cả khi VAP đã stable.
+Periodically re-test policies after Kubernetes/CRI/policy engine upgrades, as **validated resource API behaviors and schemas can evolve** even though VAP itself is stable.
 
-### 13.12. Bảng Go/No-go
+### 13.12. Go/No-Go Matrix
 
-| Hạng mục | Go khi | No-go khi |
+| Criterion | Go When | No-Go When |
 |---|---|---|
-| API server | VAP v1 supported, plugin active | Chỉ client mới nhưng server cũ |
-| Scope | Namespace labels/rules được kiểm soát | Selector user tự bỏ được |
-| CEL | Type-check và positive/negative tests đạt | Missing field gây evaluation errors |
-| Actions | Warn/Audit trước, Deny theo plan | Deny toàn cluster chưa review |
-| Failure policy | Có rationale Fail/Ignore và incident path | Ignore giúp bypass hoặc Fail khóa deploy không rõ |
-| Controllers | HPA/GitOps/operator đã test | Scale subresource không được tính |
-| Parameters | Có schema/owner/RBAC/restore | ParamRef có thể mất và khóa admission |
-| Audit/observability | Có logs/warnings và responsible owner | Không biết request bị policy nào chặn |
-| Availability | SLO và rollback có người trực | Policy làm controller retry vô hạn |
-| Cleanup | Names/ownership rõ ràng | Định delete all policies để sửa một lỗi |
+| API server | VAP v1 supported, plugin active | Client is new, server is older |
+| Scope | Namespace labels/rules governed | Users can strip selectors themselves |
+| CEL | Type-check and positive/negative tests pass | Missing fields throw evaluation errors |
+| Actions | Warn/Audit tested first, Deny per plan | Unreviewed cluster-wide Deny |
+| Failure policy | Rationale for Fail/Ignore and incident path | Ignore allows bypass or Fail locks deploys blindly |
+| Controllers | HPA/GitOps/operators tested | Scale subresource unaccounted for |
+| Parameters | Schema/owner/RBAC/restore defined | `paramRef` can be lost and lock admission |
+| Audit/observability | Logs/warnings and owner exist | Unclear which policy blocked a request |
+| Availability | SLO and rollback have on-call coverage | Policy forces infinite controller retries |
+| Cleanup | Clear names/ownership | Plan relies on deleting all policies to fix one bug |
 
-## 14. Thiết kế policy tránh bypass, lỗi và blast radius
+## 14. Designing Policies to Avoid Bypasses, Errors, and Blast Radius
 
-### 14.1. Admission rule chỉ bảo vệ những API requests match
+### 14.1. Admission Rules Protect Only Matching API Requests
 
-Một vấn đề phổ biến là nghĩ policy trên Deployment template tự bảo vệ mọi Pod. Thực tế Kubernetes có nhiều parent resources và cách tạo Pods khác nhau:
+A common mistake is thinking a rule on Deployment templates protects every Pod. Kubernetes actually has multiple parent resources and Pod creation paths:
 
 ```text
 Deployment → ReplicaSet → Pod
 StatefulSet → Pod
 DaemonSet → Pod
 Job/CronJob → Job → Pod
-Pod trực tiếp
-Custom operator → resources tùy API
+Direct Pod
+Custom operator → API-specific resources
 ```
 
-Nếu muốn bảo vệ **container image runtime**, một policy chỉ match `apps/v1 deployments` không ngăn Job hay Pod trực tiếp sử dụng image khác. Một policy match Pod admission có thể bảo vệ những Pods được tạo từ nhiều controllers, nhưng cần hiểu Pod Security Admission và các đường tạo static/mirror pods, node/runtime exemptions theo nền tảng.
+To protect **container runtime images**, a policy matching only `apps/v1 deployments` will not stop Jobs or direct Pods from using other images. A policy matching Pod admission covers Pods created by many controllers, though you must account for Pod Security Admission, static/mirror Pods, and platform node/runtime exemptions.
 
-### 14.2. Object labels dễ tạo bypass nếu có quyền sửa
+### 14.2. Object Labels Easily Create Bypasses If Editable
 
-Ví dụ Binding:
+Example Binding:
 
 ```yaml
 matchResources:
@@ -2100,20 +2100,20 @@ matchResources:
       security-approved: "true"
 ```
 
-Nếu developer có thể bỏ nhãn `security-approved` khỏi Deployment, **request có thể không match Binding**, nghĩa là không bị evaluate. Đây là lỗi thiết kế nếu policy intended “mọi Deployment phải được approved”.
+If developers can omit `security-approved` from a Deployment, **the request skips the Binding** and is never evaluated. That is a design flaw if the policy intended "all Deployments must be approved".
 
-**An toàn hơn:** dùng namespaceSelector trên nhãn namespace do platform quản lý, hoặc policy check presence/value của nhãn trong validations mà rule match mọi object trong scope. Nếu user có quyền sửa namespace labels, vẫn cần bảo vệ riêng.
+**Safer:** use `namespaceSelector` on platform-managed namespace labels, or have the policy inspect label presence/values inside `validations` while matching all objects in scope. If users can edit namespace labels, protect those separately.
 
-### 14.3. Cần phân biệt scope policy với điều kiện compliance
+### 14.3. Distinguish Policy Scope from Compliance Conditions
 
-Hai ý định khác nhau:
+Two different intents:
 
-- “Chỉ kiểm tra những Deployment thuộc nhóm A” → Binding scope theo namespace đáng tin.
-- “Mọi Deployment của nhóm A phải có nhãn owner” → Validation expression kiểm tra nhãn owner.
+- "Only inspect Deployments belonging to team A" → Binding scope via trusted namespace.
+- "Every Deployment of team A must carry an owner label" → Validation expression checking the owner label.
 
-Không thay câu thứ hai bằng `objectSelector owner=team-a`: Deployment không có nhãn owner có thể **không match** và thoát điều kiện kiểm tra chính.
+Do not replace the second with `objectSelector owner=team-a`: Deployments missing `owner` will **fail to match** and evade the main check.
 
-### 14.4. oldObject và bypass khi CREATE
+### 14.4. `oldObject` and Bypasses on CREATE
 
 CEL:
 
@@ -2121,7 +2121,7 @@ CEL:
 object.metadata.labels['owner'] == oldObject.metadata.labels['owner']
 ```
 
-không phù hợp với CREATE vì `oldObject` có thể null. Một policy nhằm “không cho thay owner” cần:
+fails on CREATE because `oldObject` may be null. A policy meant to "forbid changing `owner`" needs:
 
 ```cel
 oldObject == null ||
@@ -2134,107 +2134,107 @@ oldObject == null ||
   )
 ```
 
-Nhưng kiểm tra invariant kiểu này cần quyết định **CREATE có bắt buộc owner hay không**, và khi nhãn cũ thiếu thì nên sửa hay từ chối. Có thể cần tách hai validations: một cho presence mọi lúc, một cho immutability trên UPDATE.
+Yet enforcing this invariant requires deciding whether **CREATE requires `owner`** and whether missing old labels should be fixed or rejected. You may need two separate validations: one for presence at all times, and one for immutability on UPDATE.
 
-**Đừng chỉ thêm `oldObject == null ||` rồi tin chính sách owner đã hoàn chỉnh**.
+**Do not simply prepend `oldObject == null ||` and assume the owner policy is complete.**
 
-### 14.5. failurePolicy không phải admission “bật/tắt”
+### 14.5. `failurePolicy` Is Not an Admission "On/Off" Switch
 
-Một expression có thể **trả false đúng** hoặc **throw evaluation error**. Đặt Ignore chỉ xử lý lớp error tương ứng, không làm false thành true. Nếu policy bị lỗi evaluator thường xuyên, sửa expression và test cases; không đổi Ignore rồi để một lỗ hổng tiềm tàng.
+An expression can **validly return false** or **throw an evaluation error**. Setting `Ignore` only handles evaluation errors, never turning `false` into `true`. If a policy throws frequent evaluator errors, fix the expression and test cases rather than switching to `Ignore` and leaving a silent gap.
 
-### 14.6. API server là thành phần shared critical
+### 14.6. The API Server Is a Shared Critical Component
 
-Không đặt logic CEL chi phí cao ở phạm vi cluster-wide khi có hàng chục nghìn requests/giây; API server cần giữ latency admission cho mọi workloads. Chọn resource rules chính xác, expression đơn giản và quan sát metrics theo version/controller.
+Never place high-cost CEL logic cluster-wide under tens of thousands of requests per second; the API server must maintain low admission latency for all workloads. Use exact resource rules, simple expressions, and monitor version/controller metrics.
 
-Một VAP quá phức tạp gây performance regression có thể ảnh hưởng **toàn bộ pipeline triển khai** dù không chặn request một cách rõ ràng. Chi phí của rule phải được tính vào capacity planning.
+An overly complex VAP causing a performance regression can degrade **every deployment pipeline** even without rejecting requests. Rule cost belongs in capacity planning.
 
-### 14.7. Không dùng CEL như một external policy database
+### 14.7. Do Not Use CEL as an External Policy Database
 
-CEL trong VAP có quyền truy cập object và context **được cung cấp**; không dùng nó để:
+CEL in VAP accesses the **provided** object and context; do not try to use it to:
 
-- Gọi API server tùy ý tìm tất cả Deployments hiện có.
-- Gọi dịch vụ billing nội bộ/registry để kiểm tra trạng thái.
-- Đọc Secret toàn namespace mà không có schema/context.
-- Tự gắn label hoặc sửa image.
-- Gửi network request hoặc ghi file.
+- Query the API server arbitrarily for all existing Deployments.
+- Call internal billing/registry services for state checks.
+- Read Secrets across namespaces without schema/context.
+- Auto-attach labels or rewrite images.
+- Send network requests or write files.
 
-Khi cần dữ liệu ngoài object/context, hãy xem params được API server hỗ trợ hoặc validating webhook/policy engine thích hợp, cùng đánh giá availability/security của dependency đó.
+When out-of-object data is needed, evaluate API-supported `params` or an appropriate validating webhook/policy engine alongside availability/security trade-offs.
 
-### 14.8. Audit và bảo vệ thông tin
+### 14.8. Auditing and Protecting Information
 
-CEL message/audit annotations có thể vô tình lộ:
+CEL messages/audit annotations can accidentally leak:
 
-- Tên nội bộ của cluster/namespace/team.
-- Chuỗi image registry riêng.
-- Token/Secret data nếu policy log nguyên object fields.
-- Danh tính người dùng nếu không cần thiết.
+- Internal cluster/namespace/team names.
+- Private image registry strings.
+- Token/Secret data if policies format raw object fields into logs.
+- User identities unnecessarily.
 
-Giới hạn message ở **mô tả vi phạm và hành động sửa**, không dump toàn bộ request. Audit logs phải có quyền xem và retention phù hợp.
+Keep messages to **violation description and remediation**, never dumping full requests. Protect audit logs with strict view permissions and retention.
 
-### 14.9. “Fail-closed” và “operable” cần thiết kế cùng nhau
+### 14.9. "Fail-Closed" and "Operable" Must Be Designed Together
 
-Một policy deny mọi Deployment UPDATE khi thiếu nhãn bắt buộc có thể đúng về compliance nhưng gây lock khi:
+A policy denying any Deployment UPDATE lacking a mandatory label may satisfy compliance yet lock recovery when:
 
-- Controller cần sửa image lỗi để khôi phục.
-- HPA/operator dùng object thay đổi trước khi nhãn được chuẩn hóa.
-- Pipeline emergency deploy có trường hợp riêng.
-- Parameter CRD vô tình bị xóa.
+- Controllers need to swap a broken image to recover.
+- HPA/operators touch objects created before label standardization.
+- Emergency deployment pipelines have special cases.
+- Parameter CRDs are accidentally deleted.
 
-Thiết kế cần:
+Designs need:
 
-1. Quy tắc đơn giản, đúng và đã test.
-2. Policy rollout theo phạm vi.
-3. Break-glass có audit/approval, không bypass thầm lặng.
-4. Backup/source control cho Policy và Binding.
-5. Dashboard và người chịu trách nhiệm incident.
+1. Simple, accurate, tested rules.
+2. Scoped policy rollouts.
+3. Audited/approved break-glass, never silent bypasses.
+4. Backups/source control for Policies and Bindings.
+5. Dashboards and clear incident owners.
 
-**Không giảm an toàn bằng cách tắt mọi admission**, cũng không khóa khả năng khắc phục sự cố vì thiếu kế hoạch vận hành policy.
+**Do not weaken security by turning off all admission**, and do not lock out incident response through lack of operational planning.
 
-## 15. Tình huống thực tế khi áp dụng VAP
+## 15. Practical Scenarios When Applying VAP
 
-### 15.1. Tình huống A — kubectl mới nhưng API server quá cũ
+### 15.1. Scenario A — New `kubectl`, Older API Server
 
-Developer cài phiên bản kubectl mới và sử dụng:
+A developer installs a new `kubectl` version and applies:
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 ```
 
-API server báo `no matches for kind`.
+The API server returns `no matches for kind`.
 
-**Kết luận:** Khả năng VAP v1 phụ thuộc server, không phụ thuộc chỉ client. Xem `kubectl version` của đúng context và `api-resources`. Nếu server cũ, dùng cluster lab mới phù hợp hoặc upgrade theo kế hoạch; không chép schema beta/alpha ngẫu nhiên.
+**Conclusion:** VAP v1 capability depends on the server, not the client. Check `kubectl version` on the active context and `api-resources`. If the server is old, use a compatible lab cluster or plan an upgrade; never copy random beta/alpha schemas.
 
-### 15.2. Tình huống B — Policy được tạo nhưng không có Binding
+### 15.2. Scenario B — Policy Created Without a Binding
 
-Team apply VAP, sau đó test Deployment 10 replicas được chấp nhận. Họ kết luận CEL expression sai.
+A team applies a VAP, tests a 10-replica Deployment, and sees it accepted. They conclude the CEL expression is broken.
 
-**Chưa đủ bằng chứng.** VAP cần Binding phù hợp để policy được áp. Kiểm tra `get validatingadmissionpolicybindings`, `policyName`, validationActions và namespace selectors trước khi sửa expression.
+**Insufficient evidence.** VAP needs a matching Binding to take effect. Inspect `get validatingadmissionpolicybindings`, `policyName`, `validationActions`, and namespace selectors before rewriting expressions.
 
-### 15.3. Tình huống C — Binding có namespaceSelector nhầm label
+### 15.3. Scenario C — Binding `namespaceSelector` Uses Wrong Label
 
-Namespace có:
+The namespace has:
 
 ```text
 environment=production
 ```
 
-Binding match:
+The Binding matches:
 
 ```yaml
 matchLabels:
   environment: prod
 ```
 
-Request ở namespace production không match. **Không phải CEL trả true**; rule chưa được evaluate. Cần sửa scope theo metadata do platform sở hữu, không mở selector ra toàn cluster chỉ để “đỡ nhầm”.
+Requests in the production namespace do not match. **CEL did not return true**; the rule was never evaluated. Fix the scope using platform-owned metadata instead of opening the selector cluster-wide "to avoid typos".
 
-### 15.4. Tình huống D — objectSelector cho phép user né policy
+### 15.4. Scenario D — `objectSelector` Lets Users Evade Policy
 
-Binding chỉ match Deployments `metadata.labels.policy=enabled`. Developer tạo Deployment không có nhãn đó. Policy không chạy.
+A Binding matches only Deployments with `metadata.labels.policy=enabled`. A developer creates a Deployment without that label, and the policy does not run.
 
-**Nguyên nhân:** Object selector đang được dùng như một điều kiện opt-in, trong khi yêu cầu lại là bắt buộc. Hãy match phạm vi Namespace đáng tin, rồi **validate nhãn bắt buộc** trong CEL. RBAC/admission phải hạn chế sửa nhãn scope khi có yêu cầu compliance.
+**Cause:** `objectSelector` acts as opt-in for a mandatory requirement. Match a trusted Namespace scope instead, then **validate mandatory labels** inside CEL. RBAC/admission must restrict editing scope labels for compliance rules.
 
-### 15.5. Tình huống E — CEL lỗi khi thiếu labels
+### 15.5. Scenario E — CEL Errors When Labels Are Missing
 
 Expression:
 
@@ -2242,13 +2242,13 @@ Expression:
 object.metadata.labels['owner'] == 'platform'
 ```
 
-Request không có labels khiến CEL evaluation fail. Với Fail/Deny, request có thể bị chặn do expression error thay vì thông báo vi phạm mong muốn.
+Requests lacking labels cause CEL evaluation failure. With `Fail`/`Deny`, requests may fail with expression errors instead of the intended violation message.
 
-**Sửa:** dùng `has(object.metadata.labels)`, kiểm tra `'owner' in ...` rồi mới so giá trị. Test labels absent/rỗng/đúng/sai bằng server dry-run.
+**Fix:** check `has(object.metadata.labels)` and `'owner' in ...` before comparing values. Test absent/empty/valid/invalid labels with server dry-run.
 
-### 15.6. Tình huống F — failurePolicy Ignore vẫn Deny
+### 15.6. Scenario F — `failurePolicy: Ignore` Still Denies
 
-Policy có:
+Policy has:
 
 ```yaml
 failurePolicy: Ignore
@@ -2256,13 +2256,13 @@ validations:
   - expression: "object.spec.replicas <= 3"
 ```
 
-Request Deployment 6 replicas bị Deny. Người vận hành nghĩ Ignore sẽ vô hiệu policy.
+A 6-replica Deployment request is Denied. The operator thought `Ignore` disabled the policy.
 
-**Giải thích:** CEL trả false hợp lệ, nên validation fail và Binding Deny vẫn có thể chặn. `failurePolicy` chủ yếu nói về **evaluation failure**, không làm mọi violation được allow.
+**Explanation:** CEL validly returned `false`, so validation failed and the `Deny` Binding still blocks it. `failurePolicy` governs **evaluation failures**, not allowing valid violations.
 
-### 15.7. Tình huống G — Deny và Warn cùng một Binding
+### 15.7. Scenario G — `Deny` and `Warn` in the Same Binding
 
-Team đặt:
+A team sets:
 
 ```yaml
 validationActions:
@@ -2270,9 +2270,9 @@ validationActions:
   - Warn
 ```
 
-Trong API version có quy tắc cấm kết hợp này, Binding không hợp lệ. **Không cần vừa Deny vừa Warn cho cùng violation** vì Deny đã trả lỗi; có thể kết hợp Deny và Audit khi schema cho phép. Chọn rollout Warn/Audit ở phase đầu, rồi Deny/Audit khi enforce.
+Under API rules forbidding this combination, the Binding is invalid. **You do not need both `Deny` and `Warn` for the same violation** since `Deny` already returns an error; pair `Deny` with `Audit` when allowed. Roll out with `Warn`/`Audit` first, then `Deny`/`Audit` when enforcing.
 
-### 15.8. Tình huống H — VAP chặn Deployment nhưng HPA vẫn scale
+### 15.8. Scenario H — VAP Blocks Deployment, Yet HPA Still Scales
 
 Policy rules:
 
@@ -2281,65 +2281,65 @@ resources: ["deployments"]
 operations: ["CREATE", "UPDATE"]
 ```
 
-Developer bị Deny khi apply Deployment replicas=6. Nhưng HPA update `deployments/scale` lên 6 thành công.
+A developer is Denied when applying a 6-replica Deployment. Yet HPA scales `deployments/scale` to 6 successfully.
 
-**Đây là scope mismatch**: policy không match subresource. Nếu policy cần giới hạn scale path, thiết kế thêm rule/validation cho Scale object và test tác động tới HPA, không chỉ sửa expression Deployment.
+**This is a scope mismatch**: the policy does not match the subresource. If the scale path must be capped, design rules/validations for the `Scale` object and test HPA impact rather than tweaking the Deployment expression alone.
 
-### 15.9. Tình huống I — Cố chặn HPA khiến service thiếu capacity
+### 15.9. Scenario I — Blocking HPA Starves Service Capacity
 
-Team mở rộng Deny tới `deployments/scale` và hạn mức cứng 3 replicas. Traffic tăng, HPA muốn scale lên 10 nhưng bị từ chối; CPU quá tải và lỗi 5xx.
+A team extends `Deny` to `deployments/scale` with a hard cap of 3 replicas. Traffic surges, HPA tries scaling to 10, gets rejected, CPU saturates, and 5xx errors spike.
 
-**Policy có thể hoạt động đúng kỹ thuật nhưng sai yêu cầu vận hành**. Review SLO, resource budget và cơ chế quota; nếu giới hạn scale là bắt buộc, cần cảnh báo/plan capacity thay vì đột ngột chặn autoscaler trong incident.
+**A technically working policy can still violate operational requirements.** Review SLOs, resource budgets, and quotas; if scale caps are mandatory, add capacity alerts/planning instead of abruptly blocking autoscalers during incidents.
 
-### 15.10. Tình huống J — GitOps liên tục retry
+### 15.10. Scenario J — GitOps Retries Continuously
 
-Một GitOps controller áp manifest có nhãn chưa được cập nhật theo VAP. Binding Deny active, mỗi reconcile request đều bị chặn. Dashboard GitOps báo OutOfSync và retries.
+A GitOps controller applies a manifest missing a newly required VAP label. With `Deny` active, every reconcile request fails. The GitOps UI shows `OutOfSync` and retry loops.
 
-**Điều tra:** xem exact VAP message, source manifest, namespace scope và resource version. Sửa source of truth rồi rollout; không sửa tay live object khi GitOps sẽ ghi đè trở lại.
+**Investigation:** read the exact VAP message, source manifest, namespace scope, and resource version. Fix the source of truth and roll out; avoid manually patching live objects that GitOps will overwrite.
 
-### 15.11. Tình huống K — Policy mới khiến recovery update bị chặn
+### 15.11. Scenario K — New Policy Blocks Recovery Updates
 
-Một Deployment đang lỗi image. Team cần đổi image để khôi phục nhưng VAP mới bắt buộc nhãn chưa có ở Deployment cũ, và expression làm mọi UPDATE bị Deny.
+A Deployment has a bad image. The team tries updating the image to recover, yet a new VAP requires a label missing on the old Deployment, causing all UPDATEs to be Denied.
 
-**Bài học:** Policy mới có thể chặn khả năng **sửa object đã tồn tại** nếu không có migration plan. Cần canary, warn/audit inventory và quy trình backfill labels trước khi enforce; có break-glass được audit nếu cần.
+**Lesson:** New policies can block **modifying existing objects** without a migration plan. Use canaries, `Warn`/`Audit` inventory, and label backfills prior to enforcement; keep audited break-glass ready if needed.
 
-### 15.12. Tình huống L — Expression trên oldObject không guard CREATE
+### 15.12. Scenario L — `oldObject` Expression Fails to Guard CREATE
 
-Policy muốn cấm thay đổi nhãn team:
+A policy tries forbidding changes to the `team` label:
 
 ```cel
 object.metadata.labels['team'] == oldObject.metadata.labels['team']
 ```
 
-Trên CREATE, `oldObject` có thể null và CEL error.
+On CREATE, `oldObject` can be null and throw a CEL error.
 
-**Sửa:** guard CREATE, kiểm tra field existence và tách presence requirement với immutability rule. Đừng chuyển sang `failurePolicy: Ignore` để ẩn lỗi.
+**Fix:** guard CREATE, check field existence, and separate presence requirements from immutability rules. Never flip to `failurePolicy: Ignore` to hide the error.
 
-### 15.13. Tình huống M — JSON object type khác sau API version conversion
+### 15.13. Scenario M — JSON Object Types Differ After API Version Conversion
 
-Policy khai `apiVersions: ["v1"]` và `matchPolicy: Equivalent`. Một client gửi request bằng API version khác tương đương, có conversion hoặc CRD schema changes.
+A policy sets `apiVersions: ["v1"]` and `matchPolicy: Equivalent`. A client submits a request in another equivalent API version involving conversion or CRD schema evolution.
 
-**Rủi ro:** Expression phải phù hợp object sau conversion và supported versions. Test cùng resource qua các phiên bản client dùng thật; Equivalent không tự bảo đảm field presence hoặc semantics giống nhau tuyệt đối với mọi custom API.
+**Risk:** Expressions must match the post-conversion object and supported versions. Test the resource across all versions real clients send; `Equivalent` does not guarantee identical field presence or semantics across custom APIs.
 
-### 15.14. Tình huống N — VAP chỉ kiểm tra Deployment, Pod trực tiếp vẫn chạy
+### 15.14. Scenario N — VAP Checks Deployments Only, Direct Pods Still Run
 
-Team viết policy cấm image `:latest` trong Deployment template, nhưng developer tạo Pod trực tiếp với image đó.
+A team writes a policy banning `:latest` images in Deployment templates, yet developers create direct Pods with `:latest`.
 
-**Giải thích:** Pod CREATE là API resource khác. Muốn bảo vệ Pod runtime, cân nhắc PSA/image policy admission và rule cho Pod; nếu chỉ muốn parent templates, phải xem mọi workload controllers (Job, CronJob, StatefulSet…). Một VAP Deployment-only không là policy toàn cluster cho images.
+**Explanation:** Pod CREATE is a separate API resource. To protect Pod runtime, pair PSA/image admission with Pod rules; if checking parent templates, cover all workload controllers (`Job`, `CronJob`, `StatefulSet`, etc.). A Deployment-only VAP is not a cluster-wide image policy.
 
-### 15.15. Tình huống O — CI báo policy vi phạm nhưng không tạo object
+### 15.15. Scenario O — CI Reports Policy Violation, Yet Object Is Absent
 
-Lệnh:
+Command:
 
 ```bash
 kubectl apply --dry-run=server -f deploy-denied.yaml
 ```
 
-trả Deny từ API, còn `kubectl get deployment replicas-denied` trả NotFound.
+returns API Deny, and `kubectl get deployment replicas-denied` returns `NotFound`.
 
-**Đây là kết quả mong muốn.** Dry-run không persist; NotFound không tự phân biệt Deny với Allow, vì cả hai đều không tạo object. Cần lưu response/exit code của chính dry-run.
+**This is expected.** Dry-run persists nothing; `NotFound` alone does not separate Deny from Allow since neither creates an object. Save the dry-run response/exit code itself.
 
-### 15.16. Tình huống P — Binding Warn, request vẫn thành công
+### 15.16. Scenario P — Binding Is `Warn`, Requests Still Succeed
 
 Binding:
 
@@ -2347,134 +2347,134 @@ Binding:
 validationActions: ["Warn"]
 ```
 
-Deployment vi phạm policy vẫn được tạo nếu các admission checks khác cho phép.
+Non-compliant Deployments still create if other admission checks permit them.
 
-**Không phải CEL bị bỏ qua.** Warn là hành động quan sát, không enforce. Nếu muốn chuyển sang Deny, phải có kế hoạch rollout, owner và monitoring.
+**CEL was not skipped.** `Warn` is an observational action, not enforcement. Switching to `Deny` requires a rollout plan, owner, and monitoring.
 
-### 15.17. Tình huống Q — Audit không xuất hiện trong Events
+### 15.17. Scenario Q — `Audit` Produces Nothing in Events
 
-Team bật:
+A team enables:
 
 ```yaml
 validationActions: ["Audit"]
 ```
 
-rồi chạy `kubectl get events -n team-a`, không thấy gì.
+then runs `kubectl get events -n team-a` and finds nothing.
 
-**Giải thích:** Audit ở VAP đi theo Kubernetes **API audit records**, không nhất thiết tạo Kubernetes Event. Cần audit pipeline/sink, không tìm trong Events như dấu hiệu duy nhất.
+**Explanation:** `Audit` in VAP flows through Kubernetes **API audit records**, not Kubernetes Events. You need an audit pipeline/sink rather than looking in `Events`.
 
-### 15.18. Tình huống R — Policy có params nhưng parameter bị xóa
+### 15.18. Scenario R — Parameterized Policy Loses Its Parameter
 
-Một Binding `paramRef` trỏ tới `ReplicaLimit team-a-limits`. Người quản lý xóa parameter trước khi xóa Binding, khiến requests xử lý khác kỳ vọng.
+A Binding `paramRef` points to `ReplicaLimit team-a-limits`. An admin deletes the parameter before deleting the Binding, altering request behavior unexpectedly.
 
-**Cần:** quản lý dependency giữa CRD/param object/Policy/Binding, explicit `parameterNotFoundAction`, failurePolicy và kịch bản rollback. Không xóa parameters dưới policy live khi không có maintenance plan.
+**Requirement:** track dependencies across CRD/param objects/Policy/Binding, explicit `parameterNotFoundAction`, `failurePolicy`, and rollback procedures. Never delete parameters under live policies without a maintenance plan.
 
-### 15.19. Tình huống S — Developer tự tăng param maxReplicas
+### 15.19. Scenario S — Developer Raises `params.spec.maxReplicas` Themselves
 
-VAP dùng `params.spec.maxReplicas`, nhưng role của developer có quyền sửa parameter object. Developer tăng 3 thành 300 rồi apply.
+VAP reads `params.spec.maxReplicas`, yet a developer's role lets them edit parameter objects. They raise 3 to 300 and apply.
 
-**Lỗ hổng quyền quản trị:** tham số policy là một phần của **trust boundary**. Tách quyền sửa param khỏi quyền deploy app và audit những thay đổi giới hạn. VAP tự nó không ngăn người có quyền sửa policy parameter phá hạn mức.
+**Governance gap:** policy parameters sit inside the **trust boundary**. Separate parameter edit permissions from app deploy permissions and audit limit changes. VAP alone cannot stop someone authorized to modify policy parameters from raising caps.
 
-### 15.20. Tình huống T — Regex phức tạp làm evaluation lỗi
+### 15.20. Scenario T — Complex Regex Causes Evaluation Errors
 
-Policy dùng nhiều nested loops/regex để parse image references. Một Deployment rất lớn khiến CEL cost vượt giới hạn hoặc type checking/performance không phù hợp.
+A policy uses nested loops/regexes to parse image references. A very large Deployment exceeds CEL cost budgets or fails type-checking/performance limits.
 
-**Hướng xử lý:** đơn giản expression, scope nhỏ, test input max size và xem CI/metrics. Không mở rộng API server evaluation budgets tùy tiện; thử các quy tắc khác hoặc webhook khi cần complex external logic.
+**Fix:** simplify expressions, narrow scope, test max-sized inputs, and watch CI/metrics. Never raise API server evaluation budgets recklessly; adjust rules or use a webhook when complex external logic is truly needed.
 
-### 15.21. Tình huống U — Policy lỗi nhưng không thấy type warnings
+### 15.21. Scenario U — Broken Policy Shows No Type Warnings
 
-VAP object tồn tại, `status.typeChecking` không hiện warning, nhưng request vi phạm vẫn được allow.
+A VAP object exists, `status.typeChecking` shows no warnings, yet violating requests are still allowed.
 
-**Có nhiều khả năng:** Binding không match, chưa có Binding, action Warn/Audit, plugin không active hoặc request thuộc subresource khác. Không lấy “không warning” làm bằng chứng expression đã chạy với request đó.
+**Multiple possibilities:** Binding mismatch, missing Binding, `Warn`/`Audit` action, inactive plugin, or requests hitting a different subresource. Never treat "no warnings" as proof the expression executed against those requests.
 
-### 15.22. Tình huống V — Kubernetes upgrade làm thay đổi behavior
+### 15.22. Scenario V — Kubernetes Upgrade Changes Behavior
 
-Cluster nâng từ beta-era version lên stable, manifest cũ dùng API beta/alpha bị từ chối hoặc fields/semantics không còn phù hợp. Một policy khác dùng `latest` behavior sau upgrade có thể khác.
+A cluster upgrades from a beta-era release to stable; old manifests using alpha/beta APIs fail or schemas/semantics shift. Policies relying on `latest` behavior may change post-upgrade.
 
-**Hành động:** inventory Policy/Bindings, API version, release notes và served APIs; test trên pre-production upgrade cluster, chạy positive/negative cases và có migration path. Không giả định beta schema là alias vĩnh viễn của v1.
+**Action:** inventory Policies/Bindings, API versions, release notes, and served APIs; test on a pre-production upgrade cluster with positive/negative cases and a migration plan. Never assume beta schemas remain permanent aliases for v1.
 
-### 15.23. Tình huống W — Nhiều bindings cùng match
+### 15.23. Scenario W — Multiple Bindings Match Simultaneously
 
-Một Binding Warn và Binding Deny của cùng Policy đều match namespace production. Một request có thể nhận warning/audit và Deny theo nhiều xử lý.
+Both a `Warn` Binding and a `Deny` Binding for the same Policy match the production namespace. Requests can generate warnings/audits and Denials across evaluations.
 
-**Thiết kế dễ hiểu hơn:** binding scopes tách biệt, thử staging trước, rồi thay binding/action theo release plan. Khi điều tra phải liệt kê **mọi Bindings tham chiếu Policy**, không chỉ tên đầu tiên bạn nhớ.
+**Cleaner design:** keep binding scopes disjoint, test in staging first, and update bindings/actions per release plan. When investigating, list **all Bindings referencing the Policy**, not just the first one you recall.
 
-### 15.24. Tình huống X — Policy thông báo lộ Secret
+### 15.24. Scenario X — Policy Message Leaks Secrets
 
-Một expression/messageExpression xây message từ raw object payload và trả ra CI logs chứa dữ liệu nội bộ hoặc thông tin Secret.
+An expression/`messageExpression` builds messages from raw object payloads, leaking internal data or Secret info into CI logs.
 
-**Đây là vấn đề bảo mật của chính policy**. Tránh đưa dữ liệu nhạy cảm vào messages/audit annotations; dùng message tĩnh, không chèn raw Secret content và bảo vệ audit logs theo retention/RBAC.
+**This is a security flaw in the policy itself.** Avoid embedding sensitive data in messages/audit annotations; use static messages, never echo raw Secret content, and protect audit logs via retention/RBAC.
 
-### 15.25. Tình huống Y — Namespace label bị đổi để thoát Deny
+### 15.25. Scenario Y — Namespace Label Edited to Escape Deny
 
-Team dùng `namespaceSelector environment=production`. Một user có quyền update Namespace labels đổi thành `environment=dev` rồi tạo Deployment vi phạm.
+A team uses `namespaceSelector environment=production`. A user permitted to update Namespace labels flips it to `environment=dev` and creates a violating Deployment.
 
-**Kết luận:** scope selector không tự bảo đảm trust. Hạn chế namespace update permissions, dùng policy bảo vệ labels hoặc cơ chế governance khác. Không khắc phục bằng cách đặt một objectSelector cũng do user có quyền sửa.
+**Conclusion:** scope selectors alone do not guarantee trust. Restrict namespace update permissions, enforce policies protecting labels, or use other governance controls. Do not patch over this with a user-editable `objectSelector`.
 
-### 15.26. Tình huống Z — VAP không tự sửa replicas đang vi phạm
+### 15.26. Scenario Z — VAP Does Not Scale Down Existing Violating Replicas
 
-Deployment 10 replicas tồn tại từ trước. Team bật policy max3 và chờ Kubernetes tự scale xuống 3.
+A 10-replica Deployment already exists. The team enables a max-3 policy and waits for Kubernetes to scale it down to 3 automatically.
 
-**Không xảy ra chỉ nhờ VAP.** Admission không phải reconciliation loop; policy sẽ kiểm requests phù hợp trong tương lai. Nếu muốn thay desired replicas, cần controller/operation được phê duyệt và có thể bị tác động bởi chính policy mới.
+**That will not happen from VAP alone.** Admission is not a reconciliation loop; the policy evaluates future matching requests. To lower existing `spec.replicas`, an authorized controller/operation must act, and that update will be evaluated by the new policy.
 
-### 15.27. Tình huống AA — Policy chính xác nhưng sai đối tượng
+### 15.27. Scenario AA — Accurate Policy, Wrong Target Object
 
-Policy dùng:
+A policy uses:
 
 ```cel
 object.spec.template.spec.containers.all(c, c.image != '')
 ```
 
-nhưng resourceRules lại match trực tiếp Pods, nơi containers nằm ở `object.spec.containers`.
+yet `resourceRules` matches `pods` directly, where containers live at `object.spec.containers`.
 
-**Không phải “Kubernetes bỏ qua CEL”.** Expression đang dùng schema Deployment trên Pod; cần khai báo rule và expression đồng nhất, test type checking và dry-run.
+**Kubernetes is not "ignoring CEL".** The expression uses Deployment schema on a Pod; align rules and expressions consistently, then verify type checking and dry-run.
 
-### 15.28. Tình huống AB — Sửa Policy làm tất cả bindings đổi hành vi
+### 15.28. Scenario AB — Editing a Policy Alters All Bindings
 
-Một VAP dùng chung cho team A, B, C. Người quản lý thay limit 3 thành 1 để thử A, khiến B/C cũng bị Deny.
+A single VAP is shared across teams A, B, and C. An operator lowers the cap from 3 to 1 to test team A, causing teams B and C to be Denied too.
 
-**Bài học:** Policy và Binding tách vòng đời; **sửa Policy có thể thay logic cho mọi Binding tham chiếu**. Dùng Policy phiên bản/canary riêng, kiểm tra reference graph và rollback.
+**Lesson:** Policy and Binding have separate lifecycles; **editing a Policy alters logic for every referencing Binding**. Use versioned/canary Policies, inspect the reference graph, and maintain rollback.
 
-### 15.29. Tình huống AC — API server phục vụ types nhưng plugin chưa áp
+### 15.29. Scenario AC — API Server Serves Types, Yet Plugin Is Inactive
 
-Tạo VAP/Binding thành công, nhưng negative dry-run 5 replicas vẫn được allow. API discovery đã pass nhưng admission execution chưa chứng minh.
+VAP/Binding creation succeeds, yet negative dry-run with 5 replicas is still allowed. API discovery passed, but admission execution wasn't proven.
 
-**Điều tra:** cấu hình plugin/feature trên API server đúng release, status warnings, Binding selector, rules và request path. **Không tự tắt/bật admission plugins trên control plane production**; cần platform xử lý.
+**Investigate:** API server plugin/feature configuration for that release, status warnings, Binding selectors, rules, and request paths. **Do not toggle admission plugins on a production control plane yourself**; engage the platform team.
 
-### 15.30. Tình huống AD — Cấp cluster-admin để test VAP
+### 15.30. Scenario AD — Granting `cluster-admin` Just to Test VAP
 
-Một developer không có quyền tạo VAP cluster-scoped. Team định cấp cluster-admin vĩnh viễn để làm lab.
+A developer lacks permission to create cluster-scoped VAPs. The team considers granting permanent `cluster-admin` for lab work.
 
-**Không cần thiết và không phù hợp least privilege.** Thử trên cluster kind riêng hoặc dùng pipeline của platform với role hạn chế; một production VAP/Binding có thể chặn toàn cluster nên cần change review và audit quyền sửa.
+**Unnecessary and violates least privilege.** Test on a private kind cluster or use a platform pipeline with restricted roles; a production VAP/Binding can block the entire cluster, requiring change review and audited permissions.
 
-## 16. Bài tập và câu hỏi tự kiểm tra
+## 16. Exercises and Self-Assessment Questions
 
-### 16.1. Bài 1 — Xếp đúng lớp API control
+### 16.1. Exercise 1 — Pick the Right API Control Layer
 
-Cho bốn yêu cầu:
+Given four requirements:
 
-1. Chỉ ServiceAccount `team-a-deployer` được tạo Deployment ở namespace team-a.
-2. Deployment trong namespace team-a phải có không quá 3 replicas trên CREATE/UPDATE.
-3. Pod không được chạy privileged hoặc mount hostPath theo baseline bảo mật.
-4. Deployment mới phải tự được thêm nhãn `managed-by=platform` nếu user quên.
+1. Only ServiceAccount `team-a-deployer` can create Deployments in namespace `team-a`.
+2. Deployments in `team-a` must have at most 3 replicas on CREATE/UPDATE.
+3. Pods must not run privileged or mount `hostPath` per baseline security.
+4. New Deployments should automatically receive label `managed-by=platform` if omitted.
 
-Bạn chọn **RBAC**, **VAP**, **PSA** hay **mutating admission/defaulting** cho từng yêu cầu? Khi nào cần kết hợp nhiều lớp?
+Choose **RBAC**, **VAP**, **PSA**, or **mutating admission/defaulting** for each requirement. When must multiple layers be combined?
 
-### 16.2. Bài 2 — Hoàn chỉnh VAP tối thiểu
+### 16.2. Exercise 2 — Complete a Minimal VAP
 
-Viết một manifest `admissionregistration.k8s.io/v1`, `kind: ValidatingAdmissionPolicy` có:
+Write an `admissionregistration.k8s.io/v1`, `kind: ValidatingAdmissionPolicy` manifest with:
 
 - `metadata.name: deployment-limit.example.com`.
 - `failurePolicy: Fail`.
-- `matchConstraints.resourceRules` match `apps/v1 deployments CREATE/UPDATE`.
-- `validations[].expression` giới hạn replicas ≤ 3, guard optional field.
-- Thông báo tiếng Anh ngắn và không chứa dữ liệu nhạy cảm.
+- `matchConstraints.resourceRules` matching `apps/v1 deployments CREATE/UPDATE`.
+- `validations[].expression` capping `replicas <= 3`, guarding optional fields.
+- A brief English message containing no sensitive data.
 
-Vì sao mới tạo Policy mà chưa có Binding thì chưa thể tuyên bố đã enforce?
+Why can you not claim enforcement after creating only the Policy without a Binding?
 
-### 16.3. Bài 3 — Hoàn chỉnh Binding
+### 16.3. Exercise 3 — Complete the Binding
 
-Viết Binding tham chiếu Policy ở Bài 2, dùng:
+Write a Binding referencing Exercise 2's Policy using:
 
 ```yaml
 matchResources:
@@ -2483,48 +2483,48 @@ matchResources:
       workshop.example.com/replica-limit: "enabled"
 ```
 
-Hãy giải thích các giá trị `Deny`, `Warn`, `Audit` và lý do không nên cấu hình Deny+Warn cùng nhau khi schema cấm.
+Explain `Deny`, `Warn`, and `Audit`, and why `Deny` + `Warn` should not be combined when forbidden by schema.
 
-### 16.4. Bài 4 — Tính kết quả CEL replicas
+### 16.4. Exercise 4 — Evaluate CEL Replicas
 
-Với:
+Given:
 
 ```cel
 !has(object.spec.replicas) || object.spec.replicas <= 3
 ```
 
-Hãy điền:
+Fill in:
 
-| Đối tượng Deployment | Kết quả mong đợi |
+| Deployment Object | Expected Result |
 |---|---|
-| replicas=1 | ? |
-| replicas=3 | ? |
-| replicas=4 | ? |
-| replicas=0 | ? |
-| spec.replicas absent trong payload trước defaulting | ? |
+| `replicas=1` | ? |
+| `replicas=3` | ? |
+| `replicas=4` | ? |
+| `replicas=0` | ? |
+| `spec.replicas` absent in payload before defaulting | ? |
 
-Vì sao Kubernetes defaulting có thể ảnh hưởng quan sát `has(...)` lúc evaluation? Có cần ràng buộc replicas ≥1 cho một dịch vụ cần endpoint hay không?
+Why can Kubernetes defaulting affect `has(...)` during evaluation? Should a service needing endpoints enforce `replicas >= 1`?
 
-### 16.5. Bài 5 — Guard nhãn optional
+### 16.5. Exercise 5 — Guard Optional Labels
 
-Expression lỗi:
+Faulty expression:
 
 ```cel
 object.metadata.labels['owner'] == 'platform'
 ```
 
-Sửa để:
+Fix it so:
 
-- Labels absent → boolean false hợp lệ.
-- owner absent → false.
-- owner="platform" → true.
-- owner="team-a" → false.
+- Labels absent → valid boolean `false`.
+- `owner` absent → `false`.
+- `owner="platform"` → `true`.
+- `owner="team-a"` → `false`.
 
-Không dùng `failurePolicy: Ignore` làm cách “giải quyết”.
+Do not use `failurePolicy: Ignore` as a "workaround".
 
-### 16.6. Bài 6 — Chọn scope theo API
+### 16.6. Exercise 6 — API Scope Matching
 
-Policy match:
+Policy matches:
 
 ```yaml
 resourceRules:
@@ -2534,45 +2534,45 @@ resourceRules:
     resources: ["deployments"]
 ```
 
-Hãy xác định có match:
+Determine whether each matches:
 
-1. POST tạo Deployment.
-2. PUT update Deployment spec.
-3. PATCH update Deployment replicas qua resource chính.
-4. PUT vào `deployments/scale`.
-5. PUT vào `deployments/status`.
-6. POST tạo Pod.
-7. POST tạo CronJob.
-8. DELETE Deployment.
+1. POST to create a Deployment.
+2. PUT to update Deployment spec.
+3. PATCH to update Deployment replicas via main resource.
+4. PUT to `deployments/scale`.
+5. PUT to `deployments/status`.
+6. POST to create a Pod.
+7. POST to create a CronJob.
+8. DELETE a Deployment.
 
-Giải thích vì sao answer không được dựa vào việc Pod có nằm trong Deployment template hay không.
+Explain why the answer must not depend on whether Pods reside inside the Deployment template.
 
-### 16.7. Bài 7 — object và oldObject
+### 16.7. Exercise 7 — `object` and `oldObject`
 
-Một rule cho phép tăng tối đa hai replicas mỗi UPDATE:
+A rule caps replica increases at two per UPDATE:
 
 ```cel
 object.spec.replicas <= oldObject.spec.replicas + 2
 ```
 
-Vấn đề gì xảy ra trên CREATE? Viết lại có guard oldObject null và optional replicas. Sau đó giải thích vì sao điều kiện này **vẫn không kiểm soát /scale** nếu resource rules không match Scale subresource.
+What breaks on CREATE? Rewrite it guarding null `oldObject` and optional `replicas`. Then explain why this condition **still does not control `/scale`** if resource rules omit the Scale subresource.
 
-### 16.8. Bài 8 — request.userInfo và authorization
+### 16.8. Exercise 8 — `request.userInfo` and Authorization
 
-Giả sử policy dùng:
+Suppose a policy uses:
 
 ```cel
 request.userInfo.username.startsWith('system:serviceaccount:')
 ```
 
-Hãy giải thích:
+Explain:
 
-- Giá trị userInfo xuất phát từ đâu?
-- Có thể thay vai trò RBAC bằng rule này không?
-- Vì sao một exception dựa trên tên account cần review bảo mật?
-- Nếu ServiceAccount bị cấp quyền quá rộng, VAP true có làm quyền tăng nữa không?
+- Where does `userInfo` come from?
+- Can this rule replace RBAC?
+- Why do account-name-based exemptions need security review?
+- If a ServiceAccount holds overly broad permissions, does VAP returning `true` increase its permissions further?
 
-### 16.9. Bài 9 — namespaceObject có null
+### 16.9. Exercise 9 — `namespaceObject` Can Be Null
 
 Expression:
 
@@ -2580,11 +2580,11 @@ Expression:
 namespaceObject.metadata.labels['environment'] == 'production'
 ```
 
-Hãy sửa để phòng null/missing map/key. Trong trường hợp chỉ cần chọn namespace production, vì sao `Binding.matchResources.namespaceSelector` có thể đơn giản và dễ audit hơn?
+Fix it to guard against null/missing maps/keys. When you only need to select production namespaces, why is `Binding.matchResources.namespaceSelector` simpler and easier to audit?
 
-### 16.10. Bài 10 — matchConditions và validations
+### 16.10. Exercise 10 — `matchConditions` and `validations`
 
-Cho:
+Given:
 
 ```yaml
 matchConditions:
@@ -2595,44 +2595,44 @@ validations:
     message: "Name must start with team-"
 ```
 
-Hãy dự đoán hành vi đối với CREATE và UPDATE (đã được resourceRules match). Vì sao matchCondition false khác validation false?
+Predict behavior for CREATE and UPDATE (both matched by `resourceRules`). Why does a `false` `matchCondition` differ from a `false` validation?
 
-### 16.11. Bài 11 — failurePolicy matrix
+### 16.11. Exercise 11 — `failurePolicy` Matrix
 
-Điền:
+Fill in:
 
-| Evaluation outcome | Fail + Deny | Ignore + Deny |
+| Evaluation Outcome | Fail + Deny | Ignore + Deny |
 |---|---|---|
 | CEL true | ? | ? |
 | CEL false | ? | ? |
 | CEL evaluation error | ? | ? |
-| Request không match | ? | ? |
+| Request does not match | ? | ? |
 
-Vì sao `failurePolicy: Ignore` **không** đồng nghĩa policy không còn tác dụng?
+Why does `failurePolicy: Ignore` **not** mean the policy has no effect?
 
-### 16.12. Bài 12 — Deny, Warn, Audit
+### 16.12. Exercise 12 — Deny, Warn, Audit
 
-Một team muốn:
+A team wants to:
 
-1. Tuần đầu chỉ thu warning và audit thông tin vi phạm.
-2. Tuần sau chặn các Deployment vi phạm ở staging.
-3. Sau canary, mở Deny trên một namespace production.
+1. Collect warnings and audit info on violations during week 1.
+2. Block violating Deployments in staging during week 2.
+3. After canary, enable `Deny` on one production namespace.
 
-Thiết kế Bindings/actions và phạm vi theo từng phase. Giải thích vì sao **Audit không tự tạo Kubernetes Event**, và cần pipeline gì để đo tỉ lệ vi phạm.
+Design Bindings/actions and scope per phase. Explain why **`Audit` does not automatically create Kubernetes Events**, and what pipeline is needed to measure violation rates.
 
-### 16.13. Bài 13 — Namespace label bypass
+### 16.13. Exercise 13 — Namespace Label Bypass
 
-Binding chỉ match:
+A Binding matches only:
 
 ```text
 environment=production
 ```
 
-Nhưng developer có quyền cập nhật Namespace labels. Đề xuất ít nhất ba guardrails để tránh người dùng tự đổi label và thoát policy. Vai trò của RBAC, admission bảo vệ label và GitOps owner là gì?
+Yet developers have permission to update Namespace labels. Propose at least three guardrails to prevent users from modifying labels to escape policy. What are the roles of RBAC, label-protecting admission, and GitOps ownership?
 
-### 16.14. Bài 14 — Object selector bypass
+### 16.14. Exercise 14 — Object Selector Bypass
 
-Binding dùng:
+A Binding uses:
 
 ```yaml
 objectSelector:
@@ -2640,315 +2640,315 @@ objectSelector:
     policy-enabled: "true"
 ```
 
-Yêu cầu lại là **mọi Deployment phải có owner label**. Vì sao thiết kế này sai? Hãy thiết kế scope đúng và CEL validation tương ứng.
+Yet the requirement is **every Deployment must have an `owner` label**. Why is this design wrong? Design the right scope and matching CEL validation.
 
-### 16.15. Bài 15 — MatchPolicy Exact và Equivalent
+### 16.15. Exercise 15 — MatchPolicy Exact and Equivalent
 
-Giải thích Exact và Equivalent. Một CRD có các versions v1alpha1/v1 được convert như thế nào có thể ảnh hưởng policy? Vì sao Equivalent **không** tự match Deployment và Pod như một loại resource?
+Explain `Exact` and `Equivalent`. How can conversion between `v1alpha1`/`v1` on a CRD affect policy? Why does `Equivalent` **not** treat Deployment and Pod as the same resource kind?
 
-### 16.16. Bài 16 — Parameterized ReplicaLimit
+### 16.16. Exercise 16 — Parameterized ReplicaLimit
 
-Giả sử CRD `policy.example.com/v1 ReplicaLimit` có `spec.maxReplicas`.
+Suppose CRD `policy.example.com/v1 ReplicaLimit` has `spec.maxReplicas`.
 
-Viết phác thảo:
+Draft:
 
-- `paramKind` trong VAP.
-- `params.spec.maxReplicas` trong CEL.
-- `paramRef.name/namespace` trong Binding.
+- `paramKind` in VAP.
+- `params.spec.maxReplicas` in CEL.
+- `paramRef.name/namespace` in Binding.
 - `parameterNotFoundAction`.
 
-Vì sao **không nên làm lab này nếu CRD chưa tồn tại** và tại sao phải tách quyền sửa parameter khỏi quyền deploy?
+Why should you **not run this lab if the CRD does not exist yet**, and why separate parameter editing rights from deploy rights?
 
-### 16.17. Bài 17 — Param mất trong giờ cao điểm
+### 16.17. Exercise 17 — Param Deleted During Peak Hours
 
-Một policy fail-closed tham chiếu param object bị xóa nhầm, gây Deny tạo Deployment. Hãy lập runbook:
+A fail-closed policy referencing a param object sees the param deleted by mistake, causing Deployment creation Denials. Write a runbook:
 
-1. Xác định Binding và ParamKind.
-2. Khôi phục param object từ GitOps/versioned backup nếu phù hợp.
-3. Tránh tắt toàn admission plugin.
-4. Kiểm tra lại positive/negative dry-run.
-5. Audit ai thay param và bổ sung RBAC/approval.
+1. Identify the Binding and `ParamKind`.
+2. Restore the param object from GitOps/versioned backups if appropriate.
+3. Avoid disabling all admission plugins.
+4. Re-verify positive/negative dry-runs.
+5. Audit who changed the param and tighten RBAC/approvals.
 
-### 16.18. Bài 18 — CEL list macro
+### 16.18. Exercise 18 — CEL List Macro
 
-Đánh giá:
+Evaluate:
 
 ```cel
 object.spec.containers.all(c, !c.image.endsWith(':latest'))
 ```
 
-Hãy nêu **bốn** con đường nó chưa bao phủ, chẳng hạn initContainers, implicit tag, digest/reference parsing và parent resources; đề xuất chiến lược policy image an toàn hơn.
+List **four** paths it misses, such as `initContainers`, implicit tags, digest/reference parsing, and parent resources; propose a safer image policy strategy.
 
-### 16.19. Bài 19 — CEL types
+### 16.19. Exercise 19 — CEL Types
 
-Vì sao biểu thức:
+Why is this expression:
 
 ```cel
 object.spec.replicas <= '3'
 ```
 
-không phù hợp? Vì sao không thể so sánh CPU quantity `'500m'` với `'1'` như hai chuỗi đơn giản? Nêu cách thử type checking trước rollout Deny.
+invalid? Why can you not compare CPU quantities `'500m'` and `'1'` as plain strings? Explain how to verify type checking before rolling out `Deny`.
 
-### 16.20. Bài 20 — Thực hành kind
+### 16.20. Exercise 20 — Kind Practice
 
-Theo §11, ghi:
+Following Section 11, document:
 
 1. Server version/API discovery.
-2. Namespace label và tên Policy/Binding.
-3. Hai YAML manifests thật của VAP/Binding.
-4. Output positive dry-run Deployment replicas=2.
-5. Output negative dry-run Deployment replicas=5.
-6. Evidence rằng hai Deployments không tồn tại sau dry-run.
-7. Cleanup Binding rồi Policy và namespace.
+2. Namespace label and Policy/Binding names.
+3. Two real YAML manifests for VAP/Binding.
+4. Output of positive dry-run Deployment `replicas=2`.
+5. Output of negative dry-run Deployment `replicas=5`.
+6. Evidence that neither Deployment exists after dry-run.
+7. Cleanup of Binding, then Policy, then namespace.
 
-**Không viết “đã chạy thành công” nếu bạn chỉ đọc bài mà chưa có cluster**. Phân biệt NotFound do dry-run với API Deny trong log.
+**Never report "ran successfully" if you only read the lesson without a cluster.** Distinguish `NotFound` after dry-run from API Deny in logs.
 
-### 16.21. Bài 21 — Lỗi khi Binding không match
+### 16.21. Exercise 21 — Debugging a Non-Matching Binding
 
-Policy đúng, Binding có label:
+The Policy is right, and the Binding targets:
 
 ```text
 workshop.example.com/replica-limit=enabled
 ```
 
-Nhưng namespace lại có:
+Yet the namespace has:
 
 ```text
 workshop.example.com/replica-limit=enforced
 ```
 
-Bạn mong request replicas=5 bị Deny nhưng được allow. Viết thứ tự lệnh **chỉ đọc** kiểm tra YAML, namespace labels, resource rules và policy status.
+You expected `replicas=5` to be Denied, but it was allowed. Write an ordered list of **read-only** commands inspecting YAML, namespace labels, resource rules, and policy status.
 
-### 16.22. Bài 22 — HPA bypass
+### 16.22. Exercise 22 — HPA Bypass
 
-Deployment được tạo với replicas=3; HPA muốn scale lên 12 qua /scale. Policy chỉ match `resources: ["deployments"]`.
+A Deployment is created with `replicas=3`; HPA scales it to 12 via `/scale`. The policy only matches `resources: ["deployments"]`.
 
-- Request HPA có chắc được evaluate không?
-- Nếu muốn kiểm soát /scale thì đối tượng schema là gì?
-- Nếu Deny HPA scale-up trong peak traffic, rủi ro SLO ra sao?
-- Cần test những clients/subresources nào?
+- Will HPA's request definitely be evaluated?
+- To govern `/scale`, what is the target object schema?
+- If Denying HPA scale-up during peak traffic, what is the SLO risk?
+- Which clients/subresources must be tested?
 
-### 16.23. Bài 23 — GitOps bị khóa bởi policy
+### 16.23. Exercise 23 — GitOps Locked Out by Policy
 
-GitOps muốn cập nhật image cho Deployment cũ thiếu nhãn owner; VAP mới bắt buộc nhãn cho **mọi UPDATE** và Deny.
+GitOps tries updating the image on an old Deployment lacking an `owner` label; a new VAP requires the label on **all UPDATEs** and Denies.
 
-Hãy đề xuất quy trình migration nhãn:
+Propose a label migration process:
 
-- Warn/Audit inventory.
-- Backfill/patch theo change plan trước enforce.
-- Test update image trong canary.
-- Break-glass có audit nếu rollout khẩn cấp.
-- Không tắt toàn bộ admission.
+- `Warn`/`Audit` inventory.
+- Backfill/patch per change plan prior to enforcement.
+- Test image updates in canary.
+- Audited break-glass for emergency rollouts.
+- Without disabling all admission.
 
-### 16.24. Bài 24 — Chọn webhook hay VAP
+### 16.24. Exercise 24 — Choosing Webhook vs. VAP
 
-Phân loại các use cases:
+Classify these use cases:
 
-1. Deployment phải có nhãn owner.
-2. Kiểm tra chữ ký image trên registry bên ngoài.
-3. Thêm nhãn tự động.
-4. Không cho Pod privileged.
-5. Kiểm tra tổng replicas của tất cả Deployments cùng namespace.
-6. Không cho replicas > 3 trên Deployment CREATE.
+1. Deployments must have an `owner` label.
+2. Verify image signatures against an external registry.
+3. Auto-add labels.
+4. Forbid privileged Pods.
+5. Enforce total replicas across all Deployments in the same namespace.
+6. Forbid `replicas > 3` on Deployment CREATE.
 
-Nêu cơ chế phù hợp nhất và **giới hạn dữ liệu/ngữ cảnh của CEL**.
+Identify the best-fit mechanism and **CEL's data/context limitations**.
 
-### 16.25. Bài 25 — Chính sách và tài nguyên cũ
+### 16.25. Exercise 25 — Policies and Old Resources
 
-Namespace đã có Deployment replicas=9. Team bật VAP chỉ match CREATE/UPDATE, max3.
+A namespace already holds a Deployment with `replicas=9`. A team enables a VAP matching CREATE/UPDATE with max 3.
 
-- Deployment cũ có bị Kubernetes tự scale xuống không?
-- Một status update có chắc match không?
-- Một update image có thể bị policy chặn không?
-- Làm sao migrate workload để tuân chính sách mà không làm gián đoạn?
+- Does Kubernetes automatically scale down the old Deployment?
+- Will a status update definitely match?
+- Can an image update be blocked by the policy?
+- How do you migrate the workload to compliance without disruption?
 
-### 16.26. Bài 26 — Audit data security
+### 16.26. Exercise 26 — Audit Data Security
 
-Một policy dùng `messageExpression` xuất toàn bộ namespace labels và image references. Error body được lưu trong CI log công khai nội bộ.
+A policy uses `messageExpression` printing all namespace labels and image references. Error bodies are saved in internally public CI logs.
 
-Hãy xác định rủi ro lộ dữ liệu, nguyên tắc log tối thiểu, cách redact/giới hạn message và quyền truy cập audit sink.
+Identify data exposure risks, minimal-logging principles, how to redact/constrain messages, and audit sink access controls.
 
-### 16.27. Bài 27 — Policy overlap
+### 16.27. Exercise 27 — Policy Overlap
 
-Một Policy có hai Bindings:
+One Policy has two Bindings:
 
 ```text
 Binding A: environment=staging, Warn
 Binding B: environment in (staging,production), Deny
 ```
 
-Đối với namespace staging, những gì có thể xảy ra? Vì sao rollout “chỉ Warn ở staging” đã thất bại về mặt thiết kế phạm vi? Hãy sửa selector/scope để không chồng lấp.
+What happens in the `staging` namespace? Why did "Warn only in staging" fail at scope design? Fix the selectors/scopes so they do not overlap.
 
-### 16.28. Bài 28 — Multiple CEL validations
+### 16.28. Exercise 28 — Multiple CEL Validations
 
-Policy yêu cầu:
+A policy requires:
 
 ```text
-metadata.name <= 50 ký tự
+metadata.name <= 50 characters
 spec.replicas <= 3
-metadata.labels.owner phải tồn tại
+metadata.labels.owner must exist
 ```
 
-Hãy viết ba validations riêng với messages rõ ràng. Một validation false có làm các validations khác tự bị bỏ qua theo quy tắc `if/else` không?
+Write three separate validations with clear messages. Does one validation returning `false` skip the remaining validations like `if/else`?
 
-### 16.29. Bài 29 — CEL performance
+### 16.29. Exercise 29 — CEL Performance
 
-Một expression duyệt list containers lồng nhiều lần, thêm regex phức tạp, và match mọi CREATE/UPDATE ở tất cả namespaces. Đề xuất cách giảm blast radius và evaluation cost, cùng kế hoạch stress test ở staging theo kích thước object lớn.
+An expression iterates over container lists with nested loops, adds complex regexes, and matches every CREATE/UPDATE across all namespaces. Propose ways to shrink blast radius and evaluation cost, plus a staging stress-test plan with large objects.
 
-### 16.30. Bài 30 — Go/No-go trước production
+### 16.30. Exercise 30 — Pre-Production Go/No-Go
 
-Bạn nhận change:
+You receive a change request:
 
 ```text
 API server v1.30+
-VAP Policy và Binding đã tạo ở staging
-Binding production scope: mọi namespaces
+VAP Policy and Binding created in staging
+Production Binding scope: all namespaces
 Action: Deny
 failurePolicy: Fail
-Expression: kiểm tra field chưa guard null
-HPA /scale path: chưa test
-Rollback: chưa có
-Audit dashboard: chưa cấu hình
+Expression: checks field without null guard
+HPA /scale path: untested
+Rollback: none documented
+Audit dashboard: unconfigured
 ```
 
-Quyết định Go/No-go? Nêu tối thiểu **năm blocker**, owner cần tham gia và cách chuẩn bị để thay đổi có thể chấp nhận.
+Go or No-Go? List at least **five blockers**, required owners, and steps to make the change acceptable.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-**Sai:** “ValidatingAdmissionPolicy là một webhook server do người dùng phải tự host.”  
-**Đúng:** VAP là Kubernetes-native CEL admission mechanism; không cần triển khai validating webhook endpoint riêng để thực thi expressions hỗ trợ.
+**Wrong:** "ValidatingAdmissionPolicy is a webhook server users must self-host."  
+**Right:** VAP is a Kubernetes-native CEL admission mechanism; no separate validating webhook endpoint is needed for supported expressions.
 
-**Sai:** “Có Policy object là tất cả requests đã bị enforce.”  
-**Đúng:** Phải có Binding phù hợp, match resources/conditions, action và plugin đang thực thi.
+**Wrong:** "Once a Policy object exists, all requests are enforced."  
+**Right:** You need a matching Binding, matching resources/conditions, active actions, and an active plugin.
 
-**Sai:** “Binding là resource trong namespace của workload.”  
-**Đúng:** Policy và Binding đều **cluster-scoped**; scope áp dụng có thể hạn chế bằng selectors/rules.
+**Wrong:** "A Binding lives inside the workload's namespace."  
+**Right:** Both Policy and Binding are **cluster-scoped**; target scope is restricted via selectors/rules.
 
-**Sai:** “Policy chỉ match namespace được gắn label thì người dùng không thể bypass.”  
-**Đúng:** Nếu họ có quyền sửa Namespace label, scope có thể bị thay đổi; cần bảo vệ quyền quản lý metadata.
+**Wrong:** "If a Policy matches only labeled namespaces, users cannot bypass it."  
+**Right:** If they can edit Namespace labels, scope can be altered; protect metadata-management permissions.
 
-**Sai:** “objectSelector bảo đảm mọi Deployment đều phải có nhãn owner.”  
-**Đúng:** Nếu objectSelector dùng chính nhãn owner, object không có nhãn sẽ có thể không match; cần phân biệt scope với validation.
+**Wrong:** "`objectSelector` ensures every Deployment has an `owner` label."  
+**Right:** If `objectSelector` filters on the `owner` label itself, objects missing the label do not match; separate scope from validation.
 
-**Sai:** “CEL VAP có thể tự bổ sung label hoặc tăng giới hạn replicas.”  
-**Đúng:** VAP validate, không mutate; dùng cơ chế mutation/reconciliation khác.
+**Wrong:** "CEL VAP can automatically add labels or raise replica caps."  
+**Right:** VAP validates, never mutates; use other mutation/reconciliation mechanisms.
 
-**Sai:** “CEL có thể gọi URL hoặc Kubernetes API để tự tra dữ liệu.”  
-**Đúng:** Chỉ có admission context/parameter/authorizer helpers được hỗ trợ; không có arbitrary external I/O trong expression.
+**Wrong:** "CEL can call URLs or query the Kubernetes API arbitrarily."  
+**Right:** Only provided admission context/parameters/authorizer helpers are available; no arbitrary external I/O inside expressions.
 
-**Sai:** “Biểu thức CRD `self.spec.foo` có thể copy thẳng sang VAP.”  
-**Đúng:** VAP dùng `object`, `oldObject`, `request`, `params`… theo ngữ cảnh.
+**Wrong:** "CRD expressions like `self.spec.foo` can be copied directly into VAP."  
+**Right:** VAP uses `object`, `oldObject`, `request`, `params`, etc., in admission context.
 
-**Sai:** “¬has(field) là cú pháp CEL.”  
-**Đúng:** CEL thường dùng `!has(field)`; guard field/key trước khi truy cập để tránh evaluation errors.
+**Wrong:** "`¬has(field)` is valid CEL syntax."  
+**Right:** CEL uses `!has(field)`; guard fields/keys before access to avoid evaluation errors.
 
-**Sai:** “Một expression false là lỗi evaluator.”  
-**Đúng:** False là validation failure hợp lệ; evaluation error là trường hợp khác.
+**Wrong:** "A false expression is an evaluator error."  
+**Right:** `false` is a valid validation failure; an evaluation error is a separate case.
 
-**Sai:** “failurePolicy Ignore vô hiệu hóa mọi violations.”  
-**Đúng:** Nó liên quan lỗi đánh giá; validation false có thể vẫn bị Deny.
+**Wrong:** "`failurePolicy: Ignore` disables all violations."  
+**Right:** It relates to evaluation errors; `false` validations can still be Denied.
 
-**Sai:** “failurePolicy Fail luôn tốt nhất, không cần test.”  
-**Đúng:** Fail-closed có thể chặn nhiều API requests nếu expression lỗi; cần test/rollback/observability.
+**Wrong:** "`failurePolicy: Fail` is always best without testing."  
+**Right:** Fail-closed can block many API requests if an expression errors; test, prepare rollback, and add observability.
 
-**Sai:** “Warn và Deny phải được bật cùng lúc.”  
-**Đúng:** Cần tuân các quy tắc kết hợp của `validationActions`; với API v1, không cấu hình Deny+Warn cùng một Binding.
+**Wrong:** "`Warn` and `Deny` must be enabled simultaneously."  
+**Right:** Follow `validationActions` combination rules; in v1 API, do not configure `Deny`+`Warn` on the same Binding.
 
-**Sai:** “Audit tạo Kubernetes Event để xem bằng `kubectl get events`.”  
-**Đúng:** Audit hoạt động qua audit record annotations/pipeline của API server khi được cấu hình.
+**Wrong:** "`Audit` creates Kubernetes Events viewable with `kubectl get events`."  
+**Right:** Audit works via API server audit record annotations/pipelines when configured.
 
-**Sai:** “Một lần `kubectl apply --dry-run=server` thành công chứng minh policy bảo vệ toàn cluster.”  
-**Đúng:** Dry-run thành công chỉ chứng minh request đó được chấp nhận; cần negative case match đúng scope và kiểm plugin.
+**Wrong:** "One passing `kubectl apply --dry-run=server` proves the policy protects the whole cluster."  
+**Right:** Passing dry-run only proves that request was accepted; test negative cases matching exact scope and verify the plugin.
 
-**Sai:** “NotFound sau dry-run chứng minh request vi phạm bị Deny.”  
-**Đúng:** Cả allow và deny dry-run đều không persist; phải xem HTTP response/exit code/message.
+**Wrong:** "`NotFound` after dry-run proves the violating request was Denied."  
+**Right:** Neither allowed nor denied dry-runs persist anything; inspect the HTTP response/exit code/message.
 
-**Sai:** “kubectl client v1.30 là đủ dùng API VAP stable.”  
-**Đúng:** Phải xác minh Kubernetes **server** và các resource APIs/plugins.
+**Wrong:** "`kubectl` client v1.30 is enough to use the stable VAP API."  
+**Right:** Verify the Kubernetes **server** and served resource APIs/plugins.
 
-**Sai:** “Kubernetes v1.26 alpha YAML sẽ hoạt động trên mọi v1.30+ cluster.”  
-**Đúng:** API/gates/semantics đã thay theo giai đoạn; dùng schema v1 và migration rõ ràng.
+**Wrong:** "Kubernetes v1.26 alpha YAML works on every v1.30+ cluster."  
+**Right:** APIs/gates/semantics evolved across releases; use v1 schemas and explicit migrations.
 
-**Sai:** “matchPolicy Equivalent có nghĩa policy Deployment match Pods/Jobs.”  
-**Đúng:** Equivalent liên quan API versions của cùng resource trong điều kiện hỗ trợ, không chuyển loại đối tượng.
+**Wrong:** "`matchPolicy: Equivalent` means a Deployment policy matches Pods/Jobs."  
+**Right:** `Equivalent` applies to API versions of the same resource where supported, not across different resource kinds.
 
-**Sai:** “Rule resources deployments cũng match deployments/scale.”  
-**Đúng:** Subresource phải được xem xét/khai báo riêng; HPA có thể đi qua scale path.
+**Wrong:** "A `resources: [deployments]` rule also matches `deployments/scale`."  
+**Right:** Subresources must be considered/declared explicitly; HPA may use the scale path.
 
-**Sai:** “Nếu Policy chặn Deployment CREATE, mọi image sau đó đều an toàn.”  
-**Đúng:** Pod trực tiếp/Job/StatefulSet và đường admission khác không tự được bao phủ bởi rule Deployment-only.
+**Wrong:** "If a Policy blocks Deployment CREATE, all running images are safe."  
+**Right:** Direct Pods/Jobs/StatefulSets and other admission paths are not covered by a Deployment-only rule.
 
-**Sai:** “VAP mới sẽ sửa/scale xuống các objects cũ vi phạm.”  
-**Đúng:** Admission không tự chạy reconciliation trên dữ liệu đã lưu.
+**Wrong:** "A new VAP automatically scales down or fixes old violating objects."  
+**Right:** Admission does not reconcile previously stored data.
 
-**Sai:** “Mọi CEL type errors sẽ hiện rõ ngay khi `kubectl apply` Policy.”  
-**Đúng:** Cần xem API response/status warnings và positive/negative requests thật; object tồn tại không chứng minh logic đúng.
+**Wrong:** "All CEL type errors appear immediately on `kubectl apply` of the Policy."  
+**Right:** Check API responses/status warnings and real positive/negative requests; object existence alone does not prove valid logic.
 
-**Sai:** “Tham số policy ai cũng có thể sửa mà vẫn là guardrail.”  
-**Đúng:** Quyền sửa ParamKind resources là một phần trust boundary; tách khỏi quyền deploy.
+**Wrong:** "Anyone can edit policy parameters and it still acts as a guardrail."  
+**Right:** Permission to edit `ParamKind` resources sits inside the trust boundary; separate it from deploy rights.
 
-**Sai:** “Khi lỗi Deny nên xóa tất cả ValidatingAdmissionPolicies.”  
-**Đúng:** Xác định Binding/Policy đang chặn, rollback phạm vi nhỏ nhất theo change plan, không phá admission cho toàn cluster.
+**Wrong:** "On a Deny error, delete all ValidatingAdmissionPolicies."  
+**Right:** Identify the blocking Binding/Policy and perform the smallest scoped rollback per change plan without stripping cluster admission.
 
-**Sai:** “Deny càng nhiều requests càng chứng minh bảo mật tốt.”  
-**Đúng:** False positives có thể khóa HPA/rollout/incident recovery; đánh giá **độ chính xác và availability**.
+**Wrong:** "Denying more requests proves better security."  
+**Right:** False positives can lock out HPA/rollouts/incident recovery; measure **accuracy and availability**.
 
-**Sai:** “Policy CEL đơn giản có thể thay PSA, RBAC, NetworkPolicy, ResourceQuota và image signature verification.”  
-**Đúng:** Mỗi công cụ có lớp và threat model riêng; VAP chỉ xử lý validation trong ngữ cảnh admission.
+**Wrong:** "A simple CEL policy replaces PSA, RBAC, NetworkPolicy, ResourceQuota, and image signature verification."  
+**Right:** Each tool serves its own layer and threat model; VAP handles validation within admission context only.
 
-## 18. Checklist nghiệm thu policy theo nguyên tắc trạng thái mong muốn
+## 18. Desired-State Policy Acceptance Checklist
 
-### 18.1. Bảng kiểm quan trọng
+### 18.1. Key Verification Table
 
-| Hạng mục | Câu hỏi phải trả lời | Bằng chứng |
+| Criterion | Question to Answer | Evidence |
 |---|---|---|
-| API server version | Có hỗ trợ `admissionregistration.k8s.io/v1` không? | `kubectl version` và discovery |
-| Admission plugin | Request thử vi phạm có được VAP evaluate? | Negative server dry-run |
-| Ownership | Ai quản lý Policy/Binding và rollback? | Repo/GitOps/change record |
-| Resource rules | Đúng group/version/operations/subresources? | Policy spec, request matrix |
-| Policy scope | Đúng namespace/resources? | Binding matchResources + labels |
-| Selector trust | User có thể sửa label để bypass không? | RBAC/admission review |
-| CEL type | Boolean hợp lệ, guard null/missing fields? | Type status, tests |
-| CEL cost | Biểu thức đủ đơn giản/được thử với object lớn? | Load/cost review |
-| Old object | CREATE/UPDATE có xử lý oldObject đúng? | Dry-run CREATE + staging UPDATE |
-| Failure policy | Fail/Ignore có rationale và error test? | Change plan + matrix |
-| Actions | Warn/Audit thử trước, Deny theo phase? | Binding spec và audit |
-| Parameters | ParamRef và quyền sửa params được quản lý? | CRD/param RBAC/version |
-| HPA/Scale | Subresource đã được phân tích? | Controller request path/canary |
-| Controllers | GitOps/operator paths không bị chặn ngoài ý định? | Staging reconciliation |
-| Message | Không lộ Secret/sensitive data? | Message/log review |
-| Audit | Có log sink, retention và dashboard? | Audit pipeline test |
-| Rollout | Có canary và rollback? | Approvals, runbook |
-| SLO | Admission latency/denial và app availability đạt? | Telemetry |
-| Cleanup | Xóa đúng Binding rồi Policy khi rút policy? | Object inventory |
+| API server version | Does it support `admissionregistration.k8s.io/v1`? | `kubectl version` and discovery |
+| Admission plugin | Are violating test requests evaluated by VAP? | Negative server dry-run |
+| Ownership | Who manages Policy/Binding and rollback? | Repo/GitOps/change record |
+| Resource rules | Exact group/version/operations/subresources? | Policy spec, request matrix |
+| Policy scope | Exact namespaces/resources? | Binding `matchResources` + labels |
+| Selector trust | Can users edit labels to bypass? | RBAC/admission review |
+| CEL type | Valid boolean, guards null/missing fields? | Type status, tests |
+| CEL cost | Simple enough/tested against large objects? | Load/cost review |
+| Old object | Do CREATE/UPDATE handle `oldObject` properly? | Dry-run CREATE + staging UPDATE |
+| Failure policy | Rationale for `Fail`/`Ignore` and error tests? | Change plan + matrix |
+| Actions | `Warn`/`Audit` tested first, `Deny` phased? | Binding spec and audit |
+| Parameters | `paramRef` and param edit rights governed? | CRD/param RBAC/version |
+| HPA/Scale | Subresources analyzed? | Controller request paths/canary |
+| Controllers | GitOps/operator paths not unintentionally blocked? | Staging reconciliation |
+| Message | No Secret/sensitive data leaked? | Message/log review |
+| Audit | Log sink, retention, and dashboard ready? | Audit pipeline test |
+| Rollout | Canary and rollback ready? | Approvals, runbook |
+| SLO | Admission latency/denials and app availability met? | Telemetry |
+| Cleanup | Delete Binding before Policy when retiring? | Object inventory |
 
-### 18.2. Các câu hỏi Go/No-go
+### 18.2. Go/No-Go Questions
 
-**Go** khi:
+**Go** when:
 
-1. API v1 và plugin đã được xác minh bằng negative test.
-2. Policy expression type-safe và scope đúng requests.
-3. Binding không có selector có thể tự bypass.
-4. Warn/Audit đã cho thấy false-positive rate chấp nhận được.
-5. HPA, GitOps và controllers có liên quan đã được canary.
-6. Monitoring và audit đủ phân biệt lỗi RBAC/admission/CEL.
-7. Người trực có quyền rollback theo quy trình và không cần tắt toàn admission.
-8. Policy/Binding được quản lý bằng source control/IaC.
+1. API v1 and plugin are verified with a negative test.
+2. Policy expressions are type-safe and scope matches target requests.
+3. Bindings lack self-bypassable selectors.
+4. `Warn`/`Audit` showed acceptable false-positive rates.
+5. HPA, GitOps, and related controllers passed canary.
+6. Monitoring and auditing clearly distinguish RBAC/admission/CEL errors.
+7. On-call staff hold procedural rollback rights without disabling all admission.
+8. Policy/Binding are managed via source control/IaC.
 
-**No-go** khi:
+**No-go** when:
 
-- Chỉ biết `kubectl` client version, chưa rõ API server.
-- VAP object tồn tại nhưng negative test không bị Deny đúng nguyên nhân.
-- Binding áp mọi namespace không có kế hoạch giới hạn.
-- Expression truy cập field nullable mà chưa guard.
-- User có thể tự thay selector/param để thoát security requirement.
-- Policy áp /scale mà chưa test ảnh hưởng HPA khi tăng tải.
-- Fail/Deny có thể khóa emergency deploy nhưng chưa có rollback.
-- Không có logs/audit để biết policy nào chặn request.
+- Only `kubectl` client version is known, server version unknown.
+- VAP object exists, yet negative test is not Denied for the right reason.
+- Binding applies to all namespaces with no scoping plan.
+- Expressions access nullable fields without guards.
+- Users can alter selectors/params themselves to escape security requirements.
+- Policy hits `/scale` without testing HPA impact under load.
+- `Fail`/`Deny` could lock out emergency deploys with no rollback plan.
+- No logs/audit exist to tell which policy blocked a request.
 
-### 18.3. Mẫu báo cáo triển khai nội bộ
+### 18.3. Internal Deployment Report Template
 
-Một báo cáo có thể dùng:
+Sample report structure:
 
 ```text
 Policy name:
@@ -2970,35 +2970,35 @@ Rollback steps and owner:
 Outstanding risks and exemptions:
 ```
 
-Không chép raw Secret data hoặc private object payload vào báo cáo. Với policies cluster-scoped, luôn ghi rõ **phạm vi thực tế đã được thử**, không suy từ tiêu đề policy.
+Never copy raw Secret data or private object payloads into reports. For cluster-scoped policies, always record the **actual tested scope** rather than extrapolating from the policy title.
 
-### 18.4. Bảng nhớ nhanh
+### 18.4. Quick Reference Table
 
-| Bạn muốn… | Hãy bắt đầu ở… | Tránh nhầm… |
+| If You Want To… | Start With… | Avoid Confusing… |
 |---|---|---|
-| Chặn Deployment thiếu nhãn | VAP validations CEL | Không dùng objectSelector của chính nhãn bắt buộc |
-| Chọn team namespaces | Binding matchResources.namespaceSelector | Bảo vệ quyền sửa namespace labels |
-| Chỉ kiểm CREATE | resourceRules và/hoặc matchConditions | False matchCondition là skip |
-| So sánh UPDATE | oldObject + null guard | oldObject không có trên CREATE |
-| Giới hạn /scale | Rule subresource + Scale object schema | Deployment main resource không bao phủ |
-| Chạy warn-only | Binding validationActions Warn | Không được gọi là enforce |
-| Ghi audit | Action Audit + audit pipeline | Không phải Kubernetes Event |
-| Lỗi CEL khi field thiếu | has/null guard + test | Đừng chọn Ignore để né lỗi |
-| Giới hạn thay theo team | paramKind/paramRef khi có schema/owner | Params là tài nguyên được bảo vệ |
-| Thử không tạo workload | server-side dry-run positive và negative | NotFound không chứng minh Deny |
-| Gỡ policy an toàn | Xác định rồi gỡ Binding trước | Không delete all VAPs |
-| Triển khai production | Warn/Audit → canary Deny → gradual | Không enforce toàn cluster ngay |
+| Block Deployments missing a label | VAP CEL validations | Do not use `objectSelector` on the required label itself |
+| Select team namespaces | Binding `matchResources.namespaceSelector` | Protect permissions to edit namespace labels |
+| Check CREATE only | `resourceRules` and/or `matchConditions` | A false `matchCondition` skips the policy |
+| Compare on UPDATE | `oldObject` + null guard | `oldObject` is absent on CREATE |
+| Cap `/scale` | Subresource rule + `Scale` object schema | Main Deployment resource does not cover `/scale` |
+| Run warn-only | Binding `validationActions: [Warn]` | Do not call this enforcement |
+| Record audit | `Audit` action + audit pipeline | Not a Kubernetes Event |
+| Fix CEL error on missing fields | `has`/null guards + tests | Never switch to `Ignore` to hide errors |
+| Vary limits per team | `paramKind`/`paramRef` with schema/owner | Params are protected resources |
+| Test without creating workloads | Positive and negative server-side dry-run | `NotFound` does not prove Deny |
+| Remove policy safely | Identify and delete Binding first | Never delete all VAPs |
+| Production rollout | `Warn`/`Audit` → canary `Deny` → gradual | Never enforce cluster-wide immediately |
 
-## 19. Tổng kết
+## 19. Summary
 
-**ValidatingAdmissionPolicy** cung cấp cách khai báo những quy tắc kiểm tra Kubernetes API objects bằng **CEL**, không cần một validating webhook server riêng cho những điều kiện nằm trong ngữ cảnh được hỗ trợ. Policy chứa `matchConstraints`, `validations`, `matchConditions`, `variables` và các lựa chọn tham số; **ValidatingAdmissionPolicyBinding** chọn policy, phạm vi `matchResources` và hành động `Deny`, `Warn` hoặc `Audit`. Cả hai đều là **đối tượng cluster-scoped** và phải được quản lý với RBAC, change review và rollback phù hợp.
+**ValidatingAdmissionPolicy** provides a declarative way to validate Kubernetes API objects using **CEL**, eliminating the need for a separate validating webhook server for conditions expressible in the supported context. A Policy contains `matchConstraints`, `validations`, `matchConditions`, `variables`, and optional parameter settings; **`ValidatingAdmissionPolicyBinding`** selects the policy, `matchResources` scope, and `Deny`, `Warn`, or `Audit` actions. Both are **cluster-scoped objects** and must be governed with RBAC, change review, and rollbacks.
 
-**Điều kiện phiên bản là yêu cầu bắt buộc trước khi thực hành:** VAP trải qua **alpha ở Kubernetes v1.26**, **beta ở v1.28** và **stable ở v1.30**. Manifest API `admissionregistration.k8s.io/v1` cần API server có hỗ trợ, plugin thực thi và quyền thích hợp. `kubectl api-resources` chứng minh loại resource tồn tại; cặp **positive/negative server-side dry-run** trên Policy+Binding được tạo trong cluster lab mới chứng minh request cụ thể được evaluate như kỳ vọng.
+**Version prerequisites are mandatory before hands-on practice:** VAP progressed through **alpha in Kubernetes v1.26**, **beta in v1.28**, and **stable in v1.30**. `admissionregistration.k8s.io/v1` manifests require a supporting API server, active plugin, and appropriate permissions. `kubectl api-resources` confirms resource types exist; a **positive/negative server-side dry-run** pair against a Policy+Binding created in a lab cluster proves specific requests evaluate as expected.
 
-**CEL trả boolean trong validation**, và phải phân biệt biểu thức trả false với lỗi đánh giá. `failurePolicy: Fail/Ignore` ảnh hưởng lỗi evaluator, còn `validationActions` xác định hành động đối với policy failures. Các biến `object`, `oldObject`, `request`, `namespaceObject` và `params` có phạm vi/kiểu khác nhau; cần guard missing fields, kiểm tra CREATE/UPDATE, cost và type checking. Matching phải tính **giao của Policy rules và Binding selectors**, cùng subresources như `deployments/scale` khi chính sách liên quan HPA. Policy trên Deployment không tự bảo vệ Pod/Job hay toàn bộ các đường scale.
+**CEL returns booleans in validations**, and expressions returning `false` must be distinguished from evaluation errors. `failurePolicy: Fail/Ignore` governs evaluator errors, whereas `validationActions` dictates actions on policy violations. Variables `object`, `oldObject`, `request`, `namespaceObject`, and `params` vary in availability and type; guard missing fields, verify CREATE/UPDATE, manage cost, and verify type checking. Matching takes the **intersection of Policy rules and Binding selectors**, plus subresources like `deployments/scale` when policies involve HPA. A Deployment policy does not automatically cover Pods, Jobs, or all scale paths.
 
-Lab kind minh họa cách tạo một policy **giới hạn Deployment ≤ 3 replicas chỉ trong namespace có nhãn riêng**, rồi thử một Deployment hợp lệ và một Deployment bị Deny **bằng server-side dry-run**, không tạo workload vi phạm. Cleanup đúng là **xác minh owner và xóa Binding trước Policy**, sau đó mới xóa namespace/cluster kind nếu thật sự disposable.
+The kind lab demonstrated creating a policy **capping Deployments at <= 3 replicas only in a uniquely labeled namespace**, then testing both a valid Deployment and a Denied Deployment **using server-side dry-run**, without persisting violating workloads. Proper cleanup verifies ownership and **deletes the Binding before the Policy**, then removes the namespace/kind cluster if truly disposable.
 
-Trong production, hãy **chọn đúng cơ chế cho đúng lớp kiểm soát**, triển khai Warn/Audit ở phạm vi nhỏ trước, test controllers và edge cases, sau đó chuyển Deny có owner, audit và rollback. Admission là một hàng rào cho **những API requests được match**, không thay RBAC, PSA, ResourceQuota, image supply-chain security hoặc reconciliation.
+In production, **pick the right mechanism for each control layer**, roll out `Warn`/`Audit` in a narrow scope first, test controllers and edge cases, then promote to `Deny` with owners, auditing, and rollback. Admission is a checkpoint for **matched API requests**, not a replacement for RBAC, PSA, ResourceQuota, image supply-chain security, or reconciliation.
 
-**Kết luận:** VAP hiệu quả khi một chính sách CEL **đúng kiểu dữ liệu, đúng phiên bản API, đúng phạm vi Binding và được kiểm chứng bằng request thật**. Đó là cách thiết lập kiểm soát admission chặt chẽ mà vẫn bảo vệ khả năng triển khai, autoscaling, khắc phục sự cố và vận hành Kubernetes an toàn.
+**Conclusion:** VAP succeeds when a CEL policy is **type-safe, API-version accurate, properly Binding-scoped, and verified with real requests**. That establishes tight admission controls while safeguarding Kubernetes deployments, autoscaling, incident recovery, and safe operations.

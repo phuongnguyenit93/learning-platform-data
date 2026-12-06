@@ -1,28 +1,28 @@
-# Giới hạn biểu thức ở logic điều phối dễ kiểm tra
+# Keeping Expressions Limited to Testable Orchestration Logic
 
-Trong module **SPRING_WEB_FLOW**, biểu thức giúp flow đọc dữ liệu trong scope, gọi action, gán kết quả và chọn nhánh tiếp theo. Chúng làm cho định nghĩa flow ngắn gọn, nhưng nếu nhồi nhiều quy tắc nghiệp vụ vào một biểu thức EL, flow sẽ khó đọc, khó kiểm thử và khó phục hồi khi có lỗi. Nguyên tắc của bài này là giữ biểu thức ở mức điều phối: đọc một giá trị, gọi một thao tác có tên rõ ràng hoặc kiểm tra một điều kiện đơn giản; đặt quy tắc nghiệp vụ trong service Java có thể kiểm thử độc lập.
+In the **SPRING_WEB_FLOW** module, expressions let flows read scope data, invoke actions, assign results, and pick the next branch. They keep flow definitions concise, yet cramming complex business rules into a single EL expression makes a flow hard to read, hard to test, and hard to recover on failure. The principle of this article is keeping expressions at the orchestration level: reading a value, calling a clearly named operation, or checking a simple condition; and placing business rules in Java services that can be tested independently.
 
-## 1. Biểu thức có vai trò gì trong Spring Web Flow?
+## 1. What Role Do Expressions Play in Spring Web Flow?
 
-Spring Web Flow dùng expression language (EL) để kết nối flow definition với dữ liệu và bean của ứng dụng. Tùy phiên bản và cấu hình `FlowBuilderServices`, ứng dụng có thể sử dụng dialect EL tương ứng. Vì vậy, cần dùng cú pháp phù hợp với expression parser đã cấu hình và tránh trộn các tính năng chỉ có ở một dialect khi dự án chưa bật dialect đó.
+Spring Web Flow uses an expression language (EL) to connect flow definitions with application data and beans. Depending on the version and `FlowBuilderServices` configuration, an application uses the corresponding EL dialect. Accordingly, use syntax matching the configured expression parser and avoid mixing features exclusive to one dialect unless enabled.
 
-Biểu thức thường xuất hiện ở một số vị trí:
+Expressions commonly appear in a few places:
 
-| Vị trí | Vai trò của biểu thức | Ví dụ |
+| Location | Role of the Expression | Example |
 |---|---|---|
-| `<evaluate>` | Gọi action hoặc service, lấy kết quả | `bookingAction.load` |
-| Thuộc tính `result` của `<evaluate>` | Lưu kết quả vào scope | `flowScope.booking` |
-| `<set>` | Gán một giá trị vào scope | `flowScope.source` |
-| `<if>` trong `decision-state` | Kiểm tra điều kiện để chọn state | `flowScope.manualReviewRequired` |
-| Thuộc tính như `model` của `view-state` | Chỉ định dữ liệu gắn với view | `booking` |
+| `<evaluate>` | Invokes an action or service, captures result | `bookingAction.load` |
+| `result` attribute of `<evaluate>` | Stores result in scope | `flowScope.booking` |
+| `<set>` | Assigns a value into scope | `flowScope.source` |
+| `<if>` inside `decision-state` | Checks condition to select a state | `flowScope.manualReviewRequired` |
+| Attributes like `model` on `view-state` | Specifies data bound to the view | `booking` |
 
-Các biểu thức này giúp mô tả dữ liệu đi qua flow. Chúng không nên trở thành nơi triển khai một quy trình nghiệp vụ nhiều bước, tính toán phức tạp hoặc truy cập hạ tầng trực tiếp.
+These expressions describe how data moves through the flow. They should not become the place where multi-step business workflows, complex calculations, or direct infrastructure access are implemented.
 
-## 2. Ranh giới giữa điều phối và nghiệp vụ
+## 2. The Boundary Between Orchestration and Business Logic
 
-Một flow nên trả lời những câu hỏi như: bước nào chạy trước, kết quả nào dẫn tới state nào, dữ liệu nào cần tồn tại qua các bước và khi nào hiển thị view. Service Java nên trả lời những câu hỏi như: booking có được duyệt không, giá cuối cùng là bao nhiêu, người dùng có quyền thực hiện thao tác không và dữ liệu có thể được cập nhật trong transaction hiện tại không.
+A flow should answer questions like: which step runs first, which outcome leads to which state, which data needs to survive across steps, and when to display a view. Java services should answer questions like: is the booking approved, what is the final price, is the user authorized to perform the operation, and can the data be updated in the current transaction.
 
-Ví dụ, điều kiện sau dễ đọc và dễ kiểm tra:
+For example, the following condition is easy to read and verify:
 
 ```xml
 <decision-state id="routeBooking">
@@ -32,7 +32,7 @@ Ví dụ, điều kiện sau dễ đọc và dễ kiểm tra:
 </decision-state>
 ```
 
-Flow chỉ đọc một kết quả boolean đã được tính trước. Cách viết sau có thể chạy được với một expression parser phù hợp, nhưng làm flow gánh trách nhiệm nghiệp vụ:
+The flow merely reads a precomputed boolean result. The next snippet might run under a suitable expression parser, yet forces the flow to carry business policy responsibility:
 
 ```xml
 <decision-state id="routeBooking">
@@ -44,18 +44,18 @@ Flow chỉ đọc một kết quả boolean đã được tính trước. Cách 
 </decision-state>
 ```
 
-Điều kiện dài có nhiều nhánh dữ liệu, gọi bean và chứa quy tắc chính sách. Khi chính sách thay đổi, người phát triển phải đọc EL trong XML và khó viết unit test tập trung cho từng trường hợp. Hãy chuyển quy tắc đó vào một service, để flow chỉ sử dụng kết quả.
+Long conditions traverse multiple data paths, call beans, and embed policy thresholds. Whenever policy changes, developers have to read EL inside XML and struggle to write focused unit tests per edge case. Move that rule into a service so the flow only consumes the outcome.
 
-Một cách phân chia trách nhiệm hữu ích:
+A helpful separation of responsibilities:
 
-- **Flow definition:** mô tả thứ tự state, event, transition, subflow và scope cần giữ.
-- **Expression:** đọc hoặc ghi một giá trị, gọi một phương thức có tên rõ ràng, chuyển kết quả vào scope hoặc kiểm tra một điều kiện đơn giản.
-- **Service nghiệp vụ:** kiểm tra quy tắc miền, quyền, trạng thái, tính toán và phối hợp thao tác dữ liệu.
-- **Repository hoặc client hạ tầng:** truy cập database và hệ thống bên ngoài thông qua service.
+- **Flow definition:** describes state order, events, transitions, subflows, and scopes to retain.
+- **Expressions:** read or write a value, invoke a clearly named method, store results in scope, or check a simple condition.
+- **Business services:** enforce domain rules, authorization, state invariants, calculations, and data-operation coordination.
+- **Repositories or infrastructure clients:** access databases and external systems through services.
 
-## 3. Gọi service một lần, lưu kết quả rồi điều phối
+## 3. Call the Service Once, Store the Result, Then Route
 
-Giả sử booking cần được phân loại để chuyển tới bước xác nhận hoặc duyệt thủ công. Tạo một service chứa chính sách:
+Suppose bookings must be classified to route either to confirmation or manual review. Create a service holding the policy:
 
 ```java
 import java.math.BigDecimal;
@@ -76,7 +76,7 @@ public class BookingRoutingService {
 }
 ```
 
-Flow gọi service trong một `action-state`, lưu kết quả vào `flowScope`, rồi dùng `decision-state` để chọn nhánh:
+The flow invokes the service in an `action-state`, saves the result in `flowScope`, and uses a `decision-state` to branch:
 
 ```xml
 <action-state id="classifyBooking">
@@ -95,15 +95,15 @@ Flow gọi service trong một `action-state`, lưu kết quả vào `flowScope`
 <view-state id="confirmBooking" view="booking/confirm" />
 ```
 
-Trong ví dụ, EL chỉ gọi một phương thức có tên thể hiện ý định và lưu kết quả boolean. `decision-state` không phải tự tính lại chính sách; nó chỉ định tuyến theo kết quả. Service có thể được unit test với booking giá trị cao, khách hàng rủi ro cao, trường hợp thông thường và dữ liệu không hợp lệ mà không cần khởi chạy flow.
+In this example, EL only invokes a clearly named method and stores a boolean result. `decision-state` does not recompute policy; it simply routes on the result. The service can be unit tested with high-value bookings, high-risk customers, normal cases, and invalid inputs without starting a flow.
 
-Nếu phương thức cần phối hợp nhiều thao tác hoặc có nhiều nhánh lỗi, hãy đặt nó trong một action class rồi gọi action từ `<evaluate>`. Flow vẫn nhận kết quả qua event và scope. Không viết một chuỗi gọi service nối tiếp, phép tính lồng nhau và toán tử ba ngôi trong cùng một thuộc tính `expression`.
+If a method needs to coordinate multiple steps or has several error outcomes, place it inside an action class and invoke the action from `<evaluate>`. The flow still receives outcomes via events and scopes. Never chain multiple service calls, nested computations, and ternary operators into a single `expression` attribute.
 
-## 4. Dùng biểu thức đơn giản trong từng cấu trúc flow
+## 4. Keep Expressions Simple in Every Flow Construct
 
-### 4.1. `<evaluate>` để gọi một thao tác có tên rõ ràng
+### 4.1. `<evaluate>` to Call a Clearly Named Operation
 
-Một `<evaluate>` nên thể hiện một hành động dễ nhận biết. Ví dụ tải booking và lưu kết quả:
+An `<evaluate>` should represent one recognizable action. Example loading a booking and storing the result:
 
 ```xml
 <action-state id="loadBooking">
@@ -113,11 +113,11 @@ Một `<evaluate>` nên thể hiện một hành động dễ nhận biết. Ví
 </action-state>
 ```
 
-Tên phương thức `findById` cho biết thao tác đang làm gì; `result` cho biết kết quả sẽ được giữ ở đâu. Nếu không tìm thấy booking là một tình huống nghiệp vụ cần xử lý riêng, nên dùng một action trả event `notFound` hoặc một cơ chế kết quả rõ ràng để flow có transition tương ứng. Không dựa vào biểu thức dài để kiểm tra null, gọi lại repository và dựng thông báo trong cùng một chỗ.
+Method name `findById` communicates what the operation does; `result` shows where the output is stored. If a missing booking is a business case needing distinct handling, use an action returning a `notFound` event or an explicit result object so the flow has a matching transition. Never rely on a long expression to check null, re-query a repository, and build messages all in one spot.
 
-### 4.2. `<set>` để gán dữ liệu nhỏ
+### 4.2. `<set>` for Small Data Assignments
 
-`<set>` phù hợp với giá trị đơn giản phục vụ điều phối, ví dụ đánh dấu nguồn khởi tạo flow:
+`<set>` suits simple values serving orchestration, such as marking where the flow launched from:
 
 ```xml
 <on-entry>
@@ -125,11 +125,11 @@ Tên phương thức `findById` cho biết thao tác đang làm gì; `result` ch
 </on-entry>
 ```
 
-Giá trị chuỗi được đặt trong dấu nháy đơn bên trong thuộc tính XML. Có thể dùng `<set>` để gán một cờ hoặc một giá trị mặc định. Nếu cần chuẩn hóa dữ liệu, tính toán nhiều trường hoặc áp dụng quy tắc nghiệp vụ, hãy gọi service/action thay vì biến `<set>` thành một phép gán phức tạp.
+String literals sit inside single quotes within the XML attribute. `<set>` can assign a flag or default value. If data normalization, multi-field calculation, or business rules are required, call a service/action instead of turning `<set>` into a complex expression.
 
-### 4.3. `<if>` để chọn nhánh bằng một điều kiện dễ hiểu
+### 4.3. `<if>` for Branching with a Readable Condition
 
-Điều kiện trong `decision-state` nên ngắn và có thể đọc như một câu. Ví dụ:
+Conditions in `decision-state` should be brief and read like a sentence. Example:
 
 ```xml
 <decision-state id="checkBooking">
@@ -139,11 +139,11 @@ Giá trị chuỗi được đặt trong dấu nháy đơn bên trong thuộc t�
 </decision-state>
 ```
 
-Điều kiện trên kiểm tra hai trạng thái hiển nhiên của dữ liệu flow. Nếu điều kiện bắt đầu chứa nhiều quy tắc, nhiều lần gọi phương thức hoặc phụ thuộc vào dữ liệu ở nhiều hệ thống, hãy tính kết quả trong service trước đó. Với XML, các ký tự đặc biệt trong biểu thức cần được escape, chẳng hạn dùng `&gt;` thay cho `>` và `&amp;&amp;` nếu dialect yêu cầu toán tử `&&`.
+This condition checks two obvious states of flow data. If a condition begins accumulating multiple rules, repeated method calls, or cross-system dependencies, compute the result in a preceding service. In XML, escape special characters inside expressions—such as `&gt;` for `>` and `&amp;&amp;` if the dialect requires `&&`.
 
-### 4.4. Thuộc tính `model` để nối view với dữ liệu
+### 4.4. The `model` Attribute to Connect Views with Data
 
-Khai báo model của `view-state` nên chỉ định đối tượng mà view sẽ bind:
+A `view-state` model declaration should name the object the view binds to:
 
 ```xml
 <view-state id="editBooking" view="booking/edit" model="booking">
@@ -151,47 +151,47 @@ Khai báo model của `view-state` nên chỉ định đối tượng mà view s
 </view-state>
 ```
 
-Đặt dữ liệu `booking` vào scope phù hợp trước khi vào view. Để Web Flow thực hiện binding và validation theo cấu hình của view/transition. Không biến biểu thức model thành nơi tải dữ liệu, kiểm tra quyền và thay đổi trạng thái booking.
+Place `booking` into the right scope before entering the view. Let Web Flow handle binding and validation per view/transition settings. Do not turn the `model` expression into a place that loads data, checks permissions, and mutates booking status.
 
-## 5. Đặt tên biến và biểu thức để dễ đọc
+## 5. Naming Variables and Expressions for Readability
 
-Tên biến trong scope là một phần của hợp đồng giữa các state. Tên rõ ràng giúp người đọc biết giá trị là dữ liệu gốc, kết quả tính toán hay cờ điều phối.
+Scope variable names form part of the contract between states. Clear names tell readers whether a value is raw input, a computed result, or a routing flag.
 
-| Tên dễ hiểu | Vai trò |
+| Clear Name | Role |
 |---|---|
-| `flowScope.booking` | Booking đang được xử lý |
-| `flowScope.bookingId` | Định danh dùng để tải booking |
-| `flowScope.manualReviewRequired` | Kết quả chính sách dạng boolean |
-| `flowScope.quote` | Báo giá được tạo ở bước trước |
-| `flowScope.saveOutcome` | Kết quả thao tác lưu nếu flow cần giữ để hiển thị |
+| `flowScope.booking` | Booking currently being processed |
+| `flowScope.bookingId` | Identifier used to load the booking |
+| `flowScope.manualReviewRequired` | Boolean policy outcome |
+| `flowScope.quote` | Quote produced in an earlier step |
+| `flowScope.saveOutcome` | Save operation outcome if the flow retains it for display |
 
-Nên đặt tên theo ý nghĩa nghiệp vụ, tránh các tên chung như `x`, `data`, `flag1` hoặc `result2`. Một số quy ước hữu ích:
+Name variables after business meaning; avoid vague names like `x`, `data`, `flag1`, or `result2`. Useful conventions include:
 
-1. Dùng tiền tố scope tường minh như `flowScope`, `viewScope` hoặc `requestScope` khi đọc/ghi trong EL.
-2. Đặt tên boolean theo dạng câu hỏi hoặc trạng thái, ví dụ `isEligible` hay `manualReviewRequired`.
-3. Dùng tên phương thức mô tả hành động, ví dụ `calculateQuote`, `loadBooking` hoặc `requiresManualReview`.
-4. Đặt kết quả vào scope chỉ khi state tiếp theo thực sự cần dùng; dữ liệu chỉ phục vụ một lần gọi không cần tồn tại suốt flow.
-5. Tránh dùng cùng một biến cho cả dữ liệu đầu vào và kết quả đã biến đổi nếu điều đó làm mất ý nghĩa ban đầu.
+1. Use explicit scope prefixes like `flowScope`, `viewScope`, or `requestScope` when reading/writing in EL.
+2. Name booleans as questions or states, such as `isEligible` or `manualReviewRequired`.
+3. Use action-oriented method names, such as `calculateQuote`, `loadBooking`, or `requiresManualReview`.
+4. Place results in scope only when later states truly need them; single-call values do not need to live for the whole flow.
+5. Avoid reusing the same variable for both raw input and transformed output if doing so obscures the original meaning.
 
-## 6. Chọn scope theo vòng đời, không theo sự tiện tay
+## 6. Choose Scopes by Lifecycle, Not Convenience
 
-Biểu thức có thể đọc và ghi các scope của Spring Web Flow. Chọn scope dựa trên nơi dữ liệu cần tồn tại:
+Expressions can read and write Spring Web Flow scopes. Choose the scope based on where data needs to live:
 
-| Scope | Khi nên dùng | Ví dụ |
+| Scope | When to Use | Example |
 |---|---|---|
-| `requestScope` | Trong request hiện tại | Giá trị tạm để xử lý một lần gửi |
-| `viewScope` | Trong một view-state | Trạng thái phụ của màn hình chỉnh sửa |
-| `flowScope` | Qua nhiều state của flow hiện tại | Booking, quote, cờ điều phối |
-| `conversationScope` | Xuyên suốt conversation có thể gồm flow cha và flow con | Ngữ cảnh dùng chung giữa các flow liên quan |
-| `flashScope` | Chuyển dữ liệu tạm tới lần hiển thị kế tiếp | Thông báo hoàn tất |
+| `requestScope` | Within the current request | Temporary value for processing a single submission |
+| `viewScope` | Within a single `view-state` | Auxiliary UI state on an edit screen |
+| `flowScope` | Across multiple states of the current flow | Booking, quote, routing flags |
+| `conversationScope` | Across an entire conversation spanning parent and child flows | Shared context between related flows |
+| `flashScope` | Passing temporary data to the very next render | Completion notice |
 
-Ví dụ, `manualReviewRequired` được tạo ở state `classifyBooking` và dùng ở `routeBooking`, vì vậy `flowScope` phù hợp. Một thông báo chỉ cần xuất hiện ở màn hình kế tiếp có thể dùng `flashScope`. Không giữ toàn bộ đối tượng lớn hoặc dữ liệu nhạy cảm trong scope dài hạn chỉ để tránh tải lại; thường nên giữ ID và lấy dữ liệu mới từ service ở bước cần thiết.
+For example, `manualReviewRequired` is created in `classifyBooking` and consumed in `routeBooking`, so `flowScope` fits well. A notice meant only for the next screen can use `flashScope`. Avoid storing huge objects or sensitive data in long-lived scopes merely to avoid reloading; usually it is better to store an ID and fetch fresh data from a service at the step where it is needed.
 
-## 7. Những biểu thức nên tránh
+## 7. Expressions to Avoid
 
-Các mẫu sau khiến flow khó bảo trì:
+The following patterns make flows hard to maintain:
 
-**Chuỗi điều kiện lồng nhau:**
+**Nested conditional chains:**
 
 ```xml
 <if test="flowScope.booking == null ? false :
@@ -202,18 +202,18 @@ Các mẫu sau khiến flow khó bảo trì:
     else="confirmBooking" />
 ```
 
-Hãy chuyển phép phân loại thành một phương thức service trả boolean hoặc một kết quả định tuyến rõ ràng.
+Move this classification into a service method returning a boolean or an explicit routing outcome.
 
-**Gọi nhiều service trong một biểu thức:**
+**Calling multiple services in a single expression:**
 
 ```xml
 <evaluate expression="bookingService.load(flowScope.bookingId).customer.refreshRisk().calculateLimit()"
           result="flowScope.limit" />
 ```
 
-Chuỗi gọi này che giấu nhiều bước, khiến lỗi ở từng bước khó xác định và có thể tạo side effect khó thấy. Hãy viết một phương thức điều phối trong service/action với tên mô tả, kiểm soát lỗi và transaction rõ ràng.
+Chaining calls like this hides multiple steps, obscures which step failed, and can cause subtle side effects. Write a clearly named orchestration method in a service/action with explicit error handling and transactions.
 
-**Thực hiện side effect trong điều kiện:**
+**Performing side effects inside conditions:**
 
 ```xml
 <if test="bookingService.reserveInventory(flowScope.booking)"
@@ -221,25 +221,25 @@ Chuỗi gọi này che giấu nhiều bước, khiến lỗi ở từng bước 
     else="outOfStock" />
 ```
 
-Điều kiện trong `decision-state` nên là phép kiểm tra có thể lặp lại an toàn. Gọi `reserveInventory` có side effect trong `test` làm cho việc đọc điều kiện đồng thời thay đổi trạng thái hệ thống. Thay vào đó, chạy thao tác giữ hàng trong `action-state`, nhận event `reserved` hoặc `unavailable`, rồi dùng transition để điều phối.
+Conditions in a `decision-state` should be safely repeatable checks. Calling a side-effecting `reserveInventory` inside `test` mutates system state simply while evaluating a branch condition. Instead, execute the reservation in an `action-state`, receive `reserved` or `unavailable` events, and route via transitions.
 
-## 8. Bảo mật khi dùng EL
+## 8. Security When Using EL
 
-Biểu thức được đánh giá trong ngữ cảnh ứng dụng và có thể truy cập bean hoặc dữ liệu mà cấu hình cho phép. Vì vậy:
+Expressions execute in the application context and can access beans and data permitted by configuration. Therefore:
 
-- Không nhận nguyên văn biểu thức EL/SpEL từ người dùng, query string hoặc dữ liệu lưu trữ rồi đánh giá nó như mã.
-- Không dùng đầu vào người dùng làm tên bean, tên phương thức hoặc tên property để gọi động.
-- Giữ các bean có thể truy cập từ flow ở phạm vi cần thiết; tránh đưa service quản trị hoặc đối tượng nhạy cảm vào ngữ cảnh không cần thiết.
-- Kiểm tra quyền trong service nghiệp vụ tại thời điểm thực hiện thao tác. Việc một state hoặc biểu thức được truy cập không chứng minh người dùng có quyền thực hiện nghiệp vụ.
-- Không đặt bí mật, token, thông tin thanh toán hoặc toàn bộ đối tượng xác thực vào scope chỉ để tiện tham chiếu trong EL.
+- Never accept raw EL/SpEL expressions from users, query strings, or stored data and evaluate them as code.
+- Never use user input as dynamic bean names, method names, or property names.
+- Keep beans accessible from flows scoped strictly to what is needed; avoid exposing administrative services or sensitive objects unnecessarily.
+- Enforce permissions in business services at action execution time. Reaching a state or expression does not prove the user is authorized for the operation.
+- Never place secrets, tokens, payment credentials, or full authentication objects into scope solely for convenient EL access.
 
-Nếu cần lựa chọn thao tác theo dữ liệu, ánh xạ giá trị đầu vào vào một danh sách lựa chọn được phép trong Java. Ví dụ, `operation="approve"` có thể được ánh xạ tới một phương thức `approve` đã định nghĩa; một giá trị lạ phải bị từ chối. Không để dữ liệu bên ngoài quyết định tùy ý phương thức nào được gọi.
+If an operation must vary based on input, map input values against an explicit allowlist in Java. For example, `operation="approve"` can map to a predefined `approve` method; any unknown value must be rejected. Never let external data arbitrarily decide which method gets invoked.
 
-## 9. Xử lý lỗi mà không làm biểu thức phức tạp
+## 9. Handling Errors Without Complicating Expressions
 
-EL không phải nơi thích hợp để bắt exception, retry hoặc phục hồi transaction. Đưa các thao tác có thể thất bại vào action/service và chuẩn hóa kết quả thành event mà flow có thể hiểu.
+EL is not the right place to catch exceptions, retry operations, or recover transactions. Move operations that can fail into actions/services and normalize outcomes into events the flow understands.
 
-Ví dụ, action kiểm tra và lưu booking có thể trả event:
+For example, an action validating and saving a booking can return events:
 
 ```java
 public Event save(RequestContext context) throws Exception {
@@ -251,7 +251,7 @@ public Event save(RequestContext context) throws Exception {
     } catch (BookingConflictException ex) {
         context.getMessageContext().addMessage(
             new MessageBuilder().error()
-                .defaultText("Dữ liệu đã thay đổi. Hãy tải lại trước khi lưu.")
+                .defaultText("Data has changed. Please reload before saving.")
                 .build()
         );
         return error();
@@ -259,7 +259,7 @@ public Event save(RequestContext context) throws Exception {
 }
 ```
 
-Flow định tuyến theo event:
+The flow routes based on the event:
 
 ```xml
 <action-state id="saveBooking">
@@ -269,38 +269,38 @@ Flow định tuyến theo event:
 </action-state>
 ```
 
-Ở đây biểu thức chỉ gọi một action. Action xử lý tình huống xung đột đã biết và trả event `error`; lỗi kỹ thuật ngoài dự kiến cần được ghi log và xử lý theo cơ chế exception của ứng dụng. Các thao tác ghi dữ liệu nên có transaction ở service và cơ chế chống xử lý trùng nếu người dùng có thể gửi lại request.
+Here the expression simply invokes one action. The action handles the anticipated conflict and returns an `error` event; unexpected technical failures should be logged and handled by the application's exception mechanism. Write operations should run inside service transactions with duplicate-submission protection if users can resubmit requests.
 
-## 10. Kiểm thử biểu thức và luồng điều phối
+## 10. Testing Expressions and Orchestration Flows
 
-Tách quy tắc nghiệp vụ khỏi EL giúp kiểm thử ở hai cấp:
+Separating business rules from EL enables testing at two levels:
 
-**Unit test cho service:** kiểm tra chính sách bằng dữ liệu đầu vào độc lập, không cần khởi chạy flow. Với `requiresManualReview`, hãy kiểm tra booking giá trị cao, khách hàng rủi ro cao, booking thông thường, dữ liệu thiếu và các ngưỡng ngay dưới/đúng/trên giới hạn.
+**Unit tests for services:** test policy rules with standalone inputs without starting a flow. For `requiresManualReview`, test high-value bookings, high-risk customers, normal bookings, missing data, and boundary thresholds just below, at, and above the limit.
 
-**Flow test cho điều phối:** khởi chạy flow, đưa dữ liệu vào scope hoặc gửi event qua `MockExternalContext`, sau đó xác nhận state đích. Kiểm tra cả hai nhánh của `decision-state`, trường hợp kết quả chưa được khởi tạo, lỗi action và validation thất bại. Có thể dùng mock cho service để xác nhận flow gọi đúng phương thức và chỉ gọi một lần.
+**Flow tests for orchestration:** start the flow, populate scope or send events via `MockExternalContext`, and verify the target state. Test both branches of `decision-state`, uninitialized values, action errors, and validation failures. Mock services to verify the flow invokes the right method exactly once.
 
-Một checklist kiểm thử hữu ích:
+A practical testing checklist:
 
-- Biểu thức đọc đúng scope và đúng tên property.
-- Kết quả `<evaluate>` được ghi vào đúng scope qua `result`.
-- `decision-state` chọn đúng nhánh với cả giá trị `true` và `false`.
-- Dữ liệu null hoặc không hợp lệ được xử lý trước khi biểu thức truy cập property sâu.
-- Validation thất bại giữ người dùng ở view-state và không kích hoạt action ghi dữ liệu.
-- Lỗi nghiệp vụ tạo event và message phù hợp; lỗi kỹ thuật không bị biến thành thành công giả.
-- Gửi lặp không tạo side effect trùng.
-- Người dùng không thể điều khiển tên bean, tên phương thức hoặc nội dung expression được thực thi.
+- Expressions read from the exact expected scope and property name.
+- `<evaluate>` writes results to the proper scope via `result`.
+- `decision-state` picks the right branch for both `true` and `false`.
+- Null or invalid data is handled before expressions traverse deep properties.
+- Validation failures keep the user on the `view-state` without triggering write actions.
+- Business errors emit appropriate events and messages; technical errors are never masked as fake successes.
+- Resubmissions do not trigger duplicate side effects.
+- Users cannot control bean names, method names, or executed expression bodies.
 
-Khi kiểm tra lỗi EL, đọc thông báo lỗi cùng state và scope hiện tại. Các lỗi thường gặp gồm sai tên biến, đọc nhầm scope, property không tồn tại, kiểu dữ liệu không tương thích và cú pháp không được expression parser hiện tại hỗ trợ. Đặt biểu thức ngắn giúp xác định vị trí sai nhanh hơn.
+When diagnosing EL errors, read the error message alongside the active state and scope contents. Frequent mistakes include misspelled variables, wrong scopes, missing properties, incompatible types, and syntax unsupported by the active expression parser. Keeping expressions short speeds up pinpointing mistakes.
 
-## 11. Quy trình rà soát một biểu thức trước khi đưa vào flow
+## 11. Review Process Before Adding an Expression to a Flow
 
-Trước khi giữ một biểu thức trong flow definition, hãy tự hỏi:
+Before keeping an expression inside a flow definition, ask:
 
-1. Nó có thể được đọc và hiểu trong một lần không? Nếu phải lần theo nhiều toán tử hoặc nhiều lời gọi, hãy tách ra.
-2. Nó có chỉ đọc/ghi dữ liệu hoặc gọi một thao tác có tên rõ ràng không? Nếu nó tính chính sách nghiệp vụ, hãy chuyển vào service.
-3. Kết quả có được lưu vào scope đúng vòng đời không? Chỉ giữ dữ liệu mà state tiếp theo cần dùng.
-4. Nó có thể được đánh giá lại mà không gây side effect không? Điều kiện của `decision-state` nên là kiểm tra thuần.
-5. Có thể unit test quy tắc mà không cần khởi chạy flow không? Nếu không, có thể ranh giới giữa EL và nghiệp vụ đang chưa rõ.
-6. Dữ liệu người dùng có thể thay đổi tên bean, method hoặc expression không? Nếu có, cần giới hạn lựa chọn và kiểm tra ở phía Java.
+1. Can it be read and understood in one pass? If you must trace nested operators or chained calls, extract it.
+2. Does it only read/write data or call one clearly named operation? If it computes business policy, move it into a service.
+3. Is the result stored in the scope with the right lifecycle? Retain only data needed by subsequent states.
+4. Can it be re-evaluated without side effects? Conditions in `decision-state` should be pure checks.
+5. Can the rule be unit tested without starting a flow? If not, the boundary between EL and business logic may be blurred.
+6. Could user input alter the bean name, method name, or expression? If so, restrict choices and validate in Java.
 
-Trong Spring Web Flow, biểu thức tốt giúp flow thể hiện rõ hành trình: action nào được gọi, kết quả được lưu ở đâu và state tiếp theo được chọn theo điều kiện nào. Giữ EL ngắn, đặt chính sách trong service và kiểm thử hai phần độc lập sẽ giúp flow dễ đọc, dễ thay đổi và dễ phục hồi khi một bước gặp lỗi.
+In Spring Web Flow, well-crafted expressions make the flow's journey crystal clear: which action runs, where results are saved, and which condition picks the next state. Keeping EL concise, placing policy in services, and testing both layers independently yields flows that are easy to read, easy to evolve, and resilient when any step fails.

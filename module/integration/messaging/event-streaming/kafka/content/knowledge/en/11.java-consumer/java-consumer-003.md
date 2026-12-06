@@ -1,44 +1,44 @@
-# subscribe theo danh sách topic hoặc biểu thức chính quy
+# Subscribing by Topic List or Regular Expression
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka consumer có thể đăng ký đọc một danh sách topic cụ thể hoặc đăng ký theo một biểu thức chính quy để tự động nhận các topic có tên khớp mẫu. Hai cách đều dùng cơ chế quản lý consumer group của Kafka: consumer tham gia group, nhận partition assignment qua quá trình rebalance và đọc dữ liệu bằng `poll()`.
+A Kafka consumer can subscribe to read a specific list of topics or subscribe using a regular expression to automatically receive topics whose names match a pattern. Both approaches use Kafka's consumer group management mechanism: the consumer joins a group, receives partition assignments through rebalancing, and reads data using `poll()`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng `subscribe(Collection<String>)` để đăng ký một hoặc nhiều topic theo tên.
-- Dùng `subscribe(Pattern)` để đăng ký các topic theo quy tắc đặt tên.
-- Viết regex Java đúng cách, đặc biệt với dấu chấm, dấu gạch và tiền tố topic.
-- Hiểu cách consumer phát hiện topic mới khớp pattern và vì sao việc đó có thể gây rebalance.
-- Phân biệt `subscribe()` với `assign()` và hiểu tác động của từng cách đến consumer group.
-- Dùng `ConsumerRebalanceListener` để xử lý thu hồi và cấp phát partition.
-- Thay đổi hoặc hủy subscription an toàn và kiểm tra các lỗi cấu hình thường gặp.
+- Use `subscribe(Collection<String>)` to subscribe to one or more topics by name.
+- Use `subscribe(Pattern)` to subscribe to topics following a naming convention.
+- Write Java regexes properly, especially for dots, hyphens, and topic prefixes.
+- Understand how a consumer discovers new topics matching a pattern and why that can trigger a rebalance.
+- Distinguish `subscribe()` from `assign()` and understand each approach's impact on the consumer group.
+- Use `ConsumerRebalanceListener` to handle partition revocation and assignment.
+- Safely update or cancel a subscription and check common configuration errors.
 
-## 1. Subscription trong Kafka Consumer
+## 1. Subscriptions in Kafka Consumer
 
-### 1.1. Subscription mô tả topic cần đọc
+### 1.1. Subscription Describes the Topics to Read
 
-Trong Java Kafka client, `KafkaConsumer` có thể đăng ký topic bằng hai API chính:
+In the Java Kafka client, `KafkaConsumer` can subscribe to topics using two primary APIs:
 
 ```java
 consumer.subscribe(List.of("orders", "payments"));
 ```
 
-hoặc:
+or:
 
 ```java
 consumer.subscribe(Pattern.compile("^orders\\..+$"));
 ```
 
-Ở cách thứ nhất, ứng dụng chỉ định các tên topic cụ thể. Ở cách thứ hai, ứng dụng đưa ra một quy tắc khớp tên; consumer sẽ đăng ký các topic mà tên của chúng khớp pattern.
+In the first approach, the application specifies concrete topic names. In the second approach, the application provides a name-matching rule; the consumer subscribes to topics whose names match the pattern.
 
-Gọi `subscribe()` chưa có nghĩa partition được gán ngay lập tức. Consumer cần gọi `poll()` để tham gia group coordination, gửi subscription đến group coordinator và nhận assignment. Vì vậy, một ứng dụng gọi `subscribe()` rồi không `poll()` sẽ không bắt đầu tiêu thụ record theo cách thông thường.
+Calling `subscribe()` does not mean partitions are assigned immediately. The consumer must call `poll()` to participate in group coordination, send its subscription to the group coordinator, and receive its assignment. Therefore, an application that calls `subscribe()` and never calls `poll()` will not begin consuming records in the normal way.
 
-### 1.2. Subscription do consumer group quản lý
+### 1.2. Subscriptions Managed by a Consumer Group
 
-Khi dùng `subscribe()`, consumer tham gia cơ chế quản lý group. Các member trong cùng group chia nhau các partition của những topic mà group đăng ký. Kafka coordinator và partition assignor phối hợp phân công partition; khi membership hoặc tập topic thay đổi, group có thể rebalance.
+When using `subscribe()`, the consumer participates in group management. Members in the same group share the partitions of the topics to which the group subscribes. The Kafka coordinator and partition assignor coordinate partition assignment; when membership or the set of topics changes, the group may rebalance.
 
-Ví dụ group `order-processors` đăng ký topic `orders` có sáu partition và chạy ba consumer:
+For example, group `order-processors` subscribes to topic `orders` with six partitions and runs three consumers:
 
 ```text
 Consumer group: order-processors
@@ -50,13 +50,13 @@ Topic orders
   C1  C1  C2  C2  C3  C3
 ```
 
-Sơ đồ chỉ minh họa một assignment có thể xảy ra. Assignment thực tế phụ thuộc assignor, số member, số partition và trạng thái group. Trong cùng một group, một partition tại một thời điểm được gán cho tối đa một member; các group khác nhau có thể đọc cùng topic độc lập.
+The diagram only illustrates one possible assignment. Actual assignments depend on the assignor, member count, partition count, and group state. Within a single group, a partition is assigned to at most one member at a time; different groups can read the same topic independently.
 
-## 2. Đăng ký theo danh sách topic
+## 2. Subscribing by Topic List
 
 ### 2.1. `subscribe(Collection<String>)`
 
-Dùng overload nhận `Collection<String>` khi ứng dụng biết chính xác topic cần đọc:
+Use the overload accepting `Collection<String>` when the application knows the exact topics to read:
 
 ```java
 import java.time.Duration;
@@ -92,17 +92,17 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
 }
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `group.id` xác định consumer group mà consumer tham gia.
-- Key và value deserializer phải phù hợp với định dạng bytes producer đã ghi.
-- `subscribe()` nhận tên topic, không nhận regex.
-- `poll()` là vòng lặp chính để nhận record và duy trì hoạt động group coordination.
-- Ví dụ dùng vòng lặp vô hạn để tập trung vào API; ứng dụng thật cần có quy trình shutdown và xử lý exception phù hợp.
+- `group.id` identifies the consumer group the consumer joins.
+- Key and value deserializers must match the byte format written by the producer.
+- `subscribe()` accepts topic names, not regexes.
+- `poll()` is the main loop to receive records and keep group coordination active.
+- The example uses an infinite loop to focus on the API; a real application needs proper shutdown procedures and exception handling.
 
-### 2.2. Đăng ký nhiều topic cùng lúc
+### 2.2. Subscribing to Multiple Topics at Once
 
-Nếu các topic cùng thuộc một nghiệp vụ và cần được xử lý bởi một consumer group, có thể đăng ký chúng trong một collection:
+If topics belong to the same business domain and need to be processed by one consumer group, you can subscribe to them in a single collection:
 
 ```java
 List<String> topics = List.of(
@@ -114,19 +114,19 @@ List<String> topics = List.of(
 consumer.subscribe(topics);
 ```
 
-Mọi partition của các topic đã đăng ký đều có thể được phân phối cho consumer group. Không có bảo đảm thứ tự tổng thể giữa các topic hoặc partition; nếu nghiệp vụ cần ordering, hãy xác định phạm vi ordering và dùng key/partition phù hợp.
+All partitions of the subscribed topics can be distributed across the consumer group. There is no global ordering guarantee across topics or partitions; if business logic requires ordering, define the ordering scope and use appropriate keys/partitions.
 
-### 2.3. Gọi lại `subscribe()` sẽ thay thế subscription hiện tại
+### 2.3. Calling `subscribe()` Again Replaces the Current Subscription
 
-`subscribe()` thiết lập tập subscription mới. Không nên giả định gọi thêm một lần với một topic mới sẽ tự động nối topic đó vào danh sách cũ.
+`subscribe()` sets a new subscription set. Do not assume calling it again with a new topic will automatically append that topic to the previous list.
 
-Ví dụ, nếu ban đầu đăng ký `orders` rồi gọi:
+For example, if you initially subscribed to `orders` and then call:
 
 ```java
 consumer.subscribe(List.of("payments"));
 ```
 
-subscription mới là `payments`; `orders` không còn thuộc tập đăng ký. Nếu muốn thêm topic mà vẫn giữ các topic cũ, ứng dụng cần duy trì tập tên topic và gửi lại toàn bộ tập mong muốn:
+the new subscription is `payments`; `orders` is no longer part of the subscribed set. If you want to add a topic while keeping existing topics, the application must maintain the topic set and pass the entire desired set again:
 
 ```java
 Set<String> topics = new HashSet<>(List.of("orders", "payments"));
@@ -135,11 +135,11 @@ topics.add("shipments");
 consumer.subscribe(topics);
 ```
 
-Thay đổi subscription có thể làm group rebalance và thay đổi partition assignment. Không nên cập nhật subscription liên tục theo từng record.
+Changing the subscription can trigger a group rebalance and change partition assignments. Do not update the subscription continuously on a per-record basis.
 
-### 2.4. Overload có `ConsumerRebalanceListener`
+### 2.4. Overload with `ConsumerRebalanceListener`
 
-Có thể truyền listener khi đăng ký:
+You can pass a listener when subscribing:
 
 ```java
 consumer.subscribe(
@@ -160,13 +160,13 @@ consumer.subscribe(
 );
 ```
 
-Listener hữu ích để lưu tiến độ xử lý, giải phóng tài nguyên gắn với partition hoặc khởi tạo trạng thái khi partition được giao. Phần xử lý chi tiết được trình bày ở mục về rebalance bên dưới.
+The listener is useful for saving processing progress, releasing partition-bound resources, or initializing state when partitions are assigned. Detailed handling is covered in the rebalance section below.
 
-## 3. Đăng ký theo biểu thức chính quy
+## 3. Subscribing by Regular Expression
 
 ### 3.1. `subscribe(Pattern)`
 
-Dùng `Pattern` khi topic được đặt tên theo một quy ước và ứng dụng muốn nhận tất cả topic phù hợp mà không phải liệt kê từng tên:
+Use `Pattern` when topics are named following a convention and the application wants to receive all matching topics without listing every name:
 
 ```java
 import java.util.regex.Pattern;
@@ -174,26 +174,26 @@ import java.util.regex.Pattern;
 consumer.subscribe(Pattern.compile("^orders\\..+$"));
 ```
 
-Pattern trên khớp các tên như:
+The pattern above matches names such as:
 
 - `orders.created`
 - `orders.cancelled`
 - `orders.refunded`
 
-Nó không khớp `payments.created` hoặc tên `orders` không có phần hậu tố. Dấu `.` trong regex là ký tự đại diện cho một ký tự bất kỳ, vì vậy `\\.` trong chuỗi Java được dùng để khớp dấu chấm thực tế trong tên topic.
+It does not match `payments.created` or the name `orders` without a suffix. In regex, `.` is a wildcard for any character, so `\\.` in a Java string is used to match a literal dot in a topic name.
 
-Kafka đánh giá pattern trên tên topic. Nên neo regex bằng `^` và `$` để thể hiện rõ phạm vi tên cần khớp, tránh pattern quá rộng ngoài ý muốn.
+Kafka evaluates the pattern against topic names. Anchor regexes with `^` and `$` to clearly express the target name scope and avoid unintended overly broad patterns.
 
-### 3.2. Ví dụ pattern thường dùng
+### 3.2. Common Pattern Examples
 
-| Nhu cầu | Regex Java | Ví dụ khớp |
+| Requirement | Java Regex | Matching Examples |
 |---|---|---|
-| Tất cả topic bắt đầu bằng `orders-` | `Pattern.compile("^orders-.*$")` | `orders-created`, `orders-v2` |
-| Topic theo domain orders hoặc payments | `Pattern.compile("^(orders|payments)\\..+$")` | `orders.created`, `payments.failed` |
-| Topic có hậu tố `.events` | `Pattern.compile("^.+\\.events$")` | `orders.events`, `inventory.events` |
-| Topic theo phiên bản số | `Pattern.compile("^orders-v[0-9]+$")` | `orders-v1`, `orders-v12` |
+| All topics starting with `orders-` | `Pattern.compile("^orders-.*$")` | `orders-created`, `orders-v2` |
+| Topics in the `orders` or `payments` domain | `Pattern.compile("^(orders|payments)\\..+$")` | `orders.created`, `payments.failed` |
+| Topics with suffix `.events` | `Pattern.compile("^.+\\.events$")` | `orders.events`, `inventory.events` |
+| Numerically versioned topics | `Pattern.compile("^orders-v[0-9]+$")` | `orders-v1`, `orders-v12` |
 
-Ví dụ đăng ký cả hai domain:
+Example subscribing to both domains:
 
 ```java
 Pattern topicPattern = Pattern.compile(
@@ -203,43 +203,43 @@ Pattern topicPattern = Pattern.compile(
 consumer.subscribe(topicPattern);
 ```
 
-Pattern giúp giảm việc phải cập nhật danh sách topic trong ứng dụng khi có topic mới tuân theo quy ước. Tuy nhiên, nó cũng có thể khiến consumer nhận thêm topic mà nhóm ứng dụng không dự định xử lý nếu naming convention không đủ chặt.
+Patterns reduce the need to update the topic list in the application when new topics following the convention are created. However, they can also cause the consumer to receive extra topics that the application team did not intend to process if the naming convention is not strict enough.
 
-### 3.3. Pattern được đánh giá trên metadata topic
+### 3.3. Patterns Are Evaluated Against Topic Metadata
 
-Consumer cần biết tên topic trong cluster để xác định topic nào khớp pattern. Khi metadata được làm mới, client đánh giá lại tập topic phù hợp. Nếu một topic mới được tạo và tên của nó khớp pattern, consumer có thể tự động thêm topic đó vào subscription.
+The consumer needs to know the topic names in the cluster to determine which topics match the pattern. When metadata is refreshed, the client re-evaluates the set of matching topics. If a new topic is created and its name matches the pattern, the consumer can automatically add that topic to its subscription.
 
-Ví dụ:
+Example:
 
 ```text
 Pattern: ^orders\\..+$
 
-Lúc đầu metadata có:
+Initially metadata has:
   orders.created
   orders.cancelled
 
-Subscription hiện tại:
+Current subscription:
   orders.created
   orders.cancelled
 
-Sau đó quản trị viên tạo:
+Later, administrator creates:
   orders.refunded
 
-Khi consumer phát hiện metadata mới:
+When consumer detects new metadata:
   orders.created
   orders.cancelled
   orders.refunded
 
-Tập topic thay đổi -> consumer group có thể rebalance
+Topic set changed -> consumer group may rebalance
 ```
 
-Việc phát hiện topic mới không nhất thiết diễn ra ngay tại thời điểm topic được tạo. Nó phụ thuộc chu kỳ metadata refresh, request metadata và trạng thái kết nối của client. `metadata.max.age.ms` là một cấu hình liên quan đến việc làm mới metadata định kỳ; client cũng có thể refresh sớm hơn khi cần.
+Discovering a new topic does not necessarily happen at the exact moment the topic is created. It depends on the metadata refresh cycle, metadata requests, and client connection state. `metadata.max.age.ms` is a configuration related to periodic metadata refreshes; the client may also refresh earlier when needed.
 
-Pattern subscription không phải một lệnh tạo topic. Nó chỉ mô tả cách chọn tên topic từ metadata mà client nhìn thấy. Việc topic có được tạo tự động hay không là vấn đề riêng, phụ thuộc cấu hình broker/client và thao tác quản trị.
+A pattern subscription is not a topic creation command. It only describes how to select topic names from metadata visible to the client. Whether topics are created automatically is a separate matter depending on broker/client configuration and administrative actions.
 
-### 3.4. Overload pattern có listener
+### 3.4. Pattern Overload with Listener
 
-Có thể kết hợp regex với rebalance listener:
+You can combine a regex with a rebalance listener:
 
 ```java
 Pattern pattern = Pattern.compile("^orders\\..+$");
@@ -257,13 +257,13 @@ consumer.subscribe(pattern, new ConsumerRebalanceListener() {
 });
 ```
 
-Các hàm trong ví dụ là logic minh họa do ứng dụng định nghĩa. Listener cũng có thể được dùng để log partition assignment, đóng resource theo partition hoặc khôi phục trạng thái xử lý.
+The functions in the example represent illustrative application-defined logic. The listener can also be used to log partition assignments, close per-partition resources, or restore processing state.
 
-## 4. Viết regex an toàn cho topic naming convention
+## 4. Writing Safe Regexes for Topic Naming Conventions
 
-### 4.1. Dùng namespace rõ ràng
+### 4.1. Use Clear Namespaces
 
-Một quy ước tên topic nhất quán giúp pattern dễ giới hạn:
+A consistent topic naming convention makes patterns easy to bound:
 
 ```text
 <domain>.<entity-or-event>.<version>
@@ -274,75 +274,75 @@ payments.completed.v1
 inventory.changed.v2
 ```
 
-Consumer của order service có thể dùng:
+The order service's consumer can use:
 
 ```java
 Pattern.compile("^orders\\..+\\.v[0-9]+$")
 ```
 
-Nếu topic naming convention không có namespace rõ ràng, regex rộng có thể vô tình match topic của service khác.
+If the topic naming convention lacks clear namespaces, a broad regex may accidentally match another service's topics.
 
-### 4.2. Tránh regex quá rộng
+### 4.2. Avoid Overly Broad Regexes
 
-Ví dụ:
+Example:
 
 ```java
 Pattern.compile(".*")
 ```
 
-Pattern này có thể khớp gần như mọi tên topic mà client nhìn thấy. Điều đó có thể khiến consumer đăng ký cả topic không liên quan, làm tăng số partition được phân phối, thay đổi consumer load và tạo rebalance khi topic mới xuất hiện.
+This pattern can match nearly every topic name visible to the client. That can cause the consumer to subscribe to unrelated topics, increase the number of distributed partitions, alter consumer load, and trigger rebalances whenever new topics appear.
 
-Nên:
+You should:
 
-- Giới hạn bằng prefix/domain rõ ràng.
-- Dùng nhóm lựa chọn cho các domain được phép.
-- Neo pattern bằng `^` và `$`.
-- Kiểm tra danh sách topic thực tế được match trong môi trường test trước khi triển khai.
-- Xác nhận ACL và deserializer phù hợp với tất cả topic có thể được match.
+- Restrict by explicit prefix/domain.
+- Use alternation groups for allowed domains.
+- Anchor the pattern with `^` and `$`.
+- Verify the actual matched topic list in a test environment before deploying.
+- Confirm that ACLs and deserializers match all topics that could possibly be matched.
 
-### 4.3. Chú ý escaping trong Java string
+### 4.3. Pay Attention to Escaping in Java Strings
 
-Regex được viết trong Java string literal nên dấu backslash cần escape hai lần theo hai lớp cú pháp.
+Regexes are written inside Java string literals, so backslashes need double escaping across two syntax layers.
 
-Ví dụ:
+Example:
 
 ```java
-// Regex mong muốn: ^orders\..+$
+// Intended regex: ^orders\..+$
 Pattern p = Pattern.compile("^orders\\..+$");
 ```
 
-Nếu viết `"^orders\..+$"`, Java string có thể không hợp lệ vì `\.` không phải escape sequence hợp lệ trong Java string literal. Dùng raw regex trong một file cấu hình hoặc YAML cũng cần kiểm tra quy tắc escaping của định dạng chứa nó.
+Writing `"^orders\..+$"` may be an invalid Java string because `\.` is not a valid escape sequence in a Java string literal. When placing a raw regex in a configuration file or YAML, also check the escaping rules of the containing format.
 
-## 5. Consumer group và rebalance khi tập topic thay đổi
+## 5. Consumer Groups and Rebalances When the Topic Set Changes
 
-### 5.1. Vì sao subscription thay đổi có thể gây rebalance?
+### 5.1. Why Can Subscription Changes Cause a Rebalance?
 
-Group coordinator cần tính lại assignment khi một member tham gia/rời group hoặc khi tập topic/partition mà group quan tâm thay đổi. Các tình huống có thể kích hoạt rebalance gồm:
+The group coordinator needs to recompute assignments when a member joins/leaves the group or when the set of topics/partitions the group cares about changes. Situations that can trigger a rebalance include:
 
-- Consumer mới tham gia hoặc consumer hiện tại rời group.
-- Consumer không gửi heartbeat/poll đúng hạn và bị xem là không còn hoạt động.
-- Subscription danh sách được thay đổi.
-- Pattern subscription phát hiện topic mới khớp regex hoặc tập topic khớp thay đổi.
-- Số partition hoặc trạng thái topic thay đổi.
+- A new consumer joins or an existing consumer leaves the group.
+- A consumer fails to send heartbeats/polls on time and is considered inactive.
+- The topic list subscription is modified.
+- A pattern subscription discovers a new matching topic or the set of matching topics changes.
+- The partition count or topic state changes.
 
-Trong rebalance, một số partition có thể bị thu hồi khỏi consumer hiện tại rồi giao cho member khác. Ứng dụng cần xử lý offset và công việc đang dang dở đúng cách để tránh bỏ sót hoặc xử lý trùng.
+During a rebalance, some partitions may be revoked from the current consumer and assigned to another member. The application must properly handle offsets and in-flight work to avoid skipping or duplicating processing.
 
 ### 5.2. `ConsumerRebalanceListener`
 
-Listener có hai callback thường dùng:
+The listener has two commonly used callbacks:
 
-- `onPartitionsRevoked`: được gọi khi các partition sắp bị thu hồi theo quy trình rebalance thông thường. Ứng dụng thường commit tiến độ đã xử lý an toàn và dừng tác vụ gắn với các partition đó.
-- `onPartitionsAssigned`: được gọi sau khi partition được giao cho consumer. Ứng dụng có thể khởi tạo trạng thái hoặc khôi phục dữ liệu liên quan.
+- `onPartitionsRevoked`: called when partitions are about to be revoked during a normal rebalance. Applications typically commit safely processed progress and stop tasks tied to those partitions.
+- `onPartitionsAssigned`: called after partitions are assigned to the consumer. The application can initialize state or restore relevant data.
 
-Các phiên bản Kafka client mới còn có callback `onPartitionsLost` để thông báo partition đã bị mất ownership mà không có quá trình revoke bình thường. Hãy kiểm tra API version đang dùng trước khi triển khai callback này.
+Newer Kafka client versions also have an `onPartitionsLost` callback to notify that partition ownership was lost without a normal revocation process. Check the API version in use before implementing this callback.
 
-Ví dụ listener đầy đủ với hai callback phổ biến:
+Complete listener example with the two common callbacks:
 
 ```java
 ConsumerRebalanceListener listener = new ConsumerRebalanceListener() {
     @Override
     public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
-        // Commit chỉ các offset đã xử lý hoàn tất.
+        // Commit only completely processed offsets.
         consumer.commitSync(offsetsForCompletedRecords(partitions));
         stopPartitionWorkers(partitions);
     }
@@ -356,67 +356,67 @@ ConsumerRebalanceListener listener = new ConsumerRebalanceListener() {
 consumer.subscribe(List.of("orders", "payments"), listener);
 ```
 
-Các hàm `offsetsForCompletedRecords`, `stopPartitionWorkers` và `initializePartitionWorkers` là phần triển khai của ứng dụng. Không commit offset cao hơn vị trí liên tục đã xử lý thành công; nếu commit vượt qua record chưa hoàn tất, consumer mới có thể bỏ qua công việc đó.
+`offsetsForCompletedRecords`, `stopPartitionWorkers`, and `initializePartitionWorkers` are application-implemented methods. Do not commit offsets higher than the contiguously completed position; if you commit past unfinished records, the new consumer may skip that work.
 
-### 5.3. Callback cần ngắn và an toàn
+### 5.3. Callbacks Must Be Short and Safe
 
-Rebalance listener được gọi trong luồng điều khiển consumer, thường gắn với lời gọi `poll()`. Không nên thực hiện công việc kéo dài, gọi HTTP không giới hạn hoặc chờ một worker vô thời hạn trong callback. Điều đó có thể kéo dài rebalance và làm consumer group mất ổn định.
+The rebalance listener is invoked on the consumer's control thread, usually tied to the `poll()` call. Do not run long-lived work, unbounded HTTP calls, or wait indefinitely on a worker inside the callback. Doing so can prolong the rebalance and destabilize the consumer group.
 
-Nếu ứng dụng xử lý record bất đồng bộ, trước khi partition bị thu hồi cần:
+If the application processes records asynchronously, before a partition is revoked you must:
 
-1. Ngừng nhận công việc mới cho partition đó.
-2. Chờ hoặc hủy có kiểm soát các tác vụ đang chạy.
-3. Xác định offset liên tục đã xử lý thành công.
-4. Commit offset an toàn nếu còn quyền sở hữu và chính sách cho phép.
-5. Giải phóng trạng thái/resource gắn với partition.
+1. Stop accepting new work for that partition.
+2. Wait for or gracefully cancel running tasks.
+3. Determine the contiguously processed offset.
+4. Commit offsets safely if ownership still holds and policy permits.
+5. Release partition-bound state/resources.
 
-Consumer có thể nhận lại record sau rebalance hoặc crash. Vì vậy, side effect nghiệp vụ vẫn nên idempotent.
+A consumer can receive records again after a rebalance or crash. Therefore, business side effects should still be idempotent.
 
-## 6. Thay đổi và hủy subscription
+## 6. Updating and Canceling a Subscription
 
-### 6.1. Cập nhật danh sách topic
+### 6.1. Updating the Topic List
 
-Khi ứng dụng cần thêm hoặc bỏ một topic trong danh sách tĩnh, hãy xây dựng lại tập mong muốn và gọi `subscribe()` với toàn bộ tập đó:
+When the application needs to add or remove a topic in a static list, rebuild the desired set and call `subscribe()` with the entire set:
 
 ```java
 Set<String> topics = new HashSet<>(List.of("orders", "payments"));
 
-// Sau khi cấu hình runtime thay đổi:
+// After runtime configuration changes:
 topics.add("shipments");
 topics.remove("payments");
 
 consumer.subscribe(topics);
 ```
 
-Việc cập nhật nên được điều phối từ thread sở hữu consumer. `KafkaConsumer` không được thiết kế để nhiều thread gọi đồng thời các thao tác thông thường; chỉ `wakeup()` được cung cấp như cơ chế đánh thức thread consumer từ thread khác.
+Updates should be coordinated from the consumer-owning thread. `KafkaConsumer` is not designed for multiple threads to call standard operations concurrently; only `wakeup()` is provided as a mechanism to wake up the consumer thread from another thread.
 
 ### 6.2. `unsubscribe()`
 
-Gọi `unsubscribe()` để hủy subscription hiện tại:
+Call `unsubscribe()` to cancel the current subscription:
 
 ```java
 consumer.unsubscribe();
 ```
 
-Sau khi hủy, consumer không còn đăng ký topic/partition qua group-managed subscription. Thao tác này có thể khiến group rebalance và các partition được giao cho member khác. Nếu ứng dụng không còn cần consumer, thường nên đóng consumer bằng `close()` để rời group và giải phóng tài nguyên.
+After canceling, the consumer is no longer subscribed to topics/partitions via group-managed subscription. This operation may cause the group to rebalance and assign partitions to other members. If the application no longer needs the consumer, it is usually best to close it with `close()` to leave the group and release resources.
 
-### 6.3. Kiểm tra subscription và assignment
+### 6.3. Checking Subscription and Assignment
 
-Hai API sau phục vụ hai mục đích khác nhau:
+The following two APIs serve two different purposes:
 
 ```java
 Set<String> subscribedTopics = consumer.subscription();
 Set<TopicPartition> assignedPartitions = consumer.assignment();
 ```
 
-- `subscription()` cho biết các topic consumer đã đăng ký quan tâm.
-- `assignment()` cho biết các partition hiện được gán cho consumer.
+- `subscription()` indicates which topics the consumer has subscribed to.
+- `assignment()` indicates which partitions are currently assigned to the consumer.
 
-Sau `subscribe()` nhưng trước khi group coordination hoàn tất, assignment có thể còn rỗng. Không nên dùng `subscription()` để suy ra consumer đã có partition hoặc đang đọc được dữ liệu.
+After `subscribe()` but before group coordination completes, `assignment()` may still be empty. Do not use `subscription()` to infer that the consumer already holds partitions or is actively reading data.
 
-## 7. `subscribe()` khác `assign()` như thế nào?
+## 7. How Does `subscribe()` Differ from `assign()`?
 
-`subscribe()` dùng group management để Kafka phối hợp phân chia partition giữa các consumer. `assign()` đặt trực tiếp partition mà một consumer sẽ đọc:
+`subscribe()` uses group management so Kafka coordinates dividing partitions among consumers. `assign()` directly sets the partitions a consumer will read:
 
 ```java
 consumer.assign(List.of(
@@ -425,40 +425,40 @@ consumer.assign(List.of(
 ));
 ```
 
-So sánh:
+Comparison:
 
-| Tiêu chí | `subscribe()` | `assign()` |
+| Criterion | `subscribe()` | `assign()` |
 |---|---|---|
-| Đầu vào | Tên topic hoặc regex pattern | Danh sách `TopicPartition` cụ thể |
-| Phân phối partition | Group coordinator/assignor quản lý | Ứng dụng tự chỉ định |
-| Rebalance tự động | Có, theo consumer group | Không có group-managed partition assignment |
-| Phát hiện topic mới theo regex | Có thể tự mở rộng subscription | Không; ứng dụng phải tự khám phá và assign |
-| Phù hợp | Consumer service thông thường, mở rộng member | Công cụ đọc partition cụ thể, xử lý độc lập hoặc quản lý assignment riêng |
+| Input | Topic names or regex pattern | Specific list of `TopicPartition` |
+| Partition distribution | Managed by group coordinator/assignor | Specified by the application itself |
+| Automatic rebalance | Yes, per consumer group | No group-managed partition assignment |
+| Discovering new topics via regex | Can automatically expand subscription | No; application must discover and assign manually |
+| Best suited for | Typical consumer services, scaling members | Tools reading specific partitions, independent processing, or custom assignment management |
 
-Không trộn `subscribe()` và `assign()` trên cùng consumer như hai cơ chế đồng thời. Gọi một API sẽ thay đổi chế độ subscription/assignment của consumer. Nếu ứng dụng dùng `assign()`, nó chịu trách nhiệm phân phối partition, xử lý ownership và tránh hai process cùng đọc/ghi tiến độ một cách không kiểm soát.
+Do not mix `subscribe()` and `assign()` on the same consumer as two simultaneous mechanisms. Calling one API changes the consumer's subscription/assignment mode. If the application uses `assign()`, it is responsible for distributing partitions, handling ownership, and preventing two processes from reading/writing progress in an uncontrolled manner.
 
-## 8. Cấu hình consumer và quyền truy cập
+## 8. Consumer Configuration and Access Permissions
 
-Một consumer dùng `subscribe()` thường cần:
+A consumer using `subscribe()` typically requires:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| `bootstrap.servers` | Danh sách broker để khởi đầu kết nối và lấy metadata |
-| `group.id` | Tên consumer group |
-| `key.deserializer` | Giải mã key bytes |
-| `value.deserializer` | Giải mã value bytes |
-| `auto.offset.reset` | Chính sách khi group chưa có offset hoặc offset không còn hợp lệ |
-| `enable.auto.commit` | Bật/tắt commit offset tự động |
-| `allow.auto.create.topics` | Cho phép consumer request metadata có thể kích hoạt auto topic creation trong điều kiện broker hỗ trợ |
-| `metadata.max.age.ms` | Chu kỳ tối đa để làm mới metadata định kỳ |
+| `bootstrap.servers` | List of brokers to initiate connection and fetch metadata |
+| `group.id` | Consumer group name |
+| `key.deserializer` | Decodes key bytes |
+| `value.deserializer` | Decodes value bytes |
+| `auto.offset.reset` | Policy when the group has no offset or the offset is no longer valid |
+| `enable.auto.commit` | Enables/disables automatic offset commit |
+| `allow.auto.create.topics` | Allows consumer metadata requests to trigger auto topic creation where broker supports it |
+| `metadata.max.age.ms` | Maximum interval for periodic metadata refresh |
 
-Với regex subscription, consumer cần nhìn thấy metadata của các topic phù hợp. Principal cũng cần quyền phù hợp để mô tả và đọc các topic đó cùng quyền sử dụng consumer group. Nếu pattern match một topic mà principal không được phép truy cập, consumer có thể gặp lỗi authorization hoặc không thể tiêu thụ topic đó. Quy tắc ACL cụ thể phụ thuộc cơ chế bảo mật và phiên bản cluster.
+With regex subscriptions, the consumer must be able to see metadata for matching topics. The principal also needs appropriate permissions to describe and read those topics, along with permission to use the consumer group. If a pattern matches a topic that the principal is not authorized to access, the consumer may encounter authorization errors or be unable to consume that topic. Specific ACL rules depend on the cluster's security mechanism and version.
 
-Không nên dùng regex rộng rồi cấp quyền đọc toàn cluster chỉ để tránh lỗi. Hãy thiết kế namespace và ACL theo domain/service ownership.
+Do not use a broad regex and then grant cluster-wide read permissions just to avoid errors. Design namespaces and ACLs around domain/service ownership.
 
-## 9. Spring Kafka: khai báo topic list hoặc topic pattern
+## 9. Spring Kafka: Declaring a Topic List or Topic Pattern
 
-Trong Spring Kafka, `@KafkaListener` có thể đăng ký topic bằng danh sách tên hoặc bằng pattern:
+In Spring Kafka, `@KafkaListener` can subscribe to topics by name list or by pattern:
 
 ```java
 @KafkaListener(
@@ -470,7 +470,7 @@ public void consume(String payload) {
 }
 ```
 
-Với pattern:
+With a pattern:
 
 ```java
 @KafkaListener(
@@ -482,52 +482,52 @@ public void consume(String payload) {
 }
 ```
 
-Spring Kafka xây dựng subscription tương ứng cho listener container. Pattern cũng chịu ảnh hưởng của metadata refresh, topic naming convention và group rebalance như Java client nền. Hãy kiểm tra phiên bản Spring Kafka đang dùng vì các thuộc tính annotation và cách cấu hình container có thể thay đổi theo phiên bản.
+Spring Kafka builds the corresponding subscription for the listener container. Patterns are also subject to metadata refresh, topic naming conventions, and group rebalances just like the underlying Java client. Check the Spring Kafka version in use, as annotation attributes and container configuration options may vary by version.
 
-## 10. Các lỗi thường gặp
+## 10. Common Errors
 
-| Lỗi/anti-pattern | Nguyên nhân | Cách xử lý |
+| Error / Anti-Pattern | Cause | Solution |
 |---|---|---|
-| Dùng regex trong `subscribe(Collection<String>)` | Overload này nhận tên topic cụ thể | Dùng `subscribe(Pattern)` nếu cần regex |
-| Pattern `orders.*` không khớp như mong đợi | Dấu `.` trong regex là wildcard; `*` lặp ký tự ngay trước nó | Dùng `^orders\\..+$` để khớp prefix `orders.` |
-| Gọi `subscribe()` lần hai rồi mất topic cũ | Lần gọi mới thay thế tập subscription | Duy trì và gửi lại toàn bộ tập topic mong muốn |
-| Topic mới chưa xuất hiện ngay trong pattern subscription | Client chưa refresh metadata hoặc topic chưa được tạo/hiển thị | Kiểm tra metadata, kết nối broker và chu kỳ refresh |
-| Group rebalance liên tục sau khi topic mới được tạo | Nhiều topic mới hoặc subscription pattern quá rộng làm tập partition thay đổi | Thu hẹp naming convention và triển khai topic theo kế hoạch |
-| Consumer gọi `subscribe()` nhưng không nhận record | Chưa `poll()`, topic không có dữ liệu, offset ở cuối hoặc lỗi deserializer/ACL | Kiểm tra poll loop, assignment, offset, log và quyền |
-| Dùng `assign()` rồi kỳ vọng group tự chia partition | `assign()` là manual assignment | Dùng `subscribe()` nếu cần group management |
-| Commit offset cao hơn record đã xử lý | Xử lý song song không theo dõi offset hoàn tất liên tục | Chỉ commit vị trí liên tục đã xử lý thành công |
-| Regex match topic không mong muốn | Pattern thiếu namespace hoặc quá rộng | Neo regex, kiểm tra danh sách match và ACL |
+| Using regex in `subscribe(Collection<String>)` | This overload expects concrete topic names | Use `subscribe(Pattern)` if regex is needed |
+| Pattern `orders.*` does not match as expected | `.` in regex is a wildcard; `*` repeats the preceding character | Use `^orders\\..+$` to match prefix `orders.` |
+| Calling `subscribe()` a second time loses old topics | The new call replaces the subscription set | Maintain and pass the entire desired topic set again |
+| New topic does not appear immediately in pattern subscription | Client has not refreshed metadata or topic is not yet created/visible | Check metadata, broker connection, and refresh interval |
+| Continuous group rebalances after new topics are created | Many new topics or overly broad subscription pattern changes the partition set | Narrow naming conventions and roll out topics intentionally |
+| Consumer calls `subscribe()` but receives no records | Not polling yet, topic empty, offset at end, or deserializer/ACL error | Check poll loop, assignment, offsets, logs, and permissions |
+| Using `assign()` and expecting the group to distribute partitions | `assign()` is manual assignment | Use `subscribe()` if group management is needed |
+| Committing offsets higher than processed records | Parallel processing without tracking contiguously completed offsets | Commit only up to the contiguously processed successful position |
+| Regex matches unintended topics | Pattern lacks namespace or is too broad | Anchor regex, inspect matched list and ACLs |
 
-## 11. Checklist chọn subscription
+## 11. Subscription Checklist
 
-Trước khi triển khai consumer, hãy xác nhận:
+Before deploying a consumer, verify:
 
-- Topic list có ổn định và được biết trước không? Nếu có, ưu tiên danh sách tường minh.
-- Có cần tự động nhận topic mới theo naming convention không? Nếu có, dùng pattern hẹp và được kiểm soát.
-- Regex đã được test với tên topic hợp lệ và tên không được phép chưa?
-- `group.id`, deserializer và offset policy đã được cấu hình chưa?
-- Consumer có gọi `poll()` thường xuyên và xử lý shutdown đúng cách không?
-- Có listener để lưu tiến độ khi partition bị revoke không?
-- Ứng dụng có xử lý duplicate sau rebalance/crash không?
-- ACL cho phép principal mô tả/đọc các topic được match và sử dụng group không?
-- Đã kiểm tra hành vi khi topic mới được tạo hoặc topic bị xóa chưa?
-- Đã phân biệt group-managed `subscribe()` với manual `assign()` chưa?
+- Is the topic list stable and known in advance? If yes, prefer an explicit list.
+- Is automatic discovery of new topics by naming convention needed? If yes, use a narrow, controlled pattern.
+- Has the regex been tested against valid and disallowed topic names?
+- Are `group.id`, deserializers, and offset policy configured?
+- Does the consumer call `poll()` regularly and handle shutdown properly?
+- Is there a listener to save progress when partitions are revoked?
+- Does the application handle duplicates after a rebalance/crash?
+- Do ACLs allow the principal to describe/read matched topics and use the group?
+- Has behavior been tested when new topics are created or topics are deleted?
+- Have group-managed `subscribe()` and manual `assign()` been clearly distinguished?
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. `subscribe(Collection<String>)` và `subscribe(Pattern)` khác nhau ở đầu vào nào?
-2. Vì sao gọi `subscribe()` chưa có nghĩa partition được gán ngay lập tức?
-3. Trong Java regex, vì sao cần viết `\\.` để khớp dấu chấm trong tên topic?
-4. Pattern `^orders\\..+$` khớp những topic nào và không khớp những topic nào?
-5. Consumer phát hiện topic mới khớp pattern thông qua cơ chế nào?
-6. Vì sao việc topic mới khớp regex có thể kích hoạt rebalance?
-7. Gọi `subscribe()` lần thứ hai có tự động thêm topic vào danh sách cũ không?
-8. `onPartitionsRevoked` và `onPartitionsAssigned` nên được dùng vào việc gì?
-9. `subscription()` khác `assignment()` như thế nào?
-10. Vì sao không nên trộn `subscribe()` và `assign()` trên cùng consumer?
-11. Nếu regex match một topic mà principal không có quyền đọc, ứng dụng có thể gặp vấn đề gì?
-12. Khi nào nên chọn danh sách topic tường minh thay vì regex pattern?
+1. How do `subscribe(Collection<String>)` and `subscribe(Pattern)` differ in their input?
+2. Why does calling `subscribe()` not mean partitions are assigned immediately?
+3. In Java regex, why must you write `\\.` to match a dot in a topic name?
+4. Which topics does pattern `^orders\\..+$` match and which does it not match?
+5. Through what mechanism does a consumer discover a new topic matching a pattern?
+6. Why can a new topic matching a regex trigger a rebalance?
+7. Does calling `subscribe()` a second time automatically add topics to the previous list?
+8. What should `onPartitionsRevoked` and `onPartitionsAssigned` be used for?
+9. How does `subscription()` differ from `assignment()`?
+10. Why should `subscribe()` and `assign()` not be mixed on the same consumer?
+11. If a regex matches a topic that the principal does not have read permission for, what issue might the application encounter?
+12. When should an explicit topic list be chosen instead of a regex pattern?
 
-## Kết luận
+## Conclusion
 
-`subscribe(Collection<String>)` phù hợp khi ứng dụng biết rõ các topic cần đọc; `subscribe(Pattern)` phù hợp khi topic tuân theo một naming convention và consumer cần tự nhận topic mới khớp mẫu. Cả hai đều dựa vào group coordination, `poll()` và rebalance để phân phối partition. Regex cần được giới hạn chặt, listener cần xử lý revoke/assign an toàn và ứng dụng phải phân biệt subscription với assignment. Lựa chọn đúng giúp consumer mở rộng được mà vẫn kiểm soát topic, quyền truy cập và tiến độ xử lý.
+`subscribe(Collection<String>)` is suitable when the application knows the exact topics to read; `subscribe(Pattern)` is suitable when topics follow a naming convention and the consumer needs to automatically pick up new matching topics. Both rely on group coordination, `poll()`, and rebalancing to distribute partitions. Regexes must be tightly scoped, listeners must handle revocation/assignment safely, and the application must distinguish subscription from assignment. The right choice allows consumers to scale while keeping topics, access permissions, and processing progress under control.

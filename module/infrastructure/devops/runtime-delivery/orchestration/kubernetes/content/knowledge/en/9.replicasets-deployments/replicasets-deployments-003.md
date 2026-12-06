@@ -1,38 +1,38 @@
-# Tạo Deployment, Service đi kèm và kiểm chứng các bản sao hoạt động
+# Creating a Deployment with a Companion Service and Verifying Running Replicas
 
-> **Chương:** ReplicaSet và Deployment  
-> **Bối cảnh:** Trong Kubernetes, một Deployment khai báo số bản sao và phiên bản Pod mong muốn; ReplicaSet duy trì số Pod theo template; Service cung cấp điểm truy cập ổn định tới các Pod được chọn và sẵn sàng. Cần kiểm chứng **cả ba tầng**: controller đã tạo đủ Pod, từng Pod thực sự chạy được ứng dụng, và Service định tuyến được request đến các backend. Bài học đi từ manifest đến triển khai, quan sát, thử lỗi, mở rộng và khắc phục sự cố trong cluster thử nghiệm.
+> **Chapter:** ReplicaSets and Deployments  
+> **Context:** In Kubernetes, a Deployment declares the desired replica count and Pod version; a ReplicaSet maintains the Pod count from the template; a Service provides a stable access point to selected, ready Pods. You must verify **all three layers**: that the controller created enough Pods, that each Pod actually runs the application, and that the Service routes requests to the backends. This lesson walks from manifest to deployment, observation, fault injection, scaling, and troubleshooting in a test cluster.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích mối quan hệ **Deployment → ReplicaSet → Pod** và lý do ứng dụng thường được quản lý bằng Deployment thay vì tạo trực tiếp nhiều Pod.
-2. Viết manifest Deployment có `replicas`, `selector`, Pod template, resources và readiness; viết Service `ClusterIP` với selector/port tương ứng.
-3. Hiểu Service chọn **Pod theo label**, không chọn Deployment hay ReplicaSet theo tên.
-4. Kiểm chứng số replica **mong muốn**, **đã tạo**, **đã sẵn sàng** và **khả dụng**, phân biệt chúng với trạng thái container.
-5. Quan sát EndpointSlice và kiểm tra DNS, Service IP, kết nối đến từng Pod IP; nhận biết giới hạn của `port-forward` khi muốn chứng minh load balancing.
-6. Thử tăng/giảm replica và xóa một Pod trong môi trường lab để quan sát cơ chế tự phục hồi.
-7. Kiểm tra rolling update, tác động của readiness, tài nguyên node và cấu hình `maxSurge`/`maxUnavailable`.
-8. Khoanh vùng nguyên nhân khi Deployment đủ replica nhưng Service không phục vụ, hoặc khi Service có tên DNS nhưng request thất bại.
+1. Explain the **Deployment → ReplicaSet → Pod** relationship and why applications are typically managed by a Deployment rather than creating multiple Pods directly.
+2. Write a Deployment manifest with `replicas`, `selector`, Pod template, resources, and readiness; and write a `ClusterIP` Service with matching selector/ports.
+3. Understand that a Service selects **Pods by label**, not Deployments or ReplicaSets by name.
+4. Verify **desired**, **created**, **ready**, and **available** replica counts, distinguishing them from container status.
+5. Inspect EndpointSlices and test DNS, Service IP, and direct Pod IP connections; recognize the limitation of `port-forward` when attempting to demonstrate load balancing.
+6. Scale replicas up/down and delete a Pod in a lab environment to observe self-healing.
+7. Examine rolling updates, the impact of readiness, node resources, and `maxSurge`/`maxUnavailable` settings.
+8. Isolate root causes when a Deployment has enough replicas yet the Service fails to serve, or when Service DNS resolves yet requests fail.
 
 ---
 
-## 1. Vì sao cần cả Deployment, ReplicaSet và Service?
+## 1. Why Are Deployment, ReplicaSet, and Service All Needed?
 
-Một Pod đơn lẻ có thể chạy container, nhưng **Pod là đối tượng có vòng đời hữu hạn**: node có thể lỗi, Pod có thể bị xóa, phiên bản ứng dụng cần cập nhật, container có thể mất khả năng phục vụ. Nếu chỉ tạo vài Pod thủ công, bạn phải tự theo dõi và tạo lại chúng.
+A single Pod can run containers, but **a Pod is an object with a finite lifecycle**: nodes can fail, Pods can be deleted, application versions need updates, and containers can become unable to serve. If you only create several Pods manually, you must track and recreate them yourself.
 
-**Deployment** là cấp điều khiển thường dùng cho ứng dụng stateless cần nhiều bản sao và cập nhật tuần tự. Nó tạo và quản lý ReplicaSet; ReplicaSet quản lý các Pod tương ứng.
+**Deployment** is the standard control layer for stateless applications requiring multiple replicas and sequential updates. It creates and manages ReplicaSets; each ReplicaSet manages its corresponding Pods.
 
-**Service** giải quyết một bài toán khác: client không nên biết trước IP của Pod nào đang chạy. Service có tên DNS và ClusterIP tương đối ổn định trong vòng đời của chính Service, rồi dataplane Kubernetes định tuyến lưu lượng đến các backend phù hợp.
+**Service** solves a different problem: clients should not need to know in advance the IPs of running Pods. A Service has a relatively stable DNS name and ClusterIP over the Service's lifetime, and the Kubernetes dataplane routes traffic to eligible backends.
 
 ```mermaid
 flowchart TD
-    USER["Client trong cluster"] --> DNS["DNS: replica-web.deployment-lab.svc"]
+    USER["In-cluster client"] --> DNS["DNS: replica-web.deployment-lab.svc"]
     DNS --> SVC["Service replica-web, ClusterIP:80"]
-    SVC --> EP["EndpointSlice: các Pod backend"]
+    SVC --> EP["EndpointSlice: backend Pods"]
     subgraph CTRL["Workload control"]
-      DEP["Deployment replica-web, replicas=3"] --> RS["ReplicaSet do Deployment quản lý"]
+      DEP["Deployment replica-web, replicas=3"] --> RS["Deployment-managed ReplicaSet"]
       RS --> P1["Pod A: NGINX :80"]
       RS --> P2["Pod B: NGINX :80"]
       RS --> P3["Pod C: NGINX :80"]
@@ -42,47 +42,47 @@ flowchart TD
     EP --> P3
 ```
 
-Sơ đồ diễn tả mối quan hệ điều khiển và đường request ở mức khái niệm. **Gói tin không đi qua ReplicaSet hoặc Deployment**: chúng là các controller/object quản lý trạng thái, không phải reverse proxy. Khi request đến Service, dataplane (ví dụ kube-proxy hoặc triển khai tương đương) chuyển lưu lượng theo thông tin endpoint và chính sách mạng.
+This diagram illustrates conceptual control relationships and the request path. **Packets do not pass through a ReplicaSet or Deployment**: those are state-management controllers/objects, not reverse proxies. When a request hits the Service, the dataplane (such as kube-proxy or an equivalent implementation) forwards traffic based on endpoint information and network policies.
 
-### 1.1. Bảng trách nhiệm
+### 1.1. Responsibility Matrix
 
-| Thành phần | Câu hỏi được giải quyết | Điều không tự bảo đảm |
+| Component | Question answered | What is not automatically guaranteed |
 | --- | --- | --- |
-| Deployment | Phiên bản Pod template nào và cần bao nhiêu Pod? | Ứng dụng khỏe, DNS hoặc request thành công |
-| ReplicaSet | Số Pod phù hợp template/selector có đạt replica mong muốn? | Tải được image, Pod Ready, traffic được phân phối |
-| Pod | Một hoặc nhiều container chạy trên node nào và trạng thái ra sao? | Được client tìm thấy qua tên ổn định |
-| Service | Client liên hệ điểm truy cập nào và các Pod nào là backend? | Có backend Ready nếu selector/ứng dụng sai |
-| EndpointSlice | Những địa chỉ backend/port và điều kiện endpoint đang được công bố? | Route, CNI hoặc ứng dụng đích chắc chắn hoạt động |
-| Scheduler | Pod được gán node đủ điều kiện/tài nguyên nào? | Container chạy thành công sau khi đặt node |
-| Kubelet/runtime | Container được khởi chạy, kiểm tra health và báo status | Logic nghiệp vụ trả kết quả đúng |
-| DNS và dataplane | Phân giải Service name và chuyển gói tin tới endpoint | ReplicaSet tự tạo đủ Pod hay SLO của API |
+| Deployment | Which Pod template version and how many Pods are needed? | Application health, DNS, or request success |
+| ReplicaSet | Do Pods matching the template/selector meet desired replicas? | Image pull success, Pod Ready, or traffic distribution |
+| Pod | Which node runs one or more containers and what is their status? | Being discoverable by clients via a stable name |
+| Service | Which entry point do clients call and which Pods are backends? | Having Ready backends if selector or app is wrong |
+| EndpointSlice | Which backend addresses/ports and endpoint conditions are published? | That routes, CNI, or the target app actually work |
+| Scheduler | Which eligible node with sufficient resources gets the Pod? | That containers run cleanly after placement |
+| Kubelet/runtime | Starts containers, runs health checks, reports status | That business logic returns correct results |
+| DNS and dataplane | Resolves Service names and forwards packets to endpoints | That ReplicaSet created enough Pods or API SLOs are met |
 
-### 1.2. Tại sao không tạo một Service rồi mong nó tự tạo Pod?
+### 1.2. Why Not Create a Service and Expect It to Create Pods?
 
-Service **không tạo workload**. Nếu Service có `selector: {app: replica-web}` mà không có Pod nào mang label phù hợp và đủ điều kiện, Service có thể vẫn có ClusterIP, nhưng không có endpoint sẵn sàng để chuyển tiếp.
+A Service **does not create workloads**. If a Service has `selector: {app: replica-web}` while no eligible Pods carry matching labels, the Service may still receive a ClusterIP, but it will have no ready endpoints to forward to.
 
-Tương tự, Deployment có ba Pod `Ready` nhưng **không có Service** thì ứng dụng vẫn có thể hoạt động qua Pod IP, song client phải tự tìm Pod và ứng phó khi IP thay đổi. Hai nhóm tài nguyên bổ sung cho nhau.
+Conversely, if a Deployment has three `Ready` Pods **without a Service**, the app can still respond on Pod IPs, but clients must discover Pods themselves and handle IP changes. The two resource groups complement each other.
 
-### 1.3. Mô hình trạng thái mong muốn
+### 1.3. The Desired State Model
 
-Giả sử Deployment khai báo:
+Suppose a Deployment declares:
 
 ```yaml
 spec:
   replicas: 3
 ```
 
-Nếu chỉ có hai Pod phù hợp vì một Pod đã bị xóa, ReplicaSet controller phát hiện chênh lệch và cố tạo Pod thay thế. Nếu cả ba Pod hiện hữu nhưng một Pod không `Ready`, ReplicaSet không tự hiểu lỗi nghiệp vụ hoặc tự tạo Pod thứ tư chỉ để đạt ba Pod Ready; kubelet, probes và Deployment conditions sẽ phản ánh tình huống này.
+If only two matching Pods exist because one was deleted, the ReplicaSet controller detects the discrepancy and attempts to create a replacement Pod. If all three Pods exist but one is not `Ready`, the ReplicaSet does not understand application bugs or create a fourth Pod just to get three Ready Pods; kubelet, probes, and Deployment conditions reflect this state.
 
-**Đếm đúng số Pod không tương đương có đủ khả năng phục vụ**. Đó là điểm chính cần chứng minh bằng thực hành.
+**Having the right Pod count is not equivalent to having enough serving capacity.** That is a key point to verify hands-on.
 
 ---
 
-## 2. Hiểu selector và labels trước khi tạo tài nguyên
+## 2. Understanding Selectors and Labels Before Creating Resources
 
-### 2.1. Deployment selector và Pod template labels
+### 2.1. Deployment Selector and Pod Template Labels
 
-Deployment dùng `spec.selector` để xác định Pod/ReplicaSet thuộc phạm vi quản lý, với các quy tắc matching và ownership của controller. Một cấu hình đơn giản:
+A Deployment uses `spec.selector` to identify Pods/ReplicaSets within its management scope, following controller matching and ownership rules. A simple configuration:
 
 ```yaml
 spec:
@@ -96,13 +96,13 @@ spec:
         tier: frontend
 ```
 
-`selector.matchLabels` phải phù hợp với nhãn Pod template. Nếu manifest sai quan hệ này, API có thể từ chối Deployment. Với Deployment `apps/v1`, `spec.selector` là trường bắt buộc và nhìn chung **không thể sửa sau khi tạo**.
+`selector.matchLabels` must match the Pod template labels. If the manifest breaks this relationship, the API may reject the Deployment. For an `apps/v1` Deployment, `spec.selector` is required and generally **cannot be modified after creation**.
 
-**Đừng đặt selector quá rộng** khi nhiều controller có thể tạo Pod trong cùng namespace. Ví dụ chỉ dùng `app: web` cho hai Deployment không liên quan có thể gây chồng lấn. Dùng labels có chủ đích, phù hợp với cách quản lý ownership và release.
+**Avoid overly broad selectors** when multiple controllers create Pods in the same namespace. For example, using only `app: web` across two unrelated Deployments can cause overlap. Use deliberate labels aligned with ownership and release management.
 
-### 2.2. Service selector chọn nhãn của Pod
+### 2.2. Service Selector Matches Pod Labels
 
-Service độc lập có:
+An independent Service has:
 
 ```yaml
 spec:
@@ -113,49 +113,49 @@ spec:
       targetPort: http
 ```
 
-Service dùng selector để tìm **Pod có label `app: replica-web`** trong namespace của nó, không dựa trên tên Deployment.
+The Service uses its selector to find **Pods with label `app: replica-web`** in its namespace—not by Deployment name.
 
-Ba tình huống:
+Three scenarios:
 
-| Cấu hình Service | Kết quả thường gặp |
+| Service configuration | Typical result |
 | --- | --- |
-| Selector khớp các Pod Ready | EndpointSlice phản ánh backend phù hợp |
-| Selector sai, không Pod nào khớp | Service vẫn tồn tại nhưng không có backend phù hợp |
-| Selector khớp Pod chưa Ready | Endpoint có thể không được xem là sẵn sàng; route bình thường thường loại backend chưa Ready |
+| Selector matches Ready Pods | EndpointSlice reflects matching backends |
+| Wrong selector, no Pods match | Service exists but has no matching backends |
+| Selector matches unready Pods | Endpoints may be marked unready; normal routing excludes unready backends |
 
-EndpointSlice có thể phản ánh cả trạng thái endpoint chưa sẵn sàng/đang kết thúc tùy điều kiện; vì vậy phải đọc **địa chỉ và conditions**, không chỉ đếm số EndpointSlice.
+EndpointSlices can reflect both unready and terminating endpoints depending on conditions; therefore, inspect **addresses and conditions**, not merely the count of EndpointSlice objects.
 
-### 2.3. `port`, `targetPort`, `containerPort` không phải cùng một giá trị
+### 2.3. `port`, `targetPort`, and `containerPort` Are Not the Same Thing
 
-| Trường | Nằm ở đâu | Vai trò |
+| Field | Location | Role |
 | --- | --- | --- |
-| `containers[].ports[].containerPort` | Pod template | Mô tả cổng container dự kiến dùng; có thể đặt tên |
-| `Service.spec.ports[].port` | Service | Cổng client dùng để gọi Service |
-| `Service.spec.ports[].targetPort` | Service | Cổng đích ở Pod; có thể là số hoặc tên cổng đã khai báo |
-| `Service.spec.ports[].name` | Service | Tên cổng Service; hữu ích với nhiều cổng hoặc tích hợp khác |
+| `containers[].ports[].containerPort` | Pod template | Documents the port the container is expected to use; can be named |
+| `Service.spec.ports[].port` | Service | Port clients use to call the Service |
+| `Service.spec.ports[].targetPort` | Service | Destination port on the Pod; can be a number or declared port name |
+| `Service.spec.ports[].name` | Service | Service port name; useful for multi-port Services or integrations |
 
-Ví dụ:
+Example:
 
 ```yaml
-# Trong container
+# In container
 ports:
   - name: http
     containerPort: 80
 
-# Trong Service
+# In Service
 ports:
   - name: http
     port: 80
     targetPort: http
 ```
 
-Khi client gọi `http://replica-web:80`, Service/dataplane chuyển đến cổng container ứng với tên `http`, ở đây là 80. **Khai báo `containerPort` không tự mở socket**: ứng dụng trong container vẫn phải thực sự lắng nghe cổng đó.
+When a client calls `http://replica-web:80`, the Service/dataplane forwards to the container port named `http`, which is 80 here. **Declaring `containerPort` does not open a socket**: the application inside the container must still actually listen on that port.
 
-### 2.4. Phân biệt tên và phạm vi
+### 2.4. Distinguishing Names and Scope
 
-Trong bài lab, namespace là `deployment-lab`; Deployment, Service và Pod thuộc namespace này.
+In this lab, the namespace is `deployment-lab`; the Deployment, Service, and Pods belong to this namespace.
 
-Tên DNS thông thường:
+Common DNS names:
 
 ```text
 replica-web
@@ -164,15 +164,15 @@ replica-web.deployment-lab.svc
 replica-web.deployment-lab.svc.cluster.local
 ```
 
-Tên ngắn `replica-web` thường được phân giải trong Pod **cùng namespace** nhờ DNS search path. `cluster.local` là cluster domain mặc định phổ biến nhưng **có thể thay đổi**. Không hardcode DNS domain khi chưa kiểm tra môi trường.
+The short name `replica-web` typically resolves inside Pods in the **same namespace** via DNS search paths. `cluster.local` is a common default cluster domain, though **it can be customized**. Do not hardcode DNS domains without verifying your environment.
 
 ---
 
-## 3. Chuẩn bị môi trường thực hành an toàn
+## 3. Preparing a Safe Practice Environment
 
-> Các thao tác tiếp theo tạo/xóa tài nguyên. Chỉ sử dụng cluster lab có quyền phù hợp. Không áp dụng vào namespace shared/production; không cần tạo `LoadBalancer` công khai hay volume dữ liệu để hoàn thành bài.
+> The following operations create and delete resources. Use only a lab cluster where you have appropriate permissions. Do not apply to shared/production namespaces; public `LoadBalancer` Services or persistent volumes are not needed for this lesson.
 
-### 3.1. Kiểm tra kubeconfig và context
+### 3.1. Check kubeconfig and context
 
 ```bash
 kubectl config current-context
@@ -181,9 +181,9 @@ kubectl cluster-info
 kubectl version --client
 ```
 
-`kubectl` gửi yêu cầu theo **context** hiện hành trong kubeconfig: context tham chiếu cluster, user và namespace mặc định. Dùng đúng YAML nhưng sai context có thể tạo Deployment trên cluster không mong muốn.
+`kubectl` sends requests to the active **context** in kubeconfig, which references a cluster, user, and default namespace. Using valid YAML against the wrong context can create a Deployment on an unintended cluster.
 
-### 3.2. Kiểm tra quyền cần thiết
+### 3.2. Check required permissions
 
 ```bash
 kubectl auth can-i create namespaces
@@ -193,36 +193,36 @@ kubectl auth can-i get pods -n deployment-lab
 kubectl auth can-i get endpointslices.discovery.k8s.io -n deployment-lab
 ```
 
-Nếu namespace chưa tồn tại, `can-i` vẫn là phép kiểm tra authorization ở namespace được chỉ định, nhưng không tạo namespace. Nó cũng không chứng minh admission, quota, image pull hay khả năng chạy Pod sẽ thành công.
+If the namespace does not exist yet, `can-i` still checks authorization for that namespace name without creating it. It does not prove admission, quotas, image pulls, or Pod execution will succeed.
 
-### 3.3. Tạo namespace riêng
+### 3.3. Create a dedicated namespace
 
 ```bash
 kubectl create namespace deployment-lab
 kubectl get namespace deployment-lab
 ```
 
-Nếu namespace đã tồn tại, lệnh `create` có thể trả `AlreadyExists`; **không xóa** namespace đó nếu bạn chưa chắc nó dành riêng cho mình. Trong môi trường hạn chế quyền tạo Namespace, nhờ người quản trị cung cấp một namespace lab được phép sử dụng và thay tên namespace trong toàn bộ ví dụ.
+If the namespace already exists, `create` may return `AlreadyExists`; **do not delete** it unless you are certain it belongs solely to you. In environments without Namespace creation permissions, ask an administrator for a dedicated lab namespace and substitute its name throughout all examples.
 
-Việc tách thao tác tạo namespace giúp các lệnh kiểm tra phía server và Deployment/Service hoạt động trong một namespace chắc chắn đã tồn tại.
+Separating namespace creation allows server-side checks and Deployment/Service operations to run against an already-existing namespace.
 
-### 3.4. Các giả định kỹ thuật của bài thử
+### 3.4. Technical Assumptions for This Exercise
 
-- Cluster có node đủ tài nguyên chạy **ba Pod NGINX** và một Pod client debug.
-- Cluster có kết nối registry để tải image, hoặc image đã có sẵn trên node.
-- CNI, Service dataplane và DNS cluster đã được cấu hình.
-- Không có NetworkPolicy hoặc admission policy chặn các luồng phục vụ bài thử, hoặc đã cấp các luồng cần thiết.
-- Namespace có quota và security policy cho phép manifest ví dụ.
+- The cluster has nodes with enough resources to run **three NGINX Pods** and one debug client Pod.
+- The cluster can reach the image registry, or images are cached on nodes.
+- CNI, Service dataplane, and cluster DNS are configured.
+- No NetworkPolicy or admission policy blocks the flows used in this exercise, or necessary exceptions are granted.
+- The namespace has quotas and security policies permitting the example manifest.
 
-Nếu môi trường không đáp ứng, dùng Events và thông báo cụ thể để điều chỉnh **theo quy định cluster**, không bỏ qua chính sách bảo mật một cách tùy tiện.
+If the environment lacks any prerequisite, use Events and specific messages to adjust **within cluster policies** rather than bypassing security controls.
 
 ---
 
-## 4. Viết manifest Deployment và Service có thể chạy
+## 4. Writing a Runnable Deployment and Service Manifest
 
-Mục tiêu lab là chạy **ba replica NGINX**; mỗi replica sẽ trả về **tên Pod của chính nó** qua HTTP. Nhờ vậy, việc gọi Service không chỉ trả một trang mặc định giống nhau, mà có thể giúp quan sát request đến backend nào.
+The lab goal is to run **three NGINX replicas**, where each replica returns **its own Pod name** over HTTP. That way, calling the Service shows more than an identical default page—it helps you observe which backend handled the request.
 
-Lưu thành `replica-web.yaml`:
+Save as `replica-web.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -307,97 +307,97 @@ spec:
       protocol: TCP
 ```
 
-### 4.1. Vì sao ví dụ dùng NGINX tự ghi tên Pod?
+### 4.1. Why Does the Example Have NGINX Write Its Own Pod Name?
 
-Trong container, `$HOSTNAME` thông thường được Kubernetes đặt theo hostname của Pod nếu không cấu hình khác. Shell ghi:
+Inside a container, `$HOSTNAME` is normally set by Kubernetes to the Pod's hostname unless configured otherwise. The shell writes:
 
 ```text
 served-by=replica-web-<replicaset-hash>-<pod-suffix>
 ```
 
-vào `index.html`, rồi dùng `exec` chạy NGINX làm tiến trình chính. Mỗi Pod sinh tên riêng. Khi client nhận nội dung của các Pod khác nhau, bạn có thêm bằng chứng rằng nhiều backend đang phục vụ.
+into `index.html`, then uses `exec` to run NGINX as the main process. Each Pod produces its own name. When clients receive output from different Pod names, you gain additional evidence that multiple backends are serving.
 
-**Giới hạn:** Ví dụ ghi file trực tiếp vào filesystem của image và chạy NGINX trên cổng 80 theo cấu hình thông thường của image. Đây là bài lab, **không phải** manifest production hardened. Với production, cần thiết kế non-root image, filesystem chỉ đọc, volume ghi phù hợp, image pin digest và securityContext theo chính sách cluster.
+**Limitation:** This example writes directly to the image filesystem and runs NGINX on port 80 using the image's default setup. This is a lab exercise, **not** a hardened production manifest. For production, use non-root images, read-only root filesystems, appropriate writable volumes, digest-pinned images, and `securityContext` aligned with cluster policies.
 
-`nginx:stable-alpine` là **tag có thể thay đổi theo thời gian**; production nên dùng digest/version đã xác minh. Nếu image không được phép bởi admission policy hoặc registry, thay bằng image ứng dụng được tổ chức phê duyệt, miễn là có endpoint HTTP phản hồi ổn định.
+`nginx:stable-alpine` is a **tag that can change over time**; production should use verified digests/versions. If this image is disallowed by admission policies or unavailable in your registry, substitute an organization-approved image that provides a stable HTTP endpoint.
 
-### 4.2. Đọc từng trường quan trọng
+### 4.2. Reading Key Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `replicas: 3` | ReplicaSet được yêu cầu duy trì ba Pod khớp template |
-| `selector.matchLabels` | Tập nhãn bắt buộc khớp Pod template |
-| `template.metadata.labels` | Nhãn thực của các Pod mới, để controller và Service chọn |
-| `template.spec.containers` | Các container sẽ được tạo trong **mỗi** Pod |
-| `resources.requests` | Scheduler dùng khi xét khả năng đặt Pod; mỗi replica cần resources |
-| `resources.limits` | Giới hạn runtime của container theo khả năng hệ thống |
-| `readinessProbe` | Báo container đủ điều kiện phục vụ; ảnh hưởng Pod readiness và endpoint |
-| `livenessProbe` | Cho kubelet biết khi nào nên restart container nếu không khỏe |
-| `strategy.maxSurge: 1` | Cho phép tạo thêm tối đa một Pod trong rolling update theo quy tắc tính |
-| `strategy.maxUnavailable: 0` | Trong rolling update, mục tiêu không chủ động giảm replica khả dụng dưới desired |
-| Service `type: ClusterIP` | Cung cấp địa chỉ Service nội bộ cluster |
-| Service `selector` | Tìm Pod mang `app: replica-web` |
-| Service `targetPort: http` | Chuyển tới cổng có tên `http` của Pod |
+| `replicas: 3` | ReplicaSet is requested to maintain three Pods matching the template |
+| `selector.matchLabels` | Label set that must match the Pod template |
+| `template.metadata.labels` | Actual labels on new Pods, used by controllers and Services |
+| `template.spec.containers` | Containers created in **each** Pod |
+| `resources.requests` | Used by the scheduler for placement decisions; each replica requires these resources |
+| `resources.limits` | Runtime container ceiling enforced by the system |
+| `readinessProbe` | Signals the container is eligible to serve; affects Pod readiness and endpoints |
+| `livenessProbe` | Tells kubelet when to restart an unhealthy container |
+| `strategy.maxSurge: 1` | Allows temporarily creating up to one extra Pod during rolling updates per calculation rules |
+| `strategy.maxUnavailable: 0` | During rolling updates, targets not proactively reducing available replicas below desired |
+| Service `type: ClusterIP` | Provides an internal cluster Service IP |
+| Service `selector` | Finds Pods carrying `app: replica-web` |
+| Service `targetPort: http` | Forwards to the Pod port named `http` |
 
-`maxSurge` và `maxUnavailable` có ý nghĩa khi thay đổi **Pod template** trong rollout, không phải khi chỉ tăng/giảm `replicas` thông thường. Dù `maxUnavailable: 0`, vẫn có thể xảy ra gián đoạn do node lỗi, ứng dụng không thực sự khỏe, capacity thiếu hoặc sự cố network.
+`maxSurge` and `maxUnavailable` apply when modifying the **Pod template** during a rollout, not when merely scaling `replicas`. Even with `maxUnavailable: 0`, disruptions can still occur from node failures, unhealthy apps, capacity shortages, or network outages.
 
-### 4.3. Tại sao có readiness probe?
+### 4.3. Why Include a Readiness Probe?
 
-Một Pod có thể được tạo và container đang chạy nhưng NGINX chưa mở cổng, image đang chuẩn bị cấu hình hoặc HTTP handler lỗi. Readiness giúp Kubernetes tránh coi Pod đó là backend bình thường quá sớm.
+A Pod may be created with its container running while NGINX has not opened its port yet, is still preparing config, or has a failing HTTP handler. Readiness prevents Kubernetes from treating the Pod as a normal backend too early.
 
-Trong ví dụ, `GET /` sẽ thành công khi NGINX trả trang đã tạo. Với ứng dụng thực, endpoint readiness phải phản ánh **khả năng nhận request có ý nghĩa**, thay vì chỉ trả 200 vô điều kiện.
+In this example, `GET /` succeeds once NGINX serves the generated file. In real apps, the readiness endpoint should reflect **meaningful request-handling capability** rather than unconditionally returning 200.
 
-Không dùng liveness như readiness: liveness thất bại lâu có thể restart container. Nếu một dependency như database tạm không khỏe nhưng ứng dụng có thể retry và hồi phục, readiness thất bại thường hợp lý hơn restart liên tục.
+Do not use liveness as a substitute for readiness: prolonged liveness failures restart containers. If an external dependency like a database is temporarily unhealthy while the app can retry and recover, failing readiness is usually far better than constant restarts.
 
-### 4.4. Vì sao Service và Deployment cùng tên nhưng khác loại?
+### 4.4. Why Do Service and Deployment Share the Same Name?
 
-Cả hai có `metadata.name: replica-web`, nhưng thuộc **resource khác nhau**:
+Both have `metadata.name: replica-web`, yet they are **different resource kinds**:
 
 ```text
 Deployment: apps/v1, deployments, deployment-lab/replica-web
 Service:    v1,      services,    deployment-lab/replica-web
 ```
 
-Không có cơ chế tự động “Service cùng tên thì lấy Deployment đó”. Quan hệ backend đến từ **nhãn Pod và selector Service**.
+There is no automatic rule that "a Service with the same name picks that Deployment." Backend selection comes solely from **Pod labels and the Service selector**.
 
 ---
 
-## 5. Kiểm tra manifest và tạo tài nguyên
+## 5. Validating the Manifest and Creating Resources
 
-### 5.1. Kiểm tra phía client
+### 5.1. Client-side check
 
 ```bash
 kubectl apply --dry-run=client -f replica-web.yaml
 ```
 
-Client dry-run giúp phát hiện một số vấn đề đầu vào nhưng **không** chứng minh RBAC, admission, quota, CNI, scheduling hoặc image pull sẽ thành công.
+Client dry-run catches basic input errors, but **does not** prove RBAC, admission, quotas, CNI, scheduling, or image pulls will succeed.
 
-### 5.2. Kiểm tra phía API server nếu phù hợp
+### 5.2. API server check if appropriate
 
-Vì namespace `deployment-lab` đã được tạo ở mục 3:
+Since the `deployment-lab` namespace was created in Section 3:
 
 ```bash
 kubectl apply --dry-run=server -f replica-web.yaml
 ```
 
-Server dry-run có thể kiểm tra schema, authorization và admission ở API server mà không lưu thay đổi. Nó không khởi chạy container thật. Một số admission webhook không hỗ trợ dry-run có thể ảnh hưởng phép thử; cần đọc thông báo server thay vì tắt validation bừa bãi.
+Server dry-run validates schema, authorization, and admission on the API server without persisting changes. It does not launch real containers. Admission webhooks that do not support dry-run may affect the check; read server messages rather than disabling validation indiscriminately.
 
-### 5.3. Apply cấu hình khai báo
+### 5.3. Apply the declarative configuration
 
 ```bash
 kubectl apply -f replica-web.yaml
 ```
 
-Đầu ra điển hình:
+Typical output:
 
 ```text
 deployment.apps/replica-web created
 service/replica-web created
 ```
 
-Nếu lặp lại khi manifest và trạng thái quản lý không đổi, đầu ra thường là `unchanged`. Phản hồi `created`, `configured` hoặc `unchanged` chỉ nói về yêu cầu API; **không bảo đảm có ba Pod Ready**.
+Reapplying when neither the manifest nor managed state changed typically outputs `unchanged`. Responses like `created`, `configured`, or `unchanged` only report API acceptance; **they do not guarantee three Ready Pods**.
 
-### 5.4. Xem chuỗi object được tạo
+### 5.4. Inspect the created object chain
 
 ```bash
 kubectl -n deployment-lab get deployment replica-web -o wide
@@ -406,22 +406,22 @@ kubectl -n deployment-lab get pods -l app=replica-web -o wide
 kubectl -n deployment-lab get service replica-web -o wide
 ```
 
-Bạn sẽ thấy:
+You will see:
 
-1. Một Deployment tên `replica-web`.
-2. Ít nhất một ReplicaSet được Deployment tạo; tên thường chứa hash của Pod template.
-3. Ba Pod được ReplicaSet điều khiển khi đã hội tụ.
-4. Một Service với ClusterIP và cổng 80.
+1. One Deployment named `replica-web`.
+2. At least one ReplicaSet created by the Deployment; its name normally includes a Pod template hash.
+3. Three Pods managed by the ReplicaSet once converged.
+4. One Service with a ClusterIP and port 80.
 
-Tên ReplicaSet/Pod được sinh động, không được viết cứng vào script tự động hóa. Các selector và owner references là nguồn dữ liệu đáng tin hơn việc đoán tên.
+ReplicaSet and Pod names are dynamically generated; never hardcode them in automation scripts. Selectors and owner references are far more reliable than guessing names.
 
 ---
 
-## 6. Kiểm chứng số lượng replica đúng nghĩa
+## 6. Properly Verifying Replica Counts
 
-Một Deployment khỏe thường cần kiểm tra **mong muốn**, **đang tồn tại**, **sẵn sàng**, **khả dụng**.
+A healthy Deployment requires checking **desired**, **existing**, **ready**, and **available** counts.
 
-### 6.1. Kiểm tra Deployment
+### 6.1. Inspect the Deployment
 
 ```bash
 kubectl -n deployment-lab get deployment replica-web
@@ -429,31 +429,31 @@ kubectl -n deployment-lab describe deployment replica-web
 kubectl -n deployment-lab rollout status deployment/replica-web --timeout=180s
 ```
 
-Ví dụ đầu ra minh họa:
+Illustrative output example:
 
 ```text
 NAME          READY   UP-TO-DATE   AVAILABLE   AGE
 replica-web   3/3     3            3           2m
 ```
 
-| Cột | Ý nghĩa ở mức thực hành |
+| Column | Practical meaning |
 | --- | --- |
-| `READY 3/3` | Số Pod Ready so với số mong muốn trong quan sát Deployment |
-| `UP-TO-DATE 3` | Số Pod thuộc template mới nhất theo Deployment |
-| `AVAILABLE 3` | Số Pod đáp ứng điều kiện available của Deployment |
-| `AGE` | Thời gian tồn tại của Deployment object |
+| `READY 3/3` | Ready Pods compared to desired count observed by Deployment |
+| `UP-TO-DATE 3` | Pods matching the latest template per Deployment |
+| `AVAILABLE 3` | Pods meeting Deployment availability criteria |
+| `AGE` | Age of the Deployment object |
 
-Khi **chỉ có 2/3 Ready**, không được báo “đủ ba bản sao hoạt động” dù `replicas: 3` trong manifest và có ba Pod object. Cần kiểm tra Pod nào chưa Ready và vì sao.
+When **only 2/3 are Ready**, never report "all three replicas are operational" even though `replicas: 3` is in the manifest and three Pod objects exist. Inspect which Pod is not Ready and why.
 
-`kubectl rollout status` theo dõi rollout của Deployment; không phải phép kiểm thử toàn bộ hành vi ứng dụng hay đường public Internet.
+`kubectl rollout status` monitors Deployment rollout convergence; it does not test full application behavior or public Internet reachability.
 
-### 6.2. Xem trường status trực tiếp
+### 6.2. Inspect status fields directly
 
 ```bash
 kubectl -n deployment-lab get deployment replica-web -o yaml
 ```
 
-Các trường cần tìm:
+Fields to inspect:
 
 ```yaml
 spec:
@@ -466,34 +466,34 @@ status:
   observedGeneration: 1
 ```
 
-Đây là **trích đoạn minh họa**; status chỉ xuất hiện theo dữ liệu controller đã quan sát, có thể chưa có đủ trường ngay khi tạo.
+This is an **illustrative snippet**; status fields appear as the controller observes state and may not all be populated immediately upon creation.
 
-- `spec.replicas`: số lượng người vận hành khai báo.
-- `status.replicas`: số Pod được controller quan sát là thuộc phạm vi quản lý.
-- `status.readyReplicas`: số Pod đạt readiness.
-- `status.availableReplicas`: số Pod được tính available theo điều kiện Deployment, gồm `minReadySeconds` nếu cấu hình.
-- `status.updatedReplicas`: số Pod thuộc Pod template hiện tại.
-- `metadata.generation` và `status.observedGeneration`: giúp nhận biết controller đã quan sát đến phiên bản mong muốn nào.
+- `spec.replicas`: count declared by the operator.
+- `status.replicas`: Pods observed by the controller as within scope.
+- `status.readyReplicas`: Pods passing readiness.
+- `status.availableReplicas`: Pods counted available per Deployment rules, including `minReadySeconds` if configured.
+- `status.updatedReplicas`: Pods running the current Pod template.
+- `metadata.generation` and `status.observedGeneration`: indicate which desired spec generation the controller has observed.
 
-**Quan sát không phải giao dịch đồng bộ.** API có thể chấp nhận Deployment trước khi scheduler/kubelet tạo Pod và cập nhật status. Chênh lệch ngắn sau apply là bình thường; chênh lệch kéo dài cần xem Events.
+**Observation is not a synchronous transaction.** The API accepts a Deployment before the scheduler/kubelet creates Pods and updates status. Brief discrepancies right after `apply` are normal; persistent discrepancies warrant checking Events.
 
-### 6.3. Kiểm tra ReplicaSet
+### 6.3. Inspect the ReplicaSet
 
 ```bash
 kubectl -n deployment-lab get replicasets -l app=replica-web
 kubectl -n deployment-lab describe deployment replica-web
 ```
 
-Ví dụ:
+Example:
 
 ```text
 NAME                     DESIRED   CURRENT   READY   AGE
 replica-web-6f8c7c9d5f  3         3         3       2m
 ```
 
-Một ReplicaSet mới thường được tạo khi Pod template thay đổi; trong rolling update, **nhiều ReplicaSet có thể tồn tại cùng lúc**, và ReplicaSet cũ có thể được scale về 0 để giữ lịch sử revision. Vì vậy đừng yêu cầu “chỉ có đúng một ReplicaSet” như tiêu chuẩn sức khỏe của Deployment.
+A new ReplicaSet is typically created when the Pod template changes; during rolling updates, **multiple ReplicaSets can coexist**, and old ReplicaSets may be scaled to 0 to retain revision history. Therefore, do not require "only one ReplicaSet exists" as a Deployment health criterion.
 
-### 6.4. Kiểm tra từng Pod
+### 6.4. Inspect each Pod
 
 ```bash
 kubectl -n deployment-lab get pods -l app=replica-web -o wide
@@ -502,7 +502,7 @@ kubectl -n deployment-lab wait \
   --for=condition=Ready pod -l app=replica-web --timeout=180s
 ```
 
-Một kết quả minh họa:
+Illustrative output:
 
 ```text
 NAME                           READY   STATUS    RESTARTS   IP
@@ -511,19 +511,19 @@ replica-web-6f8c7c9d5f-b2222   1/1     Running   0          10.0.2.9
 replica-web-6f8c7c9d5f-c3333   1/1     Running   0          10.0.1.11
 ```
 
-Tên và IP trên **chỉ là ví dụ**, không phải địa chỉ có thể dùng lại.
+The names and IPs above are **examples only**, not reusable addresses.
 
-- `READY 1/1` nghĩa là một container trong ví dụ đang Ready.
-- `Running` là trạng thái phase/mức hiển thị tổng quát, **không tương đương** tất cả container Ready.
-- `RESTARTS` phản ánh số lần container restart đã được ghi nhận; sau restart Pod vẫn có thể Ready.
-- `IP` là Pod IP, có thể thay đổi khi Pod được tạo lại.
-- `NODE` (khi dùng `-o wide`) giúp kiểm chứng Pod được schedule lên máy nào.
+- `READY 1/1` means the single container in this example is Ready.
+- `Running` is a high-level phase/display state, **not equivalent** to all containers being Ready.
+- `RESTARTS` reflects recorded container restarts; after restarting, a Pod can still become Ready.
+- `IP` is the Pod IP, which can change if the Pod is recreated.
+- `NODE` (shown with `-o wide`) verifies which machine each Pod was scheduled onto.
 
-**Ba Pod Ready có thể cùng một node**. Không được suy ra ba replica đồng nghĩa chịu được mất ba node hoặc luôn phân bố ba availability zone.
+**Three Ready Pods might reside on the same node.** Never infer that three replicas survive losing three nodes or automatically span three availability zones.
 
-### 6.5. Đường ownership
+### 6.5. Ownership path
 
-Một Pod do ReplicaSet tạo thường có owner reference trỏ đến ReplicaSet; ReplicaSet có owner reference trỏ đến Deployment.
+A Pod created by a ReplicaSet typically has an owner reference pointing to that ReplicaSet; the ReplicaSet has an owner reference pointing to the Deployment.
 
 ```mermaid
 flowchart TD
@@ -536,7 +536,7 @@ flowchart TD
     S -. "selector app=replica-web" .-> C
 ```
 
-Đọc Pod cụ thể sau khi lấy tên thực:
+Inspect a specific Pod after retrieving its actual name:
 
 ```bash
 kubectl -n deployment-lab get pods -l app=replica-web
@@ -545,13 +545,13 @@ kubectl -n deployment-lab get pod TEN_POD_THUC_TE \
   -o jsonpath='{.metadata.ownerReferences[0].kind}{" "}{.metadata.ownerReferences[0].name}{"\n"}'
 ```
 
-Kết quả thường là `ReplicaSet TEN_REPLICASET`. Không sửa trực tiếp ReplicaSet do Deployment sở hữu để thay image/replica lâu dài: Deployment tiếp tục reconcile theo Pod template và số replica mong muốn.
+Output is normally `ReplicaSet TEN_REPLICASET`. Do not directly edit a Deployment-owned ReplicaSet for persistent image/replica changes: the Deployment continues reconciling against its Pod template and desired replica count.
 
 ---
 
-## 7. Kiểm chứng Service đã có backend thật
+## 7. Verifying the Service Has Real Backends
 
-### 7.1. Xem ClusterIP và selector
+### 7.1. Inspect ClusterIP and selector
 
 ```bash
 kubectl -n deployment-lab get service replica-web -o wide
@@ -559,19 +559,19 @@ kubectl -n deployment-lab describe service replica-web
 kubectl -n deployment-lab get service replica-web -o yaml
 ```
 
-Thông tin cần xác minh:
+Information to verify:
 
 - `type: ClusterIP`.
-- `clusterIP` đã được cấp (trừ các cấu hình ngoại lệ không dùng ClusterIP).
-- `ports[].port` là 80/TCP.
-- `ports[].targetPort` là `http`, khớp tên cổng trong Pod template.
-- `selector.app` đúng là `replica-web`.
+- `clusterIP` is assigned (except special ClusterIP-less configurations).
+- `ports[].port` is 80/TCP.
+- `ports[].targetPort` is `http`, matching the named port in the Pod template.
+- `selector.app` is `replica-web`.
 
-Địa chỉ ClusterIP được Kubernetes cấp cho Service, **không phải** IP của ba Pod. Client thường truy cập tên DNS thay vì lưu cứng ClusterIP.
+The ClusterIP is assigned by Kubernetes to the Service, **not** one of the three Pod IPs. Clients typically connect via DNS name rather than hardcoding the ClusterIP.
 
-### 7.2. Kiểm tra EndpointSlice
+### 7.2. Inspect EndpointSlices
 
-Trong những phiên bản Kubernetes hiện đại, EndpointSlice là nguồn quan trọng mô tả backend của Service.
+In modern Kubernetes versions, EndpointSlices are the primary source describing a Service's backends.
 
 ```bash
 kubectl -n deployment-lab get endpointslices \
@@ -581,7 +581,7 @@ kubectl -n deployment-lab get endpointslices \
   -l kubernetes.io/service-name=replica-web -o yaml
 ```
 
-Một trích đoạn minh họa:
+Illustrative excerpt:
 
 ```yaml
 apiVersion: discovery.k8s.io/v1
@@ -603,48 +603,48 @@ endpoints:
       ready: true
 ```
 
-Trên cluster thật, địa chỉ, số EndpointSlice và điều kiện có thể khác. Ba Pod backend không bắt buộc nằm trong **một** EndpointSlice; controller có thể phân mảnh khi cần.
+On real clusters, addresses, EndpointSlice count, and conditions vary. Three backend Pods do not have to sit in a **single** EndpointSlice; the controller can split them when needed.
 
-Khi đọc:
+When reading EndpointSlices:
 
-1. Đếm **endpoint** và đối chiếu địa chỉ với Pod IP, không chỉ đếm EndpointSlice object.
-2. Xem `conditions.ready`, cùng các điều kiện liên quan như `serving`/`terminating` khi có.
-3. Xem cổng và tên cổng thực tế.
-4. Đối chiếu Pod labels và readiness khi thiếu backend.
-5. Nhớ EndpointSlice có thể thay đổi bất đồng bộ ngay sau khi Pod chuyển trạng thái.
+1. Count **endpoints** and cross-check addresses against Pod IPs—do not just count EndpointSlice objects.
+2. Check `conditions.ready`, along with `serving`/`terminating` when present.
+3. Check the actual ports and port names.
+4. Cross-check Pod labels and readiness if backends are missing.
+5. Remember EndpointSlices update asynchronously right after Pod state transitions.
 
-### 7.3. Tại sao EndpointSlice mới quan trọng hơn chỉ đọc `get all`?
+### 7.3. Why Are EndpointSlices More Important Than Just `get all`?
 
-Lệnh:
+The command:
 
 ```bash
 kubectl -n deployment-lab get all
 ```
 
-không hiển thị hết mọi resource Kubernetes, cũng không thay thế việc kiểm tra EndpointSlice và các đối tượng chính sách/volume. Nếu Service không phản hồi, **chỉ đọc Deployment và Pod** sẽ thiếu mắt xích giữa selector, readiness và backend.
+does not display every Kubernetes resource, nor does it replace inspecting EndpointSlices, policies, or volumes. If a Service does not respond, **reading only Deployment and Pods** misses the link between selector, readiness, and published backends.
 
-### 7.4. Service không cam kết từng request đều tới Pod khác nhau
+### 7.4. A Service Does Not Promise Every Request Hits a Different Pod
 
-Cơ chế lựa chọn backend phụ thuộc dataplane, connection tracking, session affinity, chính sách lưu lượng và cách client mở kết nối. Kubernetes không cam kết **round-robin đúng một request một Pod**.
+Backend selection depends on the dataplane, connection tracking, session affinity, traffic policies, and how clients open connections. Kubernetes does not guarantee **strict round-robin per request across Pods**.
 
-Ví dụ một HTTP client giữ kết nối lâu có thể tiếp tục dùng cùng backend cho nhiều request. Một loạt 10 request HTTP có thể vô tình chỉ chạm hai trong ba Pod dù cả ba khỏe.
+For example, an HTTP client reusing a persistent connection may keep hitting the same backend across many requests. Ten sequential HTTP requests might coincidentally touch only two of three Pods even when all three are healthy.
 
-Do vậy cần kết hợp:
+Therefore, combine multiple checks:
 
-- **Đếm Pod Ready** ở tầng Deployment/Pod.
-- **Đếm backend** và xem conditions qua EndpointSlice.
-- **Test trực tiếp từng Pod IP** để chứng minh mỗi replica có thể phục vụ.
-- **Test qua Service** để chứng minh đường DNS/ClusterIP/dataplane có thể kết nối.
+- **Count Ready Pods** at the Deployment/Pod layer.
+- **Count backends** and inspect conditions via EndpointSlices.
+- **Test each Pod IP directly** to prove every replica can serve.
+- **Test via the Service** to prove the DNS/ClusterIP/dataplane path works.
 
-Không chỉ dựa vào một loại bằng chứng.
+Never rely on a single form of evidence.
 
 ---
 
-## 8. Bài thực hành kiểm thử HTTP từng replica
+## 8. Hands-On HTTP Verification for Each Replica
 
-### 8.1. Tạo Pod client trong cùng namespace
+### 8.1. Create a client Pod in the same namespace
 
-Để kiểm tra lưu lượng **thật qua mạng Pod/Service** từ bên trong cluster, tạo một Pod dùng image BusyBox:
+To test **real traffic over the Pod/Service network** from inside the cluster, create a BusyBox Pod:
 
 ```bash
 kubectl -n deployment-lab run http-client \
@@ -655,9 +655,9 @@ kubectl -n deployment-lab wait \
   --for=condition=Ready pod/http-client --timeout=90s
 ```
 
-Nếu Pod debug không Ready, hãy kiểm tra image pull, scheduler, admission và runtime; không kết luận Service lỗi chỉ vì client không khởi động.
+If the debug Pod fails to become Ready, inspect image pull, scheduler, admission, and runtime; do not conclude the Service is broken just because the client failed to start.
 
-### 8.2. Kiểm tra DNS Service
+### 8.2. Test Service DNS
 
 ```bash
 kubectl -n deployment-lab exec http-client -- cat /etc/resolv.conf
@@ -665,44 +665,44 @@ kubectl -n deployment-lab exec http-client -- nslookup replica-web
 kubectl -n deployment-lab exec http-client -- nslookup replica-web.deployment-lab.svc
 ```
 
-Lệnh phân giải tên thành công chứng minh **DNS discovery** trả được địa chỉ phù hợp. Nó **chưa** chứng minh kết nối TCP/HTTP tới backend sẽ hoạt động.
+Successful name resolution proves **DNS discovery** returns an appropriate address. It **does not yet** prove TCP/HTTP connectivity to backends works.
 
-Nếu cluster dùng domain khác `cluster.local`, dùng search suffix quan sát được trong `/etc/resolv.conf`.
+If your cluster uses a domain other than `cluster.local`, use the search suffix observed in `/etc/resolv.conf`.
 
-### 8.3. Gọi Service qua tên ổn định
+### 8.3. Call the Service via its stable name
 
 ```bash
 kubectl -n deployment-lab exec http-client -- \
   wget -qO- http://replica-web/
 ```
 
-Dự kiến phản hồi dạng:
+Expected response format:
 
 ```text
 served-by=replica-web-6f8c7c9d5f-a1111
 ```
 
-Chạy nhiều lượt **kết nối HTTP riêng** từ client:
+Run multiple **separate HTTP connections** from the client:
 
 ```bash
 kubectl -n deployment-lab exec http-client -- sh -c \
   'for n in 1 2 3 4 5 6 7 8 9 10 11 12; do wget -qO- http://replica-web/; done'
 ```
 
-Nếu thấy nhiều giá trị `served-by`, bạn đã quan sát được request đi tới nhiều replica. Nếu chỉ thấy **một** giá trị, **chưa đủ căn cứ kết luận** Service lỗi hay không cân bằng: lựa chọn backend không có cam kết công bằng theo 12 request, và hành vi còn phụ thuộc dataplane/kết nối.
+If you observe multiple `served-by` values, you have observed requests reaching multiple replicas. If you see only **one** value, **that alone is insufficient to conclude** the Service is broken or failing to load balance: backend selection has no strict fairness guarantee over 12 requests, and behavior depends on the dataplane and connections.
 
-### 8.4. Chứng minh từng Pod tự phục vụ được
+### 8.4. Prove each Pod serves individually
 
-Lấy danh sách Pod IP thực:
+List actual Pod IPs:
 
 ```bash
 kubectl -n deployment-lab get pods -l app=replica-web -o wide
 ```
 
-Từ Pod `http-client`, gọi trực tiếp **từng Pod IP** bạn vừa quan sát:
+From `http-client`, call **each observed Pod IP** directly:
 
 ```bash
-# Thay DIA_CHI_POD_1 bằng Pod IP thực; làm tương tự với Pod 2 và 3
+# Replace DIA_CHI_POD_1 with the actual Pod IP; repeat for Pods 2 and 3
 kubectl -n deployment-lab exec http-client -- \
   wget -qO- http://DIA_CHI_POD_1/
 
@@ -713,95 +713,95 @@ kubectl -n deployment-lab exec http-client -- \
   wget -qO- http://DIA_CHI_POD_3/
 ```
 
-Mỗi lần nên trả `served-by=...` trùng với tên **chính Pod đó** nếu container chạy đúng. Kết hợp với EndpointSlice có `ready: true`, đây là kiểm tra mạnh hơn cho nhận định **cả ba bản sao hoạt động**.
+Each call should return `served-by=...` matching **that specific Pod's name** if the container works properly. Combined with EndpointSlices showing `ready: true`, this provides strong evidence that **all three replicas are functioning**.
 
-Cần lưu ý:
+Keep in mind:
 
-- Pod IP có thể thay đổi khi Pod bị thay thế, nên không ghi các IP này vào cấu hình client lâu dài.
-- NetworkPolicy hoặc hạ tầng mạng có thể giới hạn gọi trực tiếp Pod IP; lỗi đường trực tiếp cần được phân tích theo chính sách.
-- Việc gọi trực tiếp Pod IP **bỏ qua Service**; vì vậy vẫn phải thử qua Service để kiểm tra dataplane.
+- Pod IPs change when Pods are replaced, so never put Pod IPs into long-lived client configs.
+- NetworkPolicies or network infrastructure may restrict direct Pod IP calls; analyze direct-path failures against policy.
+- Calling Pod IPs directly **bypasses the Service**; you must still test through the Service to verify the dataplane.
 
-### 8.5. Vì sao `kubectl port-forward service/...` không chứng minh load balancing?
+### 8.5. Why Does `kubectl port-forward service/...` Not Prove Load Balancing?
 
-Bạn có thể thử:
+You can try:
 
 ```bash
 kubectl -n deployment-lab port-forward \
   service/replica-web 8080:80
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 curl -fsS http://127.0.0.1:8080/
 ```
 
-`kubectl port-forward service/replica-web` tìm một Pod phù hợp để lập phiên chuyển tiếp cổng qua Kubernetes API. Nó **không mô phỏng luồng request bình thường đi vào ClusterIP với cơ chế chọn backend**.
+`kubectl port-forward service/replica-web` picks a single matching Pod to establish a port-forwarding session through the Kubernetes API. It **does not simulate normal request flows entering ClusterIP with backend selection**.
 
-Lặp nhiều lần `curl` qua **cùng phiên port-forward** có thể luôn cho cùng một Pod, hoàn toàn bình thường. Dùng `http-client` trong cluster để test đường Service và EndpointSlice để kiểm tra đủ backend. Dừng port-forward bằng `Ctrl+C`.
+Repeated `curl` calls over the **same port-forward session** will typically hit the same Pod—this is completely normal. Use `http-client` inside the cluster to test the Service path and EndpointSlices to verify all backends. Stop port-forwarding with `Ctrl+C`.
 
-### 8.6. Checklist kiểm chứng ban đầu
+### 8.6. Initial Verification Checklist
 
-| Kiểm tra | Bằng chứng mong đợi | Ý nghĩa |
+| Check | Expected evidence | Meaning |
 | --- | --- | --- |
-| Deployment | `READY 3/3`, `AVAILABLE 3` | Controller có đủ Pod khả dụng theo điều kiện |
-| ReplicaSet | `DESIRED 3`, `CURRENT 3`, `READY 3` | ReplicaSet quản lý ba Pod phù hợp |
-| Pod | Ba Pod có `READY 1/1` | Container trong ba Pod đã đạt readiness |
-| Pod IP | Ba địa chỉ IP thuộc ba Pod đang chạy | Đường Pod network đã được cấp |
-| Service | Có ClusterIP, selector `app=replica-web` | Service được khai báo và cấp địa chỉ |
-| EndpointSlice | Có các backend tương ứng, conditions phù hợp | Service tìm thấy các Pod backend |
-| Gọi từng Pod IP | Mỗi Pod trả tên riêng | Mỗi replica xử lý HTTP trực tiếp được |
-| Gọi `http://replica-web` | HTTP trả nội dung từ một backend | DNS + dataplane + backend hoạt động trong đường thử |
+| Deployment | `READY 3/3`, `AVAILABLE 3` | Controller has enough available Pods per conditions |
+| ReplicaSet | `DESIRED 3`, `CURRENT 3`, `READY 3` | ReplicaSet manages three matching Pods |
+| Pods | Three Pods with `READY 1/1` | Containers in all three Pods pass readiness |
+| Pod IPs | Three IPs belonging to the three running Pods | Pod network connectivity allocated |
+| Service | Has ClusterIP, selector `app=replica-web` | Service declared and allocated an address |
+| EndpointSlices | Matching backends present with ready conditions | Service found the backend Pods |
+| Call each Pod IP | Each Pod returns its own name | Each replica serves HTTP directly |
+| Call `http://replica-web` | HTTP returns content from a backend | DNS + dataplane + backend work along test path |
 
-**Đừng gọi một Deployment “HA” chỉ vì đạt checklist này**: độ chịu lỗi còn phụ thuộc node/zone distribution, availability của control plane, network, dữ liệu, tải thực và các dependency.
+**Do not label a Deployment "HA" solely because it passes this checklist**: fault tolerance also depends on node/zone distribution, control plane availability, networking, data persistence, actual load, and dependencies.
 
 ---
 
-## 9. Khi Pod bị xóa, ReplicaSet làm gì?
+## 9. When a Pod Is Deleted, What Does the ReplicaSet Do?
 
-Mục đích của ReplicaSet là duy trì số Pod mong muốn. Trong lab, ta có thể quan sát điều này bằng cách xóa một Pod **cụ thể**, không sửa Deployment.
+The ReplicaSet's purpose is to maintain the desired Pod count. In the lab, we can observe this by deleting one **specific** Pod without modifying the Deployment.
 
-### 9.1. Tìm một Pod đúng namespace
+### 9.1. Find a Pod in the right namespace
 
 ```bash
 kubectl -n deployment-lab get pods -l app=replica-web
 ```
 
-Ghi lại một tên Pod thực, ví dụ dạng `replica-web-<hash>-<suffix>`.
+Note an actual Pod name, e.g., `replica-web-<hash>-<suffix>`.
 
-### 9.2. Thử xóa đúng một Pod trên cluster lab
+### 9.2. Delete one Pod on the lab cluster
 
 ```bash
 kubectl -n deployment-lab delete pod TEN_POD_CAN_THU
 kubectl -n deployment-lab get pods -l app=replica-web -w
 ```
 
-**Không** gõ nguyên `TEN_POD_CAN_THU`; thay bằng tên thực đã chọn. Không áp dụng phép thử trên production nếu chưa có quy trình thay đổi/phê duyệt.
+**Do not** type `TEN_POD_CAN_THU` literally; substitute the real Pod name you picked. Never run this test in production without change approval.
 
-Quan sát dự kiến:
+Expected observations:
 
-1. Pod được chọn chuyển sang trạng thái kết thúc.
-2. ReplicaSet phát hiện số Pod active phù hợp chưa đạt desired và tạo Pod thay thế.
-3. Scheduler gán Pod mới lên node đủ điều kiện.
-4. Kubelet tạo container, readiness chạy.
-5. Deployment trở lại số replica Ready/Available mục tiêu khi điều kiện đều đạt.
-6. EndpointSlice cập nhật backend: IP Pod cũ được loại hoặc chuyển conditions phù hợp, IP Pod mới xuất hiện khi sẵn sàng.
+1. The selected Pod transitions to terminating.
+2. The ReplicaSet detects active matching Pods fell below desired and creates a replacement Pod.
+3. The scheduler places the new Pod on an eligible node.
+4. Kubelet starts the container and runs readiness checks.
+5. The Deployment returns to target Ready/Available replicas once all conditions pass.
+6. EndpointSlice updates backends: old Pod IP is removed or marked appropriately, and the new Pod IP appears when ready.
 
-Số Pod có thể tạm thời khác số desired do quá trình termination và thay thế bất đồng bộ. **Không** kết luận lỗi chỉ vì có một khoảng ngắn `2/3 READY`.
+Pod count may temporarily differ from desired due to asynchronous termination and replacement. **Do not** conclude failure merely from a brief `2/3 READY` window.
 
-### 9.3. Tại sao Deployment tự phục hồi nhưng không tự sửa bug ứng dụng?
+### 9.3. Why Does Deployment Self-Heal Pod Count Yet Fail to Fix App Bugs?
 
-Nếu image sai hoặc liveness luôn thất bại, ReplicaSet vẫn cố duy trì số Pod. Tuy nhiên các Pod mới có thể tiếp tục crash hoặc không Ready.
+If an image is broken or liveness continually fails, the ReplicaSet still tries to maintain the Pod count. However, new Pods will continue crashing or failing readiness.
 
-Tự phục hồi ở tầng **Pod existence** không đồng nghĩa tự phục hồi **logic ứng dụng**. Với lỗi có tính hệ thống như image không tồn tại, cấu hình sai, database outage, việc tạo lại Pod liên tục có thể không giải quyết nguyên nhân.
+Self-healing at the **Pod existence** layer does not mean self-healing **application logic**. For systemic issues like missing images, bad configs, or database outages, continuously recreating Pods will not resolve the root cause.
 
 ---
 
-## 10. Scale Deployment và kiểm chứng số replica thay đổi
+## 10. Scaling a Deployment and Verifying Replica Changes
 
-### 10.1. Ưu tiên thay đổi manifest khi quản lý khai báo
+### 10.1. Prefer editing the manifest under declarative management
 
-Để chuyển từ ba lên năm bản sao, sửa `replicas` trong `replica-web.yaml`:
+To scale from three to five replicas, update `replicas` in `replica-web.yaml`:
 
 ```diff
  spec:
@@ -809,7 +809,7 @@ Tự phục hồi ở tầng **Pod existence** không đồng nghĩa tự phục
 +  replicas: 5
 ```
 
-Đây là **minh họa diff**, không phải YAML độc lập. Tiếp tục:
+This is an **illustrative diff**, not standalone YAML. Next:
 
 ```bash
 kubectl diff -f replica-web.yaml
@@ -824,68 +824,68 @@ kubectl -n deployment-lab get endpointslices \
   -l kubernetes.io/service-name=replica-web -o yaml
 ```
 
-Kỳ vọng khi đủ capacity: năm Pod đạt Ready; EndpointSlice phản ánh các backend mới. Service **không cần đổi tên hay ClusterIP** khi số Pod tăng.
+Expected if capacity suffices: five Pods become Ready; EndpointSlice reflects the new backends. The Service **does not need to change its name or ClusterIP** when Pod count increases.
 
-### 10.2. Lệnh trực tiếp `kubectl scale`
+### 10.2. Direct `kubectl scale` command
 
-Trong lab hoặc sự cố có kiểm soát, cũng có thể dùng:
+In a lab or controlled incident response, you can also run:
 
 ```bash
 kubectl -n deployment-lab scale \
   deployment/replica-web --replicas=4
 ```
 
-Lệnh đặt số replica trên object live qua API. Nó **không tự sửa file nguồn**. Nếu file vẫn ghi năm replica, giữa Git/manifest và cluster đã có **configuration drift**.
+This sets the replica count on the live object via the API. It **does not automatically edit the source file**. If the file still lists five replicas, **configuration drift** now exists between Git/manifests and the cluster.
 
-Điều xảy ra sau lần `kubectl apply` tiếp theo phụ thuộc chế độ apply, field ownership và các controller khác. Với workload production, cần thống nhất ai là nguồn điều khiển replica: manifest, HPA hay công cụ GitOps.
+What happens on the next `kubectl apply` depends on apply mode, field ownership, and other controllers. For production workloads, establish a single source of truth for replicas: manifest, HPA, or GitOps tool.
 
-### 10.3. HPA scale Pod, không scale riêng container
+### 10.3. HPA Scales Pods, Not Individual Containers
 
-Nếu HPA được cấu hình và có metrics phù hợp, HPA có thể tự điều chỉnh số replica của Deployment. Kubelet và scheduler vẫn phải khởi chạy thêm Pod mới; requests, quota và node capacity có thể giới hạn tốc độ tăng backend.
+If an HPA is configured with suitable metrics, it can automatically adjust the Deployment's replica count. Kubelet and the scheduler still must start new Pods; requests, quotas, and node capacity can constrain how fast backends spin up.
 
-Đừng để một pipeline luôn ghi cứng `.spec.replicas` trong khi HPA liên tục cập nhật cùng trường mà không có chính sách ownership rõ ràng. **Số replica mong muốn tăng không bảo đảm capacity thực tế đã tăng**; phải quan sát Pod Ready và request/latency.
+Avoid having a pipeline hardcode `.spec.replicas` while an HPA continuously updates the same field without clear ownership policies. **Increasing desired replicas does not guarantee actual capacity increased**; inspect Ready Pods and request/latency metrics.
 
-### 10.4. Scale xuống có tác động gì?
+### 10.4. What Is the Impact of Scaling Down?
 
-Giảm replica, ví dụ từ năm về ba, khiến controller chọn Pod để kết thúc theo cơ chế của nó. Không dự đoán cố định Pod nào bị xóa. Khi Pod kết thúc:
+Reducing replicas—for example from five back to three—causes the controller to select Pods to terminate per its selection rules. Do not rely on predicting exactly which Pod gets deleted. When a Pod terminates:
 
-- Service/EndpointSlice cập nhật trạng thái backend phù hợp.
-- Ứng dụng cần xử lý graceful shutdown và request đang chạy.
-- Nếu dùng kết nối dài hoặc WebSocket, client cần retry/reconnect.
-- Pod IP cũ không còn là điểm truy cập ổn định.
+- Service/EndpointSlices update backend status accordingly.
+- The app must handle graceful shutdown and finish in-flight requests.
+- For long-lived connections or WebSockets, clients need retry/reconnect logic.
+- Old Pod IPs cease to be valid endpoints.
 
-Đừng coi việc giảm replica là thao tác vô hại nếu ứng dụng có in-memory session, consumer xử lý queue hoặc dữ liệu cục bộ chưa được ghi bền vững.
+Do not treat scaling down as harmless if the app holds in-memory sessions, active queue consumers, or unpersisted local data.
 
 ---
 
-## 11. Rolling update: các bản sao cũ và mới cùng tồn tại
+## 11. Rolling Update: Old and New Replicas Coexisting
 
-### 11.1. Thay Pod template sẽ tạo revision mới
+### 11.1. Modifying the Pod Template Creates a New Revision
 
-Khi thay một trường trong `spec.template` như image, command, env hoặc annotation Pod template, Deployment controller có thể tạo ReplicaSet mới để tiến hành rollout.
+When you change a field in `spec.template`—such as image, command, env, or Pod template annotations—the Deployment controller can create a new ReplicaSet to execute a rollout.
 
 ```mermaid
 sequenceDiagram
-    participant OP as Người vận hành
+    participant OP as Operator
     participant API as API server
     participant DEP as Deployment controller
-    participant OLD as ReplicaSet cũ
-    participant NEW as ReplicaSet mới
+    participant OLD as Old ReplicaSet
+    participant NEW as New ReplicaSet
     participant EP as Service / EndpointSlice
-    OP->>API: apply Pod template mới
-    API-->>DEP: Deployment generation mới
-    DEP->>NEW: Tạo/tăng replicas theo chiến lược
-    NEW-->>EP: Pod mới đạt Ready
-    DEP->>OLD: Giảm replicas cũ khi điều kiện cho phép
-    OLD-->>EP: Pod cũ ngừng phục vụ/kết thúc
-    DEP-->>API: Cập nhật status rollout
+    OP->>API: apply new Pod template
+    API-->>DEP: new Deployment generation
+    DEP->>NEW: Create/scale up replicas per strategy
+    NEW-->>EP: New Pods become Ready
+    DEP->>OLD: Scale down old replicas when permitted
+    OLD-->>EP: Old Pods stop serving / terminate
+    DEP-->>API: Update rollout status
 ```
 
-Đây là mô hình logic; các thao tác controller không nhất thiết nối tiếp cứng theo từng mũi tên. Service chọn các Pod phù hợp **theo selector và readiness**, không cần biết chúng thuộc ReplicaSet cũ hay mới.
+This is a logical model; controller actions do not necessarily occur in strict lockstep along each arrow. The Service selects matching Pods **by selector and readiness**, regardless of whether they belong to the old or new ReplicaSet.
 
-### 11.2. Thử rollout có kiểm soát
+### 11.2. Controlled Rollout Exercise
 
-Có thể dùng thao tác restart để tạo Pod template mới **trong lab**:
+You can use a restart to trigger a new Pod template **in the lab**:
 
 ```bash
 kubectl -n deployment-lab rollout restart deployment/replica-web
@@ -897,52 +897,52 @@ kubectl -n deployment-lab get pods -l app=replica-web -o wide
 kubectl -n deployment-lab rollout history deployment/replica-web
 ```
 
-`rollout restart` thay đổi annotation Pod template để yêu cầu rollout. Đây là lệnh trực tiếp; khi sử dụng hệ thống GitOps, phải hiểu nó có thể tạo khác biệt trên object live.
+`rollout restart` changes a Pod template annotation to trigger a rollout. This is an imperative command; when using GitOps, understand it can create drift on the live object.
 
-Sau rollout, tên Pod và IP có thể thay đổi; **Service name và ClusterIP không cần thay đổi** chỉ vì Pod thay. Test lại qua Service để kiểm chứng chuỗi endpoint mới.
+After the rollout, Pod names and IPs change; **Service name and ClusterIP do not need to change** just because Pods were replaced. Re-test through the Service to verify the new endpoint chain.
 
-### 11.3. Ý nghĩa `maxSurge: 1`, `maxUnavailable: 0`
+### 11.3. Meaning of `maxSurge: 1`, `maxUnavailable: 0`
 
-Với Deployment yêu cầu ba Pod:
+For a Deployment desiring three Pods:
 
-- `maxSurge: 1`: controller có thể tạm cho phép tối đa khoảng **bốn** Pod trong giới hạn thuật toán rollout, để khởi chạy Pod mới trước khi giảm Pod cũ.
-- `maxUnavailable: 0`: mục tiêu giữ ba Pod khả dụng khi rolling update **chủ động điều chỉnh** số replica.
-- Nếu node thiếu capacity cho Pod surge, rollout có thể chờ.
-- Nếu Pod mới không Ready, controller không thể hoàn tất rollout theo mong đợi.
-- `maxUnavailable: 0` **không bảo đảm tuyệt đối zero downtime** khi node lỗi, readiness báo sai, đường mạng lỗi hoặc app bị gián đoạn ngoài kế hoạch.
+- `maxSurge: 1`: the controller may temporarily allow up to roughly **four** Pods within rollout bounds, spinning up a new Pod before scaling down an old one.
+- `maxUnavailable: 0`: aims to keep three available Pods while the rolling update **proactively adjusts** replica counts.
+- If nodes lack capacity for the surge Pod, the rollout may wait.
+- If new Pods fail readiness, the controller cannot complete the rollout as expected.
+- `maxUnavailable: 0` **does not strictly guarantee zero downtime** during node failures, faulty readiness probes, network errors, or unexpected app disruptions.
 
-Nếu yêu cầu nghiêm ngặt về gián đoạn, cần thêm phân bố node/zone, PDB cho các loại voluntary disruption phù hợp, load testing, graceful shutdown và quan sát SLO. PDB **không thay thế** chiến lược rolling update của Deployment.
+For strict availability requirements, combine multi-node/zone spread, PDBs for appropriate voluntary disruptions, load testing, graceful shutdown, and SLO monitoring. PDBs **do not replace** a Deployment's rolling update strategy.
 
-### 11.4. `rollout status` và `progressDeadlineSeconds`
+### 11.4. `rollout status` and `progressDeadlineSeconds`
 
-`progressDeadlineSeconds: 180` trong ví dụ ảnh hưởng việc Deployment controller phát hiện rollout không có tiến triển đủ nhanh. Khi quá deadline, Deployment có thể có condition `Progressing=False` với reason `ProgressDeadlineExceeded`.
+`progressDeadlineSeconds: 180` in the example governs how the Deployment controller detects stalled rollouts. When exceeded, the Deployment can report `Progressing=False` with reason `ProgressDeadlineExceeded`.
 
-Điều này **không tự động rollback**. Người vận hành cần xem Pod Events, image, readiness, quota, capacity, rồi lựa chọn sửa và apply manifest hoặc rollback theo quy trình.
+This **does not auto-rollback**. Operators must examine Pod Events, image, readiness, quotas, and capacity, then either fix and reapply the manifest or roll back per runbook.
 
-### 11.5. Rollback chỉ giải quyết một phần hệ thống
+### 11.5. Rollback Only Covers Part of the System
 
-Trong một số trường hợp bạn có thể dùng:
+In some cases you can run:
 
 ```bash
 kubectl -n deployment-lab rollout history deployment/replica-web
 kubectl -n deployment-lab rollout undo deployment/replica-web
 ```
 
-Nhưng `rollout undo` chủ yếu tác động revision Pod template của Deployment còn được lưu. Nó không tự phục hồi Service, ConfigMap, Secret, PVC, dữ liệu hay database migration đã thay đổi.
+However, `rollout undo` primarily reverts the Deployment's retained Pod template revision. It does not automatically revert Services, ConfigMaps, Secrets, PVCs, data, or applied database migrations.
 
-Nếu GitOps quản lý Deployment, cần làm cho **nguồn Git và trạng thái cluster thống nhất** sau sự cố; nếu không, cấu hình không mong muốn có thể được áp dụng trở lại.
+If GitOps manages the Deployment, reconcile **Git source and cluster state** after an incident; otherwise, unwanted configuration may be reapplied.
 
 ---
 
-## 12. Phép thử lỗi có chủ đích: selector Service bị sai
+## 12. Intentional Fault Test: Wrong Service Selector
 
-Đây là tình huống đặc biệt hữu ích: **Deployment vẫn `READY 3/3` nhưng Service không có backend phù hợp**.
+This scenario is especially illuminating: **the Deployment still reports `READY 3/3`, yet the Service has no matching backends**.
 
-> Chỉ thực hiện trong namespace lab, giữ bản `replica-web.yaml` tốt để phục hồi. Không làm trên môi trường có người dùng thật.
+> Run only in the lab namespace, keeping a good `replica-web.yaml` copy to restore. Never do this in a user-facing environment.
 
-### 12.1. Tạo lỗi một cách có kiểm soát
+### 12.1. Inject the fault in a controlled way
 
-Trong **phần Service** của file `replica-web.yaml`, đổi:
+In the **Service section** of `replica-web.yaml`, change:
 
 ```diff
  spec:
@@ -952,7 +952,7 @@ Trong **phần Service** của file `replica-web.yaml`, đổi:
 +    app: replica-web-wrong
 ```
 
-**Không đổi** Deployment selector hoặc Pod labels. Apply lại:
+**Do not change** the Deployment selector or Pod labels. Reapply:
 
 ```bash
 kubectl apply -f replica-web.yaml
@@ -962,26 +962,26 @@ kubectl -n deployment-lab get endpointslices \
   -l kubernetes.io/service-name=replica-web -o yaml
 ```
 
-### 12.2. Diễn giải
+### 12.2. Interpretation
 
-- Deployment và ReplicaSet vẫn quản lý các Pod có label `app: replica-web`.
-- Service lúc này chọn `app: replica-web-wrong`; không Pod nào khớp.
-- Service vẫn có thể phân giải tên thành ClusterIP, nhưng không có backend tương ứng.
-- EndpointSlice có thể không tồn tại cho Service đó hoặc không có endpoint phù hợp, tùy giai đoạn cập nhật và cách biểu diễn.
-- `wget http://replica-web/` từ client có thể thất bại hoặc timeout/connection error, dù từng Pod IP vẫn trả HTTP.
+- Deployment and ReplicaSet still manage the Pods labeled `app: replica-web`.
+- The Service now selects `app: replica-web-wrong`; zero Pods match.
+- The Service can still resolve via DNS to its ClusterIP, yet it has no backends.
+- EndpointSlices for the Service may be absent or contain zero matching endpoints depending on update timing and representation.
+- `wget http://replica-web/` from the client fails or hits timeout/connection errors, even while direct Pod IPs still serve HTTP.
 
-Bài học: **Service selector là một hợp đồng riêng**. Việc Deployment tên `replica-web` và có ba Pod Ready không tự làm Service tìm được chúng.
+Takeaway: **a Service selector is a separate contract**. Naming a Deployment `replica-web` with three Ready Pods does not automatically wire it to a Service of the same name.
 
-### 12.3. Khôi phục và xác minh
+### 12.3. Restore and verify
 
-Sửa selector Service về:
+Change the Service selector back to:
 
 ```yaml
 selector:
   app: replica-web
 ```
 
-Rồi:
+Then run:
 
 ```bash
 kubectl apply -f replica-web.yaml
@@ -991,50 +991,50 @@ kubectl -n deployment-lab exec http-client -- \
   wget -qO- http://replica-web/
 ```
 
-Kiểm tra EndpointSlice/ready conditions đã phục hồi trước khi kết luận Service hoạt động. Nếu Service vẫn lỗi, cần xem DNS, targetPort, NetworkPolicy và Service dataplane thay vì liên tục tăng replicas.
+Verify EndpointSlice ready conditions recovered before concluding the Service works. If the Service still fails, inspect DNS, `targetPort`, NetworkPolicies, and the Service dataplane rather than scaling replicas higher.
 
-### 12.4. Một lỗi khác: sai `targetPort`
+### 12.4. Another Common Mistake: Wrong `targetPort`
 
-Nếu Service đặt `targetPort: 8080` nhưng NGINX chỉ lắng nghe 80, Service có thể có backend địa chỉ Pod mà request không đi vào listener ứng dụng. Để chẩn đoán:
+If the Service specifies `targetPort: 8080` while NGINX only listens on 80, the Service can still list Pod IPs as backends while requests fail to reach the listening process. To diagnose:
 
-1. Xem `Service.spec.ports[]`.
-2. Xem `containers[].ports` để hiểu cấu hình công bố cổng (nhớ rằng nó không mở cổng).
-3. Vào container hoặc xem app logs để xác định tiến trình thực tế đang lắng nghe cổng nào.
-4. Thử trực tiếp `http://POD_IP:80`.
-5. Khôi phục `targetPort: http`/80 theo cấu hình app.
+1. Check `Service.spec.ports[]`.
+2. Check `containers[].ports` to see declared ports (remembering that declaration alone does not open a port).
+3. Exec into the container or check app logs to confirm which port the process actually listens on.
+4. Test `http://POD_IP:80` directly.
+5. Restore `targetPort: http`/80 to match the app.
 
-Không coi việc Service có EndpointSlice là bằng chứng port đã đúng.
+Do not assume an EndpointSlice having entries means the target port is correct.
 
 ---
 
-## 13. Troubleshooting theo tầng: Pod, ReplicaSet, Deployment, Service
+## 13. Layered Troubleshooting: Pod, ReplicaSet, Deployment, Service
 
-### 13.1. Bộ lệnh chẩn đoán ban đầu
+### 13.1. Initial diagnostic commands
 
 ```bash
-# Trạng thái workload và Service
+# Workload and Service status
 kubectl -n deployment-lab get deployment,replicaset,pods,service -o wide
 
-# Deployment và rollout
+# Deployment and rollout
 kubectl -n deployment-lab describe deployment replica-web
 kubectl -n deployment-lab rollout status deployment/replica-web \
   --timeout=180s
 
-# Pod và Events
+# Pods and Events
 kubectl -n deployment-lab get pods -l app=replica-web --show-labels
 kubectl -n deployment-lab get events --sort-by=.lastTimestamp
 
-# Service selector và backend
+# Service selector and backends
 kubectl -n deployment-lab describe service replica-web
 kubectl -n deployment-lab get endpointslices \
   -l kubernetes.io/service-name=replica-web -o yaml
 
-# Log ứng dụng khi container đã được tạo
+# App logs once container is created
 kubectl -n deployment-lab logs deployment/replica-web \
   -c nginx --tail=100
 ```
 
-Nếu Deployment có nhiều Pod và cần phân biệt lỗi từng replica, **lấy tên Pod cụ thể** thay vì chỉ xem log từ một Pod bất kỳ:
+When a Deployment has multiple Pods and you need to distinguish per-replica errors, **target specific Pod names** rather than reading logs from an arbitrary Pod:
 
 ```bash
 kubectl -n deployment-lab get pods -l app=replica-web
@@ -1042,39 +1042,39 @@ kubectl -n deployment-lab describe pod TEN_POD_THUC_TE
 kubectl -n deployment-lab logs TEN_POD_THUC_TE -c nginx --tail=100
 ```
 
-`kubectl logs deployment/...` có thể chọn một Pod theo cách client hỗ trợ; không phải công cụ thay thế log aggregation cho tất cả replicas.
+`kubectl logs deployment/...` picks one Pod in a client-specific way; it is not a replacement for log aggregation across all replicas.
 
-### 13.2. Bảng triệu chứng → chỗ cần xem
+### 13.2. Symptom → Inspection Table
 
-| Dấu hiệu | Lớp cần ưu tiên | Hướng kiểm tra |
+| Symptom | Priority layer | What to inspect |
 | --- | --- | --- |
-| Deployment `0/3 READY`, chưa có Pod | API/controller, selector, quota, Events | `describe deployment`, ReplicaSet Events, admission, permissions |
+| Deployment `0/3 READY`, no Pods yet | API/controller, selector, quota, Events | `describe deployment`, ReplicaSet Events, admission, permissions |
 | Pod `Pending`, `FailedScheduling` | Scheduler/node capacity | Requests, taints, affinity, quota, topology |
-| Pod `ContainerCreating` lâu | Kubelet/runtime/CNI/CSI | Events, sandbox, volume, image pull |
-| Pod `ImagePullBackOff` | Image/registry/credential | Image tag/digest, pull secret, network node |
+| Pod stuck in `ContainerCreating` | Kubelet/runtime/CNI/CSI | Events, sandbox, volumes, image pull |
+| Pod `ImagePullBackOff` | Image/registry/credentials | Image tag/digest, pull secret, node network |
 | Pod `CrashLoopBackOff` | Process, liveness, config, OOM | `logs --previous`, Pod Events, exit code, resources |
-| Pod `Running` nhưng `0/1 Ready` | Readiness/app dependency | Probe path/port, listener, logs, dependency |
-| Deployment `3/3` nhưng Service không có endpoints | Service selector hoặc EndpointSlice | `get pods --show-labels`, `describe svc`, EndpointSlice |
-| Service DNS phân giải nhưng HTTP lỗi | Dataplane/targetPort/backend/policy | Service port, EndpointSlice, Pod IP trực tiếp |
-| Chỉ một số Pod phản hồi được | Lỗi từng replica hoặc mạng liên node | Test từng Pod IP, `NODE`, logs/Events |
-| `kubectl port-forward service` luôn về một Pod | Hành vi bình thường của port-forward | Test qua ClusterIP từ Pod client thay vì kết luận lỗi |
-| Rollout chờ lâu dù đã tạo Pod mới | Pod readiness/capacity | `describe deployment`, maxSurge, progress deadline |
-| Sau scale vẫn chưa đủ Pod Ready | Scheduler/quota/health/app | Đối chiếu desired/current/ready và Events |
-| Service nhận request nhưng HTTP 500 | Ứng dụng/dependency | Logs/traces/error metrics; Pod/Service vẫn có thể khỏe về hạ tầng |
-| Pod bị thay sau khi xóa | Hành vi ReplicaSet mong đợi | Kiểm tra Pod owner, replicas, EndpointSlice |
+| Pod `Running` but `0/1 Ready` | Readiness/app dependencies | Probe path/port, listener, logs, dependencies |
+| Deployment `3/3` but Service has no endpoints | Service selector or EndpointSlice | `get pods --show-labels`, `describe svc`, EndpointSlice |
+| Service DNS resolves yet HTTP fails | Dataplane/targetPort/backend/policy | Service ports, EndpointSlice, direct Pod IP |
+| Only some Pods respond | Per-replica failure or cross-node network | Test each Pod IP, `NODE`, logs/Events |
+| `kubectl port-forward service` always hits one Pod | Normal port-forward behavior | Test via ClusterIP from a client Pod instead of assuming a bug |
+| Rollout waits long despite new Pod created | Pod readiness/capacity | `describe deployment`, maxSurge, progress deadline |
+| After scaling, Ready Pods remain insufficient | Scheduler/quota/health/app | Compare desired/current/ready and Events |
+| Service accepts requests yet returns HTTP 500 | Application/dependencies | Logs/traces/error metrics; Pods/Service infra may be healthy |
+| Pod replaced after deletion | Expected ReplicaSet behavior | Check Pod owner, replicas, EndpointSlice |
 
-### 13.3. Phân biệt `Pending` với `Running` nhưng chưa Ready
+### 13.3. Distinguishing `Pending` from `Running` but Not Ready
 
-**Trường hợp A: Pod chưa schedule**
+**Case A: Pod unscheduled**
 
 ```text
 Pod status: Pending
 Event: FailedScheduling
 ```
 
-Có thể do không đủ CPU/memory request, taint không có toleration, node selector/affinity hoặc volume topology. Thêm replica làm Pod nhiều hơn, **không tạo tài nguyên node**; node autoscaler, nếu có, mới có thể điều chỉnh capacity theo cấu hình.
+Likely due to insufficient CPU/memory requests, missing tolerations for taints, node selector/affinity, or volume topology. Adding more replicas creates more Pods, **not more node resources**; only a node autoscaler (if present) or cluster scaling can add capacity.
 
-**Trường hợp B: Pod Running, readiness fail**
+**Case B: Pod Running, readiness failing**
 
 ```text
 Pod phase: Running
@@ -1082,66 +1082,66 @@ Container: Running
 Ready: False
 ```
 
-Lúc này cần xem HTTP readiness path/port, listener, app initialization, `startupProbe` nếu có, dependency và logs. Có container đang chạy không có nghĩa Service nên gửi traffic tới nó.
+Inspect HTTP readiness path/port, listening socket, app initialization, `startupProbe` if any, dependencies, and logs. Having a running container does not mean the Service should route traffic to it.
 
-### 13.4. Dữ liệu quan sát có độ trễ
+### 13.4. Observed Data Has Latency
 
-Các controller cập nhật Kubernetes API bất đồng bộ; EndpointSlice controller cập nhật backend theo thay đổi Pod/Service. Vài giây sau apply, scale hoặc terminate Pod có thể quan sát:
+Controllers update the Kubernetes API asynchronously; the EndpointSlice controller updates backends in response to Pod/Service changes. For a few seconds after applying, scaling, or terminating Pods, you may observe:
 
-- Deployment desired đã mới nhưng ReplicaSet chưa tăng.
-- Pod đã có IP nhưng readiness chưa đạt.
-- Pod Ready nhưng EndpointSlice đang cập nhật.
-- EndpointSlice mới nhưng client đang dùng kết nối TCP cũ.
+- Deployment desired is updated while ReplicaSet has not scaled yet.
+- Pod has an IP while readiness is not yet passing.
+- Pod is Ready while EndpointSlice is still updating.
+- EndpointSlice is updated while clients reuse old TCP connections.
 
-Khi debug, ghi nhận **thời điểm**, kiểm tra Events và theo dõi một khoảng hợp lý trước khi kết luận chênh lệch kéo dài là lỗi. Không xóa/recreate liên tục khi hệ thống đang bình thường hội tụ.
+When debugging, note **timestamps**, read Events, and observe for a reasonable interval before declaring transient lag a bug. Avoid repeatedly deleting/recreating objects while the system is converging normally.
 
-### 13.5. Nếu DNS lỗi thì test tầng nào?
+### 13.5. If DNS Fails, Which Layer Do You Test?
 
-Ví dụ:
+Example:
 
 ```bash
 kubectl -n deployment-lab exec http-client -- nslookup replica-web
 kubectl -n deployment-lab exec http-client -- wget -qO- http://replica-web/
 ```
 
-Phân tích:
+Analysis:
 
-1. `nslookup` thất bại nhưng Pod IP trực tiếp thông → ưu tiên kiểm tra DNS Pod, CoreDNS và network tới DNS.
-2. DNS thành công nhưng ClusterIP thất bại, Pod IP trực tiếp thông → xem Service dataplane, selector, ports, EndpointSlice và policy.
-3. DNS thành công, EndpointSlice Ready đầy đủ nhưng Pod IP trực tiếp không thông → xem CNI/routing/NetworkPolicy và ứng dụng.
-4. Pod IP thông từ một node nhưng không từ node khác → xem cross-node networking, firewall, route/MTU và vị trí Pod.
-5. HTTP 500 với kết nối thành công → bắt đầu từ ứng dụng/dependency thay vì chỉ thay Service selector.
+1. `nslookup` fails while direct Pod IP succeeds → prioritize checking DNS Pods, CoreDNS, and network path to DNS.
+2. DNS succeeds, ClusterIP fails, direct Pod IP succeeds → check Service dataplane, selector, ports, EndpointSlices, and policies.
+3. DNS succeeds, EndpointSlices are Ready, yet direct Pod IP fails → check CNI/routing/NetworkPolicy and the application.
+4. Pod IP works from one node but not another → check cross-node networking, firewalls, routes/MTU, and Pod placement.
+5. HTTP 500 on a working connection → start with application/dependencies rather than changing Service selectors.
 
 ---
 
-## 14. ReplicaSet và Deployment trong thiết kế vận hành
+## 14. ReplicaSet and Deployment in Operational Design
 
-### 14.1. Vì sao thường không tạo ReplicaSet trực tiếp?
+### 14.1. Why Not Usually Create ReplicaSets Directly?
 
-Bạn *có thể* tạo ReplicaSet bằng manifest `apps/v1`, nhưng ReplicaSet chủ yếu quản lý số Pod phù hợp. Deployment cung cấp thêm quản lý rollout/revision và khả năng thay Pod template theo chiến lược cập nhật.
+You *can* create a ReplicaSet via an `apps/v1` manifest, yet a ReplicaSet mainly maintains Pod counts. Deployment adds rollout/revision management and template updates via update strategies.
 
-Với web/API stateless cần release, lựa chọn thông thường:
+For stateless web/API services needing releases, the standard chain is:
 
 ```text
 Deployment → ReplicaSet → Pod
 ```
 
-Không cần tự tạo ReplicaSet rồi tạo Deployment khác chọn cùng label, vì các controller có thể tranh chấp ownership/selector hoặc không hoạt động như mong đợi.
+Do not manually create a ReplicaSet and also create a Deployment selecting the same labels, as controllers may fight over ownership/selectors or behave unexpectedly.
 
-Khi nào không dùng Deployment?
+When not to use a Deployment?
 
-- **StatefulSet** cho workload cần danh tính Pod và lưu trữ ổn định theo mô hình stateful.
-- **DaemonSet** để chạy Pod trên tập node thích hợp, ví dụ node agent.
-- **Job/CronJob** cho tác vụ hữu hạn hoặc có lịch.
-- **Pod đơn lẻ** có thể phù hợp thử nghiệm rất nhỏ, nhưng không là chiến lược vận hành lâu dài cho dịch vụ cần self-healing.
+- **StatefulSet** for workloads needing stable Pod identities and persistent storage per ordinal.
+- **DaemonSet** to run Pods across eligible nodes, such as node agents.
+- **Job/CronJob** for finite or scheduled tasks.
+- **Standalone Pod** can suffice for tiny experiments, but is not a long-term strategy for services requiring self-healing.
 
-### 14.2. `replicas: 3` không bằng ba failure domain
+### 14.2. `replicas: 3` Does Not Equal Three Failure Domains
 
-Ba Pod có thể đều chạy trên một node nếu không có yêu cầu phân bố và node đủ tài nguyên. Nếu node đó chết, cả ba backend cùng bị mất tạm thời.
+Three Pods can all land on a single node if no placement constraints exist and that node has capacity. If that node dies, all three backends are temporarily lost together.
 
-Để cải thiện phân bố, có thể xem xét **topology spread constraints** hoặc **pod anti-affinity** theo nhu cầu và topology cluster.
+To improve distribution, consider **topology spread constraints** or **pod anti-affinity** based on needs and cluster topology.
 
-Ví dụ phần bổ sung cho Pod template:
+Example addition to a Pod template:
 
 ```yaml
 spec:
@@ -1154,123 +1154,123 @@ spec:
           app: replica-web
 ```
 
-Đoạn trên là **mảnh Pod spec**, cần chèn đúng vào `spec.template.spec`; không phải manifest độc lập.
+The snippet above is a **Pod spec fragment** to insert under `spec.template.spec`, not a standalone manifest.
 
-`ScheduleAnyway` là thiên hướng phân bố khi scheduler có thể, **không bảo đảm** mỗi replica nằm một node. Với ràng buộc cứng như `DoNotSchedule`, Pod có thể `Pending` nếu node/topology không đáp ứng. Hãy dùng giá trị tương thích với SLO/capacity và kiểm thử trên cluster đích.
+`ScheduleAnyway` is a soft preference when the scheduler can satisfy it, **not a guarantee** every replica sits on a distinct node. With hard constraints like `DoNotSchedule`, Pods can remain `Pending` if nodes/topologies cannot satisfy them. Choose settings compatible with your SLO/capacity and test on target clusters.
 
-### 14.3. Số replica cao không thay thế capacity planning
+### 14.3. High Replica Counts Do Not Replace Capacity Planning
 
-Mỗi Pod NGINX trong ví dụ yêu cầu:
+Each NGINX Pod in the example requests:
 
 ```text
 CPU request    = 50m
 Memory request = 64Mi
 ```
 
-Với 3 Pod (chỉ xét container NGINX):
+For 3 Pods (considering only the NGINX container):
 
 ```text
-CPU request tổng    = 3 × 50m  = 150m
-Memory request tổng = 3 × 64Mi = 192Mi
+Total CPU request    = 3 × 50m  = 150m
+Total Memory request = 3 × 64Mi = 192Mi
 ```
 
-Nếu tăng lên 10 replica:
+When scaled to 10 replicas:
 
 ```text
-CPU request tổng    = 10 × 50m  = 500m
-Memory request tổng = 10 × 64Mi = 640Mi
+Total CPU request    = 10 × 50m  = 500m
+Total Memory request = 10 × 64Mi = 640Mi
 ```
 
-Đây là tổng request **của container ứng dụng trong ví dụ**, chưa bao gồm các workload khác, sidecar, Pod overhead, daemon cấp node và lượng tài nguyên hệ thống dự trữ. Scheduler dùng requests và các ràng buộc để quyết định placement; limit/usage thực tế có thể lớn hơn.
+This is the total request **for the example app containers alone**, excluding other workloads, sidecars, Pod overhead, node daemons, and system-reserved resources. The scheduler uses requests and constraints for placement; actual runtime usage/limits may be higher.
 
-Không chỉ đặt request cực thấp để tăng số Pod được schedule: node có thể bị quá tải, CPU throttling, OOM hoặc hiệu năng kém.
+Do not set tiny requests just to squeeze more Pods onto nodes: nodes can become overloaded, leading to CPU throttling, OOMs, or degraded performance.
 
-### 14.4. PDB và rolling update khác nhau
+### 14.4. PDB and Rolling Updates Serve Different Purposes
 
-**PodDisruptionBudget (PDB)** giúp kiểm soát một số gián đoạn chủ động qua Eviction API, ví dụ drain node theo đúng cơ chế. PDB **không phải** là công cụ đảm bảo không bao giờ mất Pod và không trực tiếp thay thế `maxUnavailable` của Deployment trong rolling update.
+A **PodDisruptionBudget (PDB)** controls certain voluntary disruptions via the Eviction API, such as controlled node drains. A PDB is **not** a tool guaranteeing Pods are never lost, nor does it directly replace a Deployment's `maxUnavailable` during rolling updates.
 
-Để giảm gián đoạn, cần kết hợp:
+To minimize disruption, combine:
 
-- Đủ replicas và phân bố failure domain hợp lý.
-- Readiness có ý nghĩa và graceful termination.
-- Requests/capacity cho rolling update.
-- PDB cho voluntary disruption phù hợp.
-- Service/Ingress/LB và client retry/timeout đúng.
-- SLO/monitoring và phương án rollback.
+- Adequate replicas and sensible failure-domain distribution.
+- Meaningful readiness probes and graceful termination.
+- Sufficient requests/capacity for rolling updates.
+- PDBs for appropriate voluntary disruptions.
+- Proper Service/Ingress/LB config and client retries/timeouts.
+- SLO monitoring and rollback plans.
 
-### 14.5. Tách source of truth của replicas
+### 14.5. Clarify the Source of Truth for Replicas
 
-Nếu Deployment được quản lý bằng GitOps, HPA hoặc công cụ phát hành, hãy xác định ai sở hữu `.spec.replicas`.
+If a Deployment is managed by GitOps, HPA, or release tooling, define who owns `.spec.replicas`.
 
-- Nếu manifest cố định replicas, cập nhật bằng PR/review và đồng bộ có kiểm soát.
-- Nếu HPA điều khiển replicas, cấu hình autoscaling theo metrics và tránh các công cụ ghi đè không phối hợp.
-- Nếu có can thiệp khẩn cấp `kubectl scale`, ghi nhận và thống nhất lại nguồn sau sự cố.
-- Không chỉnh trực tiếp ReplicaSet do Deployment quản lý với kỳ vọng lâu dài.
+- If manifests pin replicas, update via PR/review and controlled sync.
+- If HPA controls replicas, configure metric-based autoscaling and prevent uncoordinated tools from overwriting it.
+- If emergency `kubectl scale` is used, document it and reconcile the source of truth after the incident.
+- Never manually edit Deployment-owned ReplicaSets expecting changes to stick.
 
-Kubernetes giữ trạng thái mong muốn được gửi vào API; **nó không biết nguồn Git nào mới là chính thức** nếu không có GitOps/controller ngoài đồng bộ nguồn đó.
+Kubernetes stores whatever desired state is sent to the API; **it has no awareness of which Git repo is authoritative** without an external GitOps/controller syncing from it.
 
 ---
 
-## 15. Đọc dữ liệu quan sát và xây tiêu chí kiểm thử
+## 15. Reading Telemetry and Building Verification Criteria
 
-### 15.1. Các loại bằng chứng có mức độ mạnh khác nhau
+### 15.1. Evidence Types Have Different Strengths
 
-| Bằng chứng | Chứng minh được | Không chứng minh được |
+| Evidence | What it proves | What it does not prove |
 | --- | --- | --- |
-| `kubectl apply` thành công | API đã nhận thao tác tạo/cập nhật | Pod chạy, app khỏe, Service phục vụ |
-| `Deployment.spec.replicas=3` | Ý định có ba bản sao | Đã tạo đủ Pod |
-| ReplicaSet `CURRENT=3` | Ba Pod được RS quản lý theo quan sát | Cả ba Pod Ready |
-| Pod `Running` | Pod đã được gán node và ở phase Running | Container và nghiệp vụ khỏe |
-| Pod `READY 1/1` | Container đạt điều kiện readiness được cấu hình | Mọi tính năng/người dùng đều thành công |
-| EndpointSlice có ba địa chỉ `ready` | Service đã nhận biết các backend phù hợp | Mạng đến mọi backend chắc chắn thông |
-| Từng Pod IP trả HTTP 200 và tên Pod | Từng replica phục vụ đường thử trực tiếp | Service load balancing/Ingress hoạt động |
-| Service DNS + HTTP thành công | Đường test từ client tới Service và ít nhất một backend thông | Từng replica đều nhận traffic hoặc đạt SLO |
-| Test tải và SLI/SLO đạt | Đường ứng dụng hoạt động trong kịch bản thử | Không có sự cố tương lai hoặc HA tuyệt đối |
+| `kubectl apply` succeeds | API accepted create/update request | Pods are running, app is healthy, Service serves |
+| `Deployment.spec.replicas=3` | Intent for three replicas | Enough Pods have been created |
+| ReplicaSet `CURRENT=3` | Three Pods tracked by RS | All three Pods are Ready |
+| Pod `Running` | Pod scheduled to a node and in Running phase | Containers and business logic are healthy |
+| Pod `READY 1/1` | Container passes configured readiness check | All features/users succeed |
+| EndpointSlice has three `ready` addresses | Service detected matching backends | Network paths to all backends actually work |
+| Each Pod IP returns HTTP 200 and Pod name | Each replica serves direct test requests | Service load balancing/Ingress works |
+| Service DNS + HTTP succeeds | Path from client to Service and at least one backend works | Every replica receives traffic or meets SLOs |
+| Load test + SLI/SLO pass | App path performs under tested scenario | Immunity to future outages or absolute HA |
 
-### 15.2. Tiêu chí nghiệm thu lab
+### 15.2. Lab Acceptance Checklist
 
-Sau khi tạo và kiểm tra, bạn có thể ghi lại kết quả:
+After creating and verifying resources, you can check off:
 
 ```text
-[ ] Đúng kubeconfig context và namespace deployment-lab.
-[ ] Deployment tạo thành công; spec.replicas=3.
-[ ] ReplicaSet có desired/current/ready phù hợp.
-[ ] Ba Pod khác nhau tồn tại và READY 1/1.
-[ ] Pod IP được cấp; ghi nhận node của từng Pod.
-[ ] Service ClusterIP có selector app=replica-web và port 80.
-[ ] EndpointSlice có backend ready tương ứng các Pod.
-[ ] Client Pod phân giải DNS replica-web.
-[ ] Client gọi HTTP qua Service và nhận served-by=...
-[ ] Client gọi từng Pod IP và nhận đúng tên riêng.
-[ ] Scale tăng số Pod; endpoint backend được cập nhật.
-[ ] Xóa một Pod trong lab; ReplicaSet tạo lại Pod thay thế.
-[ ] Sau rollout, Service vẫn dùng tên cũ và request vẫn thành công.
-[ ] Đã phục hồi selector Service sau phép thử lỗi.
+[ ] Correct kubeconfig context and deployment-lab namespace.
+[ ] Deployment created successfully; spec.replicas=3.
+[ ] ReplicaSet has matching desired/current/ready counts.
+[ ] Three distinct Pods exist and are READY 1/1.
+[ ] Pod IPs assigned; node recorded for each Pod.
+[ ] ClusterIP Service has selector app=replica-web and port 80.
+[ ] EndpointSlice has ready backends matching the Pods.
+[ ] Client Pod resolves DNS for replica-web.
+[ ] Client makes HTTP request via Service and receives served-by=...
+[ ] Client calls each Pod IP and receives each Pod's distinct name.
+[ ] Scaling increases Pods; backend endpoints update.
+[ ] Deleting one Pod in lab triggers ReplicaSet to create replacement Pod.
+[ ] After rollout, Service keeps its name and requests still succeed.
+[ ] Service selector restored after fault-injection test.
 ```
 
-Các ô này là **bằng chứng kỹ thuật của lab**, không đủ thay chứng nhận production: còn cần security, observability, capacity, disaster recovery, TLS và load/performance test.
+These checkboxes represent **lab technical evidence**, not production sign-off—which also requires security, observability, capacity, disaster recovery, TLS, and load/performance testing.
 
-### 15.3. Quan sát liên tục khi chạy thật
+### 15.3. Continuous Monitoring in Real Environments
 
-Ở production, ngoài `kubectl get` nên theo dõi:
+In production, beyond `kubectl get`, monitor:
 
-- Số **desired, available, ready, updated replicas** theo thời gian.
-- Tỷ lệ request thành công, latency P95/P99, error rate theo Service/backend.
-- Restart count, CrashLoopBackOff/ImagePullBackOff, liveness/readiness failures.
-- CPU, memory, throttling, OOM, node pressure và pod scheduling latency.
-- Số EndpointSlice ready endpoints và thay đổi bất thường.
-- Thời gian rollout, khoảng gián đoạn và mức độ phân bố node/zone.
-- Cảnh báo khi số available thấp hơn ngưỡng SLO trong thời gian đáng kể.
+- **Desired, available, ready, and updated replicas** over time.
+- Request success rates, P95/P99 latency, and error rates per Service/backend.
+- Restart counts, `CrashLoopBackOff`/`ImagePullBackOff`, and liveness/readiness failures.
+- CPU, memory, throttling, OOMs, node pressure, and Pod scheduling latency.
+- EndpointSlice ready endpoint counts and unexpected churn.
+- Rollout duration, disruption windows, and node/zone spread.
+- Alerts when available replicas stay below SLO thresholds for meaningful periods.
 
-`kubectl top` cần Metrics Server/Metrics API; nếu không có, cần stack metrics khác. Không coi `kubectl get` là hệ thống alerting đầy đủ.
+`kubectl top` requires Metrics Server/Metrics API; otherwise use another metrics stack. Never treat `kubectl get` as a complete alerting system.
 
 ---
 
-## 16. Bài tập mở rộng
+## 16. Extended Exercises
 
-### Bài tập A — Phân biệt Pod count và Ready count
+### Exercise A — Distinguishing Pod Count and Ready Count
 
-Giả sử:
+Suppose:
 
 ```text
 Deployment desired:    3
@@ -1279,63 +1279,63 @@ Pod Ready:             2
 Service ready backend: 2
 ```
 
-**Câu hỏi:** Có thể nói Kubernetes đã tạo đủ bản sao không? Có thể nói đủ ba bản sao phục vụ không?
+**Question:** Has Kubernetes created enough replica objects? Are three replicas ready to serve?
 
-**Gợi ý:** ReplicaSet đã tạo đủ số Pod object, nhưng mới có hai backend Ready. Đọc `describe pod`/Events/Probe để tìm Pod còn lại; tăng replicas chưa chắc là cách sửa đúng.
+**Hint:** The ReplicaSet created all three Pod objects, but only two backends are Ready. Inspect `describe pod`/Events/probes for the remaining Pod; scaling replicas higher is rarely the right fix.
 
-### Bài tập B — Đổi Service selector
+### Exercise B — Changing the Service Selector
 
-Trong Service, thay `app: replica-web` bằng `app: wrong-value` rồi apply lại. Không đổi Deployment.
+In the Service, change `app: replica-web` to `app: wrong-value` and reapply. Leave the Deployment unchanged.
 
-**Câu hỏi:** Tại sao Deployment vẫn Ready mà client qua Service thất bại?
+**Question:** Why is the Deployment still Ready while client calls via the Service fail?
 
-**Gợi ý:** Service selector không khớp Pod labels; Service không lấy Deployment theo tên. Kiểm tra EndpointSlice và phục hồi selector.
+**Hint:** The Service selector no longer matches Pod labels; Services do not bind to Deployments by name. Inspect EndpointSlices and restore the selector.
 
-### Bài tập C — Service port và targetPort
+### Exercise C — Service Port vs. targetPort
 
-Giữ Pod NGINX nghe cổng 80, đổi Service `port: 8080` nhưng `targetPort: http`.
+Keep the NGINX Pod listening on port 80, and change the Service to `port: 8080` while keeping `targetPort: http`.
 
-**Câu hỏi:** Client phải dùng cổng nào ở Service? Backend vẫn nhận vào cổng nào?
+**Question:** Which port must clients call on the Service? Which port does the backend still receive traffic on?
 
-**Gợi ý:** Client gọi `replica-web:8080`; Service chuyển đến cổng Pod tên `http`, tương ứng 80. Việc đổi Service port không tự đổi listener của NGINX.
+**Hint:** Clients call `replica-web:8080`; the Service forwards to the Pod port named `http`, which maps to 80. Changing the Service port does not change NGINX's listener.
 
-### Bài tập D — Hai node nhưng có ba replicas
+### Exercise D — Two Nodes, Three Replicas
 
-Quan sát `kubectl get pods -o wide`.
+Inspect `kubectl get pods -o wide`.
 
-**Câu hỏi:** Nếu hai Pod nằm cùng Node A và một Pod ở Node B, cluster chịu được lỗi Node A mà vẫn còn ít nhất một replica không?
+**Question:** If two Pods run on Node A and one Pod runs on Node B, can the cluster survive losing Node A while keeping at least one replica?
 
-**Gợi ý:** Pod ở Node B có thể tiếp tục phục vụ nếu Service/network/dependency còn khỏe, nhưng capacity chỉ còn một replica trước khi scheduler phục hồi Pod; yêu cầu HA cần đánh giá thêm spread, node resources và SLO.
+**Hint:** The Pod on Node B can keep serving if Service/network/dependencies remain healthy, but capacity drops to one replica until the scheduler reschedules Pods; true HA requires assessing spread, node resources, and SLOs.
 
-### Bài tập E — Một Pod luôn lỗi image pull
+### Exercise E — One Pod Stuck in Image Pull Failure
 
-Giả sử một Pod mới báo `ImagePullBackOff` sau rollout.
+Suppose a new Pod reports `ImagePullBackOff` after a rollout.
 
-**Câu hỏi:** ReplicaSet có đang làm sai công việc không? Tại sao thêm Service không giúp?
+**Question:** Is the ReplicaSet failing at its job? Why won't adding a Service help?
 
-**Gợi ý:** ReplicaSet vẫn cố duy trì Pod; lỗi thuộc image/registry/node. Service chỉ chuyển traffic tới backend phù hợp, không sửa image.
+**Hint:** The ReplicaSet is trying to maintain Pods; the error lies with the image/registry/node. A Service only routes traffic to eligible backends—it does not fix images.
 
-### Bài tập F — Port-forward luôn trả cùng tên Pod
+### Exercise F — Port-Forward Always Returns the Same Pod Name
 
-Bạn chạy `kubectl port-forward service/replica-web 8080:80`, sau đó `curl` 20 lần và luôn thấy cùng `served-by`.
+You run `kubectl port-forward service/replica-web 8080:80`, then run `curl` 20 times and always see the same `served-by`.
 
-**Câu hỏi:** Điều này có chứng minh Service không cân bằng tải?
+**Question:** Does this prove the Service is not load balancing?
 
-**Gợi ý:** Không. Port-forward chọn một Pod làm đích phiên chuyển tiếp. Hãy thử qua ClusterIP từ một Pod client, xem EndpointSlice và kiểm tra từng Pod IP.
+**Hint:** No. Port-forward selects one Pod as the target of the forwarding session. Test via ClusterIP from a client Pod, inspect EndpointSlices, and test individual Pod IPs.
 
-### Bài tập G — Scale từ ba lên năm bằng `kubectl scale`
+### Exercise G — Scaling from Three to Five via `kubectl scale`
 
-Sau đó manifest vẫn ghi ba replica.
+Afterward, the manifest still specifies three replicas.
 
-**Câu hỏi:** Có rủi ro gì khi pipeline/GitOps chạy lại?
+**Question:** What risk exists when the pipeline/GitOps reruns?
 
-**Gợi ý:** Drift/field ownership hoặc HPA có thể đưa số replica sang giá trị khác. Cần thống nhất nguồn quyền điều khiển replicas và cập nhật manifest nếu quyết định giữ năm.
+**Hint:** Drift/field ownership or HPA can drive replicas to a different value. Align on a single source of control for replicas and update the manifest if five should be kept.
 
 ---
 
-## 17. Dọn dẹp tài nguyên sau thực hành
+## 17. Post-Practice Resource Cleanup
 
-Trước khi xóa, xác nhận đúng cluster và namespace, **và bảo đảm namespace chỉ dành riêng cho bài lab**:
+Before deleting, verify the correct cluster and namespace, **and ensure the namespace exists solely for this lab**:
 
 ```bash
 kubectl config current-context
@@ -1344,153 +1344,153 @@ kubectl -n deployment-lab get persistentvolumeclaims
 kubectl -n deployment-lab get configmaps,secrets
 ```
 
-Xóa riêng Pod client nếu không còn cần:
+Delete the client Pod separately if no longer needed:
 
 ```bash
 kubectl -n deployment-lab delete pod http-client
 ```
 
-Nếu muốn giữ namespace:
+If keeping the namespace:
 
 ```bash
 kubectl -n deployment-lab delete deployment replica-web
 kubectl -n deployment-lab delete service replica-web
 ```
 
-Kubernetes sẽ dọn các Pod/ReplicaSet thuộc Deployment theo cơ chế owner reference và garbage collection, tùy deletion propagation policy và tiến độ controller. Không tự kết luận mọi tài nguyên liên quan bị xóa tức thời.
+Kubernetes cleans up Pods/ReplicaSets owned by the Deployment via owner references and garbage collection, depending on deletion propagation policy and controller speed. Do not assume all related resources vanish instantaneously.
 
-Nếu namespace hoàn toàn do bạn tạo và **không chứa tài nguyên chung/dữ liệu cần giữ**, có thể dọn toàn bộ:
+If you created the namespace exclusively and it **contains no shared resources or data to keep**, you can remove the whole namespace:
 
 ```bash
 kubectl delete namespace deployment-lab
 ```
 
-**Cảnh báo:** Xóa namespace còn xóa các tài nguyên namespaced khác bên trong, kể cả những loại `kubectl get all` không hiển thị. PVC có thể kéo theo xử lý PV/backend theo reclaim policy. Không dùng lệnh trên nếu namespace shared hoặc chứa dữ liệu quan trọng.
+**Warning:** Deleting a namespace removes every namespaced resource inside it, including types omitted by `kubectl get all`. PVCs may trigger PV/backend actions per reclaim policy. Never run this on shared namespaces or ones holding important data.
 
 ---
 
-## 18. Các nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-**“Deployment khai báo 3 replica nghĩa là luôn có 3 Pod đang phục vụ.”**  
-Không. `spec.replicas=3` là desired state; scheduler/runtime/probe/quota/dependency có thể khiến số Ready thấp hơn.
+**"Declaring 3 replicas in a Deployment means 3 Pods are always serving."**  
+No. `spec.replicas=3` is desired state; scheduler, runtime, probes, quotas, or dependencies can keep Ready counts lower.
 
-**“Có ba Pod thì chắc chắn có ba node hoặc ba vùng khả dụng.”**  
-Không. Scheduler đặt Pod theo requests/ràng buộc; nếu cần phân bố, phải khai báo topology spread/anti-affinity và có hạ tầng phù hợp.
+**"Three Pods guarantee three nodes or three availability zones."**  
+No. The scheduler places Pods based on requests and constraints; if spread is required, configure topology spread/anti-affinity and ensure matching infrastructure.
 
-**“Service tự biết Deployment nào cùng tên.”**  
-Không. Service chọn Pod qua selector và nhãn Pod; tên Service không ràng buộc tự động với tên Deployment.
+**"A Service automatically finds the Deployment with the same name."**  
+No. A Service selects Pods via its selector and Pod labels; Service names do not bind automatically to Deployment names.
 
-**“ClusterIP hiện ra nghĩa là ứng dụng phục vụ.”**  
-Không. Service có thể không có endpoint, endpoint chưa Ready, targetPort sai hoặc ứng dụng lỗi.
+**"Having a ClusterIP means the application is serving."**  
+No. A Service can have zero endpoints, unready endpoints, a wrong `targetPort`, or a broken app.
 
-**“Chỉ cần `kubectl port-forward service` để kiểm chứng load balancing.”**  
-Không. Port-forward chọn một Pod làm đích phiên debug, không thay thế test qua ClusterIP/dịch vụ thông thường.
+**"`kubectl port-forward service` is enough to verify load balancing."**  
+No. Port-forward picks one Pod as a debugging tunnel target and does not replace testing via ClusterIP/normal Service paths.
 
-**“Gọi HTTP mười lần phải thấy đủ ba tên Pod.”**  
-Không. Không có cam kết một request một backend hay công bằng tuyệt đối; cần đối chiếu EndpointSlice và test trực tiếp từng Pod.
+**"Ten HTTP calls must return all three Pod names."**  
+No. There is no strict per-request round-robin guarantee; inspect EndpointSlices and test each Pod directly.
 
-**“ReplicaSet có thể thay Deployment trong mọi trường hợp.”**  
-ReplicaSet bảo đảm Pod count nhưng Deployment cung cấp lifecycle rollout/revision thuận tiện. Với web/API stateless, Deployment thường là lựa chọn phù hợp.
+**"A ReplicaSet can replace a Deployment in all situations."**  
+A ReplicaSet maintains Pod counts, whereas a Deployment provides convenient rollout/revision lifecycles. For stateless web/API services, Deployment is typically the right choice.
 
-**“Xóa một Pod trong Deployment tức là xóa hẳn bản sao khỏi cấu hình.”**  
-Không. ReplicaSet tạo Pod thay thế để đưa số lượng về desired state; muốn đổi số bản sao thì thay `.spec.replicas`.
+**"Deleting a Pod in a Deployment removes that replica from the configuration."**  
+No. The ReplicaSet creates a replacement Pod to return to desired state; to change replica counts, edit `.spec.replicas`.
 
-**“`maxUnavailable: 0` bảo đảm không downtime.”**  
-Không. Nó điều chỉnh hành vi rolling update có kiểm soát; sự cố node/network/app hoặc readiness không đúng vẫn có thể gây gián đoạn.
+**"`maxUnavailable: 0` guarantees zero downtime."**  
+No. It governs controlled controller behavior during rolling updates; node/network/app failures or flawed readiness probes can still cause outages.
 
-**“Có EndpointSlice là backend chắc chắn đúng.”**  
-Không. Phải xem địa chỉ, conditions, cổng và test đường request. EndpointSlice là dữ liệu discovery, không phải synthetic health test.
-
----
-
-## 19. Câu hỏi tự đánh giá
-
-**1. Vì sao nên tạo Deployment thay vì ba Pod độc lập cho web API?**  
-Vì Deployment/ReplicaSet duy trì desired replicas, tạo Pod thay thế, hỗ trợ rollout và quản lý Pod template. Ba Pod tạo thủ công không có cùng cơ chế controller.
-
-**2. Deployment tạo ReplicaSet hay Service tạo ReplicaSet?**  
-Deployment controller tạo/quản lý ReplicaSet; Service không tạo Pod hoặc ReplicaSet.
-
-**3. Service selector `app: web` lấy nhãn ở đâu?**  
-Từ **metadata.labels của Pod**, không từ tên Deployment và cũng không chỉ từ labels của chính Service.
-
-**4. `Deployment READY 2/3` nhưng ReplicaSet `CURRENT=3`: có bao nhiêu bản sao phục vụ?**  
-Mới có hai Pod đạt điều kiện Ready theo dữ liệu quan sát. Cần xác minh EndpointSlice và request path để biết backend đang phục vụ thực tế.
-
-**5. Tại sao tên Service giữ nguyên sau rolling update dù Pod IP đổi?**  
-Service là object ổn định; EndpointSlice/dataplane cập nhật backend theo selector/readiness.
-
-**6. Service có ClusterIP nhưng HTTP timeout: cần kiểm tra gì?**  
-Service selector/ports, EndpointSlice ready addresses, Pod IP trực tiếp, DNS, CNI/NetworkPolicy, app listener và logs.
-
-**7. Port-forward vào Service rồi gọi 10 lần đều tới một Pod, có đáng lo không?**  
-Chưa. Port-forward gắn phiên với một backend; test qua ClusterIP từ client trong cluster.
-
-**8. Nếu một Pod bị xóa, điều gì đưa số Pod về ba?**  
-ReplicaSet controller tạo Pod thay thế theo desired replicas của ReplicaSet, còn Deployment quản lý ReplicaSet tương ứng.
-
-**9. Nếu Pod không `Ready` do sai readiness path, tăng replicas có sửa được không?**  
-Không sửa nguyên nhân. Mỗi Pod mới có thể tiếp tục fail; cần sửa probe hoặc endpoint app.
-
-**10. `maxSurge: 1` và `maxUnavailable: 0` cần gì để rollout được?**  
-Cần capacity cho Pod mới, image/routing/probe hoạt động và đủ điều kiện availability. Đây không phải đảm bảo zero downtime trước mọi lỗi.
-
-**11. Scale từ 3 lên 5 có làm Service đổi IP không?**  
-Thông thường không; Service giữ ClusterIP khi object còn tồn tại, chỉ danh sách backend thay đổi.
-
-**12. Vì sao có thể thấy hai ReplicaSet sau khi rollout?**  
-ReplicaSet cũ có thể giữ lịch sử revision ở 0 replica, trong khi ReplicaSet mới quản lý Pod template hiện hành.
-
-**13. Khi nào Pod IP trực tiếp thông nhưng Service vẫn lỗi?**  
-Khi Service selector không có backend phù hợp, targetPort sai, dataplane Service hoặc NetworkPolicy liên quan có vấn đề.
-
-**14. Muốn ba replicas phân bố trên ba node, chỉ `replicas: 3` có đủ không?**  
-Không. Cần scheduler constraints/topology spread/anti-affinity và ít nhất ba node đủ điều kiện/tài nguyên nếu muốn yêu cầu phân bố cứng.
-
-**15. Pod phase `Running` đã đủ để được gửi traffic chưa?**  
-Chưa. Cần readiness và backend conditions phù hợp, cùng kiểm tra đường request/ứng dụng.
-
-**16. HPA tăng replicas nhưng Pod mới `Pending` chứng minh điều gì?**  
-HPA thay desired replica; scheduler vẫn phải có node đủ requests/ràng buộc. Cần kiểm tra capacity/quota/autoscaler, không chỉ HPA.
-
-**17. Vì sao không nên chỉnh trực tiếp ReplicaSet thuộc Deployment để phát hành?**  
-Deployment là cấp quản lý nguồn Pod template/rollout; can thiệp ReplicaSet live có thể bị reconciliation ghi đè hoặc tạo kết quả không dự kiến.
-
-**18. Khi dọn lab, vì sao không dùng `kubectl delete namespace` trên môi trường dùng chung?**  
-Vì lệnh xóa mọi tài nguyên namespaced bên trong, có thể làm gián đoạn workload và gây mất dữ liệu theo chính sách storage.
+**"Having EndpointSlices guarantees backends work."**  
+No. Inspect addresses, conditions, ports, and test the request path. EndpointSlices are discovery data, not synthetic health checks.
 
 ---
 
-## 20. Tổng kết: quy trình kiểm chứng chuẩn
+## 19. Self-Assessment Questions
 
-| Bước | Lệnh/cách làm | Câu hỏi cần trả lời |
+**1. Why use a Deployment instead of three standalone Pods for a web API?**  
+Because Deployment/ReplicaSet maintain desired replicas, replace lost Pods, support rollouts, and manage Pod templates. Three manually created Pods lack this controller loop.
+
+**2. Does Deployment create ReplicaSets or does Service create ReplicaSets?**  
+The Deployment controller creates/manages ReplicaSets; Services create neither Pods nor ReplicaSets.
+
+**3. Where does Service selector `app: web` look for labels?**  
+On the **Pods' `metadata.labels`**, not the Deployment name and not just the Service's own labels.
+
+**4. `Deployment READY 2/3` while ReplicaSet `CURRENT=3`: how many replicas are serving?**  
+Only two Pods meet Ready conditions in observed status. Inspect EndpointSlices and the request path to confirm actual serving backends.
+
+**5. Why does the Service name stay the same after a rolling update even though Pod IPs change?**  
+The Service is a persistent object; EndpointSlices/dataplane update backend targets based on selector and readiness.
+
+**6. Service has a ClusterIP yet HTTP requests time out: what should you check?**  
+Service selector/ports, EndpointSlice ready addresses, direct Pod IPs, DNS, CNI/NetworkPolicy, app listener, and logs.
+
+**7. Port-forwarding to a Service and calling 10 times always hits one Pod—is that alarming?**  
+Not by itself. Port-forward pins a session to one backend; test through ClusterIP from an in-cluster client.
+
+**8. If a Pod is deleted, what restores the count to three?**  
+The ReplicaSet controller creates a replacement Pod per the ReplicaSet's desired replicas, while the Deployment manages that ReplicaSet.
+
+**9. If Pods are not `Ready` due to a wrong readiness path, will increasing replicas fix it?**  
+No, it does not fix the root cause. Each new Pod will also fail; fix the probe or the application endpoint.
+
+**10. What do `maxSurge: 1` and `maxUnavailable: 0` need to roll out?**  
+Spare capacity for the new Pod, working images/routing/probes, and passing availability conditions. This still does not guarantee zero downtime across all failures.
+
+**11. Does scaling from 3 to 5 change the Service IP?**  
+Normally no; a Service keeps its ClusterIP while the object exists, only updating its backend list.
+
+**12. Why might two ReplicaSets appear after a rollout?**  
+The old ReplicaSet may remain at 0 replicas for revision history, while the new ReplicaSet manages the active Pod template.
+
+**13. When do direct Pod IPs work while the Service fails?**  
+When the Service selector matches no backends, `targetPort` is wrong, or Service dataplane / NetworkPolicy issues exist.
+
+**14. To spread three replicas across three nodes, is `replicas: 3` enough?**  
+No. Scheduler constraints/topology spread/anti-affinity and at least three eligible nodes with capacity are needed to enforce spread.
+
+**15. Is Pod phase `Running` sufficient to receive traffic?**  
+No. Readiness and proper backend conditions are required, along with verifying the request/application path.
+
+**16. HPA increases replicas yet new Pods stay `Pending`—what does that show?**  
+HPA adjusts desired replicas; the scheduler still needs nodes meeting requests and constraints. Inspect capacity, quotas, and cluster autoscalers—not just HPA.
+
+**17. Why avoid directly editing a Deployment-owned ReplicaSet to release updates?**  
+Deployment owns the source Pod template and rollouts; live ReplicaSet edits can be overwritten by reconciliation or yield unexpected results.
+
+**18. When cleaning up a lab, why avoid `kubectl delete namespace` in shared environments?**  
+Because it deletes all namespaced resources inside, potentially disrupting other workloads and causing data loss depending on storage policies.
+
+---
+
+## 20. Summary: Standard Verification Workflow
+
+| Step | Command / Approach | Question to answer |
 | --- | --- | --- |
-| 1. Xác định đích | `kubectl config current-context` | Có đúng cluster và namespace? |
-| 2. Khai báo | Manifest Deployment + Service | Labels/selectors, port, replica và probes có khớp? |
-| 3. Kiểm tra | `apply --dry-run`, `kubectl diff` khi phù hợp | API/schema/admission có chấp nhận không? |
-| 4. Apply | `kubectl apply -f replica-web.yaml` | API đã tạo/cập nhật object? |
-| 5. Deployment | `get/describe deployment`, `rollout status` | Desired/ready/available/updated có hội tụ? |
-| 6. ReplicaSet | `get rs` | Có các Pod phù hợp và đúng revision? |
-| 7. Pod | `get pods -o wide`, `describe pod` | Từng Pod Ready, ở node nào, có lỗi/restart không? |
-| 8. Service | `get/describe service` | ClusterIP, selector, port/targetPort đúng? |
-| 9. EndpointSlice | `get endpointslices -o yaml` | Các backend và conditions phù hợp? |
-| 10. Test riêng lẻ | Gọi HTTP tới từng Pod IP | Mỗi bản sao thực sự phục vụ được? |
-| 11. Test qua Service | Client Pod gọi `http://replica-web` | DNS + dataplane + ít nhất một backend hoạt động? |
-| 12. Tính đàn hồi | Scale và thử xóa một Pod trong lab | Controller tạo/thay thế Pod, Service cập nhật backend? |
-| 13. Release | `rollout status`, `history` và smoke test | Pod template mới phục vụ đúng, có phương án rollback? |
-| 14. Dọn dẹp | Xóa đúng resource/namespace lab | Không ảnh hưởng tài nguyên và dữ liệu người khác? |
+| 1. Confirm target | `kubectl config current-context` | Is this the right cluster and namespace? |
+| 2. Declare | Deployment + Service manifest | Do labels/selectors, ports, replicas, and probes match? |
+| 3. Validate | `apply --dry-run`, `kubectl diff` as appropriate | Do API/schema/admission accept it? |
+| 4. Apply | `kubectl apply -f replica-web.yaml` | Did the API create/update the objects? |
+| 5. Deployment | `get/describe deployment`, `rollout status` | Are desired/ready/available/updated converging? |
+| 6. ReplicaSet | `get rs` | Are matching Pods present on the right revision? |
+| 7. Pods | `get pods -o wide`, `describe pod` | Is each Pod Ready, on which node, any errors/restarts? |
+| 8. Service | `get/describe service` | Are ClusterIP, selector, and port/targetPort right? |
+| 9. EndpointSlice | `get endpointslices -o yaml` | Are backends and conditions accurate? |
+| 10. Individual test | HTTP request to each Pod IP | Can each replica serve directly? |
+| 11. Service test | Client Pod calls `http://replica-web` | Do DNS + dataplane + at least one backend work? |
+| 12. Resilience | Scale and delete one lab Pod | Do controllers create/replace Pods and Service update backends? |
+| 13. Release | `rollout status`, `history`, and smoke test | Does the new Pod template serve cleanly, with a rollback plan? |
+| 14. Cleanup | Delete exact lab resources/namespace | Zero impact on other people's resources and data? |
 
-**Kết luận:** Deployment diễn đạt **cần bao nhiêu Pod và chạy phiên bản nào**; ReplicaSet thực hiện **duy trì số Pod**; Service cung cấp **điểm truy cập ổn định** đến Pod được chọn; EndpointSlice phản ánh các backend hiện tại. Kiểm chứng đúng phải đi từ **manifest → Deployment/ReplicaSet → từng Pod Ready → EndpointSlice → HTTP tới từng Pod → HTTP qua Service**. Cách tiếp cận này giúp phát hiện lỗi ở đúng lớp, làm rõ khả năng tự phục hồi và triển khai/cập nhật workload theo nguyên tắc trạng thái mong muốn, có quan sát và vận hành an toàn.
+**Conclusion:** A Deployment declares **how many Pods are needed and which version to run**; a ReplicaSet **maintains that Pod count**; a Service provides a **stable entry point** to selected Pods; EndpointSlices reflect current backends. Proper verification moves from **manifest → Deployment/ReplicaSet → each Ready Pod → EndpointSlice → HTTP to each Pod → HTTP via Service**. This approach isolates faults to the right layer, demonstrates self-healing, and supports deploying and updating workloads using desired-state principles with observability and safe operations.
 
-### Tài liệu tham khảo
+### References
 
-- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Deployment, rollout, strategy và ReplicaSet.
-- [ReplicaSet](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/) — Duy trì replicas, selectors và ownership.
-- [Services](https://kubernetes.io/docs/concepts/services-networking/service/) — Service IP, selector và target port.
-- [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) — Backend discovery và endpoint conditions.
-- [Pods](https://kubernetes.io/docs/concepts/workloads/pods/) — Pod template, scheduling và vòng đời.
-- [Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — Điều kiện container sẵn sàng.
-- [Assigning Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) — Node placement và ràng buộc.
-- [Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/) — Phân bố Pod giữa node/zone.
-- [Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) — Scale theo metrics.
-- [kubectl rollout](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/) — Quan sát, restart và rollback Deployment.
+- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Deployments, rollouts, strategies, and ReplicaSets.
+- [ReplicaSet](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/) — Maintaining replicas, selectors, and ownership.
+- [Services](https://kubernetes.io/docs/concepts/services-networking/service/) — Service IP, selectors, and target ports.
+- [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) — Backend discovery and endpoint conditions.
+- [Pods](https://kubernetes.io/docs/concepts/workloads/pods/) — Pod templates, scheduling, and lifecycle.
+- [Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — Container readiness conditions.
+- [Assigning Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) — Node placement and constraints.
+- [Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/) — Distributing Pods across nodes/zones.
+- [Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) — Metric-based scaling.
+- [kubectl rollout](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/) — Inspecting, restarting, and rolling back Deployments.

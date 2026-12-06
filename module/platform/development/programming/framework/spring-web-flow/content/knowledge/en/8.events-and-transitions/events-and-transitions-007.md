@@ -1,12 +1,12 @@
-# Điều kiện khớp và điều kiện cho phép thực hiện transition trong Spring Web Flow
+# Matching Criteria and Execution Criteria for Transitions in Spring Web Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), một transition là đường đi từ state hiện tại đến state đích. Transition không chỉ trả lời câu hỏi “event nào có thể chọn đường đi này?” mà còn phải trả lời “sau khi đã chọn, có được phép hoàn tất đường đi không?”. Hai câu hỏi đó tương ứng với **matching criteria** (điều kiện khớp) và **execution criteria** (điều kiện thực hiện).
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), a transition is a path from the current state to a target state. A transition must answer not only "which event can choose this path?" but also "once chosen, is it allowed to complete this path?". Those two questions correspond to **matching criteria** and **execution criteria**.
 
-Phân biệt hai điều kiện giúp xử lý chính xác các tình huống như người dùng gửi event `confirm` nhưng nghiệp vụ chưa cho phép xác nhận, service từ chối đặt phòng, một exception cần chuyển tới màn hình xử lý, hoặc một event bất kỳ cần được giữ lại để ghi log. Bài thuộc chương **Event và transition** sẽ giải thích cách Web Flow tìm transition, cách một action có thể chặn transition đã khớp, cách cấu hình XML và cách kiểm thử từng nhánh.
+Distinguishing these two criteria makes it possible to accurately handle situations where a user sends a `confirm` event that business rules do not yet allow, a service rejects a booking, an exception needs to route to a handler screen, or any event needs to be caught for logging. This lesson in the **Events and Transitions** chapter explains how Web Flow locates transitions, how an action can block a matched transition, how to configure the XML, and how to test each branch.
 
-## 1. Hai câu hỏi khác nhau trong một transition
+## 1. Two Distinct Questions in a Transition
 
-Giả sử flow đặt phòng có state `reviewBooking`. Khi người dùng bấm **Xác nhận**, giao diện phát event `confirm`. Flow có một transition:
+Suppose a booking flow has a `reviewBooking` state. When the user clicks **Confirm**, the UI fires a `confirm` event. The flow has a transition:
 
 ```xml
 <view-state id="reviewBooking" view="booking/review">
@@ -14,30 +14,30 @@ Giả sử flow đặt phòng có state `reviewBooking`. Khi người dùng bấ
 </view-state>
 ```
 
-Có hai việc xảy ra về mặt logic:
+Logically, two things occur:
 
-1. **Khớp:** event hiện tại có phải `confirm` hay không? Nếu có, transition này trở thành ứng viên.
-2. **Cho phép thực hiện:** các action/điều kiện thực thi của transition có chấp nhận thao tác không? Nếu có, flow rời `reviewBooking` và vào `bookingConfirmed`; nếu không, transition bị rollback và flow ở lại state nguồn.
+1. **Matching:** Is the current event `confirm`? If yes, this transition becomes a candidate.
+2. **Execution permission:** Do the transition's actions/execution conditions allow the operation? If yes, the flow leaves `reviewBooking` and enters `bookingConfirmed`; if not, the transition rolls back and the flow stays in the source state.
 
 ```mermaid
 flowchart TD
-    A["State hiện tại nhận một event"] --> B{"Matching criteria đạt?"}
-    B -->|Không| C["Transition không được chọn"]
-    B -->|Có| D["Transition trở thành ứng viên"]
-    D --> E["Chạy execution criteria / transition actions"]
-    E --> F{"Execution criteria đạt?"}
-    F -->|Không| G["Rollback transition và ở lại state nguồn"]
-    F -->|Có| H["Thực hiện transition"]
-    H --> I["Vào state đích"]
+    A["Current state receives an event"] --> B{"Matching criteria met?"}
+    B -->|No| C["Transition is not selected"]
+    B -->|Yes| D["Transition becomes a candidate"]
+    D --> E["Run execution criteria / transition actions"]
+    E --> F{"Execution criteria met?"}
+    F -->|No| G["Rollback transition and stay in source state"]
+    F -->|Yes| H["Execute transition"]
+    H --> I["Enter target state"]
 ```
 
-Hai điều kiện này độc lập. Một event có thể khớp transition nhưng nghiệp vụ vẫn từ chối thực hiện. Ngược lại, một action guard trả về `true` cũng không thể làm transition chạy nếu event không khớp transition đó.
+These two criteria are independent. An event can match a transition yet business logic still refuses execution. Conversely, an action guard returning `true` cannot make a transition run if the event does not match that transition.
 
-## 2. Matching criteria: event nào chọn transition?
+## 2. Matching Criteria: Which Event Selects the Transition?
 
-**Matching criteria** xác định transition có phù hợp với event được phát ra từ state hiện tại hay không. Trong flow XML, thuộc tính `on` là cách khai báo phổ biến nhất.
+**Matching criteria** determine whether a transition matches the event emitted in the current state. In flow XML, the `on` attribute is the most common way to declare this.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="editBooking" view="booking/edit">
@@ -46,23 +46,23 @@ Ví dụ:
 </view-state>
 ```
 
-Nếu event ID hiện tại là `continue`, transition đầu khớp. Nếu event ID là `cancel`, transition thứ hai khớp. Nếu event là `saveDraft` và state không có transition nào phù hợp, Web Flow không tự đoán state đích.
+If the current event ID is `continue`, the first transition matches. If the event ID is `cancel`, the second transition matches. If the event is `saveDraft` and the state has no matching transition, Web Flow does not guess a destination state.
 
-Event ID thường đến từ nút, link hoặc action của view. Ví dụ HTML có thể gửi `_eventId_continue` để phát event `continue`. Tên event cần thống nhất giữa view, action và thuộc tính `on`.
+Event IDs usually come from buttons, links, or view actions. For instance, HTML might submit `_eventId_continue` to fire the `continue` event. Event names must stay consistent across views, actions, and `on` attributes.
 
-| Event được phát | Transition có `on` | Có khớp? |
+| Emitted Event | Transition `on` Attribute | Matches? |
 | --- | --- | --- |
-| `continue` | `on="continue"` | Có |
-| `cancel` | `on="continue"` | Không |
-| `confirm` | `on="confirm"` | Có |
-| `Confirm` | `on="confirm"` | Không nên giả định là cùng ID |
-| `saveDraft` | `on="continue"` | Không |
+| `continue` | `on="continue"` | Yes |
+| `cancel` | `on="continue"` | No |
+| `confirm` | `on="confirm"` | Yes |
+| `Confirm` | `on="confirm"` | Do not assume they are the same ID |
+| `saveDraft` | `on="continue"` | No |
 
-Hãy xem event ID là hợp đồng giữa view/action và flow definition. Khi điều tra transition không chạy, ghi nhận **event thực tế** từ request hoặc `RequestContext.getCurrentEvent()` rồi đối chiếu với `on`.
+Treat event IDs as a contract between views/actions and the flow definition. When investigating why a transition did not run, capture the **actual event** from the request or `RequestContext.getCurrentEvent()` and compare it against `on`.
 
-## 3. Khớp mọi event bằng wildcard
+## 3. Matching Any Event with a Wildcard
 
-Có trường hợp một state cần xử lý event không quan trọng đến việc điều hướng, ví dụ ghi log, hiển thị thông báo chung hoặc đưa người dùng về bước an toàn. Có thể dùng wildcard:
+Sometimes a state must handle events unrelated to normal forward navigation—for example logging, showing a general notice, or keeping the user in a safe step. A wildcard can be used:
 
 ```xml
 <view-state id="reviewBooking" view="booking/review">
@@ -71,17 +71,17 @@ Có trường hợp một state cần xử lý event không quan trọng đến 
 </view-state>
 ```
 
-`on="*"` là matching criteria luôn khớp với mọi event ID. Wildcard thường được dùng như nhánh dự phòng khi không có event cụ thể nào được xử lý.
+`on="*"` is a matching criterion that matches every event ID. Wildcards are commonly used as a fallback branch when no specific event handler applies.
 
-Không nên dùng wildcard như một lối thoát để che lỗi cấu hình. Nếu mọi event đều bị đưa về cùng một state, event gõ sai cũng có thể bị xử lý như event hợp lệ. Hãy chỉ dùng wildcard khi thật sự có chính sách chung cho các event còn lại.
+Never use a wildcard as an escape hatch to hide configuration bugs. If every event routes to the same state, misspelled event names may be silently treated as valid events. Use wildcards only when there is genuinely a common policy for remaining events.
 
-Nếu một state có cả transition cụ thể và wildcard, hãy kiểm thử để xác nhận event cụ thể được xử lý theo ý định và wildcard không nuốt mất nhánh nghiệp vụ. Tránh thiết kế các transition có điều kiện khớp chồng lấn mà không có quy tắc lựa chọn rõ ràng.
+If a state has both specific transitions and a wildcard, write tests to confirm specific events run as intended and the wildcard does not swallow business branches. Avoid designing transitions with overlapping matching criteria without clear selection rules.
 
-## 4. Transition không khai báo on
+## 4. Transitions Without an `on` Attribute
 
-Trong Flow Definition Language, transition có thể được cấu hình mà không khai báo `on`. Khi đó transition không giới hạn vào một event ID cụ thể và có thể khớp bất kể event nào xảy ra trong state nguồn.
+In Flow Definition Language, a transition can be configured without declaring `on`. In that case, the transition is not restricted to a particular event ID and can match regardless of which event occurs in the source state.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```xml
 <view-state id="showNotice" view="notice">
@@ -89,15 +89,15 @@ Ví dụ minh họa:
 </view-state>
 ```
 
-Cách viết này chỉ nên dùng khi mọi event tại state đều phải dẫn tới cùng một kết quả. Với form có nhiều nút như `continue`, `back` và `cancel`, nên khai báo event tường minh để tránh mọi thao tác vô tình đi cùng một đường.
+Use this style only when every event in that state must lead to the same outcome. For a form with multiple buttons like `continue`, `back`, and `cancel`, declare events explicitly so different user actions do not accidentally take the same path.
 
-Nếu mục tiêu là một transition dự phòng, `on="*"` diễn đạt ý định rõ ràng hơn trong flow definition. Trong code review, hãy hỏi liệu transition không có `on` có thực sự cần áp dụng cho mọi event không.
+If the goal is a fallback transition, `on="*"` communicates intent more clearly in the flow definition. During code reviews, ask whether a transition lacking `on` truly needs to apply to every event.
 
-## 5. Khớp theo exception bằng on-exception
+## 5. Matching by Exception Using `on-exception`
 
-Transition cũng có thể được kích hoạt khi một exception cụ thể xuất hiện trong quá trình xử lý state. Dùng thuộc tính `on-exception` với tên đầy đủ của class exception.
+A transition can also trigger when a specific exception occurs while processing a state. Use the `on-exception` attribute with the fully qualified exception class name.
 
-Ví dụ service tra cứu khách hàng ném `CustomerNotFoundException`:
+For example, a customer lookup service throws `CustomerNotFoundException`:
 
 ```xml
 <action-state id="lookupCustomer">
@@ -111,20 +111,20 @@ Ví dụ service tra cứu khách hàng ném `CustomerNotFoundException`:
 </action-state>
 ```
 
-Trong trường hợp exception khớp với kiểu được khai báo, transition xử lý exception có thể dẫn flow sang `registerCustomer`. Đây là **matching theo exception**, khác với matching theo event ID.
+When the thrown exception matches the declared type, the exception transition routes the flow to `registerCustomer`. This is **matching by exception**, distinct from matching by event ID.
 
-Một số điểm cần kiểm tra:
+Points to check:
 
-- Tên class trong `on-exception` phải đúng package và class đang được ném.
-- Xác định exception thực tế trong chuỗi `Caused by`; service có thể bọc exception gốc trong một exception khác.
-- Chỉ dùng nhánh exception cho tình huống có cách phục hồi phù hợp.
-- Không biến mọi exception kỹ thuật thành một màn hình nghiệp vụ chung nếu ứng dụng cần ghi log, rollback hoặc báo lỗi hạ tầng riêng.
+- The class name in `on-exception` must match the exact package and class being thrown.
+- Inspect the actual exception in the `Caused by` chain; services may wrap the root exception inside another exception.
+- Use exception branches only for scenarios with a meaningful recovery path.
+- Do not turn every technical exception into a generic business screen if the app needs dedicated logging, rollback, or infrastructure error reporting.
 
-Ví dụ này chỉ minh họa matching theo exception. Nếu muốn dùng exception handler cấp flow hoặc handler tùy chỉnh, cần cấu hình theo cơ chế exception handling riêng của Web Flow.
+This example illustrates exception matching only. To use flow-level exception handlers or custom handlers, configure Web Flow's dedicated exception-handling mechanism.
 
-## 6. Global transitions: một matching rule dùng chung nhiều view-state
+## 6. Global Transitions: Sharing One Matching Rule Across Many `view-state`s
 
-Nếu nhiều view-state cùng có event `cancel` dẫn đến một end-state, có thể khai báo global transition:
+If multiple `view-state`s share a `cancel` event leading to an end-state, you can declare a global transition:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -151,24 +151,24 @@ Nếu nhiều view-state cùng có event `cancel` dẫn đến một end-state, 
 </flow>
 ```
 
-Global transition được áp dụng cho các view-state trong flow theo cơ chế tích hợp của Web Flow. Nó giúp tránh lặp cùng một matching rule trong nhiều state.
+Global transitions apply to view-states in the flow according to Web Flow's built-in scoping rules. They avoid repeating the same matching rule across many states.
 
-Cần xác nhận event dùng chung thực sự có cùng ý nghĩa ở tất cả view-state. Nếu nút `cancel` ở một màn hình cần lưu draft, còn ở màn hình khác cần hủy toàn bộ booking, hãy dùng event riêng hoặc transition cục bộ để tránh áp dụng nhầm hành vi.
+Verify that the shared event truly means the same thing across all view-states. If `cancel` on one screen must save a draft while on another screen it discards the entire booking, use distinct events or local transitions to avoid applying the wrong behavior.
 
-## 7. Execution criteria: transition đã khớp có được phép hoàn tất?
+## 7. Execution Criteria: Is a Matched Transition Allowed to Complete?
 
-**Execution criteria** là điều kiện quyết định một transition đã khớp có được phép hoàn tất hay phải rollback. API `Transition` của Spring Web Flow phân biệt rõ:
+**Execution criteria** determine whether a matched transition is allowed to complete or must roll back. Spring Web Flow's `Transition` API distinguishes clearly between:
 
-- `getMatchingCriteria()` trả về điều kiện xác định transition có khớp event hay không.
-- `getExecutionCriteria()` trả về điều kiện xác định transition đã khớp có được hoàn tất hay rollback.
-- `matches(RequestContext)` kiểm tra khả năng khớp.
-- `canExecute(RequestContext)` kiểm tra transition có thể hoàn tất hay phải rollback.
+- `getMatchingCriteria()` returns the criteria deciding whether the transition matches an event.
+- `getExecutionCriteria()` returns the criteria deciding whether a matched transition completes or rolls back.
+- `matches(RequestContext)` tests whether the transition matches.
+- `canExecute(RequestContext)` checks whether the transition can complete or must roll back.
 
-Nếu execution criteria không đạt, flow không đi vào state đích. Với view-state, hành vi thường thấy là render lại view hiện tại để người dùng xử lý thông báo hoặc sửa dữ liệu.
+If execution criteria fail, the flow does not enter the target state. For a `view-state`, the typical behavior is re-rendering the current view so the user can address messages or fix data.
 
-Trong Flow XML, cách thường dùng để kiểm soát điều kiện thực hiện là đặt **transition actions** bên trong phần tử `<transition>`. Action có thể kiểm tra quyền, trạng thái nghiệp vụ hoặc kết quả gọi service trước khi flow rời state.
+In Flow XML, the usual way to control execution conditions is placing **transition actions** inside `<transition>`. An action can verify authorization, business state, or service call outcomes before the flow leaves the state.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="reviewBooking" view="booking/review">
@@ -178,18 +178,18 @@ Ví dụ:
 </view-state>
 ```
 
-Nếu `canConfirm(...)` trả về giá trị cho phép, transition hoàn tất. Nếu action trả về kết quả từ chối, flow ở lại `reviewBooking`. Nhờ vậy, event `confirm` vẫn có thể khớp đúng nhưng việc xác nhận chưa được thực hiện.
+If `canConfirm(...)` returns a permissive value, the transition completes. If the action returns a rejecting result, the flow remains in `reviewBooking`. Thus, the `confirm` event matches properly, yet confirmation is not finalized.
 
-**Không nhầm execution criteria với một thuộc tính XML `if` trên transition.** Cú pháp chuẩn thường biểu đạt matching bằng `on`/`on-exception`, còn điều kiện thực hiện của view transition được thể hiện qua kết quả transition action. Phần tử `<if>` thuộc `decision-state` và có vai trò chọn state theo biểu thức điều kiện.
+**Do not confuse execution criteria with an XML `if` attribute on a transition.** Standard syntax expresses matching via `on`/`on-exception`, while view-transition execution conditions are expressed through transition action results. The `<if>` element belongs to `decision-state` and selects states based on conditional expressions.
 
-## 8. Dùng Boolean để cho phép hoặc ngăn transition
+## 8. Using a Boolean to Allow or Block a Transition
 
-Một POJO method được gọi trong transition có thể trả về `boolean`:
+A POJO method invoked inside a transition can return `boolean`:
 
-- `true`: cho phép transition tiếp tục.
-- `false`: ngăn transition rời state nguồn.
+- `true`: allows the transition to proceed.
+- `false`: prevents the transition from leaving the source state.
 
-Ví dụ Java:
+Java example:
 
 ```java
 package com.example.booking;
@@ -209,7 +209,7 @@ public class BookingGuard {
         if (!bookingService.isOwnedBy(booking, currentUser)) {
             messages.addMessage(new MessageBuilder()
                     .error()
-                    .defaultText("Bạn không có quyền xác nhận đặt phòng này.")
+                    .defaultText("You do not have permission to confirm this booking.")
                     .build());
             return false;
         }
@@ -217,7 +217,7 @@ public class BookingGuard {
         if (!bookingService.isStillAvailable(booking)) {
             messages.addMessage(new MessageBuilder()
                     .error()
-                    .defaultText("Phòng vừa được đặt bởi khách khác.")
+                    .defaultText("This room was just booked by another guest.")
                     .build());
             return false;
         }
@@ -227,7 +227,7 @@ public class BookingGuard {
 }
 ```
 
-Khai báo trong flow:
+Declaration in the flow:
 
 ```xml
 <view-state id="reviewBooking" view="booking/review">
@@ -237,15 +237,15 @@ Khai báo trong flow:
 </view-state>
 ```
 
-Nếu đặt phòng không còn khả dụng, method thêm lỗi vào `MessageContext` và trả `false`. Flow không chuyển sang `bookingConfirmed`; view hiện tại có thể hiển thị thông báo để người dùng chọn phương án khác.
+If the room is no longer available, the method adds an error to `MessageContext` and returns `false`. The flow does not transition to `bookingConfirmed`; the current view can display the message so the user can pick another option.
 
-Guard nên kiểm tra điều kiện và trả kết quả. Việc tạo đặt phòng/ghi thanh toán nên nằm trong service có transaction và hợp đồng rõ ràng. Không nên thực hiện một thao tác ghi không thể hoàn tác trước khi biết transition sẽ được phép hoàn tất.
+A guard should validate conditions and return a verdict. Creating the booking or charging payment belongs in a transactional service with an explicit contract. Never perform an irreversible write before knowing the transition will be permitted to complete.
 
-## 9. Dùng String result để cho phép hoặc ngăn transition
+## 9. Using a `String` Result to Allow or Block a Transition
 
-Với POJO action trả về `String`, Web Flow có quy ước kết quả cho transition action. Các giá trị `"success"`, `"yes"` hoặc `"true"` cho phép transition; giá trị chuỗi khác sẽ ngăn transition.
+For a POJO action returning `String`, Web Flow applies a result convention for transition actions. `"success"`, `"yes"`, or `"true"` permits the transition; any other string value blocks the transition.
 
-Ví dụ:
+Example:
 
 ```java
 public String validateConfirmation(Booking booking) {
@@ -262,15 +262,15 @@ public String validateConfirmation(Booking booking) {
 }
 ```
 
-Đoạn này minh họa quy ước cho phép/chặn của **transition action**. Nếu muốn hiển thị lỗi cụ thể cho người dùng, hãy thêm message vào `MessageContext` hoặc dùng một action wrapper phù hợp trước khi trả kết quả.
+This snippet illustrates the allow/block convention of a **transition action**. If you want to show specific errors to the user, add messages to `MessageContext` or use a suitable action wrapper before returning the result.
 
-Không nhầm quy tắc String này với **action-state outcome mapping**. Trong `action-state`, String thường trở thành event ID chính xác để chọn transition, ví dụ `"unavailable"` khớp `on="unavailable"`. Trong transition action của `view-state`, kết quả được dùng như một cổng cho phép hay ngăn transition hiện tại.
+Do not confuse this `String` rule with **action-state outcome mapping**. In an `action-state`, the `String` typically becomes the exact event ID used to select a transition—for instance `"unavailable"` matching `on="unavailable"`. Inside a `view-state`'s transition action, the result acts as a gate that allows or blocks the current transition.
 
-## 10. Phân biệt action-state outcome với transition action guard
+## 10. Distinguishing `action-state` Outcomes from Transition Action Guards
 
-Hai đoạn XML dưới đây trông gần giống nhau nhưng có ý nghĩa khác:
+The two XML snippets below look similar but mean different things:
 
-**Trường hợp A — action-state:** method trả về kết quả để chọn transition tiếp theo.
+**Case A — `action-state`:** the method returns an outcome to pick the next transition.
 
 ```xml
 <action-state id="checkAvailability">
@@ -280,9 +280,9 @@ Hai đoạn XML dưới đây trông gần giống nhau nhưng có ý nghĩa kh�
 </action-state>
 ```
 
-Nếu method trả `true`, Web Flow ánh xạ thành event `yes`; nếu trả `false`, event là `no`. Event đó được matching với các transition trong action-state.
+If the method returns `true`, Web Flow maps it to event `yes`; if it returns `false`, the event is `no`. That event is then matched against transitions in the `action-state`.
 
-**Trường hợp B — transition action trong view-state:** method quyết định transition hiện tại có được hoàn tất không.
+**Case B — transition action in `view-state`:** the method decides whether the current transition is allowed to finish.
 
 ```xml
 <view-state id="reviewBooking" view="booking/review">
@@ -292,23 +292,23 @@ Nếu method trả `true`, Web Flow ánh xạ thành event `yes`; nếu trả `f
 </view-state>
 ```
 
-Ở đây event `confirm` đã chọn transition. Kết quả của `canConfirm` đóng vai trò **execution gate**: cho phép hoặc ngăn transition đó.
+Here, the `confirm` event has already chosen the transition. The result of `canConfirm` acts as an **execution gate**: permitting or blocking that transition.
 
-| Tiêu chí | Action-state outcome | View-state transition action |
+| Criterion | `action-state` Outcome | `view-state` Transition Action |
 | --- | --- | --- |
-| Vai trò | Chọn nhánh transition dựa trên outcome của action | Cho phép/ngăn transition đã khớp |
-| Event | Outcome của action được ánh xạ thành event | Event ban đầu như `confirm`, `continue` |
-| Boolean | `true → yes`, `false → no` | `true` cho phép, `false` chặn |
-| String | Chuỗi là event ID | `success`/`yes`/`true` cho phép; chuỗi khác chặn |
-| Khi thất bại | Có thể đi nhánh lỗi nếu khai báo transition tương ứng | Ở lại state nguồn/rollback transition |
+| Role | Selects a transition branch based on action outcome | Allows or blocks an already-matched transition |
+| Event | Action's outcome is mapped into an event | Original event such as `confirm`, `continue` |
+| Boolean | `true → yes`, `false → no` | `true` allows, `false` blocks |
+| String | String becomes event ID | `success`/`yes`/`true` allows; other strings block |
+| On failure | Can take an error branch if a matching transition is declared | Stays in source state / rolls back transition |
 
-Đây là một trong những điểm quan trọng nhất khi đọc log: nếu action-state trả event `no` thì hãy tìm transition `on="no"`; nếu transition action trả `false` thì hãy tìm lý do khiến transition không rời state nguồn.
+This is one of the most important distinctions when reading logs: if an `action-state` returns event `no`, look for `<transition on="no">`; if a transition action returns `false`, look for why the transition did not leave the source state.
 
-## 11. Các transition action được chạy theo thứ tự
+## 11. Transition Actions Run Sequentially
 
-Một transition có thể chứa nhiều action. Web Flow chạy các action theo thứ tự khai báo. Nếu một action trả về kết quả ngăn transition, các action còn lại không được chạy.
+A transition can contain multiple actions. Web Flow runs those actions in declaration order. If an action returns a result that blocks the transition, remaining actions do not run.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="reviewBooking" view="booking/review">
@@ -320,21 +320,21 @@ Ví dụ:
 </view-state>
 ```
 
-Thứ tự trên có ý nghĩa:
+This order is deliberate:
 
-1. Kiểm tra quyền trước.
-2. Kiểm tra phòng còn khả dụng.
-3. Kiểm tra giá và điều kiện cuối.
+1. Check permissions first.
+2. Check room availability.
+3. Check pricing and final conditions.
 
-Nếu bước kiểm tra quyền trả kết quả từ chối, kiểm tra tồn kho và giá không chạy. Nếu bước kiểm tra tồn kho từ chối, bước kiểm tra giá cũng không chạy.
+If the permission check denies, the availability and price checks do not run. If availability fails, the price check does not run either.
 
-Chỉ đưa các kiểm tra có thể thực hiện an toàn vào chuỗi này. Nếu action đầu đã tạo giao dịch thanh toán hoặc gửi thông báo ra hệ thống ngoài, action sau có thể chặn transition nhưng không tự động hoàn tác tác dụng phụ đó. Các thao tác ghi quan trọng cần được đóng gói trong service transaction hoặc có cơ chế bù trừ.
+Include only safely executable checks in this chain. If the first action already charged a payment or sent an external notification, a subsequent action can block the transition without automatically undoing that side effect. Critical write operations should be encapsulated in a service transaction or use a compensating mechanism.
 
-## 12. Transition không có state đích vẫn có matching và execution criteria
+## 12. Transitions Without a Target State Still Have Matching and Execution Criteria
 
-Một transition từ view-state có thể không khai báo `to`. Đây là event handler: action được chạy, sau đó view hiện tại được render lại hoặc render fragment.
+A transition from a `view-state` may omit `to`. This acts as an event handler: actions execute, and then the current view re-renders or renders a fragment.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="searchResults" view="search/results">
@@ -345,15 +345,15 @@ Ví dụ:
 </view-state>
 ```
 
-Event `nextPage` vẫn cần khớp với `on`. Action phân trang phải thực hiện thành công để fragment được cập nhật theo ý định.
+The `nextPage` event still must match `on`. The pagination action must succeed for the fragment to update as intended.
 
-Nếu transition action chặn thực hiện, state vẫn là `searchResults` và phần render theo hành động không được hoàn tất như nhánh thành công. Vì thế, khi debug Ajax event, hãy kiểm tra cả event ID, kết quả action và danh sách fragment.
+If the transition action blocks execution, the state stays `searchResults` and action-driven rendering does not complete as on the success path. Therefore, when debugging Ajax events, check the event ID, action outcome, and fragment list.
 
-## 13. Binding và validation không phải matching criteria
+## 13. Binding and Validation Are Not Matching Criteria
 
-Trong view-state có model, Web Flow thường thực hiện binding dữ liệu form và validation trước khi tạo event có thể điều khiển transition. Nếu binding thất bại, view được render lại để người dùng sửa.
+In a `view-state` with a model, Web Flow typically performs form binding and validation before producing an event that drives a transition. If binding fails, the view re-renders so the user can correct errors.
 
-Các thuộc tính `bind` và `validate` trên transition điều chỉnh quy trình binding/validation cho event đó:
+The `bind` and `validate` attributes on a transition adjust the binding/validation process for that event:
 
 ```xml
 <view-state id="editBooking"
@@ -370,21 +370,21 @@ Các thuộc tính `bind` và `validate` trên transition điều chỉnh quy tr
 </view-state>
 ```
 
-| Thuộc tính | Tác dụng | Không có nghĩa là |
+| Attribute | Effect | Does Not Mean |
 | --- | --- | --- |
-| `on` | Chọn transition theo event ID | Không kiểm tra dữ liệu model |
-| `bind` | Cho phép hoặc bỏ qua binding model | Không chọn event |
-| `validate` | Cho phép hoặc bỏ qua model validation | Không thay thế matching criteria |
-| Transition action | Kiểm tra điều kiện thực hiện transition | Không tự đổi event ID |
-| `to` | Chỉ định state đích | Không quyết định event nào khớp |
+| `on` | Selects transition by event ID | Does not inspect model data |
+| `bind` | Enables or skips model binding | Does not pick the event |
+| `validate` | Enables or skips model validation | Does not replace matching criteria |
+| Transition action | Checks transition execution conditions | Does not change the event ID itself |
+| `to` | Specifies the target state | Does not decide which event matches |
 
-Ví dụ, `validate="false"` có thể hữu ích cho nút Quay lại khi người dùng chưa hoàn thành form; dữ liệu vẫn có thể được bind nhưng validation model bị bỏ qua. `bind="false"` bỏ qua binding cho event đó.
+For example, `validate="false"` can help on a Back button when the user has not completed the form; data can still be bound while model validation is skipped. `bind="false"` skips binding altogether for that event.
 
-Không dùng `bind="false"` hoặc `validate="false"` như một cách bảo vệ quyền. Phân quyền và bất biến nghiệp vụ phải được kiểm tra ở server, thường trong transition action hoặc service nghiệp vụ.
+Never rely on `bind="false"` or `validate="false"` as security controls. Authorization and domain invariants must be enforced server-side, typically inside transition actions or domain services.
 
-## 14. Decision-state là một cách điều hướng khác
+## 14. `decision-state` Is a Separate Navigation Construct
 
-Nếu mục tiêu chỉ là kiểm tra một biểu thức Boolean rồi chọn state đích, `decision-state` thường dễ đọc hơn một action-state có hai transition yes/no.
+If the goal is solely evaluating a Boolean expression to choose a destination state, a `decision-state` is often clearer than an `action-state` with two yes/no transitions.
 
 ```xml
 <decision-state id="checkEligibility">
@@ -394,93 +394,93 @@ Nếu mục tiêu chỉ là kiểm tra một biểu thức Boolean rồi chọn 
 </decision-state>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `test` là biểu thức quyết định.
-- `then` là state đích khi điều kiện đúng.
-- `else` là state đích khi điều kiện sai.
+- `test` is the deciding expression.
+- `then` is the target state when true.
+- `else` is the target state when false.
 
-`decision-state` không phải một transition có event matching rồi execution guard. Nó là state chuyên để đánh giá điều kiện và định tuyến. Không thêm thuộc tính `if` lên `<transition>` theo suy đoán; nếu cần một điều kiện Boolean để chọn state, hãy dùng `decision-state` hoặc transition action guard phù hợp.
+A `decision-state` is not a transition with event matching followed by an execution guard. It is a state dedicated to evaluating conditions and routing. Do not guess and add an `if` attribute onto `<transition>`; whenever a Boolean condition must pick a state, use a `decision-state` or a transition action guard as appropriate.
 
-## 15. API: TransitionCriteria, matchingCriteria và executionCriteria
+## 15. API: `TransitionCriteria`, `matchingCriteria`, and `executionCriteria`
 
-Ở tầng Java API, Spring Web Flow biểu diễn điều kiện transition bằng interface `org.springframework.webflow.engine.TransitionCriteria`. Interface này có phương thức `test(RequestContext)` trả về `boolean`.
+At the Java API layer, Spring Web Flow represents transition conditions with `org.springframework.webflow.engine.TransitionCriteria`. This interface has a `test(RequestContext)` method returning `boolean`.
 
-Class `org.springframework.webflow.engine.Transition` lưu hai criteria riêng:
+The `org.springframework.webflow.engine.Transition` class stores two separate criteria:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getMatchingCriteria()` | Lấy điều kiện khớp event/exception |
-| `setMatchingCriteria(...)` | Gắn điều kiện khớp |
-| `getExecutionCriteria()` | Lấy điều kiện hoàn tất hay rollback |
-| `setExecutionCriteria(...)` | Gắn điều kiện thực hiện |
-| `matches(RequestContext)` | Kiểm tra transition có khớp request context không |
-| `canExecute(RequestContext)` | Kiểm tra transition có được phép hoàn tất không |
-| `getTargetStateResolver()` | Lấy cơ chế xác định state đích |
+| `getMatchingCriteria()` | Gets the event/exception matching criteria |
+| `setMatchingCriteria(...)` | Sets the matching criteria |
+| `getExecutionCriteria()` | Gets the completion vs. rollback criteria |
+| `setExecutionCriteria(...)` | Sets the execution criteria |
+| `matches(RequestContext)` | Checks whether the transition matches the request context |
+| `canExecute(RequestContext)` | Checks whether the transition is allowed to complete |
+| `getTargetStateResolver()` | Gets the mechanism resolving the target state |
 
-Một số implementation criteria trong framework:
+Built-in criteria implementations in the framework:
 
-- `DefaultTransitionCriteria`: đánh giá một expression trong request context.
-- `WildcardTransitionCriteria`: luôn khớp; event ID wildcard là `*`.
-- `NotTransitionCriteria`: đảo kết quả của một criteria khác.
-- `TransitionCriteriaChain`: chạy chuỗi criteria theo thứ tự, tương đương logic AND.
-- `ActionTransitionCriteria`: chạy một Action và so sánh event result với danh sách event ID được coi là đúng.
+- `DefaultTransitionCriteria`: evaluates an expression in the request context.
+- `WildcardTransitionCriteria`: always matches; wildcard event ID is `*`.
+- `NotTransitionCriteria`: negates another criteria's result.
+- `TransitionCriteriaChain`: executes a chain of criteria in sequence, equivalent to logical AND.
+- `ActionTransitionCriteria`: executes an `Action` and compares the event result against a list of event IDs treated as true.
 
-Các API này hữu ích khi xây dựng flow bằng Java, viết builder tùy chỉnh hoặc tích hợp logic điều kiện đặc biệt. Phần lớn flow XML thông thường chỉ cần `on`, `on-exception` và transition actions; không cần tự tạo implementation `TransitionCriteria`.
+These APIs are useful when building flows programmatically in Java, writing custom builders, or integrating specialized conditional logic. Most ordinary XML flows only need `on`, `on-exception`, and transition actions; there is no need to author custom `TransitionCriteria` implementations.
 
-## 16. Chẩn đoán khi transition không chạy
+## 16. Diagnosing When a Transition Fails to Run
 
-Hãy phân loại lỗi theo giai đoạn thay vì chỉ xem state đích không xuất hiện.
+Categorize failures by stage rather than just observing that the target state was never reached.
 
-| Triệu chứng | Giai đoạn có thể lỗi | Cách kiểm tra |
+| Symptom | Likely Stage at Fault | How to Inspect |
 | --- | --- | --- |
-| Bấm nút nhưng flow báo không có transition phù hợp | Matching | Event ID thực tế, thuộc tính `on`, wildcard và global transition |
-| Event đúng nhưng nhánh exception không chạy | Matching exception | Class exception, package và chuỗi `Caused by` |
-| Transition được chọn nhưng vẫn ở state nguồn | Execution criteria | Kết quả transition action, Boolean/String guard |
-| View hiện thông báo validation và không chuyển state | Binding/validation trước event | Binding errors, validator và `validate` |
-| Nút Hủy không đi được khi form chưa hoàn tất | Binding/validation trên event Hủy | `bind="false"` hoặc `validate="false"` theo UX |
-| Transition vào state sai | Target state | Giá trị `to`, flow definition và target resolver nếu tùy chỉnh |
-| Action thứ hai không chạy | Chuỗi transition actions | Kết quả của action đứng trước |
-| Event Ajax cập nhật sai fragment | Event handler/render | Event ID, execution gate và fragment ID |
-| Event Cancel hoạt động ở state này nhưng không ở state khác | Global/local transition | Kiểm tra state nào có global transition và state nào có transition cục bộ |
-| Một event bất kỳ bị đưa vào nhánh dự phòng | Wildcard matching | Kiểm tra `on="*"` và các event cụ thể |
+| Button clicked, flow reports no matching transition | Matching | Actual event ID, `on` attribute, wildcards, and global transitions |
+| Right event, but exception branch never runs | Exception matching | Exception class, package, and `Caused by` chain |
+| Transition selected, yet remains in source state | Execution criteria | Transition action result, Boolean/String guard |
+| View shows validation messages and stays put | Pre-event binding/validation | Binding errors, validators, and `validate` |
+| Cancel button cannot leave an incomplete form | Binding/validation on Cancel | `bind="false"` or `validate="false"` per UX |
+| Transitions to the wrong state | Target state | `to` value, flow definition, and custom target resolver |
+| Second action does not execute | Transition action chain | Return value of the preceding action |
+| Ajax event updates the wrong fragment | Event handler/render | Event ID, execution gate, and fragment ID |
+| Cancel works in one state but not another | Global/local transition | Check which states inherit global transitions vs. define local ones |
+| Random event routed into fallback branch | Wildcard matching | Check `on="*"` and specific event handlers |
 
-Bật log Web Flow trong môi trường phát triển khi cần:
+Enable Web Flow logging in development when needed:
 
 ```properties
 logging.level.org.springframework.webflow=DEBUG
 ```
 
-Khi đọc log, ghi lại:
+When reading logs, note:
 
-1. Flow ID và state nguồn.
-2. Event ID hoặc exception class.
-3. Transition nào khớp.
-4. Transition action nào được chạy.
-5. Giá trị trả về của action guard.
-6. Flow có vào state đích hay rollback về state nguồn.
+1. Flow ID and source state.
+2. Event ID or exception class.
+3. Which transition matched.
+4. Which transition actions ran.
+5. Return values of action guards.
+6. Whether the flow entered the target state or rolled back to the source state.
 
-Không ghi payload chứa dữ liệu cá nhân, token hoặc thông tin thanh toán vào log dùng chung.
+Do not write payloads containing personal data, tokens, or payment details into shared logs.
 
-## 17. Kiểm thử matching và execution criteria riêng biệt
+## 17. Testing Matching and Execution Criteria Separately
 
-Một integration test tốt nên chứng minh hai điều kiện bằng các trường hợp độc lập.
+A strong integration test should prove both criteria with independent test cases.
 
-| Test case | Event/exception | Kết quả guard | Kết quả mong đợi |
+| Test Case | Event / Exception | Guard Result | Expected Outcome |
 | --- | --- | --- | --- |
-| Confirm hợp lệ | `confirm` khớp `on="confirm"` | `true` | Sang `bookingConfirmed` |
-| Event khác | `cancel` trong khi chỉ có `on="confirm"` | Không được gọi guard | Không chọn transition confirm |
-| Confirm bị từ chối | `confirm` khớp | `false` | Ở lại `reviewBooking` |
-| Guard trả String thành công | `confirm` khớp | `"success"` | Transition được phép hoàn tất |
-| Guard trả String lỗi | `confirm` khớp | `"unavailable"` | Transition bị ngăn; hiển thị lỗi theo thiết kế |
-| Wildcard | Event không có transition cụ thể | Guard cho phép | Đi theo nhánh dự phòng |
-| Exception cụ thể | Exception khớp `on-exception` | Không áp dụng guard event thường | Đi đến state xử lý exception |
-| Validation thất bại | Event submit từ form có model | Chưa tới transition action | Ở lại view với validation errors |
-| Hủy form chưa hợp lệ | Event `cancel` | Binding bỏ qua theo cấu hình | Đi đến state Hủy |
+| Valid confirm | `confirm` matches `on="confirm"` | `true` | Advances to `bookingConfirmed` |
+| Other event | `cancel` when only `on="confirm"` exists | Guard not invoked | Does not select the confirm transition |
+| Confirm denied | `confirm` matches | `false` | Remains in `reviewBooking` |
+| Guard returns success String | `confirm` matches | `"success"` | Transition allowed to complete |
+| Guard returns error String | `confirm` matches | `"unavailable"` | Transition blocked; displays error per design |
+| Wildcard | Event with no specific transition | Guard allows | Follows fallback branch |
+| Specific exception | Exception matches `on-exception` | Regular event guard not applied | Routes to exception-handling state |
+| Validation fails | Submit event from form with model | Never reaches transition action | Stays on view with validation errors |
+| Cancel invalid form | `cancel` event | Binding skipped per config | Moves to Cancel state |
 
-Với Web Flow test framework, hãy kiểm tra state cuối bằng assertion như `assertCurrentStateEquals(...)` và kiểm tra outcome nếu flow đã kết thúc. Unit test cho guard method không thay thế integration test vì nó không xác nhận event matching và transition rollback của framework.
+With the Web Flow test framework, verify the final state using assertions like `assertCurrentStateEquals(...)` and check the outcome if the flow ended. Unit tests on a guard method do not replace integration tests because they do not verify the framework's event matching and transition rollback.
 
-## 18. Bài thực hành: event confirm khớp nhưng flow không rời state
+## 18. Hands-On Exercise: `confirm` Event Matches Yet the Flow Never Leaves the State
 
 Flow:
 
@@ -503,7 +503,7 @@ public boolean canConfirm(Order order, MessageContext messages) {
     if (!orderService.isStillAvailable(order)) {
         messages.addMessage(new MessageBuilder()
                 .error()
-                .defaultText("Một sản phẩm đã hết hàng.")
+                .defaultText("An item is out of stock.")
                 .build());
         return false;
     }
@@ -511,27 +511,27 @@ public boolean canConfirm(Order order, MessageContext messages) {
 }
 ```
 
-Người dùng bấm **Xác nhận**. Network cho thấy event `confirm` được gửi đúng, nhưng flow vẫn hiển thị `order/review`.
+The user clicks **Confirm**. Network inspection shows the `confirm` event was sent properly, yet the flow continues displaying `order/review`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Event `confirm` có khớp transition không?
-2. Nếu guard trả `false`, điều gì xảy ra với transition?
-3. Vì sao state `orderConfirmed` không được vào?
-4. Nên đặt breakpoint hoặc assertion ở đâu?
-5. Nếu muốn xử lý exception `InventoryUnavailableException` bằng một state riêng, matching criteria nên khai báo thế nào?
+1. Did the `confirm` event match the transition?
+2. If the guard returns `false`, what happens to the transition?
+3. Why was `orderConfirmed` never entered?
+4. Where should you place breakpoints or assertions?
+5. If you want to handle `InventoryUnavailableException` in a dedicated state, how should the matching criteria be declared?
 
-**Gợi ý lời giải:**
+**Suggested Solution:**
 
-- `confirm` khớp `on="confirm"` nên transition trở thành ứng viên.
-- Guard trả `false`, vì vậy execution criteria không cho transition hoàn tất; flow rollback và ở lại state nguồn.
-- `orderConfirmed` không được vào vì transition bị ngăn trước khi chuyển state.
-- Kiểm tra method `canConfirm`, trạng thái tồn kho, message context và state cuối trong integration test.
-- Nếu exception được phát ra và cần route riêng, có thể khai báo `on-exception` với tên đầy đủ của `InventoryUnavailableException` và state xử lý tương ứng; cần kiểm tra exception thực tế được ném hoặc bọc.
+- `confirm` matched `on="confirm"`, making the transition a candidate.
+- The guard returned `false`, so execution criteria prevented the transition from completing; the flow rolled back and stayed in the source state.
+- `orderConfirmed` was not entered because the transition was blocked before changing state.
+- Inspect `canConfirm`, inventory availability, the message context, and the final state in an integration test.
+- If the exception is thrown and needs its own route, declare `on-exception` with the fully qualified name of `InventoryUnavailableException` and the corresponding handler state; verify the exact thrown or wrapped exception.
 
-**Điểm cần nhớ:** Một transition có hai giai đoạn: **matching criteria** xác định event/exception nào chọn nó; **execution criteria** xác định transition đã khớp có được phép hoàn tất hay rollback. Trong flow XML, `on`, `on-exception` và `on="*"` biểu đạt matching; các action lồng trong transition có thể kiểm tra quyền hoặc nghiệp vụ và ngăn transition bằng kết quả từ chối. Tách hai giai đoạn này giúp chẩn đoán chính xác vì sao event đúng nhưng flow vẫn ở state cũ.
+**Key takeaway:** A transition has two stages: **matching criteria** determine which event/exception selects it; **execution criteria** determine whether the matched transition is allowed to complete or must roll back. In flow XML, `on`, `on-exception`, and `on="*"` express matching; actions nested inside a transition can verify permissions or business rules and block the transition with a rejecting result. Separating these two stages makes it straightforward to diagnose why a valid event leaves the flow in its existing state.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Web Flow 2.5.1 Reference Guide — Transition actions](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html)
 - [Spring Web Flow 2.5.1 API — Transition](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/engine/Transition.html)
@@ -540,4 +540,4 @@ Người dùng bấm **Xác nhận**. Network cho thấy event `confirm` đượ
 - [Spring Web Flow 2.5.x API — DefaultTransitionCriteria](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/support/DefaultTransitionCriteria.html)
 - [Spring Web Flow 2.5.x API — ActionTransitionCriteria](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/support/ActionTransitionCriteria.html)
 
-Đối chiếu tài liệu và API đúng phiên bản đang dùng, đặc biệt nếu ứng dụng đã tùy biến transition criteria, flow builder hoặc exception handling.
+Consult the documentation and APIs matching your exact version, especially if the application customizes transition criteria, flow builders, or exception handling.

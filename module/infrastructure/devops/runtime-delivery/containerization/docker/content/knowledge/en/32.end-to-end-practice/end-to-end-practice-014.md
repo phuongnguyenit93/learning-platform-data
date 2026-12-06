@@ -1,38 +1,38 @@
-# Diễn tập cập nhật, quay lại phiên bản và phục hồi dữ liệu
+# Practicing Updates, Rollbacks, and Data Recovery
 
-Một bản triển khai Docker chỉ được xem là có thể phục hồi khi đội vận hành chứng minh được **đã triển khai đúng image và cấu hình**, **có thể quay về phiên bản ứng dụng trước**, và **có thể khôi phục dữ liệu khi chính dữ liệu bị hỏng hoặc mất**. Ba việc này liên quan nhưng không tương đương. `docker compose up -d` có thể recreate container mà vẫn giữ named volume; rollback image không tự đảo ngược database migration; và có file backup mà chưa từng thử restore thì chưa chứng minh hệ thống có thể phục hồi.
+A Docker deployment is truly recoverable only once operations teams can prove they **deployed the exact intended image and configuration**, **can roll back to the previous application release**, and **can restore data when the data itself is damaged or lost**. These three capabilities are related yet distinct. `docker compose up -d` can recreate a container while preserving a named volume; rolling back an image does not automatically reverse a database migration; and possessing a backup file that has never been restore-tested does not prove recovery works.
 
-Bài **Thực hành tổng hợp** này kết nối các kiến thức trong module Docker (`DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`): Dockerfile và multi-stage/image identity, Docker Engine/container lifecycle, Compose, mạng, volumes, giới hạn tài nguyên, healthcheck, CI/CD, bảo mật chuỗi cung ứng và xử lý sự cố. Người học sẽ làm một **diễn tập có kiểm soát** trên Docker Engine lab, sử dụng Python standard library và SQLite, với các điểm kiểm chứng trước/sau mỗi thao tác.
+This **End-to-End Practice** lab connects core skills across the Docker module (`DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`): Dockerfiles and multi-stage builds/image identity, Docker Engine/container lifecycle, Compose, networking, volumes, resource limits, healthchecks, CI/CD, supply-chain security, and troubleshooting. Learners run a **controlled rehearsal** on a lab Docker Engine using the Python standard library and SQLite, with explicit verification checkpoints before and after each action.
 
-Chúng ta tạo **hai image với hai tag cố định trong suốt bài lab** `e2e-rehearsal:v1` và `e2e-rehearsal:v2`, deploy một API nhỏ trên port loopback, ghi dữ liệu vào một **named volume**, tạo backup riêng bằng **SQLite Online Backup API**, cập nhật v1 → v2, quay lại v1, rồi cố tình xóa một bản ghi giả và restore từ backup đã kiểm tra. Mọi thay đổi dữ liệu trong ví dụ đều là dữ liệu **do lab tự tạo**, không bao giờ chạy với database sản xuất.
+We build **two images with fixed tags throughout the lab**, `e2e-rehearsal:v1` and `e2e-rehearsal:v2`, deploy a small API on loopback, write records to a **named volume**, create dedicated backups using the **SQLite Online Backup API**, update v1 → v2, roll back to v1, and then intentionally delete a dummy record and restore from a verified backup. Every record modified in these examples is **synthetic lab data** — never run against a production database.
 
-> **Giới hạn bắt buộc:** Chỉ thực hành trên Docker Engine/VM được phép, project Compose hoàn toàn riêng và không chứa dữ liệu thật. Đừng dùng database, volume, registry hoặc credentials production. Không chạy `docker compose down -v`, `docker volume prune`, `docker system prune` hoặc `docker rm -f` hàng loạt. Bước khôi phục sẽ **ghi đè nội dung database lab**, chỉ chạy khi đã xác định đúng volume và dừng service ghi dữ liệu; hướng dẫn có các guard để giảm nguy cơ gõ nhầm.
+> **Mandatory safety guardrails:** Run strictly on an authorized lab Docker Engine/VM inside an isolated Compose project holding zero real data. Never use production databases, volumes, registries, or credentials. Never run `docker compose down -v`, `docker volume prune`, `docker system prune`, or bulk `docker rm -f`. The restore step **overwrites the lab database contents**, so execute it only after confirming the exact target volume and stopping writers; the sample code includes explicit guards against accidental invocation.
 
-## 1. Kết quả cần đạt và tiêu chí thành công
+## 1. Learning Outcomes and Success Criteria
 
-Sau bài này, người học có thể:
+After this lab, learners will be able to:
 
-1. Phân biệt **update image/config**, **rollback ứng dụng** và **restore dữ liệu** theo mục tiêu, rủi ro và điều kiện cho phép.
-2. Đóng gói một ứng dụng có state thành hai image `v1/v2`; kiểm tra image ID, Compose model và container image ID trước/sau recreate.
-3. Chuẩn bị named volumes cho dữ liệu **đang hoạt động** và **bản backup**, xác minh dữ liệu còn sau recreate.
-4. Tạo SQLite backup nhất quán bằng `sqlite3.Connection.backup()`, kiểm tra integrity và **thử restore** thay vì chỉ nhìn thấy file.
-5. Thực hiện migration theo hướng **expand trước, chuyển code sau** để v1 và v2 cùng đọc được schema trong giai đoạn chuyển tiếp.
-6. Dùng `docker compose up -d --no-build --pull never --wait` và `docker compose run --rm -T --no-deps` đúng mục đích.
-7. Rollback image v2 → v1 mà không xóa data volume, rồi kiểm tra **dữ liệu mới vẫn tồn tại** dù code trở lại v1.
-8. Diễn tập **recovery point**: phục hồi một snapshot tốt sau khi đã mô phỏng xóa nhầm; chấp nhận rằng các thay đổi **sau snapshot** có thể mất.
-9. Tính và giải thích **RPO/RTO**, thiết lập GO/NO-GO gates, backup retention, quyền hạn, logs và kế hoạch diễn tập cho môi trường thật.
+1. Distinguish **image/config updates**, **application rollbacks**, and **data restores** by goal, risk, and prerequisites.
+2. Package a stateful app into two release images (`v1`/`v2`), verifying image IDs, Compose models, and container image IDs before and after recreation.
+3. Provision separate named volumes for **active data** and **backups**, verifying data survives container recreation.
+4. Capture consistent SQLite backups via `sqlite3.Connection.backup()`, validate integrity, and **test an actual restore** rather than merely checking file existence.
+5. Apply **expand-first, switch-code-second** migrations so both v1 and v2 read the schema cleanly during transition windows.
+6. Use `docker compose up -d --no-build --pull never --wait` and `docker compose run --rm -T --no-deps` for their exact intended purposes.
+7. Roll back an image v2 → v1 without wiping data volumes, verifying **newer records survive** even when code reverts to v1.
+8. Rehearse a **recovery point**: restore a healthy snapshot after simulated accidental deletion while recognizing changes **after that snapshot** can be lost.
+9. Calculate and explain **RPO/RTO**, enforce GO/NO-GO gates, plan backup retention, permissions, logging, and design real-world recovery drills.
 
-### 1.1. Ba phép thử khác nhau
+### 1.1. Three Distinct Operations
 
-| Phép thử | Bạn thay đổi gì? | Điều mong đợi | Không tự xử lý được |
+| Operation | What changes? | Expected outcome | Cannot automatically fix |
 | --- | --- | --- | --- |
-| **Update** | Image/config đang chạy từ v1 sang v2 | API chạy v2, dữ liệu cũ còn, health đạt | Migration sai, dữ liệu mất, secret sai |
-| **Rollback** | Chuyển code/config về release v1 đã biết | API lại chạy v1, app tương thích schema đang có | Hoàn tác DB migration, hồi phục bản ghi bị xóa |
-| **Restore** | Đưa database về snapshot được chọn | Trạng thái DB tại recovery point được khôi phục | Những ghi mới sau snapshot, nếu không có log/replication để replay |
+| **Update** | Running image/config from v1 to v2 | API runs v2, existing data remains, health passes | Bad migrations, lost data, wrong secrets |
+| **Rollback** | Code/config reverts to known release v1 | API runs v1 cleanly against active schema | Undoing DB migrations or recovering deleted rows |
+| **Restore** | Resets database to a selected snapshot | DB state at that recovery point returns | Writes occurring after the snapshot without replay logs/replication |
 
-**Một lệnh rollback không phải là một bản backup.** Và một bản backup không tự là rollback executable khi chưa có toolchain/schema/runtime tương thích.
+**A rollback command is not a backup.** Nor is a backup executable as a rollback without compatible tooling, schema, and runtime images.
 
-## 2. Bản đồ lab, ranh giới dữ liệu và release timeline
+## 2. Lab Map, Data Boundaries, and Release Timeline
 
 ```mermaid
 flowchart TD
@@ -45,73 +45,73 @@ flowchart TD
     OPS["One-off ops service<br/>init/add/list/migrate/backup/restore"] --> DB
     OPS --> BACKUP["Named volume: backup-data<br/>/backup/*.sqlite3"]
     DB -. "SQLite backup() snapshot" .-> BACKUP
-    BACKUP -. "Restore có chủ đích<br/>khi API đã stop" .-> DB
+    BACKUP -. "Intentional restore<br/>once API is stopped" .-> DB
 ```
 
-Tên `app-data` và `backup-data` là **keys bên trong Compose project**. Docker đặt tên volume thực tế theo **project name** (ví dụ `e2e-dr14_app-data`), nên không nhầm hai volumes với nhau. Chúng cùng tồn tại trên **một Docker Engine lab**: đây là bài tập minh họa recovery, **không phải backup chịu được mất host/disk**. Production cần bản sao ngoài failure domain, immutable/offsite retention, kiểm thử restore và chính sách mã hóa.
+`app-data` and `backup-data` are **logical volume keys inside the Compose project**. Docker prefixes the real volume names with the **project name** (e.g., `e2e-dr14_app-data`) so both stay separate. Because both reside on **one lab Docker Engine**, this exercise demonstrates logical recovery rather than **host/disk-loss disaster recovery** — production requires off-failure-domain copies, immutable offsite retention, regular restore drills, and encryption.
 
-### 2.1. Timeline của diễn tập
+### 2.1. Rehearsal Timeline
 
 ```mermaid
 flowchart LR
     A["T0: build image v1/v2"] --> B["T1: start v1<br/>schema 1, item alpha"]
-    B --> C["T2: backup trước migration<br/>snapshot B0"]
-    C --> D["T3: ADD COLUMN note<br/>schema 2, vẫn chạy v1"]
-    D --> E["T4: deploy v2<br/>thêm item beta"]
-    E --> F["T5: rollback image v1<br/>data & schema vẫn là mới"]
-    F --> G["T6: backup tốt B1<br/>2 items, schema 2"]
-    G --> H["T7: delete alpha + add gamma<br/>sự cố giả lập"]
-    H --> I["T8: stop API + restore B1<br/>alpha và beta trở lại, gamma mất"]
+    B --> C["T2: pre-migration backup<br/>snapshot B0"]
+    C --> D["T3: ADD COLUMN note<br/>schema 2, still on v1"]
+    D --> E["T4: deploy v2<br/>add item beta"]
+    E --> F["T5: roll back image v1<br/>new data & schema remain"]
+    F --> G["T6: good backup B1<br/>2 items, schema 2"]
+    G --> H["T7: delete alpha + add gamma<br/>simulated incident"]
+    H --> I["T8: stop API + restore B1<br/>alpha and beta return, gamma lost"]
 ```
 
-| Mốc | Image API | Schema | Items được mong đợi | Bằng chứng |
+| Milestone | API image | Schema | Expected items | Evidence |
 | --- | --- | --- | --- | --- |
 | T1 | v1 | 1 | `alpha` | `/version`, `ops list` |
-| T2 | v1 | 1 | `alpha` | B0 có integrity `ok` |
-| T3 | v1 | 2 | `alpha` | Migration additive, v1 health vẫn đạt |
-| T4 | v2 | 2 | `alpha, beta` | Container image ID v2, v2 health |
-| T5 | v1 | 2 | `alpha, beta` | Code rollback, schema **không tự rollback** |
-| T6 | v1 | 2 | `alpha, beta` | B1 có 2 rows |
-| T7 | v1 | 2 | `beta, gamma` | Thao tác xóa giả lập đã được guard |
-| T8 | v1 | 2 | `alpha, beta` | B1 được restore, gamma sau B1 không còn |
+| T2 | v1 | 1 | `alpha` | B0 passes integrity `ok` |
+| T3 | v1 | 2 | `alpha` | Additive migration, v1 stays healthy |
+| T4 | v2 | 2 | `alpha, beta` | Container image ID v2, v2 healthy |
+| T5 | v1 | 2 | `alpha, beta` | Code rolled back, schema **stays 2** |
+| T6 | v1 | 2 | `alpha, beta` | B1 holds 2 rows |
+| T7 | v1 | 2 | `beta, gamma` | Guarded dummy deletion |
+| T8 | v1 | 2 | `alpha, beta` | B1 restored; post-B1 `gamma` gone |
 
-Các giá trị là **kỳ vọng theo trình tự trên một project sạch**. Nếu có volume cũ hoặc người khác đang dùng project name, không chạy tiếp và không xóa tài nguyên để đạt kỳ vọng; tạo môi trường lab mới sau khi xác minh ownership.
+These values assume **executing cleanly in sequence on a fresh project**. If stale volumes exist or someone else owns that project name, stop instead of wiping resources to force counts to match; pick a clean namespace after verifying ownership.
 
-## 3. Preflight: xác nhận Docker context và chống đụng dữ liệu khác
+## 3. Preflight: Verify Docker Context and Prevent Colliding With Other Data
 
-### 3.1. Điều kiện đầu vào
+### 3.1. Starting Requirements
 
-Lab cần Docker Engine hỗ trợ Linux containers, Docker Compose v2, kết nối registry để lấy image nền `python:3.13-slim` (hoặc nguồn được cấp phép), terminal Bash trên Linux/macOS/WSL và quyền tạo image/containers/volumes trên **máy lab riêng**. Không cần Docker Swarm, Kubernetes, registry write credentials hoặc dịch vụ cloud.
+The lab requires Docker Engine with Linux containers, Docker Compose v2, registry access to pull `python:3.13-slim` (or an approved internal mirror), a Bash shell on Linux/macOS/WSL, and permissions to manage images/containers/volumes on a **dedicated lab host**. Neither Swarm, Kubernetes, registry write tokens, nor cloud services are needed.
 
 ```bash
-# READ-ONLY: kiểm tra Docker Engine được kết nối.
+# READ-ONLY: confirm target Docker Engine.
 docker context show
 docker version
 docker compose version
 docker info --format 'Server={{.ServerVersion}} OS={{.OSType}}'
 
-# Xác minh project name chưa thuộc môi trường nào khác.
+# Confirm project name is free.
 docker compose ls -a
 docker volume ls --filter label=com.docker.compose.project=e2e-dr14
 ```
 
-Nếu project `e2e-dr14` hoặc volumes do project này quản lý đã tồn tại nhưng bạn không biết owner, **dừng** và chọn một project name khác, rồi thay nó **nhất quán** trong mọi lệnh. Docker context trỏ remote Engine đồng nghĩa việc tạo/xóa volumes sẽ diễn ra trên **remote daemon**; đừng tưởng dữ liệu nằm ở laptop.
+If project `e2e-dr14` or volumes under it already exist with unknown ownership, **stop**, pick a different project name, and substitute it **consistently** everywhere. Remember that a remote Docker context creates/deletes volumes on the **remote daemon host**, not your laptop.
 
-### 3.2. Bảo vệ dữ liệu trước các thao tác ghi
+### 3.2. Guard Data Before Any Write Step
 
-Đặt các điều kiện đơn giản cho mọi chặng:
+Set explicit preconditions per stage:
 
-- **Trước update:** đã tạo backup B0, backup được verify, image v1 vẫn truy cập được, migration đã được thử.
-- **Trước rollback:** image v1 còn, v1 chạy được với schema hiện tại, không có migration mang tính phá hủy.
-- **Trước xóa giả lập:** B1 đã verify, mọi row là dữ liệu giả, môi trường chính xác là `e2e-dr14`.
-- **Trước restore:** API đã được stop, target path/database và snapshot B1 đã được kiểm tra; chỉ runner `ops` được quyền ghi database.
-- **Sau restore:** kiểm tra `PRAGMA integrity_check`, item count, nội dung cụ thể, API health và release image ID.
+- **Before update:** backup B0 exists and verified cleanly, image v1 stays available, migration tested.
+- **Before rollback:** image v1 exists, v1 tolerates the current schema, zero destructive migrations ran.
+- **Before simulated deletion:** B1 verified cleanly, all rows are synthetic lab items, exact project is `e2e-dr14`.
+- **Before restore:** API stopped, target path and snapshot B1 verified, only `ops` runner writes to DB.
+- **After restore:** verify `PRAGMA integrity_check`, row counts, exact item names, API health, and release image ID.
 
-**Các bước này không thể rút gọn thành “container đang healthy”**. Một service khỏe vẫn có thể kết nối nhầm database hoặc phục hồi sai recovery point.
+**None of these checks collapse into "container reports healthy."** A healthy service can point at the wrong database or restore an unintended recovery point.
 
-## 4. Tạo file lab: Python chuẩn thư viện và hai release images
+## 4. Create Lab Files: Python Stdlib and Two Release Images
 
-Tạo một thư mục sạch, ví dụ `docker-e2e-dr14-lab/`, với đúng các file sau do **người học tự tạo để thực hành** (không phải những file worker ghi trong module):
+Create a clean folder such as `docker-e2e-dr14-lab/` containing strictly these four files created by **learners for practice** (not checked into the learning-platform repo):
 
 ```text
 docker-e2e-dr14-lab/
@@ -121,11 +121,11 @@ docker-e2e-dr14-lab/
 └── lab.env
 ```
 
-Không đặt database thật, `.env` chứa secrets hoặc SSH keys trong build context. Mỗi lệnh sau được chạy từ thư mục lab và yêu cầu chỉ có những file trên.
+Keep real databases, secret `.env` files, and SSH keys out of the build context. Run every subsequent command from inside this lab folder.
 
-### 4.1. Thiết kế ứng dụng
+### 4.1. Application Design
 
-Ứng dụng có bảng `items`, với schema ban đầu:
+The app manages an `items` table starting with schema v1:
 
 ```sql
 CREATE TABLE items (
@@ -134,17 +134,17 @@ CREATE TABLE items (
 );
 ```
 
-Release `v2` bổ sung trường `note`:
+Release `v2` adds column `note`:
 
 ```sql
 ALTER TABLE items ADD COLUMN note TEXT NOT NULL DEFAULT '';
 ```
 
-Đây là migration **additive**: code v1 chỉ đọc `id, name` vẫn hoạt động với bảng đã có thêm `note`. Code v2 yêu cầu cột `note` có trước khi được coi là ready. Trường mới có giá trị mặc định cho records cũ, giúp rehearsal rollback không cần xóa cột.
+This is an **additive** migration: v1 code reading only `id, name` keeps working smoothly once `note` is added. v2 code requires `note` to exist before reporting ready. Having a default value on existing rows allows rolling back to v1 without dropping the column.
 
-### 4.2. app.py — logic SQLite, backup/restore và HTTP health
+### 4.2. `app.py` — SQLite Logic, Backup/Restore, and HTTP Health
 
-Nội dung đầy đủ:
+Complete source:
 
 ```python
 import json
@@ -371,22 +371,22 @@ if __name__ == "__main__":
     main()
 ```
 
-**Điểm kiểm chứng trong chương trình:**
+**Verification points built into the code:**
 
-- `RELEASE` lấy từ file `/app/version.txt` **được đóng gói lúc build**, không phải environment variable mà người dùng có thể đổi để giả lập image v2.
-- `init_db()` dùng `CREATE TABLE IF NOT EXISTS`, không xóa rows khi API restart.
-- `migrate_v2()` chỉ thêm cột `note` nếu chưa có; gọi lại không nhân đôi cột.
-- v1 chỉ đọc `id/name`, nên chạy được với cả schema 1 và schema 2. v2 yêu cầu schema 2.
-- `backup()` dùng SQLite `Connection.backup()`, **không đơn thuần copy file database đang được ghi**; snapshot được kiểm tra `PRAGMA integrity_check` và row count.
-- `restore()` **ghi đè nội dung database đích từ snapshot**. Biến `LAB_RESTORE_ALLOWED=YES` là guard tránh chạy nhầm, **không phải cơ chế cấp quyền bảo mật**. Phải dừng API writer ngoài chương trình.
-- `delete-demo` chỉ được dùng với dữ liệu giả do bài lab tạo, yêu cầu biến xác nhận riêng. Không chuyển lệnh này sang hệ thống thật.
-- `/health` phụ thuộc khả năng đọc SQLite và schema tương thích, trả 503 khi không đạt; trong sản phẩm thật còn phải kiểm tra thêm dependencies, latency và dữ liệu nghiệp vụ.
+- `RELEASE` is read from `/app/version.txt` **baked at build time**, not an environment variable someone could tweak to impersonate v2.
+- `init_db()` uses `CREATE TABLE IF NOT EXISTS`, preserving rows across API restarts.
+- `migrate_v2()` adds `note` only if absent, keeping re-runs idempotent.
+- v1 reads strictly `id/name`, supporting both schema 1 and schema 2; v2 enforces schema 2.
+- `backup()` uses SQLite `Connection.backup()` **instead of blindly copying a live database file**, then verifies `PRAGMA integrity_check` and row count.
+- `restore()` **overwrites the target database from the snapshot**. `LAB_RESTORE_ALLOWED=YES` acts as an accidental-run safeguard, **not a security boundary** — API writers must still be stopped externally.
+- `delete-demo` deletes only synthetic lab data under its own guard flag; never carry this subcommand into production code.
+- `/health` verifies SQLite readability and schema compatibility, returning 503 if unmet; real apps must also monitor dependencies, latency, and business invariants.
 
-**Giới hạn:** Đây là lab có một SQLite database, một API instance và không có write traffic production. Restore/backup cho PostgreSQL, MySQL, distributed database, multi-node volumes và message queues đòi công cụ/snapshot/transaction log chuyên dụng. Không sao chép nguyên cách restore SQLite sang các hệ đó.
+**Limitations:** This lab models one SQLite file, one API instance, and zero concurrent production write load. PostgreSQL, MySQL, distributed DBs, multi-node storage, and message brokers require dedicated tools, snapshots, and transaction-log recovery; never blindly reuse SQLite restore logic across them.
 
-## 5. Dockerfile và Compose: tách image khỏi data và backup
+## 5. Dockerfile and Compose: Separating Image From Data and Backups
 
-### 5.1. Dockerfile — build hai release tags từ cùng source
+### 5.1. `Dockerfile` — Build Two Release Tags From One Source
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -396,7 +396,7 @@ ARG APP_RELEASE=v1
 WORKDIR /app
 COPY app.py /app/app.py
 
-# Đặt version vào image, không đổi bằng env khi recreate.
+# Bake version into the image rather than spoofing it via runtime env.
 RUN case "$APP_RELEASE" in v1|v2) ;; *) exit 1 ;; esac \
     && printf '%s\n' "$APP_RELEASE" > /app/version.txt \
     && mkdir -p /data /backup \
@@ -411,17 +411,17 @@ EXPOSE 8080
 CMD ["python", "/app/app.py", "serve"]
 ```
 
-Những quyết định có chủ đích:
+Deliberate choices:
 
-- `APP_RELEASE` là **build argument**, được ghi vào `/app/version.txt` trong image. Mỗi tag v1/v2 sẽ được kiểm tra cùng image ID; không dùng `APP_VERSION` runtime để giả lập phiên bản. Để lab tự chứa trong một thư mục, cả hai image cùng sử dụng `app.py` có hai nhánh hành vi theo release; ở dự án thật, v1/v2 thường được build từ những source commits khác nhau và phải test compatibility tương ứng.
-- `/data` và `/backup` là **mount targets**, không chứa database/backup thật bên trong image.
-- File `.volume-init` giúp empty named volumes trên Docker Engine với local volume driver **được populate lần đầu từ thư mục trong image**; cả file và thư mục được cấp quyền cho UID 10001. Nếu dùng volume driver khác, vẫn phải **kiểm tra thực tế quyền ghi**, không giả định.
-- Ứng dụng chạy non-root, không có secret và không công bố cổng ra ngoài chỉ vì `EXPOSE 8080`.
-- `python:3.13-slim` là tag dễ học, **không phải base digest đã pin**. Release production cần pin digest, kiểm thử và scan theo chính sách chuỗi cung ứng.
+- `APP_RELEASE` is a **build argument** written into `/app/version.txt`, giving v1 and v2 distinct image IDs rather than faking versions via runtime env. Keeping both release branches inside one self-contained `app.py` keeps lab setup compact; in real projects v1 and v2 come from distinct commits tested for compatibility.
+- `/data` and `/backup` are **mount points** holding no baked runtime databases or backups.
+- `.volume-init` ensures newly provisioned empty local volumes copy initial UID 10001 ownership on first mount under Docker's local volume driver semantics; with custom storage drivers, always **verify write permissions empirically**.
+- Runs non-root with zero secrets and without publishing host ports from `EXPOSE 8080`.
+- `python:3.13-slim` is used as a convenience tag, **not a pinned digest**; production must pin digests, test, and scan under supply-chain policy.
 
-**Một image v1 hoặc v2 đều không chứa dữ liệu database phát sinh lúc chạy.** Dữ liệu sẽ được lưu trong volume; đây là điều kiện để có thể recreate app container mà vẫn giữ dữ liệu.
+**Neither image v1 nor image v2 contains live runtime database state.** Keeping data on volumes is what makes recreating app containers lossless.
 
-### 5.2. compose.yaml — api service + công cụ ops one-off
+### 5.2. `compose.yaml` — API Service + One-Off `ops` Tooling
 
 ```yaml
 services:
@@ -475,37 +475,37 @@ volumes:
   backup-data:
 ```
 
-**Hai service có vai trò khác nhau:**
+**Distinct roles for the two services:**
 
-- `api` là dịch vụ HTTP chạy lâu dài, chỉ được mount `app-data`, **không được mount volume backup**. Như vậy app runtime không có đường truy cập thẳng vào snapshot.
-- `ops` chỉ là công cụ chạy một lệnh quản trị rồi thoát; có quyền truy cập **cả data và backup volumes** để tạo/migrate/backup/restore. Vì quyền rộng hơn, **chỉ gọi ops ở những bước có kiểm soát**.
-- `profiles: ["ops"]` tránh tự khởi chạy ops khi `docker compose up` bình thường. Khi **target rõ service ops** qua `docker compose run ... ops ...`, Compose cho phép chạy service ấy dù profile không bật mặc định.
-- `network_mode: none` cho ops ngăn nó kết nối IP ra ngoài. Điều này phù hợp với SQLite, nhưng **không phù hợp** cho công cụ backup cần gửi tới remote object storage; production backup phải có cơ chế vận chuyển và mạng riêng được cấp phép.
-- `read_only` làm root filesystem của container chỉ đọc; các paths `/data`, `/backup` vẫn ghi được qua mounts và `/tmp` qua tmpfs.
-- `ports: ["127.0.0.1:18087:8080"]` chỉ publish API trên loopback của máy Docker host lab; không phải lời khuyên mở database/API public.
-- Mức memory/pids chỉ dành cho **lab nhỏ**; không sao chép máy móc sang workload production.
+- `api` is the long-running HTTP service mounting **only `app-data`**, never `backup-data`, isolating runtime code away from snapshots.
+- `ops` runs one-off administrative tasks and exits; it mounts **both data and backup volumes** to initialize, migrate, back up, and restore. Because its access is broader, **invoke `ops` strictly at controlled steps**.
+- `profiles: ["ops"]` keeps `ops` from auto-launching during `docker compose up`, while targeting `docker compose run ... ops ...` launches it explicitly.
+- `network_mode: none` blocks outbound network calls from `ops`. That suits local SQLite cleanly, though **remote backups** uploading to object storage require controlled networking and transport credentials in production.
+- `read_only` locks container rootfs read-only while mounts at `/data` and `/backup` plus `tmpfs` `/tmp` remain writable.
+- `ports: ["127.0.0.1:18087:8080"]` publishes solely to the lab host's loopback interface.
+- Memory and PID limits are tuned strictly for this **tiny lab**, never copied verbatim onto production apps.
 
-### 5.3. lab.env — chọn release image cho cả api và ops
+### 5.3. `lab.env` — Selecting the Release Image for Both `api` and `ops`
 
 ```dotenv
 APP_IMAGE=e2e-rehearsal:v1
 ```
 
-Không đưa credentials vào file này. `--env-file lab.env` ở Docker Compose được dùng **để nội suy APP_IMAGE** trong model, chứ không phải secret store. Khi đổi release, người học chỉnh **duy nhất dòng APP_IMAGE** theo hướng dẫn rồi chạy lại `config` trước khi up.
+Never put credentials here. `--env-file lab.env` interpolates `APP_IMAGE` into the Compose model rather than serving as a secret store. When switching releases, edit **only the `APP_IMAGE` line** as instructed and validate with `config` before running `up`.
 
-### 5.4. Quy ước lệnh để không tác động nhầm project
+### 5.4. Command Convention to Prevent Targeting the Wrong Project
 
-Tất cả ví dụ sử dụng cùng Compose project:
+Every example explicitly uses the same project flags:
 
 ```text
 docker compose --env-file lab.env -p e2e-dr14 <subcommand...>
 ```
 
-Trong tài liệu này, mỗi lệnh được viết đầy đủ để tránh lệ thuộc biến alias của shell. **Project name cố định chỉ chấp nhận trên Docker Engine lab riêng**; với shared CI phải dùng project name duy nhất theo job/build ID. Nếu đã đổi tên project vì đụng owner, thay nó xuyên suốt trước khi chạy.
+Writing commands out completely avoids hidden shell aliases. **Fixed project names work only on a dedicated lab Engine**; shared CI runners should use unique job/build-scoped project names. If you changed `-p` to avoid colliding with another owner, replace it consistently across every command.
 
-## 6. Build và xác minh đúng hai release images
+## 6. Build and Verify Both Release Images
 
-Trong thư mục lab chứa `Dockerfile` và `app.py`:
+Inside the lab directory containing `Dockerfile` and `app.py`:
 
 ```bash
 docker build --progress=plain \
@@ -523,9 +523,9 @@ docker image inspect e2e-rehearsal:v2 \
   --format 'v2_id={{.Id}} user={{.Config.User}}'
 ```
 
-Trên Docker Engine bình thường và với cùng source, hai image có thể chia sẻ phần lớn **read-only layers**, nhưng `version.txt` khác khiến final image IDs khác nhau. Dừng nếu build một bản fail; **không push/deploy image cũ chỉ vì tag đã có từ lần chạy trước**.
+On a standard Docker Engine from identical sources, both images share most **read-only layers**, yet distinct `version.txt` contents yield different final image IDs. Stop if either build fails — **never deploy stale tags left over from an earlier run**.
 
-### 6.1. Đọc version trực tiếp từ mỗi image
+### 6.1. Read Version Files Directly From Each Image
 
 ```bash
 docker run --rm --network none --entrypoint cat \
@@ -535,9 +535,9 @@ docker run --rm --network none --entrypoint cat \
   e2e-rehearsal:v2 /app/version.txt
 ```
 
-Kỳ vọng in lần lượt `v1` và `v2`. Các container tạm tạo bằng `docker run --rm` biến mất sau khi command kết thúc, **không phải API đang chạy** và cũng không chạm volumes.
+Expect `v1` and `v2` respectively. Ephemeral `docker run --rm` containers vanish upon exiting without starting the API or touching volumes.
 
-### 6.2. Kiểm tra Compose model trước khi tạo data
+### 6.2. Validate the Compose Model Before Creating Data
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 config --quiet
@@ -545,16 +545,16 @@ docker compose --env-file lab.env -p e2e-dr14 config --images
 docker compose --env-file lab.env -p e2e-dr14 config --services
 ```
 
-Các output phải nhất quán: `APP_IMAGE=e2e-rehearsal:v1`, cả `api`/`ops` dùng image v1, named volumes `app-data`/`backup-data`, port loopback và healthcheck theo YAML. `config --quiet` chỉ kiểm tra model, **không xác minh image thực sự tồn tại, database đã backup hay ứng dụng đã khỏe**.
+Outputs must align: `APP_IMAGE=e2e-rehearsal:v1`, both `api`/`ops` using v1, named volumes `app-data`/`backup-data`, loopback port, and healthcheck matching YAML. `config --quiet` parses the model only — **it neither checks image existence, DB backups, nor app health**.
 
-### 6.3. Release thật phải sử dụng digest
+### 6.3. Real Releases Must Use Digests
 
-Tag local `v1/v2` trong lab được tạo bởi chính người học và không đổi trong suốt bài. Nhưng ở CI/CD và registry thật, mutable tag có thể trỏ sang artifact khác. Quy trình production cần:
+Our local `v1`/`v2` tags stay fixed on your machine during this exercise. In real CI/CD and registries, mutable tags drift across pushes. Production workflows require:
 
 ```text
 Trusted CI builds/tests image
        ↓
-Push image → record registry manifest/index digest
+Push image → capture registry manifest/index digest
        ↓
 Verify signature/provenance, SBOM, security scan, target platform
        ↓
@@ -563,20 +563,20 @@ Deploy image: registry.example.invalid/team/api@sha256:<APPROVED_DIGEST>
 Record running container image ID + release config revision
 ```
 
-**Image ID local, registry manifest digest và OCI index digest là các hash ở những cấp khác nhau.** Không so `docker inspect CONTAINER .Image` trực tiếp với registry index digest rồi kết luận phải bằng nhau; cần dùng release record/manifest mapping tương ứng.
+**Local image IDs, registry manifest digests, and OCI index digests live at different layers.** Never assert `docker inspect CONTAINER .Image` equals a registry index digest directly; track release records mapping all three cleanly.
 
-## 7. Điểm xuất phát T1: tạo schema v1 và một item
+## 7. Milestone T1: Create Schema v1 and the First Item
 
-### 7.1. Kiểm tra không có volume cũ của project
+### 7.1. Confirm No Stale Volumes Exist for This Project
 
 ```bash
 docker volume ls --filter label=com.docker.compose.project=e2e-dr14
 docker compose --env-file lab.env -p e2e-dr14 ps -a
 ```
 
-Trên một project mới, chưa có volumes/containers. Nếu đã có volumes từ lần thử trước mà bạn chưa biết trạng thái, **không ghi đè**. Rehearsal phải bắt đầu từ dữ liệu giả được nhận diện rõ, không tự xoá volume để lấy số lượng rows đẹp.
+A clean project starts with zero volumes or containers. If unknown volumes remain from prior tests, **do not overwrite them** — rehearsals start from verified dummy state rather than wiping data to fake clean row counts.
 
-### 7.2. Tạo database ban đầu bằng one-off ops container
+### 7.2. Initialize the Database With a One-Off `ops` Container
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 \
@@ -586,18 +586,18 @@ docker compose --env-file lab.env -p e2e-dr14 \
   run --rm -T --no-deps --pull never ops schema
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 INIT_OK
 schema=1 count=0
 ```
 
-Lần đầu `ops` chạy, Docker tạo hai **named volumes** của project và mount chúng vào `/data`/`/backup`. Thư mục từ image với file `.volume-init` được copy vào volume rỗng theo semantics phổ biến của Docker local volume driver, cùng ownership cần thiết để UID 10001 ghi file. Nếu có `PermissionError`, dừng kiểm tra owner/driver; **không dùng `chmod -R 777` hay `--privileged`**.
+On the first `ops` run, Docker creates both project **named volumes** and mounts them to `/data` and `/backup`. Empty local volumes copy `.volume-init` ownership from the image per Docker's local driver semantics so UID 10001 can write cleanly. On any `PermissionError`, stop and check owner/driver rather than using `chmod -R 777` or `--privileged`.
 
-`run --rm` xóa **ops container** khi nó kết thúc, không tự xóa named volume. `-T` tắt pseudo-TTY, `--no-deps` không tự start dependencies, còn `--pull never` không lén tải image ngoài những image đã build local.
+`run --rm` deletes the **ephemeral `ops` container** when done while leaving named volumes untouched. `-T` disables pseudo-TTY, `--no-deps` avoids launching sibling dependencies, and `--pull never` guarantees using our exact local images.
 
-### 7.3. Ghi item đầu tiên và khởi chạy API v1
+### 7.3. Insert the First Item and Launch API v1
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 \
@@ -612,9 +612,9 @@ docker compose --env-file lab.env -p e2e-dr14 \
 docker compose --env-file lab.env -p e2e-dr14 ps
 ```
 
-Kỳ vọng `INSERT_OK id=1`, `schema=1` với một row `alpha`, và API health đạt. Vì Compose service có image local tồn tại, `--no-build --pull never` đảm bảo bước up **không build lại image hoặc tự pull một tag khác**.
+Expect `INSERT_OK id=1`, `schema=1` with item `alpha`, and API reporting healthy. Passing `--no-build --pull never` ensures `up` deploys our exact local v1 build without rebuilding or pulling remotely.
 
-### 7.4. Kiểm tra HTTP và image đang chạy
+### 7.4. Verify HTTP Responses and Running Image Identity
 
 ```bash
 curl --noproxy '*' --fail --silent \
@@ -630,13 +630,13 @@ docker inspect --format \
 docker image inspect e2e-rehearsal:v1 --format '{{.Id}}'
 ```
 
-Hai endpoint trả JSON có `"ok": true`, `"release": "v1"`, `"schema": 1`, `"items": 1`. Image ID của running container phải khớp ID local của `e2e-rehearsal:v1` trên cùng daemon/platform. `curl` chỉ gọi loopback của Docker host lab; trên Docker Desktop/remote Engine, port forwarding và cách truy cập host có thể khác.
+Both endpoints return JSON showing `"ok": true`, `"release": "v1"`, `"schema": 1`, `"items": 1`. The container's `.Image` ID must match `e2e-rehearsal:v1`'s local ID on the same daemon. Remember `curl` calls the lab Docker host's loopback (on Docker Desktop or remote daemons, forwarding rules differ).
 
-**Lưu evidence T1:** Docker context, project name, CID, image ID v1, output health/version, schema/count và logs ở `docker compose ... logs api`. Chưa có bằng chứng nào về khả năng **phục hồi** cho tới khi backup/restore được diễn tập.
+**Save T1 evidence:** Docker context, project name, `CID`, v1 image ID, `/health` and `/version` outputs, schema/count, and `docker compose ... logs api`. Note we still hold **zero proof of recoverability** until backup and restore are drilled.
 
-## 8. Điểm T2: backup trước thay đổi schema
+## 8. Milestone T2: Back Up Before Changing the Schema
 
-Trước khi nâng version, tạo một recovery point B0 trên volume backup **khác data volume**:
+Before upgrading versions, create recovery point B0 on the **separate backup volume**:
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 \
@@ -648,7 +648,7 @@ docker compose --env-file lab.env -p e2e-dr14 \
   check-backup /backup/before-v2.sqlite3
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 BACKUP_CHECK integrity=ok schema=1 count=1
@@ -656,52 +656,52 @@ BACKUP_OK path=/backup/before-v2.sqlite3
 BACKUP_CHECK integrity=ok schema=1 count=1
 ```
 
-Điều đã được xác minh:
+What was just verified:
 
-- SQLite đọc database nguồn qua một connection riêng và tạo **snapshot nhất quán** sang một database file khác bằng `Connection.backup()`.
-- Snapshot được mở lại, chạy `PRAGMA integrity_check` và đếm rows. Điều này mạnh hơn việc chỉ chạy `ls -l /backup`.
-- `backup()` **từ chối ghi đè file backup đã có**, tránh làm mất recovery point B0 vì chạy lệnh lặp lại.
+- SQLite reads the source DB cleanly through its own connection and builds a **consistent snapshot** via `Connection.backup()`.
+- The snapshot reopens, runs `PRAGMA integrity_check`, and counts rows — far stronger than running `ls -l /backup`.
+- `backup()` **refuses to overwrite existing files**, keeping recovery point B0 safe if re-run accidentally.
 
-**Những gì chưa được chứng minh:** Backup chưa được restore, chưa có offsite copy, chưa được mã hóa/đặt retention, và không có bằng chứng chống lỗi hỏng host/disk. B0 và source DB đều nằm trong cùng Docker Engine lab; trong production đó **không phải** chiến lược disaster recovery hoàn chỉnh.
+**What remains unproven:** B0 hasn't been restore-tested yet, lacks an off-host copy, lacks encryption/retention policies, and fails alongside the primary DB if the single lab Engine disk dies — making it an educational snapshot, not complete production DR.
 
-### 8.1. Vì sao không sao chép file SQLite sống bằng docker cp?
+### 8.1. Why Never Copy a Live SQLite File With `docker cp`?
 
-SQLite có transaction/journal/WAL semantics. Dùng `docker cp` hoặc `cp` trực tiếp trên database **đang ghi** có thể tạo bản sao không nhất quán hoặc thiếu WAL/journal cần thiết. SQLite Backup API được thiết kế để tạo snapshot nhất quán khi nguồn có thể đang được sử dụng. Với database khác, dùng native backup/log shipping/snapshot procedure được vendor hỗ trợ; **không lấy “container đang running” làm tiêu chí backup hợp lệ**.
+SQLite relies on transaction, rollback-journal, and WAL semantics. Running `docker cp` or `cp` against an **actively written** database risks tearing pages or omitting WAL/journal state. SQLite's Backup API produces a transaction-consistent snapshot safely. On PostgreSQL/MySQL/etc., always use vendor-sanctioned backup/WAL/snapshot mechanisms — **never assume "container is running" means copying files is safe**.
 
-### 8.2. Nếu backup fail phải làm gì?
+### 8.2. What If the Backup Fails?
 
-Không chạy tiếp migration. Ghi lại error code/stdout/stderr của `ops backup`, quyền ghi `/backup`, dung lượng volume/host và trạng thái DB. Nếu file snapshot partial được tạo, **không đánh dấu đó là backup tốt**. Chỉ sau khi sửa nguyên nhân và tạo backup có tên mới, kiểm tra integrity/rows, mới cho phép update.
+Halt migration immediately. Inspect `ops backup` exit codes and stderr, `/backup` write permissions, host/volume free space, and DB lock state. If a partial snapshot file was written, **never mark it valid**. Only once fixed and re-captured under a fresh filename passing integrity/count checks may you proceed with updates.
 
-## 9. Điểm T3: migration tương thích ngược trước khi đổi API image
+## 9. Milestone T3: Backward-Compatible Migration Before Switching API Images
 
-**Mục tiêu:** chuyển schema 1 → 2 trong khi API v1 vẫn có thể tiếp tục đọc `id/name`. Đây là hình thức đơn giản của chiến lược **expand → migrate/dual compatibility → switch application → contract later**.
+**Goal:** move schema 1 → 2 while API v1 keeps reading `id/name` cleanly — demonstrating **expand → dual-compatibility → switch code → contract later**.
 
-### 9.1. Chuyển APP_IMAGE trong lab.env sang v2, chưa recreate API
+### 9.1. Switch `APP_IMAGE` in `lab.env` to v2 Without Recreating API Yet
 
-Sửa **duy nhất** dòng trong `lab.env` thành:
+Edit **only** that line in `lab.env` to:
 
 ```dotenv
 APP_IMAGE=e2e-rehearsal:v2
 ```
 
-Kiểm tra model mong muốn:
+Verify the desired vs actual runtime state:
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 config --quiet
 docker compose --env-file lab.env -p e2e-dr14 config --images
 
-# READ-ONLY: existing API vẫn có thể là v1 cho đến khi chạy up.
+# READ-ONLY: live API still runs v1 until up recreates it.
 CID="$(docker compose --env-file lab.env -p e2e-dr14 ps -q api)"
 docker inspect --format '{{.Image}}' "$CID"
 docker image inspect e2e-rehearsal:v1 --format '{{.Id}}'
 ```
 
-**Quan trọng:** Đổi `lab.env` và chạy `compose config` **không tự recreate container**. Desired config hiện tham chiếu v2, nhưng API đang chạy vẫn được tạo từ image v1. Đây là thời điểm cần phân biệt **config dự định** và **runtime thực tế**.
+**Crucial distinction:** Editing `lab.env` and running `compose config` **does not recreate containers**. The desired spec now selects v2 while live runtime stays on v1 — always distinguish **intended config** from **live runtime state**.
 
-### 9.2. Chạy migration v2 bằng container ops một lần
+### 9.2. Run v2 Migration Using One-Off `ops`
 
 ```bash
-# API v1 đang chạy. Migration additive chỉ trên dữ liệu lab.
+# API v1 remains running. Additive migration strictly on lab data.
 docker compose --env-file lab.env -p e2e-dr14 \
   run --rm -T --no-deps --pull never ops migrate-v2
 
@@ -712,40 +712,40 @@ curl --noproxy '*' --fail --silent \
   http://127.0.0.1:18087/version
 ```
 
-Kỳ vọng `MIGRATION_OK schema=2` và `schema=2 count=1`. HTTP từ API đang chạy vẫn in `"release": "v1"`, nhưng `"schema": 2`. v1 tiếp tục đọc dữ liệu được vì cột `note` không phá giao diện `id/name`.
+Expect `MIGRATION_OK schema=2` and `schema=2 count=1`. HTTP from the live API still reports `"release": "v1"` alongside `"schema": 2`. v1 keeps serving smoothly because adding `note` did not break the `id/name` contract.
 
-**Tính idempotent:** chạy `migrate-v2` lần thứ hai sẽ thấy cột đã có và không thêm lại. Đây là đặc tính hữu ích nhưng không thay thế migration version table/locking/transaction policy của các hệ cơ sở dữ liệu thật.
+**Idempotency check:** re-running `migrate-v2` detects the existing column and avoids failing or duplicating it — useful in scripts, yet never a substitute for real migration version tables, locking, and transactions.
 
-### 9.3. Vì sao không xóa cột cũ ngay?
+### 9.3. Why Not Drop Old Columns Immediately?
 
-Rollback v2 → v1 yêu cầu **v1 còn hiểu schema sau migration**. Nếu thay vì `ADD COLUMN` bạn đổi tên `name` hoặc xóa cột mà v1 đang đọc, rollback image có thể khởi động nhưng truy vấn lỗi. Với hệ thống thật, migration phá vỡ tương thích thường cần:
+Rolling back v2 → v1 demands **v1 can still read the post-migration schema**. If instead of `ADD COLUMN` you renamed or dropped columns v1 reads, rolling back the image starts v1 yet breaks SQL queries. Safe breaking changes require four phases:
 
-1. **Expand:** thêm cột/table/interface mới mà code cũ vẫn dùng được.
-2. **Migrate:** backfill/dual-write và chạy tests dữ liệu.
-3. **Switch:** chuyển sang code mới, giữ compatibility window đủ dài.
-4. **Contract:** chỉ xóa cấu trúc cũ sau khi hết đường rollback và có approval/backup.
+1. **Expand:** add new columns/tables/interfaces while preserving compatibility with old code.
+2. **Migrate:** backfill, dual-write, and verify data integrity.
+3. **Switch:** deploy new code and keep the compatibility window open safely.
+4. **Contract:** drop legacy columns only once rollback windows close under approval and backup protection.
 
-**Không áp dụng contract step trong lab này** vì chúng ta muốn chứng minh rollback có thể thực hiện an toàn.
+**Skip the contract step in this lab** so we can prove safe rollback next.
 
-## 10. Điểm T4: cập nhật ứng dụng v1 → v2
+## 10. Milestone T4: Update Application v1 → v2
 
-### 10.1. Pre-update gate
+### 10.1. Pre-Update Gate
 
-Trước khi cho Compose thay container:
+Before letting Compose replace containers:
 
-| Câu hỏi | Bằng chứng cần có |
+| Gate question | Required evidence |
 | --- | --- |
-| B0 đã có và integrity đạt? | `check-backup B0` trả `ok`, schema 1/count 1 |
-| Schema hiện tại đã là 2? | `ops schema` |
-| v1 vẫn phục vụ được? | HTTP `/health` trả `ok=true` |
-| Image v2 tồn tại và đúng source? | `docker image inspect e2e-rehearsal:v2` |
-| Model chỉ đổi image như kế hoạch? | `docker compose config --images`, review mounts/port |
-| Data volume/backup volume còn nguyên? | `docker volume ls/inspect` theo project |
-| Có đường rollback? | Image v1 còn, schema 2 tương thích code v1 |
+| Does B0 exist and pass integrity? | `check-backup B0` = `ok`, schema 1, count 1 |
+| Is active schema at 2? | `ops schema` |
+| Is v1 healthy right now? | HTTP `/health` returns `ok=true` |
+| Does image v2 exist from expected source? | `docker image inspect e2e-rehearsal:v2` |
+| Does model change only image as planned? | `docker compose config --images`, mounts/ports reviewed |
+| Are data and backup volumes intact? | `docker volume ls/inspect` scoped by project |
+| Is rollback ready? | Image v1 intact, schema 2 compatible with v1 |
 
-Nếu một gate FAIL hoặc chưa rõ, **NO-GO**. Không cố sửa bằng cách `down -v` hoặc tạo data volume mới.
+If any gate FAILS or stays unknown, **NO-GO**. Never "fix" failed gates with `down -v` or new volumes.
 
-### 10.2. Reconcile API container sang v2
+### 10.2. Reconcile the API Container to v2
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 \
@@ -761,11 +761,11 @@ docker inspect --format \
 docker image inspect e2e-rehearsal:v2 --format '{{.Id}}'
 ```
 
-Theo Docker Compose, `up` thường **recreate** container khi image hoặc service config đã đổi, nhưng **giữ named volumes đã gắn**. Vì vậy container ID có thể thay, image ID chuyển từ v1 sang v2, còn `/data/items.sqlite3` vẫn ở cùng named volume.
+Docker Compose **recreates** containers whenever image or service specs change, while **preserving mounted named volumes**. The container ID and image ID transition from v1 to v2 while `/data/items.sqlite3` stays safe inside `app-data`.
 
-`--wait` đợi điều kiện running/healthy, **không là end-to-end business test**. Đây cũng không phải rollout zero-downtime: Compose single-host có thể tạo khoảng gián đoạn khi recreate; nếu cần canary/blue-green, phải có chiến lược ingress/routing và capacity riêng.
+`--wait` checks container running/healthy status, **not end-to-end business correctness**. Nor is single-host Compose `up` a zero-downtime rollout — brief connection drops occur during recreation unless backed by load-balanced canary/blue-green capacity.
 
-### 10.3. Kiểm tra dữ liệu cũ và thêm dữ liệu bằng code v2
+### 10.3. Verify Existing Data and Write New Data With v2
 
 ```bash
 curl --noproxy '*' --fail --silent \
@@ -781,9 +781,9 @@ docker compose --env-file lab.env -p e2e-dr14 \
   run --rm -T --no-deps --pull never ops list
 ```
 
-Kỳ vọng HTTP trả `release=v2, schema=2`, item `alpha` còn với `note=""` và item `beta` được thêm với `note="note-for-beta"`. Đây là bằng chứng quan trọng: **nâng image không mặc nhiên reset database**.
+Expect HTTP `"release":"v2"`, `"schema":2`, `alpha` preserved with `note=""`, and `beta` inserted with `note="note-for-beta"`. This proves **upgrading images never resets properly mounted databases**.
 
-Ví dụ đầu ra (IDs giả định project mới):
+Illustrative output (on a clean project):
 
 ```json
 {
@@ -796,28 +796,28 @@ Ví dụ đầu ra (IDs giả định project mới):
 }
 ```
 
-**Dừng tại đây để ghi evidence T4.** Lưu image ID/container ID sau update, Compose config hash nếu cần, schema/count và HTTP/version. `docker compose restart api` không phải cách phát hành image mới: nó chỉ restart container đã có, không thay đổi image hoặc cập nhật biến cấu hình đã đổi.
+**Pause here to record T4 evidence:** container/image ID post-update, config revision, schema/count, and HTTP `/version`. Remember `docker compose restart api` never deploys a new image — it only restarts the existing container with its original image and config.
 
-## 11. Điểm T5: rollback code v2 → v1, không rollback database
+## 11. Milestone T5: Roll Back Code v2 → v1 Without Rolling Back the Database
 
-Giả sử bản v2 có lỗi nghiệp vụ cần quay về image v1. Trong bài lab, chúng ta thực hiện rollback **có kế hoạch**, không tạo lỗi nguy hiểm để ép fallback. Quan trọng nhất là biết **v1 còn đọc được schema 2** nhờ migration additive.
+Suppose v2 hits a business defect requiring reverting to image v1. Here we practice a **planned rollback** cleanly rather than breaking the container forcefully. Most critically, **v1 reads schema 2 cleanly** thanks to our additive migration.
 
-### 11.1. Kiểm tra điều kiện rollback
+### 11.1. Verify Rollback Preconditions
 
-| Điều kiện | Bằng chứng |
+| Condition | Evidence |
 | --- | --- |
-| Image v1 còn tồn tại | `docker image inspect e2e-rehearsal:v1` |
-| DB đang ở schema 2 | `ops schema` khi APP_IMAGE còn là v2 |
-| Bản v1 hỗ trợ schema 2 | v1 truy vấn `id/name`, không cần xóa `note` |
-| Named data volume vẫn đúng | `docker inspect .Mounts`, Compose volumes |
-| Backup B0 còn và đã được kiểm tra | `ops check-backup /backup/before-v2.sqlite3` |
-| Không có migration phá dữ liệu | Đã review SQL `ADD COLUMN`, không drop/rename cột v1 cần |
+| Image v1 still present | `docker image inspect e2e-rehearsal:v1` |
+| DB on schema 2 | `ops schema` while `APP_IMAGE` is still v2 |
+| v1 supports schema 2 | v1 queries `id/name` without needing `note` dropped |
+| Named data volume intact | `docker inspect .Mounts`, Compose volumes |
+| Backup B0 intact and valid | `ops check-backup /backup/before-v2.sqlite3` |
+| Zero destructive migrations ran | Reviewed SQL `ADD COLUMN`; didn't drop/rename columns needed by v1 |
 
-**Không tự áp dụng cách rollback này cho ứng dụng thật nếu migration đã xóa cột hoặc format dữ liệu cũ không đọc được.** Khi cần, phải dùng compatibility release, feature flag, forward fix hoặc data restore theo quy trình riêng.
+**Never blindly replicate this rollback on real apps if migrations dropped columns or wrote backward-incompatible data formats.** Those require compatibility releases, feature flags, fix-forward patches, or vetted data restores.
 
-### 11.2. Chọn lại image v1 trong lab.env
+### 11.2. Re-Select Image v1 in `lab.env`
 
-Đổi duy nhất:
+Change strictly one line:
 
 ```dotenv
 APP_IMAGE=e2e-rehearsal:v1
@@ -831,9 +831,9 @@ docker compose --env-file lab.env -p e2e-dr14 config --images
 docker image inspect e2e-rehearsal:v1 --format '{{.Id}}'
 ```
 
-Mục tiêu của thao tác này là **chọn lại artifact v1 đã build trước**, không sửa database, không xóa volume, không chạy `docker image rm`.
+The goal is **re-targeting the previously built v1 artifact** without editing the DB, deleting volumes, or calling `docker image rm`.
 
-### 11.3. Recreate API theo spec v1 và kiểm chứng
+### 11.3. Recreate API Under v1 Spec and Verify
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 \
@@ -853,31 +853,31 @@ docker inspect --format '{{.Image}}' "$CID"
 docker image inspect e2e-rehearsal:v1 --format '{{.Id}}'
 ```
 
-Kỳ vọng:
+Expected:
 
-- API trả `"release":"v1"`; container đang tham chiếu image ID v1.
-- `ops schema` vẫn trả `schema=2 count=2`. **Database schema không tự trở về 1.**
-- `ops list` ở v1 vẫn thấy `alpha` và `beta`; nó không in `note` vì code v1 cố tình chỉ query `id/name`.
-- Tất cả rows vẫn nằm trong `app-data` volume. Rollback chỉ đổi **runtime image**, không khôi phục snapshot B0.
+- API reports `"release":"v1"`, and the container uses v1's exact image ID.
+- `ops schema` still prints `schema=2 count=2`. **Database schema never reverts automatically to 1.**
+- v1's `ops list` returns both `alpha` and `beta` (omitting `note` because v1 selects strictly `id/name`).
+- Every row stays safely in `app-data`. Rolling back swapped only the **runtime image**, leaving B0 untouched.
 
-### 11.4. Vì sao rollback image nhanh mà vẫn nguy hiểm?
+### 11.4. Why Fast Image Rollbacks Can Still Break Things
 
-Trong lab, SQL `ADD COLUMN note ... DEFAULT ''` không xóa hay đổi cột `name`, nên code cũ hoạt động. Với hệ thống thật, các dạng thay đổi sau có thể phá rollback:
+Here `ADD COLUMN note ... DEFAULT ''` left `name` intact so v1 kept running. On real systems, rollbacks fail when releases:
 
-1. Đổi tên hoặc xóa cột mà release cũ vẫn truy vấn.
-2. Ghi dữ liệu theo enum/format mới mà release cũ không parse được.
-3. Mã hóa/serialization payload bằng thuật toán hoặc key version mà release cũ không hỗ trợ.
-4. Đổi quy tắc khóa/unique constraints làm code cũ không thể ghi.
-5. Triển khai job migration làm thay đổi hàng triệu rows và không có cách reverse an toàn.
-6. Update một service trong kiến trúc nhiều service nhưng không đảm bảo contract compatibility với các service khác.
+1. Rename or drop columns old code still selects.
+2. Persist new enums or formats old code cannot parse.
+3. Encrypt or serialize payloads with keys/algorithms missing in older releases.
+4. Tighten unique constraints or defaults incompatible with old writes.
+5. Rewrite millions of rows irreparably without a reverse path.
+6. Break API contracts with sibling microservices deployed asynchronously.
 
-**Tuyên bố “rollback thành công” phải có cả image identity, app health, API smoke và kiểm chứng dữ liệu.** Chỉ thấy container `running` không đủ.
+**Declaring "rollback succeeded" requires image identity, app health, API smoke tests, and data checks** — not merely `Up`.
 
-## 12. Điểm T6: tạo snapshot B1 trước khi diễn tập phục hồi dữ liệu
+## 12. Milestone T6: Capture Snapshot B1 Before Drilling Data Recovery
 
-B0 chụp **trước migration**, chỉ có schema 1 và `alpha`. Để phục hồi một trạng thái tốt **sau update và rollback**, cần snapshot mới B1.
+B0 predates migration, holding schema 1 and only `alpha`. To recover a known-good state **after updating and rolling back**, capture fresh snapshot B1.
 
-### 12.1. Tạo snapshot B1 từ schema 2 với hai items
+### 12.1. Capture Snapshot B1 at Schema 2 With Both Items
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 \
@@ -892,7 +892,7 @@ docker compose --env-file lab.env -p e2e-dr14 \
   run --rm -T --no-deps --pull never ops list
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 BACKUP_CHECK integrity=ok schema=2 count=2
@@ -900,25 +900,25 @@ BACKUP_OK path=/backup/good-after-rollback.sqlite3
 BACKUP_CHECK integrity=ok schema=2 count=2
 ```
 
-Nên ghi **cả danh sách items theo dữ liệu nghiệp vụ** hoặc checksum báo cáo đã lọc thông tin nhạy cảm, không chỉ row count. Hai cơ sở dữ liệu khác nội dung vẫn có thể cùng số rows. Trong bài lab, expected set là `{alpha, beta}`.
+Record **actual business contents** (redacted for sensitive systems) rather than row counts alone — two corrupt/wrong databases can share identical row counts. Here the expected item set is `{alpha, beta}`.
 
-### 12.2. Hai recovery points không tương đương
+### 12.2. Two Recovery Points Are Not Interchangeable
 
-| Snapshot | Thời điểm | Schema | Dữ liệu | Hệ quả nếu restore |
+| Snapshot | Point in time | Schema | Contents | Effect if restored |
 | --- | --- | --- | --- | --- |
-| **B0** | Trước migration | 1 | `alpha` | Mất beta, quay về schema 1; v2 app sẽ **không healthy** nếu chưa migrate |
-| **B1** | Sau rollback code | 2 | `alpha, beta` | Giữ schema 2; mất mọi writes sau B1 |
+| **B0** | Pre-migration | 1 | `alpha` | Loses `beta`, reverts schema to 1; v2 becomes **unhealthy** until re-migrated |
+| **B1** | Post-rollback | 2 | `alpha, beta` | Preserves schema 2; loses any writes occurring after B1 |
 
-Trong production, việc chọn recovery point phải dựa trên sự cố cụ thể, dữ liệu cần cứu, replica/log continuity và mục tiêu RPO, không chỉ chọn bản backup “mới nhất” theo tên file.
+In production, choosing a recovery point depends on incident root cause, data needing rescue, transaction log continuity, and RPO targets — never just picking "the newest filename."
 
-## 13. Điểm T7: tạo sự cố dữ liệu giả lập có guard
+## 13. Milestone T7: Simulate a Guarded Data Incident
 
-**Chỉ thực hiện nếu các bước 7–12 đạt kỳ vọng trên project sạch e2e-dr14.** Không dùng command này với bất kỳ service, volume hoặc database khác. Chúng ta chỉ xóa một record giả `alpha`, sau đó tạo một record giả `gamma` để thấy rõ chênh lệch giữa **DB hiện tại** và **B1**.
+**Run only after steps 7–12 passed cleanly on your fresh `e2e-dr14` project.** Never run this command on any other service, volume, or database. We delete dummy row `alpha` and then add dummy row `gamma` so the delta between **live DB** and **B1** becomes unmistakable.
 
-### 13.1. Mô phỏng xóa nhầm alpha (id=1)
+### 13.1. Simulate Accidental Deletion of `alpha` (`id=1`)
 
 ```bash
-# Cờ xác nhận được truyền riêng cho one-off ops, không bật cho API.
+# Guard flag passed strictly to one-off ops, never enabled on API.
 docker compose --env-file lab.env -p e2e-dr14 \
   run --rm -T --no-deps --pull never \
   -e LAB_DELETE_ALLOWED=YES \
@@ -928,11 +928,11 @@ docker compose --env-file lab.env -p e2e-dr14 \
   run --rm -T --no-deps --pull never ops list
 ```
 
-Kỳ vọng `DELETE_DEMO_OK rows=1` và danh sách chỉ còn `beta`. Nếu `rows=0`, **dừng điều tra**; có thể bạn đang ở sai project/volume hoặc dữ liệu trước đó đã khác kỳ vọng. Không thử xóa nhiều IDs khác cho đến khi hiểu nguyên nhân.
+Expect `DELETE_DEMO_OK rows=1` with only `beta` remaining. If `rows=0`, **halt and investigate** — you may be targeting the wrong project/volume or unexpected prior state. Never start deleting arbitrary IDs blindly.
 
-**Guard không phải authorization:** Bất kỳ người nào có quyền Docker/Compose và sửa env đều có thể đặt `LAB_DELETE_ALLOWED=YES`. Quyền Docker daemon vốn là quyền rộng; hệ thống thật cần RBAC, approval, auditing và quyền cơ sở dữ liệu tối thiểu.
+**Guardrails are not authorization:** Anyone able to run Docker/Compose and inject env vars can set `LAB_DELETE_ALLOWED=YES`. Real systems rely on RBAC, change approvals, auditing, and least-privilege DB accounts.
 
-### 13.2. Thêm gamma **sau** thời điểm B1
+### 13.2. Insert `gamma` **After** B1 Was Captured
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 \
@@ -945,41 +945,41 @@ curl --noproxy '*' --fail --silent \
   http://127.0.0.1:18087/health
 ```
 
-Kỳ vọng DB hiện tại có `beta` và `gamma`, nhưng B1 vẫn chỉ có `alpha` và `beta`. Health endpoint vẫn có thể trả 200 vì SQLite hoạt động: **ứng dụng khỏe về kỹ thuật không đồng nghĩa dữ liệu nghiệp vụ đúng**.
+Now the active DB holds `beta` and `gamma`, whereas B1 holds `alpha` and `beta`. Meanwhile `/health` keeps returning 200 because SQLite itself works: **technical container health never proves business data integrity**.
 
-### 13.3. Phân biệt loại sự cố trước khi quyết định phục hồi
+### 13.3. Classify the Incident Before Picking Recovery Actions
 
-| Loại lỗi | Có nên rollback image? | Có cần restore dữ liệu? |
+| Incident type | Roll back image? | Restore database? |
 | --- | --- | --- |
-| Chỉ release v2 trả lỗi, data chưa bị đổi | Có thể, nếu v1 tương thích schema | Thường **không** |
-| Một record bị xóa nhầm | Không nhất thiết đổi image | Có thể dùng point-in-time recovery/khôi phục chọn lọc |
-| Schema migration phá hỏng dữ liệu | Rollback image một mình không đủ | Cần đánh giá restore và replay |
-| Named volume bị gắn nhầm path | Sửa config/mount trước | Chưa chắc data mất; phải inventory |
-| Host disk mất hoàn toàn | Rollback image trên host cũ không giải quyết | Cần **backup ngoài failure domain** và môi trường thay thế |
+| Release v2 bugs out; data untouched | Often yes, if v1 tolerates schema | Usually **no** |
+| Single row deleted by mistake | Doesn't automatically fix data | Prefer PITR or selective row recovery |
+| Migration corrupted table structure/data | Image rollback alone insufficient | Evaluate full restore plus replay |
+| Named volume mounted to wrong path | Fix mount/config first | Check inventory; data may still sit in old volume |
+| Host disk fails completely | Old-host image rollback useless | Requires **off-failure-domain backup** on replacement host |
 
-Trong lab, chúng ta chọn **restore toàn bộ snapshot B1** vì dữ liệu đều giả và không có writes khác cần giữ. Với production, có thể phải khôi phục **chọn lọc** bản ghi bằng transaction logs hoặc recovery database riêng để không mất các giao dịch hợp lệ xuất hiện sau backup.
+In this lab we **restore full snapshot B1** because all rows are dummy data. Production teams often perform **selective recovery** from PITR clones to avoid erasing valid post-backup transactions.
 
-## 14. Điểm T8: dừng writer, restore B1 và kiểm chứng RPO
+## 14. Milestone T8: Stop Writers, Restore B1, and Measure RPO
 
-Đây là bước có tác động dữ liệu lớn nhất. Hãy đọc kỹ trước khi chạy: **restore B1 sẽ ghi đè DB hiện tại**, khiến `alpha` trở lại nhưng `gamma` bị mất, vì gamma được tạo **sau** B1. Đó là hành vi có chủ đích để minh họa recovery point; không phải “lỗi restore”.
+This step makes the deepest data change. Read carefully beforehand: **restoring B1 overwrites the current DB**, bringing `alpha` back while wiping `gamma` (inserted **after** B1). That demonstrates recovery-point RPO loss cleanly, not a restore failure.
 
-### 14.1. Chốt phạm vi và dừng API trước restore
+### 14.1. Lock Scope and Stop API Before Restoring
 
 ```bash
-# Xác nhận chỉ có service app của lab, không phải project production.
+# Confirm only your lab app exists, zero production overlap.
 docker context show
 docker compose --env-file lab.env -p e2e-dr14 ps -a
 docker volume ls --filter label=com.docker.compose.project=e2e-dr14
 
-# Tạm dừng application writer; không xóa container hoặc named volumes.
+# Pause app writers without deleting containers or named volumes.
 docker compose --env-file lab.env -p e2e-dr14 stop api
 
 docker compose --env-file lab.env -p e2e-dr14 ps -a
 ```
 
-Kỳ vọng service `api` ở trạng thái stopped/exited. Không còn ops one-off nào đang chạy; mỗi lệnh `run --rm` trước đó đã kết thúc. **Phải xác nhận không còn process khác ghi cùng database** trước khi restore; việc chỉ stop một API không đủ trong kiến trúc nhiều replicas, workers hoặc jobs.
+Expect `api` stopped/exited and zero running `ops` containers (earlier `run --rm` commands exited). **Always confirm every concurrent writer stopped** before overwriting a database — stopping a single container isn't enough when multiple replicas, cron workers, or background jobs write to the same DB.
 
-### 14.2. Verify snapshot một lần nữa **trước khi ghi đè**
+### 14.2. Re-Verify the Snapshot **Immediately Before Overwriting**
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 \
@@ -987,12 +987,12 @@ docker compose --env-file lab.env -p e2e-dr14 \
   check-backup /backup/good-after-rollback.sqlite3
 ```
 
-Kỳ vọng `integrity=ok schema=2 count=2`. Nếu snapshot không tồn tại, integrity fail hoặc row count/schema không đúng, **NO-GO**; không thử restore một file bất kỳ để “cho command chạy được”.
+Expect `integrity=ok schema=2 count=2`. If missing, corrupted, or showing unexpected counts/schema, **NO-GO** — never restore an unverified file just to finish the checklist.
 
-### 14.3. Phục hồi DB từ B1 bằng one-off ops
+### 14.3. Restore DB From B1 via One-Off `ops`
 
 ```bash
-# CHỈ trên project disposable e2e-dr14, API writer đã stop.
+# STRICTLY on disposable project e2e-dr14 with API writers stopped.
 docker compose --env-file lab.env -p e2e-dr14 \
   run --rm -T --no-deps --pull never \
   -e LAB_RESTORE_ALLOWED=YES \
@@ -1005,7 +1005,7 @@ docker compose --env-file lab.env -p e2e-dr14 \
   run --rm -T --no-deps --pull never ops list
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 BACKUP_CHECK integrity=ok schema=2 count=2
@@ -1013,11 +1013,11 @@ RESTORE_OK snapshot=/backup/good-after-rollback.sqlite3
 schema=2 count=2
 ```
 
-Danh sách sau restore phải có `alpha` và `beta`, **không có gamma**. Nếu `list` chỉ trả đúng count mà name sai, bài tập **chưa đạt**; cần so tập tên/ID và schema ở cùng recovery point.
+Post-restore listing must show `alpha` and `beta`, **with `gamma` absent**. A matching count with wrong item names means failure — compare exact IDs/names and schema matching the recovery point.
 
-**Cách restore trong code:** SQLite `Connection.backup(target)` chép nội dung logical database từ connection của snapshot sang connection database đích. Dữ liệu đích hiện tại bị thay bởi snapshot; nó **không merge** rows từ B1 vào DB hiện có. Vì thế nhất thiết phải dừng writers và chọn đúng recovery point.
+**How code performs restore:** `source.backup(target)` copies logical DB pages from the snapshot into the active target, **replacing target contents completely rather than merging B1 with newer rows**. Stopping writers and verifying the recovery point first is therefore mandatory.
 
-### 14.4. Start API v1 trở lại và xác minh end-to-end
+### 14.4. Restart API v1 and Verify End-to-End
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 \
@@ -1033,86 +1033,86 @@ docker compose --env-file lab.env -p e2e-dr14 \
   run --rm -T --no-deps --pull never ops list
 ```
 
-Kết quả hoàn thành:
+Completed state:
 
-- API chạy `v1`, health trả `ok=true`.
-- Schema vẫn là 2, không bị rollback xuống 1.
-- Item `alpha` trở lại, `beta` còn, `gamma` (sinh sau B1) không còn.
-- Container có thể được start lại hoặc được Compose reconcile theo model, nhưng dữ liệu được phục hồi là **của named volume**, không phải file có sẵn trong image.
+- API runs `v1`, health reports `ok=true`.
+- Schema remains 2 (never reverted to 1).
+- `alpha` returned, `beta` remains intact, and post-B1 `gamma` is gone.
+- Containers started fresh from static images while the recovered data lives cleanly inside the **named volume**.
 
-### 14.5. Không nhầm “backup tốt” với “hệ thống phục hồi tốt”
+### 14.5. Never Equate "Valid Backup" With "Healthy System Recovery"
 
-`PRAGMA integrity_check` xác minh cấu trúc SQLite ở mức nhất định; nó không chứng minh mọi nghiệp vụ và liên kết dữ liệu liên dịch vụ đều chính xác. Sau restore production còn cần:
+`PRAGMA integrity_check` verifies SQLite page structure; it cannot guarantee cross-service business consistency. Real production restores must also verify:
 
-1. Xác minh schema/app version compatibility.
-2. Kiểm tra các giao dịch/records quan trọng, constraint/business invariants.
-3. Đối chiếu external systems: payment gateway, message queue, object storage và event IDs.
-4. Xác định giao dịch nào sau recovery point cần replay hoặc reconciliation thủ công.
-5. Kiểm tra quyền, audit log, monitoring và health/SLO trong thời gian theo dõi.
+1. Schema and application version compatibility.
+2. Key records, constraints, and business invariants.
+3. Reconciliation with external systems: payment gateways, queues, object storage, and event logs.
+4. Replaying or reconciling valid transactions that occurred after the recovery point.
+5. Permissions, audit logs, monitoring, and live traffic SLIs during observation windows.
 
-**Nếu không có rollback/backup tested procedure, dừng rollout trước khi tạo thêm trạng thái dữ liệu khó phục hồi.**
+**Without tested rollback and backup procedures, pause rollouts before creating irreversible state.**
 
-## 15. RPO, RTO và lựa chọn recovery point
+## 15. RPO, RTO, and Choosing a Recovery Point
 
-**RPO (Recovery Point Objective)** là mức độ mất dữ liệu theo thời gian mà tổ chức chấp nhận: nếu backup gần nhất cách hiện tại 15 phút và restore từ đó, có thể mất các writes trong khoảng ấy. **RTO (Recovery Time Objective)** là mục tiêu thời gian tối đa để khôi phục chức năng dịch vụ sau sự cố, tính theo tiêu chuẩn đã thỏa thuận.
+**RPO (Recovery Point Objective)** measures acceptable data loss over time: if the latest verified snapshot sits 15 minutes behind an outage, writes from those 15 minutes may be lost unless replayed. **RTO (Recovery Time Objective)** bounds the maximum tolerable elapsed time from incident detection until healthy service restoration.
 
-| Chỉ số | Trong bài lab | Ý nghĩa ở production |
+| Metric | Observed in lab | Meaning in production |
 | --- | --- | --- |
-| **RPO quan sát** | Gamma được tạo sau B1 và không còn sau restore | Xác định khoảng writes không có trong snapshot; cần replay nếu không chấp nhận mất |
-| **RTO quan sát** | Thời gian từ khi phát hiện sự cố T7 tới khi T8 verify xong | Đo thực tế stop/restore/start/check, không tự suy từ “backup nhỏ” |
-| **Recovery point** | File `good-after-rollback.sqlite3` đã verify | Phải có timestamp, schema version, checksum, owner, retention |
-| **Recovery fidelity** | Integrity ok và items alpha/beta đúng | Test business invariants, cross-system consistency |
-| **Failure domain** | Hai named volumes trên một Engine | Cần offsite/immutable backup nếu muốn chống mất host/ransomware |
+| **Observed RPO** | `gamma` added after B1 disappeared post-restore | Quantifies the post-snapshot write window needing replay if unacceptable |
+| **Observed RTO** | Elapsed time from T7 incident until T8 verification completes | Measure real stop + restore + restart + verification time, never guess from small test DBs |
+| **Recovery point** | Verified `good-after-rollback.sqlite3` | Needs timestamps, schema versions, checksums, ownership, and retention |
+| **Recovery fidelity** | Integrity `ok` and exact items `alpha`/`beta` | Validate business invariants and cross-system parity |
+| **Failure domain** | Both named volumes live on one Engine | Requires offsite/immutable backups to survive host loss or ransomware |
 
-### 15.1. RPO/RTO phải được đo chứ không phải tuyên bố suông
+### 15.1. Measure RPO/RTO Empirically Rather Than Guessing
 
-Giả sử một hệ thống thật cam kết RPO 5 phút và RTO 30 phút. Một pipeline backup mỗi ngày và chưa thử restore rõ ràng **không có bằng chứng** đáp ứng mục tiêu ấy. Cần xác định backup frequency/replication, thời gian tải restore artifact, restore database, migration/validation, DNS/traffic cutover và verification.
+Promising a 5-minute RPO and 30-minute RTO while running daily backups without ever restore-testing offers **zero compliance proof**. Measure backup frequency, artifact transfer speed, DB restore time, validation/migration steps, DNS/traffic cutover, and verification.
 
-Trong lab, có thể tự ghi các mốc thời gian bằng `date -u` trước khi mô phỏng sự cố, trước restore và sau smoke test. **Không biến thời gian giả định trong bài thành số đo thực nghiệm.**
+Inside the lab, record `date -u` timestamps before simulating the fault, before running `restore`, and after smoke verification. **Never treat textbook estimates as measured metrics.**
 
-### 15.2. Vì sao rollback nhanh chưa chắc cải thiện RTO?
+### 15.2. Why Fast Rollback Still Fails RTO When Data Breaks
 
-Nếu lỗi chỉ nằm ở image v2, quay về v1 có thể đủ nhanh. Nhưng nếu v2 đã ghi dữ liệu schema mới không tương thích hoặc xóa sai hàng triệu rows, một thao tác `docker compose up` không xử lý được data corruption. Phải tính cả thời gian restore/replay và kiểm tra nghiệp vụ, có thể vượt RTO dù container đã `healthy`.
+If only v2 code misbehaved, swapping containers back to v1 takes seconds. Yet if v2 corrupted data or dropped millions of rows, `docker compose up` cures nothing — restore, replay, and business reconciliation time can easily blow past RTO even while containers stay `healthy`.
 
-### 15.3. Một snapshot không phải chiến lược lưu trữ dài hạn
+### 15.3. One Local Snapshot Is Not Long-Term Retention
 
-Snapshot B0/B1 của lab cùng nằm trên Docker host; nếu ổ đĩa host hỏng, cả database lẫn backup cùng mất. Trong hệ thống thật nên thiết kế:
+Both B0 and B1 reside on your lab Docker host; losing that disk wipes DB and backups alike. Production architectures require:
 
-- Bản backup ngoài failure domain (khác host/zone/account phù hợp threat model).
-- Encryption at rest/in transit, access control và rotation.
-- Retention theo chính sách, immutable/WORM khi thích hợp.
-- Chống xóa nhầm: tài khoản backup riêng, quyền không sửa/xóa bản cũ dễ dàng.
-- Định kỳ restore test trong môi trường cô lập, kiểm tra checksum/integrity/business invariants.
-- Khả năng point-in-time recovery bằng transaction logs/WAL/binlogs nếu yêu cầu RPO nhỏ.
-- Chứng cứ automation khi backup fail và cảnh báo backup age vượt ngưỡng.
+- Off-failure-domain copies (separate host, zone, or isolated backup account per threat model).
+- Encryption at rest and in transit, least-privilege IAM, and key rotation.
+- Retention policies and immutable/WORM storage where appropriate.
+- Deletion safeguards: backup writers cannot delete historical snapshots casually.
+- Scheduled automated restore tests in isolated sandboxes checking checksums, integrity, and invariants.
+- Transaction-log/WAL/binlog PITR whenever RPO is measured in seconds/minutes.
+- Monitoring and alerts on backup job failures and snapshot staleness.
 
-## 16. Khi diễn tập không theo dự kiến: playbook theo bằng chứng
+## 16. When the Drill Deviates: Evidence-Driven Playbook
 
-**Đừng cố chạy tiếp đủ các bước cho xong bảng.** Một trạng thái sai ở T1/T2 có thể khiến T7/T8 xóa hoặc ghi đè dữ liệu **khác với dữ liệu giả dự định**. Khi gặp điều bất thường, xác nhận **Docker context, Compose project, image ID, volume mount, schema, backup integrity và service health** theo thứ tự ít tác động.
+**Never push blindly through steps just to fill out the table.** An anomaly at T1/T2 can make T7/T8 delete or overwrite **unexpected data**. Whenever something diverges, inspect **Docker context, Compose project, image ID, volume mounts, schema, backup integrity, and service health** from least-invasive checks upward.
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Bước an toàn tiếp theo |
+| Symptom | Likely cause to check | Safe next action |
 | --- | --- | --- |
-| `config -q` fail | Thiếu `APP_IMAGE`, lỗi YAML hoặc thiếu file lab.env | Kiểm tra interpolation, file path; chưa chạy `up` |
-| Image `e2e-rehearsal:v2` chưa có | Chưa build hoặc build fail | `docker image inspect` và build log; không tự pull tag từ nguồn khác |
-| Image ID v1/v2 giống nhau ngoài dự kiến | APP_RELEASE không đi vào output hoặc build dùng sai Dockerfile/context | Đọc `/app/version.txt` bằng one-off, build args |
-| API `unhealthy` sau khi đổi v2 | Chưa migrate schema hoặc DB không truy cập được | `ops schema`, logs, volume permissions; không xóa data |
-| `PermissionError` khi tạo DB | Local volume ownership/driver không cho UID 10001 ghi | Inspect owner/mount và quy trình init được duyệt |
-| `database is locked` | Có writer khác, transaction đang mở hoặc restore sai thời điểm | Xác định process/connections, dừng writer trước restore |
-| `BACKUP_CHECK` integrity fail | Snapshot hỏng/không nhất quán/file không đúng | NO-GO, tạo bản backup mới sau khi điều tra |
-| `FileExistsError` khi backup | Tên snapshot đã tồn tại | Dùng **tên recovery point mới**, không overwrite bản cũ |
-| `BACKUP_OK` nhưng count sai | Trỏ nhầm volume/project hoặc dữ liệu đầu vào khác | Kiểm tra release/project/ops image và item list |
-| `delete-demo rows=0` | Sai item ID, data chưa như mô tả hoặc project sai | Dừng T7; không thử xóa hàng loạt |
-| `ops restore` từ chối | Thiếu explicit guard hoặc snapshot không tồn tại | Xác minh API đã stop và path/snapshot, rồi mới xác nhận |
-| Restore xong gamma vẫn còn | Lệnh không restore đúng database/volume hoặc snapshot không phải B1 | Đối chiếu mount/backup contents và `ops list` |
-| Restore xong schema về 1 | Đã dùng B0 thay vì B1 | Chọn đúng recovery point; nếu định dùng v2 cần migrate |
-| Rollback v1 nhưng API SQL lỗi | Migration thực tế không tương thích code cũ | Dừng rollback, dùng compatibility/fix hoặc data recovery plan |
-| `up --wait` PASS nhưng HTTP business fail | Healthcheck không phản ánh logic giao dịch | Smoke nghiệp vụ và log/metric; không tuyên bố GO |
-| `docker compose restart api` vẫn là version cũ | Restart không recreate từ image/config mới | `compose up` theo config đã review |
-| App volume đúng nhưng API khác dữ liệu | Container khác/replica khác, mount source khác hoặc DB ref sai | `docker inspect .Mounts`, project and container identity |
-| Host port 18087 đang bận | Service khác đã publish port | Chọn port lab khác đã được kiểm tra; không stop dịch vụ người khác |
-| Restore “thành công” nhưng records mới mất | Đã restore từ một recovery point cũ | Đúng semantics snapshot; đánh giá RPO/replay thay vì ghi đè tiếp |
+| `config -q` fails | Missing `APP_IMAGE`, invalid YAML, or missing `lab.env` | Fix interpolation/paths; do not run `up` yet |
+| `e2e-rehearsal:v2` missing | Unbuilt or failed build | Check `docker image inspect` and build logs; don't pull foreign tags |
+| v1/v2 share identical image ID | `APP_RELEASE` missed or wrong context/Dockerfile | `cat /app/version.txt` via one-off container, verify build args |
+| API stays `unhealthy` after v2 switch | Missing `migrate-v2` or unreadable DB | Check `ops schema`, logs, volume ownership; never wipe data |
+| `PermissionError` creating DB | Local volume ownership/driver blocks UID 10001 | Inspect owner/mounts and approved init mechanism |
+| `database is locked` | Concurrent writer, open transaction, or restoring live DB | Inspect processes/connections; stop all writers before restore |
+| `BACKUP_CHECK` integrity fails | Corrupted/inconsistent file or wrong path | **NO-GO**; investigate and capture a fresh clean backup |
+| `FileExistsError` on backup | Snapshot path already exists | Pick a **new recovery-point filename**; never overwrite old snapshots |
+| `BACKUP_OK` yet wrong count | Wrong volume/project or stale test data | Verify release, project, ops image, and `ops list` |
+| `delete-demo rows=0` | Wrong item ID, diverged data, or wrong project | Halt T7 immediately; never try deleting random IDs |
+| `ops restore` refuses | Missing `LAB_RESTORE_ALLOWED=YES` or bad snapshot path | Confirm API stopped and path verified first |
+| `gamma` survives restore | Targeted wrong DB/volume or restored post-gamma file | Verify mounts, backup contents, and `ops list` |
+| Schema reverted to 1 after restore | Restored B0 instead of B1 | Pick exact recovery point (re-migrate if v2 is intended) |
+| Rollback v1 triggers SQL errors | Migration wasn't backward compatible | Halt rollback; switch to forward fix or compatible data recovery |
+| `up --wait` passes yet business HTTP fails | Healthcheck omits business invariants | Run smoke tests and inspect logs/metrics before GO |
+| `docker compose restart api` stays on old version | Restart never pulls/applies new image or env | Reconcile cleanly via `docker compose up` |
+| Right volume yet wrong API state | Duplicate container/replica, stale mount, or wrong DB path | Inspect `.Mounts`, project, and container IDs |
+| Host port `18087` busy | Existing service occupies port | Pick a verified free lab port; never kill external services |
+| Restore "succeeded" yet new rows vanished | Restored an older recovery point | Expected snapshot RPO behavior; evaluate replay/PITR |
 
-### 16.1. Chuỗi lệnh chẩn đoán đọc-only
+### 16.1. Read-Only Diagnostic Sequence
 
 ```bash
 docker context show
@@ -1121,268 +1121,268 @@ docker compose --env-file lab.env -p e2e-dr14 ps -a
 docker compose --env-file lab.env -p e2e-dr14 logs --tail 80 api
 docker volume ls --filter label=com.docker.compose.project=e2e-dr14
 
-# Không in raw environment secrets từ inspect trên hệ thống thật.
+# Never paste raw environment secrets from inspect on real systems.
 CID="$(docker compose --env-file lab.env -p e2e-dr14 ps -q api)"
 docker inspect --format '{{.Image}}' "$CID"
 docker inspect --format '{{json .Mounts}}' "$CID"
 ```
 
-**Lưu ý:** `docker inspect` khi `CID` rỗng sẽ trả lỗi; đó là dấu hiệu service chưa có container, không phải lý do tạo một container mới ngẫu nhiên. Khi API bị stop, `ps -q` có thể không liệt kê theo cách bạn kỳ vọng; dùng `docker compose ps -a` và ID còn tồn tại nếu cần.
+**Note:** `docker inspect` errors if `CID` is empty — indicating no running container exists, not an invitation to spin one up randomly. When `api` is stopped, pass `-a` to inspect existing container IDs cleanly.
 
-### 16.2. Cây quyết định khi update thất bại
+### 16.2. Decision Tree When an Update Fails
 
 ```mermaid
 flowchart TD
-    A["Sau update v2: health FAIL"] --> B["Kiểm tra context, project,<br/>container image ID"]
-    B --> C{"Đã thực sự chạy v2?"}
-    C -->|"Không"| D["Kiểm tra lab.env, Compose config,<br/>recreate đúng artifact"]
-    C -->|"Có"| E["Xem logs + health + schema"]
-    E --> F{"Schema 2 tồn tại?"}
-    F -->|"Không"| G["NO-GO: dừng rollout,<br/>kiểm tra backup & migration plan"]
-    F -->|"Có"| H{"Volume permissions/DB OK?"}
-    H -->|"Không"| I["Sửa owner/storage theo runbook,<br/>giữ data + backup"]
-    H -->|"Có"| J["Điều tra code/HTTP/resource<br/>và rollback compatibility"]
+    A["Post-update v2: health FAIL"] --> B["Check context, project,<br/>container image ID"]
+    B --> C{"Actually running v2?"}
+    C -->|"No"| D["Inspect lab.env, Compose config,<br/>recreate exact artifact"]
+    C -->|"Yes"| E["Inspect logs + health + schema"]
+    E --> F{"Schema 2 present?"}
+    F -->|"No"| G["NO-GO: halt rollout,<br/>check backup & migration plan"]
+    F -->|"Yes"| H{"Volume permissions/DB OK?"}
+    H -->|"No"| I["Fix owner/storage per runbook,<br/>preserve data + backup"]
+    H -->|"Yes"| J["Investigate code/HTTP/resources<br/>and rollback compatibility"]
     D --> K["Verify health + data"]
     G --> K
     I --> K
     J --> K
 ```
 
-Không tự động thực thi migration nhiều lần hay restore B0 sau mỗi lần `up` fail. Restore có thể gây mất các writes mới và thay schema; đó là một **quyết định về dữ liệu**, không phải một lệnh restart thường ngày.
+Never loop migrations blindly or immediately restore B0 whenever `up` fails. Restoring discards newer writes and changes schema state — treat it as a deliberate **data decision**, never a routine restart step.
 
-## 17. Biến bài lab thành release runbook cho môi trường thật
+## 17. Turning This Lab Into a Real Release Runbook
 
-Mẫu lab cố ý nhỏ và chỉ có một API instance. Khi triển khai thật, cần bổ sung các bước kiểm soát:
+Our lab stays intentionally tiny with one API replica. Production rollouts must add these controls:
 
-### 17.1. Trước deployment
+### 17.1. Pre-Deployment
 
-1. **Freeze artifact identity:** Git commit, build job, image repository@digest, platform, test results và scan/provenance/signing policy.
-2. **Freeze config identity:** Compose/Swarm manifests, `-f` files, env sources, secrets versions, port/volume/network/resources diff và owner.
-3. **Review migration:** additive hay breaking, thời điểm expand/contract, background backfill, concurrency/locks, query performance.
-4. **Backup and restore readiness:** Recovery point/retention, checksum, backup age, offsite copy, restore test và data privacy.
-5. **Capacity and availability:** healthcheck, grace period, canary/blue-green capacity, load balancer draining, database failover.
-6. **GO/NO-GO:** approval theo risk, rollback digest/config, monitoring dashboard và đầu mối incident.
+1. **Freeze artifact identity:** Git commit, CI build run, `repository@digest`, platform, test reports, scans/provenance/signatures.
+2. **Freeze config identity:** Compose/Swarm manifests, `-f` overrides, env sources, secret versions, ports/volumes/network/resource diffs, and owner.
+3. **Review migrations:** additive vs breaking, expand/contract timing, background backfills, table locks, and query plans.
+4. **Verify backup & restore readiness:** recovery point, retention, checksums, snapshot age, off-host copy, recent restore test, and data privacy.
+5. **Check capacity & availability:** healthchecks, startup grace, canary/blue-green capacity, LB connection draining, and DB failover headroom.
+6. **GO/NO-GO sign-off:** risk-matched approvals, verified rollback digest/config, dashboards, and incident owner.
 
-### 17.2. Trong deployment
+### 17.2. During Deployment
 
 ```mermaid
 flowchart TD
     ART["Release: image digest + config revision"] --> PRE["Preflight and backups"]
     PRE --> MIG["Expand schema (compatible)"]
-    MIG --> SMOKE1["Verify old app still works"]
-    SMOKE1 --> CAN["Deploy new image to canary / controlled scope"]
+    MIG --> SMOKE1["Confirm old app still passes"]
+    SMOKE1 --> CAN["Deploy new image to canary / scoped tier"]
     CAN --> SMOKE2["Health + business smoke + monitoring"]
-    SMOKE2 --> DEC{"SLO/data invariants PASS?"}
-    DEC -->|"Có"| ROLL["Expand rollout gradually"]
-    DEC -->|"Không"| BACK["Pause; rollback image/config<br/>or data restore only if approved"]
-    ROLL --> POST["Verify actual digest, data and traffic"]
+    SMOKE2 --> DEC{"SLOs and data invariants PASS?"}
+    DEC -->|"Yes"| ROLL["Expand rollout gradually"]
+    DEC -->|"No"| BACK["Pause; roll back image/config<br/>or restore data only if approved"]
+    ROLL --> POST["Verify actual digest, data, and traffic"]
     POST --> AUDIT["Release record; contract schema later"]
 ```
 
-Compose single-host `up` **không tự cung cấp** canary traffic splitting hay zero-downtime rolling update. Trong production cần reverse proxy/blue-green topology hoặc orchestrator hỗ trợ rolling updates với health gates, connection draining và đủ capacity. **Swarm `docker service rollback`** có thể quay về service spec trước đó nhưng vẫn **không đảo DB changes**; Kubernetes có semantics riêng, không áp dụng nguyên xi CLI Compose.
+Single-host Compose `up` **provides neither canary traffic splitting nor zero-downtime rolling updates**. Production relies on reverse proxies, blue/green topologies, or orchestrators supporting rolling updates with health gates, connection draining, and surge headroom. **Swarm `docker service rollback`** reverts service specs yet **still never reverts DB changes**; Kubernetes carries its own semantics rather than duplicating Compose CLI behavior.
 
-### 17.3. Khi rollback
+### 17.3. During Rollback
 
-- Xác minh **previous artifact digest** vẫn còn truy xuất được.
-- Đọc **DB schema/data format hiện tại** và bảng compatibility giữa code cũ/mới.
-- Chọn rollback image/config nếu data vẫn đúng, tránh restore database không cần thiết.
-- Giám sát traffic/errors; kiểm tra sessions, queues, asynchronous jobs và version skew giữa replicas.
-- Không phá schema cũ ngay sau release mới: giữ **rollback window** thực tế.
-- Đặt event marker/audit trong release record để không tự động redeploy lại artifact lỗi.
+- Confirm the **previous artifact digest** remains pullable from registry/mirrors.
+- Verify **live DB schema/data compatibility** against older code.
+- Roll back only image/config whenever data remains intact, skipping unnecessary DB restores.
+- Watch traffic, error rates, user sessions, async queues, and mixed-version skew during drain.
+- Never run contract migrations prematurely — keep a realistic **rollback window**.
+- Annotate incidents/releases so automation doesn't immediately re-deploy the broken revision.
 
-### 17.4. Khi restore dữ liệu
+### 17.4. During Data Restore
 
-- Dừng hoặc cô lập mọi writers: API, workers, scheduled jobs, stream processors, replication writers.
-- Tìm recovery point **trước** sự cố, xác minh checksum/integrity/source identity.
-- Nếu có giao dịch hợp lệ sau snapshot, đánh giá PITR/WAL/binlog/replay hoặc khôi phục chọn lọc trước khi overwrite.
-- Chạy restore trong **môi trường cô lập** nếu cần kiểm tra lại trước khi cutover; không trực tiếp ghi lên production DB khi chưa review.
-- Giữ dữ liệu bị hỏng và logs theo yêu cầu forensic/compliance nếu có.
-- Xác minh schemas, row counts, business invariants, external consistency và restart services theo dependency order.
-- Ghi RPO/RTO **đã đo được**, các transactions phải reconcile và audit approval.
+- Stop or fence every writer: APIs, workers, scheduled jobs, stream consumers, replication feeds.
+- Locate a pre-incident recovery point and verify checksums, integrity, and provenance.
+- Assess PITR/WAL/binlog replay or selective restoration for valid post-snapshot transactions before overwriting.
+- Restore into an **isolated staging environment** first to verify fidelity whenever feasible, rather than overwriting production blindly.
+- Preserve damaged datasets and logs when forensics or compliance apply.
+- Verify schemas, row counts, business invariants, external consistency, and restart dependent services in order.
+- Record **measured RPO/RTO**, transactions requiring reconciliation, and formal sign-off.
 
-### 17.5. Bí mật và quyền quản trị
+### 17.5. Administrative Privileges and Secrets
 
-Trong lab, `ops` có quyền đọc/ghi đồng thời app volume và backup volume. Đó là **quyền cao hơn app runtime**, chỉ phù hợp với công cụ quản trị dùng có chủ đích. Môi trường thật phải:
+In this lab `ops` accesses both the app and backup volumes simultaneously — **broader access than the runtime API**, reserved strictly for controlled admin actions. Production architectures enforce:
 
-| Tài sản | Quyền tối thiểu khuyến nghị |
+| Asset | Recommended least privilege |
 | --- | --- |
-| API runtime | Chỉ dữ liệu cần phục vụ; không mount backup repository |
-| Backup job | Read DB + write backup target, không tùy ý xóa bản cũ |
-| Restore job | Quyền đặc biệt, approval/two-person rule khi cần, audit và target isolation |
-| Registry | CI test read-only; release job mới có quyền push/promote |
-| Docker daemon | Không cấp rootful socket cho untrusted code hoặc PR |
-| Snapshot store | Encryption, retention, immutable copy và quyền truy xuất giới hạn |
-| CI logs | Không in plaintext secrets, DB credentials, customer records |
+| API runtime | Access strictly active app data; zero mount to backup repositories |
+| Backup job | Read DB + append to backup store; deny casually deleting older snapshots |
+| Restore job | Elevated approval (two-person rule when needed), auditing, isolated target verification |
+| Registry | Read-only in CI tests; push/promote strictly on trusted release jobs |
+| Docker daemon | Never hand rootful sockets to untrusted code or pull requests |
+| Snapshot store | Encryption, immutable/WORM retention, tightly scoped access |
+| CI logs | Redact tokens, DB credentials, and customer records |
 
-**Build/test code có thể thực thi tùy ý**; không trao production secrets cho PR chưa được tin cậy. Docker rootless/non-root và read-only rootfs giúp giảm rủi ro, nhưng **không biến Docker container thành sandbox hoàn toàn chống mã độc**.
+**Build/test scripts execute arbitrary code** — never expose production secrets to untrusted PR runs. Rootless containers and read-only rootfs lower risk yet **never turn Docker containers into malware-proof sandboxes**.
 
-## 18. Thu thập bằng chứng, dọn lab và quản lý bản backup
+## 18. Collecting Evidence, Cleaning Up the Lab, and Managing Backups
 
-### 18.1. Phiếu kết quả theo từng điểm
+### 18.1. Milestone Evidence Summary
 
-| Mốc | Evidence tối thiểu cần giữ | Điều phải kết luận |
+| Milestone | Minimum evidence to retain | What it proves |
 | --- | --- | --- |
-| T0 | Image IDs v1/v2, version file, Compose config | Hai artifact khác nhau và đúng target |
-| T1 | Container ID/image ID v1, schema1, alpha | v1 hoạt động trên named data volume |
-| T2 | B0 integrity=ok, schema1/count1 | Có snapshot trước migration |
-| T3 | Schema2, HTTP release vẫn v1 | Migration additive chạy trước code update |
-| T4 | Container/image ID v2, schema2, alpha+beta | Update app không xóa data |
-| T5 | Container/image ID v1, schema **vẫn 2**, alpha+beta | Rollback app không rollback schema |
-| T6 | B1 integrity=ok, schema2/count2 | Có recovery point tốt sau update |
-| T7 | beta+gamma, alpha vắng; B1 vẫn alpha+beta | Sự cố dữ liệu giả lập sau snapshot |
-| T8 | RESTORE_OK, schema2, alpha+beta; gamma vắng | Restore đưa DB về recovery point B1 |
-| Cleanup | Project containers/network dỡ đúng owner; volumes giữ hoặc xóa có chủ đích | Không mất dữ liệu ngoài phạm vi |
+| T0 | Image IDs v1/v2, version file output, Compose config | Two distinct artifacts matching targets |
+| T1 | Container/image ID v1, schema 1, `alpha` | v1 running cleanly against named volume |
+| T2 | B0 `integrity=ok`, schema 1, count 1 | Pre-migration snapshot verified |
+| T3 | Schema 2 while HTTP still reports v1 | Additive migration ran safely ahead of code rollout |
+| T4 | Container/image ID v2, schema 2, `alpha` + `beta` | App upgrade preserved database state |
+| T5 | Container/image ID v1, schema **still 2**, `alpha` + `beta` | App rollback did not undo schema or lose `beta` |
+| T6 | B1 `integrity=ok`, schema 2, count 2 | Clean post-update recovery point |
+| T7 | `beta` + `gamma` (`alpha` missing); B1 holds `alpha` + `beta` | Simulated data loss isolated to after snapshot |
+| T8 | `RESTORE_OK`, schema 2, `alpha` + `beta` (`gamma` gone) | Restore recovered DB back to recovery point B1 |
+| Cleanup | Containers/network removed by owner; volumes kept/deleted intentionally | Zero collateral data loss |
 
-Không lưu full DB dumps/raw secrets vào public report. Với bài lab chỉ có tên alpha/beta/gamma nên có thể lưu output JSON như bằng chứng; với dự án thật phải ẩn danh/redact và tuân thủ data retention.
+Never embed raw DB dumps or credentials in public reports. Here `alpha`/`beta`/`gamma` JSON outputs are safe to keep; real incidents require redaction and data-retention compliance.
 
-### 18.2. Kiểm tra tài nguyên trước khi dọn
+### 18.2. Inventory Before Cleaning Up
 
 ```bash
 docker compose --env-file lab.env -p e2e-dr14 ps -a
 docker volume ls --filter label=com.docker.compose.project=e2e-dr14
 docker image ls e2e-rehearsal
 
-# Xem cấu hình mounts của API trên Docker Engine nếu container còn tồn tại.
+# Inspect active API mounts if container still exists.
 CID="$(docker compose --env-file lab.env -p e2e-dr14 ps -q api)"
 docker inspect --format '{{json .Mounts}}' "$CID"
 ```
 
-Phải ghi nhận **volume nào chứa DB** và **volume nào chứa B0/B1**. Trong lab, volumes có thể là `e2e-dr14_app-data` và `e2e-dr14_backup-data`; tên thực tế được xác nhận bằng Docker CLI, không suy từ tên folder rồi xóa.
+Record explicitly **which volume holds active data** (`e2e-dr14_app-data`) and **which holds snapshots** (`e2e-dr14_backup-data`) via CLI output rather than guessing from directory names.
 
-### 18.3. Dỡ service mà không xóa named volumes
+### 18.3. Tear Down Services Without Deleting Named Volumes
 
 ```bash
-# Chỉ tác động project lab e2e-dr14 đã xác minh owner.
+# Run strictly on your verified e2e-dr14 lab project.
 docker compose --env-file lab.env -p e2e-dr14 down
 
-# Volumes vẫn được giữ theo semantics của down mặc định.
+# Volumes stay intact per default down semantics.
 docker volume ls --filter label=com.docker.compose.project=e2e-dr14
 ```
 
-`docker compose down` mặc định dừng/xóa project containers và networks, **không xóa named volumes**. Đây là lựa chọn phù hợp nếu người học muốn giữ database/backup để kiểm tra lần sau. **Không chạy `down -v`** theo thói quen: nó có thể xóa cả app-data và backup-data.
+`docker compose down` stops and removes project containers and networks while **preserving named volumes**. This keeps DB and backup snapshots inspectable later. **Never run `down -v` out of habit**, as it wipes both `app-data` and `backup-data`.
 
-### 18.4. Chỉ xóa volumes khi muốn hủy toàn bộ dữ liệu lab
+### 18.4. Delete Volumes Only When Ready to Purge All Lab Data
 
-Nếu và **chỉ nếu** người học sở hữu project lab, đã ghi nhận kết quả, B0/B1 không còn cần thiết và Docker Engine không chứa work thật trong hai volumes:
+If and **only if** you own the lab project, saved all evidence, no longer need B0/B1, and confirmed no real work lives inside either volume:
 
 ```text
-# THAO TÁC PHÁ HỦY: chỉ tham khảo sau khi xác minh owner/retention.
+# DESTRUCTIVE ACTION: reference only after confirming ownership and retention.
 docker volume rm e2e-dr14_app-data
 docker volume rm e2e-dr14_backup-data
 
-# Sau đó, nếu hai image chỉ phục vụ bài lab và không có container tham chiếu:
+# Afterward, if neither image is referenced by any container:
 docker image rm e2e-rehearsal:v1 e2e-rehearsal:v2
 ```
 
-**Không tự động hóa việc xóa database + cả backup bằng một câu lệnh chung cho dự án thật.** Trong production, xóa backup phải đi qua retention policy và quyền riêng, không phụ thuộc vào lifecycle ứng dụng.
+**Never combine active DB deletion and backup deletion into one routine command in real projects.** Backup pruning belongs to separate retention policies and permissions independent of app lifecycles.
 
-### 18.5. Tại sao container đã xóa không đồng nghĩa mất database?
+### 18.5. Why Does Deleting a Container Not Mean Losing the Database?
 
-Writable layer được tạo riêng cho mỗi container và biến mất khi container bị remove. Nhưng trong lab, `/data/items.sqlite3` nằm trên named volume, nên khi Compose recreate API container từ v1/v2, dữ liệu vẫn được mount trở lại. `/backup/*.sqlite3` nằm trên **named volume khác**, không nằm trong image, không đi theo `docker image save` và không được `docker commit` đóng gói.
+Writable container layers belong strictly to individual container instances and vanish upon removal. Here `/data/items.sqlite3` lives on a named volume (`app-data`) re-attached whenever Compose recreates v1/v2 containers, while `/backup/*.sqlite3` lives on a **distinct named volume** (`backup-data`), outside images, `docker image save`, and `docker commit`.
 
-Lưu ý hệ quả: nếu bạn **vô ý sử dụng Compose project name khác**, Docker có thể tạo một **volume mới rỗng** cùng key `app-data` dưới project khác; ứng dụng trông như “mất dữ liệu” dù volume cũ có thể vẫn tồn tại. Trước khi restore/xóa, kiểm tra **tên volume thực tế và owner**.
+Crucial catch: **accidentally switching Compose project names** spins up a **blank empty volume** under the new prefix, tricking operators into panicking about "lost data" while the real volume sits untouched under the old project name. Always verify **actual volume names and owners** before touching anything.
 
-## 19. Bài tập thực hành và tình huống tự đánh giá
+## 19. Hands-On Assignments and Self-Evaluation Scenarios
 
-### 19.1. Thực hành trên Docker Engine lab riêng
+### 19.1. Practice Tasks on Your Isolated Lab Engine
 
-1. Tạo bốn file `Dockerfile`, `app.py`, `compose.yaml`, `lab.env`. Trước khi chạy, vẽ nơi đặt code, active DB và backups; giải thích tại sao backup volume không nên được mount cho API runtime.
-2. Build v1/v2 và dùng `docker image inspect` + `docker run --entrypoint cat` để chứng minh hai image có version file khác nhau.
-3. Dùng `docker compose config -q/--images` xác nhận model v1; tạo schema1 và alpha qua one-off ops, sau đó `up --wait`.
-4. Chụp image ID/container ID, đọc `/health`, `/version` và danh sách items. Vì sao một HTTP health response không đủ để chứng minh không mất dữ liệu?
-5. Tạo B0 bằng SQLite Backup API, chạy `check-backup` và ghi recovery point schema1/count1. Giải thích tại sao backup file tồn tại chưa đủ.
-6. Đổi `lab.env` sang v2 **nhưng chưa up**, đối chiếu desired image và container image đang chạy. Tại sao thay config file chưa đổi container?
-7. Chạy additive `migrate-v2`. Giải thích vì sao v1 có thể tiếp tục chạy trên schema2 và vì sao tính này cần được kiểm thử trước production rollout.
-8. Update API sang v2, thêm beta kèm note. Chứng minh alpha vẫn còn và container image ID đúng v2.
-9. Rollback bằng chọn lại image v1 và `compose up`; chứng minh schema còn 2 và beta vẫn tồn tại dù v1 không in note.
-10. Tạo B1 sau rollback. Xác minh B0/B1 có schema/count khác nhau; giải thích vì sao chọn sai recovery point sẽ làm mất dữ liệu.
-11. **Chỉ trên lab sạch:** dùng guard `LAB_DELETE_ALLOWED=YES` xóa alpha, thêm gamma. So sánh DB hiện tại với B1.
-12. Stop API, verify B1, dùng guard `LAB_RESTORE_ALLOWED=YES` restore B1, start API và chứng minh alpha/beta còn, gamma mất.
-13. Ghi thực tế thời điểm bắt đầu và kết thúc restore; phân biệt **thời gian restore** với **RTO tính từ lúc phát hiện sự cố**.
-14. Dùng `docker volume ls/inspect` phân biệt actual data volume và backup volume; giải thích vì sao `docker compose down` không tự xóa hai volumes.
-15. Tạo một bảng risk review cho tình huống vô ý chạy `docker compose down -v`: mất data/backup gì, có thể phục hồi bằng cách nào nếu đã có offsite copy?
-16. Thiết kế một pipeline CI/CD gắn source commit, image digest, config revision, migration/backups và rollback approval vào một release record.
-17. Viết kế hoạch nâng cấp ứng dụng **hai replicas** dùng PostgreSQL: cách ngăn double-write/migration race, canary, compatibility window và rollback.
-18. So sánh backup bằng SQLite `Connection.backup()` với việc copy trực tiếp file database đang hoạt động; giải thích cơ chế snapshot nhất quán.
-19. Trên giấy, lập kế hoạch khôi phục dữ liệu khi bản backup B1 thiếu một giao dịch thanh toán có thật xảy ra sau đó. Nêu vì sao restore toàn DB có thể tạo thêm lỗi nghiệp vụ.
-20. Dọn đúng project lab, phân biệt `down` giữ volume với thao tác xóa volume cụ thể sau khi đã xác nhận ownership.
+1. Create `Dockerfile`, `app.py`, `compose.yaml`, and `lab.env`. Before running anything, diagram where code, active DB, and backups live, explaining why the runtime API never mounts the backup volume.
+2. Build v1 and v2; use `docker image inspect` and `docker run --entrypoint cat` to prove their baked version files differ.
+3. Verify the v1 model with `docker compose config -q` / `--images`; initialize schema 1 and `alpha` with one-off `ops`, then start API via `up --wait`.
+4. Capture container/image IDs, `/health`, `/version`, and `ops list`. Explain why an HTTP 200 healthcheck alone fails to guarantee zero data loss.
+5. Capture B0 via SQLite's Backup API, run `check-backup`, and record schema 1 / count 1. Explain why file existence alone proves nothing.
+6. Switch `lab.env` to v2 **without running `up` yet**, comparing desired images against the running container ID. Explain why editing config files leaves live containers untouched.
+7. Run additive `migrate-v2`. Explain why v1 keeps running cleanly over schema 2 and why real pipelines still verify compatibility before rollout.
+8. Upgrade API to v2 and insert `beta` with a note. Prove `alpha` stayed intact and the container uses v2's image ID.
+9. Roll back by restoring `v1` in `lab.env` and running `compose up`; prove schema stays 2 and `beta` persists even though v1 omits `note`.
+10. Capture post-rollback snapshot B1. Compare B0 vs B1 schema/counts and explain why picking the wrong recovery point loses data.
+11. **Strictly on the clean lab:** use `LAB_DELETE_ALLOWED=YES` to delete `alpha` and insert `gamma`; compare active DB against B1.
+12. Stop API, re-verify B1, restore B1 under `LAB_RESTORE_ALLOWED=YES`, restart API, and prove `alpha`/`beta` returned while `gamma` disappeared.
+13. Record real UTC timestamps for start and end of restore, distinguishing **pure restore duration** from **total RTO starting at incident detection**.
+14. Use `docker volume ls/inspect` to separate active data vs backup volumes and verify why `docker compose down` leaves both intact.
+15. Build a risk table for accidentally running `docker compose down -v`: what vanishes locally, and how do offsite copies rescue recovery?
+16. Design a CI/CD release record binding Git commit, image digest, config revision, migration/backup checks, and rollback sign-off.
+17. Plan upgrading a **two-replica PostgreSQL-backed app**: preventing migration races, canary validation, compatibility windows, and safe rollbacks.
+18. Compare `sqlite3.Connection.backup()` against direct `cp` on an actively written database file, explaining transaction consistency.
+19. Tabletop exercise: plan selective data recovery when B1 lacks a genuine post-backup payment record, explaining why full-DB restore alone causes secondary business errors.
+20. Perform scoped lab cleanup contrasting `down` (volume-preserving) against explicit volume removal after verifying ownership.
 
-### 19.2. Câu hỏi suy luận
+### 19.2. Reasoning Questions
 
-1. Update code/container khác update database schema ở điểm nào?
-2. Khi chạy `docker compose up`, vì sao container ID có thể thay nhưng dữ liệu named volume vẫn giữ?
-3. Vì sao `docker compose restart api` không triển khai image mới nếu `lab.env` đã đổi?
-4. Khi nào việc dùng mutable image tag thay cho registry digest khiến rollback không tái lập được?
-5. Image ID và registry manifest/index digest khác nhau như thế nào?
-6. Vì sao cần backup **trước** schema migration kể cả khi migration chỉ thêm cột?
-7. Migration `ADD COLUMN note NOT NULL DEFAULT ''` tương thích với code v1 đọc `id/name` vì sao?
-8. Nếu migration xóa cột `name`, image v1 có thể rollback thành công không?
-9. Code v1 sau rollback vẫn thấy schema 2, điều đó là lỗi hay là kết quả chủ đích?
-10. Tại sao API health=200 sau khi alpha bị xóa không chứng minh dữ liệu chính xác?
-11. Snapshot B0 và B1 khác nhau ở thời điểm/schema/items ra sao?
-12. `sqlite3.Connection.backup()` giúp tránh rủi ro nào khi nguồn DB đang sử dụng?
-13. Vì sao `PRAGMA integrity_check` PASS chưa chứng minh mọi business records chính xác?
-14. Tại sao restore B1 khiến gamma biến mất dù gamma là một insert hợp lệ?
-15. RPO khác RTO ở mục tiêu đo lường nào?
-16. Nếu cả app-data và backup-data nằm cùng Docker host, có thể tuyên bố chịu được mất host không?
-17. Vì sao phải dừng mọi writers trước restore vào active database?
-18. Trong Compose, `run --rm --no-deps ops` khác `exec api` ở lifecycle và quyền mounts ra sao?
-19. Khi Compose project name đổi, vì sao có thể xuất hiện một volume rỗng khiến app tưởng đã mất DB?
-20. Vì sao không cho runtime API access trực tiếp vào backup volume hoặc production signing credentials?
-21. Nếu rollback code nhanh nhưng DB migration không tương thích ngược, có thể tuyên bố RTO đã đạt chưa?
-22. Việc `docker compose down -v` có thể làm mất những đối tượng nào của bài lab?
-23. Nếu backup B1 thiếu giao dịch xảy ra sau B1, những chiến lược PITR/replay/restore chọn lọc có ưu điểm nào?
-24. Vì sao cần kiểm thử restore định kỳ dù backup jobs luôn trả exit code 0?
+1. How does updating container code differ from updating database schemas?
+2. During `docker compose up`, why does the container ID change while named-volume data persists?
+3. Why won't `docker compose restart api` roll out an updated `APP_IMAGE` in `lab.env`?
+4. When do mutable image tags make rollbacks non-reproducible?
+5. How do local image IDs differ from registry manifest and index digests?
+6. Why back up **before** even a simple additive schema migration?
+7. Why does `ADD COLUMN note NOT NULL DEFAULT ''` stay backward-compatible with v1 reading `id/name`?
+8. If a migration dropped column `name`, could image v1 roll back cleanly?
+9. When v1 sees schema 2 right after rollback, is that a bug or intended behavior?
+10. Why doesn't API `/health` returning 200 after `alpha` was deleted prove data integrity?
+11. How do snapshots B0 and B1 differ in timestamp, schema, and items?
+12. Which corruption risks does `sqlite3.Connection.backup()` prevent on live DBs?
+13. Why doesn't `PRAGMA integrity_check` returning `ok` prove business accuracy?
+14. Why does restoring B1 wipe out `gamma` even though `gamma` was a valid insert?
+15. How do RPO and RTO measure two distinct operational goals?
+16. With both `app-data` and `backup-data` on one Docker host, can you claim survival against host disk failure?
+17. Why must every writer stop before restoring over an active database?
+18. In Compose, how do `run --rm --no-deps ops` and `exec api` differ in lifecycle and mounted volumes?
+19. Why can renaming a Compose project create an empty volume looking like lost data?
+20. Why block runtime APIs from mounting backup volumes or holding production signing keys?
+21. If code rolls back in 5 seconds yet the schema is incompatible, was RTO met?
+22. Which lab artifacts get wiped if someone runs `docker compose down -v`?
+23. When B1 misses valid post-snapshot transactions, what advantages do PITR, replay, and selective recovery offer?
+24. Why drill restores regularly even when backup cron jobs exit 0 every night?
 
-### 19.3. Bài toán quyết định GO/NO-GO
+### 19.3. GO/NO-GO Decision Exercise
 
-**Tình huống:** Một release v3 có image digest mới, migrations đổi tên cột `name`, CI unit tests PASS nhưng chưa chạy integration tests, chưa có backup bên ngoài Docker host, chưa xác định rollback schema. Người vận hành đề xuất triển khai ngay và “nếu lỗi thì đổi tag về v2”.
+**Scenario:** Release `v3` ships a fresh image digest and a migration renaming column `name`. CI unit tests pass, yet no integration tests ran, no off-host backup exists, and schema rollback hasn't been checked. Someone proposes deploying immediately and "just switching the tag back to v2 if it breaks."
 
-Hãy lập biên bản GO/NO-GO và nêu ít nhất năm điều kiện phải bổ sung. Một phương án đúng phải nhận ra:
+Draft a GO/NO-GO review listing at least five missing prerequisites. Sound answers recognize:
 
-- **NO-GO** cho tới khi có test với schema/data thật được mô phỏng.
-- Migration rename/breaking cần compatibility strategy, không giả định image rollback sẽ sửa DB.
-- Cần backup verified **và restore rehearsal** ở failure domain khác.
-- Cần artifact digest, configuration revision và rollback image còn truy xuất được.
-- Cần application smoke/health, monitoring, approval, write-traffic plan và data reconciliation.
+- **NO-GO** until tested against realistic schema and seeded data.
+- Column renames break compatibility unless rolled out via expand–dual-write–switch–contract; image rollbacks won't un-rename columns.
+- Requires verified backups **and restore drills** outside the single host failure domain.
+- Requires verified artifact digests, config revisions, and guaranteed pullability of rollback images.
+- Requires business smoke tests, live monitoring, explicit sign-off, writer-drain plans, and data reconciliation steps.
 
-Không có đáp án đúng kiểu “chỉ cần chờ Docker container healthy”. Khả năng phục hồi là bài toán **artifact + application + data + operational control**.
+Never settle for "wait until the Docker container turns healthy." True resilience spans **artifacts + application + data + operational governance**.
 
-## 20. Tổng kết và tài liệu tham khảo
+## 20. Summary and References
 
-### 20.1. Bảng kết luận
+### 20.1. Takeaways Table
 
-| Nguyên tắc | Bằng chứng trong lab |
+| Principle | Evidence demonstrated in lab |
 | --- | --- |
-| **Update khác migration** | Đổi APP_IMAGE sang v2 là một hành động; `migrate-v2` là hành động khác |
-| **Container khác volume** | Container ID đổi khi recreate, database vẫn tồn tại ở app-data |
-| **Rollback code không rollback DB** | v1 chạy lại trong khi schema vẫn 2, alpha/beta còn |
-| **Backup phải verify** | B0/B1 trả `integrity=ok` và đúng schema/row count |
-| **Restore khác rollback** | Sau thao tác xóa, B1 khôi phục alpha nhưng loại gamma |
-| **Recovery point có giới hạn** | Writes sau B1 không có trong snapshot, trừ khi có replay/PITR |
-| **Health không đủ** | API vẫn healthy khi item alpha đã bị xóa nhầm |
-| **RPO/RTO phải đo** | Ghi mốc sự cố, snapshot và thời gian service phục hồi thực tế |
-| **Backup cùng host chưa đủ DR** | app-data/backup-data cùng Docker Engine là một failure domain |
-| **GO/NO-GO cần đa tầng** | Image identity, config, schema, backup/restore, health, approval |
-| **Cleanup phải bảo vệ data** | `docker compose down` giữ named volumes; tránh `down -v` |
+| **Updates differ from migrations** | Changing `APP_IMAGE` to v2 and running `migrate-v2` are separate controlled steps |
+| **Containers differ from volumes** | Container IDs swap on recreate while DB state persists in `app-data` |
+| **Code rollback doesn't roll back DBs** | v1 resumes serving while schema stays 2 with both `alpha` and `beta` intact |
+| **Backups must be verified** | B0/B1 verified `integrity=ok` plus matching schemas and row counts |
+| **Restore differs from rollback** | After accidental deletion, restoring B1 recovers `alpha` while discarding `gamma` |
+| **Recovery points carry RPO bounds** | Post-B1 writes vanish on restore absent PITR/replay logs |
+| **Health alone misleads** | API kept reporting healthy even after `alpha` was deleted |
+| **Measure real RPO/RTO** | Record actual incident, snapshot, restore, and full verification timestamps |
+| **Same-host backups aren't full DR** | `app-data` and `backup-data` on one Engine share one failure domain |
+| **Multi-layer GO/NO-GO gates** | Require image digest, config, schema, verified backups, health, and sign-off |
+| **Cleanup protects persistence** | `docker compose down` preserves named volumes; avoid habitual `down -v` |
 
-**Kết luận:** Một diễn tập triển khai Docker đáng tin cậy phải **xác minh đúng artifact trước khi thay**, **mở rộng schema tương thích trước rollout**, **có backup được kiểm chứng**, **đo tình trạng ứng dụng sau update/rollback**, và **thật sự phục hồi dữ liệu từ recovery point trong môi trường cô lập**. Nếu chỉ đổi image thành công nhưng chưa thử khôi phục database, hệ thống vẫn chưa có bằng chứng phục hồi end-to-end.
+**Conclusion:** Reliable Docker operations mean **verifying artifact identities before deploying**, **applying backward-compatible schema changes ahead of code rollouts**, **taking verified backups**, **observing health and data across updates and rollbacks**, and **actually executing restores in isolation**. Swapping container images cleanly without drilling database recovery still leaves end-to-end resilience unproven.
 
-### 20.2. Tài liệu tham khảo chính thức
+### 20.2. Official References
 
-- [Docker Docs — Compose up](https://docs.docker.com/reference/cli/docker/compose/up/): cập nhật/recreate services, giữ mounted volumes, `--no-build`, `--pull`, `--wait`.
+- [Docker Docs — Compose up](https://docs.docker.com/reference/cli/docker/compose/up/): updating/recreating services, preserving volumes, `--no-build`, `--pull`, `--wait`.
 - [Docker Docs — Compose run](https://docs.docker.com/reference/cli/docker/compose/run/): one-off containers, `--rm`, `-T`, `--no-deps`, `-e`, `--pull`.
-- [Docker Docs — Compose profiles](https://docs.docker.com/compose/how-tos/profiles/): profiled ops/tools services, explicit target qua `run`.
-- [Docker Docs — Compose config](https://docs.docker.com/reference/cli/docker/compose/config/): render/validate Compose model, image names và biến nội suy.
-- [Docker Docs — Compose down](https://docs.docker.com/reference/cli/docker/compose/down/): sự khác nhau giữa dỡ containers/networks và xóa named volumes với `-v`.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): vòng đời named volume, copy-up khi volume mới được mount vào directory có dữ liệu, quyền lưu trữ.
+- [Docker Docs — Compose profiles](https://docs.docker.com/compose/how-tos/profiles/): profiled ops/tools services targeted via `run`.
+- [Docker Docs — Compose config](https://docs.docker.com/reference/cli/docker/compose/config/): rendering and validating Compose models, image refs, and interpolation.
+- [Docker Docs — Compose down](https://docs.docker.com/reference/cli/docker/compose/down/): stopping containers/networks vs deleting named volumes with `-v`.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): named volume lifecycles, initial copy-up semantics, and storage permissions.
 - [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `ARG`, `COPY`, `RUN`, `USER`, `EXPOSE`, `CMD`.
-- [Docker Docs — Image digests](https://docs.docker.com/reference/cli/docker/image/pull/): tag mutable và pin image bằng registry digest.
-- [Docker Docs — Docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): kiểm chứng image ID, mounts và trạng thái container đang chạy.
-- [Docker Docs — Docker Compose startup order](https://docs.docker.com/compose/how-tos/startup-order/): healthchecks, `service_healthy` và dependencies.
-- [Docker Docs — Build provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/): truy xuất nguồn build và danh tính artifact.
-- [Docker Docs — Swarm services and rolling update](https://docs.docker.com/engine/swarm/services/): orchestration, service update, failure handling và rollback giới hạn ở service spec.
-- [Python Docs — sqlite3 Connection.backup](https://docs.python.org/3/library/sqlite3.html#sqlite3.Connection.backup): cơ chế SQLite online backup sang connection đích.
-- [SQLite — Online Backup API](https://www.sqlite.org/backup.html): snapshot consistency và cách dùng API khi database nguồn đang hoạt động.
-- [SQLite — PRAGMA integrity_check](https://www.sqlite.org/pragma.html#pragma_integrity_check): xác minh cấu trúc database sau backup/restore.
-- [SQLite — ALTER TABLE](https://www.sqlite.org/lang_altertable.html): thêm cột, migration tương thích và giới hạn của các thao tác thay schema.
+- [Docker Docs — Image digests](https://docs.docker.com/reference/cli/docker/image/pull/): mutable tags vs digest pinning.
+- [Docker Docs — Docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): verifying live image IDs, mounts, and container state.
+- [Docker Docs — Docker Compose startup order](https://docs.docker.com/compose/how-tos/startup-order/): healthchecks, `service_healthy`, and startup dependencies.
+- [Docker Docs — Build provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/): build origin tracking and artifact identity.
+- [Docker Docs — Swarm services and rolling update](https://docs.docker.com/engine/swarm/services/): service orchestration, update failure handling, and spec-scoped rollbacks.
+- [Python Docs — sqlite3 Connection.backup](https://docs.python.org/3/library/sqlite3.html#sqlite3.Connection.backup): SQLite online backup API mechanics.
+- [SQLite — Online Backup API](https://www.sqlite.org/backup.html): snapshot consistency while source databases are active.
+- [SQLite — PRAGMA integrity_check](https://www.sqlite.org/pragma.html#pragma_integrity_check): verifying database structural integrity after backups and restores.
+- [SQLite — ALTER TABLE](https://www.sqlite.org/lang_altertable.html): additive columns, compatible migrations, and schema change limits.

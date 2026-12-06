@@ -1,25 +1,25 @@
-# Phân quyền cho tìm kiếm, batch, job và tệp đính kèm
+# Authorization for Search, Batch, Jobs, and Attachments
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goals
 
-Trong module **INTEGRATION_API_REST**, một endpoint có URI, phương thức, status và xác thực hợp lệ vẫn có thể rò dữ liệu khi việc phân quyền chỉ được thực hiện ở controller. Các API **tìm kiếm, thao tác hàng loạt, tác vụ nền và tệp đính kèm** cần kiểm quyền trên **từng resource và từng bước xử lý**, không chỉ kiểm token có tồn tại.
+In the **INTEGRATION_API_REST** module, an endpoint with valid URIs, HTTP methods, status codes, and authentication can still leak data if authorization is performed only in the controller. APIs for **search, bulk operations, background jobs, and file attachments** must enforce permissions on **every resource and every processing step**, not merely check that a token exists.
 
-Xét dịch vụ quản lý tài liệu SaaS đa tenant:
+Consider a multi-tenant SaaS document management service:
 
-- **GET /api/v1/documents**: tìm kiếm theo tên, trạng thái, chủ sở hữu.
-- **POST /api/v1/documents:archive-batch**: lưu trữ nhiều tài liệu.
-- **POST /api/v1/export-jobs**: tạo job xuất CSV bất đồng bộ.
-- **GET /api/v1/export-jobs/{id}**: xem tiến độ/kết quả.
-- **POST /api/v1/documents/{id}/attachments**: đính kèm tệp.
-- **GET /api/v1/documents/{id}/attachments/{attachmentId}/content**: tải nội dung tệp.
+- **GET /api/v1/documents**: search by name, status, and owner.
+- **POST /api/v1/documents:archive-batch**: archive multiple documents.
+- **POST /api/v1/export-jobs**: create an asynchronous CSV export job.
+- **GET /api/v1/export-jobs/{id}**: view progress/results.
+- **POST /api/v1/documents/{id}/attachments**: attach a file.
+- **GET /api/v1/documents/{id}/attachments/{attachmentId}/content**: download file contents.
 
-Mỗi tài liệu có **tenantId, ownerId, ACL, classification, status, revision**. Một người có thể xem tài liệu A nhưng không được xem B, lưu trữ A nhưng không có quyền với B; quyền của họ cũng có thể bị thu hồi sau khi job được đưa vào queue.
+Each document has **tenantId, ownerId, ACL, classification, status, revision**. A user may be able to view document A but not B, archive A but lack permission on B; their permissions may also be revoked after a job has been queued.
 
-**Mục tiêu:** thiết kế authorization theo **object, action, field và tenant**; xử lý search/count/facet an toàn; batch atomic/partial; job identity và revocation; upload/download, presigned URLs; ví dụ HTTP/Java/Spring, OpenAPI, security tests và bài tập.
+**Goals:** design authorization by **object, action, field, and tenant**; handle search/count/facets safely; atomic/partial batches; job identity and revocation; uploads/downloads, presigned URLs; HTTP/Java/Spring examples, OpenAPI, security tests, and exercises.
 
-**Quy tắc:** quyền gọi endpoint **không** đồng nghĩa quyền trên mọi ID trong query, request body, queue payload hoặc object storage. Worker có service account mạnh cũng không tự được phép bỏ qua quyền của người đã yêu cầu export.
+**Rule:** permission to invoke an endpoint **does not** grant permission over every ID in queries, request bodies, queue payloads, or object storage. Even a worker with a powerful service account is not allowed to bypass the permissions of the user who requested the export.
 
-## 2. Threat model và ma trận quyền
+## 2. Threat Model and Permission Matrix
 
 ~~~mermaid
 flowchart LR
@@ -34,32 +34,32 @@ flowchart LR
     W --> O
 ~~~
 
-| Bề mặt | Lỗ hổng thường gặp | Quy tắc |
+| Surface | Common vulnerability | Rule |
 | --- | --- | --- |
-| Search | Chỉ lọc tenant sau LIMIT hoặc trong controller | Scope **trong** DB/index query trước pagination |
-| Count/facets | Tổng đếm trên dữ liệu không được xem | Aggregate trên tập dữ liệu đã authorize |
-| Batch | Kiểm quyền của một ID rồi UPDATE mọi ID | Mỗi target phải được authorize và ghi có điều kiện |
-| Async job | Worker dùng quyền service toàn cục | Chỉ dùng scope đã ủy nhiệm, kiểm lại khi thực thi |
-| Job status/result | Đoán jobId của người khác | Kiểm tenant, owner và quyền xem kết quả |
-| Attachment | Đoán storage key/URL, bypass parent ACL | Parent + attachment ACL, private storage, scan |
-| Cache | Tenant A/B nhận chung kết quả | No-store/private hoặc key bao quyền/tenant |
+| Search | Filtering tenant only after LIMIT or in controller | Scope **inside** DB/index query before pagination |
+| Count/facets | Aggregating over unviewable records | Aggregate only over the authorized dataset |
+| Batch | Checking one ID then running UPDATE on all IDs | Authorize each target and perform conditional writes |
+| Async job | Worker uses global service privileges | Use only delegated scope, re-check at execution time |
+| Job status/result | Guessing another user's jobId | Verify tenant, owner, and permission to view results |
+| Attachment | Guessing storage key/URL, bypassing parent ACL | Parent + attachment ACL, private storage, malware scan |
+| Cache | Tenants A/B receive shared responses | No-store/private or keys including permissions/tenant |
 
-Một mô hình permission minh họa:
+An illustrative permission model:
 
-| Operation | Scope đầu vào | Điều kiện object |
+| Operation | Input scope | Object conditions |
 | --- | --- | --- |
-| Search tài liệu | **documents:read** | Tenant + owner/ACL/visibility |
-| Archive item | **documents:archive** | ACL archive + revision + trạng thái |
-| Tạo export | **exports:create** | Field/filter/row scope được phép |
-| Xem/hủy job | **exports:read/cancel** | Tenant + owner hoặc quyền quản trị cụ thể |
-| Upload | **attachments:write** | Được sửa đúng parent document |
-| Download | **attachments:read** | Được đọc parent và attachment đã sẵn sàng |
+| Search documents | **documents:read** | Tenant + owner/ACL/visibility |
+| Archive item | **documents:archive** | Archive ACL + revision + state |
+| Create export | **exports:create** | Permitted fields/filters/row scope |
+| View/cancel job | **exports:read/cancel** | Tenant + owner or specific admin privilege |
+| Upload | **attachments:write** | Allowed to modify the target parent document |
+| Download | **attachments:read** | Allowed to read parent and attachment is ready |
 
-**Deny-by-default**: nếu thiếu quyền, không tự cho phép chỉ vì người dùng có role **ADMIN** trong một tenant khác. Đừng tin tenantId/ownerId, isAdmin hay ACL do client tự gửi.
+**Deny-by-default**: if permission is missing, do not allow access merely because the user has an **ADMIN** role in another tenant. Never trust client-supplied tenantId/ownerId, isAdmin, or ACLs.
 
-## 3. Authentication context và enforcement ở service
+## 3. Authentication Context and Service Enforcement
 
-Tạo một ngữ cảnh đã xác minh từ Spring Security:
+Build a verified context from Spring Security:
 
 ~~~java
 public record Caller(
@@ -70,7 +70,7 @@ public record Caller(
 }
 
 public interface CallerResolver {
-    // Identity + active tenant + membership được server xác minh.
+    // Identity + active tenant + membership verified by server.
     Caller require(Authentication principal);
 }
 
@@ -81,7 +81,7 @@ public interface DocumentPolicy {
 }
 ~~~
 
-Ở controller, **@PreAuthorize** hoặc SecurityFilterChain chặn thao tác thiếu scope:
+In the controller, **@PreAuthorize** or SecurityFilterChain blocks requests lacking scope:
 
 ~~~java
 @PreAuthorize("hasAuthority('SCOPE_documents:read')")
@@ -96,11 +96,11 @@ public DocumentPage search(
 }
 ~~~
 
-**Method security phải được bật** và mapping authority phải khớp cấu hình JWT thực tế. Check scope ở controller **không** kiểm được owner/ACL trên từng document; service/query vẫn phải làm điều đó. Spring method-security/transaction proxy có thể bị bypass bởi **self-invocation**; kiểm tra kiến trúc và test thực.
+**Method security must be enabled** and authority mappings must match the real JWT configuration. Scope checks on the controller **do not** verify per-document owner/ACL; services/queries must still do so. Spring method-security/transaction proxies can be bypassed by **self-invocation**; verify architecture and run real tests.
 
-Nếu header **X-Tenant-Id** được dùng để chọn active tenant, server phải kiểm membership ở tenant đó. Worker hoặc microservice gọi thay người dùng cần **service identity** và **delegated user context** đã xác minh, không tin X-User-Id hoặc tenant tùy ý trong request.
+If **X-Tenant-Id** header is used to select the active tenant, the server must verify membership in that tenant. Workers or microservices acting on behalf of a user need a **service identity** and verified **delegated user context**, never trusting arbitrary X-User-Id or tenant headers in requests.
 
-## 4. Search: điều kiện quyền phải ở trong SQL/index query
+## 4. Search: Permission Predicates Must Live in SQL/Index Queries
 
 ~~~http
 GET /api/v1/documents?status=DRAFT&q=budget&limit=25 HTTP/1.1
@@ -108,16 +108,16 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Một lỗi cú pháp nguy hiểm:
+A dangerous syntax mistake:
 
 ~~~sql
--- SAI: OR vượt khỏi tenant/owner vì AND ưu tiên cao hơn OR.
+-- WRONG: OR escapes tenant/owner because AND has higher precedence than OR.
 WHERE tenant_id = :tenant
   AND owner_id = :viewer
    OR title ILIKE :pattern
 ~~~
 
-Cách an toàn: predicate an ninh **AND** với filters của client:
+Safe approach: security predicate **ANDed** with client filters:
 
 ~~~sql
 SELECT d.id, d.title, d.status, d.created_at
@@ -141,18 +141,18 @@ ORDER BY d.created_at DESC, d.id DESC
 LIMIT :boundedLimit;
 ~~~
 
-Cú pháp **@@** minh họa PostgreSQL full-text search; implementation phải parse/bind tsquery đúng loại, dùng parameterized SQL và index. **Không nối raw WHERE/ORDER BY từ client.**
+The **@@** syntax illustrates PostgreSQL full-text search; implementations must parse/bind tsquery appropriately, use parameterized SQL, and index properly. **Never concatenate raw WHERE/ORDER BY clauses from clients.**
 
-**Bất biến bảo mật search:**
+**Search security invariants:**
 
-1. Tenant/owner/ACL do server áp đặt, **không cho client xóa hoặc OR vượt qua**.
-2. Quyền áp trước **LIMIT/OFFSET/keyset cursor**, không filter kết quả sau phân trang.
-3. Chỉ cho filter, sort, aggregation trên **field có quyền**; không cho query password/secret/field nhạy cảm.
-4. Bounded page size (ví dụ default 25, max 100), stable sort và cursor buộc với query, tenant và policy context.
-5. Response projection cũng phải đúng quyền field: quyền xem title chưa chắc cho phép xem body.
-6. Nếu dùng Elasticsearch hay cache index, authorization phải được push down vào chính truy vấn ở tầng đó; search index không tự an toàn vì DB gốc có ACL.
+1. Tenant/owner/ACL are enforced by the server, **never removable or OR-bypassable by clients**.
+2. Permissions apply before **LIMIT/OFFSET/keyset cursors**, never filtering results after pagination.
+3. Permit filtering, sorting, and aggregation only on **authorized fields**; disallow querying passwords/secrets/sensitive fields.
+4. Bounded page size (e.g., default 25, max 100), stable sort, and cursors bound to query, tenant, and policy context.
+5. Response projections must also respect field permissions: permission to view a title does not automatically grant viewing the body.
+6. If using Elasticsearch or a cache index, authorization must be pushed down into the query at that layer; a search index does not inherit safety automatically just because the primary DB has ACLs.
 
-### 4.1. Spring service và repository scoped
+### 4.1. Scoped Spring Service and Repository
 
 ~~~java
 public record DocumentSummary(UUID id, String title, String status) {}
@@ -176,16 +176,16 @@ public class DocumentSearchService {
         List<DocumentSummary> items = repository.findVisible(
             caller.tenantId(), caller.userId(),
             status, query, bounded);
-        // Cursor là null trong bản minh họa; production phải tạo
-        // nextCursor có ràng buộc scope/filter khi còn trang tiếp theo.
+        // Cursor is null in the illustration; production must generate
+        // nextCursor bound to scope/filter when more pages exist.
         return new DocumentPage(items, null);
     }
 }
 ~~~
 
-**findVisible** phải thực hiện predicate tenant + ACL như SQL trên; đây là abstraction cần định nghĩa, không phải Spring Data method tự hiểu ACL. Nếu dùng **Specification**, bắt buộc **securityScope.and(clientFilters)**. Join ACL có thể tạo duplicate, ảnh hưởng paging/count; cần EXISTS/distinct và test.
+**findVisible** must execute the tenant + ACL predicate like the SQL above; it is an application abstraction to implement, not a Spring Data derived method that understands ACLs on its own. When using **Specification**, enforce **securityScope.and(clientFilters)**. Joining ACL tables can create duplicates that skew paging/counts; use EXISTS/distinct and test carefully.
 
-### 4.2. Count, facet, suggest cũng có thể tiết lộ dữ liệu
+### 4.2. Counts, Facets, and Suggestions Can Also Leak Data
 
 ~~~http
 GET /api/v1/documents?ownerId=victim&includeTotal=true
@@ -193,11 +193,11 @@ GET /api/v1/documents/facets?groupBy=classification
 GET /api/v1/documents/suggest?q=confidential
 ~~~
 
-Nếu count, facets hoặc autocomplete chạy trên toàn bảng trước khi kiểm ACL, caller có thể suy ra tài liệu bí mật tồn tại dù không nhận JSON item nào. Chỉ tính thống kê trên tập được phép xem; cân nhắc **không công bố exact total**, dùng hasNext/nextCursor thay vì rò số lượng. Cache query theo q đơn lẻ cũng nguy hiểm: dùng **private, no-store** cho dữ liệu nhạy cảm hoặc key theo tenant, caller/permission version, filter, projection.
+If counts, facets, or autocomplete run across the entire table before checking ACLs, callers can infer that confidential documents exist even without receiving JSON items. Compute statistics only over the authorized dataset; consider **omitting exact totals** and using hasNext/nextCursor instead of leaking counts. Caching queries solely by `q` is also dangerous: use **private, no-store** for sensitive data or key caches by tenant, caller/permission version, filters, and projection.
 
-PostgreSQL **RLS** là defense-in-depth, không thay app policy. Với connection pool phải set/reset tenant context theo transaction, tránh context của request trước rò sang request sau. Không để DB role bypass RLS ngoài chủ đích.
+PostgreSQL **RLS** provides defense-in-depth, not a replacement for app policies. With connection pools, set/reset tenant context per transaction so context from a previous request never leaks to the next. Ensure DB roles do not bypass RLS unintentionally.
 
-## 5. Batch: phân quyền từng item và chọn rõ atomicity
+## 5. Batch: Per-Item Authorization and Clear Atomicity Choice
 
 ~~~http
 POST /api/v1/documents:archive-batch HTTP/1.1
@@ -213,15 +213,15 @@ Idempotency-Key: archive-2026-001
 }
 ~~~
 
-**Không** kiểm quyền trên phần tử đầu rồi archive tất cả. Với mỗi item, phải kiểm **tenant, archive permission, document ACL, state, revision**. Không nhận tenantId hoặc cờ force từ body trừ khi API có operation riêng và policy chặt.
+**Do not** check permissions on only the first element and archive all items. For each item, verify **tenant, archive permission, document ACL, state, and revision**. Never accept tenantId or a force flag from the body unless the API defines a dedicated operation with strict policy.
 
-| Chế độ | Semantics | HTTP response |
+| Mode | Semantics | HTTP response |
 | --- | --- | --- |
-| **Atomic** | Tất cả thành công hoặc rollback, transaction phù hợp | 2xx khi tất cả commit; lỗi cho toàn request khi không đạt |
-| **Partial** | Mỗi item là transaction/operation độc lập | **200** với kết quả từng item hoặc **207** nếu hợp đồng chọn WebDAV semantics |
-| **Async batch** | Đưa work vào queue, xử lý sau | **202 Accepted** + Location job status |
+| **Atomic** | All succeed or all roll back, appropriate transaction | 2xx when all commit; error for whole request on failure |
+| **Partial** | Each item is an independent transaction/operation | **200** with per-item results or **207** if contract adopts WebDAV semantics |
+| **Async batch** | Enqueue work for background processing | **202 Accepted** + job status Location |
 
-**207 Multi-Status** xuất phát từ WebDAV; không bắt buộc cho mọi REST batch và không nên dùng nếu SDK không xử lý. Một response **200** có results per item rõ ràng thường dễ tích hợp.
+**207 Multi-Status** originates from WebDAV; it is not mandatory for every REST batch and should be avoided if SDKs do not handle it. A **200** response with explicit per-item results is often easier to integrate.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -236,11 +236,11 @@ Cache-Control: no-store
 }
 ~~~
 
-**404** cho item bị ẩn/không thấy trong tenant theo privacy policy; 403 có thể dùng khi được biết item tồn tại nhưng thiếu quyền archive. Không trả tên, owner, tenant hoặc dữ liệu nhạy cảm trong lỗi item không được phép.
+Use **404** for items hidden/not visible in the tenant per privacy policy; 403 may be used when the item is known to exist but lacks archive permission. Never return titles, owners, tenants, or sensitive data in errors for unauthorized items.
 
-Giới hạn **maxItems** (ví dụ 50), body bytes, rate/quota; xử lý duplicate ID nhất quán (reject/dedup), tránh batch 100 nghìn ID làm cạn DB. **If-Match** một tag ở header không tự biểu diễn revision của từng document; dùng revision per item hoặc contract preconditions rõ ràng.
+Enforce **maxItems** (e.g., 50), body byte limits, rate/quotas; handle duplicate IDs consistently (reject/dedup), preventing 100k-ID batches from exhausting DB resources. A single header **If-Match** tag cannot express per-document revisions; use per-item revisions or explicit precondition contracts.
 
-## 6. Java/Spring: update từng hàng có điều kiện an toàn
+## 6. Java/Spring: Safe Conditional Per-Row Updates
 
 ~~~java
 public record ArchiveItem(UUID id, long revision) {}
@@ -252,7 +252,7 @@ public record ArchiveBatchRequest(
 public record ItemResult(UUID id, int status, String code) {}
 ~~~
 
-Controller xác minh scope và chuyển Caller từ authentication:
+Controller verifies scope and passes Caller derived from authentication:
 
 ~~~java
 @PreAuthorize("hasAuthority('SCOPE_documents:archive')")
@@ -267,7 +267,7 @@ public ResponseEntity<List<ItemResult>> archive(
 }
 ~~~
 
-Với partial success, service cho mỗi item nên là **bean riêng** có transaction riêng; đừng dùng một transaction ngoài bao toàn batch rồi kỳ vọng lỗi một item không rollback cả batch.
+For partial success, the per-item service should be a **separate bean** with its own transaction; do not wrap the whole batch in one outer transaction and expect a single item failure not to roll back everything.
 
 ~~~java
 @Service
@@ -306,21 +306,21 @@ public class ArchiveOneService {
 }
 ~~~
 
-**Đây là mẫu policy yêu cầu ACL can_archive**; nếu owner/admin cũng có quyền, phải mã hóa đúng rule đó trong predicate và kiểm scope archive ở service. Đưa ACL vào **UPDATE** giúp hạn chế race khi quyền/state đổi, nhưng isolation và thời điểm revoke vẫn cần thiết kế nhất quán.
+**This is an illustrative policy requiring the can_archive ACL**; if owners/admins also have permission, encode that exact rule in the predicate and check archive scope in the service. Putting the ACL in **UPDATE** reduces races when permissions/state change, though isolation and revocation timing still require consistent design.
 
-**affectedRows=0** không chứng minh 404 hay 412: có thể thiếu quyền, bị xóa, đổi revision hoặc bị LOCKED. Chỉ phân loại sau lookup có scope an toàn; 404 che tài nguyên người khác, 409 cho state, 412 cho stale revision nếu caller được phép biết resource. Không query toàn DB để trả metadata của tenant khác.
+**affectedRows=0** does not prove 404 vs. 412: it could be missing permission, deleted document, changed revision, or LOCKED status. Only classify after a safe scoped lookup; 404 hides others' resources, 409 signals state, 412 signals stale revision if the caller is allowed to know the resource exists. Never query across the DB just to return another tenant's metadata.
 
-**@Transactional(REQUIRES_NEW)** có tác dụng khi gọi qua Spring proxy từ bean khác. Service điều phối catch lỗi domain đã biết để trả ItemResult; lỗi DB down/timeout không được nuốt thành 404. Atomic batch dùng một transaction và rollback toàn bộ; partial batch phải audit từng kết quả.
+**@Transactional(REQUIRES_NEW)** takes effect when invoked through a Spring proxy from another bean. The coordinator service catches known domain exceptions to return ItemResult; DB outage/timeout errors must not be swallowed into 404. Atomic batches use a single transaction and roll back completely; partial batches must audit every outcome.
 
-## 7. Idempotency và audit cho batch
+## 7. Idempotency and Auditing for Batches
 
-Khi POST timeout sau commit, client không biết kết quả. **Idempotency-Key** cần được server lưu theo **tenant, actor/permission scope, operation, request fingerprint, TTL**; key cũ với payload mới phải được xử lý như conflict, không chạy silently. Replay kết quả cần kiểm quyền xem lại để không tiết lộ item sau khi caller mất quyền.
+When a POST times out after commit, the client does not know the outcome. **Idempotency-Key** must be stored server-side keyed by **tenant, actor/permission scope, operation, request fingerprint, and TTL**; reusing an old key with a new payload must be treated as a conflict rather than silently executed. Replaying stored results must re-check viewing permissions so unauthorized items are not revealed after access revocation.
 
-Audit nên ghi **actor, tenant, target ID, action, outcome, request/job ID**; không log token, nguyên payload chứa bí mật hoặc response của tài nguyên bị cấm. Duplicate item, partial commit và retry phải có quy tắc rõ để event audit nhất quán.
+Audits should record **actor, tenant, target ID, action, outcome, and request/job ID**; never log tokens, raw payloads containing secrets, or responses for forbidden resources. Duplicate items, partial commits, and retries need explicit rules so audit events stay consistent.
 
-## 8. Async job: quyền lúc submit không tự tồn tại mãi
+## 8. Async Jobs: Submission-Time Permissions Do Not Last Forever
 
-Với export lớn, tạo job thay vì trả CSV ngay:
+For large exports, create a job instead of returning CSV immediately:
 
 ~~~http
 POST /api/v1/export-jobs HTTP/1.1
@@ -341,20 +341,20 @@ Content-Type: application/json
 {"id":"33333333-3333-4333-8333-333333333333","state":"QUEUED"}
 ~~~
 
-**202 chỉ xác nhận nhận xử lý**, không xác nhận kết quả cuối hoặc mọi tài liệu vẫn được phép xuất. Submit phải kiểm **exports:create**, các field/filter được phép, quota row/bytes và concurrency. Server gắn **tenantId, submittedBy, normalizedFilters, field allowlist, policyVersion, idempotency fingerprint, expiry** vào job record.
+**202 only acknowledges acceptance for processing**, not final completion or that every document remains exportable. Submission must check **exports:create**, allowed fields/filters, row/byte quotas, and concurrency. The server attaches **tenantId, submittedBy, normalizedFilters, field allowlist, policyVersion, idempotency fingerprint, and expiry** to the job record.
 
-**Không lưu bearer token trong queue** để worker dùng lại sau nhiều giờ. Quyền có thể bị revoke trong lúc job chờ: với dữ liệu nhạy cảm, nên **re-evaluate authorization khi worker đọc object, và khi người dùng tải kết quả**; nếu sản phẩm cố định quyền ở thời điểm submit, phải có mô hình delegation có phạm vi và thời hạn rõ, được audit và được chấp thuận về rủi ro.
+**Do not store bearer tokens in queues** for workers to reuse hours later. Permissions can be revoked while a job waits: for sensitive data, **re-evaluate authorization when the worker reads objects and when the user downloads the result**; if the product freezes permissions at submission time, establish a scoped, time-bounded delegation model that is audited and risk-accepted.
 
-## 9. Worker: service account không phải quyền nghiệp vụ của caller
+## 9. Workers: A Service Account Is Not the Caller's Business Permission
 
-Worker có quyền kỹ thuật đọc DB hoặc object storage **không đồng nghĩa** được phép xuất mọi tài liệu. Không dùng:
+A worker's technical privilege to read the DB or object storage **does not mean** it is authorized to export every document. Never use:
 
 ~~~java
-// KHÔNG AN TOÀN: đọc toàn tenant, bỏ qua ACL người tạo job.
+// UNSAFE: reads entire tenant, ignoring the job creator's ACL.
 var rows = documents.findByTenantId(job.tenantId());
 ~~~
 
-Một job an toàn cần trình tự:
+A safe job follows this sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -380,12 +380,12 @@ sequenceDiagram
 
 **Worker checklist:**
 
-1. Claim job với lease/attempt ID để tránh hai worker cùng chạy và ghi kết quả trùng; có retry/dedup theo trạng thái.
-2. Dùng **service identity** cho hạ tầng nhưng giữ **submittedBy, trustedTenant, normalizedFilters, field allowlist** của job.
-3. Kiểm lại tenant membership, **exports:create**, field permission và **ACL trên từng document** theo chính sách thực thi. Không dùng full bearer token cũ lưu trong queue.
-4. Giới hạn rows/bytes/thời gian, chống CSV formula injection nếu mở bằng spreadsheet; stream theo page thay vì tải toàn bộ vào RAM.
-5. Ghi output vào private storage; chỉ đánh dấu COMPLETE **sau khi output tồn tại và đã verify**.
-6. Khi cancel/fail/revoke, dọn file tạm và không công bố partial output. Audit actor gốc và worker identity.
+1. Claim jobs with a lease/attempt ID to prevent two workers from running simultaneously and writing duplicate outputs; implement state-aware retry/dedup.
+2. Use a **service identity** for infrastructure while preserving the job's **submittedBy, trustedTenant, normalizedFilters, and field allowlist**.
+3. Re-verify tenant membership, **exports:create**, field permissions, and **per-document ACLs** per execution policy. Never reuse old full bearer tokens stored in the queue.
+4. Cap rows/bytes/duration, prevent CSV formula injection if opened in spreadsheets; stream in pages rather than loading everything into RAM.
+5. Write outputs to private storage; mark COMPLETE **only after output exists and is verified**.
+6. On cancel/fail/revoke, clean up temporary files and never publish partial output. Audit both the original actor and worker identity.
 
 Java skeleton:
 
@@ -399,7 +399,7 @@ public interface ExportAuthorization {
 }
 
 public interface ExportDocumentRepository {
-    // Truy vấn phải buộc tenant + ACL của requester.
+    // Query must enforce tenant + requester's ACL.
     Stream<DocumentExportRow> streamVisible(ExportScope scope);
 }
 
@@ -423,9 +423,9 @@ public class ExportWorkerService {
 }
 ~~~
 
-Đây là **abstraction**, cần triển khai leasing, quota, transaction boundaries và error handling. **Không giữ DB transaction mở xuyên quá trình upload file dài hàng giờ**: đọc theo page/chunk, kiểm quyền/revocation định kỳ và commit progress. Quyền có thể bị thu hồi giữa hai chunk; nếu cần fail-closed, hủy job và xóa output tạm. Chọn snapshot delegation chỉ khi có **phạm vi và TTL rõ ràng**, đã chấp nhận rủi ro.
+These are **abstractions** requiring leasing, quotas, transaction boundaries, and error handling. **Never hold a DB transaction open across an hour-long file upload**: read in pages/chunks, check permissions/revocation periodically, and commit progress. Access can be revoked between chunks; when fail-closed is required, abort the job and delete temporary output. Choose snapshot delegation only with **explicit scope and TTL** and accepted risk.
 
-## 10. Job status, cancellation và result đều phải kiểm quyền
+## 10. Job Status, Cancellation, and Results Must All Enforce Permissions
 
 ~~~http
 GET /api/v1/export-jobs/33333333-3333-4333-8333-333333333333 HTTP/1.1
@@ -444,11 +444,11 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Job là **resource có owner, tenant và quyền riêng**. Người ở tenant khác không được đọc state, filter, output rows hay error; dùng **404** để che tồn tại theo privacy policy. **GET /result** phải kiểm **owner/tenant và quyền hiện tại đối với dữ liệu xuất**, không coi kết quả COMPLETE là public. Output cần TTL/retention và dọn orphan.
+A job is a **resource with its own owner, tenant, and permissions**. Users in other tenants must not read its state, filters, output rows, or errors; return **404** to hide existence per privacy policy. **GET /result** must verify **owner/tenant and current permissions over the exported data**, never treating COMPLETE results as public. Outputs need TTL/retention and orphan cleanup.
 
-Nếu hỗ trợ **POST /api/v1/export-jobs/{id}:cancel**, chỉ owner hoặc quyền **exports:cancel** được yêu cầu; worker cần cooperative cancellation. Job COMPLETE có thể trả **409** nếu không còn hủy được. Dùng 202 cho yêu cầu hủy bất đồng bộ; phân biệt với DELETE xóa job metadata. Polling cần quota/Retry-After, lỗi FAILED không rò stack trace, internal bucket key hoặc tenant khác.
+If supporting **POST /api/v1/export-jobs/{id}:cancel**, allow only the owner or **exports:cancel** permission; workers need cooperative cancellation. A COMPLETE job may return **409** if no longer cancellable. Use 202 for asynchronous cancellation requests, distinct from DELETE removing job metadata. Polling needs quotas/Retry-After, and FAILED errors must never leak stack traces, internal bucket keys, or other tenants.
 
-## 11. Attachments: parent ACL, metadata và an toàn nội dung
+## 11. Attachments: Parent ACL, Metadata, and Content Safety
 
 ~~~http
 POST /api/v1/documents/11111111-1111-4111-8111-111111111111/attachments HTTP/1.1
@@ -463,16 +463,16 @@ Content-Type: application/pdf
 --...--
 ~~~
 
-**Upload** phải kiểm quyền sửa đúng **parent document** và permission attachments:write. Không suy từ việc user được GET document rằng họ được đính kèm hoặc thay file. Trước khi công bố file:
+**Upload** must verify permission to modify the exact **parent document** and the attachments:write permission. Do not assume that being able to GET a document permits attaching or replacing files. Before publishing a file:
 
-- Bounded size, total request bytes, file count, quota/rate; kiểm **magic bytes**/content type thực, không tin filename/extension/MIME do client khai.
-- Sinh **attachmentId và private object key** tại server, không dùng tên file làm path.
-- Lưu metadata trusted **tenantId, documentId, uploader, size, digest, scanState, createdAt**; không tin ownerId từ body.
-- Upload vào **private quarantine**, scan malware, kiểm loại tệp và decompression bomb, rồi mới chuyển **AVAILABLE**.
-- Giới hạn object storage permissions, mã hóa, TTL/retention và cleanup khi upload fail hoặc tài liệu bị xóa.
-- Nếu scan bất đồng bộ, **202 Accepted** hoặc resource **201 Created** với trạng thái PENDING_SCAN theo contract; không cho download trước AVAILABLE.
+- Cap size, total request bytes, file count, quotas/rates; check **magic bytes**/actual content type, never trusting client-supplied filename/extension/MIME.
+- Generate **attachmentId and private object key** server-side; never use filenames as storage paths.
+- Store trusted metadata **tenantId, documentId, uploader, size, digest, scanState, createdAt**; never trust ownerId from the body.
+- Upload to **private quarantine**, scan for malware, check file type and decompression bombs, and only then transition to **AVAILABLE**.
+- Restrict object storage permissions, encrypt at rest, enforce TTL/retention, and clean up when uploads fail or documents are deleted.
+- If scanning is asynchronous, return **202 Accepted** or **201 Created** with PENDING_SCAN state per contract; disallow downloads before AVAILABLE.
 
-**Download** phải xác minh đồng thời **attachment thuộc parent ID**, parent thuộc trusted tenant, caller có quyền đọc parent **và attachment**, scan state đã AVAILABLE, file không bị revoked/deleted.
+**Download** must simultaneously verify that **the attachment belongs to the parent ID**, the parent belongs to the trusted tenant, the caller has permission to read both parent **and attachment**, scan state is AVAILABLE, and the file has not been revoked/deleted.
 
 ~~~sql
 SELECT a.id, a.object_key, a.content_type, a.length_bytes
@@ -496,22 +496,22 @@ WHERE d.id = :documentId
   );
 ~~~
 
-Nếu attachment có classification/ACL riêng, phải **thêm predicate** tương ứng; SQL trên chỉ minh họa parent read policy. Không lấy object_key bằng attachmentId toàn cục rồi trả file. Key nội bộ không được serialize vào response.
+If an attachment has its own classification/ACL, **add the corresponding predicate**; the SQL above illustrates only the parent read policy. Never look up `object_key` globally by `attachmentId` and serve the file. Internal keys must never be serialized into responses.
 
-## 12. Presigned URL: capability tạm thời phải được cấp sau ACL
+## 12. Presigned URLs: Temporary Capabilities Issued Only After ACL Checks
 
-Với tệp lớn, sau khi kiểm quyền ở REST API, server có thể trả **presigned URL** do private storage ký. **Ai sở hữu URL còn hạn có thể dùng URL** trong phạm vi method/object đã ký, vì vậy URL gần như một bearer capability.
+For large files, after verifying permissions in the REST API, the server may return a **presigned URL** signed by private storage. **Anyone holding a valid, unexpired URL can use it** within the signed method/object scope, making the URL effectively a bearer capability.
 
-- Ký đúng **object key, HTTP method GET/PUT, TTL ngắn**, checksum/size/content-type nếu provider hỗ trợ.
-- Không trả raw bucket key, không nhúng URL vào analytics, log, email không bảo vệ hoặc Referer.
-- Storage phải **private**, không bật public-read/list; CORS bucket không thay ACL.
-- Khi quyền bị revoke, URL đã ký **có thể tiếp tục hợp lệ đến hết TTL**. Nếu cần revoke tức thời, dùng proxy kiểm quyền mỗi lần GET, hoặc giải pháp key/revocation tương thích storage.
-- Signed URL cho upload không có nghĩa file được publish: cần **finalize**, verify object, scan và kiểm metadata/tenant trước khi đổi AVAILABLE.
-- CDN/cache phải tuân chính sách riêng; không để file private được cache theo object key bỏ qua quyền.
+- Sign the exact **object key, HTTP method GET/PUT, and short TTL**, plus checksum/size/content-type when supported by the provider.
+- Never return raw bucket keys or embed URLs in analytics, logs, unprotected emails, or Referer headers.
+- Storage must remain **private**, with public-read/list disabled; bucket CORS does not replace ACLs.
+- When access is revoked, already-signed URLs **may remain valid until TTL expires**. If immediate revocation is needed, proxy downloads through an endpoint checking permissions on every GET, or use a storage-compatible key/revocation mechanism.
+- Signed upload URLs do not make files published: require a **finalize** step that verifies the object, scans it, and validates metadata/tenant before marking AVAILABLE.
+- CDNs/caches must follow privacy policies; never cache private files by object key bypassing authorization.
 
-Cấp URL bằng API **GET /documents/{id}/attachments/{attachmentId}/download-link** chỉ sau khi kiểm parent + attachment ACL. Với file cực kỳ nhạy cảm, có thể không cấp signed URL mà stream qua application để tăng kiểm soát audit/revocation.
+Issue URLs via **GET /documents/{id}/attachments/{attachmentId}/download-link** only after verifying parent + attachment ACLs. For highly sensitive files, skip signed URLs and stream through the application to enforce stricter audit/revocation controls.
 
-## 13. Spring MVC upload/download: ví dụ ranh giới an toàn
+## 13. Spring MVC Upload/Download: Safe Boundary Example
 
 ~~~java
 @PostMapping(
@@ -533,7 +533,7 @@ public ResponseEntity<AttachmentInfo> upload(
 }
 ~~~
 
-**stageAndScan** cần size cap, quarantine, AV pipeline và timeout; việc parse multipart/temp file có thể xảy ra trước controller, nên cũng đặt **multipart size limits và quotas tại proxy/framework**.
+**stageAndScan** needs size caps, quarantine, an AV pipeline, and timeouts; multipart parsing/temp files can run before the controller, so also configure **multipart size limits and quotas at the proxy/framework**.
 
 ~~~java
 @GetMapping("/api/v1/documents/{id}/attachments/{fileId}/content")
@@ -559,39 +559,39 @@ public ResponseEntity<StreamingResponseBody> download(
 }
 ~~~
 
-Các class là **interfaces/DTO ứng dụng**, phải inject và triển khai. File name cố định giúp tránh header injection; production có thể tạo filename đã sanitize và encoding chuẩn. **StreamingResponseBody chạy sau controller**: cần async executor, timeout, quản lý hủy/close và chính sách revoke mid-stream. Khi response đã commit, lỗi object storage không thể đổi thành JSON 403/500; phải abort stream và log an toàn.
+These classes are **application interfaces/DTOs** that must be injected and implemented. A fixed filename prevents header injection; production can emit a sanitized, properly encoded filename. **StreamingResponseBody runs after the controller returns**: configure an async executor, timeouts, cancellation/close handling, and mid-stream revocation policy. Once the response is committed, object storage errors cannot be turned into JSON 403/500 responses; abort the stream and log safely.
 
-## 14. Cache, audit, quota và race
+## 14. Cache, Audit, Quotas, and Races
 
-| Lớp | Chính sách |
+| Layer | Policy |
 | --- | --- |
-| **Cache HTTP/CDN** | private/no-store cho search/job/file riêng; không cache response chỉ theo query hoặc signed key |
-| **Audit** | Actor, trusted tenant, resourceId, operation, outcome, requestId/jobId; không log token/URL ký |
-| **Quotas** | Search page, batch size, exports/tenant, rows/bytes, upload size/count, polling |
-| **DB writes** | Tenant + ACL + revision predicate, transaction boundaries |
-| **Cleanup** | Expired jobs, cancelled exports, scan fail, orphan files |
-| **Privacy** | Không rò qua 404/403 khác nhau tùy tiện, count, facet hoặc error details |
+| **HTTP/CDN cache** | private/no-store for private search/jobs/files; never cache responses solely by query or signed key |
+| **Audit** | Actor, trusted tenant, resourceId, operation, outcome, requestId/jobId; never log tokens/signed URLs |
+| **Quotas** | Search page size, batch size, exports/tenant, rows/bytes, upload size/count, polling |
+| **DB writes** | Tenant + ACL + revision predicates, transaction boundaries |
+| **Cleanup** | Expired jobs, cancelled exports, failed scans, orphan files |
+| **Privacy** | Do not leak via arbitrary 404/403 differences, counts, facets, or error details |
 
-Authorization có thể đổi từ **T1 sang T2**. Với mutation ngắn, kết hợp kiểm quyền và UPDATE trong transaction; với job/stream dài, định nghĩa checkpoint/revoke và policy publish rõ. Không dùng một service account hay một câu check ở đầu request để coi toàn bộ workflow luôn hợp lệ.
+Authorization can change from **T1 to T2**. For short mutations, combine permission checks and UPDATE inside a transaction; for long jobs/streams, define checkpoints/revocation and explicit publication rules. Never rely on a service account or a single check at the start of a request to treat an entire workflow as permanently authorized.
 
-## 15. HTTP status và Problem Details
+## 15. HTTP Status Codes and Problem Details
 
-| Tình huống | Mã HTTP |
+| Scenario | HTTP status |
 | --- | --- |
-| Search thành công, không có dữ liệu được xem | **200** với items rỗng |
-| Batch partial hoàn tất | **200** và kết quả từng item; 207 chỉ theo hợp đồng WebDAV |
-| Job hoặc scan tệp mới được tiếp nhận | **202** + Location, chưa phải xử lý thành công |
-| Tạo metadata file đồng bộ | **201** khi phù hợp contract |
-| Download hợp lệ | **200**, hoặc 206 nếu hỗ trợ Range |
-| Token thiếu/sai | **401** + challenge |
-| Thiếu quyền, hoặc resource không được công bố | **403/404** theo privacy policy nhất quán |
-| Payload không hợp lệ | **400**, đôi khi 422 theo contract |
-| Document bị khóa hoặc hủy job đã COMPLETE | **409** |
-| If-Match/revision lỗi thời | **412** |
-| File quá lớn, media type sai, vượt quota | **413/415/429** |
-| DB hoặc object storage lỗi | **5xx** phù hợp |
+| Search succeeded, no visible items | **200** with empty items array |
+| Partial batch completed | **200** with per-item results; 207 only under WebDAV contract |
+| New job or file scan accepted | **202** + Location, not yet processed |
+| Synchronous file metadata created | **201** when contract fits |
+| Valid download | **200**, or 206 if Range supported |
+| Missing/invalid token | **401** + challenge |
+| Missing permission, or resource undisclosed | **403/404** per consistent privacy policy |
+| Invalid payload | **400**, sometimes 422 per contract |
+| Document locked or cancelling COMPLETE job | **409** |
+| Stale If-Match/revision | **412** |
+| File too large, wrong media type, quota exceeded | **413/415/429** |
+| DB or object storage error | Appropriate **5xx** |
 
-Ví dụ **RFC 9457**:
+**RFC 9457** example:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -603,11 +603,11 @@ Cache-Control: no-store
  "code":"ARCHIVE_DENIED"}
 ~~~
 
-Không đưa tên tài liệu, tenant của người khác, signed URL, object key, token hoặc stack trace vào response. Lỗi từ gateway/Spring Security filter có thể phát sinh trước controller, nên phải thống nhất error policy ở nhiều tầng.
+Never include document titles, other tenants, signed URLs, object keys, tokens, or stack traces in responses. Errors from gateways/Spring Security filters can occur before controllers, so unify error policies across layers.
 
-## 16. Hợp đồng OpenAPI 3.1
+## 16. OpenAPI 3.1 Contract
 
-OpenAPI giúp client hiểu request/status nhưng **không tự triển khai ACL**:
+OpenAPI helps clients understand requests/statuses but **does not enforce ACLs**:
 
 ~~~yaml
 openapi: 3.1.0
@@ -625,7 +625,7 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
       responses:
         '200':
-          description: Chỉ documents caller được phép xem
+          description: Only documents the caller is allowed to view
           content:
             application/json:
               schema:
@@ -633,7 +633,7 @@ paths:
                 properties:
                   items: { type: array, items: { type: object } }
                   nextCursor: { type: [string, 'null'] }
-        '403': { description: Không có quyền search }
+        '403': { description: Missing search permission }
   /api/v1/documents:archive-batch:
     post:
       operationId: archiveBatch
@@ -659,20 +659,20 @@ paths:
                       revision: { type: integer, minimum: 0 }
       responses:
         '200':
-          description: Kết quả an toàn cho từng item
-        '403': { description: Không có quyền batch archive }
+          description: Safe per-item results
+        '403': { description: Missing batch archive permission }
   /api/v1/export-jobs:
     post:
       operationId: submitExportJob
       security: [{ bearerAuth: [] }]
       responses:
         '202':
-          description: Nhận job và trả Location
+          description: Job accepted and Location returned
           headers:
             Location:
               schema: { type: string }
-        '403': { description: Không có quyền export }
-        '429': { description: Vượt quota }
+        '403': { description: Missing export permission }
+        '429': { description: Quota exceeded }
   /api/v1/export-jobs/{jobId}:
     get:
       operationId: getExportJob
@@ -683,8 +683,8 @@ paths:
           required: true
           schema: { type: string, format: uuid }
       responses:
-        '200': { description: Job status theo owner và tenant }
-        '404': { description: Không có job được phép xem }
+        '200': { description: Job status scoped by owner and tenant }
+        '404': { description: No visible job found }
   /api/v1/documents/{id}/attachments/{attachmentId}/content:
     get:
       operationId: downloadAttachment
@@ -700,46 +700,46 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Binary chỉ sau parent + attachment ACL
+          description: Binary returned only after parent + attachment ACL
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
-        '403': { description: Không có quyền tải }
-        '404': { description: Tệp không được công bố }
+        '403': { description: Missing download permission }
+        '404': { description: File not disclosed }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer }
 ~~~
 
-Đây là **bản rút gọn**; production bổ sung requestBody export, upload endpoint, error schemas, status examples, scopes và content negotiation. **additionalProperties: false không tự khiến Jackson từ chối field lạ** khi ObjectMapper cấu hình ignore; phải test runtime thực tế.
+This is a **condensed version**; production adds export requestBody, upload endpoint, error schemas, status examples, scopes, and content negotiation. **`additionalProperties: false` does not make Jackson reject unknown fields** when `ObjectMapper` is configured to ignore them; test runtime behavior.
 
-## 17. Ma trận kiểm thử bảo mật
+## 17. Security Testing Matrix
 
-Dùng ít nhất **hai tenant**, owners/ACL khác nhau, Spring Security và DB test thực. Đối với job/file cần worker fixture và private object storage test.
+Use at least **two tenants**, distinct owners/ACLs, Spring Security, and real DB tests. For jobs/files, include worker fixtures and private object storage tests.
 
-| Nhóm | Thử nghiệm | Kỳ vọng |
+| Group | Test case | Expected |
 | --- | --- | --- |
-| Search | Không có token/scope | 401/403 |
-| Search | Tenant A tìm từ khóa của B | Không rò item, count, facet |
-| Search | Query OR, cursor và sort không allowlist | Không bypass scope |
-| Search | Được đọc title nhưng không body | Projection đúng |
-| Batch | ID đầu được phép, ID sau thuộc tenant B | Không archive item B |
-| Batch | Duplicate, >50 item, unknown fields | Reject/dedup theo contract |
-| Batch | ACL thu hồi hoặc revision thay đổi giữa check/ghi | Không ghi trái quyền |
-| Batch | Atomic lỗi một item | Không partial commit |
-| Batch | Partial lỗi một item | Item khác vẫn commit đúng |
-| Batch | Retry với cùng Idempotency-Key | Không mutation/audit trùng |
-| Job | Export yêu cầu field cấm | Không xuất field |
-| Job | Caller mất tenant membership lúc job đang chạy | Job fail/cancel theo policy |
-| Job | Đổi jobId/đọc result/cancel của user khác | 403/404, không rò |
-| File | Upload vào document khác tenant | Không công bố file |
-| File | Fake MIME, quá size, malware | Quarantine/reject |
-| File | AttachmentId của parent khác | Không tải được bytes |
-| File | Signed URL hết hạn hoặc caller bị revoke | Đúng TTL/chính sách revoke |
-| Chung | CDN/cache user A và B | Không trộn response |
-| Chung | Lỗi storage/DB | Không lộ signed URL, token, stack trace |
+| Search | Missing token/scope | 401/403 |
+| Search | Tenant A searches keyword from B | No item, count, or facet leak |
+| Search | OR query, cursor, and non-allowlisted sort | Cannot bypass scope |
+| Search | Allowed to read title but not body | Proper projection |
+| Batch | First ID allowed, next ID belongs to tenant B | Item B is not archived |
+| Batch | Duplicates, >50 items, unknown fields | Rejected/deduped per contract |
+| Batch | ACL revoked or revision changed between check/write | No unauthorized write |
+| Batch | Atomic fails on one item | No partial commit |
+| Batch | Partial fails on one item | Other items still commit properly |
+| Batch | Retry with same Idempotency-Key | No duplicate mutation/audit |
+| Job | Export requests forbidden field | Field is not exported |
+| Job | Caller loses tenant membership while job runs | Job fails/cancels per policy |
+| Job | Swap jobId / read result / cancel another user's job | 403/404, no leak |
+| File | Upload to another tenant's document | File not published |
+| File | Spoofed MIME, oversized, malware | Quarantined/rejected |
+| File | AttachmentId of another parent | Bytes cannot be downloaded |
+| File | Presigned URL expired or caller revoked | Matches TTL/revocation policy |
+| General | CDN/cache across users A and B | Responses never mixed |
+| General | Storage/DB error | Never leaks signed URL, token, or stack trace |
 
-Ví dụ kiểm tra search qua MockMvc:
+Example MockMvc search test:
 
 ~~~java
 @Test
@@ -753,27 +753,27 @@ void searchNeverReturnsOtherTenantDocument() throws Exception {
 }
 ~~~
 
-Cần Hamcrest imports, fixture và DB/authorization thật; **mock service trả list an toàn chưa chứng minh SQL đúng**. Test batch phải assert DB, test job chạy worker và kiểm output, test race dùng barrier/transaction thay vì sleep.
+Requires Hamcrest imports, fixtures, and real DB/authorization; **a mocked service returning a safe list does not prove SQL correctness**. Batch tests must assert DB state, job tests must run workers and verify output, and race tests should use barriers/transactions instead of sleeps.
 
-## 18. Bài thực hành: Workspace Documents
+## 18. Practice Lab: Workspace Documents
 
-**Bối cảnh:** một SaaS có tài liệu đa tenant, ACL theo hành động, revision, attachments và export CSV. Người dùng chỉ được export document hiện còn quyền đọc.
+**Context:** a multi-tenant SaaS manages documents with per-action ACLs, revisions, attachments, and CSV exports. Users may only export documents they currently have read permission for.
 
-**Bài tập (100 điểm):** **Search (25)**: tenant/ACL trước pagination và count, limit 100. **Batch (25)**: tối đa 50 IDs, atomic hoặc partial rõ, mỗi ID dùng SQL tenant+ACL+revision, idempotency. **Job (25)**: 202/Location, requester scope, worker recheck quyền, owner ACL với status/result/cancel. **Attachment & test (25)**: upload quarantine + scan/quota, download parent+attachment ACL, 12 tests về BOLA, revoke, race, URL ký và cache.
+**Assignment (100 points):** **Search (25)**: tenant/ACL before pagination and count, limit 100. **Batch (25)**: max 50 IDs, clear atomic or partial semantics, per-ID SQL tenant+ACL+revision, idempotency. **Job (25)**: 202/Location, requester scope, worker permission re-check, owner ACL on status/result/cancel. **Attachment & tests (25)**: private quarantine upload + scan/quotas, download with parent+attachment ACL, 12 tests covering BOLA, revocation, races, signed URLs, and caching.
 
-**Hướng giải:** scope ở controller **và SQL**, batch mutation có authorization predicate, worker không dùng service account để xuất ngoài quyền requester, file private chỉ AVAILABLE sau scan. Test hai tenant, quyền bị thu hồi trong khi job chạy, kiểm DB/object storage **ngoài HTTP status**.
+**Solution guide:** scope in both controller **and SQL**, batch mutations include authorization predicates, workers never use service accounts to export beyond requester permissions, private files become AVAILABLE only after scanning. Test two tenants, permissions revoked while a job runs, and verify DB/object storage **in addition to HTTP status**.
 
-## 19. Checklist và tài liệu chuẩn
+## 19. Checklist and Reference Standards
 
-- [ ] Tenant/principal từ token và membership được xác minh.
-- [ ] Search/count/facet scope đúng trước LIMIT/aggregate.
-- [ ] Batch từng ID có quyền action/object, CAS, atomicity/idempotency.
-- [ ] Job có owner/tenant, worker reauthorization và TTL.
-- [ ] Attachment upload private/scan, download kiểm parent và file.
-- [ ] Signed URL có scope/TTL và policy thu hồi minh bạch.
-- [ ] Cache, audit, quota và lỗi không rò tenant khác.
-- [ ] Có tests multi-tenant, race, worker, file, signed URL.
+- [ ] Tenant/principal from token and membership are verified.
+- [ ] Search/count/facets scope properly before LIMIT/aggregates.
+- [ ] Batch per-ID enforces action/object permissions, CAS, atomicity/idempotency.
+- [ ] Jobs enforce owner/tenant, worker reauthorization, and TTL.
+- [ ] Attachment uploads are private/scanned; downloads check parent and file.
+- [ ] Signed URLs have scope/TTL and transparent revocation policies.
+- [ ] Cache, audit, quotas, and errors never leak other tenants.
+- [ ] Tests cover multi-tenant, races, workers, files, and signed URLs.
 
-**Ghi nhớ:** authorization phải được thực thi **tại lúc chọn, thay đổi, xuất và tải dữ liệu**, xét **tenant + object + action + field + thời điểm**; annotation ở controller chỉ là một lớp.
+**Remember:** authorization must be enforced **at the moment data is selected, modified, exported, and downloaded**, evaluating **tenant + object + action + field + time**; controller annotations are only one layer.
 
-**Nguồn:** OWASP API Security Top 10 (BOLA, BOPLA, resource consumption); OWASP Authorization/File Upload Cheat Sheets; RFC 9110, RFC 9457; OpenAPI 3.1; Spring Security MVC/Data/Transactions; tài liệu private storage/presigned URL của provider.
+**Sources:** OWASP API Security Top 10 (BOLA, BOPLA, resource consumption); OWASP Authorization/File Upload Cheat Sheets; RFC 9110, RFC 9457; OpenAPI 3.1; Spring Security MVC/Data/Transactions; provider private storage/presigned URL documentation.

@@ -1,83 +1,83 @@
-# Mô hình đa luồng và giới hạn an toàn của KafkaConsumer
+# Multi-Threading Models and Thread-Safety Boundaries of KafkaConsumer
 
-## Mục tiêu
+## Objectives
 
-`KafkaConsumer` của Kafka Java client không được thiết kế để nhiều thread cùng gọi API trên một instance. Nếu nhiều thread đồng thời gọi `poll()`, `commitSync()`, `seek()` hoặc thay đổi subscription, consumer có thể rơi vào trạng thái không xác định và ứng dụng dễ gặp lỗi khó tái hiện. Muốn tăng khả năng xử lý song song, cần chọn mô hình sở hữu consumer rõ ràng và phối hợp offset, partition cùng vòng đời thread.
+`KafkaConsumer` in the Kafka Java client is not designed for multiple threads to call APIs concurrently on a single instance. If multiple threads simultaneously call `poll()`, `commitSync()`, `seek()`, or modify subscriptions, the consumer can enter an undefined state and the application becomes prone to hard-to-reproduce bugs. To scale parallel processing, you must choose a clear consumer ownership model and coordinate offsets, partitions, and thread lifecycles.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích giới hạn thread-safety của `KafkaConsumer` và ngoại lệ `wakeup()`.
-- So sánh mô hình một consumer cho mỗi thread với mô hình một poll thread và worker pool.
-- Thiết kế backpressure bằng bounded queue, `pause()` và `resume()`.
-- Bảo đảm chỉ commit offset của các record đã xử lý xong theo thứ tự an toàn của từng partition.
-- Xử lý rebalance khi worker còn tác vụ đang chạy.
-- Cấu hình `max.poll.records`, `max.poll.interval.ms` và số consumer phù hợp.
-- Hiểu cách Spring Kafka quản lý concurrency và consumer thread.
+- Explain the thread-safety limits of `KafkaConsumer` and the `wakeup()` exception.
+- Compare the consumer-per-thread model with the single-poll-thread plus worker-pool model.
+- Design backpressure using bounded queues, `pause()`, and `resume()`.
+- Ensure offsets are committed only for completed records in safe per-partition order.
+- Handle rebalances while workers still have running tasks.
+- Configure `max.poll.records`, `max.poll.interval.ms`, and consumer counts appropriately.
+- Understand how Spring Kafka manages concurrency and consumer threads.
 
-## 1. Vì sao KafkaConsumer không thread-safe?
+## 1. Why Is `KafkaConsumer` Not Thread-Safe?
 
-Một `KafkaConsumer` instance quản lý nhiều trạng thái liên quan chặt chẽ: subscription, partition assignment, vị trí đọc của từng partition, heartbeat/group membership, network client, fetch buffer và trạng thái commit. Các API như `poll()`, `subscribe()`, `seek()` hay `commitSync()` cùng đọc và thay đổi những trạng thái này.
+A `KafkaConsumer` instance manages tightly coupled internal state: subscriptions, partition assignments, per-partition reading positions, heartbeat/group membership, network client, fetch buffers, and commit state. APIs such as `poll()`, `subscribe()`, `seek()`, and `commitSync()` concurrently read and mutate this state.
 
-KafkaConsumer vì vậy được thiết kế theo mô hình một thread sở hữu. Trong suốt thời gian hoạt động, chỉ thread sở hữu consumer mới được gọi các API thông thường trên instance đó. Tài liệu Kafka nêu một ngoại lệ quan trọng: `wakeup()` có thể được gọi từ thread khác để đánh thức một consumer đang chờ trong `poll()`.
+`KafkaConsumer` is therefore designed around a single-owner-thread model. Throughout its lifetime, only the consumer-owning thread may call standard APIs on that instance. Kafka documentation notes one important exception: `wakeup()` can be called from another thread to wake up a consumer waiting inside `poll()`.
 
-Các API cần được gọi từ thread sở hữu gồm:
+APIs that must be called from the owning thread include:
 
-- `poll()` và `subscribe()`.
-- `assign()`, `unsubscribe()` và `assignment()`.
-- `commitSync()`, `commitAsync()` và các thao tác đọc committed offset.
-- `seek()`, `position()`, `pause()` và `resume()`.
-- `close()` và các thao tác quản lý vòng đời consumer.
+- `poll()` and `subscribe()`.
+- `assign()`, `unsubscribe()`, and `assignment()`.
+- `commitSync()`, `commitAsync()`, and committed-offset lookup operations.
+- `seek()`, `position()`, `pause()`, and `resume()`.
+- `close()` and consumer lifecycle management calls.
 
-Không nên chia sẻ một `KafkaConsumer` cho nhiều thread rồi dùng `synchronized` quanh từng lời gọi như cách sửa mặc định. Việc khóa có thể tuần tự hóa các lời gọi nhưng vẫn làm kiến trúc khó kiểm soát, dễ deadlock và không giải quyết việc thread nào chịu trách nhiệm poll, rebalance hoặc commit.
+Do not share one `KafkaConsumer` across multiple threads and wrap calls in `synchronized` as a default workaround. Locking serializes calls yet still makes architecture hard to reason about, risks deadlocks, and fails to clarify which thread owns polling, rebalancing, or committing.
 
 ```mermaid
 flowchart TD
-    A[KafkaConsumer instance] --> B[Subscription và assignment]
-    A --> C[Position và offset]
+    A[KafkaConsumer instance] --> B[Subscription and assignment]
+    A --> C[Position and offset]
     A --> D[Network / fetch state]
     A --> E[Group membership]
     T[Single owner thread] -->|poll / commit / seek / pause / resume| A
-    X[Shutdown thread] -->|wakeup() - thread-safe exception| A
+    X[Shutdown thread] -->|"wakeup() - thread-safe exception"| A
 ```
 
-### 1.1. Ngoại lệ `wakeup()`
+### 1.1. The `wakeup()` Exception
 
-`wakeup()` được thiết kế để thread khác yêu cầu consumer thoát khỏi một thao tác đang chờ, thường là `poll()`. Khi được đánh thức, lời gọi đang chờ sẽ ném `WakeupException`. Thread sở hữu consumer bắt exception và quyết định dừng vòng lặp hay tiếp tục chạy.
+`wakeup()` is designed so another thread can request the consumer to exit a blocking operation, usually `poll()`. When awakened, the waiting call throws `WakeupException`. The consumer-owning thread catches the exception and decides whether to stop the loop or continue running.
 
-`wakeup()` không phải cách gửi lệnh tùy ý để thread khác thực hiện `commit`, `seek` hoặc `close`. Nó chỉ đánh thức consumer. Sau khi poll thread tỉnh dậy, chính poll thread mới thực hiện các thao tác còn lại.
+`wakeup()` is not a way for another thread to arbitrarily issue `commit`, `seek`, or `close`. It only wakes up the consumer. After the poll thread wakes, the poll thread itself performs the remaining operations.
 
-### 1.2. Vì sao gọi đồng thời dễ gây lỗi?
+### 1.2. Why Does Concurrent Calling Easily Cause Errors?
 
-Ví dụ một thread đang `poll()` và cập nhật vị trí đọc, trong khi thread khác gọi `seek()` để tua partition hoặc `commitSync()` để xác nhận offset. Hai thao tác có thể quan sát trạng thái ở những thời điểm khác nhau. Khi rebalance diễn ra, assignment cũng có thể thay đổi trong lúc thread khác đang thao tác trên trạng thái cũ.
+For instance, one thread calls `poll()` and updates reading positions while another thread calls `seek()` to rewind a partition or `commitSync()` to confirm offsets. Both operations may observe state at inconsistent moments. During a rebalance, assignments can also shift while another thread is operating on stale state.
 
-Hậu quả thường gặp:
+Common consequences:
 
-- Exception liên quan đến consumer đang được sử dụng bởi thread khác.
-- Commit offset không đúng với record thực sự đã xử lý.
-- Mất thứ tự xử lý trong một partition.
-- Tác vụ của partition cũ tiếp tục chạy sau khi partition đã được giao cho consumer khác.
-- Shutdown treo vì một thread chờ thread khác đang giữ trạng thái consumer.
+- Exceptions stating the consumer is already in use by another thread.
+- Committing offsets that do not match actually processed records.
+- Losing processing order within a partition.
+- Old-partition tasks continuing to run after the partition was assigned to another consumer.
+- Hung shutdowns due to one thread waiting on another thread holding consumer state.
 
-## 2. Hai mô hình đa luồng phổ biến
+## 2. Two Common Multi-Threading Models
 
-Có hai cách tiếp cận thường dùng. Cả hai đều giữ nguyên nguyên tắc mỗi consumer chỉ có một thread sở hữu.
+There are two common approaches. Both preserve the principle that each consumer has only one owning thread.
 
-| Tiêu chí | Một consumer cho mỗi thread | Một poll thread + worker pool |
+| Criterion | One Consumer per Thread | One Poll Thread + Worker Pool |
 |---|---|---|
-| Consumer instance | Mỗi thread sở hữu một instance riêng | Một poll thread sở hữu consumer; worker không gọi API consumer |
-| Parallelism | Kafka phân partition giữa các consumer trong group | Ứng dụng phân record đã poll cho worker |
-| Ordering | Dễ giữ thứ tự nếu mỗi consumer xử lý tuần tự | Phải điều phối thứ tự hoàn tất theo từng partition |
-| Offset commit | Có thể commit sau xử lý trong thread consumer | Poll thread commit dựa trên thông báo hoàn tất từ worker |
-| Backpressure | Thường tự nhiên qua tốc độ poll/processing | Phải giới hạn queue và pause/resume partition |
-| Rebalance | Consumer xử lý trong vòng đời poll của chính nó | Phải phối hợp partition revoke với các worker đang chạy |
-| Độ phức tạp | Thấp hơn | Cao hơn, nhưng tách biệt poll và xử lý |
-| Phù hợp | Tác vụ xử lý tuần tự theo partition | Công việc cần worker pool và thời gian xử lý không đồng đều |
+| Consumer instance | Each thread owns its own instance | One poll thread owns the consumer; workers never call consumer APIs |
+| Parallelism | Kafka distributes partitions across consumers in the group | Application distributes polled records to workers |
+| Ordering | Easy to preserve order if each consumer processes sequentially | Must coordinate completion order per partition |
+| Offset commit | Can commit after processing on the consumer thread | Poll thread commits based on completion notifications from workers |
+| Backpressure | Often natural via poll/processing speed | Must bound queues and `pause`/`resume` partitions |
+| Rebalance | Consumer handles it within its own poll lifecycle | Must coordinate partition revocation with running workers |
+| Complexity | Lower | Higher, though decouples polling from processing |
+| Suitable for | Tasks processed sequentially per partition | Work needing a worker pool and uneven processing times |
 
-Không có mô hình nào tự động nhanh hơn trong mọi tình huống. Hãy chọn theo yêu cầu ordering, độ dài tác vụ, số partition, khả năng kiểm soát offset và độ phức tạp mà đội ngũ có thể vận hành.
+Neither model is automatically faster in every situation. Choose based on ordering requirements, task duration, partition count, offset control needs, and the operational complexity your team can maintain.
 
-## 3. Mô hình một consumer cho mỗi thread
+## 3. One-Consumer-per-Thread Model
 
-Đây là cách đơn giản để mở rộng consumer: tạo một `KafkaConsumer` riêng cho từng thread. Các consumer dùng cùng `group.id`, vì vậy Kafka group coordinator phân partition của topic cho các consumer member. Mỗi thread chỉ thao tác với consumer mà nó sở hữu.
+This is the straightforward way to scale consumers: create a dedicated `KafkaConsumer` per thread. Consumers share the same `group.id`, so the Kafka group coordinator distributes topic partitions across consumer members. Each thread interacts only with the consumer it owns.
 
 ```mermaid
 flowchart TB
@@ -90,9 +90,9 @@ flowchart TB
     C3 --> P2[Partition 2, 5]
 ```
 
-Mỗi consumer tự poll, xử lý record và commit offset. Nếu một consumer thread dừng, group rebalance sẽ giao partition của nó cho consumer member còn lại hoặc member mới.
+Each consumer polls, processes records, and commits offsets independently. If one consumer thread stops, a group rebalance hands its partitions to remaining or new members.
 
-### 3.1. Ví dụ tạo consumer theo thread
+### 3.1. Example Creating a Consumer per Thread
 
 ```java
 import java.time.Duration;
@@ -139,13 +139,13 @@ public final class ConsumerWorker implements Runnable {
                         process(record);
                     }
 
-                    // Commit sau khi toàn bộ record của poll này xử lý thành công.
+                    // Commit after all records of this poll succeed.
                     consumer.commitSync();
                 } catch (WakeupException e) {
                     if (running.get()) {
                         throw e;
                     }
-                    // Shutdown đã yêu cầu wakeup: thoát vòng lặp bình thường.
+                    // Shutdown requested wakeup: exit loop cleanly.
                 }
             }
         }
@@ -153,21 +153,21 @@ public final class ConsumerWorker implements Runnable {
 
     public void shutdown() {
         running.set(false);
-        consumer.wakeup(); // Được phép gọi từ thread shutdown.
+        consumer.wakeup(); // Safe to call from shutdown thread.
     }
 
     private void process(ConsumerRecord<String, String> record) {
         System.out.printf("topic=%s partition=%d offset=%d key=%s value=%s%n",
                 record.topic(), record.partition(), record.offset(),
                 record.key(), record.value());
-        // Thực hiện xử lý nghiệp vụ tại đây.
+        // Execute business processing here.
     }
 }
 ```
 
-Trong ví dụ, `shutdown()` chỉ thay đổi cờ và gọi `wakeup()`. Consumer vẫn được đóng trong `run()` bằng try-with-resources, tức thread sở hữu thực hiện `close()`. Nếu `process()` ném lỗi, vòng lặp dừng trước `commitSync()`; các record chưa commit có thể được đọc lại sau khi ứng dụng phục hồi.
+In this example, `shutdown()` only flips the flag and calls `wakeup()`. The consumer is still closed inside `run()` via `try-with-resources`, meaning the owning thread executes `close()`. If `process()` throws an error, the loop stops before `commitSync()`; uncommitted records can be re-read when the application recovers.
 
-### 3.2. Khởi chạy nhiều worker
+### 3.2. Starting Multiple Workers
 
 ```java
 int workerCount = 3;
@@ -183,22 +183,22 @@ for (int i = 0; i < workerCount; i++) {
 }
 ```
 
-Khi ứng dụng shutdown, gọi `shutdown()` trên từng worker để đánh thức poll, sau đó chờ executor kết thúc theo timeout phù hợp. Phần quản lý lifecycle cần lưu lại `Future` hoặc dùng cơ chế điều phối shutdown để phát hiện worker không dừng đúng hạn.
+When the application shuts down, call `shutdown()` on each worker to wake polling, then wait for the executor to terminate within an appropriate timeout. Lifecycle management should retain `Future` handles or use shutdown coordination to detect workers that fail to stop on time.
 
-### 3.3. Giới hạn số thread
+### 3.3. Thread Count Limit
 
-Số consumer thread không nên lớn hơn nhu cầu partition một cách tùy tiện. Trong một group, mỗi partition tại một thời điểm chỉ được gán cho tối đa một member. Nếu topic có sáu partition nhưng tạo mười consumer, ít nhất bốn consumer có thể không nhận partition.
+Do not create more consumer threads than partition capacity arbitrarily. Within a group, each partition is assigned to at most one member at a time. If a topic has six partitions and you start ten consumers, at least four consumers will receive no partitions.
 
-Nhiều consumer hơn partition làm tăng kết nối, heartbeat và chi phí quản lý mà không tăng mức song song đọc của topic. Khi cần throughput cao hơn, hãy đánh giá số partition, thời gian xử lý và tài nguyên broker trước khi tăng số consumer.
+Having more consumers than partitions adds connections, heartbeats, and management overhead without increasing topic read parallelism. When higher throughput is needed, evaluate partition count, processing time, and broker resources before adding more consumers.
 
-## 4. Mô hình một poll thread và worker pool
+## 4. Single-Poll-Thread and Worker-Pool Model
 
-Trong mô hình này, chỉ một thread gọi API `KafkaConsumer`. Thread đó poll record rồi gửi tác vụ sang worker pool để xử lý song song. Worker nhận dữ liệu record và thực hiện nghiệp vụ, nhưng không được gọi `poll()`, `commitSync()`, `seek()`, `pause()` hoặc bất kỳ API thông thường nào trên consumer.
+In this model, only one thread calls `KafkaConsumer` APIs. That thread polls records and dispatches tasks to a worker pool for parallel processing. Workers receive record data and execute business logic, but must never call `poll()`, `commitSync()`, `seek()`, `pause()`, or any standard consumer API.
 
 ```mermaid
 flowchart TB
-    C[Poll thread\nKafkaConsumer duy nhất]
-    C -->|Poll records| R[Phân nhóm theo partition]
+    C[Poll thread\nSingle KafkaConsumer]
+    C -->|Poll records| R[Group by partition]
     R --> Q[Bounded work queue]
     Q --> W1[Worker 1]
     Q --> W2[Worker 2]
@@ -206,122 +206,122 @@ flowchart TB
     W1 --> D[Completion queue]
     W2 --> D
     W3 --> D
-    D -->|Kết quả hoàn tất| C
-    C -->|Commit offset an toàn| K[Kafka coordinator]
+    D -->|Completion results| C
+    C -->|Safe offset commit| K[Kafka coordinator]
 ```
 
-Mô hình này tận dụng worker pool để xử lý các partition khác nhau đồng thời. Nhưng ứng dụng phải giải quyết ba vấn đề khó hơn:
+This model leverages a worker pool to process different partitions concurrently. However, the application must solve three harder problems:
 
-1. Không để worker queue tăng vô hạn khi tốc độ poll cao hơn tốc độ xử lý.
-2. Chỉ commit offset khi mọi record trước đó trong partition đã xử lý thành công.
-3. Khi partition bị revoke, dừng nhận việc mới và xử lý tác vụ đang chạy trước khi mất quyền sở hữu partition.
+1. Prevent the worker queue from growing unboundedly when poll speed exceeds processing speed.
+2. Commit offsets only when all preceding records in the partition have finished successfully.
+3. When partitions are revoked, stop accepting new work and handle running tasks before losing partition ownership.
 
-## 5. Backpressure bằng bounded queue và pause/resume
+## 5. Backpressure Using Bounded Queues and `pause`/`resume`
 
-Nếu poll thread liên tục lấy record rồi đưa vào một queue không giới hạn, worker chậm sẽ khiến queue tăng mãi. Hệ quả là heap tăng, GC kéo dài, độ trễ xử lý tăng và cuối cùng consumer có thể vượt `max.poll.interval.ms`.
+If the poll thread keeps fetching records and pushing them into an unbounded queue, slow workers will cause the queue to grow forever. This leads to heap exhaustion, long GC pauses, increased processing latency, and eventually exceeding `max.poll.interval.ms`.
 
-Hãy dùng bounded queue hoặc semaphore để giới hạn số record đang chờ xử lý. Khi một partition đã có quá nhiều record in-flight, poll thread gọi `pause()` cho partition đó. Khi worker xử lý xong và queue xuống dưới ngưỡng thấp, poll thread gọi `resume()`.
+Use a bounded queue or semaphore to cap the number of pending records. When a partition has too many in-flight records, the poll thread calls `pause()` for that partition. Once workers finish and the queue drops below a low threshold, the poll thread calls `resume()`.
 
 ```mermaid
 flowchart TD
-    A[Poll records] --> B{Worker queue còn capacity?}
-    B -->|Có| C[Dispatch record]
-    B -->|Không| D[Pause partition tương ứng]
-    C --> E[Worker xử lý]
+    A[Poll records] --> B{Worker queue has capacity?}
+    B -->|Yes| C[Dispatch record]
+    B -->|No| D[Pause corresponding partition]
+    C --> E[Worker processes]
     E --> F[Completion event]
-    F --> G{Queue xuống dưới ngưỡng resume?}
-    G -->|Chưa| H[Giữ partition paused]
-    G -->|Rồi| I[Resume partition]
+    F --> G{Queue below resume threshold?}
+    G -->|Not yet| H[Keep partition paused]
+    G -->|Yes| I[Resume partition]
     H --> G
     I --> A
     D --> A
 ```
 
-`pause()` và `resume()` phải được gọi trên poll thread. Partition bị pause vẫn thuộc assignment của consumer, chỉ tạm ngừng fetch record mới từ partition đó. Poll thread vẫn phải tiếp tục gọi `poll()` để xử lý heartbeat, rebalance callback và các sự kiện group khác.
+`pause()` and `resume()` must be called on the poll thread. A paused partition remains part of the consumer's assignment, only temporarily halting fetching new records from that partition. The poll thread must still keep calling `poll()` to handle heartbeats, rebalance callbacks, and other group events.
 
-Không nên dừng poll hoàn toàn trong lúc worker xử lý. Nếu khoảng thời gian giữa hai lần `poll()` vượt `max.poll.interval.ms`, consumer có thể bị xem là không còn tiến triển và group sẽ rebalance.
+Never stop polling completely while workers process. If the interval between two `poll()` calls exceeds `max.poll.interval.ms`, the consumer may be considered stalled and the group will rebalance.
 
-### 5.1. Ngưỡng pause/resume
+### 5.1. Pause/Resume Thresholds
 
-Ví dụ đặt ngưỡng:
+Example threshold settings:
 
 ```text
 MAX_IN_FLIGHT_PER_PARTITION = 100
 RESUME_BELOW_PER_PARTITION = 40
 ```
 
-Khi số tác vụ đang chờ của partition đạt 100, poll thread pause partition. Khi số tác vụ giảm xuống dưới 40, poll thread resume partition. Dùng hai ngưỡng khác nhau tạo hysteresis, tránh pause/resume liên tục quanh một ngưỡng duy nhất.
+When pending tasks for a partition reach 100, the poll thread pauses the partition. When pending tasks drop below 40, the poll thread resumes the partition. Using two distinct thresholds provides hysteresis, preventing rapid pause/resume oscillation around a single threshold.
 
-Ngưỡng thực tế phải dựa trên kích thước payload, thời gian xử lý, số worker và heap budget. Đừng chỉ đếm record nếu một record có thể chiếm bộ nhớ rất lớn.
+Actual thresholds must reflect payload size, processing time, worker count, and heap budget. Do not count records alone if a single record can occupy significant memory.
 
-## 6. Commit offset an toàn khi xử lý song song
+## 6. Committing Offsets Safely During Parallel Processing
 
-Đây là điểm dễ sai nhất của worker-pool pattern.
+This is the easiest place to get the worker-pool pattern wrong.
 
-Giả sử một partition có các record offset 10, 11 và 12. Poll thread gửi cả ba record cho ba worker. Worker xử lý offset 12 xong trước, tiếp theo offset 10, còn offset 11 vẫn đang chạy.
+Suppose a partition has records at offsets 10, 11, and 12. The poll thread dispatches all three records to three workers. The worker handling offset 12 finishes first, followed by offset 10, while offset 11 is still running.
 
-Nếu ứng dụng commit offset 13 ngay khi worker 12 hoàn tất, Kafka có thể bắt đầu đọc từ offset 13 sau restart. Record 10 và 11 khi đó bị bỏ qua dù chưa xử lý xong. Vì vậy không được commit offset lớn nhất vừa hoàn tất nếu các record trước nó còn pending.
+If the application commits offset 13 as soon as worker 12 completes, Kafka may resume from offset 13 after a restart. Records 10 and 11 would be skipped despite not having finished. Therefore, never commit the highest completed offset while earlier records remain pending.
 
-Chỉ commit vị trí tiếp theo sau **record hoàn tất liên tục cuối cùng** trong thứ tự đã giao của partition. Giả sử vị trí tiếp tục đọc trước batch là offset 10. Khi offset 12 xong trước, vẫn giữ commit ở 10; không commit 13. Khi offset 10 hoàn tất, có thể commit 11. Khi offset 11 hoàn tất, có thể tiến commit lên 13 vì cả 10, 11 và 12 đã hoàn tất.
+Commit only the position immediately after **the last contiguously completed record** in the partition's delivered order. Suppose the reading position before the batch was offset 10. When offset 12 finishes first, keep the commit at 10; do not commit 13. When offset 10 finishes, you can commit 11. When offset 11 finishes, you can advance the commit to 13 because 10, 11, and 12 are all complete.
 
-Kafka offset có thể có khoảng trống do control record, transaction filtering hoặc log compaction. Vì vậy, tracker thực tế nên theo dõi thứ tự các record đã giao cho ứng dụng trong từng partition, thay vì giả định mọi số nguyên offset đều xuất hiện. Khi prefix các record đã giao hoàn tất, commit `offset + 1` của record cuối cùng trong prefix đó.
+Kafka offsets can have gaps due to control records, transaction filtering, or log compaction. Thus, a practical tracker should track the sequence of records delivered to the application per partition rather than assuming every integer offset appears. Once a prefix of delivered records completes, commit `offset + 1` of the last record in that prefix.
 
-### 6.1. Mô hình completion tracker
+### 6.1. Completion Tracker Model
 
-Poll thread có thể duy trì một hàng đợi theo thứ tự cho từng `TopicPartition`:
+The poll thread can maintain an ordered queue per `TopicPartition`:
 
-| Record | Trạng thái worker | Có thể tiến commit qua record? |
+| Record | Worker Status | Can Commit Advance Past Record? |
 |---|---|---|
-| offset 10 | Hoàn tất | Có |
-| offset 11 | Đang xử lý | Chưa |
-| offset 12 | Hoàn tất | Chưa, vì offset 11 đứng trước còn pending |
+| offset 10 | Completed | Yes |
+| offset 11 | Processing | Not yet |
+| offset 12 | Completed | Not yet, because preceding offset 11 is still pending |
 
-Khi offset 11 hoàn tất, tracker loại bỏ liên tiếp các entry đã hoàn tất ở đầu hàng đợi và cập nhật commit candidate tới offset 13. Poll thread mới thực hiện `commitSync()` hoặc `commitAsync()` với map offset theo partition.
+When offset 11 finishes, the tracker removes consecutive completed entries from the head of the queue and updates the commit candidate to offset 13. Only then does the poll thread call `commitSync()` or `commitAsync()` with the per-partition offset map.
 
-Lưu ý rằng **commit an toàn không đồng nghĩa thứ tự side effect đã được giữ**. Nếu worker xử lý offset 12 trước offset 10, nghiệp vụ ở hệ thống đích vẫn có thể xảy ra sai thứ tự dù tracker không commit vượt qua offset 10. Nếu thứ tự sự kiện trong cùng partition có ý nghĩa, hãy chỉ cho phép một tác vụ đang chạy trên mỗi partition (hoặc dùng một serial executor/queue riêng cho từng partition). Chỉ chạy song song giữa các partition hoặc giữa các key mà nghiệp vụ cho phép xử lý độc lập.
+Note that **safe offset commits do not mean side-effect order was preserved**. If a worker processes offset 12 before offset 10, business state at the target system can still be corrupted out of order even though the tracker did not commit past offset 10. If event ordering within a partition matters, allow only one in-flight task per partition (or use a dedicated serial executor/queue per partition). Run in parallel only across partitions or across keys where business logic permits independent execution.
 
-### 6.2. Commit offset tường minh
+### 6.2. Explicit Offset Commit
 
 ```java
 Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
 offsets.put(partition, new OffsetAndMetadata(lastContiguousOffset + 1));
 
-// Chỉ poll thread gọi API này sau khi nhận completion event.
+// Only the poll thread calls this API after receiving completion events.
 consumer.commitSync(offsets);
 ```
 
-Đây là phần minh họa thao tác commit; `lastContiguousOffset` phải do completion tracker xác định theo thứ tự record đã giao và hoàn tất. Không lấy offset lớn nhất của mọi worker rồi commit trực tiếp.
+This illustrates the commit operation; `lastContiguousOffset` must be determined by the completion tracker according to the order of delivered and completed records. Never take the highest offset across all workers and commit it directly.
 
-### 6.3. At-least-once và idempotency
+### 6.3. At-Least-Once and Idempotency
 
-Nếu worker đã cập nhật database nhưng ứng dụng dừng trước khi commit Kafka offset, record có thể được đọc lại. Đây là hành vi at-least-once thường gặp. Consumer phải có idempotency, chẳng hạn unique constraint theo event ID hoặc transaction lưu dấu đã xử lý cùng cập nhật nghiệp vụ.
+If a worker updates the database but the application stops before committing the Kafka offset, the record may be read again. This is standard at-least-once behavior. The consumer must be idempotent, such as using a unique constraint on event ID or a transaction storing processed markers alongside business updates.
 
-Commit offset sau xử lý giúp tránh bỏ qua record chưa hoàn tất, nhưng không tạo exactly-once giữa Kafka và một database tùy ý. Nếu cần phối hợp chặt chẽ, phải dùng Kafka transaction cho luồng Kafka-to-Kafka hoặc thiết kế transaction/idempotency ở database.
+Committing offsets after processing prevents skipping unfinished records, but does not create exactly-once between Kafka and an arbitrary database. If tight coordination is needed, use Kafka transactions for Kafka-to-Kafka flows or design database transactions/idempotency.
 
-## 7. Rebalance khi worker còn tác vụ đang chạy
+## 7. Rebalances While Workers Still Have Running Tasks
 
-Với `subscribe()`, Kafka group có thể rebalance khi consumer gia nhập, rời nhóm, mất heartbeat, vượt `max.poll.interval.ms` hoặc partition topology thay đổi. Trong worker-pool pattern, rebalance cần phối hợp poll thread với worker pool.
+With `subscribe()`, a Kafka group can rebalance when consumers join, leave, lose heartbeats, exceed `max.poll.interval.ms`, or partition topology changes. In the worker-pool pattern, rebalances require coordinating the poll thread with the worker pool.
 
-Khi partition bị revoke, poll thread cần:
+When partitions are revoked, the poll thread must:
 
-1. Ngừng dispatch record mới của partition sắp bị revoke.
-2. Pause hoặc đánh dấu partition không còn nhận việc mới trong trạng thái ứng dụng.
-3. Chờ các tác vụ đang chạy hoàn tất trong một khoảng thời gian có giới hạn nếu quy trình cho phép.
-4. Commit chỉ phần offset có prefix hoàn tất liên tục và còn quyền sở hữu.
-5. Dọn completion tracker, queue và trạng thái in-flight của partition bị revoke.
+1. Stop dispatching new records for partitions about to be revoked.
+2. Pause or mark those partitions as no longer accepting new work in application state.
+3. Wait for running tasks to complete within a bounded timeout if policy allows.
+4. Commit only offsets with a contiguously completed prefix while ownership still holds.
+5. Clean up completion trackers, queues, and in-flight state for revoked partitions.
 
-Nếu không thể drain worker trước khi callback kết thúc, không commit offset của các tác vụ chưa hoàn tất. Sau rebalance, consumer mới sẽ đọc lại các record đó. Tác vụ cũ có thể vẫn hoàn tất muộn, do đó xử lý nghiệp vụ cần idempotent.
+If workers cannot drain before the callback finishes, do not commit offsets for incomplete tasks. After the rebalance, the new consumer will re-read those records. Old tasks might still complete late, so business processing must be idempotent.
 
-Với partition đã bị mất quyền sở hữu (`onPartitionsLost` ở các phiên bản API hỗ trợ), không nên cố commit offset như thể consumer vẫn còn quyền. Hãy dừng dispatch và xử lý kết quả muộn theo chính sách idempotency.
+For partitions whose ownership is already lost (`onPartitionsLost` in supporting API versions), do not attempt to commit offsets as if ownership still held. Stop dispatching and handle late completions using idempotency policies.
 
-### 7.1. ConsumerRebalanceListener
+### 7.1. `ConsumerRebalanceListener`
 
 ```java
 consumer.subscribe(List.of("orders"), new ConsumerRebalanceListener() {
     @Override
     public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
-        // Được gọi trên poll thread.
-        // Ngừng dispatch, drain task có giới hạn và commit prefix đã hoàn tất.
+        // Invoked on the poll thread.
+        // Stop dispatch, bounded-drain tasks, and commit completed prefixes.
         stopDispatch(partitions);
         drainCompletedTasks(partitions);
         commitCompletedOffsets(partitions);
@@ -330,40 +330,40 @@ consumer.subscribe(List.of("orders"), new ConsumerRebalanceListener() {
 
     @Override
     public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
-        // Khởi tạo tracker/queue cho assignment mới.
+        // Initialize trackers/queues for new assignment.
         initializePartitionState(partitions);
     }
 });
 ```
 
-Các hàm `stopDispatch`, `drainCompletedTasks`, `commitCompletedOffsets`, `clearPartitionState` và `initializePartitionState` là phần logic của ứng dụng, không phải API Kafka. Không chờ worker vô thời hạn trong rebalance callback vì callback chạy trên poll thread và có thể làm group bị treo trong quá trình chuyển assignment.
+`stopDispatch`, `drainCompletedTasks`, `commitCompletedOffsets`, `clearPartitionState`, and `initializePartitionState` are application logic, not Kafka APIs. Do not wait indefinitely for workers inside a rebalance callback because the callback runs on the poll thread and can stall the entire group during assignment transitions.
 
-## 8. Điều chỉnh `max.poll.records` và `max.poll.interval.ms`
+## 8. Tuning `max.poll.records` and `max.poll.interval.ms`
 
-Hai cấu hình này ảnh hưởng trực tiếp tới consumer có xử lý lâu hoặc dispatch sang worker pool.
+These two configurations directly affect consumers with slow processing or worker-pool dispatching.
 
-| Cấu hình | Vai trò | Tác động |
+| Configuration | Role | Impact |
 |---|---|---|
-| `max.poll.records` | Số record tối đa trả về trong một lần `poll()` | Giới hạn kích thước batch ứng dụng nhận mỗi lần; không giới hạn tổng số record broker lưu |
-| `max.poll.interval.ms` | Khoảng thời gian tối đa giữa các lần `poll()` trước khi member bị xem là không tiến triển | Nếu xử lý đồng bộ quá lâu hoặc poll thread bị block, group có thể rebalance |
-| `session.timeout.ms` | Thời gian coordinator chờ heartbeat trước khi xem member mất kết nối | Liên quan phát hiện mất member; khác với giới hạn tiến triển bằng poll interval |
-| `heartbeat.interval.ms` | Chu kỳ heartbeat khi client dùng cơ chế heartbeat nền | Thường được cấu hình nhỏ hơn session timeout theo khuyến nghị phiên bản |
+| `max.poll.records` | Max records returned in one `poll()` | Caps batch size received by the application each call; does not limit total records stored by broker |
+| `max.poll.interval.ms` | Max time between `poll()` calls before member is deemed stalled | If synchronous processing takes too long or poll thread blocks, group may rebalance |
+| `session.timeout.ms` | Time coordinator waits for heartbeat before deeming member disconnected | Relates to liveness detection; distinct from poll-interval progress limit |
+| `heartbeat.interval.ms` | Heartbeat cadence when client uses background heartbeat mechanism | Typically configured smaller than session timeout per version guidelines |
 
-Với mô hình xử lý đồng bộ trong consumer thread, hãy ước lượng thời gian xử lý tối đa của toàn bộ batch:
+With synchronous processing on the consumer thread, estimate maximum processing time for the entire batch:
 
 \[
 T_{batch} \approx N_{records} \times T_{process,max}
 \]
 
-Nếu thời gian batch có thể vượt `max.poll.interval.ms`, cần giảm `max.poll.records`, tối ưu xử lý hoặc chuyển sang mô hình worker pool có poll thread tiếp tục poll. Công thức chỉ là ước lượng bảo thủ khi xử lý tuần tự; tải thực tế còn phụ thuộc phân phối thời gian xử lý và I/O.
+If batch time could exceed `max.poll.interval.ms`, reduce `max.poll.records`, optimize processing, or switch to a worker-pool model where the poll thread keeps polling. The formula is only a conservative estimate for sequential processing; actual load also depends on processing time distribution and I/O.
 
-Trong worker-pool pattern, poll thread có thể tiếp tục gọi `poll()` trong khi worker xử lý. Nhưng nếu poll thread bị block khi đẩy task vào queue đầy hoặc chờ drain worker quá lâu, vẫn có nguy cơ vượt poll interval. Vì vậy queue phải có giới hạn và thao tác dispatch phải có thời gian chặn được kiểm soát.
+In the worker-pool pattern, the poll thread can continue calling `poll()` while workers execute. However, if the poll thread blocks pushing tasks into a full queue or waits too long draining workers, it still risks exceeding the poll interval. Therefore, queues must be bounded and dispatch blocking time must be controlled.
 
-## 9. Spring Kafka và concurrency
+## 9. Spring Kafka and Concurrency
 
-Spring Kafka listener container quản lý vòng đời `KafkaConsumer` và poll loop. Khi cấu hình `concurrency`, container tạo nhiều consumer child, mỗi child sở hữu một KafkaConsumer riêng. Các consumer này tham gia group theo `group.id` và nhận partition assignment từ Kafka.
+A Spring Kafka listener container manages `KafkaConsumer` lifecycles and poll loops. When `concurrency` is configured, the container creates multiple child consumers, each owning its own `KafkaConsumer`. These consumers join the group under `group.id` and receive partition assignments from Kafka.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -378,7 +378,7 @@ spring:
       ack-mode: record
 ```
 
-Hoặc dùng annotation:
+Or via annotation:
 
 ```java
 @KafkaListener(
@@ -391,21 +391,21 @@ public void handle(ConsumerRecord<String, String> record) {
 }
 ```
 
-`concurrency=3` yêu cầu container tạo ba consumer child cho listener đó. Nó không có nghĩa Spring chia sẻ một KafkaConsumer cho ba thread. Số child thực tế có thể nhận partition còn phụ thuộc số partition, subscription và các member khác trong group.
+`concurrency=3` instructs the container to create three child consumers for that listener. It does not mean Spring shares one `KafkaConsumer` across three threads. How many children actually receive partitions depends on partition counts, subscriptions, and other members in the group.
 
-### 9.1. Không chuyển KafkaConsumer ra khỏi container
+### 9.1. Do Not Move `KafkaConsumer` Out of the Container
 
-Trong `@KafkaListener`, hãy xử lý record trong listener hoặc dùng cơ chế async listener được Spring Kafka hỗ trợ cho phiên bản đang sử dụng. Không lấy `Consumer` từ listener rồi đưa sang một executor tùy ý để gọi `poll`, `commit`, `seek` hoặc `pause` ở thread khác.
+Inside `@KafkaListener`, process records in the listener or use the async listener mechanisms supported by your Spring Kafka version. Do not extract the `Consumer` from the listener and pass it to an arbitrary executor to call `poll`, `commit`, `seek`, or `pause` on another thread.
 
-Nếu dùng manual acknowledgment hoặc xử lý bất đồng bộ, phải hiểu semantics ack của container, `AckMode`, `asyncAcks` và thứ tự commit. Với async listener, Spring Kafka có hỗ trợ kiểu trả về bất đồng bộ ở các phiên bản mới, nhưng cách commit/retry và rebalance cần theo tài liệu đúng phiên bản. Không giả định gọi `Acknowledgment.acknowledge()` tùy ý từ mọi thread là an toàn trong mọi cấu hình.
+If using manual acknowledgment or asynchronous processing, understand container ack semantics, `AckMode`, `asyncAcks`, and commit ordering. With async listeners, Spring Kafka supports asynchronous return types in newer versions, but commit/retry and rebalance behavior must follow documentation for your exact version. Never assume calling `Acknowledgment.acknowledge()` arbitrarily from any thread is safe in all configurations.
 
-### 9.2. Khi nào dùng concurrency của Spring?
+### 9.2. When to Use Spring Concurrency?
 
-Hãy ưu tiên concurrency của listener container khi mục tiêu là tăng số consumer member và phân partition giữa các thread. Chỉ xây worker pool riêng khi có yêu cầu xử lý song song bên trong một consumer hoặc cần điều phối tài nguyên đặc biệt; khi đó phải thiết kế ack, offset và rebalance kỹ lưỡng.
+Prefer listener container concurrency when the goal is increasing consumer members and distributing partitions across threads. Build a custom worker pool only when parallel processing inside a single consumer or specialized resource coordination is required; in that case, carefully design acks, offsets, and rebalances.
 
-## 10. Ví dụ poll thread nhận completion từ worker
+## 10. Example: Poll Thread Receiving Completions from Workers
 
-Mẫu dưới đây minh họa ranh giới sở hữu: poll thread duy nhất gọi API consumer; worker chỉ xử lý record và gửi completion event về. Phần tracker phải được triển khai theo quy tắc contiguous completion đã mô tả ở trên.
+The sample below illustrates ownership boundaries: only the poll thread calls consumer APIs; workers only process records and send completion events back. The tracker must be implemented according to the contiguous completion rule described above.
 
 ```java
 record WorkItem(TopicPartition partition, long offset,
@@ -414,14 +414,14 @@ record WorkItem(TopicPartition partition, long offset,
 record WorkCompleted(TopicPartition partition, long offset,
                      Throwable error) {}
 
-// Đây là skeleton minh họa. Giới hạn số tác vụ in-flight và dùng queue có
-// capacity hữu hạn trong triển khai thực tế.
+// Illustrative skeleton. Bound in-flight tasks and use bounded queues
+// in real implementations.
 BlockingQueue<WorkCompleted> completed = new LinkedBlockingQueue<>();
 ThreadPoolExecutor workers = new ThreadPoolExecutor(
         4, 4, 0L, TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(512));
 
-// Đoạn này chạy duy nhất trên poll thread.
+// This loop runs exclusively on the poll thread.
 while (running) {
     drainCompletionsAndAdvanceTrackers(completed);
 
@@ -433,8 +433,8 @@ while (running) {
                 new TopicPartition(record.topic(), record.partition()),
                 record.offset(), record.key(), record.value());
 
-        // registerDispatched phải ghi nhận record theo thứ tự partition
-        // trước khi submit để completion không đến trước trạng thái tracker.
+        // registerDispatched must record the item in partition order
+        // before submit so completion cannot arrive before tracker state.
         registerDispatched(item);
         workers.submit(() -> {
             Throwable failure = null;
@@ -453,65 +453,65 @@ while (running) {
 }
 ```
 
-Các hàm `registerDispatched`, `drainCompletionsAndAdvanceTrackers`, `commitOnlyContiguousCompletedOffsets` và `processBusiness` là logic minh họa cần được hiện thực hóa. Trong code production:
+`registerDispatched`, `drainCompletionsAndAdvanceTrackers`, `commitOnlyContiguousCompletedOffsets`, and `processBusiness` are illustrative logic that must be implemented. In production code:
 
-- Giới hạn tổng số tác vụ in-flight; completion queue ở trên chỉ tăng tối đa theo số tác vụ đang chạy/đang chờ nếu giới hạn này được thực thi. Có thể thay nó bằng bounded queue có capacity ít nhất bằng giới hạn in-flight.
-- Trước khi poll/dispatch, theo dõi capacity của worker queue và số record đã fetch nhưng chưa dispatch. Pause partition khi sắp hết capacity; nếu một poll đã trả về nhiều record hơn số slot còn trống, giữ chúng trong pending buffer có giới hạn thay vì bỏ record hoặc submit vô hạn.
-- Xử lý `RejectedExecutionException` bằng cách giữ record trong pending buffer và pause partition; không được đánh dấu record đã xử lý hoặc bỏ record khỏi tracker.
-- Không bắt `Throwable` rồi bỏ qua; phân loại lỗi nghiệp vụ, lỗi hệ thống và lỗi nghiêm trọng theo chính sách.
-- Khi worker thất bại, không đánh dấu record là hoàn tất thành công. Dùng retry, pause partition hoặc dead-letter flow theo thiết kế.
-- Chỉ poll thread gọi commit và pause/resume.
-- Nếu cần giữ thứ tự side effect, dùng serial executor/queue cho từng partition; completion tracker chỉ bảo vệ commit offset, không tự tuần tự hóa xử lý.
-- Khi shutdown/rebalance, ngừng submit task mới và xử lý completion của task đang chạy có giới hạn.
+- Cap total in-flight tasks; the completion queue above grows at most to the number of running/queued tasks if this limit is enforced. You can replace it with a bounded queue of capacity at least equal to the in-flight limit.
+- Before polling/dispatching, track worker queue capacity and fetched-but-undispatched records. Pause partitions when capacity nears exhaustion; if a single poll returns more records than free slots, hold them in a bounded pending buffer rather than dropping records or submitting unboundedly.
+- Handle `RejectedExecutionException` by keeping the record in a pending buffer and pausing the partition; never mark the record processed or drop it from the tracker.
+- Do not catch `Throwable` and ignore it; classify business errors, system errors, and fatal errors according to policy.
+- When a worker fails, do not mark the record as successfully completed. Use retries, partition pauses, or dead-letter flows per design.
+- Only the poll thread calls commit and `pause`/`resume`.
+- If side-effect ordering must be preserved, use a serial executor/queue per partition; the completion tracker only protects offset commits and does not serialize processing by itself.
+- On shutdown/rebalance, stop submitting new tasks and perform bounded completion handling for running tasks.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `KafkaConsumer is not safe for multi-threaded access` | Nhiều thread gọi API trên cùng consumer | Một thread sở hữu consumer; thread khác chỉ gửi tín hiệu qua queue hoặc `wakeup()` |
-| Consumer bị rebalance khi xử lý lâu | Thời gian giữa các lần poll vượt `max.poll.interval.ms` | Giảm batch, tối ưu xử lý hoặc tách poll thread khỏi worker |
-| Heap tăng liên tục | Poll nhanh hơn tốc độ worker, queue không giới hạn | Dùng bounded queue, giới hạn in-flight và pause/resume |
-| Offset nhảy qua record chưa xử lý | Commit offset lớn nhất hoàn tất thay vì prefix hoàn tất | Track completion theo từng partition và commit contiguous prefix |
-| Record cùng partition xử lý sai thứ tự | Nhiều worker xử lý song song cùng partition | Tuần tự hóa theo partition hoặc dùng completion tracker và kiểm soát thứ tự nghiệp vụ |
-| Record bị xử lý lặp sau rebalance | Worker đã làm side effect nhưng offset chưa commit | Thiết kế consumer idempotent và commit sau xử lý thành công |
-| Worker cũ tiếp tục ghi sau khi partition bị revoke | Không drain/fence tác vụ khi rebalance | Ngừng dispatch, drain có giới hạn, dùng idempotency hoặc fencing ở hệ thống đích |
-| Shutdown bị treo trong poll | Không đánh thức poll thread | Gọi `wakeup()` từ thread shutdown và để owner thread đóng consumer |
-| Spring listener dùng chung Consumer giữa executor | Chuyển object Consumer ra khỏi container thread | Dùng listener container concurrency hoặc async listener được hỗ trợ |
+| `KafkaConsumer is not safe for multi-threaded access` | Multiple threads calling APIs on the same consumer | One thread owns the consumer; other threads only signal via queues or `wakeup()` |
+| Consumer rebalances during slow processing | Time between polls exceeds `max.poll.interval.ms` | Shrink batches, optimize processing, or separate poll thread from workers |
+| Heap grows continuously | Polling faster than workers, unbounded queue | Use bounded queues, limit in-flight tasks, and `pause`/`resume` |
+| Offsets skip unfinished records | Committing highest completed offset instead of completed prefix | Track completion per partition and commit contiguous prefix |
+| Records in same partition processed out of order | Multiple workers processing the same partition concurrently | Serialize per partition or use completion tracker and enforce business order |
+| Duplicate processing after rebalance | Worker caused side effect before offset was committed | Design idempotent consumers and commit after successful processing |
+| Old worker keeps writing after partition revoked | Tasks not drained/fenced on rebalance | Stop dispatch, bounded-drain, use idempotency or fencing at target system |
+| Shutdown hangs in poll | Poll thread not woken up | Call `wakeup()` from shutdown thread and let owner thread close consumer |
+| Spring listener shares `Consumer` across executor | Passing `Consumer` object off the container thread | Use listener container concurrency or supported async listeners |
 
-## 12. Checklist thiết kế đa luồng
+## 12. Multi-Threading Design Checklist
 
-- [ ] Mỗi `KafkaConsumer` có đúng một thread sở hữu.
-- [ ] Chỉ thread sở hữu gọi `poll`, commit, seek, pause, resume, subscribe và close.
-- [ ] Thread khác chỉ dùng `wakeup()` để đánh thức poll thread khi shutdown.
-- [ ] Số consumer thread phù hợp với số partition và tài nguyên cluster.
-- [ ] `max.poll.records` và `max.poll.interval.ms` phù hợp thời gian xử lý.
-- [ ] Worker queue có giới hạn và có backpressure.
-- [ ] Poll thread tiếp tục poll khi partition đang pause.
-- [ ] Offset commit theo prefix record đã hoàn tất của từng partition.
-- [ ] Rebalance dừng dispatch, drain task có giới hạn và dọn state partition.
-- [ ] Worker có thể hoàn tất muộn sau revoke; side effect phải idempotent/fenced.
-- [ ] Spring Kafka concurrency dùng consumer instance riêng do container quản lý.
-- [ ] Có metric cho poll latency, processing time, in-flight count, queue depth, rebalance và commit failure.
+- [ ] Each `KafkaConsumer` has exactly one owning thread.
+- [ ] Only the owning thread calls `poll`, commit, `seek`, `pause`, `resume`, `subscribe`, and `close`.
+- [ ] Other threads only use `wakeup()` to wake the poll thread on shutdown.
+- [ ] Consumer thread count matches partition counts and cluster resources.
+- [ ] `max.poll.records` and `max.poll.interval.ms` fit processing durations.
+- [ ] Worker queues are bounded and have backpressure.
+- [ ] Poll thread continues polling while partitions are paused.
+- [ ] Offsets commit by contiguously completed prefix per partition.
+- [ ] Rebalances stop dispatch, bounded-drain tasks, and clean partition state.
+- [ ] Workers may finish late after revocation; side effects must be idempotent/fenced.
+- [ ] Spring Kafka concurrency uses separate container-managed consumer instances.
+- [ ] Metrics exist for poll latency, processing time, in-flight count, queue depth, rebalances, and commit failures.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao `KafkaConsumer` không thread-safe? Những API nào chỉ được gọi từ owner thread?
-2. Vì sao `wakeup()` là ngoại lệ và `close()` không phải cách shutdown từ thread khác?
-3. Mô hình một consumer cho mỗi thread giữ thread-safety như thế nào?
-4. Trong poll-thread/worker-pool pattern, vì sao worker không được gọi `commitSync()`?
-5. Nếu offset 12 hoàn tất trước offset 10 và 11, consumer có thể commit 13 ngay không? Vì sao?
-6. Vì sao completion tracker cần theo dõi thứ tự record đã giao thay vì giả định mọi số offset liên tiếp đều xuất hiện?
-7. `pause()` khác `unsubscribe()` như thế nào? Vì sao vẫn phải tiếp tục `poll()` khi partition bị pause?
-8. Điều gì xảy ra nếu poll thread bị block lâu hơn `max.poll.interval.ms`?
-9. Khi partition bị revoke nhưng worker vẫn đang xử lý, ứng dụng cần làm gì với offset và side effect?
-10. Spring Kafka `concurrency=3` tạo ra ba thread dùng chung một consumer hay ba consumer instance riêng?
+1. Why is `KafkaConsumer` not thread-safe? Which APIs may only be called from the owner thread?
+2. Why is `wakeup()` an exception, and why is `close()` not the way to shut down from another thread?
+3. How does the one-consumer-per-thread model preserve thread safety?
+4. In the poll-thread/worker-pool pattern, why must workers never call `commitSync()`?
+5. If offset 12 finishes before offsets 10 and 11, can the consumer commit 13 immediately? Why or why not?
+6. Why must a completion tracker follow the order of delivered records instead of assuming every consecutive offset integer appears?
+7. How does `pause()` differ from `unsubscribe()`? Why must you keep calling `poll()` while partitions are paused?
+8. What happens if the poll thread blocks for longer than `max.poll.interval.ms`?
+9. When a partition is revoked while workers are still processing, what must the application do regarding offsets and side effects?
+10. Does Spring Kafka `concurrency=3` create three threads sharing one consumer or three separate consumer instances?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — KafkaConsumer API](https://kafka.apache.org/documentation/#consumerapi): thread safety, `wakeup()`, poll, pause/resume, commit và rebalance listener.
-- [Apache Kafka — Consumer Configurations](https://kafka.apache.org/documentation/#consumerconfigs): `max.poll.records`, `max.poll.interval.ms`, heartbeat và session timeout.
-- [Apache Kafka — Consumer Design](https://kafka.apache.org/documentation/#design_consumerposition): vị trí đọc, committed offset và semantics xử lý lại.
-- [Spring for Apache Kafka — Message Listener Containers](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html): listener concurrency, child container, acknowledgment và quản lý consumer.
-- [Spring for Apache Kafka — Asynchronous Listener Return Types](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/async-returns.html): hỗ trợ xử lý listener bất đồng bộ và cách container phối hợp acknowledgment.
+- [Apache Kafka — KafkaConsumer API](https://kafka.apache.org/documentation/#consumerapi): thread safety, `wakeup()`, poll, `pause`/`resume`, commits, and rebalance listeners.
+- [Apache Kafka — Consumer Configurations](https://kafka.apache.org/documentation/#consumerconfigs): `max.poll.records`, `max.poll.interval.ms`, heartbeats, and session timeouts.
+- [Apache Kafka — Consumer Design](https://kafka.apache.org/documentation/#design_consumerposition): reading positions, committed offsets, and reprocessing semantics.
+- [Spring for Apache Kafka — Message Listener Containers](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html): listener concurrency, child containers, acknowledgments, and consumer management.
+- [Spring for Apache Kafka — Asynchronous Listener Return Types](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/async-returns.html): support for async listener processing and how containers coordinate acknowledgments.
 
-> Tăng số thread chỉ có ích khi partition, worker capacity và cách commit offset được thiết kế tương ứng. Giữ một owner thread cho mỗi KafkaConsumer là ranh giới an toàn quan trọng nhất; mọi xử lý song song phải được điều phối bên ngoài instance consumer.
+> Increasing thread count helps only when partitions, worker capacity, and offset commit logic are designed accordingly. Keeping one owner thread per `KafkaConsumer` is the most important safety boundary; all parallel processing must be coordinated outside the consumer instance.

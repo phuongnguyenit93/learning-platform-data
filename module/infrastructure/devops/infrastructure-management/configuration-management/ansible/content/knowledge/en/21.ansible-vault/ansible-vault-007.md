@@ -1,31 +1,31 @@
-# Luân chuyển mật khẩu bằng rekey và kiểm tra dữ liệu sau chuyển đổi
+# Rotating Passwords with rekey and Verifying Data After Conversion
 
-> **Chương:** Ansible Vault  
-> **Phạm vi học:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — làm chủ tự động hóa cấu hình hạ tầng bằng Ansible qua inventory, kết nối, playbook, module, biến Jinja2, roles, collections, Vault, kiểm tra thay đổi trước khi chạy và vận hành nhiều máy nhất quán.
+> **Chapter:** Ansible Vault  
+> **Learning scope:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — mastering infrastructure configuration automation with Ansible through inventories, connections, playbooks, modules, Jinja2 variables, roles, collections, Vault, pre-run change checks, and consistent multi-machine operations.
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Context
 
-Ansible Vault giúp mã hóa dữ liệu nhạy cảm ở trạng thái lưu trữ, chẳng hạn các tệp biến chứa mật khẩu dịch vụ, khóa truy cập API hoặc thông tin kết nối mà playbook cần. Sau một thời gian vận hành, nhóm có thể cần **luân chuyển mật khẩu dùng để mở Vault** vì thay đổi nhân sự, cập nhật quy trình quản lý khóa, phát hiện nguy cơ lộ mật khẩu hoặc áp dụng chu kỳ quản trị bí mật.
+Ansible Vault encrypts sensitive data at rest, such as variable files holding service passwords, API access keys, or connection credentials needed by playbooks. After operating for a while, a team may need to **rotate the password used to open Vault** due to personnel changes, key management process updates, suspected password exposure, or secret governance schedules.
 
-Lệnh `ansible-vault rekey` dùng để **đổi mật khẩu mã hóa của tệp Vault đã được mã hóa**. Lệnh đọc dữ liệu bằng mật khẩu hiện tại, rồi mã hóa lại bằng mật khẩu mới. Quy trình đúng phải bảo đảm hai kết quả đồng thời:
+The `ansible-vault rekey` command **changes the encryption password of an already encrypted Vault file**. It reads the data using the current password, then re-encrypts it with the new password. A proper workflow must guarantee two outcomes simultaneously:
 
-1. **Mật khẩu mới giải mã được tệp sau chuyển đổi; mật khẩu cũ không còn giải mã được phiên bản tệp mới.**
-2. **Nội dung rõ trước và sau khi chuyển đổi giống nhau**, nên playbook tiếp tục nhận cùng các biến và giá trị.
+1. **The new password decrypts the converted file; the old password can no longer decrypt the new file version.**
+2. **The plaintext content before and after conversion is identical**, so playbooks continue receiving the exact same variables and values.
 
-Bài học này tập trung vào việc thực hiện rekey an toàn, kiểm tra dữ liệu trước/sau, cập nhật môi trường chạy Ansible và khắc phục lỗi. Các ví dụ sử dụng tên host, biến và đường dẫn giả định; không chứa khóa hay mật khẩu thật.
+This lesson focuses on performing `rekey` safely, verifying data before and after, updating Ansible runtime environments, and troubleshooting errors. The examples use hypothetical hostnames, variables, and paths; they contain no real keys or passwords.
 
-### Bạn sẽ làm được gì?
+### What Will You Be Able to Do?
 
-- Phân biệt mật khẩu Vault với **bí mật nằm bên trong Vault**.
-- Xác định đúng tệp cần rekey và phạm vi từng Vault ID.
-- Thao tác `ansible-vault rekey` cho một hoặc nhiều tệp, với hoặc không có Vault ID.
-- Kiểm tra kết quả bằng việc giải mã có kiểm soát, đối chiếu nội dung và chạy thử playbook.
-- Lập phương án phục hồi khi mật khẩu mới bị mất, đổi sai tệp hoặc một phần tệp bị lỗi.
-- Hiểu giới hạn của rekey đối với biến mã hóa bằng `encrypt_string` và đối với các bản sao cũ trong Git/backup.
+- Distinguish the Vault password from **secrets stored inside Vault**.
+- Identify the exact files needing `rekey` and the scope of each Vault ID.
+- Run `ansible-vault rekey` for one or multiple files, with or without a Vault ID.
+- Verify results via controlled decryption, content comparison, and playbook dry-runs.
+- Plan recovery procedures if the new password is lost, the wrong file was changed, or a subset of files failed.
+- Understand the limits of `rekey` regarding variables encrypted with `encrypt_string` and older copies in Git/backups.
 
-## 2. Hiểu chính xác thứ gì được luân chuyển
+## 2. Understanding Exactly What Gets Rotated
 
-Giả sử playbook dùng tệp biến:
+Suppose a playbook uses variable files:
 
 ~~~text
 project/
@@ -41,93 +41,93 @@ project/
     └── deploy.yml
 ~~~
 
-`group_vars/production/vault.yml` là một tệp YAML **được mã hóa toàn bộ** bằng Ansible Vault. Khi ở trạng thái mã hóa, nội dung nhìn giống:
+`group_vars/production/vault.yml` is a YAML file **encrypted in full** with Ansible Vault. When encrypted, its contents look like:
 
 ~~~text
 $ANSIBLE_VAULT;1.2;AES256;prod
-<những dòng dữ liệu mã hóa dạng hex; không phải giá trị thực>
+<lines of hex-encoded encrypted data; not real values>
 ~~~
 
-Đây chỉ là **minh họa định dạng**; dòng trong ngoặc nhọn không phải ciphertext hợp lệ. Một tệp Vault thật do Ansible tạo sẽ chứa các dòng hex và có thể dùng header `1.1` không gắn nhãn hoặc `1.2` có nhãn Vault ID. Header thể hiện định dạng và có thể có **nhãn** `prod`; header không cho biết mật khẩu và không tự bảo vệ nội dung nếu kẻ khác đã biết mật khẩu.
+This is a **format illustration** only; the line in angle brackets is not valid ciphertext. A real Vault file generated by Ansible contains hex lines and may use a `1.1` unlabeled header or `1.2` header with a Vault ID label. The header indicates the format and optionally a **label** `prod`; the header does not reveal the password and does not protect the content if someone already knows the password.
 
-Ví dụ nội dung sau khi giải mã *trong môi trường thử nghiệm* có thể là:
+An example of decrypted content *in a test environment* might be:
 
 ~~~yaml
-# Ví dụ để hiểu cấu trúc, KHÔNG lưu bản rõ trong repository
+# Example to understand structure; DO NOT store plaintext in the repository
 app_db_user: "app_reader"
 app_db_password: "<DEMO_SECRET>"
 external_api_token: "<DEMO_TOKEN>"
 ~~~
 
-Mục tiêu của rekey là giữ nguyên các khóa `app_db_user`, `app_db_password`, `external_api_token` và giá trị của chúng, đồng thời thay khóa bảo vệ tệp. Đối với dữ liệu được Vault mã hóa, “mật khẩu Vault” và “mật khẩu cơ sở dữ liệu” là **hai khái niệm riêng**.
+The goal of `rekey` is to preserve the `app_db_user`, `app_db_password`, and `external_api_token` keys and their values while replacing the key protecting the file. For Vault-encrypted data, the “Vault password” and “database password” are **two separate concepts**.
 
-| Thành phần | Được thay đổi khi `rekey` thành công? | Ý nghĩa |
+| Component | Changed when `rekey` succeeds? | Meaning |
 |---|---|---|
-| Mật khẩu dùng để giải mã tệp Vault mới | **Có** | Tệp mới cần mật khẩu mới |
-| Ciphertext, nonce/salt và thông tin bảo vệ tệp | **Có thể thay đổi** | Bản mã hóa mới thường khác bản cũ |
-| Các giá trị YAML bên trong | **Không** | Nội dung rõ cần giữ nguyên |
-| Mật khẩu của tài khoản DB/API trong hệ thống bên ngoài | **Không** | Muốn đổi phải cập nhật tại hệ thống tương ứng |
-| Tệp Vault cũ đã commit hoặc sao lưu trước đây | **Không** | Bản cũ vẫn giải mã được bằng mật khẩu cũ |
-| Cấu hình password source của CI/controller | **Không tự cập nhật** | Nhóm phải cập nhật riêng |
+| Password used to decrypt the new Vault file | **Yes** | The new file requires the new password |
+| Ciphertext, nonce/salt, and file protection data | **May change** | The newly encrypted version usually differs from the old one |
+| Inner YAML values | **No** | Plaintext content must remain identical |
+| DB/API account passwords in external systems | **No** | To change them, update them on the corresponding systems |
+| Older Vault files previously committed or backed up | **No** | Old copies still decrypt with the old password |
+| CI/controller password source configuration | **Not updated automatically** | The team must update it separately |
 
-**Hệ quả bảo mật quan trọng:** nếu mật khẩu Vault cũ đã bị lộ, rekey giúp bảo vệ **phiên bản tệp mới**, nhưng người có bản sao tệp cũ và mật khẩu cũ vẫn đọc được dữ liệu từng có trong đó. Khi bí mật bên trong có nguy cơ lộ, phải **luân chuyển chính các credential ở DB, API, cloud hoặc hệ thống đích**, rồi cập nhật giá trị được bảo vệ bằng Vault. Rekey không thay thế thao tác đó.
+**Critical security consequence:** if the old Vault password was compromised, `rekey` protects **the new version of the file**, yet anyone holding an old file copy and the old password can still read the data previously inside it. When inner secrets are at risk of exposure, you must **rotate the actual credentials on DBs, APIs, clouds, or target systems**, then update the Vault-protected values. `rekey` does not replace that step.
 
-## 3. Vault ID: định danh phạm vi mật khẩu
+## 3. Vault ID: Identifying Password Scope
 
-Khi dùng nhiều môi trường, một tổ chức thường muốn quản lý riêng mật khẩu Vault cho `production` và `staging`. Ansible hỗ trợ **Vault ID** để đặt nhãn cho nguồn mật khẩu và dữ liệu mã hóa.
+When using multiple environments, an organization typically wants separate Vault passwords for `production` and `staging`. Ansible supports **Vault ID** to label password sources and encrypted data.
 
-Ví dụ:
+Example:
 
-| Môi trường | Nhãn Vault ID | Tệp | Nguồn mật khẩu |
+| Environment | Vault ID Label | File | Password Source |
 |---|---|---|---|
-| Production | `prod` | `group_vars/production/vault.yml` | Secret manager hoặc prompt dành riêng cho prod |
-| Staging | `stage` | `group_vars/staging/vault.yml` | Secret manager hoặc prompt dành riêng cho stage |
+| Production | `prod` | `group_vars/production/vault.yml` | Secret manager or prompt dedicated to prod |
+| Staging | `stage` | `group_vars/staging/vault.yml` | Secret manager or prompt dedicated to stage |
 
-Một nguồn được truyền cho Ansible dưới dạng:
+A source is passed to Ansible as:
 
 ~~~text
 --vault-id prod@prompt
 ~~~
 
-Phần `prod` là nhãn, `@prompt` yêu cầu nhập mật khẩu qua lời nhắc tương tác. Trong môi trường tự động hóa, có thể dùng nguồn mật khẩu là tệp được bảo vệ hoặc chương trình/script lấy bí mật từ hệ thống quản lý khóa; khi đó phải kiểm soát quyền và tránh ghi mật khẩu vào log.
+The `prod` part is the label, and `@prompt` asks for interactive password entry. In automated environments, the password source can be a protected file or a program/script fetching secrets from a key management system; permissions must be controlled and passwords must not be written to logs.
 
-**Nhãn Vault ID không phải cơ chế phân quyền mật mã.** Mật khẩu đúng vẫn là yếu tố cốt lõi để giải mã; Ansible có thể thử các nguồn mật khẩu phù hợp theo cấu hình và phiên bản. Vì vậy không coi việc một tệp ghi nhãn `prod` là đủ để cách ly bí mật production với staging.
+**A Vault ID label is not a cryptographic authorization mechanism.** The right password remains the core requirement for decryption; Ansible may try matching password sources depending on configuration and version. Therefore, do not treat a file labeled `prod` as sufficient by itself to isolate production secrets from staging.
 
-### Phân biệt hai kiểu đổi
+### Distinguishing Two Types of Changes
 
-- **Đổi mật khẩu, giữ nguyên nhãn:** vẫn gọi tệp bằng `prod`, nhưng cập nhật nguồn mật khẩu `prod` sang giá trị mới. Đây là tình huống phổ biến khi luân chuyển định kỳ.
-- **Đổi cả mật khẩu lẫn nhãn:** ví dụ chuyển từ nhãn `legacy_prod` sang `prod`. Cần cập nhật những nơi dùng Vault ID cũ; tên nhãn không nên bị coi như biến thể của mật khẩu.
+- **Change password, keep the same label:** still reference the file with `prod`, while updating the `prod` password source to a new value. This is the common case for periodic rotation.
+- **Change both password and label:** for example, migrating from `legacy_prod` to `prod`. Anywhere referencing the old Vault ID must be updated; label names should not be treated as password variants.
 
-Phần thực hành bên dưới chọn **giữ nhãn `prod`**, chỉ đổi mật khẩu của tệp production.
+The walkthrough below chooses **keeping the `prod` label** and changing only the password of the production file.
 
-## 4. Chuẩn bị trước khi chạy rekey
+## 4. Preparation Before Running rekey
 
-Không nên mở đầu bằng lệnh rekey ngay trên toàn bộ repository. Trước hết hãy xác nhận:
+Do not start by immediately running `rekey` across the entire repository. First, confirm:
 
-1. **Phạm vi tệp:** liệt kê chính xác các tệp Vault mã hóa toàn bộ thuộc `prod`. Không vô tình đưa `staging` hay tệp không dùng chung mật khẩu vào cùng lượt.
-2. **Quyền truy cập:** có thể đọc tệp bằng mật khẩu cũ và đã có mật khẩu mới từ nguồn đáng tin cậy.
-3. **Khả năng khôi phục:** có bản sao *đã mã hóa* trước khi thay đổi, lưu ở khu vực hạn chế truy cập, ngoài vị trí sẽ commit/publish.
-4. **Quy trình cập nhật người dùng:** máy developer được ủy quyền, CI/CD và controller sẽ nhận mật khẩu mới theo kênh nào.
-5. **Cửa sổ triển khai:** tránh để job đồng thời dùng hai phiên bản tệp và mật khẩu lệch nhau.
-6. **Môi trường xác minh:** có máy thử hoặc `--limit` phù hợp để kiểm tra playbook sau khi đổi.
-7. **Bí mật đầu vào:** không dùng mật khẩu thật làm tham số dòng lệnh, biến môi trường được log, chuỗi `-e` hoặc nội dung commit.
+1. **File scope:** list the exact whole-file encrypted Vault files belonging to `prod`. Do not accidentally include `staging` or files that do not share the same password in the same batch.
+2. **Access:** you can read the file with the old password and already have the new password from a trusted source.
+3. **Recoverability:** you have an *encrypted* backup copy before making changes, stored in an access-restricted area outside paths that will be committed or published.
+4. **User update plan:** determine the channel through which authorized developer machines, CI/CD, and controllers will receive the new password.
+5. **Deployment window:** avoid having jobs concurrently run with mismatched file versions and passwords.
+6. **Verification environment:** have a test machine or an appropriate `--limit` target to validate the playbook after the change.
+7. **Input secrecy:** never pass real passwords as command-line arguments, logged environment variables, `-e` strings, or commit contents.
 
-Chạy các lệnh kiểm tra môi trường từ thư mục `project/`:
+Run environment check commands from the `project/` directory:
 
 ~~~bash
 ansible --version
 ansible-vault --version
 
-# Chỉ xem dòng header, không in nội dung rõ
+# Inspect only the header line, without printing plaintext content
 head -n 1 group_vars/production/vault.yml
 head -n 1 group_vars/staging/vault.yml
 ~~~
 
-Với tệp có header Vault hợp lệ, dòng đầu thường bắt đầu bằng `$ANSIBLE_VAULT;`. Tuy nhiên chỉ nhìn header **không chứng minh** mật khẩu hiện có mở được tệp hay nội dung YAML hợp lệ.
+For files with a valid Vault header, the first line typically starts with `$ANSIBLE_VAULT;`. However, viewing the header alone **does not prove** that the current password can open the file or that the YAML inside is valid.
 
-### 4.1. Xác nhận khả năng mở tệp trước khi chuyển đổi
+### 4.1. Verify File Readability Before Conversion
 
-Trên terminal đáng tin cậy, có thể chạy:
+In a trusted terminal, you can run:
 
 ~~~bash
 ansible-vault view \
@@ -135,82 +135,82 @@ ansible-vault view \
   group_vars/production/vault.yml
 ~~~
 
-Lệnh này yêu cầu mật khẩu cũ rồi hiển thị **nội dung rõ**. Chỉ dùng khi thiết bị, terminal và quy trình ghi log phù hợp; tránh chiếu màn hình, ghi hình, chụp log hoặc copy nội dung ra kênh trao đổi. Không đưa đầu ra lệnh này vào ticket/CI log.
+This command asks for the old password and displays **plaintext content**. Use only when the device, terminal, and logging setup are appropriate; avoid screen sharing, video recording, log capture, or copying contents to messaging channels. Do not paste this command's output into tickets or CI logs.
 
-Nếu không mở được bằng mật khẩu cũ, **dừng rekey** và xác minh Vault ID, nguồn mật khẩu và tệp. Đổi khóa khi chưa chứng minh được trạng thái ban đầu khiến việc chẩn đoán và phục hồi khó hơn.
+If it cannot be opened with the old password, **halt the rekey** and verify the Vault ID, password source, and file. Changing keys without proving the starting state makes diagnosis and recovery harder.
 
-### 4.2. Lưu bản sao mã hóa an toàn
+### 4.2. Save an Encrypted Backup Copy Safely
 
-Ví dụ trên Linux hoặc macOS, từ thư mục `project/`:
+Example on Linux or macOS, from `project/`:
 
 ~~~bash
-# Tạo thư mục backup ở ngoài repository (cần điều chỉnh đường dẫn thực tế)
+# Create backup directory outside the repository (adjust path as needed)
 umask 077
 mkdir -p ../vault-rotation-backup
 
-# Sao lưu bản mã hóa, chưa có dữ liệu rõ nào được ghi ra
+# Back up the encrypted copy; no plaintext is written out
 cp group_vars/production/vault.yml \
   ../vault-rotation-backup/production-vault.yml.before-rekey
 ~~~
 
-Bản sao này vẫn được bảo vệ bằng **mật khẩu cũ**, nên phải phân quyền, quản lý thời hạn giữ và xóa theo chính sách của nhóm sau khi hoàn tất quá trình chuyển đổi. Không thêm backup vào Git hoặc artifact công khai. Nếu nơi lưu không đáp ứng yêu cầu bảo mật, hãy dùng hệ thống backup hoặc secret-management đã được tổ chức phê duyệt.
+This copy remains protected by the **old password**, so permissions, retention period, and deletion must follow team policy after the conversion finishes. Do not add backups to Git or public artifacts. If the storage location does not meet security requirements, use an organization-approved backup or secret-management system.
 
-Ở giai đoạn này cần bảo đảm tên bản sao không trùng với tệp của một lượt luân chuyển trước; tránh ghi đè bản khôi phục đang được dùng.
+At this stage, ensure the backup filename does not collide with a file from a previous rotation round; avoid overwriting an active recovery copy.
 
-## 5. Luân chuyển mật khẩu bằng `ansible-vault rekey`
+## 5. Rotating Passwords with `ansible-vault rekey`
 
-### 5.1. Trường hợp đơn giản: tệp Vault không dùng nhãn
+### 5.1. Simple Case: Vault File Without a Label
 
-Nếu tệp Vault được mã hóa theo quy trình không gắn Vault ID, cú pháp cơ bản là:
+If a Vault file was encrypted using a workflow without a Vault ID, the basic syntax is:
 
 ~~~bash
 ansible-vault rekey path/to/secrets.yml
 ~~~
 
-Ansible lần lượt hỏi mật khẩu hiện tại và mật khẩu mới (kèm xác nhận mật khẩu mới theo giao diện phiên bản). Khi hoàn tất thành công, nội dung tệp vẫn được mã hóa nhưng cần mật khẩu mới để mở.
+Ansible prompts sequentially for the current password and the new password (along with new password confirmation depending on the CLI version). When finished successfully, the file remains encrypted and requires the new password to open.
 
-Cú pháp này thích hợp để hiểu cơ chế. Với nhiều môi trường, nên chọn cách gọi tường minh bằng Vault ID để tránh nhầm nguồn mật khẩu.
+This syntax is handy for understanding the mechanism. With multiple environments, prefer calling explicitly with Vault IDs to avoid picking the wrong password source.
 
-### 5.2. Đổi mật khẩu tệp production và giữ Vault ID
+### 5.2. Changing the Production File Password While Keeping the Vault ID
 
 ~~~bash
-# Chạy từ project/, trên máy được phép thao tác với bí mật production
+# Run from project/, on a machine authorized to handle production secrets
 ansible-vault rekey \
   --vault-id prod@prompt \
   --new-vault-id prod@prompt \
   group_vars/production/vault.yml
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `--vault-id prod@prompt` cung cấp **nguồn mật khẩu hiện tại** để đọc tệp.
-- `--new-vault-id prod@prompt` cung cấp **nguồn mật khẩu mới** để mã hóa lại và gắn nhãn `prod` cho bản kết quả.
-- Đường dẫn cuối cùng là tệp được rekey **tại chỗ**, nên bản sao mã hóa trước đó rất quan trọng.
-- Lệnh trả về thành công có nghĩa thao tác rekey ở mức công cụ đã hoàn tất, **chưa thay thế** phần kiểm chứng dữ liệu và chạy thử.
+- `--vault-id prod@prompt` provides the **current password source** to read the file.
+- `--new-vault-id prod@prompt` provides the **new password source** to re-encrypt and attach the `prod` label to the resulting file.
+- The final path is the file rekeyed **in place**, which is why the earlier encrypted backup is essential.
+- Command success means the tool-level rekey operation finished; it **does not replace** data verification and dry-run testing.
 
-Tuy hai nguồn đều có nhãn `prod`, chúng đại diện hai **giá trị mật khẩu khác nhau theo thời điểm**. Hãy đọc đúng lời nhắc và nhập mật khẩu cũ ở phần mở khóa, mật khẩu mới ở phần mã hóa lại.
+Even though both sources carry the `prod` label, they represent two **different password values at different points in time**. Read each prompt carefully and enter the old password for unlocking and the new password for re-encrypting.
 
-Với phiên bản không hỗ trợ tùy chọn hoặc hành vi mong đợi, xác minh `ansible-vault rekey --help` trong môi trường đang dùng; không tự suy luận rằng mọi phiên bản CLI đều giống nhau.
+For versions whose options or behavior may differ, check `ansible-vault rekey --help` in your current environment; do not assume every CLI version behaves identically.
 
-### 5.3. Dùng nguồn mật khẩu được quản lý cho CI/controller
+### 5.3. Using Managed Password Sources for CI/Controller
 
-Trong pipeline, không nên cần người nhập mật khẩu. Một mô hình được quản lý có thể cung cấp hai nguồn mật khẩu tạm thời, chỉ máy thực thi được quyền đọc:
+In a pipeline, no human should need to type passwords. A managed setup can provide two temporary password sources readable only by the execution host:
 
 ~~~bash
-# Đường dẫn minh họa: hai tệp chỉ được cấp tạm thời bởi hệ thống bí mật
+# Illustrative paths: two files provisioned temporarily by a secret system
 ansible-vault rekey \
   --vault-id prod@/run/secrets/vault-prod-old \
   --new-vault-id prod@/run/secrets/vault-prod-new \
   group_vars/production/vault.yml
 ~~~
 
-Các đường dẫn ở trên **không tự tồn tại**; nhóm phải tích hợp nguồn bí mật thực sự. Mật khẩu cũ và mới phải được phân biệt, cấp quyền tối thiểu, không đưa vào output và thu hồi sau khi job kết thúc. Có thể dùng password client/script được Ansible hỗ trợ để truy xuất secret manager, nhưng script phải được kiểm soát quyền thực thi và bảo mật đầu ra.
+The paths above **do not exist automatically**; the team must integrate a real secret source. Old and new passwords must be kept distinct, granted with least privilege, omitted from output, and revoked once the job finishes. An Ansible-supported password client/script can be used to query a secret manager, provided script execution permissions and output security are strictly controlled.
 
-**Tuyệt đối tránh** ghi mật khẩu thẳng vào lệnh shell, ví dụ `echo 'mat-khau-that'`, vì lịch sử terminal, quá trình quan sát tiến trình, log CI hoặc bản ghi audit có thể lưu lại.
+**Strictly avoid** writing passwords directly in shell commands such as `echo 'real-password'`, because terminal history, process inspection, CI logs, or audit records can capture them.
 
-### 5.4. Đổi cả Vault ID khi có kế hoạch thay nhãn
+### 5.4. Changing the Vault ID Too When a Label Migration Is Planned
 
-Khi muốn thay nhãn `legacy_prod` bằng `prod`:
+When replacing the `legacy_prod` label with `prod`:
 
 ~~~bash
 ansible-vault rekey \
@@ -219,11 +219,11 @@ ansible-vault rekey \
   group_vars/production/vault.yml
 ~~~
 
-Sau đó playbook, controller, job CI và tài liệu vận hành cần dùng nhãn mới. Không thay đổi nhãn một cách tùy tiện nếu nhiều hệ thống vẫn đang gọi nhãn cũ.
+Afterward, playbooks, controllers, CI jobs, and runbooks must use the new label. Do not change labels casually if multiple systems still invoke the old label.
 
-### 5.5. Luân chuyển nhiều tệp
+### 5.5. Rotating Multiple Files
 
-Nếu nhiều tệp được mã hóa bằng **cùng mật khẩu cũ** và cùng chuyển sang **một mật khẩu mới**, có thể truyền nhiều đường dẫn:
+If multiple files are encrypted with **the same old password** and moving to **the same new password**, you can pass multiple paths:
 
 ~~~bash
 ansible-vault rekey \
@@ -233,49 +233,49 @@ ansible-vault rekey \
   group_vars/production/extra-vault.yml
 ~~~
 
-Trước khi chạy phải xác nhận cả hai tệp thực sự thuộc cùng phạm vi bảo vệ. Trong thực tế, nên ghi rõ danh sách tệp và kết quả xử lý từng tệp, tránh rekey hàng loạt bằng glob thiếu kiểm soát.
+Before running, verify that both files truly belong to the same protection scope. In practice, explicitly list files and record each file's outcome rather than batch-rekeying with unchecked globs.
 
-**Không giả định cập nhật nhiều tệp là một giao dịch nguyên tử.** Nếu thao tác gặp lỗi giữa chừng, có thể có tệp đã chuyển sang mật khẩu mới và tệp khác vẫn ở mật khẩu cũ. Khi đó cần đối chiếu từng tệp bằng đúng nguồn mật khẩu tương ứng và dùng bản sao mã hóa để khôi phục nếu cần.
+**Do not assume multi-file updates are an atomic transaction.** If the operation fails midway, some files may have switched to the new password while others remain on the old password. You must then reconcile each file using its corresponding password source and restore from the encrypted backup if needed.
 
-## 6. Kiểm tra dữ liệu sau khi rekey: ba lớp xác minh
+## 6. Verifying Data After Rekey: Three Verification Layers
 
-Rekey thành công ở cấp câu lệnh chưa đủ. Quy trình đáng tin cậy phải kiểm tra **khả năng giải mã**, **tính toàn vẹn của nội dung rõ** và **khả năng hoạt động của playbook**.
+Command-level rekey success is not enough. A reliable workflow must verify **decryptability**, **plaintext integrity**, and **playbook functionality**.
 
-### Lớp 1: xác nhận mật khẩu mới và nhãn tệp
+### Layer 1: Confirm New Password and File Label
 
 ~~~bash
-# Quan sát header mà không cần giải mã
+# Inspect header without decrypting
 head -n 1 group_vars/production/vault.yml
 
-# Kiểm tra mật khẩu mới giải mã được
+# Verify the new password decrypts the file
 ansible-vault view \
   --vault-id prod@prompt \
   group_vars/production/vault.yml
 ~~~
 
-Ở lệnh `view`, nhập **mật khẩu mới**. Nếu không mở được, kiểm tra việc nhập sai mật khẩu, nhãn, cấu hình nguồn hoặc trạng thái tệp; chưa cập nhật CI production.
+At the `view` prompt, enter the **new password**. If it fails to open, check for mistyped password, label, source config, or file state; do not update production CI yet.
 
-Để kiểm tra khả năng từ chối mật khẩu cũ, thử mở **tệp sau rekey** bằng nguồn mật khẩu cũ trong một môi trường kiểm thử được kiểm soát. Kết quả mong đợi là lỗi giải mã. Không cần để lệnh thất bại trong job production chỉ để tạo “bằng chứng”; có thể ghi nhận bằng bước kiểm tra riêng, không lưu bí mật vào log.
+To verify the old password is rejected, try opening the **rekeyed file** with the old password source in a controlled test environment. The expected outcome is a decryption error. There is no need to intentionally fail a production job just to create “proof”; record this in a separate verification step without storing secrets in logs.
 
-Lưu ý: nếu mật khẩu mới được nhập trùng mật khẩu cũ thì dù lệnh rekey báo hoàn tất, mục tiêu **luân chuyển khóa** vẫn chưa đạt. Quy trình cấp phát cần đảm bảo hai giá trị khác nhau.
+Note: if the new password entered happens to equal the old password, even though `rekey` reports completion, the **key rotation** goal has not been met. Provisioning workflows must ensure the two values differ.
 
-### Lớp 2: đối chiếu nội dung rõ trước và sau
+### Layer 2: Compare Plaintext Content Before and After
 
-Tính chất cần bảo toàn là:
+The property to preserve is:
 
 ~~~text
-Giải mã(backup-trước-rekey, mật-khẩu-cũ)
+Decrypt(backup-before-rekey, old-password)
         ==
-Giải mã(file-sau-rekey, mật-khẩu-mới)
+Decrypt(file-after-rekey, new-password)
 ~~~
 
-Việc hai ciphertext khác nhau **không đủ** để kết luận giá trị YAML bằng nhau. So sánh header hoặc kích thước tệp cũng không đủ. Khi có thể, hãy so sánh **byte của nội dung rõ** mà không ghi bản rõ lên đĩa.
+Seeing two different ciphertexts is **not enough** to conclude the YAML values match. Comparing headers or file sizes is also insufficient. Whenever feasible, compare the **bytes of decrypted plaintext** without writing plaintext to disk.
 
-Một phương án kiểm chứng nâng cao trên **Bash** có `sha256sum` và `awk` là tính fingerprint tạm thời cho hai luồng giải mã:
+An advanced verification option on **Bash** with `sha256sum` and `awk` is computing temporary fingerprints for the two decrypted streams:
 
 ~~~bash
-# Chỉ chạy trong terminal/môi trường riêng tư, không bật shell xtrace (-x)
-# Dừng ngay khi một lệnh giải mã hoặc bước băm bị lỗi
+# Run only in a private terminal/environment; do not enable shell xtrace (-x)
+# Stop immediately if a decryption or hashing step fails
 set -euo pipefail
 
 old_digest="$(
@@ -293,38 +293,38 @@ new_digest="$(
 )"
 
 if [ "$old_digest" = "$new_digest" ]; then
-  printf '%s\n' "PASS: nội dung rõ trước và sau rekey trùng nhau"
+  printf '%s\n' "PASS: plaintext before and after rekey match"
 else
-  printf '%s\n' "FAIL: nội dung rõ khác nhau; chưa đưa vào production"
+  printf '%s\n' "FAIL: plaintext differs; do not deploy to production"
   exit 1
 fi
 
 unset old_digest new_digest
 ~~~
 
-**Cách chạy và giới hạn:**
+**Usage and limitations:**
 
-- Lệnh `view` với **bản backup** cần **mật khẩu cũ**; với **tệp mới** cần **mật khẩu mới**. Do dùng `prod@prompt` cho cả hai, hãy chú ý thời điểm nhập.
-- Nội dung rõ đi qua pipeline trong bộ nhớ thay vì được tạo thành tệp YAML plaintext. Đầu ra chỉ có checksum và trạng thái. Tuy vậy, việc xử lý plaintext trong bộ nhớ vẫn cần môi trường đáng tin cậy.
-- Không bật `set -x`, không in biến ra console, không ghi checksum vào artifact/log công khai và không dùng các giá trị băm này làm “bằng chứng mật mã” công bố cho bên ngoài: khi bí mật có entropy thấp, fingerprint có thể giúp đoán thông tin.
-- `set -o pipefail` làm pipeline thất bại khi `ansible-vault view` không giải mã được, tránh trường hợp vô tình băm chuỗi rỗng. Đoạn mã dành cho Bash, không áp dụng nguyên dạng trong PowerShell hay POSIX `sh`.
-- Phép so sánh này xác nhận **nội dung byte-for-byte** theo đầu ra giải mã. Nó chưa kiểm tra rằng ứng dụng, role hay template tiêu thụ giá trị đúng.
+- Running `view` on the **backup** requires the **old password**; on the **new file**, it requires the **new password**. Since `prod@prompt` is used for both, pay attention to which prompt you are answering.
+- Plaintext flows through an in-memory pipeline rather than being saved as plaintext YAML files. Output shows only status. Still, processing plaintext in memory requires a trusted environment.
+- Do not enable `set -x`, do not print variables to the console, do not save checksums to public artifacts/logs, and do not publish these hashes externally as “cryptographic proof”: for low-entropy secrets, fingerprints can aid guessing.
+- `set -o pipefail` makes the pipeline fail if `ansible-vault view` fails to decrypt, preventing accidentally hashing an empty string. This snippet is for Bash and does not apply verbatim in PowerShell or POSIX `sh`.
+- This comparison confirms **byte-for-byte content** of the decrypted output. It does not check whether applications, roles, or templates consume the values properly.
 
-Nếu chính sách tổ chức không cho phép so sánh bằng checksum, hãy dùng công cụ kiểm chứng nội bộ đã được phê duyệt chạy trong bộ nhớ với quyền tối thiểu. Việc giải mã ra hai tệp tạm trên đĩa nên tránh vì khó kiểm soát bản sao rõ và cơ chế xóa an toàn.
+If organizational policy forbids checksum comparison, use an approved internal verification tool running in memory with least privilege. Avoid decrypting into two temporary files on disk because plaintext copies and secure deletion are hard to control.
 
-### Lớp 3: kiểm chứng với Ansible và máy thử
+### Layer 3: Validate with Ansible and a Test Machine
 
-Sau khi mật khẩu mới đã mở được tệp và nội dung rõ trùng khớp, kiểm tra playbook của ứng dụng ở phạm vi nhỏ:
+Once the new password opens the file and plaintext matches, test the application playbook on a small scope:
 
 ~~~bash
-# Chạy từ project/; giả sử playbook tham chiếu đúng group_vars/production
+# Run from project/; assumes playbook references group_vars/production properly
 ansible-playbook \
   -i inventory/hosts.yml \
   playbooks/deploy.yml \
   --syntax-check \
   --vault-id prod@prompt
 
-# Xem trước các thay đổi trên một máy có chủ đích
+# Preview changes on an intentional target host
 ansible-playbook \
   -i inventory/hosts.yml \
   playbooks/deploy.yml \
@@ -333,65 +333,65 @@ ansible-playbook \
   --vault-id prod@prompt
 ~~~
 
-Trong cả hai lệnh, nguồn `prod@prompt` phải cung cấp **mật khẩu mới**. `--syntax-check` hỗ trợ phát hiện nhiều lỗi cú pháp và tra cứu cấu trúc nhưng không chứng minh tất cả biến bí mật được dùng đúng ở runtime. `--check` có giới hạn tùy module; phải dùng môi trường kiểm thử và xác minh hành vi trước khi áp dụng thật.
+In both commands, `prod@prompt` must supply the **new password**. `--syntax-check` catches many syntax and structural lookup errors, though it does not prove every secret variable is used properly at runtime. `--check` has per-module limitations; test in a staging environment and verify behavior before applying for real.
 
-**Không tự động bật `--diff` trong bài toán chứa bí mật.** Một số task có thể hiển thị dữ liệu nhạy cảm khi in thay đổi; sử dụng `no_log: true` cho task thích hợp và cấu hình logging/CI phù hợp. `no_log` giúp giảm lộ thông tin trong kết quả task nhưng không thay thế quản lý quyền truy cập controller và tệp bí mật.
+**Do not automatically turn on `--diff` in workflows containing secrets.** Some tasks may print sensitive data when showing changes; apply `no_log: true` on appropriate tasks and configure logging/CI properly. `no_log` reduces exposure in task results, though it does not replace controller and secret-file access management.
 
-Nếu playbook dùng nhiều Vault ID, cần cung cấp tất cả nguồn liên quan theo cấu hình tổ chức, ví dụ cả `--vault-id prod@prompt` lẫn `--vault-id stage@prompt` khi thật sự có dữ liệu từ hai phạm vi. Không truyền mật khẩu staging vào nơi chỉ cần production.
+If the playbook uses multiple Vault IDs, provide all relevant sources per organizational setup—for instance, both `--vault-id prod@prompt` and `--vault-id stage@prompt` when data from both scopes is truly needed. Do not pass staging passwords where only production is required.
 
-## 7. Cập nhật nguồn mật khẩu ở các môi trường thực thi
+## 7. Updating Password Sources Across Execution Environments
 
-Rekey tệp trong Git hoặc workspace chỉ là một phần của thay đổi. Môi trường điều khiển Ansible phải biết nguồn mật khẩu mới.
+Rekeying a file in Git or a workspace is only part of the change. Ansible control environments must know the new password source.
 
-| Nơi sử dụng | Việc phải cập nhật | Cách kiểm tra |
+| Usage Location | What Must Be Updated | How to Verify |
 |---|---|---|
-| Máy developer được cấp quyền | Mật khẩu Vault mới hoặc đường dẫn đến password client mới | `ansible-vault view` với tệp mới |
-| CI/CD | Secret/credential được quản lý của job, hạn chế đọc | Job thử nghiệm chạy với mã/tệp mới |
-| Automation controller | Credential Vault tương ứng với nhãn `prod` | Job test hoặc launch kiểm soát trước rollout |
-| Playbook và role | Tên Vault ID khi nhãn thay đổi; biến vẫn giữ hợp đồng | `--syntax-check` và thử trên host nhỏ |
-| Repository | Commit những **tệp đã mã hóa** sau rekey | Review diff chỉ thấy ciphertext và metadata cần thiết |
-| Backup | Lưu bản trước/sau theo chính sách, biết rõ mật khẩu tương ứng | Thử khả năng khôi phục ở môi trường cô lập |
+| Authorized developer machines | New Vault password or path to new password client | `ansible-vault view` on the new file |
+| CI/CD | Managed job secret/credential, with restricted read access | Test job running against new code/files |
+| Automation controller | Vault credential corresponding to the `prod` label | Test job or controlled launch before rollout |
+| Playbooks and roles | Vault ID name if label changed; variable contract remains intact | `--syntax-check` and small-host test |
+| Repository | Commit the **encrypted files** after rekey | Diff review shows only ciphertext and needed metadata |
+| Backups | Store before/after copies per policy with clearly tracked matching passwords | Test recovery in an isolated environment |
 
-Một sơ đồ luồng công việc:
+Workflow diagram:
 
 ~~~mermaid
 flowchart TD
-  A["Tệp Vault + mật khẩu cũ"] --> B["Sao lưu bản mã hóa có kiểm soát"]
-  B --> C["Chạy ansible-vault rekey"]
-  C --> D{"Mật khẩu mới mở được?"}
-  D -->|Không| R["Dừng và phục hồi / điều tra"]
-  D -->|Có| E{"Nội dung giải mã trùng?"}
-  E -->|Không| R
-  E -->|Có| F["Cập nhật secret source của CI/controller"]
-  F --> G["Kiểm tra playbook trên host thử"]
-  G --> H{"Thành công?"}
-  H -->|Không| R
-  H -->|Có| I["Triển khai có kiểm soát và xác nhận hoàn tất"]
+  A["Vault file + old password"] --> B["Controlled backup of encrypted file"]
+  B --> C["Run ansible-vault rekey"]
+  C --> D{"Does new password open it?"}
+  D -->|No| R["Stop and restore / investigate"]
+  D -->|Yes| E{"Does decrypted content match?"}
+  E -->|No| R
+  E -->|Yes| F["Update CI/controller secret source"]
+  F --> G["Test playbook on test host"]
+  G --> H{"Succeeded?"}
+  H -->|No| R
+  H -->|Yes| I["Controlled rollout and confirm completion"]
 ~~~
 
-Nên thống nhất thời điểm đổi source với thời điểm deploy ciphertext mới: **job nhận tệp mới nhưng còn password cũ sẽ lỗi**, và **job nhận password mới nhưng đang checkout bản cũ có thể lỗi**. Vì vậy, trong khoảng chuyển tiếp cần khóa lịch chạy không đồng bộ hoặc có cơ chế điều phối phù hợp để tránh job đụng hai trạng thái.
+Synchronize switching the password source with deploying the new ciphertext: **a job receiving the new file while still using the old password will fail**, and **a job receiving the new password while checking out the old file revision may fail**. During the transition window, lock asynchronous schedules or use appropriate coordination to prevent jobs from hitting mixed states.
 
-## 8. Trường hợp không dùng được `rekey` trực tiếp
+## 8. Cases Where `rekey` Cannot Be Used Directly
 
-### 8.1. Biến mã hóa riêng bằng `encrypt_string`
+### 8.1. Variables Individually Encrypted with `encrypt_string`
 
-Ansible Vault hỗ trợ hai dạng sử dụng:
+Ansible Vault supports two usage forms:
 
-1. **Mã hóa toàn bộ tệp**, nhận dạng bằng header `$ANSIBLE_VAULT;...` ngay từ dòng đầu.
-2. **Mã hóa một giá trị YAML trong tệp còn đọc được**, thường thể hiện bằng tag `!vault |`.
+1. **Whole-file encryption**, identified by the `$ANSIBLE_VAULT;...` header on the very first line.
+2. **Single YAML value encryption inside an otherwise readable file**, usually shown with a `!vault |` tag.
 
-Ví dụ cấu trúc loại hai:
+Example of the second structure:
 
 ~~~yaml
 app_name: demo
 api_token: !vault |
   $ANSIBLE_VAULT;1.2;AES256;prod
-  <các dòng mã hóa minh họa>
+  <illustrative encrypted lines>
 ~~~
 
-Đây là ví dụ định dạng không chứa ciphertext hợp lệ. `ansible-vault rekey` được thiết kế cho **tệp Vault được mã hóa toàn bộ**; không dùng nó để đổi password của các chuỗi `!vault` nhúng trong YAML. Nếu cần luân chuyển lớp mã hóa của một giá trị nhúng, phải giải mã giá trị cũ trong môi trường bảo mật và mã hóa lại bằng mật khẩu mới, rồi thay đúng block `!vault` đó.
+This is a format example without valid ciphertext. `ansible-vault rekey` is designed for **whole-file encrypted Vault files**; do not use it to change the password of `!vault` strings embedded in YAML. To rotate the encryption layer of an embedded value, decrypt the old value in a secure environment, re-encrypt it with the new password, and replace that exact `!vault` block.
 
-Cách nhập giá trị rõ qua stdin khi **tạo lại** chuỗi mã hóa (tránh truyền plaintext trực tiếp trong đối số lệnh):
+Reading plaintext via stdin when **regenerating** an encrypted string (avoiding plaintext directly in command arguments):
 
 ~~~bash
 ansible-vault encrypt_string \
@@ -399,75 +399,74 @@ ansible-vault encrypt_string \
   --stdin-name api_token
 ~~~
 
-Lệnh yêu cầu mật khẩu Vault và nhận giá trị rõ từ stdin theo cách công cụ hỗ trợ; đầu ra là đoạn YAML đã mã hóa, cần chèn vào tệp phù hợp. Đừng nhập hoặc paste bí mật trên terminal có ghi log. Nếu tệp chứa nhiều chuỗi `!vault`, phải xử lý và xác minh đúng từng giá trị; không thể suy ra “đã rekey toàn bộ” chỉ vì một tệp YAML chứa chúng được sửa.
+The command prompts for the Vault password and accepts plaintext from stdin as supported by the tool; the output is an encrypted YAML snippet to insert into the target file. Never type or paste secrets into a terminal being logged. If a file contains multiple `!vault` strings, handle and verify each value individually; do not assume the entire YAML file was “rekeyed” simply because one embedded value was updated.
 
-### 8.2. Tệp bị chỉnh sửa sai hoặc không còn là Vault ciphertext
+### 8.2. Improperly Edited Files or Files That Are No Longer Vault Ciphertext
 
-Nếu header không đúng, dữ liệu mã hóa bị cắt hoặc file đã bị giải mã ra plaintext từ trước, `rekey` có thể báo lỗi. Không cố sửa ciphertext bằng tay. Đối chiếu bản lưu có thể giải mã, khôi phục trạng thái đúng rồi thực hiện lại qua công cụ.
+If the header is malformed, encrypted data was truncated, or the file was previously decrypted to plaintext, `rekey` may throw an error. Never try fixing ciphertext manually. Cross-check a decryptable backup, restore a valid state, and then rerun via the tool.
 
-### 8.3. Một file mở bằng nhiều nguồn mật khẩu
+### 8.3. Opening a File Using Multiple Password Sources
 
-Một số hệ thống dùng nhiều `--vault-id` để mở các tệp thuộc các phạm vi khác nhau. Khi chạy rekey, hãy chắc chắn mật khẩu cũ dùng để giải mã tệp mục tiêu là đúng nguồn cần thay. Không dùng việc Ansible “tình cờ thử được một mật khẩu khác” để xác định phạm vi sở hữu của file.
+Some setups pass multiple `--vault-id` options to open files from different scopes. When running `rekey`, make sure the old password used to decrypt the target file comes from the exact source being replaced. Do not rely on Ansible “happening to fall back to another password” to determine file ownership.
 
-## 9. Xử lý sự cố và phương án quay lại
+## 9. Troubleshooting and Rollback Plan
 
-| Tình huống | Cách nhận biết | Hành động |
+| Scenario | How to Spot It | Action |
 |---|---|---|
-| Mật khẩu cũ không mở được backup | `ansible-vault view` báo lỗi giải mã | Kiểm tra đúng file, Vault ID và secret source; chưa rekey tiếp |
-| Lệnh rekey báo lỗi hoặc bị gián đoạn | Exit status khác 0, có tệp không rõ trạng thái | Phân loại từng tệp: thử bằng mật khẩu mới/cũ trên bản sao, đối chiếu backup |
-| Mật khẩu mới không mở được file vừa rekey | Không giải mã được | Dừng cập nhật controller; kiểm tra source, nhãn, nhập liệu và quyền |
-| Tệp đã rekey nhưng dữ liệu rõ khác bản backup | Digest/đối chiếu thất bại | Không deploy; truy vết thay đổi, khôi phục bản mã hóa đã xác nhận |
-| CI báo lỗi decrypt sau merge | Secret source chưa cập nhật hoặc CI dùng revision cũ | Đồng bộ phiên bản tệp và phiên bản credential; chạy thử có kiểm soát |
-| Một phần tệp được đổi, phần khác chưa | Nhiều tệp cho kết quả decrypt khác nhau | Lập bảng trạng thái từng file rồi xử lý có chọn lọc; không chạy lại hàng loạt thiếu kiểm soát |
-| Người dùng vẫn đọc được bản mã hóa cũ bằng mật khẩu cũ | Backup/Git history tồn tại | Đây là hành vi bình thường; quản lý bản sao cũ và xoay credential thực nếu có nguy cơ lộ |
-| Mật khẩu mới bị mất sau khi đã rekey | Không có nguồn nào mở được bản mới | Phục hồi từ backup **còn mở bằng mật khẩu cũ** và lặp lại luân chuyển có kiểm soát |
+| Old password cannot open backup | `ansible-vault view` throws decryption error | Verify file, Vault ID, and secret source; do not proceed with rekey |
+| `rekey` errors out or is interrupted | Non-zero exit status, unclear state on some files | Triage each file: test with new/old password on copies, compare with backup |
+| New password cannot open rekeyed file | Decryption fails | Halt controller updates; check source, label, input, and permissions |
+| File rekeyed, yet plaintext differs from backup | Digest/comparison fails | Do not deploy; trace changes and restore the verified encrypted copy |
+| CI reports decrypt failure after merge | Secret source not updated or CI checked out old revision | Synchronize file version and credential version; run controlled test |
+| Some files converted, others not | Different files yield different decrypt results | Build a per-file status table and handle selectively; do not blindly rerun batches |
+| Users can still read old encrypted copies with old password | Backups/Git history exist | Expected behavior; manage old copies and rotate inner credentials if exposure risk exists |
+| New password lost after rekeying | No source can open the new version | Restore from backup **still decryptable with old password** and repeat rotation in a controlled manner |
 
-### Phục hồi một tệp bằng bản sao mã hóa
+### Restoring a File from an Encrypted Backup
 
-Nếu đã xác nhận bản backup là đúng và có quyền khôi phục, có thể thực hiện trên **máy thử hoặc nhánh khôi phục** trước:
+Once the backup is verified and recovery is authorized, test on a **staging machine or recovery branch** first:
 
 ~~~bash
-# Ví dụ thủ công: chỉ chạy sau khi xác nhận đúng nguồn và đích
+# Manual example: run only after verifying exact source and destination
 cp ../vault-rotation-backup/production-vault.yml.before-rekey \
   group_vars/production/vault.yml
 ~~~
 
-Thao tác này đưa tệp trở về **ciphertext cũ**, nghĩa là cần **mật khẩu cũ**; không được tiếp tục dùng credential mới rồi kỳ vọng tệp cũ mở được. Phải đồng bộ rollback với CI/controller, review thay đổi trong Git và xác minh các job chưa chạy lẫn phiên bản.
+This reverts the file to the **old ciphertext**, meaning the **old password** is required; do not continue supplying the new credential expecting the old file to open. Synchronize rollback with CI/controller, review the Git change, and check queued jobs and revisions.
 
-Khi không còn bản backup hay mật khẩu cũ/mới hợp lệ, Ansible Vault không có “mật khẩu khôi phục” mặc định. Cần dựa vào chính sách sao lưu/khôi phục của tổ chức và có thể phải cấp lại các bí mật ở hệ thống nguồn.
+When neither a backup nor a valid old/new password remains, Ansible Vault has no default “recovery password.” Rely on the organization's backup/recovery policies, which may require reissuing secrets on source systems.
 
-### Checklist xác nhận hoàn tất
+### Completion Verification Checklist
 
-- [ ] Liệt kê được các tệp Vault thuộc phạm vi luân chuyển.
-- [ ] Bản sao **mã hóa** trước rekey được lưu an toàn, có thể mở bằng mật khẩu cũ.
-- [ ] Tất cả các tệp mục tiêu đã rekey thành công và mở được bằng mật khẩu mới.
-- [ ] Nội dung rõ được đối chiếu với bản trước chuyển đổi, không phát sinh khác biệt ngoài dự kiến.
-- [ ] Nhãn Vault ID và nguồn mật khẩu mới được cấu hình nhất quán.
-- [ ] Playbook chạy qua kiểm thử phù hợp, ít nhất trên môi trường hoặc host thử nghiệm.
-- [ ] CI/controller và developer được cấp quyền đã nhận hướng dẫn chuyển đổi.
-- [ ] Backup, Git history và việc thu hồi mật khẩu cũ được xử lý theo chính sách.
-- [ ] Nếu có dấu hiệu lộ dữ liệu, bí mật của DB/API/service bên trong được đánh giá để luân chuyển riêng.
+- [ ] Listed all Vault files within the rotation scope.
+- [ ] Saved an **encrypted** pre-rekey backup securely, verified decryptable with the old password.
+- [ ] All target files successfully rekeyed and verified decryptable with the new password.
+- [ ] Plaintext content compared against pre-conversion copy with no unexpected differences.
+- [ ] Vault ID label and new password source configured consistently.
+- [ ] Playbook passed appropriate testing, at least on a staging environment or test host.
+- [ ] CI/controller and authorized developers received transition instructions.
+- [ ] Backups, Git history, and old password revocation handled according to policy.
+- [ ] If any signs of data exposure existed, inner DB/API/service secrets evaluated for separate rotation.
 
-## 10. Bài tập thực hành: đổi mật khẩu prod mà giữ nguyên dữ liệu
+## 10. Hands-On Exercise: Rotating the prod Password While Preserving Data
 
-**Bối cảnh:** Nhóm Platform đang quản lý hai nhóm host `production` và `staging` bằng Ansible. Hai tệp `group_vars/production/vault.yml` và `group_vars/staging/vault.yml` dùng hai Vault ID khác nhau. Chỉ mật khẩu mở tệp **production** phải được đổi; mật khẩu staging cần giữ nguyên.
+**Scenario:** The Platform team manages two host groups, `production` and `staging`, with Ansible. `group_vars/production/vault.yml` and `group_vars/staging/vault.yml` use two different Vault IDs. Only the password opening the **production** file must be changed; the staging password must remain unchanged.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo một tệp YAML demo chứa các giá trị **không nhạy cảm** và mã hóa toàn bộ bằng Ansible Vault với nhãn `prod` trong môi trường thực hành cô lập. Không dùng credential thật.
-2. Tạo bản sao đã mã hóa và kiểm tra mở bằng mật khẩu ban đầu.
-3. Chạy `ansible-vault rekey` bằng `--vault-id prod@prompt` và `--new-vault-id prod@prompt`.
-4. Kiểm tra mật khẩu mới mở được, mật khẩu cũ không còn mở được **bản mã mới**.
-5. Đối chiếu nội dung rõ trước và sau bằng cách không ghi plaintext xuống đĩa.
-6. Mô tả vì sao tệp staging phải giữ nguyên và cách kiểm tra nó không bị thay đổi.
-7. Giả sử có một token nằm trong block `!vault` của tệp YAML plaintext: giải thích vì sao phải xử lý riêng và nêu cách mã hóa lại bằng `encrypt_string`.
-8. Giả sử job CI bị lỗi sau khi code được merge: đề xuất thứ tự kiểm tra ciphertext, Vault ID, secret source và revision của job.
+1. Create a demo YAML file containing **non-sensitive** values and encrypt it in full using Ansible Vault with the `prod` label in an isolated practice environment. Do not use real credentials.
+2. Create an encrypted backup copy and verify opening it with the initial password.
+3. Run `ansible-vault rekey` using `--vault-id prod@prompt` and `--new-vault-id prod@prompt`.
+4. Verify the new password opens the file and the old password no longer opens the **new encrypted version**.
+5. Compare plaintext before and after without writing plaintext to disk.
+6. Describe why the staging file must remain untouched and how to verify it was not modified.
+7. Suppose a token resides in a `!vault` block of a plaintext YAML file: explain why it must be handled separately and show how to re-encrypt it with `encrypt_string`.
+8. Suppose a CI job fails after code is merged: propose an order for checking ciphertext, Vault ID, secret source, and job revision.
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được mật khẩu Vault với credential bên trong; có bản sao phục hồi hợp lệ; công cụ rekey đúng tệp; có kiểm tra mật khẩu mới, nội dung giải mã và playbook; không để lộ secret khi thử; và có phương án phối hợp CI/controller.
+**Completion criteria:** You distinguish the Vault password from inner credentials; maintain a valid recovery copy; rekey the right file; verify the new password, decrypted contents, and playbook; avoid exposing secrets during testing; and have a coordination plan for CI/controller.
 
-## 11. Những điểm cần nhớ
+## 11. Key Takeaways
 
-`ansible-vault rekey` là thao tác luân chuyển **mật khẩu mã hóa tệp Vault**, bảo toàn nội dung rõ nhưng tạo bản mã mới. Dùng `--vault-id` và `--new-vault-id` khi cần chỉ rõ nguồn cũ/mới; kiểm tra các file mục tiêu theo đúng nhãn và tránh nhầm phạm vi giữa production, staging.
+`ansible-vault rekey` rotates the **Vault file encryption password**, preserving plaintext content while generating new ciphertext. Use `--vault-id` and `--new-vault-id` to specify old/new sources explicitly; check target files by label and avoid mixing up production and staging scopes.
 
-Một lần chuyển đổi chỉ có thể coi là xong khi **mật khẩu mới hoạt động**, **nội dung rõ trước/sau trùng nhau**, **playbook được kiểm thử** và **nguồn mật khẩu của controller/CI đã đồng bộ với phiên bản tệp mới**. Bản sao mã hóa cũ và Git history không tự mất hiệu lực, nên nếu có nguy cơ lộ bí mật phải xử lý cả các credential trong hệ thống đích. Đây là cách vận hành Vault an toàn cùng inventory, roles, collections và playbook trên nhiều máy nhất quán.
-
+A rotation is complete only when **the new password works**, **plaintext before and after matches**, **the playbook is tested**, and **controller/CI password sources are synchronized with the new file version**. Old encrypted copies and Git history do not lose validity on their own, so if secret exposure is possible, inner credentials on target systems must also be addressed. This keeps Vault operations safe alongside inventories, roles, collections, and playbooks across consistent multi-machine deployments.

@@ -1,69 +1,69 @@
-# Phụ thuộc và thứ tự chạy
+# Dependencies and Startup Order
 
-## Kết hợp healthcheck với điều kiện service_healthy
+## Combining `healthcheck` with the `service_healthy` Condition
 
-Trong Docker Compose, **container đã được khởi động không có nghĩa ứng dụng bên trong đã sẵn sàng nhận yêu cầu**. PostgreSQL có thể còn khởi tạo dữ liệu, Redis chưa nhận kết nối, API vẫn đang nạp cấu hình hoặc migration chưa hoàn tất. Nếu service phụ thuộc bắt đầu gọi quá sớm, bạn có thể gặp lỗi **Connection refused**, **timeout** hoặc khởi động thất bại dù sau vài giây dependency hoạt động bình thường.
+In Docker Compose, **a started container does not mean the application inside is ready to accept requests**. PostgreSQL may still be initializing data, Redis may not be accepting connections yet, an API may still be loading configuration, or migrations may not be finished. If a dependent service begins calling too early, you may hit **Connection refused**, **timeouts**, or startup failures even though the dependency works normally a few seconds later.
 
-Compose cung cấp hai mảnh ghép để giải quyết **giai đoạn khởi tạo** này:
+Compose provides two building blocks to solve this **initialization phase**:
 
-- **healthcheck:** một phép kiểm tra chạy trong ngữ cảnh container, giúp Docker đánh giá tình trạng **starting**, **healthy** hoặc **unhealthy**.
-- **depends_on** với **condition: service_healthy:** yêu cầu Compose chờ dependency đạt trạng thái **healthy** trước khi khởi tạo service phụ thuộc theo thứ tự áp dụng.
+- **healthcheck:** a probe executed inside the container context, allowing Docker to evaluate **starting**, **healthy**, or **unhealthy** status.
+- **depends_on** with **condition: service_healthy:** instructs Compose to wait for the dependency to reach **healthy** before creating the dependent service in the applicable startup order.
 
-Bài học thuộc chương **Phụ thuộc và thứ tự chạy** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng đến khả năng khai báo và vận hành stack nhiều container với service, network, volume, biến môi trường, healthcheck, secrets, dữ liệu bền vững và xử lý sự cố cho môi trường phát triển hoặc kiểm thử tích hợp có thể tái tạo. Ở đây, ta thiết kế **readiness gate lúc startup** và quan sát những gì nó **làm được** cũng như **không làm được**.
+This lesson belongs to the **Dependencies and Startup Order** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module targets declaring and operating multi-container stacks with services, networks, volumes, environment variables, healthchecks, secrets, persistent data, and troubleshooting for reproducible development or integration-testing environments. Here, we design a **startup readiness gate** and observe what it **can** and **cannot** do.
 
-**Ý tưởng quan trọng nhất:** **service_healthy giải quyết thứ tự khởi tạo dựa trên health status, không phải cam kết dependency sẽ luôn khỏe về sau**. Ứng dụng vẫn phải có timeout, retry/backoff và khả năng reconnect phù hợp.
+**Most important idea:** **`service_healthy` resolves initialization order based on health status; it is not a promise that the dependency will stay healthy afterward**. Applications still need proper timeouts, retry/backoff, and reconnection capability.
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **container running**, **service ready** và **healthcheck healthy**.
-2. Viết healthcheck cho service và đọc ý nghĩa **test**, **interval**, **timeout**, **retries**, **start_period**.
-3. Dùng cú pháp dài **depends_on.<service>.condition: service_healthy**.
-4. So sánh **service_started**, **service_healthy** và **service_completed_successfully** trong các tình huống phù hợp.
-5. Thực hành stack **Redis → Python API → client**, trong đó API chờ Redis healthy và client chờ API healthy.
-6. Kiểm tra bằng **docker compose ps**, **logs**, **exec**, **docker inspect** và HTTP.
-7. Mô phỏng dependency mất kết nối **sau startup**, rồi giải thích tại sao Compose không tự điều phối lại toàn bộ stack chỉ vì health chuyển sang unhealthy.
-8. Chẩn đoán healthcheck sai, readiness giả, thời gian grace period không hợp lý và lạm dụng sleep.
+1. Distinguish **container running**, **service ready**, and **healthcheck healthy**.
+2. Write a service healthcheck and interpret **test**, **interval**, **timeout**, **retries**, and **start_period**.
+3. Use the long syntax **depends_on.<service>.condition: service_healthy**.
+4. Compare **service_started**, **service_healthy**, and **service_completed_successfully** in appropriate scenarios.
+5. Run a **Redis → Python API → client** stack where the API waits for Redis healthy and the client waits for API healthy.
+6. Inspect using **docker compose ps**, **logs**, **exec**, **docker inspect**, and HTTP.
+7. Simulate a dependency losing connectivity **after startup**, then explain why Compose does not automatically re-orchestrate the entire stack just because health transitions to unhealthy.
+8. Diagnose broken healthchecks, false readiness, improper grace periods, and overuse of sleep.
 
-### 2. Started không đồng nghĩa ready
+### 2. Started Does Not Mean Ready
 
-Cần tách các trạng thái và điều kiện:
+Separate the states and conditions:
 
-| Khái niệm | Ví dụ | Có khẳng định sẵn sàng phục vụ nghiệp vụ? |
+| Concept | Example | Confirms Business Serving Readiness? |
 |---|---|---|
-| **Container created** | Docker đã tạo metadata/container filesystem | Không |
-| **Container running** | Tiến trình chính của container đang chạy | Không |
-| **Port đang lắng nghe** | Redis mở cổng 6379 | Chưa chắc: ứng dụng có thể chưa nhận lệnh đúng |
-| **Healthcheck healthy** | Lệnh probe do bạn định nghĩa trả exit code 0 | **Chỉ trong phạm vi điều probe kiểm tra** |
-| **Service ready** | Ứng dụng có thể thực hiện các thao tác cần thiết | Phải được chứng minh bằng probe phù hợp |
-| **Integration test đạt** | API gọi Redis, trả response và dữ liệu đúng | Bằng chứng mạnh hơn cho một luồng đã kiểm thử |
+| **Container created** | Docker created metadata/container filesystem | No |
+| **Container running** | The container's main process is running | No |
+| **Port listening** | Redis opens port 6379 | Not necessarily: the app may not accept commands properly yet |
+| **Healthcheck healthy** | The probe command you defined returns exit code 0 | **Only within the scope of what the probe tests** |
+| **Service ready** | The application can perform the required operations | Must be proven by an appropriate probe |
+| **Integration test passing** | API calls Redis and returns proper response and data | Stronger evidence for a tested flow |
 
-Ví dụ, PostgreSQL có thể đã khởi động tiến trình nhưng đang khởi tạo cluster, áp dụng recovery hoặc chưa cho phép kết nối. Với Redis, tiến trình chính có thể chạy nhưng thao tác **PING** vẫn chưa trả lời. Với API, cổng HTTP có thể mở trước khi ứng dụng nạp xong schema hoặc xác minh dependency.
+For instance, PostgreSQL may have started its process while still initializing the cluster, running recovery, or not allowing connections yet. With Redis, the main process may be running while **PING** does not respond yet. With an API, the HTTP port may open before the app finishes loading schemas or verifying dependencies.
 
-**Lệnh sleep cố định không phải readiness check**. Viết **sleep 15** chỉ trì hoãn một khoảng thời gian tùy ý: đôi khi quá lâu, đôi khi chưa đủ. Một healthcheck phù hợp đo **trạng thái có thể sử dụng**, còn **service_healthy** giúp Compose chờ trạng thái đó tại thời điểm khởi tạo.
+**A fixed `sleep` command is not a readiness check**. Writing **sleep 15** merely pauses for an arbitrary interval: sometimes too long, sometimes not long enough. A proper healthcheck measures **usable state**, and **service_healthy** lets Compose wait for that state at initialization time.
 
-### 3. Sơ đồ phụ thuộc: định nghĩa thứ tự nhưng không thay thế phục hồi
+### 3. Dependency Diagram: Defines Order, Not Recovery
 
 ~~~mermaid
 flowchart TD
-    R["Redis container đang chạy"] --> RH{"redis-cli ping<br/>healthy?"}
-    RH -->|"Chưa"| RW["Chờ / thử healthcheck tiếp"]
+    R["Redis container running"] --> RH{"redis-cli ping<br/>healthy?"}
+    RH -->|"No"| RW["Wait / continue probing healthcheck"]
     RW --> RH
-    RH -->|"Có"| A["Compose khởi tạo API"]
+    RH -->|"Yes"| A["Compose creates API"]
     A --> AH{"GET /health<br/>API healthy?"}
-    AH -->|"Chưa"| AW["Chờ API sẵn sàng"]
+    AH -->|"No"| AW["Wait for API readiness"]
     AW --> AH
-    AH -->|"Có"| C["Compose khởi tạo client"]
-    C --> L["Client tiếp tục gọi API"]
-    L -. "Dependency có thể hỏng về sau" .-> F["Cần retry/reconnect và giám sát"]
+    AH -->|"Yes"| C["Compose creates client"]
+    C --> L["Client continues calling API"]
+    L -. "Dependency can fail later" .-> F["Needs retry/reconnect and monitoring"]
 ~~~
 
-Mỗi mũi tên phụ thuộc thể hiện **điều kiện khi Compose khởi tạo service**, không phải một bộ giám sát tự động luôn khởi động lại mọi dependent nếu một service bất kỳ chuyển sang unhealthy.
+Each dependency arrow represents a **condition when Compose creates a service**, not an automatic supervisor that always restarts every dependent whenever any service turns unhealthy.
 
-### 4. Cấu trúc của healthcheck
+### 4. Structure of a `healthcheck`
 
-Một ví dụ gọn cho Redis:
+A concise example for Redis:
 
 ~~~yaml
 services:
@@ -77,46 +77,46 @@ services:
       start_period: 10s
 ~~~
 
-| Thành phần | Ý nghĩa | Điều cần lưu ý |
+| Component | Meaning | Things to Keep in Mind |
 |---|---|---|
-| **test** | Lệnh probe mà Docker thực thi trong container | Lệnh phải tồn tại trong image và phản ánh readiness mong muốn |
-| **interval** | Khoảng giữa các lần probe theo cơ chế healthcheck | Quá ngắn có thể tạo tải không cần thiết |
-| **timeout** | Thời gian tối đa cho mỗi lần probe | Quá ngắn tạo false negative khi service chậm |
-| **retries** | Số lần lỗi liên tiếp để đánh giá unhealthy sau khi áp dụng grace period | Không phải số lần Compose tự restart |
-| **start_period** | Thời gian ưu tiên cho quá trình khởi động, trong đó lỗi probe không bị tính vào ngưỡng thất bại | Không phải lệnh “sleep” chặn toàn bộ Docker |
-| **start_interval** | Tùy chọn điều chỉnh nhịp probe trong giai đoạn khởi động trên phiên bản Compose/Engine hỗ trợ | Không bắt buộc cho ví dụ, kiểm tra phiên bản trước khi dùng |
+| **test** | Probe command Docker runs inside the container | Command must exist in the image and reflect desired readiness |
+| **interval** | Interval between probe runs per healthcheck mechanics | Too short can create unnecessary load |
+| **timeout** | Maximum time allowed per probe run | Too short causes false negatives when service is slow |
+| **retries** | Consecutive failures needed to mark unhealthy after grace period applies | Not the number of times Compose auto-restarts |
+| **start_period** | Startup grace window during which probe failures do not count toward the failure threshold | Not a "sleep" command blocking all of Docker |
+| **start_interval** | Optional setting adjusting probe cadence during startup on supporting Compose/Engine versions | Not required for examples; check version before using |
 
-**Cách diễn giải start_period:** khi service mới khởi động, các lần healthcheck lỗi trong khoảng grace period được bỏ qua cho mục đích đếm thất bại. Nếu một probe thành công ngay trong khoảng này, container có thể trở thành **healthy** sớm; những lỗi sau đó được tính theo quy tắc healthcheck bình thường. Vì vậy **start_period không bắt service phải chờ hết khoảng thời gian này mới được healthy**.
+**How to interpret `start_period`:** when a service first starts, failed healthchecks during the grace period are ignored for failure counting. If a probe succeeds early within this window, the container can become **healthy** right away; subsequent failures are then counted under normal healthcheck rules. Therefore, **start_period does not force the service to wait the full duration before becoming healthy**.
 
-**Healthcheck là một lệnh có exit code:**
+**A healthcheck is a command with an exit code:**
 
-- Exit code **0**: probe thành công.
-- Exit code **khác 0**: probe thất bại.
-- Trạng thái **unhealthy** xảy ra khi đủ điều kiện thất bại liên tiếp theo cấu hình.
+- Exit code **0**: probe succeeded.
+- **Non-zero** exit code: probe failed.
+- **unhealthy** state occurs once consecutive failures meet the configured threshold.
 
-Tránh probe chỉ kiểm tra tiến trình còn sống nếu mục tiêu là readiness của dịch vụ. Ví dụ **ps** thấy Redis đang chạy là yếu hơn **redis-cli ping** khi bạn cần Redis thực sự trả lời lệnh.
+Avoid probes that only check whether the process is alive when service readiness is the goal. For instance, **ps** showing Redis running is weaker than **redis-cli ping** when you need Redis to actually answer commands.
 
-### 5. CMD và CMD-SHELL khác nhau thế nào?
+### 5. How Do `CMD` and `CMD-SHELL` Differ?
 
-Hai kiểu viết đều hợp lệ nếu công cụ bên trong image đáp ứng:
+Both forms are valid if the tools inside the image support them:
 
 ~~~yaml
 healthcheck:
   test: ["CMD", "redis-cli", "ping"]
 ~~~
 
-Dạng **CMD** thực thi chương trình và tham số trực tiếp, không yêu cầu shell giải thích pipeline hoặc toán tử shell.
+The **CMD** form executes the program and arguments directly, without invoking a shell to interpret pipelines or shell operators.
 
 ~~~yaml
 healthcheck:
   test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
 ~~~
 
-Dạng **CMD-SHELL** dùng shell trong container, cho phép pipeline, biến shell và các toán tử. Đổi lại, image phải có shell và các công cụ liên quan; một image tối giản có thể không chứa **sh**, **grep** hoặc **curl**.
+The **CMD-SHELL** form uses the container's shell, enabling pipelines, shell variables, and operators. In return, the image must include a shell and the referenced utilities; minimal images may lack **sh**, **grep**, or **curl**.
 
-**Không dùng test ["CMD", "curl -f http://..."]** với cả chuỗi command là một argument rồi mong shell tách lệnh. Hãy chọn dạng **CMD** với từng phần tử riêng hoặc **CMD-SHELL** nếu thực sự cần shell.
+**Do not use `test ["CMD", "curl -f http://..."]`** passing the entire command string as a single argument and expecting a shell to split it. Choose **CMD** with separate array items or **CMD-SHELL** if you truly need a shell.
 
-Ví dụ API có Python standard library, không cần cài **curl** chỉ để healthcheck:
+Example for an API with Python's standard library, avoiding installing **curl** just for healthchecks:
 
 ~~~yaml
 healthcheck:
@@ -131,13 +131,13 @@ healthcheck:
   start_period: 8s
 ~~~
 
-Nếu endpoint trả **HTTP 503**, **urllib.request.urlopen** ném **HTTPError** và Python process kết thúc với exit code khác 0; probe thất bại. Nếu trả **HTTP 200**, lệnh hoàn tất thành công.
+If the endpoint returns **HTTP 503**, **urllib.request.urlopen** raises **HTTPError** and the Python process exits with a non-zero code; the probe fails. If it returns **HTTP 200**, the command completes successfully.
 
-**Lưu ý loopback:** healthcheck của API chạy **bên trong container API**. Địa chỉ **127.0.0.1:8000** ở đây là loopback của API, không phải cổng host được publish. Một healthcheck localhost **không tự chứng minh** API có thể được gọi từ một container khác, từ host hoặc qua load balancer. Khi cần, bổ sung integration test theo đúng đường truy cập.
+**Loopback note:** the API healthcheck runs **inside the API container**. **127.0.0.1:8000** here is the API container's loopback, not the published host port. A localhost healthcheck **does not automatically prove** the API can be reached from another container, from the host, or via a load balancer. Add integration tests along the real access path when needed.
 
-### 6. depends_on và ba điều kiện thường gặp
+### 6. `depends_on` and Three Common Conditions
 
-**Cú pháp ngắn**:
+**Short syntax**:
 
 ~~~yaml
 services:
@@ -147,9 +147,9 @@ services:
       - cache
 ~~~
 
-Cú pháp này thể hiện quan hệ phụ thuộc, và Compose đảm bảo service **cache được khởi động trước api** khi dùng các lệnh lifecycle có xét dependency. Tuy nhiên **khởi động trước không có nghĩa cache đã healthy**. Tương đương về ý nghĩa startup thông thường là **service_started**.
+This syntax expresses a dependency relationship, and Compose ensures **cache is started before api** during dependency-aware lifecycle commands. However, **starting first does not mean cache is healthy**. The normal startup equivalent is **service_started**.
 
-**Cú pháp dài, có health gate**:
+**Long syntax with a health gate**:
 
 ~~~yaml
 services:
@@ -160,33 +160,33 @@ services:
         condition: service_healthy
 ~~~
 
-Điều kiện này yêu cầu Compose chờ **cache** đạt health status **healthy** trước khi khởi tạo **api**, trong các luồng Compose áp dụng quan hệ phụ thuộc.
+This condition instructs Compose to wait for **cache** to reach health status **healthy** before creating **api** in dependency-aware Compose flows.
 
-Bảng so sánh:
+Comparison table:
 
-| Condition | Compose chờ điều gì? | Ví dụ phù hợp | Giới hạn |
+| Condition | What Does Compose Wait For? | Good Fit | Limitations |
 |---|---|---|---|
-| **service_started** | Container dependency đã được start | Dependency chỉ cần tiến trình chạy; ứng dụng tự retry khi cần | Không chờ readiness |
-| **service_healthy** | Dependency đạt health status healthy | API chỉ bắt đầu khi database/cache trả lời probe hợp lệ | Chỉ đáng tin bằng chính nội dung healthcheck |
-| **service_completed_successfully** | Dependency kiểu job chạy xong và exit code 0 | Migration/init job một lần trước khi API chạy | Không thay thế healthcheck cho service dài hạn |
+| **service_started** | Dependency container has been started | Dependency only needs a running process; app retries on its own | Does not wait for readiness |
+| **service_healthy** | Dependency reaches healthy status | API only starts when database/cache passes a valid probe | Only as trustworthy as the healthcheck content itself |
+| **service_completed_successfully** | Job-type dependency finishes with exit code 0 | One-shot migration/init job before API runs | Does not replace healthchecks for long-running services |
 
-**service_completed_successfully** thường dành cho job có vòng đời hữu hạn, không phải Redis/PostgreSQL chạy mãi. Ngược lại, dùng **service_healthy** cho một job kết thúc nhanh nhưng không có healthcheck sẽ không mô tả đúng ý định “đợi job hoàn tất thành công”.
+**service_completed_successfully** is intended for finite-lifecycle jobs, not continuously running Redis/PostgreSQL instances. Conversely, using **service_healthy** for a fast-exiting job without a healthcheck does not accurately express "wait for the job to finish successfully."
 
-Một điểm nữa: **restart: always** trong Docker/container restart policy không tự khiến Compose chờ lại dependencies mỗi khi daemon restart một container. Trường **restart** trong cú pháp dài **depends_on** (nếu được hỗ trợ) nói về việc Compose cập nhật dependent trong một số thao tác Compose tường minh, không phải một bộ điều phối dựa trên health transitions. Không xem nó là giải pháp thay cho retry/reconnect.
+One more point: **restart: always** in a Docker/container restart policy does not automatically make Compose re-wait on dependencies whenever the daemon restarts a container. The **restart** field inside long-syntax **depends_on** (where supported) refers to Compose updating dependents during explicit Compose operations, not a health-transition-driven supervisor. Do not treat it as a replacement for retries/reconnects.
 
-### 7. Bài lab: Redis → API → client, chờ từng tầng khỏe
+### 7. Lab: Redis → API → Client, Waiting on Each Healthy Layer
 
-Bài lab gồm ba service:
+The lab consists of three services:
 
-- **cache:** Redis dùng image **redis:7-alpine**, named volume **redis_data**, healthcheck **redis-cli ping**.
-- **api:** Python HTTP API tự build, phụ thuộc **cache: service_healthy**. Endpoint **/health** chỉ trả 200 khi API qua pha warmup minh họa **và** Redis đang phản hồi PING.
-- **client:** container Python gọi API theo tên service **api**. Compose chỉ khởi tạo client sau khi **api: service_healthy**.
+- **cache:** Redis using **redis:7-alpine**, named volume **redis_data**, healthcheck **redis-cli ping**.
+- **api:** custom-built Python HTTP API depending on **cache: service_healthy**. The **/health** endpoint returns 200 only after the API finishes an illustrative warmup phase **and** Redis responds to PING.
+- **client:** Python container calling the API via service name **api**. Compose creates client only after **api: service_healthy**.
 
-Với ba service, ta quan sát được **một chuỗi readiness gates**. Delay trong API chỉ phục vụ bài học để phân biệt **running** với **healthy**; production phải kiểm tra readiness thật chứ không cố tình ngủ đủ số giây.
+With three services, we observe **a chain of readiness gates**. The delay inside the API exists solely for learning to distinguish **running** from **healthy**; production must check real readiness rather than intentionally sleeping a fixed number of seconds.
 
-#### 7.1. Điều kiện và cấu trúc thư mục
+#### 7.1. Prerequisites and Directory Structure
 
-Cần Docker Engine, Docker Compose plugin v2 hiện đại, terminal, trình soạn thảo và Internet lần đầu tải image. Host TCP **8080** phải còn trống.
+Requires Docker Engine, a modern Docker Compose v2 plugin, terminal, text editor, and Internet access on first image pull. Host TCP **8080** must be free.
 
 ~~~bash
 docker version
@@ -194,7 +194,7 @@ docker compose version
 docker info
 ~~~
 
-Tạo thư mục:
+Create the directory:
 
 ~~~text
 compose-health-gate-lab/
@@ -205,11 +205,11 @@ compose-health-gate-lab/
     └── app.py
 ~~~
 
-Chạy tất cả lệnh **docker compose** tiếp theo từ thư mục **compose-health-gate-lab**.
+Run all subsequent **docker compose** commands from the **compose-health-gate-lab** directory.
 
-#### 7.2. Viết API: readiness phụ thuộc Redis và thời gian warmup
+#### 7.2. Writing the API: Readiness Depending on Redis and Warmup Time
 
-Tạo **api/app.py**:
+Create **api/app.py**:
 
 ~~~python
 import json
@@ -282,16 +282,16 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Chương trình dùng **time.monotonic()** để mô phỏng một giai đoạn ứng dụng đang chuẩn bị. Trong **READY_DELAY_SECONDS** đầu tiên, API đã **running** và mở HTTP port, nhưng **/health trả 503**. Sau đó, **/health** chỉ thành công nếu Redis phản hồi **PONG**.
+The program uses **time.monotonic()** to simulate an application preparation phase. During the first **READY_DELAY_SECONDS**, the API is already **running** and has opened its HTTP port, yet **/health returns 503**. Afterward, **/health** succeeds only if Redis replies **PONG**.
 
-Khi Redis ngừng hoạt động sau startup, hàm readiness lại trả **not_ready**. Đây là kiểm tra trạng thái tại **thời điểm request**, chứ không chỉ lưu một biến **ready=True** vĩnh viễn sau khởi động.
+If Redis stops after startup, the readiness function returns **not_ready** again. This is a **request-time** status check rather than caching a permanent **ready=True** flag after startup.
 
-**Hai điều cần phân biệt:**
+**Two things to distinguish:**
 
-1. **Warmup delay trong lab** là công cụ quan sát sự khác biệt giữa started và healthy; không dùng làm cơ chế readiness mặc định trong production.
-2. **Redis PING** cho biết Redis trả lời lệnh, nhưng không bảo đảm mọi thao tác nghiệp vụ đều thành công. Với Redis yêu cầu authentication/TLS, cần thiết kế probe tương thích và không ghi secret vào log.
+1. **Warmup delay in the lab** is a tool for observing the difference between started and healthy; do not use it as a default readiness mechanism in production.
+2. **Redis PING** indicates Redis answers commands, without guaranteeing every business operation will succeed. For Redis requiring authentication/TLS, design a compatible probe and avoid logging secrets.
 
-Tạo **api/Dockerfile**:
+Create **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -303,7 +303,7 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Tạo **api/.dockerignore**:
+Create **api/.dockerignore**:
 
 ~~~text
 .git/
@@ -314,9 +314,9 @@ __pycache__/
 secrets/
 ~~~
 
-Lab không cần package Python bên ngoài. Địa chỉ **0.0.0.0:8000** giúp API nghe trên các interface IPv4 của container để client cùng network gọi bằng tên **api**; host sẽ truy cập qua published port riêng.
+The lab requires no external Python packages. Binding **0.0.0.0:8000** lets the API listen on all container IPv4 interfaces so clients on the same network can call it by the name **api**; the host accesses it via a separate published port.
 
-#### 7.3. Khai báo compose.yaml hoàn chỉnh
+#### 7.3. Complete `compose.yaml` Declaration
 
 ~~~yaml
 name: compose-health-gate-lab
@@ -390,35 +390,35 @@ volumes:
   redis_data:
 ~~~
 
-Những dòng quan trọng:
+Important lines:
 
-| Vị trí | Vai trò |
+| Location | Role |
 |---|---|
-| **cache.healthcheck** | Chạy **redis-cli ping** bên trong Redis container để cung cấp health status |
-| **api.depends_on.cache.condition** | Chặn khởi tạo API tới khi Redis healthy |
-| **api.healthcheck** | Kiểm tra **/health** từ loopback của chính API container |
-| **client.depends_on.api.condition** | Chặn khởi tạo client tới khi API healthy |
-| **READY_DELAY_SECONDS** | Mô phỏng API running nhưng chưa ready trong 12 giây |
-| **ports: 127.0.0.1:8080:8000** | Chỉ publish API qua loopback máy host cho lab |
-| **cache**, **api** | Hostname nội bộ từ service name trên default network Compose |
-| **redis_data** | Named volume để tách dữ liệu Redis khỏi writable layer container |
+| **cache.healthcheck** | Runs **redis-cli ping** inside the Redis container to supply health status |
+| **api.depends_on.cache.condition** | Blocks API creation until Redis is healthy |
+| **api.healthcheck** | Checks **/health** on the API container's own loopback |
+| **client.depends_on.api.condition** | Blocks client creation until API is healthy |
+| **READY_DELAY_SECONDS** | Simulates API running but not ready for 12 seconds |
+| **ports: 127.0.0.1:8080:8000** | Publishes API only via host loopback for the lab |
+| **cache**, **api** | Internal hostnames from service names on Compose's default network |
+| **redis_data** | Named volume separating Redis data from the container's writable layer |
 
-Không service nào cần **links** hay IP cố định. **client** gọi **http://api:8000/** từ Docker network; nó **không** gọi cổng host **8080**. Redis không publish **6379** ra host, nhưng API cùng default network vẫn gọi được **cache:6379**.
+No service needs **links** or fixed IPs. **client** calls **http://api:8000/** over the Docker network; it does **not** call host port **8080**. Redis does not publish **6379** to the host, yet the API on the same default network reaches **cache:6379**.
 
-**Về bảo mật:** Redis trong lab không dùng password để giảm thành phần thiết lập. Không đưa cấu hình này ra môi trường không tin cậy; trong thực tế cần authentication, network segmentation, secrets và giới hạn truy cập phù hợp.
+**On security:** Redis in the lab uses no password to minimize setup components. Do not deploy this configuration to untrusted environments; real setups require authentication, network segmentation, secrets, and appropriate access restrictions.
 
-### 8. Khởi động và xem các readiness gates
+### 8. Starting Up and Observing the Readiness Gates
 
-Kiểm tra cấu hình trước:
+Validate configuration first:
 
 ~~~bash
 docker compose config --quiet
 docker compose config --services
 ~~~
 
-Kỳ vọng có ba service **cache**, **api**, **client**. Lệnh **config --quiet** kiểm tra cấu hình hiệu lực, không tự thực thi các healthchecks.
+Expect three services: **cache**, **api**, **client**. `config --quiet` validates the effective configuration without executing healthchecks.
 
-Khởi động:
+Start up:
 
 ~~~bash
 docker compose up -d --build
@@ -426,26 +426,26 @@ docker compose ps
 docker compose logs --tail=60 --timestamps cache api client
 ~~~
 
-**Điều mong đợi:**
+**Expected progression:**
 
-1. Compose khởi tạo **cache** trước, vì **api** phụ thuộc vào cache.
-2. Compose chờ healthcheck Redis trả **healthy** rồi mới khởi tạo **api**.
-3. API bắt đầu lắng nghe HTTP nhưng **/health** trả 503 trong khoảng warmup mô phỏng.
-4. Compose chờ API trở thành **healthy** rồi mới khởi tạo **client**.
-5. Khi client chạy, log của nó bắt đầu có response thành công từ **http://api:8000/**.
+1. Compose creates **cache** first, because **api** depends on cache.
+2. Compose waits for Redis's healthcheck to report **healthy** before creating **api**.
+3. API begins listening on HTTP yet **/health** returns 503 during the simulated warmup window.
+4. Compose waits for API to become **healthy** before creating **client**.
+5. Once client runs, its logs start showing successful responses from **http://api:8000/**.
 
-Với **up -d**, Compose có thể vẫn chờ các dependency gates trước khi trả lệnh dù container được chạy ở chế độ detached; điều này là bình thường. Để thấy diễn biến trong lúc startup, mở **terminal thứ hai** cùng thư mục và chạy **docker compose ps -a** hoặc quan sát trạng thái container trong Docker Desktop. Tùy thời điểm quan sát, một service chưa được tạo, đang được tạo hoặc đang chờ; không nên suy điều kiện thất bại chỉ từ một ảnh chụp trạng thái rất sớm.
+With **up -d**, Compose can still block waiting for dependency gates before returning even when containers run detached; this is normal. To observe startup progression in real time, open a **second terminal** in the same directory and run **docker compose ps -a**, or watch container states in Docker Desktop. Depending on timing, a service may not be created yet, may be starting, or may be waiting; do not conclude a condition failed from a very early snapshot alone.
 
-**Nếu API đã healthy quá nhanh để quan sát**, đừng sửa cấu hình thực tế bằng một khoảng sleep vô hạn; bài lab có **READY_DELAY_SECONDS=12** giúp bạn nhìn thấy trạng thái starting và thời gian chờ client rõ hơn.
+**If the API becomes healthy too quickly to observe**, do not alter real configurations with infinite sleeps; the lab includes **READY_DELAY_SECONDS=12** so you can clearly see the starting state and client wait window.
 
-Kiểm tra HTTP sau khi stack sẵn sàng:
+Check HTTP after the stack is ready:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/health
 curl -i http://127.0.0.1:8080/
 ~~~
 
-Ví dụ phản hồi khi toàn bộ điều kiện đều đạt:
+Example response when all conditions pass:
 
 ~~~json
 {
@@ -456,11 +456,11 @@ Ví dụ phản hồi khi toàn bộ điều kiện đều đạt:
 }
 ~~~
 
-Dòng **HTTP 200** từ API là kết quả của cả hai điều kiện readiness: warmup hoàn thành và Redis PING thành công. Trên PowerShell, nếu **curl** là alias khác, có thể dùng **curl.exe**.
+The **HTTP 200** line from the API reflects both readiness conditions: warmup finished and Redis PING succeeded. On PowerShell, if **curl** is a different alias, use **curl.exe**.
 
-### 9. Xem health status và log đúng cách
+### 9. Inspecting Health Status and Logs Properly
 
-Các lệnh cơ bản:
+Core commands:
 
 ~~~bash
 docker compose ps
@@ -470,67 +470,67 @@ docker compose logs --tail=80 api
 docker compose logs --tail=80 client
 ~~~
 
-**docker compose ps** hiển thị trạng thái container, cổng publish và health status khi image/service có healthcheck. **docker compose logs** cho thấy log ứng dụng, không nhất thiết chứa chi tiết của mọi lần healthcheck.
+**docker compose ps** shows container status, published ports, and health status when an image/service defines a healthcheck. **docker compose logs** shows application logs, not necessarily the details of every healthcheck execution.
 
-Nếu cần xem lịch sử lệnh probe và exit codes của Docker Health (thay **CONTAINER_ID** bằng ID từ lệnh đầu):
+If you need to inspect Docker Health probe history and exit codes (replace **CONTAINER_ID** with the ID from the first command):
 
 ~~~bash
 docker compose ps -q api
 docker inspect --format '{{json .State.Health}}' CONTAINER_ID
 ~~~
 
-Lệnh **docker inspect** truy xuất metadata của một container cụ thể. Trường **.State.Health** thể hiện trạng thái health và những kết quả kiểm tra gần đây khi container có healthcheck. **Log healthcheck có thể chứa nội dung nhạy cảm** nếu command tự in credential/response; không đăng nguyên dữ liệu inspect của hệ thống thật lên nơi công khai mà chưa rà soát.
+**docker inspect** retrieves metadata for a specific container. **.State.Health** displays health status and recent check results when the container has a healthcheck. **Healthcheck logs may contain sensitive content** if the command prints credentials or responses; never post raw inspect data from real systems publicly without review.
 
-Kiểm tra Redis từ container Redis:
+Check Redis from inside the Redis container:
 
 ~~~bash
 docker compose exec cache redis-cli ping
 ~~~
 
-Kỳ vọng có **PONG**. Đây là phép đo trực tiếp service bên trong container, tương đương về ý tưởng với Redis healthcheck trong lab.
+Expect **PONG**. This is a direct inside-container service measurement, conceptually matching the lab's Redis healthcheck.
 
-Kiểm tra DNS của Redis từ API:
+Check Redis DNS from the API:
 
 ~~~bash
 docker compose exec api python -c "import socket; print(socket.gethostbyname('cache'))"
 ~~~
 
-Tên **cache** thường phân giải ra IP nội bộ được Docker cấp trên mạng chung. IP có thể thay đổi khi container được tạo lại, do đó mã API dùng tên service và **không hardcode IP**.
+The name **cache** typically resolves to the internal IP assigned by Docker on the shared network. IPs can change when containers are recreated, so API code uses service names and **never hardcodes IPs**.
 
-Kiểm tra health endpoint từ chính container API:
+Check the health endpoint from inside the API container itself:
 
 ~~~bash
 docker compose exec api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status)"
 ~~~
 
-Kỳ vọng **200** khi healthy. Nếu endpoint trả 503, Python có thể kết thúc với **HTTPError**; đó là hành vi bình thường khi probe không đạt.
+Expect **200** when healthy. If the endpoint returns 503, Python exits with **HTTPError**; that is normal behavior when the probe fails.
 
-### 10. Thí nghiệm A: API running nhưng chưa healthy
+### 10. Experiment A: API Running but Not Yet Healthy
 
-Thực hành để nhìn thấy giai đoạn warmup từ đầu:
+Practice observing the warmup phase from the start:
 
 ~~~bash
 docker compose down
 docker compose up -d --build
 ~~~
 
-Khi lệnh thứ hai đang chạy, có thể dùng terminal khác để quan sát:
+While the second command is running, use another terminal to observe:
 
 ~~~bash
 docker compose ps -a
 ~~~
 
-Kỳ vọng trong một khoảng thời gian có **api** ở trạng thái running nhưng health status **starting**, trong khi **client** chưa được Compose khởi tạo do **api: service_healthy** chưa đạt.
+Expect **api** to remain running for a period with health status **starting**, while **client** has not yet been created by Compose because **api: service_healthy** is not satisfied yet.
 
-API bắt đầu lắng nghe ngay nhưng **/health** trả HTTP 503 cho tới khi đủ **READY_DELAY_SECONDS=12** và Redis phản hồi PING. Sau đó, healthcheck sẽ thành công, và Compose có thể tiếp tục khởi tạo client.
+The API starts listening right away, yet **/health** returns HTTP 503 until **READY_DELAY_SECONDS=12** elapses and Redis answers PING. Afterward, the healthcheck passes, and Compose proceeds to create client.
 
-**Tại sao không chỉ đặt depends_on: [api] ở client?** Vì dạng ngắn chỉ đợi API container được start. Khi ấy client có thể bắt đầu gọi trong lúc API còn warmup và gặp HTTP 503. Với **condition: service_healthy**, Compose chờ kết quả probe xác nhận readiness như đã định nghĩa.
+**Why not just set `depends_on: [api]` on client?** Because short syntax only waits for the API container to start. Client could then start calling while the API is still warming up and receive HTTP 503. With **condition: service_healthy**, Compose waits for the probe result confirming readiness as defined.
 
-**Ghi chú đo lường:** Log của client có thể bắt đầu khi API đã ready, nhưng vẫn có thể gặp lỗi mạng về sau. Điều kiện startup không phải cam kết mỗi request tương lai sẽ luôn trả 200.
+**Measurement note:** Client logs may start once the API is ready, yet network errors can still occur later. Startup conditions are not a promise that every future request will always return 200.
 
-### 11. Thí nghiệm B: dependency mất kết nối sau startup
+### 11. Experiment B: Dependency Loses Connectivity After Startup
 
-Sau khi toàn bộ stack healthy, chủ động dừng Redis:
+After the entire stack is healthy, intentionally stop Redis:
 
 ~~~bash
 docker compose stop cache
@@ -538,18 +538,18 @@ docker compose ps -a
 docker compose logs --tail=30 api client
 ~~~
 
-Từ host, thử request:
+From the host, try requests:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/health
 curl -i http://127.0.0.1:8080/
 ~~~
 
-Trong lab, API vẫn có thể **running**, nhưng phép kiểm tra Redis sẽ thất bại và các endpoint trả **HTTP 503**. Sau đủ các lần probe thất bại theo **retries/interval**, health status của API có thể chuyển thành **unhealthy**. Client đã được khởi tạo từ trước vẫn chạy và tiếp tục thử HTTP; log có thể xuất hiện **client_error: HTTPError ... 503**.
+In the lab, the API may remain **running**, yet the Redis check fails and endpoints return **HTTP 503**. After enough failed probes per **retries/interval**, the API's health status transitions to **unhealthy**. The previously started client keeps running and retrying HTTP; logs show **client_error: HTTPError ... 503**.
 
-**Điều cần quan sát:** Compose **không tự động dừng client**, không tự tạo lại API và không khởi động lại Redis chỉ vì healthcheck phụ thuộc chuyển unhealthy. Health status là tín hiệu quan sát, không phải một controller khắc phục toàn bộ failure graph.
+**What to observe:** Compose **does not automatically stop the client**, recreate the API, or restart Redis just because a dependency healthcheck turns unhealthy. Health status is an observational signal, not a controller that heals the entire failure graph.
 
-Khởi động Redis trở lại:
+Start Redis back up:
 
 ~~~bash
 docker compose start cache
@@ -557,33 +557,33 @@ docker compose ps
 docker compose logs --tail=30 api client
 ~~~
 
-Sau khi Redis sẵn sàng, API sẽ lại trả kết quả readiness thành công ở các probe tiếp theo. Client cũng có thể phục hồi nhờ mỗi vòng lặp tự mở request mới và xử lý exception thay vì kết thúc vĩnh viễn khi một request thất bại.
+Once Redis is ready, the API reports readiness success again on subsequent probes. Client also recovers because each loop iteration opens a new request and catches exceptions instead of exiting permanently on a single failed request.
 
-**Không cần recreate toàn bộ stack để chứng minh recovery.** Tính ổn định thực tế phụ thuộc khả năng ứng dụng tự reconnect, giới hạn timeout, backoff, circuit breaker khi phù hợp và giám sát sau startup.
+**You do not need to recreate the entire stack to demonstrate recovery.** Real-world stability relies on the application's ability to reconnect, enforce timeouts, apply backoff, use circuit breakers where appropriate, and monitor after startup.
 
-### 12. Thí nghiệm C: khi healthcheck sai làm dependency không khởi động
+### 12. Experiment C: When a Broken Healthcheck Prevents Dependents from Starting
 
-Một lỗi dễ mắc là khai báo healthcheck chỉ vì muốn có cờ healthy mà không chắc lệnh probe chạy thành công.
+A common mistake is declaring a healthcheck just to have a healthy flag without verifying that the probe command actually succeeds.
 
-Hãy thực hiện **chỉ trên lab**, sau khi dừng stack:
+Run this **only in the lab**, after stopping the stack:
 
 ~~~bash
 docker compose down
 ~~~
 
-Tạm đổi lệnh healthcheck của **api** từ:
+Temporarily change **api**'s healthcheck command from:
 
 ~~~yaml
 - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
 ~~~
 
-thành:
+to:
 
 ~~~yaml
 - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/not-exist', timeout=2)"
 ~~~
 
-Endpoint **/not-exist** không được định nghĩa trong **app.py**, nên trả **404**, khiến healthcheck không đạt. Chạy:
+The **/not-exist** endpoint is undefined in **app.py**, so it returns **404**, causing the healthcheck to fail. Run:
 
 ~~~bash
 docker compose config --quiet
@@ -592,33 +592,33 @@ docker compose ps -a
 docker compose logs --tail=40 api
 ~~~
 
-Kỳ vọng API có thể **running** nhưng chuyển **unhealthy** sau ngưỡng thất bại; service **client** bị chặn bởi điều kiện **api: service_healthy**. Tùy phiên bản Compose, lệnh **up** có thể kết thúc với lỗi rằng dependency không khởi động healthy thay vì chờ vô hạn.
+Expect the API to be **running** yet turn **unhealthy** after the failure threshold; the **client** service is blocked by **api: service_healthy**. Depending on the Compose version, **up** may exit with an error stating the dependency failed to become healthy rather than waiting forever.
 
-**Điểm học được:** **service_healthy phụ thuộc chính xác vào healthcheck bạn viết**. Nếu probe gọi sai path, dùng binary không có trong image, timeout không thực tế hoặc kiểm tra sai port, một ứng dụng có thể thực sự hoạt động nhưng dependent vẫn không được tạo.
+**Lesson learned:** **service_healthy depends strictly on the healthcheck you write**. If a probe calls the wrong path, references a missing binary, uses an unrealistic timeout, or checks the wrong port, a working application can still prevent dependents from being created.
 
-Sau khi quan sát, **khôi phục endpoint /health** trong Compose rồi chạy:
+After observing, **restore the `/health` endpoint** in Compose and run:
 
 ~~~bash
 docker compose up -d --build
 docker compose ps
 ~~~
 
-**Không để cấu hình healthcheck sai vào project thật.** Ở hệ thống có data, các thao tác thử lỗi cần được giới hạn trong môi trường test cô lập.
+**Do not leave broken healthcheck configs in real projects.** In systems holding data, fault-injection experiments must stay confined to isolated test environments.
 
-### 13. Phân biệt retry của ứng dụng và readiness gate của Compose
+### 13. Distinguishing Application Retries from Compose Readiness Gates
 
-Giả sử API cần kết nối database. Có hai thời điểm lỗi khác nhau:
+Suppose an API needs to connect to a database. There are two distinct failure points:
 
-| Thời điểm | Cơ chế phù hợp | Vì sao |
+| Timing | Appropriate Mechanism | Why |
 |---|---|---|
-| **Lần khởi tạo API** | **depends_on: db: condition: service_healthy** | Giảm khả năng API gặp dependency chưa sẵn sàng ngay khi được tạo |
-| **Database restart sau khi API đã chạy** | Retry/backoff/reconnect trong API hoặc thư viện DB | Compose không tự áp dụng lại startup gate cho mọi request đang chạy |
-| **DNS/IP endpoint thay đổi khi container được recreate** | Dùng service name, tạo connection mới, xử lý lỗi I/O | Kết nối TCP cũ không thể tự hồi sinh |
-| **Migration chưa chạy xong** | Dùng one-shot job với **service_completed_successfully** hoặc hệ thống migration chuyên dụng | Database healthy chưa có nghĩa schema ở phiên bản ứng dụng cần |
-| **API đã mở HTTP port nhưng chưa sẵn sàng xử lý** | Readiness endpoint phản ánh trạng thái nghiệp vụ cần thiết | Chỉ kiểm tra TCP port có thể báo healthy giả |
-| **Một dependency lỗi lâu dài** | Timeout, circuit breaker, log/cảnh báo và chính sách phục hồi | Retry vô hạn, quá dày có thể làm sự cố nghiêm trọng hơn |
+| **Initial API creation** | **depends_on: db: condition: service_healthy** | Reduces the chance the API encounters an unready dependency right at creation |
+| **Database restarts after API is running** | Retry/backoff/reconnect in the API or DB library | Compose does not re-apply startup gates to every in-flight request |
+| **Endpoint DNS/IP changes on container recreate** | Use service name, open fresh connections, handle I/O errors | Stale TCP connections cannot revive themselves |
+| **Migrations have not finished** | Use a one-shot job with **service_completed_successfully** or dedicated migration tool | Database healthy does not mean the schema matches the app version |
+| **API opened HTTP port but is not ready to handle work** | Readiness endpoint reflecting required business state | Checking only TCP ports can report false healthy |
+| **Long-lived dependency outage** | Timeouts, circuit breakers, logs/alerts, and recovery policy | Infinite, tight retries can worsen an outage |
 
-Ví dụ pseudo-code retry khi API bắt đầu kết nối database:
+Pseudo-code retry example when an API initiates a database connection:
 
 ~~~python
 import time
@@ -633,23 +633,23 @@ for attempt in range(1, 6):
         time.sleep(min(2 ** attempt, 10))
 ~~~
 
-Đây là **mã giả**: **connect_to_database** và **TransientConnectionError** đại diện cho hàm/exception do thư viện database cung cấp, không phải Python standard library. Trong dự án thật, chỉ retry các lỗi tạm thời, có giới hạn thời gian và tránh retry các lỗi xác thực/cấu hình cố định. Một số client library đã có chiến lược reconnect riêng.
+This is **pseudo-code**: **connect_to_database** and **TransientConnectionError** represent functions/exceptions provided by a database library, not Python's standard library. In real projects, retry only transient errors within a time cap and avoid retrying permanent authentication or configuration errors. Some client libraries provide built-in reconnection strategies.
 
-**Vì sao vẫn cần cả hai?** **service_healthy** là giải pháp cho bài toán **thứ tự tạo service khi startup**; retry/backoff là một phần của bài toán **độ bền kết nối trong toàn bộ vòng đời ứng dụng**.
+**Why are both still needed?** **service_healthy** solves **service creation ordering at startup**; retry/backoff addresses **connection resilience across the entire application lifecycle**.
 
-### 14. Không nhầm healthcheck với liveness, readiness hay migration hoàn tất
+### 14. Do Not Confuse Healthchecks with Liveness, Readiness, or Completed Migrations
 
-Trong một số nền tảng orchestration, liveness và readiness là hai khái niệm riêng. Với Docker healthcheck truyền thống, bạn thường cung cấp **một trạng thái health duy nhất** bằng một lệnh test. Điều này có thể dẫn đến lựa chọn khó:
+In some orchestration platforms, liveness and readiness are distinct concepts. With traditional Docker healthchecks, you usually expose **a single health status** via one test command. This creates trade-offs:
 
-- Nếu probe chỉ kiểm tra **process còn chạy**, false positive: app vẫn healthy dù không gọi được database.
-- Nếu probe đòi **mọi dependency bên ngoài đều hoạt động**, app có thể chuyển unhealthy khi xảy ra lỗi tạm thời, dù chính HTTP server còn sống và đang có thể trả lỗi có kiểm soát.
-- Nếu probe luôn thử **ghi dữ liệu thật**, nó có thể gây tác dụng phụ hoặc tải lớn.
+- If the probe only checks **the process is running**, false positives happen: the app stays healthy even when unable to reach the database.
+- If the probe requires **all external dependencies to work**, the app can turn unhealthy during transient blips even though the HTTP server itself is alive and capable of returning controlled errors.
+- If the probe always performs **real data writes**, it can cause side effects or heavy load.
 
-Vì vậy, hãy xác định healthcheck dùng để làm gì. Trong bài này, API cần Redis để cung cấp chức năng; readiness phụ thuộc Redis nên được chọn làm healthcheck nhằm phục vụ điều kiện startup cho client. Với production, có thể cần tách endpoint **/live** và **/ready** cho mục đích giám sát/orchestration khác nhau. Docker Compose không tự biến hai endpoint đó thành hai bộ tín hiệu riêng.
+Therefore, clarify what the healthcheck is meant for. In this lesson, the API needs Redis to deliver functionality; Redis-backed readiness is chosen as the healthcheck to serve the client's startup condition. In production, you may separate **/live** and **/ready** endpoints for different monitoring/orchestration consumers. Docker Compose does not automatically turn those two endpoints into two separate signals.
 
-**Database healthy không chứng minh migration đã chạy.** Một pipeline nâng cấp thường cần bước migration riêng và bằng chứng hoàn thành thành công.
+**A healthy database does not prove migrations ran.** An upgrade pipeline usually needs a separate migration step and proof of successful completion.
 
-Ví dụ minh họa cấu trúc one-shot job (các image/command mang tính biểu diễn, **không phải compose.yaml chạy trực tiếp**):
+Illustrative one-shot job structure (images/commands are representational, **not a directly runnable compose.yaml**):
 
 ~~~yaml
 services:
@@ -672,101 +672,101 @@ services:
         condition: service_completed_successfully
 ~~~
 
-Trong dự án thật cần cung cấp cấu hình DB, authentication, secrets, migration script và các version image hợp lệ. **pg_isready** chủ yếu kiểm tra PostgreSQL có chấp nhận kết nối hay không; nó **không phải phép kiểm chứng migration, quyền role hay schema**. Không dùng **service_healthy** cho migration job nếu điều bạn muốn là đợi process kết thúc thành công.
+Real projects must provide DB configuration, authentication, secrets, migration scripts, and valid image versions. **pg_isready** primarily checks whether PostgreSQL accepts connections; it **is not verification of migrations, role privileges, or schemas**. Do not use **service_healthy** for a migration job when you want to wait for the process to exit successfully.
 
-### 15. Chẩn đoán timeout khi chờ healthy
+### 15. Diagnosing Timeouts While Waiting for Healthy
 
-Nếu chạy **docker compose up -d** và API/client không khởi tạo theo kỳ vọng:
+If running **docker compose up -d** fails to initialize API/client as expected:
 
-1. **Kiểm tra healthcheck có nằm đúng dưới service chưa.**
-2. **Xem dependency đang ở starting, healthy hay unhealthy** bằng **docker compose ps -a**.
-3. **Xem log dependency** để biết service thật sự đã mở cổng hoặc database có lỗi khởi tạo.
-4. **Chạy probe trực tiếp bên trong dependency**, ví dụ **docker compose exec cache redis-cli ping**.
-5. **Xem lịch sử health** bằng **docker inspect** nếu cần xác định exit code và output của test.
-6. **Kiểm tra interval/timeout/retries/start_period** có phù hợp tốc độ khởi động thực tế không.
-7. **Xem lại DNS, tên service, network và cổng đích** nếu healthcheck liên quan đến service khác.
-8. **Phân biệt lỗi probe với lỗi ứng dụng:** container healthy không tự bảo đảm endpoint từ host hoặc dependent thực sự truy cập được.
+1. **Check that `healthcheck` is nested under the right service.**
+2. **See whether the dependency is `starting`, `healthy`, or `unhealthy`** via **docker compose ps -a**.
+3. **Read dependency logs** to see if the service actually opened its port or the database hit init errors.
+4. **Run the probe directly inside the dependency**, e.g., **docker compose exec cache redis-cli ping**.
+5. **Inspect health history** with **docker inspect** to check test exit codes and output.
+6. **Verify `interval`/`timeout`/`retries`/`start_period`** match realistic startup speed.
+7. **Review DNS, service names, networks, and target ports** if the healthcheck touches another service.
+8. **Distinguish probe errors from app errors:** a healthy container does not guarantee endpoints are reachable from the host or dependents.
 
-Bảng tình huống:
+Troubleshooting table:
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Action |
 |---|---|---|
-| **dependency failed to start: container ... is unhealthy** | Dependency không đạt healthcheck sau các lần probe | Inspect health log, startup log, sửa nguyên nhân thay vì bỏ gate ngay |
-| Redis đang chạy nhưng API không được tạo | Redis healthcheck thiếu lệnh, sai cú pháp hoặc timeout quá thấp | **docker compose exec cache redis-cli ping**, kiểm tra image và test |
-| Redis healthy nhưng API trả 503 khi mới start | API đang warmup hoặc lỗi runtime riêng | Xem **READY_DELAY_SECONDS**, logs API và thời gian grace period |
-| API running nhưng client chưa được tạo | API health status chưa healthy | Kiểm tra endpoint **/health** và điều kiện **client.depends_on.api** |
-| API healthy ngay dù DB/cache thực tế không dùng được | Probe chỉ kiểm tra TCP/process | Viết readiness test phù hợp với dependency cần thiết |
-| **curl localhost** trong API thành công nhưng client gọi **api:8000** thất bại | API bind 127.0.0.1 thay vì interface network, hoặc network membership sai | Kiểm tra listen address và network, đừng chỉ sửa ports |
-| API unhealthy sau khi Redis stop; client vẫn chạy | **depends_on** không phải lifecycle controller liên tục | Thiết kế retry/reconnect và giám sát, khôi phục Redis |
-| Healthcheck dùng **curl** báo **not found** | Image tối giản không chứa curl | Dùng binary hiện có, ví dụ Python urllib, wget phù hợp hoặc lệnh ứng dụng |
-| Healthcheck trả 0 nhưng response sai | Shell pipeline trả exit code thành công của lệnh khác, hoặc probe không validate response | Xem CMD/CMD-SHELL và exit code đúng |
-| Lệnh probe lâu, health hay flapping | timeout, interval hoặc probe quá nặng | Giảm chi phí probe, điều chỉnh ngưỡng theo SLO thực tế |
-| Đổi healthcheck YAML nhưng trạng thái vẫn cũ | Container chưa được recreate với config mới | **docker compose up -d SERVICE** để áp dụng; chỉ force recreate khi cần |
-| **docker compose restart api** vẫn dùng biến môi trường cũ | Restart không tạo container mới | Dùng **up** để cập nhật cấu hình container đã thay |
-| **--no-deps** khiến API chạy trước Redis | Cờ bỏ qua xử lý dependency của lệnh Compose | Chỉ dùng khi chủ đích vận hành service độc lập và có chiến lược phục hồi |
-| API phụ thuộc DB healthy nhưng migration chưa xong | Healthcheck DB không đo schema version | Dùng migration job và **service_completed_successfully** nếu phù hợp |
+| **dependency failed to start: container ... is unhealthy** | Dependency did not pass healthcheck after probes | Inspect health log, startup log, fix root cause instead of removing the gate immediately |
+| Redis running yet API is not created | Redis healthcheck missing command, bad syntax, or timeout too low | **docker compose exec cache redis-cli ping**, check image and test |
+| Redis healthy yet API returns 503 right after starting | API is warming up or hit its own runtime error | Check **READY_DELAY_SECONDS**, API logs, and grace period |
+| API running yet client is not created | API health status is not healthy yet | Check **/health** endpoint and **client.depends_on.api** condition |
+| API healthy immediately even though DB/cache is unusable | Probe only checks TCP/process | Write a readiness test covering the required dependency |
+| **curl localhost** inside API works yet client calling **api:8000** fails | API bound to 127.0.0.1 instead of network interface, or wrong network membership | Check listen address and network, do not just tweak ports |
+| API unhealthy after Redis stops; client keeps running | **depends_on** is not a continuous lifecycle controller | Design retries/reconnects and monitoring, restore Redis |
+| Healthcheck using **curl** reports **not found** | Minimal image lacks curl | Use an available binary such as Python urllib, appropriate wget, or an app command |
+| Healthcheck returns 0 despite wrong response | Shell pipeline returns exit code of another command, or probe doesn't validate response | Check CMD/CMD-SHELL and proper exit codes |
+| Probe command slow, health flapping | Timeout, interval, or probe is too heavy | Reduce probe cost, tune thresholds to real SLOs |
+| Edited healthcheck YAML yet status unchanged | Container was not recreated with new config | **docker compose up -d SERVICE** to apply; force recreate only if needed |
+| **docker compose restart api** still uses old environment variables | Restart does not recreate containers | Use **up** to update changed container configurations |
+| **--no-deps** lets API run before Redis | Flag skips Compose dependency handling | Use only when intentionally running services independently with recovery strategies |
+| API depends on healthy DB yet migrations haven't finished | DB healthcheck does not measure schema version | Use a migration job and **service_completed_successfully** where appropriate |
 
-**Không sửa lỗi bằng cách đặt healthcheck luôn trả 0** chỉ để làm cho Compose hoàn tất. Điều đó phá hỏng giá trị quan sát của tín hiệu healthy.
+**Never fix errors by setting a healthcheck to always return 0** just to make Compose finish. Doing so destroys the observability value of the healthy signal.
 
-### 16. Những giới hạn vận hành cần biết
+### 16. Operational Limitations You Must Know
 
-#### 16.1. Khởi động có điều kiện không phải vòng đời có điều kiện vĩnh viễn
+#### 16.1. Conditional Startup Is Not a Permanent Conditional Lifecycle
 
-Sau khi Compose đã tạo **api** và **client**, trạng thái health của Redis thay đổi **không mặc nhiên làm Compose chạy lại toàn bộ logic startup**, rollback data hoặc restart dependent. Docker có thể áp dụng restart policy cho container khi **tiến trình chính thoát** theo chính sách, nhưng health status **unhealthy** một mình không phải một lệnh **restart container**.
+After Compose creates **api** and **client**, changes to Redis's health status **do not automatically cause Compose to rerun all startup logic**, roll back data, or restart dependents. Docker can apply a container restart policy when the **main process exits** per policy rules, yet an **unhealthy** health status alone is not a **restart container** command.
 
-Vì thế, hệ thống phải có khả năng xử lý **dependency tạm mất**, timeout, reconnect, giới hạn retry và degradation theo nghiệp vụ.
+Therefore, systems must handle **temporary dependency loss**, timeouts, reconnects, bounded retries, and business-appropriate degradation.
 
-#### 16.2. Healthcheck không thay bảo mật
+#### 16.2. Healthchecks Do Not Replace Security
 
-Redis lab không publish cổng host, nhưng dịch vụ trên cùng mạng vẫn có thể truy cập. Trong hệ thống thật, cần authentication, TLS khi phù hợp, secrets, phân tách network và kiểm soát quyền. **Không đặt credential vào command healthcheck dạng literal** vì inspect/log có thể làm lộ.
+Lab Redis publishes no host port, yet services on the same network can still reach it. Real systems need authentication, TLS where appropriate, secrets, network segmentation, and access control. **Never put literal credentials in healthcheck commands** because inspect/logs can expose them.
 
-Một healthcheck thành công cũng không chứng minh backup có thể restore, dữ liệu volume còn nguyên hoặc trạng thái replication đã đồng bộ. Phải kiểm tra các mục tiêu đó bằng quy trình phù hợp.
+A passing healthcheck also does not prove backups can be restored, volume data is intact, or replication is in sync. Verify those goals through dedicated procedures.
 
-#### 16.3. Phạm vi phiên bản Compose
+#### 16.3. Compose Version Scope
 
-Cú pháp **depends_on** dạng dài, các giá trị condition và tùy chọn healthcheck mở rộng có thể khác về mức hỗ trợ giữa các bản Compose và các nền tảng triển khai. Bài lab dành cho **Docker Compose plugin v2 hiện đại**. Dùng:
+Long-syntax **depends_on**, condition values, and extended healthcheck options can vary in support across Compose releases and deployment platforms. This lab targets **modern Docker Compose plugin v2**. Run:
 
 ~~~bash
 docker compose version
 docker compose config --quiet
 ~~~
 
-Nếu một trường không được hỗ trợ, kiểm tra plugin/Compose Specification đúng phiên bản thay vì tự đổi tên trường. **docker-compose** v1 cũ và **docker compose** v2 không phải cùng đường phát triển, và một số tính năng khác nhau.
+If a field is unsupported, consult the plugin/Compose Specification for your version rather than guessing field names. Legacy **docker-compose** v1 and **docker compose** v2 do not share identical feature sets.
 
-#### 16.4. Cần phân biệt docker compose up và docker compose run
+#### 16.4. Distinguish `docker compose up` from `docker compose run`
 
-**docker compose up** áp dụng dependency graph theo cấu hình để tạo stack. Với một số lệnh nhắm riêng service, chẳng hạn **docker compose up -d --no-deps api**, bạn yêu cầu Compose bỏ qua khởi tạo dependency theo mục tiêu thao tác. Đừng dùng **--no-deps** nếu đang trông cậy hoàn toàn vào health gate để bảo đảm dependency sẵn sàng.
+**docker compose up** applies the configured dependency graph to bring up the stack. For targeted service commands like **docker compose up -d --no-deps api**, you tell Compose to skip initializing dependencies for that operation. Do not use **--no-deps** if you rely entirely on health gates to guarantee dependencies are ready.
 
-Lệnh **docker compose run** tạo container one-off theo mục đích riêng, không tự suy rằng mọi điều kiện/port/lifecycle giống **up**. Khi kiểm tra luồng startup đầy đủ, ưu tiên dùng **up** đúng cấu hình.
+**docker compose run** creates a one-off container for a dedicated task and does not mirror every condition/port/lifecycle rule of **up**. When validating the full startup flow, prefer **up** with the proper configuration.
 
-### 17. Thực hành mở rộng: thiết kế một startup chain hoàn chỉnh
+### 17. Extended Practice: Designing a Complete Startup Chain
 
-Một stack ứng dụng có thể có:
+An application stack might look like:
 
 ~~~text
 database (healthcheck)
     ↓ service_healthy
-migration job (exit 0 khi hoàn tất)
+migration job (exit 0 on completion)
     ↓ service_completed_successfully
-API (healthcheck thực)
+API (real healthcheck)
     ↓ service_healthy
 worker/client
 ~~~
 
-Mỗi cạnh có điều kiện riêng:
+Each edge has its own condition:
 
-- Database phải **trả lời kiểm tra readiness**.
-- Migration phải **thực thi thành công một lần**.
-- API phải **sẵn sàng phục vụ** các request cần thiết.
-- Worker/client nên có **retry/reconnect** khi API thay đổi trạng thái sau startup.
+- Database must **pass readiness checks**.
+- Migration must **execute successfully once**.
+- API must **be ready to serve** required requests.
+- Worker/client should implement **retry/reconnect** if the API changes state after startup.
 
-Tuy nhiên, **đừng đặt quá nhiều dependency không cần thiết**: một service chỉ thực hiện tác vụ độc lập với API không cần bị chặn bởi health của API. Chọn quan hệ theo **nhu cầu thực** chứ không phải một chuỗi toàn hệ thống để trông có thứ tự.
+However, **do not add unnecessary dependencies**: a service performing tasks independent of the API should not be blocked on the API's health. Choose edges based on **actual requirements** rather than chaining the whole system just to look ordered.
 
-Phải tránh vòng phụ thuộc như **api depends_on worker** và **worker depends_on api**; một đồ thị startup có chu trình không có thứ tự topo hợp lệ. Nếu hai service cần giao tiếp hai chiều sau khi chạy, hãy thiết kế một chiều startup khi thực sự cần, hoặc để ứng dụng tự tìm lại dependency khi cả hai đã lên.
+Avoid dependency cycles such as **api depends_on worker** and **worker depends_on api**; a startup graph with a cycle has no valid topological order. If two services need bidirectional communication once running, design a single startup direction when truly required, or let the applications discover each other once both are up.
 
-### 18. Bài tập thực hành
+### 18. Practice Exercises
 
-**Bài 1 — Dự đoán thứ tự.** Cho:
+**Exercise 1 — Predict order.** Given:
 
 ~~~yaml
 services:
@@ -782,48 +782,48 @@ services:
         condition: service_healthy
 ~~~
 
-Hỏi: API có được tạo chỉ vì Redis container đang running hay không? **Đáp án:** Không; Compose chờ **cache** được đánh dấu healthy theo probe **redis-cli ping** trong các luồng startup phụ thuộc áp dụng.
+Question: Is the API created merely because the Redis container is running? **Answer:** No; Compose waits for **cache** to be marked healthy by the **redis-cli ping** probe in applicable dependency startup flows.
 
-**Bài 2 — Tại sao health status vẫn starting?** API có **start_period: 5s**, **interval: 3s**, **retries: 8**, và warmup mô phỏng 12 giây. Hãy giải thích tại sao nó có thể running nhưng chưa healthy; vì sao healthcheck có thể trả HTTP 503 nhiều lần mà chưa trở thành unhealthy ngay.
+**Exercise 2 — Why is health status still `starting`?** The API has **start_period: 5s**, **interval: 3s**, **retries: 8**, and a simulated 12-second warmup. Explain why it can be running without being healthy yet, and why the healthcheck can return HTTP 503 multiple times without immediately becoming unhealthy.
 
-**Bài 3 — Phát hiện probe không đủ mạnh.** API healthcheck chỉ kiểm tra **socket lắng nghe 8000**, trong khi chức năng chính cần truy cập PostgreSQL. Hãy đề xuất một readiness probe phản ánh điều kiện nghiệp vụ thực sự, đồng thời cân nhắc chi phí và việc không gây thay đổi dữ liệu.
+**Exercise 3 — Spotting a weak probe.** An API healthcheck only checks **listening socket 8000**, while its core functionality requires PostgreSQL access. Propose a readiness probe reflecting real business requirements while considering cost and avoiding data mutation.
 
-**Bài 4 — Sửa lỗi thiếu chương trình kiểm tra.** Image không có curl nhưng Compose healthcheck dùng **curl -f http://localhost:8000/health**. Hãy sửa sang dùng Python urllib nếu image chứa Python, hoặc bổ sung một công cụ probe phù hợp trong build theo nhu cầu. Giải thích vì sao shell/CMD sai cũng làm probe fail.
+**Exercise 4 — Fixing a missing check binary.** An image lacks curl, yet Compose healthcheck uses **curl -f http://localhost:8000/health**. Fix it using Python urllib if Python is present, or add an appropriate probe tool during build as needed. Explain why wrong shell/CMD syntax also fails probes.
 
-**Bài 5 — Chứng minh phụ thuộc chỉ ở startup.** Dựng lab, chờ cả ba service hoạt động, chạy **docker compose stop cache** rồi quan sát **ps**, **logs client**, endpoint **/health**. Sau đó **docker compose start cache**. Hãy giải thích vì sao client vẫn tồn tại và có thể hồi phục khi Redis trở lại.
+**Exercise 5 — Proving dependencies apply only at startup.** Bring up the lab, wait until all three services work, run **docker compose stop cache**, and observe **ps**, **logs client**, and **/health**. Then run **docker compose start cache**. Explain why client remains alive and recovers when Redis returns.
 
-**Bài 6 — Migration job.** Một job chạy migration rồi exit 0; API chỉ được start khi migration hoàn tất. Vì sao chọn **service_completed_successfully** thay vì **service_healthy**? Hãy vẽ chuỗi database → migrate → api với condition phù hợp.
+**Exercise 6 — Migration job.** A job runs migrations and exits 0; the API may only start once migrations finish. Why pick **service_completed_successfully** over **service_healthy**? Draw the `database → migrate → api` chain with appropriate conditions.
 
-**Bài 7 — Healthcheck localhost.** API chạy và trả HTTP 200 khi gọi **127.0.0.1:8000/health** từ chính container, nhưng client không truy cập được **api:8000**. Hãy nêu ít nhất ba kiểm tra tiếp theo: server bind address, network chung/DNS, cổng thực sự lắng nghe và firewall/namespace khi cần.
+**Exercise 7 — Localhost healthcheck.** The API runs and returns HTTP 200 on **127.0.0.1:8000/health** inside its own container, yet client cannot reach **api:8000**. List at least three next checks: server bind address, shared network/DNS, actual listening port, and firewall/namespace if needed.
 
-**Bài 8 — Tránh thiết kế giả an toàn.** Đồng đội đề xuất **sleep 30** cho mọi service, sau đó bỏ healthcheck và retry. Hãy chỉ ra ba vấn đề: thời gian cố định không phản ánh readiness, khởi động chậm không cần thiết và không phục hồi được dependency bị mất sau startup.
+**Exercise 8 — Avoiding false-safety designs.** A teammate proposes adding **sleep 30** to every service and removing healthchecks and retries. Point out three problems: fixed timers do not reflect readiness, unnecessary startup slowness, and inability to recover from post-startup dependency loss.
 
-**Bài 9 — Đánh giá cảnh báo.** API chuyển **unhealthy** khi Redis down nhưng tiến trình HTTP vẫn chạy. Đây có nhất thiết là lỗi healthcheck không? Hãy giải thích ý nghĩa của readiness đã chọn và lý do cần phân biệt tín hiệu readiness với liveness trong hệ thống lớn.
+**Exercise 9 — Evaluating alerts.** The API turns **unhealthy** when Redis goes down while the HTTP process keeps running. Is this necessarily a healthcheck bug? Explain the chosen readiness semantics and why readiness and liveness signals should be separated in larger systems.
 
-### 19. Checklist tự đánh giá
+### 19. Self-Assessment Checklist
 
-- [ ] Tôi phân biệt được **started**, **running**, **healthy** và **ready**.
-- [ ] Tôi viết được healthcheck phù hợp với service và biết nó chạy bên trong container.
-- [ ] Tôi hiểu **test**, **interval**, **timeout**, **retries**, **start_period**.
-- [ ] Tôi biết khi nào dùng **CMD** và **CMD-SHELL**.
-- [ ] Tôi biết khai báo **depends_on.cache.condition: service_healthy**.
-- [ ] Tôi hiểu cú pháp ngắn **depends_on** không bảo đảm dependency ready.
-- [ ] Tôi phân biệt được **service_started**, **service_healthy**, **service_completed_successfully**.
-- [ ] Tôi chạy được lab với thứ tự **Redis → API → client** dựa trên readiness gates.
-- [ ] Tôi quan sát được API running nhưng /health trả 503 trước khi ready.
-- [ ] Tôi biết kiểm tra bằng **docker compose ps**, **logs**, **exec** và **docker inspect**.
-- [ ] Tôi giải thích được vì sao client không bị Compose tự dừng khi Redis chuyển unhealthy.
-- [ ] Tôi biết ứng dụng vẫn cần retry, timeout và reconnect sau startup.
-- [ ] Tôi không dùng healthcheck luôn trả 0 hoặc **sleep** cố định như giải pháp thay readiness thật.
-- [ ] Tôi hiểu healthcheck không thay thế bảo mật, backup hay xử lý dữ liệu bền vững.
-- [ ] Tôi biết không dùng **down -v** chỉ để sửa một lỗi startup.
+- [ ] I can distinguish **started**, **running**, **healthy**, and **ready**.
+- [ ] I can write an appropriate healthcheck for a service and know it runs inside the container.
+- [ ] I understand **test**, **interval**, **timeout**, **retries**, and **start_period**.
+- [ ] I know when to use **CMD** versus **CMD-SHELL**.
+- [ ] I know how to declare **depends_on.cache.condition: service_healthy**.
+- [ ] I understand short-syntax **depends_on** does not guarantee dependency readiness.
+- [ ] I can distinguish **service_started**, **service_healthy**, and **service_completed_successfully**.
+- [ ] I can run the **Redis → API → client** lab driven by readiness gates.
+- [ ] I observed the API running while `/health` returned 503 before becoming ready.
+- [ ] I know how to inspect with **docker compose ps**, **logs**, **exec**, and **docker inspect**.
+- [ ] I can explain why Compose does not automatically stop client when Redis turns unhealthy.
+- [ ] I know applications still need retries, timeouts, and reconnects after startup.
+- [ ] I do not use always-0 healthchecks or fixed **sleep** timers as substitutes for real readiness.
+- [ ] I understand healthchecks do not replace security, backups, or persistent data handling.
+- [ ] I know not to use **down -v** merely to fix a startup failure.
 
-Khi hoàn thành lab và không còn cần container:
+When finished with the lab and containers are no longer needed:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này dừng và xóa container cùng network do project tạo, **mặc định giữ named volume redis_data**. Không dùng **docker compose down -v** để kết thúc bài thử readiness nếu bạn muốn bảo toàn dữ liệu Redis đã lưu trong volume. Khi cần chạy lại từ đầu, dùng **docker compose up -d --build**; nếu muốn kiểm tra thứ tự từng bước, có thể mở một terminal thứ hai để quan sát **docker compose ps -a** khi lệnh **up** đang áp dụng các health gates.
+This command stops and removes containers and networks created by the project, **preserving the `redis_data` named volume by default**. Do not run **docker compose down -v** to end the readiness lab if you wish to keep Redis data stored in the volume. When restarting from scratch, use **docker compose up -d --build**; to inspect step-by-step ordering, open a second terminal and watch **docker compose ps -a** while **up** enforces the health gates.
 
-**Kết quả mong đợi:** Bạn có thể cấu hình healthcheck phản ánh readiness của dependency, dùng **depends_on: condition: service_healthy** để kiểm soát thứ tự tạo service trong Docker Compose, và xác minh bằng trạng thái/HTTP/log thay vì đoán theo thời gian. Đồng thời, bạn biết rõ giới hạn: điều kiện healthy giúp giảm lỗi khởi động quá sớm nhưng **không thay thế** cơ chế chịu lỗi, giám sát và phục hồi kết nối trong toàn bộ vòng đời một stack nhiều container.
+**Expected outcome:** You can configure healthchecks reflecting dependency readiness, use **depends_on: condition: service_healthy** to control service creation order in Docker Compose, and verify via states/HTTP/logs instead of guessing timings. At the same time, you clearly recognize the limits: healthy conditions reduce premature-startup failures but **do not replace** fault tolerance, monitoring, and connection recovery across the lifecycle of a multi-container stack.

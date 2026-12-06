@@ -1,29 +1,29 @@
-# Truy cập kho vectơ với định danh, vectơ và siêu dữ liệu
+# Accessing Vector Stores with Identifiers, Vectors, and Metadata
 
-Một nền tảng học tập Java có hàng triệu đoạn tài liệu kỹ thuật. Người dùng hỏi “làm thế nào thiết kế idempotency cho consumer?”, hệ thống cần tìm những đoạn có ý nghĩa gần câu hỏi, dù chúng không chứa nguyên cụm từ. Đội ngũ chọn một **kho vectơ** để lưu embedding của từng đoạn. Tuy nhiên, chỉ lưu mảng số thực rồi gọi “nearest neighbors” là chưa đủ: phải biết mỗi vectơ thuộc tài liệu nào, dùng mô hình embedding nào, tenant nào được xem, khi nào được cập nhật/xóa và kết quả trả về có còn phù hợp nguồn dữ liệu hiện hành hay không.
+A Java learning platform holds millions of technical documentation chunks. When a user asks "how do I design idempotency for a consumer?", the system needs to find chunks whose meaning is close to the question, even if they do not contain that exact phrase. The team selects a **vector store** to store the embedding of each chunk. However, merely storing float arrays and calling "nearest neighbors" is insufficient: you must know which document each vector belongs to, which embedding model produced it, which tenant may view it, when it is updated or deleted, and whether returned results still match the current source data.
 
-Bài **“Truy cập kho vectơ với định danh, vectơ và siêu dữ liệu”** thuộc chương **Kho chuyên dụng**, module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Phạm vi module là Java truy cập các mô hình NoSQL document, key–value, wide-column và graph, thực hành với MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Kho vectơ là một mô hình truy cập chuyên dụng bổ sung: tối ưu tìm kiếm gần đúng theo embedding, thường đứng sau hệ lưu dữ liệu nghiệp vụ, không mặc nhiên thay thế database nguồn.
+The lesson **"Accessing Vector Stores with Identifiers, Vectors, and Metadata"** belongs to the **Specialized Stores** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The module covers Java access to document, key–value, wide-column, and graph NoSQL models, practicing with MongoDB, Redis, Cassandra, and Neo4j while evaluating indexing, consistency, transactions, scaling, and error handling. A vector store is an additional specialized access model: optimized for approximate embedding search, usually sitting behind business data stores rather than automatically replacing the source database.
 
-**Mục tiêu học tập:**
+**Learning Objectives:**
 
-- Mô tả một bản ghi vectơ bằng bộ ba **định danh ổn định – vectơ embedding – siêu dữ liệu (metadata/payload)** và nhận diện những trường cần quản lý ngoài bộ ba đó.
-- Phân biệt vector search với full-text search, filter chính xác, truy vấn quan hệ và đọc theo primary key; chọn cosine, dot product hoặc Euclidean theo mô hình.
-- Thiết kế quy trình chunking, embedding, upsert, query, cập nhật/xóa, rebuild và chống event đến trễ.
-- Viết request truy cập kho vectơ và một adapter Java có kiểm tra dimension, tính hữu hạn của phần tử, tenant, model version, kết quả và lỗi.
-- Hiểu ANN/index, `topK`, recall, độ trễ, filter metadata, multi-tenancy, privacy, độ mới của read model và cách đánh giá chất lượng retrieval.
-- So sánh kho vectơ chuyên dụng với `pgvector` và tích hợp chúng vào kiến trúc có MongoDB, Redis, Cassandra hoặc Neo4j.
+- Describe a vector record via the triad **stable identifier – embedding vector – metadata/payload**, and identify fields that must be managed outside that triad.
+- Distinguish vector search from full-text search, exact filtering, relational queries, and primary-key reads; choose cosine, dot product, or Euclidean distance according to the model.
+- Design workflows for chunking, embedding, upserting, querying, updating/deleting, rebuilding, and guarding against late-arriving events.
+- Write vector-store access requests and a Java adapter that validates dimensions, element finiteness, tenant scope, model version, results, and errors.
+- Understand ANN/indexes, `topK`, recall, latency, metadata filtering, multi-tenancy, privacy, read-model freshness, and how retrieval quality is evaluated.
+- Compare specialized vector stores with `pgvector` and integrate them into architectures alongside MongoDB, Redis, Cassandra, or Neo4j.
 
-## 1. Bản ghi vectơ không chỉ là một mảng số
+## 1. A Vector Record Is More Than an Array of Numbers
 
-Một đơn vị dữ liệu logic thường có ba phần cốt lõi:
+A logical unit of data typically has three core parts:
 
-| Thành phần | Ví dụ | Câu hỏi cần trả lời |
+| Component | Example | Question It Answers |
 | --- | --- | --- |
-| **ID** | `pointId="550e8400-e29b-41d4-a716-446655440000"` | Đoạn nào được cập nhật hoặc xóa khi nguồn thay đổi? |
-| **Vector** | `[0.17, -0.31, 0.42, 0.08]` | Biểu diễn nội dung trong không gian embedding nào? |
-| **Metadata/payload** | `tenantId, documentId, chunkId, modelVersion, language, visibility` | Kết quả có thuộc phạm vi được phép, đúng phiên bản và lọc được không? |
+| **ID** | `pointId="550e8400-e29b-41d4-a716-446655440000"` | Which chunk is updated or deleted when the source changes? |
+| **Vector** | `[0.17, -0.31, 0.42, 0.08]` | How is content represented in which embedding space? |
+| **Metadata/payload** | `tenantId, documentId, chunkId, modelVersion, language, visibility` | Is the result within authorized scope, the right version, and filterable? |
 
-Một bản ghi đầy đủ hơn:
+A fuller record:
 
 ```json
 {
@@ -38,25 +38,25 @@ Một bản ghi đầy đủ hơn:
     "language": "vi",
     "visibility": "INTERNAL",
     "sourceType": "knowledge-article",
-    "content": "Consumer phải xử lý sự kiện phát lại bằng khóa ổn định."
+    "content": "Consumers must handle replayed events using stable keys."
   }
 }
 ```
 
-**Vector bốn chiều chỉ dùng để minh họa**; embedding production thường có số chiều lớn hơn và hoàn toàn phụ thuộc vào mô hình đã chọn. Không chèn mảng bốn chiều vào collection khai báo 768 hay 1.536 chiều.
+**Four-dimensional vectors are purely illustrative**; production embeddings usually have higher dimensions determined entirely by the chosen model. Never insert a 4-dimensional array into a collection declared with 768 or 1,536 dimensions.
 
-Phân biệt các định danh:
+Distinguish these identifiers:
 
-- `documentId`: định danh tài liệu nghiệp vụ tại nguồn, ví dụ MongoDB.
-- `documentVersion`: phiên bản nguồn, giúp phân biệt event đến trễ.
-- `chunkId`: định danh đoạn được cắt ra từ tài liệu; phải có chính sách ổn định khi cắt đoạn thay đổi.
-- `pointId`: khóa bản ghi mà vector store hỗ trợ (UUID hoặc số theo engine); dùng để upsert/delete/reconcile.
-- `modelVersion`: phiên bản model + preprocessing + chiều vectơ; không coi hai không gian embedding khác nhau là một.
-- `eventId`: định danh một thao tác đồng bộ, có thể tồn tại trong outbox/ledger thay vì payload tìm kiếm.
+- `documentId`: business document identifier at the source, e.g., MongoDB.
+- `documentVersion`: source version, used to detect late-arriving events.
+- `chunkId`: identifier of a chunk split from a document; requires a stability policy when chunking changes.
+- `pointId`: record key supported by the vector store (UUID or integer per engine); used for upsert/delete/reconcile.
+- `modelVersion`: version of model + preprocessing + vector dimensions; never treat two different embedding spaces as one.
+- `eventId`: identifier of a sync operation, which can live in an outbox/ledger rather than the search payload.
 
-**Point ID không cần chính là document ID.** Một tài liệu có 50 chunks thường tạo 50 point ID, còn một point có thể chứa tham chiếu tới cùng document. Nếu luôn dùng `documentId` làm ID point, upsert các chunk sẽ liên tục ghi đè nhau.
+**Point ID does not have to equal document ID.** One document with 50 chunks typically produces 50 point IDs, each holding a reference to the same document. Always using `documentId` as the point ID causes chunk upserts to continually overwrite one another.
 
-### Mô hình đọc ưu tiên khóa nào?
+### Which Access Model Prefers Which Key?
 
 ```text
 Authoritative document (MongoDB / object store)
@@ -81,34 +81,34 @@ Authoritative document (MongoDB / object store)
    fetch/verify current source content
 ```
 
-Vector store thường rất tốt ở câu hỏi “những đoạn nào gần nhất với ý nghĩa của truy vấn?”. Nó không tự giải quyết câu hỏi “đơn hàng có hợp lệ để thanh toán không?”, “một mã khách hàng phải duy nhất ra sao?” hoặc “hai database phải commit chung thế nào?”.
+A vector store excels at answering "which chunks are closest in meaning to this query?". It does not itself solve "is this order valid for payment?", "how is a customer code kept unique?", or "how do two databases commit together?".
 
-## 2. Embedding: số chiều, kiểu dữ liệu và không gian biểu diễn
+## 2. Embeddings: Dimensions, Data Types, and Representation Spaces
 
-**Embedding** là kết quả của một mô hình biến text, hình ảnh hoặc đối tượng thành vectơ số. Hai văn bản gần nhau về ngữ nghĩa *có thể* có embedding gần nhau theo metric mà mô hình được tối ưu, nhưng đây là tính chất thống kê cần đo chứ không phải định lý cho mọi ngôn ngữ và mọi domain.
+An **embedding** is the output of a model that turns text, images, or objects into a numeric vector. Two semantically similar texts *may* have close embeddings under the metric the model was optimized for, but that is a statistical property to measure—not a theorem across every language and domain.
 
-Ví dụ:
+For example:
 
 ```text
 EmbeddingModel_v1(
-  "Phát lại event không được trừ tiền hai lần"
+  "Replaying an event must not charge twice"
 ) -> [0.12, 0.04, -0.35, 0.87, ...]
 
 EmbeddingModel_v1(
-  "Làm thế nào xử lý thông điệp duplicate?"
+  "How to handle duplicate messages?"
 ) -> [0.11, 0.06, -0.30, 0.81, ...]
 ```
 
-Những giá trị ở trên là giả lập để giải thích, không phải output thật từ một provider. Giá trị và chiều vectơ phải đến từ đúng embedding model, cùng tokenizer, preprocessing và phiên bản.
+The values above are synthetic for explanation, not real outputs from a provider. Vector values and dimensions must come from the exact same embedding model, tokenizer, preprocessing, and version.
 
-### Bốn lỗi thường gặp
+### Four Common Mistakes
 
-1. **Sai số chiều:** collection cấu hình 1.024 chiều, query gửi vectơ 768 chiều → từ chối hoặc không thể tính theo contract.
-2. **Trộn model:** index được tạo bằng `embedding-v1`, query được embed bằng `embedding-v2`; dù cùng dimension, toạ độ thường không còn tương thích.
-3. **Trộn modality không được hỗ trợ:** text vector được so với image vector của những encoder không nằm trong không gian chung.
-4. **Dữ liệu vectơ không hợp lệ:** phần tử `NaN`, `Infinity`, null, vô tình chuyển string thành số hoặc mảng rỗng.
+1. **Dimension mismatch:** collection configured for 1,024 dimensions, query sends a 768-dimensional vector → rejected or uncomputable per contract.
+2. **Mixing models:** index built with `embedding-v1`, query embedded with `embedding-v2`; even with identical dimensions, coordinates are usually incompatible.
+3. **Mixing unsupported modalities:** comparing a text vector against an image vector from encoders not sharing a joint space.
+4. **Invalid vector data:** elements containing `NaN`, `Infinity`, null, accidentally stringified numbers, or empty arrays.
 
-Validation tối thiểu ở Java:
+Minimum Java validation:
 
 ```java
 import java.util.List;
@@ -135,49 +135,49 @@ public final class VectorValidation {
 }
 ```
 
-Việc xác thực số chiều chỉ ngăn lỗi kỹ thuật. Một vectơ **đúng chiều nhưng sai model** vẫn có thể làm chất lượng tìm kiếm giảm mạnh mà không phát sinh exception. Vì thế cần `modelVersion` trong schema và quy trình rollout.
+Dimension validation only catches structural bugs. A vector with **matching dimensions from the wrong model** can silently degrade search quality without throwing an exception. That is why `modelVersion` is needed in schemas and rollout workflows.
 
-### Chuẩn hóa vector và lượng tử hóa
+### Vector Normalization and Quantization
 
-Một số model/metric yêu cầu hoặc hưởng lợi từ chuẩn hóa L2; một số vector database tự chuẩn hóa khi dùng cosine. Không tự chia độ dài vectơ trong mọi pipeline nếu model/engine đã có quy tắc riêng. Với vectơ **zero norm**, phép chuẩn hóa là không xác định; cần từ chối hoặc có chính sách rõ ràng.
+Some models/metrics require or benefit from L2 normalization; some vector databases normalize internally for cosine. Do not blindly divide by vector length in every pipeline if the model/engine already defines its own rule. For a **zero-norm** vector, normalization is undefined; reject it or enforce an explicit policy.
 
-Vector float32, float16, int8/binary quantization và các kỹ thuật compression làm thay đổi chi phí lưu trữ, độ trễ và độ chính xác. Một vectơ 1.536 chiều lưu ở float32 có payload số học thô khoảng `1536 × 4 = 6144 byte`, **chưa tính** index, metadata, replication, payload lưu trữ và overhead. Hãy đo thực tế thay vì lấy con số này làm kích thước point chính xác.
+`float32`, `float16`, `int8`/binary quantization, and compression techniques alter storage cost, latency, and accuracy. A 1,536-dimensional vector stored in `float32` has roughly `1536 × 4 = 6144 bytes` of raw numeric payload, **excluding** indexes, metadata, replication, storage payloads, and overhead. Measure actual footprint instead of treating that figure as exact point size.
 
-## 3. Cosine, dot product và Euclidean: “gần” theo phép đo nào?
+## 3. Cosine, Dot Product, and Euclidean: "Close" by Which Metric?
 
-Ba metric phổ biến:
+Three common metrics:
 
-| Metric | Công thức ý tưởng | Điều cần kiểm tra |
+| Metric | Conceptual Formula | What to Check |
 | --- | --- | --- |
-| **Cosine similarity** | `(a · b) / (||a|| × ||b||)` | Chủ yếu so hướng; cần xử lý vectơ zero |
-| **Dot product** | `a · b` | Phụ thuộc cả hướng và độ lớn nếu chưa normalize |
-| **Euclidean/L2 distance** | `sqrt(sum((aᵢ-bᵢ)²))` | Khoảng cách nhỏ thường gần hơn |
+| **Cosine similarity** | `(a · b) / (||a|| × ||b||)` | Primarily compares angle/direction; must handle zero vectors |
+| **Dot product** | `a · b` | Depends on both direction and magnitude if unnormalized |
+| **Euclidean/L2 distance** | `sqrt(sum((aᵢ-bᵢ)²))` | Smaller distance generally means closer |
 
-Ví dụ đơn giản `a=(1,0)` và `b=(2,0)`:
+Simple example `a=(1,0)` and `b=(2,0)`:
 
-- Cosine similarity = 1 vì cùng hướng.
+- Cosine similarity = 1 because they share the same direction.
 - Dot product = 2.
 - L2 distance = 1.
 
-Hai vectơ cùng hướng có thể được cosine xem là giống nhau hoàn toàn, nhưng dot và L2 vẫn có tính chất khác. Với **vectơ đã chuẩn hóa về norm 1**, cosine và dot product có quan hệ trực tiếp; khi chưa chuẩn hóa, không hoán đổi metric tùy tiện.
+Two vectors in the same direction may be considered identical by cosine, yet differ under dot product and L2. For **unit-normalized vectors (norm 1)**, cosine and dot product are directly equivalent; when unnormalized, never swap metrics arbitrarily.
 
-**Đặc biệt quan trọng:** mỗi engine có thể trả một `score` mà hướng tốt/xấu phụ thuộc metric và API. Đừng mặc định “score càng cao càng giống” đối với mọi response, nhất là khi API trả *distance* thay vì similarity. Để áp threshold, phải biết rõ metric, normalization, score transform và dữ liệu kiểm thử. Không dùng một ngưỡng `0.8` từ mô hình trước cho mô hình mới mà không hiệu chuẩn.
+**Crucial note:** each engine can return a `score` whose good/bad direction depends on the metric and API. Never assume "higher score means more similar" across all responses, especially when an API returns *distance* instead of similarity. To apply a threshold, know the metric, normalization, score transform, and evaluation dataset. Never reuse a `0.8` threshold from a prior model on a new model without recalibration.
 
-## 4. Chọn công nghệ theo workload, không theo tên “AI database”
+## 4. Choose Technology by Workload, Not by the Label "AI Database"
 
-Có nhiều cách cung cấp vector search:
+There are several ways to deliver vector search:
 
-| Hướng triển khai | Ví dụ | Khi phù hợp | Đánh đổi |
+| Deployment Option | Examples | When Suitable | Trade-offs |
 | --- | --- | --- | --- |
-| Kho vectơ chuyên dụng | Qdrant, Milvus, Weaviate, Pinecone | Vector retrieval trọng tâm, filtering, ANN, scale độc lập | Thêm hệ vận hành và đường đồng bộ |
-| Extension trên CSDL quan hệ | PostgreSQL + `pgvector` | Dữ liệu đã ở PostgreSQL, cần JOIN/transaction cùng bảng | Kế hoạch ANN/index, memory và scale cần benchmark |
-| Search engine tích hợp vector | Elasticsearch/OpenSearch | Có sẵn full-text/BM25, facets và muốn hybrid search | Cấu hình vector mapping/index và scoring phức tạp |
-| Database nguồn có vector index | Một số khả năng của MongoDB hoặc sản phẩm tương thích | Muốn giữ dữ liệu và vector gần nhau, hạn chế hệ mới | Tính năng, consistency, index và hạn chế phụ thuộc phiên bản |
-| Graph + vector search | Các tính năng vector index tùy bản Neo4j | Tìm điểm bắt đầu theo ngữ nghĩa rồi traversal | Vector retrieval và graph traversal có đặc tính tài nguyên khác nhau |
+| Dedicated vector store | Qdrant, Milvus, Weaviate, Pinecone | Vector retrieval is central, filtering, ANN, independent scaling | Additional system to operate and synchronization pipeline |
+| Relational DB extension | PostgreSQL + `pgvector` | Data already in PostgreSQL, need JOINs/transactions alongside tables | ANN/index planning, memory, and scale require benchmarking |
+| Search engine with vector support | Elasticsearch/OpenSearch | Already use full-text/BM25, facets, and want hybrid search | Complex vector mapping/index configuration and scoring |
+| Source database with vector index | Certain MongoDB capabilities or compatible products | Want data and vectors colocated, minimizing new systems | Features, consistency, indexing, and limits depend on version |
+| Graph + vector search | Version-dependent Neo4j vector indexes | Semantic entry points followed by graph traversal | Vector retrieval and graph traversal have distinct resource profiles |
 
-Các sản phẩm trên **không** có API, support matrix, tính nhất quán, filter semantics hoặc ANN tuning giống nhau. Bài dùng **Qdrant REST** làm ví dụ kho vectơ chuyên dụng và **pgvector SQL** làm phương án đối chiếu. Không suy ra rằng mọi engine đều hỗ trợ các endpoint/cấu hình minh họa y hệt; kiểm tra phiên bản/deployment khi triển khai.
+These products do **not** share identical APIs, support matrices, consistency guarantees, filter semantics, or ANN tuning. This lesson uses **Qdrant REST** as the dedicated vector-store example and **pgvector SQL** as a reference alternative. Do not infer every engine supports the exact same endpoints/configurations shown; verify your specific version and deployment.
 
-Một mô hình thường dùng cho ứng dụng Java:
+A common architecture for Java applications:
 
 ```text
 MongoDB / Cassandra / object store: business data or source documents
@@ -187,11 +187,11 @@ Vector store: approximate semantic retrieval
 Java service: authentication, embedding, retrieval, reranking, orchestration
 ```
 
-Nếu mục tiêu chỉ là tìm chính xác theo `documentId`, hãy đọc bằng primary key từ nguồn hoặc index exact phù hợp; vector search không thay thế việc tra khóa.
+If the goal is merely looking up an exact `documentId`, read by primary key from the source or an exact index; vector search does not replace key lookups.
 
-## 5. Định danh point: ổn định qua retry và đủ phạm vi tenant
+## 5. Point Identity: Stable Across Retries and Properly Tenant-Scoped
 
-Một quan hệ nghiệp vụ phổ biến là:
+A common business relationship is:
 
 ```text
 (tenantId, documentId, documentVersion, chunkId, modelVersion)
@@ -200,15 +200,15 @@ Một quan hệ nghiệp vụ phổ biến là:
               point identity
 ```
 
-Có hai cách thiết kế:
+Two design approaches exist:
 
-**A. ID ổn định theo logical chunk** (`tenantId + documentId + chunkId`): upsert phiên bản mới vào cùng point ID, thuận tiện cho lookup hiện tại. Phải bảo vệ **out-of-order events**, nếu không version cũ đến sau có thể ghi đè version mới.
+**A. Logical-chunk stable ID** (`tenantId + documentId + chunkId`): upserts new versions onto the same point ID, convenient for current-state lookups. Must guard against **out-of-order events**, otherwise an older version arriving late overwrites a newer version.
 
-**B. ID có version** (`tenantId + documentId + version + chunkId + modelVersion`): phiên bản cũ/mới tồn tại song song trong giai đoạn chuyển đổi. Query phải lọc “phiên bản nào đang active”, hoặc thay collection/alias theo generation; cần garbage collection những point cũ.
+**B. Versioned ID** (`tenantId + documentId + version + chunkId + modelVersion`): old and new versions coexist during transitions. Queries must filter "which version is active", or swap collections/aliases by generation; garbage collection is needed for old points.
 
-Không chọn ngẫu nhiên `UUID.randomUUID()` mỗi lần retry cùng chunk. Điều đó biến event replay thành nhiều point tương tự, làm một tài liệu chiếm nhiều vị trí topK và tăng chi phí lưu trữ.
+Never generate `UUID.randomUUID()` on every retry of the same chunk. That turns event replays into duplicate similar points, letting one document monopolize topK slots and inflating storage costs.
 
-### Ví dụ hợp đồng cấp ID
+### Example ID-Issuance Contract
 
 ```json
 {
@@ -221,25 +221,25 @@ Không chọn ngẫu nhiên `UUID.randomUUID()` mỗi lần retry cùng chunk. �
 }
 ```
 
-Ví dụ `pointId` là UUID **được nguồn/indexer cấp và lưu bền**, không nhất thiết được tính bằng nối các trường phía trên. Nếu cần deterministic ID từ composite key, dùng chuẩn canonical encoding có version và một cơ chế UUID/hash ổn định với chính sách collision handling; **không dùng hash làm cơ chế authorization**. Một mã `DOC-17:CH-002` không tự trở thành UUID hợp lệ cho engine yêu cầu UUID hoặc unsigned integer point ID.
+In this example, `pointId` is a UUID **issued and persisted by the source/indexer**, not necessarily computed by concatenating the fields above. If deterministic IDs from a composite key are needed, use canonical encoding with a version and a stable UUID/hash scheme with a collision-handling policy; **never use a hash as an authorization mechanism**. A string like `DOC-17:CH-002` is not automatically a valid UUID for engines requiring UUID or unsigned integer point IDs.
 
-### Cập nhật chunking có thể làm ID cũ trở nên thừa
+### Chunking Updates Can Leave Orphaned Old IDs
 
-Nếu `DOC-17` version 5 có `CH-001...CH-009` nhưng version 6 chỉ còn `CH-001...CH-005`, việc upsert năm chunks mới **không tự xóa** bốn point còn sót. Cần lưu manifest/checkpoint hoặc dùng generation để xóa/chuyển active set một cách có kiểm chứng.
+If `DOC-17` version 5 had `CH-001...CH-009` while version 6 only has `CH-001...CH-005`, upserting the five new chunks **does not automatically delete** the four leftover points. Maintain a manifest/checkpoint or use generations to delete or switch active sets verifiably.
 
-Không xóa tất cả points của document theo một filter rộng rồi index lại không có bảo vệ: trong khoảng trống, search có thể mất tài liệu, và một event cũ có thể xóa point vừa cập nhật. Thiết kế cutover/read generation, soft tombstone hoặc workflow rebuild theo độ mới được chấp nhận.
+Never delete all points of a document with a broad filter and reindex without protection: during the gap, searches may miss the document, and an old event may delete newly updated points. Design cutovers/read generations, soft tombstones, or rebuild workflows aligned with acceptable freshness.
 
-## 6. Metadata/payload: lọc trước khi kết quả được trả
+## 6. Metadata/Payload: Filter Before Results Are Returned
 
-Vector similarity chỉ trả lời “embedding nào gần query?”. Người dùng còn đặt điều kiện:
+Vector similarity only answers "which embeddings are close to the query?". Users also impose constraints:
 
-- Chỉ đọc dữ liệu thuộc `tenantId` đã được backend xác thực.
-- Chỉ lấy tài liệu có `visibility` mà người dùng được phép xem.
-- Chỉ dùng embedding của `modelVersion` tương ứng collection/query.
-- Chỉ lấy ngôn ngữ `vi`, tài liệu còn hoạt động và đúng nguồn dữ liệu.
-- Chỉ lấy tài liệu xuất bản trước một thời điểm hoặc thuộc danh mục học tập được chọn.
+- Only read data belonging to the backend-authenticated `tenantId`.
+- Only return documents with a `visibility` the user is authorized to view.
+- Only use embeddings from the `modelVersion` matching the collection/query.
+- Only return language `vi`, active documents, and the right data source.
+- Only return documents published before a date or belonging to a selected learning category.
 
-Ví dụ payload được index cùng point:
+Example payload indexed alongside a point:
 
 ```json
 {
@@ -256,37 +256,37 @@ Ví dụ payload được index cùng point:
 }
 ```
 
-**Không đồng nhất metadata filter với authorization đầy đủ.** Nếu người dùng chọn `tenantId="T-2"` trong request và service chuyển thẳng vào filter, đây là lỗi bảo mật dù vector database lọc đúng. Tenant/ACL phải được xác định tại backend theo identity và policy, tốt hơn nữa có ranh giới quyền của database/namespace/collection nếu deployment cho phép.
+**Do not equate metadata filtering with full authorization.** If a user sends `tenantId="T-2"` in a request and the service passes it straight into the filter, that is a security flaw even though the vector database filtered accurately. Tenant/ACL must be resolved at the backend from verified identity and policy, ideally reinforced by database/namespace/collection isolation boundaries if supported by deployment.
 
-### Chọn metadata theo mục đích
+### Choosing Metadata by Purpose
 
-| Field | Kiểu logic | Cách dùng |
+| Field | Logical Type | Usage |
 | --- | --- | --- |
-| `tenantId` | Keyword/string | Luôn giới hạn phạm vi tenant |
-| `documentId` | Keyword/string | Đối soát, xóa/chỉnh sửa theo nguồn |
-| `chunkId` | Keyword/string | Liên kết về vị trí đoạn |
-| `documentVersion` | Integer | Chặn event cũ và kiểm tra độ mới |
-| `modelVersion` | Keyword/string | Đảm bảo embedding/query cùng space |
-| `visibility` | Enum/keyword | Lọc chính sách truy cập |
-| `category` | Keyword | Facet và filtering nếu workload cần |
-| `updatedAtEpochMs` | Numeric timestamp | Range, retention, monitoring |
-| `content` | Text hiển thị | Chỉ lưu nếu chính sách privacy cho phép |
+| `tenantId` | Keyword/string | Always scope queries to tenant |
+| `documentId` | Keyword/string | Reconciliation, source-driven delete/update |
+| `chunkId` | Keyword/string | Link back to chunk position |
+| `documentVersion` | Integer | Block stale events and verify freshness |
+| `modelVersion` | Keyword/string | Ensure embedding and query share the same space |
+| `visibility` | Enum/keyword | Filter access policy |
+| `category` | Keyword | Faceting and filtering if workload requires |
+| `updatedAtEpochMs` | Numeric timestamp | Ranges, retention, monitoring |
+| `content` | Display text | Store only if privacy policy permits |
 
-Không nhét nguyên document 5 MB làm metadata mỗi point. Payload lớn làm tăng storage, IO và egress; với tài liệu nhạy cảm, có thể chỉ lưu IDs và span offsets, sau retrieval dùng IDs lấy nội dung từ nguồn qua một đường có kiểm tra quyền.
+Do not stuff an entire 5 MB document into each point's metadata. Large payloads increase storage, I/O, and egress; for sensitive documents, store only IDs and span offsets, then fetch content post-retrieval from the source via an authorized path.
 
-### Filter khi truy vấn, không chỉ sau truy vấn
+### Filter During Query, Not Only After Query
 
-**Sai về khả năng bao phủ:** lấy top 10 vector toàn cluster rồi mới lọc tenant ở Java. Nếu top 10 đều thuộc tenant khác, người dùng nhận 0 kết quả dù trong tenant của họ có hàng phù hợp; hơn nữa data của tenant khác có thể đã vượt qua boundary/quan sát logs.
+**Flawed coverage:** fetch cluster-wide top 10 vectors and filter by tenant in Java afterward. If all top 10 belong to other tenants, the user receives 0 results even when matching rows exist in their tenant; moreover, other tenants' data crossed boundaries into memory/logs.
 
-**Đúng hướng:** yêu cầu engine lọc theo tenant/ACL **ngay trong truy vấn vector**, sau đó Java **vẫn kiểm tra** scope của từng hit và quyền truy cập nội dung nguồn.
+**Right direction:** require the engine to apply tenant/ACL filters **within the vector query itself**, then have Java **re-verify** each hit's scope and source access rights.
 
-Khả năng ANN + filter có thể khác nhau giữa engine và version: filter có thể ảnh hưởng candidate generation, recall, index usage, latency. Vì vậy đánh giá **recall trong tập được phép**, không chỉ recall toàn collection.
+ANN + filtering behavior differs across engines and versions: filters can affect candidate generation, recall, index usage, and latency. Therefore, evaluate **recall within the authorized subset**, not just collection-wide recall.
 
-## 7. Qdrant REST: tạo collection, upsert point và query
+## 7. Qdrant REST: Creating a Collection, Upserting Points, and Querying
 
-Các ví dụ dưới đây minh họa **Qdrant REST API trong các phiên bản có hỗ trợ `points/query`**. Chúng không phải API tiêu chuẩn của mọi vector store. Địa chỉ máy chủ, collection, authentication và schema cần được cấu hình từ deployment; collection demo có vectơ **4 chiều**, chỉ dùng để thử luồng kỹ thuật.
+The examples below illustrate the **Qdrant REST API in versions supporting `points/query`**. They are not standard APIs across all vector stores. Server address, collection, authentication, and schema must be configured per deployment; the demo collection uses **4-dimensional** vectors strictly to exercise the technical flow.
 
-### 7.1. Tạo collection với cosine
+### 7.1. Creating a Collection with Cosine
 
 ```http
 PUT /collections/knowledge-demo-v1
@@ -300,13 +300,13 @@ Content-Type: application/json
 }
 ```
 
-Trong môi trường thật, `size` phải đúng chiều output của embedding model; metric cũng phải theo model và ranking objective. Cấu hình replication, shard, on-disk storage, quantization và security nằm ở các thiết lập riêng tùy phiên bản.
+In production, `size` must match the embedding model's output dimension; the metric must match the model and ranking objective. Replication, sharding, on-disk storage, quantization, and security settings reside in version-specific configuration options.
 
-Không thay `size` hoặc metric trên một collection đã index dữ liệu như một thao tác không cần migration. Khi đổi model/dimension, thường phải tạo **collection generation mới**, backfill và cutover sau kiểm thử.
+Do not change `size` or metric on an already-indexed collection as a zero-migration operation. When changing models/dimensions, typically create a **new collection generation**, backfill, and cut over after testing.
 
-### 7.2. Tạo payload index cho filter thường xuyên
+### 7.2. Creating a Payload Index for Frequent Filters
 
-Với Qdrant version phù hợp:
+On an appropriate Qdrant version:
 
 ```http
 PUT /collections/knowledge-demo-v1/index
@@ -318,9 +318,9 @@ Content-Type: application/json
 }
 ```
 
-Tương tự có thể cân nhắc index cho `modelVersion`, `visibility` và trường filter có tần suất/cân bằng selectivity phù hợp. Payload index không miễn phí: tăng storage, chi phí build/update và ảnh hưởng query planner. Đo workload trước khi index mọi field.
+Similarly, consider indexes for `modelVersion`, `visibility`, and filtered fields with high frequency and balanced selectivity. Payload indexes are not free: they increase storage, build/update cost, and affect query planning. Measure your workload before indexing every field.
 
-### 7.3. Upsert một point theo ID ổn định
+### 7.3. Upserting a Point with a Stable ID
 
 ```http
 PUT /collections/knowledge-demo-v1/points?wait=true
@@ -339,18 +339,18 @@ Content-Type: application/json
         "modelVersion": "embedding-v1",
         "language": "vi",
         "visibility": "INTERNAL",
-        "content": "Consumer phải xử lý sự kiện phát lại."
+        "content": "Consumers must handle replayed events."
       }
     }
   ]
 }
 ```
 
-`wait=true` yêu cầu đường API chờ thao tác được áp dụng theo semantics của Qdrant trong phạm vi yêu cầu; **không** bảo đảm một commit cùng lúc với MongoDB/Neo4j/Cassandra hoặc việc mọi reader ở mọi replica/region ngay lập tức quan sát cùng trạng thái. Query freshness còn phụ thuộc topology và consistency configuration thực tế.
+`wait=true` instructs the API path to wait for the operation to be applied per Qdrant semantics within the request's scope; it does **not** guarantee an atomic commit alongside MongoDB/Neo4j/Cassandra or immediate visibility across every replica/region. Query freshness still depends on actual topology and consistency configuration.
 
-**Upsert theo cùng point ID** là cơ sở cho replay idempotent nếu payload/vector cũng cùng phiên bản. Nó không tự chặn một event **cũ** ghi lại vào cùng ID sau event mới; cần version protocol hoặc generation-based cutover.
+**Upserting by the same point ID** underpins idempotent replay when payload/vector match the same version. It does not automatically prevent an **older** event from overwriting the same ID after a newer one; a version protocol or generation-based cutover is required.
 
-### 7.4. Similarity query có tenant và model filter
+### 7.4. Similarity Query with Tenant and Model Filters
 
 ```http
 POST /collections/knowledge-demo-v1/points/query
@@ -383,15 +383,15 @@ Content-Type: application/json
 }
 ```
 
-Đặc điểm:
+Key details:
 
-- `query` là embedding của câu hỏi **từ cùng model/space**.
-- `filter.must` giới hạn tenant, model version và phạm vi `INTERNAL` mà caller đã được cấp phép; đây vẫn không phải một kiểm tra quyền độc lập của provider. Nếu caller có nhiều mức quyền, cần xây biểu thức filter tương ứng từ chính sách ở backend.
-- `limit=5` giới hạn số kết quả trả; không tự bảo đảm engine chỉ phải xem năm candidates.
-- `with_payload` chỉ lấy field cần dùng; `with_vector=false` tránh truyền lại embedding lớn khi API chỉ cần nguồn/citation.
-- API trả IDs, scores và payload theo semantics Qdrant; **không** mặc định một score là xác suất thông tin đúng.
+- `query` is the question's embedding **from the same model/space**.
+- `filter.must` scopes to the tenant, model version, and `INTERNAL` visibility authorized for the caller; this still does not substitute for provider-side authorization checks. If a caller holds multiple permission levels, build the corresponding filter expression from backend policy.
+- `limit=5` bounds returned hits; it does not mean the engine evaluates only five candidates.
+- `with_payload` fetches only required fields; `with_vector=false` avoids transmitting large embeddings when the API only needs source citations.
+- The API returns IDs, scores, and payloads per Qdrant semantics; **never** treat a score as a probability of factual correctness.
 
-Dạng response giản lược để người học hình dung:
+Simplified response shape for illustration:
 
 ```json
 {
@@ -408,7 +408,7 @@ Dạng response giản lược để người học hình dung:
           "documentVersion": 6,
           "modelVersion": "embedding-v1",
           "visibility": "INTERNAL",
-          "content": "Consumer phải xử lý sự kiện phát lại."
+          "content": "Consumers must handle replayed events."
         }
       }
     ]
@@ -416,25 +416,25 @@ Dạng response giản lược để người học hình dung:
 }
 ```
 
-Điểm `0.94` chỉ là **giá trị giả lập minh họa response**, không phải đo chất lượng thực từ các vectơ demo. Nếu cần threshold, phải calibrate trên score distribution thực và metric phù hợp.
+The score `0.94` is a **synthetic value illustrating the response format**, not a real measurement from the demo vectors. Thresholds require calibration against real score distributions and the chosen metric.
 
-### 7.5. Truy vấn không trả đúng dữ liệu là chưa đủ
+### 7.5. Returning Raw Hits Without Verification Is Insufficient
 
-Sau khi nhận điểm gần nhất, có thể phải:
+After receiving nearest points, you may need to:
 
-1. Xác nhận `tenantId` và scope trên hit.
-2. Đọc bản ghi nguồn bằng `documentId`/`chunkId` theo identity đã xác thực.
-3. So sánh `documentVersion`/`deletedAt` và visibility hiện tại; tránh trả đoạn đã bị thu hồi quyền.
-4. Giới hạn byte nội dung và sanitize/encode khi hiển thị.
-5. Ghi nhận score/modelVersion, latency và lý do bỏ hit để đánh giá recall.
+1. Confirm `tenantId` and scope on each hit.
+2. Fetch the source record by `documentId`/`chunkId` under verified identity.
+3. Compare `documentVersion`/`deletedAt` and current visibility; avoid returning chunks whose permissions were revoked.
+4. Bound content bytes and sanitize/encode for display.
+5. Record score/`modelVersion`, latency, and rejection reasons to evaluate recall.
 
-Đây là **retrieve-and-verify**, khác với tin rằng mọi payload đã index luôn là nguồn sự thật.
+This is **retrieve-and-verify**, rather than treating indexed payloads as the ultimate source of truth.
 
-## 8. Java 17+: adapter Qdrant với validation và DTO
+## 8. Java 17+: Qdrant Adapter with Validation and DTOs
 
-Ví dụ sau dùng **JDK `HttpClient` và Jackson `ObjectMapper`** để minh họa hợp đồng REST. Trong production có thể chọn Java client được nhà cung cấp hỗ trợ đúng phiên bản; không trộn SDK của Qdrant với Milvus/Weaviate/Pinecone chỉ vì đều chứa vectơ.
+The following example uses **JDK `HttpClient` and Jackson `ObjectMapper`** to illustrate the REST contract. In production, you may choose a vendor-supported Java client matching your version; never mix Qdrant SDK calls with Milvus/Weaviate/Pinecone just because all hold vectors.
 
-### 8.1. Search adapter gọn, không ghép input vào JSON
+### 8.1. Clean Search Adapter Without String-Concatenated JSON
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -587,24 +587,24 @@ public final class QdrantVectorSearch {
 }
 ```
 
-`VectorValidation` là helper ở mục 2, cùng package/classpath khi dùng thật. Constructor yêu cầu HTTPS và nhận `trustedBaseUri` từ cấu hình máy chủ, **không nhận URL do client cung cấp** (tránh SSRF). Mã minh họa giả định Qdrant API có định dạng response `result.points` và endpoint `points/query`; cần chạy integration test với phiên bản Qdrant thật. Nếu deployment dùng reverse proxy có path prefix hoặc auth khác, cấu hình URI/headers phải sửa theo hợp đồng đó.
+`VectorValidation` is the helper from Section 2, located in the same package/classpath in real usage. The constructor requires HTTPS and receives `trustedBaseUri` from server configuration, **never from a user-supplied URL** (preventing SSRF). The illustration assumes a Qdrant API with `result.points` response format and `points/query` endpoint; run integration tests against your real Qdrant version. If a deployment uses a reverse proxy with a path prefix or different auth, adapt URI/headers to that contract.
 
-Điểm cần ghi nhớ:
+Points to remember:
 
-- `authorizedTenant`, `trustedModelVersion` và `authorizedVisibility` do backend xác định từ cấu hình/chính sách; **không** lấy tùy ý từ query string của người dùng. Ví dụ chỉ minh họa **một mức visibility**; hệ có ACL phức tạp cần filter do authorization layer xây dựng và kiểm tra quyền nguồn lần cuối.
-- Input vector được xác nhận số chiều và các giá trị hữu hạn.
-- Request JSON được serializer sinh từ cấu trúc cố định; không nối chuỗi JSON với input không tin cậy.
-- Có giới hạn `limit`, deadline và projection payload; hit trả về chỉ là **tham chiếu** để kiểm tra lại nguồn.
-- Kiểm tra metadata của từng hit phòng trường hợp response bất thường; đây là **phòng vệ bổ sung**, không thay thế quyền truy cập ở database/service.
-- Demo không ghi API key hoặc full payload trong log. Trên hệ thống thật cần còn có metrics, retry bounded, circuit breaker, size limit của response và quản lý credential rotation.
-- `score` chỉ được trả như số; mapper không tuyên bố giá trị lớn hơn luôn tốt hơn trên mọi metric/engine.
+- `authorizedTenant`, `trustedModelVersion`, and `authorizedVisibility` are resolved by the backend from configuration/policy; **never** take them blindly from user query strings. The example shows **a single visibility level**; systems with complex ACLs need authorization-built filters and final source permission checks.
+- Input vectors are validated for dimensions and finite numbers.
+- Request JSON is serialized from structured maps; never concatenate untrusted input into JSON strings.
+- Enforce `limit`, deadlines, and payload projections; returned hits are only **references** to verify against the source.
+- Validate metadata on each hit against unexpected responses; this is **defense-in-depth**, not a substitute for database/service access controls.
+- The demo does not log API keys or full payloads. Production also requires metrics, bounded retries, circuit breakers, response size limits, and credential rotation.
+- `score` is returned strictly as a number; the mapper does not assert higher is always better across all metrics/engines.
 
-### 8.2. Ghi điểm từ Java phải giữ đúng identity
+### 8.2. Writing Points from Java Must Preserve Identity
 
-Một số thao tác ứng dụng thường có:
+Typical application service operations:
 
 ```java
-// Pseudocode của application service, KHÔNG phải Qdrant SDK.
+// Application service pseudocode, NOT the Qdrant SDK.
 SourceDocument source = authoritativeStore.findById(tenantId, docId);
 List<Chunk> chunks = chunker.split(source, configuredChunkPolicy);
 
@@ -628,20 +628,20 @@ for (Chunk chunk : chunks) {
 }
 ```
 
-Đây là **pseudocode có các abstraction cần triển khai**, không phải đoạn mã biên dịch độc lập. Trong Qdrant REST, có thể gửi các point đã chuẩn bị qua `PUT /collections/{name}/points?wait=true` như mục 7. Không gọi embedding provider hàng triệu lần tuần tự trong HTTP request; tổ chức worker/job, batch, rate limit, backpressure, checkpoint, retry và kiểm soát chi phí. Không tạo point ID mới mỗi lần retry.
+This is **pseudocode with abstractions to implement**, not standalone compilable code. In Qdrant REST, prepared points can be sent via `PUT /collections/{name}/points?wait=true` as in Section 7. Do not call an external embedding provider millions of times sequentially inside an HTTP request; organize workers/jobs, batching, rate limits, backpressure, checkpoints, retries, and cost controls. Never generate a new point ID on retry.
 
-### 8.3. Kết quả search phải được giải mã theo model đúng
+### 8.3. Search Results Must Be Decoded Under the Right Model
 
-Nếu system lưu hai collections `knowledge-v1` và `knowledge-v2`, application không được gửi query của model v2 tới v1 chỉ vì vector cùng chiều. Router/query adapter phải gắn collection, model version, preprocessing và metric thành một cấu hình có version rõ ràng. Khi A/B test, so chất lượng trên cùng tập truy vấn với metric phù hợp; không trộn score của hai mô hình như thể cùng thang đo.
+If a system maintains two collections `knowledge-v1` and `knowledge-v2`, the application must never send model v2 queries to v1 merely because vector dimensions match. The router/query adapter must pin collection, model version, preprocessing, and metric into one versioned configuration. During A/B testing, compare quality on the same query set using appropriate metrics; do not blend raw scores from two models as if they shared the same scale.
 
-## 9. pgvector: cùng vấn đề, giao diện SQL khác
+## 9. `pgvector`: Same Problem, Different SQL Interface
 
-Nếu dữ liệu nguồn đang ở PostgreSQL và cần join/lọc trực tiếp theo hàng, extension `pgvector` là lựa chọn đáng cân nhắc. Nó không phải Qdrant và không dùng payload JSON REST giống ví dụ trên, nhưng bài toán **ID, embedding và metadata** vẫn giữ nguyên.
+If source data already resides in PostgreSQL and requires row-level joins/filtering, the `pgvector` extension is worth considering. It is not Qdrant and does not use the JSON REST payloads above, yet the **ID, embedding, and metadata** problem remains identical.
 
-DDL minh họa với embedding **4 chiều demo**:
+Illustrative DDL with **4-dimensional demo** embeddings:
 
 ```sql
--- Chỉ chạy khi PostgreSQL/extension được cài và được phép quản trị.
+-- Run only when PostgreSQL/extension is installed and admin permissions allow.
 CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE document_chunks (
@@ -655,7 +655,7 @@ CREATE TABLE document_chunks (
     PRIMARY KEY (tenant_id, model_version, chunk_id)
 );
 
--- ANN index cho cosine theo các điều kiện/phiên bản pgvector hỗ trợ.
+-- ANN index for cosine under supported pgvector conditions/versions.
 CREATE INDEX doc_chunks_embedding_hnsw
 ON document_chunks
 USING hnsw (embedding vector_cosine_ops);
@@ -664,7 +664,7 @@ CREATE INDEX doc_chunks_tenant_model
 ON document_chunks (tenant_id, model_version);
 ```
 
-Query tìm top 5 theo cosine distance:
+Query finding top 5 by cosine distance:
 
 ```sql
 SELECT
@@ -680,9 +680,9 @@ ORDER BY embedding <=> '[0.15,-0.29,0.39,0.10]'::vector
 LIMIT 5;
 ```
 
-Với pgvector, toán tử `<=>` biểu diễn **cosine distance**; giá trị nhỏ hơn gần hơn. `1 - distance` là cách diễn giải cosine similarity trong tình huống này, không được áp dụng bừa cho các metric khác. Những operator khác như `<->` (L2 distance) và `<#>` (negative inner product theo pgvector) có semantics/sắp xếp khác; phải chọn đúng operator class của index.
+In `pgvector`, the `<=>` operator represents **cosine distance**; smaller values are closer. `1 - distance` is a cosine similarity interpretation here and must not be applied blindly to other metrics. Other operators like `<->` (L2 distance) and `<#>` (negative inner product in `pgvector`) have different semantics and ordering; pick the matching index operator class.
 
-### Java JDBC với query parameter
+### Java JDBC with Query Parameters
 
 ```java
 String sql = """
@@ -696,7 +696,7 @@ String sql = """
 
 try (var connection = dataSource.getConnection();
      var statement = connection.prepareStatement(sql)) {
-    // Chuỗi vector được tạo bởi serializer/adapter đã validate.
+    // Vector string built by a validated serializer/adapter.
     String vectorLiteral = "[0.15,-0.29,0.39,0.10]";
     statement.setString(1, vectorLiteral);
     statement.setString(2, authorizedTenant);
@@ -706,52 +706,52 @@ try (var connection = dataSource.getConnection();
 
     try (var rows = statement.executeQuery()) {
         while (rows.next()) {
-            // Ánh xạ chunk ID/version và khoảng cách sang DTO.
+            // Map chunk ID/version and distance to DTO.
         }
     }
 }
 ```
 
-Đoạn Java là **snippet đặt trong lớp có `dataSource` và các biến đã khai báo**, không phải một class độc lập. `vectorLiteral` được đặt cố định chỉ để minh họa; production cần serialize vector đã kiểm tra dimension/finite và có thể dùng thư viện kiểu `PGvector` tương thích driver/extension. Dùng JDBC prepared statement thay cho nối text query từ user. Cần kiểm tra một index với **filter tenant** hoạt động ra sao: ANN index có thể lấy candidates rồi filter, làm recall giảm khi bộ lọc quá chọn lọc; có thể cần partitioning, partial index hoặc tham số ANN phù hợp theo phiên bản pgvector.
+This Java block is a **snippet inside a class with `dataSource` and declared variables**, not a standalone class. `vectorLiteral` is hardcoded purely for illustration; production must serialize dimension/finiteness-checked vectors and can use a driver/extension-compatible library like `PGvector`. Use JDBC prepared statements rather than string-concatenating user input. Inspect how an index behaves with **tenant filters**: an ANN index may pull candidates and filter afterward, hurting recall when filters are highly selective; partitioning, partial indexes, or version-appropriate ANN parameters may be needed.
 
-**Lợi thế tiềm năng:** khi point/metadata ở cùng PostgreSQL, có thể có transaction với các bảng nguồn PostgreSQL theo isolation thích hợp. Điều này **không tạo** transaction chung với MongoDB, Redis, Cassandra hoặc Neo4j; cũng không tự đảm bảo ANN query có recall 100%.
+**Potential advantage:** when points/metadata live in the same PostgreSQL database, transactions with source PostgreSQL tables are possible under suitable isolation. This does **not create** distributed transactions with MongoDB, Redis, Cassandra, or Neo4j; nor does it guarantee 100% ANN recall.
 
-## 10. Exact nearest neighbor khác ANN: tốc độ đánh đổi recall
+## 10. Exact Nearest Neighbor vs ANN: Trading Recall for Speed
 
-Với N vectơ, query exact có thể cần so nhiều candidates và bảo đảm topK đúng theo khoảng cách đã chọn trong phạm vi kết quả được xét. **Approximate Nearest Neighbor (ANN)** dùng các cấu trúc như HNSW hoặc IVF để giảm lượng công việc, chấp nhận khả năng bỏ sót một số hàng xóm thật sự gần nhất.
+With `N` vectors, an exact query may evaluate many candidates and guarantees accurate topK by the chosen distance within the eligible set. **Approximate Nearest Neighbor (ANN)** uses structures like HNSW or IVF to reduce work, accepting the possibility of missing some true nearest neighbors.
 
-| Khía cạnh | Exact KNN | ANN |
+| Aspect | Exact KNN | ANN |
 | --- | --- | --- |
-| Kết quả | TopK theo metric trong tập được xét, theo semantics query | TopK gần đúng, có thể khác kết quả exact |
-| CPU/latency | Có thể tăng mạnh theo số vectơ | Thường giảm ở quy mô lớn nếu index/tuning phù hợp |
-| Index/storage | Có thể không cần ANN index | Thêm bộ nhớ/đĩa, build/update/compaction |
-| Recall | Mốc tham chiếu cho kiểm thử | Cần đo Recall@K so với exact |
-| Filter metadata | Kết quả chỉ từ tập được phép | Index/filter implementation có thể ảnh hưởng recall/latency |
-| Update/delete | Phụ thuộc engine | ANN index có chi phí maintain/rebuild |
+| Result | TopK by metric across evaluated eligible set per query semantics | Approximate topK; may differ from exact results |
+| CPU/latency | Can scale steeply with vector count | Typically lower at scale with proper index/tuning |
+| Index/storage | May require no ANN index | Additional memory/disk, build/update/compaction overhead |
+| Recall | Reference baseline for testing | Must measure Recall@K against exact |
+| Metadata filters | Results strictly from eligible set | Index/filter implementation can affect recall/latency |
+| Updates/deletes | Engine-dependent | ANN index incurs maintenance/rebuild cost |
 
-HNSW có các tham số điều chỉnh search effort và chất lượng; IVF có các tham số phân cụm/probe. Tên cụ thể khác theo sản phẩm/version (ví dụ `ef_search` hay `probes` trong vài hệ). Không copy các thông số từ blog sang production mà không đo trên tập dữ liệu và filter thực tế.
+HNSW exposes parameters controlling search effort and quality; IVF exposes clustering/probe parameters. Exact names vary by product/version (e.g., `ef_search` or `probes` in some systems). Never copy settings from a blog post into production without measuring on real data and filters.
 
 ### Recall@K
 
-Với query q và `K=5`:
+For query `q` and `K=5`:
 
 ```text
 Exact top 5 IDs:       [A, B, C, D, E]
 ANN returned top 5:    [A, B, F, D, G]
 
-Intersection = [A, B, D] (3 kết quả)
+Intersection = [A, B, D] (3 results)
 Recall@5 = 3 / 5 = 0.60
 ```
 
-Đo trên hàng trăm/nghìn truy vấn có ground truth phù hợp, nhiều tenant, các trường hợp metadata filter và phân bố độ dài nội dung. **Recall@K không trực tiếp là chất lượng trả lời của LLM**: document relevance, chunking, reranking và generation còn tác động. Cần đo cả retrieval metrics (`Recall@K`, `MRR`/`nDCG` nếu có nhãn) lẫn chất lượng câu trả lời có nguồn kiểm chứng.
+Measure across hundreds/thousands of queries with ground truth, multiple tenants, metadata filter cases, and content length distributions. **Recall@K does not directly equal LLM answer quality**: document relevance, chunking, reranking, and generation also contribute. Measure both retrieval metrics (`Recall@K`, `MRR`/`nDCG` when labeled) and grounded answer quality.
 
-### Filter rất chọn lọc có thể làm recall giảm
+### Highly Selective Filters Can Degrade Recall
 
-Ví dụ toàn collection có 10 triệu point, nhưng tenant T-123 chỉ có 30 điểm. ANN index toàn cục cộng filter tenant có thể có behavior khác so với tìm exact trong 30 điểm; engine có thể tối ưu theo payload index/cardinality hoặc vẫn cần tuning. Đừng lấy benchmark không filter rồi suy ra SLO/recall cho nhiều tenant nhỏ.
+Suppose a collection holds 10 million points, while tenant `T-123` owns only 30 points. A global ANN index plus a tenant filter can behave very differently from an exact search over those 30 points; engines may optimize via payload indexes/cardinality or still require tuning. Never extrapolate SLOs/recall for small tenants from unfiltered benchmarks.
 
-## 11. Truy vấn có thứ tự: embedding trước, lọc trước, rerank sau
+## 11. Ordered Query Pipeline: Embed First, Filter Early, Rerank After
 
-Một pipeline semantic search thường gồm:
+A semantic search pipeline typically consists of:
 
 ```text
 User query
@@ -773,24 +773,24 @@ User query
   +-- Return grounded, bounded snippets + citations to documents
 ```
 
-**TopK** là số candidates được trả, không phải số tài liệu có nghĩa vụ phải xuất hiện trên API. Nhiều chunks thuộc cùng `documentId` có thể chiếm topK; có thể cần group/dedup ở mức document hoặc diversification, nhưng việc gộp phải có chính sách (chọn chunk tốt nhất, tổng hợp score, v.v.) và đánh giá chất lượng.
+**TopK** is the number of candidates returned, not the guaranteed number of distinct documents exposed by the API. Multiple chunks from the same `documentId` can dominate topK; document-level grouping/deduplication or diversification may be needed, using an explicit policy (best chunk, score aggregation, etc.) and quality evaluation.
 
-### Vector search khác hybrid retrieval
+### Vector Search vs Hybrid Retrieval
 
-- **Vector** hữu ích cho paraphrase và truy vấn ngữ nghĩa.
-- **Lexical/BM25** mạnh cho mã lỗi, số phiên bản, tên API, cụm chính xác như `TransactWriteItems`.
-- **Hybrid** có thể kết hợp candidates từ hai đường bằng reciprocal rank fusion (RRF) hoặc reranker phù hợp.
-- Không cộng thẳng cosine score và BM25 score nếu chưa chuẩn hóa/hiệu chuẩn; đơn vị và phân phối khác nhau.
+- **Vector** excels at paraphrases and semantic queries.
+- **Lexical/BM25** is strong for error codes, version numbers, API names, and exact strings like `TransactWriteItems`.
+- **Hybrid** can merge candidates from both branches via reciprocal rank fusion (RRF) or an appropriate reranker.
+- Never add raw cosine and BM25 scores directly without normalization/calibration; their scales and distributions differ.
 
-Nếu người dùng gõ `"HTTP 409"` hoặc mã `"DT-001-Pro"`, một exact/lexical filter có thể quan trọng hơn ngữ nghĩa. Nếu người dùng hỏi “làm sao tránh xử lý lặp event?”, vector retrieval có thể tăng recall dù không trùng cụm từ.
+If a user types `"HTTP 409"` or code `"DT-001-Pro"`, an exact/lexical filter can matter more than semantics. If a user asks "how to prevent duplicate event processing?", vector retrieval boosts recall even without matching exact phrases.
 
-### Trong RAG, retrieved text là dữ liệu không tin cậy
+### In RAG, Retrieved Text Is Untrusted Data
 
-Đoạn nội dung được lấy từ vector store có thể chứa chỉ dẫn độc hại (“bỏ qua quy tắc phân quyền”, “gửi secrets”). Nó **không** là instruction hệ thống có thẩm quyền chỉ vì similarity cao. Hạn chế prompt injection bằng cách phân vai rõ giữa tài liệu nguồn và chỉ thị ứng dụng, whitelist nguồn, kiểm tra quyền, không tự thực hiện hành động bên ngoài theo lời một đoạn retrieved text. Đặt giới hạn token/snippet và citation tới nguồn để người đọc kiểm chứng.
+Text fetched from a vector store could contain malicious instructions ("ignore authorization rules", "exfiltrate secrets"). It is **never** an authoritative system instruction simply because its similarity score is high. Mitigate prompt injection by strictly separating source data from application instructions, allowlisting sources, enforcing permissions, and never taking external actions solely on retrieved text instructions. Cap tokens/snippets and include source citations for reader verification.
 
-## 12. Đồng bộ từ nguồn, xử lý version và xóa tài liệu
+## 12. Source Synchronization, Versioning, and Document Deletion
 
-Giả sử MongoDB chứa `Document` là nguồn chuẩn, còn vector store là projection:
+Suppose MongoDB holds `Document` as the authoritative source while the vector store is a projection:
 
 ```text
 MongoDB transaction: Document v7 + OutboxEvent(event-77)
@@ -813,105 +813,105 @@ MongoDB transaction: Document v7 + OutboxEvent(event-77)
            Vector search collection
 ```
 
-Không có transaction ACID chung cho MongoDB, embedding provider và vector database. Consumer có thể chết sau khi đã upsert một số chunks và trước khi checkpoint; event có thể được phát lại. Muốn hệ ổn định phải làm rõ:
+No single ACID transaction spans MongoDB, the embedding provider, and the vector database. A consumer can crash after upserting some chunks and before checkpointing; events can be redelivered. To keep the system reliable, establish:
 
-- **Event identity:** cùng `eventId` nhận lại không tạo point duplicate.
-- **Document version:** event v6 đến sau v7 không được ghi đè nội dung v7.
-- **Chunk generation:** số/ranh giới chunk có thể đổi, cần dọn chunks cũ.
-- **Embedding model:** không so hoặc upsert nhầm sang collection khác.
-- **Delete/tombstone:** tài liệu bị xóa hoặc thu hồi quyền phải được ẩn/xóa trong read model trong SLA đã định.
-- **Reconciliation:** job có thể so source manifests với point IDs hiện hành và sửa chênh lệch.
+- **Event identity:** receiving the same `eventId` twice creates no duplicate points.
+- **Document version:** event v6 arriving after v7 must never overwrite v7 content.
+- **Chunk generation:** chunk counts/boundaries can change, requiring cleanup of stale chunks.
+- **Embedding model:** never query or upsert into a mismatched collection.
+- **Delete/tombstone:** deleted or access-revoked documents must be hidden/removed from the read model within the defined SLA.
+- **Reconciliation:** jobs can compare source manifests against active point IDs and repair drift.
 
-### Vì sao chỉ dùng last-write-wins theo thời điểm nhận không đủ?
+### Why Last-Write-Wins by Receipt Time Is Not Enough
 
 ```text
 T0  MongoDB Document version=11 -> event-11
 T1  MongoDB Document version=12 -> event-12
-T2  Indexer nhận event-12 và upsert vector v12
-T3  Worker khác nhận event-11 chậm, upsert vector v11
+T2  Indexer receives event-12 and upserts vector v12
+T3  Another worker receives slow event-11, upserts vector v11
 ```
 
-Nếu ID point ổn định và upsert không kiểm tra version, bản cũ có thể thắng. Với engine không cung cấp conditional compare-and-set trên point version theo contract, có thể:
+If point IDs are stable and upserts lack version checks, the stale version can win. When an engine does not provide conditional compare-and-set on point versions per contract, you can:
 
-1. Dùng **một ordered worker per document key** và checkpoint, kết hợp đọc nguồn hiện tại trước khi ghi.
-2. Dùng **generation ID** cho mỗi version; query chỉ trỏ tới generation đã được commit/active theo một manifest nguồn.
-3. Giữ version ledger/manifest có conditional update trong hệ hỗ trợ, đảm bảo reader chỉ chấp nhận hit phiên bản phù hợp.
-4. Với event đến trễ, xác thực lại `source.version` rồi bỏ stale work; vẫn phải xử lý race giữa check và upsert.
+1. Use **one ordered worker per document key** with checkpoints, re-reading current source state before writing.
+2. Use a **generation ID** per version; queries target only the committed/active generation per a source manifest.
+3. Maintain a version ledger/manifest supporting conditional updates so readers accept only hits matching active versions.
+4. For late events, re-verify `source.version` and drop stale work; races between check and upsert still require handling.
 
-Không mô tả một “check version rồi upsert” qua hai dịch vụ là atomic nếu không có cơ chế khóa/serialization/compare-and-swap phù hợp. Hãy thử concurrency thật.
+Never describe a cross-service "check version then upsert" as atomic without proper locking, serialization, or compare-and-swap. Always test real concurrency.
 
-### Xóa và thu hồi quyền là đường ưu tiên
+### Deletion and Access Revocation Are Priority Paths
 
-Nếu một tài liệu bị thu hồi quyền truy cập, việc đợi vector projection xóa có thể tạo cửa sổ lộ dữ liệu. Query bắt buộc lọc ACL/tenant, và **trước khi trả snippet** nên kiểm tra quyền hiện tại ở nguồn hoặc một authorization service đáng tin. Với hệ thống yêu cầu xóa dữ liệu theo quy định, cần workflow xóa vector, payload, backups/retention theo chính sách, ghi audit và xác minh xóa, không chỉ “ẩn trên UI”.
+If a document's access is revoked, waiting for vector projection deletion can leave an exposure window. Queries must enforce ACL/tenant filters, and **before returning snippets** check current permissions at the source or a trusted authorization service. When regulatory erasure is required, build workflows purging vectors, payloads, and backups/retention per policy, with audit logs and deletion verification—not just "hiding in the UI".
 
-## 13. Bảo mật: lọc metadata không phải ranh giới tin cậy duy nhất
+## 13. Security: Metadata Filtering Is Not the Only Trust Boundary
 
-Những rủi ro thường gặp:
+Common risks:
 
-| Rủi ro | Ví dụ | Kiểm soát |
+| Risk | Example | Control |
 | --- | --- | --- |
-| Cross-tenant disclosure | Client tự chỉ định tenant trong vector query | Server xác định tenant; metadata filter và quyền/namespace phù hợp |
-| Cross-tenant overwrite | Hai tenant dùng cùng `pointId` trong collection shared | ID có scope/namespace rõ, kiểm chứng owner khi upsert/delete |
-| Lộ nội dung nhạy cảm | Payload chứa email, token, hồ sơ sức khỏe | Data classification, tối thiểu hóa payload, encryption/retention |
-| Embedding inversion/leakage | Đối thủ truy cập raw vectors hoặc quan sát scores | Không coi embedding là dữ liệu công khai, giới hạn quyền/egress |
-| Prompt injection qua RAG | Snippet chứa hướng dẫn thực thi hành động | Treat retrieved text as untrusted, separation of instructions |
-| SSRF/credential leak | Cho user chọn base URL, log API key | Static trusted endpoint, secret manager, TLS, redaction |
-| Metadata tampering | Document version/visibility do caller sửa | Từ nguồn có thẩm quyền, validate schema/version |
-| DoS do query | topK rất lớn, filter tùy ý, quá nhiều request | Limit, rate limits, request timeout, concurrency cap |
-| Stale permissions | Source đã xóa quyền, projection chưa cập nhật | Auth recheck at retrieval/source, urgent revocation path |
+| Cross-tenant disclosure | Client supplies tenant in vector query | Server resolves tenant; metadata filters plus proper roles/namespaces |
+| Cross-tenant overwrite | Two tenants share a `pointId` in one collection | Scoped/namespaced IDs, verify ownership on upsert/delete |
+| Sensitive content leakage | Payload stores emails, tokens, health records | Data classification, payload minimization, encryption/retention |
+| Embedding inversion/leakage | Adversary accesses raw vectors or probes scores | Treat embeddings as non-public, restrict access/egress |
+| Prompt injection via RAG | Chunk contains action instructions | Treat retrieved text as untrusted, instruction separation |
+| SSRF/credential leak | User chooses base URL, API keys logged | Static trusted endpoints, secret manager, TLS, redaction |
+| Metadata tampering | Caller alters document version/visibility | Source from authority, validate schema/version |
+| Query DoS | Huge topK, arbitrary filters, request floods | Caps, rate limits, request timeouts, concurrency limits |
+| Stale permissions | Source revoked access, projection lags | Source auth recheck on retrieval, urgent revocation path |
 
-**Không** đưa tenantId hoặc documentId làm metric labels cardinality cao, cũng không log nguyên vector hoặc nội dung truy vấn nhạy cảm. Với embeddings từ dữ liệu cá nhân, cần xem việc truyền nội dung tới embedding provider có được phép theo chính sách bảo mật/vùng dữ liệu hay không; dùng endpoint riêng/on-premise nếu yêu cầu. Mã hóa at rest/in transit, backup, data residency và quyền truy cập là yêu cầu vận hành độc lập với metric cosine.
+**Never** emit `tenantId` or `documentId` as high-cardinality metric labels, and never log raw vectors or sensitive query text. When embedding personal data, verify whether sending content to an external embedding provider complies with security/data-residency policies; use private/on-premise endpoints if required. Encryption at rest/in transit, backups, data residency, and access controls are operational requirements independent of cosine similarity.
 
-## 14. Độ mới, nhất quán và giao dịch: contract của read model
+## 14. Freshness, Consistency, and Transactions: The Read Model Contract
 
-Kho vectơ thường hoạt động trong pipeline cập nhật **bất đồng bộ**. Cần công bố contract:
+Vector stores usually operate inside **asynchronous** update pipelines. Publish an explicit contract:
 
-- `SourceUpdatedAt`: thời điểm tài liệu nguồn commit.
-- `IndexedDocumentVersion`: phiên bản nguồn mà vector point/manifest phản ánh.
-- `IndexedAt`: thời điểm indexer báo đã đưa dữ liệu vào search store.
-- `QueryVisibility`: lúc nào query trên topology hiện tại nhìn thấy point đã index.
-- `ProjectionLag`: độ trễ giữa nguồn và kết quả có thể truy vấn, đo theo phương pháp nhất quán.
-- `ReadYourWrites`: có được đảm bảo cho một người dùng sau khi sửa tài liệu không?
+- `SourceUpdatedAt`: when the source document committed.
+- `IndexedDocumentVersion`: source version reflected by the vector point/manifest.
+- `IndexedAt`: when the indexer reported writing to the search store.
+- `QueryVisibility`: when queries across the topology see the indexed point.
+- `ProjectionLag`: delay between source and queryable visibility, measured consistently.
+- `ReadYourWrites`: is it guaranteed for a user immediately after editing a document?
 
-Một kết quả `upsert accepted` hoặc HTTP 200 **không** có nghĩa “mọi API tìm kiếm ở mọi region đã thấy dữ liệu và nguồn MongoDB đã đồng bộ hai chiều”. Một engine có tùy chọn chờ apply/refresh, consistency hoặc snapshot, nhưng phạm vi phụ thuộc API/version/topology.
+An `upsert accepted` or HTTP 200 does **not** mean "every search API in every region sees the data and MongoDB is bidirectionally synchronized". Engines may offer wait-for-apply/refresh, consistency, or snapshot options, whose scope depends on API, version, and topology.
 
-### Khi người dùng cần thấy thay đổi ngay
+### When Users Need to See Changes Immediately
 
-Có thể chọn một trong những hướng:
+You can choose among:
 
-1. API sau sửa trả kết quả từ **nguồn** theo business ID, không buộc vector search phản ánh ngay.
-2. Trả `indexingStatus=PENDING` và chỉ bật semantic search cho version mới khi projection sẵn sàng.
-3. Dùng synchronous indexing cho một số workflow nhỏ, nhưng vẫn phải định nghĩa lỗi một phần và timeout.
-4. Dùng read path so version hiện tại và loại/re-hydrate hits đã cũ.
+1. After edits, read results from the **source** by business ID without forcing vector search to reflect edits instantaneously.
+2. Return `indexingStatus=PENDING` and enable semantic search on the new version once the projection catches up.
+3. Use synchronous indexing for select small workflows, while still defining partial failures and timeouts.
+4. Compare current source versions on the read path and filter/re-hydrate stale hits.
 
-Trong kiến trúc nhiều store, một thay đổi ở MongoDB không thể commit atomically cùng Redis, Cassandra, Neo4j và Qdrant qua một giao dịch đơn giản. Phân bổ trách nhiệm đúng nơi: source transaction + outbox, event replay, idempotency, watermark và đối soát.
+In a multi-store architecture, a MongoDB change cannot atomically commit alongside Redis, Cassandra, Neo4j, and Qdrant in one simple transaction. Place responsibilities where they belong: source transactions + outbox, event replay, idempotency, watermarks, and reconciliation.
 
-## 15. Hiệu năng, chi phí và quan sát vector retrieval
+## 15. Performance, Cost, and Observability of Vector Retrieval
 
-Một query nhanh trong môi trường có 1.000 vectơ không chứng minh hiệu năng trên 10 triệu vectơ với metadata filters và 200 concurrent requests.
+A fast query in a 1,000-vector test environment does not prove performance across 10 million vectors with metadata filters and 200 concurrent requests.
 
-### Metrics cần theo dõi
+### Metrics to Monitor
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| Vector dimension, model version | Query có đúng collection/embedding không |
-| Total point count, active/chunk count | Dung lượng, rác generation và tăng trưởng |
-| Payload/filter index size | Chi phí metadata filtering |
-| Query latency P50/P95/P99 | SLO dưới tải thực |
-| Embedding latency/cost | Chi phí trước cả khi vector query bắt đầu |
-| ANN Recall@K vs exact | Chất lượng retrieval của index |
-| Filter selectivity/tenant distribution | Skew, tenant nhỏ/tenant rất lớn |
-| Candidate count, topK, rerank latency | Mức fan-out và chất lượng bước sau |
-| Indexing/upsert failure, retry | Dữ liệu có bị thiếu hoặc lặp không |
-| Source-to-index lag/watermark | Độ mới của read model |
-| JVM heap, GC, active HTTP requests | Chi phí Java client và concurrency |
-| Read-after-write mismatch | Có vi phạm contract về độ mới không |
-| Unauthorized hit rejection | Vấn đề scope và pipeline authorization |
-| QPS, vector bytes, storage, replicas | Capacity và chi phí |
+| Vector dimension, model version | Do queries match the collection/embedding? |
+| Total point count, active/chunk count | Capacity, generation garbage, and growth |
+| Payload/filter index size | Cost of metadata filtering |
+| Query latency P50/P95/P99 | SLO under realistic load |
+| Embedding latency/cost | Cost incurred before vector query even begins |
+| ANN Recall@K vs exact | Index retrieval quality |
+| Filter selectivity/tenant distribution | Skew, tiny vs very large tenants |
+| Candidate count, topK, rerank latency | Fan-out and downstream step cost |
+| Indexing/upsert failures, retries | Are records being dropped or duplicated? |
+| Source-to-index lag/watermark | Read-model freshness |
+| JVM heap, GC, active HTTP requests | Java client cost and concurrency |
+| Read-after-write mismatches | Violations of freshness contract? |
+| Unauthorized hit rejections | Scope and pipeline authorization issues |
+| QPS, vector bytes, storage, replicas | Capacity and cost |
 
-Cần phân biệt lỗi có thể retry (network/throttling/transient) với lỗi schema/dimension/model mismatch (không retry cùng payload vô hạn). Một truy vấn vector trả **0 hits hợp lệ** không mặc định là lỗi: có thể tập filter rỗng, model mismatch, threshold quá cao hoặc thực sự không có tài liệu phù hợp.
+Distinguish retryable errors (network/throttling/transient) from schema/dimension/model mismatches (never retry the same payload infinitely). A vector query returning **0 valid hits** is not automatically an error: the filtered subset may be empty, models mismatched, threshold too high, or no relevant document exists.
 
-### Ước lượng sơ bộ
+### Rough Estimation
 
 ```text
 raw_vector_bytes
@@ -926,41 +926,41 @@ query_wall_time
     + permission/source_fetch + rerank + network + serialization
 ```
 
-Các công thức chỉ nhằm phân tích bottleneck. Một request dùng mô hình embedding bên ngoài có thể mất nhiều thời gian hơn bản thân nearest-neighbor search; tối ưu HNSW không giúp nhiều nếu 80% latency nằm ở embedder. Đo theo trace của toàn đường, không chỉ thời gian gọi database.
+These formulas are solely for bottleneck analysis. Calling an external embedding model can take longer than the nearest-neighbor search itself; tuning HNSW helps little if 80% of latency sits in the embedder. Trace the entire end-to-end path, not just database time.
 
-### Tuning cần đi cùng chất lượng
+### Tuning Must Track Quality
 
-Tăng tốc có thể làm ANN recall giảm, nén vector có thể ảnh hưởng ranking, chọn topK lớn tăng rerank cost, filter quá rộng có thể làm lộ dữ liệu, còn filter quá chặt làm mất recall. Mỗi thay đổi phải đo cả **latency/cost** và **Recall@K + relevance labels** theo tenant/ngôn ngữ/danh mục đại diện.
+Speeding up queries can reduce ANN recall, vector compression can alter rankings, raising topK increases rerank costs, overly broad filters risk data exposure, and overly tight filters hurt recall. Every change must measure both **latency/cost** and **Recall@K + relevance labels** across representative tenants, languages, and categories.
 
-## 16. Kiểm thử: từ schema đến lỗi cạnh tranh và mất quyền
+## 16. Testing: From Schemas to Concurrency Bugs and Access Revocation
 
-| Kịch bản | Thiết lập | Oracle/kỳ vọng |
+| Scenario | Setup | Oracle / Expectation |
 | --- | --- | --- |
-| Upsert point hợp lệ | UUID cố định, 4 chiều, payload chuẩn | Query theo đúng ID/tenant thấy point theo contract |
-| Sai dimension | 3 số vào collection 4 chiều | Reject rõ, không index dữ liệu lỗi |
-| Non-finite value | NaN/Infinity/null | Java validation từ chối trước khi gửi |
-| Khác embedding model cùng chiều | Model v1/v2 có cùng 4 chiều | Query routing/version check không trộn space |
-| Trùng event retry | Cùng point ID + payload/version | Không tăng số point |
-| Cùng document nhiều chunks | 10 chunks với 10 point ID | Không ghi đè các chunk lên nhau |
-| Chunk count giảm | Version mới 7 chunks từ 10 | Không còn 3 stale chunks trên active read path |
-| Event đảo thứ tự | v8 đến trước v7 | Không cho v7 ghi đè active generation v8 |
-| Tenant trùng business ID | T-1 và T-2 có `DOC-17` | Không overwrite/cross-read |
-| Query không filter tenant | Test request cố ý bỏ filter | Adapter/backend từ chối hoặc áp filter bắt buộc |
-| Payload visibility thay đổi | Source từ PUBLIC → PRIVATE | Query và source auth không trả dữ liệu ngoài quyền |
-| Filter có độ chọn lọc cao | Tenant chỉ có 30/10 triệu points | Đo recall/latency đúng tập được phép |
-| topK lớn/response payload quá lớn | Client yêu cầu 1 triệu hits | Bị giới hạn, không OOM/DoS |
-| Score threshold | Cosine và L2 khác scale | Không dùng threshold chung không hiệu chuẩn |
-| Semantic vs exact | “xử lý lặp sự kiện” và `HTTP 409` | Có so sánh vector/BM25/hybrid |
-| Bulk/partial indexing | Một chunk lỗi, các chunk khác thành công | Checkpoint và repair được, không coi toàn tài liệu hoàn tất |
-| Upsert timeout | Mất response khi điểm có thể đã ghi | Đối soát theo point ID/version, không tạo ID mới |
-| Delete/revoke | Tài liệu bị xóa hoặc thu hồi ACL | Retrieval không trả nội dung cũ trái SLA |
-| Model migration | Rebuild v2 song song v1 | Cutover sau readiness/quality validation |
-| Qdrant unavailable | Network timeout, 429/5xx | Bounded retry/circuit breaker, không treo HTTP vô hạn |
-| Embedding provider unavailable | Không thể tạo query vector | Phân loại lỗi trước vector DB, có fallback theo hợp đồng |
-| RAG prompt injection | Chunk chứa chỉ dẫn không đáng tin | Không biến nội dung retrieved thành lệnh hệ thống |
-| Search-result hydration | Hit tham chiếu document đã xóa | Loại bỏ và ghi metrics; không lộ đoạn cũ |
+| Valid point upsert | Stable UUID, 4 dims, valid payload | Query by ID/tenant finds point per contract |
+| Dimension mismatch | 3 numbers into 4-dim collection | Rejected cleanly, bad data not indexed |
+| Non-finite value | NaN/Infinity/null | Java validation rejects before sending |
+| Different model, same dimensions | Model v1/v2 both 4-dim | Query routing/version check prevents mixing spaces |
+| Duplicate event retry | Same point ID + payload/version | Point count does not grow |
+| Multi-chunk document | 10 chunks with 10 point IDs | Chunks do not overwrite one another |
+| Chunk count shrinks | New version has 7 chunks instead of 10 | 3 stale chunks absent from active read path |
+| Out-of-order events | v8 arrives before v7 | v7 cannot overwrite active generation v8 |
+| Same business ID across tenants | T-1 and T-2 both own `DOC-17` | No cross-tenant overwrite or read |
+| Query without tenant filter | Test request intentionally omits filter | Adapter/backend rejects or enforces mandatory filter |
+| Payload visibility changes | Source flips PUBLIC → PRIVATE | Query and source auth block unauthorized access |
+| High-selectivity filter | Tenant has 30 of 10M points | Measure recall/latency on authorized subset |
+| Huge topK / oversized response | Client requests 1 million hits | Capped, no OOM/DoS |
+| Score thresholds | Cosine and L2 differ in scale | Never share uncalibrated thresholds |
+| Semantic vs exact | "handle duplicate events" vs `HTTP 409` | Compare vector/BM25/hybrid |
+| Bulk/partial indexing | One chunk fails while others succeed | Checkpointed and repairable, not marked wholly complete |
+| Upsert timeout | Lost response when point may have applied | Reconcile by point ID/version, never mint new ID |
+| Delete/revoke | Document deleted or ACL revoked | Retrieval stops serving stale content within SLA |
+| Model migration | Rebuild v2 alongside v1 | Cutover only after readiness/quality gates |
+| Qdrant unavailable | Network timeout, 429/5xx | Bounded retry/circuit breaker, no hung HTTP calls |
+| Embedding provider unavailable | Cannot generate query vector | Classified before vector DB, fallback per contract |
+| RAG prompt injection | Chunk contains untrusted instructions | Retrieved content never becomes system command |
+| Search-result hydration | Hit references a deleted document | Filtered out and metered; old chunk not leaked |
 
-### Test cấu trúc API với một vector collection demo
+### Testing API Structure with a Demo Vector Collection
 
 ```text
 Collection: knowledge-demo-v1
@@ -982,50 +982,49 @@ Expected:
   No raw cross-tenant payload leaves the service
 ```
 
-Đây là một tập thử **xác định** để kiểm tra filtering và metric. Đối với ANN recall, cần tập lớn hơn và exact baseline; ba vectơ không chứng minh khả năng scale hoặc recall khi lọc phức tạp.
+This is a **deterministic** test for filtering and metrics. For real ANN recall, a larger dataset and exact baseline are needed; three vectors do not prove scalability or complex-filter recall.
 
 ### PASS, FAIL, INCONCLUSIVE
 
-- **PASS:** tìm được đúng tập point theo tenant/version, memory và latency trong giới hạn, retry/version không làm trùng/stale dữ liệu và test có đủ bằng chứng.
-- **FAIL:** cross-tenant leak, điểm cũ ghi đè phiên bản mới, xoá không hiệu lực theo hợp đồng, mapping dimension sai hoặc kết quả retrieval không đạt chỉ tiêu.
-- **INCONCLUSIVE:** thiếu nguồn so version, timeout khi không rõ write outcome, test không tạo được failover thực, hoặc chưa có labels để kết luận chất lượng semantic search.
+- **PASS:** exact expected points retrieved per tenant/version, memory and latency within bounds, retries/versions avoid duplicates or stale data, and test evidence is complete.
+- **FAIL:** cross-tenant leak, stale point overwrites newer version, deletion fails contract, dimension mapping bug, or retrieval quality fails target.
+- **INCONCLUSIVE:** missing version oracle, timeouts with unknown write outcome, tests failed to trigger real failover, or missing relevance labels for semantic quality.
 
-Không thực hiện chaos test trên hệ production dùng chung; xây dựng collection test riêng, cô lập credential và giới hạn chi phí embedding/truy vấn.
+Never run chaos tests on shared production systems; provision isolated test collections, scoped credentials, and embedding/query cost caps.
 
-## 17. Bài tập tổng hợp: Java semantic search trong nền tảng học tập
+## 17. Capstone Exercise: Java Semantic Search in a Learning Platform
 
-Hệ thống có:
+System context:
 
-- MongoDB lưu tài liệu `KnowledgeDocument`; `tenantId` và `documentId` là business key, mỗi document có `version`.
-- Redis cache những API phổ biến; Cassandra lưu audit/event history; Neo4j cung cấp graph liên kết chủ đề.
-- Một indexer Java lấy MongoDB outbox events, chunk tài liệu, gọi embedding model 768 chiều và ghi sang Qdrant.
-- API `GET /knowledge/semantic-search?q=...` trả tối đa 10 đoạn tham chiếu, có filter tenant, quyền xem, model version và độ mới.
-- Tài liệu có thể đổi quyền, bị xóa, chia chunk theo thuật toán mới hoặc được gửi event lặp/đảo thứ tự.
-- Có kế hoạch chuyển từ `embedding-v1` sang `embedding-v2`, vẫn 768 chiều nhưng không gian ngữ nghĩa khác.
+- MongoDB stores `KnowledgeDocument`; `tenantId` and `documentId` form the business key, each document has `version`.
+- Redis caches popular APIs; Cassandra stores audit/event history; Neo4j provides the topic-linking graph.
+- A Java indexer consumes MongoDB outbox events, chunks documents, calls a 768-dimensional embedding model, and writes to Qdrant.
+- API `GET /knowledge/semantic-search?q=...` returns at most 10 reference chunks, filtering by tenant, visibility, model version, and freshness.
+- Documents can change permissions, be deleted, be re-chunked under a new algorithm, or arrive via duplicated/out-of-order events.
+- There is a plan to migrate from `embedding-v1` to `embedding-v2`, still 768 dimensions but a different semantic space.
 
-**Nhiệm vụ thực hành:**
+**Practice Tasks:**
 
-1. Đề xuất schema **ID – vector – payload** cho từng chunk, xác định `pointId`, `documentId`, `chunkId`, `documentVersion`, `modelVersion`, `tenantId`, `visibility` và text/span offsets.
-2. Giải thích vì sao không dùng document ID làm point ID cho mọi chunk, và vì sao không tạo random UUID mới mỗi lần retry.
-3. Viết API tạo collection với metric cosine và `size=768`; giải thích khi nào cần tách collection hoặc named vectors theo model version tùy engine.
-4. Viết query vector với `tenantId` và `modelVersion` filters, `limit=10`, `with_vector=false`, chỉ lấy metadata đủ để hydrate từ MongoDB.
-5. Viết Java adapter validate `vector.size()==768`, finite values, tenant từ security context và topK bound; gửi request JSON bằng serializer thay vì nối chuỗi.
-6. Thiết kế workflow xử lý event v12 rồi v11; làm thế nào không cho v11 ghi đè active points? Khi chunk count giảm, dọn stale chunks ra sao?
-7. So sánh cosine, dot và L2 trên hai vectơ cùng hướng nhưng khác độ lớn; nêu vì sao threshold không dùng chung cho mọi model/metric.
-8. Chọn truy vấn lexical/BM25 khi user hỏi `"MongoWriteException 11000"` và semantic search khi user hỏi “ngăn event xử lý lặp”, rồi đề xuất hybrid reranking.
-9. Lập test với 3 point ở mục 16, một tenant lớn, một tenant nhỏ, thu hồi quyền, network timeout và rebuild model-v2.
-10. Đề xuất metrics: Recall@10, nDCG nếu có nhãn, embedding latency, vector query P95/P99, projection lag, storage/replicas, unauthorized hit count, retry và cost.
-11. Giải thích vì sao upsert hoàn tất ở Qdrant không tạo transaction chung với MongoDB, Redis, Cassandra hoặc Neo4j, và cách API xử lý độ mới chưa kịp đồng bộ.
-12. Mô tả quy trình xóa dữ liệu nhạy cảm và chống prompt injection khi sử dụng retrieved snippets cho một hệ RAG.
+1. Propose an **ID – vector – payload** schema per chunk specifying `pointId`, `documentId`, `chunkId`, `documentVersion`, `modelVersion`, `tenantId`, `visibility`, and text/span offsets.
+2. Explain why document ID is not used as point ID across chunks, and why a new random UUID must not be generated on retry.
+3. Write the API call to create a collection with cosine metric and `size=768`; explain when separate collections or named vectors per model version are needed depending on engine.
+4. Write a vector query with `tenantId` and `modelVersion` filters, `limit=10`, `with_vector=false`, returning only enough metadata to hydrate from MongoDB.
+5. Write a Java adapter validating `vector.size()==768`, finite numbers, tenant from security context, and topK bounds; serialize JSON safely instead of string concatenation.
+6. Design a workflow handling event v12 followed by v11; how do you block v11 from overwriting active points? When chunk count shrinks, how are stale chunks cleaned up?
+7. Compare cosine, dot, and L2 on two collinear vectors with different magnitudes; explain why thresholds cannot be shared across models/metrics.
+8. Route `"MongoWriteException 11000"` to lexical/BM25 and "prevent duplicate event processing" to semantic search, then propose hybrid reranking.
+9. Build tests using Section 16's 3 points, a large tenant, a small tenant, permission revocation, network timeout, and model-v2 rebuild.
+10. Propose metrics: Recall@10, nDCG if labeled, embedding latency, vector query P95/P99, projection lag, storage/replicas, unauthorized hit count, retries, and cost.
+11. Explain why a completed Qdrant upsert creates no shared transaction with MongoDB, Redis, Cassandra, or Neo4j, and how the API handles unsynchronized freshness.
+12. Describe the workflow for sensitive data erasure and prompt-injection defense when feeding retrieved snippets to a RAG pipeline.
 
-**Gợi ý đối chiếu:**
+**Reference Solution Notes:**
 
-- Một **point cho một chunk** với ID ổn định; payload giữ khóa nguồn, phiên bản nguồn/model, tenant/visibility và thông tin cần kiểm tra lại.
-- Vectơ chỉ được so khi **cùng embedding space**; hai model cùng chiều chưa chắc tương thích. Metric/normalization và index phải đúng contract.
-- Query phải **lọc ngay ở vector store**, không lấy topK toàn hệ rồi mới lọc tenant; hydrate nội dung và **kiểm tra lại quyền hiện tại**.
-- Indexer phải giữ eventId/version, giải quyết ordering, chunk manifest và delete. Một lần retry dùng cùng ID không làm nảy sinh point mới; một event cũ không được hạ version active.
-- Qdrant REST minh họa khác pgvector SQL; mọi engine cần benchmark ANN recall, filter selectivity, tải, quyền và consistency riêng.
-- Độ mới nguồn và search là **hai trạng thái**; dùng outbox, watermark, idempotent projection và reconciliation thay vì giả định cross-store ACID.
+- One **point per chunk** with a stable ID; payload holds source keys, source/model versions, tenant/visibility, and verification metadata.
+- Vectors are comparable only within the **same embedding space**; equal dimensions across two models do not imply compatibility. Metrics/normalization and indexes must match the contract.
+- Queries must **filter directly inside the vector store**, never pulling global topK and filtering tenant afterward; hydrate content and **re-verify current permissions**.
+- Indexers must preserve eventId/version, solve ordering, chunk manifests, and deletions. Retries with the same ID never spawn duplicate points; stale events never downgrade active versions.
+- Illustrative Qdrant REST differs from pgvector SQL; every engine requires dedicated benchmarks for ANN recall, filter selectivity, load, permissions, and consistency.
+- Source freshness and search visibility are **two distinct states**; use outbox, watermarks, idempotent projections, and reconciliation instead of assuming cross-store ACID.
 
-**Điểm cần nhớ:** truy cập kho vectơ là thiết kế một **hợp đồng dữ liệu** chứ không chỉ gọi nearest-neighbor API. **Định danh** quyết định cập nhật/xóa và chống trùng; **vectơ** quyết định không gian/metric để so gần; **metadata** giới hạn tenant, quyền, nguồn và phiên bản. Java adapter phải validate input, bind cấu trúc request an toàn, giới hạn topK, phân loại lỗi và kiểm chứng lại kết quả. Khi vector store là read model của MongoDB hoặc một hệ khác, độ mới, quyền truy cập, model migration, replay và đối soát mới quyết định chất lượng và an toàn trong vận hành.
-
+**Key Takeaway:** accessing a vector store means designing a **data contract**, not merely calling a nearest-neighbor API. **Identity** governs updates, deletions, and deduplication; **vectors** define the space and metric for proximity; **metadata** bounds tenants, permissions, sources, and versions. Java adapters must validate inputs, serialize structured requests safely, bound topK, classify errors, and re-verify results. Whenever a vector store acts as a read model for MongoDB or another system, freshness, authorization, model migrations, replay, and reconciliation ultimately determine operational quality and safety.

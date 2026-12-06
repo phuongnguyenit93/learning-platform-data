@@ -1,31 +1,31 @@
-# Spring EL, Unified EL và khác biệt theo cấu hình trong Spring Web Flow
+# Spring EL, Unified EL, and Configuration-Based Differences in Spring Web Flow
 
-## 1. Vì sao cùng một flow lại có thể hiểu biểu thức theo những cách khác nhau?
+## 1. Why Can the Same Flow Interpret Expressions Differently?
 
-Spring Web Flow (SWF) mô tả hành trình web nhiều bước bằng **state**, **event**, **transition**, **action** và **subflow**. Trong flow XML, biểu thức giúp đọc dữ liệu từ scope, gọi bean nghiệp vụ, rẽ nhánh theo điều kiện và truyền dữ liệu qua các bước. Nhưng một chuỗi giống cú pháp biểu thức chưa chắc được xử lý giống nhau ở mọi ứng dụng.
+Spring Web Flow (SWF) describes multi-step web journeys using **states**, **events**, **transitions**, **actions**, and **subflows**. In flow XML, expressions help read data from scopes, call business beans, branch conditionally, and pass data across steps. However, a string that looks like an expression syntax is not necessarily processed identically in every application.
 
-Lý do là có hai tầng phải phân biệt:
+The reason is that two layers must be distinguished:
 
-1. **Bộ phân tích biểu thức của flow (flow expression parser):** được Spring Web Flow sử dụng khi đọc những thuộc tính cấu hình cần đánh giá biểu thức, chẳng hạn `expression` trong `<evaluate>` và `test` trong `<if>`.
-2. **Bộ biểu thức của view:** do công nghệ giao diện quyết định. Trang JSF thường dùng Unified EL; trang Thymeleaf dùng biểu thức Thymeleaf; JSP có EL của JSP. Bộ parser của view không tự động trở thành bộ parser của flow.
+1. **The flow expression parser:** used by Spring Web Flow when reading configuration attributes that require expression evaluation, such as `expression` in `<evaluate>` and `test` in `<if>`.
+2. **The view expression engine:** determined by the UI technology. JSF pages typically use Unified EL; Thymeleaf pages use Thymeleaf expressions; JSP has JSP EL. The view parser does not automatically become the flow parser.
 
-Spring Web Flow có hỗ trợ những cơ chế biểu thức khác nhau trong các dòng phiên bản/cấu hình, đáng chú ý là **Spring Expression Language (SpEL, Spring EL)** và **Unified Expression Language (Unified EL)**. Muốn xác định cú pháp nào hoạt động trong một dự án cụ thể, cần kiểm tra phiên bản SWF, `flow-builder-services` và parser thực tế được gắn vào flow registry.
+Spring Web Flow has supported different expression mechanisms across its version lines and configurations, notably **Spring Expression Language (SpEL, Spring EL)** and **Unified Expression Language (Unified EL)**. To determine which syntax works in a specific project, check the SWF version, `flow-builder-services`, and the actual parser wired into the flow registry.
 
-> Trọng tâm của bài này là **chọn và sử dụng đúng ngôn ngữ biểu thức theo cấu hình**, từ đó tránh lỗi khi kết hợp Spring MVC, JSF, binding, validation hoặc khi nâng cấp dự án. Không nên dựa riêng vào dấu `#{...}` hay tên công nghệ view để kết luận flow đang dùng parser nào.
+> The focus of this article is **choosing and using the right expression language according to configuration**, thereby avoiding errors when combining Spring MVC, JSF, binding, validation, or upgrading projects. Do not rely solely on `#{...}` delimiters or the view technology name to conclude which parser the flow is using.
 
-## 2. Spring EL là gì?
+## 2. What Is Spring EL?
 
-**Spring Expression Language (SpEL)** là ngôn ngữ biểu thức của Spring Framework. Ngoài truy cập thuộc tính và gọi phương thức, SpEL hỗ trợ nhiều cú pháp của riêng nó, ví dụ:
+**Spring Expression Language (SpEL)** is the expression language of the Spring Framework. Beyond property access and method invocation, SpEL supports many syntax features of its own, for example:
 
-- Truy cập đối tượng: `flowScope.order.total`.
-- Gọi phương thức: `orderService.calculateTotal(flowScope.order)`.
-- Điều kiện: `flowScope.amount > 0 and flowScope.amount <= 1000000`.
-- Truy cập an toàn khi giá trị có thể là `null`: `flowScope.customer?.email`.
-- Giá trị dự phòng bằng toán tử Elvis: `flowScope.customer?.name ?: 'Khách'`.
-- Tham chiếu kiểu Java: `T(java.lang.Math).max(10, 20)`.
-- Một số thao tác trên collection như selection/projection, tùy phiên bản SpEL.
+- Object access: `flowScope.order.total`.
+- Method invocation: `orderService.calculateTotal(flowScope.order)`.
+- Conditions: `flowScope.amount > 0 and flowScope.amount <= 1000000`.
+- Safe navigation when a value may be `null`: `flowScope.customer?.email`.
+- Fallback value with the Elvis operator: `flowScope.customer?.name ?: 'Guest'`.
+- Java type reference: `T(java.lang.Math).max(10, 20)`.
+- Certain collection operations such as selection/projection, depending on the SpEL version.
 
-Ví dụ một action dùng **biểu thức chuẩn** trong flow:
+Example of an action using a **standard expression** in a flow:
 
 ```xml
 <evaluate
@@ -33,24 +33,24 @@ Ví dụ một action dùng **biểu thức chuẩn** trong flow:
     result="flowScope.total" />
 ```
 
-Nếu parser của flow là SpEL và `orderService` được đưa vào ngữ cảnh đánh giá theo cấu hình của SWF, thuộc tính `expression` sẽ gọi phương thức tương ứng rồi đặt kết quả vào `flowScope.total`.
+If the flow parser is SpEL and `orderService` is exposed to the evaluation context per SWF configuration, the `expression` attribute invokes the corresponding method and places the result into `flowScope.total`.
 
-Trong đoạn này, tên `flowScope` do **Spring Web Flow** cung cấp; khả năng dùng phép toán và cú pháp `T(...)` hoặc `?.` đến từ **SpEL**. Hai trách nhiệm đó khác nhau: parser quyết định cách hiểu chuỗi, còn evaluation context quyết định những biến và bean nào có thể truy cập.
+In this snippet, the name `flowScope` is provided by **Spring Web Flow**; the ability to use operators and `T(...)` or `?.` syntax comes from **SpEL**. Those two responsibilities are separate: the parser decides how to interpret the string, while the evaluation context determines which variables and beans are accessible.
 
-## 3. Unified EL là gì?
+## 3. What Is Unified EL?
 
-**Unified Expression Language** là họ ngôn ngữ biểu thức gắn với các nền tảng web Java, đặc biệt là JSF/Jakarta Faces, với khả năng truy cập thuộc tính, map, collection, thực hiện so sánh và gọi phương thức theo khả năng của phiên bản EL đang dùng.
+**Unified Expression Language** is an expression language family tied to Java web platforms, especially JSF/Jakarta Faces, with capabilities to access properties, maps, collections, perform comparisons, and invoke methods according to the capabilities of the EL version in use.
 
-Ví dụ quen thuộc trong một trang JSF:
+A familiar example in a JSF page:
 
 ```xml
 <h:outputText value="#{booking.id}" />
-<h:commandButton value="Tiếp tục" action="next" />
+<h:commandButton value="Continue" action="next" />
 ```
 
-Khi JSF dựng view, `#{booking.id}` được giải quyết theo **ngữ cảnh EL của JSF**, thường gắn với những đối tượng mà JSF hoặc tích hợp Web Flow đưa vào view. Đây là một ví dụ của **view expression**, chưa chứng minh flow XML đang dùng SpEL hay Unified EL.
+When JSF renders the view, `#{booking.id}` is resolved using **JSF's EL context**, usually bound to objects exposed to the view by JSF or the Web Flow integration. This is an example of a **view expression**, not proof that the flow XML uses SpEL or Unified EL.
 
-Unified EL thường gặp các biểu thức:
+Common Unified EL expressions look like:
 
 ```text
 flowScope.booking.id
@@ -59,13 +59,13 @@ empty flowScope.booking.items
 flowScope.booking != null and flowScope.booking.confirmed
 ```
 
-Lưu ý:
+Notes:
 
-- `empty`, `eq`, `ne`, `gt`, `lt`, `ge`, `le` là các toán tử quen thuộc của Unified EL.
-- Tập tính năng như gọi phương thức với tham số có thể khác nhau giữa các phiên bản và các hiện thực EL; không nên coi mọi biểu thức SpEL đều chuyển sang Unified EL nguyên vẹn.
-- Cú pháp `T(java.lang.Math)`, `?.` và `?:` của SpEL **không phải** cú pháp có thể mặc định sử dụng trong Unified EL.
+- `empty`, `eq`, `ne`, `gt`, `lt`, `ge`, and `le` are familiar operators in Unified EL.
+- Feature sets such as invoking methods with arguments can vary across EL versions and implementations; do not assume every SpEL expression translates directly into Unified EL.
+- SpEL syntax such as `T(java.lang.Math)`, `?.`, and `?:` **cannot** be assumed to work in Unified EL.
 
-Một ví dụ điều kiện dùng cú pháp Unified EL:
+An example condition using Unified EL syntax:
 
 ```xml
 <decision-state id="checkCart">
@@ -75,50 +75,50 @@ Một ví dụ điều kiện dùng cú pháp Unified EL:
 </decision-state>
 ```
 
-Ví dụ trên **chỉ phù hợp nếu parser được chọn hỗ trợ toán tử `empty` theo cách đó**. Khi cấu hình flow chuyển sang SpEL, nên rà soát biểu thức thay vì giả định parser mới hiểu toàn bộ cú pháp cũ.
+The example above **only works if the selected parser supports the `empty` operator in that way**. When switching flow configuration to SpEL, review expressions rather than assuming the new parser understands all legacy syntax.
 
-## 4. So sánh Spring EL và Unified EL
+## 4. Comparing Spring EL and Unified EL
 
-| Chủ đề | Spring EL (SpEL) | Unified EL |
+| Topic | Spring EL (SpEL) | Unified EL |
 | --- | --- | --- |
-| Nguồn gốc | Spring Framework | Hệ sinh thái Java/Jakarta web, đặc biệt JSF |
-| Vai trò trong SWF | Có thể là parser đánh giá biểu thức flow | Có thể là parser đánh giá biểu thức flow ở cấu hình/phiên bản hỗ trợ |
-| Truy cập thuộc tính | `flowScope.order.id` | `flowScope.order.id` |
-| So sánh, logic | `==`, `!=`, `>`, `and`, `or`, v.v. | `==`, `!=`, `gt`, `eq`, `and`, `or`, v.v. |
-| Kiểm tra rỗng | Thường kiểm tra `null`, độ dài hoặc gọi phương thức; tùy kiểu đối tượng | Có toán tử `empty` |
-| Truy cập an toàn | `customer?.email` | Không mặc định hỗ trợ toán tử `?.` của SpEL |
-| Giá trị dự phòng | `name ?: 'Khách'` | Dùng các cách diễn đạt điều kiện được phiên bản EL hỗ trợ |
-| Tham chiếu kiểu Java | `T(java.lang.Math)` | Không dùng cú pháp `T(...)` của SpEL |
-| Gọi phương thức | Có hỗ trợ qua SpEL và evaluation context | Phụ thuộc chuẩn/phiên bản EL và resolver được cấu hình |
-| Kết quả trong một view JSF | Không tự thay parser của JSF | JSF vẫn đánh giá biểu thức view theo cơ chế EL của nó |
+| Origin | Spring Framework | Java/Jakarta web ecosystem, especially JSF |
+| Role in SWF | Can serve as the flow expression evaluation parser | Can serve as the flow expression evaluation parser in supported configurations/versions |
+| Property access | `flowScope.order.id` | `flowScope.order.id` |
+| Comparison, logic | `==`, `!=`, `>`, `and`, `or`, etc. | `==`, `!=`, `gt`, `eq`, `and`, `or`, etc. |
+| Emptiness check | Typically checks `null`, length, or calls methods; depends on object type | Has the `empty` operator |
+| Safe navigation | `customer?.email` | Does not support SpEL's `?.` operator by default |
+| Fallback value | `name ?: 'Guest'` | Uses conditional constructs supported by the EL version |
+| Java type reference | `T(java.lang.Math)` | Does not use SpEL's `T(...)` syntax |
+| Method invocation | Supported via SpEL and the evaluation context | Depends on the EL specification/version and configured resolvers |
+| Behavior in a JSF view | Does not automatically replace JSF's parser | JSF still evaluates view expressions using its own EL mechanism |
 
-Điểm chung hữu ích là những biểu thức **đơn giản** như đọc thuộc tính từ `flowScope` hoặc so sánh số thường có thể chuyển đổi với rất ít thay đổi. Tuy nhiên, ngay cả một tên giống nhau cũng có thể khác kết quả nếu bean resolver, type conversion, property accessor hoặc dữ liệu `null` khác nhau.
+A helpful commonality is that **simple** expressions like reading properties from `flowScope` or numeric comparisons can often be migrated with minimal changes. Still, even identical names can yield different results if bean resolvers, type conversion, property accessors, or `null` values differ.
 
-### 4.1. Phân biệt expression parser và template parser
+### 4.1. Distinguishing Expression Parser and Template Parser
 
-Trong nhiều file flow, bạn sẽ gặp:
+In many flow files, you will encounter:
 
 ```xml
 <evaluate expression="orderService.findById(flowScope.orderId)"
           result="flowScope.order" />
 ```
 
-và:
+and:
 
 ```xml
 <end-state id="completed"
     view="externalRedirect:contextRelative:/orders/#{flowScope.order.id}" />
 ```
 
-Thuộc tính `expression` đầu tiên nhận **biểu thức chuẩn**; đoạn `#{...}` thứ hai minh họa **nội suy trong chuỗi template** tại vị trí có hỗ trợ template. Việc dùng dấu `#{...}` trong template không đủ để kết luận cả flow đang dùng Unified EL. Spring Web Flow có lớp xử lý cấu hình cho các kiểu biểu thức; parser được chọn mới quyết định cách giải nghĩa *nội dung* biểu thức trong từng vị trí.
+The first `expression` attribute takes a **standard expression**; the second `#{...}` segment illustrates **interpolation inside a template string** at a template-supported location. Seeing `#{...}` in a template is not enough to conclude that the entire flow uses Unified EL. Spring Web Flow has configuration layers handling expression types; the selected parser determines how the *content* of an expression is interpreted at each location.
 
-Tương tự, trong cấu hình bean của Spring Framework, `@Value("#{...}")` là cú pháp Spring bean expression; không nên sao chép dấu bao đó vào `<evaluate expression="...">` mà không xét hợp đồng của thuộc tính.
+Similarly, in Spring Framework bean configuration, `@Value("#{...}")` is Spring bean expression syntax; do not copy those delimiters into `<evaluate expression="...">` without checking the attribute's contract.
 
-## 5. Cấu hình nào quyết định parser của Spring Web Flow?
+## 5. Which Configuration Determines Spring Web Flow's Parser?
 
-Khi sử dụng cấu hình XML namespace, các phần liên quan thường là **flow registry** và **flow builder services**. Registry chứa các flow definition; builder services cung cấp những dịch vụ dùng khi phân tích và dựng flow, trong đó có expression parser.
+When using XML namespace configuration, the relevant elements are typically **flow registry** and **flow builder services**. The registry holds flow definitions; builder services supply services used when parsing and building flows, including the expression parser.
 
-Ví dụ sau minh họa **điểm nối cấu hình**, với điều kiện bean `flowExpressionParser` đã được tạo đúng API của phiên bản SWF đang dùng:
+The following example illustrates the **configuration wiring point**, assuming the `flowExpressionParser` bean has been created with the proper API for your SWF version:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -132,53 +132,53 @@ Ví dụ sau minh họa **điểm nối cấu hình**, với điều kiện bean
     expression-parser="flowExpressionParser" />
 ```
 
-Trong ví dụ, thuộc tính `expression-parser` là **tham chiếu tới bean parser**, không phải nơi đặt chuỗi `SpEL` hay `UnifiedEL` tùy ý. Việc khởi tạo bean parser phải dùng đúng lớp, constructor và conversion service của phiên bản thư viện trong ứng dụng; một số phiên bản có thể cung cấp parser mặc định mà không cần khai báo riêng.
+In this example, the `expression-parser` attribute is a **reference to a parser bean**, not a place to put an arbitrary string like `SpEL` or `UnifiedEL`. Instantiating the parser bean must use the right class, constructor, and conversion service for the library version in your application; some versions provide a default parser without needing an explicit declaration.
 
-Các lớp và khái niệm bạn có thể gặp khi đọc cấu hình hoặc tài liệu API tương ứng gồm:
+Classes and concepts you may encounter when reading the corresponding configuration or API docs include:
 
-- `SpringELExpressionParser`: bộ parser tích hợp Spring Expression Language với cơ chế expression của Web Flow.
-- `WebFlowELExpressionParser`: bộ parser cho Unified EL trong những phiên bản SWF có hỗ trợ.
-- `ConversionService`: phục vụ chuyển kiểu khi binding và đánh giá giá trị theo cơ chế được cấu hình.
-- `flow-builder-services`: nơi chọn parser cho flow definition; `flow-registry` cần tham chiếu đúng services nếu ứng dụng khai báo nhiều bộ.
+- `SpringELExpressionParser`: parser integrating Spring Expression Language with Web Flow's expression mechanism.
+- `WebFlowELExpressionParser`: parser for Unified EL in SWF versions that support it.
+- `ConversionService`: handles type conversion during binding and value evaluation according to the configured mechanism.
+- `flow-builder-services`: where the parser for flow definitions is chosen; `flow-registry` must reference the appropriate services if the application declares multiple sets.
 
-Tên lớp, constructor, cách đăng ký bean và tính sẵn có của parser **cần được xác nhận trên đúng phiên bản SWF**. Đặc biệt, đừng giả định bộ parser mặc định của một bản cũ giống hoàn toàn bản khác.
+Class names, constructors, bean registration, and parser availability **must be verified against the exact SWF version**. In particular, do not assume an older version's default parser matches another version completely.
 
-### 5.1. Các tình huống cấu hình điển hình
+### 5.1. Typical Configuration Scenarios
 
-| Tình huống | Nơi cần kiểm tra | Ý nghĩa |
+| Scenario | Where to Check | Implication |
 | --- | --- | --- |
-| Ứng dụng dùng parser mặc định | Phiên bản SWF và builder services thực tế | Cú pháp phải hợp với parser mà phiên bản đó mặc định chọn |
-| Ứng dụng chỉ định Spring EL | Bean parser SpEL, `expression-parser`, liên kết với registry | Có thể dùng những tính năng SpEL mà parser và evaluation context hỗ trợ |
-| Ứng dụng chỉ định Unified EL | Bean parser Unified EL, cấu hình resolver/context, phiên bản tương thích | Viết theo cú pháp/tính năng Unified EL được hỗ trợ |
-| Có nhiều `flow-registry` | Registry nào được flow executor sử dụng, registry trỏ tới builder services nào | Hai nhóm flow trong cùng ứng dụng có thể được biên dịch với cấu hình khác nhau |
-| Spring MVC render view, ví dụ Thymeleaf | Parser của flow **và** engine của template | Biểu thức trong view được engine view xử lý theo cú pháp của chính nó |
-| Spring Web Flow tích hợp JSF | Parser của flow, bridge/view factory JSF, phiên bản JSF/EL | Biểu thức trong XHTML và biểu thức trong flow XML có thể đi qua hai evaluator khác nhau |
+| Application uses default parser | Actual SWF version and builder services | Syntax must match the parser selected by default in that version |
+| Application specifies Spring EL | SpEL parser bean, `expression-parser`, link to registry | Can use SpEL features supported by the parser and evaluation context |
+| Application specifies Unified EL | Unified EL parser bean, resolver/context setup, compatible version | Write using supported Unified EL syntax/features |
+| Multiple `flow-registry` instances exist | Which registry the flow executor uses, and which builder services it points to | Two groups of flows in the same application can be compiled with different configurations |
+| Spring MVC renders views, e.g. Thymeleaf | Flow parser **and** template engine | Expressions in views are processed by the view engine using its own syntax |
+| Spring Web Flow integrated with JSF | Flow parser, JSF bridge/view factory, JSF/EL version | Expressions in XHTML and expressions in flow XML may go through two different evaluators |
 
-### 5.2. Trình tự xác định cấu hình đang thực sự có hiệu lực
+### 5.2. Sequence for Determining the Active Configuration
 
-1. Xác nhận **phiên bản Spring Web Flow** đang chạy, cùng bộ phụ thuộc Spring/JSF liên quan.
-2. Xác định flow được tải từ **flow registry** nào.
-3. Xem registry đó dùng `flow-builder-services` mặc định hay một bean services riêng.
-4. Nếu có `expression-parser`, xác định bean được tham chiếu và lớp hiện thực thực tế của nó.
-5. Kiểm tra các bean resolver, conversion service và cấu hình đánh giá có liên quan.
-6. Kiểm chứng bằng một biểu thức đơn giản, sau đó bằng một đặc tính riêng của parser trong môi trường kiểm thử.
+1. Confirm the running **Spring Web Flow version**, along with related Spring/JSF dependencies.
+2. Identify which **flow registry** loads the flow.
+3. Check whether that registry uses default `flow-builder-services` or a custom services bean.
+4. If `expression-parser` is specified, identify the referenced bean and its actual implementation class.
+5. Inspect related bean resolvers, conversion services, and evaluation configuration.
+6. Verify in a test environment with a simple expression first, and then with a parser-specific feature.
 
-Nếu cấu hình dùng hoàn toàn Java hoặc chương trình hóa thay vì namespace XML, hãy tìm các đối tượng tương đương chịu trách nhiệm dựng `FlowBuilderServices` và gắn parser. Ý tưởng không thay đổi: **parser được cấp cho quá trình dựng flow** là căn cứ cần kiểm tra.
+If configuration is entirely Java-based or programmatic instead of XML namespaces, look for the equivalent objects responsible for building `FlowBuilderServices` and attaching the parser. The principle remains unchanged: **the parser supplied to flow building** is what you need to verify.
 
-## 6. Ví dụ so sánh trong hành trình đặt hàng nhiều bước
+## 6. Comparative Examples in a Multi-Step Order Journey
 
-Giả sử flow đi qua `enterCart` → `checkCart` → `reviewOrder` → `complete`. Hành trình cần đảm bảo giỏ hàng tồn tại và tổng tiền hợp lệ trước khi chuyển tới view xác nhận.
+Suppose a flow goes through `enterCart` → `checkCart` → `reviewOrder` → `complete`. The journey needs to ensure the cart exists and the total is valid before moving to the confirmation view.
 
 ```mermaid
 flowchart LR
   A[enterCart] -->|next| B{checkCart}
-  B -->|đủ điều kiện| C[reviewOrder]
-  B -->|không hợp lệ| D[cartError]
+  B -->|eligible| C[reviewOrder]
+  B -->|invalid| D[cartError]
   C -->|confirm| E[complete]
   C -->|back| A
 ```
 
-Phần điều hướng có thể khai báo bằng `<decision-state>`:
+The navigation logic can be declared with `<decision-state>`:
 
 ```xml
 <decision-state id="checkCart">
@@ -188,11 +188,11 @@ Phần điều hướng có thể khai báo bằng `<decision-state>`:
 </decision-state>
 ```
 
-Đây là dạng biểu thức dễ đọc và khá gần nhau giữa các hệ EL. Nó trả về điều kiện Boolean để Web Flow quyết định transition. Tầng nghiệp vụ vẫn nên xác thực giá và tính khả dụng của sản phẩm ở phía server; điều kiện trên chỉ giúp rẽ nhánh flow.
+This expression form is readable and fairly portable across EL systems. It returns a Boolean condition so Web Flow can decide the transition. The service layer should still validate prices and product availability server-side; the condition above only routes the flow.
 
-### 6.1. Khi muốn dùng cú pháp đặc trưng của Spring EL
+### 6.1. Using Spring EL-Specific Syntax
 
-Giả sử `flowScope.customer` có thể là `null`. Với parser SpEL, có thể dùng:
+Suppose `flowScope.customer` may be `null`. With a SpEL parser, you can write:
 
 ```xml
 <decision-state id="checkCustomer">
@@ -202,7 +202,7 @@ Giả sử `flowScope.customer` có thể là `null`. Với parser SpEL, có th�
 </decision-state>
 ```
 
-Toán tử `?.` làm cho việc đọc `verified` có thể trả về `null` nếu `customer` rỗng; phép so sánh với `true` sau đó cho kết quả không khớp. Với Unified EL, không nên đưa nguyên cú pháp này vào flow; thay vào đó, viết điều kiện rõ ràng và tương thích với parser:
+The `?.` operator allows reading `verified` to return `null` if `customer` is null; the subsequent comparison with `true` then evaluates to false. With Unified EL, do not copy this syntax verbatim into the flow; instead, write an explicit condition compatible with the parser:
 
 ```xml
 <decision-state id="checkCustomer">
@@ -212,11 +212,11 @@ Toán tử `?.` làm cho việc đọc `verified` có thể trả về `null` n�
 </decision-state>
 ```
 
-Trường hợp `customer` có thể rỗng, cần xác nhận engine có đánh giá ngắn mạch `and` như mong đợi; đây là điểm nên có kiểm thử thực tế.
+When `customer` can be null, confirm that the engine short-circuits `and` as expected; this is a good point to cover with an actual test.
 
-### 6.2. Khi dùng toán tử `empty` của Unified EL
+### 6.2. Using Unified EL's `empty` Operator
 
-Trong dự án có parser Unified EL hỗ trợ, có thể kiểm tra giỏ hàng bằng:
+In a project with a Unified EL parser supporting it, you can check the cart with:
 
 ```xml
 <decision-state id="checkItems">
@@ -226,7 +226,7 @@ Trong dự án có parser Unified EL hỗ trợ, có thể kiểm tra giỏ hàn
 </decision-state>
 ```
 
-Nếu chuyển sang SpEL, nên chuyển ý định này thành phương thức Java hoặc điều kiện theo kiểu collection đang sử dụng. Chẳng hạn, khi chắc chắn `cart` và `items` khác `null`, biểu thức SpEL:
+If migrating to SpEL, translate that intent into a Java method call or condition matching the collection type in use. For example, when `cart` and `items` are guaranteed non-null, the SpEL expression:
 
 ```xml
 <decision-state id="checkItems">
@@ -236,11 +236,11 @@ Nếu chuyển sang SpEL, nên chuyển ý định này thành phương thức J
 </decision-state>
 ```
 
-Hai ví dụ chỉ tương đương **khi đầu vào và điều kiện tiền đề giống nhau**. `empty` của Unified EL có thể coi `null`, chuỗi rỗng, mảng hoặc collection rỗng là empty; gọi `isEmpty()` trên một giá trị `null` sẽ lỗi. Nếu mục tiêu là chuyển đổi tương đương, hãy xử lý rõ cả trường hợp không có giỏ hàng.
+The two examples are equivalent **only when inputs and preconditions match**. Unified EL's `empty` operator can treat `null`, empty strings, arrays, or empty collections as empty; calling `isEmpty()` on a `null` value will fail. If exact equivalence is the goal, explicitly handle the missing-cart case as well.
 
-### 6.3. Kết hợp logic flow và template URL
+### 6.3. Combining Flow Logic and URL Templates
 
-Sau event `confirm`, flow có thể gọi bean và lưu đối tượng:
+After the `confirm` event, the flow can invoke a bean and store the returned object:
 
 ```xml
 <view-state id="reviewOrder" view="checkout/review"
@@ -257,101 +257,101 @@ Sau event `confirm`, flow có thể gọi bean và lưu đối tượng:
     view="externalRedirect:contextRelative:/orders/#{flowScope.savedOrder.id}" />
 ```
 
-Ở đây `checkoutService.placeOrder(...)` là biểu thức chuẩn trong action; `#{flowScope.savedOrder.id}` là phần động của chuỗi redirect. Việc resolve `checkoutService` phụ thuộc vào context của flow và parser; đích redirect còn phụ thuộc quy tắc redirect của Web Flow. Ví dụ giả định service đã đăng ký và trả về `Order` có `id`; cấu hình ứng dụng hoàn chỉnh cũng cần flow executor, view resolver và route nhận `/orders/{id}`.
+Here `checkoutService.placeOrder(...)` is a standard expression in an action; `#{flowScope.savedOrder.id}` is the dynamic part of the redirect string. Resolving `checkoutService` depends on the flow context and parser; the redirect target also depends on Web Flow's redirect rules. The example assumes the service is registered and returns an `Order` with an `id`; a complete application configuration also requires a flow executor, view resolver, and a route handling `/orders/{id}`.
 
-**Không nên suy ra** rằng nhìn thấy `#{...}` ở `end-state` nghĩa là parser của toàn flow phải là Unified EL. Ngoài ra, cần bảo đảm action tạo đơn thành công trước khi đánh giá redirect, và thiết kế service để tránh tạo đơn trùng khi người dùng gửi lại yêu cầu.
+**Do not infer** that seeing `#{...}` in `end-state` means the entire flow's parser must be Unified EL. In addition, ensure the order-creation action succeeds before evaluating the redirect, and design the service to avoid creating duplicate orders if the user resubmits the request.
 
-## 7. Khác biệt khi tích hợp Spring MVC và JSF
+## 7. Differences When Integrating Spring MVC and JSF
 
 ### 7.1. Spring MVC
 
-Khi Web Flow được tích hợp vào Spring MVC, Spring MVC có thể nhận request và chuyển cho flow executor; Web Flow tiếp tục xử lý state/event/transition. View được render bởi một công nghệ như JSP hoặc Thymeleaf.
+When Web Flow is integrated into Spring MVC, Spring MVC can receive requests and dispatch them to the flow executor; Web Flow continues processing states, events, and transitions. Views are rendered by a technology such as JSP or Thymeleaf.
 
-Ví dụ trong flow:
+Example in a flow:
 
 ```xml
 <evaluate expression="productService.findById(flowScope.productId)"
           result="flowScope.product" />
 ```
 
-Biểu thức này được Web Flow xử lý bằng **flow expression parser**. Còn trong trang Thymeleaf:
+This expression is processed by Web Flow using the **flow expression parser**. Meanwhile, in a Thymeleaf page:
 
 ```html
-<span th:text="${product.name}">Tên sản phẩm</span>
+<span th:text="${product.name}">Product Name</span>
 ```
 
-`${product.name}` là cú pháp Thymeleaf của **view template**, không phải bằng chứng Web Flow dùng Unified EL. Nếu chuyển flow parser từ Unified EL sang SpEL, bạn cần kiểm tra flow XML; thay đổi đó không mặc định biến cú pháp view thành cú pháp SpEL.
+`${product.name}` is Thymeleaf's **view template** syntax, not evidence that Web Flow uses Unified EL. If you switch the flow parser from Unified EL to SpEL, you need to inspect flow XML; that change does not automatically turn view syntax into SpEL syntax.
 
 ### 7.2. JSF/Jakarta Faces
 
-Với tích hợp JSF, biểu thức trong XHTML như:
+With JSF integration, an expression in XHTML such as:
 
 ```xml
 <h:outputText value="#{flowScope.booking.code}" />
 ```
 
-được xử lý bởi cơ chế EL của JSF và hệ thống resolver của môi trường tương ứng. Còn một `<evaluate expression="...">` trong flow definition được xử lý bởi cấu hình parser của SWF. Hai tầng có thể cùng truy cập một đối tượng như `booking`, nhưng không nhất thiết hỗ trợ cùng cú pháp hoặc quy tắc chuyển kiểu.
+is processed by JSF's EL mechanism and the corresponding environment's resolver system. Meanwhile, an `<evaluate expression="...">` in the flow definition is processed by SWF's configured parser. The two layers can access the same object like `booking`, yet do not necessarily support the same syntax or type-conversion rules.
 
-Khi gặp lỗi như `PropertyNotFoundException`, `MethodNotFoundException` hoặc lỗi parse, cần xác định **lỗi xuất hiện khi dựng/chạy flow hay khi JSF render/action trên trang**. Việc đổi flow expression parser không thể tự sửa lỗi cấu hình resolver ở view.
+When encountering errors such as `PropertyNotFoundException`, `MethodNotFoundException`, or parse errors, determine **whether the error occurs while building/running the flow or when JSF renders/invokes actions on the page**. Changing the flow expression parser will not fix a resolver misconfiguration in the view.
 
-### 7.3. Scope và subflow vẫn là trách nhiệm của Web Flow
+### 7.3. Scopes and Subflows Remain Web Flow's Responsibility
 
-Các tên `flowScope`, `viewScope`, `requestScope`, `flashScope` và `conversationScope` biểu diễn vòng đời dữ liệu do Web Flow quản lý. Khi đổi parser, **scope không tự tăng thời gian tồn tại**. Dữ liệu đặt trong request scope vẫn chỉ hợp với lần xử lý request hiện hành; dữ liệu cần giữ qua nhiều state thường phải nằm trong flow scope.
+The names `flowScope`, `viewScope`, `requestScope`, `flashScope`, and `conversationScope` represent data lifecycles managed by Web Flow. Switching parsers **does not automatically extend a scope's lifetime**. Data placed in request scope remains valid only for the current request processing cycle; data needed across multiple states usually belongs in flow scope.
 
-Nếu gọi subflow, cần khai báo input/output rõ ràng. Một biểu thức hợp lệ về cú pháp vẫn có thể lỗi vì tham số chưa được truyền vào flow con hoặc đặt sai scope. Đây là lỗi mô hình hóa flow, không đơn thuần là lỗi Spring EL hay Unified EL.
+If calling a subflow, declare input/output explicitly. A syntactically valid expression can still fail because a parameter was never passed into the child flow or was stored in the wrong scope. That is a flow modeling issue, not simply a Spring EL or Unified EL error.
 
-## 8. Những khác biệt dễ gây lỗi khi nâng cấp hoặc đổi parser
+## 8. Differences Likely to Cause Errors During Upgrades or Parser Changes
 
-| Hiện tượng | Khả năng nguyên nhân | Cách xác minh và sửa |
+| Symptom | Likely Cause | How to Verify and Fix |
 | --- | --- | --- |
-| Lỗi parse tại `?.`, `?:`, `T(...)` | Flow đang dùng Unified EL hoặc parser không hỗ trợ tính năng SpEL đó | Xác nhận bean parser; viết lại biểu thức theo ngôn ngữ đang dùng |
-| Lỗi parse tại `empty flowScope.items` | Đang dùng SpEL nhưng copy cú pháp Unified EL | Thay bằng điều kiện kiểm tra `null`/collection hoặc gọi method theo SpEL |
-| `orderService` không được tìm thấy | Bean resolver/evaluation context chưa được cấu hình phù hợp | Kiểm tra Spring bean, registration và phạm vi nhìn thấy từ flow |
-| Biểu thức chạy nhưng trả về kiểu khác | Conversion service hoặc quy tắc coercion khác nhau | Kiểm tra kiểu thực tế, converter, dữ liệu `null`, số và ngày |
-| `#{...}` hiện nguyên văn trên trang | Thuộc tính/view không xử lý chuỗi đó như template | Xác định điểm xử lý: flow template, JSF EL hay Thymeleaf |
-| Action flow thành công nhưng JSF không render được giá trị | JSF EL resolver/view scope không thấy biến cần thiết | Debug phía view; đừng thay flow parser theo phỏng đoán |
-| Dữ liệu mất sau event `next` hoặc quay lại `back` | Dùng sai scope, không phải lỗi cú pháp EL | Sơ đồ hóa vòng đời state, request và subflow |
-| Flow chạy khác trên môi trường triển khai | Phiên bản JAR, expression parser hoặc conversion service khác | Khóa phiên bản phụ thuộc và kiểm thử config thực tế |
+| Parse error on `?.`, `?:`, `T(...)` | Flow uses Unified EL or a parser that does not support that SpEL feature | Verify the parser bean; rewrite the expression in the active language |
+| Parse error on `empty flowScope.items` | Using SpEL while copying Unified EL syntax | Replace with `null`/collection checks or SpEL method calls |
+| `orderService` not found | Bean resolver/evaluation context not configured appropriately | Check Spring bean, registration, and visibility from the flow |
+| Expression runs but returns a different type | Different conversion service or coercion rules | Check actual runtime type, converters, `null` handling, numbers, and dates |
+| `#{...}` renders literally on the page | Attribute/view does not treat that string as a template | Identify the processor: flow template, JSF EL, or Thymeleaf |
+| Flow action succeeds but JSF cannot render the value | JSF EL resolver/view scope cannot see the needed variable | Debug on the view side; do not guess by swapping the flow parser |
+| Data disappears after `next` or going `back` | Wrong scope used, not an EL syntax error | Map out state, request, and subflow lifecycles |
+| Flow behaves differently in deployed environment | Different JAR version, expression parser, or conversion service | Pin dependency versions and test actual configuration |
 
-Đừng dùng cách sửa hàng loạt `#{x}` thành `x` hay ngược lại. Trước hết cần xác định **thuộc tính hiện tại nhận standard expression, template expression hay văn bản literal**; sau đó mới kiểm tra parser cho *nội dung* bên trong.
+Avoid mass-replacing `#{x}` with `x` or vice versa. First determine whether **the current attribute expects a standard expression, a template expression, or literal text**; only then check the parser for the *inner content*.
 
-### 8.1. Tính tương thích và bảo mật
+### 8.1. Compatibility and Security
 
-- Không biên dịch và thực thi biểu thức được người dùng cung cấp trực tiếp từ `requestParameters` hoặc nội dung form. SpEL có khả năng truy cập đối tượng, gọi phương thức và kiểu Java; cho đầu vào không tin cậy trở thành source expression có thể gây rủi ro nghiêm trọng.
-- Validate dữ liệu trước khi gọi service; expression rẽ nhánh `amount > 0` không thay thế business validation hay authorization.
-- Khi tạo URL từ template, không ghép đích redirect tùy ý lấy từ request. Dùng route được kiểm soát và mã hóa đúng thành phần path/query.
-- Kiểm tra kỹ các phép so sánh `null`, phép toán số, format ngày tháng và collection khi đổi EL. Kết quả có thể khác dù biểu thức được parse thành công.
+- Never compile and execute expressions supplied directly by users from `requestParameters` or form fields. SpEL can access objects, invoke methods, and reference Java types; letting untrusted input become an expression source poses severe security risks.
+- Validate data before invoking services; a branching expression like `amount > 0` does not replace business validation or authorization.
+- When building URLs from templates, do not concatenate arbitrary redirect targets taken from the request. Use controlled routes and properly encode path/query components.
+- Carefully verify `null` comparisons, numeric operations, date formatting, and collections when switching EL engines. Outcomes may differ even when an expression parses cleanly.
 
-## 9. Chiến lược kiểm thử khi thay đổi cấu hình
+## 9. Testing Strategy When Changing Configuration
 
-Để xác nhận flow vẫn hoạt động sau khi chuyển parser, hãy kiểm thử **hành vi** của luồng thay vì chỉ kiểm tra một biểu thức có parse được:
+To confirm a flow still works after switching parsers, test **flow behavior** rather than merely checking whether an expression parses:
 
-1. **Khởi tạo:** bắt đầu flow, đảm bảo `<on-start>` đọc đúng tham số và tạo dữ liệu ban đầu.
-2. **Standard expression:** gọi một service giả lập và xác nhận giá trị trả về được lưu vào `flowScope`.
-3. **Điều kiện:** tạo dữ liệu ở cả hai phía của `<if test="...">`, xác nhận transition đúng.
-4. **Tình huống rỗng:** thử `null`, collection rỗng, thuộc tính vắng và lỗi conversion. Đây là nhóm khác biệt quan trọng giữa các engine EL.
-5. **View + binding:** hiển thị view-state, gửi event, ràng buộc dữ liệu form và kiểm tra thông báo validation.
-6. **Quay lại và subflow:** thực hiện `back`/retry, gọi subflow có input/output và xác nhận dữ liệu vẫn đúng scope.
-7. **Redirect:** kết thúc flow với mã định danh đã biết; kiểm tra URL thực tế đúng context path, không bị nội suy thiếu hoặc sai mã hóa.
+1. **Initialization:** start the flow and ensure `<on-start>` reads parameters properly and initializes data.
+2. **Standard expressions:** invoke a mock service and confirm the returned value is stored in `flowScope`.
+3. **Conditions:** provide inputs covering both sides of `<if test="...">` and confirm the right transition is taken.
+4. **Empty/null cases:** test `null`, empty collections, missing properties, and conversion errors. These represent key differences across EL engines.
+5. **View + binding:** render the view-state, submit events, bind form data, and verify validation messages.
+6. **Back navigation and subflows:** execute `back`/retry, call a subflow with input/output, and confirm data remains in the proper scope.
+7. **Redirects:** finish the flow with a known identifier; verify the actual URL matches the context path without missing interpolation or improper encoding.
 
-Có thể dùng cơ chế kiểm thử flow execution của Web Flow kết hợp mock service. Chọn ít nhất một ca có **cú pháp riêng SpEL** và một ca có **cú pháp riêng Unified EL** trong bản kiểm thử/đối chiếu parser; điều này giúp nhận ra sai lệch cấu hình mà một biểu thức truy cập thuộc tính đơn giản không thể phát hiện.
+You can use Web Flow's flow execution testing support combined with mock services. Include at least one test case with **SpEL-specific syntax** and one with **Unified EL-specific syntax** in your parser verification suite; this catches configuration mismatches that a simple property-access expression cannot reveal.
 
-Ví dụ tập kiểm tra biểu thức tối thiểu:
+Example minimal expression test matrix:
 
-| Điều kiện đầu vào | Biểu thức | Parser mục tiêu | Kỳ vọng |
+| Input Condition | Expression | Target Parser | Expected Result |
 | --- | --- | --- | --- |
-| `customer = null` | `flowScope.customer?.email` | SpEL | Không lỗi khi truy cập `email`; giá trị `null` |
+| `customer = null` | `flowScope.customer?.email` | SpEL | No error accessing `email`; evaluates to `null` |
 | `items = []` | `empty flowScope.items` | Unified EL | `true` |
-| `amount = 250000` | `flowScope.amount > 200000` | Cả hai, khi được cấu hình tương thích | `true` |
-| `order.id = 42` | `/orders/#{flowScope.order.id}` ở vị trí nhận template | Parser tương ứng | Chuỗi URL có mã `42` |
+| `amount = 250000` | `flowScope.amount > 200000` | Both, when configured compatibly | `true` |
+| `order.id = 42` | `/orders/#{flowScope.order.id}` in a template-supported location | Corresponding parser | URL string containing `42` |
 
-Đây là **các ca thử định hướng**: kết quả chính thức cần kiểm tra với implementation/version và evaluation context đang chạy. Đặc biệt, biểu thức template phải đặt tại một API/thuộc tính thực sự hỗ trợ template.
+These are **illustrative test cases**: exact outcomes must be verified against your running implementation/version and evaluation context. In particular, template expressions must be placed in an API/attribute that actually supports templates.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-### Bài 1 — Nhận diện parser
+### Exercise 1 — Identifying the Parser
 
-Một flow cũ đang có:
+A legacy flow contains:
 
 ```xml
 <if test="empty flowScope.cart.items"
@@ -359,39 +359,39 @@ Một flow cũ đang có:
     else="reviewOrder" />
 ```
 
-Sau khi thay cấu hình parser, ứng dụng báo lỗi parse ở `empty`. Hãy nêu bước chẩn đoán trước khi sửa XML, và cách viết lại trong trường hợp parser mới là SpEL.
+After changing the parser configuration, the application reports a parse error at `empty`. Describe the diagnostic steps before editing the XML, and how to rewrite it if the new parser is SpEL.
 
-**Gợi ý:** xác nhận registry sử dụng builder services nào, bean parser nào đang có hiệu lực; sau đó viết điều kiện kiểm tra `null`/collection theo SpEL. Nếu `cart` và `items` được đảm bảo khác `null`, biểu thức `flowScope.cart.items.isEmpty()` thể hiện kiểm tra collection rỗng. Nếu không, cần thêm điều kiện bảo vệ `null`.
+**Hint:** confirm which builder services the registry uses and which parser bean is active; then write a `null`/collection check in SpEL. If `cart` and `items` are guaranteed non-null, `flowScope.cart.items.isEmpty()` expresses the empty-collection check. Otherwise, add explicit `null` guards.
 
-### Bài 2 — Phân biệt tầng flow và tầng view
+### Exercise 2 — Distinguishing Flow Layer and View Layer
 
-Flow XML dùng:
+Flow XML uses:
 
 ```xml
 <evaluate expression="accountService.load(flowScope.accountId)"
           result="flowScope.account" />
 ```
 
-Trang JSF dùng:
+The JSF page uses:
 
 ```xml
 <h:outputText value="#{flowScope.account.name}" />
 ```
 
-Hỏi: đổi flow expression parser sang SpEL có đồng nghĩa trang JSF bắt đầu đánh giá bằng SpEL không?
+Question: does switching the flow expression parser to SpEL mean the JSF page starts evaluating expressions with SpEL?
 
-**Đáp án:** không. Flow expression được parser của SWF đánh giá; biểu thức trong trang XHTML được JSF EL xử lý qua view/resolver của JSF. Hai tầng có thể truy cập cùng dữ liệu nhưng giữ cơ chế đánh giá riêng.
+**Answer:** no. Flow expressions are evaluated by SWF's parser; expressions in the XHTML page are processed by JSF EL via JSF's view/resolvers. Both layers can access the same data while keeping separate evaluation mechanisms.
 
-### Bài 3 — Thiết kế ca kiểm thử di trú
+### Exercise 3 — Designing Migration Test Cases
 
-Hãy lập ít nhất ba ca kiểm thử cho flow `enterDetails` → `review` → `complete` sau khi chuyển từ Unified EL sang SpEL. Mỗi ca phải nêu input, event, state mong đợi và giá trị cần kiểm tra.
+Design at least three test cases for the flow `enterDetails` → `review` → `complete` after migrating from Unified EL to SpEL. Each case must state the input, event, expected state, and values to verify.
 
-**Một phương án:** (1) input hợp lệ, event `next` đi tới `review`, form không mất dữ liệu; (2) input thiếu, event `next` bị chặn bởi validation và hiển thị lỗi; (3) event `confirm`, mock service tạo đơn có `id = 42`, flow kết thúc với redirect đúng `/orders/42`. Bổ sung ca collection rỗng hoặc `null` để kiểm tra các biểu thức có nguy cơ khác biệt giữa hai EL.
+**One approach:** (1) valid input, `next` event transitions to `review` without losing form data; (2) missing input, `next` event is blocked by validation and displays errors; (3) `confirm` event, mock service creates an order with `id = 42`, flow ends with a redirect to `/orders/42`. Add empty-collection or `null` cases to test expressions prone to differing between the two ELs.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Spring EL/SpEL** và **Unified EL** là hai hệ ngôn ngữ biểu thức khác nhau; các tính năng như `?.`, `T(...)` và `empty` không thể tùy tiện dùng lẫn.
-- **Parser của flow** được quyết định bởi phiên bản và cấu hình dựng flow, điển hình là `flow-builder-services` cùng `flow-registry`. Muốn kết luận parser đang chạy, phải kiểm tra chuỗi cấu hình có hiệu lực.
-- **Parser của view** (JSF, Thymeleaf, JSP) là một tầng riêng. Cùng nhìn thấy `#{...}` không có nghĩa các phần của ứng dụng đang dùng cùng một EL.
-- **Scope, binding, validation, transition và subflow** do cơ chế Web Flow quản lý; đổi parser không giải quyết được sai vòng đời dữ liệu hoặc lỗi nghiệp vụ.
-- Khi nâng cấp, hãy kiểm thử cú pháp riêng của từng EL, cách xử lý `null`, chuyển kiểu và hành trình end-to-end để phát hiện lỗi trước khi đưa vào sử dụng.
+- **Spring EL/SpEL** and **Unified EL** are two distinct expression language systems; features like `?.`, `T(...)`, and `empty` cannot be mixed arbitrarily.
+- **The flow parser** is determined by version and flow-building configuration, typically `flow-builder-services` alongside `flow-registry`. To confirm the active parser, inspect the effective configuration chain.
+- **The view parser** (JSF, Thymeleaf, JSP) is a separate layer. Seeing `#{...}` does not imply different parts of the application use the same EL.
+- **Scopes, binding, validation, transitions, and subflows** are managed by Web Flow's engine; swapping parsers will not fix broken data lifecycles or business logic errors.
+- When upgrading, test EL-specific syntax, `null` handling, type conversion, and end-to-end journeys to catch issues before deployment.

@@ -1,14 +1,14 @@
-# Sử dụng List generator cho tập tham số tường minh
+# Using the List Generator for Explicit Parameter Sets
 
-List generator phù hợp khi bạn biết trước những Application cần tạo và muốn khai báo từng bộ tham số ngay trong manifest ApplicationSet. Mỗi element mô tả một lựa chọn cụ thể như ứng dụng, môi trường, revision hoặc namespace; template dùng bộ dữ liệu đó để tạo một Application.
+The List generator is suitable when you know in advance which Applications need to be created and want to declare each parameter set directly in the ApplicationSet manifest. Each element describes a specific selection such as application, environment, revision, or namespace; the template uses that dataset to create an Application.
 
-Ưu điểm của cách này là dễ nhìn, dễ review và không phụ thuộc việc khám phá thư mục hay cluster để xác định tập ứng dụng. Đổi lại, người quản lý phải cập nhật danh sách khi có thêm hoặc bớt lựa chọn.
+The advantage of this approach is that it is easy to read, easy to review, and does not depend on directory or cluster discovery to determine the application set. In return, maintainers must update the list whenever choices are added or removed.
 
-Bài thuộc chương **Generators** của module **DEVOPS_ARGO_CD**, hướng dẫn viết List generator, nối tham số với template, kiểm tra số lượng/danh tính Application và thực hành thay đổi tập khai báo trong GitOps.
+This lesson belongs to the **Generators** chapter of the **DEVOPS_ARGO_CD** module, covering how to write a List generator, bind parameters to the template, verify Application count and identity, and practice modifying the declared set in GitOps.
 
-## 1. Mỗi element là một bộ tham số hoàn chỉnh
+## 1. Each element is a complete parameter set
 
-Ví dụ dữ liệu:
+Example data:
 
 ```yaml
 list:
@@ -21,58 +21,58 @@ list:
       namespace: list-lab-stage
 ```
 
-Có hai element, mỗi element chứa ba key. Với một template hợp lệ và không có bộ lọc loại bớt, dự kiến có hai Application tương ứng.
+There are two elements, each containing three keys. With a valid template and no filter excluding items, two corresponding Applications are expected.
 
-Đừng đọc danh sách này thành “mọi ứng dụng nhân với mọi môi trường”. Các cặp catalog/dev và catalog/stage đã được viết tường minh.
+Do not read this list as "every application multiplied by every environment." The catalog/dev and catalog/stage pairs are written explicitly.
 
 ```mermaid
 flowchart LR
-    A[Element catalog dev] --> T[Template dùng chung]
+    A[Element catalog dev] --> T[Shared template]
     B[Element catalog stage] --> T
     T --> D[Application list-catalog-dev]
     T --> S[Application list-catalog-stage]
 ```
 
-### Tên key do thiết kế lựa chọn
+### Key names are chosen by design
 
-`application`, `environment` và `namespace` không phải những field bắt buộc có sẵn của List generator. Bạn có thể đặt key phù hợp rồi tham chiếu đúng tên trong template.
+`application`, `environment`, and `namespace` are not built-in required fields of the List generator. You can choose appropriate keys and reference those exact names in the template.
 
-Không cần khai báo key `cluster` hoặc `url` nếu template không dùng chúng. Các ví dụ List đời cũ thường dùng hai tên ấy; cấu trúc hiện hành hỗ trợ những key khác cho bộ tham số. [List Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/).
+You do not need to declare `cluster` or `url` keys if the template does not use them. Legacy List examples often used those two names; the current structure supports other keys for parameter sets. [List Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/).
 
-### Có tên key chưa có nghĩa field Application đã nhận giá trị
+### Having a key name does not mean the Application field receives the value
 
-Element có `namespace: list-lab-dev` không tự chuyển namespace đích. Cần có biểu thức sử dụng nó tại `template.spec.destination.namespace`.
+An element containing `namespace: list-lab-dev` does not automatically switch the destination namespace. There must be an expression using it at `template.spec.destination.namespace`.
 
-Tương tự, một key `revision` không tự đổi source revision nếu template vẫn ghi giá trị cố định.
+Similarly, a `revision` key does not automatically change the source revision if the template still hardcodes a fixed value.
 
-## 2. Khi nào nên chọn List?
+## 2. When should you choose List?
 
-List phù hợp với tập đích nhỏ hoặc được quyết định thủ công: vài môi trường lab, một nhóm cluster đã cấp hoặc các trường hợp ngoại lệ cần hiển thị rõ.
+List fits small or manually decided target sets: a few lab environments, a pre-provisioned group of clusters, or exception cases that need to be clearly visible.
 
-| Nhu cầu | Mức phù hợp của List |
+| Need | Suitability of List |
 |---|---|
-| Hai môi trường đã biết, mỗi môi trường có path riêng | Phù hợp, khai báo từng hàng rõ ràng |
-| Một số cặp app/đích được phê duyệt riêng | Phù hợp, tránh sinh mọi tổ hợp |
-| Tự phát hiện mọi thư mục mới trong Git | Cần đánh giá Git generator |
-| Tự chọn cluster theo registry/label | Cần đánh giá Cluster generator |
-| Mọi tổ hợp hai tập dữ liệu | Cần đánh giá Matrix hoặc cấu trúc kết hợp phù hợp |
-| Hàng trăm hàng giống nhau phải cập nhật lặp lại | Có thể cần nguồn dữ liệu hoặc generator khác |
+| Two known environments, each with its own path | Suitable, declare each row clearly |
+| A few individually approved app/target pairs | Suitable, avoids generating every combination |
+| Automatically discover every new directory in Git | Need to evaluate Git generator |
+| Automatically select clusters by registry/labels | Need to evaluate Cluster generator |
+| Every combination of two datasets | Need to evaluate Matrix or an appropriate combining structure |
+| Hundreds of similar rows requiring repetitive updates | May need another data source or generator |
 
-### Tường minh giúp review nhưng không tự bảo đảm đúng
+### Explicitness helps review but does not guarantee correctness
 
-Người review nhìn thấy từng phần tử là một lợi thế. Tuy nhiên, danh sách vẫn có thể có path sai, namespace ngoài phạm vi hoặc tên Application trùng.
+Reviewers seeing each element is an advantage. However, the list can still contain a wrong path, an out-of-scope namespace, or duplicate Application names.
 
-Cần kiểm tra giá trị và tập kết quả, không chỉ nhìn số dòng YAML.
+You must inspect the values and the resulting output set, not just look at the YAML line count.
 
-### List không tự khám phá hoặc cấp phát cluster
+### List does not discover or provision clusters
 
-Một element ghi server URL không tạo cluster trong registry Argo CD, không tạo kubeconfig và không cấp quyền Kubernetes. Đích cần được đăng ký và có quyền thực thi theo mô hình bản cài.
+An element specifying a server URL does not create a cluster in the Argo CD registry, does not create a kubeconfig, and does not grant Kubernetes permissions. The target must be registered and have execution permissions according to the installation's model.
 
-Trong bài thực hành, cả hai môi trường dùng cluster nội bộ đã có và namespace được chuẩn bị trước.
+In this lab, both environments use the existing local cluster and pre-created namespaces.
 
-## 3. Manifest đầy đủ cho hai môi trường
+## 3. Complete manifest for two environments
 
-Ví dụ sau dùng Go template và các tham số chuỗi để dễ theo dõi:
+The following example uses Go template and string parameters for easy tracking:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -115,53 +115,53 @@ spec:
         namespace: '{{.destinationNamespace}}'
 ```
 
-Thay repoURL bằng nguồn thật. Chuẩn bị project, namespace và source tương ứng theo lab trước khi sử dụng. Ví dụ không bật automated sync.
+Replace `repoURL` with a real source. Prepare the project, namespaces, and corresponding source per the lab before using. The example does not enable automated sync.
 
-### Field cố định và field biến thiên
+### Fixed fields and variable fields
 
-| Field | Nguồn giá trị trong ví dụ |
+| Field | Value source in the example |
 |---|---|
-| Application name | Ghép application và environment của element |
-| Project | Cố định list-generator-lab |
-| Repository | Cố định repository lab |
-| targetRevision | revision của element |
-| source.path | sourcePath của element |
-| destination.server | Cố định cluster nội bộ |
-| destination.namespace | destinationNamespace của element |
+| Application name | Combines the element's `application` and `environment` |
+| Project | Fixed `list-generator-lab` |
+| Repository | Fixed lab repository |
+| targetRevision | `revision` from the element |
+| source.path | `sourcePath` from the element |
+| destination.server | Fixed local cluster |
+| destination.namespace | `destinationNamespace` from the element |
 
-Việc giữ project/repo/server cố định làm phạm vi bài rõ ràng. Nếu cần cho các field ấy biến thiên, phải quản lý quyền sửa tham số tương ứng.
+Keeping project/repo/server fixed keeps the lesson scope clear. If those fields need to vary, permissions to edit the corresponding parameters must be governed.
 
-### Kết quả dự kiến
+### Expected output
 
-| Application | Source path | Namespace workload |
+| Application | Source path | Workload namespace |
 |---|---|---|
 | list-catalog-dev | apps/catalog/dev | list-lab-dev |
 | list-catalog-stage | apps/catalog/stage | list-lab-stage |
 
-ApplicationSet và Application con nằm trong mô hình control plane của lab ở `argocd`. Namespace workload là những giá trị destination riêng; không nhầm nó với nơi chứa Application CR.
+The ApplicationSet and child Applications reside in the lab's control plane model in `argocd`. Workload namespaces are separate destination values; do not confuse them with where the Application CR lives.
 
-## 4. Nối key với Go template và phát hiện thiếu dữ liệu
+## 4. Binding keys with Go template and detecting missing data
 
-Với Go template, dùng dấu chấm khi tra key:
+With Go template, use a leading dot when looking up a key:
 
 ```yaml
 name: 'list-{{.application}}-{{.environment}}'
 ```
 
-Không trộn cú pháp cũ như `{{application}}` với cấu hình `goTemplate: true` rồi kỳ vọng chúng tương đương.
+Do not mix legacy syntax like `{{application}}` with `goTemplate: true` and expect them to be equivalent.
 
-Tùy chọn:
+The option:
 
 ```yaml
 goTemplateOptions:
   - missingkey=error
 ```
 
-giúp phát hiện key được tra nhưng không tồn tại. Cơ chế Go template được mô tả trong [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+helps detect keys that are looked up but do not exist. The Go template mechanism is described in [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-### Ví dụ thiếu key
+### Missing key example
 
-Nếu một element viết:
+If an element is written as:
 
 ```yaml
 - application: catalog
@@ -170,34 +170,34 @@ Nếu một element viết:
   revision: main
 ```
 
-nhưng template tra `.sourcePath`, cần sửa dữ liệu thiếu theo hợp đồng thay vì tắt kiểm tra rồi chấp nhận một path rỗng.
+but the template looks up `.sourcePath`, fix the missing data according to the contract instead of disabling the check and accepting an empty path.
 
-`missingkey=error` không kiểm tra path có tồn tại trong Git hoặc namespace có được cấp hay không. Đó là các điều kiện riêng.
+`missingkey=error` does not check whether the path exists in Git or whether the namespace has been provisioned. Those are separate preconditions.
 
-### Field tùy chọn cần có cách lấy giá trị phù hợp
+### Optional fields need an appropriate lookup method
 
-Giả sử suffix là tùy chọn, có thể dùng:
+Suppose `suffix` is optional; you can use:
 
 ```yaml
 name: 'list-{{.application}}-{{.environment}}{{dig "suffix" "" .}}'
 ```
 
-Không để một suffix tùy ý làm thay đổi danh tính ứng dụng đang chạy mà chưa review. Định nghĩa cả ý nghĩa của field, không chỉ giá trị fallback.
+Do not let an arbitrary suffix change the identity of a running application without review. Define the meaning of the field as well, not just the fallback value.
 
-### Quote những giá trị vốn là chuỗi
+### Quote values that are meant to be strings
 
-Nếu hợp đồng cần chuỗi như version hoặc một cờ dạng chữ, quote để YAML không tự suy kiểu ngoài ý định:
+If the contract requires strings such as a version or a text-based flag, quote them so YAML does not infer an unintended type:
 
 ```yaml
 revision: "1.2.3"
 featureLabel: "false"
 ```
 
-Khi giá trị là boolean thật, giữ nó là boolean có chủ đích. Không coi `false` và `"false"` là cùng kiểu.
+When a value is a true boolean, keep it as a boolean intentionally. Do not treat `false` and `"false"` as the same type.
 
-## 5. Kiểu dữ liệu và dữ liệu lồng nhau
+## 5. Data types and nested data
 
-Ví dụ chính dùng toàn bộ key ở mức đơn giản. Khi cần nhóm dữ liệu trong nhánh Go template phù hợp, có thể khai báo:
+The main example uses all keys at a flat level. When you need to group data in the appropriate Go template branch, you can declare:
 
 ```yaml
 - application: catalog
@@ -207,7 +207,7 @@ Ví dụ chính dùng toàn bộ key ở mức đơn giản. Khi cần nhóm d�
     owner: team-red
 ```
 
-Template chuỗi đọc:
+The string template reads:
 
 ```yaml
 metadata:
@@ -216,57 +216,57 @@ metadata:
     owner-team: '{{.values.owner}}'
 ```
 
-Ở nhánh Go template, mã List hiện hành giữ cấu trúc element; nhánh fasttemplate cũ có cách xử lý giá trị chuỗi và values khác. Kiểm tra phiên bản khi dùng boolean/list/object, nhất là khi chuyển từ cấu hình cũ. [List generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/list.go).
+In the Go template branch, current List code preserves element structure; the legacy fasttemplate branch handles string values and `values` differently. Check your version when using booleans/lists/objects, especially when migrating from legacy configurations. [List generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/list.go).
 
-### Template thông thường vẫn có giới hạn kiểu field
+### Standard templates still have field type limits
 
-Dữ liệu input có boolean không làm field boolean của Application tự hỗ trợ biểu thức chuỗi. Chẳng hạn:
+Having a boolean in the input data does not make a boolean field on the Application automatically support string expressions. For example:
 
 ```yaml
 enabled: '{{.autoSync}}'
 ```
 
-không phải cách trực tiếp hợp lệ để template boolean trong Application template.
+is not a directly valid way to template a boolean inside an Application template.
 
-Có thể dùng boolean cố định hoặc templatePatch khi thật sự cần giá trị biến thiên. Không cần thêm độ phức tạp đó cho một List chỉ khác path và namespace.
+You can use a fixed boolean or `templatePatch` when a variable value is genuinely needed. There is no need to add that complexity for a List that only varies path and namespace.
 
-### Điều kiện với chuỗi false có thể gây nhầm
+### Conditions with the string false can be misleading
 
-Nếu đầu vào là:
+If the input is:
 
 ```yaml
 autoSync: "false"
 ```
 
-thì `if .autoSync` nhìn một chuỗi không rỗng, không phải boolean false. Với hợp đồng toàn chuỗi, so sánh rõ với chuỗi được cho phép. Với hợp đồng boolean, xác thực kiểu và dùng boolean thật.
+then `if .autoSync` sees a non-empty string, not boolean false. For an all-string contract, compare explicitly against allowed strings. For a boolean contract, validate the type and use true booleans.
 
-Không đổi tùy ý kiểu giữa các element. Dữ liệu tường minh phải nhất quán để template có thể được hiểu và kiểm tra.
+Do not arbitrarily change types across elements. Explicit data must be consistent so the template can be understood and verified.
 
-### Input values không tự là Helm values
+### Input values are not automatically Helm values
 
-Key `values` của một element chỉ là dữ liệu generator nếu được khai báo như trên. Nó không tự trở thành `spec.source.helm.values` hoặc `valuesObject` của Application.
+The `values` key of an element is only generator data when declared as above. It does not automatically become `spec.source.helm.values` or `valuesObject` on the Application.
 
-Nếu mục đích là truyền cấu hình Helm, template hoặc patch phải ánh xạ dữ liệu đúng kiểu tới field Helm. Đọc Application sau render để kiểm chứng thay vì suy từ tên key.
+If the goal is to pass Helm configuration, the template or patch must map properly typed data to the Helm fields. Inspect the rendered Application to verify rather than inferring from key names.
 
-## 6. Thiết kế danh tính ổn định cho từng element
+## 6. Designing stable identity for each element
 
-Trong ví dụ, tên Application phụ thuộc:
+In the example, the Application name depends on:
 
 ```text
 application + environment
 ```
 
-Nó không phụ thuộc vị trí phần tử trong mảng. Việc đổi thứ tự hai element mà vẫn giữ mọi dữ liệu không có nghĩa cần đổi tên Application.
+It does not depend on the element's position in the array. Reordering two elements while keeping all data unchanged does not mean Application names need to change.
 
-### Không dùng index làm danh tính lâu dài nếu không cần
+### Do not use index as long-term identity unnecessarily
 
-Nếu tên app gắn với vị trí thứ nhất/thứ hai, chèn một phần tử có thể khiến tên của các app phía sau đổi. Chọn các key mang ý nghĩa ổn định hơn như app, môi trường và đích được cấp.
+If an app name is tied to first/second position, inserting an element can cause the names of subsequent apps to change. Choose keys with more stable meaning such as app, environment, and provisioned target.
 
-Khi cần nhiều cluster, tên phải chứa đủ ngữ cảnh để không trùng. Tên cluster dùng trong tên app cần được chuẩn hóa và kiểm tra tính duy nhất.
+When multiple clusters are needed, the name must include enough context to avoid collisions. Cluster names used in app names must be normalized and checked for uniqueness.
 
-### Hai element khác nhau vẫn có thể sinh cùng một tên
+### Two different elements can still generate the same name
 
-Ví dụ dữ liệu:
+Example data:
 
 ```yaml
 - application: catalog
@@ -277,31 +277,31 @@ Ví dụ dữ liệu:
   sourcePath: apps/catalog/dev-b
 ```
 
-Nếu công thức tên chỉ dùng application/environment, cả hai đều muốn tạo cùng tên. Thay path không làm danh tính Application tự khác nhau.
+If the naming formula only uses application/environment, both will attempt to create the same name. Changing the path does not automatically differentiate Application identity.
 
-Kiểm tra toàn bộ tập tên dự kiến. Không coi List là cơ chế tự loại trùng theo app name.
+Inspect the entire expected name set. Do not treat List as an automatic deduplication mechanism by app name.
 
-### Tên Application khác nhau vẫn có thể cùng nhắm một resource
+### Different Application names can still target the same resource
 
-Hai app có thể render cùng group/kind/namespace/name, nhất là khi dùng chung source path. Ví dụ hai Application đều render `ConfigMap/catalog-settings` trong cùng namespace.
+Two apps can render the same group/kind/namespace/name, especially when sharing a source path. For example, two Applications both render `ConfigMap/catalog-settings` in the same namespace.
 
-Đối chiếu cả danh tính Application và danh tính workload. Trong baseline lab, namespace workload khác nhau nên hai ConfigMap cùng tên vẫn là hai object riêng.
+Cross-check both Application identity and workload identity. In the lab baseline, the workload namespaces differ, so the two identically named ConfigMaps remain two distinct objects.
 
-## 7. Thêm, sửa và sắp xếp element có ý nghĩa gì?
+## 7. What do adding, editing, and reordering elements mean?
 
-| Thay đổi nguồn List | Điều cần quan sát |
+| List source change | What to observe |
 |---|---|
-| Thêm element có tên kết quả mới | Một Application mới dự kiến xuất hiện |
-| Đổi revision/path, giữ nguyên tên | Desired spec của Application hiện có thay đổi |
-| Đổi field nằm trong công thức tên | Có thể tạo danh tính Application mới và loại tên cũ |
-| Đổi thứ tự element, giữ bộ dữ liệu | Không phải cơ chế sắp thứ tự triển khai |
-| Bỏ element hoặc lọc khỏi kết quả | Application có thể rời tập mong muốn; cần xét lifecycle |
+| Add element with a new resulting name | A new Application is expected to appear |
+| Change revision/path, keep name unchanged | Desired spec of the existing Application changes |
+| Change a field included in the naming formula | May create a new Application identity and remove the old name |
+| Reorder elements, keep datasets unchanged | Not a deployment ordering mechanism |
+| Remove element or filter out of results | Application may leave the desired set; lifecycle must be reviewed |
 
-Một List tĩnh không tự đọc một file inventory bên ngoài để biết thành viên mới. Nếu List nằm trong Git, cơ chế quản trị phải đưa thay đổi manifest ApplicationSet vào cluster; generator dùng dữ liệu mà controller đang có.
+A static List does not automatically read an external inventory file to learn about new members. If the List lives in Git, the governance mechanism must deliver ApplicationSet manifest changes to the cluster; the generator uses the data currently held by the controller.
 
-### Thêm một app trong namespace đã cấp
+### Adding an app in a provisioned namespace
 
-Sau khi chuẩn bị source và tên resource riêng, có thể thêm element:
+After preparing a separate source and resource name, you can add an element:
 
 ```yaml
 - application: billing
@@ -311,23 +311,23 @@ Sau khi chuẩn bị source và tên resource riêng, có thể thêm element:
   revision: main
 ```
 
-Dự kiến có thêm `list-billing-dev`, còn hai app catalog giữ tên. Path mới cần render resource riêng, chẳng hạn `billing-settings`; không dùng lại ConfigMap của catalog.
+Expect `list-billing-dev` to be added while the two catalog apps keep their names. The new path must render a distinct resource, such as `billing-settings`; do not reuse catalog's ConfigMap.
 
-### Đổi revision không có nghĩa lập tức sync trong mọi cấu hình
+### Changing revision does not mean immediate sync in every configuration
 
-ApplicationSet cập nhật desired spec của Application theo policy của nó. Workload có được đồng bộ ngay còn phụ thuộc manual/automated sync, sync windows, quyền và trạng thái hệ thống.
+ApplicationSet updates the Application's desired spec according to its policy. Whether the workload syncs immediately also depends on manual/automated sync, sync windows, permissions, and system state.
 
-Trong bài, không bật automated sync để người học phân biệt bước sinh/cập nhật Application với bước triển khai workload.
+In this lesson, automated sync is not enabled so learners can distinguish the Application generation/update step from the workload deployment step.
 
-### Thứ tự trong mảng không phải thứ tự rollout
+### Array order is not rollout order
 
-Đặt dev trước stage không tự buộc stage chờ dev Healthy. Nếu có yêu cầu phối hợp triển khai, thiết kế cơ chế phù hợp thay vì dùng vị trí element làm dependency.
+Placing dev before stage does not automatically force stage to wait for dev to become Healthy. If deployment coordination is required, design an appropriate mechanism rather than using element position as a dependency.
 
-Bản thân một danh sách tham số không phải workflow nhiều bước.
+A parameter list itself is not a multi-step workflow.
 
-## 8. Selector lọc bộ tham số sau khi sinh
+## 8. Selector filters parameter sets after generation
 
-Có thể dùng post selector khi cần chỉ lấy những element thỏa điều kiện:
+You can use a post selector when you only want elements matching a condition:
 
 ```yaml
 generators:
@@ -348,58 +348,58 @@ generators:
         environment: dev
 ```
 
-`selector` nằm cùng cấp với `list` trong phần tử generator, không nằm trong `list.elements` và không phải label selector của Pod.
+`selector` sits at the same level as `list` in the generator item, not inside `list.elements`, and it is not a Pod label selector.
 
-Trong ví dụ không có generator khác, chỉ bộ dev còn lại để tạo Application. Cơ chế này được mô tả tại [Post Selector all generators](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Post-Selector/).
+In the example with no other generator, only the dev set remains to create an Application. This mechanism is described in [Post Selector all generators](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Post-Selector/).
 
-### Selector dùng dữ liệu tham số
+### Selector uses parameter data
 
-Key `environment` phải xuất hiện trong bộ tham số theo cách được generator hỗ trợ. Đặt label environment trên ApplicationSet ngoài cùng không tự thêm key đó vào từng element.
+The `environment` key must appear in the parameter set in a way supported by the generator. Putting an environment label on the outer ApplicationSet does not automatically add that key to each element.
 
-Khi đếm kết quả, tính các phần tử sau lọc. Đừng thấy hai element trong YAML rồi kết luận controller bắt buộc phải tạo hai app.
+When counting results, count the elements after filtering. Do not see two elements in YAML and conclude the controller must create two apps.
 
-### Thay selector có thể làm giảm tập Application
+### Changing the selector can shrink the Application set
 
-Nếu baseline đã tạo stage, áp dụng selector chỉ dev có thể khiến stage rời tập mong muốn. Đây không chỉ là thay cách hiển thị danh sách trên UI.
+If the baseline has already created stage, applying a dev-only selector can cause stage to leave the desired set. This is not merely changing how a list is displayed in the UI.
 
-Không áp dụng filter để “ẩn” app đang chạy mà chưa xem chính sách tạo/cập nhật/xóa và tài nguyên cần giữ. Trong lab có workload, hãy thử filter bằng preview hoặc bản riêng trước.
+Do not apply a filter to "hide" a running app without reviewing create/update/delete policies and resources that must be preserved. In a lab with workloads, test the filter via preview or a separate copy first.
 
-## 9. List riêng, nhiều List và danh sách động khác nhau
+## 9. Single List, multiple Lists, and dynamic lists differ
 
-Hai element trong một List là hai bộ tường minh. Hai List generator cùng cấp cũng đóng góp những nhóm kết quả riêng; chúng không tự lấy từng phần của nhau để ghép một bộ.
+Two elements in one List are two explicit sets. Two sibling List generators also contribute separate groups of results; they do not automatically take pieces of each other to combine into one set.
 
-Nếu cần kết hợp dữ liệu, phải dùng generator kết hợp có chủ đích. Không tách `applications` vào List thứ nhất và `namespaces` vào List thứ hai rồi mong ApplicationSet tự hiểu quan hệ giữa hai mảng.
+If you need to combine data, you must use an intentional combining generator. Do not split `applications` into the first List and `namespaces` into the second List and expect ApplicationSet to infer the relationship between the two arrays.
 
-### elementsYaml là lựa chọn khác với danh sách inline cơ bản
+### elementsYaml is a different option from basic inline lists
 
-ApplicationSet có hỗ trợ `elementsYaml` để nhận danh sách YAML/JSON, có thể kết hợp với nguồn generator khác. Đó là cách mở rộng khi dữ liệu không còn được viết trực tiếp thành `elements` như baseline.
+ApplicationSet supports `elementsYaml` to accept a YAML/JSON list, which can be combined with another generator source. That is an extension option when data is no longer written directly as `elements` like the baseline.
 
-Không chỉ thay tên field rồi đưa vào một path file và chờ List tự đọc file. `elementsYaml` nhận nội dung danh sách theo cơ chế của cấu hình tương ứng.
+Do not simply change the field name, pass a file path, and expect List to read the file automatically. `elementsYaml` takes list content according to the mechanics of its configuration.
 
-Mã hiện hành nối các phần tử từ elementsYaml vào kết quả elements khi cả hai có dữ liệu. Vì vậy tránh coi hai field như hai bản thay thế tự loại nhau; kiểm tra số lượng và trùng tên khi dùng đồng thời.
+Current code appends elements from `elementsYaml` to `elements` results when both contain data. Therefore, avoid treating the two fields as mutually exclusive replacements; check counts and name collisions when using both simultaneously.
 
-### Chỉ chuyển sang động khi nhu cầu đã rõ
+### Only switch to dynamic when the need is clear
 
-Nếu mục tiêu là quản lý vài bộ tham số được duyệt thủ công, List inline dễ đọc hơn một cấu trúc kết hợp nhiều tầng. Nếu số lượng tăng và phải sửa dữ liệu lặp lại, đánh giá nguồn dữ liệu phù hợp rồi giữ hợp đồng key/kiểu/tên ổn định.
+If the goal is managing a few manually approved parameter sets, inline List is easier to read than a multi-layer combined structure. If the count grows and requires repetitive edits, evaluate an appropriate data source while keeping the key/type/naming contract stable.
 
-Không chuyển nguồn bằng cách để hai ApplicationSet cùng quản lý một tập Application/workload mà chưa có kế hoạch bàn giao ownership.
+Do not switch sources by letting two ApplicationSets manage the same set of Applications/workloads without an ownership handoff plan.
 
-## 10. Chuẩn bị lab hẹp để quan sát toàn bộ luồng
+## 10. Preparing a narrow lab to observe the full flow
 
-Lab dùng instance Argo CD riêng có ApplicationSet controller, CRD và CLI tương thích. Chuẩn bị:
+The lab uses a dedicated Argo CD instance with a compatible ApplicationSet controller, CRD, and CLI. Prepare:
 
 ```text
 Control plane: argocd
 Workload namespaces: list-lab-dev, list-lab-stage
-Repository: nguồn lab đã thay repoURL thật
+Repository: lab source with real repoURL substituted
 Project: list-generator-lab
 ApplicationSet: explicit-list-lab
 Application names: list-catalog-dev, list-catalog-stage
 ```
 
-Người thực hiện có quyền quản trị lab để tạo project/ApplicationSet và quyền đọc/sync các app tương ứng. Không dùng tài nguyên đang có owner khác làm vật thử.
+The operator must have lab admin permissions to create the project/ApplicationSet and read/sync permissions for the corresponding apps. Do not use resources owned by someone else as test subjects.
 
-### 10.1. AppProject cho đúng resource của lab
+### 10.1. AppProject scoped to lab resources
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -421,20 +421,20 @@ spec:
       kind: ConfigMap
 ```
 
-Thay URL cùng với ApplicationSet. Hai namespace được cấp trước; project không cho app lab triển khai Namespace hoặc những loại resource khác.
+Replace the URL consistently with the ApplicationSet. The two namespaces are pre-provisioned; the project does not allow lab apps to deploy Namespaces or other resource kinds.
 
-AppProject giới hạn source, destination và loại object của Application; một List hợp lệ không thay các giới hạn này. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+AppProject restricts an Application's source, destination, and object kinds; a valid List does not bypass these restrictions. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-### 10.2. Nguồn workload theo từng element
+### 10.2. Workload sources per element
 
-Repository chứa:
+The repository contains:
 
 ```text
 apps/catalog/dev/configmap.yaml
 apps/catalog/stage/configmap.yaml
 ```
 
-Manifest dev:
+Dev manifest:
 
 ```yaml
 apiVersion: v1
@@ -447,7 +447,7 @@ data:
   release: v1
 ```
 
-Manifest stage:
+Stage manifest:
 
 ```yaml
 apiVersion: v1
@@ -460,42 +460,42 @@ data:
   release: v1
 ```
 
-Đây là hai thư mục YAML thông thường, chưa cần Helm hoặc Kustomize. Nếu dùng công cụ render khác, giữ kết quả resource/namespace phù hợp project.
+These are two plain YAML directories; Helm or Kustomize is not needed yet. If another rendering tool is used, keep the resulting resources/namespaces compliant with the project.
 
-Commit/push nguồn trước khi sinh và sync Application. Nếu dùng revision khác main, cập nhật element để tham chiếu nguồn thật đã có.
+Commit/push the source before generating and syncing Applications. If using a revision other than `main`, update the elements to reference the actual existing source.
 
-## 11. Preview, tạo Application và đồng bộ workload
+## 11. Preview, create Applications, and sync workloads
 
-### 11.1. Preview tập Application
+### 11.1. Preview the Application set
 
-Lưu manifest đầy đủ phần 3 vào file lab, ví dụ `explicit-list-lab.yaml`. Với phiên bản và quyền hỗ trợ, dùng:
+Save the complete manifest from section 3 to a lab file, e.g. `explicit-list-lab.yaml`. With a supported version and permissions, run:
 
 ```bash
 argocd appset generate explicit-list-lab.yaml -o yaml
 ```
 
-Cấu hình kết nối tới đúng server/context và quyền tương ứng. Đây không phải lời cam kết công cụ là bộ render offline không cần API/credential. [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+Configure connection to the right server/context and corresponding permissions. This is not a promise that the tool is an offline renderer requiring no API/credentials. [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-Đối chiếu:
+Verify:
 
 ```text
-Số Application: 2
-Tên: list-catalog-dev, list-catalog-stage
+Application count: 2
+Names: list-catalog-dev, list-catalog-stage
 Project: list-generator-lab
-Repo: repository lab thực tế
-Path: dev/stage đúng element
-Revision: đúng giá trị của từng element
-Destination: namespace được cấp tương ứng
-Không có automated sync ngoài ý định
+Repo: actual lab repository
+Path: dev/stage matching elements
+Revision: matching each element's value
+Destination: corresponding provisioned namespace
+No unintended automated sync
 ```
 
-Preview chỉ kiểm tra một phần của luồng. Repo-server còn phải đọc/render nguồn, AppProject phải cho phép và Kubernetes phải chấp nhận workload khi sync.
+Preview only checks part of the flow. Repo-server still must read/render the source, AppProject must allow it, and Kubernetes must accept the workload during sync.
 
-### 11.2. Tạo ApplicationSet theo nguồn quản trị lab
+### 11.2. Create the ApplicationSet via the lab governance source
 
-Áp dụng qua GitOps hoặc cơ chế quản trị Kubernetes đã được giao cho lab. Không tạo hai Application con thủ công để thay việc kiểm chứng List.
+Apply through GitOps or the Kubernetes governance mechanism assigned for the lab. Do not manually create the two child Applications as a substitute for verifying List.
 
-Đọc đối tượng được tạo:
+Inspect the created objects:
 
 ```bash
 kubectl get applicationset explicit-list-lab -n argocd -o yaml
@@ -503,11 +503,11 @@ kubectl get application list-catalog-dev -n argocd -o yaml
 kubectl get application list-catalog-stage -n argocd -o yaml
 ```
 
-Kiểm tra condition, spec và ownerReferences. Nếu không có app, xác định lỗi sinh tham số/render hoặc quyền controller trước khi đi vào lỗi workload.
+Check conditions, spec, and `ownerReferences`. If no apps appear, identify parameter generation/rendering errors or controller permission issues before moving on to workload errors.
 
-### 11.3. Sync và đọc ConfigMap thực tế
+### 11.3. Sync and read the actual ConfigMaps
 
-Với danh tính có quyền đúng phạm vi, xem app/diff rồi thực hiện:
+With an identity holding scoped permissions, inspect the app/diff and then execute:
 
 ```bash
 argocd app get list-catalog-dev --refresh
@@ -518,22 +518,22 @@ argocd app sync list-catalog-stage
 argocd app wait list-catalog-stage --sync --health --timeout 180
 ```
 
-Đọc hai ConfigMap bằng quyền Kubernetes phù hợp:
+Read both ConfigMaps with appropriate Kubernetes permissions:
 
 ```bash
 kubectl get configmap catalog-settings -n list-lab-dev -o yaml
 kubectl get configmap catalog-settings -n list-lab-stage -o yaml
 ```
 
-Đối chiếu data.environment, revision và tracking thực tế. Hai Application đã tồn tại không tự chứng minh source path, destination và workload đều đúng.
+Cross-check `data.environment`, revision, and actual tracking. Two existing Applications do not by themselves prove that source path, destination, and workload are all correct.
 
-Nếu wait hết thời gian, đọc condition/message cụ thể. Timeout không tự xác định lớp lỗi.
+If `wait` times out, read the specific condition/message. A timeout does not by itself identify the failure layer.
 
-## 12. Bài thực hành thay đổi tập tham số
+## 12. Hands-on exercises modifying the parameter set
 
-### 12.1. Thêm billing/dev
+### 12.1. Add billing/dev
 
-Chuẩn bị path `apps/billing/dev` với một ConfigMap riêng:
+Prepare path `apps/billing/dev` with a separate ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -546,67 +546,67 @@ data:
   release: v1
 ```
 
-Thêm element billing/dev ở phần 7 vào nguồn List. Preview dự kiến có ba tên: hai catalog cũ và `list-billing-dev` mới.
+Add the billing/dev element from section 7 to the List source. Preview is expected to show three names: the two existing catalog apps and the new `list-billing-dev`.
 
-Sau khi nguồn ApplicationSet được cập nhật, kiểm tra rằng app mới do ApplicationSet quản lý. Đồng bộ billing có chủ đích rồi đọc ConfigMap mới; không để nó chiếm danh tính catalog-settings.
+After the ApplicationSet source is updated, verify that the new app is managed by the ApplicationSet. Intentionally sync billing and then inspect the new ConfigMap; do not let it take over the `catalog-settings` identity.
 
-### 12.2. Sửa revision của một element
+### 12.2. Modify the revision of one element
 
-Tạo commit workload mới, ghi lại SHA thật, rồi đổi revision của riêng catalog/dev sang SHA đó. Preview phải giữ tên app và destination, chỉ thay source revision theo ý định.
+Create a new workload commit, record the real SHA, and then change the revision of only catalog/dev to that SHA. Preview must keep the app name and destination unchanged, changing only the source revision as intended.
 
-Kiểm tra app stage không tự nhận cùng revision chỉ vì đứng cạnh trong List. Nếu template vẫn đặt targetRevision cố định, sửa element sẽ không có tác dụng lên field đó; đó là lỗi ánh xạ cần phát hiện.
+Verify that the stage app does not automatically adopt the same revision just because it sits next to it in the List. If the template still sets a fixed `targetRevision`, editing the element will have no effect on that field; that is a mapping bug to catch.
 
-### 12.3. Thử lỗi thiếu key và trùng tên bằng preview
+### 12.3. Test missing key and duplicate name errors via preview
 
-Tạo bản thử chưa áp dụng để bỏ sourcePath của một element; quan sát lỗi từ missingkey=error. Tạo bản thử có hai bộ cùng application/environment; kiểm tra hai bộ không được chấp nhận như hai app có danh tính riêng.
+Create an unapplied test copy removing `sourcePath` from one element; observe the error from `missingkey=error`. Create a test copy with two entries sharing the same application/environment; verify that the two entries are not accepted as two apps with distinct identities.
 
-Không dùng lỗi source repo hoặc thiếu quyền API để thay kết quả kiểm tra duplicate/render. Ghi rõ phép thử chạm lớp nào và kết quả thực tế của lớp ấy.
+Do not use source repo errors or missing API permissions as a substitute for duplicate/render check results. Record which layer each test hits and the actual result from that layer.
 
-### 12.4. Quan sát việc sắp xếp lại
+### 12.4. Observe reordering
 
-Đảo thứ tự các element trong bản preview, giữ nguyên dữ liệu. So sánh tập tên và spec sau render, không chỉ thứ tự hiển thị output.
+Swap the order of elements in a preview copy while keeping the data unchanged. Compare the rendered name set and specs, not just the output display order.
 
-Kết quả này giúp thấy tập tham số khác một chuỗi lệnh triển khai. Không cần chạy lại sync workload chỉ để chứng minh YAML đổi thứ tự.
+This result demonstrates that a parameter set is different from a deployment command sequence. There is no need to re-run workload sync just to prove YAML order changed.
 
-## 13. Bỏ element là thay đổi lifecycle cần hiểu trước
+## 13. Removing an element is a lifecycle change to understand first
 
-Khi một element bị xóa, Application tương ứng có thể không còn trong tập mong muốn mà ApplicationSet sinh ra. Controller có được xóa/cập nhật Application hay không phụ thuộc chính sách đang áp dụng.
+When an element is deleted, the corresponding Application may no longer remain in the desired set generated by ApplicationSet. Whether the controller deletes/updates the Application depends on the active policy.
 
-Workload có được giữ khi Application/ApplicationSet bị xóa còn liên quan ownerReferences, finalizer và cách xóa thực tế. Manual sync hoặc `prune: false` của Application không tự là bảo đảm giữ mọi resource trong những đường xóa ấy. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+Whether workloads are preserved when an Application/ApplicationSet is deleted also involves `ownerReferences`, finalizers, and the actual deletion method. Manual sync or `prune: false` on an Application does not by itself guarantee every resource is kept across those deletion paths. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-### Không xóa element để tạm dừng sync
+### Do not delete an element to pause sync
 
-Nếu mục đích là dừng đồng bộ, hãy dùng cơ chế kiểm soát sync phù hợp với nguồn quản lý và phiên bản. Xóa khỏi danh sách là thay đổi thành viên của tập Application, không phải một nút pause tương đương.
+If the goal is to stop syncing, use a sync control mechanism appropriate to the management source and version. Removing from the list changes membership of the Application set, not an equivalent pause button.
 
-Nếu app được sinh có auto-sync trong thiết kế khác, sửa Application con tạm thời cũng cần xét việc ApplicationSet sẽ ghi lại từ template.
+If generated apps have auto-sync in another design, temporarily editing a child Application also requires accounting for ApplicationSet overwriting it from the template.
 
-### Thu hồi lab có kế hoạch
+### Retire the lab with a plan
 
-Trước khi bỏ billing hoặc catalog, ghi các Application/resource thuộc lab, dữ liệu cần giữ và hành vi xóa dự kiến. Dọn đúng phạm vi và xác nhận nguồn không sinh lại chúng.
+Before removing billing or catalog, record the Applications/resources belonging to the lab, data to keep, and expected deletion behavior. Clean up within the exact scope and confirm the source does not recreate them.
 
-Không chọn toàn bộ namespace control plane hoặc mọi Application theo wildcard chỉ vì lab dùng một số label chung. Thực hành lifecycle cần giữ danh tính rõ ràng như lúc tạo.
+Do not select the entire control plane namespace or every Application via wildcard just because the lab uses some shared labels. Lifecycle practice should maintain identities as clearly as at creation.
 
-### Quyền sửa List là quyền có tác động triển khai
+### Permission to edit List is permission with deployment impact
 
-Thêm/đổi element có thể tạo app mới hoặc đổi nơi/source triển khai, tùy template. Quyền sửa ApplicationSet và nguồn của nó thuộc owner quản trị tương ứng; không coi List là một form ít quyền chỉ vì cú pháp đơn giản.
+Adding/changing an element can create a new app or change deployment target/source, depending on the template. Permission to edit the ApplicationSet and its source belongs to the corresponding governance owner; do not treat List as a low-privilege form simply because its syntax is simple.
 
-Tài liệu nhấn mạnh kiểm soát cả ApplicationSet và nguồn có thể tác động bộ sinh. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+The documentation emphasizes controlling both the ApplicationSet and the sources that can affect the generator. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-## 14. Điều tra lỗi theo tầng và kết quả cần đạt
+## 14. Layered troubleshooting and expected outcomes
 
-| Quan sát | Điều nên kiểm tra |
+| Observation | What to check |
 |---|---|
-| Không sinh Application | Controller, condition của ApplicationSet, cấu trúc generator và template |
-| Lỗi key không tồn tại | Tên key, dấu chấm Go template, từng element và field bắt buộc |
-| Ít app hơn số element | Selector, lỗi render, trùng tên và tập đầu vào thực tế |
-| Có key nhưng app không đổi | Template có dùng key vào đúng field hay đang ghi cố định? |
-| App tên đúng nhưng triển khai nhầm đích | destination cuối và namespace thật trong manifest |
-| List chứa server nhưng cluster không có | Registry/credential cluster; List không đăng ký cluster |
-| Boolean hành xử như đúng dù ghi false | Đó là boolean thật hay chuỗi không rỗng? |
-| Sửa Application con bị ghi lại | Nguồn List/template vẫn sinh field cũ |
-| Thêm một app làm xung đột resource | Resource identity sau render, source path và namespace |
-| Bỏ element gây tác động xóa | Policy ApplicationSet và lifecycle ownership/finalizer |
+| No Applications generated | Controller, ApplicationSet conditions, generator and template structure |
+| Non-existent key error | Key name, Go template leading dot, each element and required fields |
+| Fewer apps than elements | Selector, render errors, duplicate names, and actual input set |
+| Key present but app unchanged | Does the template use the key in the right field or hardcode a value? |
+| Correct app name but deployed to wrong target | Final destination and actual namespace in manifest |
+| List contains server but cluster missing | Cluster registry/credentials; List does not register clusters |
+| Boolean behaves as true despite writing false | Is it a true boolean or a non-empty string? |
+| Child Application edits get overwritten | List/template source still generates the old field |
+| Adding an app causes resource conflict | Rendered resource identity, source path, and namespace |
+| Removing element causes deletion impact | ApplicationSet policy and ownership/finalizer lifecycle |
 
-Khi gỡ lỗi, chọn một element cụ thể rồi lần theo bộ key → template → Application cuối → manifest workload → trạng thái live. Không đổi hàng loạt key, quyền project và sync options cùng lúc để thử may rủi.
+When debugging, pick one specific element and trace key set → template → final Application → workload manifest → live state. Do not change keys, project permissions, and sync options all at once by trial and error.
 
-Bạn hoàn thành chủ đề khi có thể dự đoán tập Application từ List, giải thích field nào cố định/biến thiên và chứng minh một thay đổi element chỉ tác động đúng phạm vi dự kiến. List generator phát huy giá trị khi mỗi bộ tham số dễ đọc, nhất quán về kiểu, có danh tính ổn định và được kiểm tra trong toàn bộ tập kết quả.
+You complete this topic when you can predict the Application set from a List, explain which fields are fixed vs. variable, and demonstrate that changing one element impacts only its intended scope. The List generator delivers its value when each parameter set is easy to read, consistent in types, stable in identity, and verified across the entire resulting set.

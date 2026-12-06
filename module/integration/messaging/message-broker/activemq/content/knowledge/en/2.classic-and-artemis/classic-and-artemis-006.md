@@ -1,89 +1,89 @@
-# Phân biệt tương thích OpenWire với tương đương tính năng giữa ActiveMQ Classic và Artemis
+# Distinguishing OpenWire Compatibility from Feature Equivalence Between ActiveMQ Classic and Artemis
 
-> **Chương:** Classic và Artemis  
-> **Phạm vi:** Apache ActiveMQ Classic, Apache ActiveMQ Artemis, giao tiếp bất đồng bộ qua queue/topic, OpenWire, JMS và hành vi broker khi vận hành hoặc chuyển đổi.
+> **Chapter:** Classic and Artemis  
+> **Scope:** Apache ActiveMQ Classic, Apache ActiveMQ Artemis, asynchronous communication via queues/topics, OpenWire, JMS, and broker behavior in operations or migration.
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tương thích giao thức OpenWire** với **tương đương tính năng và hành vi** giữa ActiveMQ Classic và Artemis.
-2. Giải thích tại sao ứng dụng Java dùng thư viện JMS của ActiveMQ Classic có thể kết nối tới Artemis mà vẫn cần kiểm tra cách phân phối, xác nhận và xử lý lỗi.
-3. Ánh xạ queue/topic kiểu JMS sang mô hình **address – queue – routing type** của Artemis.
-4. Cấu hình một OpenWire acceptor, thực hiện smoke test producer/consumer Java và nhận biết những điểm phải kiểm thử khi chuyển broker.
-5. Đánh giá tác động của virtual topic, advisory, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành.
+1. Distinguish **OpenWire protocol compatibility** from **feature and behavioral equivalence** between ActiveMQ Classic and Artemis.
+2. Explain why a Java application using ActiveMQ Classic's JMS client can connect to Artemis yet still require testing of message distribution, acknowledgment, and error handling.
+3. Map JMS-style queues/topics to Artemis's **address – queue – routing type** model.
+4. Configure an OpenWire acceptor, run a Java producer/consumer smoke test, and identify what must be tested during a broker migration.
+5. Assess the impact of virtual topics, advisories, acknowledgment, transactions, redelivery, DLQs, security, and operations.
 
-## 2. Bài toán thực tế: cùng kết nối được, hệ thống có chạy như cũ không?
+## 2. Real-World Problem: If Both Connect, Will the System Run Identically?
 
-Giả sử hệ thống thương mại điện tử có ba thành phần:
+Suppose an e-commerce platform has three components:
 
-- `order-service` gửi `OrderCreated` vào queue `orders.in` để xử lý thanh toán bất đồng bộ.
-- `notification-service` đăng ký topic `orders.events` để gửi email.
-- `analytics-service` dùng virtual topic `VirtualTopic.Orders` để có hàng đợi riêng và không mất sự kiện khi tạm ngừng xử lý.
+- `order-service` sends `OrderCreated` to queue `orders.in` for asynchronous payment processing.
+- `notification-service` subscribes to topic `orders.events` to send emails.
+- `analytics-service` uses virtual topic `VirtualTopic.Orders` so it has its own queue and does not lose events during downtime.
 
-Hệ thống trước đây chạy **ActiveMQ Classic**. Nhóm vận hành muốn thay broker bằng **ActiveMQ Artemis** nhưng giữ nguyên thư viện Java `org.apache.activemq:activemq-client` và URL `tcp://broker:61616`.
+The system previously ran **ActiveMQ Classic**. The operations team wants to replace the broker with **ActiveMQ Artemis** while keeping the Java library `org.apache.activemq:activemq-client` and URL `tcp://broker:61616`.
 
-Nếu các ứng dụng kết nối được và một thông điệp thử nghiệm được nhận thành công, ta mới chứng minh được một phần **khả năng giao tiếp qua OpenWire**. Ta chưa chứng minh được rằng:
+If applications connect and a single test message is received successfully, we have proven only partial **OpenWire communication capability**. We have not proven that:
 
-- bản tin gửi vào topic đến đủ các subscription;
-- virtual topic được dịch sang queue đúng cách;
-- rollback gây redelivery với số lần và khoảng trễ như trước;
-- thông điệp lỗi đi vào đúng dead-letter queue;
-- failover, permission, selector và broker monitoring có cùng kết quả.
+- messages sent to a topic reach all subscriptions;
+- virtual topics translate to queues properly;
+- rollbacks trigger redelivery with the same attempt counts and delays as before;
+- failed messages land in the expected dead-letter queue;
+- failover, permissions, selectors, and broker monitoring produce equivalent outcomes.
 
-Đây chính là ranh giới giữa **protocol compatibility** và **feature/behavioral equivalence**.
+This is the boundary between **protocol compatibility** and **feature/behavioral equivalence**.
 
-## 3. Ba lớp khái niệm phải tách biệt
+## 3. Three Conceptual Layers to Separate
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to Answer | Examples |
 |---|---|---|
-| **API** | Code ứng dụng gọi những interface nào? | `javax.jms.Connection`, `Session`, `MessageProducer`, `MessageConsumer` |
-| **Wire protocol** | Client và broker trao đổi dữ liệu trên mạng bằng cách nào? | OpenWire, AMQP 1.0, STOMP, MQTT, Artemis Core |
-| **Broker semantics** | Broker lưu, định tuyến, phát lại, giới hạn và quản trị thông điệp như thế nào? | Anycast/multicast, durable subscription, DLQ, policy, HA, paging |
+| **API** | Which interfaces does application code invoke? | `javax.jms.Connection`, `Session`, `MessageProducer`, `MessageConsumer` |
+| **Wire protocol** | How do client and broker exchange data over the network? | OpenWire, AMQP 1.0, STOMP, MQTT, Artemis Core |
+| **Broker semantics** | How does the broker store, route, redeliver, limit, and manage messages? | Anycast/multicast, durable subscriptions, DLQ, policies, HA, paging |
 
-**JMS là API, không phải giao thức truyền trên mạng.** Hai thư viện cùng cung cấp JMS vẫn có thể dùng những wire protocol khác nhau:
+**JMS is an API, not a wire protocol.** Two libraries providing JMS can still speak different wire protocols:
 
-- Client `org.apache.activemq.ActiveMQConnectionFactory` của ActiveMQ Classic sử dụng **OpenWire** qua transport như TCP.
-- Client `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` của Artemis sử dụng **Artemis Core**.
-- Artemis có thể cung cấp cả OpenWire và Core trên các acceptor phù hợp.
+- ActiveMQ Classic's `org.apache.activemq.ActiveMQConnectionFactory` client speaks **OpenWire** over transports like TCP.
+- Artemis's `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` client speaks **Artemis Core**.
+- Artemis can expose both OpenWire and Core on appropriate acceptors.
 
 ```mermaid
 flowchart LR
-    App["Ứng dụng Java<br/>ActiveMQ Classic JMS client"] -->|"OpenWire/TCP"| C["ActiveMQ Classic<br/>OpenWire transport"]
+    App["Java Application<br/>ActiveMQ Classic JMS client"] -->|"OpenWire/TCP"| C["ActiveMQ Classic<br/>OpenWire transport"]
     App -->|"OpenWire/TCP"| A["Artemis<br/>OpenWire acceptor"]
     A --> Core["Artemis Core<br/>address + queue"]
-    Native["Ứng dụng Java<br/>Artemis JMS client"] -->|"Core protocol"| Core
+    Native["Java Application<br/>Artemis JMS client"] -->|"Core protocol"| Core
 ```
 
-Với OpenWire, client và broker trao đổi các cấu trúc lệnh nhị phân, thực hiện handshake và thương lượng một số tùy chọn giao thức. Artemis triển khai bộ xử lý OpenWire để chuyển yêu cầu từ client vào mô hình lõi của Artemis. **Có bộ xử lý cùng giao thức không đồng nghĩa cùng mã nguồn, cùng cấu hình hoặc cùng chiến lược vận hành broker.**
+With OpenWire, client and broker exchange binary command frames, perform a handshake, and negotiate protocol options. Artemis implements an OpenWire protocol handler to translate client requests into Artemis's core model. **Having a protocol handler for the same wire protocol does not mean the same codebase, configuration, or broker operational strategy.**
 
-Theo tài liệu *Protocols and Interoperability* của Artemis, ứng dụng sử dụng thư viện OpenWire JMS đi kèm ActiveMQ **5.12.x trở lên** có thể kết nối Artemis. Đây là ngưỡng được tài liệu nêu cho khả năng giao tiếp, không phải lời cam kết rằng mọi extension của mọi bản client sẽ có hành vi giống hệt Classic.
+According to Artemis's *Protocols and Interoperability* documentation, applications using the OpenWire JMS library shipped with ActiveMQ **5.12.x or later** can connect to Artemis. That threshold is documented for interoperability, not as a guarantee that every extension of every client version behaves identically to Classic.
 
-### 3.1. Bốn mức độ tương thích cần đánh giá
+### 3.1. Four Compatibility Levels to Evaluate
 
-| Mức | Tiêu chí đạt | Điều chưa được bảo đảm |
+| Level | Pass Criteria | What Is Not Yet Guaranteed |
 |---|---|---|
-| **Kết nối** | Client handshake, xác thực, mở session qua OpenWire | Queue/topic được định tuyến đúng |
-| **Trao đổi tin cơ bản** | Gửi/nhận `TextMessage`, header và property, ack/commit thành công | Redelivery, selector và subscription trong mọi trường hợp |
-| **Tương đương hành vi nghiệp vụ** | Cùng một ca sử dụng cho ra cùng kết quả, kể cả lỗi và restart | Cùng thông số hiệu năng, quản trị, HA |
-| **Tương đương vận hành** | Đạt chỉ tiêu throughput, độ trễ, recovery, security, alerting, backup | File cấu hình hoặc kho dữ liệu cũ dùng lại trực tiếp |
+| **Connectivity** | Client completes handshake, authentication, and opens a session over OpenWire | Queues/topics route properly |
+| **Basic message exchange** | Sending/receiving `TextMessage`, headers/properties, and ack/commit succeed | Redelivery, selectors, and subscriptions under all cases |
+| **Business behavioral equivalence** | The same use case yields the same outcome, including errors and restarts | Matching performance, management, or HA metrics |
+| **Operational equivalence** | Meets throughput, latency, recovery, security, alerting, and backup targets | Reusing old config files or data stores directly |
 
-Việc chuyển từ Classic sang Artemis cần được kiểm chứng ở **mức phù hợp với hợp đồng nghiệp vụ** của từng luồng thông điệp, không dừng ở mức kết nối.
+Migrating from Classic to Artemis must be verified at the **level matching each message flow's business contract**, not stopped at connectivity.
 
-## 4. Điểm khác biệt nền tảng: destination so với address model
+## 4. Foundational Difference: Destinations vs. the Address Model
 
-Trong ActiveMQ Classic, lập trình viên thường nhìn broker qua các **destination** JMS: `Queue` và `Topic`. Trong Artemis, tài nguyên lõi có ba thành phần:
+In ActiveMQ Classic, developers typically view the broker through JMS **destinations**: `Queue` and `Topic`. In Artemis, core resources have three components:
 
-- **Address:** nơi producer gửi thông điệp đến.
-- **Queue:** nơi thông điệp được giữ lại và consumer thực sự lấy thông điệp.
-- **Routing type:** quy tắc chuyển một thông điệp từ address vào queue; chủ yếu là `ANYCAST` hoặc `MULTICAST`.
+- **Address:** where producers send messages.
+- **Queue:** where messages are held and from which consumers actually fetch them.
+- **Routing type:** the rule moving a message from an address to queue(s); primarily `ANYCAST` or `MULTICAST`.
 
-| Tác vụ JMS | Cách nhìn ở Classic | Cách biểu diễn cơ bản ở Artemis |
+| JMS Concept | Classic Perspective | Basic Artemis Representation |
 |---|---|---|
-| `Queue("orders.in")` | Một queue có nhiều competing consumer | Address `orders.in` với một anycast queue tên `orders.in` |
-| `Topic("orders.events")` | Publish/subscribe; mỗi subscription nhận bản tin phù hợp | Address `orders.events` dùng multicast, mỗi subscription có queue riêng |
-| Durable topic subscriber | Subscription lưu tin khi subscriber offline | Multicast subscription queue tồn tại qua thời gian ngắt kết nối |
-| Một topic không có subscriber | Không có nơi nhận bản tin thông thường | Multicast address không có subscription queue thường không giữ bản tin |
+| `Queue("orders.in")` | One queue with competing consumers | Address `orders.in` with one anycast queue named `orders.in` |
+| `Topic("orders.events")` | Publish/subscribe; each subscription gets matching messages | Multicast address `orders.events`, each subscription has its own queue |
+| Durable topic subscriber | Subscription retains messages while subscriber is offline | Multicast subscription queue persists across disconnects |
+| Topic with no subscribers | No normal recipient for messages | A multicast address with no subscription queue generally does not retain messages |
 
 ```mermaid
 flowchart TB
@@ -99,11 +99,11 @@ flowchart TB
     S2 --> R["Reporting service"]
 ```
 
-**Chú ý:** Với anycast, một thông điệp được định tuyến tới **một queue** phù hợp; nếu queue đó có nhiều consumer, các consumer cạnh tranh nhận thông điệp. Với multicast, thông điệp được đưa vào **từng queue subscription** phù hợp. Việc triển khai thêm queue, filter hoặc routing type có thể làm thay đổi kết quả, dù tên destination JMS không đổi.
+**Note:** With anycast, a message is routed to **one** matching queue; if that queue has multiple consumers, those consumers compete for messages. With multicast, a message is routed into **each** matching subscription queue. Adding queues, filters, or routing types changes the outcome even if the JMS destination name stays the same.
 
-### 4.1. Ví dụ cấu hình Artemis
+### 4.1. Artemis Configuration Example
 
-Đoạn cấu hình minh họa nằm trong các phần tương ứng của `etc/broker.xml` trên **broker Artemis**:
+Illustrative snippet inside the corresponding section of `etc/broker.xml` on an **Artemis broker**:
 
 ```xml
 <addresses>
@@ -119,22 +119,22 @@ flowchart TB
 </addresses>
 ```
 
-Trong trường hợp đơn giản, Artemis có thể **tự tạo** address và queue phục vụ JMS, tùy các thiết lập `auto-create-addresses` và `auto-create-queues`. Với môi trường production, nên xem xét chủ động khai báo những destination quan trọng và kiểm tra routing type thực tế sau khi triển khai.
+In simple cases, Artemis can **auto-create** addresses and queues for JMS depending on `auto-create-addresses` and `auto-create-queues`. In production, consider explicitly declaring critical destinations and verifying actual routing types after deployment.
 
-Artemis còn hỗ trợ cú pháp **Fully Qualified Queue Name (FQQN)**:
+Artemis also supports **Fully Qualified Queue Name (FQQN)** syntax:
 
 ```text
 <address>::<queue>
 orders.events::subscription.reporting
 ```
 
-FQQN cho phép client chỉ rõ queue nằm dưới một address. Nó hữu ích khi rà soát virtual topic hoặc những subscription queue được cấu hình riêng; không nên giả định mọi tên queue kiểu Classic đều tự động trở thành FQQN có ý nghĩa như cũ.
+FQQN lets a client specify an exact queue under an address. It is useful when inspecting virtual topics or custom-configured subscription queues; do not assume every Classic-style queue name automatically turns into an FQQN with identical meaning.
 
-## 5. Cấu hình OpenWire và xác định đúng loại client
+## 5. Configuring OpenWire and Choosing the Right Client Type
 
-### 5.1. Classic: transport OpenWire
+### 5.1. Classic: OpenWire Transport
 
-Một connector TCP thông thường của ActiveMQ Classic, đặt trong `activemq.xml`:
+A typical TCP connector in ActiveMQ Classic's `activemq.xml`:
 
 ```xml
 <transportConnectors>
@@ -144,9 +144,9 @@ Một connector TCP thông thường của ActiveMQ Classic, đặt trong `activ
 </transportConnectors>
 ```
 
-### 5.2. Artemis: OpenWire acceptor
+### 5.2. Artemis: OpenWire Acceptor
 
-Một acceptor chỉ nhận OpenWire, đặt trong phần `<acceptors>` của `etc/broker.xml`:
+An OpenWire-only acceptor inside the `<acceptors>` block of `etc/broker.xml`:
 
 ```xml
 <acceptor name="openwire">
@@ -154,19 +154,19 @@ Một acceptor chỉ nhận OpenWire, đặt trong phần `<acceptors>` của `e
 </acceptor>
 ```
 
-Đây là ví dụ cho môi trường thử nghiệm. Nếu Artemis đã có acceptor dùng cổng `61616`, **sửa cấu hình hiện có hoặc chọn cổng khác**, không khai báo thêm một listener trùng cổng. Có thể dùng nhiều giao thức trên cùng acceptor nếu cấu hình `protocols` phù hợp; chẳng hạn Artemis cũng có giao thức Core và AMQP.
+This is an example for a test environment. If Artemis already has an acceptor bound to port `61616`, **modify the existing configuration or choose another port** instead of declaring a second listener on the same port. Multiple protocols can share an acceptor with an appropriate `protocols` parameter; for instance, Artemis also supports Core and AMQP.
 
-| Cách kết nối | Thư viện Java | Broker đích | Giao thức trên mạng |
+| Connection Approach | Java Library | Target Broker | Wire Protocol |
 |---|---|---|---|
-| Giữ client cũ | `org.apache.activemq:activemq-client` | Classic | OpenWire |
-| Giữ client cũ | `org.apache.activemq:activemq-client` | Artemis với OpenWire acceptor | OpenWire |
-| Chuyển sang client Artemis | Thư viện Artemis JMS tương ứng | Artemis với Core acceptor | Artemis Core |
+| Keep old client | `org.apache.activemq:activemq-client` | Classic | OpenWire |
+| Keep old client | `org.apache.activemq:activemq-client` | Artemis with OpenWire acceptor | OpenWire |
+| Switch to Artemis client | Matching Artemis JMS library | Artemis with Core acceptor | Artemis Core |
 
-Thay đổi thư viện client là một **quyết định migration riêng**. Cùng triển khai `javax.jms` không làm hai thư viện trở thành cùng protocol. Với ứng dụng sử dụng `jakarta.jms`, cần chọn artifact và phiên bản client phù hợp; không thể chỉ đổi `import javax.jms` thành `jakarta.jms` rồi kỳ vọng binary tương thích.
+Switching client libraries is a **separate migration decision**. Implementing `javax.jms` in common does not make two libraries share a wire protocol. For applications using `jakarta.jms`, select the appropriate client artifact and version; you cannot simply change `import javax.jms` to `jakarta.jms` and expect binary compatibility.
 
-### 5.3. Java smoke test: giữ cùng một client để đối chiếu hai broker
+### 5.3. Java Smoke Test: Keeping the Same Client to Compare Both Brokers
 
-Ví dụ dưới đây dùng **ActiveMQ Classic JMS client**, phù hợp với mục tiêu kiểm tra OpenWire. Khai báo Maven dependency:
+The example below uses the **ActiveMQ Classic JMS client**, fitting the goal of testing OpenWire. Maven dependency:
 
 ```xml
 <dependency>
@@ -176,9 +176,9 @@ Ví dụ dưới đây dùng **ActiveMQ Classic JMS client**, phù hợp với m
 </dependency>
 ```
 
-Phiên bản trên là ví dụ cụ thể của nhánh client 5.x; khi triển khai thật, chọn phiên bản được tổ chức hỗ trợ và kiểm tra ma trận tương thích với broker mục tiêu.
+The version above is a concrete example from the 5.x client line; in real deployments, choose an organization-supported version and check the compatibility matrix against the target broker.
 
-Tạo lớp `OpenWireSmoke.java`:
+Create `OpenWireSmoke.java`:
 
 ```java
 import javax.jms.Connection;
@@ -210,7 +210,7 @@ public final class OpenWireSmoke {
                 : factory.createConnection(user, password);
 
         try {
-            // Hai session độc lập để quan sát rõ hai lần commit.
+            // Two independent sessions to observe both commits clearly.
             Session txProducer = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
             Session txConsumer = connection.createSession(
@@ -226,7 +226,7 @@ public final class OpenWireSmoke {
                         txProducer.createTextMessage("OrderCreated: O-1001");
                 outgoing.setStringProperty("eventId", "evt-1001");
                 producer.send(outgoing);
-                txProducer.commit(); // Xác nhận giao dịch gửi.
+                txProducer.commit(); // Commit send transaction.
 
                 MessageConsumer consumer = txConsumer.createConsumer(
                         txConsumer.createQueue("orders.in"));
@@ -236,7 +236,7 @@ public final class OpenWireSmoke {
                 if (!(incoming instanceof TextMessage)) {
                     txConsumer.rollback();
                     throw new IllegalStateException(
-                            "Không nhận được TextMessage sau 10 giây");
+                            "Did not receive TextMessage within 10 seconds");
                 }
 
                 TextMessage text = (TextMessage) incoming;
@@ -246,7 +246,7 @@ public final class OpenWireSmoke {
                         text.getStringProperty("eventId"),
                         text.getJMSRedelivered());
 
-                txConsumer.commit(); // Xác nhận giao dịch nhận.
+                txConsumer.commit(); // Commit receive transaction.
                 consumer.close();
                 producer.close();
             } finally {
@@ -263,60 +263,60 @@ public final class OpenWireSmoke {
 }
 ```
 
-**Cách thực hành:**
+**How to run the exercise:**
 
-1. Khởi động Classic với OpenWire connector, tạo hoặc cho phép tạo `orders.in`; chạy `OpenWireSmoke tcp://localhost:61616`.
-2. Khởi động Artemis riêng với OpenWire acceptor cùng cấu trúc queue anycast; chạy **chính class và dependency trên** với URL của Artemis.
-3. So sánh body, property `eventId`, số tin trong queue, số tin đã được acknowledgment và thông báo lỗi.
-4. Đổi sang tài khoản hợp lệ nếu broker yêu cầu xác thực, dùng biến môi trường `BROKER_USER` và `BROKER_PASSWORD` thay cho việc ghi mật khẩu trong source.
+1. Start Classic with an OpenWire connector, create or allow creation of `orders.in`; run `OpenWireSmoke tcp://localhost:61616`.
+2. Start Artemis separately with an OpenWire acceptor and the same anycast queue structure; run **the exact same class and dependency** against Artemis's URL.
+3. Compare the body, `eventId` property, queue message count, acknowledged message count, and any error messages.
+4. Provide valid credentials via `BROKER_USER` and `BROKER_PASSWORD` environment variables if authentication is enabled, rather than hardcoding passwords in source code.
 
-Kết quả mong đợi với cả hai: producer commit một bản tin persistent; consumer nhận một `TextMessage`, đọc được `eventId` rồi commit. Test này xác nhận **một ca JMS queue và local transaction cơ bản**. Nó chưa kiểm chứng đầy đủ HA, durable topic, redelivery hay các chính sách broker.
+Expected outcome on both: the producer commits one persistent message; the consumer receives one `TextMessage`, reads `eventId`, and commits. This test validates **a basic JMS queue and local transaction case**. It does not fully validate HA, durable topics, redelivery, or broker policies.
 
-**Lưu ý thí nghiệm:** Chạy trên queue thử nghiệm tách biệt, tránh consumer khác lấy mất message. Mỗi lần chạy thêm một message; sau khi commit nhận thành công, queue không còn message của lần thử đó.
+**Experiment note:** Run against an isolated test queue so other consumers do not steal messages. Each run adds one message; after the receive commits, the queue holds no message from that run.
 
-## 6. Bảng đối chiếu tính năng: giống mục tiêu, có thể khác cách làm
+## 6. Feature Comparison Table: Same Goal, Potentially Different Mechanism
 
-Các mục ghi **hỗ trợ** cần được hiểu là broker có khả năng đáp ứng ca sử dụng; không tự suy ra cấu hình và mọi edge case giống nhau.
+Items marked **supported** mean the broker can satisfy the use case; do not assume identical configuration or edge-case behavior.
 
-| Tính năng / tình huống | Classic | Artemis khi client dùng OpenWire | Cần xác minh |
+| Feature / Scenario | Classic | Artemis with OpenWire Client | What to Verify |
 |---|---|---|---|
-| JMS queue producer/consumer | Native destination queue | Ánh xạ sang address + anycast queue | Routing, auto-create, tên queue |
-| JMS topic/pub-sub | Native topic | Address multicast + subscription queue | Subscriber online/offline, filter |
-| Durable subscription | Hỗ trợ | Hỗ trợ qua subscription queue | `clientID`, tên subscription, reconnect |
-| Selector, header, message property | Hỗ trợ | Có khả năng xử lý | Phép lọc, kiểu dữ liệu, ký tự đặc biệt |
-| Local transaction / ack / rollback | Hỗ trợ | Hỗ trợ qua OpenWire/JMS | Commit, rollback, reconnect khi mất mạng |
-| Redelivery / backoff | Classic có client/broker policy | Artemis có `address-settings`; chịu tác động của client OpenWire | Số lần nhận, độ trễ, poison message |
-| Dead-letter handling | Thường dùng chiến lược DLQ kiểu Classic | Dùng dead-letter **address** và queue đích | Ngưỡng retry, tên queue, quyền đọc DLQ |
-| Virtual Topic kiểu Classic | Convention `VirtualTopic.*` và `Consumer.*.*` | Có cơ chế dịch destination OpenWire qua `virtualTopicConsumerWildcards` | Mapping, queue tồn tại, selector |
-| Advisory | Advisory topics / consumer | OpenWire protocol manager có hỗ trợ và tùy chọn advisory | Loại advisory, quyền truy cập, tải bổ sung |
-| Composite destination, exclusive consumer, group | Nhiều extension riêng | Có các chức năng tương ứng trong Artemis, tùy cách cấu hình | Từng tùy chọn và quy tắc dispatch |
-| Scheduled/delayed message | Có cơ chế scheduling | Artemis có scheduled delivery | Header/properties và thời điểm giao thực tế |
-| Broker plugin, JMX, management API | Kiến trúc và object riêng của Classic | Kiến trúc, management và plugin riêng của Artemis | Dashboard, alert, automation |
-| Persistence / HA / clustering | Ví dụ KahaDB, network connectors | Ví dụ journal, replication, clustering/federation | Khôi phục, topology, dữ liệu tồn đọng |
+| JMS queue producer/consumer | Native queue destination | Mapped to address + anycast queue | Routing, auto-create, queue names |
+| JMS topic/pub-sub | Native topic | Multicast address + subscription queues | Online/offline subscribers, filters |
+| Durable subscription | Supported | Supported via subscription queues | `clientID`, subscription name, reconnect |
+| Selectors, headers, message properties | Supported | Capable of handling | Filter evaluation, data types, special characters |
+| Local transactions / ack / rollback | Supported | Supported via OpenWire/JMS | Commit, rollback, reconnect on network loss |
+| Redelivery / backoff | Classic client/broker policies | Artemis `address-settings`; also affected by OpenWire client | Attempt counts, delays, poison messages |
+| Dead-letter handling | Typically Classic DLQ strategies | Dead-letter **address** and target queue | Retry threshold, queue name, DLQ permissions |
+| Classic-style Virtual Topics | `VirtualTopic.*` and `Consumer.*.*` convention | OpenWire destination translation via `virtualTopicConsumerWildcards` | Mapping, queue existence, selectors |
+| Advisories | Advisory topics / consumers | OpenWire protocol manager support and advisory options | Advisory types, permissions, extra load |
+| Composite destinations, exclusive consumers, groups | Multiple Classic extensions | Equivalent capabilities in Artemis depending on configuration | Specific options and dispatch rules |
+| Scheduled/delayed messages | Scheduling support | Artemis scheduled delivery | Headers/properties and actual delivery timing |
+| Broker plugins, JMX, management API | Classic-specific architecture and objects | Artemis-specific architecture, management, and plugins | Dashboards, alerts, automation |
+| Persistence / HA / clustering | e.g., KahaDB, network connectors | e.g., journal, replication, clustering/federation | Recovery, topology, existing backlog |
 
-**Không nên biến bảng này thành phát biểu “Artemis không hỗ trợ tính năng X” chỉ vì cấu hình Classic không chạy nguyên xi.** Ví dụ, Artemis có hỗ trợ virtual-topic translation và advisories cho OpenWire nhưng cách triển khai, phạm vi cấu hình và kết quả quản trị có khác biệt.
+**Do not turn this table into "Artemis doesn't support feature X" merely because Classic config does not work verbatim.** For example, Artemis supports virtual-topic translation and OpenWire advisories, though implementation, configuration scope, and management behavior differ.
 
-### 6.1. Ví dụ: virtual topic tương thích không tự xảy ra
+### 6.1. Example: Virtual Topic Compatibility Does Not Happen Automatically
 
-Trong Classic, một ứng dụng có thể:
+In Classic, an application might:
 
-- producer publish vào topic `VirtualTopic.Orders`;
-- consumer nhóm billing đọc queue `Consumer.Billing.VirtualTopic.Orders`;
-- consumer nhóm audit đọc queue `Consumer.Audit.VirtualTopic.Orders`.
+- publish from a producer to topic `VirtualTopic.Orders`;
+- consume in the billing group from queue `Consumer.Billing.VirtualTopic.Orders`;
+- consume in the audit group from queue `Consumer.Audit.VirtualTopic.Orders`.
 
-Mục đích là mỗi nhóm có backlog và số consumer riêng, nhưng cùng nhận các sự kiện đã publish.
+The goal is giving each group its own backlog and consumer count while receiving all published events.
 
-Artemis có tham số OpenWire `virtualTopicConsumerWildcards` để **dịch tên destination consumer kiểu Classic** thành FQQN:
+Artemis provides the OpenWire parameter `virtualTopicConsumerWildcards` to **translate Classic consumer destination names** into FQQNs:
 
 ```text
-Queue Classic nhìn thấy:
+Queue seen by Classic:
 Consumer.Billing.VirtualTopic.Orders
 
-Artemis ánh xạ thành:
+Artemis maps to:
 VirtualTopic.Orders::Consumer.Billing.VirtualTopic.Orders
 ```
 
-Ví dụ acceptor:
+Acceptor example:
 
 ```xml
 <acceptor name="openwire">
@@ -324,25 +324,25 @@ Ví dụ acceptor:
 </acceptor>
 ```
 
-Trong đó phần cấu hình giải mã `Consumer.*.>;2` xác định mẫu tên consumer và số thành phần đầu dùng để nhận dạng queue. Ký tự đặc biệt `>` và `;` được percent-encode trong URL. Đoạn này minh họa **mẫu mặc định thường gặp**; nếu tổ chức dùng convention khác, cần đổi mapping tương ứng.
+Here the decoded setting `Consumer.*.>;2` defines the consumer naming pattern and the number of leading segments identifying the queue. Special characters `>` and `;` are percent-encoded in the URL. This illustrates a **common default pattern**; if your organization uses another convention, adjust the mapping accordingly.
 
-Điểm cần xác minh khi chạy là:
+What to verify at runtime:
 
-1. Có đúng **multicast address** `VirtualTopic.Orders` và queue subscription tương ứng cho từng nhóm.
-2. Mỗi nhóm đọc đủ sự kiện trong khi các consumer nội bộ cùng nhóm cạnh tranh xử lý một queue.
-3. Trạng thái queue được duy trì khi consumer ngắt kết nối, phù hợp yêu cầu durability.
-4. Nếu có selector trên consumer virtual topic, cấu hình queue filter phù hợp; Artemis hỗ trợ tùy chọn mapping `selectorAware` nhưng phải kiểm tra cách filter được tạo và giữ lại.
+1. There is a proper **multicast address** `VirtualTopic.Orders` and corresponding subscription queues for each group.
+2. Each group receives all events while consumers within the same group compete on one queue.
+3. Queue state persists when consumers disconnect, matching durability requirements.
+4. If virtual topic consumers use selectors, configure queue filters properly; Artemis supports `selectorAware` mapping options, but verify how filters are created and retained.
 
-**Sai lầm dễ gặp:** mở được kết nối OpenWire rồi publish vào `VirtualTopic.Orders`, nhưng chỉ nhận ở một nhóm hoặc không nhận ở nhóm nào; nguyên nhân có thể là thiếu mapping/routing/queue subscription, không nhất thiết do protocol không tương thích.
+**Common mistake:** opening an OpenWire connection and publishing to `VirtualTopic.Orders`, yet receiving messages in only one group or none at all; the cause is often missing mapping/routing/subscription queues rather than protocol incompatibility.
 
-### 6.2. Ví dụ: advisory có hỗ trợ, nhưng không phải toàn bộ management tương đương
+### 6.2. Example: Advisories Are Supported, But Not Full Management Parity
 
-Client Classic có thể subscribe `ActiveMQ.Advisory.*` để biết kết nối, consumer hay destination thay đổi. Ở Artemis, phần xử lý OpenWire có các tùy chọn:
+Classic clients can subscribe to `ActiveMQ.Advisory.*` to observe connection, consumer, or destination changes. In Artemis, the OpenWire handler exposes options:
 
-- `supportAdvisory`: có tạo và cung cấp advisory cho client hay không; mặc định theo tài liệu là `true`.
-- `suppressInternalManagementObjects`: có giấu các đối tượng advisory nội bộ khỏi management registry hay không; mặc định `true`.
+- `supportAdvisory`: whether to create and publish advisories to clients; documented default is `true`.
+- `suppressInternalManagementObjects`: whether to hide internal advisory objects from the management registry; default `true`.
 
-Ví dụ:
+Example:
 
 ```xml
 <acceptor name="openwire">
@@ -350,25 +350,25 @@ Ví dụ:
 </acceptor>
 ```
 
-Đừng dựa vào advisory cũ để kết luận chắc chắn rằng **mọi JMX MBean, metric và plugin callback** sẽ có cùng tên hoặc cùng thời điểm phát sinh. Khi migration, liệt kê các consumer advisory hiện có và kiểm thử từng loại sự kiện cần dùng.
+Do not rely on legacy advisories to assume **every JMX MBean, metric, and plugin callback** will share the same names or firing timing. During migration, inventory existing advisory consumers and test each required event type.
 
-## 7. Những khác biệt ảnh hưởng trực tiếp đến độ tin cậy
+## 7. Differences That Directly Impact Reliability
 
-### 7.1. Acknowledgment và transaction
+### 7.1. Acknowledgment and Transactions
 
-Một số quy tắc JMS quan trọng:
+Several important JMS rules:
 
-- `AUTO_ACKNOWLEDGE`: xác nhận theo cơ chế tự động của session, phù hợp nhiều tác vụ đơn giản nhưng vẫn phải hiểu thời điểm xử lý nghiệp vụ hoàn tất.
-- `CLIENT_ACKNOWLEDGE`: gọi `message.acknowledge()` xác nhận các message đã nhận trong **session** theo semantics JMS, không nên hiểu là chỉ xác nhận riêng message đó.
-- `SESSION_TRANSACTED`: `commit()` xác nhận các operation của transaction; `rollback()` làm các message chưa commit có khả năng được giao lại.
+- `AUTO_ACKNOWLEDGE`: acknowledges automatically per session mechanics, suitable for many simple tasks while still requiring attention to when business processing finishes.
+- `CLIENT_ACKNOWLEDGE`: calling `message.acknowledge()` acknowledges messages received in the **session** per JMS semantics; do not assume it acknowledges only that single message.
+- `SESSION_TRANSACTED`: `commit()` confirms transaction operations; `rollback()` makes uncommitted messages eligible for redelivery.
 
-Với ví dụ **xử lý đơn hàng rồi cập nhật database**, việc commit JMS và commit database là **hai thao tác khác nhau** nếu chỉ dùng local transaction. Cả Classic lẫn Artemis không tự biến hai thao tác độc lập thành một giao dịch nguyên tử. Ứng dụng nên dùng idempotency theo `eventId` hoặc thiết kế outbox/inbox; nếu chọn XA thì phải kiểm thử cụ thể client, broker và transaction manager.
+In the **order processing + database update** example, committing JMS and committing the database are **two separate operations** when using only local transactions. Neither Classic nor Artemis automatically merges two independent operations into one atomic transaction. Applications should implement idempotency via `eventId` or an outbox/inbox design; if choosing XA, thoroughly test the exact client, broker, and transaction manager.
 
-### 7.2. Redelivery và DLQ: cùng thuật ngữ, khác điểm cấu hình
+### 7.2. Redelivery and DLQ: Same Terminology, Different Configuration Points
 
-Classic có những cách cấu hình redelivery ở client và chính sách dead-letter trên broker. Artemis thường cấu hình cơ chế phát lại và dead-letter qua `address-settings` trong `broker.xml`.
+Classic allows configuring redelivery on the client and dead-letter policies on the broker. Artemis typically configures redelivery and dead-letter behavior via `address-settings` in `broker.xml`.
 
-Ví dụ cấu hình **trên Artemis** cho `orders.in`:
+Example configuration **on Artemis** for `orders.in`:
 
 ```xml
 <address-settings>
@@ -383,100 +383,100 @@ Ví dụ cấu hình **trên Artemis** cho `orders.in`:
 </address-settings>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Lần xử lý thất bại có thể được giao lại sau khoảng trễ, tăng dần theo multiplier và giới hạn trần.
-- Sau ngưỡng số lần giao không thành công, broker chuyển message sang dead-letter address `DLQ`.
-- Với tùy chọn tự tạo dead-letter resources, Artemis tạo các queue DLQ tương ứng; tên thực tế phụ thuộc prefix/suffix và cấu hình broker, ví dụ `DLQ.orders.in`.
+- Failed deliveries can be redelivered after a delay, growing by a multiplier up to a maximum cap.
+- After exceeding the failed delivery threshold, the broker routes the message to dead-letter address `DLQ`.
+- With auto-creation of dead-letter resources enabled, Artemis creates corresponding DLQ queues; actual names depend on prefix/suffix and broker settings, e.g., `DLQ.orders.in`.
 
-**Đừng mặc định** một message lỗi sẽ xuất hiện ở queue `ActiveMQ.DLQ` như convention quen thuộc của Classic. Kiểm tra cụ thể tên queue trong Artemis và dùng FQQN khi client cần truy cập đúng queue nằm dưới dead-letter address.
+**Do not assume** failed messages appear in a queue named `ActiveMQ.DLQ` as in Classic's default convention. Check the exact queue name in Artemis and use an FQQN when clients need to read from a specific queue under the dead-letter address.
 
-Bài kiểm thử nên cố tình rollback một message có `eventId` xác định, ghi lại các trường `JMSRedelivered`, `JMSXDeliveryCount` (nếu được cung cấp), thời gian giữa các lần giao và nơi message cuối cùng được lưu. Dựa vào kết quả quan sát, điều chỉnh policy để đáp ứng SLO và tránh vòng lặp retry vô hạn.
+Tests should deliberately roll back a message with a known `eventId`, record `JMSRedelivered`, `JMSXDeliveryCount` (if provided), intervals between deliveries, and where the message finally lands. Adjust policies based on observed results to meet SLOs and prevent infinite retry loops.
 
-### 7.3. Không nên dựa duy nhất vào cờ `JMSRedelivered` để đảm bảo exactly-once
+### 7.3. Do Not Rely Solely on `JMSRedelivered` for Exactly-Once Processing
 
-Các hệ thống message broker thực tế thường phải xử lý **at-least-once delivery**: mất kết nối sau khi nghiệp vụ xử lý xong nhưng trước khi acknowledgment/commit được xác nhận có thể khiến message xuất hiện lần nữa. Ứng dụng nên lưu hoặc kiểm tra `eventId`/business key và thiết kế handler **idempotent**.
+Real-world message broker systems must handle **at-least-once delivery**: losing connectivity after business processing finishes but before acknowledgment/commit is confirmed can cause a message to reappear. Applications should persist or check `eventId`/business keys and design **idempotent** handlers.
 
-Cũng cần kiểm tra tính bền vững của bộ đếm delivery qua các tình huống broker crash. Artemis có tùy chọn `persist-delivery-count-before-delivery` liên quan đến độ chính xác của thông tin redelivery sau crash và chi phí ghi đĩa. Vì vậy, đừng lấy số lần phát lại đã nhìn thấy trong một thử nghiệm ngắn làm bảo đảm cho mọi kịch bản khôi phục.
+Also test delivery-counter durability across broker crashes. Artemis has a `persist-delivery-count-before-delivery` option balancing crash-recovery accuracy of redelivery metadata against disk write overhead. Therefore, do not treat retry counts observed in a short happy-path test as guaranteed across all crash-recovery scenarios.
 
-### 7.4. Cấu hình kết nối và HA không phải “giữ nguyên là đủ”
+### 7.4. Connection and HA Settings Are Not "Keep As-Is and Forget"
 
-Ví dụ client Classic có thể dùng:
+A Classic client might use:
 
 ```text
 failover:(tcp://broker-a:61616,tcp://broker-b:61616)?randomize=false
 ```
 
-Khi hai endpoint là OpenWire acceptor của Artemis, chuỗi URI này **có thể kết nối** nhưng điều đó chưa xác nhận tương đương về topology discovery, nhận diện active node, reconnect, xử lý transaction đang dở hoặc chống duplicate. Kiểm thử bằng cách tắt broker giữa lúc producer gửi và consumer commit; đồng thời quan sát hệ thống giám sát và trạng thái message sau khôi phục.
+When both endpoints are Artemis OpenWire acceptors, this URI **may connect**, but that does not establish equivalence in topology discovery, active-node detection, reconnect timing, in-flight transaction handling, or duplicate prevention. Test by killing a broker while producers send and consumers commit, while observing monitoring and post-recovery message state.
 
-## 8. Các giới hạn cần nhận diện khi chuyển từ Classic sang Artemis
+## 8. Limitations to Recognize When Moving from Classic to Artemis
 
-Một số thứ **không được chuyển chỉ bằng cách đổi URL broker**:
+Several things **are not migrated simply by changing the broker URL**:
 
-1. **Dữ liệu đang nằm trong broker cũ:** KahaDB/LevelDB hoặc kho lưu trữ đặc thù của Classic không tự biến thành journal của Artemis. Cần chiến lược drain/bridge/export-import được xác minh riêng.
-2. **File cấu hình:** `activemq.xml` và `broker.xml` dùng mô hình khác nhau. `destinationPolicy`, `networkConnector`, plugin, security rule và wildcard không thể sao chép nguyên vẹn.
-3. **Topology phân tán:** Classic network-of-brokers khác cơ chế cluster/federation/replication trong Artemis. Cùng số node chưa bảo đảm cùng hành vi failover hoặc thứ tự thông điệp.
-4. **Bảo mật:** Thử cả xác thực, quyền send/consume/create queue, quyền đọc DLQ, TLS và truststore. Một client kết nối được không đồng nghĩa có quyền truy cập đúng mọi destination.
-5. **Quan sát vận hành:** Tên metric, MBean, console, paging, slow-consumer policy và alert cần được đối chiếu với công cụ đang dùng.
+1. **Existing data in the old broker:** Classic's KahaDB/LevelDB or custom persistence stores do not automatically become an Artemis journal. You need a separately verified drain/bridge/export-import strategy.
+2. **Configuration files:** `activemq.xml` and `broker.xml` use different models. `destinationPolicy`, `networkConnector`, plugins, security rules, and wildcards cannot be copied verbatim.
+3. **Distributed topologies:** Classic's network-of-brokers differs from Artemis clustering/federation/replication. Matching node counts do not guarantee identical failover behavior or message ordering.
+4. **Security:** Test authentication, send/consume/create queue permissions, DLQ read access, TLS, and truststores. A client being able to connect does not mean it has proper access to every destination.
+5. **Operational observability:** Metric names, MBeans, console views, paging, slow-consumer policies, and alerts must be mapped against your existing tooling.
 
-## 9. Quy trình kiểm chứng tương đương tính năng
+## 9. Process for Verifying Feature Equivalence
 
-Nên lập **test contract** theo từng luồng nghiệp vụ thay vì chỉ chạy smoke test chung:
+Build **contract tests** per business flow rather than running only a generic smoke test:
 
-| Nhóm kiểm thử | Cách thử | Tiêu chí đạt gợi ý |
+| Test Group | How to Test | Suggested Pass Criteria |
 |---|---|---|
-| Kết nối OpenWire | Dùng cùng JAR client, đổi URI giữa hai broker | Handshake, auth và gửi/nhận thành công |
-| Queue cạnh tranh | Gửi 100 message, chạy hai consumer | Mỗi `eventId` được xử lý theo quy tắc mục tiêu, không nhân đôi ngoài kỳ vọng |
-| Topic thường | Hai subscriber hoạt động rồi publish | Mỗi subscriber nhận sự kiện phù hợp |
-| Durable topic | Subscriber offline, publish, reconnect cùng `clientID` và subscription name | Nhận đủ message thuộc thời gian offline |
-| Selector | Gửi bản tin với property `region=HN/HCM` | Mỗi subscription nhận đúng message khớp selector |
-| Virtual topic | Một publisher, hai nhóm consumer, ngắt một nhóm | Nhóm còn lại tiếp tục; nhóm ngắt nhận backlog khi quay lại nếu được cấu hình bền vững |
-| Transaction / ack | Consume rồi rollback, sau đó commit | Message được phát lại và cuối cùng rời queue sau commit |
-| DLQ | Luôn rollback cùng một message | Sau ngưỡng cấu hình, message xuất hiện ở DLQ đúng tên |
-| Kết nối lại | Dừng/restart broker trong lúc tải đang chạy | Client khôi phục theo thiết kế; không thất lạc dữ liệu đã commit |
-| Độ bền | Gửi persistent message, restart trước khi consume | Message còn và được giao lại |
-| Vận hành | Kiểm tra số queue, backlog, alert, quyền truy cập | Dashboard và cảnh báo có thể quan sát đúng |
+| OpenWire connectivity | Use the same client JAR, swap URIs between the two brokers | Handshake, auth, and send/receive succeed |
+| Competing queue | Send 100 messages, run two consumers | Each `eventId` is processed per target rules with no unexpected duplication |
+| Standard topic | Two active subscribers, then publish | Each subscriber receives matching events |
+| Durable topic | Subscriber offline, publish, reconnect with same `clientID` and subscription name | Receives all messages published while offline |
+| Selectors | Send messages with property `region=HN/HCM` | Each subscription receives only matching messages |
+| Virtual topic | One publisher, two consumer groups, disconnect one group | Remaining group continues; disconnected group receives backlog upon return if configured durably |
+| Transaction / ack | Consume then roll back, then commit | Message is redelivered and finally leaves the queue after commit |
+| DLQ | Always roll back the same message | After configured threshold, message appears in the expected DLQ |
+| Reconnect | Stop/restart broker under active load | Client recovers as designed; no committed data is lost |
+| Durability | Send persistent messages, restart before consuming | Messages survive and are delivered |
+| Operations | Check queue counts, backlog, alerts, access permissions | Dashboards and alerts observe accurate state |
 
-**Cách đo nên sử dụng:** tỷ lệ message xử lý thành công, trùng lặp theo `eventId`, message bị mất, độ trễ p95/p99, thời gian recovery, lượng message trong DLQ, số kết nối bị từ chối và tốc độ tăng backlog. Chốt tiêu chí chấp nhận theo yêu cầu nghiệp vụ trước khi chạy thử.
+**Metrics to measure:** successful processing rate, duplicate rate by `eventId`, lost messages, p95/p99 latency, recovery time, DLQ volume, rejected connections, and backlog growth rate. Lock acceptance criteria to business requirements before running trials.
 
-### Kịch bản migration an toàn cho một queue thanh toán
+### Safe Migration Scenario for a Payment Queue
 
-1. Ghi nhận tên queue, producer/consumer, message schema, thuộc tính JMS, throughput và chính sách retry trên Classic.
-2. Chuẩn bị Artemis với address `orders.in` anycast, OpenWire acceptor, tài khoản/permission và DLQ.
-3. Dùng cùng client chạy smoke test Java; tiếp tục kiểm thử rollback, restart, duplicate và tải có kiểm soát.
-4. Quyết định cách xử lý backlog trong Classic: drain hết trước cutover hoặc dùng công cụ/quy trình di chuyển tin riêng đã được thử nghiệm.
-5. Chuyển traffic có kiểm soát, theo dõi `eventId`, backlog, DLQ và consumer lag; giữ kịch bản khôi phục khi kết quả sai lệch.
-6. Sau khi đúng hành vi nghiệp vụ, mới tối ưu performance và đánh giá có cần chuyển ứng dụng sang client Artemis Core.
+1. Document queue names, producers/consumers, message schemas, JMS properties, throughput, and retry policies on Classic.
+2. Provision Artemis with anycast address `orders.in`, an OpenWire acceptor, accounts/permissions, and DLQ.
+3. Run the Java smoke test using the same client; follow with rollback, restart, duplicate, and controlled load tests.
+4. Decide how to handle Classic's backlog: drain before cutover or use a separately tested message migration tool/process.
+5. Shift traffic under control, monitoring `eventId`, backlog, DLQ, and consumer lag; keep a rollback plan ready if results diverge.
+6. Only after business behavior is verified should you optimize performance and evaluate moving applications to the Artemis Core client.
 
-## 10. Các ngộ nhận thường gặp
+## 10. Common Misconceptions
 
-**“Cả hai đều hỗ trợ JMS nên dùng chung protocol.”** Không đúng. JMS quy định API; Classic client thường dùng OpenWire, Artemis JMS client thường dùng Core.
+**"Both support JMS so they share the same protocol."** False. JMS defines the API; Classic clients typically speak OpenWire, while Artemis JMS clients typically speak Core.
 
-**“Client Classic kết nối được Artemis nên chắc chắn feature parity.”** Không đủ. Cần kiểm thử route, subscriber, policy, extension và failure scenario.
+**"Classic clients connect to Artemis, so feature parity is guaranteed."** Insufficient. You must test routing, subscribers, policies, extensions, and failure scenarios.
 
-**“Artemis không hỗ trợ virtual topic và advisory.”** Khẳng định tuyệt đối như vậy sai. Artemis có hỗ trợ translation virtual topic và các tùy chọn advisory trong lớp OpenWire, nhưng cần cấu hình/kiểm thử theo use case.
+**"Artemis doesn't support virtual topics or advisories."** Making an absolute claim like that is wrong. Artemis supports virtual topic translation and advisory options in its OpenWire layer, though configuration and testing per use case are required.
 
-**“Cùng tên `orders` thì queue và topic sẽ cư xử giống hệt.”** Không chắc. Artemis phân biệt anycast/multicast và có thể có nhiều queue trên cùng address; phải kiểm tra routing và subscription.
+**"Using the same name `orders` means queues and topics behave identically."** Uncertain. Artemis distinguishes anycast/multicast and can host multiple queues on one address; routing and subscriptions must be verified.
 
-**“Chỉ đổi URI là đã di chuyển dữ liệu tồn kho.”** Không đúng. Giao thức kết nối không chuyển các message còn nằm trong persistence store của broker cũ.
+**"Changing the URI migrates existing stored messages."** False. A connection protocol does not move messages sitting in the old broker's persistence store.
 
-## 11. Câu hỏi tự luyện
+## 11. Self-Practice Questions
 
-1. Một ứng dụng dùng `org.apache.activemq.ActiveMQConnectionFactory` và `javax.jms.Session` kết nối thành công Artemis. Bạn đã chứng minh được tính tương thích ở những lớp nào? Còn những lớp nào cần kiểm tra?
-2. Vì sao hai consumer của một JMS queue thường chia sẻ công việc, còn hai subscriber độc lập trên topic lại cùng nhận message? Diễn giải bằng address và queue của Artemis.
-3. `Consumer.TeamA.VirtualTopic.Invoice` không nhận sự kiện sau migration. Hãy liệt kê ít nhất ba giả thuyết liên quan đến `virtualTopicConsumerWildcards`, routing type, queue và security.
-4. Một message có `eventId=evt-77` cập nhật database thành công nhưng transaction JMS rollback vì mất kết nối. Handler lần sau cần xử lý thế nào?
-5. Hãy thiết kế kiểm thử chứng minh queue thanh toán vẫn giữ đúng dữ liệu sau broker restart và vẫn đưa poison message vào DLQ.
+1. An app using `org.apache.activemq.ActiveMQConnectionFactory` and `javax.jms.Session` connects to Artemis successfully. Which compatibility layers have you proven, and which remain to be verified?
+2. Why do two consumers on a JMS queue typically share work while two independent subscribers on a topic both receive each message? Explain using Artemis addresses and queues.
+3. `Consumer.TeamA.VirtualTopic.Invoice` stops receiving events after migration. List at least three hypotheses involving `virtualTopicConsumerWildcards`, routing types, queues, and security.
+4. A message with `eventId=evt-77` updates the database successfully, but the JMS transaction rolls back due to a connection drop. How should the handler behave on the next delivery?
+5. Design a test proving a payment queue retains data across a broker restart and routes poison messages to the DLQ.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official Reference Documentation
 
-- [ActiveMQ Classic – OpenWire](https://activemq.apache.org/components/classic/documentation/openwire): bản chất giao thức gốc của Classic.
-- [ActiveMQ Classic – Configuring Transports](https://activemq.apache.org/components/classic/documentation/configuring-transports): TCP/OpenWire và URI của client.
-- [Artemis – Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): tích hợp OpenWire client, Core và acceptor.
-- [Artemis – OpenWire](https://artemis.apache.org/components/artemis/documentation/latest/openwire.html): advisory, virtual topic translation và cấu hình OpenWire.
-- [Artemis – Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): anycast, multicast, queue, subscription và FQQN.
-- [Artemis – Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery, DLQ và delivery count.
-- [Artemis – Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): phân biệt client JMS/Jakarta và connection factory.
-- [ActiveMQ – Artemis Roadmap to ActiveMQ Next](https://activemq.apache.org/components/classic/documentation/activemq-artemis-roadmap): danh sách khả năng tương ứng ở mức định hướng; luôn kiểm chứng theo phiên bản sử dụng.
+- [ActiveMQ Classic – OpenWire](https://activemq.apache.org/components/classic/documentation/openwire): nature of Classic's native protocol.
+- [ActiveMQ Classic – Configuring Transports](https://activemq.apache.org/components/classic/documentation/configuring-transports): TCP/OpenWire and client URIs.
+- [Artemis – Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): OpenWire client integration, Core, and acceptors.
+- [Artemis – OpenWire](https://artemis.apache.org/components/artemis/documentation/latest/openwire.html): advisories, virtual topic translation, and OpenWire settings.
+- [Artemis – Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): anycast, multicast, queues, subscriptions, and FQQN.
+- [Artemis – Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery, DLQ, and delivery counts.
+- [Artemis – Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): distinguishing JMS/Jakarta clients and connection factories.
+- [ActiveMQ – Artemis Roadmap to ActiveMQ Next](https://activemq.apache.org/components/classic/documentation/activemq-artemis-roadmap): directional list of corresponding capabilities; always verify against your running version.
 
-**Kết quả cần nhớ:** OpenWire cho phép **client Classic giao tiếp với broker Artemis**. Tương đương tính năng là một kết luận **phải chứng minh bằng cấu hình và kiểm thử nghiệp vụ**, đặc biệt với routing, virtual topic, redelivery, DLQ, HA và vận hành.
+**Key takeaway:** OpenWire enables **Classic clients to communicate with an Artemis broker**. Feature equivalence is a conclusion that **must be proven through configuration and business-level testing**, especially for routing, virtual topics, redelivery, DLQ, HA, and operations.

@@ -1,55 +1,55 @@
-# Ví dụ thành công, lỗi, phân trang và yêu cầu có điều kiện
+# Examples of Success, Errors, Pagination, and Conditional Requests
 
-## 1. Ví dụ OpenAPI là một phần của hợp đồng, không phải dữ liệu trang trí
+## 1. OpenAPI Examples Are Part of the Contract, Not Decorative Data
 
-Một nhóm phát triển công bố **GET /orders**, **POST /orders** và **PATCH /orders/{id}**. OpenAPI chỉ ghi rằng endpoint có thể trả JSON và status **200/201/400/412**. Backend hiểu các status, nhưng frontend vẫn phải đoán: danh sách rỗng có trả **[]** hay **items: []**? Lỗi có mã nghiệp vụ không? PATCH cần **If-Match** nào? Response tạo đơn chứa **Location** hay chỉ ID?
+A development team publishes **GET /orders**, **POST /orders**, and **PATCH /orders/{id}**. OpenAPI only states that endpoints may return JSON and statuses **200/201/400/412**. Backend understands the statuses, yet frontend still has to guess: does an empty list return **[]** or **items: []**? Do errors include a business code? Which **If-Match** does PATCH expect? Does the order-creation response contain **Location** or only an ID?
 
-**Ví dụ trong OpenAPI** thu hẹp khoảng trống đó bằng các cặp request/response cụ thể, đúng schema, có mã HTTP, header và nội dung phù hợp. Một bộ ví dụ tốt phải mô tả cả **đường thành công, danh sách không có kết quả, lỗi client và điều kiện cập nhật/tái xác nhận**. Tuy nhiên, một ví dụ **không tự động trở thành quy tắc validation**: ràng buộc thực vẫn nằm trong schema, parameter, response và logic của API.
+**Examples in OpenAPI** close that gap with concrete request/response pairs that match schemas and carry the right HTTP codes, headers, and payloads. A good set of examples covers **the success path, empty lists, client errors, and conditional updates/revalidation**. However, an example **does not automatically become a validation rule**: real constraints still live in schemas, parameters, responses, and API logic.
 
-Trong module **INTEGRATION_API_REST**, bài học tập trung cách tác giả hợp đồng REST API dùng OpenAPI để thống nhất **resource/URI, phương thức, status, phân trang, cache, idempotency, xác thực, lỗi và kiểm thử Java/Spring**. Thay vì trình bày mọi cú pháp OpenAPI, chúng ta sẽ dựng một hợp đồng mẫu cho Orders API và kiểm tra nó ở nhiều góc.
+In the **INTEGRATION_API_REST** module, this lesson focuses on how REST API contract authors use OpenAPI to align **resources/URIs, methods, statuses, pagination, caching, idempotency, authentication, errors, and Java/Spring testing**. Instead of listing every OpenAPI syntax detail, we build a sample contract for an Orders API and verify it from multiple angles.
 
-### Mục tiêu
+### Objectives
 
-Sau bài này bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt vị trí của **schema.example**, **Media Type Object example/examples** và **components.examples**.
-2. Viết ví dụ đúng **200, 201, 204**, lỗi **application/problem+json**, danh sách rỗng và danh sách có trang tiếp.
-3. Mô tả **ETag, If-None-Match/304, If-Match/412, 428** trong hợp đồng và hiểu giới hạn của các ví dụ.
-4. Thiết kế ví dụ không làm lộ dữ liệu thật và không mâu thuẫn giữa response, security, pagination và quyền truy cập.
-5. Thực hiện và kiểm thử hợp đồng bằng Spring MVC, MockMvc và kiểm tra OpenAPI.
+1. Distinguish the placement of **schema.example**, **Media Type Object example/examples**, and **components.examples**.
+2. Write accurate examples for **200, 201, 204**, **application/problem+json** errors, empty lists, and paginated lists with a next page.
+3. Describe **ETag, If-None-Match/304, If-Match/412, 428** in contracts and understand example limitations.
+4. Design examples that never leak real data and avoid contradictions across responses, security, pagination, and access control.
+5. Implement and test the contract using Spring MVC, MockMvc, and OpenAPI checks.
 
-## 2. Đặt ví dụ đúng vị trí OpenAPI
+## 2. Placing Examples in the Right OpenAPI Location
 
-| Vị trí trong OAS 3.0.3 | Ý nghĩa |
+| Location in OAS 3.0.3 | Meaning |
 |---|---|
-| **Schema Object: example** | Mẫu chung của property hoặc kiểu dữ liệu; không đại diện cho cả response |
-| **requestBody/response content: example** | Một mẫu body theo media type cụ thể |
-| **content: examples** | Nhiều mẫu có tên **empty, withNext, stale**; mỗi mục có **value** hoặc **$ref** tới Example Object |
-| **components.examples** | Tái sử dụng mẫu giữa nhiều operation |
-| **parameter/header: example/examples** | Minh họa limit, cursor, ETag hoặc Location, nhất quán với schema tương ứng |
+| **Schema Object: example** | Generic sample of a property or data type; does not represent a whole response |
+| **requestBody/response content: example** | Single sample body for a specific media type |
+| **content: examples** | Multiple named samples such as **empty, withNext, stale**; each entry has **value** or **$ref** to an Example Object |
+| **components.examples** | Reuse samples across multiple operations |
+| **parameter/header: example/examples** | Illustrates limit, cursor, ETag, or Location, consistent with its schema |
 
-Tại cùng một **Media Type Object**, **example** và **examples** loại trừ nhau. Ví dụ response **404** nên đặt dưới **responses."404".content.application/problem+json.examples**, không đặt trong schema Order của response 200. Một Example Object có thể dùng **summary, description, value**, hoặc **externalValue** để tham chiếu dữ liệu ngoài; không dùng value và externalValue cùng nhau.
+Within the same **Media Type Object**, **example** and **examples** are mutually exclusive. A **404** error response example belongs under **responses."404".content.application/problem+json.examples**, not inside the 200 response's `Order` schema. An Example Object can use **summary, description, value**, or **externalValue** to reference external data; never use `value` and `externalValue` together.
 
-Khi dùng **$ref**, phân biệt **#/components/schemas/Order** (quy tắc kiểu dữ liệu) với **#/components/examples/EmptyPage** (một body mẫu). Ví dụ phải thỏa ràng buộc kiểu, required, enum, nullable; một ví dụ hợp lệ không tự đặt ra ràng buộc mới. OpenAPI đầy đủ ở phần 5 minh họa cách dùng cả **example**, **examples** và **components.examples**.
+When using **$ref**, distinguish **#/components/schemas/Order** (data type rules) from **#/components/examples/EmptyPage** (a sample body). Examples must satisfy type, required, enum, and nullable constraints; a valid example does not introduce new constraints by itself. The full OpenAPI spec in section 5 illustrates using **example**, **examples**, and **components.examples** together.
 
-## 3. Bối cảnh Orders API và những giả định hợp đồng
+## 3. Orders API Context and Contract Assumptions
 
-| Endpoint | Chức năng | Ví dụ chính |
+| Endpoint | Purpose | Primary Examples |
 |---|---|---|
-| **GET /orders?status=...&limit=...&cursor=...** | Liệt kê các đơn thuộc phạm vi caller | **200** với items và page; có thể rỗng |
-| **POST /orders** | Tạo đơn | **201**, Location, ETag và body |
-| **GET /orders/{id}** | Đọc một đơn | **200** với ETag hoặc **304** với If-None-Match |
-| **PATCH /orders/{id}** | Đổi trạng thái | **200** khi If-Match đúng; **412** khi stale; **428** nếu thiếu |
+| **GET /orders?status=...&limit=...&cursor=...** | List orders within caller's scope | **200** with `items` and `page`; may be empty |
+| **POST /orders** | Create an order | **201**, `Location`, `ETag`, and body |
+| **GET /orders/{id}** | Read one order | **200** with `ETag` or **304** with `If-None-Match` |
+| **PATCH /orders/{id}** | Change status | **200** when `If-Match` matches; **412** when stale; **428** if missing |
 
-API dùng **Bearer authentication**; dữ liệu đơn, metadata phân trang và validator chỉ hiển thị theo **quyền đã xác thực**. Order có **id, status, totalAmount, version**; số tiền dùng số nguyên VND trong ví dụ. Filter status nhận **DRAFT/CONFIRMED/CANCELLED**, limit trong **1–100**, cursor là token opaque; kết quả lọc rỗng vẫn có **items: []**. PATCH chỉ chấp nhận thay trường **status** của một hợp đồng Merge Patch giới hạn. Mọi ID, giá trị, host và token dưới đây đều là **dữ liệu giả**.
+The API uses **Bearer authentication**; order data, pagination metadata, and validators are visible only according to **authenticated permissions**. `Order` has **id, status, totalAmount, version**; amounts use integer VND in the examples. Status filter accepts **DRAFT/CONFIRMED/CANCELLED**, `limit` is **1–100**, `cursor` is an opaque token; empty filtered results still return **items: []**. PATCH only permits changing **status** under a constrained Merge Patch contract. All IDs, values, hosts, and tokens below are **synthetic data**.
 
-**201 Created** phù hợp khi tạo resource thành công; **204 No Content** dành cho thao tác thành công không gửi body; **202 Accepted** dành cho yêu cầu được nhận nhưng xử lý chưa hoàn tất. Không chọn status chỉ vì body dài hay ngắn.
+**201 Created** fits successful resource creation; **204 No Content** fits successful operations returning no body; **202 Accepted** fits accepted requests whose processing is not yet complete. Never pick a status code merely because a body is long or short.
 
-## 4. Viết ví dụ danh sách có dữ liệu, rỗng và trang kế tiếp
+## 4. Writing Examples for Non-Empty, Empty, and Next-Page Lists
 
-### 4.1. Cùng một schema cho cả hai trạng thái
+### 4.1. Same Schema for Both States
 
-Response danh sách có trang tiếp:
+Paginated list response with a next page:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -69,7 +69,7 @@ Cache-Control: private, no-cache
 }
 ~~~
 
-Khi filter hợp lệ nhưng không có kết quả:
+When a valid filter yields no matches:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -86,24 +86,24 @@ Cache-Control: private, no-cache
 }
 ~~~
 
-**Không đổi kiểu dữ liệu thành null**, không trả **404** chỉ vì số phần tử bằng 0, và không tự trả **204** nếu client cần schema và metadata thống nhất. **nextCursor** là token opaque; client không tự suy nội dung/ID và không ghép bằng cách đoán.
+**Do not change the data type to `null`**, do not return **404** merely because zero elements matched, and do not switch to **204** if clients expect a consistent schema and metadata. **nextCursor** is an opaque token; clients must not infer its contents/ID or construct it by guessing.
 
-### 4.2. Phân biệt kết quả rỗng và tham số sai
+### 4.2. Distinguishing Empty Results from Invalid Parameters
 
-| Request | Hành vi ví dụ |
+| Request | Example Behavior |
 |---|---|
-| status=CONFIRMED, không có đơn | **200** với items: [] |
-| status=UNRECOGNIZED | **400**, mã **INVALID_STATUS_FILTER** |
-| limit=0 hoặc limit=1000 | **400**, mã **INVALID_LIMIT** |
-| cursor bị sửa sai hoặc không hợp lệ | **400**, mã **INVALID_CURSOR** |
-| Không được xác thực | **401**; không trả một danh sách trống giả |
-| Không có quyền trên một resource cụ thể | **403** hoặc **404** che giấu theo chính sách |
+| `status=CONFIRMED`, no matching orders | **200** with `items: []` |
+| `status=UNRECOGNIZED` | **400**, code **INVALID_STATUS_FILTER** |
+| `limit=0` or `limit=1000` | **400**, code **INVALID_LIMIT** |
+| Tampered or invalid `cursor` | **400**, code **INVALID_CURSOR** |
+| Unauthenticated | **401**; never return a fake empty list |
+| Unauthorized for a specific resource | **403** or hiding **404** per policy |
 
-Cursor phải được xác thực và gắn với những yếu tố có ý nghĩa như **filter, sort, snapshot/expiry, phạm vi tenant**, nếu không có thể trả kết quả sai hoặc rò dữ liệu. Sắp xếp ổn định, chẳng hạn **createdAt DESC, id DESC**, giúp hạn chế duplicate/missing items khi phân trang. Nếu contract có eventual consistency, cần mô tả giới hạn của một chuỗi trang qua dữ liệu thay đổi.
+Cursors must be authenticated and bound to meaningful factors such as **filter, sort, snapshot/expiry, and tenant scope**, otherwise they can return wrong results or leak data. Stable ordering, such as **createdAt DESC, id DESC**, helps avoid duplicate or missing items during pagination. If the contract involves eventual consistency, document the limits of paging across mutating data.
 
-## 5. Hợp đồng OpenAPI 3.0.3 mẫu
+## 5. Sample OpenAPI 3.0.3 Contract
 
-Tài liệu rút gọn sau giữ **đủ bốn luồng**: danh sách 200 có/rỗng, tạo 201, GET có điều kiện 304 và PATCH có điều kiện 412/428. Các ví dụ xuất hiện đúng status/media type; phần còn lại có thể mở rộng bằng response 401/403/409/429 theo chính sách API.
+The abbreviated document below covers **all four flows**: 200 list populated/empty, 201 create, 304 conditional GET, and 412/428 conditional PATCH. Examples appear under the matching statuses and media types; production specs can extend this with 401/403/409/429 responses per API policy.
 
 ~~~yaml
 openapi: 3.0.3
@@ -116,7 +116,7 @@ security:
 paths:
   /orders:
     get:
-      summary: Liệt kê đơn trong phạm vi quyền
+      summary: List orders within permitted scope
       parameters:
         - in: query
           name: status
@@ -136,7 +136,7 @@ paths:
           schema: {type: string}
       responses:
         "200":
-          description: Trang dữ liệu, có thể rỗng
+          description: Page of data, possibly empty
           content:
             application/json:
               schema:
@@ -150,7 +150,7 @@ paths:
                 empty:
                   $ref: "#/components/examples/EmptyPage"
         "400":
-          description: Query parameter không hợp lệ
+          description: Invalid query parameter
           content:
             application/problem+json:
               schema:
@@ -164,7 +164,7 @@ paths:
                     code: INVALID_LIMIT
 
     post:
-      summary: Tạo đơn hàng
+      summary: Create an order
       requestBody:
         required: true
         content:
@@ -177,7 +177,7 @@ paths:
             example: {totalAmount: 250000}
       responses:
         "201":
-          description: Đã tạo đơn hàng
+          description: Order created
           headers:
             Location:
               schema: {type: string, format: uri-reference}
@@ -195,7 +195,7 @@ paths:
                 totalAmount: 250000
                 version: 1
         "409":
-          description: Xung đột nghiệp vụ
+          description: Business conflict
 
   /orders/{id}:
     parameters:
@@ -205,7 +205,7 @@ paths:
         schema: {type: string}
         example: ord-101
     get:
-      summary: Đọc đơn và hỗ trợ tái xác nhận
+      summary: Read an order with conditional revalidation
       parameters:
         - in: header
           name: If-None-Match
@@ -213,7 +213,7 @@ paths:
           example: '"ord-101-v1"'
       responses:
         "200":
-          description: Representation hiện tại
+          description: Current representation
           headers:
             ETag:
               schema: {type: string}
@@ -228,19 +228,19 @@ paths:
                 totalAmount: 250000
                 version: 1
         "304":
-          description: Validator khớp; không có response body
+          description: Validator matched; no response body
           headers:
             ETag:
               schema: {type: string}
               example: '"ord-101-v1"'
         "404":
-          description: Đơn không tồn tại/không được công bố
+          description: Order absent/not disclosed
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
     patch:
-      summary: Đổi trạng thái có điều kiện
+      summary: Conditionally update status
       parameters:
         - in: header
           name: If-Match
@@ -262,7 +262,7 @@ paths:
             example: {status: CONFIRMED}
       responses:
         "200":
-          description: Đã cập nhật
+          description: Updated
           headers:
             ETag:
               schema: {type: string}
@@ -277,9 +277,9 @@ paths:
                 totalAmount: 250000
                 version: 2
         "409":
-          description: Trạng thái nghiệp vụ xung đột
+          description: Conflicting business state
         "412":
-          description: If-Match sai phiên bản
+          description: If-Match version mismatch
           content:
             application/problem+json:
               schema:
@@ -288,7 +288,7 @@ paths:
                 stale:
                   $ref: "#/components/examples/StaleOrder"
         "428":
-          description: Thiếu If-Match bắt buộc
+          description: Missing required If-Match
           content:
             application/problem+json:
               schema:
@@ -332,27 +332,27 @@ components:
         correlationId: {type: string}
   examples:
     EmptyPage:
-      summary: Filter hợp lệ trả 0 đơn hàng
+      summary: Valid filter returning 0 orders
       value:
         items: []
         page: {limit: 20, nextCursor: null, hasNext: false}
     StaleOrder:
-      summary: Cập nhật dựa trên ETag cũ
+      summary: Update based on stale ETag
       value:
         type: https://api.example.test/problems/stale-order
         title: Precondition Failed
         status: 412
         code: STALE_ORDER
-        detail: Đơn đã thay đổi, hãy GET lại trước khi sửa.
+        detail: Order has changed, GET again before updating.
 ~~~
 
-**Đọc ví dụ theo 4 trục:** **schema** giới hạn giá trị, **parameters** mô tả query và conditional headers, **responses** ràng buộc status/header/body, còn **security** công bố yêu cầu xác thực. Trong production cần mô tả đầy đủ 401/403/404/422/429, chính sách cache, Idempotency-Key và cách ánh xạ lỗi theo sản phẩm. Tài liệu hợp lệ về cú pháp chưa chứng minh runtime tuân thủ contract.
+**Reading the example along 4 axes:** **schemas** constrain values, **parameters** describe query and conditional headers, **responses** bind statuses/headers/bodies, and **security** declares authentication requirements. Production specs also need full 401/403/404/422/429 coverage, cache policies, `Idempotency-Key`, and product-level error mappings. A syntactically valid document does not prove runtime obeys the contract.
 
-## 6. Đặt ví dụ lỗi đúng mã và đúng media type
+## 6. Placing Error Examples Under the Right Status and Media Type
 
-**RFC 9457 Problem Details** chuẩn hóa các trường **type, title, status, detail, instance**. API có thể bổ sung **code, correlationId, violations** như extension members. Mẫu lỗi cần nhất quán với status thực tế, không đưa exception message hoặc stack trace vào response công khai.
+**RFC 9457 Problem Details** standardizes **type, title, status, detail, instance**. APIs can add **code, correlationId, violations** as extension members. Error samples must agree with actual HTTP status codes and never leak exception messages or stack traces in public responses.
 
-Ví dụ client gửi **PATCH** dựa trên ETag cũ:
+Example of a client sending **PATCH** with a stale ETag:
 
 ~~~http
 PATCH /orders/ord-101 HTTP/1.1
@@ -373,33 +373,33 @@ X-Correlation-ID: 89035e18-e704-4e1c-8d84-4c3b8d409065
   "type":"https://api.example.test/problems/stale-order",
   "title":"Precondition Failed",
   "status":412,
-  "detail":"Đơn đã thay đổi. Hãy GET lại trước khi sửa.",
+  "detail":"Order has changed. GET again before updating.",
   "code":"STALE_ORDER",
   "correlationId":"89035e18-e704-4e1c-8d84-4c3b8d409065"
 }
 ~~~
 
-| Mã | Khi nào dùng trong ví dụ | Ví dụ code ứng dụng |
+| Status Code | When Used in Example | Sample App Code |
 |---|---|---|
-| **400 Bad Request** | status filter không đúng enum, limit sai, cursor hỏng | INVALID_FILTER, INVALID_LIMIT |
-| **401 Unauthorized** | Không có xác thực hợp lệ; phản hồi Bearer có WWW-Authenticate khi phù hợp | UNAUTHENTICATED |
-| **403 Forbidden** | Caller đã xác thực nhưng không có quyền; có thể dùng 404 để che giấu sự tồn tại | FORBIDDEN |
-| **404 Not Found** | Order resource không có/không được công bố; **không dùng cho collection rỗng** | ORDER_NOT_FOUND |
-| **409 Conflict** | Không thể chuyển trạng thái theo quy tắc nghiệp vụ | INVALID_STATE_TRANSITION |
-| **412 Precondition Failed** | If-Match có mặt nhưng không thỏa | STALE_ORDER |
-| **422 Unprocessable Content** | Content có cú pháp hợp lệ nhưng giá trị vi phạm quy tắc đã công bố | INVALID_ORDER_AMOUNT |
-| **428 Precondition Required** | Client bỏ qua If-Match bắt buộc của PATCH | IF_MATCH_REQUIRED |
-| **429 Too Many Requests** | Rate limit; có thể có Retry-After | RATE_LIMITED |
+| **400 Bad Request** | Status filter outside enum, invalid limit, malformed cursor | `INVALID_FILTER`, `INVALID_LIMIT` |
+| **401 Unauthorized** | No valid authentication; Bearer response includes `WWW-Authenticate` when appropriate | `UNAUTHENTICATED` |
+| **403 Forbidden** | Caller is authenticated but lacks permission; 404 may be used to hide existence | `FORBIDDEN` |
+| **404 Not Found** | Order resource absent/not disclosed; **never use for empty collection** | `ORDER_NOT_FOUND` |
+| **409 Conflict** | Cannot transition state per business rules | `INVALID_STATE_TRANSITION` |
+| **412 Precondition Failed** | `If-Match` supplied but not satisfied | `STALE_ORDER` |
+| **422 Unprocessable Content** | Syntactically valid content violating published rules | `INVALID_ORDER_AMOUNT` |
+| **428 Precondition Required** | Client omitted mandatory `If-Match` on PATCH | `IF_MATCH_REQUIRED` |
+| **429 Too Many Requests** | Rate limit; may include `Retry-After` | `RATE_LIMITED` |
 
-**400, 409, 412, 422 không đồng nghĩa.** Ví dụ mang field **status: 412** trong body nhưng HTTP thực tế là 409 là mâu thuẫn. Tương tự, **type URI** phải ổn định theo loại vấn đề, không lạm dụng một type cho mọi lỗi chỉ để có một mẫu JSON duy nhất.
+**400, 409, 412, and 422 are not interchangeable.** An example with **status: 412** inside the body while the HTTP response is 409 is a contradiction. Likewise, **type URIs** must be stable per problem kind rather than reusing one type for every error just to keep a single JSON sample.
 
-Đừng chỉ công bố **default: 500** và bỏ qua lỗi có thể dự báo. Khai báo các response 4xx quan trọng giúp SDK, client và contract test phân biệt xử lý đầu vào, phân quyền, xung đột và retry.
+Never publish only **default: 500** and skip predictable errors. Declaring key 4xx responses helps SDKs, clients, and contract tests separate input validation, authorization, conflicts, and retries.
 
-## 7. Yêu cầu có điều kiện: ví dụ status/header quan trọng hơn body
+## 7. Conditional Requests: Status and Header Examples Matter More Than Bodies
 
-### 7.1. GET, If-None-Match và 304
+### 7.1. GET, `If-None-Match`, and 304
 
-Một GET bình thường trả representation và validator:
+A normal GET returns the representation and validator:
 
 ~~~http
 GET /orders/ord-101 HTTP/1.1
@@ -412,7 +412,7 @@ Content-Type: application/json
 {"id":"ord-101","status":"DRAFT","totalAmount":250000,"version":1}
 ~~~
 
-Client có bản sao gửi **If-None-Match**. Nếu selected representation không thay đổi và điều kiện HTTP được đáp ứng, server trả:
+A client with a cached copy sends **If-None-Match**. If the selected representation is unchanged and HTTP conditions hold, the server returns:
 
 ~~~http
 GET /orders/ord-101 HTTP/1.1
@@ -423,19 +423,19 @@ ETag: "ord-101-v1"
 Cache-Control: private, no-cache
 ~~~
 
-**304 không mang representation body**. Trong OpenAPI, hãy khai báo nó ở **responses."304"** với các header cần thiết, **không có content.application/json** hoặc ví dụ body **{}**. Client phải có bản sao phù hợp mới tái sử dụng được dữ liệu. Nếu representation đổi, server cần trả **200 với body mới và validator mới**.
+**304 carries no representation body.** In OpenAPI, declare it under **responses."304"** with the required headers and **without `content.application/json` or a `{}` body example**. Clients must already hold a valid stored copy to reuse data. If the representation changed, the server returns **200 with the new body and new validator**.
 
-### 7.2. PATCH, If-Match và 412
+### 7.2. PATCH, `If-Match`, and 412
 
-**If-Match** dùng **strong comparison**. Khi hai client cùng đọc ETag v1 rồi cùng PATCH trạng thái khác nhau, server phải bảo vệ việc so điều kiện và ghi tài nguyên **một cách nguyên tử** nếu hợp đồng nhằm chống lost update. Một request có thể thành công với ETag v2, request còn lại nhận **412**.
+**If-Match** uses **strong comparison**. When two clients read ETag v1 and simultaneously PATCH different statuses, the server must guard condition checking and resource writes **atomically** if the contract aims to prevent lost updates. One request succeeds with ETag v2, while the other receives **412**.
 
-Đừng mô tả 412 như một **409 bất kỳ**. **409** dành cho xung đột nghiệp vụ, chẳng hạn muốn chuyển **CANCELLED → CONFIRMED** khi điều đó không được phép, ngay cả khi ETag hiện tại đúng. **428** diễn đạt việc endpoint đòi precondition nhưng client không gửi.
+Do not treat 412 like a generic **409**. **409** is for business conflicts—for example, transitioning **CANCELLED → CONFIRMED** when forbidden, even if the current ETag matches. **428** expresses that the endpoint requires a precondition header that the client omitted.
 
-**Weak ETag** không thỏa If-Match theo strong comparison; **If-Match: \*** có ngữ nghĩa riêng (representation hiện tại tồn tại), không tự bỏ qua authorization. Một parser chỉ so chuỗi thô với một ETag không hỗ trợ đúng toàn bộ cú pháp header; dùng cơ chế HTTP có kiểm chứng, không tự đơn giản hóa logic production.
+**Weak ETags** do not satisfy `If-Match` under strong comparison; **`If-Match: *`** has its own semantics (current representation exists) and never bypasses authorization. A naive parser comparing a raw string to one ETag fails to support full header syntax; use tested HTTP mechanisms rather than oversimplifying production logic.
 
-### 7.3. Ví dụ có điều kiện không thay thế quy tắc cập nhật tại DB
+### 7.3. Conditional Examples Do Not Replace Database Update Rules
 
-Nếu service chỉ:
+If a service merely executes:
 
 ~~~text
 READ current version
@@ -443,42 +443,42 @@ if client ETag == current ETag:
     UPDATE row without version condition
 ~~~
 
-thì hai transaction có thể cùng vượt kiểm tra và ghi đè nhau. Ở persistence cần **@Version, conditional UPDATE (compare-and-swap), locking hoặc cơ chế nguyên tử tương đương**. Contract test cần kiểm tra trạng thái cuối, không chỉ một response ví dụ trong OpenAPI.
+then two concurrent transactions can both pass the check and overwrite each other. At the persistence layer, use **`@Version`, conditional `UPDATE` (compare-and-swap), locking, or an equivalent atomic mechanism**. Contract tests must verify the final state, not just an OpenAPI example response.
 
-### 7.4. 204 và 304 không phải “JSON rỗng”
+### 7.4. 204 and 304 Are Not "Empty JSON"
 
-Một endpoint **DELETE /orders/{id}** nếu hoàn thành và không trả body có thể quy định **204 No Content**. Khi đó response trong OpenAPI:
+An endpoint **DELETE /orders/{id}** that finishes with no response body can specify **204 No Content**. In OpenAPI:
 
 ~~~yaml
 responses:
   "204":
-    description: Đã xóa thành công, không có response body
+    description: Deleted successfully, no response body
 ~~~
 
-**Không thêm content.application/json.example: {}** cho response 204. Với **304**, cũng không được có response content; khác biệt là 304 phục vụ điều kiện tái xác nhận của request. **200 với items: []** mới là cách trả biểu diễn một collection hợp lệ nhưng không có phần tử.
+**Do not add `content.application/json.example: {}`** to a 204 response. For **304**, likewise omit response content; the difference is that 304 serves conditional revalidation. **200 with `items: []`** is the proper way to represent a valid collection with zero elements.
 
-## 8. Bảo mật, cache và dữ liệu mẫu trong tài liệu
+## 8. Security, Caching, and Sample Data in Documentation
 
-OpenAPI cho biết API sử dụng **HTTP Bearer** nhưng khai báo security scheme **không tự bảo vệ server**; middleware/service vẫn phải xác thực token và kiểm tra quyền trên **mỗi resource/tenant**.
+OpenAPI shows that the API uses **HTTP Bearer**, yet declaring a security scheme **does not protect the server**; middleware and services must still validate tokens and check permissions on **every resource/tenant**.
 
-| Rủi ro hợp đồng | Cách xử lý |
+| Contract Risk | Mitigation |
 |---|---|
-| Copy token thật vào request example | Dùng placeholder, không nhúng Authorization secret vào specs |
-| Mẫu response chứa email, đơn hàng hoặc ID thực | Dùng dữ liệu giả, tối thiểu; không xuất PII production |
-| Trả 404 khác biệt làm lộ tài nguyên tenant khác | Định nghĩa chính sách 403/404 che giấu nhất quán |
-| Cursor lộ tenant/ID hoặc cho chỉnh sửa | Token opaque, xác thực/kiểm scope, có expiry khi cần |
-| Cached response cá nhân được shared giữa user | **private** hoặc **no-store** theo độ nhạy cảm; không chỉ dựa vào bearer token |
-| 304 được trả trước authorization | Xác minh quyền trước khi cho reuse representation riêng tư |
-| Problem Details phản chiếu input, SQL hoặc exception | Redact, code ổn định, detail an toàn |
-| Ví dụ ETag chỉ dựa vào một trường nhưng body đổi theo quyền | Validator phải phản ánh selected representation và biến thể có liên quan |
+| Copying real tokens into request examples | Use placeholders; never embed Authorization secrets in specs |
+| Response samples containing real emails, orders, or IDs | Use minimal synthetic data; never expose production PII |
+| Asymmetric 404s leaking other tenants' resources | Define a consistent 403/404 hiding policy |
+| Cursors exposing tenant/ID or allowing tampering | Opaque tokens, authenticated/scope-checked, with expiry when needed |
+| Private cached responses shared across users | Use **private** or **no-store** per sensitivity; do not rely solely on bearer tokens |
+| Returning 304 before authorization | Verify permissions before allowing reuse of private representations |
+| Problem Details reflecting input, SQL, or exceptions | Redact, use stable codes, and keep `detail` safe |
+| ETag example based on one field while body varies by permissions | Validators must reflect the selected representation and relevant variants |
 
-Khi response thay đổi theo ngôn ngữ, biểu diễn hoặc encoding, cần xét **Vary** phù hợp; khi data phụ thuộc user/tenant, không thể chỉ đặt **Vary: Authorization** rồi coi như đã có phân quyền. Những ví dụ có **Cache-Control** phải tương thích với tính cá nhân hóa thực tế.
+When responses vary by language, representation, or encoding, evaluate **Vary** accordingly; when data depends on user/tenant, simply setting **Vary: Authorization** does not equate to authorization. Examples showing **Cache-Control** must match actual personalization semantics.
 
-**Một ví dụ tốt cũng phải an toàn để sao chép:** API clients và tài liệu tương tác có thể tự động gửi payload mẫu; không chứa tài khoản production, đường dẫn nội bộ nhạy cảm, private key hay hành động gây side effect nguy hiểm nếu người học thử trên môi trường thật.
+**A good example must also be safe to copy:** API clients and interactive docs can send sample payloads automatically; never include production accounts, sensitive internal paths, private keys, or side-effecting operations that become dangerous if learners try them against real environments.
 
-## 9. Java/Spring: status, validator và transaction phải khớp hợp đồng
+## 9. Java/Spring: Statuses, Validators, and Transactions Must Match the Contract
 
-Ví dụ Spring Framework 6+ minh họa hai nhánh **GET có điều kiện** và **PATCH bắt buộc If-Match**. Các kiểu **OrderService, OrderView, VersionedOrder** là abstraction của ứng dụng.
+This Spring Framework 6+ example illustrates **conditional GET** and **PATCH requiring `If-Match`**. Types **OrderService, OrderView, VersionedOrder** are application abstractions.
 
 ~~~java
 @RestController
@@ -497,7 +497,7 @@ class OrderController {
             WebRequest webRequest) {
 
         VersionedOrder order = service.findVisible(id, caller);
-        String etag = order.strongEtag(); // Bao gồm dấu ngoặc kép.
+        String etag = order.strongEtag(); // Includes double quotes.
         CacheControl cache = CacheControl.noCache().cachePrivate();
 
         if (webRequest.checkNotModified(etag)) {
@@ -531,18 +531,18 @@ class OrderController {
 }
 ~~~
 
-Ví dụ cần imports Spring MVC/HTTP, Principal và các DTO/domain classes theo dự án. **Service phải xác minh quyền trước khi trả ETag**, kiểm tra If-Match bằng phép so khớp strong validator đúng cú pháp, và cập nhật nguyên tử bằng **@Version/conditional UPDATE**. Không đủ nếu chỉ so ETag trong controller rồi ghi không điều kiện. Với tạo đơn, endpoint POST nên dùng **ResponseEntity.created(location).eTag(etag).body(order)** để thực thi mẫu 201.
+This example requires Spring MVC/HTTP imports, `Principal`, and project DTO/domain classes. **The service must verify permissions before returning an ETag**, evaluate `If-Match` with syntactically accurate strong-validator matching, and perform atomic updates via **`@Version`/conditional UPDATE**. Comparing ETags in the controller followed by an unconditional write is insufficient. For creation, POST should use **`ResponseEntity.created(location).eTag(etag).body(order)`** to match the 201 example.
 
-Khi version thay đổi, ánh xạ **StaleOrderException** sang **412** bằng **@RestControllerAdvice + ProblemDetail.forStatus(HttpStatus.PRECONDITION_FAILED)**, thêm **type/title/code** an toàn. Thiếu If-Match trả **428**; chuyển trạng thái không hợp lệ trả **409** theo contract. Không để handler tổng quát nuốt lỗi validation, auth hoặc framework thành một status tùy tiện. Triển khai Merge Patch phải xử lý rõ **field vắng mặt/null** và từ chối những field ngoài schema khi contract cấm.
+When the version changes, map **StaleOrderException** to **412** via **`@RestControllerAdvice` + `ProblemDetail.forStatus(HttpStatus.PRECONDITION_FAILED)`**, adding safe **`type/title/code`**. Missing `If-Match` returns **428**; invalid state transitions return **409** per contract. Never let a catch-all handler swallow validation, auth, or framework errors into an arbitrary status. Merge Patch implementations must explicitly handle **absent vs. null fields** and reject fields forbidden by the schema.
 
-## 10. Kiểm thử đối chiếu OpenAPI và phản hồi thực
+## 10. Testing OpenAPI Against Real Responses
 
-Một tài liệu YAML parse được vẫn có thể chứa **example sai schema, $ref hỏng hoặc status/header không đúng runtime**. Kiểm tra theo ba lớp: **lint/validate OpenAPI**, **HTTP integration/MockMvc** và **contract tests** đối chiếu status, media type, header, schema với tài liệu.
+A parseable YAML document can still contain **schema-violating examples, broken `$ref`s, or statuses/headers that disagree with runtime**. Verify across three layers: **lint/validate OpenAPI**, **HTTP integration/MockMvc**, and **contract tests** checking status, media types, headers, and schemas against the spec.
 
-Ví dụ các assertion MockMvc (giả định có **MockMvc mockMvc**, fixture và principal có quyền, đã cấu hình security/CSRF):
- 
+MockMvc assertion examples (assuming **`MockMvc mockMvc`**, fixtures, authorized principal, and security/CSRF configured):
+
 ~~~java
-// Filter hợp lệ nhưng không có đơn: vẫn 200 + items array.
+// Valid filter with no orders: still 200 + items array.
 mockMvc.perform(get("/orders")
         .with(user("alice"))
         .param("status", "CANCELLED"))
@@ -550,7 +550,7 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$.items", hasSize(0)))
     .andExpect(jsonPath("$.page.hasNext").value(false));
 
-// GET cung cấp ETag, request có điều kiện nhận 304 không body.
+// GET provides ETag; conditional request gets 304 with no body.
 MvcResult first = mockMvc.perform(
         get("/orders/{id}", id).with(user("alice")))
     .andExpect(status().isOk())
@@ -563,7 +563,7 @@ mockMvc.perform(get("/orders/{id}", id)
     .andExpect(status().isNotModified())
     .andExpect(content().string(""));
 
-// PATCH thiếu điều kiện: 428, dữ liệu không thay đổi.
+// PATCH missing precondition: 428, data unchanged.
 mockMvc.perform(patch("/orders/{id}", id)
         .with(user("alice")).with(csrf())
         .contentType("application/merge-patch+json")
@@ -571,22 +571,22 @@ mockMvc.perform(patch("/orders/{id}", id)
     .andExpect(status().is(428));
 ~~~
 
-Các static imports của MockMvc, Hamcrest, Security Test và kiểu MvcResult cần được thêm trong class test thực; **@WithMockUser/user() không thay thế kiểm thử Bearer token thật qua gateway**. Thêm test POST trả **201 + Location + ETag**, PATCH với ETag hiện tại trả 200, sau đó PATCH lại bằng ETag cũ trả **412** và không thay dữ liệu. Với concurrency thực, gửi hai PATCH cùng ETag trên DB thật và xác nhận tối đa một cập nhật thành công.
+Static imports for MockMvc, Hamcrest, Security Test, and `MvcResult` belong in real test classes; **`@WithMockUser`/`user()` do not replace testing real Bearer tokens through gateways**. Add tests for POST returning **201 + `Location` + `ETag`**, PATCH with the current ETag returning 200, then PATCHing again with the stale ETag returning **412** without altering data. For true concurrency, fire two PATCHes with the same ETag against a real DB and assert at most one update succeeds.
 
-| Nhóm test | Bằng chứng cần có |
+| Test Group | Required Evidence |
 |---|---|
-| **Examples vs schema** | empty.nextCursor là null phải được schema cho phép; enum/required đúng |
-| **HTTP status/header** | 201 có Location; 304 không body; 412/428 đúng điều kiện |
-| **Pagination** | Trang còn tiếp có nextCursor; trang rỗng items: [] và hasNext=false |
-| **Security** | Tenant khác không đọc được body, ETag hoặc response cache riêng |
-| **Problem Details** | HTTP status khớp field status; code đúng và detail không lộ secret |
-| **Drift** | Đổi field/enum/status trong server khiến contract test fail |
+| **Examples vs. schema** | `empty.nextCursor` as `null` must be allowed by schema; enums/required fields match |
+| **HTTP status/headers** | 201 includes `Location`; 304 has no body; 412/428 trigger under exact conditions |
+| **Pagination** | Next page includes `nextCursor`; empty page has `items: []` and `hasNext=false` |
+| **Security** | Another tenant cannot read bodies, ETags, or private cached responses |
+| **Problem Details** | HTTP status matches body `status`; right `code`, and `detail` leaks no secrets |
+| **Drift** | Changing a field/enum/status in the server makes contract tests fail |
 
-**Đừng chỉ chụp snapshot JSON:** assert mã HTTP, header, Content-Type và trạng thái dữ liệu cuối. Ví dụ giúp người đọc hiểu API; contract test giúp phát hiện ví dụ không còn đúng khi phần mềm thay đổi.
+**Do not only snapshot JSON:** assert HTTP status codes, headers, `Content-Type`, and final data state. Examples help humans understand the API; contract tests catch when examples fall out of date as software evolves.
 
-## 11. Bài thực hành: hoàn thiện ví dụ cho API sản phẩm
+## 11. Practice Exercise: Completing Examples for a Products API
 
-Một API khác cung cấp:
+Another API exposes:
 
 ~~~text
 GET   /products?category=stationery&limit=10&cursor=...
@@ -594,30 +594,29 @@ GET   /products/{id}
 PATCH /products/{id}
 ~~~
 
-**Hợp đồng:** danh sách chỉ chứa sản phẩm caller được phép xem; trả 200 với **items/page** dù không có dữ liệu; GET một sản phẩm trả strong ETag; PATCH thay giá bắt buộc If-Match. Lỗi dùng **application/problem+json** với code ổn định.
+**Contract:** the list contains only products the caller is permitted to view; returns 200 with **items/page** even when empty; GET on one product returns a strong ETag; PATCH updating price requires `If-Match`. Errors use **application/problem+json** with stable codes.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết hai **examples** cho response 200 của GET collection: một trang còn tiếp, một trang không có item. Đặt chúng dưới đúng media type.
-2. Mô tả query limit (**integer 1–50**), cursor và thông điệp lỗi **400 INVALID_CURSOR**.
-3. Viết ví dụ **GET 200 + ETag**, **GET 304 không body**, **PATCH 412 STALE_PRODUCT** và **PATCH 428 IF_MATCH_REQUIRED**.
-4. Đề xuất một test xác minh PATCH stale **không ghi đè giá**, một test chống rò sản phẩm giữa tenant và một test chứng minh trang rỗng **không phải 404**.
-5. Phát hiện lỗi trong mô tả sau: response **304** có body **{}**; response **412** có body status **409**; collection empty có **items: null** trong khi schema định nghĩa array không nullable.
+1. Write two **examples** for the 200 response of GET collection: one page with more results, one empty page. Place them under the right media type.
+2. Describe query `limit` (**integer 1–50**), `cursor`, and error **400 INVALID_CURSOR**.
+3. Write examples for **GET 200 + `ETag`**, **GET 304 without body**, **PATCH 412 `STALE_PRODUCT`**, and **PATCH 428 `IF_MATCH_REQUIRED`**.
+4. Propose one test verifying stale PATCH **does not overwrite price**, one test blocking cross-tenant product leaks, and one test proving an empty page **is not 404**.
+5. Identify errors in the following specs: **304** response has body **{}**; **412** response has body status **409**; empty collection has **items: null** while schema defines a non-nullable array.
 
-**Gợi ý đáp án:** Các ví dụ của GET collection đặt ở **responses."200".content.application/json.examples** và dùng chung schema có **items: array**. Với filter hợp lệ, trang rỗng trả 200 và **items: []**. GET có ETag khớp If-None-Match có thể trả 304 **không có content**; PATCH với If-Match cũ phải 412, thiếu điều kiện bắt buộc là 428. Ba lỗi ở câu 5 đều vi phạm ngữ nghĩa HTTP hoặc schema; test phải thất bại để buộc sửa docs hay runtime.
+**Suggested answers:** Collection GET examples go under **responses."200".content.application/json.examples** sharing a schema with **items: array**. For valid filters, an empty page returns 200 with **items: []**. GET with `If-None-Match` matching `ETag` can return 304 **with no content**; PATCH with a stale `If-Match` must return 412, and missing the required precondition returns 428. All three errors in question 5 violate HTTP semantics or schema rules; tests must fail to force fixing docs or runtime.
 
-## 12. Checklist và nguồn tham khảo
+## 12. Checklist and References
 
-- [ ] Mỗi example nằm đúng **operation, response status, media type** và khớp schema (type, enum, required, nullable).
-- [ ] Phân biệt **example** và **examples**, tái sử dụng bằng **components.examples** khi hữu ích; không nhầm $ref schema với $ref example.
-- [ ] 200 có trang rỗng và trang có dữ liệu dùng chung schema; cursor, limit, filter có hợp đồng cụ thể.
-- [ ] 201 có Location khi tạo resource; 204/304 không gửi body mẫu; 200/304 có ETag đúng biểu diễn.
-- [ ] PATCH có If-Match, 412 và 428 rõ ràng; backend dùng kiểm tra phiên bản nguyên tử.
-- [ ] 4xx/5xx có Problem Details an toàn, status trong body phù hợp HTTP status.
-- [ ] Security, tenant isolation, Cache-Control, metadata phân trang và ví dụ không dùng dữ liệu thật/secret.
-- [ ] OpenAPI được lint/validate; MockMvc/HTTP integration và contract tests kiểm status, header, body và trạng thái cuối.
+- [ ] Every example sits under the exact **operation, response status, media type** and matches the schema (types, enums, required, nullable).
+- [ ] Distinguished **example** and **examples**, reusing via **components.examples** when helpful; never confused schema `$ref` with example `$ref`.
+- [ ] 200 empty page and populated page share the same schema; `cursor`, `limit`, and filters have explicit contracts.
+- [ ] 201 includes `Location` when creating resources; 204/304 omit sample bodies; 200/304 carry accurate ETags.
+- [ ] PATCH defines `If-Match`, 412, and 428 clearly; backend performs atomic version checks.
+- [ ] 4xx/5xx use safe Problem Details whose body `status` matches the HTTP status.
+- [ ] Security, tenant isolation, `Cache-Control`, pagination metadata, and examples exclude real data and secrets.
+- [ ] OpenAPI is linted/validated; MockMvc/HTTP integration and contract tests verify status, headers, bodies, and final state.
 
-Nguồn đối chiếu: [OpenAPI Specification 3.0.3](https://spec.openapis.org/oas/v3.0.3.html) — Example, Media Type, Parameter, Header và Response Objects; [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — conditional requests và status; [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [Spring MVC — Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html).
+References: [OpenAPI Specification 3.0.3](https://spec.openapis.org/oas/v3.0.3.html) — Example, Media Type, Parameter, Header, and Response Objects; [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — conditional requests and statuses; [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [Spring MVC — Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html).
 
-**Ghi nhớ:** Ví dụ OpenAPI tốt là những **hợp đồng HTTP có thể kiểm chứng**: thành công và rỗng dùng schema nhất quán, lỗi có cấu trúc, pagination có metadata, conditional requests có validator/status đúng; Java/Spring và kiểm thử phải thực thi đúng những gì tài liệu công bố.
-
+**Takeaway:** Good OpenAPI examples are **verifiable HTTP contracts**: populated and empty responses share consistent schemas, errors are structured, pagination carries metadata, and conditional requests use accurate validators and statuses; Java/Spring and tests must enforce exactly what the documentation publishes.

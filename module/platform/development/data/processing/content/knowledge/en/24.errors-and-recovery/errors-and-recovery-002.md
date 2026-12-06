@@ -1,68 +1,68 @@
-# Quyết định dừng, bỏ qua hoặc cách ly theo hợp đồng
+# Deciding to Stop, Skip, or Quarantine by Contract
 
-Một pipeline DATA_PROCESSING đọc sự kiện doanh thu từ message broker, chuẩn hóa mã danh mục, lọc bản ghi, join bảng tham chiếu, gom nhóm rồi tính tổng tiền. Trong một lô 100.000 sự kiện, hệ thống gặp ba tình huống: một heartbeat không mang giao dịch; một bản ghi bán hàng thiếu `eventId`; và một sự kiện có `schemaVersion` chưa được ứng dụng hỗ trợ. Nếu mọi lỗi đều làm dừng job, pipeline dễ bị tắc chỉ vì một bản ghi đơn lẻ. Nhưng nếu mọi lỗi đều được `catch (...)` rồi bỏ qua, báo cáo có thể thiếu tiền mà không ai biết. Đưa tất cả lỗi vào dead-letter queue (DLQ) cũng không đúng: database không kết nối được không biến hàng nghìn bản ghi hợp lệ thành dữ liệu xấu.
+A DATA_PROCESSING pipeline reads revenue events from a message broker, normalizes category codes, filters records, joins a reference table, groups them, and sums amounts. In a batch of 100,000 events, the system encounters three situations: a heartbeat carrying no transaction; a sales record missing `eventId`; and an event with a `schemaVersion` not yet supported by the application. If every error stops the job, the pipeline easily stalls over a single record. Yet if every error is caught with `catch (...)` and skipped, reports can silently miss revenue. Sending every error to a dead-letter queue (DLQ) is also wrong: an unreachable database does not turn thousands of valid records into bad data.
 
-Giải pháp là **định nghĩa một hợp đồng quyết định lỗi**: điều kiện nào buộc **dừng** (*stop/fail*), điều kiện nào được **bỏ qua** (*skip*), điều kiện nào phải **cách ly** (*quarantine*) để sửa hoặc phát lại. Những hành vi này phải được quyết định trước khi gặp sự cố, gắn với độ quan trọng nghiệp vụ, khả năng khôi phục, tính toàn vẹn kết quả, phạm vi commit và mức độ quan sát được.
+The solution is **defining an error decision contract**: which conditions force **stopping** (*stop/fail*), which may be **skipped** (*skip*), and which must be **quarantined** (*quarantine*) for repair or replay. These behaviors must be decided before an incident occurs, tied to business criticality, recoverability, result integrity, commit scope, and observability.
 
-Bài thuộc chương **Lỗi và khôi phục** của module **DATA_PROCESSING**. Nội dung liên hệ trực tiếp tới chuẩn hóa, lọc, biến đổi, gom nhóm, join, tổng hợp bằng Java Collections/Stream API; đồng thời phân biệt batch, streaming, xử lý phân tán, state, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+This lesson belongs to the **Errors and Recovery** chapter of the **DATA_PROCESSING** module. It connects directly to normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections/Stream API, while distinguishing batch, streaming, distributed processing, state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt lỗi **dữ liệu**, lỗi **hợp đồng/schema**, lỗi **nghiệp vụ**, lỗi **hạ tầng tạm thời**, lỗi **logic** và lỗi **tính nhất quán**.
-2. Xây dựng bảng chính sách STOP, SKIP, QUARANTINE theo từng loại lỗi, độ nghiêm trọng và yêu cầu nghiệp vụ.
-3. Biết khi nào cần **retry có giới hạn** thay vì dừng, bỏ qua hoặc cách ly ngay.
-4. Định nghĩa bằng chứng cho việc bỏ qua/cách ly, ngân sách chất lượng dữ liệu và ngưỡng phải dừng toàn batch hoặc partition.
-5. Thiết kế luồng quarantine/DLQ có thể phát lại, bảo vệ dữ liệu nhạy cảm và có liên kết tới source offset, schema/logic version.
-6. Giải thích vì sao **ghi kết quả, ghi quarantine/skip marker và xác nhận tiến độ nguồn** phải được phối hợp để không mất/nhân đôi event.
-7. Viết ví dụ Java 17 với các loại kết quả có kiểu rõ ràng, quy tắc quyết định và tổng hợp không âm thầm nuốt exception.
-8. Áp dụng hợp đồng ở batch, streaming, cửa sổ event time và hệ nhiều worker; đo, kiểm thử crash/replay và đối soát số liệu.
+1. Distinguish **data** errors, **contract/schema** errors, **business** errors, **transient infrastructure** errors, **logic** bugs, and **consistency** errors.
+2. Build a STOP, SKIP, QUARANTINE policy matrix by error type, severity, and business requirements.
+3. Know when **bounded retry** is needed instead of immediately stopping, skipping, or quarantining.
+4. Define evidence for skipping/quarantining, data quality budgets, and thresholds that must stop an entire batch or partition.
+5. Design a replayable quarantine/DLQ flow that protects sensitive data and links to source offsets and schema/logic versions.
+6. Explain why **writing results, recording quarantine/skip markers, and confirming source progress** must be coordinated to avoid losing or duplicating events.
+7. Write a Java 17 example with strongly typed outcomes, decision rules, and aggregations that never silently swallow exceptions.
+8. Apply the contract to batch, streaming, event-time windows, and multi-worker systems; measure, test crash/replay, and reconcile metrics.
 
-## 2. Ba hành động cuối cùng không tương đương nhau
+## 2. Three Final Actions That Are Not Equivalent
 
-| Hành động | Ý nghĩa | Điều kiện tiên quyết | Tác động tới tiến độ |
+| Action | Meaning | Preconditions | Impact on Progress |
 |---|---|---|---|
-| **STOP / FAIL** | Không tiếp tục trong phạm vi bị ảnh hưởng; báo lỗi để can thiệp/khôi phục | Tiếp tục có nguy cơ sai số liệu, mất dữ liệu hoặc không thể phân loại an toàn | **Không** đánh dấu phần chưa xử lý là thành công |
-| **SKIP** | Cố ý không tạo một số hiệu lực đầu ra cho bản ghi đã được nhận diện | Hợp đồng **cho phép rõ** không xử lý; có lý do và bằng chứng | Có thể tiến nguồn **sau khi** quyết định skip được ghi nhận an toàn theo hợp đồng |
-| **QUARANTINE** | Tách bản ghi khỏi đường chính, lưu dữ liệu/bằng chứng để điều tra, sửa hoặc replay | Bản ghi lỗi có thể cô lập, nơi cách ly còn khả dụng và chính sách cho phép đường chính tiếp tục | Chỉ tiến nguồn sau khi cách ly đã **được ghi bền vững** và đối soát được |
+| **STOP / FAIL** | Do not proceed in the affected scope; report failure for intervention/recovery | Continuing risks wrong numbers, data loss, or unsafe classification | **Do not** mark unprocessed parts as succeeded |
+| **SKIP** | Intentionally produce no output effect for an identified record | Contract **explicitly allows** not processing; has reason and evidence | Source may advance **after** the skip decision is safely recorded per contract |
+| **QUARANTINE** | Isolate the record from the main path, storing data/evidence for investigation, repair, or replay | Error record is isolatable, quarantine store is available, and policy allows main path to continue | Advance source only after quarantine is **durably written** and reconcilable |
 
-**RETRY** là một chiến lược phục hồi **trước quyết định cuối**, không phải một trong ba kết quả xử lý dữ liệu. Retry hợp lý khi có khả năng lỗi tự hết, ví dụ timeout, 429/503 có thời hạn hoặc deadlock có thể chạy lại transaction. Sau khi hết retry budget, lỗi có thể phải **STOP** thay vì QUARANTINE.
+**RETRY** is a recovery strategy **before a final decision**, not one of the three data-processing outcomes. Retrying makes sense when the failure can self-resolve, such as timeouts, bounded 429/503 responses, or retryable transaction deadlocks. Once the retry budget is exhausted, the error may need to **STOP** rather than QUARANTINE.
 
-### Ví dụ cùng pipeline
+### Same-Pipeline Example
 
 ```text
-Input v1 | H-01 | HEARTBEAT            --> SKIP theo hợp đồng
-Input v1 | E-02 | SALE, thiếu eventId  --> QUARANTINE
-Input v2 | E-03 | SALE                 --> STOP: schema chưa hỗ trợ
-DB timeout khi ghi E-04                  --> RETRY có giới hạn; hết budget thì STOP
+Input v1 | H-01 | HEARTBEAT            --> SKIP by contract
+Input v1 | E-02 | SALE, missing eventId --> QUARANTINE
+Input v2 | E-03 | SALE                 --> STOP: unsupported schema
+DB timeout writing E-04                 --> Bounded RETRY; STOP if budget exhausted
 ```
 
-Việc cho phép heartbeat được skip **không** đồng nghĩa cho phép một giao dịch bị parse lỗi cũng được skip. Hai loại record có mức rủi ro khác nhau.
+Allowing a heartbeat to be skipped **does not** mean a transaction with a parse error may also be skipped. The two record types carry different risk levels.
 
-## 3. “Theo hợp đồng” nghĩa là phải viết gì?
+## 3. What Does "By Contract" Mean to Write Down?
 
-Một hợp đồng xử lý lỗi nên chứa ít nhất:
+An error-handling contract should contain at least:
 
-| Trường hợp đồng | Ví dụ | Ý nghĩa |
+| Contract Field | Example | Meaning |
 |---|---|---|
-| `sourceName` / `sourceVersion` | `sales-events / snapshot-42` | Nguồn đang được xử lý |
-| `schemaVersion` | `v1` | Những cấu trúc dữ liệu được hỗ trợ |
-| `logicVersion` | `sales-pipeline-v3` | Phiên bản quy tắc chuẩn hóa/tổng hợp |
-| `recordType` | `SALE/CORRECTION/HEARTBEAT` | Loại event và tác động cho phép |
-| `businessKey` / `eventId` | `order-73 / E-204` | Khóa nghiệp vụ và danh tính sự kiện |
-| `validationRules` | ID bắt buộc, amount hợp lệ, currency đúng | Những invariant cần giữ |
-| `errorCode -> action` | `UNKNOWN_SCHEMA -> STOP` | Quy tắc quyết định tường minh |
-| `qualityBudget` | Không quá 20 event bị cách ly trong một batch 10.000 event | Ngưỡng chất lượng và phạm vi đo |
-| `retryPolicy` | 3 lần, exponential backoff và jitter | Lỗi tạm thời xử lý thế nào |
-| `quarantineDestination` | Transactional table hoặc DLQ | Lưu gì, commit thế nào, retention |
-| `progressPolicy` | Chỉ commit source offset sau effect/quarantine/skip marker | Tránh mất event khi crash |
-| `replayPolicy` | Quarantine giữ original source ID/version | Đưa dữ liệu quay lại đường chính an toàn |
-| `owner` / `SLA` | Nhóm vận hành dữ liệu; phản hồi trong 1 giờ | Ai chịu trách nhiệm khi lỗi |
+| `sourceName` / `sourceVersion` | `sales-events / snapshot-42` | Which source is being processed |
+| `schemaVersion` | `v1` | Which data structures are supported |
+| `logicVersion` | `sales-pipeline-v3` | Version of normalization/aggregation rules |
+| `recordType` | `SALE/CORRECTION/HEARTBEAT` | Event type and allowed effects |
+| `businessKey` / `eventId` | `order-73 / E-204` | Business key and event identity |
+| `validationRules` | Required ID, valid amount, valid currency | Invariants that must hold |
+| `errorCode -> action` | `UNKNOWN_SCHEMA -> STOP` | Explicit decision rules |
+| `qualityBudget` | At most 20 quarantined events per 10,000-event batch | Quality threshold and measurement scope |
+| `retryPolicy` | 3 attempts, exponential backoff and jitter | How transient failures are handled |
+| `quarantineDestination` | Transactional table or DLQ | What is stored, how it commits, retention |
+| `progressPolicy` | Commit source offset only after effect/quarantine/skip marker | Prevent losing events on crash |
+| `replayPolicy` | Quarantine retains original source ID/version | Safely return repaired data to main path |
+| `owner` / `SLA` | Data ops team; respond within 1 hour | Who is accountable on failure |
 
-Không chỉ lưu một bảng cấu hình có tên action; cần diễn đạt **tại sao** hành động được phép. Ví dụ với dữ liệu doanh thu tài chính, tổng tiền bị thiếu không thể coi là “đúng” chỉ vì error budget 0,5% đã được cấu hình. Error budget là **cơ chế quản trị rủi ro đã được chấp thuận**, không phải quyền xóa bất kỳ dòng nào để đạt throughput.
+Do not merely store a config table mapping names to actions; state **why** an action is permitted. For financial revenue data, missing money cannot be considered "accurate" just because a 0.5% error budget was configured. An error budget is an **approved risk-governance mechanism**, not a license to delete arbitrary rows for throughput.
 
-### Một contract mẫu
+### Sample Contract
 
 ```yaml
 contractVersion: sales-errors-v1
@@ -87,273 +87,273 @@ progress:
   advanceOnlyAfterDurableDecision: true
 ```
 
-Đây là **YAML minh họa hợp đồng nghiệp vụ**, không phải một cấu hình được thư viện Java/Jackson/Kafka tự nhận biết. Hệ thống thật cần parser, kiểm thử version và cơ chế áp dụng chính sách tương ứng. Khi thay đổi contract version, cần lưu version vào marker và các kết quả để có thể tái lập.
+This is **illustrative YAML representing a business contract**, not a configuration automatically recognized by Java/Jackson/Kafka libraries. Real systems need parsers, version tests, and policy enforcement mechanisms. When changing the contract version, record the version in markers and outputs for reproducibility.
 
-## 4. Phân loại lỗi theo nguyên nhân và mức an toàn
+## 4. Classifying Errors by Cause and Safety Level
 
-| Loại lỗi | Ví dụ | Quyết định thường phù hợp | Điểm cần chú ý |
+| Error Type | Example | Typically Appropriate Decision | Key Considerations |
 |---|---|---|---|
-| **Control event hợp lệ** | Heartbeat, marker kiểm tra sức khỏe | SKIP | Hợp đồng loại record cho phép skip rõ ràng |
-| **Bản ghi trùng hoàn toàn** | Cùng event ID và nội dung đã commit | SKIP duplicate effect | Phải kiểm chứng marker và phạm vi ID |
-| **Lỗi dữ liệu cô lập** | Thiếu trường bắt buộc, ngày không parse được | QUARANTINE | Không gây side effect trước khi cách ly |
-| **Lỗi giá trị nghiệp vụ cô lập** | Currency không hỗ trợ, mã sản phẩm chưa nhận diện | QUARANTINE hoặc STOP | Phụ thuộc trọng yếu của báo cáo |
-| **Schema version chưa hỗ trợ** | Producer phát `v2`, consumer chỉ hiểu `v1` | STOP | Có thể ảnh hưởng hàng loạt record; không đoán cách parse |
-| **Không thể bảo đảm tính duy nhất** | Cùng eventId nhưng payload khác | STOP hoặc cách ly có kiểm soát toàn phạm vi | Có thể là bug/revision chưa hỗ trợ |
-| **Tràn số tổng hợp** | `SUM(long)` overflow | STOP | Không được tiếp tục với tổng wrap âm |
-| **Sink timeout / kết nối lỗi** | Database unavailable | RETRY, sau đó STOP | Không biến mọi record thành “bad input” |
-| **429/rate limit** | API vượt QPS | RETRY theo quota; backpressure | Retry vô hạn tạo bão request |
-| **Lỗi lập trình** | NPE do code giả định sai, comparator sai | STOP | Không nuốt exception để ghi dữ liệu thiếu |
-| **Dữ liệu đến rất muộn** | Event thuộc cửa sổ đã FINAL | SIDE OUTPUT/QUARANTINE hoặc policy khác | Watermark/retention/business correction |
-| **Sai checksum/checkpoint** | Output hoặc state không khớp snapshot | STOP/restore checkpoint hợp lệ | Không tự đánh dấu thành công |
+| **Valid control event** | Heartbeat, health-check marker | SKIP | Contract explicitly permits skipping record type |
+| **Exact duplicate record** | Same event ID and already-committed content | SKIP duplicate effect | Verify marker and ID scope |
+| **Isolated data error** | Missing required field, unparseable date | QUARANTINE | Cause no side effects prior to quarantine |
+| **Isolated business value error** | Unsupported currency, unrecognized product code | QUARANTINE or STOP | Depends on report criticality |
+| **Unsupported schema version** | Producer emits `v2`, consumer only understands `v1` | STOP | May affect bulk records; do not guess parsing |
+| **Uniqueness cannot be guaranteed** | Same eventId with differing payloads | STOP or controlled scope-wide isolation | May indicate a bug or unsupported revisions |
+| **Aggregation overflow** | `SUM(long)` overflow | STOP | Never continue with negative wraparound totals |
+| **Sink timeout / connection error** | Database unavailable | RETRY, then STOP | Do not turn all records into "bad input" |
+| **429 / rate limit** | API exceeds QPS | RETRY per quota; backpressure | Unbounded retry creates request storms |
+| **Programming bug** | NPE from wrong code assumption, bad comparator | STOP | Do not swallow exceptions and write incomplete data |
+| **Very late data** | Event belonging to a FINAL window | SIDE OUTPUT/QUARANTINE or other policy | Watermark/retention/business correction |
+| **Checksum/checkpoint mismatch** | Output or state disagrees with snapshot | STOP/restore valid checkpoint | Never self-mark as succeeded |
 
-**Không có ánh xạ hành động duy nhất áp dụng cho mọi doanh nghiệp.** Cùng lỗi “thiếu địa chỉ IP” có thể SKIP ở một thống kê không dùng IP, QUARANTINE ở bài toán chống gian lận hoặc STOP nếu hợp đồng yêu cầu IP cho mọi event. Quyết định phải phản ánh **ý nghĩa dữ liệu và hậu quả của thiếu/nhân đôi**.
+**No single action mapping fits every business.** The same "missing IP address" error may be SKIP in analytics not using IPs, QUARANTINE in fraud detection, or STOP if the contract mandates IPs on every event. Decisions must reflect **data semantics and the cost of omission or duplication**.
 
-## 5. Sơ đồ quyết định: lỗi hay chỉ là trạng thái cần chờ?
+## 5. Decision Flow: Error or Just a State Requiring Waiting?
 
 ```mermaid
 flowchart TD
-    A[Nhận record hoặc lỗi xử lý] --> B{Có thay đổi/không hỗ trợ schema, logic, snapshot?}
-    B -->|Có, không chứng minh được an toàn| S[STOP phạm vi ảnh hưởng]
-    B -->|Không| C{Lỗi tạm thời có thể phục hồi?}
-    C -->|Có| R[Retry có giới hạn + backoff/backpressure]
-    R --> D{Thành công?}
-    D -->|Có| E[Commit kết quả đúng hợp đồng]
-    D -->|Không, hết budget| S
-    C -->|Không| F{Event được phép không tạo effect?}
-    F -->|Có, hợp đồng rõ| K[SKIP + audit/marker]
-    F -->|Không| G{Lỗi cô lập và quarantine còn khả dụng?}
-    G -->|Không| S
-    G -->|Có| H{Quality budget vẫn cho phép?}
-    H -->|Không| S
-    H -->|Có| Q[QUARANTINE bền vững + reason]
-    K --> I[Commit tiến độ an toàn]
+    A[Receive record or processing error] --> B{Unsupported/changed schema, logic, or snapshot?}
+    B -->|Yes, cannot prove safety| S[STOP affected scope]
+    B -->|No| C{Transient recoverable failure?}
+    C -->|Yes| R[Bounded retry + backoff/backpressure]
+    R --> D{Succeeded?}
+    D -->|Yes| E[Commit result per contract]
+    D -->|No, budget exhausted| S
+    C -->|No| F{Allowed to produce no effect?}
+    F -->|Yes, explicit contract| K[SKIP + audit/marker]
+    F -->|No| G{Isolated error and quarantine available?}
+    G -->|No| S
+    G -->|Yes| H{Quality budget still allows?}
+    H -->|No| S
+    H -->|Yes| Q[Durable QUARANTINE + reason]
+    K --> I[Commit progress safely]
     Q --> I
     E --> I
 ```
 
-Quy trình trên là **thứ tự ưu tiên kiểm tra**, không phải một bộ luật có thể thay thế nghiệp vụ. Trong thực tế, không phải chỉ vì một record thiếu trường là không có nguy cơ hệ thống; nếu cùng lỗi xuất hiện ở 50% dữ liệu do rollout parser sai, bộ điều khiển chất lượng phải dừng thay vì cách ly hàng loạt và báo cáo vẫn “thành công”.
+This workflow is a **check priority order**, not a rule engine replacing business logic. In practice, a record missing a field is not automatically free of systemic risk; if 50% of records fail identically due to a broken parser rollout, the quality gate must halt rather than mass-quarantining and reporting "success".
 
-### Stop ở phạm vi nào?
+### At What Scope Should You Stop?
 
-“Dừng” không nhất thiết là kill toàn cluster. Có thể:
+"Stopping" does not always mean killing the whole cluster. You can:
 
-- Dừng **một record** và trả lỗi để upstream quyết định (API synchronous).
-- Dừng **một partition/shard** vì không thể tiến offset an toàn.
-- Dừng **một batch/work unit** và rollback output của unit ấy.
-- Dừng **toàn job** vì schema/version chung không hợp lệ.
-- Dừng **publish báo cáo** dù các work unit khác vẫn có thể xử lý để staging.
+- Stop **a single record** and return an error for upstream handling (synchronous API).
+- Stop **a partition/shard** because its offset cannot safely advance.
+- Stop **a batch/work unit** and roll back that unit's output.
+- Stop **the entire job** because a shared schema/version is invalid.
+- Stop **publishing the report** even if other work units continue staging.
 
-Phải chỉ rõ phạm vi; nếu chỉ dừng một worker nhưng coordinator lại cho rằng toàn batch đã commit, lỗi vẫn làm hỏng kết quả cuối.
+The scope must be explicit; if one worker stops while the coordinator assumes the whole batch committed, the error still corrupts final results.
 
-## 6. Khi nào phải STOP?
+## 6. When Must You STOP?
 
-STOP là lựa chọn **bảo vệ tính toàn vẹn** khi tiếp tục có thể tạo kết quả không thể tin cậy hoặc vi phạm hợp đồng.
+STOP is the **integrity-preserving** choice when continuing risks producing untrustworthy results or violating the contract.
 
-Những tình huống tiêu biểu:
+Typical situations:
 
-1. **Không đọc được schema/logic version** và không biết phải giải mã event theo quy tắc nào.
-2. **Trùng ID nhưng dữ liệu mâu thuẫn** khi source không có cơ chế revision được khai báo.
-3. **Overflow hoặc lỗi thuật toán** trong phép SUM/COUNT, hash join, sort, dedup hoặc conversion, khiến output không còn đáng tin.
-4. **Không thể ghi quarantine** nhưng policy yêu cầu giữ mọi bản ghi không hợp lệ để điều tra.
-5. **Không chắc transaction đã commit hay chưa** và không có cách idempotent/tra cứu theo ID; không được retry cộng delta mù.
-6. **Số lỗi vượt ngưỡng chất lượng** trong phạm vi đánh giá được cấu hình.
-7. **Nguồn bị thay đổi không có snapshot/version** khiến replay một unit có thể đọc dữ liệu khác.
-8. **Mất state/checkpoint cần thiết** cho dedup, join hoặc cửa sổ; không được tiếp tục từ offset mới với state rỗng.
-9. **Quy tắc pháp lý/nghiệp vụ yêu cầu tuyệt đối**: ví dụ không được thiếu giao dịch đã xác nhận hoặc không được tính tiền đa currency chưa quy đổi.
+1. **Unreadable schema/logic version** leaving no way to know which rules decode the event.
+2. **Duplicate ID with conflicting data** when the source declares no revision mechanism.
+3. **Overflow or algorithmic error** in SUM/COUNT, hash join, sort, dedup, or conversions, rendering outputs untrustworthy.
+4. **Unable to write quarantine** while policy requires retaining all invalid records for investigation.
+5. **Uncertain transaction commit status** without idempotency/ID lookup; never blindly retry delta additions.
+6. **Error count exceeds the quality threshold** within the configured evaluation window.
+7. **Unversioned/unsnapshotted source mutation** so replaying a unit could read different data.
+8. **Lost required state/checkpoint** for dedup, joins, or windows; never resume from a new offset with empty state.
+9. **Absolute legal/business rules**: e.g., never drop confirmed transactions or sum unconverted multi-currency amounts.
 
-### Fail fast nhưng không làm mất bằng chứng
+### Fail Fast Without Losing Evidence
 
-Khi gặp lỗi nghiêm trọng, nên dừng **trước khi ghi side effect mới**, nhưng vẫn lưu bằng chứng phù hợp: contract version, source partition/offset, input fingerprint, error code, stack trace đã loại dữ liệu nhạy cảm, attempt ID và checkpoint hiện hành.
+On critical failures, stop **before writing new side effects**, while preserving appropriate evidence: contract version, source partition/offset, input fingerprint, error code, sanitized stack trace, attempt ID, and current checkpoint.
 
-Không nên log toàn bộ số thẻ/PII/token chỉ để “dễ debug”. Audit cần đủ để tìm và đọc lại nguồn có kiểm soát. STOP cũng không có nghĩa xóa staging data hay tự commit offset để bỏ qua record gây lỗi.
+Do not log full card numbers/PII/tokens just for "easy debugging". Audits only need enough to locate and re-read the source safely. STOP also does not mean deleting staging data or committing offsets to skip the offending record.
 
-### STOP và retry có quan hệ gì?
+### How Do STOP and Retry Relate?
 
-Với lỗi cấu hình hoặc schema chưa hỗ trợ, retry cùng dữ liệu/cùng binary thường **không thay đổi kết quả**; nên STOP sớm, chờ triển khai parser hoặc sửa contract.
+For configuration errors or unsupported schemas, retrying the same data with the same binary usually **changes nothing**; STOP early and wait for parser deployment or contract fixes.
 
-Với lỗi tạm thời như network timeout, có thể retry trước. Nhưng khi hết deadline/retry budget, cũng phải STOP hoặc chuyển sang cơ chế lưu bền vững đã định nghĩa; không được tự cách ly mọi event chỉ vì database quá tải.
+For transient failures like network timeouts, retry first. Once the deadline/retry budget is exhausted, you must still STOP or transition to a defined durable mechanism; do not auto-quarantine every event simply because the database is overloaded.
 
-## 7. Khi nào được SKIP?
+## 7. When May You SKIP?
 
-SKIP là hành vi **cố ý không tạo hiệu lực**, không phải từ đồng nghĩa với “bắt exception rồi làm tiếp”.
+SKIP is **intentionally producing no effect**, not a synonym for "catch the exception and carry on".
 
-Trường hợp có thể skip:
+Eligible cases:
 
-- **Control event không mang dữ liệu nghiệp vụ**, chẳng hạn heartbeat/keepalive đã được schema định nghĩa.
-- **Duplicate đã commit** có cùng định danh và nội dung theo hợp đồng; không tạo effect lần hai.
-- **Dữ liệu nằm ngoài phạm vi được tuyên bố** của phép lọc: ví dụ báo cáo chỉ tính `eventType=SALE` và tất cả loại khác được route theo hợp đồng.
-- **Telemetry best effort** mà hợp đồng cho phép sampling/drop một số event và đã có thống kê sai số.
+- **Control events carrying no business data**, such as schema-defined heartbeats/keepalives.
+- **Already-committed duplicates** sharing identity and content per contract; produce no second effect.
+- **Data outside the declared filter scope**: e.g., a report counting only `eventType=SALE` where other types are routed per contract.
+- **Best-effort telemetry** where the contract allows sampling/dropping events with error-margin tracking.
 
-SKIP cần trả lời:
+SKIP must answer:
 
-1. **Lý do cụ thể:** `CONTROL_RECORD`, `DUPLICATE_COMMITTED`, `OUT_OF_SCOPE`, không chỉ `UNKNOWN`.
-2. **Bằng chứng:** offset/ID/logic version, kết quả kiểm tra dedup hoặc filter.
-3. **Tác động dữ liệu:** event có làm thay đổi count/tổng hay không, có vào denominator QA không?
-4. **Progress:** quyết định skip đã được ghi nhận đủ để source có thể được ack mà không mất event cần xử lý.
-5. **Khả năng audit:** có thể đối soát số bản ghi accepted/filtered/skipped với số nguồn.
+1. **Specific reason:** `CONTROL_RECORD`, `DUPLICATE_COMMITTED`, `OUT_OF_SCOPE`, never merely `UNKNOWN`.
+2. **Evidence:** offset/ID/logic version, dedup or filter check result.
+3. **Data impact:** whether the event affects counts/sums or enters the QA denominator.
+4. **Progress:** skip decision is recorded sufficiently so the source can be acked without losing real events.
+5. **Auditability:** accepted/filtered/skipped counts reconcile against source counts.
 
-### “Skip bản ghi lỗi” là chính sách nguy hiểm
+### "Skipping Error Records" Is a Dangerous Policy
 
-Ví dụ thiếu `amountCents` nhưng code âm thầm coi là 0:
+For example, missing `amountCents` silently treated as 0:
 
 ```java
-// SAI nếu hợp đồng không cho mặc định amount = 0:
+// WRONG if contract does not allow default amount = 0:
 long cents;
 try {
     cents = Long.parseLong(rawAmount);
 } catch (NumberFormatException ex) {
-    cents = 0L; // biến lỗi thành giao dịch 0 đồng
+    cents = 0L; // turns an error into a zero-amount transaction
 }
 ```
 
-Báo cáo có vẻ hoàn chỉnh vì số record không đổi, nhưng tổng tiền thiếu. Nếu trường bắt buộc sai, phải QUARANTINE hoặc STOP theo contract, không “sửa chữa” bằng giá trị đoán.
+The report looks complete because record counts match, yet total revenue is short. If a required field is invalid, you must QUARANTINE or STOP per contract—never "repair" via guessed defaults.
 
-### Duplicate không đồng nghĩa business key trùng
+### Duplicate Events Are Not Duplicate Business Keys
 
-`orderId=O-7` có thể xuất hiện trong `OrderCreated` và `OrderCorrected` với revision khác nhau; nếu dedup chỉ theo `orderId`, bạn có thể bỏ mất correction hợp lệ. Nên phân biệt:
+`orderId=O-7` may appear in `OrderCreated` and `OrderCorrected` with different revisions; deduping strictly by `orderId` drops valid corrections. Distinguish:
 
-- `eventId`: danh tính một event bất biến.
-- `businessKey`: đối tượng nghiệp vụ liên quan.
-- `sourceOffset`: vị trí trong partition nguồn.
-- `revision`: thứ tự thay đổi của một đối tượng.
-- `outputKey`: danh tính một cặp join hoặc cửa sổ tổng hợp.
+- `eventId`: identity of an immutable event.
+- `businessKey`: the related business entity.
+- `sourceOffset`: position in the source partition.
+- `revision`: change sequence of an entity.
+- `outputKey`: identity of a join pair or aggregation window.
 
-Chỉ skip duplicate nếu **khóa, phạm vi retention và nội dung** phù hợp với hợp đồng.
+Skip duplicates only if **key, retention scope, and content** match the contract.
 
-## 8. Khi nào QUARANTINE?
+## 8. When to QUARANTINE?
 
-QUARANTINE là cách giữ bản ghi không đủ điều kiện đi qua đường chính **mà không làm mất khả năng xử lý lại**.
+QUARANTINE retains records ineligible for the main path **without losing the ability to reprocess them**.
 
-Thường phù hợp khi:
+Usually suitable when:
 
-- Bản ghi đơn lẻ thiếu ID hoặc thiếu field bắt buộc nhưng có thể nhận diện nguồn bằng partition/offset.
-- Timestamp không parse được hoặc vượt miền hợp lệ.
-- Currency/code sản phẩm chưa được mapping, và hợp đồng cho phép báo cáo tạm thời thiếu những record này với báo cáo chất lượng đi kèm.
-- Payload không theo schema hỗ trợ nhưng có thể cách ly **theo version đã định nghĩa**, nếu đây là lỗi riêng lẻ và không phải sự thay đổi schema diện rộng.
-- Event rất muộn sau watermark final cần một quy trình correction/backfill khác đường streaming chính.
+- An isolated record lacks an ID or required field but can be located by source partition/offset.
+- A timestamp is unparseable or out of valid bounds.
+- A currency/product code lacks mapping, and the contract allows temporarily omitting such records with an accompanying quality report.
+- Payload violates supported schema yet can be isolated **by defined version**, provided it is an isolated error rather than widespread schema drift.
+- Very late events past the final watermark require a separate correction/backfill workflow outside the main streaming path.
 
-### Quarantine không phải bãi rác
+### Quarantine Is Not a Dumping Ground
 
-Một bản ghi cách ly tối thiểu nên gắn với:
+A quarantined record should attach at minimum:
 
-| Trường | Vì sao cần |
+| Field | Why Needed |
 |---|---|
-| `quarantineId` | Idempotency khi cùng record bị gửi lại |
-| `sourceName` / `partition` / `offset` | Tìm lại đúng record nguồn |
-| `sourceSnapshotVersion` | Đảm bảo nguồn có thể được tái lập |
-| `eventId` (nếu parse được) | Liên kết record nghiệp vụ |
-| `errorCode` / `fieldPath` | Biết lỗi gì và ở trường nào |
-| `contractVersion` / `logicVersion` | Biết quy tắc đã áp dụng |
-| `payloadRef` hoặc bản raw được bảo vệ | Có đủ dữ liệu để sửa/replay |
-| `payloadHash` | Phát hiện nội dung thay đổi ngoài hợp đồng |
-| `firstSeenAt` / `attempt` | Theo dõi thời gian tồn đọng |
+| `quarantineId` | Idempotency when the same record is redelivered |
+| `sourceName` / `partition` / `offset` | Locate the exact source record |
+| `sourceSnapshotVersion` | Ensure the source is reproducible |
+| `eventId` (if parseable) | Link business record |
+| `errorCode` / `fieldPath` | Know what failed and in which field |
+| `contractVersion` / `logicVersion` | Know which rules applied |
+| `payloadRef` or protected raw copy | Sufficient data for repair/replay |
+| `payloadHash` | Detect uncontracted payload changes |
+| `firstSeenAt` / `attempt` | Track backlog age |
 | `status` | OPEN, TRIAGED, FIXED, REPLAYED, CLOSED |
-| `owner` / `resolutionReason` | Trách nhiệm và bằng chứng đóng |
+| `owner` / `resolutionReason` | Accountability and closure evidence |
 
-Nếu dữ liệu có thông tin nhạy cảm, chỉ lưu payload trong kho được phân quyền/mã hóa với retention phù hợp; trong log/metric chỉ nên dùng ID/hash/trích yếu an toàn.
+If data contains sensitive fields, store payloads only in permission-controlled/encrypted storage with proper retention; logs/metrics should carry only safe IDs/hashes/summaries.
 
-### Cách ly xong rồi sao?
+### What Happens After Quarantine?
 
-Một quy trình khép kín:
+A closed-loop workflow:
 
 ```text
 QUARANTINE (durable)
-   -> phân loại nguyên nhân
-   -> sửa nguồn hoặc cập nhật mapping/schema
-   -> phát lại bằng cùng event identity hoặc revision mới theo hợp đồng
-   -> kiểm tra idempotency ở sink
-   -> đối soát kết quả + version
-   -> đóng quarantine với bằng chứng
+   -> classify root cause
+   -> fix source or update mapping/schema
+   -> replay with same event identity or new revision per contract
+   -> verify sink idempotency
+   -> reconcile results + version
+   -> close quarantine with evidence
 ```
 
-**Ghi vào DLQ không có nghĩa dữ liệu đã được xử lý thành công.** Hệ thống chỉ có thể tuyên bố “đường chính đã xử lý hết các record *được chấp nhận*” trong phạm vi chính sách; phải báo rõ còn bao nhiêu giá trị nghiệp vụ bị cách ly và chưa đưa vào báo cáo.
+**Writing to a DLQ does not mean the data has been processed successfully.** The system can only claim "the main path finished all *accepted* records" within policy; it must report how much business value remains quarantined and excluded from the report.
 
-## 9. RETRY: lỗi tạm thời không phải dữ liệu xấu
+## 9. RETRY: Transient Failures Are Not Bad Data
 
-Lỗi có thể phục hồi:
+Recoverable failures:
 
-- Kết nối tới database bị reset; query time out.
-- API trả `429 Too Many Requests` hoặc `503 Service Unavailable`.
-- Deadlock/serialization conflict trong transaction có thể retry **toàn transaction** an toàn.
-- Object storage trả lỗi tạm thời.
-- Checkpoint upload bị gián đoạn và có cơ chế khôi phục.
+- Database connection reset; query timeout.
+- API returns `429 Too Many Requests` or `503 Service Unavailable`.
+- Transaction deadlock/serialization conflict where **the whole transaction** can safely retry.
+- Object storage returns a transient error.
+- Checkpoint upload interrupted with a recovery mechanism.
 
-Một chính sách retry có giới hạn gồm:
+A bounded retry policy includes:
 
-| Thuộc tính | Ví dụ | Mục đích |
+| Property | Example | Purpose |
 |---|---|---|
-| `maxAttempts` | 3 lần | Tránh vòng lặp vô hạn |
-| `perAttemptTimeout` | 2 giây | Không chờ một thao tác không hồi đáp |
-| `overallDeadline` | 10 giây | Chặn tổng thời gian retry |
-| `backoff` | 200 ms → 400 ms → 800 ms | Giảm tải khi lỗi |
-| `jitter` | Thêm ngẫu nhiên trong khoảng | Tránh mọi worker retry cùng lúc |
-| `retryableCodes` | 429/503/timeout | Không retry lỗi schema vĩnh viễn |
-| `idempotencyKey` | `source+partition+offset+version` | Ngăn side effect trùng khi response mất |
-| `fallback` | STOP hoặc route durable backlog | Rõ hành động sau khi hết budget |
+| `maxAttempts` | 3 attempts | Avoid infinite loops |
+| `perAttemptTimeout` | 2 seconds | Avoid waiting on unresponsive calls |
+| `overallDeadline` | 10 seconds | Cap total retry duration |
+| `backoff` | 200 ms → 400 ms → 800 ms | Reduce load during failure |
+| `jitter` | Add controlled randomness | Prevent all workers retrying simultaneously |
+| `retryableCodes` | 429/503/timeout | Do not retry permanent schema errors |
+| `idempotencyKey` | `source+partition+offset+version` | Prevent duplicate side effects on lost responses |
+| `fallback` | STOP or route to durable backlog | Clear action after budget exhaustion |
 
-Các con số chỉ minh họa; phải tính quota của hệ đích và thời gian xử lý/SLAs thực tế. Khi bên ngoài trả `Retry-After`, cần xét và tôn trọng theo hợp đồng.
+Numbers are illustrative only; calculate against actual target quotas and processing SLAs. When an external dependency supplies `Retry-After`, evaluate and respect it per contract.
 
-### Timeout sau ghi là trường hợp đặc biệt
+### Timeout After Write Is a Special Case
 
-Một HTTP/DB request có thể **đã commit ở server** nhưng client không nhận response. Retry một phép `UPDATE total = total + amount` không có idempotency sẽ đếm trùng. Trước khi retry, cần:
+An HTTP/DB request may have **committed on the server** even though the client lost the response. Retrying an unguarded `UPDATE total = total + amount` double-counts. Before retrying, you need:
 
-- Dùng idempotency key bền vững được server hỗ trợ;
-- Hoặc tra trạng thái giao dịch theo request ID;
-- Hoặc ghi delta qua transaction/unique event ID;
-- Hoặc dừng và đối soát nếu đích không cho biết effect đã xảy ra.
+- A durable idempotency key supported by the server;
+- Or transaction status lookup by request ID;
+- Or delta recording via transaction/unique event ID;
+- Or halting and reconciling if the target cannot report whether the effect occurred.
 
-**Retry-safe** là đặc tính của toàn thao tác và giao thức commit, không phải tính chất do đặt ba dòng `try/catch` mà có.
+**Retry-safety** is a property of the full operation and commit protocol, not something gained by wrapping three lines in `try/catch`.
 
-## 10. Ngân sách chất lượng dữ liệu: bao nhiêu lỗi thì phải dừng?
+## 10. Data Quality Budgets: How Many Errors Before Stopping?
 
-Nếu hợp đồng cho phép cách ly một số bản ghi, cần đặt **quality gate** để pipeline không chạy tiếp khi lỗi trở thành sự cố hệ thống.
+If the contract permits quarantining some records, set a **quality gate** so the pipeline halts when errors become systemic.
 
-Các cách định nghĩa:
+Ways to define it:
 
-- Số lỗi tuyệt đối: không quá 2 record bị cách ly trong một work unit.
-- Tỷ lệ: không quá 0,1% record của batch bị cách ly.
-- Theo loại lỗi: `UNKNOWN_SCHEMA = 0 tolerance`; `MISSING_OPTIONAL_FIELD` có ngưỡng riêng.
-- Theo thời gian: không quá 5 event lỗi/phút trong cửa sổ đo ổn định.
-- Theo khóa/tenant: không một khách hàng hoặc nguồn con nào vượt ngưỡng nghiêm trọng.
-- Theo giá trị nghiệp vụ: tổng số tiền **có thể bị ảnh hưởng** bởi record cách ly, không chỉ số record.
+- Absolute error count: at most 2 quarantined records per work unit.
+- Percentage: at most 0.1% of batch records quarantined.
+- By error type: `UNKNOWN_SCHEMA = 0 tolerance`; `MISSING_OPTIONAL_FIELD` has its own threshold.
+- Over time: at most 5 error events/minute in a steady measurement window.
+- By key/tenant: no single customer or sub-source exceeds a critical threshold.
+- By business value: total monetary amount **potentially affected** by quarantined records, not just record counts.
 
-### Mẫu số và ngưỡng khởi động
+### Denominator and Warm-up Thresholds
 
-Giả sử 2 record lỗi trong 10 record đầu: tỷ lệ 20%. Sau khi xử lý đủ 100.000 record, vẫn hai lỗi: 0,002%. Nếu policy chỉ dựa trên tỷ lệ tức thời, pipeline có thể dừng quá sớm hoặc bỏ qua một đợt lỗi ngắn đáng chú ý.
+Suppose 2 of the first 10 records fail: 20% error rate. After processing all 100,000 records, still only 2 errors: 0.002%. If policy relies purely on instantaneous ratios, the pipeline may stop prematurely or miss a notable burst.
 
-Hãy quy định:
+Specify:
 
-1. **Phạm vi đo:** per batch, per partition, per source, sliding event-time hay processing-time window.
-2. **Mẫu số:** tất cả source record, record parse được, hay record thuộc nghiệp vụ? Heartbeat có nằm trong mẫu số không?
-3. **Minimum sample size:** ví dụ chỉ đánh giá tỷ lệ khi đã nhận ít nhất 1.000 record, nhưng giới hạn tuyệt đối/critical error vẫn có hiệu lực ngay.
-4. **Hành động khi vượt:** dừng publish, dừng input partition, hay dừng toàn job.
-5. **Cách đếm retry:** cùng event lỗi bị phát lại ba lần phải đếm **một record lỗi** hay ba attempt? Thông thường metric cần cả hai, quality budget nên thống nhất theo record identity.
+1. **Measurement scope:** per batch, per partition, per source, sliding event-time or processing-time window.
+2. **Denominator:** all source records, parseable records, or business records? Do heartbeats enter the denominator?
+3. **Minimum sample size:** e.g., evaluate ratio only after receiving at least 1,000 records, while absolute/critical limits apply immediately.
+4. **Action on breach:** block publishing, stop input partition, or stop entire job.
+5. **Retry counting:** if one bad event is redelivered three times, does it count as **one error record** or three attempts? Usually metrics track both, while quality budgets align on record identity.
 
-**Không điều chỉnh quality budget để “làm xanh dashboard”.** Nếu thiếu doanh thu do dữ liệu bị cách ly, báo cáo phải được đánh dấu **INCOMPLETE/PROVISIONAL** hoặc chặn publish khi hợp đồng yêu cầu đầy đủ.
+**Never adjust quality budgets just to "turn dashboards green".** If revenue is missing due to quarantined data, mark the report **INCOMPLETE/PROVISIONAL** or block publishing when completeness is required.
 
-### Quy tắc kết hợp
+### Combined Rules
 
-Ví dụ:
+Example:
 
 ```text
-STOP ngay nếu UNKNOWN_SCHEMA hoặc DUPLICATE_CONFLICT.
+STOP immediately on UNKNOWN_SCHEMA or DUPLICATE_CONFLICT.
 
-QUARANTINE tối đa 2 bản ghi lỗi định dạng trong một unit.
-Đến lỗi thứ 3: STOP unit, không tự mark lỗi thứ 3 là đã xử lý.
+QUARANTINE at most 2 format-error records per unit.
+On the 3rd error: STOP unit, do not self-mark the 3rd error as handled.
 
-SKIP HEARTBEAT được loại khỏi mẫu số dữ liệu bán hàng.
+SKIP HEARTBEAT is excluded from the sales data denominator.
 
-Chỉ publish doanh thu FINAL nếu:
-  - mọi unit bắt buộc đã commit;
-  - số quarantine còn OPEN nằm trong hợp đồng báo cáo;
-  - đối soát source/accepted/skipped/quarantined thành công.
+Publish FINAL revenue only if:
+  - all required units have committed;
+  - OPEN quarantines stay within the reporting contract;
+  - source/accepted/skipped/quarantined reconciliation succeeds.
 ```
 
-Ngưỡng phải được gắn version, lưu vào audit và áp dụng nhất quán qua retry/restart.
+Thresholds must be versioned, logged in audits, and applied consistently across retries/restarts.
 
-## 11. Phân biệt “bỏ qua khỏi tổng hợp” và “không được mất”
+## 11. Distinguishing "Excluded from Aggregation" from "Never Lost"
 
-Với pipeline tài chính, một bản ghi bị quarantine **không được đóng góp vào tổng tạm thời**; nhưng dữ liệu vẫn phải được giữ để có thể sửa và hạch toán sau. Nếu báo cáo được phép công bố khi còn quarantine, phải ghi rõ:
+In financial pipelines, a quarantined record **must not contribute to interim totals**; yet its data must be preserved for repair and later accounting. If a report may be published while quarantines remain, state clearly:
 
 ```text
 reportStatus = PROVISIONAL
@@ -363,7 +363,7 @@ currency = USD
 logicVersion = sales-v3
 ```
 
-Không được cộng lượng tiền **không parse được** thành 0 rồi tuyên bố tổng là chính xác. Nếu nguồn có thể cho tổng kiểm chứng riêng (control totals), hãy đối soát:
+Never add **unparseable** amounts as 0 and claim the total is exact. If the source provides control totals, reconcile:
 
 ```text
 sourceRecords
@@ -371,39 +371,39 @@ sourceRecords
     + quarantinedRecords + recordsNotYetCommitted
 ```
 
-Đẳng thức trên cần xác định cách tính **unique record identity** để replay không tăng `sourceRecords` nhiều lần. Với lỗi STOP, record gây lỗi vẫn nằm trong `recordsNotYetCommitted` hoặc một trạng thái fail được giữ để retry, chứ không được tự tính là processed.
+This equation requires defining **unique record identity** so replays do not inflate `sourceRecords`. For STOP errors, the failing record remains in `recordsNotYetCommitted` or a held failed state for retry, never counted as processed.
 
-## 12. Atomicity: không được ACK trước khi quarantine có hiệu lực bền vững
+## 12. Atomicity: Never ACK Before Quarantine Is Durably Persisted
 
-Sơ đồ sai thường gặp:
+Common broken sequence:
 
 ```text
-1. Đọc event E-9 từ broker.
-2. Gửi E-9 đến DLQ bằng API bất đồng bộ.
-3. ACK offset ngay.
-4. Tiến trình chết trước khi DLQ thực sự ghi E-9.
+1. Read event E-9 from broker.
+2. Send E-9 to DLQ using an asynchronous API.
+3. ACK offset immediately.
+4. Process crashes before DLQ actually writes E-9.
 
-=> Nguồn đã tiến, DLQ không có E-9.
-=> E-9 bị mất.
+=> Source has advanced, DLQ lacks E-9.
+=> E-9 is lost.
 ```
 
-**Một lời gọi gửi asynchronous trả về Future chưa phải bằng chứng bản ghi đã commit.** Cần đợi xác nhận bền vững và phối hợp với tiến độ nguồn, hoặc dùng giao thức transactional phù hợp.
+**An asynchronous send returning a Future is not proof the record committed.** You must await durable confirmation and coordinate with source progress, or use an appropriate transactional protocol.
 
-### 12.1. Ba loại quyết định đều cần commit semantics
+### 12.1. All Three Decision Types Need Commit Semantics
 
-| Quyết định | Điều cần bền vững trước khi tiến nguồn |
+| Decision | What Must Be Durable Before Advancing Source |
 |---|---|
-| APPLY | Output và state/marker đã commit theo hợp đồng |
-| SKIP | Quyết định skip có thể audit/dedup và không bỏ một effect bắt buộc |
-| QUARANTINE | Bản ghi/bằng chứng cách ly đã được commit tại kho đích |
-| STOP | **Không** tiến qua record chưa xử lý; giữ thông tin để khôi phục |
+| APPLY | Output and state/marker committed per contract |
+| SKIP | Skip decision is auditable/dedupable and drops no required effect |
+| QUARANTINE | Error record/evidence committed at target store |
+| STOP | **Do not** advance past unprocessed records; preserve recovery state |
 
-Nếu có một **database transactional** lưu progress, aggregate và quarantine, có thể ghi chúng **trong cùng transaction**. Nếu nguồn broker và DLQ là các topic Kafka, có thể dùng transaction broker cho output/offset trong phạm vi nó hỗ trợ và với cấu hình consumer phù hợp. Nếu DLQ là một SaaS API không transaction chung với nguồn, cần **outbox/inbox, idempotency hoặc checkpoint/commit protocol** để giải quyết khoảng bất định.
+If a **transactional database** stores progress, aggregates, and quarantine, they can be written **in the same transaction**. If the source broker and DLQ are Kafka topics, broker transactions can cover outputs/offsets within supported bounds and proper consumer isolation settings. If the DLQ is an external SaaS API sharing no transaction with the source, use **outbox/inbox, idempotency, or a checkpoint/commit protocol** to close the uncertainty window.
 
-### 12.2. Gợi ý schema SQL cho quarantine
+### 12.2. Suggested SQL Schema for Quarantine
 
 ```sql
--- Ví dụ PostgreSQL; quarantineId phải ổn định qua retry.
+-- PostgreSQL example; quarantineId must remain stable across retries.
 CREATE TABLE quarantined_events (
     quarantine_id TEXT PRIMARY KEY,
     source_name TEXT NOT NULL,
@@ -423,43 +423,43 @@ ON quarantined_events (
 );
 ```
 
-Nếu số thứ tự nguồn có thể bị tái sử dụng ở các snapshot, `source_version` phải phân biệt những snapshot khác nhau. Nếu nguồn có record theo ID khác hoặc offset bị thay đổi theo connector, cần thiết kế identity theo giao thức thực; đừng áp duy nhất một khóa mặc định cho mọi hệ.
+If source sequence numbers can be reused across snapshots, `source_version` must distinguish snapshots. If sources identify records differently or connectors alter offsets, design identity around the real protocol rather than forcing one default key everywhere.
 
-### 12.3. Ghi cùng transaction
+### 12.3. Writing in the Same Transaction
 
 ```text
 BEGIN
-  - Đọc progress của source partition và khóa để tránh race.
-  - Tính quyết định xử lý theo contract version.
-  - Nếu APPLY: ghi output/idempotency marker.
-  - Nếu QUARANTINE: upsert record cách ly theo source identity.
-  - Nếu SKIP: ghi marker/audit cần thiết.
-  - Chỉ khi toàn bộ thành công: cập nhật next source position.
+  - Read source partition progress and lock to prevent races.
+  - Compute processing decision under contract version.
+  - If APPLY: write output/idempotency marker.
+  - If QUARANTINE: upsert quarantine record by source identity.
+  - If SKIP: write required marker/audit.
+  - Only when all succeed: update next source position.
 COMMIT
 ```
 
-Khi rollback, cả output/quarantine/progress đều không được công bố. Khi commit nhưng ACK nguồn bị mất, lần replay nhận thấy marker/progress đã tồn tại và không tạo effect trùng. Đây là một **thiết kế cụ thể** cho các tài nguyên cùng transaction, không tự tạo atomicity với mọi hệ ngoài database.
+On rollback, none of output/quarantine/progress is exposed. If commit succeeds but source ACK is lost, replay detects the existing marker/progress and creates no duplicate effects. This is a **concrete design** for resources within the same transaction; it does not automatically make external non-DB systems atomic.
 
-## 13. Java 17: quyết định có kiểu, không nuốt lỗi và không bỏ record âm thầm
+## 13. Java 17: Typed Decisions, Never Swallowing Errors or Silently Dropping Records
 
-Ví dụ này mô phỏng **một partition batch hữu hạn trong một JVM**, dữ liệu đầu vào được biểu diễn bằng chuỗi phân cách ký tự `|`:
+This example simulates **a finite batch partition inside one JVM**, with input rows formatted as `|`-delimited strings:
 
 ```text
 schemaVersion|eventId|kind|category|currency|amountCents
 ```
 
-Contract minh họa:
+Illustrative contract:
 
-- Hỗ trợ `v1`; không hỗ trợ `v2` thì STOP để kiểm tra contract.
-- `HEARTBEAT` hợp lệ, không có đóng góp tiền: SKIP.
-- `SALE`: amount phải không âm; `CORRECTION` có thể âm, vẫn tính trong tổng nếu hợp lệ.
-- Chỉ hỗ trợ `USD`; currency khác được QUARANTINE theo ví dụ (có thể thay STOP trong nghiệp vụ thật).
-- Thiếu ID, sai số tiền hoặc định dạng: QUARANTINE nếu chưa vượt **2 record cách ly/unit**.
-- Event ID đã áp với nội dung cùng dạng chuẩn hóa: SKIP duplicate; cùng ID nhưng nội dung khác: STOP.
-- Bất kỳ lỗi overflow khi cộng tổng: STOP.
-- Tiến độ offset trong ví dụ **liền nhau từ 0** cho cùng partition; STOP không làm tiến con trỏ qua record lỗi.
+- Supports `v1`; unsupported `v2` triggers STOP for contract inspection.
+- Valid `HEARTBEAT` carries no monetary contribution: SKIP.
+- `SALE`: amount must be non-negative; `CORRECTION` may be negative and still contributes to totals if valid.
+- Only `USD` is supported; other currencies are QUARANTINED in this example (could be STOP in real business rules).
+- Missing ID, invalid amount, or bad format: QUARANTINE while under **2 quarantined records/unit**.
+- Already-applied event ID with identical normalized content: SKIP duplicate; same ID with different content: STOP.
+- Any overflow when summing totals: STOP.
+- Offsets in the example are **contiguous from 0** within the same partition; STOP does not advance the cursor past the offending record.
 
-Đây là mô hình **quyết định và state trong RAM** để giải thích thuật toán. Nó **không tự cung cấp durable quarantine, transaction hay exactly-once**. Production cần kết hợp với giao thức ở mục 12.
+This is an **in-memory decision and state model** to illustrate the algorithm. It **does not provide durable quarantine, transactions, or exactly-once guarantees**. Production must pair this with the protocols in Section 12.
 
 ```java
 import java.util.ArrayList;
@@ -531,19 +531,19 @@ public class ErrorDecisionContractDemo {
             if (payload == null) {
                 return new Parsed(null, decision(
                         Action.QUARANTINED, Reason.BAD_FORMAT,
-                        "Payload rỗng/null"));
+                        "Empty/null payload"));
             }
 
             String[] fields = payload.split("\\|", -1);
             if (fields.length != 6) {
                 return new Parsed(null, decision(
                         Action.QUARANTINED, Reason.BAD_FORMAT,
-                        "Cần đúng 6 cột"));
+                        "Requires exactly 6 columns"));
             }
             if (!"v1".equals(fields[0])) {
                 return new Parsed(null, decision(
                         Action.STOPPED, Reason.UNKNOWN_SCHEMA,
-                        "Schema version chưa được hỗ trợ"));
+                        "Unsupported schema version"));
             }
 
             String id = fields[1].trim();
@@ -557,14 +557,14 @@ public class ErrorDecisionContractDemo {
             if (id.isBlank()) {
                 return new Parsed(null, decision(
                         Action.QUARANTINED, Reason.MISSING_FIELD,
-                        "Thiếu eventId"));
+                        "Missing eventId"));
             }
 
             if (!kind.equals("SALE") && !kind.equals("CORRECTION")
                     && !kind.equals("HEARTBEAT")) {
                 return new Parsed(null, decision(
                         Action.STOPPED, Reason.UNKNOWN_KIND,
-                        "Event kind chưa được định nghĩa"));
+                        "Undefined event kind"));
             }
 
             long amount;
@@ -573,40 +573,40 @@ public class ErrorDecisionContractDemo {
             } catch (NumberFormatException ex) {
                 return new Parsed(null, decision(
                         Action.QUARANTINED, Reason.INVALID_AMOUNT,
-                        "Amount không phải long hợp lệ"));
+                        "Amount is not a valid long"));
             }
 
             if (kind.equals("HEARTBEAT")) {
                 if (amount != 0L) {
                     return new Parsed(null, decision(
                             Action.STOPPED, Reason.UNKNOWN_KIND,
-                            "HEARTBEAT không được mang amount"));
+                            "HEARTBEAT must not carry amount"));
                 }
                 return new Parsed(null, decision(
                         Action.SKIPPED, Reason.CONTROL_RECORD,
-                        "Heartbeat không đóng góp vào doanh thu"));
+                        "Heartbeat does not contribute to revenue"));
             }
 
             if (category.isBlank()) {
                 return new Parsed(null, decision(
                         Action.QUARANTINED, Reason.MISSING_FIELD,
-                        "Thiếu category"));
+                        "Missing category"));
             }
             if (!currency.equals("USD")) {
                 return new Parsed(null, decision(
                         Action.QUARANTINED,
                         Reason.UNSUPPORTED_CURRENCY,
-                        "Currency chưa có chính sách xử lý"));
+                        "Currency lacks handling policy"));
             }
             if (kind.equals("SALE") && amount < 0L) {
                 return new Parsed(null, decision(
                         Action.QUARANTINED, Reason.NEGATIVE_SALE,
-                        "SALE không cho phép amount âm"));
+                        "SALE does not allow negative amount"));
             }
 
             return new Parsed(
                     new Event(id, kind, category, currency, amount),
-                    decision(Action.APPLIED, Reason.NONE, "Hợp lệ"));
+                    decision(Action.APPLIED, Reason.NONE, "Valid"));
         }
 
         private Decision stop(Reason reason, String note) {
@@ -626,23 +626,23 @@ public class ErrorDecisionContractDemo {
                     || raw.offset() < 0L
                     || raw.offset() == Long.MAX_VALUE) {
                 return stop(Reason.BAD_FORMAT,
-                        "Source identity không hợp lệ");
+                        "Invalid source identity");
             }
 
             long expected = nextOffset.getOrDefault(
                     raw.partition(), 0L);
             if (raw.offset() < expected) {
-                // Demo giả định source snapshot bất biến.
-                // Production phải xác minh nguồn/offset/version,
-                // không chỉ so sánh số offset nhỏ hơn.
+                // Demo assumes an immutable source snapshot.
+                // Production must verify source/offset/version,
+                // not merely compare smaller offset numbers.
                 skipped++;
                 return decision(Action.SKIPPED,
                         Reason.REPLAY_OFFSET,
-                        "Offset đã được xử lý trong demo");
+                        "Offset already processed in demo");
             }
             if (raw.offset() > expected) {
                 return stop(Reason.OFFSET_GAP,
-                        "Không được nhảy qua offset chưa xử lý");
+                        "Cannot jump past unprocessed offset");
             }
 
             Parsed classified = classify(raw.payload());
@@ -658,7 +658,7 @@ public class ErrorDecisionContractDemo {
             if (result.action() == Action.QUARANTINED) {
                 if (quarantine.size() >= MAX_QUARANTINED) {
                     return stop(Reason.QUALITY_BUDGET_EXCEEDED,
-                            "Vượt ngân sách quarantine của unit");
+                            "Exceeded unit quarantine budget");
                 }
                 quarantine.add(new Quarantine(
                         raw.partition(), raw.offset(),
@@ -673,13 +673,13 @@ public class ErrorDecisionContractDemo {
             if (old != null) {
                 if (!old.equals(event)) {
                     return stop(Reason.DUPLICATE_CONFLICT,
-                            "Cùng eventId nhưng nội dung khác");
+                            "Same eventId with differing content");
                 }
                 skipped++;
                 advance(raw);
                 return decision(Action.SKIPPED,
                         Reason.DUPLICATE_EVENT,
-                        "Đã áp cùng eventId/content");
+                        "Already applied same eventId/content");
             }
 
             String groupKey =
@@ -695,10 +695,10 @@ public class ErrorDecisionContractDemo {
                                 event.amountCents()));
             } catch (ArithmeticException ex) {
                 return stop(Reason.NUMERIC_OVERFLOW,
-                        "Aggregate không thể biểu diễn bằng long");
+                        "Aggregate cannot be represented as long");
             }
 
-            // Một thread, không có external side effect.
+            // Single thread, no external side effects.
             totals.put(groupKey, updated);
             acceptedById.put(event.eventId(), event);
             applied++;
@@ -740,7 +740,7 @@ public class ErrorDecisionContractDemo {
             System.out.println(offset + ": " + result.action()
                     + " / " + result.reason());
             if (result.action() == Action.STOPPED) {
-                // Chưa xử lý offset dừng và những offset sau.
+                // Unprocessed halting offset and subsequent offsets.
                 break;
             }
         }
@@ -759,7 +759,7 @@ public class ErrorDecisionContractDemo {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 0: APPLIED / NONE
@@ -777,35 +777,35 @@ nextOffset=7
 totals={USD/LAPTOP=Stats[count=1, amountCents=2500], USD/PHONE=Stats[count=3, amountCents=1400]}
 ```
 
-Record ở offset `8` **không** được xử lý vì schema `v2` ở offset `7` buộc STOP. Con trỏ vẫn ở `nextOffset=7`, không bỏ qua record đang lỗi. Tổng minh họa của các event đã APPLY là `2500 + 1400 = 3900` cent; heartbeat và bản gửi lại E-03 không được cộng; sự kiện dùng EUR ở quarantine không bị tự động quy đổi hoặc coi là 0 USD.
+The record at offset `8` is **not** processed because schema `v2` at offset `7` forced STOP. The cursor stays at `nextOffset=7`, not skipping the failing record. The illustrative sum of APPLIED events is `2500 + 1400 = 3900` cents; the heartbeat and redelivered E-03 are not added; the quarantined EUR event is neither auto-converted nor treated as 0 USD.
 
-### 13.1. Tại sao code trả kết quả có kiểu?
+### 13.1. Why Does the Code Return a Typed Result?
 
-`Decision(Action, Reason, note)` cho caller biết **hành động** và **lý do**. Điều này tốt hơn `boolean success` vì:
+`Decision(Action, Reason, note)` tells the caller both the **action** and the **reason**. This is better than `boolean success` because:
 
-- `SKIPPED` là hành động hợp lệ, không phải ngẫu nhiên “không có output”.
-- `QUARANTINED` cần một giao dịch lưu bằng chứng, không thể được coi giống `APPLIED`.
-- `STOPPED` phải ngăn commit tiến độ và báo lỗi lên coordinator.
-- Các reason code ổn định giúp audit, quality metrics và phân loại cảnh báo.
+- `SKIPPED` is a valid action, not an accidental "no output".
+- `QUARANTINED` requires a transaction storing evidence, not to be treated the same as `APPLIED`.
+- `STOPPED` must prevent progress commits and escalate failure to the coordinator.
+- Stable reason codes aid auditing, quality metrics, and alert classification.
 
-Trong production có thể dùng `sealed interface` cho kết quả với payload chi tiết theo từng loại, hoặc các dạng `Result<T, Error>`; mục tiêu chính là **không để sai sót bị chôn trong `catch(Exception) {}`**.
+In production, a `sealed interface` can represent results with typed payloads per variant, or `Result<T, Error>` forms; the main goal is **never burying errors inside `catch(Exception) {}`**.
 
-### 13.2. Giới hạn minh họa cần nêu rõ
+### 13.2. Illustrative Limitations to Note Explicitly
 
-1. **Toàn bộ dữ liệu ở RAM**, không có transaction, DLQ bền vững hoặc consumer broker thật. Việc `nextOffset` tăng trong mã **không phải** một source commit an toàn sau crash.
-2. Không hỗ trợ source offset có khoảng nhảy do cơ chế nguồn. Kafka thật có thể có gap trong offset được giao vì control records, compaction, read isolation...; adapter phải cung cấp hợp đồng prefix phù hợp, không copy quy tắc offset liền nhau máy móc.
-3. `acceptedById` chỉ sống trong JVM. Sau restart, bản gửi lại có thể được cộng lại; production phải giữ dedup marker trong transaction/state checkpoint.
-4. `quarantine` là `ArrayList` để demo. Trong streaming vô hạn, phải ghi side output bền vững, có quota/retention và không để raw payload nhạy cảm trong log.
-5. Mã chỉ giới hạn **số quarantine tuyệt đối** trong unit, chưa có tỷ lệ, rolling window, per-type quota hoặc chất lượng theo số tiền.
-6. Một đơn vị chỉ có một thread và chỉ xét một source partition; dùng nhiều worker phải khóa/fencing/atomic progress và identity theo source version.
-7. String phân cách `|` chỉ để dễ xem; dữ liệu thực nên dùng serializer/schema được version và cơ chế escape/trường hợp chuỗi chứa ký tự phân cách.
-8. Giá trị âm của `CORRECTION` được chấp nhận theo contract minh họa nhưng **chưa liên kết với bản SALE trước**. Nghiệp vụ có thể đòi correction ID, revision, quyền và quy tắc rút đóng góp đúng.
-9. Không có retry transient trong code vì lỗi I/O của sink không được mô phỏng; chính sách retry phải được thực hiện ở tầng I/O/transaction với idempotency.
-10. Khi STOP, các phép APPLY trước đó chỉ là state RAM trong cùng chương trình; production cần quyết định rollback **cả unit** hay commit prefix đã hoàn tất và có bằng chứng rõ.
+1. **All data lives in RAM**, with no transactions, durable DLQ, or real broker consumer. Incrementing `nextOffset` in code **is not** a crash-safe source commit.
+2. Does not support gaps in source offsets caused by source mechanics. Real Kafka can have gaps in delivered offsets due to control records, compaction, read isolation, etc.; the adapter must provide an appropriate prefix contract rather than mechanically copying contiguous-offset rules.
+3. `acceptedById` lives only within the JVM. After restart, redeliveries could double-count; production must keep dedup markers in transactions/state checkpoints.
+4. `quarantine` is an `ArrayList` for demonstration. In unbounded streaming, write a durable side output with quotas/retention and keep sensitive raw payloads out of logs.
+5. The code caps only the **absolute quarantine count** per unit, without ratios, rolling windows, per-type quotas, or monetary-value quality gates.
+6. One unit is single-threaded and handles a single source partition; multi-worker setups need locking/fencing/atomic progress and source-version-scoped identity.
+7. The `|`-delimited string is just for readability; real data should use versioned serializers/schemas with escaping/handling for fields containing delimiters.
+8. Negative `CORRECTION` values are accepted under the illustrative contract without **linking to a prior SALE**. Real businesses may require correction IDs, revisions, permissions, and exact retraction rules.
+9. There are no transient retries in the code because sink I/O errors are not simulated; retry policies must be implemented at the I/O/transaction layer with idempotency.
+10. On STOP, prior APPLY operations remain RAM state inside the same program; production must decide whether to roll back **the whole unit** or commit the completed prefix with clear evidence.
 
-## 14. Bất biến dữ liệu để chứng minh quyết định đúng
+## 14. Data Invariants to Prove Correct Decisions
 
-Giả sử mỗi record trong nguồn có một **identity duy nhất theo version**, và ta chỉ xét prefix đã commit.
+Suppose every source record has a **unique versioned identity**, and we examine only the committed prefix.
 
 ```text
 SourceRecordsInCommittedPrefix
@@ -814,24 +814,24 @@ SourceRecordsInCommittedPrefix
    + DurablyQuarantinedRecords
 ```
 
-Đẳng thức chỉ đúng nếu các tập **không chồng lấn**, mọi record có đúng một trạng thái cuối và số liệu tính theo identity thay vì attempt. Khi có replay, số lượt `recordsReadFromBroker` có thể lớn hơn `sourceRecordsInCommittedPrefix`, không được lấy số lượt đọc làm mẫu số tự nhiên cho quality budget.
+This equality holds only if the sets **do not overlap**, every record has exactly one terminal state, and counts are based on identity rather than attempts. With replays, `recordsReadFromBroker` can exceed `sourceRecordsInCommittedPrefix`; never use read attempts as the natural denominator for quality budgets.
 
-### Một số bất biến cần test
+### Invariants to Test
 
-- **Không record nào vừa APPLY vừa QUARANTINE** trong cùng projection/logic version.
-- **Không record đã STOP được đánh dấu completed** nếu chưa có quyết định sau xử lý/khôi phục.
-- **SKIP có lý do và nằm trong danh mục cho phép**, không phát sinh từ exception không phân loại.
-- **Mỗi event accepted có đúng một đóng góp** vào `SUM/COUNT` theo identity/revision tương ứng.
-- **Quarantine có thể tra cứu lại** từ source partition/offset/snapshot và reason code.
-- **Không có nguồn đã ACK nhưng không tìm thấy output/skip/quarantine marker** trong phạm vi transaction được cam kết.
-- **Quality budget được tính trên unique record identity**, không tăng chỉ vì broker replay.
-- **Báo cáo FINAL chỉ được publish** khi chất lượng/phạm vi dữ liệu đáp ứng hợp đồng; nếu còn thiếu phải thể hiện rõ.
+- **No record is both APPLIED and QUARANTINED** within the same projection/logic version.
+- **No STOPPED record is marked completed** without a post-recovery decision.
+- **SKIP has a reason within the allowed catalog**, never arising from an unclassified exception.
+- **Each accepted event contributes exactly once** to `SUM/COUNT` per corresponding identity/revision.
+- **Quarantines are traceable back** via source partition/offset/snapshot and reason code.
+- **No source is ACKed without an output/skip/quarantine marker** within the committed transaction scope.
+- **Quality budgets are measured per unique record identity**, not inflated merely by broker replays.
+- **FINAL reports are published only** when data quality/completeness satisfies the contract; any omissions must be explicitly represented.
 
-Với `SUM/COUNT` trên input hợp lệ, dùng `Math.addExact` hoặc kiểu số phù hợp để không âm thầm overflow. Với `COUNT(DISTINCT)`, cần state dedup theo phạm vi; không cộng distinct của các partition có giao nhau.
+For `SUM/COUNT` over valid inputs, use `Math.addExact` or appropriate numeric types to prevent silent overflow. For `COUNT(DISTINCT)`, maintain scoped dedup state; never add distinct counts across overlapping partitions.
 
-## 15. Batch: dừng theo work unit, không phá cả dataset
+## 15. Batch: Stop by Work Unit Without Breaking the Whole Dataset
 
-Batch hữu hạn thường xử lý file hoặc partition dữ liệu:
+Finite batches typically process files or data partitions:
 
 ```text
 File A  -> parse -> normalize -> process -> committed result A
@@ -839,365 +839,365 @@ File B  -> parse -> BAD_FORMAT -> quarantine evidence
 File C  -> unknown schema -> STOP work unit C
 ```
 
-Để restart được:
+To make restarts safe:
 
-1. Mỗi unit có ID, source fingerprint và logic/contract version.
-2. Chỉ đánh dấu **COMMITTED** khi output và trạng thái xử lý lỗi đã bền vững.
-3. Nếu unit cần **đầy đủ 100% record hợp lệ**, một quarantine có thể chặn publish dù worker khác đã tính xong.
-4. Nếu contract cho phép báo cáo tạm, kết quả phải kèm số record/giá trị bị quarantine và trạng thái PROVISIONAL.
-5. Một unit STOP không tự làm unit khác thành lỗi, nhưng global report không được tuyên bố FINAL nếu unit bắt buộc chưa commit.
-6. Khi retry, không phát lại side effect của các unit đã commit; output staging/manifest phải có attempt ID và kiểm chứng checksum.
+1. Each unit has an ID, source fingerprint, and logic/contract version.
+2. Mark **COMMITTED** only when outputs and error-handling state are durable.
+3. If a unit requires **100% of valid records**, a single quarantine may block publishing even if other workers finished.
+4. If the contract permits provisional reports, include quarantined record counts/values and the PROVISIONAL status.
+5. One unit hitting STOP does not turn other units into errors, yet the global report must not declare FINAL while a required unit remains uncommitted.
+6. On retry, never replay side effects of already-committed units; staging/output manifests must carry attempt IDs and verify checksums.
 
-### 15.1. Commit partial batch hay rollback toàn batch?
+### 15.1. Commit Partial Batch or Roll Back Whole Batch?
 
-Có hai hướng hợp lệ tùy thiết kế:
+Two valid approaches depending on design:
 
-| Hướng | Hành vi | Khi nào phù hợp? |
+| Approach | Behavior | When Suitable? |
 |---|---|---|
-| **Atomic work unit** | Toàn unit commit hoặc rollback, kể cả quarantine | Cần kết quả nhất quán và unit đủ nhỏ để retry |
-| **Committed prefix** | Commit từng microbatch/record kèm tiến độ, dừng ở record lỗi | Nguồn tuần tự replay được và mỗi phần đã commit độc lập |
+| **Atomic work unit** | Entire unit commits or rolls back, including quarantine | Consistency required and units are small enough to retry |
+| **Committed prefix** | Commit per micro-batch/record with progress, stop at error record | Replayable sequential source where committed parts are independent |
 
-Nếu chọn committed prefix, progress phải trỏ đến **prefix liên tiếp đã hoàn tất**, không dùng offset lớn nhất mà một worker từng xử lý. Khi song song nhiều unit, lưu tập unit/partition đã commit, không suy rằng mọi ID nhỏ hơn `maxCommittedId` đều hoàn thành.
+With committed prefix, progress must point to the **contiguous completed prefix**, never the highest offset any worker touched. With multiple parallel units, persist the set of committed units/partitions rather than assuming all IDs below `maxCommittedId` succeeded.
 
-### 15.2. Quarantine sau khi chạy batch
+### 15.2. Quarantine After Running a Batch
 
-Một batch cần tính tổng doanh thu ngày D có 10.000 record, trong đó ba record sai currency. Nếu contract chỉ cho phép tối đa hai quarantine/unit, batch phải STOP ở lỗi thứ ba; **không được tự bỏ lỗi thứ ba** rồi công bố tổng. Nếu sửa contract lên năm lỗi sau khi đã chạy, cần tạo logic/contract version mới và đánh giá lại tính hợp lệ của kết quả cũ.
+A batch computing day D's revenue has 10,000 records, 3 of which have bad currencies. If the contract permits at most two quarantines/unit, the batch must STOP at the third error; **never silently drop the third error** and publish the total. If the contract is later raised to five errors, create a new logic/contract version and re-evaluate the validity of old results.
 
-## 16. Streaming: poison pill và tiến độ partition
+## 16. Streaming: Poison Pills and Partition Progress
 
-Trong streaming, một record lỗi có thể trở thành **poison pill**: consumer đọc lại cùng offset, ném lỗi và restart mãi. Cách xử lý đúng tùy contract:
+In streaming, a bad record can become a **poison pill**: the consumer re-reads the same offset, throws an error, and restarts endlessly. Correct handling depends on the contract:
 
-- STOP partition, báo lỗi và chờ deploy schema/mapping mới.
-- QUARANTINE record bền vững, commit tiến độ an toàn và tiếp tục record sau.
-- SKIP nếu record đó được phép không có effect, kèm audit.
-- RETRY có giới hạn khi lỗi do sink/nguồn tạm thời, không retry parser lỗi vĩnh viễn vô hạn.
+- STOP the partition, alert, and wait for a new schema/mapping deployment.
+- QUARANTINE the record durably, commit safe progress, and proceed to subsequent records.
+- SKIP if the record is permitted to have no effect, with auditing.
+- Bounded RETRY when failures are transient sink/source issues; never retry permanent parser errors endlessly.
 
-### 16.1. Không để retry loop phá hệ thống
+### 16.1. Do Not Let Retry Loops Wreck the System
 
-Nếu consumer restart ngay hàng trăm lần/giây:
+If a consumer restarts hundreds of times per second:
 
-- Source và broker bị tăng số request.
-- DLQ có thể nhận bản ghi trùng nếu không dùng idempotency.
-- Log ngập cùng stack trace.
-- Backpressure/queue và watermark có thể không tiến.
-- Các partition khác có thể bị ảnh hưởng nếu chia chung thread/pool.
+- Source and broker request rates spike.
+- The DLQ may receive duplicate records without idempotency.
+- Logs flood with identical stack traces.
+- Backpressure/queues stall and watermarks stop advancing.
+- Other partitions may be impacted if they share thread pools.
 
-Nên có retry budget, backoff/jitter, thông báo owner và trạng thái **PAUSED/BLOCKED** cho partition. Nếu cần phân loại record, ghi reason code một lần theo source identity, đồng thời đếm số attempt riêng.
+Use retry budgets, backoff/jitter, owner notifications, and a **PAUSED/BLOCKED** partition state. When classifying records, record the reason code once per source identity while counting attempts separately.
 
-### 16.2. Watermark và dữ liệu đến rất muộn
+### 16.2. Watermarks and Very Late Data
 
-Một payment đúng event time nhưng đến sau khi interval join state đã bị dọn theo watermark/allowed lateness không nhất thiết là “bad schema”. Đây là **late-data policy**:
+A payment with a valid event time arriving after interval join state was purged by watermark/allowed lateness is not necessarily "bad schema". That is **late-data policy**:
 
-| Loại tình huống | Đường xử lý có thể phù hợp |
+| Situation | Appropriate Handling Path |
 |---|---|
-| Event đến sai thứ tự nhưng còn trong cửa sổ chấp nhận | Tiếp tục vào keyed state và update/retraction nếu được phép |
-| Event quá muộn sau FINAL | Side output/quarantine để đối soát/backfill |
-| Timestamp không parse được | Quarantine/STOP theo data quality |
-| Watermark bị đẩy sai do timestamp bất thường | STOP/điều tra nguồn và state, không chỉ drop late |
+| Out-of-order event still within accepted window | Enter keyed state and emit update/retraction if permitted |
+| Event too late after FINAL | Side output/quarantine for reconciliation/backfill |
+| Unparseable timestamp | Quarantine/STOP per data quality |
+| Watermark skewed by anomalous timestamp | STOP/investigate source and state, don't just drop late |
 
-**Exactly-once effect** không có nghĩa event cực muộn tự động góp vào cửa sổ đã FINAL. Nếu nghiệp vụ đòi correction lịch sử, cần quy trình versioned backfill/upsert đúng source snapshot.
+**Exactly-once effect** does not mean arbitrarily late events automatically enter FINAL windows. If business requires historical corrections, use a versioned backfill/upsert workflow tied to the proper source snapshot.
 
-### 16.3. State cần khôi phục
+### 16.3. State Requiring Recovery
 
-Nếu một job có dedup state, keyed join và window aggregate, khôi phục đúng phải gắn:
+If a job maintains dedup state, keyed joins, and window aggregates, proper recovery must bind together:
 
 ```text
 source position(s)
   + dedup state / processed event IDs
   + keyed aggregate / join state
-  + watermark và timers
-  + quarantine/skip decisions đã commit
+  + watermarks and timers
+  + committed quarantine/skip decisions
   + sink transaction/revision state
 ```
 
-Chỉ lưu offset nguồn mà không khôi phục state có thể khiến join mất cặp hoặc aggregate cộng lại. Chỉ lưu state nhưng tiến offset nguồn không tương ứng có thể tạo thiếu/trùng effect.
+Restoring only source offsets without restoring state causes missed joins or double-counted aggregates. Restoring state while advancing offsets inconsistently creates missing or duplicated effects.
 
-## 17. Song song và phân tán: ai được quyền quyết định?
+## 17. Parallel and Distributed: Who Holds Decision Authority?
 
-Khi nhiều worker xử lý cùng dataset, quyết định STOP/SKIP/QUARANTINE phải nhất quán:
+When multiple workers process the same dataset, STOP/SKIP/QUARANTINE decisions must remain consistent:
 
-- **Cùng contract version** và cùng schema/reference snapshot cho một job logic.
-- **Định danh record ổn định** across partition/worker.
-- Quality budget chung hoặc theo partition được chia rõ, không để mỗi worker tự cho phép 2% lỗi rồi cả cụm lên 20%.
-- Quarantine phải có **unique key** ở sink để nhiều attempt không tạo bản ghi cách ly trùng.
-- Một worker STOP phải truyền trạng thái cho coordinator, không bị coi là “task đã hoàn thành với 0 output”.
-- **Lease/fencing** nếu worker cũ có thể commit sau khi quyền xử lý chuyển sang worker mới.
-- Nếu từng worker ném lỗi và retry, cần backpressure/rate limiter ở cấp cluster để không tạo storm.
+- **Same contract version** and same schema/reference snapshot for a logical job.
+- **Stable record identity** across partitions/workers.
+- Quality budgets defined globally or clearly partitioned—never let each worker allow 2% errors totaling 20% across the cluster.
+- Quarantine must enforce a **unique key** at the sink so multiple attempts do not create duplicate quarantine rows.
+- A worker hitting STOP must propagate its state to the coordinator, never appearing as "task finished with 0 output".
+- **Lease/fencing** if an old worker might commit after ownership moved to a new worker.
+- If individual workers fail and retry, cluster-wide backpressure/rate limiting is needed to avoid storms.
 
-### 17.1. Một lỗi nhỏ cũng có thể thành lỗi toàn cụm
+### 17.1. A Small Inconsistency Can Become a Cluster-Wide Defect
 
-Giả sử công thức chuẩn hóa sản phẩm dùng bảng mapping `v7`. Một worker đang dùng `v6` tạo output khác với các worker còn lại. Nếu chỉ QUARANTINE một vài record “không khớp mapping”, ta bỏ qua nguyên nhân thật: **các worker đang chạy khác phiên bản**. Trường hợp này nên STOP phạm vi bị ảnh hưởng và chốt lại phiên bản mapping trước khi công bố kết quả.
+Suppose product normalization uses mapping table `v7`. One worker runs `v6`, producing outputs inconsistent with other workers. Simply QUARANTINING a few records for "unmatched mapping" misses the real cause: **workers are running mismatched versions**. In this case, STOP the affected scope and pin the mapping version before publishing results.
 
-### 17.2. Stop không có nghĩa mất state của worker khác
+### 17.2. Stopping Does Not Mean Dropping Other Workers' State
 
-Trong streaming phân tán, việc pause một partition/hot key có thể ảnh hưởng watermark toàn stage. Cần:
+In distributed streaming, pausing one partition/hot key can impact the stage-wide watermark. You should:
 
-- Giữ/checkpoint state theo giao thức của engine.
-- Không tự xóa state đang hiệu lực để giải phóng RAM khi một partition tắc.
-- Theo dõi watermark lag và backlog.
-- Tiếp tục các partition độc lập chỉ khi execution model và hợp đồng cho phép.
-- Không phát final window khi vẫn còn event hợp lệ từ partition bị dừng.
+- Preserve/checkpoint state per the engine's protocol.
+- Never evict valid active state just to free RAM while a partition is stalled.
+- Monitor watermark lag and backlog.
+- Continue independent partitions only when the execution model and contract permit.
+- Never emit final windows while valid events remain stalled on a paused partition.
 
-## 18. Lỗi xử lý pipeline: parse, normalize, filter, join và aggregate
+## 18. Pipeline Processing Errors: Parse, Normalize, Filter, Join, and Aggregate
 
-| Công đoạn | Lỗi ví dụ | Hợp đồng cần trả lời |
+| Stage | Example Error | Question the Contract Must Answer |
 |---|---|---|
-| Parse | JSON không hợp schema, UTF-8 lỗi | Quarantine record riêng hay STOP do format toàn nguồn thay đổi? |
-| Normalize | Mã danh mục lạ, timezone thiếu | Có mapping fallback được phê duyệt không, hay phải cách ly? |
-| Filter | Event ngoài phạm vi, heartbeat | SKIP là filter chủ ý hay bỏ do lỗi? |
-| Dedup | Trùng ID, payload khác | Có revision hay identity conflict buộc STOP? |
-| Transformation | Overflow, NPE, phép chia không xác định | Không âm thầm thay số 0/NaN rồi tổng hợp |
-| Join | Reference không có khóa, duplicate mapping | Outer join/default hợp đồng hay quarantine/STOP? |
-| GroupBy | Null/blank group key | Có nhóm UNKNOWN hợp lệ hay phải quarantine? |
-| Aggregate | Tổng tiền đa currency, long overflow | Không gộp sai đơn vị, không silent wrap |
-| Window | Timestamp rất muộn | Side output/retraction/backfill theo allowed lateness |
-| Sink | Timeout, unique constraint, DB unavailable | Retry/idempotency, rollback/STOP, không chuyển thành lỗi record |
+| Parse | JSON fails schema, invalid UTF-8 | Quarantine single record or STOP due to source-wide format change? |
+| Normalize | Unknown category code, missing timezone | Is an approved fallback mapping allowed, or must it quarantine? |
+| Filter | Out-of-scope event, heartbeat | Is SKIP an intentional filter or an error drop? |
+| Dedup | Duplicate ID, differing payload | Are revisions supported or does identity conflict force STOP? |
+| Transformation | Overflow, NPE, undefined division | Never silently substitute 0/NaN into sums |
+| Join | Missing reference key, duplicate mapping | Contracted outer join/default or quarantine/STOP? |
+| GroupBy | Null/blank group key | Is an UNKNOWN group valid or must it quarantine? |
+| Aggregate | Mixed-currency sum, long overflow | Never mix units or silently wrap |
+| Window | Very late timestamp | Side output/retraction/backfill per allowed lateness |
+| Sink | Timeout, unique constraint, DB unavailable | Retry/idempotency, rollback/STOP, never classify as record error |
 
-### 18.1. Một số giá trị mặc định có thể hợp lệ — nếu được khai báo
+### 18.1. Some Defaults Can Be Valid — If Declared
 
-Ví dụ nhóm `UNKNOWN_CATEGORY` có thể là một **nhóm nghiệp vụ chính thức**, được chấp thuận và được tính riêng. Khi đó một record không có mã sản phẩm có thể được **APPLY vào nhóm UNKNOWN** theo contract; không cần QUARANTINE. Nhưng nếu bắt buộc join với bảng sản phẩm để xác định thuế, việc dùng UNKNOWN có thể làm sai nghĩa vụ thuế; khi ấy nên STOP hoặc QUARANTINE.
+For example, an `UNKNOWN_CATEGORY` bucket can be an **official, approved business group** tracked separately. A record without a product code can then be **APPLIED to the UNKNOWN group** per contract without quarantining. However, if joining the product table is mandatory for tax calculation, using UNKNOWN could misstate tax liabilities—in which case STOP or QUARANTINE is required.
 
-Không tự quyết định fallback trong code mà không gắn contract và test. Một giá trị “mặc định tiện lợi” có thể làm báo cáo có vẻ đầy đủ trong khi mất ý nghĩa.
+Never invent fallbacks in code without contract backing and tests. A "convenient default" makes reports look complete while destroying their meaning.
 
-### 18.2. Sửa dữ liệu thay vì che lỗi
+### 18.2. Repair Data Instead of Masking Errors
 
-Nếu parse có thể nhận hai định dạng ngày đã được hỗ trợ chính thức, chuẩn hóa cả hai là điều hợp lệ. Nếu gặp ngày sai kiểu `2026-99-88`, “sửa” thành ngày hiện tại là tạo dữ liệu giả.
+If parsing officially supports two date formats, normalizing both is valid. If you encounter an invalid date like `2026-99-88`, "fixing" it to today's date fabricates data.
 
-Khi một event cần enrichment nhưng mapping chưa có, có thể QUARANTINE để đợi bảng tham chiếu và xử lý lại; không phát ra join sai chỉ vì không muốn dừng pipeline.
+When an event needs enrichment whose mapping has not arrived, QUARANTINE/defer it to await the reference table and reprocess; never emit a wrong join just to keep the pipeline moving.
 
-## 19. Observability: không chỉ đếm exception
+## 19. Observability: Don't Just Count Exceptions
 
-Nên đo riêng:
+Measure separately:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `source_unique_records_seen` | Số record identity duy nhất đã quan sát |
-| `records_applied` | Số event có effect đã commit |
-| `records_skipped_by_reason` | Phần bị bỏ có chủ đích và nguyên nhân |
-| `records_quarantined_by_reason` | Dữ liệu còn cần sửa/đối soát |
-| `records_stopped_by_reason` | Lỗi khiến phạm vi không thể tiến |
-| `transient_retry_attempts` | Số attempt, tách khỏi số record |
-| `quality_error_rate` | Tỷ lệ theo mẫu số đã định |
-| `quarantine_open_age_p95` | Bản ghi lỗi tồn đọng bao lâu |
-| `quarantine_replay_success` | Tỷ lệ xử lý lại thành công |
-| `source_offset_lag` | Progress bị giữ lại bởi lỗi/STOP |
-| `late_event_count` | Event đến muộn theo cửa sổ/time policy |
-| `sink_commit_failures` | Vấn đề hạ tầng/transaction |
-| `backpressure_seconds` | Thời gian nguồn bị điều tiết |
-| `checkpoint_restore_failures` | State/progress không khôi phục được |
-| `reconciliation_diff` | Sai lệch giữa source và output cuối |
-| `publish_blocked_by_quality` | Bao nhiêu lần báo cáo bị chặn vì vượt ngưỡng |
+| `source_unique_records_seen` | Unique record identities observed |
+| `records_applied` | Events with committed effects |
+| `records_skipped_by_reason` | Intentionally skipped records and reasons |
+| `records_quarantined_by_reason` | Records awaiting repair/reconciliation |
+| `records_stopped_by_reason` | Errors preventing scope progress |
+| `transient_retry_attempts` | Attempt count, separate from record count |
+| `quality_error_rate` | Error rate against the defined denominator |
+| `quarantine_open_age_p95` | How long error records sit unresolved |
+| `quarantine_replay_success` | Reprocessing success rate |
+| `source_offset_lag` | Progress held back by errors/STOP |
+| `late_event_count` | Late events per window/time policy |
+| `sink_commit_failures` | Infrastructure/transaction issues |
+| `backpressure_seconds` | Duration source intake was throttled |
+| `checkpoint_restore_failures` | Unrecoverable state/progress |
+| `reconciliation_diff` | Discrepancy between source and final output |
+| `publish_blocked_by_quality` | How often reports were blocked by thresholds |
 
-Metric phải có nhãn **errorCode, sourceName, schemaVersion, contractVersion** với cardinality kiểm soát được. Không gắn mỗi `eventId` hoặc raw payload thành nhãn metric. Dữ liệu nhạy cảm chỉ nên có trong audit log/kho được bảo vệ với retention và quyền truy cập phù hợp.
+Metrics must carry bounded-cardinality labels such as **errorCode, sourceName, schemaVersion, contractVersion**. Never attach individual `eventId`s or raw payloads as metric labels. Sensitive data belongs only in protected audit logs/stores with proper retention and access controls.
 
-### Alert nên dựa trên tác động
+### Alerts Should Be Impact-Driven
 
-- STOP do UNKNOWN_SCHEMA: báo ngay cho owner triển khai/producer.
-- QUARANTINE tăng từ 0,01% lên 4%: có thể là schema drift; kích hoạt quality gate.
-- DLQ không ghi được: cảnh báo nghiêm trọng vì có nguy cơ mất bằng chứng nếu vẫn ack.
-- Retry timeout liên tục: kiểm tra sink/circuit breaker/backpressure, không tăng retry vô hạn.
-- Watermark không tiến: kiểm tra partition dừng hoặc queue/hot key, không tự nâng watermark để “làm đẹp” lag.
-- Báo cáo FINAL thiếu một unit bắt buộc: chặn publish/đánh dấu incomplete.
+- STOP due to UNKNOWN_SCHEMA: notify deployment/producer owners immediately.
+- QUARANTINE rising from 0.01% to 4%: likely schema drift; trigger quality gate.
+- DLQ unwritable: critical alert due to risk of losing evidence if acked.
+- Continuous retry timeouts: inspect sink/circuit breaker/backpressure; do not raise retries endlessly.
+- Stalled watermark: inspect halted partitions or hot keys/queues; never advance watermarks artificially to "clean up" lag.
+- FINAL report missing a required unit: block publishing / mark incomplete.
 
-## 20. Kế hoạch kiểm thử có chủ đích
+## 20. Intentional Testing Plan
 
-### 20.1. Bảng test quyết định
+### 20.1. Decision Test Table
 
-| Input/sự cố | Quyết định kỳ vọng | Bất biến |
+| Input/Failure | Expected Decision | Invariant |
 |---|---|---|
-| Heartbeat hợp lệ | SKIP | Không thêm doanh thu |
-| Bản gửi lại cùng eventId và canonical payload | SKIP | Không cộng lần hai |
-| Thiếu eventId | QUARANTINE | Giữ raw/source offset, không cộng tiền |
-| Sai số tiền/overflow parse | QUARANTINE | Không dùng giá trị 0 thay thế |
-| SALE âm trái contract | QUARANTINE | Không tự sửa thành số dương |
-| CORRECTION âm hợp lệ | APPLY | Có đóng góp đúng theo correction rule |
-| Currency chưa hỗ trợ | QUARANTINE hoặc STOP theo version | Không gộp vào USD |
-| Schema `v2` khi chỉ hỗ trợ `v1` | STOP | Không tiến offset qua record |
-| Cùng eventId nhưng payload khác | STOP | Không che mâu thuẫn bằng dedup |
-| Vượt quality budget | STOP | Không commit record vượt ngưỡng như đã xử lý |
-| Long overflow khi aggregate | STOP | Không công bố số wrap |
-| DB timeout tạm thời | RETRY với budget | Không gắn nhãn input xấu |
-| DB timeout sau commit mơ hồ | Query idempotency/status | Không cộng delta mù |
-| Quarantine sink unavailable | STOP | Không ACK record chưa ghi quarantine |
-| Event sau watermark FINAL | Side output/quarantine theo policy | Không tự tạo kết quả final mới |
-| Restart trước ACK | Replay đúng effect/skip/quarantine marker | Không trùng/lost record |
-| Hai worker cùng offset | Một commit hợp lệ | Có lock/fencing/unique constraint |
+| Valid heartbeat | SKIP | Adds no revenue |
+| Redelivery with same eventId and canonical payload | SKIP | Not added twice |
+| Missing eventId | QUARANTINE | Keeps raw/source offset, adds no revenue |
+| Bad amount / parse overflow | QUARANTINE | Never substitutes 0 |
+| Negative SALE violating contract | QUARANTINE | Never auto-flips to positive |
+| Valid negative CORRECTION | APPLY | Contributes properly per correction rule |
+| Unsupported currency | QUARANTINE or STOP per version | Never mixed into USD |
+| Schema `v2` when only `v1` supported | STOP | Cursor does not advance past record |
+| Same eventId with differing payload | STOP | Never masks conflict via dedup |
+| Quality budget exceeded | STOP | Never commits over-budget records as processed |
+| Long overflow during aggregate | STOP | Never publishes wrapped number |
+| Transient DB timeout | RETRY with budget | Never labels input as bad |
+| Ambiguous DB timeout after commit | Query idempotency/status | Never blindly adds delta |
+| Quarantine sink unavailable | STOP | Never ACKs unquarantined record |
+| Event past FINAL watermark | Side output/quarantine per policy | Never silently mutates final result |
+| Restart before ACK | Replay respects effect/skip/quarantine markers | No duplicate/lost records |
+| Two workers on same offset | One valid commit | Enforced via lock/fencing/unique constraint |
 
-### 20.2. Kiểm thử sự cố ở từng điểm commit
+### 20.2. Testing Failures at Every Commit Point
 
-Tạo **ground truth** cho tập dữ liệu đầu vào, rồi chủ động gây lỗi:
+Establish **ground truth** for an input dataset, then inject faults:
 
-1. Trước khi parse record.
-2. Sau khi phân loại nhưng trước khi ghi output.
-3. Sau khi ghi quarantine staging nhưng trước khi commit.
-4. Sau khi ghi aggregate nhưng trước commit marker.
-5. Sau transaction commit nhưng trước ACK nguồn.
-6. Khi worker cũ quay lại sau khi lease hết hạn.
-7. Khi DLQ quá tải hoặc bị khóa.
-8. Khi restart từ checkpoint có state/window/timer và nguồn replay.
+1. Before parsing a record.
+2. After classifying but before writing output.
+3. After writing quarantine staging but before committing.
+4. After writing aggregates but before committing markers.
+5. After transaction commit but before source ACK.
+6. When an old worker returns after lease expiration.
+7. When the DLQ is overloaded or locked.
+8. When restarting from checkpoints containing state/windows/timers and replaying the source.
 
-Với mỗi lần, so số record trong **tập đã commit**, giá trị tổng hợp, marker skip/quarantine, tiến độ nguồn và số lần source replay. Việc cùng một event xuất hiện ở log nhiều lần không được tự động làm tăng `recordsApplied`.
+Each time, verify **committed record counts**, aggregated values, skip/quarantine markers, source progress, and source replay counts. Having an event appear in logs multiple times must never inflate `recordsApplied`.
 
-### 20.3. Kiểm thử biến đổi cấu hình
+### 20.3. Configuration Change Tests
 
-Thử thêm:
+Also test:
 
-- Contract version thay từ `sales-errors-v1` sang `v2`, một reason code đổi từ QUARANTINE sang STOP.
-- Mapping/currency được bổ sung, các record cách ly được phát lại.
-- Số worker tăng/giảm trong lúc có queued events.
-- Tỷ lệ record lỗi thay đổi mạnh theo partition, kiểm tra ngưỡng toàn cụm.
-- Cùng event ID xuất hiện ở hai partition.
-- Một group key rất nóng có nhiều correction và rollback/retry.
-- Bộ đệm và source backlog tăng, DLQ bị nghẽn.
+- Contract version upgrades from `sales-errors-v1` to `v2`, changing one reason code from QUARANTINE to STOP.
+- Adding missing mappings/currencies and replaying quarantined records.
+- Scaling workers up/down while events are queued.
+- Error rates skewed heavily across partitions, verifying cluster-wide thresholds.
+- Same event ID appearing on two partitions.
+- A very hot group key with many corrections and rollbacks/retries.
+- Growing buffers and source backlogs while the DLQ is congested.
 
-Hệ thống chỉ được coi là đúng nếu **hợp đồng phiên bản tương ứng** cho ra các quyết định và hiệu lực được kỳ vọng; việc config mới có hành động khác không đồng nghĩa có thể tự đánh giá lại kết quả đã commit cũ mà không versioning/backfill.
+A system is considered correct only if **each versioned contract** yields its expected decisions and effects; a new config having different behavior does not justify re-evaluating previously committed results without proper versioning/backfill.
 
-## 21. Replay dữ liệu cách ly: không sửa bản gốc theo cách phá audit
+## 21. Replaying Quarantined Data Without Breaking Audit Trails
 
-Giả sử một sự kiện ở source partition 3/offset 120 bị cách ly vì `productCode` không có trong mapping. Ngày sau mapping được cập nhật.
+Suppose an event at source partition 3/offset 120 was quarantined because `productCode` lacked a mapping. The next day, the mapping is updated.
 
-Một workflow an toàn:
+A safe workflow:
 
 ```text
 Quarantine key:
   sales-events / partition-3 / offset-120 / snapshot-v5
 
-Lý do cũ:
+Old reason:
   UNKNOWN_PRODUCT_CODE, contract=sales-errors-v1
 
-Khắc phục:
-  mapping-v8 có productCode phù hợp
-  replay với logicVersion/revision được công bố
+Remediation:
+  mapping-v8 includes matching productCode
+  replay with published logicVersion/revision
 
-Khi thành công:
-  - ghi business effect có idempotency
-  - ghi evidence replay/commit
-  - đổi quarantine status => RESOLVED
-  - đối soát tổng đã cập nhật
+On success:
+  - write business effect idempotently
+  - record replay/commit evidence
+  - transition quarantine status => RESOLVED
+  - reconcile updated totals
 ```
 
-**Không xóa dòng quarantine sau replay rồi mất bằng chứng từng có lỗi.** Nên lưu trạng thái/trace liên kết bản đầu và bản đã sửa, bao gồm ai hoặc quy trình nào cho phép phát lại. Nếu nghiệp vụ yêu cầu không thay đổi báo cáo quá khứ, có thể công bố một revision/adjustment thay vì ghi đè bản đã FINAL.
+**Do not delete the quarantine row after replay and erase evidence that the error occurred.** Keep states/traces linking the original and repaired records, including who or which process authorized replay. If business rules forbid mutating past reports, publish a revision/adjustment rather than overwriting a FINAL report.
 
-### Cẩn thận với dedup khi replay
+### Watch Out for Dedup During Replay
 
-Nếu quarantine ban đầu đã **được ghi dấu như một event đã xử lý hoàn chỉnh**, lần replay có thể bị cơ chế dedup bỏ qua. Thiết kế cần phân biệt:
+If quarantine initially **marked the event as completely processed**, replay could be skipped by dedup. The design must distinguish:
 
-- `QUARANTINED`: event đã được route an toàn nhưng **chưa tạo effect nghiệp vụ**.
-- `APPLIED`: event đã tạo effect tương ứng.
-- `REPLAYED/RESOLVED`: quarantine đã được xử lý thành công và effect idempotent đã commit.
+- `QUARANTINED`: event was safely routed, yet **created no business effect**.
+- `APPLIED`: event created its corresponding effect.
+- `REPLAYED/RESOLVED`: quarantine was successfully processed and its idempotent effect committed.
 
-Không dùng một boolean `processed=true` cho cả quarantine và apply nếu sau này cần đưa bản ghi quay vào đường nghiệp vụ. Có thể dùng trạng thái nghiệp vụ có phiên bản và idempotency theo `(eventId, projectionVersion, revision)` hoặc một giải pháp tương đương.
+Never share a single `processed=true` boolean for both quarantine and apply if records must later re-enter the business path. Use versioned business states and idempotency keyed by `(eventId, projectionVersion, revision)` or equivalent.
 
-## 22. Cách xử lý khi error budget đã đầy
+## 22. Handling an Exhausted Error Budget
 
-Giả sử trong một unit, hợp đồng cho tối đa hai record bị cách ly:
+Suppose a unit's contract permits at most two quarantined records:
 
 ```text
 Record A: BAD_FORMAT       -> QUARANTINE #1
 Record B: UNSUPPORTED_CODE -> QUARANTINE #2
-Record C: MISSING_ID       -> STOP (vượt budget)
+Record C: MISSING_ID       -> STOP (budget exceeded)
 ```
 
-Điều gì xảy ra với A và B?
+What happens to A and B?
 
-- Nếu unit dùng **atomic transaction cho toàn bộ unit**, có thể rollback cả A/B/C và retry khi hợp đồng/sửa lỗi hoàn tất.
-- Nếu unit commit **prefix** theo từng record, A/B có thể đã cách ly bền vững, progress đứng trước C. Lần retry không được ghi trùng A/B.
-- Nếu hệ thống muốn tiếp tục nhận những partition khác, phải kiểm tra kết quả report có còn được coi là FINAL không và watermark/state có bị ảnh hưởng.
+- If the unit uses an **atomic transaction for the whole unit**, A/B/C can all roll back and retry once the contract/data fix is complete.
+- If the unit commits a per-record **prefix**, A/B may already be durably quarantined while progress halts before C. Retries must not duplicate A/B.
+- If the system wants to keep consuming other partitions, verify whether the report can still be deemed FINAL and whether watermarks/state are affected.
 
-**Quality gate có thể ngăn publish** ngay cả khi phần lớn record đã được xử lý. Không được đánh dấu job SUCCESS chỉ vì có 99,99% dữ liệu đã qua nếu phần thiếu nằm ở những giao dịch bắt buộc.
+**A quality gate can block publishing** even if most records processed cleanly. Never mark a job SUCCESS simply because 99.99% passed if the missing portion includes mandatory transactions.
 
-## 23. Các lỗi thiết kế dễ gặp
+## 23. Common Design Mistakes
 
-1. **`catch (Exception ignored)` rồi tiếp tục.** Làm biến mất cả lỗi dữ liệu và lỗi hạ tầng.
-2. **Mọi lỗi đều retry.** Một record sai schema không tự sửa sau 1.000 lần chạy lại.
-3. **Mọi lỗi đều đẩy DLQ.** Database down trở thành triệu record cách ly hợp lệ giả tạo.
-4. **Mọi lỗi đều STOP toàn cụm.** Một event lỗi cô lập có thể làm mất khả dụng không cần thiết.
-5. **SKIP thiếu chứng cứ.** Không biết lý do khi đối soát số liệu.
-6. **Quarantine không bền vững nhưng vẫn ACK.** Crash làm mất record.
-7. **Không đặt ngưỡng chất lượng.** Rollout lỗi khiến 50% record bị cách ly và báo cáo vẫn “xong”.
-8. **Dùng tỷ lệ mà không định nghĩa mẫu số.** Số liệu quality không thể so sánh.
-9. **Đếm retry attempt là record lỗi mới.** Error budget bị thổi phồng do replay.
-10. **Dùng cùng key cho business entity và event identity.** Bỏ correction hợp lệ.
-11. **Gắn `processed=true` cho cả quarantine và apply.** Sau này không đưa record cách ly quay vào nghiệp vụ được.
-12. **Không version contract/schema/mapping.** Retry tạo quyết định khác mà không có dấu vết.
-13. **Đặt amount sai thành 0 hoặc currency sai thành USD.** Báo cáo có thể sai nhưng không phát hiện.
-14. **Quên overflow và trạng thái tổng hợp có thứ tự.** Kết quả sai dù không có lỗi I/O.
-15. **Không bảo vệ quorum/quota quarantine.** DLQ đầy làm backlog tăng hoặc mất dữ liệu.
-16. **Không phân biệt STOP của một partition với STOP publish toàn báo cáo.** Có thể công bố kết quả thiếu shard.
-17. **Khi retry không dùng idempotency.** Duplicate effect sau timeout không rõ trạng thái commit.
-18. **Đẩy watermark để giảm state sau lỗi.** Event hợp lệ có thể thành quá muộn.
-19. **Log raw payload nhạy cảm vào metric hoặc console.** Tạo rủi ro bảo mật và vận hành.
-20. **Chỉ test đường đi thành công.** Không phát hiện khe hở giữa DLQ commit, output commit và ACK nguồn.
+1. **`catch (Exception ignored)` and continuing.** Makes both data errors and infrastructure failures vanish.
+2. **Retrying every error.** A schema-invalid record does not fix itself after 1,000 reruns.
+3. **Sending every error to the DLQ.** A database outage turns into millions of falsely quarantined valid records.
+4. **STOPing the entire cluster on every error.** One isolated bad record causes unnecessary downtime.
+5. **SKIPping without evidence.** Leaves no explanation during number reconciliation.
+6. **Non-durable quarantine followed by ACK.** Crashes lose records.
+7. **Omitting quality thresholds.** A broken rollout quarantines 50% of records while the report still claims "done".
+8. **Using percentages without defining the denominator.** Quality metrics become incomparable.
+9. **Counting retry attempts as new error records.** Replays inflate error budgets.
+10. **Using the same key for business entities and event identity.** Drops valid corrections.
+11. **Setting `processed=true` for both quarantine and apply.** Prevents later re-ingesting quarantined records.
+12. **Unversioned contracts/schemas/mappings.** Retries produce untracked decision changes.
+13. **Defaulting bad amounts to 0 or bad currencies to USD.** Corrupts reports silently.
+14. **Forgetting overflow and ordered aggregation state.** Produces wrong results without I/O errors.
+15. **Leaving quarantine capacity/quotas unprotected.** Full DLQs cause backlog growth or data loss.
+16. **Confusing single-partition STOP with global report publish STOP.** Publishes results missing shards.
+17. **Retrying without idempotency.** Causes duplicate effects on ambiguous commit timeouts.
+18. **Advancing watermarks to trim state after errors.** Turns valid events into too-late drops.
+19. **Logging sensitive raw payloads to metrics or consoles.** Creates security and operational risks.
+20. **Testing only the happy path.** Fails to catch gaps between DLQ commits, output commits, and source ACKs.
 
-## 24. Bài tập vận dụng
+## 24. Practice Exercises
 
-**Bài 1 — Phân loại lỗi.** Trong một pipeline bán hàng, hãy phân loại heartbeat, currency không hỗ trợ, schema mới, DB timeout và trùng event ID. Gán STOP/SKIP/QUARANTINE/RETRY với lý do theo một hợp đồng tự viết.
+**Exercise 1 — Error classification.** In a sales pipeline, classify heartbeats, unsupported currencies, new schemas, DB timeouts, and duplicate event IDs. Assign STOP/SKIP/QUARANTINE/RETRY with reasons based on your own written contract.
 
-**Bài 2 — Giá trị mặc định.** Event `SALE` thiếu `amountCents`. Vì sao mặc định amount=0 có thể gây sai số liệu? Khi nào một field thiếu có thể được thay bằng giá trị mặc định theo contract?
+**Exercise 2 — Default values.** A `SALE` event is missing `amountCents`. Why can defaulting amount=0 corrupt metrics? When can a missing field legitimately receive a contract default?
 
-**Bài 3 — Quarantine bền vững.** Broker đã gửi E-7, ứng dụng gửi E-7 tới DLQ bất đồng bộ rồi ACK, sau đó crash. Mô tả kịch bản mất record và cách sửa bằng commit/transaction/idempotency.
+**Exercise 3 — Durable quarantine.** The broker delivered E-7, the app sent E-7 to the DLQ asynchronously and ACKed, then crashed. Describe the data-loss scenario and how to fix it via commits/transactions/idempotency.
 
-**Bài 4 — Replay.** Một event đã được quarantine vì thiếu mapping, sau đó mapping có dữ liệu. Thiết kế trạng thái record và khóa idempotency để replay tạo hiệu lực một lần mà vẫn giữ audit.
+**Exercise 4 — Replay.** An event was quarantined due to a missing mapping, and later the mapping becomes available. Design record states and idempotency keys so replay applies the effect once while preserving audit history.
 
-**Bài 5 — Error budget.** Unit 10.000 record cho phép tối đa 0,2% quarantine và tối đa 10 record tuyệt đối. Số record cách ly tối đa là bao nhiêu nếu **cả hai điều kiện** đều phải thỏa? Điều gì xảy ra với record vượt ngưỡng?
+**Exercise 5 — Error budget.** A 10,000-record unit allows at most 0.2% quarantine and at most 10 records absolute. What is the maximum quarantined count if **both conditions** must hold? What happens to a record exceeding the cap?
 
-**Bài 6 — Small sample.** Một luồng 10 record đầu có 2 record lỗi nhưng sau 10.000 record chỉ còn đúng 2 record lỗi. Tại sao kiểm tra tỷ lệ ngay từ record đầu có thể gây STOP quá sớm? Đề xuất minimum sample size và critical error rule.
+**Exercise 6 — Small sample.** The first 10 records of a stream have 2 errors, yet after 10,000 records there are still only 2 errors. Why can checking ratios from the very first record cause premature STOPs? Propose a minimum sample size and critical-error rule.
 
-**Bài 7 — Java.** Thay đổi dữ liệu demo để có hai event trùng `eventId` nhưng `amountCents` khác nhau. Xác minh chương trình STOP, không cập nhật tổng và không tiến offset gây lỗi.
+**Exercise 7 — Java.** Modify the demo dataset to include two events with identical `eventId` but differing `amountCents`. Verify that the program STOPs, does not update totals, and does not advance past the offending offset.
 
-**Bài 8 — Java quality budget.** Thêm ba record có currency không hỗ trợ vào một unit. Xác minh hai record đầu được quarantine và record thứ ba buộc STOP theo budget=2; giải thích tại sao budget tính theo **unique record** trong hệ replay thực.
+**Exercise 8 — Java quality budget.** Add three records with unsupported currencies to one unit. Verify the first two are quarantined and the third triggers STOP under budget=2; explain why budgets must count **unique records** in real replay systems.
 
-**Bài 9 — Overflow.** Một tổng hiện có gần `Long.MAX_VALUE`. Một event mới khiến `Math.addExact` lỗi. Vì sao không được để phép cộng wrap rồi tiếp tục? Đề xuất dùng `BigInteger`/`BigDecimal` hoặc giới hạn nghiệp vụ.
+**Exercise 9 — Overflow.** A running total nears `Long.MAX_VALUE`. A new event causes `Math.addExact` to fail. Why must wraparound addition never be allowed to continue? Propose using `BigInteger`/`BigDecimal` or business bounds.
 
-**Bài 10 — Sink timeout.** Database đã commit nhưng client mất response. Tại sao retry `total=total+delta` là nguy hiểm? Thiết kế transaction với processed marker hoặc upsert theo khóa kết quả.
+**Exercise 10 — Sink timeout.** The database committed, yet the client lost the response. Why is retrying `total=total+delta` dangerous? Design a transaction with processed markers or result-keyed upserts.
 
-**Bài 11 — Join.** Bảng tham chiếu có hai dòng cùng `productId` ngoài hợp đồng. Có thể quarantine từng đơn hàng sau join không, hay cần STOP để sửa uniqueness? Nêu cách kiểm chứng cardinality trước khi phát output.
+**Exercise 11 — Join.** A reference table unexpectedly has two rows sharing `productId`. Can you quarantine each order post-join, or must you STOP to fix uniqueness? Explain how to verify cardinality before emitting output.
 
-**Bài 12 — Window.** Event thuộc cửa sổ đã FINAL đến rất muộn. So sánh skip vĩnh viễn, quarantine/side output và backfill revision. Điều kiện nghiệp vụ nào quyết định chọn phương án?
+**Exercise 12 — Window.** An event belonging to a FINAL window arrives very late. Compare permanent skip, quarantine/side output, and backfill revisions. Which business criteria determine the choice?
 
-**Bài 13 — Streaming poison pill.** Consumer gặp record sai schema ở offset 200 và restart liên tục. Thiết kế chiến lược STOP/Pause hoặc quarantine có transaction để không tạo vòng lặp vô tận.
+**Exercise 13 — Streaming poison pill.** A consumer hits a schema-invalid record at offset 200 and restarts in a loop. Design a STOP/Pause or transactional quarantine strategy to prevent an infinite loop.
 
-**Bài 14 — Batch.** Ba file A/B/C: A COMMITTED, B có ba record lỗi vượt budget, C chưa chạy. Khi restart, file nào được skip và khi nào báo cáo cuối được publish?
+**Exercise 14 — Batch.** Three files A/B/C: A is COMMITTED, B has three errors exceeding budget, C has not run. On restart, which file is skipped and when can the final report be published?
 
-**Bài 15 — Multi-worker.** Hai worker cùng retry một record bị quarantine sau lease timeout. Thiết kế khóa unique, attempt ID và fencing để chỉ một bản quarantine có hiệu lực.
+**Exercise 15 — Multi-worker.** Two workers both retry a quarantined record after a lease timeout. Design unique keys, attempt IDs, and fencing so only one quarantine entry takes effect.
 
-**Bài 16 — Privacy.** DLQ đang lưu payload chứa thông tin khách hàng. Đề xuất `payloadRef` có mã hóa, quyền truy cập, retention và cách log lỗi không lộ dữ liệu nhạy cảm.
+**Exercise 16 — Privacy.** A DLQ stores payloads containing customer info. Propose encrypted `payloadRef`, access controls, retention, and error logging that exposes no sensitive data.
 
-**Bài 17 — Quality reconciliation.** Source có 10.000 identity: 9.980 APPLIED, 10 SKIPPED và 10 QUARANTINED. Nếu broker phát lại 100 event nhưng không có effect mới, đối soát identity và metric attempt nên thay đổi thế nào?
+**Exercise 17 — Quality reconciliation.** A source has 10,000 identities: 9,980 APPLIED, 10 SKIPPED, and 10 QUARANTINED. If the broker redelivers 100 events producing no new effects, how should identity reconciliation and attempt metrics change?
 
-**Bài 18 — Partial publish.** Một báo cáo doanh thu có 2% record chưa được xử lý vì quarantine. Khi nào được publish PROVISIONAL, khi nào phải STOP publish FINAL? Cần hiển thị thông tin thiếu nào?
+**Exercise 18 — Partial publish.** A revenue report has 2% unprocessed records due to quarantine. When can PROVISIONAL be published, and when must publishing FINAL be STOPPED? What missing-data metadata must be displayed?
 
-**Bài 19 — Versioning.** Một bản ghi thiếu category theo contract v1 thì quarantine; theo contract v2 thì nhóm UNKNOWN hợp lệ. Thiết kế cách chạy lại và ghi version để kết quả lịch sử được kiểm chứng.
+**Exercise 19 — Versioning.** A record missing category is quarantined under contract v1, yet placed into valid group UNKNOWN under contract v2. Design reprocessing and version recording so historical results remain verifiable.
 
-**Bài 20 — Retry budget.** API trả 429 với `Retry-After`. Có 100 worker cùng retry. Thiết kế giới hạn toàn cụm và jitter/backpressure, cùng hành vi khi hết deadline.
+**Exercise 20 — Retry budget.** An API returns 429 with `Retry-After`. 100 workers retry simultaneously. Design cluster-wide limits, jitter/backpressure, and deadline-exhaustion behavior.
 
-**Bài 21 — Test fault injection.** Liệt kê các thời điểm crash quanh ghi quarantine, ghi totals và commit source progress. Tại mỗi điểm, nêu kết quả được phép tồn tại sau restore.
+**Exercise 21 — Fault injection test.** List crash points around quarantine writes, totals writes, and source progress commits. At each point, state what outcomes are permitted after recovery.
 
-**Bài 22 — Hợp đồng chi tiết.** Viết policy cho dữ liệu telemetry cho phép sampling và dữ liệu giao dịch tài chính không được bỏ record; so sánh action và SLO/metric của hai pipeline.
+**Exercise 22 — Detailed contract.** Write policies for telemetry allowing sampling and financial transactions forbidding drops; compare actions and SLOs/metrics between the two pipelines.
 
-### Gợi ý bài 5
+### Hint for Exercise 5
 
-Nếu cùng lúc áp giới hạn tỷ lệ 0,2% và giới hạn tuyệt đối 10:
+If both a 0.2% ratio limit and a 10-record absolute limit apply simultaneously:
 
 ```text
-10.000 × 0,2% = 20 record
-Min(20, 10) = 10 record
+10,000 × 0.2% = 20 records
+Min(20, 10) = 10 records
 ```
 
-Vậy tối đa **10 record cách ly** được chấp nhận theo hai giới hạn này. Record thứ 11 phải kích hoạt STOP hoặc chặn publish theo phạm vi đã khai báo, không được âm thầm skip. Nếu tỷ lệ được đánh giá trong rolling window thay vì toàn batch, phải định nghĩa lại mẫu số và chính sách.
+Thus at most **10 quarantined records** are permitted under both limits. The 11th record must trigger STOP or block publishing within the declared scope, never silently skipped. If the ratio is evaluated over a rolling window rather than the whole batch, redefine the denominator and policy accordingly.
 
-### Gợi ý bài 17
+### Hint for Exercise 17
 
-Đối soát theo identity:
+Identity reconciliation:
 
 ```text
-9.980 + 10 + 10 = 10.000 identity
+9,980 + 10 + 10 = 10,000 identities
 ```
 
-Sau 100 lần redelivery, số **attempt đọc nguồn** có thể tăng 100; nhưng số identity đã APPLY/SKIP/QUARANTINE theo trạng thái cuối **không được tăng** chỉ vì replay. Nếu một marker chưa commit và record được làm lại, kết quả cuối vẫn phải tuân cùng định danh và idempotency.
+After 100 redeliveries, **source read attempts** increase by 100, while final APPLIED/SKIPPED/QUARANTINED identity counts **must not increase** solely due to replay. If an uncommitted marker causes a record to be reprocessed, final results must still respect the same identity and idempotency.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Dừng, bỏ qua và cách ly không phải ba cách “xử lý exception” có thể chọn tùy ý tại runtime.** Chúng là **ba quyết định nghiệp vụ-vận hành theo hợp đồng**, cần gắn với schema, version, ID nguồn, mức quan trọng dữ liệu, quality budget và khả năng commit. STOP khi không còn đủ bằng chứng để tiếp tục đúng; SKIP chỉ khi hợp đồng cho phép record không tạo hiệu lực; QUARANTINE khi có thể tách bản ghi và giữ bằng chứng bền vững để sửa/replay. Lỗi hạ tầng tạm thời cần retry có giới hạn, không bị biến thành bad data.
+**Stopping, skipping, and quarantining are not three ways to arbitrarily "handle exceptions" at runtime.** They are **three contract-driven business-operational decisions** bound to schemas, versions, source IDs, data criticality, quality budgets, and commit capabilities. STOP when safety cannot be proven; SKIP only when the contract permits a record to have no effect; QUARANTINE when a record can be isolated with durable evidence for repair/replay. Transient infrastructure failures require bounded retries rather than conversion into bad data.
 
-Trong **DATA_PROCESSING**, phải phối hợp quyết định lỗi với chuẩn hóa, dedup, join, aggregate, window, tiến độ nguồn và sink. Không được ACK source trước khi output/skip/quarantine đã được commit theo giao thức; không được làm sai tổng doanh thu bằng giá trị mặc định đoán mò; không được publish FINAL khi quality gate chưa đạt. Hãy ghi reason code ổn định, theo dõi tỷ lệ lỗi và tuổi quarantine, kiểm thử crash/retry và đối soát trên **unique record identity**. Một pipeline đáng tin cậy không phải pipeline không bao giờ báo lỗi, mà là pipeline **biết dừng đúng lúc, chỉ bỏ qua những gì được phép và giữ lại mọi dữ liệu cần cứu vãn**.
+In **DATA_PROCESSING**, error decisions must coordinate with normalization, dedup, joins, aggregates, windows, source progress, and sinks. Never ACK sources before outputs/skips/quarantines commit per protocol; never corrupt revenue totals with guessed defaults; never publish FINAL when quality gates fail. Record stable reason codes, monitor error rates and quarantine age, test crashes/retries, and reconcile by **unique record identity**. A reliable pipeline is not one that never fails, but one that **knows when to stop, skips only what is allowed, and preserves everything worth recovering**.

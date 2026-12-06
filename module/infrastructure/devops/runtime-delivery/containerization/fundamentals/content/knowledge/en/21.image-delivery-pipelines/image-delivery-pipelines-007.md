@@ -1,97 +1,97 @@
-# Chạy smoke test trên image vừa build trước khi phát hành
+# Running Smoke Tests on Newly Built Images Before Release
 
-Trong chương **Đưa image vào quy trình tích hợp và phân phối liên tục**, bài học này trình bày cách chạy smoke test trên image vừa được build để xác nhận artifact có thể khởi động và thực hiện được luồng cơ bản trước khi phát hành. Smoke test giúp phát hiện sớm lỗi đóng gói, sai entrypoint, thiếu file, cấu hình runtime không phù hợp, cổng không hoạt động hoặc ứng dụng không phản hồi. Bài kiểm tra cần chạy trên chính image candidate sẽ được phát hành để kết quả phản ánh đúng artifact, thay vì chỉ phản ánh source code hoặc môi trường build.
+In the **Integrating Images into Continuous Integration and Delivery** chapter, this lesson explains how to run smoke tests on newly built images to confirm the artifact can start up and execute basic workflows before release. Smoke tests catch packaging mistakes, wrong entrypoints, missing files, unsuitable runtime configurations, unresponsive ports, or failing application startups early. Tests must run against the exact candidate image slated for release so results reflect the actual artifact rather than just source code or the build environment.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Smoke test nối bước build image với phát hành: nó kiểm tra image trong điều kiện chạy gần thực tế, tạo một cổng chất lượng nhanh trước khi image được gắn nhãn release, ký, đẩy lên registry hoặc triển khai rộng.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Smoke testing bridges building and releasing: it exercises the image under near-production runtime conditions, establishing a fast quality gate before an image is tagged for release, signed, pushed to a registry, or rolled out broadly.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích mục đích và giới hạn của smoke test đối với container image.
-- Phân biệt smoke test với unit test, integration test, end-to-end test và vulnerability scan.
-- Xác định đúng image candidate và bảo đảm test chạy trên artifact sẽ phát hành.
-- Khởi chạy container tạm thời từ image vừa build.
-- Kiểm tra process, exit code, startup, health endpoint, port và hành vi cơ bản.
-- Chuẩn bị dependency tối thiểu bằng network hoặc Compose test environment.
-- Kiểm tra cấu hình runtime như user, filesystem, environment và entrypoint.
-- Thu thập log, trạng thái và thông tin chẩn đoán khi test thất bại.
-- Dọn dẹp container, network và dữ liệu thử nghiệm an toàn.
-- Đưa smoke test thành quality gate trong CI/CD.
-- Ghi nhận image ID/digest và kết quả test để truy xuất artifact đã được kiểm tra.
+- Explain the purpose and limitations of smoke tests for container images.
+- Distinguish smoke tests from unit tests, integration tests, end-to-end tests, and vulnerability scans.
+- Identify the exact candidate image and ensure tests run on the artifact being released.
+- Launch temporary containers from newly built images.
+- Verify processes, exit codes, startup behavior, health endpoints, ports, and basic functionality.
+- Provision minimal dependencies via isolated networks or Compose test environments.
+- Validate runtime configurations such as user, filesystem, environment variables, and entrypoint.
+- Collect logs, status, and diagnostic details when tests fail.
+- Safely clean up containers, networks, and test data.
+- Integrate smoke testing as a CI/CD quality gate.
+- Record the image ID/digest and test results to trace the verified artifact.
 
-## 1. Smoke test kiểm tra điều gì?
+## 1. What Does a Smoke Test Verify?
 
-Smoke test là nhóm kiểm tra ngắn, tập trung vào những điều kiện tối thiểu để xác nhận một build có thể chạy và thực hiện một vài thao tác thiết yếu. Tên gọi xuất phát từ cách kiểm tra nhanh xem hệ thống có khởi động mà không xuất hiện lỗi nghiêm trọng ngay lập tức hay không.
+A smoke test is a short suite focused on minimal conditions confirming a build can run and perform a few essential operations. The term comes from quickly checking whether a system powers on without immediate catastrophic failure.
 
-Với container image, smoke test thường trả lời các câu hỏi:
+For container images, smoke tests typically answer:
 
-- Image có được runtime nhận diện và tạo container không?
-- Entrypoint và command có chạy được không?
-- Process chính có khởi động và tiếp tục chạy đúng dự kiến không?
-- Ứng dụng có mở cổng hoặc endpoint cần thiết không?
-- Một request đơn giản có nhận được phản hồi mong đợi không?
-- File cấu hình, thư viện và tài nguyên thiết yếu có nằm trong image không?
-- Ứng dụng có chạy với user và quyền đã định nghĩa không?
-- Container có thoát ngay vì lỗi runtime, thiếu biến môi trường hoặc sai đường dẫn không?
+- Does the runtime recognize the image and create a container?
+- Do the entrypoint and command execute properly?
+- Does the main process start and remain running as expected?
+- Does the application open its required port or endpoint?
+- Does a simple request return the expected response?
+- Are configuration files, libraries, and essential assets present inside the image?
+- Does the application run under the defined user and permissions?
+- Does the container exit immediately due to runtime errors, missing env vars, or wrong paths?
 
-Smoke test nên nhanh, ổn định và dễ diễn giải. Nó không chứng minh mọi chức năng của ứng dụng đúng, không thay thế test nghiệp vụ sâu và cũng không chứng minh image không có lỗ hổng bảo mật.
+Smoke tests should be fast, deterministic, and easy to interpret. They do not prove every business feature works, do not replace deep functional tests, and do not prove the image is free of security vulnerabilities.
 
-## 2. Vị trí smoke test trong pipeline
+## 2. Where Smoke Tests Fit in the Pipeline
 
-Một pipeline image điển hình có thể gồm:
+A typical image pipeline might look like this:
 
 ~~~mermaid
 flowchart TD
-    A["Checkout source"] --> B["Build image candidate"]
-    B --> C["Ghi nhận image ID"]
-    C --> D["Smoke test trên image candidate"]
+    A["Checkout source"] --> B["Build candidate image"]
+    B --> C["Record image ID"]
+    C --> D["Smoke test on candidate image"]
     D --> E{"Smoke test pass?"}
-    E -->|Không| F["Thu thập log và đánh dấu build failed"]
-    E -->|Có| G["Unit / integration / security gates"]
-    G --> H{"Các gate đạt?"}
-    H -->|Không| F
-    H -->|Có| I["Gắn release tag / ký image"]
-    I --> J["Push registry"]
-    J --> K["Triển khai theo digest"]
+    E -->|No| F["Collect logs and mark build failed"]
+    E -->|Yes| G["Unit / integration / security gates"]
+    G --> H{"All gates pass?"}
+    H -->|No| F
+    H -->|Yes| I["Apply release tag / sign image"]
+    I --> J["Push to registry"]
+    J --> K["Deploy by digest"]
 ~~~
 
-Thứ tự chính xác phụ thuộc quy trình của tổ chức. Một số pipeline chạy unit test trước khi build image; một số chạy scan trước hoặc sau smoke test. Điều quan trọng là smoke test phải kiểm tra đúng image candidate và kết quả phải trở thành điều kiện cho bước phát hành.
+Exact ordering depends on organizational workflow. Some pipelines run unit tests before building the image; others run scans before or after smoke tests. Crucially, the smoke test must test the exact candidate image and its outcome must gate the release step.
 
-Một quy trình phổ biến:
+A common flow:
 
-1. Build image với tag candidate duy nhất cho pipeline.
-2. Ghi lại image ID và metadata build.
-3. Khởi chạy container từ image đó trong môi trường thử nghiệm.
-4. Chờ ứng dụng hoàn tất startup trong một khoảng thời gian có giới hạn.
-5. Gửi request hoặc thực hiện thao tác tối thiểu.
-6. Kiểm tra status code, response và trạng thái process.
-7. Thu thập log nếu thất bại.
-8. Dừng và xóa tài nguyên thử nghiệm.
-9. Chỉ cho phép bước phát hành chạy khi smoke test thành công.
+1. Build the image with a pipeline-unique candidate tag.
+2. Record the image ID and build metadata.
+3. Start a container from that image in a test environment.
+4. Wait for the application to complete startup within a bounded timeout.
+5. Send a request or perform a minimal operation.
+6. Verify status codes, responses, and process state.
+7. Collect logs upon failure.
+8. Stop and remove test resources.
+9. Allow release steps to run only when the smoke test passes.
 
-Không gắn tag release hoặc cập nhật tag production trước khi gate hoàn tất. Nếu quy trình phải push image candidate trước để test trên registry, hãy dùng repository/tag riêng và chỉ promote digest đã kiểm tra.
+Never apply release tags or update production tags before gates pass. If your workflow must push a candidate image first to test from the registry, use a dedicated staging repository/tag and promote only the verified digest.
 
-## 3. Phân biệt smoke test với các loại kiểm thử khác
+## 3. Distinguishing Smoke Tests from Other Test Types
 
-| Loại kiểm thử | Phạm vi | Ví dụ | Câu hỏi chính |
+| Test Type | Scope | Example | Core Question |
 |---|---|---|---|
-| Unit test | Hàm hoặc thành phần nhỏ | Kiểm tra parser, service method | Logic đơn vị có đúng không? |
-| Integration test | Tương tác giữa thành phần | API kết nối database hoặc broker | Các thành phần có phối hợp đúng không? |
-| Smoke test | Luồng tối thiểu trên artifact | Chạy image, gọi endpoint health | Image có khởi động và hoạt động cơ bản không? |
-| End-to-end test | Luồng người dùng hoặc nghiệp vụ đầy đủ | Tạo đơn hàng qua nhiều service | Hệ thống hoàn thành nghiệp vụ không? |
-| Security scan | Thành phần và cấu hình có rủi ro đã biết | Quét CVE, secret, misconfiguration | Có finding cần xử lý không? |
-| Performance test | Tải và hiệu năng | Load test, stress test | Hệ thống đáp ứng mục tiêu tải không? |
+| Unit test | Small functions or components | Testing parsers or service methods | Is the unit logic correct? |
+| Integration test | Component interactions | API connecting to database or broker | Do components work together properly? |
+| Smoke test | Minimal flow on the artifact | Running the image, calling health endpoint | Does the image start and work at a basic level? |
+| End-to-end test | Full user or business workflows | Placing an order across multiple services | Does the system fulfill business workflows? |
+| Security scan | Known risky components and configs | Scanning CVEs, secrets, misconfigurations | Are there findings requiring remediation? |
+| Performance test | Load and throughput | Load tests, stress tests | Does the system meet load targets? |
 
-Smoke test thường không cần dữ liệu phức tạp hoặc nhiều service. Nó có thể phát hiện lỗi mà unit test không nhìn thấy, chẳng hạn image thiếu file cấu hình, runtime binary không có quyền execute hoặc container listen sai port.
+Smoke tests typically do not require complex datasets or many services. They catch defects invisible to unit tests, such as missing config files in the image, runtime binaries lacking execute permissions, or containers listening on the wrong port.
 
-Ngược lại, smoke test có thể pass trong khi một chức năng nghiệp vụ quan trọng vẫn lỗi. Vì vậy, nó là một gate nhanh trong tập hợp kiểm thử, không phải bằng chứng duy nhất để phát hành.
+Conversely, a smoke test can pass while a critical business feature remains broken. It is a fast gate within a broader test strategy, never the sole evidence for release.
 
-## 4. Kiểm tra đúng image candidate
+## 4. Verifying the Exact Candidate Image
 
-Điểm quan trọng nhất là test đúng artifact. Nếu pipeline build image A, test image A, rồi build lại image B để push, kết quả smoke test không còn chứng minh image B đã được kiểm tra.
+The most critical rule is testing the exact artifact. If a pipeline builds image A, tests image A, and then rebuilds image B to push, the smoke test results no longer prove image B was verified.
 
-Một cách thực hiện là dùng tag candidate duy nhất:
+One approach is using a unique candidate tag:
 
 ~~~bash
 IMAGE_REPO=registry.example.com/team/orders-api
@@ -102,33 +102,33 @@ docker build --pull -t "$IMAGE_REF" .
 docker image inspect "$IMAGE_REF"
 ~~~
 
-Sau build, ghi lại image ID:
+After building, record the image ID:
 
 ~~~bash
 IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE_REF")
 printf 'IMAGE_REF=%s\nIMAGE_ID=%s\n' "$IMAGE_REF" "$IMAGE_ID"
 ~~~
 
-Image ID nhận diện image config/content trong local engine. Tag có thể được di chuyển sang image khác, vì vậy không chỉ dựa vào tên tag để chứng minh artifact không thay đổi.
+The image ID identifies the image config/content in the local engine. Tags can be reassigned to another image, so do not rely solely on tag names to prove the artifact did not change.
 
-Sau khi test, kiểm tra tag vẫn trỏ tới image ID đã ghi:
+After testing, verify the tag still points to the recorded image ID:
 
 ~~~bash
 CURRENT_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE_REF")
 test "$CURRENT_ID" = "$IMAGE_ID"
 ~~~
 
-Nếu kết quả khác, pipeline đã kiểm tra một image nhưng chuẩn bị phát hành image khác. Cần dừng promotion và điều tra bước build/tag.
+If they differ, the pipeline tested one image but is about to release another. Halt promotion and investigate the build/tag steps.
 
-### Tag candidate cần tránh xung đột
+### Avoid Candidate Tag Collisions
 
-Không dùng một tag dùng chung như test cho nhiều pipeline chạy song song. Hai job có thể ghi đè tag của nhau. Dùng tag duy nhất theo build number, commit SHA hoặc run ID; sau đó ghi lại digest của artifact đã phát hành.
+Never share a single tag like `test` across concurrent pipelines. Two jobs can overwrite each other's tags. Use unique tags tied to build number, commit SHA, or run ID; then record the digest of the published artifact.
 
-Tag duy nhất giúp định vị dễ hơn, nhưng digest mới là tham chiếu nội dung phù hợp cho việc triển khai bất biến.
+Unique tags simplify lookup, while digests provide the immutable content reference required for deployment.
 
-## 5. Khởi chạy container tạm thời
+## 5. Launching a Temporary Container
 
-Ví dụ image là một HTTP API lắng nghe cổng 8080. Chạy container ở chế độ detached để pipeline có thể đợi ứng dụng sẵn sàng rồi gửi request:
+Suppose the image is an HTTP API listening on port 8080. Run the container in detached mode so the pipeline can wait for readiness and send requests:
 
 ~~~bash
 docker run -d \
@@ -137,41 +137,41 @@ docker run -d \
   "$IMAGE_REF"
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- -d chạy container ở chế độ nền.
-- --name đặt tên dễ dùng trong log và lệnh cleanup.
-- -p publish cổng container ra loopback host.
-- IMAGE_REF là image candidate vừa build.
+- `-d` runs the container in background mode.
+- `--name` sets a predictable name for logs and cleanup commands.
+- `-p` publishes the container port to the host loopback interface.
+- `IMAGE_REF` is the newly built candidate image.
 
-Bind vào 127.0.0.1 giới hạn truy cập qua loopback của host trong cấu hình Docker phù hợp. Không publish lên mọi interface nếu test chỉ cần chạy cục bộ.
+Binding to `127.0.0.1` restricts access to the host loopback under appropriate Docker configurations. Do not publish to all interfaces when tests only run locally.
 
-Kiểm tra trạng thái:
+Check status:
 
 ~~~bash
 docker ps --filter name=smoke-orders-api
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' smoke-orders-api
 ~~~
 
-Nếu container thoát ngay, xem log:
+If the container exits immediately, inspect logs:
 
 ~~~bash
 docker logs smoke-orders-api
 ~~~
 
-Có thể kiểm tra exit code sau khi container dừng:
+You can check the exit code after the container stops:
 
 ~~~bash
 docker inspect --format '{{.State.ExitCode}}' smoke-orders-api
 ~~~
 
-Với image chạy batch job, process có thể kết thúc thành công theo thiết kế. Trong trường hợp đó, smoke test cần kiểm tra exit code và output thay vì chờ HTTP listener.
+For batch-job images, the process may finish and exit by design. In such cases, smoke tests should check exit codes and outputs rather than waiting for an HTTP listener.
 
-## 6. Chờ startup có giới hạn
+## 6. Waiting for Startup with a Bounded Timeout
 
-Không nên gửi request ngay sau docker run rồi kết luận image lỗi nếu ứng dụng cần thời gian khởi động. Ngược lại, không nên đợi vô hạn khi ứng dụng bị treo.
+Do not send requests immediately after `docker run` and declare failure if the app needs startup time. Conversely, do not wait indefinitely if the application hangs.
 
-Một vòng chờ đơn giản trong shell:
+A simple shell polling loop:
 
 ~~~bash
 ATTEMPTS=30
@@ -186,7 +186,7 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
   fi
 
   if [ "$(docker inspect --format '{{.State.Running}}' smoke-orders-api)" != "true" ]; then
-    echo "Container đã dừng trước khi ready"
+    echo "Container stopped before becoming ready"
     docker logs smoke-orders-api
     exit 1
   fi
@@ -195,33 +195,33 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
 done
 
 if [ "$READY" -ne 1 ]; then
-  echo "Ứng dụng không ready trong thời gian cho phép"
+  echo "Application failed to become ready in time"
   docker logs smoke-orders-api
   exit 1
 fi
 ~~~
 
-Ví dụ trên chờ tối đa khoảng một phút, chưa tính thời gian mỗi request. Cần điều chỉnh số lần thử và timeout theo startup duration đo được.
+The example waits up to roughly one minute, excluding individual request durations. Tune attempt counts and timeouts according to measured startup times.
 
-Một số lưu ý:
+Key notes:
 
-- Dùng timeout cho mỗi request để một lần curl không treo vô hạn.
-- Kiểm tra process vẫn còn chạy trong lúc chờ.
-- Ghi log cuối cùng nếu hết thời gian.
-- Phân biệt startup timeout với lỗi endpoint trả status không thành công.
-- Không tăng thời gian chờ quá dài chỉ để che lỗi khởi động.
+- Set per-request timeouts so a single `curl` call cannot hang indefinitely.
+- Check that the process is still running while polling.
+- Capture final logs if the timeout expires.
+- Distinguish startup timeouts from endpoints returning error status codes.
+- Never inflate wait timeouts excessively just to mask slow or broken startups.
 
-## 7. Kiểm tra endpoint và response
+## 7. Checking Endpoints and Responses
 
-Một smoke test HTTP nên xác minh ít nhất:
+An HTTP smoke test should verify at least:
 
-- Kết nối tới đúng host và port.
-- Endpoint trả status code được mong đợi.
-- Response có cấu trúc tối thiểu hợp lệ.
-- Nội dung quan trọng phản ánh đúng phiên bản hoặc trạng thái.
-- Request không cần quyền truy cập ngoài dự kiến.
+- Connecting to the expected host and port.
+- Returning the expected HTTP status code.
+- Valid minimal response structure.
+- Key fields reflecting expected version or status.
+- No unexpected authentication prompts or failures.
 
-Ví dụ:
+Example:
 
 ~~~bash
 HTTP_CODE=$(curl --silent --output response.json \
@@ -233,30 +233,30 @@ HTTP_CODE=$(curl --silent --output response.json \
 test "$HTTP_CODE" = "200"
 ~~~
 
-Nếu API trả JSON, có thể kiểm tra một field quan trọng bằng công cụ có sẵn trong runner:
+If the API returns JSON, validate a key field using tools available on the runner:
 
 ~~~bash
 jq -e '.status == "UP"' response.json
 ~~~
 
-Không chỉ kiểm tra rằng curl kết thúc với exit code 0. Nếu ứng dụng trả HTTP 500 nhưng kết nối thành công, test cần thất bại.
+Do not merely check whether `curl` exited `0`. If the server responds with HTTP 500 over an established connection, the test must fail.
 
-### Health endpoint và endpoint nghiệp vụ tối thiểu
+### Health Endpoints and Minimal Business Endpoints
 
-Health endpoint hữu ích để kiểm tra ứng dụng đã sẵn sàng. Một smoke test có thể thêm một thao tác nghiệp vụ an toàn, chẳng hạn:
+Health endpoints confirm readiness. A smoke test can add a safe operational check such as:
 
-- Đọc phiên bản hoặc metadata của service.
-- Gửi request tính toán thuần không thay đổi dữ liệu.
-- Tạo và xóa một record thử nghiệm trong database dùng riêng cho CI.
-- Kiểm tra một route quan trọng trả response schema tối thiểu.
+- Reading the service's version or metadata endpoint.
+- Sending a pure computation request that does not mutate state.
+- Creating and deleting a test record in a CI-dedicated database.
+- Verifying a critical route returns a valid minimal response schema.
 
-Không dùng endpoint có side effect lên dữ liệu production. Nếu cần tạo dữ liệu, hãy dùng database hoặc namespace thử nghiệm được tạo riêng cho job.
+Never hit endpoints with side effects on production data. If data creation is needed, use an isolated database or namespace provisioned specifically for the job.
 
-## 8. Kiểm tra entrypoint, command và process
+## 8. Checking Entrypoint, Command, and Process Behavior
 
-Image có thể build thành công nhưng không chạy do entrypoint sai, file không tồn tại hoặc quyền execute không đúng.
+An image can build cleanly yet fail to run due to a wrong entrypoint, missing file, or incorrect execute permissions.
 
-Kiểm tra cấu hình image:
+Inspect image configuration:
 
 ~~~bash
 docker image inspect \
@@ -264,17 +264,17 @@ docker image inspect \
   "$IMAGE_REF"
 ~~~
 
-Smoke test cần xác minh:
+Smoke tests should verify:
 
-- Entrypoint có tồn tại trong filesystem không?
-- Binary/script có quyền execute không?
-- Working directory có đúng không?
-- Command mặc định có khởi chạy service không?
-- Process chính có ở foreground không?
-- Signal dừng có được chuyển tới ứng dụng không?
-- Container có thoát ngay do shell/script kết thúc không?
+- Does the entrypoint exist in the filesystem?
+- Does the binary/script have execute permissions?
+- Is the working directory right?
+- Does the default command start the service?
+- Does the main process run in the foreground?
+- Are stop signals forwarded to the application?
+- Does the container exit prematurely because a wrapper script terminates?
 
-Một image chạy shell wrapper cần xử lý signal đúng. Dùng exec trong shell script để thay shell bằng process chính khi thích hợp:
+Images using shell wrappers must handle signals properly. Use `exec` in shell scripts to replace the shell with the main process where appropriate:
 
 ~~~sh
 #!/bin/sh
@@ -282,42 +282,42 @@ set -eu
 exec java -jar /app/app.jar
 ~~~
 
-Nếu script khởi chạy ứng dụng ở background rồi kết thúc, PID 1 có thể thoát và container dừng dù process con vẫn còn. Smoke test phát hiện được loại lỗi này khi container không duy trì trạng thái như mong đợi.
+If a script starts the app in the background and exits, PID 1 exits and the container stops even if child processes spawned. Smoke tests catch such packaging errors when the container fails to stay running as expected.
 
-## 9. Kiểm tra port và network
+## 9. Checking Ports and Networking
 
-Một container có thể chạy nhưng ứng dụng bind vào 127.0.0.1 bên trong container thay vì 0.0.0.0, khiến port publishing từ host không truy cập được.
+A container can start running while the application binds to `127.0.0.1` inside the container instead of `0.0.0.0`, rendering host port publishing unreachable.
 
-Với service cần nhận kết nối từ network namespace bên ngoài, ứng dụng thường phải bind vào địa chỉ phù hợp như 0.0.0.0 hoặc interface cụ thể đã thiết kế.
+For services accepting connections from outside their network namespace, the app usually must bind to `0.0.0.0` or its designed interface.
 
-Kiểm tra mapping:
+Check mappings:
 
 ~~~bash
 docker port smoke-orders-api
 ~~~
 
-Kiểm tra socket trong container nếu image có công cụ:
+Check sockets inside the container if tools exist:
 
 ~~~bash
 docker exec smoke-orders-api sh -c 'ss -lnt'
 ~~~
 
-Image tối giản có thể không có shell hoặc ss. Không nên cài thêm package chỉ để smoke test nếu việc đó làm thay đổi image candidate. Có thể kiểm tra từ host qua port đã publish.
+Minimal images may lack a shell or `ss`. Do not install extra packages into the candidate image solely for smoke testing if doing so alters the artifact. Test from the host through the published port instead.
 
-Khi test service-to-service, tạo network riêng:
+For service-to-service tests, create an isolated network:
 
 ~~~bash
 docker network create smoke-net
 docker run -d --name smoke-api --network smoke-net "$IMAGE_REF"
 ~~~
 
-Container test client có thể được kết nối vào network đó để gọi service qua tên container hoặc alias. Dùng network riêng giúp tránh phụ thuộc network của developer hoặc service khác đang chạy trên host.
+A test client container can attach to that network to reach the service via container name or alias. Using an isolated network avoids interference from developer environments or other host services.
 
-## 10. Dependency và môi trường test
+## 10. Dependencies and the Test Environment
 
-Một API thực tế có thể phụ thuộc database, cache hoặc message broker. Smoke test nên chỉ khởi tạo những dependency cần thiết cho luồng tối thiểu đang kiểm tra.
+Real APIs often depend on databases, caches, or message brokers. Smoke tests should spin up only the minimal dependencies needed for the minimal flow under test.
 
-Có thể dùng Docker Compose với project name riêng:
+Docker Compose can be used with a unique project name:
 
 ~~~yaml
 services:
@@ -346,9 +346,9 @@ services:
       - "127.0.0.1:18080:8080"
 ~~~
 
-Ví dụ minh họa môi trường thử nghiệm; cần điều chỉnh tên biến theo ứng dụng. Không dùng mật khẩu mẫu này ngoài network/job thử nghiệm. Với dữ liệu nhạy cảm, dùng secret injection thay vì ghi credential vào file được commit.
+This example illustrates a test environment; adjust variable names for your application. Never reuse sample passwords outside isolated test networks/jobs. For sensitive data, use secret injection rather than committing credentials.
 
-Chạy Compose:
+Run Compose:
 
 ~~~bash
 docker compose -p smoke-4821 up -d
@@ -356,49 +356,49 @@ docker compose -p smoke-4821 ps
 docker compose -p smoke-4821 logs --no-color
 ~~~
 
-Sau khi test, dọn project riêng:
+After testing, tear down the dedicated project:
 
 ~~~bash
 docker compose -p smoke-4821 down --volumes --remove-orphans
 ~~~
 
-Chỉ dùng --volumes khi project sở hữu hoàn toàn volume thử nghiệm và không chứa dữ liệu cần giữ. Không chạy cleanup trên project name dùng chung hoặc môi trường có dữ liệu thật.
+Only pass `--volumes` when the project exclusively owns those test volumes and holds no data needing retention. Never run cleanup against shared project names or environments with real data.
 
-### Kiểm tra dependency ở mức phù hợp
+### Right-Sizing Dependencies
 
-Smoke test không cần tái tạo toàn bộ production cluster. Cần xác định dependency nào là điều kiện để kiểm tra luồng tối thiểu:
+Smoke tests do not need to replicate an entire production cluster. Identify the minimal dependencies required to test the baseline flow:
 
-- Database dùng schema nhỏ, dữ liệu seed tối thiểu.
-- Broker dùng topic hoặc queue riêng cho job.
-- Cache dùng namespace/key prefix riêng.
-- External API được thay bằng mock hoặc sandbox nếu phù hợp.
-- Không phụ thuộc dịch vụ ngoài không cần thiết chỉ để kiểm tra image có khởi động.
+- Database with a small schema and minimal seed data.
+- Broker with job-scoped topics or queues.
+- Cache with isolated namespaces/key prefixes.
+- External APIs replaced with mocks or sandboxes where appropriate.
+- Avoid unnecessary external service dependencies just to verify container startup.
 
-Nếu test phụ thuộc một hệ thống bên ngoài đang chập chờn, kết quả có thể flaky và không còn chỉ phản ánh chất lượng image.
+If tests rely on flaky external systems, failures become noisy and no longer reflect image quality alone.
 
-## 11. Kiểm tra cấu hình runtime và quyền
+## 11. Checking Runtime Configuration and Permissions
 
-Smoke test nên chạy container với các thiết lập gần production, nhất là user và filesystem permissions.
+Smoke tests should run containers with production-like settings, especially user and filesystem permissions.
 
-Ví dụ kiểm tra user mặc định:
+Example checking the default user:
 
 ~~~bash
 docker image inspect --format '{{.Config.User}}' "$IMAGE_REF"
 ~~~
 
-Nếu policy yêu cầu non-root, có thể xác minh UID thực tế bằng endpoint hoặc command test phù hợp. Không override user thành root chỉ để làm test pass nếu production sẽ chạy non-root.
+If policy mandates non-root execution, verify the actual UID via an endpoint or appropriate test command. Never override the user to root just to make tests pass if production runs non-root.
 
-Một số kiểm tra hữu ích:
+Useful checks:
 
-- Ứng dụng có đọc được file cấu hình được mount không?
-- Thư mục ghi dữ liệu có quyền đúng không?
-- Root filesystem có thể chạy ở chế độ read-only nếu policy yêu cầu không?
-- Ứng dụng có ghi nhầm vào thư mục không writable không?
-- Container có cần capability ngoài danh sách tối thiểu không?
-- Environment bắt buộc có được truyền đúng không?
-- Timezone, CA certificate và locale có sẵn khi ứng dụng cần không?
+- Can the app read mounted configuration files?
+- Do writable data directories have proper permissions?
+- Can the root filesystem run read-only if required by policy?
+- Does the app accidentally write to non-writable paths?
+- Does the container require capabilities beyond the minimum set?
+- Are required environment variables passed correctly?
+- Are timezones, CA certificates, and locales present if needed?
 
-Có thể thử một số ràng buộc production:
+You can test production-like constraints:
 
 ~~~bash
 docker run --rm \
@@ -410,13 +410,13 @@ docker run --rm \
   --smoke-check
 ~~~
 
-Lệnh chỉ là mẫu; không phải ứng dụng nào cũng có command --smoke-check hoặc chạy được với toàn bộ ràng buộc này. Hãy dùng chính sách runtime thực tế và cấp writable path/capability có lý do rõ ràng. Smoke test có thể chạy nhiều profile, nhưng phải phân biệt profile cơ bản với profile production-hardening.
+This command is a template; not every app provides `--smoke-check` or supports all constraints without writable paths. Apply real runtime policies and document justifications for any granted writable paths or capabilities. Smoke tests can exercise multiple profiles, clearly separating basic functionality from production-hardening profiles.
 
-## 12. Kiểm tra biến môi trường và secret
+## 12. Checking Environment Variables and Secrets
 
-Một image không nên chứa secret build-time hoặc runtime. Smoke test xác minh ứng dụng xử lý đúng khi thiếu biến bắt buộc và nhận cấu hình qua cơ chế được phê duyệt.
+Images should not embed build-time or runtime secrets. Smoke tests can verify that applications fail properly when required variables are missing and accept configuration through approved mechanisms.
 
-Ví dụ truyền biến không nhạy cảm:
+Example passing non-sensitive variables:
 
 ~~~bash
 docker run -d \
@@ -427,30 +427,30 @@ docker run -d \
   "$IMAGE_REF"
 ~~~
 
-Không đặt password, token hoặc private key trực tiếp trong lệnh được in ra log CI. Dùng secret store của nền tảng, file secret có quyền hạn chế hoặc cơ chế injection phù hợp.
+Never put passwords, tokens, or private keys directly in commands printed to CI logs. Use platform secret stores, restricted-permission secret files, or appropriate injection mechanisms.
 
-Một smoke test tốt có thể kiểm tra:
+A thorough smoke test can verify:
 
-- Thiếu biến bắt buộc khiến ứng dụng fail fast với thông báo rõ.
-- Giá trị cấu hình hợp lệ cho phép startup.
-- Secret không bị in ra stdout/stderr.
-- Secret không được bake vào image layer.
-- Ứng dụng không dùng giá trị mặc định nguy hiểm khi thiếu credential.
+- Missing mandatory variables cause fail-fast behavior with clear errors.
+- Valid configurations allow startup.
+- Secrets are not printed to stdout/stderr.
+- Secrets are not baked into image layers.
+- The app does not fall back to dangerous defaults when credentials are absent.
 
-Không đưa giá trị secret thật vào artifact test report.
+Never write real secret values into test report artifacts.
 
-## 13. Smoke test cho image chạy tác vụ ngắn hạn
+## 13. Smoke Tests for Short-Lived Task Images
 
-Không phải image nào cũng chạy HTTP server. Với worker, migration tool hoặc batch job, smoke test cần kiểm tra hành vi process:
+Not every image runs an HTTP server. For workers, migration tools, or batch jobs, smoke tests verify process behavior:
 
-- Container bắt đầu và kết thúc đúng.
-- Exit code bằng 0 khi đầu vào hợp lệ.
-- Output hoặc artifact kết quả xuất hiện.
-- Lỗi đầu vào trả exit code khác 0.
-- Process không treo vô hạn.
-- Tác vụ không sửa dữ liệu ngoài phạm vi test.
+- Container starts and terminates cleanly.
+- Exit code is `0` on valid input.
+- Expected outputs or result artifacts appear.
+- Invalid inputs yield a non-zero exit code.
+- Processes do not hang indefinitely.
+- Tasks do not modify data outside the test scope.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -459,7 +459,7 @@ docker run --rm \
   --validate-only
 ~~~
 
-Kiểm tra exit code:
+Check exit code:
 
 ~~~bash
 docker run --rm "$IMAGE_REF" --validate-only
@@ -467,13 +467,13 @@ STATUS=$?
 test "$STATUS" -eq 0
 ~~~
 
-Với tác vụ có thời gian chạy dài, dùng timeout của runner hoặc wrapper để giới hạn thời gian. Khi timeout, thu thập log trước khi dừng container nếu còn có thể.
+For longer tasks, enforce runner or wrapper timeouts. On timeout, gather logs before stopping the container whenever possible.
 
-Không giả định mọi container cần ở trạng thái running sau smoke test. Với batch image, hoàn tất và thoát thành công có thể chính là kết quả mong đợi.
+Do not assume every container must stay in a `running` state after a smoke test. For batch images, completing and exiting cleanly is the expected outcome.
 
-## 14. Script smoke test có cleanup
+## 14. Smoke Test Script with Cleanup
 
-Một script có trap giúp dọn container khi test pass, fail hoặc bị ngắt. Ví dụ Bash:
+A script with a `trap` cleans up containers whether tests pass, fail, or get interrupted. Bash example:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -527,38 +527,38 @@ curl --fail --silent --show-error "$BASE_URL/api/version"
 echo "Smoke test passed for $IMAGE_REF"
 ~~~
 
-Script này minh họa cho Bash runner có Docker CLI, curl và quyền truy cập daemon. Nó giả định ứng dụng lắng nghe cổng 8080 và có hai endpoint đã nêu. Cần thay bằng contract của ứng dụng thực tế.
+This script assumes a Bash runner with Docker CLI, `curl`, and daemon access, and assumes the application listens on port 8080 with those two endpoints. Replace with your application's actual contract.
 
-Lưu ý về cleanup:
+Cleanup notes:
 
-- Tên container có PID giúp giảm xung đột giữa job song song trên cùng daemon.
-- Trap chạy cleanup khi script thoát bình thường hoặc do lỗi shell.
-- Log được thu thập trước khi xóa container.
-- docker rm -f chỉ tác động container có tên riêng của job.
-- Nếu cần giữ log hoặc container để điều tra, có thể thêm chế độ preserve-on-failure có kiểm soát.
+- Including PID in container names reduces collisions across concurrent jobs on the same daemon.
+- `trap` triggers cleanup on normal exit or shell error.
+- Logs are collected prior to container removal.
+- `docker rm -f` targets only the job's named container.
+- For deep debugging, you can add a controlled preserve-on-failure mode.
 
-Nếu runner bị kill cứng hoặc máy host mất điện, trap có thể không chạy. Vì vậy, nên dùng tên tài nguyên có nhãn job và có job cleanup định kỳ cho tài nguyên thử nghiệm mồ côi.
+If a runner is hard-killed or the host loses power, `trap` may not execute. Therefore, label test resources with job identifiers and schedule periodic orphan cleanup.
 
-## 15. Một smoke test cần kiểm tra bao nhiêu?
+## 15. How Much Should a Smoke Test Cover?
 
-Bộ smoke test nên nhỏ nhưng có ý nghĩa. Với một API, có thể gồm:
+Keep smoke suites small yet meaningful. For an API, this might include:
 
-1. Container được tạo thành công.
-2. Process vẫn chạy sau startup.
-3. Readiness endpoint trả thành công.
-4. Endpoint version trả đúng version/build metadata.
-5. Một request read-only quan trọng trả response schema tối thiểu.
-6. Container dừng theo tín hiệu nếu test cần kiểm tra shutdown.
+1. Container creation succeeds.
+2. Process stays alive after startup.
+3. Readiness endpoint succeeds.
+4. Version endpoint returns expected version/build metadata.
+5. One critical read-only request returns the minimal expected schema.
+6. Container stops cleanly on termination signal if shutdown testing is needed.
 
-Không nên đưa toàn bộ regression suite vào smoke test. Nếu test kéo dài hàng chục phút và cần nhiều dependency, đó có thể là integration hoặc end-to-end test.
+Do not cram an entire regression suite into a smoke test. If a suite takes tens of minutes and requires numerous dependencies, it belongs in integration or end-to-end testing.
 
-Một tiêu chí hữu ích là: khi smoke test thất bại, người đọc có thể nhanh chóng hiểu image có vấn đề ở bước khởi động, cấu hình, port hay request tối thiểu nào.
+A helpful rule of thumb: when a smoke test fails, readers should quickly pinpoint whether the image broke on startup, configuration, port binding, or minimal request handling.
 
-## 16. Chạy smoke test trong CI/CD
+## 16. Running Smoke Tests in CI/CD
 
-Pipeline cần dùng tag riêng cho từng lần chạy và truyền image reference cho script test.
+Pipelines must assign a unique tag per run and pass that image reference to the test script.
 
-Ví dụ shell:
+Shell example:
 
 ~~~bash
 set -euo pipefail
@@ -580,42 +580,42 @@ test "$CURRENT_ID" = "$IMAGE_ID"
 echo "Smoke test passed for image ID $IMAGE_ID"
 ~~~
 
-Tên biến CI_PIPELINE_ID phụ thuộc nền tảng. Nếu runner dùng PowerShell hoặc shell khác, cú pháp cần điều chỉnh. Pipeline cần bảo đảm Docker daemon, network và port test không xung đột với job khác.
+`CI_PIPELINE_ID` depends on the CI platform. On PowerShell or other shells, adjust syntax accordingly. Ensure Docker daemons, networks, and test ports do not conflict across concurrent jobs.
 
-Sau smoke test thành công, pipeline có thể:
+After smoke tests succeed, the pipeline can:
 
-- Chạy scanner và policy gate.
-- Ký image hoặc tạo attestation.
-- Push candidate lên registry.
-- Promote cùng digest sang repository/tag release.
-- Lưu image ID, digest, commit SHA và test report.
-- Chỉ deploy artifact đã được phê duyệt.
+- Run scanners and policy gates.
+- Sign images or generate attestations.
+- Push candidates to the registry.
+- Promote the same digest to release repositories/tags.
+- Store image ID, digest, commit SHA, and test reports.
+- Deploy only approved artifacts.
 
-Không build lại image ở bước release nếu mục tiêu là phát hành đúng artifact đã test. Nếu buộc phải rebuild, phải xem đó là artifact mới và chạy lại các gate cần thiết.
+Do not rebuild the image at the release step if your goal is shipping the exact tested artifact. If a rebuild is unavoidable, treat it as a new artifact and re-run required gates.
 
-## 17. Test image local và test image sau khi push
+## 17. Local Image Tests vs. Post-Push Registry Tests
 
-Smoke test local kiểm tra image vừa build trong local engine. Nó hữu ích để phát hiện lỗi nhanh trước khi push. Tuy nhiên, đường phân phối sau push có thể có các khác biệt:
+Local smoke tests verify freshly built images inside the local engine, catching mistakes quickly before pushing. However, post-push distribution can introduce differences:
 
-- Registry manifest hoặc layer bị lỗi.
-- Credential/pull policy của môi trường runtime không đúng.
-- Image được mirror hoặc promote nhầm digest.
-- Multi-platform manifest không chứa kiến trúc cần triển khai.
-- Runtime production dùng daemon, network hoặc security policy khác.
+- Corrupted registry manifests or layers.
+- Misconfigured runtime pull credentials or policies.
+- Mirroring or promoting the wrong digest.
+- Multi-platform manifests missing a target architecture.
+- Production runtimes using different daemons, networks, or security policies.
 
-Vì vậy, pipeline có thể có hai lớp:
+Pipelines can therefore use two layers:
 
-**Local smoke test:** chạy image vừa build bằng image ID hoặc tag candidate local.
+**Local smoke test:** runs the newly built image by local image ID or candidate tag.
 
-**Registry smoke test:** push image candidate tới registry staging, pull lại bằng digest, rồi chạy smoke test trên artifact đã phân phối.
+**Registry smoke test:** pushes a candidate image to a staging registry, pulls it back by digest, and runs smoke tests on the distributed artifact.
 
-Registry smoke test xác minh thêm đường pull và tính toàn vẹn artifact qua registry. Nếu quy trình có nhiều kiến trúc, cần test từng platform hoặc ít nhất kiểm tra manifest và test platform quan trọng.
+Registry smoke tests additionally verify the pull path and artifact integrity via the registry. For multi-architecture images, test each architecture or at least inspect the manifest and test critical platforms.
 
-## 18. Kiểm tra multi-platform image
+## 18. Testing Multi-Platform Images
 
-Image có thể được build cho linux/amd64 và linux/arm64. Một smoke test trên máy amd64 không chứng minh biến thể arm64 chạy được.
+Images may be built for `linux/amd64` and `linux/arm64`. Passing a smoke test on an `amd64` machine does not prove the `arm64` variant runs.
 
-Với Buildx, có thể build nhiều platform và push manifest list:
+With Buildx, build multiple platforms and push a manifest list:
 
 ~~~bash
 docker buildx build \
@@ -624,36 +624,36 @@ docker buildx build \
   --push .
 ~~~
 
-Sau đó kiểm tra manifest:
+Then inspect the manifest:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:ci-4821
 ~~~
 
-Để smoke test từng platform, cần runner native tương ứng hoặc môi trường emulation đã được cấu hình và chấp nhận. Emulation có thể có khác biệt hiệu năng và không thay thế hoàn toàn kiểm thử trên phần cứng mục tiêu.
+To smoke test each platform, use corresponding native runners or configured, accepted emulation environments. Emulation has performance differences and does not fully substitute for testing on target hardware.
 
-Ghi lại platform đã test. Không đánh dấu toàn bộ multi-platform artifact là đã smoke test nếu mới chỉ chạy một architecture mà không có kiểm tra bổ sung.
+Record which platforms were tested. Never mark an entire multi-platform artifact as smoke-tested if only one architecture ran without additional verification.
 
-## 19. Smoke test trong môi trường gần production
+## 19. Smoke Testing in Near-Production Conditions
 
-Smoke test cần đủ gần môi trường triển khai để phát hiện lỗi cấu hình quan trọng, nhưng vẫn cô lập để không ảnh hưởng hệ thống thật.
+Smoke tests should closely resemble the deployment environment enough to catch configuration bugs while staying isolated from live systems.
 
-Các thuộc tính nên cân nhắc:
+Attributes to consider:
 
-- Cùng user mặc định và security options.
-- Cùng port/container command.
-- Cùng loại filesystem và writable path.
-- Cùng cách truyền environment/config.
-- Cùng resource limits cơ bản nếu chúng ảnh hưởng startup.
-- Network policy và DNS tương tự ở mức cần thiết.
-- Dependency dùng sandbox/test instance.
-- Không có quyền truy cập production secret hoặc production data.
+- Same default user and security options.
+- Same port/container command.
+- Same filesystem layout and writable paths.
+- Same environment/config injection method.
+- Same baseline resource limits if they affect startup.
+- Comparable network policies and DNS where necessary.
+- Sandbox/test instances for dependencies.
+- Zero access to production secrets or live data.
 
-Không nhất thiết sao chép toàn bộ production environment. Càng nhiều dependency ngoài, test càng dễ flaky và tốn thời gian. Chỉ đưa vào những điều kiện có ảnh hưởng trực tiếp tới mục tiêu smoke test.
+You do not need to duplicate all of production. The more external dependencies involved, the flakier and slower tests become. Include only conditions directly relevant to smoke-test goals.
 
-## 20. Chẩn đoán khi smoke test thất bại
+## 20. Diagnosing Smoke Test Failures
 
-Khi test fail, cần giữ lại bằng chứng đủ để xác định nguyên nhân:
+When tests fail, preserve enough evidence to pinpoint the root cause:
 
 ~~~bash
 docker ps -a --filter name=smoke-api
@@ -662,87 +662,87 @@ docker logs --timestamps smoke-api
 docker image inspect "$IMAGE_REF"
 ~~~
 
-Các nhóm lỗi thường gặp:
+Common failure categories:
 
-| Biểu hiện | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 |---|---|---|
-| Container tạo không được | Image reference sai, platform hoặc runtime error | Kiểm tra build output và inspect |
-| Container thoát ngay | Entrypoint lỗi, thiếu file, cấu hình sai | Đọc exit code và logs |
-| Container chạy nhưng endpoint không truy cập được | Sai port, bind address hoặc app chưa ready | Kiểm tra port mapping và listener |
-| Health endpoint trả 500 | Dependency/config/application startup chưa đạt | Đọc app log và trạng thái dependency |
-| Request timeout | Deadlock, dependency chậm, route sai | Kiểm tra logs, timeout và network |
-| Permission denied | User không có quyền đọc/ghi file | Kiểm tra owner, mode và mount |
-| Chạy local được nhưng CI fail | Port conflict, thiếu secret, network hoặc Docker context khác | So sánh môi trường runner |
-| amd64 pass nhưng arm64 fail | Image platform hoặc binary không tương thích | Kiểm tra manifest và native dependency |
-| Test pass nhưng deploy fail | Khác biệt cấu hình/runtime/registry | Đối chiếu digest và deployment settings |
+| Container fails to create | Wrong image reference, platform, or runtime error | Check build output and inspect |
+| Container exits immediately | Broken entrypoint, missing file, bad config | Read exit code and logs |
+| Container runs but endpoint unreachable | Wrong port, bind address, or app not ready | Check port mapping and listeners |
+| Health endpoint returns 500 | Dependency/config/startup failure | Read app logs and dependency state |
+| Request timeout | Deadlock, slow dependency, wrong route | Check logs, timeouts, and network |
+| Permission denied | User lacks read/write permissions | Check owner, mode, and mounts |
+| Passes locally, fails in CI | Port conflict, missing secret, different network or Docker context | Compare runner environments |
+| `amd64` passes, `arm64` fails | Incompatible image platform or binary | Inspect manifest and native dependencies |
+| Test passes, deploy fails | Config/runtime/registry mismatch | Reconcile digests and deployment settings |
 
-Không sửa test để bỏ qua lỗi chỉ nhằm làm pipeline xanh. Nếu smoke test không còn phản ánh contract thực tế, hãy sửa test và giải thích thay đổi.
+Never weaken tests to silence failures just to turn the pipeline green. If a smoke test no longer matches the real contract, update the test and document why.
 
-## 21. Flaky smoke test và cách giảm nhiễu
+## 21. Flaky Smoke Tests and Reducing Noise
 
-Một smoke test lúc pass lúc fail dù image không thay đổi thường có nguyên nhân ở môi trường hoặc cách kiểm tra:
+A smoke test that intermittently passes and fails on an unchanged image usually stems from environment or test design issues:
 
-- Startup time biến động do CPU contention.
-- Port host bị job khác chiếm.
-- Dependency test khởi động chưa xong.
-- DNS hoặc registry tạm thời lỗi.
-- Health endpoint phụ thuộc hệ thống bên ngoài.
-- Test dùng sleep cố định thay vì đợi trạng thái.
-- Cleanup không hoàn tất khiến tài nguyên cũ còn lại.
-- Test data dùng chung giữa job song song.
+- Variable startup times due to CPU contention.
+- Host ports claimed by competing jobs.
+- Test dependencies still initializing.
+- Transient DNS or registry errors.
+- Health endpoints depending on external systems.
+- Tests using fixed `sleep` durations instead of polling state.
+- Incomplete cleanup leaving stale resources behind.
+- Test data shared across parallel jobs.
 
-Cách giảm flaky:
+How to reduce flakiness:
 
-- Dùng port động hoặc dải port riêng theo job.
-- Dùng tên container/network/project duy nhất.
-- Chờ readiness bằng polling có timeout thay vì sleep cố định.
-- Dùng dependency cô lập và health check riêng.
-- Giữ test idempotent và dữ liệu riêng.
-- Đặt timeout tổng cho job.
-- Thu thập log khi thất bại.
-- Giới hạn retry; retry không được che lỗi lặp lại có tính hệ thống.
-- Theo dõi tỷ lệ flaky và nguyên nhân theo thời gian.
+- Use dynamic ports or job-scoped port ranges.
+- Use unique container/network/project names.
+- Poll readiness with timeouts instead of fixed sleeps.
+- Isolate dependencies with their own healthchecks.
+- Keep tests idempotent with isolated data.
+- Set overall job timeouts.
+- Collect logs on failure.
+- Bound retries; retries must never mask systemic bugs.
+- Track flakiness rates and causes over time.
 
-Nếu phải retry, ghi nhận lần đầu thất bại và lý do retry. Một pipeline chỉ báo pass sau nhiều lần thử có thể che sự không ổn định thực tế.
+If retries are used, log the initial failure and retry reason. Pipelines passing only after multiple attempts can mask genuine instability.
 
-## 22. Bảo mật trong smoke test
+## 22. Security During Smoke Testing
 
-Smoke test chạy image candidate, vì vậy cần giả định image có thể chứa lỗi hoặc hành vi ngoài mong muốn. Môi trường test phải giới hạn quyền và dữ liệu.
+Smoke tests execute candidate images, so assume an image could contain bugs or unexpected behavior. Test environments must restrict privileges and data access.
 
-Nguyên tắc:
+Principles:
 
-- Không mount Docker socket vào container được test.
-- Không cấp privileged nếu ứng dụng không cần.
-- Không dùng production credential hoặc dữ liệu thật.
-- Dùng network riêng và chỉ mở port cần thiết.
-- Giới hạn CPU, memory và thời gian chạy.
-- Dùng user không đặc quyền theo policy.
-- Thu hồi secret và xóa resource sau test.
-- Không in token hoặc environment nhạy cảm vào report.
-- Chạy image không rõ nguồn trong runner cô lập, không có quyền truy cập hạ tầng nhạy cảm.
+- Never mount the Docker socket into the container under test.
+- Never grant `--privileged` unless genuinely required by the application.
+- Never use production credentials or live data.
+- Use isolated networks and expose only needed ports.
+- Enforce CPU, memory, and runtime limits.
+- Run with unprivileged users per policy.
+- Revoke secrets and tear down resources after tests.
+- Never print tokens or sensitive environments into reports.
+- Run untrusted-origin images on isolated runners with no access to sensitive infrastructure.
 
-Smoke test không phải sandbox bảo mật hoàn chỉnh. Nếu image bị nghi ngờ độc hại, cần môi trường phân tích riêng với quyền hạn chặt chẽ.
+Smoke tests are not complete security sandboxes. Suspected malicious images require dedicated, tightly locked analysis environments.
 
-## 23. Ghi nhận kết quả và truy xuất artifact
+## 23. Recording Results and Tracing Artifacts
 
-Một kết quả smoke test hữu ích cần chỉ ra chính xác image nào được test và test nào đã chạy.
+Useful smoke test results clearly identify which image was tested and which tests ran.
 
-Metadata đề xuất:
+Recommended metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Repository và candidate tag | Định vị image dễ đọc |
-| Image ID | Xác nhận image local đã chạy |
-| Registry digest | Định danh artifact được phân phối |
-| Commit SHA | Liên kết image với source |
-| Build/run ID | Truy xuất pipeline |
-| Platform | Xác định architecture đã test |
-| Test suite/version | Biết chính xác bộ smoke test |
-| Thời điểm và runner | Điều tra khác biệt môi trường |
-| Kết quả và thời lượng | Đánh giá pass/fail và độ ổn định |
-| Log/artifact report | Bằng chứng điều tra |
+| Repository and candidate tag | Human-readable image locator |
+| Image ID | Confirms local image executed |
+| Registry digest | Identifies distributed artifact |
+| Commit SHA | Links image to source |
+| Build/run ID | Pipeline traceability |
+| Platform | Identifies tested architecture |
+| Test suite/version | Identifies exact smoke suite |
+| Timestamp and runner | Investigates environment differences |
+| Result and duration | Evaluates pass/fail and stability |
+| Log/artifact report | Investigation evidence |
 
-Ví dụ report:
+Example report:
 
 ~~~text
 IMAGE=registry.example.com/team/orders-api:ci-4821
@@ -755,89 +755,88 @@ DURATION_SECONDS=18
 RUN_ID=4821
 ~~~
 
-Không ghi secret, token hoặc nội dung dữ liệu cá nhân vào report. Sau khi push, bổ sung registry digest để liên kết kết quả smoke test với artifact đã được promote.
+Never record secrets, tokens, or personal data in reports. After pushing, append the registry digest to tie smoke test results to the promoted artifact.
 
-## 24. Checklist trước khi phát hành image
+## 24. Pre-Release Image Checklist
 
-- [ ] Build image candidate với tag riêng cho pipeline.
-- [ ] Ghi lại image ID và source commit.
-- [ ] Bảo đảm test dùng đúng image candidate.
-- [ ] Khởi chạy container với command và user gần production.
-- [ ] Đặt timeout tổng và startup timeout.
-- [ ] Xác nhận process không thoát ngoài dự kiến.
-- [ ] Kiểm tra readiness/health endpoint.
-- [ ] Gửi ít nhất một request hoặc thao tác tối thiểu có ý nghĩa.
-- [ ] Kiểm tra status code và response cần thiết.
-- [ ] Kiểm tra port, network và dependency tối thiểu.
-- [ ] Kiểm tra file/config/runtime permission quan trọng.
-- [ ] Không cấp production secret hoặc quyền quá mức.
-- [ ] Thu thập log khi thất bại.
-- [ ] Cleanup container, network và volume thử nghiệm an toàn.
-- [ ] Xác minh tag vẫn trỏ tới image ID đã test.
-- [ ] Nếu test registry artifact, pull lại bằng digest và kiểm tra.
-- [ ] Ghi kết quả cùng image ID/digest, commit và platform.
-- [ ] Chặn release nếu smoke test thất bại.
-- [ ] Chỉ promote đúng artifact đã qua các quality gate.
+- [ ] Build candidate image with a pipeline-unique tag.
+- [ ] Record image ID and source commit.
+- [ ] Ensure tests run against the exact candidate image.
+- [ ] Launch container with production-like command and user.
+- [ ] Configure overall and startup timeouts.
+- [ ] Confirm main process does not exit unexpectedly.
+- [ ] Verify readiness/health endpoint.
+- [ ] Execute at least one meaningful minimal request or operation.
+- [ ] Verify status codes and required responses.
+- [ ] Verify ports, networking, and minimal dependencies.
+- [ ] Check critical file/config/runtime permissions.
+- [ ] Grant no production secrets or excessive privileges.
+- [ ] Collect logs upon failure.
+- [ ] Safely clean up test containers, networks, and volumes.
+- [ ] Verify tag still points to the tested image ID.
+- [ ] If testing registry artifacts, pull back by digest and verify.
+- [ ] Record results alongside image ID/digest, commit, and platform.
+- [ ] Block release if smoke tests fail.
+- [ ] Promote only the exact artifact that passed quality gates.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### Build thành công nghĩa là image chạy được
+### "A successful build means the image runs."
 
-Build chỉ xác nhận các bước tạo image hoàn tất. Entrypoint, runtime file, permission và cấu hình vẫn có thể sai khi container khởi chạy.
+Building only confirms image creation steps finished. Entrypoints, runtime files, permissions, and configuration can still fail at container startup.
 
-### Test source code là đủ, không cần test image
+### "Testing source code is enough; no need to test the image."
 
-Unit test không phát hiện mọi lỗi đóng gói. Smoke test chạy artifact thực tế để kiểm tra những gì runtime sẽ nhận.
+Unit tests miss packaging defects. Smoke tests run the actual artifact to verify what the runtime receives.
 
-### Container ở trạng thái running nghĩa là API sẵn sàng
+### "A container in `running` state means the API is ready."
 
-Process có thể còn chạy trong khi ứng dụng đang warm-up hoặc chưa mở endpoint. Cần đợi readiness và kiểm tra response.
+A process can be alive while still warming up or before binding endpoints. Wait for readiness and verify responses.
 
-### Chỉ cần curl trả exit code 0
+### "`curl` exiting 0 is enough."
 
-Curl có thể kết nối thành công nhưng server trả HTTP 500. Dùng chế độ fail theo HTTP status và kiểm tra nội dung response khi cần.
+`curl` can connect cleanly while the server returns HTTP 500. Fail on HTTP error status codes and validate response bodies as needed.
 
-### Test một tag rồi build lại để release vẫn là cùng artifact
+### "Testing a tag and then rebuilding for release produces the same artifact."
 
-Build lại có thể tạo image khác do dependency, timestamp hoặc build input thay đổi. Phát hành đúng image ID/digest đã test hoặc chạy lại gate cho artifact mới.
+Rebuilding can produce a different image due to changed dependencies, timestamps, or build inputs. Release the exact tested image ID/digest or re-run gates for the new artifact.
 
-### Smoke test phải kiểm tra toàn bộ nghiệp vụ
+### "Smoke tests must cover all business logic."
 
-Smoke test cần ngắn và tập trung vào luồng tối thiểu. Regression và end-to-end test có phạm vi sâu hơn.
+Keep smoke tests brief and focused on minimal flows. Regression and end-to-end suites cover deeper business scenarios.
 
-### Docker HEALTHCHECK tự động thay thế smoke test
+### "Docker `HEALTHCHECK` automatically replaces smoke tests."
 
-HEALTHCHECK đánh giá trạng thái health khi container chạy. Smoke test là quy trình kiểm tra artifact trong pipeline, có thể gồm nhiều assertion và cleanup.
+`HEALTHCHECK` evaluates runtime health once running. Smoke tests are pipeline verification workflows incorporating assertions and cleanup.
 
-### Smoke test pass chứng minh image an toàn
+### "Passing smoke tests proves the image is secure."
 
-Smoke test kiểm tra khả năng hoạt động cơ bản. Cần các gate riêng cho vulnerability, secret, signature, provenance và policy.
+Smoke tests verify basic functionality. Dedicated gates are needed for vulnerabilities, secrets, signatures, provenance, and policies.
 
-### Dùng sleep cố định là đủ để đợi ứng dụng
+### "A fixed `sleep` is enough to wait for the app."
 
-Startup duration có thể thay đổi. Polling readiness với timeout giúp tránh test quá sớm hoặc chờ lâu không cần thiết.
+Startup durations fluctuate. Polling readiness with a timeout avoids testing prematurely or waiting unnecessarily long.
 
-### Cleanup không quan trọng vì container chỉ dùng tạm
+### "Cleanup doesn't matter for temporary containers."
 
-Container, network và volume còn sót có thể chiếm tài nguyên, xung đột tên/port và ảnh hưởng job tiếp theo. Cleanup phải là một phần của test lifecycle.
+Leftover containers, networks, and volumes consume resources, cause name/port collisions, and break subsequent jobs. Cleanup must be part of the test lifecycle.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Smoke test trên image khác gì unit test và integration test?
-2. Vì sao phải chạy smoke test trên đúng image candidate sẽ phát hành?
-3. Image ID và tag có vai trò khác nhau như thế nào?
-4. Một smoke test HTTP cần kiểm tra những gì ngoài việc mở được kết nối?
-5. Vì sao cần chờ readiness thay vì sleep một khoảng cố định?
-6. Làm thế nào kiểm tra container thoát sớm do entrypoint hoặc command lỗi?
-7. Khi image chạy batch job, smoke test nên đánh giá kết quả nào?
-8. Khi nào cần dựng dependency bằng Docker Compose?
-9. Vì sao không nên dùng production secret hoặc dữ liệu thật trong smoke test?
-10. Làm thế nào tránh xung đột port và resource giữa các CI job chạy song song?
-11. Smoke test local và registry smoke test kiểm tra những khác biệt nào?
-12. Vì sao test linux/amd64 không chứng minh image linux/arm64 hoạt động?
-13. Cần ghi metadata nào để liên kết kết quả test với image đã phát hành?
-14. Nếu smoke test thất bại, cần thu thập bằng chứng gì trước cleanup?
-15. Hãy thiết kế một pipeline build, smoke test, promote và deploy sao cho image được phát hành chính là artifact đã được kiểm tra.
+1. How do image smoke tests differ from unit tests and integration tests?
+2. Why must smoke tests run on the exact candidate image being released?
+3. How do image IDs and tags differ in role?
+4. Beyond establishing a connection, what must an HTTP smoke test verify?
+5. Why poll for readiness instead of sleeping for a fixed duration?
+6. How do you detect containers exiting early due to broken entrypoints or commands?
+7. When an image runs a batch job, what outcomes should a smoke test evaluate?
+8. When should dependencies be spun up with Docker Compose?
+9. Why must production secrets or live data never be used in smoke tests?
+10. How do you prevent port and resource conflicts across concurrent CI jobs?
+11. What differences do local smoke tests vs. registry smoke tests catch?
+12. Why does testing `linux/amd64` not prove a `linux/arm64` image works?
+13. Which metadata should be recorded to bind test results to the released image?
+14. If a smoke test fails, what evidence should be captured before cleanup?
+15. Design a build, smoke test, promote, and deploy pipeline ensuring the released image is the exact artifact tested.
 
-Khi smoke test chạy trên đúng image candidate, kiểm tra một luồng tối thiểu có timeout và cleanup rõ ràng, pipeline có thể phát hiện sớm lỗi đóng gói và chỉ chuyển tiếp artifact đã vượt qua cổng kiểm tra cơ bản.
-
+When smoke tests execute on the exact candidate image, check a minimal flow with clear timeouts and cleanup, the pipeline catches packaging bugs early and promotes only artifacts that clear basic verification gates.

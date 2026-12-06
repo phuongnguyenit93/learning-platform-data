@@ -1,26 +1,26 @@
-# MultiAction và lựa chọn phương thức xử lý theo cấu hình
+# MultiAction and Configuration-Based Handler Selection
 
-Trong module **SPRING_WEB_FLOW**, `action-state` giúp flow thực hiện một thao tác rồi chọn state tiếp theo dựa trên kết quả. Khi một flow có nhiều thao tác liên quan, chẳng hạn tải, lưu, duyệt và hủy một booking, ta có thể gom các phương thức xử lý vào một lớp kế thừa `MultiAction`. Spring Web Flow cung cấp cơ chế chọn phương thức để flow gọi đúng thao tác theo cấu hình, đồng thời chuẩn hóa kết quả thành event cho transition.
+In the **SPRING_WEB_FLOW** module, `action-state` lets a flow execute an operation and choose the next state based on the result. When a flow involves multiple related operations—such as loading, saving, approving, and cancelling a booking—you can group the handler methods into a class extending `MultiAction`. Spring Web Flow provides a method-resolution mechanism so the flow calls the right operation per configuration, while standardizing outcomes into events for transitions.
 
-Bài này trình bày cách tổ chức `MultiAction`, cách gọi một phương thức tường minh, cách chọn phương thức theo ID của state và cách thay bộ phân giải mặc định khi cần quy tắc riêng. Các ví dụ dùng cú pháp Spring Web Flow 2.x; hãy đối chiếu phiên bản thư viện của ứng dụng khi cấu hình dự án.
+This lesson explains how to organize a `MultiAction`, how to invoke a method explicitly, how to select a method by state ID, and how to replace the default resolver when custom rules are needed. The examples use Spring Web Flow 2.x syntax; consult your application's library version when configuring a project.
 
-## 1. Vai trò của MultiAction trong action-state
+## 1. The role of MultiAction in action-state
 
-`action-state` là một state thực thi một hoặc nhiều action khi được kích hoạt. Sau mỗi action, flow xem event kết quả có khớp transition đã khai báo hay không. Nếu action trả về event có transition tương ứng, flow đi tới state đích. Nếu nhiều action được khai báo trong cùng một `action-state`, chúng chạy theo thứ tự cho đến khi có kết quả khớp một transition; những action sau đó sẽ không chạy.
+`action-state` is a state that executes one or more actions when activated. After each action, the flow checks whether the outcome event matches a declared transition. If an action returns an event with a matching transition, the flow navigates to the target state. If multiple actions are declared in the same `action-state`, they run in sequence until an outcome matches a transition; subsequent actions do not run.
 
-`MultiAction` là một triển khai `Action` của Spring Web Flow, cho phép một lớp đóng gói nhiều phương thức xử lý. Mỗi phương thức có thể truy cập `RequestContext` và phải có chữ ký:
+`MultiAction` is a Spring Web Flow `Action` implementation that allows one class to encapsulate multiple handler methods. Each method can access `RequestContext` and must have the signature:
 
 ```java
-public Event tenPhuongThuc(RequestContext context) throws Exception
+public Event methodName(RequestContext context) throws Exception
 ```
 
-Ví dụ một lớp có thể cung cấp `load`, `save`, `approve` và `cancel`. Các phương thức có thể dùng chung service, truy cập `flowScope`, ghi message và trả về event. Nhờ đó, những thao tác thuộc cùng một nhóm nghiệp vụ được đặt cạnh nhau, trong khi flow definition vẫn quyết định lúc nào gọi chúng và kết quả nào dẫn tới state nào.
+For example, a single class can provide `load`, `save`, `approve`, and `cancel`. These methods can share services, access `flowScope`, add messages, and return events. This keeps operations belonging to the same business domain together, while the flow definition still decides when to call them and which state each outcome leads to.
 
-`MultiAction` không phải là một state mới và cũng không tự quyết định toàn bộ hành trình. `action-state` vẫn quản lý vị trí thực thi trong flow; `MultiAction` chỉ cung cấp một action có nhiều phương thức để flow gọi.
+`MultiAction` is not a new state type and does not decide the overall journey on its own. `action-state` still controls execution placement in the flow; `MultiAction` simply provides an action exposing multiple methods for the flow to call.
 
-## 2. Tạo lớp MultiAction
+## 2. Creating a MultiAction class
 
-Giả sử flow quản lý booking. Ta cần tải booking theo ID, lưu thay đổi và xử lý xung đột khi booking đã được người khác cập nhật. Lớp action có thể được viết như sau:
+Suppose a flow manages bookings. We need to load a booking by ID, save changes, and handle conflicts when another user has already updated the booking. The action class can be written as follows:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -59,7 +59,7 @@ public class BookingAction extends MultiAction {
         } catch (BookingConflictException ex) {
             context.getMessageContext().addMessage(
                 new MessageBuilder().error()
-                    .defaultText("Booking đã được cập nhật ở nơi khác. Hãy tải lại dữ liệu.")
+                    .defaultText("The booking was updated elsewhere. Please reload the data.")
                     .build()
             );
             return error();
@@ -74,13 +74,13 @@ public class BookingAction extends MultiAction {
 }
 ```
 
-`BookingService` đại diện cho service nghiệp vụ do ứng dụng cung cấp. Lớp action điều phối dữ liệu vào/ra flow và ánh xạ kết quả nghiệp vụ thành event. Việc lưu booking, kiểm tra phiên bản dữ liệu và quản lý transaction thuộc service. `success()` và `error()` là các event tiện ích kế thừa từ `AbstractAction`; với kết quả riêng, có thể trả `new Event(this, "notFound")` hoặc một ID event khác.
+`BookingService` represents the application-provided business service. The action class coordinates data moving in/out of the flow and translates business outcomes into events. Saving bookings, checking data versions, and managing transactions belong to the service. `success()` and `error()` are convenience event helpers inherited from `AbstractAction`; for custom outcomes, return `new Event(this, "notFound")` or another event ID.
 
-Các phương thức được gọi bởi Web Flow cần là `public` và tuân thủ chữ ký của `MultiAction`. Không dùng chữ ký POJO tùy ý như `save(Booking booking)` cho phương thức của `MultiAction`; nếu muốn truyền tham số trực tiếp và nhận kiểu trả về linh hoạt, hãy cân nhắc một POJO action thông thường được gọi bằng biểu thức EL.
+Methods called by Web Flow must be `public` and adhere to the `MultiAction` signature. Do not use arbitrary POJO signatures like `save(Booking booking)` on `MultiAction` methods; if you want to pass direct parameters and use flexible return types, consider a plain POJO action invoked via an EL expression.
 
-## 3. Gọi phương thức tường minh trong flow
+## 3. Calling a method explicitly in the flow
 
-Cách dễ đọc nhất là chỉ rõ tên phương thức trong biểu thức `evaluate`. Ví dụ, state `loadBooking` gọi `bookingAction.load`, còn state `saveBooking` gọi `bookingAction.save`:
+The most readable approach is naming the method explicitly in the `evaluate` expression. For example, `loadBooking` calls `bookingAction.load`, and `saveBooking` calls `bookingAction.save`:
 
 ```xml
 <action-state id="loadBooking">
@@ -106,18 +106,18 @@ Cách dễ đọc nhất là chỉ rõ tên phương thức trong biểu thức 
 </action-state>
 ```
 
-Trong `editBooking`, transition `save` yêu cầu binding và validation trước khi flow chuyển sang `saveBooking`. Nếu dữ liệu không hợp lệ, flow ở lại view-state để hiển thị lỗi; action `save` chưa được gọi. Transition `cancel` đặt `bind="false"` vì thao tác hủy không cần bind các trường người dùng vừa sửa. Các event `success`, `error` và `notFound` phải khớp chính xác với kết quả action trả về.
+In `editBooking`, the `save` transition requests binding and validation before moving to `saveBooking`. If the data is invalid, the flow stays in the view-state to show errors; the `save` action is not called yet. The `cancel` transition sets `bind="false"` because cancelling does not need to bind fields the user just edited. The `success`, `error`, and `notFound` events must match the exact events returned by the action.
 
-Khi biểu thức là `bookingAction.save`, Web Flow gọi phương thức `save` trên `MultiAction`. Tên phương thức được nêu ngay trong flow definition nên người đọc có thể lần theo từ state tới code Java mà không cần suy ra quy tắc chọn hàm.
+When the expression is `bookingAction.save`, Web Flow calls the `save` method on `MultiAction`. Because the method name appears directly in the flow definition, readers can trace from state to Java code without inferring a method-selection rule.
 
-## 4. Chọn phương thức theo ID của action-state
+## 4. Selecting a method by action-state ID
 
-`MultiAction` có `MethodResolver` để xác định phương thức cần gọi. Bộ phân giải mặc định `DefaultMultiActionMethodResolver` hoạt động theo thứ tự sau:
+`MultiAction` uses a `MethodResolver` to determine which method to invoke. The default resolver, `DefaultMultiActionMethodResolver`, works in this order:
 
-1. Nếu action đang được thực thi có thuộc tính `method` được chỉ định, dùng tên phương thức đó.
-2. Nếu không có `method`, dùng ID của state hiện tại trong flow execution làm tên phương thức.
+1. If the executing action has a `method` attribute specified, use that method name.
+2. If no `method` attribute is specified, use the current state's ID in the flow execution as the method name.
 
-Nhờ quy tắc thứ hai, ta có thể để biểu thức chỉ tham chiếu bean action. ID của `action-state` sẽ là tên phương thức:
+Thanks to the second rule, an expression can reference only the action bean. The `action-state` ID becomes the method name:
 
 ```xml
 <action-state id="prepareReview">
@@ -127,7 +127,7 @@ Nhờ quy tắc thứ hai, ta có thể để biểu thức chỉ tham chiếu b
 </action-state>
 ```
 
-Khi state `prepareReview` chạy action `bookingAction` mà không chỉ định phương thức riêng, resolver mặc định tìm phương thức `prepareReview(RequestContext)` trên lớp `BookingAction`. Vì vậy, lớp action cần có phương thức tương ứng:
+When `prepareReview` runs `bookingAction` without specifying a method, the default resolver looks for `prepareReview(RequestContext)` on `BookingAction`. Therefore, the action class must define the matching method:
 
 ```java
 public Event prepareReview(RequestContext context) throws Exception {
@@ -137,11 +137,11 @@ public Event prepareReview(RequestContext context) throws Exception {
 }
 ```
 
-Cách này hữu ích khi quy ước đặt tên state và phương thức thống nhất. Tuy nhiên, nó tạo liên kết trực tiếp giữa ID state và tên phương thức Java. Nếu đổi `prepareReview` thành `reviewPreparation`, phải cập nhật đồng bộ cả state ID hoặc cấu hình method tương ứng. Khi muốn flow thể hiện rõ tên thao tác, biểu thức tường minh như `bookingAction.prepareReview` thường dễ bảo trì hơn.
+This approach works nicely when state IDs and method names follow a uniform convention. However, it creates direct coupling between state IDs and Java method names. Renaming `prepareReview` to `reviewPreparation` requires updating either the state ID or explicit method configuration in lockstep. When you want the flow to display the operation name explicitly, expressions like `bookingAction.prepareReview` are usually easier to maintain.
 
-## 5. Thay đổi quy tắc bằng MethodResolver
+## 5. Changing selection rules with MethodResolver
 
-Khi quy tắc mặc định không phù hợp, có thể cung cấp một triển khai `MultiAction.MethodResolver` riêng. Resolver nhận `RequestContext` và trả về tên phương thức cần gọi. Ví dụ dưới đây chọn thao tác từ một giá trị đã được flow đưa vào `flowScope`, đồng thời chỉ cho phép hai lựa chọn đã định nghĩa:
+When the default rule does not fit, you can supply a custom `MultiAction.MethodResolver` implementation. The resolver receives `RequestContext` and returns the name of the method to invoke. The example below picks an operation from a value placed in `flowScope`, allowing only two predefined choices:
 
 ```java
 import org.springframework.webflow.action.MultiAction;
@@ -165,9 +165,9 @@ public class BookingMethodResolver implements MultiAction.MethodResolver {
 }
 ```
 
-Đăng ký resolver trên bean `MultiAction` thông qua thuộc tính `methodResolver`:
+Register the resolver on the `MultiAction` bean via its `methodResolver` property:
 
-Đoạn cấu hình XML dưới đây là một cách đăng ký bean thay cho `@Component("bookingAction")` ở ví dụ Java phía trên. Trong một ứng dụng, chỉ dùng một cách đăng ký cho cùng bean để tránh trùng ID.
+The XML configuration snippet below is an alternative bean registration to `@Component("bookingAction")` in the Java example above. Within an application, use only one registration mechanism for the same bean to avoid duplicate bean IDs.
 
 ```xml
 <bean id="bookingAction" class="com.example.flow.BookingAction">
@@ -178,7 +178,7 @@ public class BookingMethodResolver implements MultiAction.MethodResolver {
 </bean>
 ```
 
-Sau đó flow có thể đặt lựa chọn vào scope trước khi gọi action:
+The flow can then place the selection into scope before invoking the action:
 
 ```xml
 <action-state id="dispatchBooking">
@@ -190,24 +190,24 @@ Sau đó flow có thể đặt lựa chọn vào scope trước khi gọi action
 </action-state>
 ```
 
-Trong ví dụ, resolver đọc `bookingOperation` và trả về `approve`, vì vậy `MultiAction` gọi `approve(RequestContext)`. Nếu flow cần xử lý `reject`, giá trị scope tương ứng phải được đặt theo một nhánh được kiểm soát. Không dùng trực tiếp một chuỗi tùy ý từ request làm tên phương thức: cách đó có thể khiến người dùng yêu cầu thực thi phương thức ngoài dự kiến. Luôn ánh xạ đầu vào vào một danh sách thao tác cho phép, và trả lỗi rõ ràng nếu không có lựa chọn hợp lệ.
+In this example, the resolver reads `bookingOperation` and returns `approve`, so `MultiAction` calls `approve(RequestContext)`. If the flow needs to handle `reject`, the corresponding scope value must be set along a controlled branch. Never pass an arbitrary request string directly as a method name: doing so could let users trigger unexpected methods. Always map inputs through an allowlist of permitted operations and fail clearly if no valid option matches.
 
-Một resolver tùy chỉnh chỉ nên chứa quy tắc chọn phương thức. Quy tắc nghiệp vụ như người dùng có quyền duyệt hay booking có đủ điều kiện hay không vẫn phải được kiểm tra trong service hoặc trong phương thức action gọi service. Chọn được phương thức `approve` không có nghĩa thao tác duyệt chắc chắn được phép.
+A custom resolver should contain only method-selection rules. Business rules—such as whether the user has approval authority or whether the booking qualifies—must still be checked inside the service or the action method calling the service. Selecting the `approve` method does not imply approval is authorized.
 
-## 6. Kết quả action và transition
+## 6. Action outcomes and transitions
 
-`MultiAction` trả về một `Event`. ID của event là tiêu chí để `action-state` chọn transition. Một số event thường dùng:
+`MultiAction` returns an `Event`. The event's ID is the criterion `action-state` uses to pick a transition. Common events include:
 
-| Event ID | Ý nghĩa thường gặp | Hướng xử lý trong flow |
+| Event ID | Common meaning | Flow handling approach |
 |---|---|---|
-| `success` | Thao tác hoàn tất | Chuyển tới state kế tiếp |
-| `error` | Có lỗi nghiệp vụ có thể hiển thị và cho phép xử lý tiếp | Quay lại view hoặc tới state thông báo lỗi |
-| `notFound` | Không tìm thấy dữ liệu | Chuyển tới state báo không tồn tại |
-| `conflict` | Dữ liệu đã thay đổi hoặc có xung đột | Tải lại, so sánh hoặc yêu cầu người dùng xác nhận |
+| `success` | Operation completed | Transition to the next state |
+| `error` | Business error displayable and recoverable | Return to view or go to an error notice state |
+| `notFound` | Data not found | Transition to a not-found state |
+| `conflict` | Data changed concurrently or conflicted | Reload, compare, or ask the user to confirm |
 
-Đây là quy ước do flow và ứng dụng thống nhất, không phải danh sách event bắt buộc của framework. Nếu một phương thức trả `new Event(this, "conflict")`, `action-state` phải có transition `on="conflict"` hoặc một cơ chế xử lý phù hợp. Nếu không có transition khớp, flow không thể tiếp tục theo nhánh mong muốn.
+These are conventions agreed upon by the flow and application, not a mandatory framework list. If a method returns `new Event(this, "conflict")`, the `action-state` must declare `<transition on="conflict" .../>` or an appropriate fallback. Without a matching transition, the flow cannot continue along the intended branch.
 
-Ví dụ phương thức duyệt có thể trả về các event khác nhau:
+For example, an approval method might return different events:
 
 ```java
 public Event approve(RequestContext context) throws Exception {
@@ -222,7 +222,7 @@ public Event approve(RequestContext context) throws Exception {
 }
 ```
 
-Và flow khai báo đầy đủ các nhánh:
+And the flow declares all branches:
 
 ```xml
 <action-state id="approve">
@@ -232,19 +232,19 @@ Và flow khai báo đầy đủ các nhánh:
 </action-state>
 ```
 
-Chú ý phân biệt hai quyết định: resolver chọn **phương thức nào sẽ chạy**; event kết quả quyết định **flow sẽ đi tới state nào**. Đây là hai bước độc lập. Phương thức `approve` có thể trả `success`, `notAllowed` hoặc `error`, và mỗi kết quả có thể dẫn tới một state khác.
+Distinguish two separate decisions: the resolver selects **which method runs**; the returned event decides **which state the flow moves to**. These are independent steps. The `approve` method can return `success`, `notAllowed`, or `error`, and each outcome can route to a different state.
 
-## 7. MultiAction so với nhiều evaluate trong một action-state
+## 7. MultiAction vs. multiple evaluate elements in an action-state
 
-Hai cách tổ chức này giải quyết hai nhu cầu khác nhau:
+These two organizational styles address different needs:
 
-| Cách tổ chức | Mục đích | Điều cần chú ý |
+| Organization style | Purpose | Watch out for |
 |---|---|---|
-| Một `MultiAction` với nhiều phương thức | Gom các thao tác liên quan vào một lớp action; chọn phương thức cần gọi | Chữ ký phương thức thống nhất; quản lý tên method và resolver |
-| Nhiều `<evaluate>` trong một `action-state` | Chạy một chuỗi action theo thứ tự | Mỗi action được đánh giá; chuỗi dừng khi kết quả khớp transition đã khai báo |
-| Nhiều bean action riêng | Tách từng thao tác hoặc nhóm trách nhiệm | Rõ ranh giới nhưng có thể tăng số lớp và bean |
+| One `MultiAction` with multiple methods | Group related operations into one action class; choose which method to run | Uniform method signature; manage method names and resolvers |
+| Multiple `<evaluate>` in one `action-state` | Run a sequence of actions in order | Each action is evaluated; chain stops as soon as an outcome matches a declared transition |
+| Separate action beans | Isolate individual operations or responsibility groups | Clear boundaries, though more classes and beans |
 
-Ví dụ một `action-state` chạy hai thao tác riêng:
+Example of one `action-state` running two separate operations:
 
 ```xml
 <action-state id="prepareBooking">
@@ -254,63 +254,63 @@ Ví dụ một `action-state` chạy hai thao tác riêng:
 </action-state>
 ```
 
-Chuỗi trên là danh sách action được thực thi theo thứ tự. Nó không tự động trở thành một `MultiAction`. Ngược lại, một `MultiAction` có thể gom nhiều phương thức vào cùng một bean nhưng một lần thực thi vẫn chọn phương thức theo cấu hình hoặc resolver. Hãy chọn cách tổ chức dựa trên việc cần gom các phương thức hay cần phối hợp nhiều action trong cùng một state.
+The chain above is a list of actions executed in order. It does not automatically become a `MultiAction`. Conversely, a `MultiAction` groups multiple methods into one bean, yet each invocation still picks a single method per configuration or resolver. Choose your structure based on whether you need to group handler methods or coordinate multiple actions within one state.
 
-## 8. Quản lý dữ liệu, form và phạm vi trách nhiệm
+## 8. Managing data, forms, and scope of responsibility
 
-Các phương thức của `MultiAction` nhận `RequestContext`, vì vậy có thể đọc/ghi các scope của flow:
+`MultiAction` methods receive `RequestContext`, so they can read and write flow scopes:
 
-- `requestScope` phù hợp với dữ liệu tạm của request hiện tại.
-- `viewScope` phù hợp với dữ liệu chỉ tồn tại trong view-state hiện tại.
-- `flowScope` phù hợp với đối tượng nghiệp vụ cần dùng qua nhiều state, chẳng hạn booking đang được chỉnh sửa.
-- `conversationScope` dành cho dữ liệu cần chia sẻ trong conversation gồm flow cha và flow con.
+- `requestScope` suits temporary data for the current request.
+- `viewScope` suits data existing only within the current view-state.
+- `flowScope` suits business objects needed across multiple states, such as the booking being edited.
+- `conversationScope` is for data shared across a conversation covering parent flows and subflows.
 
-Chỉ lưu vào scope dữ liệu flow thực sự cần giữ. Với đối tượng lớn hoặc dữ liệu nhạy cảm, có thể lưu ID rồi tải lại từ service ở bước tiếp theo. Khi thao tác cập nhật dữ liệu, service nên kiểm tra quyền, trạng thái hiện tại và phiên bản dữ liệu để tránh ghi đè thay đổi của người khác.
+Store in scope only the data the flow truly needs to retain. For large objects or sensitive data, store an ID and reload from the service in the next step. On update operations, the service should verify permissions, current status, and data version to prevent overwriting someone else's changes.
 
-Với biểu mẫu, nên để `view-state` phụ trách binding và validation. Khi người dùng gửi event `save`, Web Flow binding dữ liệu vào model và chạy validation theo cấu hình transition. Nếu hợp lệ, flow mới chuyển tới `action-state` gọi `MultiAction.save`. Trong action, lấy model từ scope, gọi service và trả event kết quả. Tránh tự viết lại logic binding/validation trong từng phương thức `MultiAction` nếu Web Flow đã có thể xử lý ở view-state.
+For forms, let `view-state` handle binding and validation. When the user submits the `save` event, Web Flow binds data onto the model and runs validation per the transition configuration. Only when valid does the flow move to the `action-state` calling `MultiAction.save`. Inside the action, fetch the model from scope, invoke the service, and return the outcome event. Avoid duplicating binding/validation logic inside every `MultiAction` method when Web Flow already handles it at the `view-state`.
 
-## 9. Xử lý ngoại lệ và thao tác lặp
+## 9. Exception handling and repeated operations
 
-Một phương thức `MultiAction` có thể gặp lỗi nghiệp vụ hoặc lỗi kỹ thuật. Hãy phân loại cách xử lý:
+A `MultiAction` method can encounter either business errors or technical errors. Categorize how to handle them:
 
-1. **Lỗi nghiệp vụ có thể phục hồi:** ví dụ booking đã được người khác cập nhật. Ghi message vào `MessageContext`, trả event như `error` hoặc `conflict`, rồi chuyển flow tới state cho phép người dùng xem lại hoặc thử lại.
-2. **Dữ liệu không tồn tại:** trả event rõ ràng như `notFound` để flow hiển thị trạng thái phù hợp.
-3. **Lỗi kỹ thuật ngoài dự kiến:** ghi log ở tầng phù hợp và để cơ chế xử lý exception của flow/application xử lý. Không biến mọi exception thành `success` hoặc che giấu lỗi khiến flow đi tiếp với dữ liệu không nhất quán.
-4. **Thao tác có side effect:** đặt transaction trong service nghiệp vụ và thiết kế idempotency cho những thao tác có thể bị gửi lại do refresh, retry hoặc khôi phục flow execution.
+1. **Recoverable business errors:** e.g., the booking was modified by someone else. Add a message to `MessageContext`, return an event like `error` or `conflict`, and transition to a state letting the user review or retry.
+2. **Missing data:** return a clear event such as `notFound` so the flow renders the appropriate status.
+3. **Unexpected technical failures:** log at the appropriate layer and let the flow/application exception-handling mechanism handle it. Never turn arbitrary exceptions into `success` or mask failures so the flow proceeds with inconsistent state.
+4. **Operations with side effects:** place transactions in the business service and design idempotency for operations that could be resubmitted via refresh, retry, or execution recovery.
 
-Ví dụ `save` có thể bắt `BookingConflictException` vì đây là tình huống nghiệp vụ đã biết và trả `error` để người dùng quay lại chỉnh sửa. Nếu database mất kết nối hoặc một lỗi lập trình xảy ra, không nên bắt chung `Exception` rồi trả `error` mà không ghi nhận nguyên nhân. Hãy để lỗi kỹ thuật được quan sát và xử lý theo chính sách của ứng dụng.
+For instance, `save` can catch `BookingConflictException` because it is a known business situation and return `error` so the user can return and edit. If the database disconnects or a programming error occurs, do not catch generic `Exception` and return `error` without logging the cause. Let technical errors remain visible and follow application error policies.
 
-`MultiAction` cũng không thay thế transaction. Nếu một phương thức gọi nhiều service và một bước thất bại sau khi bước trước đã ghi dữ liệu, service cần bảo đảm rollback hoặc có cơ chế bù trừ thích hợp. Flow chỉ nhận kết quả để điều hướng; tính nguyên tử của nghiệp vụ thuộc tầng xử lý dữ liệu.
+`MultiAction` also does not replace transactions. If a method invokes multiple services and a later step fails after an earlier step wrote data, the service must guarantee rollback or proper compensation. The flow only routes based on outcomes; business atomicity belongs to the data-processing layer.
 
-## 10. Kiểm thử MultiAction và method selection
+## 10. Testing MultiAction and method selection
 
-Kiểm thử nên xác nhận phương thức được chọn, event trả về và thay đổi trong context. Với một lớp action, có thể kiểm tra trực tiếp các phương thức bằng `MockRequestContext` và mock `BookingService`. Với toàn bộ flow, dùng bộ hỗ trợ kiểm thử Spring Web Flow để khởi chạy flow, gửi event và kiểm tra state hiện tại.
+Tests should verify which method was selected, the returned event, and changes to the context. For an action class, test its methods directly using `MockRequestContext` and a mocked `BookingService`. For the full flow, use Spring Web Flow's test support to start the flow, signal events, and assert the current state.
 
-Các tình huống cần có:
+Scenarios to include:
 
-- **Gọi tường minh:** cấu hình `<evaluate expression="bookingAction.save" />` và xác nhận phương thức `save` được gọi.
-- **Chọn theo state ID:** gọi bean `MultiAction` mà không nêu method; xác nhận resolver mặc định tìm phương thức trùng ID của `action-state`.
-- **Chọn bằng resolver riêng:** đưa `bookingOperation` hợp lệ vào scope và xác nhận resolver trả đúng tên phương thức.
-- **Giá trị không hợp lệ:** thử một operation không nằm trong allowlist; xác nhận không có phương thức ngoài dự kiến được gọi và flow xử lý lỗi rõ ràng.
-- **Event kết quả:** kiểm tra `success`, `error`, `notFound`, `conflict` hoặc `notAllowed` dẫn tới đúng state.
-- **Business exception:** giả lập service ném `BookingConflictException`; xác nhận message được thêm và action trả event phù hợp.
-- **Lỗi kỹ thuật:** giả lập lỗi không dự kiến; xác nhận lỗi không bị biến thành kết quả thành công giả.
-- **Gửi lặp:** thực hiện lại event lưu hoặc duyệt để xác nhận service không tạo side effect trùng.
+- **Explicit call:** configure `<evaluate expression="bookingAction.save" />` and verify `save` is called.
+- **Selection by state ID:** invoke the `MultiAction` bean without naming a method; verify the default resolver finds the method matching the `action-state` ID.
+- **Selection by custom resolver:** put a valid `bookingOperation` in scope and verify the resolver returns the expected method name.
+- **Invalid value:** test an operation outside the allowlist; verify no unintended method runs and the flow handles the error cleanly.
+- **Outcome events:** check that `success`, `error`, `notFound`, `conflict`, or `notAllowed` lead to the right states.
+- **Business exception:** simulate the service throwing `BookingConflictException`; verify a message is added and the action returns the appropriate event.
+- **Technical error:** simulate an unexpected exception; verify it is not disguised as a false success.
+- **Repeated submission:** re-trigger the save or approve event to confirm the service produces no duplicate side effects.
 
-Khi kiểm thử flow, đừng chỉ kiểm tra state cuối. Hãy xác nhận service được gọi đúng số lần, dữ liệu được lưu vào đúng scope và validation thất bại không làm action-state được kích hoạt. Với custom resolver, kiểm thử riêng bảng ánh xạ operation sang method để mọi nhánh đều được bao phủ.
+When testing flows, do not assert only the final state. Verify the service is called the expected number of times, data is stored in the right scope, and validation failures prevent the `action-state` from running. For custom resolvers, unit-test the operation-to-method mapping table so every branch is covered.
 
-## 11. Lỗi thường gặp và cách chọn thiết kế
+## 11. Common mistakes and design choices
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Phương thức không có chữ ký `Event method(RequestContext)` | `MultiAction` không thể gọi phương thức theo hợp đồng | Dùng đúng chữ ký và trả `Event` |
-| ID của action-state không trùng tên method khi dùng resolver mặc định | Không tìm được phương thức cần gọi | Đổi ID, nêu method tường minh hoặc cấu hình resolver |
-| Tên event trả về không có transition tương ứng | Flow không có nhánh xử lý kết quả | Khai báo transition cho các event có thể phát ra |
-| Dùng chuỗi request tùy ý làm tên method | Có thể gọi phương thức ngoài dự kiến | Ánh xạ qua allowlist trong resolver |
-| Đưa quy tắc nghiệp vụ vào resolver | Khó kiểm thử và trộn chọn method với quyết định nghiệp vụ | Resolver chỉ chọn method; service kiểm tra quy tắc nghiệp vụ |
-| Dùng `MultiAction` chỉ để gom các hàm không liên quan | Lớp action trở nên khó quản lý | Gom theo một nhóm trách nhiệm hoặc tách thành bean riêng |
-| Bắt mọi exception và trả `success` | Flow tiếp tục dù nghiệp vụ có thể chưa hoàn tất | Phân loại lỗi, trả event phù hợp hoặc để lỗi kỹ thuật được xử lý ở tầng ứng dụng |
+| Method lacks `Event method(RequestContext)` signature | `MultiAction` cannot invoke the method per contract | Use the exact signature and return `Event` |
+| `action-state` ID differs from method name with default resolver | Method to invoke cannot be found | Align ID, specify method explicitly, or configure resolver |
+| Returned event name has no matching transition | Flow has no branch to handle the outcome | Declare transitions for all emitted events |
+| Using an arbitrary request string as the method name | Could invoke unintended methods | Map through an allowlist in the resolver |
+| Putting business rules inside the resolver | Hard to test and mixes method selection with business decisions | Resolver picks the method; service enforces business rules |
+| Using `MultiAction` just to lump unrelated methods together | Action class becomes unwieldy | Group by single responsibility domain or split into separate beans |
+| Catching all exceptions and returning `success` | Flow proceeds even though business work failed | Categorize errors, return proper events, or let application error handling process technical faults |
 
-Hãy dùng `MultiAction` khi một nhóm thao tác cần cùng truy cập `RequestContext`, cùng phụ thuộc vào service hoặc cùng thuộc một mảng nghiệp vụ. Chọn phương thức tường minh khi cần flow dễ đọc và ít phụ thuộc vào tên state. Dùng resolver tùy chỉnh khi có quy tắc chọn method ổn định, có thể kiểm thử và được giới hạn bằng allowlist. Nếu mỗi thao tác có trách nhiệm độc lập hoặc cần tham số/kiểu trả về linh hoạt, một POJO action riêng thường đơn giản hơn.
+Use `MultiAction` when a group of operations needs shared access to `RequestContext`, shared service dependencies, or belongs to the same domain slice. Prefer explicit method calls when you want flows to be self-documenting and loosely coupled to state IDs. Use a custom resolver when you have a stable, testable, allowlist-guarded method-selection rule. If each operation has independent responsibilities or needs flexible parameters/return types, separate POJO actions are often simpler.
 
-Khi tách rõ việc chọn phương thức, thực thi nghiệp vụ và ánh xạ event, `MultiAction` giúp gom code Java mà vẫn giữ cho flow definition dễ theo dõi. `action-state` điều phối thời điểm thực thi, resolver chọn method, phương thức action gọi service và event kết quả đưa flow tới đúng state tiếp theo.
+By separating method selection, business execution, and event mapping, `MultiAction` helps organize Java code while keeping flow definitions easy to follow. `action-state` governs when execution occurs, the resolver selects the method, the action method calls the service, and the resulting event moves the flow to the right next state.

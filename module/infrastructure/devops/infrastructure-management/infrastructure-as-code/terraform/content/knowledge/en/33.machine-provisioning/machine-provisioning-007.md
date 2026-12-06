@@ -1,24 +1,24 @@
-# Đánh giá thời điểm chạy, lỗi thực thi và khả năng chạy lặp lại của provisioner
+# Evaluating Execution Timing, Failures, and Repeatability of Provisioners
 
-Provisioner cho phép Terraform chạy lệnh hoặc chuyển tệp khi một tài nguyên được tạo hay hủy. Khả năng này hữu ích khi cần thực hiện một bước cấu hình mà provider chưa hỗ trợ trực tiếp, nhưng nó cũng đưa thêm một quy trình mệnh lệnh vào vòng đời hạ tầng. Để dùng an toàn, cần xác định chính xác lệnh chạy ở đâu, chạy vào thời điểm nào, điều kiện nào cho biết máy đã sẵn sàng, và điều gì xảy ra nếu lệnh thất bại hoặc được chạy lại.
+Provisioners allow Terraform to run commands or transfer files when a resource is created or destroyed. This capability helps when you need a configuration step that the provider does not support directly, but it also introduces an imperative step into the infrastructure lifecycle. To use provisioners safely, you must know exactly where commands run, when they run, what conditions indicate the machine is ready, and what happens if a command fails or runs again.
 
-Trong module Terraform, provisioner nên được xem là giải pháp cuối cùng. Hãy ưu tiên resource do provider quản lý, cơ chế khởi tạo như cloud-init hoặc user data, image đã được chuẩn bị trước, và công cụ quản lý cấu hình chuyên dụng. Những cơ chế đó mô tả trạng thái mong muốn rõ ràng hơn và thường có khả năng phục hồi tốt hơn khi apply được chạy nhiều lần.
+In Terraform modules, provisioners should be treated as a last resort. Prefer provider-managed resources, initialization mechanisms like cloud-init or user data, pre-built images, and dedicated configuration management tools. Those mechanisms express desired state more clearly and generally recover better when `apply` runs multiple times.
 
-## 1. Provisioner tham gia vào vòng đời tài nguyên như thế nào?
+## 1. How Do Provisioners Participate in the Resource Lifecycle?
 
-Terraform không thực thi provisioner trong `terraform plan`. Provisioner chạy trong giai đoạn `apply`, gắn với một sự kiện tạo hoặc hủy tài nguyên. Vì vậy, một plan thành công chưa chứng minh máy đã khởi động, dịch vụ đã hoạt động hay tập lệnh cấu hình sẽ chạy thành công.
+Terraform does not execute provisioners during `terraform plan`. Provisioners run during the `apply` phase, bound to a resource creation or destruction event. Therefore, a successful plan does not prove the machine has booted, services are running, or configuration scripts will succeed.
 
-| Loại provisioner | Nơi thực thi | Công việc thường dùng |
+| Provisioner Type | Execution Location | Common Tasks |
 | --- | --- | --- |
-| `local-exec` | Máy hoặc runner đang thực thi Terraform | Gọi công cụ cục bộ, tạo tệp phụ trợ, gọi API hoặc chạy lệnh điều phối |
-| `remote-exec` | Máy đích thông qua SSH hoặc WinRM | Chạy lệnh trên máy vừa được tạo |
-| `file` | Đọc tệp từ máy thực thi Terraform và chuyển đến máy đích | Đưa script, cấu hình hoặc nội dung cần thiết lên máy từ xa |
+| `local-exec` | Machine or runner executing Terraform | Invoke local tools, generate auxiliary files, call APIs, or run orchestration commands |
+| `remote-exec` | Target machine via SSH or WinRM | Run commands on a newly created machine |
+| `file` | Reads files from the machine executing Terraform and transfers them to the target | Upload scripts, configurations, or required content to a remote machine |
 
-Provisioner mặc định chạy tại thời điểm tạo. Một provisioner có `when = destroy` chạy trong quá trình hủy tài nguyên, trước khi Terraform yêu cầu provider xóa tài nguyên đó. Nhiều provisioner trong cùng một resource được xử lý theo thứ tự khai báo. Connection có thể đặt ở cấp resource để các provisioner từ xa dùng chung, hoặc đặt riêng trong từng provisioner.
+By default, provisioners run at creation time. A provisioner with `when = destroy` runs during resource destruction before Terraform asks the provider to delete that resource. Multiple provisioners within the same resource execute in declaration order. A `connection` block can sit at the resource level to be shared across remote provisioners, or inside an individual provisioner.
 
 ```hcl
 resource "aws_instance" "app" {
-  # Các thuộc tính hạ tầng như ami, instance_type và subnet được khai báo ở đây.
+  # Infrastructure attributes such as ami, instance_type, and subnet are declared here.
 
   connection {
     type        = "ssh"
@@ -42,93 +42,93 @@ resource "aws_instance" "app" {
 }
 ```
 
-Trong connection của ví dụ, `self.public_ip` tham chiếu thuộc tính của chính instance đang được cấu hình. Cách viết này giúp Terraform hiểu rằng provisioner cần địa chỉ của tài nguyên đó. Máy thực thi Terraform vẫn cần có đường mạng đến máy đích, thông tin xác thực hợp lệ và quyền truy cập phù hợp.
+In the example's connection block, `self.public_ip` references an attribute of the instance being configured. This tells Terraform that the provisioner depends on that resource's address. The machine executing Terraform still needs a network path to the target machine, valid credentials, and appropriate permissions.
 
-Với `local-exec`, lệnh chạy trên môi trường thực thi Terraform. Khi dùng Terraform CLI cục bộ, đó thường là máy của người chạy lệnh; với remote execution, đó là runner hoặc agent của dịch vụ. Không nên giả định một lệnh `local-exec` luôn chạy trên máy tính cá nhân của người viết cấu hình.
+With `local-exec`, commands run in the Terraform execution environment. When using Terraform CLI locally, that is usually the operator's machine; with remote execution, it is the service's runner or agent. Never assume a `local-exec` command always runs on the configuration author's personal workstation.
 
-## 2. Đánh giá thời điểm máy sẵn sàng
+## 2. Evaluating Machine Readiness Timing
 
-Provider báo tạo instance thành công khi thao tác tạo tài nguyên ở phía nền tảng hoàn tất. Điều đó không đảm bảo hệ điều hành đã khởi động xong, cloud-init đã chạy xong, SSH đã nhận kết nối, hay ứng dụng đã sẵn sàng phục vụ. Đây là nguyên nhân phổ biến khiến `remote-exec` chạy quá sớm.
+A provider reports instance creation as successful once the platform-side resource creation operation finishes. That does not guarantee the OS has finished booting, cloud-init has finished, SSH is accepting connections, or the application is ready to serve. This is a common reason `remote-exec` runs too early.
 
-Hãy xác định điều kiện sẵn sàng theo công việc cần làm:
+Define readiness criteria according to the work to be performed:
 
-- Nếu cần chạy lệnh qua SSH, kiểm tra máy có thể nhận kết nối và tài khoản xác thực đã được tạo.
-- Nếu script phụ thuộc vào cloud-init, chờ cloud-init hoàn tất và kiểm tra trạng thái kết thúc của nó.
-- Nếu cần cài đặt hoặc kiểm tra ứng dụng, xác nhận dịch vụ ở trạng thái hoạt động hoặc endpoint health check trả về kết quả mong đợi.
-- Nếu cần truy cập kho package hay registry, xác nhận DNS, route, firewall và quyền truy cập mạng đã sẵn sàng.
+- If running commands over SSH, verify the machine accepts connections and the authentication account has been created.
+- If a script depends on cloud-init, wait for cloud-init to finish and check its exit status.
+- If installing or verifying an application, confirm the service is active or a health endpoint returns the expected result.
+- If accessing package repositories or registries, confirm DNS, routes, firewalls, and network access permissions are ready.
 
-`connection.timeout` đặt giới hạn thời gian Terraform chờ thiết lập kết nối. Giá trị timeout không thay thế kiểm tra readiness của ứng dụng: SSH có thể hoạt động trong khi dịch vụ vẫn chưa khởi động.
+`connection.timeout` sets the upper bound for Terraform waiting to establish a connection. A timeout value does not replace an application readiness check: SSH may work while the service has not yet started.
 
-Một cách triển khai có kiểm soát là dùng script kiểm tra trạng thái với số lần thử và thời gian chờ hữu hạn. Ví dụ dưới đây dành cho máy Linux có `timeout` và `systemctl`:
+A controlled approach uses a status-checking script with bounded retries and a finite deadline. The example below targets Linux machines with `timeout` and `systemctl`:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Chờ cloud-init kết thúc, tối đa 5 phút.
+# Wait for cloud-init to finish, up to 5 minutes.
 timeout 300s cloud-init status --wait
 
-# Kiểm tra dịch vụ tối đa 30 lần, mỗi lần cách nhau 5 giây.
+# Check the service up to 30 times, 5 seconds apart.
 for attempt in $(seq 1 30); do
   if sudo systemctl is-active --quiet myapp; then
-    echo "myapp đã sẵn sàng"
+    echo "myapp is ready"
     exit 0
   fi
   sleep 5
 done
 
-echo "myapp chưa sẵn sàng sau 150 giây" >&2
+echo "myapp was not ready after 150 seconds" >&2
 exit 1
 ```
 
-Giới hạn thời gian giúp apply kết thúc với lỗi rõ ràng nếu máy không đạt trạng thái cần thiết. Trong môi trường thực tế, hãy chọn điều kiện kiểm tra phù hợp với ứng dụng; ví dụ, một dịch vụ có thể ở trạng thái `active` nhưng vẫn chưa hoàn tất khởi tạo dữ liệu hoặc chưa nhận được kết nối từ bên ngoài.
+Bounding wait time ensures `apply` fails with a clear error if the machine never reaches the required state. In real environments, choose checks appropriate to the application; for example, a service may report `active` before finishing data initialization or accepting external connections.
 
-Tránh dùng một lệnh `sleep` cố định làm bằng chứng duy nhất rằng máy đã sẵn sàng. Máy khởi động nhanh có thể phải chờ không cần thiết, trong khi máy khởi động chậm vẫn có thể chưa sẵn sàng sau khoảng chờ đó. Kiểm tra trạng thái lặp lại có giới hạn thường phản ánh đúng điều kiện cần đạt hơn.
+Avoid using a fixed `sleep` command as the sole proof that a machine is ready. Fast-booting machines wait unnecessarily, while slow-booting machines may still not be ready when the delay ends. Bounded polling against an observable condition reflects readiness far more accurately.
 
-## 3. Phân tích lỗi thực thi
+## 3. Analyzing Execution Failures
 
-Khi provisioner thất bại, hãy phân loại lỗi trước khi chạy lại. Một thông báo timeout có thể đến từ máy chưa khởi động, sai địa chỉ, thiếu route, security group chặn cổng, SSH chưa hoạt động hoặc runner không có khóa phù hợp. Lỗi lệnh có thể do script chưa được chuyển lên máy, thiếu chương trình, sai quyền thực thi, sai thư mục làm việc hoặc tiến trình trả về mã thoát khác 0.
+When a provisioner fails, classify the error before retrying. A timeout message could stem from the machine still booting, a wrong address, a missing route, a security group blocking the port, SSH not running yet, or the runner lacking the matching key. Command errors can come from a script not being uploaded, missing binaries, wrong execute permissions, wrong working directory, or a process returning a non-zero exit code.
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| Kết nối SSH/WinRM timeout | Địa chỉ máy, DNS, route, firewall, cổng dịch vụ, thời gian khởi động | Kiểm tra đường mạng từ đúng runner; xác nhận dịch vụ truy cập từ xa đã sẵn sàng; đặt timeout có giới hạn |
-| `Permission denied` | Sai user, khóa riêng không khớp, khóa chưa được cài, quyền sudo không đủ | Xác nhận user và cơ chế xác thực; cấp quyền tối thiểu cần thiết |
-| `command not found` | Thiếu package hoặc PATH khác với môi trường tương tác | Cài dependency rõ ràng; dùng đường dẫn lệnh phù hợp; ghi log phiên bản công cụ |
-| Lệnh trả mã thoát khác 0 | Điều kiện tiên quyết chưa đạt hoặc script phát hiện lỗi | Đọc stdout/stderr và log trên máy đích; xác định bước cuối đã hoàn tất |
-| `file` provisioner không chuyển được tệp | Sai `source`, thiếu quyền đọc, thư mục đích chưa tồn tại hoặc không ghi được | Dùng đường dẫn dựa trên `path.module`; tạo thư mục đích và kiểm tra quyền |
-| Chạy thất bại sau khi đã thay đổi một phần | Script có tác dụng phụ trước khi gặp lỗi | Kiểm tra trạng thái thực tế trên máy; thiết kế bước chạy lại an toàn trước khi apply lần nữa |
+| SSH/WinRM connection timeout | Machine address, DNS, routes, firewall, service port, boot time | Verify network path from the actual runner; confirm remote access service is ready; set a finite timeout |
+| `Permission denied` | Wrong user, mismatched private key, key not installed, insufficient sudo rights | Confirm user and authentication setup; grant least-privilege permissions needed |
+| `command not found` | Missing package or PATH differs from interactive sessions | Install dependencies explicitly; use proper command paths; log tool versions |
+| Command returns non-zero exit code | Prerequisites unmet or script detected an error | Read stdout/stderr and target machine logs; identify the last completed step |
+| `file` provisioner fails to transfer file | Wrong `source`, missing read permission, target directory missing or unwritable | Use `path.module`-based paths; create target directories and check permissions |
+| Fails after partial modifications | Script produced side effects before hitting an error | Inspect actual state on the machine; make steps safe to re-run before applying again |
 
-Mặc định, nếu provisioner tại thời điểm tạo thất bại, Terraform báo lỗi và đánh dấu tài nguyên là `tainted`. Tài nguyên bị đánh dấu như vậy sẽ được lập kế hoạch thay thế ở lần apply tiếp theo. Lý do là Terraform không thể biết chắc script đã thay đổi máy đến mức nào trước khi lỗi xảy ra. Nếu cấu hình `on_failure = continue`, Terraform tiếp tục xử lý và bỏ qua lỗi provisioner; lựa chọn này cũng có nghĩa trạng thái tài nguyên có thể không đạt yêu cầu mà apply vẫn tiếp tục.
+By default, if a creation-time provisioner fails, Terraform reports an error and marks the resource as `tainted`. A tainted resource is scheduled for replacement on the next apply. This happens because Terraform cannot know for certain how far the script altered the machine before failing. If `on_failure = continue` is configured, Terraform proceeds and ignores the provisioner error; this option also means the resource state may be unsatisfactory while `apply` continues.
 
 ```hcl
 provisioner "remote-exec" {
   inline = ["sudo /usr/local/sbin/optional-report.sh"]
 
-  # Chỉ dùng khi tác vụ thực sự không bắt buộc đối với trạng thái hạ tầng.
+  # Use only when the task is genuinely optional for infrastructure state.
   on_failure = continue
 }
 ```
 
-Không nên đặt `on_failure = continue` cho bước cài đặt hoặc cấu hình bắt buộc để ứng dụng hoạt động. Nó có thể che giấu lỗi và để lại một instance tồn tại nhưng chưa dùng được. Nếu lỗi xảy ra, hãy đọc log của Terraform và log trên máy đích, kiểm tra tác dụng phụ đã xảy ra, rồi xem plan tiếp theo có thay thế tài nguyên hay không. Không nên chạy lại script một cách mù quáng hoặc bỏ trạng thái `tainted` khi chưa xác minh máy thực tế.
+Do not set `on_failure = continue` on installation or configuration steps required for the application to work. It can mask failures and leave a running yet unusable instance behind. When an error occurs, inspect Terraform logs and target machine logs, verify any side effects applied, and inspect whether the next plan proposes replacing the resource. Do not blindly re-run scripts or untaint resources without inspecting the actual machine.
 
-## 4. Đánh giá khả năng chạy lặp lại
+## 4. Evaluating Repeatability
 
-Một script có tính idempotent khi chạy nhiều lần với cùng đầu vào sẽ đưa hệ thống về cùng trạng thái mong muốn mà không tạo thêm tác dụng phụ ngoài dự kiến. Tính chất này quan trọng vì provisioner có thể thất bại giữa chừng, tài nguyên có thể bị thay thế, hoặc người vận hành có thể cần khôi phục sau một lần apply lỗi.
+A script is idempotent when running it multiple times with the same inputs brings the system to the same desired state without creating unintended side effects. This property matters because provisioners can fail midway, resources can be replaced, or operators may need to recover from a failed apply.
 
-Script cấu hình nên ưu tiên các thao tác khai báo trạng thái đích:
+Configuration scripts should prefer operations that declare target state:
 
-- Cài package theo tên và trạng thái cần có bằng package manager, thay vì tải và cài một bản sao mới ở mỗi lần chạy.
-- Tạo thư mục với quyền xác định; ghi tệp cấu hình theo nội dung mong muốn thay vì nối thêm cùng một dòng ở mỗi lần chạy.
-- Tạo user hoặc rule sau khi kiểm tra định danh đã tồn tại; tránh tạo tên ngẫu nhiên ở mỗi lần thực thi.
-- Chỉ khởi động lại dịch vụ khi cấu hình thay đổi; sau đó kiểm tra trạng thái hoạt động.
-- Thiết kế thao tác dọn dẹp để xử lý an toàn trường hợp đối tượng đã không còn tồn tại.
-- Ghi log đủ để xác định bước nào hoàn tất, nhưng không in mật khẩu, token hay khóa bí mật.
+- Install packages by name and desired state using the package manager rather than downloading and installing a fresh copy on every run.
+- Create directories with explicit permissions; write configuration files with desired contents rather than appending the same line on every run.
+- Create users or rules only after checking whether the identifier already exists; avoid generating random names on each execution.
+- Restart services only when configuration changes; verify active status afterward.
+- Design cleanup operations to handle cases where the object no longer exists safely.
+- Log enough detail to determine which steps finished, without printing passwords, tokens, or secret keys.
 
-Một điểm cần phân biệt: script có thể idempotent nhưng Terraform không tự chạy lại provisioner mỗi khi nội dung script thay đổi. Provisioner gắn với vòng đời của resource; nếu resource không được tạo lại thì thay đổi trong tệp script không tự tạo ra một sự kiện chạy provisioner mới. Khi thực sự cần gắn việc chạy với phiên bản script, có thể dùng `terraform_data` để theo dõi các giá trị kích hoạt thay thế.
+An important distinction: a script may be idempotent, yet Terraform does not automatically re-run a provisioner whenever script contents change. Provisioners bind to resource lifecycles; if a resource is not recreated, editing a script file alone does not trigger a new provisioner run. When execution genuinely needs to track script versions, `terraform_data` can track values that trigger replacement.
 
 ```hcl
 resource "terraform_data" "app_bootstrap" {
-  # Chạy lại khi instance được thay thế hoặc nội dung script thay đổi.
+  # Re-run when the instance is replaced or script content changes.
   triggers_replace = [
     aws_instance.app.id,
     filesha256("${path.module}/scripts/bootstrap.sh"),
@@ -156,17 +156,17 @@ resource "terraform_data" "app_bootstrap" {
 }
 ```
 
-`terraform_data` là resource tích hợp sẵn của Terraform từ phiên bản 1.4. `triggers_replace` khiến resource này được thay thế khi một giá trị trong danh sách thay đổi. Trong ví dụ, ID instance thay đổi khi instance được thay thế; hàm `filesha256` thay đổi khi nội dung script thay đổi. Vì vậy, provisioner gắn với `terraform_data.app_bootstrap` có một sự kiện tạo mới để chạy. Hãy bảo đảm script vẫn idempotent: việc Terraform phát hiện thay đổi chỉ quyết định khi nào chạy, không bảo đảm tác vụ chạy thành công hoặc an toàn khi lặp lại.
+`terraform_data` is a built-in Terraform resource introduced in Terraform 1.4. `triggers_replace` replaces this resource whenever an item in the list changes. In this example, the instance ID changes when the instance is replaced, and `filesha256` changes when script content changes. As a result, provisioners attached to `terraform_data.app_bootstrap` receive a new creation event to execute. Ensure the script remains idempotent: Terraform detecting a change only determines when to run, not whether the task succeeds or behaves safely when repeated.
 
-Không nên dùng `terraform_data` để biến mọi thao tác cấu hình máy thành một chuỗi script khó theo dõi. Nếu có thể mô tả công việc bằng resource của provider, cloud-init, image được chuẩn bị sẵn hoặc công cụ quản lý cấu hình, hãy ưu tiên cách đó. Việc gắn hash script vào `triggers_replace` cũng cần được cân nhắc vì thay đổi script sẽ kích hoạt chạy lại và có thể tạo tác động lên máy đang phục vụ.
+Do not use `terraform_data` to turn all machine configuration into an opaque chain of scripts. Whenever work can be expressed via provider resources, cloud-init, pre-built images, or configuration management tools, prefer those approaches. Binding script hashes into `triggers_replace` also requires care because editing a script triggers re-execution and may impact live serving machines.
 
-## 5. Provisioner tại thời điểm hủy và giới hạn của tác vụ dọn dẹp
+## 5. Destroy-Time Provisioners and Cleanup Limitations
 
-Provisioner có `when = destroy` phù hợp với một số thao tác thu hồi phụ trợ, nhưng không nên là cơ chế duy nhất bảo đảm dữ liệu hoặc tài nguyên bên ngoài được dọn sạch. Terraform chỉ có thể chạy destroy-time provisioner khi cấu hình resource còn chứa provisioner đó tại thời điểm hủy. Nếu xóa hẳn resource block khỏi cấu hình trước khi destroy, Terraform không còn cấu hình provisioner để thực thi. Destroy-time provisioner cũng có các giới hạn trong một số trường hợp như resource đã bị đánh dấu `tainted` hoặc resource dùng `create_before_destroy`.
+Provisioners with `when = destroy` suit certain auxiliary revocation steps, but they must not be the sole mechanism guaranteeing data or external resources are cleaned up. Terraform can only run a destroy-time provisioner when the resource configuration still contains that provisioner at destruction time. If the entire resource block is deleted from configuration prior to destruction, Terraform no longer has the provisioner configuration to run. Destroy-time provisioners also face limitations in cases such as resources already marked `tainted` or resources using `create_before_destroy`.
 
 ```hcl
 resource "aws_instance" "temporary" {
-  # Các thuộc tính của instance được khai báo ở đây.
+  # Instance attributes are declared here.
 
   provisioner "local-exec" {
     when    = destroy
@@ -175,18 +175,18 @@ resource "aws_instance" "temporary" {
 }
 ```
 
-Ví dụ trên gọi script trên môi trường thực thi Terraform trước khi instance bị hủy. Script phải có sẵn trong runner, xử lý an toàn trường hợp đăng ký đã bị thu hồi, và không phụ thuộc vào một máy đích đã ngừng hoạt động. Nếu việc thu hồi là yêu cầu quan trọng, hãy mô hình hóa tài nguyên liên quan bằng provider hoặc một quy trình vận hành có khả năng retry và quan sát độc lập. Không dựa vào destroy-time provisioner để bảo đảm sao lưu, xóa dữ liệu bắt buộc hay thu hồi bí mật trong mọi tình huống.
+The example above invokes a script in the Terraform execution environment before the instance is destroyed. The script must exist on the runner, handle cases where the registration was already revoked safely, and not rely on a target machine that has already shut down. If revocation is critical, model the related resource via a provider or an operational workflow with independent retry and observability. Never rely on destroy-time provisioners to guarantee backups, mandatory data erasure, or secret revocation in all scenarios.
 
-## 6. Quy trình đánh giá trước khi đưa provisioner vào module
+## 6. Evaluation Checklist Before Introducing a Provisioner into a Module
 
-Trước khi chấp nhận một provisioner, hãy trả lời các câu hỏi sau:
+Before accepting a provisioner, answer the following questions:
 
-1. Provider hoặc dịch vụ nền tảng có resource hay thuộc tính nào thực hiện trực tiếp công việc này không?
-2. Công việc nên chạy trên runner hay trên máy đích? Môi trường thực thi có đủ mạng, công cụ và quyền cần thiết không?
-3. Điều kiện readiness nào chứng minh bước tiếp theo có thể chạy? Điều kiện đó có được kiểm tra bằng trạng thái thực tế không?
-4. Nếu lệnh thất bại sau khi đã thay đổi một phần, tài nguyên sẽ ở trạng thái nào và người vận hành cần kiểm tra điều gì?
-5. Chạy lại script có tạo trùng user, nối lặp cấu hình, tạo thêm tài nguyên hoặc làm gián đoạn dịch vụ không?
-6. Thay đổi script có kích hoạt lần chạy mới theo cách có thể dự đoán và xem xét trong plan không?
-7. Có thể quan sát kết quả qua log, mã thoát và health check mà không để lộ thông tin bí mật không?
+1. Does the provider or platform service offer a resource or attribute that performs this work directly?
+2. Should the work run on the runner or on the target machine? Does that execution environment have the needed network access, tools, and permissions?
+3. What readiness condition proves the next step can run? Is that condition verified against actual state?
+4. If the command fails after making partial changes, what state will the resource be in and what must operators inspect?
+5. Could re-running the script create duplicate users, append duplicate config lines, create extra resources, or disrupt service?
+6. Do script edits trigger new runs in a way that can be predicted and reviewed in the plan?
+7. Can outcomes be observed via logs, exit codes, and health checks without exposing secrets?
 
-Nếu không trả lời rõ được các câu hỏi về thời điểm, lỗi và chạy lặp lại, provisioner chưa đủ điều kiện để đưa vào quy trình triển khai tự động. Hãy làm rõ điều kiện readiness, thiết kế xử lý lỗi và kiểm tra idempotence trước; sau đó mới đánh giá plan và thực hiện apply trong môi trường phù hợp.
+If questions around timing, failure handling, and repeatability cannot be answered clearly, the provisioner is not ready for automated deployment pipelines. Clarify readiness conditions, design error handling, and verify idempotence first; only then evaluate plans and run `apply` in an appropriate environment.

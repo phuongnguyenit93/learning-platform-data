@@ -1,22 +1,22 @@
-# Mất cập nhật, đọc dữ liệu cũ và điều kiện tranh chấp
+# Lost Updates, Stale Reads, and Race Conditions
 
-Khi nhiều request cùng truy cập một database, việc mỗi request chạy trong transaction **không tự bảo đảm dữ liệu luôn đúng**. Hai transaction có thể cùng đọc một giá trị rồi cùng ghi lại dựa trên giá trị cũ; một `EntityManager` có thể tiếp tục trả một entity đã tải trước đó dù transaction khác vừa commit; hoặc hai request đều kiểm tra “chưa có bản ghi” và sau đó cùng tạo bản ghi mới.
+When multiple requests access a database concurrently, running each request inside a transaction **does not by itself guarantee data correctness**. Two transactions can read the same value and then both write back based on the stale value; an `EntityManager` can continue returning a previously loaded entity even though another transaction just committed; or two requests can both check "record does not exist yet" and then both create a new record.
 
-Đây là những biểu hiện phổ biến của **concurrency anomalies** trong Hibernate/Jakarta Persistence:
+These are common manifestations of **concurrency anomalies** in Hibernate/Jakarta Persistence:
 
-- **Mất cập nhật (*lost update*):** một kết quả ghi bị ghi đè bởi kết quả khác.
-- **Đọc dữ liệu cũ (*stale read*):** quyết định được đưa ra từ trạng thái không còn phản ánh dữ liệu mới nhất hoặc phiên bản hợp lệ cần dùng.
-- **Điều kiện tranh chấp (*race condition*):** kết quả phụ thuộc thứ tự đan xen các thao tác của nhiều transaction/thread, nhất là chuỗi *kiểm tra rồi thực hiện* (*check-then-act*, TOCTOU).
+- **Lost update:** one write result is overwritten by another.
+- **Stale read:** a decision is made from state that no longer reflects the latest data or the valid version required.
+- **Race condition:** the outcome depends on the interleaved ordering of operations across multiple transactions/threads, especially in *check-then-act* (TOCTOU) sequences.
 
-Hibernate cung cấp `@Version`, optimistic/pessimistic locking, persistence context và các API flush/refresh/lock. Database cung cấp isolation, row lock, constraint, atomic SQL và cơ chế concurrency control. **Không công cụ đơn lẻ nào sửa mọi cuộc tranh chấp.** Cần biết invariant nghiệp vụ, các hàng đang cạnh tranh, ranh giới transaction và đường ghi thực sự.
+Hibernate provides `@Version`, optimistic/pessimistic locking, the persistence context, and flush/refresh/lock APIs. The database provides isolation, row locks, constraints, atomic SQL, and concurrency control mechanisms. **No single tool fixes every contention scenario.** You need to know the business invariants, the contended rows, the transaction boundaries, and the actual write paths.
 
-Bài học sử dụng ví dụ kho hàng (`InventoryItem`) và đặt chỗ/giữ tên duy nhất để giải thích rõ cơ chế, hướng xử lý và cách kiểm thử.
+This lesson uses an inventory example (`InventoryItem`) and booking/unique-name reservation examples to clearly explain the mechanisms, solutions, and how to test them.
 
-## 1. Tình huống nền tảng: hai request cùng trừ tồn kho
+## 1. Foundational scenario: two requests decrementing stock concurrently
 
-Giả sử sản phẩm `SKU-A` có **10 sản phẩm khả dụng**. Hai khách hàng đồng thời yêu cầu mua 1 sản phẩm.
+Suppose product `SKU-A` has **10 available units**. Two customers concurrently request to purchase 1 unit.
 
-Logic tưởng như hợp lý:
+Seemingly reasonable logic:
 
 ```java
 InventoryItem item = em.find(InventoryItem.class, id);
@@ -28,46 +28,46 @@ if (item.getAvailable() < 1) {
 item.reserve(1);
 ```
 
-Nếu thực hiện tuần tự:
+If executed sequentially:
 
 ```text
-Ban đầu: 10
-Request A đọc 10, trừ 1, ghi 9
-Request B đọc 9,  trừ 1, ghi 8
+Initial: 10
+Request A reads 10, subtracts 1, writes 9
+Request B reads 9,  subtracts 1, writes 8
 
-Kết quả đúng: 8
+Correct result: 8
 ```
 
-Nhưng khi hai transaction cùng đọc trước khi bất kỳ bên nào commit:
+But when two transactions both read before either commits:
 
 ```text
-Thời điểm        Transaction A                 Transaction B
+Time             Transaction A                 Transaction B
 -----------      ---------------------------   ---------------------------
 T0               SELECT available → 10         -
 T1               -                             SELECT available → 10
-T2               Tính 10 - 1 = 9               -
-T3               -                             Tính 10 - 1 = 9
+T2               Compute 10 - 1 = 9            -
+T3               -                             Compute 10 - 1 = 9
 T4               UPDATE available = 9          -
 T5               COMMIT                        -
 T6               -                             UPDATE available = 9
 T7               -                             COMMIT
 
-Kết quả sai: 9, dù đã có hai yêu cầu mua thành công.
+Wrong result: 9, even though two purchase requests succeeded.
 ```
 
-Đây là **lost update**: hai tác vụ đều tưởng đã trừ hàng, nhưng một phép trừ bị ghi đè. Dữ liệu đúng theo quy tắc nghiệp vụ phải còn **8**, không phải 9.
+This is a **lost update**: both operations believed they deducted stock, yet one deduction was overwritten. According to the business rule, the correct data must be **8**, not 9.
 
-**Lưu ý về database:** lịch thực thi trên mô tả một trường hợp có thể xảy ra, điển hình dưới `READ COMMITTED` với read–modify–write không có version check. Ở mức isolation hoặc DBMS khác, transaction thứ hai có thể bị chặn hoặc báo lỗi serialization/concurrent update thay vì commit thành công. Không suy rằng mọi database luôn cho phép lịch trên.
+**Database note:** the execution schedule above describes a case that can happen, typically under `READ COMMITTED` with read–modify–write lacking a version check. Under another isolation level or DBMS, the second transaction might be blocked or fail with a serialization/concurrent update error instead of committing successfully. Do not assume every database always allows this schedule.
 
-## 2. Đọc, tính toán, ghi: vì sao transaction đơn lẻ chưa đủ?
+## 2. Read, compute, write: why a single transaction is not enough?
 
-Trong Hibernate, luồng xử lý thường đi qua ba giai đoạn:
+In Hibernate, the processing flow typically goes through three phases:
 
 ```text
 READ
   em.find(InventoryItem.class, id)
        ↓
-Persistence Context giữ managed entity
+Persistence Context holds managed entity
        ↓
 COMPUTE
   item.reserve(quantity)
@@ -78,7 +78,7 @@ FLUSH / COMMIT
   UPDATE inventory_items SET available = ? WHERE id = ?
 ```
 
-Nếu không có cơ chế phát hiện xung đột, SQL có thể chỉ dựa vào primary key:
+Without a conflict detection mechanism, the SQL may rely only on the primary key:
 
 ```sql
 UPDATE inventory_items
@@ -86,20 +86,20 @@ SET available = 9
 WHERE id = 100;
 ```
 
-Database có thể khóa hàng trong thời gian thực hiện UPDATE, nhưng **khóa riêng lẻ của UPDATE không sửa được quyết định đã tính từ dữ liệu cũ**. Transaction B có thể chờ A kết thúc, rồi vẫn gửi `SET available = 9`.
+The database may lock the row during UPDATE execution, but **an UPDATE's individual lock does not fix a decision already computed from stale data**. Transaction B can wait for A to finish, and still send `SET available = 9`.
 
-Cần phân biệt:
+It is important to distinguish:
 
-- **Atomicity:** một transaction hoặc hoàn tất, hoặc rollback.
-- **Isolation:** các giao dịch đồng thời được phép quan sát/tương tác với nhau như thế nào.
-- **Ứng dụng tránh lost update:** phải có version check, phù hợp row lock/atomic update, hoặc mức isolation/transaction retry đáp ứng yêu cầu.
-- **Ràng buộc nghiệp vụ:** không âm kho, không bán quá số lượng, không cấp hai chỗ cho cùng một người.
+- **Atomicity:** a transaction either completes or rolls back.
+- **Isolation:** how concurrent transactions are allowed to observe/interact with one another.
+- **Application preventing lost updates:** requires a version check, appropriate row lock/atomic update, or an isolation level/transaction retry strategy that meets requirements.
+- **Business constraints:** non-negative stock, no overselling, no assigning two seats to the same person.
 
-`@Transactional` bảo đảm ranh giới giao dịch theo framework; nó **không tự thêm điều kiện `version` vào mọi UPDATE** nếu entity không dùng optimistic versioning, cũng không tự làm toàn bộ check-then-act trở thành atomic.
+`@Transactional` ensures transaction boundaries according to the framework; it **does not automatically add a `version` condition to every UPDATE** if the entity does not use optimistic versioning, nor does it automatically make an entire check-then-act sequence atomic.
 
-## 3. Một entity minh họa với `@Version`
+## 3. An illustrative entity with `@Version`
 
-Dùng entity `InventoryItem`:
+Using the `InventoryItem` entity:
 
 ```java
 import jakarta.persistence.Column;
@@ -164,7 +164,7 @@ public class InventoryItem {
 }
 ```
 
-Một schema minh họa:
+An illustrative schema:
 
 ```sql
 CREATE TABLE inventory_items (
@@ -176,32 +176,32 @@ CREATE TABLE inventory_items (
 );
 ```
 
-Các điểm chính:
+Key points:
 
-1. `available` là **trạng thái nghiệp vụ** đang bị tranh chấp.
-2. `version` là **số phiên bản** do Hibernate quản lý thông qua `@Version`.
-3. `CHECK (available >= 0)` bảo vệ invariant cơ bản ở **database**, kể cả khi ghi ngoài Hibernate.
-4. `sku UNIQUE` bảo vệ tính duy nhất của mã sản phẩm.
-5. Không có public setter tùy ý cho `version`; ứng dụng không tự tăng version khi sửa entity managed.
+1. `available` is the **business state** under contention.
+2. `version` is the **version number** managed by Hibernate via `@Version`.
+3. `CHECK (available >= 0)` protects the basic invariant at the **database**, even for writes outside Hibernate.
+4. `sku UNIQUE` protects the uniqueness of the product code.
+5. There is no arbitrary public setter for `version`; the application does not manually increment the version when modifying a managed entity.
 
-Cú pháp `GENERATED BY DEFAULT AS IDENTITY` phù hợp một số DBMS như PostgreSQL; hệ quản trị khác có cú pháp sinh khóa riêng. Các đoạn SQL trong bài là minh họa, cần kiểm tra dialect/DDL thực tế của hệ thống.
+The `GENERATED BY DEFAULT AS IDENTITY` syntax suits some DBMSs such as PostgreSQL; other database engines have their own key-generation syntax. The SQL snippets in this lesson are illustrative; always verify the actual dialect/DDL of your system.
 
-### 3.1. Entity không có version sẽ khác thế nào?
+### 3.1. How would an entity without version differ?
 
-Nếu bỏ field `@Version` khỏi mapping và **không bổ sung cơ chế khác** để kiểm tra xung đột, Hibernate thường phát UPDATE theo ID và trạng thái cuối của object. Đó là trường hợp dễ xuất hiện lost update trong nhiều workload.
+If you omit the `@Version` field from the mapping and **do not add another mechanism** to detect conflicts, Hibernate typically issues an UPDATE by ID and the object's final state. That is the case where lost updates easily occur across many workloads.
 
-**Không nên tạo đồng thời hai entity class có mapping trùng bảng chỉ để “bật/tắt version” trong production.** Khi thử nghiệm, dùng hai cấu hình/schema kiểm thử rõ ràng hoặc một dự án mẫu riêng; bài đang so sánh về mặt cơ chế.
+**Do not simultaneously create two entity classes mapped to the same table just to "toggle version on/off" in production.** When experimenting, use two separate test configurations/schemas or a separate sample project; this lesson is comparing the mechanisms conceptually.
 
-## 4. `@Version`: optimistic locking ngăn ghi đè dựa trên bản cũ
+## 4. `@Version`: optimistic locking prevents overwriting based on a stale version
 
-Với:
+With:
 
 ```java
 @Version
 private long version;
 ```
 
-Hibernate ghi nhận phiên bản của entity khi load. Giả sử:
+Hibernate records the entity's version upon loading. Suppose:
 
 ```text
 inventory_items:
@@ -210,7 +210,7 @@ inventory_items:
     version   = 0
 ```
 
-Hai transaction đều đọc `version=0`. Khi A sửa và flush, câu SQL về ý tưởng là:
+Both transactions read `version=0`. When A modifies and flushes, the conceptual SQL is:
 
 ```sql
 UPDATE inventory_items
@@ -218,9 +218,9 @@ SET available = 9, version = 1
 WHERE id = 100 AND version = 0;
 ```
 
-A cập nhật thành công **một hàng**.
+A updates **one row** successfully.
 
-B vẫn giữ snapshot cũ `available=10`, `version=0`, muốn ghi `available=9`. Hibernate gửi một UPDATE với điều kiện phiên bản cũ:
+B still holds the old snapshot `available=10`, `version=0`, and wants to write `available=9`. Hibernate sends an UPDATE with the old version predicate:
 
 ```sql
 UPDATE inventory_items
@@ -228,9 +228,9 @@ SET available = 9, version = 1
 WHERE id = 100 AND version = 0;
 ```
 
-Nhưng database hiện có `version=1` nên **không còn hàng nào phù hợp**. Hibernate phát hiện kết quả cập nhật không như kỳ vọng và báo xung đột optimistic locking.
+However, the database now has `version=1`, so **no matching row remains**. Hibernate detects that the update count does not match expectations and reports an optimistic locking conflict.
 
-Dòng thời gian:
+Timeline:
 
 ```text
 T0  DB: available=10, version=0
@@ -251,73 +251,73 @@ T5  B flush/commit:
       0 rows updated
       Optimistic locking conflict → B rollback
 
-T6  Ứng dụng xử lý B:
-      bắt đầu transaction mới
-      load (9, v1)
+T6  Application handles B:
+      starts a new transaction
+      loads (9, v1)
       reserve(1) → 8
       UPDATE ... WHERE version=1
-      COMMIT thành công → DB: (8, v2)
+      COMMIT succeeds → DB: (8, v2)
 ```
 
-**Lợi ích:** tránh việc B âm thầm ghi đè kết quả của A. B phải **xử lý xung đột**, ví dụ retry sau khi đọc lại hoặc báo cho người dùng.
+**Benefit:** prevents B from silently overwriting A's result. B must **handle the conflict**, for example by retrying after re-reading or notifying the user.
 
-### 4.1. Hibernate báo lỗi lúc nào?
+### 4.1. When does Hibernate report the error?
 
-Có thể xảy ra trong:
+It can occur during:
 
 - `em.flush()`;
-- bước flush tự động trước query;
-- `tx.commit()`/kết thúc transaction;
-- một thao tác locking có kiểm tra version.
+- automatic flush before a query;
+- `tx.commit()`/transaction completion;
+- a locking operation that checks the version.
 
-Tùy API/framework, lỗi có thể là `jakarta.persistence.OptimisticLockException`, exception Hibernate như `StaleObjectStateException`, hoặc wrapper từ Spring/transaction manager. **Không hardcode giả định mọi xung đột đều ném đúng một loại exception tại cùng một dòng Java.**
+Depending on the API/framework, the error may be `jakarta.persistence.OptimisticLockException`, a Hibernate exception such as `StaleObjectStateException`, or a wrapper from Spring/the transaction manager. **Do not hardcode the assumption that every conflict throws the exact same exception class on the exact same Java line.**
 
-### 4.2. Version tăng khi nào?
+### 4.2. When does version increment?
 
-Với entity **thực sự có update được Hibernate quản lý**, phiên bản thường tăng theo quy tắc optimistic versioning. Chỉ tải entity rồi không sửa thường **không tăng version**. Các thao tác force increment và một số thay đổi association có semantics riêng.
+For an entity that **actually has an update managed by Hibernate**, the version typically increments according to optimistic versioning rules. Simply loading an entity without modifying it usually **does not increment the version**. Force increment operations and certain association changes have their own semantics.
 
-Không tự viết:
+Do not write:
 
 ```java
 item.version++;
 ```
 
-thay cho `@Version`. Provider phải quản lý điều kiện version khi ghi để bảo vệ dữ liệu khỏi conflict.
+instead of `@Version`. The provider must manage the version predicate on write to protect data against conflicts.
 
-## 5. Optimistic locking không khóa hàng ngay từ lúc đọc
+## 5. Optimistic locking does not lock the row at read time
 
-Tên “optimistic” thể hiện giả định **tranh chấp không thường xuyên**. Transaction được phép đọc và làm việc trên dữ liệu; xung đột thường chỉ được phát hiện **khi kiểm tra version**.
+The name "optimistic" reflects the assumption that **contention is infrequent**. Transactions are allowed to read and work on data; conflicts are typically only detected **when the version is checked**.
 
-So sánh:
+Comparison:
 
 ```text
 OPTIMISTIC
-  A đọc v0    ────────────────────────── A ghi v1, commit
-  B đọc v0    ────────────────────────── B ghi theo v0 → conflict
+  A reads v0  ────────────────────────── A writes v1, commits
+  B reads v0  ────────────────────────── B writes with v0 → conflict
 
 PESSIMISTIC
-  A khóa hàng ─── đọc/sửa ─── commit, nhả khóa
-  B yêu cầu khóa ── chờ ───── đọc giá trị mới ─── sửa/commit
+  A locks row ─── read/modify ─── commit, release lock
+  B requests lock ── wait ───── read new value ─── modify/commit
 ```
 
-Optimistic locking phù hợp khi:
+Optimistic locking is suitable when:
 
-- Số người đọc lớn, xung đột ghi tương đối hiếm.
-- Transaction ngắn hoặc dữ liệu được tải và sửa trong những bước tách rời.
-- Ứng dụng có chính sách retry hoặc báo lỗi conflict.
-- Không muốn giữ database lock trong thời gian user đang tương tác.
+- Readers outnumber writers, and write conflicts are relatively rare.
+- Transactions are short or data is loaded and edited in separate steps.
+- The application has a retry policy or reports conflict errors.
+- You do not want to hold database locks while the user is interacting.
 
-Nhưng optimistic locking **không đảm bảo một request luôn thành công**. Nếu xung đột nhiều, retry liên tục có thể làm tăng tải và trải nghiệm xấu.
+However, optimistic locking **does not guarantee that a request always succeeds**. Under heavy contention, continuous retries can increase load and degrade user experience.
 
-### 5.1. Read-only transaction có cần version check không?
+### 5.1. Do read-only transactions need a version check?
 
-Nếu chỉ:
+If you only do:
 
 ```java
 InventoryItem item = em.find(InventoryItem.class, 100L);
 ```
 
-và không sửa entity, một `@Version` **không có nghĩa Hibernate tự xác minh tới cuối transaction rằng dữ liệu chưa bị thay đổi**. Nếu quyết định nghiệp vụ phụ thuộc việc bản ghi *không đổi trong suốt transaction*, có thể yêu cầu **optimistic lock rõ ràng**:
+and do not modify the entity, `@Version` **does not mean Hibernate automatically verifies by the end of the transaction that the data was not changed**. If a business decision depends on the record *not changing throughout the transaction*, you can request an **explicit optimistic lock**:
 
 ```java
 InventoryItem item = em.find(
@@ -327,190 +327,190 @@ InventoryItem item = em.find(
 );
 ```
 
-Với versioned entity, mode này yêu cầu kiểm tra phiên bản theo quy tắc provider/transaction. Nó không đồng nghĩa khóa database như `SELECT FOR UPDATE`.
+For a versioned entity, this mode requests a version check according to provider/transaction rules. It is not synonymous with a database lock like `SELECT FOR UPDATE`.
 
-## 6. Các mode optimistic locking quan trọng
+## 6. Important optimistic locking modes
 
-Jakarta Persistence có các lock modes:
+Jakarta Persistence defines the lock modes:
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 | --- | --- |
-| `NONE` | Không yêu cầu khóa tường minh |
-| `OPTIMISTIC` | Kiểm tra version của entity phù hợp để phát hiện thay đổi xung đột |
-| `OPTIMISTIC_FORCE_INCREMENT` | Kiểm tra và **tăng version** ngay cả khi không có thay đổi field bình thường |
-| `READ` | Alias lịch sử của `OPTIMISTIC`; nên dùng tên rõ |
-| `WRITE` | Alias lịch sử của `OPTIMISTIC_FORCE_INCREMENT` |
-| `PESSIMISTIC_READ` | Yêu cầu khóa đọc/shared protection, tùy database |
-| `PESSIMISTIC_WRITE` | Yêu cầu khóa ghi/exclusive protection |
-| `PESSIMISTIC_FORCE_INCREMENT` | Khóa ghi đồng thời tăng version của entity có version |
+| `NONE` | No explicit lock requested |
+| `OPTIMISTIC` | Checks the entity's version appropriately to detect conflicting changes |
+| `OPTIMISTIC_FORCE_INCREMENT` | Checks and **increments the version** even when there are no ordinary field changes |
+| `READ` | Historical alias for `OPTIMISTIC`; prefer the explicit name |
+| `WRITE` | Historical alias for `OPTIMISTIC_FORCE_INCREMENT` |
+| `PESSIMISTIC_READ` | Requests a read/shared protection lock, depending on the database |
+| `PESSIMISTIC_WRITE` | Requests a write/exclusive protection lock |
+| `PESSIMISTIC_FORCE_INCREMENT` | Write lock while also incrementing the version of a versioned entity |
 
-Ví dụ:
+Example:
 
 ```java
 InventoryItem item = em.find(InventoryItem.class, 100L);
 em.lock(item, LockModeType.OPTIMISTIC);
 ```
 
-Hoặc khi cần thông báo rằng **aggregate root đã thay đổi về mặt nghiệp vụ** dù không sửa scalar field của root:
+Or when you need to signal that **an aggregate root has changed logically** even without modifying a scalar field on the root:
 
 ```java
 em.lock(order, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 ```
 
-Tình huống thứ hai có thể hữu ích khi cập nhật child/association mà muốn root version phản ánh thay đổi và tham gia phát hiện xung đột. Đây là **quyết định thiết kế aggregate**, không phải yêu cầu rằng mọi thay đổi collection luôn cần force increment.
+The second scenario can be useful when updating a child/association and wanting the root version to reflect the change and participate in conflict detection. This is an **aggregate design decision**, not a requirement that every collection change always needs a force increment.
 
-**Không nên trộn alias `LockModeType.READ` của JPA với những mode nội bộ Hibernate có tên gần giống.** Dùng `OPTIMISTIC`/`OPTIMISTIC_FORCE_INCREMENT` để mã rõ nghĩa.
+**Do not mix up JPA's `LockModeType.READ` alias with internal Hibernate modes that have similar names.** Use `OPTIMISTIC`/`OPTIMISTIC_FORCE_INCREMENT` so the code's intent is clear.
 
-## 7. Đọc dữ liệu cũ: persistence context (L1) là nguyên nhân rất thường gặp
+## 7. Stale reads: the persistence context (L1) is a very common cause
 
-Hibernate `Session`/`EntityManager` dùng **first-level cache (L1)** và identity map.
+Hibernate's `Session`/`EntityManager` uses a **first-level cache (L1)** and an identity map.
 
 ```java
 InventoryItem first = em.find(InventoryItem.class, 100L);
 InventoryItem second = em.find(InventoryItem.class, 100L);
 
-System.out.println(first == second); // Thường true trong cùng context.
+System.out.println(first == second); // Usually true within the same context.
 ```
 
-Khi entity đã managed, lần `find()` thứ hai có thể trả **cùng object Java**, không bắt buộc SELECT lại database.
+Once an entity is managed, a second `find()` call can return the **same Java object**, without necessarily re-executing a SELECT against the database.
 
-Điều này tối ưu truy cập và giữ identity nhất quán trong một unit of work, nhưng cũng có nghĩa dữ liệu có thể **stale**.
+This optimizes access and preserves consistent identity within a unit of work, but it also means data can become **stale**.
 
-### 7.1. Hai transaction và một context đã giữ state cũ
+### 7.1. Two transactions and a context already holding old state
 
 ```text
-Thời điểm   EntityManager A             Database              EntityManager B
+Time        EntityManager A             Database              EntityManager B
 ---------   -------------------------   -------------------   -----------------------
 T0          find Item#100 → 10, v0       10, v0                -
-T1          vẫn giữ managed instance    10, v0                load 10, v0
-T2          -                           9, v1                 sửa và COMMIT
-T3          find Item#100 lần nữa       9, v1                 -
-            → vẫn cùng object 10, v0
+T1          still holds managed instance 10, v0                load 10, v0
+T2          -                           9, v1                 modify and COMMIT
+T3          find Item#100 again         9, v1                 -
+            → still same object 10, v0
 ```
 
-**A không đọc mới**, vì `find()` ưu tiên managed entity đang có trong persistence context. Từ góc độ ORM, nó không bị lỗi: việc tái sử dụng managed state là hành vi được thiết kế.
+**A does not read fresh data**, because `find()` prioritizes the managed entity already in the persistence context. From the ORM's perspective, it is not broken: reusing managed state is designed behavior.
 
-Một getter:
+A getter:
 
 ```java
 item.getAvailable();
 ```
 
-chỉ đọc field trong object Java, không phải truy vấn dữ liệu mới nhất từ database.
+only reads a field in a Java object, not a query for the latest data from the database.
 
-### 7.2. Vì sao stale read nguy hiểm?
+### 7.2. Why are stale reads dangerous?
 
-Nếu A dùng `available=10` đã cũ để:
+If A uses the stale `available=10` to:
 
-- cho phép tạo order;
-- hứa còn hàng;
-- quyết định mức giá/giới hạn tín dụng;
-- kiểm tra trạng thái đơn “chưa thanh toán”;
-- đưa ra thông tin cuối cùng cho khách hàng;
+- allow order creation;
+- promise stock availability;
+- decide pricing/credit limits;
+- check an order's "unpaid" status;
+- present final information to a customer;
 
-thì quyết định có thể không còn chính xác. **Stale read không nhất thiết gây lost update**, nhưng có thể là điều kiện dẫn tới lost update hoặc vi phạm quy tắc khác nếu không kiểm tra lại trước khi ghi.
+then the decision may no longer be accurate. **A stale read does not necessarily cause a lost update**, but it can be a precondition leading to a lost update or another rule violation if not re-checked before writing.
 
-## 8. `refresh()`, `clear()`, `detach()` và scope transaction
+## 8. `refresh()`, `clear()`, `detach()`, and transaction scope
 
-Nếu cần yêu cầu Hibernate đọc lại state của entity managed:
+If you need to ask Hibernate to reload the state of a managed entity:
 
 ```java
 InventoryItem item = em.find(InventoryItem.class, 100L);
 
-// Trong transaction/persistence context thích hợp:
+// Within an appropriate transaction/persistence context:
 em.refresh(item);
 ```
 
-Theo Jakarta Persistence, `refresh()` nạp lại trạng thái từ database và có thể **ghi đè các thay đổi chưa flush** trên entity đó.
+According to Jakarta Persistence, `refresh()` reloads state from the database and can **overwrite unflushed changes** on that entity.
 
-Phân biệt:
+Distinction:
 
-| API | Tác động | Lưu ý |
+| API | Effect | Note |
 | --- | --- | --- |
-| `em.find(type, id)` | Có thể trả từ L1 | Không bảo đảm reload |
-| `em.refresh(managed)` | Nạp lại state từ DB | Ghi đè thay đổi chưa flush |
-| `em.clear()` | Detach mọi entity khỏi context | Thay đổi chưa flush có thể mất |
-| `em.detach(entity)` | Detach một entity | Object không còn tự dirty-check |
-| `em.close()` | Đóng context application-managed | Object đã tải trở thành detached |
-| `em.merge(detached)` | Sao chép state detached vào managed instance | **Không phải** lệnh refresh; có nguy cơ merge state cũ |
-| `em.lock(entity, mode)` | Yêu cầu lock/version check theo mode | Tùy mode mà có SQL và phạm vi kiểm tra khác |
+| `em.find(type, id)` | May return from L1 | Does not guarantee a reload |
+| `em.refresh(managed)` | Reloads state from DB | Overwrites unflushed changes |
+| `em.clear()` | Detaches all entities from context | Unflushed changes may be lost |
+| `em.detach(entity)` | Detaches one entity | Object is no longer automatically dirty-checked |
+| `em.close()` | Closes an application-managed context | Loaded objects become detached |
+| `em.merge(detached)` | Copies detached state into a managed instance | **Not** a refresh command; risks merging stale state |
+| `em.lock(entity, mode)` | Requests lock/version check per mode | SQL and check scope vary by mode |
 
-Ví dụ:
+Example:
 
 ```java
 InventoryItem item = em.find(InventoryItem.class, 100L);
 item.reserve(1);
 
-em.refresh(item); // Có thể hủy phép trừ đang chờ chưa flush.
+em.refresh(item); // Can discard the pending unflushed deduction.
 ```
 
-Không dùng `refresh()` theo thói quen để “chắc dữ liệu mới” khi đang có thay đổi chưa lưu; phải biết mình muốn **giữ hay bỏ** state Java hiện có.
+Do not call `refresh()` out of habit to "ensure fresh data" when there are unsaved changes; you must know whether you want to **keep or discard** the current Java state.
 
-### 8.1. Refresh không vượt qua database isolation
+### 8.1. Refresh does not bypass database isolation
 
-Nếu transaction đang chạy dưới một cơ chế isolation kiểu snapshot/repeatable read, một `SELECT` mới hoặc `refresh()` **không nhất thiết nhìn thấy commit mới của transaction khác** trong cùng transaction đó.
+If a transaction is running under a snapshot/repeatable-read style isolation mechanism, a new `SELECT` or `refresh()` **does not necessarily see new commits from other transactions** within that same transaction.
 
-Do đó:
+Therefore:
 
 ```text
-refresh()       ≠ luôn là dữ liệu mới nhất toàn hệ thống
-clear() + find() ≠ tự động vượt mọi transaction snapshot
+refresh()        ≠ always the latest system-wide data
+clear() + find() ≠ automatically bypassing every transaction snapshot
 ```
 
-Cần đặt lại câu hỏi về **ranh giới transaction, isolation level và freshness requirement** trước khi chọn API.
+You need to examine **transaction boundaries, isolation levels, and freshness requirements** before choosing an API.
 
-## 9. Phân biệt stale read với các hiện tượng isolation
+## 9. Distinguishing stale reads from isolation phenomena
 
-Cùng gọi là “đọc sai dữ liệu”, nhưng có các hiện tượng khác nhau:
+Even though people loosely call it "reading wrong data," there are distinct phenomena:
 
-| Hiện tượng | Mô tả | Minh họa |
+| Phenomenon | Description | Illustration |
 | --- | --- | --- |
-| **Stale read do L1** | EntityManager trả state đã managed, không reload DB | A giữ Item v0 dù B đã commit v1 |
-| **Dirty read** | Đọc dữ liệu transaction khác **chưa commit** | A thấy giá trị B đang sửa nhưng B sẽ rollback |
-| **Non-repeatable read** | Trong một transaction, hai lần đọc cùng hàng bằng SQL thấy giá trị khác | A đọc 10, B commit 9, A đọc lại 9 |
-| **Phantom read** | Cùng điều kiện truy vấn, tập hàng kết quả thay đổi do insert/delete | Query số ghế trống trả thêm/bớt row |
-| **Read skew** | Đọc các hàng ở những thời điểm không nhất quán | Đọc số dư A trước transfer, B sau transfer |
-| **Lost update** | Hai tác vụ cùng ghi dựa trên state cũ, một kết quả ghi bị đè | Hai request cùng tính 10-1 và ghi 9 |
-| **Write skew** | Hai transaction cập nhật **hai hàng khác nhau** dựa trên invariant chung | Hai bác sĩ cùng rời ca, mỗi người thấy còn người kia |
+| **L1-induced stale read** | EntityManager returns already-managed state without reloading DB | A holds Item v0 even though B committed v1 |
+| **Dirty read** | Reading **uncommitted** data from another transaction | A sees a value B is modifying, but B will roll back |
+| **Non-repeatable read** | Within one transaction, two SQL reads of the same row see different values | A reads 10, B commits 9, A reads 9 |
+| **Phantom read** | With the same query predicate, the result row set changes due to inserts/deletes | Querying available seats returns added/removed rows |
+| **Read skew** | Reading rows from inconsistent points in time | Reading balance A before transfer, B after transfer |
+| **Lost update** | Two operations both write based on old state, one write result is overwritten | Two requests both compute 10-1 and write 9 |
+| **Write skew** | Two transactions update **two different rows** based on a shared invariant | Two doctors both leave on-call duty, each seeing the other still on duty |
 
-**Stale read do L1** không phải cùng khái niệm với **non-repeatable read ở mức database**. Một context có thể giữ object cũ ngay cả khi DB isolation cho phép query mới nhìn thấy commit của transaction khác.
+**L1-induced stale read** is not the same concept as **database-level non-repeatable read**. A context can retain an old object even when DB isolation allows a new query to see another transaction's commit.
 
-Một JPQL query được thực thi lại có thể gửi SELECT mới, nhưng nếu hàng trả về tương ứng entity đang managed, Hibernate thường **tái sử dụng instance** trong persistence context thay vì tự ghi đè mọi field. Muốn kiểm tra dữ liệu DB, cần chọn cách đọc/mapping/refresh phù hợp.
+Re-executing a JPQL query may send a new SELECT, but if the returned row corresponds to an entity that is already managed, Hibernate usually **reuses the instance** in the persistence context rather than automatically overwriting every field. To inspect DB data, choose the appropriate reading/mapping/refresh approach.
 
-## 10. Isolation level không phải lời hứa chung ngăn mọi race
+## 10. Isolation levels are not a blanket promise preventing every race
 
-Hệ quản trị cơ sở dữ liệu thường hỗ trợ các mức isolation mang tên:
+Database management systems typically support isolation levels named:
 
 - `READ UNCOMMITTED`
 - `READ COMMITTED`
 - `REPEATABLE READ`
 - `SERIALIZABLE`
 
-Nhưng cách thực hiện **MVCC, snapshot, row lock và xử lý concurrent writers khác nhau giữa DBMS**. Các tên level không đủ để suy ra mọi anomaly bị chặn ở mọi engine.
+However, **how MVCC, snapshots, row locks, and concurrent writers are implemented differs across DBMSs**. Level names alone are insufficient to deduce that every anomaly is blocked on every engine.
 
-### 10.1. Bảng định hướng
+### 10.1. Reference table
 
-| Isolation | Điều thường mong đợi | Giới hạn cần kiểm chứng |
+| Isolation | What is typically expected | Limits to verify |
 | --- | --- | --- |
-| READ UNCOMMITTED | Ít hạn chế nhất | Một số DBMS vẫn không cho dirty read vì implementation MVCC |
-| READ COMMITTED | Không đọc dữ liệu chưa commit | Read-modify-write không có version check có thể lost update; query tiếp theo có thể thấy snapshot mới |
-| REPEATABLE READ | Hạn chế việc cùng transaction đọc lại hàng bị thay đổi | Cơ chế engine có thể bảo vệ concurrent update khác nhau; write skew vẫn là nguy cơ ở một số hệ |
-| SERIALIZABLE | Hành vi tương đương một lịch tuần tự hợp lệ | Có thể phải **retry toàn transaction** khi DB báo serialization failure; chi phí/độ tranh chấp tăng |
+| READ UNCOMMITTED | Least restrictive | Some DBMSs still disallow dirty reads due to MVCC implementation |
+| READ COMMITTED | Does not read uncommitted data | Read-modify-write without a version check can lose updates; subsequent queries may see a new snapshot |
+| REPEATABLE READ | Restricts the same transaction from re-reading changed rows | Engines vary in how they protect concurrent updates; write skew remains a risk in some systems |
+| SERIALIZABLE | Behavior equivalent to a valid serial schedule | May have to **retry the entire transaction** when DB reports serialization failure; higher cost/contention |
 
-Không nên kết luận “đặt REPEATABLE READ thì chắc chắn không bao giờ mất cập nhật” hoặc “SERIALIZABLE làm mọi request tự thành công”. Một số database sẽ **hủy một trong hai transaction**, đòi hỏi ứng dụng retry.
+Do not conclude "setting REPEATABLE READ guarantees lost updates can never happen" or "SERIALIZABLE makes every request succeed automatically." Some databases will **abort one of the two transactions**, requiring the application to retry.
 
-### 10.2. Isolation là thuộc tính transaction/database
+### 10.2. Isolation is a transaction/database property
 
-`@Version` của Hibernate và isolation của database **bổ sung cho nhau**:
+Hibernate's `@Version` and database isolation **complement each other**:
 
-- `@Version` kiểm tra thay đổi **cùng entity row** khi Hibernate thực thi update/delete được quản lý.
-- Isolation kiểm soát cách các **transaction** tương tác và những lịch thực thi nào được chấp nhận.
-- DB constraint bảo vệ những invariant mà một version field không thể bao trùm.
-- Business logic quyết định có retry, gộp yêu cầu, từ chối hay cần lock ngay.
+- `@Version` checks changes to the **same entity row** when Hibernate executes a managed update/delete.
+- Isolation controls how **transactions** interact and which execution schedules are accepted.
+- DB constraints protect invariants that a single version field cannot cover.
+- Business logic decides whether to retry, coalesce requests, reject, or lock immediately.
 
-## 11. Race condition kiểu “kiểm tra rồi tạo” (TOCTOU)
+## 11. "Check-then-create" race conditions (TOCTOU)
 
-Giả sử hệ thống yêu cầu **mỗi email chỉ có một tài khoản**:
+Suppose the system requires **at most one account per email**:
 
 ```java
 if (!accountRepository.existsByEmail(email)) {
@@ -518,7 +518,7 @@ if (!accountRepository.existsByEmail(email)) {
 }
 ```
 
-Hai request đồng thời:
+Two concurrent requests:
 
 ```text
 T0  Request A: existsByEmail("a@example.org") → false
@@ -527,9 +527,9 @@ T2  Request A: INSERT account
 T3  Request B: INSERT account
 ```
 
-Nếu database **không có UNIQUE(email)**, có thể xuất hiện **hai hàng trùng email**.
+If the database **lacks `UNIQUE(email)`**, **two duplicate email rows** can appear.
 
-Nếu database có `UNIQUE(email)`, ít nhất một request có thể bị constraint violation. Đó là kết quả **đúng theo mục tiêu toàn vẹn dữ liệu**; code phải xử lý nó như race hợp lệ thay vì cho rằng check ban đầu bảo đảm insert sẽ thành công.
+If the database has `UNIQUE(email)`, at least one request may hit a constraint violation. That outcome is **correct for data integrity**; the code must handle it as a legitimate race rather than assuming the initial check guarantees the insert will succeed.
 
 Schema:
 
@@ -541,19 +541,19 @@ CREATE TABLE accounts (
 );
 ```
 
-Nguyên tắc:
+Rule:
 
-> **`existsBy...()` trước `save()` không phải thao tác atomic.** Constraint ở database là hàng rào bảo vệ tính duy nhất; application check chủ yếu để cải thiện thông báo lỗi khi không có cạnh tranh.
+> **`existsBy...()` before `save()` is not an atomic operation.** A database constraint is the barrier protecting uniqueness; the application check is mainly to improve error messages when there is no contention.
 
-### 11.1. Vì sao `@Version` không giải quyết race tạo hàng mới?
+### 11.1. Why doesn't `@Version` solve the new-row creation race?
 
-Hai request đang tạo **hai entity mới**, chưa có cùng một persistent row/version để đối chiếu. Optimistic locking trên từng entity mới không thay thế `UNIQUE(email)`.
+Both requests are creating **two new entities**, with no existing shared persistent row/version to compare against. Optimistic locking on each new entity does not replace `UNIQUE(email)`.
 
-Khi cần “tạo nếu chưa có” với cạnh tranh cao, cân nhắc **database upsert** (`INSERT ... ON CONFLICT`/`MERGE` tùy DBMS) và semantics được xác nhận, hoặc dùng transaction/locking trên một tài nguyên ổn định. Không suy ra mọi upsert có hành vi giống nhau ở mọi database.
+When you need "create if not exists" under high contention, consider a **database upsert** (`INSERT ... ON CONFLICT`/`MERGE` depending on the DBMS) with confirmed semantics, or use a transaction/lock on a stable resource. Do not assume every upsert behaves identically across all databases.
 
-### 11.2. “Đếm rồi thêm” cũng có race
+### 11.2. "Count-then-insert" also races
 
-Ví dụ một chương trình chỉ cho phép tối đa 20 người đăng ký:
+For example, an event allows at most 20 registrants:
 
 ```java
 long count = enrollmentRepository.countByEventId(eventId);
@@ -563,21 +563,21 @@ if (count < 20) {
 }
 ```
 
-Hai request có thể cùng thấy `count=19`, rồi cả hai insert, kết quả 21. **Một unique constraint trên `(event_id, user_id)` chỉ ngăn cùng user đăng ký hai lần**, không tự bảo vệ giới hạn tổng số 20.
+Two requests can both see `count=19`, and both insert, resulting in 21. **A unique constraint on `(event_id, user_id)` only prevents the same user from registering twice**; it does not enforce the total limit of 20.
 
-Muốn giữ capacity invariant, cần một **counter/hàng đại diện event** được cập nhật atomically hoặc khóa, constraint cùng chiến lược transaction/serialization phù hợp, hay cơ chế reservation allocation đã kiểm thử.
+To uphold a capacity invariant, you need a **counter/row representing the event** that is updated atomically or locked, constraints combined with an appropriate transaction/serialization strategy, or a tested reservation allocation mechanism.
 
-## 12. Atomic conditional UPDATE: xử lý kho bằng một câu SQL
+## 12. Atomic conditional UPDATE: handling inventory with a single SQL statement
 
-Với quy tắc “không được trừ kho xuống âm”, không nhất thiết phải:
+For the rule "stock must not go negative," you do not necessarily have to do:
 
 ```text
 SELECT available
-→ kiểm tra trong Java
-→ UPDATE available = giá trị đã tính
+→ check in Java
+→ UPDATE available = computed value
 ```
 
-Có thể dùng câu SQL **update có điều kiện**, để database thực hiện check và decrement như một thao tác:
+You can use a **conditional update** SQL statement so the database performs the check and decrement as a single operation:
 
 ```sql
 UPDATE inventory_items
@@ -587,14 +587,14 @@ WHERE id = :id
   AND available >= :quantity;
 ```
 
-Sau khi execute, đọc **số hàng được cập nhật**:
+After executing, read the **updated row count**:
 
-- `1`: trừ kho thành công.
-- `0`: hàng không tồn tại hoặc lượng hàng hiện tại không đáp ứng điều kiện; cần xác định cách báo lỗi nghiệp vụ.
+- `1`: stock deducted successfully.
+- `0`: row does not exist or current stock does not satisfy the condition; determine how to report the business error.
 
-Hai transaction tranh chấp cùng hàng sẽ được database xử lý bằng cơ chế update/lock/concurrency của DBMS. Điều kiện được đánh giá tại lúc thực hiện update theo semantics tương ứng; kết quả không phải hai lần đọc giá trị 10 trong Java rồi mù quáng ghi 9.
+Two transactions contending on the same row will be handled by the DBMS's update/lock/concurrency mechanism. The predicate is evaluated at update time according to the corresponding semantics; the result is not two reads of 10 in Java blindly writing 9.
 
-### 12.1. Ví dụ native SQL qua EntityManager
+### 12.1. Native SQL example via EntityManager
 
 ```java
 public boolean reserveAtomically(
@@ -621,30 +621,30 @@ public boolean reserveAtomically(
 }
 ```
 
-Code phải chạy trong transaction phù hợp. Cột `version` ở đây dùng kiểu nguyên như `BIGINT`; SQL tăng version thủ công để **không vô hiệu hóa** các kiểm tra version của Hibernate ở các luồng dùng managed entity.
+This code must run in an appropriate transaction. The `version` column here uses an integer type like `BIGINT`; SQL increments the version manually so it **does not defeat** Hibernate's version checks in flows using managed entities.
 
-**Cảnh báo:** Native/bulk SQL đi ngoài cơ chế dirty checking từng managed entity. Nếu cùng `EntityManager` đã load `InventoryItem` trước đó, object trong L1 có thể **bị cũ** sau câu UPDATE; cần tránh trộn hai đường ghi lên cùng entity trong một transaction, hoặc `refresh()`/`clear()` có chủ đích sau khi xử lý pending changes.
+**Warning:** Native/bulk SQL bypasses per-managed-entity dirty checking. If the same `EntityManager` loaded `InventoryItem` earlier, the object in L1 may **become stale** after the UPDATE; avoid mixing two write paths on the same entity in a single transaction, or deliberately `refresh()`/`clear()` after handling pending changes.
 
-### 12.2. Vì sao cần version increment thủ công trong bulk SQL?
+### 12.2. Why is manual version increment needed in bulk SQL?
 
-JPQL/native bulk update **không mặc định tăng `@Version` như khi Hibernate flush một entity managed**. Nếu một code path bulk sửa `available` mà không thay version, transaction khác đã load entity cũ có thể ghi đè hoặc không phát hiện conflict qua điều kiện version.
+JPQL/native bulk updates **do not automatically increment `@Version` the way Hibernate does when flushing a managed entity**. If a bulk code path modifies `available` without changing version, another transaction holding an already-loaded entity might overwrite it or fail to detect a conflict via the version predicate.
 
-Nếu dùng native conditional update trên bảng có `@Version`, phải thiết kế **tính nhất quán giữa tất cả write paths**. Việc `version = version + 1` ở đây là chủ đích cụ thể cho version kiểu số nguyên; không áp máy móc cho timestamp hoặc custom version type.
+If you use a native conditional update on a table with `@Version`, you must design **consistency across all write paths**. Doing `version = version + 1` here is intentional specifically for integer version types; do not apply it mechanically to timestamps or custom version types.
 
-### 12.3. Số rows affected không phải toàn bộ kết quả nghiệp vụ
+### 12.3. Affected row count is not the entire business result
 
-`0` có thể là:
+`0` can mean:
 
-- ID sản phẩm không tồn tại;
-- còn ít hơn quantity;
-- một cơ chế database/hệ thống từ chối update;
-- điều kiện khác được bổ sung sau này.
+- The item ID does not exist;
+- Less than `quantity` remains;
+- A database/system mechanism rejected the update;
+- Another predicate added later failed.
 
-Nếu API cần thông báo phân biệt, có thể query bổ sung trong transaction để đưa ra lỗi thân thiện, nhưng **không dùng query bổ sung đó làm điều kiện an toàn duy nhất**. Hàng rào chống race vẫn là câu UPDATE/constraint.
+If the API needs distinct error messages, you can issue a follow-up query inside the transaction to return a friendly error, but **do not use that follow-up query as the sole safety check**. The race barrier remains the UPDATE statement/constraint.
 
-## 13. Pessimistic locking: khóa trước khi quyết định
+## 13. Pessimistic locking: lock before deciding
 
-Khi nhiều transaction thường xuyên tranh chấp một hàng, có thể lấy **khóa database ngay lúc đọc**:
+When multiple transactions frequently contend on a row, you can acquire a **database lock at read time**:
 
 ```java
 import jakarta.persistence.LockModeType;
@@ -658,9 +658,9 @@ InventoryItem item = em.find(
 item.reserve(quantity);
 ```
 
-Đoạn code phải chạy trong **transaction đang hoạt động**.
+This code must run inside an **active transaction**.
 
-Với một DBMS như PostgreSQL và query phù hợp, SQL có thể có dạng:
+With a DBMS like PostgreSQL and an appropriate query, the SQL can take the form:
 
 ```sql
 SELECT id, sku, available, version
@@ -669,7 +669,7 @@ WHERE id = ?
 FOR UPDATE;
 ```
 
-Row lock được giữ tới khi transaction commit hoặc rollback theo semantics database. Transaction khác yêu cầu khóa ghi trên **cùng hàng** thường phải chờ hoặc thất bại theo timeout/no-wait policy.
+The row lock is held until the transaction commits or rolls back according to database semantics. Another transaction requesting a write lock on the **same row** usually waits or fails per timeout/no-wait policy.
 
 ### 13.1. Timeline
 
@@ -678,35 +678,35 @@ TX A                                 TX B
 ----------------------------------   ---------------------------------
 BEGIN                                BEGIN
 SELECT ... FOR UPDATE Item#100
-được khóa, available=10              SELECT ... FOR UPDATE Item#100
-reserve(1) → 9                       phải chờ khóa tương thích
+lock acquired, available=10          SELECT ... FOR UPDATE Item#100
+reserve(1) → 9                       must wait for compatible lock
 UPDATE / COMMIT                      ...
-nhả lock                             được tiếp tục, đọc state theo DB
+release lock                         proceeds, reads state per DB
                                      reserve(1) → 8
                                      UPDATE / COMMIT
 ```
 
-Khi được dùng đúng, pessimistic locking có thể **tuần tự hóa các writer tranh chấp hàng đó** và làm quyết định dựa trên trạng thái được bảo vệ.
+When used properly, pessimistic locking can **serialize writers contending on that row** and base decisions on protected state.
 
-Nhưng lưu ý:
+Note, however:
 
-- `PESSIMISTIC_WRITE` không bảo đảm **mọi ordinary SELECT ở mọi DBMS đều bị chặn**. Với MVCC, các snapshot reads có thể vẫn chạy và thấy phiên bản phù hợp isolation.
-- Lock bảo vệ **những hàng được khóa**, không tự ngăn mọi insert tạo *phantom* hoặc thay đổi ở hàng khác.
-- Lock chỉ có ý nghĩa khi **mọi writer liên quan** tuân thủ một protocol tương thích.
-- Giữ transaction dài khiến request khác chờ, có thể tăng timeout, deadlock và contention.
-- Chỉ khóa sau khi đã đọc và quyết định dựa trên state cũ có thể là **quá muộn**; phải khóa **trước khi kiểm tra invariant**.
+- `PESSIMISTIC_WRITE` does not guarantee that **every ordinary SELECT across every DBMS is blocked**. With MVCC, snapshot reads may still run and see a version appropriate to the isolation level.
+- The lock protects **the locked rows**, not automatically preventing inserts that create *phantoms* or changes to other rows.
+- Locking only works if **all relevant writers** follow a compatible protocol.
+- Holding long transactions forces other requests to wait, potentially increasing timeouts, deadlocks, and contention.
+- Locking only after already reading and deciding based on stale state can be **too late**; you must lock **before checking invariants**.
 
-### 13.2. Pessimistic READ và WRITE
+### 13.2. Pessimistic READ and WRITE
 
-| Mode | Ý tưởng | Giới hạn |
+| Mode | Concept | Limitation |
 | --- | --- | --- |
-| `PESSIMISTIC_READ` | Shared protection khi DB hỗ trợ | Một số dialect có thể nâng thành khóa mạnh hơn |
-| `PESSIMISTIC_WRITE` | Exclusive protection đối với conflicting writers/lockers | Không bảo đảm chặn mọi nonlocking reader |
-| `PESSIMISTIC_FORCE_INCREMENT` | Khóa pessimistic và tăng version | Chỉ phù hợp versioned entity, có tác động write |
+| `PESSIMISTIC_READ` | Shared protection when supported by DB | Some dialects may escalate to a stronger lock |
+| `PESSIMISTIC_WRITE` | Exclusive protection against conflicting writers/lockers | Not guaranteed to block every non-locking reader |
+| `PESSIMISTIC_FORCE_INCREMENT` | Pessimistic lock and increment version | Only suitable for versioned entities; has write impact |
 
-Khi database không thể cấp lock đúng yêu cầu, JPA có thể ném `PessimisticLockException`, `LockTimeoutException` hoặc exception được framework bao bọc. Cần phân biệt **timeout/deadlock có thể retry** với **lỗi logic/constraint không nên retry mù quáng**.
+When the database cannot grant the requested lock, JPA may throw `PessimisticLockException`, `LockTimeoutException`, or a framework-wrapped exception. Distinguish **retryable timeouts/deadlocks** from **logic/constraint errors that should not be blindly retried**.
 
-### 13.3. Timeout hint không hoàn toàn portable
+### 13.3. Timeout hint is not completely portable
 
 ```java
 InventoryItem item = em.find(
@@ -717,60 +717,60 @@ InventoryItem item = em.find(
 );
 ```
 
-Ý định là giới hạn thời gian chờ khóa tính theo mili-giây. Nhưng Jakarta Persistence cảnh báo ứng dụng **không nên phụ thuộc hoàn toàn vào việc timeout hint luôn được tôn trọng**: database, driver và provider có thể khác nhau. Trong ứng dụng thực, cấu hình timeout tại DB/transaction và test hành vi lỗi.
+The intent is to limit the lock wait time in milliseconds. However, Jakarta Persistence warns that applications **should not depend completely on the timeout hint always being honored**: databases, drivers, and providers can differ. In real applications, configure timeouts at the DB/transaction level and test failure behavior.
 
-## 14. Optimistic hay pessimistic: chọn theo tần suất tranh chấp
+## 14. Optimistic vs. pessimistic: choose by contention frequency
 
-| Tiêu chí | Optimistic (`@Version`) | Pessimistic (`PESSIMISTIC_WRITE`) |
+| Criterion | Optimistic (`@Version`) | Pessimistic (`PESSIMISTIC_WRITE`) |
 | --- | --- | --- |
-| Phương pháp | Cho phép làm việc, kiểm tra xung đột khi ghi | Khóa hàng trước khi sửa/ra quyết định |
-| Nguồn bảo vệ | Version check trong SQL UPDATE/DELETE | Locking protocol của database |
-| Chi phí khi ít tranh chấp | Thường thấp | Có thêm thao tác/chi phí lock |
-| Chi phí khi tranh chấp cao | Nhiều conflict, retry, rollback | Chờ lock, timeout, deadlock |
-| Transaction dài | Không giữ row lock từ lúc đọc, nhưng có nguy cơ state cũ | Không nên giữ lock dài |
-| Xử lý sau xung đột | Bắt lỗi và quyết định retry/báo conflict | Timeout/deadlock handling, retry khi phù hợp |
-| Phạm vi | Thường entity row có version | Hàng được khóa; lock scope có giới hạn |
-| Đảm bảo unique giữa hàng mới | Không | Không tự đủ; vẫn cần UNIQUE |
-| Đảm bảo giới hạn tổng số dòng | Không tự đủ | Cần khóa row đại diện/serializable/invariant khác |
+| Approach | Allow work, check conflicts at write time | Lock row before modifying/deciding |
+| Source of protection | Version check in SQL UPDATE/DELETE | Database locking protocol |
+| Cost under low contention | Usually low | Additional lock operation/overhead |
+| Cost under high contention | Many conflicts, retries, rollbacks | Lock waits, timeouts, deadlocks |
+| Long transactions | Does not hold row lock from read time, but risks stale state | Should not hold locks for long |
+| Post-conflict handling | Catch error and decide to retry/report conflict | Timeout/deadlock handling, retry when appropriate |
+| Scope | Usually versioned entity row | Locked rows; limited lock scope |
+| Guarantees uniqueness across new rows | No | Not sufficient alone; still need UNIQUE |
+| Guarantees total row-count cap | Not sufficient alone | Needs guard row lock/serializable/other invariant |
 
-Một chiến lược thực dụng là:
+A pragmatic strategy:
 
-- Thao tác cập nhật hồ sơ, thay đổi đơn ít tranh chấp: bắt đầu từ **`@Version`**.
-- Một counter/hàng “nóng” bị trừ cộng liên tục: cân nhắc **atomic conditional UPDATE** hoặc pessimistic lock.
-- Invariant liên quan nhiều hàng: thiết kế **constraint/locking/isolation ở đúng phạm vi**, không chỉ version một entity bất kỳ.
-- Nếu người dùng mở form lâu rồi mới bấm lưu: dùng optimistic version check, **không giữ row lock trong suốt thời gian người dùng nhập**.
+- Profile updates, low-contention order edits: start with **`@Version`**.
+- A "hot" counter/row frequently incremented/decremented: consider **atomic conditional UPDATE** or pessimistic locking.
+- Multi-row invariants: design **constraints/locking/isolation at the right scope**, not just a version on an arbitrary entity.
+- If a user keeps a form open for a long time before clicking save: use optimistic version checks, **do not hold a row lock while the user is typing**.
 
-## 15. Retry phải làm lại *toàn bộ quyết định*, không chỉ gửi lại SQL cũ
+## 15. Retrying must redo the *entire decision*, not just resend old SQL
 
-Giả sử hai request mua hàng đều đọc 10. Một request bị optimistic conflict.
+Suppose two purchase requests both read 10. One hits an optimistic conflict.
 
-Cách xử lý sai:
+Wrong approach:
 
 ```java
-// Cố lặp lại việc ghi available=9 từ state cũ,
-// không load lại và không kiểm tra tồn kho.
+// Repeatedly trying to write available=9 from old state,
+// without reloading or re-checking stock.
 ```
 
-Cách xử lý đúng hơn:
+Better approach:
 
 ```text
-1. Rollback transaction bị lỗi.
-2. Đóng/bỏ EntityManager hoặc persistence context đã lỗi.
-3. Bắt đầu transaction mới.
-4. Load lại item/version mới.
-5. Kiểm tra lại quantity và các invariant nghiệp vụ.
-6. Tính toán và persist thay đổi.
+1. Roll back the failed transaction.
+2. Close/discard the tainted EntityManager or persistence context.
+3. Start a new transaction.
+4. Reload the latest item/version.
+5. Re-check quantity and business invariants.
+6. Compute and persist changes.
 7. Commit.
-8. Dừng sau số lần retry hữu hạn; nếu vẫn conflict, báo lỗi phù hợp.
+8. Stop after a bounded number of retries; if still conflicting, report an appropriate error.
 ```
 
-Ví dụ pseudo-service:
+Pseudo-service example:
 
 ```java
 public ReservationResult reserveWithRetry(long itemId, int quantity) {
     for (int attempt = 1; attempt <= 3; attempt++) {
         try {
-            // Mỗi lần gọi phải bắt đầu transaction/persistence context MỚI.
+            // Each call must start a NEW transaction/persistence context.
             return reservationTransactionalService.reserveOnce(
                 itemId, quantity
             );
@@ -778,51 +778,51 @@ public ReservationResult reserveWithRetry(long itemId, int quantity) {
             if (attempt == 3) {
                 throw ex;
             }
-            // Có thể backoff+jitter phù hợp trước retry.
+            // Apply appropriate backoff+jitter before retrying.
         }
     }
     throw new IllegalStateException("Unreachable");
 }
 ```
 
-Đây là **cấu trúc Spring minh họa**. `OptimisticLockingFailureException` thuộc Spring DAO abstraction, không phải exception chuẩn JPA; tên `reservationTransactionalService` đại diện **một bean khác** có method `@Transactional` thực sự. Không đặt `@Transactional` trên một method rồi gọi `this.reserveOnce()` trong cùng class và mặc định proxy Spring sẽ mở transaction mới.
+This is an **illustrative Spring structure**. `OptimisticLockingFailureException` belongs to Spring's DAO abstraction, not standard JPA; the name `reservationTransactionalService` represents **another bean** with an actual `@Transactional` method. Do not put `@Transactional` on a method and call `this.reserveOnce()` inside the same class assuming Spring's proxy will open a new transaction.
 
-### 15.1. Các điều kiện phải có để retry an toàn
+### 15.1. Necessary conditions for safe retries
 
-- Retry **toàn transaction**, không tái sử dụng entity/version cũ.
-- Không tiếp tục dùng transaction sau `OptimisticLockException`/constraint/deadlock failure; rollback.
-- Giới hạn số lần thử và có backoff/jitter nếu phù hợp.
-- **Idempotency:** một lần người dùng bấm “Đặt hàng” không được tạo hai order hoặc trừ kho hai lần khi request/commit response bị mất.
-- Side effects như gửi email, gọi payment provider hoặc publish message phải được thiết kế **sau commit** hoặc qua outbox/idempotent mechanism; không lặp không kiểm soát trong retry.
-- Không retry mọi `UNIQUE` violation: nhiều trường hợp đó là lỗi nghiệp vụ thật như email đã được dùng.
+- Retry the **entire transaction**, do not reuse old entities/versions.
+- Do not continue using a transaction after `OptimisticLockException`/constraint/deadlock failure; roll back.
+- Bound the number of attempts and add backoff/jitter where appropriate.
+- **Idempotency:** a single user click on "Place Order" must not create two orders or deduct stock twice when the request/commit response is lost.
+- Side effects such as sending emails, calling payment providers, or publishing messages must be designed **after commit** or via an outbox/idempotent mechanism; do not repeat them uncontrollably during retries.
+- Do not retry every `UNIQUE` violation: in many cases it is a real business error such as an email already in use.
 
-### 15.2. Trả 409 Conflict khi nào?
+### 15.2. When to return 409 Conflict?
 
-Với API REST, một optimistic conflict do người dùng sửa phiên bản cũ có thể được biểu diễn bằng **HTTP 409 Conflict** hoặc một chính sách API khác như `412 Precondition Failed` nếu dùng `If-Match`/ETag. Không bắt buộc mọi conflict phải auto-retry: khi người dùng cần xem nội dung thay đổi trước khi quyết định, **báo conflict và yêu cầu tải lại** có thể phù hợp hơn.
+In a REST API, an optimistic conflict caused by a user editing an old version can be represented with **HTTP 409 Conflict** or another API policy such as `412 Precondition Failed` when using `If-Match`/ETag. Not every conflict has to auto-retry: when the user needs to see the updated content before deciding, **reporting the conflict and asking them to reload** may be more appropriate.
 
-## 16. `merge()` một detached entity cũ dễ tạo lost update nếu thiếu version
+## 16. `merge()` on a stale detached entity easily causes lost updates without a version
 
-Trong ứng dụng web:
+In a web application:
 
 ```text
-T0  User A tải Order để chỉnh sửa → DTO/version cũ
-T1  User B cập nhật Order và commit
-T2  User A gửi bản form cũ
-T3  Backend merge detached state của A
+T0  User A loads Order to edit → old DTO/version
+T1  User B updates Order and commits
+T2  User A submits old form
+T3  Backend merges A's detached state
 ```
 
-Nếu entity không có `@Version` hay cơ chế kiểm tra tương đương, `merge()` có thể **ghi đè** những field đã thay đổi bởi B, đặc biệt khi request gửi toàn bộ snapshot object thay vì các trường người dùng thực sự sửa.
+If the entity lacks `@Version` or an equivalent check, `merge()` can **overwrite** fields changed by B, especially when the request sends a full object snapshot rather than only the fields the user actually edited.
 
-Với entity có `@Version`, khi merge một detached instance version cũ, Hibernate có thể phát hiện mismatch ở thời điểm merge hoặc flush và báo conflict. Nhưng vẫn cần kiểm soát:
+With a `@Version` entity, when merging a detached instance with an old version, Hibernate can detect the mismatch at merge or flush time and report a conflict. Still, you must verify:
 
-- DTO có gửi version hay không?
-- Có mapping DTO sang entity mới với ID nhưng **không giữ đúng version** không?
-- Controller có tự set mọi field, kể cả field người dùng không được quyền sửa?
-- Có bulk SQL hoặc một service khác sửa DB mà **không tăng version** không?
+- Does the DTO send the version?
+- Is the DTO mapped to a new entity with an ID **without preserving the right version**?
+- Does the controller set every field, including fields the user is not authorized to edit?
+- Does bulk SQL or another service modify the DB **without incrementing the version**?
 
-### 16.1. Cập nhật bằng patch có chủ đích
+### 16.1. Intentional patch updates
 
-Một cách thông dụng:
+A common pattern:
 
 ```java
 @Transactional
@@ -839,15 +839,15 @@ public void renameCustomer(
     }
 
     customer.rename(newName);
-    // Hibernate @Version sẽ kiểm tra lại khi flush/commit.
+    // Hibernate @Version will check again at flush/commit.
 }
 ```
 
-`Customer`, repository và exception là thành phần giả định của ứng dụng. Đây là ví dụ Spring-style; phần **so version ở Java giúp báo lỗi sớm**, còn `@Version` trong UPDATE mới bảo vệ khỏi race phát sinh **sau bước kiểm tra**. Không thay SQL version check bằng một câu `if` đơn thuần.
+`Customer`, repository, and exception are hypothetical application components. This is a Spring-style example; the **Java version check reports errors early**, while `@Version` in the UPDATE protects against races occurring **after the check**. Do not replace the SQL version check with a plain `if` statement.
 
-## 17. Tại sao “đọc lại trước khi ghi” vẫn có thể race?
+## 17. Why can "re-reading right before writing" still race?
 
-Một số code cố sửa lost update bằng cách `refresh()` hoặc query lại ngay trước khi commit:
+Some code attempts to fix lost updates by calling `refresh()` or re-querying right before commit:
 
 ```java
 InventoryItem item = em.find(InventoryItem.class, itemId);
@@ -858,28 +858,28 @@ if (item.getAvailable() >= quantity) {
 }
 ```
 
-Nếu không có version check, lock hoặc atomic SQL, một transaction khác **vẫn có thể sửa hàng ngay sau `refresh()` và trước UPDATE**.
+Without a version check, lock, or atomic SQL, another transaction **can still modify the row right after `refresh()` and before UPDATE**.
 
 Timeline:
 
 ```text
-A refresh → thấy 10
-B refresh → thấy 10
+A refresh → sees 10
+B refresh → sees 10
 A update → 9, commit
 B update → 9, commit
 ```
 
-Vì vậy:
+Therefore:
 
-> **Thời gian ngắn giữa check và act không làm chuỗi đó atomic.**
+> **A short window between check and act does not make the sequence atomic.**
 
-Một cách đọc “mới hơn” không thay cho concurrency control. Muốn bảo vệ thao tác, kiểm tra điều kiện tại **thời điểm ghi** (version/conditional update), hoặc khóa tài nguyên trước khi đọc và ra quyết định.
+A "fresher" read does not replace concurrency control. To protect the operation, check the condition at **write time** (version/conditional update), or lock the resource before reading and deciding.
 
-## 18. Write skew: `@Version` từng hàng vẫn chưa đủ
+## 18. Write skew: per-row `@Version` is still not enough
 
-Giả sử hệ thống ca trực có hai bác sĩ A và B. Quy tắc nghiệp vụ: **ít nhất một bác sĩ phải đang trực**.
+Suppose an on-call shift system has two doctors A and B. Business rule: **at least one doctor must be on call**.
 
-Bảng:
+Table:
 
 ```text
 doctor_shifts
@@ -891,35 +891,35 @@ doctor_shifts
 +-----------+---------+---------+
 ```
 
-Hai transaction đồng thời:
+Two concurrent transactions:
 
 ```text
-TX 1: thấy A=true, B=true → cho A nghỉ → UPDATE hàng A
-TX 2: thấy A=true, B=true → cho B nghỉ → UPDATE hàng B
+TX 1: sees A=true, B=true → marks A off duty → UPDATE row A
+TX 2: sees A=true, B=true → marks B off duty → UPDATE row B
 ```
 
-Vì hai transaction cập nhật **hai hàng khác nhau**, mỗi hàng có version riêng và các UPDATE có thể đều thành công:
+Because the two transactions update **two different rows**, each row has its own version and both UPDATEs can succeed:
 
 ```text
-Kết quả: A=false, B=false
-Invariant "ít nhất một người trực" bị phá.
+Result: A=false, B=false
+Invariant "at least one person on call" is broken.
 ```
 
-Đây là **write skew**. `@Version` trên từng row phát hiện khi **cùng row** bị cập nhật xung đột, nhưng không tự phát hiện một constraint liên quan **nhiều row**.
+This is **write skew**. Per-row `@Version` detects conflicting updates to the **same row**, but does not automatically detect a constraint spanning **multiple rows**.
 
-Giải pháp tùy DB/domain:
+Solutions depending on DB/domain:
 
-- Khóa một **row đại diện cho ca trực** trước khi đọc tập bác sĩ.
-- Cập nhật một **aggregate version** chung khi thay đổi membership, có thể dùng `OPTIMISTIC_FORCE_INCREMENT` trên root phù hợp.
-- Dùng `SERIALIZABLE` và retry khi database báo serialization failure.
-- Thiết kế constraint ở database nếu có thể diễn đạt invariant theo schema.
-- Dùng một bảng/counter được cập nhật atomic để bảo vệ invariant.
+- Lock a **row representing the shift schedule** before reading the set of doctors.
+- Update a shared **aggregate version** when changing membership, possibly using `OPTIMISTIC_FORCE_INCREMENT` on an appropriate root.
+- Use `SERIALIZABLE` and retry when the database reports a serialization failure.
+- Design database constraints if the invariant can be expressed in the schema.
+- Use a table/counter updated atomically to protect the invariant.
 
-**Không lấy lock một bác sĩ riêng lẻ rồi kết luận toàn bộ lịch trực đã được khóa.**
+**Do not lock a single doctor row and conclude the entire on-call schedule is locked.**
 
-## 19. Phantom và race khi thay đổi số lượng thành viên
+## 19. Phantoms and races when changing member counts
 
-Một ví dụ khác: chỉ cho phép **tối đa 5 thành viên** trong một nhóm.
+Another example: allow **at most 5 members** in a group.
 
 ```java
 long members = em.createQuery(
@@ -932,9 +932,9 @@ if (members < 5) {
 }
 ```
 
-Cả A và B cùng đếm `4`, rồi cả hai thêm thành viên thành `6`. Hai entity `Membership` mới khác nhau, nên versioning từng membership không phát hiện cùng row conflict.
+Both A and B count `4`, and then both add a member, resulting in `6`. The two new `Membership` entities are distinct, so versioning individual memberships does not detect a same-row conflict.
 
-Một hướng là giữ `memberCount` trong entity `Group` có `@Version`:
+One approach is to maintain `memberCount` in a `Group` entity with `@Version`:
 
 ```java
 Group group = em.find(Group.class, groupId);
@@ -947,59 +947,59 @@ group.incrementMemberCount();
 em.persist(new Membership(group, user));
 ```
 
-Nếu mọi luồng thay đổi membership đều **cập nhật cùng Group row/version** trong transaction, conflict sẽ được phát hiện. Nhưng phải xử lý các đường ghi ngoài ứng dụng, bulk SQL, xóa thành viên, duplicate user và rollback cho nhất quán.
+If every flow changing membership **updates the same Group row/version** inside the transaction, conflicts will be detected. However, you must handle external write paths, bulk SQL, member removals, duplicate users, and rollbacks consistently.
 
-Một phương án khác là khóa `Group` bằng `PESSIMISTIC_WRITE` trước khi đếm và thêm, với điều kiện **mọi writer tuân thủ protocol khóa Group**.
+Another option is to lock `Group` with `PESSIMISTIC_WRITE` before counting and inserting, provided **all writers follow the Group locking protocol**.
 
-`@Version` **không mặc định khóa tập kết quả của một query đếm**.
+`@Version` **does not automatically lock the result set of a count query**.
 
-## 20. Những trường hợp `@Version` không tự bảo vệ
+## 20. Cases `@Version` does not automatically protect
 
-| Trường hợp | Vì sao version có thể không đủ? |
+| Case | Why version may not be enough? |
 | --- | --- |
-| Hai entity mới cùng email | Chưa có cùng row/version; cần UNIQUE |
-| Bulk JPQL/HQL UPDATE | Không mặc định áp version check/increment từng managed entity |
-| Native SQL UPDATE | Bỏ qua ORM dirty checking trừ khi tự có điều kiện/version |
-| Ghi từ service khác | Service ngoài Hibernate có thể không tăng version |
-| Invariant trên nhiều rows | Mỗi row version riêng có thể đều hợp lệ nhưng tổ hợp state sai |
-| `@ElementCollection`/association | Version increment của owner phụ thuộc mapping/ownership và thao tác |
-| Chỉ đọc mà không sửa | `@Version` không mặc nhiên xác minh mọi read khi transaction kết thúc |
-| Dữ liệu được cache lâu ngoài session | DTO/Redis/HTTP cache không tự được refresh chỉ vì có `@Version` |
-| Long-running business workflow | Giữa các transaction, dữ liệu có thể đổi; cần version/ETag/revalidation |
+| Two new entities with same email | No shared row/version yet; need UNIQUE |
+| Bulk JPQL/HQL UPDATE | Does not by default apply per-managed-entity version check/increment |
+| Native SQL UPDATE | Bypasses ORM dirty checking unless written with explicit predicate/version |
+| Writes from another service | Services outside Hibernate may not increment version |
+| Multi-row invariant | Each row's individual version may be valid while combined state is invalid |
+| `@ElementCollection`/associations | Owner version increment depends on mapping/ownership and operation |
+| Read-only without modifying | `@Version` does not automatically verify all reads at transaction end |
+| Data cached long-term outside session | DTO/Redis/HTTP caches are not automatically refreshed just by `@Version` |
+| Long-running business workflow | Between transactions, data can change; need version/ETag/revalidation |
 
-Vì vậy, dùng `@Version` là nền tảng tốt cho entity update nhưng không nên mô tả nó là **chốt khóa toàn hệ thống**.
+Thus, `@Version` is a solid foundation for entity updates, but it should not be described as a **system-wide master lock**.
 
 ### 20.1. Hibernate versionless optimistic locking
 
-Hibernate hỗ trợ một số cấu hình đặc thù như `@OptimisticLocking(type = OptimisticLockType.ALL)` hoặc `DIRTY` cho những mapping cũ không có cột version. Hibernate có thể so các giá trị column cũ trong điều kiện UPDATE để phát hiện xung đột.
+Hibernate supports specific configurations such as `@OptimisticLocking(type = OptimisticLockType.ALL)` or `DIRTY` for legacy mappings without a version column. Hibernate can compare old column values in the UPDATE predicate to detect conflicts.
 
-Các cơ chế này có giới hạn với detached state, mapping mutable, nullable columns, `@DynamicUpdate` và cách ORM theo dõi snapshot. Chúng **không portable theo Jakarta Persistence** và phức tạp hơn một cột `@Version` rõ ràng.
+These mechanisms have limitations with detached state, mutable mappings, nullable columns, `@DynamicUpdate`, and how the ORM tracks snapshots. They are **not portable across Jakarta Persistence** and are more complex than an explicit `@Version` column.
 
-Với schema cho phép thêm version, **ưu tiên `@Version`** trước khi chọn versionless strategy, trừ khi có lý do thiết kế hoặc migration cụ thể.
+When the schema allows adding a version column, **prefer `@Version`** before choosing a versionless strategy, unless there is a specific design or migration reason.
 
-## 21. Lỗi optimistic lock và lỗi constraint là hai nhóm khác nhau
+## 21. Optimistic lock errors and constraint errors are two different categories
 
-Một số loại lỗi dễ bị nhầm:
+Some error types are easily confused:
 
-| Lỗi | Thường có nghĩa | Xử lý |
+| Error | Usually means | Handling |
 | --- | --- | --- |
-| `OptimisticLockException` | Entity/version đã đổi hoặc row không còn phù hợp | Rollback; đọc lại và retry/409 có điều kiện |
-| `StaleObjectStateException` (Hibernate) | Provider phát hiện state/version stale | Thường được bao bởi JPA/Spring exception |
-| `PessimisticLockException` | Không lấy được lock và transaction bị ảnh hưởng | Rollback, đánh giá retry |
-| `LockTimeoutException` | Timeout lock theo semantics provider/DB | Xử lý timeout, kiểm tra trạng thái transaction |
-| SQL unique constraint violation | Hai thao tác muốn dùng cùng key hoặc dữ liệu trùng | Dựa vào invariant; thường báo trùng, không retry mù |
-| FK constraint violation | Tham chiếu parent/child không hợp lệ tại thời điểm SQL | Sửa lifecycle/order/schema, không che bằng retry vô hạn |
-| Serialization failure/deadlock | DB hủy transaction để bảo vệ concurrency | Retry nguyên transaction có giới hạn nếu an toàn |
+| `OptimisticLockException` | Entity/version changed or row no longer matches | Roll back; reload and conditionally retry/409 |
+| `StaleObjectStateException` (Hibernate) | Provider detected stale state/version | Often wrapped by JPA/Spring exceptions |
+| `PessimisticLockException` | Failed to acquire lock and transaction is affected | Roll back, evaluate retry |
+| `LockTimeoutException` | Lock timeout per provider/DB semantics | Handle timeout, check transaction state |
+| SQL unique constraint violation | Two operations want the same key or duplicate data | Depends on invariant; usually report duplicate, do not blindly retry |
+| FK constraint violation | Invalid parent/child reference at SQL time | Fix lifecycle/order/schema, do not mask with infinite retries |
+| Serialization failure/deadlock | DB aborted transaction to protect concurrency | Bounded retry of whole transaction if safe |
 
-**Không bắt mọi `RuntimeException` rồi retry**. Một lỗi mapping, null constraint hoặc dữ liệu sai sẽ chỉ được lặp đi lặp lại và làm tăng tải.
+**Do not catch every `RuntimeException` and retry**. A mapping error, null constraint, or invalid data would simply repeat and add load.
 
-### 21.1. Rollback sau lỗi ở flush/commit
+### 21.1. Rollback after an error during flush/commit
 
-Khi Hibernate/JPA báo lỗi concurrency hoặc SQL trong flush/commit, transaction thường phải rollback. Persistence context có thể không còn phù hợp để tiếp tục thao tác. Với transaction resource-local, rollback và đóng `EntityManager`; với Spring, để transaction manager rollback và gọi lại method ở **transaction mới** nếu có retry hợp lệ.
+When Hibernate/JPA reports a concurrency or SQL error during flush/commit, the transaction usually must roll back. The persistence context may no longer be fit to continue operations. With resource-local transactions, roll back and close the `EntityManager`; with Spring, let the transaction manager roll back and re-invoke the method in a **new transaction** if a retry is valid.
 
-## 22. Spring `@Transactional` và scope persistence context
+## 22. Spring `@Transactional` and persistence context scope
 
-Trong Spring Boot/Spring Data JPA, service thường viết:
+In Spring Boot/Spring Data JPA, services are commonly written as:
 
 ```java
 @Service
@@ -1017,47 +1017,47 @@ public class InventoryService {
             .orElseThrow();
 
         item.reserve(quantity);
-        // Dirty checking + @Version khi flush/commit.
+        // Dirty checking + @Version on flush/commit.
     }
 }
 ```
 
-Đoạn này giả định đã có `InventoryRepository` cho `InventoryItem`, cùng các import `@Service`, `@Transactional` và framework cấu hình phù hợp. Khi Hibernate flush/commit, versioned update bảo vệ khỏi silent lost update.
+This snippet assumes `InventoryRepository` exists for `InventoryItem`, along with `@Service`, `@Transactional` imports, and proper framework configuration. When Hibernate flushes/commits, the versioned update protects against silent lost updates.
 
-Nhưng **đừng hiểu**:
+However, **do not assume**:
 
 ```java
 @Transactional
 ```
 
-là yêu cầu database luôn chạy ở `SERIALIZABLE`, luôn `SELECT FOR UPDATE`, hay tự động retry optimistic exception. Isolation mặc định thường kế thừa cấu hình transaction/database. Muốn đặt isolation riêng:
+tells the database to always run at `SERIALIZABLE`, always issue `SELECT FOR UPDATE`, or automatically retry optimistic exceptions. Default isolation usually inherits the transaction/database configuration. To set a specific isolation level:
 
 ```java
 @Transactional(isolation = Isolation.SERIALIZABLE)
 ```
 
-là tùy chọn Spring, và vẫn phải xử lý lỗi serialization/retry. Mức isolation cao hơn có thể ảnh hưởng throughput; không dùng như lựa chọn mặc định cho mọi endpoint chỉ vì chưa xác định invariant.
+is a Spring option, and you still must handle serialization errors/retries. Higher isolation levels can impact throughput; do not use them as the default for every endpoint just because invariants have not been analyzed.
 
-### 22.1. Cùng một EntityManager không dùng cho hai thread
+### 22.1. Do not share the same EntityManager across two threads
 
-`EntityManager`/Hibernate stateful `Session` không được thiết kế để chia sẻ tùy tiện giữa các thread. **Kiểm thử race** phải tạo **hai persistence contexts/transactions độc lập**, không chạy hai thread cùng sửa một managed instance rồi gọi đó là “database concurrency test”.
+`EntityManager`/Hibernate's stateful `Session` is not designed to be shared arbitrarily across threads. **Race tests** must create **two independent persistence contexts/transactions**, not run two threads modifying the same managed instance and call it a "database concurrency test."
 
-Hai request độc lập trong server thông thường sẽ có unit-of-work scopes tương ứng. Nếu ứng dụng giữ `EntityManager` quá lâu, stale state trong L1 còn có thể kéo dài ngoài một transaction tùy configuration.
+Two independent requests in a typical server have separate unit-of-work scopes. If an application keeps an `EntityManager` open too long, stale state in L1 can even span beyond a single transaction depending on configuration.
 
-## 23. Kiểm thử lost update bằng hai EntityManager
+## 23. Testing lost updates with two EntityManagers
 
-Muốn tái hiện deterministic kịch bản stale write, không cần ngay lập tức dùng thread. Có thể mở hai `EntityManager` riêng, cho cả hai **load trước khi bên nào cập nhật**, rồi commit tuần tự.
+To deterministically reproduce a stale-write scenario, you do not immediately need threads. You can open two separate `EntityManager`s, have both **load before either updates**, and then commit sequentially.
 
-### 23.1. Kịch bản sử dụng `@Version`
+### 23.1. Scenario using `@Version`
 
-Giả sử test fixture đã seed `InventoryItem#100`:
+Suppose the test fixture seeded `InventoryItem#100`:
 
 ```text
 available = 10
 version   = 0
 ```
 
-Test với JUnit 5, sử dụng `EntityManagerFactory emf` đã cấu hình:
+JUnit 5 test using a configured `EntityManagerFactory emf`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1092,8 +1092,8 @@ void staleWriterFailsInsteadOfOverwriting() {
 
         b.reserve(1);
 
-        // Loại wrapper exception và thời điểm throw phụ thuộc provider;
-        // test thực nên kiểm tra exception chain/root cause.
+        // Wrapper exception type and throw timing depend on provider;
+        // real tests should inspect the exception chain/root cause.
         assertThrows(RuntimeException.class, emB::flush);
 
         if (txB.isActive()) {
@@ -1108,24 +1108,24 @@ void staleWriterFailsInsteadOfOverwriting() {
 }
 ```
 
-Đây là **test body minh họa**, không gồm cấu hình `emf`, seed/cleanup. Test trên PostgreSQL hoặc DBMS có transaction snapshot khác nhau có thể quan sát error class khác; với một số isolation, transaction B bị DB từ chối bằng serialization error trước khi Hibernate có thể kết luận version mismatch.
+This is an **illustrative test body**, excluding `emf` setup and seed/cleanup. Tests on PostgreSQL or DBMSs with different transaction snapshots may observe different exception classes; under some isolation levels, transaction B is rejected by the DB with a serialization error before Hibernate can conclude a version mismatch.
 
-Điểm cần kiểm tra:
+Checklist:
 
-1. `emA` và `emB` là **hai contexts**.
-2. A và B đều load **trước** khi A commit.
-3. A cập nhật thành công và đổi version.
-4. B không được âm thầm ghi đè trạng thái A.
-5. Sau lỗi phải rollback transaction B.
-6. Sau khi đọc lại trong transaction mới, available phải phản ánh đúng lần cập nhật đã thành công.
+1. `emA` and `emB` are **two separate contexts**.
+2. Both A and B load **before** A commits.
+3. A updates successfully and changes the version.
+4. B must not silently overwrite A's state.
+5. After the failure, transaction B must be rolled back.
+6. Upon re-reading in a new transaction, `available` must accurately reflect the successful update.
 
-### 23.2. Không khẳng định test là tranh chấp đồng thời thật ở mọi DB
+### 23.2. Do not claim this test represents real concurrent contention on every DB
 
-Ví dụ trên tạo **stale writer** có chủ đích trong hai transaction; nó kiểm tra version-based conflict mà không cần hai thread chạy cùng thời điểm. Một DBMS ở `REPEATABLE READ` có thể báo serialization conflict theo cách riêng. Để thử chờ lock/deadlock/cạnh tranh thời gian thực, cần test khác với hai thread và latch.
+The example above intentionally creates a **stale writer** across two transactions; it tests version-based conflict without needing two threads running simultaneously. A DBMS under `REPEATABLE READ` may report a serialization conflict in its own way. To test lock waits/deadlocks/real-time contention, a separate test with two threads and latches is needed.
 
-### 23.3. Test không có version
+### 23.3. Testing without version
 
-Với một mapping/schema **không có optimistic locking**, cùng kịch bản dưới `READ COMMITTED` có thể dẫn đến:
+With a mapping/schema **lacking optimistic locking**, the same scenario under `READ COMMITTED` can lead to:
 
 ```text
 A UPDATE available=9, COMMIT
@@ -1133,11 +1133,11 @@ B UPDATE available=9, COMMIT
 Final available=9
 ```
 
-Đây là kết quả lost update cần minh họa. Nhưng không hardcode kỳ vọng này trên mọi DBMS/isolation; có engine sẽ từ chối transaction B. Tốt hơn là **quan sát SQL và trạng thái cuối** trong môi trường test được chọn.
+This is the lost update result to illustrate. However, do not hardcode this expectation across all DBMSs/isolation levels; some engines will reject transaction B. It is better to **observe the SQL and final state** in the chosen test environment.
 
-## 24. Kiểm thử race thật bằng nhiều transaction và latch
+## 24. Testing real races with multiple transactions and latches
 
-Khi cần tạo cạnh tranh giữa hai luồng, sử dụng `CountDownLatch` hoặc `CyclicBarrier` để kiểm soát thời điểm hai transaction đọc/ghi.
+When you need to create contention between two threads, use `CountDownLatch` or `CyclicBarrier` to coordinate when the two transactions read and write.
 
 Pseudo-test:
 
@@ -1146,7 +1146,7 @@ CountDownLatch bothRead = new CountDownLatch(2);
 CountDownLatch allowWrite = new CountDownLatch(1);
 
 Runnable worker = () -> {
-    // MỖI worker tạo EntityManager và transaction RIÊNG.
+    // EACH worker creates its OWN EntityManager and transaction.
     EntityManager em = emf.createEntityManager();
     EntityTransaction tx = em.getTransaction();
 
@@ -1161,73 +1161,73 @@ Runnable worker = () -> {
         }
 
         item.reserve(1);
-        tx.commit(); // Có thể thành công hoặc báo conflict.
+        tx.commit(); // May succeed or report a conflict.
     } catch (Exception ex) {
         if (tx.isActive()) tx.rollback();
-        // Ghi lại exception vào result holder của test.
+        // Record the exception in the test's result holder.
     } finally {
         em.close();
     }
 };
 
-// Submit 2 worker tới ExecutorService;
-// test thread chờ bothRead.await(...), sau đó allowWrite.countDown();
+// Submit 2 workers to ExecutorService;
+// test thread waits on bothRead.await(...), then calls allowWrite.countDown();
 ```
 
-Đây là **mã phác thảo**, phải khai báo/import `emf`, `itemId`, `ExecutorService`, latch, timeout, result holder và lifecycle cleanup trong test thực. Không dùng `Thread.sleep()` để “đoán” thứ tự thực thi: dễ tạo flaky tests.
+This is **sketch code**; you must declare/import `emf`, `itemId`, `ExecutorService`, latches, timeouts, result holders, and lifecycle cleanup in real tests. Do not use `Thread.sleep()` to "guess" execution ordering: it easily creates flaky tests.
 
-Một kiểm thử tốt phải có:
+A solid concurrency test should have:
 
-- Timeout hữu hạn để không treo CI.
-- Latch bảo đảm **cả hai đã đọc** trước khi cùng viết.
-- Hai `EntityManager` và hai transaction riêng.
-- Ghi lại outcome của cả hai transactions.
-- Kiểm tra tổng số lần thành công và số tồn kho cuối.
-- Cleanup test data sau khi rollback/commit.
-- Kịch bản riêng cho `@Version`, atomic SQL và pessimistic lock.
-- Database test tương đồng production (ví dụ Testcontainers), vì H2 và PostgreSQL có thể khác behavior lock/isolation.
+- Finite timeouts so CI does not hang.
+- A latch ensuring **both have read** before either writes.
+- Two separate `EntityManager`s and two separate transactions.
+- Recorded outcomes for both transactions.
+- Verification of total successful counts and final stock.
+- Test data cleanup after rollback/commit.
+- Dedicated scenarios for `@Version`, atomic SQL, and pessimistic locking.
+- A production-like test database (e.g., Testcontainers), because H2 and PostgreSQL can differ in lock/isolation behavior.
 
-### 24.1. Pessimistic locking có thể cần test cách khác
+### 24.1. Pessimistic locking may need a different test structure
 
-Nếu cả hai worker lấy `PESSIMISTIC_WRITE` **ngay khi đọc**, latch “đợi cả hai đọc xong mới cho ghi” có thể gây deadlock logic ngay trong test: worker thứ hai chưa được lock/read vì worker thứ nhất vẫn giữ khóa và chờ latch.
+If both workers acquire `PESSIMISTIC_WRITE` **right at read time**, a latch that "waits for both to finish reading before allowing writes" will cause a logical deadlock right in the test: the second worker cannot lock/read while the first worker holds the lock and waits on the latch.
 
-Với test pessimistic lock, cho A lấy khóa và giữ tới một điểm kiểm soát; cho B bắt đầu yêu cầu khóa; sau đó cho A commit; kiểm tra B chỉ tiếp tục **sau khi A nhả lock**. Không dùng cùng một barrier thiết kế cho optimistic loading.
+For pessimistic lock tests, have A acquire the lock and hold it until a checkpoint; have B attempt to acquire the lock; then let A commit; verify that B proceeds only **after A releases the lock**. Do not reuse the same barrier design meant for optimistic loading.
 
-## 25. Test đọc cũ và `refresh()`
+## 25. Testing stale reads and `refresh()`
 
-Kịch bản:
+Scenario:
 
 ```text
-1. EntityManager A load Item#100 → (10, version 0).
-2. EntityManager B bắt đầu transaction, reserve(1), commit → (9, version 1).
-3. A gọi find(Item#100) lần nữa:
-       vẫn có thể trả object (10, version 0) từ L1.
-4. A gọi refresh(item):
-       yêu cầu đọc DB, nhưng giá trị nhìn thấy phụ thuộc isolation/snapshot.
+1. EntityManager A loads Item#100 → (10, version 0).
+2. EntityManager B starts a transaction, reserve(1), commits → (9, version 1).
+3. A calls find(Item#100) again:
+       may still return object (10, version 0) from L1.
+4. A calls refresh(item):
+       requests a DB read, though the observed value depends on isolation/snapshot.
 ```
 
-Nếu A không giữ một transaction dài và DB cho phép thấy commit mới, `refresh()` có thể đưa object về `(9, v1)`. Trong một transaction đã mở dưới snapshot isolation, cần kiểm tra semantics của DB trước khi khẳng định nhất định nhận được v1.
+If A is not holding a long transaction and the DB allows seeing new commits, `refresh()` can update the object to `(9, v1)`. Inside an open transaction under snapshot isolation, check the DB's semantics before asserting it must see v1.
 
-Bài test này phải phân biệt:
+This test should distinguish:
 
-- **L1 identity:** `assertSame(first, second)` trong một context.
-- **Stale state:** `first.getAvailable()` không tự đổi khi B commit.
-- **Freshness:** `refresh()`/context mới và isolation phù hợp.
-- **Conflict protection:** A sửa state cũ và flush thì `@Version` chặn stale write.
+- **L1 identity:** `assertSame(first, second)` within one context.
+- **Stale state:** `first.getAvailable()` does not automatically change when B commits.
+- **Freshness:** `refresh()`/new context and appropriate isolation.
+- **Conflict protection:** if A modifies stale state and flushes, `@Version` blocks the stale write.
 
-Không biến một thử nghiệm đọc dữ liệu cũ thành chứng minh rằng `refresh()` thay thế locking.
+Do not turn a stale-read experiment into proof that `refresh()` replaces locking.
 
-## 26. Đặt invariant tại database khi có thể
+## 26. Enforce invariants in the database whenever possible
 
-Hibernate mapping giúp thao tác với object, nhưng dữ liệu có thể bị ghi qua:
+Hibernate mappings help work with objects, but data can be written through:
 
-- Native SQL hoặc bulk HQL/JPQL;
-- Job chạy trực tiếp JDBC;
-- Service khác dùng cùng database;
-- Script migration, ETL, data repair;
-- Console quản trị.
+- Native SQL or bulk HQL/JPQL;
+- Direct JDBC jobs;
+- Other services sharing the same database;
+- Migration, ETL, or data-repair scripts;
+- Admin consoles.
 
-Vì vậy database phải bảo vệ các điều kiện **có thể biểu diễn bằng constraint**, ví dụ:
+Therefore, the database must protect conditions **expressible as constraints**, for example:
 
 ```sql
 ALTER TABLE inventory_items
@@ -1245,22 +1245,22 @@ ADD CONSTRAINT fk_order_lines_order
 FOREIGN KEY (order_id) REFERENCES purchase_orders(id);
 ```
 
-Nhưng một `CHECK (available >= 0)` **không đảm bảo không lost update** nếu hai phép trừ đều ghi `9`: giá trị 9 vẫn không âm, chỉ sai về số phép trừ đã được chấp nhận.
+However, `CHECK (available >= 0)` **does not guarantee no lost updates** if two deductions both write `9`: the value 9 is still non-negative, just wrong regarding how many deductions were accepted.
 
-Để giữ đúng invariant phải phối hợp **constraint + concurrency control + transaction**. Đừng xem các annotation JPA là thay thế database constraints đã được triển khai.
+To preserve invariants properly, combine **constraints + concurrency control + transactions**. Do not treat JPA annotations as replacements for deployed database constraints.
 
-## 27. Idempotency: tránh double execution khi retry hoặc mất response
+## 27. Idempotency: preventing double execution on retry or lost response
 
-Giả sử client gửi lệnh mua 1 sản phẩm, server commit thành công, nhưng mạng ngắt trước khi client nhận response. Client retry:
+Suppose a client sends a purchase command for 1 item, the server commits successfully, but the network drops before the client receives the response. The client retries:
 
 ```text
-Request #1 → trừ kho 1 → COMMIT → response bị mất
-Request #2 → trừ kho 1 → COMMIT → client nhận success
+Request #1 → deduct 1 stock → COMMIT → response lost
+Request #2 → deduct 1 stock → COMMIT → client receives success
 ```
 
-Dù mỗi transaction được khóa đúng, ứng dụng vẫn có thể **trừ hai lần cho một ý định mua hàng**. Đây là vấn đề **idempotency**, khác lost update.
+Even if each transaction is locked properly, the application can still **deduct twice for a single purchase intent**. This is an **idempotency** problem, distinct from a lost update.
 
-Có thể cấp `idempotencyKey` cho mỗi hành động mua:
+You can issue an `idempotencyKey` per purchase action:
 
 ```sql
 CREATE TABLE reservation_requests (
@@ -1272,197 +1272,197 @@ CREATE TABLE reservation_requests (
 );
 ```
 
-Trong cùng một transaction có quy trình ghi `request_key` unique và cập nhật stock/booking tương ứng; khi request lặp, hệ thống trả lại outcome đã ghi **thay vì thực hiện hành động lần hai**.
+Within the same transaction, a workflow records the unique `request_key` and updates the corresponding stock/booking; on a duplicate request, the system returns the recorded outcome **instead of performing the action a second time**.
 
-Chỉ `SELECT request_key` rồi quyết định tạo **vẫn race**; unique constraint và transaction phải là nguồn bảo vệ. Nếu side effect đi qua payment/message broker, cần cơ chế idempotency/outbox/deduplication bổ sung phù hợp.
+Merely running `SELECT request_key` and deciding to create **still races**; a unique constraint and transaction must be the source of protection. If side effects go through payment/message brokers, additional idempotency/outbox/deduplication mechanisms are needed.
 
-## 28. Một chiến lược cho tổng thể quy trình đặt hàng
+## 28. An end-to-end strategy for an ordering workflow
 
-Thay vì chỉ thêm `@Version` rồi coi như xong, nên thiết kế từ đầu theo các bước:
+Rather than just adding `@Version` and calling it done, design from the ground up in steps:
 
-**Bước 1 — Xác định invariant.**
+**Step 1 — Identify invariants.**
 
-Ví dụ: `available >= 0`, mỗi request idempotency chỉ có tối đa một reservation, một seat không được cấp cho hai booking, tổng member không vượt capacity.
+For example: `available >= 0`, each idempotency request has at most one reservation, a seat cannot be assigned to two bookings, total members do not exceed capacity.
 
-**Bước 2 — Xác định những hàng nào cùng bị cạnh tranh.**
+**Step 2 — Identify which rows are contended together.**
 
-Có phải mọi request cùng sửa một `InventoryItem`? Có invariant trên nhiều `Membership` rows? Có row aggregate root cần khóa?
+Do all requests edit one `InventoryItem`? Is there an invariant across multiple `Membership` rows? Is there an aggregate root row to lock?
 
-**Bước 3 — Chọn điểm thực thi atomic.**
+**Step 3 — Choose the atomic enforcement point.**
 
-Đối với kho: conditional UPDATE hoặc `@Version` + retry. Đối với đăng ký tối đa N người: version/counter chung, pessimistic lock của group, hoặc serializable logic.
+For inventory: conditional UPDATE or `@Version` + retry. For max N registrations: shared version/counter, pessimistic lock on the group, or serializable logic.
 
-**Bước 4 — Bảo vệ schema.**
+**Step 4 — Harden the schema.**
 
-`UNIQUE`, `FK`, `CHECK`, index thích hợp và constraints đúng DBMS. Tạo DB migrations thay vì chỉ thay annotation rồi hy vọng DDL tự khớp.
+`UNIQUE`, `FK`, `CHECK`, appropriate indexes, and DBMS-correct constraints. Author DB migrations instead of just changing annotations and hoping DDL matches.
 
-**Bước 5 — Đặt transaction boundary.**
+**Step 5 — Set transaction boundaries.**
 
-Không gửi email, chờ user input, gọi HTTP chậm hoặc giữ pessimistic lock lâu trong một transaction nếu tránh được.
+Do not send emails, wait for user input, make slow HTTP calls, or hold pessimistic locks for long inside a transaction if avoidable.
 
-**Bước 6 — Định nghĩa conflict handling.**
+**Step 6 — Define conflict handling.**
 
-Optimistic conflict → rollback, retry toàn transaction có giới hạn hoặc trả 409. Unique key trùng thật → báo business error. Serialization/deadlock → retry có kiểm soát.
+Optimistic conflict → roll back, bounded full-transaction retry or return 409. Genuine duplicate unique key → return business error. Serialization/deadlock → controlled retry.
 
-**Bước 7 — Bảo đảm idempotency.**
+**Step 7 — Guarantee idempotency.**
 
-Request có thể được gửi lại. Việc retry phải không tạo hai đơn hoặc trừ kho hai lần.
+Requests can be resent. Retries must not create two orders or deduct stock twice.
 
-**Bước 8 — Xác định freshness yêu cầu.**
+**Step 8 — Define freshness requirements.**
 
-Dữ liệu để hiển thị có thể stale trong một khoảng nhỏ; dữ liệu dùng quyết định cuối phải được xác thực bởi update/lock/constraint tại thời điểm ghi.
+Display data can be slightly stale; data used for final decisions must be validated by updates/locks/constraints at write time.
 
-**Bước 9 — Kiểm thử nhiều contexts/transactions.**
+**Step 9 — Test across multiple contexts/transactions.**
 
-Tạo lịch tranh chấp có chủ đích; không dựa vào unit test mock repository một luồng để chứng minh an toàn concurrency.
+Create intentional contention schedules; do not rely on single-threaded mock-repository unit tests to prove concurrency safety.
 
-**Bước 10 — Theo dõi production.**
+**Step 10 — Monitor in production.**
 
-Đo optimistic-conflict rate, lock wait, deadlock, transaction latency, retry count, constraint violations và độ lệch tồn kho nếu có.
+Track optimistic-conflict rates, lock waits, deadlocks, transaction latency, retry counts, constraint violations, and any inventory discrepancies.
 
-## 29. Những hiểu nhầm thường gặp
+## 29. Common misconceptions
 
-### “Có `@Transactional` nên không thể mất cập nhật”
+### "Having `@Transactional` prevents lost updates"
 
-Sai. Transaction atomicity không tự thêm version check cho read-modify-write. Isolation và conflict detection mới quyết định lịch thực thi nào được chấp nhận.
+False. Transaction atomicity does not automatically add version checks to read-modify-write. Isolation and conflict detection determine which execution schedules are allowed.
 
-### “`@Version` ngăn mọi race condition”
+### "`@Version` prevents every race condition"
 
-Sai. Nó bảo vệ chủ yếu những update/delete của entity row theo optimistic versioning. Hai entity mới, count-then-insert và invariant nhiều row cần giải pháp khác.
+False. It primarily protects updates/deletes on an entity row via optimistic versioning. Two new entities, count-then-insert, and multi-row invariants need other solutions.
 
-### “Gọi `find()` lần hai sẽ thấy transaction khác vừa commit”
+### "Calling `find()` a second time will see another transaction's recent commit"
 
-Không nhất thiết. Persistence context có thể trả chính managed instance cũ mà không gửi SELECT mới.
+Not necessarily. The persistence context can return the exact same old managed instance without sending a new SELECT.
 
-### “Gọi `refresh()` là đã khóa dữ liệu”
+### "Calling `refresh()` locks the data"
 
-Không. `refresh()` yêu cầu đọc lại state; transaction khác vẫn có thể thay đổi ngay sau đó, và kết quả đọc còn phụ thuộc isolation.
+No. `refresh()` requests reloading state; another transaction can still modify it immediately afterward, and what is read still depends on isolation.
 
-### “Khóa pessimistic làm mọi request SELECT phải chờ”
+### "Pessimistic locking forces all SELECT requests to wait"
 
-Không. Trên DB dùng MVCC, ordinary snapshot SELECT thường vẫn chạy; lock ngăn những thao tác cạnh tranh theo semantics database.
+No. On MVCC databases, ordinary snapshot SELECTs typically still run; locks block conflicting operations according to database semantics.
 
-### “Đếm còn 1 chỗ rồi INSERT sẽ luôn an toàn”
+### "Counting 1 spot left and then doing INSERT is always safe"
 
-Không. Hai transaction có thể cùng thấy một chỗ trống trước khi cùng thêm thành viên. Cần atomic capacity control.
+No. Two transactions can both see one free spot before both inserting a member. Atomic capacity control is required.
 
-### “`UNIQUE(email)` sẽ làm hai request tạo email trùng đều thành công nhưng giữ một hàng”
+### "`UNIQUE(email)` makes two duplicate-email creation requests both succeed while keeping one row"
 
-Không. Thường một request thành công và request kia nhận conflict/constraint error; nếu muốn upsert/idempotent behavior phải thiết kế rõ.
+No. Usually one succeeds and the other receives a conflict/constraint error; if you want upsert/idempotent behavior, design it explicitly.
 
-### “Retry câu UPDATE đã tính sẵn là đủ”
+### "Retrying the pre-computed UPDATE statement is enough"
 
-Không. Retry phải reload và kiểm tra lại invariant trong transaction mới, hoặc dùng một atomic statement có semantics đúng.
+No. A retry must reload and re-verify invariants in a new transaction, or use an atomic statement with proper semantics.
 
-### “Pessimistic lock một row bảo vệ mọi hàng liên quan”
+### "Pessimistically locking one row protects all related rows"
 
-Không. Phạm vi khóa do database/provider xác định. Phantom insert và multi-row invariants cần protocol/constraint riêng.
+No. Lock scope is determined by the database/provider. Phantom inserts and multi-row invariants require dedicated protocols/constraints.
 
-### “Bulk JPQL update tự tăng version như entity dirty checking”
+### "Bulk JPQL updates automatically increment version like entity dirty checking"
 
-Không mặc định. Nếu cần thống nhất với `@Version`, phải chủ động cập nhật version và xử lý state L1.
+Not by default. If consistency with `@Version` is needed, you must explicitly update the version and handle L1 state.
 
-### “Cùng một `EntityManager` chạy trên hai thread là concurrency test tốt”
+### "Sharing one `EntityManager` across two threads is a good concurrency test"
 
-Không. EntityManager/Session stateful không thread-safe; cần hai contexts/transactions độc lập.
+No. Stateful `EntityManager`/`Session` is not thread-safe; you need two independent contexts/transactions.
 
-### “Tăng isolation lên SERIALIZABLE là xong, không cần xử lý lỗi”
+### "Setting isolation to SERIALIZABLE is enough, no error handling needed"
 
-Không. Database có thể hủy transaction và báo serialization failure. Ứng dụng vẫn cần rollback/retry có giới hạn, idempotency và kiểm tra dữ liệu.
+No. The database can abort a transaction and report a serialization failure. The application still needs rollback/bounded retry, idempotency, and data checks.
 
-## 30. Bài tập tình huống
+## 30. Case exercises
 
-### Bài tập A — Hai lần trừ kho
+### Exercise A — Two stock deductions
 
-Tồn kho là 10. Hai giao dịch cùng đọc 10, sau đó đều ghi 9, cuối cùng còn 9. Tên lỗi gì?
+Stock is 10. Two transactions both read 10, then both write 9, leaving 9. What is the bug called?
 
-**Đáp án:** *Lost update*. Một phép trừ bị ghi đè. Có thể dùng `@Version` để phát hiện stale write hoặc conditional UPDATE để giảm giá trị atomically.
+**Answer:** *Lost update*. One deduction was overwritten. You can use `@Version` to detect stale writes or a conditional UPDATE to decrement atomically.
 
-### Bài tập B — `find()` trả giá trị cũ
+### Exercise B — `find()` returns old value
 
-EntityManager A đã load `Item#100` với `available=10`. Transaction B commit thành 9. A gọi `find()` cùng ID vẫn được 10. Hibernate có hỏng không?
+EntityManager A loaded `Item#100` with `available=10`. Transaction B commits 9. A calls `find()` with the same ID and still gets 10. Is Hibernate broken?
 
-**Đáp án:** Không. A có first-level cache/managed instance. `find()` không mặc định reload. Dùng context/refresh phù hợp để đọc lại; dùng version/lock/conditional SQL bảo vệ khi ghi.
+**Answer:** No. A has a first-level cache/managed instance. `find()` does not reload by default. Use an appropriate context/refresh to reload; use version/locks/conditional SQL to protect writes.
 
-### Bài tập C — `refresh()` trước update
+### Exercise C — `refresh()` before update
 
-A gọi `refresh()`, thấy hàng còn 10, rồi B trừ còn 9 trước khi A lưu. A có được bảo vệ chỉ nhờ refresh không?
+A calls `refresh()`, sees 10 left, then B deducts to 9 before A saves. Is A protected just by calling refresh?
 
-**Đáp án:** Không. Đây vẫn là check-then-act race. Cần update có version/điều kiện atomic hoặc khóa trước quyết định.
+**Answer:** No. This is still a check-then-act race. You need an update with a version/atomic predicate or a lock before deciding.
 
-### Bài tập D — Hai user tạo cùng email
+### Exercise D — Two users create the same email
 
-Cả hai `existsByEmail()` trả false. Cần điều gì ở database?
+Both `existsByEmail()` calls return false. What is needed in the database?
 
-**Đáp án:** `UNIQUE(email)`, đồng thời có cách xử lý conflict/UPSERT/idempotency theo nghiệp vụ. `@Version` của account mới không thay thế unique.
+**Answer:** `UNIQUE(email)`, along with business handling for conflict/UPSERT/idempotency. `@Version` on a new account does not replace uniqueness.
 
-### Bài tập E — Một bác sĩ luôn trực
+### Exercise E — One doctor always on call
 
-Hai bác sĩ A và B đều trực. Mỗi người thấy người kia trực rồi đồng thời đánh dấu bản thân nghỉ, nên không còn ai trực. `@Version` riêng trên từng row có đủ không?
+Two doctors A and B are both on call. Each sees the other on call and simultaneously marks themselves off duty, leaving nobody on call. Is a per-row `@Version` sufficient?
 
-**Đáp án:** Không. Đây là *write skew* trên invariant nhiều row; cần row khóa chung, serializable + retry hoặc cấu trúc constraint/protocol phù hợp.
+**Answer:** No. This is *write skew* on a multi-row invariant; it requires a shared guard row lock, serializable + retry, or an appropriate constraint/protocol structure.
 
-### Bài tập F — Retry sau optimistic exception
+### Exercise F — Retrying after optimistic exception
 
-Transaction B nhận optimistic conflict. Có nên tiếp tục gọi `em.flush()` trên cùng EntityManager đến khi thành công?
+Transaction B receives an optimistic conflict. Should you keep calling `em.flush()` on the same EntityManager until it succeeds?
 
-**Đáp án:** Không. Rollback transaction lỗi, bỏ context đó và bắt đầu transaction mới; load lại dữ liệu, kiểm tra lại nghiệp vụ và retry có giới hạn nếu an toàn.
+**Answer:** No. Roll back the failed transaction, discard that context, and start a new transaction; reload data, re-check business rules, and perform a bounded retry if safe.
 
-### Bài tập G — Pessimistic lock và đọc thường
+### Exercise G — Pessimistic lock and plain reads
 
-A dùng `PESSIMISTIC_WRITE` trên Item#100. B chạy ordinary SELECT ở DB MVCC. B có chắc luôn phải chờ?
+A uses `PESSIMISTIC_WRITE` on Item#100. B runs an ordinary SELECT on an MVCC DB. Is B guaranteed to always wait?
 
-**Đáp án:** Không. Nonlocking snapshot reads có thể chạy và thấy bản phù hợp isolation; lock chủ yếu tuần tự hóa conflicting writers/locking requests.
+**Answer:** No. Nonlocking snapshot reads can run and see a version appropriate to the isolation level; locks primarily serialize conflicting writers/locking requests.
 
-### Bài tập H — Bulk SQL không tăng version
+### Exercise H — Bulk SQL not incrementing version
 
-Một service dùng native SQL trừ `available` nhưng không tăng `version`. Service khác dùng Hibernate entity với `@Version`. Nguy cơ gì?
+One service uses native SQL to deduct `available` without incrementing `version`. Another service uses Hibernate entities with `@Version`. What is the risk?
 
-**Đáp án:** Các thay đổi ngoài ORM có thể không được Hibernate optimistic check nhận biết. Phải chuẩn hóa mọi write paths; với version số nguyên, atomic native update có thể chủ động tăng version.
+**Answer:** Changes outside the ORM may go undetected by Hibernate's optimistic checks. All write paths must be standardized; for integer versions, atomic native updates can explicitly increment version.
 
-### Bài tập I — Hết hàng khi retry
+### Exercise I — Out of stock on retry
 
-A và B cùng đặt 1 sản phẩm khi kho còn 1. A thành công; B bị optimistic conflict, retry đọc kho còn 0. B nên làm gì?
+A and B both order 1 unit when stock is 1. A succeeds; B hits an optimistic conflict and on retry reads stock as 0. What should B do?
 
-**Đáp án:** Thất bại nghiệp vụ “hết hàng”, không cố ép trừ tiếp. Retry là để đánh giá lại invariant, không bảo đảm mọi request cuối cùng đều được chấp nhận.
+**Answer:** Fail with the business error "out of stock," do not force another deduction. Retrying is for re-evaluating invariants, not guaranteeing every request eventually succeeds.
 
-### Bài tập J — Request được gửi lại
+### Exercise J — Resent request
 
-Client không nhận response và gửi lại cùng lệnh mua. `@Version` có đủ ngăn trừ kho hai lần không?
+The client misses the response and resends the same purchase command. Is `@Version` enough to prevent deducting stock twice?
 
-**Đáp án:** Không. Hai giao dịch có thể chạy tuần tự và đều hợp lệ. Cần idempotency key gắn với ý định mua, unique constraint và quy trình trả lại kết quả đã xử lý.
+**Answer:** No. Two transactions can run sequentially and both succeed legitimately. You need an idempotency key tied to the purchase intent, a unique constraint, and logic to return the already-processed outcome.
 
-### Bài tập K — Cập nhật hai bảng
+### Exercise K — Updating two tables
 
-Đăng ký thành viên tăng `Group.memberCount` và thêm `Membership`. Chỉ `@Version` trên `Membership` có đảm bảo capacity không?
+Registration increments `Group.memberCount` and inserts a `Membership`. Does `@Version` on `Membership` alone enforce capacity?
 
-**Đáp án:** Không. Nên để mọi thao tác capacity cạnh tranh trên cùng một row/version của Group, hoặc áp row lock/transaction protocol phù hợp cùng DB constraints.
+**Answer:** No. Have all capacity operations contend on the same Group row/version, or apply a row lock/transaction protocol alongside DB constraints.
 
-### Bài tập L — Thread-safe
+### Exercise L — Thread safety
 
-Hai worker cùng chia sẻ một EntityManager và mỗi worker sửa một field. Có phải đó là cách mô phỏng hai transaction cạnh tranh?
+Two workers share one EntityManager and each modifies a field. Does that simulate two concurrent transactions?
 
-**Đáp án:** Không. EntityManager không thread-safe và cùng context không tương đương hai transaction. Tạo context/transaction riêng cho mỗi worker.
+**Answer:** No. EntityManager is not thread-safe and sharing a context does not represent two transactions. Create a separate context/transaction for each worker.
 
-## 31. Tài liệu tham khảo chính thức
+## 31. Official references
 
-- [Hibernate ORM User Guide — Locking](https://docs.hibernate.org/stable/core/userguide/html_single/#locking): optimistic/pessimistic locking, versioned entities, lock modes và hành vi đối với conflict.
+- [Hibernate ORM User Guide — Locking](https://docs.hibernate.org/stable/core/userguide/html_single/#locking): optimistic/pessimistic locking, versioned entities, lock modes, and conflict behavior.
 - [Hibernate ORM User Guide — Persistence Context](https://docs.hibernate.org/stable/core/userguide/html_single/#pc): managed/detached state, dirty checking, merge, refresh, first-level cache.
-- [Hibernate ORM User Guide — Flushing](https://docs.hibernate.org/stable/core/userguide/html_single/#flushing): khi nào SQL được đồng bộ, flush mode và transaction boundaries.
-- [Hibernate ORM Javadoc — `OptimisticLocking`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/annotations/OptimisticLocking.html): optimistic locking theo trạng thái cũ cho những mapping không dùng version column.
+- [Hibernate ORM User Guide — Flushing](https://docs.hibernate.org/stable/core/userguide/html_single/#flushing): when SQL is synchronized, flush modes, and transaction boundaries.
+- [Hibernate ORM Javadoc — `OptimisticLocking`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/annotations/OptimisticLocking.html): optimistic locking by old state for mappings without a version column.
 - [Jakarta Persistence 3.2 — `EntityManager`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/EntityManager.html): `find()`, `refresh()`, `lock()`, `merge()`, `flush()`, concurrency exceptions.
-- [Jakarta Persistence 3.2 — `LockModeType`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/LockModeType.html): danh sách standard lock modes.
-- [Jakarta Persistence 3.2 — Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): transaction, locking, optimistic version checks và persistence context.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): MVCC, isolation levels và anomalies trong PostgreSQL.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row/table locks và hành vi `FOR UPDATE`.
-- [PostgreSQL — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): `CHECK`, `UNIQUE`, foreign key và bảo vệ invariant.
+- [Jakarta Persistence 3.2 — `LockModeType`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/LockModeType.html): list of standard lock modes.
+- [Jakarta Persistence 3.2 — Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): transactions, locking, optimistic version checks, and persistence context.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): MVCC, isolation levels, and anomalies in PostgreSQL.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row/table locks and `FOR UPDATE` behavior.
+- [PostgreSQL — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): `CHECK`, `UNIQUE`, foreign keys, and invariant protection.
 
-Hãy chọn tài liệu tương ứng **đúng phiên bản Hibernate/Jakarta Persistence và DBMS** đang dùng. Các SQL timeline trong bài mang tính giải thích; lịch thực thi có thể dẫn đến optimistic conflict, serialization error, deadlock hoặc kết quả khác tùy isolation và khả năng khóa của database.
+Always consult documentation matching the **exact Hibernate/Jakarta Persistence and DBMS versions** you use. The SQL timelines in this lesson are illustrative; execution schedules may produce optimistic conflicts, serialization errors, deadlocks, or other outcomes depending on database isolation and locking capabilities.
 
-## Kết luận
+## Conclusion
 
-**Mất cập nhật, đọc dữ liệu cũ và điều kiện tranh chấp là ba hiện tượng khác nhau nhưng thường xuất hiện trong cùng một luồng nghiệp vụ.** Một persistence context có thể giữ state cũ; hai transaction có thể tính toán từ cùng snapshot; hai request có thể vượt qua bước kiểm tra trước khi database ghi bất kỳ thay đổi nào.
+**Lost updates, stale reads, and race conditions are three distinct phenomena that often surface in the same business flow.** A persistence context can retain stale state; two transactions can compute from the same snapshot; two requests can pass a check before the database records any change.
 
-Trong Hibernate, `@Version` là công cụ quan trọng để **phát hiện stale writes trên cùng entity**, `PESSIMISTIC_WRITE` hỗ trợ **tuần tự hóa các writer tranh chấp những hàng đã khóa**, còn **atomic conditional UPDATE** giúp kiểm tra và thay đổi trạng thái tại database trong một thao tác. `refresh()` chỉ làm mới state theo khả năng nhìn thấy của transaction, không tự giải quyết race. Các invariant như email duy nhất, số chỗ tối đa, tồn kho không âm và ràng buộc trên nhiều hàng còn cần database constraints, transaction isolation và protocol cập nhật phù hợp.
+In Hibernate, `@Version` is a key tool to **detect stale writes on the same entity**, `PESSIMISTIC_WRITE` helps **serialize writers contending on locked rows**, and **atomic conditional UPDATEs** check and mutate state at the database in a single operation. `refresh()` only reloads state according to the transaction's visibility, without solving races on its own. Invariants such as unique emails, capacity limits, non-negative stock, and multi-row constraints also require database constraints, transaction isolation, and consistent update protocols.
 
-Để xử lý an toàn, hãy **xác định invariant trước**, chọn đúng phạm vi hàng cần bảo vệ, kiểm thử với **hai persistence contexts/transactions độc lập**, xử lý rollback/retry/idempotency, và kiểm tra SQL thật trên DBMS triển khai. Đừng coi một annotation hoặc một lời gọi `@Transactional` là đủ để loại bỏ mọi điều kiện tranh chấp.
+To handle concurrency safely, **identify invariants first**, choose the right row scope to protect, test with **two independent persistence contexts/transactions**, handle rollback/retry/idempotency properly, and inspect real SQL on the target DBMS. Never treat a single annotation or `@Transactional` call as enough to eliminate all race conditions.

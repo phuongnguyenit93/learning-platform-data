@@ -1,80 +1,80 @@
-# Dừng môi trường, bảo toàn dữ liệu và đặt lại bài thực hành có chủ đích
+# Stopping the Environment, Preserving Data, and Intentionally Resetting Labs
 
-> **Chương:** Môi trường thực hành  
-> **Phạm vi:** Apache ActiveMQ Artemis và ActiveMQ Classic, thực hành local bằng Docker Compose hoặc broker cài trực tiếp.  
-> **Mục tiêu:** Có thể tạm dừng lab, khởi động lại mà giữ dữ liệu cần thiết, sao lưu nhất quán, xóa có chọn lọc hoặc tạo lại môi trường sạch mà không xóa nhầm thông điệp.
+> **Chapter:** Lab Setup  
+> **Scope:** Apache ActiveMQ Artemis and ActiveMQ Classic, practicing locally with Docker Compose or directly installed brokers.  
+> **Goal:** Be able to pause a lab, restart while keeping necessary data, take consistent backups, delete selectively, or rebuild a clean environment without accidentally deleting messages.
 
-Trong quá trình học ActiveMQ, không ít lỗi bị chẩn đoán nhầm là lỗi producer/consumer: gửi thông điệp xong khởi động lại thì queue trống, lần chạy sau xuất hiện thông điệp cũ, DLQ chứa sự kiện của bài trước, hoặc consumer nhận lại một đơn hàng đã xử lý. Trước khi sửa code Java, cần phân biệt **đang dừng tiến trình**, **đang thay container**, **đang xóa tài nguyên broker** hay **đang xóa nơi lưu dữ liệu**.
+While learning ActiveMQ, many issues are misdiagnosed as producer/consumer bugs: sending a message and restarting only to find an empty queue, seeing old messages on the next run, finding events from a previous exercise in the DLQ, or having a consumer receive an already-processed order again. Before changing Java code, distinguish whether you are **stopping a process**, **replacing a container**, **deleting broker resources**, or **deleting the data store**.
 
-Bài này xây dựng một quy trình có thể lặp lại và kiểm tra được cho hệ thống bất đồng bộ: producer gửi sự kiện, broker giữ queue/topic, consumer xác nhận hoặc rollback, và broker có thể redeliver hoặc đưa thông điệp vào dead-letter queue (DLQ). Với mỗi lần kết thúc buổi học, người thực hành phải **chọn mục tiêu dữ liệu trước**, sau đó mới chọn lệnh.
+This guide establishes a repeatable, verifiable procedure for asynchronous systems: producers send events, the broker stores queues/topics, consumers acknowledge or roll back, and the broker can redeliver or move messages to a dead-letter queue (DLQ). At the end of each study session, you must **choose your data goal first**, and only then pick the command.
 
-## 1. Sau bài này bạn làm được gì?
+## 1. What Will You Be Able to Do After This Guide?
 
-1. Giải thích chính xác sự khác biệt giữa `docker compose stop`, `down`, `down -v`, xóa queue, xóa volume và dựng lại container.
-2. Tạo môi trường Artemis dùng **named volume**, quan sát thông điệp persistent sống qua lần broker khởi động lại.
-3. Dừng broker đúng trình tự, kiểm tra tiến trình đã thoát, tạo bản sao lưu khi dữ liệu không còn bị ghi và kiểm chứng bản sao lưu.
-4. Chọn một trong ba hướng: **tạm dừng giữ nguyên**, **đặt lại một bài/queue**, hoặc **đặt lại toàn bộ môi trường**.
-5. Khôi phục từ bản sao lưu và nhận diện các tình huống dữ liệu “mất”, “còn sót” hoặc “xuất hiện lại” sau restart.
-6. Áp dụng nguyên tắc tương tự khi sử dụng ActiveMQ Classic, với chú ý về KahaDB, durable subscription, redelivery và DLQ.
+1. Explain the exact differences between `docker compose stop`, `down`, `down -v`, deleting a queue, deleting a volume, and recreating a container.
+2. Set up an Artemis environment with a **named volume** and observe persistent messages surviving a broker restart.
+3. Stop the broker in the right order, verify the process has exited, take a backup when data is no longer being written, and verify the backup.
+4. Choose among three paths: **pause and preserve**, **reset a single exercise/queue**, or **reset the entire environment**.
+5. Restore from a backup and recognize scenarios where data appears "lost," "left over," or "reappearing" after a restart.
+6. Apply the same principles when using ActiveMQ Classic, noting KahaDB, durable subscriptions, redelivery, and DLQs.
 
-## 2. Xác định cái gì phải được giữ lại
+## 2. Identifying What Must Be Preserved
 
-Trong lab nhắn tin bất đồng bộ, trạng thái không chỉ tồn tại ở source code:
+In an asynchronous messaging lab, state does not live solely in source code:
 
-| Thành phần | Ví dụ | Có tồn tại sau khi container bị xóa không? |
+| Component | Example | Survives container removal? |
 |---|---|---|
-| **Tiến trình broker** | JVM đang chạy Artemis/Classic, socket, connection | Không. Khi tiến trình dừng, các kết nối mất. |
-| **Trạng thái trong bộ nhớ** | Consumer đang kết nối, message chưa bền vững, cache | Không bảo đảm còn sau restart. |
-| **Dữ liệu broker đã lưu bền vững** | Journal/store, bindings, dữ liệu queue, durable subscription, trạng thái paging | Có, nếu thực sự nằm trên storage bền vững được giữ lại và broker phục hồi thành công. |
-| **Cấu hình broker** | Address/queue, routing type, security, dead-letter policy, redelivery-delay | Có, nếu file cấu hình được lưu trong thư mục bền vững hoặc được khai báo lại bằng cấu hình quản lý bên ngoài. |
-| **Dữ liệu của ứng dụng khác** | Database của consumer, file kết quả, bảng deduplication/idempotency | Theo vòng đời storage riêng của ứng dụng đó; xóa volume broker không xóa database. |
-| **Ảnh container và định nghĩa môi trường** | Docker image, `compose.yaml`, biến môi trường | Khác với dữ liệu broker; có image không đồng nghĩa còn message. |
+| **Broker process** | Running Artemis/Classic JVM, sockets, connections | No. When the process stops, connections drop. |
+| **In-memory state** | Connected consumers, non-persistent messages, caches | Not guaranteed to survive restarts. |
+| **Persisted broker data** | Journal/store, bindings, queue data, durable subscriptions, paging state | Yes, if actually stored on preserved durable storage and broker recovery succeeds. |
+| **Broker configuration** | Addresses/queues, routing types, security, dead-letter policies, `redelivery-delay` | Yes, if config files reside in persistent storage or are reapplied from external config management. |
+| **Other application data** | Consumer database, output files, deduplication/idempotency tables | Follows that application's storage lifecycle; deleting the broker volume does not delete the database. |
+| **Container images and environment definitions** | Docker images, `compose.yaml`, environment variables | Separate from broker data; having the image does not imply messages remain. |
 
-Một message **đã được consumer nhận và xác nhận thành công** thường không còn trong queue để khôi phục. Một message gửi `NON_PERSISTENT` cũng không được hứa hẹn tồn tại qua lần broker tắt. Ngay cả với `PERSISTENT`, còn phải xét broker đã nhận/ghi thông điệp theo chính sách durability nào, transaction đã commit chưa, message có hết TTL chưa, queue có còn hay không và nơi lưu dữ liệu có được giữ lại không.
+A message **already received and successfully acknowledged by a consumer** is normally no longer in the queue to recover. A message sent `NON_PERSISTENT` is also not guaranteed to survive a broker shutdown. Even with `PERSISTENT`, you must consider which durability policy the broker used to accept/write the message, whether the transaction committed, whether TTL expired, whether the queue still exists, and whether the data store was preserved.
 
-Đối với **topic**, cần hỏi thêm: subscription có durable không, đã được tạo trước khi producer phát sự kiện chưa, có đang shared không? Không thể đợi topic nhận lại toàn bộ sự kiện quá khứ nếu subscription chưa từng được tạo.
+For **topics**, ask further: is the subscription durable, was it created before the producer published events, and is it shared? You cannot expect a topic to replay all historical events if the subscription did not exist beforehand.
 
-### 2.1. Những lệnh Docker dễ nhầm
+### 2.1. Easily Confused Docker Commands
 
-| Thao tác | Ảnh hưởng đến container | Ảnh hưởng đến named volume | Dùng khi nào? |
+| Operation | Effect on container | Effect on named volume | When to use? |
 |---|---|---|---|
-| `docker compose stop` | Dừng các service, giữ định nghĩa container | **Giữ** | Tạm ngưng lab, tạo điểm dừng để sao lưu |
-| `docker compose start` | Chạy lại container đã có | **Giữ** | Tiếp tục lab sau `stop` |
-| `docker compose down` | Dừng và xóa container/network thuộc Compose project | **Giữ named volume theo mặc định** | Dựng lại container mà vẫn giữ dữ liệu |
-| `docker compose up -d --force-recreate` | Tạo lại container | **Giữ named volume** | Áp dụng thay đổi container/config đã xác nhận |
-| `docker compose down -v` | Xóa container/network và các volume liên quan theo phạm vi Compose | **Có thể xóa dữ liệu lab** | Chỉ khi chủ đích xóa volume, đã xác minh phạm vi |
-| `docker volume rm <volume>` | Không tự xóa container đang dùng volume | **Xóa đúng volume được chỉ định** nếu không còn được sử dụng | Đặt lại dữ liệu của một broker sau khi dừng/xóa container |
-| Broker UI: **Purge messages** | Giữ container | Giữ volume, nhưng **xóa message trong queue mục tiêu** | Đặt lại một bài thực hành riêng |
+| `docker compose stop` | Stops services, keeps container definitions | **Preserves** | Pause lab, create a safe stop point for backup |
+| `docker compose start` | Starts existing containers | **Preserves** | Resume lab after `stop` |
+| `docker compose down` | Stops and removes containers/networks of the Compose project | **Preserves named volumes by default** | Recreate containers while keeping data |
+| `docker compose up -d --force-recreate` | Recreates containers | **Preserves named volumes** | Apply verified container/config changes |
+| `docker compose down -v` | Removes containers/networks and associated Compose-scoped volumes | **Can delete lab data** | Only when intentionally deleting volumes after verifying scope |
+| `docker volume rm <volume>` | Does not automatically remove containers using it | **Deletes the specified volume** if no longer in use | Reset one broker's data after stopping/removing its container |
+| Broker UI: **Purge messages** | Keeps container | Keeps volume, yet **deletes messages in target queue** | Reset a single lab exercise |
 
-`docker compose down -v` tác động cả named volume **khai báo trong Compose** và anonymous volume gắn với container; volume được khai báo `external: true` không bị Compose xóa theo cách này. Vì vậy không nên dùng nó như một lệnh “thoát lab” thông thường. Anonymous volume thường không tự gắn lại khi container bị tạo mới: dữ liệu có thể vẫn còn trên host nhưng lab không còn nhìn thấy. **Named volume** giúp chủ động giữ và định danh dữ liệu.
+`docker compose down -v` affects both named volumes **declared in Compose** and anonymous volumes attached to containers; volumes marked `external: true` are not deleted by Compose this way. Therefore, do not use it as a routine "exit lab" command. Anonymous volumes often do not reattach automatically when containers are recreated: data may remain on the host yet become invisible to the lab. **Named volumes** let you deliberately retain and identify data.
 
-### 2.2. Cây quyết định trước khi tắt
+### 2.2. Pre-Shutdown Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Kết thúc hoặc khởi động lại bài thực hành"] --> B{"Cần giữ thông điệp/trạng thái broker?"}
-    B -->|"Có"| C["Dừng producer và consumer"]
-    C --> D["Stop broker; kiểm tra đã dừng"]
-    D --> E{"Cần điểm phục hồi?"}
-    E -->|"Có"| F["Sao lưu volume ở trạng thái dừng"]
-    E -->|"Không"| G["Giữ nguyên named volume"]
+    A["Ending or restarting the lab"] --> B{"Need to keep messages/broker state?"}
+    B -->|"Yes"| C["Stop producers and consumers"]
+    C --> D["Stop broker; verify it stopped"]
+    D --> E{"Need a restore point?"}
+    E -->|"Yes"| F["Back up volume while stopped"]
+    E -->|"No"| G["Keep named volume as-is"]
     F --> G
-    G --> H["Start hoặc up -d khi học tiếp"]
-    B -->|"Không, chỉ dữ liệu của một bài"| I["Ngừng các client liên quan"]
-    I --> J["Kiểm tra đúng queue/subscription"]
-    J --> K["Purge có chọn lọc và kiểm tra lại"]
-    B -->|"Không, đặt lại toàn bộ broker lab"| L["Sao lưu nếu có thể cần phục hồi"]
-    L --> M["Down; xác minh đúng volume"]
-    M --> N["Xóa đúng volume lab; up -d"]
+    G --> H["Run start or up -d when resuming"]
+    B -->|"No, only one exercise's data"| I["Stop related clients"]
+    I --> J["Verify exact queue/subscription"]
+    J --> K["Purge selectively and re-check"]
+    B -->|"No, reset entire lab broker"| L["Back up if recovery might still be needed"]
+    L --> M["Down; verify exact volume"]
+    M --> N["Delete exact lab volume; up -d"]
 ```
 
-**Nguyên tắc thực hành:** thao tác phá hủy phải có phạm vi xác định bằng tên thật (queue, subscription hoặc volume), kèm số liệu trước/sau; không dùng các lệnh dọn dẹp toàn Docker host như một bước reset bài học.
+**Operational principle:** destructive operations must have an explicit scope identified by real names (queue, subscription, or volume), with before/after counts; never run host-wide Docker cleanup commands as a lesson reset step.
 
-## 3. Môi trường minh họa: Artemis với Docker Compose
+## 3. Illustrative Environment: Artemis with Docker Compose
 
-Mẫu dưới đây dùng một container Artemis, một volume chứa broker instance và chỉ xuất cổng về loopback của máy học. Hãy dùng Docker Engine và Docker Compose V2. Để có kết quả ổn định giữa các buổi, trong môi trường thực tế nên **ghim tag image đã kiểm thử** thay cho `latest`; ở lab này `latest` giúp ví dụ dễ đọc nhưng có thể đổi phiên bản vào lần pull sau.
+The template below uses one Artemis container, one volume holding the broker instance, and ports published only to the lab machine's loopback interface. Use Docker Engine and Docker Compose V2. For consistent results across sessions in real setups, **pin a tested image tag** instead of `latest`; in this lab `latest` keeps the example readable, though subsequent pulls may change versions.
 
-Lưu nội dung sau thành `compose.yaml` trong **thư mục lab riêng do người học quản lý**:
+Save the following as `compose.yaml` in **a separate lab directory managed by the learner**:
 
 ```yaml
 services:
@@ -95,16 +95,16 @@ volumes:
   broker-data:
 ```
 
-**Ý nghĩa từng cấu hình:**
+**Meaning of each setting:**
 
-- `apache/artemis` là broker **Artemis**, không phải ActiveMQ Classic; ví dụ về đường dẫn volume và biến môi trường thuộc image này.
-- `/var/lib/artemis-instance` là nơi broker instance đặt cấu hình và dữ liệu trong cách đóng gói image nêu trên. Nếu thay image hoặc tự xây image, **xác minh lại đường dẫn** và file cấu hình lưu trữ của broker.
-- `broker-data` là **named volume**. Với tên project cố định `activemq-lab`, tên volume Docker thường là `activemq-lab_broker-data`.
-- Cổng 61616 là endpoint messaging và 8161 dành cho giao diện quản trị trong cấu hình image tương ứng. Cổng không tự xác định giao thức, vì một acceptor có thể nhận nhiều protocol tùy broker config.
-- Cú pháp `${ARTEMIS_PASSWORD:?...}` yêu cầu biến môi trường phải được cung cấp; không hardcode mật khẩu vào Git. Chỉ bind `127.0.0.1` để hạn chế truy cập mạng ngoài trong lab.
-- `restart: "no"` giúp buổi học diễn ra có chủ đích; `stop_grace_period` cho broker khoảng thời gian dừng sạch.
+- `apache/artemis` is the **Artemis** broker, not ActiveMQ Classic; volume paths and environment variable examples belong to this image.
+- `/var/lib/artemis-instance` is where the broker instance stores configuration and data in the packaging described above. If switching images or building your own, **re-verify the paths** and storage config files of the broker.
+- `broker-data` is a **named volume**. With fixed project name `activemq-lab`, the Docker volume name is usually `activemq-lab_broker-data`.
+- Port 61616 is the messaging endpoint and 8161 is for the management UI in this image setup. A port alone does not identify a single protocol, as an acceptor can accept multiple protocols depending on broker config.
+- `${ARTEMIS_PASSWORD:?...}` requires the environment variable to be provided; never hardcode passwords in Git. Bind only `127.0.0.1` to restrict external network access in the lab.
+- `restart: "no"` keeps lab sessions intentional; `stop_grace_period` gives the broker time for a clean shutdown.
 
-Đặt biến môi trường **trong phiên terminal thực hành**. Với Bash/WSL:
+Set the environment variable **in your active terminal session**. For Bash/WSL:
 
 ```bash
 export ARTEMIS_PASSWORD='replace-with-a-local-lab-secret'
@@ -113,7 +113,7 @@ docker compose -p activemq-lab ps
 docker compose -p activemq-lab logs --tail=100 artemis
 ```
 
-Với PowerShell:
+For PowerShell:
 
 ```powershell
 $env:ARTEMIS_PASSWORD = 'replace-with-a-local-lab-secret'
@@ -122,17 +122,17 @@ docker compose -p activemq-lab ps
 docker compose -p activemq-lab logs --tail=100 artemis
 ```
 
-Các lệnh tiếp theo giả định đang đứng trong **đúng thư mục có `compose.yaml`** và dùng cùng cờ `-p activemq-lab`. Tên project là một phần của danh tính tài nguyên: thay project có thể tạo **một volume khác** rồi gây hiểu nhầm rằng message đã biến mất.
+Subsequent commands assume you are in **the exact directory containing `compose.yaml`** and pass the same `-p activemq-lab` flag. The project name is part of the resource identity: changing the project can create **a different volume** and create the illusion that messages vanished.
 
-Trên Docker Desktop, vào `http://localhost:8161` (hoặc đường dẫn console mà image đang cung cấp) và đăng nhập bằng `lab` cùng mật khẩu đã đặt. Dùng console để kiểm tra queue, số lượng message, consumer và DLQ; giao diện cụ thể thay đổi theo phiên bản Artemis.
+On Docker Desktop, open `http://localhost:8161` (or whichever console path the image exposes) and log in with `lab` and your configured password. Use the console to check queues, message counts, consumers, and DLQs; exact UI layout varies by Artemis version.
 
-> **Điều kiện riêng của lab:** nếu đang có broker hoặc dịch vụ khác dùng 61616/8161, đổi **host port** ở vế trái, chẳng hạn `127.0.0.1:61626:61616`; khi đó client chạy trên host phải kết nối `localhost:61626`. Không đổi port container ở vế phải nếu chưa đổi listener trong broker.
+> **Lab-specific condition:** if another broker or service is already using 61616/8161, change the **host port** on the left side, such as `127.0.0.1:61626:61616`; host clients must then connect to `localhost:61626`. Do not change the container port on the right side unless you also change the broker listener.
 
-## 4. Tạo dữ liệu kiểm chứng trước khi thử dừng
+## 4. Generating Verification Data Before Testing Stop
 
-Để việc “giữ dữ liệu” có bằng chứng, hãy gửi **một message persistent** đến queue lab rồi để nó chưa được consumer xác nhận. Sau khi dừng/khởi động broker, đối chiếu queue depth hoặc nhận thông điệp bằng consumer có transaction.
+To provide evidence of "data preservation," send **a persistent message** to the lab queue and leave it unacknowledged by any consumer. After stopping and starting the broker, check queue depth or receive the message with a transacted consumer.
 
-Ví dụ Java sau dùng **Jakarta Messaging API** với client Artemis. Dự án Java cần dependency `org.apache.activemq:artemis-jakarta-client` ở phiên bản tương thích với JDK/broker đã chọn; cần chọn phiên bản client cụ thể trong build. Broker phải có queue `lab.recovery` hoặc bật chế độ auto-create phù hợp.
+The Java example below uses the **Jakarta Messaging API** with the Artemis client. The Java project needs `org.apache.activemq:artemis-jakarta-client` at a version compatible with your chosen JDK and broker; select a concrete client version in your build. The broker must have queue `lab.recovery` or appropriate auto-create enabled.
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -183,7 +183,7 @@ public class RecoveryProbe {
                 } else if (message instanceof TextMessage) {
                     System.out.println("RECEIVED=" +
                             ((TextMessage) message).getText());
-                    // Chỉ commit sau khi xác minh thông điệp.
+                    // Commit only after verifying the message.
                     ctx.commit();
                 } else {
                     ctx.rollback();
@@ -195,35 +195,35 @@ public class RecoveryProbe {
 }
 ```
 
-Thực hiện lần lượt:
+Perform step by step:
 
-1. Chạy `RecoveryProbe send`, ghi lại `SENT=<id>`.
-2. **Chưa chạy** `RecoveryProbe receive`; mở broker console, xác định queue `lab.recovery` và số message sẵn sàng/đang được giữ. Nếu queue chưa có, kiểm tra quyền tạo destination và chế độ auto-create.
-3. Chụp/ghi lại timestamp, ID và queue depth. Việc xác minh đúng nội dung quan trọng hơn chỉ nhìn bộ đếm.
-4. Dừng broker theo mục 5, khởi động lại rồi chạy `RecoveryProbe receive`. Quan sát `RECEIVED=checkpoint:<id>` trùng ID đã gửi; chương trình commit nên message đó được xác nhận và không còn chờ xử lý.
+1. Run `RecoveryProbe send` and record `SENT=<id>`.
+2. **Do not run** `RecoveryProbe receive` yet; open the broker console, find queue `lab.recovery`, and note the ready/held message count. If the queue is missing, check destination creation permissions and auto-create settings.
+3. Record the timestamp, ID, and queue depth. Verifying exact content matters more than only checking counters.
+4. Stop the broker per section 5, start it again, and run `RecoveryProbe receive`. Observe `RECEIVED=checkpoint:<id>` matching the sent ID; the program commits, so the message is acknowledged and no longer pending.
 
-**Giới hạn phép thử:** trong lab, một thông điệp nhỏ persistent và một named volume là đủ để xác minh quy trình restart. Kết quả này **không** chứng minh hệ thống đạt exactly-once, không thay thế kiểm thử mất điện/corruption/HA, và không bảo đảm message chưa commit hoặc không persistent sống qua mọi loại crash.
+**Limitations of this test:** in the lab, one small persistent message and a named volume are enough to verify restart procedures. This result **does not** prove the system achieves exactly-once, does not replace power-loss/corruption/HA testing, and does not guarantee uncommitted or non-persistent messages survive all crash types.
 
-## 5. Quy trình dừng an toàn, giữ nguyên dữ liệu
+## 5. Safe Shutdown Procedure Preserving Data
 
-Khi dừng môi trường cần bảo toàn dữ liệu, thứ tự thao tác quan trọng:
+When stopping an environment where data must be preserved, operation order matters:
 
-1. **Dừng nguồn phát mới:** tắt producer, cron/job gửi sự kiện, gateway hoặc client thử nghiệm; tránh tiếp tục phát message trong lúc broker đang shutdown.
-2. **Đưa consumer về trạng thái ổn định:** cho phép tác vụ đang chạy kết thúc và ack/commit khi thành công. Nếu xử lý lỗi, rollback hoặc đóng session theo thiết kế để broker quản lý redelivery. Không được ack một job mà nghiệp vụ chưa hoàn tất chỉ để queue trống.
-3. **Ghi mốc quan sát:** lưu số queue đang tồn tại, message count, delivering count, DLQ, durable subscription và các ID thử nghiệm. Kiểm tra còn transaction đang mở hoặc client vẫn kết nối không.
-4. **Dừng broker bằng cách graceful:** yêu cầu container/supervisor dừng tiến trình, không kill cưỡng bức ngay từ đầu.
-5. **Kiểm tra broker đã thoát thật:** chỉ khi process đã dừng mới bắt đầu thao tác sao chép journal/store kiểu *cold backup*.
+1. **Stop new message sources:** shut down producers, cron/event jobs, gateways, or test clients; avoid publishing messages while the broker is shutting down.
+2. **Bring consumers to a stable state:** let in-flight tasks finish and ack/commit upon success. On processing failure, roll back or close the session per design so the broker manages redelivery. Never acknowledge an unfinished job just to empty a queue.
+3. **Record an observation baseline:** note existing queues, message counts, delivering counts, DLQs, durable subscriptions, and test IDs. Check for open transactions or connected clients.
+4. **Stop the broker gracefully:** instruct the container/supervisor to stop the process; do not force-kill immediately.
+5. **Confirm the broker has truly exited:** only after the process has stopped should you copy journals/stores for a *cold backup*.
 
-Với Compose:
+With Compose:
 
 ```bash
 docker compose -p activemq-lab stop -t 90 artemis
 docker compose -p activemq-lab ps -a
 ```
 
-`ps -a` cần hiển thị service broker ở trạng thái **Exited/Stopped**, không còn trạng thái running. Thời gian 90 giây là ví dụ; nếu broker còn đang flush/paging hoặc hệ thống lab chịu tải lớn, cần theo dõi log và điều chỉnh timeout. Khi hết thời gian chờ, Docker có thể buộc dừng tiến trình; đây không tương đương một shutdown sạch.
+`ps -a` should show the broker service in **Exited/Stopped** state, no longer running. Ninety seconds is an example; if the broker is still flushing/paging or the lab system is under heavy load, monitor logs and adjust the timeout. Once the timeout expires, Docker may force-stop the process, which is not equivalent to a clean shutdown.
 
-Để học tiếp mà giữ nguyên container và volume:
+To resume studying while keeping the same container and volume:
 
 ```bash
 docker compose -p activemq-lab start artemis
@@ -231,26 +231,26 @@ docker compose -p activemq-lab ps
 docker compose -p activemq-lab logs --tail=100 artemis
 ```
 
-Nếu muốn **xóa và tạo mới container** nhưng giữ named volume:
+If you want to **remove and recreate the container** while preserving the named volume:
 
 ```bash
 docker compose -p activemq-lab down
 docker compose -p activemq-lab up -d
 ```
 
-Không thêm `-v`. Việc phục hồi thành công cần image vẫn trỏ đúng instance directory, quyền truy cập file đúng và broker version tương thích với format dữ liệu đã lưu.
+Do not add `-v`. Successful recovery requires the image to still point to the right instance directory, file permissions to be valid, and the broker version to be compatible with the saved data format.
 
-### 5.1. Ngừng một consumer có transaction chưa commit thì sao?
+### 5.1. What If a Consumer Stops with an Uncommitted Transaction?
 
-Giả sử consumer đọc `OrderCreated(O-1001)`, đã trừ tồn kho vào database nhưng chưa commit session JMS. Sau khi broker hoặc consumer restart, message **có thể được giao lại**, vì broker chưa có bằng chứng transaction nhận đã hoàn tất. Consumer phải **idempotent** theo khóa nghiệp vụ, ví dụ `orderId`, hoặc dùng quy trình inbox/outbox/transaction phân tán được thiết kế rõ ràng. Dừng broker một cách graceful **không** tự làm hai transaction của JMS và database trở thành nguyên tử.
+Suppose a consumer reads `OrderCreated(O-1001)`, deducts inventory in the database, and has not yet committed the JMS session. After the broker or consumer restarts, the message **may be redelivered**, because the broker has no proof the receive transaction completed. The consumer must be **idempotent** on a business key such as `orderId`, or use a clearly designed inbox/outbox/distributed transaction flow. Stopping the broker gracefully **does not** automatically make separate JMS and database transactions atomic.
 
-Ngược lại, nếu consumer đã commit JMS thì việc restart không được coi là lý do để message xuất hiện lại trong queue. Nếu sau restart thấy message ở DLQ hoặc queue khác, hãy kiểm tra redelivery, move/copy, routing và cách đối chiếu ID trước khi kết luận “broker nhân đôi thông điệp”.
+Conversely, if the consumer already committed JMS, a restart should not cause the message to reappear in the queue. If after restart you see the message in a DLQ or another queue, check redelivery, move/copy operations, routing, and ID matching before concluding "the broker duplicated the message."
 
-## 6. Sao lưu dữ liệu broker khi đã dừng (*cold backup*)
+## 6. Backing Up Broker Data While Stopped (*Cold Backup*)
 
-Để một buổi học có điểm quay lại, tạo bản sao lưu **trước thao tác xóa**. Trong ví dụ này, backup toàn bộ nội dung named volume của Artemis thay vì tự chọn riêng file journal. Cách này giảm nguy cơ thiếu bindings, paging data, large messages và cấu hình instance liên quan.
+To give a study session a rollback point, take a backup **before any delete operation**. In this example, back up the entire contents of Artemis's named volume rather than cherry-picking journal files. This reduces the risk of missing bindings, paging data, large messages, and associated instance configs.
 
-### 6.1. Xác nhận đúng volume
+### 6.1. Confirming the Exact Volume
 
 ```bash
 docker compose -p activemq-lab config --volumes
@@ -258,14 +258,14 @@ docker volume ls --filter label=com.docker.compose.project=activemq-lab
 docker volume inspect activemq-lab_broker-data
 ```
 
-Trong cấu hình lab hiện tại, `broker-data` là tên logic trong Compose, còn `activemq-lab_broker-data` là tên volume thực tế được Docker quản lý. Nếu dùng `name:` hoặc `external: true` hay đổi tên project, tên thực tế **có thể khác**; dừng tại đây và xác minh bằng `docker volume inspect` trước khi tiếp tục. Không xóa/sao lưu một volume chỉ vì tên của nó “gần giống”.
+In this lab setup, `broker-data` is the logical name in Compose, while `activemq-lab_broker-data` is the actual Docker-managed volume name. If `name:`, `external: true`, or a different project name is used, the actual name **may differ**; stop here and verify with `docker volume inspect` before proceeding. Never delete or back up a volume just because its name "looks similar."
 
-### 6.2. Đóng băng ghi và xuất một bản tar
+### 6.2. Freezing Writes and Exporting a Tar Archive
 
-Các lệnh dưới đây dùng **Bash trên Linux/macOS/WSL**, chạy tại thư mục chứa `compose.yaml`. Thư mục `backup` là thư mục trên host; hãy bảo đảm ổ đĩa đủ chỗ và đặt tên file bản sao lưu **duy nhất cho từng checkpoint**, tránh ghi đè bản cũ.
+The commands below use **Bash on Linux/macOS/WSL**, run from the directory containing `compose.yaml`. The `backup` directory is on the host; ensure sufficient disk space and give each backup file a **unique checkpoint name** to avoid overwriting prior backups.
 
 ```bash
-# Xac minh broker da dung truoc khi chay.
+# Verify the broker is stopped before running.
 docker compose -p activemq-lab ps -a
 
 mkdir -p backup
@@ -275,55 +275,55 @@ docker run --rm \
   alpine:3.20 \
   sh -c 'cd /data && tar -czf /backup/artemis-before-reset-01.tar.gz .'
 
-# Bao dam file archive mo duoc va ghi lai checksum.
+# Ensure the archive opens cleanly and record its checksum.
 tar -tzf backup/artemis-before-reset-01.tar.gz > /dev/null
 sha256sum backup/artemis-before-reset-01.tar.gz
 ```
 
-Trong PowerShell, có thể tạo thư mục bằng `New-Item -ItemType Directory -Force backup` và dùng đường dẫn tuyệt đối của thư mục đó trong `--mount type=bind,source=...,target=/backup`. Để kiểm tra checksum trên Windows:
+In PowerShell, you can create the directory with `New-Item -ItemType Directory -Force backup` and pass its absolute path in `--mount type=bind,source=...,target=/backup`. To verify checksums on Windows:
 
 ```powershell
 Get-FileHash .\backup\artemis-before-reset-01.tar.gz -Algorithm SHA256
 ```
 
-**Vì sao backup khi broker đã dừng?** Copy trực tiếp các file dữ liệu khi journal đang thay đổi có thể lấy các phần ở thời điểm khác nhau, khiến snapshot không nhất quán. Với bài thực hành local, cold backup đơn giản và đáng tin cậy hơn; hệ production muốn backup online phải dùng giải pháp đã được nhà cung cấp hỗ trợ và kiểm thử recovery.
+**Why back up while the broker is stopped?** Copying data files directly while the journal is mutating can capture files from different points in time, creating an inconsistent snapshot. For local labs, cold backups are simpler and more reliable; production systems needing online backups must use vendor-supported backup mechanisms with tested recovery.
 
-**Sao lưu không chỉ có file tar:** ghi lại tag/image digest đang chạy, `compose.yaml`, project name, đường dẫn mount, cấu hình broker ngoài volume nếu có, cấu hình security/credential và phiên bản client. Lưu mật khẩu/secret trong kho quản lý bí mật phù hợp; không đưa credential vào bản hướng dẫn hoặc commit lên Git.
+**Backups are more than just a tar file:** record the running image tag/digest, `compose.yaml`, project name, mount paths, any broker configs outside the volume, security/credential setup, and client versions. Store passwords/secrets in an appropriate secret vault; never include credentials in guides or commit them to Git.
 
-Đọc được bảng nội dung file tar **chưa** đồng nghĩa khôi phục được broker. Một bản sao lưu đạt yêu cầu còn phải được **restore thử** vào môi trường lab độc lập và kiểm tra message, destination, transaction state, security và log recovery.
+Being able to list a tar archive's contents **does not** equate to being able to restore the broker. A valid backup must also be **test-restored** into an isolated lab environment, verifying messages, destinations, transaction state, security, and recovery logs.
 
-## 7. Đặt lại bài thực hành theo phạm vi đã chọn
+## 7. Resetting the Lab According to Selected Scope
 
-Có ba cấp đặt lại. Quyết định đúng cấp giúp tránh “sửa được bài này nhưng phá bài khác”.
+There are three reset levels. Picking the right level prevents "fixing one exercise while breaking another."
 
-### 7.1. Cấp A — Khởi động lại chương trình, giữ dữ liệu broker
+### 7.1. Level A — Restarting Programs While Keeping Broker Data
 
-Áp dụng khi muốn thử lại một đoạn code consumer, thay JVM flags hoặc quan sát redelivery mà **không** xóa backlog:
+Use when you want to retry consumer code, change JVM flags, or observe redelivery **without** deleting backlog:
 
-1. Dừng riêng producer/consumer Java.
-2. Kiểm tra transaction cuối đã commit/rollback chưa; ghi nhận một message ID mẫu.
-3. Chạy lại ứng dụng, **không** purge queue hoặc tạo lại volume.
-4. Nếu message đến lần nữa, kiểm tra acknowledgment, redelivery count và idempotency.
+1. Stop only the Java producer/consumer.
+2. Check whether the last transaction committed or rolled back; note a sample message ID.
+3. Re-run the application **without** purging the queue or recreating the volume.
+4. If the message arrives again, inspect acknowledgment, redelivery count, and idempotency.
 
-Trong cấp A, không cần dừng broker. Việc restart ứng dụng không đồng nghĩa với restart broker và không bảo đảm reset số lần giao lại của một message.
+In Level A, there is no need to stop the broker. Restarting the application is not the same as restarting the broker and does not guarantee resetting a message's delivery count.
 
-### 7.2. Cấp B — Xóa dữ liệu một queue/subscription, giữ broker
+### 7.2. Level B — Clearing Data in One Queue/Subscription While Keeping the Broker
 
-Áp dụng khi lab `lab.recovery` có các message cũ khiến kết quả thực hành sai lệch, nhưng cần giữ queue của bài khác hoặc cần giữ cấu hình người dùng, address và policy.
+Use when `lab.recovery` has stale messages skewing results, while you need to preserve queues from other exercises or retain user, address, and policy configurations.
 
-**Các bước kiểm soát:**
+**Controlled steps:**
 
-1. Dừng producer/consumer **đang dùng queue mục tiêu**; nếu không, queue có thể nhận message mới trong lúc purge.
-2. Trên broker console, xác minh đầy đủ **address, queue name, routing type**, số message ready/delivering và ID mẫu; không chỉ dựa vào một tên hiển thị.
-3. Nếu muốn giữ dữ liệu trước khi xóa, thực hiện backup/snapshot phù hợp hoặc xuất message qua công cụ quản trị được hỗ trợ.
-4. Dùng thao tác **Purge/Remove messages** trên **đúng queue**; tuyệt đối phân biệt với **Delete queue/address** vì thao tác xóa tài nguyên có thể làm mất binding/subscription.
-5. Xác minh message count và delivering count sau khi purge; nếu một consumer vẫn giữ message chưa ack, cần cho client đóng/rollback rồi kiểm tra lại.
-6. Ghi biên bản: queue nào đã purge, ai thực hiện, thời điểm, số message trước/sau và cách tạo lại dữ liệu.
+1. Stop producers/consumers **using the target queue**; otherwise, the queue may receive new messages during the purge.
+2. In the broker console, verify the exact **address, queue name, routing type**, ready/delivering counts, and sample IDs; do not rely solely on a display name.
+3. If you might need the data before deletion, take an appropriate backup/snapshot or export messages via a supported management tool.
+4. Use **Purge/Remove messages** on the **exact queue**; strictly distinguish this from **Delete queue/address**, since deleting the resource removes bindings/subscriptions.
+5. Check message count and delivering count after purging; if a consumer still holds unacknowledged messages, close or roll back that client and re-check.
+6. Log the action: which queue was purged, by whom, when, before/after counts, and how to regenerate test data.
 
-Tên nút, lệnh quản trị và API cụ thể của Classic/Artemis khác nhau theo phiên bản. Nếu bài thực hành yêu cầu tự động hóa việc làm rỗng queue, có thể dùng **một consumer riêng** với transaction để nhận và commit từng message; nhưng đây là **tiêu thụ và xác nhận**, không phải backup:
+Exact button names, admin commands, and APIs differ across Classic/Artemis versions. If the lab needs to automate draining a queue, you can use **a dedicated consumer** in a transaction to receive and commit each message; however, this is **consuming and acknowledging**, not a backup:
 
 ```java
-// CHI DUNG TRONG LAB DA XAC MINH DUNG QUEUE; cac bien da khai bao.
+// USE ONLY IN LABS AFTER VERIFYING THE RIGHT QUEUE; variables already declared.
 try (JMSContext ctx = factory.createContext(
         user, password, JMSContext.SESSION_TRANSACTED)) {
     Queue queue = ctx.createQueue("lab.recovery");
@@ -333,7 +333,7 @@ try (JMSContext ctx = factory.createContext(
     for (Message message = consumer.receiveNoWait();
             message != null;
             message = consumer.receiveNoWait()) {
-        // Chi commit khi da xac minh day la du lieu thu nghiem can xoa.
+        // Commit only after confirming this is test data meant to be removed.
         ctx.commit();
         removed++;
     }
@@ -341,199 +341,199 @@ try (JMSContext ctx = factory.createContext(
 }
 ```
 
-Đoạn code trên **cố ý xóa** message bằng cách commit sau khi nhận. Chỉ chạy khi không còn producer/consumer khác can thiệp, có quyền trên queue và đã xác nhận phạm vi. Với queue lớn, tốt hơn dùng thao tác quản trị/purge được broker hỗ trợ; nếu dùng consumer, cần kiểm soát batch, lỗi giữa chừng và audit.
+The snippet above **intentionally removes** messages by committing after receive. Run it only when no other producer/consumer is active, with proper queue permissions, and after verifying scope. For large queues, prefer broker-supported management/purge operations; if using a consumer, handle batching, mid-run failures, and auditing.
 
-**Với topic:** queue của một durable subscription có thể mang dữ liệu lưu riêng. Xóa toàn bộ topic/address để “làm sạch” một subscriber có thể ảnh hưởng subscriber khác. Hãy xác định subscription ID, client ID, shared/durable semantics và broker-specific subscription queue trước khi xóa.
+**For topics:** a durable subscription's queue may store its own retained messages. Deleting an entire topic/address to "clean up" one subscriber can disrupt other subscribers. Identify subscription ID, client ID, shared/durable semantics, and broker-specific subscription queues before deleting.
 
-**Với DLQ:** purge queue gốc **không có nghĩa** DLQ đã sạch; ngược lại purge DLQ làm mất bằng chứng lỗi. Hãy coi DLQ là một nguồn dữ liệu cần quyết định riêng: giữ để điều tra, replay có chọn lọc, hay xóa message thử nghiệm có chủ đích.
+**For DLQs:** purging the original queue **does not** clean the DLQ; conversely, purging the DLQ destroys failure evidence. Treat the DLQ as a separate data source requiring its own decision: retain for investigation, selectively replay, or intentionally delete test messages.
 
-### 7.3. Cấp C — Đặt lại toàn bộ broker lab về trạng thái sạch
+### 7.3. Level C — Resetting the Entire Lab Broker to a Clean State
 
-Áp dụng khi cần bắt đầu lại từ broker instance mới hoàn toàn: xóa dữ liệu journal/store, queue/subscription được lưu động, DLQ, message cũ và trạng thái lab phát sinh trong volume. **Đây là thao tác phá hủy dữ liệu đã lưu trong named volume của ví dụ.** Chỉ thực hiện trong project lab đúng tên và sau khi đã lưu bản sao nếu còn khả năng cần phục hồi.
+Use when starting over from a completely fresh broker instance: clearing journal/store data, dynamically persisted queues/subscriptions, DLQs, old messages, and lab state accumulated in the volume. **This destroys data stored in the example's named volume.** Perform this only on the exact named lab project and after saving a backup if recovery might still be needed.
 
-**Trình tự chính xác cho Compose ví dụ:**
+**Exact sequence for the example Compose setup:**
 
 ```bash
-# 1. Dung producer/consumer truoc; sau do dung broker.
+# 1. Stop producers/consumers first; then stop the broker.
 docker compose -p activemq-lab stop -t 90 artemis
 docker compose -p activemq-lab ps -a
 
-# 2. Xoa container cua dung Compose project, GIU volume.
+# 2. Remove containers of the right Compose project, KEEPING the volume.
 docker compose -p activemq-lab down
 
-# 3. Xac minh ten volume, chi xoa khi dung volume cua lab nay.
+# 3. Verify the volume name; delete only when certain it belongs to this lab.
 docker volume inspect activemq-lab_broker-data
 docker volume rm activemq-lab_broker-data
 
-# 4. Tao lai instance va named volume sach.
+# 4. Recreate the instance and a clean named volume.
 docker compose -p activemq-lab up -d
 docker compose -p activemq-lab ps
 docker compose -p activemq-lab logs --tail=100 artemis
 ```
 
-Điểm cần nhớ: `down` một mình vẫn giữ named volume; chính `docker volume rm activemq-lab_broker-data` làm mất dữ liệu bền vững của broker trong ví dụ. Cách xóa **đúng một volume đã xác minh** dễ kiểm soát hơn `down -v` nếu Compose project có nhiều service/volume. Nếu volume bị báo “in use”, dừng và tìm container còn gắn nó; không dùng lệnh dọn dẹp hàng loạt để ép xóa.
+Key point: `down` alone preserves the named volume; it is `docker volume rm activemq-lab_broker-data` that deletes the broker's persistent data in this example. Deleting **one verified volume** is easier to control than `down -v` when a Compose project has multiple services/volumes. If the volume reports "in use," stop and find the container still holding it; never run bulk prune commands to force deletion.
 
-Sau khi tạo lại, kiểm tra danh sách queue/addresses và message count. Nếu broker tự tạo queue hoặc bootstrap cấu hình khai báo sẵn, một số destination có thể xuất hiện lại ngay từ đầu. **“Instance sạch” không nhất thiết có danh sách destination rỗng**: cấu hình khởi tạo có thể tái tạo tài nguyên.
+After recreating, check the queue/address list and message counts. If the broker auto-creates queues or bootstraps pre-declared configs, some destinations may reappear right away. A **"clean instance" does not necessarily have an empty destination list**: startup configuration can recreate resources.
 
-Đồng thời cần quyết định dữ liệu ứng dụng: database của consumer, bảng chống trùng lặp, file event và cache có thể vẫn tồn tại. Reset broker nhưng giữ database là một **kịch bản có chủ đích** để kiểm thử idempotency; reset tất cả là kịch bản khác, nằm ngoài volume broker này.
+You must also decide about application data: consumer databases, deduplication tables, event files, and caches may still exist. Resetting the broker while keeping the database is an **intentional scenario** for testing idempotency; resetting everything is a separate scenario outside this broker volume.
 
-## 8. Khôi phục lại checkpoint đã sao lưu
+## 8. Restoring a Saved Checkpoint
 
-Khôi phục không giống “chạy lại container”. Ta phải đưa **dữ liệu broker từ bản backup** về volume mà container Artemis thực sự gắn. Thực hiện trong môi trường lab tách biệt hoặc khi đã dừng toàn bộ writer; dùng **cùng image/tag đã tạo backup**, trừ khi có kế hoạch migration đã được kiểm thử.
+Restoring is not the same as "restarting the container." You must place **broker data from the backup** back into the volume actually mounted by the Artemis container. Perform this in an isolated lab environment or when all writers are stopped; use **the exact same image/tag that created the backup**, unless following a tested migration plan.
 
-Quy trình dưới đây giả định file `backup/artemis-before-reset-01.tar.gz` do mục 6 tạo ra, tên project và đường dẫn volume vẫn giữ nguyên, và bạn **cho phép thay toàn bộ dữ liệu broker hiện có**:
+The procedure below assumes `backup/artemis-before-reset-01.tar.gz` created in section 6, the same project name and volume path, and permission to **replace all existing broker data**:
 
 ```bash
-# 1. Dung va bo container, khong de broker ghi du lieu.
+# 1. Stop and remove container so the broker is not writing data.
 docker compose -p activemq-lab stop -t 90 artemis
 docker compose -p activemq-lab down
 
-# 2. Thay volume lab hien tai bang volume rong.
+# 2. Replace the current lab volume with an empty volume.
 docker volume inspect activemq-lab_broker-data
 docker volume rm activemq-lab_broker-data
 
-# 3. Tao container (CHUA CHAY) de Compose tao volume dung metadata.
+# 3. Create container (WITHOUT STARTING) so Compose initializes volume metadata.
 docker compose -p activemq-lab create artemis
 
-# 4. Giai nen backup vao volume khi broker chua chay.
+# 4. Extract backup into the volume while the broker is stopped.
 docker run --rm \
   --mount type=volume,source=activemq-lab_broker-data,target=/data \
   --mount type=bind,source="$(pwd)/backup",target=/backup,readonly \
   alpine:3.20 \
   sh -c 'cd /data && tar -xzf /backup/artemis-before-reset-01.tar.gz'
 
-# 5. Khoi dong broker voi du lieu da phuc hoi.
+# 5. Start the broker with the restored data.
 docker compose -p activemq-lab up -d
 docker compose -p activemq-lab logs --tail=100 artemis
 ```
 
-**Trước khi restore:** kiểm tra checksum và archive; tránh giải nén một file không rõ nguồn gốc. Đây là thao tác **thay thế** dữ liệu hiện tại: nếu còn message cần giữ từ lần chạy sau bản backup, hãy backup lần nữa dưới tên khác trước khi xóa volume. Sau khi restore, xác nhận ownership/permission của dữ liệu, broker khởi động không báo lỗi journal, queue/address hiện đúng, ID message kiểm thử có thể đọc được và thông tin security vẫn hoạt động.
+**Before restoring:** verify checksums and archives; avoid extracting files of unknown origin. This operation **replaces** current data: if messages generated after the backup still need to be kept, back them up under a different name before deleting the volume. After restoring, verify data ownership/permissions, confirm the broker starts without journal errors, queues/addresses appear properly, test message IDs are readable, and security credentials still work.
 
-Không nên coi việc khởi động thành công là đầy đủ. Hãy chạy lại phép thử `RecoveryProbe receive` hoặc xem message ID/queue depth so với checkpoint để chứng minh **dữ liệu có thể sử dụng được**, không chỉ là có file trên volume.
+Do not treat a successful startup alone as sufficient. Re-run `RecoveryProbe receive` or compare message IDs/queue depth against the checkpoint to prove **the data is usable**, not merely present on the volume.
 
-### 8.1. Lưu ý về mật khẩu, image và phiên bản
+### 8.1. Notes on Passwords, Images, and Versions
 
-Một broker instance đã tồn tại có thể chứa cấu hình user/role trong volume. Thay `ARTEMIS_PASSWORD` ở môi trường shell rồi restart **không mặc nhiên cập nhật** credential đã khởi tạo trong instance. Khi restore, dùng cấu hình bảo mật cùng phiên bản/phương thức khởi tạo và kiểm tra tài khoản thực tế; đừng đặt lại mật khẩu bằng cách xóa volume ngoài ý muốn.
+An existing broker instance may store user/role configurations inside the volume. Changing `ARTEMIS_PASSWORD` in your shell and restarting **does not automatically update** credentials initialized inside the instance. When restoring, use the security configuration from the matching version/init method and test the actual account; do not accidentally reset passwords by deleting volumes.
 
-Không dùng snapshot từ một phiên bản broker mới để “downgrade” sang bản cũ mà không có hướng dẫn tương thích. Nếu muốn nâng cấp, thử trên **bản sao độc lập**, giữ bản gốc và ghi lại version/format để có đường lui.
+Do not use a snapshot from a newer broker version to "downgrade" to an older version without compatibility guidance. To upgrade, test on **an independent copy**, retain the original, and record versions/formats so you have a fallback path.
 
-## 9. Nếu dùng ActiveMQ Classic hoặc cài broker trực tiếp
+## 9. When Using ActiveMQ Classic or Direct Host Installation
 
-Các nguyên tắc “dừng sạch → xác định storage → sao lưu nhất quán → chỉ xóa đúng phạm vi → phục hồi kiểm chứng” vẫn áp dụng, nhưng **đường dẫn dữ liệu và công cụ quản trị không giống Artemis**.
+The principles "clean stop → identify storage → consistent backup → scope-restricted deletion → verified recovery" still apply, yet **data paths and management tools differ from Artemis**.
 
-| Đặc điểm | ActiveMQ Artemis | ActiveMQ Classic |
+| Aspect | ActiveMQ Artemis | ActiveMQ Classic |
 |---|---|---|
-| Kho dữ liệu điển hình | Journal/bindings/paging/large-messages của Artemis, phụ thuộc `broker.xml` và instance directory | Thường dùng persistence adapter **KahaDB** trong data directory; đường dẫn thay đổi theo cấu hình broker |
-| Vị trí cần kiểm tra | `broker.xml`, cấu hình journal, paging và volume/container mount | `activemq.xml`, persistence adapter, data directory và mount |
-| Đối tượng routing | Address, queue, anycast/multicast, JMS queue/topic mapping | Queue, topic và các cấu hình broker/durable subscription riêng |
-| Lệnh quản trị | CLI/console/JMX/management operation tùy phiên bản Artemis | CLI/console/JMX tùy phiên bản Classic |
-| Thao tác xóa an toàn | Purge đúng queue hoặc reset đúng **instance volume** | Purge đúng destination hoặc reset đúng **data store** sau shutdown |
+| Typical data store | Artemis journal/bindings/paging/large-messages, depending on `broker.xml` and instance directory | Typically **KahaDB** persistence adapter in the data directory; paths vary by broker config |
+| Places to inspect | `broker.xml`, journal/paging settings, and volume/container mounts | `activemq.xml`, persistence adapter, data directory, and mounts |
+| Routing objects | Addresses, queues, anycast/multicast, JMS queue/topic mapping | Queues, topics, and Classic's own broker/durable subscription settings |
+| Management commands | CLI/console/JMX/management operations depending on Artemis version | CLI/console/JMX depending on Classic version |
+| Safe deletion | Purge exact queue or reset exact **instance volume** | Purge exact destination or reset exact **data store** after shutdown |
 
-### 9.1. Khi broker chạy bằng service hoặc script trên host
+### 9.1. When the Broker Runs as a Host Service or Script
 
-Quy trình tổng quát:
+General procedure:
 
-1. Xác định chính xác **instance đang chạy**, PID/service name, cổng và file cấu hình được load.
-2. Ngừng producer/consumer, hoàn tất hoặc rollback các transaction đang mở.
-3. Dừng qua đúng process supervisor (ví dụ systemd/service manager, script service do bản phân phối cài đặt); đợi tiến trình thực sự thoát.
-4. Xác định mọi thư mục persistence thực dùng trong `broker.xml` hoặc `activemq.xml`. **Không suy đoán đường dẫn từ tài liệu của bản khác.**
-5. Sao lưu cả storage và cấu hình liên quan, lưu cùng phiên bản broker; xác minh backup rồi mới sửa/xóa.
-6. Khởi động qua supervisor, đọc log recovery và kiểm tra message/subscription.
+1. Identify the exact **running instance**, PID/service name, ports, and loaded config file.
+2. Stop producers/consumers and finish or roll back open transactions.
+3. Stop via the right process supervisor (e.g., systemd/service manager, distribution-installed service script); wait for the process to actually exit.
+4. Identify every persistence directory actually used in `broker.xml` or `activemq.xml`. **Do not guess paths from another version's documentation.**
+5. Back up both storage and related configurations along with the broker version; verify the backup before modifying or deleting.
+6. Start via the supervisor, inspect recovery logs, and verify messages/subscriptions.
 
-Với Classic, ví dụ một cài đặt từ bộ phân phối có thể dùng `bin/activemq stop`, nhưng dịch vụ được quản lý bởi hệ điều hành có thể cần lệnh của supervisor thay thế. Với Artemis, tên script quản lý service phụ thuộc cách tạo instance và nền tảng; không dùng lệnh của Classic để điều khiển Artemis.
+With Classic, a distribution install might use `bin/activemq stop`, whereas an OS-managed service may require the supervisor command instead. With Artemis, service script names depend on how the instance was created and the platform; never use Classic commands to control Artemis.
 
-**Không xóa chọn lọc** một file KahaDB, một segment journal, riêng thư mục bindings hoặc paging chỉ vì muốn dọn message. Các thành phần store có liên hệ với nhau và có thể mang metadata/transaction cần thiết cho recovery. Khi muốn reset toàn bộ instance cục bộ, thực hiện sau khi dừng và backup rồi xóa **đúng data directory đã xác nhận** theo hướng dẫn của broker; khi chỉ muốn reset một queue, dùng management API/console.
+**Never selectively delete** a single KahaDB file, a single journal segment, or only the bindings/paging directory just to clear messages. Store components are interdependent and may carry metadata/transactions needed for recovery. To reset an entire local instance, do so after stopping and backing up, then delete **the exact verified data directory** per broker documentation; to reset just one queue, use the management API/console.
 
-### 9.2. Docker bind mount khác named volume ở điểm nào?
+### 9.2. How Do Docker Bind Mounts Differ from Named Volumes?
 
-Nếu Compose dùng bind mount như `./broker-data:/var/lib/artemis-instance`, dữ liệu nằm trong thư mục host `./broker-data`. `docker compose down -v` **không tự xóa nội dung bind mount**, nhưng xóa thư mục host hoặc lệnh cleanup bên ngoài vẫn có thể làm mất dữ liệu. Đường dẫn tương đối còn phụ thuộc nơi Compose resolve file; chạy Compose từ thư mục khác hoặc đổi file có thể vô tình dùng data directory khác.
+If Compose uses a bind mount like `./broker-data:/var/lib/artemis-instance`, data resides in the host directory `./broker-data`. `docker compose down -v` **does not automatically delete bind-mount contents**, yet deleting the host directory or running external cleanup scripts can still lose data. Relative paths also depend on where Compose resolves the file; running Compose from another directory or switching files can inadvertently point to a different data directory.
 
-Với named volume, Docker quản lý location vật lý; dùng `docker volume inspect` và thao tác volume thay vì tìm thư mục nội bộ của Docker Desktop. Trong cả hai trường hợp, chỉ sao chép dữ liệu store kiểu cold backup sau khi broker dừng hoặc dùng cơ chế snapshot nhất quán đã được hỗ trợ.
+With named volumes, Docker manages physical storage locations; use `docker volume inspect` and volume commands instead of digging into Docker Desktop's internal directories. In both cases, copy store data as a cold backup only after the broker stops, or use a supported consistent snapshot mechanism.
 
-## 10. Kịch bản kiểm thử sau dừng, reset và phục hồi
+## 10. Test Scenarios After Stop, Reset, and Recovery
 
-Mỗi kịch bản cần có **điều kiện ban đầu, thao tác, kết quả kỳ vọng và bằng chứng**. Dùng queue riêng `lab.recovery` và message ID để tránh nhiễu bài khác.
+Every scenario needs **initial conditions, actions, expected outcomes, and evidence**. Use a dedicated queue `lab.recovery` and message IDs to avoid interfering with other exercises.
 
-| Kịch bản | Chuẩn bị | Thao tác | Kết quả mong đợi |
+| Scenario | Preparation | Action | Expected outcome |
 |---|---|---|---|
-| **Dừng và mở lại** | Gửi 1 persistent message, chưa consume | `stop` → `start` | Vẫn nhận được message có ID đã ghi |
-| **Tạo mới container giữ data** | Tương tự | `down` → `up -d`, không `-v` | Message vẫn tồn tại nếu storage/config tương thích |
-| **Consume có commit** | Có 1 message | Consumer nhận và `commit()`; restart broker | Message đã ack không còn chờ nhận lại |
-| **Consumer rollback** | Có 1 message | Consumer nhận rồi `rollback()` | Message có thể được redeliver theo chính sách; không mặc định xuất hiện ngay |
-| **Selective purge** | Queue lab có dữ liệu; queue khác có dữ liệu | Purge chỉ `lab.recovery` | Queue lab sạch; queue khác và DLQ không bị tác động ngoài dự tính |
-| **Full reset** | Có dữ liệu và bản backup | `down` → xóa đúng volume → `up -d` | Broker được tạo lại từ config/image; dữ liệu cũ trên volume đã mất |
-| **Restore checkpoint** | Có file archive trước reset | Dừng, tạo volume rỗng, giải nén backup, khởi động | Message và queue state khớp checkpoint (trừ khác biệt do thời điểm snapshot/transaction) |
-| **Durable topic subscription** | Đã tạo durable subscriber trước khi offline | Gửi khi subscriber offline, restart broker | Subscription phù hợp có thể nhận sự kiện khi trở lại, theo retention/config |
+| **Stop and reopen** | Send 1 persistent message, do not consume | `stop` → `start` | Still receives the message with the recorded ID |
+| **Recreate container keeping data** | Same | `down` → `up -d`, no `-v` | Message remains if storage/config are compatible |
+| **Consume with commit** | 1 message present | Consumer receives and calls `commit()`; restart broker | Acknowledged message is no longer pending |
+| **Consumer rollback** | 1 message present | Consumer receives then calls `rollback()` | Message can be redelivered per policy; may not appear immediately |
+| **Selective purge** | Lab queue has data; another queue has data | Purge only `lab.recovery` | Lab queue is empty; other queues and DLQ are unaffected |
+| **Full reset** | Data and backup present | `down` → delete exact volume → `up -d` | Broker rebuilt from config/image; old volume data gone |
+| **Restore checkpoint** | Pre-reset archive exists | Stop, create empty volume, extract backup, start | Messages and queue state match checkpoint (aside from snapshot/transaction timing differences) |
+| **Durable topic subscription** | Durable subscriber created before going offline | Send while offline, restart broker | Matching subscription can receive events upon return, per retention/config |
 
-### 10.1. Mẫu sổ theo dõi tối thiểu
+### 10.1. Minimal Tracking Log Template
 
-Nên ghi lại sau mỗi lần kết thúc lab, ngay cả khi chỉ một người làm:
+Record after finishing each lab session, even when working solo:
 
 ```text
 Lab ID: artemis-recovery-01
-Broker: Artemis (ghi image tag/digest)
+Broker: Artemis (record image tag/digest)
 Compose project: activemq-lab
 Volume: activemq-lab_broker-data
 Destination: lab.recovery
-Message ID / business key: <gia-tri-thuc-te>
-Ready / delivering / DLQ truoc: <so-lieu-thuc-te>
+Message ID / business key: <actual-value>
+Ready / delivering / DLQ before: <actual-counts>
 Action: stop | restart | selective-purge | full-reset | restore
 Backup: backup/artemis-before-reset-01.tar.gz (SHA-256: ...)
-Ready / delivering / DLQ sau: <so-lieu-thuc-te>
-Ket qua nhan message: <ID khop/khong khop>
+Ready / delivering / DLQ after: <actual-counts>
+Receive result: <ID matched/mismatched>
 ```
 
-Đừng chỉ ghi “đã chạy thành công”: thông tin trên giúp phân biệt message đang ở queue gốc, đã ack, hết hạn, bị chuyển DLQ, đang delivering hay nằm trên volume khác.
+Do not just write "ran successfully": the details above distinguish whether a message is in the original queue, acknowledged, expired, moved to the DLQ, currently delivering, or sitting on a different volume.
 
-## 11. Xử lý sự cố thường gặp
+## 11. Troubleshooting Common Issues
 
-### 11.1. Restart xong queue trống
+### 11.1. Queue Is Empty After Restart
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Client có gửi `PERSISTENT` và transaction producer có commit không? Có phải consumer đã ack trước khi dừng?
-2. Message có TTL/expiration hoặc chính sách dọn dẹp khiến nó hết hạn không?
-3. `docker compose -p ...` có dùng **cùng project** không? `docker volume ls`/`inspect` có cho thấy đúng named volume đang mount vào broker không?
-4. Broker có đọc đúng journal/store hay tạo một instance mới tại đường dẫn khác? Có thay image, quyền file hoặc cấu hình persistence không?
-5. Queue/address/routing type có đúng không? Message có được chuyển DLQ, expiry address hoặc một queue subscription khác không?
+1. Did the client send `PERSISTENT` and did the producer transaction commit? Did a consumer acknowledge it before shutdown?
+2. Did message TTL/expiration or cleanup policies expire it?
+3. Did `docker compose -p ...` use **the exact same project**? Do `docker volume ls`/`inspect` show the right named volume mounted to the broker?
+4. Did the broker read the right journal/store or initialize a new instance at another path? Did the image, file permissions, or persistence config change?
+5. Are queue/address/routing type right? Was the message moved to a DLQ, expiry address, or another subscription queue?
 
-Không vội khôi phục backup hoặc xóa thêm dữ liệu trước khi xác nhận nguyên nhân, vì thao tác đó có thể che mất bằng chứng.
+Do not rush to restore a backup or delete more data before confirming the root cause, as doing so can destroy evidence.
 
-### 11.2. Stop mãi chưa xong hoặc journal báo lỗi lúc start
+### 11.2. Stop Hangs or Journal Errors on Startup
 
-Theo dõi `docker compose ... logs`, trạng thái process và khả năng flush; tránh vội dùng `docker kill` nếu broker còn đang shutdown bình thường. Nếu đã bị dừng cưỡng bức, broker có thể phải recovery khi khởi động; để recovery hoàn thành, kiểm tra log, disk full, permission, mount và image/version trước khi xử lý dữ liệu. **Không tự xóa segment journal** để “thông lỗi”.
+Inspect `docker compose ... logs`, process status, and flushing progress; avoid jumping straight to `docker kill` while the broker is still shutting down normally. If it was force-killed, the broker may need to run recovery on startup; let recovery finish and check logs, disk full, permissions, mounts, and image/version before touching data. **Never delete journal segments** to "clear an error."
 
-### 11.3. Mất dữ liệu sau `down -v`
+### 11.3. Data Lost After `down -v`
 
-Kiểm tra ngay loại mount và danh sách volume còn tồn tại. Nếu named volume thật sự đã bị xóa, Docker không tự phục hồi dữ liệu từ image. Khôi phục từ bản backup độc lập nếu có. Nếu chỉ đổi tên project, có thể volume cũ còn tồn tại nhưng container mới gắn volume khác; xác minh volume bằng `docker volume ls` và `inspect`, không kết luận mất dữ liệu trước khi tra cứu.
+Immediately check mount types and the list of remaining volumes. If the named volume was truly deleted, Docker cannot recover data from the image. Restore from an independent backup if available. If only the project name changed, the old volume may still exist while the new container attached a different volume; verify via `docker volume ls` and `inspect` before concluding data is lost.
 
-### 11.4. Gửi được nhưng không thấy message, hoặc số lượng tăng lại
+### 11.4. Sent Successfully, Yet Message Not Visible or Count Increases Again
 
-Một queue có consumer đang hoạt động có thể đưa message sang trạng thái **delivering/in-flight**, nên chỉ nhìn số **ready** là chưa đủ. Một producer vẫn chạy có thể làm queue tăng lại sau purge. Một consumer rollback liên tục có thể làm tăng delivery count và cuối cùng chuyển message sang DLQ. Khi debug, dừng các client không liên quan và so sánh **message ID, ready, delivering, consumer count, DLQ, log** trong cùng một khoảng thời gian.
+A queue with an active consumer may move messages into **delivering/in-flight** state, so checking only the **ready** count is insufficient. A still-running producer can cause the queue to refill after a purge. A consumer rolling back repeatedly can increment the delivery count and eventually move the message to the DLQ. When debugging, stop unrelated clients and compare **message ID, ready, delivering, consumer count, DLQ, and logs** over the same time window.
 
-### 11.5. Restore xong đăng nhập thất bại hoặc broker không lên
+### 11.5. Login Fails or Broker Fails to Start After Restore
 
-Kiểm tra bản sao có bao gồm config/security hay không, file owner/permission, image version và việc environment variable chỉ được áp dụng khi khởi tạo instance lần đầu. Nếu restore từ bản khác broker/version, không xóa dữ liệu để thử ngẫu nhiên; tạo lab tách biệt với image tương ứng bản backup và kiểm tra kết quả ở đó.
+Verify whether the backup included configs/security, file ownership/permissions, image version, and recall that environment variables apply only during initial instance creation. If restoring from a different broker/version, do not delete data to experiment blindly; create an isolated lab with the image matching the backup and inspect results there.
 
-## 12. Checklist kết thúc buổi thực hành
+## 12. End-of-Session Checklist
 
-- [ ] Đã xác định **mục tiêu**: giữ dữ liệu, purge một bài hay reset toàn bộ.
-- [ ] Đã dừng producer; consumer không còn transaction nghiệp vụ dở dang không rõ kết quả.
-- [ ] Đã ghi queue/address, message ID, ready/delivering, DLQ, durable subscription cần giữ.
-- [ ] Đã xác minh project/container/volume hoặc data directory đúng môi trường lab.
-- [ ] Nếu cần checkpoint, đã dừng broker, tạo backup, kiểm chứng archive/checksum và lưu version/config.
-- [ ] Chỉ thực thi lệnh xóa sau khi xác nhận phạm vi; không dùng `down -v` như thao tác thoát thông thường.
-- [ ] Đã start lại, xem log recovery, kiểm tra dữ liệu và đối chiếu message ID với kết quả kỳ vọng.
-- [ ] Đã phân biệt kết quả của broker với dữ liệu database/idempotency của consumer.
+- [ ] Defined the **goal**: keep data, purge one exercise, or full reset.
+- [ ] Stopped producers; consumers have no ambiguous in-flight business transactions.
+- [ ] Recorded queues/addresses, message IDs, ready/delivering, DLQ, and durable subscriptions to keep.
+- [ ] Verified the right project/container/volume or data directory for the lab environment.
+- [ ] If checkpointing, stopped the broker, took a backup, verified archive/checksum, and recorded versions/configs.
+- [ ] Executed delete commands only after confirming scope; never used `down -v` as a casual exit step.
+- [ ] Restarted, inspected recovery logs, verified data, and matched message IDs against expected results.
+- [ ] Distinguished broker outcomes from consumer database/idempotency state.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Tình huống 1:** Bạn gửi `OrderCreated` ở chế độ persistent, chưa có consumer. Bạn chạy `docker compose down` rồi `up -d` với **cùng project và cùng named volume**, nhưng queue trống. Hãy nêu ít nhất bốn điều phải kiểm tra **trước** khi kết luận broker làm mất message.
+**Scenario 1:** You sent `OrderCreated` in persistent mode with no consumer running. You ran `docker compose down` followed by `up -d` with **the same project and the same named volume**, yet the queue is empty. State at least four things to check **before** concluding the broker lost the message.
 
-**Tình huống 2:** Ba bài thực hành dùng queue `lab.orders`, `lab.payments` và `lab.recovery`. Chỉ bài `lab.recovery` cần làm lại từ đầu. Hãy chọn cấp reset, những số liệu phải chụp trước/sau, và giải thích vì sao xóa toàn bộ volume là sai phạm vi.
+**Scenario 2:** Three exercises use queues `lab.orders`, `lab.payments`, and `lab.recovery`. Only `lab.recovery` needs to be redone from scratch. Choose the reset level, state which metrics to capture before/after, and explain why deleting the whole volume is the wrong scope.
 
-**Tình huống 3:** Consumer xử lý xong đơn trong database rồi JVM chết trước khi commit JMS. Sau restart, đơn được nhận lại. Hãy chỉ ra vì sao snapshot volume/`stop` không loại bỏ được tình huống này và đề xuất khóa idempotency.
+**Scenario 3:** A consumer finished processing an order in the database, then the JVM crashed before committing JMS. After restart, the order is delivered again. Explain why volume snapshots/`stop` cannot eliminate this case and propose an idempotency key.
 
-**Tình huống 4:** Một người học có file backup volume nhưng không ghi phiên bản image, path mount hay mật khẩu khởi tạo. Hãy lập kế hoạch restore thử an toàn và những bằng chứng cần có trước khi coi backup đáng tin cậy.
+**Scenario 4:** A learner has a volume backup archive without recording the image version, mount path, or initial password. Outline a safe test-restore plan and the evidence needed before trusting the backup.
 
-**Tiêu chí đạt bài:** người học có thể thực hiện trọn chu trình **gửi persistent message → ghi ID → stop broker → sao lưu → start và kiểm chứng → selective purge hoặc full reset có chủ đích → restore và kiểm chứng**, đồng thời giải thích được vì sao acknowledgment, redelivery, DLQ và dữ liệu của ứng dụng là các trạng thái phải quản lý riêng.
+**Completion criteria:** the learner can execute the full cycle **send persistent message → record ID → stop broker → back up → start and verify → selective purge or intentional full reset → restore and verify**, and explain why acknowledgment, redelivery, DLQs, and application data are separate states that must be managed independently.

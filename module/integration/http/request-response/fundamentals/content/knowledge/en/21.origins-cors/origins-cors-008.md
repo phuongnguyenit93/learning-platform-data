@@ -1,6 +1,6 @@
-# Access-Control-Allow-Origin, Allow-Methods và Allow-Headers
+# `Access-Control-Allow-Origin`, `Allow-Methods`, and `Allow-Headers`
 
-Một trang ở `https://app.example.test` muốn gửi `PUT` đến API `https://api.example.test/v1/products/42` với JSON và bearer token. Browser có thể gửi một request `OPTIONS` để hỏi trước, rồi mới gửi `PUT`. Trên đường đi, ba response headers CORS đóng vai trò khác nhau:
+A page at `https://app.example.test` wants to send `PUT` to the API `https://api.example.test/v1/products/42` with JSON and a bearer token. The browser may send an `OPTIONS` request to ask ahead, and only then send `PUT`. Along the way, three CORS response headers play distinct roles:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -8,32 +8,32 @@ Access-Control-Allow-Methods: GET, PUT, DELETE
 Access-Control-Allow-Headers: Authorization, Content-Type
 ```
 
-**`Access-Control-Allow-Origin` (ACAO)** trả lời **origin nào được phép đọc HTTP response theo CORS**. **`Access-Control-Allow-Methods` (ACAM)** trả lời **những methods nào được CORS policy chấp nhận trong preflight**. **`Access-Control-Allow-Headers` (ACAH)** trả lời **những tên request headers nào được preflight cho phép**. Cả ba **không phải credential, không phân quyền người dùng** và không thay thế việc backend kiểm tra method, body hay tài nguyên.
+**`Access-Control-Allow-Origin` (ACAO)** answers **which origin is permitted by the browser to read the HTTP response under CORS**. **`Access-Control-Allow-Methods` (ACAM)** answers **which methods are accepted by CORS policy during preflight**. **`Access-Control-Allow-Headers` (ACAH)** answers **which request header names are permitted by preflight**. None of the three **is a credential, grants user authorization**, or replaces backend validation of methods, bodies, or resources.
 
-Bài học thuộc chương **Nguồn gốc và CORS** của mô-đun **HTTP request–response fundamentals**. Ta sẽ phân tích trọn vẹn URL, method, request/response headers, body, status code, cache, redirect và đường đi browser–gateway–Java API để hiểu đúng bộ ba này, không nhầm với authentication, CSRF hay lỗi kết nối.
+This lesson belongs to the **Origins and CORS** chapter of the **HTTP request–response fundamentals** module. We will examine the full path across URL, method, request/response headers, body, status codes, caching, redirects, and the browser–gateway–Java API chain to understand this trio accurately without confusing them with authentication, CSRF, or connection errors.
 
-> **Ghi nhớ:** **ACAO dùng trong cả response preflight và response thực tế khi CORS áp dụng**. **ACAM và ACAH chủ yếu phục vụ kiểm tra preflight `OPTIONS`**. Browser thực thi chính sách; việc một header có mặt không tự chứng minh request nghiệp vụ sẽ thành công.
+> **Remember:** **ACAO is used on both preflight responses and actual responses when CORS applies.** **ACAM and ACAH primarily serve `OPTIONS` preflight checks.** The browser enforces the policy; the presence of a header does not prove a business request will succeed.
 
-## 1. Khởi đầu từ origin, không phải tên miền cha
+## 1. Starting from origin, not the parent domain
 
-Với các URL HTTP(S) thông thường:
+For ordinary HTTP(S) URLs:
 
-> **Origin = (scheme, host, port hiệu dụng)**.
+> **Origin = (scheme, host, effective port)**.
 
-| Trang khởi tạo | URL API | Cross-origin? | Lý do |
+| Initiating page | API URL | Cross-origin? | Reason |
 |---|---|---|---|
-| `https://app.example.test/a` | `https://app.example.test/b` | Không | Khác path không tạo origin mới |
-| `https://app.example.test` | `https://app.example.test:443/api` | Không | HTTPS có default port 443 |
-| `http://app.example.test` | `http://app.example.test:80/api` | Không | HTTP có default port 80 |
-| `https://app.example.test` | `http://app.example.test` | **Có** | Khác scheme |
-| `https://app.example.test` | `https://api.example.test` | **Có** | Khác hostname |
-| `https://app.example.test` | `https://app.example.test:8443` | **Có** | Khác port |
-| `http://localhost:5173` | `http://localhost:8080` | **Có** | Khác port dù cùng máy |
-| `http://localhost:8080` | `http://127.0.0.1:8080` | **Có** | Khác hostname dù đều loopback |
+| `https://app.example.test/a` | `https://app.example.test/b` | No | Different path does not create a new origin |
+| `https://app.example.test` | `https://app.example.test:443/api` | No | HTTPS has default port 443 |
+| `http://app.example.test` | `http://app.example.test:80/api` | No | HTTP has default port 80 |
+| `https://app.example.test` | `http://app.example.test` | **Yes** | Different scheme |
+| `https://app.example.test` | `https://api.example.test` | **Yes** | Different hostname |
+| `https://app.example.test` | `https://app.example.test:8443` | **Yes** | Different port |
+| `http://localhost:5173` | `http://localhost:8080` | **Yes** | Different port despite same machine |
+| `http://localhost:8080` | `http://127.0.0.1:8080` | **Yes** | Different hostname despite both being loopback |
 
-Path `/v1/products`, query `?sort=new` và fragment `#details` **không thuộc origin**. Fragment không được gửi trong HTTP request-target.
+Path `/v1/products`, query `?sort=new`, and fragment `#details` **do not belong to the origin**. The fragment is not sent in the HTTP request-target.
 
-### Kiểm tra bằng URL parser
+### Checking with URL parser
 
 ```js
 const page = new URL('https://APP.example.test:443/dashboard');
@@ -46,86 +46,86 @@ console.log(page.origin === api.origin);  // false
 console.log(page.origin === same.origin); // true
 ```
 
-Browser chuẩn hóa hostname và default port. **Cùng registrable domain, cùng công ty hay cùng site không mặc nhiên là cùng origin.** Ví dụ `https://app.example.test` và `https://api.example.test` có thể *same-site* nhưng vẫn *cross-origin*. Một cross-origin Fetch ở CORS mode phải tuân thủ quy tắc CORS dù cùng site.
+Browsers normalize hostnames and default ports. **Same registrable domain, same company, or same site does not automatically mean same origin.** For instance, `https://app.example.test` and `https://api.example.test` can be *same-site* yet remain *cross-origin*. A cross-origin Fetch in CORS mode must still obey CORS rules even when same-site.
 
-## 2. Ba header trả lời ba câu hỏi khác nhau
+## 2. Three headers answer three different questions
 
-| Header **trong response** | Câu hỏi nó giải quyết | Thường xuất hiện ở đâu? |
+| Header **in response** | Question it resolves | Where does it usually appear? |
 |---|---|---|
-| **`Access-Control-Allow-Origin`** | “Origin khởi tạo có được browser cho đọc response này không?” | Actual CORS response và preflight response |
-| **`Access-Control-Allow-Methods`** | “Method mà browser dự kiến gửi có được CORS policy cho phép không?” | Chủ yếu preflight response |
-| **`Access-Control-Allow-Headers`** | “Những request header **names** dự kiến có được policy cho phép không?” | Chủ yếu preflight response |
+| **`Access-Control-Allow-Origin`** | "Is the initiating origin allowed by the browser to read this response?" | Actual CORS response and preflight response |
+| **`Access-Control-Allow-Methods`** | "Is the method the browser intends to send permitted by CORS policy?" | Primarily preflight response |
+| **`Access-Control-Allow-Headers`** | "Are the intended request header **names** permitted by policy?" | Primarily preflight response |
 
-Ba response headers này tương ứng với thông tin browser đưa vào **preflight request**:
+These three response headers correspond to the information the browser places in the **preflight request**:
 
-| Header **trong request** | Cung cấp thông tin gì? |
+| Header **in request** | What information does it provide? |
 |---|---|
-| **`Origin`** | Serialized origin của ngữ cảnh khởi tạo, ví dụ `https://app.example.test` |
-| **`Access-Control-Request-Method`** | Method của **request chính dự kiến**, ví dụ `PUT` |
-| **`Access-Control-Request-Headers`** | Tên headers **dự kiến** không safelisted, ví dụ `authorization, content-type` |
+| **`Origin`** | Serialized origin of the initiating context, e.g., `https://app.example.test` |
+| **`Access-Control-Request-Method`** | Method of the **intended main request**, e.g., `PUT` |
+| **`Access-Control-Request-Headers`** | **Intended** non-safelisted header names, e.g., `authorization, content-type` |
 
-**Không tráo chiều request/response.** Browser gửi `Access-Control-Request-Method`; server trả `Access-Control-Allow-Methods`. Browser gửi `Origin`; server trả `Access-Control-Allow-Origin`.
+**Do not swap request and response directions.** The browser sends `Access-Control-Request-Method`; the server returns `Access-Control-Allow-Methods`. The browser sends `Origin`; the server returns `Access-Control-Allow-Origin`.
 
 ```mermaid
 flowchart LR
-    B["Browser ở app.example.test"] -->| "OPTIONS: Origin + Request-Method + Request-Headers" | S["API ở api.example.test"]
+    B["Browser at app.example.test"] -->| "OPTIONS: Origin + Request-Method + Request-Headers" | S["API at api.example.test"]
     S -->| "204: Allow-Origin + Allow-Methods + Allow-Headers" | B
     B -->| "PUT + JSON + Authorization" | S
     S -->| "HTTP status/body + Allow-Origin" | B
 ```
 
-Đây là luồng **preflight thành công**. Request chính vẫn cần authentication, authorization, validation và có thể bị backend từ chối dù preflight đã đạt.
+This is a **successful preflight** flow. The main request still requires authentication, authorization, and validation and can be rejected by the backend even after preflight passes.
 
-## 3. ACAO: cú pháp và chính xác điều nó cho phép
+## 3. ACAO: syntax and what exactly it allows
 
-Một CORS response có thể chứa:
+A CORS response may contain:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
 ```
 
-Giá trị này là **một serialized origin**. Với response được phép chia sẻ công khai trong điều kiện thích hợp, server có thể dùng:
+This value is **one serialized origin**. For responses eligible to be shared publicly under appropriate conditions, the server can use:
 
 ```http
 Access-Control-Allow-Origin: *
 ```
 
-Hoặc trong trường hợp đặc biệt liên quan opaque origins, có thể xuất hiện:
+Or in special cases involving opaque origins, it may appear as:
 
 ```http
 Access-Control-Allow-Origin: null
 ```
 
-**Không dùng `null` như một origin đáng tin cậy theo mặc định**; nhiều ngữ cảnh opaque khác nhau, chẳng hạn `data:` documents hoặc iframe sandboxed, có thể cùng serialize thành `null`.
+**Do not use `null` as a trusted origin by default**; multiple distinct opaque contexts, such as `data:` documents or sandboxed iframes, can all serialize to `null`.
 
-### ACAO không phải URL có path
+### ACAO is not a URL with a path
 
 ```http
-# ĐÚNG: serialized origin.
+# CORRECT: serialized origin.
 Access-Control-Allow-Origin: https://app.example.test
 ```
 
 ```http
-# SAI: không phải serialized origin đúng của trang.
+# WRONG: not the page's valid serialized origin.
 Access-Control-Allow-Origin: https://app.example.test/dashboard
 ```
 
-ACAO không cấu hình whitelist theo `/dashboard` hoặc query string. Nếu chỉ muốn cấp quyền cho một số **API endpoints**, server phải kiểm soát **route/path** ở chính sách backend, còn header ACAO vẫn biểu thị origin, không phải URL đầy đủ.
+ACAO does not configure allowlists by `/dashboard` or query strings. If you want to grant access only to certain **API endpoints**, the server must control **routes/paths** in backend policy, while the ACAO header still expresses an origin rather than a full URL.
 
-### Không đặt dấu phẩy giữa nhiều origins
+### Do not separate multiple origins with commas
 
 ```http
-# SAI: không phải danh sách ACAO hợp lệ cho browser lựa chọn.
+# WRONG: not a valid ACAO list for the browser to pick from.
 Access-Control-Allow-Origin: https://app.example.test, https://admin.example.test
 ```
 
-Nếu API muốn cho phép hai origins, nó cần kiểm tra request `Origin` với **allowlist**, rồi chỉ trả **một giá trị origin tương ứng** với request được phép. Không phát hai ACAO fields xung đột hoặc một ACAO chứa danh sách origins; điều này có thể làm browser từ chối.
+If an API wants to allow two origins, it must check the request `Origin` against an **allowlist**, then return **only one matching origin value** for the permitted request. Do not emit two conflicting ACAO fields or a comma-separated list of origins; doing so can cause the browser to reject the response.
 
-### ACAO không cấp quyền DOM cross-origin
+### ACAO does not grant cross-origin DOM access
 
-ACAO có thể cho JavaScript ở `app.example.test` **đọc HTTP response** của `api.example.test` qua Fetch, nhưng **không** cho script đó tự đọc `iframe.contentWindow.document` của một iframe cross-origin hoặc `localStorage` của origin khác. SOP còn bao gồm các ranh giới Web APIs khác ngoài CORS.
+ACAO may allow JavaScript at `app.example.test` **to read an HTTP response** from `api.example.test` via Fetch, yet **does not** let that script read `iframe.contentWindow.document` of a cross-origin iframe or `localStorage` of another origin. SOP also encompasses other Web API boundaries beyond CORS.
 
-## 4. ACAO dùng trên actual response, kể cả khi không preflight
+## 4. ACAO is used on the actual response, even without preflight
 
 Frontend:
 
@@ -138,7 +138,7 @@ console.log(response.status);
 console.log(await response.json());
 ```
 
-Một `GET` đơn giản như vậy **thường không cần preflight**. Browser có thể gửi request trực tiếp:
+A simple `GET` like this **usually needs no preflight**. The browser can send the request directly:
 
 ```http
 GET /v1/products HTTP/1.1
@@ -148,7 +148,7 @@ Accept: application/json
 
 ```
 
-Server cho đọc:
+Server allows reading:
 
 ```http
 HTTP/1.1 200 OK
@@ -157,64 +157,64 @@ Vary: Origin
 Content-Type: application/json
 Cache-Control: public, max-age=60
 
-{"items":[{"id":42,"name":"Bút mực"}]}
+{"items":[{"id":42,"name":"Fountain pen"}]}
 ```
 
-**Không cần `Access-Control-Allow-Methods` và `Access-Control-Allow-Headers` trên actual response trong trường hợp này**, vì chúng không phải điều kiện đọc body cho một GET không preflight. ACAO mới là header CORS cốt lõi, cùng những điều kiện khác như credentials mode.
+**`Access-Control-Allow-Methods` and `Access-Control-Allow-Headers` are not needed on the actual response in this case**, because they are not conditions for reading the body on a non-preflight GET. ACAO is the core CORS header, along with other conditions such as credentials mode.
 
-### Server trả 200 nhưng ACAO thiếu
+### Server returns 200 yet ACAO is missing
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 
-{"items":[{"id":42,"name":"Bút mực"}]}
+{"items":[{"id":42,"name":"Fountain pen"}]}
 ```
 
-Server đã trả **HTTP 200 OK**. Tuy nhiên, browser không cho JavaScript ở origin khác **đọc response** trong CORS mode nếu ACAO/điều kiện CORS không đạt. `fetch()` có thể reject như một lỗi mạng ở giao diện script; **đây không phải HTTP 403 do server trả**.
+The server returned **HTTP 200 OK**. However, the browser does not allow JavaScript on another origin **to read the response** in CORS mode if ACAO/CORS conditions fail. `fetch()` can reject like a network error at the script interface; **this is not an HTTP 403 returned by the server**.
 
-## 5. ACAO phải khớp đúng origin của request
+## 5. ACAO must match the exact request origin
 
-Giả sử browser gửi:
+Suppose the browser sends:
 
 ```http
 Origin: https://app.example.test
 ```
 
-Khi trả ACAO cụ thể, server cần cho đúng origin:
+When returning a specific ACAO, the server must provide the exact origin:
 
-| Giá trị ACAO | Kết quả cho request trên khi không có ràng buộc khác |
+| ACAO value | Result for the request above when no other constraints apply |
 |---|---|
-| `https://app.example.test` | **Khớp** |
-| `https://api.example.test` | **Không khớp** |
-| `https://example.test` | **Không khớp**, dù cùng domain cha |
-| `http://app.example.test` | **Không khớp** do scheme |
-| `https://app.example.test:8443` | **Không khớp** do port |
-| `https://app.example.test/dashboard` | **Không hợp lệ như serialized origin cần khớp** |
-| `https://app.example.test, https://admin.example.test` | **Không hợp lệ** như danh sách ACAO |
-| `*` | Có thể hợp lệ nếu credentials mode và các điều kiện khác cho phép |
-| `null` | **Không khớp** với origin HTTPS cụ thể này |
+| `https://app.example.test` | **Matches** |
+| `https://api.example.test` | **Does not match** |
+| `https://example.test` | **Does not match**, despite same parent domain |
+| `http://app.example.test` | **Does not match** due to scheme |
+| `https://app.example.test:8443` | **Does not match** due to port |
+| `https://app.example.test/dashboard` | **Invalid as a serialized origin to match** |
+| `https://app.example.test, https://admin.example.test` | **Invalid** as an ACAO list |
+| `*` | May be valid if credentials mode and other conditions permit |
+| `null` | **Does not match** this specific HTTPS origin |
 
-Server không được chỉ so hostname, chỉ so domain cha hoặc suy tin cậy dựa trên cùng DNS zone. Khi sử dụng allowlist, hãy xác định **scheme + host + port hiệu dụng** của origin cần hỗ trợ.
+Servers must not match solely by hostname, solely by parent domain, or infer trust from sharing a DNS zone. When using an allowlist, determine the **scheme + host + effective port** of the supported origins.
 
-### Những port cần chú ý
+### Ports to pay attention to
 
-`https://app.example.test` và `https://app.example.test:443` có cùng origin sau chuẩn hóa. Nhưng `https://app.example.test:8443` khác origin. Khi cấu hình production, đừng tự ghép chuỗi thủ công mà chưa hiểu URL normalization và các trường hợp IPv6/IDN.
+`https://app.example.test` and `https://app.example.test:443` share the same origin after normalization. Yet `https://app.example.test:8443` is a different origin. In production configuration, do not assemble strings manually without understanding URL normalization and IPv6/IDN cases.
 
-## 6. Chọn giữa ACAO cụ thể và wildcard
+## 6. Choosing between a specific ACAO and a wildcard
 
-| API/use case | ACAO gợi ý | Lưu ý |
+| API / use case | Suggested ACAO | Notes |
 |---|---|---|
-| Dữ liệu công khai thật sự, không cần credentials | Có thể dùng `*` | Vẫn phải kiểm soát methods/quota và loại dữ liệu |
-| Dữ liệu người dùng theo session cookie | Exact allowed origin | Thường cần ACAC `true` và cookie/CSRF policy |
-| API của hai frontend đã biết | Trả đúng một trong hai exact origins | Kiểm tra request `Origin` theo allowlist, cân nhắc `Vary: Origin` |
-| Frontend local `http://localhost:5173` | Exact origin local trong môi trường dev | Không vô tình mở local origin trong production |
-| Opaque origins `Origin: null` | Không cho phép mặc định | Chỉ mở với thiết kế bảo mật riêng nếu thật sự cần |
-| Không có `Origin` | Không suy đó là same-origin | Xử lý request theo auth, endpoint và chính sách client khác |
+| Truly public data, no credentials needed | `*` may be used | Still enforce method/quota controls and data classification |
+| User data backed by session cookies | Exact allowed origin | Usually needs ACAC `true` and cookie/CSRF policy |
+| API for two known frontends | Return the matching one of the two exact origins | Check request `Origin` against allowlist; consider `Vary: Origin` |
+| Local frontend `http://localhost:5173` | Exact local origin in dev environment | Never accidentally leave local origins open in production |
+| Opaque origins `Origin: null` | Do not allow by default | Only enable with dedicated security design if genuinely needed |
+| Missing `Origin` | Do not infer same-origin | Handle request per auth, endpoint, and non-browser client policies |
 
-### CORS allowlist không phải authentication
+### A CORS allowlist is not authentication
 
-Một client ngoài browser có thể gửi:
+A non-browser client can send:
 
 ```bash
 curl -i \
@@ -222,23 +222,23 @@ curl -i \
   https://api.example.test/account
 ```
 
-`curl` có thể giả lập `Origin` và đọc HTTP response dù server không phát ACAO. **`Origin` không phải mật khẩu hay bằng chứng request đến từ ứng dụng tin cậy.** Server cần authentication/authorization độc lập.
+`curl` can spoof `Origin` and read the HTTP response even if the server emits no ACAO. **`Origin` is not a password or proof the request came from a trusted app.** The server requires independent authentication/authorization.
 
-### Lỗi phản chiếu tùy ý
+### Arbitrary reflection mistake
 
-Pseudo-code **không nên dùng**:
+Pseudo-code **you must not use**:
 
 ```js
-// NGUY HIỂM với dữ liệu riêng:
+// DANGEROUS for private data:
 response.setHeader('Access-Control-Allow-Origin', request.headers.origin);
 response.setHeader('Access-Control-Allow-Credentials', 'true');
 ```
 
-Nếu phản chiếu mọi `Origin` và cho credentials, một website không mong muốn có thể được browser cho đọc response mang session trong những điều kiện phù hợp. Hãy **allowlist đúng origins** trước khi phát ACAO.
+If every `Origin` is echoed and credentials are enabled, an unwanted website can be allowed by the browser to read session-backed responses under matching conditions. **Allowlist exact origins** before emitting ACAO.
 
-## 7. ACAO wildcard và credentials: giới hạn bắt buộc
+## 7. Wildcard ACAO and credentials: a mandatory limit
 
-Frontend có thể gọi:
+A frontend may call:
 
 ```js
 const response = await fetch('https://api.example.test/account/me', {
@@ -247,14 +247,14 @@ const response = await fetch('https://api.example.test/account/me', {
 });
 ```
 
-Nếu server trả:
+If the server returns:
 
 ```http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ```
 
-thì browser **không cho JavaScript đọc credentialed CORS response**. Với **credentials mode `include`**, ACAO không được là `*`; phải dùng **origin cụ thể** phù hợp và ACAC `true` khi cần:
+then the browser **does not allow JavaScript to read the credentialed CORS response**. With **credentials mode `include`**, ACAO cannot be `*`; a matching **specific origin** and ACAC `true` (when needed) must be used:
 
 ```http
 HTTP/1.1 200 OK
@@ -264,26 +264,26 @@ Vary: Origin
 Cache-Control: private, no-store
 Content-Type: application/json
 
-{"id":7,"displayName":"Người dùng"}
+{"id":7,"displayName":"User"}
 ```
 
-**`credentials: 'include'` không bảo đảm cookie chắc chắn được gửi**. Cookie còn phải thỏa `Domain`, `Path`, `Secure`, `SameSite`, expiry, browser privacy policy và các cơ chế partitioning.
+**`credentials: 'include'` does not guarantee cookies will be sent.** Cookies must still satisfy `Domain`, `Path`, `Secure`, `SameSite`, expiry, browser privacy policies, and partitioning mechanisms.
 
-### Credentials mode và wildcard là hai việc khác với “cookie có gửi không”
+### Credentials mode and wildcard are separate from "were cookies sent?"
 
-| Client | Response ACAO | Browser đọc được nếu các điều kiện khác hợp lệ? |
+| Client | Response ACAO | Readable by browser if other conditions pass? |
 |---|---|---|
-| Fetch `credentials: 'omit'` | `*` | **Có thể** |
-| Fetch `credentials: 'same-origin'` trong request cross-origin | `*` | **Có thể** theo quy tắc CORS cho non-include mode |
-| Fetch `credentials: 'include'` | `*` | **Không** |
-| Fetch `credentials: 'include'` | Origin cụ thể + ACAC `true` | **Có thể** |
-| Fetch `credentials: 'include'` | Origin cụ thể nhưng thiếu ACAC `true` | **Không** |
+| Fetch `credentials: 'omit'` | `*` | **Possibly** |
+| Fetch `credentials: 'same-origin'` on a cross-origin request | `*` | **Possibly** per CORS rules for non-include modes |
+| Fetch `credentials: 'include'` | `*` | **No** |
+| Fetch `credentials: 'include'` | Specific origin + ACAC `true` | **Possibly** |
+| Fetch `credentials: 'include'` | Specific origin without ACAC `true` | **No** |
 
-Chính **credentials mode** ảnh hưởng CORS wildcard check, ngay cả khi một cookie cụ thể bị browser chặn và không xuất hiện trên mạng.
+It is the **credentials mode** that governs the CORS wildcard check, even when a specific cookie is blocked by the browser and absent from the wire.
 
-## 8. Preflight: nơi ACAM và ACAH thực sự phát huy tác dụng
+## 8. Preflight: where ACAM and ACAH actually take effect
 
-Frontend muốn sửa sản phẩm:
+Frontend wants to update a product:
 
 ```js
 await fetch('https://api.example.test/v1/products/42', {
@@ -292,11 +292,11 @@ await fetch('https://api.example.test/v1/products/42', {
     'Content-Type': 'application/json',
     Authorization: 'Bearer <access-token>'
   },
-  body: JSON.stringify({ name: 'Bút xanh' })
+  body: JSON.stringify({ name: 'Blue pen' })
 });
 ```
 
-`PUT` không phải CORS-safelisted method, và `Authorization`/`Content-Type: application/json` không safelisted. Browser có thể gửi **OPTIONS preflight**:
+`PUT` is not a CORS-safelisted method, and `Authorization`/`Content-Type: application/json` are not safelisted. The browser may send an **OPTIONS preflight**:
 
 ```http
 OPTIONS /v1/products/42 HTTP/1.1
@@ -307,7 +307,7 @@ Access-Control-Request-Headers: authorization, content-type
 
 ```
 
-API đáp lại:
+The API replies:
 
 ```http
 HTTP/1.1 204 No Content
@@ -319,7 +319,7 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-Browser kiểm tra **origin**, **method dự kiến** và **tên headers dự kiến**. Nếu đạt, nó mới gửi `PUT` thực tế. Response `PUT` **vẫn cần ACAO phù hợp** nếu JavaScript muốn đọc.
+The browser checks **origin**, **intended method**, and **intended header names**. If they pass, it sends the actual `PUT`. The `PUT` response **still needs an appropriate ACAO** if JavaScript wants to read it.
 
 ```mermaid
 sequenceDiagram
@@ -329,23 +329,23 @@ sequenceDiagram
     JS->>B: fetch PUT JSON + Authorization
     B->>A: OPTIONS + Origin + Request-Method + Request-Headers
     A-->>B: 204 + ACAO + ACAM + ACAH
-    alt Tiền kiểm đạt
+    alt Pre-check passes
         B->>A: PUT + JSON + Authorization
         A-->>B: HTTP 200/4xx/5xx + ACAO
-        B-->>JS: Response nếu actual CORS check đạt
-    else Tiền kiểm không đạt
+        B-->>JS: Response if actual CORS check passes
+    else Pre-check fails
         B-->>JS: CORS/network-like error
-        Note over B,A: Không gửi PUT chính
+        Note over B,A: Main PUT is not sent
     end
 ```
 
-### Lưu ý về status `204`
+### Note on status `204`
 
-`204 No Content` thường dùng vì preflight không cần response body. Một **status HTTP thành công 2xx phù hợp** khác cũng có thể dùng nếu các yêu cầu Fetch/CORS còn lại được đáp ứng. **`204` một mình không đủ**: thiếu ACAO, ACAM hoặc ACAH cần thiết vẫn có thể làm preflight thất bại.
+`204 No Content` is common because preflight needs no response body. Another **eligible 2xx HTTP success status** can also be used if the remaining Fetch/CORS requirements are met. **`204` alone is not sufficient**: missing required ACAO, ACAM, or ACAH still causes preflight to fail.
 
-## 9. ACAM: cho phép HTTP method dự kiến, không phải method hiện tại
+## 9. ACAM: permits the intended HTTP method, not the current method
 
-Request preflight:
+Preflight request:
 
 ```http
 OPTIONS /v1/products/42 HTTP/1.1
@@ -360,40 +360,40 @@ Access-Control-Allow-Origin: https://app.example.test
 Access-Control-Allow-Methods: GET, PATCH, DELETE
 ```
 
-**Method của preflight là `OPTIONS`**, nhưng **method dự kiến là `PATCH`**. Browser dùng `Access-Control-Request-Method` để kiểm tra danh sách ở ACAM.
+**The preflight's method is `OPTIONS`**, yet the **intended method is `PATCH`**. The browser uses `Access-Control-Request-Method` to check the list in ACAM.
 
-### Bảng các methods
+### Table of methods
 
-| Method dự kiến | CORS-safelisted method? | Khi nào thường cần preflight? |
+| Intended method | CORS-safelisted method? | When does it typically need preflight? |
 |---|---|---|
-| **`GET`** | Có | Nếu custom/request headers không safelisted hoặc có điều kiện khác |
-| **`HEAD`** | Có | Nếu request headers/điều kiện khác gây preflight |
-| **`POST`** | Có | Nếu dùng `Content-Type: application/json` hoặc header không safelisted |
-| **`PUT`** | Không | Cross-origin CORS request thông thường cần preflight |
-| **`PATCH`** | Không | Cross-origin CORS request thông thường cần preflight |
-| **`DELETE`** | Không | Cross-origin CORS request thông thường cần preflight |
+| **`GET`** | Yes | If custom/request headers are not safelisted or another condition triggers it |
+| **`HEAD`** | Yes | If request headers/other conditions trigger preflight |
+| **`POST`** | Yes | If using `Content-Type: application/json` or a non-safelisted header |
+| **`PUT`** | No | Standard cross-origin CORS request requires preflight |
+| **`PATCH`** | No | Standard cross-origin CORS request requires preflight |
+| **`DELETE`** | No | Standard cross-origin CORS request requires preflight |
 
-**Đừng nói “GET không bao giờ preflight” hoặc “POST luôn preflight”.** Xác định method **và** request headers/giá trị của chúng cùng những điều kiện Fetch khác.
+**Do not say "GET never preflights" or "POST always preflights".** Evaluate method **and** request headers/values along with other Fetch conditions.
 
-### Có bắt buộc ghi `OPTIONS` trong ACAM?
+### Is listing `OPTIONS` in ACAM mandatory?
 
-**Không bắt buộc liệt kê `OPTIONS` chỉ vì preflight dùng OPTIONS.** Điều browser cần kiểm tra là **method của request chính dự kiến**, ví dụ `PUT` hoặc `PATCH`.
+**It is not mandatory to list `OPTIONS` merely because preflight uses OPTIONS.** What the browser checks is the **intended main request method**, such as `PUT` or `PATCH`.
 
 ```http
 Access-Control-Allow-Methods: GET, PUT
 ```
 
-Header này có thể đủ cho preflight của `PUT` về mặt method. Server vẫn phải **tiếp nhận và xử lý `OPTIONS`** ở routing/middleware, nhưng đây là hai vấn đề khác nhau.
+This header can be sufficient for a `PUT` preflight regarding methods. The server must still **accept and handle `OPTIONS`** in routing/middleware, yet those are two distinct concerns.
 
-## 10. ACAM khác HTTP `Allow` và khác authorization
+## 10. ACAM differs from HTTP `Allow` and authorization
 
-Không nhầm:
+Do not confuse:
 
 ```http
 Access-Control-Allow-Methods: GET, POST, PUT
 ```
 
-với response:
+with a response:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -402,41 +402,41 @@ Content-Length: 0
 
 ```
 
-| Header | Mục đích |
+| Header | Purpose |
 |---|---|
-| `Access-Control-Request-Method` | Browser hỏi **method dự kiến** |
-| `Access-Control-Allow-Methods` | Server khai báo **methods theo CORS policy** |
-| `Allow` | HTTP cho biết **methods hiện được target resource hỗ trợ**, đặc biệt với `405` |
+| `Access-Control-Request-Method` | Browser asks about the **intended method** |
+| `Access-Control-Allow-Methods` | Server declares **methods permitted by CORS policy** |
+| `Allow` | HTTP indicates **methods currently supported by the target resource**, especially with `405` |
 
-ACAM **không** xác thực user, không bảo đảm route tồn tại và không cấp quyền thực hiện nghiệp vụ. Preflight `PUT` có thể thành công nhưng request `PUT` thật vẫn trả `401` vì chưa đăng nhập, `403` vì thiếu quyền, `405` do target resource không hỗ trợ method, `409` do xung đột, `412` do ETag precondition hoặc `415` do media type.
+ACAM **does not** authenticate users, guarantee a route exists, or grant business execution rights. A `PUT` preflight can succeed while the real `PUT` request returns `401` (unauthenticated), `403` (unauthorized), `405` (target resource does not support the method), `409` (conflict), `412` (ETag precondition failed), or `415` (unsupported media type).
 
-### Không mở ACAM như một danh sách “quyền user”
+### Do not open ACAM as a list of "user permissions"
 
-Các role khác nhau có thể đều đến từ cùng frontend origin. Server không thể dựa vào `Access-Control-Allow-Methods: DELETE` để kết luận người dùng đang gọi có role được phép xóa. **Authorization phải kiểm tra ở actual request**, trên danh tính và tài nguyên cụ thể.
+Different user roles can come from the same frontend origin. The server cannot rely on `Access-Control-Allow-Methods: DELETE` to infer the caller has a role allowed to delete. **Authorization must be checked on the actual request**, against the specific identity and resource.
 
-## 11. ACAM wildcard `*`: xem credentials mode
+## 11. ACAM wildcard `*`: check credentials mode
 
-Theo Fetch, ký tự `*` có thể mang nghĩa wildcard trong ACAM **khi credentials mode không phải `include`**, với các điều kiện khác thỏa:
+Per Fetch, `*` can have wildcard meaning in ACAM **when credentials mode is not `include`**, provided other conditions hold:
 
 ```http
 Access-Control-Allow-Methods: *
 ```
 
-Khi credentials mode là `include`, **đừng trông chờ `*` thay cho danh sách methods rõ ràng**; nó không được diễn giải là wildcard ở trường hợp đó. Ví dụ cho request cookie/session nên khai báo cụ thể:
+When credentials mode is `include`, **do not expect `*` to stand in for an explicit list of methods**; it is not interpreted as a wildcard in that case. Requests using cookies/sessions should declare explicitly:
 
 ```http
 Access-Control-Allow-Methods: GET, POST, PUT
 ```
 
-Ngay cả khi wildcard hợp lệ về cú pháp CORS, **API cũng không buộc phải xử lý mọi method**. CORS method allowlist nên phản ánh những gì frontend thật sự cần; route và authorization ở server vẫn quyết định requests chính.
+Even when wildcard is syntactically valid in CORS, **the API is not forced to support every method**. A CORS method allowlist should reflect what the frontend truly needs; server routes and authorization still govern main requests.
 
-### Method names không phải header names
+### Method names are not header names
 
-HTTP method tokens có ngữ nghĩa phân biệt hoa/thường; `PUT` và `put` không nên được coi là hai cách viết tùy ý của cùng method trong một policy bảo mật. Ngược lại, **HTTP field names** như `authorization` và `Authorization` so sánh không phân biệt hoa/thường.
+HTTP method tokens have case-sensitive semantics; `PUT` and `put` should not be treated as arbitrary variants of the same method in a security policy. Conversely, **HTTP field names** such as `authorization` and `Authorization` are compared case-insensitively.
 
-## 12. ACAH: cho phép tên request headers dự kiến
+## 12. ACAH: permits intended request header names
 
-Frontend muốn gửi:
+Frontend wants to send:
 
 ```http
 Authorization: Bearer <access-token>
@@ -444,60 +444,60 @@ Content-Type: application/json
 If-Match: "product-v7"
 ```
 
-Preflight thông báo **tên các headers không safelisted**:
+Preflight announces **non-safelisted header names**:
 
 ```http
 Access-Control-Request-Headers: authorization, content-type, if-match
 ```
 
-Server trả:
+Server returns:
 
 ```http
 Access-Control-Allow-Headers: Authorization, Content-Type, If-Match
 ```
 
-Những điều cần phân biệt:
+Distinctions to keep clear:
 
-- `Access-Control-Request-Headers` là **request header** do browser tạo.
-- `Access-Control-Allow-Headers` là **response header** do server tạo.
-- Hai bên nói về **header names**, không nói về **header values**.
-- Tên headers so sánh **case-insensitive**.
-- Việc cho phép tên `authorization` **không chứng minh token hợp lệ**.
-- Việc cho phép tên `if-match` **không chứng minh ETag khớp**.
+- `Access-Control-Request-Headers` is a **request header** generated by the browser.
+- `Access-Control-Allow-Headers` is a **response header** generated by the server.
+- Both speak about **header names**, not **header values**.
+- Header names compare **case-insensitively**.
+- Allowing the name `authorization` **does not prove the token is valid**.
+- Allowing the name `if-match` **does not prove the ETag matches**.
 
-### Vì sao token không có trong preflight?
+### Why is the token absent from preflight?
 
 ```http
 Access-Control-Request-Headers: authorization
 ```
 
-không mang giá trị `Bearer <access-token>`. Browser chỉ hỏi server có **cho phép dùng tên header** đó trong request chính không. Giá trị token sẽ được gửi trong **actual request**, nơi backend xác thực và phân quyền.
+does not carry `Bearer <access-token>`. The browser only asks whether the server **permits using that header name** in the main request. The token value is sent in the **actual request**, where the backend authenticates and authorizes.
 
-## 13. Những headers thường khiến browser cần ACAH
+## 13. Headers that commonly cause the browser to require ACAH
 
-| Request header do ứng dụng thiết lập | Thường CORS-safelisted? | Cần xem trong ACAH khi preflight? |
+| Request header set by application | Usually CORS-safelisted? | Needs checking in ACAH on preflight? |
 |---|---|---|
-| `Accept: application/json` | Có thể có, nếu giá trị hợp lệ | Thường không |
-| `Accept-Language: vi-VN` | Có thể có, nếu giá trị hợp lệ | Thường không |
-| `Content-Language: vi-VN` | Có thể có, nếu giá trị hợp lệ | Thường không |
-| `Content-Type: text/plain` | Có thể có, nếu giá trị hợp lệ | Thường không |
-| `Content-Type: application/x-www-form-urlencoded` | Có thể có | Thường không |
-| `Content-Type: multipart/form-data` | Có thể có, khi giá trị đúng | Thường không |
-| `Content-Type: application/json` | **Không** | **Có: content-type** |
-| `Authorization: Bearer ...` | **Không** | **Có: authorization** |
-| `X-Requested-With: XMLHttpRequest` | **Không** | **Có: x-requested-with** |
-| `X-CSRF-Token: ...` | **Không** | **Có: x-csrf-token** |
-| `X-Trace-Id: ...` | **Không** | **Có: x-trace-id** |
-| `If-Match: "v7"` | **Không** | **Có: if-match** |
-| `If-None-Match: "v7"` do script thiết lập | **Không** | **Có: if-none-match** |
-| `Range: bytes=0-499` | Có thể có: single byte range | Thường không |
-| `Range: bytes=0-99,200-299` | **Không** theo single-range rule | **Có: range** |
+| `Accept: application/json` | Potentially yes, if value valid | Usually no |
+| `Accept-Language: vi-VN` | Potentially yes, if value valid | Usually no |
+| `Content-Language: vi-VN` | Potentially yes, if value valid | Usually no |
+| `Content-Type: text/plain` | Potentially yes, if value valid | Usually no |
+| `Content-Type: application/x-www-form-urlencoded` | Potentially yes | Usually no |
+| `Content-Type: multipart/form-data` | Potentially yes, when value valid | Usually no |
+| `Content-Type: application/json` | **No** | **Yes: content-type** |
+| `Authorization: Bearer ...` | **No** | **Yes: authorization** |
+| `X-Requested-With: XMLHttpRequest` | **No** | **Yes: x-requested-with** |
+| `X-CSRF-Token: ...` | **No** | **Yes: x-csrf-token** |
+| `X-Trace-Id: ...` | **No** | **Yes: x-trace-id** |
+| `If-Match: "v7"` | **No** | **Yes: if-match** |
+| `If-None-Match: "v7"` set by script | **No** | **Yes: if-none-match** |
+| `Range: bytes=0-499` | Potentially yes: single byte range | Usually no |
+| `Range: bytes=0-99,200-299` | **No** per single-range rule | **Yes: range** |
 
-**Tên safelisted không có nghĩa mọi giá trị đều safelisted.** Fetch còn kiểm tra cú pháp, các bytes không an toàn và giới hạn độ dài. Ví dụ `Accept` có giá trị quá dài/không hợp lệ vẫn có thể làm request cần preflight.
+**A safelisted name does not mean every value is safelisted.** Fetch also checks syntax, unsafe bytes, and length limits. For instance, an `Accept` header with an oversized or invalid value can still require preflight.
 
-### `Content-Type` thường bị hiểu sai nhất
+### `Content-Type` is the most commonly misunderstood
 
-Đối với CORS-safelisted request headers, những MIME essences thường được chấp nhận cho `Content-Type` là:
+For CORS-safelisted request headers, the MIME essences commonly accepted for `Content-Type` are:
 
 ```text
 application/x-www-form-urlencoded
@@ -505,29 +505,29 @@ multipart/form-data
 text/plain
 ```
 
-`application/json` không thuộc danh sách này. **`Accept: application/json`** mô tả kiểu response mong muốn và có thể safelisted; **`Content-Type: application/json`** mô tả request body và thường kích hoạt preflight.
+`application/json` is not on this list. **`Accept: application/json`** describes the desired response type and can be safelisted; **`Content-Type: application/json`** describes the request body and usually triggers preflight.
 
-## 14. ACAH wildcard `*` và ngoại lệ `Authorization`
+## 14. ACAH wildcard `*` and the `Authorization` exception
 
-ACAH có quy tắc wildcard trong một số điều kiện, nhưng **`Authorization` là trường hợp không được wildcard tự động bao phủ**. Nên khai báo tường minh:
+ACAH has wildcard rules under certain conditions, yet **`Authorization` is a case not automatically covered by wildcard**. Declare it explicitly:
 
 ```http
 Access-Control-Allow-Headers: Authorization, Content-Type, If-Match
 ```
 
-Đối với credentialed CORS requests, `*` cũng **không được hiểu là wildcard header names** theo cách đơn giản. Vì thế tránh:
+For credentialed CORS requests, `*` is also **not interpreted as a wildcard for header names** in a simple way. Therefore avoid:
 
 ```http
 Access-Control-Allow-Headers: *
 ```
 
-nếu API cần `Authorization` hoặc dùng credentials mode `include` và kỳ vọng browser cho phép tất cả headers.
+if the API needs `Authorization` or uses credentials mode `include` expecting the browser to allow all headers.
 
-**Quy tắc thực dụng:** Với API xác thực hoặc cập nhật tài nguyên, **dùng allowlist tên headers cụ thể** như `Authorization`, `Content-Type`, `If-Match`, `X-CSRF-Token` nếu nghiệp vụ thực sự yêu cầu. Điều này giúp contract minh bạch và dễ bảo trì.
+**Practical rule:** For APIs authenticating or updating resources, **use an explicit allowlist of header names** such as `Authorization`, `Content-Type`, `If-Match`, `X-CSRF-Token` if the business flow truly needs them. This keeps the contract transparent and maintainable.
 
-### Có cần ACAH nếu không có tên header cần xin phép?
+### Is ACAH needed if no header names ask for permission?
 
-Ví dụ một cross-origin `DELETE` không custom headers:
+Example of a cross-origin `DELETE` with no custom headers:
 
 ```http
 OPTIONS /v1/products/42 HTTP/1.1
@@ -537,44 +537,44 @@ Access-Control-Request-Method: DELETE
 
 ```
 
-Preflight vẫn cần do **method DELETE không safelisted**, nhưng có thể **không có `Access-Control-Request-Headers`**. Khi không có header names cần xin phép, **ACAH không nhất thiết phải xuất hiện**. Server vẫn phải cho phép method dự kiến trong ACAM và origin trong ACAO.
+Preflight is still required because **method `DELETE` is not safelisted**, yet **`Access-Control-Request-Headers` may be absent**. When no header names need permission, **ACAH does not necessarily have to appear**. The server must still allow the intended method in ACAM and the origin in ACAO.
 
-## 15. Các header bổ trợ không thể bỏ qua khi dùng bộ ba này
+## 15. Supporting headers you cannot ignore when using this trio
 
-Ba header của bài học là trọng tâm, nhưng một CORS response có thể còn cần:
+This lesson's three headers are the core, yet a CORS response may also need:
 
-| Header | Vai trò |
+| Header | Role |
 |---|---|
-| **`Access-Control-Allow-Credentials`** | Cho phép credentialed CORS response trong điều kiện phù hợp |
-| **`Access-Control-Max-Age`** | Cho browser cache kết quả preflight, tính bằng giây, trong giới hạn browser |
-| **`Access-Control-Expose-Headers`** | Cho JavaScript đọc một số response headers không nằm trong tập safelisted |
-| **`Vary: Origin`** | HTTP cache xét `Origin` khi response phụ thuộc Origin |
-| **`Vary: Access-Control-Request-Method, Access-Control-Request-Headers`** | Cân nhắc nếu preflight response thay đổi theo method/headers dự kiến |
+| **`Access-Control-Allow-Credentials`** | Permits credentialed CORS responses under eligible conditions |
+| **`Access-Control-Max-Age`** | Lets browser cache preflight results, in seconds, within browser limits |
+| **`Access-Control-Expose-Headers`** | Lets JavaScript read certain response headers outside the safelist |
+| **`Vary: Origin`** | HTTP cache checks `Origin` when response depends on Origin |
+| **`Vary: Access-Control-Request-Method, Access-Control-Request-Headers`** | Consider when preflight responses vary by intended method/headers |
 
-### ACAC khi browser dùng `credentials: 'include'`
+### ACAC when the browser uses `credentials: 'include'`
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
 Access-Control-Allow-Credentials: true
 ```
 
-Chỉ phát chính sách credentials khi API thực sự thiết kế cho việc đó. CORS không xác thực cookie; browser còn áp dụng cookie policy và server vẫn phải kiểm tra session/CSRF.
+Only emit credentials policy if the API is truly designed for it. CORS does not validate cookies; the browser still applies cookie policies and the server must still verify sessions/CSRF.
 
-### Expose-Headers khác Allow-Headers
+### Expose-Headers differs from Allow-Headers
 
 ```http
 Access-Control-Allow-Headers: Authorization, Content-Type
 Access-Control-Expose-Headers: ETag, Retry-After
 ```
 
-- **Allow-Headers:** cho phép **request headers** mà browser dự kiến gửi.
-- **Expose-Headers:** cho phép JavaScript đọc **response headers** nhất định.
+- **Allow-Headers:** allows **request headers** the browser intends to send.
+- **Expose-Headers:** allows JavaScript to read specific **response headers**.
 
-Không dùng `Access-Control-Allow-Headers: ETag` để kỳ vọng `response.headers.get('ETag')` đọc được response ETag. Trường hợp đó cần `Access-Control-Expose-Headers: ETag` trên response.
+Do not use `Access-Control-Allow-Headers: ETag` expecting `response.headers.get('ETag')` to read the response ETag. That requires `Access-Control-Expose-Headers: ETag` on the response.
 
-## 16. Preflight response và actual response không giống nhau
+## 16. Preflight response and actual response are not the same
 
-Một lần cập nhật có thể gồm **hai HTTP exchanges**:
+A single update can consist of **two HTTP exchanges**:
 
 ### Exchange A — OPTIONS preflight
 
@@ -597,7 +597,7 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-### Exchange B — PUT thực tế
+### Exchange B — Actual PUT
 
 ```http
 PUT /v1/products/42 HTTP/1.1
@@ -606,7 +606,7 @@ Origin: https://app.example.test
 Authorization: Bearer <access-token>
 Content-Type: application/json
 
-{"name":"Bút mực xanh"}
+{"name":"Blue fountain pen"}
 ```
 
 ```http
@@ -615,14 +615,14 @@ Access-Control-Allow-Origin: https://app.example.test
 Vary: Origin
 Content-Type: application/json
 
-{"id":42,"name":"Bút mực xanh"}
+{"id":42,"name":"Blue fountain pen"}
 ```
 
-Ở **exchange A**, server trả lời **policy**. Ở **exchange B**, backend thực hiện nghiệp vụ và trả **status/content thật**. Browser kiểm tra CORS ở các bước thích hợp; ACAO trên OPTIONS **không thay** ACAO trên actual response.
+In **Exchange A**, the server replies with **policy**. In **Exchange B**, the backend executes business logic and returns the **real status/content**. The browser checks CORS at the appropriate steps; ACAO on `OPTIONS` **does not replace** ACAO on the actual response.
 
-### Trường hợp OPTIONS đạt nhưng PUT vẫn `403`
+### Case where OPTIONS passes yet PUT still gets `403`
 
-Backend có thể trả:
+The backend can return:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -633,57 +633,57 @@ Cache-Control: no-store
 {"title":"Access denied","status":403}
 ```
 
-CORS vẫn có thể **thành công**, cho phép frontend đọc status `403`. Nguyên nhân ở đây là **authorization**, không phải CORS. **Đừng sửa `403` bằng cách mở ACAO/ACAM/ACAH**.
+CORS can still **succeed**, allowing the frontend to read status `403`. The cause here is **authorization**, not CORS. **Do not "fix `403`" by opening ACAO/ACAM/ACAH.**
 
-## 17. Các trường hợp ACAM/ACAH bị thiếu hoặc không khớp
+## 17. Cases where ACAM/ACAH are missing or mismatched
 
-### Case A — Thiếu method
+### Case A — Missing method
 
-Browser hỏi:
+Browser asks:
 
 ```http
 Access-Control-Request-Method: DELETE
 ```
 
-Server trả:
+Server returns:
 
 ```http
 Access-Control-Allow-Methods: GET, POST
 ```
 
-**`DELETE` không được CORS policy cho phép**; browser không gửi actual DELETE theo luồng preflight thất bại.
+**`DELETE` is not permitted by CORS policy**; the browser does not send the actual `DELETE` under the failed-preflight flow.
 
-### Case B — Thiếu request header name
+### Case B — Missing request header name
 
-Browser hỏi:
+Browser asks:
 
 ```http
 Access-Control-Request-Headers: authorization, if-match
 ```
 
-Server trả:
+Server returns:
 
 ```http
 Access-Control-Allow-Headers: authorization, content-type
 ```
 
-**`if-match` không được cho phép**, nên preflight thất bại. Không sửa bằng cách loại bỏ `If-Match` khỏi API nếu precondition là một phần hợp đồng chống cập nhật ghi đè; hãy cấu hình chính sách đúng cho endpoint.
+**`if-match` is not permitted**, so preflight fails. Do not fix this by removing `If-Match` from the API if the precondition is part of the contract against lost updates; configure the policy properly for the endpoint.
 
-### Case C — Chỉ sai chữ hoa trong field name
+### Case C — Only letter-case difference in field name
 
-Browser hỏi `authorization`, response cho `Authorization`. Đây **không phải** lỗi riêng vì HTTP header names không phân biệt chữ hoa/thường.
+Browser asks for `authorization`, response permits `Authorization`. This **is not** an error, because HTTP header names are case-insensitive.
 
-### Case D — Không có ACAH nhưng chỉ method gây preflight
+### Case D — No ACAH when only the method caused preflight
 
-Browser hỏi `DELETE`, không có `Access-Control-Request-Headers`. ACAH có thể không cần, vì không có unsafelisted header names phải xin phép. **Đừng coi mọi response preflight không có ACAH là sai.**
+Browser asks for `DELETE`, with no `Access-Control-Request-Headers`. ACAH may be unnecessary because there are no non-safelisted header names needing permission. **Do not treat every preflight response without ACAH as broken.**
 
-### Case E — Preflight có method safelisted nhưng header không safelisted
+### Case E — Preflight with a safelisted method and a non-safelisted header
 
-Browser hỏi `GET` với `authorization`. Khi preflight phát sinh vì header, điều quan trọng là **ACAO và ACAH cho phép header đó**. Theo thuật toán Fetch, với một **CORS-safelisted method** như GET, việc ACAM không liệt kê method không nhất thiết tự gây lỗi như với PUT/DELETE; tuy vậy **cấu hình ACAM tường minh theo route giúp chính sách dễ hiểu và nhất quán**.
+Browser asks for `GET` with `authorization`. When preflight occurs due to a header, what matters is **ACAO and ACAH permitting that header**. Under the Fetch algorithm, for a **CORS-safelisted method** like `GET`, omitting the method in ACAM does not necessarily fail the way it does for `PUT`/`DELETE`; nevertheless, **configuring ACAM explicitly per route keeps policy clear and consistent**.
 
-## 18. Ưu tiên danh sách chính xác thay vì phản chiếu tùy ý
+## 18. Prefer exact lists over arbitrary reflection
 
-Pseudo-code minh họa một CORS policy:
+Pseudo-code illustrating a CORS policy:
 
 ```js
 const allowedOrigins = new Set([
@@ -704,25 +704,25 @@ function isPreflightAllowed(origin, method, requestHeaders) {
 }
 ```
 
-Đây là **pseudo-code hướng dẫn**, không phải CORS middleware hoàn chỉnh: production còn phải parse/canonicalize Origin và field names an toàn, xử lý missing/null Origin, credentials, OPTIONS response, cache Vary, lỗi gateway, HTTP header constraints và security policy.
+This is **illustrative pseudo-code**, not complete CORS middleware: production must also safely parse/canonicalize `Origin` and field names, handle missing/null `Origin`, credentials, OPTIONS responses, `Vary` caching, gateway errors, HTTP header constraints, and security policy.
 
-### Phản chiếu `Access-Control-Request-Headers` có luôn an toàn?
+### Is echoing `Access-Control-Request-Headers` always safe?
 
-Không nên tự động phát:
+You should not automatically emit:
 
 ```js
-// KHÔNG nên dùng như chính sách không kiểm tra.
+// SHOULD NOT be used as an unchecked policy.
 res.setHeader(
   'Access-Control-Allow-Headers',
   req.headers['access-control-request-headers']
 );
 ```
 
-nếu không kiểm tra những tên request headers thực sự được phép. **Phản chiếu tùy ý** có thể làm chính sách rộng hơn thiết kế, đặc biệt khi kết hợp origin allowlist quá rộng và credentials. ACAM cũng nên dựa vào các methods endpoint có chủ ý hỗ trợ.
+without checking which request header names are actually permitted. **Blind reflection** can make the policy broader than designed, especially when combined with an overly broad origin allowlist and credentials. ACAM should also reflect only methods the endpoint intentionally supports.
 
-## 19. Preflight không gửi bearer token value và thường không gửi cookie
+## 19. Preflight does not send the bearer token value and usually sends no cookies
 
-Khi JavaScript định gửi:
+When JavaScript intends to send:
 
 ```js
 await fetch('https://api.example.test/v1/orders', {
@@ -736,7 +736,7 @@ await fetch('https://api.example.test/v1/orders', {
 });
 ```
 
-Preflight thông thường:
+Typical preflight:
 
 ```http
 OPTIONS /v1/orders HTTP/1.1
@@ -747,13 +747,13 @@ Access-Control-Request-Headers: authorization, content-type
 
 ```
 
-**Preflight không mang JSON body, không mang giá trị bearer token và thông thường không mang cookie/credentials**, dù actual request có thể dùng chúng. Server phải trả lời **CORS policy**, không yêu cầu credential nghiệp vụ ngay từ OPTIONS.
+**Preflight carries no JSON body, no bearer token value, and typically no cookies/credentials**, even though the actual request may use them. The server must reply with **CORS policy**, rather than demanding business credentials on `OPTIONS`.
 
-Nếu middleware đòi session cookie trên OPTIONS và trả `401` trước khi CORS xử lý, browser có thể từ chối preflight và **không gửi POST chính**. Cần cấu hình CORS trước/đúng chỗ trong gateway và security filter; **không bỏ authentication của request chính** để giải quyết.
+If middleware demands a session cookie on `OPTIONS` and returns `401` before CORS runs, the browser may reject preflight and **never send the main `POST`**. Configure CORS before/in the right place in gateways and security filters; **never drop authentication on the main request** to solve it.
 
-### Preflight credentials policy vẫn cần phù hợp actual request
+### Preflight credentials policy must still match the actual request
 
-Trong trường hợp `credentials: 'include'` với preflight, dù OPTIONS không mang cookie theo mô hình thông thường, response preflight vẫn cần ACAO cụ thể và ACAC `true` khi quy tắc CORS yêu cầu:
+For `credentials: 'include'` with preflight, even though standard `OPTIONS` carries no cookies, the preflight response still needs a specific ACAO and ACAC `true` when CORS rules require it:
 
 ```http
 HTTP/1.1 204 No Content
@@ -765,59 +765,59 @@ Access-Control-Max-Age: 600
 
 ```
 
-Backend tiếp tục kiểm tra auth/CSRF/authorization trên **POST thực tế**, không trên danh sách headers của preflight.
+The backend continues enforcing auth/CSRF/authorization on the **actual `POST`**, not on the preflight header list.
 
-## 20. `Access-Control-Max-Age` và `Vary`: hai loại cache khác nhau
+## 20. `Access-Control-Max-Age` and `Vary`: two different types of caching
 
-Server có thể phát:
+The server may emit:
 
 ```http
 Access-Control-Max-Age: 600
 ```
 
-Điều này cho browser biết có thể **cache kết quả CORS preflight** trong khoảng thời gian được hỗ trợ/giới hạn, không phải cache JSON trong 600 giây.
+This tells the browser it may **cache the CORS preflight result** for the supported/capped duration—not cache JSON for 600 seconds.
 
 ### Browser preflight cache
 
 ```text
-Lần đầu:
+First time:
   OPTIONS /v1/products/42 -> 204 + ACAO/ACAM/ACAH
   PUT /v1/products/42     -> 200
 
-Lần tiếp theo gần đó:
-  Browser có thể dùng preflight cache
+Next time shortly after:
+  Browser may use preflight cache
   PUT /v1/products/42     -> 200
-  Có thể không thấy OPTIONS mới
+  May not see a new OPTIONS
 ```
 
-**Không thấy OPTIONS không chứng minh PUT được miễn preflight.** Cache preflight có cơ chế/khóa riêng theo Fetch và có thể bị giới hạn bởi browser.
+**Not seeing `OPTIONS` does not prove `PUT` is preflight-exempt.** Preflight caching has its own Fetch mechanism/key and can be capped by the browser.
 
-### HTTP response cache và `Vary`
+### HTTP response cache and `Vary`
 
-Nếu server thay ACAO theo request `Origin`:
+If the server varies ACAO by request `Origin`:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
 Vary: Origin
 ```
 
-`Vary: Origin` giúp HTTP cache nhận diện response có thể phụ thuộc `Origin`. Với preflight response thay đổi theo method/headers dự kiến, có thể cân nhắc:
+`Vary: Origin` helps HTTP caches recognize that the response can depend on `Origin`. For preflight responses varying by intended method/headers, consider:
 
 ```http
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-**`Access-Control-Max-Age` không tương đương `Cache-Control: max-age=600`**. `Vary` dùng trong HTTP caching; preflight cache của browser là cơ chế riêng.
+**`Access-Control-Max-Age` is not equivalent to `Cache-Control: max-age=600`.** `Vary` is used in HTTP caching; browser preflight caching is a separate mechanism.
 
-### Bảo vệ cache đối với dữ liệu riêng
+### Cache protection for private data
 
-Đừng xem `Vary: Origin` là cơ chế phân quyền. Response phụ thuộc session/token phải tuân thủ quy tắc cache riêng, thường cần `Cache-Control: private` hoặc `no-store` theo yêu cầu. ACAO chỉ kiểm soát quyền đọc response trong browser CORS mode, không thể sửa lỗi backend trả nhầm tài khoản hay shared cache làm lộ dữ liệu.
+Do not treat `Vary: Origin` as an authorization mechanism. Responses depending on sessions/tokens must obey dedicated cache rules, usually requiring `Cache-Control: private` or `no-store` as appropriate. ACAO only controls response-read permission in browser CORS mode; it cannot fix a backend returning the wrong account or a shared cache leaking data.
 
-## 21. Header nào cần `Access-Control-Expose-Headers`?
+## 21. Which headers require `Access-Control-Expose-Headers`?
 
-Những response headers như `Cache-Control`, `Content-Language`, `Content-Length`, `Content-Type`, `Expires`, `Last-Modified` và `Pragma` thường thuộc tập **CORS-safelisted response-header names**.
+Response headers such as `Cache-Control`, `Content-Language`, `Content-Length`, `Content-Type`, `Expires`, `Last-Modified`, and `Pragma` generally belong to the **CORS-safelisted response-header names**.
 
-Nếu JavaScript cần đọc `ETag`, `Retry-After`, `Content-Range` hoặc `X-Request-ID`, server có thể expose:
+If JavaScript needs to read `ETag`, `Retry-After`, `Content-Range`, or `X-Request-ID`, the server can expose them:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -829,7 +829,7 @@ X-Request-ID: req-481
 Content-Type: application/octet-stream
 Content-Length: 500
 
-[500 byte nhị phân — minh họa]
+[500 binary bytes — illustration]
 ```
 
 Browser Fetch:
@@ -838,32 +838,32 @@ Browser Fetch:
 const response = await fetch('https://api.example.test/files/report.bin', {
   headers: { Range: 'bytes=0-499' }
 });
-console.log(response.status);                    // 206 nếu CORS hợp lệ
-console.log(response.headers.get('Content-Range')); // Đọc được nếu exposed
+console.log(response.status);                       // 206 if CORS valid
+console.log(response.headers.get('Content-Range')); // Readable if exposed
 ```
 
-**`Access-Control-Allow-Headers: Content-Range` không thay `Access-Control-Expose-Headers`**. Một header là request permission, header kia là response visibility.
+**`Access-Control-Allow-Headers: Content-Range` does not replace `Access-Control-Expose-Headers`.** One header governs request permission, the other governs response visibility.
 
-**`Set-Cookie` không thể được JavaScript đọc qua Fetch chỉ vì thêm Expose-Headers**: đó là forbidden response-header name. Cookie được xử lý theo credentials mode và cookie policies của browser.
+**`Set-Cookie` cannot be read by JavaScript via Fetch simply by adding Expose-Headers**: it is a forbidden response-header name. Cookies are handled under browser credentials mode and cookie policies.
 
-## 22. Lỗi và HTTP status: preflight thành công không phải HTTP 200 của API
+## 22. Errors and HTTP statuses: preflight success is not API HTTP 200
 
-| Quan sát | Ý nghĩa có thể xảy ra |
+| Observation | Likely meaning |
 |---|---|
-| `OPTIONS 204` + ACAO/ACAM/ACAH hợp lệ | Browser có thể gửi actual request |
-| `OPTIONS 204` nhưng ACAO không khớp | Preflight thất bại dù HTTP status thành công |
-| `OPTIONS 401` | Authentication filter có thể chặn preflight |
-| `OPTIONS 404` / `405` | Gateway/route chưa xử lý preflight đúng |
-| `OPTIONS 500` / `503` | Backend/gateway lỗi trong bước preflight |
-| `PUT 401` sau OPTIONS pass | Actual authentication thất bại |
-| `PUT 403` sau OPTIONS pass | Actual authorization thất bại |
-| `PUT 409` / `412` | Actual resource state/preconditions không thỏa |
-| `PUT 415` | Actual request media type không được chấp nhận |
-| `PUT 200` nhưng thiếu ACAO | Browser có thể không cho JavaScript đọc response |
+| `OPTIONS 204` + valid ACAO/ACAM/ACAH | Browser may send actual request |
+| `OPTIONS 204` but ACAO mismatch | Preflight fails despite successful HTTP status |
+| `OPTIONS 401` | Authentication filter may be blocking preflight |
+| `OPTIONS 404` / `405` | Gateway/route does not handle preflight properly |
+| `OPTIONS 500` / `503` | Backend/gateway error during preflight step |
+| `PUT 401` after OPTIONS pass | Actual authentication failed |
+| `PUT 403` after OPTIONS pass | Actual authorization failed |
+| `PUT 409` / `412` | Actual resource state/preconditions not met |
+| `PUT 415` | Actual request media type not accepted |
+| `PUT 200` missing ACAO | Browser may withhold response from JavaScript |
 
-**Browser không có “HTTP status CORS error” cố định.** CORS failure thường biểu hiện như lỗi mạng trong giao diện Fetch; server có thể đã trả `200`, `401` hoặc `500` mà JS không có `Response` để đọc.
+**Browsers have no fixed "CORS error HTTP status".** A CORS failure usually manifests as a network error in the Fetch interface; the server may have returned `200`, `401`, or `500` without JS having a `Response` to read.
 
-### Response lỗi vẫn có thể cần ACAO
+### Error responses can still need ACAO
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -874,52 +874,52 @@ Cache-Control: no-store
 {"title":"Validation failed","status":422}
 ```
 
-Nếu frontend thuộc origin được phép cần đọc và hiển thị lỗi validation, **error responses từ controller, security filter và gateway** cần được xử lý CORS nhất quán. Điều này không có nghĩa trả stack trace hoặc thông tin nhạy cảm ra ngoài.
+If a frontend on an allowed origin needs to read and display validation errors, **error responses from controllers, security filters, and gateways** must handle CORS consistently. This does not mean exposing stack traces or sensitive information.
 
-## 23. CORS không thay authentication, authorization và CSRF
+## 23. CORS does not replace authentication, authorization, and CSRF
 
-Các mức kiểm tra khác nhau:
+Different verification layers:
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 |---|---|
-| **CORS ACAO** | “Browser ở origin nào được đọc response?” |
-| **CORS ACAM/ACAH** | “Browser được thực hiện request chính với method/header names nào sau preflight?” |
-| **Authentication** | “Người gọi là ai, credential có hợp lệ không?” |
-| **Authorization** | “Người đó được đọc/sửa/xóa tài nguyên này không?” |
-| **CSRF protection** | “Một website khác có đang kích hoạt thao tác qua ambient credentials trái ý người dùng không?” |
-| **HTTP validation/concurrency** | “Body, media type, ETag, trạng thái tài nguyên có hợp lệ không?” |
+| **CORS ACAO** | "Which origin's browser may read the response?" |
+| **CORS ACAM/ACAH** | "Which method/header names may the browser use on the main request after preflight?" |
+| **Authentication** | "Who is calling, and is the credential valid?" |
+| **Authorization** | "Is that person allowed to read/modify/delete this resource?" |
+| **CSRF protection** | "Is another website triggering an operation via ambient credentials against the user's intent?" |
+| **HTTP validation/concurrency** | "Are the body, media type, ETag, and resource state valid?" |
 
-### CORS không ngăn mọi cross-origin write
+### CORS does not stop all cross-origin writes
 
-Một HTML form có thể gửi `POST` cross-origin trong những điều kiện browser/cookie cho phép:
+An HTML form can submit a cross-origin `POST` under permitted browser/cookie conditions:
 
 ```html
 <form action="https://account.example.test/settings" method="post">
   <input name="theme" value="changed">
-  <button type="submit">Gửi</button>
+  <button type="submit">Submit</button>
 </form>
 ```
 
-Browser có thể **cho gửi request mà không cần preflight**, rồi giới hạn quyền đọc response. Nếu server dựa vào session cookie và thiếu CSRF controls, side effect có thể xảy ra. **Thiếu ACAO không phải biện pháp chống CSRF đầy đủ.**
+The browser can **send the request without preflight**, then restrict response reading. If the server relies on a session cookie and lacks CSRF controls, side effects can occur. **Missing ACAO is not a complete anti-CSRF defense.**
 
-### Các biện pháp phối hợp
+### Coordinated controls
 
-API nên sử dụng authentication, authorization, CSRF token hoặc kiểm tra `Origin`/`Referer` khi phù hợp, cookie `SameSite`/`Secure`/`HttpOnly`, Fetch Metadata như `Sec-Fetch-Site` và validation theo rủi ro. Không coi `Origin` là credential không thể giả mạo vì `curl`/Java client có thể tự tạo header đó.
+APIs should use authentication, authorization, CSRF tokens or `Origin`/`Referer` checks where appropriate, `SameSite`/`Secure`/`HttpOnly` cookies, Fetch Metadata such as `Sec-Fetch-Site`, and risk-based validation. Never treat `Origin` as an unforgeable credential because `curl`/Java clients can set that header manually.
 
-**Cho phép `Authorization` trong ACAH không có nghĩa bearer token đã được xác minh.** Token thực sự được gửi ở actual request mới cần được kiểm tra.
+**Allowing `Authorization` in ACAH does not mean the bearer token was verified.** The actual token sent on the main request must still be validated.
 
-## 24. Java Spring MVC: cấu hình ACAO, ACAM, ACAH tập trung
+## 24. Java Spring MVC: centralized configuration of ACAO, ACAM, ACAH
 
-Giả sử:
+Suppose:
 
 ```text
-Frontend dev: http://localhost:5173
-Java API dev: http://localhost:8080
+Dev frontend: http://localhost:5173
+Dev Java API: http://localhost:8080
 
-=> Cross-origin do khác port.
+=> Cross-origin due to different ports.
 ```
 
-Với ứng dụng **Spring Web MVC**, cấu hình tập trung minh họa:
+In a **Spring Web MVC** application, illustrative centralized configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -940,23 +940,23 @@ public class ApiCorsConfig implements WebMvcConfigurer {
 }
 ```
 
-Ánh xạ với ba header:
+Mapping to the three headers:
 
-- `allowedOrigins` quy định nguồn cấp **ACAO** khi request origin phù hợp.
-- `allowedMethods` quy định các methods CORS được cho phép qua **ACAM**.
-- `allowedHeaders` quy định tên request headers được cho phép qua **ACAH**.
-- `exposedHeaders` tạo chính sách **Access-Control-Expose-Headers**, không thay ACAH.
-- `maxAge` tương ứng cache preflight qua **Access-Control-Max-Age**.
+- `allowedOrigins` specifies the source for issuing **ACAO** when request origin matches.
+- `allowedMethods` specifies CORS-allowed methods via **ACAM**.
+- `allowedHeaders` specifies permitted request header names via **ACAH**.
+- `exposedHeaders` creates the **`Access-Control-Expose-Headers`** policy, not replacing ACAH.
+- `maxAge` corresponds to preflight caching via **`Access-Control-Max-Age`**.
 
-Ví dụ chỉ dành cho tình huống frontend tại `:5173`; không tự bật credentialed CORS. **Nếu API dùng cookie/session và `credentials: 'include'`**, cần allow credentials với exact origin, cookie policies và CSRF controls riêng.
+This example is solely for the `:5173` frontend scenario; it does not enable credentialed CORS. **If the API uses cookies/sessions and `credentials: 'include'`**, allow credentials with exact origins, cookie policies, and separate CSRF controls.
 
-### Có phải ACAM cần liệt kê OPTIONS trong Spring?
+### Must ACAM list OPTIONS in Spring?
 
-Không cần thêm `OPTIONS` vào danh sách **methods của request chính** chỉ vì browser dùng OPTIONS để preflight, nếu framework xử lý CORS preflight đúng. Tuy nhiên security filter/gateway phải tiếp nhận request OPTIONS, không chặn trước bộ xử lý CORS.
+You do not need to add `OPTIONS` to the list of **main request methods** solely because browsers use `OPTIONS` for preflight, provided the framework handles CORS preflight properly. However, security filters/gateways must accept `OPTIONS` requests rather than blocking them before the CORS handler.
 
-## 25. Spring Security và gateway: thứ tự xử lý quyết định thành công
+## 25. Spring Security and gateways: processing order determines success
 
-Trong ứng dụng Java, request có thể đi qua:
+In Java applications, a request may traverse:
 
 ```text
 Browser
@@ -970,9 +970,9 @@ Spring MVC handler / controller
 Database / downstream services
 ```
 
-Nếu security filter trả `401` cho OPTIONS trước khi bộ xử lý CORS đánh giá, preflight có thể thất bại. Nếu gateway trả `502` hoặc `504` mà không kèm ACAO, JavaScript có thể chỉ thấy CORS error thay vì HTTP status lỗi thực tế.
+If a security filter returns `401` on `OPTIONS` before the CORS handler evaluates it, preflight fails. If a gateway returns `502` or `504` without ACAO, JavaScript may see only a CORS error instead of the real error HTTP status.
 
-### Một cách cấu hình policy ở Spring Security 6
+### One way to configure policy in Spring Security 6
 
 ```java
 import java.util.List;
@@ -1009,21 +1009,21 @@ public class ApiSecurityCorsConfig {
 }
 ```
 
-Trong `SecurityFilterChain`, tích hợp bộ xử lý CORS theo phiên bản/dự án:
+In `SecurityFilterChain`, integrate the CORS processor per your version/project:
 
 ```java
-// Trích đoạn minh họa trong SecurityFilterChain:
+// Illustrative excerpt inside SecurityFilterChain:
 http.cors(org.springframework.security.config.Customizer.withDefaults());
 
-// Authentication, authorization và CSRF vẫn phải được cấu hình riêng.
-// Không vô hiệu hóa bảo vệ nghiệp vụ chỉ để OPTIONS thành công.
+// Authentication, authorization, and CSRF must still be configured separately.
+// Never disable business protections just to make OPTIONS succeed.
 ```
 
-Đây là **phương án thay thế/ngữ cảnh khác** với cấu hình MVC ở mục trước; không copy cả hai vào production rồi để nhiều nơi phát headers CORS mâu thuẫn. Xác định **một nguồn chính sách rõ ràng** xuyên gateway, security và controller; test response thực tế ở từng nhánh lỗi.
+This is an **alternative/different-context approach** from the MVC configuration above; do not copy both into production and let multiple places emit conflicting CORS headers. Establish **one clear policy source** across gateway, security, and controller; test actual responses on every error branch.
 
-## 26. JavaScript Fetch: phân biệt ba loại response
+## 26. JavaScript Fetch: distinguishing three response categories
 
-### Request đơn giản không preflight
+### Simple request without preflight
 
 ```js
 const publicData = await fetch('https://api.example.test/v1/products', {
@@ -1033,9 +1033,9 @@ const publicData = await fetch('https://api.example.test/v1/products', {
 console.log(publicData.status);
 ```
 
-Nếu server cho phép origin, **ACAO** là header thiết yếu để đọc. Không đòi ACAM/ACAH chỉ vì client muốn nhận JSON.
+If the server allows the origin, **ACAO** is the essential header for reading. Do not require ACAM/ACAH just because the client wants JSON.
 
-### Request JSON cần preflight
+### JSON request needing preflight
 
 ```js
 const edit = await fetch('https://api.example.test/v1/products/42', {
@@ -1044,14 +1044,14 @@ const edit = await fetch('https://api.example.test/v1/products/42', {
     'Content-Type': 'application/json',
     Authorization: 'Bearer <access-token>'
   },
-  body: JSON.stringify({ name: 'Bút xanh' })
+  body: JSON.stringify({ name: 'Blue pen' })
 });
 console.log(edit.status);
 ```
 
-Nếu preflight được yêu cầu, server cần ACAO/ACAM/ACAH thích hợp; actual response cũng cần ACAO.
+When preflight is required, the server needs appropriate ACAO/ACAM/ACAH; the actual response also needs ACAO.
 
-### Phân biệt HTTP error và Fetch rejection
+### Distinguishing HTTP errors from Fetch rejections
 
 ```js
 async function loadProducts() {
@@ -1076,25 +1076,25 @@ async function loadProducts() {
 }
 ```
 
-`fetch()` **không tự reject chỉ vì `401`/`403`/`500`** khi browser đã cho JS nhận response. Nhưng CORS check thất bại có thể khiến Promise reject **không có `Response` để đọc status**; không tự suy ra lỗi HTTP cụ thể.
+`fetch()` **does not reject merely because of `401`/`403`/`500`** when the browser exposes the response to JS. Yet a CORS check failure can make the Promise reject **with no `Response` to read a status**; do not guess a specific HTTP error.
 
-### Không dùng `mode: 'no-cors'` để “sửa ACAO”
+### Do not use `mode: 'no-cors'` to "fix ACAO"
 
 ```js
 const response = await fetch('https://api.example.test/v1/private', {
   mode: 'no-cors'
 });
-console.log(response.type);   // Thường là opaque
-console.log(response.status); // 0 với opaque filtered response
+console.log(response.type);   // Usually opaque
+console.log(response.status); // 0 for an opaque filtered response
 ```
 
-Opaque response **không cho JavaScript đọc body hoặc HTTP status thật**. `status === 0` không phải status HTTP 0 do API gửi. `no-cors` không cấp quyền vượt SOP/CORS.
+An opaque response **does not let JavaScript read the body or real HTTP status**. `status === 0` is not an HTTP 0 status sent by the API. `no-cors` does not grant permission to bypass SOP/CORS.
 
-## 27. Test bằng `curl`: quan sát ba header trong HTTP thực
+## 27. Testing with `curl`: observing the three headers in real HTTP
 
-Ví dụ bên dưới dùng tên miền minh họa `example.test`. Chỉ chạy với endpoint thử nghiệm mà bạn được phép kiểm tra.
+The examples below use the illustrative domain `example.test`. Run only against test endpoints you are authorized to inspect.
 
-### Xem ACAO trên actual GET
+### Inspecting ACAO on an actual GET
 
 ```bash
 curl -i \
@@ -1103,7 +1103,7 @@ curl -i \
   https://api.example.test/v1/products
 ```
 
-Kỳ vọng:
+Expected:
 
 ```http
 HTTP/1.1 200 OK
@@ -1114,7 +1114,7 @@ Content-Type: application/json
 {"items":[]}
 ```
 
-### Mô phỏng preflight cho PUT + Authorization + JSON
+### Simulating preflight for PUT + Authorization + JSON
 
 ```bash
 curl -i -X OPTIONS \
@@ -1124,7 +1124,7 @@ curl -i -X OPTIONS \
   https://api.example.test/v1/products/42
 ```
 
-Kỳ vọng:
+Expected:
 
 ```http
 HTTP/1.1 204 No Content
@@ -1136,7 +1136,7 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-### Thử origin không được cấp phép
+### Testing a disallowed origin
 
 ```bash
 curl -i -X OPTIONS \
@@ -1146,11 +1146,11 @@ curl -i -X OPTIONS \
   https://api.example.test/v1/products/42
 ```
 
-Server có thể không phát ACAO thích hợp, hoặc từ chối theo policy riêng. **Không có quy tắc CORS bắt server luôn trả 403**; browser là bên kiểm tra permission.
+The server may omit an eligible ACAO or reject per its own policy. **No CORS rule forces the server to always return `403`**; the browser is the side checking permission.
 
-**Quan trọng:** `curl` không thực thi SOP/CORS như browser. Nó có thể đọc HTTP body kể cả khi browser JavaScript bị CORS chặn. Curl mô phỏng request/response, **không chứng minh browser chắc chắn sẽ preflight hay đọc được response**.
+**Important:** `curl` does not enforce SOP/CORS like a browser. It can read the HTTP body even when browser JavaScript is blocked by CORS. Curl simulates requests/responses, and **does not prove the browser will definitely preflight or be allowed to read the response**.
 
-### Java `HttpClient` cũng không phải browser
+### Java `HttpClient` is also not a browser
 
 ```java
 import java.net.URI;
@@ -1177,62 +1177,62 @@ public class CorsPreflightProbe {
 }
 ```
 
-Code này **gửi OPTIONS thủ công**, không phải Java tự kiểm tra browser CORS. Nó hữu ích để quan sát HTTP behavior, nhưng kiểm thử Fetch thật vẫn cần browser.
+This code **sends `OPTIONS` manually**; it is not Java automatically running browser CORS checks. It is helpful for observing HTTP behavior, yet real Fetch testing still requires a browser.
 
-## 28. DevTools: quy trình gỡ lỗi theo từng header
+## 28. DevTools: header-by-header debugging workflow
 
-Trong Network và Console, đọc lần lượt:
+In Network and Console, read in order:
 
-| Bước | Cần kiểm tra | Giải thích |
+| Step | What to inspect | Explanation |
 |---|---|---|
-| 1 | **Page origin** | `window.location.origin` là gì? |
-| 2 | **Request URL** | Sau redirect, scheme/host/port đích là gì? |
+| 1 | **Page origin** | What is `window.location.origin`? |
+| 2 | **Request URL** | After redirects, what are target scheme/host/port? |
 | 3 | **Request method** | GET/POST/PUT/DELETE? |
-| 4 | **Request `Origin`** | Browser gửi origin nào, có `null` không? |
-| 5 | **Preflight OPTIONS** | Có `Access-Control-Request-Method` và `Access-Control-Request-Headers` không? |
-| 6 | **Preflight status** | Status 2xx? OPTIONS có bị gateway/auth filter chặn? |
-| 7 | **ACAO** | Khớp origin hay wildcard không đúng credentials mode? |
-| 8 | **ACAM** | Method dự kiến có được policy cho phép không? |
-| 9 | **ACAH** | Header names cần xin phép đã được cho đủ chưa? |
-| 10 | **ACAC** | Nếu credentials include, có `true` và ACAO cụ thể không? |
-| 11 | **Actual response ACAO** | OPTIONS đạt nhưng PUT/GET response có bị thiếu ACAO không? |
-| 12 | **Cache** | Có preflight cache, `Vary` hoặc response do CDN phát? |
-| 13 | **Lỗi khác** | DNS/TLS, CSP `connect-src`, mixed content, redirect, timeout? |
+| 4 | **Request `Origin`** | Which origin did the browser send; is it `null`? |
+| 5 | **Preflight OPTIONS** | Are `Access-Control-Request-Method` and `Access-Control-Request-Headers` present? |
+| 6 | **Preflight status** | 2xx status? Was OPTIONS blocked by gateway/auth filter? |
+| 7 | **ACAO** | Exact origin match or invalid wildcard for credentials mode? |
+| 8 | **ACAM** | Is the intended method permitted by policy? |
+| 9 | **ACAH** | Are all requested header names allowed? |
+| 10 | **ACAC** | If credentials include, are `true` and specific ACAO present? |
+| 11 | **Actual response ACAO** | Did OPTIONS pass while PUT/GET response lacked ACAO? |
+| 12 | **Cache** | Is preflight cache, `Vary`, or a CDN-served response involved? |
+| 13 | **Other errors** | DNS/TLS, CSP `connect-src`, mixed content, redirect, timeout? |
 
-### Triệu chứng 1 — `OPTIONS 204` nhưng `PUT` không được gửi
+### Symptom 1 — `OPTIONS 204` yet `PUT` is not sent
 
-Kiểm tra:
+Check:
 
-- ACAO có khớp `Origin` không?
-- ACAM có cho `PUT` không?
-- ACAH có cho `authorization` và `content-type` không?
-- Có ACAC phù hợp khi credentials mode là `include` không?
+- Does ACAO match `Origin`?
+- Does ACAM allow `PUT`?
+- Does ACAH allow `authorization` and `content-type`?
+- Is an appropriate ACAC present when credentials mode is `include`?
 
-**Status 204 một mình không chứng minh CORS preflight đạt.**
+**Status `204` alone does not prove CORS preflight passed.**
 
-### Triệu chứng 2 — `GET` thành công HTTP nhưng Fetch vẫn lỗi
+### Symptom 2 — `GET` succeeds at HTTP yet Fetch still errors
 
-Kiểm tra ACAO trên **actual response**. GET có thể không preflight; thiếu ACAO khiến browser chặn JS đọc dù API trả 200.
+Check ACAO on the **actual response**. `GET` may skip preflight; missing ACAO causes the browser to block JS reading even when the API returned `200`.
 
-### Triệu chứng 3 — OPTIONS đạt, actual `401`/`403`
+### Symptom 3 — OPTIONS passes, actual `401`/`403`
 
-Xử lý authentication hoặc authorization của actual request. Nếu response lỗi có ACAO hợp lệ, frontend sẽ đọc được status lỗi. Không mở method/header policy để chữa một lỗi quyền.
+Address authentication or authorization on the actual request. If the error response has valid ACAO, the frontend will read the error status. Do not open method/header policies to fix a permission error.
 
-### Triệu chứng 4 — `OPTIONS` bị `401` trước controller
+### Symptom 4 — `OPTIONS` gets `401` before the controller
 
-Tìm gateway hoặc Spring Security filter đang yêu cầu credential trên preflight. Xử lý CORS đúng thứ tự, giữ auth cho actual request.
+Look for a gateway or Spring Security filter demanding credentials on preflight. Handle CORS in the right order, keeping auth on the actual request.
 
-### Triệu chứng 5 — `PUT` không có OPTIONS lần này
+### Symptom 5 — `PUT` has no OPTIONS this time
 
-Có thể browser dùng **preflight cache** từ lần trước, không phải PUT đã biến thành safelisted method.
+The browser may be using **preflight cache** from earlier, not that `PUT` became a safelisted method.
 
-### Triệu chứng 6 — Fetch reject nhưng không có HTTP response
+### Symptom 6 — Fetch rejects yet there is no HTTP response
 
-Cần xem DNS/TLS, CSP, mixed content, HTTP/2 stream hoặc kết nối QUIC, client abort và network failure. **Không tự suy ra HTTP status 408/504 chỉ từ một TypeError**.
+Inspect DNS/TLS, CSP, mixed content, HTTP/2 stream or QUIC connection, client abort, and network failure. **Do not infer HTTP status 408/504 from a `TypeError` alone.**
 
-## 29. HTTP/1.1, HTTP/2 và HTTP/3 không thay đổi ý nghĩa ba header
+## 29. HTTP/1.1, HTTP/2, and HTTP/3 do not change the meaning of the three headers
 
-Preflight HTTP/1.1:
+HTTP/1.1 preflight:
 
 ```http
 OPTIONS /v1/products/42 HTTP/1.1
@@ -1243,7 +1243,7 @@ Access-Control-Request-Headers: authorization, content-type
 
 ```
 
-Trong HTTP/2 hoặc HTTP/3, các pseudo-headers biểu thị method và request target:
+In HTTP/2 or HTTP/3, pseudo-headers represent the method and request target:
 
 ```text
 :method: OPTIONS
@@ -1255,13 +1255,13 @@ access-control-request-method: PUT
 access-control-request-headers: authorization, content-type
 ```
 
-Đây là **cách mô tả logic header fields**, không phải wire dump của HTTP/2/3 frames. `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods` và `Access-Control-Allow-Headers` vẫn có cùng ý nghĩa qua các phiên bản HTTP.
+This is a **logical description of header fields**, not a wire dump of HTTP/2/3 frames. `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, and `Access-Control-Allow-Headers` retain the exact same meaning across HTTP versions.
 
-**Lỗi kết nối, TLS hoặc stream reset không phải CORS status code**. Khi không có HTTP response, JavaScript không thể lấy một HTTP status hợp lệ từ việc suy đoán.
+**Connection, TLS, or stream reset errors are not CORS status codes.** When no HTTP response exists, JavaScript cannot obtain a valid HTTP status by guessing.
 
-## 30. Redirect, proxy và chính sách ở nhiều tầng
+## 30. Redirects, proxies, and multi-layer policy
 
-### Redirect có thể đổi origin
+### Redirects can change the origin
 
 ```http
 HTTP/1.1 307 Temporary Redirect
@@ -1270,9 +1270,9 @@ Content-Length: 0
 
 ```
 
-Nếu browser theo redirect, origin đích có thể khác; CORS/credentials/method/body theo redirect chịu quy tắc Fetch. Không chỉ kiểm tra ACAO ở URL đầu rồi giả định URL cuối cũng cho phép. Khi dùng `307` hoặc `308`, client giữ method khi theo redirect và phải xét rủi ro gửi lại body nhạy cảm.
+If the browser follows the redirect, the destination origin may differ; CORS/credentials/method/body across redirects are governed by Fetch rules. Do not inspect ACAO only on the initial URL and assume the final URL allows it too. With `307` or `308`, clients preserve the method when following redirects and must assess the risk of re-sending sensitive bodies.
 
-### Reverse proxy khác redirect
+### Reverse proxies differ from redirects
 
 ```mermaid
 sequenceDiagram
@@ -1280,206 +1280,206 @@ sequenceDiagram
     participant F as Dev reverse proxy :5173
     participant A as Java API :8080
     B->>F: PUT /api/products/42
-    Note over B,F: Same-origin với browser
+    Note over B,F: Same-origin to browser
     F->>A: Proxy PUT /api/products/42
     A-->>F: HTTP response
     F-->>B: HTTP response
 ```
 
-Nếu browser gọi `http://localhost:5173/api/products/42` rồi dev server **proxy ở phía server** đến `:8080`, hop browser → proxy là **same-origin**. Không cần CORS preflight ở hop đó. Nếu server trả redirect khiến browser tự đi tới `http://localhost:8080`, request lại **cross-origin**.
+If the browser calls `http://localhost:5173/api/products/42` and the dev server **proxies server-side** to `:8080`, the browser → proxy hop is **same-origin**. No CORS preflight is needed on that hop. If the server returns a redirect sending the browser to `http://localhost:8080`, the request becomes **cross-origin** again.
 
-### CORS policy cần nhất quán ở gateway/security/controller
+### CORS policy must be consistent across gateway/security/controller
 
-Một gateway có thể trả `502` trước khi controller Java chạy. Một security filter có thể trả `401` trước khi CORS middleware được áp dụng. Nếu mỗi tầng tự thêm ACAO/ACAM/ACAH, có nguy cơ tạo header trùng hoặc xung đột. **Xác định tầng chịu trách nhiệm CORS và kiểm thử mọi error paths**, thay vì chỉ kiểm tra response `200` của controller.
+A gateway can return `502` before the Java controller runs. A security filter can return `401` before CORS middleware applies. If each layer independently adds ACAO/ACAM/ACAH, duplicate or conflicting headers risk being emitted. **Designate the layer responsible for CORS and test all error paths**, rather than testing only controller `200` responses.
 
-## 31. Những ngộ nhận phổ biến
+## 31. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “ACAO và ACAM là hai tên cho cùng một chính sách.” | ACAO cho origin; ACAM cho methods trong preflight. |
-| “ACAH liệt kê những response headers JS được đọc.” | ACAH cho **request header names**; Expose-Headers cho **response headers**. |
-| “ACAO dùng URL đầy đủ có path.” | ACAO dùng serialized origin, không có path/query. |
-| “ACAO nhận nhiều origin ngăn bằng dấu phẩy.” | Không; trả một origin cụ thể hoặc `*` khi hợp lệ. |
-| “Cùng domain cha thì ACAO của domain cha được chấp nhận.” | CORS xét exact origin, gồm scheme/host/port. |
-| “Có ACAO là JS đọc được DOM iframe cross-origin.” | Không; SOP DOM khác cơ chế CORS Fetch. |
-| “Wildcard ACAO hoạt động với credentials include.” | Không; dùng exact origin + ACAC true khi phù hợp. |
-| “ACAC true làm cookie chắc chắn đi kèm request.” | Cookie vẫn chịu SameSite, Secure, Domain, privacy policy. |
-| “GET không cần ACAO vì không preflight.” | GET cross-origin CORS mode vẫn cần actual ACAO để JS đọc. |
-| “Preflight 204 một mình đủ.” | Phải đạt ACAO/ACAM/ACAH và điều kiện credentials tương ứng. |
-| “OPTIONS là method cần xuất hiện trong ACAM.” | Quan trọng là **method dự kiến**, không phải luôn OPTIONS. |
-| “ACAM cho phép user xóa sản phẩm.” | ACAM không phân quyền user; authorization ở actual request. |
-| “Allow trong 405 giống ACAM.” | `Allow` nói methods của resource; ACAM nói CORS policy. |
-| “ACAH dùng giá trị bearer token trong preflight.” | Chỉ tên `authorization` được gửi, không có token value. |
-| “Header names khác chữ hoa nghĩa là không khớp.” | Field names so sánh case-insensitive. |
-| “ACAH luôn bắt buộc trên mọi OPTIONS preflight.” | Có thể không cần nếu không có request header names phải xin phép. |
-| “GET không bao giờ preflight.” | GET có Authorization/custom headers có thể preflight. |
-| “POST luôn preflight.” | POST form với headers safelisted có thể gửi trực tiếp. |
-| “ACAH `*` luôn cho phép Authorization.” | Authorization cần xử lý tường minh, wildcard có hạn chế. |
-| “ACAM `*` luôn cho phép mọi method với cookie.” | Wildcard không hoạt động như wildcard khi credentials include. |
-| “Preflight thành công chứng minh bearer token hợp lệ.” | Preflight không kiểm tra token value/role. |
-| “Không thấy OPTIONS nghĩa là không cần preflight.” | Có thể dùng preflight cache. |
-| “`Access-Control-Max-Age` là TTL của body JSON.” | Đây là cache kết quả preflight, không phải HTTP response cache. |
-| “`Vary: Origin` thay authentication.” | Vary là cache metadata, không phải bảo vệ quyền. |
-| “CORS thay thế CSRF.” | Form/request có thể gây side effects mà không preflight. |
-| “`Origin: null` luôn an toàn.” | Có thể là opaque origin không đáng tin. |
-| “CORS error là HTTP 403.” | CORS failure thường không có HTTP status riêng cho JS đọc. |
-| “Curl đọc được API chứng minh CORS đúng.” | Curl không áp dụng browser SOP/CORS. |
-| “HTTP/2 bỏ các header CORS.” | CORS semantics không đổi theo HTTP version. |
+| "ACAO and ACAM are two names for the same policy." | ACAO is for origin; ACAM is for methods in preflight. |
+| "ACAH lists response headers JS may read." | ACAH is for **request header names**; Expose-Headers is for **response headers**. |
+| "ACAO uses the full URL with path." | ACAO uses a serialized origin, with no path/query. |
+| "ACAO accepts multiple comma-separated origins." | No; return one specific origin or `*` when eligible. |
+| "With the same parent domain, the parent domain's ACAO is accepted." | CORS checks the exact origin, including scheme/host/port. |
+| "Having ACAO lets JS read cross-origin iframe DOMs." | No; DOM SOP is distinct from the Fetch CORS mechanism. |
+| "Wildcard ACAO works with credentials include." | No; use exact origin + ACAC `true` when appropriate. |
+| "ACAC true guarantees cookies travel with the request." | Cookies remain subject to SameSite, Secure, Domain, privacy policy. |
+| "GET doesn't need ACAO because it doesn't preflight." | Cross-origin CORS-mode GET still needs actual ACAO for JS to read. |
+| "Preflight 204 alone is enough." | Must satisfy ACAO/ACAM/ACAH and applicable credentials conditions. |
+| "OPTIONS is a method that must appear in ACAM." | What matters is the **intended method**, not always OPTIONS. |
+| "ACAM permits the user to delete products." | ACAM does not authorize users; authorization happens on the actual request. |
+| "`Allow` in 405 is the same as ACAM." | `Allow` states resource methods; ACAM states CORS policy. |
+| "ACAH uses the bearer token value during preflight." | Only the name `authorization` is sent, without the token value. |
+| "Header names differing in case fail to match." | Field names are compared case-insensitively. |
+| "ACAH is always mandatory on every OPTIONS preflight." | May be omitted if no request header names ask for permission. |
+| "GET never preflights." | GET with Authorization/custom headers can preflight. |
+| "POST always preflights." | Form POST with safelisted headers can be sent directly. |
+| "ACAH `*` always allows Authorization." | `Authorization` requires explicit handling; wildcard has restrictions. |
+| "ACAM `*` always allows every method with cookies." | Wildcard does not act as a wildcard when credentials mode is `include`. |
+| "Preflight succeeding proves the bearer token is valid." | Preflight does not validate token values/roles. |
+| "Not seeing OPTIONS means no preflight is needed." | Preflight cache may be in use. |
+| "`Access-Control-Max-Age` is the JSON body TTL." | It caches preflight results, not HTTP responses. |
+| "`Vary: Origin` replaces authentication." | Vary is cache metadata, not permission protection. |
+| "CORS replaces CSRF." | Forms/requests can cause side effects without preflight. |
+| "`Origin: null` is always safe." | Can be an untrusted opaque origin. |
+| "CORS error is HTTP 403." | CORS failures generally have no dedicated HTTP status for JS to read. |
+| "Curl reading the API proves CORS is right." | Curl does not enforce browser SOP/CORS. |
+| "HTTP/2 removes CORS headers." | CORS semantics do not change across HTTP versions. |
 
-## 32. Bài tập tình huống và đáp án
+## 32. Practice exercises and answers
 
-**Tình huống 1 — ACAO và URL.** Trang `https://app.example.test/dashboard` gọi API. Server trả `Access-Control-Allow-Origin: https://app.example.test`. Giá trị này có chứa path không?
+**Scenario 1 — ACAO and URL.** Page `https://app.example.test/dashboard` calls an API. Server returns `Access-Control-Allow-Origin: https://app.example.test`. Does this value contain the path?
 
-**Đáp án:** **Không**, đó là serialized origin, không có path/query. Nó có thể khớp source origin của trang.
+**Answer:** **No**, that is a serialized origin, with no path/query. It matches the page's source origin.
 
-**Tình huống 2 — ACAO sai subdomain.** Browser gửi `Origin: https://app.example.test` nhưng response ACAO là `https://api.example.test`. Browser được đọc không?
+**Scenario 2 — ACAO wrong subdomain.** Browser sends `Origin: https://app.example.test` yet response ACAO is `https://api.example.test`. Can the browser read it?
 
-**Đáp án:** **Không** do ACAO không khớp source origin, dù đều dưới `example.test`.
+**Answer:** **No**, because ACAO does not match the source origin, even though both are under `example.test`.
 
-**Tình huống 3 — ACAO nhiều origin.** Server trả `Access-Control-Allow-Origin: https://a.example.test, https://b.example.test`. Có cho phép cả hai không?
+**Scenario 3 — ACAO multiple origins.** Server returns `Access-Control-Allow-Origin: https://a.example.test, https://b.example.test`. Does this allow both?
 
-**Đáp án:** **Không**. Cần allowlist và trả **một** serialized origin tương ứng, hoặc wildcard khi hợp lệ.
+**Answer:** **No.** Check an allowlist and return **one** matching serialized origin, or a wildcard when eligible.
 
-**Tình huống 4 — GET đơn giản.** GET cross-origin không preflight. Server có cần ACAO để JavaScript đọc JSON không?
+**Scenario 4 — Simple GET.** Cross-origin GET without preflight. Does the server need ACAO for JavaScript to read the JSON?
 
-**Đáp án:** **Có**, trong CORS mode actual response vẫn cần ACAO phù hợp.
+**Answer:** **Yes**, in CORS mode the actual response still needs an appropriate ACAO.
 
-**Tình huống 5 — OPTIONS hỏi PUT.** Preflight có `Access-Control-Request-Method: PUT`. ACAM trả `GET, POST`. Browser gửi PUT thực tế không?
+**Scenario 5 — OPTIONS asking PUT.** Preflight has `Access-Control-Request-Method: PUT`. ACAM returns `GET, POST`. Does the browser send the actual PUT?
 
-**Đáp án:** **Không** trong luồng preflight không đạt, vì method PUT không được cho phép.
+**Answer:** **No** under the failed-preflight flow, because method `PUT` is not permitted.
 
-**Tình huống 6 — Không ghi OPTIONS trong ACAM.** Browser hỏi PUT. Response ACAM chỉ là `GET, PUT`. Có sai chỉ vì không liệt kê OPTIONS?
+**Scenario 6 — OPTIONS omitted in ACAM.** Browser asks for PUT. Response ACAM is only `GET, PUT`. Is it wrong solely for not listing OPTIONS?
 
-**Đáp án:** **Không**. Quan trọng là method dự kiến PUT được cho phép và server đã xử lý OPTIONS preflight.
+**Answer:** **No.** What matters is that the intended method PUT is allowed and the server handles OPTIONS preflight.
 
-**Tình huống 7 — HTTP `Allow`.** Server trả `405 Method Not Allowed` kèm `Allow: GET, HEAD`. Có thể dùng giá trị đó thay ACAM không?
+**Scenario 7 — HTTP `Allow`.** Server returns `405 Method Not Allowed` with `Allow: GET, HEAD`. Can that value be used in place of ACAM?
 
-**Đáp án:** **Không**. `Allow` mô tả methods của target resource; ACAM là CORS response header cho preflight.
+**Answer:** **No.** `Allow` describes the target resource's methods; ACAM is the CORS response header for preflight.
 
-**Tình huống 8 — Authorization.** Browser hỏi `Access-Control-Request-Headers: authorization`, server trả `Access-Control-Allow-Headers: Content-Type`. Kết quả?
+**Scenario 8 — Authorization.** Browser asks `Access-Control-Request-Headers: authorization`, server returns `Access-Control-Allow-Headers: Content-Type`. Result?
 
-**Đáp án:** **Không đạt** vì thiếu cho phép `authorization`.
+**Answer:** **Fails** because allowance for `authorization` is missing.
 
-**Tình huống 9 — Chữ hoa/thường.** Browser hỏi `authorization`, server cho `Authorization`. Có lỗi riêng vì case không?
+**Scenario 9 — Letter case.** Browser asks `authorization`, server allows `Authorization`. Is there an error due to case?
 
-**Đáp án:** **Không**, HTTP field names so sánh case-insensitive.
+**Answer:** **No**, HTTP field names compare case-insensitively.
 
-**Tình huống 10 — Token.** Server cho ACAH `Authorization`. Có nghĩa bearer token hợp lệ và người dùng có quyền PUT?
+**Scenario 10 — Token.** Server returns ACAH `Authorization`. Does that mean the bearer token is valid and the user has PUT permission?
 
-**Đáp án:** **Không**. ACAH chỉ cho phép tên header; actual request phải xác minh token và authorization.
+**Answer:** **No.** ACAH only permits the header name; the actual request must verify token and authorization.
 
-**Tình huống 11 — POST JSON.** Browser muốn POST JSON, không dùng Authorization. Vì sao có ACRH `content-type`?
+**Scenario 11 — POST JSON.** Browser wants to POST JSON without Authorization. Why is ACRH `content-type` present?
 
-**Đáp án:** `Content-Type: application/json` không CORS-safelisted, nên header name `content-type` phải được xét trong preflight.
+**Answer:** `Content-Type: application/json` is not CORS-safelisted, so the `content-type` header name must be checked in preflight.
 
-**Tình huống 12 — GET Authorization.** GET là method safelisted nhưng vẫn có OPTIONS. Vì sao?
+**Scenario 12 — GET Authorization.** GET is a safelisted method yet still has OPTIONS. Why?
 
-**Đáp án:** Header `Authorization` không safelisted, nên có thể kích hoạt preflight.
+**Answer:** The `Authorization` header is not safelisted, so it can trigger preflight.
 
-**Tình huống 13 — DELETE không headers.** Preflight hỏi DELETE nhưng không có `Access-Control-Request-Headers`. Phải trả ACAH không?
+**Scenario 13 — DELETE without headers.** Preflight asks for DELETE without `Access-Control-Request-Headers`. Must ACAH be returned?
 
-**Đáp án:** **Không nhất thiết**, nếu không có tên unsafelisted headers cần xin phép; vẫn cần method/origin phù hợp.
+**Answer:** **Not necessarily**, if no non-safelisted header names ask permission; matching method and origin are still needed.
 
-**Tình huống 14 — Wildcard credentials.** Fetch dùng `credentials: 'include'`, server trả ACAO `*` và ACAC `true`. Script đọc response được không?
+**Scenario 14 — Wildcard credentials.** Fetch uses `credentials: 'include'`, server returns ACAO `*` and ACAC `true`. Can script read the response?
 
-**Đáp án:** **Không**, ACAO wildcard không hợp lệ cho credentials mode include.
+**Answer:** **No**, wildcard ACAO is invalid for credentials mode include.
 
-**Tình huống 15 — Wildcard ACAH.** API dùng `Authorization` nhưng chỉ trả ACAH `*`. Có bảo đảm preflight thành công không?
+**Scenario 15 — Wildcard ACAH.** API uses `Authorization` yet returns only ACAH `*`. Is preflight guaranteed to succeed?
 
-**Đáp án:** **Không**. `Authorization` cần được cho phép tường minh theo quy tắc Fetch.
+**Answer:** **No.** `Authorization` must be explicitly permitted per Fetch rules.
 
-**Tình huống 16 — Wildcard ACAM.** Request credentialed muốn PUT, ACAM chỉ là `*`. Có nên trông chờ browser coi đây là mọi methods?
+**Scenario 16 — Wildcard ACAM.** Credentialed request wants PUT, ACAM is only `*`. Should you expect the browser to treat this as all methods?
 
-**Đáp án:** **Không**. Wildcard không có tác dụng wildcard cho credentials mode include; nên liệt kê `PUT` cụ thể.
+**Answer:** **No.** Wildcard does not have wildcard effect for credentials mode include; list `PUT` explicitly.
 
-**Tình huống 17 — OPTIONS 204, sai ACAO.** Preflight trả `204` nhưng ACAO là origin khác. Browser gửi actual request không?
+**Scenario 17 — OPTIONS 204, wrong ACAO.** Preflight returns `204` yet ACAO is a different origin. Does the browser send the actual request?
 
-**Đáp án:** **Không**, preflight CORS check không đạt dù status 204.
+**Answer:** **No**, the preflight CORS check fails despite status 204.
 
-**Tình huống 18 — OPTIONS pass, PUT 403.** Đây có phải lỗi method list ACAM?
+**Scenario 18 — OPTIONS pass, PUT 403.** Is this an ACAM method-list error?
 
-**Đáp án:** Không nhất thiết. Có thể **authorization từ chối PUT thực tế**; xem actual status và response.
+**Answer:** Not necessarily. **Authorization may have rejected the actual PUT**; inspect the actual status and response.
 
-**Tình huống 19 — Preflight cache.** PUT lần đầu có OPTIONS, lần sau không thấy. Tại sao?
+**Scenario 19 — Preflight cache.** First PUT has OPTIONS, next one does not. Why?
 
-**Đáp án:** Có thể browser đang dùng **preflight cache**; PUT vẫn không CORS-safelisted method.
+**Answer:** The browser may be using **preflight cache**; PUT is still not a CORS-safelisted method.
 
-**Tình huống 20 — Vary.** ACAO thay đổi theo `Origin` nhưng CDN cache chỉ theo URL. Cần xem gì?
+**Scenario 20 — Vary.** ACAO varies by `Origin` yet CDN caches only by URL. What to check?
 
-**Đáp án:** `Vary: Origin` và toàn bộ cache policy; riêng dữ liệu cá nhân cần private/no-store phù hợp.
+**Answer:** `Vary: Origin` and the full cache policy; personal data specifically requires appropriate private/no-store controls.
 
-**Tình huống 21 — Expose ETag.** API trả ETag nhưng `response.headers.get('ETag')` là null. Có thể thêm ACAH ETag để sửa?
+**Scenario 21 — Expose ETag.** API returns ETag yet `response.headers.get('ETag')` is null. Can adding ACAH ETag fix it?
 
-**Đáp án:** **Không**; cần `Access-Control-Expose-Headers: ETag` cho response header.
+**Answer:** **No**; `Access-Control-Expose-Headers: ETag` is needed for response headers.
 
-**Tình huống 22 — Set-Cookie.** Có thể cho JS đọc `Set-Cookie` bằng Expose-Headers không?
+**Scenario 22 — Set-Cookie.** Can JS read `Set-Cookie` using Expose-Headers?
 
-**Đáp án:** **Không**. `Set-Cookie` là forbidden response-header name trong Fetch.
+**Answer:** **No.** `Set-Cookie` is a forbidden response-header name in Fetch.
 
-**Tình huống 23 — Origin null.** Preflight gửi `Origin: null`. Có nên coi đó là localhost và cho credentials?
+**Scenario 23 — Origin null.** Preflight sends `Origin: null`. Should it be treated as localhost and granted credentials?
 
-**Đáp án:** **Không**. Có thể là opaque origin không đáng tin cậy; cần chính sách rõ ràng.
+**Answer:** **No.** It can be an untrusted opaque origin; an explicit policy is required.
 
-**Tình huống 24 — CSRF.** Trang ngoài origin gửi form POST, API thiếu ACAO. Có chắc server chưa thay đổi dữ liệu không?
+**Scenario 24 — CSRF.** Cross-origin page submits a form POST, API lacks ACAO. Is it certain the server did not modify data?
 
-**Đáp án:** **Không**. Form có thể đã được gửi; backend cần auth/authorization và CSRF protection độc lập.
+**Answer:** **No.** The form may have been sent; the backend needs independent auth/authorization and CSRF protection.
 
-**Tình huống 25 — Gateway lỗi.** Gateway trả HTTP 502 thiếu ACAO. Frontend chỉ thấy Fetch/CORS error. Có thể kết luận controller Java trả 502 không?
+**Scenario 25 — Gateway error.** Gateway returns HTTP 502 without ACAO. Frontend sees only a Fetch/CORS error. Can you conclude the Java controller returned 502?
 
-**Đáp án:** **Không**. Gateway có thể tạo response mà controller chưa chạy; cần trace/log đúng tầng.
+**Answer:** **No**. The gateway can emit a response without the controller ever running; trace/log at the right layer.
 
-**Tình huống 26 — Curl.** Curl với Origin giả nhận JSON, browser bị CORS. Có mâu thuẫn không?
+**Scenario 26 — Curl.** Curl with a spoofed Origin receives JSON while the browser gets CORS. Is there a contradiction?
 
-**Đáp án:** **Không**. Curl không thực thi browser SOP/CORS; cần xem request/response trong DevTools.
+**Answer:** **No**. Curl does not enforce browser SOP/CORS; inspect requests/responses in DevTools.
 
-**Tình huống 27 — HTTP/2.** Preflight ở HTTP/2 có `:method: OPTIONS` và `access-control-request-method: PUT`. Method hiện tại là gì?
+**Scenario 27 — HTTP/2.** Preflight in HTTP/2 has `:method: OPTIONS` and `access-control-request-method: PUT`. What is the current method?
 
-**Đáp án:** **OPTIONS**. PUT là method request chính dự kiến; framing không làm thay ngữ nghĩa.
+**Answer:** **OPTIONS**. PUT is the intended main request method; framing does not alter semantics.
 
-**Tình huống 28 — Same-origin.** Trang `http://localhost:8080` gọi `PUT http://localhost:8080/api/products`. Có cần CORS preflight?
+**Scenario 28 — Same-origin.** Page `http://localhost:8080` calls `PUT http://localhost:8080/api/products`. Is CORS preflight needed?
 
-**Đáp án:** **Không** trong trường hợp same-origin thông thường, nhưng actual PUT vẫn phải đáp ứng auth/validation/CSRF của server.
+**Answer:** **No** in standard same-origin cases, yet the actual PUT must still satisfy server auth/validation/CSRF.
 
-## 33. Checklist cấu hình và kiểm tra
+## 33. Configuration and verification checklist
 
-1. **Xác định origin** của trang và URL API: scheme, host, port hiệu dụng.
-2. **Phân biệt same-site và same-origin**; cùng domain cha không tự miễn CORS.
-3. **Xem `Origin` ở request**, không nhầm với `Host`/`:authority`.
-4. **Kiểm tra ACAO trên actual response**, kể cả GET không preflight.
-5. **Nếu ACAO là origin cụ thể**, yêu cầu khớp source origin đầy đủ; không thêm path/query.
-6. **Nếu ACAO là `*`**, kiểm tra credentials mode và bản chất dữ liệu công khai.
-7. **Với credentials include**, dùng exact allowed origin và ACAC `true` khi cần.
-8. **Nếu có preflight**, đọc `Access-Control-Request-Method` và `Access-Control-Request-Headers`.
-9. **ACAM cần cho method dự kiến**, không nhầm với method OPTIONS hoặc HTTP `Allow`.
-10. **ACAH cần cho tên request headers dự kiến**, không chứa token/body/ETag values.
-11. **Đặc biệt cho phép `Authorization` tường minh** khi API thực sự cần; không dựa vào wildcard.
-12. **Không tự phản chiếu mọi Origin, method hoặc headers** khi chưa kiểm tra allowlist.
-13. **Preflight status 2xx chưa đủ** nếu ACAO/ACAM/ACAH không hợp lệ.
-14. **Actual response còn phải vượt qua CORS check**, ngay cả sau OPTIONS đạt.
-15. **Không yêu cầu session cookie trong preflight thông thường**; auth/CSRF ở actual request.
-16. **Khi đọc response headers không safelisted**, thêm Expose-Headers, không nhầm với ACAH.
-17. **Kiểm tra `Access-Control-Max-Age` và preflight cache** trước khi suy OPTIONS biến mất là lỗi.
-18. **Dùng `Vary: Origin` khi ACAO thay đổi theo Origin**, cùng chính sách HTTP cache phù hợp.
-19. **Giữ riêng authentication, authorization, CSRF và rate limiting** khỏi CORS.
-20. **Xem error responses từ gateway/security/controller**, không chỉ controller `200`.
-21. **Xem redirect chain, proxy và scheme/port cuối**, nhất là khi request chứa credentials.
-22. **Kiểm tra bằng DevTools và đối chiếu curl/Java**, nhớ chúng không thực thi CORS giống browser.
-23. **Không dùng `mode: 'no-cors'` để mong đọc JSON**; opaque response không cho quyền đó.
-24. **Không quy mọi Fetch reject về HTTP `403` hay `504`** nếu không có Response/status thật.
+1. **Determine the origins** of the page and API URL: scheme, host, effective port.
+2. **Distinguish same-site from same-origin**; sharing a parent domain does not waive CORS.
+3. **Check `Origin` on requests**, do not confuse it with `Host`/`:authority`.
+4. **Check ACAO on actual responses**, even non-preflight GETs.
+5. **If ACAO is a specific origin**, require a full source-origin match; do not add path/query.
+6. **If ACAO is `*`**, check credentials mode and the public nature of the data.
+7. **With credentials include**, use an exact allowed origin and ACAC `true` when needed.
+8. **If preflight occurs**, read `Access-Control-Request-Method` and `Access-Control-Request-Headers`.
+9. **ACAM must permit the intended method**, not to be confused with method OPTIONS or HTTP `Allow`.
+10. **ACAH must permit intended request header names**, and contains no token/body/ETag values.
+11. **Specifically permit `Authorization` explicitly** when the API truly needs it; do not rely on wildcards.
+12. **Do not blindly reflect arbitrary Origins, methods, or headers** without checking an allowlist.
+13. **2xx preflight status is insufficient** if ACAO/ACAM/ACAH are invalid.
+14. **Actual response must still pass the CORS check**, even after OPTIONS passes.
+15. **Do not require session cookies on standard preflight**; auth/CSRF belong on the actual request.
+16. **When reading non-safelisted response headers**, add Expose-Headers; do not confuse with ACAH.
+17. **Check `Access-Control-Max-Age` and preflight cache** before assuming missing OPTIONS is a bug.
+18. **Use `Vary: Origin` when ACAO varies by Origin**, along with appropriate HTTP cache policies.
+19. **Keep authentication, authorization, CSRF, and rate limiting separate** from CORS.
+20. **Check error responses from gateways/security/controllers**, not just controller `200`s.
+21. **Check the redirect chain, proxies, and final scheme/port**, especially for credentialed requests.
+22. **Verify with DevTools and compare with curl/Java**, remembering those do not enforce CORS like browsers.
+23. **Do not use `mode: 'no-cors'` expecting to read JSON**; opaque responses do not grant that right.
+24. **Do not map every Fetch rejection to HTTP `403` or `504`** without an actual `Response`/status.
 
-**Kết luận:** **`Access-Control-Allow-Origin`** là trung tâm của quyền **đọc HTTP response cross-origin trong browser**; **`Access-Control-Allow-Methods`** và **`Access-Control-Allow-Headers`** là câu trả lời của server về **method và tên request headers dự kiến** trong một CORS preflight. Browser quyết định dựa trên các điều kiện của Fetch, bao gồm credentials và preflight cache. **Không header nào trong bộ ba tự xác thực user, phân quyền tài nguyên hoặc chống mọi CSRF**. Nắm được sự khác nhau giữa **Origin – Method – Header names**, cũng như **OPTIONS preflight – actual request**, là nền tảng để cấu hình API Java và chẩn đoán lỗi HTTP client–server một cách chính xác.
+**Conclusion:** **`Access-Control-Allow-Origin`** is the centerpiece for **reading cross-origin HTTP responses in the browser**; **`Access-Control-Allow-Methods`** and **`Access-Control-Allow-Headers`** are the server's reply regarding the **intended method and request header names** in a CORS preflight. The browser decides based on Fetch conditions, including credentials and preflight caching. **No header in this trio authenticates users, authorizes resources, or stops all CSRF.** Mastering the distinctions across **Origin – Method – Header names**, as well as **OPTIONS preflight – actual request**, is foundational for configuring Java APIs and diagnosing HTTP client–server errors accurately.
 
-### Tài liệu tham khảo
+### References
 
-- [WHATWG Fetch — CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol): CORS check, ACAO, ACAM, ACAH, credentials và response filtering.
-- [WHATWG Fetch — CORS-preflight fetch](https://fetch.spec.whatwg.org/#cors-preflight-fetch): các điều kiện kiểm tra preflight OPTIONS.
-- [WHATWG Fetch — CORS-safelisted request-header](https://fetch.spec.whatwg.org/#cors-safelisted-request-header): danh sách và điều kiện safelisted headers.
-- [WHATWG Fetch — CORS-preflight cache](https://fetch.spec.whatwg.org/#cors-preflight-cache): cách browser lưu và dùng kết quả preflight.
-- [WHATWG URL — Origin](https://url.spec.whatwg.org/#origin): origin normalization và serialization.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): OPTIONS, Allow, HTTP methods/status, field semantics.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): Vary, Cache-Control và quản lý cache representation.
-- [MDN — Access-Control-Allow-Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin): cú pháp và trường hợp wildcard.
-- [MDN — Access-Control-Allow-Methods](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Methods): methods trong preflight.
-- [MDN — Access-Control-Allow-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Headers): tên request headers được cho phép.
-- [MDN — Cross-Origin Resource Sharing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): giải thích toàn bộ luồng preflight, actual response và credentials.
-- [Spring Security — CORS Integration](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): phối hợp CORS với filter chain trong ứng dụng Java.
+- [WHATWG Fetch — CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol): CORS checks, ACAO, ACAM, ACAH, credentials, and response filtering.
+- [WHATWG Fetch — CORS-preflight fetch](https://fetch.spec.whatwg.org/#cors-preflight-fetch): OPTIONS preflight verification conditions.
+- [WHATWG Fetch — CORS-safelisted request-header](https://fetch.spec.whatwg.org/#cors-safelisted-request-header): list and constraints of safelisted headers.
+- [WHATWG Fetch — CORS-preflight cache](https://fetch.spec.whatwg.org/#cors-preflight-cache): how browsers store and use preflight results.
+- [WHATWG URL — Origin](https://url.spec.whatwg.org/#origin): origin normalization and serialization.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): OPTIONS, Allow, HTTP methods/statuses, field semantics.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): Vary, Cache-Control, and representation cache management.
+- [MDN — Access-Control-Allow-Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin): syntax and wildcard cases.
+- [MDN — Access-Control-Allow-Methods](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Methods): methods in preflight.
+- [MDN — Access-Control-Allow-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Headers): permitted request header names.
+- [MDN — Cross-Origin Resource Sharing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): full explanation of preflight, actual response, and credentials.
+- [Spring Security — CORS Integration](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): coordinating CORS with filter chains in Java applications.

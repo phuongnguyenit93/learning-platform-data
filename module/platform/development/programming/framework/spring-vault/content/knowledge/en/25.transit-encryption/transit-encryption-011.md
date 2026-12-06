@@ -1,121 +1,121 @@
-# Ký số và xác minh theo khả năng của loại khóa trong Vault Transit
+# Signing and Verifying by Key Type Capability in Vault Transit
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Khi một ứng dụng Java phát hành thông điệp nghiệp vụ như lệnh thanh toán, yêu cầu phê duyệt hoặc sự kiện tích hợp, hệ thống nhận cần xác định **nội dung có bị thay đổi không** và **chữ ký có được tạo bằng khóa được tin cậy không**. HashiCorp Vault cung cấp **Transit secrets engine** để ký và xác minh thông điệp trong Vault, giúp ứng dụng dùng khóa theo chính sách mà không phải lấy private key về bộ nhớ ứng dụng.
+When a Java application emits a business message such as a payment instruction, approval request, or integration event, the receiving system needs to determine **whether the content was altered** and **whether the signature was created with a trusted key**. HashiCorp Vault provides the **Transit secrets engine** to sign and verify messages inside Vault, allowing applications to use keys according to policy without bringing private keys into application memory.
 
-Với **Spring Vault**, ứng dụng có thể gọi Transit thông qua `VaultOperations`/`VaultTemplate`, sử dụng phương thức xác thực phù hợp workload (ví dụ Kubernetes, AppRole) và quyền Vault tối thiểu. Bài này tập trung vào hai thao tác `transit/sign` và `transit/verify`, đặc biệt là **khả năng hỗ trợ ký số phụ thuộc vào loại khóa**. Đây là một phần riêng của Transit bên cạnh mã hóa/giải mã, quản lý phiên bản khóa, token/lease, PKI, giám sát và kiểm thử tích hợp.
+With **Spring Vault**, an application can call Transit via `VaultOperations`/`VaultTemplate`, using a workload-appropriate authentication method (such as Kubernetes, AppRole) and least-privilege Vault permissions. This lesson focuses on `transit/sign` and `transit/verify`, especially how **signing support depends on key type**. This is a distinct part of Transit alongside encryption/decryption, key version management, tokens/leases, PKI, monitoring, and integration testing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng loại khóa Transit để ký số, phân biệt chữ ký bất đối xứng với mã hóa hoặc HMAC.
-- Ký và xác minh cùng một chuỗi byte, xử lý đúng Base64 và chuỗi chữ ký có phiên bản khóa.
-- Gọi Transit từ Java bằng Spring Vault, phân biệt chữ ký sai với lỗi gọi Vault.
-- Thiết kế quyền truy cập, quay vòng khóa và kiểm thử cho luồng ký/xác minh.
+- Choose the right Transit key type for digital signatures, distinguishing asymmetric signatures from encryption or HMAC.
+- Sign and verify the same byte sequence, handling Base64 and key-versioned signature strings properly.
+- Call Transit from Java using Spring Vault, distinguishing invalid signatures from Vault invocation errors.
+- Design access permissions, key rotation, and tests for signing/verification flows.
 
-## 2. Luồng ký và xác minh
+## 2. Signing and Verification Flow
 
 ```mermaid
 sequenceDiagram
-    participant Producer as Ứng dụng phát hành (Java)
+    participant Producer as Publisher App (Java)
     participant Vault as Vault Transit
-    participant Consumer as Hệ thống tiếp nhận
-    Producer->>Producer: Chuẩn hóa nội dung thành byte[]
+    participant Consumer as Receiving System
+    Producer->>Producer: Canonicalize content into byte[]
     Producer->>Vault: POST transit/sign/orders-signing<br/>input = Base64(byte[])
     Vault-->>Producer: signature = vault:vN:...
-    Producer->>Consumer: Nội dung + chữ ký + thông tin mục đích
+    Producer->>Consumer: Content + signature + purpose metadata
     Consumer->>Vault: POST transit/verify/orders-signing<br/>input + signature
     Vault-->>Consumer: valid = true / false
-    Consumer->>Consumer: Kiểm tra chữ ký và quy tắc nghiệp vụ
+    Consumer->>Consumer: Check signature and business rules
 ```
 
-Các điểm quan trọng:
+Key points:
 
-1. `input` là **Base64 của dữ liệu cần ký**; Vault không nhận nguyên văn JSON/text trong trường này.
-2. `transit/sign/<key>` dùng khả năng ký của khóa và trả chữ ký dạng `vault:vN:...`, trong đó `vN` biểu thị phiên bản khóa.
-3. `transit/verify/<key>` nhận **đúng byte đã ký** cùng chữ ký; dữ liệu phản hồi `valid` là kiểu boolean.
-4. Việc Vault trả `valid: true` chứng minh chữ ký hợp lệ với khóa tương ứng trong Vault. Ứng dụng vẫn phải kiểm tra người gửi có được phép thực hiện nghiệp vụ, thông điệp có hết hạn hoặc bị phát lại không.
+1. `input` is the **Base64 encoding of the data to be signed**; Vault does not accept raw JSON/text in this field.
+2. `transit/sign/<key>` uses the key's signing capability and returns a signature formatted `vault:vN:...`, where `vN` indicates the key version.
+3. `transit/verify/<key>` takes the **exact signed bytes** plus the signature; the response field `valid` is a boolean.
+4. Vault returning `valid: true` proves the signature is valid under the corresponding key in Vault. The application still must verify whether the sender is authorized for the business action, and whether the message is expired or replayed.
 
-> Transit hỗ trợ nhiều thao tác mật mã, nhưng **không phải mọi khóa Transit đều ký số được**. Cần chọn đúng `type` ngay từ bước tạo khóa.
+> Transit supports many cryptographic operations, yet **not every Transit key can sign**. You must choose the right `type` when creating the key.
 
-## 3. Loại khóa quyết định khả năng ký số
+## 3. Key Type Determines Signing Capability
 
-| Loại khóa Transit thường gặp | Ký/xác minh chữ ký | Cách sử dụng phù hợp |
+| Common Transit Key Type | Sign/Verify Signatures | Appropriate Usage |
 | --- | --- | --- |
-| `rsa-2048`, `rsa-3072`, `rsa-4096` | Có | Chữ ký RSA, cần thống nhất chế độ chữ ký và thuật toán băm với bên xác minh. |
-| `ecdsa-p256`, `ecdsa-p384`, `ecdsa-p521` | Có | Chữ ký ECDSA với đường cong tương ứng; chú ý định dạng biểu diễn chữ ký khi xác minh ngoài Vault. |
-| `ed25519` | Có | Chữ ký Ed25519; không áp dụng các tham số dành riêng cho RSA. |
-| `aes128-gcm96`, `aes256-gcm96`, `chacha20-poly1305` | Không | Mã hóa/giải mã đối xứng có xác thực, không phải khóa ký số bất đối xứng. |
+| `rsa-2048`, `rsa-3072`, `rsa-4096` | Yes | RSA signatures; must align signature scheme and hash algorithm with verifiers. |
+| `ecdsa-p256`, `ecdsa-p384`, `ecdsa-p521` | Yes | ECDSA signatures on the corresponding curve; note signature encoding when verifying outside Vault. |
+| `ed25519` | Yes | Ed25519 signatures; RSA-specific parameters do not apply. |
+| `aes128-gcm96`, `aes256-gcm96`, `chacha20-poly1305` | No | Authenticated symmetric encryption/decryption, not asymmetric signing keys. |
 
-Khả năng thực tế còn phụ thuộc **phiên bản Vault và cấu hình khóa**. Trước khi dùng, kiểm tra metadata của khóa và khả năng `supports_signing` nếu được trả về:
+Actual capabilities also depend on **Vault version and key configuration**. Before using a key, inspect its metadata and the `supports_signing` capability if returned:
 
 ```bash
 vault read transit/keys/orders-signing
 ```
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-- **Chữ ký số bất đối xứng:** dùng private key để ký và public key tương ứng để xác minh. RSA, ECDSA, Ed25519 phục vụ mô hình này.
-- **HMAC:** tạo và xác minh mã xác thực bằng secret đối xứng. Transit có API HMAC riêng; HMAC **không** có đặc tính xác minh công khai bằng public key.
-- **Authenticated encryption:** AES-GCM/ChaCha20-Poly1305 phát hiện bản mã bị thay đổi, nhưng không thay thế chữ ký số cho thông điệp chuyển đến bên thứ ba.
+- **Asymmetric digital signatures:** use a private key to sign and the corresponding public key to verify. RSA, ECDSA, and Ed25519 serve this model.
+- **HMAC:** generates and verifies authentication tags using a symmetric secret. Transit has a separate HMAC API; HMAC does **not** provide public verification via a public key.
+- **Authenticated encryption:** AES-GCM/ChaCha20-Poly1305 detects tampered ciphertext, but does not substitute for digital signatures on messages sent to third parties.
 
-Nếu mục tiêu là **mã hóa dữ liệu lưu trữ**, dùng các endpoint `transit/encrypt`/`transit/decrypt` với loại khóa phù hợp. Nếu mục tiêu là **ký một thông điệp để bên khác kiểm tra**, chọn khóa có hỗ trợ signing; không cố gọi `transit/sign` trên khóa AES.
+If the goal is **encrypting stored data**, use `transit/encrypt`/`transit/decrypt` endpoints with an appropriate key type. If the goal is **signing a message for another party to verify**, choose a key that supports signing; do not try calling `transit/sign` on an AES key.
 
-## 4. Thực hành với Vault CLI
+## 4. Hands-on with Vault CLI
 
-Giả sử Transit đã được mount tại đường dẫn mặc định `transit/` và tài khoản hiện tại có quyền thích hợp.
+Assume Transit is mounted at the default `transit/` path and the current account has appropriate permissions.
 
-### 4.1. Tạo khóa dành cho ký số
+### 4.1. Creating a Key for Signing
 
 ```bash
-# Thực hiện một lần khi khởi tạo, bằng danh tính có quyền quản trị khóa.
+# Run once during initialization by an identity with key-admin permissions.
 vault write transit/keys/orders-signing type=ecdsa-p256
 
-# Xem loại khóa, phiên bản và khả năng được Vault công bố.
+# Inspect key type, version, and capabilities published by Vault.
 vault read transit/keys/orders-signing
 ```
 
-Trong môi trường thật, nên tạo/điều phối khóa qua bước provisioning có kiểm soát. Tác vụ ký thường ngày không cần quyền tạo, xóa hay cấu hình lại khóa.
+In production, create/provision keys via controlled provisioning workflows. Routine signing tasks do not need permission to create, delete, or reconfigure keys.
 
-### 4.2. Ký dữ liệu
+### 4.2. Signing Data
 
-Ví dụ chuỗi `hello` khi mã hóa Base64 là `aGVsbG8=`:
+For example, the string `hello` Base64-encoded is `aGVsbG8=`:
 
 ```bash
 vault write transit/sign/orders-signing input=aGVsbG8=
 ```
 
-Kết quả có dạng:
+The output has the form:
 
 ```text
 Key          Value
 ---          -----
-signature    vault:v1:<phan-chu-ky-do-Vault-tra-ve>
+signature    vault:v1:<signature-portion-returned-by-Vault>
 ```
 
-Đoạn `vault:v1:...` ở trên là **minh họa định dạng**, không phải chữ ký thật. Trong chương trình, phải giữ nguyên giá trị `signature` trả về thay vì tự ghép chuỗi.
+`vault:v1:...` above is a **format illustration**, not a real signature. In code, preserve the exact returned `signature` value rather than constructing strings manually.
 
-### 4.3. Xác minh dữ liệu gốc và dữ liệu đã thay đổi
+### 4.3. Verifying Original vs. Modified Data
 
-Thay `<SIGNATURE_THAT>` bằng kết quả thực nhận ở bước trước:
+Replace `<ACTUAL_SIGNATURE>` with the real output from the previous step:
 
 ```bash
-# Kiểm tra thông điệp gốc "hello".
+# Verify the original message "hello".
 vault write transit/verify/orders-signing \
   input=aGVsbG8= \
-  signature='<SIGNATURE_THAT>'
+  signature='<ACTUAL_SIGNATURE>'
 
-# Kiểm tra thông điệp bị đổi thành "hello!".
+# Verify a message altered to "hello!".
 vault write transit/verify/orders-signing \
   input=aGVsbG8h \
-  signature='<SIGNATURE_THAT>'
+  signature='<ACTUAL_SIGNATURE>'
 ```
 
-Với chữ ký hợp lệ cho `hello`, lần đầu sẽ trả `valid: true`; lần thứ hai trả `valid: false`. Không nên nhầm `valid: false` (chữ ký không khớp) với lỗi HTTP 4xx/5xx (thiếu quyền, đầu vào sai định dạng, khóa không có, Vault không sẵn sàng...).
+With a valid signature for `hello`, the first call returns `valid: true`; the second returns `valid: false`. Do not confuse `valid: false` (signature mismatch) with HTTP 4xx/5xx errors (missing permission, malformed input, missing key, Vault unavailable, etc.).
 
-## 5. Gọi ký số và xác minh từ Spring Vault
+## 5. Calling Sign and Verify from Spring Vault
 
-Ví dụ dưới đây dùng API tổng quát `VaultOperations.write` để thấy rõ request/response của Transit, hoạt động với `VaultTemplate` khi cấu hình Spring Vault thích hợp. Ứng dụng nhận một bean `VaultOperations` đã được cấu hình endpoint, TLS và phương thức xác thực workload; **không ghi Vault token cố định trong source code**.
+The example below uses the general `VaultOperations.write` API to make Transit's request/response explicit, working with `VaultTemplate` when Spring Vault is appropriately configured. The application receives a `VaultOperations` bean configured with endpoint, TLS, and workload authentication; **never put static Vault tokens in source code**.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -144,9 +144,9 @@ public class TransitSignatureService {
 
         Object signature = requireData(response).get("signature");
         if (!(signature instanceof String) || ((String) signature).isBlank()) {
-            throw new IllegalStateException("Vault khong tra signature hop le");
+            throw new IllegalStateException("Vault did not return a valid signature");
         }
-        return (String) signature; // Giữ nguyên "vault:vN:..."
+        return (String) signature; // Keep "vault:vN:..." intact
     }
 
     public boolean verify(byte[] message, String signature) {
@@ -158,21 +158,21 @@ public class TransitSignatureService {
 
         Object valid = requireData(response).get("valid");
         if (!(valid instanceof Boolean)) {
-            throw new IllegalStateException("Vault khong tra valid boolean");
+            throw new IllegalStateException("Vault did not return a valid boolean");
         }
         return (Boolean) valid;
     }
 
     private static Map<String, Object> requireData(VaultResponse response) {
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Vault khong tra data");
+            throw new IllegalStateException("Vault returned no data");
         }
         return response.getData();
     }
 }
 ```
 
-Ví dụ sử dụng ở tầng nghiệp vụ:
+Business-layer usage example:
 
 ```java
 byte[] message = "orderId=42;amount=100000"
@@ -186,11 +186,11 @@ byte[] changed = "orderId=42;amount=900000"
 boolean changedValid = transitSignatureService.verify(changed, signature); // false
 ```
 
-Mẫu này minh họa cách gọi trực tiếp API. Nếu ứng dụng dùng `VaultTransitOperations` qua `opsForTransit()`, vẫn cần đối chiếu cách biểu diễn payload và chữ ký với hợp đồng của phiên bản Spring Vault đang dùng. Khi cấu hình Transit mount khác `transit/`, cập nhật đường dẫn tương ứng ở cả thao tác ký và xác minh.
+This sample illustrates calling the API directly. If the application uses `VaultTransitOperations` via `opsForTransit()`, still cross-check payload and signature representations against the contract of the Spring Vault version in use. When Transit is mounted at a path other than `transit/`, update the path for both sign and verify operations.
 
-### Bảo toàn đúng dữ liệu đã ký
+### Preserving Exact Signed Data
 
-Chữ ký áp dụng lên **byte**, không áp dụng lên “ý nghĩa” của một đối tượng Java. Hai JSON sau có thể biểu diễn cùng dữ liệu nghiệp vụ nhưng tạo chuỗi byte khác nhau:
+Signatures apply to **bytes**, not to the "meaning" of a Java object. The two JSON strings below represent identical business data yet produce different byte sequences:
 
 ```json
 {"orderId":"42","amount":100000}
@@ -200,25 +200,25 @@ Chữ ký áp dụng lên **byte**, không áp dụng lên “ý nghĩa” của
 {"amount":100000,"orderId":"42"}
 ```
 
-Nếu ký JSON, cần thống nhất một quy tắc chuẩn hóa/canonicalization hoặc dùng payload byte bất biến tại cả bên ký và bên xác minh. Phải thống nhất charset (thường là UTF-8), quy tắc xuống dòng và phiên bản schema. Với dữ liệu có rủi ro phát lại, nên đưa `purpose`, định danh yêu cầu, thời hạn và nonce vào **phần dữ liệu thực sự được ký**, rồi xác minh các trường đó ở tầng nghiệp vụ.
+When signing JSON, agree on a canonicalization rule or pass immutable payload bytes on both signing and verifying sides. Standardize charset (usually UTF-8), line-ending rules, and schema version. For data at risk of replay attacks, include `purpose`, request identifier, expiration, and nonce inside **the actually signed payload**, and verify those fields at the business layer.
 
-## 6. Tham số theo từng họ khóa
+## 6. Parameters by Key Family
 
-Các lựa chọn bổ sung cho `transit/sign` và `transit/verify` cần **phù hợp loại khóa, phiên bản Vault và cách xác minh**:
+Additional options for `transit/sign` and `transit/verify` must **match the key type, Vault version, and verification method**:
 
-| Họ khóa | Điều cần thống nhất | Lỗi triển khai thường gặp |
+| Key Family | What to Align | Common Implementation Bug |
 | --- | --- | --- |
-| RSA | Thuật toán băm, kiểu chữ ký được Vault hỗ trợ (ví dụ PSS hoặc PKCS#1 v1.5) và tham số liên quan. | Bên ký dùng PSS, bên xác minh ngoài Vault kiểm tra theo PKCS#1 v1.5. |
-| ECDSA | Thuật toán băm, đường cong và cách mã hóa chữ ký (chẳng hạn ASN.1 hoặc dạng dùng trong JWS nếu API hỗ trợ). | Dùng chữ ký định dạng này để verify bằng thư viện yêu cầu định dạng khác. |
-| Ed25519 | Quy tắc ký Ed25519 theo khả năng API, input byte và phiên bản khóa. | Áp các tham số băm/đệm vốn dành cho RSA vào yêu cầu Ed25519. |
+| RSA | Hash algorithm, Vault-supported signature mode (e.g., PSS or PKCS#1 v1.5), and related parameters. | Signer uses PSS while external verifier checks PKCS#1 v1.5. |
+| ECDSA | Hash algorithm, curve, and signature encoding (e.g., ASN.1 or JWS format if supported by API). | Verifying a signature in one format with a library expecting another. |
+| Ed25519 | Ed25519 signing rules per API capability, input bytes, and key version. | Applying RSA-specific hash/padding parameters to Ed25519 requests. |
 
-Không tự chọn chung một bộ tham số cho mọi loại khóa. Khi sử dụng các trường như `hash_algorithm`, `prehashed`, `signature_algorithm`, `marshaling_algorithm` hay `context`, hãy đọc tài liệu API của **phiên bản Vault đang triển khai**, đặt các trường tương thích ở cả bước ký và bước xác minh, và kiểm thử với một thông điệp cố định. Riêng `prehashed` làm thay đổi hợp đồng đầu vào: hệ thống phải rõ **ai thực hiện băm và băm bằng thuật toán nào**, tránh băm hai lần.
+Do not pick a single parameter set for all key types. When using fields such as `hash_algorithm`, `prehashed`, `signature_algorithm`, `marshaling_algorithm`, or `context`, read the API documentation for the **deployed Vault version**, set matching fields on both sign and verify steps, and test against a fixed message. `prehashed` in particular changes the input contract: the system must be explicit about **who hashes and with which algorithm**, avoiding double-hashing.
 
-Để tích hợp với bên thứ ba không có quyền gọi Vault, có thể cung cấp **public key** từ metadata của phiên bản khóa bất đối xứng phù hợp, rồi xác minh bằng thư viện mật mã của bên nhận. Khi đó phải công bố rõ thuật toán, biểu diễn chữ ký, phiên bản public key và quy tắc chuẩn hóa payload. Không bao giờ xuất private key chỉ để phục vụ bước xác minh.
+To integrate with a third party that lacks access to Vault, you can distribute the **public key** from the asymmetric key version's metadata and let the recipient verify using its own cryptographic library. In that case, explicitly publish the algorithm, signature representation, public key version, and payload canonicalization rules. Never export private keys just to enable verification.
 
-## 7. Phân quyền và vòng đời khóa
+## 7. Authorization and Key Lifecycle
 
-Tạo một policy tối thiểu cho ứng dụng cần ký và xác minh bằng đúng khóa `orders-signing`:
+Create a minimal policy for an application that needs to sign and verify with only the `orders-signing` key:
 
 ```hcl
 path "transit/sign/orders-signing" {
@@ -230,49 +230,49 @@ path "transit/verify/orders-signing" {
 }
 ```
 
-Khi bên nhận **chỉ cần xác minh**, cấp riêng quyền `update` trên đường dẫn `transit/verify/orders-signing` và không cấp quyền `sign`. Các thao tác tạo khóa, cập nhật cấu hình, xoay khóa và xóa khóa thuộc policy quản trị riêng. Danh tính ứng dụng nên nhận token ngắn hạn qua phương thức xác thực workload; Spring Vault có thể chịu trách nhiệm sử dụng và làm mới thông tin xác thực theo cấu hình tương ứng.
+When a receiver **only needs to verify**, grant `update` solely on `transit/verify/orders-signing` and omit `sign`. Creating keys, updating configuration, rotating keys, and deleting keys belong in separate administrative policies. Application identities should obtain short-lived tokens through workload authentication; Spring Vault can manage using and renewing credentials per its configuration.
 
-Chữ ký có tiền tố phiên bản, ví dụ `vault:v1:...`. Khi quay vòng khóa, chữ ký mới dùng phiên bản khóa hiện hành, còn chữ ký cũ có thể được xác minh nếu **phiên bản khóa cũ vẫn được giữ và còn được policy/cấu hình cho phép sử dụng để xác minh**. Ví dụ lệnh quay vòng:
+Signatures carry a version prefix such as `vault:v1:...`. When rotating keys, new signatures use the current key version, while old signatures can still be verified if **the old key version is retained and still permitted by policy/configuration for verification**. Example rotation command:
 
 ```bash
-# Chỉ thực hiện bằng danh tính quản trị được cấp phép.
+# Execute only with an authorized administrative identity.
 vault write -f transit/keys/orders-signing/rotate
 ```
 
-Trước khi xóa phiên bản hoặc nâng giới hạn phiên bản cũ được sử dụng, phải xác định thời gian lưu trữ chữ ký và nhu cầu kiểm toán. Lưu bản ghi chứa **payload (hoặc tham chiếu payload bất biến), chữ ký, tên khóa và thời điểm phát hành** để có thể đối chiếu sau này; không ghi token hoặc dữ liệu bí mật không cần thiết vào log.
+Before deleting versions or raising the minimum allowed version for older usages, establish signature retention periods and audit needs. Persist records containing **payload (or immutable payload reference), signature, key name, and issuance timestamp** for later verification; do not write tokens or unnecessary secrets to logs.
 
-## 8. Xử lý lỗi, quan sát và kiểm thử
+## 8. Error Handling, Observability, and Testing
 
-| Hiện tượng | Ý nghĩa và cách xử lý |
+| Symptom | Meaning and Resolution |
 | --- | --- |
-| `valid: true` | Chữ ký hợp lệ với dữ liệu và khóa đã yêu cầu; tiếp tục kiểm tra quyền nghiệp vụ, hạn dùng và chống phát lại. |
-| `valid: false` | Chữ ký không khớp; từ chối thông điệp theo chính sách nghiệp vụ, không tự động ký lại để “sửa” lỗi. |
-| HTTP 400 | Input/Base64, chữ ký, tham số mật mã hoặc loại khóa không hợp lệ; kiểm tra hợp đồng API. |
-| HTTP 403 | Token không được phép gọi `sign`/`verify`; xem policy, role xác thực và thời hạn token. |
-| HTTP 404 | Sai mount, key name hoặc endpoint; kiểm tra đường dẫn và cấu hình môi trường. |
-| HTTP 429/5xx, timeout | Giới hạn tải hoặc sự cố Vault/mạng; áp dụng retry có giới hạn theo loại lỗi, giám sát và xử lý nghiệp vụ an toàn. |
+| `valid: true` | Signature matches the requested data and key; proceed to check business authorization, expiration, and replay protection. |
+| `valid: false` | Signature mismatch; reject the message per business policy—never auto-resign to "fix" the error. |
+| HTTP 400 | Invalid input/Base64, signature, cryptographic parameters, or key type; check the API contract. |
+| HTTP 403 | Token not allowed to call `sign`/`verify`; inspect policies, auth role, and token TTL. |
+| HTTP 404 | Wrong mount, key name, or endpoint; check paths and environment configuration. |
+| HTTP 429/5xx, timeout | Load throttling or Vault/network outage; apply category-bounded retries, monitoring, and safe business handling. |
 
-Trong Java, **chỉ** dùng trường `valid` để kết luận chữ ký đúng/sai khi Vault trả phản hồi hợp lệ. Đừng chuyển mọi exception của `VaultOperations.write` thành `false`: lỗi hạ tầng hoặc thiếu quyền cần được ghi nhận, cảnh báo và xử lý riêng. Với lệnh ký, việc thử lại sau timeout có thể tạo một chữ ký mới; nghiệp vụ nên dùng định danh yêu cầu để tránh xử lý lặp, thay vì giả định chuỗi chữ ký luôn giống nhau.
+In Java, **only** use the `valid` field to conclude whether a signature is valid when Vault returns a valid response. Never convert every exception from `VaultOperations.write` into `false`: infrastructure failures or missing permissions must be recorded, alerted on, and handled separately. For signing, retrying after a timeout may produce a new signature; business logic should use request IDs for idempotency instead of assuming signature strings are always identical.
 
-Để kiểm thử tích hợp, khởi tạo một Vault thử nghiệm (ví dụ Vault dev/Testcontainers), mount Transit, tạo khóa test và cấp policy dành riêng cho test. Các tình huống nên có:
+For integration testing, spin up a test Vault (e.g., Vault dev/Testcontainers), mount Transit, create a test key, and attach a test-scoped policy. Scenarios to include:
 
-1. Khóa ECDSA/RSA/Ed25519 hỗ trợ ký: `sign` rồi `verify` cùng byte trả `true`.
-2. Thay đổi một byte hoặc dùng chữ ký không khớp: trả `false` hoặc lỗi đầu vào có phân loại rõ ràng.
-3. Dùng khóa chỉ hỗ trợ mã hóa để gọi `sign`: thao tác phải bị Vault từ chối.
-4. Token chỉ có quyền `verify`: xác minh được nhưng yêu cầu `sign` bị từ chối.
-5. Quay vòng khóa: chữ ký trước/sau quay vòng vẫn được xử lý theo chính sách phiên bản đã cấu hình.
-6. Vault mất kết nối, token hết hạn hoặc phản hồi thiếu trường `valid`: ứng dụng báo lỗi kỹ thuật, không coi chữ ký là hợp lệ.
+1. Signing-capable ECDSA/RSA/Ed25519 key: `sign` followed by `verify` on the same bytes returns `true`.
+2. Modifying one byte or passing a mismatched signature: returns `false` or a clearly classified input error.
+3. Calling `sign` with an encryption-only key: Vault must reject the operation.
+4. `verify`-only token: verification works while `sign` requests are rejected.
+5. Key rotation: signatures before and after rotation behave according to configured version policies.
+6. Vault disconnection, expired token, or response missing `valid`: application reports a technical error and never treats the signature as valid.
 
-Trong vận hành, theo dõi số lần gọi `sign`/`verify`, độ trễ, nhóm mã lỗi, lỗi xác thực và tỷ lệ `valid: false` bất thường. Bật audit device theo chuẩn tổ chức và cấu hình chính sách retention; tuyệt đối không ghi nguyên token, private key hay toàn bộ thông điệp nhạy cảm vào log ứng dụng. Tránh dùng số chữ ký bằng nhau làm tiêu chí kiểm thử, vì một số thuật toán có thể tạo chữ ký khác nhau cho cùng dữ liệu.
+In operations, monitor `sign`/`verify` call counts, latency, error status groups, auth errors, and anomalous `valid: false` rates. Enable audit devices per organizational standards with proper retention policies; never log raw tokens, private keys, or full sensitive messages in application logs. Avoid using signature equality as a test assertion, because some algorithms can yield different signatures for identical inputs.
 
-## 9. Checklist áp dụng
+## 9. Adoption Checklist
 
-- [ ] Xác định nhu cầu: chữ ký bất đối xứng, HMAC hay mã hóa có xác thực.
-- [ ] Chọn loại khóa hỗ trợ signing và kiểm tra metadata/phiên bản khóa trong Vault thực tế.
-- [ ] Đồng nhất byte đầu vào, Base64 và các tham số mật mã khi ký/xác minh.
-- [ ] Giữ nguyên chữ ký `vault:vN:...`; lên kế hoạch xác minh chữ ký cũ khi xoay khóa.
-- [ ] Tách quyền `sign`, `verify` và quyền quản trị; sử dụng xác thực workload của Spring Vault.
-- [ ] Phân biệt `valid: false` với lỗi API, kiểm tra nghiệp vụ và chống phát lại.
-- [ ] Kiểm thử thành công, sai chữ ký, sai loại khóa, thiếu quyền và Vault không sẵn sàng.
+- [ ] Determined the need: asymmetric signature, HMAC, or authenticated encryption.
+- [ ] Selected a signing-capable key type and verified metadata/key version in the actual Vault.
+- [ ] Aligned input bytes, Base64 handling, and cryptographic parameters across signing/verifying.
+- [ ] Kept `vault:vN:...` signatures intact; planned verification of old signatures across key rotation.
+- [ ] Separated `sign`, `verify`, and admin permissions; used Spring Vault workload authentication.
+- [ ] Distinguished `valid: false` from API errors, enforced business checks and replay protection.
+- [ ] Tested valid flows, invalid signatures, wrong key types, missing permissions, and Vault unavailability.
 
-**Kết luận:** Với Spring Vault và Transit, việc ký số thành công phụ thuộc trước hết vào **loại khóa có hỗ trợ signing**, sau đó là hợp đồng byte/thuật toán/định dạng chữ ký và quyền truy cập. Khi các điều kiện này được duy trì nhất quán, ứng dụng Java có thể ký và xác minh thông điệp mà vẫn giữ private key bên trong Vault.
+**Conclusion:** With Spring Vault and Transit, successful digital signing depends first on **a key type that supports signing**, followed by consistent byte/algorithm/signature-format contracts and access permissions. When these conditions are maintained consistently, a Java application can sign and verify messages while keeping private keys safely inside Vault.

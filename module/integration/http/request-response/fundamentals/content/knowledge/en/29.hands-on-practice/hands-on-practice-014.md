@@ -1,92 +1,92 @@
-# Đo thời gian, thu thập log đã che bí mật và lập báo cáo chẩn đoán
+# Measuring Timing, Collecting Secret-Redacted Logs, and Writing a Diagnostic Report
 
-> **Chương:** Thực hành tổng hợp  
-> **Module:** `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` — hành trình HTTP request-response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; phân tích cache, redirect, content negotiation và lỗi truyền tải.
+> **Chapter:** Hands-On Practice  
+> **Module:** `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` — the HTTP request–response journey through URLs, methods, status codes, headers, bodies, protocol versions, and connections; analyzing caching, redirects, content negotiation, and transport errors.
 
-Một API có lúc phản hồi trong 30 ms, có lúc mất 2 giây; trình duyệt báo “Failed to fetch” nhưng `curl` lại nhận `200 OK`; hoặc server trả `503` trong khi client chỉ ghi “request failed”. Muốn điều tra, cần thu thập **số đo có định nghĩa**, **bằng chứng đủ để liên kết các bước** và **log có thể chia sẻ mà không để lộ thông tin xác thực, cookie hoặc dữ liệu cá nhân**.
+An API sometimes responds in 30 ms and other times takes 2 seconds; the browser reports "Failed to fetch" while `curl` receives `200 OK`; or the server returns `503` while the client logs only "request failed." Investigating requires **well-defined measurements**, **evidence linking each step**, and **logs safe to share without leaking credentials, cookies, or personal data**.
 
-Bài thực hành này hướng dẫn một quy trình khép kín: tạo môi trường HTTP cục bộ → đo các mốc thời gian bằng `curl` và Java → ghi log tối thiểu đã bảo vệ dữ liệu → so sánh các giả thuyết → lập báo cáo chẩn đoán có khả năng tái hiện. Ví dụ chỉ dùng `127.0.0.1` và dữ liệu giả; khi áp dụng lên hệ thống thật phải tuân thủ quy định truy cập, lưu trữ và chia sẻ của tổ chức.
+This hands-on practice guides you through an end-to-end workflow: spin up a local HTTP environment → measure timing milestones with `curl` and Java → record minimal data-safe logs → compare hypotheses → write a reproducible diagnostic report. Examples use only `127.0.0.1` and dummy data; when working on real systems, follow your organization's access, retention, and sharing policies.
 
-## 1. Kết quả cần đạt và chuẩn của một phép đo tốt
+## 1. Expected Outcomes and Standards of a Good Measurement
 
-Sau bài học, bạn cần thực hiện được các việc sau:
+After this lesson, you should be able to:
 
-1. Phân biệt **HTTP status** do server/proxy trả với **lỗi transport** khi không nhận được HTTP response.
-2. Đo `time_namelookup`, `time_connect`, `time_appconnect`, `time_pretransfer`, `time_starttransfer`, `time_total` và hiểu mốc nào là **tích lũy từ lúc bắt đầu**.
-3. So sánh request thông thường, request chậm, redirect, conditional cache và lỗi HTTP; tránh kết luận “server chậm” chỉ từ một chỉ số đơn lẻ.
-4. Thu log gồm method, route, status, thời gian, trace/request ID và metadata cần thiết; **không ghi** access token, session cookie, query nhạy cảm hoặc body cá nhân.
-5. Viết báo cáo có **điều kiện thử, bước tái hiện, số liệu, giả thuyết, bằng chứng, kết luận có giới hạn và đề xuất bước kiểm chứng tiếp theo**.
+1. Distinguish **HTTP statuses** returned by servers/proxies from **transport errors** when no HTTP response arrives.
+2. Measure `time_namelookup`, `time_connect`, `time_appconnect`, `time_pretransfer`, `time_starttransfer`, `time_total`, and understand which milestones are **cumulative from the start**.
+3. Compare normal requests, slow requests, redirects, conditional cache hits, and HTTP errors; avoid concluding "the server is slow" from a single isolated metric.
+4. Collect logs containing method, route, status, timing, trace/request ID, and essential metadata; **omit** access tokens, session cookies, sensitive query strings, and personal bodies.
+5. Write a report stating **test conditions, reproduction steps, data, hypotheses, evidence, bounded conclusions, and proposed next verification steps**.
 
-Một phép đo đáng tin phải ghi rõ **đo cái gì, từ đâu, trong điều kiện nào**. Ví dụ “API mất 500 ms” chưa đủ. Cần nói “`curl` trên cùng máy đo `time_total` 0,50 giây cho GET không redirect, body 2 KB, năm lượt gọi; không có TLS; chưa đo được thời gian xử lý riêng của server”.
+A trustworthy measurement clearly states **what was measured, from where, and under what conditions**. Saying "the API took 500 ms" is insufficient. State "`curl` on the same machine measured `time_total` 0.50 s for a non-redirecting GET, 2 KB body, five runs; no TLS; isolated server processing time not measured."
 
-## 2. Giải phẫu thời gian một HTTP request
+## 2. Timing Anatomy of an HTTP Request
 
-Một request có thể trải qua DNS → mở kết nối TCP (hoặc kết nối transport khác) → TLS nếu HTTPS → gửi request → chờ byte đầu tiên → nhận hết response body. Cache, redirect, proxy, reuse kết nối và phiên bản HTTP có thể thay đổi hành trình thực tế.
+A request may pass through DNS → TCP (or other transport) connect → TLS if HTTPS → sending request → waiting for first byte → receiving the full response body. Caching, redirects, proxies, connection reuse, and HTTP versions change the actual journey.
 
 ```mermaid
 flowchart LR
-    A[Bắt đầu] --> B[DNS]
-    B --> C[Kết nối transport]
-    C --> D[TLS nếu HTTPS]
-    D --> E[Chuẩn bị và gửi request]
-    E --> F[Chờ phản hồi đầu tiên]
-    F --> G[Nhận body]
-    G --> H[Kết thúc]
+    A[Start] --> B[DNS]
+    B --> C[Transport connect]
+    C --> D[TLS if HTTPS]
+    D --> E[Prepare and send request]
+    E --> F[Wait for first response]
+    F --> G[Receive body]
+    G --> H[Finish]
 ```
 
-### 2.1. Các mốc do curl cung cấp
+### 2.1. Milestones Provided by curl
 
-| Biến trong `curl -w` | Ý nghĩa | Dễ hiểu sai ở đâu? |
+| Variable in `curl -w` | Meaning | Common Misunderstanding |
 |---|---|---|
-| `time_namelookup` | Số giây từ đầu đến khi hoàn thành phân giải tên | Không phải “thời gian DNS” ổn định khi cache DNS, proxy hoặc gọi IP trực tiếp |
-| `time_connect` | Số giây từ đầu đến khi thiết lập kết nối transport/TCP được tính là hoàn thành | **Mốc tích lũy**, không phải riêng thời gian TCP |
-| `time_appconnect` | Số giây từ đầu đến khi kết thúc handshake TLS/SSL hoặc handshake tương ứng | Có thể bằng `0` khi dùng HTTP không TLS; phải xét proxy và loại kết nối |
-| `time_pretransfer` | Số giây từ đầu đến thời điểm ngay trước khi chuẩn bị truyền request/response theo quy trình của curl hoàn tất | Không đồng nghĩa “server bắt đầu xử lý”; có thể bao gồm thương lượng giao thức |
-| `time_starttransfer` | Số giây từ đầu đến khi nhận byte đầu tiên của response | Bao gồm thời gian phía mạng và chờ server/proxy; thường gọi **TTFB** |
-| `time_total` | Số giây từ đầu đến khi curl hoàn thành transfer | Gồm cả tải body, và có thể bao gồm quá trình redirect |
-| `time_redirect` | Tổng thời gian các bước redirect trước transfer cuối, khi có dùng follow redirect | Không phải số lần redirect; không trực tiếp mô tả thời gian server cuối |
-| `num_redirects` | Số redirect đã theo | `0` khi không theo redirect, kể cả response ban đầu là `307` |
-| `http_code` | Mã HTTP cuối cùng curl nhận được | `000` thường biểu thị không có status hữu ích; phải xem **exit code và lỗi transport** |
+| `time_namelookup` | Seconds from start until name resolution completes | Not a steady "DNS query time" when DNS is cached, proxied, or calling an IP directly |
+| `time_connect` | Seconds from start until transport/TCP connect completes | **Cumulative milestone**, not isolated TCP time |
+| `time_appconnect` | Seconds from start until TLS/SSL (or equivalent) handshake completes | Can be `0` for plaintext HTTP without TLS; consider proxies and connection types |
+| `time_pretransfer` | Seconds from start until curl is ready to begin transfer per its flow | Not equivalent to "server started processing"; can include protocol negotiation |
+| `time_starttransfer` | Seconds from start until the first response byte arrives | Includes network time and waiting on server/proxy; often called **TTFB** |
+| `time_total` | Seconds from start until curl finishes the transfer | Includes downloading body and may include redirects |
+| `time_redirect` | Total seconds spent in redirect steps before final transfer when following redirects | Not redirect count; does not directly measure the final server |
+| `num_redirects` | Number of redirects followed | `0` when not following redirects, even if initial response is `307` |
+| `http_code` | Final HTTP code curl received | `000` usually means no useful status; check **exit code and transport error** |
 
-Để đọc chênh lệch mốc thời gian với một kết nối HTTPS trực tiếp, **trong trường hợp đơn giản** có thể ước lượng:
+To approximate intervals on a **simple** direct HTTPS connection:
 
 ```text
-Phân giải tên       ≈ time_namelookup
-Mở kết nối          ≈ time_connect - time_namelookup
-TLS handshake       ≈ time_appconnect - time_connect
-Chờ phản hồi đầu    ≈ time_starttransfer - time_pretransfer
-Nhận phần còn lại   ≈ time_total - time_starttransfer
+Name resolution      ≈ time_namelookup
+Connection setup     ≈ time_connect - time_namelookup
+TLS handshake        ≈ time_appconnect - time_connect
+Wait first response  ≈ time_starttransfer - time_pretransfer
+Receive remainder    ≈ time_total - time_starttransfer
 ```
 
-Đây là **cách chia gần đúng theo các mốc đo của curl**, không phải phương trình để kết luận chính xác thời gian CPU xử lý ở server. Việc gửi request, network RTT, proxy, DNS cache, TLS reuse, upload body, HTTP/2 multiplex hoặc redirect có thể khiến những hiệu số trên không còn là phép đo độc lập của từng thành phần. Một endpoint HTTP trên loopback như lab dưới đây **không có TLS**, vì thế không được dùng `time_appconnect = 0` để suy ra chứng chỉ hay TLS ở môi trường thật “rất nhanh”.
+This is an **approximate breakdown of curl's milestones**, not a formula isolating server CPU processing time. Sending the request, network RTT, proxies, DNS caching, TLS session resumption, body uploads, HTTP/2 multiplexing, or redirects can prevent those differences from representing independent components. A loopback HTTP endpoint like the lab below **has no TLS**, so never use `time_appconnect = 0` to claim certificates or TLS are "super fast" in real environments.
 
-Nếu server xử lý chậm, `time_starttransfer` thường tăng; nếu download body lớn hoặc đường truyền chậm, khoảng `time_total - time_starttransfer` có thể tăng. Nhưng phải kiểm tra **kích thước phản hồi, nén, network, số redirect và đường đi qua proxy** trước khi kết luận.
+When a server processes slowly, `time_starttransfer` typically rises; when downloading a large body or over a slow link, `time_total - time_starttransfer` rises. Still verify **response size, compression, network, redirect count, and proxy hops** before concluding.
 
-### 2.2. Một status code không kể hết câu chuyện
+### 2.2. A Status Code Never Tells the Whole Story
 
-- `200 OK` trong 2 giây vẫn có thể là vấn đề hiệu năng; `200` chỉ biểu thị kết quả HTTP theo ngữ nghĩa của request.
-- `304 Not Modified` không mang body phản hồi mới; thời gian ngắn không đồng nghĩa body JSON mới được tải thành công.
-- `302`, `307` hoặc `308` có thể làm client gọi thêm URL khác. Chế độ có/không follow redirect thay đổi tổng thời gian và **status cuối**.
-- `406 Not Acceptable` và `415 Unsupported Media Type` liên quan lần lượt đến biểu diễn response mà client chấp nhận và kiểu media type của request.
-- `503 Service Unavailable` là HTTP response hợp lệ ở mức transport; cần đọc `Retry-After` nếu có.
-- DNS failure, TLS failure, connect timeout hay connection reset có thể **không có HTTP status code**. Phải giữ riêng cờ transport error và không tự gán `500`.
+- `200 OK` taking 2 seconds can still be a performance issue; `200` only expresses HTTP request semantics.
+- `304 Not Modified` carries no new response body; short duration does not mean fresh JSON was downloaded.
+- `302`, `307`, or `308` can make the client call another URL. Following vs. not following redirects changes total time and the **final status**.
+- `406 Not Acceptable` and `415 Unsupported Media Type` relate respectively to acceptable response representations and request media types.
+- `503 Service Unavailable` is a valid HTTP response at the transport layer; read `Retry-After` if present.
+- DNS failures, TLS failures, connect timeouts, or connection resets may **lack any HTTP status code**. Keep a separate transport-error flag and never assign `500` by default.
 
-## 3. Tạo HTTP server cục bộ để có ca kiểm tra lặp lại
+## 3. Creating a Local HTTP Server for Repeatable Test Cases
 
-Dựng một server nhỏ tại `http://127.0.0.1:8087` với các route:
+Set up a small server at `http://127.0.0.1:8087` with routes:
 
-| Route | Phản hồi dự kiến | Điều cần đo |
+| Route | Expected Response | What to Measure |
 |---|---|---|
-| `GET /api/items` | `200` + JSON, `ETag`, `Cache-Control` | Baseline response thông thường |
-| `GET /api/items` + `If-None-Match` khớp | `304`, không có body | Conditional request và cache semantics |
+| `GET /api/items` | `200` + JSON, `ETag`, `Cache-Control` | Normal baseline response |
+| `GET /api/items` + matching `If-None-Match` | `304`, no body | Conditional request and cache semantics |
 | `GET /api/items` + `Accept: text/plain` | `406` | Content negotiation |
-| `GET /api/slow` | `200` sau khoảng 300 ms | TTFB tăng vì thời gian xử lý mô phỏng |
-| `GET /api/redirect` | `307` + `Location: /api/items` | Sự khác biệt khi follow redirect |
-| `GET /api/unavailable` | `503` + `Retry-After: 2` | Server trả lỗi HTTP có cấu trúc |
+| `GET /api/slow` | `200` after ~300 ms | Elevated TTFB from simulated processing time |
+| `GET /api/redirect` | `307` + `Location: /api/items` | Difference when following redirects |
+| `GET /api/unavailable` | `503` + `Retry-After: 2` | Structured server HTTP error |
 
-Cần JDK 11 trở lên và chương trình `curl`. Trong PowerShell trên Windows, dùng `curl.exe` nếu `curl` bị ánh xạ thành lệnh khác. Các ví dụ shell có dấu `\` nối dòng theo kiểu Bash; khi dùng PowerShell có thể đặt các tham số trên **một dòng** hoặc đổi đúng cú pháp nối dòng của PowerShell.
+Requires JDK 11 or newer and `curl`. In PowerShell on Windows, use `curl.exe` if `curl` is mapped to another command. Shell examples use Bash's `\` line continuation; in PowerShell, keep arguments on **one line** or use PowerShell's line continuation syntax.
 
-Tạo file `HttpDiagnosticLab.java` **trong thư mục bài tập của người học**, với nội dung:
+Create `HttpDiagnosticLab.java` **in the learner's exercise directory**, containing:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -124,8 +124,8 @@ public class HttpDiagnosticLab {
     private static void items(HttpExchange ex) throws IOException {
         if (!requireGet(ex)) return;
 
-        // Nhận diện hai mẫu Accept thường gặp để phục vụ lab;
-        // đây không phải bộ phân tích Accept đầy đủ.
+        // Recognize two common Accept patterns for the lab;
+        // not a full Accept parser.
         String accept = ex.getRequestHeaders().getFirst("Accept");
         if (accept != null
                 && !accept.contains("application/json")
@@ -187,22 +187,22 @@ public class HttpDiagnosticLab {
 }
 ```
 
-Chạy ở terminal thứ nhất:
+Run in the first terminal:
 
 ```bash
 javac HttpDiagnosticLab.java
 java HttpDiagnosticLab
 ```
 
-Nếu JDK yêu cầu thêm module HTTP server khi biên dịch/chạy, dùng `javac --add-modules jdk.httpserver HttpDiagnosticLab.java` và `java --add-modules jdk.httpserver HttpDiagnosticLab`. Giữ server chạy trong suốt các thí nghiệm; dừng bằng `Ctrl+C` sau khi xong.
+If the JDK requires adding the HTTP server module when compiling/running, use `javac --add-modules jdk.httpserver HttpDiagnosticLab.java` and `java --add-modules jdk.httpserver HttpDiagnosticLab`. Keep the server running throughout the tests; stop with `Ctrl+C` afterward.
 
-**Giới hạn của lab:** Các endpoint chỉ để quan sát giao thức. Server không triển khai phân quyền, lưu dữ liệu, phân tích đầy đủ header `Accept`/`If-None-Match`, giới hạn body hay xử lý production. `/api/slow` ngủ khoảng 300 ms, nhưng thời gian end-to-end đo được có thể cao hơn do lịch thực thi và hoạt động máy.
+**Lab limitations:** Endpoints exist only for protocol observation. The server implements no authorization, persistence, full `Accept`/`If-None-Match` parsing, body limits, or production handling. `/api/slow` sleeps ~300 ms, though measured end-to-end times can be higher due to OS scheduling and machine load.
 
-## 4. Đo từng request bằng curl mà không ghi bí mật
+## 4. Measuring Each Request with curl Without Logging Secrets
 
-### 4.1. Lệnh chuẩn cho metadata
+### 4.1. Standard Metadata Command
 
-Dùng `-o /dev/null` để **không in response body**, `-sS` để giảm progress bar nhưng vẫn báo lỗi, và `-w` để chỉ in các chỉ số cần thiết:
+Use `-o /dev/null` to **suppress the response body**, `-sS` to hide progress meters while still reporting errors, and `-w` to print only required metrics:
 
 ```bash
 curl -sS -o /dev/null \
@@ -211,17 +211,17 @@ curl -sS -o /dev/null \
   'http://127.0.0.1:8087/api/items'
 ```
 
-Các thời gian mà `curl` in là **giây**. Trong báo cáo, nêu rõ đơn vị; muốn quy đổi sang miligiây thì nhân 1000. Ví dụ `time_total = 0.300` giây tương đương khoảng 300 ms. Không cần tự chép URL nhạy cảm vào log để tính thời gian.
+Timings printed by `curl` are in **seconds**. State the unit clearly in reports; multiply by 1000 to convert to milliseconds. For instance, `time_total = 0.300` seconds equals roughly 300 ms. You do not need to copy sensitive URLs into logs just to measure timing.
 
-Trên Windows PowerShell, có thể đặt một dòng tương đương và dùng `-o NUL` (đích bỏ nội dung dành cho Windows). Các phép thử ở đây chỉ dùng đường dẫn HTTP cục bộ nên không ghi secret vào lịch sử terminal.
+In Windows PowerShell, put this on one line and use `-o NUL` (Windows' null discard target). These tests use only local HTTP paths, so no secrets enter terminal history.
 
-### 4.2. Một bộ thí nghiệm đủ để lập báo cáo
+### 4.2. A Test Suite Sufficient for Reporting
 
-**Thử A — Baseline:** Lặp lệnh trên vài lần, ghi `status`, `ttfb`, `total`. Dự đoán `200` và độ trễ thấp trên loopback.
+**Test A — Baseline:** Repeat the command above several times and record `status`, `ttfb`, and `total`. Expect `200` and low loopback latency.
 
-**Thử B — Chờ xử lý ở server:** Đổi URL cuối lệnh thành `http://127.0.0.1:8087/api/slow`. Kỳ vọng `200` và `time_starttransfer` tăng khoảng 0,3 giây so với baseline. Không khẳng định tăng **chính xác** 300 ms.
+**Test B — Server processing wait:** Change the trailing URL to `http://127.0.0.1:8087/api/slow`. Expect `200` and `time_starttransfer` roughly 0.3 seconds higher than baseline. Do not claim it increases by **exactly** 300 ms.
 
-**Thử C — Conditional cache:** Kiểm tra header của endpoint **chỉ vì đây là lab chứa dữ liệu giả**:
+**Test C — Conditional cache:** Inspect headers of the endpoint **solely because this lab uses dummy data**:
 
 ```bash
 curl -i 'http://127.0.0.1:8087/api/items'
@@ -229,9 +229,9 @@ curl -i 'http://127.0.0.1:8087/api/items' \
   -H 'If-None-Match: "items-v1"'
 ```
 
-Lần đầu kỳ vọng `200` + `ETag: "items-v1"`; lần thứ hai là `304`, không có response body. `curl` không tự giữ body đã cache để ghép với `304`. Khi làm việc với hệ thống thật, **không in nguyên toàn bộ header/body** vì response có thể chứa `Set-Cookie`, mã phiên, dữ liệu riêng tư hoặc URL nhạy cảm.
+First call expects `200` + `ETag: "items-v1"`; second call expects `304` with no response body. `curl` does not retain cached bodies to combine with `304`. Against real systems, **never print raw full headers/bodies blindly** because responses can carry `Set-Cookie`, session IDs, private data, or sensitive URLs.
 
-**Thử D — Redirect:** So sánh không theo và có theo redirect:
+**Test D — Redirect:** Compare not following vs. following redirects:
 
 ```bash
 curl -sS -o /dev/null \
@@ -243,9 +243,9 @@ curl -sS -L --max-redirs 5 -o /dev/null \
   'http://127.0.0.1:8087/api/redirect'
 ```
 
-Kỳ vọng lệnh đầu có status `307`, `hops=0`; lệnh thứ hai theo `Location` để đến `/api/items`, nên status cuối `200` và `hops=1`. `time_total` của lệnh `-L` có thể gồm nhiều lượt trao đổi; không đem so trực tiếp với một request đơn mà không ghi rõ chính sách redirect.
+Expect the first command to show status `307`, `hops=0`; the second follows `Location` to `/api/items`, giving final status `200` and `hops=1`. `time_total` with `-L` covers multiple HTTP exchanges; never compare it directly against a single request without stating the redirect policy.
 
-**Thử E — HTTP error và content negotiation:**
+**Test E — HTTP error and content negotiation:**
 
 ```bash
 curl -sS -o /dev/null \
@@ -258,13 +258,13 @@ curl -sS -o /dev/null \
   'http://127.0.0.1:8087/api/items'
 ```
 
-Kỳ vọng lần lượt `503` và `406`. Dù status không thuộc `2xx`, `curl` thường vẫn kết thúc lệnh với exit code `0` nếu giao tiếp HTTP hoàn thành. Có thể dùng `--fail` hoặc `--fail-with-body` để làm curl báo thất bại theo chính sách được chọn; khi đó phải **phân biệt exit code của công cụ với HTTP status**.
+Expect `503` and `406` respectively. Even for non-`2xx` statuses, `curl` normally exits with code `0` if HTTP communication completed. You can pass `--fail` or `--fail-with-body` to make curl fail per policy; when doing so, **distinguish the tool's exit code from the HTTP status**.
 
-**Thử F — Transport error:** Dừng server và gọi lại URL `/api/items`. Nếu không còn tiến trình nghe ở cổng 8087, `curl` sẽ báo lỗi kết nối; không có response HTTP thực tế. Kết quả `status=000` nếu `-w` vẫn chạy **không phải HTTP status code 000**. Trong báo cáo ghi `http_status=none` và loại lỗi transport, tránh gán `500` cho server. Khởi động lại server nếu muốn thực hành các phần sau.
+**Test F — Transport error:** Stop the server and call `/api/items` again. With nothing listening on port 8087, `curl` reports a connection failure; no real HTTP response exists. `status=000` printed by `-w` **is not HTTP status code 000**. In reports record `http_status=none` and the transport error category, avoiding attributing `500` to the server. Restart the server if continuing with later sections.
 
-### 4.3. Thử lặp lại có kiểm soát
+### 4.3. Controlled Repetition
 
-Một phép đo ngẫu nhiên duy nhất không đại diện cho hệ thống. Có thể thử năm lần theo lệnh:
+A single random measurement does not represent the system. Run five iterations via:
 
 ```bash
 for i in 1 2 3 4 5; do
@@ -274,15 +274,15 @@ for i in 1 2 3 4 5; do
 done
 ```
 
-Với năm mẫu, có thể ghi **min / median / max** để nhìn biên độ; chưa đủ để kết luận percentile như `p95` ổn định. Nếu so sánh hai cấu hình production, cần tập mẫu lớn hơn, warm-up, tải tương đương, điều kiện mạng tương tự và cách xử lý các outlier minh bạch. Ghi cả lỗi, không âm thầm bỏ các lượt thất bại khỏi thống kê.
+With five samples, you can report **min / median / max** to see spread; it is insufficient for claiming stable percentiles like `p95`. Comparing two production setups demands larger sample sizes, warm-up, matched load, comparable network conditions, and transparent outlier handling. Record failures too—never silently drop failed runs from statistics.
 
-**Chú ý tính độc lập:** Mỗi lệnh `curl` trong vòng lặp là một tiến trình riêng, nên không mặc định tái sử dụng cùng kết nối. Java `HttpClient` được dùng lại có thể tận dụng connection pool. Khi so sánh hai công cụ, phải nói rõ cơ chế reuse và đo từ phía nào.
+**Note on independence:** Each `curl` call in the loop spawns a separate process and thus does not reuse connections across iterations. A reused Java `HttpClient` can leverage its connection pool. When comparing two tools, state connection reuse and measurement vantage point explicitly.
 
-## 5. Đo tổng thời gian bằng Java HttpClient và tạo log tối thiểu
+## 5. Measuring Total Duration with Java HttpClient and Emitting Minimal Logs
 
-`curl` cho nhiều mốc mạng; Java `HttpClient` thích hợp để đo **thời gian end-to-end nhìn từ ứng dụng**, bao gồm việc gửi request và hoàn tất đọc body theo `BodyHandler` được chọn. `System.nanoTime()` phù hợp để đo khoảng thời gian trôi qua vì nó là đồng hồ đơn điệu theo mục đích đo khoảng cách; `Instant.now()` phù hợp để ghi timestamp, nhưng không nên trừ hai timestamp hệ thống để đo độ trễ khi đồng hồ có thể bị chỉnh.
+`curl` exposes detailed network milestones; Java `HttpClient` is suited for measuring **end-to-end duration from the application's perspective**, covering sending the request and finishing body consumption per the chosen `BodyHandler`. `System.nanoTime()` is right for elapsed intervals because it is a monotonic duration clock; `Instant.now()` is right for timestamps, whereas subtracting two wall-clock timestamps can break if the system clock adjusts.
 
-Tạo file `SafeHttpTimingClient.java`:
+Create `SafeHttpTimingClient.java`:
 
 ```java
 import java.io.IOException;
@@ -297,7 +297,7 @@ import java.util.concurrent.TimeUnit;
 
 public class SafeHttpTimingClient {
     public static void main(String[] args) throws Exception {
-        String safeRoute = "/api/slow"; // Route cố định, không có ID/query.
+        String safeRoute = "/api/slow"; // Fixed route, no IDs/queries.
         URI uri = URI.create("http://127.0.0.1:8087" + safeRoute);
 
         HttpClient client = HttpClient.newBuilder()
@@ -319,8 +319,8 @@ public class SafeHttpTimingClient {
             long durationMs = TimeUnit.NANOSECONDS.toMillis(
                     System.nanoTime() - startNs);
 
-            // Không log URL nguyên vẹn, request/response body,
-            // Authorization, Cookie hoặc Set-Cookie.
+            // Never log raw full URL, request/response bodies,
+            // Authorization, Cookie, or Set-Cookie.
             System.out.printf(
                     "at=%s method=GET route=%s status=%d duration_ms=%d " +
                     "http_version=%s auth_present=false%n",
@@ -350,30 +350,30 @@ public class SafeHttpTimingClient {
 }
 ```
 
-Biên dịch/chạy (khi server đang mở):
+Compile and run (while the server is running):
 
 ```bash
 javac SafeHttpTimingClient.java
 java SafeHttpTimingClient
 ```
 
-Ví dụ **dạng đầu ra**, số đo thay đổi theo máy:
+Example **output format** (timings vary per machine):
 
 ```text
 at=2026-01-01T00:00:00Z method=GET route=/api/slow status=200 duration_ms=355 http_version=HTTP_1_1 auth_present=false
 ```
 
-**Giới hạn của phép đo Java:** `BodyHandlers.discarding()` nhận và loại bỏ nội dung body; thời gian `client.send(...)` bao gồm transfer cho đến khi body được tiêu thụ theo handler, không phải thời gian CPU xử lý riêng của server. Connect timeout khác timeout của request; khi lỗi mạng, có thể chưa từng tồn tại một HTTP response. Mã này minh họa cấu trúc đo/log cục bộ, chưa phải thư viện retry, metrics hoặc tracing production.
+**Limitations of Java measurement:** `BodyHandlers.discarding()` receives and discards the body; `client.send(...)` duration spans the transfer until the handler finishes consuming the body, not isolated server CPU time. Connect timeout differs from request timeout; on network errors, no HTTP response may ever have existed. This code illustrates local measuring/logging structure, not a production retry, metrics, or tracing library.
 
-Nếu đổi sang `BodyHandlers.ofString()` để phân tích body, **đừng in body vào log theo mặc định**. Nếu cần nội dung để điều tra JSON/schema, dùng fixture giả hoặc trích những trường đã được cho phép.
+If switching to `BodyHandlers.ofString()` to inspect a body, **do not log the body by default**. When investigating JSON/schema bugs, use dummy fixtures or extract only explicitly permitted fields.
 
-## 6. Thu thập log đã che bí mật: giữ tín hiệu, bỏ nội dung nhạy cảm
+## 6. Collecting Secret-Redacted Logs: Keep Signals, Drop Sensitive Contents
 
-Đây là phần bắt buộc trước khi dán bất cứ bằng chứng nào vào issue, chat, ticket hoặc báo cáo. Quy tắc tốt nhất là **không thu thập dữ liệu nhạy cảm ngay từ đầu**; redaction là lớp bảo vệ bổ sung khi cần xử lý bản ghi đã có.
+This step is mandatory before pasting any evidence into issues, chats, tickets, or reports. The best rule is **not collecting sensitive data in the first place**; redaction is an extra safeguard when sanitizing existing records.
 
-### 6.1. Trường nào thường hữu ích cho việc chẩn đoán?
+### 6.1. Which Fields Are Usually Useful for Diagnosis?
 
-Một record dạng cấu trúc có thể gồm:
+A structured record might contain:
 
 ```json
 {
@@ -393,26 +393,26 @@ Một record dạng cấu trúc có thể gồm:
 }
 ```
 
-Timestamp và request ID trên là **giá trị minh họa**, không phải kết quả thực của lab. Với hệ thống thật, `request_id`/`trace_id` phải đến từ cơ chế được kiểm soát; chúng có thể liên kết đến dữ liệu cá nhân trong hệ thống khác nên cần giới hạn quyền truy cập và thời gian lưu.
+The timestamp and request ID above are **illustrative placeholders**, not real lab output. In real systems, `request_id`/`trace_id` must come from a controlled mechanism; they can link to personal data in other systems, so restrict access permissions and retention.
 
-Có thể bổ sung các trường như `cache_result` (nếu thực sự đo được), `content_type`, `content_encoding`, `response_size_bytes`, loại lỗi DNS/TLS/timeout, số hop redirect, hoặc tên upstream **được phép công bố**. Không ghi nhãn “cache hit” chỉ vì response rất nhanh, hay “server processing 350 ms” chỉ dựa vào tổng thời gian từ client.
+You can add fields like `cache_result` (if actually measured), `content_type`, `content_encoding`, `response_size_bytes`, DNS/TLS/timeout error category, redirect hops, or **approved** upstream names. Never label a response "cache hit" solely because it was fast, or "server processing 350 ms" solely from client total duration.
 
-### 6.2. Những nơi dễ làm lộ bí mật
+### 6.2. Where Secrets Commonly Leak
 
-| Vị trí | Dữ liệu có thể lộ | Hành động đề xuất |
+| Location | Potentially Exposed Data | Recommended Action |
 |---|---|---|
-| Request header | `Authorization`, `Proxy-Authorization`, `Cookie`, `X-API-Key`, custom token | Loại toàn bộ **giá trị**; nếu cần ghi `auth_present=true` |
-| Response header | `Set-Cookie`, `Location` kèm `code`/`token`, custom secret | Che giá trị cookie; phân tích và làm sạch URL redirect |
-| URL | `?access_token=...`, `?email=...`, ID thật trong path | Ghi `route template` và danh sách query key cho phép |
-| Request/response body | Password, OTP, địa chỉ, email, dữ liệu thanh toán, lỗi echo input | Mặc định không thu; nếu cần dùng schema, kích thước hoặc mẫu giả |
-| Trace, HAR, DevTools | Header, query, cookie, `postData`, response body, IP, user ID | Rà soát **toàn bộ file xuất** trước khi chia sẻ |
-| Terminal và lệnh | `Copy as cURL` có thể mang token/cookie; lịch sử shell có thể lưu secret | Không dán lệnh thật chưa che, kể cả khi chỉ “thử debug” |
+| Request headers | `Authorization`, `Proxy-Authorization`, `Cookie`, `X-API-Key`, custom tokens | Strip all **values**; log `auth_present=true` if needed |
+| Response headers | `Set-Cookie`, `Location` with `code`/`token`, custom secrets | Mask cookie values; parse and sanitize redirect URLs |
+| URL | `?access_token=...`, `?email=...`, real IDs in path | Record `route template` and an allowlist of safe query keys |
+| Request/response body | Passwords, OTPs, addresses, emails, payment data, error echoes of input | Omit by default; if needed, log schema, byte size, or dummy sample |
+| Trace, HAR, DevTools | Headers, query, cookies, `postData`, response bodies, IPs, user IDs | Inspect **the entire exported file** before sharing |
+| Terminal and commands | `Copy as cURL` can include tokens/cookies; shell history saves secrets | Never paste unredacted real commands, even just for "quick debugging" |
 
-`HttpOnly` làm giảm khả năng script đọc cookie theo cơ chế thông thường, nhưng **không che cookie khỏi HTTP trace/log**. Bearer token, JWT và session ID phải được xem là secret dù định dạng trông như chuỗi vô nghĩa. Base64 trong HTTP Basic **không phải mã hóa bảo mật**.
+`HttpOnly` restricts script access to cookies in typical browser flows, yet **does not hide cookies from HTTP traces or logs**. Bearer tokens, JWTs, and session IDs must be treated as secrets even if they look like meaningless strings. Base64 in HTTP Basic **is not security encryption**.
 
-### 6.3. Ví dụ trước và sau khi làm sạch
+### 6.3. Before-and-After Sanitization Example
 
-Bản thô dưới đây hoàn toàn giả lập; không sử dụng credential thực:
+The raw sample below is entirely fictional; never use real credentials:
 
 ```http
 GET /v1/orders/72913?email=demo%40example.test HTTP/1.1
@@ -430,7 +430,7 @@ Set-Cookie: session=EXAMPLE_ONLY_NEW_SESSION; HttpOnly; Secure
 Cache-Control: no-store
 ```
 
-Bản nên đưa vào báo cáo:
+What should go into the report:
 
 ```http
 GET /v1/orders/{orderId}?email=[REDACTED_EMAIL] HTTP/1.1
@@ -448,240 +448,240 @@ Set-Cookie: [REDACTED_COOKIE]
 Cache-Control: no-store
 ```
 
-Giữ lại được `GET`, route, `Accept`, status `302`, sự tồn tại của redirect và `Cache-Control`. **Không giữ** token/cookie, email, order ID hoặc mã ủy quyền. Ký hiệu `[REDACTED_*]` là chú thích phục vụ đọc bằng chứng; bản đã che không nhất thiết là một HTTP request còn có thể phát lại hợp lệ.
+This preserves `GET`, route, `Accept`, status `302`, presence of a redirect, and `Cache-Control`. It **removes** tokens/cookies, email, order ID, and authorization code. `[REDACTED_*]` markers are annotations for reading evidence; a redacted message is not necessarily a valid replayable HTTP request.
 
-Nếu đã sửa body nhưng vẫn giữ `Content-Length`, `Content-Encoding`, checksum hoặc chữ ký gốc, thông điệp minh họa có thể mâu thuẫn. Hãy bỏ hoặc ghi chú rõ những header không còn khớp byte đã chỉnh; khi phân tích lỗi chữ ký/nén, cần bản thử nghiệm có kiểm soát thay vì dùng dữ liệu đã làm sạch để khẳng định tính toàn vẹn.
+If you edit a body while keeping the original `Content-Length`, `Content-Encoding`, checksum, or signature, the illustrative message will conflict with itself. Remove or explicitly annotate headers that no longer match the edited bytes; when debugging signature or compression failures, use controlled test data rather than sanitized exports to verify integrity.
 
-### 6.4. Thiết kế hệ thống logging dựa trên allowlist
+### 6.4. Designing Allowlist-Based Logging
 
-Lập danh sách **trường được phép ghi**, chẳng hạn `method`, `http.route`, `status`, `duration_ms` và `error_type`. Không mặc định log nguyên `headers.toString()`, `URI.toString()`, request body hoặc response body.
+Define an **allowlist of permitted fields**, such as `method`, `http.route`, `status`, `duration_ms`, and `error_type`. Never log raw `headers.toString()`, `URI.toString()`, request bodies, or response bodies by default.
 
-Nếu phải lọc dữ liệu đã thu, nên:
+When sanitizing collected data, you should:
 
-1. Phân tích URL thành host/path/query; xử lý query key lặp, mã URL-encoding, URL trong `Location` và định danh nằm trong path.
-2. So khớp **tên header không phân biệt chữ hoa/thường**; bổ sung tên riêng của từng hệ thống, không chỉ `Authorization`.
-3. Xử lý body JSON/form/XML/multipart theo cấu trúc và nhiều cấp lồng nhau; với binary hoặc dữ liệu không biết schema, loại body.
-4. Kiểm tra cả request **và** response, bao gồm `4xx`/`5xx` và chuỗi redirect.
-5. Dùng mẫu token giả để thử cơ chế che; **mở lại bản log/HAR/ảnh cuối cùng**, không chỉ xem bản preview.
+1. Parse URLs into host/path/query; handle repeated query keys, URL-encoding, `Location` URLs, and path identifiers.
+2. Match **header names case-insensitively**; include system-specific custom headers, not just `Authorization`.
+3. Parse JSON/form/XML/multipart bodies structurally across nested levels; drop binary or unknown-schema bodies.
+4. Inspect both requests **and** responses, including `4xx`/`5xx` and redirect chains.
+5. Test redaction with dummy tokens; **reopen the final log/HAR/image artifact**, not just a preview snippet.
 
-Chỉ dùng regex tìm chữ “token” không bảo đảm che đủ: bí mật có thể nằm trong JSON lồng nhau, header tùy biến, query được encode hoặc message lỗi phản chiếu input. Cũng không nên thay bí mật bằng hash thường rồi coi là ẩn danh: email và nhiều loại ID có thể bị dò hoặc liên kết. Nếu cần liên kết sự kiện, dùng pseudonym có kiểm soát, khóa/ánh xạ bảo vệ và chính sách retention phù hợp.
+Regex searches for the word "token" alone are insufficient: secrets hide in nested JSON, custom headers, encoded queries, or reflected error messages. Likewise, replacing secrets with plain hashes does not anonymize them: emails and many IDs can be brute-forced or correlated. When correlation is needed, use controlled pseudonyms, protected mappings, and proper retention policies.
 
-**Lưu ý khi dùng curl:** `-v`, `--trace`, `--trace-ascii`, `-i`, `-D` và `Copy as cURL` rất hữu ích nhưng có thể ghi header, URL hoặc body chứa secret. Trong lab này có thể dùng chúng trên dữ liệu giả. Trong môi trường thật, ưu tiên thu metadata chọn lọc hoặc xuất vào nơi hạn chế quyền rồi làm sạch trước khi chia sẻ; không phát tán trace thô.
+**Note when using curl:** `-v`, `--trace`, `--trace-ascii`, `-i`, `-D`, and `Copy as cURL` are helpful yet can capture headers, URLs, or bodies holding secrets. In this lab you can use them on dummy data. In real environments, prefer selective metadata logging or write to restricted storage and sanitize before sharing; never distribute raw traces.
 
-## 7. Tổ chức một phiên chẩn đoán có phương pháp
+## 7. Running a Methodical Diagnostic Session
 
-Khi nhận một lỗi “API chậm hoặc thất bại”, nên làm theo thứ tự từ dữ kiện đến giả thuyết:
+When investigating "API slow or failing," progress from facts to hypotheses:
 
 ```mermaid
 flowchart TD
-    A[Nhận triệu chứng và mục tiêu] --> B[Xác định method, route và môi trường]
-    B --> C[Đo status, lỗi transport và timing]
-    C --> D[Thu log/trace chỉ gồm trường được phép]
-    D --> E[Đối chiếu client, proxy và server bằng request ID]
-    E --> F{Giả thuyết có bằng chứng?}
-    F -->|Chưa| G[Chọn phép thử bổ sung có kiểm soát]
+    A[Receive symptom and goal] --> B[Identify method, route, and environment]
+    B --> C[Measure status, transport errors, and timing]
+    C --> D[Collect logs/traces with allowed fields only]
+    D --> E[Correlate client, proxy, and server via request ID]
+    E --> F{Hypothesis backed by evidence?}
+    F -->|Not yet| G[Choose controlled follow-up test]
     G --> C
-    F -->|Có| H[Lập báo cáo: chứng cứ, giới hạn, hành động]
+    F -->|Yes| H[Write report: evidence, limits, actions]
 ```
 
-### Bước 1 — Đóng khung sự cố
+### Step 1 — Frame the Incident
 
-Ghi method, **route đã che**, môi trường (local/staging/production), khu vực mạng nếu được phép, client phiên bản nào, thời gian bắt đầu/kết thúc theo UTC và hiện tượng cụ thể. Ví dụ “GET `/api/slow` trên loopback trả `200` nhưng có TTFB cao hơn baseline”.
+Record method, **sanitized route**, environment (local/staging/production), network region if permitted, client version, UTC start/end times, and specific symptom—for example, "GET `/api/slow` on loopback returns `200` with higher TTFB than baseline."
 
-Không đưa `user@password`, token trong query hoặc cookie vào URL chia sẻ. Với endpoint có path chứa ID cá nhân, thay bằng route template.
+Never include `user@password`, query tokens, or cookies in shared URLs. Replace path segments holding personal IDs with route templates.
 
-### Bước 2 — Xác định đã nhận HTTP response hay chưa
+### Step 2 — Confirm Whether an HTTP Response Arrived
 
-Nếu có status `2xx`/`3xx`/`4xx`/`5xx`, đó là tín hiệu HTTP; tiếp tục đọc header và body theo chính sách. Nếu không có status, kiểm tra DNS, TCP, TLS, proxy, firewall, timeout, client cancellation, kết nối reset và chính sách browser CORS. Với lỗi CORS, server **có thể** đã trả HTTP response nhưng script trình duyệt không được đọc; cần đối chiếu DevTools và server logs khi có quyền.
+A `2xx`/`3xx`/`4xx`/`5xx` status is an HTTP signal; proceed to inspect headers and body per policy. If no status arrived, investigate DNS, TCP, TLS, proxy, firewall, timeouts, client cancellation, connection resets, and browser CORS policy. On CORS errors, the server **may** have returned an HTTP response that browser scripts are barred from reading; cross-check DevTools and server logs when authorized.
 
-### Bước 3 — Tách mốc thời gian
+### Step 3 — Separate Timing Milestones
 
-So sánh baseline với ca lỗi cùng phương pháp. Ví dụ `time_namelookup` tăng có thể liên quan DNS; `time_connect` tăng có thể liên quan đường đến upstream; `time_starttransfer` tăng có thể liên quan server, queueing hoặc network; `time_total` tăng trong khi TTFB gần như không đổi có thể liên quan tải body. Đây là **hướng điều tra**, chưa phải kết luận nguyên nhân.
+Compare baseline against the failing case using the same method. Elevated `time_namelookup` points toward DNS; elevated `time_connect` points toward connection setup/path to upstream; elevated `time_starttransfer` points toward server, queueing, or network; elevated `time_total` with flat TTFB points toward body transfer. Treat these as **investigative leads**, not root-cause proof.
 
-### Bước 4 — Tìm request tương ứng ở server
+### Step 4 — Locate the Matching Request on the Server
 
-Nếu hệ thống có `X-Request-Id` hoặc `traceparent`, dùng ID được kiểm soát để đối chiếu sự kiện ở client, gateway và server. Lưu ý thời gian của các máy có thể lệch, múi giờ khác nhau và không phải mọi lần thất bại đều đến được server.
+If the system emits `X-Request-Id` or `traceparent`, use controlled IDs to correlate events across client, gateway, and server. Keep in mind machine clocks can skew, time zones differ, and failed attempts may never have reached the server.
 
-Đối chiếu các lớp:
+Compare across layers:
 
-| Lớp | Bằng chứng cần xem | Câu hỏi |
+| Layer | Evidence to Inspect | Questions |
 |---|---|---|
-| Client | `time_total`, timeout, status, số redirect, error type | Đã nhận response hay chỉ bị lỗi kết nối? |
-| Proxy/gateway | Upstream target, status, upstream latency, số lượt retry nội bộ | Thời gian nằm ở gateway hay phía upstream? |
-| Server | Thời gian xử lý route, queue/DB/dependency latency, mã lỗi | Có chờ dependency, lock hoặc xử lý chậm không? |
-| Cache | Policy, key, `ETag`, `If-None-Match`, `Vary`, hit/miss do hệ thống xác nhận | Có response `304` hoặc biến thể cache không mong muốn? |
-| Client/browser policy | Redirect, CORS, cookie, content negotiation | Đã trả HTTP nhưng client không đọc/xử lý được? |
+| Client | `time_total`, timeout, status, redirect count, error type | Did a response arrive, or did connection fail? |
+| Proxy/gateway | Upstream target, status, upstream latency, internal retries | Was time spent in gateway or upstream? |
+| Server | Route handler time, queue/DB/dependency latency, error code | Did it wait on dependencies, locks, or slow processing? |
+| Cache | Policy, key, `ETag`, `If-None-Match`, `Vary`, confirmed hit/miss | Did a `304` or unintended cached variant happen? |
+| Client/browser policy | Redirects, CORS, cookies, content negotiation | Did HTTP succeed yet client rejected/altered handling? |
 
-Không được cộng các thời gian server/proxy/client một cách máy móc nếu các đoạn đo **chồng lấn**, bắt đầu ở mốc khác nhau hoặc bao gồm những lượt retry/redirect khác nhau.
+Never sum server, proxy, and client durations mechanically if intervals **overlap**, start at different reference points, or span different retry/redirect attempts.
 
-### Bước 5 — Phân loại và thử giả thuyết
+### Step 5 — Classify and Test Hypotheses
 
-| Triệu chứng quan sát | Giả thuyết ban đầu | Phép thử bổ sung nên làm |
+| Observed Symptom | Initial Hypothesis | Recommended Follow-Up Test |
 |---|---|---|
-| `ttfb` cao, body nhỏ, status `200` | Server, queue hoặc upstream chậm | Đối chiếu server span/DB metrics theo request ID; giữ cùng body size |
-| `total - ttfb` lớn, body lớn | Transfer/nén/băng thông/client tiêu thụ body chậm | Ghi `Content-Length`/bytes nhận, `Content-Encoding`, thử mạng khác |
-| `time_connect` cao | Thiết lập kết nối hoặc mạng đến proxy/server chậm | Kiểm tra connect timeout, địa chỉ đích, proxy/network path |
-| `http_code=000` và curl exit khác 0 | Không nhận được HTTP response hợp lệ | Đọc stderr và exit code; phân loại DNS, connect, TLS, timeout |
-| `307` → `200` khi dùng `-L` | Redirect làm phát sinh lượt HTTP khác | Ghi redirect count/time và kiểm tra `Location` đã che |
-| `304` nhưng client không có JSON mới | Conditional request; cache cũ được tái sử dụng khi có sẵn | Kiểm tra cache state, `ETag`, `If-None-Match`, `Vary` |
-| `406` hoặc `415` | Sai negotiation hoặc request content type | Kiểm tra `Accept`, `Content-Type`; so sánh hợp đồng endpoint |
-| `503` + `Retry-After` | Upstream tạm không sẵn sàng | Xem retry budget/backoff; phân biệt lặp an toàn với POST có tác dụng phụ |
+| High `ttfb`, small body, status `200` | Slow server, queue, or upstream | Correlate server spans/DB metrics by request ID; hold body size constant |
+| Large `total - ttfb`, large body | Slow transfer, compression, bandwidth, or client body consumption | Record `Content-Length`/received bytes, `Content-Encoding`, test another network |
+| High `time_connect` | Slow connection setup or network to proxy/server | Check connect timeout, destination address, proxy/network path |
+| `http_code=000` and non-zero curl exit | No valid HTTP response received | Read stderr and exit code; classify DNS, connect, TLS, or timeout |
+| `307` → `200` with `-L` | Redirect triggered another HTTP exchange | Record redirect count/time and inspect sanitized `Location` |
+| `304` yet client lacks new JSON | Conditional request; prior cached copy reused if present | Inspect cache state, `ETag`, `If-None-Match`, `Vary` |
+| `406` or `415` | Negotiation or request content-type mismatch | Inspect `Accept`, `Content-Type`; compare against endpoint contract |
+| `503` + `Retry-After` | Upstream temporarily unavailable | Check retry budget/backoff; separate safe retries from state-changing POST |
 
-## 8. Cách tóm tắt số liệu mà không làm sai ý nghĩa
+## 8. Summarizing Numbers Without Distorting Meaning
 
-Giả sử bạn chạy lab với một tập phép đo, lập bảng **minh họa giả định** như sau (không phải kết quả thực tế đo từ máy):
+Suppose you run the lab and build an **illustrative hypothetical** table as follows (not real numbers measured from your machine):
 
-| Loại request | Status cuối | Redirect đã theo | TTFB giả định | Total giả định | Diễn giải có thể kiểm chứng |
-|---|---:|---:|---:|---:|---|
-| `GET /api/items` | 200 | 0 | 3 ms | 4 ms | Baseline local ít xử lý |
-| `GET /api/slow` | 200 | 0 | 304 ms | 305 ms | Phù hợp với sleep 300 ms tại server |
-| `GET /api/redirect` không `-L` | 307 | 0 | 2 ms | 2 ms | Chỉ đo response redirect |
-| `GET /api/redirect` có `-L` | 200 | 1 | 5 ms | 6 ms | Bao gồm lượt redirect và request cuối |
-| `GET /api/unavailable` | 503 | 0 | 2 ms | 3 ms | HTTP error response, không phải transport failure |
+| Request Type | Final Status | Redirects Followed | Hypothetical TTFB | Hypothetical Total | Verifiable Interpretation |
+|---|---|---:|---:|---:|---|
+| `GET /api/items` | 200 | 0 | 3 ms | 4 ms | Lightweight local baseline |
+| `GET /api/slow` | 200 | 0 | 304 ms | 305 ms | Consistent with 300 ms server sleep |
+| `GET /api/redirect` without `-L` | 307 | 0 | 2 ms | 2 ms | Measures redirect response only |
+| `GET /api/redirect` with `-L` | 200 | 1 | 5 ms | 6 ms | Covers redirect hop and final request |
+| `GET /api/unavailable` | 503 | 0 | 2 ms | 3 ms | HTTP error response, not transport failure |
 
-Đừng đọc các con số trên thành chuẩn hiệu năng. Máy bận, JDK/JIT, kết nối được tái sử dụng, phương thức tải body, DNS, thiết bị và proxy đều ảnh hưởng. Khi điều tra production, báo cáo nên ghi **số lượng mẫu, khoảng đo, điều kiện tải, cách lấy median/percentile và số lượt lỗi**.
+Do not read those numbers as performance benchmarks. Busy machines, JDK/JIT warmup, connection reuse, body reading strategy, DNS, hardware, and proxies all affect numbers. In production investigations, reports should state **sample count, measurement window, load conditions, median/percentile method, and error counts**.
 
-Một bản tóm tắt cho 10 lượt gọi có thể ghi:
+A summary for 10 runs might look like:
 
 ```text
 Route: GET /v1/catalog/{itemId}
-Môi trường: staging, cùng một client/đường mạng
-Số lượt: 10; thành công HTTP: 8; lỗi HTTP 503: 1;
-lỗi kết nối: 1 (không có HTTP status)
-Thời gian: dùng client elapsed_time_ms, không dùng server CPU time
-Thống kê: nêu min/median/max trên 8 lượt thành công;
-liệt kê riêng 2 lượt lỗi
-Giới hạn: cỡ mẫu nhỏ, chưa đủ suy luận p95 production
+Environment: staging, single client/network path
+Runs: 10; HTTP successes: 8; HTTP 503 errors: 1;
+connection errors: 1 (no HTTP status)
+Timing: client elapsed_time_ms, not server CPU time
+Statistics: min/median/max across 8 successful runs;
+list the 2 failed runs separately
+Limitation: small sample size, insufficient for production p95 inference
 ```
 
-Nếu chọn tính percentile, cần nêu cách tính và kích thước mẫu. Không gộp `503` nhanh vào nhóm “API hoạt động nhanh”, không loại timeout khỏi tỷ lệ thất bại, và không dùng trung bình latency đơn độc để che mất request chậm bất thường.
+When reporting percentiles, state the calculation method and sample size. Never lump fast `503`s into "API responds fast," never exclude timeouts from failure rates, and never use a standalone mean latency to hide tail spikes.
 
-## 9. Lập báo cáo chẩn đoán: mẫu có thể áp dụng
+## 9. Writing a Diagnostic Report: Applicable Template
 
-Một báo cáo tốt phải giúp người khác **tái hiện và đánh giá độ chắc của kết luận**, đồng thời có thể trao đổi an toàn.
+A good report lets others **reproduce the issue and evaluate conclusion strength**, while remaining safe to share.
 
-### 9.1. Khung báo cáo
+### 9.1. Report Skeleton
 
 ```markdown
-# Báo cáo chẩn đoán HTTP — [mã sự cố nội bộ]
+# HTTP Diagnostic Report — [Internal Incident ID]
 
-## Mục tiêu và triệu chứng
-- Triệu chứng: [điều quan sát được, không suy đoán nguyên nhân]
-- Tác động: [đối tượng/chức năng bị ảnh hưởng]
-- Phạm vi: [môi trường, client, route template đã làm sạch]
-- Thời gian đo: [UTC, khoảng thời gian]
+## Goal and Symptoms
+- Symptom: [what was observed, without guessing root cause]
+- Impact: [affected users/features]
+- Scope: [environment, client, sanitized route template]
+- Measurement window: [UTC, time range]
 
-## Phương pháp
-- Client/công cụ và phiên bản: [curl/Java/trình duyệt]
-- Endpoint: [method + route template; không ghi credential/query bí mật]
-- Chính sách: [timeout, redirect, cache, số lượt, concurrency]
-- Điểm đo: [máy client, gateway, server]
-- Chỉ số và đơn vị: [curl seconds / Java milliseconds]
-- Cỡ mẫu, cách tính thống kê: [...]
+## Methodology
+- Client/tool and version: [curl/Java/browser]
+- Endpoint: [method + route template; omit credentials/secret queries]
+- Policies: [timeouts, redirects, cache, iterations, concurrency]
+- Vantage point: [client host, gateway, server]
+- Metrics and units: [curl seconds / Java milliseconds]
+- Sample size and statistics: [...]
 
-## Kết quả quan sát
-| Ca | HTTP status | Transport error | TTFB | Total | Số redirect |
-|----|-------------|-----------------|------|-------|-------------|
-| ...| ...         | ...             | ...  | ...   | ...         |
+## Observed Results
+| Case | HTTP Status | Transport Error | TTFB | Total | Redirects |
+|------|-------------|-----------------|------|-------|-----------|
+| ...  | ...         | ...             | ...  | ...   | ...       |
 
-## Bằng chứng đã che
-- Request ID/trace ID được phép chia sẻ: [...]
+## Redacted Evidence
+- Shareable Request ID/trace ID: [...]
 - Log metadata: [...]
-- HTTP header ngữ nghĩa cần thiết: [...]
-- Đã loại: token, cookie, query nhạy cảm, body cá nhân
+- Essential semantic HTTP headers: [...]
+- Stripped: tokens, cookies, sensitive queries, personal bodies
 
-## Phân tích
-- Nhận định được bằng chứng hỗ trợ: [...]
-- Giả thuyết còn chưa xác minh: [...]
-- Giới hạn dữ liệu và yếu tố gây nhiễu: [...]
+## Analysis
+- Claims backed by evidence: [...]
+- Remaining unverified hypotheses: [...]
+- Data limitations and confounding factors: [...]
 
-## Hành động đề xuất
-- Kiểm chứng bổ sung: [...]
-- Người/nhóm phụ trách theo quy trình nội bộ: [...]
-- Cách xác nhận đã khắc phục: [...]
+## Proposed Actions
+- Additional verification: [...]
+- Owner/team per internal process: [...]
+- Fix confirmation criteria: [...]
 
-## An toàn dữ liệu
-- Phạm vi được phép xem và thời hạn giữ bằng chứng: [...]
-- Xác nhận file đính kèm đã được kiểm tra lần cuối: [...]
+## Data Safety
+- Authorized audience and evidence retention window: [...]
+- Confirmed final attachments were inspected: [...]
 ```
 
-Nếu báo cáo gửi ngoài nhóm vận hành, cần cân nhắc che thêm hostname nội bộ, IP, request ID và topology hệ thống. Bản thô nếu có lý do lưu giữ phải đặt trong vùng bảo vệ riêng với quyền hạn và retention phù hợp.
+When sending reports outside operations teams, consider redacting internal hostnames, IPs, request IDs, and system topology too. Any raw captures retained for legitimate reasons must sit in restricted storage with proper access controls and retention limits.
 
-### 9.2. Báo cáo mẫu đã điền cho lab
+### 9.2. Filled Sample Report for the Lab
 
-**Mục tiêu:** Xác định vì sao `GET /api/slow` có độ trễ cao hơn `GET /api/items` dù cả hai đều trả `200`.
+**Goal:** Determine why `GET /api/slow` has higher latency than `GET /api/items` even though both return `200`.
 
-**Điều kiện:** Java lab chạy trên `127.0.0.1:8087`, `curl` chạy cùng máy; không TLS, không proxy, không dùng credential thật. Mỗi lượt gọi dùng một tiến trình `curl` mới; `-L` tắt.
+**Conditions:** Java lab running on `127.0.0.1:8087`, `curl` on the same host; no TLS, no proxy, no real credentials. Each call spawns a fresh `curl` process; `-L` disabled.
 
-**Bằng chứng kỳ vọng từ code lab:** Handler `/api/slow` gọi `Thread.sleep(300)` trước khi gửi response; `/api/items` không ngủ. Đo từ client có thể cho TTFB của `/api/slow` lớn hơn xấp xỉ 300 ms, nhưng **phải ghi số đo thực tế của người học vào bảng**, không sao chép số giả định ở mục 8.
+**Expected evidence from lab code:** `/api/slow` calls `Thread.sleep(300)` before sending the response; `/api/items` does not sleep. Client measurements should show `/api/slow` TTFB higher by roughly 300 ms, though **learners must record their own measured numbers in the table** rather than copying Section 8's placeholders.
 
-**Nhận định:** Nếu số đo phù hợp và các điều kiện tương đương, giả thuyết “thời gian chờ được tạo ở handler” được hỗ trợ bởi **code lab** và số liệu client. Không dùng bằng chứng này để khẳng định production server, DNS hay TLS có vấn đề.
+**Assessment:** If measurements match under equivalent conditions, the hypothesis "delay introduced inside the handler" is supported by **lab code** and client data. Do not use this evidence to make claims about production servers, DNS, or TLS.
 
-**Bước kiểm chứng:** Chạy 5–10 lượt cho mỗi route, ghi median/min/max và số lỗi, lặp khi máy ít tải; thử giảm `Thread.sleep(300)` trong chương trình lab do người học tự tạo rồi đo lại. Khi áp dụng thật, đối chiếu thêm span/metric phía server để tách network và xử lý backend.
+**Verification step:** Run 5–10 iterations per route, recording median/min/max and error counts under low machine load; try lowering `Thread.sleep(300)` in your own lab file and re-measuring. In real systems, also correlate server spans/metrics to separate network time from backend processing.
 
-**An toàn dữ liệu:** Chỉ ghi method, route, status, timing; không xuất header xác thực, cookie hoặc body.
+**Data safety:** Recorded only method, route, status, and timing; emitted no auth headers, cookies, or bodies.
 
-## 10. Bài tập ứng dụng có đáp án gợi ý
+## 10. Applied Exercises with Suggested Answers
 
-### Bài A — “Server mất 900 ms” có chính xác không?
+### Exercise A — Is "Server Took 900 ms" Accurate?
 
-`curl` trả `time_starttransfer = 0.900` s, `time_total = 0.910` s cho một request HTTPS. Một người kết luận “server xử lý 900 ms”.
+`curl` prints `time_starttransfer = 0.900` s and `time_total = 0.910` s for an HTTPS request. Someone concludes "the server spent 900 ms processing."
 
-**Đáp án gợi ý:** Chưa đủ cơ sở. `time_starttransfer` tính từ lúc bắt đầu và có thể bao gồm DNS, connect, TLS, proxy, gửi request, network RTT và chờ server. Cần xem thêm các mốc, kết nối có reuse/redirect hay không, và metric/span phía server.
+**Suggested answer:** Insufficient evidence. `time_starttransfer` is cumulative from the start and can include DNS, connect, TLS, proxies, sending the request, network RTT, and server wait. Inspect the other milestones, whether connections/redirects occurred, and server-side metrics/spans.
 
-### Bài B — `curl` nhận status 000
+### Exercise B — `curl` Gets Status 000
 
-Công cụ in `status=000`, stderr báo “Failed to connect”, exit code khác 0. Có nên đưa vào nhóm HTTP 5xx không?
+The tool prints `status=000`, stderr says "Failed to connect," and exit code is non-zero. Should this go into the HTTP 5xx bucket?
 
-**Đáp án gợi ý:** Không. Chưa có response HTTP hợp lệ. Ghi `http_status=none`, `error_type=connect_error`, đo thời gian đến lỗi và phân loại như transport failure.
+**Suggested answer:** No. No valid HTTP response arrived. Record `http_status=none`, `error_type=connect_error`, measure time until failure, and classify as a transport failure.
 
-### Bài C — Có được đính kèm “Copy as cURL” không?
+### Exercise C — Can We Attach "Copy as cURL"?
 
-Lệnh copy từ DevTools chứa `Authorization: Bearer ...` và `Cookie: session=...`, nhưng người nhận là đồng đội nội bộ.
+A command copied from DevTools contains `Authorization: Bearer ...` and `Cookie: session=...`, and the recipient is an internal teammate.
 
-**Đáp án gợi ý:** Không chia sẻ nguyên trạng. Token/cookie có thể cho phép truy cập tài khoản, và lệnh có thể được lưu vào lịch sử/issue. Thay giá trị bằng dấu đại diện; nếu cần tái hiện, dùng test credential riêng với quyền và môi trường được kiểm soát.
+**Suggested answer:** Do not share as-is. Tokens/cookies grant account access, and commands persist in history and issue trackers. Replace values with placeholders; for reproduction, use dedicated test credentials with controlled scope and environment.
 
-### Bài D — Lệnh theo redirect đo lâu hơn
+### Exercise D — Redirect-Following Command Measures Slower
 
-`GET /api/redirect` không `-L` trả `307` rất nhanh; có `-L` trả `200` với thời gian dài hơn. Kết luận endpoint đích chậm hơn có hợp lý không?
+`GET /api/redirect` without `-L` returns `307` very quickly; with `-L` it returns `200` with longer total time. Is concluding the target endpoint is slower justified?
 
-**Đáp án gợi ý:** Chưa chắc. Hai phép đo bao gồm **số lượt HTTP khác nhau**. Cần ghi số hop và `time_redirect`, rồi đo trực tiếp endpoint đích để so sánh cùng điều kiện.
+**Suggested answer:** Not necessarily. The two runs include **different numbers of HTTP exchanges**. Record hop count and `time_redirect`, then measure the target endpoint directly under identical conditions.
 
-### Bài E — Cache và 304
+### Exercise E — Cache and 304
 
-Client gửi `If-None-Match: "items-v1"`, nhận `304` và body rỗng. Có phải backend lỗi serialization JSON?
+Client sends `If-None-Match: "items-v1"`, receives `304`, and gets an empty body. Did the backend fail to serialize JSON?
 
-**Đáp án gợi ý:** Không. `304` không gửi body mới; cache hợp lệ có thể dùng biểu diễn cũ. Khi debug, đối chiếu `ETag`, `Cache-Control`, `Vary` và trạng thái cache của client.
+**Suggested answer:** No. `304` intentionally omits a new body; valid caches reuse the prior copy. When debugging, check `ETag`, `Cache-Control`, `Vary`, and client cache state.
 
-### Bài F — Lỗi 415 khi gửi JSON
+### Exercise F — 415 Error When Sending JSON
 
-Client gửi chuỗi JSON nhưng `Content-Type: text/plain`, API nhận `415`. Cần thu toàn bộ payload chứa thông tin khách hàng để chứng minh lỗi không?
+Client sends a JSON string with `Content-Type: text/plain` and receives `415`. Must we attach the full customer-data payload to prove the bug?
 
-**Đáp án gợi ý:** Thường không. Chỉ cần method, route, `Content-Type`, status, mã lỗi an toàn và schema/fixture giả; `Accept` điều khiển response được chấp nhận, không thay thế `Content-Type` của request.
+**Suggested answer:** Usually no. Method, route, `Content-Type`, status, safe error code, and a dummy schema/fixture suffice; `Accept` governs acceptable responses, not substituting for request `Content-Type`.
 
-### Bài G — Ghi timing trong Java
+### Exercise G — Timing Logs in Java
 
-Code đo bằng `Instant.now()` trước/sau rồi log cả `HttpRequest.toString()` và `response.body()`. Có hai rủi ro nào?
+Code captures `Instant.now()` before/after and logs both `HttpRequest.toString()` and `response.body()`. What are two risks?
 
-**Đáp án gợi ý:** Dùng wall-clock để đo khoảng thời gian có thể bị ảnh hưởng bởi đồng bộ/chỉnh giờ; dùng `System.nanoTime()` cho thời lượng. Log request/body nguyên trạng có thể chứa URL, credential, cookie hoặc thông tin cá nhân. Nên log route template, status, duration, error type và metadata cho phép.
+**Suggested answer:** Using wall-clock time to compute durations can skew during clock adjustments/NTP sync; use `System.nanoTime()` for elapsed duration. Logging raw requests/bodies can leak URLs, credentials, cookies, or personal data. Log route templates, status, duration, error type, and allowlisted metadata instead.
 
-### Bài H — So sánh số liệu 5 request
+### Exercise H — Summarizing 5 Request Numbers
 
-Năm lượt thành công lần lượt 20, 22, 25, 30, 280 ms. Một lượt timeout khác bị bỏ khỏi báo cáo; báo cáo chỉ viết “trung bình ~75 ms nên API ổn định”.
+Five successful runs take 20, 22, 25, 30, and 280 ms. One timed-out run is excluded from the report; the report states only "average ~75 ms so API is stable."
 
-**Đáp án gợi ý:** Báo cáo đang che mất tail latency và lỗi. Nêu min/median/max (20/25/280 ms) trên năm lượt thành công, riêng tỷ lệ thất bại và timeout; không kết luận ổn định từ cỡ mẫu nhỏ.
+**Suggested answer:** The report hides both tail latency and errors. Report min/median/max (20/25/280 ms) across the five successes, list the failure/timeout rate separately, and avoid claiming stability from a small sample.
 
-## 11. Checklist trước khi gửi báo cáo
+## 11. Pre-Submission Diagnostic Checklist
 
-- [ ] Tôi đã ghi rõ **method, route template, môi trường, thời gian UTC, client/công cụ, số lượt** và chính sách redirect/cache/timeout.
-- [ ] Tôi tách riêng **HTTP status** khỏi **transport error**; không biến `000` thành status code.
-- [ ] Tôi hiểu các mốc `curl` là số **giây tính từ lúc bắt đầu**, không nhầm TTFB với CPU time của server.
-- [ ] Tôi báo số lượng mẫu và điều kiện đo; không suy luận p95 hoặc nguyên nhân gốc khi bằng chứng còn thiếu.
-- [ ] Tôi đã kiểm tra redirect count, cache, `Accept`/`Content-Type`, kích thước body và proxy khi chúng có thể ảnh hưởng kết quả.
-- [ ] Tôi đã thay URL đầy đủ bằng route template và kiểm tra path, query, `Location` và các URL lồng nhau.
-- [ ] Tôi không ghi `Authorization`, `Cookie`, `Set-Cookie`, API key, mật khẩu, mã OTP, JWT hoặc dữ liệu cá nhân trong bằng chứng gửi đi.
-- [ ] Tôi đã kiểm tra request/response body, HAR, ảnh và “Copy as cURL”, kể cả bản ghi lỗi `4xx`/`5xx`.
-- [ ] Tôi đã **mở lại bản cuối cùng** sẽ chia sẻ để xác nhận các lớp che đã có hiệu lực.
-- [ ] Báo cáo phân biệt **quan sát được**, **giả thuyết**, **hạn chế** và **bước kiểm chứng tiếp theo**.
+- [ ] Stated **method, route template, environment, UTC window, client/tool, iteration count**, and redirect/cache/timeout policies.
+- [ ] Separated **HTTP statuses** from **transport errors**; did not turn `000` into a status code.
+- [ ] Understood `curl` milestones are **cumulative seconds from start**, not confusing TTFB with server CPU time.
+- [ ] Reported sample sizes and test conditions; did not claim p95 or root causes without sufficient evidence.
+- [ ] Checked redirect count, caching, `Accept`/`Content-Type`, body size, and proxies when relevant.
+- [ ] Replaced full URLs with route templates and checked paths, queries, `Location`, and nested URLs.
+- [ ] Excluded `Authorization`, `Cookie`, `Set-Cookie`, API keys, passwords, OTPs, JWTs, and personal data from shared evidence.
+- [ ] Inspected request/response bodies, HARs, screenshots, and "Copy as cURL," including `4xx`/`5xx` error logs.
+- [ ] **Reopened the exact final artifact** to be shared to confirm redaction took effect.
+- [ ] Separated **observations**, **hypotheses**, **limitations**, and **next verification steps** in the report.
 
-**Kết luận thực hành:** Một phiên chẩn đoán HTTP có giá trị không dừng ở việc “lấy log”. Nó phải chỉ ra **hành trình request-response đã xảy ra thế nào**, thời gian tăng ở mốc nào, server trả status/header/body gì, có redirect/cache/content negotiation hay không, và đã gặp HTTP error hay transport failure. Khi số đo được giải thích đúng và bằng chứng đã loại bí mật, báo cáo trở thành tài liệu có thể tái hiện, so sánh và dùng để quyết định hành động tiếp theo.
+**Practice conclusion:** An effective HTTP diagnostic session does not stop at "grabbing logs." It explains **how the request–response journey unfolded**, which milestone grew slow, what status/headers/body the server returned, whether redirects, caching, or content negotiation applied, and whether an HTTP error or transport failure occurred. When metrics are interpreted properly and secrets are stripped from evidence, the report becomes a reproducible artifact ready to guide the next engineering action.

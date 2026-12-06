@@ -1,20 +1,20 @@
-# Trường lặp, danh sách giá trị và giới hạn khi gộp trường
+# Repeated Fields, Value Lists, and Limits on Merging Fields
 
-Khi đọc HTTP request–response, chúng ta thường thấy một trường xuất hiện một lần, ví dụ `Accept: application/json`. Tuy nhiên, cùng **tên trường (field name)** có thể xuất hiện trên nhiều dòng, đôi khi với các giá trị khác nhau. Một số trường được thiết kế để biểu diễn **danh sách giá trị**, nên nhiều dòng có thể được kết hợp; một số khác phải giữ từng dòng riêng; và với vài trường, lặp giá trị sai có thể khiến client, proxy và server hiểu thông điệp không nhất quán.
+When reading HTTP request–response exchanges, we typically see a field appear once, such as `Accept: application/json`. However, the same **field name** can appear on multiple lines, sometimes with different values. Some fields are designed to represent **lists of values**, so multiple lines can be combined; others must keep each line separate; and for certain fields, repeating values improperly can cause clients, proxies, and servers to interpret messages inconsistently.
 
-Đây là bài thuộc chương **Trường HTTP** của mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình từ URL, method, header và body của request đến status code, header và body của response, việc hiểu đúng trường lặp giúp phân tích **content negotiation**, **cache**, **redirect**, **xác thực**, **phiên bản giao thức** và **lỗi truyền tải**. Bài học tập trung vào câu hỏi: *Khi nào nhiều dòng cùng tên được xem là một danh sách, khi nào phải giữ riêng, và giới hạn nào ngăn việc gộp tùy tiện?*
+This lesson belongs to the **HTTP Headers** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Along the journey from request URL, method, headers, and body to response status code, headers, and body, understanding repeated fields properly helps analyze **content negotiation**, **caching**, **redirects**, **authentication**, **protocol versions**, and **transport errors**. The lesson focuses on the question: *When are multiple lines with the same name treated as a list, when must they be kept separate, and what limits prevent arbitrary merging?*
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **field name**, **field line**, **field value** và **combined field value**.
-- Giải thích quy tắc và điều kiện gộp nhiều dòng cùng tên của HTTP Semantics.
-- Nhận ra dấu phẩy đóng vai trò phân tách danh sách hay chỉ là ký tự dữ liệu trong giá trị.
-- Xử lý đúng các trường như `Accept`, `Cache-Control`, `Vary`, `Set-Cookie`, `Host` và `Content-Length`.
-- Tránh làm sai dữ liệu, bỏ sót credentials hoặc tạo lỗi phân định request khi xây client, server hoặc gateway.
+- Distinguish **field name**, **field line**, **field value**, and **combined field value**.
+- Explain HTTP Semantics rules and conditions for combining multiple lines with the same name.
+- Recognize whether a comma acts as a list delimiter or merely as a data character inside a value.
+- Handle fields properly such as `Accept`, `Cache-Control`, `Vary`, `Set-Cookie`, `Host`, and `Content-Length`.
+- Avoid corrupting data, dropping credentials, or creating request-delimitation bugs when building clients, servers, or gateways.
 
-## 1. Ví dụ khởi đầu: cùng tên trường, hai cách xử lý khác nhau
+## 1. Opening Example: Same Field Name, Two Different Handling Rules
 
-Xét một request HTTP/1.1 với hai dòng `Accept`:
+Consider an HTTP/1.1 request with two `Accept` lines:
 
 ~~~http
 GET /reports/7 HTTP/1.1
@@ -24,15 +24,15 @@ accept: text/plain;q=0.5
 
 ~~~
 
-`Accept` và `accept` là **cùng một tên trường**: HTTP so sánh tên trường không phân biệt chữ hoa–chữ thường. Vì định nghĩa của `Accept` cho phép **danh sách media range** phân tách bằng dấu phẩy, hai dòng có thể được xử lý tương đương với:
+`Accept` and `accept` are **the same field name**: HTTP compares field names case-insensitively. Because `Accept`'s definition permits a comma-separated **list of media ranges**, the two lines can be treated as equivalent to:
 
 ~~~http
 Accept: application/json, text/plain;q=0.5
 ~~~
 
-Thứ tự `application/json` trước `text/plain;q=0.5` phải được giữ nguyên khi kết hợp. Trọng số `q=0.5` làm cho `text/plain` ít được ưu tiên hơn `application/json` (mặc định có chất lượng 1).
+The order `application/json` before `text/plain;q=0.5` must be preserved when combining. The weight `q=0.5` makes `text/plain` less preferred than `application/json` (which defaults to quality 1).
 
-Nhưng trong một response:
+Yet in a response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -44,21 +44,21 @@ Content-Length: 2
 OK
 ~~~
 
-Hai dòng `Set-Cookie` vẫn là **cùng tên trường**, song mỗi dòng có ngữ nghĩa thiết lập cookie riêng. Không được đổi chúng thành:
+The two `Set-Cookie` lines still share **the same field name**, yet each line carries separate cookie-setting semantics. They must not be transformed into:
 
 ~~~http
 Set-Cookie: session=abc; Secure; HttpOnly; Path=/, theme=dark; Path=/
 ~~~
 
-Việc gộp bằng dấu phẩy ở đây có thể làm client xử lý sai cookie. Tương tự, các dòng `Content-Length` trùng tên không được xem như một danh sách tùy ý: đó là dữ liệu xác định ranh giới thông điệp và phải được kiểm tra đặc biệt.
+Merging with a comma here can cause the client to misparse cookies. Similarly, duplicate `Content-Length` lines must not be treated as an arbitrary list: they are data determining message boundaries and require special validation.
 
-> **Quy tắc cốt lõi:** Trùng tên không có nghĩa là *luôn được gộp*. Muốn gộp đúng phải xét **định nghĩa trường**, **thứ tự các dòng**, **ngữ pháp giá trị**, và **quy tắc riêng cho các ngoại lệ**.
+> **Core rule:** Same name does not mean *always mergeable*. Proper merging must consider the **field definition**, **line order**, **value grammar**, and **specific rules for exceptions**.
 
-## 2. Các khái niệm phải phân biệt
+## 2. Concepts You Must Distinguish
 
-Trong HTTP, một thông điệp có vùng **header section** ở đầu, và ở một số kiểu truyền còn có **trailer section** ở cuối. Mỗi vùng chứa các **field line**. Với HTTP/1.1, một field line được thể hiện dưới dạng dòng văn bản `tên: giá trị`.
+In HTTP, a message has a **header section** at the beginning, and in certain transport modes a **trailer section** at the end. Each section contains **field lines**. In HTTP/1.1, a field line is represented as a text line `name: value`.
 
-Ví dụ ba dòng sau thuộc một header section:
+For example, these three lines belong to a header section:
 
 ~~~http
 Accept: application/json
@@ -66,25 +66,25 @@ Accept: text/csv
 X-Request-ID: req-123
 ~~~
 
-| Thuật ngữ | Ý nghĩa trong ví dụ |
+| Term | Meaning in the Example |
 |---|---|
-| **Field name** | `Accept` hoặc `X-Request-ID`; tên trường không phân biệt chữ hoa–thường |
-| **Field line** | Một lần xuất hiện cụ thể, chẳng hạn dòng `Accept: text/csv` |
-| **Field value** | Giá trị của dòng, chẳng hạn `text/csv` |
-| **Combined field value** | Giá trị logic khi được phép kết hợp nhiều dòng cùng tên: `application/json, text/csv` |
-| **Field section** | Tập các field line ở vùng header hoặc trailer tương ứng |
+| **Field name** | `Accept` or `X-Request-ID`; case-insensitive field name |
+| **Field line** | One specific occurrence, such as the line `Accept: text/csv` |
+| **Field value** | Value of the line, such as `text/csv` |
+| **Combined field value** | Logical value when multiple same-named lines are permitted to combine: `application/json, text/csv` |
+| **Field section** | The set of field lines in the header or trailer section respectively |
 
-**Số dòng không nhất thiết bằng số tên trường khác nhau.** Đoạn trên có ba field line, nhưng chỉ có hai field name phân biệt.
+**The number of lines does not necessarily equal the number of distinct field names.** The snippet above has three field lines, yet only two distinct field names.
 
-HTTP/2 và HTTP/3 truyền các trường trong **field block** thay cho biểu diễn dòng chữ HTTP/1.1, nhưng sự khác biệt giữa tên trường, nhiều giá trị và ngữ nghĩa kết hợp vẫn tồn tại. Không dùng việc nhìn thấy nhiều dòng trong một công cụ debug để suy đoán trực tiếp cách mã hóa trên đường truyền.
+HTTP/2 and HTTP/3 transmit fields inside **field blocks** instead of HTTP/1.1 text-line representation, but the distinction between field name, multiple values, and combining semantics still holds. Do not rely on seeing multiple lines in a debugging tool to infer wire encoding directly.
 
-### 2.1. Vì sao cùng tên có thể xuất hiện nhiều lần?
+### 2.1. Why Can the Same Name Appear Multiple Times?
 
-Một hệ thống có thể sinh nhiều field line vì mỗi thành phần bổ sung một giá trị, vì client thêm khả năng chấp nhận mới, hoặc vì nhiều cookie được thiết lập. Proxy cũng có thể tiếp nhận nhiều dòng từ một nguồn rồi chuyển tiếp sang nguồn khác. Tuy nhiên, **bên gửi chỉ được tạo nhiều dòng cùng tên khi cú pháp trường đó cho phép giá trị dạng danh sách hoặc trường thuộc một ngoại lệ đã được công nhận**.
+A system might emit multiple field lines because each component appends a value, because a client adds another accepted capability, or because multiple cookies are set. A proxy can also receive multiple lines from one source and forward them to another. However, **a sender may only generate multiple lines with the same name when that field's syntax allows list-based values or the field is a recognized exception**.
 
-Điều này khác hẳn việc trình đọc thông điệp *nhận được* nhiều dòng bất kỳ. Một parser thực tế vẫn cần đối phó với thông điệp không hợp lệ hoặc không rõ ràng; việc nhận được các dòng lặp không có nghĩa là mọi dạng lặp đều hợp lệ để phát ra hoặc chuyển tiếp.
+This is very different from a message reader *receiving* arbitrary duplicate lines. A practical parser still has to cope with invalid or ambiguous messages; receiving repeated lines does not mean every form of repetition is valid to emit or forward.
 
-### 2.2. Tên trường viết khác hoa–thường vẫn là trùng tên
+### 2.2. Differently Cased Field Names Are Still Duplicates
 
 ~~~http
 Vary: Accept-Language
@@ -92,31 +92,31 @@ vary: Accept-Encoding
 VARY: Origin
 ~~~
 
-Về mặt tên, cả ba là `Vary`. Khi thuật toán gộp được áp dụng cho một trường có cú pháp danh sách như `Vary`, phải xử lý **cả ba dòng theo thứ tự xuất hiện**, bất kể cách viết hoa tên trường.
+In terms of name, all three are `Vary`. When the combining algorithm applies to a field with list syntax like `Vary`, **all three lines must be processed in order of appearance**, regardless of field-name capitalization.
 
-Đừng xây logic chỉ nhận ra `Vary` mà bỏ qua `vary`; cũng đừng đổi chữ hoa–thường của *mọi giá trị* vì bạn đang chuẩn hóa tên trường.
+Do not write logic that recognizes `Vary` while ignoring `vary`; nor should you alter the casing of *all values* just because you are normalizing field names.
 
-## 3. “Danh sách” trong HTTP không phải chỉ là chuỗi có dấu phẩy
+## 3. A “List” in HTTP Is Not Just Any String with a Comma
 
-Nhiều trường dùng ngữ pháp dạng danh sách của HTTP. Cách biểu diễn dễ gặp là:
+Many fields use HTTP's list-based grammar. A common representation looks like:
 
 ~~~text
 item-1, item-2, item-3
 ~~~
 
-Trong đặc tả, cách ghi `#element` thường biểu thị một danh sách phần tử phân cách bằng dấu phẩy theo quy tắc cú pháp HTTP. Từng trường xác định **element** của nó là gì và có chấp nhận danh sách hay không. Đây không phải lời mời gọi tách *mọi* field value bằng dấu phẩy.
+In specifications, the notation `#element` typically represents a comma-separated list of elements following HTTP syntax rules. Each field defines what its **element** is and whether it accepts a list. This is not an invitation to split *every* field value on commas.
 
-Ví dụ hợp lệ với một trường có danh sách:
+Valid example for a list-based field:
 
 ~~~http
 Accept-Encoding: gzip, br;q=0.8, identity;q=0.1
 ~~~
 
-Giá trị chứa ba phần tử: `gzip`, `br;q=0.8` và `identity;q=0.1`. Sau khi tách đúng cấp danh sách, parser tiếp tục diễn giải mã hóa và trọng số của từng phần tử.
+The value contains three elements: `gzip`, `br;q=0.8`, and `identity;q=0.1`. After splitting properly at the list level, the parser proceeds to interpret each element's coding and weight.
 
-### 3.1. Dấu phẩy có thể là dấu phân cách hoặc dữ liệu
+### 3.1. A Comma Can Be Either a Delimiter or Data
 
-So sánh các giá trị sau:
+Compare these values:
 
 ~~~http
 Accept: application/json, text/plain
@@ -125,22 +125,22 @@ Content-Disposition: attachment; filename="report,a.csv"
 If-None-Match: "release,1", "release,2"
 ~~~
 
-| Trường | Ý nghĩa dấu phẩy |
+| Field | Meaning of the Comma |
 |---|---|
-| `Accept` | Phân cách hai media range ở cấp danh sách |
-| `Date` | Một phần của cú pháp ngày HTTP; **không** tạo danh sách |
-| `Content-Disposition` | Dấu phẩy nằm **bên trong giá trị tên tệp được đặt trong ngoặc kép** |
-| `If-None-Match` | Dấu phẩy giữa hai entity tag là phân cách danh sách; dấu phẩy trong `"release,1"` là dữ liệu của tag |
+| `Accept` | Separates two media ranges at the list level |
+| `Date` | Part of HTTP-date syntax; does **not** form a list |
+| `Content-Disposition` | Comma sits **inside a quoted filename value** |
+| `If-None-Match` | Comma between the two entity tags is a list delimiter; commas inside `"release,1"` are tag data |
 
-Vì thế, mã kiểu `value.split(",")` có thể làm hỏng dữ liệu: nó không phân biệt dấu phân cách ở cấp cao với dấu phẩy nằm trong dấu ngoặc kép, escape, hoặc một cú pháp không phải danh sách. Đặc biệt, giá trị có dấu phẩy **không tự chứng minh** rằng field đó là list-valued.
+Thus, code like `value.split(",")` can corrupt data: it fails to distinguish top-level delimiters from commas inside quotes, escapes, or non-list syntax. In particular, a value containing a comma **does not prove** that the field is list-valued.
 
-### 3.2. Khoảng trắng và giá trị rỗng
+### 3.2. Whitespace and Empty Values
 
-Trong cú pháp HTTP/1.1, OWS (*optional whitespace*, thường là SP hoặc HTAB) có thể xuất hiện quanh giá trị hoặc quanh dấu phân tách ở những vị trí ngữ pháp cho phép. Dù vậy, không được tự loại bỏ khoảng trắng **bên trong** một chuỗi được trích dẫn hoặc chuỗi opaque.
+In HTTP/1.1 syntax, OWS (*optional whitespace*, typically SP or HTAB) can appear around values or around delimiters where grammar permits. Even so, whitespace **inside** a quoted string or opaque string must not be stripped.
 
-Một số ngữ pháp danh sách HTTP cho phép bên nhận bỏ qua phần tử rỗng trong các tình huống được quy định. Ví dụ `Accept: text/plain, , application/json` không phải lý do để mọi parser tự chấp nhận mọi hình thức danh sách rỗng: **định nghĩa cụ thể của trường và ngữ pháp phần tử** vẫn quyết định tính hợp lệ.
+Some HTTP list grammars allow recipients to ignore empty elements in defined circumstances. For example, `Accept: text/plain, , application/json` is not a reason for every parser to accept arbitrary empty-list forms: **the specific field definition and element grammar** still govern validity.
 
-### 3.3. Dấu chấm phẩy không thay thế dấu phẩy
+### 3.3. Semicolons Do Not Replace Commas
 
 ~~~http
 Accept: text/html;q=0.8, application/json;q=1
@@ -148,25 +148,25 @@ Cache-Control: private, max-age=60
 Cookie: session=abc; theme=dark
 ~~~
 
-- Ở `Accept`, dấu phẩy tách media range; dấu chấm phẩy giới thiệu tham số như `q`.
-- Ở `Cache-Control`, dấu phẩy phân cách chỉ thị.
-- Ở `Cookie`, dấu chấm phẩy phân cách cookie-pair theo cú pháp cookie; **không** đổi tùy tiện thành dấu phẩy.
+- In `Accept`, commas separate media ranges; semicolons introduce parameters such as `q`.
+- In `Cache-Control`, commas separate directives.
+- In `Cookie`, semicolons separate cookie-pairs per cookie syntax; **do not** arbitrarily turn them into commas.
 
-Không thiết kế bộ gộp trường bằng cách “chọn một dấu phân cách thống nhất cho HTTP”.
+Do not design a field combiner by “picking one universal delimiter for HTTP”.
 
-## 4. Khi nào có thể gộp nhiều dòng cùng tên?
+## 4. When Can Multiple Lines with the Same Name Be Merged?
 
-HTTP Semantics nêu cơ chế **combined field value**: khi có thể áp dụng, các giá trị thuộc nhiều field line cùng tên được kết hợp **theo thứ tự đã nhận**, ngăn cách bằng dấu phẩy. Nhưng điều kiện tiên quyết là **định nghĩa trường cho phép cú pháp danh sách** hoặc có quy tắc ngoại lệ tương ứng.
+HTTP Semantics defines the **combined field value** mechanism: when applicable, values from multiple same-named field lines are combined **in the order received**, separated by commas. The prerequisite is that **the field definition permits list syntax** or has a corresponding exception rule.
 
-### 4.1. Những điều kiện cần thỏa
+### 4.1. Conditions That Must Be Met
 
-1. **Cùng tên trường:** việc so sánh tên không phân biệt hoa–thường, ví dụ `ACCEPT` và `Accept`.
-2. **Trường có cú pháp kết hợp hợp lệ:** chẳng hạn `Accept` hoặc `Vary` cho phép danh sách phân cách bằng dấu phẩy. Không lấy tính chất của trường này áp vào trường khác.
-3. **Giữ nguyên thứ tự giá trị:** khi nối, phải bảo toàn thứ tự của các dòng cùng tên đã nhận. Thứ tự có thể ảnh hưởng đến cách hiểu hoặc ưu tiên.
-4. **Giữ nguyên nội dung từng giá trị:** không tự đổi chữ hoa, thêm/bớt dấu ngoặc kép, giải mã phần trăm của URI hoặc thay đổi escape.
-5. **Áp dụng quy tắc đặc biệt của trường:** một trường có danh sách vẫn có thể quy định phần tử hợp lệ, cách xử lý lặp, giá trị đặc biệt hoặc điều kiện của từng chỉ thị.
+1. **Same field name:** name comparison is case-insensitive, e.g., `ACCEPT` and `Accept`.
+2. **Field has valid combining syntax:** such as `Accept` or `Vary`, which allow comma-separated lists. Do not apply one field's property to another field.
+3. **Preserve value order:** when concatenating, you must preserve the order in which same-named lines were received. Order can affect interpretation or priority.
+4. **Preserve individual value content:** do not alter casing, add/remove quotes, percent-decode URIs, or modify escapes.
+5. **Apply field-specific rules:** a list-valued field may still define valid elements, duplicate handling, special values, or per-directive conditions.
 
-Ví dụ:
+Example:
 
 ~~~http
 Accept-Language: vi
@@ -174,49 +174,49 @@ accept-language: en;q=0.7
 Accept-Language: fr;q=0.3
 ~~~
 
-Khi gộp theo cú pháp danh sách và giữ thứ tự:
+When combined per list syntax while preserving order:
 
 ~~~http
 Accept-Language: vi, en;q=0.7, fr;q=0.3
 ~~~
 
-`vi` được ưu tiên hơn `en` và `fr` theo trọng số ở đây. Việc gộp thay đổi **hình thức trình bày**, không được thay đổi **ý nghĩa thương lượng nội dung**.
+`vi` is preferred over `en` and `fr` according to the weights here. Combining changes the **presentation form** and must not change **content negotiation meaning**.
 
-### 4.2. Thứ tự nào cần được bảo toàn?
+### 4.2. Which Order Must Be Preserved?
 
-Thứ tự **giữa các field line có cùng tên** có thể rất quan trọng và phải được giữ khi kết hợp. Thứ tự của các field line có tên **khác nhau** trong header section thường không làm thay đổi ngữ nghĩa chung của HTTP, dù từng đặc tả hoặc giao thức có thể thêm yêu cầu cụ thể; ví dụ pseudo-header của HTTP/2 phải xuất hiện trước các field thường.
+Order **among field lines with the same name** can be crucial and must be preserved when combining. The order of field lines with **different** names in a header section generally does not alter overall HTTP semantics, though individual specs or protocols may add specific requirements; for instance, HTTP/2 pseudo-headers must precede regular fields.
 
-Một trung gian không được biến:
+An intermediary must not turn:
 
 ~~~http
 Accept: text/html
 Accept: application/json;q=0.5
 ~~~
 
-thành:
+into:
 
 ~~~http
 Accept: application/json;q=0.5, text/html
 ~~~
 
-chỉ vì bộ lưu trữ nội bộ sắp xếp lại danh sách theo alphabet. Tên trường không phân biệt hoa–thường **không** có nghĩa là các giá trị được phép đảo thứ tự.
+just because an internal store sorts lists alphabetically. Case-insensitive field names **do not** mean values may be reordered.
 
-### 4.3. Gộp được không đồng nghĩa parse bằng một quy tắc chung
+### 4.3. Being Mergeable Does Not Mean Parsing with One Common Rule
 
-Ngay cả những trường có cú pháp danh sách vẫn có quy tắc riêng:
+Even fields with list syntax still have their own rules:
 
-- `Accept`: mỗi mục là media range, có thể mang tham số và trọng số `q`.
-- `Accept-Encoding`: danh sách content coding và mức ưu tiên.
-- `Vary`: danh sách **tên field của request**, có giá trị đặc biệt `*`.
-- `Cache-Control`: danh sách chỉ thị; từng chỉ thị có ý nghĩa và cách diễn giải tham số riêng.
-- `If-None-Match`: tập entity tag hoặc dấu `*` theo ngữ pháp riêng; dấu phẩy có thể nằm trong opaque tag được trích dẫn.
-- `WWW-Authenticate`: có thể biểu diễn nhiều challenge, với quy tắc phân tích scheme và tham số xác thực; không thể tách mù quáng chỉ bằng dấu phẩy.
+- `Accept`: each item is a media range, potentially carrying parameters and a `q` weight.
+- `Accept-Encoding`: list of content codings and priorities.
+- `Vary`: list of **request field names**, with the special value `*`.
+- `Cache-Control`: list of directives; each directive has its own meaning and parameter interpretation.
+- `If-None-Match`: set of entity tags or `*` per its own grammar; commas can appear inside quoted opaque tags.
+- `WWW-Authenticate`: can represent multiple challenges, with rules for parsing schemes and auth parameters; cannot be split blindly on commas alone.
 
-Kết hợp chuỗi chỉ là một bước trong quá trình xử lý; sau đó cần parser hiểu **đúng kiểu giá trị**.
+String combining is only one step in processing; afterward, a parser that understands **the exact value type** is required.
 
-## 5. Các ví dụ gộp hợp lệ thường gặp
+## 5. Common Examples of Valid Merging
 
-### 5.1. `Accept`: nhiều cách client chấp nhận phản hồi
+### 5.1. `Accept`: Multiple Ways the Client Accepts a Response
 
 ~~~http
 GET /data HTTP/1.1
@@ -227,15 +227,15 @@ Accept: application/xml;q=0.2
 
 ~~~
 
-Giá trị kết hợp:
+Combined value:
 
 ~~~http
 Accept: application/json, text/csv;q=0.6, application/xml;q=0.2
 ~~~
 
-Client ưu tiên JSON, sau đó là CSV, rồi XML theo trọng số đã nêu. Trường này ảnh hưởng lựa chọn **biểu diễn response**; không cho biết định dạng request body. Định dạng content gửi đi được mô tả bởi `Content-Type`.
+The client prefers JSON, then CSV, then XML according to the stated weights. This field affects **response representation** selection; it does not describe the request body format. Outgoing content format is described by `Content-Type`.
 
-### 5.2. `Cache-Control`: danh sách chỉ thị cache
+### 5.2. `Cache-Control`: List of Cache Directives
 
 ~~~http
 HTTP/1.1 200 OK
@@ -245,17 +245,17 @@ Content-Length: 0
 
 ~~~
 
-Giá trị kết hợp có thể biểu diễn là:
+The combined value can be represented as:
 
 ~~~http
 Cache-Control: private, max-age=60
 ~~~
 
-`private` và `max-age=60` là hai chỉ thị có ý nghĩa riêng: ví dụ trên hướng tới việc không cho shared cache lưu response theo điều kiện `private`, đồng thời đặt thời gian tươi tối đa 60 giây cho cache được phép lưu. Không đọc `max-age=60` như số giây giữ kết nối TCP.
+`private` and `max-age=60` are two directives with distinct meanings: this example prevents shared caches from storing the response under `private` conditions while setting a maximum freshness lifetime of 60 seconds for caches permitted to store it. Do not read `max-age=60` as the number of seconds to keep a TCP connection open.
 
-Khi có **chỉ thị lặp hoặc xung đột**, không có quy tắc chung “dòng cuối thắng” hoặc “dòng đầu thắng”. Ví dụ hai `max-age` khác nhau cần được xử lý theo yêu cầu xác thực của HTTP caching; không chọn một giá trị tùy tiện rồi coi là hợp lệ.
+When **duplicate or conflicting directives** exist, there is no universal “last wins” or “first wins” rule. For instance, two different `max-age` values must be handled according to HTTP caching validation requirements; do not arbitrarily pick one and treat it as valid.
 
-### 5.3. `Vary`: một danh sách mà phần tử lại là tên trường
+### 5.3. `Vary`: A List Whose Elements Are Field Names
 
 ~~~http
 HTTP/1.1 200 OK
@@ -266,17 +266,17 @@ Content-Length: 0
 
 ~~~
 
-Khi gộp:
+When merged:
 
 ~~~http
 Vary: Accept-Language, Accept-Encoding
 ~~~
 
-Cache phải xem xét giá trị của **các request field** được liệt kê để xác định response đã lưu có phù hợp request sau hay không. Vì các phần tử của `Vary` là **field name**, `Accept-Language` tương đương `accept-language`. Nhưng điều đó không cho phép cache tự viết thường mọi field value; giá trị của từng trường request vẫn có quy tắc riêng.
+Caches must inspect the values of the listed **request fields** to determine whether a stored response matches a subsequent request. Because `Vary` elements are **field names**, `Accept-Language` is equivalent to `accept-language`. However, this does not allow a cache to automatically lowercase all field values; each request field's value still has its own rules.
 
-`Vary: *` mang ý nghĩa đặc biệt, không phải tên trường thực sự có tên `*`. Không tự gộp hoặc diễn giải nó như một phần tử thông thường nếu không hiểu quy tắc của `Vary`.
+`Vary: *` carries special meaning, not an actual field literally named `*`. Do not merge or interpret it as an ordinary element without understanding `Vary` rules.
 
-### 5.4. `If-None-Match`: nhiều validator trong request có điều kiện
+### 5.4. `If-None-Match`: Multiple Validators in a Conditional Request
 
 ~~~http
 GET /articles/7 HTTP/1.1
@@ -286,17 +286,17 @@ If-None-Match: W/"revision-b"
 
 ~~~
 
-Khi kết hợp theo định nghĩa trường:
+When combined according to the field definition:
 
 ~~~http
 If-None-Match: "revision-a", W/"revision-b"
 ~~~
 
-Trong `If-None-Match`, các giá trị entity tag **phân biệt hoa–thường** ở phần opaque tag. Mặc dù dấu phẩy dùng để tách danh sách, một entity tag như `"rev,7"` vẫn có thể chứa dấu phẩy bên trong dấu ngoặc kép. `If-None-Match` dùng quy tắc so sánh yếu cho validator; với `GET`, khi điều kiện thích hợp được thỏa mãn, response có thể là `304 Not Modified` và không chứa response body.
+In `If-None-Match`, entity tag values are **case-sensitive** in the opaque tag portion. Although commas delimit the list, an entity tag like `"rev,7"` can still contain a comma inside quotes. `If-None-Match` uses the weak comparison rule for validators; for `GET`, when an appropriate condition is satisfied, the response can be `304 Not Modified` with no response body.
 
-## 6. Ngoại lệ quan trọng: `Set-Cookie` không phải danh sách dấu phẩy
+## 6. Critical Exception: `Set-Cookie` Is Not a Comma-Delimited List
 
-`Set-Cookie` là ngoại lệ đã được biết đến trong cách biểu diễn nhiều field line. Server có thể gửi **nhiều dòng `Set-Cookie`** để thiết lập nhiều cookie:
+`Set-Cookie` is a well-known exception in how multiple field lines are represented. A server may send **multiple `Set-Cookie` lines** to set multiple cookies:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -306,29 +306,29 @@ Content-Length: 0
 
 ~~~
 
-**Phải giữ riêng từng dòng `Set-Cookie`.** Không tạo một giá trị `Set-Cookie` duy nhất bằng cách chèn dấu phẩy vào giữa chúng. Trong một số cookie, thuộc tính `Expires` có ngày chứa dấu phẩy:
+**Each `Set-Cookie` line must be kept separate.** Do not create a single `Set-Cookie` value by inserting a comma between them. In some cookies, the `Expires` attribute has a date containing a comma:
 
 ~~~http
 Set-Cookie: sid=AbC123; Expires=Tue, 15 Nov 1994 08:12:31 GMT; Path=/
 ~~~
 
-Dấu phẩy trong ngày càng cho thấy vì sao việc trộn hoặc tách `Set-Cookie` bằng dấu phẩy có thể khiến parser hiểu sai ranh giới các cookie.
+The comma in the date further shows why combining or splitting `Set-Cookie` on commas can cause parsers to misread cookie boundaries.
 
-### 6.1. Vì sao `Cookie` và `Set-Cookie` không thể xử lý giống nhau?
+### 6.1. Why Can't `Cookie` and `Set-Cookie` Be Handled the Same Way?
 
-`Cookie` trong request liệt kê cookie-pair mà client gửi lại, thường phân cách bằng dấu **chấm phẩy và khoảng trắng**:
+`Cookie` in a request lists cookie-pairs sent back by the client, usually separated by a **semicolon and space**:
 
 ~~~http
 Cookie: sid=AbC123; theme=dark
 ~~~
 
-`Set-Cookie` trong response mang từng chỉ dẫn tạo/sửa cookie. Hai trường có vai trò và ngữ pháp khác nhau, mặc dù cùng liên quan đến cookie.
+`Set-Cookie` in a response carries individual instructions to create/modify a cookie. The two fields have different roles and grammars, even though both relate to cookies.
 
-Trong **HTTP/2**, có quy tắc đặc biệt cho phép chia giá trị `cookie` thành nhiều field line để phục vụ nén field; trước khi chuyển sang ngữ cảnh không phải HTTP/2 (như HTTP/1.1), các giá trị `cookie` phải được nối bằng chuỗi `; ` theo quy tắc của giao thức. Đây là **ngoại lệ riêng cho `Cookie`**, tuyệt đối không phải quy tắc gộp mặc định cho `Set-Cookie` hay tất cả field.
+In **HTTP/2**, a special rule allows splitting the `cookie` value across multiple field lines to improve header compression; before translating to a non-HTTP/2 context (such as HTTP/1.1), those `cookie` values must be joined using `; ` per protocol rules. This is an **exception specific to `Cookie`**, never a default combining rule for `Set-Cookie` or all fields.
 
-### 6.2. Thực tế với client và framework
+### 6.2. Real-World Behavior in Clients and Frameworks
 
-Khi một thư viện trả:
+When a library returns:
 
 ~~~text
 set-cookie → [
@@ -337,15 +337,15 @@ set-cookie → [
 ]
 ~~~
 
-hãy giữ danh sách này cho cookie handler. Nếu framework tự đưa nhiều dòng thành một chuỗi dấu phẩy, cần kiểm tra API và giới hạn của framework đó trước khi dùng để xử lý cookie. Với các response có thông tin phiên, sai sót có thể khiến client mất cookie hoặc hiểu sai thuộc tính bảo mật.
+pass this list intact to the cookie handler. If a framework automatically collapses multiple lines into a single comma-separated string, inspect that framework's API and limitations before using it for cookies. For responses carrying session data, mistakes can cause clients to lose cookies or misparse security attributes.
 
-## 7. Trường lặp nguy hiểm: `Content-Length` và `Host`
+## 7. Dangerous Repeated Fields: `Content-Length` and `Host`
 
-Không phải vấn đề lặp nào cũng chỉ làm sai một danh sách. Một số trường ảnh hưởng đến **ranh giới thông điệp** hoặc **đích xử lý**.
+Not every repetition issue merely corrupts a list. Some fields affect **message boundaries** or **routing targets**.
 
-### 7.1. `Content-Length` không phải danh sách chung
+### 7.1. `Content-Length` Is Not a General List
 
-Trong HTTP/1.1, `Content-Length` liên quan đến cách xác định độ dài content theo số byte và ngữ nghĩa method/status. Xét:
+In HTTP/1.1, `Content-Length` relates to determining content length in bytes as well as method/status semantics. Consider:
 
 ~~~http
 POST /upload HTTP/1.1
@@ -356,26 +356,26 @@ content-length: 9
 hello
 ~~~
 
-Hai tên `Content-Length` và `content-length` là **một tên trường**. Hai giá trị `5` và `9` mâu thuẫn: một thành phần có thể nghĩ body có 5 byte, thành phần khác nghĩ có 9 byte. Không lấy dòng đầu, dòng cuối hoặc cộng hai số lại. Thông điệp có giá trị độ dài xung đột phải bị xử lý theo quy tắc lỗi đóng khung.
+`Content-Length` and `content-length` are **the same field name**. The two values `5` and `9` conflict: one component might think the body is 5 bytes, while another thinks it is 9 bytes. Do not take the first line, the last line, or add the two numbers together. A message with conflicting length values must be handled under framing error rules.
 
-Một trường hợp khác là **các giá trị độ dài trùng nhau hoàn toàn**:
+Another case is **exact duplicate length values**:
 
 ~~~http
 Content-Length: 5
 Content-Length: 5
 ~~~
 
-HTTP quy định ngoại lệ hẹp cho một số trường hợp giá trị `Content-Length` trùng chính xác: bên nhận có thể từ chối hoặc chuẩn hóa thành **một giá trị hợp lệ** trước khi xác định độ dài/chuyển tiếp, theo các điều kiện của đặc tả. Điều này **không biến** `Content-Length` thành một trường danh sách để ứng dụng tùy ý ghép và xử lý.
+HTTP defines a narrow exception for certain cases of identical `Content-Length` values: the recipient may either reject or normalize them to **a single valid value** before determining length or forwarding, subject to the conditions of the specification. This does **not** turn `Content-Length` into a list field for applications to merge and process at will.
 
-Giá trị như `Content-Length: five` không hợp lệ vì đây phải là số thập phân không âm. Với response `HEAD`, `204`, `304`, cách hiểu `Content-Length` còn tùy ngữ cảnh; không dùng riêng con số để khẳng định luôn có body.
+A value like `Content-Length: five` is invalid because it must be a non-negative decimal integer. For `HEAD`, `204`, and `304` responses, interpreting `Content-Length` also depends on context; never rely on the number alone to assert a body is always present.
 
-### 7.2. `Transfer-Encoding` và `Content-Length` cần được xử lý nhất quán
+### 7.2. `Transfer-Encoding` and `Content-Length` Must Be Handled Consistently
 
-Nếu một request HTTP/1.1 mang đồng thời `Transfer-Encoding` và `Content-Length`, đây là tình huống nhạy cảm về **message framing**. `Transfer-Encoding` có quy tắc đóng khung riêng; việc các tầng xử lý bất đồng về cách xác định ranh giới có thể bị lợi dụng trong **HTTP request smuggling**.
+If an HTTP/1.1 request carries both `Transfer-Encoding` and `Content-Length` simultaneously, this is a sensitive **message framing** situation. `Transfer-Encoding` has its own framing rules; disagreement between processing layers on how boundaries are determined can be exploited in **HTTP request smuggling**.
 
-Đừng gộp hay “sửa” theo thuật toán chuỗi chung. Dùng parser giao thức tuân thủ chuẩn và xử lý lỗi/chuẩn hóa theo quy tắc của HTTP/1.1. Proxy trước khi chuyển tiếp phải tuân theo chính xác yêu cầu đối với thông điệp có các trường này; không để backend nhận một tổ hợp ambiguous.
+Do not merge or “fix” them with generic string algorithms. Use a standards-compliant protocol parser and handle errors/normalization per HTTP/1.1 rules. Before forwarding, a proxy must strictly obey the requirements for messages carrying these fields; never let a backend receive an ambiguous combination.
 
-### 7.3. `Host` lặp không phải danh sách các tên miền
+### 7.3. Repeated `Host` Is Not a List of Domains
 
 ~~~http
 GET /orders HTTP/1.1
@@ -384,47 +384,47 @@ host: admin.example
 
 ~~~
 
-Đây không phải hai tên header khác nhau; cả hai đều là `Host`. Trong HTTP/1.1, request chứa **hơn một dòng `Host`** phải bị server từ chối bằng lỗi `400 Bad Request`. Không kết hợp thành `Host: shop.example, admin.example`, không chọn một host theo thói quen “first wins/last wins”.
+These are not two different header names; both are `Host`. In HTTP/1.1, a request containing **more than one `Host` line** must be rejected by the server with `400 Bad Request`. Do not combine them into `Host: shop.example, admin.example`, and do not pick one host using a “first wins/last wins” habit.
 
-Lý do quan trọng: `Host` ảnh hưởng tới authority của request và lựa chọn virtual host. Nếu proxy và origin quyết định khác nhau, request có thể bị định tuyến sai hoặc vượt qua các chính sách dựa trên host.
+Why this matters: `Host` affects the request's authority and virtual host selection. If a proxy and an origin decide differently, the request can be misrouted or bypass host-based policies.
 
-### 7.4. Các trường một giá trị khác
+### 7.4. Other Single-Valued Fields
 
-`Content-Type` và `ETag` không có ngữ pháp danh sách tổng quát kiểu `Accept`. Hai dòng `Content-Type` khác nhau không tự tạo thành một danh sách media type hợp lệ. Hai dòng `Authorization` cũng không nên được coi là một danh sách credentials rồi nối bằng dấu phẩy.
+`Content-Type` and `ETag` do not have a general list grammar like `Accept`. Two different `Content-Type` lines do not automatically form a valid list of media types. Nor should two `Authorization` lines be treated as a list of credentials and joined with commas.
 
-Các hệ thống cần có chính sách xử lý theo chuẩn của từng trường hoặc từ chối đầu vào mơ hồ. Một số framework vẫn cung cấp “giá trị đầu tiên” cho các trường như vậy; hành vi của API **không tự chứng minh** rằng request/response gốc là hợp lệ.
+Systems need policies that follow each field's standard or reject ambiguous inputs. Some frameworks still expose a “first value” helper for such fields; API behavior **does not prove** that the original request/response was valid.
 
-## 8. Bảng phân loại nhanh các trường lặp
+## 8. Quick Classification Table for Repeated Fields
 
-| Tên trường | Có thể có nhiều dòng hợp lệ? | Có thể gộp bằng dấu phẩy như list? | Lưu ý |
+| Field Name | Can Multiple Lines Be Valid? | Can Be Merged with Commas as a List? | Notes |
 |---|---|---|---|
-| `Accept` | Có | **Có**, theo cú pháp danh sách | Giữ thứ tự media range và tham số `q` |
-| `Accept-Language` | Có | **Có** | Giữ các language range và trọng số |
-| `Accept-Encoding` | Có | **Có** | Phân tích content coding, trọng số |
-| `Cache-Control` | Có | **Có**, theo quy tắc trường | Các chỉ thị lặp/xung đột có quy tắc riêng |
-| `Vary` | Có | **Có** | Phần tử là request field name; `*` đặc biệt |
-| `If-None-Match` | Có khi đúng cú pháp danh sách | **Có**, với entity-tag list | Phải hiểu dấu ngoặc kép và so sánh validator |
-| `Set-Cookie` | **Có, nhiều dòng rất phổ biến** | **Không** | Giữ từng cookie riêng biệt |
-| `Cookie` | Theo giao thức/ngữ cảnh cụ thể | **Không theo quy tắc dấu phẩy chung** | Trong HTTP/2 có cách tách/nối bằng `; ` riêng |
-| `Content-Length` | Có thể gặp, cần xác thực nghiêm | **Không như list tổng quát** | Trùng khác nhau là lỗi; trùng giống nhau có ngoại lệ hẹp |
-| `Host` (HTTP/1.1) | **Không**, request có hơn một dòng là lỗi | **Không** | Server phải từ chối HTTP/1.1 request có nhiều Host |
-| `Content-Type` | Không phải trường danh sách | **Không** | Một media type cho content của thông điệp tương ứng |
-| `Authorization` | Không phải danh sách credentials | **Không** | Tránh chọn tùy tiện credentials xung đột |
-| `Date` | Không phải trường danh sách | **Không** | Dấu phẩy là phần của cú pháp ngày |
+| `Accept` | Yes | **Yes**, per list syntax | Preserve order of media ranges and `q` parameters |
+| `Accept-Language` | Yes | **Yes** | Preserve language ranges and weights |
+| `Accept-Encoding` | Yes | **Yes** | Parse content codings and weights |
+| `Cache-Control` | Yes | **Yes**, per field rules | Duplicate/conflicting directives have specific rules |
+| `Vary` | Yes | **Yes** | Elements are request field names; `*` is special |
+| `If-None-Match` | Yes when matching list syntax | **Yes**, as an entity-tag list | Must understand quotes and validator comparison |
+| `Set-Cookie` | **Yes, multiple lines are very common** | **No** | Keep each cookie separate |
+| `Cookie` | Per specific protocol/context | **Not by general comma rules** | HTTP/2 has specific splitting/joining with `; ` |
+| `Content-Length` | Can occur; requires strict validation | **Not as a general list** | Conflicting duplicates are errors; identical duplicates have a narrow exception |
+| `Host` (HTTP/1.1) | **No**, request with more than one line is an error | **No** | Server must reject HTTP/1.1 requests with multiple Hosts |
+| `Content-Type` | Not a list field | **No** | One media type for the corresponding message's content |
+| `Authorization` | Not a list of credentials | **No** | Avoid arbitrarily picking between conflicting credentials |
+| `Date` | Not a list field | **No** | Commas are part of date syntax |
 
-Bảng này hướng dẫn việc **gộp**; không thay thế đặc tả khi xác thực một thông điệp. Đối với trường tùy biến của ứng dụng, cần xem hợp đồng do ứng dụng định nghĩa: chỉ khi ngữ pháp nói rõ đây là list thì mới gộp theo list.
+This table guides **merging**; it does not replace specifications when validating a message. For application-custom fields, consult the contract defined by the application: only merge as a list when the grammar explicitly defines it as a list.
 
-## 9. Phiên bản HTTP và proxy ảnh hưởng thế nào?
+## 9. How Do HTTP Versions and Proxies Affect This?
 
-### 9.1. HTTP/1.1: field line là các dòng văn bản
+### 9.1. HTTP/1.1: Field Lines Are Text Lines
 
-Trong HTTP/1.1, vùng header gồm các dòng `Tên: giá trị`, kết thúc bằng một dòng trống (trên wire là CRLF trống). Proxy có thể đọc rồi tái tạo header section khi chuyển tiếp.
+In HTTP/1.1, the header section consists of `Name: value` lines, ending with a blank line (an empty CRLF on the wire). Proxies may read and reconstruct the header section when forwarding.
 
-Khi đọc nhiều dòng, một bên nhận có thể lưu dưới dạng cấu trúc nhiều giá trị hoặc dạng kết hợp nếu được phép. **Không thể suy ra** rằng tất cả giá trị đã kết hợp đều có thể tái tạo chính xác thành các dòng gốc; thông tin về ranh giới giữa những dòng có thể bị mất. Vì thế, các thư viện cần bảo toàn ý nghĩa của từng trường và tránh làm mất dữ liệu quan trọng như `Set-Cookie`.
+When reading multiple lines, a recipient may store them in a multi-value structure or a combined form if permitted. **You cannot assume** that all combined values can be reconstructed identically into the original lines; boundary information between lines may be lost. Therefore, libraries must preserve the meaning of each field and avoid losing critical data such as `Set-Cookie`.
 
-### 9.2. HTTP/2 và HTTP/3: field block và pseudo-header
+### 9.2. HTTP/2 and HTTP/3: Field Blocks and Pseudo-Headers
 
-Hai giao thức này truyền field block bằng các frame và cơ chế nén riêng; tên field thông thường trên wire phải ở dạng chữ thường. Một request HTTP/2 có thể được hiển thị logic là:
+These two protocols transmit field blocks using frames and their own compression mechanisms; regular field names on the wire must be lowercase. An HTTP/2 request can be logically displayed as:
 
 ~~~text
 :method: GET
@@ -435,13 +435,13 @@ accept: application/json
 accept: text/plain;q=0.5
 ~~~
 
-`:method`, `:scheme`, `:authority` và `:path` là **pseudo-header** của giao thức; chúng không phải trường thông thường có thể tự gộp bằng dấu phẩy. Pseudo-header phải được đặt trước các field thông thường và tuân theo quy tắc riêng của HTTP/2/HTTP/3. Việc có hai `accept` vẫn phải được hiểu theo ngữ nghĩa của `Accept`, không phải bằng cách áp dụng một quy tắc nén chung.
+`:method`, `:scheme`, `:authority`, and `:path` are protocol **pseudo-headers**; they are not regular fields that can be merged with commas. Pseudo-headers must appear before regular fields and obey HTTP/2/HTTP/3 rules. Having two `accept` entries must still be understood according to `Accept` semantics, not by applying a generic compression rule.
 
-Các trường HTTP/1.1 gắn với kết nối như `Connection` và `Transfer-Encoding` không được chuyển nguyên dạng vào field block HTTP/2/HTTP/3. Bộ chuyển đổi phiên bản phải xử lý lại cách đóng khung, ranh giới message và các quy tắc field.
+HTTP/1.1 connection-bound fields such as `Connection` and `Transfer-Encoding` must not be copied as-is into HTTP/2/HTTP/3 field blocks. Version translators must handle framing, message boundaries, and field rules properly.
 
-### 9.3. Proxy cần làm gì trước khi forward?
+### 9.3. What Must a Proxy Do Before Forwarding?
 
-Giả sử client → reverse proxy → origin server:
+Suppose client → reverse proxy → origin server:
 
 ~~~mermaid
 flowchart LR
@@ -449,22 +449,22 @@ flowchart LR
     B --> C[Origin server]
 ~~~
 
-Một proxy phải quyết định dựa trên **tên trường chuẩn hóa và cú pháp của từng field**. Ví dụ:
+A proxy must decide based on **normalized field names and each field's syntax**. For example:
 
-- Nếu nhận hai `Accept`, có thể giữ hai giá trị riêng hoặc kết hợp thành danh sách hợp lệ.
-- Nếu nhận hai `Set-Cookie` từ response, cần giữ tách biệt khi chuyển cho client.
-- Nếu nhận hai `Content-Length` mâu thuẫn hoặc nhiều `Host` trong request HTTP/1.1, phải xử lý theo quy tắc lỗi; không hợp thức hóa dữ liệu bằng cách chọn đại một dòng.
-- Nếu chuyển HTTP/1.1 sang HTTP/2 hoặc ngược lại, phải dùng biểu diễn/đóng khung của giao thức đích và tuân thủ các ngoại lệ như `Cookie` khi áp dụng.
+- If it receives two `Accept` lines, it may keep both values separately or combine them into a valid list.
+- If it receives two `Set-Cookie` lines in a response, it must keep them separate when passing to the client.
+- If it receives two conflicting `Content-Length` lines or multiple `Host` lines in an HTTP/1.1 request, it must apply error handling; never legitimize the data by arbitrarily picking one line.
+- If translating HTTP/1.1 to HTTP/2 or vice versa, it must use the target protocol's representation/framing and obey exceptions like `Cookie` when applicable.
 
-### 9.4. Ranh giới header và trailer
+### 9.4. Header and Trailer Boundaries
 
-HTTP hỗ trợ **trailer fields** trong các hình thức truyền phù hợp. Trailer xuất hiện **sau** content, ở một field section khác header section ban đầu. Việc cùng tên xuất hiện ở header và trailer **không** cho phép tự động dời mọi giá trị trailer lên header hoặc gộp chúng nếu trường đó không được phép dùng trong trailer. Các trường cần biết sớm để định tuyến, xác thực hoặc xác định cách xử lý request không thể tùy tiện chuyển xuống trailer.
+HTTP supports **trailer fields** in appropriate transport modes. Trailers appear **after** the content, in a different field section from the initial header section. Having the same name appear in both header and trailer does **not** permit automatically moving all trailer values into headers or merging them if that field is not allowed in trailers. Fields needed early for routing, authentication, or request handling decisions cannot arbitrarily be moved to trailers.
 
-Khi debug, hãy xác định rõ: giá trị bạn đang thấy thuộc header section nào, trailer section nào, và tầng nào đã biến đổi nó.
+When debugging, identify clearly: which header section or trailer section a value belongs to, and which layer transformed it.
 
-## 10. Triển khai đọc nhiều giá trị trong Java
+## 10. Implementing Multi-Value Reading in Java
 
-Với Java 11 trở lên, `java.net.http.HttpHeaders` cho phép truy cập một tên field qua `firstValue(name)` và `allValues(name)`. Ví dụ dưới đây chỉ tạo header trong bộ nhớ, không phát sinh request mạng:
+From Java 11 onward, `java.net.http.HttpHeaders` lets you access a field name via `firstValue(name)` and `allValues(name)`. The example below only creates headers in memory and generates no network requests:
 
 ~~~java
 import java.net.http.HttpHeaders;
@@ -483,16 +483,16 @@ public class RepeatedHeaderDemo {
             (name, value) -> true
         );
 
-        // Tên tra cứu không phân biệt chữ hoa–chữ thường.
+        // Name lookup is case-insensitive.
         List<String> accepts = headers.allValues("aCcEpT");
         List<String> cookies = headers.allValues("set-cookie");
 
-        // Chỉ ghép vì Accept được định nghĩa theo cú pháp list.
+        // Join only because Accept is defined with list syntax.
         String combinedAccept = String.join(", ", accepts);
         System.out.println(combinedAccept);
         // application/json, text/plain;q=0.5
 
-        // Set-Cookie là ngoại lệ: giữ nhiều giá trị riêng.
+        // Set-Cookie is an exception: keep multiple values separate.
         for (String cookie : cookies) {
             System.out.println("Set-Cookie: " + cookie);
         }
@@ -500,55 +500,55 @@ public class RepeatedHeaderDemo {
 }
 ~~~
 
-**Hai lưu ý khi đưa vào ứng dụng:**
+**Two notes when applying this in production:**
 
-1. `allValues` giúp lấy nhiều giá trị mà không mất thông tin. `firstValue` chỉ trả một giá trị, nên không phù hợp nếu nghiệp vụ cần mọi `Set-Cookie` hay mọi lựa chọn `Accept`.
-2. `String.join(", ", ...)` trong ví dụ được dùng **có chủ đích cho `Accept`** vì đây là trường có cú pháp danh sách. Không sao chép dòng đó cho mọi header như `Set-Cookie`, `Authorization` hoặc `Content-Length`.
+1. `allValues` retrieves multiple values without losing information. `firstValue` returns only one value, so it is unsuitable if business logic needs all `Set-Cookie` headers or all `Accept` options.
+2. `String.join(", ", ...)` in the example is used **deliberately for `Accept`** because it has list syntax. Do not copy that line for every header like `Set-Cookie`, `Authorization`, or `Content-Length`.
 
-Java HTTP API thực tế có thể cung cấp map, list hoặc parser typed tùy framework. Hãy kiểm tra hợp đồng API: tên trường có được so sánh không phân biệt hoa–thường không, có bảo toàn mọi lần xuất hiện không, và có tự ghép giá trị trước khi đưa đến ứng dụng không.
+Real-world Java HTTP APIs may expose maps, lists, or typed parsers depending on the framework. Check the API contract: are field names compared case-insensitively, are all occurrences preserved, and are values automatically joined before reaching the application?
 
-## 11. Các lỗi triển khai thường gặp
+## 11. Common Implementation Mistakes
 
-| Lỗi | Hệ quả có thể xảy ra | Cách xử lý phù hợp |
+| Mistake | Possible Consequence | Proper Handling |
 |---|---|---|
-| Luôn ghép mọi dòng cùng tên bằng `, ` | Làm sai `Set-Cookie` hoặc trường đơn trị | Chỉ ghép khi định nghĩa field cho phép |
-| Luôn giữ dòng cuối hoặc dòng đầu | Mất lựa chọn `Accept`, bỏ sót cookie, che giấu lỗi | Giữ nhiều giá trị và phân tích theo field |
-| Tách mọi value bằng `split(",")` | Vỡ `Date`, tên tệp có dấu phẩy, entity tag có dấu phẩy | Dùng parser theo cú pháp của field |
-| Sắp xếp lại nhiều dòng cùng tên | Thay đổi ý nghĩa thứ tự giá trị trong một số trường | Giữ thứ tự xuất hiện khi kết hợp |
-| Xem `Accept` và `accept` như hai tên khác nhau | Bỏ sót một phần danh sách hoặc kiểm tra thiếu | Chuẩn hóa tên trường theo ASCII case-insensitive |
-| Nhận hai `Host` trong request HTTP/1.1 và tự chọn một | Sai đích request, rủi ro sai định tuyến | Tuân thủ quy tắc `400 Bad Request` |
-| Chọn một trong các `Content-Length` xung đột | Các tầng đọc khác ranh giới thông điệp | Parser phải xác thực framing và báo lỗi |
-| Coi `no-cache`/`no-store` là từ khóa độc lập không cần parser | Caching khác mong đợi | Phân tích đúng tập chỉ thị `Cache-Control` |
-| Chuyển tiếp `Connection` từ HTTP/1.1 sang HTTP/2 | Vi phạm giao thức, lỗi giao tiếp | Xử lý connection-specific fields theo phiên bản |
-| Ghép input thô chứa CR/LF vào header | Nguy cơ header injection hoặc response splitting | Sử dụng API kiểm tra field value; từ chối ký tự điều khiển không hợp lệ |
+| Always joining same-named lines with `, ` | Breaks `Set-Cookie` or single-valued fields | Join only when the field definition permits it |
+| Always keeping only the last or first line | Drops `Accept` choices, misses cookies, hides errors | Retain multiple values and parse per field |
+| Splitting every value with `split(",")` | Breaks `Date`, filenames with commas, entity tags with commas | Use a parser matching the field's syntax |
+| Reordering multiple same-named lines | Changes value-order meaning in certain fields | Preserve order of appearance when combining |
+| Treating `Accept` and `accept` as two different names | Misses part of a list or performs incomplete checks | Normalize field names ASCII case-insensitively |
+| Receiving two `Host` lines in HTTP/1.1 and picking one | Wrong request target, misrouting risk | Follow the `400 Bad Request` rule |
+| Picking one of conflicting `Content-Length` values | Layers read different message boundaries | Parser must validate framing and report an error |
+| Treating `no-cache`/`no-store` as standalone keywords without a parser | Caching behaves differently from expectations | Properly parse the `Cache-Control` directive set |
+| Forwarding `Connection` from HTTP/1.1 to HTTP/2 | Protocol violation, communication failure | Handle connection-specific fields per protocol version |
+| Injecting raw input containing CR/LF into headers | Risk of header injection or response splitting | Use an API that validates field values; reject invalid control characters |
 
-Về bảo mật, hai phía xử lý request mà **không thống nhất cách diễn giải trường lặp** là một nguồn gây lỗi nghiêm trọng. Đặc biệt, các bất đồng về `Content-Length` hoặc `Transfer-Encoding` có thể tạo tình huống request smuggling. Việc xác thực cú pháp phải diễn ra ở tầng nhận thông điệp, trước khi ứng dụng xử lý nghiệp vụ.
+From a security standpoint, two components processing a request while **disagreeing on how repeated fields are interpreted** is a major source of bugs. In particular, disagreements over `Content-Length` or `Transfer-Encoding` can create request smuggling conditions. Syntax validation must happen at the message-receiving layer before application business logic runs.
 
-## 12. Tình huống thực hành và lời giải
+## 12. Practice Scenarios and Solutions
 
-### Bài A — Gộp để phục vụ content negotiation
+### Exercise A — Merging for Content Negotiation
 
 ~~~http
 Accept: application/json
 ACCEPT: text/plain;q=0.4
 ~~~
 
-**Hỏi:** Hai dòng có thể trở thành một giá trị duy nhất không? Có được đảo thứ tự?
+**Question:** Can the two lines become a single value? May their order be reversed?
 
-**Lời giải:** Có thể gộp vì `Accept` có cú pháp danh sách: `application/json, text/plain;q=0.4`. Phải giữ thứ tự giá trị ban đầu; đảo thứ tự tùy tiện là không đúng quy tắc kết hợp.
+**Solution:** They can be merged because `Accept` has list syntax: `application/json, text/plain;q=0.4`. The original value order must be preserved; reversing the order arbitrarily violates combining rules.
 
-### Bài B — Gộp response cookie
+### Exercise B — Merging Response Cookies
 
 ~~~http
 Set-Cookie: sid=A1; HttpOnly; Path=/
 set-cookie: ui=compact; Path=/
 ~~~
 
-**Hỏi:** Có thể tạo một dòng duy nhất bằng dấu phẩy không?
+**Question:** Can they be combined into a single line with a comma?
 
-**Lời giải:** Không. `Set-Cookie` là ngoại lệ cần giữ hai field line riêng để trình xử lý cookie nhận được cả hai chỉ dẫn.
+**Solution:** No. `Set-Cookie` is an exception requiring two separate field lines so the cookie handler receives both instructions.
 
-### Bài C — Độ dài body
+### Exercise C — Body Length
 
 ~~~http
 POST /events HTTP/1.1
@@ -559,32 +559,32 @@ content-length: 7
 DATA
 ~~~
 
-**Hỏi:** Body trong ví dụ dài 4 byte ASCII, vậy có thể tự xóa dòng ghi 7 rồi xử lý?
+**Question:** The body in the example is 4 ASCII bytes long, so can we just delete the line saying 7 and proceed?
 
-**Lời giải:** Không nên tự sửa mâu thuẫn bằng cách đo body nhìn thấy ở ví dụ. Hai độ dài khác nhau làm framing không hợp lệ; một parser HTTP phải xử lý theo quy tắc lỗi. Trong luồng thực, không thể quyết định ranh giới bằng việc “nhìn thấy” một phần byte sau header mà bỏ qua kiểm tra header.
+**Solution:** You should not resolve the conflict by measuring the body visible in the example. Two differing lengths make the framing invalid; an HTTP parser must handle it per error rules. On a real stream, you cannot determine boundaries by “peeking” at bytes after the headers while skipping header validation.
 
-### Bài D — Tên trường trong giá trị của `Vary`
+### Exercise D — Field Names Inside `Vary` Values
 
 ~~~http
 Vary: Accept-Language
 VARY: accept-encoding
 ~~~
 
-**Hỏi:** Cache có đang nhận hai field khác nhau không? Cách kết hợp là gì?
+**Question:** Is the cache receiving two different fields? What is the combined form?
 
-**Lời giải:** Đây là cùng tên `Vary` xuất hiện hai lần. Giá trị kết hợp là `Accept-Language, accept-encoding`; các phần tử biểu thị tên field request nên được so sánh không phân biệt hoa–thường theo ngữ nghĩa của tên trường.
+**Solution:** This is the same `Vary` name appearing twice. The combined value is `Accept-Language, accept-encoding`; the elements represent request field names and should be compared case-insensitively according to field-name semantics.
 
-### Bài E — Dấu phẩy trong giá trị có dấu ngoặc kép
+### Exercise E — Commas Inside Quoted Values
 
 ~~~http
 If-None-Match: "rev,1", "rev,2"
 ~~~
 
-**Hỏi:** Có bốn phần tử nếu áp dụng `split(",")` không?
+**Question:** Are there four elements if `split(",")` is applied?
 
-**Lời giải:** Không. Có **hai entity tag**: `"rev,1"` và `"rev,2"`. Dấu phẩy trong dấu ngoặc kép là một phần của opaque tag; chỉ dấu phẩy nằm ở cấp danh sách tách hai phần tử.
+**Solution:** No. There are **two entity tags**: `"rev,1"` and `"rev,2"`. The commas inside quotation marks are part of the opaque tags; only the comma at the list level separates the two elements.
 
-### Bài F — Hai `Host` và một header name viết khác hoa–thường
+### Exercise F — Two `Host` Lines and Differently Cased Header Names
 
 ~~~http
 GET /account HTTP/1.1
@@ -593,39 +593,39 @@ HOST: admin.example
 
 ~~~
 
-**Hỏi:** Có thể dùng host đầu tiên để chọn route?
+**Question:** Can we use the first host to select the route?
 
-**Lời giải:** Không. HTTP/1.1 server phải từ chối request có nhiều dòng `Host`. Hai cách viết hoa không tạo ra hai trường khác nhau, và gộp thành một danh sách sẽ tạo giá trị `Host` không hợp lệ.
+**Solution:** No. An HTTP/1.1 server must reject a request with multiple `Host` lines. Two different casings do not create two different fields, and merging them into a list produces an invalid `Host` value.
 
-### Bài G — Ngày HTTP có dấu phẩy
+### Exercise G — HTTP-Date Containing a Comma
 
 ~~~http
 Date: Tue, 15 Nov 1994 08:12:31 GMT
 ~~~
 
-**Hỏi:** Có hai phần tử trong trường `Date` không?
+**Question:** Are there two elements in the `Date` field?
 
-**Lời giải:** Không. Đây là **một** giá trị ngày HTTP. Dấu phẩy thuộc cú pháp ngày, không biểu thị danh sách.
+**Solution:** No. This is **one** HTTP-date value. The comma belongs to the date syntax and does not represent a list.
 
-## 13. Ghi nhớ và tài liệu tham chiếu
+## 13. Takeaways and Reference Materials
 
-Khi gặp nhiều dòng cùng tên, hãy tự hỏi theo trình tự:
+When encountering multiple lines with the same name, ask in order:
 
-1. **Tên có thực sự trùng nhau không?** So sánh không phân biệt chữ hoa–chữ thường.
-2. **Định nghĩa trường có cho phép cú pháp danh sách không?** Nếu không, đừng mặc định gộp.
-3. **Có ngoại lệ chuyên biệt không?** Đặc biệt `Set-Cookie`, `Cookie` trong ngữ cảnh HTTP/2, và quy tắc riêng cho `Host`, `Content-Length`.
-4. **Nếu gộp, có giữ đúng thứ tự và nội dung không?** Chèn dấu phẩy ở cấp field line được cho phép, không “dọn dẹp” dữ liệu của phần tử.
-5. **Đã parse giá trị theo trường chưa?** Ngữ pháp `Accept` khác `Cache-Control`, `Date`, `If-None-Match` và `WWW-Authenticate`.
-6. **Ngữ cảnh message có quan trọng không?** Đọc cùng URL, method, status, body, cache, proxy và phiên bản HTTP; xử lý ngay các lỗi ảnh hưởng framing.
+1. **Do the names actually match?** Compare case-insensitively.
+2. **Does the field definition permit list syntax?** If not, do not merge by default.
+3. **Is there a specialized exception?** Especially `Set-Cookie`, `Cookie` in HTTP/2 contexts, and special rules for `Host` and `Content-Length`.
+4. **If merging, are order and content preserved?** Insert commas at the permitted field-line level without “cleaning up” element data.
+5. **Has the value been parsed according to the field?** `Accept` grammar differs from `Cache-Control`, `Date`, `If-None-Match`, and `WWW-Authenticate`.
+6. **Does message context matter?** Read alongside URL, method, status, body, cache, proxy, and HTTP version; immediately handle errors affecting framing.
 
-**Tư duy đúng:** “Nhiều dòng cùng tên” là hiện tượng của cách biểu diễn; “giá trị dạng danh sách” là thuộc tính **do định nghĩa của từng trường quyết định**. Hai điều này liên quan nhưng không đồng nhất.
+**Right mindset:** “Multiple lines with the same name” is a property of representation; “list-valued” is a property **determined by each field's definition**. The two are related, not identical.
 
-Các tiêu chuẩn để tra cứu khi triển khai:
+Standards to consult during implementation:
 
-- [RFC 9110 — HTTP Semantics, mục 5: Fields](https://www.rfc-editor.org/rfc/rfc9110.html#section-5): field lines, combined field value và cú pháp danh sách.
-- [RFC 9110 — mục 5.3: Field Order](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.3): giới hạn khi tạo nhiều dòng cùng tên và yêu cầu giữ thứ tự.
-- [RFC 9110 — mục 8.6: Content-Length](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6): độ dài content và các giá trị lặp.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): biểu diễn trường, `Host`, xác định message body length và lỗi đóng khung.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): field blocks, pseudo-header, chuyển tiếp giữa các phiên bản.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Vary` và sử dụng response từ cache.
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): cú pháp `Cookie` và `Set-Cookie`; đối chiếu các bản cập nhật mới nếu triển khai cookie hiện đại.
+- [RFC 9110 — HTTP Semantics, Section 5: Fields](https://www.rfc-editor.org/rfc/rfc9110.html#section-5): field lines, combined field value, and list syntax.
+- [RFC 9110 — Section 5.3: Field Order](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.3): restrictions on generating multiple lines with the same name and order-preservation requirements.
+- [RFC 9110 — Section 8.6: Content-Length](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6): content length and duplicate values.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): field representation, `Host`, determining message body length, and framing errors.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): field blocks, pseudo-headers, and forwarding across versions.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Vary`, and serving responses from cache.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): `Cookie` and `Set-Cookie` syntax; consult newer updates if implementing modern cookies.

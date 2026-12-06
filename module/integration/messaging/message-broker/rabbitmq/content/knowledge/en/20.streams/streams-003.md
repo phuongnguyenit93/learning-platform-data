@@ -1,45 +1,45 @@
-# Khai báo stream, retention theo thời gian và dung lượng
+# Declaring Streams, Time-Based and Size-Based Retention
 
-Trong RabbitMQ, **stream** là một nhật ký thông điệp (append-only log) được lưu bền vững trên đĩa. Producer ghi tiếp dữ liệu vào cuối stream; consumer đọc theo vị trí (**offset**) và có thể đọc lại những thông điệp còn được lưu. Vì việc đọc không xóa thông điệp, stream cần **retention** để loại bỏ dữ liệu cũ trước khi đĩa đầy.
+In RabbitMQ, a **stream** is a message log (append-only log) stored durably on disk. Producers append data to the end of the stream; consumers read by position (**offset**) and can re-read messages that are still retained. Because reading does not delete messages, a stream needs **retention** to remove old data before disk space runs out.
 
-Bài học thuộc chương **Streams** của module RabbitMQ, tập trung vào cách tạo stream và điều khiển thời gian, dung lượng lưu giữ. Những kiến thức này là nền tảng để xây dựng hệ thống nhắn tin bất đồng bộ, lưu sự kiện, xử lý nhiều nhóm consumer và phát lại dữ liệu khi cần.
+This lesson belongs to the **Streams** chapter of the RabbitMQ module, focusing on how to create streams and control retention duration and size. This knowledge forms the foundation for building asynchronous messaging systems, storing events, serving multiple consumer groups, and replaying data when needed.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Khai báo một RabbitMQ stream bằng AMQP 0-9-1 Java client hoặc RabbitMQ Stream Java Client.
-2. Giải thích chính xác các tham số `x-queue-type`, `x-max-age`, `x-max-length-bytes` và `x-stream-max-segment-size-bytes`.
-3. Kết hợp retention theo thời gian và dung lượng; hiểu vì sao dữ liệu được xóa theo **segment**, không theo từng thông điệp.
-4. Dùng policy để cập nhật retention của stream đang tồn tại và kiểm tra kết quả trong RabbitMQ Management.
-5. Dự toán dung lượng, nhận diện các lỗi khai báo và tránh mất khả năng replay vì giữ dữ liệu quá ngắn.
+1. Declare a RabbitMQ stream using the AMQP 0-9-1 Java client or the RabbitMQ Stream Java Client.
+2. Accurately explain the parameters `x-queue-type`, `x-max-age`, `x-max-length-bytes`, and `x-stream-max-segment-size-bytes`.
+3. Combine time-based and size-based retention; understand why data is deleted by **segment**, not per individual message.
+4. Use policies to update retention on an existing stream and verify the result in RabbitMQ Management.
+5. Estimate disk capacity, identify declaration errors, and avoid losing replay capability due to overly short retention.
 
-## 1. Vì sao stream cần retention?
+## 1. Why Do Streams Need Retention?
 
-Một classic queue thường xóa thông điệp khi consumer xử lý và ACK thành công. Stream lại giữ thông điệp sau khi consumer đọc; nhiều consumer có thể bắt đầu ở các offset khác nhau. Về lưu trữ, stream gồm các **segment file** được nối theo thứ tự; mỗi segment chứa nhiều thông điệp.
+A classic queue typically deletes a message once a consumer processes and ACKs it successfully. A stream, by contrast, keeps messages after consumers read them; multiple consumers can start at different offsets. On disk, a stream consists of sequentially appended **segment files**; each segment contains multiple messages.
 
 ```mermaid
 flowchart LR
-    P["Producer"] -->|Ghi tiếp| S1["Segment cũ"]
-    S1 --> S2["Segment kế tiếp"]
-    S2 --> S3["Segment đang ghi"]
-    S1 -.->|Có thể bị xóa bởi retention| R["Giải phóng dung lượng"]
-    C1["Consumer A: replay"] -->|Đọc từ offset còn tồn tại| S1
-    C2["Consumer B: đọc mới"] -->|Đọc gần cuối log| S3
+    P["Producer"] -->|Appends| S1["Old segment"]
+    S1 --> S2["Next segment"]
+    S2 --> S3["Active segment"]
+    S1 -.->|May be deleted by retention| R["Free disk space"]
+    C1["Consumer A: replay"] -->|Reads from existing offset| S1
+    C2["Consumer B: tail read"] -->|Reads near end of log| S3
 ```
 
-Retention xác định **dữ liệu cũ nhất nào còn được giữ**, dựa vào một hoặc cả hai điều kiện:
+Retention determines **which oldest data is still kept**, based on one or both conditions:
 
-- **Theo thời gian:** giữ dữ liệu tối đa theo tuổi được cấu hình, ví dụ `7D` (7 ngày).
-- **Theo dung lượng:** giới hạn dung lượng mục tiêu của log, ví dụ `10_000_000_000` byte (10 GB theo hệ thập phân).
+- **Time-based:** keeps data up to the configured age, for example `7D` (7 days).
+- **Size-based:** sets a target size limit for the log, for example `10_000_000_000` bytes (10 GB in decimal).
 
-Khi cả hai điều kiện được đặt, **điều kiện nào khiến segment cũ đủ điều kiện xóa trước thì có thể làm dữ liệu mất trước**. Do đó `7D` không có nghĩa là chắc chắn mọi thông điệp đều được giữ đủ 7 ngày nếu stream đồng thời chạm giới hạn dung lượng.
+When both conditions are set, **whichever condition makes an old segment eligible for deletion first can cause data to be removed earlier**. Therefore, `7D` does not guarantee every message is kept for a full 7 days if the stream hits the size limit first.
 
-> **Phân biệt quan trọng:** Retention của stream không phải message TTL của classic/quorum queue; cũng không phải giới hạn số thông điệp (`x-max-length`). Stream không xóa riêng một thông điệp ngay lúc nó hết hạn.
+> **Important distinction:** Stream retention is not classic/quorum queue message TTL; nor is it a message count limit (`x-max-length`). A stream does not delete an individual message the moment it expires.
 
-## 2. Chuẩn bị môi trường thực hành
+## 2. Preparing the Practice Environment
 
-Ví dụ dùng RabbitMQ chạy cục bộ và Java. Nếu đã có broker, có thể bỏ qua bước Docker.
+The examples use a local RabbitMQ instance and Java. If you already have a broker, you can skip the Docker step.
 
 ```bash
 docker run -d --rm --name rabbitmq-streams-lab \
@@ -51,36 +51,36 @@ docker exec rabbitmq-streams-lab \
   rabbitmq-plugins enable rabbitmq_stream rabbitmq_stream_management
 ```
 
-Các cổng sử dụng:
+Ports used:
 
-| Cổng | Chức năng |
+| Port | Purpose |
 |---|---|
-| `5672` | AMQP 0-9-1: khai báo queue kiểu stream, binding, publish/consume qua Java AMQP client |
-| `5552` | RabbitMQ Stream protocol: dùng với thư viện `com.rabbitmq:stream-client` |
-| `15672` | Giao diện RabbitMQ Management; môi trường local thường dùng `guest/guest` |
+| `5672` | AMQP 0-9-1: declare stream-type queues, bindings, publish/consume via the Java AMQP client |
+| `5552` | RabbitMQ Stream protocol: used with the `com.rabbitmq:stream-client` library |
+| `15672` | RabbitMQ Management UI; local environments typically use `guest/guest` |
 
-Stream là một **kiểu queue** trong RabbitMQ. Muốn khai báo bằng AMQP 0-9-1, phải truyền `x-queue-type = stream` ngay khi tạo. Nếu dùng Stream protocol, cần bật plugin `rabbitmq_stream`. Trong Management UI, vào **Queues and Streams → Add a new queue**, chọn loại **Stream** trước khi tạo.
+A stream is a **queue type** in RabbitMQ. To declare one via AMQP 0-9-1, you must pass `x-queue-type = stream` at creation time. To use the Stream protocol, you must enable the `rabbitmq_stream` plugin. In the Management UI, go to **Queues and Streams → Add a new queue** and select type **Stream** before creating.
 
-Stream luôn durable; ví dụ AMQP phải dùng `durable=true`, `exclusive=false` và `autoDelete=false`. Trong cụm nhiều node, stream có cơ chế leader/replica và yêu cầu quorum; retention là cấu hình **cho từng stream**, không thay thế kế hoạch dung lượng cho các replica.
+Streams are always durable; AMQP examples must use `durable=true`, `exclusive=false`, and `autoDelete=false`. In a multi-node cluster, streams use a leader/replica mechanism and require quorum; retention is configured **per stream** and does not replace capacity planning for replicas.
 
-## 3. Các tham số khai báo cần nhớ
+## 3. Declaration Parameters to Remember
 
-| Queue argument khi khai báo | Policy key | Ý nghĩa | Ví dụ |
+| Queue argument at declaration | Policy key | Meaning | Example |
 |---|---|---|---|
-| `x-queue-type` | Không áp dụng qua policy | Chọn kiểu queue, cố định từ lúc tạo | `stream` |
-| `x-max-age` | `max-age` | Tuổi tối đa mong muốn của dữ liệu | `7D` |
-| `x-max-length-bytes` | `max-length-bytes` | Dung lượng tối đa mong muốn của log, theo byte | `10000000000` |
-| `x-stream-max-segment-size-bytes` | `stream-max-segment-size-bytes` | Kích thước mục tiêu của một segment file | `100000000` |
+| `x-queue-type` | Not applicable via policy | Selects the queue type, fixed at creation time | `stream` |
+| `x-max-age` | `max-age` | Desired maximum age of data | `7D` |
+| `x-max-length-bytes` | `max-length-bytes` | Desired maximum size of the log, in bytes | `10000000000` |
+| `x-stream-max-segment-size-bytes` | `stream-max-segment-size-bytes` | Target size of a single segment file | `100000000` |
 
-**Giá trị mặc định:** `x-max-age` và `x-max-length-bytes` không được đặt sẵn; nếu bỏ cả hai, log có thể tăng tới khi hết đĩa. Kích thước segment mặc định theo tài liệu RabbitMQ là `500000000` byte.
+**Default values:** `x-max-age` and `x-max-length-bytes` are not set by default; if you omit both, the log can grow until the disk fills up. According to RabbitMQ documentation, the default segment size is `500000000` bytes.
 
-Định dạng thời gian của `x-max-age` có phân biệt chữ hoa/chữ thường: `Y` (năm), `M` (tháng), `D` (ngày), `h` (giờ), `m` (phút), `s` (giây). Ví dụ `7D`, `12h`, `30m`. Không dùng `7d` thay `7D`.
+The duration format for `x-max-age` is case-sensitive: `Y` (years), `M` (months), `D` (days), `h` (hours), `m` (minutes), `s` (seconds). For example `7D`, `12h`, `30m`. Do not use `7d` instead of `7D`.
 
-> **Lưu ý khi cấu hình:** `x-stream-max-segment-size-bytes` ảnh hưởng trực tiếp đến độ mịn của việc xóa dữ liệu. Nên xác định lúc tạo stream; thay đổi qua policy trên stream đã tồn tại không làm thay đổi kích thước segment thực tế. Các khóa retention `max-age` và `max-length-bytes` thì có thể được cập nhật động qua policy.
+> **Configuration note:** `x-stream-max-segment-size-bytes` directly affects the granularity of data deletion. It should be chosen at stream creation time; changing it via a policy on an existing stream does not change the actual segment size. The retention keys `max-age` and `max-length-bytes`, however, can be updated dynamically via policies.
 
-## 4. Khai báo stream bằng AMQP 0-9-1 Java client
+## 4. Declaring a Stream with the AMQP 0-9-1 Java Client
 
-Đây là cách thuận tiện nếu hệ thống đã dùng thư viện `com.rabbitmq:amqp-client` hoặc Spring AMQP với AMQP 0-9-1. Ví dụ khai báo stream `orders.events.stream`, giữ tối đa 7 ngày hoặc khoảng 10 GB và chọn segment khoảng 100 MB.
+This is convenient if your system already uses `com.rabbitmq:amqp-client` or Spring AMQP with AMQP 0-9-1. The example declares the stream `orders.events.stream`, retaining at most 7 days or about 10 GB, with a segment size of about 100 MB.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -118,18 +118,18 @@ public class DeclareOrderStream {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `x-queue-type` phải có giá trị `stream` khi khai báo lần đầu; không thể đổi classic/quorum queue hiện hữu sang stream bằng một policy.
-2. `10_000_000_000L` là `long`; cần hậu tố `L` để tránh tràn giới hạn số nguyên `int` trong Java.
-3. Stream có thể được bind vào exchange và nhận thông điệp qua routing giống các queue khác khi sử dụng AMQP 0-9-1.
-4. Khai báo lại với **tham số không tương thích** có thể gây `PRECONDITION_FAILED` và đóng channel. Muốn điều chỉnh retention của stream đang chạy, hãy dùng policy thay vì liên tục khai báo lại với các `x-arguments` khác.
+1. `x-queue-type` must have the value `stream` on initial declaration; you cannot convert an existing classic/quorum queue into a stream via a policy.
+2. `10_000_000_000L` is a `long`; the `L` suffix is required to avoid Java `int` overflow.
+3. A stream can be bound to an exchange and receive messages via routing just like other queues when using AMQP 0-9-1.
+4. Redeclaring with **incompatible arguments** can cause `PRECONDITION_FAILED` and close the channel. To adjust retention on a running stream, use a policy instead of repeatedly redeclaring with different `x-arguments`.
 
-## 5. Khai báo bằng RabbitMQ Stream Java Client
+## 5. Declaring with the RabbitMQ Stream Java Client
 
-RabbitMQ có client riêng dùng **Stream protocol** ở cổng `5552`. API này phù hợp khi ứng dụng cần đọc theo offset, replay, stream producer/consumer hiệu năng cao hoặc các khả năng đặc thù của stream.
+RabbitMQ provides a dedicated client using the **Stream protocol** on port `5552`. This API is suitable when an application needs offset-based reads, replay, high-throughput stream producers/consumers, or stream-specific capabilities.
 
-Thêm thư viện `com.rabbitmq:stream-client` vào Maven (ví dụ phiên bản `1.11.0`):
+Add the `com.rabbitmq:stream-client` dependency to Maven (for example version `1.11.0`):
 
 ```xml
 <dependency>
@@ -164,50 +164,50 @@ public class DeclareNativeStream {
 }
 ```
 
-`StreamCreator.create()` có tính idempotent khi stream đã tồn tại. Mỗi ví dụ tạo một **tên stream khác nhau** để có thể thực hành độc lập. Lưu ý `ByteCapacity.GB(10)` theo quy ước dung lượng của thư viện; nếu cần kiểm soát giới hạn đúng số byte cụ thể, hãy đối chiếu đơn vị với cấu hình và số liệu quan sát thực tế.
+`StreamCreator.create()` is idempotent when the stream already exists. Each example creates a **different stream name** so you can practice independently. Note that `ByteCapacity.GB(10)` follows the library's capacity conventions; if you need to control the limit down to an exact byte count, verify the units against your configuration and observed metrics.
 
-## 6. Retention hoạt động theo segment, không phải từng message
+## 6. Retention Operates per Segment, Not per Message
 
-Giả sử tạo stream với:
+Suppose you create a stream with:
 
 ```text
 max-age                  = 7D
-max-length-bytes         = 10,000,000,000 byte
-max-segment-size-bytes   = 100,000,000 byte
+max-length-bytes         = 10,000,000,000 bytes
+max-segment-size-bytes   = 100,000,000 bytes
 ```
 
-RabbitMQ ghi dữ liệu vào segment hiện tại. Khi segment đạt kích thước mục tiêu, nó được đóng và segment mới được tạo. Khi retention cần thu gọn log, RabbitMQ **xóa các segment cũ nguyên khối**, không cắt bớt một phần segment để khớp chính xác với số byte hoặc mốc thời gian.
+RabbitMQ writes data to the current segment. When the segment reaches its target size, it is closed and a new segment is created. When retention needs to compact the log, RabbitMQ **deletes entire old segments**, rather than trimming part of a segment to match an exact byte count or timestamp.
 
-Hệ quả thực tế:
+Practical consequences:
 
-- **Giới hạn dung lượng là giới hạn retention, không phải hạn mức cứng từng byte.** Tổng dung lượng có thể cao hơn ngưỡng cấu hình một thời gian, do segment hiện tại và độ trễ thu dọn.
-- **Giới hạn tuổi không đảm bảo xóa chính xác tới giây.** Việc xoay segment và dọn segment ảnh hưởng đến thời điểm xóa; stream ít lưu lượng có thể giữ dữ liệu quá thời gian mong muốn.
-- **Ít nhất một segment còn thông điệp sẽ được giữ lại.** Ngay cả khi nó vượt mốc tuổi hoặc dung lượng, RabbitMQ không xóa sạch segment cuối cùng chỉ để thỏa điều kiện retention.
-- Khi nhiều consumer có offset khác nhau, segment cũ bị retention xóa thì **không thể phát lại** dữ liệu nằm trong segment đó. ACK hoặc vị trí đọc của consumer không khóa giữ segment cũ.
+- **The size limit is a retention limit, not a strict per-byte hard cap.** Total disk usage can exceed the configured threshold for a while due to the active segment and cleanup lag.
+- **The age limit does not guarantee deletion accurate to the second.** Segment rotation and segment cleanup affect when deletion happens; a low-traffic stream may keep data longer than desired.
+- **At least one segment containing messages is retained.** Even if it exceeds the age or size threshold, RabbitMQ will not wipe out the last remaining segment solely to satisfy a retention condition.
+- When multiple consumers have different offsets, once an old segment is deleted by retention, data in that segment **can no longer be replayed**. Neither consumer ACKs nor read positions lock old segments to prevent deletion.
 
-Ví dụ log có các segment A, B, C, D; khi tổng dung lượng vượt mức và segment A bị xóa, offset sớm nhất có thể đọc sẽ chuyển sang segment B. Một consumer muốn replay từ A phải khôi phục dữ liệu từ hệ thống lưu trữ ngoài nếu có; retention không thể hoàn tác.
+For example, if the log has segments A, B, C, D, when the total size exceeds the limit and segment A is deleted, the earliest readable offset moves to segment B. A consumer wanting to replay from A must restore the data from an external storage system if available; retention cannot be undone.
 
-### Khi đặt đồng thời hai giới hạn
+### When Both Limits Are Set Together
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Dữ liệu chưa quá 7 ngày nhưng tổng log vượt 10 GB | Các segment cũ có thể bị xóa vì giới hạn dung lượng |
-| Log mới 3 GB nhưng một số segment đã quá 7 ngày | Các segment cũ có thể bị xóa vì giới hạn thời gian |
-| Cả hai giới hạn đều chưa chạm | Dữ liệu tiếp tục được giữ |
-| Chỉ còn segment đang chứa thông điệp | Segment đó vẫn có thể được giữ, dù một giới hạn đã vượt |
+| Data is under 7 days old, but total log exceeds 10 GB | Old segments may be deleted due to the size limit |
+| Log is only 3 GB, but some segments are over 7 days old | Old segments may be deleted due to the age limit |
+| Neither limit has been reached | Data continues to be retained |
+| Only the active segment containing messages remains | That segment may still be kept, even if a limit is exceeded |
 
-**Không dùng retention như cơ chế đảm bảo khoảng thời gian lưu trữ tối thiểu.** Nếu nghiệp vụ buộc lưu lịch sử đủ 7 ngày, phải cấp đủ dung lượng để giới hạn byte không xóa sớm và cân nhắc lưu trữ dài hạn bên ngoài RabbitMQ.
+**Do not use retention as a guarantee of a minimum storage duration.** If the business requires keeping at least 7 full days of history, you must allocate enough capacity so the byte limit does not delete data early, and consider long-term storage outside RabbitMQ.
 
-## 7. Cập nhật retention qua RabbitMQ policy
+## 7. Updating Retention via RabbitMQ Policies
 
-Đặt `x-arguments` khi khai báo rất phù hợp cho cấu hình ban đầu. Khi cần điều chỉnh retention của các stream đang hoạt động, **policy** linh hoạt hơn. Policy dùng tên khóa **không có tiền tố `x-`** và có thể áp dụng theo regex tên stream, trong phạm vi vhost.
+Setting `x-arguments` at declaration time works well for initial configuration. When you need to adjust retention for active streams, **policies** are more flexible. Policies use key names **without the `x-` prefix** and can apply via regex on stream names within a vhost.
 
-Ví dụ sau chạy trong **shell Linux của container RabbitMQ** (tránh vấn đề escape JSON trong PowerShell):
+The following example runs inside the **Linux shell of the RabbitMQ container** (avoiding JSON escaping issues in PowerShell):
 
 ```bash
 docker exec -it rabbitmq-streams-lab sh
 
-# Chạy các dòng sau bên trong container:
+# Run the following lines inside the container:
 rabbitmqctl set_policy order-stream-retention \
   '^orders[.]events[.]' \
   '{"max-age":"7D","max-length-bytes":10000000000}' \
@@ -217,73 +217,73 @@ rabbitmqctl set_policy order-stream-retention \
 rabbitmqctl list_policies
 ```
 
-Giải thích lệnh:
+Command explanation:
 
-- `order-stream-retention`: tên policy trong vhost mặc định `/`.
-- `^orders[.]events[.]`: regex chỉ khớp các stream bắt đầu với `orders.events.`.
-- `--apply-to streams`: không ảnh hưởng classic hoặc quorum queue cùng vhost.
-- `--priority 5`: độ ưu tiên khi có nhiều policy trùng mẫu; policy ưu tiên cao nhất sẽ có hiệu lực.
+- `order-stream-retention`: policy name in the default vhost `/`.
+- `^orders[.]events[.]`: regex matching only streams starting with `orders.events.`.
+- `--apply-to streams`: does not affect classic or quorum queues in the same vhost.
+- `--priority 5`: priority when multiple policies match the same pattern; the highest-priority policy takes effect.
 
-RabbitMQ cho phép **cập nhật** `max-age` và `max-length-bytes` của stream bằng policy, và đối với cấu hình stream, policy có thể ghi đè các queue argument tương ứng. Vì chỉ có **một policy áp dụng thực tế** cho mỗi stream, nếu muốn giữ cả hai giới hạn, hãy đưa cả hai khóa vào cùng định nghĩa policy.
+RabbitMQ allows **updating** a stream's `max-age` and `max-length-bytes` via policies, and for stream configuration, a policy can override the corresponding queue arguments. Because only **one effective policy** applies per stream, if you want to keep both limits, include both keys in the same policy definition.
 
-Trong RabbitMQ Management có thể dùng **Admin → Policies** để tạo policy với `Apply to = Streams`, nhập `max-age = 7D` và `max-length-bytes = 10000000000`. Kiểm tra vhost, regex và policy ưu tiên trước khi kết luận cấu hình đã áp dụng.
+In RabbitMQ Management, you can use **Admin → Policies** to create a policy with `Apply to = Streams`, entering `max-age = 7D` and `max-length-bytes = 10000000000`. Check the vhost, regex, and policy priority before concluding the configuration has taken effect.
 
-**Không sử dụng policy để đổi `x-queue-type`.** Loại queue được quyết định lúc tạo. Việc thêm `stream-max-segment-size-bytes` vào policy sau khi stream đã được tạo cũng không khiến kích thước segment của stream đang tồn tại thay đổi.
+**Do not use a policy to change `x-queue-type`.** The queue type is decided at creation time. Adding `stream-max-segment-size-bytes` to a policy after a stream has already been created also does not change the segment size of the existing stream.
 
-## 8. Chọn giới hạn phù hợp với lưu lượng
+## 8. Choosing Limits Appropriate for Traffic
 
-Giả sử có 100 sự kiện/giây, kích thước payload trung bình 1 KiB, cần lưu tối đa 7 ngày:
+Suppose you have 100 events/second, an average payload size of 1 KiB, and need to retain up to 7 days:
 
 ```text
-Dữ liệu thô/ngày
-  = 100 sự kiện/s × 1.024 byte × 86.400 s
-  = 8.847.360.000 byte ≈ 8,85 GB/ngày
+Raw data/day
+  = 100 events/s × 1,024 bytes × 86,400 s
+  = 8,847,360,000 bytes ≈ 8.85 GB/day
 
-Dữ liệu thô/7 ngày
-  ≈ 61,93 GB cho một bản sao stream
+Raw data/7 days
+  ≈ 61.93 GB for one stream copy
 
-Nếu có 3 replica
-  ≈ 185,8 GB dữ liệu thô trên toàn cụm
+With 3 replicas
+  ≈ 185.8 GB of raw data cluster-wide
 ```
 
-Các số trên **chưa tính** phần metadata, segment/index, offset tracking, biến động kích thước thông điệp, không gian trống dự phòng và chi phí hệ thống tệp. Cũng cần tính số replica thực tế và phân bố lưu trữ theo node.
+These numbers **do not yet include** metadata, segment/index files, offset tracking, message size variance, spare headroom, and filesystem overhead. You also need to factor in the actual replica count and storage distribution across nodes.
 
-Với lưu lượng này, cấu hình `max-length-bytes = 10 GB` sẽ có nguy cơ xóa dữ liệu cũ sau khoảng hơn một ngày, dù `max-age = 7D`. Cần tăng giới hạn dung lượng, giảm thời gian lưu hoặc lưu trữ sự kiện cũ sang kho dữ liệu khác.
+At this traffic rate, configuring `max-length-bytes = 10 GB` risks deleting old data after just over a day, even with `max-age = 7D`. You would need to increase the size limit, shorten the retention duration, or archive old events to another data store.
 
-Khi lựa chọn cấu hình:
+When choosing your configuration:
 
-1. Xác định **mức replay tối đa** mà ứng dụng thực sự cần: 30 phút, 24 giờ, 7 ngày hay lâu hơn.
-2. Đo **lưu lượng cực đại** và kích thước thông điệp thực tế, không chỉ giá trị trung bình.
-3. Ước tính dung lượng cho mọi replica, thêm dư địa cho segment đang ghi và biến động tải.
-4. Chọn kích thước segment hợp lý: segment lớn thường giảm chi phí quản lý file nhưng làm việc thu dọn dữ liệu kém chính xác hơn; segment quá nhỏ có thể tăng overhead.
-5. Giám sát mức sử dụng đĩa, dung lượng stream, tốc độ ghi, tuổi dữ liệu cũ nhất và độ trễ consumer để điều chỉnh trước khi dữ liệu cần replay bị xóa.
+1. Determine the **maximum replay horizon** the application truly needs: 30 minutes, 24 hours, 7 days, or longer.
+2. Measure **peak traffic** and actual message sizes, not just averages.
+3. Estimate storage across all replicas, adding headroom for the active segment and load spikes.
+4. Pick a reasonable segment size: larger segments generally reduce file management overhead but make data cleanup coarser; overly small segments can increase overhead.
+5. Monitor disk usage, stream size, write rate, oldest data age, and consumer lag to adjust before replayable data is deleted.
 
-## 9. Thực hành kiểm tra và xử lý sự cố
+## 9. Hands-On Verification and Troubleshooting
 
-**Bài thực hành:** Tạo `orders.events.stream` theo mục 4; mở giao diện `http://localhost:15672`, tìm stream trong **Queues and Streams**, kiểm tra loại `stream` và các arguments đã khai báo. Sau đó áp policy mục 7 và xem policy nào đang có hiệu lực. Dùng publisher ghi nhiều sự kiện và một consumer đọc lại từ offset đầu tiên còn tồn tại; kiểm tra rằng việc đọc không làm giảm log như classic queue.
+**Practice exercise:** Create `orders.events.stream` as in Section 4; open `http://localhost:15672`, locate the stream under **Queues and Streams**, and verify the `stream` type and declared arguments. Next, apply the policy from Section 7 and inspect which policy is effective. Use a publisher to write multiple events and a consumer to read from the earliest existing offset; verify that reading does not shrink the log like a classic queue.
 
-Để quan sát retention rõ hơn trong môi trường thử nghiệm riêng, có thể tạo một stream tên khác với `x-max-age = "1m"`, `x-max-length-bytes` thấp và segment nhỏ, sau đó ghi đủ dữ liệu để tạo **nhiều** segment. Không mong đợi thông điệp biến mất ngay khi đồng hồ sang phút tiếp theo: tiến trình xóa phụ thuộc segment. Không dùng bài thử này trên stream dữ liệu thật.
+To observe retention more clearly in an isolated test environment, you can create another stream with `x-max-age = "1m"`, a low `x-max-length-bytes`, and a small segment size, then write enough data to create **multiple** segments. Do not expect messages to vanish the instant the clock crosses into the next minute: deletion depends on segments. Do not run this test on a stream holding real data.
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| Khai báo lại báo `PRECONDITION_FAILED` | Cùng tên queue nhưng loại queue hoặc arguments không tương thích | Kiểm tra khai báo cũ; dùng policy để đổi retention thay vì redeclare |
-| Không kết nối được cổng `5552` | Chưa bật `rabbitmq_stream` hoặc chưa mở cổng, advertised host sai | Xem plugin, cấu hình listener và host công bố của stream protocol |
-| Retention không xóa đúng thời điểm hoặc chính xác 10 GB | Xóa theo segment; stream ít lưu lượng chưa xoay segment | Xem kích thước segment, tốc độ ghi và thời gian quan sát |
-| Policy đã tạo nhưng không có tác dụng | Sai vhost, regex, `apply-to` hoặc ưu tiên bị policy khác lấn át | Kiểm tra `list_policies` và effective policy trong Management |
-| Consumer không thể replay offset quá cũ | Segment chứa offset đó đã bị retention xóa | Đọc từ offset sớm nhất còn tồn tại hoặc khôi phục từ kho lưu trữ ngoài |
-| Đĩa tăng nhanh mặc dù có retention | Giới hạn quá cao, replica nhân dung lượng, backlog lớn hoặc chưa cleanup | Đo dung lượng từng node/replica; kiểm tra giới hạn và tốc độ ghi |
+| Redeclaration returns `PRECONDITION_FAILED` | Same queue name with incompatible queue type or arguments | Check the existing declaration; use a policy to change retention instead of redeclaring |
+| Cannot connect to port `5552` | `rabbitmq_stream` not enabled, port not open, or wrong advertised host | Inspect enabled plugins, listener config, and stream protocol advertised host |
+| Retention does not delete at the exact time or exact 10 GB | Deletion is segment-based; low-traffic stream has not rotated segments | Check segment size, write rate, and observation window |
+| Policy created but has no effect | Wrong vhost, regex, `apply-to`, or overridden by another higher-priority policy | Run `list_policies` and check effective policy in Management |
+| Consumer cannot replay a very old offset | The segment containing that offset was deleted by retention | Read from the earliest existing offset or restore from external storage |
+| Disk grows rapidly despite retention | Limits set too high, replicas multiply disk usage, large backlog, or cleanup not triggered yet | Measure disk usage per node/replica; check limits and write rate |
 
-## 10. Những điểm cần ghi nhớ
+## 10. Key Takeaways
 
-- Tạo stream bằng `x-queue-type = stream` lúc khai báo hoặc dùng `Environment.streamCreator()` của Java Stream Client.
-- `x-max-age` và `x-max-length-bytes` có thể kết hợp; chúng lần lượt tương ứng với `max-age` và `max-length-bytes` trong policy.
-- RabbitMQ thu dọn **segment cũ**, vì vậy retention không phải bảo đảm xóa đúng từng giây hay giữ dung lượng đúng từng byte.
-- Consumer có thể replay thông điệp còn lưu, nhưng không đọc lại được segment đã bị retention xóa.
-- Chọn retention dựa trên nhu cầu replay, lưu lượng, số replica và dung lượng đĩa; theo dõi nó như một phần vận hành RabbitMQ.
+- Create a stream using `x-queue-type = stream` at declaration time, or use `Environment.streamCreator()` in the Java Stream Client.
+- `x-max-age` and `x-max-length-bytes` can be combined; they correspond to `max-age` and `max-length-bytes` in policies, respectively.
+- RabbitMQ cleans up **old segments**, so retention is neither a per-second expiration guarantee nor a per-byte exact cap.
+- Consumers can replay retained messages, but cannot re-read segments already deleted by retention.
+- Choose retention based on replay requirements, traffic, replica count, and disk capacity; monitor it as part of RabbitMQ operations.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): khai báo AMQP, queue arguments, retention và semantics theo segment.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): cách tạo policy, `apply-to streams`, độ ưu tiên và phạm vi vhost.
-- [RabbitMQ Stream Java Client — Reference Guide](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `StreamCreator`, `maxAge`, `maxLengthBytes` và vận hành retention.
-- [RabbitMQ Stream Java Client — StreamCreator API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/StreamCreator.html): chữ ký method dùng trong ví dụ Java.
+- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): AMQP declaration, queue arguments, retention, and segment-based semantics.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): how to create policies, `apply-to streams`, priorities, and vhost scope.
+- [RabbitMQ Stream Java Client — Reference Guide](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `StreamCreator`, `maxAge`, `maxLengthBytes`, and retention behavior.
+- [RabbitMQ Stream Java Client — StreamCreator API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/StreamCreator.html): method signatures used in the Java examples.

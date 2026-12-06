@@ -1,522 +1,522 @@
-# Phân biệt điều kiện kích hoạt, yếu tố góp phần và lỗ hổng kiểm soát
+# Distinguishing Trigger Conditions, Contributing Factors, and Control Gaps
 
-Sau một sự cố, nhóm thường tìm thấy nhiều sự kiện gần thời điểm outage: một lần deploy, một thay đổi cấu hình, database tăng latency, retry tăng, cảnh báo không được gửi hoặc một runbook không được sử dụng. Nếu gọi tất cả là “nguyên nhân”, báo cáo sẽ không giải thích được yếu tố nào làm sự cố bắt đầu, yếu tố nào khiến nó lan rộng và hàng rào nào đáng lẽ phải ngăn hoặc giảm tác động. Nếu chỉ chọn một nguyên nhân duy nhất, nhóm có thể bỏ qua các điều kiện đã khiến một thay đổi nhỏ trở thành incident lớn.
+After an incident, teams often find multiple events near the outage window: a deployment, a config change, rising database latency, increased retries, an alert that did not fire, or a runbook that went unused. Calling all of them "causes" fails to explain which factor started the incident, which caused it to spread, and which barriers should have prevented or mitigated the impact. Picking only a single cause risks overlooking the conditions that turned a minor change into a major incident.
 
-**Phân biệt điều kiện kích hoạt, yếu tố góp phần và lỗ hổng kiểm soát** là năng lực xây dựng lời giải thích nhân quả có bằng chứng, có thể kiểm tra và có ích cho cải tiến. Nhóm cần xác định điều kiện hoặc sự kiện kích hoạt đường dẫn lỗi; những điều kiện làm lỗi dễ xảy ra hơn, nghiêm trọng hơn hoặc kéo dài hơn; và các kiểm soát dự kiến ngăn ngừa, phát hiện, giới hạn hoặc phục hồi nhưng không tồn tại, không bao phủ hoặc không hoạt động như mong đợi.
+**Distinguishing trigger conditions, contributing factors, and control gaps** is the ability to build an evidence-backed, testable, and actionable causal explanation. Teams must identify the condition or event that activated the failure path; the conditions that made failure more likely, more severe, or longer-lasting; and the controls expected to prevent, detect, contain, or recover that were absent, lacked coverage, or failed to operate as expected.
 
-Ba nhóm khái niệm có thể liên quan nhưng không thay thế nhau. Một deployment có thể là trigger; retry policy và connection pool có thể là contributing factors; giới hạn concurrency hoặc cảnh báo saturation không hiệu quả có thể là control gaps. Cần chứng minh từng quan hệ bằng timeline, telemetry, cấu hình, change record, hành vi thực tế và phỏng vấn người tham gia. Mục tiêu là hiểu hệ thống đã tạo ra kết quả như thế nào để thiết kế kiểm soát tốt hơn, không tìm một cá nhân để quy trách nhiệm.
+These three concepts can be related, yet are not interchangeable. A deployment may be a trigger; retry policies and connection pools may be contributing factors; missing concurrency limits or ineffective saturation alerts may be control gaps. Each relationship must be supported by timelines, telemetry, configurations, change records, observed behavior, and participant interviews. The goal is to understand how the system produced the outcome in order to design better controls, not to find an individual to blame.
 
-Bài học thuộc chương **Phân tích sau sự cố** của module `DEVOPS_INCIDENT_MANAGEMENT`. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài học này tập trung vào cách phân loại và kiểm chứng các thành phần của lời giải thích nhân quả sau incident.
+This lesson belongs to the **Post-Incident Analysis** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module. The module builds service incident management capabilities from detection, impact classification, and Incident Command organization to investigation, mitigation, and recovery verification, alongside emergency communication, blameless postmortems, runbook improvements, and response drills. This lesson focuses on how to classify and verify the components of a post-incident causal explanation.
 
-## Mục tiêu học tập
+## Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt trigger condition, contributing factor, control gap, symptom và impact.
-2. Dựng timeline để xác định sự kiện khởi phát và các điều kiện đã tồn tại trước đó.
-3. Dùng evidence để kiểm tra quan hệ nhân quả thay vì suy luận từ việc hai sự kiện xảy ra gần nhau.
-4. Phân tích cách yếu tố góp phần làm tăng xác suất, blast radius, mức độ hoặc thời lượng incident.
-5. Đánh giá kiểm soát theo thiết kế, triển khai, phạm vi bao phủ, vận hành và hiệu quả thực tế.
-6. Dùng counterfactual và causal graph một cách thận trọng, có nêu giới hạn.
-7. Viết causal statement trung tính, có nguồn và thể hiện nhiều lớp nguyên nhân.
-8. Chuyển phát hiện thành hành động cải tiến có owner, tiêu chí kiểm chứng và thời hạn.
+1. Distinguish trigger conditions, contributing factors, control gaps, symptoms, and impact.
+2. Build a timeline to identify the initiating event and pre-existing conditions.
+3. Use evidence to test causal relationships rather than inferring causation from temporal proximity.
+4. Analyze how contributing factors increase incident likelihood, blast radius, severity, or duration.
+5. Evaluate controls across design, implementation, coverage, operation, and actual effectiveness.
+6. Use counterfactuals and causal graphs carefully, stating their limitations.
+7. Write neutral, sourced causal statements that reflect multiple causal layers.
+8. Convert findings into improvement actions with owners, verification criteria, and deadlines.
 
-## 1. Ba khái niệm và vai trò của chúng
+## 1. The Three Concepts and Their Roles
 
-### 1.1. Điều kiện kích hoạt (trigger condition)
+### 1.1. Trigger Condition
 
-Trigger condition là sự kiện hoặc điều kiện làm một failure path bắt đầu biểu hiện thành sự cố trong bối cảnh cụ thể. Nó thường gần với thời điểm incident khởi phát, nhưng không nhất thiết là nguyên nhân sâu xa hoặc yếu tố duy nhất.
+A trigger condition is an event or condition that causes a failure path to begin manifesting as an incident in a specific context. It is often close to incident onset, but is not necessarily the root cause or the sole factor.
 
-Ví dụ:
+Examples:
 
-- Một bản deploy đưa code path mới vào serving traffic.
-- Certificate hết hạn khiến TLS handshake thất bại.
-- Một upstream provider bắt đầu timeout.
-- Một batch job bắt đầu xử lý một tập dữ liệu bất thường.
-- Traffic vượt ngưỡng mà một shard hoặc connection pool có thể xử lý.
-- Một feature flag bật hành vi mới cho cohort production.
+- A deployment introduces a new code path to serving traffic.
+- A certificate expires, causing TLS handshakes to fail.
+- An upstream provider starts timing out.
+- A batch job begins processing an unusual dataset.
+- Traffic crosses a threshold that a shard or connection pool can handle.
+- A feature flag enables new behavior for a production cohort.
 
-Một trigger có thể chỉ kích hoạt lỗi khi các điều kiện nền đã tồn tại. Một deployment không tự nó chứng minh có bug; certificate expiry có thể là thời điểm lỗi biểu hiện, trong khi thiếu quy trình gia hạn mới là lỗ hổng kiểm soát.
+A trigger may only activate failure when pre-existing background conditions are present. A deployment does not by itself prove a bug; certificate expiry may be when the failure surfaced, whereas missing a renewal process is the control gap.
 
-### 1.2. Yếu tố góp phần (contributing factor)
+### 1.2. Contributing Factor
 
-Contributing factor là điều kiện, đặc điểm thiết kế, trạng thái hoặc hành vi làm tăng khả năng xảy ra incident, làm tăng mức độ tác động, mở rộng phạm vi hoặc kéo dài thời gian phục hồi. Nó có thể tồn tại từ lâu trước trigger.
+A contributing factor is a condition, design characteristic, state, or behavior that increases incident likelihood, magnifies impact, widens scope, or prolongs recovery. It may have existed long before the trigger.
 
-Ví dụ:
+Examples:
 
-- Retry không có jitter làm khuếch đại tải.
-- Một hot shard khiến chỉ một cohort dễ bị ảnh hưởng.
-- Timeout quá dài giữ thread và connection lâu hơn.
-- Cache TTL dài làm trạng thái cũ tiếp tục được hiển thị.
-- Một dependency không có bulkhead làm lỗi lan sang caller khác.
-- Runbook thiếu bước xác minh side effect sau rollback.
+- Retries without jitter amplify load.
+- A hot shard makes a single cohort vulnerable.
+- Overly long timeouts hold threads and connections longer.
+- Long cache TTLs keep stale state visible.
+- A dependency lacks a bulkhead, letting failures cascade to other callers.
+- A runbook lacks a step to verify side effects after rollback.
 
-Contributing factor có thể là đặc tính hệ thống đã biết, trade-off có chủ đích hoặc một điều kiện bất thường. Muốn gọi nó là yếu tố góp phần, phải giải thích nó thay đổi xác suất, scope, severity hoặc duration như thế nào.
+A contributing factor can be a known system trait, an intentional trade-off, or an unusual condition. To call it a contributing factor, explain how it changed likelihood, scope, severity, or duration.
 
-### 1.3. Lỗ hổng kiểm soát (control gap)
+### 1.3. Control Gap
 
-Control gap là khoảng trống giữa mức bảo vệ được kỳ vọng và khả năng bảo vệ thực tế. Một kiểm soát có thể thiếu, thiết kế không phù hợp, triển khai sai, không bao phủ đúng phạm vi, bị vô hiệu, không được vận hành hoặc không tạo ra tín hiệu có thể hành động.
+A control gap is the difference between expected protection and actual protection capability. A control may be missing, poorly designed, misimplemented, lacking proper coverage, disabled, unoperated, or failing to produce actionable signals.
 
-Ví dụ:
+Examples:
 
-- Không có cơ chế tự động gia hạn certificate và không có owner chịu trách nhiệm.
-- Có cảnh báo certificate expiry nhưng không có route tới on-call đang trực.
-- Canary chỉ đo process health, không đo business completion.
-- Retry policy không có budget hoặc giới hạn tổng số attempt.
-- Không có idempotency guard cho một operation có side effect tài chính.
-- Backup được tạo nhưng chưa từng kiểm tra khả năng restore.
+- No automated certificate renewal mechanism and no accountable owner.
+- A certificate expiry alert exists, yet lacks a route to active on-call.
+- Canaries measure only process health, not business completion.
+- Retry policies lack budgets or total attempt caps.
+- No idempotency guard for an operation with financial side effects.
+- Backups are created, yet restore capability has never been tested.
 
-Control gap không mặc nhiên có nghĩa ai đó đã làm sai. Cần xác định kiểm soát nào được kỳ vọng, vì sao kỳ vọng đó hợp lý, phạm vi áp dụng và evidence cho thấy nó không đạt mục tiêu.
+A control gap does not automatically mean someone erred. Identify which control was expected, why that expectation was reasonable, its intended scope, and evidence showing it failed to meet its objective.
 
-### 1.4. Bảng phân biệt nhanh
+### 1.4. Quick Distinction Table
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 |---|---|---|
-| Trigger condition | Điều gì làm failure path bắt đầu biểu hiện lúc đó? | Certificate hết hạn |
-| Contributing factor | Điều gì làm sự cố dễ xảy ra hơn, nặng hơn hoặc lâu hơn? | Không có certificate cache/rotation overlap |
-| Control gap | Hàng rào nào đáng lẽ ngăn, phát hiện hoặc giới hạn nhưng không hiệu quả? | Không có cảnh báo expiry đủ sớm tới đúng owner |
-| Symptom | Hệ thống quan sát thấy biểu hiện gì? | TLS handshake errors |
-| Impact | Người dùng/nghiệp vụ chịu hậu quả gì? | Login thất bại |
-| Recovery action | Việc gì làm hệ thống trở lại trạng thái chấp nhận được? | Cấp và triển khai certificate hợp lệ |
+| Trigger condition | What caused the failure path to start manifesting then? | Certificate expired |
+| Contributing factor | What made the incident likelier, worse, or longer? | No certificate cache/rotation overlap |
+| Control gap | Which barrier should have prevented, detected, or contained it yet failed? | No sufficiently early expiry alert to the right owner |
+| Symptom | What observable behavior did the system show? | TLS handshake errors |
+| Impact | What consequence did users/business suffer? | Login failures |
+| Recovery action | What brought the system back to an acceptable state? | Issued and deployed a valid certificate |
 
-Một sự kiện có thể là trigger trong một phân tích và là contributing factor trong phân tích khác, tùy câu hỏi và phạm vi. Phải ghi rõ causal claim đang giải thích điều gì.
+An event may be a trigger in one analysis and a contributing factor in another, depending on the question and scope. State clearly what each causal claim explains.
 
-## 2. Đặt ba khái niệm vào chuỗi sự cố
+## 2. Placing the Three Concepts in the Incident Chain
 
-Một mô hình hữu ích là nhìn incident qua các giai đoạn:
+A useful model views an incident across stages:
 
-1. **Điều kiện nền:** kiến trúc, capacity, dependency, policy và controls trước incident.
-2. **Trigger:** sự kiện/điều kiện làm failure path bắt đầu biểu hiện.
-3. **Failure mechanism:** cách thành phần kỹ thuật chuyển từ trạng thái bình thường sang lỗi.
-4. **Contributing factors:** điều kiện làm failure dễ xuất hiện, khuếch đại hoặc kéo dài.
-5. **Control performance:** hàng rào phòng ngừa, phát hiện, containment và recovery đã hoạt động thế nào.
-6. **Impact:** user journey, dữ liệu, doanh thu, SLA hoặc hoạt động bị ảnh hưởng.
-7. **Recovery:** hành động đưa hệ thống về trạng thái có thể chấp nhận và xác minh kết quả.
+1. **Background conditions:** architecture, capacity, dependencies, policies, and controls prior to the incident.
+2. **Trigger:** event/condition causing the failure path to start manifesting.
+3. **Failure mechanism:** how the technical component transitioned from normal to failing state.
+4. **Contributing factors:** conditions making failure likelier, amplified, or prolonged.
+5. **Control performance:** how preventive, detective, containment, and recovery barriers behaved.
+6. **Impact:** affected user journeys, data, revenue, SLAs, or operations.
+7. **Recovery:** actions restoring an acceptable state and verifying results.
 
 ```mermaid
 flowchart TD
-    A["Điều kiện nền của hệ thống"] --> B["Trigger condition"]
+    A["System background conditions"] --> B["Trigger condition"]
     A --> C["Contributing factors"]
     B --> D["Failure mechanism"]
     C --> D
     D --> E["Symptom / service degradation"]
     E --> F["User and business impact"]
-    G["Preventive controls"] -. "có thể ngăn trigger/failure path" .-> D
-    H["Detective controls"] -. "có thể phát hiện sớm" .-> E
-    I["Mitigating controls"] -. "giới hạn lan rộng" .-> F
-    J["Recovery controls"] -. "hỗ trợ phục hồi" .-> K["Verified recovery"]
+    G["Preventive controls"] -. "may prevent trigger/failure path" .-> D
+    H["Detective controls"] -. "may detect early" .-> E
+    I["Mitigating controls"] -. "limit spread" .-> F
+    J["Recovery controls"] -. "support recovery" .-> K["Verified recovery"]
     F --> K
 ```
 
-Sơ đồ không phải chuỗi nhân quả tự động. Các mũi tên là quan hệ cần kiểm tra. Một control có thể hoạt động đúng nhưng không được thiết kế để ngăn loại lỗi đó; một control có thể phát hiện symptom nhưng không giảm impact nếu không có owner hoặc runbook hành động.
+The diagram is not an automatic causal chain. Arrows represent relationships requiring verification. A control might work as configured yet not be designed for that failure type; a control might detect a symptom without reducing impact if there is no owner or actionable runbook.
 
-## 3. Phân biệt trigger với nguyên nhân sâu hơn
+## 3. Distinguishing Triggers from Deeper Causes
 
-Trigger thường trả lời câu hỏi “vì sao sự cố biểu hiện vào lúc đó?”, còn phân tích sau incident cần giải thích “vì sao hệ thống cho phép trigger này dẫn tới impact như vậy?”.
+A trigger typically answers "why did the incident manifest at that moment?", while post-incident analysis must explain "why did the system allow this trigger to produce this impact?".
 
-Ví dụ: một lần deploy làm request timeout tăng.
+Example: a deployment increases request timeouts.
 
-- Trigger candidate: traffic bắt đầu đi qua revision mới lúc 10:05.
-- Failure mechanism: revision mới mở thêm query đồng bộ trên critical path.
-- Contributing factor: query có fan-out lớn; connection pool dùng chung với operation khác.
-- Control gap: canary không theo dõi DB wait và business completion; không có guardrail tự động dừng rollout.
-- Impact: checkout completion giảm ở cohort nhận revision mới.
+- Trigger candidate: traffic began hitting the new revision at 10:05.
+- Failure mechanism: the new revision introduced extra synchronous queries on the critical path.
+- Contributing factor: queries had wide fan-out; connection pool was shared with other operations.
+- Control gap: canary did not track DB wait or business completion; no automated guardrail halted rollout.
+- Impact: checkout completion dropped in the cohort receiving the new revision.
 
-Nếu chỉ ghi “deploy gây outage”, hành động khắc phục có thể dừng ở việc thêm bước phê duyệt deploy. Nhưng nếu thiếu guardrail, query fan-out và pool isolation vẫn có thể gây incident ở lần thay đổi tiếp theo.
+If the report only says "deploy caused outage," remediation might stop at adding a deploy approval gate. Yet without guardrails, query fan-out and pool coupling can still trigger incidents in future changes.
 
-### 3.1. Trigger không phải lúc nào cũng là change gần nhất
+### 3.1. A Trigger Is Not Always the Most Recent Change
 
-Một change gần thời điểm incident có thể chỉ trùng hợp. Các trigger khác có thể gồm:
+A change near the incident may be coincidental. Other triggers include:
 
-- Một workload định kỳ bắt đầu.
-- Một quota đạt ngưỡng.
-- Một certificate/token đến thời điểm hết hạn.
-- Một dependency thay đổi trạng thái.
-- Một điều kiện dữ liệu hiếm xuất hiện.
-- Một traffic pattern theo giờ/ngày.
+- A scheduled workload starting.
+- A quota reaching its limit.
+- A certificate/token reaching expiry.
+- A dependency changing state.
+- A rare data condition appearing.
+- An hourly/daily traffic pattern.
 
-Đối chiếu cả sự kiện hệ thống và điều kiện tự nhiên. Không mặc định “change gần nhất” là trigger.
+Cross-check both system events and natural conditions. Never assume "most recent change" equals trigger.
 
-### 3.2. Trigger có thể là tổ hợp điều kiện
+### 3.2. A Trigger Can Be a Combination of Conditions
 
-Một incident có thể cần nhiều điều kiện đồng thời:
+An incident may require multiple concurrent conditions:
 
-- Traffic tăng vượt ngưỡng.
-- Một shard đã có hot key.
-- Retry policy không giới hạn.
+- Traffic crosses a threshold.
+- A shard already has a hot key.
+- Retry policy is unbounded.
 
-Không điều kiện nào riêng lẻ đủ gây outage, nhưng tổ hợp tạo failure path. Trong trường hợp này, ghi trigger condition là sự kết hợp đã được chứng minh, hoặc ghi rõ sự kiện kích hoạt và các điều kiện nền riêng biệt.
+No single condition alone suffices to cause an outage, yet their combination creates the failure path. In such cases, document the trigger condition as the proven combination, or separate the initiating event from pre-existing conditions.
 
-## 4. Phân biệt contributing factor với control gap
+## 4. Distinguishing Contributing Factors from Control Gaps
 
-Hai khái niệm này thường bị gộp vì một control gap có thể làm yếu tố góp phần tồn tại lâu hơn hoặc tác động mạnh hơn. Tuy vậy, chúng trả lời hai câu hỏi khác nhau.
+These two concepts are often conflated because a control gap can let a contributing factor persist longer or hit harder. Yet they answer different questions.
 
-Ví dụ: database overload và không có per-caller concurrency limit.
+Example: database overload and lack of per-caller concurrency limits.
 
-- **Contributing factor:** nhiều caller gửi retry đồng thời làm connection demand tăng.
-- **Control gap:** hệ thống không có giới hạn concurrency/bulkhead theo caller dù đây là một rủi ro đã biết và có thể kiểm soát.
+- **Contributing factor:** multiple callers sent concurrent retries, increasing connection demand.
+- **Control gap:** the system lacked per-caller concurrency limits/bulkheads despite this being a known, controllable risk.
 
-Ví dụ: alert không phát hiện certificate sắp hết hạn.
+Example: alerts failed to catch an expiring certificate.
 
-- **Trigger:** certificate hết hạn.
-- **Contributing factor:** renewal phụ thuộc thao tác thủ công và nhiều owner không rõ.
-- **Control gap:** không có expiry monitor được kiểm tra end-to-end, không có escalation tới owner.
+- **Trigger:** certificate expired.
+- **Contributing factor:** renewal relied on manual steps and fragmented owners.
+- **Control gap:** no expiry monitor tested end-to-end, and no escalation to owners.
 
-Một contributing factor không nhất thiết là control gap. Ví dụ traffic tăng theo mùa là điều kiện bình thường; nếu hệ thống được thiết kế với headroom phù hợp và không có yêu cầu kiểm soát bổ sung bị bỏ sót, không nên tự động gọi traffic tăng là control gap.
+A contributing factor is not automatically a control gap. For example, seasonal traffic growth is a normal condition; if the system was designed with suitable headroom and no expected control was omitted, do not automatically label traffic growth a control gap.
 
-Một control gap cũng có thể không phải contributing factor của incident cụ thể. Ví dụ thiếu backup restore drill là lỗ hổng recovery, nhưng nếu incident không cần restore và không làm tăng duration, không nên tuyên bố nó đã góp phần gây impact.
+Similarly, a control gap might not be a contributing factor to a specific incident. For instance, lacking a backup restore drill is a recovery gap, but if the incident required no restore and duration was unaffected, do not claim it contributed to impact.
 
-## 5. Phân tích kiểm soát theo mục đích
+## 5. Analyzing Controls by Purpose
 
-Controls có thể được chia theo chức năng. Một incident thường cần xem xét nhiều lớp.
+Controls can be grouped by function. An incident usually requires examining multiple layers.
 
-| Loại control | Mục tiêu | Ví dụ |
+| Control Type | Objective | Examples |
 |---|---|---|
-| Preventive | Ngăn điều kiện nguy hiểm hoặc failure path | Schema validation, permission boundary, rate limit |
-| Detective | Phát hiện trạng thái bất thường | SLI alert, integrity check, expiry monitor |
-| Mitigating/containment | Giới hạn tác động khi lỗi đã xảy ra | Circuit breaker, bulkhead, traffic shed, quarantine |
-| Recovery/corrective | Khôi phục trạng thái đúng | Rollback, restore, reconciliation, replay an toàn |
-| Governance/assurance | Bảo đảm controls có owner và được kiểm tra | Access review, restore drill, control test |
+| Preventive | Prevent hazardous conditions or failure paths | Schema validation, permission boundaries, rate limits |
+| Detective | Detect abnormal states | SLI alerts, integrity checks, expiry monitors |
+| Mitigating/containment | Limit impact once failure occurs | Circuit breakers, bulkheads, traffic shedding, quarantine |
+| Recovery/corrective | Restore proper state | Rollback, restore, reconciliation, safe replay |
+| Governance/assurance | Ensure controls are owned and tested | Access reviews, restore drills, control tests |
 
-### 5.1. Control design
+### 5.1. Control Design
 
-Control có được thiết kế để xử lý đúng failure mode không?
+Was the control designed to handle the right failure mode?
 
-- Ngưỡng cảnh báo có phù hợp với business risk?
-- Rate limit có phân đoạn theo caller/tenant?
-- Idempotency key có bao phủ toàn bộ logical operation?
-- Backup có nhất quán và độc lập với failure domain?
-- Rollback có an toàn với schema/data migration?
+- Do alert thresholds align with business risk?
+- Are rate limits segmented by caller/tenant?
+- Do idempotency keys cover the full logical operation?
+- Are backups consistent and independent of the failure domain?
+- Is rollback safe across schema/data migrations?
 
-Một control được thiết kế sai có thể hoạt động đúng theo cấu hình nhưng không bảo vệ mục tiêu cần thiết.
+A poorly designed control may function exactly as configured yet fail to protect the intended objective.
 
-### 5.2. Control implementation
+### 5.2. Control Implementation
 
-Control được triển khai đúng trên môi trường và thành phần cần bảo vệ không?
+Was the control deployed properly to the target environments and components?
 
-- Alert rule có được deploy vào production?
-- Flag/guardrail có bao phủ mọi region?
-- Permission policy có áp dụng cho service account thực tế?
-- Consumer có dùng idempotency middleware?
-- Backup job có ghi đúng database/object store?
+- Was the alert rule deployed to production?
+- Did flags/guardrails cover all regions?
+- Did permission policies apply to the actual service account?
+- Did consumers use the idempotency middleware?
+- Did backup jobs write to the right database/object store?
 
-### 5.3. Control coverage
+### 5.3. Control Coverage
 
-Control có bao phủ đúng cohort, tenant, region, operation và dependency không?
+Did the control cover the right cohorts, tenants, regions, operations, and dependencies?
 
-- Canary chỉ bao phủ web nhưng không bao phủ mobile.
-- Alert theo API availability nhưng bỏ qua async completion.
-- Rate limit áp dụng một service nhưng không áp dụng batch worker.
-- Backup bao phủ database nhưng bỏ sót object storage.
+- Canary covered web, but skipped mobile.
+- Alert tracked API availability, ignoring async completion.
+- Rate limit applied to one service, missing batch workers.
+- Backups covered the database, missing object storage.
 
-Control có thể tồn tại nhưng phạm vi quá hẹp để ngăn incident.
+A control can exist yet cover too narrow a scope to prevent the incident.
 
-### 5.4. Control operation
+### 5.4. Control Operation
 
-Control có chạy và tạo kết quả như thiết kế không?
+Did the control actually run and produce output as designed?
 
-- Job có chạy đúng lịch?
-- Alert có firing?
-- Notification có đến đúng on-call?
-- Runbook có được mở và thực hiện?
-- Restore drill có hoàn thành?
-- Access review có thực sự loại bỏ quyền dư thừa?
+- Did the job run on schedule?
+- Did the alert fire?
+- Did notifications reach the right on-call?
+- Was the runbook opened and followed?
+- Did restore drills complete?
+- Did access reviews actually remove excess privileges?
 
-### 5.5. Control effectiveness
+### 5.5. Control Effectiveness
 
-Control có đạt mục tiêu trong điều kiện incident thực tế không?
+Did the control achieve its goal under real incident conditions?
 
-- Alert phát hiện đủ sớm để giảm impact?
-- Circuit breaker mở trước khi caller cạn pool?
-- Canary dừng trước khi rollout mở rộng?
-- Backup có thể restore trong RTO/RPO?
-- Runbook có giúp người trực thực hiện containment an toàn?
+- Did the alert detect early enough to reduce impact?
+- Did the circuit breaker trip before callers exhausted the pool?
+- Did the canary halt before rollout expanded?
+- Could backups restore within RTO/RPO?
+- Did the runbook enable on-call to contain safely?
 
-“Control enabled” không đồng nghĩa “control effective”. Cần evidence về kết quả.
+"Control enabled" does not equal "control effective." Evidence of outcomes is required.
 
-## 6. Phân loại control gap
+## 6. Classifying Control Gaps
 
-Khi phát hiện một control không đạt mục tiêu, mô tả gap cụ thể:
+When a control fails to meet its objective, describe the specific gap:
 
-| Loại gap | Dấu hiệu | Ví dụ |
+| Gap Type | Signs | Example |
 |---|---|---|
-| Missing control | Không có hàng rào phù hợp | Không có idempotency cho side effect |
-| Design weakness | Có control nhưng thiết kế không đủ | Alert chỉ dựa vào CPU, bỏ business failure |
-| Implementation defect | Cấu hình/code triển khai sai | Alert route trỏ tới team cũ |
-| Coverage gap | Chỉ bảo vệ một phần | Chỉ canary web, không có mobile cohort |
-| Operational gap | Control không được vận hành đúng | Backup job lỗi nhiều ngày không có escalation |
-| Ownership gap | Không có owner/authority rõ | Certificate renewal không có DRI |
-| Verification gap | Không kiểm tra hiệu quả | Restore chưa từng được test |
-| Response gap | Tín hiệu có nhưng phản ứng chậm/không rõ | Alert firing nhưng không có runbook/ack |
+| Missing control | No suitable barrier exists | No idempotency for side effects |
+| Design weakness | Control exists, yet design is inadequate | Alert relies only on CPU, missing business failures |
+| Implementation defect | Misconfigured or misimplemented code/config | Alert routes to a defunct team |
+| Coverage gap | Protects only a subset | Web canary only, missing mobile cohort |
+| Operational gap | Control is not properly operated | Backup job failed for days with no escalation |
+| Ownership gap | Unclear owner/authority | Certificate renewal lacks a DRI |
+| Verification gap | Effectiveness never tested | Restore has never been tested |
+| Response gap | Signal exists, yet response is slow/unclear | Alert fires with no runbook or ack |
 
-Không phải mọi control gap đều cần thêm một công cụ. Có thể cần thay đổi ownership, policy, thiết kế, telemetry, quy trình hoặc năng lực diễn tập.
+Not every control gap needs a new tool. Solutions may involve ownership, policy, design, telemetry, processes, or drill capabilities.
 
-## 7. Dựng timeline trước khi gắn nhãn nguyên nhân
+## 7. Building a Timeline Before Labeling Causes
 
-Timeline là nền để phân biệt điều kiện đã tồn tại, trigger và phản ứng của controls.
+A timeline provides the foundation for separating pre-existing conditions, triggers, and control responses.
 
-### 7.1. Các mốc nên thu thập
+### 7.1. Milestones to Collect
 
 - Last known good.
-- Condition onset hoặc threshold crossing.
+- Condition onset or threshold crossing.
 - Change proposed/approved/deployed/effective.
 - First technical symptom.
 - First user/business impact.
 - Alert generated, delivered, acknowledged.
-- Incident declared và IC assigned.
+- Incident declared and IC assigned.
 - Mitigation proposed/approved/applied/effective.
-- Impact reduced hoặc recovery criteria đạt.
-- Residual work hoàn tất.
+- Impact reduced or recovery criteria met.
+- Residual work completed.
 
-### 7.2. Dùng timestamp có nguồn và timezone
+### 7.2. Use Sourced Timestamps with Time Zones
 
-Ưu tiên UTC hoặc ISO 8601. Ghi nguồn của timestamp: deployment audit, application log, metric bucket, customer report hoặc incident channel. Nếu clock skew hoặc ingestion delay có thể ảnh hưởng, nêu giới hạn.
+Prefer UTC or ISO 8601. Record each timestamp's source: deployment audit, application log, metric bucket, customer report, or incident channel. Note limitations if clock skew or ingestion lag applies.
 
-Không gộp:
+Do not merge:
 
-- Detection time với impact onset.
-- Command accepted với runtime effective.
-- Service health recovery với business/data recovery.
+- Detection time with impact onset.
+- Command accepted with runtime effective.
+- Service health recovery with business/data recovery.
 
-### 7.3. Timeline mẫu
+### 7.3. Sample Timeline
 
-| Thời điểm UTC | Quan sát | Phân loại ban đầu | Nguồn |
+| Time UTC | Observation | Initial Classification | Source |
 |---|---|---|---|
 | 09:40 | Last known good | Baseline | Business SLI |
-| 09:45 | Revision v2 bắt đầu serving 10% | Candidate trigger | Deployment audit |
-| 09:47 | DB wait tăng ở caller Checkout | Symptom/mechanism candidate | DB telemetry |
-| 09:49 | Checkout completion giảm | User impact | Business metric |
-| 09:51 | Alert firing nhưng không có ack trong 6 phút | Control operation gap candidate | Alert audit |
-| 10:02 | IC được assign | Response milestone | Incident record |
-| 10:08 | Canary giảm về 0%, serving state xác nhận | Mitigation effective | Routing telemetry |
-| 10:14 | Completion cải thiện; pending operations còn | Partial recovery | Business/ledger |
+| 09:45 | Revision v2 began serving 10% | Trigger candidate | Deployment audit |
+| 09:47 | DB wait rose on Checkout callers | Symptom/mechanism candidate | DB telemetry |
+| 09:49 | Checkout completion dropped | User impact | Business metric |
+| 09:51 | Alert fired, unacknowledged for 6 min | Control operation gap candidate | Alert audit |
+| 10:02 | IC assigned | Response milestone | Incident record |
+| 10:08 | Canary reduced to 0%, serving state confirmed | Mitigation effective | Routing telemetry |
+| 10:14 | Completion improved; pending operations remain | Partial recovery | Business/ledger |
 
-Các mốc và tên hệ thống trong bảng là ví dụ. Timeline chỉ ghi điều đã quan sát; cột phân loại là giả thuyết ban đầu, không phải kết luận nhân quả.
+Timestamps and system names are illustrative. Timelines record only observations; the classification column holds initial hypotheses, not final causal conclusions.
 
-## 8. Dùng evidence để kiểm tra từng causal claim
+## 8. Using Evidence to Test Every Causal Claim
 
-Một causal claim nên chỉ rõ:
+A causal claim should specify:
 
-- Thành phần hoặc điều kiện nào?
-- Thay đổi nào xảy ra?
-- Thời điểm và phạm vi nào?
-- Cơ chế kỹ thuật/kinh doanh nào nối nó với impact?
-- Evidence nào hỗ trợ?
-- Evidence nào có thể phản bác?
-- Giới hạn nào còn tồn tại?
+- Which component or condition?
+- What change occurred?
+- At what time and in what scope?
+- Which technical/business mechanism connects it to impact?
+- Which evidence supports it?
+- Which evidence could refute it?
+- What limitations remain?
 
-### 8.1. Evidence matrix
+### 8.1. Evidence Matrix
 
-| Claim | Evidence hỗ trợ | Counter-evidence | Confidence/giới hạn |
+| Claim | Supporting Evidence | Counter-Evidence | Confidence / Limitations |
 |---|---|---|---|
-| Revision v2 kích hoạt lỗi | Error tăng sau khi v2 nhận traffic; chỉ cohort v2 lỗi | Một phần v1 cũng tăng latency | Medium; cần kiểm tra dependency |
-| Retry khuếch đại tải | Attempts/logical operation tăng; DB connection wait tăng | Một caller khác có retry thấp nhưng vẫn lỗi | High cho amplification ở Checkout, chưa phải origin |
-| Alert không giúp phát hiện sớm | Alert firing sau business impact 5 phút; ack muộn | Metric có ingestion delay | Medium; cần kiểm tra rule và routing |
+| Revision v2 triggered errors | Errors rose after v2 received traffic; only v2 cohort failed | Some v1 requests also showed rising latency | Medium; need to check dependency |
+| Retries amplified load | Attempts/logical operation rose; DB connection wait rose | Another caller had low retries yet still failed | High for amplification in Checkout, not yet origin |
+| Alerts failed to detect early | Alert fired 5 min after business impact; ack delayed | Metric has ingestion lag | Medium; need to check rule and routing |
 
-### 8.2. Nguồn evidence
+### 8.2. Evidence Sources
 
-- Deployment/config/feature flag audit.
-- Traces, metrics, logs và event history.
-- Dependency/service map và runtime traffic.
-- Alert rule, notification delivery và acknowledgement logs.
-- Runbook version, access history và incident channel.
-- Backup/restore test, control test và audit reports.
-- Phỏng vấn người trực và domain owners.
+- Deployment, config, and feature flag audits.
+- Traces, metrics, logs, and event history.
+- Dependency/service maps and runtime traffic.
+- Alert rules, notification delivery, and acknowledgement logs.
+- Runbook versions, access history, and incident channels.
+- Backup/restore tests, control tests, and audit reports.
+- Interviews with on-call and domain owners.
 
-Phỏng vấn giúp giải thích bối cảnh và quyết định tại thời điểm đó, nhưng không thay thế telemetry hoặc audit khi cần xác nhận sự kiện.
+Interviews explain context and decisions at the time, but cannot replace telemetry or audits to verify system events.
 
-### 8.3. Đánh giá chất lượng evidence
+### 8.3. Evaluating Evidence Quality
 
-Ghi:
+Document:
 
-- Source có độc lập với symptom đang phân tích không?
-- Timestamp có chính xác và đồng bộ không?
-- Metric có sampling/aggregation không?
-- Logs có retention gap không?
-- Query có cùng scope, unit và window?
-- Evidence có thể tái lập hoặc được reviewer kiểm tra không?
+- Is the source independent of the symptom under analysis?
+- Are timestamps accurate and synchronized?
+- Do metrics have sampling or aggregation?
+- Do logs have retention gaps?
+- Do queries share the same scope, unit, and window?
+- Can evidence be reproduced or verified by reviewers?
 
-Không dùng nhiều nguồn phụ thuộc cùng một pipeline như thể chúng là bằng chứng độc lập.
+Never treat multiple sources sharing the same pipeline as independent corroboration.
 
-## 9. Kiểm tra quan hệ nhân quả thay vì tương quan
+## 9. Testing Causation Instead of Correlation
 
-Hai sự kiện cùng xảy ra không chứng minh sự kiện này gây ra sự kiện kia. Cần một cơ chế hợp lý và evidence nối chúng.
+Two events occurring together do not prove one caused the other. A plausible mechanism and linking evidence are needed.
 
-### 9.1. Các câu hỏi kiểm tra
+### 9.1. Verification Questions
 
-1. Sự kiện được cho là trigger có xảy ra trước failure mechanism không?
-2. Thành phần bị thay đổi có nằm trên path gây symptom không?
-3. Cohort nhận thay đổi có khác cohort không nhận thay đổi?
-4. Có telemetry cho thấy hành vi thay đổi sau trigger?
-5. Có một nguyên nhân chung khác giải thích cả hai không?
-6. Khi mitigation loại bỏ điều kiện nghi ngờ, symptom có giảm theo dự đoán không?
-7. Có counter-evidence nào làm yếu giả thuyết?
+1. Did the candidate trigger occur before the failure mechanism?
+2. Is the changed component on the path producing the symptom?
+3. Did cohorts receiving the change differ from unaffected cohorts?
+4. Does telemetry show behavior changed after the trigger?
+5. Could a common cause explain both?
+6. When mitigation removed the suspected condition, did symptoms drop as predicted?
+7. Is there counter-evidence weakening the hypothesis?
 
-### 9.2. So sánh cohort
+### 9.2. Comparing Cohorts
 
-Ví dụ rollout:
+Rollout example:
 
-- Cohort nhận revision v2.
-- Cohort vẫn ở revision v1.
-- Region dùng dependency endpoint A.
-- Region dùng endpoint B.
-- Operation đi qua code path mới.
-- Operation không đi qua code path đó.
+- Cohort receiving revision v2.
+- Cohort remaining on revision v1.
+- Region using dependency endpoint A.
+- Region using endpoint B.
+- Operations traversing the new code path.
+- Operations bypassing that code path.
 
-So sánh cùng time window và workload càng tương đồng càng tốt. Một cohort không lỗi có thể ít tải hơn hoặc không dùng cùng dependency, vì vậy phải ghi khác biệt.
+Compare over the same time window and as similar workloads as possible. An unaffected cohort might carry less load or hit a different dependency, so note differences.
 
-### 9.3. Thử nghiệm tự nhiên và mitigation
+### 9.3. Natural Experiments and Mitigations
 
-Nếu traffic được chuyển khỏi revision v2 và lỗi giảm ở đúng cohort, đó là evidence hỗ trợ vai trò của v2. Tuy nhiên, nếu cùng lúc database được scale hoặc traffic giảm tự nhiên, không thể gán toàn bộ cải thiện cho rollback. Ghi các thay đổi đồng thời và giới hạn suy luận.
+If traffic shifts off revision v2 and errors drop in that exact cohort, that supports v2's role. However, if the database was scaled or traffic dropped naturally at the same time, you cannot attribute all improvement to rollback. Record concurrent changes and limits of inference.
 
-Không tạo load test, failover hoặc thay đổi production chỉ để kiểm tra giả thuyết nếu không có authority, guardrail và kế hoạch an toàn.
+Never trigger load tests, failovers, or production changes solely to test a hypothesis without authority, guardrails, and a safety plan.
 
-## 10. Counterfactual: điều gì có thể đã khác?
+## 10. Counterfactuals: What Could Have Been Different?
 
-Counterfactual là câu hỏi giả định giúp kiểm tra cơ chế:
+Counterfactuals are hypothetical questions used to test mechanisms:
 
-- Nếu trigger không xảy ra, failure path có biểu hiện không?
-- Nếu contributing factor không tồn tại, impact có nhỏ hơn không?
-- Nếu control hoạt động đúng, incident có được ngăn, phát hiện sớm hoặc giới hạn không?
+- If the trigger hadn't happened, would the failure path have manifested?
+- If the contributing factor hadn't existed, would impact have been smaller?
+- If the control had worked properly, would the incident have been prevented, detected sooner, or contained?
 
-Ví dụ:
+Examples:
 
-- Nếu canary có business SLI guardrail, rollout có dừng trước khi phần lớn traffic nhận revision mới không?
-- Nếu retry có budget và jitter, database có tránh saturation không?
-- Nếu certificate expiry alert được route và acknowledge đúng hạn, outage có thể tránh được không?
-- Nếu backup restore được diễn tập, recovery có thể ngắn hơn không?
+- If the canary had a business SLI guardrail, would rollout have halted before most traffic hit the new revision?
+- If retries had budgets and jitter, would the database have avoided saturation?
+- If certificate expiry alerts were routed and acknowledged on time, could the outage have been avoided?
+- If backup restores had been rehearsed, would recovery have been shorter?
 
-### 10.1. Counterfactual không phải bằng chứng tự thân
+### 10.1. Counterfactuals Are Not Proof on Their Own
 
-Không thể quan sát trực tiếp thế giới giả định. Câu “nếu có alert thì outage đã không xảy ra” cần được kiểm tra:
+Hypothetical worlds cannot be directly observed. A statement like "if there had been an alert, the outage wouldn't have happened" must be tested:
 
-- Alert có thể phát hiện trước impact không?
-- Có người trực và authority hành động không?
-- Runbook có đủ rõ để xử lý không?
-- Hành động có thực sự ngăn failure mechanism không?
-- Có thể vẫn xảy ra qua path khác không?
+- Could the alert have detected before impact?
+- Was someone on-call with authority to act?
+- Was the runbook clear enough to execute?
+- Would the action actually have stopped the failure mechanism?
+- Could it still have happened via another path?
 
-Counterfactual giúp đặt câu hỏi; evidence và kiểm tra khả năng thực thi mới hỗ trợ kết luận.
+Counterfactuals help frame questions; evidence and feasibility checks support conclusions.
 
-## 11. Dùng causal graph để tránh “một nguyên nhân duy nhất”
+## 11. Using Causal Graphs to Avoid "One Single Cause"
 
-Một sự cố thường có nhiều nhánh. Causal graph giúp phân biệt trigger, cơ chế, amplifier và control gaps.
+Incidents typically have multiple branches. A causal graph helps distinguish triggers, mechanisms, amplifiers, and control gaps.
 
 ```mermaid
 flowchart TD
-    A["Revision v2 được đưa vào serving traffic"] --> B["Query fan-out tăng"]
-    C["Hot shard và connection pool dùng chung"] --> D["DB wait tăng"]
+    A["Revision v2 entered serving traffic"] --> B["Query fan-out increased"]
+    C["Hot shard and shared connection pool"] --> D["DB wait increased"]
     B --> D
-    D --> E["Caller timeout"]
-    F["Retry thiếu budget/jitter"] --> G["Attempt volume tăng"]
+    D --> E["Caller timeouts"]
+    F["Retries without budget/jitter"] --> G["Attempt volume increased"]
     E --> G
-    G --> H["Database saturation nặng hơn"]
+    G --> H["Worse database saturation"]
     H --> D
-    I["Canary thiếu business SLI guardrail"] -. "không dừng rollout sớm" .-> J["Traffic tiếp tục mở rộng"]
+    I["Canary lacked business SLI guardrail"] -. "did not halt rollout early" .-> J["Traffic continued expanding"]
     J --> B
-    K["Alert routing/ack chậm"] -. "kéo dài thời gian phát hiện" .-> L["Mitigation bắt đầu muộn"]
-    L --> M["Impact duration tăng"]
-    H --> N["Checkout completion giảm"]
+    K["Slow alert routing/ack"] -. "delayed detection" .-> L["Mitigation started late"]
+    L --> M["Impact duration increased"]
+    H --> N["Checkout completion dropped"]
 ```
 
-Trong ví dụ:
+In this example:
 
-- Revision v2 là trigger candidate.
-- Query fan-out, hot shard và pool sharing là contributing factors.
-- Retry policy có thể là amplifier.
-- Thiếu business guardrail và alert acknowledgement có thể là control gaps.
-- Completion giảm là impact.
+- Revision v2 is a trigger candidate.
+- Query fan-out, hot shard, and pool sharing are contributing factors.
+- Retry policy may be an amplifier.
+- Missing business guardrails and slow alert acknowledgement may be control gaps.
+- Reduced completion is impact.
 
-Mỗi mũi tên cần được xác minh. Sơ đồ này là mô hình phân tích, không phải bằng chứng tự động.
+Every arrow must be verified. This diagram is an analytical model, not automatic proof.
 
-## 12. Phân tích preventive, detective, mitigating và recovery controls
+## 12. Analyzing Preventive, Detective, Mitigating, and Recovery Controls
 
-Đừng chỉ hỏi “tại sao alert không báo?”. Một control có thể thất bại ở nhiều lớp.
+Do not ask only "why didn't the alert fire?". Controls can fail across multiple layers.
 
-### 12.1. Preventive controls
+### 12.1. Preventive Controls
 
-Ví dụ:
+Examples:
 
-- Code review, automated tests, schema validation.
-- Canary limits, feature flags và rollout policy.
-- Capacity planning, rate limit, concurrency cap.
-- Idempotency, unique constraint và transaction boundaries.
-- Access control, least privilege và separation of duties.
+- Code reviews, automated tests, schema validation.
+- Canary limits, feature flags, and rollout policies.
+- Capacity planning, rate limits, concurrency caps.
+- Idempotency, unique constraints, and transaction boundaries.
+- Access controls, least privilege, and separation of duties.
 
-Câu hỏi:
+Questions:
 
-- Control có nhắm đúng failure mode không?
-- Có bao phủ mọi entry point, tenant và region không?
-- Có được kiểm tra với workload/data shape thực tế không?
-- Có bypass path không?
+- Did the control target the right failure mode?
+- Did it cover all entry points, tenants, and regions?
+- Was it tested with realistic workloads/data shapes?
+- Were there bypass paths?
 
-### 12.2. Detective controls
+### 12.2. Detective Controls
 
-Ví dụ:
+Examples:
 
 - Business SLI/SLO alerts.
-- Data invariant checks và reconciliation.
-- Dependency saturation/queue age alerts.
+- Data invariant checks and reconciliation.
+- Dependency saturation and queue-age alerts.
 - Certificate/credential expiry monitoring.
 - Audit log anomaly detection.
 
-Câu hỏi:
+Questions:
 
-- Tín hiệu có thể quan sát được không?
-- Ngưỡng có phù hợp với impact không?
-- Alert có firing đúng lúc không?
-- Notification có đến đúng người và được acknowledge không?
-- Có phân biệt symptom kỹ thuật với user impact không?
+- Was the signal observable?
+- Were thresholds aligned with impact?
+- Did alerts fire on time?
+- Did notifications reach the right person and get acknowledged?
+- Did signals distinguish technical symptoms from user impact?
 
-### 12.3. Mitigating controls
+### 12.3. Mitigating Controls
 
-Ví dụ:
+Examples:
 
-- Circuit breaker, bulkhead, load shedding.
-- Rollback, traffic shift và feature disable.
-- Quarantine tenant/partition.
-- Pause consumer/destructive job.
-- Rate limit và isolation.
+- Circuit breakers, bulkheads, load shedding.
+- Rollbacks, traffic shifts, and feature disables.
+- Tenant/partition quarantine.
+- Pausing consumers or destructive jobs.
+- Rate limits and isolation.
 
-Câu hỏi:
+Questions:
 
-- Control có thể kích hoạt nhanh không?
-- Có giới hạn blast radius không?
-- Có stop condition và rollback path không?
-- Có tạo side effect hoặc data loss không?
+- Could the control activate rapidly?
+- Did it bound blast radius?
+- Did it have stop conditions and rollback paths?
+- Did it introduce side effects or data loss?
 
-### 12.4. Recovery controls
+### 12.4. Recovery Controls
 
-Ví dụ:
+Examples:
 
-- Backup, PITR, restore drills.
-- Replay với idempotency và checkpoint.
+- Backups, PITR, restore drills.
+- Replay with idempotency and checkpoints.
 - Reconciliation/compensation.
-- Runbook và recovery automation.
-- Validation bằng business invariants.
+- Runbooks and recovery automation.
+- Validation via business invariants.
 
-Câu hỏi:
+Questions:
 
-- Backup có độc lập và nhất quán không?
-- Restore đã được thử trong điều kiện gần thực tế chưa?
-- Có giữ được write hợp lệ sau restore point không?
-- Recovery criteria có đo user/business outcome không?
+- Were backups independent and consistent?
+- Had restore been tested under near-production conditions?
+- Were valid writes after the restore point preserved?
+- Did recovery criteria measure user/business outcomes?
 
-## 13. Control gap không đồng nghĩa “thiếu thêm alert”
+## 13. Control Gap Does Not Mean "Just Add Another Alert"
 
-Khi một incident không được phát hiện sớm, phản xạ thường là thêm alert. Nhưng cần tìm control gap cụ thể:
+When an incident goes undetected early, the reflex is often to add alerts. Instead, locate the exact control gap:
 
-- Không có metric cần thiết?
-- Có metric nhưng ngưỡng sai?
-- Alert có firing nhưng không route?
-- Route đúng nhưng on-call không acknowledge?
-- Acknowledge có nhưng không có runbook?
-- Runbook có nhưng không có quyền thực hiện?
-- Mitigation có nhưng không được xác minh?
+- Missing required metric?
+- Metric exists, wrong threshold?
+- Alert fired, yet unrouted?
+- Routed properly, yet unacknowledged by on-call?
+- Acknowledged, yet no runbook?
+- Runbook exists, yet lacked permissions to execute?
+- Mitigation ran, yet went unverified?
 
-Mỗi tình huống cần giải pháp khác nhau. Thêm một alert vào pipeline không có owner hoặc escalation sẽ chỉ tăng noise.
+Each situation requires a different fix. Adding an alert into a pipeline without an owner or escalation path only increases noise.
 
-### 13.1. Phân tích control end-to-end
+### 13.1. End-to-End Control Analysis
 
 ```mermaid
 flowchart LR
@@ -529,189 +529,189 @@ flowchart LR
     G --> H["Escalation / next action"]
 ```
 
-Một control chain chỉ có ích khi tín hiệu đi tới người có thể hành động, hành động được phép và kết quả được kiểm tra. Khi phân tích gap, chỉ rõ node/edge nào thiếu hoặc không hiệu quả.
+A control chain is only useful when signals reach someone who can act, actions are authorized, and results are verified. When analyzing a gap, pinpoint which node or edge is missing or ineffective.
 
-## 14. Ví dụ xuyên suốt: certificate hết hạn
+## 14. End-to-End Example: Certificate Expiration
 
-**Bối cảnh giả định:** Nhiều service trong region A không thể thiết lập TLS tới một dependency sau khi certificate hết hạn.
+**Hypothetical context:** Multiple services in region A could not establish TLS to a dependency after a certificate expired.
 
-### 14.1. Phân loại
+### 14.1. Classification
 
-| Nhóm | Phát hiện |
+| Category | Finding |
 |---|---|
-| Trigger | Certificate đạt expiry time; handshake bắt đầu bị từ chối |
-| Failure mechanism | Peer không chấp nhận certificate chain đã hết hạn |
-| Contributing factors | Renewal thủ công; owner phân tán; một số client không hỗ trợ overlapping certificate |
-| Control gaps | Expiry monitor không route tới đúng on-call; renewal drill không bao phủ dependency này |
-| Impact | Nhiều service không gọi được dependency |
-| Recovery | Cấp certificate mới, triển khai theo thứ tự và xác minh handshake theo cohort |
+| Trigger | Certificate reached expiry time; handshakes began failing |
+| Failure mechanism | Peer rejected expired certificate chain |
+| Contributing factors | Manual renewal; fragmented ownership; some clients lacked overlapping-certificate support |
+| Control gaps | Expiry monitor did not route to the right on-call; renewal drills excluded this dependency |
+| Impact | Multiple services unable to call the dependency |
+| Recovery | Issued new certificate, deployed in sequence, and verified handshakes by cohort |
 
-### 14.2. Evidence cần có
+### 14.2. Required Evidence
 
-- Certificate metadata và expiry timestamp.
-- TLS handshake errors theo service/region.
+- Certificate metadata and expiry timestamp.
+- TLS handshake errors by service/region.
 - Renewal job/audit history.
-- Alert rule, delivery và acknowledgement logs.
-- Inventory consumer và certificate rotation compatibility.
-- Timeline triển khai certificate mới và recovery.
+- Alert rules, delivery, and acknowledgement logs.
+- Consumer inventory and certificate rotation compatibility.
+- Deployment timeline for new certificate and recovery.
 
-### 14.3. Causal statement
+### 14.3. Causal Statement
 
-> “Các kết nối tới dependency bị từ chối sau khi certificate được sử dụng hết hạn. Quy trình gia hạn phụ thuộc thao tác thủ công và không có cảnh báo được route tới owner chịu trách nhiệm trong cửa sổ đủ sớm. Điều này khiến certificate hết hạn trở thành trigger trực tiếp và kéo dài thời gian phát hiện/khôi phục. Phạm vi client chưa hỗ trợ overlapping rotation làm quá trình triển khai certificate mới cần nhiều bước hơn.”
+> "Connections to the dependency were rejected after the active certificate expired. The renewal process relied on manual steps and lacked alerts routed to an accountable owner early enough. This made certificate expiry the direct trigger and prolonged detection and recovery. Clients lacking overlapping rotation support required multi-step rollout of the new certificate."
 
-Không viết “Engineer quên gia hạn”. Câu đó không giải thích vì sao hệ thống phụ thuộc vào một thao tác cá nhân mà không có kiểm soát hiệu quả.
+Do not write "Engineer forgot to renew." That fails to explain why the system depended on an individual manual action without effective controls.
 
-## 15. Ví dụ: retry khuếch đại database incident
+## 15. Example: Retries Amplifying a Database Incident
 
-**Bối cảnh giả định:** Một database shard tăng latency trong giờ cao điểm. Checkout và Reporting đều bắt đầu timeout.
+**Hypothetical context:** A database shard experienced elevated latency during peak hours. Both Checkout and Reporting began timing out.
 
-### 15.1. Phân loại
+### 15.1. Classification
 
-- Trigger candidate: shard latency vượt ngưỡng khi workload cao.
-- Contributing factors: hot key, shared pool và retry đồng bộ.
-- Control gaps: không có per-caller concurrency cap; retry budget không giới hạn tổng attempts; alert tập trung CPU nên phát hiện muộn queue wait.
-- Impact: Checkout completion giảm, Reporting backlog tăng.
+- Trigger candidate: shard latency exceeded threshold under high workload.
+- Contributing factors: hot key, shared pool, and synchronous retries.
+- Control gaps: no per-caller concurrency cap; retry budget did not bound total attempts; CPU-focused alerts detected queue waits late.
+- Impact: Checkout completion fell, Reporting backlog grew.
 
-### 15.2. Phân biệt origin và amplifier
+### 15.2. Distinguishing Origin and Amplifier
 
-Database shard latency có thể khởi phát symptom. Retry policy ở Checkout có thể làm overload nặng hơn. Reporting backlog có thể là residual impact sau khi database phục hồi. Không gọi Checkout là root cause duy nhất chỉ vì retry của nó cao nhất.
+Database shard latency may have initiated symptoms. Checkout's retry policy may have worsened overload. Reporting backlogs may be residual impact after database recovery. Do not label Checkout the sole root cause just because its retry rate was highest.
 
-### 15.3. Hành động cải tiến
+### 15.3. Improvement Actions
 
-- Thiết kế retry budget theo operation và deadline.
-- Thêm jitter và phân tích retry nhiều tầng.
-- Tách bulkhead/pool theo workload.
-- Alert trên connection wait, queue age và business completion.
-- Diễn tập load shedding và recovery backlog.
+- Design per-operation, deadline-aware retry budgets.
+- Add jitter and analyze multi-tier retries.
+- Isolate bulkheads/pools by workload.
+- Alert on connection wait, queue age, and business completion.
+- Rehearse load shedding and backlog recovery.
 
-Mỗi action phải có owner và test chứng minh control hoạt động.
+Each action needs an owner and tests proving the control works.
 
-## 16. Ví dụ: payment duplicate sau timeout
+## 16. Example: Duplicate Payments After Timeout
 
-**Bối cảnh giả định:** Provider đã capture payment nhưng response bị timeout. Client retry và service tạo thêm một logical payment record.
+**Hypothetical context:** Provider captured payment, yet the response timed out. Client retried and the service created a second logical payment record.
 
-### 16.1. Phân loại
+### 16.1. Classification
 
-- Trigger: response timeout sau khi provider nhận request.
-- Failure mechanism: caller không biết transaction đã commit.
-- Contributing factors: retry không giữ idempotency key ổn định; provider callback đến trễ; trạng thái pending không được tra cứu trước retry.
-- Control gaps: không có reconciliation guard trước retry; duplicate detection chỉ chạy batch cuối ngày.
-- Impact: duplicate capture hoặc order/payment state mismatch.
+- Trigger: response timeout after provider received request.
+- Failure mechanism: caller did not know transaction had committed.
+- Contributing factors: retries lacked stable idempotency keys; provider callbacks arrived late; pending state was not queried before retrying.
+- Control gaps: no reconciliation guard prior to retry; duplicate detection ran only as an end-of-day batch.
+- Impact: duplicate captures or order/payment state mismatches.
 
 ### 16.2. Evidence
 
-- Logical operation ID và idempotency key.
-- Provider request/response/receipt.
-- Ledger posting và order state history.
-- Retry attempts và callback timing.
-- Deduplication retention và policy.
+- Logical operation ID and idempotency key.
+- Provider requests, responses, and receipts.
+- Ledger postings and order state history.
+- Retry attempts and callback timing.
+- Deduplication retention and policies.
 
-### 16.3. Phân tích đúng
+### 16.3. Accurate Analysis
 
-Không kết luận “provider gây duplicate” chỉ vì response timeout. Provider có thể đã thực hiện đúng side effect; hệ thống nội bộ thiếu cách xử lý unknown commit outcome. Cần phân biệt provider operation, logical operation và internal record.
+Do not conclude "provider caused duplicates" simply because responses timed out. The provider may have executed the side effect properly; the internal system lacked handling for unknown commit outcomes. Separate provider operations, logical operations, and internal records.
 
-## 17. Ví dụ: backup có nhưng recovery chậm
+## 17. Example: Backups Exist, Yet Recovery Is Slow
 
-**Bối cảnh giả định:** Một batch job làm sai dữ liệu; backup có sẵn nhưng restore mất nhiều giờ vì chưa có restore drill và thiếu log để replay các write hợp lệ.
+**Hypothetical context:** A batch job corrupted data; backups existed, yet restore took hours due to untested restore drills and missing logs to replay valid writes.
 
-- Trigger: batch job chạy với mapping sai.
-- Contributing factors: dữ liệu đầu vào có timezone hiếm; job ghi theo batch lớn; thiếu checkpoint theo tenant.
-- Control gaps: validation trước write không kiểm tra timezone semantics; restore chưa được diễn tập; log/CDC retention không đủ để tái tạo write sau restore point.
-- Impact: dữ liệu sai trên một cohort và thời gian phục hồi kéo dài.
+- Trigger: batch job ran with incorrect mapping.
+- Contributing factors: input data contained a rare time zone; job wrote in large batches; lacked per-tenant checkpoints.
+- Control gaps: pre-write validation ignored time zone semantics; restores had never been rehearsed; log/CDC retention was too short to reconstruct writes after the restore point.
+- Impact: corrupted data across a cohort and prolonged recovery time.
 
-Backup tồn tại là một control được thiết kế, nhưng chưa chứng minh recovery control hiệu quả. Restore drill và replay plan là phần kiểm chứng cần thiết.
+Having backups is a designed control, not proof of an effective recovery control. Restore drills and replay plans are necessary verification.
 
-## 18. Phỏng vấn không đổ lỗi
+## 18. Blameless Interviews
 
-Phỏng vấn giúp tái dựng bối cảnh, thông tin sẵn có và ràng buộc lúc quyết định. Mục tiêu là hiểu công việc thực tế, không tìm người chịu lỗi.
+Interviews reconstruct context, available information, and constraints at decision time. The goal is understanding work-as-done, not finding someone to blame.
 
-### 18.1. Câu hỏi hữu ích
+### 18.1. Helpful Questions
 
-- Bạn đang quan sát điều gì vào thời điểm đó?
-- Bạn có những dashboard, alert hoặc thông tin nào?
-- Điều gì khiến hành động đó có vẻ hợp lý lúc ấy?
-- Runbook/policy hiện có hướng dẫn gì?
-- Có ràng buộc quyền truy cập, thời gian, dependency hoặc staffing nào?
-- Bạn kỳ vọng control nào sẽ phát hiện/ngăn vấn đề?
-- Thông tin nào bạn không có lúc quyết định?
-- Điều gì trong hệ thống khiến việc nhận biết hoặc xử lý khó hơn?
+- What were you observing at that moment?
+- Which dashboards, alerts, or information did you have?
+- What made that action seem reasonable then?
+- What did existing runbooks/policies instruct?
+- Were there constraints in access, time, dependencies, or staffing?
+- Which controls did you expect to detect/prevent the issue?
+- What information did you lack when deciding?
+- What in the system made recognition or handling harder?
 
-### 18.2. Tránh câu hỏi mang tính buộc tội
+### 18.2. Avoid Accusatory Questions
 
-| Tránh hỏi | Nên hỏi |
+| Avoid Asking | Ask Instead |
 |---|---|
-| “Ai deploy bản lỗi?” | “Revision nào nhận traffic và timeline rollout ra sao?” |
-| “Sao không rollback ngay?” | “Những điều kiện và rủi ro nào được cân nhắc trước khi rollback?” |
-| “Ai bỏ qua alert?” | “Alert được route tới đâu, ai nhận được và acknowledgement diễn ra thế nào?” |
-| “Tại sao không làm đúng runbook?” | “Runbook có sẵn, phù hợp và khả thi trong tình huống đó không?” |
-| “Ai làm mất dữ liệu?” | “Mutation path nào tạo thay đổi và audit evidence cho thấy gì?” |
+| "Who deployed the broken build?" | "Which revision received traffic and what did the rollout timeline show?" |
+| "Why didn't you roll back immediately?" | "What conditions and risks were weighed before rolling back?" |
+| "Who ignored the alert?" | "Where did the alert route, who received it, and how did acknowledgement occur?" |
+| "Why didn't you follow the runbook?" | "Was the runbook accessible, accurate, and viable in that situation?" |
+| "Who lost the data?" | "Which mutation path created the change and what does audit evidence show?" |
 
-### 18.3. Bối cảnh công việc
+### 18.3. Work Context
 
-Đánh giá quyết định theo thông tin và công cụ sẵn có tại thời điểm đó, không theo kiến thức có được sau khi biết kết quả. Đây là cách giảm hindsight bias và giữ postmortem tập trung vào thiết kế hệ thống.
+Evaluate decisions against information and tools available at that time, not knowledge gained after learning the outcome. This reduces hindsight bias and keeps postmortems focused on system design.
 
-## 19. Viết causal statement có chất lượng
+## 19. Writing Quality Causal Statements
 
-Một causal statement tốt mô tả cơ chế và mức độ chắc chắn, không chỉ liệt kê sự kiện.
+A good causal statement describes mechanisms and confidence levels, not just a list of events.
 
-### 19.1. Cấu trúc đề xuất
+### 19.1. Recommended Structure
 
-> “Trong [bối cảnh/phạm vi], [trigger condition] làm [failure mechanism] bắt đầu biểu hiện. [Contributing factors] khiến [xác suất/mức độ/phạm vi/thời lượng] tăng. [Control] được kỳ vọng [mục tiêu], nhưng [gap cụ thể] khiến [phát hiện/containment/recovery] không đạt như dự kiến. Evidence gồm [nguồn]. [Unknown/counter-evidence] còn lại là [nội dung].”
+> "Within `[context/scope]`, `[trigger condition]` caused `[failure mechanism]` to begin manifesting. `[Contributing factors]` increased `[likelihood/severity/scope/duration]`. `[Control]` was expected to `[objective]`, yet `[specific gap]` prevented `[detection/containment/recovery]` as intended. Evidence includes `[sources]`. Remaining `[unknowns/counter-evidence]` include `[details]`."
 
-### 19.2. Ví dụ tốt
+### 19.2. Good Example
 
-> “Khi revision v2 bắt đầu nhận traffic ở region A, một query mới tăng số lần truy cập DB trên critical path. Shared connection pool và retry đồng bộ làm connection wait tăng nhanh hơn. Canary chỉ đo process health, không có guardrail cho business completion hoặc DB wait, nên rollout tiếp tục mở rộng sau khi symptom bắt đầu. Evidence gồm serving revision theo cohort, trace query count, DB wait metrics và rollout audit. Chưa xác định liệu hot shard có phải điều kiện bắt buộc hay chỉ làm tác động nặng hơn.”
+> "When revision v2 began serving traffic in region A, a new query increased DB round-trips on the critical path. A shared connection pool and synchronous retries accelerated connection wait growth. The canary measured only process health, lacking guardrails for business completion or DB wait, allowing rollout to expand after symptoms began. Evidence includes per-cohort serving revisions, trace query counts, DB wait metrics, and rollout audits. It remains undetermined whether a hot shard was strictly required or merely worsened the impact."
 
-### 19.3. Ví dụ yếu
+### 19.3. Weak Example
 
-> “Outage do deploy lỗi và monitoring kém.”
+> "Outage caused by bad deploy and poor monitoring."
 
-Câu này thiếu cơ chế, phạm vi, bằng chứng và định nghĩa cụ thể của control gap.
+This sentence lacks mechanisms, scope, evidence, and specific definitions of control gaps.
 
-## 20. Từ phát hiện sang action item
+## 20. From Findings to Action Items
 
-Một postmortem không hoàn chỉnh nếu chỉ mô tả lỗi mà không thay đổi khả năng của hệ thống.
+A postmortem is incomplete if it only describes failure without changing system capabilities.
 
-### 20.1. Action item cần gắn với causal claim
+### 20.1. Action Items Must Tie to Causal Claims
 
-| Phát hiện | Action item phù hợp | Bằng chứng hoàn thành |
+| Finding | Appropriate Action Item | Completion Evidence |
 |---|---|---|
-| Retry khuếch đại tải | Đặt retry budget và jitter theo operation | Load test/chaos test cho thấy attempt rate có giới hạn |
-| Canary không thấy business impact | Thêm business SLI guardrail và auto-stop | Diễn tập rollout lỗi làm canary dừng |
-| Certificate alert không tới owner | Sửa routing và expiry escalation | Synthetic expiry test tới đúng on-call |
-| Restore chưa được kiểm chứng | Thực hiện restore drill có đo RTO/RPO | Restore evidence và reviewer sign-off |
-| Duplicate payment không được phát hiện sớm | Idempotency + reconciliation guard | Duplicate simulation không tạo side effect thứ hai |
+| Retries amplified load | Set per-operation retry budgets and jitter | Load/chaos test shows bounded attempt rates |
+| Canary missed business impact | Add business SLI guardrails and auto-stop | Faulty rollout drill halts canary |
+| Certificate alert missed owner | Fix routing and expiry escalation | Synthetic expiry test reaches right on-call |
+| Restore unverified | Run restore drill measuring RTO/RPO | Restore evidence and reviewer sign-off |
+| Duplicate payments caught late | Idempotency + reconciliation guard | Duplicate simulation creates no second side effect |
 
-### 20.2. Viết action item có thể kiểm chứng
+### 20.2. Writing Verifiable Action Items
 
-Một action item nên có:
+An action item should specify:
 
-- Control gap hoặc contributing factor được xử lý.
-- Kết quả mong đợi.
-- Owner chịu trách nhiệm.
-- Due date hoặc priority theo quy trình.
+- The control gap or contributing factor addressed.
+- Expected outcome.
+- Accountable owner.
+- Due date or priority per process.
 - Acceptance criteria.
-- Test/diễn tập chứng minh hiệu quả.
-- Dependency và rủi ro triển khai.
+- Tests/drills proving effectiveness.
+- Dependencies and rollout risks.
 
-Tránh action item như “cẩn thận hơn”, “tăng cường monitoring”, “nhắc team chú ý”. Chúng không mô tả thay đổi hệ thống hoặc bằng chứng hiệu quả.
+Avoid items like "be more careful," "improve monitoring," or "remind team to pay attention." They specify neither system changes nor effectiveness evidence.
 
-### 20.3. Ưu tiên theo mức giảm rủi ro
+### 20.3. Prioritize by Risk Reduction
 
-Xem xét:
+Consider:
 
-- Khả năng tái diễn và tần suất phơi nhiễm.
-- Severity nếu tái diễn.
-- Phạm vi control gap và số service bị ảnh hưởng.
-- Thời gian triển khai và thời gian control có hiệu lực.
-- Rủi ro mới do chính action tạo ra.
-- Khả năng kiểm chứng và duy trì lâu dài.
+- Recurrence likelihood and exposure frequency.
+- Severity if it recurs.
+- Scope of the control gap and number of services affected.
+- Time to implement and time until control becomes effective.
+- New risks introduced by the action itself.
+- Verifiability and long-term maintainability.
 
-Không ưu tiên chỉ dựa trên độ dễ của task hoặc mức độ hiển thị của người yêu cầu.
+Do not prioritize solely by task ease or requester visibility.
 
-## 21. Mẫu phân tích nhân quả
+## 21. Causal Analysis Template
 
-Mẫu dưới đây giúp tách các loại thông tin trong postmortem. Thay field theo quy trình của tổ chức.
+The template below separates types of information in a postmortem. Adapt fields to your organization's process.
 
 ```yaml
 post_incident_analysis:
@@ -818,121 +818,121 @@ post_incident_analysis:
     next_review_date: "2026-12-20"
 ```
 
-Đây là ví dụ minh họa, không phải kết luận cho một incident thật. Các trạng thái và confidence cần theo quy ước của tổ chức.
+This is an illustrative example, not a conclusion for a real incident. Statuses and confidence labels must follow organizational conventions.
 
-## 22. Các lỗi thường gặp khi phân tích nguyên nhân
+## 22. Common Mistakes in Causal Analysis
 
-| Sai lầm | Vì sao không đủ | Cách cải thiện |
+| Mistake | Why It Is Insufficient | How to Improve |
 |---|---|---|
-| Gọi change gần nhất là root cause | Tương quan thời gian chưa chứng minh cơ chế | Xác minh path, cohort và behavior |
-| Chỉ ghi một nguyên nhân | Bỏ qua amplifier và control gaps | Dựng causal graph nhiều lớp |
-| Gọi symptom là cause | Không giải thích vì sao symptom xuất hiện | Tìm failure mechanism |
-| Gọi mọi yếu tố là contributing factor | Không nói yếu tố thay đổi xác suất/impact ra sao | Nêu tác động và evidence |
-| Gọi mọi thiếu sót là control gap | Có thể không có control expectation hợp lý | Xác định mục tiêu/control obligation |
-| “Monitoring kém” | Không chỉ ra control nào thiếu hoặc không hiệu quả | Phân tích metric, rule, route, ack, action |
-| “Con người mắc lỗi” | Không giải thích bối cảnh và thiết kế công việc | Phân tích thông tin, công cụ, quyền và guardrails |
-| Dùng hindsight bias | Đánh giá quyết định bằng thông tin chỉ biết sau đó | Tái dựng context tại thời điểm quyết định |
-| Không tìm counter-evidence | Causal claim dễ thành giả định | Ghi bằng chứng phản bác và alternative hypotheses |
-| Dùng counterfactual như bằng chứng | Thế giới giả định không được quan sát | Kết hợp cơ chế, telemetry và test |
-| Bỏ qua control operation | Control có trên giấy nhưng không hoạt động | Kiểm tra end-to-end delivery/effectiveness |
-| Thêm alert cho mọi incident | Tăng noise mà không sửa failure path | Chọn preventive/mitigating/recovery control phù hợp |
-| Action item không có acceptance criteria | Không biết đã giảm rủi ro chưa | Đặt test và evidence hoàn thành |
-| Chỉ giao training | Vấn đề thiết kế vẫn còn | Sửa hệ thống, công cụ và quy trình |
-| Đóng action khi code đã merge | Chưa chứng minh control hiệu quả production | Kiểm thử, rollout và diễn tập |
+| Calling the latest change root cause | Temporal correlation does not prove mechanism | Verify paths, cohorts, and behavior |
+| Listing only one cause | Misses amplifiers and control gaps | Build a multi-layer causal graph |
+| Calling a symptom a cause | Fails to explain why the symptom appeared | Identify failure mechanisms |
+| Calling everything a contributing factor | Does not show how factors changed probability/impact | State effect and evidence |
+| Calling every omission a control gap | Reasonable control expectations may not exist | Define control objectives/obligations |
+| "Poor monitoring" | Fails to pinpoint missing/ineffective control | Analyze metrics, rules, routing, ack, actions |
+| "Human error" | Ignores context and job design | Analyze info, tools, authority, and guardrails |
+| Using hindsight bias | Judges decisions by post-incident facts | Reconstruct context at decision time |
+| Not seeking counter-evidence | Causal claims turn into assumptions | Record counter-evidence and alternative hypotheses |
+| Using counterfactuals as proof | Hypothetical worlds are unobserved | Combine mechanisms, telemetry, and tests |
+| Ignoring control operation | Control exists on paper yet didn't run | Check end-to-end delivery/effectiveness |
+| Adding alerts for every incident | Adds noise without fixing failure paths | Choose preventive/mitigating/recovery controls |
+| Actions without acceptance criteria | Unknown whether risk dropped | Set tests and completion evidence |
+| Assigning only training | Design issues persist | Fix systems, tools, and processes |
+| Closing actions upon code merge | Production control effectiveness unproven | Test, roll out, and drill |
 
-## 23. Tình huống thực hành
+## 23. Practice Scenarios
 
-**Tình huống A — Certificate hết hạn.** TLS lỗi trên nhiều service; renewal alert không có acknowledgement.
+**Scenario A — Certificate expiration.** TLS failed across services; renewal alerts went unacknowledged.
 
-*Gợi ý:* Tách expiry trigger, manual renewal/ownership factors và expiry monitoring/routing gap. Kiểm tra client compatibility và recovery sequence.
+*Guidance:* Separate the expiry trigger, manual renewal/ownership factors, and expiry monitoring/routing gaps. Check client compatibility and recovery sequence.
 
-**Tình huống B — Deployment và database saturation.** Query latency tăng sau rollout; retry volume tăng nhanh hơn traffic.
+**Scenario B — Deployment and database saturation.** Query latency rose after rollout; retry volume grew faster than traffic.
 
-*Gợi ý:* Deployment có thể là trigger; query fan-out và retry là contributing factors; canary guardrail và retry budget là control gaps cần kiểm chứng.
+*Guidance:* Deployment may be a trigger; query fan-out and retries are contributing factors; canary guardrails and retry budgets are control gaps to verify.
 
-**Tình huống C — Alert firing nhưng không ai nhận.** Rule hoạt động, notification route trỏ tới nhóm đã giải thể.
+**Scenario C — Alert firing yet nobody receives it.** Rule works, notification route points to a disbanded team.
 
-*Gợi ý:* Detective rule có thể đúng; operational/routing ownership gap làm control chain thất bại. Không mô tả đơn giản là “monitoring không hoạt động”.
+*Guidance:* Detective rule may be sound; operational/routing ownership gap broke the control chain. Do not describe simply as "monitoring didn't work."
 
-**Tình huống D — Không có alert nhưng impact nhỏ.** Một batch job xử lý chậm, không vi phạm SLO hoặc business invariant.
+**Scenario D — No alert yet impact is small.** A batch job ran slowly without violating SLOs or business invariants.
 
-*Gợi ý:* Không mặc định mọi thiếu alert là control gap. Xác định control objective và risk acceptance.
+*Guidance:* Do not assume every missing alert is a control gap. Identify control objectives and risk acceptance.
 
-**Tình huống E — Retry gây duplicate payment.** Provider response bị timeout, idempotency key thay đổi theo mỗi attempt.
+**Scenario E — Retries cause duplicate payments.** Provider responses timed out; idempotency keys changed per attempt.
 
-*Gợi ý:* Timeout là trigger/symptom tùy causal question; unstable key là contributing factor; thiếu idempotency guard/reconciliation là control gap.
+*Guidance:* Timeout is a trigger/symptom depending on the causal question; unstable keys are a contributing factor; missing idempotency guards/reconciliation are control gaps.
 
-**Tình huống F — Backup tồn tại nhưng không restore được.** Backup job thành công, encryption key không truy cập được trong recovery.
+**Scenario F — Backup exists yet cannot restore.** Backup job succeeded; encryption key was inaccessible during recovery.
 
-*Gợi ý:* Backup creation là control step; key recovery/restore drill là control effectiveness gap. Xem xét dependency và ownership của key.
+*Guidance:* Backup creation is one control step; key recovery/restore drills are a control effectiveness gap. Examine key dependencies and ownership.
 
-**Tình huống G — Một tenant bị ảnh hưởng do hot partition.** Các tenant khác hoạt động bình thường.
+**Scenario G — Single tenant affected by hot partition.** Other tenants operated normally.
 
-*Gợi ý:* Trigger có thể là workload/data shape; hot partition và tenant isolation là contributing factors; thiếu partition skew detection hoặc isolation là control gap nếu có control objective.
+*Guidance:* Trigger may be workload/data shape; hot partition and tenant isolation are contributing factors; missing partition skew detection or isolation is a control gap if an objective existed.
 
-**Tình huống H — Runbook không được dùng.** On-call không tìm thấy runbook trong incident channel.
+**Scenario H — Runbook unused.** On-call could not find the runbook in the incident channel.
 
-*Gợi ý:* Xem discoverability, link freshness, permissions, training và runbook fit. Đừng kết luận người trực bỏ qua tài liệu.
+*Guidance:* Check discoverability, link freshness, permissions, training, and runbook fit. Do not conclude on-call ignored docs.
 
-**Tình huống I — Canary không dừng rollout.** CPU và pod health bình thường nhưng business completion giảm.
+**Scenario I — Canary did not halt rollout.** CPU and pod health looked normal while business completion fell.
 
-*Gợi ý:* Detective/mitigating control gap ở signal coverage và auto-stop criteria. Xác minh telemetry, threshold và rollout controller.
+*Guidance:* Detective/mitigating control gap in signal coverage and auto-stop criteria. Verify telemetry, thresholds, and rollout controller.
 
-**Tình huống J — Rollback làm lỗi schema.** Code cũ không tương thích với migration đã chạy.
+**Scenario J — Rollback triggers schema errors.** Old code incompatible with applied migrations.
 
-*Gợi ý:* Rollback action là mitigation nhưng compatibility gap trong expand/contract migration làm recovery khó. Kiểm tra schema lifecycle control.
+*Guidance:* Rollback is mitigation, yet compatibility gaps in expand/contract migrations hindered recovery. Inspect schema lifecycle controls.
 
-**Tình huống K — Queue backlog kéo dài sau khi origin phục hồi.**
+**Scenario K — Queue backlog persists after origin recovers.**
 
-*Gợi ý:* Origin trigger đã hết; consumer capacity, retry schedule và replay policy có thể là factors kéo dài impact; recovery control cần backlog drain/age gates.
+*Guidance:* Origin trigger ended; consumer capacity, retry schedules, and replay policies may be factors prolonging impact; recovery controls need backlog drain/age gates.
 
-**Tình huống L — Hai sự kiện trùng thời điểm.** Network packet loss tăng cùng lúc một deploy nhưng trace không đi qua path bị deploy.
+**Scenario L — Two coincident events.** Network packet loss rose alongside a deploy, yet traces did not traverse the deployed path.
 
-*Gợi ý:* Ghi correlation và counter-evidence; không gán deploy là trigger nếu thiếu causal path.
+*Guidance:* Record correlation and counter-evidence; do not assign the deploy as trigger without a causal path.
 
-**Tình huống M — Một access review bị bỏ lỡ.** Credential dư quyền tồn tại nhưng không được sử dụng trong incident.
+**Scenario M — Missed access review.** Over-privileged credentials existed, yet were unused during the incident.
 
-*Gợi ý:* Có thể là control gap governance, nhưng không gọi là contributing factor của impact nếu chưa có quan hệ nhân quả. Đưa vào risk register/follow-up phù hợp.
+*Guidance:* May be a governance control gap, yet not a contributing factor to impact without a causal link. Log in appropriate risk registers/follow-ups.
 
-**Tình huống N — Customer report phát hiện lỗi trước alert.**
+**Scenario N — Customer reports detected errors before alerts.**
 
-*Gợi ý:* Xác định alert coverage, threshold và detection gap; phân biệt thời điểm customer observation với actual onset.
+*Guidance:* Check alert coverage, thresholds, and detection gaps; separate customer observation time from actual onset.
 
-## 24. Checklist phân biệt trigger, contributing factor và control gap
+## 24. Checklist for Distinguishing Triggers, Contributing Factors, and Control Gaps
 
 **Causal model**
 
-- [ ] Đã tách symptom, impact, trigger, failure mechanism và recovery.
-- [ ] Trigger được gắn với mốc thời gian và evidence cụ thể.
-- [ ] Contributing factors có giải thích ảnh hưởng đến likelihood, severity, scope hoặc duration.
-- [ ] Control gap xác định control objective, loại gap và phạm vi.
-- [ ] Không ép incident vào một nguyên nhân duy nhất nếu có nhiều nhánh.
+- [ ] Separated symptoms, impact, triggers, failure mechanisms, and recovery.
+- [ ] Triggers anchored to specific timestamps and evidence.
+- [ ] Contributing factors explain impact on likelihood, severity, scope, or duration.
+- [ ] Control gaps identify control objectives, gap types, and scope.
+- [ ] Did not force an incident into a single cause when multiple branches exist.
 
 **Evidence**
 
-- [ ] Timeline có timezone, source và giới hạn timestamp.
-- [ ] Causal claims có evidence hỗ trợ và counter-evidence.
-- [ ] Đã xem xét alternative hypotheses và các sự kiện chỉ tương quan.
-- [ ] Đã so sánh cohort/path khi phù hợp.
-- [ ] Counterfactual được dùng như câu hỏi kiểm tra, không phải bằng chứng tự thân.
-- [ ] Control được đánh giá theo design, implementation, coverage, operation và effectiveness.
+- [ ] Timeline includes time zones, sources, and timestamp limitations.
+- [ ] Causal claims include supporting evidence and counter-evidence.
+- [ ] Considered alternative hypotheses and purely correlated events.
+- [ ] Compared cohorts/paths where appropriate.
+- [ ] Used counterfactuals as probing questions, not standalone proof.
+- [ ] Evaluated controls across design, implementation, coverage, operation, and effectiveness.
 
 **Blameless review**
 
-- [ ] Phân tích quyết định theo thông tin/công cụ/quyền tại thời điểm đó.
-- [ ] Câu hỏi phỏng vấn tập trung vào bối cảnh và cơ chế hệ thống.
-- [ ] Tránh gán lỗi cá nhân hoặc dùng ngôn ngữ buộc tội.
-- [ ] Unknowns và confidence được ghi rõ.
+- [ ] Analyzed decisions against information, tools, and authority available then.
+- [ ] Interview questions focused on context and system mechanisms.
+- [ ] Avoided blaming individuals or using accusatory language.
+- [ ] Unknowns and confidence levels are clearly stated.
 
 **Improvement**
 
-- [ ] Action item gắn với causal claim hoặc control gap cụ thể.
-- [ ] Có owner, priority, due date và acceptance criteria.
-- [ ] Có test/diễn tập chứng minh control hoạt động.
-- [ ] Có kế hoạch theo dõi hiệu quả sau triển khai.
+- [ ] Action items link to specific causal claims or control gaps.
+- [ ] Owners, priorities, due dates, and acceptance criteria are set.
+- [ ] Tests/drills exist proving controls operate.
+- [ ] Post-implementation effectiveness tracking is planned.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Trigger giải thích điều gì làm failure path bắt đầu biểu hiện; contributing factors giải thích vì sao sự cố dễ xảy ra hơn, nặng hơn hoặc kéo dài hơn; control gaps giải thích hàng rào nào đáng lẽ ngăn, phát hiện, giới hạn hoặc hỗ trợ phục hồi nhưng không đạt mục tiêu.** Chúng có thể liên quan nhưng không phải các nhãn thay thế cho nhau.
+**Triggers explain what caused the failure path to start manifesting; contributing factors explain why the incident was likelier, worse, or longer; control gaps explain which barriers should have prevented, detected, contained, or aided recovery yet fell short.** They can be related, but are not interchangeable labels.
 
-Hãy dựng timeline, xác định cơ chế, kiểm tra evidence và counter-evidence, phân tích controls từ thiết kế đến hiệu quả thực tế, rồi viết causal statement trung tính. Một postmortem có ích không dừng ở việc gọi tên trigger; nó biến hiểu biết về contributing factors và control gaps thành những thay đổi có owner, tiêu chí chấp nhận và bài kiểm tra chứng minh rủi ro đã giảm.
+Build timelines, identify mechanisms, verify evidence and counter-evidence, analyze controls from design through actual effectiveness, and write neutral causal statements. A useful postmortem does not stop at naming a trigger; it turns insight into contributing factors and control gaps into owned changes with acceptance criteria and tests proving risk was reduced.

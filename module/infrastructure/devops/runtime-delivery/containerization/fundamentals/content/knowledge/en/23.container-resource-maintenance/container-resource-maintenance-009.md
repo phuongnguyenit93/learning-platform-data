@@ -1,73 +1,73 @@
-# Lập kế hoạch cập nhật engine, base image và khởi động lại dịch vụ
+# Planning Engine Updates, Base Image Updates, and Service Restarts
 
-Trong chương **Bảo trì tài nguyên và giữ môi trường thực hành ổn định**, việc cập nhật Docker Engine, base image và khởi động lại dịch vụ cần được xem như một thay đổi có kế hoạch. Engine chạy trên host và quản lý vòng đời container; base image là nền tảng filesystem, runtime và thư viện của ứng dụng; còn restart dịch vụ tác động trực tiếp tới request, job, kết nối và dữ liệu đang được xử lý. Nếu thực hiện các thay đổi này tùy hứng, hệ thống có thể gặp lỗi tương thích, downtime ngoài dự kiến hoặc không thể rollback.
+In the chapter **Resource Maintenance and Keeping the Practice Environment Stable**, updating Docker Engine, updating base images, and restarting services should be treated as planned changes. The Engine runs on the host and manages container lifecycles; the base image provides the application's foundational filesystem, runtime, and libraries; and restarting services directly affects active requests, jobs, connections, and in-flight data. Performing these changes ad hoc can cause compatibility errors, unexpected downtime, or inability to roll back.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào cách lập kế hoạch bảo trì theo từng lớp, kiểm tra tương thích, chuẩn bị dữ liệu và cấu hình, cập nhật có kiểm soát, restart theo thứ tự phụ thuộc, rồi xác minh và rollback khi cần.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups, while practicing building, distributing, and running images as well as managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on planning maintenance per layer, checking compatibility, preparing data and configuration, updating in a controlled manner, restarting in dependency order, and verifying or rolling back when needed.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt phạm vi ảnh hưởng của Docker Engine, base image và ứng dụng đang chạy.
-- Lập inventory host, container, image, volume, network và plugin trước bảo trì.
-- Kiểm tra compatibility giữa Engine, kernel, runtime, storage/network driver và workload.
-- Chọn phiên bản Engine và base image theo chính sách hỗ trợ, bảo mật và kiểm thử.
-- Xây dựng kế hoạch backup, maintenance window, thông báo và rollback.
-- Rebuild, scan, test và phát hành image mới theo digest.
-- Restart service theo dependency và giới hạn downtime.
-- Bảo toàn volume, database và job đang xử lý trong quá trình cập nhật.
-- Xác minh trạng thái sau bảo trì bằng health, log, event và metrics.
+- Distinguish the blast radius of Docker Engine, base images, and running applications.
+- Inventory hosts, containers, images, volumes, networks, and plugins before maintenance.
+- Check compatibility among the Engine, kernel, runtime, storage/network drivers, and workloads.
+- Select Engine and base image versions based on support, security, and testing policies.
+- Build backup, maintenance window, notification, and rollback plans.
+- Rebuild, scan, test, and publish new images by digest.
+- Restart services in dependency order while limiting downtime.
+- Preserve volumes, databases, and in-flight jobs during updates.
+- Verify post-maintenance status via health checks, logs, events, and metrics.
 
-## 1. Ba lớp thay đổi cần lập kế hoạch riêng
+## 1. Three Change Layers to Plan Separately
 
-Một đợt bảo trì container có thể bao gồm ba loại thay đổi:
+A maintenance cycle may involve three types of changes:
 
-| Lớp | Thành phần | Phạm vi ảnh hưởng chính |
+| Layer | Components | Primary Blast Radius |
 |---|---|---|
-| Container engine | Docker Engine, containerd, runc, plugin, daemon configuration | Host và tất cả container được quản lý trên host |
-| Base image | OS image, runtime image, package và thư viện nền | Image được rebuild và container được tạo từ image mới |
-| Dịch vụ ứng dụng | Container instance, process, connection, request, job | Workload cụ thể và dependency của nó |
+| Container engine | Docker Engine, containerd, runc, plugins, daemon configuration | Host and all containers managed on that host |
+| Base image | OS image, runtime image, base packages and libraries | Rebuilt images and containers created from the new image |
+| Application service | Container instances, processes, connections, requests, jobs | Specific workload and its dependencies |
 
-Docker Engine update thường cần thao tác ở cấp host và có thể ảnh hưởng mọi container trên host. Base image update cần rebuild image ứng dụng và triển khai artifact mới. Restart service có thể chỉ thay thế một container instance nhưng vẫn tác động tới request và state đang chạy.
+Docker Engine updates usually require host-level actions and can affect every container on the host. Base image updates require rebuilding application images and deploying new artifacts. Service restarts may replace a single container instance yet still impact active requests and state.
 
-Không nên gộp cả ba thành một thao tác duy nhất nếu chưa có kiểm thử và kế hoạch rollback cho từng lớp. Khi thay đổi đồng thời, nếu service lỗi sẽ khó xác định nguyên nhân đến từ Engine, base image hay ứng dụng.
+Do not bundle all three into one operation without testing and rollback plans for each layer. When changes happen simultaneously and a service fails, it becomes hard to tell whether the cause came from the Engine, base image, or application.
 
-Một kế hoạch rõ ràng ghi riêng:
+A clear plan records separately:
 
-- Engine version trước và sau.
-- Base image reference/digest trước và sau.
-- Application image reference/digest trước và sau.
-- Service/container sẽ restart.
-- Thứ tự thực hiện và tiêu chí dừng.
-- Người chịu trách nhiệm và cửa sổ bảo trì.
+- Engine version before and after.
+- Base image reference/digest before and after.
+- Application image reference/digest before and after.
+- Services/containers to restart.
+- Execution order and halt criteria.
+- Responsible owner and maintenance window.
 
-## 2. Xác định mục tiêu và phạm vi bảo trì
+## 2. Defining Maintenance Goals and Scope
 
-Trước khi chọn phiên bản, cần xác định lý do cập nhật:
+Before choosing versions, define why the update is happening:
 
-- Vá lỗ hổng bảo mật trong Engine hoặc package nền.
-- Hỗ trợ kernel, runtime hoặc kiến trúc mới.
-- Sửa lỗi daemon, storage driver hoặc network behavior.
-- Cập nhật runtime như Java, Node.js, Python hoặc Go.
-- Nâng phiên bản thư viện hệ thống hoặc CA certificates.
-- Chuẩn hóa image theo chính sách lifecycle của tổ chức.
-- Giảm dung lượng image hoặc loại bỏ package không còn cần.
+- Patch security vulnerabilities in the Engine or base packages.
+- Support new kernels, runtimes, or architectures.
+- Fix daemon, storage driver, or network behavior bugs.
+- Upgrade runtimes such as Java, Node.js, Python, or Go.
+- Upgrade system libraries or CA certificates.
+- Standardize images under organizational lifecycle policies.
+- Reduce image size or remove unneeded packages.
 
-Mục tiêu quyết định phạm vi kiểm thử. Ví dụ, cập nhật Docker Engine có thể yêu cầu kiểm tra daemon, plugin, volume và network; cập nhật base image có thể yêu cầu integration test, TLS test, locale, timezone và native library test.
+The goal determines testing scope. For example, a Docker Engine update may require testing the daemon, plugins, volumes, and networking; a base image update may require integration tests, TLS tests, locale, timezone, and native library tests.
 
-Ghi rõ workload nào nằm trong phạm vi:
+Explicitly record which workloads are in scope:
 
-- Production, staging, development hay môi trường lab.
-- Một host hay một nhóm node.
-- Một service hay toàn bộ project Compose.
-- Workload stateless hay stateful.
-- Service có yêu cầu uptime, RTO hoặc RPO cụ thể không.
+- Production, staging, development, or lab environment.
+- One host or a group of nodes.
+- One service or an entire Compose project.
+- Stateless or stateful workloads.
+- Whether services have specific uptime, RTO, or RPO requirements.
 
-Không bắt đầu bằng việc restart tất cả container. Trước hết xác định thành phần nào cần thay đổi và vì sao.
+Do not start by restarting all containers. First identify which components need to change and why.
 
-## 3. Lập inventory trước khi thay đổi
+## 3. Inventorying Before Making Changes
 
-Inventory giúp biết host đang chạy gì và những thành phần nào có thể bị ảnh hưởng.
+An inventory shows what the host is running and which components may be affected.
 
-### Thông tin host và Engine
+### Host and Engine Information
 
 ~~~bash
 uname -a
@@ -77,9 +77,9 @@ docker compose version
 docker buildx version
 ~~~
 
-Các lệnh này cung cấp thông tin kernel, Docker Client/Server, storage driver, cgroup, runtime, network, plugin và Compose. Không chia sẻ toàn bộ output ra ngoài nếu có hostname, registry, proxy hoặc thông tin nội bộ; trích đúng trường cần thiết.
+These commands report kernel, Docker Client/Server, storage driver, cgroups, runtime, networking, plugins, and Compose. Do not share full output externally if it contains internal hostnames, registries, proxies, or internal details; extract only needed fields.
 
-### Container và image
+### Containers and Images
 
 ~~~bash
 docker ps -a
@@ -88,87 +88,87 @@ docker volume ls
 docker network ls
 ~~~
 
-Ghi lại:
+Record:
 
-- Container ID, tên, trạng thái, restart policy.
-- Image tag và digest đang dùng.
-- Port mapping và network attachment cần thiết.
-- Named volume và bind mount.
-- Resource limits như memory, CPU và PIDs.
-- Healthcheck và stop timeout.
+- Container IDs, names, status, restart policies.
+- Currently used image tags and digests.
+- Required port mappings and network attachments.
+- Named volumes and bind mounts.
+- Resource limits such as memory, CPU, and PIDs.
+- Healthchecks and stop timeouts.
 
-### Compose project
+### Compose Projects
 
 ~~~bash
 docker compose ps --all
 docker compose images
 ~~~
 
-Compose có thể quản lý nhiều service phụ thuộc nhau. Ghi lại dependency, replica, profile và volume dùng chung. Cấu hình Compose đã resolve có thể chứa secret; không đưa output thô vào báo cáo bảo trì.
+Compose may manage multiple interdependent services. Record dependencies, replicas, profiles, and shared volumes. Resolved Compose configurations may contain secrets; do not include raw output in maintenance reports.
 
-### Plugin và runtime phụ trợ
+### Plugins and Auxiliary Runtimes
 
-Kiểm tra các thành phần thực sự được host sử dụng:
+Check components actively used by the host:
 
-- Volume plugin.
-- Network plugin.
-- Logging driver.
-- Runtime tùy chỉnh.
-- BuildKit builder.
-- Registry mirror.
-- Công cụ backup hoặc monitoring tích hợp với Docker socket.
+- Volume plugins.
+- Network plugins.
+- Logging drivers.
+- Custom runtimes.
+- BuildKit builders.
+- Registry mirrors.
+- Backup or monitoring tools integrating with the Docker socket.
 
-Một Engine version mới có thể thay đổi compatibility hoặc yêu cầu cập nhật plugin. Inventory phải ghi cả phiên bản và chủ sở hữu của thành phần đó.
+A new Engine version may alter compatibility or require plugin updates. The inventory must record both versions and owners for these components.
 
-## 4. Kiểm tra tương thích trước khi nâng Docker Engine
+## 4. Checking Compatibility Before Upgrading Docker Engine
 
-Docker Engine không hoạt động độc lập. Nó phối hợp với kernel Linux, containerd, OCI runtime, cgroups, namespaces, storage driver, network driver và plugin.
+Docker Engine does not run in isolation. It interacts with the Linux kernel, containerd, OCI runtimes, cgroups, namespaces, storage drivers, network drivers, and plugins.
 
-Trước khi nâng cấp, kiểm tra:
+Before upgrading, check:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| OS distribution | Phiên bản OS có nằm trong phạm vi hỗ trợ của Engine không? |
-| Kernel | Kernel hiện tại có đáp ứng yêu cầu runtime và tính năng đang dùng không? |
-| Architecture | Host là AMD64, ARM64 hay kiến trúc khác? |
-| cgroups | Hệ thống dùng v1 hay v2; workload có phụ thuộc controller cụ thể không? |
-| containerd/runc | Phiên bản và package có tương thích với Engine không? |
-| Storage driver | Driver và filesystem hiện tại có được hỗ trợ không? |
-| Network | Bridge, overlay, iptables/nftables hoặc plugin có tương thích không? |
-| Compose/plugin | Plugin có hoạt động với CLI/Engine mới không? |
-| Logging | Driver và log collector có tiếp tục nhận log không? |
-| Registry | TLS, authentication và mirror có hoạt động sau cập nhật không? |
+| OS distribution | Is the OS version within the Engine's supported range? |
+| Kernel | Does the current kernel meet runtime and active feature requirements? |
+| Architecture | Is the host AMD64, ARM64, or another architecture? |
+| cgroups | Does the system use v1 or v2; do workloads depend on specific controllers? |
+| containerd/runc | Are versions and packages compatible with the Engine? |
+| Storage driver | Are the current driver and filesystem supported? |
+| Networking | Are bridge, overlay, iptables/nftables, or plugins compatible? |
+| Compose/plugins | Do plugins work with the new CLI/Engine? |
+| Logging | Will drivers and log collectors continue receiving logs? |
+| Registry | Will TLS, authentication, and mirrors work after the update? |
 
-Không giả định một Engine version mới luôn tương thích với mọi host cũ. Kiểm tra release notes, tài liệu hỗ trợ của vendor và ma trận phiên bản trước khi chọn phiên bản đích.
+Do not assume a newer Engine version is always compatible with every older host. Check release notes, vendor support documentation, and version matrices before choosing a target version.
 
-### Kiểm tra API compatibility
+### Checking API Compatibility
 
-Docker Client giao tiếp với daemon qua Engine API. Client cũ có thể không hiểu tính năng mới; daemon mới thường duy trì một phạm vi tương thích API, nhưng không nên dựa vào giả định chung.
+The Docker Client talks to the daemon via the Engine API. Older clients may not understand newer features; newer daemons usually maintain an API compatibility range, though you should not rely on blanket assumptions.
 
-Kiểm tra các công cụ automation, SDK và plugin đang dùng:
+Check all automation tools, SDKs, and plugins in use:
 
-- Docker CLI và Compose plugin.
-- CI runner và deployment agent.
-- SDK hoặc API client.
-- Script gọi trực tiếp Docker Engine API.
-- Monitoring/backup agent kết nối Docker socket.
+- Docker CLI and Compose plugin.
+- CI runners and deployment agents.
+- SDKs or API clients.
+- Scripts calling the Docker Engine API directly.
+- Monitoring/backup agents connecting to the Docker socket.
 
-Thử nghiệm các thao tác quan trọng trên staging trước khi nâng production.
+Test critical operations on staging before upgrading production.
 
-## 5. Chọn phiên bản Docker Engine
+## 5. Selecting a Docker Engine Version
 
-Chọn phiên bản đích theo:
+Choose the target version based on:
 
-- Chính sách hỗ trợ của Docker/vendor và OS distribution.
-- Mức độ bảo mật và các bản vá cần thiết.
-- Release notes và breaking changes.
-- Yêu cầu kernel/runtime.
-- Compatibility với plugin và công cụ hiện có.
-- Khả năng rollback package và daemon configuration.
+- Docker/vendor and OS distribution support policies.
+- Security severity and required patches.
+- Release notes and breaking changes.
+- Kernel/runtime requirements.
+- Compatibility with existing plugins and tools.
+- Ability to roll back packages and daemon configuration.
 
-Không chỉ chọn số phiên bản cao nhất. Phiên bản phù hợp là phiên bản đã được đánh giá cho host, workload và chính sách vận hành.
+Do not simply pick the highest version number. The right version is one evaluated for the host, workloads, and operational policies.
 
-### Ghi nhận phiên bản trước và sau
+### Recording Before and After Versions
 
 ~~~bash
 docker version --format 'client={{.Client.Version}} server={{.Server.Version}}'
@@ -176,32 +176,32 @@ containerd --version
 runc --version
 ~~~
 
-Một số bản phân phối đóng gói containerd/runc theo cách riêng. Lệnh kiểm tra và tên package có thể khác theo OS. Ghi lại package manager và nguồn repository để có thể cài lại đúng phiên bản khi rollback.
+Some distributions package containerd/runc differently. Check commands and package names can vary by OS. Record the package manager and repository source so the exact prior version can be reinstalled during rollback.
 
-### Chọn cách cập nhật
+### Selecting an Update Method
 
-Các cách thường gặp:
+Common methods:
 
-- Package manager của OS.
-- Repository chính thức của Docker.
-- Package được vendor OS duy trì.
-- Cơ chế cập nhật có quản lý của nền tảng doanh nghiệp.
+- OS package manager.
+- Official Docker repositories.
+- OS vendor-maintained packages.
+- Enterprise platform managed update mechanisms.
 
-Không trộn nhiều nguồn package trên cùng host nếu chưa hiểu rõ dependency và chính sách version. Chọn một nguồn được tổ chức hỗ trợ và ghi lại nguồn đó trong kế hoạch.
+Do not mix multiple package sources on the same host without understanding dependencies and versioning policies. Choose one organization-supported source and document it in the plan.
 
-## 6. Đánh giá tác động của Engine update
+## 6. Assessing Engine Update Impact
 
-Engine update có thể yêu cầu restart Docker daemon. Khi daemon dừng hoặc khởi động lại:
+An Engine update may require restarting the Docker daemon. When the daemon stops or restarts:
 
-- Một số container có thể tiếp tục chạy nếu live-restore được bật và điều kiện phù hợp.
-- Container có thể bị dừng hoặc gián đoạn tùy cấu hình, phiên bản và cách cập nhật.
-- Docker CLI và API có thể tạm thời không truy cập được.
-- Network endpoint, logging hoặc plugin có thể cần khởi tạo lại.
-- Container orchestration hoặc automation có thể phát hiện node không sẵn sàng.
+- Some containers may continue running if `live-restore` is enabled and conditions allow.
+- Containers may stop or experience disruption depending on configuration, versions, and update method.
+- Docker CLI and API may be temporarily unavailable.
+- Network endpoints, logging, or plugins may need reinitialization.
+- Container orchestration or automation may detect the node as unavailable.
 
-Không mặc định live-restore loại bỏ mọi downtime. Nó có giới hạn và không thay thế kiểm thử ứng dụng, network, volume hoặc plugin sau khi daemon trở lại.
+Do not assume `live-restore` eliminates all downtime. It has limitations and does not replace testing applications, networking, volumes, or plugins once the daemon returns.
 
-Kiểm tra cấu hình daemon hiện tại và chính sách live-restore nếu tổ chức sử dụng:
+Inspect current daemon configuration and `live-restore` policy if used by your organization:
 
 ~~~json
 {
@@ -209,94 +209,94 @@ Kiểm tra cấu hình daemon hiện tại và chính sách live-restore nếu t
 }
 ~~~
 
-Đây là ví dụ cấu hình daemon. Thay đổi daemon configuration cần được review, kiểm tra cú pháp và lên lịch restart daemon theo quy trình của host.
+This is an example daemon configuration. Daemon config changes must be reviewed, syntax-checked, and scheduled for daemon restart per host procedures.
 
-## 7. Chuẩn bị backup và rollback trước khi cập nhật
+## 7. Preparing Backups and Rollback Before Updating
 
-Trước maintenance window, xác định những gì cần bảo vệ:
+Before the maintenance window, identify what must be protected:
 
 - Docker daemon configuration.
-- Package version và repository source.
-- Compose file và deployment manifest.
-- Registry digest của image hiện tại.
-- Secret/configuration reference và quyền truy cập.
-- Named volume và bind mount chứa dữ liệu.
-- Database backup và transaction log nếu cần.
+- Package versions and repository sources.
+- Compose files and deployment manifests.
+- Registry digests of current images.
+- Secret/configuration references and access permissions.
+- Named volumes and bind mounts containing data.
+- Database backups and transaction logs if needed.
 - Network/plugin configuration.
-- Logging, monitoring và alert configuration.
+- Logging, monitoring, and alert configuration.
 
-### Backup dữ liệu ứng dụng
+### Backing Up Application Data
 
-Không phải mọi volume đều cần backup cùng cách. Với database, dùng công cụ backup nhất quán của database hoặc snapshot được hỗ trợ. Copy thô file dữ liệu khi database đang ghi có thể tạo bản backup không nhất quán.
+Not all volumes should be backed up the same way. For databases, use consistent database backup tools or supported snapshots. Raw file copies taken while a database is writing can create inconsistent backups.
 
-Với volume thông thường, dừng ghi hoặc dùng snapshot/backup mechanism bảo đảm tính nhất quán theo yêu cầu của ứng dụng.
+For regular volumes, pause writes or use snapshot/backup mechanisms ensuring application-required consistency.
 
-### Kiểm tra khả năng phục hồi
+### Testing Recovery Capability
 
-Một file backup chưa chứng minh có thể restore. Trước đợt bảo trì quan trọng:
+A backup file does not prove restorability. Before critical maintenance:
 
-1. Chọn một bản backup gần đây.
-2. Restore vào môi trường thử nghiệm.
-3. Kiểm tra dữ liệu và quyền truy cập.
-4. Đo thời gian restore.
-5. Ghi lại người thực hiện và kết quả.
+1. Pick a recent backup.
+2. Restore into a test environment.
+3. Verify data and access permissions.
+4. Measure restore time.
+5. Record the operator and outcome.
 
-### Rollback Engine và image là hai kế hoạch khác nhau
+### Engine Rollback and Image Rollback Are Separate Plans
 
-Rollback Engine có thể cần package version cũ, repository package và daemon configuration trước đó. Rollback image cần digest cũ, deployment manifest cũ và compatibility dữ liệu.
+Rolling back the Engine may require old package versions, package repositories, and prior daemon configuration. Rolling back images requires old digests, old deployment manifests, and data compatibility.
 
-Nếu ứng dụng đã chạy migration schema không tương thích ngược, chỉ đổi image về phiên bản cũ có thể không đủ. Kế hoạch phải xử lý cả database migration và dữ liệu persistent.
+If the application ran backward-incompatible schema migrations, merely switching the image back to the old version may not suffice. The plan must address database migrations and persistent data.
 
-## 8. Lập maintenance window và tiêu chí dừng
+## 8. Planning the Maintenance Window and Halt Criteria
 
-Maintenance window cần tính đủ thời gian cho:
+The maintenance window must allocate enough time for:
 
-- Preflight và backup.
-- Drain traffic/job.
-- Cập nhật package hoặc image.
-- Restart daemon/service.
-- Health check và smoke test.
-- Xác minh log/metrics.
-- Rollback nếu tiêu chí thất bại.
+- Preflight checks and backups.
+- Draining traffic/jobs.
+- Updating packages or images.
+- Restarting the daemon/services.
+- Health checks and smoke tests.
+- Verifying logs/metrics.
+- Rolling back if criteria fail.
 
-Thông báo cho các nhóm liên quan:
+Notify relevant teams about:
 
-- Thời gian bắt đầu/kết thúc dự kiến.
-- Service và môi trường bị ảnh hưởng.
-- Mức downtime dự kiến.
-- Hành vi retry của client.
-- Người liên hệ và kênh incident.
-- Tiêu chí kết thúc hoặc rollback.
+- Expected start/end times.
+- Affected services and environments.
+- Expected downtime level.
+- Client retry behavior.
+- Contacts and incident channel.
+- Completion or rollback criteria.
 
-### Đặt tiêu chí dừng trước khi bắt đầu
+### Defining Halt Criteria Before Starting
 
-Ví dụ:
+Examples:
 
-- Docker daemon không active sau thời gian khởi động cho phép.
-- Container critical không thể start.
-- Volume hoặc network không attach được.
-- Error rate vượt ngưỡng.
-- Healthcheck không healthy trong thời gian xác định.
-- Database không phục hồi hoặc migration thất bại.
-- Không xác minh được image digest đã triển khai.
+- Docker daemon is not active after the allowed startup window.
+- Critical containers fail to start.
+- Volumes or networks fail to attach.
+- Error rate exceeds threshold.
+- Healthchecks fail to turn healthy within the specified timeframe.
+- Database fails recovery or migration fails.
+- Deployed image digest cannot be verified.
 
-Tiêu chí cần có ngưỡng đo được, người có quyền quyết định và hành động tiếp theo. Không tiếp tục rollout chỉ vì đã bắt đầu maintenance.
+Criteria require measurable thresholds, an authorized decision-maker, and next actions. Never press forward with a rollout merely because maintenance has already begun.
 
-## 9. Cập nhật Docker Engine trên host Linux
+## 9. Updating Docker Engine on Linux Hosts
 
-Quy trình cụ thể phụ thuộc OS và nguồn package. Một quy trình tổng quát:
+Exact procedures depend on the OS and package source. A general workflow:
 
-1. Kiểm tra OS, kernel, package source và phiên bản hiện tại.
-2. Xác nhận backup, rollback package và maintenance window.
-3. Drain workload khỏi host nếu có nhiều node.
-4. Dừng hoặc chuẩn bị workload theo chính sách đã chọn.
-5. Cập nhật package Docker Engine và dependency liên quan.
-6. Restart Docker daemon hoặc host nếu package/kernel yêu cầu.
-7. Kiểm tra daemon, runtime, network và storage.
-8. Khởi động lại workload theo thứ tự.
-9. Chạy smoke test và theo dõi metrics.
+1. Check OS, kernel, package source, and current versions.
+2. Confirm backups, rollback packages, and maintenance window.
+3. Drain workloads from the host if multiple nodes exist.
+4. Stop or prepare workloads per chosen policy.
+5. Update Docker Engine packages and related dependencies.
+6. Restart the Docker daemon or host if required by packages/kernel.
+7. Verify daemon, runtime, networking, and storage.
+8. Restart workloads in dependency order.
+9. Run smoke tests and monitor metrics.
 
-Ví dụ với hệ thống Debian/Ubuntu sử dụng apt:
+Example on Debian/Ubuntu using `apt`:
 
 ~~~bash
 apt-cache policy docker-ce docker-ce-cli containerd.io
@@ -304,11 +304,11 @@ sudo apt-get update
 sudo apt-get install docker-ce=<TARGET_VERSION> docker-ce-cli=<TARGET_VERSION> containerd.io
 ~~~
 
-Tên package và cú pháp version phụ thuộc repository. Placeholder TARGET_VERSION cần được thay bằng phiên bản package thực tế đã xác minh. Không chạy lệnh cài đặt trên production trước khi kiểm thử cùng repository và dependency trên staging.
+Package names and version syntax depend on the repository. Replace `TARGET_VERSION` with the verified package version. Never run installation commands in production before testing with the exact same repository and dependencies on staging.
 
-Với hệ thống dùng package của vendor OS, sử dụng công cụ và repository được vendor hỗ trợ. Không thay thế package source giữa đợt bảo trì nếu chưa có kế hoạch chuyển đổi riêng.
+For systems using OS vendor packages, use vendor-supported tools and repositories. Do not switch package sources mid-maintenance without a separate migration plan.
 
-### Xác minh sau khi cập nhật
+### Post-Update Verification
 
 ~~~bash
 sudo systemctl status docker
@@ -317,97 +317,97 @@ docker info
 docker ps -a
 ~~~
 
-Kiểm tra daemon active, version server đúng, container inventory hợp lý, storage driver và cgroup không có lỗi bất thường. Tiếp tục kiểm tra network, volume, logging và plugin trước khi đánh dấu host sẵn sàng.
+Verify the daemon is active, server version matches expectations, container inventory is intact, and storage driver and cgroups show no abnormal errors. Continue checking networking, volumes, logging, and plugins before marking the host ready.
 
-## 10. Cập nhật Docker Engine trên Docker Desktop
+## 10. Updating Docker Engine on Docker Desktop
 
-Docker Desktop cung cấp môi trường Docker cho workstation thông qua VM/backend tùy hệ điều hành. Việc cập nhật Desktop có thể đồng thời thay đổi Docker Engine, BuildKit, Kubernetes tích hợp hoặc thành phần phụ trợ.
+Docker Desktop provides a workstation Docker environment via an OS-dependent VM/backend. Updating Desktop can simultaneously alter Docker Engine, BuildKit, integrated Kubernetes, or auxiliary components.
 
-Trước khi cập nhật:
+Before updating:
 
-- Ghi phiên bản Docker Desktop và Engine hiện tại.
-- Kiểm tra release notes và yêu cầu hệ điều hành.
-- Xác định container/volume local nào chứa dữ liệu quan trọng.
-- Backup dữ liệu phát triển cần giữ.
-- Ghi lại context đang dùng và cấu hình resource.
-- Xác định dự án cần kiểm thử sau update.
+- Record current Docker Desktop and Engine versions.
+- Review release notes and OS requirements.
+- Identify which local containers/volumes hold critical data.
+- Back up development data that must be kept.
+- Record active context and resource settings.
+- Identify projects to test after updating.
 
-Sau cập nhật:
+After updating:
 
-- Xác minh Desktop khởi động và engine running.
-- Kiểm tra Docker context.
-- Kiểm tra version client/server.
-- Kiểm tra volume, network và bind mount.
-- Build và chạy một workload đại diện.
-- Kiểm tra Buildx builder và registry login nếu dùng.
+- Verify Desktop starts and the engine is running.
+- Check Docker context.
+- Check client/server versions.
+- Check volumes, networks, and bind mounts.
+- Build and run a representative workload.
+- Check Buildx builders and registry logins if used.
 
-Không mặc định dữ liệu trong VM/backend được giữ nguyên trong mọi phương thức cài đặt hoặc reset. Phân biệt update phiên bản với factory reset hoặc xóa dữ liệu; chỉ thực hiện thao tác xóa khi đã có backup và phê duyệt phù hợp.
+Do not assume data inside the VM/backend is preserved across every installation or reset method. Distinguish a version update from a factory reset or data purge; perform destructive resets only with backups and proper approval.
 
-## 11. Cập nhật base image
+## 11. Updating Base Images
 
-Base image cung cấp hệ điều hành tối thiểu, runtime, package và thư viện nền cho ứng dụng. Ví dụ:
+A base image provides the minimal OS, runtime, packages, and foundational libraries for an application. Example:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
 ~~~
 
-Hoặc:
+Or:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
 ~~~
 
-Base image update có thể bao gồm:
+Base image updates may include:
 
-- Security patch của OS package.
-- Phiên bản libc, OpenSSL, CA certificates.
-- Runtime như JRE, Node.js hoặc Python.
-- Shell, timezone database và locale.
-- Native library mà ứng dụng phụ thuộc.
+- OS package security patches.
+- `libc`, OpenSSL, and CA certificate versions.
+- Runtimes such as JRE, Node.js, or Python.
+- Shell, timezone database, and locales.
+- Native libraries the application depends on.
 
-Update base image có thể thay đổi behavior hoặc ABI. Image build thành công không bảo đảm ứng dụng chạy đúng; cần test trên image mới.
+Updating a base image can alter behavior or ABI. A successful image build does not guarantee the application runs properly; test on the new image.
 
-### Chọn tag và digest
+### Choosing Tags and Digests
 
-Tag dễ đọc, ví dụ:
+Tags are readable, e.g.:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
 ~~~
 
-Tag có thể được cập nhật để trỏ tới digest mới. Pin digest giúp cố định nội dung base image:
+Tags can be updated to point to a new digest. Pinning digests locks base image content:
 
 ~~~dockerfile
 FROM debian:bookworm-slim@sha256:<BASE_IMAGE_DIGEST>
 ~~~
 
-Với base image đa nền tảng, digest có thể là digest của OCI index. Runtime/buildkit sẽ chọn manifest tương ứng với target platform từ index đó. Nếu pin digest của manifest đơn lẻ, chỉ platform tương ứng mới được mô tả.
+For multi-platform base images, the digest may be an OCI index digest. The runtime/BuildKit selects the manifest matching the target platform from that index. Pinning a single-manifest digest describes only that specific platform.
 
-### Chính sách cập nhật
+### Update Policies
 
-Có thể dùng hai cách:
+Two common approaches:
 
-- Theo dõi tag ổn định và rebuild định kỳ để nhận patch mới.
-- Pin digest và cập nhật digest qua pull request đã review.
+- Track a stable tag and rebuild periodically to pick up patches.
+- Pin digests and update them via reviewed pull requests.
 
-Trong cả hai trường hợp, cần ghi lại digest thực tế đã dùng. Không chỉ ghi tên tag vì tag có thể di chuyển.
+In either case, record the actual digest used. Do not record only tag names because tags can move.
 
-## 12. Quy trình rebuild image sau khi cập nhật base image
+## 12. Image Rebuild Workflow After Base Image Updates
 
-Một quy trình có kiểm soát:
+A controlled workflow:
 
-1. Xác định CVE hoặc lý do cập nhật.
-2. Chọn base image tag/version và digest mới.
-3. Cập nhật Dockerfile hoặc build configuration.
-4. Build image mới từ source commit xác định.
-5. Scan OS package và application dependency.
-6. Chạy unit/integration/smoke test.
-7. Kiểm tra runtime, TLS, timezone, locale và native library.
-8. Gắn metadata version/revision và lưu digest.
-9. Phát hành lên registry.
-10. Deploy staging và kiểm thử trên môi trường đại diện.
+1. Identify the CVE or reason for updating.
+2. Choose the new base image tag/version and digest.
+3. Update the Dockerfile or build configuration.
+4. Build the new image from a known source commit.
+5. Scan OS packages and application dependencies.
+6. Run unit/integration/smoke tests.
+7. Verify runtime, TLS, timezone, locale, and native libraries.
+8. Attach version/revision metadata and record the digest.
+9. Publish to the registry.
+10. Deploy to staging and test on a representative environment.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -417,25 +417,25 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/service.jar"]
 ~~~
 
-Khi cập nhật base image, giữ các thuộc tính bảo mật như non-root user, read-only filesystem compatibility và healthcheck nếu ứng dụng cần. Không vô tình bỏ các cấu hình này trong quá trình chỉnh Dockerfile.
+When updating base images, preserve security properties such as non-root users, read-only filesystem compatibility, and healthchecks if required. Never accidentally drop these settings while editing Dockerfiles.
 
-### Kiểm tra dependency native
+### Checking Native Dependencies
 
-Ứng dụng có thể phụ thuộc:
+Applications may depend on:
 
-- OpenSSL hoặc TLS provider.
-- libc hoặc musl.
-- JNI/native library.
-- Package hệ thống được cài trong build stage.
-- CA bundle và trust store.
+- OpenSSL or TLS providers.
+- `libc` or `musl`.
+- JNI/native libraries.
+- System packages installed during build stages.
+- CA bundles and trust stores.
 
-Kiểm tra bằng smoke test và integration test. Với Java, kiểm tra trust store và native library; với Node/Python, kiểm tra native module và ABI; với C/C++, kiểm tra dynamic linker và shared library.
+Verify via smoke and integration tests. For Java, check trust stores and native libraries; for Node/Python, check native modules and ABIs; for C/C++, check dynamic linkers and shared libraries.
 
-## 13. Bảo đảm multi-platform khi cập nhật base image
+## 13. Ensuring Multi-Platform Support When Updating Base Images
 
-Nếu image phát hành cho AMD64 và ARM64, base image mới phải hỗ trợ cả hai platform.
+If publishing images for AMD64 and ARM64, the new base image must support both platforms.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker buildx imagetools inspect debian:bookworm-slim
@@ -451,52 +451,52 @@ docker buildx build \
   .
 ~~~
 
-Kiểm tra index:
+Inspect index:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/service:2.5.0
 ~~~
 
-Không chỉ kiểm tra rằng index có đủ manifest. Chạy test trên native runner hoặc môi trường emulation được đánh giá phù hợp cho từng platform quan trọng. Một base image mới có thể thay đổi package availability hoặc native dependency theo kiến trúc.
+Do not merely check that the index contains all manifests. Run tests on native runners or evaluated emulation environments for every critical platform. A new base image can alter package availability or native dependencies per architecture.
 
-## 14. Lập kế hoạch restart service
+## 14. Planning Service Restarts
 
-Restart service có thể cần thiết sau khi:
+Service restarts may be required after:
 
-- Docker daemon được cập nhật.
-- Image mới được phát hành.
-- Configuration hoặc secret được thay đổi.
-- Runtime dependency được nâng cấp.
-- Host kernel hoặc network stack được cập nhật.
+- Docker daemon updates.
+- New image releases.
+- Configuration or secret changes.
+- Runtime dependency upgrades.
+- Host kernel or network stack updates.
 
-Trước khi restart, xác định:
+Before restarting, determine:
 
-- Service stateless hay stateful.
-- Có bao nhiêu replica và capacity dự phòng.
-- Request/job nào đang chạy.
-- Dependency cần khởi động trước.
-- Readiness/healthcheck hiện tại.
-- Graceful shutdown signal và timeout.
-- Cách rollback container/image.
+- Whether the service is stateless or stateful.
+- Replica count and spare capacity.
+- Currently active requests/jobs.
+- Dependencies that must start first.
+- Current readiness/healthchecks.
+- Graceful shutdown signals and timeouts.
+- How to roll back containers/images.
 
-Với service một replica, restart có thể tạo downtime. Với nhiều replica, có thể rollout từng instance nếu load balancer và ứng dụng hỗ trợ.
+For single-replica services, restarts may cause downtime. For multi-replica services, instances can be rolled out one at a time if load balancers and applications support it.
 
-## 15. Drain traffic và xử lý công việc đang dở
+## 15. Draining Traffic and Handling In-Flight Work
 
-Trước khi dừng container:
+Before stopping a container:
 
-1. Đánh dấu instance không sẵn sàng nhận traffic mới.
-2. Chờ load balancer/service discovery cập nhật.
-3. Ngừng accept request mới.
-4. Cho request đang chạy hoàn tất trong giới hạn.
-5. Worker dừng polling message mới.
-6. Hoàn tất hoặc checkpoint job đang dở.
-7. Đóng connection pool và flush telemetry.
-8. Thoát trước stop timeout.
+1. Mark the instance unready for new traffic.
+2. Wait for load balancers/service discovery to update.
+3. Stop accepting new requests.
+4. Allow in-flight requests to finish within limits.
+5. Have workers stop polling new messages.
+6. Complete or checkpoint in-progress jobs.
+7. Close connection pools and flush telemetry.
+8. Exit before the stop timeout.
 
-Docker thường gửi SIGTERM khi stop, sau đó có thể gửi SIGKILL khi hết grace period. Ứng dụng cần xử lý signal và deadline nội bộ.
+Docker normally sends `SIGTERM` on stop, then sends `SIGKILL` once the grace period expires. Applications must handle signals and internal deadlines.
 
-Ví dụ cấu hình Compose:
+Example Compose configuration:
 
 ~~~yaml
 services:
@@ -507,11 +507,11 @@ services:
     restart: unless-stopped
 ~~~
 
-Stop grace period cần lớn hơn thời gian drain và cleanup, đồng thời có buffer. Không đặt timeout quá dài để che ứng dụng bị treo.
+The stop grace period must exceed drain and cleanup durations, plus a buffer. Do not set overly long timeouts that mask hung applications.
 
-## 16. Thứ tự restart theo dependency
+## 16. Restarting in Dependency Order
 
-Một ứng dụng nhiều service thường có thứ tự khởi động phụ thuộc:
+Multi-service applications typically have startup dependencies:
 
 ~~~mermaid
 flowchart TD
@@ -522,37 +522,37 @@ flowchart TD
     WORKER --> QUEUE["Message broker"]
 ~~~
 
-Sơ đồ minh họa quan hệ phụ thuộc phổ biến; thứ tự thật phải theo kiến trúc ứng dụng. Một số hệ thống cần broker trước worker, database trước API và migration hoàn tất trước khi bật traffic.
+This diagram illustrates common dependencies; actual ordering must follow application architecture. Some systems require the broker before workers, the database before the API, and migrations completed before opening traffic.
 
-Khi restart:
+When restarting:
 
-- Khởi động dependency trước consumer.
-- Xác nhận database và broker sẵn sàng.
-- Chạy migration theo quy trình tương thích.
-- Khởi động API và kiểm tra readiness.
-- Khởi động worker sau khi schema và queue sẵn sàng.
-- Mở traffic khi đủ capacity.
+- Start dependencies before consumers.
+- Confirm databases and brokers are ready.
+- Run migrations following compatible procedures.
+- Start the API and check readiness.
+- Start workers once schemas and queues are ready.
+- Open traffic once sufficient capacity is up.
 
-Khi dừng:
+When stopping:
 
-- Ngừng nhận traffic hoặc job mới.
-- Drain API và worker.
-- Dừng consumer trước dependency nếu cần.
-- Giữ database và broker hoạt động cho tới khi workload đã đóng kết nối.
+- Stop accepting new traffic or jobs.
+- Drain API and workers.
+- Stop consumers before dependencies if needed.
+- Keep databases and brokers running until workloads have closed connections.
 
-Không dựa duy nhất vào thứ tự start của Compose để chứng minh dependency đã sẵn sàng. Ứng dụng vẫn cần retry có giới hạn và readiness check.
+Do not rely solely on Compose startup order to prove dependencies are ready. Applications still need bounded retries and readiness checks.
 
-## 17. Restart service bằng Docker Compose
+## 17. Restarting Services with Docker Compose
 
-Restart một service:
+Restart a service:
 
 ~~~bash
 docker compose restart api
 ~~~
 
-Lệnh restart dùng container hiện có và không tự build image mới. Nếu Dockerfile hoặc base image đã thay đổi, cần build image mới và recreate container để sử dụng image đó.
+The `restart` command reuses the existing container and does not build a new image. If the Dockerfile or base image changed, you must build a new image and recreate the container to use it.
 
-Build lại image:
+Rebuild image:
 
 ~~~bash
 docker compose build api
@@ -564,92 +564,92 @@ Recreate service:
 docker compose up -d --no-deps api
 ~~~
 
-Tùy chọn --no-deps bỏ qua việc khởi động dependency. Chỉ dùng khi dependency đang healthy và không cần recreate.
+`--no-deps` skips starting dependencies. Use only when dependencies are healthy and do not need recreation.
 
-Để áp dụng image/configuration mới cho project:
+To apply new images/configurations across the project:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Compose sẽ xác định service cần tạo hoặc recreate theo image/configuration hiện tại. Trước khi chạy, kiểm tra image reference, profile, project name và các thay đổi cấu hình.
+Compose determines which services must be created or recreated based on current images/configurations. Before running, verify image references, profiles, project name, and config changes.
 
-### Phân biệt restart với recreate
+### Distinguishing `restart` vs. `recreate`
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| restart | Dừng rồi chạy lại container hiện có |
-| build | Tạo image từ build context |
-| pull | Tải image từ registry |
-| up -d | Tạo hoặc recreate container khi cần theo cấu hình |
-| down | Dừng và xóa container/network thuộc project |
+| `restart` | Stops and restarts the existing container |
+| `build` | Builds an image from build context |
+| `pull` | Pulls an image from a registry |
+| `up -d` | Creates or recreates containers as needed per configuration |
+| `down` | Stops and deletes project containers/networks |
 
-Restart container cũ không thay thế image bằng base image mới. Sau khi build/pull image mới, cần recreate container để dùng image đó.
+Restarting an old container does not swap its image for a new base image. After building/pulling a new image, recreate the container to run the new image.
 
-## 18. Rolling restart cho nhiều replica
+## 18. Rolling Restarts for Multiple Replicas
 
-Nếu service có nhiều replica và load balancer hỗ trợ, có thể thay thế từng instance:
+If a service has multiple replicas and load-balancer support, instances can be replaced one by one:
 
-1. Xác nhận replica mới có thể phục vụ tải.
-2. Drain một replica cũ.
-3. Stop và recreate replica đó bằng image mới.
-4. Chờ readiness/health.
-5. Thêm replica mới vào traffic.
-6. Tiếp tục với replica tiếp theo.
+1. Confirm a new replica can serve load.
+2. Drain one old replica.
+3. Stop and recreate that replica with the new image.
+4. Wait for readiness/health.
+5. Add the new replica back into traffic.
+6. Proceed to the next replica.
 
-Giữ đủ capacity trong suốt rollout. Nếu chỉ có hai replica và một replica đang drain, replica còn lại phải chịu được tải tăng.
+Maintain sufficient capacity throughout the rollout. If only two replicas exist and one is draining, the remaining replica must handle the increased load.
 
-Với Docker Compose standalone, việc rollout nhiều replica không tự động có đầy đủ semantics của một orchestrator. Cần tự quản lý thứ tự và health gate hoặc dùng nền tảng orchestration phù hợp.
+With standalone Docker Compose, multi-replica rollouts do not automatically provide full orchestrator semantics. Manage ordering and health gates manually or use an appropriate orchestration platform.
 
-### Giới hạn song song
+### Limiting Concurrency
 
-Không restart tất cả replica cùng lúc nếu yêu cầu uptime cần capacity liên tục. Xác định số instance tối đa được phép unavailable, thời gian startup và ngưỡng rollback.
+Do not restart all replicas simultaneously if uptime requires continuous capacity. Define maximum unavailable instances, startup duration, and rollback thresholds.
 
-## 19. Bảo toàn volume và database
+## 19. Preserving Volumes and Databases
 
-Container có thể được recreate nhưng dữ liệu cần tồn tại ngoài writable layer:
+Containers can be recreated while data must survive outside writable layers:
 
-- Named volume.
-- Bind mount.
-- Storage backend/plugin.
-- Database service độc lập.
+- Named volumes.
+- Bind mounts.
+- Storage backends/plugins.
+- Independent database services.
 
-Không dùng docker compose down -v trong quy trình cập nhật thông thường nếu không có chủ đích xóa volume. Tùy chọn đó có thể xóa dữ liệu persistent do Compose quản lý.
+Never use `docker compose down -v` during routine updates unless intentionally deleting volumes. That option can erase Compose-managed persistent data.
 
-Trước khi cập nhật database hoặc ứng dụng có schema change:
+Before updating databases or applications with schema changes:
 
-1. Backup database theo phương thức nhất quán.
-2. Kiểm tra restore.
-3. Đánh giá migration có tương thích ngược không.
-4. Xác định thứ tự migrate và deploy.
-5. Xác định rollback schema/data.
-6. Đảm bảo ứng dụng cũ và mới có thể cùng hoạt động trong giai đoạn rolling nếu cần.
+1. Back up the database consistently.
+2. Verify restoration.
+3. Assess whether migrations are backward-compatible.
+4. Determine migration and deployment order.
+5. Define schema/data rollback.
+6. Ensure old and new applications can coexist during rolling updates if needed.
 
-### Expand-and-contract migration
+### Expand-and-Contract Migrations
 
-Với thay đổi schema không tương thích trực tiếp, dùng chiến lược nhiều bước:
+For non-backward-compatible schema changes, use a multi-step strategy:
 
-1. Expand: thêm cột/bảng mới mà ứng dụng cũ vẫn chạy được.
-2. Deploy ứng dụng mới có thể đọc/ghi cấu trúc mới.
-3. Migrate dữ liệu và chuyển traffic.
-4. Contract: chỉ xóa cấu trúc cũ sau khi mọi phiên bản cũ không còn dùng.
+1. Expand: add new columns/tables while the old application still works.
+2. Deploy the new application capable of reading/writing the new structure.
+3. Migrate data and switch traffic.
+4. Contract: delete old structures only after all old versions are gone.
 
-Nếu migration phá vỡ khả năng chạy của phiên bản cũ, rollback image có thể không khôi phục được dịch vụ. Cần kế hoạch dữ liệu riêng.
+If a migration breaks the previous version, rolling back the image alone will not restore service. A separate data recovery plan is required.
 
-## 20. Kế hoạch rollback
+## 20. Rollback Plan
 
-Rollback cần xác định rõ điều kiện và thao tác:
+Rollback requires clearly defined conditions and actions:
 
-| Thành phần | Thông tin rollback |
+| Component | Rollback Information |
 |---|---|
-| Docker Engine | Package version cũ, package source, daemon config và quy trình restart |
-| Base image | Dockerfile trước, base image digest cũ |
-| Application image | Registry digest đã chạy ổn định |
-| Compose/config | Deployment manifest và biến cấu hình trước |
-| Database | Backup, migration rollback hoặc forward-fix |
-| Plugin/network/storage | Version và cấu hình tương thích trước |
+| Docker Engine | Previous package version, package source, daemon config, and restart procedure |
+| Base image | Prior Dockerfile, old base image digest |
+| Application image | Last stable registry digest |
+| Compose/config | Prior deployment manifest and config variables |
+| Database | Backups, migration rollback, or forward-fix |
+| Plugins/network/storage | Prior compatible versions and configs |
 
-Ưu tiên rollback theo artifact digest thay vì tag di động:
+Prefer rolling back by artifact digest rather than mutable tags:
 
 ~~~yaml
 services:
@@ -657,15 +657,15 @@ services:
     image: registry.example.com/team/api@sha256:<PREVIOUS_DIGEST>
 ~~~
 
-Rollback Engine cần thận trọng hơn rollback image. Package downgrade có thể không được hỗ trợ trực tiếp hoặc không tương thích với state/metadata do version mới tạo. Kiểm tra tài liệu vendor và thử quy trình downgrade trên staging trước.
+Engine rollback requires greater care than image rollback. Package downgrades may not be directly supported or may be incompatible with state/metadata created by the new version. Consult vendor documentation and test downgrade workflows on staging first.
 
-Nếu không thể downgrade an toàn, có thể cần restore host snapshot hoặc rebuild host từ image/automation đã biết. Kế hoạch phải nêu rõ phương án thực tế, không chỉ ghi "rollback nếu lỗi".
+If safe downgrading is impossible, restoring a host snapshot or rebuilding the host from known images/automation may be needed. Plans must specify realistic procedures rather than simply stating "rollback if error."
 
-## 21. Theo dõi và xác minh sau bảo trì
+## 21. Post-Maintenance Monitoring and Verification
 
-Sau mỗi bước, kiểm tra:
+After each step, verify:
 
-### Engine và host
+### Engine and Host
 
 ~~~bash
 systemctl is-active docker
@@ -673,7 +673,7 @@ docker version
 docker info
 ~~~
 
-### Container và service
+### Containers and Services
 
 ~~~bash
 docker ps -a
@@ -681,107 +681,107 @@ docker compose ps --all
 docker compose logs --since 10m
 ~~~
 
-### Image thực tế
+### Actual Running Images
 
 ~~~bash
 docker inspect --format 'image={{.Config.Image}} image_id={{.Image}} state={{.State.Status}}' CONTAINER
 ~~~
 
-Đối chiếu image ID/digest với release manifest. Không chỉ nhìn tag hiển thị.
+Cross-check image ID/digest against the release manifest. Do not look only at the displayed tag.
 
-### Health và ứng dụng
+### Health and Application Behavior
 
-- Healthcheck chuyển healthy.
-- Readiness endpoint trả trạng thái đúng.
-- Smoke test API thành công.
-- Worker nhận và hoàn tất một job thử nghiệm.
-- Database query và transaction thử nghiệm thành công.
-- Không có restart count tăng bất thường.
+- Healthchecks turn healthy.
+- Readiness endpoints return expected status.
+- API smoke tests pass.
+- Workers pick up and complete a test job.
+- Test database queries and transactions succeed.
+- Restart counts do not climb abnormally.
 
 ### Metrics
 
-Theo dõi:
+Monitor:
 
-- Error rate và request latency.
-- CPU, memory và PIDs.
-- Container restart rate.
-- Disk usage và volume I/O.
-- Network error và connection count.
-- Queue depth và job failure.
-- Daemon error, plugin error và kernel event.
+- Error rates and request latency.
+- CPU, memory, and PIDs.
+- Container restart rates.
+- Disk usage and volume I/O.
+- Network errors and connection counts.
+- Queue depth and job failures.
+- Daemon errors, plugin errors, and kernel events.
 
-Đặt khoảng quan sát sau restart phù hợp với traffic và chu kỳ workload. Một smoke test tức thời không đủ chứng minh service ổn định lâu dài.
+Set a post-restart observation window suited to traffic and workload cycles. One instant smoke test is insufficient to prove long-term service stability.
 
-## 22. Kế hoạch bảo trì mẫu
+## 22. Sample Maintenance Plan
 
-Ví dụ kế hoạch cập nhật Engine và base image cho một service API:
+Example plan for updating the Engine and base image for an API service:
 
-| Giai đoạn | Công việc | Điều kiện hoàn tất |
+| Phase | Tasks | Completion Criteria |
 |---|---|---|
-| T-7 ngày | Inventory, đọc release notes, chọn phiên bản | Compatibility được review |
-| T-5 ngày | Cập nhật Dockerfile và build image mới | Build, scan và unit test đạt |
-| T-3 ngày | Deploy staging | Integration test và load test đạt |
-| T-1 ngày | Backup/restore check, xác nhận rollback | Backup có thể phục hồi |
-| T-0 | Maintenance window, drain và cập nhật Engine | Daemon active, host healthy |
-| T-0 | Rebuild/pull image đã phát hành và recreate service | Digest đúng, service healthy |
-| T+30 phút | Theo dõi metrics và log | Không vượt ngưỡng cảnh báo |
-| T+1 ngày | Review kết quả và đóng maintenance | Không còn lỗi tồn đọng |
+| T-7 days | Inventory, read release notes, pick versions | Compatibility reviewed |
+| T-5 days | Update Dockerfile and build new image | Build, scan, and unit tests pass |
+| T-3 days | Deploy to staging | Integration and load tests pass |
+| T-1 day | Backup/restore check, confirm rollback | Backup proven restorable |
+| T-0 | Maintenance window, drain and update Engine | Daemon active, host healthy |
+| T-0 | Rebuild/pull released image and recreate service | Correct digest, service healthy |
+| T+30 min | Monitor metrics and logs | No alert thresholds breached |
+| T+1 day | Review outcomes and close maintenance | No unresolved errors |
 
-Mốc thời gian là ví dụ. Hệ thống quan trọng có thể cần thời gian staging dài hơn và một đợt canary riêng.
+Timelines are illustrative. Critical systems may require longer staging soak times and a separate canary rollout.
 
-### Checklist trước khi bắt đầu
+### Pre-Start Checklist
 
-- [ ] Mục tiêu và phạm vi thay đổi đã được xác định.
-- [ ] Engine/OS/kernel/plugin compatibility đã được kiểm tra.
-- [ ] Base image mới hỗ trợ mọi platform mục tiêu.
-- [ ] Image mới đã build, scan và test.
-- [ ] Digest mới và digest rollback đã được ghi nhận.
-- [ ] Backup dữ liệu và cấu hình đã hoàn tất.
-- [ ] Restore test đã đạt theo yêu cầu.
-- [ ] Maintenance window và người chịu trách nhiệm đã được xác nhận.
-- [ ] Traffic/job drain và stop timeout đã được thử.
-- [ ] Tiêu chí dừng và rollback đã được thống nhất.
+- [ ] Change goals and scope defined.
+- [ ] Engine/OS/kernel/plugin compatibility verified.
+- [ ] New base image supports all target platforms.
+- [ ] New image built, scanned, and tested.
+- [ ] New digest and rollback digest recorded.
+- [ ] Data and config backups completed.
+- [ ] Restore test passed per requirements.
+- [ ] Maintenance window and owners confirmed.
+- [ ] Traffic/job draining and stop timeouts tested.
+- [ ] Halt and rollback criteria agreed upon.
 
-### Checklist sau khi hoàn tất
+### Post-Completion Checklist
 
-- [ ] Engine server version đúng và daemon active.
-- [ ] Runtime, storage, network và plugin hoạt động.
-- [ ] Container dùng đúng image digest.
-- [ ] Health/readiness đạt.
-- [ ] API, worker và dependency hoạt động.
-- [ ] Volume và dữ liệu persistent còn nguyên.
-- [ ] Error rate, latency và resource trong ngưỡng.
-- [ ] Không có restart loop hoặc OOM mới.
-- [ ] Log và event không có lỗi mới chưa xử lý.
-- [ ] Release manifest và biên bản bảo trì đã cập nhật.
+- [ ] Engine server version correct and daemon active.
+- [ ] Runtime, storage, networking, and plugins operational.
+- [ ] Containers run the exact expected image digest.
+- [ ] Health/readiness checks pass.
+- [ ] API, workers, and dependencies functional.
+- [ ] Volumes and persistent data intact.
+- [ ] Error rates, latency, and resources within bounds.
+- [ ] No new restart loops or OOM events.
+- [ ] Logs and events contain no unhandled new errors.
+- [ ] Release manifest and maintenance record updated.
 
-## 23. Những lỗi thường gặp khi cập nhật
+## 23. Common Mistakes During Updates
 
-**Nâng Engine mà không kiểm tra plugin.** Volume/network plugin có thể không tương thích. Lập inventory và thử trên staging.
+**Upgrading the Engine without checking plugins.** Volume/network plugins may be incompatible. Inventory and test on staging.
 
-**Cập nhật daemon cùng lúc với base image và ứng dụng.** Khi lỗi xảy ra khó khoanh vùng. Tách các thay đổi thành bước có checkpoint.
+**Updating daemon, base image, and application simultaneously.** Failures become hard to isolate. Split changes into checkpointed steps.
 
-**Chỉ chạy docker compose restart sau khi sửa Dockerfile.** Restart dùng container hiện có và không tự build image mới. Build/pull rồi recreate service.
+**Running only `docker compose restart` after editing a Dockerfile.** `restart` reuses the existing container and does not build a new image. Build/pull and recreate the service.
 
-**Dùng tag latest để triển khai.** Tag có thể di chuyển. Ghi digest và triển khai theo digest đã kiểm thử.
+**Deploying with the `latest` tag.** Tags can move. Record digests and deploy tested digests.
 
-**Bỏ qua restore test.** Backup có thể không sử dụng được. Kiểm tra khả năng restore trước maintenance quan trọng.
+**Skipping restore tests.** Backups may be unusable. Test restoration before major maintenance.
 
-**Restart database cùng mọi service.** Có thể làm mất transaction hoặc gây lỗi phụ thuộc. Drain ứng dụng và restart theo thứ tự.
+**Restarting databases alongside all services.** Can drop transactions or trigger dependency errors. Drain applications and restart in order.
 
-**Xóa volume để "làm sạch".** Có thể mất dữ liệu persistent. Chỉ xóa volume khi có yêu cầu rõ ràng và backup/approval phù hợp.
+**Deleting volumes to "clean up."** Can destroy persistent data. Delete volumes only with explicit requirements and proper backups/approvals.
 
-**Đặt stop timeout quá ngắn.** Request/job đang dở bị kill. Đo drain duration và đặt grace period có buffer.
+**Setting stop timeouts too short.** In-flight requests/jobs get killed. Measure drain duration and set grace periods with buffer.
 
-**Coi container running là service khỏe.** Process có thể chạy nhưng không phục vụ được. Kiểm tra readiness, dependency và synthetic request.
+**Equating a running container with a healthy service.** Processes can be running without serving properly. Check readiness, dependencies, and synthetic requests.
 
-**Rollback image nhưng bỏ qua schema migration.** Phiên bản cũ có thể không đọc được schema mới. Dùng migration tương thích ngược hoặc kế hoạch phục hồi dữ liệu.
+**Rolling back images while ignoring schema migrations.** Old versions may fail to read new schemas. Use backward-compatible migrations or data recovery plans.
 
-## 24. Thực hành: cập nhật Engine và service Compose trong maintenance window
+## 24. Practice: Updating Engine and Compose Services in a Maintenance Window
 
-Giả sử một host Linux chạy project Compose gồm API, worker và database. Nhóm cần cập nhật Docker Engine, rebuild API từ base image mới và restart các service liên quan.
+Suppose a Linux host runs a Compose project with an API, worker, and database. The team needs to update Docker Engine, rebuild the API from a new base image, and restart affected services.
 
-### Bước 1: Ghi trạng thái trước thay đổi
+### Step 1: Record Pre-Change State
 
 ~~~bash
 docker version
@@ -791,17 +791,17 @@ docker image ls --digests
 docker volume ls
 ~~~
 
-Ghi Engine version, image digest, container state và volume liên quan vào change record.
+Record Engine version, image digests, container states, and relevant volumes in the change record.
 
-### Bước 2: Kiểm tra tương thích
+### Step 2: Check Compatibility
 
-Đọc release notes của Engine và base image. Kiểm tra OS/kernel, cgroup, runtime, storage driver, network plugin và platform của host. Xác minh base image mới hỗ trợ AMD64/ARM64 nếu workload phát hành đa kiến trúc.
+Read Engine and base image release notes. Check host OS/kernel, cgroups, runtime, storage driver, network plugins, and platforms. Confirm the new base image supports AMD64/ARM64 if publishing multi-architecture workloads.
 
-### Bước 3: Backup và chuẩn bị rollback
+### Step 3: Back Up and Prepare Rollback
 
-Backup database bằng công cụ database, lưu daemon config và Compose manifest, ghi digest image hiện tại. Restore thử vào môi trường riêng nếu đây là hệ thống quan trọng.
+Back up the database with database tools, save daemon config and Compose manifests, and record current image digests. Test-restore into an isolated environment for critical systems.
 
-### Bước 4: Build image mới
+### Step 4: Build the New Image
 
 ~~~bash
 docker buildx build \
@@ -811,17 +811,17 @@ docker buildx build \
   .
 ~~~
 
-Chạy scan, unit test và integration test trên staging. Ghi digest trả về từ registry.
+Run scans, unit tests, and integration tests on staging. Record the digest returned by the registry.
 
-### Bước 5: Drain ứng dụng
+### Step 5: Drain the Application
 
-Đưa API khỏi traffic, chờ request đang chạy hoàn tất; yêu cầu worker dừng nhận job mới và hoàn tất hoặc checkpoint job hiện tại. Xác nhận database không còn transaction cần giữ trước khi dừng dependency.
+Remove the API from traffic and let in-flight requests finish; instruct workers to stop polling new jobs and finish or checkpoint current jobs. Confirm the database has no active transactions that must finish before stopping dependencies.
 
-### Bước 6: Cập nhật Engine
+### Step 6: Update the Engine
 
-Thực hiện package update theo quy trình của OS đã được thử nghiệm. Restart daemon/host nếu cần. Xác minh Docker daemon, containerd, runc, network, volume và plugin.
+Run package updates following tested OS procedures. Restart the daemon/host if required. Verify Docker daemon, containerd, runc, networks, volumes, and plugins.
 
-### Bước 7: Recreate service với digest mới
+### Step 7: Recreate Services with the New Digest
 
 ~~~yaml
 services:
@@ -835,46 +835,46 @@ services:
 docker compose up -d --no-deps api
 ~~~
 
-Chỉ dùng --no-deps khi dependency đã sẵn sàng và không cần thay đổi.
+Use `--no-deps` only when dependencies are ready and unchanged.
 
-### Bước 8: Xác minh
+### Step 8: Verify
 
-Kiểm tra container state, image digest, readiness, log, API smoke test, worker queue và database. Theo dõi error rate, latency, CPU, memory, restart count và OOM events.
+Check container state, image digest, readiness, logs, API smoke tests, worker queues, and database. Monitor error rates, latency, CPU, memory, restart counts, and OOM events.
 
-### Bước 9: Quyết định tiếp tục hoặc rollback
+### Step 9: Decide to Proceed or Roll Back
 
-Nếu mọi tiêu chí đạt, mở lại traffic và tiếp tục rollout. Nếu tiêu chí dừng bị vi phạm, giữ traffic ở trạng thái an toàn, triển khai digest cũ hoặc thực hiện rollback Engine theo runbook đã kiểm thử.
+If all criteria pass, restore traffic and continue rollout. If halt criteria trigger, keep traffic in a safe state and deploy the prior digest or execute Engine rollback per the tested runbook.
 
-## 25. Kiểm tra mức độ hiểu bài
+## 25. Understanding Check
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or perform the following scenarios:
 
-1. Phân biệt ảnh hưởng của Docker Engine update, base image update và container restart.
-2. Vì sao cần inventory plugin, runtime và storage driver trước khi nâng Engine?
-3. Live-restore có loại bỏ mọi downtime khi daemon restart không?
-4. Vì sao phải ghi digest của image trước và sau bảo trì?
-5. Tag base image khác digest ở điểm nào?
-6. Một base image mới build thành công nhưng ứng dụng lỗi TLS. Cần kiểm tra những thành phần nào?
-7. Vì sao restart container cũ không áp dụng Dockerfile đã thay đổi?
-8. Khi nào cần recreate service thay vì restart?
-9. Vì sao database backup phải nhất quán và cần restore test?
-10. Một migration schema không tương thích ngược ảnh hưởng rollback image ra sao?
-11. Cần drain API và worker theo thứ tự nào trước khi restart dependency?
-12. Tiêu chí nào khiến maintenance phải dừng và rollback?
-13. Làm thế nào xác minh host đang chạy đúng Engine version và service đúng image digest?
-14. Vì sao cần theo dõi error rate và restart count sau khi smoke test đã đạt?
+1. Distinguish the impact of a Docker Engine update, a base image update, and a container restart.
+2. Why must plugins, runtimes, and storage drivers be inventoried before upgrading the Engine?
+3. Does `live-restore` eliminate all downtime during a daemon restart?
+4. Why must image digests be recorded before and after maintenance?
+5. How does a base image tag differ from a digest?
+6. A new base image builds successfully, yet the application fails TLS. Which components should be checked?
+7. Why does restarting an old container fail to apply a modified Dockerfile?
+8. When must a service be recreated rather than restarted?
+9. Why must database backups be consistent and restore-tested?
+10. How does a backward-incompatible schema migration affect image rollback?
+11. In what order should API and workers be drained before restarting dependencies?
+12. What criteria should force maintenance to stop and roll back?
+13. How do you verify a host runs the intended Engine version and a service runs the exact image digest?
+14. Why continue monitoring error rates and restart counts even after smoke tests pass?
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-- Lập kế hoạch riêng cho Engine, base image và service lifecycle vì phạm vi ảnh hưởng khác nhau.
-- Inventory host, runtime, plugin, container, image, volume, network và resource trước khi thay đổi.
-- Kiểm tra OS/kernel, cgroups, storage/network driver, API client và plugin compatibility trước khi nâng Engine.
-- Ghi phiên bản package và nguồn cài đặt để có thể khôi phục host.
-- Backup phải phù hợp loại dữ liệu; database cần backup nhất quán và restore test.
-- Base image update cần rebuild, scan, test và ghi digest mới.
-- Với image đa nền tảng, kiểm tra base image và output index cho mọi platform mục tiêu.
-- Docker compose restart không build image mới; cần build/pull rồi recreate container để dùng artifact mới.
-- Drain traffic và job, dùng graceful shutdown và stop timeout có buffer.
-- Restart service theo dependency, bảo toàn volume và tránh xóa dữ liệu persistent.
-- Rollback phải bao gồm Engine, image, config và schema/data khi cần.
-- Sau bảo trì, xác minh daemon, digest, health, log, event, metrics và hành vi ứng dụng.
+- Plan Engine, base image, and service lifecycle changes separately due to their different blast radii.
+- Inventory hosts, runtimes, plugins, containers, images, volumes, networks, and resources before changing anything.
+- Check OS/kernel, cgroups, storage/network drivers, API clients, and plugin compatibility before upgrading the Engine.
+- Record package versions and installation sources to enable host recovery.
+- Backups must match the data type; databases require consistent backups and restore tests.
+- Base image updates require rebuilding, scanning, testing, and recording new digests.
+- For multi-platform images, verify base images and output indexes across all target platforms.
+- `docker compose restart` does not build new images; build/pull and recreate containers to run new artifacts.
+- Drain traffic and jobs using graceful shutdown and buffered stop timeouts.
+- Restart services in dependency order while preserving volumes and avoiding persistent data deletion.
+- Rollback plans must cover Engine, images, configs, and schemas/data where needed.
+- Post-maintenance, verify daemon, digests, health, logs, events, metrics, and application behavior.

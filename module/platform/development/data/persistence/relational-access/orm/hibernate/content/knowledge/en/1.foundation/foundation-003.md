@@ -1,75 +1,75 @@
-# Hibernate dưới vai trò bộ triển khai đặc tả và các khả năng mở rộng riêng
+# Hibernate as a Specification Implementation and Its Proprietary Extensions
 
-## 1. Hibernate đứng ở đâu trong tầng truy cập dữ liệu?
+## 1. Where does Hibernate sit in the data-access layer?
 
-Khi xây dựng ứng dụng Java lưu dữ liệu trong cơ sở dữ liệu quan hệ, lập trình viên thường gặp ba tên gọi: **Jakarta Persistence (JPA)**, **Hibernate ORM** và **JDBC**. Chúng liên quan chặt chẽ nhưng đảm nhiệm những vai trò khác nhau:
+When building Java applications that store data in a relational database, developers commonly encounter three names: **Jakarta Persistence (JPA)**, **Hibernate ORM**, and **JDBC**. They are closely related, yet play different roles:
 
-- **JDBC** là API cấp thấp để gửi SQL, truyền tham số, xử lý `ResultSet` và làm việc với kết nối cơ sở dữ liệu.
-- **Jakarta Persistence** là **đặc tả** (specification): định nghĩa API, chú thích ánh xạ và các quy tắc quản lý vòng đời đối tượng khi lưu vào cơ sở dữ liệu quan hệ. Tên gọi **JPA** vẫn được dùng phổ biến; các phiên bản hiện đại sử dụng gói `jakarta.persistence.*`.
-- **Hibernate ORM** là một **bộ triển khai** (persistence provider) của Jakarta Persistence. Hibernate hiện thực những hợp đồng mà đặc tả quy định và cung cấp thêm API, annotation, ngôn ngữ truy vấn, cơ chế tối ưu và các tích hợp riêng.
+- **JDBC** is the low-level API for sending SQL, passing parameters, processing `ResultSet`, and working with database connections.
+- **Jakarta Persistence** is the **specification**: it defines the API, mapping annotations, and lifecycle management rules for storing objects in a relational database. The name **JPA** is still widely used; modern versions use the `jakarta.persistence.*` package.
+- **Hibernate ORM** is a **persistence provider** implementing Jakarta Persistence. Hibernate fulfills the contracts defined by the specification while also offering additional APIs, annotations, query languages, optimization mechanisms, and integrations.
 
-Luồng thực thi điển hình:
+Typical execution flow:
 
 ```text
-Ứng dụng Java / tầng dịch vụ
+Java Application / service layer
            |
            | EntityManager, JPQL, @Entity, @OneToMany, ...
            v
-   Jakarta Persistence API  <--- hợp đồng chuẩn
+   Jakarta Persistence API  <--- standard contract
            |
            v
-       Hibernate ORM        <--- một provider cụ thể
-           |  ánh xạ đối tượng, SQL, dirty checking,
-           |  quản lý persistence context, caching, ...
+       Hibernate ORM        <--- a concrete provider
+           |  object mapping, SQL, dirty checking,
+           |  persistence context management, caching, ...
            v
           JDBC
            |
            v
-    Cơ sở dữ liệu quan hệ
+     Relational database
 ```
 
-**Điểm mấu chốt:** `EntityManager` là giao diện do đặc tả định nghĩa; đối tượng đứng sau giao diện đó có thể do Hibernate tạo ra. Code gọi `entityManager.persist(product)` đang sử dụng API chuẩn, trong khi Hibernate chịu trách nhiệm tính toán và thực hiện câu lệnh `INSERT` phù hợp.
+**Key point:** `EntityManager` is an interface defined by the specification; the object backing that interface may be created by Hibernate. Code calling `entityManager.persist(product)` uses the standard API, while Hibernate is responsible for computing and executing the appropriate `INSERT` statement.
 
-Không nên hiểu Hibernate là “JPA với một tên khác”. JPA quy định **ứng dụng có thể trông đợi điều gì** từ provider; Hibernate quyết định **thực thi điều đó bằng cách nào** và bổ sung những khả năng ngoài phạm vi đặc tả.
+Do not think of Hibernate as "JPA by another name." JPA specifies **what the application can expect** from a provider; Hibernate decides **how to execute it** and adds capabilities beyond the scope of the specification.
 
-### Mục tiêu sau bài học
+### Learning outcomes
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt phần nào được Jakarta Persistence bảo đảm và phần nào thuộc riêng Hibernate.
-2. Viết tầng truy cập dữ liệu dựa trên `EntityManager` nhưng vẫn dùng được Hibernate làm provider.
-3. Chủ động chuyển sang `Session`, HQL hoặc annotation riêng khi có nhu cầu thực tế.
-4. Đánh giá lợi ích, ràng buộc phiên bản, khả năng chuyển provider và rủi ro vận hành của một phần mở rộng.
+1. Distinguish what Jakarta Persistence guarantees from what belongs specifically to Hibernate.
+2. Write a data-access layer based on `EntityManager` while still using Hibernate as the provider.
+3. Intentionally switch to `Session`, HQL, or proprietary annotations when a practical need arises.
+4. Evaluate the benefits, version constraints, provider portability, and operational risks of an extension.
 
-## 2. Đặc tả yêu cầu gì, Hibernate thực hiện gì?
+## 2. What does the specification require, and what does Hibernate do?
 
-Một đặc tả có giá trị vì nhiều thư viện có thể triển khai cùng một hợp đồng. Jakarta Persistence định nghĩa các khái niệm và hành vi quan trọng sau:
+A specification is valuable because multiple libraries can implement the same contract. Jakarta Persistence defines the following important concepts and behaviors:
 
-| Khái niệm chuẩn | Ý nghĩa | Vai trò của Hibernate khi làm provider |
+| Standard concept | Meaning | Hibernate's role as provider |
 |---|---|---|
-| `@Entity`, `@Table`, `@Id`, `@Column` | Mô tả lớp và thuộc tính cần lưu | Đọc metadata và tạo ánh xạ giữa lớp Java với bảng, cột |
-| `@OneToMany`, `@ManyToOne`, `@JoinColumn` | Khai báo quan hệ giữa các entity | Tạo SQL join, truy vấn và quản lý liên kết theo mapping |
-| `EntityManagerFactory` | Tạo đối tượng quản lý persistence context | Hibernate cung cấp hiện thực và tài nguyên dùng chung |
-| `EntityManager` | `persist`, `find`, `merge`, `remove`, truy vấn | Theo dõi entity, đồng bộ thay đổi và tương tác với DB |
-| Persistence context | Quản lý danh tính và trạng thái entity | Dùng bộ nhớ cấp phiên, theo dõi thay đổi, điều phối flush |
-| JPQL và Criteria API | Truy vấn theo mô hình đối tượng | Phân tích truy vấn, chuyển thành SQL thích hợp |
-| `@Version` và lock mode | Kiểm soát cạnh tranh, optimistic locking | Thêm điều kiện kiểm tra phiên bản khi cập nhật/xóa |
-| `EntityGraph`, fetch join | Điều chỉnh dữ liệu liên quan cần tải | Lựa chọn chiến lược truy xuất và phát sinh SQL |
+| `@Entity`, `@Table`, `@Id`, `@Column` | Describe classes and attributes to persist | Reads metadata and creates mappings between Java classes and tables/columns |
+| `@OneToMany`, `@ManyToOne`, `@JoinColumn` | Declare relationships between entities | Generates SQL joins, queries, and manages associations per mapping |
+| `EntityManagerFactory` | Creates objects that manage persistence contexts | Hibernate provides the implementation and shared resources |
+| `EntityManager` | `persist`, `find`, `merge`, `remove`, queries | Tracks entities, synchronizes changes, and interacts with the DB |
+| Persistence context | Manages entity identity and state | Uses session-level memory, tracks changes, coordinates flushes |
+| JPQL and Criteria API | Object-model querying | Parses queries and translates them into appropriate SQL |
+| `@Version` and lock modes | Concurrency control, optimistic locking | Adds version check conditions on updates/deletes |
+| `EntityGraph`, fetch join | Tune which related data to load | Chooses retrieval strategies and generates SQL |
 
-Ví dụ: nếu hai lần gọi `find(Product.class, 7L)` diễn ra trong **cùng một persistence context** và entity vẫn đang được quản lý, JPA yêu cầu chúng biểu diễn cùng một thực thể đang quản lý. Hibernate sử dụng first-level cache của `Session` để hỗ trợ quy tắc danh tính này. Điều đó **không** đồng nghĩa mọi truy vấn đều tránh được SQL hay cache được chia sẻ giữa các request.
+For example, if two calls to `find(Product.class, 7L)` occur within **the same persistence context** and the entity is still managed, JPA requires them to represent the same managed entity instance. Hibernate uses the `Session` first-level cache to uphold this identity rule. That **does not** mean every query avoids SQL or that the cache is shared across requests.
 
-Một số cơ chế Hibernate được lập trình viên nhìn thấy qua API chuẩn:
+Several Hibernate mechanisms become visible to developers through the standard API:
 
-- **Dirty checking:** thay đổi thuộc tính của entity đang được quản lý; provider phát hiện và đồng bộ khi flush theo các quy tắc áp dụng.
-- **Write-behind:** `persist()` hoặc thay đổi thuộc tính không nhất thiết lập tức gửi `INSERT`/`UPDATE`; SQL có thể được trì hoãn đến lúc flush.
-- **Lazy loading:** dữ liệu liên quan có thể chỉ được tải khi truy cập. Việc truy cập dữ liệu chưa tải sau khi persistence context đóng có thể gây lỗi đặc trưng của Hibernate.
-- **Dialect:** Hibernate chọn cách sinh SQL theo hệ quản trị cơ sở dữ liệu, nhưng tính di động vẫn phụ thuộc kiểu dữ liệu, hàm và tính năng SQL mà ứng dụng sử dụng.
+- **Dirty checking:** modify attributes of a managed entity; the provider detects and synchronizes them upon flush according to applicable rules.
+- **Write-behind:** `persist()` or attribute changes do not necessarily send `INSERT`/`UPDATE` immediately; SQL may be deferred until flush.
+- **Lazy loading:** related data may be loaded only when accessed. Accessing unloaded data after the persistence context closes can trigger a Hibernate-specific exception.
+- **Dialect:** Hibernate chooses how to generate SQL according to the database management system, though portability still depends on the data types, functions, and SQL features used by the application.
 
-> **Phân biệt kết quả với cơ chế:** đặc tả quy định hành vi quan sát được, không bắt mọi provider phải sử dụng cùng một cấu trúc cache, cùng thuật toán dirty checking hoặc cùng chiến lược sinh SQL nội bộ.
+> **Distinguish outcome from mechanism:** the specification mandates observable behavior, not that every provider must use the same cache structure, dirty-checking algorithm, or internal SQL generation strategy.
 
-## 3. Ví dụ nền tảng: dùng API chuẩn với Hibernate làm provider
+## 3. Baseline example: using the standard API with Hibernate as provider
 
-Giả sử ứng dụng quản lý sản phẩm. Entity sau chỉ sử dụng annotation Jakarta Persistence:
+Suppose an application manages products. The following entity uses only Jakarta Persistence annotations:
 
 ```java
 package demo;
@@ -99,7 +99,7 @@ public class Product {
     @Version
     private long version;
 
-    protected Product() { // Constructor cho JPA
+    protected Product() { // Constructor for JPA
     }
 
     public Product(String sku, BigDecimal price) {
@@ -114,7 +114,7 @@ public class Product {
 }
 ```
 
-Một ví dụ Java SE có thể đặt cấu hình tại `src/main/resources/META-INF/persistence.xml`:
+A Java SE example can place its configuration at `src/main/resources/META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -136,14 +136,14 @@ Một ví dụ Java SE có thể đặt cấu hình tại `src/main/resources/ME
 </persistence>
 ```
 
-Ở đây:
+Here:
 
-- `provider` chỉ định Hibernate triển khai persistence unit này; nếu môi trường đã tự nhận diện provider phù hợp thì không nhất thiết phải khai báo tường minh.
-- Cần có dependency Hibernate ORM, JDBC driver H2 và phiên bản Jakarta Persistence API tương thích. Với Hibernate hiện đại, artifact chính thường là `org.hibernate.orm:hibernate-core`; nên quản lý phiên bản nhất quán qua BOM hoặc dependency management của dự án.
-- Tùy chọn `schema-generation.database.action=create` thuận tiện cho bài thử nghiệm. Môi trường production nên quản lý migration có kiểm soát (chẳng hạn Flyway hoặc Liquibase), không để ứng dụng tùy tiện tạo lại schema.
-- File XML minh họa namespace Jakarta Persistence 3.1; cần chọn schema và dependency tương ứng với phiên bản đang sử dụng. Dự án cũ dùng `javax.persistence.*` không thể chỉ thay mỗi tên gói rồi mặc nhiên coi là tương thích.
+- `provider` specifies Hibernate to implement this persistence unit; if the environment automatically detects a suitable provider, explicit declaration may not be necessary.
+- You need Hibernate ORM dependencies, the H2 JDBC driver, and a compatible Jakarta Persistence API version. With modern Hibernate, the main artifact is typically `org.hibernate.orm:hibernate-core`; manage versions consistently via a BOM or project dependency management.
+- The `schema-generation.database.action=create` option is convenient for experiments. Production environments should use controlled migrations (such as Flyway or Liquibase) rather than letting the application recreate schemas arbitrarily.
+- The XML file illustrates the Jakarta Persistence 3.1 namespace; choose the schema and dependencies matching the version in use. Legacy projects using `javax.persistence.*` cannot simply rename the package and assume compatibility.
 
-Tầng dịch vụ có thể thao tác hoàn toàn qua API chuẩn:
+The service layer can operate completely through the standard API:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -186,22 +186,22 @@ try {
 }
 ```
 
-Lưu ý rằng ví dụ dùng **resource-local transaction**, thích hợp cho Java SE. Trong Spring hoặc Jakarta EE, transaction thường do container/framework quản lý qua `@Transactional`; khi đó không tự ý `begin()`/`commit()` trên `EntityManager` do container cung cấp. Các truy vấn đọc cũng có thể cần transaction nhất quán tùy nghiệp vụ và môi trường.
+Note that this example uses **resource-local transactions**, suitable for Java SE. In Spring or Jakarta EE, transactions are typically managed by the container/framework via `@Transactional`; in that case, do not manually call `begin()`/`commit()` on a container-provided `EntityManager`. Read queries may also need consistent transactions depending on business rules and environment.
 
-**Điều đáng chú ý:** entity, thao tác CRUD và JPQL ở ví dụ trên đều sử dụng hợp đồng chuẩn. Hibernate hiện diện trong dependency và cấu hình provider, nhưng phần lớn mã nghiệp vụ không phụ thuộc tên lớp `org.hibernate.*`.
+**Notable point:** the entity, CRUD operations, and JPQL in the example above all use the standard contract. Hibernate is present in dependencies and provider configuration, yet most business code has no dependency on `org.hibernate.*` class names.
 
-## 4. Hai bề mặt API: `EntityManager` và `Session`
+## 4. Two API surfaces: `EntityManager` and `Session`
 
-Hibernate có API gốc (native API) xoay quanh `SessionFactory`, `Session` và `StatelessSession`:
+Hibernate has a native API centered around `SessionFactory`, `Session`, and `StatelessSession`:
 
-| Jakarta Persistence | Hibernate | Quan hệ và cách sử dụng |
+| Jakarta Persistence | Hibernate | Relationship and usage |
 |---|---|---|
-| `EntityManagerFactory` | `SessionFactory` | Hibernate `SessionFactory` triển khai/mở rộng hợp đồng factory chuẩn |
-| `EntityManager` | `Session` | Trong Hibernate hiện đại, `Session` mở rộng `EntityManager` và bổ sung thao tác riêng |
-| `TypedQuery<T>` | Các giao diện query của Hibernate như `SelectionQuery<T>` | Truy vấn có kiểu với các tiện ích riêng |
-| Không có đối ứng trực tiếp trong JPA phổ biến | `StatelessSession` | Phiên không có persistence context cấp một theo mô hình stateful |
+| `EntityManagerFactory` | `SessionFactory` | Hibernate `SessionFactory` implements/extends the standard factory contract |
+| `EntityManager` | `Session` | In modern Hibernate, `Session` extends `EntityManager` and adds proprietary operations |
+| `TypedQuery<T>` | Hibernate query interfaces such as `SelectionQuery<T>` | Typed queries with proprietary utilities |
+| No direct counterpart in standard JPA | `StatelessSession` | A session without a stateful first-level persistence context |
 
-Vì vậy, có thể bắt đầu từ `EntityManager` và chỉ mở rộng khi cần:
+Therefore, you can start with `EntityManager` and unwrap only when needed:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -213,11 +213,11 @@ Session session = entityManager.unwrap(Session.class);
 SessionFactory sessionFactory = entityManagerFactory.unwrap(SessionFactory.class);
 ```
 
-`unwrap()` là API chuẩn cho phép yêu cầu provider trả về một giao diện triển khai tương ứng. Đoạn code trên **chỉ chạy nếu provider hỗ trợ `Session`/`SessionFactory` của Hibernate**. Nếu đổi sang provider khác, lời gọi có thể thất bại.
+`unwrap()` is a standard API allowing you to ask the provider to return a corresponding implementation interface. The snippet above **works only if the provider supports Hibernate's `Session`/`SessionFactory`**. If you switch to another provider, the call can fail.
 
-Khi trực tiếp bootstrap Hibernate, ta có thể lấy session bằng `sessionFactory.openSession()`; session ngắn hạn và gắn với một đơn vị công việc. `SessionFactory` thường được khởi tạo một lần và dùng chung; **`Session` không thread-safe**, không chia sẻ qua các request/thread. Không giữ một `Session` mở vô thời hạn để né lỗi lazy loading.
+When bootstrapping Hibernate directly, you can obtain a session with `sessionFactory.openSession()`; sessions are short-lived and bound to a single unit of work. `SessionFactory` is typically initialized once and shared; **`Session` is not thread-safe** and must not be shared across requests/threads. Do not leave a `Session` open indefinitely to dodge lazy-loading errors.
 
-Một ví dụ native API trong transaction:
+A native API example inside a transaction:
 
 ```java
 Session session = sessionFactory.openSession();
@@ -230,7 +230,7 @@ try {
         product.setPrice(new BigDecimal("219.00"));
     }
 
-    tx.commit(); // Hibernate flush những thay đổi cần đồng bộ
+    tx.commit(); // Hibernate flushes changes that need synchronization
 } catch (RuntimeException ex) {
     if (tx != null && tx.isActive()) {
         tx.rollback();
@@ -241,25 +241,25 @@ try {
 }
 ```
 
-Không cần `session.update(product)` để lưu thay đổi thuộc tính của một entity **đang được quản lý**. Sự thay đổi trạng thái được phát hiện và đồng bộ qua persistence context. Entity đã **detached** là trường hợp khác; hãy hiểu ngữ nghĩa `merge()` trước khi dùng và tránh giả định rằng mọi đối tượng Java đều tự được theo dõi.
+There is no need to call `session.update(product)` to save attribute changes on a **managed** entity. State changes are detected and synchronized through the persistence context. A **detached** entity is a different case; understand `merge()` semantics before using it and avoid assuming every Java object is automatically tracked.
 
-### `StatelessSession` khác gì?
+### How does `StatelessSession` differ?
 
-`StatelessSession` là lựa chọn riêng của Hibernate, thao tác theo kiểu không duy trì first-level persistence context như `Session` thông thường:
+`StatelessSession` is a Hibernate-specific option that operates without maintaining a first-level persistence context like a regular `Session`:
 
 ```java
 try (org.hibernate.StatelessSession stateless =
          sessionFactory.openStatelessSession()) {
     Product product = stateless.get(Product.class, 1L);
-    // Các thao tác ghi dùng API tường minh của StatelessSession.
+    // Write operations use explicit StatelessSession APIs.
 }
 ```
 
-Điểm khác biệt chính là không có dirty checking tự động theo mô hình `Session` stateful: sửa thuộc tính của đối tượng vừa đọc không có nghĩa sẽ tự phát sinh `UPDATE`. Ứng dụng cần sử dụng thao tác ghi thích hợp, như `stateless.update(product)`, trong transaction. Tập tính năng, tương tác với cache và cách tải quan hệ đã thay đổi qua các phiên bản Hibernate; hãy đọc đúng tài liệu phiên bản sử dụng. Đây là một mô hình xử lý có lựa chọn rõ ràng, hữu ích khi muốn kiểm soát các thao tác dữ liệu hoặc xử lý lượng lớn bản ghi.
+The main difference is the absence of automatic dirty checking as in a stateful `Session`: modifying a property on an object just read does not automatically generate an `UPDATE`. The application must use explicit write operations, such as `stateless.update(product)`, inside a transaction. The feature set, cache interaction, and relationship-loading behavior have evolved across Hibernate versions; consult the documentation for your exact version. It is an explicit processing model, useful when you want direct control over data operations or need to process large volumes of records.
 
-## 5. Truy vấn chuẩn JPQL và phần mở rộng HQL
+## 5. Standard JPQL queries and HQL extensions
 
-**JPQL** là ngôn ngữ truy vấn do Jakarta Persistence định nghĩa, dùng tên entity và thuộc tính Java thay vì tên bảng/cột SQL. Ví dụ:
+**JPQL** is the query language defined by Jakarta Persistence, using Java entity and property names instead of SQL table/column names. For example:
 
 ```java
 List<Product> products = entityManager.createQuery(
@@ -269,7 +269,7 @@ List<Product> products = entityManager.createQuery(
     .getResultList();
 ```
 
-**HQL (Hibernate Query Language)** là ngôn ngữ của Hibernate. Hibernate hỗ trợ JPQL và đồng thời cung cấp thêm cú pháp, biểu thức, hàm và dạng truy vấn tùy phiên bản. Chẳng hạn, HQL có thể lược bỏ phần `select` trong câu truy vấn đơn giản:
+**HQL (Hibernate Query Language)** is Hibernate's query language. Hibernate supports JPQL while also providing additional syntax, expressions, functions, and query forms depending on version. For instance, HQL allows omitting the `select` clause in simple queries:
 
 ```java
 Session session = entityManager.unwrap(Session.class);
@@ -281,21 +281,21 @@ List<Product> products = session.createSelectionQuery(
     .getResultList();
 ```
 
-Các khả năng HQL phong phú hơn JPQL, như một số phép toán trên tập hợp, CTE, biểu thức cửa sổ hoặc tính năng truy vấn chuyên sâu, phụ thuộc vào phiên bản Hibernate và hỗ trợ của cơ sở dữ liệu. **HQL không đồng nghĩa SQL**: `from Product` ở ví dụ trên nhắc đến entity `Product`, không phải tên bảng `products`.
+Capabilities where HQL goes beyond JPQL—such as certain set operations, CTEs, window expressions, or advanced query features—depend on the Hibernate version and database support. **HQL is not SQL**: `from Product` in the example above refers to the `Product` entity, not the `products` table name.
 
-Khi quyết định viết một truy vấn, có thể đi theo thứ tự:
+When deciding how to write a query, you can follow this order:
 
-1. Dùng JPQL hoặc Criteria API nếu đã diễn tả được yêu cầu một cách rõ ràng.
-2. Dùng HQL mở rộng nếu biểu thức đó giúp truy vấn dễ hiểu hoặc hiệu quả hơn, sau khi kiểm tra hành vi trên dialect thực tế.
-3. Dùng native SQL khi cần cú pháp/hint/tính năng chuyên biệt của DB mà lớp truy vấn đối tượng không thể diễn tả phù hợp.
+1. Use JPQL or Criteria API if it expresses the requirement clearly.
+2. Use extended HQL if the expression makes the query clearer or more efficient, after verifying behavior on the actual dialect.
+3. Use native SQL when you need DB-specific syntax/hints/features that the object query layer cannot express adequately.
 
-Tham số `:min` phải được bind bằng `setParameter()`. Không ghép dữ liệu người dùng trực tiếp vào chuỗi JPQL, HQL hoặc SQL. Hãy đo SQL thực tế và execution plan trước khi kết luận một cú pháp Hibernate nhanh hơn cú pháp JPA tương đương.
+The `:min` parameter must be bound with `setParameter()`. Never concatenate user input directly into JPQL, HQL, or SQL strings. Measure actual SQL and execution plans before concluding that a Hibernate syntax is faster than its JPA equivalent.
 
-## 6. Mapping: khi annotation chuẩn chưa mô tả đủ
+## 6. Mapping: when standard annotations are not enough
 
-Phần mở rộng rõ nhất của Hibernate là nhóm annotation trong `org.hibernate.annotations`. Chúng có thể gắn lên cùng entity đang dùng annotation `jakarta.persistence.*`, nhưng chúng **không tự động trở thành một phần của đặc tả**.
+Hibernate's most visible extensions are the annotations in `org.hibernate.annotations`. They can be placed on the same entity using `jakarta.persistence.*` annotations, though they **do not automatically become part of the specification**.
 
-### 6.1. Thời điểm tạo và sửa: `@CreationTimestamp`, `@UpdateTimestamp`
+### 6.1. Creation and update timestamps: `@CreationTimestamp`, `@UpdateTimestamp`
 
 ```java
 import java.time.Instant;
@@ -311,27 +311,27 @@ private Instant createdAt;
 private Instant updatedAt;
 ```
 
-Hibernate có thể tự gán thời điểm tạo và cập nhật theo cơ chế timestamp của nó. Đây là sự tiện lợi cho dữ liệu audit đơn giản, nhưng cần lưu ý:
+Hibernate can automatically populate creation and update timestamps using its timestamp mechanism. This is convenient for simple audit fields, with a few caveats:
 
-- Thời gian sinh ở JVM hay ở DB phụ thuộc cấu hình và khả năng tương ứng của phiên bản Hibernate; hãy thống nhất nguồn đồng hồ khi nhiều dịch vụ ghi cùng database.
-- Dữ liệu ghi trực tiếp bằng SQL bên ngoài Hibernate sẽ không tự đi qua cơ chế ứng dụng này.
-- JPA có lifecycle callbacks (`@PrePersist`, `@PreUpdate`) và có thể dùng default/trigger tại DB; lựa chọn phụ thuộc yêu cầu nhất quán.
+- Whether timestamps are generated in the JVM or in the DB depends on configuration and the capabilities of the Hibernate version; align the clock source when multiple services write to the same database.
+- Data written directly via SQL outside Hibernate will not pass through this application-level mechanism.
+- JPA provides lifecycle callbacks (`@PrePersist`, `@PreUpdate`), and database defaults/triggers can also be used; the choice depends on consistency requirements.
 
-### 6.2. Trường tính toán: `@Formula`
+### 6.2. Computed fields: `@Formula`
 
 ```java
 import org.hibernate.annotations.Formula;
 
-// Các cột unit_price và quantity tồn tại trong bảng order_lines.
+// Columns unit_price and quantity exist in the order_lines table.
 @Formula("unit_price * quantity")
 private BigDecimal lineTotal;
 ```
 
-`@Formula` cho phép ánh xạ một thuộc tính chỉ đọc từ **biểu thức SQL** do Hibernate đưa vào câu truy vấn. Nó phù hợp với trường suy ra từ dữ liệu sẵn có, nhưng biểu thức phụ thuộc tên cột, SQL và khả năng DB. Thuộc tính tính bằng `@Formula` thường được tính lúc đọc; không phải một giá trị sẽ tự cập nhật trên mọi object đang nằm trong bộ nhớ ngay sau khi sửa các thuộc tính khác.
+`@Formula` maps a read-only attribute from a **SQL expression** that Hibernate injects into the query. It works well for values derived from existing columns, though the expression depends on column names, SQL syntax, and DB capabilities. A `@Formula` attribute is typically evaluated at read time; it is not a value that automatically updates on every in-memory object right after other properties are modified.
 
-Nếu phép tính thuộc quy tắc nghiệp vụ và cần chạy nhất quán ở nhiều môi trường, cân nhắc thực hiện trong domain service hoặc thiết kế cột/view phù hợp, thay vì đẩy mọi logic vào `@Formula`.
+If a calculation represents a business rule that must behave consistently across contexts, consider computing it in a domain service or designing an appropriate column/view rather than pushing all logic into `@Formula`.
 
-### 6.3. Ánh xạ JSON: `@JdbcTypeCode(SqlTypes.JSON)`
+### 6.3. JSON mapping: `@JdbcTypeCode(SqlTypes.JSON)`
 
 ```java
 import java.util.Map;
@@ -343,18 +343,18 @@ import org.hibernate.type.SqlTypes;
 private Map<String, Object> attributes;
 ```
 
-Hibernate có thể ánh xạ thuộc tính Java với cột JSON nhờ hệ thống type của nó. Cần phân biệt **hỗ trợ mapping** với **tính di động của schema và truy vấn JSON**:
+Hibernate can map a Java property to a JSON column via its type system. Distinguish **mapping support** from **schema and JSON query portability**:
 
-- Database/dialect quyết định kiểu cột và khả năng SQL JSON có sẵn.
-- Cần thư viện và cấu hình serialize/deserialize JSON tương thích.
-- Việc truy vấn sâu vào cấu trúc JSON, tạo index và migration vẫn có thể khác biệt giữa PostgreSQL, MySQL, Oracle, v.v.
-- Không nên dùng JSON để thay thế mọi quan hệ cần khóa ngoại và ràng buộc toàn vẹn.
+- The database/dialect determines the column type and available SQL JSON capabilities.
+- A compatible JSON serialization/deserialization library and configuration are required.
+- Querying deep inside JSON structures, indexing, and migrations can still differ across PostgreSQL, MySQL, Oracle, etc.
+- Do not use JSON to replace relationships that need foreign keys and integrity constraints.
 
-Đặc tả Jakarta Persistence có `AttributeConverter` cho trường hợp chuyển đổi giá trị tổng quát, nhưng không phải mọi yêu cầu về kiểu cột JSON đều giải quyết được chỉ bằng converter chuẩn.
+The Jakarta Persistence specification provides `AttributeConverter` for general value conversion, though not every JSON column type requirement can be solved cleanly using only a standard converter.
 
-### 6.4. Khóa nghiệp vụ: `@NaturalId`
+### 6.4. Business keys: `@NaturalId`
 
-Trong ví dụ `Product`, `id` là khóa kỹ thuật còn `sku` có thể là khóa nghiệp vụ (natural key). Hibernate hỗ trợ khai báo:
+In the `Product` example, `id` is the surrogate key while `sku` can serve as a natural key. Hibernate supports declaring it:
 
 ```java
 import org.hibernate.annotations.NaturalId;
@@ -364,18 +364,18 @@ import org.hibernate.annotations.NaturalId;
 private String sku;
 ```
 
-Sau đó có thể tra cứu qua API riêng:
+It can then be looked up via Hibernate's specific API:
 
 ```java
 Product product = session.bySimpleNaturalId(Product.class)
                          .load("JAVA-101");
 ```
 
-Annotation `@NaturalId` bổ sung metadata và cơ chế truy xuất của Hibernate; nó **không thay thế** ràng buộc `UNIQUE` thực sự trong database. Khóa nghiệp vụ thường nên ổn định. Nếu giá trị có thể thay đổi, phải xem xét rõ tùy chọn mutable và những hệ quả đối với cache, lookup, cập nhật.
+The `@NaturalId` annotation adds Hibernate metadata and a lookup mechanism; it **does not replace** an actual `UNIQUE` constraint in the database. Natural keys should generally be immutable. If the value can change, you must explicitly consider the mutable option and its consequences for caching, lookups, and updates.
 
-### 6.5. Lọc dữ liệu theo ngữ cảnh: `@FilterDef` và `@Filter`
+### 6.5. Context-based data filtering: `@FilterDef` and `@Filter`
 
-Một ứng dụng nhiều tenant có thể có cột `tenant_id` trong từng bảng. Hibernate hỗ trợ filter bật theo `Session`:
+A multi-tenant application may have a `tenant_id` column in each table. Hibernate supports filters enabled per `Session`:
 
 ```java
 import jakarta.persistence.Column;
@@ -406,7 +406,7 @@ public class PurchaseOrder {
 }
 ```
 
-Khi xử lý một yêu cầu hợp lệ cho tenant `42`:
+When handling a valid request for tenant `42`:
 
 ```java
 Session session = entityManager.unwrap(Session.class);
@@ -417,11 +417,11 @@ List<PurchaseOrder> orders = session.createSelectionQuery(
     .getResultList();
 ```
 
-Filter hữu ích để tránh lặp điều kiện trong nhiều truy vấn nhưng **không nên là ranh giới bảo mật duy nhất**. Cần kiểm chứng cả đường đọc theo id, liên kết, native SQL, bulk operations và cấu hình từng phiên bản; không giả định mọi lối truy cập đều bị lọc giống nhau. Tenant ID phải lấy từ ngữ cảnh đã xác thực, không tin trực tiếp giá trị người dùng gửi. Hệ thống nhạy cảm thường cần thêm kiểm soát tại service, chính sách DB (nếu có), hoặc chiến lược multi-tenancy phù hợp.
+Filters are useful to avoid repeating conditions across many queries, yet **must not be the sole security boundary**. You must verify ID-based reads, associations, native SQL, bulk operations, and version-specific behavior; do not assume every access path is filtered identically. The tenant ID must come from an authenticated context, never trusting a value sent directly by the user. Sensitive systems often require additional service-layer checks, DB-level policies (if available), or a suitable multi-tenancy strategy.
 
-### 6.6. Xóa mềm: `@SoftDelete`
+### 6.6. Soft delete: `@SoftDelete`
 
-Từ Hibernate 6.4, annotation `@SoftDelete` cung cấp hỗ trợ mapping xóa mềm cho các trường hợp được tài liệu phiên bản đó định nghĩa. Ví dụ khái niệm:
+Starting in Hibernate 6.4, `@SoftDelete` provides soft-delete mapping support for cases defined in that version's documentation. Conceptual example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -429,7 +429,7 @@ import jakarta.persistence.Id;
 import org.hibernate.annotations.SoftDelete;
 
 @Entity
-@SoftDelete // Dùng ở phiên bản Hibernate hỗ trợ annotation này
+@SoftDelete // Use in Hibernate versions supporting this annotation
 public class Article {
     @Id
     private Long id;
@@ -438,13 +438,13 @@ public class Article {
 }
 ```
 
-Thay vì xóa vật lý, Hibernate có thể dùng cột đánh dấu để biểu thị bản ghi đã bị xóa và loại nó khỏi những truy vấn ORM tương ứng. Các tùy chọn về tên cột, chiến lược biểu diễn trạng thái và nơi đặt annotation cần theo tài liệu phiên bản đang sử dụng.
+Instead of physical deletion, Hibernate can use a marker column to indicate a deleted record and exclude it from corresponding ORM queries. Options for column name, state representation strategy, and annotation placement should follow the documentation of the version in use.
 
-Xóa mềm có những vấn đề nghiệp vụ **không được annotation tự giải quyết**: ràng buộc unique với bản ghi đã xóa, khôi phục, cascades, dọn dữ liệu, truy vấn báo cáo và SQL bên ngoài ORM. Đặc biệt phải kiểm tra hành vi bulk update/delete và những hệ thống khác cùng truy cập database.
+Soft delete brings business concerns that **the annotation does not solve on its own**: unique constraints involving deleted records, restoration, cascades, data purging, reporting queries, and SQL outside the ORM. In particular, check bulk update/delete behavior and other systems accessing the same database.
 
-### 6.7. Điều chỉnh fetching: `@BatchSize`, `@Fetch`
+### 6.7. Tuning fetching: `@BatchSize`, `@Fetch`
 
-Hibernate còn cho phép điều chỉnh chiến lược nạp dữ liệu liên quan:
+Hibernate also allows tuning related-data loading strategies:
 
 ```java
 import java.util.List;
@@ -456,84 +456,84 @@ import org.hibernate.annotations.BatchSize;
 private List<PurchaseOrder> orders;
 ```
 
-`@BatchSize` cho phép Hibernate gom nhiều lần tải lazy thành các đợt thích hợp, giúp giảm số round trip trong một số tình huống N+1. `@Fetch(FetchMode.SUBSELECT)` là lựa chọn khác cho một số collection mapping. Tuy nhiên:
+`@BatchSize` lets Hibernate group multiple lazy loads into appropriately sized batches, helping reduce round-trips in certain N+1 scenarios. `@Fetch(FetchMode.SUBSELECT)` is another option for certain collection mappings. However:
 
-- Chúng điều chỉnh chiến lược Hibernate, không bảo đảm số lượng câu SQL cố định cho mọi truy vấn.
-- Cần so sánh với JPQL `join fetch`, `EntityGraph`, DTO projection và truy vấn theo lô phù hợp.
-- Fetch quá nhiều có thể tạo cartesian product, kết quả trùng, tăng bộ nhớ hoặc truyền dữ liệu không cần thiết.
+- They tune Hibernate's strategy rather than guaranteeing a fixed number of SQL statements for every query.
+- Compare them against JPQL `join fetch`, `EntityGraph`, DTO projections, and appropriate batch queries.
+- Over-fetching can produce Cartesian products, duplicate rows, higher memory usage, or unnecessary data transfer.
 
-Tối ưu fetching phải dựa trên SQL log, thống kê, kích thước tập dữ liệu và truy vấn thực tế, không chọn annotation chỉ vì “nhanh hơn” theo kinh nghiệm chung.
+Fetch optimization must be grounded in SQL logs, statistics, dataset sizes, and actual queries—never pick an annotation simply because it is "faster" by rule of thumb.
 
-## 7. Những năng lực mở rộng ngoài annotation entity
+## 7. Extension capabilities beyond entity annotations
 
-Hibernate còn cung cấp nhiều cơ chế vượt ra ngoài hợp đồng cơ bản của Jakarta Persistence:
+Hibernate also provides numerous mechanisms beyond the core Jakarta Persistence contract:
 
-| Năng lực | Ví dụ Hibernate | Mục đích và giới hạn cần biết |
+| Capability | Hibernate example | Purpose and known limits |
 |---|---|---|
-| Điều khiển session | `Session`, `SessionFactory`, `StatelessSession` | Thao tác bổ sung và mô hình xử lý riêng; phụ thuộc provider |
-| Truy vấn nâng cao | HQL, Hibernate Criteria extension, các hàm bổ sung | Biểu diễn truy vấn mà JPQL chuẩn chưa hỗ trợ; cần xét dialect |
-| Kiểu dữ liệu | `@JdbcTypeCode`, type hệ thống Hibernate | Ánh xạ JSON, kiểu đặc thù; phụ thuộc DB và thư viện type |
-| Tối ưu nạp dữ liệu | `@BatchSize`, `@Fetch`, batch fetching | Giảm round trip trong điều kiện thích hợp; phải đo lường |
-| Cache cấp hai | Hibernate second-level cache với cache provider | Dùng chung dữ liệu giữa các session nếu cấu hình; cần chiến lược nhất quán |
-| Thống kê và giám sát | `SessionFactory.getStatistics()` và tích hợp metrics | Đo truy vấn, entity load, cache hit/miss; có chi phí quan sát |
-| Sự kiện và interceptors | Event listeners, interceptors | Hook vào quá trình ORM; dễ tạo phụ thuộc sâu vào vòng đời nội bộ |
-| Ghi lịch sử thay đổi | Hibernate Envers và `@Audited` | Lưu lịch sử entity qua module riêng; cần bảng audit và chính sách lưu trữ |
-| Multi-tenancy | Tenant identifier, connection/provider integration | Phân vùng truy cập dữ liệu; chọn chiến lược theo kiến trúc |
-| Bytecode enhancement | Công cụ enhancement của Hibernate | Bổ sung khả năng tối ưu tracking/lazy ở một số mô hình; cần cấu hình build |
+| Session control | `Session`, `SessionFactory`, `StatelessSession` | Additional operations and distinct processing models; provider-specific |
+| Advanced querying | HQL, Hibernate Criteria extensions, extra functions | Expresses queries standard JPQL does not cover; requires dialect checks |
+| Data types | `@JdbcTypeCode`, Hibernate type system | Maps JSON and specialized types; depends on DB and type libraries |
+| Fetch optimization | `@BatchSize`, `@Fetch`, batch fetching | Reduces round-trips under suitable conditions; must be measured |
+| Second-level cache | Hibernate second-level cache with cache provider | Shares data across sessions when configured; requires consistency strategy |
+| Statistics and monitoring | `SessionFactory.getStatistics()` and metrics integrations | Measures queries, entity loads, cache hits/misses; carries observation overhead |
+| Events and interceptors | Event listeners, interceptors | Hooks into ORM lifecycle; easily creates deep coupling to internal lifecycle |
+| Change history | Hibernate Envers and `@Audited` | Stores entity history via a separate module; needs audit tables and retention policy |
+| Multi-tenancy | Tenant identifier, connection/provider integration | Partitions data access; choose strategy per architecture |
+| Bytecode enhancement | Hibernate enhancement tooling | Adds tracking/lazy optimizations in some models; requires build setup |
 
-### Cache cấp một và cấp hai không giống nhau
+### First-level cache and second-level cache are not the same
 
-**First-level cache** là persistence context gắn với từng `EntityManager`/`Session` stateful; đây là thành phần nền tảng của mô hình quản lý entity. **Second-level cache** là cơ chế tùy chọn, có thể chia sẻ dữ liệu giữa các session trong phạm vi cấu hình cache. Bật cache cấp hai không đương nhiên làm mọi truy vấn nhanh hơn: cần xác định entity nào phù hợp, cơ chế eviction/invalidation, cache provider, concurrency strategy và khả năng ứng dụng khác ghi trực tiếp vào DB.
+The **first-level cache** is the persistence context tied to each stateful `EntityManager`/`Session`; it is a foundational part of the entity management model. The **second-level cache** is an optional mechanism that can share data across sessions within the configured cache scope. Enabling the second-level cache does not automatically make all queries faster: you must decide which entities are suitable, eviction/invalidation policies, cache provider, concurrency strategy, and whether other applications write directly to the DB.
 
-**Query cache** (nếu sử dụng) có cơ chế và trade-off riêng; không nên nhầm nó với second-level entity cache. Đặc biệt dữ liệu thay đổi thường xuyên có thể khiến cache trở thành gánh nặng thay vì lợi ích.
+The **query cache** (if used) has its own mechanism and trade-offs; do not confuse it with the second-level entity cache. In particular, frequently changing data can turn caching into a liability rather than a benefit.
 
-### Hibernate Envers không phải `@Version`
+### Hibernate Envers is not `@Version`
 
-`@Version` của JPA phục vụ **optimistic locking**: phát hiện cạnh tranh cập nhật một entity. Envers là một **module audit** riêng, có thể lưu các revision để tra cứu lịch sử thay đổi. Ví dụ annotation `@Audited` thuộc Envers và cần dependency/cấu hình liên quan. Hai công cụ giải quyết hai yêu cầu khác nhau: phát hiện xung đột ghi so với lưu lại lịch sử.
+JPA's `@Version` serves **optimistic locking**: detecting concurrent update conflicts on an entity. Envers is a separate **auditing module** capable of storing revisions for querying change history. For example, `@Audited` belongs to Envers and requires the corresponding dependency/configuration. The two tools solve different requirements: detecting write conflicts versus retaining history.
 
-### Dialect hỗ trợ SQL khác biệt, nhưng không xóa bỏ khác biệt DB
+### Dialects handle SQL differences, but do not erase DB differences
 
-Hibernate có thể sinh SQL phù hợp với dialect được cấu hình và che bớt khác biệt về pagination, kiểu cột, khóa, hàm và cấu trúc câu lệnh. Dù vậy, nếu ứng dụng dùng JSON operators, full-text search, expression index, stored procedure hoặc cú pháp SQL riêng, việc chuyển database vẫn có thể đòi hỏi thay đổi truy vấn, schema và migration. **Khả năng đổi provider** và **khả năng đổi database** là hai chiều di động khác nhau.
+Hibernate can generate SQL suited to the configured dialect and smooth over differences in pagination, column types, keys, functions, and statement syntax. Nevertheless, if an application uses JSON operators, full-text search, expression indexes, stored procedures, or proprietary SQL syntax, switching databases can still require changes to queries, schemas, and migrations. **Provider portability** and **database portability** are two distinct portability dimensions.
 
-## 8. Khi nào nên ở lại chuẩn, khi nào nên dùng phần mở rộng?
+## 8. When to stay on the standard, and when to use extensions?
 
-Quy tắc thực hành hữu ích: **bắt đầu bằng API chuẩn để giữ ranh giới rõ ràng; dùng tính năng riêng khi nó giải quyết được vấn đề đã xác định.** Không phải mọi phụ thuộc vào Hibernate đều xấu. Nếu dự án đã chọn Hibernate lâu dài, một phần mở rộng đúng chỗ có thể đơn giản hơn và dễ vận hành hơn một giải pháp tự chế phức tạp.
+A useful rule of thumb: **start with the standard API to keep boundaries clean; use proprietary features when they solve an identified problem.** Not every dependency on Hibernate is bad. If a project has committed to Hibernate long term, a well-placed extension can be simpler and easier to operate than a complex homegrown workaround.
 
-| Tình huống | Lựa chọn ban đầu | Lý do |
+| Situation | Initial choice | Reason |
 |---|---|---|
-| CRUD, lifecycle entity, transaction, optimistic locking | JPA `EntityManager`, `@Entity`, `@Version` | Đặc tả đã có hợp đồng rõ ràng |
-| Tra cứu khóa nghiệp vụ thường xuyên | Xem xét `@NaturalId` | API Hibernate thuận tiện, nhưng vẫn cần unique constraint |
-| Một thuộc tính cần lưu thành JSON | Xem xét `@JdbcTypeCode(SqlTypes.JSON)` | Mapping mạnh nhưng phụ thuộc dialect và phiên bản |
-| Cần một biểu thức truy vấn không có trong JPQL | HQL extension hoặc native SQL | Đổi lấy sức biểu đạt và phụ thuộc provider/DB |
-| Truy vấn gặp N+1 | `join fetch`/`EntityGraph` trước, đo rồi chọn `@BatchSize` khi phù hợp | Chọn theo pattern tải dữ liệu thực tế |
-| Cần xóa mềm nhất quán ở ORM | `@SoftDelete` nếu phiên bản và nghiệp vụ phù hợp | Phải xử lý unique constraint, SQL ngoài ORM, khôi phục |
-| Cần lịch sử revision entity | Envers hoặc giải pháp audit có chủ đích | Là yêu cầu lịch sử, không chỉ là đồng bộ entity |
-| Xử lý lượng bản ghi lớn có thao tác ghi tường minh | Xem xét `StatelessSession` | Tránh giữ persistence context lớn, đổi lấy cơ chế làm việc khác |
+| CRUD, entity lifecycle, transactions, optimistic locking | JPA `EntityManager`, `@Entity`, `@Version` | The specification already provides a clear contract |
+| Frequent natural-key lookups | Consider `@NaturalId` | Convenient Hibernate API, though a unique constraint is still needed |
+| A property needs to be stored as JSON | Consider `@JdbcTypeCode(SqlTypes.JSON)` | Strong mapping support, though dialect- and version-dependent |
+| Need a query expression absent from JPQL | HQL extension or native SQL | Trades portability for expressiveness and provider/DB coupling |
+| Queries hit N+1 | `join fetch`/`EntityGraph` first, measure, then choose `@BatchSize` where appropriate | Choose based on actual data-loading patterns |
+| Need consistent ORM soft delete | `@SoftDelete` if version and business rules fit | Must handle unique constraints, non-ORM SQL, and restoration |
+| Need entity revision history | Envers or an intentional audit solution | An auditing requirement, not just entity synchronization |
+| Large-volume processing with explicit writes | Consider `StatelessSession` | Avoids holding a large persistence context, trading off for a different workflow |
 
-### Mức độ phụ thuộc có thể tăng theo từng lớp
+### Coupling can increase layer by layer
 
 ```text
-Ít phụ thuộc Hibernate
+Low Hibernate coupling
    |
-   +-- Domain entity dùng annotation Jakarta Persistence
+   +-- Domain entities using Jakarta Persistence annotations
    |
-   +-- Repository/service gọi EntityManager và JPQL chuẩn
+   +-- Repositories/services calling standard EntityManager and JPQL
    |
-   +-- Một vài entity có Hibernate mapping annotation
+   +-- A few entities with Hibernate mapping annotations
    |
-   +-- Repository cụ thể unwrap Session và dùng HQL riêng
+   +-- Specific repositories unwrapping Session and using proprietary HQL
    |
-   +-- Hệ thống dựa rộng rãi vào event, cache, custom type,
-       enhancement và hành vi riêng của Hibernate
+   +-- System relying heavily on Hibernate events, cache, custom types,
+       enhancement, and provider-specific behaviors
    |
-Nhiều phụ thuộc Hibernate
+High Hibernate coupling
 ```
 
-Mức phụ thuộc càng cao, việc đổi provider thường càng tốn công. Nhưng mức phụ thuộc thấp **không bảo đảm** có thể thay provider bằng cách đổi dependency: hành vi lazy loading, DDL generation, kế hoạch truy vấn, thứ tự flush, kiểu dữ liệu và hiệu năng vẫn cần kiểm thử thực tế.
+The higher the coupling, the more costly switching providers tends to be. Yet low coupling **does not guarantee** you can swap providers merely by changing a dependency: lazy-loading behavior, DDL generation, query plans, flush ordering, data types, and performance still require real testing.
 
-## 9. Giữ ranh giới sử dụng Hibernate trong kiến trúc ứng dụng
+## 9. Keeping Hibernate usage boundaries clean in application architecture
 
-Một cách tổ chức dễ bảo trì là để service làm việc qua giao diện nghiệp vụ hoặc `EntityManager`, còn phần tối ưu riêng của Hibernate được đặt ở implementation của repository.
+A maintainable way to organize code is to have services work through business interfaces or `EntityManager`, while placing Hibernate-specific optimizations inside repository implementations.
 
 ```java
 public interface ProductCatalog {
@@ -541,7 +541,7 @@ public interface ProductCatalog {
 }
 ```
 
-Phiên bản sử dụng chuẩn JPA:
+Standard JPA implementation:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -563,7 +563,7 @@ public class JpaProductCatalog implements ProductCatalog {
 }
 ```
 
-Khi cần truy vấn HQL cụ thể, implementation có thể chủ động phụ thuộc Hibernate:
+When a specific HQL query is needed, an implementation can intentionally depend on Hibernate:
 
 ```java
 import org.hibernate.Session;
@@ -586,85 +586,85 @@ public class HibernateProductCatalog implements ProductCatalog {
 }
 ```
 
-Hai implementation trên cố ý minh họa **ranh giới phụ thuộc**; truy vấn HQL đơn giản này không mang lại lợi ích hiệu năng tự động. Trong dự án thực tế, chỉ cần implementation Hibernate khi có lý do cụ thể, ví dụ dùng cấu trúc HQL mở rộng, filter hay native session operation mà API chuẩn không đáp ứng hợp lý.
+The two implementations above deliberately illustrate the **dependency boundary**; this simple HQL query brings no automatic performance advantage. In a real project, a Hibernate-specific implementation is only warranted when there is a concrete reason, such as extended HQL constructs, filters, or native session operations that the standard API does not address well.
 
-Một số nguyên tắc kiến trúc:
+Architectural guidelines:
 
-- Giữ transaction boundary ở tầng dịch vụ và thống nhất cách quản lý với framework.
-- Không truyền `Session` đang mở hoặc Hibernate proxy qua biên API công khai/serialization rồi kỳ vọng đối tượng vẫn tải được quan hệ.
-- Không đặt lệnh SQL, lựa chọn dialect hoặc thao tác Hibernate session trong domain model nếu có thể giữ chúng ở tầng hạ tầng.
-- Viết integration test với **database và provider thực tế** cho những mapping/query đặc thù. Database mô phỏng trong bộ nhớ hữu ích cho bài học nhưng không thay thế mọi hành vi của DB production.
-- Ghi rõ phiên bản Hibernate yêu cầu khi sử dụng annotation mới; tránh import lẫn `javax.persistence.*` và `jakarta.persistence.*` trong code được dự kiến chạy trên cùng một thế hệ thư viện.
+- Keep transaction boundaries at the service layer and align management with the framework.
+- Do not pass an open `Session` or Hibernate proxies across public API/serialization boundaries and expect relationships to keep loading.
+- Do not place SQL statements, dialect choices, or Hibernate session operations inside the domain model if they can stay in the infrastructure layer.
+- Write integration tests against a **real database and provider** for specialized mappings/queries. In-memory mock databases are handy for learning, but do not reproduce every production DB behavior.
+- Document required Hibernate versions when adopting newer annotations; avoid mixing `javax.persistence.*` and `jakarta.persistence.*` imports in code targeting a single library generation.
 
-## 10. Các hiểu nhầm thường gặp
+## 10. Common misconceptions
 
-### “Có Hibernate rồi thì không cần học JPA”
+### "With Hibernate, there is no need to learn JPA"
 
-Thực tế, Hibernate hiện thực rất nhiều khái niệm cốt lõi của Jakarta Persistence. Hiểu entity state, persistence context, cascade, fetch, transaction, flush, optimistic locking và JPQL sẽ giúp giải thích hành vi của Hibernate chính xác hơn. Nếu chỉ học một số annotation riêng mà không nắm vòng đời entity, rất dễ tạo lỗi cập nhật hoặc truy vấn.
+In practice, Hibernate implements a great many core Jakarta Persistence concepts. Understanding entity states, persistence contexts, cascades, fetching, transactions, flushing, optimistic locking, and JPQL lets you explain Hibernate's behavior accurately. Learning only a handful of proprietary annotations without grasping entity lifecycle easily leads to update or query bugs.
 
-### “`persist()` lập tức chạy SQL `INSERT`”
+### "`persist()` immediately executes SQL `INSERT`"
 
-Không phải lúc nào cũng vậy. Provider có thể trì hoãn SQL đến lúc flush; chiến lược sinh id và những yêu cầu đồng bộ khác có thể khiến SQL được thực thi sớm hơn. Điều quan trọng là hiểu transaction và thời điểm đồng bộ, thay vì dự đoán số câu SQL từ số lần gọi method.
+Not always. The provider can defer SQL until flush; ID generation strategies and other synchronization requirements can also cause SQL to execute earlier. What matters is understanding transactions and synchronization timing rather than predicting SQL counts from method call counts.
 
-### “Dùng `FetchType.EAGER` sẽ hết lỗi N+1”
+### "Using `FetchType.EAGER` eliminates N+1 errors"
 
-`EAGER` thể hiện yêu cầu tải liên kết, không bảo đảm Hibernate gom mọi truy vấn thành một SQL. Nó có thể khiến ứng dụng tải quá nhiều dữ liệu và vẫn phát sinh nhiều truy vấn. Tối ưu nên bắt đầu từ từng use case và tập dữ liệu thực tế.
+`EAGER` expresses a requirement to load an association, not a guarantee that Hibernate will combine all queries into a single SQL statement. It can cause the application to load too much data and still trigger multiple queries. Optimization should begin from each use case and real dataset.
 
-### “Filter tenant đã bật thì mọi con đường đọc/ghi đều được cách ly”
+### "Once a tenant filter is enabled, every read/write path is isolated"
 
-Filter là cơ chế ORM theo ngữ cảnh session, không thay thế kiểm tra quyền và cách ly dữ liệu. Native SQL, thao tác truy cập theo khóa và các luồng xử lý ngoài ORM phải được đánh giá riêng. Thiết kế nhiều tenant cần kiểm soát xuyên suốt từ xác thực đến database.
+Filters are a session-scoped ORM mechanism, not a substitute for authorization checks and data isolation. Native SQL, key-based lookups, and non-ORM processing flows must be evaluated separately. Multi-tenant design requires end-to-end controls from authentication down to the database.
 
-### “Có `@SoftDelete` thì có ngay hệ thống thùng rác/khôi phục”
+### "Having `@SoftDelete` immediately gives you a trash/restore system"
 
-Xóa mềm chỉ là một phần của nghiệp vụ. Khôi phục bản ghi, quan hệ dữ liệu, tính duy nhất của business key, dữ liệu ẩn trong báo cáo và cơ chế dọn dữ liệu vẫn phải được thiết kế rõ ràng.
+Soft delete is only one part of the workflow. Record restoration, data relationships, business-key uniqueness, hidden records in reports, and data purging must still be designed explicitly.
 
-### “Hibernate hỗ trợ nhiều database nên mọi thứ đều portable”
+### "Hibernate supports many databases, so everything is portable"
 
-Một entity dùng `@Column` đơn giản thường dễ di chuyển hơn entity sử dụng `@Formula` chứa hàm SQL riêng, cột JSON với biểu thức đặc thù hoặc native query. Cần đánh giá riêng ba yếu tố: **API/provider**, **schema/dialect**, **ngữ nghĩa nghiệp vụ**.
+An entity using plain `@Column` is generally more portable than one using `@Formula` with vendor-specific SQL functions, JSON columns with specialized expressions, or native queries. Evaluate three dimensions separately: **API/provider**, **schema/dialect**, and **business semantics**.
 
-## 11. Tình huống thực hành: bổ sung phần mở rộng có kiểm soát
+## 11. Practical scenario: adding extensions in a controlled way
 
-Giả sử hệ thống quản lý đơn hàng đang dùng `EntityManager` và cần thêm ba chức năng:
+Suppose an order management system using `EntityManager` needs three new features:
 
-**Yêu cầu A: tìm sản phẩm theo `sku`.** Trước hết, tạo unique constraint cho cột `sku` và truy vấn bằng JPQL. Nếu nhu cầu tra cứu natural key lặp lại nhiều và Hibernate đang là provider cố định, cân nhắc `@NaturalId` cùng API truy xuất tương ứng. Cần đo xem phần mở rộng có giúp ích thật không.
+**Requirement A: find a product by `sku`.** First, create a unique constraint on the `sku` column and query using JPQL. If natural-key lookups occur frequently and Hibernate is a fixed provider, consider `@NaturalId` and its lookup API. Measure whether the extension actually helps.
 
-**Yêu cầu B: lọc danh sách đơn hàng theo tenant.** Một giải pháp đơn giản là điều kiện `where o.tenantId = :tenantId` trong từng repository. Nếu hệ thống chọn `@Filter`, phải có nơi bật filter đúng cho mỗi session và integration test xác nhận tất cả lối truy cập nhạy cảm. Không cho phép request tùy ý quyết định tenant của mình.
+**Requirement B: filter orders by tenant.** A straightforward solution is a `where o.tenantId = :tenantId` condition in each repository. If the system chooses `@Filter`, there must be a place that enables the filter properly on every session and integration tests verifying all sensitive access paths. Never let an incoming request arbitrarily dictate its own tenant.
 
-**Yêu cầu C: lưu thuộc tính sản phẩm linh hoạt dưới dạng JSON.** Xem xét `@JdbcTypeCode(SqlTypes.JSON)` và quy định rõ database hỗ trợ, mapping Java, index, migration, cách kiểm tra dữ liệu và chiến lược tìm kiếm. Nếu thuộc tính cần ràng buộc quan hệ hoặc truy vấn phức tạp, mô hình bảng quan hệ có thể thích hợp hơn.
+**Requirement C: store flexible product attributes as JSON.** Consider `@JdbcTypeCode(SqlTypes.JSON)` and explicitly define supported databases, Java mappings, indexes, migrations, validation rules, and search strategies. If attributes require relational constraints or complex querying, a relational table model may be more suitable.
 
-Ba ví dụ cho thấy một quy trình quyết định chung:
+These three examples follow a shared decision flow:
 
 ```text
-Yêu cầu nghiệp vụ
+Business requirement
       |
       v
-JPA/JPQL tiêu chuẩn có diễn đạt tốt không?
+Can standard JPA/JPQL express it well?
       |                         |
-     Có                       Chưa
+     Yes                        No
       |                         |
-  Ưu tiên chuẩn       Xem phần mở rộng Hibernate
+Prefer standard        Evaluate Hibernate extension
                                 |
                                 v
-                     Kiểm tra phiên bản + dialect
+                       Check version + dialect
                                 |
                                 v
-                     Đo lường và integration test
+                    Measure and run integration tests
                                 |
                                 v
-                     Gói phụ thuộc ở tầng phù hợp
+                    Encapsulate coupling in proper layer
 ```
 
-## 12. Ghi nhớ và tài liệu đọc tiếp
+## 12. Takeaways and further reading
 
-Hibernate đóng **hai vai trò đồng thời**: (1) thực thi hợp đồng Jakarta Persistence và (2) cung cấp bộ công cụ ORM riêng vượt ra ngoài hợp đồng đó. Vì vậy, câu hỏi quan trọng không phải “nên dùng JPA hay Hibernate?” theo kiểu chọn một trong hai. Một ứng dụng hoàn toàn có thể **viết qua JPA và chạy bằng Hibernate**, rồi chỉ dùng extension Hibernate ở những nơi nó có giá trị.
+Hibernate plays **two roles simultaneously**: (1) executing the Jakarta Persistence contract and (2) offering a proprietary ORM toolkit beyond that contract. Thus, the key question is not "should we use JPA or Hibernate?" as an either/or choice. An application can **code against JPA and run on Hibernate**, selectively using Hibernate extensions where they add value.
 
-Khi gặp một tính năng mới, hãy xác định nó thuộc `jakarta.persistence.*` hay `org.hibernate.*`, hiểu hành vi trong transaction/persistence context, kiểm tra phiên bản hỗ trợ và mức độ phụ thuộc database. Cách tiếp cận này giúp ứng dụng vừa tận dụng được Hibernate, vừa giữ được cấu trúc dễ hiểu và có thể thay đổi.
+Whenever you encounter a new feature, identify whether it belongs to `jakarta.persistence.*` or `org.hibernate.*`, understand its behavior within transactions and the persistence context, and check version support and database coupling. This approach lets the application benefit from Hibernate while keeping its structure understandable and adaptable.
 
-Tài liệu chính thức để tra cứu hành vi theo phiên bản:
+Official documentation for checking version-specific behavior:
 
-- [Jakarta Persistence — đặc tả và phiên bản](https://jakarta.ee/specifications/persistence/).
-- [Hibernate ORM User Guide 7.1](https://docs.hibernate.org/orm/7.1/userguide/html_single/): mapping, query, fetching, session, caching và các phần mở rộng.
-- [Hibernate ORM 7.1 Introduction](https://docs.hibernate.org/orm/7.1/introduction/html_single/): tổng quan JPA, Hibernate, session và transaction.
-- [Hibernate ORM Javadocs 7.1](https://docs.hibernate.org/orm/7.1/javadocs/): chữ ký API và ngữ nghĩa của các lớp, annotation cụ thể.
+- [Jakarta Persistence — specifications and versions](https://jakarta.ee/specifications/persistence/).
+- [Hibernate ORM User Guide 7.1](https://docs.hibernate.org/orm/7.1/userguide/html_single/): mapping, querying, fetching, session, caching, and extensions.
+- [Hibernate ORM 7.1 Introduction](https://docs.hibernate.org/orm/7.1/introduction/html_single/): overview of JPA, Hibernate, sessions, and transactions.
+- [Hibernate ORM Javadocs 7.1](https://docs.hibernate.org/orm/7.1/javadocs/): API signatures and semantics of specific classes and annotations.
 
-> **Lưu ý về phiên bản:** các ví dụ ưu tiên Jakarta Persistence và Hibernate ORM hiện đại; một số API/annotation (`createSelectionQuery`, `@JdbcTypeCode`, `@SoftDelete`, tính năng `StatelessSession`) không tồn tại hoặc có hành vi khác trên các bản Hibernate cũ. Luôn đối chiếu tài liệu và dependency thực tế của dự án trước khi sao chép vào production.
+> **Version note:** the examples favor modern Jakarta Persistence and Hibernate ORM; some APIs/annotations (`createSelectionQuery`, `@JdbcTypeCode`, `@SoftDelete`, `StatelessSession` features) do not exist or behave differently in older Hibernate versions. Always cross-check your project's actual documentation and dependencies before copying into production.

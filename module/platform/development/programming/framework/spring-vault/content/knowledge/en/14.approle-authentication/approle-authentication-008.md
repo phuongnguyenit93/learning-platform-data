@@ -1,29 +1,29 @@
-# Ràng buộc địa chỉ mạng và các điều kiện ở phía Vault
+# Network Address Constraints and Vault-Side Conditions
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chương **Xác thực AppRole** của **SPRING_VAULT**, có RoleID và SecretID đúng **chưa đủ** để ứng dụng Java đăng nhập HashiCorp Vault. Vault còn kiểm tra những ràng buộc được cấu hình ở **phía server**, trong đó quan trọng nhất là dải IP nguồn (CIDR), thời hạn/số lượt dùng của SecretID, chính sách cấp token và các giới hạn của chính token.
+In the **AppRole Authentication** chapter of **SPRING_VAULT**, having a valid RoleID and SecretID **is not enough** for a Java application to log in to HashiCorp Vault. Vault also enforces constraints configured on the **server side**, most notably source IP ranges (CIDRs), SecretID lifetimes and usage limits, token issuance policies, and limits on the token itself.
 
-Bài học này tập trung vào ba lớp kiểm soát:
+This lesson focuses on three layers of control:
 
-1. **Điều kiện đăng nhập AppRole:** Vault có cho phép client từ địa chỉ mạng hiện tại gửi RoleID và SecretID để lấy token hay không?
-2. **Điều kiện dùng token sau đăng nhập:** token được phát có thể được sử dụng từ địa chỉ mạng nào, trong bao lâu và với quyền gì?
-3. **Điều kiện gắn với từng SecretID:** SecretID riêng cho instance có thể bị giới hạn chặt hơn role như thế nào?
+1. **AppRole login conditions:** does Vault allow a client from the current network address to send RoleID and SecretID to obtain a token?
+2. **Post-login token usage conditions:** from which network addresses, for how long, and with what permissions can the issued token be used?
+3. **Per-SecretID conditions:** how can an instance-specific SecretID be restricted more tightly than the role?
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `secret_id_bound_cidrs`, `cidr_list` lúc cấp SecretID và `token_bound_cidrs` ở cấp role/token riêng.
-- Hiểu Vault lấy **IP nguồn nào** để kiểm tra CIDR trong hệ thống có NAT, reverse proxy, Kubernetes hoặc load balancer.
-- Thiết kế AppRole có `bind_secret_id`, TTL, use count và token policy phù hợp với workload.
-- Cấu hình AppRole ở Vault và dùng `AppRoleAuthentication`, `AppRoleAuthenticationOptions` cùng `VaultTemplate` để đọc KV v2.
-- Chẩn đoán đúng lỗi đăng nhập so với lỗi dùng token, lỗi policy, lỗi TLS/mạng.
-- Thiết kế các kiểm thử âm/dương với IP nguồn khác nhau mà **không giả mạo header IP**.
+- Distinguish `secret_id_bound_cidrs`, `cidr_list` at SecretID issuance, and `token_bound_cidrs` at the role or individual token level.
+- Understand **which source IP** Vault evaluates for CIDR checks in architectures with NAT, reverse proxies, Kubernetes, or load balancers.
+- Design an AppRole with `bind_secret_id`, TTL, use count, and token policies suited to the workload.
+- Configure an AppRole in Vault and use `AppRoleAuthentication`, `AppRoleAuthenticationOptions`, and `VaultTemplate` to read KV v2.
+- Accurately diagnose login errors versus token usage errors, policy errors, and TLS/network failures.
+- Design positive/negative tests with distinct source IPs **without spoofing IP headers**.
 
-Ví dụ dùng **Vault local lab** và **Spring Vault Core 4.1.x** với Java 17+. Ở production cần TLS được xác minh, credential được cấp qua kênh tin cậy, policy tối thiểu và quan sát đúng mạng egress. Các dải `127.0.0.1/32` và `10.50.0.0/16` trong bài là **ví dụ**, không phải giá trị nên sao chép nguyên vào mọi môi trường.
+Examples use a **local lab Vault** and **Spring Vault Core 4.1.x** with Java 17+. Production requires verified TLS, credentials delivered over trusted channels, least-privilege policies, and accurate egress network observability. The `127.0.0.1/32` and `10.50.0.0/16` ranges here are **illustrative**, not values to copy verbatim into every environment.
 
-## 2. Từ RoleID/SecretID đến token: Vault kiểm tra tại đâu?
+## 2. From RoleID/SecretID to Token: Where Does Vault Check?
 
-Ở cấu hình AppRole thông dụng, phía Java sử dụng:
+In a typical AppRole configuration, Java uses:
 
 ~~~java
 AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
@@ -33,7 +33,7 @@ AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
         .build();
 ~~~
 
-Spring Vault gửi RoleID và SecretID tới endpoint `POST /v1/auth/approle/login`. Vault kiểm tra các điều kiện gắn với role và SecretID, rồi cấp **AppRole client token** nếu đăng nhập hợp lệ. Sau đó `VaultTemplate` dùng token này để đọc KV hoặc gọi Transit/PKI theo policy.
+Spring Vault sends RoleID and SecretID to `POST /v1/auth/approle/login`. Vault verifies the constraints attached to the role and SecretID, then issues an **AppRole client token** if login is valid. Afterward, `VaultTemplate` uses this token to read KV or call Transit/PKI according to policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -44,58 +44,58 @@ sequenceDiagram
     participant Token as Vault token store
     participant KV as KV v2
     Java->>LB: POST auth/approle/login
-    LB->>Auth: RoleID + SecretID, IP nguồn quan sát được
-    Auth->>Auth: Kiểm tra role, TTL, uses, CIDR
-    alt Không thỏa điều kiện
-        Auth-->>Java: Login thất bại (400/403 tùy tình huống)
-    else Đủ điều kiện
-        Auth->>Token: Tạo client token, policies, bound CIDRs
+    LB->>Auth: RoleID + SecretID, observed source IP
+    Auth->>Auth: Check role, TTL, uses, CIDR
+    alt Constraints not satisfied
+        Auth-->>Java: Login fails (400/403 depending on case)
+    else Constraints satisfied
+        Auth->>Token: Create client token, policies, bound CIDRs
         Auth-->>Java: Client token + TTL + policies
         Java->>LB: GET secret/data/apps/ledger (X-Vault-Token)
-        LB->>KV: Request và IP nguồn quan sát được
-        KV->>Token: Kiểm tra token, bound CIDRs, policy
-        KV-->>Java: Dữ liệu hoặc lỗi token/ACL
+        LB->>KV: Request and observed source IP
+        KV->>Token: Check token, bound CIDRs, policy
+        KV-->>Java: Data or token/ACL error
     end
 ~~~
 
-**Hai thời điểm kiểm tra khác nhau:**
+**Two distinct evaluation points:**
 
-- **Trước khi có token:** Vault có thể từ chối `auth/approle/login` dù RoleID và SecretID đúng vì IP nguồn không thuộc dải được chấp nhận, SecretID quá TTL/hết lượt, hoặc một điều kiện role khác không thỏa.
-- **Sau khi có token:** request `GET secret/data/...` vẫn có thể bị từ chối do `token_bound_cidrs`, token hết hạn/revoke, policy không có `read` hoặc path sai.
+- **Before a token exists:** Vault can reject `auth/approle/login` even with valid RoleID and SecretID if the source IP is outside allowed ranges, the SecretID is TTL-expired or exhausted, or another role condition fails.
+- **After a token is issued:** a `GET secret/data/...` request can still be rejected due to `token_bound_cidrs`, an expired/revoked token, missing `read` policy, or wrong path.
 
-Không gộp mọi lỗi `permission denied` thành lỗi SecretID; cần biết **endpoint nào trả lỗi**.
+Do not lump every `permission denied` into a SecretID error; identify **which endpoint returned the error**.
 
-## 3. CIDR là gì và Vault so khớp ra sao?
+## 3. What Is CIDR and How Does Vault Match It?
 
-**CIDR** (Classless Inter-Domain Routing) mô tả một dải địa chỉ IP bằng tiền tố mạng. Ví dụ:
+**CIDR** (Classless Inter-Domain Routing) describes a range of IP addresses using a network prefix. Examples:
 
-| CIDR | Phạm vi minh họa | Ý nghĩa thực tế |
+| CIDR | Illustrative Range | Practical Meaning |
 | --- | --- | --- |
-| `127.0.0.1/32` | Đúng địa chỉ IPv4 loopback `127.0.0.1` | Dùng khi Vault và client tương tác local bằng IPv4 |
-| `10.50.0.0/16` | Các địa chỉ từ `10.50.0.0` đến `10.50.255.255` | Ví dụ dải mạng private rộng của workload |
-| `10.50.12.0/24` | Các địa chỉ `10.50.12.x` | Ví dụ mạng con chỉ dành cho một nhóm worker |
-| `10.50.12.37/32` | Chỉ `10.50.12.37` | Ví dụ một egress gateway có IP ổn định |
-| `2001:db8::/32` | Dải IPv6 dành cho tài liệu minh họa | Phải xem Vault thực sự quan sát kết nối IPv6 nào |
+| `127.0.0.1/32` | Exactly the IPv4 loopback `127.0.0.1` | Used when Vault and client communicate locally over IPv4 |
+| `10.50.0.0/16` | Addresses from `10.50.0.0` to `10.50.255.255` | Example broad private workload network range |
+| `10.50.12.0/24` | Addresses `10.50.12.x` | Example subnet dedicated to a worker group |
+| `10.50.12.37/32` | Only `10.50.12.37` | Example egress gateway with a static IP |
+| `2001:db8::/32` | Documentation IPv6 prefix | Must check which IPv6 address Vault actually observes |
 
-Ở production, **không nên chọn dải chỉ dựa vào IP của pod hoặc máy ảo**. Điều kiện Vault đánh giá địa chỉ phía client mà Vault thực sự nhìn thấy, có thể là địa chỉ sau NAT, SNAT, load balancer, service mesh hoặc một reverse proxy được tin cậy. Ngoài ra, địa chỉ dùng ở giai đoạn **login** và **request KV sau đó** có thể khác nhau nếu hệ thống định tuyến các request qua nhiều đường đi.
+In production, **do not choose CIDRs based solely on a pod's or VM's local IP**. Vault evaluates the client address it actually observes, which may be the address behind NAT, SNAT, a load balancer, a service mesh, or a trusted reverse proxy. Furthermore, the address seen during **login** and during **subsequent KV requests** can differ if traffic routes through multiple paths.
 
-### 3.1. CIDR là giới hạn mạng, không phải danh tính workload
+### 3.1. CIDR Is a Network Boundary, Not a Workload Identity
 
-Một CIDR có thể bao gồm nhiều pod, node hoặc khách hàng đứng sau cùng egress gateway. Do đó:
+A single CIDR can encompass many pods, nodes, or clients sitting behind the same egress gateway. Therefore:
 
-- IP đúng **không thay thế** RoleID/SecretID, token hoặc policy.
-- CIDR không bảo đảm request đến từ đúng ứng dụng nếu nhiều workload chia sẻ cùng IP egress.
-- Cho phép `0.0.0.0/0` hoặc `::/0` về thực chất không thu hẹp nguồn truy cập theo họ IP tương ứng.
-- CIDR quá hẹp có thể khóa ứng dụng khi đổi vùng, node, NAT gateway hoặc đường failover.
-- Chỉ nên dùng CIDR sau khi đã quan sát được egress thực và có cơ chế kiểm thử, thay đổi, rollback.
+- A matching IP **does not replace** RoleID/SecretID, tokens, or policies.
+- CIDR does not guarantee a request came from the intended app when multiple workloads share one egress IP.
+- Allowing `0.0.0.0/0` or `::/0` effectively applies no IP restriction for that address family.
+- Overly narrow CIDRs can lock out the application during zone shifts, node replacements, NAT gateway changes, or failovers.
+- Only adopt CIDRs after observing actual egress traffic and establishing testing, change, and rollback procedures.
 
-CIDR là một lớp **defense in depth** bên cạnh credential, TLS và quyền truy cập. Không dùng nó để bù đắp việc quản lý SecretID kém.
+CIDR is a **defense-in-depth** layer alongside credentials, TLS, and access policies. Never use it to compensate for poor SecretID management.
 
-## 4. Phân biệt chính xác ba loại CIDR AppRole
+## 4. Accurately Distinguishing the Three AppRole CIDR Controls
 
-### 4.1. `secret_id_bound_cidrs`: ràng buộc **login** ở cấp role
+### 4.1. `secret_id_bound_cidrs`: Role-Level **Login** Constraint
 
-Ví dụ cấu hình role:
+Example role configuration:
 
 ~~~bash
 vault write auth/approle/role/ledger-worker \
@@ -103,13 +103,13 @@ vault write auth/approle/role/ledger-worker \
     secret_id_bound_cidrs="10.50.0.0/16"
 ~~~
 
-`secret_id_bound_cidrs` giới hạn IP nguồn được phép **thực hiện AppRole login**. Nếu nguồn nằm ngoài dải, Vault từ chối đăng nhập dù credential đúng. Đây là điều kiện ở **phía Vault**, Spring Vault không thể bỏ qua bằng cách đổi builder.
+`secret_id_bound_cidrs` restricts which source IPs are allowed to **perform AppRole login**. If the source falls outside the range, Vault rejects login even with valid credentials. This is a **Vault-side** condition; Spring Vault cannot bypass it by changing builder options.
 
-Ở role có `bind_secret_id=true`, bạn vẫn phải có SecretID hợp lệ. Nếu SecretID riêng cũng có `cidr_list`, cả giới hạn cấp role và cấp SecretID phải phù hợp.
+On a role with `bind_secret_id=true`, you still need a valid SecretID. If the individual SecretID also specifies `cidr_list`, both role-level and SecretID-level restrictions must be satisfied.
 
-### 4.2. `cidr_list`: thu hẹp nơi sử dụng **SecretID riêng**
+### 4.2. `cidr_list`: Narrowing Where an **Individual SecretID** Can Be Used
 
-Khi provisioner tạo SecretID, có thể đặt một danh sách CIDR hẹp hơn cho credential đó:
+When a provisioner creates a SecretID, it can supply a narrower CIDR list for that credential:
 
 ~~~bash
 vault write auth/approle/role/ledger-worker/secret-id \
@@ -118,22 +118,22 @@ vault write auth/approle/role/ledger-worker/secret-id \
     num_uses=1
 ~~~
 
-Nếu role cho phép `10.50.0.0/16`, SecretID vừa phát chỉ được dùng login từ `10.50.12.0/24`. Nếu provisioner cố yêu cầu `cidr_list` vượt ra ngoài dải cấp role, Vault phải từ chối cấu hình không hợp lệ.
+If the role permits `10.50.0.0/16`, the newly issued SecretID can only log in from `10.50.12.0/24`. If the provisioner tries to request a `cidr_list` outside the role's range, Vault rejects the invalid configuration.
 
-Ví dụ:
+Examples:
 
-| Role `secret_id_bound_cidrs` | SecretID `cidr_list` | Kết quả |
+| Role `secret_id_bound_cidrs` | SecretID `cidr_list` | Result |
 | --- | --- | --- |
-| `10.50.0.0/16` | `10.50.12.0/24` | Hợp lệ: SecretID được giới hạn hẹp hơn |
-| `10.50.0.0/16` | `10.51.0.0/16` | Không hợp lệ: vượt phạm vi role |
-| `10.50.12.0/24` | `10.50.12.37/32` | Hợp lệ: một IP cụ thể |
-| Không đặt ràng buộc ở role | `10.50.12.0/24` | Có thể giới hạn SecretID riêng bằng CIDR này |
+| `10.50.0.0/16` | `10.50.12.0/24` | Valid: SecretID is narrowed further |
+| `10.50.0.0/16` | `10.51.0.0/16` | Invalid: exceeds role scope |
+| `10.50.12.0/24` | `10.50.12.37/32` | Valid: single specific IP |
+| Unconstrained on role | `10.50.12.0/24` | Can constrain individual SecretID to this CIDR |
 
-**Không nhầm tham số:** `secret_id_bound_cidrs` là **thuộc tính role**, còn `cidr_list` là **thuộc tính của SecretID khi cấp phát**. Đặt `cidr_list` ở phía Java `AppRoleAuthenticationOptions` không có tác dụng: đây không phải một phương thức builder của client.
+**Do not confuse parameters:** `secret_id_bound_cidrs` is a **role property**, whereas `cidr_list` is a **SecretID property set at issuance**. Trying to configure `cidr_list` in Java's `AppRoleAuthenticationOptions` does nothing: it is not a client builder method.
 
-### 4.3. `token_bound_cidrs`: ràng buộc **token sau login**
+### 4.3. `token_bound_cidrs`: Constraining the **Post-Login Token**
 
-Role có thể cấu hình:
+A role can configure:
 
 ~~~bash
 vault write auth/approle/role/ledger-worker \
@@ -141,9 +141,9 @@ vault write auth/approle/role/ledger-worker \
     token_bound_cidrs="10.50.0.0/16"
 ~~~
 
-Theo tài liệu Vault AppRole API, `token_bound_cidrs` ở cấp role xác định các dải IP được phép xác thực thành công và gắn dải đó vào **client token được cấp**. Token về sau bị giới hạn nơi có thể sử dụng. Vì vậy không nên diễn giải nó chỉ như một bộ lọc cho request KV sau login: ở cấp role, **quá trình login cũng có thể chịu ràng buộc này**.
+According to the Vault AppRole API docs, role-level `token_bound_cidrs` defines the IP ranges permitted to authenticate successfully and attaches those ranges to the **issued client token**. Afterward, the token is restricted in where it can be used. Do not interpret it solely as a filter on post-login KV requests: at the role level, **login itself can also be subject to this constraint**.
 
-Khi phát SecretID, provisioner còn có thể đặt `token_bound_cidrs` riêng:
+When issuing a SecretID, the provisioner can also set a per-SecretID `token_bound_cidrs`:
 
 ~~~bash
 vault write auth/approle/role/ledger-worker/secret-id \
@@ -151,48 +151,48 @@ vault write auth/approle/role/ledger-worker/secret-id \
     token_bound_cidrs="10.50.12.0/24"
 ~~~
 
-Theo AppRole API, `token_bound_cidrs` ở SecretID ghi đè giá trị cấp role khi phát token, nhưng nếu role đã đặt giới hạn thì dải riêng phải **nằm trong phạm vi cấp role**. Nó làm token sinh từ SecretID này chặt hơn, không được mở rộng quyền vượt giới hạn role.
+Per the AppRole API, `token_bound_cidrs` on a SecretID overrides the role-level value when minting tokens, except when the role already sets a restriction—in which case the SecretID's list must be a **subset of the role's range**. It tightens tokens generated from that SecretID and cannot expand access beyond role limits.
 
-### 4.4. Đừng coi ba giá trị là một
+### 4.4. Do Not Treat All Three Settings as One
 
-| Tên cấu hình | Đặt ở đâu? | Kiểm soát chính | Ai cần cấu hình? |
+| Setting Name | Configured Where? | Primary Control | Who Configures It? |
 | --- | --- | --- | --- |
-| `secret_id_bound_cidrs` | AppRole role | IP nguồn được phép login AppRole | Vault admin/IaC |
-| `cidr_list` | Lệnh phát SecretID | IP nguồn được phép dùng **SecretID cụ thể** để login | Provisioner có quyền phát SecretID |
-| `token_bound_cidrs` trên role | AppRole role | Giới hạn IP xác thực và giới hạn dùng token được cấp | Vault admin/IaC |
-| `token_bound_cidrs` lúc phát SecretID | Lệnh phát SecretID | Dải IP áp dụng cho token sinh từ **SecretID này**, thu hẹp role | Provisioner có quyền phát SecretID |
+| `secret_id_bound_cidrs` | AppRole role | Source IPs allowed to perform AppRole login | Vault admin/IaC |
+| `cidr_list` | SecretID issuance call | Source IPs allowed to use **this specific SecretID** to log in | Provisioner authorized to issue SecretIDs |
+| `token_bound_cidrs` on role | AppRole role | IP restriction on authentication and on issued tokens | Vault admin/IaC |
+| `token_bound_cidrs` at SecretID issuance | SecretID issuance call | IP range bound to tokens minted from **this SecretID**, narrowing the role | Provisioner authorized to issue SecretIDs |
 
-Trong các dải ràng buộc đó, **giá trị rỗng** thường có nghĩa không áp đặt hạn chế CIDR bằng cấu hình tương ứng. Nó không có nghĩa token không bị giới hạn bởi TTL, policy, token type hay các control khác.
+For these bound lists, an **empty value** generally means no CIDR restriction is imposed by that specific setting. It does not mean the token is unconstrained by TTL, policies, token type, or other controls.
 
-### 4.5. Ví dụ tổ hợp mạng có chủ đích
+### 4.5. Example of Intentional Network Composition
 
-Giả sử một nhóm worker có egress ổn định:
+Suppose a worker group has stable egress:
 
 ~~~text
-Mạng công ty / Vault cho login AppRole:   10.50.0.0/16
-Một nhóm worker cần login:              10.50.12.0/24
-Egress dùng client token của nhóm đó:   10.50.12.37/32
+Corporate / Vault network for AppRole login:  10.50.0.0/16
+Specific worker subnet needing login:         10.50.12.0/24
+Egress IP using that group's client token:    10.50.12.37/32
 ~~~
 
-Một thiết kế có thể là:
+One possible design is:
 
 ~~~text
 Role:
     secret_id_bound_cidrs = "10.50.0.0/16"
     token_bound_cidrs     = "10.50.0.0/16"
 
-SecretID cấp riêng cho nhóm:
+SecretID issued for the group:
     cidr_list             = "10.50.12.0/24"
     token_bound_cidrs     = "10.50.12.37/32"
 ~~~
 
-Ví dụ này có ý nghĩa **chỉ nếu** request từ worker đi tới Vault bằng các IP tương ứng và thực tế login/token use tuân theo các dải trên. Nếu login đi qua một egress IP khác với request KV, cần thiết kế lại path/tập CIDR cho phù hợp; đừng mặc định cấu hình trên sẽ hoạt động ở mọi Kubernetes cluster.
+This example makes sense **only if** worker requests reach Vault from those corresponding IPs and both login and token usage actually follow those paths. If login traverses a different egress IP than KV requests, redesign the paths and CIDR sets accordingly; never assume this layout works in every Kubernetes cluster.
 
-## 5. Các điều kiện khác được Vault kiểm tra ở cấp role
+## 5. Other Conditions Checked by Vault at the Role Level
 
-### 5.1. `bind_secret_id` và yêu cầu ít nhất một constraint
+### 5.1. `bind_secret_id` and the Minimum-One-Constraint Requirement
 
-AppRole thông thường có `bind_secret_id=true`, nghĩa là login bắt buộc trình `secret_id` bên cạnh `role_id`.
+A standard AppRole sets `bind_secret_id=true`, meaning login requires presenting `secret_id` alongside `role_id`.
 
 ~~~bash
 vault write auth/approle/role/ledger-worker \
@@ -200,50 +200,50 @@ vault write auth/approle/role/ledger-worker \
     secret_id_bound_cidrs="10.50.0.0/16"
 ~~~
 
-Một AppRole cần có **ít nhất một ràng buộc** hợp lệ khi tạo hoặc cập nhật. Nếu tắt `bind_secret_id`, không nên tạo một role chỉ có RoleID rồi cấp quyền dữ liệu rộng mà không có điều kiện bảo vệ phù hợp. Với role không dùng SecretID, Spring Vault có `SecretId.absent()`, nhưng cấu hình phải khớp chính sách phía Vault và được đánh giá rủi ro.
+An AppRole requires **at least one valid constraint** when created or updated. If `bind_secret_id` is disabled, never create a RoleID-only role with broad data access without strong compensating protections. For roles without SecretID, Spring Vault provides `SecretId.absent()`, but client configuration must align with Vault policy and undergo risk review.
 
-**Không tắt `bind_secret_id` chỉ để chữa lỗi `permission denied`.** Trong phần lớn workload, giữ SecretID cùng policy và CIDR tối thiểu an toàn hơn.
+**Never disable `bind_secret_id` just to fix `permission denied`.** For most workloads, keeping SecretID together with minimal policies and CIDRs is far safer.
 
-### 5.2. TTL và số lần dùng của SecretID
+### 5.2. SecretID TTL and Usage Count
 
-| Field | Ý nghĩa | Tác động đến đăng nhập |
+| Field | Meaning | Effect on Login |
 | --- | --- | --- |
-| `secret_id_ttl` | Thời hạn SecretID | Hết TTL thì không dùng SecretID đó để login mới |
-| `secret_id_num_uses` | Số lần SecretID có thể dùng để lấy token | Hết lượt thì login mới bị từ chối |
-| `ttl`/`num_uses` lúc phát | Giá trị cho SecretID riêng, trong giới hạn role | Có thể làm credential hết hiệu lực sớm hơn |
-| `local_secret_ids` | SecretID chỉ có phạm vi cluster local khi bật | Liên quan topology/replication, **không phải** giới hạn IP CIDR |
+| `secret_id_ttl` | SecretID lifetime | Once TTL expires, that SecretID cannot be used for new logins |
+| `secret_id_num_uses` | Number of times SecretID can mint a token | Once exhausted, new logins are rejected |
+| `ttl`/`num_uses` at issuance | Per-SecretID overrides within role limits | Can expire the credential earlier |
+| `local_secret_ids` | When enabled, SecretIDs are local to the cluster | Tied to replication topology, **not** an IP CIDR restriction |
 
-**Lưu ý `local_secret_ids`:** cờ này chỉ đặt được khi tạo role và không thể bật/tắt tùy ý sau đó. Đừng dùng nó thay cho `secret_id_bound_cidrs`; “local” ở đây không đồng nghĩa “chỉ được kết nối từ localhost”.
+**Note on `local_secret_ids`:** this flag can only be set at role creation and cannot be toggled arbitrarily later. Do not confuse it with `secret_id_bound_cidrs`; "local" here does not mean "connections from localhost only."
 
-Các giới hạn TTL và số lượt kiểm tra ở **thời điểm login mới**. Client token đã được phát trước đó có vòng đời riêng.
+TTL and use-count limits are evaluated at **new login time**. Previously issued client tokens follow their own lifecycle.
 
-### 5.3. Các thuộc tính ràng buộc token
+### 5.3. Token Constraint Properties
 
-| Field | Vai trò | Lưu ý vận hành |
+| Field | Role | Operational Notes |
 | --- | --- | --- |
-| `token_policies` | Policy được mã hóa trong token cấp qua AppRole | Chỉ cấp capability/path cần thiết cho workload |
-| `token_no_default_policy` | Nếu bật, không tự gắn policy `default` | Phải hiểu tác động tới các API self-service cần thiết |
-| `token_ttl` | TTL khởi tạo token | Còn chịu giới hạn mount/system |
-| `token_max_ttl` | Trần TTL gia hạn theo cấu hình | Không hứa hẹn token renewable vô hạn |
-| `token_explicit_max_ttl` | Trần TTL cứng có thể chặn renewal ngay cả khi token có thể gia hạn | Đặc biệt quan trọng cho service dài hạn |
-| `token_num_uses` | Giới hạn số lần client token có thể được dùng | **Khác** `secret_id_num_uses` |
-| `token_type` | Loại token như `service` hoặc `batch` | Batch token không có cùng tính năng gia hạn như service token |
-| `token_period` | Thiết lập cho periodic token | Chỉ dùng sau khi hiểu token renewal và trần TTL liên quan |
-| `token_bound_cidrs` | Gắn dải IP vào token / điều kiện login cấp role | Có thể làm request fail khi mạng egress đổi |
+| `token_policies` | Policies encoded into tokens issued by AppRole | Grant only capabilities/paths needed by the workload |
+| `token_no_default_policy` | If enabled, omits the `default` policy | Understand impact on required self-service APIs |
+| `token_ttl` | Initial token TTL | Still subject to mount/system limits |
+| `token_max_ttl` | Configured renewal TTL cap | Does not guarantee infinite renewability |
+| `token_explicit_max_ttl` | Hard TTL ceiling that stops renewal even on renewable tokens | Especially important for long-running services |
+| `token_num_uses` | Limit on how many requests the client token can make | **Distinct from** `secret_id_num_uses` |
+| `token_type` | Token type such as `service` or `batch` | Batch tokens do not offer the same renewal features as service tokens |
+| `token_period` | Configures a periodic token | Use only after understanding token renewal and related TTL caps |
+| `token_bound_cidrs` | Binds IP ranges to tokens / role-level login constraint | Can break requests if egress networking changes |
 
-Policy Vault là cơ chế authorization ở tầng **path/capability**; CIDR kiểm soát nguồn request, không cấp thêm quyền dữ liệu. Một token hợp lệ từ mạng đúng **vẫn nhận 403** nếu gọi path ngoài policy.
+Vault policies govern **path/capability** authorization; CIDRs restrict request origin without granting data permissions. A valid token arriving from an allowed network **still gets 403** if it calls a path outside its policy.
 
-### 5.4. Điều kiện tạo SecretID và metadata
+### 5.4. SecretID Issuance Parameters and Metadata
 
-Provisioner có thể cấp SecretID với `cidr_list`, `token_bound_cidrs`, `ttl`, `num_uses` và `metadata`. Nếu role đã định các ràng buộc hữu hạn, giá trị riêng phải phù hợp với role. Phía Vault sẽ đánh giá cả hai lớp.
+A provisioner can issue a SecretID with `cidr_list`, `token_bound_cidrs`, `ttl`, `num_uses`, and `metadata`. When the role defines finite constraints, per-SecretID values must fit within the role. Vault enforces both layers.
 
-Metadata có thể được đưa vào audit logs dưới dạng plaintext; **không đặt token, password hoặc dữ liệu nhạy cảm vào metadata**. Chỉ nên đặt nhận dạng môi trường/instance không bí mật và tuân thủ quy định lưu trữ log.
+Metadata can be written to audit logs in plaintext; **never put tokens, passwords, or sensitive data into metadata**. Record only non-secret environment/instance identifiers and follow log retention rules.
 
-## 6. IP nguồn thực tế: NAT, Kubernetes, load balancer và proxy
+## 6. Real Source IP: NAT, Kubernetes, Load Balancers, and Proxies
 
-### 6.1. IP trong container không nhất thiết là IP Vault nhìn thấy
+### 6.1. Container IP Is Not Necessarily the IP Vault Sees
 
-Ví dụ Java worker có:
+Suppose a Java worker has:
 
 ~~~text
 Pod IP:             10.244.1.42
@@ -252,65 +252,65 @@ Egress Gateway IP:  10.50.12.37
 Vault IP:           10.90.0.20
 ~~~
 
-Nếu traffic đi qua SNAT/egress gateway, Vault có thể nhìn thấy **10.50.12.37**. Khi đó:
+If traffic goes through SNAT or an egress gateway, Vault may see **10.50.12.37**. In that case:
 
-- `secret_id_bound_cidrs="10.244.0.0/16"` có thể **không** khớp tại login.
-- `token_bound_cidrs="10.50.12.37/32"` có thể phù hợp nếu mọi request dùng token đều đi qua gateway đó.
-- Nếu Vault thực ra nhìn thấy IP của load balancer hoặc proxy, phải xem cấu hình listener/trust để biết IP nào được dùng trong việc kiểm tra.
+- `secret_id_bound_cidrs="10.244.0.0/16"` may **fail to match** at login.
+- `token_bound_cidrs="10.50.12.37/32"` may work if every token-authenticated request exits via that gateway.
+- If Vault actually sees a load balancer or proxy IP, inspect listener and trust settings to know which IP is evaluated.
 
-Không suy ra IP nguồn chỉ từ lệnh `ip addr` trong container. Hãy đối chiếu kiến trúc mạng và Vault audit record `remote_address` trong môi trường đã bảo vệ quyền truy cập.
+Never infer source IPs solely from running `ip addr` inside a container. Cross-check network architecture and Vault audit `remote_address` records in a properly access-controlled environment.
 
-### 6.2. Trường hợp reverse proxy gửi `X-Forwarded-For`
+### 6.2. When a Reverse Proxy Sends `X-Forwarded-For`
 
-Vault có hỗ trợ các cấu hình listener liên quan đến IP gốc, trong đó có:
+Vault supports listener settings related to client origin IP, including:
 
-- `x_forwarded_for_authorized_addrs`: các địa chỉ proxy/load balancer **được Vault tin cậy** để cung cấp header `X-Forwarded-For`.
-- `x_forwarded_for_hop_skips`: lựa chọn hop từ chuỗi proxy khi cần xử lý nhiều tầng.
-- `x_forwarded_for_reject_not_authorized` và `x_forwarded_for_reject_not_present`: hành vi khi header/nguồn không thỏa điều kiện.
+- `x_forwarded_for_authorized_addrs`: proxy/load balancer addresses **trusted by Vault** to supply the `X-Forwarded-For` header.
+- `x_forwarded_for_hop_skips`: selects how many hops to skip across multi-tier proxies.
+- `x_forwarded_for_reject_not_authorized` and `x_forwarded_for_reject_not_present`: behavior when the source or header fails checks.
 
-Các cài đặt này thuộc **cấu hình Vault listener** do đội vận hành hạ tầng quản lý, không phải tham số `AppRoleAuthenticationOptions`. Phải chỉ tin cậy proxy được kiểm soát, bảo đảm proxy xử lý header gốc đúng cách và test toàn bộ topology.
+These belong to **Vault listener configuration** managed by infrastructure teams, not `AppRoleAuthenticationOptions`. Trust only controlled proxies, ensure proxies overwrite/handle origin headers safely, and test the entire topology.
 
-**Không giải quyết lỗi CIDR bằng cách tự thêm header `X-Forwarded-For` ở Java.** Nếu server tin các header do client không tin cậy tự khai, một bên tấn công có thể giả mạo IP nguồn. Chỉ triển khai cơ chế này qua proxy nằm trong miền tin cậy với `authorized_addrs` hẹp và cách chọn hop đúng.
+**Never work around CIDR errors by manually adding an `X-Forwarded-For` header in Java.** If a server trusts client-supplied headers from untrusted callers, an attacker can spoof source IPs. Only enable this mechanism behind proxies inside your trust boundary with narrow `authorized_addrs` and accurate hop skipping.
 
-### 6.3. Các kịch bản mạng cần thử
+### 6.3. Network Scenarios to Test
 
-| Kịch bản | Rủi ro CIDR | Điều nên kiểm tra |
+| Scenario | CIDR Risk | What to Verify |
 | --- | --- | --- |
-| Vault chạy local, Java nối qua localhost | `127.0.0.1/32` khớp IPv4 loopback, nhưng `::1` khác | Client dùng IPv4 hay IPv6? |
-| Pod đi qua NAT gateway cố định | Vault thấy IP gateway thay cho IP pod | Gateway/IP egress có ổn định không? |
-| Mở rộng nhiều vùng/zone | Mỗi vùng có một hoặc nhiều IP egress | Tập CIDR có bao phủ các nguồn hợp lệ? |
-| Load balancer trước Vault | Vault có thể thấy IP của LB hoặc IP gốc được forwarding | Listener/trusted proxy cấu hình thế nào? |
-| VPN thay đổi/luân chuyển egress | Login tốt nhưng request KV từ tuyến mới bị chặn | Lộ trình token-bound CIDR và failover |
-| Vault cluster/namespace khác | Mount/policy/role và đường kết nối có thể khác | Đúng Vault address, namespace, auth mount không? |
+| Vault runs locally, Java connects to localhost | `127.0.0.1/32` matches IPv4 loopback, while `::1` differs | Is the client connecting via IPv4 or IPv6? |
+| Pod exits via a fixed NAT gateway | Vault sees the gateway IP instead of the pod IP | Is the egress gateway IP stable? |
+| Multi-zone / multi-region scaling | Each zone has one or more egress IPs | Does the CIDR set cover all valid sources? |
+| Load balancer in front of Vault | Vault may see LB IP or forwarded client IP | How are listener/trusted proxies configured? |
+| VPN change or egress failover | Login succeeds, then KV requests from the new route are blocked | Token-bound CIDR behavior across failover paths |
+| Different Vault cluster or namespace | Mounts, policies, roles, and network paths may differ | Are Vault address, namespace, and auth mount accurate? |
 
-Đừng mở rộng CIDR thành `0.0.0.0/0` chỉ vì chưa xác định được IP nguồn. Hãy đo và kiểm tra trước, rồi cấu hình chính xác theo mạng được phê duyệt.
+Never widen a CIDR to `0.0.0.0/0` simply because you have not yet identified the source IP. Measure and verify first, then configure the exact approved networks.
 
-## 7. Lab A: cấu hình AppRole có CIDR dùng được từ localhost
+## 7. Lab A: Configuring a CIDR-Bound AppRole Usable from Localhost
 
-Phần này cố ý dùng **`127.0.0.1/32`** để người học có thể thực hành trên Vault dev và Java cùng máy qua IPv4. Nếu chạy trong Docker/Kubernetes với network bridge, cần thay CIDR bằng IP nguồn **mà Vault thực sự nhìn thấy**, không sao chép `127.0.0.1/32` rồi kỳ vọng thành công.
+This section intentionally uses **`127.0.0.1/32`** so learners can practice on a local dev Vault and Java on the same host over IPv4. When running in Docker or Kubernetes with bridged networking, replace the CIDR with the source IP **Vault actually observes**, rather than copying `127.0.0.1/32` and expecting it to pass.
 
-### 7.1. Chuẩn bị auth method và KV v2
+### 7.1. Prepare Auth Method and KV v2
 
-Với một Vault local/dev đã init/unseal, shell quản trị có token đủ quyền:
+On an initialized/unsealed local/dev Vault, from an admin shell with a privileged token:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 
-# Chỉ chạy khi mount auth/approle chưa tồn tại:
+# Run only if auth/approle does not exist yet:
 vault auth enable approle
 
-# Chỉ chạy khi secret/ chưa tồn tại là KV v2:
+# Run only if secret/ does not exist yet as KV v2:
 vault secrets enable -path=secret -version=2 kv
 
-# Secret giả cho bài tập, không phải dữ liệu production.
+# Dummy secret for the exercise, not production data.
 vault kv put secret/apps/ledger message="cidr-ok"
 ~~~
 
-Nếu mount đã tồn tại, bỏ qua lệnh enable tương ứng. Không đổi mount đang sử dụng của hệ thống khác để chạy bài thử.
+If a mount already exists, skip the corresponding enable command. Never modify mounts used by other systems for practice runs.
 
-### 7.2. Policy chỉ cho đọc một secret KV v2
+### 7.2. Policy Allowing Reads on One KV v2 Secret
 
-Tạo file `ledger-read.hcl` trên máy lab:
+Create `ledger-read.hcl` on the lab host:
 
 ~~~hcl
 path "secret/data/apps/ledger" {
@@ -318,15 +318,15 @@ path "secret/data/apps/ledger" {
 }
 ~~~
 
-Nạp policy:
+Load the policy:
 
 ~~~bash
 vault policy write ledger-read ledger-read.hcl
 ~~~
 
-Với KV v2, logical path của CLI là `secret/apps/ledger`, nhưng ACL sử dụng đường dẫn API có thành phần `data/`: `secret/data/apps/ledger`.
+For KV v2, the CLI logical path is `secret/apps/ledger`, while the ACL uses the API path containing `data/`: `secret/data/apps/ledger`.
 
-### 7.3. Tạo role ràng buộc CIDR cho login và token
+### 7.3. Create the Role with Login and Token CIDR Constraints
 
 ~~~bash
 vault write auth/approle/role/ledger-worker \
@@ -344,19 +344,19 @@ vault write auth/approle/role/ledger-worker \
 vault read auth/approle/role/ledger-worker
 ~~~
 
-Ở đây:
+Here:
 
-- AppRole login cần RoleID và SecretID.
-- Request login phải có IP nguồn hợp lệ với ràng buộc role.
-- Token sau login cũng bị giới hạn bởi `token_bound_cidrs`.
-- SecretID có TTL và số lượt; token có TTL và use-count riêng.
-- Token chỉ đọc KV path được cấp.
+- AppRole login requires RoleID and SecretID.
+- Login requests must arrive from a source IP matching the role constraint.
+- Post-login tokens are also constrained by `token_bound_cidrs`.
+- SecretID has its own TTL and use limit; the token has its own TTL and use count.
+- The token can only read the granted KV path.
 
-**Không dùng root token trong ứng dụng.** Token quản trị chỉ nên dùng khi tạo role, policy và phát credential trong môi trường lab/provisioner.
+**Never use a root token in the application.** Admin tokens are strictly for creating roles, policies, and issuing credentials in the lab/provisioner environment.
 
-### 7.4. Cấp SecretID riêng, thu hẹp điều kiện
+### 7.4. Issue an Individual SecretID with Tighter Conditions
 
-Provisioner tạo một SecretID với TTL/lượt hạn chế hơn:
+Provisioner generates a SecretID with tighter TTL/uses:
 
 ~~~bash
 vault write auth/approle/role/ledger-worker/secret-id \
@@ -366,20 +366,20 @@ vault write auth/approle/role/ledger-worker/secret-id \
     num_uses=2
 ~~~
 
-Vault trả `secret_id` và `secret_id_accessor`. Hãy truyền SecretID thật cho ứng dụng lab qua kênh tin cậy; không ghi vào repo. `secret_id_accessor` có thể dùng để tra cứu hoặc hủy SecretID theo policy provisioner, **không** dùng thay SecretID lúc login.
+Vault returns `secret_id` and `secret_id_accessor`. Pass the actual SecretID to the lab app via a trusted channel; never commit it to a repository. `secret_id_accessor` can be used to inspect or destroy the SecretID under provisioner policies, **not** as a substitute for SecretID at login.
 
-Với CIDR `127.0.0.1/32`, client **phải thực sự truy cập từ IPv4 loopback**. Nếu ở máy/VM/container khác, sẽ gặp lỗi dù dữ liệu role và SecretID hoàn toàn đúng.
+With `127.0.0.1/32`, the client **must actually connect from IPv4 loopback**. Connecting from another host, VM, or container will fail even when the role and SecretID values are completely valid.
 
-### 7.5. Thử đăng nhập tại máy local
+### 7.5. Test Login Locally
 
-Provisioner đọc RoleID:
+Provisioner reads RoleID:
 
 ~~~bash
 vault read -field=role_id \
     auth/approle/role/ledger-worker/role-id
 ~~~
 
-Trong lab cô lập, có thể kiểm tra login với placeholder:
+In an isolated lab, you can verify login using placeholders:
 
 ~~~bash
 vault write auth/approle/login \
@@ -387,18 +387,18 @@ vault write auth/approle/login \
     secret_id="<SECRET_ID_LAB>"
 ~~~
 
-Ví dụ sẽ in client token khi thành công. **Chỉ thực hiện với credential giả trong môi trường lab**; CLI args và output có thể xuất hiện trong history, process inspection hoặc log shell. Trong production hãy dùng kênh cấp phát/authentication của ứng dụng và không đưa secret vào command line.
+The example prints a client token on success. **Run this only with dummy credentials in a lab environment**; CLI arguments and output can remain in shell history, process inspection, or terminal logs. In production, use your application's provisioning/authentication channel and never put secrets on command lines.
 
-Nếu login thành công, token mang policy `ledger-read` và ràng buộc CIDR. Nếu client IPv6 kết nối tới `::1` hoặc network bridge làm Vault quan sát IP khác, lỗi CIDR là kết quả đúng của cấu hình này.
+If login succeeds, the token carries the `ledger-read` policy and CIDR binding. If an IPv6 client connects over `::1` or a bridge network causes Vault to see a different IP, a CIDR rejection confirms the constraint is working as configured.
 
-## 8. Lab B: kiểm chứng dải con và ràng buộc token ở môi trường có egress ổn định
+## 8. Lab B: Testing Subnets and Token Constraints in a Stable Egress Environment
 
-Phần này **chỉ là kịch bản staging**; không chạy nguyên lệnh trên Vault local đang dùng trong Lab A trừ khi bạn có mạng như ví dụ.
+This section is a **staging scenario only**; do not run these commands verbatim on the local Vault used in Lab A unless your network matches the example.
 
-Giả sử egress IP của client thuộc `10.50.12.0/24`, mạng rộng được admin chấp thuận là `10.50.0.0/16`.
+Suppose client egress IPs belong to `10.50.12.0/24`, within an admin-approved corporate block `10.50.0.0/16`.
 
 ~~~bash
-# Chỉ cho staging có egress thực thuộc 10.50.0.0/16.
+# Only for staging with real egress inside 10.50.0.0/16.
 vault write auth/approle/role/ledger-worker \
     bind_secret_id=true \
     secret_id_bound_cidrs="10.50.0.0/16" \
@@ -410,7 +410,7 @@ vault write auth/approle/role/ledger-worker \
     token_type=service
 ~~~
 
-Provisioner phát SecretID riêng cho nhóm worker:
+Provisioner issues a SecretID scoped to the worker group:
 
 ~~~bash
 vault write auth/approle/role/ledger-worker/secret-id \
@@ -420,37 +420,37 @@ vault write auth/approle/role/ledger-worker/secret-id \
     num_uses=1
 ~~~
 
-**Kỳ vọng** nếu topology đúng:
+**Expected outcomes** with accurate topology:
 
-| Request | IP nguồn Vault quan sát | Kết quả mong đợi |
+| Request | Source IP Observed by Vault | Expected Outcome |
 | --- | --- | --- |
-| AppRole login bằng SecretID riêng | `10.50.12.37` | Được phép nếu các điều kiện khác hợp lệ |
-| AppRole login bằng SecretID riêng | `10.50.13.42` | Bị từ chối bởi `cidr_list` của SecretID |
-| AppRole login bằng SecretID riêng | `10.51.0.10` | Bị từ chối bởi ràng buộc CIDR ở role |
-| Đọc KV bằng client token đã cấp | `10.50.12.37` | Có thể thành công nếu token còn hạn, đủ policy |
-| Đọc KV bằng cùng token | `10.50.13.42` | Bị từ chối bởi giới hạn `token_bound_cidrs` của token |
+| AppRole login with individual SecretID | `10.50.12.37` | Allowed if other conditions are met |
+| AppRole login with individual SecretID | `10.50.13.42` | Rejected by SecretID's `cidr_list` |
+| AppRole login with individual SecretID | `10.51.0.10` | Rejected by role-level CIDR constraint |
+| Read KV with issued client token | `10.50.12.37` | Succeeds if token is valid and policy permits |
+| Read KV with same token | `10.50.13.42` | Rejected by token's `token_bound_cidrs` |
 
-**Quan trọng:** không dùng **cùng SecretID `num_uses=1`** để chạy nhiều lần login dương/âm rồi suy luận về CIDR; credential có thể đã hết lượt. Mỗi ca test nên cấp **SecretID riêng** với cùng các điều kiện, hoặc kiểm soát chính xác số lượt còn lại. Đối với thử token từ IP khác, phải có khả năng gửi request từ **một client/network thực** khác, không giả mạo header tự khai.
+**Important:** never reuse the **same `num_uses=1` SecretID** across multiple positive/negative login checks and draw conclusions about CIDR; the credential may simply have run out of uses. Issue a **dedicated SecretID** with identical settings per test case, or track remaining uses carefully. To test token usage from another IP, send requests from an **actually distinct client/network**, never by spoofing headers.
 
-### 8.1. Cố phát SecretID ngoài dải role
+### 8.1. Attempting to Issue a SecretID Outside the Role's Range
 
-Một ca kiểm thử âm:
+A negative test case:
 
 ~~~bash
-# Role chỉ cho phép 10.50.0.0/16; SecretID đề nghị ở ngoài dải.
+# Role permits only 10.50.0.0/16; requested SecretID is outside that range.
 vault write auth/approle/role/ledger-worker/secret-id \
     cidr_list="10.51.0.0/16"
 ~~~
 
-Vault phải từ chối yêu cầu không phù hợp vì dải `cidr_list` vượt `secret_id_bound_cidrs`. Tương tự, per-SecretID `token_bound_cidrs` phải nằm trong phạm vi token-bound CIDR mà role giới hạn.
+Vault rejects the invalid request because `cidr_list` exceeds `secret_id_bound_cidrs`. Likewise, per-SecretID `token_bound_cidrs` must stay within the role's token-bound CIDR scope.
 
-## 9. Tích hợp với Spring Vault và VaultTemplate
+## 9. Integration with Spring Vault and `VaultTemplate`
 
-### 9.1. Điều kiện CIDR nằm ở Vault, không phải ở Java builder
+### 9.1. CIDR Conditions Live in Vault, Not in the Java Builder
 
-Trong Spring Vault, `AppRoleAuthenticationOptions` mô tả **cách lấy RoleID/SecretID** và mount path; nó không có trách nhiệm tự đặt `secret_id_bound_cidrs` hay `token_bound_cidrs`. Những ràng buộc này thuộc quản trị AppRole và lệnh cấp SecretID phía Vault.
+In Spring Vault, `AppRoleAuthenticationOptions` describes **how RoleID/SecretID are obtained** and the mount path; it does not configure `secret_id_bound_cidrs` or `token_bound_cidrs`. Those constraints belong to Vault-side AppRole administration and SecretID issuance.
 
-Khi Java có credential hợp lệ, có thể dùng provided mode:
+Once Java receives valid credentials, it can use provided mode:
 
 ~~~java
 package example.vault;
@@ -471,7 +471,7 @@ public class LedgerVaultConfig extends AbstractVaultConfiguration {
 
     @Override
     public VaultEndpoint vaultEndpoint() {
-        // Production: HTTPS và CA/truststore hợp lệ.
+        // Production: HTTPS and valid CA/truststore.
         return VaultEndpoint.from(URI.create(requiredEnv("VAULT_ADDR")));
     }
 
@@ -501,11 +501,11 @@ public class LedgerVaultConfig extends AbstractVaultConfiguration {
 }
 ~~~
 
-Ví dụ sử dụng Spring Vault Core 4.1.x, nơi `AppRoleAuthentication` có constructor nhận `vaultClient()`. Một số phiên bản cũ có constructor khác, nên kiểm tra Javadoc/version đang sử dụng. Hệ thống triển khai phải inject `VAULT_ADDR`, `VAULT_ROLE_ID` và `VAULT_SECRET_ID`, không hard-code secret.
+This example uses Spring Vault Core 4.1.x, where `AppRoleAuthentication` has a constructor taking `vaultClient()`. Older versions have different constructors, so check your Javadoc/version. Deployment must inject `VAULT_ADDR`, `VAULT_ROLE_ID`, and `VAULT_SECRET_ID` rather than hard-coding secrets.
 
-**Quan sát quan trọng:** nếu ứng dụng chạy ngoài địa chỉ nguồn CIDR mà Vault chấp thuận, mã Java trên vẫn bị từ chối login. Thay `RestClient`, dùng lại RoleID hoặc tăng timeout **không giải quyết** sai lệch mạng.
+**Key observation:** if the application runs outside the CIDR allowed by Vault, the Java code above will still be rejected at login. Swapping `RestClient`, reusing RoleID, or increasing timeouts **cannot fix** a network mismatch.
 
-### 9.2. Đọc KV v2 để kiểm tra cả token policy lẫn token-bound CIDR
+### 9.2. Reading KV v2 to Verify Both Token Policy and Token-Bound CIDR
 
 ~~~java
 package example.vault;
@@ -546,118 +546,118 @@ public class LedgerSecrets {
 }
 ~~~
 
-Kết quả mong đợi từ Lab A là `cidr-ok` khi Java đi qua `127.0.0.1` và token có `read` trên `secret/data/apps/ledger`. Nếu Java chạy ở máy khác và kết nối Vault qua một dải ngoài CIDR được phép, bạn cần thay lab config để phù hợp với topology test đã biết.
+The expected outcome from Lab A is `cidr-ok` when Java connects over `127.0.0.1` and the token holds `read` on `secret/data/apps/ledger`. If Java runs on another machine and reaches Vault from an address outside the allowed CIDR, adjust the lab config to match your known test topology.
 
-**Phân biệt path:** trong Java dùng `opsForKeyValue("secret", KV_2).get("apps/ledger")`, còn Vault policy phải cấp `read` trên `secret/data/apps/ledger`. Lỗi 403 sau login có thể do **policy** dù CIDR của token hoàn toàn hợp lệ.
+**Path distinction:** Java uses `opsForKeyValue("secret", KV_2).get("apps/ledger")`, whereas the Vault policy must grant `read` on `secret/data/apps/ledger`. A 403 after login can still be a **policy** issue even when the token's CIDR matches.
 
-### 9.3. Provided, pull và wrapped đều chịu giới hạn phía Vault
+### 9.3. Provided, Pull, and Wrapped Are All Subject to Vault-Side Constraints
 
-| Kiểu lấy SecretID ở Spring Vault | Đầu vào | CIDR có được Spring Vault bỏ qua không? |
+| SecretID Retrieval in Spring Vault | Input | Does Spring Vault Bypass CIDR? |
 | --- | --- | --- |
-| `SecretId.provided(secretId)` | SecretID được cấp sẵn | Không. Vault vẫn kiểm tra role/SecretID CIDR ở login |
-| `SecretId.pull(initialToken)` | Bootstrap token có quyền phát SecretID | Không. Bước pull đòi quyền ACL riêng, sau đó login vẫn chịu CIDR |
-| `SecretId.wrapped(wrappingToken)` | Token bọc có TTL ngắn và dùng một lần | Không. Unwrap thành công chưa có nghĩa login từ IP hiện tại hợp lệ |
-| `SecretId.absent()` | Không có SecretID | Chỉ hợp lệ với role có `bind_secret_id=false` và ràng buộc tương ứng |
+| `SecretId.provided(secretId)` | Pre-issued SecretID | No. Vault still checks role/SecretID CIDRs at login |
+| `SecretId.pull(initialToken)` | Bootstrap token authorized to issue SecretIDs | No. Pull requires its own ACL, and login still enforces CIDRs |
+| `SecretId.wrapped(wrappingToken)` | Short-TTL, single-use wrapping token | No. Successful unwrap does not mean login from the current IP is allowed |
+| `SecretId.absent()` | No SecretID | Valid only for roles with `bind_secret_id=false` and matching constraints |
 
-Với `pull`, bootstrap token còn có ACL/TTL/use limits riêng và có thể bị ràng buộc mạng. Với `wrapped`, wrapping token chỉ unwrap một lần; nếu unwrap thành công nhưng AppRole login bị chặn bởi CIDR, bạn có thể đã tiêu thụ wrapper mà vẫn chưa có client token. Cần thiết kế kênh cấp lại credential thay vì retry bằng wrapper cũ.
+With `pull`, the bootstrap token also has its own ACL/TTL/use limits and may itself be CIDR-bound. With `wrapped`, a wrapping token unwraps only once; if unwrap succeeds while AppRole login is blocked by CIDR, you may consume the wrapper without obtaining a client token. Design a credential re-issuance channel instead of retrying with the stale wrapper.
 
-## 10. Vòng đời token khi egress IP thay đổi
+## 10. Token Lifecycle When Egress IP Changes
 
-Hãy xét một service login thành công từ IP `10.50.12.37`. Token được cấp bị ràng buộc vào `10.50.12.0/24`. Sau đó service chuyển node hoặc route failover khiến request đi từ IP `10.50.14.9`.
+Consider a service that logs in successfully from `10.50.12.37` and receives a token bound to `10.50.12.0/24`. Later, the service moves to another node or fails over to a route sending requests from `10.50.14.9`.
 
-- **SecretID không được gửi** trong mỗi request KV. Do đó lỗi truy cập lúc này chưa chắc liên quan đến SecretID.
-- Vault kiểm tra token và `token_bound_cidrs` ở request tiếp theo; ngoài dải thì có thể bị từ chối.
-- Dù token chưa hết TTL và token policy vẫn cho `read`, ràng buộc network vẫn có hiệu lực.
-- Việc `SessionManager` cố renew token cũng có thể bị ảnh hưởng nếu request renewal đi từ IP không được phép.
-- AppRole login mới có thể bị từ chối bởi `secret_id_bound_cidrs` hoặc `cidr_list` nếu egress mới không hợp lệ.
+- **SecretID is not sent** on each KV request. An access failure at this stage is not necessarily related to the SecretID.
+- Vault checks the token and `token_bound_cidrs` on the next request; being outside the range causes rejection.
+- Even while the token still has TTL and its policy permits `read`, the network constraint remains enforced.
+- `SessionManager` token renewal can also fail if renewal requests arrive from an unauthorized IP.
+- A new AppRole login can likewise be rejected by `secret_id_bound_cidrs` or `cidr_list` if the new egress IP is disallowed.
 
-`LifecycleAwareSessionManager` có thể hỗ trợ gia hạn **client token** khi Vault cho phép, nhưng không sửa chính sách CIDR, không kéo dài SecretID TTL và không tự tìm đúng đường egress.
+`LifecycleAwareSessionManager` can assist with **client token** renewal when Vault allows it, but it cannot change CIDR policies, extend SecretID TTLs, or discover new egress routes.
 
-Một kế hoạch vận hành cần quyết định: giới hạn CIDR vào **egress gateway ổn định**, dùng dải bao phủ có kiểm soát, hay cấp token/SecretID mới cho vùng mới. Không vô hiệu hóa toàn bộ IP restriction chỉ để tránh thiết kế đường mạng.
+An operational plan must decide whether to pin CIDRs to a **stable egress gateway**, use a carefully scoped covering range, or issue fresh tokens/SecretIDs for the new zone. Never disable all IP restrictions merely to avoid designing network routing.
 
-## 11. Bảo mật, quyền quản trị và thay đổi cấu hình
+## 11. Security, Administrative Privileges, and Configuration Changes
 
-### 11.1. Tách các danh tính/role vận hành
+### 11.1. Separating Operational Identities and Roles
 
-| Thành phần | Quyền nên có | Không nên có nếu không cần |
+| Component | Recommended Privileges | Should Not Have Unless Necessary |
 | --- | --- | --- |
-| **Vault admin/IaC** | Tạo auth mount, role, cập nhật CIDR, TTL, policy | Dùng root token trong JVM |
-| **Provisioner** | `update` trên SecretID endpoint đúng role, `read` role-id khi cần | Policy đọc toàn bộ KV nghiệp vụ |
-| **Workload Java** | Credential AppRole được phân phối và token chỉ cho phép API nghiệp vụ cần thiết | Quyền tạo SecretID, sửa role hoặc policy |
-| **Operator/auditor** | Tra cứu cấu hình và audit phù hợp trách nhiệm | Truy cập SecretID/client token thô không cần thiết |
+| **Vault admin/IaC** | Create auth mounts and roles; update CIDRs, TTLs, and policies | Using a root token in the JVM |
+| **Provisioner** | `update` on target role's SecretID endpoint, `read` role-id when needed | Policy to read all business KV data |
+| **Java workload** | Distributed AppRole credentials and a token restricted to needed business APIs | Permission to create SecretIDs or edit roles/policies |
+| **Operator/auditor** | Inspect configs and audits per responsibility | Unnecessary access to raw SecretIDs/client tokens |
 
-Vault có endpoint riêng cho cập nhật `secret-id-bound-cidrs` và `token-bound-cidrs` của role, giúp phân quyền quản trị chi tiết thay vì cấp `sudo` hoặc root trên mọi auth method. Khi thay đổi CIDR, cần theo quy trình change management, kiểm thử canary và rollback.
+Vault offers dedicated endpoints for updating a role's `secret-id-bound-cidrs` and `token-bound-cidrs`, enabling granular administrative delegation rather than granting `sudo` or root across all auth methods. When changing CIDRs, follow change management, canary testing, and rollback plans.
 
-### 11.2. Đừng khóa tất cả instance bằng một thay đổi thiếu kiểm chứng
+### 11.2. Do Not Lock Out All Instances with an Unverified Change
 
-Một kế hoạch đổi CIDR:
+A CIDR change plan:
 
-1. Xác định danh sách egress IP thực (login và request API) của từng vùng/cluster, kể cả DR/failover.
-2. Xác nhận nguồn nào Vault nhìn thấy qua audit record/mạng và cấu hình proxy tin cậy.
-3. Tạo role/staging test với dải mới và credential test riêng; xác minh login cùng request KV.
-4. Thử từ một nguồn nằm **ngoài** dải để xác minh ràng buộc thực sự có hiệu lực.
-5. Triển khai theo canary, giám sát tỷ lệ login/token failure; chuẩn bị rollback.
-6. Đánh giá token đang lưu và SecretID đã phát: thay đổi cấu hình role không nhất thiết viết lại mọi thuộc tính của token/SecretID cũ. Cấp mới và revoke có chủ đích theo chính sách thay đổi/sự cố.
+1. Inventory real egress IPs (both login and API calls) for every zone/cluster, including DR/failover.
+2. Confirm which source Vault sees via audit records/network checks and trusted proxy configuration.
+3. Create a staging role/test with the new range and dedicated test credentials; verify both login and KV requests.
+4. Test from a source **outside** the range to verify the constraint actually blocks unauthorized origins.
+5. Roll out via canary while monitoring login/token failure rates; keep a rollback ready.
+6. Evaluate active tokens and previously issued SecretIDs: updating a role does not automatically rewrite every attribute of existing tokens/SecretIDs. Re-issue and revoke deliberately per change/incident policy.
 
-Không đặt `0.0.0.0/0` tạm thời mà quên rollback. Nếu cần khôi phục dịch vụ, hãy dùng quy trình truy cập khẩn cấp được phê duyệt và giới hạn thời gian.
+Never put `0.0.0.0/0` in "temporarily" and forget to roll back. If emergency service restoration is needed, follow an approved, time-bounded break-glass procedure.
 
-### 11.3. CIDR không thay TLS, policy hay bảo vệ credential
+### 11.3. CIDRs Do Not Replace TLS, Policies, or Credential Protection
 
-Ngay cả khi IP thuộc dải, Vault vẫn cần xác thực credential và policy. Bảo vệ RoleID/SecretID, bootstrap token, wrapping token và client token khỏi log/trace/backup; dùng response wrapping hoặc secret injection khi phù hợp; giới hạn thời hạn/lượt dùng; không đưa secret thật vào tham số lệnh trên môi trường chia sẻ.
+Even when the source IP matches, Vault still enforces credential validation and policies. Protect RoleID/SecretID, bootstrap tokens, wrapping tokens, and client tokens from logs/traces/backups; use response wrapping or secret injection where appropriate; bound lifetimes and use counts; and never place real secrets in command-line arguments on shared hosts.
 
-Các giá trị `token_policies`, `token_no_default_policy` và `token_num_uses` có thể tác động mạnh đến tính sẵn sàng và quyền; hãy hiểu chúng trước khi đổi để “sửa” lỗi IP.
+`token_policies`, `token_no_default_policy`, and `token_num_uses` strongly affect availability and permissions; understand them before tweaking settings to "fix" an IP issue.
 
-## 12. Bảng chẩn đoán lỗi theo tầng
+## 12. Layered Troubleshooting Table
 
-| Triệu chứng | Tầng xảy ra | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Layer | Possible Cause | How to Check |
 | --- | --- | --- | --- |
-| Login 403 dù RoleID/SecretID đúng | AppRole login | IP nguồn ngoài `secret_id_bound_cidrs` hoặc `cidr_list`; cũng có thể `token_bound_cidrs` role | Đối chiếu IP Vault nhìn thấy, role config và SecretID metadata |
-| Login thành công tại máy A, bị từ chối tại máy B | AppRole login | CIDR không bao gồm máy B hoặc B đi qua NAT khác | Kiểm tra egress thực thay vì IP gán trong pod |
-| Login từ IPv4 thành công nhưng IPv6 thất bại | AppRole login | Chỉ cho `127.0.0.1/32`, chưa có `::1/128` | Kiểm tra DNS, IP family của kết nối và cấu hình CIDR |
-| Provisioner không phát SecretID với dải rộng hơn role | Issue SecretID | `cidr_list` hoặc per-secret `token_bound_cidrs` vượt phạm vi role | Kiểm tra tính bao hàm CIDR |
-| Đã có token nhưng đọc KV 403 sau đổi tuyến | Token use | `token_bound_cidrs` chặn egress mới | Xem bound CIDRs của token và IP nguồn request |
-| Đã có token nhưng đọc KV 403 dù IP đúng | Authorization | `token_policies` thiếu `read`, path KV v2 sai, token hết hạn | Kiểm tra policies, `secret/data/...` và TTL |
-| Đọc KV 404 hoặc `null` | Secret engine/path | Sai mount, backend KV1/KV2, dữ liệu chưa tồn tại | Xác minh logical path và KV v2 |
-| Một replica login được, replica khác không | Deployment | IP egress khác, SecretID hết lượt, SecretID khác role | Kiểm tra từng điều kiện riêng, cấp credential theo replica |
-| Sau vài giờ có lỗi token renew | SessionManager/token | Token hết TTL/trần renewal hoặc request renew từ IP không hợp lệ | Kiểm tra token type/TTL/renewable và network path |
-| `SecretId.wrapped(...)` unwrap được rồi login lỗi | Unwrap → login | Wrapper hợp lệ nhưng CIDR AppRole hoặc SecretID không khớp | Cấp wrapper/SecretID mới sau khi sửa điều kiện mạng |
-| Đổi `path("approle")` sang mount khác rồi lỗi | Auth path | Sai mount, namespace hoặc role ID/SecretID của mount khác | So sánh `path`, auth mount và role |
-| IP ghi trong audit không như dự tính | Network listener | NAT, LB, proxy forwarding hoặc trust config | Kiểm tra Vault listener và proxy; không tin header client tùy tiện |
+| Login returns 403 despite valid RoleID/SecretID | AppRole login | Source IP outside `secret_id_bound_cidrs` or `cidr_list`; or role `token_bound_cidrs` | Compare IP observed by Vault, role config, and SecretID metadata |
+| Login succeeds on host A, rejected on host B | AppRole login | CIDR excludes host B or B routes via a different NAT | Inspect actual egress rather than pod-assigned IP |
+| IPv4 login succeeds, IPv6 fails | AppRole login | Only `127.0.0.1/32` allowed, missing `::1/128` | Check DNS, connection IP family, and CIDR config |
+| Provisioner cannot issue SecretID with wider CIDR than role | Issue SecretID | `cidr_list` or per-secret `token_bound_cidrs` exceeds role scope | Check CIDR subset containment |
+| Already has token, then KV returns 403 after route change | Token use | `token_bound_cidrs` blocks the new egress | Check token bound CIDRs and request source IP |
+| Already has token, KV returns 403 despite right IP | Authorization | `token_policies` lacks `read`, wrong KV v2 path, expired token | Check policies, `secret/data/...`, and TTL |
+| KV read returns 404 or `null` | Secret engine/path | Wrong mount, KV1 vs KV2, secret missing | Verify logical path and KV v2 |
+| One replica logs in, another does not | Deployment | Different egress IP, exhausted SecretID, SecretID from wrong role | Check each constraint separately; issue per-replica credentials |
+| Token renewal fails after several hours | SessionManager/token | Token reached TTL/renewal cap or renewal arrived from disallowed IP | Check token type/TTL/renewability and network path |
+| `SecretId.wrapped(...)` unwraps, then login fails | Unwrap → login | Valid wrapper, but AppRole or SecretID CIDR mismatched | Issue new wrapper/SecretID after fixing network rules |
+| Changed `path("approle")` to another mount and hit errors | Auth path | Wrong mount, namespace, or RoleID/SecretID from another mount | Compare `path`, auth mount, and role |
+| Audited IP differs from expected client IP | Network listener | NAT, LB, proxy forwarding, or trust configuration | Inspect Vault listener and proxy; never blindly trust client headers |
 
-Cách điều tra đúng thứ tự:
+Ordered investigation:
 
-1. Xác định request thất bại: **phát SecretID**, **unwrap**, **AppRole login** hay **VaultTemplate đọc KV**.
-2. Đối chiếu `VAULT_ADDR`, TLS, auth mount, role, TTL và số lượt trước.
-3. Đối chiếu **IP nguồn mà Vault quan sát**, không chỉ IP trong container.
-4. Xem `secret_id_bound_cidrs` ở role và `cidr_list` của SecretID cho lỗi login.
-5. Xem `token_bound_cidrs` và policies/TTL của **client token** cho lỗi request sau login.
-6. Dùng Vault audit/metrics đã bảo vệ; không log RoleID, SecretID, wrapping token hay client token.
+1. Identify which request failed: **SecretID issuance**, **unwrap**, **AppRole login**, or **`VaultTemplate` KV read**.
+2. Verify `VAULT_ADDR`, TLS, auth mount, role, TTL, and remaining uses first.
+3. Verify the **source IP observed by Vault**, not only the IP inside the container.
+4. Inspect role `secret_id_bound_cidrs` and SecretID `cidr_list` for login errors.
+5. Inspect **client token** `token_bound_cidrs`, policies, and TTL for post-login request errors.
+6. Use access-controlled Vault audit logs/metrics; never log RoleID, SecretID, wrapping tokens, or client tokens.
 
-## 13. Kiểm thử tích hợp với nguồn mạng xác định
+## 13. Integration Testing with Deterministic Network Sources
 
-Một môi trường Vault dev/staging hoặc Testcontainers có thể tạo role và credential để kiểm tra policy/TTL. Tuy nhiên, **một test chạy từ đúng một IP nguồn không thể chứng minh ràng buộc CIDR với nhiều nguồn mạng**. Nên tổ chức hai lớp test:
+A dev/staging Vault or Testcontainers setup can create roles and credentials to test policies and TTLs. However, **a single test running from one source IP cannot prove CIDR constraints across multiple network origins**. Structure tests in two layers:
 
-- **Test logic/API:** tạo role, phát SecretID, xác minh cấu hình CIDR subset, login và đọc KV từ nguồn được phép.
-- **Test network end-to-end:** gửi login và request token từ hai workload/egress **thực sự khác nhau** mà Vault thấy được, có network setup tái hiện được.
+- **Logic/API tests:** create roles, issue SecretIDs, verify CIDR subset rules, log in, and read KV from an allowed origin.
+- **End-to-end network tests:** send login and token requests from two **truly distinct workloads/egress paths** observed by Vault using a reproducible network topology.
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test Case | Setup | Expected Outcome |
 | --- | --- | --- |
-| Local happy path | Cả role và SecretID cho `127.0.0.1/32` | Java local login và đọc `cidr-ok` |
-| Sai IP khi login | Client thực từ IP ngoài `secret_id_bound_cidrs` | AppRole login bị từ chối |
-| SecretID CIDR hẹp hơn role | Role `10.50.0.0/16`; SecretID `10.50.12.0/24` | Login ngoài `10.50.12.0/24` thất bại |
-| Cấp SecretID vượt role | Role `10.50.0.0/16`; xin `cidr_list=10.51.0.0/16` | Vault từ chối yêu cầu cấp credential |
-| Token-bound CIDR | Client token gắn `10.50.12.0/24`, sử dụng từ mạng khác | Request dùng token bị từ chối |
-| Token đúng IP, policy thiếu | AppRole token không có `read` KV path | Login được nhưng `VaultTemplate` trả 403 |
-| SecretID hết lượt | `num_uses=1`, login hai lần độc lập với cùng SecretID | Login lần sau bị từ chối |
-| SecretID hết TTL | `ttl=30s`, chờ quá hạn | Login bị từ chối dù IP đúng |
-| Source IP đổi do failover | Cùng token, hai egress thực khác nhau | Thấy rõ token-bound effect |
-| Token renewable nhưng network đổi | Yêu cầu renew từ mạng ngoài token-bound CIDR | Renewal có thể bị Vault từ chối |
-| Wrapped SecretID, login sai CIDR | Unwrap hợp lệ, request login ngoài dải | Unwrap xong vẫn không có AppRole token |
-| CIDR và token policy đồng thời | Nguồn đúng dải, nhưng KV operation không được phép | Vault vẫn từ chối yêu cầu ngoài quyền |
+| Local happy path | Both role and SecretID allow `127.0.0.1/32` | Local Java logs in and reads `cidr-ok` |
+| Wrong IP at login | Real client from IP outside `secret_id_bound_cidrs` | AppRole login is rejected |
+| SecretID CIDR narrower than role | Role `10.50.0.0/16`; SecretID `10.50.12.0/24` | Login outside `10.50.12.0/24` fails |
+| Issuing SecretID exceeding role | Role `10.50.0.0/16`; request `cidr_list=10.51.0.0/16` | Vault rejects credential issuance |
+| Token-bound CIDR | Client token bound to `10.50.12.0/24`, used from another network | Token-authenticated request is rejected |
+| Token right IP, missing policy | AppRole token lacks `read` on KV path | Login succeeds, `VaultTemplate` gets 403 |
+| Exhausted SecretID | `num_uses=1`, two independent logins with same SecretID | Second login is rejected |
+| Expired SecretID | `ttl=30s`, wait past expiration | Login rejected even from allowed IP |
+| Source IP shifts on failover | Same token across two genuinely different egress paths | Token-bound restriction clearly takes effect |
+| Renewable token after network change | Renewal request sent from outside token-bound CIDR | Renewal can be rejected by Vault |
+| Wrapped SecretID, login wrong CIDR | Valid unwrap, login request outside range | Unwrap finishes yet no AppRole token is obtained |
+| Simultaneous CIDR and token policy | Origin within CIDR, unauthorized KV operation | Vault still rejects out-of-scope action |
 
-Không tự thêm header `X-Forwarded-For` để mô phỏng IP ngoài dải: điều đó **không phải phép kiểm thử có giá trị** trừ khi bạn đang kiểm thử chính xác một proxy được Vault tin cậy và cách proxy xử lý header. Test nên có network namespace, worker node hoặc egress gateway khác nhau thật.
+Do not inject `X-Forwarded-For` yourself to simulate an out-of-range IP: that **is not a valid test** unless you are specifically testing a Vault-trusted proxy and its header handling. Tests should use genuinely separate network namespaces, worker nodes, or egress gateways.
 
-### 13.1. Ví dụ Spring integration test cho đường đi hợp lệ
+### 13.1. Example Spring Integration Test for the Happy Path
 
 ~~~java
 package example.vault;
@@ -668,8 +668,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
-// Vault test đã được provision AppRole/KV, credential qua env, mạng hợp CIDR.
-// Chỉ dành cho integration test, không chạy với Vault production.
+// Test Vault already provisioned with AppRole/KV, credentials via env, network matches CIDR.
+// For integration tests only, never run against production Vault.
 @SpringBootTest
 class LedgerSecretsIT {
 
@@ -683,29 +683,29 @@ class LedgerSecretsIT {
 }
 ~~~
 
-Ví dụ giả định dự án dùng Spring Boot Test và môi trường integration đã provision Vault/secret đúng. Nếu ứng dụng chỉ dùng Spring Framework thuần thì có thể thay bằng Spring Test với `@ContextConfiguration`. **Không chỉ assert builder khác null**; cần kiểm chứng request thật và kết quả Vault trả.
+This example assumes Spring Boot Test and an integration environment with Vault/secrets properly provisioned. If the application uses plain Spring Framework, swap in Spring Test with `@ContextConfiguration`. **Do not just assert the builder is non-null**; verify real requests and Vault responses.
 
-### 13.2. Bài tập tư duy
+### 13.2. Thought Exercises
 
-**Bài tập 1 — IP nguồn.** Worker có Pod IP `10.244.2.9` nhưng Vault audit thấy `10.50.12.37`. Bạn nên kiểm chứng dải CIDR nào cho login và token use? Vì sao không thể chỉ dựa vào Pod IP?
+**Exercise 1 — Source IP.** A worker has Pod IP `10.244.2.9`, while Vault audits `10.50.12.37`. Which CIDR should you verify for login and token usage? Why can't you rely solely on the Pod IP?
 
-**Bài tập 2 — giới hạn hai lớp.** Role `secret_id_bound_cidrs=10.50.0.0/16` và một SecretID có `cidr_list=10.50.12.0/24`. Client từ `10.50.13.9` có RoleID/SecretID đúng. Vault nên cho login không?
+**Exercise 2 — Two-layer restriction.** A role has `secret_id_bound_cidrs=10.50.0.0/16` and a SecretID has `cidr_list=10.50.12.0/24`. A client at `10.50.13.9` holds valid RoleID/SecretID. Should Vault permit login?
 
-**Bài tập 3 — token sau login.** Service login tại `10.50.12.37` và nhận token chỉ sử dụng được từ `10.50.12.0/24`. Sau khi failover, request KV tới Vault từ `10.50.14.2`. Vì sao request có thể bị từ chối dù token chưa hết TTL và policy đúng?
+**Exercise 3 — Post-login token.** A service logs in from `10.50.12.37` and receives a token usable only from `10.50.12.0/24`. After failover, KV requests hit Vault from `10.50.14.2`. Why can requests be rejected even though the token's TTL has not expired and its policy is valid?
 
-**Bài tập 4 — quyền dữ liệu.** AppRole client token có CIDR hợp lệ, nhưng `token_policies` không có `read` trên `secret/data/apps/ledger`. Bạn cần thay đổi CIDR hay ACL? Vì sao?
+**Exercise 4 — Data permissions.** An AppRole client token satisfies its CIDR check, yet `token_policies` lacks `read` on `secret/data/apps/ledger`. Should you change the CIDR or the ACL? Why?
 
-**Bài tập 5 — thay đổi an toàn.** Lập kế hoạch chuyển egress gateway từ `10.50.12.37` sang `10.50.14.2` mà không dừng mọi replica; nêu cách kiểm tra trước, canary, audit và rollback.
+**Exercise 5 — Safe change.** Plan migrating an egress gateway from `10.50.12.37` to `10.50.14.2` without stopping every replica; outline pre-checks, canary rollout, auditing, and rollback.
 
-**Tiêu chí hoàn thành:** bạn giải thích đúng vai trò các CIDR tại login và token use, kiểm tra được constraint role/SecretID, cấu hình Java Spring Vault đọc KV v2 bằng token có policy tối thiểu, phân biệt được lỗi network với lỗi auth/authorization và thiết kế được bài test có **IP nguồn thực**.
+**Completion criteria:** you accurately explain the roles of CIDRs at login and token usage, verify role/SecretID constraints, configure Java Spring Vault to read KV v2 with a least-privilege token, distinguish network errors from auth/authorization errors, and design tests using **real source IPs**.
 
-## Tài liệu tham khảo
+## References
 
 - [HashiCorp Vault — AppRole HTTP API: role settings, SecretID fields, CIDR](https://developer.hashicorp.com/vault/api-docs/auth/approle)
 - [HashiCorp Vault — AppRole auth method: Credentials and Constraints](https://developer.hashicorp.com/vault/docs/auth/approle)
 - [HashiCorp Vault — Best practices for AppRole authentication](https://developer.hashicorp.com/vault/docs/auth/approle/approle-pattern)
-- [HashiCorp Vault — TCP listener: X-Forwarded-For và trusted proxy](https://developer.hashicorp.com/vault/docs/configuration/listener/tcp)
-- [HashiCorp Vault — Token concepts và TTL](https://developer.hashicorp.com/vault/docs/concepts/tokens)
+- [HashiCorp Vault — TCP listener: X-Forwarded-For and trusted proxies](https://developer.hashicorp.com/vault/docs/configuration/listener/tcp)
+- [HashiCorp Vault — Token concepts and TTL](https://developer.hashicorp.com/vault/docs/concepts/tokens)
 - [Spring Vault — Authentication Methods, AppRole](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault — AppRoleAuthentication API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthentication.html)
 - [Spring Vault — AppRoleAuthenticationOptions API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthenticationOptions.html)

@@ -1,184 +1,184 @@
-# Thu thập bộ thông tin chẩn đoán tối thiểu mà không làm lộ cấu hình nhạy cảm
+# Collecting a Minimal Diagnostic Bundle Without Exposing Sensitive Configuration
 
-Trong chương **Quan sát trạng thái, log và dấu vết vận hành**, chẩn đoán một container thường cần ghép nhiều nguồn thông tin: trạng thái vòng đời, healthcheck, log, sự kiện Docker, tài nguyên đang sử dụng, image và phiên bản runtime. Tuy nhiên, các lệnh quan sát có thể trả về cả biến môi trường, command arguments, đường dẫn mount, header, token hoặc dữ liệu khách hàng. Một gói chẩn đoán hữu ích phải đủ để tái hiện bối cảnh và khoanh vùng nguyên nhân, đồng thời giới hạn dữ liệu được thu thập và chia sẻ.
+Within the **Observing Operational State, Logs, and Traces** chapter, diagnosing a container often requires combining multiple sources: lifecycle state, health checks, logs, Docker events, current resource usage, images, and runtime versions. However, inspection commands can expose environment variables, command arguments, mount paths, headers, tokens, or customer data. A useful diagnostic bundle must provide enough context to reproduce the timeline and narrow down the root cause while strictly limiting what is collected and shared.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào cách lập bộ thông tin chẩn đoán tối thiểu, chọn đúng lệnh Docker, giới hạn thời gian và số lượng log, lọc trường inspect theo allowlist, che dữ liệu nhạy cảm và chuyển giao bằng chứng an toàn.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images as well as managing networking, storage, resources, security, and deployment lifecycles. This lesson focuses on assembling a minimal diagnostic bundle, choosing the right Docker commands, bounding log windows and line counts, allowlist-filtering `inspect` fields, redacting sensitive data, and transferring evidence securely.
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-- Xác định phạm vi sự cố và khoảng thời gian cần thu thập.
-- Chọn thông tin trạng thái, health, image, resource và event có ích.
-- Thu thập log với giới hạn thời gian và số dòng phù hợp.
-- Tránh xuất toàn bộ cấu hình container hoặc biến môi trường.
-- Dùng lệnh inspect với Go template để chỉ lấy các trường cần thiết.
-- Nhận biết dữ liệu nhạy cảm trong log, metadata, command và đường dẫn.
-- Che dữ liệu trước khi chia sẻ mà vẫn giữ được khả năng đối chiếu.
-- Tạo gói chẩn đoán có quyền truy cập hạn chế, thời hạn lưu giữ và manifest nội dung.
+- Define incident scope and the required collection time window.
+- Select useful state, health, image, resource, and event details.
+- Collect logs with appropriate time and line limits.
+- Avoid exporting full container configurations or environment variables.
+- Use `docker inspect` with Go templates to extract only required fields.
+- Identify sensitive data across logs, metadata, commands, and paths.
+- Redact data before sharing while preserving correlation capability.
+- Create diagnostic bundles with restricted permissions, retention limits, and a contents manifest.
 
-## 1. Mục tiêu của bộ chẩn đoán tối thiểu
+## 1. Purpose of a Minimal Diagnostic Bundle
 
-Khi container gặp lỗi, người hỗ trợ thường cần trả lời một số câu hỏi:
+When a container fails, support engineers generally need to answer several core questions:
 
-1. Sự cố xảy ra ở service/container nào và vào thời điểm nào?
-2. Container đang chạy, thoát, restart hay unhealthy?
-3. Image và phiên bản runtime nào đang được sử dụng?
-4. Có sự kiện nào xảy ra ngay trước khi lỗi xuất hiện?
-5. CPU, memory hoặc số process có chạm giới hạn không?
-6. Log có thông báo lỗi nào liên quan tới thao tác thất bại?
-7. Gần thời điểm sự cố có thay đổi cấu hình hoặc triển khai không?
+1. Which service/container had the issue and when?
+2. Is the container running, exited, restarting, or unhealthy?
+3. Which image and runtime versions are running?
+4. Did any lifecycle events occur immediately before the failure?
+5. Did CPU, memory, or process counts hit their limits?
+6. Do logs show error messages tied to the failing operation?
+7. Were any configuration changes or deployments made near the incident time?
 
-Không phải mọi câu hỏi đều cần toàn bộ dữ liệu của host. Bộ chẩn đoán nên bắt đầu từ phạm vi nhỏ nhất có thể: một service, một hoặc vài container liên quan, một khoảng thời gian rõ ràng và một triệu chứng cụ thể.
+Not every question requires dumping the entire host. A diagnostic bundle should start with the smallest viable scope: one service, one or a few relevant containers, a bounded time window, and a clear symptom.
 
-Một gói tối thiểu thường gồm:
+A minimal bundle typically includes:
 
-| Nhóm | Thông tin cần thu | Mục đích |
+| Category | Data to Collect | Purpose |
 |---|---|---|
-| Bối cảnh | Thời điểm UTC, service, môi trường, triệu chứng | Đặt bằng chứng vào đúng sự cố |
-| Phiên bản | OS/kernel, Docker Engine, Compose, image digest | Nhận biết khác biệt môi trường |
-| Vòng đời | State, exit code, start/finish time, restart count | Xác định container đã làm gì |
-| Health | Healthy/unhealthy, failing streak | Nhận biết kiểm tra sức khỏe thất bại |
-| Log | Một đoạn log có giới hạn thời gian/số dòng, đã rà soát | Tìm lỗi ứng dụng |
-| Resource | CPU, memory, PIDs và giới hạn liên quan | Tìm dấu hiệu cạn tài nguyên |
-| Events | Sự kiện create/start/kill/die/OOM/restart liên quan | Dựng lại trình tự vận hành |
-| Thay đổi gần đây | Release, config change, image update, thao tác vận hành | Tìm yếu tố kích hoạt |
+| Context | UTC timestamp, service, environment, symptom | Anchors evidence to the exact incident |
+| Versions | OS/kernel, Docker Engine, Compose, image digest | Identifies environment differences |
+| Lifecycle | State, exit code, start/finish times, restart count | Shows what the container did |
+| Health | `healthy`/`unhealthy`, failing streak | Flags failed health checks |
+| Logs | Time/line-bounded log excerpt, reviewed | Surfaces application errors |
+| Resources | CPU, memory, PIDs, and configured limits | Reveals resource exhaustion clues |
+| Events | Relevant `create`/`start`/`kill`/`die`/`OOM`/`restart` events | Reconstructs operational sequence |
+| Recent changes | Release, config change, image update, operator actions | Identifies triggers |
 
-Chỉ thêm nhóm dữ liệu khác khi có giả thuyết cần kiểm chứng. Ví dụ, lỗi kết nối mới cần kiểm tra DNS, network hoặc endpoint; lỗi đọc file mới cần xem quyền mount và UID/GID.
+Add additional data categories only when testing a specific hypothesis. For example, check DNS, networks, or endpoints for connectivity failures; check mount permissions and UID/GID for file read errors.
 
-## 2. Xác định phạm vi trước khi chạy lệnh
+## 2. Scoping Before Running Commands
 
-Trước khi thu thập, ghi lại:
+Before collecting data, record:
 
-- Tên service hoặc workload bị ảnh hưởng.
-- Môi trường: local, test, staging hay production.
-- Thời điểm bắt đầu và thời điểm gần nhất quan sát thấy lỗi, kèm múi giờ.
-- Triệu chứng quan sát được, ví dụ HTTP 503, restart loop, OOM hoặc timeout.
-- Phạm vi ảnh hưởng: một replica, một node hay nhiều service.
-- Thay đổi gần nhất: deploy, đổi image, secret rotation, cấu hình resource, network hoặc storage.
+- Affected service or workload name.
+- Environment: local, test, staging, or production.
+- Incident start time and latest observed error time, with time zones.
+- Observed symptom, e.g., HTTP 503, restart loop, OOM, or timeout.
+- Blast radius: one replica, one node, or multiple services.
+- Recent changes: deployments, image updates, secret rotations, or resource/network/storage edits.
 
-Nên dùng UTC để thống nhất timestamp giữa log, event, CI và hệ thống giám sát:
+Standardize on UTC to align timestamps across logs, events, CI, and monitoring:
 
 ~~~bash
 date -u
 ~~~
 
-Nếu người báo sự cố chỉ cung cấp giờ địa phương, ghi rõ múi giờ và chuyển đổi sang UTC khi đối chiếu. Không tự suy đoán thời điểm chỉ từ timestamp trong log nếu không biết timezone của ứng dụng.
+If an incident reporter provides local time, record the time zone explicitly and convert to UTC during correlation. Never guess timestamps solely from application logs if the application's time zone is unknown.
 
-### Chọn khoảng thời gian có chủ đích
+### Choosing a Deliberate Time Window
 
-Ví dụ:
+Examples:
 
-- 15 phút gần nhất để xem lỗi vừa xảy ra.
-- 1 giờ nếu sự cố xuất hiện không thường xuyên.
-- Khoảng trước và sau một lần deploy để so sánh.
+- Last 15 minutes for an active or just-occurred error.
+- 1 hour if the issue happens intermittently.
+- A window spanning just before and after a deployment for comparison.
 
-Không lấy log nhiều ngày mặc định. Khoảng dữ liệu dài làm tăng dung lượng, khó tìm tín hiệu và tăng nguy cơ thu thập dữ liệu cá nhân hoặc bí mật không liên quan.
+Never pull days of logs by default. Broad windows inflate bundle size, obscure the signal, and increase the risk of capturing unrelated personal data or secrets.
 
-## 3. Kiểm tra trạng thái container bằng Docker CLI
+## 3. Checking Container Status with the Docker CLI
 
-Liệt kê container đang chạy:
+List running containers:
 
 ~~~bash
 docker ps
 ~~~
 
-Liệt kê cả container đã dừng:
+Include stopped containers:
 
 ~~~bash
 docker ps -a
 ~~~
 
-Với Compose, xem các service trong project:
+With Compose, list services in the project:
 
 ~~~bash
 docker compose ps --all
 ~~~
 
-Các lệnh này hữu ích để nhận diện container và trạng thái tổng quát. Tuy nhiên, output có thể chứa tên container, image reference, port mapping và command rút gọn. Trước khi chia sẻ, kiểm tra xem tên registry, service, port hoặc command có được xem là thông tin nội bộ hay không.
+These commands quickly identify containers and overall status. However, output may reveal container names, image references, port mappings, and truncated commands. Before sharing, check whether internal registry names, service names, ports, or commands are considered sensitive.
 
-Đối với gói chẩn đoán, chỉ ghi lại những trường thực sự cần: service alias, container ID rút gọn, trạng thái, thời điểm start/finish và số lần restart. Không cần đính kèm toàn bộ danh sách container của host nếu chỉ một service bị ảnh hưởng.
+For the bundle, record only needed fields: service alias, short container ID, status, start/finish times, and restart count. Do not include the host's entire container inventory when only one service is affected.
 
-## 4. Lấy trạng thái chi tiết bằng docker inspect theo allowlist
+## 4. Collecting Detailed State via Allowlisted `docker inspect`
 
-Lệnh docker inspect có thể trả về cấu hình rất rộng, bao gồm:
+`docker inspect` returns extensive configuration, including:
 
 - Environment variables.
-- Command và arguments.
+- Commands and arguments.
 - Labels.
-- Mount source và host paths.
-- Network settings và địa chỉ IP.
-- Healthcheck command và output.
-- Các thông tin runtime khác.
+- Mount sources and host paths.
+- Network settings and IP addresses.
+- Health check commands and output.
+- Other runtime details.
 
-Một số trường này có thể chứa secret hoặc dữ liệu nội bộ. Vì vậy, không dùng output JSON đầy đủ của docker inspect làm gói chẩn đoán mặc định.
+Several of these fields can hold secrets or internal infrastructure details. Never include full `docker inspect` JSON in a default diagnostic bundle.
 
-Thay vào đó, dùng Go template để chọn đúng trường:
+Instead, use Go templates to pick specific fields:
 
 ~~~bash
 docker inspect --format 'id={{.Id}} name={{.Name}} image={{.Config.Image}} state={{.State.Status}} exit={{.State.ExitCode}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} restarts={{.RestartCount}}' CONTAINER
 ~~~
 
-Lệnh trên chỉ lấy các trường định danh và vòng đời được chỉ định. Image reference có thể tiết lộ tên registry hoặc repository nội bộ; nếu đó là thông tin cần bảo vệ, thay bằng alias trước khi chia sẻ.
+This extracts only the specified identity and lifecycle fields. The image reference may expose internal registry or repository names; replace it with an alias before sharing externally if needed.
 
-Kiểm tra health status mà không xuất healthcheck output:
+Check health status without printing health check output:
 
 ~~~bash
 docker inspect --format 'health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' CONTAINER
 ~~~
 
-Nếu cần failing streak:
+If failing streak is needed:
 
 ~~~bash
 docker inspect --format 'failing_streak={{if .State.Health}}{{.State.Health.FailingStreak}}{{else}}n/a{{end}}' CONTAINER
 ~~~
 
-Không xuất State.Health.Log[].Output mặc định. Healthcheck output có thể vô tình chứa URL, username, password hoặc dữ liệu phản hồi.
+Do not include `State.Health.Log[].Output` by default. Health check output can inadvertently capture URLs, usernames, passwords, or response payloads.
 
-### Nguyên tắc allowlist
+### The Allowlist Principle
 
-Trước khi thêm một trường vào lệnh inspect, hãy trả lời:
+Before adding any field to an inspect query, ask:
 
-- Trường đó trả lời câu hỏi chẩn đoán nào?
-- Có thể chứa token, password, customer data hoặc host path không?
-- Có thể thay bằng giá trị tổng quát hoặc alias không?
-- Người nhận có thật sự cần giá trị gốc không?
+- Which diagnostic question does this field answer?
+- Could it contain tokens, passwords, customer data, or host paths?
+- Can it be replaced by a generic value or alias?
+- Does the recipient truly need the raw value?
 
-Nếu chưa có lý do rõ ràng, bỏ trường đó khỏi gói chia sẻ.
+If there is no clear justification, omit the field from shared bundles.
 
-## 5. Xác định image và phiên bản
+## 5. Identifying Image and Version Details
 
-Image là một phần quan trọng của bối cảnh. Ghi nhận:
+Image metadata is critical context. Capture:
 
-- Image reference đang chạy.
+- Running image reference.
 - Image ID.
-- Digest nếu có.
-- Tag/release hoặc commit liên quan.
-- Kiến trúc và hệ điều hành image khi cần điều tra lỗi tương thích.
+- Digest if available.
+- Related tag/release or commit.
+- Image OS and architecture when investigating compatibility issues.
 
-Lấy thông tin image đã gắn với container:
+Retrieve image fields attached to a container:
 
 ~~~bash
 docker inspect --format 'image_id={{.Image}} image_ref={{.Config.Image}}' CONTAINER
 ~~~
 
-Kiểm tra metadata image:
+Inspect image metadata:
 
 ~~~bash
 docker image inspect --format 'id={{.Id}} os={{.Os}} arch={{.Architecture}}' IMAGE
 ~~~
 
-Nếu cần xác minh nội dung đã phát hành, dùng digest từ release manifest hoặc registry:
+To verify published contents, check the digest from a release manifest or registry:
 
 ~~~bash
 docker buildx imagetools inspect IMAGE_REFERENCE
 ~~~
 
-Digest và image ID có thể giúp đối chiếu artifact giữa các môi trường. Không dùng tag làm bằng chứng duy nhất vì tag có thể được cập nhật.
+Digests and image IDs verify artifacts across environments. Never rely solely on mutable tags, since tags can be overwritten.
 
-Không xuất toàn bộ image labels hoặc build history khi chưa cần. Labels do pipeline tạo có thể chứa URL nội bộ, commit metadata hoặc dữ liệu nhạy cảm; build history có thể để lộ giá trị build argument hoặc lệnh từng chạy.
+Do not dump all image labels or build history unnecessarily. Pipeline labels may include internal URLs, commit metadata, or sensitive details; build history can expose build arguments or shell commands executed during image creation.
 
-## 6. Thu thập phiên bản Docker và môi trường host
+## 6. Collecting Docker and Host Environment Versions
 
-Thông tin phiên bản giúp phát hiện lỗi chỉ xảy ra với một kernel, Docker Engine, Compose hoặc kiến trúc cụ thể.
+Version details help catch bugs specific to a kernel, Docker Engine, Compose version, or CPU architecture.
 
 ~~~bash
 uname -srmo
@@ -186,57 +186,57 @@ docker version --format 'client={{.Client.Version}} server={{.Server.Version}}'
 docker compose version --short
 ~~~
 
-Có thể ghi thêm loại OS và kiến trúc từ Docker:
+You can include OS type and architecture from Docker:
 
 ~~~bash
 docker info --format 'server={{.ServerVersion}} os={{.OSType}} arch={{.Architecture}} cgroup={{.CgroupVersion}} driver={{.Driver}}'
 ~~~
 
-Không đính kèm toàn bộ docker info mặc định. Output đầy đủ có thể chứa registry, proxy, network, runtime, plugin và thông tin cấu hình host không cần cho sự cố.
+Do not attach full `docker info` output by default. Unfiltered output reveals registries, proxies, networks, runtimes, plugins, and host configuration irrelevant to the incident.
 
-Chỉ lấy thêm thông tin kernel, cgroup hoặc runtime khi giả thuyết chẩn đoán cần đến. Ví dụ, lỗi giới hạn memory có thể cần biết cgroup v1/v2; lỗi network có thể cần biết network driver.
+Collect additional kernel, cgroup, or runtime details only when a diagnostic hypothesis calls for them—for example, cgroup v1/v2 for memory limit issues, or network driver details for connectivity failures.
 
-## 7. Thu thập log với giới hạn thời gian và số dòng
+## 7. Collecting Logs with Time and Line Limits
 
-Log thường là bằng chứng quan trọng nhất về lỗi ứng dụng, nhưng cũng là nguồn rò rỉ dữ liệu phổ biến. Có thể chứa:
+Logs are often the strongest evidence of application errors, yet also the most common source of data leaks. Logs may contain:
 
-- Authorization header, cookie, session token.
-- Password hoặc connection string.
-- Email, số điện thoại, địa chỉ và dữ liệu khách hàng.
-- Nội dung request/response.
-- Query SQL và giá trị tham số.
-- URL có query string chứa credential.
-- Stack trace có đường dẫn nội bộ, tên user hoặc thông tin tenant.
+- Authorization headers, cookies, and session tokens.
+- Passwords or connection strings.
+- Email addresses, phone numbers, addresses, and customer data.
+- Request/response bodies.
+- SQL queries and bind parameters.
+- URLs with query strings holding credentials.
+- Stack traces revealing internal paths, usernames, or tenant identifiers.
 
-Lấy một đoạn log có giới hạn:
+Collect a bounded log snippet:
 
 ~~~bash
 docker logs --since 15m --tail 200 --timestamps CONTAINER
 ~~~
 
-Với Compose:
+With Compose:
 
 ~~~bash
 docker compose logs --since 15m --tail 200 --timestamps SERVICE
 ~~~
 
-Chọn số dòng đủ để thấy lỗi và một ít ngữ cảnh trước/sau. Không mặc định dùng --tail all.
+Select enough lines to show the error plus brief surrounding context. Never use `--tail all` by default.
 
-### Log của container đã dừng
+### Logs from Stopped Containers
 
-docker logs vẫn có thể đọc log của container đã dừng nếu logging driver và cấu hình lưu log hỗ trợ. Nếu không có output, ghi nhận giới hạn đó thay vì suy luận ứng dụng không tạo log.
+`docker logs` can still retrieve logs from stopped containers if supported by the logging driver and retention settings. If no output is returned, record that limitation rather than assuming the application emitted no logs.
 
-### Không chia sẻ log thô ngay
+### Do Not Share Raw Logs Immediately
 
-Thu log vào nơi lưu tạm có quyền truy cập hạn chế, sau đó rà soát và tạo bản đã che dữ liệu trước khi gửi. Log có thể chứa secret ngay cả khi ứng dụng được thiết kế để không log credential.
+Save raw logs into a restricted temporary location, review them, and produce a redacted copy before sharing. Logs can capture secrets even when the application tries to avoid logging credentials.
 
-Nếu log được chuyển tiếp tới hệ thống tập trung, kiểm tra retention, ACL, quyền truy cập và chính sách xử lý dữ liệu của hệ thống đó.
+If logs ship to a centralized logging platform, verify that platform's retention, ACLs, access permissions, and data-handling policies.
 
-## 8. Thu thập Docker events để dựng lại trình tự
+## 8. Collecting Docker Events to Reconstruct the Sequence
 
-Docker events ghi lại các sự kiện như create, start, die, kill, destroy, health_status và một số thay đổi liên quan tới container/image/network/volume.
+Docker events record actions such as `create`, `start`, `die`, `kill`, `destroy`, `health_status`, and related container/image/network/volume changes.
 
-Lấy event trong 15 phút gần nhất cho một container:
+Fetch events from the past 15 minutes for one container:
 
 ~~~bash
 docker events \
@@ -246,20 +246,20 @@ docker events \
   --format '{{.Time}} {{.Type}} {{.Action}}'
 ~~~
 
-Output chỉ chọn timestamp, loại object và action. Nếu cần actor attributes, chỉ lấy trường cụ thể sau khi đánh giá nguy cơ lộ dữ liệu.
+This outputs only timestamp, object type, and action. If actor attributes are needed, extract only specific attributes after assessing data exposure risk.
 
-Events giúp trả lời:
+Events help answer:
 
-- Container được start hoặc stop vào lúc nào?
-- Có sự kiện kill hoặc die trước khi restart không?
-- Health status thay đổi vào thời điểm nào?
-- Container có bị recreate gần lúc deploy không?
+- When was the container started or stopped?
+- Did `kill` or `die` occur before a restart?
+- When did health status change?
+- Was the container recreated around deployment time?
 
-Docker events không phải kho audit đầy đủ và lâu dài. Event history có thể không còn sau khi daemon restart hoặc qua khoảng thời gian lưu trữ. Nếu cần điều tra dài hạn, phải có hệ thống audit/event tập trung riêng.
+Docker events are not a durable long-term audit log. Event history can vanish after a daemon restart or fall out of the daemon's retention window. For long-term investigations, rely on a centralized event/audit system.
 
-## 9. Thu thập snapshot tài nguyên
+## 9. Capturing a Resource Snapshot
 
-docker stats cung cấp snapshot CPU, memory, network I/O, block I/O và số process của container:
+`docker stats` provides a snapshot of container CPU, memory, network I/O, block I/O, and process count:
 
 ~~~bash
 docker stats --no-stream \
@@ -267,15 +267,15 @@ docker stats --no-stream \
   CONTAINER
 ~~~
 
-Chỉ lấy các trường liên quan tới giả thuyết. Nếu nghi ngờ network hoặc disk I/O, có thể bổ sung hai trường đó.
+Include only fields relevant to the hypothesis. Add network or block I/O columns only if investigating network or disk issues.
 
-Một snapshot không chứng minh được mức dùng tại thời điểm lỗi đã qua. Nếu sự cố ngắn, dùng metrics time series của hệ thống giám sát để xem xu hướng trước/sau sự kiện.
+A single snapshot does not prove resource usage at the moment of a past failure. For brief spikes, consult time-series metrics from your monitoring system to inspect trends before and after the event.
 
-### Phân biệt usage và limit
+### Distinguishing Usage from Limits
 
-Memory usage cần được so với giới hạn container hoặc cgroup tương ứng. CPU percentage cũng cần được hiểu theo số CPU được cấp và cách công cụ tính phần trăm.
+Memory usage must be evaluated against the container or cgroup limit. CPU percentage must also be interpreted relative to allocated CPU and calculation rules.
 
-Với cgroup v2, một số file có thể hữu ích:
+On cgroup v2, selected files may help:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.current
@@ -284,97 +284,97 @@ cat /sys/fs/cgroup/pids.current
 cat /sys/fs/cgroup/pids.max
 ~~~
 
-Đường dẫn thực tế phụ thuộc cgroup namespace và cách runtime mount cgroup filesystem. Nếu container dùng cgroup v1 hoặc mount cgroup khác, tên file và vị trí có thể khác.
+Exact paths depend on cgroup namespaces and how the runtime mounts cgroupfs. On cgroup v1 or different mounts, filenames and paths differ.
 
-Không đính kèm toàn bộ nội dung /sys/fs/cgroup nếu chỉ cần vài giá trị. Thu đúng controller liên quan tới giả thuyết.
+Never attach the entirety of `/sys/fs/cgroup` when only a few counters are needed. Collect only controllers relevant to the hypothesis.
 
-## 10. Kiểm tra dấu hiệu OOM
+## 10. Checking OOM Indicators
 
-Khi container bị kill do thiếu memory, cần phân biệt:
+When a container is killed due to memory exhaustion, distinguish between:
 
-- Process bị kernel OOM killer kết thúc.
-- Container chạm memory limit của cgroup.
-- Ứng dụng tự thoát sau khi nhận lỗi cấp phát.
-- Container bị người vận hành hoặc hệ thống khác dừng.
+- Kernel OOM killer terminating a process.
+- Container hitting its cgroup memory limit.
+- Application exiting after an allocation failure.
+- Container stopped by an operator or external system.
 
-Một số dấu hiệu cần đối chiếu:
+Signals to cross-check:
 
-- Container exit code và thời điểm finish.
-- OOMKilled trong trạng thái container.
-- Event oom nếu daemon ghi nhận.
-- Memory usage và memory limit.
-- Kernel log hoặc metrics của host nếu có quyền.
+- Container exit code and finish timestamp.
+- `OOMKilled` flag in container state.
+- `oom` event if recorded by the daemon.
+- Memory usage vs. memory limit.
+- Kernel logs or host metrics if accessible.
 
-Lấy cờ OOMKilled:
+Retrieve the `OOMKilled` flag:
 
 ~~~bash
 docker inspect --format 'oom_killed={{.State.OOMKilled}} exit={{.State.ExitCode}} finished={{.State.FinishedAt}}' CONTAINER
 ~~~
 
-Không kết luận OOM chỉ từ exit code 137. SIGKILL cũng có thể do thao tác dừng cưỡng bức hoặc một tác nhân khác. Cần đối chiếu OOMKilled, event, kernel log và thời điểm.
+Never diagnose OOM solely from exit code `137`. `SIGKILL` can also stem from a forced stop or another actor. Cross-check `OOMKilled`, events, kernel logs, and timestamps.
 
-## 11. Kiểm tra network hoặc storage khi có giả thuyết cụ thể
+## 11. Checking Network or Storage Only When Hypothesized
 
-Không thu thập cấu hình network và mount mặc định cho mọi sự cố. Chỉ bổ sung khi triệu chứng liên quan.
+Do not collect networking and mount configs indiscriminately for every incident. Include them only when symptoms point there.
 
-### Nếu nghi ngờ network
+### If Networking Is Suspected
 
-Ghi lại:
+Record:
 
-- Service/container liên quan.
-- Network alias hoặc tên network cần thiết.
-- Port đích và giao thức.
-- Thời điểm lỗi và loại lỗi: DNS failure, timeout, connection refused.
-- Kết quả kiểm tra kết nối đã được làm sạch.
+- Affected services/containers.
+- Relevant network aliases or network names.
+- Target port and protocol.
+- Error timestamp and failure type: DNS failure, timeout, or connection refused.
+- Sanitized connectivity test results.
 
-Tránh gửi toàn bộ NetworkSettings vì có thể chứa IP, gateway, endpoint và metadata nội bộ. Nếu IP không cần thiết, thay bằng placeholder ổn định.
+Avoid dumping all of `NetworkSettings`, which exposes IPs, gateways, endpoints, and internal metadata. If exact IPs are unnecessary, replace them with consistent placeholders.
 
-### Nếu nghi ngờ storage
+### If Storage Is Suspected
 
-Ghi lại:
+Record:
 
-- Loại mount: named volume, bind mount hoặc tmpfs.
-- Container destination.
-- Trạng thái read-only/read-write.
-- UID/GID và permission liên quan.
-- Dung lượng hoặc lỗi filesystem có liên quan.
+- Mount type: named volume, bind mount, or `tmpfs`.
+- Container destination path.
+- Read-only / read-write mode.
+- Relevant UID/GID and permissions.
+- Available capacity or filesystem errors.
 
-Không gửi host source path đầy đủ nếu nó chứa tên user, cấu trúc dự án nội bộ hoặc vị trí dữ liệu nhạy cảm. Có thể thay bằng alias như [HOST_DATA_PATH_1].
+Never share full host source paths if they reveal usernames, internal directory layouts, or sensitive data locations. Replace them with aliases such as `[HOST_DATA_PATH_1]`.
 
-## 12. Những lệnh không nên đưa thẳng vào gói chia sẻ
+## 12. Commands Never to Paste Raw into Shared Bundles
 
-Các lệnh sau có thể hữu ích khi điều tra tại chỗ, nhưng output thô thường chứa quá nhiều dữ liệu:
+The following commands are useful for local investigation, yet their raw output typically exposes too much data:
 
-| Lệnh/output | Nguy cơ |
+| Command / Output | Risk |
 |---|---|
-| docker inspect CONTAINER | Environment, command, labels, mounts, network và health output |
-| docker compose config | Giá trị biến đã resolve, secret hoặc password trong cấu hình |
-| docker exec CONTAINER env | Toàn bộ environment variables |
-| cat /proc/PID/environ | Biến môi trường của tiến trình |
-| docker logs --tail all | Dữ liệu request, token, PII và log không liên quan |
-| docker info không lọc | Cấu hình host, registry, proxy và runtime |
-| docker history --no-trunc IMAGE | Build command/argument hoặc dữ liệu bị ghi nhầm vào layer |
-| docker inspect toàn bộ network/mount | IP, host paths, tên volume và cấu trúc hạ tầng |
-| Core dump hoặc memory dump | Có thể chứa credential, khóa và dữ liệu người dùng trong bộ nhớ |
+| `docker inspect CONTAINER` | Environment, commands, labels, mounts, network, and health outputs |
+| `docker compose config` | Resolved variable values, secrets, or passwords in config |
+| `docker exec CONTAINER env` | All environment variables |
+| `cat /proc/PID/environ` | Process environment variables |
+| `docker logs --tail all` | Request payloads, tokens, PII, and unrelated logs |
+| Unfiltered `docker info` | Host config, registries, proxies, and runtime details |
+| `docker history --no-trunc IMAGE` | Build commands/args or secrets accidentally baked into layers |
+| Full `docker inspect` network/mounts | IPs, host paths, volume names, and topology |
+| Core dumps or memory dumps | Credentials, keys, and user data in memory |
 
-Không có nghĩa là tuyệt đối không được dùng các lệnh này khi điều tra. Nếu cần, giữ output trong môi trường nội bộ có quyền hạn phù hợp, trích đúng trường liên quan và rà soát trước khi chia sẻ.
+This does not mean you can never run them locally. Keep raw outputs inside an access-controlled environment, extract only relevant fields, and review thoroughly before sharing.
 
-## 13. Nhận diện dữ liệu nhạy cảm cần che
+## 13. Identifying Sensitive Data to Redact
 
-Trước khi chia sẻ gói chẩn đoán, tìm và xử lý:
+Before sharing a diagnostic bundle, scan for and handle:
 
-| Loại dữ liệu | Ví dụ cần che hoặc thay thế |
+| Data Category | Examples to Mask or Replace |
 |---|---|
-| Secret | Password, API key, token, private key |
-| Authentication | Authorization header, cookie, session ID |
-| Connection string | DSN có username/password, query parameter bí mật |
-| PII | Email, số điện thoại, tên, địa chỉ, mã khách hàng |
-| Dữ liệu nghiệp vụ | Nội dung request, response, SQL parameter |
-| Hạ tầng nội bộ | Hostname, private IP, registry path, bucket hoặc project name |
-| Filesystem | Home directory, mount source, đường dẫn chứa tên người dùng |
-| Command | Argument có password, token hoặc URL ký tạm thời |
+| Secrets | Passwords, API keys, tokens, private keys |
+| Authentication | Authorization headers, cookies, session IDs |
+| Connection strings | DSNs with credentials, secret query parameters |
+| PII | Emails, phone numbers, names, addresses, customer IDs |
+| Business data | Request/response bodies, SQL parameters |
+| Internal infrastructure | Hostnames, private IPs, registry paths, buckets, project names |
+| Filesystem | Home directories, mount sources, paths containing usernames |
+| Commands | Arguments carrying passwords, tokens, or signed URLs |
 
-Ưu tiên loại bỏ dữ liệu không cần thiết. Khi cần giữ khả năng đối chiếu, thay giá trị bằng placeholder ổn định:
+Prefer omitting unnecessary data altogether. When correlation is needed, substitute consistent placeholders:
 
 ~~~text
 Authorization: Bearer [REDACTED_TOKEN_1]
@@ -383,13 +383,13 @@ customer_id=[CUSTOMER_ID_1]
 request_id=req-91ab
 ~~~
 
-Không thay tất cả giá trị bằng cùng một placeholder nếu điều đó làm mất khả năng biết hai dòng log có liên quan tới cùng một request hay không. Dùng alias nhất quán trong phạm vi một gói, nhưng không tạo mã giả có thể đảo ngược về dữ liệu gốc.
+Do not replace every distinct value with the exact same placeholder if doing so breaks correlation across log lines for the same request. Use consistent aliases within a single bundle, without creating reversible pseudonyms back to raw data.
 
-## 14. Redaction phải giữ lại tín hiệu chẩn đoán
+## 14. Redaction Must Preserve Diagnostic Signal
 
-Redaction tốt loại bỏ giá trị nhạy cảm nhưng giữ cấu trúc cần thiết để hiểu lỗi.
+Effective redaction removes sensitive values while keeping the structure needed to diagnose the error.
 
-Ví dụ log ban đầu:
+Original log excerpt:
 
 ~~~text
 2026-12-01T09:12:31Z request failed tenant=acme-corp
@@ -399,7 +399,7 @@ error=connect ETIMEDOUT 10.20.3.15:5432
 request_id=req-91ab
 ~~~
 
-Bản chia sẻ đã làm sạch:
+Sanitized version for sharing:
 
 ~~~text
 2026-12-01T09:12:31Z request failed tenant=[TENANT_1]
@@ -409,33 +409,33 @@ error=connect ETIMEDOUT [INTERNAL_IP_1]:5432
 request_id=req-91ab
 ~~~
 
-Bản đã làm sạch vẫn giữ:
+The sanitized version preserves:
 
-- Thời điểm lỗi.
-- Loại lỗi và thao tác thất bại.
-- Cổng dịch vụ.
-- Request ID để đối chiếu trong cùng sự cố.
-- Quan hệ giữa các dòng log.
+- Failure timestamp.
+- Error type and failing operation.
+- Service port.
+- Request ID for correlation within the incident.
+- Relationships across log lines.
 
-Nếu request ID có thể liên kết tới dữ liệu cá nhân hoặc hệ thống khách hàng, cần áp dụng chính sách nội bộ trước khi chia sẻ ra ngoài.
+If request IDs themselves link to personal data or customer records, apply internal policies before sharing externally.
 
-### Vì sao không nên chỉ dùng một biểu thức thay thế đơn giản?
+### Why a Single Simple Regex Replacement Is Not Enough
 
-Secret có thể xuất hiện dưới nhiều dạng: URL encoding, base64, JSON escape, header viết hoa/thường hoặc một phần của connection string. Một biểu thức regex đơn lẻ có thể bỏ sót.
+Secrets appear in many encodings: URL encoding, base64, JSON escapes, mixed-case headers, or embedded inside connection strings. A single regex easily misses variations.
 
-Redaction cần kết hợp:
+Combine multiple layers of redaction:
 
-1. Quy ước ứng dụng không ghi secret vào log.
-2. Bộ lọc theo tên trường nhạy cảm.
-3. Rà soát thủ công phần log đã trích.
-4. Kiểm tra file metadata và tên file trước khi đóng gói.
-5. Xem lại gói cuối cùng như người nhận sẽ xem.
+1. Application convention never to log secrets.
+2. Field-name filters for sensitive keys.
+3. Manual review of extracted log excerpts.
+4. Reviewing metadata files and filenames before packaging.
+5. Reviewing the final bundle from the recipient's perspective.
 
-Nếu nghi ngờ một secret đã bị lộ, không chỉ xóa khỏi gói chẩn đoán. Hãy xử lý theo quy trình rotation/revocation của credential đó.
+If you suspect a real secret was exposed, do not merely scrub it from the diagnostic bundle—rotate or revoke that credential per incident response policy.
 
-## 15. Tạo thư mục chẩn đoán có quyền truy cập hạn chế
+## 15. Creating a Restricted-Access Diagnostic Directory
 
-Trên Linux, có thể tạo thư mục chỉ chủ sở hữu đọc/ghi:
+On Linux, create an owner-only directory:
 
 ~~~bash
 umask 077
@@ -444,20 +444,20 @@ mkdir -m 700 "$OUT"
 chmod 700 "$OUT"
 ~~~
 
-Tạo file metadata với quyền hạn chế:
+Create metadata files with restricted permissions:
 
 ~~~bash
 touch "$OUT/metadata.txt"
 chmod 600 "$OUT/metadata.txt"
 ~~~
 
-Trên Windows, dùng ACL để chỉ cấp quyền đọc cho người vận hành và nhóm hỗ trợ được phép. Không lưu gói tạm trong thư mục chia sẻ công khai hoặc thư mục đồng bộ cloud có quyền truy cập rộng nếu chưa được phê duyệt.
+On Windows, configure ACLs granting read access only to authorized operators and support personnel. Never stage temporary bundles in public shares or cloud-synced folders with broad permissions unless approved.
 
-Raw logs nên được giữ riêng với bản đã làm sạch. Không ghi đè bản raw bằng bản đã redacted nếu cần giữ bằng chứng nội bộ; hãy giới hạn quyền và retention cho cả hai.
+Keep raw logs separate from sanitized copies. Do not overwrite raw logs with redacted copies if internal evidence must be preserved; enforce strict permissions and retention on both.
 
-## 16. Ví dụ thu thập metadata tối thiểu bằng Bash
+## 16. Bash Example for Collecting Minimal Metadata
 
-Script sau minh họa cách lấy một số trường có allowlist cho một service Compose. Script không xuất environment variables, labels, command arguments, mount paths hoặc toàn bộ inspect JSON. Log được lưu riêng dưới dạng raw trong thư mục hạn chế quyền; phải rà soát và tạo bản đã làm sạch trước khi chia sẻ.
+The script below illustrates collecting allowlisted fields for a Compose service. It avoids exporting environment variables, labels, command arguments, mount paths, or full inspect JSON. Raw logs are saved separately in a restricted directory and must be reviewed and redacted before sharing.
 
 ~~~bash
 #!/usr/bin/env bash
@@ -508,13 +508,13 @@ printf 'Created restricted diagnostic directory: %s\n' "$OUT"
 printf 'Review and redact logs.raw.txt before sharing.\n'
 ~~~
 
-Script này giả định Bash, Docker CLI, Compose plugin và quyền truy cập daemon. Nếu service có nhiều replica, ps -q có thể trả nhiều container ID; script lấy container đầu tiên. Khi sự cố ảnh hưởng nhiều replica, cần lặp lại có chủ đích cho từng container liên quan và ghi rõ ID tương ứng.
+This script assumes Bash, Docker CLI, the Compose plugin, and daemon permissions. If a service has multiple replicas, `ps -q` returns multiple IDs and this script picks the first one. When an incident spans multiple replicas, iterate intentionally over each affected container and record its ID.
 
-Metadata vẫn cần được rà soát: image reference, service name hoặc thời điểm có thể là thông tin nội bộ. Không chia sẻ thư mục ngay sau khi chạy script.
+Metadata still requires review: image references, service names, or timestamps may be internal details. Never share the directory immediately after running the script.
 
-## 17. Thu thập bằng PowerShell trên Windows
+## 17. Collecting with PowerShell on Windows
 
-Trên Windows, có thể thực hiện cùng quy trình bằng PowerShell. Ví dụ sau chỉ lấy metadata được chọn và lưu log raw riêng:
+On Windows, follow the same workflow in PowerShell. The example below collects only selected metadata and stores raw logs separately:
 
 ~~~powershell
 $Service = "api"
@@ -544,11 +544,11 @@ docker compose logs --since 15m --tail 200 --timestamps $Service |
 Write-Output "Review and redact logs.raw.txt before sharing."
 ~~~
 
-Ví dụ này không đặt ACL cho thư mục. Trước khi dùng trong môi trường thật, hãy tạo thư mục trong vị trí được bảo vệ và cấu hình ACL để chỉ người vận hành được phép đọc. Nếu docker stats hoặc docker compose logs trả lỗi, ghi nhận lỗi đó thay vì coi file thiếu dữ liệu là bằng chứng container không có hoạt động.
+This example does not set directory ACLs. Before using in production, create the directory inside a protected location and apply ACLs allowing read access only for authorized operators. If `docker stats` or `docker compose logs` errors out, capture the error rather than interpreting empty output as an idle container.
 
-## 18. Tạo manifest cho gói chẩn đoán
+## 18. Creating a Manifest for the Diagnostic Bundle
 
-Một file manifest giúp người nhận biết gói gồm những gì và dữ liệu được thu trong phạm vi nào:
+A manifest tells recipients what the bundle contains and its collection scope:
 
 ~~~yaml
 incident_id: INC-2026-1201-01
@@ -566,148 +566,148 @@ redaction: completed
 owner: platform-operations
 ~~~
 
-Manifest không nên chứa secret hoặc dữ liệu khách hàng. Dùng incident ID nội bộ nếu được phép; nếu chia sẻ ra ngoài, thay bằng mã tham chiếu đã được phê duyệt.
+Manifests should never contain secrets or customer data. Use an internal incident ID when permitted; if sharing externally, replace with an approved external reference code.
 
-Có thể tạo checksum cho các file đã làm sạch để người nhận kiểm tra tính toàn vẹn:
+Generate checksums for sanitized files so recipients can verify integrity:
 
 ~~~bash
 sha256sum metadata.txt logs.redacted.txt events.txt > SHA256SUMS
 ~~~
 
-Checksum giúp phát hiện thay đổi sau khi tạo manifest. Nó không chứng minh nội dung là đáng tin hay đã được ký bởi người phát hành; nếu cần tính xác thực, dùng cơ chế ký artifact theo quy trình của tổ chức.
+Checksums detect tampering or corruption after manifest creation. They do not authenticate who created the bundle; if authenticity is required, sign the artifact using your organization's signing workflow.
 
-## 19. Quy trình rà soát trước khi chia sẻ
+## 19. Pre-Sharing Review Checklist
 
-Trước khi gửi gói chẩn đoán:
+Before sending a diagnostic bundle:
 
-1. Mở danh sách file và bỏ dữ liệu không cần thiết.
-2. Kiểm tra log raw, tạo bản redacted riêng.
-3. Tìm token, password, private key, cookie và Authorization header.
-4. Tìm URL query string, DSN và connection string.
-5. Kiểm tra IP, hostname, registry path, mount path và customer identifier.
-6. Kiểm tra metadata có chứa command, labels hoặc environment ngoài dự kiến không.
-7. Xác minh timestamp, timezone, service alias và incident ID.
-8. Đảm bảo mỗi file có mục đích chẩn đoán rõ ràng.
-9. Đặt quyền truy cập và thời hạn lưu giữ.
-10. Gửi qua kênh đã được tổ chức phê duyệt.
+1. Review the file list and drop unnecessary items.
+2. Inspect raw logs and create a separate redacted copy.
+3. Scan for tokens, passwords, private keys, cookies, and Authorization headers.
+4. Scan for URL query strings, DSNs, and connection strings.
+5. Check IPs, hostnames, registry paths, mount paths, and customer identifiers.
+6. Verify metadata does not accidentally expose commands, labels, or environment variables.
+7. Verify timestamps, time zones, service aliases, and incident IDs.
+8. Ensure every file serves a clear diagnostic purpose.
+9. Set access controls and retention deadlines.
+10. Transmit through an organization-approved secure channel.
 
-Không gửi private key, token hoạt động hoặc password trong gói. Nếu người hỗ trợ cần xác minh credential, dùng quy trình secret management riêng thay vì đính kèm secret vào log.
+Never include private keys, active tokens, or passwords in a bundle. If support needs to verify a credential, use a separate secret-management check rather than attaching secrets to logs.
 
-## 20. Bảo vệ dữ liệu trong quá trình lưu và chuyển giao
+## 20. Protecting Data During Storage and Transfer
 
-Gói chẩn đoán có thể chứa dữ liệu nhạy cảm ngay cả sau redaction. Hãy áp dụng:
+Diagnostic bundles can still hold sensitive context even after redaction. Enforce:
 
-- **Least privilege:** chỉ người tham gia xử lý sự cố được đọc.
-- **Encryption:** mã hóa khi lưu và khi truyền theo nền tảng được phê duyệt.
-- **Retention:** đặt thời hạn xóa rõ ràng theo chính sách.
-- **Audit:** ghi nhận ai tạo, truy cập và tải gói.
-- **Separation:** tách dữ liệu raw khỏi bản đã làm sạch.
-- **Integrity:** tạo checksum hoặc chữ ký nếu quy trình yêu cầu.
+- **Least privilege:** only incident responders can read the bundle.
+- **Encryption:** encrypt at rest and in transit using approved platforms.
+- **Retention:** set explicit deletion deadlines per policy.
+- **Audit:** log who created, accessed, and downloaded bundles.
+- **Separation:** separate raw evidence from sanitized shares.
+- **Integrity:** generate checksums or signatures where required.
 
-Không dùng kênh chat công khai, paste site hoặc ticket có quyền xem rộng để gửi log thô. Nếu cần chuyển cho nhà cung cấp, chỉ gửi bản đã được phê duyệt và dùng cổng hỗ trợ an toàn của họ.
+Never post raw logs in public chat channels, paste sites, or broadly visible tickets. When escalating to a vendor, share only approved redacted bundles via their secure support portal.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-**Gửi toàn bộ docker inspect.** Output có thể chứa environment, labels, command, mount paths và network metadata. Chọn trường theo allowlist.
+**Sharing full `docker inspect` output.** Output can expose environment variables, labels, commands, mount paths, and network metadata. Select fields via an allowlist.
 
-**Chạy docker compose config rồi đính kèm nguyên output.** Compose có thể resolve biến thành giá trị thực, bao gồm credential được truyền qua environment hoặc file.
+**Running `docker compose config` and attaching it verbatim.** Compose resolves variables into actual values, including credentials passed via environment or env files.
 
-**Thu log không giới hạn.** Log dài làm tăng chi phí, khó phân tích và có thể chứa dữ liệu không liên quan. Dùng time window và tail phù hợp.
+**Pulling unbounded logs.** Giant logs inflate storage, slow analysis, and capture unrelated sensitive data. Bound with time windows and `--tail`.
 
-**Cho rằng log ứng dụng đã tự động che secret.** Cần kiểm tra logger, middleware và các thư viện bên thứ ba; redaction phải được xác minh.
+**Assuming application logs automatically mask secrets.** Audit loggers, middleware, and third-party libraries; verify redaction explicitly.
 
-**Chỉ thu một snapshot stats rồi kết luận không có resource pressure.** Snapshot có thể được lấy sau khi sự cố đã qua. Đối chiếu metrics lịch sử và event.
+**Taking one `docker stats` snapshot and ruling out resource pressure.** The snapshot may have been captured after the spike ended. Cross-check historical metrics and events.
 
-**Dùng exit code 137 để kết luận OOM.** SIGKILL có nhiều nguyên nhân. Kiểm tra OOMKilled, event và kernel evidence.
+**Diagnosing OOM solely from exit code 137.** `SIGKILL` has several possible causes. Verify `OOMKilled`, events, and kernel evidence.
 
-**Chia sẻ hostname/IP/host path không cần thiết.** Các giá trị này có thể tiết lộ topology và cấu trúc hạ tầng. Dùng alias khi đủ cho phân tích.
+**Sharing internal hostnames, IPs, and host paths unnecessarily.** These expose topology and infrastructure layouts. Use aliases when sufficient.
 
-**Để thư mục chẩn đoán có quyền đọc rộng.** Gói có thể chứa dữ liệu chưa redacted. Tạo thư mục với quyền hạn chế ngay từ đầu.
+**Leaving diagnostic directories world-readable.** Bundles may hold unredacted data. Create directories with restricted permissions from the start.
 
-**Xóa log raw trước khi tạo bản đã làm sạch có thể kiểm tra.** Giữ raw trong vùng kiểm soát nếu quy trình yêu cầu bằng chứng; chỉ chia sẻ bản đã rà soát.
+**Deleting raw logs before creating a verified redacted bundle.** Keep raw evidence in a restricted location if required for incident records; share only the reviewed copy.
 
-## 22. Thực hành: tạo gói chẩn đoán cho container restart loop
+## 22. Practice: Building a Diagnostic Bundle for a Container Restart Loop
 
-Giả sử service api liên tục restart sau một lần phát hành. Mục tiêu là xác định container thoát vì lỗi ứng dụng, healthcheck, OOM hay một thao tác dừng từ bên ngoài.
+Suppose service `api` enters a restart loop after a release. The goal is to determine whether the container exited due to an application bug, health check, OOM, or an external stop.
 
-### Bước 1: Ghi phạm vi sự cố
+### Step 1: Record Incident Scope
 
-Ghi service, môi trường, thời điểm UTC, release gần nhất và triệu chứng quan sát được.
+Note the service, environment, UTC timestamp, latest release, and observed symptom.
 
-### Bước 2: Xác định container liên quan
+### Step 2: Identify Affected Containers
 
 ~~~bash
 docker compose ps --all api
 docker compose ps -q api
 ~~~
 
-Nếu service có nhiều replica, ghi lại từng container ID liên quan.
+If the service has multiple replicas, record each relevant container ID.
 
-### Bước 3: Thu trạng thái vòng đời
+### Step 3: Collect Lifecycle State
 
 ~~~bash
 docker inspect --format 'id={{.Id}} state={{.State.Status}} exit={{.State.ExitCode}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}' CONTAINER
 docker inspect --format 'health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' CONTAINER
 ~~~
 
-### Bước 4: Thu log giới hạn
+### Step 4: Collect Bounded Logs
 
 ~~~bash
 docker logs --since 30m --tail 300 --timestamps CONTAINER
 ~~~
 
-Lưu bản raw trong thư mục riêng có quyền hạn chế, sau đó redaction trước khi chia sẻ.
+Save raw logs into a restricted directory, then redact before sharing.
 
-### Bước 5: Thu events
+### Step 5: Collect Events
 
 ~~~bash
 docker events --since 30m --filter type=container --filter container=CONTAINER --format '{{.Time}} {{.Action}}'
 ~~~
 
-### Bước 6: Thu snapshot resource
+### Step 6: Collect a Resource Snapshot
 
 ~~~bash
 docker stats --no-stream --format 'cpu={{.CPUPerc}} mem={{.MemUsage}} mem_pct={{.MemPerc}} pids={{.PIDs}}' CONTAINER
 ~~~
 
-Nếu container đã dừng, stats có thể không trả dữ liệu. Dùng metrics lịch sử nếu có.
+If the container has stopped, `stats` may return no data. Consult historical metrics if available.
 
-### Bước 7: Đối chiếu thay đổi
+### Step 7: Correlate Changes
 
-Ghi nhận image digest, release version và thời điểm deploy. Chỉ bổ sung network, mount hoặc cấu hình resource nếu log/event chỉ ra giả thuyết liên quan.
+Record image digest, release version, and deployment timestamp. Add network, mount, or resource config details only if logs/events suggest a related hypothesis.
 
-### Bước 8: Rà soát và chia sẻ
+### Step 8: Review and Share
 
-Tạo logs.redacted.txt, manifest và checksum. Kiểm tra không có token, password, customer data hoặc host path nhạy cảm trước khi gửi.
+Produce `logs.redacted.txt`, the manifest, and checksums. Confirm no tokens, passwords, customer data, or sensitive host paths remain before sending.
 
-Kết quả mong đợi là một gói đủ để người nhận dựng lại trình tự: container được tạo/chạy lúc nào, thoát ra sao, có OOM hoặc health failure không, log nào xuất hiện gần thời điểm lỗi và resource snapshot có dấu hiệu bất thường nào.
+The expected outcome is a concise bundle allowing recipients to reconstruct the sequence: when the container was created/started, how it exited, whether OOM or health failures occurred, which errors appeared near the failure timestamp, and whether resource snapshots showed anomalies.
 
-## 23. Kiểm tra mức độ hiểu bài
+## 23. Comprehension Check
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or walk through the following scenarios:
 
-1. Vì sao docker inspect CONTAINER không nên được đính kèm nguyên trạng vào ticket?
-2. Chọn những trường nào để biết container restart mà không lấy toàn bộ environment?
-3. Vì sao cần ghi timestamp UTC và time window?
-4. Một healthcheck chuyển sang unhealthy. Vì sao không nên chia sẻ toàn bộ health log output ngay?
-5. Log có Authorization header và URL query token. Làm thế nào giữ lại tín hiệu lỗi nhưng che credential?
-6. Vì sao docker compose config có thể làm lộ secret?
-7. Khi nào cần dùng Docker events thay vì chỉ xem application logs?
-8. Vì sao một lần docker stats không đủ để kết luận container không bị memory pressure?
-9. Exit code 137 có đủ để kết luận OOM không? Cần đối chiếu trường và bằng chứng nào?
-10. Khi sự cố chỉ liên quan một service, vì sao không nên thu toàn bộ thông tin của host?
-11. Một file metadata có image reference tới registry nội bộ. Có thể xử lý thế nào trước khi gửi cho bên ngoài?
-12. Gói chẩn đoán đã redacted có còn cần ACL, encryption và retention không? Giải thích.
+1. Why should `docker inspect CONTAINER` never be attached raw to a ticket?
+2. Which fields tell you a container restarted without pulling the full environment?
+3. Why should UTC timestamps and explicit time windows be recorded?
+4. A healthcheck turns `unhealthy`. Why shouldn't you share the entire health log output immediately?
+5. Logs contain an Authorization header and a URL query token. How do you preserve error context while masking credentials?
+6. Why can `docker compose config` leak secrets?
+7. When do you need Docker events instead of looking solely at application logs?
+8. Why is a single `docker stats` run insufficient to rule out memory pressure?
+9. Is exit code `137` enough to prove OOM? Which fields and evidence must you cross-check?
+10. When an incident involves a single service, why avoid collecting full host details?
+11. A metadata file contains an image reference pointing to an internal registry. How should you handle it before sending externally?
+12. Does a redacted diagnostic bundle still require ACLs, encryption, and retention limits? Explain.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- Bắt đầu bằng phạm vi sự cố, service, triệu chứng và khoảng thời gian cụ thể.
-- Bộ chẩn đoán tối thiểu thường gồm context, phiên bản, container state, health, image, resource snapshot, events và log đã rà soát.
-- Dùng docker inspect --format để chọn trường; tránh xuất JSON đầy đủ theo mặc định.
-- Giới hạn log bằng --since và --tail; log raw phải được lưu riêng và redacted trước khi chia sẻ.
-- Không xuất environment, command arguments, Compose resolved config, health output hoặc core dump nếu chưa có lý do và kiểm soát phù hợp.
-- Phân biệt OOM, restart và health failure bằng nhiều nguồn bằng chứng, không kết luận từ một mã thoát.
-- Che token, password, PII, URL query, hostname, IP và host path không cần thiết; giữ placeholder nhất quán để đối chiếu.
-- Tạo thư mục và file với quyền hạn chế, bảo vệ kênh chuyển giao và đặt retention.
-- Ghi manifest và checksum để người nhận biết phạm vi, thời điểm và tính toàn vẹn của gói.
-- Chỉ thu thập thêm dữ liệu khi một giả thuyết chẩn đoán cụ thể cần đến.
+- Start with explicit incident scope, service, symptom, and time window.
+- A minimal diagnostic bundle covers context, versions, container state, health, image info, a resource snapshot, events, and reviewed logs.
+- Use `docker inspect --format` to select fields; avoid full JSON dumps by default.
+- Bound logs with `--since` and `--tail`; keep raw logs separate and redact before sharing.
+- Never export environment variables, command arguments, resolved Compose configs, health outputs, or core dumps without clear justification and controls.
+- Distinguish OOM, restarts, and health failures using multiple evidence sources rather than a single exit code.
+- Redact tokens, passwords, PII, URL query strings, internal hostnames, IPs, and host paths; use consistent placeholders for correlation.
+- Create directories and files with restricted permissions, secure transfer channels, and enforce retention.
+- Include a manifest and checksums so recipients know scope, timing, and integrity.
+- Collect additional data only when justified by a specific diagnostic hypothesis.

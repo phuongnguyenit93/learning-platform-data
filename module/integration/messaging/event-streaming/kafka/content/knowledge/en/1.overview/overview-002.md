@@ -1,66 +1,66 @@
-# Sự kiện, thông điệp và luồng sự kiện khác nhau thế nào
+# How Events, Messages, and Event Streams Differ
 
-Khi xây dựng hệ thống event streaming với **Apache Kafka**, ba thuật ngữ *sự kiện* (event), *thông điệp* (message) và *luồng sự kiện* (event stream) thường xuất hiện cạnh nhau. Tài liệu Kafka đôi khi dùng “event”, “message” và “record” gần như thay thế nhau. Tuy vậy, khi thiết kế hệ thống, phân biệt ý nghĩa của chúng giúp xác định đúng dữ liệu cần phát, cách đóng gói dữ liệu, cách tổ chức topic và cách các consumer xử lý thứ tự.
+When building an event streaming system with **Apache Kafka**, the three terms *event*, *message*, and *event stream* often appear side by side. Kafka documentation sometimes uses "event", "message", and "record" almost interchangeably. However, when designing a system, distinguishing their meanings helps determine the right data to emit, how to package it, how to organize topics, and how consumers handle ordering.
 
-Có thể nhớ ba khái niệm theo ba câu hỏi:
+You can remember the three concepts through three questions:
 
-- **Sự kiện:** Điều gì đã xảy ra trong nghiệp vụ?
-- **Thông điệp:** Dữ liệu nào đang được gửi hoặc lưu trữ để truyền điều đó?
-- **Luồng sự kiện:** Những sự kiện nào diễn ra theo chuỗi thời gian và được xử lý như một dòng liên tục?
+- **Event:** What happened in the business domain?
+- **Message:** What data is being sent or stored to communicate that?
+- **Event stream:** Which events occur over a time sequence and are processed as a continuous flow?
 
-Một sự kiện có thể được đóng gói trong một thông điệp Kafka; nhiều thông điệp tạo thành một luồng. Chúng liên quan với nhau nhưng không cùng một khái niệm.
+An event can be packaged inside a Kafka message; multiple messages form a stream. They are related, but they are not the same concept.
 
-## 1. Sự kiện là điều đã xảy ra
+## 1. An Event Is Something That Happened
 
-**Sự kiện** là một sự việc hoặc thay đổi trạng thái đã xảy ra và có ý nghĩa đối với nghiệp vụ. Nó mô tả một sự thật trong quá khứ, chẳng hạn:
+An **event** is an occurrence or state change that has happened and carries business meaning. It describes a past fact, such as:
 
-- **OrderPlaced:** khách hàng đã đặt đơn hàng.
-- **PaymentAuthorized:** khoản thanh toán đã được xác nhận.
-- **InventoryReserved:** hàng trong kho đã được giữ.
-- **OrderShipped:** đơn hàng đã được bàn giao cho đơn vị vận chuyển.
+- **OrderPlaced:** a customer placed an order.
+- **PaymentAuthorized:** a payment was authorized.
+- **InventoryReserved:** inventory items were reserved.
+- **OrderShipped:** the order was handed over to the shipping carrier.
 
-Một sự kiện thường có các đặc điểm sau:
+An event typically has the following characteristics:
 
-1. **Mang ý nghĩa nghiệp vụ.** Tên và dữ liệu của sự kiện cho biết hệ thống vừa ghi nhận điều gì, thay vì chỉ mô tả một thao tác kỹ thuật.
-2. **Diễn tả điều đã xảy ra.** Tên sự kiện thường dùng dạng quá khứ như OrderPlaced, UserRegistered, InvoiceIssued.
-3. **Có thời điểm xảy ra.** Thời điểm nghiệp vụ xảy ra (occurredAt) hữu ích cho việc kiểm toán, phân tích và xử lý theo thời gian.
-4. **Có dữ liệu để giải thích sự việc.** Ví dụ, sự kiện đặt hàng có mã đơn, mã khách hàng, tổng tiền và các dòng hàng liên quan.
-5. **Được xem là bất biến về mặt ý nghĩa.** Khi một sự kiện đã được công bố, không nên âm thầm sửa nó thành một sự thật khác. Nếu nghiệp vụ thay đổi hoặc cần đính chính, hệ thống thường phát thêm sự kiện điều chỉnh hoặc bù trừ.
+1. **Carries business meaning.** The name and data of the event indicate what the system just recorded, rather than merely describing a technical operation.
+2. **Expresses what happened.** Event names typically use the past tense, such as OrderPlaced, UserRegistered, InvoiceIssued.
+3. **Has an occurrence time.** The business occurrence timestamp (occurredAt) is useful for auditing, analytics, and time-based processing.
+4. **Has data explaining the occurrence.** For example, an order-placed event contains the order ID, customer ID, total amount, and associated line items.
+5. **Is treated as semantically immutable.** Once an event has been published, you should not silently edit it into a different fact. If the business state changes or needs correction, the system typically emits an adjustment or compensating event.
 
-Ví dụ, khi khách hàng đặt đơn ORD-1042, dịch vụ đơn hàng phát sinh sự kiện OrderPlaced. Sự kiện này không phải yêu cầu “hãy tạo đơn hàng”; nó là thông báo rằng việc đặt đơn đã hoàn tất.
+For example, when a customer places order ORD-1042, the order service emits the OrderPlaced event. This event is not a request to "create an order"; it is a notification that placing the order has completed.
 
-### Sự kiện khác với lệnh
+### Events Differ from Commands
 
-Sự kiện và lệnh (command) thường xuất hiện trong cùng một hệ thống nhưng biểu đạt hai ý định khác nhau.
+Events and commands often appear in the same system, yet they express two different intents.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Command | Yêu cầu một thành phần thực hiện hành động | PlaceOrder, CancelOrder, ShipOrder |
-| Event | Ghi nhận hành động hoặc thay đổi đã xảy ra | OrderPlaced, OrderCancelled, OrderShipped |
+| Command | Requests a component to perform an action | PlaceOrder, CancelOrder, ShipOrder |
+| Event | Records an action or change that has occurred | OrderPlaced, OrderCancelled, OrderShipped |
 
-Một lệnh có thể bị từ chối hoặc thất bại; vì vậy, không được coi việc gửi lệnh là bằng chứng sự kiện đã xảy ra. Chỉ phát OrderPlaced sau khi dịch vụ đã chấp nhận và ghi nhận đơn hàng theo quy tắc nghiệp vụ.
+A command can be rejected or fail; therefore, sending a command must not be treated as proof that the event occurred. Emit OrderPlaced only after the service has accepted and recorded the order according to business rules.
 
-## 2. Thông điệp là đơn vị dữ liệu được truyền tải
+## 2. A Message Is the Unit of Data Being Transmitted
 
-**Thông điệp** là đơn vị dữ liệu được gửi từ thành phần này sang thành phần khác hoặc được lưu trong một hệ thống truyền tin. Thông điệp trả lời câu hỏi “dữ liệu nào đang được vận chuyển?”. Nó có thể chứa một sự kiện, nhưng không phải mọi thông điệp đều là sự kiện.
+A **message** is the unit of data sent from one component to another or stored in a messaging system. A message answers the question "what data is in transit?". It can contain an event, but not every message is an event.
 
-Ví dụ, một thông điệp có thể mang:
+For example, a message may carry:
 
-- Sự kiện nghiệp vụ như OrderPlaced.
-- Lệnh như ShipOrder.
-- Yêu cầu hoặc phản hồi giữa hai dịch vụ.
-- Tín hiệu kỹ thuật như heartbeat hoặc thông tin điều phối.
+- A business event such as OrderPlaced.
+- A command such as ShipOrder.
+- A request or response between two services.
+- A technical signal such as a heartbeat or coordination metadata.
 
-Trong Apache Kafka, đơn vị được producer ghi vào topic được gọi chính xác hơn là **record** (bản ghi). Trong giao tiếp thông thường, người phát triển cũng hay gọi nó là message hoặc event. Một Kafka record có các thành phần dữ liệu chính:
+In Apache Kafka, the unit written by a producer to a topic is more accurately called a **record**. In everyday conversation, developers also commonly call it a message or event. A Kafka record has the following main data components:
 
-- **Key:** khóa tùy chọn, thường dùng để xác định thực thể liên quan và quyết định record đi vào partition nào.
-- **Value:** phần dữ liệu chính; Kafka lưu value dưới dạng byte sau khi producer tuần tự hóa dữ liệu.
-- **Headers:** các cặp khóa-giá trị bổ sung, ví dụ loại nội dung, mã tương quan hoặc thông tin truy vết.
-- **Timestamp:** dấu thời gian của record theo cấu hình timestamp của topic/producer.
+- **Key:** an optional key, commonly used to identify the related entity and determine which partition the record goes into.
+- **Value:** the main payload; Kafka stores the value as bytes after the producer serializes the data.
+- **Headers:** additional key-value pairs, such as content type, correlation ID, or tracing information.
+- **Timestamp:** the timestamp of the record according to the topic/producer timestamp configuration.
 
-Khi record được ghi vào Kafka, broker xác định thêm vị trí lưu trữ là **topic, partition và offset**. Topic, partition và offset là thông tin định vị record trong log; chúng không đồng nghĩa với các trường nghiệp vụ bên trong value.
+When a record is written to Kafka, the broker also determines its storage location: **topic, partition, and offset**. Topic, partition, and offset are location metadata for the record in the log; they are not synonymous with the business fields inside the value.
 
-Ví dụ, một sự kiện đặt hàng có thể được biểu diễn bằng value JSON sau:
+For example, an order-placed event can be represented by the following JSON value:
 
 ~~~json
 {
@@ -77,7 +77,7 @@ Ví dụ, một sự kiện đặt hàng có thể được biểu diễn bằng
 }
 ~~~
 
-Producer có thể gửi record này với key là ORD-1042, value là JSON ở trên và header trace-id để theo dõi xuyên suốt các dịch vụ. Sau khi Kafka ghi record, consumer có thể quan sát thông tin tương tự:
+The producer can send this record with key ORD-1042, the JSON above as the value, and a trace-id header for cross-service tracking. After Kafka writes the record, a consumer might observe information like:
 
 ~~~text
 topic:     orders.events
@@ -88,15 +88,15 @@ value:     {"eventId":"evt-7f31","eventType":"OrderPlaced", ...}
 headers:   trace-id=trace-92ab
 ~~~
 
-Các giá trị partition và offset trong ví dụ chỉ để minh họa. Broker cấp offset trong phạm vi từng partition. Offset xác định vị trí record trong partition, không phải mã đơn hàng, không phải thời điểm nghiệp vụ và cũng không phải số thứ tự toàn cục của cả topic.
+The partition and offset values in the example are illustrative only. The broker assigns offsets within the scope of each partition. An offset identifies a record's position within a partition—not the order ID, not the business occurrence time, and not a global sequence number for the entire topic.
 
-Điểm cần nhớ: **event mô tả ý nghĩa; message/record là hình thức vận chuyển và lưu trữ ý nghĩa đó.** Kafka không tự hiểu OrderPlaced có nghĩa gì. Broker xử lý record, key, value, header, timestamp và vị trí log; ứng dụng chịu trách nhiệm diễn giải nội dung nghiệp vụ.
+Point to remember: **an event describes the meaning; a message/record is the vehicle that transports and stores that meaning.** Kafka does not inherently understand what OrderPlaced means. The broker handles records, keys, values, headers, timestamps, and log positions; the application is responsible for interpreting the business content.
 
-## 3. Luồng sự kiện là chuỗi sự kiện theo thời gian
+## 3. An Event Stream Is a Sequence of Events Over Time
 
-**Luồng sự kiện** (event stream) là một chuỗi các sự kiện được tạo ra theo thời gian và có thể được xử lý liên tục. Luồng có thể tiếp tục phát sinh khi hệ thống hoạt động; vì thế, người tiêu thụ thường không biết trước điểm kết thúc của nó.
+An **event stream** is a sequence of events generated over time that can be processed continuously. A stream can keep producing as the system runs; therefore, consumers generally do not know its endpoint in advance.
 
-Ví dụ, vòng đời của một đơn hàng có thể tạo ra chuỗi:
+For example, the lifecycle of an order can produce the sequence:
 
 ~~~text
 OrderPlaced
@@ -106,21 +106,21 @@ OrderPlaced
     -> OrderShipped
 ~~~
 
-Mỗi phần tử là một sự kiện riêng. Khi được công bố dưới dạng record, các record đó hợp thành luồng dữ liệu mà những dịch vụ khác có thể đọc để cập nhật trạng thái, gửi thông báo hoặc phân tích hoạt động.
+Each element is a separate event. When published as records, those records form a data stream that other services can read to update state, send notifications, or analyze operations.
 
-Luồng sự kiện không nhất thiết là một tệp hoặc một đối tượng duy nhất. Nó là cách nhìn logic về một chuỗi dữ liệu. Trong Kafka, luồng thường được tổ chức và lưu trữ bằng một hoặc nhiều topic. Một topic có thể có nhiều partition; do đó cần hiểu giới hạn thứ tự khi nói về “chuỗi”.
+An event stream is not necessarily a single file or a single object. It is a logical view of a data sequence. In Kafka, a stream is typically organized and stored using one or more topics. A topic can have multiple partitions; therefore, you must understand ordering boundaries when speaking of a "sequence."
 
-### Ba khái niệm trong cùng một ví dụ
+### Three Concepts in One Example
 
-Giả sử khách hàng đặt đơn ORD-1042:
+Suppose a customer places order ORD-1042:
 
-1. **Sự kiện:** OrderPlaced — sự thật nghiệp vụ rằng đơn hàng đã được tạo.
-2. **Thông điệp/record:** record Kafka có key ORD-1042, value chứa dữ liệu OrderPlaced, cùng headers và timestamp.
-3. **Luồng sự kiện:** chuỗi record phản ánh các thay đổi của đơn hàng, chẳng hạn OrderPlaced, PaymentAuthorized rồi OrderShipped.
+1. **Event:** OrderPlaced — the business fact that the order was created.
+2. **Message/record:** the Kafka record with key ORD-1042, value containing OrderPlaced data, along with headers and timestamp.
+3. **Event stream:** the sequence of records reflecting changes to the order, such as OrderPlaced, PaymentAuthorized, and then OrderShipped.
 
 ~~~mermaid
 flowchart LR
-    E["Sự kiện nghiệp vụ<br/>OrderPlaced"] --> R["Kafka record<br/>key + value + headers"]
+    E["Business Event<br/>OrderPlaced"] --> R["Kafka record<br/>key + value + headers"]
     R --> T["Topic: orders.events"]
     T --> P0["Partition 0"]
     T --> P1["Partition 1"]
@@ -133,110 +133,109 @@ flowchart LR
     P2 --> C2
 ~~~
 
-Sơ đồ cho thấy cùng một luồng được nhiều consumer group sử dụng cho các mục đích khác nhau. Mỗi group quản lý tiến độ đọc riêng; việc group phân tích đã đọc record không làm record biến mất khỏi Kafka hay ngăn group xử lý đơn hàng đọc record đó.
+The diagram shows the same stream being used by multiple consumer groups for different purposes. Each group manages its own reading progress; the analytics group reading a record does not remove it from Kafka or prevent the order fulfillment group from reading that record.
 
-## 4. Kafka tổ chức luồng sự kiện như thế nào?
+## 4. How Does Kafka Organize an Event Stream?
 
-Để ánh xạ ba khái niệm trên vào Kafka, cần phân biệt các thành phần sau.
+To map the three concepts above onto Kafka, distinguish the following components.
 
-### Producer tạo và gửi record
+### Producer Creates and Sends Records
 
-Producer là ứng dụng hoặc thành phần tạo record rồi gửi đến Kafka. Trong hệ thống hướng sự kiện, producer thường phát record mang một sự kiện nghiệp vụ sau khi thay đổi tương ứng đã được ghi nhận.
+A producer is an application or component that creates records and sends them to Kafka. In an event-driven system, a producer typically emits a record carrying a business event after the corresponding change has been recorded.
 
-Ví dụ, Order Service ghi nhận đơn hàng thành công rồi gửi OrderPlaced đến topic orders.events. Producer có thể chọn key là mã đơn hàng để các sự kiện của cùng đơn hàng thường được định tuyến đến cùng partition.
+For example, Order Service records a successful order and then sends OrderPlaced to the orders.events topic. The producer can choose the order ID as the key so that events for the same order are generally routed to the same partition.
 
-### Topic đặt tên cho nhóm record
+### Topic Names a Group of Records
 
-Topic là tên logic để tổ chức một nhóm record có cùng mục đích hoặc chủ đề, ví dụ:
+A topic is a logical name for organizing a group of records that share the same purpose or subject, for example:
 
 - orders.events
 - payments.events
 - inventory.events
 
-Topic giúp producer và consumer thống nhất nơi ghi và nơi đọc dữ liệu. Topic không tự đảm bảo rằng mọi record bên trong đều có cùng một kiểu sự kiện; quy ước nội dung và schema vẫn cần được ứng dụng quản lý.
+Topics help producers and consumers agree on where to write and read data. A topic does not automatically guarantee that every record inside has the same event type; content conventions and schemas still need to be managed by the application.
 
-### Partition là log có thứ tự
+### Partition Is an Ordered Log
 
-Một topic được chia thành một hoặc nhiều partition. Mỗi partition là một log được nối thêm record. Trong một partition, Kafka duy trì thứ tự ghi và gán offset cho record.
+A topic is divided into one or more partitions. Each partition is an append-only log of records. Within a single partition, Kafka maintains write order and assigns offsets to records.
 
-Nếu producer gửi các sự kiện có cùng key, partitioner mặc định thường định tuyến chúng vào cùng partition. Đây là cách phổ biến để giữ thứ tự xử lý theo một thực thể, chẳng hạn mọi sự kiện của ORD-1042.
+If a producer sends events with the same key, the default partitioner typically routes them to the same partition. This is a common way to preserve processing order per entity, such as all events for ORD-1042.
 
-Thứ tự chỉ được đảm bảo trong phạm vi một partition. Khi topic có nhiều partition, không tồn tại một thứ tự tổng thể được Kafka đảm bảo giữa tất cả partition. Consumer có thể đọc các partition song song, nên không thể suy ra sự kiện ở partition 0 luôn xảy ra trước sự kiện ở partition 1 chỉ bằng cách so sánh offset.
+Ordering is guaranteed only within a single partition. When a topic has multiple partitions, there is no global order guaranteed by Kafka across all partitions. Consumers can read partitions in parallel, so you cannot infer that an event in partition 0 always occurred before an event in partition 1 merely by comparing offsets.
 
-Nếu nghiệp vụ cần thứ tự cho một đơn hàng, hãy chọn key phù hợp như orderId và bảo đảm các sự kiện liên quan được ghi vào cùng topic/partition theo cùng quy tắc định tuyến. Khi thay đổi số partition hoặc partitioner, cần đánh giá lại cách phân phối key và giả định về thứ tự.
+If the business requires ordering for an order, choose an appropriate key such as orderId and ensure related events are written to the same topic/partition using the same routing rules. When changing the partition count or partitioner, re-evaluate key distribution and ordering assumptions.
 
-### Offset cho biết vị trí đọc
+### Offset Indicates Read Position
 
-Offset là vị trí của record trong một partition. Consumer dùng offset đã đọc hoặc đã commit để tiếp tục từ vị trí phù hợp sau khi khởi động lại.
+An offset is a record's position within a partition. Consumers use read or committed offsets to resume from the appropriate position after a restart.
 
-Offset không phải:
+An offset is not:
 
-- Mã định danh duy nhất toàn hệ thống cho sự kiện nghiệp vụ.
-- Dấu thời gian chính xác cho thời điểm sự kiện xảy ra.
-- Một bộ đếm chung cho tất cả partition trong topic.
+- A system-wide unique identifier for a business event.
+- An exact timestamp of when the event occurred.
+- A shared counter across all partitions in a topic.
 
-Vì vậy, ứng dụng vẫn nên có eventId và thời điểm nghiệp vụ như occurredAt khi cần nhận diện, chống xử lý trùng hoặc phân tích thời gian.
+Therefore, applications should still include eventId and a business timestamp such as occurredAt when identifying events, preventing duplicate processing, or performing time-based analysis.
 
-### Consumer group cho phép nhiều ứng dụng đọc độc lập
+### Consumer Groups Allow Multiple Applications to Read Independently
 
-Consumer đọc record từ topic. Các consumer có cùng group.id tạo thành một consumer group. Trong một group, các partition được phân phối cho các consumer thành viên để xử lý song song; tại một thời điểm, một partition chỉ được gán cho tối đa một consumer trong cùng group.
+Consumers read records from topics. Consumers sharing the same group.id form a consumer group. Within a group, partitions are distributed among member consumers for parallel processing; at any given time, a partition is assigned to at most one consumer in the same group.
 
-Các group khác nhau có thể đọc cùng một topic độc lập. Chẳng hạn:
+Different groups can read the same topic independently. For example:
 
-- Group fulfillment đọc orders.events để chuẩn bị giao hàng.
-- Group notification đọc cùng topic để gửi email hoặc thông báo cho khách hàng.
-- Group analytics đọc cùng topic để tổng hợp số liệu.
+- The fulfillment group reads orders.events to prepare shipments.
+- The notification group reads the same topic to send emails or notifications to customers.
+- The analytics group reads the same topic to aggregate metrics.
 
-Mỗi group có tiến độ đọc riêng cho từng partition. Điều này cho phép nhiều ứng dụng phản ứng với cùng một sự kiện mà không phải gọi trực tiếp lẫn nhau.
+Each group maintains its own reading progress for each partition. This allows multiple applications to react to the same event without calling each other directly.
 
-### Retention cho phép đọc lại dữ liệu
+### Retention Enables Re-reading Data
 
-Kafka lưu record theo chính sách retention của topic hoặc cấu hình broker, chẳng hạn theo thời gian hoặc dung lượng. Record không tự động bị xóa chỉ vì một consumer đã đọc nó. Do đó, một consumer group khác có thể đọc cùng dữ liệu, và một group có thể đọc lại dữ liệu nếu record vẫn còn trong log và tiến độ đọc được đặt lại phù hợp.
+Kafka stores records according to the topic's retention policy or broker configuration, such as by time or size. Records are not automatically deleted simply because a consumer has read them. Consequently, another consumer group can read the same data, and a group can re-read data as long as records remain in the log and the reading position is reset appropriately.
 
-Với topic dùng log compaction, Kafka có thể giữ lại giá trị mới nhất theo key thay vì giữ mọi phiên bản cũ. Vì vậy, cần chọn chính sách lưu trữ dựa trên mục đích dữ liệu; không nên mặc định mọi topic đều lưu lịch sử đầy đủ vô thời hạn.
+For topics using log compaction, Kafka can retain the latest value per key instead of keeping every historical version. Therefore, choose storage policies based on the data's purpose; do not assume every topic preserves full history indefinitely.
 
-## 5. Vì sao phân biệt ba khái niệm lại quan trọng?
+## 5. Why Does Distinguishing the Three Concepts Matter?
 
-Phân biệt đúng giúp giải quyết các vấn đề thiết kế thường gặp:
+Properly distinguishing them helps solve common design issues:
 
-| Câu hỏi thiết kế | Khái niệm cần tập trung | Điều cần quyết định |
+| Design Question | Concept to Focus On | What Needs to Be Decided |
 |---|---|---|
-| Dịch vụ cần thông báo điều gì? | Sự kiện | Tên, ý nghĩa nghiệp vụ, thời điểm và dữ liệu của event |
-| Dữ liệu được đóng gói ra sao? | Thông điệp/record | Key, value, headers, serialization và schema |
-| Dữ liệu được nhóm và đọc liên tục thế nào? | Luồng sự kiện | Topic, partition, key, consumer group và retention |
-| Làm sao giữ thứ tự cho một đơn hàng? | Luồng và partition | Chọn key theo orderId, kiểm tra quy tắc phân vùng |
-| Làm sao tránh xử lý một sự kiện hai lần? | Sự kiện và consumer | Dùng eventId, xử lý idempotent và quản lý offset phù hợp |
-| Làm sao cho dịch vụ mới đọc dữ liệu cũ? | Luồng và retention | Chính sách lưu trữ và vị trí bắt đầu đọc của consumer group |
+| What does the service need to announce? | Event | Event name, business meaning, timestamp, and payload data |
+| How is the data packaged? | Message/record | Key, value, headers, serialization, and schema |
+| How is the data grouped and read continuously? | Event stream | Topic, partition, key, consumer group, and retention |
+| How to keep order for an order? | Stream and partition | Choose key by orderId, verify partitioning rules |
+| How to avoid processing an event twice? | Event and consumer | Use eventId, idempotent processing, and proper offset management |
+| How to let a new service read old data? | Stream and retention | Retention policy and starting read position of the consumer group |
 
-Một số nguyên tắc thực hành:
+Some practical principles:
 
-- **Đặt tên event theo sự thật đã xảy ra.** PaymentCaptured nói rõ việc thanh toán đã được ghi nhận; CapturePayment là một yêu cầu thực hiện hành động.
-- **Dùng event ID ổn định.** Khi consumer gặp lại cùng một sự kiện do retry, khởi động lại hoặc cơ chế giao nhận, eventId hỗ trợ nhận diện và chống áp dụng tác động nghiệp vụ nhiều lần.
-- **Thiết kế schema có phiên bản.** Producer và consumer có thể được triển khai ở thời điểm khác nhau. Schema rõ ràng và quy tắc tương thích giúp tránh làm hỏng consumer cũ khi bổ sung trường.
-- **Chọn key theo nhu cầu thứ tự và phân phối tải.** Key theo thực thể giúp gom sự kiện liên quan vào cùng partition, nhưng một key quá nóng có thể tạo partition mất cân bằng.
-- **Không dùng offset thay cho định danh nghiệp vụ.** Offset chỉ có ý nghĩa trong một partition; eventId, orderId hoặc mã nghiệp vụ mới phù hợp cho đối chiếu và liên kết dữ liệu.
-- **Thiết kế consumer có thể xử lý lặp.** Consumer có thể đọc lại record sau lỗi hoặc khi tiến độ commit chưa phản ánh chính xác tác động đã thực hiện. Các thao tác ghi dữ liệu nên có cơ chế idempotency hoặc phối hợp giao dịch phù hợp.
+- **Name events after facts that happened.** PaymentCaptured clearly states that payment was recorded; CapturePayment is a request to perform an action.
+- **Use a stable event ID.** When a consumer encounters the same event again due to retries, restarts, or delivery semantics, eventId helps identify it and prevent applying business side effects multiple times.
+- **Design versioned schemas.** Producers and consumers may be deployed at different times. Clear schemas and compatibility rules help avoid breaking older consumers when adding fields.
+- **Choose keys based on ordering and load distribution needs.** Entity-based keys group related events into the same partition, but an overly hot key can create an unbalanced partition.
+- **Do not use offset as a business identifier.** An offset is meaningful only within a partition; eventId, orderId, or business codes are what belong in reconciliation and data linking.
+- **Design consumers to handle redelivery.** A consumer may re-read a record after an error or when committed progress does not accurately reflect already executed side effects. Data writes should have idempotency or appropriate transaction coordination mechanisms.
 
-## 6. Những nhầm lẫn thường gặp
+## 6. Common Misconceptions
 
-**“Mọi message đều là event.”** Không đúng. Message chỉ nói đến đơn vị truyền tải. Một message có thể mang command, request, response hoặc tín hiệu kỹ thuật. Chỉ gọi nó là event khi nội dung thực sự ghi nhận một sự việc đã xảy ra.
+**"Every message is an event."** Incorrect. A message only refers to the unit of transmission. A message can carry a command, request, response, or technical signal. Call it an event only when its content actually records something that happened.
 
-**“Kafka topic chính là một luồng có thứ tự toàn phần.”** Không đúng khi topic có nhiều partition. Kafka giữ thứ tự trong từng partition; giữa các partition không có thứ tự tổng thể được đảm bảo.
+**"A Kafka topic is a totally ordered stream."** Incorrect when a topic has multiple partitions. Kafka preserves order within each partition; across partitions there is no guaranteed global order.
 
-**“Consumer đọc xong thì Kafka xóa message.”** Không đúng với cách Kafka lưu log. Record được giữ theo chính sách retention hoặc compaction, độc lập với việc một consumer group đã đọc đến đâu.
+**"Once a consumer finishes reading, Kafka deletes the message."** Incorrect regarding how Kafka stores logs. Records are kept according to retention or compaction policies, independent of how far a consumer group has read.
 
-**“Offset cho biết sự kiện xảy ra lúc nào.”** Không đúng. Offset là vị trí trong partition. Muốn biết thời điểm nghiệp vụ, hãy lưu occurredAt; muốn biết vị trí record trong Kafka, hãy dùng partition và offset.
+**"Offset tells when the event happened."** Incorrect. Offset is the position in a partition. To know the business occurrence time, store occurredAt; to know the record's position in Kafka, use partition and offset.
 
-**“Có event stream nghĩa là đã triển khai event sourcing.”** Không nhất thiết. Event streaming là cách công bố, lưu trữ và xử lý luồng record. Event sourcing là một cách thiết kế trạng thái nghiệp vụ, trong đó lịch sử sự kiện được dùng làm nguồn dữ liệu để tái dựng trạng thái. Một hệ thống dùng Kafka để truyền event không tự động trở thành hệ thống event sourcing; điều đó còn phụ thuộc vào mô hình lưu trữ, tính đầy đủ của lịch sử và quy tắc khôi phục trạng thái.
+**"Having an event stream means you have implemented event sourcing."** Not necessarily. Event streaming is a way to publish, store, and process streams of records. Event sourcing is a way of designing business state where the history of events serves as the source of data to reconstruct state. A system using Kafka to transmit events does not automatically become an event sourcing system; that depends on the storage model, completeness of history, and state recovery rules.
 
-## 7. Tự kiểm tra cách hiểu
+## 7. Check Your Understanding
 
-1. OrderPlaced là gì? — Là sự kiện, vì nó ghi nhận đơn hàng đã được đặt.
-2. JSON chứa OrderPlaced được producer gửi vào Kafka là gì? — Là value của một Kafka record; record đó là đơn vị thông điệp được truyền tải.
-3. Chuỗi OrderPlaced, PaymentAuthorized, OrderShipped được đọc liên tục là gì? — Là một luồng sự kiện.
-4. ShipOrder là gì? — Là command, vì nó yêu cầu thực hiện hành động giao hàng.
-5. Hai consumer group đọc cùng một topic có dùng chung tiến độ offset không? — Không. Mỗi group quản lý tiến độ riêng.
-6. Nếu hai sự kiện có cùng key trong cùng partition, Kafka có giữ thứ tự ghi của chúng không? — Có, trong partition đó. Không thể suy rộng thành thứ tự toàn cục giữa nhiều partition.
+1. What is OrderPlaced? — It is an event, because it records that an order has been placed.
+2. What is the JSON containing OrderPlaced sent to Kafka by the producer? — It is the value of a Kafka record; that record is the unit of message being transmitted.
+3. What is the continuously read sequence OrderPlaced, PaymentAuthorized, OrderShipped? — It is an event stream.
+4. What is ShipOrder? — It is a command, because it requests performing a shipping action.
+5. Do two consumer groups reading the same topic share offset progress? — No. Each group manages its own progress.
+6. If two events have the same key in the same partition, does Kafka preserve their write order? — Yes, within that partition. This cannot be generalized into global order across multiple partitions.
 
-Khi thiết kế một luồng Kafka, hãy bắt đầu từ ý nghĩa nghiệp vụ của sự kiện, xác định record cần mang dữ liệu và metadata nào, sau đó mới chọn topic, key, partition và consumer group. Cách đi từ ý nghĩa đến cách truyền tải rồi đến cách tổ chức luồng giúp hệ thống dễ mở rộng, dễ theo dõi và dễ xử lý lại khi cần.
-
+When designing a Kafka stream, start from the business meaning of the event, determine what data and metadata the record needs to carry, and only then choose the topic, key, partition, and consumer group. Going from meaning to transport and then to stream organization makes the system easier to scale, easier to observe, and easier to reprocess when needed.

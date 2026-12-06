@@ -1,43 +1,43 @@
-# Validator tách riêng và quy ước tìm bean trong Spring Web Flow
+# Separate Validators and Bean Lookup Conventions in Spring Web Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), một `view-state` thường nhận dữ liệu từ form, bind vào model rồi kiểm tra trước khi cho phép người dùng chuyển sang bước tiếp theo. Khi quy tắc kiểm tra chỉ có vài dòng, có thể đặt logic validation ngay trên model. Nhưng khi quy tắc nghiệp vụ dài, cần dùng lại ở nhiều màn hình hoặc phụ thuộc service/repository, tách validator thành một bean riêng sẽ giúp code dễ kiểm thử và bảo trì hơn.
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), a `view-state` typically receives form data, binds it to a model, and validates it before allowing the user to move to the next step. When validation rules are only a few lines long, you can place them directly on the model. However, when business rules grow lengthy, need reuse across multiple screens, or depend on services/repositories, extracting the validator into a dedicated bean makes code easier to test and maintain.
 
-Spring Web Flow hỗ trợ cách xác định validator theo **quy ước tên bean dựa trên model**. Ví dụ view-state dùng model `booking` thì validator tương ứng được đặt tên `bookingValidator`. Nhờ quy ước này, flow có thể tìm validator dành cho model mà không phải viết lại lời gọi validator ở mọi transition. Bài cũng trình bày cách gọi validation theo quy ước trên model, cách ghi lỗi vào `MessageContext` và cách phân biệt validation với binding/conversion.
+Spring Web Flow supports resolving validators via a **model-based bean naming convention**. For example, if a `view-state` uses model `booking`, the corresponding validator is named `bookingValidator`. Through this convention, the flow locates the validator for the model without rewriting explicit validator calls on every transition. This lesson also covers convention-based validation on the model, recording errors in `MessageContext`, and distinguishing validation from binding/conversion.
 
-## 1. Vì sao nên tách validator khỏi model?
+## 1. Why separate the validator from the model?
 
-Giả sử flow đặt phòng có model `booking` với các trường tên khách, email, ngày nhận phòng và số khách. Quy tắc kiểm tra ban đầu có thể chỉ là “tên khách không được trống”. Sau đó yêu cầu tăng lên:
+Suppose a booking flow has a `booking` model with fields for guest name, email, check-in date, and guest count. Initially, the rule might simply be "guest name must not be blank". Later, requirements expand:
 
-- Email phải đúng định dạng và chưa được dùng cho một booking đang hoạt động.
-- Ngày nhận phòng phải trong tương lai và nằm trong thời gian khách sạn mở bán.
-- Số khách không vượt sức chứa của loại phòng.
-- Mã khuyến mại còn hiệu lực tại ngày nhận phòng.
-- Người dùng hiện tại có quyền sửa booking được truyền vào flow.
+- Email must be validly formatted and not already used by an active booking.
+- Check-in date must be in the future and within the hotel's open booking window.
+- Guest count must not exceed the room type's capacity.
+- Promo code must be valid on the check-in date.
+- The current user must have permission to edit the booking passed into the flow.
 
-Nếu đặt toàn bộ logic này trong JavaBean `BookingForm`, model sẽ vừa chứa dữ liệu, vừa truy cập service, vừa biết cách tạo thông báo. Điều đó làm model khó tái sử dụng và khó kiểm thử độc lập.
+Putting all this logic inside the `BookingForm` JavaBean forces the model to hold data, call services, and construct messages at the same time. That makes the model harder to reuse and harder to test in isolation.
 
-Có thể tách trách nhiệm:
+Responsibilities can be separated:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `BookingForm` | Chứa dữ liệu người dùng nhập và các getter/setter |
-| `BookingValidator` | Kiểm tra tính hợp lệ của dữ liệu booking |
-| `BookingPolicyService` | Thực hiện quy tắc nghiệp vụ cần truy cập dữ liệu hoặc hệ thống bên ngoài |
-| Spring Web Flow | Gọi validation theo vòng đời view-state và quyết định có cho transition tiếp tục không |
-| `MessageContext` | Chứa lỗi/thông báo để view hiển thị |
+| `BookingForm` | Holds user-entered data and getters/setters |
+| `BookingValidator` | Validates booking data |
+| `BookingPolicyService` | Evaluates business rules requiring database or external system access |
+| Spring Web Flow | Invokes validation during the `view-state` lifecycle and decides whether transitions proceed |
+| `MessageContext` | Holds errors/messages for the view to display |
 
-Validator tách riêng giúp model nhẹ hơn, dễ dùng lại trong nhiều flow và dễ viết unit test. Tuy nhiên, validator vẫn nên tập trung vào **kiểm tra**; thao tác ghi database, đặt phòng hoặc thanh toán thuộc service nghiệp vụ.
+A separate validator keeps the model lightweight, easy to reuse across flows, and simple to unit-test. Still, the validator should focus on **checking**; writing to the database, booking rooms, or processing payments belongs in business services.
 
-## 2. Hai cách tổ chức validation thường gặp
+## 2. Two common ways to organize validation
 
-Spring Web Flow hỗ trợ validation theo quy ước trên model và validation bằng một validator tách riêng.
+Spring Web Flow supports both convention-based validation on the model and a separate validator bean.
 
-| Cách | Nơi đặt logic | Quy ước |
+| Approach | Where logic lives | Convention |
 | --- | --- | --- |
-| Validation by convention trên model | Method trên model có tên theo state | `validate` + state ID, ví dụ `validateEnterBookingDetails(ValidationContext)` |
-| Validator bean riêng | Spring bean triển khai `org.springframework.binding.validation.Validator` | Tên model + hậu tố `Validator`, ví dụ `bookingValidator` |
+| Validation by convention on the model | Method on the model named after the state | `validate` + state ID, e.g. `validateEnterBookingDetails(ValidationContext)` |
+| Separate validator bean | Spring bean implementing `org.springframework.binding.validation.Validator` | Model name + `Validator` suffix, e.g. `bookingValidator` |
 
-Hai cách cùng có thể đưa lỗi vào `MessageContext`. Khi chọn validator riêng, Web Flow tìm bean theo quy ước tên dựa trên model. Một số ví dụ:
+Both approaches record errors in `MessageContext`. When choosing a separate validator, Web Flow looks up the bean using a convention derived from the model name. Examples:
 
 ```text
 Model name:       booking
@@ -50,11 +50,11 @@ Model name:       payment
 Validator bean:   paymentValidator
 ```
 
-Quy ước này cần được giữ nhất quán trong application context. Nếu dùng nhiều validator cho cùng một model hoặc muốn thay đổi cách phân giải validator, hãy cấu hình rõ theo API của phiên bản Web Flow đang chạy.
+Keep this naming consistent across your application context. If you use multiple validators for one model or want to customize how validators are resolved, configure it explicitly using your Web Flow version's API.
 
-## 3. Model và view-state làm cơ sở cho việc tìm validator
+## 3. Model and view-state as the basis for validator lookup
 
-Giả sử flow có model tên `booking`:
+Suppose the flow has a model named `booking`:
 
 ```java
 package com.example.booking;
@@ -93,7 +93,7 @@ public class BookingForm {
 }
 ```
 
-Trong flow XML:
+In the flow XML:
 
 ```xml
 <var name="booking" class="com.example.booking.BookingForm" />
@@ -111,20 +111,20 @@ Trong flow XML:
 </view-state>
 ```
 
-Thuộc tính `model="booking"` xác định object được bind ở view-state. Tên model này cũng là cơ sở cho quy ước tìm validator tương ứng `bookingValidator`.
+The `model="booking"` attribute identifies the object bound in the `view-state`. This model name is also the basis for resolving the corresponding validator bean `bookingValidator`.
 
-Cần phân biệt hai tên:
+Distinguish these two names carefully:
 
-- `enterBookingDetails` là **ID của view-state**; nó được dùng trong quy ước tìm method validation trên model.
-- `booking` là **tên model**; nó được dùng trong quy ước tìm validator bean tách riêng.
+- `enterBookingDetails` is the **view-state ID**; it is used in the convention for finding a validation method on the model.
+- `booking` is the **model name**; it is used in the convention for finding a separate validator bean.
 
-Vì vậy, đổi state ID có thể ảnh hưởng tên method `validateEnterBookingDetails`, trong khi đổi model name có thể ảnh hưởng tên bean `bookingValidator`. Khi refactor flow XML, hãy rà cả hai quy ước.
+Therefore, renaming a state ID affects method names like `validateEnterBookingDetails`, whereas renaming the model affects bean names like `bookingValidator`. When refactoring flow XML, check both conventions.
 
-## 4. Tạo validator bean riêng
+## 4. Creating a separate validator bean
 
-Validator riêng triển khai interface `org.springframework.binding.validation.Validator`. Interface này nhận model cần kiểm tra và `ValidationContext` để ghi lỗi.
+A separate validator implements `org.springframework.binding.validation.Validator`. This interface receives the model to validate and a `ValidationContext` for recording errors.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.booking;
@@ -153,7 +153,7 @@ public class BookingValidator implements Validator {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("guestName")
-                    .defaultText("Vui lòng nhập tên khách.")
+                    .defaultText("Please enter guest name.")
                     .build());
         }
 
@@ -162,7 +162,7 @@ public class BookingValidator implements Validator {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("email")
-                    .defaultText("Vui lòng nhập email hợp lệ.")
+                    .defaultText("Please enter a valid email.")
                     .build());
         }
 
@@ -171,33 +171,33 @@ public class BookingValidator implements Validator {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("guestCount")
-                    .defaultText("Số khách phải lớn hơn 0.")
+                    .defaultText("Guest count must be greater than 0.")
                     .build());
         } else if (!bookingPolicyService
                 .isGuestCountAllowed(booking.getGuestCount())) {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("guestCount")
-                    .defaultText("Số khách vượt sức chứa của phòng.")
+                    .defaultText("Guest count exceeds room capacity.")
                     .build());
         }
     }
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `validate(Object model, ValidationContext context)` nhận model mà view-state đang sử dụng.
-- `context.getMessageContext()` trả về nơi ghi các lỗi validation.
-- `MessageBuilder.error()` tạo thông báo lỗi.
-- `source("email")` liên kết lỗi với field `email` để view có thể hiển thị đúng vị trí.
-- `BookingPolicyService` được inject để kiểm tra quy tắc phụ thuộc nghiệp vụ.
+- `validate(Object model, ValidationContext context)` receives the model used by the `view-state`.
+- `context.getMessageContext()` returns where validation errors are recorded.
+- `MessageBuilder.error()` builds an error message.
+- `source("email")` links the error to the `email` field so the view renders it in the right place.
+- `BookingPolicyService` is injected to check rules dependent on business logic.
 
-Đoạn kiểm tra email dùng `contains("@")` chỉ để minh họa luồng tạo lỗi. Ứng dụng thật nên dùng validator định dạng email phù hợp, chuẩn hóa input và tránh tự viết regex quá đơn giản. Việc kiểm tra email đã tồn tại cũng cần xử lý race condition ở database/service khi tạo booking.
+Checking email with `contains("@")` only illustrates the error-creation flow. Real applications should use an appropriate email validator, normalize input, and avoid overly simplistic regexes. Checking whether an email already exists must also handle database/service race conditions when creating a booking.
 
-## 5. Đăng ký bean theo quy ước tên
+## 5. Registering the bean by naming convention
 
-Trong Spring application context, khai báo bean với tên theo model cộng hậu tố `Validator`:
+In the Spring application context, declare the bean named after the model plus the `Validator` suffix:
 
 ```xml
 <bean id="bookingValidator"
@@ -207,9 +207,9 @@ Trong Spring application context, khai báo bean với tên theo model cộng h�
 </bean>
 ```
 
-Với model `booking`, bean có tên `bookingValidator` là validator tương ứng theo quy ước. Nếu model trong view-state đổi thành `registration`, tên validator theo cùng quy ước sẽ là `registrationValidator`.
+For model `booking`, the bean named `bookingValidator` is the matching convention validator. If the model in the `view-state` changes to `registration`, the corresponding validator bean name by convention becomes `registrationValidator`.
 
-Cấu hình flow:
+Flow configuration:
 
 ```xml
 <var name="booking" class="com.example.booking.BookingForm" />
@@ -227,13 +227,13 @@ Cấu hình flow:
 </view-state>
 ```
 
-Khi validation của view-state được thực hiện, Web Flow có thể phân giải validator bean theo tên model. Không cần đặt một lời gọi service ghi dữ liệu trong binder; validator chỉ kiểm tra và ghi message.
+When `view-state` validation executes, Web Flow resolves the validator bean from the model name. Do not place data-writing service calls inside the binder; the validator only checks and records messages.
 
-Nếu ứng dụng có custom validation resolver hoặc cấu hình flow builder services riêng, hãy xác nhận bean được phân giải theo quy tắc nào. Không tạo hai bean trùng tên trong cùng context hoặc đổi tên bean mà quên cập nhật nơi tham chiếu.
+If the application has a custom validation resolver or custom flow builder services configuration, verify which lookup rules resolve the bean. Do not create two beans with the same name in the same context or rename a bean without updating references.
 
-## 6. Method validation theo state và bean validator khác nhau thế nào?
+## 6. How do state validation methods and validator beans differ?
 
-Khi không cần validator riêng, có thể đặt method trên model với tên dựa theo state ID:
+When a separate validator is unnecessary, you can put a method on the model named after the state ID:
 
 ```java
 package com.example.booking;
@@ -246,7 +246,7 @@ public class BookingForm {
     private String guestName;
     private String email;
 
-    // Getter/setter
+    // Getters/setters
 
     public void validateEnterBookingDetails(
             ValidationContext context) {
@@ -256,31 +256,31 @@ public class BookingForm {
                     new MessageBuilder()
                             .error()
                             .source("guestName")
-                            .defaultText("Vui lòng nhập tên khách.")
+                            .defaultText("Please enter guest name.")
                             .build());
         }
     }
 }
 ```
 
-Khi view-state có ID `enterBookingDetails` và model `booking`, method theo quy ước là `validateEnterBookingDetails(ValidationContext)`.
+When the `view-state` has ID `enterBookingDetails` and model `booking`, the convention method is `validateEnterBookingDetails(ValidationContext)`.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Method trên model | Validator bean |
+| Criterion | Method on model | Validator bean |
 | --- | --- | --- |
-| Tên theo quy ước | `validate` + state ID | Tên model + `Validator` |
-| Tham số | `ValidationContext` | `Object model` và `ValidationContext` |
-| Có thể dùng service | Có thể, nhưng model phải nhận dependency | Có thể inject dependency qua Spring |
-| Tái sử dụng | Thường gắn với model/state | Dễ dùng lại cho nhiều view/flow |
-| Mức độ tách biệt | Model kiêm validation | Validation nằm trong bean riêng |
-| Phù hợp | Quy tắc đơn giản, đặc thù một state | Quy tắc nghiệp vụ phức tạp hoặc cần dùng lại |
+| Naming convention | `validate` + state ID | Model name + `Validator` |
+| Parameters | `ValidationContext` | `Object model` and `ValidationContext` |
+| Can use services | Possible, but model must receive dependencies | Can inject dependencies via Spring |
+| Reusability | Usually tied to one model/state | Easy to reuse across views/flows |
+| Separation of concerns | Model handles validation too | Validation lives in a separate bean |
+| Best fit | Simple rules specific to one state | Complex or reusable business rules |
 
-Không nên triển khai cả hai cách cùng kiểm tra một quy tắc nếu không có chủ đích. Nếu cả model convention và bean validator cùng chạy, người dùng có thể nhận thông báo trùng lặp hoặc cùng một lỗi được kiểm tra hai lần.
+Do not implement both approaches to check the exact same rule unintentionally. If both the model convention method and a validator bean run, users may receive duplicate messages or have the same rule evaluated twice.
 
-## 7. Khi nào validator được gọi?
+## 7. When is the validator invoked?
 
-Validation thường diễn ra khi người dùng gửi một event từ `view-state` có binding model và transition cần kiểm tra dữ liệu. Trình tự khái quát:
+Validation typically runs when the user submits an event from a `view-state` that binds a model and has a transition requiring validation. General sequence:
 
 ```mermaid
 sequenceDiagram
@@ -292,21 +292,21 @@ sequenceDiagram
 
     B->>W: POST form + event continue
     W->>M: Bind request values
-    W->>W: Conversion và kiểm tra binding
-    W->>V: Validate model theo view-state
-    V->>V: Kiểm tra quy tắc dữ liệu/nghiệp vụ
-    V-->>W: MessageContext có hoặc không có lỗi
-    alt Có lỗi
-        W-->>B: Render lại view với messages
-    else Không có lỗi
-        W->>T: Xử lý event continue
-        T-->>B: Hiển thị reviewBooking
+    W->>W: Conversion and binding checks
+    W->>V: Validate model per view-state
+    V->>V: Check data/business rules
+    V-->>W: MessageContext with or without errors
+    alt Has errors
+        W-->>B: Re-render view with messages
+    else No errors
+        W->>T: Process event continue
+        T-->>B: Render reviewBooking
     end
 ```
 
-Nếu binding/conversion đã thất bại, model có thể chưa ở trạng thái phù hợp để validator thực hiện toàn bộ kiểm tra. Do đó cần đọc lỗi theo thứ tự: request field → binding → conversion → validation → transition.
+If binding/conversion already failed, the model may not be in a state where the validator can evaluate all checks. Therefore, inspect errors in order: request fields → binding → conversion → validation → transition.
 
-Các transition có thể điều chỉnh việc binding/validation:
+Transitions can adjust binding/validation behavior:
 
 ```xml
 <view-state id="enterBookingDetails"
@@ -320,44 +320,44 @@ Các transition có thể điều chỉnh việc binding/validation:
 </view-state>
 ```
 
-`bind="false"` bỏ qua binding và validation gắn với việc bind model cho event Hủy. Điều này hữu ích khi form đang trống nhưng người dùng vẫn cần thoát.
+`bind="false"` skips binding and validation tied to model binding for the Cancel event. This is helpful when the form is blank yet the user still needs to exit.
 
-Nếu muốn vẫn bind dữ liệu nhưng bỏ qua validation cho một transition cụ thể, có thể dùng thuộc tính `validate="false"` theo cú pháp mà phiên bản Web Flow hỗ trợ. Chỉ dùng khi event đó không thực hiện hành động nghiệp vụ đòi hỏi dữ liệu hợp lệ.
+If you want to keep binding data while skipping validation for a specific transition, use `validate="false"` per the syntax supported by your Web Flow version. Use it only when that event does not trigger business actions requiring validated data.
 
-## 8. Gọi validator tường minh khi cần kiểm soát thứ tự
+## 8. Invoking the validator explicitly when ordering matters
 
-Quy ước tìm validator bean phù hợp cho validation gắn với model/view-state. Có trường hợp ứng dụng cần gọi một validator ở **một thời điểm cụ thể**, hoặc kiểm tra một phần dữ liệu trước khi chuyển sang action khác. Khi đó có thể tham chiếu bean tường minh trong flow expression hoặc thông qua một action wrapper.
+Convention-based validator lookup suits validation tied to a model/`view-state`. Sometimes an application needs to call a validator at **a specific point**, or validate a subset of data before invoking another action. In such cases, you can reference the bean explicitly in a flow expression or via an action wrapper.
 
-Nếu gọi validator trực tiếp, phải truyền đúng kiểu `ValidationContext` mà hợp đồng của validator yêu cầu. `RequestContext` của flow không phải là `ValidationContext` và không thể thay thế trực tiếp cho nó. Với phần lớn flow, hãy để Web Flow gọi validator theo convention; chỉ tạo wrapper/action riêng khi thật sự cần một bước validation có thứ tự riêng và đã dùng đúng API context của phiên bản đang triển khai.
+When calling a validator directly, pass the exact `ValidationContext` type required by its contract. A flow's `RequestContext` is not a `ValidationContext` and cannot substitute for it directly. For most flows, let Web Flow invoke validators by convention; create a custom wrapper/action only when you genuinely need a separately ordered validation step using the exact context API of your deployed version.
 
-**Không gọi validator tường minh và đồng thời để convention tự gọi cùng validator cho cùng một event** nếu không muốn kiểm tra hai lần. Hãy chọn một cơ chế cho mỗi điểm validation và test thứ tự.
+**Do not call the validator explicitly while also letting convention invoke the same validator for the same event** unless you want double validation. Pick one invocation path per validation point and test the ordering.
 
-## 9. Thông báo lỗi theo field và lỗi toàn cục
+## 9. Field errors and global errors
 
-Validator có thể thêm lỗi gắn với một field hoặc lỗi không gắn với field cụ thể.
+A validator can add errors attached to a specific field or errors not attached to any single field.
 
-Lỗi theo field:
+Field error:
 
 ```java
 messages.addMessage(new MessageBuilder()
         .error()
         .source("email")
-        .defaultText("Email đã được sử dụng.")
+        .defaultText("Email is already in use.")
         .build());
 ```
 
-Lỗi toàn cục:
+Global error:
 
 ```java
 messages.addMessage(new MessageBuilder()
         .error()
-        .defaultText("Không thể hoàn tất đặt phòng với thông tin hiện tại.")
+        .defaultText("Unable to complete booking with the current information.")
         .build());
 ```
 
-Lỗi theo field giúp view hiển thị cạnh input. Lỗi toàn cục phù hợp khi nhiều field kết hợp tạo thành một vi phạm, ví dụ ngày trả phòng trước ngày nhận phòng.
+Field errors let the view render messages next to inputs. Global errors fit when multiple fields combine to create a single violation, such as check-out date preceding check-in date.
 
-Với JSP/Spring form tags, view có thể hiển thị:
+With JSP/Spring form tags, the view can render them as:
 
 ```jsp
 <form:form modelAttribute="booking"
@@ -372,54 +372,54 @@ Với JSP/Spring form tags, view có thể hiển thị:
     <form:errors cssClass="global-error" />
 
     <button type="submit" name="_eventId_continue" value="1">
-        Tiếp tục
+        Continue
     </button>
 </form:form>
 ```
 
-Với JSF hoặc Thymeleaf, cách render message khác nhau nhưng vẫn cần giữ nguyên source/error code để gắn thông báo đúng vị trí.
+With JSF or Thymeleaf, message rendering syntax differs, yet preserving `source`/error codes remains essential for placing messages in the right spot.
 
-## 10. Validator cần phối hợp với validation framework nào?
+## 10. Which validation frameworks does a validator integrate with?
 
-Spring Web Flow có thể sử dụng hạ tầng validation của Spring Binding và tích hợp với Bean Validation tùy cấu hình. Cần phân biệt:
+Spring Web Flow can use Spring Binding's validation infrastructure and integrate with Bean Validation depending on configuration. Distinguish among them:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| `org.springframework.binding.validation.Validator` | Validator theo hợp đồng của Spring Binding, nhận model và `ValidationContext` |
-| Method `validate${stateId}` | Validation by convention trên model |
-| Bean Validation (`@NotNull`, `@Size`, `@Email`, ...) | Khai báo constraint trên thuộc tính/đối tượng |
-| Spring `org.springframework.validation.Validator` | Hợp đồng validator phổ biến của Spring Framework, nhận object và `Errors` |
-| Service nghiệp vụ | Kiểm tra điều kiện cần truy cập repository, quyền hoặc hệ thống khác |
+| `org.springframework.binding.validation.Validator` | Validator under Spring Binding's contract, receiving model and `ValidationContext` |
+| Method `validate${stateId}` | Validation by convention on the model |
+| Bean Validation (`@NotNull`, `@Size`, `@Email`, ...) | Declarative constraints on properties/classes |
+| Spring `org.springframework.validation.Validator` | Standard Spring Framework validator contract, receiving object and `Errors` |
+| Business service | Checks conditions needing repository access, permissions, or external systems |
 
-Không được nhầm `org.springframework.binding.validation.Validator` với `org.springframework.validation.Validator`. Hai interface có package và chữ ký khác nhau. Nếu muốn dùng validator của Spring Framework, cần adapter/wrapper hoặc cấu hình tích hợp được phiên bản Web Flow hỗ trợ.
+Do not confuse `org.springframework.binding.validation.Validator` with `org.springframework.validation.Validator`. The two interfaces live in different packages and have different method signatures. To use a Spring Framework validator, use an adapter/wrapper or integration configuration supported by your Web Flow version.
 
-Bean Validation annotation cũng không tự đảm bảo mọi quy tắc được chạy. Cần có provider, validator factory và flow builder services/cấu hình phù hợp. Hãy kiểm thử annotation thật sự được kích hoạt khi submit view-state.
+Bean Validation annotations also do not guarantee rules execute on their own. You need a provider, validator factory, and suitable flow builder services/configuration. Test that annotations are actually triggered when submitting the `view-state`.
 
-## 11. Phân biệt lỗi binding, conversion và validator bean
+## 11. Distinguishing binding, conversion, and validator bean errors
 
-| Hiện tượng | Lớp chịu trách nhiệm | Cách xử lý |
+| Symptom | Responsible layer | How to handle |
 | --- | --- | --- |
-| Field không có trong request hoặc tên sai | Binding | Kiểm tra path/name, model và binder |
-| Chuỗi không chuyển thành kiểu Java | Conversion | Cấu hình converter/formatter và hiển thị lỗi chuyển kiểu |
-| Trường bắt buộc rỗng | Required binding | Khai báo `required="true"` ở binding |
-| Email sai định dạng | Validator | Thêm constraint hoặc logic kiểm tra định dạng |
-| Số khách vượt sức chứa | Validator/service nghiệp vụ | Kiểm tra policy từ server |
-| Booking không thuộc người dùng | Authorization/service | Kiểm tra quyền; không coi đây chỉ là lỗi form |
-| Phòng vừa bị người khác đặt | Nghiệp vụ đồng thời | Kiểm tra lại khi xác nhận và xử lý conflict |
+| Field missing from request or wrong name | Binding | Check path/name, model, and binder |
+| String fails to convert to Java type | Conversion | Configure converter/formatter and show conversion error |
+| Required field is blank | Required binding | Declare `required="true"` on binding |
+| Invalid email format | Validator | Add constraint or format check logic |
+| Guest count exceeds room capacity | Business validator/service | Check server-side policy |
+| Booking does not belong to user | Authorization/service | Enforce permissions; never treat solely as a form error |
+| Room just booked by another user | Concurrent business rule | Recheck at confirmation and handle conflict |
 
-Validator không thể sửa một field đã không được bind đúng hoặc converter đã thất bại. Ngược lại, binding thành công không có nghĩa dữ liệu hợp lệ. Chẩn đoán theo từng lớp giúp tránh thêm validator bean để giải quyết nhầm lỗi input mapping.
+A validator cannot fix a field that failed to bind properly or failed conversion. Conversely, successful binding does not mean data is valid. Diagnosing layer by layer prevents adding validator code to work around input-mapping mistakes.
 
-## 12. Vòng đời bean và an toàn khi nhiều flow chạy đồng thời
+## 12. Bean lifecycle and safety across concurrent flows
 
-Spring bean mặc định thường là singleton. Một `bookingValidator` singleton có thể được nhiều người dùng gọi đồng thời. Vì vậy:
+Spring beans are singletons by default. A singleton `bookingValidator` can be invoked concurrently by multiple users. Therefore:
 
-- Không lưu model hiện tại, user ID hoặc lỗi của một lần validate vào instance field.
-- Dùng biến local trong method `validate`.
-- Dependency service được inject nên an toàn theo thiết kế của chính service.
-- Không giữ `ValidationContext` hoặc `MessageContext` sau khi method kết thúc.
-- Nếu validator cần cache, phải kiểm soát thread-safety và không trộn dữ liệu giữa các flow execution.
+- Never store the current model, user ID, or validation errors in instance fields.
+- Use local variables inside `validate`.
+- Injected service dependencies must themselves be thread-safe by design.
+- Do not retain `ValidationContext` or `MessageContext` after the method returns.
+- If a validator caches data, enforce thread safety and never leak data across flow executions.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 public class UnsafeBookingValidator implements Validator {
@@ -428,12 +428,12 @@ public class UnsafeBookingValidator implements Validator {
     @Override
     public void validate(Object model, ValidationContext context) {
         currentBooking = (BookingForm) model;
-        // Hai request đồng thời có thể ghi đè currentBooking.
+        // Two concurrent requests can overwrite currentBooking.
     }
 }
 ```
 
-Ví dụ an toàn hơn:
+Safer example:
 
 ```java
 public class BookingValidator implements Validator {
@@ -441,63 +441,63 @@ public class BookingValidator implements Validator {
     @Override
     public void validate(Object model, ValidationContext context) {
         BookingForm booking = (BookingForm) model;
-        // Chỉ dùng biến local trong lần gọi hiện tại.
+        // Use only local variables within the current invocation.
     }
 }
 ```
 
-Đối tượng model và context thuộc request/flow execution cụ thể; không giữ chúng trong validator singleton hoặc chia sẻ sang thread khác.
+Model and context objects belong to a specific request/flow execution; never store them on a singleton validator or share them across threads.
 
-## 13. Kiểm thử validator riêng và quy ước tìm bean
+## 13. Testing separate validators and bean lookup conventions
 
-Nên kiểm thử ở hai cấp độ:
+Test at two levels:
 
-**Unit test validator:** gọi trực tiếp `validate(model, context)` với model hợp lệ và không hợp lệ; xác nhận lỗi field/global được tạo đúng. Cấp này kiểm tra logic validator mà không cần chạy flow.
+**Validator unit tests:** invoke `validate(model, context)` directly with valid and invalid models; verify field/global errors are added properly. This level tests validator logic without running a flow.
 
-**Integration test Web Flow:** khởi tạo flow với view-state dùng model `booking`, đăng ký bean `bookingValidator` trong Spring context, gửi event submit và xác nhận validator được gọi. Kiểm tra cả trường hợp bean sai tên hoặc thiếu bean nếu cơ chế lookup theo convention được sử dụng.
+**Web Flow integration tests:** launch a flow with a `view-state` using model `booking`, register `bookingValidator` in the Spring context, submit an event, and verify the validator runs. Also test misnamed or missing beans when convention lookup is relied upon.
 
-Ma trận test:
+Test matrix:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Model `booking`, bean `bookingValidator` tồn tại | Validator được phân giải và thực thi theo cấu hình/convention |
-| Bean bị đổi tên thành `reservationValidator` | Không còn khớp model `booking`; test phải phát hiện cấu hình sai |
-| Tên model đổi từ `booking` sang `reservation` | Quy ước validator cần được cập nhật đồng bộ |
-| Tên state đổi | Method `validate${stateId}` theo convention cần được rà soát |
-| Email sai | Có field error gắn với `email` |
-| Số khách vượt sức chứa | Validator/service thêm lỗi nghiệp vụ phù hợp |
-| Dữ liệu hợp lệ | Transition sang `reviewBooking` |
-| Event Hủy | Không gọi validation nếu transition dùng `bind="false"` |
-| Hai request đồng thời | Không có dữ liệu/context bị rò giữa validator calls |
-| Lỗi repository | Được xử lý theo policy; không biến lỗi hạ tầng thành validation success |
+| Model `booking`, bean `bookingValidator` exists | Validator resolves and executes per config/convention |
+| Bean renamed to `reservationValidator` | No longer matches model `booking`; test catches misconfiguration |
+| Model renamed from `booking` to `reservation` | Validator naming convention must be updated in sync |
+| State renamed | Convention method `validate${stateId}` must be reviewed |
+| Invalid email | Field error attached to `email` |
+| Guest count exceeds capacity | Validator/service adds appropriate business error |
+| Valid data | Transitions to `reviewBooking` |
+| Cancel event | Skips validation if transition uses `bind="false"` |
+| Two concurrent requests | No data/context leaks between validator calls |
+| Repository failure | Handled per policy; never turns infrastructure failure into validation success |
 
-Trong integration test, đừng chỉ assert validator mock được gọi. Hãy xác nhận **state cuối**, message context và model sau binding, bởi mục tiêu là chứng minh Web Flow thật sự chặn transition khi có lỗi.
+In integration tests, do not merely assert a validator mock was called. Assert the **final state**, message context, and bound model, because the goal is proving Web Flow actually blocks transitions on errors.
 
-## 14. Lỗi thường gặp khi tách validator
+## 14. Common mistakes when separating validators
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Validator không được gọi | Bean name không khớp model convention hoặc cấu hình validation chưa dùng bean đó | Kiểm tra tên model, bean và cách cấu hình resolver |
-| `NoSuchBeanDefinitionException` | Bean không được đăng ký hoặc nằm ngoài application context được dùng bởi flow | Kiểm tra component scan/XML context |
-| Validator chạy hai lần | Vừa gọi explicit evaluate vừa bật convention validation | Chọn một đường gọi và xác nhận thứ tự |
-| Lỗi không hiện cạnh field | Message source không có `source` đúng hoặc view không render errors | Gắn source property và thêm error component |
-| Validator nhận sai model type | View-state model khác với validator mong đợi | Kiểm tra `model` và cast an toàn |
-| Lỗi dữ liệu đã được báo nhưng vẫn chuyển state | Transition/action chạy trước hoặc validation bị tắt | Kiểm tra event, bind/validate flags và thứ tự action |
-| Validator singleton giữ dữ liệu request | Lưu context/model vào field | Chỉ dùng biến local, không giữ request state |
-| Repository lỗi nhưng bị báo như dữ liệu sai | Bắt mọi exception rồi thêm validation message | Phân biệt lỗi nghiệp vụ với lỗi hạ tầng, dùng exception handling phù hợp |
+| Validator is never called | Bean name does not match model convention or validation config does not use it | Check model name, bean name, and resolver config |
+| `NoSuchBeanDefinitionException` | Bean not registered or outside the application context used by the flow | Check component scan/XML context |
+| Validator runs twice | Both explicit evaluate and convention validation enabled | Pick one invocation path and verify ordering |
+| Error does not appear next to field | Message lacks proper `source` or view omits error rendering | Set source property and add error component |
+| Validator receives wrong model type | `view-state` model differs from what validator expects | Check `model` and cast safely |
+| Errors reported yet state still transitions | Transition/action ran earlier or validation disabled | Check events, `bind`/`validate` flags, and action order |
+| Singleton validator retains request data | Storing context/model in instance fields | Use local variables only; hold no request state |
+| Repository error reported as invalid user input | Catching all exceptions and adding validation messages | Separate business errors from infrastructure failures with proper exception handling |
 
-Khi debug, bật log Web Flow và Spring Binding ở mức phù hợp:
+When debugging, enable Web Flow and Spring Binding logging at an appropriate level:
 
 ```properties
 logging.level.org.springframework.webflow=DEBUG
 logging.level.org.springframework.binding=DEBUG
 ```
 
-Tên logger cụ thể có thể thay đổi theo phiên bản. Theo dõi flow ID, state ID, model name, bean validator được chọn, event và message errors. Không ghi toàn bộ dữ liệu cá nhân vào log.
+Exact logger names may vary by version. Track flow ID, state ID, model name, selected validator bean, event, and message errors. Do not log full personal data.
 
-## 15. Bài thực hành: đổi tên model làm validator không được tìm thấy
+## 15. Practice exercise: renaming the model breaks validator lookup
 
-Một flow có cấu hình:
+A flow has the configuration:
 
 ```xml
 <var name="booking" class="com.example.booking.BookingForm" />
@@ -509,38 +509,38 @@ Một flow có cấu hình:
 </view-state>
 ```
 
-Spring context đăng ký:
+The Spring context registers:
 
 ```xml
 <bean id="bookingValidator"
       class="com.example.booking.BookingValidator" />
 ```
 
-Sau một lần refactor, developer đổi model trong flow thành `reservation` nhưng quên đổi tên bean. Validation không còn được thực hiện theo cấu hình convention như dự kiến.
+After a refactoring, a developer renames the model in the flow to `reservation` but forgets to rename the bean. Validation no longer runs via convention as expected.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Quy ước tên validator được tạo từ tên model nào?
-2. Với model `reservation`, bean name tương ứng là gì?
-3. State ID `enterBookingDetails` ảnh hưởng đến quy ước method validation nào?
-4. Vì sao không nên đặt validator hiện tại trong instance field của singleton?
-5. Cần viết integration test nào để phát hiện lỗi đổi tên?
+1. Which model name drives the validator naming convention?
+2. For model `reservation`, what is the matching bean name?
+3. Which validation method convention is affected by state ID `enterBookingDetails`?
+4. Why should the current model not be stored in an instance field of a singleton validator?
+5. What integration test should be written to catch a renaming mistake?
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- Model `booking` tương ứng bean `bookingValidator`.
-- Khi đổi model thành `reservation`, quy ước bean là `reservationValidator`.
-- Nếu dùng validation by convention trên model, state ID tạo tên method `validateEnterBookingDetails(ValidationContext)`.
-- Validator singleton được gọi đồng thời; instance field chứa model/context có thể bị request khác ghi đè.
-- Test nên khởi chạy flow với model name mới, đăng ký đúng bean, gửi dữ liệu lỗi và xác nhận view-state vẫn ở màn hình nhập cùng message error. Thêm ca bean name sai để kiểm tra wiring/convention.
+- Model `booking` corresponds to bean `bookingValidator`.
+- When renaming the model to `reservation`, the convention bean name becomes `reservationValidator`.
+- If using convention validation on the model, the state ID yields method name `validateEnterBookingDetails(ValidationContext)`.
+- Singleton validators are invoked concurrently; an instance field holding model/context can be overwritten by another request.
+- Tests should launch the flow with the new model name, register the properly named bean, submit invalid data, and assert the `view-state` stays on the input screen with error messages. Add a test case with a misnamed bean to verify wiring/convention.
 
-**Điểm cần nhớ:** Tách validator thành Spring bean giúp giữ model gọn và gom quy tắc kiểm tra vào một nơi. Với model `booking`, quy ước tên bean `bookingValidator` giúp Web Flow xác định validator tương ứng; method `validate${stateId}` là một quy ước khác, gắn với ID của view-state. Giữ hai quy ước này rõ ràng, ghi lỗi qua `MessageContext` và kiểm thử ở cả cấp validator lẫn flow execution sẽ giúp validation nhiều bước dễ bảo trì và đáng tin cậy hơn.
+**Key takeaway:** Extracting a validator into a Spring bean keeps models clean and centralizes validation rules. For model `booking`, the `bookingValidator` bean naming convention lets Web Flow locate the matching validator; `validate${stateId}` is a separate convention tied to the `view-state` ID. Keeping these two conventions clear, recording errors via `MessageContext`, and testing at both validator and flow-execution levels makes multi-step validation easier to maintain and more reliable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 2.5.x Reference Guide — Validation](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/views.html)
 - [Spring Web Flow API — ValidationContext](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/binding/validation/ValidationContext.html)
 - [Spring Binding API — Validator](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/binding/validation/Validator.html)
 - [Spring Binding API — MessageBuilder](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/binding/message/MessageBuilder.html)
 
-Đối chiếu đúng phiên bản Web Flow đang dùng, nhất là khi ứng dụng có validator tùy chỉnh, Bean Validation hoặc flow builder services riêng.
+Verify against the exact Web Flow version in use, especially when your application has custom validators, Bean Validation, or custom flow builder services.

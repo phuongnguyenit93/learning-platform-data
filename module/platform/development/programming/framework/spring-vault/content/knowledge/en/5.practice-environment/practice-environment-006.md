@@ -1,64 +1,64 @@
-# Chuẩn bị chứng thư và truststore cho bài TLS
+# Preparing Certificates and Truststores for TLS Exercises
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong **Spring Vault**, ứng dụng Java gọi HashiCorp Vault qua các API như **VaultTemplate** để đọc KV secrets, mã hóa bằng Transit, xin chứng chỉ PKI và sử dụng token hoặc lease. Trước khi Vault nhận request và đánh giá policy, ứng dụng phải thiết lập được kết nối tới **đúng máy chủ Vault**. Khi dùng HTTPS, bước này phụ thuộc vào chứng thư (certificate), tên máy chủ và chuỗi tin cậy TLS.
+In **Spring Vault**, Java applications call HashiCorp Vault through APIs such as **VaultTemplate** to read KV secrets, encrypt with Transit, request PKI certificates, and use tokens or leases. Before Vault receives a request and evaluates policies, the application must establish a connection to the **right Vault server**. When using HTTPS, this step depends on certificates, hostnames, and the TLS trust chain.
 
-Bài học thuộc chương **Môi trường thực hành**, hướng dẫn chuẩn bị một **CA cục bộ**, chứng thư TLS cho Vault server và **PKCS#12 truststore** cho JVM. Ta sẽ chạy một Vault **non-dev một node** có TLS để quan sát các lỗi thực tế như CA không tin cậy, hostname không khớp, chứng thư hết hạn và server còn sealed. Bài tập tập trung vào **xác thực máy chủ qua TLS**, khác với việc ứng dụng đăng nhập Vault bằng token hoặc AppRole.
+This lesson belongs to the **Practice Environment** chapter and guides you through preparing a **local CA**, a TLS certificate for the Vault server, and a **PKCS#12 truststore** for the JVM. We will run a **single-node non-dev** Vault with TLS to observe realistic failures such as untrusted CAs, hostname mismatches, expired certificates, and a sealed server. The exercise focuses on **server authentication via TLS**, which is distinct from the application logging into Vault with a token or AppRole.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **CA certificate**, **server certificate**, **private key**, **truststore** và **keystore**.
-2. Tạo CA thử nghiệm và ký server certificate có **Subject Alternative Name (SAN)** phù hợp địa chỉ truy cập.
-3. Cấu hình listener HTTPS của Vault và xác minh bằng **OpenSSL**, **curl** và Vault CLI.
-4. Nhập CA certificate vào truststore dạng **PKCS#12** bằng **keytool**.
-5. Cấu hình JVM để **VaultTemplate** tin cậy Vault server, đồng thời vẫn sử dụng token có quyền tối thiểu.
-6. Xác định lỗi thuộc TLS, authentication, authorization hay trạng thái Vault; lập kế hoạch xoay vòng chứng thư và kiểm thử tích hợp.
+1. Distinguish between a **CA certificate**, **server certificate**, **private key**, **truststore**, and **keystore**.
+2. Create a test CA and sign a server certificate with a **Subject Alternative Name (SAN)** matching the access address.
+3. Configure Vault's HTTPS listener and verify it using **OpenSSL**, **curl**, and the Vault CLI.
+4. Import the CA certificate into a **PKCS#12** truststore using **keytool**.
+5. Configure the JVM so **VaultTemplate** trusts the Vault server while still using a least-privilege token.
+6. Identify whether an error belongs to TLS, authentication, authorization, or Vault state; plan certificate rotation and integration testing.
 
-**Giới hạn:** Toàn bộ lệnh dùng cho phòng lab cục bộ với dữ liệu giả. Khóa CA tự tạo, chứng thư ngắn hạn, storage một node và cách nhập thủ công thông tin quản trị chỉ phù hợp môi trường học. Trong vận hành thật cần quản lý CA, bảo vệ private key, HA, backup, seal/unseal, audit, quy trình cấp lại chứng thư và quyền truy cập theo workload.
+**Limitations:** All commands are for a local lab using mock data. Self-signed CA keys, short-lived certificates, single-node storage, and manual entry of administrative credentials are strictly for learning environments. Real operations require CA management, private key protection, HA, backups, seal/unseal, auditing, certificate re-issuance workflows, and workload-scoped access control.
 
-## 2. Mô hình TLS và các loại tệp
+## 2. TLS Model and File Types
 
 ~~~mermaid
 flowchart LR
-    CA["CA của phòng lab<br/>ca.crt / ca.key"] -->|"ký"| Cert["Vault server<br/>vault.crt / vault.key"]
-    CA -->|"nhập chứng thư CA"| Store["JVM truststore<br/>vault-truststore.p12"]
-    Client["Java / VaultTemplate"] -->|"HTTPS, kiểm tra SAN<br/>và chain tới CA"| Cert
-    Client -->|"tải trust anchors"| Store
+    CA["Lab CA<br/>ca.crt / ca.key"] -->|"signs"| Cert["Vault server<br/>vault.crt / vault.key"]
+    CA -->|"import CA cert"| Store["JVM truststore<br/>vault-truststore.p12"]
+    Client["Java / VaultTemplate"] -->|"HTTPS, verify SAN<br/>and chain to CA"| Cert
+    Client -->|"loads trust anchors"| Store
     Cert --> Vault["Vault listener :8200"]
-    Client -. "sau TLS: client token" .-> Vault
+    Client -. "after TLS: client token" .-> Vault
 ~~~
 
-| Thành phần | Ai sử dụng? | Có bí mật không? | Vai trò |
+| Component | Used by | Sensitive secret? | Role |
 | --- | --- | --- | --- |
-| **ca.key** | Người quản trị CA | **Có, rất nhạy cảm** | Ký các chứng thư thử nghiệm |
-| **ca.crt** | Máy khách và người xác minh chuỗi chứng thư | Không | Chứng thư gốc được tin cậy (trust anchor) |
-| **vault.key** | Vault server | **Có** | Chứng minh server sở hữu khóa riêng ứng với chứng thư |
-| **vault.crt** | Vault server trình cho client | Không | Danh tính server, SAN, thời hạn và thông tin bên ký |
-| **vault.csr** | Công đoạn xin ký chứng thư | Không phải private key | Certificate Signing Request; chỉ cần lúc phát hành |
-| **vault-truststore.p12** | JVM chạy Spring Vault | Cần bảo vệ tính toàn vẹn | Chứa CA được client tin cậy; không cần giữ **ca.key** |
-| **VAULT_TOKEN** | Vault client | **Có** | Xác thực request API sau khi TLS được thiết lập |
+| **ca.key** | CA administrator | **Yes, highly sensitive** | Signs test certificates |
+| **ca.crt** | Clients and chain verifiers | No | Trusted root certificate (trust anchor) |
+| **vault.key** | Vault server | **Yes** | Proves the server owns the private key matching its certificate |
+| **vault.crt** | Vault server presented to clients | No | Server identity, SANs, validity period, and issuer info |
+| **vault.csr** | Certificate signing step | Not a private key | Certificate Signing Request; only needed during issuance |
+| **vault-truststore.p12** | JVM running Spring Vault | Integrity must be protected | Contains client-trusted CAs; does not need **ca.key** |
+| **VAULT_TOKEN** | Vault client | **Yes** | Authenticates API requests after TLS is established |
 
-**Truststore** trả lời câu hỏi “client tin chứng thư do CA nào ký?”. **Keystore chứa private key** thường phục vụ server TLS hoặc client mTLS. Một file PKCS#12 có thể chứa chứng thư và khóa riêng, nhưng truststore ở bài này chỉ nhập **ca.crt**, không nhập **ca.key** hay **vault.key**.
+A **truststore** answers "Which CA's signed certificates does the client trust?". A **keystore containing a private key** typically serves a TLS server or an mTLS client. A PKCS#12 file can hold both certificates and private keys, but the truststore in this lesson imports only **ca.crt**, never **ca.key** or **vault.key**.
 
-Ba kiểm tra quan trọng của kết nối TLS từ Java:
+Three essential checks in a Java TLS connection:
 
-1. **Chain of trust:** chứng thư server có thể được xác minh tới một CA trong truststore.
-2. **Hostname/IP:** tên host trong URL khớp một giá trị **DNS** hoặc **IP** của trường SAN.
-3. **Validity:** chứng thư còn hiệu lực, dùng được cho **TLS server authentication** và thuật toán được nền tảng hỗ trợ.
+1. **Chain of trust:** the server certificate can be verified up to a CA in the truststore.
+2. **Hostname/IP:** the host in the URL matches a **DNS** or **IP** entry in the certificate's SAN field.
+3. **Validity:** the certificate is currently valid, allowed for **TLS server authentication**, and uses algorithms supported by the platform.
 
-TLS **không** tự cấp quyền đọc KV hoặc giải mã Transit. Sau handshake, Vault vẫn cần token hoặc auth method phù hợp, rồi áp dụng policy lên endpoint thực tế.
+TLS does **not** automatically grant permission to read KV or decrypt with Transit. After the handshake, Vault still requires a token or auth method, then enforces policies on the target endpoint.
 
-## 3. Chuẩn bị cấu trúc thư mục và công cụ
+## 3. Preparing Directory Structure and Tools
 
-Cần:
+Required tools:
 
-- **OpenSSL** để tạo khóa, CSR, ký và kiểm tra chứng thư; trên Windows có thể chạy trong WSL/Git Bash với bộ OpenSSL phù hợp.
-- **JDK** có lệnh **keytool** và runtime Java để chạy ứng dụng.
-- **Docker Engine/Docker Desktop** và **Docker Compose v2** để chạy Vault.
-- Cổng **8200** còn trống trên máy host và một thư mục lab tách khỏi repository chứa code ứng dụng.
+- **OpenSSL** to generate keys, CSRs, sign, and inspect certificates; on Windows, you can run it in WSL/Git Bash with a suitable OpenSSL build.
+- **JDK** providing **keytool** and a Java runtime for the application.
+- **Docker Engine/Docker Desktop** and **Docker Compose v2** to run Vault.
+- An available port **8200** on the host and a lab directory separate from your application source repository.
 
-Tạo cấu trúc dự kiến:
+Expected layout to build:
 
 ~~~text
 spring-vault-tls-lab/
@@ -66,32 +66,32 @@ spring-vault-tls-lab/
 ├── vault.hcl
 ├── tls/
 │   ├── ca.cnf
-│   ├── ca.key                 # private, KHÔNG commit
+│   ├── ca.key                 # private, DO NOT commit
 │   ├── ca.crt
-│   ├── vault.key              # private, KHÔNG commit
+│   ├── vault.key              # private, DO NOT commit
 │   ├── vault.csr
 │   ├── server.ext
 │   ├── vault.crt
-│   └── vault-truststore.p12   # tạo ở bước 7
+│   └── vault-truststore.p12   # created in step 7
 └── policies/
     └── lab-reader.hcl
 ~~~
 
-Các tệp sẽ được tạo theo thứ tự trong bài, không cần có sẵn từ đầu. Tạo thư mục **tls/** và **policies/** trước khi chạy lệnh. **Không commit** các tệp private key, truststore, token hoặc thư mục dữ liệu Vault; dùng quy tắc ignore phù hợp với repository. Trên Linux/macOS, giới hạn quyền đọc khóa riêng cho tài khoản cần thiết, ví dụ **chmod 600 tls/ca.key**. Với **vault.key**, phải bảo đảm tài khoản chạy tiến trình Vault trong container vẫn có quyền đọc bằng owner/group/ACL thích hợp; không mở quyền đọc công khai để chữa lỗi permission. Trên Windows, kiểm tra ACL tương đương. Container Vault chỉ cần **đọc** khóa server, không cần quyền truy cập khóa CA.
+The files will be generated in order throughout the lesson; they do not need to exist upfront. Create the **tls/** and **policies/** directories before running commands. **Do not commit** private keys, truststores, tokens, or Vault data directories; configure appropriate repository ignore rules. On Linux/macOS, restrict private key read permissions to the required account, e.g., **chmod 600 tls/ca.key**. For **vault.key**, ensure the user running the Vault process inside the container retains read access via proper owner/group/ACL—do not make it world-readable just to bypass permission errors. On Windows, check the equivalent ACLs. The Vault container only needs to **read** the server key, never the CA key.
 
-Trong các lệnh sau, mọi đường dẫn tương đối đều tính từ thư mục **spring-vault-tls-lab/**. Để đơn giản, tên trong chứng thư là **localhost** (truy cập từ máy host) và **vault** (truy cập giữa các container cùng mạng Compose); địa chỉ IP cục bộ **127.0.0.1** cũng được đưa vào SAN.
+In the commands below, all relative paths are from **spring-vault-tls-lab/**. For simplicity, the certificate includes **localhost** (access from the host) and **vault** (access between containers on the same Compose network); the local IP **127.0.0.1** is also included in the SAN.
 
-## 4. Tạo CA cục bộ dành cho học tập
+## 4. Creating a Local CA for Learning
 
-### 4.1. Khóa riêng CA và cấu hình extension
+### 4.1. CA Private Key and Extension Configuration
 
-Tạo khóa RSA cho CA:
+Generate an RSA key for the CA:
 
 ~~~bash
 openssl genrsa -out tls/ca.key 3072
 ~~~
 
-Tạo tệp **tls/ca.cnf**:
+Create **tls/ca.cnf**:
 
 ~~~ini
 [req]
@@ -108,38 +108,38 @@ keyUsage = critical, keyCertSign, cRLSign
 subjectKeyIdentifier = hash
 ~~~
 
-Ký chứng thư gốc tự ký cho CA, thời hạn 30 ngày:
+Sign a self-signed root certificate for the CA, valid for 30 days:
 
 ~~~bash
 openssl req -new -x509 -sha256 -days 30 -key tls/ca.key -out tls/ca.crt -config tls/ca.cnf
 openssl x509 -in tls/ca.crt -noout -subject -issuer -dates
 ~~~
 
-**ca.crt** là chứng thư công khai mà Java sẽ tin cậy. **ca.key** là khóa riêng của CA và phải được giữ tách biệt; nếu bị lộ, người có khóa có thể ký chứng thư giả mạo được các client tin CA này chấp nhận. Không gắn **ca.key** vào container Vault và không sao chép nó vào JAR hoặc image ứng dụng.
+**ca.crt** is the public certificate Java will trust. **ca.key** is the CA's private key and must be kept isolated; if compromised, anyone holding it can sign forged certificates accepted by clients trusting this CA. Never mount **ca.key** into the Vault container or copy it into application JARs or images.
 
-Để nhận dạng CA trước khi import, xem fingerprint:
+To identify the CA before importing, inspect its fingerprint:
 
 ~~~bash
 openssl x509 -in tls/ca.crt -noout -fingerprint -sha256
 openssl x509 -in tls/ca.crt -noout -text
 ~~~
 
-Ở lab, người học kiểm tra fingerprint trên tệp CA mình vừa tạo. Trong môi trường thật, phải đối chiếu fingerprint/chuỗi CA bằng một kênh xác thực độc lập, tránh tin một CA chỉ vì nó xuất hiện trên mạng.
+In the lab, you verify the fingerprint of the CA file you just created. In real environments, verify CA fingerprints/chains through an out-of-band trusted channel rather than trusting a CA merely because it appeared on the network.
 
-## 5. Tạo server certificate có SAN đúng
+## 5. Creating a Server Certificate with Proper SANs
 
-### 5.1. Khóa server và CSR
+### 5.1. Server Key and CSR
 
-Tạo khóa riêng của Vault server và yêu cầu ký:
+Generate the Vault server's private key and signing request:
 
 ~~~bash
 openssl genrsa -out tls/vault.key 3072
 openssl req -new -sha256 -key tls/vault.key -out tls/vault.csr -subj "/CN=localhost"
 ~~~
 
-**CN=localhost** trong CSR không thay thế yêu cầu SAN. Client hiện đại kiểm tra SAN của certificate, đặc biệt khi kết nối bằng địa chỉ IP.
+**CN=localhost** in the CSR does not replace the SAN requirement. Modern clients inspect the certificate's SAN extension, especially when connecting by IP address.
 
-Tạo tệp **tls/server.ext**:
+Create **tls/server.ext**:
 
 ~~~ini
 [server_cert]
@@ -154,17 +154,17 @@ DNS.2 = vault
 IP.1 = 127.0.0.1
 ~~~
 
-Ý nghĩa các SAN:
+Meaning of the SAN entries:
 
-| URL được gọi | Giá trị SAN tương ứng | Tình huống |
+| Called URL | Matching SAN value | Scenario |
 | --- | --- | --- |
-| **https://localhost:8200** | **DNS:localhost** | Java, curl, CLI trên máy host |
-| **https://127.0.0.1:8200** | **IP:127.0.0.1** | Kết nối bằng IPv4 loopback |
-| **https://vault:8200** | **DNS:vault** | Java nằm trong container cùng mạng Compose |
+| **https://localhost:8200** | **DNS:localhost** | Java, curl, CLI on the host machine |
+| **https://127.0.0.1:8200** | **IP:127.0.0.1** | Connecting via IPv4 loopback |
+| **https://vault:8200** | **DNS:vault** | Java running in a container on the same Compose network |
 
-Nếu sau này dùng **https://vault.example.internal:8200**, phải cấp chứng thư có SAN **DNS:vault.example.internal** và bảo đảm DNS kết nối đúng server. Chỉ thay URL trong Java không làm chứng thư cũ hợp lệ với tên mới.
+If you later use **https://vault.example.internal:8200**, you must issue a certificate containing **DNS:vault.example.internal** in its SAN and ensure DNS resolves to the right server. Changing only the URL in Java does not make an old certificate valid for a new name.
 
-### 5.2. Ký và kiểm tra chứng thư server
+### 5.2. Signing and Verifying the Server Certificate
 
 ~~~bash
 openssl x509 -req -in tls/vault.csr -CA tls/ca.crt -CAkey tls/ca.key -CAcreateserial -out tls/vault.crt -days 7 -sha256 -extfile tls/server.ext -extensions server_cert
@@ -172,23 +172,23 @@ openssl verify -CAfile tls/ca.crt tls/vault.crt
 openssl x509 -in tls/vault.crt -noout -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Kết quả **openssl verify** mong đợi là **tls/vault.crt: OK**. Kiểm tra issuer là CA lab, SAN có ba giá trị đã chọn và ngày hết hạn còn phù hợp. Nếu OpenSSL báo lỗi, không khởi chạy Vault trước khi giải quyết; lỗi có thể do sai CA, sai cặp khóa, thiếu extension hoặc file bị hỏng.
+Expected **openssl verify** output is **tls/vault.crt: OK**. Verify the issuer is the lab CA, the SAN contains the three chosen entries, and the expiration dates are valid. If OpenSSL reports an error, do not start Vault until resolved; errors may stem from the wrong CA, mismatched key pairs, missing extensions, or corrupted files.
 
-Ở môi trường vận hành, CA được cấp phát/quản lý theo quy trình PKI của tổ chức hoặc nền tảng. Thao tác ký trực tiếp bằng **ca.key** trong thư mục lab chỉ nhằm giúp người học thấy rõ chuỗi tin cậy.
+In operational environments, CAs are provisioned and governed through organizational or platform PKI workflows. Signing directly with **ca.key** in a lab directory is solely to let learners clearly see the chain of trust.
 
-## 6. Khởi chạy Vault non-dev với HTTPS
+## 6. Starting Non-Dev Vault with HTTPS
 
-Để sử dụng chứng thư đã chuẩn bị, ta cấu hình Vault listener TLS. Ví dụ dùng **storage file một node** để nhìn rõ init/unseal và giữ trạng thái qua restart. Đây là môi trường thử nghiệm, **không phải cấu hình HA/production**.
+To use the prepared certificate, configure Vault's TLS listener. This example uses **single-node file storage** to clearly observe init/unseal and persist state across restarts. This is a test environment, **not an HA/production configuration**.
 
-### 6.1. Cấu hình vault.hcl
+### 6.1. Configuring `vault.hcl`
 
-Tạo **vault.hcl**:
+Create **vault.hcl**:
 
 ~~~hcl
 ui = true
 api_addr = "https://localhost:8200"
 
-# Chỉ để giảm yêu cầu quyền mlock của phòng lab container.
+# Only to relax mlock privilege requirements in a lab container.
 disable_mlock = true
 
 storage "file" {
@@ -203,11 +203,11 @@ listener "tcp" {
 }
 ~~~
 
-Trong listener, **0.0.0.0:8200** là địa chỉ nghe *bên trong container*. Ta sẽ chỉ xuất cổng lên **127.0.0.1** của host. **api_addr** ở đây phù hợp với máy học một node; đối với cụm nhiều node hoặc reverse proxy, địa chỉ được quảng bá và cấu hình TLS/DNS cần thiết kế theo topology thực.
+In the listener block, **0.0.0.0:8200** is the listen address *inside the container*. We will publish the port only to **127.0.0.1** on the host. **api_addr** here suits a single-node learning host; for multi-node clusters or reverse proxies, the advertised address and TLS/DNS setup must match the real topology.
 
-### 6.2. Cấu hình Docker Compose
+### 6.2. Configuring Docker Compose
 
-Tạo **compose.yaml**:
+Create **compose.yaml**:
 
 ~~~yaml
 services:
@@ -233,9 +233,9 @@ volumes:
   vault-storage:
 ~~~
 
-**VAULT_CACERT** giúp **Vault CLI bên trong container** tin CA vừa tạo; biến này không tự thêm CA vào truststore của JVM. Compose chỉ mount **ca.crt**, **vault.crt** và **vault.key** dạng chỉ đọc, không đưa **ca.key** vào container. Server cần **vault.key** để chạy TLS, nhưng không cần khóa riêng của CA. Với môi trường thật, khóa server cũng nên do hệ thống quản lý bí mật/cấp phát chứng thư bảo vệ và cấp quyền đọc tối thiểu.
+**VAULT_CACERT** lets the **Vault CLI inside the container** trust the newly created CA; this variable does not add the CA to the JVM truststore. Compose mounts only **ca.crt**, **vault.crt**, and **vault.key** read-only, keeping **ca.key** out of the container. The server needs **vault.key** to serve TLS, not the CA private key. In real environments, the server key should also be protected by a secret/certificate management system with minimal read access.
 
-Khởi chạy:
+Start the container:
 
 ~~~bash
 docker compose up -d
@@ -243,88 +243,88 @@ docker compose ps
 docker compose logs --tail=80 vault
 ~~~
 
-Nếu container không chạy, kiểm tra quyền đọc **vault.key**, **vault.crt**, quyền ghi storage, cấu hình HCL và log Vault. Khi mount thư mục được chia sẻ từ Windows hoặc macOS, quyền file/volume có thể khác Linux; cần kiểm chứng trong môi trường đang sử dụng.
+If the container fails to start, check read permissions on **vault.key** and **vault.crt**, storage write permissions, HCL syntax, and Vault logs. When mounting shared directories from Windows or macOS, file/volume permissions can behave differently from Linux; verify in your active environment.
 
-### 6.3. Init/unseal của non-dev
+### 6.3. Non-Dev Init/Unseal
 
-Kiểm tra từ CLI trong container:
+Check from the CLI inside the container:
 
 ~~~bash
 docker compose exec -T vault vault status
 ~~~
 
-Vault non-dev **chưa init** sẽ không ở trạng thái ready. Lệnh **vault status** có thể trả exit code khác 0 khi sealed hoặc uninitialized; đó là trạng thái mong đợi ban đầu, chưa phải lỗi TLS.
+An **uninitialized** non-dev Vault will not be ready. **vault status** may return a non-zero exit code when sealed or uninitialized; that is the expected initial state, not a TLS error.
 
-Khởi tạo **một lần** cho lab mới; ví dụ Shamir seal với một share và ngưỡng một (chỉ phù hợp phòng lab):
+Initialize **once** for a fresh lab; example using a Shamir seal with one share and a threshold of one (suitable only for a lab):
 
 ~~~bash
 docker compose exec -T vault vault operator init -key-shares=1 -key-threshold=1
 ~~~
 
-Vault in ra **Unseal Key 1** và **Initial Root Token**. Giữ chúng ngoài code, Git và log chia sẻ. Không chạy lại **operator init** trên một Vault đã initialized; một Vault dùng persistent volume có thể vẫn giữ trạng thái qua **docker compose down** rồi **up**.
+Vault prints **Unseal Key 1** and **Initial Root Token**. Keep them out of code, Git, and shared logs. Do not re-run **operator init** on an already initialized Vault; a Vault using a persistent volume retains state across **docker compose down** and **up**.
 
-Mở khóa qua phiên terminal tương tác:
+Unseal interactively in a terminal session:
 
 ~~~bash
 docker compose exec vault vault operator unseal
 docker compose exec vault vault status
 ~~~
 
-Nhập unseal key khi CLI yêu cầu. Sau khi unseal thành công, **Sealed: false**. Với Vault non-dev thực tế, có thể sử dụng auto-unseal qua cơ chế seal được hỗ trợ; khi đó thao tác và quản lý recovery key khác với ví dụ Shamir này.
+Enter the unseal key when prompted by the CLI. Once unsealed, **Sealed: false**. In real non-dev Vault deployments, auto-unseal via a supported seal mechanism may be used; in that case, operations and recovery key management differ from this Shamir example.
 
-Để tạo dữ liệu lab trong các bước sau, đăng nhập root token một cách tương tác trong container:
+To create lab data in later steps, log in interactively with the root token inside the container:
 
 ~~~bash
 docker compose exec vault vault login
 ~~~
 
-Nhập initial root token ở prompt. Vault CLI có thể lưu token bằng token helper của phiên/container; đừng đưa token vào tham số dòng lệnh hoặc lưu file token helper vào Git. Những lệnh quản trị phía sau giả định CLI trong container truy cập được token vừa login; nếu container bị tạo lại và token helper mất, cần đăng nhập lại.
+Enter the initial root token at the prompt. The Vault CLI may cache the token using the session/container token helper; never pass the token on the command line or save token helper files to Git. Subsequent admin commands assume the CLI inside the container can access the logged-in token; if the container is recreated and the token helper state is lost, log in again.
 
-**Phân biệt ba kết quả:** HTTPS handshake thành công chỉ chứng minh kênh TLS được xác lập; **HTTP 501** có thể nghĩa Vault chưa initialized, **503** nghĩa Vault sealed; **403** từ một request API thường liên quan authentication/authorization. Chúng là các tầng lỗi khác nhau.
+**Distinguishing three outcomes:** A successful HTTPS handshake only proves the TLS channel is established; **HTTP 501** may mean Vault is uninitialized, **503** means Vault is sealed; **403** from an API request typically relates to authentication/authorization. These are distinct failure layers.
 
-## 7. Xác minh TLS trước khi chạy Java
+## 7. Verifying TLS Before Running Java
 
-### 7.1. Kiểm tra chứng thư bằng OpenSSL
+### 7.1. Checking the Certificate with OpenSSL
 
-Từ thư mục lab trên máy host:
+From the lab directory on the host:
 
 ~~~bash
 openssl s_client -connect localhost:8200 -servername localhost -CAfile tls/ca.crt -verify_return_error -verify_hostname localhost
 ~~~
 
-Tìm dòng **Verify return code: 0 (ok)** và kiểm tra subject, issuer, thời hạn trong kết quả. Tùy phiên bản OpenSSL, lệnh có thể giữ kết nối để chờ nhập thêm; kết thúc bằng Ctrl+C khi đã xem xong. Tham số **-servername** gửi SNI; **-verify_hostname** kiểm tra tên, còn **-CAfile** cung cấp CA tin cậy. Nếu chỉ chạy **openssl s_client** mà không đặt rõ điều kiện verify, đầu ra có thể khiến người học tưởng mọi chứng thư đều hợp lệ.
+Look for **Verify return code: 0 (ok)** and inspect subject, issuer, and validity dates in the output. Depending on your OpenSSL version, the command may stay open waiting for input; exit with Ctrl+C once inspected. **-servername** sends SNI; **-verify_hostname** validates the hostname, and **-CAfile** supplies the trusted CA. Running **openssl s_client** without explicit verify flags can mislead learners into thinking every certificate is valid.
 
-Với kết nối bằng IP, có thể kiểm tra IP SAN:
+For IP connections, verify the IP SAN:
 
 ~~~bash
 openssl s_client -connect 127.0.0.1:8200 -CAfile tls/ca.crt -verify_return_error -verify_ip 127.0.0.1
 ~~~
 
-Kết quả xác minh mong đợi là thành công vì server certificate có **IP:127.0.0.1** trong SAN. Một URL sử dụng hostname khác, chẳng hạn **vault.example.internal**, sẽ không được chấp nhận nếu SAN chưa chứa hostname đó.
+Verification should succeed because the server certificate contains **IP:127.0.0.1** in its SAN. A URL using another hostname, such as **vault.example.internal**, will be rejected if that hostname is absent from the SAN.
 
-### 7.2. Kiểm tra bằng curl
+### 7.2. Checking with `curl`
 
 ~~~bash
 curl -i --cacert tls/ca.crt https://localhost:8200/v1/sys/health
 curl -i --cacert tls/ca.crt https://127.0.0.1:8200/v1/sys/health
 ~~~
 
-Trên Windows PowerShell 5.1, dùng **curl.exe** nếu **curl** đang là alias của **Invoke-WebRequest**.
+On Windows PowerShell 5.1, use **curl.exe** if **curl** is aliased to **Invoke-WebRequest**.
 
-Kết quả cần đọc ở hai tầng:
+Read the result across two layers:
 
-| Tầng kiểm tra | Điều gì cho thấy thành công? | Ví dụ thất bại |
+| Verification layer | What indicates success? | Failure examples |
 | --- | --- | --- |
-| TLS | curl chấp nhận chuỗi CA, tên SAN và hoàn thành HTTPS handshake | **SSL certificate problem**, tên không khớp, chứng thư hết hạn |
-| Vault health | Vault trả mã HTTP phản ánh trạng thái | **501** uninitialized, **503** sealed, **200** active và unsealed |
+| TLS | curl accepts the CA chain, SAN name, and completes the HTTPS handshake | **SSL certificate problem**, name mismatch, expired certificate |
+| Vault health | Vault returns an HTTP code reflecting its state | **501** uninitialized, **503** sealed, **200** active and unsealed |
 
-Ví dụ: Nếu Vault chưa init nhưng **curl --cacert** nhận được **HTTP 501**, điều đó vẫn chứng minh *kết nối HTTPS đã thành công*. HTTP 501 là trạng thái Vault chưa khởi tạo, không phải lỗi CA.
+For example: if Vault is uninitialized yet **curl --cacert** receives **HTTP 501**, that still proves *the HTTPS connection succeeded*. HTTP 501 is Vault's uninitialized status, not a CA error.
 
-Không dùng **curl -k** hoặc **--insecure** để đánh dấu phép thử TLS là đạt. Các tùy chọn đó bỏ qua xác minh server certificate, khiến bài tập về truststore và SAN mất ý nghĩa.
+Do not use **curl -k** or **--insecure** to mark a TLS test as passing. Those flags skip server certificate verification, defeating the purpose of practicing truststores and SANs.
 
-### 7.3. Kiểm tra Vault CLI trên host
+### 7.3. Checking with the Vault CLI on the Host
 
-Nếu đã cài Vault CLI trên host, cấu hình **VAULT_ADDR** và **VAULT_CACERT**:
+If the Vault CLI is installed on the host, configure **VAULT_ADDR** and **VAULT_CACERT**:
 
 ~~~bash
 # Bash / zsh
@@ -340,39 +340,39 @@ $env:VAULT_CACERT = (Resolve-Path "./tls/ca.crt").Path
 vault status
 ~~~
 
-Nếu CLI kết nối thành công và Vault đã được unseal, **vault status** hiển thị thông tin của server. **VAULT_CACERT** là cấu hình **Vault CLI**; nó không tự động điều chỉnh CA được JVM tin cậy, trừ khi chính ứng dụng có cơ chế nạp biến này.
+If the CLI connects successfully and Vault is unsealed, **vault status** displays server details. **VAULT_CACERT** configures the **Vault CLI**; it does not automatically adjust CAs trusted by the JVM unless the application explicitly loads that variable.
 
-## 8. Tạo PKCS#12 truststore cho JVM
+## 8. Creating a PKCS#12 Truststore for the JVM
 
-### 8.1. Import CA certificate bằng keytool
+### 8.1. Importing the CA Certificate with `keytool`
 
-JVM cần tin cậy CA vừa dùng để ký **vault.crt**. Tạo **tls/vault-truststore.p12**:
+The JVM needs to trust the CA used to sign **vault.crt**. Create **tls/vault-truststore.p12**:
 
 ~~~bash
 keytool -importcert -trustcacerts -alias vault-lab-ca -file tls/ca.crt -keystore tls/vault-truststore.p12 -storetype PKCS12
 ~~~
 
-**keytool** sẽ hỏi mật khẩu cho truststore mới và có thể hỏi xác nhận tin cậy chứng thư; chọn mật khẩu lab và xác nhận sau khi đã đối chiếu fingerprint. Tránh đưa mật khẩu trực tiếp vào tham số **-storepass** trong command history.
+**keytool** will prompt for a password for the new truststore and may ask you to confirm trusting the certificate; pick a lab password and confirm after checking the fingerprint. Avoid placing the password directly in **-storepass** inside command history.
 
-Kiểm tra nội dung truststore:
+Inspect the truststore contents:
 
 ~~~bash
 keytool -list -v -keystore tls/vault-truststore.p12 -storetype PKCS12 -alias vault-lab-ca
 ~~~
 
-Kết quả dự kiến có alias **vault-lab-ca** và certificate được nhập là **trustedCertEntry**, với subject/issuer/fingerprint tương ứng **ca.crt**.
+Expected output includes alias **vault-lab-ca** and entry type **trustedCertEntry**, with subject/issuer/fingerprint matching **ca.crt**.
 
-**Tại sao import CA thay vì certificate của server?** Import CA giúp client tin các server certificate hợp lệ do cùng CA cấp, bao gồm chứng thư được cấp lại khi khóa server được xoay vòng. Nếu chỉ pin chứng thư leaf **vault.crt**, khi đổi leaf certificate thường phải cập nhật truststore, dù CA không đổi. Trong production, mức độ tin cậy nên giới hạn trong CA phù hợp, không tùy tiện thêm một CA có phạm vi cấp phát quá rộng.
+**Why import the CA instead of the server certificate?** Importing the CA lets the client trust valid server certificates issued by the same CA, including replacement certificates generated when server keys rotate. If you pin only the leaf certificate **vault.crt**, rotating the leaf certificate usually requires updating the truststore even though the CA did not change. In production, trust should be scoped to appropriate CAs—never blindly add a CA with overly broad issuance scope.
 
-### 8.2. Đọc truststore không đồng nghĩa với sở hữu private key
+### 8.2. Reading a Truststore Does Not Mean Owning a Private Key
 
-Truststore của bài chỉ chứa **ca.crt**. JVM **không cần** khóa **vault.key** hoặc **ca.key** để thiết lập HTTPS thông thường. Vault server gửi certificate chain và chứng minh mình có private key của leaf certificate qua handshake; JVM kiểm tra chain và hostname dựa trên CA đã tin.
+This lesson's truststore contains only **ca.crt**. The JVM **does not need** **vault.key** or **ca.key** to establish standard HTTPS. The Vault server sends its certificate chain and proves ownership of the leaf certificate's private key during the handshake; the JVM checks the chain and hostname against trusted CAs.
 
-Nếu một hệ thống yêu cầu **mutual TLS (mTLS)**, client có thể cần *client certificate + private key* riêng và phía Vault phải được cấu hình chấp nhận/xác minh client certificate. Đây là một luồng khác; **bài này không bật mTLS**. Việc tin server certificate không tự thay thế credential như AppRole hoặc client token để gọi Vault API.
+If a system requires **mutual TLS (mTLS)**, the client may need its own *client certificate + private key*, and Vault must be configured to accept/verify client certificates. That is a separate flow; **this lesson does not enable mTLS**. Trusting the server certificate does not replace Vault API credentials like AppRole or client tokens.
 
-### 8.3. Cấu hình truststore cho tiến trình Java
+### 8.3. Configuring the Truststore for a Java Process
 
-Ví dụ với một JAR ứng dụng đã được xây dựng và JVM dùng truststore vừa tạo:
+Example with a built application JAR and the JVM using the newly created truststore:
 
 ~~~bash
 java \
@@ -382,25 +382,25 @@ java \
   -jar app.jar
 ~~~
 
-Trên PowerShell, nhập lệnh trên một dòng hoặc dùng ký tự nối dòng phù hợp. Thay đường dẫn tuyệt đối và mật khẩu placeholder bằng giá trị trong môi trường lab; không viết nguyên dòng lệnh có mật khẩu vào tài liệu dùng chung. Một số công cụ có thể hiển thị JVM arguments ở process list, log hoặc hệ thống giám sát. Khi triển khai thật, cần quản lý cấu hình SSL và credential bảo mật theo cơ chế của nền tảng, thay vì gắn mật khẩu vào câu lệnh được lưu lại.
+On PowerShell, enter the command on one line or use the appropriate line continuation character. Replace the absolute path and password placeholder with your lab values; do not write commands containing real passwords into shared documentation. Some tools expose JVM arguments in process lists, logs, or monitoring systems. In real deployments, manage SSL configuration and credentials using platform mechanisms rather than embedding passwords in saved commands.
 
-**Những điểm phải hiểu về JVM:**
+**Key points to understand about the JVM:**
 
-- **javax.net.ssl.trustStore** là đường dẫn file *bên trong môi trường thực thi của JVM*. Nếu Java chạy trong container, đường dẫn trên máy host không tự động tồn tại trong container.
-- **javax.net.ssl.trustStoreType=PKCS12** chọn kiểu truststore phù hợp với file đã tạo.
-- Cài đặt này thường ảnh hưởng đến **default SSLContext/JSSE trust managers** được HTTP client của ứng dụng sử dụng. Nếu ứng dụng cấu hình một HTTP client với **SSLContext riêng**, cần nạp CA vào trust configuration của client đó.
-- Việc chọn truststore tùy chỉnh có thể thay đổi tập CA được tin trong phạm vi JVM; các HTTPS endpoint khác mà ứng dụng gọi cũng cần được xem xét.
-- Java 11+ thường hỗ trợ PKCS#12; cú pháp và cách cấu hình trong môi trường Spring Boot/Gradle/Maven phụ thuộc cách bạn chạy ứng dụng, vì JVM options phải được truyền vào **đúng tiến trình Java**, không chỉ vào terminal bên ngoài.
+- **javax.net.ssl.trustStore** is a file path *inside the JVM's execution environment*. If Java runs in a container, host paths do not automatically exist inside the container.
+- **javax.net.ssl.trustStoreType=PKCS12** selects the truststore format matching the created file.
+- These settings typically affect the **default SSLContext/JSSE trust managers** used by the application's HTTP client. If the application configures an HTTP client with a **custom SSLContext**, load the CA into that client's trust configuration.
+- Selecting a custom truststore can change the set of CAs trusted across the JVM; other HTTPS endpoints called by the application must also be considered.
+- Java 11+ generally supports PKCS#12; exact syntax and configuration in Spring Boot/Gradle/Maven depend on how you launch the app, because JVM options must reach the **actual Java process**, not just an outer shell wrapper.
 
-Nếu cấu hình qua biến môi trường **JAVA_TOOL_OPTIONS** hoặc runtime configuration của nền tảng, hãy kiểm tra công cụ có ghi giá trị tham số vào log không. Không in mật khẩu truststore hoặc client token ra console khi debug.
+If configuring via **JAVA_TOOL_OPTIONS** or platform runtime settings, check whether tooling logs parameter values. Never print truststore passwords or client tokens to the console when debugging.
 
-## 9. Kiểm chứng bằng VaultTemplate và token giới hạn
+## 9. Verifying with VaultTemplate and a Restricted Token
 
-Chỉ sau khi **curl** và CLI xác minh HTTPS, mới cần kiểm tra lớp Java. Việc này giúp phân biệt lỗi certificate với lỗi code hoặc policy.
+Only verify the Java layer after **curl** and the CLI confirm HTTPS works. This keeps certificate issues separate from code or policy issues.
 
-### 9.1. Tạo dữ liệu và policy thử nghiệm
+### 9.1. Creating Test Data and Policy
 
-Trong Vault non-dev đã init, unseal và login bằng tài khoản quản trị lab:
+Inside the initialized, unsealed non-dev Vault, logged in as the lab admin:
 
 ~~~bash
 docker compose exec -T vault vault secrets enable -path=lab-kv kv-v2
@@ -408,9 +408,9 @@ docker compose exec -T vault vault kv put -mount=lab-kv apps/orders/config app_n
 docker compose exec -T vault vault kv get -mount=lab-kv apps/orders/config
 ~~~
 
-Chỉ bật mount **lab-kv/** khi nó chưa tồn tại; chạy lại **kv put** sẽ tạo thêm version KV v2. Trong ví dụ, trường **tls=enabled** chỉ là dữ liệu giả để kiểm tra đọc thành công.
+Only enable **lab-kv/** if it does not already exist; re-running **kv put** adds another KV v2 version. Here **tls=enabled** is purely mock data to verify a successful read.
 
-Tạo **policies/lab-reader.hcl**:
+Create **policies/lab-reader.hcl**:
 
 ~~~hcl
 path "lab-kv/data/apps/orders/config" {
@@ -418,7 +418,7 @@ path "lab-kv/data/apps/orders/config" {
 }
 ~~~
 
-Nạp policy và phát token ngắn hạn cho Java:
+Load the policy and issue a short-lived token for Java:
 
 ~~~bash
 docker compose cp policies/lab-reader.hcl vault:/tmp/lab-reader.hcl
@@ -426,25 +426,25 @@ docker compose exec -T vault vault policy write lab-reader /tmp/lab-reader.hcl
 docker compose exec -T vault vault token create -policy=lab-reader -ttl=15m -field=token
 ~~~
 
-Lệnh cuối trả token ứng dụng. Lưu tạm trong biến môi trường của máy chạy Java:
+The last command returns the application token. Store it temporarily in an environment variable on the machine running Java:
 
 ~~~bash
 # Bash / zsh
 export VAULT_ADDR="https://localhost:8200"
-export VAULT_TOKEN="<lab-reader-token-vua-tao>"
+export VAULT_TOKEN="<newly-created-lab-reader-token>"
 ~~~
 
 ~~~powershell
 # PowerShell
 $env:VAULT_ADDR = "https://localhost:8200"
-$env:VAULT_TOKEN = "<lab-reader-token-vua-tao>"
+$env:VAULT_TOKEN = "<newly-created-lab-reader-token>"
 ~~~
 
-Không đưa **Initial Root Token** vào ứng dụng Java. Mặc dù TLS đã hoạt động, Vault vẫn áp dụng policy **lab-reader**: token này chỉ có quyền đọc secret mẫu và không được tự động có quyền ghi KV, decrypt Transit hoặc issue PKI.
+Do not pass the **Initial Root Token** into the Java application. Even though TLS is working, Vault still enforces the **lab-reader** policy: this token can only read the sample secret and does not automatically gain KV write, Transit decrypt, or PKI issue permissions.
 
-### 9.2. Smoke test Java
+### 9.2. Java Smoke Test
 
-Thư viện cần thiết là **org.springframework.vault:spring-vault-core** với phiên bản tương thích với Spring Framework/Spring Boot của dự án. Ví dụ này dùng token tĩnh để cô lập việc xác minh HTTPS:
+The required library is **org.springframework.vault:spring-vault-core** with a version compatible with your project's Spring Framework/Spring Boot version. This example uses a static token to isolate HTTPS verification:
 
 ~~~java
 import java.net.URI;
@@ -476,111 +476,111 @@ public class TlsVaultSmokeTest {
         if (version == null || version.getData() == null) {
             throw new IllegalStateException("No KV data returned");
         }
-        // Chỉ in tên các trường, không xuất secret.
+        // Only print field names, do not output secrets.
         System.out.println("Read fields: " + version.getData().keySet());
     }
 }
 ~~~
 
-Chạy chương trình với truststore cấu hình ở bước 8. Kết quả mong đợi là tên trường **app_name** và **tls**, không có **SSLHandshakeException**. Spring Vault dùng endpoint HTTPS theo **VAULT_ADDR** và policy tương ứng với API path **lab-kv/data/apps/orders/config**.
+Run the program with the truststore configured in step 8. Expected output is the field names **app_name** and **tls**, with no **SSLHandshakeException**. Spring Vault uses the HTTPS endpoint from **VAULT_ADDR** and the policy matching API path **lab-kv/data/apps/orders/config**.
 
-Thử đổi địa chỉ thành HTTP để thấy rằng listener này yêu cầu TLS, rồi khôi phục HTTPS. Thử dùng một token thiếu policy đọc KV: **kết nối TLS vẫn thành công**, nhưng Vault trả lỗi quyền. Hai phép thử giúp tách lỗi **kênh truyền** và **authorization**.
+Try changing the scheme to HTTP to verify this listener requires TLS, then restore HTTPS. Try using a token lacking the KV read policy: **the TLS connection still succeeds**, while Vault returns a permission error. These two tests separate **transport-channel** errors from **authorization** errors.
 
-Khi triển khai dài hạn, cấu hình **ClientAuthentication** theo workload (AppRole, Kubernetes, JWT/cloud auth tùy môi trường) và **SessionManager** thích hợp cho token TTL, renew/re-login. Truststore không thay thế quản lý token hoặc lease; KV v2 secret tĩnh cũng không tự sinh dynamic lease khi được đọc.
+For long-term deployments, configure **ClientAuthentication** per workload (AppRole, Kubernetes, JWT/cloud auth depending on environment) and an appropriate **SessionManager** for token TTLs, renewal, and re-login. A truststore does not replace token or lease management; static KV v2 secrets do not generate dynamic leases when read either.
 
-### 9.3. Java chạy trong container
+### 9.3. Java Running in a Container
 
-Nếu ứng dụng Java chạy trong Compose cùng mạng với Vault, không dùng **https://localhost:8200** để trỏ tới Vault: **localhost** trong container Java là chính container Java. Trong ví dụ này:
+If the Java application runs in Compose on the same network as Vault, do not use **https://localhost:8200** to reach Vault: **localhost** inside the Java container refers to the Java container itself. In this setup:
 
 ~~~text
-Trên máy host:           VAULT_ADDR=https://localhost:8200
-Trong Java container:    VAULT_ADDR=https://vault:8200
+On host machine:         VAULT_ADDR=https://localhost:8200
+Inside Java container:   VAULT_ADDR=https://vault:8200
 ~~~
 
-Certificate đã có **DNS:vault**, nên URL nội bộ khớp SAN. Cần bảo đảm container Java nhìn thấy **vault-truststore.p12** (thông qua volume hoặc image được xây dựng phù hợp) và JVM sử dụng **đường dẫn bên trong container**. Đường dẫn **/absolute/path/to/tls/...** trên host không thể dùng nguyên xi cho file không được mount vào container.
+The certificate already includes **DNS:vault**, so the internal URL matches the SAN. Ensure the Java container can see **vault-truststore.p12** (via a volume or properly built image) and the JVM references the **path inside the container**. Host paths like **/absolute/path/to/tls/...** cannot be used verbatim for files not mounted into the container.
 
-Không nên đưa truststore kèm secret token vào image dùng chung. Chứng thư CA công khai có thể được phân phối qua cơ chế cấu hình tin cậy, còn token/secret ID cần kênh cấp phát bí mật riêng.
+Do not bake truststores bundled with secret tokens into shared images. Public CA certificates can be distributed through trusted configuration mechanisms, whereas tokens/secret IDs require a dedicated secret-delivery channel.
 
-## 10. Sự khác nhau giữa TLS của Vault listener và PKI secrets engine
+## 10. Difference Between Vault Listener TLS and the PKI Secrets Engine
 
-Vault có thể vận hành **PKI secrets engine** để cấp chứng chỉ cho các ứng dụng khác. Tuy vậy, chứng thư HTTPS phục vụ **listener của chính Vault** phải có sẵn khi Vault khởi động. Bài học dùng CA ngoài Vault để tránh phụ thuộc vòng: client cần HTTPS để gọi Vault, trong khi muốn xin chứng thư từ PKI của Vault lại phải kết nối Vault trước.
+Vault can operate the **PKI secrets engine** to issue certificates to other applications. However, the HTTPS certificate serving **Vault's own listener** must already exist when Vault starts. This lesson uses an external CA to avoid a circular dependency: clients need HTTPS to call Vault, whereas requesting a certificate from Vault's PKI requires connecting to Vault first.
 
-| Nhu cầu | Thành phần liên quan | Ghi chú |
+| Need | Related component | Notes |
 | --- | --- | --- |
-| Bảo vệ HTTP API của Vault | **listener "tcp"** và server certificate | Client cần CA truststore và SAN phù hợp |
-| Java xác minh Vault server | **JSSE truststore / SSLContext** | Có thể cấu hình ở JVM hoặc HTTP client |
-| Ứng dụng đăng nhập Vault | **AppRole/token/Kubernetes/JWT/...** | Diễn ra sau khi TLS được thiết lập |
-| Ứng dụng gọi Transit | **lab-transit/encrypt/...** và policy | TLS bảo vệ đường truyền; Transit mã hóa nội dung theo khóa riêng trong Vault |
-| Vault phát hành chứng chỉ ứng dụng | **PKI secrets engine** và role/policy | Một API nghiệp vụ của Vault, không tự thay listener certificate |
-| Chứng chỉ client mTLS (nếu bật) | **client keypair + server trust config** | Khác với truststore chỉ chứa CA để kiểm tra server |
+| Protecting Vault's HTTP API | **listener "tcp"** and server certificate | Clients need a CA truststore and matching SAN |
+| Java verifying the Vault server | **JSSE truststore / SSLContext** | Configurable at JVM or HTTP client level |
+| App logging into Vault | **AppRole/token/Kubernetes/JWT/...** | Happens after TLS is established |
+| App calling Transit | **lab-transit/encrypt/...** and policy | TLS protects transport; Transit encrypts payloads using Vault-held keys |
+| Vault issuing app certificates | **PKI secrets engine** and role/policy | A Vault workload API; does not automatically replace the listener certificate |
+| mTLS client certificate (if enabled) | **client keypair + server trust config** | Distinct from a CA-only truststore used to verify the server |
 
-Khi xin chứng chỉ PKI qua VaultTemplate hoặc Vault API, phải chú ý **TTL**, giới hạn role, bảo vệ private key và việc cấp/triển khai chứng chỉ mới trước ngày hết hạn. **TTL của chứng chỉ không tương đương với việc có thể kéo dài tùy ý bằng vault lease renew**.
+When requesting PKI certificates via VaultTemplate or the Vault API, pay attention to **TTL**, role limits, private key protection, and issuing/deploying replacement certificates before expiration. **A certificate's TTL does not mean it can be arbitrarily extended with `vault lease renew`**.
 
-## 11. Chẩn đoán lỗi theo tầng
+## 11. Diagnosing Errors by Layer
 
-| Triệu chứng | Tầng có khả năng lỗi | Cách xác minh |
+| Symptom | Likely failing layer | How to verify |
 | --- | --- | --- |
-| **PKIX path building failed** / unable to find valid certification path | JVM không tin CA ký certificate server | Kiểm tra truststore path, alias, fingerprint và certificate chain |
-| **No subject alternative DNS name matching...** | Hostname validation | So URL Java với SAN trong **vault.crt** |
-| **No subject alternative names matching IP address...** | IP SAN không khớp | Kiểm tra **IP:127.0.0.1** hoặc cấp lại cert cho IP cần dùng |
-| **CertificateExpiredException** | Certificate hết hạn | **openssl x509 -noout -dates**, thời gian máy |
-| **Keystore was tampered with / password incorrect** hoặc lỗi tải PKCS#12 | Mật khẩu/định dạng truststore | **keytool -list**, store type, file và mật khẩu |
-| **Wrong version number**, handshake failure | HTTP/HTTPS lẫn lộn hoặc TLS protocol/cipher không tương thích | Kiểm tra scheme, listener, TLS settings và client runtime |
-| **Connection refused** / timeout | Mạng/tiến trình, chưa tới bước TLS | **docker compose ps**, port, log Vault |
-| **HTTP 501** | Vault chưa khởi tạo | **vault status**, **operator init** lần đầu |
-| **HTTP 503** | Vault đang sealed | **vault status**, unseal/auto-unseal |
-| **HTTP 403** sau TLS thành công | Token không hợp lệ hoặc policy không cho phép | **vault token lookup**, API path KV v2, policy |
-| **HTTP 404** trên một secret | Mount/key/version không tồn tại hoặc path sai | **vault secrets list**, **vault kv get -mount=...** |
+| **PKIX path building failed** / unable to find valid certification path | JVM does not trust the CA signing the server cert | Check truststore path, alias, fingerprint, and certificate chain |
+| **No subject alternative DNS name matching...** | Hostname validation | Compare Java URL against SAN in **vault.crt** |
+| **No subject alternative names matching IP address...** | IP SAN mismatch | Check **IP:127.0.0.1** or re-issue cert for the required IP |
+| **CertificateExpiredException** | Expired certificate | **openssl x509 -noout -dates**, system clock |
+| **Keystore was tampered with / password incorrect** or PKCS#12 load error | Truststore password/format | **keytool -list**, store type, file, and password |
+| **Wrong version number**, handshake failure | HTTP/HTTPS mismatch or incompatible TLS protocol/cipher | Check URL scheme, listener, TLS settings, and client runtime |
+| **Connection refused** / timeout | Network/process issue, before TLS starts | **docker compose ps**, port, Vault logs |
+| **HTTP 501** | Vault uninitialized | **vault status**, initial **operator init** |
+| **HTTP 503** | Vault sealed | **vault status**, unseal/auto-unseal |
+| **HTTP 403** after successful TLS | Invalid token or missing policy permission | **vault token lookup**, KV v2 API path, policy |
+| **HTTP 404** on a secret | Missing mount/key/version or wrong path | **vault secrets list**, **vault kv get -mount=...** |
 
-Với TLS, cách kiểm tra nên đi từ ngoài vào trong: **DNS/port → handshake → CA chain → SAN → HTTP health → Vault token → policy/API path**. Không chữa lỗi **PKIX** bằng cách tắt xác minh TLS; không chữa lỗi **403** bằng cách nới quyền của root token trong mã nguồn.
+With TLS, troubleshoot from the outside in: **DNS/port → handshake → CA chain → SAN → HTTP health → Vault token → policy/API path**. Never "fix" a **PKIX** error by disabling TLS verification; never "fix" a **403** by escalating to a root token in source code.
 
-Để quan sát lỗi Java khi thật sự cần, có thể bật **-Djavax.net.debug=ssl,handshake** trong một lượt chạy lab và chỉ giữ đoạn thông tin liên quan. Debug TLS có thể chứa nhiều dữ liệu môi trường và certificate; cần kiểm soát log, tránh bật thường trực trên môi trường vận hành.
+To inspect Java TLS behavior only when truly needed, enable **-Djavax.net.debug=ssl,handshake** during a single lab run and retain only the relevant snippet. TLS debug output can include extensive environment and certificate details; control log retention and avoid keeping it permanently enabled in operational environments.
 
-## 12. Xoay vòng chứng thư và dọn môi trường thực hành
+## 12. Rotating Certificates and Cleaning Up the Lab
 
-### 12.1. Gia hạn certificate theo cùng CA
+### 12.1. Renewing the Certificate Under the Same CA
 
-Server certificate trong bài có hạn 7 ngày, CA có hạn 30 ngày. Trước khi hết hạn, người học có thể tạo khóa/certificate server mới, ký bằng CA còn hợp lệ và thay các file **vault.key/vault.crt** theo một quy trình có kiểm soát, sau đó khởi động lại Vault trong **lab** để listener nạp certificate. Truststore của Java thường **không cần đổi** nếu certificate mới vẫn được ký bởi cùng CA và hostname SAN đúng.
+The lab server certificate expires in 7 days and the CA in 30 days. Before expiration, you can generate a new server key/certificate, sign it with the still-valid CA, replace **vault.key/vault.crt** under a controlled process, and restart Vault in the **lab** so the listener loads the new certificate. Java's truststore usually **needs no changes** if the new certificate is signed by the same CA and retains matching SANs.
 
-**Đừng nhầm thay leaf certificate với đổi CA.** Khi CA được thay thế, cần phân phối trust anchor mới đến từng JVM/client và có giai đoạn chuyển tiếp hợp lý để tránh mất kết nối; nếu muốn hỗ trợ cả hai CA trong giai đoạn chuyển đổi, có thể import cả hai certificate tin cậy vào truststore trước khi rút CA cũ.
+**Do not confuse replacing a leaf certificate with changing the CA.** When a CA is replaced, the new trust anchor must be distributed to every JVM/client with a proper transition window to avoid outages; to support both CAs during migration, import both trusted certificates into the truststore before retiring the old CA.
 
-Trong vận hành thực tế, kế hoạch cấp lại chứng thư phải xét tới khả năng reload certificate của từng phiên bản Vault, reverse proxy/load balancer, thời gian triển khai, HA và rollback. Dùng lệnh restart như bài lab chỉ khi biết rõ ảnh hưởng tới tính sẵn sàng.
+In real operations, certificate rotation planning must account for certificate reload support in your Vault version, reverse proxies/load balancers, rollout timing, HA, and rollback. Use a hard restart as in this lab only when you understand its availability impact.
 
-### 12.2. Dừng lab
+### 12.2. Stopping the Lab
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này dừng và xóa container/network của Compose, nhưng mặc định **không xóa named volume vault-storage**. Khi tạo lại container từ cùng Compose project và volume, Vault non-dev có thể giữ dữ liệu đã init; trạng thái sealed/unsealed phụ thuộc cơ chế seal và việc khởi động lại. Không giả định phải **operator init** lần nữa.
+This stops and removes the Compose container and network, while by default **preserving the named volume `vault-storage`**. When recreating the container under the same Compose project and volume, non-dev Vault retains its initialized data; sealed/unsealed status depends on the seal mechanism and restart behavior. Do not assume you must run **operator init** again.
 
-Nếu muốn tạo một lab hoàn toàn mới, cần cố ý xử lý volume cũ sau khi đã kiểm tra tên và phạm vi Compose project; xóa volume có thể làm mất dữ liệu Vault vĩnh viễn. Tránh dùng lệnh xóa volume khi chưa chắc chắn đây là phòng lab chỉ chứa dữ liệu giả.
+If you want a completely fresh lab, deliberately handle the old volume only after verifying the Compose project name and scope; deleting a volume can permanently destroy Vault data. Avoid running volume-deletion commands unless you are certain this is a mock-data lab.
 
-Các file **ca.key**, **vault.key**, truststore và token còn nằm trên máy host dù container đã dừng. Bảo vệ hoặc dọn chúng theo chính sách quản lý dữ liệu của môi trường học; không đưa chúng vào repository để “lưu lại bài làm”.
+Files such as **ca.key**, **vault.key**, the truststore, and tokens remain on the host even after containers stop. Protect or remove them according to your learning environment's data-handling practices; never push them to a repository to "save your lab work."
 
-## 13. Bài tập và tiêu chí hoàn thành
+## 13. Exercises and Completion Criteria
 
-**Bài 1 — Chuỗi tin cậy.** Chứng minh **curl --cacert tls/ca.crt** và **openssl s_client -CAfile tls/ca.crt** xác minh được Vault. Chạy curl mà không chỉ định CA riêng trên một máy chưa cài CA lab vào trust store hệ thống và so sánh lỗi. Giải thích vì sao hệ thống có thể tin một CA còn JVM chạy ứng dụng khác lại chưa tin.
+**Exercise 1 — Chain of Trust.** Prove that **curl --cacert tls/ca.crt** and **openssl s_client -CAfile tls/ca.crt** verify Vault. Run curl without specifying a custom CA on a machine where the lab CA is not in the system trust store and compare the error. Explain why the OS might trust a CA while a separate application's JVM still does not.
 
-**Bài 2 — SAN và hostname.** Kiểm tra cả **https://localhost:8200** và **https://127.0.0.1:8200**. Tạo một hostname giả khác không có trong SAN và xác minh client từ chối khi tên không khớp. Gợi ý Bash có thể thử **curl --resolve wrong-vault.local:8200:127.0.0.1** với HTTPS; không dùng **--insecure**.
+**Exercise 2 — SAN and Hostname.** Test both **https://localhost:8200** and **https://127.0.0.1:8200**. Test another mock hostname not present in the SAN and verify that clients reject the name mismatch. Bash hint: try **curl --resolve wrong-vault.local:8200:127.0.0.1** over HTTPS; do not use **--insecure**.
 
-**Bài 3 — Truststore.** Nhập CA vào PKCS#12 bằng **keytool** và kiểm tra fingerprint. Chạy một smoke test Java với truststore đúng, sau đó thử một truststore không chứa CA lab để quan sát lỗi xác minh. Đừng thay hoặc xóa truststore đang được ứng dụng thật sử dụng.
+**Exercise 3 — Truststore.** Import the CA into a PKCS#12 file using **keytool** and inspect its fingerprint. Run a Java smoke test with the valid truststore, then test a truststore that does not contain the lab CA to observe the verification failure. Never alter or delete a truststore used by real applications.
 
-**Bài 4 — Tách TLS khỏi quyền Vault.** Với truststore đúng, chạy **VaultTemplate** bằng token chỉ đọc **lab-kv/data/apps/orders/config**. Xác nhận đọc thành công nhưng ghi cùng key bị **403**. Thay token bằng token không có policy và giải thích vì sao TLS vẫn thành công nhưng thao tác KV thất bại.
+**Exercise 4 — Separating TLS from Vault Permissions.** With the valid truststore, run **VaultTemplate** using a token restricted to reading **lab-kv/data/apps/orders/config**. Confirm reading succeeds while writing the same key returns **403**. Swap in a token with no policies and explain why TLS still succeeds while the KV operation fails.
 
-**Bài 5 — Container Java.** Đặt một client Java trong cùng Compose network và truy cập **https://vault:8200**. Chỉ ra tại sao **localhost** trong container Java không trỏ đến Vault, cách SAN **DNS:vault** được sử dụng và cần mount truststore vào đâu để JVM tìm thấy.
+**Exercise 5 — Java Container.** Place a Java client on the same Compose network and connect to **https://vault:8200**. Explain why **localhost** inside the Java container does not reach Vault, how the **DNS:vault** SAN is matched, and where the truststore must be mounted for the JVM to find it.
 
-**Bài 6 — Vòng đời.** Giải thích điều gì cần thay khi thay server certificate bằng một leaf mới do **cùng CA** cấp; điều gì cần thay khi đổi **CA**; vì sao PKI issue, token TTL và dynamic lease là các cơ chế khác với TLS handshake.
+**Exercise 6 — Lifecycle.** Explain what must change when replacing the server certificate with a new leaf issued by the **same CA**; what must change when replacing the **CA**; and why PKI issuance, token TTLs, and dynamic leases are separate mechanisms from the TLS handshake.
 
-Checklist cuối bài:
+End-of-lesson checklist:
 
-- [ ] Đã tạo CA tự ký với extension **CA:TRUE** và giữ **ca.key** ngoài container Vault.
-- [ ] Server certificate có **SAN** chính xác cho **localhost**, **127.0.0.1** và **vault**.
-- [ ] Vault lắng nghe HTTPS và **curl/openssl** xác minh được certificate mà không tắt kiểm tra TLS.
-- [ ] Phân biệt được mã health **501/503/200** với lỗi certificate và lỗi policy **403**.
-- [ ] Đã tạo **vault-truststore.p12** chứa **ca.crt**, xem được alias và fingerprint qua **keytool**.
-- [ ] Java/VaultTemplate đọc được KV v2 bằng HTTPS và token có quyền hạn chế.
-- [ ] Biết cách cấu hình endpoint/truststore đúng cho ứng dụng chạy trên host và trong container.
-- [ ] Có phương án xử lý certificate hết hạn, đổi CA, xoay vòng token và bảo vệ private key.
+- [ ] Created a self-signed CA with **CA:TRUE** and kept **ca.key** outside the Vault container.
+- [ ] Server certificate includes accurate **SAN** entries for **localhost**, **127.0.0.1**, and **vault**.
+- [ ] Vault listens on HTTPS and **curl/openssl** verify the certificate without disabling TLS checks.
+- [ ] Can distinguish health codes **501/503/200** from certificate errors and **403** policy errors.
+- [ ] Created **vault-truststore.p12** containing **ca.crt**, and inspected its alias and fingerprint with **keytool**.
+- [ ] Java/VaultTemplate reads KV v2 over HTTPS with a restricted token.
+- [ ] Know how to configure endpoints and truststores accurately for apps running on the host and inside containers.
+- [ ] Have a plan for handling expired certificates, CA rotation, token rotation, and private key protection.
 
-**Kết quả mong đợi:** Bạn hiểu rằng cấu hình HTTPS của Vault bao gồm cả danh tính server và chuỗi tin cậy phía client. Khi Spring Vault gặp sự cố, có thể kiểm tra độc lập **TLS**, **trạng thái Vault**, **xác thực workload**, **policy** và **đường dẫn API**, thay vì sửa quyền secret hoặc bỏ qua xác minh certificate để làm request thành công.
+**Expected takeaway:** You understand that Vault's HTTPS setup spans both server identity and client-side trust chains. When Spring Vault runs into trouble, you can independently isolate **TLS**, **Vault state**, **workload authentication**, **policies**, and **API paths**, instead of loosening secret permissions or disabling certificate verification to force requests to pass.

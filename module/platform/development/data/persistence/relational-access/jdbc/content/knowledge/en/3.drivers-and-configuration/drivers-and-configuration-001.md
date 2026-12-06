@@ -1,63 +1,63 @@
-# Lựa chọn JDBC driver phù hợp với hệ quản trị và môi trường Java
+# Choosing the Right JDBC Driver for Your DBMS and Java Environment
 
-## 1. Vì sao cần chọn đúng driver?
+## 1. Why Does Choosing the Right Driver Matter?
 
-**JDBC (Java Database Connectivity)** là API chuẩn để ứng dụng Java làm việc với cơ sở dữ liệu quan hệ. Phần lớn mã ứng dụng dùng các kiểu trong `java.sql` và `javax.sql`, nhưng một **JDBC driver** cụ thể phải chuyển các lời gọi đó thành giao thức mà hệ quản trị cơ sở dữ liệu (DBMS) hiểu được.
+**JDBC (Java Database Connectivity)** is the standard API for Java applications to work with relational databases. Most application code uses types in `java.sql` and `javax.sql`, while a specific **JDBC driver** must translate those calls into a protocol that the database management system (DBMS) understands.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Java] --> B[API JDBC: java.sql / javax.sql]
-    B --> C[JDBC driver]
-    C --> D[Giao thức và cơ chế xác thực của DBMS]
-    D --> E[(Cơ sở dữ liệu)]
+    A[Java Application] --> B[JDBC API: java.sql / javax.sql]
+    B --> C[JDBC Driver]
+    C --> D[DBMS Protocol and Authentication Mechanism]
+    D --> E[(Database)]
 ```
 
-Ví dụ, ứng dụng gọi `DriverManager.getConnection(...)` hoặc lấy `Connection` từ một `DataSource`. Driver quyết định cách thiết lập kết nối, xác thực, mã hóa đường truyền, chuyển `PreparedStatement` và đọc `ResultSet`. Dù cùng viết mã JDBC, PostgreSQL và SQL Server thường cần **hai driver khác nhau** vì giao thức và tính năng của máy chủ khác nhau.
+For example, an application calls `DriverManager.getConnection(...)` or obtains a `Connection` from a `DataSource`. The driver determines how connections are established, authenticated, encrypted over the wire, how `PreparedStatement` objects are sent, and how `ResultSet` data is read. Even with identical JDBC code, PostgreSQL and SQL Server typically require **two different drivers** because their server protocols and features differ.
 
-Chọn driver chỉ theo tên cơ sở dữ liệu là chưa đủ. Một lựa chọn dùng được trong dự án thực tế phải đồng thời tương thích với:
+Choosing a driver solely by the database name is not enough. A viable choice in a real-world project must simultaneously be compatible with:
 
-1. **DBMS và phiên bản máy chủ**: PostgreSQL, MySQL, MariaDB, Oracle Database, SQL Server, v.v.
-2. **JDK/JRE đang thực thi**: phiên bản Java mà driver hỗ trợ, không chỉ phiên bản Java dùng để biên dịch dự án.
-3. **Nơi triển khai**: ứng dụng Java độc lập, Spring Boot, application server, container, cloud, native image hoặc hệ điều hành cụ thể.
-4. **Yêu cầu vận hành**: TLS, cơ chế đăng nhập, connection pool, transaction, hiệu năng, bảo trì và chính sách cấp phép.
+1. **DBMS and server version**: PostgreSQL, MySQL, MariaDB, Oracle Database, SQL Server, etc.
+2. **Runtime JDK/JRE**: the Java version supported by the driver, not just the Java version used to compile the project.
+3. **Deployment environment**: standalone Java application, Spring Boot, application server, container, cloud, native image, or a specific operating system.
+4. **Operational requirements**: TLS, login mechanism, connection pool, transactions, performance, maintenance, and licensing policy.
 
-> **Mục tiêu bài học:** Sau khi học, bạn có thể chọn đúng họ driver, đọc ma trận tương thích, đưa driver vào runtime, chọn URL kết nối phù hợp và tự xác minh lựa chọn trên môi trường đích.
+> **Lesson objective:** After completing this lesson, you will be able to select the right driver family, read a compatibility matrix, include the driver at runtime, choose an appropriate connection URL, and independently verify your choice in the target environment.
 
-## 2. Hiểu các loại JDBC driver trước khi lựa chọn
+## 2. Understanding JDBC Driver Types Before Choosing
 
-Trong lịch sử, JDBC driver thường được phân thành bốn loại:
+Historically, JDBC drivers are categorized into four types:
 
-| Loại | Cách hoạt động | Khi nào cần cân nhắc? |
+| Type | How It Works | When to Consider? |
 | --- | --- | --- |
-| **Type 1 – JDBC–ODBC bridge** | Chuyển lệnh JDBC qua ODBC. | Giải pháp lịch sử; cầu nối JDBC–ODBC tích hợp đã bị loại khỏi JDK kể từ Java 8. Không nên chọn cho ứng dụng Java mới. |
-| **Type 2 – Native API** | Driver Java gọi thư viện native của nhà cung cấp qua JNI hoặc cơ chế tương đương. | Khi nhà cung cấp yêu cầu native client hoặc cần tính năng riêng; phải kiểm tra OS, kiến trúc CPU, phiên bản thư viện và cách đóng gói. |
-| **Type 3 – Network protocol/middleware** | Driver gửi yêu cầu tới tầng trung gian, tầng đó trao đổi với DBMS. | Chỉ thích hợp khi hệ thống có chủ đích sử dụng gateway/middleware và đã xác minh tương thích. |
-| **Type 4 – Thin / pure Java** | Driver Java giao tiếp trực tiếp với giao thức mạng của DBMS. | Lựa chọn mặc định hợp lý cho phần lớn ứng dụng Java kết nối DBMS dạng máy chủ. |
+| **Type 1 – JDBC–ODBC bridge** | Translates JDBC calls over ODBC. | Legacy solution; the built-in JDBC–ODBC bridge was removed from the JDK starting in Java 8. Should not be chosen for new Java applications. |
+| **Type 2 – Native API** | The Java driver calls vendor-specific native libraries via JNI or an equivalent mechanism. | When the vendor requires a native client or specific features; requires checking OS, CPU architecture, library version, and packaging. |
+| **Type 3 – Network protocol/middleware** | The driver sends requests to a middleware tier, which communicates with the DBMS. | Only suitable when the system intentionally uses a gateway/middleware and compatibility has been verified. |
+| **Type 4 – Thin / pure Java** | The Java driver communicates directly over the DBMS network protocol. | The sensible default choice for most Java applications connecting to server-based DBMSs. |
 
-**Quy tắc thực hành:** Ưu tiên driver Type 4 được nhà cung cấp hoặc cộng đồng dự án duy trì, có tài liệu tương thích rõ ràng. “Type 4” không đảm bảo mọi môi trường đều chạy được: vẫn phải kiểm tra phiên bản Java, tính năng xác thực, TLS và cách đóng gói. Đối với cơ sở dữ liệu **nhúng** như SQLite, một thư viện JDBC có thể dùng thư viện native đi kèm, nên cần xem hỗ trợ hệ điều hành/kiến trúc riêng thay vì máy móc áp dụng quy tắc Type 4.
+**Practical rule:** Prefer a Type 4 driver maintained by the vendor or project community with clear compatibility documentation. Being “Type 4” does not guarantee it will run in every environment: you still must check the Java version, authentication features, TLS, and packaging. For **embedded** databases such as SQLite, a JDBC library may bundle native libraries, so OS/architecture support should be checked specifically rather than mechanically applying the Type 4 rule.
 
-## 3. Ghép đúng DBMS với họ JDBC driver
+## 3. Matching the DBMS with the Right JDBC Driver Family
 
-Bảng sau là các **tọa độ dependency và URL mẫu để nhận diện**, không khẳng định mọi phiên bản driver đều hỗ trợ mọi phiên bản DBMS/Java. Khi triển khai, hãy mở tài liệu của **phiên bản driver cụ thể** để kiểm tra phạm vi hỗ trợ.
+The table below lists **dependency coordinates and sample URLs for identification**, and does not assert that every driver version supports every DBMS/Java version. During implementation, open the documentation for the **specific driver version** to check the support scope.
 
-| DBMS | Dependency Maven/Gradle thường dùng | Driver class khi cần chỉ định tường minh | Tiền tố JDBC URL | Điều cần kiểm tra thêm |
+| DBMS | Common Maven/Gradle Dependency | Driver Class When Explicitly Specified | JDBC URL Prefix | Additional Checks |
 | --- | --- | --- | --- | --- |
-| PostgreSQL | `org.postgresql:postgresql` | `org.postgresql.Driver` | `jdbc:postgresql:` | Phiên bản PostgreSQL server, TLS và loại xác thực. |
-| MySQL | `com.mysql:mysql-connector-j` | `com.mysql.cj.jdbc.Driver` | `jdbc:mysql:` | Phiên bản MySQL server, authentication plugin, TLS và múi giờ. |
-| MariaDB | `org.mariadb.jdbc:mariadb-java-client` | `org.mariadb.jdbc.Driver` | `jdbc:mariadb:` | Phiên bản MariaDB, giao thức, chế độ xác thực và độ tương thích với MySQL. |
-| Microsoft SQL Server | `com.microsoft.sqlserver:mssql-jdbc` | `com.microsoft.sqlserver.jdbc.SQLServerDriver` | `jdbc:sqlserver:` | Bản build driver dành cho JRE, chính sách mã hóa và xác thực tích hợp. |
-| Oracle Database | Chẳng hạn `com.oracle.database.jdbc:ojdbc11` | `oracle.jdbc.OracleDriver` | `jdbc:oracle:thin:` | Driver `ojdbc` phù hợp phiên bản Java; Thin/OCI, service name, ví hoặc TLS. |
-| H2 (thường dùng khi test) | `com.h2database:h2` | `org.h2.Driver` | `jdbc:h2:` | Chế độ in-memory/file, tuổi đời dữ liệu và khác biệt SQL với DBMS production. |
-| SQLite (cơ sở dữ liệu nhúng) | `org.xerial:sqlite-jdbc` | `org.sqlite.JDBC` | `jdbc:sqlite:` | Hệ điều hành/CPU, thư viện native, khóa ghi và đường dẫn file. |
+| PostgreSQL | `org.postgresql:postgresql` | `org.postgresql.Driver` | `jdbc:postgresql:` | PostgreSQL server version, TLS, and authentication type. |
+| MySQL | `com.mysql:mysql-connector-j` | `com.mysql.cj.jdbc.Driver` | `jdbc:mysql:` | MySQL server version, authentication plugin, TLS, and time zone. |
+| MariaDB | `org.mariadb.jdbc:mariadb-java-client` | `org.mariadb.jdbc.Driver` | `jdbc:mariadb:` | MariaDB version, protocol, authentication mode, and MySQL compatibility. |
+| Microsoft SQL Server | `com.microsoft.sqlserver:mssql-jdbc` | `com.microsoft.sqlserver.jdbc.SQLServerDriver` | `jdbc:sqlserver:` | Driver build for JRE, encryption policy, and integrated authentication. |
+| Oracle Database | For example, `com.oracle.database.jdbc:ojdbc11` | `oracle.jdbc.OracleDriver` | `jdbc:oracle:thin:` | `ojdbc` driver matching the Java version; Thin/OCI, service name, wallet, or TLS. |
+| H2 (commonly used for testing) | `com.h2database:h2` | `org.h2.Driver` | `jdbc:h2:` | In-memory/file mode, data lifecycle, and SQL differences from production DBMS. |
+| SQLite (embedded database) | `org.xerial:sqlite-jdbc` | `org.sqlite.JDBC` | `jdbc:sqlite:` | OS/CPU, native library, write locking, and file path. |
 
-**Các điểm dễ nhầm:**
+**Common pitfalls:**
 
-- MySQL và MariaDB có quan hệ lịch sử gần gũi, nhưng **không mặc định thay thế driver của nhau**. Nếu chọn driver MariaDB để kết nối MySQL hoặc ngược lại, phải kiểm tra chính sách hỗ trợ của **phiên bản driver đang dùng**, URL mà driver chấp nhận và tính năng cụ thể của máy chủ.
-- `ojdbc11` là ví dụ một **artifact** trong họ Oracle JDBC và hướng đến Java 11 trở lên; không thể suy ra rằng mọi artifact `ojdbc` đều dùng cho mọi JDK. Chọn theo ma trận do Oracle công bố cho từng bản phát hành.
-- Driver SQL Server có thể phát hành các biến thể/build nhắm tới những phiên bản Java khác nhau. Kiểm tra artifact và yêu cầu runtime của **bản tải về**, thay vì chỉ nhìn tên `mssql-jdbc`.
-- H2 và SQLite hữu ích cho test hoặc ứng dụng nhúng, nhưng **không phải bản sao tương đương** của PostgreSQL/MySQL/SQL Server về kiểu dữ liệu, cú pháp SQL, transaction và khóa.
+- MySQL and MariaDB share a close historical relationship, but **their drivers are not interchangeable by default**. If choosing the MariaDB driver to connect to MySQL or vice versa, check the support policy of the **exact driver version in use**, the URL accepted by the driver, and specific server features.
+- `ojdbc11` is an example of an **artifact** in the Oracle JDBC family targeting Java 11 and later; do not assume every `ojdbc` artifact works on every JDK. Choose according to the matrix published by Oracle for each release.
+- The SQL Server driver may publish variants/builds targeting different Java versions. Check the artifact and runtime requirements of the **downloaded release**, rather than looking only at the name `mssql-jdbc`.
+- H2 and SQLite are useful for tests or embedded applications, but they are **not equivalent drop-in replacements** for PostgreSQL/MySQL/SQL Server in data types, SQL syntax, transactions, and locking.
 
-### 3.1. Mẫu JDBC URL của từng hệ quản trị
+### 3.1. Sample JDBC URLs by DBMS
 
 ```properties
 # PostgreSQL
@@ -75,112 +75,112 @@ jdbc:sqlserver://db.example.com:1433;databaseName=appdb
 # Oracle Thin (service name: appdb)
 jdbc:oracle:thin:@//db.example.com:1521/appdb
 
-# H2 in-memory (phục vụ test)
+# H2 in-memory (for testing)
 jdbc:h2:mem:appdb;DB_CLOSE_DELAY=-1
 
-# SQLite lưu trên file tương đối
+# SQLite stored in a relative file path
 jdbc:sqlite:./data/app.db
 ```
 
-Các URL trên chỉ minh họa **cú pháp cơ bản**, không phải cấu hình bảo mật hoàn chỉnh. Tùy DBMS, cần khai báo thêm thuộc tính TLS, xác thực, encoding hoặc timeout theo tài liệu chính thức của driver. Tên host `db.example.com` và tên database `appdb` phải được thay bằng giá trị thực; với SQLite, cần kiểm tra thư mục chứa file và quyền đọc/ghi.
+The URLs above illustrate **basic syntax only**, not a complete security configuration. Depending on the DBMS, you need to specify additional TLS, authentication, encoding, or timeout properties according to the driver's official documentation. The host name `db.example.com` and database name `appdb` must be replaced with real values; for SQLite, verify the directory containing the file and read/write permissions.
 
-## 4. Đánh giá tương thích theo nhiều chiều
+## 4. Multi-Dimensional Compatibility Evaluation
 
-### 4.1. Phiên bản Java và mức JDBC API
+### 4.1. Java Version and JDBC API Level
 
-JDK cung cấp **JDBC API**, còn JAR của driver là thành phần riêng được phân phối bởi nhà cung cấp. Hai yếu tố này không đồng nghĩa:
+The JDK provides the **JDBC API**, whereas the driver JAR is a separate component distributed by the vendor. These two are not synonymous:
 
-| Nền tảng Java | Phiên bản JDBC API được đưa vào nền tảng |
+| Java Platform | JDBC API Version Included in the Platform |
 | --- | --- |
 | Java 6 | JDBC 4.0 |
 | Java 7 | JDBC 4.1 |
 | Java 8 | JDBC 4.2 |
-| Java 9 trở đi | JDBC 4.3 được giới thiệu từ Java 9; Java phiên bản mới tiếp tục cung cấp JDBC API. |
+| Java 9 and later | JDBC 4.3 was introduced in Java 9; newer Java versions continue to provide the JDBC API. |
 
-Một driver hỗ trợ “JDBC 4.2” không nhất thiết chạy được với mọi JDK có JDBC 4.2; nhà cung cấp còn quyết định **mức bytecode tối thiểu** và các thư viện phụ thuộc. Ví dụ, JAR được biên dịch cho Java mới hơn runtime có thể gây `UnsupportedClassVersionError` trước cả khi kết nối tới database.
+A driver supporting “JDBC 4.2” does not necessarily run on every JDK with JDBC 4.2; the vendor also decides the **minimum bytecode level** and transitive dependencies. For example, a JAR compiled for a newer Java version than the runtime can cause `UnsupportedClassVersionError` even before connecting to the database.
 
-Khi kiểm tra, hãy ghi riêng ba giá trị:
+When checking, record three separate values:
 
 ```text
-JDK dùng để build:       ví dụ Java 21
-JRE/JDK chạy production: ví dụ Java 17
-Driver JAR được chọn:    bản phát hành có hỗ trợ Java 17
+JDK used to build:          e.g., Java 21
+JRE/JDK running production: e.g., Java 17
+Selected driver JAR:        a release that supports Java 17
 ```
 
-Đây là ví dụ về **hai môi trường cần đối chiếu**, không phải khuyến nghị biên dịch mã Java 21 rồi chạy trên Java 17: bytecode của ứng dụng cũng phải tương thích với runtime production (`--release` hoặc cấu hình toolchain thích hợp). Chỉ dùng cấu hình này khi đã quản lý tương thích cả ứng dụng lẫn driver.
+This is an example of **two environments to cross-check**, not a recommendation to compile Java 21 code and run it on Java 17: application bytecode must also be compatible with the production runtime (`--release` or appropriate toolchain configuration). Only use such a setup when compatibility for both the application and driver is properly managed.
 
-### 4.2. Phiên bản DBMS và tính năng giao thức
+### 4.2. DBMS Version and Protocol Features
 
-Kiểm tra đúng **phiên bản server thực tế**, vì một hệ quản trị có thể thay đổi giao thức xác thực, thuật toán TLS mặc định hoặc đặc tính dữ liệu qua các bản phát hành. Với mỗi ứng viên driver, nên kiểm tra:
+Check the exact **actual server version**, because a DBMS can change authentication protocols, default TLS algorithms, or data behaviors across releases. For each driver candidate, verify:
 
-- Khoảng phiên bản server được nhà cung cấp driver công bố hỗ trợ; nếu server rất mới hoặc rất cũ, đừng dựa vào suy đoán rằng “cùng một DBMS thì sẽ kết nối được”.
-- Phương thức đăng nhập: username/password, chứng thư khách hàng, Kerberos/SSO, token cloud/IAM hoặc driver-specific plugin.
-- Hỗ trợ dữ liệu và API đang sử dụng: kiểu `TIMESTAMP WITH TIME ZONE`, `JSON`, UUID, ARRAY, LOB, batch, stored procedure, metadata và generated keys.
-- Transaction, auto-commit, isolation level, savepoint; nếu cần transaction phân tán, kiểm tra **`XADataSource` thực sự được hỗ trợ**.
+- The server version range officially supported by the driver vendor; if the server is very new or very old, do not rely on assumptions like “same DBMS means it will connect.”
+- Login method: username/password, client certificates, Kerberos/SSO, cloud/IAM tokens, or driver-specific plugins.
+- Support for data types and APIs in use: `TIMESTAMP WITH TIME ZONE`, `JSON`, UUID, ARRAY, LOB, batching, stored procedures, metadata, and generated keys.
+- Transactions, auto-commit, isolation levels, savepoints; if distributed transactions are needed, verify that **`XADataSource` is actually supported**.
 
-Khả năng mở kết nối thành công chỉ chứng minh phần đầu của tính tương thích. Một driver vẫn có thể sai khác khi ánh xạ dữ liệu hoặc thực thi một tính năng JDBC nâng cao.
+Being able to open a connection successfully only proves the initial part of compatibility. A driver can still behave differently when mapping data or executing advanced JDBC features.
 
-### 4.3. Hệ điều hành, kiến trúc và cách chạy
+### 4.3. Operating System, Architecture, and Deployment Mode
 
-Driver pure Java thường có tính di động cao, nhưng vẫn phải kiểm tra các trường hợp dưới đây:
+Pure Java drivers are generally highly portable, but you still need to check the following cases:
 
-| Môi trường | Câu hỏi kiểm tra |
+| Environment | Verification Questions |
 | --- | --- |
-| Máy chủ Windows/Linux/macOS | Driver hoặc cơ chế đăng nhập có cần DLL/SO/DYLIB hay native client không? |
-| Docker/Kubernetes | Driver JAR có nằm trong **image chạy thực tế**? DNS, network policy, secret mount và chứng thư CA có được cấp đúng không? |
-| Application server/Jakarta EE | Driver được cài ở classpath của ứng dụng hay vùng thư viện dùng chung? Server có quản lý `DataSource`/JTA riêng không? |
-| Spring Boot | Driver có trên runtime classpath để `DataSource` nhận ra không? Cấu hình URL và pool có theo đúng loại database không? |
-| JPMS (`module-info.java`) | Ứng dụng đã `requires java.sql;` và module chứa driver đã được resolve để service loader có thể nhìn thấy chưa? |
-| GraalVM native image | Bản driver và cấu hình reflection/resources/native library có được hỗ trợ khi đóng gói native image không? |
-| Cơ sở dữ liệu nhúng | Driver có phụ thuộc native binary đúng OS/CPU và có quyền truy cập file database không? |
+| Windows/Linux/macOS server | Does the driver or login mechanism require a DLL/SO/DYLIB or native client? |
+| Docker/Kubernetes | Is the driver JAR inside the **actual running image**? Are DNS, network policies, secret mounts, and CA certificates provisioned properly? |
+| Application server/Jakarta EE | Is the driver installed on the application classpath or in a shared library area? Does the server manage its own `DataSource`/JTA? |
+| Spring Boot | Is the driver on the runtime classpath so `DataSource` auto-configuration detects it? Do the URL and pool settings match the database type? |
+| JPMS (`module-info.java`) | Does the application declare `requires java.sql;`, and is the driver module resolved so the service loader can see it? |
+| GraalVM native image | Are the driver version and reflection/resources/native library configurations supported when building a native image? |
+| Embedded database | Does the driver depend on a native binary matching the OS/CPU, and does it have access permissions to the database file? |
 
-Với ứng dụng dùng container, `localhost` trong JDBC URL là **chính container chạy ứng dụng**, không mặc định là máy chủ database. Thông thường cần hostname theo service/DNS trong mạng triển khai. Đây là lỗi cấu hình địa chỉ, không phải dấu hiệu phải thay driver.
+For containerized applications, `localhost` in a JDBC URL refers to **the application container itself**, not the database server by default. Typically, you need the service/DNS hostname within the deployment network. This is an addressing configuration issue, not a sign to swap drivers.
 
-### 4.4. Bảo mật và vòng đời bảo trì
+### 4.4. Security and Maintenance Lifecycle
 
-Một driver phù hợp còn phải cho phép triển khai theo chính sách bảo mật:
+A suitable driver must also allow deployment under security policies:
 
-- **TLS có kiểm tra chứng thư và tên máy chủ** khi hạ tầng yêu cầu. Chế độ chỉ mã hóa mà bỏ qua kiểm tra danh tính server không tương đương với xác minh đầy đủ.
-- Không hard-code mật khẩu trong source, không commit URL có chứa mật khẩu vào Git, không ghi bí mật vào log. Lấy thông tin xác thực từ cơ chế quản lý secret của môi trường.
-- Kiểm tra bản vá, lịch hỗ trợ, giấy phép sử dụng, nguồn phát hành và các cảnh báo bảo mật của đúng artifact/version.
-- Chỉ bật các lựa chọn bỏ qua xác minh chứng thư trong tình huống test cô lập đã được kiểm soát; chúng không phải “cách sửa” mặc định cho lỗi TLS.
+- **TLS with certificate and hostname verification** when required by infrastructure. An encryption-only mode that skips verifying server identity is not equivalent to full verification.
+- Do not hard-code passwords in source code, do not commit URLs containing passwords to Git, and do not write secrets to logs. Retrieve credentials from the environment's secret management mechanism.
+- Check patches, support schedules, license terms, distribution source, and security advisories for the exact artifact/version.
+- Only enable options that bypass certificate verification in isolated, controlled test scenarios; they are not a default “fix” for TLS errors.
 
-## 5. Quy trình chọn driver có thể lặp lại
+## 5. A Repeatable Driver Selection Process
 
-Giả sử yêu cầu là: *dịch vụ Java sử dụng PostgreSQL, chạy trên JDK 17 trong container, kết nối bằng TLS và connection pool*. Một quy trình lựa chọn có căn cứ gồm:
+Suppose the requirement is: *a Java service using PostgreSQL, running on JDK 17 in a container, connecting over TLS with a connection pool*. A well-grounded selection workflow includes:
 
-1. **Khóa yêu cầu đầu vào.** Ghi tên DBMS, phiên bản server, phiên bản Java chạy production, OS/CPU và tính năng cần sử dụng (TLS, kiểu dữ liệu, pool, transaction).
-2. **Tìm driver được hỗ trợ.** Với PostgreSQL, bắt đầu từ `org.postgresql:postgresql`; đối chiếu bảng phiên bản được hỗ trợ ở tài liệu phát hành của PostgreSQL JDBC driver.
-3. **Chọn phiên bản cụ thể.** Chọn bản được duy trì, tương thích với Java 17 và server. Ghi phiên bản vào hệ thống quản lý dependency để build tái lập được; tránh version động trong production.
-4. **Đọc hướng dẫn TLS/xác thực.** Chọn chế độ xác minh chứng thư và nguồn CA phù hợp; cấu hình secret bằng cơ chế của môi trường chạy.
-5. **Đưa JAR vào runtime.** Kiểm tra dependency scope và artifact xuất hiện trong image/JAR triển khai, kể cả trường hợp fat JAR hoặc module path.
-6. **Kiểm chứng với server thật.** Chạy thử kết nối, `SELECT 1`, đọc metadata, thử một transaction và tính năng đặc thù nếu ứng dụng cần.
-7. **Ghi lại quyết định.** Lưu DBMS version, Java version, tọa độ driver, lý do chọn, cấu hình TLS và bằng chứng test để có thể nâng cấp có kiểm soát.
+1. **Lock down input requirements.** Record the DBMS name, server version, production Java version, OS/CPU, and required features (TLS, data types, pooling, transactions).
+2. **Identify the supported driver.** For PostgreSQL, start with `org.postgresql:postgresql`; check the supported version table in the PostgreSQL JDBC driver release documentation.
+3. **Select a specific version.** Choose a maintained release compatible with Java 17 and the server. Pin the version in your dependency management system for reproducible builds; avoid dynamic versions in production.
+4. **Read TLS/authentication guides.** Choose the appropriate certificate verification mode and CA source; configure secrets via the runtime environment's mechanism.
+5. **Deliver the JAR to runtime.** Check dependency scope and confirm the artifact appears in the deployment image/JAR, including fat JAR or module path cases.
+6. **Verify against a real server.** Test establishing a connection, running `SELECT 1`, reading metadata, testing a transaction, and verifying specialized features if required by the application.
+7. **Document the decision.** Record the DBMS version, Java version, driver coordinates, selection rationale, TLS configuration, and test evidence so future upgrades remain controlled.
 
-Một bảng quyết định nhỏ giúp tránh chọn theo cảm tính:
+A small decision table helps avoid guesswork:
 
-| Tiêu chí | Điều kiện đạt | Bằng chứng cần có |
+| Criterion | Passing Condition | Required Evidence |
 | --- | --- | --- |
-| Đúng DBMS | Driver hỗ trợ giao thức của server đích | Tài liệu driver + test kết nối |
-| Đúng Java | Runtime không thấp hơn mức Java driver yêu cầu | Release notes + chạy thử trên runtime đích |
-| Đúng tính năng | Authentication, TLS, transaction và kiểu dữ liệu cần dùng hoạt động | Test tích hợp có dữ liệu đại diện |
-| Đúng môi trường | Dependency, chứng thư, DNS và thư viện native (nếu có) được đóng gói đầy đủ | Test với artifact/image sẽ triển khai |
-| Duy trì được | Version được quản lý, có bản vá, thỏa giấy phép | Danh sách dependency và quy trình cập nhật |
+| Right DBMS | Driver supports the target server's protocol | Driver documentation + connection test |
+| Right Java | Runtime is not lower than the Java version required by the driver | Release notes + execution test on target runtime |
+| Right features | Authentication, TLS, transactions, and required data types work | Integration tests with representative data |
+| Right environment | Dependencies, certificates, DNS, and native libraries (if any) are fully packaged | Test using the actual deployment artifact/image |
+| Maintainable | Version is pinned, patched, and meets license requirements | Dependency inventory and update process |
 
-## 6. Khai báo dependency và nạp driver
+## 6. Declaring Dependencies and Loading the Driver
 
 ### 6.1. Gradle
 
-Ví dụ Gradle Kotlin DSL cho PostgreSQL:
+Gradle Kotlin DSL example for PostgreSQL:
 
 ```kotlin
 dependencies {
-    // Thay VERSION_DA_XAC_MINH bằng phiên bản cụ thể hỗ trợ DBMS và JDK đích.
+    // Replace VERSION_DA_XAC_MINH with a specific version supporting the target DBMS and JDK.
     runtimeOnly("org.postgresql:postgresql:VERSION_DA_XAC_MINH")
 }
 ```
 
-Ví dụ Gradle Groovy DSL:
+Gradle Groovy DSL example:
 
 ```groovy
 dependencies {
@@ -188,7 +188,7 @@ dependencies {
 }
 ```
 
-Các chuỗi `VERSION_DA_XAC_MINH` là **chỗ trống hướng dẫn**, cần thay bằng version thật trước khi chạy build. `runtimeOnly` thường đủ khi mã ứng dụng chỉ sử dụng `java.sql`/`javax.sql` và không import lớp của PostgreSQL. Nếu mã nguồn gọi API riêng như `org.postgresql.PGConnection`, dependency phải có mặt ở **compile classpath** (`implementation` hoặc cấu hình tương đương).
+The placeholder strings `VERSION_DA_XAC_MINH` are **instructional placeholders** and must be replaced with a real version before running the build. `runtimeOnly` is usually sufficient when application code only uses `java.sql`/`javax.sql` and does not import PostgreSQL-specific classes. If source code calls vendor-specific APIs such as `org.postgresql.PGConnection`, the dependency must be present on the **compile classpath** (`implementation` or equivalent configuration).
 
 ### 6.2. Maven
 
@@ -201,19 +201,19 @@ Các chuỗi `VERSION_DA_XAC_MINH` là **chỗ trống hướng dẫn**, cần t
 </dependency>
 ```
 
-Thuộc tính `postgresql.jdbc.version` phải được khai báo trong POM/parent POM hoặc dependency management tương ứng. Khi đổi DBMS, thay đúng artifact và kiểm tra lại URL, TLS, cấu hình máy chủ; chỉ đổi URL mà giữ nguyên driver thường là chưa đủ.
+The `postgresql.jdbc.version` property must be declared in the POM/parent POM or corresponding dependency management section. When switching DBMSs, replace the artifact properly and re-verify the URL, TLS, and server configuration; changing only the URL while keeping the same driver is usually insufficient.
 
-### 6.3. JDBC 4 và cơ chế tự đăng ký driver
+### 6.3. JDBC 4 and Automatic Driver Registration
 
-Driver JDBC hiện đại thường công bố provider trong `META-INF/services/java.sql.Driver`. `DriverManager` dùng cơ chế **Service Provider** để khám phá driver có trong runtime; vì vậy, với các driver tuân thủ JDBC 4+, đa số ứng dụng **không cần gọi**:
+Modern JDBC drivers typically declare a provider in `META-INF/services/java.sql.Driver`. `DriverManager` uses the **Service Provider** mechanism to discover drivers present at runtime; therefore, with JDBC 4+ compliant drivers, most applications **do not need to call**:
 
 ```java
-Class.forName("org.postgresql.Driver"); // Thường không cần với JDBC 4+.
+Class.forName("org.postgresql.Driver"); // Usually unnecessary with JDBC 4+.
 ```
 
-Việc tự đăng ký thành công vẫn phụ thuộc vào runtime classpath/module path và cách đóng gói. Khi tạo **shaded/fat JAR**, cần bảo toàn hoặc gộp đúng các tệp `META-INF/services`; nếu bị mất, có thể gặp lỗi *No suitable driver* mặc dù thấy lớp driver trong JAR.
+Successful auto-registration still depends on the runtime classpath/module path and packaging. When building a **shaded/fat JAR**, preserve or properly merge `META-INF/services` files; if lost, you may encounter *No suitable driver* errors even though the driver class exists inside the JAR.
 
-Với JPMS, module của ứng dụng dùng JDBC cần khai báo:
+With JPMS, an application module using JDBC should declare:
 
 ```java
 module com.example.app {
@@ -221,11 +221,11 @@ module com.example.app {
 }
 ```
 
-Nếu đưa driver lên module path, cần chắc chắn module provider được **resolve** và khai báo dịch vụ hợp lệ; tên module phụ thuộc artifact/version. Không tự suy tên module chỉ từ `groupId:artifactId`.
+If placing the driver on the module path, ensure the provider module is **resolved** and declares its service validly; module names depend on the artifact/version. Do not guess the module name solely from `groupId:artifactId`.
 
-## 7. Kiểm chứng bằng ứng dụng Java nhỏ
+## 7. Verifying with a Small Java Application
 
-Đặt `JDBC_URL`, `JDBC_USER` và `JDBC_PASSWORD` trong môi trường chạy, rồi dùng đoạn mã sau. Các biến user/password là tùy chọn để ví dụ cũng chạy được với những driver không yêu cầu đăng nhập, nhưng cơ sở dữ liệu server thường sẽ yêu cầu chúng.
+Set `JDBC_URL`, `JDBC_USER`, and `JDBC_PASSWORD` in the runtime environment, then run the following code. The user/password variables are optional so the example also works with drivers that do not require login, though server databases normally require them.
 
 ```java
 import java.sql.Connection;
@@ -240,7 +240,7 @@ public final class JdbcDriverProbe {
     public static void main(String[] args) throws SQLException {
         String url = System.getenv("JDBC_URL");
         if (url == null || url.isBlank()) {
-            throw new IllegalArgumentException("Thiếu JDBC_URL");
+            throw new IllegalArgumentException("Missing JDBC_URL");
         }
 
         Properties properties = new Properties();
@@ -273,52 +273,52 @@ public final class JdbcDriverProbe {
 }
 ```
 
-**Ý nghĩa kết quả:** Nếu chương trình mở kết nối, in đúng tên DBMS/driver và nhận `SELECT 1 = 1`, ta đã xác minh được driver được nạp và một truy vấn cơ bản hoạt động. Tuy nhiên, **đây chưa phải kiểm thử toàn bộ tính tương thích**. Hãy chạy trên JDK/image đích và bổ sung test cho TLS, quyền truy cập, prepared statement, kiểu dữ liệu, transaction, pool và các tính năng thật sự sử dụng. `SELECT 1` phù hợp các DBMS phổ biến trong bảng trên; một DBMS khác có thể cần cú pháp health-check riêng.
+**Interpreting the output:** If the program opens a connection, prints the expected DBMS/driver name, and receives `SELECT 1 = 1`, you have verified that the driver is loaded and a basic query works. However, **this is not a complete compatibility test**. Run it on the target JDK/image and add tests for TLS, permissions, prepared statements, data types, transactions, pooling, and the features actually used. `SELECT 1` works for the common DBMSs in the table above; another DBMS may require its own health-check syntax.
 
-Ví dụ kiểm thử tiếp theo cho transaction: mở kết nối, tắt auto-commit, thực hiện một `INSERT` vào **bảng test**, kiểm tra dữ liệu trong cùng transaction rồi `rollback()`. Không thử thao tác ghi lên dữ liệu production chỉ để kiểm tra driver.
+Example follow-up test for transactions: open a connection, disable auto-commit, execute an `INSERT` into a **test table**, verify the data within the same transaction, and then call `rollback()`. Never test write operations against production data just to verify a driver.
 
-## 8. Kết nối trực tiếp hay qua `DataSource`?
+## 8. Direct Connection or Through a `DataSource`?
 
-| Cách dùng | Trường hợp phù hợp | Lưu ý |
+| Usage | Appropriate Case | Notes |
 | --- | --- | --- |
-| `DriverManager.getConnection(...)` | Ví dụ học tập, script quản trị, kiểm tra nhanh driver. | Mỗi lần gọi có thể tạo kết nối vật lý mới; tự quản lý tài nguyên với `try-with-resources`. |
-| `DataSource` của connection pool (như HikariCP) | Dịch vụ web/API có nhiều request và cần tái sử dụng kết nối. | Driver phải tương thích với pool; kiểm tra max pool size, timeout, validation, tuổi thọ kết nối và giới hạn DB server. |
-| `DataSource` do application server cấp | Ứng dụng triển khai trên server quản lý kết nối/JTA. | Phối hợp vị trí cài JAR, JNDI, transaction và classloader theo hướng dẫn server. |
+| `DriverManager.getConnection(...)` | Learning examples, admin scripts, quick driver checks. | Each call may create a new physical connection; manage resources with `try-with-resources`. |
+| Connection pool `DataSource` (such as HikariCP) | Web/API services handling many requests that need connection reuse. | Driver must be compatible with the pool; check max pool size, timeouts, validation, connection lifetime, and DB server limits. |
+| Application-server-provided `DataSource` | Applications deployed on servers managing connections/JTA. | Align JAR placement, JNDI, transactions, and classloaders with server guidelines. |
 
-Driver và pool có **vai trò khác nhau**: driver nói chuyện với DBMS; pool tái sử dụng và quản lý vòng đời kết nối. Thêm pool không sửa được lỗi chọn sai driver. Trong ứng dụng Spring Boot, nên để cơ chế cấu hình `DataSource` của framework quản lý pool theo nhu cầu, đồng thời vẫn xác minh driver có mặt ở runtime.
+Drivers and pools have **different roles**: the driver talks to the DBMS; the pool reuses and manages connection lifecycles. Adding a pool will not fix choosing the wrong driver. In a Spring Boot application, let the framework's `DataSource` configuration mechanism manage the pool as needed, while still verifying the driver is present at runtime.
 
-## 9. Chẩn đoán lỗi do driver hay do môi trường?
+## 9. Diagnosing Driver Issues vs. Environment Issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra đầu tiên |
+| Symptom | Common Cause | First Things to Check |
 | --- | --- | --- |
-| `No suitable driver found for jdbc:...` | Thiếu JAR khi chạy, URL không thuộc driver, service metadata bị mất hoặc module chưa resolve. | So runtime classpath/module path, tiền tố URL và `META-INF/services`. |
-| `ClassNotFoundException` với tên driver | Lớp driver không có trong runtime hoặc tên class cũ/sai. | Kiểm tra artifact, version, tên class theo tài liệu. |
-| `UnsupportedClassVersionError` | Driver hoặc ứng dụng biên dịch cho Java mới hơn runtime. | Đối chiếu mức Java của JAR và `java -version` trong môi trường chạy. |
-| `NoClassDefFoundError` | Thiếu một dependency hoặc thư viện cần khi nạp driver. | Kiểm tra dependency tree và nội dung gói triển khai. |
-| Connection refused / timeout | DB chưa lắng nghe, sai host/port, firewall, DNS hoặc network policy. | Thử độ thông suốt mạng từ **nơi chạy ứng dụng**; kiểm tra cấu hình server. |
-| TLS handshake / certificate validation failed | CA không tin cậy, chứng thư hết hạn hoặc tên host không khớp. | Kiểm tra chứng thư, truststore, DNS và chế độ TLS; không vô hiệu hóa xác minh để che lỗi. |
-| Authentication failed / access denied | Sai secret, thiếu quyền hoặc driver/server không thống nhất cơ chế xác thực. | Đối chiếu tài khoản, phương thức xác thực và server logs. |
-| Kết nối được nhưng dữ liệu/transaction sai khác | Driver không hỗ trợ đủ tính năng, SQL khác DBMS hoặc cấu hình session không phù hợp. | Kiểm thử tích hợp với schema và luồng truy vấn thực tế. |
+| `No suitable driver found for jdbc:...` | Missing JAR at runtime, URL does not belong to driver, lost service metadata, or unresolved module. | Check runtime classpath/module path, URL prefix, and `META-INF/services`. |
+| `ClassNotFoundException` for driver name | Driver class is absent at runtime or class name is outdated/incorrect. | Check artifact, version, and class name against documentation. |
+| `UnsupportedClassVersionError` | Driver or application compiled for a newer Java version than runtime. | Compare the JAR's Java target level with `java -version` in the runtime environment. |
+| `NoClassDefFoundError` | Missing a dependency or library needed when loading the driver. | Inspect the dependency tree and deployment package contents. |
+| Connection refused / timeout | DB not listening, wrong host/port, firewall, DNS, or network policy. | Test network reachability from **where the application runs**; check server configuration. |
+| TLS handshake / certificate validation failed | Untrusted CA, expired certificate, or hostname mismatch. | Check certificates, truststore, DNS, and TLS mode; do not disable verification to mask the error. |
+| Authentication failed / access denied | Wrong secret, missing permissions, or driver/server authentication mismatch. | Verify account, authentication method, and server logs. |
+| Connected, but data/transaction differs | Driver lacks full feature support, SQL differs across DBMSs, or session settings are unsuitable. | Run integration tests with the real schema and query flows. |
 
-Để phân biệt nguyên nhân, nên chẩn đoán theo thứ tự: **nạp JAR → nhận URL → kết nối mạng → TLS → xác thực → truy vấn → hành vi nghiệp vụ**. Đổi driver một cách ngẫu nhiên thường khiến lỗi cấu hình khó truy vết hơn. Khi cần báo lỗi, ghi `SQLState`, mã lỗi của nhà cung cấp và log đã loại bỏ dữ liệu nhạy cảm; tránh in mật khẩu, token hoặc toàn bộ connection URL nếu URL chứa bí mật.
+To isolate the cause, diagnose in order: **JAR loading → URL recognition → network connectivity → TLS → authentication → query execution → business behavior**. Randomly switching drivers usually makes configuration issues harder to trace. When reporting errors, log `SQLState`, vendor error code, and sanitized logs; avoid printing passwords, tokens, or full connection URLs if URLs contain secrets.
 
-## 10. Tình huống thực hành: chọn driver theo ba môi trường
+## 10. Practical Scenarios: Choosing Drivers Across Three Environments
 
-**Tình huống A — Dịch vụ PostgreSQL trên Java 17 trong Kubernetes.** Chọn `org.postgresql:postgresql` với phiên bản được công bố hỗ trợ JDK 17 và PostgreSQL server đang vận hành. Đóng gói JAR vào image, dùng tên DNS của database service, cấu hình TLS có xác minh chứng thư, truyền secret an toàn và kiểm thử kết nối qua `DataSource` của ứng dụng. Không lấy việc kết nối thành công trên laptop làm bằng chứng image production sẽ chạy.
+**Scenario A — PostgreSQL service on Java 17 in Kubernetes.** Select an `org.postgresql:postgresql` version documented to support JDK 17 and the running PostgreSQL server. Package the JAR into the image, use the database service's DNS name, configure TLS with certificate verification, inject secrets securely, and test connectivity through the application's `DataSource`. Do not treat a successful connection on your laptop as proof the production image will work.
 
-**Tình huống B — SQL Server trong doanh nghiệp dùng đăng nhập tích hợp.** Xem `com.microsoft.sqlserver:mssql-jdbc`, kiểm tra bản driver dành cho runtime Java mục tiêu và cơ chế xác thực mà tổ chức yêu cầu (chẳng hạn Kerberos hoặc tích hợp hệ điều hành). Có trường hợp cần cấu hình/native component bổ sung; phải xác minh theo hướng dẫn của đúng phiên bản driver và OS. Kiểm tra chứng thư TLS và server identity trước khi đưa vào production.
+**Scenario B — Enterprise SQL Server with integrated login.** Look at `com.microsoft.sqlserver:mssql-jdbc`, verify the driver build for the target Java runtime and the organization's required authentication mechanism (such as Kerberos or OS integration). Additional configuration or native components may be needed; verify against the documentation for the exact driver version and OS. Check TLS certificates and server identity before going to production.
 
-**Tình huống C — Test repository trên máy lập trình.** Có thể dùng H2 in-memory để thử nhanh phần JDBC cơ bản, nhưng nếu production là PostgreSQL thì các truy vấn liên quan JSON, locking, index, kiểu dữ liệu hoặc transaction nên có **test tích hợp trên PostgreSQL thực** (ví dụ môi trường database tạm dành cho test). Driver H2 không xác nhận tính đúng đắn của hành vi đặc thù PostgreSQL.
+**Scenario C — Repository tests on a developer machine.** You can use H2 in-memory for quick testing of basic JDBC logic, but if production runs PostgreSQL, queries involving JSON, locking, indexes, data types, or transactions should have **integration tests on a real PostgreSQL instance** (for example, an ephemeral test database environment). The H2 driver does not validate PostgreSQL-specific behavior.
 
-## 11. Checklist trước khi chốt quyết định
+## 11. Pre-Decision Checklist
 
-- [ ] Ghi chính xác **DBMS và phiên bản server**; không chỉ ghi “SQL database”.
-- [ ] Ghi **JDK/JRE production**, OS/CPU và kiểu đóng gói (JAR, container, app server, native image).
-- [ ] Xác minh tài liệu tương thích của **artifact và version driver cụ thể** đối với DBMS/JDK.
-- [ ] Kiểm tra TLS, xác thực, chứng thư, license và trạng thái bảo trì/cập nhật bảo mật.
-- [ ] Bảo đảm driver hiện diện trên **runtime classpath/module path**, kể cả sau khi đóng gói.
-- [ ] Kiểm tra URL đúng cú pháp driver, đúng host/port/service/database và không chứa secret cố định.
-- [ ] Test trên môi trường giống production: kết nối, `SELECT 1`, prepared statement, transaction và dữ liệu đặc thù.
-- [ ] Lưu lại version driver đã chọn và kết quả kiểm chứng để nâng cấp có thể truy vết.
+- [ ] Record the exact **DBMS and server version**; do not just write “SQL database”.
+- [ ] Record **production JDK/JRE**, OS/CPU, and packaging format (JAR, container, app server, native image).
+- [ ] Verify compatibility documentation for the **specific driver artifact and version** against the DBMS/JDK.
+- [ ] Check TLS, authentication, certificates, license, and maintenance/security update status.
+- [ ] Ensure the driver is present on the **runtime classpath/module path**, including after packaging.
+- [ ] Verify the URL matches driver syntax, uses the right host/port/service/database, and contains no hard-coded secrets.
+- [ ] Test in a production-like environment: connection, `SELECT 1`, prepared statements, transactions, and specialized data types.
+- [ ] Record the chosen driver version and verification results so upgrades remain traceable.
 
-**Ghi nhớ:** JDBC giúp mã Java giao tiếp với nhiều hệ quản trị qua cùng một API; **driver cụ thể** mới quyết định khả năng giao tiếp với server và runtime thực tế. Hãy chọn theo **DBMS + version server + Java runtime + yêu cầu triển khai/bảo mật**, sau đó kiểm chứng bằng test trên môi trường đích.
+**Key takeaway:** JDBC lets Java code communicate with many database systems through one API; the **specific driver** determines whether it can actually talk to your real server and runtime. Choose based on **DBMS + server version + Java runtime + deployment/security requirements**, then verify by testing in the target environment.

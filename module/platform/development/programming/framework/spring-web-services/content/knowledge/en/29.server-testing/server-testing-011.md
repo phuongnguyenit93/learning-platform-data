@@ -1,14 +1,14 @@
-# Giới hạn của mock khi chưa đi qua HTTP server và bộ lọc thật
+# Limitations of Mocks Without Going Through a Real HTTP Server and Filters
 
-Một test dùng MockWebServiceClient gửi SOAP request tới Spring-WS dispatcher có thể xác nhận endpoint mapping, JAXB conversion và SOAP Fault. Nhưng request ấy thường **không đi qua mạng HTTP, servlet container và toàn bộ Spring Security FilterChain như một client thực**. Vì vậy, test pass không chứng minh URL endpoint đã map đúng, HTTP authentication đã chạy, CSRF policy hợp lý, mTLS/TLS hoạt động, proxy header được xử lý an toàn hoặc response status/media type đúng trên wire.
+A test using `MockWebServiceClient` to send a SOAP request to the Spring-WS dispatcher can verify endpoint mappings, JAXB conversion, and SOAP Faults. However, that request typically **bypasses the HTTP network, servlet container, and full Spring Security `FilterChain` that a real client traverses**. Thus, a passing test does not prove that the endpoint URL is mapped properly, HTTP authentication executed, CSRF policies are sound, mTLS/TLS works, proxy headers are handled safely, or response statuses and media types are right on the wire.
 
-Mock không phải công cụ kém; nó cô lập đúng một lớp để kiểm hành vi nhanh. Vấn đề xuất hiện khi kết quả ở lớp mock bị diễn giải rộng hơn phạm vi mà test thực sự chạy.
+Mocks are not inferior tools; they isolate a specific layer for fast verification. Problems arise when results at the mock layer are interpreted more broadly than the scope the test actually exercised.
 
-Bài thuộc chương **Kiểm thử máy chủ** của module **SPRING_WEB_SERVICES**. Module học SOAP contract-first với Spring Web Services, thiết kế XSD/WSDL, ánh xạ JAXB, xây endpoint và SOAP client, xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Bài này làm rõ ranh giới giữa **mock message dispatcher** và **HTTP/server integration thực**, bao gồm servlet mapping, filter chain, authentication, transport, TLS, proxy và cách viết test đi qua server.
+This lesson belongs to the **Server Testing** chapter of the **SPRING_WEB_SERVICES** module. The module teaches contract-first SOAP with Spring Web Services, XSD/WSDL design, JAXB mapping, building endpoints and SOAP clients, SOAP Fault handling, interceptors, XML security, WS-Security, certificates, and interoperability testing. This lesson clarifies the boundary between **mock message dispatchers** and **real HTTP/server integration**, covering servlet mappings, filter chains, authentication, transport, TLS, proxies, and writing tests that exercise the real server.
 
-Ví dụ dùng Java 17+, JUnit 5, Spring Boot 3, Spring Security 6 và Spring-WS Test. API test client cụ thể có thể khác theo phiên bản; code minh họa cần điều chỉnh theo dependency thực tế.
+Examples use Java 17+, JUnit 5, Spring Boot 3, Spring Security 6, and Spring-WS Test. Specific test client APIs may vary by version; adjust illustrative code to your project's dependencies.
 
-## 1. Một SOAP request đi qua những lớp nào?
+## 1. Which layers does a SOAP request traverse?
 
 ```mermaid
 flowchart TD
@@ -26,86 +26,86 @@ flowchart TD
     O --> S
 ```
 
-Không phải ứng dụng nào cũng có từng thành phần tách biệt (gateway có thể terminate TLS, transport có thể là JMS), nhưng sơ đồ giúp xác định ranh giới test.
+Not every application separates every piece (a gateway may terminate TLS, or transport may be JMS), yet this diagram helps establish test boundaries.
 
-| Lớp | Ví dụ trách nhiệm | MockWebServiceClient tự kiểm? |
+| Layer | Example responsibilities | Verified automatically by `MockWebServiceClient`? |
 | --- | --- | --- |
-| Network/TLS | TCP, TLS handshake, hostname, mTLS | Không |
-| Reverse proxy/gateway | Public path, forwarded headers, stripping | Không |
-| Servlet container | Context path, servlet registration, connector | Không |
-| Servlet filters | Spring Security, CORS, tracing, request limits | Thông thường không |
-| Servlet mapping | URL tới MessageDispatcherServlet | Không nếu gọi trực tiếp dispatcher |
-| Spring-WS dispatcher | Message dispatch, endpoint adapter | Có |
-| Spring-WS interceptors | Interceptors trong test context | Có trong phạm vi context |
-| JAXB/MessageFactory | Parse/marshal SOAP message | Có nếu test dùng đúng cấu hình |
-| Business service | Quy tắc nghiệp vụ | Chỉ nếu test gọi service thật |
+| Network/TLS | TCP, TLS handshakes, hostnames, mTLS | No |
+| Reverse proxy/gateway | Public paths, forwarded headers, header stripping | No |
+| Servlet container | Context paths, servlet registration, connectors | No |
+| Servlet filters | Spring Security, CORS, tracing, request limits | Usually no |
+| Servlet mapping | URL routing to `MessageDispatcherServlet` | No if calling dispatcher directly |
+| Spring-WS dispatcher | Message dispatching, endpoint adapters | Yes |
+| Spring-WS interceptors | Interceptors registered in test context | Yes within context scope |
+| JAXB/`MessageFactory` | Parsing/marshalling SOAP messages | Yes if test uses matching config |
+| Business service | Business rules | Only if test calls the real service |
 
-**Kết quả test chỉ có giá trị trong phạm vi những lớp thực sự được thực thi.**
+**Test results are valid only within the scope of layers that actually executed.**
 
-## 2. MockWebServiceClient, MockWebServiceServer và HTTP integration test
+## 2. MockWebServiceClient, MockWebServiceServer, and HTTP integration tests
 
 ### 2.1. MockWebServiceClient
 
-Spring-WS Test cung cấp MockWebServiceClient để gửi message tới Spring-WS MessageDispatcher trong một Spring ApplicationContext. Nó phù hợp để kiểm:
+Spring-WS Test provides `MockWebServiceClient` to send messages into Spring-WS `MessageDispatcher` inside a Spring `ApplicationContext`. It is suited for checking:
 
-- Endpoint mapping theo payload QName/SOAP Action.
-- Unmarshal SOAP Body vào JAXB request.
-- Endpoint gọi application service với input đã chuyển đổi.
-- Spring-WS interceptors được đăng ký trong test context.
-- Schema validation và SOAP Fault mapping trong pipeline được test.
-- SOAP response có payload/Header theo contract.
+- Endpoint mappings by payload QName/`SOAPAction`.
+- Unmarshalling SOAP Bodies into JAXB requests.
+- Endpoints invoking application services with converted inputs.
+- Spring-WS interceptors registered in the test context.
+- Schema validation and SOAP Fault mapping in the tested pipeline.
+- SOAP responses containing contract-compliant payloads and Headers.
 
-Nó không tự chứng minh HTTP server hoặc servlet FilterChain thực tế đã nhận request.
+It does not prove that a real HTTP server or servlet `FilterChain` received the request.
 
 ### 2.2. MockWebServiceServer
 
-MockWebServiceServer chủ yếu dùng phía **SOAP client** để kỳ vọng request mà WebServiceTemplate gửi và trả response giả. Nó hữu ích cho client adapter, nhưng không phải server HTTP integration test và không kiểm Spring Security server-side.
+`MockWebServiceServer` is primarily for the **SOAP client** side, verifying requests sent by `WebServiceTemplate` and returning mocked responses. It is useful for client adapters, not as a server HTTP integration test, and does not test server-side Spring Security.
 
-### 2.3. HTTP integration test
+### 2.3. HTTP integration tests
 
-HTTP integration test khởi động ứng dụng với server thật trong test process (thường dùng random port), rồi dùng HTTP client gửi SOAP Envelope qua URL được công bố. Nó có thể kiểm:
+An HTTP integration test boots the application with a real server inside the test process (usually on a random port) and uses an HTTP client to send SOAP Envelopes to the published URL. It can verify:
 
-- Servlet mapping/context path.
-- Servlet filter chain và Spring Security.
-- HTTP authentication/authorization.
-- HTTP status, response headers, Content-Type và SOAP Envelope trên wire.
-- MessageDispatcherServlet và endpoint trong ứng dụng đã khởi động.
-- TLS/mTLS nếu test setup thực sự bật HTTPS và có test certificates.
+- Servlet mappings and context paths.
+- Servlet filter chains and Spring Security.
+- HTTP authentication and authorization.
+- HTTP status codes, response headers, `Content-Type`, and SOAP Envelopes on the wire.
+- `MessageDispatcherServlet` and endpoints inside the booted application.
+- TLS/mTLS when the test setup enables HTTPS with test certificates.
 
-Nó vẫn chưa tự động kiểm proxy production, firewall hoặc certificate chain production nếu các thành phần đó không nằm trong test environment.
+It still does not automatically verify production proxies, firewalls, or production certificate chains unless those components are present in the test environment.
 
-### 2.4. Chọn đúng công cụ
+### 2.4. Choosing the right tool
 
-| Câu hỏi | Công cụ |
+| Question | Tool |
 | --- | --- |
-| Endpoint nhận đúng QName? | MockWebServiceClient |
-| JAXB mapping đúng? | JAXB unit test + endpoint test |
-| Header/interceptor xử lý đúng? | MockWebServiceClient trong context có interceptor |
-| POST tới /ws/orders có tới servlet? | HTTP integration test |
-| Thiếu Bearer token có bị từ chối? | HTTP integration test |
-| JWT decoder xác minh signature/issuer? | HTTP test với signed JWT fixture và decoder |
-| HTTP 401/403/status/header đúng? | HTTP integration test |
-| TLS hostname/mTLS handshake? | HTTPS integration test với test PKI |
-| Proxy strip header giả mạo? | Gateway/proxy integration test |
-| WSS4J kiểm XML Signature? | WS-Security test với key/cert fixture; thêm HTTP test để kiểm pipeline |
+| Does the endpoint receive the right QName? | `MockWebServiceClient` |
+| Is JAXB mapping accurate? | JAXB unit test + endpoint test |
+| Are Headers/interceptors handled properly? | `MockWebServiceClient` in context with interceptors |
+| Does POST to `/ws/orders` reach the servlet? | HTTP integration test |
+| Is a missing Bearer token rejected? | HTTP integration test |
+| Does `JwtDecoder` verify signature/issuer? | HTTP test with signed JWT fixture and decoder |
+| Are HTTP 401/403/status/headers accurate? | HTTP integration test |
+| Do TLS hostname/mTLS handshakes work? | HTTPS integration test with test PKI |
+| Does the proxy strip spoofed headers? | Gateway/proxy integration test |
+| Does WSS4J verify XML Signatures? | WS-Security test with key/cert fixtures; add HTTP test to check full pipeline |
 
-## 3. Vì sao MockWebServiceClient có thể cho “xanh giả”?
+## 3. Why can MockWebServiceClient give "false greens"?
 
-Giả sử ứng dụng có MessageDispatcherServlet map tại /ws/*, Spring Security yêu cầu Bearer JWT, endpoint GetOrder dùng @PayloadRoot và WSS4J interceptor xác minh signature. MockWebServiceClient có thể gửi payload trực tiếp tới dispatcher. Nếu endpoint trả đúng response, test đã xác minh một phần Spring-WS pipeline. Nhưng nó có thể chưa hề:
+Suppose an application maps `MessageDispatcherServlet` at `/ws/*`, Spring Security requires a Bearer JWT, the `GetOrder` endpoint uses `@PayloadRoot`, and a WSS4J interceptor verifies signatures. `MockWebServiceClient` can send payloads straight to the dispatcher. When the endpoint returns the expected response, the test verifies part of the Spring-WS pipeline. Yet it may never have:
 
-1. POST HTTP tới /ws/orders.
-2. Đi qua servlet registration và URL mapping.
-3. Chạy DelegatingFilterProxy và Spring Security filters.
-4. Kiểm Authorization header/JWT decoder.
-5. Kiểm Content-Type, SOAPAction, HTTP status và transport error.
-6. Chạy TLS handshake hoặc kiểm client certificate.
-7. Đi qua reverse proxy/gateway giống production.
+1. Posted HTTP to `/ws/orders`.
+2. Traversed servlet registration and URL mapping.
+3. Executed `DelegatingFilterProxy` and Spring Security filters.
+4. Checked the `Authorization` header or `JwtDecoder`.
+5. Checked `Content-Type`, `SOAPAction`, HTTP status, or transport errors.
+6. Run a TLS handshake or checked client certificates.
+7. Traversed a production-like reverse proxy or gateway.
 
-Do đó, mock test pass nhưng ứng dụng vẫn có thể trả 404 do servlet mapping, 401 do security config, 415 do media type hoặc TLS handshake fail trước khi có SOAP message.
+Thus, mock tests can pass while the deployed application returns 404 from servlet mapping, 401 from security configuration, 415 from media type mismatches, or fails TLS handshakes before any SOAP message exists.
 
-## 4. HTTP integration test với random port
+## 4. HTTP integration tests with a random port
 
-Với Spring Boot, có thể khởi động ứng dụng trên cổng ngẫu nhiên:
+With Spring Boot, you can start the application on a random port:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -160,33 +160,33 @@ class SoapHttpIntegrationTest {
 }
 ```
 
-Đây là cấu trúc minh họa. Ứng dụng phải map MessageDispatcherServlet tại /ws/* và endpoint address đúng /ws/orders. SOAP 1.1 thường sử dụng text/xml và SOAPAction theo binding; SOAP 1.2 thường sử dụng application/soap+xml với action parameter. Không dùng cùng headers cho cả hai version mà không xét contract.
+This illustrates the structure. The application must map `MessageDispatcherServlet` to `/ws/*` with the endpoint address `/ws/orders`. SOAP 1.1 typically uses `text/xml` and `SOAPAction` per binding; SOAP 1.2 typically uses `application/soap+xml` with an `action` parameter. Never use identical headers for both versions without checking the contract.
 
-TestRestTemplate có error handling phụ thuộc phiên bản/cấu hình. Với 4xx/5xx, hãy kiểm response status/body rõ ràng thay vì giả định mọi lỗi đều ném exception. Có thể dùng RestClient, WebClient hoặc Java HttpClient để kiểm chi tiết wire.
+`TestRestTemplate` error handling varies across versions and configurations. For 4xx/5xx responses, inspect response status and body explicitly rather than assuming every error throws an exception. You can also use `RestClient`, `WebClient`, or Java `HttpClient` to inspect wire details.
 
-## 5. Kiểm servlet mapping, Content-Type và WSDL path
+## 5. Checking servlet mappings, Content-Type, and WSDL paths
 
-| Request | Kỳ vọng |
+| Request | Expected outcome |
 | --- | --- |
-| POST đúng path + SOAP 1.1 media type | Vào MessageDispatcherServlet |
-| POST đúng path + SOAP 1.2 media type | Vào endpoint SOAP 1.2 nếu binding hỗ trợ |
-| POST sai path | 404 hoặc handler khác |
-| POST đúng path nhưng media type không hỗ trợ | 415/protocol error theo stack |
-| GET WSDL trên public path | Trả WSDL nếu publish và policy cho phép |
-| POST vào WSDL URL | Không mặc định là SOAP endpoint |
-| Envelope malformed | Parse/protocol error ở tầng phù hợp |
+| POST to right path + SOAP 1.1 media type | Enters `MessageDispatcherServlet` |
+| POST to right path + SOAP 1.2 media type | Enters SOAP 1.2 endpoint if binding supports it |
+| POST to wrong path | 404 or another handler |
+| POST to right path with unsupported media type | 415 / protocol error per stack |
+| GET WSDL at public path | Returns WSDL if published and permitted by policy |
+| POST to WSDL URL | Not treated as a SOAP endpoint by default |
+| Malformed Envelope | Parse/protocol error at the appropriate layer |
 
-Kiểm cả HTTP status, Content-Type/charset, SOAP version, Fault, SOAPAction/Action, URL public và context path. 404 WSDL có thể do servlet mapping/publication path; 415 có thể do Content-Type trước endpoint dispatch, không nhất thiết là lỗi JAXB/business validation.
+Inspect HTTP status, `Content-Type`/charset, SOAP version, Faults, `SOAPAction`/Action, public URLs, and context paths. A 404 on WSDL can stem from servlet mapping/publication paths; a 415 can stem from `Content-Type` before endpoint dispatch—not necessarily a JAXB or business validation bug.
 
-## 6. Kiểm Spring Security FilterChain thật
+## 6. Testing the real Spring Security FilterChain
 
-Spring Security servlet integration thường đặt security filters qua DelegatingFilterProxy. Khi HTTP request đi qua servlet container, FilterChainProxy chọn SecurityFilterChain, thực thi authentication/authorization và thiết lập SecurityContext.
+Spring Security servlet integration wires security filters through `DelegatingFilterProxy`. When an HTTP request enters the servlet container, `FilterChainProxy` selects a `SecurityFilterChain`, runs authentication/authorization, and populates `SecurityContext`.
 
-MockWebServiceClient gọi dispatcher ở test abstraction nên không chứng minh cơ chế HTTP này. Muốn xác minh filter chain, phải gửi request HTTP tới ứng dụng đã khởi động.
+`MockWebServiceClient` calls the dispatcher at a test abstraction layer and therefore does not prove this HTTP mechanism. To verify the filter chain, send HTTP requests to the booted application.
 
-### 6.1. Request không có credential
+### 6.1. Request without credentials
 
-Nếu endpoint yêu cầu Bearer token, HTTP test không gửi Authorization và kỳ vọng 401:
+If the endpoint requires a Bearer token, an HTTP test omitting `Authorization` expects `401`:
 
 ```java
 @Test
@@ -201,9 +201,9 @@ void rejectsRequestWithoutBearerToken() {
 }
 ```
 
-soapUrl(), validSoapEnvelope() và soapHeaders() là test helpers. Request XML hợp lệ nhưng thiếu token phải bị từ chối trước endpoint nếu policy yêu cầu HTTP authentication.
+`soapUrl()`, `validSoapEnvelope()`, and `soapHeaders()` are test helpers. Valid XML missing a token must be rejected before the endpoint if policy requires HTTP authentication.
 
-Trong test context, có thể inject một spy/mock application service để kiểm tra request không lọt xuống business layer:
+In the test context, you can inject a spy/mock application service to verify requests never leak down to the business layer:
 
 ```java
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -225,69 +225,69 @@ void unauthenticatedHttpRequestNeverInvokesBusinessService() {
 }
 ```
 
-Đây là fragment; @SpyBean đã bị deprecated trong một số dòng Spring Boot mới và có thể được thay bằng @MockitoSpyBean theo version. Nếu test context có startup/background calls, cần reset spy hoặc giới hạn assertion vào method cụ thể. Điều cần chứng minh là **request không xác thực không gọi business operation**, không phải mọi bean trong context tuyệt đối không được tương tác.
+This is a fragment; `@SpyBean` is deprecated in some newer Spring Boot lines and may be replaced by `@MockitoSpyBean` depending on version. If the test context has startup or background calls, reset the spy or narrow assertions to specific methods. What needs proving is that **unauthenticated requests never invoke business operations**, not that no bean in the context was ever touched.
 
-### 6.2. Token đúng, token sai và quyền thiếu
+### 6.2. Valid tokens, invalid tokens, and missing permissions
 
-Resource Server test nên dùng test signing key và JwtDecoder theo issuer/audience/lifetime policy. Kiểm:
+Resource server tests should use a test signing key and a real `JwtDecoder` enforcing issuer, audience, and lifetime policies. Test:
 
-- Token signature, issuer, audience và lifetime hợp lệ.
-- Token thiếu, sai signature, hết hạn hoặc chưa có hiệu lực.
-- Issuer không được tin.
-- Audience không dành cho SOAP API.
-- Token đúng nhưng thiếu scope.
-- Token có scope nhưng partner/tenant không được truy cập resource.
+- Valid signature, issuer, audience, and lifetime.
+- Missing token, bad signature, expired token, or not-yet-valid token.
+- Untrusted issuer.
+- Audience not targeting the SOAP API.
+- Valid token lacking required scope.
+- Valid scope yet partner/tenant unauthorized for the resource.
 
-Không dùng JWT production hoặc private signing key production trong test. Spring Security Test có thể tạo mock JWT để kiểm authorization, nhưng mock JWT không chứng minh signature/issuer/JWK decoding.
+Never use production JWTs or production private signing keys in tests. Spring Security Test can supply mock JWTs to test authorization, yet mock JWTs do not prove signature, issuer, or JWK decoding.
 
-| Fixture | Chứng minh | Không chứng minh |
+| Fixture | Proves | Does not prove |
 | --- | --- | --- |
-| Mock JWT/principal | Authorization logic với claims giả lập | Chữ ký JWT, issuer/JWK retrieval |
-| JWT ký test key + decoder thực | Decoder, signature và validators trong test config | IdP production/key rotation nếu không tích hợp |
-| Token IdP staging | Interoperability staging | Mọi cấu hình production chưa được test |
+| Mock JWT / principal | Authorization logic with mocked claims | JWT signature, issuer/JWK retrieval |
+| JWT signed with test key + real decoder | Decoder, signature, and validators in test config | Production IdP / key rotation unless integrated |
+| Staging IdP token | Staging interoperability | Untested production configurations |
 
 ### 6.3. Access denied
 
-Principal hợp lệ nhưng thiếu authority có thể bị từ chối ở filter layer hoặc method security tùy thiết kế. Nếu policy nằm trong service và exception được mapping thành SOAP Fault, test phải xác định contract thực tế là HTTP 403 hay SOAP Fault trong HTTP response. Không ép mọi ứng dụng dùng một kiểu; điều cần kiểm là behavior nhất quán và được tài liệu hóa.
+A valid principal lacking required authorities may be rejected at the filter layer or by method security depending on design. If policy lives in the service and exceptions map to SOAP Faults, tests must verify whether the actual contract specifies HTTP 403 or a SOAP Fault inside the HTTP response. Do not force every app into one style; verify consistent, documented behavior.
 
-## 7. CSRF, CORS và session policy là vấn đề HTTP
+## 7. CSRF, CORS, and session policy are HTTP concerns
 
-SOAP endpoint không tự động miễn servlet security:
+SOAP endpoints are not automatically exempt from servlet security:
 
 | Credential | CSRF concern |
 | --- | --- |
-| Bearer token trong Authorization do client chủ động gắn, không tự gửi bởi browser | Threat model khác cookie; cấu hình theo cách credential được gửi |
-| Cookie/session tự động gửi bởi browser | Có CSRF risk nếu browser gửi cross-site |
-| mTLS client certificate | Không tự loại trừ mọi browser CSRF scenario |
-| WS-Security token | Xét cách token được cấp và browser có tự động gửi credential không |
+| Bearer token in `Authorization` attached explicitly by client, not auto-sent by browsers | Threat model differs from cookies; configure according to credential transport |
+| Cookie/session auto-sent by browsers | Subject to CSRF risk on cross-site browser requests |
+| mTLS client certificate | Does not automatically rule out all browser CSRF scenarios |
+| WS-Security token | Evaluate how tokens are issued and whether browsers auto-send credentials |
 
-Không vô hiệu CSRF toàn cục chỉ vì URL kết thúc bằng /soap. Nếu endpoint dùng cookie/session hoặc browser tự động gửi credential, cần CSRF protection phù hợp.
+Never disable CSRF globally simply because URLs end in `/soap`. If endpoints rely on cookies/sessions or browser auto-sent credentials, keep appropriate CSRF protection.
 
-CORS chỉ điều khiển browser cross-origin policy; nó không phải authentication/authorization. Nếu browser SOAP client là use case, test OPTIONS/preflight và response headers; curl/Java HTTP client thành công không chứng minh CORS đúng.
+CORS controls only browser cross-origin policies; it is not authentication or authorization. If browser SOAP clients are a use case, test `OPTIONS`/preflight requests and response headers; a passing `curl` or Java HTTP client test does not prove CORS works.
 
-## 8. TLS/mTLS: mock message không có handshake
+## 8. TLS/mTLS: mock messages have no handshake
 
-MockWebServiceClient không mở TCP/TLS connection, nên không thể xác nhận server certificate chain/validity, hostname/SAN, TLS protocol/cipher policy, client certificate mTLS, truststore thực tế hoặc reverse proxy TLS termination.
+`MockWebServiceClient` opens no TCP/TLS connections, so it cannot verify server certificate chains/validity, hostnames/SANs, TLS protocol/cipher policies, mTLS client certificates, real truststores, or reverse proxy TLS termination.
 
-Để kiểm mTLS, cần HTTPS server/container yêu cầu client certificate, test client có test keystore và truststore chứa test CA/certificate. Test certificate không trusted, hết hạn, sai clientAuth EKU nếu policy yêu cầu và client hợp lệ.
+To test mTLS, configure an HTTPS server/container requiring client certificates alongside a test client holding a test keystore and a truststore containing the test CA/certificate. Test untrusted certificates, expired certificates, wrong `clientAuth` EKU if required by policy, and valid clients.
 
-Nếu TLS terminate ở gateway production, test HTTPS local không chứng minh gateway configuration. Cần gateway integration/staging test hoặc test boundary tương đương trong environment kiểm thử.
+If TLS terminates at a production gateway, local HTTPS tests do not prove gateway configuration. Run gateway integration/staging tests or equivalent boundary tests in your test environment.
 
-## 9. Reverse proxy và forwarded headers
+## 9. Reverse proxies and forwarded headers
 
-Ứng dụng sau proxy có thể dùng Forwarded/X-Forwarded-* để tái tạo public scheme/host/client address. Mock dispatcher không test:
+Applications behind proxies often use `Forwarded`/`X-Forwarded-*` headers to reconstruct public scheme, host, and client address. Mock dispatchers do not test:
 
-- Proxy có strip Header giả do client gửi không.
-- Proxy có tạo forwarded headers từ nguồn đáng tin không.
-- Backend có thể bị gọi trực tiếp bỏ qua proxy không.
-- Host/scheme dùng khi tạo WSDL/public URL có đúng không.
-- TLS identity assertion từ gateway có được bảo vệ và verify không.
+- Whether the proxy strips spoofed headers sent by clients.
+- Whether the proxy injects forwarded headers only from trusted sources.
+- Whether the backend can be reached directly, bypassing the proxy.
+- Whether hosts/schemes used in generated WSDL/public URLs are accurate.
+- Whether TLS identity assertions from the gateway are protected and verified.
 
-Nếu dùng X-Verified-Client/X-Forwarded-User làm identity, gateway phải strip input cùng tên từ Internet, tự tạo assertion, bảo vệ channel tới backend và backend chỉ nhận từ proxy tin cậy. Không coi tên Header là bằng chứng xác thực.
+If using `X-Verified-Client`/`X-Forwarded-User` as identity, the gateway must strip incoming headers of the same name from the Internet, generate assertions itself, secure the channel to the backend, and the backend must accept them only from trusted proxies. Never treat a header name alone as proof of authentication.
 
-## 10. Tách HTTP helpers và kiểm side effects
+## 10. Extracting HTTP helpers and verifying side effects
 
-HTTP test có thể gom helper tạo request:
+HTTP tests can share request-building helpers:
 
 ```java
 private String soapUrl() {
@@ -317,158 +317,158 @@ private String validSoapEnvelope() {
 }
 ```
 
-Khi gửi authenticated request, gắn token theo resource-server test setup. Test không chỉ kiểm 401 mà còn kiểm service/repository không bị gọi và không có side effect khi credential thiếu/sai.
+When sending authenticated requests, attach tokens per your resource-server test setup. Tests should check not only `401` but also that services/repositories are never invoked and zero side effects occur when credentials are missing or invalid.
 
-Với endpoint dùng WS-Security thay HTTP Bearer, test gửi signed SOAP Envelope qua HTTP server thật để chứng minh MessageDispatcher và security interceptor được nối đúng application pipeline.
+For endpoints using WS-Security instead of HTTP Bearer tokens, send signed SOAP Envelopes through the real HTTP server to prove `MessageDispatcher` and security interceptors are wired properly into the live application pipeline.
 
-## 11. Phân biệt HTTP error, SOAP Fault và transport failure
+## 11. Distinguishing HTTP errors, SOAP Faults, and transport failures
 
-| Tầng | Ví dụ | Kết quả có thể thấy |
+| Layer | Example | Observable outcome |
 | --- | --- | --- |
-| DNS/TCP | Host không resolve, connection refused | Transport exception |
-| TLS | Certificate/hostname/mTLS fail | SSLHandshakeException |
-| Proxy/gateway | 404/413/429/502 | HTTP response, có thể không phải SOAP |
-| Spring Security filter | Token thiếu/sai | HTTP 401/403, có thể không có SOAP Envelope |
-| Servlet mapping | Sai URL | HTTP 404 |
-| MessageFactory/parser | Envelope malformed | Protocol fault/HTTP error tùy stack |
-| Spring-WS interceptor | Signature/schema/role fail | SOAP Fault theo cấu hình |
-| Endpoint/application | Domain rule reject | SOAP Fault/business response theo contract |
+| DNS/TCP | Unresolved host, connection refused | Transport exception |
+| TLS | Certificate/hostname/mTLS failure | `SSLHandshakeException` |
+| Proxy/gateway | 404/413/429/502 | HTTP response, possibly not SOAP |
+| Spring Security filter | Missing/bad token | HTTP 401/403, possibly without a SOAP Envelope |
+| Servlet mapping | Wrong URL | HTTP 404 |
+| `MessageFactory`/parser | Malformed Envelope | Protocol fault or HTTP error depending on stack |
+| Spring-WS interceptor | Signature/schema/role failure | SOAP Fault per configuration |
+| Endpoint/application | Domain rule rejection | SOAP Fault or business response per contract |
 
-Client không nên assume mọi response body là SOAP XML. Kiểm status và Content-Type trước khi parse; HTTP error body không phải SOAP cần được xử lý ở transport layer.
+Clients should never assume every response body is SOAP XML. Check status code and `Content-Type` before parsing; non-SOAP HTTP error bodies must be handled at the transport layer.
 
-## 12. SOAP 1.1 và SOAP 1.2
+## 12. SOAP 1.1 and SOAP 1.2
 
-| Nội dung | SOAP 1.1 | SOAP 1.2 |
+| Aspect | SOAP 1.1 | SOAP 1.2 |
 | --- | --- | --- |
-| Envelope namespace | http://schemas.xmlsoap.org/soap/envelope/ | http://www.w3.org/2003/05/soap-envelope |
-| HTTP media type thường dùng | text/xml | application/soap+xml |
-| Action | SOAPAction header theo binding | Action parameter/content-type theo binding |
-| Fault structure | faultcode/faultstring/detail | Code/Subcode/Reason/Detail |
+| Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
+| Typical HTTP media type | `text/xml` | `application/soap+xml` |
+| Action | `SOAPAction` header per binding | `action` parameter/`Content-Type` per binding |
+| Fault structure | `faultcode`/`faultstring`/`detail` | `Code`/`Subcode`/`Reason`/`Detail` |
 
-Một test dispatcher có thể dùng message factory version tương ứng; HTTP test phải gửi đúng media type/header. Không gửi SOAP 1.1 Envelope với media type SOAP 1.2 rồi kết luận JAXB mapping sai nếu protocol parsing thất bại trước.
+A dispatcher test can use the corresponding message factory version; HTTP tests must also send the matching media type and headers. Never send a SOAP 1.1 Envelope with a SOAP 1.2 media type and blame JAXB mapping if protocol parsing failed first.
 
-## 13. MessageDispatcherServlet và test context
+## 13. MessageDispatcherServlet and test contexts
 
-HTTP integration test cần nạp đúng các cấu hình ứng dụng sử dụng:
+HTTP integration tests must load the real configurations used by the application:
 
-- @EnableWs và WS configuration.
-- MessageDispatcherServlet registration/mapping.
-- Endpoint beans và endpoint mappings.
-- Jaxb2Marshaller hoặc marshaller/unmarshaller tương ứng.
-- XSD schema validation/interceptors.
-- WSS4J/security interceptors trong test profile.
-- Exception resolvers và SOAP Fault mapping.
-- Spring Security FilterChain.
+- `@EnableWs` and WS configuration.
+- `MessageDispatcherServlet` registration and mapping.
+- Endpoint beans and endpoint mappings.
+- `Jaxb2Marshaller` or matching marshaller/unmarshaller.
+- XSD schema validation and interceptors.
+- WSS4J/security interceptors in the test profile.
+- Exception resolvers and SOAP Fault mappings.
+- Spring Security `FilterChain`.
 
-Tránh test configuration tối giản vô tình bỏ interceptor/filter rồi gọi đó là production integration test. Nếu profile test thay IdP/database, ghi rõ dependency được giả lập.
+Avoid stripped-down test configurations that accidentally drop interceptors or filters and then get labeled as production integration tests. Whenever a test profile substitutes an IdP or database, document explicitly which dependencies are mocked or faked.
 
-Có hai loại context hữu ích: **focused context test** chỉ nạp endpoint config/service mock để kiểm mapping nhanh; và **application HTTP integration test** khởi động servlet, filters, endpoint và adapter thật, thay dependency ngoài có kiểm soát. Không cần mọi test ở full HTTP level; chỉ ranh giới phụ thuộc HTTP mới cần.
+Two context styles complement each other: **focused context tests** loading only endpoint configs and service mocks for fast mapping checks; and **application HTTP integration tests** booting the real servlet, filters, endpoints, and adapters while substituting external dependencies in a controlled way. Not every test needs full HTTP; only boundaries that depend on HTTP do.
 
-## 14. Database, downstream và Testcontainers
+## 14. Databases, downstream services, and Testcontainers
 
-HTTP integration test có thể nối test database/Testcontainers để kiểm transaction, repository query, tenant data scope, migration, lỗi database ánh xạ thành Fault và downstream timeout/retry.
+HTTP integration tests can wire a test database or Testcontainers to verify transactions, repository queries, tenant data scoping, migrations, database-error-to-Fault mappings, and downstream timeouts/retries.
 
-Không gọi SOAP partner production trong suite thường. Dùng fake/container giả lập hoặc staging contract suite riêng. Nếu TLS trust/mTLS là ranh giới cần chứng minh, fake downstream không thay thế test certificate thực.
+Never call production partner SOAP services in regular test suites. Use fakes, container stubs, or a dedicated staging contract suite. When TLS trust or mTLS is the boundary under test, fake downstream services cannot replace real test certificates.
 
-## 15. Ma trận test theo phạm vi
+## 15. Scope-based testing matrix
 
-| Scenario | MockWebServiceClient | HTTP integration | TLS/proxy E2E |
+| Scenario | `MockWebServiceClient` | HTTP integration | TLS/proxy E2E |
 | --- | --- | --- | --- |
-| QName/endpoint mapping | Có | Có thể | Có thể |
-| JAXB mapping | Có | Có | Có thể |
-| Header/interceptor | Có | Có | Có thể |
-| XSD validation/Fault | Có | Có | Có thể |
-| Servlet URL mapping | Không | Có | Có |
-| Spring Security FilterChain | Không tự kiểm | Có | Có |
-| HTTP 401/403 | Không | Có | Có |
-| Content-Type/SOAPAction | Giới hạn message context | Có | Có |
-| TLS hostname verification | Không | Nếu HTTPS test server bật | Có |
-| mTLS client cert | Không | Nếu server HTTPS được cấu hình | Có |
-| Gateway strip spoofed headers | Không | Chỉ nếu có gateway | Có |
-| WSS4J signature | Có thể với interceptor | Có nếu configured | Có |
-| DNS/firewall/egress | Không | Chỉ khi test network thực | Có |
-| Partner interoperability | Fixture/message | Có thể | Tốt nhất staging/partner suite |
+| QName/endpoint mapping | Yes | Possible | Possible |
+| JAXB mapping | Yes | Yes | Possible |
+| Headers/interceptors | Yes | Yes | Possible |
+| XSD validation/Faults | Yes | Yes | Possible |
+| Servlet URL mapping | No | Yes | Yes |
+| Spring Security `FilterChain` | Not automatically | Yes | Yes |
+| HTTP 401/403 | No | Yes | Yes |
+| `Content-Type`/`SOAPAction` | Limited to message context | Yes | Yes |
+| TLS hostname verification | No | If HTTPS test server enabled | Yes |
+| mTLS client cert | No | If HTTPS server configured | Yes |
+| Gateway stripping spoofed headers | No | Only if gateway included | Yes |
+| WSS4J signature | Possible with interceptor | Yes if configured | Yes |
+| DNS/firewall/egress | No | Only when testing real network | Yes |
+| Partner interoperability | Fixtures/messages | Possible | Best in staging/partner suite |
 
-## 16. Những lỗi diễn giải kết quả mock
+## 16. Common misinterpretations of mock results
 
-| Nhận định | Vì sao sai | Test cần bổ sung |
+| Claim | Why wrong | Test to add |
 | --- | --- | --- |
-| MockWebServiceClient pass nên URL /ws đúng | Không kiểm servlet mapping | HTTP POST random port |
-| Endpoint test pass nên JWT đã verify | Có thể không chạy FilterChain | HTTP test signed token |
-| Mock JWT pass nên issuer tin cậy | Không xác minh signature/JWK | Signed JWT + decoder |
-| SOAP Fault test pass nên HTTP status đúng | Fault và status có thể khác | Kiểm status/content type trên wire |
-| TLS test bằng mock đã đủ | Không có handshake | HTTPS/mTLS integration |
-| X-Forwarded-User đúng trong mock nên proxy an toàn | Không chạy proxy | Gateway integration |
-| MockWebServiceServer chứng minh server authorization | Đây là client-side mock | Server endpoint/HTTP test |
-| Test context chạy nên production wiring giống | Có thể bỏ filter/interceptor/profile | Application integration theo cấu hình gần thật |
+| `MockWebServiceClient` passed so `/ws` URL is right | Never checked servlet mapping | Random-port HTTP POST |
+| Endpoint test passed so JWT is verified | May have skipped `FilterChain` | HTTP test with signed token |
+| Mock JWT passed so issuer is trusted | Never verified signature or JWK | Signed JWT + real decoder |
+| SOAP Fault test passed so HTTP status is right | Fault and status can diverge | Check wire status and content type |
+| TLS test via mock is enough | No handshake occurred | HTTPS/mTLS integration test |
+| `X-Forwarded-User` works in mock so proxy is safe | No proxy executed | Gateway integration test |
+| `MockWebServiceServer` proves server authorization | It is a client-side mock | Server endpoint / HTTP test |
+| Test context booted so production wiring matches | May have omitted filters, interceptors, or profiles | Application integration near real config |
 
-## 17. Thiết kế test suite hiệu quả
+## 17. Designing an effective test suite
 
-1. Dùng nhiều business unit tests cho logic thuần và edge cases.
-2. Dùng endpoint tests cho mapping, JAXB, Header, interceptor và Fault.
-3. Dùng một số HTTP integration tests cho servlet URL, filter chain, status, content type và security boundary.
-4. Dùng TLS/mTLS/proxy tests cho deployment boundary mà code local không chứng minh.
-5. Dùng contract/interoperability tests cho partner-specific SOAP/WSDL/WS-* variation.
+1. Write many business unit tests for pure logic and edge cases.
+2. Write endpoint tests for mappings, JAXB, Headers, interceptors, and Faults.
+3. Write targeted HTTP integration tests for servlet URLs, filter chains, statuses, content types, and security boundaries.
+4. Write TLS/mTLS/proxy tests for deployment boundaries local code cannot prove.
+5. Write contract/interoperability tests for partner-specific SOAP/WSDL/WS-* variations.
 
-Giữ fixture nhỏ, deterministic; mock đúng dependency ngoài; không chia sẻ mutable state; dùng test certificate riêng; không phụ thuộc mạng production. Nếu HTTP integration tests chậm, tối ưu số ca/context reuse thay vì xóa toàn bộ lớp xác minh.
+Keep fixtures small and deterministic; mock only external boundaries; share no mutable state; use dedicated test certificates; avoid production network dependencies. If HTTP integration tests feel slow, optimize test count and context reuse rather than deleting the entire verification layer.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-check exercises
 
-**Câu 1.** MockWebServiceClient gửi payload qua dispatcher thành công. Có chứng minh servlet mapping /ws/orders đúng?
+**Question 1.** `MockWebServiceClient` sends a payload through the dispatcher successfully. Does that prove the `/ws/orders` servlet mapping is right?
 
-**Đáp án:** Không. Cần khởi động HTTP server và POST tới URL thực.
+**Answer:** No. You must boot an HTTP server and POST to the actual URL.
 
-**Câu 2.** Vì sao MockWebServiceClient thường không kiểm Spring Security FilterChain?
+**Question 2.** Why does `MockWebServiceClient` normally skip the Spring Security `FilterChain`?
 
-**Đáp án:** Nó gửi message ở mức dispatcher/test abstraction, thường không qua servlet container và DelegatingFilterProxy như HTTP request thật.
+**Answer:** It dispatches messages at the dispatcher/test-abstraction level, bypassing the servlet container and `DelegatingFilterProxy` used by real HTTP requests.
 
-**Câu 3.** Test dùng mock Jwt và trả 200 có chứng minh JWT signature được verify?
+**Question 3.** Does a passing test using mock `Jwt` returning 200 prove JWT signatures are verified?
 
-**Đáp án:** Không. MockJwt giả lập principal; cần signed token test key qua decoder thực.
+**Answer:** No. `MockJwt` fakes the principal; you need a test-key-signed token passing through the real decoder.
 
-**Câu 4.** MockWebServiceServer dùng kiểm lớp nào?
+**Question 4.** Which layer does `MockWebServiceServer` test?
 
-**Đáp án:** Chủ yếu kiểm outbound SOAP client/WebServiceTemplate request-response, không kiểm server-side filter chain.
+**Answer:** Primarily outbound SOAP client/`WebServiceTemplate` request-response interactions, not the server-side filter chain.
 
-**Câu 5.** Endpoint trả SOAP Fault đúng trong mock nhưng HTTP client nhận 401. Có mâu thuẫn?
+**Question 5.** An endpoint returns the right SOAP Fault in mock tests, yet an HTTP client receives 401. Is this a contradiction?
 
-**Đáp án:** Không. HTTP security filter có thể chặn trước SOAP dispatcher.
+**Answer:** No. The HTTP security filter may reject the request before it ever reaches the SOAP dispatcher.
 
-**Câu 6.** Làm sao chứng minh Content-Type SOAP 1.1 được xử lý đúng?
+**Question 6.** How do you prove SOAP 1.1 `Content-Type` is handled properly?
 
-**Đáp án:** Gửi HTTP request thật với media type/SOAPAction theo binding và kiểm status/body/headers.
+**Answer:** Send a real HTTP request with the binding's media type/`SOAPAction` and assert status, body, and headers.
 
-**Câu 7.** HTTPS local pass có chứng minh production gateway mTLS đúng?
+**Question 7.** Does passing local HTTPS prove production gateway mTLS is configured properly?
 
-**Đáp án:** Không. Gateway là boundary riêng; cần gateway/staging test.
+**Answer:** No. The gateway is a separate boundary; run gateway/staging tests.
 
-**Câu 8.** Java HTTP client thành công có chứng minh CORS đúng?
+**Question 8.** Does a passing Java HTTP client test prove CORS is configured properly?
 
-**Đáp án:** Không. CORS do browser enforce; cần test OPTIONS/preflight/response headers và có thể browser test.
+**Answer:** No. CORS is enforced by browsers; test `OPTIONS`/preflight requests, response headers, and optionally browser tests.
 
-**Câu 9.** HTTP test trả 200 nhưng service không nên được gọi khi thiếu token. Cần assert gì thêm?
+**Question 9.** An HTTP test returns 200, yet the service should never be called when the token is missing. What else should be asserted?
 
-**Đáp án:** Kiểm service/repository không bị gọi và không có side effect.
+**Answer:** Assert that the service/repository was never invoked and no side effects occurred.
 
-**Câu 10.** Có nên chuyển mọi business edge case thành HTTP integration test?
+**Question 10.** Should every business edge case be converted into an HTTP integration test?
 
-**Đáp án:** Không. Chọn tầng nhỏ nhất đủ chứng minh; HTTP test dành cho behavior phụ thuộc servlet/filter/transport.
+**Answer:** No. Pick the smallest layer that proves the behavior; reserve HTTP tests for servlet, filter, and transport-dependent behavior.
 
-**Câu 11.** SOAP 1.2 Envelope gửi với text/xml bị lỗi. Có thể kết luận JAXB sai?
+**Question 11.** A SOAP 1.2 Envelope sent with `text/xml` fails. Can you conclude JAXB mapping is broken?
 
-**Đáp án:** Không. Protocol/media type có thể fail trước JAXB.
+**Answer:** No. Protocol/media-type parsing may fail before JAXB runs.
 
-**Câu 12.** Vì sao test context phải nạp đúng interceptor và filter?
+**Question 12.** Why must the test context load the real interceptors and filters?
 
-**Đáp án:** Nếu bỏ chúng, test pass không chứng minh pipeline production có các bảo vệ đó.
+**Answer:** Omitting them lets tests pass without proving those protections exist in the production pipeline.
 
-## Ghi nhớ
+## Key takeaways
 
-- **MockWebServiceClient kiểm Spring-WS dispatcher**, không tự kiểm HTTP server, servlet mapping hoặc servlet filter chain.
-- **MockWebServiceServer kiểm phía SOAP client**, không chứng minh server-side authentication/authorization.
-- Muốn kiểm **Spring Security FilterChain**, gửi HTTP request tới ứng dụng khởi động thật; kiểm status, principal, side effects và response.
-- Mock JWT kiểm authorization với principal giả; signed test JWT qua decoder mới kiểm signature/issuer/audience trong test config.
-- **TLS/mTLS, proxy, forwarded headers, DNS và egress** cần integration test đúng boundary; mock dispatcher không có network handshake.
-- Kiểm SOAP 1.1/1.2 đúng Envelope namespace, media type và action binding; phân biệt protocol error với JAXB/business error.
-- Test context phải nạp đúng servlet, filter, endpoint, interceptor và Fault resolver; ghi rõ dependency nào được giả lập.
-- Chọn tầng test nhỏ nhất đủ chứng minh hành vi, bổ sung HTTP/TLS tests cho bảo đảm phụ thuộc transport thật.
+- **`MockWebServiceClient` tests the Spring-WS dispatcher**, not the HTTP server, servlet mappings, or servlet filter chain.
+- **`MockWebServiceServer` tests the SOAP client side**, and does not prove server-side authentication or authorization.
+- To test the **Spring Security `FilterChain`**, send HTTP requests to a live booted application and check status codes, principals, side effects, and responses.
+- Mock JWTs test authorization against fake principals; test-key-signed JWTs passed through a real decoder verify signatures, issuers, and audiences under test config.
+- **TLS/mTLS, proxies, forwarded headers, DNS, and egress** require integration tests at those exact boundaries; mock dispatchers perform no network handshakes.
+- Test SOAP 1.1/1.2 with matching Envelope namespaces, media types, and action bindings; distinguish protocol errors from JAXB/business errors.
+- Test contexts must wire the real servlet, filters, endpoints, interceptors, and Fault resolvers, documenting any faked dependencies clearly.
+- Choose the smallest test layer capable of proving each behavior, and add HTTP/TLS tests for guarantees that depend on real transport.

@@ -1,34 +1,34 @@
-# Windowed join và dữ liệu không khớp trong khoảng thời gian
+# Windowed Joins and Unmatched Data Within Time Windows
 
-## Kết hợp hai event stream theo key và thời gian
+## Combining Two Event Streams by Key and Time
 
-Trong event streaming, hai sự kiện chỉ có thể kết hợp nếu chúng liên quan đến cùng một đối tượng và xảy ra trong một khoảng thời gian được nghiệp vụ chấp nhận. Ví dụ:
+In event streaming, two events can only be combined if they relate to the same entity and occur within a business-acceptable time span. Examples:
 
-- Một khoản thanh toán được ghép với đơn hàng trong vòng 10 phút.
-- Một lần quẹt thẻ được ghép với sự kiện xác thực thiết bị trong vòng 30 giây.
-- Một event giao hàng được ghép với event đóng gói tương ứng trong vòng 2 giờ.
+- A payment is matched with an order within 10 minutes.
+- A card swipe is matched with a device authentication event within 30 seconds.
+- A delivery event is matched with its corresponding packing event within 2 hours.
 
-Kafka Streams cung cấp **KStream-KStream windowed join** để ghép hai luồng event theo record key và timestamp. Join tạo kết quả khi hai record có cùng key và timestamp của chúng nằm trong cửa sổ join. Dữ liệu không khớp có thể bị bỏ qua với inner join, được phát ra dưới dạng kết quả thiếu phía đối ứng với left/outer join, hoặc bị loại nếu đến muộn hơn grace period.
+Kafka Streams provides **KStream-KStream windowed joins** to pair two event streams by record key and timestamp. A join emits a result when two records share the same key and their timestamps fall within the join window. Unmatched data can be ignored with an inner join, emitted with a missing counterpart in left/outer joins, or dropped if arriving past the grace period.
 
-Muốn xử lý đúng, cần phân biệt ba khái niệm:
+To handle this properly, distinguish three concepts:
 
-- **Join window:** khoảng chênh lệch thời gian tối đa giữa hai record được phép ghép.
-- **Grace period:** khoảng dung sai để chấp nhận record đến không đúng thứ tự thời gian.
-- **Unmatched record:** record không tìm thấy record đối ứng trong cửa sổ khi cửa sổ đã đủ điều kiện đóng.
+- **Join window:** the maximum time difference allowed between two records to be paired.
+- **Grace period:** the tolerance window for accepting records arriving out of chronological order.
+- **Unmatched record:** a record that finds no counterpart within the window by the time the window becomes eligible to close.
 
-Unmatched và late record không giống nhau. Một record không có đối ứng khi cửa sổ đóng có thể được phát ra bởi left/outer join; một record đến sau khi grace đã hết có thể bị loại khỏi phép join.
+Unmatched records and late records are not the same. A record lacking a counterpart when a window closes can be emitted by a left/outer join; a record arriving after grace expires may be discarded from the join operation.
 
-## 1. KStream-KStream join là gì?
+## 1. What Is a KStream-KStream Join?
 
-### 1.1 Join theo key và timestamp
+### 1.1 Joins by Key and Timestamp
 
-KStream-KStream join kết hợp hai luồng event. Mỗi record ở cả hai phía cần có:
+A KStream-KStream join combines two event streams. Every record on both sides needs:
 
-- Key dùng để xác định hai record có liên quan hay không.
-- Timestamp dùng để xác định chúng có nằm trong join window hay không.
-- Value chứa dữ liệu nghiệp vụ đưa vào ValueJoiner.
+- A key to determine whether two records relate to each other.
+- A timestamp to determine whether they fall inside the join window.
+- A value containing business data passed into the `ValueJoiner`.
 
-Ví dụ hai topic:
+Example across two topics:
 
 | Topic | Key | Timestamp | Value |
 |---|---|---|---|
@@ -37,13 +37,13 @@ Ví dụ hai topic:
 | payments | order-99 | 10:20:00 | PaymentAuthorized |
 | shipments | order-99 | 10:40:00 | ShipmentCreated |
 
-Nếu join window cho phép chênh lệch tối đa 10 phút, hai record của order-42 có thể ghép; hai record của order-99 không khớp vì cách nhau 20 phút.
+If the join window allows up to 10 minutes of difference, the two records for `order-42` can join; the two records for `order-99` do not match because they are 20 minutes apart.
 
-### 1.2 Một record có thể ghép với nhiều record
+### 1.2 One Record Can Match Multiple Records
 
-Windowed join không mặc định là quan hệ một-một. Nếu một payment có hai shipment event cùng key và đều nằm trong cửa sổ, join có thể tạo hai kết quả. Tương tự, một record phía phải có thể ghép với nhiều record phía trái.
+Windowed joins are not one-to-one by default. If one payment has two shipment events with the same key inside the window, the join can produce two outputs. Likewise, one record on the right side can pair with multiple records on the left.
 
-Ví dụ:
+Example:
 
 ```text
 payments:
@@ -58,65 +58,65 @@ join output:
   PaymentAuthorized + ShipmentDispatched
 ```
 
-Nếu nghiệp vụ yêu cầu đúng một kết quả, cần định nghĩa thêm khóa con, loại event, sequence hoặc điều kiện chọn record phù hợp. Không dựa vào window join để tự suy ra quan hệ một-một.
+If business logic requires exactly one output, add sub-keys, event types, sequence numbers, or filtering logic to pick the right record. Never rely on a window join to imply one-to-one cardinality.
 
-### 1.3 Co-partitioning vẫn là điều kiện bắt buộc
+### 1.3 Co-Partitioning Remains Mandatory
 
-Hai input stream phải được co-partition theo join key:
+Both input streams must be co-partitioned by the join key:
 
-- Cùng số partition.
-- Cùng key phải được route vào partition tương ứng ở cả hai topic.
-- Key serialization và partitioning strategy phải tương thích.
+- Same partition count.
+- Same keys must route to matching partition numbers in both topics.
+- Key serialization and partitioning strategies must be compatible.
 
-Kafka Streams xử lý join theo task/partition. Nếu order-42 ở partition 1 của payments nhưng partition 3 của shipments, task xử lý một phía không thể tự tìm record phía kia trong state cục bộ.
+Kafka Streams executes joins per task/partition. If `order-42` lands in partition 1 of `payments` yet partition 3 of `shipments`, the task handling one side cannot find the counterpart record in its local state.
 
-Nếu key hiện tại không phải join key, dùng selectKey() rồi repartition trước join. Kiểm tra topology và internal repartition topic sau khi đổi key.
+If the current key is not the join key, use `selectKey()` and repartition prior to joining. Inspect the topology and internal repartition topics after changing keys.
 
-## 2. Join window và grace period
+## 2. Join Windows and Grace Periods
 
-### 2.1 Join window xác định khoảng thời gian ghép
+### 2.1 Join Windows Define the Pairing Span
 
-Với một record có timestamp t, join window cho phép tìm record cùng key ở phía kia trong khoảng thời gian quanh t. Ví dụ dùng cửa sổ chênh lệch đối xứng 5 phút:
+For a record with timestamp `t`, the join window looks for same-key records on the opposite side within a time span around `t`. For example, using a symmetric 5-minute difference window:
 
 \[
-|t_{left} - t_{right}| \leq 5\text{ phút}
+|t_{left} - t_{right}| \leq 5\text{ minutes}
 \]
 
-Nếu payment có timestamp 10:00, shipment timestamp 09:56 hoặc 10:04 có thể khớp; shipment timestamp 10:08 nằm ngoài cửa sổ.
+If a payment has timestamp 10:00, a shipment at 09:56 or 10:04 can match; a shipment at 10:08 lies outside the window.
 
-Window phải phản ánh quy tắc nghiệp vụ, không chọn tùy tiện chỉ để giảm state. Cửa sổ quá rộng làm tăng số record phải giữ và số cặp có thể ghép; cửa sổ quá hẹp bỏ lỡ sự kiện hợp lệ đến chậm.
+The window should reflect business rules rather than being picked arbitrarily just to shrink state. Overly wide windows increase retained records and match combinations; overly narrow windows miss valid delayed events.
 
-### 2.2 Grace period cho dữ liệu đến trễ
+### 2.2 Grace Period for Late Data
 
-Trong hệ thống phân tán, record có timestamp sớm có thể đến Kafka Streams sau record có timestamp muộn vì:
+In distributed systems, an earlier-timestamped record can reach Kafka Streams after a later-timestamped record due to:
 
-- Network hoặc broker delay.
-- Connector đọc log nguồn chậm.
-- Producer retry hoặc batch buffering.
-- Hai hệ thống nguồn có tốc độ phát khác nhau.
-- Consumer/task tạm dừng rồi tiếp tục.
+- Network or broker delays.
+- Connectors reading source logs slowly.
+- Producer retries or batch buffering.
+- Two source systems emitting at different speeds.
+- Consumers/tasks pausing and resuming.
 
-Grace period cho phép record đến không đúng thứ tự thời gian vẫn tham gia join trong một khoảng dung sai sau khi cửa sổ kết thúc theo stream time.
+The grace period allows out-of-order records to still participate in joins for a tolerance interval after the window closes in stream time.
 
-Ví dụ join window 5 phút, grace 2 phút. Nếu record phía trái có timestamp 10:00, record phía phải có timestamp 10:04 vẫn nằm trong cửa sổ. Nếu phía phải đến sau record khác, grace cho phép chờ thêm để record đến muộn có cơ hội được ghép.
+Example 5-minute join window, 2-minute grace. If the left record has timestamp 10:00, a right record at 10:04 still lies within the window. If the right record arrives after other records, grace lets the task wait longer so the delayed record still has a chance to pair.
 
-Grace không mở rộng khoảng chênh lệch nghiệp vụ giữa hai timestamp. Nó mở rộng thời gian hệ thống chờ dữ liệu đến trễ trước khi đóng cửa sổ.
+Grace does not expand the allowed business gap between two timestamps. It extends how long the system waits for late data before closing the window.
 
-### 2.3 Stream time không phải wall-clock time
+### 2.3 Stream Time Is Not Wall-Clock Time
 
-Kafka Streams dùng timestamp của record để tiến triển **stream time** trong task. Stream time được dẫn dắt bởi timestamp đã quan sát, không đơn giản là đồng hồ hiện tại của máy.
+Kafka Streams uses record timestamps to advance **stream time** inside a task. Stream time is driven by observed timestamps, not simply the host's current clock.
 
-Một record được coi là quá muộn khi cửa sổ tương ứng đã đóng theo stream time và grace period. Vì vậy:
+A record is deemed too late once the corresponding window has closed per stream time and the grace period. Therefore:
 
-- Nếu không có record mới, wall clock có thể trôi qua nhưng stream time không nhất thiết tiến.
-- Một record có timestamp cũ có thể bị loại khi stream time đã tiến xa hơn.
-- Timestamp bất thường hoặc clock skew có thể làm stream time nhảy nhanh và khiến record khác trở nên late.
+- Without new records, wall clock may pass while stream time does not necessarily advance.
+- An older-timestamped record can be discarded once stream time moves past it.
+- Anomalous timestamps or clock skew can jump stream time ahead and make other records appear late.
 
-Đừng dùng Thread.sleep() hoặc wall clock để suy luận chính xác thời điểm join window đóng. Hãy hiểu timestamp extractor, stream time và grace của topology.
+Never use `Thread.sleep()` or wall clock to reason about exact join window closure timing. Understand your topology's timestamp extractor, stream time, and grace.
 
-### 2.4 Cấu hình JoinWindows hiện đại
+### 2.4 Modern `JoinWindows` Configuration
 
-Với Kafka Streams phiên bản hỗ trợ API mới, có thể tạo cửa sổ đối xứng và grace như sau:
+In Kafka Streams versions supporting the newer API, symmetric windows and grace can be constructed as:
 
 ```java
 JoinWindows windows = JoinWindows.ofTimeDifferenceAndGrace(
@@ -125,21 +125,21 @@ JoinWindows windows = JoinWindows.ofTimeDifferenceAndGrace(
 );
 ```
 
-Ví dụ này cho phép hai record cùng key có timestamp cách nhau tối đa 5 phút, đồng thời chấp nhận out-of-order data trong grace period 2 phút.
+This example allows two same-key records separated by up to 5 minutes while accepting out-of-order data within a 2-minute grace period.
 
-Nếu ứng dụng dùng Kafka Streams phiên bản cũ, API tạo JoinWindows có thể khác. Hãy đối chiếu Javadoc của đúng dependency; không trộn các API deprecated với API mới một cách máy móc.
+If using an older Kafka Streams version, the `JoinWindows` factory methods may differ. Check Javadocs for your exact dependency; do not mechanically mix deprecated APIs with modern ones.
 
-## 3. Inner join: chỉ phát cặp khớp
+## 3. Inner Join: Emitting Only Matched Pairs
 
 ### 3.1 Semantics
 
-join() giữa hai KStream là inner join. Kết quả chỉ được tạo khi:
+`join()` between two `KStream`s is an inner join. Output is produced only when:
 
-1. Hai record có cùng key.
-2. Timestamp của chúng nằm trong join window.
-3. Cả hai record được chấp nhận theo stream-time/grace rules.
+1. Two records have the same key.
+2. Their timestamps fall within the join window.
+3. Both records are accepted under stream-time/grace rules.
 
-Record không tìm thấy đối ứng sẽ không tạo output inner join.
+Records that find no counterpart produce no inner-join output.
 
 ```mermaid
 flowchart LR
@@ -148,9 +148,9 @@ flowchart LR
     J --> O[matched-payment-shipment]
 ```
 
-### 3.2 Java DSL example
+### 3.2 Java DSL Example
 
-Giả sử cả hai topic dùng orderId làm Kafka record key:
+Suppose both topics use `orderId` as the Kafka record key:
 
 ```java
 KStream<String, PaymentEvent> payments = builder.stream(
@@ -189,36 +189,36 @@ matched.to(
 );
 ```
 
-StreamJoined khai báo Serde cho key và hai value type. Key của output là join key, ở đây là orderId.
+`StreamJoined` declares Serdes for the key and both value types. The output key is the join key—here, `orderId`.
 
-### 3.3 Khi nào dùng inner join?
+### 3.3 When to Use an Inner Join?
 
-Dùng inner join khi chỉ cặp đầy đủ mới có ý nghĩa:
+Use an inner join when only complete pairs are meaningful:
 
-- Ghép click với impression trong một khoảng thời gian.
-- Ghép request với response khi cả hai đều tồn tại.
-- Ghép payment với shipment khi chỉ quan tâm đơn đã có đủ hai event.
+- Pairing clicks with impressions within a time span.
+- Pairing requests with responses when both exist.
+- Pairing payments with shipments when only fully paired orders matter.
 
-Nếu cần thống kê số record không khớp, inner join không tự phát ra chúng. Hãy dùng left/outer join hoặc xây dựng luồng kiểm soát riêng.
+If you need to count or track unmatched records, inner join will not emit them automatically. Use a left/outer join or build a separate monitoring stream.
 
-## 4. Left join: giữ record phía trái không có đối ứng
+## 4. Left Join: Preserving Unmatched Left-Side Records
 
 ### 4.1 Semantics
 
-leftJoin() tạo kết quả cho các cặp khớp như inner join. Ngoài ra, với record phía trái không có record phía phải trong cửa sổ khi cửa sổ đóng, joiner được gọi với giá trị phía phải là null.
+`leftJoin()` emits results for matched pairs just like an inner join. Additionally, for any left-side record that lacks a right-side counterpart within the window when the window closes, the joiner is invoked with a `null` right-side value.
 
-Kết quả unmatched không được phát ngay lúc record trái vừa đến, vì record phải có thể đến sau trong cửa sổ hoặc grace period. Kafka Streams cần chờ đủ tiến triển stream time để xác định rằng không còn record hợp lệ có thể ghép.
+Unmatched results are not emitted immediately upon reading the left record, since a right record may still arrive later within the window or grace period. Kafka Streams must wait for sufficient stream-time progression to conclude no valid matching record will arrive.
 
 ```mermaid
 flowchart TD
-    L[Left stream record] --> W{Có right record cùng key trong window?}
-    W -->|Có| M[Joiner với hai value]
-    W -->|Không, window đã đóng| U[Joiner với right = null]
+    L[Left stream record] --> W{Right record with same key in window?}
+    W -->|Yes| M[Joiner with both values]
+    W -->|No, window closed| U[Joiner with right = null]
     M --> O[Output stream]
     U --> O
 ```
 
-### 4.2 Java DSL example
+### 4.2 Java DSL Example
 
 ```java
 KStream<String, PaymentShipment> result = payments.leftJoin(
@@ -249,27 +249,27 @@ KStream<String, PaymentShipment> result = payments.leftJoin(
 );
 ```
 
-Kết quả unmatched được tạo sau khi cửa sổ có thể đóng, không phải ngay sau khi PaymentEvent được đọc. Consumer downstream cần chấp nhận độ trễ này.
+Unmatched results are emitted after the window closes, not immediately when `PaymentEvent` is read. Downstream consumers must accommodate this delay.
 
-### 4.3 Left join không có nghĩa là “không bao giờ có record phải”
+### 4.3 Left Join Does Not Mean "Never Had a Right Record"
 
-Nếu record trái chưa có đối ứng tại thời điểm hiện tại nhưng record phải vẫn có thể đến trong window/grace, Kafka Streams chưa thể kết luận unmatched. Chỉ khi window đóng theo stream time và grace mới kết thúc thì kết quả null-side mới được phát.
+If a left record currently lacks a match while a right record might still arrive within the window/grace, Kafka Streams cannot yet declare it unmatched. Only once the window closes per stream time and grace has expired is the null-side output emitted.
 
-Nếu hệ thống cần phản hồi ngay “chưa có shipment”, hãy phát một trạng thái pending từ luồng nghiệp vụ riêng; đừng nhầm nó với kết quả unmatched cuối cùng của window join.
+If the system needs an immediate "no shipment yet" response, emit a pending status from a separate business workflow; do not confuse it with a window join's final unmatched emission.
 
-## 5. Outer join: giữ unmatched từ cả hai phía
+## 5. Outer Join: Preserving Unmatched Records from Both Sides
 
 ### 5.1 Semantics
 
-outerJoin() giữ cả record trái và phải:
+`outerJoin()` preserves both left and right records:
 
-- Hai record khớp: joiner nhận cả hai value.
-- Record trái không có đối ứng: joiner nhận (left, null) khi window đóng.
-- Record phải không có đối ứng: joiner nhận (null, right) khi window đóng.
+- Two matching records: joiner receives both values.
+- Unmatched left record: joiner receives `(left, null)` upon window closure.
+- Unmatched right record: joiner receives `(null, right)` upon window closure.
 
-Outer join hữu ích khi muốn phân loại cả hai loại dữ liệu không khớp, ví dụ payment không có shipment và shipment không có payment.
+Outer joins are useful when classifying both kinds of missing data—for example, payments without shipments and shipments without payments.
 
-### 5.2 Java DSL example
+### 5.2 Java DSL Example
 
 ```java
 KStream<String, PaymentShipmentAudit> audit = payments.outerJoin(
@@ -292,35 +292,35 @@ KStream<String, PaymentShipmentAudit> audit = payments.outerJoin(
 );
 ```
 
-ValueJoiner phải xử lý null ở cả hai phía. Nếu code truy cập payment.orderId() mà không kiểm tra, record unmatched từ phía phải sẽ gây lỗi.
+`ValueJoiner` must handle `null` on both sides. Accessing `payment.orderId()` without a null check will throw an error on unmatched right-side records.
 
-### 5.3 Chọn join type
+### 5.3 Choosing the Join Type
 
-| Join type | Cặp khớp | Left không khớp | Right không khớp |
+| Join type | Matched pairs | Unmatched left | Unmatched right |
 |---|---|---|---|
-| join() | Có output | Không output | Không output |
-| leftJoin() | Có output | Output với right null | Không output |
-| outerJoin() | Có output | Output với right null | Output với left null |
+| `join()` | Emits output | No output | No output |
+| `leftJoin()` | Emits output | Output with right null | No output |
+| `outerJoin()` | Emits output | Output with right null | Output with left null |
 
-Hãy chọn join type theo yêu cầu nghiệp vụ và chính sách xử lý unmatched, không chỉ theo mong muốn có nhiều output.
+Choose the join type based on business rules and unmatched handling policy, not simply to maximize output volume.
 
-## 6. Timestamp và event time
+## 6. Timestamps and Event Time
 
-### 6.1 Event time khác processing time
+### 6.1 Event Time vs. Processing Time
 
-Timestamp của record có thể đại diện cho:
+A record's timestamp can represent:
 
-- **Event time:** thời điểm sự kiện thực sự xảy ra ở hệ thống nguồn.
-- **Ingestion time:** thời điểm broker ghi nhận record.
-- **Processing time:** thời điểm ứng dụng Streams xử lý record.
+- **Event time:** when the event actually occurred in the source system.
+- **Ingestion time:** when the broker recorded the record.
+- **Processing time:** when the Streams application processed the record.
 
-Windowed join sử dụng record timestamp mà Kafka Streams nhìn thấy. Nếu producer không đặt timestamp hoặc timestamp extractor không đúng, cửa sổ có thể phản ánh thời điểm ingest thay vì thời điểm nghiệp vụ.
+Windowed joins rely on the record timestamps observed by Kafka Streams. If producers do not supply timestamps or the timestamp extractor is wrong, windows may reflect ingestion time rather than business time.
 
-Ví dụ payment xảy ra lúc 10:00 nhưng connector publish lúc 10:15. Nếu dùng ingestion time, payment có thể không ghép được với shipment event lúc 10:05 dù hai nghiệp vụ chỉ cách nhau 5 phút.
+For instance, a payment happens at 10:00 yet a connector publishes it at 10:15. Using ingestion time can prevent pairing it with a 10:05 shipment event even though the two business events occurred only 5 minutes apart.
 
-### 6.2 Dùng timestamp extractor theo payload
+### 6.2 Using a Payload-Based Timestamp Extractor
 
-Nếu event payload có occurredAt, có thể tạo TimestampExtractor:
+If event payloads include `occurredAt`, create a `TimestampExtractor`:
 
 ```java
 public final class PaymentTimestampExtractor implements TimestampExtractor {
@@ -333,7 +333,7 @@ public final class PaymentTimestampExtractor implements TimestampExtractor {
 }
 ```
 
-Gắn extractor khi khai báo source:
+Attach the extractor when defining the source:
 
 ```java
 Consumed<String, PaymentEvent> paymentConsumed = Consumed
@@ -344,78 +344,78 @@ KStream<String, PaymentEvent> payments =
         builder.stream("payments", paymentConsumed);
 ```
 
-Đoạn code giả định payload đã deserialize thành PaymentEvent và occurredAt luôn hợp lệ. Production cần xử lý null, timestamp âm, sai định dạng và timestamp vượt xa hiện tại theo chính sách rõ ràng.
+This snippet assumes the payload deserializes to `PaymentEvent` and `occurredAt` is always valid. Production code must explicitly handle null values, negative timestamps, malformed values, and timestamps far in the future.
 
-### 6.3 Clock skew và timestamp quality
+### 6.3 Clock Skew and Timestamp Quality
 
-Nếu hai hệ thống nguồn dùng clock không đồng bộ, event time có thể lệch. Ví dụ payment service nhanh hơn shipment service 3 phút, join window 2 phút có thể bỏ lỡ cặp nghiệp vụ hợp lệ.
+If two source systems run unsynchronized clocks, event times can drift apart. For example, if the payment service clock runs 3 minutes ahead of the shipment service, a 2-minute join window could miss valid business pairs.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Đồng bộ clock các máy nguồn bằng NTP/PTP theo hạ tầng.
-- Xác định nguồn timestamp có thẩm quyền cho từng event.
-- Đặt giới hạn hợp lý cho timestamp tương lai/quá khứ.
-- Theo dõi phân phối event-time lag và record lateness.
-- Không tự động sửa timestamp bằng wall clock consumer nếu không có quy tắc nghiệp vụ.
+- Synchronize source host clocks via NTP/PTP per infrastructure standards.
+- Designate authoritative timestamp sources per event.
+- Set sensible bounds for future/past timestamps.
+- Monitor event-time lag distributions and record lateness.
+- Avoid silently rewriting timestamps with consumer wall clock without business rules.
 
-## 7. Unmatched record và late record là hai trường hợp khác nhau
+## 7. Unmatched Records and Late Records Are Different Cases
 
-### 7.1 Unmatched: cửa sổ đóng nhưng không có cặp hợp lệ
+### 7.1 Unmatched: Window Closes with No Valid Match
 
-Một payment có thể không có shipment nào cùng key trong khoảng join. Với left join, sau khi cửa sổ đóng, Kafka Streams phát kết quả có shipment null. Đây là unmatched hợp lệ theo chính sách window.
+A payment may have no same-key shipment within the join span. In a left join, once the window closes, Kafka Streams emits a result with a `null` shipment. This is a valid unmatched outcome per window policy.
 
-### 7.2 Late: record đến sau grace
+### 7.2 Late: Record Arrives After Grace
 
-Một shipment có timestamp phù hợp với payment nhưng chỉ đến sau khi stream time đã vượt window end cộng grace. Record đó quá muộn đối với phép join hiện tại và không làm sống lại cửa sổ đã đóng.
+A shipment may carry a timestamp matching a payment yet arrive after stream time has passed `windowEnd + grace`. That record is too late for the current join and will not revive the closed window.
 
-Ví dụ:
+Example:
 
 ```text
-Join window: 5 phút
-Grace:       2 phút
+Join window: 5 minutes
+Grace:       2 minutes
 
 Payment timestamp:       10:00
 Shipment timestamp:      10:04
-Shipment arrival:        sau khi stream-time đã đóng window
+Shipment arrival:        after stream-time has closed the window
 
-Kết quả:
-- Nếu shipment đến trước khi grace kết thúc: có thể join.
-- Nếu shipment đến sau grace: bị xem là late và không ghép vào window đã đóng.
+Result:
+- If shipment arrives before grace ends: can join.
+- If shipment arrives after grace: treated as late and does not pair in the closed window.
 ```
 
-Nếu left join đã phát unmatched result cho payment, record shipment quá muộn không tự động sửa output trước đó. Muốn xử lý late data sau grace, cần luồng correction/reconciliation riêng hoặc tăng grace theo SLA thực tế.
+If a left join already emitted an unmatched result for the payment, the overly late shipment record does not automatically revise the prior output. Handling post-grace late data requires a separate correction/reconciliation stream or increasing grace to match real SLAs.
 
-### 7.3 Vì sao tăng grace vô hạn không phải giải pháp?
+### 7.3 Why Is Infinite Grace Not a Solution?
 
-Grace dài hơn cho phép chấp nhận nhiều dữ liệu đến trễ hơn, nhưng:
+Longer grace allows more delayed data, but:
 
-- State store phải giữ record lâu hơn.
-- Join output và unmatched result bị trì hoãn.
-- Disk, changelog và restore time tăng.
-- Lỗi dữ liệu timestamp có thể giữ state quá lâu.
+- State stores retain records longer.
+- Join outputs and unmatched results are delayed.
+- Disk usage, changelog volume, and restore times increase.
+- Timestamp bugs can pin state indefinitely.
 
-Chọn grace theo phân phối lateness thực tế, ví dụ p99/p99.9, cộng thêm biên vận hành. Đo lường sau khi chạy production và điều chỉnh bằng kế hoạch topology/version phù hợp.
+Pick grace from real lateness distributions—such as p99/p99.9—plus operational margin. Measure in production and adjust via controlled topology/version plans.
 
-## 8. Dữ liệu không khớp cần được xử lý thế nào?
+## 8. How Should Unmatched Data Be Handled?
 
-### 8.1 Phân loại nguyên nhân
+### 8.1 Classifying Root Causes
 
-Không phải mọi unmatched đều là lỗi:
+Not every unmatched record is an error:
 
-| Nguyên nhân | Ví dụ | Cách xử lý |
+| Cause | Example | Handling |
 |---|---|---|
-| Đối ứng chưa xảy ra | Payment được xác nhận, shipment chưa tạo | Phát trạng thái pending hoặc chờ luồng nghiệp vụ |
-| Đối ứng không tồn tại | Record từ hệ thống nguồn bị thiếu | Ghi nhận unmatched và cảnh báo theo SLA |
-| Key không giống nhau | order-42 và 42 | Chuẩn hóa key trước khi publish/join |
-| Timestamp ngoài window | Hai event cách nhau quá xa | Điều chỉnh window nếu hợp lý hoặc coi là unmatched |
-| Record đến sau grace | Connector lag hoặc outage | Correction/replay có kiểm soát |
-| Record bị filter | Một phía bị lọc bởi predicate | Kiểm tra topology/filter logic |
-| Null key | Producer không gán key | Sửa producer; record không thể join theo key |
-| Sai Serde/schema | Key/value deserialize không như mong đợi | Sửa contract và xử lý record lỗi |
+| Counterpart hasn't happened yet | Payment authorized, shipment not created | Emit pending status or wait on business flow |
+| Counterpart does not exist | Record missing from source system | Record unmatched and alert per SLA |
+| Key mismatch | `order-42` vs. `42` | Normalize keys before publishing/joining |
+| Timestamp outside window | Two events separated by too much time | Adjust window if appropriate or treat as unmatched |
+| Record arrived past grace | Connector lag or outage | Controlled correction/replay |
+| Record filtered out | One side dropped by a predicate | Inspect topology/filter logic |
+| Null key | Producer omitted key | Fix producer; null-keyed records cannot join by key |
+| Wrong Serde/schema | Key/value deserialization mismatch | Fix contract and handle bad records |
 
-### 8.2 Tách matched và unmatched output
+### 8.2 Separating Matched and Unmatched Outputs
 
-Có thể tạo output object chứa trạng thái join rồi phân nhánh:
+You can construct an output object carrying join status and branch it:
 
 ```java
 KStream<String, PaymentShipment> joined = payments.leftJoin(
@@ -440,69 +440,69 @@ branches[0].to("payment-shipment-matched");
 branches[1].to("payment-shipment-unmatched");
 ```
 
-branch() kiểm tra các điều kiện theo thứ tự; mỗi record đi vào nhánh đầu tiên phù hợp. Cần cấu hình Serde cho output và xác định retention/replay policy cho unmatched topic.
+`branch()` evaluates predicates in order; each record routes to the first matching branch. Configure output Serdes and define retention/replay policies for the unmatched topic.
 
-### 8.3 Unmatched topic không phải DLT
+### 8.3 An Unmatched Topic Is Not a DLT
 
-Unmatched là kết quả nghiệp vụ: hai record không có cặp trong cửa sổ. DLT là nơi chứa record không thể xử lý sau lỗi/retry. Không gộp hai khái niệm vào một topic nếu downstream cần phân biệt lỗi kỹ thuật với kết quả không khớp hợp lệ.
+Unmatched output is a business outcome: two records did not pair within the window. A DLT holds records that failed technical processing after retries. Do not merge both concepts into a single topic if downstream needs to distinguish technical failures from valid unmatched results.
 
-## 9. State store và chi phí của windowed join
+## 9. State Stores and the Cost of Windowed Joins
 
-### 9.1 Vì sao join phải giữ state?
+### 9.1 Why Must Joins Hold State?
 
-Khi record từ một phía đến trước, Kafka Streams phải lưu record đó để chờ record cùng key từ phía kia. Window store giữ các record còn có khả năng tham gia join; khi cửa sổ và grace đã qua, state có thể được dọn theo retention.
+When a record from one side arrives first, Kafka Streams must store it while waiting for a same-key record from the other side. Window stores retain records still eligible to participate in joins; once the window and grace pass, state can be purged per retention.
 
 ```mermaid
 flowchart TD
-    A[Record từ stream A] --> S[Window state store]
-    B[Record từ stream B] --> S
-    S --> C{Same key và timestamp trong window?}
-    C -->|Có| J[Emit joined result]
-    C -->|Chưa có đối ứng| W[Chờ đến khi window đóng]
-    W --> U[Inner: bỏ qua / Left-Outer: emit null-side]
+    A[Record from stream A] --> S[Window state store]
+    B[Record from stream B] --> S
+    S --> C{Same key and timestamp within window?}
+    C -->|Yes| J[Emit joined result]
+    C -->|No match yet| W[Wait until window closes]
+    W --> U[Inner: ignore / Left-Outer: emit null-side]
 ```
 
-### 9.2 Ước lượng state
+### 9.2 Estimating State
 
-State phụ thuộc vào:
+State depends on:
 
-- Tốc độ record mỗi giây của cả hai input.
-- Kích thước join window và grace.
-- Kích thước key/value sau serialize.
-- Số record trùng key trong cửa sổ.
-- Overhead của RocksDB, changelog và cache.
+- Input record rates per second on both streams.
+- Join window size and grace.
+- Serialized key/value sizes.
+- Duplicate keys occurring inside the window.
+- RocksDB, changelog, and caching overhead.
 
-Ước lượng sơ bộ:
+Rough initial estimate:
 
 \[
 StateBytes \approx InputRate \times RetentionTime \times AverageStoredRecordBytes
 \]
 
-Đây chỉ là ước lượng ban đầu; join có thể lưu state từ cả hai phía và overhead thực tế cao hơn nhiều. Benchmark bằng lưu lượng và kích thước record thực tế.
+This is only a starting estimate; joins store state for both sides, and real overhead is substantially higher. Benchmark with real traffic and record sizes.
 
-### 9.3 Retention phải bao phủ window và grace
+### 9.3 Retention Must Cover Window and Grace
 
-Window store phải giữ record đủ lâu để join record đến trong window và grace. Kafka Streams quản lý retention theo cấu hình join/window và phiên bản API; nếu materialize/store tùy chỉnh, cần bảo đảm retention không ngắn hơn thời gian cần thiết.
+The window store must retain records long enough to join records arriving within the window and grace period. Kafka Streams manages retention based on join/window settings and API version; if customizing materialization/stores, ensure retention is never shorter than required.
 
-Không giảm retention chỉ để tiết kiệm disk khi chưa xác nhận ảnh hưởng đến late data. State bị xóa sớm sẽ làm join bỏ lỡ cặp hợp lệ.
+Do not shrink retention solely to save disk without confirming the impact on late data. Early state eviction causes the join to miss valid pairs.
 
-### 9.4 Local state và changelog
+### 9.4 Local State and Changelogs
 
-State store thường được backup bằng changelog topic để phục hồi sau task migration hoặc process restart. Theo dõi:
+State stores are typically backed by changelog topics to recover across task migrations or process restarts. Monitor:
 
-- Kích thước state store và disk usage.
+- State store size and disk usage.
 - Changelog throughput/lag.
 - Restore duration.
 - RocksDB compaction/cache.
-- Join processing latency và dropped records.
+- Join processing latency and dropped records.
 
-Không xóa window store changelog hoặc internal repartition topic thủ công khi ứng dụng đang hoạt động.
+Do not manually delete window store changelogs or internal repartition topics while the application is active.
 
-## 10. Repartition và key strategy trước join
+## 10. Repartitioning and Key Strategy Before Joins
 
-### 10.1 Join key phải giống nhau
+### 10.1 Join Keys Must Match
 
-Giả sử payment topic key là paymentId, shipment topic key là orderId. Dù payload có cùng orderId, join mặc định vẫn so sánh Kafka record key. Phải chọn lại key:
+Suppose the `payments` topic key is `paymentId`, while the `shipments` topic key is `orderId`. Even if both payloads contain `orderId`, joins compare Kafka record keys by default. Rekey first:
 
 ```java
 KStream<String, PaymentEvent> paymentsByOrder = payments
@@ -513,21 +513,21 @@ KStream<String, PaymentEvent> paymentsByOrder = payments
         ));
 ```
 
-Sau đó xác nhận shipments cũng dùng orderId làm key và hai input co-partition.
+Then confirm `shipments` also uses `orderId` as its key and both inputs are co-partitioned.
 
-### 10.2 Repartition có chi phí
+### 10.2 Repartitioning Has Costs
 
-Repartition ghi record vào internal topic rồi đọc lại theo partition mới. Nó tăng network, disk, serialization và latency. Nếu join là xử lý trọng yếu, tốt hơn nên thiết kế producer phát record với join key ngay từ đầu khi phù hợp.
+Repartitioning writes records to an internal topic and reads them back under the new partitions. It adds network, disk, serialization, and latency overhead. When joins are central to the pipeline, prefer having producers emit records with the join key from the start where feasible.
 
-### 10.3 Null key không thể ghép theo key
+### 10.3 Null Keys Cannot Join by Key
 
-Windowed join dựa trên key. Record không có key không thể được ghép theo cách thông thường. Xác thực key ở producer/ingestion layer; nếu record không có key là hợp lệ theo nghiệp vụ, cần một chiến lược correlation ID khác thay vì dựa vào join key null.
+Windowed joins are key-based. Records lacking keys cannot join normally. Validate keys at the producer/ingestion layer; if keyless records are business-valid, choose another correlation ID strategy rather than relying on null join keys.
 
-## 11. Kiểm thử windowed join
+## 11. Testing Windowed Joins
 
-### 11.1 Kiểm thử timestamp rõ ràng
+### 11.1 Explicit Timestamp Testing
 
-Trong Kafka Streams test, dùng TopologyTestDriver và TestInputTopic để cấp timestamp tường minh. Điều này giúp kiểm thử event-time mà không phụ thuộc thời gian chạy test:
+In Kafka Streams tests, use `TopologyTestDriver` and `TestInputTopic` to supply explicit timestamps. This tests event-time deterministically without depending on test execution clock time:
 
 ```java
 TestInputTopic<String, PaymentEvent> paymentInput =
@@ -557,97 +557,97 @@ shipmentInput.pipeInput(
 );
 ```
 
-API test và overload timestamp cần đối chiếu với phiên bản Kafka Streams đang dùng. Test driver cho phép kiểm tra topology và output một cách xác định mà không cần cluster thật.
+Check test APIs and timestamp overloads against your Kafka Streams version. The test driver verifies topology logic and outputs deterministically without needing a real cluster.
 
-### 11.2 Các tình huống cần test
+### 11.2 Scenarios to Test
 
-- Hai record cùng key và timestamp nằm trong window: phải có output matched.
-- Cùng key nhưng timestamp ngoài window: inner join không output.
-- Khác key dù timestamp gần nhau: không output.
-- Left join không có record phải: phát unmatched khi window đóng.
-- Outer join không có đối ứng ở hai phía: phát unmatched tương ứng.
-- Record đến sai thứ tự nhưng còn trong grace: vẫn có cơ hội join.
-- Record đến sau grace: bị loại khỏi join.
-- Nhiều record cùng key trong window: xác nhận số cặp output mong muốn.
-- Null key/value và lỗi deserialize: xử lý theo policy.
-- Restart/restore state: không mất join state còn hiệu lực.
+- Two records with the same key and timestamps inside the window: matched output produced.
+- Same key yet timestamps outside the window: inner join emits nothing.
+- Different keys despite close timestamps: no output.
+- Left join without right record: emits unmatched when window closes.
+- Outer join without counterparts on both sides: emits respective unmatched results.
+- Out-of-order records within grace: still eligible to join.
+- Records arriving past grace: excluded from join.
+- Multiple records sharing a key inside the window: verify expected match count.
+- Null keys/values and deserialization errors: handled per policy.
+- Task restart/state restore: active join state is not lost.
 
-### 11.3 Test window đóng cần tiến stream time
+### 11.3 Testing Window Closure Requires Advancing Stream Time
 
-Vì stream time được dẫn dắt bởi timestamp record, test unmatched output cần đưa thêm record có timestamp đủ tiến xa để đóng cửa sổ theo window và grace. Chỉ đợi wall-clock trong test có thể không làm stream time tiến.
+Because stream time is driven by record timestamps, testing unmatched output requires piping additional records whose timestamps advance far enough to close windows past grace. Merely waiting on wall-clock time in tests will not advance stream time.
 
-## 12. Monitoring và vận hành
+## 12. Monitoring and Operations
 
-Theo dõi cả input lag và chất lượng thời gian:
+Monitor both input lag and time quality:
 
-| Metric/quan sát | Ý nghĩa |
+| Metric/Observation | Meaning |
 |---|---|
-| Consumer lag mỗi input | Một phía chậm có thể làm join thiếu cặp hoặc tăng latency |
-| Event-time lag | Chênh lệch giữa event timestamp và thời điểm xử lý |
-| Late/dropped record count | Record không còn được chấp nhận bởi window/grace hoặc bị loại ở bước khác |
-| Join output rate | Số cặp được tạo |
-| Unmatched output rate | Tỷ lệ record không có đối ứng sau khi window đóng |
-| Window store size | State đang được giữ |
-| Restore time | Thời gian phục hồi task/state |
-| Repartition topic lag | Độ trễ do đổi key/phân vùng |
-| Processing latency | Thời gian xử lý join và downstream |
+| Consumer lag per input | One slow side can cause missed pairs or higher latency |
+| Event-time lag | Difference between event timestamp and processing time |
+| Late/dropped record count | Records no longer accepted by window/grace or dropped elsewhere |
+| Join output rate | Number of matched pairs produced |
+| Unmatched output rate | Rate of records lacking counterparts after window closure |
+| Window store size | Currently retained state |
+| Restore time | Time to recover tasks/state |
+| Repartition topic lag | Delay introduced by rekeying/repartitioning |
+| Processing latency | Join and downstream processing time |
 
-Metric name cụ thể phụ thuộc Kafka Streams version và metrics reporter. Dùng JMX/metrics của phiên bản đang chạy, bổ sung business metric cho matched/unmatched theo event type và source.
+Exact metric names depend on Kafka Streams version and metrics reporters. Use JMX/metrics from your running release, supplemented with business metrics for matched/unmatched counts by event type and source.
 
-Alert nên dựa trên baseline và SLA. Ví dụ unmatched rate tăng đột biến có thể do một connector dừng, key thay đổi hoặc timestamp extractor bị sai; late-record rate tăng có thể do source lag vượt grace.
+Alerts should reflect baselines and SLAs. For example, a spike in unmatched rates may point to a stalled connector, key format change, or broken timestamp extractor; rising late-record rates may indicate source lag exceeding grace.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ join theo key, bỏ qua timestamp | Ghép event không còn liên quan về thời gian | Chọn window theo SLA nghiệp vụ |
-| Dùng ingestion time thay event time | Cặp hợp lệ có thể bị xem là ngoài window | Cấu hình timestamp extractor đúng |
-| Grace quá ngắn | Record đến trễ bị loại | Đo lateness p99 và chọn grace phù hợp |
-| Grace quá dài | Tăng state, restore và latency unmatched | Giới hạn theo SLA và tài nguyên |
-| Nghĩ unmatched được phát ngay | Downstream phản hồi trước khi window đóng | Thiết kế pending state hoặc chờ window closure |
-| Nhầm late với unmatched | Bỏ qua dữ liệu đã bị loại | Theo dõi dropped/late riêng |
-| Dùng inner join khi cần audit dữ liệu thiếu | Không thấy record không khớp | Dùng left/outer join hoặc nhánh giám sát |
-| Không co-partition input | Join không tìm thấy record cùng key | Đồng bộ partition count/partitioner |
-| Dùng key khác nhau giữa hai topic | Không tạo cặp dù payload có ID chung | Chuẩn hóa key và repartition |
-| Nghĩ join là một-một | Tạo nhiều output ngoài dự kiến | Định nghĩa cardinality và dedupe nghiệp vụ |
-| Không test stream time | Test không phát unmatched như mong đợi | Đưa timestamp đủ tiến để đóng window |
-| Xóa changelog/window state | Mất khả năng phục hồi state | Bảo vệ internal topics và test restore |
+| Joining by key only, ignoring timestamps | Pairs temporally unrelated events | Choose window matching business SLA |
+| Using ingestion time instead of event time | Valid pairs appear outside the window | Configure proper timestamp extractor |
+| Grace too short | Late records dropped | Measure p99 lateness and set suitable grace |
+| Grace too long | Increases state, restore time, and unmatched latency | Bound by SLA and resources |
+| Assuming unmatched emits immediately | Downstream reacts before window closes | Design pending state or await window closure |
+| Confusing late with unmatched | Misses silently dropped data | Track dropped/late separately |
+| Using inner join when auditing missing data | Unmatched records are invisible | Use left/outer join or monitoring branch |
+| Inputs not co-partitioned | Join misses same-key records | Align partition counts/partitioners |
+| Different keys across topics | No pairs formed despite shared payload ID | Normalize keys and repartition |
+| Assuming join is one-to-one | Emits unexpected duplicate matches | Define cardinality and business deduplication |
+| Failing to advance stream time in tests | Tests fail to emit expected unmatched outputs | Pipe timestamps far enough to close windows |
+| Deleting changelogs/window state | Destroys state recoverability | Protect internal topics and test restore |
 
-## 14. Quy trình thiết kế windowed join
+## 14. Windowed Join Design Process
 
-1. Xác định hai event type và quan hệ nghiệp vụ cần ghép.
-2. Chọn join key ổn định, có cùng semantics ở hai topic.
-3. Chọn timestamp có thẩm quyền và cấu hình extractor nếu cần.
-4. Định nghĩa join window theo độ lệch thời gian hợp lệ.
-5. Đo lateness thực tế và chọn grace period.
-6. Chọn inner, left hay outer join theo cách xử lý unmatched.
-7. Kiểm tra co-partitioning và quyết định có cần repartition.
-8. Ước lượng state store, retention và changelog.
-9. Xây dựng output schema phân biệt matched/unmatched.
-10. Kiểm thử out-of-order, late, missing key, nhiều match và restart.
-11. Theo dõi input lag, event-time lag, late/drop, unmatched và state size.
-12. Xây dựng correction/reconciliation cho dữ liệu đến sau grace nếu nghiệp vụ yêu cầu.
+1. Identify the two event types and business relationship to pair.
+2. Choose a stable join key with identical semantics in both topics.
+3. Select the authoritative timestamp and configure extractors if needed.
+4. Define the join window based on valid temporal separation.
+5. Measure real lateness and select a grace period.
+6. Choose inner, left, or outer join based on unmatched handling.
+7. Verify co-partitioning and determine whether repartitioning is required.
+8. Size state stores, retention, and changelogs.
+9. Design an output schema distinguishing matched and unmatched records.
+10. Test out-of-order, late, missing-key, multi-match, and restart cases.
+11. Monitor input lag, event-time lag, late/drop, unmatched, and state size.
+12. Build correction/reconciliation for post-grace arrivals if required by the business.
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- Join key ổn định và hai input co-partition.
-- Timestamp biểu diễn đúng event time hoặc semantics đã chọn.
-- Timestamp extractor có kiểm tra dữ liệu bất thường.
-- Join window phản ánh khoảng thời gian nghiệp vụ.
-- Grace period dựa trên lateness thực tế và SLA.
-- Đã chọn đúng inner/left/outer semantics.
-- Unmatched output được phân biệt với late/dropped record.
-- ValueJoiner xử lý null ở đúng phía.
-- Đã xác định cardinality: một-một, một-nhiều hay nhiều-nhiều.
-- Window state retention đủ cho window và grace.
-- Repartition/changelog topics có replication và monitoring phù hợp.
-- Consumer downstream chịu được output đến trễ và duplicate nếu có.
-- Có metrics cho matched, unmatched, late, dropped, lag và state size.
-- Đã kiểm thử out-of-order, grace expiry, task restart và state restore.
-- Có quy trình reconciliation khi record đến sau grace.
+- Join keys are stable and both inputs are co-partitioned.
+- Timestamps represent accurate event time or chosen semantics.
+- Timestamp extractors validate anomalous timestamps.
+- Join windows reflect business time spans.
+- Grace periods are backed by real lateness and SLAs.
+- Correct inner/left/outer semantics selected.
+- Unmatched outputs are distinguished from late/dropped records.
+- `ValueJoiner` handles nulls on the appropriate sides.
+- Cardinality is defined: one-to-one, one-to-many, or many-to-many.
+- Window state retention covers window and grace.
+- Repartition/changelog topics have proper replication and monitoring.
+- Downstream consumers tolerate delayed outputs and potential duplicates.
+- Metrics exist for matched, unmatched, late, dropped, lag, and state size.
+- Out-of-order, grace expiry, task restarts, and state restores have been tested.
+- A reconciliation procedure exists for records arriving past grace.
 
-## Kết luận
+## Conclusion
 
-Windowed join trong Kafka Streams ghép hai KStream theo cùng key và timestamp nằm trong khoảng thời gian cho phép. Inner join chỉ phát cặp khớp; left join giữ record phía trái không có đối ứng khi cửa sổ đóng; outer join giữ unmatched từ cả hai phía. Grace period cho phép dữ liệu đến không đúng thứ tự thời gian, nhưng record đến sau khi window đã đóng theo stream time và grace sẽ không làm join được mở lại.
+Windowed joins in Kafka Streams pair two `KStream`s sharing the same key and timestamps within a permitted time window. Inner joins emit only matched pairs; left joins preserve unmatched left-side records upon window closure; outer joins preserve unmatched records from both sides. Grace periods tolerate out-of-order arrivals, yet records arriving once a window has closed per stream time and grace will not reopen the join.
 
-Để xử lý đúng dữ liệu không khớp, hãy chọn event-time timestamp chính xác, co-partition input, đặt window/grace theo SLA, phân biệt unmatched với late record và theo dõi state store. Nếu nghiệp vụ cần sửa kết quả sau grace, xây dựng correction/reconciliation riêng. Các quyết định này giúp pipeline KAFKA kết hợp event đúng quan hệ thời gian mà vẫn kiểm soát latency, state và khả năng phục hồi.
+To handle unmatched data properly, choose accurate event-time timestamps, co-partition inputs, set windows/grace to match SLAs, distinguish unmatched from late records, and monitor state stores. When business logic requires updating outcomes past grace, build separate correction/reconciliation pipelines. Together, these choices let KAFKA pipelines join events with accurate temporal relationships while controlling latency, state, and recoverability.

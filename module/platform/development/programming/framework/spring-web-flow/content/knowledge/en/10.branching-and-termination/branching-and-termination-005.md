@@ -1,61 +1,61 @@
-# End-state và thời điểm kết thúc một flow session
+# `end-state` and When a Flow Session Terminates
 
-## 1. End-state đánh dấu điểm kết thúc của một flow session
+## 1. `end-state` Marks the End of a Flow Session
 
-Trong **Spring Web Flow (SWF)**, flow definition mô tả các `state`, `event` và `transition` tạo nên hành trình nhiều bước. Một lượt thực thi đi từ state này sang state khác cho đến khi gặp một **`end-state`**. Đây là loại state biểu thị rằng flow session hiện tại đã hoàn tất.
+In **Spring Web Flow (SWF)**, a flow definition describes the `state`, `event`, and `transition` elements that make up a multi-step journey. An execution moves from one state to another until it hits an **`end-state`**. This is the state type indicating that the current flow session has completed.
 
-Ví dụ, hành trình đặt hàng có thể gồm:
+For example, an order placement journey might include:
 
 ```text
 cart → shipping → review → completed
                            ↘ cancelled
 ```
 
-`completed` và `cancelled` đều là end-state. Chúng biểu diễn hai kết quả khác nhau, nhưng đều kết thúc **flow session đang chạy**. End-state không phải màn hình chờ người dùng nhập thêm dữ liệu; nó là điểm cuối của session đó.
+Both `completed` and `cancelled` are end-states. They represent different outcomes, yet both terminate **the running flow session**. An `end-state` is not a screen waiting for the user to enter more data; it is the termination point of that session.
 
-Một khai báo tối giản:
+A minimal declaration:
 
 ```xml
 <end-state id="completed" />
 ```
 
-Khi execution chuyển vào end-state, engine hoàn tất flow session tương ứng và công bố outcome mang ID của end-state. Nếu đó là session gốc, flow execution gốc cũng kết thúc. Nếu đó là session của subflow, chỉ session con kết thúc và flow cha có thể tiếp tục.
+When an execution transitions into an end-state, the engine completes the corresponding flow session and publishes an outcome bearing the ID of that end-state. If it is the root session, the root flow execution also ends. If it is a subflow session, only the child session ends and the parent flow can continue.
 
-**Điểm cần nhớ:** end-state kết thúc một **flow session**. Nó không tự động kết thúc HTTP session, đăng xuất người dùng, đóng trình duyệt hay quyết định transaction nghiệp vụ phải commit/rollback.
+**Point to remember:** an `end-state` terminates a **flow session**. It does not automatically end the HTTP session, log the user out, close the browser, or decide whether a business transaction commits or rolls back.
 
-## 2. Flow session nằm trong flow execution như thế nào?
+## 2. How Does a Flow Session Fit Inside a Flow Execution?
 
-Cần phân biệt ba khái niệm trước khi phân tích thời điểm kết thúc:
+Three concepts must be distinguished before analyzing termination timing:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| `FlowDefinition` | Bản thiết kế có state, transition và end-state | Definition `checkout` |
-| `FlowExecution` | Một lượt thực thi toàn hành trình | Lượt checkout của khách hàng A |
-| `FlowSession` | Một lần đi vào một flow definition trong execution | Session `checkout` hoặc session `payment` |
+| `FlowDefinition` | Blueprint containing states, transitions, and end-states | Definition `checkout` |
+| `FlowExecution` | One execution run of the entire journey | Customer A's checkout run |
+| `FlowSession` | One entry into a flow definition within an execution | `checkout` session or `payment` session |
 
-Một execution bắt đầu bằng root flow session. Khi root flow gọi subflow, Web Flow tạo một flow session con trong cùng execution. Vì vậy, một execution có thể chứa một chuỗi session theo quan hệ cha/con.
+An execution starts with a root flow session. When the root flow invokes a subflow, Web Flow creates a child flow session within the same execution. Thus, a single execution can contain a chain of sessions in a parent/child relationship.
 
 ```mermaid
 flowchart TD
     E["FlowExecution #A"] --> R["Root FlowSession: checkout"]
     R --> S["Subflow FlowSession: payment"]
     S --> SE["payment end-state: paid"]
-    SE --> R2["Trở lại session checkout"]
+    SE --> R2["Return to checkout session"]
     R2 --> RE["checkout end-state: completed"]
-    RE --> X["Root execution kết thúc"]
+    RE --> X["Root execution terminates"]
 ```
 
-Trong sơ đồ:
+In the diagram:
 
-- Khi `payment` vào end-state `paid`, session `payment` kết thúc.
-- Flow cha `checkout` nhận outcome `paid` và có thể chuyển tiếp.
-- Chỉ khi `checkout` đi tới end-state của chính nó, root session mới kết thúc và execution gốc hoàn tất.
+- When `payment` enters end-state `paid`, the `payment` session ends.
+- The parent flow `checkout` receives outcome `paid` and can transition onward.
+- Only when `checkout` reaches its own end-state does the root session end and the root execution complete.
 
-Do đó, không thể đếm mỗi end-state được vào như một hành trình người dùng đã kết thúc. Một flow cha có thể gọi nhiều subflow và mỗi subflow có thể kết thúc trước root flow.
+Therefore, you cannot count every entered end-state as a finished user journey. A parent flow may invoke multiple subflows, and each subflow may end before the root flow does.
 
-## 3. Khai báo end-state và outcome
+## 3. Declaring `end-state` and Outcomes
 
-Thuộc tính `id` của `<end-state>` là **outcome** được công bố khi flow session kết thúc. Tên ID do ứng dụng chọn theo ý nghĩa nghiệp vụ, chẳng hạn:
+The `id` attribute of `<end-state>` is the **outcome** published when the flow session ends. The ID name is chosen by the application according to business meaning, such as:
 
 ```xml
 <end-state id="completed" />
@@ -64,9 +64,9 @@ Thuộc tính `id` của `<end-state>` là **outcome** được công bố khi f
 <end-state id="expired" />
 ```
 
-Các ID trên không phải từ khóa bắt buộc của framework. Web Flow không tự hiểu `cancelled` có nghĩa là hủy đơn hàng trong cơ sở dữ liệu hoặc `rejected` là từ chối tín dụng. Chúng chỉ là outcome mà caller/flow cha có thể dùng để chọn nhánh xử lý.
+These IDs are not framework-mandated keywords. Web Flow does not inherently know that `cancelled` means cancelling an order in the database or `rejected` means a credit denial. They are simply outcomes that a caller or parent flow can use to select a handling branch.
 
-Một flow có thể đi vào end-state qua transition:
+A flow can enter an end-state via a transition:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -86,83 +86,83 @@ Một flow có thể đi vào end-state qua transition:
 </flow>
 ```
 
-Khi người dùng phát event `confirm`, transition dẫn đến `completed`. Khi phát `cancel`, transition dẫn đến `cancelled`. Cả hai đều là đường kết thúc của session, nhưng outcome khác nhau.
+When the user emits the `confirm` event, the transition leads to `completed`. When emitting `cancel`, the transition leads to `cancelled`. Both are termination paths for the session, but with different outcomes.
 
-Trong ứng dụng thật, event `confirm` thường cần gọi action/service để kiểm tra dữ liệu, quyền, trạng thái đơn hàng và ghi nhận nghiệp vụ trước khi flow đi đến `completed`. Việc chuyển state thành công không tự chứng minh giao dịch đã thành công.
+In a real application, the `confirm` event usually needs to invoke an action/service to verify data, permissions, and order status and record the business transaction before the flow proceeds to `completed`. A successful state transition does not by itself prove the transaction succeeded.
 
-## 4. Thời điểm kết thúc: từ transition đến session teardown
+## 4. Termination Timing: From Transition to Session Teardown
 
-Một flow session kết thúc khi engine thực sự chuyển vào end-state của flow definition đó. Có thể hình dung các mốc theo trình tự:
+A flow session ends when the engine actually enters an end-state of that flow definition. You can visualize the milestones in sequence:
 
 ```text
-1. Flow đang ở state chưa kết thúc (ví dụ review).
-2. Event hoặc action tạo kết quả phù hợp.
-3. Engine chọn transition có đích là end-state.
-4. Engine vào end-state và xác định outcome.
-5. Flow session kết thúc; output được công bố theo mapping.
-6. Nếu là root session, flow execution gốc kết thúc.
-   Nếu là subflow session, flow cha nhận outcome/output và tiếp tục.
+1. The flow is at a non-terminal state (e.g., review).
+2. An event or action produces a matching result.
+3. The engine selects a transition targeting an end-state.
+4. The engine enters the end-state and determines the outcome.
+5. The flow session ends; outputs are published according to mappings.
+6. If it is the root session, the root flow execution ends.
+   If it is a subflow session, the parent flow receives the outcome/output and continues.
 ```
 
-Điểm phân biệt quan trọng là **transition được chọn** và **session đã kết thúc** không phải cùng một sự kiện. Listener có thể quan sát `transitionExecuting` trước khi transition hoàn tất. Nếu action hoặc một xử lý khác phát sinh exception, flow có thể không tới end-state như dự kiến.
+An important distinction is that **transition selected** and **session ended** are not the same event. A listener can observe `transitionExecuting` before the transition completes. If an action or another handler throws an exception, the flow may not reach the end-state as expected.
 
-Tương tự, state trước end-state không nhất thiết là view-state. Flow có thể đi qua `action-state` hoặc `decision-state` rồi kết thúc mà không render thêm màn hình.
+Likewise, the state preceding an end-state does not have to be a `view-state`. A flow can pass through an `action-state` or `decision-state` and terminate without rendering another screen.
 
-### 4.1. Không phải chờ HTTP response mới kết thúc session
+### 4.1. Session Termination Does Not Wait for the HTTP Response
 
-End-state là trạng thái của **engine**, không phải một HTTP status code. Khi engine hoàn tất session, tầng tích hợp MVC mới tạo kết quả/response phù hợp với ứng dụng. HTTP response có thể là redirect, render kết quả hoặc phản hồi khác theo cấu hình.
+An `end-state` is an **engine** state, not an HTTP status code. Once the engine finishes the session, the MVC integration layer produces the result/response appropriate for the application. The HTTP response might be a redirect, a rendered result, or another configured response.
 
-Ngược lại, HTTP request trả `200 OK` không chứng minh root flow đã kết thúc: request có thể chỉ render một view-state và execution được pause để chờ tương tác kế tiếp.
+Conversely, an HTTP request returning `200 OK` does not prove the root flow has ended: the request may have merely rendered a `view-state`, pausing the execution to wait for the next interaction.
 
-## 5. Root flow kết thúc khác subflow kết thúc
+## 5. Root Flow Termination vs. Subflow Termination
 
-Đây là khác biệt quan trọng nhất khi làm việc với `end-state`.
+This is the most critical distinction when working with `end-state`.
 
-### 5.1. End-state của root flow
+### 5.1. End-State of a Root Flow
 
-Nếu flow gốc `checkout` đi vào `completed`:
+If the root flow `checkout` enters `completed`:
 
-- Root `FlowSession` kết thúc.
-- `FlowExecution` gốc không còn active.
-- Không có flow cha trong execution hiện tại để nhận outcome.
-- Repository quản lý việc loại bỏ execution/snapshot theo cơ chế và chính sách của nó.
-- Continuation key cũ không còn là cách hợp lệ để tiếp tục một execution đã kết thúc; request dùng key cũ có thể bị từ chối hoặc được xử lý theo cơ chế expired/stale execution của ứng dụng.
+- The root `FlowSession` ends.
+- The root `FlowExecution` is no longer active.
+- There is no parent flow in the current execution to receive the outcome.
+- The repository manages removing the execution/snapshot according to its mechanism and policy.
+- The old continuation key is no longer a valid way to resume a terminated execution; a request using the old key may be rejected or handled by the application's expired/stale execution handling.
 
-Kết quả cuối cùng có thể được tầng gọi `FlowExecutor` hoặc MVC adapter sử dụng để trả response cho người dùng. Không nhầm việc kết thúc execution với việc hủy HTTP session đăng nhập.
+The final result can be used by the `FlowExecutor` caller or MVC adapter to return a response to the user. Do not confuse terminating a flow execution with destroying the authenticated HTTP session.
 
-### 5.2. End-state của subflow
+### 5.2. End-State of a Subflow
 
-Giả sử `checkout` gọi flow `payment` qua `subflow-state`. Khi `payment` vào `paid`:
+Suppose `checkout` invokes the `payment` flow via a `subflow-state`. When `payment` enters `paid`:
 
-- Chỉ `FlowSession` của `payment` kết thúc.
-- Outcome `paid` được trả về cho `subflow-state` của flow cha.
-- Flow cha chọn transition theo outcome.
-- Root execution vẫn hoạt động, trừ khi flow cha sau đó cũng đi vào end-state.
+- Only the `FlowSession` of `payment` ends.
+- The `paid` outcome is returned to the parent flow's `subflow-state`.
+- The parent flow selects a transition based on the outcome.
+- The root execution remains active, unless the parent flow subsequently enters an end-state of its own.
 
 ```mermaid
 sequenceDiagram
     participant C as checkout (root session)
     participant P as payment (subflow session)
-    C->>P: Gọi subflow payment
+    C->>P: Invoke subflow payment
     P->>P: authorize
     P->>P: end-state paid
-    P-->>C: Outcome paid (+ output nếu có)
+    P-->>C: Outcome paid (+ output if any)
     C->>C: Transition on=paid
     C->>C: reviewReceipt
     C->>C: end-state completed
-    Note over C: Root execution kết thúc tại đây
+    Note over C: Root execution terminates here
 ```
 
-Một flow cha có thể tiếp tục sau khi subflow kết thúc với `paid`, `declined` hoặc `cancelled`. Việc một subflow trả outcome không tự quyết định flow cha phải kết thúc.
+A parent flow can continue after a subflow ends with `paid`, `declined`, or `cancelled`. A subflow returning an outcome does not automatically dictate that the parent flow must terminate.
 
-## 6. Truyền outcome và output từ subflow về flow cha
+## 6. Passing Outcomes and Outputs from Subflow to Parent Flow
 
-**Outcome** và **output data** là hai khái niệm liên quan nhưng khác nhau:
+**Outcome** and **output data** are related yet distinct concepts:
 
-- Outcome là ID của end-state mà subflow đã kết thúc, ví dụ `paid`.
-- Output là các giá trị mà end-state công bố để flow cha sử dụng, ví dụ `paymentReference` hoặc `approvedAmount`.
+- Outcome is the ID of the end-state where the subflow terminated, e.g., `paid`.
+- Output consists of values published by the end-state for the parent flow to use, e.g., `paymentReference` or `approvedAmount`.
 
-Trong flow con, có thể khai báo output trên end-state:
+In the child flow, outputs can be declared on an end-state:
 
 ```xml
 <end-state id="paid">
@@ -175,7 +175,7 @@ Trong flow con, có thể khai báo output trên end-state:
 <end-state id="declined" />
 ```
 
-Ở flow cha:
+In the parent flow:
 
 ```xml
 <subflow-state id="takePayment" subflow="payment">
@@ -199,15 +199,15 @@ Trong flow con, có thể khai báo output trên end-state:
 <end-state id="completed" />
 ```
 
-Ở flow cha, event tương ứng với outcome của subflow. Các giá trị output được đưa vào attributes của event để transition có thể đọc qua `currentEvent.attributes`. Hợp đồng cần khớp tên và kiểu giữa `<output>` bên con và nơi đọc bên cha.
+In the parent flow, the event corresponds to the subflow's outcome. Output values are placed into the event's attributes so transitions can read them via `currentEvent.attributes`. The contract must match names and types between `<output>` in the child and the reader in the parent.
 
-Nếu subflow kết thúc bằng `declined` mà không khai báo output, flow cha vẫn có thể xử lý outcome `declined` mà không truy cập attributes không tồn tại.
+If the subflow terminates with `declined` without declaring outputs, the parent flow can still handle the `declined` outcome without accessing nonexistent attributes.
 
-**Không truyền toàn bộ entity/payment object nếu chỉ cần reference và trạng thái.** Output nên gọn và không chứa dữ liệu nhạy cảm không cần thiết.
+**Do not pass entire entity/payment objects if only a reference and status are needed.** Outputs should be concise and free of unnecessary sensitive data.
 
-## 7. Listener quan sát thời điểm kết thúc session
+## 7. Listeners Observing Session Termination Timing
 
-`FlowExecutionListener` cung cấp hai callback liên quan:
+`FlowExecutionListener` provides two relevant callbacks:
 
 ```java
 void sessionEnding(
@@ -223,14 +223,14 @@ void sessionEnded(
     AttributeMap<?> output);
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `sessionEnding` được gọi khi session chuẩn bị kết thúc. Tham số `outcome` cho biết end-state/outcome đang kết thúc; output map được cung cấp ở dạng mutable theo API.
-- `sessionEnded` được gọi sau khi session đã kết thúc. Output map ở callback này được cung cấp qua giao diện `AttributeMap` để đọc.
-- Hai callback này áp dụng cho flow session, vì vậy subflow cũng có thể tạo ra các lần callback riêng.
-- Dùng `session.isRoot()` để phân biệt root session với session con khi cần thống kê.
+- `sessionEnding` is called when the session is about to end. The `outcome` parameter indicates which end-state/outcome is terminating; the output map is provided as mutable per the API.
+- `sessionEnded` is called after the session has ended. The output map in this callback is provided via the read-only `AttributeMap` interface.
+- Both callbacks apply to flow sessions, so subflows also generate their own callbacks.
+- Use `session.isRoot()` to distinguish a root session from a child session when gathering metrics.
 
-Ví dụ listener chỉ ghi metadata:
+Example listener recording metadata only:
 
 ```java
 package com.example.checkout.observability;
@@ -277,15 +277,15 @@ public final class SessionEndListener extends FlowExecutionListenerAdapter {
 }
 ```
 
-Ví dụ trên dùng API kiểu Web Flow 2.x với `FlowExecutionListenerAdapter`. Nếu phiên bản dự án dùng interface có default methods hoặc adapter khác, hãy đối chiếu dependency/Javadoc thực tế.
+The example above uses a Web Flow 2.x style API with `FlowExecutionListenerAdapter`. If your project version uses an interface with default methods or a different adapter, check the actual dependency/Javadoc.
 
-Listener nên quan sát nhanh và ít side effect. Không dùng callback để gửi thanh toán, xóa dữ liệu nghiệp vụ, commit transaction hoặc gọi API mạng chậm. Nếu cần audit đáng tin cậy, ghi ở service/transaction nghiệp vụ; listener hỗ trợ telemetry và chẩn đoán.
+Listeners should observe quickly with minimal side effects. Do not use callbacks to submit payments, delete business data, commit transactions, or call slow network APIs. If reliable auditing is needed, write it in the business service/transaction; listeners support telemetry and diagnostics.
 
-## 8. Đăng ký listener với FlowExecutor
+## 8. Registering a Listener with `FlowExecutor`
 
-Một listener không tự được gọi chỉ vì bean đã tồn tại. Nó phải được đăng ký với `FlowExecutor` mà ứng dụng thực sự sử dụng.
+A listener is not invoked automatically just because a bean exists. It must be registered with the `FlowExecutor` that the application actually uses.
 
-Ví dụ cấu hình XML:
+XML configuration example:
 
 ```xml
 <bean id="sessionEndListener"
@@ -300,9 +300,9 @@ Ví dụ cấu hình XML:
 </webflow:flow-executor>
 ```
 
-`criteria` xác định các flow definition áp dụng listener theo cấu hình. Nếu muốn quan sát cả root flow và subflow, cần bảo đảm listener được gắn theo phạm vi đúng và kiểm tra callback session con trong execution. Một listener gắn với execution checkout có thể thấy vòng đời session subflow của execution đó; nếu subflow cũng được chạy như root ở nơi khác, cần đăng ký criteria phù hợp cho trường hợp đó.
+`criteria` specifies which flow definitions the listener applies to per the configuration. If you want to observe both the root flow and subflows, ensure the listener is attached with the right scope and verify child session callbacks within the execution. A listener attached to the `checkout` execution can observe the subflow session lifecycle of that execution; if the subflow is also run as a root flow elsewhere, register matching criteria for that case.
 
-Với Java configuration theo kiểu `AbstractFlowConfiguration` ở Web Flow 2.x, có thể cấu hình listener qua builder:
+With Java configuration in the `AbstractFlowConfiguration` style of Web Flow 2.x, listeners can be configured via a builder:
 
 ```java
 @Bean
@@ -318,22 +318,22 @@ public FlowExecutor flowExecutor() {
 }
 ```
 
-Đây là đoạn trích, giả định class cấu hình đã có `flowRegistry()` và các bean MVC dùng đúng executor này. Cú pháp builder cụ thể có thể khác giữa các phiên bản; kiểm tra Javadoc của phiên bản đang dùng.
+This is an excerpt assuming the configuration class already defines `flowRegistry()` and the MVC beans use this same executor. Exact builder syntax may vary across versions; consult the Javadoc of the version in use.
 
-## 9. End-state không đồng nghĩa với cleanup nghiệp vụ
+## 9. `end-state` Does Not Mean Business Cleanup
 
-Một end-state đóng flow session về mặt điều khiển. Nó **không tự thực hiện** những việc sau:
+An `end-state` closes the flow session from a control perspective. It **does not automatically do** any of the following:
 
-- Rollback một giao dịch database đã commit.
-- Hủy đơn hàng, giải phóng vé hoặc trả lại tồn kho.
-- Hủy authorization/hold ở cổng thanh toán.
-- Xóa file upload hoặc tài nguyên tạm ở object storage.
-- Gửi email thông báo hoặc phát sự kiện sang hệ thống khác.
-- Xóa HTTP session, đăng xuất hoặc xóa dữ liệu của flow khác.
+- Roll back a committed database transaction.
+- Cancel an order, release tickets, or restore inventory.
+- Void a payment gateway authorization/hold.
+- Delete uploaded files or temporary resources in object storage.
+- Send notification emails or publish events to other systems.
+- Invalidate the HTTP session, log out, or delete data belonging to other flows.
 
-Nếu người dùng nhấn `cancel` trước khi xác nhận, ứng dụng có thể cần một action gọi service hủy reservation hoặc release hold trước khi đi đến end-state `cancelled`. Nếu payment đã commit, không thể “rollback” chỉ bằng cách đi tới một end-state khác; cần quy trình hoàn tiền/compensation theo nghiệp vụ.
+If a user clicks `cancel` before confirming, the application may need an action that calls a service to release a reservation or void a hold before transitioning to end-state `cancelled`. If payment has already been committed, you cannot "roll it back" simply by entering a different end-state; a business refund/compensation workflow is required.
 
-Một thiết kế thường dùng:
+A common design:
 
 ```xml
 <action-state id="releaseReservation">
@@ -346,54 +346,54 @@ Một thiết kế thường dùng:
 <end-state id="cancellationFailed" />
 ```
 
-Đây là ví dụ rút gọn: trong ứng dụng thực, cần xử lý retry/idempotency và không để action hủy bị thực hiện lặp gây sai lệch. End-state chỉ nên được vào khi hành động nghiệp vụ có kết quả phù hợp với outcome mà flow công bố.
+This is a simplified example: in a real application, handle retries/idempotency and prevent the cancellation action from running repeatedly and causing inconsistencies. An end-state should only be entered once the business action yields a result matching the outcome the flow announces.
 
-## 10. End-state và các trạng thái khác
+## 10. `end-state` and Other States
 
-| Thành phần | Có kết thúc flow session? | Ý nghĩa |
+| Element | Ends Flow Session? | Meaning |
 |---|---|---|
-| `view-state` | Không | Hiển thị view, thường pause chờ event |
-| `action-state` | Không tự thân | Chạy action rồi chuyển theo event kết quả |
-| `decision-state` | Không tự thân | Rẽ nhánh theo điều kiện |
-| `subflow-state` | Không kết thúc root session | Gọi flow con; khi con kết thúc, flow cha tiếp tục |
-| `end-state` | **Có** | Kết thúc flow session hiện tại |
+| `view-state` | No | Displays a view, typically pauses waiting for an event |
+| `action-state` | Not by itself | Runs an action and transitions based on the outcome event |
+| `decision-state` | Not by itself | Branches based on a condition |
+| `subflow-state` | Does not end root session | Invokes a child flow; when child ends, parent flow continues |
+| `end-state` | **Yes** | Terminates the current flow session |
 
-`subflow-state` không phải end-state: nó là một state điều khiển flow cha tạm chuyển sang flow con. Khi subflow trả kết quả, parent transition được xử lý. Ngược lại, end-state của root flow kết thúc hành trình hiện tại.
+`subflow-state` is not an end-state: it is a control state that temporarily transfers the parent flow to a child flow. When the subflow returns a result, the parent transition runs. Conversely, a root flow's end-state terminates the current journey.
 
-Cũng cần phân biệt `end-state` với `paused`: pause nghĩa là execution đang chờ một request/event tiếp theo; end nghĩa là session đã hoàn tất. Một response render view không làm session kết thúc.
+Also distinguish `end-state` from `paused`: paused means the execution is waiting for the next request/event; ended means the session is finished. A response rendering a view does not terminate the session.
 
-## 11. Thời điểm kết thúc qua các tình huống điển hình
+## 11. Termination Timing Across Typical Scenarios
 
-| Tình huống | Flow session nào kết thúc? | Execution gốc |
+| Scenario | Which Flow Session Ends? | Root Execution |
 |---|---|---|
-| Root checkout vào `completed` | Root checkout | Kết thúc |
-| Root checkout vào `cancelled` | Root checkout | Kết thúc |
-| Subflow payment vào `paid` | Session payment | Vẫn hoạt động; checkout nhận outcome |
-| Subflow payment vào `declined` | Session payment | Vẫn hoạt động; checkout có thể cho thử lại |
-| Người dùng đang ở view-state | Chưa có session kết thúc | Đang paused/chờ tiếp tục |
-| Action phát exception trước khi vào end-state | Chưa thể kết luận session đã kết thúc | Phụ thuộc exception handler/recovery |
-| HTTP session hết hạn | Không đồng nghĩa engine đã vào end-state | Execution có thể không còn khôi phục được |
-| Browser đóng tab | Không tự động đi vào end-state | Có thể còn tồn tại đến khi repository/session hết hạn |
+| Root `checkout` enters `completed` | Root `checkout` | Terminates |
+| Root `checkout` enters `cancelled` | Root `checkout` | Terminates |
+| Subflow `payment` enters `paid` | `payment` session | Still active; `checkout` receives outcome |
+| Subflow `payment` enters `declined` | `payment` session | Still active; `checkout` can allow retry |
+| User is at a `view-state` | No session ended yet | Paused / waiting to continue |
+| Action throws exception before `end-state` | Cannot conclude session ended cleanly | Depends on exception handler / recovery |
+| HTTP session expires | Does not mean the engine entered an `end-state` | Execution may no longer be recoverable |
+| Browser tab closed | Does not automatically enter an `end-state` | May persist until repository/session expires |
 
-Điều này giúp phân loại metric và log chính xác: số `sessionEnded` không nhất thiết là số root execution đã hoàn tất, và số HTTP session hết hạn không nhất thiết là số flow kết thúc có outcome nghiệp vụ.
+This helps classify metrics and logs accurately: the count of `sessionEnded` does not necessarily equal completed root executions, and expired HTTP sessions do not necessarily equal flows ending with a business outcome.
 
-## 12. Kiểm thử thời điểm kết thúc
+## 12. Testing Termination Timing
 
-Dùng một flow cha `checkout` và subflow `payment` như ví dụ phần 6. Hãy kiểm tra cả outcome và loại session kết thúc.
+Use a parent flow `checkout` and subflow `payment` like in section 6. Test both the outcomes and which session terminates.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Checkout vào `completed` | Root session kết thúc, outcome `completed` |
-| Checkout vào `cancelled` | Root session kết thúc, outcome `cancelled` |
-| Payment vào `paid` | Session payment kết thúc; checkout nhận `paid` và tiếp tục |
-| Payment vào `declined` | Session payment kết thúc; checkout có thể quay lại review |
-| Output `paymentReference` được khai báo | Parent nhận đúng attribute theo tên và kiểu |
-| Output bị thiếu | Parent không được giả định key tồn tại |
-| Exception trước end-state | Listener không ghi nhầm outcome thành completed |
-| Browser refresh ở view-state | Session chưa kết thúc chỉ vì refresh |
-| HTTP session timeout | Không báo outcome `cancelled` nếu không có flow end-state tương ứng |
+| `checkout` enters `completed` | Root session ends, outcome `completed` |
+| `checkout` enters `cancelled` | Root session ends, outcome `cancelled` |
+| `payment` enters `paid` | `payment` session ends; `checkout` receives `paid` and continues |
+| `payment` enters `declined` | `payment` session ends; `checkout` can return to review |
+| `paymentReference` output declared | Parent receives attribute with exact name and type |
+| Output missing | Parent must not assume the key exists |
+| Exception before `end-state` | Listener does not falsely record outcome as `completed` |
+| Browser refresh on a `view-state` | Session does not end merely due to refresh |
+| HTTP session timeout | Does not report `cancelled` outcome without a corresponding flow `end-state` |
 
-Trong kiểm thử listener, có thể ghi lại các tuple:
+In listener tests, you can record tuples:
 
 ```text
 (session.isRoot(), session.getDefinition().getId(), outcome)
@@ -401,72 +401,72 @@ Trong kiểm thử listener, có thể ghi lại các tuple:
 (false, "payment",  "paid")
 ```
 
-Các tuple này minh họa sự khác biệt giữa root và subflow session. Với test thực tế, khởi chạy execution, gửi event và assert outcome/state; không chỉ gọi listener trực tiếp mà không có flow runtime nếu mục tiêu là kiểm tra lifecycle.
+These tuples illustrate the difference between root and subflow sessions. In real tests, launch the execution, send events, and assert outcomes/states; do not just invoke the listener directly without the flow runtime if your goal is to verify lifecycle behavior.
 
-Các điểm kiểm thử quan trọng:
+Key testing checkpoints:
 
-1. Root end-state thực sự kết thúc execution.
-2. Subflow end-state chỉ kết thúc session con.
-3. Parent transition nhận đúng outcome.
-4. Output mapping chỉ cung cấp dữ liệu đã khai báo.
-5. `sessionEnding` xuất hiện trước `sessionEnded` theo contract lifecycle.
-6. Không có side effect nghiệp vụ bị thực hiện lặp khi retry.
-7. Continuation key của root execution đã kết thúc không được dùng như execution đang active.
+1. Root `end-state` actually terminates the execution.
+2. Subflow `end-state` terminates only the child session.
+3. Parent transitions receive the right outcome.
+4. Output mappings supply only declared data.
+5. `sessionEnding` occurs before `sessionEnded` per the lifecycle contract.
+6. No business side effects execute repeatedly on retry.
+7. Continuation keys from a terminated root execution cannot be reused as an active execution.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-**Lỗi 1 — Nghĩ mọi end-state đều kết thúc toàn bộ execution.** Chỉ end-state của root session kết thúc execution gốc. End-state của subflow trả outcome về flow cha.
+**Mistake 1 — Thinking every `end-state` ends the entire execution.** Only the root session's `end-state` ends the root execution. A subflow's `end-state` returns an outcome to the parent flow.
 
-**Lỗi 2 — Dùng `completed` như một trạng thái mặc định cho mọi kết quả.** Outcome nên phân biệt thành công, hủy và từ chối để flow cha/caller có thể xử lý đúng.
+**Mistake 2 — Using `completed` as a catch-all state for every outcome.** Outcomes should distinguish success, cancellation, and rejection so the parent flow/caller can act properly.
 
-**Lỗi 3 — Không khai báo output nhưng vẫn đọc attribute ở parent.** Outcome và output khác nhau; chỉ đọc key mà end-state thực sự công bố.
+**Mistake 3 — Reading attributes in the parent without declaring `<output>`.** Outcomes and outputs are separate; only read keys that the `end-state` actually publishes.
 
-**Lỗi 4 — Cho rằng end-state tự rollback database.** Transaction thuộc service/transaction manager; end-state chỉ đóng flow session.
+**Mistake 4 — Assuming `end-state` rolls back the database automatically.** Transactions belong to services/transaction managers; `end-state` only closes the flow session.
 
-**Lỗi 5 — Dùng `sessionEnded` để đếm root completion mà không kiểm tra root.** Subflow cũng kết thúc session và tạo callback riêng.
+**Mistake 5 — Counting `sessionEnded` as root completions without checking `isRoot()`.** Subflows also terminate sessions and trigger their own callbacks.
 
-**Lỗi 6 — Gọi API thanh toán trong listener `sessionEnding`.** Callback lifecycle không phải nơi thay thế action nghiệp vụ có transaction, retry và idempotency.
+**Mistake 6 — Calling payment APIs inside a `sessionEnding` listener.** Lifecycle callbacks are not a substitute for business actions with transactions, retries, and idempotency.
 
-**Lỗi 7 — Coi HTTP session timeout là flow outcome cancelled.** Hết hạn hạ tầng và kết thúc theo end-state là hai sự kiện khác nhau.
+**Mistake 7 — Treating HTTP session timeout as a `cancelled` flow outcome.** Infrastructure expiration and `end-state` termination are two different events.
 
-**Lỗi 8 — Xóa dữ liệu scope quá sớm.** Output expression có thể cần dữ liệu trước khi session đóng; phải kiểm thử mapping và thứ tự action/teardown.
+**Mistake 8 — Clearing scoped data too early.** Output expressions may need data before the session closes; test mappings and the order of actions/teardown.
 
-**Lỗi 9 — Kết thúc flow cha ngay khi subflow trả kết quả.** Chỉ làm vậy khi hành trình nghiệp vụ đã hoàn tất; nếu còn bước receipt/confirmation, để parent tiếp tục.
+**Mistake 9 — Ending the parent flow immediately when a subflow returns.** Only do so if the business journey is complete; if a receipt/confirmation step remains, let the parent continue.
 
-## 14. Bài tập thực hành
+## 14. Hands-on Exercise
 
-Xây flow `checkout` có `review`, gọi subflow `payment`. Subflow có hai end-state `paid` và `declined`. Root flow có hai end-state `completed` và `cancelled`.
+Build a `checkout` flow with `review`, calling a `payment` subflow. The subflow has two end-states `paid` and `declined`. The root flow has two end-states `completed` and `cancelled`.
 
-Thực hiện:
+Implement:
 
-1. Khi người dùng xác nhận, chuyển vào subflow payment.
-2. Nếu payment trả `paid`, nhận `paymentReference` và chuyển tới view `receipt`.
-3. Từ receipt, người dùng nhấn `finish` để root flow vào `completed`.
-4. Nếu payment trả `declined`, quay lại `review` để chọn phương thức khác.
-5. Nếu người dùng hủy ở review, chạy action release reservation rồi mới tới `cancelled`.
-6. Gắn listener ghi `sessionEnding`/`sessionEnded`, phân biệt `session.isRoot()`.
-7. Kiểm tra sau `paid`, session payment đã kết thúc nhưng execution checkout vẫn hoạt động; chỉ sau `completed` root execution mới kết thúc.
+1. When the user confirms, enter the `payment` subflow.
+2. If `payment` returns `paid`, receive `paymentReference` and transition to the `receipt` view.
+3. From `receipt`, the user clicks `finish` so the root flow enters `completed`.
+4. If `payment` returns `declined`, return to `review` to choose another method.
+5. If the user cancels on `review`, run an action to release the reservation before entering `cancelled`.
+6. Attach a listener recording `sessionEnding`/`sessionEnded`, distinguishing `session.isRoot()`.
+7. Verify that after `paid`, the `payment` session has ended while the `checkout` execution remains active; only after `completed` does the root execution terminate.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Có bao nhiêu flow definition?
-- Có bao nhiêu flow session được tạo khi checkout gọi payment một lần?
-- Outcome `paid` có đồng nghĩa root execution hoàn tất không?
-- HTTP session đăng nhập có bị kết thúc khi checkout vào `completed` không?
-- Callback nào phù hợp để ghi nhận session sắp kết thúc và session đã kết thúc?
+- How many flow definitions are there?
+- How many flow sessions are created when `checkout` invokes `payment` once?
+- Does outcome `paid` mean the root execution is complete?
+- Is the authenticated HTTP session terminated when `checkout` enters `completed`?
+- Which callbacks are appropriate for recording when a session is about to end and when it has ended?
 
-**Gợi ý:** có hai definition (checkout và payment); khi payment được gọi, có root session checkout và child session payment; `paid` chỉ kết thúc child; HTTP session đăng nhập độc lập; dùng `sessionEnding` và `sessionEnded` theo mục đích.
+**Hint:** there are two definitions (`checkout` and `payment`); when `payment` is invoked, there is a root session `checkout` and a child session `payment`; `paid` ends only the child; the authenticated HTTP session is independent; use `sessionEnding` and `sessionEnded` according to their purpose.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-`end-state` là điểm kết thúc của **flow session đang hoạt động** và ID của nó trở thành outcome. Nếu session là root, flow execution kết thúc; nếu là subflow, flow cha nhận outcome/output và tiếp tục theo transition đã khai báo. Listener có thể quan sát thời điểm trước/sau khi session kết thúc qua `sessionEnding` và `sessionEnded`.
+`end-state` is the termination point of an **active flow session**, and its ID becomes the outcome. If the session is the root, the flow execution ends; if it is a subflow, the parent flow receives the outcome/output and continues along the declared transition. Listeners can observe before and after session termination via `sessionEnding` and `sessionEnded`.
 
-Khi thiết kế, hãy tách bạch bốn điều: **kết thúc flow session**, **kết thúc flow execution**, **kết thúc HTTP session**, và **hoàn tất transaction nghiệp vụ**. Chúng có thể liên quan trong một hành trình nhưng không tự động đồng nghĩa. Outcome rõ ràng, output mapping tối thiểu và kiểm thử root/subflow giúp ứng dụng kết thúc đúng lúc mà vẫn giữ được khả năng tiếp tục của flow cha.
+When designing, keep four things distinct: **ending a flow session**, **ending a flow execution**, **ending an HTTP session**, and **completing a business transaction**. They may relate within a journey, but they are never automatically synonymous. Clear outcomes, minimal output mappings, and root/subflow testing help applications terminate at the right time while preserving the parent flow's ability to continue.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 2.5.x — Defining flows: End states](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/defining-flows.html) — khai báo end-state và output mapping.
-- [Spring Web Flow 2.5.x — FlowExecutionListener API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecutionListener.html) — callback `sessionEnding` và `sessionEnded`.
-- [Spring Web Flow 2.5.x — FlowSession API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowSession.html) — root/subflow session và trạng thái session.
-- [Spring Web Flow 2.5.x — FlowExecution API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecution.html) — trạng thái của một lượt thực thi.
-- [Spring Web Flow 2.5.x — Subflow state](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/defining-flows.html) — truyền input, nhận outcome và output của subflow.
+- [Spring Web Flow 2.5.x — Defining flows: End states](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/defining-flows.html) — declaring `end-state` and output mappings.
+- [Spring Web Flow 2.5.x — FlowExecutionListener API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecutionListener.html) — `sessionEnding` and `sessionEnded` callbacks.
+- [Spring Web Flow 2.5.x — FlowSession API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowSession.html) — root/subflow sessions and session state.
+- [Spring Web Flow 2.5.x — FlowExecution API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecution.html) — state of an execution run.
+- [Spring Web Flow 2.5.x — Subflow state](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/defining-flows.html) — passing input, receiving subflow outcome and output.

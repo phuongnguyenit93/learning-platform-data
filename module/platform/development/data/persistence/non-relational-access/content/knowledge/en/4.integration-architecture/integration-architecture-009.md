@@ -1,87 +1,87 @@
-# Tránh giả định mọi cơ chế Spring Data có cùng hành vi giữa các kho
+# Avoiding Assuming All Spring Data Mechanisms Behave Identically Across Stores
 
-## 1. Một giao diện lập trình chung không có nghĩa là một mô hình dữ liệu chung
+## 1. A Shared Programming Interface Does Not Mean a Shared Data Model
 
-**Spring Data** cung cấp các khái niệm quen thuộc như repository, entity mapping, truy vấn suy ra từ tên phương thức, template/client và một số cơ chế giao dịch. Những tiện ích này làm ứng dụng Java dễ tổ chức hơn, nhưng **hành vi thực tế phụ thuộc vào kho lưu trữ, driver, phiên bản Spring Data và cấu hình triển khai**.
+**Spring Data** provides familiar concepts such as repositories, entity mapping, derived query methods, templates/clients, and certain transaction mechanisms. These conveniences make Java applications easier to structure, yet **actual runtime behavior depends on the datastore, driver, Spring Data version, and deployment configuration**.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java có thể dùng MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Cùng gọi `save(entity)` hoặc `findById(id)` chưa có nghĩa là bốn lời gọi có cùng đặc điểm về cập nhật, chỉ mục, tính nhất quán, giao dịch, độ trễ hay khả năng mở rộng.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, a Java application may use MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). Calling `save(entity)` or `findById(id)` across all four does not mean the four calls share the same update semantics, indexing, consistency, transactions, latency, or scalability.
 
-Ví dụ một hệ thống thương mại điện tử cần:
+For example, an e-commerce system needs:
 
-- MongoDB lưu thông tin sản phẩm và lọc theo tenant, danh mục, giá.
-- Redis làm cache thông tin sản phẩm đang được truy cập nhiều.
-- Cassandra lưu sự kiện theo thiết bị và thời gian trong các partition.
-- Neo4j quản lý quan hệ giữa người dùng và sản phẩm để gợi ý.
+- MongoDB to store product data and filter by tenant, category, and price.
+- Redis to cache frequently accessed product information.
+- Cassandra to store device events over time inside partitions.
+- Neo4j to manage user–product relationships for recommendations.
 
-Trong kiến trúc ấy, mỗi kho giải quyết một mẫu truy vấn cụ thể. Nếu áp dụng cùng một giả định, như “mọi repository đều hỗ trợ lọc và phân trang tùy ý” hoặc “`@Transactional` tự bảo vệ mọi kho”, ứng dụng dễ hoạt động đúng trên dữ liệu nhỏ nhưng thất bại ở tải thực tế.
+In that architecture, each store solves a specific query pattern. Applying uniform assumptions—such as “every repository supports arbitrary filtering and pagination” or “`@Transactional` automatically protects every store”—allows an app to pass on small test data while failing under real load.
 
-Mục tiêu của bài là nhận diện **ranh giới của abstraction** và thiết kế tầng tích hợp Java bộc lộ rõ những bảo đảm mà từng kho thực sự cung cấp.
+The goal of this lesson is to recognize **abstraction boundaries** and design a Java integration layer that makes explicit the guarantees each store actually provides.
 
-## 2. Cùng một API, những hợp đồng khác nhau
+## 2. Same API, Different Contracts
 
-Hãy xem các phương thức quen thuộc:
+Look at these familiar methods:
 
 ```java
 interface ProductRepository extends CrudRepository<Product, String> {
     Optional<Product> findById(String id);
 }
 
-// Lời gọi có hình thức giống nhau:
+// Calls look identical in form:
 repository.save(product);
 repository.findById("p-42");
 repository.deleteById("p-42");
 ```
 
-Đoạn mã trên minh họa hình thức repository, không phải một repository có thể tự động kết nối với tất cả các kho. Mỗi Spring Data module có loại repository, metadata mapping, cơ chế định danh và triển khai riêng. Trong dự án có nhiều module, còn phải cấu hình để **mỗi repository được gắn với đúng datastore**.
+This snippet illustrates repository shape, not a single repository that magically connects to all stores. Each Spring Data module has its own repository types, mapping metadata, identity mechanisms, and implementations. In projects using multiple modules, you must also configure **which datastore each repository binds to**.
 
-| Chủ đề | MongoDB | Redis | Cassandra | Neo4j |
+| Topic | MongoDB | Redis | Cassandra | Neo4j |
 |---|---|---|---|---|
-| Mô hình lưu trữ | Document trong collection | Key và cấu trúc dữ liệu; Spring Data Redis repository thường ánh xạ object thành hash | Row thuộc partition, theo clustering key | Node, relationship và property |
-| Truy cập tự nhiên | Theo `_id`, filter/index và aggregation | Theo key, hash, set, sorted set; secondary index do cơ chế mapping/quy ước cụ thể quản lý | Theo partition key và thứ tự clustering | Bắt đầu ở node có index rồi duyệt graph |
-| Định danh | `@Id` gắn với `_id`; kiểu và chuyển đổi cần kiểm tra | `@Id` thường tham gia tạo khóa Redis cùng keyspace/prefix | Primary key có thể là tổ hợp partition/clustering columns | Định danh node do mapping và chiến lược tạo ID quản lý |
-| Điều kiện truy vấn | Filter và aggregation phong phú | Repository query bị giới hạn theo kiểu index được hỗ trợ | Mẫu truy vấn bị ràng buộc mạnh bởi partition/clustering | Cypher và traversal theo cạnh |
-| Giao dịch | Atomic trong một document; có giao dịch nhiều document khi triển khai hỗ trợ | Lệnh nguyên tử/MULTI-EXEC và các giới hạn của Redis | Atomicity, conditional update, batch theo quy tắc Cassandra; không tương đương SQL transaction | Giao dịch graph do Neo4j hỗ trợ |
-| TTL/hết hạn | TTL index và tiến trình xóa nền | TTL gắn với key, cơ chế eviction khác TTL | TTL trên dữ liệu theo write/cell/row semantics | Không mặc định có cơ chế TTL giống Redis |
-| Phân trang | Skip/limit hoặc keyset theo index | Phụ thuộc cấu trúc dữ liệu và truy vấn | Paging state theo dòng kết quả, không phải offset tùy ý | `SKIP`/`LIMIT` trong Cypher, cần chú ý sort/count |
+| Storage model | Documents in collections | Keys and data structures; Spring Data Redis repositories typically map objects to hashes | Rows within partitions ordered by clustering keys | Nodes, relationships, and properties |
+| Natural access | By `_id`, filters/indexes, and aggregations | By keys, hashes, sets, sorted sets; secondary indexes managed via specific mapping/conventions | By partition key and clustering order | Start at an indexed node then traverse the graph |
+| Identity | `@Id` maps to `_id`; check types and conversions | `@Id` typically participates in building Redis keys with keyspace/prefix | Primary key can combine partition/clustering columns | Node identity managed via mapping and ID generation strategy |
+| Query conditions | Rich filters and aggregations | Repository queries limited to supported index types | Query shapes strongly constrained by partition/clustering | Cypher and edge traversals |
+| Transactions | Atomic within one document; multi-document transactions when deployment supports | Atomic single commands / MULTI-EXEC with Redis limits | Atomicity, conditional updates, batches per Cassandra rules; not equivalent to SQL transactions | Graph transactions supported by Neo4j |
+| TTL / expiration | TTL indexes and background cleanup | Key-level TTL; memory eviction differs from TTL | Data TTL with write/cell/row semantics | No default Redis-like TTL mechanism |
+| Pagination | Skip/limit or index-backed keyset | Depends on data structure and query | Paging state along result rows, not arbitrary offsets | `SKIP`/`LIMIT` in Cypher; mind sorting/counting costs |
 
-Bảng là cách định hướng chọn thiết kế. Một số khả năng còn tùy phiên bản, cấu hình, extension và API cụ thể. **Luôn kiểm tra hành vi của đúng phiên bản framework, driver và server đang sử dụng** trước khi coi một annotation hay interface là bảo đảm về hiệu năng hoặc giao dịch.
+This table guides design decisions. Specific capabilities also depend on versions, configurations, extensions, and APIs used. **Always verify behavior on the exact framework, driver, and server versions in use** before treating any annotation or interface as a performance or transactional guarantee.
 
-## 3. Repository là lớp truy cập, không phải hợp đồng lưu trữ thống nhất
+## 3. Repositories Are an Access Layer, Not a Unified Storage Contract
 
-Spring Data định nghĩa những interface như `Repository`, `CrudRepository`, `PagingAndSortingRepository` và các biến thể theo store. Một số module hỗ trợ `MongoRepository`, `CassandraRepository`, `Neo4jRepository`; Redis cũng hỗ trợ repository cho entity được ánh xạ bằng cơ chế của Spring Data Redis.
+Spring Data defines interfaces like `Repository`, `CrudRepository`, `PagingAndSortingRepository`, and store-specific variants. Modules provide `MongoRepository`, `CassandraRepository`, and `Neo4jRepository`; Redis also supports repositories for entities mapped using Spring Data Redis mechanisms.
 
-Cần phân biệt ba lớp:
+Distinguish three layers:
 
-1. **Interface Java** chỉ mô tả lời gọi mà mã nguồn được phép thực hiện.
-2. **Store module** chuyển lời gọi thành lệnh và cách ánh xạ cụ thể.
-3. **Database** mới quyết định dữ liệu nào được ghi/đọc, phạm vi atomicity, độ mới và chi phí thực thi.
+1. **Java interface:** describes only the calls source code is permitted to make.
+2. **Store module:** translates calls into store-specific commands and mapping logic.
+3. **Database:** determines what actually gets read/written, atomicity scope, freshness, and execution cost.
 
-### 3.1. Không suy luận `save` luôn có nghĩa là “ghi phần thay đổi”
+### 3.1. Do Not Assume `save` Always Means “Write Only Changed Fields”
 
-`save` có thể làm phát sinh insert hoặc update/upsert tùy nhận dạng entity, trạng thái mới/cũ, versioning và store. Quan trọng hơn, cách ánh xạ object sang dữ liệu có thể khiến **một DTO thiếu trường trở thành thao tác ghi không mong muốn**.
+`save` can trigger an insert or update/upsert depending on entity identity, new/existing state, versioning, and store. More importantly, object-to-store mapping can turn **a DTO missing fields into an unintended overwrite**.
 
-Ví dụ: document MongoDB có `name`, `price`, `description` nhưng code chỉ ánh xạ `name` và `price` vào một entity mới rồi gọi `save`. Tùy phép lưu và mapping, thuộc tính `description` có nguy cơ bị mất khi thay thế document. Thao tác mong muốn “đổi giá” nên được biểu diễn thành cập nhật đúng field bằng `MongoTemplate` hoặc repository method được thiết kế rõ ràng.
+For example: a MongoDB document holds `name`, `price`, and `description`, while code maps only `name` and `price` into a new entity and calls `save`. Depending on the save operation and mapping, `description` risks being wiped when the document is replaced. An intent to “change price” should be expressed as a targeted field update via `MongoTemplate` or a purpose-built repository method.
 
-Với Redis, thay đổi một field bên trong hash và ghi lại toàn entity là hai kiểu thao tác khác nhau. Với Cassandra, các lệnh `INSERT`/`UPDATE` thường có semantics upsert theo cột được ghi; một field null, unset hoặc không được binding có thể tạo kết quả khác nhau. Với Neo4j, việc lưu một aggregate chứa quan hệ có thể cập nhật tập relationship mà mapping coi là do entity quản lý. **Không dùng một aggregate chưa được tải đầy đủ để suy đoán an toàn khi lưu lại graph**.
+With Redis, updating one field inside a hash versus rewriting the entire entity are distinct operations. With Cassandra, `INSERT`/`UPDATE` statements typically have upsert semantics over written columns; null, unset, or unbound fields can behave differently. With Neo4j, saving an aggregate containing relationships may update the relationship set considered owned by that entity. **Never rely on a partially loaded aggregate to safely overwrite a graph.**
 
-Nếu nghiệp vụ là *điều chỉnh một trường*, hãy thiết kế một phương thức có ý định cụ thể như `changePrice(productId, expectedRevision, newPrice)`; trong adapter mỗi kho, triển khai thao tác native phù hợp.
+If the business intent is *adjusting one field*, design an explicit method such as `changePrice(productId, expectedRevision, newPrice)` and implement the appropriate native operation inside each store's adapter.
 
-### 3.2. Không coi `findById` tương đương với phép đọc “mới nhất”
+### 3.2. Do Not Treat `findById` as Equivalent to Reading the “Latest” State
 
-Trong mọi kho, `findById` có thể trả về entity nếu tìm được khóa. Nhưng câu hỏi về **đọc sau ghi**, replica, consistency level và snapshot giao dịch vẫn tồn tại:
+Across all stores, `findById` returns an entity if the key is found. Yet questions around **read-after-write**, replicas, consistency levels, and transaction snapshots remain:
 
-- MongoDB: read preference, read concern, write concern và topology ảnh hưởng điều người gọi quan sát được.
-- Redis: primary/replica, expiration, eviction, persistence và đường đi request ảnh hưởng kết quả.
-- Cassandra: consistency level đọc/ghi, replication factor và xung đột theo timestamp ảnh hưởng mức độ dữ liệu được quan sát.
-- Neo4j: session, transaction và chế độ định tuyến đọc/ghi trong cụm ảnh hưởng cách duy trì causal consistency.
+- MongoDB: read preference, read concern, write concern, and topology govern what callers observe.
+- Redis: primary/replica replication, expiration, eviction, persistence, and routing affect results.
+- Cassandra: read/write consistency levels, replication factor, and timestamp conflicts determine observed data.
+- Neo4j: sessions, transactions, and cluster read/write routing govern how causal consistency is preserved.
 
-Ngay cả khi trả về cùng một Java `Optional<T>`, nó chỉ biểu diễn kết quả của **lần đọc cụ thể**: `empty` không chứng minh bản ghi chưa từng tồn tại hoặc không có ở node khác tại cùng thời điểm.
+Even when every store returns the same Java `Optional<T>`, it represents only the outcome of **that specific read**: `empty` does not prove the record never existed or is absent on another node at that moment.
 
-## 4. Ánh xạ entity và khóa: annotation giống tên nhưng ý nghĩa khác
+## 4. Mapping Entities and Keys: Same Annotation Name, Different Meaning
 
-### 4.1. MongoDB: document và khóa `_id`
+### 4.1. MongoDB: Documents and the `_id` Key
 
-Ví dụ minh họa với Spring Data MongoDB:
+Illustrative example with Spring Data MongoDB:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -100,15 +100,15 @@ public class ProductDocument {
     private String category;
     private long price;
 
-    // Constructor, getters và setters được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-`@Document` mô tả collection, `@Id` ánh xạ đến `_id`. Với ID kiểu `String`, một số giá trị có thể được chuyển thành BSON `ObjectId` tùy quy tắc mapping và annotation đang dùng; nếu cần bảo toàn kiểu String, cần kiểm tra chiến lược như `@MongoId` và dữ liệu đang lưu. Không dựa vào việc hai khóa *trông giống nhau* khi so sánh khóa BSON ObjectId với khóa String.
+`@Document` names the collection, and `@Id` maps to `_id`. With `String` IDs, certain values may be converted to BSON `ObjectId` depending on mapping rules and annotations; if you need to preserve String types, check strategies like `@MongoId` and stored data. Never assume two keys match just because they *look identical* when comparing BSON ObjectId keys against String keys.
 
-`@CompoundIndex` biểu diễn khai báo chỉ mục cho mapping. Nó **không tự bảo đảm index tồn tại trên mọi môi trường**: cần kiểm tra chính sách tự tạo index, migration đã áp dụng và index thực tế trên database. Có index cũng không có nghĩa mọi biến thể của truy vấn đều dùng index đó.
+`@CompoundIndex` declares an index for mapping metadata. It **does not guarantee the index exists across all environments**: verify auto-index-creation settings, applied migrations, and actual indexes on the database. Even when an index exists, not every query variation uses it.
 
-### 4.2. Redis: `@RedisHash` xác định keyspace, TTL và cơ chế ánh xạ
+### 4.2. Redis: `@RedisHash` Defines Keyspace, TTL, and Mapping Behavior
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -121,19 +121,19 @@ public class ProductSummaryCache {
     private String name;
     private long price;
 
-    // Constructor, getters và setters được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Ví dụ trên sử dụng repository mapping của Spring Data Redis, thường biểu diễn object bằng Redis hash và tạo khóa theo quy tắc keyspace + id. TTL ở đây là **300 giây cho entry được lưu**, không phải thời gian tồn tại của từng property như trường của document MongoDB.
+This example uses Spring Data Redis repository mapping, typically storing objects as Redis hashes with keys constructed from keyspace + ID. The TTL here is **300 seconds for the stored entry**, not per-property expiration inside a MongoDB document.
 
-Redis còn có thể được truy cập bằng `RedisTemplate`, `StringRedisTemplate` hoặc các API native để dùng hash, set, sorted set, stream và lệnh chuyên biệt. Một object được lưu qua `RedisRepository` không tự động có các khả năng truy vấn giống một collection document.
+Redis can also be accessed via `RedisTemplate`, `StringRedisTemplate`, or native APIs for hashes, sets, sorted sets, streams, and specialized commands. An object persisted via `RedisRepository` does not automatically gain document-collection query capabilities.
 
-Không xây API “liệt kê tất cả sản phẩm” bằng cách quét toàn bộ không gian key. Duy trì index/phân vùng cache phục vụ truy vấn, hoặc chuyển truy vấn đó đến kho dữ liệu gốc. Trong môi trường nhiều tenant, định danh cache nên có tenant hoặc sử dụng quy tắc keyspace tách biệt phù hợp để không trả dữ liệu của tenant khác.
+Never build a “list all products” API by scanning the entire keyspace. Maintain cache indexes/partitions tailored to queries, or route such queries to the authoritative datastore. In multi-tenant environments, cache keys should include tenant identifiers or use isolated keyspaces to avoid leaking another tenant's data.
 
-### 4.3. Cassandra: primary key là thiết kế truy vấn
+### 4.3. Cassandra: Primary Key Is Query Design
 
-Một bảng Cassandra dùng cho luồng sự kiện theo thiết bị:
+A Cassandra table for device event streams:
 
 ```sql
 CREATE TABLE events_by_device (
@@ -147,9 +147,9 @@ CREATE TABLE events_by_device (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-Ở đây `(device_id, day_bucket)` là partition key ghép; `occurred_at` và `event_id` là clustering columns. Khi ánh xạ với Spring Data Cassandra, có thể dùng `@Table`, `@PrimaryKeyClass` và `@PrimaryKeyColumn` để diễn đạt các thành phần đó. **Không thay bằng một `@Id String id` đơn giản** nếu câu truy vấn quan trọng cần định tuyến theo tổ hợp partition.
+Here `(device_id, day_bucket)` is a composite partition key; `occurred_at` and `event_id` are clustering columns. When mapping with Spring Data Cassandra, use `@Table`, `@PrimaryKeyClass`, and `@PrimaryKeyColumn` to express these parts. **Do not replace them with a plain `@Id String id`** if critical queries route by composite partitions.
 
-Truy vấn điển hình:
+Typical query:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -159,9 +159,9 @@ WHERE device_id = 'device-17'
 LIMIT 50;
 ```
 
-Nó khác với yêu cầu “tìm tất cả sự kiện `event_type = 'ERROR'` trên mọi device”. Nếu kho chưa có bảng hoặc indexing phục vụ truy vấn thứ hai, việc đặt tên phương thức repository `findByEventType` không tự sinh ra một access path hiệu quả.
+That differs sharply from asking to “find all events with `event_type = 'ERROR'` across all devices.” If the store lacks a table or index supporting that second query, naming a repository method `findByEventType` will not conjure an efficient access path.
 
-### 4.4. Neo4j: node ID và relationship là thành phần cấu trúc
+### 4.4. Neo4j: Node IDs and Relationships Are Structural
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -177,19 +177,19 @@ public class UserNode {
     @Relationship(type = "FOLLOWS")
     private java.util.Set<UserNode> follows;
 
-    // Constructor, getters và setters được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-`@Node` và `@Relationship` biểu diễn cấu trúc graph. Khi tải một `UserNode`, phạm vi quan hệ đã tải phụ thuộc truy vấn và cấu hình mapping. Việc truy cập `follows` không tương đương với một phép join tự do của ORM quan hệ, và tải graph lớn có thể làm tăng dữ liệu trung gian rất nhanh.
+`@Node` and `@Relationship` describe graph structure. When loading a `UserNode`, how many relationships get fetched depends on queries and mapping setup. Accessing `follows` is not equivalent to an arbitrary relational ORM join, and loading broad subgraphs can explode intermediate data rapidly.
 
-Để duyệt quan hệ nhiều bước, ưu tiên một truy vấn Cypher rõ ràng khi cần giới hạn đường đi, loại cạnh, điều kiện và số lượng kết quả, thay vì cố tạo phương thức derived query dài khó kiểm soát.
+For multi-hop traversals, prefer explicit Cypher queries when you need to constrain path length, edge types, predicates, and result counts rather than crafting unwieldy derived query methods.
 
-## 5. Derived query và `@Query`: tên phương thức không bảo đảm tính khả thi
+## 5. Derived Queries and `@Query`: Method Names Do Not Guarantee Feasibility
 
-Spring Data có thể suy diễn query từ tên phương thức theo các quy tắc riêng của module. **Một tên method Java hợp lệ chưa chứng minh được backend hỗ trợ điều kiện đó, query có index, hay độ phức tạp chấp nhận được.**
+Spring Data can derive queries from method names according to each module's conventions. **A valid Java method name does not prove the backend supports the predicate, uses an index, or runs with acceptable complexity.**
 
-Ví dụ Spring Data MongoDB:
+Example in Spring Data MongoDB:
 
 ```java
 import org.springframework.data.mongodb.repository.MongoRepository;
@@ -204,52 +204,52 @@ interface MongoProducts
 }
 ```
 
-Phương thức trên thể hiện lọc và sắp xếp theo thuộc tính. Tính hiệu quả vẫn cần đo bằng `explain` trên dữ liệu thực, kiểm tra index cho `tenantId`, `category` và `price`. Khi filter thay đổi, index phù hợp cũng có thể đổi.
+This method filters and sorts by attributes. Efficiency still must be checked with `explain` on real data, verifying indexes covering `tenantId`, `category`, and `price`. When filters change, required indexes can change too.
 
-Với Cassandra, truy vấn phải khớp mô hình partition/clustering hoặc dùng khả năng indexing được triển khai và kiểm chứng. Redis repository dựa trên các cấu trúc/index riêng, không nên kỳ vọng toàn bộ các keyword truy vấn và sắp xếp MongoDB đều khả dụng. Neo4j có thể suy ra một số truy vấn từ tên phương thức, nhưng các pattern graph phức tạp thường cần Cypher.
+With Cassandra, queries must align with the partition/clustering model or verified indexing capabilities. Redis repositories rely on specialized index structures, so do not expect every MongoDB filter or sort keyword to be available. Neo4j can derive simple queries from method names, yet complex graph patterns generally require Cypher.
 
-`@Query` cũng không đồng nhất giữa các module:
+`@Query` also varies across modules:
 
-| Module | Ngôn ngữ hoặc cách mô tả truy vấn thường gặp | Điều cần kiểm tra |
+| Module | Common query language or style | What to verify |
 |---|---|---|
-| Spring Data MongoDB | BSON/JSON query, aggregation pipeline và các thao tác qua `MongoTemplate` | Index, projection, collation, filter tenant, read concern |
-| Spring Data Cassandra | CQL, `CassandraTemplate` và các thao tác qua driver | Partition key, clustering, consistency, paging |
-| Spring Data Neo4j | Cypher, `Neo4jClient` và repository query | Số bước duyệt, bậc node, result mapping, transaction |
-| Spring Data Redis | Redis operations, key-value repository và chỉ mục được hỗ trợ | Loại key/command, TTL, việc duy trì secondary index, cluster slot |
+| Spring Data MongoDB | BSON/JSON queries, aggregation pipelines, `MongoTemplate` ops | Indexes, projections, collation, tenant filters, read concern |
+| Spring Data Cassandra | CQL, `CassandraTemplate`, and driver ops | Partition keys, clustering, consistency, paging |
+| Spring Data Neo4j | Cypher, `Neo4jClient`, and repository queries | Traversal depth, node degree, result mapping, transactions |
+| Spring Data Redis | Redis operations, key-value repositories, supported indexes | Key/command types, TTLs, secondary index maintenance, cluster slots |
 
-Không có cú pháp `@Query` duy nhất có thể di chuyển nguyên văn qua MongoDB, Cassandra và Neo4j rồi giữ nguyên nghĩa. Sử dụng các API native hoặc template đúng lúc là cách **biểu đạt rõ yêu cầu** thay vì ép các kho khác mô hình vào interface giả lập.
+There is no single `@Query` syntax portable verbatim across MongoDB, Cassandra, and Neo4j with identical meaning. Dropping down to native APIs or templates when needed is how you **express requirements accurately** instead of forcing disparate engines behind a fake interface.
 
-### 5.1. Query trả về đúng dữ liệu cũng có thể sai về chi phí
+### 5.1. A Query Returning Right Results Can Still Be Wrong on Cost
 
-Một truy vấn chạy 5 ms trên 100 bản ghi có thể rất chậm khi có 10 triệu bản ghi. Kiểm tra:
+A query taking 5 ms on 100 rows can crawl on 10 million rows. Check:
 
-- Có dùng index đúng với filter và order hay đang quét dữ liệu?
-- Cassandra có truy cập đúng partition hay phải truy vấn rải rác trên nhiều partition?
-- Redis có tra cứu trực tiếp bằng key hay xây danh sách bằng cách quét?
-- Neo4j có bắt đầu từ node có index và giới hạn số cạnh phải duyệt?
-- Việc lấy entity có kéo theo graph lớn, fields không cần thiết hoặc nhiều lần truy vấn phụ?
+- Does it use an index matching filters and sort order, or scan data?
+- Does Cassandra target one partition or scatter across many partitions?
+- Does Redis look up directly by key or build lists via scans?
+- Does Neo4j start from an indexed node and bound traversed edges?
+- Does fetching entities pull huge graphs, unneeded fields, or extra sub-queries?
 
-Tạo ra được một repository method mới không phải là bằng chứng cho việc nó mở rộng tốt.
+Simply getting a new repository method to compile and pass small tests is no proof it scales.
 
-## 6. Phân trang, sắp xếp và tổng số kết quả không giống nhau
+## 6. Pagination, Sorting, and Total Counts Differ Across Stores
 
-Một controller nhận `page=5&size=20` có thể gợi ý sử dụng `Pageable`. Nhưng điều cần xác định là kho dữ liệu có hỗ trợ **offset**, **cursor**, **paging state** hay chỉ thứ tự trong một partition.
+A controller accepting `page=5&size=20` may tempt you to use `Pageable`. Yet you must verify whether the store supports **offsets**, **cursors**, **paging states**, or only ordering within a partition.
 
-| Kiểu phân trang | Đặc trưng | Điểm cần cẩn trọng |
+| Pagination style | Characteristics | Caveats |
 |---|---|---|
-| MongoDB với skip/limit | Bỏ qua N bản ghi rồi trả trang | Offset lớn có thể tốn kém; cần sort ổn định |
-| MongoDB keyset | Tiếp tục sau cặp khóa sắp xếp, ví dụ `(createdAt, _id)` | Điều kiện tiếp nối phải đúng khi có giá trị trùng |
-| Cassandra paging state | Driver tiếp tục đọc từ vị trí được backend mã hóa | Không có khái niệm nhảy tùy ý tới “trang 500” giống offset SQL |
-| Redis | Phụ thuộc việc dùng sorted set, index hoặc cấu trúc khác | Không suy ra một `Page<T>` có thể lọc/sắp xếp tùy ý |
-| Neo4j `SKIP/LIMIT` | Giới hạn kết quả Cypher | `ORDER BY` ổn định, chi phí sort/count và fan-out graph |
+| MongoDB skip/limit | Skips N records then returns a page | Large offsets get expensive; needs deterministic sort |
+| MongoDB keyset | Continues after sort-key tuple, e.g., `(createdAt, _id)` | Continuation condition must handle duplicate sort values |
+| Cassandra paging state | Driver resumes from backend-encoded cursor | No arbitrary jumping to “page 500” like SQL offsets |
+| Redis | Depends on sorted sets, indexes, or other structures | Never assume an arbitrarily filterable/sortable `Page<T>` |
+| Neo4j `SKIP/LIMIT` | Limits Cypher output | Stable `ORDER BY`, sort/count costs, and graph fan-out |
 
-`Page<T>` thường hàm ý thông tin **tổng số phần tử**; việc tính tổng có thể cần một count query riêng và gây tốn kém. `Slice<T>` thường chỉ cần biết có trang kế tiếp, nhưng cách triển khai và giới hạn vẫn phụ thuộc module. Khi sử dụng Cassandra, phải tôn trọng cơ chế paging state và hạn chế truy vấn; không hứa frontend có thể nhảy tới mọi số trang chỉ vì Java có kiểu `Pageable`.
+`Page<T>` usually implies **total element counts**; computing totals may require a separate expensive count query. `Slice<T>` typically only checks for a next page, though implementations and limits vary by module. With Cassandra, respect native paging state and query limits; never promise frontends arbitrary random page jumps merely because Java has a `Pageable` type.
 
-Đối với dữ liệu thay đổi liên tục, phân trang cũng phải giải quyết các bản ghi bị thêm/xóa hoặc đổi trường sort giữa hai request. Một thứ tự không có khóa phân xử duy nhất có thể làm lặp hoặc mất bản ghi khi lật trang.
+When data changes continuously, pagination must also handle inserted/deleted records or shifting sort fields between requests. Sorting without a unique tie-breaker key can duplicate or skip items across pages.
 
-## 7. `@Transactional` và tính nhất quán: xác định ranh giới thật
+## 7. `@Transactional` and Consistency: Identify True Boundaries
 
-Nhìn một annotation:
+Look at this annotation:
 
 ```java
 @Transactional
@@ -260,52 +260,52 @@ public void placeOrder(CreateOrder command) {
 }
 ```
 
-Đoạn mã minh họa **một giả định nguy hiểm**: annotation đặt trên method không mặc nhiên tạo một giao dịch atomic trải qua MongoDB, Redis và Neo4j. Spring chọn một transaction manager theo cấu hình, trong khi các kho khác có thể vận hành ngoài phạm vi giao dịch đó. Nếu lời gọi thứ hai hoặc thứ ba lỗi, dữ liệu có thể đã ghi một phần.
+This illustrates **a dangerous assumption**: placing an annotation on a method does not automatically create an atomic transaction spanning MongoDB, Redis, and Neo4j. Spring selects one configured transaction manager while other stores operate outside that transaction scope. If the second or third call fails, earlier stores may already have committed partial data.
 
-### 7.1. Đặc điểm theo từng kho
+### 7.1. Characteristics per Store
 
-| Kho | Giao dịch/atomicity cần hiểu đúng |
+| Store | Transaction/atomicity to understand |
 |---|---|
-| MongoDB | Thay đổi trong một document có tính atomic; giao dịch nhiều document cần backend/topology và transaction manager phù hợp, cùng các giới hạn của transaction |
-| Redis | Mỗi command có quy tắc atomic riêng; `MULTI/EXEC` nhóm lệnh theo cơ chế Redis nhưng không phải rollback kiểu SQL, và chịu ràng buộc cluster/slot |
-| Cassandra | Các write và batch có bảo đảm riêng; `IF ...` có thể dùng lightweight transaction cho điều kiện; không cung cấp giao dịch SQL tổng quát cho nhiều bảng/partition |
-| Neo4j | Hỗ trợ transaction cho các thay đổi graph trong phạm vi một giao dịch Neo4j; lỗi ở hệ thống ngoài không tự rollback thay đổi này |
+| MongoDB | Single-document writes are atomic; multi-document transactions require compatible deployment/topology, transaction managers, and mind transaction limits |
+| Redis | Individual commands follow per-command atomicity; `MULTI/EXEC` batches commands under Redis semantics without SQL-style rollback and faces cluster/slot constraints |
+| Cassandra | Writes and batches have specific guarantees; `IF ...` offers conditional LWTs; no general SQL-like transactions across tables/partitions |
+| Neo4j | Supports graph transactions scoped to one Neo4j transaction; external failures do not roll it back |
 
-Khi có nhiều `PlatformTransactionManager`, cấu hình sai hoặc không chỉ rõ transaction manager có thể dẫn đến giao dịch được mở ở nhầm kho hoặc lỗi chọn bean. Trong code cần tên rõ ràng nếu dự án dùng nhiều manager, chẳng hạn:
+When multiple `PlatformTransactionManager` beans exist, misconfiguration or omitting a qualifier can open transactions against the wrong store or fail bean resolution. Specify names explicitly when multiple managers are present, e.g.:
 
 ```java
 @Transactional("mongoTransactionManager")
 public void updateProductInsideMongo(ProductChange command) {
-    // Chỉ có ý nghĩa giao dịch khi bean manager đã cấu hình
-    // và các thao tác MongoDB tham gia đúng transaction/session.
+    // Transactional only when the manager bean is configured
+    // and MongoDB operations properly join the transaction/session.
 }
 ```
 
-Tên `mongoTransactionManager` là ví dụ; dự án phải thực sự khai báo bean và cấu hình kết nối tương thích. Với Redis, `RedisTemplate` chỉ tham gia các cơ chế transaction khi được cấu hình đúng; với Cassandra, không thể tạo thêm bảo đảm ACID tổng quát chỉ bằng annotation Spring.
+`mongoTransactionManager` is an illustrative name; the project must declare the bean and compatible connection setup. For Redis, `RedisTemplate` joins transaction mechanisms only when explicitly configured; for Cassandra, Spring annotations cannot invent general ACID guarantees.
 
-### 7.2. Khi phải cập nhật nhiều kho: thiết kế cho trạng thái trung gian
+### 7.2. Updating Multiple Stores: Designing for Intermediate States
 
-Một cách tiếp cận thường dùng là **lưu nguồn dữ liệu có thẩm quyền trong một giao dịch nội bộ**, rồi phát sự kiện phục vụ cache/index/read model:
+A common pattern is **writing to the authoritative source in a local transaction**, then publishing events for caches/indexes/read models:
 
 ```mermaid
 flowchart LR
-    A[Java service] --> B[MongoDB: ghi dữ liệu chính]
-    B --> C[Outbox cùng phạm vi commit khả thi]
+    A[Java service] --> B[MongoDB: write primary data]
+    B --> C[Outbox within feasible commit scope]
     C --> D[Event publisher]
     D --> E[Consumer: Redis cache]
     D --> F[Consumer: Neo4j read model]
     D --> G[Consumer: search index]
 ```
 
-Trong thiết kế dùng outbox, sự kiện phải được ghi trong cùng transaction với dữ liệu chính **nếu datastore hỗ trợ đúng ranh giới đó**. Consumer cần idempotent và có retry, dead-letter/reconciliation phù hợp. “Exactly once trên mọi kho” không thể tự suy ra từ event bus hoặc Spring Data.
+In an outbox design, events must be written inside the same transaction as primary data **where the datastore supports that boundary**. Consumers must be idempotent with proper retries and dead-letter/reconciliation handling. “Exactly once across all stores” cannot be assumed from an event bus or Spring Data.
 
-Nếu dịch vụ chỉ cần cache, mô hình **cache-aside** với invalidate sau khi commit thường đơn giản hơn. Nhưng thao tác xóa cache thất bại có thể làm lộ dữ liệu cũ; cần TTL, retry/invalidation hoặc chiến lược cập nhật phù hợp với mức độ mới mà nghiệp vụ chấp nhận.
+If a service only needs caching, **cache-aside** with post-commit invalidation is often simpler. Yet failed cache deletes can expose stale data; pair with TTLs, invalidation retries, or refresh strategies aligned with business staleness tolerances.
 
-## 8. Optimistic locking, lệnh cập nhật nguyên tử và retry
+## 8. Optimistic Locking, Atomic Updates, and Retries
 
-`@Version` là một khái niệm hữu ích của Spring Data, nhưng **không giả định mọi module đều có cùng hỗ trợ, cùng kiểu version, hoặc cùng điều kiện lỗi khi xung đột**. Kiểm tra tài liệu và hành vi của đúng module trước khi dùng. Ngay cả khi versioning hoạt động cho một entity, nó không bảo vệ đồng thời bản sao trong cache, chỉ mục và graph.
+`@Version` is a helpful Spring Data concept, yet **never assume all modules share identical support, version types, or conflict error behavior**. Check exact module documentation and behavior before relying on it. Even when versioning guards an entity, it does not concurrently protect copies in caches, search indexes, and graphs.
 
-Ví dụ MongoDB:
+MongoDB example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -322,58 +322,58 @@ public class InventoryDocument {
 
     private long quantity;
 
-    // Constructor, getters và setters được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Khi framework thực hiện lưu với optimistic locking, version có thể được sử dụng để phát hiện writer cạnh tranh; code phải xử lý lỗi xung đột (ví dụ `OptimisticLockingFailureException`) theo chính sách nghiệp vụ. Cũng cần cấu hình write concern phù hợp để việc phát hiện cập nhật thất bại có ý nghĩa. **Không dùng `@Version` để suy diễn rằng mọi tác vụ tăng/giảm tồn kho đều an toàn với retry**.
+When saving with optimistic locking, the version detects concurrent writers; code must handle conflict errors (such as `OptimisticLockingFailureException`) per business rules. Also configure appropriate write concerns so failure detection is meaningful. **Never use `@Version` to assume all inventory increments/decrements are automatically retry-safe.**
 
-Tùy kho, lệnh native thường rõ ràng hơn một chu trình “đọc → sửa object → save”:
+Depending on the store, native commands are often clearer than a “read → mutate object → save” cycle:
 
-- MongoDB: `$inc`, `$set` và bộ lọc theo `revision`/điều kiện; có thể kết hợp thành một update atomic trên document.
-- Redis: `INCR`/`HINCRBY` là lệnh cập nhật số nguyên theo key/field; retry sau timeout phải đánh giá nguy cơ tăng hai lần.
-- Cassandra: conditional write bằng `IF`/LWT khi thực sự cần compare-and-set; không dùng mặc định cho mọi write vì có chi phí.
-- Neo4j: cập nhật property hoặc relationship trong Cypher transaction, xử lý cạnh tranh và tính idempotent theo nghiệp vụ.
+- MongoDB: `$inc`, `$set`, and filters on `revision`/conditions combined into one atomic document update.
+- Redis: `INCR`/`HINCRBY` for integer key/field updates; retries after timeout must assess double-increment risks.
+- Cassandra: conditional writes with `IF`/LWT only when compare-and-set is genuinely needed; avoid using them by default due to cost.
+- Neo4j: update properties or relationships inside Cypher transactions, managing contention and business idempotency.
 
-Khi request timeout, client có thể **không biết** server đã ghi thành công hay chưa. Với lệnh không idempotent, retry mù có thể tạo hiệu ứng kép. Tạo idempotency key, kiểm tra request ID đã xử lý, hoặc dùng thao tác điều kiện phù hợp với từng kho.
+When a request times out, the client may **not know** whether the server succeeded. For non-idempotent commands, blind retries can cause double effects. Use idempotency keys, check processed request IDs, or use store-appropriate conditional operations.
 
-## 9. TTL, xóa và index không có nghĩa tương đương
+## 9. TTL, Deletion, and Indexing Are Not Equivalent
 
-Cùng mục tiêu “tự hết hạn dữ liệu sau 5 phút”, từng kho có cách thực hiện khác nhau:
+For the same goal of “expire data after 5 minutes,” each store works differently:
 
-| Kho | Cơ chế | Điểm cần hiểu |
+| Store | Mechanism | What to understand |
 |---|---|---|
-| Redis | `EXPIRE`/TTL của key; `@RedisHash(timeToLive = ...)` khi dùng repository mapping | Key có thể hết hạn; eviction theo giới hạn bộ nhớ là cơ chế khác |
-| MongoDB | TTL index trên trường thời gian | Xóa được tiến hành bất đồng bộ; không cam kết biến mất đúng từng mili giây tại mốc hết hạn |
-| Cassandra | TTL gắn với dữ liệu được ghi | Giá trị hết hiệu lực tạo tác động liên quan tombstone/compaction; không tương đương xóa key Redis |
-| Neo4j | Thường cần quy tắc cleanup hoặc tiến trình riêng | Không có bảo đảm chung “thêm annotation TTL là tự xóa node và quan hệ” |
+| Redis | Key `EXPIRE`/TTL; `@RedisHash(timeToLive = ...)` for repository mapping | Keys expire; memory-pressure eviction is a separate mechanism |
+| MongoDB | TTL index on a date field | Cleanup runs asynchronously in the background; no millisecond-exact disappearance guarantee |
+| Cassandra | TTL attached to written data | Expirations create tombstones affecting compaction; not equivalent to deleting a Redis key |
+| Neo4j | Typically requires cleanup rules or jobs | No universal guarantee that “adding a TTL annotation auto-deletes nodes and relationships” |
 
-Một metadata annotation giống tên có thể được hỗ trợ ở module này nhưng không có ở module khác. Ngoài expiration, cả ngữ nghĩa của xóa cũng khác: xóa một document, xóa một Redis key, ghi tombstone Cassandra và xóa node kèm relationship trong graph không có cùng chi phí hoặc giới hạn.
+Similarly named metadata annotations may be supported in one module and absent in another. Beyond expiration, deletion semantics differ too: deleting a document, deleting a Redis key, writing Cassandra tombstones, and deleting nodes with relationships in a graph carry very different costs and limits.
 
-**Lập chỉ mục cũng là quyết định theo store**. `@Indexed` không tự biến Redis thành công cụ lọc tùy ý, không làm Cassandra hỗ trợ mọi `WHERE`, và không giúp Neo4j duyệt graph với bậc node không giới hạn. Các annotation cần gắn với câu truy vấn cụ thể, index thực tế và plan/profile.
+**Indexing is also store-specific.** `@Indexed` does not turn Redis into a general filtering engine, make Cassandra support arbitrary `WHERE` clauses, or let Neo4j traverse unbounded high-degree graphs cheaply. Tie annotations to concrete queries, actual indexes, and query plans/profiles.
 
-## 10. Reactive API không biến thao tác blocking thành non-blocking
+## 10. Reactive APIs Do Not Make Blocking Calls Non-Blocking
 
-Spring Data có cả API blocking và reactive ở những module/driver hỗ trợ. Nhưng:
+Spring Data offers both blocking and reactive APIs where supported by modules/drivers. However:
 
-- `CrudRepository<T, ID>` là một interface đồng bộ; `ReactiveCrudRepository<T, ID>` có hợp đồng luồng dữ liệu phản ứng khác.
-- Có phiên bản, module hoặc phương thức hỗ trợ reactive ở phạm vi khác nhau. Không suy ra khả năng của một datastore từ việc datastore khác có loại repository reactive tương tự.
-- Bọc lời gọi blocking bằng `Mono.just(repository.findById(id))` vẫn thực hiện lời gọi blocking **trước khi tạo Mono**; không biến driver thành reactive.
-- Nếu phối hợp reactive và blocking, phải quản lý thread, connection pool, backpressure và cancellation đúng cách; không tự gọi `block()` trong event loop.
+- `CrudRepository<T, ID>` is synchronous; `ReactiveCrudRepository<T, ID>` carries reactive stream contracts.
+- Versions, modules, and methods vary in reactive support. Never infer one datastore's capabilities just because another exposes a similar reactive repository type.
+- Wrapping a blocking call with `Mono.just(repository.findById(id))` still executes the blocking call **before creating the Mono**; it does not make the driver reactive.
+- Mixing reactive and blocking requires managing threads, pools, backpressure, and cancellation properly; never call `block()` on an event loop.
 
-Một ví dụ về sai cách:
+An example of the wrong approach:
 
 ```java
-// findById chạy ngay trên thread hiện tại; Mono.just không làm nó non-blocking.
+// findById runs immediately on the current thread; Mono.just does not make it non-blocking.
 Mono<Optional<ProductDocument>> wrong =
     Mono.just(mongoProducts.findById(productId));
 ```
 
-Nếu cần pipeline reactive, ưu tiên các driver và repository reactive được module hỗ trợ; định nghĩa timeout, retry, transaction context và kết nối tương ứng. Đừng trộn `@Transactional` đồng bộ với reactive flow rồi giả định transaction vẫn bao trùm các thao tác phát sinh sau đó.
+If you need reactive pipelines, prefer module-supported reactive drivers and repositories, defining timeouts, retries, transaction contexts, and connections accordingly. Never mix synchronous `@Transactional` with reactive flows and expect the transaction to span emitted async operations.
 
-## 11. Thiết kế tầng tích hợp theo năng lực, không theo tên repository
+## 11. Designing the Integration Layer by Capability, Not Repository Names
 
-Thay vì buộc bốn datastore chia sẻ một `GenericNoSqlRepository<T>` chứa mọi thao tác, định nghĩa các **port theo nghiệp vụ và mẫu truy vấn**:
+Instead of forcing four datastores behind one `GenericNoSqlRepository<T>` with every operation, define **ports aligned to business needs and query patterns**:
 
 ```java
 public interface ProductCatalog {
@@ -400,7 +400,7 @@ public interface FollowRecommendations {
 }
 ```
 
-Đây là các interface thiết kế nghiệp vụ; `Product`, `DeviceEvent` và `Duration` là các kiểu miền dữ liệu/import tương ứng cần định nghĩa trong ứng dụng. Các adapter tương ứng có thể triển khai bằng MongoDB, Redis, Cassandra và Neo4j. **Tầng service gọi port theo nhu cầu**, còn adapter chịu trách nhiệm query native, consistency, mapping và lỗi từng kho.
+These are business design interfaces; `Product`, `DeviceEvent`, and `Duration` are corresponding domain types/imports defined in the application. Adapters can implement them using MongoDB, Redis, Cassandra, and Neo4j. **Services call ports based on need**, while adapters manage native queries, consistency, mapping, and store-specific errors.
 
 ```mermaid
 flowchart TB
@@ -414,11 +414,11 @@ flowchart TB
     R --> N[Neo4j adapter]
 ```
 
-Ưu điểm của cách này là signature thể hiện rõ năng lực. Chẳng hạn `DeviceEventFeed.recentEvents(deviceId, dayBucket, limit)` yêu cầu partition key, nên caller khó vô tình yêu cầu quét toàn bộ Cassandra. Một repository generic nhận `Specification<T>` tùy ý sẽ che khuất chính ràng buộc quan trọng ấy.
+The advantage is that signatures explicitly reveal capabilities. For example, `DeviceEventFeed.recentEvents(deviceId, dayBucket, limit)` requires partition keys, preventing callers from accidentally scanning all of Cassandra. A generic repository accepting arbitrary `Specification<T>` filters hides that critical constraint.
 
-### 11.1. Cache-aside giữa MongoDB và Redis
+### 11.1. Cache-Aside Between MongoDB and Redis
 
-Một luồng đọc có thể kiểm tra Redis trước, rồi đọc MongoDB khi cache miss:
+A read path can check Redis first, then query MongoDB on cache miss:
 
 ```java
 public final class ProductReadService {
@@ -449,59 +449,59 @@ public final class ProductReadService {
 }
 ```
 
-Ví dụ chỉ minh họa cache-aside. Mã sản xuất cần quy tắc khi Redis unavailable (fallback hay fail), chặn cache stampede, versioning cho payload cache, chính sách không lưu dữ liệu nhạy cảm, và bảo đảm key cache tách tenant. Thay đổi sản phẩm cần cơ chế invalidation sau commit; không phụ thuộc vào giả định `@Transactional` chung cho MongoDB/Redis.
+This snippet illustrates only cache-aside. Production code needs policies for Redis unavailability (fallback vs. fail), stampede protection, cache payload versioning, avoiding storing sensitive data, and tenant-isolated cache keys. Product updates need post-commit invalidation rather than relying on an assumed shared MongoDB/Redis `@Transactional`.
 
-Tầng service cũng không nên trả đối tượng đang lưu trong Redis như thể nó luôn là dữ liệu nguồn, nhất là với giá, tồn kho hoặc quyền truy cập yêu cầu kiểm tra mới nhất.
+Services must also avoid treating cached objects from Redis as canonical truth—especially for prices, stock, or access checks requiring fresh verification.
 
-## 12. Quản lý lỗi theo khả năng của từng kho
+## 12. Managing Errors According to Each Store's Capabilities
 
-Cùng thấy `DataAccessException` của Spring không có nghĩa mọi nguyên nhân hay thao tác phục hồi đều giống nhau. Driver/module có thể ánh xạ lỗi mạng, lỗi timeout, unique constraint, optimistic lock, unavailable replica và lỗi CQL/Cypher theo cách khác.
+Seeing Spring's `DataAccessException` does not mean every root cause or recovery action is the same. Drivers/modules map network errors, timeouts, unique constraints, optimistic locks, unavailable replicas, and CQL/Cypher failures differently.
 
-Một số quyết định cần có trong adapter:
+Decisions each adapter should make explicit:
 
-| Tình huống | Quyết định cần làm rõ |
+| Scenario | Decision to clarify |
 |---|---|
-| Redis cache không kết nối được | Trả lỗi hay đọc fallback từ nguồn chính? Chặn stampede khi nhiều request đồng thời ra fallback? |
-| MongoDB xảy ra xung đột revision | Trả lỗi xung đột nghiệp vụ, đọc lại hay retry có giới hạn? |
-| Cassandra unavailable ở consistency level yêu cầu | Chấp nhận giảm consistency hay trả lỗi? Ai được phép đưa ra quyết định đó? |
-| Neo4j transaction bị timeout | Có thể retry an toàn không? Cypher có tạo trùng node/relationship khi lặp? |
-| Xóa cache thành công nhưng ghi nguồn thất bại | Dữ liệu nguồn vẫn là thẩm quyền; cache cần được làm mới như thế nào? |
-| Ghi nguồn thành công nhưng cập nhật read model thất bại | Hàng đợi retry, reconciliation và chỉ báo trễ đồng bộ nào được dùng? |
+| Redis cache unreachable | Return an error or fall back to primary source? Guard against stampedes when many requests fall back concurrently? |
+| MongoDB revision conflict | Return business conflict, re-read, or bounded retry? |
+| Cassandra unavailable at requested consistency level | Accept lower consistency or fail? Who is authorized to make that decision? |
+| Neo4j transaction timeout | Is retry safe? Could Cypher duplicate nodes/relationships on replay? |
+| Cache eviction succeeds but source write fails | Source remains authoritative; how should the cache be repopulated? |
+| Source write succeeds but read-model update fails | Which retry queue, reconciliation, and sync-lag indicators are used? |
 
-Phân loại lỗi thành nhóm có ý nghĩa nghiệp vụ: không tìm thấy, xung đột, truy vấn không hợp lệ, tạm thời không khả dụng, timeout không rõ trạng thái, vi phạm ràng buộc, và lỗi dữ liệu/mapping. Chỉ retry nhóm phù hợp và phải có timeout, giới hạn lần thử, backoff/jitter cùng cơ chế chống lặp khi cần.
+Classify errors into business-meaningful groups: not found, conflict, invalid query, temporarily unavailable, timeout with unknown outcome, constraint violation, and data/mapping error. Retry only appropriate groups with timeouts, attempt limits, backoff/jitter, and deduplication where needed.
 
-Trong hệ thống nhiều tenant, filter theo tenant và authorization phải nằm trong đường truy vấn phù hợp. `findById(productId)` không tự áp dụng phân quyền chỉ vì nó đi qua Spring Data repository.
+In multi-tenant systems, tenant filters and authorization must sit along the proper query path. `findById(productId)` does not enforce authorization merely because it runs through a Spring Data repository.
 
-## 13. Kiểm thử bằng backend thật và đo bằng truy vấn thật
+## 13. Testing Against Real Backends and Measuring Real Queries
 
-Mock repository có thể giúp kiểm tra xử lý service, nhưng **không xác minh** semantics của MongoDB, Redis, Cassandra hoặc Neo4j. Khi kết hợp nhiều kho, cần các phép thử tích hợp với phiên bản server/driver tương ứng (có thể dùng Testcontainers trong môi trường phát triển và CI nếu phù hợp).
+Mocking repositories helps test service logic, yet **never verifies** MongoDB, Redis, Cassandra, or Neo4j semantics. When combining stores, run integration tests against real server/driver versions (using Testcontainers in dev/CI where suitable).
 
-| Nhóm kiểm thử | MongoDB | Redis | Cassandra | Neo4j |
+| Test area | MongoDB | Redis | Cassandra | Neo4j |
 |---|---|---|---|---|
-| Mapping/ID | `_id` String/ObjectId, null/missing, version | Quy tắc keyspace và serialization, TTL | Khóa ghép, cột unset/null, kiểu CQL | Node ID, nhãn, relationship và projection |
-| Truy vấn | Filter, index, sort và `explain` | Đúng key/index, command, TTL | Đúng partition, paging, tracing | Cypher `PROFILE`, số cạnh và số hàng trung gian |
-| Ghi cạnh tranh | Revision, write concern | Atomic command, retry của counter | LWT, consistency level, timestamp | Transaction và thao tác quan hệ |
-| Lỗi | Failover/timeout và lỗi commit | Cache outage, eviction, expiration | Unavailable, timeout, partition nóng | Transaction retry, cụm read/write |
-| Tải lớn | Selectivity và cardinality | Hot key, bộ nhớ và cache miss | Partition size, tombstone, fan-out | Node bậc cao, traversal depth |
+| Mapping/ID | String/ObjectId `_id`, nulls/missing, versions | Keyspace rules, serialization, TTLs | Composite keys, unset/null columns, CQL types | Node IDs, labels, relationships, projections |
+| Queries | Filters, indexes, sorts, `explain` | Exact keys/indexes, commands, TTLs | Partition access, paging, tracing | Cypher `PROFILE`, traversed edges, intermediate rows |
+| Concurrent writes | Revisions, write concern | Atomic commands, counter retries | LWT, consistency levels, timestamps | Transactions and relationship mutations |
+| Failures | Failover/timeouts and commit errors | Cache outage, eviction, expiration | Unavailable, timeouts, hot partitions | Transaction retries, cluster read/write |
+| High load | Selectivity and cardinality | Hot keys, memory, cache misses | Partition sizes, tombstones, fan-out | High-degree nodes, traversal depth |
 
-Một phép kiểm thử hiệu quả cần xác nhận cả **kết quả lẫn access path**: trả đúng 20 bản ghi chưa đủ nếu MongoDB quét toàn bộ collection, Cassandra fan-out nhiều partition hay Neo4j tạo hàng triệu kết quả trung gian.
+Effective tests verify both **results and access paths**: returning the right 20 items is insufficient if MongoDB scans an entire collection, Cassandra fans out across partitions, or Neo4j materializes millions of intermediate rows.
 
-Các chỉ số đáng theo dõi gồm p50/p95/p99 của mỗi endpoint và từng datastore call, timeout, connection pool saturation, tỉ lệ cache hit/miss, conflict/retry, độ trễ đồng bộ read model và lượng dữ liệu quét mỗi truy vấn.
+Key metrics to watch include p50/p95/p99 per endpoint and datastore call, timeouts, connection pool saturation, cache hit/miss ratios, conflicts/retries, read-model sync lag, and items scanned per query.
 
-### 13.1. Kiểm thử việc thay đổi repository interface
+### 13.1. Testing Repository Interface Changes
 
-Khi thay `findById` bằng `findByTenantIdAndId` hoặc thêm `Pageable`, không chỉ sửa tên method rồi coi như xong. Kiểm tra từng khía cạnh:
+When changing `findById` to `findByTenantIdAndId` or adding `Pageable`, do not just rename the method and assume you are done. Check every dimension:
 
-1. Phương thức có được module hỗ trợ và tạo ra câu truy vấn đúng không?
-2. Filter tenant có được áp dụng ở database trước khi trả dữ liệu không?
-3. Khóa/index/partition/đường đi graph nào phục vụ truy vấn?
-4. Sort và phân trang có ổn định khi dữ liệu thay đổi không?
-5. Lệnh ghi song song hoặc retry có làm sai kết quả không?
-6. Có sự khác nhau giữa môi trường một node và topology production không?
+1. Does the module support the method and generate the right query?
+2. Is the tenant filter applied at the database before returning rows?
+3. Which key/index/partition/graph path serves the query?
+4. Do sorting and pagination stay stable while data changes?
+5. Do concurrent writes or retries corrupt results?
+6. Are there behavioral differences between single-node dev setups and production topologies?
 
-## 14. Tình huống thực hành: từ một interface chung tới các adapter đúng năng lực
+## 14. Practice Scenario: From One Generic Interface to Capability-Aligned Adapters
 
-Một dự án khai báo:
+A project declares:
 
 ```java
 interface UniversalNoSqlRepository<T> {
@@ -512,24 +512,24 @@ interface UniversalNoSqlRepository<T> {
 }
 ```
 
-Nhóm phát triển dự định triển khai interface này cho MongoDB, Redis, Cassandra và Neo4j. Trước khi viết adapter, hãy trả lời:
+The team plans to implement this interface for MongoDB, Redis, Cassandra, and Neo4j. Before writing adapters, answer:
 
-1. `search(keyword, page, size)` dùng loại search nào: exact match, full-text hay graph traversal? Kho nào có access path tự nhiên cho nghiệp vụ đó?
-2. `save` cần tạo mới, upsert, thay đúng một field hay ghi cả aggregate? Nó có bảo đảm optimistic locking và mức atomicity nào?
-3. `findById` có cần tenant ID, read-your-writes hoặc mức consistency cụ thể không?
-4. `delete` có cần xóa cache, cạnh graph, tombstone/TTL hoặc gửi event thông báo không?
-5. Nếu một lệnh thành công và lệnh ở kho khác thất bại, nghiệp vụ chấp nhận trạng thái trung gian nào?
+1. Which kind of search does `search(keyword, page, size)` represent: exact match, full-text, or graph traversal? Which store has a natural access path for it?
+2. Should `save` insert, upsert, update one field, or write an entire aggregate? What optimistic locking and atomicity guarantees does it enforce?
+3. Does `findById` need a tenant ID, read-your-writes, or a specific consistency level?
+4. Must `delete` clear caches, remove graph edges, consider tombstones/TTLs, or emit notification events?
+5. If one command succeeds and another store's command fails, which intermediate states are acceptable to the business?
 
-**Gợi ý hướng thiết kế:** bỏ `search` tổng quát và thay bằng các port theo mẫu truy vấn đã thống nhất, ví dụ `searchProducts(tenantId, filters, cursor)`, `recentDeviceEvents(deviceId, bucket, limit)`, `findRecommendations(userId, depth, limit)`. Mỗi phương thức có input, output, consistency và ngưỡng tải riêng; adapter chọn lệnh và đường truy cập được backend hỗ trợ.
+**Design direction:** drop the generic `search` and replace it with query-aligned ports such as `searchProducts(tenantId, filters, cursor)`, `recentDeviceEvents(deviceId, bucket, limit)`, and `findRecommendations(userId, depth, limit)`. Each method carries its own inputs, outputs, consistency, and load bounds; adapters choose backend-supported commands and access paths.
 
-### Tự kiểm tra
+### Self-Check
 
-- Vì sao `CrudRepository.save` không phải bảo đảm rằng chỉ các property bị thay đổi được ghi?
-- Vì sao gọi `findByEventType` trong Cassandra không thay thế việc thiết kế partition key và indexing?
-- `Pageable` trong Java có luôn cho phép nhảy đến trang thứ 500 của Cassandra hay không?
-- `@Transactional` có tự rollback một lần ghi MongoDB khi lệnh Redis bên ngoài giao dịch thất bại không?
-- TTL ở Redis khác TTL index MongoDB và TTL của Cassandra ở những điểm quan trọng nào?
-- Tại sao `Mono.just(blockingRepository.findById(id))` vẫn có thể block thread?
-- Vì sao kiểm thử bằng mock không chứng minh được query plan, atomicity hoặc khả năng đọc sau ghi?
+- Why does `CrudRepository.save` not guarantee that only modified properties are written?
+- Why does calling `findByEventType` in Cassandra not replace designing partition keys and indexes?
+- Does Java's `Pageable` always allow jumping to page 500 in Cassandra?
+- Does `@Transactional` automatically roll back a MongoDB write if a Redis command outside the transaction fails?
+- In what key ways do Redis TTLs differ from MongoDB TTL indexes and Cassandra TTLs?
+- Why can `Mono.just(blockingRepository.findById(id))` still block a thread?
+- Why do mock-based tests fail to prove query plans, atomicity, or read-your-writes?
 
-**Ghi nhớ:** Spring Data giúp các adapter Java có hình thức lập trình gần nhau, nhưng không xóa bỏ bản chất của document, key-value, wide-column và graph. Hãy thiết kế API theo truy vấn nghiệp vụ, xác định rõ ranh giới transaction và consistency, kiểm tra mapping/index/pagination/TTL của từng module, rồi xác minh bằng driver và backend thật. **Tính đúng và hiệu năng phải được kiểm chứng ở tầng datastore**, không suy ra chỉ từ tên annotation hoặc interface Spring Data.
+**Remember:** Spring Data gives Java adapters a uniform programming feel, yet never erases the nature of document, key-value, wide-column, and graph stores. Design APIs around business queries, make transaction and consistency boundaries explicit, inspect mapping/indexing/pagination/TTL per module, and verify with real drivers and backends. **Correctness and performance must be proven at the datastore layer**, never inferred from Spring Data annotations or interface names alone.

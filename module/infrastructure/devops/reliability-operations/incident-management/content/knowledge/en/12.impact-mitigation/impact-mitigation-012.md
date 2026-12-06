@@ -1,439 +1,439 @@
-# Theo dõi hệ quả ngoài dự kiến sau mỗi hành động giảm thiểu
+# Monitoring Unintended Consequences After Every Mitigation Action
 
-Trong một sự cố, một biện pháp giảm thiểu có thể làm **triệu chứng trước mắt tốt lên nhưng chuyển thiệt hại sang nơi khác**. Chuyển traffic khỏi region lỗi có thể làm region dự phòng quá tải; tăng replica giúp ứng dụng bớt chờ nhưng làm cạn connection của database; tạm dừng consumer bảo vệ DB nhưng khiến message hết hạn; tắt một tính năng phụ có thể vô tình bỏ cả sự kiện dùng để đối soát. Những hệ quả này đôi khi chỉ lộ ra **sau vài phút, vài giờ hoặc khi tải người dùng đổi hình dạng**.
+During an incident, a mitigation measure can make **immediate symptoms look better while shifting harm elsewhere**. Shifting traffic out of a failing region can overload the standby region; adding replicas relieves app queues yet exhausts database connections; pausing consumers spares the DB yet lets messages expire; disabling a secondary feature can accidentally drop events needed for reconciliation. These consequences sometimes surface only **after several minutes, hours, or when user traffic patterns shift**.
 
-Do đó, theo dõi sau hành động không đơn thuần là nhìn một biểu đồ xanh hơn. Đó là quy trình kiểm tra có hệ thống: **thay đổi đã thực sự có hiệu lực chưa, tác động mong đợi đã xảy ra chưa, tác động bậc hai nào đang xuất hiện, dữ liệu có còn đúng, và có nên tiếp tục hay dừng ngay?**
+Therefore, post-action monitoring is not just looking at a greener graph. It is a systematic verification loop: **did the change truly take effect, did the expected improvement happen, what second-order effects are emerging, is data still accurate, and should we continue or halt immediately?**
 
-Bài học thuộc chương **Giảm thiểu tác động** của module `DEVOPS_INCIDENT_MANAGEMENT`. Năng lực này gắn trực tiếp với phát hiện và phân cấp sự cố, điều phối *Incident Command*, điều tra, áp dụng giảm thiểu và xác nhận khôi phục; kết quả quan sát còn là căn cứ cho truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Impact Mitigation** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module. This capability ties directly to incident detection and severity classification, *Incident Command* orchestration, investigation, mitigation execution, and recovery verification; observed outcomes also anchor crisis communication, blameless postmortems, runbook improvements, and response drills.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-1. Phân biệt hiệu quả mong đợi, hệ quả ngoài dự kiến, tác dụng phụ chấp nhận được và tác động phải dừng ngay.
-2. Thiết kế bộ quan sát sau thay đổi theo từng lớp: cấu hình, hành vi, người dùng, phụ thuộc, dữ liệu và tác động trễ.
-3. Nhận diện việc **dịch chuyển điểm nghẽn** sang vùng, tenant, dịch vụ hoặc hàng đợi khác.
-4. Dùng mốc thay đổi, baseline, cửa sổ theo dõi, so sánh nhóm và dấu vết để đánh giá giả thuyết mà không ngộ nhận tương quan là nguyên nhân.
-5. Đặt quy tắc tiếp tục, giữ nguyên, điều chỉnh, dừng hoặc hoàn nguyên an toàn dưới điều phối Incident Command.
-6. Lập nhật ký bằng chứng, truyền thông phần suy giảm còn tồn và biến các bài học thành kiểm thử cùng runbook.
+1. Distinguish intended effects, unintended consequences, accepted trade-offs, and impacts requiring an immediate stop.
+2. Design multi-layer post-change observation: config, behavior, users, dependencies, data, and delayed impacts.
+3. Spot **bottleneck shifting** across regions, tenants, services, or queues.
+4. Use change timestamps, baselines, monitoring windows, cohort comparisons, and traces to test hypotheses without confusing correlation for causation.
+5. Set rules to continue, hold, adjust, stop, or safely roll back under Incident Command.
+6. Maintain evidence logs, communicate residual degradation, and convert lessons into tests and runbooks.
 
-## 1. Thế nào là “hệ quả ngoài dự kiến”?
+## 1. What Are "Unintended Consequences"?
 
-Một **hành động giảm thiểu** (*mitigation action*) là thay đổi có chủ đích nhằm hạ tác động của một sự cố, chẳng hạn chuyển lưu lượng, tắt feature flag, giảm concurrency, điều chỉnh retry hoặc cô lập một cụm lỗi. **Hệ quả ngoài dự kiến** (*unintended consequence*) là tác động chưa được dự đoán đầy đủ hoặc chưa được chấp nhận khi ra quyết định, xuất hiện do thay đổi đó hoặc do cách nó tương tác với trạng thái hiện tại.
+A **mitigation action** is a deliberate change meant to cut incident impact, such as shifting traffic, disabling a feature flag, lowering concurrency, tuning retries, or isolating a failing cluster. **Unintended consequences** are effects not fully predicted or accepted when the decision was made, arising from the change itself or its interaction with live system state.
 
-Cần phân biệt:
+Distinguish:
 
-| Loại kết quả | Ý nghĩa | Ví dụ |
+| Outcome Type | Meaning | Example |
 |---|---|---|
-| **Hiệu quả mong đợi** | Đúng điều thay đổi được thiết kế để tạo ra | Tắt Recommendation làm số lời gọi đến service gợi ý giảm |
-| **Suy giảm đã chấp nhận** | Chức năng bị giảm theo kế hoạch và đã truyền thông | Người dùng không thấy gợi ý sản phẩm trong vài giờ |
-| **Hệ quả ngoài dự kiến có thể xử lý** | Tác dụng phụ mới xuất hiện, chưa vượt giới hạn an toàn | Cache tại region nhận traffic có miss cao hơn dự kiến |
-| **Hệ quả nghiêm trọng** | Tác động lan rộng, phá dữ liệu, quyền truy cập hoặc luồng chính | Region đích làm checkout lỗi; giao dịch bị xử lý trùng |
-| **Hậu quả tồn dư** | Công việc còn phải xử lý sau khi luồng chính ổn định | Backlog, session chưa chuyển, báo cáo cập nhật chậm |
+| **Intended effect** | Exactly what the change was designed to achieve | Disabling Recommendations drops calls to the recommendation service |
+| **Accepted degradation** | Planned feature reduction that has been communicated | Users do not see product recommendations for a few hours |
+| **Manageable unintended consequence** | New side effect appears yet stays within safety limits | Cache misses rise higher than expected in the traffic-receiving region |
+| **Severe consequence** | Impact spreads or breaks data, access controls, or core flows | Target region breaks checkout; transactions process twice |
+| **Residual consequence** | Follow-up work needed after core flows stabilize | Backlogs, unshifted sessions, delayed report updates |
 
-Không phải mọi tác dụng phụ đều buộc rollback. Ví dụ, sau khi giảm concurrency của worker, queue age tăng nhẹ nhưng vẫn dưới deadline có thể là **đánh đổi đã được chấp nhận**. Ngược lại, một tỷ lệ giao dịch trùng rất thấp có thể là **tín hiệu dừng khẩn cấp** nếu liên quan thu tiền hoặc tạo đơn không thể hoàn tác.
+Not every side effect requires a rollback. For example, after lowering worker concurrency, slightly higher queue age that stays inside deadlines can be an **accepted trade-off**. Conversely, even a tiny duplicate-transaction rate can be an **emergency stop signal** when tied to irreversible billing or order creation.
 
-### Câu hỏi phải lặp lại sau mỗi thay đổi
+### Question to Repeat After Every Change
 
-> **Chúng ta đã giảm tổn hại cho toàn bộ hệ thống và người dùng, hay chỉ làm một biểu đồ cục bộ trông tốt hơn?**
+> **Did we reduce harm across the whole system and for users, or did we only make one local chart look better?**
 
-Một dịch vụ có thể “khỏe” vì không còn được gửi request; một queue có thể “trống” vì message đã hết hạn; một endpoint có thể có ít 5xx vì gateway từ chối phần lớn yêu cầu trước khi chúng tới endpoint đó. **Kết quả cục bộ và kết quả nghiệp vụ tổng thể không luôn cùng hướng.**
+A service can look "healthy" because it no longer receives requests; a queue can look "empty" because messages expired; an endpoint can show fewer 5xxs because the gateway rejects most requests before they arrive. **Local metrics and overall business outcomes do not always move together.**
 
-## 2. Hệ quả bậc hai thường lan truyền như thế nào?
+## 2. How Second-Order Effects Typically Propagate
 
-Phần lớn tác động ngoài dự kiến đi qua **tài nguyên dùng chung, thay đổi phân phối tải, trạng thái tồn dư hoặc sự khác nhau về thời điểm đo**.
+Most unexpected effects travel through **shared resources, shifted load distributions, lingering state, or timing differences in measurement**.
 
 ```mermaid
 flowchart TD
-    A["Sự cố ban đầu"] --> B["Hành động giảm thiểu"]
-    B --> C["Tác động mong đợi tại nguồn lỗi"]
-    B --> D["Lưu lượng / công việc / trạng thái bị dịch chuyển"]
-    D --> E["Hạ nguồn hoặc vùng khác tăng tải"]
-    D --> F["Queue, session, dữ liệu chờ được xử lý"]
-    E --> G["Lỗi thứ cấp: quota, latency, retry, cache miss"]
-    F --> H["Hệ quả trễ: TTL, backlog, lệch dữ liệu, giao dịch chưa rõ"]
-    C --> I["Dashboard cục bộ có vẻ hồi phục"]
-    G --> J["Người dùng khác bị ảnh hưởng"]
+    A["Initial incident"] --> B["Mitigation action"]
+    B --> C["Intended relief at failure source"]
+    B --> D["Traffic / work / state gets shifted"]
+    D --> E["Downstream or another region sees higher load"]
+    D --> F["Queues, sessions, data await processing"]
+    E --> G["Secondary failures: quotas, latency, retries, cache misses"]
+    F --> H["Delayed effects: TTL, backlog, data skew, unknown transactions"]
+    C --> I["Local dashboard appears recovered"]
+    G --> J["Other users become affected"]
     H --> J
-    I -. "Dễ dẫn tới kết luận sớm" .-> K["Tuyên bố khôi phục thiếu bằng chứng"]
-    J --> L["Giám sát xuyên tầng và đánh giá lại"]
+    I -. "Risks premature conclusion" .-> K["Declaring recovery without evidence"]
+    J --> L["Cross-layer monitoring and re-evaluation"]
 ```
 
-### Những kênh lan truyền phổ biến
+### Common Propagation Channels
 
-1. **Dịch chuyển tải:** traffic từ cluster A sang B, job từ worker group này sang group khác, retry chuyển sang một endpoint mới.
-2. **Khuếch đại tài nguyên:** thêm pod làm tăng connection DB, thêm consumer tăng QPS tới dịch vụ ngoài, khởi động hàng loạt gây *cold-cache thundering herd*.
-3. **Chậm tích lũy:** pause job làm backlog tăng, replication lag kéo dài, queue chạm retention hoặc deadline nghiệp vụ.
-4. **Thay đổi tính đúng đắn:** retry thao tác chưa rõ trạng thái, chạy job trùng sau lease timeout, route sang dữ liệu chưa đồng bộ.
-5. **Thay đổi phạm vi người dùng:** một tenant khỏe trước đây nay bị rate limit, một vùng khác chậm do nhận failover, mobile client giữ kết nối cũ.
-6. **Mất tín hiệu quan sát:** tắt một pipeline tưởng như tùy chọn nhưng đồng thời làm mất audit event, metric hoặc dữ liệu phục vụ đối soát.
+1. **Load shifting:** traffic moves from cluster A to B, jobs shift across worker pools, retries route to a new endpoint.
+2. **Resource amplification:** adding pods raises DB connections, adding consumers raises external API QPS, mass startups trigger *cold-cache thundering herds*.
+3. **Slow accumulation:** pausing jobs grows backlogs, replication lag stretches out, queues hit retention or business deadlines.
+4. **Correctness shifts:** retrying unknown-state actions, double-running jobs post-lease-timeout, routing onto unsynced data.
+5. **User-scope shifts:** a previously healthy tenant hits rate limits, another region slows from failover, mobile clients hold old connections.
+6. **Observability loss:** turning off an apparently optional pipeline drops audit events, metrics, or reconciliation records too.
 
-**Hệ quả bậc hai** đôi khi nghiêm trọng hơn sự cố ban đầu. Mục tiêu của ứng cứu là giảm **tổng thiệt hại và rủi ro**, không chuyển lỗi sang đội hoặc nhóm khách hàng khác rồi coi là thành công.
+**Second-order effects** can be worse than the initial incident. Response aims to lower **total harm and risk**, not pass failures to another team or customer group and call it a win.
 
-## 3. Chuẩn bị một “hợp đồng quan sát” cho mỗi hành động
+## 3. Prepare an "Observation Contract" for Every Action
 
-Trước khi thay đổi, IC và technical lead nên thống nhất một bản ghi ngắn gồm:
+Before making a change, the IC and technical lead should align on a brief record covering:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| **Giả thuyết** | Biện pháp đang cắt đường lỗi nào? | Chuyển request mới khỏi revision có lỗi 5xx |
-| **Phạm vi** | Resource, region, tenant, API, revision nào bị đổi? | Checkout `v2` ở production region A |
-| **Tác động mong đợi** | Điều gì phải cải thiện? | Checkout completion tăng, 5xx của yêu cầu gốc giảm |
-| **Hệ quả dự báo** | Tải/trạng thái sẽ đi đâu? | Revision `v1` nhận thêm request; DB connection có thể tăng |
-| **Guardrails** | Điều nào không được xấu đi? | Tính đúng đắn giá/đơn, DB writer, vùng B khỏe |
-| **Cửa sổ theo dõi** | Khi nào có thể kết luận? | Sau propagation, có đủ request và một chu kỳ tải đại diện |
-| **Điều kiện dừng** | Tín hiệu nào buộc ngừng mở rộng/đổi cách? | Đích quá tải, giao dịch trùng, luồng chính không cải thiện |
-| **Đường an toàn tiếp theo** | Giữ, quay lui, cô lập hoặc roll forward? | Giữ traffic ở đích an toàn; nếu không, giảm tải/rollback theo runbook |
-| **Owner** | Ai quan sát, ai quyết định, ai thông báo? | On-call đo, IC chốt, Comms thông báo |
+| **Hypothesis** | Which error path does the measure cut? | Shift new requests off revision with 5xx errors |
+| **Scope** | Which resource, region, tenant, API, revision changes? | Checkout `v2` in production region A |
+| **Expected effect** | What must improve? | Checkout completion rises; original-request 5xx drops |
+| **Predicted side effects** | Where will load/state go? | Revision `v1` gets more requests; DB connections may rise |
+| **Guardrails** | What must not worsen? | Pricing/order accuracy, DB writer, healthy region B |
+| **Observation window** | When can we conclude? | Post-propagation, with enough requests and a representative load cycle |
+| **Stop conditions** | Which signals halt expansion / trigger switch? | Target overload, duplicate transactions, flat core flow |
+| **Next safe path** | Keep, revert, isolate, or roll forward? | Keep traffic on safe target; otherwise shed load/rollback per runbook |
+| **Owners** | Who watches, who decides, who communicates? | On-call measures, IC locks decision, Comms announces |
 
-Không cần làm hồ sơ dài trong SEV cao, nhưng **phải ghi điều gì được coi là thành công và điều gì tuyệt đối không được phép xảy ra**. Nếu chưa có metric đủ cho một guardrail trọng yếu, hãy coi đây là **lỗ hổng quan sát**, không mặc định rằng rủi ro bằng 0.
+Avoid lengthy paperwork during high-SEV events, yet **always write down what counts as success and what must never happen**. If a vital guardrail lacks metrics, treat it as an **observability gap**, never assuming zero risk.
 
-### Ví dụ hợp đồng ngắn
+### Short Contract Example
 
-> **Thao tác:** Giảm concurrency của report workers để bảo vệ database đang phục vụ checkout.
+> **Action:** Reduce report worker concurrency to protect the database serving checkout.
 >
-> **Kỳ vọng:** Report query QPS và DB connection giảm; tỷ lệ checkout hoàn tất hợp lệ cải thiện.
+> **Expectation:** Report query QPS and DB connections drop; valid checkout completion rate improves.
 >
-> **Theo dõi bậc hai:** Queue depth/oldest age, report SLA, DLQ, retry, tình trạng các job đang xử lý và tác động lên tenant khác.
+> **Second-order checks:** Queue depth/oldest age, report SLA, DLQ, retries, active job states, and impact on other tenants.
 >
-> **Dừng/đổi hướng:** Nếu checkout không cải thiện sau cửa sổ đủ mẫu, hoặc backlog gần giới hạn lưu giữ/vi phạm cam kết, phải đánh giá lại; không xóa job để làm backlog nhỏ.
+> **Stop / pivot:** If checkout fails to improve over sufficient samples, or backlog nears retention/breaches commitments, re-evaluate; do not delete jobs to shrink backlog.
 >
-> **Phục hồi:** Mở lại worker theo bậc khi DB có headroom, giữ idempotency và đối soát công việc tồn.
+> **Restoration:** Ramp workers in steps once DB has headroom, preserving idempotency and reconciling pending work.
 
-## 4. Theo dõi sáu lớp bằng chứng sau thay đổi
+## 4. Monitoring Six Evidence Layers Post-Change
 
-Không có một metric “tác dụng phụ” chung. Cần quan sát đồng thời các lớp từ thao tác đến kết quả nghiệp vụ.
+There is no single universal "side effect" metric. Watch all layers from control plane to business outcome together.
 
-### 4.1. Lớp điều khiển: thay đổi đã được ghi nhận chưa?
+### 4.1. Control Layer: Was the Change Recorded?
 
-Kiểm tra configuration revision, feature flag value, intended routing weight, desired replicas, consumer pause state hoặc quota mới. Ghi **timestamp** và actor vào incident log.
+Verify config revisions, feature flag values, intended routing weights, desired replicas, consumer pause states, or new quotas. Log **timestamp** and actor in the incident record.
 
-Lỗi thường gặp: API quản trị trả “success” nhưng hệ thống phục vụ vẫn dùng cấu hình cũ vì cache, policy precedence, nhiều controller tranh trạng thái hoặc quá trình rollout chưa hoàn tất.
+Common pitfall: admin API returns "success" while live servers keep old configs due to caches, rule precedence, competing controllers, or incomplete rollouts.
 
-### 4.2. Lớp hành vi: thay đổi có thực sự tác động lên traffic/job?
+### 4.2. Behavior Layer: Did Live Traffic/Jobs Actually Shift?
 
-Đo:
+Measure:
 
-- Request/connection **thực tế** đến từng revision, zone, region, target group.
-- Số job mới, dequeue rate, consumer concurrency, in-flight và worker vẫn hoạt động.
-- Attempts/original request, breaker rejects, rate-limit responses và fallback usage.
-- Số replica **Ready và Serving**, không chỉ desired count.
+- **Actual** requests/connections hitting each revision, zone, region, target group.
+- New job counts, dequeue rates, consumer concurrency, in-flight tasks, active workers.
+- Attempts per original request, breaker rejections, rate-limit responses, fallback usage.
+- **Ready and Serving** replicas, not just desired counts.
 
-Nếu đặt routing weight về 0 nhưng các kết nối WebSocket còn phục vụ ở vùng lỗi, cần theo dõi **phần tồn dư**; không lấy intended weight làm bằng chứng rằng tất cả traffic đã chuyển.
+If routing weight is 0 while WebSocket sessions still run in the failing region, track the **remainder**; never use intended weights as proof all traffic moved.
 
-### 4.3. Lớp nghiệp vụ: người dùng còn đạt mục tiêu không?
+### 4.3. Business Layer: Are Users Still Reaching Their Goal?
 
-Chỉ số nên gắn với **hành trình người dùng chính**:
+Metrics should tie to **core user journeys**:
 
-- Tỷ lệ đặt hàng hợp lệ được hoàn tất trên số hành động đặt hàng gốc.
-- Tỷ lệ thanh toán có trạng thái đúng và không bị thu tiền trùng.
-- Tỷ lệ truy vấn được phục vụ với dữ liệu đủ mới theo hợp đồng.
-- End-to-end latency, pending, từ chối có chủ đích, thời gian chờ và lỗi.
-- Phạm vi vùng, tenant, loại client bị ảnh hưởng.
+- Valid order completion rate over original order actions.
+- Rate of payments with accurate status and zero double charges.
+- Queries served with data fresh enough per contract.
+- End-to-end latency, pending rates, intentional rejections, wait times, and errors.
+- Affected regions, tenants, and client types.
 
-**HTTP 200 không luôn là thành công nghiệp vụ**. Một API có thể trả 202 hoặc 200 trong khi tác vụ mới được nhận, chưa hoàn tất; ngược lại, phản hồi 503 có chủ đích có thể đúng hơn việc xác nhận giao dịch sai khi không đủ dữ liệu.
+**HTTP 200 is not always business success.** An API can return 202 or 200 while a task is merely queued; conversely, an intentional 503 can be right when missing data prevents safe transaction confirmation.
 
-### 4.4. Lớp phụ thuộc: áp lực có bị đẩy sang nơi khác?
+### 4.4. Dependency Layer: Did Pressure Shift Elsewhere?
 
-Giám sát **database writer, read replica, cache, queue broker, object storage, search, identity provider, API bên ngoài và quota dùng chung**:
+Monitor **database writers, read replicas, caches, queue brokers, object storage, search, identity providers, external APIs, and shared quotas**:
 
-- Connection saturation, transaction lock wait, CPU/IOPS, p95/p99.
-- Request/second, 429/503, retry rate, connection pool wait.
-- Cache hit/miss và fan-out khi traffic chuyển vùng.
-- Network egress, cross-zone traffic, giới hạn NAT/IP và TLS handshakes.
-- Độ ổn định của các dịch vụ **không nằm trong phạm vi thay đổi** nhưng dùng chung tài nguyên.
+- Connection saturation, transaction lock waits, CPU/IOPS, p95/p99.
+- Requests/second, 429/503s, retry rates, connection pool waits.
+- Cache hit/miss ratios and fan-out when traffic shifts regions.
+- Network egress, cross-zone traffic, NAT/IP limits, TLS handshakes.
+- Stability of **out-of-scope services** sharing underlying resources.
 
-Nếu sau khi thêm pod, app p95 giảm nhưng DB connection tăng tới vùng nguy hiểm, đó là tín hiệu hành động có thể đang **đổi điểm nghẽn**.
+If adding pods lowers app p95 while DB connections climb into danger territory, the action may merely be **moving the bottleneck**.
 
-### 4.5. Lớp dữ liệu: có điều gì đúng về HTTP nhưng sai về trạng thái?
+### 4.5. Data Layer: Is Anything HTTP-Clean Yet State-Corrupted?
 
-Theo dõi:
+Watch:
 
-- Bản ghi trùng/thiếu, transaction ID, idempotency key và kết quả thao tác bên ngoài.
-- Giao dịch timeout nhưng chưa rõ đã commit hay chưa.
-- Replication lag, writer ownership, nguy cơ split-brain.
-- Message ACK/lease, DLQ, job replay và dữ liệu chưa đối soát.
-- Độ mới cache, read-after-write, dữ liệu phân quyền hoặc audit log bắt buộc.
+- Duplicate/missing records, transaction IDs, idempotency keys, external operation outcomes.
+- Timed-out transactions with indeterminate commit status.
+- Replication lag, writer ownership, split-brain risks.
+- Message ACKs/leases, DLQs, job replays, unreconciled records.
+- Cache freshness, read-after-write consistency, authorization data, mandatory audit logs.
 
-**Không chờ tỷ lệ lỗi đạt ngưỡng cao** khi có dấu hiệu sai lệch dữ liệu nghiêm trọng. Với tiền, bảo mật, quyền truy cập hoặc xóa dữ liệu, một bằng chứng đáng tin về vi phạm bất biến có thể đủ để dừng ngay và gọi owner chịu trách nhiệm.
+**Do not wait for high error rates** when serious data corruption signs appear. For money, security, access control, or deletions, a single credible invariant breach can justify halting immediately and paging owners.
 
-### 4.6. Lớp tác động trễ: hậu quả nào chưa đến ngay?
+### 4.6. Delayed-Impact Layer: What Consequences Arrive Later?
 
-Một số tín hiệu thường chỉ xuất hiện khi:
+Some signals surface only when:
 
-- Queue tuổi tăng đến retention hoặc deadline.
-- Batch bị tạm dừng tới kỳ tiếp theo.
-- Cache hết TTL và các pod mới phải tải đồng loạt.
-- Session dài reconnect sau một lần traffic shift.
-- Autoscaler quyết định lại hoặc scale down rồi tạo *flapping*.
-- Replica dữ liệu tụt xa, ảnh hưởng tới failover và kết quả truy vấn.
-- Sự kiện khách hàng tới muộn làm thay đổi trạng thái đơn/đối soát.
+- Queue age reaches retention or deadlines.
+- Paused batches hit their next scheduled cycle.
+- Cache TTLs expire and new pods fetch together.
+- Long-lived sessions reconnect after a traffic shift.
+- Autoscalers re-evaluate or scale down and trigger *flapping*.
+- Data replicas fall far behind, impacting failover and queries.
+- Late customer events alter order/reconciliation states.
 
-**Đặt mốc đánh giá tiếp theo cho từng hậu quả có độ trễ**, không chỉ một lần kiểm tra ngay sau lệnh.
+**Set follow-up checkpoints for each delayed consequence**, not just one check right after running a command.
 
-## 5. Chọn các cửa sổ quan sát phù hợp
+## 5. Selecting Appropriate Observation Windows
 
-Một hành động có thể có hiệu lực ở nhiều tốc độ khác nhau. Đừng tự đặt “5 phút xanh là hết sự cố” cho mọi thay đổi.
+Different actions take effect at different speeds. Never set a universal "5 green minutes means incident over" rule.
 
-| Giai đoạn | Điều phải xác minh | Ví dụ |
+| Phase | What Must Be Verified | Example |
 |---|---|---|
-| **Ngay khi thao tác** | Có thay đổi ngoài ý muốn rõ rệt hoặc bất biến dữ liệu bị phá? | Giao dịch trùng, tất cả request bị từ chối, sai quyền |
-| **Sau propagation** | Rule/config đã tới nơi xử lý và hành vi thay đổi? | Traffic thật tới revision lỗi giảm, worker không nhận job mới |
-| **Sau đủ mẫu nghiệp vụ** | Người dùng có được phục vụ tốt hơn với phân phối tải tương đương? | Tỉ lệ hoàn tất checkout và p95 trên request gốc |
-| **Sau một chu kỳ tải** | Có bão hòa, retry, cold cache hoặc autoscaling trễ? | Region nhận failover tăng DB pool khi tải cao điểm |
-| **Trong suốt thời gian workaround** | Backlog, retention, RPO, deadline, hợp đồng có còn an toàn? | Oldest queue age, replication lag, job sắp quá hạn |
-| **Khi gỡ biện pháp** | Có tái phát hoặc tải dồn khi hệ thống phục hồi đầy đủ? | Nới quota, đóng breaker, resume consumer, bật flag |
+| **Immediately on action** | Any blatant unintended change or broken data invariant? | Duplicate transactions, all requests rejected, wrong permissions |
+| **Post-propagation** | Did rules/configs reach execution points and shift behavior? | Live traffic to buggy revision falls; workers stop claiming new jobs |
+| **After enough business samples** | Are users served better under comparable traffic mix? | Valid checkout rate and p95 on original requests |
+| **Across a load cycle** | Any saturation, retries, cold caches, or autoscaler lag? | Failover-receiving region's DB pool climbs during peak |
+| **Throughout workaround life** | Are backlogs, retention, RPO, deadlines, SLAs still safe? | Oldest queue age, replication lag, near-expiry jobs |
+| **When removing mitigation** | Any recurrence or surge when restoring full operation? | Relaxing quotas, closing breakers, resuming consumers, flipping flags ON |
 
-Các mốc trên là **loại giai đoạn**, không phải thời lượng chuẩn. Đội ứng trực phải chọn thời gian và lượng mẫu dựa trên SLO, chu kỳ lỗi, thời gian lan truyền, hành vi cache/queue và hậu quả nghiệp vụ.
+These are **phase types**, not standard durations. Responders must choose times and sample counts from SLOs, failure cycles, propagation times, cache/queue traits, and business consequences.
 
-### Hysteresis và tín hiệu tức thời
+### Hysteresis and Instant Signals
 
-Khi giảm tải để cứu một phụ thuộc, điều kiện **gỡ hạn chế** có thể cần bằng chứng khỏe lâu hơn điều kiện kích hoạt để tránh dao động. Nhưng nếu hành động vừa làm ghi trùng tiền hoặc lộ dữ liệu, không chờ một cửa sổ trung bình cho “đủ mẫu”: phải thực hiện phương án ngăn hại đã phê duyệt ngay.
+When throttling load to save a dependency, **exit criteria** may require longer healthy proof than entry criteria to prevent flapping. Yet if an action triggers duplicate charges or data leaks, never wait out an averaging window for "enough samples": execute pre-approved harm blocks immediately.
 
-## 6. Ma trận hệ quả cần kiểm tra theo hành động
+## 6. Consequence Matrix to Check by Mitigation Action
 
-| Hành động giảm thiểu | Hệ quả ngoài dự kiến dễ gặp | Chỉ số bổ sung sau thay đổi | Phản ứng khi vượt guardrail |
+| Mitigation Action | Common Unintended Consequences | Extra Metrics Post-Change | Response When Guardrail Breached |
 |---|---|---|---|
-| **Tắt feature flag** | Nhánh phụ thật ra còn dùng cho kiểm tra bắt buộc; worker vẫn gọi backend; mất sự kiện đối soát | Hoàn tất giao dịch, request backend thực, event rate/audit completeness | Ngăn bỏ qua kiểm tra cốt lõi; giữ/đổi phương án theo tính an toàn |
-| **Rollback revision** | Code cũ không hiểu schema mới, session không tương thích, job nền vẫn chạy code lỗi | Schema/serialization errors, DB reads/writes, background job versions | Dừng rollback/mở rộng, đánh giá compatibility và dữ liệu |
-| **Chuyển traffic** | Vùng đích quá tải, cold cache, client cũ bám nguồn, tăng egress/cross-region | Request theo nguồn/đích, DB/cache, long-lived connections, latency theo region | Dừng tăng trọng số, giới hạn tải, kiểm tra đường quay lui an toàn |
-| **Failover writer/database** | Split-brain, replica chưa kịp đồng bộ, mất ghi đã ACK, sai thứ tự | Writer fencing, replication lag, transaction reconciliation | Chặn ghi nguy hiểm, tham vấn owner dữ liệu; không đảo DNS mù quáng |
-| **Rate limiting / shedding** | Chặn quá nhiều người dùng hợp lệ; retry storm; công bằng tenant suy giảm | Tỷ lệ bị từ chối, business completion trên nhu cầu gốc, retry per tenant | Điều chỉnh phạm vi/quota hoặc giữ bảo vệ với thông báo rõ |
-| **Tạm dừng consumer/job** | Queue hết TTL, job quá hạn, lease/ACK làm xử lý trùng | Queue oldest age/depth, DLQ, pending/duplicate jobs, SLA | Đánh giá producer/backpressure, ưu tiên job, resume có kiểm soát |
-| **Điều chỉnh timeout/retry** | False timeouts, attempts tăng, thao tác bên ngoài bị lặp | Attempts/original, in-flight, timed-out-but-completed, idempotency conflicts | Dừng retry nguy hiểm; đối soát, giới hạn nguồn tạo tải |
-| **Bật circuit breaker** | Một dependency khỏe bị chặn nhầm; fallback trả dữ liệu sai; đóng lại gây dồn tải | Breaker rejects, half-open probes, business success, fallback correctness | Đánh giá scope/threshold; không dùng fallback không an toàn |
-| **Scale replicas/worker** | DB connections/quota tăng, cold start, lock contention, consumer vượt partition hữu ích | Ready/Serving, downstream QPS/429, pool, cache miss, completion rate | Dừng scale, giảm concurrency/drain an toàn, cô lập bottleneck |
-| **Giảm chức năng có kiểm soát** | Người dùng tưởng tác vụ đã xong, dữ liệu cache cũ, quyền lợi cập nhật chậm | Pending/accepted/completed, freshness, queue và số người dùng bị tác động | Sửa thông điệp/hợp đồng, không giả báo thành công, xử lý tồn |
+| **Disable feature flag** | Auxiliary branch still ran mandatory checks; workers keep calling backend; reconciliation events lost | Transaction completions, live backend calls, event/audit completeness | Prevent skipping core checks; hold/switch option by safety |
+| **Rollback revision** | Old code breaks on new schema, incompatible sessions, background jobs keep running bad code | Schema/serialization errors, DB reads/writes, background job versions | Halt rollback/expansion; evaluate compatibility and data |
+| **Shift traffic** | Target region overloads, cold caches, old clients stick to source, higher egress/cross-region cost | Requests at source vs. target, DB/cache, long-lived connections, per-region latency | Halt weight shift, throttle load, check safe backout |
+| **Writer / DB failover** | Split-brain, unsynced replicas, lost ACKed writes, broken ordering | Writer fencing, replication lag, transaction reconciliation | Block risky writes, consult data owner; never flip DNS blindly |
+| **Rate limiting / shedding** | Blocks too many valid users; retry storm; degraded tenant fairness | Rejection rate, business completion on original demand, per-tenant retries | Tune scope/quotas or maintain protection with clear notice |
+| **Pause consumers / jobs** | Queues expire TTL, overdue jobs, lease/ACK duplicates | Oldest queue age/depth, DLQ, pending/duplicate jobs, SLA | Evaluate producer/backpressure, prioritize jobs, resume carefully |
+| **Tune timeouts / retries** | False timeouts, rising attempts, repeated external actions | Attempts/original, in-flight, timed-out-but-completed, idempotency conflicts | Stop dangerous retries; reconcile, curb load source |
+| **Enable circuit breaker** | Healthy dependency blocked falsely; bad fallback data; closing triggers load surge | Breaker rejects, half-open probes, business success, fallback accuracy | Check scope/thresholds; drop unsafe fallbacks |
+| **Scale replicas / workers** | Rising DB connections/quotas, cold starts, lock contention, consumers past useful partitions | Ready/Serving, downstream QPS/429s, pools, cache misses, completion rate | Stop scaling, cut concurrency/drain safely, isolate bottleneck |
+| **Graceful degradation** | Users think queued work finished, stale cache data, delayed entitlements | Pending/accepted/completed, freshness, queues, affected user counts | Fix messaging/contract, avoid fake success, process backlog |
 
-Bảng là danh sách **dấu hiệu cần tìm**, không có nghĩa mọi hành động đều gây tất cả hậu quả trên. Chọn một **bộ guardrail nhỏ nhưng thiết yếu** để theo dõi nhanh trong sự cố, đồng thời có người sở hữu các tín hiệu dài hạn.
+This table is a **checklist of warning signs**, not a claim every action triggers all consequences. Pick a **small vital set of guardrails** for rapid incident monitoring while assigning owners to longer-term signals.
 
-## 7. Tránh bẫy đo lường và kết luận nhân quả quá sớm
+## 7. Avoiding Measurement Traps and Premature Causal Claims
 
-### 7.1. Không nhầm tỷ lệ đẹp hơn với nhiều người dùng thành công hơn
+### 7.1. Do Not Confuse Prettier Ratios with More Satisfied Users
 
-Ví dụ minh họa:
+Illustrative example:
 
-- Trước khi giới hạn tải: có 10.000 yêu cầu đặt hàng gốc; 8.000 đơn hợp lệ hoàn tất.
-- Sau giới hạn: vẫn có 10.000 yêu cầu gốc; 3.000 bị chặn tại ingress; 6.900 trong 7.000 yêu cầu được nhận hoàn tất.
+- Before load limit: 10,000 original order requests; 8,000 valid orders complete.
+- After limit: still 10,000 original requests; 3,000 blocked at ingress; 6,900 of 7,000 admitted requests complete.
 
-Tỷ lệ thành công **trong nhóm được nhận** đã tăng từ 80% lên khoảng 98,6%, nhưng tỷ lệ hoàn tất **trên nhu cầu gốc** giảm từ 80% xuống 69%. Nếu đội chỉ nhìn metric của ứng dụng phía sau ingress, họ có thể tuyên bố “giảm thiểu thành công” trong khi tổng tác động người dùng xấu hơn.
+Success rate **among admitted requests** jumped from 80% to ~98.6%, while completion rate **over original demand** fell from 80% to 69%. A team watching only app metrics behind ingress might declare "mitigation succeeded" while total user impact worsened.
 
-Không phải mọi 429/503 đều đồng nghĩa quyết định sai: giảm tải có thể ngăn tình trạng ghi trùng hoặc sập toàn hệ thống. Nhưng phải ghi **đúng mức suy giảm và tổng nhu cầu chưa được phục vụ**, không che bỏ nó khỏi chỉ số phục hồi.
+Not every 429/503 is wrong: shedding load can prevent duplicate writes or total collapse. Yet you must record **true degradation and unserved demand**, never hiding them from recovery metrics.
 
-### 7.2. Ghi mốc thay đổi và yếu tố nhiễu
+### 7.2. Log Change Timestamps and Confounding Factors
 
-Khi đo “trước và sau”, ghi:
+When comparing "before and after," record:
 
-- Thời điểm IC phê duyệt, thời điểm lưu cấu hình và thời điểm hành vi thực sự thay đổi.
-- Những thay đổi khác diễn ra cùng lúc: rollout, autoscaler, batch kết thúc, vendor phục hồi, nhóm người dùng rời hệ thống.
-- Mức tải gốc, tỷ lệ retry, loại request, vùng và tenant.
-- Chỉ số SLI/guardrail ở một hoặc nhiều cửa sổ trước và sau với cách tính nhất quán.
-- Dữ kiện thiếu, trễ hoặc có nguồn không đáng tin.
+- IC approval time, config save time, and when live behavior actually shifted.
+- Concurrent changes: rollouts, autoscalers, finished batches, vendor recovery, users dropping off.
+- Baseline traffic level, retry ratio, request mix, region, and tenant.
+- SLI/guardrail metrics across consistent before/after windows and formulas.
+- Missing, delayed, or unreliable data points.
 
-Nếu sau khi tắt tính năng phụ, p95 giảm đúng lúc traffic cao điểm tự kết thúc, **chưa thể khẳng định tác động chỉ do feature flag**. Có thể kết luận “kết quả phù hợp giả thuyết” nhưng vẫn cần thêm trace, số lời gọi thực và kiểm tra hậu quả.
+If p95 drops after disabling an auxiliary feature right as peak traffic ends naturally, **you cannot prove the flag alone caused it**. You can note "outcome aligns with hypothesis" while checking traces, live call counts, and downstream effects.
 
-### 7.3. So sánh nhóm có thể giúp, nhưng không tuyệt đối
+### 7.3. Cohort Comparisons Help, Yet Are Not Absolute
 
-Nếu thay đổi chỉ áp dụng cho một phần traffic, có thể so sánh nhóm **được thay đổi** với nhóm không chịu thay đổi để phát hiện suy giảm. Tuy nhiên, các nhóm có thể khác về tải, chức năng, tenant hoặc phụ thuộc dùng chung; sự cố hạ nguồn có thể tác động cả hai. Không dùng đối chứng như bằng chứng nhân quả tuyệt đối khi tính tương đương không được chứng minh.
+When a change affects only a traffic slice, comparing the **changed cohort** against an unchanged cohort helps spot regressions. Still, cohorts can differ in load, features, tenants, or shared dependencies; downstream outages can hit both. Do not treat control groups as absolute causal proof without verifying comparability.
 
-### 7.4. Theo dõi lỗi do chính thao tác tạo ra
+### 7.4. Track Errors Induced by the Measure Itself
 
-Ví dụ khi bật breaker, số upstream 5xx giảm về gần 0 vì breaker **không còn gửi request**. Phải quan sát cả:
+For example, tripping a breaker cuts upstream 5xx near zero because the breaker **stops sending requests**. Also track:
 
-- Số request gốc tới ứng dụng.
-- Số request bị breaker từ chối trước khi gọi upstream.
-- Số request dùng fallback và kết quả fallback có đúng không.
-- Số hành trình nghiệp vụ thật sự được hoàn tất.
+- Original requests reaching the app.
+- Requests rejected by the breaker before calling upstream.
+- Requests taking fallbacks and whether fallback output is accurate.
+- Business journeys genuinely completed.
 
-Tương tự, khi pause queue, dequeue errors giảm vì không có công việc được xử lý; điều đó không chứng minh queue an toàn hoặc đã xử lý hết yêu cầu.
+Similarly, pausing a queue drops dequeue errors because zero work runs; that proves neither queue safety nor fulfilled requests.
 
-## 8. Quy trình giám sát sau mỗi thay đổi trong Incident Command
+## 8. Post-Change Monitoring Workflow in Incident Command
 
 ```mermaid
 flowchart TD
-    A["IC xác nhận biện pháp, giả thuyết và guardrails"] --> B["Đánh dấu baseline, phạm vi, owner và mốc thời gian"]
-    B --> C["Thực hiện thay đổi có kiểm soát"]
-    C --> D["Xác minh config đã có hiệu lực và hành vi thực tế đã đổi"]
-    D --> E["Đo SLI người dùng, phụ thuộc, dữ liệu và tác động trễ"]
-    E --> F{"Vi phạm guardrail an toàn?"}
-    F -->|Có| G["Ngừng mở rộng, chặn hại ngay, escalation"]
-    F -->|Không| H{"Tác động tổng thể cải thiện đủ bằng chứng?"}
-    H -->|Chưa rõ| I["Giữ phạm vi, bổ sung quan sát trong cửa sổ phù hợp"]
+    A["IC confirms measure, hypothesis, and guardrails"] --> B["Mark baseline, scope, owner, and timestamps"]
+    B --> C["Execute controlled change"]
+    C --> D["Verify config took effect and live behavior changed"]
+    D --> E["Measure user SLIs, dependencies, data, delayed impacts"]
+    E --> F{"Safety guardrail violated?"}
+    F -->|Yes| G["Halt expansion, block harm immediately, escalate"]
+    F -->|No| H{"Sufficient evidence overall impact improved?"}
+    H -->|Unclear| I["Hold scope, extend observation over proper window"]
     I --> E
-    H -->|Không| J["Dừng/đổi giả thuyết, xem hoàn nguyên có an toàn"]
-    H -->|Có| K["Ghi nhận mitigated, rủi ro còn tồn, tiếp tục theo dõi"]
-    G --> L["Quyết định an toàn mới / rollback / roll forward"]
+    H -->|No| J["Stop/switch hypothesis, check if rollback is safe"]
+    H -->|Yes| K["Record mitigated, residual risks, continue monitoring"]
+    G --> L["New safe decision / rollback / roll forward"]
     J --> L
-    K --> M["Sửa nguyên nhân, khôi phục dần và đối soát"]
+    K --> M["Fix root cause, recover gradually, reconcile"]
     L --> E
-    M --> N["Cập nhật truyền thông, runbook và postmortem"]
+    M --> N["Update communications, runbook, and postmortem"]
 ```
 
-### Bước 1 — Chỉ định người theo dõi độc lập với người thao tác nếu có thể
+### Step 1 — Separate Observer from Operator When Possible
 
-**Incident Commander** chốt mục tiêu, phạm vi, điểm đánh giá và quyền dừng. **Technical lead** chịu trách nhiệm thao tác và giải thích kỹ thuật. **Người theo dõi metric/guardrail** (có thể là một on-call khác) quan sát tác động lên người dùng và hạ nguồn; khi nguồn lực ít, một người có thể kiêm nhưng vẫn cần checklist rõ. **Communications lead** cập nhật mức phục vụ và tác động tồn dư.
+The **Incident Commander** locks goals, scope, checkpoints, and stop authority. The **Technical lead** executes and explains technical changes. A **metrics/guardrail observer** (another on-call if available) watches user and downstream impact; when short-staffed, one person can cover both using an explicit checklist. The **Communications lead** updates service levels and residual impact.
 
-Trong sự cố lớn, việc tách người thay đổi khỏi người đọc dashboard giúp giảm thiên lệch “mình vừa sửa thì chắc phải tốt lên”. Không cần tạo vai trò hình thức cho mỗi sự cố nhỏ, nhưng cần xác định rõ **ai có quyền phát tín hiệu dừng**.
+In major incidents, separating the person making edits from the person reading dashboards reduces "I just fixed it so it must look better" bias. Avoid formal ceremony for minor events, yet always clarify **who can call a stop**.
 
-### Bước 2 — Lấy baseline trước thay đổi
+### Step 2 — Capture Pre-Change Baseline
 
-Chụp hoặc ghi số liệu:
+Snapshot or record:
 
-- SLI hành trình người dùng và phạm vi ảnh hưởng.
-- Traffic gốc, attempts, timeout, saturation và các resource đang nghẽn.
-- Chỉ số nhóm/vùng sẽ nhận tải, kể cả service dùng chung.
-- Trạng thái queue/data, giao dịch chưa rõ và các cảnh báo an toàn.
-- Cấu hình cũ và trạng thái các controller tự động.
+- User journey SLIs and impact scope.
+- Original traffic, attempts, timeouts, saturation, and congested resources.
+- Metrics of groups/regions about to receive shifted load, including shared services.
+- Queue/data states, unknown transactions, safety alerts.
+- Old config and automated controller states.
 
-Baseline không phải chỉ một snapshot CPU. Dùng khoảng quan sát đủ đại diện và ghi rõ độ không chắc chắn khi hệ thống đang thay đổi nhanh.
+Baselines are not a single CPU snapshot. Use a representative window and note uncertainty when systems change rapidly.
 
-### Bước 3 — Thực hiện một bước có thể kiểm chứng
+### Step 3 — Execute One Verifiable Step
 
-Khi rủi ro cho phép, thao tác theo **phạm vi nhỏ nhất đủ tác dụng** để quan sát phản ứng: giảm tỷ trọng revision lỗi, hạ concurrency một loại job, tăng vài replica đã đủ headroom, hoặc tắt một nhánh tùy chọn đã thử nghiệm.
+When risk allows, act at the **smallest effective scope** to observe reactions: lower a buggy revision's weight, cut concurrency on one job class, add a few pods with headroom, or disable a tested optional branch.
 
-Không phải lúc nào cũng nên canary chậm: nếu một luồng đang ghi sai tiền hoặc làm mất dữ liệu, phải **ngăn nguồn gây hại ngay** theo quy trình an toàn. Nhưng dù thao tác khẩn cấp, vẫn cần ghi ai làm gì, lúc nào, và dấu hiệu nào phải quan sát sau đó.
+Slow canarying is not always right: if a flow is mischarging money or corrupting data, **block the harm source immediately** per safety procedures. Even in urgent actions, record who did what, when, and what to watch next.
 
-### Bước 4 — Xác minh **cấu hình → hành vi → kết quả**
+### Step 4 — Verify **Config → Behavior → Outcome**
 
-1. **Cấu hình:** công cụ điều khiển đã nhận trạng thái mới?
-2. **Hành vi:** route, lời gọi, số job, concurrency hoặc số replica thực tế đã thay đổi?
-3. **Kết quả người dùng:** các hành trình chính có cải thiện với mẫu số đúng?
-4. **Tác dụng phụ:** hạ nguồn, tenant/vùng khác, dữ liệu, backlog và bảo mật có bị ảnh hưởng?
-5. **Tác động trễ:** có cần theo dõi qua chu kỳ tiếp theo hoặc đặt một mốc kiểm tra lại?
+1. **Config:** did control tools accept the new state?
+2. **Behavior:** did live routes, calls, job counts, concurrency, or replicas change?
+3. **User outcome:** did core journeys improve under the right denominator?
+4. **Side effects:** were downstreams, other tenants/regions, data, backlogs, or security affected?
+5. **Delayed effects:** do we need to watch across the next cycle or set a re-check checkpoint?
 
-Nếu chỉ bước 1 thành công, chưa đủ cơ sở báo đã giảm tác động. Nếu 1–3 đạt nhưng bước 4 xuất hiện giao dịch trùng, không thể “bù” bằng p95 đẹp.
+Passing only step 1 is never enough to claim impact mitigation. Passing 1–3 while step 4 shows duplicate transactions cannot be offset by low p95.
 
-### Bước 5 — Quyết định tiếp tục, giữ, dừng hoặc đổi phương án
+### Step 5 — Decide Continue, Hold, Stop, or Switch
 
-Các lựa chọn không chỉ có “tiếp tục” và “rollback”:
+Options go beyond "continue" and "rollback":
 
-- **Tiếp tục mở rộng:** khi outcome cải thiện, guardrail còn trong giới hạn và đủ năng lực cho bước sau.
-- **Giữ nguyên:** khi tác dụng đã tốt nhưng cần thêm thời gian/mẫu hoặc đang có backlog chờ xử lý.
-- **Dừng thao tác:** khi giả thuyết chưa đạt, hạ nguồn quá tải hoặc tín hiệu quan sát thiếu.
-- **Hoàn nguyên có điều kiện:** khi trạng thái trước còn an toàn và việc đảo ngược không làm mất dữ liệu hoặc tái tạo sự cố.
-- **Roll forward/cô lập khác:** khi không thể quay lại an toàn, cần sửa/cắt nguồn lỗi bằng một thay đổi khác có kiểm chứng.
-- **Chặn hại khẩn cấp:** khi có bằng chứng vi phạm bất biến dữ liệu, an toàn hoặc quyền truy cập.
+- **Continue expanding:** outcomes improve, guardrails hold, capacity remains for the next increment.
+- **Hold steady:** effects look good yet need more time/samples or backlog is draining.
+- **Stop action:** hypothesis misses, downstream overloads, or observability is lacking.
+- **Conditional rollback:** prior state remains safe and reversing neither loses data nor re-triggers the failure.
+- **Roll forward / alternate isolation:** cannot safely go back, so fix/cut the failure source with another verified change.
+- **Emergency harm block:** credible violation of data, safety, or access invariants.
 
-Không thực hiện rollback mù quáng chỉ vì stop condition đã kích hoạt: nếu region A đã mất mạng hoặc region B đã trở thành writer, việc quay routing về A có thể nguy hiểm hơn trạng thái hiện tại.
+Never execute blind rollback just because a stop condition fired: if region A lost networking or region B is now writer, flipping routing back to A can be worse than staying put.
 
-### Bước 6 — Ghi nhận, cập nhật và bàn giao
+### Step 6 — Record, Update, and Hand Off
 
-Sau mỗi thay đổi, scribe hoặc người được phân công ghi: **giả thuyết, cấu hình trước/sau, timestamp, kết quả thực, tác động phụ, quyết định tiếp theo, người chịu trách nhiệm và mốc kiểm tra lại**. Communications lead thông báo trạng thái thực tế theo hành trình người dùng, không chỉ kể tên lệnh quản trị đã chạy.
+After each change, the scribe or assignee logs: **hypothesis, before/after config, timestamp, observed results, side effects, next decision, owner, and review checkpoint**. The communications lead reports live status by user journey, not just admin commands run.
 
-## 9. Tình huống 1: chuyển traffic xong, region đích trở thành điểm nghẽn
+## 9. Scenario 1: After Shifting Traffic, the Target Region Becomes the Bottleneck
 
-**Bối cảnh giả định:** Region A phục vụ 30% traffic, region B phục vụ 70%. Region A gặp lỗi mạng khiến request timeout; IC quyết định chuyển traffic mới sang B. B còn xanh ở thời điểm trước khi chuyển. Tuy nhiên, B đang dùng khoảng 65% công suất an toàn cho phần 70% traffic của nó.
+**Hypothetical context:** Region A serves 30% of traffic; region B serves 70%. Region A hits network issues causing timeouts; IC shifts new traffic to B. B looked green pre-shift, yet already ran at ~65% safe capacity for its 70% share.
 
-Nếu chi phí xử lý tương đối tuyến tính và tính chất request không đổi, sau khi B nhận toàn bộ traffic:
+If processing cost scales roughly linearly and request mix holds, once B takes all traffic:
 
 \[
-U_{B,\mathrm{new}} \approx 65\% \times \frac{100\%}{70\%} \approx 92{,}9\%.
+U_{B,\mathrm{new}} \approx 65\% \times \frac{100\%}{70\%} \approx 92.9\%.
 \]
 
-Đây chỉ là **ước lượng minh họa**; tải thật có thể cao hơn do cache lạnh, retry và kết nối TLS đồng loạt, hoặc thấp hơn do lưu lượng thay đổi. Con số 92,9% không bảo đảm B sẽ sập, nhưng chỉ ra **headroom rất nhỏ** và cần kiểm tra trước khi tiếp tục.
+This is an **illustrative estimate**; true load may run higher from cold caches, retries, and simultaneous TLS handshakes, or lower if traffic drops. The 92.9% figure does not guarantee B crashes, yet flags **very thin headroom** requiring verification before proceeding.
 
-### Hợp đồng quan sát
+### Observation Contract
 
-| Mốc | Dấu hiệu cần nhìn | Cách hiểu |
+| Checkpoint | Signals to Watch | Interpretation |
 |---|---|---|
-| Trước chuyển | SLI người dùng ở A/B, RPS, CPU, DB, cache hit, writer ownership | Biết phạm vi lỗi và năng lực đích |
-| Ngay sau rule mới | Trọng số định tuyến, số request thật sang A/B, kết nối lâu sống ở A | Cấu hình 100% tới B không chứng minh 100% traffic đã chuyển |
-| Sau propagation | Checkout completion theo vùng, latency B, 429/503, DB pool/connection | Có phục hồi người dùng hay dời lỗi tới B? |
-| Sau một chu kỳ tải | Cold cache, retries, cross-region network, autoscaler lag, queue age | Phát hiện tác động trễ và quota ẩn |
-| Khi A hồi phục | Dữ liệu/schema, session và capacity A/B, phương án failback | Không tự đảo routing khi chưa an toàn |
+| Pre-shift | User SLIs in A/B, RPS, CPU, DB, cache hits, writer ownership | Know error scope and target capacity |
+| Right after new rule | Routing weights, live requests to A/B, long-lived connections in A | 100% weight to B does not prove 100% shifted |
+| Post-propagation | Checkout completion by region, B latency, 429/503s, DB pool/connections | Did users recover or did errors move to B? |
+| Across a load cycle | Cold caches, retries, cross-region network, autoscaler lag, queue age | Catch delayed effects and hidden quotas |
+| When A recovers | Data/schema, sessions, A/B capacity, failback plan | Never flip routes back until safe |
 
-### Diễn biến minh họa
+### Illustrative Timeline
 
-| Thời điểm | Quan sát | Quyết định |
+| Time | Observation | Decision |
 |---|---|---|
-| 08:10 | A có 5xx cao; B ổn định | IC cho phép chuyển theo runbook đã kiểm tra dữ liệu |
-| 08:13 | Traffic B tăng, error rate A giảm | **Chưa đủ kết luận**; cần outcome đầu cuối |
-| 08:16 | B tăng cache miss, DB connections tiến gần trần | Hệ quả ngoài dự kiến bắt đầu xuất hiện |
-| 08:18 | Checkout p95 toàn hệ thống tăng dù 5xx A đã giảm | Dừng tăng tải phụ, đánh giá headroom và retry |
-| 08:22 | Tắt nhánh gợi ý, giới hạn tải không thiết yếu; checkout completion cải thiện | Có bằng chứng giảm tác động nhưng chức năng còn suy giảm |
-| Sau ổn định | A phục hồi nhưng dữ liệu/đường mạng cần kiểm chứng | Chưa failback ngay; theo quy trình an toàn |
+| 08:10 | A shows high 5xx; B stable | IC approves shift per data-verified runbook |
+| 08:13 | B traffic climbs, A error rate drops | **Insufficient to conclude**; need end-to-end outcome |
+| 08:16 | B cache misses rise, DB connections near ceiling | Unintended consequence begins emerging |
+| 08:18 | System-wide checkout p95 climbs even though A 5xx fell | Halt secondary load growth, assess headroom and retries |
+| 08:22 | Disable recommendations, cap non-essential load; checkout completion improves | Evidence of mitigation, though features remain degraded |
+| Post-stabilization | A recovers yet data/network need verification | Do not failback immediately; follow safety process |
 
-**Bài học:** không lấy tỷ lệ lỗi tại **nguồn đã bị rút traffic** làm kết luận chính. Đo cả nơi nhận và kết quả đầu cuối. Nếu region B đang quá tải, hành động tiếp theo có thể là load shedding có chủ đích hoặc giảm chức năng, không nhất thiết phải chuyển toàn bộ traffic trở lại A đang lỗi.
+**Lesson:** never draw primary conclusions from error rates at the **traffic-drained source**. Measure the target and end-to-end outcomes. If B overloads, the next step may be intentional load shedding or feature degradation—not necessarily pushing everything back to broken A.
 
-## 10. Tình huống 2: scale replicas làm cạn database connections
+## 10. Scenario 2: Scaling Replicas Exhausts Database Connections
 
-**Bối cảnh giả định:** API xử lý đơn đang timeout. Đội tăng từ 12 lên 24 pod vì app có hàng đợi. Mỗi pod có connection pool tối đa 25 connection; database cũng phục vụ các service khác.
+**Hypothetical context:** Order API is timing out. The team scales from 12 to 24 pods because app queues grew. Each pod has a max pool of 25 connections; the database also serves other services.
 
-Trần cấu hình pool của API có thể tăng từ \(12\times25=300\) lên \(24\times25=600\) connection, **nếu mỗi pod có thể mở toàn bộ pool**. Điều này không nghĩa ngay lập tức có 600 connection thực, nhưng là một **nguy cơ capacity** cần giám sát.
+The API's configured pool ceiling jumps from \(12\times25=300\) to \(24\times25=600\) connections **if every pod opens its full pool**. That does not mean 600 active connections appear immediately, yet marks a **capacity risk** to monitor.
 
-| Tín hiệu | Trước scale | Sau scale | Diễn giải cần kiểm tra |
+| Signal | Pre-Scale | Post-Scale | Interpretation to Check |
 |---|---|---|---|
-| Pod Ready | 12 | 24 | Capacity app có thể đã tăng, nhưng chưa biết Serving |
-| App queue wait | Cao | Giảm | Triệu chứng tầng app được cải thiện |
-| DB active connections | Gần giới hạn | Tăng mạnh | Tải bị dồn xuống DB |
-| DB lock wait | Tăng | Tăng thêm | Bottleneck thực có thể là DB |
-| Valid orders completed | Thấp | Không cải thiện | **Không đạt mục tiêu nghiệp vụ** |
+| Ready pods | 12 | 24 | App capacity may be up, yet Serving unconfirmed |
+| App queue wait | High | Dropped | App-tier symptom improved |
+| DB active connections | Near limit | Surged | Load pushed down into DB |
+| DB lock waits | Rising | Worse | True bottleneck may be DB |
+| Valid orders completed | Low | Unimproved | **Business goal not met** |
 
-Kết quả này yêu cầu **dừng mở rộng**, kiểm tra connection budget toàn cụm, retry/fan-out, truy vấn và lock. Không giảm pod bằng cách terminate đột ngột nếu chúng đang xử lý giao dịch; có thể giới hạn concurrency, drain hoặc giảm traffic trước khi điều chỉnh replica.
+This outcome demands **halting expansion** and checking cluster-wide connection budgets, retries/fan-out, queries, and locks. Never scale down by abruptly terminating pods processing transactions; cap concurrency, drain, or curb traffic before adjusting replicas.
 
-**Điểm học:** resource được scale tăng chưa chắc làm **thông lượng hữu ích** tăng. Tác động ngoài dự kiến nằm ở downstream, cần được theo dõi như một điều kiện dừng ngay từ trước thay đổi.
+**Takeaway:** scaling a resource up does not guarantee **useful throughput** rises. Unintended consequences sit downstream and must be monitored as stop conditions defined upfront.
 
-## 11. Tình huống 3: pause consumer bảo vệ DB nhưng queue sắp quá hạn
+## 11. Scenario 3: Pausing Consumers Spares the DB While Queues Near Expiration
 
-**Bối cảnh giả định:** Report workers tranh database với checkout. IC giảm concurrency consumer và tạm dừng vài batch không khẩn cấp. Checkout nhanh chóng phục hồi, nhưng producer vẫn tạo report jobs.
+**Hypothetical context:** Report workers contend with checkout for the database. IC lowers consumer concurrency and pauses a few non-urgent batches. Checkout recovers rapidly, while producers keep creating report jobs.
 
-Giả sử producer tạo trung bình 250 job/giây, consumer giảm xuống 50 job/giây trong 15 phút. Theo mô hình đơn giản, lượng tồn tăng khoảng:
+Suppose producers generate 250 jobs/s on average and consumers drop to 50 jobs/s for 15 minutes. Under a simple model, backlog grows roughly:
 
 \[
-\Delta B = (250-50)\times(15\times60)=180.000\ \text{job}.
+\Delta B = (250-50)\times(15\times60)=180{,}000\ \text{jobs}.
 \]
 
-Nếu sau khi phục hồi, tốc độ xử lý an toàn là 500 job/giây và producer vẫn tạo 250 job/giây, công suất ròng để dọn backlog là 250 job/giây; thời gian xử lý hết **riêng 180.000 job tăng thêm** lý thuyết là \(180.000/250=720\) giây. **Ước lượng này không bao gồm** retry, poison jobs, thay đổi chi phí xử lý và tải biến động.
+If post-recovery safe processing is 500 jobs/s while producers still emit 250 jobs/s, net drain capacity is 250 jobs/s; theoretical drain time for **just the added 180,000 jobs** is \(180{,}000/250=720\) seconds. **This estimate excludes** retries, poison jobs, changing job costs, and variable load.
 
-Những hệ quả phải giám sát:
+Consequences to monitor:
 
-- **Oldest message age**, không chỉ queue length.
-- Retention/TTL và hạn cam kết hoàn tất báo cáo.
-- DLQ, số lần redelivery, ACK và lease/visibility timeout.
-- Số job đã được nhận nhưng chưa hoàn tất, khả năng tra cứu trạng thái.
-- Mức database load khi mở consumer trở lại.
+- **Oldest message age**, not only queue length.
+- Retention/TTL and committed report deadlines.
+- DLQs, redelivery counts, ACKs, and lease/visibility timeouts.
+- Accepted-but-incomplete jobs and status lookup support.
+- Database load when resuming consumers.
 
-**Điều kiện dừng hoặc đánh giá lại:** backlog dự kiến không thể hoàn tất trước hạn; queue gần mức lưu giữ; xuất hiện job trùng/thiếu; hoặc customer entitlement bị ảnh hưởng. Khi đó cần phối hợp owner nghiệp vụ, có thể giảm producer, ưu tiên job có deadline hoặc xử lý trong quota riêng. Không xóa queue hay ACK sớm để báo số tồn giảm.
+**Stop or re-evaluation conditions:** backlog projected to miss deadlines; queues near retention caps; missing/duplicate jobs appear; or customer entitlements suffer. Coordinate with business owners—throttle producers, prioritize by deadline, or run within isolated quotas. Never purge queues or ACK early to shrink backlog counts.
 
-Đây là ví dụ **mitigation cục bộ thành công nhưng chưa hoàn tất trách nhiệm phục hồi**: checkout tốt hơn, báo cáo vẫn là hậu quả tồn dư phải có owner và mốc đánh giá.
+This illustrates **local mitigation succeeding while recovery obligations remain incomplete**: checkout improved, yet reporting remains a residual consequence needing an owner and checkpoint.
 
-## 12. Tình huống 4: điều chỉnh retry làm bớt 5xx nhưng tăng trạng thái chưa rõ
+## 12. Scenario 4: Tuning Retries Cuts 5xx While Increasing Indeterminate States
 
-Một Payment API timeout khi gọi nhà cung cấp bên ngoài. Đội tăng số attempts để “cứu tỷ lệ thành công”. Sau thay đổi, tỷ lệ HTTP 5xx giảm nhưng xuất hiện nhiều giao dịch có **trạng thái không xác định** và dấu hiệu lệnh thu tiền có thể bị gửi nhiều lần.
+A Payment API times out calling an external provider. The team raises max attempts to "save success rate." Afterward, HTTP 5xx drops yet many transactions enter **unknown states** alongside signs charges may have been sent multiple times.
 
-**Không** kết luận “retry đã sửa lỗi” dựa trên 5xx. Phải quan sát:
+**Never** conclude "retries fixed it" from 5xx. Inspect:
 
-1. Request gốc so với attempts thực tế.
-2. Mỗi attempt có **idempotency key** không đổi theo giao dịch hay không.
-3. Trạng thái ghi ở nhà cung cấp và trạng thái nội bộ có khớp không.
-4. Khả năng client đã timeout trong khi server vẫn hoàn tất tác dụng phụ.
-5. Số giao dịch phải đối soát, duplicate charges hoặc refunds cần xử lý.
+1. Original requests vs. live attempts.
+2. Whether every attempt carries an unchanged transaction **idempotency key**.
+3. Whether provider-side records match internal state.
+4. Whether clients timed out after the server finished side effects.
+5. How many transactions need reconciliation, duplicate-charge fixes, or refunds.
 
-Nếu có bằng chứng về nguy cơ thu tiền trùng, **ngăn retry mù quáng ngay** và áp dụng quy trình đối soát/giới hạn giao dịch phù hợp, dù error rate cục bộ tạm xấu đi. Không dùng p95 thấp để “bù” cho sai lệch dữ liệu.
+If evidence shows double-charge risk, **block blind retries immediately** and apply reconciliation/transaction limits, even if local error rates look worse briefly. Never use low p95 to "offset" data errors.
 
-### Một hệ quả khác: breaker giúp upstream “xanh” nhưng chặn người dùng
+### Another Consequence: Breaker Makes Upstream "Green" While Blocking Users
 
-Khi breaker Open, request có thể bị từ chối ngay trước upstream. Lỗi upstream giảm vì upstream không còn nhận traffic, trong khi tỷ lệ người dùng hoàn tất giao dịch giảm. Dashboard phải tách **upstream errors** khỏi **breaker rejections** và đo outcome trên nhu cầu gốc. Đây là trường hợp hệ quả ngoài dự kiến do **cách đo**, không nhất thiết do cấu hình breaker sai.
+When a breaker opens, requests fail right before calling upstream. Upstream errors drop because upstream gets no traffic, while user transaction completion drops. Dashboards must separate **upstream errors** from **breaker rejections** and measure outcomes against original demand. Here the unintended consequence comes from **how we measure**, not necessarily a bad breaker setting.
 
-## 13. Bảo vệ dữ liệu và những bất biến không thể đánh đổi
+## 13. Protecting Data and Non-Negotiable Invariants
 
-Trong sự cố, một số tiêu chí phải được xem là **hard guardrails**:
+During incidents, treat these as **hard guardrails**:
 
-- Không bỏ qua xác thực/ủy quyền hoặc rò rỉ dữ liệu giữa tenant.
-- Không xác nhận thanh toán, tạo đơn, giao dịch tồn kho khi chưa có kết quả đáng tin.
-- Không để hai writer không được phối hợp cùng ghi vào một tập dữ liệu trong lúc failover.
-- Không xóa hay làm mất công việc đã được tiếp nhận theo nghĩa vụ mà không có phương án hợp lệ.
-- Không tự khôi phục dữ liệu từ snapshot làm mất những ghi hợp lệ mới hơn mà chưa có kế hoạch phục hồi/đối soát.
+- Never skip auth/authorization or leak data across tenants.
+- Never confirm payments, orders, or stock transactions without trusted outcomes.
+- Never allow two uncoordinated writers to write the same dataset during failover.
+- Never delete or drop work accepted under obligation without a valid handling plan.
+- Never restore data from snapshots that erase newer valid writes without a recovery/reconciliation plan.
 
-Khi một bất biến không thể quan sát trực tiếp, có thể dùng **đối soát, truy vấn trạng thái, logs đáng tin, kiểm tra trên mẫu giao dịch và cảnh báo bất thường**. Tuy vậy, việc thiếu tín hiệu **không chứng minh không có lỗi**. Với tác động có thể không đảo ngược, IC nên chọn phương án bảo vệ an toàn hơn và mời owner dữ liệu/nghiệp vụ.
+When an invariant lacks direct telemetry, use **reconciliation, status lookups, trusted logs, transaction sampling, and anomaly alerts**. Still, lack of signal **does not prove zero errors**. For potentially irreversible effects, the IC should pick safer protections and involve data/business owners.
 
-### Tại sao “rollback” không luôn chữa được tác dụng phụ?
+### Why "Rollback" Does Not Always Undo Side Effects
 
-Rollback code hoặc cấu hình chỉ thay đổi **hành vi tương lai**. Nó không tự xóa những giao dịch đã commit, external side effects, message đã ACK hoặc dữ liệu đã bị ghi sai. Nếu một tác động cần **compensating transaction** như hoàn tiền, phải có phê duyệt, bằng chứng, nhật ký và đối soát riêng.
+Code or config rollback changes only **future behavior**. It does not erase committed transactions, external side effects, ACKed messages, or corrupted writes. Any effect needing a **compensating transaction** like a refund requires separate approval, evidence, logging, and reconciliation.
 
-Sau failover writer, đảo DNS về region cũ có thể dẫn đến đọc dữ liệu chưa đồng bộ hoặc split-brain; cần runbook failback chuyên biệt, fencing và xác nhận writer duy nhất. Vì vậy, **quy tắc dừng và hoàn nguyên phải phân biệt hành động đảo được với hành động trạng thái đã đổi không thể đảo đơn giản**.
+After a writer failover, flipping DNS back to the old region can cause stale reads or split-brain; use specialized failback runbooks, fencing, and sole-writer verification. Therefore, **stop and backout rules must distinguish reversible actions from state changes that cannot be simply undone**.
 
-## 14. Pseudocode: đánh giá thay đổi theo nhiều lớp guardrail
+## 14. Pseudocode: Evaluating Changes Across Multi-Layer Guardrails
 
-Đoạn Python sau minh họa cách **tổ chức logic ra quyết định**. Nó không phải hệ thống tự động rollback, không tích hợp SDK monitoring và không có ngưỡng production. Mọi số liệu được giả định đã thu thập cùng phạm vi, thời gian và mẫu so sánh phù hợp.
+The Python snippet below illustrates how to **structure decision logic**. It is not an auto-rollback system, includes no monitoring SDK, and carries no production thresholds. All figures are assumed collected over matching scope, time, and comparison samples.
 
 ```python
 from dataclasses import dataclass
@@ -451,7 +451,7 @@ class Observation:
 
 
 def evaluate_mitigation(before: Observation, after: Observation, policy):
-    # Bất biến dữ liệu được ưu tiên trước mọi chỉ số latency.
+    # Data invariants take priority over every latency metric.
     if after.duplicate_transactions > 0:
         return "STOP_AND_PROTECT_DATA"
 
@@ -482,227 +482,227 @@ def evaluate_mitigation(before: Observation, after: Observation, policy):
     return "CONTINUE_OBSERVING_AND_VALIDATE_OTHER_GUARDRAILS"
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- `duplicate_transactions > 0` chỉ phù hợp như nguyên tắc minh họa nếu số đếm đó thực sự đại diện cho lỗi không thể chấp nhận; nhiều hệ thống cần xác định mẫu đối soát và phạm vi chính xác.
-- So sánh `before_success` và `after_success` không đủ để chứng minh nhân quả khi traffic mix, số request hoặc chu kỳ tải thay đổi.
-- Một mức saturation có thể cần quan sát qua cửa sổ, không phải một sample; riêng lỗi dữ liệu nghiêm trọng có thể cần phản ứng ngay.
-- Telemetry có độ trễ, mất mẫu hoặc bất đồng bộ; không nên để một đoạn mã chung tự động rollback database, thanh toán hoặc failover.
-- Kết quả là **gợi ý điều phối**, quyết định vẫn cần xét rủi ro nghiệp vụ, thông tin hiện có và runbook tổ chức.
+- `duplicate_transactions > 0` works only as an illustrative principle if that counter truly reflects unacceptable errors; many systems need exact reconciliation samples and scope.
+- Comparing `before_success` and `after_success` cannot prove causation when traffic mix, request volume, or load cycles shift.
+- Saturation thresholds often need observation over a window rather than a single sample; severe data corruption may require instant reaction.
+- Telemetry has lag, sampling loss, or async delays; never let a generic script auto-roll back databases, payments, or failovers.
+- Output is a **coordination prompt**; real decisions still weigh business risk, live context, and organizational runbooks.
 
-## 15. Thiết kế dashboard theo thay đổi, không chỉ theo service
+## 15. Designing Dashboards Around Changes, Not Only Services
 
-Dashboard ứng cứu nên giúp trả lời *“thay đổi X có tạo hiệu quả Y nhưng gây hệ quả Z hay không?”*.
+Response dashboards should answer *"did change X deliver effect Y while causing consequence Z?"*
 
-### Một bố cục quan sát hữu ích
+### A Useful Observation Layout
 
-| Vùng dashboard | Mục đích | Gợi ý biểu đồ |
+| Dashboard Section | Purpose | Suggested Charts |
 |---|---|---|
-| **Change timeline** | Liên kết mốc hành động với thay đổi hệ thống | Annotation từ incident log, config revision, rollout events |
-| **User outcomes** | Đo thành công tổng thể trên request gốc | Valid completions, failed/pending/rejected, p95/p99 |
-| **Traffic distribution** | Xác minh tải di chuyển tới đâu | RPS theo region/revision/tenant, in-flight/sticky connections |
-| **Downstream dependencies** | Phát hiện nghẽn chuyển vị trí | DB pool, query latency, API 429/503, cache miss, quota |
-| **State and integrity** | Theo dõi giao dịch và dữ liệu | Replication lag, duplicate/missing, reconciliation backlog |
-| **Async debt** | Theo dõi tác động trễ | Queue depth/oldest age, DLQ, worker lag, job deadlines |
-| **Resilience mechanisms** | Xem chính cơ chế bảo vệ có gây tác dụng phụ? | Retry attempts, breaker rejects, shedding, fallback usage |
+| **Change timeline** | Tie action timestamps to system shifts | Annotations from incident log, config revisions, rollout events |
+| **User outcomes** | Measure overall success on original requests | Valid completions, failed/pending/rejected, p95/p99 |
+| **Traffic distribution** | Verify where load moved | RPS by region/revision/tenant, in-flight/sticky connections |
+| **Downstream dependencies** | Spot shifted bottlenecks | DB pool, query latency, API 429/503s, cache misses, quotas |
+| **State and integrity** | Track transactions and data | Replication lag, duplicates/missing, reconciliation backlog |
+| **Async debt** | Track delayed effects | Queue depth/oldest age, DLQ, worker lag, job deadlines |
+| **Resilience mechanisms** | Check whether guards cause side effects | Retry attempts, breaker rejects, shedding, fallback usage |
 
-Không cần xây dashboard mới giữa SEV cao nếu tổ chức đã có nguồn quan sát tin cậy; có thể tổng hợp bằng liên kết trong incident channel. Nhưng **thiếu một nhóm metric thiết yếu** phải được ghi nhận làm rủi ro, không suy đoán rằng tác động phụ không xảy ra.
+Do not build brand-new dashboards mid-SEV if trusted observability sources exist; gather links in the incident channel. Still, record **missing vital metric groups** as risks rather than assuming side effects did not happen.
 
-### Lưu ý về khả năng quan sát và chi phí
+### Note on Observability and Cost
 
-Tránh ghi nhãn metric bằng transaction ID hoặc user ID gây cardinality quá cao. Dữ liệu cá nhân và chi tiết thanh toán không được đưa vào log/incident công khai. Sử dụng tổng hợp theo loại lỗi, region/tenant class; khi phải đối soát giao dịch cụ thể, dùng kênh và công cụ có quyền phù hợp.
+Never tag metrics with transaction IDs or user IDs causing high cardinality. PII and payment details must stay out of public logs/incidents. Aggregate by error class, region/tenant tier; use permissioned channels and tools when reconciling specific transactions.
 
-## 16. Mẫu runbook theo dõi hệ quả ngoài dự kiến
+## 16. Sample Runbook for Monitoring Unintended Consequences
 
-Đây là **mẫu ghi quyết định**, không phải cấu hình tự thực thi. Các threshold, thời điểm và owner phải được điền theo SLO, hệ thống và quy trình vận hành thực tế.
+This is a **decision-recording template**, not auto-executable configuration. Thresholds, checkpoints, and owners must come from actual SLOs, systems, and operational workflows.
 
 ```yaml
 incident_id: "INC-EXAMPLE-1012"
 service: "checkout-platform"
 phase: "impact_mitigation"
-chapter: "Giảm thiểu tác động"
-incident_commander: "IC ca trực"
+chapter: "Impact Mitigation"
+incident_commander: "On-duty IC"
 technical_owner: "On-call Checkout"
-monitoring_owner: "On-call SRE hoặc người được IC chỉ định"
+monitoring_owner: "On-call SRE or IC designee"
 communications_owner: "Communications lead"
-data_owner: "Owner dữ liệu khi có tác động stateful"
+data_owner: "Data owner when stateful impact applies"
 action:
-  kind: "Chuyển traffic khỏi revision lỗi"
+  kind: "Shift traffic away from buggy revision"
   target: "checkout-v2 -> checkout-v1"
-  scope: "Production, region được xác định"
-  previous_state: "Ghi weights/revision trước thao tác"
-  desired_state: "Chỉ route request mới tới revision an toàn"
-  hypothesis: "Lỗi khu trú ở v2; chuyển về v1 giảm checkout 5xx"
-  started_at: "Timestamp có timezone"
+  scope: "Production, identified region"
+  previous_state: "Record weights/revisions before action"
+  desired_state: "Route new requests only to safe revision"
+  hypothesis: "Bug localized to v2; shifting to v1 cuts checkout 5xx"
+  started_at: "Timestamp with timezone"
 expected_effect:
-  - "RPS thực tế tới v2 giảm sau propagation"
-  - "Tỉ lệ checkout hoàn tất hợp lệ cải thiện"
-  - "DB và latency của v1 giữ trong giới hạn"
+  - "Actual RPS to v2 drops post-propagation"
+  - "Valid checkout completion rate improves"
+  - "v1 DB and latency stay within limits"
 foreseeable_side_effects:
-  - "v1 nhận thêm tải, pool/cold-cache có thể tăng"
-  - "Kết nối còn mở ở v2 chưa drain hết"
-  - "Background jobs của v2 có thể vẫn chạy"
+  - "v1 receives extra load; pools/cold caches may rise"
+  - "Open connections on v2 still draining"
+  - "v2 background jobs may keep running"
 guardrails:
   business: "Valid completions / original checkout requests"
-  user_impact: "Tỉ lệ lỗi, pending, rejected và p95/p99"
-  capacity: "DB pool, lock wait, queue, quota và cold miss"
-  integrity: "Không thiếu/trùng đơn; không sai giá hoặc quyền"
-  scope: "Không tạo lỗi mới ở tenant/region khỏe"
-  data: "Replication và writer ownership nếu liên quan"
+  user_impact: "Error, pending, rejected rates and p95/p99"
+  capacity: "DB pool, lock waits, queues, quotas, cold misses"
+  integrity: "Zero missing/duplicate orders; accurate pricing and permissions"
+  scope: "Zero new errors in healthy tenants/regions"
+  data: "Replication and writer ownership if applicable"
 observations:
-  pre_change: "Lưu baseline và phiên bản dashboard/metric query"
-  propagation: "Xác minh config -> route thực tế"
-  after_change: "Theo dõi user, dependency, data, async debt"
-  delayed_checks: "Cửa sổ theo chu kỳ tải, TTL/cache và backlog"
-  next_review: "Mốc do IC chốt, cập nhật khi bàn giao ca"
+  pre_change: "Save baseline and dashboard/metric query versions"
+  propagation: "Verify config -> actual routes"
+  after_change: "Watch users, dependencies, data, async debt"
+  delayed_checks: "Windows covering load cycles, TTL/caches, backlogs"
+  next_review: "Checkpoint locked by IC, updated at shift handoff"
 stop_conditions:
-  - "Phát hiện sai lệch dữ liệu hoặc giao dịch trùng"
-  - "Tải của v1/DB/region đích vượt giới hạn an toàn"
-  - "Checkout không cải thiện khi đã đủ mẫu"
-  - "Mất telemetry cho guardrail quan trọng"
-  - "Lỗi lan sang các nhóm trước đó khỏe"
+  - "Data divergence or duplicate transactions detected"
+  - "Target v1/DB/region load crosses safety bounds"
+  - "Checkout fails to improve with enough samples"
+  - "Loss of telemetry for vital guardrails"
+  - "Errors spread to previously healthy cohorts"
 decision_on_stop:
-  - "Ngừng chuyển thêm và chặn nguồn gây hại khi cần"
-  - "Xem rollback/traffic split có an toàn ở trạng thái hiện tại không"
-  - "Nếu không đảo được, giữ bảo vệ và chuyển phương án khác"
-  - "Escalate owner dữ liệu/nghiệp vụ với tác dụng khó đảo ngược"
+  - "Halt further shifting and block harm source when needed"
+  - "Evaluate whether rollback/traffic split is safe in current state"
+  - "If irreversible, hold protection and pivot to another option"
+  - "Escalate to data/business owner for hard-to-reverse effects"
 evidence_log:
-  - "Timestamp, người thao tác, config trước/sau"
-  - "Metric/traces trước và sau theo cùng phạm vi"
-  - "Giả thuyết, hậu quả quan sát và quyết định"
+  - "Timestamp, operator, before/after configs"
+  - "Before/after metrics/traces over identical scope"
+  - "Hypothesis, observed consequences, decisions"
 residual_impact:
-  - "Lưu lượng v2 còn tồn do kết nối dài"
-  - "Phần chức năng suy giảm và job đang xử lý"
+  - "Lingering v2 traffic from long-lived connections"
+  - "Degraded features and in-flight jobs"
 restoration:
-  - "Xác minh nguyên nhân và sửa"
-  - "Đối soát pending/duplicate/missing transactions"
-  - "Mở lại traffic hoặc failback theo bậc khi an toàn"
+  - "Verify root cause and fix"
+  - "Reconcile pending/duplicate/missing transactions"
+  - "Reopen traffic or failback in steps when safe"
 follow_up:
-  - "Bổ sung metric và cảnh báo hệ quả bậc hai"
-  - "Cập nhật runbook, diễn tập và postmortem không đổ lỗi"
+  - "Add second-order metrics and alerts"
+  - "Update runbook, drills, and blameless postmortem"
 ```
 
-Runbook production cần có liên kết tới dashboard, hệ thống log/trace, cấu hình thực, owner và cơ chế rollback cụ thể. Không đưa khóa truy cập hoặc dữ liệu cá nhân vào nhật ký.
+Production runbooks need links to dashboards, log/trace systems, live configs, owners, and concrete rollback mechanisms. Never put credentials or PII into logs.
 
-## 17. Cách ghi nhật ký quyết định để tránh bỏ sót hệ quả
+## 17. Logging Decisions to Avoid Missing Consequences
 
-Một dòng nhật ký có thể gồm **mốc thời gian – thay đổi – kết quả mong đợi – quan sát mới – tác dụng phụ – quyết định**.
+A log line can follow **timestamp – change – expected result – new observation – side effect – decision**.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thời điểm | Thay đổi / quan sát | Quyết định |
+| Time | Change / Observation | Decision |
 |---|---|---|
-| 09:15 | IC chốt giảm report concurrency; baseline checkout 5xx cao, DB connections gần trần | Thực hiện, theo dõi checkout và queue age |
-| 09:18 | Report DB QPS giảm rõ; cấu hình đã có hiệu lực | Tiếp tục quan sát, chưa tuyên bố khôi phục |
-| 09:22 | Checkout completion tăng, p95 giảm; queue backlog tăng | Báo core đang phục hồi, báo cáo suy giảm; đặt mốc review queue |
-| 09:28 | Oldest queue age tới gần giới hạn SLA của một nhóm report | IC đánh giá ưu tiên job và capacity an toàn |
-| 09:33 | Mở lại một phần consumer trong quota DB; checkout vẫn ổn định | Theo dõi đến khi backlog/commit được đối soát |
+| 09:15 | IC approves cutting report concurrency; baseline checkout 5xx high, DB connections near ceiling | Execute, watch checkout and queue age |
+| 09:18 | Report DB QPS drops clearly; config took effect | Keep observing, do not declare recovery |
+| 09:22 | Checkout completions rise, p95 falls; queue backlog grows | Report core recovering, reporting degraded; set queue review |
+| 09:28 | Oldest queue age nears SLA limit for one report cohort | IC evaluates job priority and safe capacity |
+| 09:33 | Reopen partial consumers inside DB quota; checkout stays stable | Observe until backlog/commits reconcile |
 
-Thay vì ghi “Đã fix lúc 09:18”, nhật ký này phân biệt **config đã có hiệu lực**, **người dùng đã cải thiện**, và **hậu quả tồn dư cần tiếp tục xử lý**.
+Instead of writing "Fixed at 09:18," this log separates **config effective**, **users improved**, and **residual consequences requiring follow-up**.
 
-### Khi có nhiều hành động gần nhau
+### When Multiple Actions Happen Close Together
 
-Nếu đội cùng lúc đổi routing, giảm retry, scale worker và tắt tính năng, rất khó quy từng cải thiện/tác dụng phụ cho một thay đổi cụ thể. Khi mức khẩn cấp cho phép, hãy **tách bước, đánh dấu rõ từng hành động và đo sau mỗi bước**. Nếu phải phối hợp nhiều bước khẩn cấp, ghi rõ chúng là **một gói thay đổi**, nêu hạn chế về khả năng suy nguyên nhân, và đừng đưa ra kết luận chắc chắn không có bằng chứng.
+If the team changes routing, cuts retries, scales workers, and disables features all at once, attributing improvements or side effects to a specific change becomes very hard. When urgency permits, **separate steps, tag each action clearly, and measure after each**. When multiple urgent steps must run together, log them as **one change bundle**, note causal attribution limits, and avoid claiming unproven single causes.
 
-## 18. Truyền thông về tác dụng phụ và phần suy giảm còn tồn
+## 18. Communicating Side Effects and Residual Degradation
 
-Thông báo nên trình bày **tác động tới người dùng và mức độ xác nhận**, không chỉ thông tin kỹ thuật “đã chuyển traffic” hay “đã tăng pod”.
+Updates should describe **user impact and verification confidence**, not just technical facts like "shifted traffic" or "added pods."
 
-Thông báo khi vừa triển khai:
+Update right after deployment:
 
-> “Đội ứng trực đã áp dụng một thay đổi giảm tải cho checkout. Chúng tôi đang kiểm tra tình trạng xử lý đơn hàng, hiệu năng của các dịch vụ phụ thuộc và các giao dịch đang chờ. Chưa xác nhận dịch vụ đã phục hồi; bản cập nhật tiếp theo theo mốc Incident Commander.”
+> "On-call applied a load-reduction change for checkout. We are checking order processing, dependent service performance, and pending transactions. Service recovery is not yet confirmed; next update at the Incident Commander's checkpoint."
 
-Thông báo khi có hệ quả ngoài dự kiến:
+Update when unintended consequences appear:
 
-> “Độ trễ của checkout đã cải thiện, nhưng hệ thống báo cáo đang có thời gian xử lý lâu hơn do giới hạn tài nguyên tạm thời. Đội đang theo dõi công việc tồn và thời hạn xử lý, đồng thời duy trì khả năng đặt hàng. Chúng tôi sẽ cập nhật khi chức năng báo cáo được khôi phục đầy đủ.”
+> "Checkout latency has improved, while reporting experiences longer processing times due to temporary resource limits. The team is watching backlogged work and deadlines while preserving order placement. We will notify you once reporting is fully restored."
 
-Thông báo khi tác dụng phụ buộc đổi phương án:
+Update when side effects force a pivot:
 
-> “Biện pháp chuyển tải ban đầu đã gây áp lực không mong muốn lên vùng nhận. Đội đã dừng mở rộng thay đổi, đang áp dụng giới hạn bảo vệ và kiểm tra phương án thay thế. Chưa có bằng chứng để tuyên bố khôi phục đầy đủ; thông tin tiếp theo sẽ cập nhật theo mốc của đội ứng trực.”
+> "The initial load shift placed unexpected pressure on the receiving region. On-call halted further expansion, applied protective limits, and is evaluating alternative options. Evidence does not yet support full recovery; next update at the on-call checkpoint."
 
-**Không suy đoán thời hạn khôi phục**, không nói kết quả đã được xác nhận khi còn thiếu metric trọng yếu. Với thanh toán hoặc đơn có trạng thái chưa rõ, hướng dẫn người dùng kiểm tra trạng thái qua kênh tin cậy thay vì bấm thử lại liên tục.
+**Never guess recovery ETAs**, and never claim verification is complete when vital metrics are missing. For indeterminate payments or orders, instruct users to check status via trusted channels instead of retrying repeatedly.
 
-## 19. Đưa hệ quả ngoài dự kiến vào postmortem không đổ lỗi
+## 19. Feeding Unintended Consequences into Blameless Postmortems
 
-Postmortem tốt không chỉ hỏi “đâu là root cause ban đầu?” mà còn hỏi:
+Strong postmortems ask not only "what was the initial root cause?" but also:
 
-1. **Biện pháp nào đã được thực hiện và vì sao nó hợp lý tại thời điểm đó?** Lúc ra quyết định có những bằng chứng nào?
-2. **Hệ quả bậc hai xuất hiện ở đâu?** Vùng nhận tải, database, queue, tenant khác, dữ liệu, quy trình hỗ trợ?
-3. **Tín hiệu nào cho phép phát hiện sớm, tín hiệu nào đã thiếu?** Dashboard có đo throughput hữu ích hay chỉ đo 5xx?
-4. **Stop condition/guardrail đã được ghi trước chưa?** Nếu có thì nó có đủ nhạy, đúng phạm vi và có owner không?
-5. **Mất bao lâu từ lúc tác dụng phụ xuất hiện đến lúc đội nhận biết và phản ứng?** Có độ trễ telemetry hoặc thông tin bàn giao nào không?
-6. **Điều gì có thể cải thiện trước sự cố tiếp theo?** Quota, runbook, mô phỏng tải, hệ thống cảnh báo, kiến trúc, quy trình kiểm thử rollback?
+1. **Which measures ran and why did they make sense then?** What evidence existed at decision time?
+2. **Where did second-order effects surface?** Receiving regions, databases, queues, other tenants, data, support processes?
+3. **Which signals enabled early detection, and which were missing?** Did dashboards track useful throughput or only 5xx?
+4. **Were stop conditions/guardrails defined upfront?** If so, were they sensitive enough, rightly scoped, and owned?
+5. **How long from side-effect onset to detection and response?** Were there telemetry lags or handoff gaps?
+6. **What can improve before the next incident?** Quotas, runbooks, load simulations, alerting, architecture, rollback testing?
 
-Giữ thái độ **không đổ lỗi cá nhân**: nhiều quyết định được đưa ra với thông tin không đầy đủ và dưới áp lực thời gian. Mục tiêu là thiết kế hệ thống, công cụ và quy trình giúp **nhìn thấy hậu quả sớm hơn, giới hạn phạm vi hơn và phản ứng an toàn hơn**.
+Maintain a **blameless** stance: many decisions happen under incomplete information and time pressure. The goal is designing systems, tools, and workflows that **surface consequences sooner, bound scope tighter, and enable safer responses**.
 
-### Ví dụ action item có thể kiểm chứng
+### Example Verifiable Action Item
 
-Thay vì “cẩn thận hơn khi failover”, viết:
+Instead of "be more careful during failovers," write:
 
-> “Bổ sung dashboard hiển thị valid checkout completions theo request gốc, cache miss và DB connection cho cả region nguồn/đích. Trong diễn tập failover với 1 region giảm 50% năng lực, xác nhận guardrail cảnh báo trước khi region đích chạm ngưỡng saturation và runbook chỉ rõ điểm dừng cùng owner.”
+> "Add dashboard showing valid checkout completions on original requests, cache misses, and DB connections for both source and target regions. During a failover drill with 1 region at 50% capacity, verify guardrails alert before the target hits saturation and runbooks name explicit stop points and owners."
 
-Các mức tải, tỷ lệ phần trăm và ngưỡng phải được chọn từ SLO và capacity thực tế; ví dụ chỉ minh họa cách viết tiêu chí nghiệm thu.
+Load levels, percentages, and thresholds must come from real SLOs and capacity; the example merely shows how to write acceptance criteria.
 
-## 20. Bài tập tình huống
+## 20. Scenario Exercises
 
-**Tình huống A — Region nguồn xanh sau khi rút tải.** Region A có 5xx cao. Sau khi chuyển 100% trọng số sang B, dashboard A không còn 5xx. Tuy nhiên B tăng độ trễ, một số client vẫn giữ kết nối với A.
+**Scenario A — Source region turns green after draining.** Region A had high 5xx. After shifting 100% weight to B, A's dashboard shows zero 5xx. Yet B's latency climbs and some clients remain connected to A.
 
-*Gợi ý:* Không kết luận khôi phục từ A. Kiểm tra request/connection thật tại A và B, completed transactions của người dùng, headroom B, cache/database và các kết nối tồn dư; quyết định dừng chuyển thêm hoặc giảm tải tại B nếu vượt guardrail.
+*Hint:* Never conclude recovery from A. Check live requests/connections at both A and B, user completed transactions, B headroom, caches/databases, and lingering connections; halt further shifts or shed load at B if guardrails breach.
 
-**Tình huống B — Thêm replica, CPU giảm nhưng throughput không tăng.** API tăng từ 10 lên 25 pod. CPU mỗi pod giảm; DB connection và lock wait tăng; tỷ lệ hoàn tất checkout giữ nguyên.
+**Scenario B — Added replicas lower CPU without lifting throughput.** API scales from 10 to 25 pods. Per-pod CPU falls; DB connections and lock waits rise; checkout completion stays flat.
 
-*Gợi ý:* Đây là hệ quả khuếch đại điểm nghẽn downstream. Dừng scale, so sánh original request với attempts và connection budget; cân nhắc giới hạn concurrency, drain giảm replica có kiểm soát hoặc cô lập truy vấn.
+*Hint:* This is downstream bottleneck amplification. Stop scaling, compare original requests vs. attempts and connection budgets; consider concurrency limits, controlled drain-down of replicas, or query isolation.
 
-**Tình huống C — Backlog trông đẹp sau pause.** Consumer báo cáo tạm dừng để cứu database. Vài giờ sau queue length giảm mạnh nhưng tỷ lệ report completed không tăng; DLQ tăng.
+**Scenario C — Backlog looks nice after pause.** Report consumers paused to spare the database. Hours later queue length drops sharply while completed reports stay flat; DLQs rise.
 
-*Gợi ý:* Kiểm tra retention, redelivery, chính sách DLQ, ACK và số job thực sự hoàn tất. Queue giảm chưa chứng minh việc đã xử lý; phải đối soát yêu cầu đã nhận, deadline và tình trạng người dùng.
+*Hint:* Check retention, redeliveries, DLQ policies, ACKs, and actually completed jobs. Shrinking queues do not prove processing succeeded; reconcile accepted requests, deadlines, and user impact.
 
-**Tình huống D — 5xx giảm sau khi bật breaker.** Upstream 5xx giảm 90%, nhưng breaker reject 60% request; tỉ lệ đặt hàng hợp lệ giảm.
+**Scenario D — 5xx drops after enabling breaker.** Upstream 5xx drops 90%, yet the breaker rejects 60% of requests; valid order rate falls.
 
-*Gợi ý:* Đo trên request gốc và phân biệt breaker rejections với lỗi upstream. Nếu không có fallback đúng cho checkout, “cải thiện 5xx upstream” không phải giảm tác động cho người dùng; xem phạm vi breaker, capacity và đường cô lập.
+*Hint:* Measure on original requests and separate breaker rejections from upstream errors. Without a sound checkout fallback, "improved upstream 5xx" is not user mitigation; inspect breaker scope, capacity, and isolation paths.
 
-**Tình huống E — Side effect dữ liệu xuất hiện muộn.** Trong đợt retry sau outage, nhiều lệnh tạo hóa đơn timeout rồi được thử lại. Một giờ sau, hệ thống đối soát phát hiện một số hóa đơn trùng.
+**Scenario E — Data side effects surface late.** During post-outage retries, many invoice-creation calls timed out and retried. An hour later, reconciliation detects duplicate invoices.
 
-*Gợi ý:* Đây là vi phạm guardrail dữ liệu cần được ưu tiên. Dừng retry nguy hiểm, tra cứu transaction/idempotency, giữ bằng chứng, mời owner nghiệp vụ và xây kế hoạch bù/đối soát. Rollback code không tự đảo các hóa đơn đã được phát hành.
+*Hint:* This is a priority data-guardrail breach. Stop dangerous retries, trace transactions/idempotency, preserve evidence, involve business owners, and build compensation/reconciliation plans. Code rollback will not undo issued invoices.
 
-**Tình huống F — Flag OFF nhưng sự kiện bắt buộc biến mất.** Tắt chức năng điểm thưởng để giảm tải; checkout hồi phục. Sau đó bộ phận nghiệp vụ phát hiện sự kiện dùng để tính quyền lợi bị ngừng xuất hoàn toàn.
+**Scenario F — Flag OFF drops mandatory events.** Loyalty features were disabled to cut load; checkout recovered. Later, business discovers events used to calculate entitlements stopped emitting completely.
 
-*Gợi ý:* Phải phân biệt việc tạm dừng tính/hiển thị điểm thưởng với việc mất sự kiện nguồn. Nếu dữ liệu bắt buộc không được ghi bền vững, cần chặn đường nguy hiểm hoặc khôi phục pipeline thay thế, đối soát các giao dịch thiếu và xem lại ranh giới feature flag.
+*Hint:* Distinguish pausing loyalty calculation/display from dropping source events. If mandatory data is not durably persisted, block risky paths or restore an alternate pipeline, reconcile missing transactions, and review feature flag boundaries.
 
-**Tình huống G — Nhiều thay đổi cùng lúc.** 14:00 đội giảm retry, 14:01 tăng pod, 14:02 dừng worker và 14:03 traffic tự giảm do hết đợt flash sale. Đến 14:05 tỷ lệ lỗi đã thấp.
+**Scenario G — Multiple changes at once.** At 14:00 the team cut retries, 14:01 added pods, 14:02 paused workers, and 14:03 flash-sale traffic ended naturally. By 14:05 error rates were low.
 
-*Gợi ý:* Không thể quy kết chắc chắn cho một hành động. Ghi timeline, đo hành vi thực của mỗi thay đổi và các yếu tố nhiễu, theo dõi kỳ tải tiếp theo; tránh khôi phục toàn bộ cấu hình đồng thời mà chưa biết bottleneck và guardrails.
+*Hint:* Cannot attribute recovery reliably to a single action. Build a timeline, measure live behavior of each change and confounders, watch the next load cycle; avoid restoring all configs at once without understanding bottlenecks and guardrails.
 
-## 21. Checklist dùng trong ca trực
+## 21. On-Call Shift Checklist
 
-**Trước hành động giảm thiểu**
+**Before mitigation**
 
-- [ ] Ghi rõ giả thuyết, phạm vi, cấu hình cũ và kết quả mong đợi.
-- [ ] Chọn SLI người dùng và metric phụ thuộc, không chỉ số liệu của thành phần bị lỗi.
-- [ ] Xác định hệ quả dự báo: tải sẽ đi đâu, dữ liệu/job nào sẽ tồn đọng?
-- [ ] Chốt guardrail về tính đúng đắn, bảo mật, capacity và nhóm khách hàng khác.
-- [ ] Chọn cửa sổ quan sát, mốc review, người theo dõi và điều kiện dừng.
-- [ ] Chuẩn bị phương án an toàn khi rollback không thể thực hiện ngay.
+- [ ] State hypothesis, scope, prior config, and expected outcome clearly.
+- [ ] Select user SLIs and dependency metrics, not only failing-component metrics.
+- [ ] Identify predicted consequences: where does load move, which data/jobs queue up?
+- [ ] Lock guardrails for correctness, security, capacity, and other customer segments.
+- [ ] Set observation windows, review checkpoints, observers, and stop conditions.
+- [ ] Prepare safe options if immediate rollback is infeasible.
 
-**Ngay sau thay đổi**
+**Right after changing**
 
-- [ ] Xác minh cấu hình được ghi nhận **và hành vi thực tế** đã thay đổi.
-- [ ] Đo valid completions trên request gốc, p95/p99, từ chối, pending và retry.
-- [ ] Kiểm tra tải ở region/cluster/DB/queue/API **nhận tác động**.
-- [ ] Kiểm tra giao dịch trùng/thiếu, dữ liệu cũ, quyền truy cập và việc đang xử lý.
-- [ ] Ghi timestamp, biểu đồ/traces và quyết định tiếp tục/dừng/giữ.
+- [ ] Verify config was recorded **and live behavior** changed.
+- [ ] Measure valid completions on original requests, p95/p99, rejections, pending, and retries.
+- [ ] Check load at **impact-receiving** regions/clusters/DBs/queues/APIs.
+- [ ] Check duplicate/missing transactions, stale data, access permissions, and in-flight work.
+- [ ] Log timestamps, charts/traces, and continue/stop/hold decisions.
 
-**Trong thời gian workaround và khi phục hồi**
+**During workaround and recovery**
 
-- [ ] Theo dõi queue oldest age, TTL, DLQ, replication lag, connection tồn và các hậu quả trễ.
-- [ ] So sánh theo region/tenant/client, không để trung bình toàn hệ thống che nhóm vẫn bị lỗi.
-- [ ] Dừng/đổi hướng nếu hạ nguồn quá tải, luồng chính không cải thiện hoặc bất biến bị phá.
-- [ ] Không hoàn nguyên mù quáng với stateful data hoặc giao dịch đã có tác dụng phụ.
-- [ ] Cập nhật mức suy giảm còn tồn, owner, deadline và mốc truyền thông tiếp.
-- [ ] Gỡ workaround có kiểm soát, đối soát công việc tồn, cập nhật postmortem/runbook/diễn tập.
+- [ ] Track oldest queue age, TTL, DLQ, replication lag, residual connections, and delayed consequences.
+- [ ] Slice by region/tenant/client; never let global averages mask still-failing cohorts.
+- [ ] Halt/pivot if downstream overloads, core flows stagnate, or invariants break.
+- [ ] Never roll back blindly on stateful data or side-effected transactions.
+- [ ] Update remaining degradation, owner, deadlines, and next communication checkpoints.
+- [ ] Remove workarounds carefully, reconcile pending work, update postmortem/runbook/drills.
 
-## Ghi nhớ
+## Takeaways
 
-**Hành động giảm thiểu chỉ được coi là hiệu quả khi nó giảm tác động cho người dùng mà không tạo hậu quả không chấp nhận được ở nơi khác.** Luôn quan sát chuỗi **cấu hình → hành vi thực → kết quả nghiệp vụ → phụ thuộc → dữ liệu → tác động trễ**. Một chỉ số cục bộ cải thiện có thể che việc điểm nghẽn đã chuyển vùng, queue sắp hết hạn hoặc dữ liệu đang bị ghi sai.
+**A mitigation action is only effective when it cuts user harm without creating unacceptable consequences elsewhere.** Always inspect the chain **config → live behavior → business outcome → dependencies → data → delayed effects**. One improved local chart can hide a shifted bottleneck, expiring queues, or corrupted writes.
 
-Trong Incident Command, hãy đánh dấu từng thay đổi, đo trên mẫu số đúng, chốt điều kiện dừng, giữ khả năng quan sát lâu đủ với loại lỗi và truyền thông rõ phần chức năng còn suy giảm. Sau sự cố, biến những hệ quả ngoài dự kiến thành cảnh báo, guardrail, bài kiểm thử và runbook tốt hơn thông qua postmortem không đổ lỗi và diễn tập ứng phó.
+In Incident Command, tag every change, measure against the right denominator, lock stop conditions, observe long enough for the failure mode, and communicate remaining degradation clearly. Post-incident, turn unintended consequences into better alerts, guardrails, tests, and runbooks through blameless postmortems and response drills.

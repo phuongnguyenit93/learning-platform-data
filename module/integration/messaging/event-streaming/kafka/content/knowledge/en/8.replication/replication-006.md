@@ -1,150 +1,150 @@
-# Leader election khi broker lỗi và thời gian gián đoạn
+# Leader election on broker failure and outage duration
 
-Trong Kafka, mỗi partition có một replica giữ vai trò **leader** và có thể có nhiều **follower** trên các broker khác. Producer gửi dữ liệu đến leader; follower sao chép dữ liệu từ leader. Khi broker đang giữ leader của partition bị lỗi, Kafka cần phát hiện broker không còn hoạt động, chọn một replica đủ điều kiện làm leader mới, cập nhật metadata và để client kết nối lại.
+In Kafka, each partition has one replica serving as **leader** and can have multiple **followers** on other brokers. Producers send data to the leader; followers replicate data from the leader. When the broker hosting a partition's leader fails, Kafka must detect that the broker is no longer active, choose an eligible replica as the new leader, update metadata, and let clients reconnect.
 
-Quá trình này được gọi là **leader election**. Nó giúp partition tiếp tục phục vụ khi còn replica phù hợp, nhưng không có nghĩa mọi lỗi broker đều được khôi phục tức thì hoặc không thể mất dữ liệu. Thời gian gián đoạn phụ thuộc vào phát hiện lỗi, điều kiện ISR, controller, cập nhật metadata, mạng và chính sách retry của client.
+This process is called **leader election**. It allows a partition to keep serving when a suitable replica remains, though it does not mean every broker failure recovers instantaneously or that data can never be lost. Outage duration depends on failure detection, ISR conditions, the controller, metadata updates, networking, and client retry policies.
 
-## 1. Leader, follower, ISR và high watermark
+## 1. Leader, followers, ISR, and high watermark
 
-Một partition có replication factor (RF) bằng 3 thường có ba replica trên các broker khác nhau. Một replica là leader; hai replica còn lại là follower. Leader xử lý Produce và các yêu cầu đọc thông thường theo metadata của partition. Follower chủ động fetch dữ liệu từ leader để bắt kịp log.
+A partition with a replication factor (RF) of 3 normally has three replicas on different brokers. One replica is the leader; the other two are followers. The leader handles Produce and normal read requests according to partition metadata. Followers actively fetch data from the leader to keep up with the log.
 
-**ISR (In-Sync Replicas)** là tập các replica đang được xem là đồng bộ với leader theo tiêu chí replication của Kafka. ISR thường gồm leader và những follower vẫn theo kịp tiến độ. Nếu follower không fetch hoặc không tiến triển trong khoảng thời gian cho phép, leader/controller có thể loại follower khỏi ISR; khi follower bắt kịp lại, nó có thể được thêm trở lại.
+**ISR (In-Sync Replicas)** is the set of replicas currently considered synchronized with the leader per Kafka's replication criteria. The ISR normally includes the leader and followers keeping up with progress. If a follower fails to fetch or make progress within the allowed window, the leader/controller can remove it from the ISR; once the follower catches up again, it can be added back.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Leader replica | Replica đang nhận ghi và phục vụ vai trò leader cho partition |
-| Follower replica | Replica sao chép log từ leader |
-| ISR | Các replica đang đồng bộ theo tiêu chí Kafka |
-| LEO (Log End Offset) | Offset tiếp theo sau record cuối mà replica đã ghi vào log |
-| High watermark (HW) | Ranh giới record đã được replication xác nhận theo semantics của partition; consumer chỉ đọc đến phần đã commit theo HW |
-| Leader epoch | Số thế hệ leader, tăng khi leader thay đổi để nhận biết lịch sử leadership và xử lý log divergence |
+| Leader replica | Replica currently accepting writes and serving the leader role for the partition |
+| Follower replica | Replica copying the log from the leader |
+| ISR | Replicas currently in sync per Kafka criteria |
+| LEO (Log End Offset) | Next offset after the last record the replica has written to its log |
+| High watermark (HW) | Boundary of records confirmed replicated per partition semantics; consumers only read up to the committed portion under HW |
+| Leader epoch | Leader generation number, incremented when leadership changes to track leadership history and handle log divergence |
 
-Ví dụ partition `orders-2` có leader ở broker 1, follower ở broker 2 và broker 3. Khi cả ba replica đang ở ISR, record được ghi trên leader và replication tiến triển. High watermark chỉ tiến lên khi điều kiện replication tương ứng được đáp ứng. Điều này giúp replica được bầu từ ISR có đủ dữ liệu đã commit trước đó.
+For example, partition `orders-2` has its leader on broker 1 and followers on broker 2 and broker 3. When all three replicas are in the ISR, records are written on the leader and replication progresses. The high watermark advances only when corresponding replication conditions are met. This ensures a replica elected from the ISR holds all previously committed data.
 
 ```mermaid
 flowchart TD
     P["Producer"] --> L["Broker 1: Leader orders-2"]
     L --> F2["Broker 2: Follower"]
     L --> F3["Broker 3: Follower"]
-    L -.-> HW["ISR và high watermark"]
+    L -.-> HW["ISR and high watermark"]
     F2 -.-> HW
     F3 -.-> HW
 ```
 
-Điều quan trọng là **RF không đồng nghĩa với số replica luôn sẵn sàng**. Một partition RF=3 có thể chỉ còn một replica trong ISR sau khi hai follower tụt lại hoặc lỗi. Muốn hiểu khả năng failover, cần theo dõi ISR thực tế chứ không chỉ nhìn RF đã khai báo.
+Crucially, **RF does not equal the number of always-available replicas**. A partition with RF=3 may have only one replica in its ISR after two followers lag or fail. To understand failover capability, monitor actual ISR rather than just declared RF.
 
-## 2. Điều gì xảy ra khi broker đang giữ leader bị lỗi?
+## 2. What happens when the broker hosting the leader fails?
 
-Giả sử broker 1 giữ leader của partition `orders-2`, còn broker 2 và broker 3 là follower. Broker 1 mất điện hoặc bị cô lập khỏi cluster.
+Suppose broker 1 hosts the leader of partition `orders-2`, while broker 2 and broker 3 are followers. Broker 1 loses power or gets isolated from the cluster.
 
-Quá trình khôi phục có thể mô tả theo các bước:
+The recovery process can be described in these steps:
 
-1. **Phát hiện broker không còn hoạt động.** Controller nhận biết broker mất liên lạc hoặc không còn đáp ứng heartbeat/session.
-2. **Đánh dấu broker không khả dụng.** Metadata của cluster được cập nhật để các replica trên broker lỗi không còn được xem là leader đang phục vụ.
-3. **Chọn leader mới.** Controller yêu cầu bầu một replica đủ điều kiện từ ISR của partition.
-4. **Tăng leader epoch và cập nhật metadata.** Partition có leader mới; broker và client cần nhận metadata mới.
-5. **Client refresh metadata và retry.** Producer/consumer gặp lỗi leader cũ, lấy metadata mới rồi kết nối tới broker leader mới.
-6. **Replication phục hồi.** Broker lỗi khi quay lại sẽ đồng bộ log với leader hiện tại; replica chỉ trở lại ISR sau khi đáp ứng điều kiện đồng bộ.
+1. **Detect that the broker is no longer active.** The controller recognizes the broker lost connectivity or stopped responding to heartbeats/sessions.
+2. **Mark the broker unavailable.** Cluster metadata is updated so replicas on the failed broker are no longer treated as active serving leaders.
+3. **Select a new leader.** The controller elects an eligible replica from the partition's ISR.
+4. **Increment leader epoch and update metadata.** The partition gets a new leader; brokers and clients need to receive the updated metadata.
+5. **Clients refresh metadata and retry.** Producers/consumers hit errors against the old leader, fetch updated metadata, and connect to the new leader broker.
+6. **Replication recovers.** When the failed broker returns, it synchronizes its log with the current leader; its replica returns to the ISR only after meeting synchronization criteria.
 
 ```mermaid
 sequenceDiagram
-    participant B1 as Broker 1 (leader cũ)
+    participant B1 as Broker 1 (old leader)
     participant C as Active Controller
     participant B2 as Broker 2 (follower)
     participant P as Producer / Consumer
 
-    B1-xC: Mất heartbeat / kết nối
-    C->>C: Phát hiện broker không khả dụng
-    C->>B2: Chọn replica ISR làm leader mới
-    B2-->>C: Leader state / epoch mới
-    C-->>P: Metadata mới được công bố
-    P->>B2: Refresh metadata và retry request
-    B2-->>P: Produce / Fetch tiếp tục
-    Note over B1,B2: Broker 1 quay lại và đồng bộ như follower
+    B1-xC: Lost heartbeat / connection
+    C->>C: Detect broker unavailable
+    C->>B2: Elect ISR replica as new leader
+    B2-->>C: New leader state / epoch
+    C-->>P: New metadata published
+    P->>B2: Refresh metadata and retry request
+    B2-->>P: Produce / Fetch resumes
+    Note over B1,B2: Broker 1 returns and syncs as follower
 ```
 
-Leader election của partition do controller điều phối. Đây là quá trình khác với việc bầu **active controller** của cluster. Active controller là thành phần quản lý metadata và điều phối thay đổi trạng thái; partition leader là replica phục vụ một partition cụ thể. Trong KRaft, controller quorum dùng Raft để bầu controller leader, còn controller leader thực hiện các thay đổi metadata và partition leadership.
+Partition leader election is coordinated by the controller. This is distinct from electing the cluster's **active controller**. The active controller manages metadata and coordinates state transitions; a partition leader is the replica serving a specific partition. In KRaft, the controller quorum uses Raft to elect the controller leader, and that controller leader executes metadata changes and partition leadership transitions.
 
-## 3. Kafka phát hiện broker lỗi như thế nào?
+## 3. How does Kafka detect a failed broker?
 
-Cơ chế phát hiện phụ thuộc metadata mode và phiên bản Kafka:
+Detection depends on metadata mode and Kafka version:
 
-- **Kafka dùng ZooKeeper (kiến trúc cũ):** broker duy trì session với ZooKeeper. Khi session hết hạn hoặc broker bị đánh dấu không còn hoạt động, controller xử lý sự kiện và thực hiện các thay đổi leadership cần thiết.
-- **Kafka dùng KRaft:** broker gửi heartbeat tới controller theo cơ chế quản lý broker registration. Nếu controller không nhận heartbeat trong thời gian session cho phép, broker có thể bị đánh dấu fenced/unavailable và các partition leader liên quan được xử lý.
+- **Kafka with ZooKeeper (legacy architecture):** brokers maintain a session with ZooKeeper. When the session expires or the broker is marked down, the controller processes the event and performs necessary leadership transitions.
+- **Kafka with KRaft:** brokers send heartbeats to the controller under broker registration management. If the controller does not receive a heartbeat within the allowed session timeout, the broker may be marked fenced/unavailable and affected partition leaders are transitioned.
 
-Không nên nhầm heartbeat broker với heartbeat consumer group. Consumer gửi heartbeat đến group coordinator để duy trì tư cách thành viên trong group; broker heartbeat trong KRaft phục vụ quản lý trạng thái broker với controller. Hai luồng có mục đích và timeout riêng.
+Do not confuse broker heartbeats with consumer group heartbeats. Consumers send heartbeats to the group coordinator to maintain group membership; broker heartbeats in KRaft manage broker status with the controller. The two streams have separate purposes and timeouts.
 
-Các yếu tố ảnh hưởng đến thời gian phát hiện:
+Factors affecting detection time:
 
-- Khoảng thời gian heartbeat và session timeout được cấu hình cho cơ chế cluster đang dùng.
-- `replica.lag.time.max.ms` ảnh hưởng thời gian follower có thể không tiến triển trước khi bị xem là out of sync và bị loại khỏi ISR; đây là timeout về replication progress, không phải broker failure detection timeout.
-- Tình trạng mạng giữa broker và controller, packet loss hoặc network partition.
-- CPU, GC pause hoặc tải quá cao làm heartbeat bị trễ.
-- Khả năng hoạt động của active controller và controller quorum.
-- Thời gian controller xử lý sự kiện broker failure và cập nhật metadata.
+- Configured heartbeat intervals and session timeouts for the cluster mode in use.
+- `replica.lag.time.max.ms` affects how long a follower can stop progressing before being considered out of sync and removed from ISR; this is a replication progress timeout, not a broker failure detection timeout.
+- Network conditions between brokers and controller, packet loss, or network partitions.
+- CPU, GC pauses, or heavy load delaying heartbeats.
+- Health of the active controller and controller quorum.
+- Time taken by the controller to process broker failure events and propagate metadata updates.
 
-Timeout quá ngắn có thể tạo false positive khi mạng hoặc GC tạm thời chậm, gây bầu leader không cần thiết. Timeout quá dài làm partition chờ lâu hơn khi broker thực sự chết. Cần chọn theo môi trường và kiểm chứng bằng thử nghiệm failure thực tế; không có một giá trị duy nhất phù hợp cho mọi cluster.
+Too short a timeout can create false positives during transient network or GC slowdowns, triggering unnecessary leader elections. Too long a timeout makes partitions wait longer when a broker genuinely dies. Choose based on your environment and validate with real failure testing; no single value fits every cluster.
 
-Không nên đồng nhất hai tình huống: broker heartbeat/session timeout quyết định khi nào controller xem broker là không hoạt động; `replica.lag.time.max.ms` quyết định khi nào follower không theo kịp bị loại khỏi ISR. Follower bị loại khỏi ISR vẫn có thể còn chạy và tiếp tục fetch để bắt kịp.
+Do not conflate two mechanisms: broker heartbeat/session timeout decides when the controller considers a broker inactive; `replica.lag.time.max.ms` decides when a lagging follower is removed from the ISR. A follower removed from the ISR may still be running and actively fetching to catch up.
 
-## 4. Chọn leader mới từ ISR
+## 4. Electing a new leader from the ISR
 
-Khi leader lỗi, Kafka ưu tiên chọn replica thuộc ISR để đảm bảo replica mới có dữ liệu đã commit theo high watermark. Controller điều phối thay đổi leadership, cập nhật leader epoch và công bố metadata để các broker/client biết leader mới.
+When a leader fails, Kafka prefers electing a replica in the ISR to ensure the new leader holds data committed up to the high watermark. The controller coordinates the leadership change, increments the leader epoch, and publishes metadata so brokers and clients learn the new leader.
 
-Ví dụ trước sự cố:
+Example before failure:
 
-| Replica | Broker | Trạng thái | Log end offset (minh họa) |
+| Replica | Broker | State | Log end offset (illustrative) |
 |---|---:|---|---:|
 | Leader | 1 | ISR | 1200 |
 | Follower | 2 | ISR | 1200 |
 | Follower | 3 | ISR | 1198 |
 
-Giả sử high watermark đã là 1198. Broker 1 lỗi. Broker 2 hoặc broker 3 trong ISR có thể được chọn làm leader mới; replica được chọn phải có toàn bộ dữ liệu đã commit trước high watermark. Các record sau high watermark có thể chưa được xem là committed và có thể bị truncate/điều chỉnh theo log của leader mới khi replica đồng bộ.
+Suppose the high watermark was 1198. Broker 1 fails. Broker 2 or broker 3 in the ISR can be elected as the new leader; the chosen replica must hold all committed data prior to the high watermark. Records past the high watermark might not yet be considered committed and may be truncated/aligned with the new leader's log during synchronization.
 
-Khi leader thay đổi, leader epoch tăng. Epoch giúp broker nhận biết request hoặc log state thuộc leadership cũ, ngăn replica cũ tiếp tục đóng vai trò leader hợp lệ sau khi đã bị fencing. Follower khi bắt kịp leader mới có thể cần kiểm tra epoch và điều chỉnh phần log chưa thống nhất.
+When leadership changes, the leader epoch increments. Epochs help brokers identify requests or log states belonging to old leadership, preventing a stale replica from continuing as a valid leader after being fenced. Followers catching up with the new leader may need to check epochs and align any divergent log tails.
 
-Nếu một broker lỗi chỉ đang giữ follower, partition vẫn có thể tiếp tục ghi/đọc qua leader hiện tại. Tuy nhiên, ISR có thể giảm và mức chịu lỗi tiếp theo thấp hơn. Vì vậy, broker follower chết thường là sự cố durability/capacity trước khi trở thành sự cố availability.
+If a failed broker only hosted follower replicas, partitions can continue serving reads and writes through their current leaders. However, the ISR may shrink and tolerance for further failures drops. Hence, losing a follower broker is primarily a durability/capacity event before it becomes an availability outage.
 
-## 5. Khi không còn replica nào trong ISR
+## 5. When no replicas remain in the ISR
 
-Trường hợp khó hơn xảy ra khi tất cả replica trong ISR đều không khả dụng. Ví dụ RF=3 nhưng broker giữ leader và follower trong ISR đều lỗi; replica còn lại đã tụt khỏi ISR.
+A harder case arises when all replicas in the ISR become unavailable. For instance, with RF=3, both the leader broker and the in-sync follower fail; the remaining replica had already fallen out of ISR.
 
-Kafka có hai hướng xử lý tùy cấu hình `unclean.leader.election.enable`:
+Kafka has two ways to handle this depending on `unclean.leader.election.enable`:
 
-| Cấu hình | Hành vi | Đánh đổi |
+| Configuration | Behavior | Trade-off |
 |---|---|---|
-| `false` | Không bầu replica ngoài ISR làm leader; partition có thể offline cho đến khi replica ISR trở lại | Bảo vệ dữ liệu đã commit tốt hơn, nhưng thời gian unavailable dài hơn |
-| `true` | Có thể bầu replica ngoài ISR khi không có replica ISR khả dụng | Tăng cơ hội phục vụ lại nhanh hơn, nhưng có thể mất record đã được xác nhận trước đó |
+| `false` | Do not elect an out-of-ISR replica as leader; the partition can stay offline until an ISR replica returns | Better protection for committed data, but longer outage duration |
+| `true` | Can elect an out-of-ISR replica when no ISR replica is available | Higher chance of restoring service faster, but previously acknowledged records may be lost |
 
-**Unclean leader election** là việc bầu một replica không thuộc ISR làm leader. Replica đó có thể thiếu những record đã có trên leader cũ. Khi nó trở thành leader và các replica khác đồng bộ theo log mới, dữ liệu không có trên replica được chọn có thể bị mất vĩnh viễn.
+**Unclean leader election** is electing a replica outside the ISR as leader. That replica may be missing records that existed on the old leader. When it becomes leader and other replicas sync to the new log, data absent on the chosen replica can be permanently lost.
 
-Ví dụ:
+Example:
 
-- Broker 1 là leader, broker 2 là follower trong ISR, broker 3 đã bị loại khỏi ISR vì tụt lag.
-- Broker 1 và broker 2 cùng mất kết nối.
-- Nếu unclean election tắt, partition chờ một replica ISR trở lại.
-- Nếu unclean election bật, broker 3 có thể được bầu dù log của nó thiếu một số record.
+- Broker 1 is leader, broker 2 is an in-sync follower, broker 3 was removed from the ISR due to lag.
+- Broker 1 and broker 2 both lose connectivity.
+- If unclean election is disabled, the partition waits for an ISR replica to return.
+- If unclean election is enabled, broker 3 can be elected even though its log is missing some records.
 
-Với dữ liệu đơn hàng, thanh toán hoặc ledger, mất record đã xác nhận thường nghiêm trọng hơn một khoảng gián đoạn. Vì vậy, production thường ưu tiên `unclean.leader.election.enable=false`, kết hợp replication factor, rack awareness, ISR monitoring và backup/reconciliation phù hợp. Chỉ cân nhắc unclean election khi yêu cầu availability vượt trội hơn durability và nghiệp vụ chấp nhận nguy cơ mất dữ liệu.
+For orders, payments, or ledger data, losing acknowledged records is usually worse than a temporary outage. Production clusters therefore commonly prefer `unclean.leader.election.enable=false`, paired with appropriate replication factor, rack awareness, ISR monitoring, and backup/reconciliation. Only consider unclean election when availability strictly outweighs durability and the business accepts potential data loss.
 
-## 6. `acks`, `min.insync.replicas` và replication factor
+## 6. `acks`, `min.insync.replicas`, and replication factor
 
-Leader election chỉ an toàn khi replication policy được thiết kế phù hợp trước khi broker lỗi. Ba cấu hình cần xem cùng nhau:
+Leader election is safe only when the replication policy is properly designed before a broker fails. Three configurations must be evaluated together:
 
-- **Replication factor (RF):** số replica được phân bổ cho partition. RF=3 thường cho phép cluster chịu được một broker lỗi mà vẫn còn hai bản sao, nếu replica nằm trên broker/rack độc lập.
-- **`min.insync.replicas`:** số replica tối thiểu phải có trong ISR để broker chấp nhận Produce request với `acks=all`.
-- **Producer `acks`:** mức xác nhận mà producer yêu cầu trước khi coi send thành công.
+- **Replication factor (RF):** number of replicas allocated per partition. RF=3 typically allows a cluster to survive one broker failure while keeping two copies, provided replicas sit on independent brokers/racks.
+- **`min.insync.replicas`:** minimum number of replicas required in the ISR for the broker to accept Produce requests with `acks=all`.
+- **Producer `acks`:** confirmation level the producer requires before considering a send successful.
 
-Ví dụ cấu hình topic RF=3, `min.insync.replicas=2` và producer `acks=all`:
+Example configuring a topic with RF=3, `min.insync.replicas=2`, and producer `acks=all`:
 
 ```java
-// Cấu hình producer
+// Producer configuration
 props.put(ProducerConfig.ACKS_CONFIG, "all");
 props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true");
 ```
 
 ```java
-// Cấu hình topic khi tạo bằng Admin API
+// Topic configuration when creating via Admin API
 Map<String, String> configs = Map.of(
         TopicConfig.MIN_IN_SYNC_REPLICAS_CONFIG, "2",
         TopicConfig.UNCLEAN_LEADER_ELECTION_ENABLE_CONFIG, "false");
@@ -153,44 +153,44 @@ NewTopic orders = new NewTopic("orders", 12, (short) 3)
         .configs(configs);
 ```
 
-Với ba replica và `min.insync.replicas=2`, nếu một follower chết và ISR còn hai replica, producer `acks=all` vẫn có thể ghi khi hai replica đó đáp ứng điều kiện xác nhận. Nếu ISR chỉ còn một replica, broker từ chối ghi với lỗi như `NOT_ENOUGH_REPLICAS` thay vì xác nhận một bản ghi không đạt chính sách tối thiểu. Nếu ISR giảm trong khi request đang xử lý, producer cũng có thể nhận lỗi liên quan đến việc không đủ replica sau append.
+With three replicas and `min.insync.replicas=2`, if one follower dies and two replicas remain in the ISR, `acks=all` producers can continue writing as long as both replicas satisfy confirmation rules. If only one replica remains in the ISR, the broker rejects writes with errors such as `NOT_ENOUGH_REPLICAS` rather than confirming a record below the minimum policy. If the ISR shrinks mid-flight, producers may also receive errors indicating insufficient replicas after append.
 
-So sánh các lựa chọn:
+Comparing options:
 
-| Producer setting | Hành vi xác nhận | Rủi ro/giới hạn |
+| Producer setting | Confirmation behavior | Risks/limitations |
 |---|---|---|
-| `acks=0` | Không chờ broker acknowledgement | Producer không biết chắc record đã được ghi hay chưa |
-| `acks=1` | Chờ leader append | Nếu leader lỗi trước khi follower sao chép, record chưa replicate có thể mất khi leader mới được bầu |
-| `acks=all` | Chờ các replica hiện thuộc ISR theo điều kiện replication | Cần ISR đủ `min.insync.replicas`; request có thể thất bại khi thiếu replica |
+| `acks=0` | Does not wait for broker acknowledgement | Producer cannot be sure whether records were written |
+| `acks=1` | Waits for leader append | If the leader fails before followers copy, unreplicated records can be lost on new leader election |
+| `acks=all` | Waits for replicas currently in the ISR per replication conditions | Requires ISR to meet `min.insync.replicas`; requests may fail when replicas are missing |
 
-`acks=all` không có nghĩa phải chờ mọi replica từng được cấu hình trong RF nếu một số replica đã bị loại khỏi ISR. `min.insync.replicas` đặt ngưỡng tối thiểu cho số replica trong ISR khi ghi. Để đạt durability mong muốn, cần kết hợp cả hai và theo dõi ISR.
+`acks=all` does not mean waiting for every replica ever configured in RF if some replicas have been removed from the ISR. `min.insync.replicas` enforces the minimum ISR size for writes. To achieve desired durability, combine both and monitor the ISR.
 
-Replication factor cũng cần đặt theo số broker và rack. RF=3 trên ba broker cùng một rack không bảo vệ tốt trước sự cố mất cả rack. Dùng rack awareness để Kafka phân bổ replica qua các rack khác nhau khi cluster có cấu hình rack phù hợp.
+Replication factor should also match broker and rack counts. RF=3 on three brokers in the same rack does not protect well against a rack-wide failure. Use rack awareness so Kafka spreads replicas across different racks when the cluster is configured with rack metadata.
 
-## 7. Controlled shutdown và preferred leader election
+## 7. Controlled shutdown and preferred leader election
 
 ### Controlled shutdown
 
-Khi cần bảo trì broker, hãy shutdown có kiểm soát để Kafka có cơ hội chuyển leadership sang broker khác trước khi tiến trình dừng. Việc này giảm số partition phải trải qua failover bất ngờ và tránh tạo nhiều lỗi leader đồng thời.
+When broker maintenance is needed, perform a controlled shutdown so Kafka has a chance to transfer leadership to other brokers before the process stops. This reduces the number of partitions undergoing sudden failover and avoids triggering numerous simultaneous leader errors.
 
-Một quy trình bảo trì điển hình:
+A typical maintenance workflow:
 
-1. Kiểm tra ISR và tình trạng replica của broker sắp dừng.
-2. Xác nhận cluster còn đủ broker và rack để giữ replication factor, `min.insync.replicas`.
-3. Dùng cơ chế graceful/controlled shutdown phù hợp với cách vận hành cluster và phiên bản Kafka.
-4. Chờ leadership được chuyển và partition không còn leader trên broker sắp dừng.
-5. Thực hiện bảo trì, khởi động lại broker và chờ replica bắt kịp ISR.
-6. Kiểm tra under-replicated partitions và leader distribution trước khi tiếp tục bảo trì broker khác.
+1. Check ISR and replica health on the broker about to stop.
+2. Confirm the cluster has enough remaining brokers and racks to preserve replication factor and `min.insync.replicas`.
+3. Use graceful/controlled shutdown appropriate for your cluster operations and Kafka version.
+4. Wait until leadership transfers off and no partitions remain led by the stopping broker.
+5. Perform maintenance, restart the broker, and wait for replicas to catch up into the ISR.
+6. Verify under-replicated partitions and leader distribution before moving on to maintain another broker.
 
-Không dừng đồng thời nhiều broker nếu việc đó làm mất quorum replication của các partition. Tránh kill process cưỡng bức khi có thể shutdown bình thường; trường hợp mất điện hoặc process crash vẫn cần cơ chế leader election tự động.
+Do not stop multiple brokers simultaneously if doing so breaks replication quorum for partitions. Avoid force-killing processes when normal shutdown is possible; automatic leader election still remains essential for power outages or process crashes.
 
 ### Preferred leader election
 
-Replica đứng đầu danh sách replica assignment của partition thường là **preferred replica**. Sau failover, leader có thể chuyển sang follower khác. Khi broker ban đầu quay lại và replica bắt kịp, Kafka có thể chuyển leadership về preferred replica theo cơ chế auto leader rebalance hoặc thao tác preferred election.
+The first replica in a partition's replica assignment list is typically the **preferred replica**. After failover, leadership may shift to another follower. Once the original broker returns and its replica catches up, Kafka can move leadership back to the preferred replica via automatic leader rebalancing or a manual preferred election.
 
-Preferred leader election nhằm cân bằng leadership theo replica assignment; nó không phải cách xử lý broker failure ban đầu. Việc chuyển leader về preferred replica cần cân nhắc tải, ISR và thời điểm để tránh gây thêm biến động.
+Preferred leader election aims to balance leadership per replica assignment; it is not the initial response to a broker failure. Moving leadership back to the preferred replica should consider load, ISR, and timing to avoid unnecessary churn.
 
-Ví dụ lệnh yêu cầu preferred election cho một partition:
+Example command requesting preferred election for one partition:
 
 ```bash
 kafka-leader-election.sh \
@@ -200,56 +200,56 @@ kafka-leader-election.sh \
   --partition 2
 ```
 
-Cú pháp chi tiết và khả năng dùng lệnh có thể khác theo phiên bản Kafka. Trước khi thực hiện, kiểm tra replica assignment, ISR và tình trạng broker; preferred election không thể đưa partition về trạng thái khỏe nếu replica đích chưa sẵn sàng.
+Exact syntax and options may vary across Kafka versions. Before running it, inspect replica assignment, ISR, and broker health; preferred election cannot make a partition healthy if the target replica is not ready.
 
-## 8. Thời gian gián đoạn được tạo bởi những thành phần nào?
+## 8. What components make up outage duration?
 
-Không có một con số cố định cho thời gian gián đoạn của leader election. Có thể mô hình hóa gần đúng:
+There is no single fixed number for leader election outage duration. It can be approximated as:
 
 \[
 T_{outage} \approx T_{detect} + T_{elect} + T_{metadata} + T_{client}
 \]
 
-Trong đó:
+Where:
 
-| Thành phần | Điều quyết định |
+| Component | Determining factors |
 |---|---|
-| `T_detect` | Heartbeat/session timeout, network delay, GC pause và tải controller |
-| `T_elect` | Số partition cần chuyển leader, ISR availability và thời gian controller xử lý |
-| `T_metadata` | Metadata update được công bố và truyền tới broker/client |
-| `T_client` | Client phát hiện lỗi, refresh metadata, backoff, retry và reconnect |
+| `T_detect` | Heartbeat/session timeout, network delay, GC pauses, and controller load |
+| `T_elect` | Number of partitions needing leader changes, ISR availability, and controller processing time |
+| `T_metadata` | Metadata updates published and propagated to brokers/clients |
+| `T_client` | Client error detection, metadata refresh, backoff, retry, and reconnect |
 
-Đây là mô hình để phân tích chứ không phải phép cộng chính xác tuyệt đối. Một số bước có thể diễn ra song song; client khác nhau có thể phục hồi ở thời điểm khác nhau. Producer có thể tiếp tục gửi partition khỏe trong khi một partition đang bầu leader mới.
+This is an analytical model rather than an exact additive formula. Some steps happen in parallel; different clients may recover at different times. Producers can keep sending to healthy partitions while a single partition is electing a new leader.
 
-Các yếu tố thường làm outage dài hơn:
+Factors that commonly lengthen outages:
 
-- Broker failure detection timeout quá dài hoặc network partition không rõ ràng.
-- Active controller quá tải hoặc controller quorum KRaft không đạt quorum.
-- Không còn replica ISR khả dụng và unclean election bị tắt.
-- Metadata propagation chậm hoặc client kết nối sai `advertised.listeners`.
-- Producer retry/backoff/timeout không phù hợp; ứng dụng có timeout tổng ngắn hơn thời gian failover.
-- Nhiều partition cùng mất leader khiến controller và client phải xử lý nhiều thay đổi đồng thời.
+- Broker failure detection timeouts set too high, or ambiguous network partitions.
+- Overloaded active controller or KRaft controller quorum lacking majority.
+- No available ISR replicas with unclean election disabled.
+- Slow metadata propagation or clients connecting to misconfigured `advertised.listeners`.
+- Poorly tuned producer retry/backoff/timeout settings; applications using an overall timeout shorter than failover duration.
+- Many partitions losing their leader at once, forcing the controller and clients to process bulk changes concurrently.
 
-Phân biệt hai trạng thái:
+Distinguish two states:
 
-- **Partition unavailable:** chưa có leader hợp lệ nên Produce/Fetch không thể tiếp tục bình thường.
-- **Partition available nhưng degraded:** leader mới đã hoạt động nhưng ISR nhỏ hơn RF, nên khả năng chịu lỗi tiếp theo giảm và ghi có thể bị từ chối nếu ISR thấp hơn `min.insync.replicas`.
+- **Partition unavailable:** no valid leader exists, so Produce/Fetch cannot proceed normally.
+- **Partition available yet degraded:** a new leader is active, yet ISR is smaller than RF, lowering tolerance for another failure and potentially rejecting writes if ISR falls below `min.insync.replicas`.
 
-Một broker có thể được phục hồi nhưng partition vẫn chưa trở lại trạng thái khỏe vì follower cần thời gian catch up. Vì vậy, đo thời gian leader election và thời gian phục hồi đầy đủ của ISR là hai chỉ số khác nhau.
+A broker may be restored while partitions are still not fully healthy because followers need time to catch up. Therefore, measuring leader election duration and measuring full ISR recovery time are two different metrics.
 
-## 9. Client xử lý lỗi leader và retry
+## 9. Client handling of leader errors and retries
 
-Producer và consumer Kafka client có cơ chế metadata refresh và retry cho nhiều lỗi transient. Khi broker cũ không còn là leader, client có thể nhận các lỗi như:
+Kafka producer and consumer clients include metadata refresh and retry mechanisms for many transient errors. When an old broker is no longer the leader, clients may receive errors such as:
 
-- `NOT_LEADER_OR_FOLLOWER`: request gửi tới broker không còn giữ vai trò leader/follower phù hợp.
-- `LEADER_NOT_AVAILABLE`: partition tạm thời chưa có leader được công bố.
-- `NOT_ENOUGH_REPLICAS`: ISR không đạt ngưỡng tối thiểu cho Produce.
-- `NOT_ENOUGH_REPLICAS_AFTER_APPEND`: điều kiện replication không còn đáp ứng sau khi append đã diễn ra.
-- `REQUEST_TIMED_OUT`: request không hoàn tất trong thời gian client chờ.
+- `NOT_LEADER_OR_FOLLOWER`: request sent to a broker that no longer holds the appropriate leader/follower role.
+- `LEADER_NOT_AVAILABLE`: partition temporarily has no published leader.
+- `NOT_ENOUGH_REPLICAS`: ISR does not meet the minimum threshold for Produce.
+- `NOT_ENOUGH_REPLICAS_AFTER_APPEND`: replication condition is no longer satisfied after append occurred.
+- `REQUEST_TIMED_OUT`: request did not complete within the client's wait time.
 
-Kafka client có thể tự refresh metadata và retry các lỗi được xem là retriable. Ứng dụng cần cấu hình timeout đủ dài cho failover dự kiến và không tự retry vô hạn ở nhiều tầng cùng lúc.
+Kafka clients can automatically refresh metadata and retry errors classified as retriable. Applications should configure timeouts long enough for expected failover and avoid stacked infinite retries across multiple layers.
 
-Ví dụ producer Java:
+Java producer example:
 
 ```java
 props.put(ProducerConfig.ACKS_CONFIG, "all");
@@ -260,78 +260,78 @@ props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 120_000);
 props.put(ProducerConfig.RETRY_BACKOFF_MS_CONFIG, 200);
 ```
 
-Các giá trị trên chỉ minh họa cách đặt một khoảng chờ retry. `delivery.timeout.ms` giới hạn tổng thời gian producer cố gắng giao record, gồm batching và retry; nếu failover kéo dài hơn, send vẫn có thể thất bại. Cần chọn theo SLA và phiên bản client. Khi idempotence bật, giữ cấu hình retry và in-flight request tương thích với yêu cầu thứ tự; Kafka client hiện đại tự áp dụng một số ràng buộc cấu hình khi idempotence được bật.
+These values only illustrate setting a retry wait window. `delivery.timeout.ms` bounds total time the producer tries to deliver a record, including batching and retries; if failover lasts longer, sending can still fail. Choose values based on SLA and client version. When idempotence is enabled, keep retry and in-flight settings compatible with ordering requirements; modern Kafka clients automatically enforce certain configuration constraints when idempotence is on.
 
-Với consumer, khi leader đổi, client có thể refresh metadata và tiếp tục Fetch từ offset đã commit hoặc vị trí hiện tại theo semantics của consumer. Leader election của partition không nhất thiết đồng nghĩa consumer group rebalance; rebalance chủ yếu xảy ra khi thành viên group hoặc assignment thay đổi. Nếu ứng dụng xử lý record rồi mới commit offset, record có thể được xử lý lại sau lỗi; hãy làm side effect idempotent.
+For consumers, when leadership changes, the client can refresh metadata and resume fetching from committed offsets or current position per consumer semantics. Partition leader election does not automatically trigger a consumer group rebalance; rebalances occur primarily when group membership or assignments change. If an application processes a record before committing its offset, the record may be reprocessed after a failure; keep side effects idempotent.
 
-## 10. Theo dõi leader election và sức khỏe replication
+## 10. Monitoring leader election and replication health
 
-Các metric thường dùng để phát hiện failover và suy giảm replication:
+Common metrics for detecting failover and replication degradation:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `OfflinePartitionsCount` | Số partition hiện không có leader khả dụng |
-| `UnderReplicatedPartitions` | Số partition có replica chưa theo kịp replication |
-| `UnderMinIsrPartitionCount` | Số partition có ISR thấp hơn ngưỡng `min.insync.replicas` (nếu metric được cung cấp ở phiên bản/exporter) |
-| `IsrShrinksPerSec` | Tốc độ replica bị loại khỏi ISR |
-| `IsrExpandsPerSec` | Tốc độ replica được thêm trở lại ISR |
-| `LeaderElectionRateAndTimeMs` | Tần suất và thời gian xử lý leader election |
-| `UncleanLeaderElectionsPerSec` | Số lần unclean election; cần cảnh báo nghiêm trọng nếu tăng |
+| `OfflinePartitionsCount` | Number of partitions currently lacking an available leader |
+| `UnderReplicatedPartitions` | Number of partitions with replicas behind in replication |
+| `UnderMinIsrPartitionCount` | Number of partitions with ISR below `min.insync.replicas` (when exposed by version/exporter) |
+| `IsrShrinksPerSec` | Rate at which replicas are removed from ISR |
+| `IsrExpandsPerSec` | Rate at which replicas are added back to ISR |
+| `LeaderElectionRateAndTimeMs` | Frequency and duration of leader elections |
+| `UncleanLeaderElectionsPerSec` | Count of unclean elections; trigger critical alerts if this increases |
 
-Tên metric group và cách expose phụ thuộc phiên bản Kafka và exporter. Nên xác minh JMX metric thực tế trong cluster trước khi cấu hình alert.
+Metric group names and exposure vary by Kafka version and exporter. Verify actual JMX metrics in your cluster before configuring alerts.
 
-Các lệnh kiểm tra thường dùng:
+Common diagnostic commands:
 
 ```bash
-# Xem leader, replica và ISR của topic
+# Inspect topic leader, replicas, and ISR
 kafka-topics.sh --bootstrap-server broker-1:9092 \
   --describe --topic orders
 
-# Xem trạng thái controller quorum trong KRaft
+# Inspect controller quorum status in KRaft
 kafka-metadata-quorum.sh --bootstrap-server broker-1:9092 describe --status
 ```
 
-Khi điều tra một partition, đối chiếu leader, replicas, ISR, offline partitions, broker log và controller log theo cùng mốc thời gian. Nếu ISR co lại liên tục, hãy kiểm tra disk latency, network giữa broker, GC pause, replication fetch lag và phân bổ partition trước khi chỉ tăng timeout.
+When investigating a partition, correlate leader, replicas, ISR, offline partitions, broker logs, and controller logs along the same timeline. If the ISR shrinks repeatedly, check disk latency, inter-broker network, GC pauses, replication fetch lag, and partition distribution before merely increasing timeouts.
 
-## 11. Runbook khi broker đang giữ leader bị lỗi
+## 11. Runbook when a leader broker fails
 
-Khi cảnh báo broker down hoặc partition offline, có thể làm theo trình tự:
+When a broker-down or offline-partition alert fires, follow this sequence:
 
-1. **Xác định phạm vi:** broker nào lỗi, partition nào mất leader, có bao nhiêu `OfflinePartitionsCount` và `UnderReplicatedPartitions`.
-2. **Kiểm tra controller:** xác định active controller và trạng thái controller quorum KRaft; nếu quorum mất, xử lý control plane trước.
-3. **Kiểm tra ISR:** với từng partition bị ảnh hưởng, xác định còn replica ISR nào đang hoạt động.
-4. **Kiểm tra election policy:** xác nhận `unclean.leader.election.enable`; không bật unclean election tùy tiện để làm partition online.
-5. **Theo dõi leader mới:** xác nhận leader/epoch/metadata đã cập nhật và client có thể refresh metadata.
-6. **Kiểm tra producer/consumer:** theo dõi lỗi retriable, timeout, retry rate, consumer lag và side effect bị xử lý lặp.
-7. **Khôi phục broker:** sửa nguyên nhân phần cứng/mạng/process, khởi động broker và chờ replica catch up vào ISR.
-8. **Xác nhận cluster khỏe:** kiểm tra ISR trở lại, under-replicated/offline partition về mức mong muốn và leader distribution cân bằng.
-9. **Đối soát dữ liệu:** nếu có unclean election hoặc acknowledgement yếu, đối chiếu dữ liệu nghiệp vụ với nguồn chuẩn để phát hiện record bị mất hoặc trạng thái lệch.
+1. **Determine scope:** which broker failed, which partitions lost leaders, and how many `OfflinePartitionsCount` and `UnderReplicatedPartitions` exist.
+2. **Check the controller:** identify the active controller and KRaft controller quorum state; if quorum is lost, stabilize the control plane first.
+3. **Check ISR:** for each affected partition, identify which ISR replicas remain active.
+4. **Verify election policy:** check `unclean.leader.election.enable`; do not enable unclean election arbitrarily to bring partitions online.
+5. **Track new leaders:** confirm leaders, epochs, and metadata updated and clients can refresh metadata.
+6. **Check producers/consumers:** monitor retriable errors, timeouts, retry rates, consumer lag, and duplicate side-effect processing.
+7. **Recover the broker:** fix hardware/network/process issues, start the broker, and wait for replicas to catch up into the ISR.
+8. **Confirm cluster health:** verify ISR recovery, under-replicated/offline partitions back to desired levels, and balanced leader distribution.
+9. **Reconcile data:** if unclean election or weak acknowledgement occurred, reconcile business data against authoritative sources to spot lost records or state drift.
 
-Không xóa log directory hoặc thay đổi replica assignment trong lúc điều tra nếu chưa xác định rõ hậu quả. Xóa log có thể làm mất bản sao dữ liệu cuối cùng của partition và biến sự cố có thể phục hồi thành mất dữ liệu.
+Do not delete log directories or alter replica assignments during investigation without clearly understanding the consequences. Deleting logs can destroy the last remaining copy of a partition's data and turn a recoverable outage into permanent data loss.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-- **“RF=3 nghĩa là luôn có ba bản sao sẵn sàng.”** RF là số replica được phân bổ; ISR thực tế có thể ít hơn.
-- **“Leader lỗi thì follower bất kỳ cũng có thể lên leader an toàn.”** Kafka ưu tiên ISR; replica ngoài ISR có thể thiếu record đã commit.
-- **“`acks=all` luôn chờ mọi replica đã khai báo trong RF.”** Nó chờ các replica trong ISR theo điều kiện cấu hình; `min.insync.replicas` đặt ngưỡng tối thiểu.
-- **“Leader election và controller election là một.”** Controller leader điều phối metadata; partition leader phục vụ partition.
-- **“Broker quay lại là partition lập tức đủ replication.”** Replica cần catch up trước khi trở lại ISR.
-- **“Unclean election chỉ làm giảm độ bền một chút.”** Nó có thể làm mất record đã được xác nhận và gây log truncation ở replica khác.
-- **“Consumer group luôn rebalance khi partition leader đổi.”** Leader đổi không tự động đồng nghĩa assignment của consumer group thay đổi.
-- **“Thời gian election chính là thời gian ứng dụng gián đoạn.”** Client refresh metadata, retry, timeout và xử lý lại cũng ảnh hưởng thời gian phục hồi quan sát được.
+- **"RF=3 means three replicas are always available."** RF is the number of allocated replicas; actual ISR can be smaller.
+- **"When a leader fails, any follower can safely take over as leader."** Kafka prefers ISR; out-of-ISR replicas may lack committed records.
+- **"`acks=all` always waits for every replica declared in RF."** It waits for replicas in the ISR per configured rules; `min.insync.replicas` sets the minimum threshold.
+- **"Leader election and controller election are the same thing."** The controller leader coordinates metadata; a partition leader serves a partition.
+- **"Once a broker returns, partitions immediately have full replication."** Replicas must catch up before rejoining the ISR.
+- **"Unclean election only slightly reduces durability."** It can lose acknowledged records and cause log truncation on other replicas.
+- **"Consumer groups always rebalance when a partition leader changes."** A leader change does not automatically change consumer group assignments.
+- **"Election time equals application outage duration."** Client metadata refresh, retries, timeouts, and reprocessing also affect observed recovery time.
 
-## 13. Checklist thiết kế và vận hành
+## 13. Design and operations checklist
 
-- [ ] RF đủ lớn và replica được phân bổ qua các broker/rack độc lập.
-- [ ] `min.insync.replicas` và producer `acks=all` phù hợp với durability cần đạt.
-- [ ] `unclean.leader.election.enable` được đặt theo ưu tiên durability/availability và có người chịu trách nhiệm phê duyệt thay đổi.
-- [ ] Theo dõi ISR shrink/expand, offline partitions, under-replicated partitions và unclean election.
-- [ ] Heartbeat/session timeout phù hợp với độ trễ mạng, GC và tải controller.
-- [ ] `replica.lag.time.max.ms` phù hợp với replication latency và tốc độ ghi thực tế.
-- [ ] Controller quorum KRaft được giám sát độc lập với broker data plane.
-- [ ] Producer timeout/retry đủ cho failover dự kiến; consumer xử lý idempotent và commit offset đúng thời điểm.
-- [ ] Có quy trình controlled shutdown, rolling maintenance và preferred leader election.
-- [ ] Có runbook khôi phục broker, kiểm tra ISR, metadata và đối soát dữ liệu.
-- [ ] Đã diễn tập broker crash, network partition và mất rack trong môi trường thử nghiệm.
+- [ ] RF is large enough and replicas are distributed across independent brokers/racks.
+- [ ] `min.insync.replicas` and producer `acks=all` align with target durability.
+- [ ] `unclean.leader.election.enable` is set per durability/availability priority with clear change approval ownership.
+- [ ] ISR shrink/expand, offline partitions, under-replicated partitions, and unclean elections are monitored.
+- [ ] Heartbeat/session timeouts fit network latency, GC, and controller load.
+- [ ] `replica.lag.time.max.ms` matches actual replication latency and write throughput.
+- [ ] KRaft controller quorum is monitored independently from the broker data plane.
+- [ ] Producer timeouts/retries cover expected failover duration; consumers process idempotently and commit offsets at the right point.
+- [ ] Procedures exist for controlled shutdown, rolling maintenance, and preferred leader election.
+- [ ] Runbooks exist for broker recovery, ISR/metadata checks, and data reconciliation.
+- [ ] Broker crashes, network partitions, and rack losses have been drilled in test environments.
 
-Leader election giúp Kafka tiếp tục phục vụ partition sau khi broker lỗi nếu còn replica phù hợp. Khả năng phục hồi an toàn phụ thuộc ISR, high watermark, leader epoch, replication factor, `acks`, `min.insync.replicas` và controller. Muốn giảm thời gian gián đoạn mà vẫn giữ dữ liệu, cần thiết kế replication từ đầu, theo dõi trạng thái ISR và diễn tập cả tình huống broker lẫn controller gặp sự cố.
+Leader election enables Kafka to continue serving partitions after broker failures whenever eligible replicas remain. Safe recovery relies on ISR, high watermark, leader epoch, replication factor, `acks`, `min.insync.replicas`, and the controller. To minimize outage duration without losing data, design replication properly upfront, monitor ISR health, and rehearse both broker and controller failure scenarios.

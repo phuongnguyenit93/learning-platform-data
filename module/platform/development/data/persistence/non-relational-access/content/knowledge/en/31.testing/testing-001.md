@@ -1,35 +1,35 @@
-# Kiểm thử đơn vị adapter mà không mô phỏng quá mức hành vi kho lưu trữ
+# Unit Testing Adapters Without Over-Mocking Storage Semantics
 
-## 1. Bài toán: test xanh nhưng dữ liệu production vẫn sai
+## 1. The Problem: Green Tests Yet Broken Production Data
 
-Một ứng dụng Java dùng MongoDB làm nguồn lưu Order, Redis để cache, Cassandra để ghi telemetry và Neo4j để truy vấn quan hệ. Đội phát triển kiểm thử adapter bằng Mockito. Trong unit test, mọi `find` đều trả document mong muốn, mọi `save` thành công, mọi `delete` xóa dữ liệu đúng như đã định nghĩa trong mock. Bộ kiểm thử có độ bao phủ dòng cao; tuy nhiên khi chạy thật, ứng dụng gặp những lỗi:
+A Java application uses MongoDB as the authoritative store for Orders, Redis for caching, Cassandra for writing telemetry, and Neo4j for relationship queries. The engineering team tests the adapters with Mockito. In unit tests, every `find` returns the expected document, every `save` succeeds, and every `delete` removes data exactly as defined in the mock. Line coverage is high; yet in production, the application hits these bugs:
 
-- MongoDB có duplicate key hoặc cập nhật `matchedCount=0`, nhưng mock luôn trả “đã cập nhật”.
-- Redis value thật đã hết TTL, nhưng fake cache chỉ lưu `Map` không bao giờ hết hạn.
-- Cassandra read không thấy write do consistency level và replication, nhưng fake luôn trả object vừa ghi.
-- Neo4j `MERGE` không đáp ứng kỳ vọng uniqueness khi chưa có constraint, nhưng mock luôn trả duy nhất một node.
-- Mất phản hồi mạng sau một write thành công làm ứng dụng retry, dẫn tới nhân đôi counter hoặc ghi đè revision mới.
+- MongoDB encounters a duplicate key or updates with `matchedCount=0`, yet the mock always returned "updated."
+- Real Redis values already expired past TTL, yet the fake cache stored an in-memory `Map` that never expires.
+- Cassandra reads fail to see writes due to consistency levels and replication, yet the fake always returned the object just written.
+- Neo4j `MERGE` violates uniqueness expectations without a constraint, yet the mock always returned a single node.
+- A dropped network response after a successful write triggers a retry, doubling a counter or overwriting a newer revision.
 
-Vấn đề **không phải dùng Mockito là sai**, mà là dùng mock để **tự quyết định kết quả của chính điều cần kiểm chứng**. Test như vậy có thể chứng minh một method gọi method khác, nhưng không chứng minh adapter làm việc đúng với kho lưu trữ.
+The issue is **not that using Mockito is wrong**, but using mocks to **decide the outcome of the exact thing you need to verify**. Such tests prove one method calls another, not that the adapter works properly with the storage engine.
 
-Bài học thuộc chương **Kiểm thử** trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát ứng dụng Java truy cập NoSQL dạng document, key–value, wide-column và graph với MongoDB, Redis, Cassandra, Neo4j; đồng thời xem xét index, consistency, transaction, scale và lỗi. Mục tiêu bài là xây dựng một **chiến lược kiểm thử nhiều lớp**: unit test nhanh cho logic adapter có thể kiểm soát, contract/integration test với kho thật cho semantics của driver/server, và fault/observability tests cho những điều cần chứng minh trong điều kiện thất bại.
+This lesson belongs to the **Testing** chapter in the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module examines Java applications accessing document, key–value, wide-column, and graph NoSQL stores with MongoDB, Redis, Cassandra, and Neo4j, while considering indexes, consistency, transactions, scaling, and failures. The goal of this lesson is to build a **layered testing strategy**: fast unit tests for controllable adapter logic, contract/integration tests with real stores for driver/server semantics, and fault/observability tests for guarantees under failure conditions.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Xác định **đơn vị trách nhiệm** của adapter và ranh giới giữa business port, adapter, driver và database.
-2. Chọn khi nào dùng stub, fake, mock, spy và khi nào cần **real database**.
-3. Unit test mapper/codec policy, query specification, key generation, validation, error classification và retry decision mà không giả lập toàn bộ DB.
-4. Hiểu vì sao mock `MongoCollection`/`FindIterable`/`MongoCursor` quá chi tiết tạo test mong manh.
-5. Viết contract/integration test dùng JUnit 5 và Testcontainers cho MongoDB; mở rộng phương pháp sang Redis, Cassandra, Neo4j.
-6. Kiểm thử các kết quả khó: update không match, duplicate key, TTL, optimistic concurrency, tombstone, eventual consistency, transaction rollback, retry sau unknown outcome.
-7. Tách test chạy nhanh hàng ngày khỏi test cần Docker/cluster nhưng không bỏ lỗ hổng hành vi.
-8. Đánh giá chất lượng test bằng **bất biến nghiệp vụ và kết quả quan sát được**, không chỉ bằng coverage hay số lời gọi mock.
+1. Identify the **unit of responsibility** of an adapter and the boundaries between business ports, adapters, drivers, and databases.
+2. Choose when to use stubs, fakes, mocks, spies, and when a **real database** is required.
+3. Unit test mapper/codec policies, query specifications, key generation, validation, error classification, and retry decisions without simulating the entire DB.
+4. Understand why over-mocking `MongoCollection`/`FindIterable`/`MongoCursor` creates brittle tests.
+5. Write contract/integration tests using JUnit 5 and Testcontainers for MongoDB; extend the approach to Redis, Cassandra, and Neo4j.
+6. Test hard outcomes: unmatched updates, duplicate keys, TTL, optimistic concurrency, tombstones, eventual consistency, transaction rollbacks, and retries after unknown outcomes.
+7. Separate fast daily tests from tests requiring Docker/clusters without leaving behavioral gaps.
+8. Evaluate test quality by **business invariants and observable outcomes**, not solely by coverage or mock invocation counts.
 
-## 2. Adapter nằm ở đâu trong ứng dụng Java?
+## 2. Where Does an Adapter Sit in a Java Application?
 
-### 2.1. Sơ đồ phụ thuộc
+### 2.1. Dependency Diagram
 
 ~~~mermaid
 flowchart LR
@@ -44,32 +44,32 @@ flowchart LR
     ADAPTER --> DRIVER --> DB
 ~~~
 
-**Port** mô tả năng lực mà domain cần, ví dụ `findById(tenantId, orderId)` hoặc `transitionIfVersionMatches(...)`. **Adapter** quyết định cách translate năng lực đó thành Mongo filters, Redis keys, CQL statements hoặc Cypher queries. **Driver** serialize/transport và **database** thực hiện lệnh với semantics thật.
+The **Port** describes the capability the domain needs, such as `findById(tenantId, orderId)` or `transitionIfVersionMatches(...)`. The **Adapter** decides how to translate that capability into Mongo filters, Redis keys, CQL statements, or Cypher queries. The **Driver** handles serialization/transport and the **database** executes commands with real semantics.
 
-Trong kiểm thử phải đặt câu hỏi: *điều nào nằm trong quyền kiểm soát của adapter, điều nào là hành vi của driver/database?*
+When testing, ask: *what is under the adapter's control, and what is driver/database behavior?*
 
-### 2.2. Ba lớp test khác nhau
+### 2.2. Three Distinct Test Layers
 
-| Lớp | Mục tiêu | Thay thế thành phần nào? | Điều không được kết luận |
+| Layer | Goal | What is replaced? | What must not be concluded |
 |---|---|---|---|
-| **Unit test domain** | Business policy, trạng thái, orchestration | Repository **port** bằng stub/mock có chủ đích | Mongo/Cassandra/Redis query đúng |
-| **Unit test adapter logic** | Mapping, query/filter construction, key codec, timeout/retry policy | Tách pure helpers; có thể stub dependency **ngoài** logic đang test | DB constraint, transaction, TTL hay replication thật |
-| **Adapter integration/contract test** | Driver + adapter + DB server cùng thực hiện đúng hợp đồng | Dùng DB test thật hoặc tương thích được kiểm chứng | Production cluster luôn có cùng latency/topology/failover |
+| **Domain unit test** | Business policies, state transitions, orchestration | Repository **port** via purposeful stub/mock | Mongo/Cassandra/Redis query is correct |
+| **Adapter logic unit test** | Mapping, query/filter construction, key codecs, timeout/retry policies | Extract pure helpers; stub dependencies **outside** the logic under test | Real DB constraints, transactions, TTL, or replication |
+| **Adapter integration/contract test** | Driver + adapter + DB server fulfill the contract together | Use a real test DB or verified compatible server | Production cluster always has identical latency/topology/failover |
 
-Thêm **system/fault test** cho multi-service consistency, Kafka/CDC, failover, network partitions hoặc data migration. Không phải mọi test nên khởi động cluster, nhưng những thuộc tính do database quyết định phải có **bằng chứng từ nơi thực thi thật**.
+Add **system/fault tests** for multi-service consistency, Kafka/CDC, failover, network partitions, or data migrations. Not every test should spin up a cluster, yet properties enforced by the database must have **evidence from where they actually execute**.
 
-### 2.3. Đừng nhầm “test adapter” với “mock nguyên adapter”
+### 2.3. Do Not Confuse "Testing the Adapter" with "Mocking the Whole Adapter"
 
-Nếu cần kiểm thử service gọi repository:
+If testing a service that calls a repository:
 
 ~~~text
 OrderService (subject under test)
     -> fake/stub OrderRepository port
 ~~~
 
-Đó là **unit test service** hợp lệ, chưa phải test implementation của Mongo adapter.
+That is a valid **service unit test**, not a test of the Mongo adapter implementation.
 
-Nếu cần kiểm thử adapter:
+If testing the adapter:
 
 ~~~text
 MongoOrderRepository (subject under test)
@@ -77,57 +77,57 @@ MongoOrderRepository (subject under test)
     -> disposable MongoDB instance
 ~~~
 
-Đó thường là **adapter integration test**. Có thể unit test mapper/filter helpers bên trong adapter, nhưng việc Mockito trả `first() = expectedDocument` không chứng minh câu Mongo filter thật lọc đúng tenant.
+That is usually an **adapter integration test**. You can unit test mappers/filter helpers inside the adapter, yet having Mockito return `first() = expectedDocument` does not prove the real Mongo filter isolates tenants correctly.
 
-### 2.4. Một test tốt bắt đầu từ hành vi quan sát được
+### 2.4. Good Tests Start from Observable Behavior
 
-Kỳ vọng ít giá trị:
+Low-value expectation:
 
 ~~~text
 verify(collection).find(any(Bson.class));
 verify(cursor).close();
 ~~~
 
-Kỳ vọng có giá trị hơn:
+Higher-value expectation:
 
 ~~~text
 Given:
-  Orders T1/O-1 và T2/O-1 đã nằm trong DB test.
+  Orders T1/O-1 and T2/O-1 already exist in the test DB.
 
 When:
   adapter.find(T1, O-1)
 
 Then:
-  Chỉ trả dữ liệu thuộc T1,
-  đúng ID, đúng kiểu dữ liệu và missing/null semantics.
+  Returns only T1's data,
+  with exact ID, exact types, and proper missing/null semantics.
 ~~~
 
-Kiểm tra `close` có thể hữu ích với resource ownership, nhưng nó không thay thế test **kết quả thực**. Một test có hàng chục `verify` vẫn có thể bỏ qua lỗi lọt dữ liệu chéo tenant.
+Verifying `close` can be useful for resource ownership, yet it does not replace testing **actual results**. A test packed with dozens of `verify` calls can still miss cross-tenant data leakage.
 
-## 3. Phân biệt mock, stub, fake, spy và database thật
+## 3. Distinguishing Mocks, Stubs, Fakes, Spies, and Real Databases
 
-### 3.1. Từ vựng thực hành
+### 3.1. Practical Vocabulary
 
-| Loại | Bản chất | Dùng hợp lý cho | Dễ bị lạm dụng khi |
+| Type | Nature | Appropriate for | Easily misused when |
 |---|---|---|---|
-| **Stub** | Trả kết quả định trước | Domain service với repository port | Dùng làm bằng chứng query DB |
-| **Mock** | Ghi/kiểm tra interactions | Gọi side effect, retry policy, orchestration | Assert từng lời gọi nội bộ driver |
-| **Fake** | Implementation đơn giản có trạng thái, ví dụ in-memory | Service test, mô phỏng contract nhỏ đã xác định | Giả làm database có unique/TTL/transaction/consistency |
-| **Spy** | Bọc implementation để quan sát một phần | Xác minh một side effect đặc biệt | Trói test vào cấu trúc gọi nội bộ |
-| **Real test DB** | Server DB thật trong môi trường tạm | Query/constraints/TTL/transactions/index/codec | Không đủ khi production topology khác hẳn |
+| **Stub** | Returns canned responses | Domain services calling repository ports | Used as proof of DB queries |
+| **Mock** | Records/verifies interactions | Side-effect calls, retry policies, orchestration | Asserting every internal driver call |
+| **Fake** | Simplified stateful implementation, e.g., in-memory | Service tests, modeling small well-defined contracts | Imitating databases with unique constraints/TTL/transactions/consistency |
+| **Spy** | Wraps an implementation to observe parts | Verifying a specific side effect | Coupling tests to internal call structure |
+| **Real test DB** | Real DB server in an ephemeral environment | Queries/constraints/TTL/transactions/indexes/codecs | Insufficient when production topology differs drastically |
 
-Một `Map<String, Order>` có thể fake các thao tác `put/get` đơn giản để test business logic. Nhưng `Map` không tự mô phỏng Cassandra timestamp arbitration, Redis expiration, Mongo unique indexes, Neo4j Cypher `MERGE` hay network timeouts. Nếu fake ngày càng xây thêm “mini database”, chi phí bảo trì tăng trong khi độ chính xác vẫn không bảo đảm.
+A `Map<String, Order>` can fake simple `put/get` operations for testing business logic. Yet a `Map` cannot simulate Cassandra timestamp arbitration, Redis expiration, Mongo unique indexes, Neo4j Cypher `MERGE`, or network timeouts. As a fake grows into a "mini database," maintenance cost rises while accuracy remains unguaranteed.
 
-### 3.2. Bốn câu hỏi trước khi tạo mock
+### 3.2. Four Questions Before Creating a Mock
 
-1. **Ai sở hữu hành vi này?** Nếu ứng dụng định nghĩa cách map BSON→domain, unit test được; nếu server định nghĩa index uniqueness, dùng DB thật.
-2. **Test có tự cấu hình câu trả lời cần chứng minh không?** Nếu ta stub `updateOne` trả `modifiedCount=1` rồi assert service xem nó thành công, ta chỉ chứng minh branch handling.
-3. **Mock có bị gắn chặt với API nội bộ không?** Chain `find→projection→sort→limit→iterator→hasNext→next` dễ gãy khi refactor vô hại.
-4. **Lỗi production có thể xảy ra dù test này xanh không?** Nếu có, cần test bổ sung ở lớp phù hợp.
+1. **Who owns this behavior?** If the app defines BSON→domain mapping, unit test it; if the server defines index uniqueness, use a real DB.
+2. **Is the test configuring the exact answer it claims to prove?** If we stub `updateOne` to return `modifiedCount=1` and assert the service treats it as success, we prove only branch handling.
+3. **Is the mock tightly coupled to internal APIs?** A `find→projection→sort→limit→iterator→hasNext→next` chain breaks easily on harmless refactors.
+4. **Could a production bug happen even while this test is green?** If yes, add tests at the appropriate layer.
 
-### 3.3. Quy tắc tránh “test double biết quá nhiều”
+### 3.3. Rule to Avoid "Test Doubles That Know Too Much"
 
-Một test double cho business port nên có hợp đồng **nhỏ và dễ hiểu**:
+A test double for a business port should have a **small, understandable** contract:
 
 ~~~java
 public interface OrderRepository {
@@ -136,25 +136,25 @@ public interface OrderRepository {
 }
 ~~~
 
-Nó không cần giả lập các phương thức `find()`, `filters`, `CodecRegistry`, `MongoCursor`. Domain test có thể quyết định port trả present/empty/error theo kịch bản. Adapter test mới là nơi chứng minh cách MongoDB tạo ra kết quả ấy.
+It does not need to fake `find()`, `filters`, `CodecRegistry`, or `MongoCursor`. Domain tests decide whether the port returns present, empty, or error per scenario. Adapter tests are where you prove how MongoDB produces those outcomes.
 
-### 3.4. Dấu hiệu mock quá mức
+### 3.4. Signs of Over-Mocking
 
-Một adapter test dài 200 dòng chỉ để cấu hình `when(findIterable.projection(any())).thenReturn(findIterable)`, `when(sort(...)).thenReturn(...)`, `when(cursor.hasNext()).thenReturn(...)` có thể là dấu hiệu sai lớp.
+A 200-line adapter test just configuring `when(findIterable.projection(any())).thenReturn(findIterable)`, `when(sort(...)).thenReturn(...)`, `when(cursor.hasNext()).thenReturn(...)` signals the wrong test layer.
 
-Vấn đề:
+Problems:
 
-- Chỉ mock một **protocol gọi hàm**, không mô phỏng server query evaluation.
-- Mỗi refactor `first()` thành `iterator()` làm test thất bại dù API trả đúng dữ liệu.
-- Dễ bỏ qua timeout/network errors, missing fields, collation, duplicate writes.
-- Mock có thể cho phép kết quả **không thể xảy ra** trên server thật.
-- Kết quả test bị nhầm là bằng chứng adapter đúng trên MongoDB/Redis/Neo4j.
+- Mocks only a **call protocol**, not server query evaluation.
+- Refactoring `first()` to `iterator()` breaks the test even when the API returns exact data.
+- Easily misses timeout/network errors, missing fields, collations, and duplicate writes.
+- Mocks can return outcomes **impossible on a real server**.
+- Test results are mistaken for proof the adapter works on MongoDB/Redis/Neo4j.
 
-Không cần cấm mock hoàn toàn. Chỉ cần biết một mock-based test **đã chứng minh gì**, và không dùng nó để thay test semantics của kho.
+You do not need to ban mocks entirely. Simply know **what a mock-based test actually proved**, and never use it in place of testing storage semantics.
 
-## 4. Chọn đúng test seam: trừu tượng hóa theo trách nhiệm, không theo mỗi method
+## 4. Choosing the Right Test Seam: Abstract by Responsibility, Not by Method
 
-### 4.1. Seam tốt: pure transformation
+### 4.1. Good Seam: Pure Transformation
 
 ~~~text
 Raw Mongo Document
@@ -162,9 +162,9 @@ Raw Mongo Document
     -> Domain OrderSummary
 ~~~
 
-Mapper là logic ứng dụng sở hữu: field names, null behavior, decimal/date semantics, tenant/ID validation. Unit test bằng `Document` thật rất nhanh, không cần server.
+The mapper is application-owned logic: field names, null behavior, decimal/date semantics, tenant/ID validation. Unit testing with real `Document` objects is fast and needs no server.
 
-### 4.2. Seam tốt: policy có dữ liệu đầu vào và đầu ra tường minh
+### 4.2. Good Seam: Policy with Explicit Input and Output Data
 
 ~~~text
 Driver error category / write result
@@ -172,11 +172,11 @@ Driver error category / write result
     -> DOMAIN outcome
 ~~~
 
-Ví dụ ánh xạ `duplicate key` thành `ALREADY_EXISTS` trong create operation, hoặc `matchedCount=0` thành `VERSION_CONFLICT` trong conditional update. Unit test có thể đưa một kết quả/exception có kiểu thật vào classifier, nhưng **integration test** phải xác nhận server thật tạo kết quả tương ứng.
+For example, mapping `duplicate key` to `ALREADY_EXISTS` on create, or `matchedCount=0` to `VERSION_CONFLICT` on conditional update. Unit tests can feed typed results/exceptions into the classifier, while **integration tests** confirm the real server produces those results.
 
-### 4.3. Seam nguy hiểm: một “generic database” quá trừu tượng
+### 4.3. Dangerous Seam: An Overly Abstract "Generic Database"
 
-Một interface như sau có vẻ dễ mock:
+An interface like this looks easy to mock:
 
 ~~~java
 interface GenericNoSql {
@@ -186,20 +186,20 @@ interface GenericNoSql {
 }
 ~~~
 
-Nhưng MongoDB BSON filter, Redis command, Cassandra CQL/partition/CL và Neo4j Cypher có semantics khác xa. Gộp vào generic API có thể che mất timeout, transaction scope, conditional writes và pagination. **Port nên diễn tả nhu cầu nghiệp vụ**, adapter cụ thể chịu trách nhiệm đặc điểm kho.
+Yet MongoDB BSON filters, Redis commands, Cassandra CQL/partitions/CL, and Neo4j Cypher have vastly different semantics. Collapsing them into a generic API hides timeouts, transaction scopes, conditional writes, and pagination. **Ports should express business needs**, while concrete adapters own store-specific details.
 
-### 4.4. Test distribution thay vì mọi lớp đều 100% unit
+### 4.4. Test Distribution Instead of 100% Unit Tests Everywhere
 
-Một danh mục tối thiểu:
+A minimal portfolio:
 
 ~~~mermaid
 flowchart TD
-    REQUIRE["Hợp đồng OrderRepository"]
-    UNIT["Unit: mapper / key codec / policies"]
-    SERVICE["Unit: OrderService dùng port stub"]
+    REQUIRE["OrderRepository contract"]
+    UNIT["Unit: mappers / key codecs / policies"]
+    SERVICE["Unit: OrderService using port stub"]
     DB["Integration: adapter + real DB"]
     FAULT["Fault: timeout/retry/concurrency"]
-    E2E["E2E: một luồng nghiệp vụ tiêu biểu"]
+    E2E["E2E: representative business flow"]
     REQUIRE --> UNIT
     REQUIRE --> SERVICE
     REQUIRE --> DB
@@ -207,13 +207,13 @@ flowchart TD
     REQUIRE --> E2E
 ~~~
 
-Số lượng test không quan trọng bằng **coverage của failure modes**. Unit nhanh để hỗ trợ refactor hằng ngày; integration gánh semantics của database; fault test bảo vệ recovery và isolation. Tất cả đều nên chạy định kỳ trong pipeline với thời gian/chi phí hợp lý.
+Test count matters less than **failure-mode coverage**. Fast unit tests support daily refactoring; integration tests verify database semantics; fault tests protect recovery and isolation. All should run periodically in pipelines within reasonable time/cost budgets.
 
-## 5. Xây test case từ contract thay vì từ lệnh gọi driver
+## 5. Building Test Cases from Contracts Rather Than Driver Calls
 
-### 5.1. Contract của repository
+### 5.1. Repository Contract
 
-Giả sử nghiệp vụ cần:
+Suppose the business needs:
 
 ~~~java
 public record OrderSummary(
@@ -229,37 +229,37 @@ public interface OrderReadPort {
 }
 ~~~
 
-Hợp đồng:
+Contract:
 
-- `tenantId` đến từ authenticated context, không tin dữ liệu client tự cấp quyền.
-- `findSummary` chỉ trả entity thuộc tenant đó.
-- Missing document trả `Optional.empty()`.
-- Missing trường bắt buộc hoặc sai kiểu phải có **policy rõ**, không lặng lẽ gán `0` làm tổng tiền.
-- `totalMinor` là số tiền đơn vị nhỏ, giữ nguyên integer precision.
-- DB timeout/permission error phải truyền ra một error category đúng, **không được biến thành “not found”**.
+- `tenantId` comes from the authenticated context, never trusting client-supplied privileges.
+- `findSummary` returns only entities belonging to that tenant.
+- Missing documents return `Optional.empty()`.
+- Missing required fields or wrong types must follow an **explicit policy**, never silently defaulting total amount to `0`.
+- `totalMinor` is minor currency units, preserving integer precision.
+- DB timeout/permission errors must propagate an accurate error category, **never turned into "not found."**
 
-Contract này dùng làm **test specification** cho bất kỳ adapter thực hiện port: MongoDB, Cassandra projection hoặc Redis read-through cache nếu đáp ứng semantics. Không yêu cầu chúng dùng cùng API.
+This contract serves as the **test specification** for any adapter implementing the port: MongoDB, a Cassandra projection, or a Redis read-through cache if semantics match. They need not share internal APIs.
 
-### 5.2. Ma trận hành vi đầu tiên
+### 5.2. Initial Behavior Matrix
 
-| Input/điều kiện | Kết quả yêu cầu | Lớp test |
+| Input / condition | Required outcome | Test layer |
 |---|---|---|
-| ID hợp lệ, row đúng tenant | Domain summary đúng | Mapper unit + DB integration |
-| Row không tồn tại | Empty, không lỗi giả | DB integration |
-| Row cùng ID nhưng tenant khác | Không lộ row | DB integration + security test |
-| `totalMinor` là long lớn | Không mất precision | Mapper unit + codec integration |
-| Missing `status` bắt buộc | Reject/diagnostic theo policy | Mapper unit, malformed fixture integration |
-| Backend timeout | Error category, không trả empty | Fault test/adapter error-mapping unit |
-| Retry sau ack mất | Không nhân đôi side effects | Integration/fault test |
-| Viết concurrent cùng version | Một winner hoặc conflict đúng | Multi-client integration |
+| Valid ID, row in right tenant | Accurate domain summary | Mapper unit + DB integration |
+| Nonexistent row | Empty, no spurious error | DB integration |
+| Row with same ID in another tenant | Never leak row | DB integration + security test |
+| Large long `totalMinor` | No precision loss | Mapper unit + codec integration |
+| Missing required `status` | Reject/diagnose per policy | Mapper unit, malformed fixture integration |
+| Backend timeout | Error category, not empty | Fault test / adapter error-mapping unit |
+| Retry after lost ACK | No duplicated side effects | Integration/fault test |
+| Concurrent writes at same version | One winner or proper conflict | Multi-client integration |
 
-**Đừng tạo mock return expected summary rồi coi như đã kiểm tra query tenant.** Test phải có một row chéo tenant **thực sự trong database** và dùng adapter thật để chứng minh filter.
+**Never mock returning the expected summary and consider the tenant query tested.** Tests must seed a cross-tenant row **in the real database** and prove the filter via the real adapter.
 
-## 6. Unit test mapper bằng BSON Document thật, không mock Document
+## 6. Unit Testing Mappers with Real BSON Documents, Not Mocked Documents
 
-### 6.1. Một mapper cố ý giữ contract chặt
+### 6.1. A Mapper Intentionally Keeping a Strict Contract
 
-Code Java 17, MongoDB Java Sync Driver. `OrderSummary` là record đã định nghĩa ở phần trước:
+Java 17 code, MongoDB Java Sync Driver. `OrderSummary` is the record defined earlier:
 
 ~~~java
 import org.bson.Document;
@@ -302,9 +302,9 @@ public final class OrderDocumentMapper {
 }
 ~~~
 
-Mapper không gọi DB, không có async, network hay driver cursor. Dùng `Document` thật sẽ kiểm tra cách mapper xử lý **kiểu BSON đã decode thành Java value**; không cần Mockito để dựng một `Map.get(...)` giả.
+The mapper makes zero DB calls and involves no async, network, or driver cursors. Using a real `Document` tests how the mapper handles **BSON types decoded into Java values**; Mockito is unnecessary to fake `Map.get(...)`.
 
-### 6.2. JUnit 5: dữ liệu hợp lệ và sai kiểu
+### 6.2. JUnit 5: Valid Data and Type Mismatches
 
 ~~~java
 import org.bson.Document;
@@ -355,17 +355,17 @@ class OrderDocumentMapperTest {
 }
 ~~~
 
-Điểm cần nhớ: **bài test này kiểm tra policy mapping**, không kiểm tra MongoDB codec ở wire layer, custom codec registry, field projection hay kiểu trả về của một query thật. Những thứ đó sẽ được kiểm tra bằng integration test.
+Key takeaway: **this test checks mapping policy**, not wire-layer MongoDB codecs, custom codec registries, field projections, or return types of a real query. Those belong in integration tests.
 
-### 6.3. Unit test gì nữa ở mapper?
+### 6.3. What Else to Unit Test in Mappers?
 
-Hãy bổ sung cases cho `null`/missing, String rỗng, ID Unicode, number overflow, unknown enum values, timestamp timezone, `Decimal128` và Mongo `ObjectId` nếu domain hỗ trợ. Không dùng Mockito để mock các BSON types; dùng **objects thật** của thư viện. Nếu mapper có thể được mô tả như hàm `input → output/error`, test thường rất nhanh và đáng tin cậy.
+Add cases for `null`/missing, empty strings, Unicode IDs, numeric overflow, unknown enum values, timestamp timezones, `Decimal128`, and Mongo `ObjectId` if supported by the domain. Never use Mockito to mock BSON types; use **real library objects**. Whenever a mapper can be expressed as `input → output/error`, tests are fast and reliable.
 
-## 7. Unit test thiết kế key, filter và query policy
+## 7. Unit Testing Key Design, Filters, and Query Policies
 
-### 7.1. Stable key là logic ứng dụng
+### 7.1. Stable Keys Are Application Logic
 
-Nếu destination `_id` kết hợp tenant và order, đừng nối mù `tenant + "|" + order` vì các thành phần có thể chứa `|`. Một encoding đơn giản dùng length-prefix:
+If destination `_id` combines tenant and order, never blindly concatenate `tenant + "|" + order` because components may contain `|`. A simple encoding uses length prefixing:
 
 ~~~java
 public final class OrderKeyCodec {
@@ -383,9 +383,9 @@ public final class OrderKeyCodec {
 }
 ~~~
 
-Với định dạng trên, prefix ghi số UTF-16 code units của tenant, rồi tenant và order; nó là **một định dạng ứng dụng** chứ không tự là codec chung với dịch vụ khác. Nếu muốn interoperable, cần specification về normalization, encoding và escaping. Khi dữ liệu lớn/Unicode, phải kiểm thử key không collision và versioning của codec, không chỉ test một giá trị ASCII.
+In this format, the prefix records the number of UTF-16 code units in `tenantId`, followed by tenant and order; it is **an application format**, not automatically an interoperable codec shared with other services. For cross-service interoperability, specify normalization, encoding, and escaping explicitly. With large or Unicode inputs, test collision resistance and codec versioning rather than only one ASCII value.
 
-### 7.2. Unit test key codec
+### 7.2. Unit Testing the Key Codec
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -408,11 +408,11 @@ class OrderKeyCodecTest {
 }
 ~~~
 
-Đó là unit test **đúng seam**. Nó không cần database. Nhưng nếu `_id` này được lưu trong Mongo, integration test vẫn cần xác minh truy vấn dùng cùng codec, unique key và tenant filter.
+This unit test hits **the right seam**. It needs no database. Yet if `_id` is stored in Mongo, integration tests must still confirm queries use the same codec, unique key, and tenant filter.
 
-### 7.3. Có nên assert cấu trúc BSON filter?
+### 7.3. Should You Assert BSON Filter Structure?
 
-Một helper tạo filter có thể unit test ở mức **biểu diễn BSON** để bắt lỗi thiếu tenant:
+A filter builder helper can be unit tested at the **BSON representation** level to catch missing tenant predicates:
 
 ~~~java
 import static com.mongodb.client.model.Filters.*;
@@ -430,11 +430,11 @@ public final class OrderMongoFilter {
 }
 ~~~
 
-Có thể so field names/values bằng cách chuyển `Bson` thành `BsonDocument` với codec registry phù hợp. Nhưng test `toBsonDocument` chỉ chứng minh **filter builder chứa những predicates được kỳ vọng**, không chứng minh server thực thi collation, index/filter hoặc plan đúng. Để phát hiện lỗi tenant leakage trong một data store thực, cần integration test chứa cả hai tenants.
+You can compare field names/values by converting `Bson` to `BsonDocument` with the right codec registry. Yet `toBsonDocument` proves only that **the filter builder includes the expected predicates**, not that the server evaluates collations, indexes/filters, or plans correctly. To catch tenant leakage in a real datastore, write an integration test seeded with both tenants.
 
-### 7.4. Đừng kiểm tra các chi tiết không thuộc contract
+### 7.4. Do Not Assert Non-Contract Implementation Details
 
-Những test kiểu:
+Tests like:
 
 ~~~text
 verify(findIterable).projection(...);
@@ -443,11 +443,11 @@ verify(findIterable).limit(50);
 verify(findIterable).batchSize(100);
 ~~~
 
-có giá trị khi chính sách limit/timeout là contract và không thể quan sát từ output khác. Nhưng nếu mục tiêu là “API trả tối đa 50 kết quả của đúng tenant”, integration test với 70 tài liệu thật có giá trị hơn vì nó chứng minh ứng dụng **thật sự giới hạn** số bản ghi.
+have value when a limit/timeout policy is part of the contract and unobservable from output alone. Yet if the goal is "API returns at most 50 results from the right tenant," an integration test with 70 real documents is far more valuable because it proves the application **actually caps** the returned rows.
 
-## 8. Adapter MongoDB hoàn chỉnh: triển khai đủ nhỏ để kiểm chứng
+## 8. Complete MongoDB Adapter: Small Enough to Verify
 
-### 8.1. Cài đặt theo một port rõ ràng
+### 8.1. Implementing an Explicit Port
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -491,21 +491,21 @@ public final class MongoOrderReadAdapter
 }
 ~~~
 
-Điểm chủ động:
+Intentional design choices:
 
-- Filter luôn chứa tenant, không chỉ `_id`.
-- `_id` được encode bằng cùng key policy.
-- Projection giới hạn fields; mapping kiểm tra required fields.
-- `first()` trả null khi không tìm thấy → `Optional.empty()`.
+- Filter always includes tenant, not `_id` alone.
+- `_id` is encoded with the shared key policy.
+- Projection restricts fields; mapping validates required fields.
+- `first()` returns null when missing → `Optional.empty()`.
 
-**Không** catch mọi `RuntimeException` rồi trả empty. Lỗi quyền, network, codec hoặc server không có nghĩa “order không tồn tại”. Adapter thực có thể ánh xạ các trường hợp lỗi thành domain exceptions ở tầng được quy định; phải kiểm thử phân loại đó riêng.
+**Never** catch every `RuntimeException` and return empty. Permission, network, codec, or server errors do not mean "order does not exist." Production adapters map error cases into domain exceptions at a designated layer; test that classification separately.
 
-### 8.2. Unit test không nên mock đủ cả một query chain
+### 8.2. Unit Tests Should Not Mock an Entire Query Chain
 
-Với cài đặt này, việc dựng mock:
+With this implementation, building mocks like:
 
 ~~~java
-// Chỉ minh họa anti-pattern, không phải test hoàn chỉnh.
+// Illustrates an anti-pattern only, not a complete test.
 when(collection.find(any())).thenReturn(findIterable);
 when(findIterable.projection(any()))
         .thenReturn(findIterable);
@@ -513,13 +513,13 @@ when(findIterable.first()).thenReturn(
         new Document("status", "PAID") /* ... */);
 ~~~
 
-chưa hề chạy Mongo query. Nó có thể giấu lỗi filter thiếu `tenantId`; `any()` sẽ cho phép bất kỳ filter nào. Nếu assert đúng output, chỉ xác nhận mapper nhận một object do **chính test dựng**.
+never runs a Mongo query. It can hide a filter missing `tenantId`; `any()` accepts any filter whatsoever. Even asserting the output verifies only that the mapper processed an object **constructed by the test itself**.
 
-**Giải pháp:** Unit test riêng `OrderKeyCodec`, `OrderDocumentMapper` và policy; dùng một integration test với MongoDB thật để kiểm chứng toàn adapter và driver mapping. Khi thay `first()` bằng cursor hợp lệ, test contract vẫn có thể giữ nguyên.
+**Solution:** unit test `OrderKeyCodec`, `OrderDocumentMapper`, and policies separately; use an integration test against real MongoDB to verify the full adapter and driver mapping. When `first()` is refactored to a properly managed cursor, the contract test stays unchanged.
 
-### 8.3. Test domain service dùng stub port vẫn đúng
+### 8.3. Testing Domain Services Using Stub Ports Remains Valid
 
-Ví dụ domain service quyết định trạng thái hiển thị dựa trên repository:
+Example domain service deciding display status from the repository:
 
 ~~~java
 import java.util.Optional;
@@ -574,19 +574,19 @@ class OrderLookupServiceTest {
 }
 ~~~
 
-Hai test này chứng minh service dùng port đúng theo contract. Chúng **không được đặt tên hoặc báo cáo** là “Mongo adapter đã được kiểm thử”. Cần nêu chính xác test đang chứng minh điều gì để tránh cảm giác an toàn giả.
+These two tests prove the service uses the port according to contract. They **must not be named or reported** as "Mongo adapter tested." State accurately what each test proves to avoid false confidence.
 
-## 9. MongoDB integration test với Testcontainers
+## 9. MongoDB Integration Testing with Testcontainers
 
-### 9.1. Vì sao real MongoDB?
+### 9.1. Why Real MongoDB?
 
-Chỉ server thật mới thực thi bộ lọc, chọn index, áp unique constraints, kiểm tra transaction/write concern và trả driver results có semantics đúng. Một Testcontainers MongoDB instance cho phép chạy adapter qua **Mongo Java Driver thực** mà không đòi một DB dùng chung lâu dài.
+Only a real server evaluates filters, picks indexes, enforces unique constraints, verifies transaction/write concerns, and returns driver results with authentic semantics. A Testcontainers MongoDB instance lets you run the adapter through the **real Mongo Java Driver** without requiring a long-lived shared DB.
 
-Testcontainers thường cần Docker-compatible runtime. Container test không chạy trong môi trường không có runtime thích hợp; unit tests vẫn chạy được. Với CI, nên pin image/dependencies theo phiên bản đang vận hành và quản lý image provenance.
+Testcontainers generally needs a Docker-compatible runtime. Container tests skip or fail in environments lacking a compatible runtime, while unit tests still execute. In CI, pin images/dependencies to operational versions and manage image provenance.
 
-### 9.2. Ví dụ JUnit 5 Testcontainers
+### 9.2. JUnit 5 Testcontainers Example
 
-Ví dụ giả định các classes `OrderReadPort`, `OrderSummary`, `MongoOrderReadAdapter`, `OrderKeyCodec` và mapper ở phần trước đã có trong test project.
+This example assumes `OrderReadPort`, `OrderSummary`, `MongoOrderReadAdapter`, `OrderKeyCodec`, and the mapper from earlier sections exist in the test project.
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -650,31 +650,31 @@ class MongoOrderReadAdapterIT {
 }
 ~~~
 
-Đây là **mẫu tích hợp**; cần cấu hình dependency Testcontainers/JUnit đúng version, runtime Docker và MongoDB image hợp lệ. Test fixture này xóa documents trong một **database test riêng**; tuyệt đối không gắn `collection.deleteMany(new Document())` vào production URI. Có thể dùng database name khác nhau cho mỗi test để hỗ trợ chạy song song và tránh shared-state flakiness.
+This is an **integration pattern**; configure matching Testcontainers/JUnit dependency versions, a Docker runtime, and a valid MongoDB image. The fixture clears documents inside an **isolated test database**; never point `collection.deleteMany(new Document())` at a production URI. You can use a distinct database name per test to support parallel execution and prevent shared-state flakiness.
 
-### 9.3. Test này chứng minh điều gì?
+### 9.3. What Does This Test Prove?
 
-Nó thực sự thử:
+It genuinely tests:
 
-- Encode và query theo `_id` đúng schema.
-- Tenant predicate được MongoDB đánh giá.
-- Projection và Mongo driver deserialize fields sang `Document`.
-- Mapper tạo domain DTO đúng.
-- Trường hợp không tìm thấy trả empty.
+- Schema-compliant `_id` encoding and querying.
+- Tenant predicate evaluated by MongoDB.
+- Projection and Mongo driver deserializing fields to `Document`.
+- Mapper producing the right domain DTO.
+- Missing record returning empty.
 
-Nó **chưa thử** failover replica set, index plan, production auth roles, large payload, network timeout hoặc consistency với read preference khác. Các yêu cầu ấy cần test tương ứng; không tuyên bố một Testcontainers happy-path đã bảo đảm mọi lỗi production.
+It **does not yet test** replica set failover, index plans, production auth roles, large payloads, network timeouts, or consistency under differing read preferences. Those requirements need dedicated tests; never claim one happy-path Testcontainers test covers every production failure.
 
-### 9.4. Chọn MongoDB topology theo tính năng đang thử
+### 9.4. Choosing MongoDB Topology for the Feature Under Test
 
-Nếu test transaction/change streams, deployment phải là **replica set hoặc topology được hỗ trợ**. Ví dụ Testcontainers `MongoDBContainer` thường khởi động replica set phục vụ driver URI; cần xác minh cách setup theo phiên bản image/module. Nếu production chạy sharded cluster và bài toán phụ thuộc shard routing/retryable writes, một single-node test container chưa đủ: bổ sung staging/integration environment có topology đại diện.
+When testing transactions or change streams, deployment must be a **replica set or supported topology**. Testcontainers' `MongoDBContainer` typically starts a replica set serving a driver URI; verify setup details for your image/module version. If production runs a sharded cluster and logic relies on shard routing or retryable writes, a single-node test container is insufficient: add a staging/integration environment with representative topology.
 
-Đừng cố giả lập sharding bằng một Map hay tạo “replica set simulator” trong unit test. Khi hành vi thuộc distributed server, mock không có cùng consensus/failover semantics.
+Never try to simulate sharding with a Map or build a "replica set simulator" in unit tests. When behavior belongs to distributed servers, mocks lack matching consensus/failover semantics.
 
-## 10. Test lỗi ghi: matched count, duplicate key và optimistic concurrency
+## 10. Testing Write Errors: Matched Count, Duplicate Key, and Optimistic Concurrency
 
-### 10.1. `matchedCount=0` không phải lỗi Java
+### 10.1. `matchedCount=0` Is Not a Java Exception
 
-Một conditional update:
+A conditional update:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -715,16 +715,16 @@ public final class MongoOrderTransition {
 }
 ~~~
 
-Nếu một write không match vì version stale, MongoDB có thể trả một `UpdateResult` hợp lệ với matched count 0 mà **không ném exception**. Unit test có thể kiểm tra policy “count 0 → conflict”, nhưng phải có integration test chứng minh filter/atomic update thực sự ngăn stale writer.
+If a write fails to match because of a stale version, MongoDB returns a valid `UpdateResult` with matched count 0 **without throwing an exception**. Unit tests can verify the policy "count 0 → conflict," yet an integration test must prove the filter and atomic update actually block stale writers.
 
-### 10.2. Integration test tranh chấp phiên bản
+### 10.2. Version Contention Integration Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
 
-// Chạy bên trong một MongoDB container fixture:
+// Run inside a MongoDB container fixture:
 @Test
 void staleWriterCannotTransitionSameOrderTwice() {
     var collection = mongoClient
@@ -754,11 +754,11 @@ void staleWriterCannotTransitionSameOrderTwice() {
 }
 ~~~
 
-Đoạn test minh họa đặt trong class test đã có `mongoClient` do fixture quản lý, **không phải một file độc lập**. Hai lời gọi tuần tự chứng minh stale version bị từ chối, chưa kiểm tra race thực giữa hai threads. Bổ sung multi-client concurrency test với barrier nếu nguồn có khả năng nhiều writers.
+This snippet sits inside a test class whose `mongoClient` is fixture-managed; **it is not a standalone file**. Two sequential calls prove stale versions are rejected, not true race contention across two threads. Add multi-client concurrency tests with barriers whenever multiple writers can contend.
 
-### 10.3. Duplicate key phải được kiểm chứng bằng index thật
+### 10.3. Duplicate Keys Must Be Verified with a Real Index
 
-Giả sử ứng dụng dùng unique index `(tenantId, externalId)`. Unit test classifier khi nhận mã `11000` không chứng minh index đã được tạo đúng. Integration fixture cần:
+Suppose the app uses a unique index `(tenantId, externalId)`. Unit testing a classifier on error code `11000` does not prove the index was actually created right. The integration fixture needs:
 
 ~~~javascript
 db.customers.createIndex(
@@ -767,17 +767,17 @@ db.customers.createIndex(
 );
 ~~~
 
-Sau đó thực sự ghi hai documents có cùng cặp business keys và kiểm tra server từ chối; thử cặp tương tự ở **tenant khác** vẫn được cho phép theo policy. Không chỉ assert `verify(indexCreator).createIndex(...)` rồi coi index đã tồn tại.
+Then actually insert two documents with the same business keys and confirm the server rejects the second; verify the same key pair in **another tenant** is still allowed per policy. Never merely assert `verify(indexCreator).createIndex(...)` and assume the index exists.
 
-### 10.4. Transaction rollback cần server thật
+### 10.4. Transaction Rollbacks Need a Real Server
 
-Một mock trả exception ở lệnh thứ hai không chứng minh lệnh thứ nhất đã rollback. Test transaction phải thực hiện hai mutations **trong một transaction thực**, gây lỗi thứ hai, abort/exception và đọc lại trạng thái để xác nhận không commit sai. MongoDB, Neo4j và DynamoDB có transaction semantics/phạm vi khác nhau; Cassandra logged batch và Redis pipeline **không** đồng nghĩa ACID transaction. Không tái sử dụng một test fake “all-or-nothing” cho mọi kho.
+A mock throwing an exception on the second statement does not prove the first statement rolled back. Transaction tests must execute two mutations **inside a real transaction**, trigger an error on the second, abort/raise, and read back state to verify no partial commit occurred. MongoDB, Neo4j, and DynamoDB differ in transaction semantics and scope; Cassandra logged batches and Redis pipelines are **not** equivalent to ACID transactions. Never reuse one "all-or-nothing" fake test across every store.
 
-## 11. Redis: fake Map được phép ở đâu, Redis thật cần ở đâu?
+## 11. Redis: Where Is a Fake Map Allowed, and Where Is Real Redis Needed?
 
-### 11.1. Một `Map` không thể định nghĩa lại Redis
+### 11.1. A `Map` Cannot Redefine Redis
 
-Fake có thể triển khai:
+A fake may implement:
 
 ~~~java
 import java.util.Map;
@@ -802,9 +802,9 @@ public final class FakeOrderCache {
 }
 ~~~
 
-Fake trên có ích khi **service cần cache hit/miss và muốn test fallback**. Nhưng nó không có TTL, expiration/eviction, Redis Cluster slots, Redis serialization protocol, network latency, connection failure, `WATCH/MULTI` hoặc Lua atomicity.
+This fake is useful when **a service needs cache hit/miss to test fallback paths**. However, it lacks TTL, expiration/eviction, Redis Cluster slots, Redis serialization protocols, network latency, connection failures, `WATCH/MULTI`, and Lua atomicity.
 
-Nếu biến fake thành:
+If you turn the fake into:
 
 ~~~text
 Map + timestamp + scheduled expiry
@@ -814,17 +814,17 @@ Map + timestamp + scheduled expiry
     + Redis persistence/replication simulator
 ~~~
 
-thì bạn đang xây một cơ sở dữ liệu giả khó kiểm chứng. Thay vào đó, giữ fake nhỏ cho service contract và dùng **Redis thật trong integration tests** cho những hành vi do Redis thực thi.
+you are building an untrustworthy fake database. Instead, keep the fake small for service contracts and use **real Redis in integration tests** for behaviors executed by Redis.
 
-### 11.2. Unit test cache key, TTL policy và codec
+### 11.2. Unit Testing Cache Keys, TTL Policies, and Codecs
 
-Ba phần ứng dụng thường có thể unit test độc lập:
+Three application pieces can usually be unit tested independently:
 
-- **Key builder:** tenant+business ID encode, không collision, cùng namespace và version.
-- **TTL selection policy:** loại dữ liệu nào có TTL 30 giây, loại nào không được cache.
-- **Value codec:** domain object ⇄ bytes, schema version, null/missing và Unicode.
+- **Key builder:** tenant+business ID encoding, collision resistance, namespace and versioning.
+- **TTL selection policy:** which data types get a 30-second TTL, which must not be cached.
+- **Value codec:** domain object ⇄ bytes, schema version, null/missing, and Unicode.
 
-TTL policy có thể là pure function, ví dụ:
+A TTL policy can be a pure function, for example:
 
 ~~~java
 import java.time.Duration;
@@ -842,11 +842,11 @@ public final class OrderCacheTtlPolicy {
 }
 ~~~
 
-Unit test xác minh `PENDING` trả `10s`, `PAID` trả `2m`, status lạ bị từ chối. **Không** kết luận Redis key thực sẽ hết hạn đúng theo policy chỉ từ unit test đó: adapter còn phải gọi đúng `SET EX/PX` hoặc command tương đương.
+Unit tests verify `PENDING` returns `10s`, `PAID` returns `2m`, and unknown statuses are rejected. **Do not** conclude real Redis keys expire per policy from that unit test alone: the adapter must also invoke `SET EX/PX` or the matching command properly.
 
-### 11.3. Redis integration test bằng Testcontainers + Lettuce
+### 11.3. Redis Integration Test with Testcontainers + Lettuce
 
-Ví dụ dùng Testcontainers `GenericContainer`, Lettuce và Awaitility. Nó chạy với một Redis container **test riêng**, không dùng shared production cache.
+Example using Testcontainers `GenericContainer`, Lettuce, and Awaitility. It runs against a **test-dedicated** Redis container, never a shared production cache.
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -897,48 +897,48 @@ class RedisExpirationIT {
 }
 ~~~
 
-Test sử dụng **eventual assertion** vì scheduling, OS và test load có thể làm thời điểm quan sát không chính xác từng mili-giây. Không dùng `Thread.sleep(2000)` rồi yêu cầu chính xác tuyệt đối khi TTL là 2 giây—đó là test dễ flake. Trong suite song song, dùng key prefix/generation riêng và cleanup theo test ownership.
+The test uses an **eventual assertion** because OS scheduling and test load can shift exact millisecond observation. Never call `Thread.sleep(2000)` and demand exact timing on a 2-second TTL—that creates flaky tests. In parallel suites, use isolated key prefixes/generations and clean up per test ownership.
 
-### 11.4. Kiểm thử command semantics không được “Map giả” quyết định
+### 11.4. Command Semantics That Must Not Be Decided by a "Fake Map"
 
-Những trường hợp phải thử Redis thật khi liên quan tính đúng:
+Cases requiring real Redis whenever correctness depends on them:
 
-| Hành vi | Vì sao fake thường sai |
+| Behavior | Why fakes usually get it wrong |
 |---|---|
-| `SET NX` khi nhiều clients tranh khóa | Atomicity của server và concurrency |
-| `EXPIRE`/`TTL` sau write/update | Thời điểm expiration và lifecycle |
-| `INCR` với value sai kiểu | Redis reply/type error, không giống Java parse |
-| `WATCH/MULTI/EXEC` conflict | Transaction semantics, keys và concurrent writes |
-| Pipeline nhiều commands | Error từng reply; pipeline không atomic |
-| Lua script/Redis Function | Atomic execution và constraints đúng Redis |
-| Cluster `CROSSSLOT` | Hash-slot routing và multi-key restrictions |
-| Client disconnect sau `INCR` | Unknown outcome; retry có thể nhân đôi |
-| Eviction/persistence | Cấu hình maxmemory/replication/AOF/RDB |
+| `SET NX` with multiple clients racing for a lock | Server atomicity and concurrency |
+| `EXPIRE`/`TTL` across writes/updates | Expiration timing and lifecycle |
+| `INCR` on wrong-type value | Redis reply/type errors differ from Java parsing |
+| `WATCH/MULTI/EXEC` conflicts | Transaction semantics, watched keys, concurrent writes |
+| Multi-command pipelines | Per-reply errors; pipelines are not atomic |
+| Lua scripts / Redis Functions | Atomic execution and Redis-specific constraints |
+| Cluster `CROSSSLOT` | Hash-slot routing and multi-key restrictions |
+| Client disconnect after `INCR` | Unknown outcome; retries may double-count |
+| Eviction/persistence | `maxmemory`, replication, and AOF/RDB configuration |
 
-Không phải mọi tình huống cần chạy trên mỗi pull request; nhưng các bất biến phụ thuộc Redis server phải được kiểm thử trên Redis thực với cấu hình đủ đại diện.
+Not every scenario must run on every pull request, yet invariants relying on the Redis server must be tested against real Redis with representative configuration.
 
-### 11.5. Fake time khác Redis time
+### 11.5. Fake Time Differs from Redis Time
 
-Ở unit test domain, dùng `Clock.fixed(...)` để kiểm tra logic “token còn hợp lệ đến 10:00” là hợp lý. Nhưng `Clock.fixed` trong Java **không điều khiển đồng hồ Redis server**. Đừng viết test dùng fake clock nhảy 30 phút rồi tuyên bố đã kiểm tra Redis TTL. Có thể dùng container Redis thật, TTL ngắn/test-friendly hoặc test clock/Redis command logic riêng theo lớp; không tráo kết luận.
+In domain unit tests, using `Clock.fixed(...)` to verify "token remains valid until 10:00" is great. Yet Java's `Clock.fixed` **does not control the Redis server clock**. Never write a test advancing a fake clock by 30 minutes and claim Redis TTL was tested. Use a real Redis container, short test-friendly TTLs, or test clock logic and Redis commands separately per layer without conflating conclusions.
 
-## 12. Cassandra: fake collection không mô phỏng partition, CL và LWT
+## 12. Cassandra: Fake Collections Cannot Simulate Partitions, CL, and LWT
 
-### 12.1. Bài toán của wide-column model
+### 12.1. Challenges of the Wide-Column Model
 
-Adapter Cassandra thường phải lựa chọn:
+A Cassandra adapter typically decides:
 
-- **Partition key** và clustering key đúng access pattern.
-- Consistency level khi read/write, latency và availability trade-off.
-- Prepared statements và type codecs.
-- `INSERT/UPDATE`, TTL/tombstone semantics và timestamp reconciliation.
-- Lightweight transaction (LWT) / conditional update nếu cần compare-and-set.
-- Paging state, query size, large partitions và read-after-write expectations.
+- **Partition keys** and clustering keys matching access patterns.
+- Consistency levels for reads/writes and latency/availability trade-offs.
+- Prepared statements and type codecs.
+- `INSERT/UPDATE`, TTL/tombstone semantics, and timestamp reconciliation.
+- Lightweight transactions (LWT) / conditional updates when compare-and-set is required.
+- Paging state, query size, large partitions, and read-after-write expectations.
 
-Một fake `Map<PartitionKey,Row>` trả kết quả như expected có thể tốt cho domain unit tests, nhưng không thể cho biết CQL thực truy vấn đúng partition hay `IF NOT EXISTS` được coordinator xử lý ra sao.
+A fake `Map<PartitionKey,Row>` returning expected results can serve domain unit tests, yet cannot verify whether real CQL queries hit the right partition or how coordinators process `IF NOT EXISTS`.
 
-### 12.2. Unit test những gì thuộc ứng dụng?
+### 12.2. What Application Logic Should Be Unit Tested?
 
-Ví dụ key/bucket selection cho telemetry:
+Example key/bucket selection for telemetry:
 
 ~~~java
 import java.time.Instant;
@@ -956,11 +956,11 @@ public final class TelemetryBucket {
 }
 ~~~
 
-Unit test boundary ở `23:59:59Z` và `00:00:00Z` để chứng minh app chọn **UTC day bucket** đúng. Nhưng integration test vẫn phải xác minh prepared CQL thực ghi vào partition và đọc đúng, không quên tenant/device keys.
+Unit test boundaries at `23:59:59Z` and `00:00:00Z` to prove the app picks **UTC day buckets** accurately. Still, integration tests must verify prepared CQL writes to and reads from the real partition without omitting tenant/device keys.
 
-### 12.3. Kiểm thử CQL với Cassandra server thật
+### 12.3. Testing CQL Against a Real Cassandra Server
 
-Giả sử schema:
+Suppose the schema is:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry_by_device_day (
@@ -981,20 +981,20 @@ CREATE TABLE IF NOT EXISTS telemetry_by_device_day (
 );
 ~~~
 
-Contract test tối thiểu:
+Minimum contract tests:
 
-1. Ghi hai events cùng device+day, với thời điểm khác nhau.
-2. Query theo **đầy đủ partition key** và giới hạn time range.
-3. Kiểm tra descending clustering order do Cassandra thực thi.
-4. Ghi event có `event_id` khác nhưng cùng timestamp, xác minh không vô tình overwrite.
-5. Ghi ở ngày khác, không nhầm sang partition cũ.
-6. Đọc với codec timestamp/date, không lệch ngày do timezone.
+1. Write two events for the same device+day at different timestamps.
+2. Query using the **full partition key** and a time range filter.
+3. Verify descending clustering order enforced by Cassandra.
+4. Write an event with a different `event_id` at the same timestamp, confirming no accidental overwrite.
+5. Write on another day, verifying no leak into the old partition.
+6. Read using timestamp/date codecs without timezone date shifts.
 
-Một mock `ResultSet` có thể trả hai rows đúng thứ tự dù `PRIMARY KEY`/`CLUSTERING ORDER BY` thực bị viết sai. Integration test phải thực thi statement và đọc rows thật.
+A mocked `ResultSet` can return two rows in order even when `PRIMARY KEY`/`CLUSTERING ORDER BY` is written wrong. Integration tests must execute the statement and read real rows.
 
-### 12.4. Conditional write và LWT
+### 12.4. Conditional Writes and LWT
 
-Giả sử bài toán cần “chỉ ghi event ID một lần”. CQL `IF NOT EXISTS` có semantics điều kiện theo Cassandra LWT, khác unconditional upsert. Ở Java Driver:
+Suppose a requirement is "record each event ID at most once." CQL `IF NOT EXISTS` uses Cassandra LWT conditional semantics, unlike unconditional upserts. Using the Java Driver:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -1031,40 +1031,40 @@ public final class CassandraConditionalInsert {
 }
 ~~~
 
-Test thực cần ghi một row hai lần với cùng **toàn primary key**, kiểm tra lần đầu applied, lần hai not applied và state không bị biến đổi ngoài ý muốn. Với concurrent writers, dùng hai `CqlSession`/tasks hoặc chính sách phù hợp để thử race. Không dựng fake `wasApplied()` rồi suy rằng LWT đã loại trừ double insert.
+Real tests must write a row twice with the exact **full primary key**, asserting the first is applied, the second is not applied, and state did not mutate unintentionally. For concurrent writers, use two `CqlSession`s/tasks or an appropriate race setup. Never fake `wasApplied()` and claim LWT eliminates double inserts.
 
-### 12.5. Một Cassandra container không mô phỏng được CL phân tán
+### 12.5. A Single Cassandra Container Does Not Simulate Distributed CL
 
-Một single-node Cassandra instance hữu ích cho syntax/schema/type codecs/LWT ở quy mô nhỏ, nhưng **không đủ** để kiểm chứng behavior khi replica unavailable với `QUORUM`, partition/network failure hoặc repair/compaction across nodes. Những test này cần multi-node topology hoặc staging fault tests, có guardrails để không phá dữ liệu production.
+A single-node Cassandra instance helps verify syntax, schemas, type codecs, and LWT at small scale, yet is **insufficient** to verify behavior when a replica is unavailable under `QUORUM`, network partitions, or cross-node repair/compaction. Those tests need multi-node topologies or staging fault tests with guardrails protecting production data.
 
-| Mục tiêu | Môi trường thích hợp |
+| Goal | Suitable environment |
 |---|---|
-Mapping Java ↔ CQL types | Unit + single-node integration |
-Primary/clustering key query | Real Cassandra integration |
-LWT conditional result | Real Cassandra, concurrency test |
-| Driver paging state | Real Cassandra với nhiều pages |
-| CL ONE/QUORUM dưới node failure | Multi-node test cluster |
-| Tombstone/TTL compaction impact | Integration/staging phù hợp |
-| Large partition throughput | Performance test workload thực |
+| Java ↔ CQL type mapping | Unit + single-node integration |
+| Primary/clustering key queries | Real Cassandra integration |
+| LWT conditional outcomes | Real Cassandra, concurrency tests |
+| Driver paging state | Real Cassandra across multiple pages |
+| CL `ONE`/`QUORUM` under node failure | Multi-node test cluster |
+| Tombstone/TTL compaction impact | Suitable integration/staging |
+| Large-partition throughput | Realistic performance test workload |
 
-**Không trộn correctness với performance:** một query chạy nhanh trên container có vài trăm rows chưa chứng minh partition 20 triệu rows sẽ đạt p99 production.
+**Never conflate correctness with performance:** a query running fast on a container with a few hundred rows does not prove a 20-million-row partition meets production p99.
 
-## 13. Neo4j: Cypher query semantics phải chạy với graph thật
+## 13. Neo4j: Cypher Query Semantics Must Run Against a Real Graph
 
-### 13.1. Mock node/path có thể giấu lỗi truy vấn
+### 13.1. Mocked Nodes/Paths Can Hide Query Bugs
 
-Một traversal query có thể sai vì:
+A traversal query can fail due to:
 
-- Thiếu hướng của relationship, ví dụ `(a)-[:OWNS]->(b)` khác `(a)<-[:OWNS]-(b)`.
-- Đọc nhầm tenant khi node IDs trùng giữa tenants.
-- `OPTIONAL MATCH` và null/missing property không được map đúng.
-- `MERGE` thiếu uniqueness constraints hoặc có race khi nhiều clients cùng tạo entity.
-- Traversal có chu trình/large degree tạo duplicates hoặc quá nhiều paths.
-- Transaction callback có thể được retry và phát side effect trùng.
+- Wrong relationship direction, e.g., `(a)-[:OWNS]->(b)` vs. `(a)<-[:OWNS]-(b)`.
+- Cross-tenant reads when node IDs overlap across tenants.
+- `OPTIONAL MATCH` and null/missing properties mapped inaccurately.
+- `MERGE` lacking uniqueness constraints or racing across concurrent clients.
+- Traversals with cycles or high-degree nodes generating duplicates or path explosions.
+- Retried transaction callbacks firing duplicate side effects.
 
-Mock `Record`/`Node` trả dữ liệu do test cung cấp không thể chứng minh Cypher thực tìm quan hệ đúng hướng hay trả duplicate.
+A mocked `Record`/`Node` returning test-supplied data cannot prove real Cypher matches the right edge direction or avoids duplicates.
 
-### 13.2. Test query tối thiểu
+### 13.2. Minimal Query Tests
 
 ~~~cypher
 CREATE (c:Customer {tenantId: 't1', id: 'C-1'})
@@ -1077,17 +1077,17 @@ WHERE o.tenantId = 't1'
 RETURN o.id AS orderId;
 ~~~
 
-Một integration test cần có:
+An integration test must verify:
 
-- Quan hệ cùng chiều đúng.
-- Quan hệ ngược chiều **không** được match nếu query yêu cầu chiều xác định.
-- Node tương tự ở tenant khác không bị lộ.
-- Node/relationship thiếu property được xử lý theo contract.
-- Path với chu trình, parallel edges và supernode được xử lý theo query semantics.
+- Matching relationship in the right direction.
+- Reversed relationship **does not** match when direction matters.
+- Similar nodes in another tenant never leak.
+- Nodes/relationships missing properties follow the contract.
+- Paths with cycles, parallel edges, and supernodes behave per query semantics.
 
-### 13.3. JUnit với Neo4j driver (phần logic)
+### 13.3. JUnit with Neo4j Driver (Logic Excerpt)
 
-Đoạn sau giả định một **Neo4j test instance** và `Driver` đã được setup từ fixture/Testcontainers:
+The snippet below assumes a **Neo4j test instance** and `Driver` initialized by a fixture/Testcontainers:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -1096,7 +1096,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Neo4jGraphAdapterIT {
-    private Driver driver; // Được fixture khởi tạo trước test.
+    private Driver driver; // Initialized by fixture before test.
 
     @Test
     void relationDirectionAndTenantAreEnforced() {
@@ -1134,9 +1134,9 @@ class Neo4jGraphAdapterIT {
 }
 ~~~
 
-**Đây là snippet của một integration-test class**, không thể chạy độc lập khi `driver` chưa được setup; fixture phải tạo DB/container sạch và đóng `Driver`. Các tests song song cần database/labels/IDs biệt lập. Không đưa Cypher `CREATE` trùng IDs vào graph test dùng chung không reset rồi cho rằng lỗi chỉ do flaky network.
+**This is a snippet of an integration-test class**, not runnable standalone until `driver` is initialized; the fixture must provision a clean DB/container and close `Driver`. Parallel tests need isolated databases, labels, or IDs. Never run Cypher `CREATE` with duplicate IDs in an unreset shared graph and blame failures on flaky networking.
 
-### 13.4. Test transaction rollback bằng state quan sát được
+### 13.4. Testing Transaction Rollback via Observable State
 
 ~~~text
 Begin transaction:
@@ -1150,17 +1150,17 @@ Verify using separate session:
     relationship does not exist
 ~~~
 
-Lỗi do ứng dụng ném sau first statement không tự chứng minh server đã rollback khi bạn dùng mock `Transaction`. Chạy real Neo4j transaction để kiểm tra cả hai mutations trong đúng scope; khi dùng `CALL ... IN TRANSACTIONS` với nhiều chunks, rollback semantics **khác** một transaction duy nhất.
+An application throwing after the first statement does not prove the server rolled back when using a mocked `Transaction`. Run a real Neo4j transaction covering both mutations in scope; note that `CALL ... IN TRANSACTIONS` across chunks has **different** rollback semantics than a single transaction.
 
-### 13.5. Ordering và transaction callback
+### 13.5. Ordering and Transaction Callbacks
 
-`UNWIND` không bảo đảm row order; managed transaction callback có thể retry khi gặp transient error. Đừng cho mock quyết định “mỗi row luôn chạy đúng thứ tự input” hoặc “callback chỉ gọi một lần”. Bảo vệ idempotency/constraint ở server và test kết quả cuối. Không gửi email/HTTP side effect ngay trong callback nếu retry có thể chạy lại.
+`UNWIND` does not guarantee row order; managed transaction callbacks can retry on transient errors. Never let mocks assume "rows always run in input order" or "callbacks run only once." Enforce idempotency/constraints on the server and assert final state. Never invoke email/HTTP side effects directly inside a retriable callback.
 
-## 14. Test error classification mà không đòi DB cho mọi nhánh
+## 14. Testing Error Classification Without Requiring a DB for Every Branch
 
-### 14.1. Tách xử lý lỗi thành chính sách có dữ liệu rõ ràng
+### 14.1. Extracting Error Handling into Explicit Data-Driven Policy
 
-Ví dụ normalize một kết quả driver thành:
+For example, normalizing a driver outcome into:
 
 ~~~java
 public enum StorageOutcome {
@@ -1200,9 +1200,9 @@ public final class WriteOutcomePolicy {
 }
 ~~~
 
-Đây là **policy minh họa riêng cho conditional update kỳ vọng đúng một matched document**. Nó **không phù hợp** cho insert, delete, unacknowledged writes, bulk write có partial results, hoặc update có `matchedCount=0` là no-op hợp lệ. Unit test policy dễ dàng; adapter thực phải tạo `WriteEvidence` theo **driver-specific semantics** và không gộp mọi exception vào một boolean.
+This is an **illustrative policy specific to a conditional update expecting exactly one matched document**. It is **unsuitable** for inserts, deletes, unacknowledged writes, partial-result bulk writes, or updates where `matchedCount=0` is a valid no-op. Unit testing the policy is straightforward; the real adapter must build `WriteEvidence` according to **driver-specific semantics** without flattening every exception into a boolean.
 
-### 14.2. Unit test policy
+### 14.2. Unit Testing the Policy
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1241,77 +1241,77 @@ class WriteOutcomePolicyTest {
 }
 ~~~
 
-Kết luận đúng: **policy phân loại như mong muốn**. Chưa được kết luận: MongoDB error code, Cassandra read timeout hoặc Redis command error sẽ luôn được mapper chuyển thành `WriteEvidence` đúng. Đó là một contract/integration task khác.
+Valid conclusion: **the policy classifies inputs as intended**. Not yet proven: that MongoDB error codes, Cassandra read timeouts, or Redis command errors map accurately into `WriteEvidence`. That is a separate contract/integration task.
 
-### 14.3. Đừng giả lập lỗi mà database không thể ném
+### 14.3. Never Simulate Errors the Database Cannot Throw
 
-Một mock được cấu hình ném bất kỳ `RuntimeException` nào tại mọi bước có thể tạo tình huống **không đại diện** cho server. Với exception thật của driver, cần phân biệt:
+A mock configured to throw an arbitrary `RuntimeException` anywhere can create scenarios **unrepresentative** of the server. For real driver exceptions, distinguish:
 
-- Request chưa gửi, deadline hết trước khi acquire connection.
-- Server đã nhận write nhưng acknowledgement bị mất.
-- Unique constraint/LWT conflict có kết quả xác định.
-- Transient throttling/failover có thể retry khi idempotent.
-- Serialization error phát sinh trước khi gửi.
+- Request never sent; deadline expired before acquiring a connection.
+- Server applied the write, yet acknowledgement was lost.
+- Unique constraint / LWT conflict with a deterministic outcome.
+- Transient throttling/failover safe to retry when idempotent.
+- Serialization error raised before transmission.
 
-Unit test có thể ép code đi qua nhánh xử lý, nhưng integration/fault test mới chứng minh nhánh có liên kết với failure thật. Lưu cả scenario và **bằng chứng lỗi quan sát được**.
+Unit tests force code down specific branches, while integration/fault tests prove those branches wire up to real failures. Record both the scenario and **observable error evidence**.
 
-## 15. Dùng fault injection đúng ranh giới
+## 15. Using Fault Injection at the Right Boundaries
 
-### 15.1. Những lỗi chủ động gây ra được trong unit test
+### 15.1. Faults You Can Intentionally Trigger in Unit Tests
 
-- `Clock` tiến thời gian để kiểm tra TTL **policy** hoặc retry deadline.
-- Stub port trả empty/error để kiểm tra domain fallback.
-- Fake transport có **contract nhỏ** ném typed timeout để kiểm tra retry decision.
-- Mapper nhận malformed `Document`, null field, enum lạ.
-- Cancellation token được bật để kiểm tra logic dừng.
+- Advance `Clock` to test TTL **policies** or retry deadlines.
+- Stub ports returning empty/error to test domain fallbacks.
+- Fake transport with a **small contract** throwing typed timeouts to test retry decisions.
+- Feed malformed `Document`s, null fields, or unknown enums to mappers.
+- Trigger cancellation tokens to verify shutdown logic.
 
-Đừng suy rằng những test này kiểm tra TCP disconnect, replica failover, Kafka rebalance hay transaction recovery thực.
+Never claim these tests verify TCP disconnects, replica failovers, Kafka rebalances, or real transaction recovery.
 
-### 15.2. Lỗi cần hạ tầng thử nghiệm
+### 15.2. Failures Requiring Test Infrastructure
 
-| Failure | Cách thử có bằng chứng |
+| Failure | Evidence-backed testing approach |
 |---|---|
-| Mất socket trước khi server xử lý | Network proxy/fault injection có quan sát |
-| Mất ACK sau khi write thành công | Proxy/server instrumentation và readback |
+| Socket drop before server processes | Observable network proxy / fault injection |
+| Lost ACK after successful write | Proxy / server instrumentation and readback |
 | MongoDB primary failover | Replica set test topology |
-| Redis key expiry/eviction | Redis thật và cấu hình phù hợp |
+| Redis key expiry/eviction | Real Redis with matching configuration |
 | Cassandra node unavailable | Multi-node cluster consistency tests |
 | Neo4j transaction rollback | Real Neo4j transaction |
-| Retry/partial bulk | DB server + records/errors thực |
-| CDC token hết hạn | Source/connector integration recovery test |
-| Permission denied | Real DB users/roles/ACL |
-| Deserialization với protocol version khác | Driver+server tương thích theo release matrix |
+| Retries / partial bulk | DB server + real records/errors |
+| Expired CDC token | Source/connector integration recovery test |
+| Permission denied | Real DB users/roles/ACLs |
+| Deserialization across protocol versions | Driver + server compatibility per release matrix |
 
-Đặc biệt, **unknown outcome** sau timeout không được giả định là operation chưa áp dụng. Nếu write có thể đã commit, retry `$inc` hoặc `INCR` không có event ID guard gây tác động lặp.
+Specifically, an **unknown outcome** after a timeout must never be assumed unapplied. When a write could have committed, retrying `$inc` or `INCR` without an event ID guard duplicates effects.
 
-### 15.3. Một lỗi cần cả unit test lẫn integration test
+### 15.3. One Failure Requiring Both Unit and Integration Tests
 
-Scenario: yêu cầu cập nhật Order `version=8` nhưng source đã có `version=9`.
+Scenario: request attempts to update Order `version=8` when source already holds `version=9`.
 
-- **Unit:** policy phân loại `matchedCount=0` thành `CONFLICT`, service trả lỗi hợp đồng thay vì retry vô hạn.
-- **Integration:** filter và compare-and-update được thực thi atomically, một writer stale thực sự không đổi state.
-- **Fault:** khi ack mất, hệ không gọi retry kiểu tăng version mới mù quáng; reconcile bằng stable ID/revision.
+- **Unit:** policy classifies `matchedCount=0` as `CONFLICT`; service returns contract error instead of retrying infinitely.
+- **Integration:** filter and compare-and-update execute atomically; a stale writer genuinely leaves state untouched.
+- **Fault:** when ACK is lost, the system avoids blindly retrying version-bumping writes and reconciles via stable ID/revision.
 
-Nhờ phân lớp, test suite nhanh và logic vẫn dễ chẩn đoán mà **không bỏ qua nơi DB thực thi**.
+Layering keeps suites fast and logic diagnosable without **skipping where the DB actually executes**.
 
-## 16. Contract tests: cùng một hợp đồng, nhiều implementation
+## 16. Contract Tests: One Contract, Multiple Implementations
 
-### 16.1. Vì sao cần contract suite?
+### 16.1. Why Do We Need a Contract Suite?
 
-Giả sử `OrderReadPort` có hai adapters: MongoDB làm authoritative read, Redis làm cache-backed read. Cả hai phải giữ:
+Suppose `OrderReadPort` has two adapters: MongoDB for authoritative reads and Redis for cache-backed reads. Both must uphold:
 
 ~~~text
 findSummary(tenantId, orderId):
-  present nếu entity thuộc tenant và có dữ liệu hợp lệ;
-  empty nếu không có;
-  không lộ tenant khác;
-  không biến connection failure thành not-found;
-  giữ nguyên kiểu dữ liệu và totalMinor precision.
+  present if entity belongs to tenant with valid data;
+  empty if absent;
+  never leaks another tenant;
+  never turns connection failures into not-found;
+  preserves data types and totalMinor precision.
 ~~~
 
-Một contract suite giúp các implementations không âm thầm thay đổi semantics của port. Nhưng chạy cùng test trên fake Map và adapter Mongo không có nghĩa fake đã trở thành **source of truth cho Mongo behavior**. Contract suite cần chạy ít nhất một implementation **với backend thật**.
+A contract suite prevents implementations from silently drifting from the port's semantics. However, running the same test against a fake Map and a Mongo adapter does not turn the fake into a **source of truth for Mongo behavior**. At least one implementation in the contract suite must run **against a real backend**.
 
-### 16.2. Test abstraction có vòng đời fixture
+### 16.2. Test Abstraction with Fixture Lifecycle
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1343,27 +1343,27 @@ abstract class OrderReadContract {
 }
 ~~~
 
-Một `MongoOrderReadContractIT extends OrderReadContract` có thể tạo MongoDB test fixture, seed real documents và trả adapter thật. Một `InMemoryOrderReadContractTest` có thể test port fake để hỗ trợ domain, **nhưng không đủ** thay Mongo integration.
+A `MongoOrderReadContractIT extends OrderReadContract` creates a MongoDB fixture, seeds real documents, and supplies the real adapter. An `InMemoryOrderReadContractTest` can test the port fake supporting domain tests, yet **cannot replace** Mongo integration tests.
 
-Lưu ý lifecycle: base class `@Test` gọi `resetFixture()` trong từng test đơn giản hóa ví dụ. Với integration tests thật, seed/cleanup có thể dùng `@BeforeEach`/mỗi test database riêng; không cho fixture khác chạy song song phá dữ liệu của nhau.
+Lifecycle note: calling `resetFixture()` inside `@Test` simplifies the example. In real integration suites, use `@BeforeEach` or isolated databases per test so parallel runs never trample each other's fixtures.
 
-### 16.3. Có cần chạy mọi test trên mọi implementation?
+### 16.3. Must Every Test Run on Every Implementation?
 
-Chỉ những behaviors **thuộc contract chung** mới dùng chung. Ví dụ MongoDB hỗ trợ conditional document update theo schema; Redis cache có TTL; Cassandra có consistency levels; Neo4j có graph traversal. Không ép `OrderReadPort` giả định có Mongo transaction, Redis `EXPIRE` hay Neo4j `MATCH` chỉ để làm generic suite.
+Share only behaviors **belonging to the common contract**. For example, MongoDB supports schema-based conditional document updates; Redis caches have TTL; Cassandra has consistency levels; Neo4j has graph traversals. Do not force `OrderReadPort` to pretend it has Mongo transactions, Redis `EXPIRE`, or Neo4j `MATCH` just to share a generic suite.
 
-| Thuộc port chung | Test riêng adapter/kho |
+| Belongs to shared port | Test per specific adapter/store |
 |---|---|
-Tenant isolation | Mongo unique indexes / collation |
-Missing → empty | Redis TTL/eviction |
-Field/type mapping | Cassandra partition keys, CL, LWT |
-Errors not swallowed | Neo4j path semantics/transactions |
-Stable business IDs | Search NRT refresh/external versions |
+| Tenant isolation | Mongo unique indexes / collation |
+| Missing → empty | Redis TTL/eviction |
+| Field/type mapping | Cassandra partition keys, CL, LWT |
+| Errors not swallowed | Neo4j path semantics / transactions |
+| Stable business IDs | Search NRT refresh / external versions |
 
-Đặt port nhỏ đủ để contract rõ, và test vendor-specific tại adapter riêng. Nếu một behavior chỉ có ở một kho, đừng xóa khỏi test suite vì port chung không biểu diễn được nó.
+Keep ports small enough for clear contracts, and test vendor-specific behavior at each adapter. Never delete a store-specific behavior from the test suite simply because the shared port cannot express it.
 
-## 17. Test state thay vì chỉ verify interactions
+## 17. Testing State Instead of Verifying Interactions Alone
 
-### 17.1. Tương phản hai kiểu test
+### 17.1. Contrasting Two Testing Styles
 
 **Interaction-only:**
 
@@ -1372,7 +1372,7 @@ verify(repository).save(any());
 verify(cache).evict("order:O-108");
 ~~~
 
-Test này có thể hữu ích để xác minh domain orchestration, nhưng chưa biết entity đã được ghi đúng tenant, version, transaction hay cache key chưa.
+This helps verify domain orchestration, yet leaves unknown whether the entity persisted with the right tenant, version, transaction, or cache key.
 
 **State-based adapter integration:**
 
@@ -1386,26 +1386,26 @@ When:
 Then:
   Readback version=13, status=PAID.
   Transition with version=12 again is conflict.
-  No row for tenant khác bị thay đổi.
+  No row for another tenant is modified.
 ~~~
 
-State-based test chứng minh kết quả quan sát được. Nhưng vẫn phải quan sát ở đúng consistency/read concern; một read từ secondary stale không tự chứng minh write thất bại.
+State-based tests prove observable outcomes. Still, observe at the right consistency/read concern; reading from a stale secondary does not prove a write failed.
 
-### 17.2. Khi nào verify interaction vẫn đúng?
+### 17.2. When Is Verifying Interactions Still Appropriate?
 
-Một số yêu cầu **thuộc API của adapter và khó quan sát bằng state**:
+Some requirements **belong to adapter APIs and are hard to observe via state alone**:
 
-- Deadline/timeout phải được truyền xuống driver.
-- Retry policy không vượt max attempts.
-- Metrics ghi đúng outcome code và không chứa PII.
-- Circuit breaker không mở connection trong trạng thái OPEN.
-- Cancellation phải đóng cursor/session.
+- Deadlines/timeouts must be passed down to the driver.
+- Retry policies must not exceed max attempts.
+- Metrics must record exact outcome codes without leaking PII.
+- Circuit breakers must avoid opening connections while `OPEN`.
+- Cancellation must close cursors/sessions.
 
-Ở đây có thể mock một **transport seam nhỏ** hoặc sử dụng fake clock để test branch behavior. Không cần mock toàn bộ server chỉ để kiểm tra `maxAttempts=3`; ngược lại, cũng không được coi test `verify(transport).send(...)` là bằng chứng write bền vững.
+Here you can mock a **small transport seam** or use a fake clock to verify branch logic. You do not need to mock the whole server just to verify `maxAttempts=3`; conversely, never treat `verify(transport).send(...)` as proof of durable writes.
 
-### 17.3. Kiểm thử resource cleanup
+### 17.3. Testing Resource Cleanup
 
-Nếu adapter tạo cursor/transaction/session, test nên chứng minh tài nguyên được đóng ở cả:
+When an adapter allocates cursors/transactions/sessions, tests should prove resources close across all paths:
 
 ~~~text
 success path
@@ -1416,17 +1416,17 @@ client cancellation
 early return / page limit reached
 ~~~
 
-Unit test có thể dùng mock `AutoCloseable`/custom cursor wrapper với một cờ `closed` để test `try-with-resources`. Integration test nên quan sát driver sessions/connections không rò khi stress, vì mock `close()` được gọi **không bảo đảm pool/native resource thực được thu hồi** nếu wrapper sai ownership.
+Unit tests can use mocked `AutoCloseable`/custom cursor wrappers with a `closed` flag to verify `try-with-resources`. Integration tests should verify driver sessions/connections do not leak under stress, because calling `close()` on a mock **does not guarantee real pools or native resources are reclaimed** if the wrapper mismanages ownership.
 
-### 17.4. Không cố thực thi chính xác số lần gọi DB
+### 17.4. Do Not Pin Exact DB Call Counts Rigidly
 
-Giả sử adapter thay một `findOne` bằng một `find(...).first()` hoặc thêm index hint theo tuning, nhưng business output/consistency không đổi. Nếu 30 test thất bại chỉ vì `verify(collection).find(...)` thay đổi thứ tự gọi, bộ test đang bảo vệ chi tiết implementation thay vì contract. Chỉ assert call count khi đó là **một ràng buộc rõ**, ví dụ chống N+1 queries hoặc budget `max 2 requests` đã được đo.
+Suppose an adapter replaces `findOne` with `find(...).first()` or adds an index hint during tuning while business output and consistency stay identical. If 30 tests break because `verify(collection).find(...)` changed invocation patterns, the suite is guarding implementation details instead of contracts. Assert call counts only when **explicitly mandated**, such as preventing N+1 queries or enforcing a measured `max 2 requests` budget.
 
-## 18. Test bất biến dưới concurrency
+## 18. Testing Invariants Under Concurrency
 
-### 18.1. Một unit test tuần tự không chứng minh atomic race
+### 18.1. A Sequential Unit Test Does Not Prove Atomic Races
 
-Code:
+Code like:
 
 ~~~text
 read version 8
@@ -1434,9 +1434,9 @@ if equal:
     update to version 9
 ~~~
 
-có thể hoạt động trong unit test đơn luồng, nhưng hai workers đồng thời đều đọc version 8 rồi cùng update. Nếu adapter làm **read-then-write** không có server-side conditional update, mất cập nhật có thể xảy ra.
+works fine in a single-threaded unit test, yet two concurrent workers both read version 8 and both update. If an adapter does **read-then-write** without a server-side conditional update, lost updates happen.
 
-### 18.2. Kịch bản thực cần cạnh tranh
+### 18.2. Scenarios Needing Real Contention
 
 ~~~mermaid
 sequenceDiagram
@@ -1447,68 +1447,68 @@ sequenceDiagram
     B->>DB: Conditional update version=8
     DB-->>A: MATCHED=1
     DB-->>B: MATCHED=0
-    Note over A,DB: Chỉ một transition được chấp nhận
+    Note over A,DB: Only one transition accepted
 ~~~
 
-Kết quả **có thể đảo writer thắng/thua**, nhưng invariant là **chỉ một writer thắng**, không phải A luôn thắng vì thread A được start trước.
+Which writer wins or loses **can swap**, yet the invariant is **exactly one writer wins**—not that A always wins because Thread A started first.
 
-### 18.3. Test concurrency tránh giả lập scheduling
+### 18.3. Concurrency Tests Should Avoid Fake Scheduling
 
-Trong integration test, dùng barrier/latch để hai tasks cùng bắt đầu gần nhau, sau đó assert:
+In integration tests, use a barrier/latch so two tasks start closely together, then assert:
 
 ~~~text
 successCount == 1
 conflictCount == 1
 finalRevision == 9
-finalStatus thuộc một trong hai transition hợp lệ
+finalStatus is one of the two valid transitions
 ~~~
 
-Chạy nhiều iterations trên test DB phù hợp, nhưng không dựa vào `Thread.sleep(1)` để tạo race ổn định. Nếu có race hiếm khó ép, dùng fault hooks/failpoints/controlled proxy trong môi trường test. Luôn **test invariant**, không assert một interleaving duy nhất.
+Run multiple iterations against a suitable test DB, without relying on `Thread.sleep(1)` to force a stable race. For rare hard-to-hit races, use fault hooks, failpoints, or controlled proxies in test environments. Always **test invariants**, never asserting one specific interleaving.
 
-### 18.4. Cache stampede và compare-and-set
+### 18.4. Cache Stampedes and Compare-and-Set
 
-Redis cache miss đồng thời có thể khiến 100 requests cùng truy vấn MongoDB, dù mọi fake-cache unit test đều pass. Test integration/load nên đo number of source queries, cache fill coordination và TTL/locking. Nếu dùng Redis `SET NX EX` làm lock, test cần xác minh atomicity/expiry thật và hành vi khi lock holder chết—không chỉ mock một boolean `acquired=true`.
+Concurrent Redis cache misses can send 100 requests straight to MongoDB, even though every fake-cache unit test passed. Integration/load tests should measure source query counts, cache-fill coordination, and TTL/locking. If using Redis `SET NX EX` as a lock, verify real atomicity/expiration and behavior when a lock holder dies—never just mock a boolean `acquired=true`.
 
-### 18.5. Cassandra và Neo4j có race khác MongoDB
+### 18.5. Cassandra and Neo4j Races Differ from MongoDB
 
-- Cassandra `IF NOT EXISTS` dùng LWT, có consistency/latency costs; phải thử concurrent writes bằng server.
-- Neo4j `MERGE` có thể cần uniqueness constraint để giữ invariant khi concurrent transactions, không chỉ một unit mock.
-- Redis increment/sets có atomic command semantics trong scope thích hợp, nhưng event replay khác với atomicity của một command.
-- MongoDB update với version predicate atomically trên document, nhưng không bảo vệ invariant **xuyên hai documents** nếu cần transaction.
+- Cassandra `IF NOT EXISTS` uses LWT with consistency/latency costs; test concurrent writes against the server.
+- Neo4j `MERGE` may require uniqueness constraints to preserve invariants under concurrent transactions, not just unit mocks.
+- Redis increments/sets offer atomic command semantics within scope, yet event replay differs from single-command atomicity.
+- MongoDB updates with version predicates are atomic per document, yet do not protect invariants **across two documents** without a transaction.
 
-Do đó concurrency tests phải bám **nguồn giới hạn atomicity thật của kho**. Không có “NoSQL concurrent fake” nào tự bảo đảm giống tất cả.
+Concurrency tests must therefore target **the store's real atomicity boundary**. No single "generic NoSQL concurrent fake" fits them all.
 
-## 19. Kiểm thử retry, timeout và unknown outcome
+## 19. Testing Retries, Timeouts, and Unknown Outcomes
 
-### 19.1. Một exception không đủ để kết luận trạng thái DB
+### 19.1. A Single Exception Does Not Determine DB State
 
-Giả sử Java gửi `INCR counter` hoặc update Order, server đã áp dụng nhưng TCP connection mất trước khi client nhận ACK:
+Suppose Java sends `INCR counter` or an Order update, the server applies it, and the TCP connection drops before the client receives the ACK:
 
 ~~~text
 Java client -----> DB: update
 DB commits
-DB --X----------> client: ACK bị mất
-Java thấy timeout
+DB --X----------> client: ACK lost
+Java sees timeout
 ~~~
 
-Nếu mock driver ném `TimeoutException` rồi assert “retry làm thành công”, test có thể bỏ qua **tác động đã được áp dụng ở attempt đầu**. Một số thao tác như `SET key = same value` có thể idempotent trong điều kiện nhất định; `INCR` và append không có event ID không idempotent.
+If a mocked driver throws `TimeoutException` and the test asserts "retry succeeds," the test can overlook **the effect already applied on the first attempt**. Operations like `SET key = same value` may be idempotent under certain conditions; `INCR` and unkeyed appends are not.
 
-### 19.2. Phân loại kết quả để test đúng
+### 19.2. Classifying Outcomes for Proper Testing
 
-| Outcome | Dấu hiệu | Hướng xử lý |
+| Outcome | Signal | Handling |
 |---|---|---|
-| CONFIRMED_APPLIED | Acknowledgement đúng contract | Checkpoint/hoàn tất |
-| CONFIRMED_NOOP | Stale/duplicate/condition failed có lý do | Business outcome hoặc bỏ qua an toàn |
-| RETRYABLE | Throttle/transient error được phân loại | Backoff và retry nếu idempotent |
-| PERMANENT_FAILURE | Schema/permission/invalid input | Quarantine/correct input |
-| UNKNOWN | ACK mất; server có thể đã ghi | Reconcile theo business key, revision hoặc ledger |
-| NOT_ATTEMPTED | Ordered bulk dừng trước item | Thử khi dependency cho phép |
+| `CONFIRMED_APPLIED` | Contract-compliant acknowledgement | Checkpoint/complete |
+| `CONFIRMED_NOOP` | Stale/duplicate/condition failed with reason | Business outcome or safe ignore |
+| `RETRYABLE` | Classified throttle/transient error | Backoff and retry if idempotent |
+| `PERMANENT_FAILURE` | Schema/permission/invalid input | Quarantine/fix input |
+| `UNKNOWN` | ACK lost; server may have written | Reconcile by business key, revision, or ledger |
+| `NOT_ATTEMPTED` | Ordered bulk stopped before item | Retry once dependency allows |
 
-Không dùng một mock `save() -> false` để trộn mọi trường hợp vào “failed”.
+Never use a mock `save() -> false` that collapses every failure mode into "failed."
 
-### 19.3. Unit test retry policy
+### 19.3. Unit Testing Retry Policies
 
-Hợp đồng:
+Contract:
 
 ~~~text
 maxAttempts = 4
@@ -1518,11 +1518,11 @@ backoff: bounded exponential + jitter
 interrupt/cancel: stop without swallowing signal
 ~~~
 
-Unit test sử dụng fake clock/scheduler và typed failure outcomes để kiểm tra số attempts, delays và cancellation **mà không ngủ thật**. Không cần sinh traffic mạng trong mỗi test. Một integration/fault test bổ sung phải thử disconnect/resume với driver để xác minh retry policy có tương thích đặc tính thật.
+Unit tests use a fake clock/scheduler and typed failure outcomes to verify attempt counts, delays, and cancellation **without sleeping in real time**. No network traffic is needed in every test. An additional integration/fault test must exercise disconnect/resume with the real driver to confirm compatibility with real behavior.
 
-### 19.4. Bounded retry không tạo “exactly once”
+### 19.4. Bounded Retries Do Not Equal "Exactly Once"
 
-Even retryable writes được driver hỗ trợ theo phiên bản vẫn cần hiểu scope và idempotency. Không suy rằng mọi `bulkWrite`, Redis `INCR` hoặc Cassandra counter update có exactly-once end-to-end. Nếu một side effect quan trọng cần nhận diện replay, thiết kế stable operation ID/ledger và kiểm thử cả:
+Even driver-supported retryable writes have specific scope and idempotency boundaries. Never assume every `bulkWrite`, Redis `INCR`, or Cassandra counter update gives end-to-end exactly-once. Whenever a critical side effect needs replay detection, design a stable operation ID/ledger and test all of these:
 
 ~~~text
 write succeeds, checkpoint fails -> replay
@@ -1533,15 +1533,15 @@ old revision arrives after new revision
 permanent error between valid batch items
 ~~~
 
-### 19.5. Không retry mãi khi test xanh
+### 19.5. Do Not Always Have Retries Turn Green
 
-Một fake transport có thể luôn trả `RETRYABLE` ba lần rồi `SUCCESS` và test xanh, nhưng production có thể outage hàng giờ. Trong test cần cả case **deadline exceeded**, circuit breaker open, rate limiting, DLQ và alert. Thứ phải chứng minh là hệ **dừng an toàn, không overload và có đường reconcile**, không phải mọi lời gọi cuối cùng đều được fake trả success.
+A fake transport can always return `RETRYABLE` three times then `SUCCESS` so the test goes green, whereas production may suffer a multi-hour outage. Tests must include **deadline exceeded**, circuit breaker open, rate limiting, DLQ, and alerting cases. What needs proof is that the system **stops safely, avoids overload, and provides reconciliation**, not that every call eventually gets a mocked success.
 
-## 20. Unit test transaction orchestration khác test transaction semantics
+## 20. Unit Testing Transaction Orchestration Differs from Testing Transaction Semantics
 
-### 20.1. Orchestration test hợp lệ
+### 20.1. Valid Orchestration Tests
 
-Một domain service:
+A domain service:
 
 ~~~text
 check precondition
@@ -1550,33 +1550,33 @@ create outbox entry
 report success or conflict
 ~~~
 
-Có thể unit test sequencing bằng fake ports để xác minh service không gửi outbox event khi validation fail. Đây là policy của service. Nhưng nếu adapter mở transaction MongoDB hay Neo4j để commit hai changes cùng lúc, tính **all-or-nothing** phải thử với DB thật.
+You can unit test sequencing with fake ports to verify the service does not emit an outbox event when validation fails. That is service policy. Yet if the adapter opens a MongoDB or Neo4j transaction to commit two changes together, **all-or-nothing** behavior must be tested against a real DB.
 
-### 20.2. Transaction test theo khả năng từng kho
+### 20.2. Transaction Tests Matched to Each Store's Capabilities
 
-| Kho | Test quan trọng | Không được suy từ mock |
+| Store | Critical test | Must not infer from mocks |
 |---|---|---|
-| MongoDB | Multi-document transaction abort/commit, version conflict | Rollback khi mock lệnh 2 ném |
-| Redis | `MULTI/EXEC`, `WATCH` và runtime command error | Redis giống rollback SQL |
-| Cassandra | Logged/unlogged batch, LWT, timestamp, CL | CQL BATCH có ACID isolation toàn cluster |
-| Neo4j | Managed transaction rollback/retry, uniqueness | Cypher MERGE luôn unique khi concurrent không constraint |
-| DynamoDB (nếu dùng) | ConditionExpression, TransactWriteItems | BatchWriteItem là transaction atomic |
+| MongoDB | Multi-document transaction abort/commit, version conflict | Rollback when mock throws on command 2 |
+| Redis | `MULTI/EXEC`, `WATCH`, and runtime command errors | Redis rolls back like SQL |
+| Cassandra | Logged/unlogged batches, LWT, timestamps, CL | CQL `BATCH` has cluster-wide ACID isolation |
+| Neo4j | Managed transaction rollback/retries, uniqueness | Cypher `MERGE` is always unique concurrently without constraints |
+| DynamoDB (if used) | `ConditionExpression`, `TransactWriteItems` | `BatchWriteItem` is an atomic transaction |
 
-Unit test adapter có thể đảm bảo “khi tạo transaction, code gọi rollback khi policy lỗi” nếu đó là logic ứng dụng. Nhưng commit/abort có hiệu lực thế nào lên server phải có integration test tương ứng.
+Adapter unit tests can verify "when a transaction opens, code triggers rollback on policy error" if that is application logic. Yet how commit/abort actually behaves on the server requires matching integration tests.
 
-### 20.3. Side effect nằm ngoài transaction
+### 20.3. Side Effects Outside the Transaction
 
-Một managed transaction callback có thể được driver chạy lại khi transient error. Nếu callback gửi email hoặc publish một HTTP message, rollback DB **không rollback external side effect**. Unit test có thể mock mailer để xác minh service dùng outbox thay vì gửi trong callback; integration test phải xác minh outbox record tồn tại/không tồn tại đúng theo commit.
+A managed transaction callback may be rerun by the driver on transient errors. If the callback sends an email or makes an HTTP call, DB rollback **does not roll back external side effects**. Unit tests can mock a mailer to prove the service writes an outbox entry instead of sending inside the callback; integration tests must prove the outbox record exists or is absent matching commit/abort.
 
-### 20.4. Test tính tương thích trong migration
+### 20.4. Testing Migration Compatibility
 
-Nếu thêm một index unique hoặc đổi schema/driver, regression suite cần dựng **schema mới bằng migration thực** trong test fixture, không chỉ có Java class mới. Khi dùng embedded fake bỏ qua migrations, test có thể xanh dù production thiếu index hoặc type change bị lỗi. Test migration từ phiên bản dữ liệu cũ với typed records thật khi compatibility là yêu cầu.
+When adding a unique index or changing a schema/driver, regression suites must build **the new schema via real migrations** in the test fixture, not just use new Java classes. Embedded fakes that skip migrations can stay green while production lacks indexes or fails type conversions. Test migrations against legacy-versioned data with real typed records whenever backward compatibility is required.
 
-## 21. Tổ chức test data để phát hiện lỗi thay vì hợp thức hóa code
+## 21. Organizing Test Data to Catch Bugs Rather Than Rubber-Stamp Code
 
-### 21.1. Fixture nên có các bản ghi “gây khó”
+### 21.1. Fixtures Should Include "Troublesome" Records
 
-Một fixture tốt không chỉ có `Order O-108, status PAID`. Nên có:
+A good fixture does not contain only `Order O-108, status PAID`. Include:
 
 ~~~text
 tenant t1: order O-108, PAID, version 9
@@ -1588,65 +1588,65 @@ tenant t1: old schema revision missing new field
 tenant t1: malformed field type (for mapper/error test)
 ~~~
 
-Mỗi case nhằm bắt một lớp lỗi: tenant leakage, key collision, missing fields, precision, backward compatibility. Nếu mọi fixture dùng một tenant và một ID, test khó chứng minh filter đúng.
+Each case targets a bug class: tenant leakage, key collisions, missing fields, numeric precision, backward compatibility. If every fixture uses one tenant and one ID, tests can barely prove filtering works.
 
-### 21.2. Seed bằng driver thật, không bằng adapter đang test
+### 21.2. Seed via Real Drivers, Not via the Adapter Under Test
 
-Nếu test `MongoOrderReadAdapter`, seed MongoDB bằng test fixture/driver API trực tiếp; không seed qua chính `MongoOrderReadAdapter` rồi đọc lại qua cùng implementation, vì cùng một lỗi encode key ở cả write và read có thể tự che giấu nhau. Khi cần test write adapter, đọc verify bằng **đường độc lập** hoặc query DB trực tiếp.
+When testing `MongoOrderReadAdapter`, seed MongoDB via test fixtures/direct driver APIs; never seed through `MongoOrderReadAdapter` or a sibling write adapter and read back through the same key encoding, because shared encoding bugs in write and read can mask each other. When testing a write adapter, verify via an **independent read path** or direct DB query.
 
-### 21.3. Isolate test theo ID, database hoặc container
+### 21.3. Isolate Tests by ID, Database, or Container
 
-Ưu tiên:
+Prefer:
 
-- Mỗi test có database/key namespace/collection riêng hoặc reset được đảm bảo.
-- Không phụ thuộc vào thứ tự chạy các tests.
-- Không dùng production credentials; test DB cần roles/permissions có kiểm soát.
-- Không chia sẻ global mutable test data khi chạy song song.
-- Không xóa “tất cả collections” nếu database không thuộc riêng test.
-- Cleanup cả khi test fail; test container được runtime quản lý lifecycle.
+- Dedicated database/key namespace/collection per test or guaranteed resets.
+- Zero reliance on test execution order.
+- Never use production credentials; test DBs need controlled roles/permissions.
+- Never share global mutable test data in parallel runs.
+- Never wipe "all collections" unless the database is exclusively owned by that test.
+- Clean up even on failure; container lifecycles managed by the runtime.
 
-Không sử dụng một container duy nhất rồi tăng parallelism không kiểm soát; đó là nguồn race và flaky tests. Nếu mỗi class có một DB riêng, có thể tái sử dụng container process để giảm thời gian nhưng vẫn giữ isolation.
+Do not spin up a single shared container and crank up parallelism unchecked; that breeds races and flaky tests. Giving each class its own DB lets you reuse container processes to save time while preserving isolation.
 
-### 21.4. Test data realism
+### 21.4. Test Data Realism
 
-Một dataset hoàn toàn nhỏ không đại diện cho:
+Tiny uniform datasets do not represent:
 
-- MongoDB documents có arrays/fields khổng lồ, BSON limits.
-- Redis hot keys, TTL distribution và pipeline queues.
+- MongoDB documents with huge arrays/fields or BSON size limits.
+- Redis hot keys, TTL distributions, and pipeline queues.
 - Cassandra huge partitions/tombstones.
-- Neo4j supernodes, cycles và multi-hop fan-out.
-- CDC backlog/replay/duplicates.
+- Neo4j supernodes, cycles, and multi-hop fan-outs.
+- CDC backlogs, replays, and duplicates.
 
-Giữ **small deterministic cases** cho correctness suite; thêm workload lớn/realistic distributions cho performance/capacity suite. Không ép mọi test CI khởi động 100 triệu rows.
+Keep **small deterministic cases** for correctness suites; add large/realistic distributions for performance/capacity suites. Do not force every CI run to seed 100 million rows.
 
-## 22. Kiểm thử eventual consistency mà không tự tạo kết quả giả
+## 22. Testing Eventual Consistency Without Fabricating Results
 
-### 22.1. Consistency là thuộc tính hệ, không chỉ method return
+### 22.1. Consistency Is a System Property, Not a Method Return
 
-Giả sử ghi Order vào MongoDB rồi cập nhật search/Redis qua CDC:
+Suppose writing an Order to MongoDB updates Search/Redis via CDC:
 
 ~~~text
-t0 MongoDB commit Order rev 42
-t1 Outbox consumer nhận event
+t0 MongoDB commits Order rev 42
+t1 Outbox consumer receives event
 t2 Search index acknowledges write
-t3 Search refresh khiến kết quả hiển thị
+t3 Search refresh makes result visible
 ~~~
 
-Unit test service có thể stub `OrderReadPort` trả bản rev 42. Nhưng điều đó **không chứng minh** CDC không mất event, search index thấy rev 42 trong freshness SLO hoặc cache Redis đã invalidate.
+A service unit test can stub `OrderReadPort` returning rev 42. Yet that **does not prove** CDC didn't drop events, Search sees rev 42 within freshness SLO, or Redis caches invalidated properly.
 
-Một test tích hợp phải tạo event thực, theo dõi target, giới hạn deadline và so revision/visibility đúng hợp đồng.
+An integration test must produce real events, observe the target, enforce a deadline, and compare revisions/visibility per contract.
 
-### 22.2. Await assertions với deadline, không sleep một thời gian cố định
+### 22.2. Await Assertions with Deadlines, Not Fixed Sleeps
 
-Với eventual consistency:
+For eventual consistency:
 
 ~~~java
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 import java.time.Duration;
 
-// Sơ đồ integration test: searchRead và sourceWrite
-// là những adapter thật đã được fixture thiết lập.
+// Integration test snippet: searchRead and sourceWrite
+// are real adapters configured by the fixture.
 sourceWrite.save(orderWithRevision42);
 
 await()
@@ -1660,140 +1660,140 @@ await()
     });
 ~~~
 
-Đoạn này là **snippet trong test fixture**, không phải class hoàn chỉnh. `Awaitility` đợi tới khi assertion đạt hoặc hết deadline; nó không bắt buộc một thời điểm tuyệt đối, tránh flakiness do scheduler/network. Nhưng một deadline 20 giây được đặt tùy ý **chưa tự là freshness SLO**; phải đo từ source commit tới target visibility, lưu latency distribution và so với ngưỡng nghiệp vụ.
+This is a **snippet inside a test fixture**, not a standalone class. `Awaitility` waits until the assertion holds or the deadline expires, avoiding arbitrary fixed timing and scheduler flakiness. Yet an arbitrary 20-second deadline **is not itself a freshness SLO**; measure from source commit to target visibility, record latency distributions, and check against business thresholds.
 
-### 22.3. Negative assertion cần cẩn thận
+### 22.3. Negative Assertions Require Care
 
-Nếu test DELETE:
+When testing `DELETE`:
 
 ~~~text
 Source DELETE O-108
 Immediately query search -> not found
 ~~~
 
-kết quả “not found” ngay lập tức có thể do query/index refresh chưa từng chứa document hoặc test fixture sai key, chứ chưa chứng minh delete event đã áp dụng. Cần:
+an immediate "not found" could occur because the search index never held the document or the test queried the wrong key, rather than proving the delete event applied. Instead:
 
-1. Seed document vào target và **xác nhận target đang nhìn thấy nó**.
-2. Thực hiện DELETE qua đường nguồn.
-3. Await mục tiêu **target không còn active** hoặc tombstone revision mới được áp.
-4. Kiểm tra event source/target checkpoint khi cần.
-5. Retry old UPSERT (nếu protocol cho phép) để bảo đảm không hồi sinh.
+1. Seed the document into the target and **confirm the target sees it**.
+2. Execute `DELETE` through the source path.
+3. Await until the **target is no longer active** or the newer tombstone revision applies.
+4. Inspect source/target event checkpoints where needed.
+5. Replay an old `UPSERT` (if the protocol allows) to ensure no resurrection.
 
-Kiểm tra trạng thái đầu và cuối đều quan trọng để test không “pass vì dữ liệu chưa tồn tại”.
+Checking both initial and final states prevents tests from "passing because data never existed."
 
-### 22.4. Eventual consistency không phải sự chấp nhận vô hạn
+### 22.4. Eventual Consistency Does Not Mean Infinite Patience
 
-Nếu test poll 5 phút rồi cuối cùng thành công, nhưng SLO là p99 ≤ 10 giây, việc pass functional test không đồng nghĩa đạt SLA. Dùng:
+If a test polls for 5 minutes and eventually passes while the SLO is p99 ≤ 10 seconds, passing the functional test does not mean meeting the SLA. Use:
 
-- Functional test có timeout hợp lý để bắt lỗi mapping/mất event.
-- Performance/freshness test riêng đo p95/p99 và tỷ lệ vượt ngưỡng.
-- Monitoring production theo consumer lag, applied checkpoint, error DLQ.
+- Functional tests with reasonable timeouts to catch mapping/dropped-event bugs.
+- Dedicated performance/freshness tests measuring p95/p99 and exceedance rates.
+- Production monitoring for consumer lag, applied checkpoints, and DLQ errors.
 
-Không chỉ tăng test timeout để che pipeline bị chậm.
+Never just bump test timeouts to mask a slow pipeline.
 
-## 23. TestContainers, giả lập API và production topology
+## 23. Testcontainers, API Emulators, and Production Topologies
 
-### 23.1. Chọn đúng độ trung thực
+### 23.1. Choosing the Right Fidelity
 
-| Môi trường | Điểm mạnh | Không chứng minh |
+| Environment | Strengths | Does not prove |
 |---|---|---|
-| Pure unit/mock/fake | Rất nhanh, cô lập policy | Semantics DB server |
-| Embedded/in-memory alternative | Nhanh, dễ tạo state | Thường không tương đương engine thật |
-| Single-node Testcontainers | Query, codec, indexes, basic transactions | Failover/replication và performance lớn |
-| Multi-node test cluster | CL, election, replication, failover | Toàn bộ traffic/latency production |
-| Staging giống production | Tích hợp và security/capacity tốt hơn | Không thể bảo đảm mọi failure hiếm |
-| Production canary/monitoring | Bằng chứng hành vi thực có giới hạn | Không được làm destructive fault tests |
+| Pure unit/mock/fake | Very fast, isolates policy | DB server semantics |
+| Embedded/in-memory alternative | Fast, easy state setup | Usually differs from real engine |
+| Single-node Testcontainers | Queries, codecs, indexes, basic transactions | Failover/replication and large-scale perf |
+| Multi-node test cluster | CL, elections, replication, failover | Full production traffic/latency |
+| Production-like staging | Better integration and security/capacity parity | Cannot guarantee every rare failure |
+| Production canary/monitoring | Limited real-world evidence | Never run destructive fault tests |
 
-“Dùng container” không tự đồng nghĩa “integration test thật”. Nếu container chạy một emulator thay vì server gốc, phải nêu rõ compatibility gaps. Nếu dependency driver mới nhưng image server cũ, phải kiểm tra supported-version matrix.
+"Using a container" does not automatically mean "real integration test." If the container runs an emulator instead of the genuine server binary, document compatibility gaps. If the driver is newer than the server image, verify the supported-version matrix.
 
-### 23.2. Pin images và dependencies
+### 23.2. Pin Images and Dependencies
 
-Để test tái lập:
+For reproducible tests:
 
-- Pin các dependency versions phù hợp build của project.
-- Pin DB image tag/digest, tránh dùng `latest` vô tình đổi server giữa hai lần CI.
-- Chọn image phù hợp architecture (x86/ARM), Linux constraints và license.
-- Không nhúng database credentials/secrets thật vào test.
-- Trong CI thiếu Docker-compatible runtime, đánh dấu integration test **skipped by environment** minh bạch, không báo “đã PASS” nếu không chạy.
+- Pin dependency versions consistently with the project build.
+- Pin DB image tags/digests; avoid `latest` silently changing servers between CI runs.
+- Pick images matching architecture (x86/ARM), Linux constraints, and licensing.
+- Never embed real database credentials/secrets in tests.
+- In CI lacking a Docker-compatible runtime, mark integration tests **skipped by environment** transparently rather than reporting "PASS" without running them.
 
-Tag tên rõ `OrderReadMapperTest` (unit), `MongoOrderReadAdapterIT` (integration), `OrderCDCFailureIT` (fault). Không bắt buộc tên `IT` để test đúng; quan trọng là pipeline thực thi đúng nhóm.
+Name classes clearly: `OrderReadMapperTest` (unit), `MongoOrderReadAdapterIT` (integration), `OrderCDCFailureIT` (fault). Suffixes like `IT` are not strictly mandatory, provided pipelines execute the right groups.
 
-### 23.3. Kiểm tra readiness thay vì “đã mở port”
+### 23.3. Check Readiness Instead of "Port Open"
 
-Một process DB đã bind port chưa chắc đã:
+A DB process binding a port may not yet have:
 
-- Hoàn thành MongoDB replica set initiation.
-- Tạo keyspace Cassandra và đạt schema agreement.
-- Sẵn sàng auth/roles/constraints trên Neo4j.
-- Load Redis scripts/config.
+- Completed MongoDB replica set initiation.
+- Created the Cassandra keyspace and reached schema agreement.
+- Initialized Neo4j auth/roles/constraints.
+- Loaded Redis scripts/config.
 
-Testcontainers có wait strategy/module chuyên biệt; dùng readiness phù hợp và timeout có căn cứ. Không chèn `Thread.sleep(30000)` như cách duy nhất để đợi DB; nó vừa chậm vừa vẫn có thể flake.
+Testcontainers provides dedicated wait strategies and modules; use proper readiness checks and justified timeouts. Never use `Thread.sleep(30000)` as the sole wait strategy; it is both slow and still prone to flaking.
 
-### 23.4. Test provisioning phải độc lập với target adapter
+### 23.4. Test Provisioning Must Be Independent of the Target Adapter
 
-Ví dụ nếu adapter Mongo chịu trách nhiệm đọc, fixture seed bằng `insertOne` trực tiếp rồi đọc bằng adapter. Nếu adapter test chịu trách nhiệm ghi, verify bằng independent query/driver để tránh implementation và test dùng cùng bug.
+For example, if testing a Mongo read adapter, seed fixtures via direct `insertOne` and read through the adapter. If testing a write adapter, verify via an independent query/driver so implementation and test do not share the same bug.
 
-Đối với Cassandra, test schema phải được dựng bằng migration/schema script được duyệt; nếu production dùng different compaction/TTL/CL, cần ít nhất một staging pass. Đối với Neo4j, test constraints/indexes giống deployment; nếu thiếu constraint trong test, nó có thể bỏ sót race dữ liệu.
+For Cassandra, create test schemas using approved migration/schema scripts; if production uses different compaction, TTL, or CL, run at least one staging pass. For Neo4j, mirror deployment constraints/indexes; missing constraints in tests can hide data races.
 
-### 23.5. Những việc không nên làm với production
+### 23.5. Things Never to Do Against Production
 
-Không dùng connection string production để chạy JUnit `deleteMany({})`, `FLUSHDB`, `DROP KEYSPACE`, Cypher `MATCH(n) DETACH DELETE n` hoặc tắt nodes để test. Với môi trường staging dùng chung, cần một **namespace/database/tenant test rõ ràng và cleanup giới hạn**. Destructive fault injection phải ở hạ tầng được cấp riêng.
+Never point JUnit `deleteMany({})`, `FLUSHDB`, `DROP KEYSPACE`, Cypher `MATCH(n) DETACH DELETE n`, or node kills at production connection strings. In shared staging environments, use an **explicit test namespace/database/tenant with scoped cleanup**. Destructive fault injection belongs strictly in isolated infrastructure.
 
-## 24. CI strategy: nhanh nhưng không đánh đổi lỗ hổng semantics
+## 24. CI Strategy: Fast Feedback Without Semantic Blind Spots
 
-### 24.1. Ba đường kiểm thử
+### 24.1. Three Testing Tracks
 
 ~~~mermaid
 flowchart TD
     CODE["PR / Commit"]
-    U["Fast unit tests\nmapper, policy, domain"]
+    U["Fast unit tests\nmappers, policies, domain"]
     I["Adapter integration\nreal DB / Testcontainers"]
     F["Fault + compatibility\nmulti-node, CDC, overload"]
     G["Release candidate\nreconcile and gate"]
     CODE --> U --> I --> F --> G
 ~~~
 
-Một cấu hình thực tế:
+A practical setup:
 
-| Tầng | Khi chạy | Nội dung |
+| Tier | When it runs | Contents |
 |---|---|---|
-| Fast unit | Mỗi thay đổi/PR | Pure policy, mapper, key codec, domain ports |
-| Adapter integration | Mỗi PR hoặc merge tùy ngân sách | Mongo/Redis/Cassandra/Neo4j real semantics |
-| Compatibility | Nâng driver/server hoặc nightly | Version matrix, schema evolution, permissions |
-| Fault/recovery | Nightly/pre-release | Lost ACK, failover, replay/TTL, transaction rollback |
-| Performance/load | Pre-release hoặc có trigger | p95/p99, resource, large records, concurrent writers |
+| Fast unit | Every change/PR | Pure policies, mappers, key codecs, domain ports |
+| Adapter integration | Every PR or merge per budget | Real Mongo/Redis/Cassandra/Neo4j semantics |
+| Compatibility | Driver/server upgrades or nightly | Version matrices, schema evolution, permissions |
+| Fault/recovery | Nightly / pre-release | Lost ACKs, failover, replay/TTL, transaction rollbacks |
+| Performance/load | Pre-release or on-demand | p95/p99, resources, large records, concurrent writers |
 
-Đây là ví dụ tổ chức, không phải quy tắc mọi dự án phải có 5 pipelines độc lập. Điều tối thiểu là **không bỏ hoàn toàn adapter integration tests** chỉ vì Docker startup lâu.
+This is an organizational example, not a mandate that every project maintain 5 separate pipelines. The minimum bar is **never dropping adapter integration tests completely** just because Docker startup takes a few seconds.
 
-### 24.2. Cách giảm chi phí integration
+### 24.2. Reducing Integration Test Cost
 
-- Tái sử dụng container trong một test class/suite phù hợp, nhưng **isolate data**.
-- Dùng small deterministic fixtures; không load nhiều triệu rows vào correctness test.
-- Chạy các kho độc lập song song khi CI có CPU/RAM đủ, tránh oversubscription.
-- Chia test theo adapter để chạy subset khi code thay đổi, kèm full run định kỳ.
-- Giữ test server images cached khi policy cho phép.
-- Không khởi động một container mới cho **mỗi assertion**.
-- Tránh reset toàn cluster nếu có thể reset namespace test.
+- Reuse containers within a test class/suite while **isolating data**.
+- Use small deterministic fixtures; do not load millions of rows into correctness tests.
+- Run independent store suites in parallel when CI has sufficient CPU/RAM without oversubscribing.
+- Split tests by adapter to run targeted subsets on changes alongside scheduled full runs.
+- Cache test server images where policy permits.
+- Never start a brand-new container for **every single assertion**.
+- Avoid resetting an entire cluster when resetting a test namespace suffices.
 
-Tối ưu thời gian chạy phải đi cùng khả năng tái lập; shared dirty state làm CI nhanh hơn trên giấy nhưng tăng flaky failures.
+Runtime optimization must preserve repeatability; shared dirty state makes CI look faster on paper while breeding flaky failures.
 
-### 24.3. Flaky test không nên được “sửa” bằng retry vô hạn
+### 24.3. Do Not "Fix" Flaky Tests with Infinite Retries
 
-Một test integration fail ngẫu nhiên có thể do:
+Random integration test failures often stem from:
 
-- Sử dụng fixed port gây xung đột.
-- Dùng data/collection chung và parallel writers.
-- Kiểm tra TTL/eventual result bằng sleep cứng.
-- Chưa đợi DB sẵn sàng hoặc schema agreement.
-- Test phụ thuộc vào kết quả của test chạy trước.
-- Không đóng client/session/connection.
-- Tài nguyên CI thiếu và timeout không có headroom.
+- Hardcoded ports colliding.
+- Shared collections/data with parallel writers.
+- Testing TTL/eventual outcomes with fixed sleeps.
+- Not waiting for DB readiness or schema agreement.
+- Tests depending on prior tests' outputs.
+- Unclosed clients/sessions/connections.
+- Starved CI runners with timeouts lacking headroom.
 
-Đừng thêm `@RepeatedTest(10)` hoặc retry trong pipeline để che bug mà không điều tra. Test harness có thể retry một số **infrastructure provisioning failures** theo policy, nhưng behavior failures phải được ghi nhận và sửa.
+Never slap `@RepeatedTest(10)` or pipeline retries onto failing tests to mask bugs without investigating. Test harnesses may retry bounded **infrastructure provisioning failures** per policy, yet behavioral failures must be recorded and fixed.
 
-### 24.4. Mutation testing và test value
+### 24.4. Mutation Testing and Test Value
 
-Nếu bỏ tenant predicate trong `OrderMongoFilter` mà integration test vẫn xanh, bộ test có lỗ hổng. Một “mutation” như xóa `Filters.eq("tenantId", ...)` nên làm test tenant isolation thất bại. Tương tự:
+If removing the tenant predicate in `OrderMongoFilter` still leaves integration tests green, the suite has a hole. A "mutation" like deleting `Filters.eq("tenantId", ...)` should break the tenant-isolation test. Similarly:
 
 ~~~text
 Change <= to < on version compare
@@ -1804,79 +1804,79 @@ Map timeout to Optional.empty()
 Allow unknown outcome to retry INCR twice
 ~~~
 
-Một bộ test tốt phát hiện được các đột biến **làm sai contract**. Không chỉ tối ưu line coverage; test có giá trị khi phá một invariant quan trọng khiến nó thất bại.
+A strong suite catches mutations that **break the contract**. Do not chase line coverage alone; tests earn their keep when breaking a critical invariant makes them fail.
 
-## 25. Bảo mật dữ liệu trong adapter tests
+## 25. Data Security in Adapter Tests
 
-### 25.1. Tenant isolation phải kiểm tra từ DB trở lên
+### 25.1. Tenant Isolation Must Be Tested From the DB Up
 
-Tạo dữ liệu:
+Seed data:
 
 ~~~text
 Tenant t1, order O-108, amount 1,000
 Tenant t2, order O-108, amount 9,999
 ~~~
 
-Khi gọi adapter với context `t1`, test phải chứng minh không lấy record `t2` bằng:
+Calling the adapter under context `t1` must prove it never returns `t2`'s record under:
 
-- Wrong tenant in Mongo query filter.
-- Redis key thiếu tenant namespace.
-- Cassandra partition key không chứa tenant khi model yêu cầu.
-- Neo4j traversal có nodes thuộc tenant khác.
+- Missing/wrong tenant in Mongo query filters.
+- Redis keys missing tenant namespaces.
+- Cassandra partition keys omitting tenant when required by the model.
+- Neo4j traversals touching nodes from another tenant.
 
-Một test mock `repository.find("t1")` trả đúng Order t1 **không chứng minh bất kỳ điều nào trên**. Security contract cần test các keys/queries thật.
+A mocked test where `repository.find("t1")` returns Order t1 **proves none of these**. Security contracts must exercise real keys and queries.
 
-### 25.2. Quyền của DB user và field projection
+### 25.2. DB User Permissions and Field Projections
 
-Integration test với admin user không nhất thiết chứng minh production service account có đúng quyền. Với use case yêu cầu minimum privilege, tạo test role/credential theo policy và kiểm tra read/write chỉ trong collection/keyspace/graph đúng. Dữ liệu nhạy cảm phải được loại trước khi cache/index nếu không cần; unit test field allowlist, integration test thực sự không trả fields bị cấm.
+Integration tests running as an admin user do not prove the production service account has the right permissions. When least privilege is required, provision test roles/credentials per policy and verify reads/writes work only on designated collections/keyspaces/graphs. Exclude sensitive fields before caching/indexing when unneeded; unit test field allowlists and integration test that forbidden fields are never returned.
 
-### 25.3. Không dùng PII thật cho fixture
+### 25.3. Never Use Real PII in Fixtures
 
-Synthetic IDs, names, amounts phải đủ đa dạng để bắt bugs nhưng không chứa email/tokens/địa chỉ thật. Container logs, failed assertions và CI artifacts thường được lưu: không log raw JWT, credentials, BSON chứa PII hoặc complete Redis values. Nếu cần production-like distributions, dùng dữ liệu đã khử nhận dạng hợp lệ và kiểm soát access.
+Synthetic IDs, names, and amounts should be varied enough to expose bugs while containing zero real emails, tokens, or addresses. Container logs, failed assertions, and CI artifacts are often archived: never log raw JWTs, credentials, BSON with PII, or full Redis values. When production-like distributions are needed, use properly de-identified data with access controls.
 
-### 25.4. Không coi absence là permission check
+### 25.4. Do Not Treat Absence as a Permission Check
 
-Một user không tìm thấy document có thể vì:
+A user failing to see a document could mean:
 
 ~~~text
-Key sai
-Data chưa seed
-Tenant filter đúng
-Read replica chưa catch up
-DB trả permission error bị adapter swallow
+Wrong key
+Data not seeded
+Tenant filter working properly
+Read replica lagging
+DB threw permission error swallowed by adapter
 ~~~
 
-Test security phải **tách từng nguyên nhân**: có positive control (document được phép tìm thấy), negative control (cross tenant không tìm thấy) và error test (permission failure không bị biến thành empty). Tương tự với TTL/caching, đừng coi key missing do fixture chưa tạo là bằng chứng expiration hoạt động.
+Security tests must **separate each cause**: include positive controls (authorized document found), negative controls (cross-tenant not found), and error tests (permission denial never turns into empty). Similarly for TTL/caching, never mistake a missing key from an unseeded fixture for proof that expiration worked.
 
-## 26. Ma trận kiểm thử thực dụng theo lớp và theo kho
+## 26. Practical Test Matrix by Layer and Datastore
 
-### 26.1. Bảng chọn test type
+### 26.1. Test Type Selection Table
 
-| Câu hỏi cần chứng minh | Unit | Adapter integration | Fault/topology |
+| Question to prove | Unit | Adapter integration | Fault/topology |
 |---|:---:|:---:|:---:|
-| Java mapper không mất Decimal/long | ✓ | Bổ sung codec round-trip | – |
-| Tenant-aware key encode không collision | ✓ | Bổ sung query test | – |
-| Mongo query filter thực sự lọc tenant | – | ✓ | – |
-| Mongo unique index từ chối trùng | – | ✓ | Concurrent test nếu cần |
-| Mongo update stale version không ghi đè | Policy ✓ | ✓ | Multi-client race |
-| Redis cache TTL policy chọn đúng Duration | ✓ | – | – |
-| Redis server thực sự hết TTL | – | ✓ | Test dưới pressure nếu cần |
-| Redis `WATCH` conflict đúng | Policy ✓ | ✓ | Multi-client race |
-| Cassandra bucket calculation UTC đúng | ✓ | – | – |
-| Cassandra CQL partition/clustering đúng | – | ✓ | Data skew/load |
-| Cassandra CL dưới replica failure | – | Hạn chế trên 1 node | ✓ |
-| Neo4j record mapper xử lý null | ✓ | Bổ sung codec tests | – |
-| Neo4j Cypher direction/constraint đúng | – | ✓ | Concurrent MERGE |
-| Retry policy dừng theo deadline | ✓ | Bổ sung driver paths | ✓ |
-| Lost ACK không nhân đôi counter | Policy ✓ | Cần DB/ledger thật | ✓ |
-| CDC replay không mất DELETE | – | Pipeline integration | Replay/fault |
-| Cursor được đóng trên error | ✓ với seam nhỏ | Pool/leak observation | Cancel/network |
-| Query p99 đạt SLO tại 2k QPS | – | Không đủ trên fixture nhỏ | Performance/staging |
-| Permission/ACL thực sự chặn truy cập | Validation ✓ | ✓ với roles thật | Security environment |
+| Java mapper preserves Decimal/long | ✓ | Add codec round-trip | – |
+| Tenant-aware key encoding avoids collisions | ✓ | Add query test | – |
+| Mongo query filter actually isolates tenants | – | ✓ | – |
+| Mongo unique index rejects duplicates | – | ✓ | Concurrent test if needed |
+| Mongo stale-version update does not overwrite | Policy ✓ | ✓ | Multi-client race |
+| Redis cache TTL policy picks right Duration | ✓ | – | – |
+| Redis server actually expires TTL | – | ✓ | Test under pressure if needed |
+| Redis `WATCH` conflict works | Policy ✓ | ✓ | Multi-client race |
+| Cassandra UTC bucket calculation is accurate | ✓ | – | – |
+| Cassandra CQL partition/clustering order works | – | ✓ | Data skew/load |
+| Cassandra CL under replica failure | – | Limited on 1 node | ✓ |
+| Neo4j record mapper handles nulls | ✓ | Add codec tests | – |
+| Neo4j Cypher direction/constraints work | – | ✓ | Concurrent `MERGE` |
+| Retry policy stops at deadline | ✓ | Add driver paths | ✓ |
+| Lost ACK does not double-increment counter | Policy ✓ | Needs real DB/ledger | ✓ |
+| CDC replay does not drop `DELETE` | – | Pipeline integration | Replay/fault |
+| Cursor closed on errors | ✓ with small seam | Pool/leak observation | Cancel/network |
+| Query p99 meets SLO at 2k QPS | – | Insufficient on small fixture | Performance/staging |
+| Permissions/ACLs actually block access | Validation ✓ | ✓ with real roles | Security environment |
 
-**✓** chỉ có nghĩa lớp đó phù hợp với một phần bằng chứng. Nếu test unit được đánh dấu ✓ nhưng DB behavior còn quan trọng, vẫn cần một test khác ở cột integration/fault. Không có “100% unit tests” nào chứng minh distributed consistency.
+**✓** means only that the layer provides part of the evidence. Even when unit is checked ✓, if DB behavior matters, you still need a test in integration or fault. No "100% unit test" suite proves distributed consistency.
 
-### 26.2. Một bộ tối thiểu cho Mongo adapter đọc/ghi
+### 26.2. Minimal Suite for a Read/Write Mongo Adapter
 
 ~~~text
 UNIT:
@@ -1904,9 +1904,9 @@ FAULT / PERIODIC:
   cancellation_closes_cursor
 ~~~
 
-Không phải hệ nào cần tất cả tests trong mỗi PR, nhưng các behaviors bắt buộc cho ứng dụng phải có **bằng chứng và lịch chạy rõ**.
+Not every system needs every test on every PR, yet required application behaviors must have **clear evidence and run schedules**.
 
-### 26.3. Một bộ tối thiểu cho Redis cache adapter
+### 26.3. Minimal Suite for a Redis Cache Adapter
 
 ~~~text
 UNIT:
@@ -1930,335 +1930,335 @@ FAULT / PERIODIC:
   eviction_when_maxmemory_applies
 ~~~
 
-Nếu Redis chỉ là cache có thể miss/repopulate, không phải mọi hệ cần mô phỏng AOF/fsync/replication từng transaction. Chọn theo **hợp đồng thực**: cache TTL khác durable event log.
+If Redis is purely an evictable cache that falls back to the source, not every system needs AOF/fsync/replication tests for every action. Match the **actual contract**: cache TTL differs from a durable event log.
 
-### 26.4. Một bộ tối thiểu cho Cassandra và Neo4j
+### 26.4. Minimal Suite for Cassandra and Neo4j
 
 | Cassandra | Neo4j |
 |---|---|
-Bucket/key generation unit | Node/relationship ID codec unit |
-Type codec/nullable mapping unit | Record/value mapper unit |
-Prepared CQL integration | Cypher direction/labels integration |
-Partition/clustering order integration | Traversal cycles/fan-out integration |
-LWT applied false/true integration | Uniqueness constraints/`MERGE` integration |
-Paging state/test nhiều pages | Transaction rollback integration |
-TTL/tombstone semantics integration | Delete relationship projection integration |
-Multi-node CL fault tests khi cần | Multi-client retry/concurrency khi cần |
+| Bucket/key generation unit | Node/relationship ID codec unit |
+| Type codec/nullable mapping unit | Record/value mapper unit |
+| Prepared CQL integration | Cypher direction/labels integration |
+| Partition/clustering order integration | Traversal cycles/fan-out integration |
+| LWT applied false/true integration | Uniqueness constraints/`MERGE` integration |
+| Paging state / multi-page tests | Transaction rollback integration |
+| TTL/tombstone semantics integration | Delete relationship projection integration |
+| Multi-node CL fault tests when needed | Multi-client retry/concurrency when needed |
 
-Một fake Cassandra result có thể khớp DTO, một fake Neo4j path có thể khớp output, nhưng chúng không chứng minh **CQL/Cypher đã thực thi đúng**. Kiểm tra trực tiếp nguồn dữ liệu luôn phải nằm trong ít nhất một nhóm integration.
+A fake Cassandra result can match a DTO, and a fake Neo4j path can match expected output, yet neither proves **real CQL/Cypher executed accurately**. Direct datastore verification must always live in an integration suite.
 
-### 26.5. Thước đo chất lượng test
+### 26.5. Measuring Test Quality
 
-Tự hỏi:
+Ask yourself:
 
-1. Test nào sẽ fail nếu bỏ tenant filter?
-2. Test nào sẽ fail nếu đổi `<` thành `<=` trong version check?
-3. Test nào sẽ fail nếu adapter bỏ qua `matchedCount=0`?
-4. Test nào sẽ fail nếu TTL không được gửi tới Redis?
-5. Test nào sẽ fail nếu CQL dùng sai partition key?
-6. Test nào sẽ fail nếu Cypher đảo chiều relationship?
-7. Test nào sẽ fail nếu exception timeout bị biến thành `Optional.empty()`?
-8. Test nào sẽ fail nếu retry sau unknown outcome làm tăng counter hai lần?
-9. Test nào sẽ fail nếu commit Kafka offset trước khi target write?
-10. Test nào sẽ fail nếu một lần thay đổi driver làm sai codec thời gian/decimal?
+1. Which test fails if the tenant filter is removed?
+2. Which test fails if `<` changes to `<=` in the version check?
+3. Which test fails if the adapter ignores `matchedCount=0`?
+4. Which test fails if TTL is omitted when calling Redis?
+5. Which test fails if CQL uses the wrong partition key?
+6. Which test fails if Cypher reverses relationship direction?
+7. Which test fails if a timeout exception turns into `Optional.empty()`?
+8. Which test fails if retrying after an unknown outcome increments a counter twice?
+9. Which test fails if Kafka offsets commit before the target write?
+10. Which test fails if a driver upgrade breaks date/decimal codecs?
 
-Nếu câu trả lời cho tất cả chỉ là “Mockito verify một method được gọi”, đó là tín hiệu bộ test cần được thiết kế lại theo contract.
+If the answer to all of them is "Mockito verifies a method was called," the test suite needs redesigning around contracts.
 
-## 27. Những anti-pattern cần tránh khi test adapter NoSQL
+## 27. Anti-Patterns to Avoid When Testing NoSQL Adapters
 
-| Anti-pattern | Vì sao nguy hiểm | Cách thay thế |
+| Anti-pattern | Why it is dangerous | Alternative |
 |---|---|---|
-| Mock cả `MongoCollection→FindIterable→Cursor` | Kiểm tra API chain, không thực thi query | Unit test mapper/filter; DB integration |
-| Stub result luôn trả object mong muốn | Test tự cung cấp “đáp án đúng” | Seed test DB và đọc bằng adapter thật |
-| Mock DB constraint bằng `if (duplicate) throw` | Constraint/timing khác server | Tạo unique index thật và ghi trùng |
-| Fake Redis bằng Map rồi gọi TTL PASS | Map không có server expiration | Unit test TTL policy, Redis integration |
-| Mock Cassandra ResultSet sắp đúng thứ tự | Không kiểm tra clustering/query execution | CQL thật và đọc rows |
-| Mock Neo4j `MERGE` luôn unique | Bỏ qua constraint/concurrency | Real graph, unique constraint, races |
-| Assert tất cả exception thành empty | Che lỗi quyền/mạng/schema | Typed errors, positive/negative/failure cases |
-| Verify số lần gọi `find()` máy móc | Bị trói implementation | Assert business output, dùng count khi là budget |
-| Test update success bằng mock count 1 | Không chứng minh server filter | Conditional update thật với stale data |
-| Test transaction bằng mock rollback() | Không biết server đã rollback chưa | Real transaction + independent readback |
-| Test timeout bằng `throw new IOException` ở bất kỳ nơi | Có thể không giống driver failure | Unit policy và fault injection riêng |
-| Retry `INCR` rồi assert fake tăng 1 | Bỏ qua lost-ACK duplicate | Ledger/idempotency test trên Redis thật |
-| Đổi thời gian Java để giả Redis TTL | Clock khác server | Redis thật + await; policy fake clock riêng |
-| Dùng sleep cố định cho eventual assertions | Flaky/che latency | Await until deadline + đo SLO |
-| Không có positive control khi test DELETE | Item có thể chưa từng tồn tại | Seed, verify visible, delete, verify absent |
-| Seed và verify bằng cùng adapter lỗi | Hai chiều cùng bug che nhau | Independent seed/readback |
-| Chạy test trên DB dùng chung không isolate | Data races/test order dependencies | Test namespace/DB riêng, cleanup an toàn |
-| Dùng production URI trong test | Nguy cơ xóa/lộ dữ liệu | Disposable test DB và credentials |
-| Single-node container tuyên bố CL correctness | Không có replica failure | Multi-node/fault test |
-| Test schema thiếu migration indexes | Không bắt lỗi deployment thực | Apply migrations và verify metadata |
-| Chỉ test happy path, không missing/duplicate/error | Lỗ hổng quan trọng còn nguyên | Contract matrix theo failure modes |
-| Đo coverage dòng, không xem invariants | Coverage cao mà DB filter sai | Mutation testing và real contract tests |
-| Catch retry exception rồi test luôn success | Không có bounded failure handling | Deadline, cancellation, DLQ, reconciliation |
-| Dùng rất nhiều fake classes cho mọi driver | Tự xây mini database không chính xác | Pure helpers + real DB |
-| Quá nhiều DB integration tests cho mọi if | Test suite chậm, khó bảo trì | Đưa pure policy về unit, chọn integration semantics |
-| Dùng image tag `latest` và fixture ngẫu nhiên | Test khó tái lập | Pin version, deterministic data |
-| Test passed khi Docker không khả dụng nhưng ghi PASS | Bỏ sót test chưa chạy | Báo skipped/error đúng và có CI hỗ trợ |
-| Chuyển lỗi schema thành retry vô hạn | Hệ overload, không tiến triển | Permanent failure/quarantine |
-| Test query performance trên 5 records | Không đại diện index/scale | Load test với data distribution phù hợp |
-| Log raw tenant/order payload trong CI | Rò dữ liệu | Synthetic data và redacted logs |
+| Mocking `MongoCollection→FindIterable→Cursor` | Checks API chain, not query execution | Unit test mapper/filter; DB integration |
+| Stubbing results to always return the expected object | Test supplies its own "right answer" | Seed test DB and read via real adapter |
+| Mocking DB constraint via `if (duplicate) throw` | Constraint/timing differs from server | Create real unique index and write duplicates |
+| Faking Redis with a Map and calling TTL `PASS` | Map lacks server expiration | Unit test TTL policy, Redis integration |
+| Mocking Cassandra `ResultSet` already sorted | Never checks clustering/query execution | Real CQL and read back rows |
+| Mocking Neo4j `MERGE` as always unique | Misses constraints/concurrency | Real graph, unique constraints, races |
+| Mapping all exceptions to empty | Hides permission/network/schema errors | Typed errors, positive/negative/failure cases |
+| Rigorous `verify` counts on `find()` | Brittle coupling to implementation | Assert business output; assert counts only for budgets |
+| Testing update success with mocked count 1 | Never proves server filter | Real conditional update with stale data |
+| Testing transactions with mocked `rollback()` | Unknown if server actually rolled back | Real transaction + independent readback |
+| Testing timeouts with arbitrary `throw new IOException` | May not match driver failure | Separate unit policies and fault injection |
+| Retrying `INCR` and asserting fake adds 1 | Misses lost-ACK duplicates | Ledger/idempotency tests against real Redis |
+| Advancing Java time to fake Redis TTL | Different clock from server | Real Redis + await; unit policy clock separately |
+| Fixed sleeps for eventual assertions | Flaky / hides real latency | Await until deadline + measure SLOs |
+| Deleting without positive control first | Item may never have existed | Seed, verify visible, delete, verify absent |
+| Seeding and verifying with the same buggy adapter | Symmetric bugs hide each other | Independent seed and readback |
+| Running unisolated tests on a shared DB | Data races / order dependencies | Separate test namespaces/DBs, safe cleanup |
+| Using production URIs in tests | Risk of deleting/leaking live data | Disposable test DBs and credentials |
+| Claiming CL correctness from a 1-node container | No replica failures possible | Multi-node/fault tests |
+| Test schemas missing migration indexes | Misses real deployment failures | Apply migrations and verify metadata |
+| Happy-path-only tests, no missing/duplicate/error | Critical gaps remain open | Contract matrix by failure mode |
+| Measuring line coverage without invariants | High coverage with broken DB filters | Mutation testing and real contract tests |
+| Catching retry exceptions so tests always succeed | No bounded failure handling | Deadlines, cancellation, DLQ, reconciliation |
+| Building sprawling fake classes for every driver | Rebuilding an inaccurate mini database | Pure helpers + real DBs |
+| Running full DB integration for every `if` | Slow, hard-to-maintain suite | Push pure policy to unit; reserve integration for semantics |
+| Using `:latest` image tags and random fixtures | Unreproducible tests | Pin versions, deterministic data |
+| Reporting `PASS` when Docker was unavailable | Skipped tests masquerade as passing | Report skipped/error honestly and provision CI |
+| Retrying schema errors infinitely | Overloads system, makes zero progress | Permanent failure / quarantine |
+| Testing query perf on 5 records | Unrepresentative of indexes/scale | Load test with realistic distributions |
+| Logging raw tenant/order payloads in CI | Data leakage | Synthetic data and redacted logs |
 
-## 28. Bài tập tình huống và đáp án định hướng
+## 28. Scenario Exercises and Reference Answers
 
-### Bài tập 1 — Mock trả kết quả mong muốn
+### Exercise 1 — Mock Returns Desired Result
 
-Một test cấu hình `when(findIterable.first()).thenReturn(orderT1)` rồi gọi `MongoOrderReadAdapter.findSummary("t1","O-108")`. Test xanh. Nó đã chứng minh filter tenant trên MongoDB đúng chưa?
+A test sets `when(findIterable.first()).thenReturn(orderT1)` and calls `MongoOrderReadAdapter.findSummary("t1","O-108")`. The test passes. Has it proven the MongoDB tenant filter works?
 
-**Đáp án:** Chưa. Mock tự cấp object dù filter bị thiếu tenant. Unit test filter builder để bắt lỗi cấu trúc, và integration test seed cùng ID ở hai tenants để MongoDB thực đánh giá filter.
+**Answer:** No. The mock supplies the object even if the filter omits the tenant. Unit test the filter builder for structure, and run an integration test seeding the same ID across two tenants so real MongoDB evaluates the filter.
 
-### Bài tập 2 — Có nên cấm Mockito?
+### Exercise 2 — Should Mockito Be Banned?
 
-Một service cần test “nếu repository trả empty thì trả NOT_FOUND”. Có nên buộc test khởi động MongoDB?
+A service needs to test "if repository returns empty, return `NOT_FOUND`." Should that test start MongoDB?
 
-**Đáp án:** Không cần. Đây là policy/service orchestration và repository port có thể được stub. Đặt tên rõ `OrderLookupServiceTest`, không nhận nhầm đây là coverage của adapter.
+**Answer:** No. That is service orchestration policy, and the repository port can be stubbed. Name the class clearly (`OrderLookupServiceTest`) and never mistake it for adapter coverage.
 
-### Bài tập 3 — Mapper có cần Testcontainers?
+### Exercise 3 — Does a Mapper Need Testcontainers?
 
-`OrderDocumentMapper` chuyển một `Document` với required fields thành `OrderSummary`, không có I/O. Có cần DB server để test null và kiểu sai?
+`OrderDocumentMapper` converts a `Document` with required fields into `OrderSummary`, performing zero I/O. Does it need a DB server to test nulls and wrong types?
 
-**Đáp án:** Không. Dùng `Document` thật và JUnit để test mapping, Unicode/Decimal/long/missing. Thêm ít nhất một integration test dùng adapter thật để xác minh codec/query trả dạng dữ liệu mapper kỳ vọng.
+**Answer:** No. Use real `Document` objects and JUnit to test mapping, Unicode/Decimal/long/missing cases. Keep at least one real-adapter integration test to verify codecs/queries return the `Document` shape the mapper expects.
 
-### Bài tập 4 — Test duplicate key chỉ bằng error code
+### Exercise 4 — Testing Duplicate Key by Error Code Alone
 
-Một unit test dựng giả exception code 11000 và assert thành `ALREADY_EXISTS`. Có đủ để chứng minh unique index đúng?
+A unit test fakes an exception with code `11000` and asserts it maps to `ALREADY_EXISTS`. Does that prove the unique index works?
 
-**Đáp án:** Không. Unit test chỉ chứng minh error classification. Integration phải tạo unique index theo schema/migration và thực hiện inserts trùng key, gồm thử hai tenants có business IDs giống nhau.
+**Answer:** No. The unit test proves only error classification. Integration tests must create the unique index per schema/migration and execute duplicate-key inserts, including testing identical business IDs across two tenants.
 
-### Bài tập 5 — Update không match
+### Exercise 5 — Unmatched Update
 
-Adapter gọi `updateOne` với filter version=8. Test mock trả `matchedCount=1` rồi assert success. Trong thực tế source là version=9. Có vấn đề gì?
+The adapter calls `updateOne` filtering `version=8`. A test mocks `matchedCount=1` and asserts success. In reality, the source holds `version=9`. What is missing?
 
-**Đáp án:** Test không hề thử conflict path hoặc atomic version guard. Unit test policy matched 0→conflict, integration test stale version thực trả matched 0 và không đổi dữ liệu.
+**Answer:** The test never exercises the conflict path or atomic version guard. Unit test policy `matched 0 → conflict`, and integration test that stale versions actually return matched 0 without changing data.
 
-### Bài tập 6 — Redis TTL trên fake Map
+### Exercise 6 — Redis TTL on a Fake Map
 
-Một fake cache `ConcurrentHashMap` không có đồng hồ hay expiration. Test gọi `put`, sau đó xóa key bằng `fake.invalidate` và assert absent. Có chứng minh `SETEX` đúng không?
+A fake cache backed by `ConcurrentHashMap` has no clock or expiration. A test calls `put`, then `fake.invalidate`, and asserts absent. Does that prove `SETEX` works?
 
-**Đáp án:** Không. Nó chỉ chứng minh invalidation của fake. Test TTL policy riêng; integration thật gửi SETEX/EXPIRE qua Lettuce và await key không tồn tại sau TTL.
+**Answer:** No. It proves only fake invalidation. Unit test TTL policies separately; real integration tests must send `SETEX`/`EXPIRE` via Lettuce and `await` key absence past TTL.
 
-### Bài tập 7 — Fake clock trong Redis
+### Exercise 7 — Fake Clock in Redis Tests
 
-Unit test `Clock.fixed` nhảy 60 giây rồi assert Redis key hết hạn. Điều gì sai?
+A unit test advances `Clock.fixed` by 60 seconds and asserts a Redis key expired. What is wrong?
 
-**Đáp án:** Java fake clock không thay Redis server clock. Nó có thể kiểm tra policy/cache expiration nếu app tự giữ timestamp, nhưng server TTL cần Redis integration.
+**Answer:** A Java fake clock never changes the Redis server clock. It can test app-managed expiration policies if the app tracks timestamps itself, yet server TTL requires Redis integration.
 
-### Bài tập 8 — Cassandra ResultSet đã được sắp xếp
+### Exercise 8 — Pre-Sorted Cassandra `ResultSet`
 
-Test mock `ResultSet` trả các rows theo `observedAt DESC`. Có chứng minh CQL `CLUSTERING ORDER BY`/query đúng?
+A test mocks `ResultSet` returning rows ordered `observedAt DESC`. Does that prove the CQL `CLUSTERING ORDER BY` query is right?
 
-**Đáp án:** Không. CQL phải thực thi trên Cassandra test, seed records có timestamps đảo thứ tự và assert read order. Unit test chỉ nên kiểm tra DTO mapping hoặc day-bucket policy.
+**Answer:** No. Execute the CQL against test Cassandra, seed out-of-order timestamps, and assert read ordering. Unit tests should cover only DTO mapping or day-bucket policies.
 
-### Bài tập 9 — Cassandra consistency level
+### Exercise 9 — Cassandra Consistency Levels
 
-Một single-node Cassandra container test ghi CL ONE và đọc thành công, rồi báo cáo “QUORUM dưới replica failure đã được chứng minh”. Có đúng?
+A single-node Cassandra container test writes with CL `ONE` and reads back successfully, then reports "`QUORUM` under replica failure proven." Is that valid?
 
-**Đáp án:** Không. Single node không thể mô phỏng các replica mất kết nối. Test CL/availability cần multi-node topology với replication factors và fault injection phù hợp.
+**Answer:** No. A single node cannot simulate disconnected replicas. Testing CL/availability requires a multi-node topology with matching replication factors and fault injection.
 
-### Bài tập 10 — Neo4j hướng quan hệ
+### Exercise 10 — Neo4j Relationship Direction
 
-Một Cypher query viết nhầm `(order)-[:PLACED]->(customer)` thay vì `(customer)-[:PLACED]->(order)`. Mock `Record` luôn trả order ID mong muốn. Vì sao test xanh?
+A Cypher query mistakenly writes `(order)-[:PLACED]->(customer)` instead of `(customer)-[:PLACED]->(order)`. A mocked `Record` still returns the desired order ID. Why did the test pass?
 
-**Đáp án:** Mock không thực thi Cypher. Seed graph thật với quan hệ có hướng đúng, chạy adapter query và kiểm tra chiều ngược không match.
+**Answer:** Mocks do not execute Cypher. Seed a real graph with properly directed relationships, run the adapter query, and verify the opposite direction does not match.
 
-### Bài tập 11 — `MERGE` và uniqueness
+### Exercise 11 — `MERGE` and Uniqueness
 
-Hai concurrent requests cùng tạo một node theo business key, nhưng test chỉ gọi một `MERGE` trên graph trống. Có đủ không?
+Two concurrent requests create a node by business key, yet the test calls `MERGE` once on an empty graph. Is that sufficient?
 
-**Đáp án:** Chưa. Cần uniqueness constraint thực theo schema và test concurrent writers nếu duplicate risk quan trọng. `MERGE` đơn luồng không chứng minh concurrent uniqueness trong mọi trường hợp.
+**Answer:** No. Enforce a real schema uniqueness constraint and test concurrent writers whenever duplicate risk matters. Single-threaded `MERGE` never proves concurrent uniqueness in all cases.
 
-### Bài tập 12 — Transaction rollback
+### Exercise 12 — Transaction Rollback
 
-Mock Mongo transaction nhận hai commands; command thứ hai ném exception; code gọi `abortTransaction`. Có chứng minh command đầu không còn dữ liệu không?
+A mocked Mongo transaction receives two commands; the second throws an exception and code calls `abortTransaction`. Does that prove the first command left no data?
 
-**Đáp án:** Chưa. Verify gọi abort chứng minh nhánh code; cần transaction integration với server thật rồi dùng independent readback xác minh không có partial commit.
+**Answer:** Not yet. Verifying `abort` proves the code branch; run a real server transaction test and read back via an independent session to prove zero partial commit.
 
-### Bài tập 13 — Redis pipeline được coi là transaction
+### Exercise 13 — Redis Pipeline Treated as a Transaction
 
-Một test fake pipeline xử lý mọi `SET` trong Java synchronized block, khi một lệnh lỗi nó khôi phục Map. Hệ thực dùng Redis pipeline. Test có đáng tin?
+A fake pipeline processes all `SET`s inside a Java `synchronized` block and restores the `Map` if one errors. Production uses Redis pipelines. Is the test trustworthy?
 
-**Đáp án:** Không. Redis pipeline không có rollback như fake. Test Redis thật với một command WRONGTYPE giữa hai writes, đọc từng reply và trạng thái cuối.
+**Answer:** No. Real Redis pipelines do not roll back like the fake. Test real Redis with a `WRONGTYPE` command between two writes, inspecting every reply and the final state.
 
-### Bài tập 14 — Timeout sau commit
+### Exercise 14 — Timeout After Commit
 
-App gọi `INCR`, server thực thi nhưng client mất ACK. Mock khi timeout trả “chưa cập nhật”, app retry. Điều gì có thể sai?
+The app calls `INCR`; the server executes it, yet the client loses the ACK. A mock throws timeout returning "not updated" and the app retries. What goes wrong?
 
-**Đáp án:** Counter tăng hai lần. Test phải bảo vệ unknown outcome/replay bằng event ID/ledger hoặc thiết kế có thể recompute, và fault test lost ACK khi cần.
+**Answer:** The counter increments twice. Tests must guard unknown outcomes/replays with event IDs/ledgers or recomputable designs, and fault test lost ACKs where needed.
 
-### Bài tập 15 — Resource cleanup
+### Exercise 15 — Resource Cleanup
 
-Adapter đọc Mongo cursor và mapper ném exception ở record thứ năm. Test nào nên có?
+An adapter iterates a Mongo cursor and the mapper throws on the fifth record. What tests should exist?
 
-**Đáp án:** Unit test wrapper/cursor ownership có thể xác minh `close()` được gọi trong exception path; integration/load test bổ sung quan sát không rò sessions/connections/buffers. Dùng `try-with-resources` khi phù hợp.
+**Answer:** Unit test wrapper/cursor ownership confirming `close()` runs on exception paths; add integration/load tests verifying zero leaked sessions/connections/buffers. Use `try-with-resources` where applicable.
 
-### Bài tập 16 — Test đến cuối mới assert not found
+### Exercise 16 — Asserting Only Absence at the End
 
-Một integration test DELETE order rồi assert search query không thấy nó, nhưng test không kiểm tra order có từng xuất hiện trong search trước DELETE. Vấn đề?
+An integration test runs `DELETE` on an order and asserts a search query cannot find it, without checking if search ever held the order before `DELETE`. What is the flaw?
 
-**Đáp án:** Test có thể pass vì search chưa được seed, sai key hoặc chưa refresh. Cần positive control ban đầu, source delete, await target/tombstone revision rồi kiểm tra không hồi sinh sau replay.
+**Answer:** The test could pass because search was never seeded, queried the wrong key, or hadn't refreshed. Include an initial positive control, delete at the source, `await` target/tombstone revision, and confirm replays do not resurrect it.
 
-### Bài tập 17 — CI thiếu Docker
+### Exercise 17 — CI Without Docker
 
-Một PR có 100 unit tests PASS, nhưng Testcontainers bị skip vì Docker unavailable. Có thể báo “mọi adapter tests PASS” không?
+A PR passes 100 unit tests, while Testcontainers skipped due to unavailable Docker. Can you report "all adapter tests PASSED"?
 
-**Đáp án:** Không. Phải báo nhóm integration chưa chạy/skipped và cấu hình CI có runtime tương thích để thực thi trước release. Không biến omitted tests thành passed tests.
+**Answer:** No. Report integration tests as unexecuted/skipped and ensure CI has a compatible runtime before release. Never turn omitted tests into passed tests.
 
-### Bài tập 18 — Có nên tạo một fake full MongoDB?
+### Exercise 18 — Should You Build a Full Fake MongoDB?
 
-Một developer đề nghị viết fake hỗ trợ query filters, indexes, transactions, change streams để integration tests chạy nhanh hơn. Khi nào đây là hướng xấu?
+A developer proposes writing a fake supporting query filters, indexes, transactions, and change streams to speed up integration tests. When is this a bad direction?
 
-**Đáp án:** Khi fake phải tái tạo database semantics phức tạp, dễ lệch source of truth và tạo false confidence. Unit test pure helpers/ports; dùng MongoDB thật bằng Testcontainers cho behaviors của Mongo.
+**Answer:** Whenever the fake must reimplement complex database semantics, drifting from the real source of truth and creating false confidence. Unit test pure helpers/ports; use real MongoDB via Testcontainers for Mongo behaviors.
 
-### Bài tập 19 — Test schema migration
+### Exercise 19 — Testing Schema Migrations
 
-Production áp unique index qua deployment script, nhưng test tạo MongoDB trống không có index và chỉ test mapper. Điều gì còn thiếu?
+Production applies unique indexes via deployment scripts, yet tests spin up an empty indexless MongoDB and test only the mapper. What is missing?
 
-**Đáp án:** Fixture integration cần chạy migrations/index creation hoặc xác minh schema tương đương; test duplicate keys và đổi phiên bản dữ liệu. Nếu test bỏ qua schema, bug có thể chỉ xuất hiện khi deploy.
+**Answer:** Integration fixtures must run migrations/index creation or verify equivalent schemas, testing duplicate keys and versioned data evolution. Skipping schemas in tests lets bugs appear only during deployment.
 
-### Bài tập 20 — Assertion chặt chẽ quá mức
+### Exercise 20 — Overly Rigid Assertions
 
-Sau refactor adapter từ `first()` sang `iterator()`, tất cả mocks thất bại dù data contract giữ nguyên. Đây là điều gì?
+After refactoring an adapter from `first()` to `iterator()`, every mock test breaks even though the data contract stayed identical. What happened?
 
-**Đáp án:** Test bị gắn với API chain/implementation. Dùng contract/state assertions tại real DB; chỉ verify method calls khi đó là một requirement độc lập.
+**Answer:** Tests were coupled to the internal API call chain. Use contract/state assertions against a real DB; verify method calls only when call behavior is an independent requirement.
 
-### Bài tập 21 — Test security với một tenant
+### Exercise 21 — Security Testing with One Tenant
 
-Tất cả fixtures chỉ có tenant t1. Test gọi `findSummary("t1","O-108")` và nhận đúng. Có đủ chống cross-tenant leakage?
+Every fixture uses only tenant `t1`. The test calls `findSummary("t1","O-108")` and succeeds. Is that enough to guard against cross-tenant leakage?
 
-**Đáp án:** Không. Cần dữ liệu cùng business ID ở t2 và ít nhất một negative tenant test qua adapter thực; kiểm tra error path không biến permission denial thành empty.
+**Answer:** No. Seed the same business ID under `t2` and run at least one negative tenant test through the real adapter; verify error paths never turn permission denials into empty results.
 
-### Bài tập 22 — Nhiều test dùng một collection
+### Exercise 22 — Multiple Tests Sharing One Collection
 
-Hai integration tests chạy song song, đều gọi `deleteMany({})` trong cùng collection, đôi khi fail. Nên thêm retry bao nhiêu lần?
+Two parallel integration tests both call `deleteMany({})` on the same collection and fail intermittently. How many retries should be added?
 
-**Đáp án:** Không sửa gốc bằng retry. Isolate data theo database/collection/namespace hoặc khóa shared fixture, giữ cleanup scoped; đừng khiến test phá dữ liệu nhau.
+**Answer:** Never band-aid with retries. Isolate data per database/collection/namespace or lock shared fixtures, keeping cleanup scoped so tests cannot destroy each other's data.
 
-### Bài tập 23 — p99 trong container nhỏ
+### Exercise 23 — p99 on a Tiny Container
 
-Một test MongoDB container trên laptop có 50 documents đạt 5 ms, team công bố p99 production dưới 10 ms ở 100k QPS. Có cơ sở?
+A laptop MongoDB container with 50 documents responds in 5 ms, so the team claims production p99 will stay under 10 ms at 100k QPS. Is that justified?
 
-**Đáp án:** Không. Correctness integration không đại diện topology, data size, write load, network hoặc throughput. Load/staging test riêng với dataset/phân phối thật và SLO.
+**Answer:** No. Correctness integration does not model production topology, data scale, write load, networking, or throughput. Run dedicated load/staging tests with realistic datasets, distributions, and SLOs.
 
-### Bài tập 24 — Count-only CDC validation
+### Exercise 24 — Count-Only CDC Validation
 
-CDC projector từ MongoDB sang Neo4j có cùng số nodes như source, test PASS. Nhưng một relationship đã xóa vẫn ở graph. Sai ở đâu?
+A CDC projector from MongoDB to Neo4j yields the same node count as the source, so the test PASSes—yet a deleted relationship lingers in the graph. What went wrong?
 
-**Đáp án:** Count nodes không kiểm tra relationships hoặc tombstone correctness. Test event delete, graph traversal, relationship count/IDs/revisions và replay sau restart.
+**Answer:** Node counts ignore relationships and tombstone correctness. Test delete events, graph traversals, relationship counts/IDs/revisions, and post-restart replays.
 
-### Bài tập 25 — Tối ưu test suite
+### Exercise 25 — Optimizing a Test Suite
 
-Nhóm muốn chạy 2.000 integration tests Testcontainers mỗi PR, trong đó 1.800 chỉ kiểm tra mapper null field. Nên làm gì?
+A team plans to run 2,000 Testcontainers integration tests on every PR, 1,800 of which only check mapper null-field handling. What should they do?
 
-**Đáp án:** Chuyển pure mapper/policy tests về JUnit unit nhanh; giữ integration cho query/index/codec/consistency/transaction semantics thực. Có small deterministic fixtures, container reuse với isolation, và full fault/performance run theo lịch.
+**Answer:** Move pure mapper/policy tests to fast JUnit unit tests; keep integration tests for real query/index/codec/consistency/transaction semantics. Use small deterministic fixtures, safe container reuse with isolation, and scheduled full fault/performance runs.
 
-## 29. Checklist trước khi gọi một NoSQL adapter là đã được kiểm thử
+## 29. Checklist Before Calling a NoSQL Adapter Tested
 
-### 29.1. Phạm vi và trách nhiệm
+### 29.1. Scope and Responsibilities
 
-1. **Port contract:** Mỗi method có định nghĩa rõ present/empty/conflict/error, tenant scope, types và consistency?
-2. **Subject under test:** Mỗi test xác định rõ đang thử service, mapper/policy hay adapter implementation?
-3. **Test double:** Stub/mock/fake chỉ thay phần không cần kiểm chứng, không tự trả “đáp án” của query đang test?
-4. **Unit logic:** Key encoding, field mapping, null/missing, time/Decimal/ID precision có pure unit tests?
-5. **Vendor semantics:** Unique constraints, TTL, LWT, Cypher, transactions được thử bằng server/engine thật?
-6. **Contract suite:** Port chung được kiểm tra qua mọi implementation quan trọng, không ép vendor semantics khác nhau thành một fake?
-7. **Interaction assertions:** Chỉ verify method calls khi đó là yêu cầu quan sát độc lập, không trói test vào query chain?
-8. **Negative control:** Test không chỉ có happy path; có missing, stale, duplicate, wrong tenant và malformed data?
+1. **Port contract:** Does each method clearly define present/empty/conflict/error, tenant scope, types, and consistency?
+2. **Subject under test:** Does each test clarify whether it tests the service, mapper/policy, or adapter implementation?
+3. **Test doubles:** Do stubs/mocks/fakes replace only unverified dependencies rather than supplying answers to the query under test?
+4. **Unit logic:** Are key encoding, field mapping, null/missing, and time/Decimal/ID precision covered by pure unit tests?
+5. **Vendor semantics:** Are unique constraints, TTL, LWT, Cypher, and transactions verified against real servers/engines?
+6. **Contract suite:** Is the shared port checked across real implementations without forcing disparate vendor semantics into one fake?
+7. **Interaction assertions:** Are method calls verified only for independent observable requirements rather than coupling to query chains?
+8. **Negative controls:** Do tests go beyond happy paths to cover missing, stale, duplicate, wrong-tenant, and malformed data?
 
-### 29.2. Đặc thù từng kho
+### 29.2. Store-Specific Checks
 
-9. **MongoDB:** Thực sự kiểm tra `find` filter, `_id` codec, projection và mapper trên collection thật?
-10. **MongoDB writes:** Có test `matchedCount=0`, duplicate key/unique index và version conflicts?
-11. **MongoDB transactions:** Khi business đòi atomicity, có abort/commit readback trên topology hỗ trợ?
-12. **Redis:** TTL/server expiration được kiểm chứng, không chỉ `Map` fake hoặc fake Java clock?
-13. **Redis commands:** `SET NX`/`INCR`/pipeline/`WATCH` hoặc Lua được test đúng nếu logic phụ thuộc chúng?
-14. **Cassandra:** CQL partition/clustering/schema, codecs/paging và LWT được chạy trên Cassandra thật?
-15. **Cassandra CL:** Các tuyên bố về multi-replica consistency/failure có multi-node tests hoặc staging evidence?
-16. **Neo4j:** Cypher direction, labels, tenant filter, constraints/`MERGE`, transaction rollback được kiểm chứng?
-17. **Graph data:** Có cycles, repeated relationships, fan-out/supernodes theo use case?
-18. **Derived stores:** Nếu cache/search/graph nhận CDC, có tests replay, delete và source revision không ghi lùi?
+9. **MongoDB:** Are `find` filters, `_id` codecs, projections, and mappers genuinely tested on a real collection?
+10. **MongoDB writes:** Are `matchedCount=0`, duplicate keys/unique indexes, and version conflicts tested?
+11. **MongoDB transactions:** Where atomicity is required, are abort/commit readbacks verified on a supported topology?
+12. **Redis:** Are TTL/server expiration verified on real Redis, not just a `Map` fake or fake Java clock?
+13. **Redis commands:** Are `SET NX`/`INCR`/pipelines/`WATCH` or Lua properly tested wherever logic depends on them?
+14. **Cassandra:** Are CQL partitions/clustering/schemas, codecs/paging, and LWT run against real Cassandra?
+15. **Cassandra CL:** Do multi-replica consistency/failure claims have multi-node tests or staging evidence?
+16. **Neo4j:** Are Cypher direction, labels, tenant filters, constraints/`MERGE`, and transaction rollbacks verified?
+17. **Graph data:** Are cycles, repeated relationships, and fan-out/supernodes tested per use case?
+18. **Derived stores:** If caches/search/graphs consume CDC, are replays, deletes, and non-regressing source revisions tested?
 
-### 29.3. Lỗi, khôi phục và bảo mật
+### 29.3. Failures, Recovery, and Security
 
-19. **Errors:** Permission/network/schema errors không bị biến thành missing result?
-20. **Retry:** Có max attempts/deadline, backoff/jitter, cancellation và permanent error handling?
-21. **Unknown outcome:** Timeout sau server commit được xem là có thể đã ghi; replay an toàn?
-22. **Idempotency:** Insert/upsert/increment/delete có stable IDs, version/ledger phù hợp khi có retries?
-23. **Concurrency:** Những invariants cần atomicity được thử bằng multi-client DB tests?
-24. **Resources:** Cursor/session/transaction/connection được đóng cả trên exception/cancellation?
-25. **ACL/tenant:** Có positive/negative control trên dữ liệu thật, không dùng một tenant duy nhất?
-26. **Test data:** Dùng synthetic fixture, không log PII/secrets và cleanup chỉ trong namespace test?
+19. **Errors:** Are permission/network/schema errors prevented from turning into missing results?
+20. **Retries:** Are max attempts/deadlines, backoff/jitter, cancellation, and permanent error handling enforced?
+21. **Unknown outcomes:** Are post-commit timeouts treated as potentially applied with safe replay?
+22. **Idempotency:** Do inserts/upserts/increments/deletes use stable IDs, versions, or ledgers across retries?
+23. **Concurrency:** Are invariants requiring atomicity tested via multi-client DB tests?
+24. **Resources:** Are cursors/sessions/transactions/connections closed on exceptions and cancellations?
+25. **ACL/tenants:** Are positive and negative controls run against real data rather than a single tenant?
+26. **Test data:** Are fixtures synthetic, free of logged PII/secrets, and cleaned up strictly inside test namespaces?
 
-### 29.4. Vận hành và chất lượng suite
+### 29.4. Suite Operations and Quality
 
-27. **Schema:** Test fixture chạy schema/index/migrations tương đương production?
-28. **Environment:** DB image/driver versions được pin, Docker readiness và topology limits đã ghi?
-29. **Parallel isolation:** Không phụ thuộc execution order, không dùng global DB state gây flake?
-30. **CI evidence:** Tách PASS/FAIL/SKIPPED theo unit/integration/fault; không coi test chưa chạy là PASS?
-31. **Mutation value:** Bỏ tenant predicate, TTL hoặc version guard phải khiến ít nhất một test thất bại?
-32. **Eventual assertions:** Dùng deadline/await và kiểm tra initial state, không sleep cứng hoặc wait vô hạn?
-33. **Performance:** Có workload riêng cho size/skew/throughput, không lấy 5 records trên laptop làm SLO?
-34. **Failure runbook:** Có test mất kết nối, crash/replay, failover và dữ liệu stale theo phạm vi phù hợp?
-35. **Documentation:** Mỗi test quan trọng ghi rõ nó **chứng minh** điều gì và **không** chứng minh điều gì?
+27. **Schemas:** Do test fixtures apply schemas/indexes/migrations matching production?
+28. **Environment:** Are DB image/driver versions pinned, with Docker readiness and topology limits documented?
+29. **Parallel isolation:** Are tests independent of execution order and free of shared mutable DB state?
+30. **CI evidence:** Are PASS/FAIL/SKIPPED reported distinctly per unit/integration/fault tier without counting unrun tests as PASS?
+31. **Mutation value:** Does dropping a tenant predicate, TTL, or version guard cause at least one test to fail?
+32. **Eventual assertions:** Do tests use bounded deadlines/awaits and verify initial state instead of fixed sleeps or infinite waits?
+33. **Performance:** Are separate workloads used for size/skew/throughput instead of treating 5 laptop records as an SLO?
+34. **Failure runbooks:** Are disconnects, crash/replay, failover, and stale data tested within appropriate scope?
+35. **Documentation:** Does every major test state what it **proves** and what it **does not** prove?
 
-**Tiêu chí hoàn thành:** Một adapter không cần hàng nghìn mocks; nó cần những tests đúng chỗ, trong đó các **bất biến mà server quyết định** được kiểm chứng bằng server thật, còn logic ứng dụng được unit test nhanh và dễ đọc.
+**Completion criteria:** an adapter does not need thousands of mocks; it needs the right tests in the right places, where **server-enforced invariants** are verified against real servers and application logic is covered by fast, readable unit tests.
 
-## 30. Nguồn tham khảo và kết luận
+## 30. References and Conclusion
 
-### 30.1. Tài liệu kỹ thuật chính thức để đối chiếu
+### 30.1. Official Technical Documentation for Verification
 
-Các API, lifecycle và tính năng test thay đổi theo driver/server/version. Khi triển khai thật, kiểm tra tài liệu ứng với dependency và image đang dùng:
+APIs, lifecycles, and testing capabilities evolve across drivers, servers, and versions. When implementing for real, verify docs matching your active dependencies and images:
 
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — unit/integration test lifecycle, assertions và extensions.
-- [Mockito Documentation](https://site.mockito.org/) — stubbing, verify và giới hạn test doubles.
-- [Testcontainers Java](https://java.testcontainers.org/) — JUnit integration, MongoDB/Redis/Cassandra/Neo4j modules, Docker requirements và container lifecycle.
-- [MongoDB Java Sync Driver](https://www.mongodb.com/docs/drivers/java/sync/current/) — typed BSON filters, CRUD, result counts, transactions và error behavior.
-- [MongoDB Manual — Indexes](https://www.mongodb.com/docs/manual/indexes/) — unique constraints, index semantics.
-- [MongoDB Transactions](https://www.mongodb.com/docs/manual/core/transactions/) — transactional guarantees và limitations.
-- [Lettuce Reference Guide](https://redis.github.io/lettuce/) — Redis Java clients, connection lifecycle, futures và commands.
-- [Redis Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) — `MULTI/EXEC`, `WATCH` và errors.
-- [Redis Key Expiration](https://redis.io/docs/latest/develop/use/keyspace/) — keys, expiration và TTL theo version.
-- [Apache Cassandra Documentation](https://cassandra.apache.org/doc/latest/) — CQL schema, partitions, consistency và LWT.
-- [Apache Cassandra Java Driver Documentation](https://docs.datastax.com/en/developer/java-driver/4.17/) — prepared statements, codecs, paging và session lifecycle (version-specific).
-- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/) — sessions/transactions/results và managed retries.
-- [Neo4j Cypher Manual](https://neo4j.com/docs/cypher-manual/current/) — `MATCH/MERGE`, constraints, transaction behavior.
-- [Awaitility](https://github.com/awaitility/awaitility) — eventual assertions với deadline và polling.
-- [OpenTelemetry](https://opentelemetry.io/docs/) — instrumentation giúp kiểm chứng latency/error/resource trong integration/staging.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — unit/integration test lifecycles, assertions, and extensions.
+- [Mockito Documentation](https://site.mockito.org/) — stubbing, verification, and limits of test doubles.
+- [Testcontainers Java](https://java.testcontainers.org/) — JUnit integration, MongoDB/Redis/Cassandra/Neo4j modules, Docker requirements, and container lifecycles.
+- [MongoDB Java Sync Driver](https://www.mongodb.com/docs/drivers/java/sync/current/) — typed BSON filters, CRUD, result counts, transactions, and error behavior.
+- [MongoDB Manual — Indexes](https://www.mongodb.com/docs/manual/indexes/) — unique constraints and index semantics.
+- [MongoDB Transactions](https://www.mongodb.com/docs/manual/core/transactions/) — transactional guarantees and limitations.
+- [Lettuce Reference Guide](https://redis.github.io/lettuce/) — Redis Java clients, connection lifecycles, futures, and commands.
+- [Redis Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) — `MULTI/EXEC`, `WATCH`, and errors.
+- [Redis Key Expiration](https://redis.io/docs/latest/develop/use/keyspace/) — keys, expiration, and TTL by version.
+- [Apache Cassandra Documentation](https://cassandra.apache.org/doc/latest/) — CQL schemas, partitions, consistency, and LWT.
+- [Apache Cassandra Java Driver Documentation](https://docs.datastax.com/en/developer/java-driver/4.17/) — prepared statements, codecs, paging, and session lifecycle (version-specific).
+- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/) — sessions/transactions/results and managed retries.
+- [Neo4j Cypher Manual](https://neo4j.com/docs/cypher-manual/current/) — `MATCH/MERGE`, constraints, and transaction behavior.
+- [Awaitility](https://github.com/awaitility/awaitility) — eventual assertions with deadlines and polling.
+- [OpenTelemetry](https://opentelemetry.io/docs/) — instrumentation helping verify latency/errors/resources in integration/staging.
 
-Tài liệu xác định điều API **có thể làm**, nhưng không thay kết quả integration tests trong environment của dự án. Các snippets Java trong bài sử dụng API phổ biến của JUnit 5, MongoDB Java Sync Driver, Lettuce, Cassandra Java Driver 4.x, Neo4j Java Driver và Testcontainers; production build phải khóa phiên bản, thêm đúng dependencies, bảo vệ credentials và chạy tests trong môi trường được phép.
+Documentation describes what an API **can do**, yet never replaces integration test results in your project's actual environment. Java snippets in this lesson use common APIs from JUnit 5, MongoDB Java Sync Driver, Lettuce, Cassandra Java Driver 4.x, Neo4j Java Driver, and Testcontainers; production builds must lock versions, declare exact dependencies, protect credentials, and run tests in authorized environments.
 
-### 30.2. Quy tắc ra quyết định một phút
+### 30.2. One-Minute Decision Rule
 
 ~~~text
-Điều tôi muốn chứng minh do ai quyết định?
+Who determines what I want to prove?
 
-Ứng dụng (mapping, validation, key, retry policy):
+Application (mapping, validation, keys, retry policy):
     -> Pure unit test / stub business port.
 
-Driver + database (query, index, TTL, transaction,
-                     LWT, traversal, write result):
-    -> Adapter integration test với DB thật.
+Driver + database (queries, indexes, TTL, transactions,
+                     LWT, traversals, write results):
+    -> Adapter integration test with real DB.
 
-Hệ phân tán (failover, lag, retries, replication,
-              CDC, large workload):
-    -> Multi-node/staging/fault/performance test.
+Distributed system (failover, lag, retries, replication,
+                    CDC, large workloads):
+    -> Multi-node/staging/fault/performance tests.
 
-Có thể dùng mock:
-    khi mock chỉ thay dependency ngoài hành vi
-    mà test đang chứng minh.
+Mocks are fine:
+    when the mock replaces only dependencies outside
+    the behavior the test is proving.
 
-Không được:
-    để mock tự định nghĩa semantics của database
-    rồi gọi đó là bằng chứng adapter hoạt động đúng.
+Never:
+    let a mock define database semantics
+    and claim that as proof the adapter works.
 ~~~
 
-### 30.3. Kết luận
+### 30.3. Conclusion
 
-**Kiểm thử đơn vị adapter mà không mô phỏng quá mức hành vi kho lưu trữ** không có nghĩa bỏ unit test hoặc phải luôn chạy database cho mọi assertion. Nó có nghĩa **đặt ranh giới kiểm thử đúng với quyền sở hữu hành vi**:
+**Unit testing adapters without over-mocking storage behavior** does not mean abandoning unit tests or launching databases for every assertion. It means **aligning test boundaries with behavior ownership**:
 
-- Unit test **logic Java sở hữu**: mapper, key codec, policy, validation, error classification, orchestration qua business ports.
-- Adapter integration test **hành vi driver và kho sở hữu**: MongoDB filters/indexes/transactions, Redis TTL/atomic commands, Cassandra CQL/partition/LWT, Neo4j Cypher/traversal/constraints.
-- Fault/system test **hành vi phân tán**: lost acknowledgements, concurrency, retry, lag, failover, delete/replay và performance.
+- Unit test **Java-owned logic**: mappers, key codecs, policies, validation, error classification, orchestration over business ports.
+- Adapter integration test **driver- and store-owned behavior**: MongoDB filters/indexes/transactions, Redis TTL/atomic commands, Cassandra CQL/partitions/LWT, Neo4j Cypher/traversals/constraints.
+- Fault/system test **distributed behavior**: lost acknowledgements, concurrency, retries, lag, failover, delete/replay, and performance.
 
-Một mock rất chi tiết có thể trông “chắc chắn” vì mọi lời gọi đều được verify, nhưng nó vẫn có thể bỏ qua lỗi quan trọng nhất: **truy vấn thực sự chọn nhầm tenant, dữ liệu bị ghi đè, cache không hết hạn hoặc transaction không rollback như nghiệp vụ tưởng**.
+An elaborately mocked test can look "solid" because every call is verified, yet still miss the biggest failures: **queries picking the wrong tenant, data getting overwritten, caches never expiring, or transactions failing to roll back as business expects**.
 
-**Bộ test đáng tin là bộ test khiến một thay đổi làm sai invariant thực sự bị phát hiện**, đồng thời đủ nhanh, rõ ràng và độc lập để developers tự tin refactor Java adapter mà không bị giam vào thứ tự gọi method nội bộ. Đó là nền tảng để kiểm thử kết nối NoSQL trong một ứng dụng có thể vận hành lâu dài.
+**A trustworthy test suite is one where breaking an invariant causes a real failure**, while staying fast, clear, and decoupled enough for developers to refactor Java adapters confidently without being chained to internal method call sequences. That is the foundation for testing NoSQL access in a long-lived application.

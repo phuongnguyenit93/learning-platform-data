@@ -1,80 +1,80 @@
-# Resource metrics API và vai trò Metrics Server như thành phần bổ trợ
+# Resource Metrics API and the Role of Metrics Server as an Add-on
 
-> **Chương: Tự động mở rộng.** Bài học thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn. Trọng tâm bài này là **Resource Metrics API** (`metrics.k8s.io`) và **Metrics Server**: dữ liệu CPU/RAM tới từ đâu, vì sao Metrics Server là **thành phần bổ trợ cần triển khai hoặc được nền tảng cung cấp**, và làm thế nào dữ liệu đó đi vào quyết định của **Horizontal Pod Autoscaler (HPA)**.
+> **Chapter: Autoscaling.** This lesson belongs to the module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: mastering Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; practicing deploying, updating, monitoring, and troubleshooting workloads on a cluster based on **desired state** and safe operational principles. This lesson focuses on the **Resource Metrics API** (`metrics.k8s.io`) and **Metrics Server**: where CPU/RAM data comes from, why Metrics Server is an **add-on that must be deployed or provided by the platform**, and how that data feeds into **Horizontal Pod Autoscaler (HPA)** decisions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đúng vai trò của Metrics Server, kubelet, Kubernetes API aggregation và API group `metrics.k8s.io`.
-2. Phân biệt **Metric API cung cấp dữ liệu** với **HPA controller ra quyết định thay đổi replica** và scheduler đặt Pod lên node.
-3. Đọc dữ liệu từ `kubectl top nodes/pods` và endpoint API `metrics.k8s.io/v1beta1`; phân biệt CPU dùng đơn vị core/millicore và memory dùng byte/MiB.
-4. Hiểu CPU **utilization theo `requests.cpu`** và công thức HPA khi chọn `averageUtilization`; không nhầm CPU request, limit và usage.
-5. Phân biệt **Resource metrics** với **Custom Metrics API**, **External Metrics API**, Prometheus và hệ thống quan sát dài hạn.
-6. Nhận diện vì sao thiếu Metrics Server hoặc APIService lỗi khiến `kubectl top` thất bại và HPA resource metrics không tính được mức sử dụng.
-7. Triển khai trên **cluster lab đã có Metrics Server** một Deployment/Service và HPA `autoscaling/v2` sử dụng CPU resource metric; kiểm tra và dọn đúng tài nguyên.
-8. Chẩn đoán đường dữ liệu từ kubelet đến Metrics Server, APIService đến API server, RBAC đến client, rồi HPA events/conditions; tránh giải pháp thiếu an toàn như tắt kiểm tra TLS.
+1. Correctly explain the roles of Metrics Server, kubelet, Kubernetes API aggregation, and the `metrics.k8s.io` API group.
+2. Distinguish **the Metrics API providing data** from **the HPA controller deciding replica changes** and the scheduler placing Pods onto nodes.
+3. Read output from `kubectl top nodes/pods` and the `metrics.k8s.io/v1beta1` API endpoint; distinguish CPU in cores/millicores from memory in bytes/MiB.
+4. Understand CPU **utilization relative to `requests.cpu`** and the HPA formula when using `averageUtilization`; avoid confusing CPU request, limit, and usage.
+5. Distinguish **Resource metrics** from the **Custom Metrics API**, **External Metrics API**, Prometheus, and long-term observability systems.
+6. Recognize why a missing Metrics Server or unhealthy APIService causes `kubectl top` to fail and prevents HPA resource metrics from computing utilization.
+7. Deploy, on a **lab cluster that already has Metrics Server**, a Deployment/Service and an `autoscaling/v2` HPA using a CPU resource metric; verify and clean up resources properly.
+8. Diagnose the data path from kubelet to Metrics Server, APIService to API server, RBAC to client, and HPA events/conditions—while avoiding unsafe workarounds such as disabling TLS verification.
 
-## 1. Bài toán autoscaling cần một nguồn số liệu
+## 1. The autoscaling problem requires a metrics source
 
-Ví dụ Deployment `api-web` có ba replica. Khi lưu lượng tăng, mỗi Pod sử dụng nhiều CPU hơn và hệ thống muốn tăng replica để chia tải. HPA cần **số đo CPU thực tế của các Pod**, cùng thông tin CPU request, để so với một ngưỡng mục tiêu.
+For example, Deployment `api-web` has three replicas. When traffic increases, each Pod uses more CPU and the system needs to increase replicas to share the load. HPA needs **actual Pod CPU measurements**, along with CPU request information, to compare against a target threshold.
 
-Có ba câu hỏi tách biệt:
+There are three separate questions:
 
-- **Ai cung cấp số đo CPU/RAM của Pod?** → kubelet ghi nhận usage; Metrics Server thu thập và công bố **Resource Metrics API**.
-- **Ai quyết định scale lên/xuống?** → **Horizontal Pod Autoscaler controller** chạy trong control plane (thường thuộc `kube-controller-manager`), tính toán số replica mong muốn dựa trên metrics và chính sách HPA.
-- **Ai tạo/chạy Pod mới, rồi đặt chúng lên node?** → HPA thay đổi `scale` của Deployment hoặc workload hỗ trợ; Deployment/ReplicaSet tạo Pod, scheduler chọn node; **Cluster Autoscaler/node provisioner**, nếu có, mới xử lý nhu cầu thêm node.
+- **Who provides Pod CPU/RAM measurements?** → kubelet records usage; Metrics Server collects and publishes the **Resource Metrics API**.
+- **Who decides to scale up/down?** → The **Horizontal Pod Autoscaler controller** running in the control plane (usually inside `kube-controller-manager`), which calculates desired replicas from metrics and HPA policies.
+- **Who creates/runs new Pods and places them onto nodes?** → HPA updates `scale` on the Deployment or supported workload; Deployment/ReplicaSet creates Pods; the scheduler picks nodes; **Cluster Autoscaler/node provisioner**, if present, handles adding nodes.
 
-**Điểm quan trọng:** Metrics Server **không phải HPA**, không phải một controller thay đổi `replicas`, không phải scheduler và cũng không tự thêm node. Nó cung cấp dữ liệu sử dụng tài nguyên cho những thành phần cần sử dụng dữ liệu đó.
+**Key point:** Metrics Server **is not HPA**, not a controller that changes `replicas`, not the scheduler, and does not add nodes itself. It supplies resource usage data to components that consume it.
 
 ```mermaid
 flowchart LR
-    K["Kubelet trên từng node<br/>CPU/memory stats"] -->|"scrape qua API bảo mật"| MS["Metrics Server<br/>add-on trong cluster"]
-    MS -->|"metrics.k8s.io API<br/>qua API aggregation"| API["Kubernetes API server"]
+    K["Kubelet on each node<br/>CPU/memory stats"] -->|"scrapes via secure API"| MS["Metrics Server<br/>in-cluster add-on"]
+    MS -->|"metrics.k8s.io API<br/>via API aggregation"| API["Kubernetes API server"]
     API --> TOP["kubectl top"]
     API --> HPA["HPA controller"]
-    HPA -->|"điều chỉnh Scale subresource"| DEP["Deployment / StatefulSet<br/>desired replicas"]
-    DEP --> RS["Controller tạo/xóa Pod"]
-    RS --> SCH["Scheduler đặt Pod lên node"]
+    HPA -->|"updates Scale subresource"| DEP["Deployment / StatefulSet<br/>desired replicas"]
+    DEP --> RS["Controller creates/deletes Pods"]
+    RS --> SCH["Scheduler places Pods on nodes"]
 ```
 
-Sơ đồ là **luồng điều khiển và dữ liệu quan sát**, không phải luồng HTTP request của ứng dụng. HPA dựa vào dữ liệu gần thời gian thực nhưng các bước đo → lấy metrics → điều chỉnh replica → tạo Pod → Pod Ready đều **bất đồng bộ**.
+The diagram shows the **control and observation data flow**, not the application HTTP request flow. HPA relies on near-real-time data, but measuring → fetching metrics → adjusting replicas → creating Pods → Pods Ready are all **asynchronous** steps.
 
-### 1.1 Vì sao không tự lấy CPU từ đối tượng Pod?
+### 1.1 Why not read CPU directly from the Pod object?
 
-Đối tượng Pod thường có:
+A Pod object normally contains:
 
-- `spec.containers[].resources.requests/limits`: **khai báo ngân sách**, không phải CPU/RAM đang dùng.
-- `status.phase`, `containerStatuses` và readiness: trạng thái vòng đời, không phải tốc độ CPU đang tiêu thụ.
-- `metadata.labels` và ownerReferences: danh tính workload.
-- Node placement: Pod đang ở node nào.
+- `spec.containers[].resources.requests/limits`: **budget declarations**, not current CPU/RAM usage.
+- `status.phase`, `containerStatuses`, and readiness: lifecycle state, not current CPU consumption rate.
+- `metadata.labels` and `ownerReferences`: workload identity.
+- Node placement: which node the Pod is running on.
 
-Một Pod có `limits.cpu: 500m` không nghĩa là nó **đang sử dụng 500m**. Resource Metrics API bổ sung **observed usage** để `kubectl top` và HPA biết workload thực tế đang tiêu thụ tài nguyên đến mức nào.
+A Pod with `limits.cpu: 500m` does not mean it **is currently using 500m**. The Resource Metrics API provides **observed usage** so `kubectl top` and HPA know how much resource a workload is actually consuming.
 
-## 2. Resource Metrics API là gì?
+## 2. What is the Resource Metrics API?
 
-Resource Metrics API thường có API group:
+The Resource Metrics API typically uses the API group:
 
 ```text
 metrics.k8s.io
 ```
 
-Trong nhiều Kubernetes cluster hiện nay, version được phục vụ là:
+In many current Kubernetes clusters, the served version is:
 
 ```text
 metrics.k8s.io/v1beta1
 ```
 
-Tài nguyên được công bố phổ biến:
+Commonly published resources:
 
-- **`NodeMetrics`**: usage CPU/RAM của từng node.
-- **`PodMetrics`**: usage CPU/RAM của từng container trong Pod, kèm thông tin Pod/timestamp/window.
+- **`NodeMetrics`**: CPU/RAM usage per node.
+- **`PodMetrics`**: CPU/RAM usage per container in a Pod, with Pod/timestamp/window metadata.
 
-Đây là API **tách biệt** với `v1/Pod`, `v1/Node` và `autoscaling/v2/HorizontalPodAutoscaler`. Version `v1beta1` ở đây là version của **resource metrics endpoint**, **không** có nghĩa manifest HPA cũng phải dùng `v1beta1`.
+This API is **separate** from `v1/Pod`, `v1/Node`, and `autoscaling/v2/HorizontalPodAutoscaler`. Here, `v1beta1` is the version of the **resource metrics endpoint**—it does **not** mean your HPA manifest should use `v1beta1`.
 
-### 2.1 Hai kiểu dữ liệu mẫu
+### 2.1 Two sample data structures
 
-**PodMetrics** (chỉ minh họa, không phải dữ liệu thật của cluster):
+**PodMetrics** (illustrative only, not live cluster data):
 
 ```yaml
 apiVersion: metrics.k8s.io/v1beta1
@@ -91,7 +91,7 @@ containers:
       memory: 82Mi
 ```
 
-**NodeMetrics** (chỉ minh họa):
+**NodeMetrics** (illustrative only):
 
 ```yaml
 apiVersion: metrics.k8s.io/v1beta1
@@ -105,137 +105,137 @@ usage:
   memory: 6144Mi
 ```
 
-Giải thích:
+Explanation:
 
-| Field | Ý nghĩa | Điều không nên suy ra |
+| Field | Meaning | What not to infer |
 |---|---|---|
-| `timestamp` | Mốc thời gian của quan sát sử dụng tài nguyên. | Dữ liệu được cập nhật tức thời đến từng mili giây. |
-| `window` | Khoảng thời gian dùng để diễn giải tốc độ sử dụng CPU. | Một mẫu duy nhất đủ để kết luận xu hướng lâu dài. |
-| `usage.cpu` | CPU usage dưới dạng lượng CPU (core/millicore), thường là **tốc độ tiêu thụ trung bình** trong cửa sổ đo. | Phần trăm CPU limit hoặc CPU request đã dùng. |
-| `usage.memory` | Chỉ số sử dụng bộ nhớ, thường là **working set** theo metrics pipeline. | Tổng byte của mọi file, RSS thuần, heap ứng dụng hoặc memory limit. |
-| `containers[]` | CPU/RAM từng container trong một Pod. | Chỉ có container ứng dụng; sidecar có thể nằm trong tổng metric. |
+| `timestamp` | Timestamp of the resource usage observation. | Data is updated instantaneously to the millisecond. |
+| `window` | Time window used to interpret CPU consumption rate. | A single sample is enough to determine long-term trends. |
+| `usage.cpu` | CPU usage expressed as CPU quantity (cores/millicores), typically the **average consumption rate** over the measurement window. | Percentage of CPU limit or CPU request used. |
+| `usage.memory` | Memory usage metric, typically **working set** according to the metrics pipeline. | Total bytes of all files, pure RSS, application heap, or memory limit. |
+| `containers[]` | CPU/RAM per container in a Pod. | Only application containers; sidecars can be included in total metrics. |
 
-**Đừng sao chép timestamp/giá trị trong ví dụ để suy luận về cluster thực**. Kích thước cửa sổ, độ mới, dữ liệu cgroup và cách pipeline xử lý memory phụ thuộc môi trường và phiên bản.
+**Do not copy example timestamps/values to reason about a real cluster**. Window size, freshness, cgroup data, and how the pipeline accounts for memory depend on the environment and version.
 
-### 2.2 CPU: core, millicore và phần trăm
+### 2.2 CPU: cores, millicores, and percentages
 
-Các cách ghi tương đương:
+Equivalent notations:
 
 - `1000m` CPU ≈ **1 CPU core**.
-- `250m` CPU ≈ **0,25 CPU core**.
-- `50m` CPU ≈ **0,05 CPU core**.
+- `250m` CPU ≈ **0.25 CPU core**.
+- `50m` CPU ≈ **0.05 CPU core**.
 
-**CPU usage** (ví dụ `150m`) là quan sát hoạt động. **CPU request** (ví dụ `200m`) là tham số dành cho scheduling và, trong HPA CPU utilization, là **mẫu số**. **CPU limit** (ví dụ `500m`) là ranh giới thực thi/chế độ throttling nếu được cấu hình; không phải mẫu số của HPA `averageUtilization`.
+**CPU usage** (e.g., `150m`) is an operational observation. **CPU request** (e.g., `200m`) is a parameter for scheduling and, in HPA CPU utilization, the **denominator**. **CPU limit** (e.g., `500m`) is the execution/throttling boundary if configured; it is not the denominator of HPA `averageUtilization`.
 
-Ví dụ:
+Example:
 
 ```text
-Pod được cấu hình:
+Pod configured:
   requests.cpu = 200m
   limits.cpu   = 500m
 
-Quan sát Metrics Server:
+Observed by Metrics Server:
   usage.cpu    = 150m
 
-HPA CPU utilization so với request:
+HPA CPU utilization relative to request:
   150m / 200m × 100% = 75%
 
-Không phải:
+Not:
   150m / 500m × 100% = 30%
 ```
 
-Nếu chọn HPA target CPU utilization 60%, quan sát 75% gợi ý cần tăng replica, tùy số Pod được tính, tolerance, missing metrics và quy tắc ổn định.
+If HPA targets 60% CPU utilization, an observed 75% suggests scaling up replicas, subject to the Pods evaluated, tolerance, missing metrics, and stabilization rules.
 
-### 2.3 Memory: không nên coi như CPU
+### 2.3 Memory: do not treat it like CPU
 
-Memory không phải một “tốc độ tiêu thụ” tương đương CPU. Metrics thường phản ánh **working set memory** tại mốc quan sát, không thể suy ra trực tiếp:
+Memory is not a "consumption rate" like CPU. Metrics usually reflect **working set memory** at the observation point and cannot directly tell you:
 
-- có bao nhiêu bộ nhớ có thể được reclaim;
-- heap Java đang giữ bao nhiêu object;
-- ứng dụng sắp OOM hay không;
-- container có đủ RAM để chịu lưu lượng đột biến không.
+- how much memory can be reclaimed;
+- how many objects the Java heap currently holds;
+- whether the application is about to OOM;
+- whether the container has enough RAM for sudden traffic spikes.
 
-HPA cũng có thể scale theo memory usage, nhưng **tăng replica không nhất thiết giảm lượng memory mỗi Pod** nếu ứng dụng giữ cache/heap cố định hoặc gặp memory leak. CPU là tín hiệu dễ dùng để bắt đầu học HPA, còn memory cần workload-specific profiling.
+HPA can also scale on memory usage, but **increasing replicas does not necessarily reduce memory per Pod** if the app maintains fixed caches/heaps or has a memory leak. CPU is an easier signal when starting to learn HPA, whereas memory requires workload-specific profiling.
 
-### 2.4 Những metric không nằm trong Resource Metrics API chuẩn
+### 2.4 Metrics not included in the standard Resource Metrics API
 
-Resource Metrics API phục vụ **CPU và memory** để autoscaling cơ bản. Nó **không** mặc nhiên cung cấp:
+The Resource Metrics API serves **CPU and memory** for basic autoscaling. It does **not** natively provide:
 
-- RPS/QPS, độ dài queue, HTTP latency, error rate;
-- số kết nối đang mở, Kafka consumer lag, DB pool wait time;
-- sử dụng disk I/O, filesystem dung lượng, network throughput;
-- lịch sử metrics nhiều ngày, histogram, distributed tracing;
-- business metric như đơn hàng mỗi giây;
-- thời gian lưu log, alert và báo cáo SLO.
+- RPS/QPS, queue length, HTTP latency, error rates;
+- open connection counts, Kafka consumer lag, DB pool wait times;
+- disk I/O utilization, filesystem capacity, network throughput;
+- multi-day metric history, histograms, distributed tracing;
+- business metrics such as orders per second;
+- log retention, alerting, and SLO reporting.
 
-Với những nhu cầu đó, dùng hệ thống monitoring/telemetry và adapter cho custom/external metrics nếu muốn HPA scale theo dữ liệu khác.
+For those needs, use a monitoring/telemetry system and custom/external metrics adapters if HPA needs to scale on other signals.
 
-## 3. Metrics Server hoạt động như thế nào?
+## 3. How does Metrics Server work?
 
-**Metrics Server** là một thành phần bổ trợ (*cluster add-on*) được triển khai thêm hoặc được managed Kubernetes provider cung cấp. Nó triển khai Resource Metrics API cho cluster, thu CPU/RAM từ kubelet rồi phục vụ qua lớp **Kubernetes API aggregation**.
+**Metrics Server** is a *cluster add-on* deployed separately or provided by a managed Kubernetes provider. It implements the Resource Metrics API for the cluster, collecting CPU/RAM from kubelets and serving it via the **Kubernetes API aggregation** layer.
 
-### 3.1 Chuỗi dữ liệu thực
+### 3.1 Actual data path
 
 ```mermaid
 sequenceDiagram
-    participant L as Kubelet trên node
+    participant L as Kubelet on node
     participant M as Metrics Server
     participant A as API server + aggregator
     participant U as kubectl top
     participant H as HPA controller
-    M->>L: HTTPS lấy resource metrics
-    L-->>M: Số liệu CPU/memory Pod, container, node
+    M->>L: HTTPS fetch resource metrics
+    L-->>M: Pod, container, node CPU/memory stats
     U->>A: GET metrics.k8s.io/v1beta1
-    A->>M: Proxy request tới APIService backend
+    A->>M: Proxy request to APIService backend
     M-->>A: NodeMetrics/PodMetrics
-    A-->>U: Hiển thị bảng CPU/RAM
-    H->>A: Đọc resource metrics Pod
+    A-->>U: Display CPU/RAM table
+    H->>A: Read Pod resource metrics
     A->>M: API aggregation request
-    M-->>A: Metrics mới nhất có sẵn
-    H->>H: Tính desired replicas
-    H->>A: Cập nhật Scale subresource
+    M-->>A: Latest available metrics
+    H->>H: Compute desired replicas
+    H->>A: Update Scale subresource
 ```
 
-**Không có bước nào trong sơ đồ đòi Metrics Server tự gọi Deployment API để tăng replicas**. Nó chủ yếu là **bộ thu thập và phục vụ số liệu ngắn hạn**, còn HPA controller giữ logic autoscaling.
+**No step in this diagram has Metrics Server calling the Deployment API directly to increase replicas**. It is primarily a **short-term metrics collector and server**, while the HPA controller holds the autoscaling logic.
 
-### 3.2 Kubelet là nguồn dữ liệu quan trọng
+### 3.2 Kubelet is a critical data source
 
-Kubelet trên từng node có thông tin sử dụng tài nguyên của container/Pod thông qua cơ chế stats của runtime/kernel. Metrics Server thường truy vấn endpoint resource metrics của kubelet, ví dụ `/metrics/resource` trên những phiên bản phù hợp; các triển khai/phiên bản cũ có thể dùng đường nguồn khác như Summary API.
+Kubelet on each node holds container/Pod resource usage via container runtime/kernel stats mechanisms. Metrics Server typically queries kubelet's resource metrics endpoint, such as `/metrics/resource` on supported versions; older deployments/versions may use another path such as the Summary API.
 
-Các giả định cần kiểm tra:
+Assumptions to verify:
 
-1. Metrics Server có thể **kết nối mạng tới kubelet** trên node, thường qua HTTPS port 10250 tùy cấu hình.
-2. Metrics Server có quyền xác thực/ủy quyền phù hợp để đọc resource metrics của kubelet.
-3. Kubelet có **serving certificate** phù hợp với danh tính node/địa chỉ mà Metrics Server dùng.
-4. Metrics Server xác định **node address** đúng (InternalIP/Hostname hoặc loại khác được cấu hình và được node hỗ trợ).
-5. Hạ tầng network (CNI, firewall, routing, policy node) cho phép đường từ Metrics Server tới kubelet.
-6. Kubelet/runtime thực sự có metric CPU/RAM của các workload cần đo.
+1. Metrics Server can **reach kubelet over the network** on each node, typically via HTTPS port 10250 depending on configuration.
+2. Metrics Server has valid authentication/authorization to read kubelet resource metrics.
+3. Kubelet has a **serving certificate** matching the node identity/address Metrics Server uses.
+4. Metrics Server resolves the correct **node address** (`InternalIP`/`Hostname` or another type configured and supported by the node).
+5. Network infrastructure (CNI, firewalls, routing, node policies) allows traffic from Metrics Server to kubelet.
+6. Kubelet/runtime actually exposes CPU/RAM metrics for the workloads being measured.
 
-Nếu chỉ một số node không cung cấp metrics, HPA có thể thiếu dữ liệu cho các Pod chạy trên những node đó; đừng kết luận vì `Metrics Server Deployment Running` là **mọi node có metrics**.
+If only some nodes fail to provide metrics, HPA may lack data for Pods on those nodes; do not assume `Metrics Server Deployment Running` means **every node has metrics**.
 
-### 3.3 API aggregation và APIService
+### 3.3 API aggregation and APIService
 
-Resource Metrics API thường được đăng ký với API server thông qua một **APIService**:
+The Resource Metrics API is typically registered with the API server via an **APIService**:
 
 ```text
 v1beta1.metrics.k8s.io
 ```
 
-API server nhận request tại đường:
+The API server receives requests at:
 
 ```text
 /apis/metrics.k8s.io/v1beta1/...
 ```
 
-Lớp aggregation chuyển request tới Metrics Server backend tương ứng. Những thành phần thực tế gồm:
+The aggregation layer forwards requests to the corresponding Metrics Server backend. Actual components include:
 
-- APIService khai báo group/version và backend Service;
-- Service/endpoints của Metrics Server theo chart/managed provider;
-- Metrics Server Pod hoặc hệ thống controller tương đương;
-- TLS giữa API aggregation và extension API server, tùy cấu hình;
-- authentication/authorization phù hợp của Kubernetes API.
+- An APIService declaring the group/version and backend Service;
+- The Metrics Server Service/endpoints per chart or managed provider;
+- Metrics Server Pod(s) or an equivalent controller;
+- TLS between API aggregation and the extension API server, depending on configuration;
+- Proper Kubernetes API authentication/authorization.
 
-**APIService tồn tại chưa đủ**: nó có thể `Available=False` vì Service không có endpoint Ready, network không truy cập được, TLS/CA bundle sai hoặc Metrics Server không phản hồi.
+**An existing APIService is not enough**: it can show `Available=False` if the Service has no Ready endpoints, networking is unreachable, TLS/CA bundles are wrong, or Metrics Server is unresponsive.
 
 ```bash
 kubectl get apiservice v1beta1.metrics.k8s.io
@@ -243,60 +243,60 @@ kubectl describe apiservice v1beta1.metrics.k8s.io
 kubectl get apiservice v1beta1.metrics.k8s.io -o yaml
 ```
 
-Các lệnh chỉ đọc trên cần quyền tương ứng. Nếu APIService mang tên khác hoặc có version khác, hãy đọc API discovery trước và đối chiếu với cách provider triển khai.
+These read-only commands require appropriate permissions. If the APIService has a different name or version, inspect API discovery first and cross-check how your provider deploys it.
 
-### 3.4 Metrics Server không nằm sẵn ở mọi Kubernetes cluster
+### 3.4 Metrics Server is not pre-installed in every Kubernetes cluster
 
-- Có cluster đã tích hợp sẵn Metrics Server như add-on.
-- Có cluster muốn dùng HPA CPU/RAM phải **cài Metrics Server** bằng phương pháp do nền tảng phê duyệt.
-- Một số cloud provider cung cấp metrics pipeline/extension API riêng; cần xác minh endpoint thực tế.
-- Không phải vì khai báo `kind: HorizontalPodAutoscaler` mà Metrics Server tự được cài.
-- Không phải vì có `kubectl` hoặc `kube-controller-manager` mà Resource Metrics API chắc chắn hoạt động.
+- Some clusters include Metrics Server out of the box as an add-on.
+- Some clusters require **installing Metrics Server** using a platform-approved method before CPU/RAM HPA works.
+- Some cloud providers offer their own metrics pipeline/extension API; verify the actual endpoints.
+- Declaring `kind: HorizontalPodAutoscaler` does not automatically install Metrics Server.
+- Having `kubectl` or `kube-controller-manager` does not guarantee the Resource Metrics API is operational.
 
-**Không tự cài bằng một URL YAML tìm trên Internet vào production** khi chưa kiểm tra phiên bản Kubernetes, requirements, TLS, Pod Security, quota, network và quyền quản trị cluster.
+**Do not blindly install a YAML URL found on the Internet into production** without checking Kubernetes version, requirements, TLS, Pod Security, quotas, networking, and cluster admin permissions.
 
-## 4. Metrics Server khác Prometheus, adapter và monitoring thế nào?
+## 4. How does Metrics Server differ from Prometheus, adapters, and monitoring?
 
-Đây là chỗ nhiều nhóm vận hành nhầm lẫn.
+This is where many operations teams get confused.
 
-| Thành phần / API | Dữ liệu chính | Dùng để làm gì | Không nên coi là |
+| Component / API | Primary data | What it is used for | What it should not be treated as |
 |---|---|---|---|
-| **Metrics Server** | CPU/RAM Pod và node, dữ liệu gần hiện tại. | `kubectl top`, HPA CPU/RAM, một số consumer autoscaling liên quan. | Hệ thống lưu trữ lịch sử dài hạn hoặc alerting đầy đủ. |
-| **Resource Metrics API** `metrics.k8s.io` | `NodeMetrics`, `PodMetrics` CPU/RAM. | Giao diện chuẩn để đọc usage resource. | API của HPA hoặc nguồn mọi metric nghiệp vụ. |
-| **HPA controller** | Đọc resource/custom/external metrics theo cấu hình. | Tính desired replica và cập nhật scale target. | Bộ thu thập metrics hoặc node autoscaler. |
-| **Prometheus / OpenTelemetry metrics backend** | Time series CPU/RAM, ứng dụng, hạ tầng, histogram tùy pipeline. | Dashboard, alert, SLO, phân tích xu hướng, capacity planning. | Tự động cung cấp API `metrics.k8s.io` chỉ vì được cài. |
-| **Custom Metrics API** `custom.metrics.k8s.io` | Metrics theo Kubernetes object hoặc Pods do adapter cung cấp. | HPA theo request rate/metric custom gắn object, nếu adapter hỗ trợ. | Thay cho default Resource Metrics API. |
-| **External Metrics API** `external.metrics.k8s.io` | Metrics ngoài Kubernetes object, ví dụ queue backlog do adapter expose. | HPA theo tín hiệu external được adapter cung cấp. | Được Metrics Server tự triển khai theo mặc định. |
-| **Metrics adapter / event-driven scaler** | Chuyển dữ liệu từ Prometheus, queue, cloud monitoring hoặc provider. | Cấp custom/external metric cho HPA hoặc tạo/điều khiển autoscaling theo hệ thống. | Core component bắt buộc trong mọi cluster. |
+| **Metrics Server** | Near-current Pod and node CPU/RAM. | `kubectl top`, CPU/RAM HPA, related autoscaling consumers. | Long-term historical storage or full alerting system. |
+| **Resource Metrics API** `metrics.k8s.io` | `NodeMetrics`, `PodMetrics` CPU/RAM. | Standard interface for reading resource usage. | The HPA API or a source for all business metrics. |
+| **HPA controller** | Reads resource/custom/external metrics per config. | Computes desired replicas and updates scale targets. | A metrics collector or node autoscaler. |
+| **Prometheus / OpenTelemetry metrics backend** | CPU/RAM, application, infrastructure time series, histograms per pipeline. | Dashboards, alerts, SLOs, trend analysis, capacity planning. | Automatically serving `metrics.k8s.io` just by being installed. |
+| **Custom Metrics API** `custom.metrics.k8s.io` | Metrics scoped to Kubernetes objects or Pods supplied by an adapter. | HPA on request rate or custom object-bound metrics, if adapter supports them. | A replacement for the default Resource Metrics API. |
+| **External Metrics API** `external.metrics.k8s.io` | Metrics outside Kubernetes objects, e.g., queue backlog exposed by an adapter. | HPA on external signals provided by an adapter. | Implemented by Metrics Server by default. |
+| **Metrics adapter / event-driven scaler** | Translates data from Prometheus, queues, cloud monitoring, or providers. | Exposes custom/external metrics to HPA or drives system-specific autoscaling. | A mandatory core component in every cluster. |
 
-### 4.1 Nếu có Prometheus thì không cần Metrics Server?
+### 4.1 If we have Prometheus, do we not need Metrics Server?
 
-**Không thể kết luận vậy.** Prometheus thu thập metrics không có nghĩa HPA đọc được từ `metrics.k8s.io`. Để HPA dùng Resource metrics thông thường, cluster cần **Resource Metrics API được cung cấp và có dữ liệu**. Có thể nhà cung cấp dùng một implementation khác Metrics Server để phục vụ API đó, nhưng một Prometheus server đơn thuần không mặc định cung cấp Resource Metrics API.
+**You cannot assume that.** Prometheus scraping metrics does not mean HPA can read from `metrics.k8s.io`. For HPA to use standard Resource metrics, the cluster needs a **Resource Metrics API served with valid data**. A provider or setup might use another implementation instead of Metrics Server to serve that API, but a standalone Prometheus server does not serve the Resource Metrics API by default.
 
-Ngược lại, việc Metrics Server đang chạy **không thể thay** Prometheus/telemetry cho:
+Conversely, having Metrics Server running **cannot replace** Prometheus/telemetry for:
 
-- biểu đồ CPU 30 ngày;
-- alert khi latency p95 tăng;
-- phân tích memory leak, OOM lịch sử;
-- latency phân tầng, error budget và SLO;
-- queue depth hoặc business metric.
+- 30-day CPU charts;
+- alerts when p95 latency rises;
+- memory leak analysis and historical OOMs;
+- tiered latency, error budgets, and SLOs;
+- queue depth or business metrics.
 
-### 4.2 KEDA hoặc adapter có thay Metrics Server không?
+### 4.2 Do KEDA or adapters replace Metrics Server?
 
-Những hệ thống event-driven (ví dụ KEDA khi được cài) thường làm việc với **external/custom metrics** hoặc cơ chế scale riêng, trong khi HPA CPU/RAM cần nguồn Resource Metrics API tương ứng.
+Event-driven systems (like KEDA when installed) typically work with **external/custom metrics** or custom scaling mechanisms, whereas CPU/RAM HPA needs a Resource Metrics API source.
 
-Không nên cài một scaler khác để “sửa” lỗi `kubectl top` nếu chỉ thiếu Metrics Server; hãy xác định API nào mà controller hoặc lệnh đang gọi. Nhiều cluster phối hợp **Metrics Server + Prometheus + adapter** mà không trùng chức năng.
+Do not install another scaler to "fix" `kubectl top` errors if Metrics Server is simply missing; identify which API the controller or command is calling. Many clusters run **Metrics Server + Prometheus + adapters** together without overlapping roles.
 
-## 5. HPA lấy CPU utilization như thế nào?
+## 5. How does HPA derive CPU utilization?
 
-Đối với HPA `autoscaling/v2` sử dụng `type: Resource`, `name: cpu` và `target.type: Utilization`:
+For an `autoscaling/v2` HPA using `type: Resource`, `name: cpu`, and `target.type: Utilization`:
 
-- HPA thu CPU usage hiện tại từ Resource Metrics API.
-- Nó đọc **CPU requests** của các container trong Pod để tính utilization.
-- Controller so utilization hiện tại với giá trị mục tiêu.
-- Số replica đề xuất dựa trên tỷ lệ nhu cầu, sau đó chịu min/max, tolerance, stabilization, rate policies, Pod readiness/missing metrics và những quy tắc khác.
+- HPA fetches current CPU usage from the Resource Metrics API.
+- It reads the **CPU requests** of the containers in the Pod to compute utilization.
+- The controller compares current utilization against the target value.
+- Recommended replicas are derived from the demand ratio, then bounded by min/max, tolerance, stabilization, rate policies, Pod readiness/missing metrics, and other rules.
 
-### 5.1 Công thức cơ bản
+### 5.1 Basic formula
 
 ```text
 desiredReplicas = ceil(
@@ -304,16 +304,16 @@ desiredReplicas = ceil(
 )
 ```
 
-Đây là **công thức mục tiêu cơ bản**, không đại diện toàn bộ chi tiết thuật toán HPA. Với CPU utilization, `currentMetricValue` và `desiredMetricValue` là các tỷ lệ phần trăm tương ứng.
+This is the **baseline target formula** and does not represent every detail of the HPA algorithm. For CPU utilization, `currentMetricValue` and `desiredMetricValue` are the respective percentages.
 
-Giả sử:
+Suppose:
 
-- HPA có **3 replica**.
-- Mỗi Pod có tổng CPU request **200m**.
-- CPU usage trung bình của mỗi Pod hiện là **150m**.
-- HPA đặt `averageUtilization: 60`.
+- HPA has **3 replicas**.
+- Each Pod has a total CPU request of **200m**.
+- Current average CPU usage per Pod is **150m**.
+- HPA sets `averageUtilization: 60`.
 
-Khi tất cả Pod có cùng CPU request và metrics hợp lệ:
+When all Pods have the same CPU request and valid metrics:
 
 ```text
 current utilization = 150m / 200m × 100% = 75%
@@ -324,22 +324,22 @@ desiredReplicas = ceil(3 × 75 / 60)
                 = 4
 ```
 
-Do đó HPA có thể đề xuất **4 replicas**, rồi còn xem giới hạn `minReplicas/maxReplicas`, tolerance, quy tắc scale up/down và tín hiệu khác. Không bảo đảm thay đổi ngay khi một sample CPU tăng.
+Thus HPA may recommend **4 replicas**, subject to `minReplicas`/`maxReplicas`, tolerance, scale-up/down policies, and other signals. There is no guarantee replicas change the instant a single CPU sample increases.
 
-### 5.2 Thiếu CPU requests sẽ xảy ra gì?
+### 5.2 What happens when CPU requests are missing?
 
-Với CPU `averageUtilization`, CPU requests của các container cần được xác định để tính tỷ lệ sử dụng. Nếu một container không có request và cơ chế admission không áp default phù hợp, HPA có thể **không tính được tỷ lệ CPU utilization** cho Pod/metric đó.
+With CPU `averageUtilization`, container CPU requests must be set to calculate utilization ratios. If a container lacks a request and admission does not apply a suitable default, HPA may **fail to compute CPU utilization** for that Pod/metric and report a metric error. Sidecars added by an injector are a frequent culprit.
 
-Ví dụ **chưa đủ** để HPA CPU utilization hoạt động ổn định:
+Example **insufficient** for CPU utilization HPA to work reliably:
 
 ```yaml
 containers:
   - name: web
     image: nginx:1.27
-    # Không có resources.requests.cpu
+    # Missing resources.requests.cpu
 ```
 
-Ví dụ có request/limit:
+Example with request/limit:
 
 ```yaml
 containers:
@@ -354,32 +354,32 @@ containers:
         memory: 256Mi
 ```
 
-**Request không phải mức CPU thực tế.** Đặt request quá thấp có thể khiến CPU utilization báo 200% ngay cả khi usage tuyệt đối còn nhỏ, dẫn đến scale ngoài dự kiến. Đặt request quá cao có thể khiến scheduler khó đặt Pod mới và HPA chậm phản ứng. Sizing request cần dữ liệu đo và tiêu chí ứng dụng.
+**Request is not actual CPU usage.** Setting requests too low can make CPU utilization report 200% even when absolute usage is small, causing unexpected scaling. Setting requests too high can make it harder for the scheduler to place new Pods and make HPA sluggish to react. Request sizing requires empirical measurement and application criteria.
 
-### 5.3 HPA đọc metric của Pod có nhiều container thế nào?
+### 5.3 How does HPA read metrics for multi-container Pods?
 
-Resource metric ở mức Pod có thể tổng hợp usage của các container, và CPU utilization liên quan tới **requests của các container phù hợp**. Nếu sidecar chiếm CPU đáng kể, tổng Pod metric có thể tăng dù web app ít tải.
+Pod-level Resource metrics aggregate container usage, and CPU utilization relates to the **requests of the relevant containers**. If a sidecar consumes significant CPU, total Pod metrics can rise even when the web app has little load.
 
-Với Kubernetes/HPA phiên bản hỗ trợ, có thể cân nhắc **ContainerResource** metric để nhắm một container cụ thể; nhưng tính năng và schema phải được kiểm tra theo cluster. Không tự suy rằng mọi HPA CPU đều bỏ qua proxy sidecar.
+On supported Kubernetes/HPA versions, you can consider **ContainerResource** metrics to target a specific container; however, feature support and schema must be verified on the cluster. Never assume all CPU HPAs ignore proxy sidecars.
 
-**Tại sao quan trọng:** sau khi thêm sidecar service mesh, CPU Pod tăng có thể kích hoạt HPA sớm hơn, trong khi RPS ứng dụng không đổi. Phải chọn metric hợp với bottleneck và đánh giá request của sidecar.
+**Why this matters:** after adding a service mesh sidecar, Pod CPU may increase and trigger HPA earlier while app RPS remains unchanged. Pick metrics matching the bottleneck and evaluate sidecar requests.
 
-### 5.4 HPA không scale chỉ dựa trên một điểm đo
+### 5.4 HPA does not scale from a single data point
 
-Kubernetes HPA còn có cơ chế:
+Kubernetes HPA also applies:
 
-- **Tolerance:** bỏ qua những chênh lệch nhỏ với mục tiêu theo cấu hình controller/version.
-- **Scale-down stabilization:** giảm replica có thể được trì hoãn để tránh dao động khi metrics vừa giảm.
-- **Rate limits/behavior:** giới hạn tốc độ tăng/giảm replica theo `behavior.scaleUp/scaleDown`.
-- **Thiếu metric/Pod chưa Ready:** controller có cách tính bảo thủ để tránh scale không an toàn, đặc biệt với CPU startup và metric mới.
-- **Nhiều metrics:** tính số replica đề xuất từ từng metric rồi chọn giá trị phù hợp (thường tối đa); lỗi khi fetch một metric có thể ngăn scale-down dù metric khác hợp lệ.
-- **Không có node capacity:** HPA vẫn có thể tăng desired replicas nhưng Pod mới **Pending** do thiếu CPU/RAM hoặc ràng buộc scheduling.
+- **Tolerance:** ignores small deviations from target per controller/version settings.
+- **Scale-down stabilization:** replica reductions may be delayed to avoid flapping when metrics just dropped.
+- **Rate limits/behavior:** caps scale-up/scale-down speed via `behavior.scaleUp/scaleDown`.
+- **Missing metrics/unready Pods:** the controller computes conservatively to prevent unsafe scaling, especially during CPU startup and for fresh metrics.
+- **Multiple metrics:** computes a replica recommendation per metric and chooses the appropriate value (typically the maximum); an error fetching one metric can block scale-down even when another metric is valid.
+- **No node capacity:** HPA can still raise desired replicas while new Pods remain **Pending** due to insufficient CPU/RAM or scheduling constraints.
 
-**Vì vậy, `kubectl top` báo CPU cao không bảo đảm HPA sẽ tăng replica ở lần đọc kế tiếp.** Cần xem HPA spec/status/conditions/events và trạng thái Pod/Deployment.
+**Therefore, `kubectl top` showing high CPU does not guarantee HPA will add replicas on the next poll.** Inspect HPA spec/status/conditions/events and Pod/Deployment state.
 
-## 6. Manifest HPA sử dụng Resource Metrics API
+## 6. HPA manifest using the Resource Metrics API
 
-Dưới đây là một ví dụ HPA `autoscaling/v2`, scale Deployment `web` theo CPU:
+Below is an `autoscaling/v2` HPA example scaling Deployment `web` on CPU:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -416,24 +416,24 @@ spec:
           periodSeconds: 60
 ```
 
-Giải thích:
+Explanation:
 
-| Field | Vai trò |
+| Field | Role |
 |---|---|
-| `scaleTargetRef` | Workload có `scale` subresource mà HPA quản lý; ở đây là Deployment `web`. |
-| `minReplicas` | Mức replica tối thiểu. |
-| `maxReplicas` | Mức tối đa; giới hạn HPA tự tăng, không phải capacity tuyệt đối của cluster. |
-| `metrics[].type: Resource` | Dùng Resource metrics (CPU/memory). |
-| `resource.name: cpu` | Chọn metric CPU từ resource metrics pipeline. |
-| `target.averageUtilization: 60` | Mục tiêu CPU usage bằng 60% CPU **requests**, không phải 60% CPU limits. |
-| `behavior.scaleUp` | Giới hạn tốc độ tăng replica theo chính sách khai báo. |
-| `behavior.scaleDown` | Ổn định và giới hạn tốc độ giảm replica để tránh dao động. |
+| `scaleTargetRef` | The workload with a `scale` subresource managed by HPA; here Deployment `web`. |
+| `minReplicas` | Minimum replica count. |
+| `maxReplicas` | Maximum count; caps HPA's scale-up requests, not absolute cluster capacity. |
+| `metrics[].type: Resource` | Uses Resource metrics (CPU/memory). |
+| `resource.name: cpu` | Selects the CPU metric from the resource metrics pipeline. |
+| `target.averageUtilization: 60` | Target CPU usage equal to 60% of CPU **requests**, not 60% of CPU limits. |
+| `behavior.scaleUp` | Caps replica scale-up rate per declared policy. |
+| `behavior.scaleDown` | Stabilizes and caps replica scale-down rate to prevent oscillation. |
 
-**Không chỉnh tay `Deployment.spec.replicas` liên tục khi HPA đang quản lý cùng workload.** Hai nguồn mong muốn có thể giành quyền điều chỉnh scale; thay đổi phải theo đúng mô hình GitOps/Helm và chính sách HPA. Khi cần disable HPA, làm theo runbook có rollback và mục tiêu replica rõ ràng.
+**Do not manually edit `Deployment.spec.replicas` continuously while HPA manages the same workload.** Two desired-state sources will fight over scale control; manage changes via your GitOps/Helm workflow and HPA policy. When disabling HPA, follow a runbook with rollback and clear replica targets.
 
-### 6.1 Có thể thêm memory metric không?
+### 6.1 Can a memory metric be added?
 
-Có, ví dụ trích đoạn thứ hai trong `spec.metrics`:
+Yes, for example a second entry in `spec.metrics`:
 
 ```yaml
 - type: Resource
@@ -444,28 +444,28 @@ Có, ví dụ trích đoạn thứ hai trong `spec.metrics`:
       averageUtilization: 75
 ```
 
-Nhưng việc chọn target memory cần hiểu mẫu số `requests.memory`, working set và đặc tính workload. Memory leak có thể khiến HPA tăng replica nhưng **không làm hết leak**. Đừng đặt CPU+memory tùy tiện chỉ để “scale chính xác hơn”; HPA sẽ xét nhiều tín hiệu và có thể scale theo metric đề xuất replicas lớn hơn.
+However, choosing a memory target requires understanding the `requests.memory` denominator, working set behavior, and workload characteristics. A memory leak can cause HPA to keep adding replicas without **fixing the leak**. Do not combine CPU+memory arbitrarily just to "scale more accurately"; HPA evaluates multiple signals and may scale based on whichever metric recommends more replicas.
 
-### 6.2 Pod mới và số đo còn thiếu
+### 6.2 New Pods and missing measurements
 
-Khi Deployment scale lên:
+When a Deployment scales up:
 
-1. ReplicaSet tạo Pod mới, Pod có thể `Pending`/`ContainerCreating`.
-2. Scheduler đặt Pod vào node.
-3. Kubelet bắt đầu ghi nhận CPU/memory cho container.
-4. Metrics Server thu số liệu sau chu kỳ thu thập.
-5. HPA nhận metrics qua Resource Metrics API ở vòng sau.
-6. Readiness/startup và các quy tắc tính metric có thể làm một số Pod tạm thời chưa được tính như Pod ổn định.
+1. ReplicaSet creates a new Pod; the Pod may be `Pending`/`ContainerCreating`.
+2. Scheduler places the Pod onto a node.
+3. Kubelet begins tracking container CPU/memory.
+4. Metrics Server collects metrics on its scrape interval.
+5. HPA receives metrics via the Resource Metrics API in a subsequent loop.
+6. Readiness/startup and metric calculation rules may temporarily exclude or adjust certain Pods as unstabilized.
 
-Do vậy khi vừa khởi động workload hoặc vừa scale, `kubectl top pod` có thể tạm thời báo “metrics not available”, trong khi Pod status đã Running. Điều đó **không tự chứng minh Metrics Server bị lỗi hoàn toàn**.
+Thus, right after workload startup or scaling, `kubectl top pod` may temporarily report "metrics not available" even though the Pod status is Running. That **does not by itself prove Metrics Server is completely broken**.
 
-## 7. Lab: kiểm tra pipeline Resource Metrics và HPA CPU
+## 7. Lab: checking the Resource Metrics pipeline and CPU HPA
 
-> **Giới hạn an toàn:** thực hành trong namespace lab riêng `metrics-hpa-lab`. Phần đọc API có thể làm trên cluster được cấp quyền; phần tạo Deployment/HPA cần xác nhận context và quyền. Bài **không tự cài Metrics Server**. Nếu cluster chưa có Resource Metrics API, kết thúc ở phần diagnostic và yêu cầu đội platform cài/khôi phục add-on theo quy trình. Không chạy load test gây tốn chi phí hoặc áp lực node sản xuất.
+> **Safety boundary:** practice in a dedicated lab namespace `metrics-hpa-lab`. API read steps can be run on clusters where you have permissions; creating Deployments/HPAs requires confirming your context and permissions. This lesson **does not install Metrics Server**. If the cluster lacks the Resource Metrics API, stop at the diagnostic section and ask the platform team to install/restore the add-on via their process. Do not run load tests that incur cost or pressure production nodes.
 
-### 7.1 Bước 1 — Kiểm tra Resource Metrics API sẵn sàng
+### 7.1 Step 1 — Verify Resource Metrics API readiness
 
-Lệnh chỉ đọc:
+Read-only commands:
 
 ```bash
 kubectl config current-context
@@ -478,59 +478,59 @@ kubectl top nodes
 kubectl top pods -A
 ```
 
-Các lệnh `-A` cần quyền toàn cluster; nếu không được cấp, chỉ xem namespace thuộc quyền:
+The `-A` commands require cluster-wide permissions; if not granted, check only authorized namespaces:
 
 ```bash
 kubectl top pods -n default
 kubectl auth can-i list pods.metrics.k8s.io -n default
 ```
 
-**Kỳ vọng khi pipeline khỏe:** Resource Metrics API được phục vụ, APIService có điều kiện `Available=True` theo điều kiện bình thường và `kubectl top` trả CPU/RAM cho phần lớn node/Pod đủ thời gian quan sát. `kubectl top` trống với Pod mới tạo không tự là lỗi nghiêm trọng.
+**Expected when the pipeline is healthy:** the Resource Metrics API is served, the APIService shows `Available=True` under normal conditions, and `kubectl top` returns CPU/RAM for most nodes/Pods after sufficient observation time. Empty `kubectl top` output for a newly created Pod is not itself a critical error.
 
-**Nếu `kubectl top` lỗi:** kiểm tra lỗi là `403 Forbidden` (RBAC), `404 NotFound` (API không tồn tại), `ServiceUnavailable` (APIService/backend), timeout hay thiếu metrics của riêng Pod. Không dùng một lệnh `kubectl top` thất bại để khẳng định hạ tầng CPU đã hỏng.
+**If `kubectl top` fails:** check whether the error is `403 Forbidden` (RBAC), `404 NotFound` (missing API), `ServiceUnavailable` (APIService/backend), timeout, or missing metrics for a specific Pod. Never conclude node CPU infrastructure is broken based on one failed `kubectl top` command.
 
-### 7.2 Bước 2 — Xem Resource Metrics API thô
+### 7.2 Step 2 — Inspect the raw Resource Metrics API
 
-Nếu APIService phục vụ version `v1beta1` và bạn có quyền:
+If the APIService serves `v1beta1` and you have permission:
 
 ```bash
-# Liệt kê resource kinds được publish:
+# List published resource kinds:
 kubectl get --raw "/apis/metrics.k8s.io/v1beta1"
 
-# NodeMetrics của tất cả node; cần quyền phù hợp:
+# NodeMetrics for all nodes; requires appropriate permissions:
 kubectl get --raw "/apis/metrics.k8s.io/v1beta1/nodes"
 
-# PodMetrics trong namespace được phép, khi đã có Pod:
+# PodMetrics in an authorized namespace, once Pods exist:
 kubectl get --raw "/apis/metrics.k8s.io/v1beta1/namespaces/metrics-hpa-lab/pods"
 ```
 
-Endpoint PodMetrics namespace lab **sẽ chưa có dữ liệu hữu ích** trước khi lab tạo Pod. Response JSON có thể là danh sách rỗng hoặc lỗi nếu namespace chưa tồn tại; đừng coi đó là bằng chứng cluster không có Metrics Server.
+The lab namespace PodMetrics endpoint **will not have meaningful data** before the lab creates Pods. The JSON response may be an empty list or an error if the namespace does not exist yet; do not treat that as proof that Metrics Server is absent.
 
-Khi xem response, tập trung:
+When reading the response, focus on:
 
-- `kind: PodMetricsList` hoặc `NodeMetricsList`;
-- `items[].timestamp` và `window`;
-- `containers[].usage.cpu/memory` hoặc `usage` của NodeMetrics;
-- tên Pod/node và namespace;
-- tuổi dữ liệu, Pod còn tồn tại và đang Running/Ready.
+- `kind: PodMetricsList` or `NodeMetricsList`;
+- `items[].timestamp` and `window`;
+- `containers[].usage.cpu/memory` or NodeMetrics `usage`;
+- Pod/node names and namespaces;
+- data age, and whether the Pod still exists and is Running/Ready.
 
-Không xuất toàn bộ JSON của cluster vào ticket công khai nếu metadata/namespace là thông tin nội bộ nhạy cảm.
+Do not paste raw cluster JSON into public tickets if metadata/namespaces contain sensitive internal details.
 
-### 7.3 Bước 3 — Tạo namespace riêng (khi được phép)
+### 7.3 Step 3 — Create an isolated namespace (when permitted)
 
 ```bash
 kubectl get namespace metrics-hpa-lab
 kubectl get resourcequota,limitrange -n metrics-hpa-lab
 
-# LỆNH GHI, chỉ khi namespace lab chưa tồn tại và bạn được phép:
+# WRITE COMMAND, only if the lab namespace does not exist and you are authorized:
 kubectl create namespace metrics-hpa-lab
 ```
 
-Nếu namespace chưa tồn tại, lệnh đọc `get resourcequota,limitrange` sẽ báo NotFound; chạy lại sau khi tạo namespace. Không chạy lệnh create trên cluster đang làm production nếu chưa có sự chấp thuận.
+If the namespace does not exist yet, `get resourcequota,limitrange` will report NotFound; rerun after creating the namespace. Never run create commands on a production cluster without approval.
 
-### 7.4 Bước 4 — Deployment và Service có CPU request rõ ràng
+### 7.4 Step 4 — Deployment and Service with explicit CPU requests
 
-Lưu tệp `metrics-hpa-web.yaml`:
+Save `metrics-hpa-web.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -586,27 +586,27 @@ spec:
       targetPort: http
 ```
 
-Nginx là ví dụ web đơn giản, **không bảo đảm tự sinh tải CPU đủ để kích hoạt scale-up**. Bài học này chủ yếu kiểm tra **pipeline metrics và HPA resource metric**, không yêu cầu cố tình làm nóng CPU. Production cần image có pin digest/được duyệt, runAsNonRoot/Pod Security/registry policy phù hợp; nếu cluster lab restricted không chạy được Nginx mặc định, thay image web hợp lệ và điều chỉnh cổng/probe. Không hạ security policy để chạy demo.
+Nginx is a simple web example and **is not guaranteed to generate enough CPU load by itself to trigger scale-up**. This lesson mainly verifies **the metrics pipeline and HPA resource metrics**, without requiring artificial CPU stress. Production requires digest-pinned/approved images, `runAsNonRoot`/Pod Security/registry policy compliance; if a restricted lab cluster rejects default Nginx, substitute an approved web image and adjust ports/probes. Do not lower security policies just to run a demo.
 
-**Giải thích requests/limits:** mỗi Pod request CPU 200m và memory 128Mi; scheduler xét request để đặt Pod. HPA tính CPU utilization theo CPU request. CPU limit 500m là ranh giới runtime, không dùng làm mẫu số.
+**Requests/limits explanation:** each Pod requests 200m CPU and 128Mi memory; the scheduler uses requests to place Pods. HPA computes CPU utilization relative to the CPU request. The 500m CPU limit is a runtime ceiling, not the denominator.
 
-### 7.5 Bước 5 — Dry-run và triển khai web
+### 7.5 Step 5 — Dry-run and deploy the web app
 
 ```bash
 kubectl apply --dry-run=server -f metrics-hpa-web.yaml
 kubectl diff -f metrics-hpa-web.yaml
 
-# LỆNH GHI chỉ trong lab:
+# WRITE COMMAND in lab only:
 kubectl apply -f metrics-hpa-web.yaml
 kubectl rollout status deployment/web -n metrics-hpa-lab --timeout=180s
 
-# Quan sát:
+# Observe:
 kubectl get deployment,replicasets,pods,svc -n metrics-hpa-lab -o wide
 kubectl get pods -n metrics-hpa-lab -l app=metrics-hpa-web \
   -o wide --show-labels
 ```
 
-Chờ Pod Running và Ready, sau đó đọc Metrics Server khi đã có chu kỳ quan sát:
+Wait for Pods to become Running and Ready, then read Metrics Server after a collection cycle:
 
 ```bash
 kubectl top pods -n metrics-hpa-lab
@@ -614,20 +614,20 @@ kubectl top pod -n metrics-hpa-lab --containers
 kubectl get --raw "/apis/metrics.k8s.io/v1beta1/namespaces/metrics-hpa-lab/pods"
 ```
 
-**Kỳ vọng:** có PodMetrics cho các Pod web và `kubectl top` thể hiện CPU/RAM. Nếu ngay sau khi deploy chưa có metrics, kiểm tra lại sau một vài chu kỳ thu thập; không dùng một mẫu trống ngay lúc Pod khởi động làm bằng chứng chắc chắn pipeline lỗi.
+**Expected:** PodMetrics exist for the web Pods and `kubectl top` shows CPU/RAM. If metrics are missing immediately after deploy, recheck after a few scrape cycles; do not treat one empty sample right at startup as definitive proof of a broken pipeline.
 
-### 7.6 Bước 6 — Tạo HPA CPU
+### 7.6 Step 6 — Create the CPU HPA
 
-Lưu manifest HPA ở phần 6 thành `metrics-hpa-cpu.yaml`, giữ nguyên `namespace: metrics-hpa-lab` và `scaleTargetRef.name: web`, rồi:
+Save the HPA manifest from section 6 as `metrics-hpa-cpu.yaml`, keeping `namespace: metrics-hpa-lab` and `scaleTargetRef.name: web`, then run:
 
 ```bash
 kubectl apply --dry-run=server -f metrics-hpa-cpu.yaml
 kubectl diff -f metrics-hpa-cpu.yaml
 
-# LỆNH GHI trên cluster lab:
+# WRITE COMMAND on lab cluster:
 kubectl apply -f metrics-hpa-cpu.yaml
 
-# Quan sát HPA:
+# Observe HPA:
 kubectl get hpa -n metrics-hpa-lab
 kubectl describe hpa web-cpu-hpa -n metrics-hpa-lab
 kubectl get hpa web-cpu-hpa -n metrics-hpa-lab -o yaml
@@ -635,13 +635,13 @@ kubectl get deployment web -n metrics-hpa-lab \
   -o jsonpath='{.spec.replicas}{"\n"}'
 ```
 
-Ở môi trường web ít tải, HPA có thể luôn giữ **2 replica tối thiểu**. Đây là kết quả **hợp lý** nếu CPU utilization thấp. Không cố tình làm quá tải cluster sản xuất hoặc kết luận HPA “không hoạt động” chỉ vì `CURRENT/TARGET` dưới ngưỡng.
+In a low-load web environment, HPA may stay at the **minimum 2 replicas**. That is **expected** when CPU utilization is low. Do not overload a shared/production cluster or conclude HPA "is not working" simply because `CURRENT/TARGET` is below threshold.
 
-Nếu Metrics Server chưa có dữ liệu/Pod mới tạo, HPA có thể tạm thời hiển thị `<unknown>/60%` hoặc condition báo không lấy được resource metric. Cần xem `describe hpa` và Resource Metrics API thay vì thay target tùy ý.
+If Metrics Server lacks data yet or Pods are newly created, HPA may temporarily show `<unknown>/60%` or a condition stating resource metrics could not be fetched. Inspect `describe hpa` and the Resource Metrics API rather than randomly changing targets.
 
-### 7.7 Bước 7 — Đối chiếu requests, observed usage và HPA target
+### 7.7 Step 7 — Compare requests, observed usage, and HPA target
 
-Đọc spec CPU request:
+Read the CPU request spec:
 
 ```bash
 kubectl get deployment web -n metrics-hpa-lab \
@@ -651,32 +651,32 @@ kubectl top pods -n metrics-hpa-lab
 kubectl get hpa web-cpu-hpa -n metrics-hpa-lab -o yaml
 ```
 
-Thực hiện phép tính bằng tay cho một Pod với dữ liệu CPU thu được (ví dụ nếu `kubectl top` báo `120m` và request `200m` thì utilization khoảng **60%**). Với nhiều Pod có CPU request giống nhau, lấy tổng CPU usage chia tổng CPU requests của các Pod có metric hợp lệ để ước tính phần trăm sử dụng.
+Do a hand calculation for one Pod using the collected CPU data (for example, if `kubectl top` reports `120m` and request is `200m`, utilization is about **60%**). Across multiple Pods with identical CPU requests, divide total CPU usage by total CPU requests of Pods with valid metrics to estimate percentage utilization.
 
-**Đừng kỳ vọng phép tính từ một lần `kubectl top` khớp tuyệt đối với HPA status:** thời điểm đo, cửa sổ metric, Pod chưa Ready, metric thiếu, thuật toán bảo thủ và HPA sync timing có thể khác nhau.
+**Do not expect a single `kubectl top` calculation to match HPA status identically:** measurement timing, metric windows, unready Pods, missing metrics, conservative controller math, and HPA sync timing can differ.
 
-### 7.8 Bước 8 — Cleanup an toàn
+### 7.8 Step 8 — Safe cleanup
 
-Xác nhận bạn chỉ sở hữu tài nguyên lab:
+Verify you only own the lab resources:
 
 ```bash
-# LỆNH GHI: xóa HPA trước để ngừng điều khiển replica.
+# WRITE COMMANDS: delete HPA first to stop controlling replicas.
 kubectl delete hpa web-cpu-hpa -n metrics-hpa-lab --ignore-not-found
 
-# Xóa workload lab; không xóa Metrics Server hoặc APIService.
+# Delete lab workloads; do not delete Metrics Server or APIService.
 kubectl delete deployment web -n metrics-hpa-lab --ignore-not-found
 kubectl delete service web -n metrics-hpa-lab --ignore-not-found
 ```
 
-Không xóa namespace dùng chung, APIService, kubelet hoặc Deployment Metrics Server. Nếu HPA/Deployment được GitOps quản lý, thay đổi manifest nguồn theo quy trình để tránh controller tự tạo lại.
+Do not delete shared namespaces, APIServices, kubelets, or the Metrics Server Deployment. If HPA/Deployment are managed by GitOps, remove them from the source manifests via your workflow so the controller does not recreate them.
 
-## 8. Chẩn đoán `kubectl top` không hoạt động
+## 8. Diagnosing why `kubectl top` is not working
 
-Phương pháp tốt nhất là **đi theo đường dữ liệu** thay vì restart toàn bộ control plane.
+The best approach is to **follow the data path** instead of restarting the control plane.
 
-### 8.1 Trường hợp 1 — Resource Metrics API chưa tồn tại
+### 8.1 Case 1 — Resource Metrics API does not exist
 
-Triệu chứng:
+Symptoms:
 
 ```text
 error: Metrics API not available
@@ -684,53 +684,53 @@ the server could not find the requested resource
 no matches for resource ... in metrics.k8s.io
 ```
 
-Kiểm tra:
+Checks:
 
 ```bash
 kubectl api-resources --api-group=metrics.k8s.io
 kubectl get apiservice v1beta1.metrics.k8s.io
 ```
 
-Nếu API group/APIService chưa có, cluster có thể **chưa triển khai** Metrics Server hoặc provider tương đương. Đây là **phần thiếu của môi trường**, không phải lỗi của Deployment ứng dụng.
+If the API group/APIService is absent, the cluster may **not have Metrics Server** or an equivalent provider deployed. This is a **missing environment prerequisite**, not a bug in your application Deployment.
 
-**Hành động:** liên hệ/triển khai add-on theo quy trình platform đã phê duyệt, tương thích Kubernetes version, CNI, RBAC và security policy. Không thay HPA resource metric thành một ngưỡng “đoán” để che dữ liệu bị thiếu.
+**Action:** contact/deploy the add-on using the platform-approved procedure compatible with Kubernetes version, CNI, RBAC, and security policy. Do not swap an HPA resource metric for a "guessed" threshold to hide missing data.
 
-### 8.2 Trường hợp 2 — APIService tồn tại nhưng `Available=False`
+### 8.2 Case 2 — APIService exists but `Available=False`
 
-Triệu chứng:
+Symptoms:
 
 ```text
 apiservice/v1beta1.metrics.k8s.io   Available=False
 kubectl top ... ServiceUnavailable
 ```
 
-Kiểm tra:
+Checks:
 
 ```bash
 kubectl describe apiservice v1beta1.metrics.k8s.io
 kubectl get apiservice v1beta1.metrics.k8s.io -o yaml
 ```
 
-Cần đọc `status.conditions[].reason/message`. Các hướng có thể:
+Read `status.conditions[].reason/message`. Possible causes:
 
-- Backend Service của APIService không tồn tại hoặc không có endpoint Ready.
-- Metrics Server Pod không Ready/crashloop hoặc chưa được schedule.
-- API server không kết nối được tới endpoint của Metrics Server vì routing/NetworkPolicy/firewall.
-- TLS aggregation, certificate/CA bundle, auth settings không phù hợp.
-- Backend quá tải/time out hoặc tương thích API version lỗi.
+- The APIService's backend Service does not exist or has no Ready endpoints.
+- The Metrics Server Pod is NotReady/CrashLooping or Unschedulable.
+- The API server cannot reach Metrics Server endpoints due to routing/NetworkPolicy/firewall.
+- Mismatched API aggregation TLS, certificate/CA bundle, or auth settings.
+- Backend overloaded/timing out or API version incompatibility.
 
-**Không sửa `APIService.spec.caBundle` hoặc đặt `insecureSkipTLSVerify: true` như mẹo production** để “bật Available=True” mà bỏ xác thực máy chủ. Xác định nguyên nhân và cấu hình chứng chỉ/tin cậy đúng.
+**Do not edit `APIService.spec.caBundle` or set `insecureSkipTLSVerify: true` as a production trick** to force `Available=True` while skipping server verification. Find the root cause and configure certificates/trust properly.
 
-### 8.3 Trường hợp 3 — APIService khả dụng nhưng thiếu metric từ kubelet
+### 8.3 Case 3 — APIService is available, but kubelet metrics are missing
 
-Các tình huống:
+Situations:
 
-- `kubectl top nodes` thiếu một số node.
-- Pod trên một node không có metric.
-- Metrics Server logs báo kubelet timeout, connection refused, x509 hoặc auth error.
-- Node Ready nhưng kubelet metric endpoint không truy cập được từ Metrics Server.
+- `kubectl top nodes` is missing some nodes.
+- Pods on a specific node have no metrics.
+- Metrics Server logs report kubelet timeout, connection refused, x509, or auth errors.
+- Node is Ready, yet the kubelet metrics endpoint is unreachable from Metrics Server.
 
-Đọc trạng thái node/Pod và log của add-on theo quyền:
+Inspect node/Pod status and add-on logs where permitted:
 
 ```bash
 kubectl get nodes -o wide
@@ -738,34 +738,34 @@ kubectl get pods -A -o wide
 kubectl get apiservice v1beta1.metrics.k8s.io -o yaml
 ```
 
-Nếu biết **namespace/tên Metrics Server thực** và được quyền, có thể xem:
+If you know the **actual Metrics Server namespace/name** and have permission:
 
 ```bash
-# Chỉ là ví dụ khi add-on có Deployment tên metrics-server tại kube-system.
+# Example only when the add-on has a Deployment named metrics-server in kube-system.
 kubectl get deployment metrics-server -n kube-system
 kubectl get pods -n kube-system -l k8s-app=metrics-server -o wide
 kubectl logs deployment/metrics-server -n kube-system --tail=100
 ```
 
-Không phải mọi cluster dùng tên/nhãn/namespace này. Với managed provider, Metrics Server có thể được ẩn hoặc điều hành ngoài phạm vi RBAC của bạn.
+Not every cluster uses these exact names/labels/namespaces. In managed providers, Metrics Server may be hidden or operated outside your RBAC scope.
 
-**Cần phân biệt:**
+**Distinguish these errors:**
 
-| Log/error | Nghi vấn chính |
+| Log/error | Primary suspect |
 |---|---|
-| `x509: certificate signed by unknown authority` | Metrics Server chưa tin cậy kubelet serving certificate/CA. |
-| `x509: certificate is valid for ..., not ...` | Kubelet serving certificate SAN không khớp địa chỉ Metrics Server chọn. |
-| `context deadline exceeded` / timeout | Route/firewall/network hoặc kubelet chậm/không đáp ứng. |
-| `connection refused` | Cổng kubelet/endpoint không lắng nghe hoặc network reset. |
-| `401 Unauthorized` | Xác thực tới kubelet sai hoặc token không hợp lệ. |
-| `403 Forbidden` | Kubelet authz/RBAC không cho phép lấy metrics. |
-| Metrics thiếu cho Pod mới | Chưa có sample đủ mới, Pod vừa khởi động hoặc node stats chưa cập nhật. |
+| `x509: certificate signed by unknown authority` | Metrics Server does not trust the kubelet serving certificate/CA. |
+| `x509: certificate is valid for ..., not ...` | Kubelet serving certificate SAN does not match the address Metrics Server uses. |
+| `context deadline exceeded` / timeout | Routing/firewall/network issue or kubelet slow/unresponsive. |
+| `connection refused` | Kubelet port/endpoint not listening or network reset. |
+| `401 Unauthorized` | Wrong authentication to kubelet or invalid token. |
+| `403 Forbidden` | Kubelet authz/RBAC does not allow reading metrics. |
+| Missing metrics for a new Pod | No fresh sample yet, Pod just starting, or node stats not updated yet. |
 
-### 8.4 Trường hợp 4 — `kubectl top` bị 403 nhưng HPA vẫn có metric
+### 8.4 Case 4 — `kubectl top` gets 403 while HPA still receives metrics
 
-Điều này **có thể xảy ra**: người dùng `kubectl` không có quyền `get/list` NodeMetrics/PodMetrics, trong khi HPA controller có quyền tương ứng.
+This **can happen**: the `kubectl` user lacks `get/list` permissions on `NodeMetrics`/`PodMetrics`, while the HPA controller holds the required permissions.
 
-Kiểm tra quyền của tài khoản hiện tại:
+Check the current account's permissions:
 
 ```bash
 kubectl auth can-i list pods.metrics.k8s.io -n metrics-hpa-lab
@@ -773,34 +773,34 @@ kubectl auth can-i get nodes.metrics.k8s.io
 kubectl auth can-i list nodes.metrics.k8s.io
 ```
 
-**Không** xin `cluster-admin` chỉ để chạy `kubectl top`. Theo nguyên tắc least privilege, có thể được cấp quyền đọc metric trong namespace phù hợp, nếu chính sách tổ chức cho phép.
+**Do not** request `cluster-admin` just to run `kubectl top`. Following least privilege, namespace-scoped metric read access can be granted if organizational policy permits.
 
-### 8.5 Trường hợp 5 — `kubectl top` có số liệu nhưng HPA `<unknown>`
+### 8.5 Case 5 — `kubectl top` has data, yet HPA shows `<unknown>`
 
-Kiểm tra:
+Check:
 
-1. HPA `scaleTargetRef` có đúng Deployment không?
-2. `spec.metrics[].resource.name` là `cpu` hay `memory`?
-3. `target.type: Utilization` có CPU/memory requests hợp lệ ở các container không?
-4. HPA selector có trỏ tới tập Pod đang được Deployment quản lý không?
-5. Pod mới tạo/chưa Ready, init container/sidecar, hoặc metrics bị thiếu?
-6. Có quyền API/admission nào chặn HPA controller lấy metrics/scale target?
-7. `kubectl describe hpa` báo `FailedGetResourceMetric`, `FailedComputeMetricsReplicas` hay condition khác?
+1. Does HPA `scaleTargetRef` point to the right Deployment?
+2. Is `spec.metrics[].resource.name` set to `cpu` or `memory`?
+3. For `target.type: Utilization`, do the containers have valid CPU/memory requests?
+4. Does HPA's target selector resolve to the Pods managed by the Deployment?
+5. Are Pods newly created/unready, do they have init containers/sidecars, or are metrics missing?
+6. Is any API permission or admission rule blocking the HPA controller from reading metrics or scaling the target?
+7. Does `kubectl describe hpa` report `FailedGetResourceMetric`, `FailedComputeMetricsReplicas`, or another condition?
 
-`kubectl top pods` hiển thị vài Pod không chứng minh **mọi Pod HPA cần** đều có metrics; và `PodMetrics` tồn tại không chứng minh CPU request hợp lệ để tính utilization.
+`kubectl top pods` showing a few Pods does not prove **all Pods required by HPA** have metrics; and existing `PodMetrics` does not prove CPU requests are valid for calculating utilization.
 
-## 9. HPA conditions và Events: đọc nguyên nhân thay vì đoán
+## 9. HPA conditions and Events: read the cause instead of guessing
 
-Các trường thường quan trọng ở HPA:
+Important HPA status fields:
 
-- `status.currentMetrics`: metric hiện được controller tính toán theo vòng reconcile gần đây.
-- `status.currentReplicas`: replica hiện tại theo controller quan sát.
-- `status.desiredReplicas`: số replica HPA mong muốn theo lần tính cuối.
-- `status.conditions`: điều kiện như `AbleToScale`, `ScalingActive`, `ScalingLimited`.
-- `spec.behavior`, `minReplicas/maxReplicas`: giới hạn/ổn định.
-- Events: lý do khi metrics không lấy được hoặc không tính được.
+- `status.currentMetrics`: metrics computed by the controller in recent reconcile cycles.
+- `status.currentReplicas`: current replicas observed by the controller.
+- `status.desiredReplicas`: replica count desired by HPA from the latest calculation.
+- `status.conditions`: conditions such as `AbleToScale`, `ScalingActive`, `ScalingLimited`.
+- `spec.behavior`, `minReplicas`/`maxReplicas`: bounds and stabilization.
+- Events: reasons when metrics cannot be retrieved or computed.
 
-Lệnh đọc:
+Read commands:
 
 ```bash
 kubectl describe hpa web-cpu-hpa -n metrics-hpa-lab
@@ -810,402 +810,402 @@ kubectl get events -n metrics-hpa-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-### 9.1 Điều kiện HPA nên hiểu đúng
+### 9.1 Understanding HPA conditions accurately
 
-| Điều kiện / triệu chứng | Diễn giải ban đầu | Bước kiểm tra tiếp |
+| Condition / symptom | Initial interpretation | Next check |
 |---|---|---|
-| `ScalingActive=True` | HPA có thể tính scale theo metric hợp lệ trong bối cảnh đó. | `currentMetrics` và giới hạn min/max. |
-| `ScalingActive=False` | Không thể tính scale đang yêu cầu (metric unavailable/invalid...). | Reason/message và Resource Metrics API. |
-| `AbleToScale=False` | HPA không lấy/cập nhật được scale của target hoặc giới hạn khác. | scaleTargetRef, quyền và target controller. |
-| `ScalingLimited=True` | Mức scale bị giới hạn bởi min/max hoặc behavior. | Mức mong muốn, giới hạn HPA và policies. |
-| `<unknown>/60%` | Chưa có giá trị CPU utilization HPA hiển thị cho thời điểm đó. | Requests, metrics và Pod readiness. |
-| Desired > current nhưng Pod Pending | HPA tăng số replica mong muốn nhưng thiếu node/volume/quota/scheduling. | Deployment/ReplicaSet/Pod events, scheduler và node autoscaling. |
-| Current CPU cao nhưng replica đứng yên | Tolerance, stabilization, scaling policies, maxReplicas hoặc metric missing. | HPA conditions, behavior và thời điểm metric. |
-| Current CPU thấp nhưng không scale down | MinReplicas, stabilization window, metric fetch lỗi hoặc Pod not ready. | HPA rules/events và workload readiness. |
+| `ScalingActive=True` | HPA can compute scale from valid metrics in this context. | `currentMetrics` and min/max bounds. |
+| `ScalingActive=False` | Cannot compute requested scale (metric unavailable/invalid...). | Reason/message and Resource Metrics API. |
+| `AbleToScale=False` | HPA cannot read/update target scale or hit another limit. | `scaleTargetRef`, permissions, and target controller. |
+| `ScalingLimited=True` | Scale is constrained by min/max or behavior. | Desired count, HPA bounds, and policies. |
+| `<unknown>/60%` | No CPU utilization value displayed by HPA at that moment. | Requests, metrics, and Pod readiness. |
+| Desired > current but Pods Pending | HPA raised desired replicas, yet node/volume/quota/scheduling is insufficient. | Deployment/ReplicaSet/Pod events, scheduler, and node autoscaling. |
+| High current CPU yet replicas stay flat | Tolerance, stabilization, scaling policies, `maxReplicas`, or missing metrics. | HPA conditions, behavior, and metric timing. |
+| Low current CPU yet no scale-down | `minReplicas`, stabilization window, metric fetch error, or unready Pods. | HPA rules/events and workload readiness. |
 
-Không coi mọi `ScalingActive=False` là “Metrics Server chưa cài”. Có thể chỉ một Pod thiếu requests.cpu hoặc scale target sai.
+Do not treat every `ScalingActive=False` as "Metrics Server is not installed." It could simply be one Pod missing `requests.cpu` or a wrong `scaleTargetRef`.
 
-### 9.2 Resource request mới là mẫu số utilization
+### 9.2 Resource request is the utilization denominator
 
-Bảng ví dụ khi **hai Pod có cùng cấu hình request**:
+Example table when **two Pods share the same request config**:
 
-| CPU usage / Pod | CPU request / Pod | HPA CPU utilization | So với target 60% |
+| CPU usage / Pod | CPU request / Pod | HPA CPU utilization | Compared to 60% target |
 |---:|---:|---:|---|
-| 20m | 200m | 10% | Thấp hơn mục tiêu. |
-| 100m | 200m | 50% | Dưới mục tiêu. |
-| 120m | 200m | 60% | Bằng mục tiêu. |
-| 160m | 200m | 80% | Trên mục tiêu. |
-| 240m | 200m | 120% | Vượt request, không nhất thiết vượt limit 500m. |
+| 20m | 200m | 10% | Below target. |
+| 100m | 200m | 50% | Below target. |
+| 120m | 200m | 60% | At target. |
+| 160m | 200m | 80% | Above target. |
+| 240m | 200m | 120% | Exceeds request, not necessarily exceeding 500m limit. |
 
-**Utilization có thể vượt 100%**, vì CPU usage có thể vượt request; điều đó không tự đồng nghĩa container bị OOM hay vi phạm giới hạn CPU. CPU limit, nếu có, giới hạn tốc độ CPU qua throttling theo cơ chế runtime/kernel.
+**Utilization can exceed 100%** because CPU usage can exceed request; that does not automatically mean the container will OOM or violate a CPU limit. CPU limits, when set, cap CPU speed through runtime/kernel throttling.
 
-### 9.3 Vì sao HPA tăng số Pod không chữa được mọi lỗi?
+### 9.3 Why increasing Pods with HPA does not fix every failure
 
-Nếu HPA scale từ 2 lên 5 nhưng tất cả Pod mới Pending vì thiếu CPU hoặc node, thông lượng không tăng. Nếu ứng dụng bị nghẽn database hay external API có rate limit, thêm Pod có thể tăng cạnh tranh thay vì cải thiện latency.
+If HPA scales from 2 to 5 yet all new Pods stay Pending due to insufficient CPU or nodes, throughput does not increase. If the app is bottlenecked by a database or a rate-limited external API, adding Pods can increase contention instead of improving latency.
 
-Một chiến lược tốt cần đồng thời:
+A sound strategy requires:
 
-- tín hiệu scale phù hợp bottleneck;
-- CPU/memory requests và readiness probes đúng;
-- đủ node capacity và storage/network;
-- min/max và behavior tránh dao động;
-- SLO/alert/monitoring độc lập để xác minh hiệu quả.
+- a scaling signal aligned with the bottleneck;
+- accurate CPU/memory requests and readiness probes;
+- adequate node capacity, storage, and networking;
+- min/max bounds and behavior avoiding oscillation;
+- independent SLOs, alerts, and monitoring to verify effectiveness.
 
-Metrics Server là **một nguồn đầu vào**, không phải hệ thống tự tối ưu ứng dụng.
+Metrics Server is **one input source**, not an automated application optimizer.
 
-## 10. Bảo mật, tính khả dụng và yêu cầu vận hành Metrics Server
+## 10. Security, availability, and operational requirements for Metrics Server
 
-### 10.1 Không “sửa TLS” bằng cách bỏ xác thực
+### 10.1 Do not "fix TLS" by disabling verification
 
-Một lỗi thường gặp khi triển khai Metrics Server trên cluster tự quản là x509 xác thực kubelet. Một số hướng dẫn lab đưa flag:
+A common issue when deploying Metrics Server on self-managed clusters is x509 errors verifying kubelet. Some lab guides pass the flag:
 
 ```text
 --kubelet-insecure-tls
 ```
 
-Flag này bỏ qua việc xác minh serving certificate của kubelet. **Không coi đó là giải pháp production**. Nó tăng rủi ro kết nối tới endpoint giả mạo/man-in-the-middle hoặc tin nhầm server và che lỗi vận hành certificate.
+This flag skips verifying kubelet's serving certificate. **Do not treat it as a production solution**. It raises the risk of connecting to spoofed/MITM endpoints or trusting the wrong server, and masks certificate operational issues.
 
-Hướng an toàn hơn:
+Safer approach:
 
-1. Xác định loại node address Metrics Server dùng để nối kubelet.
-2. Cấu hình kubelet serving certificate hợp lệ (SAN chứa địa chỉ/tên phù hợp, CA tin cậy).
-3. Kiểm tra CSR approval/rotation/CA distribution theo hạ tầng.
-4. Xác nhận RBAC/authn/authz và đường mạng tới kubelet.
-5. Thử lại APIService/Resource Metrics API sau khi cấu hình đã được sửa.
-6. Ghi lại cấu hình TLS theo quy trình GitOps/cluster bootstrap.
+1. Identify which node address type Metrics Server uses to reach kubelet.
+2. Provision valid kubelet serving certificates (SAN containing the right address/name, trusted CA).
+3. Verify CSR approval, rotation, and CA distribution per your infrastructure.
+4. Confirm RBAC/authn/authz and network reachability to kubelet.
+5. Re-test APIService and Resource Metrics API once configuration is fixed.
+6. Record TLS configuration in GitOps/cluster bootstrap workflows.
 
-Không tắt TLS verification của APIService bằng `insecureSkipTLSVerify` một cách mặc định. Hai đoạn TLS **API server ↔ Metrics Server** và **Metrics Server ↔ kubelet** là các kết nối khác nhau; lỗi chứng chỉ có thể ở một hoặc cả hai đường.
+Do not disable APIService TLS verification with `insecureSkipTLSVerify` by default. The two TLS hops—**API server ↔ Metrics Server** and **Metrics Server ↔ kubelet**—are separate connections; certificate errors can occur on either or both paths.
 
-### 10.2 Network và quyền truy cập
+### 10.2 Networking and access control
 
-Đường liên quan:
+Paths involved:
 
 - Kubernetes API aggregation ↔ Metrics Server serving endpoint;
-- Metrics Server ↔ kubelet của từng node;
-- HPA controller ↔ API server để đọc metrics và cập nhật scale;
-- người dùng `kubectl top` ↔ API server với quyền đọc resource metrics.
+- Metrics Server ↔ each node's kubelet;
+- HPA controller ↔ API server to read metrics and update scale;
+- `kubectl top` users ↔ API server with read permissions on resource metrics.
 
-Có thể gặp lỗi do NetworkPolicy, firewall node, cloud security group, service routing, kubelet listener hoặc aggregated API registration. **Không mở toàn bộ port/0.0.0.0/0** để thử.
+Failures can stem from NetworkPolicies, node firewalls, cloud security groups, service routing, kubelet listeners, or aggregated API registration. **Never open all ports or `0.0.0.0/0`** to test.
 
-Metrics endpoint có thể tiết lộ tên workload, namespace và quy mô sử dụng tài nguyên. RBAC cho người đọc nên phù hợp phạm vi trách nhiệm.
+Metrics endpoints can expose workload names, namespaces, and resource usage scale. Grant user RBAC strictly according to scope of responsibility.
 
-### 10.3 Tần suất và độ mới của số liệu
+### 10.3 Sampling frequency and metric freshness
 
-Metrics Server định kỳ lấy mẫu để cung cấp **dữ liệu gần hiện tại**, không phải mỗi HTTP request ứng dụng đều tạo một sample. Thời gian giữa các mẫu có thể cấu hình (thường khoảng hàng chục giây); HPA cũng có chu kỳ reconcile riêng.
+Metrics Server samples periodically to provide **near-current data**, not one sample per application HTTP request. Sampling intervals are configurable (typically on the order of tens of seconds); HPA also runs its own reconcile period.
 
-Hệ quả:
+Consequences:
 
-- CPU spike vài trăm mili giây có thể không được phản ánh đầy đủ.
-- Metrics của Pod mới có thể chưa có.
-- Kết quả `kubectl top` đọc ở hai thời điểm gần nhau có thể khác.
-- Scale-up và Pod Ready có độ trễ.
-- Khi metrics stale/không có, HPA có thể không scale theo kỳ vọng.
+- CPU spikes lasting a few hundred milliseconds may not be fully captured.
+- Metrics for brand-new Pods may not exist yet.
+- Two consecutive `kubectl top` runs may report different values.
+- Scale-up and Pod Ready take time.
+- When metrics are stale or missing, HPA may not scale as expected.
 
-**Không viết SLO yêu cầu HPA scale trong đúng một giây** chỉ vì Metrics Server đã có. HPA không phải circuit breaker trước spike tức thời; cần capacity buffer, queue/backpressure, request limiting và cấu hình workload phù hợp.
+**Do not write an SLO requiring HPA to scale in exactly one second** just because Metrics Server is present. HPA is not a circuit breaker for instantaneous spikes; use capacity buffers, queues/backpressure, request limiting, and proper workload sizing.
 
-### 10.4 Tính sẵn sàng của add-on
+### 10.4 Add-on availability
 
-Nếu Metrics Server gián đoạn:
+If Metrics Server is disrupted:
 
-- Pod ứng dụng **không bị dừng chỉ vì Metrics Server mất**.
-- HPA CPU/memory có thể không tính được mức sử dụng mới; số replica đã tồn tại thường vẫn tiếp tục chạy.
-- `kubectl top` báo lỗi hoặc dữ liệu thiếu.
-- Khi API phục hồi, HPA có thể tính lại sau các chu kỳ phù hợp.
+- Application Pods **do not stop simply because Metrics Server goes down**.
+- CPU/memory HPA cannot compute new utilization; existing replicas generally keep running.
+- `kubectl top` returns errors or missing data.
+- Once the API recovers, HPA resumes computing in subsequent cycles.
 
-Đội platform cần vận hành add-on theo hướng dẫn phiên bản/provider, có replica/HA nếu phù hợp, monitoring/alert cho APIService availability, error rates, scrape latency và dependency kubelet. Một số thiết kế HA cần cấu hình API aggregation routing/Service tương ứng; **không đơn giản tăng replica rồi khẳng định tự có HA**.
+Platform teams should run the add-on according to version/provider guidance, with HA/replicas if appropriate, plus monitoring/alerts for APIService availability, error rates, scrape latency, and kubelet dependencies. Some HA designs require corresponding API aggregation routing/Service configuration; **do not simply bump replicas and assume HA is automatic**.
 
-## 11. So sánh HPA, VPA và node autoscaling
+## 11. Comparing HPA, VPA, and node autoscaling
 
-| Tính năng | Thay đổi gì? | Dữ liệu/điều kiện | Metrics Server là gì trong quan hệ này? |
+| Feature | What changes? | Data/conditions | What is Metrics Server in this relationship? |
 |---|---|---|---|
-| **HPA** | **Số replica** của Deployment/StatefulSet hoặc scale target hỗ trợ. | CPU/RAM Resource metrics hoặc custom/external metric. | Nguồn phổ biến cho CPU/RAM HPA. |
-| **VPA** | **Requests/limits** hoặc đề xuất tài nguyên của container/Pod tùy chế độ và phiên bản. | Lịch sử usage, recommender/updater và policy VPA. | VPA có pipeline metrics riêng tùy cách cài, không được đồng nhất hoàn toàn với HPA. |
-| **Cluster Autoscaler / node provisioner** | **Số lượng/cấu hình node**. | Pod Pending, capacity/node pools, cloud provider và constraints. | Không dựa trực tiếp vào `kubectl top` như HPA CPU; nhu cầu scheduling là tín hiệu quan trọng. |
+| **HPA** | **Replica count** of a Deployment/StatefulSet or supported scale target. | CPU/RAM Resource metrics or custom/external metrics. | Common source for CPU/RAM HPA. |
+| **VPA** | Container/Pod **requests/limits** or resource recommendations depending on mode and version. | Usage history, recommender/updater, and VPA policies. | VPA uses its own metrics pipeline depending on installation; do not equate it completely with HPA. |
+| **Cluster Autoscaler / node provisioner** | **Node count/configuration**. | Pending Pods, capacity/node pools, cloud provider, and constraints. | Does not directly consume `kubectl top` like CPU HPA; scheduling demand is the primary signal. |
 
-Ví dụ HPA tăng desired replicas từ 3 lên 5, nhưng hai Pod mới Pending vì node không đủ CPU requests. Khi có node autoscaler được cài đúng, nó có thể thêm node nếu node group phù hợp; điều đó phụ thuộc quota, topology, taints, chi phí và nhiều điều kiện, **không tự được Metrics Server thực hiện**.
+For instance, HPA raises desired replicas from 3 to 5, but two new Pods sit Pending because nodes lack CPU requests. With a properly configured node autoscaler, it may add nodes if a matching node group is available—subject to quotas, topology, taints, cost, and other constraints—**which Metrics Server does not perform itself**.
 
-**HPA/VPA có thể xung đột** nếu cùng tối ưu CPU/memory theo cấu hình không phù hợp: VPA thay requests, làm mẫu số CPU utilization của HPA đổi. Cần thiết kế rõ mục tiêu và phiên bản/tích hợp, không bật tất cả một cách máy móc.
+**HPA and VPA can conflict** if both optimize CPU/memory in incompatible configurations: VPA changes requests, shifting HPA's CPU utilization denominator. Design clear ownership and check version/integration behavior rather than enabling everything blindly.
 
-## 12. Ma trận chẩn đoán toàn đường dữ liệu
+## 12. End-to-end data path diagnostic matrix
 
-| Triệu chứng | Tầng nghi vấn | Lệnh / kiểm tra ưu tiên |
+| Symptom | Suspected layer | Priority command / check |
 |---|---|---|
-| `kubectl top` báo `Metrics API not available` | Resource Metrics API/APIService chưa có hoặc không phục vụ. | `kubectl api-resources --api-group=metrics.k8s.io`, `get apiservice`. |
-| APIService `Available=False` | Aggregation/backend Service/TLS/network. | `describe apiservice`, add-on Pod/Service/endpoints. |
-| Metrics Server Running nhưng log x509 kubelet | Serving cert/CA/SAN hoặc node address preference. | Đọc logs, node addresses/cert theo quyền, không bypass TLS. |
-| Một số node không có metric | Kubelet hoặc đường Metrics Server→node. | So node IP/status, scrape errors, firewall/10250. |
-| `kubectl top pods -A` bị Forbidden | RBAC người dùng, không nhất thiết metrics hỏng. | `kubectl auth can-i ...` trên namespace liên quan. |
-| Pod mới chạy nhưng không có PodMetrics | Chưa có mẫu/đang startup/Pod chưa được thu thập. | Đọc timestamp, readiness, kiểm tra lại sau vài chu kỳ. |
-| HPA `<unknown>/60%` nhưng top vài Pod được | CPU request thiếu, thiếu metric cho Pod mục tiêu hoặc HPA target/selector sai. | `describe hpa`, Pod resource requests, PodMetrics. |
-| HPA báo `FailedGetResourceMetric` | API thiếu dữ liệu/metrics stale/RBAC/pod mới. | HPA events, APIService, PodMetrics tương ứng. |
-| HPA CPU usage cao nhưng replicas không tăng | tolerance, maxReplicas, behavior, thiếu metrics hoặc sync. | HPA spec/status/conditions, min/max/behavior. |
-| HPA desired tăng nhưng không đủ Pod Ready | Scheduler/node capacity, image, quota, storage, readiness. | Deployment/ReplicaSet/Pod events, node requests. |
-| Metrics memory cao nhưng CPU thấp | Cache/heap/working set, leak, memory pressure. | App profiling, cgroup metrics, không dùng CPU HPA chữa memory. |
-| Prometheus hoạt động nhưng `kubectl top` lỗi | Prometheus không tự cung cấp `metrics.k8s.io`. | APIService/Metric Server riêng. |
-| Custom metric HPA không hoạt động, `kubectl top` bình thường | Custom/external metrics adapter/API riêng. | `custom.metrics.k8s.io` / `external.metrics.k8s.io` và adapter. |
-| Metrics Server restart lặp | Image/version, RBAC, resource requests/limits, kubelet TLS, admission. | Add-on Deployment events/logs, compatibility matrix. |
-| Memory metrics khác số trên app dashboard | Working set vs heap/RSS/cgroup, sampling khác nhau. | So định nghĩa metric và timestamp/window. |
+| `kubectl top` reports `Metrics API not available` | Resource Metrics API/APIService missing or unserved. | `kubectl api-resources --api-group=metrics.k8s.io`, `get apiservice`. |
+| APIService `Available=False` | Aggregation/backend Service/TLS/networking. | `describe apiservice`, add-on Pod/Service/endpoints. |
+| Metrics Server Running but logs kubelet x509 errors | Serving cert/CA/SAN or node address preference. | Read logs, node addresses/certs per permissions; never bypass TLS. |
+| Some nodes lack metrics | Kubelet or Metrics Server → node path. | Compare node IPs/status, scrape errors, firewall/10250. |
+| `kubectl top pods -A` returns Forbidden | User RBAC, not necessarily broken metrics. | `kubectl auth can-i ...` on relevant namespace. |
+| New Pod running without PodMetrics | No sample yet / starting up / Pod not yet scraped. | Check timestamps, readiness, recheck after a few cycles. |
+| HPA `<unknown>/60%` while `top` shows some Pods | Missing CPU request, missing metric for target Pods, or wrong HPA target/selector. | `describe hpa`, Pod resource requests, PodMetrics. |
+| HPA reports `FailedGetResourceMetric` | API missing data / stale metrics / RBAC / new Pods. | HPA events, APIService, corresponding PodMetrics. |
+| High HPA CPU usage yet replicas do not increase | Tolerance, `maxReplicas`, behavior, missing metrics, or sync delay. | HPA spec/status/conditions, min/max/behavior. |
+| HPA desired rises yet insufficient Ready Pods | Scheduler/node capacity, images, quotas, storage, readiness. | Deployment/ReplicaSet/Pod events, node requests. |
+| High memory metrics with low CPU | Cache/heap/working set, leaks, memory pressure. | App profiling, cgroup metrics; do not use CPU HPA to fix memory. |
+| Prometheus works while `kubectl top` fails | Prometheus does not automatically serve `metrics.k8s.io`. | Separate APIService / Metrics Server. |
+| Custom metric HPA fails while `kubectl top` works | Separate custom/external metrics adapter/API. | `custom.metrics.k8s.io` / `external.metrics.k8s.io` and adapter. |
+| Metrics Server restarts repeatedly | Image/version, RBAC, resource requests/limits, kubelet TLS, admission. | Add-on Deployment events/logs, compatibility matrix. |
+| Memory metrics differ from app dashboard | Working set vs heap/RSS/cgroup, different sampling. | Compare metric definitions and timestamps/windows. |
 
-### 12.1 Runbook chỉ đọc từng bước
+### 12.1 Step-by-step read-only runbook
 
 ```bash
-# 1. Đúng cluster và API group?
+# 1. Correct cluster and API group?
 kubectl config current-context
 kubectl api-resources --api-group=metrics.k8s.io
 
-# 2. Aggregated API có hoạt động?
+# 2. Is the Aggregated API healthy?
 kubectl get apiservice v1beta1.metrics.k8s.io
 kubectl describe apiservice v1beta1.metrics.k8s.io
 
-# 3. Dữ liệu node/Pod có hiện?
+# 3. Is node/Pod data appearing?
 kubectl top nodes
 kubectl top pods -n metrics-hpa-lab
 
-# 4. Raw PodMetrics và timestamp/window?
+# 4. Raw PodMetrics and timestamp/window?
 kubectl get --raw \
   "/apis/metrics.k8s.io/v1beta1/namespaces/metrics-hpa-lab/pods"
 
-# 5. HPA có đọc và dùng metrics?
+# 5. Does HPA read and apply metrics?
 kubectl describe hpa web-cpu-hpa -n metrics-hpa-lab
 kubectl get hpa web-cpu-hpa -n metrics-hpa-lab -o yaml
 
-# 6. Workload có request CPU và Pod Ready?
+# 6. Does the workload have CPU requests and Ready Pods?
 kubectl get deploy web -n metrics-hpa-lab -o yaml
 kubectl get pods -n metrics-hpa-lab -o wide
 kubectl get events -n metrics-hpa-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Các lệnh có namespace `metrics-hpa-lab` là mẫu lab; trên môi trường thật hãy thay bằng **namespace được phép đọc**. Nếu APIService chưa cài, đừng chạy thêm lệnh raw API để “ép xuất metrics”; sửa thiếu điều kiện tiên quyết trước.
+Commands using `metrics-hpa-lab` are lab examples; in real environments replace with an **authorized read-only namespace**. If the APIService is not installed, do not run raw API calls repeatedly to "force metrics"; fix the missing prerequisite first.
 
-### 12.2 Sơ đồ chẩn đoán
+### 12.2 Diagnostic flowchart
 
 ```mermaid
 flowchart TD
-    A["kubectl top / HPA không có CPU metrics"] --> B{"metrics.k8s.io API có được phục vụ?"}
-    B -->|"Không"| C["Kiểm tra add-on Metrics Server / provider"]
-    B -->|"Có"| D{"APIService Available?"}
-    D -->|"Không"| E["Backend Service/Pod, aggregation TLS, network"]
-    D -->|"Có"| F{"Raw PodMetrics có sample mới?"}
-    F -->|"Không"| G["Kubelet scrape, TLS, node address, startup"]
-    F -->|"Có"| H{"Chỉ kubectl bị lỗi?"}
-    H -->|"Có, 403"| I["Kiểm tra RBAC người dùng"]
-    H -->|"Không, HPA vẫn unknown"| J["Kiểm tra requests, scaleTargetRef, HPA conditions"]
-    J --> K{"HPA desired tăng nhưng Pod không Ready?"}
-    K -->|"Có"| L["Scheduler, node capacity, readiness và app"]
-    K -->|"Không"| M["Kiểm tra target, behavior, stabilization"]
+    A["kubectl top / HPA missing CPU metrics"] --> B{"Is metrics.k8s.io API served?"}
+    B -->|"No"| C["Check Metrics Server add-on / provider"]
+    B -->|"Yes"| D{"Is APIService Available?"}
+    D -->|"No"| E["Backend Service/Pod, aggregation TLS, network"]
+    D -->|"Yes"| F{"Do raw PodMetrics have fresh samples?"}
+    F -->|"No"| G["Kubelet scrape, TLS, node address, startup"]
+    F -->|"Yes"| H{"Only kubectl failing?"}
+    H -->|"Yes, 403"| I["Check user RBAC"]
+    H -->|"No, HPA still unknown"| J["Check requests, scaleTargetRef, HPA conditions"]
+    J --> K{"HPA desired rises but Pods not Ready?"}
+    K -->|"Yes"| L["Scheduler, node capacity, readiness, and app"]
+    K -->|"No"| M["Check target, behavior, stabilization"]
 ```
 
-### 12.3 Phân biệt ba kiểu “không có số liệu”
+### 12.3 Distinguishing three types of "no data"
 
-1. **Không có API:** API discovery không thấy `metrics.k8s.io`, APIService thiếu hoặc không được phục vụ.
-2. **Có API nhưng không có sample:** Metrics Server/backend chạy nhưng kubelet/POD chưa có dữ liệu hợp lệ/tươi.
-3. **Có metric nhưng không tính được HPA utilization:** CPU/memory requests không hợp lệ, HPA scale target sai, Pod readiness, missing metrics hoặc HPA logic.
+1. **No API:** API discovery does not list `metrics.k8s.io`, APIService is missing or unserved.
+2. **API exists, no samples:** Metrics Server/backend is running, but kubelet/Pods lack valid/fresh data.
+3. **Metrics exist, HPA cannot compute utilization:** invalid CPU/memory requests, wrong HPA scale target, Pod readiness, missing metrics, or HPA logic.
 
-Mỗi tình huống cần hướng xử lý khác nhau. Tạo một CPU request bằng cách sửa manifest Deployment có thể chữa trường hợp (3), **không** chữa kubelet x509 ở trường hợp (2).
+Each situation requires a different fix. Adding a CPU request to a Deployment manifest fixes case (3), **not** a kubelet x509 error in case (2).
 
-## 13. Những bẫy vận hành và cách tránh
+## 13. Operational pitfalls and how to avoid them
 
-### 13.1 “Chỉ cần có Metrics Server là autoscaling tự động chạy”
+### 13.1 "Having Metrics Server means autoscaling runs automatically"
 
-**Sai.** Phải tạo HPA, chọn target metric, đặt min/max, bảo đảm Scale subresource và requests hợp lệ. Khi có HPA, add-on chỉ cung cấp metric. Nếu HPA scale nhưng không có node, Pod vẫn Pending.
+**False.** You must create an HPA, choose a target metric, set min/max, and ensure a Scale subresource and valid requests. Once HPA exists, the add-on only supplies metrics. If HPA scales up without available nodes, Pods stay Pending.
 
-### 13.2 “CPU đạt 100% nghĩa là đã dùng hết CPU limit”
+### 13.2 "CPU reaching 100% means the CPU limit is exhausted"
 
-Không đúng với HPA `averageUtilization`. Mẫu số là **request**. Ví dụ usage 200m trên request 100m là 200% utilization dù limit có thể là 500m.
+Incorrect for HPA `averageUtilization`. The denominator is **request**. For instance, 200m usage on a 100m request is 200% utilization even if the limit is 500m.
 
-### 13.3 “Metrics Server là Prometheus nhẹ nên đủ cho alert/SLO”
+### 13.3 "Metrics Server is a lightweight Prometheus enough for alerts/SLOs"
 
-Không. Metrics Server phục vụ **số đo gần hiện tại** cho autoscaling và `kubectl top`, không phải time-series database. Cần monitoring pipeline phù hợp cho lịch sử, alert, capacity và điều tra sự cố.
+No. Metrics Server serves **near-current measurements** for autoscaling and `kubectl top`, not a time-series database. Use an appropriate monitoring pipeline for history, alerting, capacity, and incident investigation.
 
-### 13.4 “Mọi lỗi top đều là do Metrics Server chết”
+### 13.4 "Every `top` error means Metrics Server is dead"
 
-Không. Có thể user thiếu RBAC, một namespace không có Pod đủ thời gian đo, APIService không Available, kubelet cert sai hoặc Pod vừa được tạo. Đọc lỗi cụ thể.
+No. A user may lack RBAC, a namespace may have no Pods measured long enough, the APIService may be `Available=False`, kubelet certs may be mismatched, or a Pod may have just been created. Read the actual error.
 
-### 13.5 “Tắt kubelet TLS verification sẽ giải quyết được production”
+### 13.5 "Disabling kubelet TLS verification is a valid production fix"
 
-Giải pháp tắt xác minh TLS che vấn đề certificate/identity và có rủi ro bảo mật. Sửa kubelet serving certificate, CA trust, node address configuration và network đúng cách.
+Disabling TLS verification hides certificate/identity issues and introduces security risks. Properly fix kubelet serving certificates, CA trust, node address configuration, and networking.
 
-### 13.6 “HPA luôn tăng ngay khi CPU nhảy lên”
+### 13.6 "HPA always scales immediately as soon as CPU jumps"
 
-Không. HPA cần mẫu metrics đủ mới, chu kỳ reconcile, tolerance và behavior. Tạo Pod, scheduling, image pull và readiness tiếp tục mất thời gian. Đo **end-to-end time to capacity**, không chỉ HPA desiredReplica.
+No. HPA needs fresh metric samples, reconcile cycles, tolerance, and behavior evaluation. Pod creation, scheduling, image pulls, and readiness take additional time. Measure **end-to-end time to capacity**, not just HPA `desiredReplicas`.
 
-### 13.7 “Tăng HPA maxReplicas tự tạo được nhiều node”
+### 13.7 "Increasing HPA `maxReplicas` automatically creates more nodes"
 
-Không. MaxReplicas chỉ là trần desired replicas; node autoscaling/provisioning, quotas và scheduling constraints là cơ chế riêng.
+No. `maxReplicas` only caps desired replicas; node autoscaling/provisioning, quotas, and scheduling constraints are separate mechanisms.
 
-### 13.8 “Hai lần kubectl top phải ra đúng cùng số”
+### 13.8 "Two `kubectl top` runs must return the exact same numbers"
 
-Không. CPU là tốc độ theo cửa sổ; memory usage và thời điểm cập nhật khác nhau. Metrics dashboard/kubelet/Prometheus có thể có các phép đo không đồng nghĩa. So sánh **cùng định nghĩa và timestamp**.
+No. CPU is a windowed rate; memory usage and update timestamps vary. Dashboards, kubelet, and Prometheus can use different metric definitions. Compare using **matching definitions and timestamps**.
 
-## 14. Hướng dẫn triển khai production có kiểm soát
+## 14. Controlled production rollout guidelines
 
-### 14.1 Trước khi phụ thuộc HPA Resource metrics
+### 14.1 Before relying on HPA Resource metrics
 
-- Xác nhận Resource Metrics API hoạt động ở tất cả node/pool mà workload chạy.
-- Xác nhận Metrics Server được **đội platform sở hữu và duy trì**, có version compatible, TLS/RBAC đúng và observability.
-- Chọn resource metrics dựa trên **bottleneck thật**; CPU utilization phù hợp khi CPU là yếu tố ảnh hưởng thông lượng.
-- Xác định CPU/memory requests bằng load test và dữ liệu hoạt động thực.
-- Thiết kế `minReplicas` đủ headroom để chịu spike trong lúc HPA phản ứng.
-- Chọn `maxReplicas` theo capacity node, dependency, quotas và chi phí.
-- Cấu hình `behavior` để tránh scale flap, nhưng không khóa scale-up quá chậm so với SLO.
-- Thử HPA trên staging/canary với load được giới hạn, tránh làm quá tải external dependency.
-- Theo dõi cả **metric availability, desired/current/ready replicas, Pod Pending, 5xx, latency và saturation**.
-- Kiểm tra fallback/rollback khi Metrics Server không khả dụng; không kỳ vọng HPA giữ ổn định dưới mọi lỗi sensor.
+- Confirm the Resource Metrics API works across all nodes/pools where the workload runs.
+- Confirm Metrics Server is **owned and maintained by the platform team** with a compatible version, valid TLS/RBAC, and observability.
+- Choose resource metrics based on **real bottlenecks**; CPU utilization fits when CPU drives throughput.
+- Determine CPU/memory requests via load testing and real operational data.
+- Size `minReplicas` with enough headroom to absorb spikes while HPA reacts.
+- Choose `maxReplicas` based on node capacity, dependencies, quotas, and cost.
+- Configure `behavior` to avoid flapping without throttling scale-up too slowly for SLOs.
+- Test HPA in staging/canary under bounded load without overloading external dependencies.
+- Monitor **metric availability, desired/current/ready replicas, Pending Pods, 5xx, latency, and saturation**.
+- Verify fallback/rollback when Metrics Server is unavailable; do not expect HPA to remain stable under every sensor outage.
 
-### 14.2 SLO và chi phí
+### 14.2 SLOs and cost
 
-Nếu workload cần trả lời tải đột biến trong vài giây, chỉ dùng HPA CPU theo chu kỳ thường chưa đủ. Cần capacity buffer, queue, admission controls, caching, pre-scaling theo lịch hoặc external metric thích hợp, tùy kiến trúc.
+If a workload must respond to traffic surges within seconds, periodic CPU HPA alone is usually insufficient. Use capacity buffers, queues, admission controls, caching, scheduled pre-scaling, or suitable external metrics depending on architecture.
 
-HPA maxReplicas quá lớn có thể gây tăng chi phí hoặc quá tải database; quá nhỏ có thể gây latency cao. Metrics Server không đánh giá ngân sách hay dependency của bạn — ứng dụng/platform phải đặt giới hạn và quan sát phù hợp.
+Setting HPA `maxReplicas` too high can inflate costs or overload databases; setting it too low can cause high latency. Metrics Server does not evaluate your budget or dependencies—the application and platform teams must set appropriate guardrails and observability.
 
-### 14.3 GitOps: ba trạng thái mong muốn khác nhau
+### 14.3 GitOps: three distinct desired states
 
-Trong triển khai có Helm/Argo CD/Flux:
+In Helm/Argo CD/Flux setups:
 
-- **Git** giữ HPA và Deployment resource requests/limits.
-- **HPA** quản lý `scale` của workload trong cluster theo metrics.
-- **Deployment controller** duy trì số replica thực so với desired hiện tại.
+- **Git** holds the HPA and Deployment resource requests/limits.
+- **HPA** manages workload `scale` in the cluster from metrics.
+- **Deployment controller** maintains actual replicas against current desired state.
 
-Đừng để GitOps liên tục ép `spec.replicas` của Deployment về số cố định ngược với HPA. Cần cấu hình quản lý trường replica theo khuyến nghị của GitOps/controller đang dùng và thảo luận quyền sở hữu desired state.
+Do not let GitOps continually force `Deployment.spec.replicas` back to a static number against HPA. Configure replica field management per your GitOps/controller best practices and align on desired-state ownership.
 
-Khi Metrics Server hoặc APIService lỗi, **không sửa metrics từ user-facing manifest giả**. Chữa đúng đường dữ liệu và giữ lịch sử thay đổi.
+When Metrics Server or APIService fails, **do not fake metrics in user-facing manifests**. Fix the data path properly and preserve change history.
 
-## 15. Bài tập tình huống
+## 15. Scenario exercises
 
-### Tình huống A — HPA Unknown sau khi tạo Deployment
+### Scenario A — HPA Unknown right after creating a Deployment
 
-Một Deployment có 2 Pod Running mới tạo, Resource Metrics API đang phục vụ. `kubectl get hpa` hiển thị `<unknown>/60%` trong một khoảng thời gian ngắn.
+A Deployment has 2 newly created Running Pods, and the Resource Metrics API is active. `kubectl get hpa` shows `<unknown>/60%` briefly.
 
-**Câu hỏi:** Có nên tăng ngay `maxReplicas` hoặc cài lại Metrics Server không?
+**Question:** Should you immediately increase `maxReplicas` or reinstall Metrics Server?
 
-**Gợi ý:** Chưa. Kiểm tra CPU requests, Pod tuổi/Readiness, `kubectl top pods` sau chu kỳ thu thập, HPA conditions và APIService. Pod mới có thể chưa có sample hợp lệ.
+**Hint:** Not yet. Check CPU requests, Pod age/readiness, `kubectl top pods` after a scrape cycle, HPA conditions, and APIService. New Pods may simply lack valid samples yet.
 
-### Tình huống B — CPU request 100m, usage 250m, limit 500m
+### Scenario B — CPU request 100m, usage 250m, limit 500m
 
-HPA target `averageUtilization: 70`. Một Pod đang dùng 250m CPU.
+HPA targets `averageUtilization: 70`. A Pod is using 250m CPU.
 
-**Câu hỏi:** Current utilization là bao nhiêu, và tại sao không lấy mẫu số 500m?
+**Question:** What is current utilization, and why is 500m not the denominator?
 
-**Gợi ý:** 250/100×100% = **250%**; HPA CPU utilization so với **request**, limit là rào chắn runtime khác.
+**Hint:** `250/100×100% = 250%`; HPA CPU utilization divides by **request**, while limit is a separate runtime guardrail.
 
-### Tình huống C — Có Prometheus nhưng không có Resource Metrics API
+### Scenario C — Prometheus exists without a Resource Metrics API
 
-Cluster có dashboard CPU/RAM trong Prometheus, nhưng `kubectl top nodes` báo metrics API unavailable. HPA CPU không tính được.
+The cluster has CPU/RAM dashboards in Prometheus, yet `kubectl top nodes` reports metrics API unavailable and CPU HPA cannot compute.
 
-**Câu hỏi:** Vì sao dữ liệu trên Prometheus chưa đủ?
+**Question:** Why is having data in Prometheus insufficient?
 
-**Gợi ý:** Phải có một provider phục vụ `metrics.k8s.io`; Prometheus server không mặc định triển khai API aggregation Resource Metrics. Kiểm tra Metrics Server/add-on.
+**Hint:** A provider must serve `metrics.k8s.io`; Prometheus server does not implement Resource Metrics API aggregation by default. Check Metrics Server/add-ons.
 
-### Tình huống D — APIService Available=False dù Metrics Server Pod Running
+### Scenario D — APIService Available=False while Metrics Server Pod is Running
 
-Metrics Server Deployment Running, APIService báo backend unavailable. Một người đề xuất `insecureSkipTLSVerify: true`.
+Metrics Server Deployment is Running, yet APIService reports backend unavailable. Someone suggests `insecureSkipTLSVerify: true`.
 
-**Câu hỏi:** Tại sao đây là giải pháp rủi ro và điều tra thế nào?
+**Question:** Why is this a risky solution, and how should you investigate?
 
-**Gợi ý:** Có thể lỗi Service endpoints/routing/TLS giữa aggregator và extension API server. Đọc APIService reason/message, endpoint, logs và certificate chain; không bỏ xác minh TLS để che triệu chứng.
+**Hint:** There may be Service endpoints/routing/TLS issues between the aggregator and the extension API server. Check APIService reason/message, endpoints, logs, and certificate chains; never skip TLS verification to mask symptoms.
 
-### Tình huống E — Một node thiếu metrics
+### Scenario E — One node lacks metrics
 
-Các Pod ở Node A có PodMetrics; các Pod ở Node B không có, kubelet Node B vẫn Ready.
+Pods on Node A have PodMetrics; Pods on Node B do not, even though Node B's kubelet is Ready.
 
-**Câu hỏi:** Những thành phần nào cần kiểm tra?
+**Question:** Which components should be inspected?
 
-**Gợi ý:** Metrics Server→kubelet Node B trên địa chỉ/port được chọn, serving cert SAN/CA, authz, firewall, kubelet stats và thời điểm metric. Node Ready không bảo đảm metric endpoint truy cập được.
+**Hint:** Metrics Server → Node B kubelet on the chosen address/port, serving cert SAN/CA, authz, firewall, kubelet stats, and metric timestamps. Node Ready does not guarantee the metrics endpoint is reachable.
 
-### Tình huống F — HPA có desired 8 nhưng chỉ 3 Pod Running
+### Scenario F — HPA desired is 8, but only 3 Pods are Running
 
-HPA CPU đã đề xuất scale lên, Deployment replica desired tăng. Năm Pod mới Pending với `Insufficient cpu`.
+CPU HPA recommended scaling up and Deployment desired replicas increased. Five new Pods are Pending with `Insufficient cpu`.
 
-**Câu hỏi:** Metrics Server có phải thành phần cần thay để giải quyết không?
+**Question:** Is Metrics Server the component that needs changing to fix this?
 
-**Gợi ý:** Không. HPA đã hoạt động ở mức desired. Cần scheduler/node capacity, node autoscaler/quota/requests và ứng dụng readiness.
+**Hint:** No. HPA already updated desired replicas. Address scheduler/node capacity, node autoscaler/quotas/requests, and application readiness.
 
-### Tình huống G — HPA scale liên tục sau khi thêm sidecar
+### Scenario G — HPA scales continuously after adding a sidecar
 
-Trước khi thêm sidecar, Pod CPU metric phản ánh chủ yếu ứng dụng; sau khi thêm sidecar proxy, utilization vượt target thường xuyên dù RPS giữ nguyên.
+Before adding a sidecar, Pod CPU metrics reflected mostly the app; after adding a proxy sidecar, utilization frequently exceeds target even at the same RPS.
 
-**Câu hỏi:** Cần đánh giá gì trước khi tăng maxReplicas?
+**Question:** What should be evaluated before raising `maxReplicas`?
 
-**Gợi ý:** Tổng CPU usage và requests từng container, ContainerResource metric nếu cluster hỗ trợ, hiệu quả CPU của sidecar, bottleneck thật và metric autoscaling phù hợp.
+**Hint:** Total CPU usage and per-container requests, `ContainerResource` metrics if supported, sidecar CPU efficiency, the true bottleneck, and the appropriate autoscaling metric.
 
-### Tình huống H — HPA scale-down dù workload vẫn chậm
+### Scenario H — HPA scales down while the workload remains slow
 
-CPU usage thấp, HPA giảm replica nhưng p95 latency vẫn cao vì DB pool chờ đợi.
+CPU usage is low and HPA reduces replicas, yet p95 latency stays high due to DB connection pool waiting.
 
-**Câu hỏi:** Tại sao dùng CPU metric không phản ánh sự cố?
+**Question:** Why did CPU metrics fail to reflect the issue?
 
-**Gợi ý:** Bottleneck không phải CPU. Xem DB pool/queue depth, request latency, custom/external metrics adapter và workload profiling; Metrics Server không tự cung cấp app-level metrics.
+**Hint:** The bottleneck is not CPU. Check DB pools/queue depth, request latency, custom/external metrics adapters, and workload profiling; Metrics Server does not provide app-level metrics.
 
-### Tình huống I — Quyền user bị 403 nhưng controller vẫn scale
+### Scenario I — User gets 403 while the controller still scales
 
-Lệnh `kubectl top pods -n team-a` của dev trả `Forbidden`, trong khi HPA team-a hiển thị CPU và tự đổi replicas.
+A developer running `kubectl top pods -n team-a` receives `Forbidden`, while team-a's HPA displays CPU and updates replicas.
 
-**Câu hỏi:** Có mâu thuẫn không?
+**Question:** Is this a contradiction?
 
-**Gợi ý:** Không. RBAC của user khác HPA/controller; cấp quyền đọc `pods.metrics.k8s.io` tối thiểu theo namespace nếu cần và được phép.
+**Hint:** No. User RBAC differs from HPA/controller permissions; grant least-privilege namespace read access to `pods.metrics.k8s.io` if needed and approved.
 
-### Tình huống J — Metrics Server hỏng trong lúc traffic cao
+### Scenario J — Metrics Server goes down during high traffic
 
-HPA không cập nhật desired replicas do không còn metrics, nhưng Pods đang có vẫn phục vụ được.
+HPA stops updating desired replicas due to missing metrics, while existing Pods continue serving traffic.
 
-**Câu hỏi:** Chiến lược chống outage nào cần có ngoài việc restart add-on?
+**Question:** What resilience strategies are needed beyond restarting the add-on?
 
-**Gợi ý:** MinReplicas/headroom, alerts APIService, manual break-glass scaling có kiểm soát, dashboard độc lập, node capacity và rollback; không dùng Metrics Server làm circuit breaker duy nhất.
+**Hint:** `minReplicas`/headroom, APIService alerts, controlled manual break-glass scaling, independent dashboards, node capacity, and rollbacks; never use Metrics Server as a single circuit breaker.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Metrics Server có phải core component của mọi Kubernetes cluster không?
-2. Kubelet, Metrics Server, API aggregation và HPA controller đảm nhiệm những phần nào?
-3. Resource Metrics API dùng API group và version nào phổ biến?
-4. Hai loại tài nguyên phổ biến được cung cấp bởi `metrics.k8s.io` là gì?
-5. `kubectl top nodes` và `kubectl top pods` lấy dữ liệu từ đâu?
-6. CPU `250m` nghĩa là bao nhiêu core?
-7. Trong HPA CPU `averageUtilization`, request hay limit làm mẫu số?
-8. Khi CPU usage=150m và CPU request=200m, utilization là bao nhiêu?
-9. CPU utilization có thể vượt 100% không? Tại sao?
-10. Vì sao Pod có CPU limit nhưng không có CPU request có thể làm HPA utilization khó tính?
-11. Metrics Server có tự thay `Deployment.spec.replicas` không?
-12. Thành phần nào điều chỉnh scale target của Deployment?
-13. Thành phần nào đặt Pod mới lên node?
-14. Node autoscaling có giống HPA không?
-15. Vì sao `kubectl top` không phải dashboard lịch sử/SLO?
-16. Custom Metrics API và External Metrics API có được Metrics Server mặc định cung cấp không?
-17. Prometheus được cài có bảo đảm `metrics.k8s.io` hoạt động không?
-18. `APIService.status.conditions[].Available=False` gợi ý điều gì?
-19. Khi thiếu PodMetrics của một Pod mới, cần kiểm tra những gì?
-20. Hai kết nối TLS khác nhau trong metrics pipeline là gì?
-21. Vì sao không dùng `--kubelet-insecure-tls` làm fix production?
-22. Khi `kubectl top` bị 403, có thể HPA vẫn hoạt động không?
-23. HPA `ScalingActive=False` có luôn đồng nghĩa Metrics Server chưa cài không?
-24. Vì sao CPU request quá thấp có thể dẫn tới scale bất thường?
-25. HPA tăng desired replicas có bảo đảm số Pod Ready tăng ngay không?
-26. Với 3 replica, CPU utilization 75% và target 60%, công thức cơ bản cho desired replicas là bao nhiêu?
-27. Sidecar proxy ảnh hưởng đến HPA Resource metric thế nào?
-28. Vì sao memory working set không bằng heap ứng dụng?
-29. Khi `kubectl top` có số liệu mà HPA vẫn unknown, kiểm tra gì?
-30. Có nên xóa APIService/Metrics Server khi dọn lab HPA không?
-31. Vì sao Metrics Server failure không đồng nghĩa toàn bộ app Pod dừng chạy?
-32. Khác biệt giữa Resource metrics, custom metrics và external metrics là gì?
-33. Khi nào CPU không phải metric autoscaling tốt nhất?
-34. Vì sao thiếu node capacity không thể khắc phục chỉ bằng cách tăng maxReplicas?
-35. Những tín hiệu nào cần giám sát khi chạy HPA production?
+1. Is Metrics Server a built-in core component of every Kubernetes cluster?
+2. Which parts are handled by kubelet, Metrics Server, API aggregation, and the HPA controller?
+3. What are the common API group and version of the Resource Metrics API?
+4. What two common resource types are exposed under `metrics.k8s.io`?
+5. Where do `kubectl top nodes` and `kubectl top pods` pull their data from?
+6. How many cores is `250m` CPU?
+7. In HPA CPU `averageUtilization`, is request or limit the denominator?
+8. When CPU usage=150m and CPU request=200m, what is utilization?
+9. Can CPU utilization exceed 100%? Why?
+10. Why can a Pod with a CPU limit but no CPU request prevent HPA utilization calculation?
+11. Does Metrics Server change `Deployment.spec.replicas` itself?
+12. Which component updates the Deployment's scale target?
+13. Which component places new Pods onto nodes?
+14. Is node autoscaling the same as HPA?
+15. Why is `kubectl top` not a historical/SLO dashboard?
+16. Are the Custom Metrics API and External Metrics API served by Metrics Server by default?
+17. Does installing Prometheus guarantee `metrics.k8s.io` works?
+18. What does `APIService.status.conditions[].Available=False` indicate?
+19. When PodMetrics are missing for a new Pod, what should you check?
+20. What are the two distinct TLS connections in the metrics pipeline?
+21. Why should `--kubelet-insecure-tls` not be used as a production fix?
+22. When `kubectl top` returns 403, can HPA still operate?
+23. Does HPA `ScalingActive=False` always mean Metrics Server is not installed?
+24. Why can an overly low CPU request cause abnormal scaling?
+25. Does HPA increasing desired replicas guarantee Ready Pods increase immediately?
+26. With 3 replicas, 75% CPU utilization, and a 60% target, what does the basic formula recommend for desired replicas?
+27. How does a sidecar proxy affect Pod-level HPA Resource metrics?
+28. Why is memory working set not equal to application heap?
+29. When `kubectl top` has data yet HPA still shows unknown, what should you inspect?
+30. Should you delete the APIService or Metrics Server when cleaning up an HPA lab?
+31. Why does a Metrics Server failure not stop all application Pods?
+32. What is the difference between Resource metrics, custom metrics, and external metrics?
+33. When is CPU not the best autoscaling metric?
+34. Why can insufficient node capacity not be fixed simply by raising `maxReplicas`?
+35. Which signals should be monitored when running HPA in production?
 
-**Đáp án ngắn:** (1) Không, là add-on/provider được cài thêm. (2) Kubelet đo, Metrics Server thu/phục vụ, API aggregation expose API, HPA tính và thay scale. (3) `metrics.k8s.io/v1beta1` phổ biến. (4) NodeMetrics, PodMetrics. (5) Resource Metrics API. (6) 0,25 core. (7) CPU request. (8) 75%. (9) Có vì usage vượt request. (10) Thiếu mẫu số. (11) Không. (12) HPA controller. (13) Scheduler. (14) Không; HPA thay Pod replica, node autoscaler thêm/bớt node. (15) Dữ liệu gần hiện tại, không lưu lịch sử dài hạn. (16) Không mặc định. (17) Không. (18) Aggregated API backend/TLS/routing có vấn đề. (19) Thời gian khởi động, kubelet metrics, API availability, Pod readiness. (20) Aggregator→Metrics Server và Metrics Server→kubelet. (21) Bỏ xác minh certificate/identity. (22) Có, khác RBAC. (23) Không, còn requests/scale target/metric lỗi. (24) Utilization theo request bị thổi cao. (25) Không, còn scheduler/image/readiness. (26) `ceil(3×75/60)=4`. (27) Tăng Pod CPU usage và requests, thay utilization. (28) Là metric memory có accounting/cache khác heap. (29) Requests, HPA conditions/target, sample/Pod readiness. (30) Không. (31) App Pods độc lập với nguồn metric cho autoscaling. (32) CPU/RAM container/node; metric gắn Kubernetes object; metric hệ thống ngoài. (33) Khi bottleneck do queue/DB/IO/latency khác CPU. (34) Node capacity là tầng riêng. (35) API availability, HPA desired/current/ready, Pending, latency/error, resource usage, chi phí và SLO.
+**Short answers:** (1) No, it is an installed add-on/provider. (2) Kubelet measures, Metrics Server collects/serves, API aggregation exposes the API, and HPA computes and updates scale. (3) `metrics.k8s.io/v1beta1` is common. (4) `NodeMetrics`, `PodMetrics`. (5) Resource Metrics API. (6) 0.25 cores. (7) CPU request. (8) 75%. (9) Yes, because usage can exceed request. (10) Missing denominator. (11) No. (12) HPA controller. (13) Scheduler. (14) No; HPA changes Pod replicas while node autoscalers add/remove nodes. (15) It provides near-current snapshots without long-term history. (16) Not by default. (17) No. (18) Aggregated API backend/TLS/routing issue. (19) Startup time, kubelet metrics, API availability, Pod readiness. (20) Aggregator → Metrics Server and Metrics Server → kubelet. (21) Skips certificate/identity verification. (22) Yes, different RBAC. (23) No, could be requests, scale target, or metric errors. (24) Utilization relative to request is inflated. (25) No, scheduler/image/readiness remain. (26) `ceil(3×75/60)=4`. (27) Adds to Pod CPU usage and requests, altering utilization. (28) It is a memory metric with accounting/caches beyond heap. (29) Requests, HPA conditions/targets, samples/Pod readiness. (30) No. (31) Running app Pods are independent of autoscaling metrics. (32) Container/node CPU/RAM; Kubernetes object-scoped metrics; external system metrics. (33) When bottlenecks are queues, DB, I/O, or non-CPU latency. (34) Node capacity is a separate layer. (35) API availability, HPA desired/current/ready, Pending, latency/errors, resource usage, cost, and SLOs.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: Resource Metrics Pipeline](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/) — đường CPU/RAM metrics từ kubelet đến Resource Metrics API.
-- [Kubernetes: Metrics for Kubernetes System Components](https://kubernetes.io/docs/concepts/cluster-administration/system-metrics/) — bối cảnh metrics và quan sát thành phần cluster.
-- [Kubernetes: Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) — công thức, resource metrics, missing metrics, behavior và HPA controller.
-- [Kubernetes: Horizontal Pod Autoscaler Walkthrough](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/) — thực hành HPA và yêu cầu CPU requests.
-- [Kubernetes: Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — CPU/memory requests/limits, cgroup accounting và metric semantics.
-- [Kubernetes: API Aggregation Layer](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/) — APIService và đường mở rộng API.
-- [Kubernetes Metrics Server](https://github.com/kubernetes-sigs/metrics-server) — add-on, kiến trúc, yêu cầu version, kubelet TLS và triển khai.
-- [Kubernetes: Custom Metrics API](https://github.com/kubernetes/metrics) — mô hình metrics API, custom/external metrics và phần mở rộng.
-- [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — phân quyền khi đọc API resources/metrics.
-- [Kubernetes: Assign Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) — node placement, CPU/memory requests và nguyên nhân Pod Pending.
+- [Kubernetes: Resource Metrics Pipeline](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/) — CPU/RAM metrics path from kubelet to Resource Metrics API.
+- [Kubernetes: Metrics for Kubernetes System Components](https://kubernetes.io/docs/concepts/cluster-administration/system-metrics/) — metrics context and cluster component observability.
+- [Kubernetes: Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) — formulas, resource metrics, missing metrics, behavior, and HPA controller.
+- [Kubernetes: Horizontal Pod Autoscaler Walkthrough](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/) — HPA practice and CPU request requirements.
+- [Kubernetes: Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — CPU/memory requests/limits, cgroup accounting, and metric semantics.
+- [Kubernetes: API Aggregation Layer](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/) — APIService and API extension path.
+- [Kubernetes Metrics Server](https://github.com/kubernetes-sigs/metrics-server) — add-on, architecture, version requirements, kubelet TLS, and deployment.
+- [Kubernetes: Custom Metrics API](https://github.com/kubernetes/metrics) — metrics API model, custom/external metrics, and extensions.
+- [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — authorization when reading API resources/metrics.
+- [Kubernetes: Assign Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) — node placement, CPU/memory requests, and Pod Pending causes.
 
-## Kết luận
+## Conclusion
 
-**Resource Metrics API (`metrics.k8s.io`) là giao diện cung cấp CPU/RAM quan sát được; Metrics Server là add-on phổ biến thu số liệu từ kubelet và phục vụ API này qua Kubernetes API aggregation.** Metrics Server **không tự autoscale**: HPA controller mới tính số replica mong muốn từ resource/custom/external metrics và cập nhật scale target, còn Deployment/ReplicaSet/scheduler chịu trách nhiệm tạo và đặt Pod. Với CPU utilization, **mẫu số là CPU request, không phải CPU limit**; `kubectl top` cung cấp số liệu gần hiện tại chứ không thay Prometheus/monitoring lịch sử. Khi HPA hiển thị `<unknown>` hoặc `kubectl top` lỗi, cần kiểm tra theo thứ tự **API group/APIService → Metrics Server backend → kubelet/TLS/network → RBAC/PodMetrics → requests và HPA conditions → scheduler/node capacity**, không cài lại hay bỏ TLS verification bừa bãi. Chỉ khi hiểu rõ đường dữ liệu và giới hạn của add-on, autoscaling mới có cơ sở đáng tin cậy, an toàn và bám sát trạng thái mong muốn.
+**The Resource Metrics API (`metrics.k8s.io`) is the interface providing observed CPU/RAM; Metrics Server is the standard add-on collecting metrics from kubelets and serving this API through Kubernetes API aggregation.** Metrics Server **does not autoscale by itself**: the HPA controller computes desired replicas from resource/custom/external metrics and updates the scale target, while Deployment/ReplicaSet/scheduler create and place Pods. For CPU utilization, **the denominator is the CPU request, not the CPU limit**; `kubectl top` provides near-current measurements rather than replacing Prometheus/historical monitoring. When HPA displays `<unknown>` or `kubectl top` errors, inspect in order: **API group/APIService → Metrics Server backend → kubelet/TLS/network → RBAC/PodMetrics → requests and HPA conditions → scheduler/node capacity**—without reinstalling indiscriminately or bypassing TLS verification. Only by understanding the data path and the add-on's limits can autoscaling remain reliable, safe, and aligned with desired state.

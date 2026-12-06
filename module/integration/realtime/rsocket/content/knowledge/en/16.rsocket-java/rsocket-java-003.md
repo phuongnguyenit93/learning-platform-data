@@ -1,30 +1,30 @@
-# Tạo máy chủ bằng RSocketServer và SocketAcceptor
+# Creating a Server with RSocketServer and SocketAcceptor
 
-Trong rsocket-java, **RSocketServer** chịu trách nhiệm mở transport, nhận kết nối và chạy giao thức RSocket. **SocketAcceptor** quyết định cách chấp nhận một kết nối mới và trả về một đối tượng **RSocket** để xử lý các interaction trên connection đó. Tách hai vai trò này giúp ứng dụng cấu hình TCP hoặc WebSocket ở tầng server, đồng thời giữ logic xử lý request trong responder riêng.
+In rsocket-java, **RSocketServer** is responsible for opening the transport, accepting connections, and running the RSocket protocol. **SocketAcceptor** decides how to accept a new connection and returns an **RSocket** object to handle interactions on that connection. Separating these two roles allows applications to configure TCP or WebSocket at the server layer while keeping request-handling logic in a dedicated responder.
 
-Một server tối thiểu cần ba bước: tạo SocketAcceptor, bind RSocketServer vào transport và quản lý vòng đời server. Sau khi client kết nối, acceptor nhận setup payload cùng socket chiều ngược lại, xác thực hoặc tạo context cho client, rồi trả về responder. Responder có thể xử lý request-response, fire-and-forget, request-stream và request-channel.
+A minimal server requires three steps: creating a SocketAcceptor, binding RSocketServer to a transport, and managing the server lifecycle. Once a client connects, the acceptor receives the setup payload along with the reverse-direction socket, authenticates or builds context for the client, and returns the responder. The responder can handle request-response, fire-and-forget, request-stream, and request-channel.
 
-Bài học tập trung vào API Java của rsocket-java và cách tổ chức server có thể mở rộng trong ứng dụng Spring Boot. Các ví dụ dùng TCP làm transport chính; WebSocket được trình bày như một lựa chọn thay thế.
+This lesson focuses on the Java API of rsocket-java and how to structure an extensible server in a Spring Boot application. Examples use TCP as the primary transport; WebSocket is presented as an alternative option.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của RSocketServer, SocketAcceptor và RSocket responder.
-- Tạo server và bind vào TCP hoặc WebSocket transport.
-- Đọc setup payload và xây dựng context cho từng connection.
-- Cài đặt handler cho bốn interaction model trong AbstractRSocket.
-- Sử dụng socket chiều ngược để server chủ động gửi request đến client.
-- Quản lý lỗi setup, lỗi interaction và vòng đời đóng server.
-- Phân biệt server thuần rsocket-java với server messaging do Spring quản lý.
+- Explain the roles of RSocketServer, SocketAcceptor, and the RSocket responder.
+- Create a server and bind it to a TCP or WebSocket transport.
+- Read the setup payload and build per-connection context.
+- Implement handlers for the four interaction models in AbstractRSocket.
+- Use the reverse-direction socket so the server can proactively send requests to the client.
+- Manage setup errors, interaction errors, and the server shutdown lifecycle.
+- Distinguish a plain rsocket-java server from a Spring-managed messaging server.
 
-## 1. Kiến trúc server trong rsocket-java
+## 1. Server Architecture in rsocket-java
 
-Server RSocket có thể được nhìn thành các lớp:
+An RSocket server can be viewed in layers:
 
 ~~~mermaid
 flowchart TD
-    A["Client TCP / WebSocket"] --> B["ServerTransport"]
+    A["TCP / WebSocket Client"] --> B["ServerTransport"]
     B --> C["RSocketServer"]
     C --> D["SocketAcceptor"]
     D --> E["ConnectionSetupPayload"]
@@ -35,30 +35,30 @@ flowchart TD
     F --> J["requestChannel"]
 ~~~
 
-- **ServerTransport** mở cổng và nhận kết nối ở tầng transport, ví dụ TCP hoặc WebSocket.
-- **RSocketServer** chạy giao thức RSocket trên các kết nối được transport chấp nhận.
-- **SocketAcceptor** được gọi khi một RSocket connection mới hoàn tất bước setup. Nó quyết định có chấp nhận connection và responder nào sẽ phục vụ connection đó.
-- **ConnectionSetupPayload** chứa data và metadata do requester gửi trong SETUP.
-- **RSocket responder** nhận các interaction từ peer và trả về publisher tương ứng.
+- **ServerTransport** opens the port and accepts connections at the transport layer, such as TCP or WebSocket.
+- **RSocketServer** runs the RSocket protocol over connections accepted by the transport.
+- **SocketAcceptor** is invoked when a new RSocket connection completes the setup step. It decides whether to accept the connection and which responder will serve that connection.
+- **ConnectionSetupPayload** contains the data and metadata sent by the requester in SETUP.
+- **RSocket responder** receives interactions from the peer and returns the corresponding publishers.
 
-RSocket hỗ trợ multiplex nhiều interaction trên cùng một connection. Vì vậy, một SocketAcceptor không phải là handler được gọi lại cho từng request. Nó tạo responder gắn với connection; responder đó có thể nhận nhiều request và stream trong suốt vòng đời session.
+RSocket supports multiplexing multiple interactions over the same connection. Therefore, a SocketAcceptor is not a handler invoked per request. It creates a responder bound to the connection; that responder can receive multiple requests and streams throughout the session lifecycle.
 
-### 1.1. Hai chiều RSocket trong SocketAcceptor
+### 1.1. Bidirectional RSocket in SocketAcceptor
 
-Phương thức **SocketAcceptor.accept** nhận hai tham số:
+The **SocketAcceptor.accept** method takes two parameters:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 |---|---|
-| **ConnectionSetupPayload setup** | Setup data và metadata mà client gửi khi mở session |
-| **RSocket sendingSocket** | Socket phía server dùng để chủ động gửi interaction đến client |
+| **ConnectionSetupPayload setup** | Setup data and metadata sent by the client when opening the session |
+| **RSocket sendingSocket** | Server-side socket used to proactively send interactions to the client |
 
-Giá trị trả về là **Mono<RSocket>**. Đối tượng RSocket được trả về xử lý request từ client. Tham số **sendingSocket** phục vụ chiều ngược: server có thể gọi request-response, fire-and-forget hoặc các interaction khác đến client nếu client cung cấp responder tương ứng.
+The return value is **Mono<RSocket>**. The returned RSocket object handles requests from the client. The **sendingSocket** parameter serves the reverse direction: the server can invoke request-response, fire-and-forget, or other interactions toward the client if the client provides a corresponding responder.
 
-Điều này làm RSocket trở thành giao tiếp hai chiều thực sự. Server không phải chỉ chờ client gọi; nó có thể chủ động gửi thông tin hoặc yêu cầu client xử lý.
+This makes RSocket truly bidirectional communication. The server does not just wait for the client to call; it can proactively push information or ask the client to process requests.
 
-## 2. Chuẩn bị dependency
+## 2. Preparing Dependencies
 
-Với Gradle, một ứng dụng server thuần rsocket-java cần core API và transport Netty:
+With Gradle, a plain rsocket-java server application requires the core API and the Netty transport:
 
 ~~~kotlin
 dependencies {
@@ -67,13 +67,13 @@ dependencies {
 }
 ~~~
 
-Hãy dùng version được quản lý thống nhất trong version catalog hoặc dependency management của dự án. **rsocket-core** cung cấp RSocketServer, SocketAcceptor, Payload và các abstraction protocol; **rsocket-transport-netty** cung cấp TCP/WebSocket transport dựa trên Netty.
+Use versions managed consistently in your project's version catalog or dependency management. **rsocket-core** provides RSocketServer, SocketAcceptor, Payload, and protocol abstractions; **rsocket-transport-netty** provides Netty-based TCP/WebSocket transports.
 
-Nếu dự án dùng Spring Boot, chọn phiên bản Spring Framework/Spring Boot tương thích với phiên bản RSocket đang được dependency management quản lý. Tránh tự trộn nhiều version rsocket-core và transport-netty vì có thể gây lỗi binary hoặc hành vi không tương thích.
+If the project uses Spring Boot, choose Spring Framework/Spring Boot versions compatible with the RSocket version managed by dependency management. Avoid mixing different versions of rsocket-core and transport-netty, as this can cause binary errors or incompatible behavior.
 
-## 3. Tạo SocketAcceptor
+## 3. Creating a SocketAcceptor
 
-SocketAcceptor là một functional interface. Có thể dùng lambda nếu logic chấp nhận ngắn:
+SocketAcceptor is a functional interface. You can use a lambda when acceptance logic is short:
 
 ~~~java
 SocketAcceptor acceptor = (setup, sendingSocket) ->
@@ -82,16 +82,16 @@ SocketAcceptor acceptor = (setup, sendingSocket) ->
             public Mono<Payload> requestResponse(Payload payload) {
                 String name = payload.getDataUtf8();
                 return Mono.just(
-                        DefaultPayload.create("Xin chào " + name));
+                        DefaultPayload.create("Hello " + name));
             }
         });
 ~~~
 
-Ví dụ này chấp nhận mọi connection và trả về một responder có request-response handler. Trong ứng dụng thực tế, acceptor thường kiểm tra setup metadata, xác thực client và tạo responder mang context của connection.
+This example accepts every connection and returns a responder with a request-response handler. In a real application, the acceptor typically inspects setup metadata, authenticates the client, and creates a responder carrying connection context.
 
-### 3.1. Xác thực và tạo context theo connection
+### 3.1. Authentication and Creating Per-Connection Context
 
-Setup payload có thể mang thông tin xác thực hoặc metadata khởi tạo. Server phải xác minh credential bằng security component trước khi tin danh tính client:
+The setup payload can carry authentication details or initialization metadata. The server must verify credentials with a security component before trusting client identity:
 
 ~~~java
 SocketAcceptor acceptor = (setup, sendingSocket) ->
@@ -101,25 +101,25 @@ SocketAcceptor acceptor = (setup, sendingSocket) ->
                                 identity, sendingSocket, auditService));
 ~~~
 
-**authenticationService.authenticate** là abstraction do ứng dụng cung cấp. Nó có thể kiểm tra bearer token, chứng thư hoặc cơ chế xác thực đã cấu hình. Khi xác thực thất bại, publisher có thể kết thúc bằng lỗi để từ chối setup; cần kiểm tra cách implementation ánh xạ lỗi acceptor thành lỗi protocol.
+**authenticationService.authenticate** is an application-provided abstraction. It can verify a bearer token, certificate, or configured authentication mechanism. When authentication fails, the publisher can terminate with an error to reject setup; check how the implementation maps acceptor errors to protocol errors.
 
-Không dùng userId, role hoặc tenantId do client tự khai trong setup metadata làm danh tính đã xác thực. Sau khi xác minh credential, tạo một context nội bộ như **ClientIdentity** và dùng context đó trong responder.
+Do not use self-declared userId, role, or tenantId sent by the client in setup metadata as an authenticated identity. After verifying credentials, create an internal context such as **ClientIdentity** and use that context inside the responder.
 
-### 3.2. SocketAcceptor là ranh giới connection
+### 3.2. SocketAcceptor as the Connection Boundary
 
-Một acceptor nên thực hiện các công việc gắn với connection:
+An acceptor should perform tasks tied to the connection:
 
-- Xác minh setup metadata và credential.
-- Tạo principal hoặc context client đã xác thực.
-- Kiểm tra client có được phép mở session hay không.
-- Gắn các dependency hoặc service cần cho responder.
-- Đăng ký lifecycle để giải phóng tài nguyên khi connection đóng.
+- Verify setup metadata and credentials.
+- Create an authenticated principal or client context.
+- Check whether the client is allowed to open a session.
+- Wire dependencies or services needed by the responder.
+- Register lifecycle hooks to release resources when the connection closes.
 
-Các quy tắc nghiệp vụ của từng request vẫn cần được kiểm tra trong handler. Xác thực connection không đồng nghĩa mọi route hoặc mọi thao tác trong connection đều được phép.
+Business rules for individual requests still need to be checked inside handlers. Authenticating a connection does not mean every route or operation on that connection is authorized.
 
-## 4. Cài đặt responder bằng AbstractRSocket
+## 4. Implementing a Responder with AbstractRSocket
 
-**AbstractRSocket** cung cấp các method mặc định cho interaction model. Ứng dụng kế thừa lớp này và override các method cần hỗ trợ. Ví dụ dưới đây minh họa một responder cho một client đã được xác thực:
+**AbstractRSocket** provides default methods for the interaction models. Applications extend this class and override the methods they need to support. The example below illustrates a responder for an authenticated client:
 
 ~~~java
 import io.rsocket.AbstractRSocket;
@@ -154,7 +154,7 @@ public final class ClientResponder extends AbstractRSocket {
         return Mono.fromSupplier(() ->
                 DefaultPayload.create(
                         "Client " + identity.clientId()
-                                + " đã gửi: " + command));
+                                + " sent: " + command));
     }
 
     @Override
@@ -187,11 +187,11 @@ public final class ClientResponder extends AbstractRSocket {
 }
 ~~~
 
-Đây là mã minh họa cấu trúc. **ClientIdentity** và **auditService** là kiểu/thành phần do ứng dụng định nghĩa; hãy inject service qua constructor thay vì dùng biến toàn cục. Trong responder thật, mỗi method cần gọi đúng service nghiệp vụ, kiểm tra quyền và xử lý lỗi tương ứng.
+This is structural illustrative code. **ClientIdentity** and **auditService** are application-defined types/components; inject services via constructor rather than using global variables. In a real responder, each method must invoke the appropriate business service, verify permissions, and handle corresponding errors.
 
 ### 4.1. Request-response
 
-**requestResponse** nhận một payload và trả về tối đa một payload. Đây là lựa chọn phù hợp cho truy vấn hoặc lệnh cần kết quả:
+**requestResponse** accepts one payload and returns at most one payload. It is suitable for queries or commands requiring a result:
 
 ~~~java
 @Override
@@ -203,11 +203,11 @@ public Mono<Payload> requestResponse(Payload payload) {
 }
 ~~~
 
-Publisher có thể hoàn tất rỗng nếu không có kết quả hoặc phát lỗi nếu request không hợp lệ. Hãy xác định semantics rõ ràng để client phân biệt không tìm thấy dữ liệu với lỗi xử lý.
+The publisher may complete empty if there is no result or emit an error if the request is invalid. Define clear semantics so clients can distinguish data not found from processing errors.
 
 ### 4.2. Fire-and-forget
 
-**fireAndForget** nhận một payload và trả về **Mono<Void>**. Client không nhận response payload:
+**fireAndForget** accepts one payload and returns **Mono<Void>**. The client receives no response payload:
 
 ~~~java
 @Override
@@ -217,11 +217,11 @@ public Mono<Void> fireAndForget(Payload payload) {
 }
 ~~~
 
-Fire-and-forget phù hợp khi caller không cần kết quả nghiệp vụ. Tuy nhiên, đừng coi nó là bảo đảm lưu bền vững nếu ứng dụng chưa có acknowledgement hoặc cơ chế quan sát lỗi phù hợp. Nếu client phải biết lệnh đã được chấp nhận, request-response thường phù hợp hơn.
+Fire-and-forget is suitable when the caller does not need a business result. However, do not treat it as a guarantee of durable storage unless the application has an appropriate acknowledgement or error observation mechanism. If the client must know a command was accepted, request-response is usually more appropriate.
 
 ### 4.3. Request-stream
 
-**requestStream** nhận một request payload và trả về **Flux<Payload>**. Một request khởi tạo stream có thể phát nhiều response:
+**requestStream** accepts one request payload and returns **Flux<Payload>**. A single request initiates a stream that can emit multiple responses:
 
 ~~~java
 @Override
@@ -233,11 +233,11 @@ public Flux<Payload> requestStream(Payload payload) {
 }
 ~~~
 
-Luồng dữ liệu chịu flow control của RSocket. Server nên trả publisher reactive và tránh tự tạo hàng đợi không giới hạn. Khi client cancel stream, pipeline cần truyền cancellation về nguồn để giải phóng tài nguyên.
+The data stream is subject to RSocket flow control. The server should return a reactive publisher and avoid creating unbounded queues manually. When the client cancels the stream, the pipeline should propagate cancellation back to the source to release resources.
 
 ### 4.4. Request-channel
 
-**requestChannel** nhận một publisher payload từ client và trả về một publisher payload từ server. Hai phía có thể vừa gửi vừa nhận:
+**requestChannel** accepts a payload publisher from the client and returns a payload publisher from the server. Both sides can simultaneously send and receive:
 
 ~~~java
 @Override
@@ -252,11 +252,11 @@ public Flux<Payload> requestChannel(Publisher<Payload> payloads) {
 }
 ~~~
 
-**concatMap** xử lý tuần tự và giữ thứ tự phản hồi theo thứ tự đầu vào. Nếu nghiệp vụ cho phép xử lý song song, có thể dùng **flatMap** với concurrency hữu hạn. Không dùng concurrency không giới hạn khi mỗi message gọi dịch vụ từ xa hoặc ghi database.
+**concatMap** processes sequentially and preserves response order matching input order. If business logic permits parallel processing, you can use **flatMap** with bounded concurrency. Do not use unbounded concurrency when each message calls a remote service or writes to a database.
 
-## 5. Khởi chạy server bằng RSocketServer
+## 5. Starting the Server with RSocketServer
 
-Sau khi tạo acceptor, bind server vào một transport. Với TCP:
+After creating the acceptor, bind the server to a transport. With TCP:
 
 ~~~java
 import io.rsocket.RSocketServer;
@@ -276,7 +276,7 @@ public final class RSocketServerApplication {
 
         if (server == null) {
             throw new IllegalStateException(
-                    "Không thể bind RSocket server");
+                    "Unable to bind RSocket server");
         }
 
         Runtime.getRuntime().addShutdownHook(
@@ -287,13 +287,13 @@ public final class RSocketServerApplication {
 }
 ~~~
 
-**RSocketServer.create(acceptor)** tạo server gắn với acceptor. **bind(...)** mở transport và trả về publisher của **CloseableChannel**. Gọi **block()** ở hàm main để chờ bind hoàn tất, sau đó chờ **onClose()** để giữ tiến trình server sống. Trong ứng dụng reactive đang chạy trên event loop, không gọi block trên event-loop thread.
+**RSocketServer.create(acceptor)** creates a server attached to the acceptor. **bind(...)** opens the transport and returns a publisher of **CloseableChannel**. Call **block()** in main to wait for binding to complete, then wait on **onClose()** to keep the server process alive. In a reactive application running on an event loop, do not call block on an event-loop thread.
 
-**0.0.0.0** lắng nghe trên mọi network interface. Trong production, hãy chọn interface phù hợp với môi trường triển khai và cấu hình firewall/network policy. Không mở cổng ra mạng không tin cậy nếu chưa bật TLS và chính sách xác thực.
+**0.0.0.0** listens on all network interfaces. In production, choose an interface appropriate for the deployment environment and configure firewall/network policies. Do not expose ports to untrusted networks without enabling TLS and authentication policies.
 
-### 5.1. Thay đổi transport sang WebSocket
+### 5.1. Switching Transport to WebSocket
 
-Cùng một SocketAcceptor có thể được dùng với WebSocket transport:
+The same SocketAcceptor can be used with the WebSocket transport:
 
 ~~~java
 CloseableChannel server = RSocketServer
@@ -302,13 +302,13 @@ CloseableChannel server = RSocketServer
         .block();
 ~~~
 
-Transport WebSocket dùng lớp **WebsocketServerTransport** từ package server của transport Netty.
+The WebSocket transport uses the **WebsocketServerTransport** class from the Netty transport's server package.
 
-Transport quyết định cách byte được truyền giữa hai peer. Interaction model, responder và SocketAcceptor vẫn giữ vai trò tương tự. Client phải kết nối bằng WebSocket transport tương ứng; TCP client không thể kết nối trực tiếp vào WebSocket endpoint.
+The transport determines how bytes are transmitted between the two peers. The interaction models, responder, and SocketAcceptor retain the same roles. Clients must connect using the corresponding WebSocket transport; a TCP client cannot connect directly to a WebSocket endpoint.
 
-### 5.2. RSocketServer và ServerTransport
+### 5.2. RSocketServer and ServerTransport
 
-Server có thể tách cấu hình transport khỏi logic acceptor:
+The server can decouple transport configuration from acceptor logic:
 
 ~~~java
 import io.rsocket.transport.ServerTransport;
@@ -323,11 +323,11 @@ CloseableChannel server = RSocketServer
         .block();
 ~~~
 
-Điều này hữu ích khi cùng một ứng dụng cần chọn transport theo cấu hình môi trường. Không nên bind nhiều server lên cùng địa chỉ/cổng; mỗi bind cần một endpoint hợp lệ và vòng đời riêng.
+This is useful when the same application needs to select a transport based on environment configuration. Do not bind multiple servers to the same address/port; each bind requires a valid endpoint and its own lifecycle.
 
-## 6. Kết nối từ client để kiểm tra server
+## 6. Connecting from a Client to Verify the Server
 
-Client rsocket-java tạo kết nối bằng **RSocketConnector** và **TcpClientTransport**:
+An rsocket-java client establishes a connection using **RSocketConnector** and **TcpClientTransport**:
 
 ~~~java
 import io.rsocket.RSocket;
@@ -341,7 +341,7 @@ RSocket client = RSocketConnector.create()
         .block();
 
 if (client == null) {
-    throw new IllegalStateException("Không kết nối được server");
+    throw new IllegalStateException("Unable to connect to server");
 }
 
 Payload response = client.requestResponse(
@@ -358,17 +358,17 @@ if (response != null) {
 client.dispose();
 ~~~
 
-Ví dụ dùng **block()** cho chương trình kiểm tra nhỏ. Trong ứng dụng reactive, hãy compose các publisher thay vì block thread. Payload nhận về sử dụng buffer có quản lý reference count; khi ứng dụng giữ payload ngoài callback hoặc đọc thủ công ở tầng raw API, phải tuân thủ ownership và release đúng cách.
+The example uses **block()** for a small test program. In reactive applications, compose publishers instead of blocking threads. Received payloads use reference-counted buffers; when an application holds a payload beyond a callback or reads manually at the raw API layer, it must respect ownership and release properly.
 
-## 7. Setup payload và lifecycle của connection
+## 7. Setup Payload and Connection Lifecycle
 
-SocketAcceptor được gọi khi một requester thiết lập RSocket session. Setup payload có thể chứa:
+SocketAcceptor is invoked when a requester establishes an RSocket session. The setup payload can contain:
 
-- Data do client gửi khi mở connection.
-- Metadata như authentication hoặc thông tin khởi tạo.
-- Các tham số protocol như MIME type và khả năng extension được thương lượng ở tầng setup.
+- Data sent by the client when opening the connection.
+- Metadata such as authentication or initialization details.
+- Protocol parameters such as MIME types and extension capabilities negotiated during setup.
 
-Server có thể đọc setup data và metadata để tạo context. Ví dụ:
+The server can read setup data and metadata to construct context. For example:
 
 ~~~java
 SocketAcceptor acceptor = (setup, sendingSocket) -> {
@@ -381,11 +381,11 @@ SocketAcceptor acceptor = (setup, sendingSocket) -> {
 };
 ~~~
 
-**clientLabel** chỉ là nhãn do client gửi, không phải bằng chứng danh tính. Dùng kết quả xác thực để tạo **ClientIdentity**. Nếu setup không hợp lệ hoặc credential không được chấp nhận, kết thúc quá trình accept theo chính sách; đừng trả về một responder giả rồi cho request tiếp tục.
+**clientLabel** is only a label sent by the client, not proof of identity. Use the authentication result to construct **ClientIdentity**. If setup is invalid or credentials are rejected, terminate acceptance according to policy; do not return a dummy responder and let requests proceed.
 
-### 7.1. Một acceptor, nhiều connection
+### 7.1. One Acceptor, Multiple Connections
 
-RSocketServer nhận nhiều connection và gọi acceptor cho từng connection mới. Mỗi lần accept thành công có thể tạo một responder với context riêng:
+RSocketServer accepts multiple connections and invokes the acceptor for each new connection. Each successful accept can create a responder with its own context:
 
 ~~~text
 RSocketServer
@@ -394,39 +394,39 @@ RSocketServer
     └── Connection C -> SocketAcceptor -> Responder C
 ~~~
 
-Không lưu danh tính client trong một mutable field dùng chung trên acceptor rồi ghi đè mỗi lần có connection mới. Hãy tạo responder hoặc context riêng theo connection. Các service dùng chung có thể được chia sẻ nếu thread-safe và không chứa state riêng của client.
+Do not store client identity in a shared mutable field on the acceptor and overwrite it on each new connection. Create a separate responder or context per connection. Shared services may be shared if they are thread-safe and hold no per-client state.
 
-### 7.2. Theo dõi connection đóng
+### 7.2. Tracking Connection Closure
 
-Connection có thể kết thúc do client đóng, transport lỗi hoặc server shutdown. Cần gắn cleanup với lifecycle của RSocket/session để giải phóng permit, subscription, registry entry và tài nguyên theo connection.
+A connection can end because the client closes it, a transport error occurs, or the server shuts down. Attach cleanup to the RSocket/session lifecycle to release permits, subscriptions, registry entries, and per-connection resources.
 
-Các stream đang chạy phải phản ứng với cancellation. Tránh tạo side effect khi responder được khởi tạo nếu chưa có request tương ứng. Nếu cần ghi nhận connection mở/đóng, dùng hook lifecycle phù hợp với implementation hoặc wrapper RSocket; đừng nhầm vòng đời connection với vòng đời một request.
+Active streams must react to cancellation. Avoid creating side effects when a responder is instantiated before any corresponding request arrives. If you need to track connection open/close events, use a lifecycle hook appropriate to the RSocket implementation or wrapper; do not confuse connection lifecycle with single-request lifecycle.
 
-## 8. SocketAcceptor và định tuyến request
+## 8. SocketAcceptor and Request Routing
 
-SocketAcceptor quyết định responder cho connection, nhưng bản thân nó không phải route dispatcher. RSocket core truyền interaction type và payload; ứng dụng cần quyết định cách diễn giải metadata hoặc route.
+SocketAcceptor decides the responder for a connection, but it is not itself a route dispatcher. RSocket core passes the interaction type and payload; the application must decide how to interpret metadata or routes.
 
-Có hai cách tổ chức phổ biến:
+There are two common ways to organize this:
 
-1. **Raw RSocket API**: implement các method trong AbstractRSocket và tự đọc metadata để dispatch tới service/handler tương ứng.
-2. **Spring Messaging**: dùng **@MessageMapping** và routing metadata để Spring dispatch tới method handler.
+1. **Raw RSocket API**: implement methods in AbstractRSocket and read metadata manually to dispatch to the corresponding service/handler.
+2. **Spring Messaging**: use **@MessageMapping** and routing metadata so Spring dispatches to handler methods.
 
-Nếu ứng dụng cần route như **orders.find** hoặc **telemetry.stream**, đừng giả định **RSocketServer.create(acceptor)** tự động tìm method theo chuỗi route. Route metadata cần được một lớp messaging hoặc dispatcher hiểu và xử lý.
+If an application needs routes like **orders.find** or **telemetry.stream**, do not assume **RSocketServer.create(acceptor)** automatically finds methods by route string. Route metadata must be understood and processed by a messaging layer or dispatcher.
 
-### 8.1. Raw responder phù hợp khi nào?
+### 8.1. When Is a Raw Responder Appropriate?
 
-Raw API hữu ích khi:
+The raw API is useful when:
 
-- Cần kiểm soát trực tiếp RSocket interaction và protocol.
-- Xây dựng thư viện hoặc gateway RSocket.
-- Cần tích hợp transport hoặc logic connection đặc thù.
-- Muốn tự tổ chức dispatcher và payload codec.
+- Direct control over RSocket interactions and protocol is needed.
+- Building an RSocket library or gateway.
+- Specialized transport or connection logic integration is required.
+- You want to organize your own dispatcher and payload codecs.
 
-Đổi lại, ứng dụng phải tự quản lý routing metadata, serialization, validation, security context và mapping lỗi.
+In return, the application must manually manage routing metadata, serialization, validation, security context, and error mapping.
 
-### 8.2. Spring RSocket phù hợp khi nào?
+### 8.2. When Is Spring RSocket Appropriate?
 
-Spring RSocket phù hợp khi ứng dụng đã dùng Spring và muốn khai báo handler bằng annotation:
+Spring RSocket is appropriate when the application already uses Spring and wants to declare handlers via annotations:
 
 ~~~java
 @Controller
@@ -434,127 +434,127 @@ public class GreetingController {
 
     @MessageMapping("greeting")
     public Mono<String> greeting(String name) {
-        return Mono.just("Xin chào " + name);
+        return Mono.just("Hello " + name);
     }
 }
 ~~~
 
-Spring cung cấp lớp tích hợp để dispatch theo route và chuyển đổi payload. Ứng dụng cấu hình RSocket server qua Spring Boot hoặc Spring Framework. Cách này giảm lượng mã protocol-level, trong khi raw RSocketServer/SocketAcceptor cho quyền kiểm soát trực tiếp hơn.
+Spring provides an integration layer to dispatch by route and convert payloads. Applications configure the RSocket server via Spring Boot or Spring Framework. This approach reduces protocol-level boilerplate, whereas raw RSocketServer/SocketAcceptor provides more direct control.
 
-## 9. Quản lý lỗi
+## 9. Error Management
 
-Nên phân biệt lỗi trong lúc accept connection với lỗi trong một interaction:
+Distinguish errors while accepting a connection from errors within an interaction:
 
-| Phạm vi | Ví dụ | Cách xử lý |
+| Scope | Example | Handling |
 |---|---|---|
-| Bind server | Cổng đã được dùng, transport không khởi động | Không đánh dấu server sẵn sàng; báo lỗi startup |
-| Setup/accept | Credential sai, client không được phép mở session | Từ chối setup theo protocol |
-| Request handler | Payload sai định dạng, không tìm thấy dữ liệu | Trả lỗi cho interaction tương ứng |
-| Stream | Nguồn dữ liệu lỗi hoặc timeout | Kết thúc stream và giải phóng subscription |
-| Connection | TCP/WebSocket đóng hoặc peer mất kết nối | Dọn tài nguyên theo lifecycle |
-| Server shutdown | Tiến trình dừng có chủ đích | Ngừng nhận kết nối và đóng channel có kiểm soát |
+| Server bind | Port already in use, transport fails to start | Do not mark server ready; report startup error |
+| Setup/accept | Invalid credentials, client not allowed to open session | Reject setup per protocol |
+| Request handler | Malformed payload, data not found | Return error for the corresponding interaction |
+| Stream | Data source error or timeout | Terminate stream and release subscriptions |
+| Connection | TCP/WebSocket closed or peer disconnected | Clean up resources per lifecycle |
+| Server shutdown | Process stopping intentionally | Stop accepting connections and close channel gracefully |
 
-### 9.1. Không chặn event loop
+### 9.1. Do Not Block the Event Loop
 
-RSocket trên Netty hoạt động theo mô hình non-blocking. Không gọi JDBC blocking, **Thread.sleep** hoặc **block()** trong handler đang chạy trên event loop. Nếu phải gọi API blocking, chuyển công việc sang scheduler phù hợp hoặc dùng driver reactive.
+RSocket on Netty operates on a non-blocking model. Do not call blocking JDBC, **Thread.sleep**, or **block()** inside handlers running on an event loop. If you must call a blocking API, offload the work to an appropriate scheduler or use a reactive driver.
 
-Ví dụ, một thao tác blocking có thể được cô lập:
+For example, a blocking operation can be isolated:
 
 ~~~java
 return Mono.fromCallable(() -> legacyService.load(id))
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Không chuyển mọi tác vụ sang boundedElastic theo mặc định. Ưu tiên client/database reactive; chỉ cô lập các thao tác blocking thực sự cần thiết và đặt giới hạn concurrency.
+Do not offload every task to boundedElastic by default. Prefer reactive clients/databases; only isolate genuinely necessary blocking operations and set concurrency limits.
 
-### 9.2. Giải phóng Payload và buffer
+### 9.2. Releasing Payloads and Buffers
 
-Payload raw API có thể chứa ByteBuf reference-counted. Đọc data thành kiểu bất biến như String trước khi xử lý bất đồng bộ thường đơn giản hơn việc giữ buffer. Nếu cần giữ hoặc chuyển buffer qua ranh giới bất đồng bộ, phải tuân thủ quy tắc retain/release của implementation. Không release hai lần hoặc truy cập buffer sau khi ownership đã kết thúc.
+Raw API payloads may contain reference-counted ByteBufs. Reading data into an immutable type like String before asynchronous processing is usually simpler than holding onto buffers. If you must hold or pass buffers across asynchronous boundaries, follow the implementation's retain/release rules. Do not release twice or access a buffer after ownership has ended.
 
-## 10. Bảo mật và cấu hình production
+## 10. Security and Production Configuration
 
-Một server có thể lắng nghe thành công nhưng vẫn chưa sẵn sàng cho production. Cần cấu hình thêm:
+A server can listen successfully yet still not be ready for production. Additional configuration is needed:
 
-- **TLS** cho TCP hoặc WebSocket bảo mật (wss) khi đi qua mạng không tin cậy.
-- **Authentication** ở setup hoặc cơ chế request metadata phù hợp.
-- **Authorization** theo Principal, route và tenant trong từng interaction.
-- **Payload/metadata size limits** để tránh message quá lớn.
-- **Keepalive** để phát hiện peer không còn hoạt động.
-- **Leasing** nếu server muốn điều tiết số request mới trên từng connection.
-- **Resumption** nếu cần tiếp tục session sau gián đoạn transport và implementation hỗ trợ.
-- **Metrics và tracing** để quan sát connection, request, stream, lỗi và độ trễ.
-- **Graceful shutdown** để ngừng nhận kết nối và giải phóng session.
+- **TLS** for TCP or secure WebSocket (wss) when traversing untrusted networks.
+- **Authentication** in setup or via an appropriate request metadata mechanism.
+- **Authorization** by Principal, route, and tenant within each interaction.
+- **Payload/metadata size limits** to prevent oversized messages.
+- **Keepalive** to detect unresponsive peers.
+- **Leasing** if the server wants to regulate the number of new requests per connection.
+- **Resumption** if sessions need to resume after transport interruptions and the implementation supports it.
+- **Metrics and tracing** to observe connections, requests, streams, errors, and latency.
+- **Graceful shutdown** to stop accepting connections and release sessions.
 
-Các tính năng như TLS, keepalive, leasing và resumption được cấu hình ở server/transport theo API của phiên bản rsocket-java đang dùng. Không nên sao chép method từ phiên bản khác mà không kiểm tra dependency.
+Features such as TLS, keepalive, leasing, and resumption are configured on the server/transport according to the API of the rsocket-java version in use. Do not copy methods from another version without checking dependencies.
 
-## 11. Kiểm thử server
+## 11. Testing the Server
 
-Nên kiểm tra cả transport lẫn interaction:
+Test both transport and interactions:
 
-1. Server bind thành công vào địa chỉ và cổng dự kiến.
-2. Client TCP kết nối được và thực hiện request-response.
-3. Fire-and-forget được chuyển đến service và lỗi được quan sát.
-4. Request-stream phát nhiều phần tử và dừng khi client cancel.
-5. Request-channel nhận luồng đầu vào và trả luồng phản hồi đúng thứ tự.
-6. Setup metadata hợp lệ tạo context đúng cho từng connection.
-7. Credential sai khiến setup bị từ chối.
-8. Hai connection khác nhau không dùng chung danh tính hoặc tenant context.
-9. Server-initiated interaction sử dụng sendingSocket hoạt động khi client có responder tương ứng.
-10. Server dispose đóng channel và giải phóng tài nguyên.
-11. Transport WebSocket hoạt động khi dùng đúng client transport.
-12. Payload lớn, stream chậm và connection mất đột ngột không làm buffer tăng vô hạn.
+1. Server binds successfully to the expected address and port.
+2. TCP client connects and executes request-response.
+3. Fire-and-forget reaches the service and errors are observable.
+4. Request-stream emits multiple elements and stops when the client cancels.
+5. Request-channel receives the input stream and returns the response stream in proper order.
+6. Valid setup metadata constructs the right context per connection.
+7. Invalid credentials cause setup to be rejected.
+8. Two different connections do not share identity or tenant context.
+9. Server-initiated interactions using sendingSocket work when the client has a matching responder.
+10. Server dispose closes the channel and releases resources.
+11. WebSocket transport works when using the matching client transport.
+12. Large payloads, slow streams, and sudden connection drops do not cause unbounded buffer growth.
 
-Một kiểm thử tích hợp có thể khởi động server trên cổng tạm, tạo RSocketConnector client, thực hiện interaction rồi đóng client và server trong finally. Điều này giúp tránh để lại Netty event loop hoặc cổng lắng nghe sau khi test kết thúc.
+An integration test can start the server on an ephemeral port, create an RSocketConnector client, run interactions, and close both client and server in a finally block. This avoids leaving Netty event loops or listening ports open after the test finishes.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-### Nghĩ SocketAcceptor được gọi cho từng request
+### Thinking SocketAcceptor Is Called Per Request
 
-Acceptor được gọi khi thiết lập connection. Một responder được trả về để phục vụ nhiều interaction trên session đó.
+The acceptor is invoked when establishing a connection. One responder is returned to serve multiple interactions on that session.
 
-### Dùng setup metadata như dữ liệu đã xác thực
+### Treating Setup Metadata as Authenticated Data
 
-Metadata do client gửi có thể bị giả mạo. Xác minh credential trước khi tạo Principal hoặc tenant context.
+Client-sent metadata can be forged. Verify credentials before creating a Principal or tenant context.
 
-### Nghĩ RSocketServer tự hiểu route
+### Thinking RSocketServer Understands Routes Automatically
 
-RSocket core không tự dispatch chuỗi route thành Java method. Dùng Spring Messaging hoặc viết dispatcher/metadata parser.
+RSocket core does not automatically dispatch route strings to Java methods. Use Spring Messaging or write a dispatcher/metadata parser.
 
-### Dùng chung mutable state giữa các connection
+### Sharing Mutable State Across Connections
 
-Một acceptor có thể phục vụ nhiều connection. Tạo responder/context riêng cho từng client và chỉ chia sẻ dependency thread-safe.
+One acceptor can serve multiple connections. Create a separate responder/context per client and share only thread-safe dependencies.
 
-### Block trong handler
+### Blocking Inside Handlers
 
-Blocking trên event loop làm chậm các interaction khác trên connection hoặc server. Dùng reactive API hoặc cô lập công việc blocking có giới hạn.
+Blocking on an event loop slows down other interactions on the connection or server. Use reactive APIs or isolate blocking work with bounded concurrency.
 
-### Quên quản lý lifecycle
+### Forgetting Lifecycle Management
 
-Stream hoặc resource có thể tiếp tục giữ tài nguyên sau khi client rời đi. Gắn cleanup với cancellation, completion và connection close.
+Streams or resources may continue holding resources after a client leaves. Attach cleanup to cancellation, completion, and connection close.
 
-### Bind server nhưng không giữ tiến trình sống
+### Binding the Server Without Keeping the Process Alive
 
-Nếu chương trình kết thúc ngay sau bind, server cũng dừng theo tiến trình. Quản lý **CloseableChannel.onClose()** hoặc lifecycle của framework.
+If the program exits right after bind, the server stops with the process. Manage **CloseableChannel.onClose()** or framework lifecycle.
 
-## 13. Checklist tạo RSocket server
+## 13. Checklist for Building an RSocket Server
 
-Trước khi triển khai, hãy xác nhận:
+Before deployment, verify:
 
-1. Dependency rsocket-core và transport-netty cùng version tương thích.
-2. SocketAcceptor được tạo với logic accept/setup rõ ràng.
-3. Setup credential được xác minh trước khi chấp nhận connection.
-4. Mỗi connection có responder và context riêng.
-5. Các interaction cần hỗ trợ được implement đúng method.
-6. Server-initiated request dùng sendingSocket đúng chiều.
-7. Server bind vào transport, địa chỉ và cổng đã chọn.
-8. Tiến trình quản lý onClose và graceful shutdown.
-9. Handler không block event loop và xử lý cancellation.
-10. TLS, authorization, size limit và observability đã được cấu hình.
-11. Route dispatch được xử lý bởi Spring Messaging hoặc dispatcher riêng.
-12. Có kiểm thử TCP/WebSocket, interaction và connection lifecycle.
+1. rsocket-core and transport-netty dependencies use compatible versions.
+2. SocketAcceptor is created with clear accept/setup logic.
+3. Setup credentials are verified before accepting connections.
+4. Each connection has its own responder and context.
+5. Required interactions implement the appropriate methods.
+6. Server-initiated requests use sendingSocket in the proper direction.
+7. Server binds to the chosen transport, address, and port.
+8. Process manages onClose and graceful shutdown.
+9. Handlers do not block the event loop and handle cancellation.
+10. TLS, authorization, size limits, and observability are configured.
+11. Route dispatch is handled by Spring Messaging or a custom dispatcher.
+12. Tests cover TCP/WebSocket, interactions, and connection lifecycles.
 
-## 14. Tổng kết
+## 14. Summary
 
-RSocketServer quản lý transport và protocol server; SocketAcceptor quyết định cách chấp nhận từng connection và trả về RSocket responder. Setup payload cung cấp dữ liệu khởi tạo, còn sendingSocket cho phép server chủ động giao tiếp ngược với client. Responder có thể implement request-response, fire-and-forget, request-stream và request-channel bằng AbstractRSocket.
+RSocketServer manages the server transport and protocol; SocketAcceptor decides how to accept each connection and returns an RSocket responder. The setup payload provides initialization data, while sendingSocket allows the server to proactively communicate back with the client. A responder can implement request-response, fire-and-forget, request-stream, and request-channel using AbstractRSocket.
 
-Để tạo server, hãy xây dựng acceptor, bind RSocketServer vào TCP hoặc WebSocket transport và quản lý CloseableChannel. Trong production, cần xác thực setup, tách context theo connection, xử lý lỗi và cancellation, không block event loop, bảo vệ transport và quản lý lifecycle. Khi cần route-based handler và tích hợp Spring, dùng Spring Messaging; khi cần kiểm soát trực tiếp protocol, SocketAcceptor và AbstractRSocket cung cấp lớp API phù hợp.
+To build a server, create an acceptor, bind RSocketServer to a TCP or WebSocket transport, and manage CloseableChannel. In production, authenticate setup, isolate context per connection, handle errors and cancellation, avoid blocking the event loop, secure the transport, and manage lifecycles. When route-based handlers and Spring integration are desired, use Spring Messaging; when direct protocol control is needed, SocketAcceptor and AbstractRSocket provide the right API layer.

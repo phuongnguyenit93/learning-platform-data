@@ -1,8 +1,8 @@
-# Giới hạn kích thước trang, trang cuối và danh sách không có kết quả
+# Page Size Limits, the Final Page, and Empty Result Lists
 
-## 1. Bài toán: một danh sách không thể trả vô hạn
+## 1. The Problem: A List Cannot Be Returned Unbounded
 
-Hệ thống A đồng bộ đơn hàng từ hệ thống B. Ban đầu A gọi:
+System A synchronizes orders from System B. Initially A calls:
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -11,7 +11,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Nếu B có một triệu đơn, trả toàn bộ trong một response sẽ làm tăng bộ nhớ, thời gian chờ, băng thông và nguy cơ timeout. B chuyển sang API phân trang:
+If B holds one million orders, returning everything in a single response spikes memory, latency, bandwidth, and timeout risk. B switches to a paginated API:
 
 ~~~http
 GET /v1/orders?limit=10&offset=20 HTTP/1.1
@@ -20,44 +20,44 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Giả sử bộ lọc hiện tại chỉ có 23 đơn hợp lệ. Request trên sẽ nhận **3 đơn cuối**. Nếu A yêu cầu `offset=30`, nó không nên gặp “lỗi hệ thống” chỉ vì không còn đơn nào: đây có thể là **danh sách rỗng hợp lệ**.
+Suppose the active filter matches only 23 valid orders. That request returns the **last 3 orders**. If A asks for `offset=30`, it should not hit a "system error" merely because no orders remain: that can be a **valid empty list**.
 
-Tuy nhiên, còn nhiều câu hỏi có thể gây lỗi tích hợp:
+Still, many ambiguities can break integrations:
 
-- Nếu client yêu cầu `limit=10000` nhưng server chỉ cho tối đa 100, API trả lỗi hay tự giảm kích thước?
-- Một trang có đúng 10 phần tử có chắc còn trang kế tiếp không?
-- “Không có kết quả” khác “đã đến trang cuối” và “URI không tồn tại” thế nào?
-- Với phân trang cursor, server cho biết **không còn trang tiếp theo** bằng gì?
-- Nếu dữ liệu thay đổi trong lúc tải trang, `totalCount`, `hasNext` và nội dung có còn nhất quán không?
-- Khi GET collection rỗng, nên trả **200**, **204**, **404** hay **206**?
-- Khi API thay đổi giới hạn kích thước trang, client cũ có thể tiếp tục hoạt động không?
+- If a client requests `limit=10000` while the server allows at most 100, does the API return an error or silently clamp?
+- If a page contains 10 items, is there definitely a next page?
+- How do "no results," "reached the final page," and "URI does not exist" differ?
+- In cursor pagination, how does the server signal **no further pages exist**?
+- If data mutates during traversal, do `totalCount`, `hasNext`, and page contents stay consistent?
+- When GETting an empty collection, should you return **200**, **204**, **404**, or **206**?
+- When an API changes page size limits, can older clients continue operating?
 
-Đây là nội dung cốt lõi của chương **“Thiết kế truy vấn, tập hợp và phân trang”** trong **INTEGRATION_API_FUNDAMENTALS**. API là **hợp đồng giao tiếp giữa các hệ thống**: method, URI, cấu trúc dữ liệu, metadata, mã HTTP và chính sách lỗi phải giúp client đi từ trang đầu đến trang cuối **một cách có thể dự đoán, hiệu quả và an toàn**.
+This is core material in the chapter **"Designing Queries, Collections, and Pagination"** of **INTEGRATION_API_FUNDAMENTALS**. An API is a **communication contract between systems**: methods, URIs, data shapes, metadata, HTTP statuses, and error policies must let clients walk from page 1 to the last page **predictably, efficiently, and safely**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế `defaultLimit`, `maxLimit` và cách xử lý tham số kích thước trang không hợp lệ.
-2. Nhận diện **trang cuối**, kể cả khi trang cuối có **đúng bằng** kích thước trang.
-3. Phân biệt **collection rỗng**, **trang vượt cuối**, **tài nguyên cha không tồn tại** và **cursor sai/hết hạn**.
-4. Áp dụng metadata `hasNext`, `nextCursor`, `totalCount` hoặc liên kết `next` theo hợp đồng.
-5. Xem xét thứ tự ổn định, dữ liệu thay đổi giữa các request, kiểm soát quyền, hiệu năng và khả năng tương thích.
-6. Xây ví dụ OpenAPI, mã client, ma trận kiểm thử và checklist cho một endpoint collection.
+1. Design `defaultLimit`, `maxLimit`, and handling of invalid page-size parameters.
+2. Detect the **final page**, including when the final page happens to be **full** (matching page size).
+3. Distinguish **empty collection**, **past-the-end page**, **nonexistent parent resource**, and **invalid/expired cursor**.
+4. Apply `hasNext`, `nextCursor`, `totalCount`, or `next` link metadata per contract.
+5. Account for stable ordering, mutations between requests, access control, performance, and compatibility.
+6. Build OpenAPI snippets, client code, test matrices, and checklists for collection endpoints.
 
-## 2. Ngôn ngữ chung: collection, page, page size và kết quả
+## 2. Shared Vocabulary: Collection, Page, Page Size, and Results
 
-**Collection** là tài nguyên đại diện một tập hợp thực thể, chẳng hạn `/v1/orders` hoặc `/v1/customers/{id}/orders`.
+**Collection:** a resource representing a set of entities, such as `/v1/orders` or `/v1/customers/{id}/orders`.
 
-**Page** là một tập con được trả trong một lần gọi API, theo thứ tự và quy tắc phân trang đã thống nhất.
+**Page:** a subset returned in a single API call according to agreed ordering and pagination rules.
 
-**Page size** thường là số phần tử tối đa client yêu cầu hoặc server áp dụng cho một response. Nó **không phải** số phần tử bắt buộc phải có trong trang.
+**Page size:** usually the maximum number of items requested by the client or applied by the server to one response. It is **not** a guaranteed minimum count per page.
 
-**Last page** là trang mà tại thời điểm xử lý, API xác định không còn trang kế tiếp phù hợp với truy vấn và cơ chế nhất quán đã cam kết.
+**Last page:** the page where, at processing time, the API determines no subsequent page exists matching the query and committed consistency model.
 
-**Empty result** nghĩa là tập phần tử trả về có độ dài bằng 0. Điều đó có thể xảy ra ở ngay trang đầu, ở một trang vượt cuối, hoặc trong tình huống dữ liệu đang thay đổi.
+**Empty result:** a returned item list of length 0. This can happen on page 1, on a page past the end, or under concurrent mutations.
 
-Ví dụ một response collection có cấu trúc rõ:
+Example of a well-structured collection response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -79,56 +79,56 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Ở ví dụ:
+In this example:
 
-- Client yêu cầu tối đa **10** phần tử.
-- Server trả **3** phần tử do tập kết quả đã gần hết.
-- `offset=20` chỉ vị trí bắt đầu theo quy ước **đếm từ 0**.
-- `hasNext=false` nói rằng không có trang kế tiếp theo trạng thái truy vấn được server đánh giá.
-- `returnedCount` là số phần tử của **response hiện tại**, không phải tổng số đơn trong cơ sở dữ liệu.
+- The client requested up to **10** items.
+- The server returned **3** items because the result set ended.
+- `offset=20` indicates the starting index under **0-based** indexing.
+- `hasNext=false` signals no next page exists in the query state evaluated by the server.
+- `returnedCount` is the item count of **this response**, not total orders in the database.
 
-Các tên `items`, `page`, `returnedCount`, `hasNext` là **lựa chọn của API minh họa**. HTTP không bắt buộc mọi API trả đúng JSON schema này. Hợp đồng phải định nghĩa chúng trước khi client phụ thuộc vào chúng.
+Field names `items`, `page`, `returnedCount`, and `hasNext` are **choices of this illustrative API**. HTTP does not mandate this exact JSON schema across APIs. Contracts must define them before clients depend on them.
 
-## 3. Giới hạn kích thước trang: default, maximum và effective limit
+## 3. Page Size Limits: Default, Maximum, and Effective Limit
 
-Đối với mỗi collection, cần xác định ít nhất ba giá trị:
+For each collection, define at least three values:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Default limit** | 20 | Kích thước trang được dùng khi client không cung cấp `limit` |
-| **Maximum limit** | 100 | Số phần tử tối đa API cho phép trong một request |
-| **Effective limit** | 50 | Giới hạn thực tế server đã áp dụng cho request cụ thể |
+| **Default limit** | 20 | Page size used when the client omits `limit` |
+| **Maximum limit** | 100 | Maximum items the API permits in a single request |
+| **Effective limit** | 50 | Actual limit enforced by the server for a specific request |
 
-Ví dụ:
+Examples:
 
 ~~~text
 GET /v1/orders             -> defaultLimit = 20
 GET /v1/orders?limit=10    -> effectiveLimit = 10
 GET /v1/orders?limit=50    -> effectiveLimit = 50
 GET /v1/orders?limit=100   -> effectiveLimit = 100
-GET /v1/orders?limit=500   -> xử lý theo chính sách vượt max
+GET /v1/orders?limit=500   -> handled per over-max policy
 ~~~
 
-**Không có con số tối đa chung do HTTP quy định.** Kích thước 20/100 chỉ để minh họa. API thực tế phải chọn dựa trên khối lượng mỗi item, backend, latency, quota và mục tiêu sử dụng.
+**HTTP sets no universal maximum.** Numbers like 20 and 100 are purely illustrative. Real APIs choose bounds based on per-item payload size, backend capacity, latency targets, quotas, and use cases.
 
-### 3.1. Tại sao cần giới hạn?
+### 3.1. Why Are Bounds Necessary?
 
-Một item có thể chứa vài trường ngắn hoặc hàng chục kilobyte JSON. Nếu không giới hạn, client có thể yêu cầu `limit=1000000`, dẫn đến:
+An item might hold a few short fields or tens of kilobytes of JSON. Without bounds, a client could request `limit=1000000`, causing:
 
-- Truy vấn, serialization và xử lý nhiều bản ghi cùng lúc.
-- Body lớn, tăng độ trễ và rủi ro hết bộ nhớ ở cả client/server.
-- Timeout hoặc connection reset giữa chừng.
-- Lưu lượng tăng vọt và gây áp lực lên các dịch vụ phụ thuộc.
-- Truy vấn không có index phù hợp phải quét/sắp xếp một lượng dữ liệu lớn.
-- Bên gọi thiếu kiểm soát có thể khai thác endpoint để gây quá tải.
+- Querying, serializing, and processing huge row counts at once.
+- Huge payloads, high latency, and OOM risks on client and server.
+- Mid-transfer timeouts or connection resets.
+- Traffic spikes straining downstream dependencies.
+- Unindexed queries scanning or sorting massive datasets.
+- Uncontrolled callers abusing the endpoint to induce overload.
 
-Giới hạn trang là **hợp đồng về hiệu năng và độ tin cậy**, không chỉ là một chi tiết giao diện.
+Page-size bounds are a **performance and reliability contract**, not merely a UI detail.
 
-### 3.2. Vượt max: từ chối hay tự giảm?
+### 3.2. Over Maximum: Reject or Clamp?
 
-Hai chính sách đều có thể hợp lệ, nhưng **không nên trộn lẫn**:
+Both policies are valid, yet **must never be mixed unpredictably**:
 
-**Phương án A — từ chối:**
+**Option A — Reject:**
 
 ~~~http
 GET /v1/orders?limit=500 HTTP/1.1
@@ -141,52 +141,52 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/invalid-page-size",
-  "title": "Kích thước trang không hợp lệ",
+  "title": "Invalid page size",
   "status": 422,
   "code": "PAGE_SIZE_EXCEEDS_MAXIMUM",
-  "detail": "limit phải nằm trong khoảng từ 1 đến 100.",
+  "detail": "limit must be between 1 and 100.",
   "maxLimit": 100
 }
 ~~~
 
-Ưu điểm: client nhận ra mình đang vi phạm hợp đồng và sửa request rõ ràng. Nhược điểm: cần xử lý lỗi khi client muốn dữ liệu nhiều hơn.
+Pros: clients learn immediately they violated the contract and fix requests cleanly. Cons: requires explicit error handling when clients ask for too much.
 
-**Phương án B — clamp về max:**
+**Option B — Clamp to maximum:**
 
 ~~~text
 GET /v1/orders?limit=500
-  -> server áp dụng limit = 100
-  -> trả 200, metadata nêu effectiveLimit = 100
+  -> server applies limit = 100
+  -> returns 200, metadata states effectiveLimit = 100
 ~~~
 
-Ưu điểm: có thể giảm lỗi trong một số bối cảnh tương tác. Nhược điểm: client có thể **hiểu nhầm server thực sự trả đủ 500 phần tử** hoặc dùng `offset += 500` và bỏ qua dữ liệu.
+Pros: reduces failures in some interactive settings. Cons: clients may **mistakenly assume all 500 items were returned** or increment `offset += 500`, skipping 400 items.
 
-Nếu chọn clamp, **bắt buộc tài liệu hóa hành vi và trả effective limit rõ ràng**. Không âm thầm cắt bớt mà để client tưởng `limit` yêu cầu luôn được tôn trọng.
+If clamping, **you must document the behavior and return the effective limit explicitly**. Never truncate silently while letting clients believe their requested `limit` was honored.
 
-### 3.3. Giá trị biên của limit
+### 3.3. `limit` Boundary Cases
 
-Một chính sách chặt chẽ có thể là **số nguyên thập phân dương từ 1 đến 100**, không chấp nhận lặp parameter:
+A strict policy might accept **positive decimal integers from 1 to 100** while rejecting duplicate scalar keys:
 
-| Query | Xử lý minh họa |
+| Query | Illustrative Handling |
 | --- | --- |
-| Không có `limit` | Dùng mặc định 20 |
-| `limit=1` | Hợp lệ |
-| `limit=100` | Hợp lệ |
-| `limit=0` | Lỗi; không dùng 0 để ngầm yêu cầu count-only |
-| `limit=-1` | Lỗi; không có trang kích thước âm |
-| `limit=1.5` | Lỗi; phải là integer |
-| `limit=abc` | Lỗi parse |
-| `limit=` | Lỗi giá trị trống |
-| `limit=20&limit=30` | Lỗi scalar trùng tên |
-| `limit=101` | Lỗi hoặc clamp theo một chính sách đã công bố |
+| Omitted `limit` | Uses default 20 |
+| `limit=1` | Valid |
+| `limit=100` | Valid |
+| `limit=0` | Error; do not overload 0 to implicitly mean count-only |
+| `limit=-1` | Error; no negative page sizes |
+| `limit=1.5` | Error; must be an integer |
+| `limit=abc` | Parse error |
+| `limit=` | Empty-value error |
+| `limit=20&limit=30` | Duplicate scalar parameter error |
+| `limit=101` | Error or clamp per published policy |
 
-Một API muốn hỗ trợ **truy vấn chỉ lấy số lượng** nên thiết kế riêng và mô tả rõ, thay vì để `limit=0` mang ý nghĩa ngầm gây khó hiểu giữa các SDK.
+An API wanting **count-only queries** should design an explicit endpoint/mode instead of hiding implicit semantics behind `limit=0`, which confuses SDKs.
 
-### 3.4. Đừng nhầm limit với số lượng phần tử thực trả
+### 3.4. Do Not Confuse `limit` with Returned Item Count
 
-Nếu client yêu cầu `limit=100` và response chỉ có **7 item**, metadata `limit=100` vẫn có thể hoàn toàn đúng: đó là **kích thước trang được áp dụng**, không phải **số phần tử thực nhận**.
+If a client requests `limit=100` and the response has **7 items**, metadata `limit=100` is completely accurate: that is the **applied page size**, not the **actual items returned**.
 
-API có thể công bố hai field:
+An API can publish two fields:
 
 ~~~json
 {
@@ -197,11 +197,11 @@ API có thể công bố hai field:
 }
 ~~~
 
-Client nên dùng `items.length` hoặc `returnedCount` cho số phần tử hiện tại, và dùng `limit` theo quy tắc đã công bố khi tính bước tiếp theo. Với cursor, tốt hơn là **theo `nextCursor`**, không tự cộng offset.
+Clients should inspect `items.length` or `returnedCount` for current item count, and use `limit` per published rules when computing next steps. With cursors, simply **follow `nextCursor`** rather than adding offsets manually.
 
-## 4. Offset pagination: minh họa trang đầu, giữa, cuối và vượt cuối
+## 4. Offset Pagination: First, Middle, Last, and Past-the-End Pages
 
-Với offset pagination, client thường truyền:
+With offset pagination, clients typically pass:
 
 ~~~text
 GET /v1/orders?limit=10&offset=0
@@ -209,37 +209,37 @@ GET /v1/orders?limit=10&offset=10
 GET /v1/orders?limit=10&offset=20
 ~~~
 
-Ở đây `offset` là số phần tử bị bỏ qua trước vị trí bắt đầu theo thứ tự kết quả. Hợp đồng phải nêu `offset` đếm từ **0**, chấp nhận số nguyên không âm và được dùng cùng một bộ lọc/sắp xếp.
+Here `offset` is the number of items skipped before the starting position in the sorted results. The contract must state `offset` is **0-based**, accepts non-negative integers, and runs under identical filter/sort criteria.
 
-Giả sử có **23 đơn** được sắp xếp ổn định:
+Suppose **23 orders** exist in a stable order:
 
-| Request | Vị trí logic | Số phần tử | Trang cuối? |
+| Request | Logical Positions | Item Count | Last Page? |
 | --- | --- | --- | --- |
-| `limit=10&offset=0` | 0–9 | 10 | Chưa |
-| `limit=10&offset=10` | 10–19 | 10 | Chưa |
-| `limit=10&offset=20` | 20–22 | 3 | Có |
-| `limit=10&offset=30` | Vượt quá tập 23 | 0 | Không còn gì để đọc |
+| `limit=10&offset=0` | 0–9 | 10 | No |
+| `limit=10&offset=10` | 10–19 | 10 | No |
+| `limit=10&offset=20` | 20–22 | 3 | Yes |
+| `limit=10&offset=30` | Past set of 23 | 0 | Nothing left to read |
 
-Nếu dùng chỉ số `page` đếm từ **1** thay vì offset:
+If using **1-based** `page` instead of `offset`:
 
 ~~~text
-GET /v1/orders?page=1&pageSize=10  -> item 1–10
-GET /v1/orders?page=2&pageSize=10  -> item 11–20
-GET /v1/orders?page=3&pageSize=10  -> item 21–23
-GET /v1/orders?page=4&pageSize=10  -> danh sách rỗng
+GET /v1/orders?page=1&pageSize=10  -> items 1–10
+GET /v1/orders?page=2&pageSize=10  -> items 11–20
+GET /v1/orders?page=3&pageSize=10  -> items 21–23
+GET /v1/orders?page=4&pageSize=10  -> empty list
 ~~~
 
-Với dữ liệu ổn định và `page >= 1`, công thức tương ứng là:
+Over stable data with `page >= 1`, the conversion is:
 
 ~~~text
 offset = (page - 1) * pageSize
 ~~~
 
-**Không được tự trộn** `page` bắt đầu từ 0 với `page` bắt đầu từ 1. Một lỗi lệch đơn vị hoặc chỉ số có thể khiến client bỏ sót nguyên một trang.
+**Never mix** 0-based `page` with 1-based `page`. An off-by-one mismatch causes clients to skip an entire page.
 
-### 4.1. Offset vượt cuối không mặc nhiên là 404
+### 4.1. Past-the-End Offset Is Not Automatically `404`
 
-Một request `GET /v1/orders?offset=30&limit=10` đến **collection tồn tại** vẫn là request GET hợp lệ nếu `offset=30` nằm trong miền giá trị được phép. Nếu không còn item, một hợp đồng phổ biến trả:
+`GET /v1/orders?offset=30&limit=10` against an **existing collection** remains a valid GET request when `offset=30` is within allowed bounds. When no items remain, a common contract returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -256,20 +256,20 @@ Content-Type: application/json
 }
 ~~~
 
-Điều này khác hẳn `GET /v1/orders/unknown-id` trả 404 do **tài nguyên chi tiết** không tồn tại. Trạng thái hợp lệ của một collection có thể là **không chứa phần tử nào**.
+This differs sharply from `GET /v1/orders/unknown-id` returning `404` because the **item resource** does not exist. A valid state for a collection is **containing zero items**.
 
-### 4.2. Không nên tự động chuyển yêu cầu vượt cuối về trang cuối
+### 4.2. Do Not Automatically Clamp Past-the-End Requests to the Last Page
 
-Nếu client hỏi `page=9` nhưng hiện chỉ có 3 trang, tự động trả nội dung trang 3 mà không thông báo sẽ làm sai kết quả và gây khó debug. Nên công bố rõ:
+If a client asks for `page=9` when only 3 pages exist, silently returning page 3's items breaks correctness and hinders debugging. Specify clearly:
 
-- Trả **200 với `items: []`**, giữ `page=9` trong metadata; hoặc
-- Có một chính sách lỗi khác, nếu thật sự có lý do nghiệp vụ và được tài liệu hóa.
+- Return **200 with `items: []`**, keeping `page=9` in metadata; or
+- Return an explicit error if genuinely required by business rules and documented.
 
-Với list API thông dụng, **200 + mảng rỗng** dễ xử lý nhất, đặc biệt cho truy vấn lọc có số lượng kết quả biến động. Không cần invent lỗi “page not found” chỉ vì danh sách hết dữ liệu.
+For general list APIs, **200 + empty array** is cleanest to handle, especially on filtered queries whose total counts fluctuate. Do not invent a "page not found" error merely because the list ended.
 
-## 5. Trang cuối không đồng nghĩa một trang có ít item hơn limit
+## 5. The Final Page Does Not Necessarily Have Fewer Items Than `limit`
 
-Một quy tắc sơ sài thường gặp là:
+A naive client heuristic:
 
 ~~~text
 if items.length < limit:
@@ -278,49 +278,49 @@ else:
     requestNextPage()
 ~~~
 
-Quy tắc này có thể dùng để **phát hiện chắc chắn trang cuối khi ít hơn limit** trong một snapshot ổn định, nhưng **không đủ để xác định trang cuối chính xác khi items.length == limit**.
+can **reliably detect the final page when fewer than `limit` items appear** in a stable snapshot, yet **fails to detect the final page when `items.length == limit`**.
 
-Ví dụ có **20 đơn**, `limit=10`:
+For **20 orders** with `limit=10`:
 
-| Trang | Số item | Còn trang tiếp theo? |
+| Page | Items | More Pages? |
 | --- | --- | --- |
-| 1 | 10 | Có |
-| 2 | 10 | **Không** |
+| 1 | 10 | Yes |
+| 2 | 10 | **No** |
 
-Nếu client chỉ dựa vào `items.length == 10`, nó sẽ gọi trang 3 và nhận `[]` mới dừng. Đây không nhất thiết là lỗi nghiêm trọng, nhưng phát sinh request không cần thiết và làm client khó phân biệt trạng thái cuối khi các tác vụ cần đối soát.
+A client relying solely on `items.length == 10` makes a third request receiving `[]` before stopping. While not always catastrophic, it wastes a round trip and blurs end-of-list detection in reconciliation tasks.
 
-### 5.1. Cách xác định hasNext bằng limit + 1
+### 5.1. Detecting `hasNext` Using `limit + 1`
 
-Một server không muốn đếm tổng toàn bộ có thể đọc **tối đa `limit + 1` kết quả phù hợp**:
+A server avoiding a full `COUNT(*)` can read **up to `limit + 1` matching rows**:
 
 ~~~text
 effectiveLimit = 10
-fetchCount = effectiveLimit + 1  # 11 bản ghi
+fetchCount = effectiveLimit + 1  # 11 records
 
-Nếu query đọc được 11:
-    items trả về = 10
+If query reads 11:
+    returned items = 10
     hasNext = true
-Nếu query đọc được <= 10:
-    items trả về = tất cả bản ghi đã đọc
+If query reads <= 10:
+    returned items = all read records
     hasNext = false
 ~~~
 
-Ví dụ 20 đơn:
+For 20 orders:
 
-- Trang 1 tại offset 0 đọc được 11 → trả 10, `hasNext=true`.
-- Trang 2 tại offset 10 đọc được đúng 10 → trả 10, `hasNext=false`.
+- Page 1 at offset 0 reads 11 → returns 10, `hasNext=true`.
+- Page 2 at offset 10 reads exactly 10 → returns 10, `hasNext=false`.
 
-**Đây là cách kiểm tra có phần tử tiếp theo**, không phải một phép tính tổng `totalCount`. Phải áp dụng **filter và kiểm soát quyền** trước khi xác định `limit+1`; nếu lọc phần tử trái phép sau khi lấy dữ liệu, `hasNext` có thể sai hoặc rò rỉ sự tồn tại của bản ghi không được phép.
+**This tests whether a next item exists**; it does not compute `totalCount`. **Filters and authorization** must run before `limit+1` evaluation; filtering unauthorized items post-fetch corrupts `hasNext` or leaks the existence of forbidden records.
 
-### 5.2. hasNext là một cam kết có phạm vi thời gian
+### 5.2. `hasNext` Is a Point-in-Time Commitment
 
-Khi tập dữ liệu thay đổi ngay sau request, `hasNext=true` ở response trước không đảm bảo request tiếp theo chắc chắn có item; chúng có thể đã bị xóa hoặc thay trạng thái. Cũng có thể `hasNext=false` nhưng sau đó một đơn mới được tạo.
+If the dataset mutates right after the request, `hasNext=true` on page 1 does not guarantee page 2 will still find items; they might be deleted or change status. Conversely, `hasNext=false` does not stop new orders from arriving afterward.
 
-Vì vậy, cần hiểu `hasNext` theo **trạng thái mà server đã quan sát khi tính trang**, trừ khi API cung cấp cơ chế **snapshot** với cam kết ổn định qua nhiều trang.
+Thus interpret `hasNext` as **the state observed when the server computed that page**, unless the API provides **snapshots** guaranteeing cross-page stability.
 
-### 5.3. Không đặt cờ cuối trang một cách mâu thuẫn
+### 5.3. Never Emit Contradictory End-of-Page Flags
 
-Một response không nên trả:
+Avoid returning:
 
 ~~~json
 {
@@ -332,11 +332,11 @@ Một response không nên trả:
 }
 ~~~
 
-trừ khi API có ngữ nghĩa đặc biệt được giải thích, vì client khó quyết định có nên đi tiếp. Thông thường, nếu `hasNext=false` thì **không cung cấp next link** hoặc đặt `nextCursor=null`; nếu `hasNext=true` thì cần cách xác định trang tiếp theo.
+unless the API documents a special semantic model, as clients cannot decide whether to continue. Normally, `hasNext=false` pairs with **no `next` link** or `nextCursor=null`; `hasNext=true` must provide a way to reach the next page.
 
-## 6. Cursor pagination: trang cuối được báo qua nextCursor/next link
+## 6. Cursor Pagination: Final Page Signaled via `nextCursor` / `next` Link
 
-Trong cursor pagination, client thường không tự cộng offset. Nó bắt đầu bằng:
+In cursor pagination, clients generally do not increment offsets manually. They start with:
 
 ~~~http
 GET /v1/orders?limit=3&sort=createdAt_desc HTTP/1.1
@@ -344,7 +344,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -366,7 +366,7 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Đối tác dùng cursor **đúng như server phát hành**:
+The partner uses the cursor **exactly as issued**:
 
 ~~~http
 GET /v1/orders?limit=3&sort=createdAt_desc&cursor=cursor-example-1 HTTP/1.1
@@ -374,7 +374,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Một trang cuối có thể trả **đúng 3 item** nhưng vẫn không còn trang sau:
+A final page may return **exactly 3 items** while having no further pages:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -395,23 +395,23 @@ Content-Type: application/json
 }
 ~~~
 
-**`nextCursor=null` (hoặc thiếu next link theo hợp đồng) là tín hiệu kết thúc.** Client không nên tự đoán “trang nào có đúng 3 item thì phải còn trang sau”. Cũng không nên tự tính nội dung cursor từ ID cuối nếu API không cho phép.
+**`nextCursor=null` (or absent `next` link per contract) is the termination signal.** Clients must never assume "every page of 3 items must have another page." Nor should they compute cursor values from the last ID unless the API permits it.
 
-### 6.1. Cursor thường là opaque
+### 6.1. Cursors Are Typically Opaque
 
-Một cursor có thể chứa hoặc tham chiếu đến:
+A cursor may embed or reference:
 
-- Giá trị khóa sắp xếp cuối cùng đã trả.
-- ID dùng phá hòa khi timestamp bằng nhau.
-- Bộ lọc, sort và/hoặc mã băm của chúng.
-- Tenant và phạm vi quyền theo chính sách.
-- Phiên bản schema cursor, thời hạn hết hiệu lực hoặc snapshot ID.
+- The last returned sort key values.
+- The tie-breaker ID for colliding timestamps.
+- Filters, sort, and/or their hash.
+- Tenant and permission scope per policy.
+- Cursor schema version, TTL expiration, or snapshot ID.
 
-Nhưng những chi tiết đó là **nội bộ của server**. Client nên giữ cursor như **chuỗi opaque**: không decode, sửa, ghép, dự đoán hay tự phát hành.
+Those details are **server internals**. Clients should treat cursors as **opaque strings**: never decode, edit, assemble, guess, or self-issue them.
 
-### 6.2. Cursor có thể hết hạn hoặc trở nên không phù hợp
+### 6.2. Cursors Can Expire or Become Incompatible
 
-Khi client dùng một cursor cũ, sai định dạng, thuộc bộ lọc khác hoặc tenant khác, server nên phản hồi có thể lập trình được. Ví dụ:
+When a client sends a stale, malformed, mismatched-filter, or cross-tenant cursor, the server should return a machine-actionable error. Example:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -419,24 +419,24 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/invalid-cursor",
-  "title": "Cursor không hợp lệ",
+  "title": "Invalid cursor",
   "status": 400,
   "code": "INVALID_CURSOR",
-  "detail": "Cursor không hợp lệ cho truy vấn hiện tại."
+  "detail": "The cursor is invalid for the current query."
 }
 ~~~
 
-Với cursor thực sự **hết hạn** theo vòng đời server, API cũng có thể chọn mã khác như 410 theo hợp đồng nếu biểu diễn đó có ý nghĩa phù hợp. Không có một mã HTTP bắt buộc chung cho mọi cursor hết hạn; quan trọng là **không trả danh sách rỗng như thể đã đọc đến trang cuối** khi thực tế request không thể tiếp tục.
+For cursors that genuinely **expired** per server lifecycle, APIs may also choose another status like `410` per contract if semantically fitting. No universal status is forced for all expired cursors; what matters is **never returning an empty list pretending the end of pages was reached** when continuation actually failed.
 
-### 6.3. Kích thước trang giữa các lần gọi
+### 6.3. Varying Page Size Between Calls
 
-Nếu cursor đã gắn với `limit=3`, client đổi request tiếp thành `limit=100` có được không? **Phải do hợp đồng quyết định**. Có API cho đổi page size trong giới hạn mà vẫn giữ vị trí cursor; có API ràng buộc cursor với tất cả tham số phân trang để giữ tính nhất quán. Hãy mô tả rõ các trường được phép đổi trong lúc duyệt.
+If a cursor was issued under `limit=3`, can the client switch to `limit=100` on the next call? **The contract must decide.** Some APIs permit changing page size within bounds while keeping the cursor anchor; others bind the cursor to all pagination parameters for consistency. Document which parameters may vary mid-traversal.
 
-## 7. Ba trạng thái dễ nhầm: collection rỗng, trang cuối và tài nguyên cha không tồn tại
+## 7. Three Easily Confused States: Empty Collection, Final Page, and Nonexistent Parent
 
-### 7.1. Collection hợp lệ nhưng không có kết quả
+### 7.1. Valid Collection with Zero Matches
 
-Client lọc các đơn đã hủy trong một ngày và không tìm thấy bản ghi:
+A client filters cancelled orders on a date and finds none:
 
 ~~~http
 GET /v1/orders?status=CANCELLED&createdDate=2026-11-27&limit=20 HTTP/1.1
@@ -444,7 +444,7 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ~~~
 
-Response được khuyến nghị cho hợp đồng list thông thường:
+Recommended response for standard list contracts:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -461,11 +461,11 @@ Content-Type: application/json
 }
 ~~~
 
-`items: []` là một **mảng rỗng**, không phải `null`, không phải thiếu field và không phải body rỗng. Điều này giúp client dùng một schema nhất quán cho cả trang có phần tử và trang không có phần tử.
+`items: []` is an **empty array**, not `null`, not an omitted field, and not an empty body. Clients can parse one consistent schema across populated and empty pages.
 
-### 7.2. Trang cuối có phần tử
+### 7.2. Populated Final Page
 
-Ví dụ tổng cộng 23 bản ghi và `limit=10`, trang thứ ba có 3 item:
+With 23 total records and `limit=10`, page 3 holds 3 items:
 
 ~~~json
 {
@@ -483,11 +483,11 @@ Ví dụ tổng cộng 23 bản ghi và `limit=10`, trang thứ ba có 3 item:
 }
 ~~~
 
-Đây là **trang cuối không rỗng**.
+This is a **non-empty final page**.
 
-### 7.3. Trang vượt cuối có mảng rỗng
+### 7.3. Past-the-End Page Returning an Empty Array
 
-Ví dụ `offset=30` trong tập ổn định chỉ có 23 bản ghi:
+For `offset=30` over a stable 23-record set:
 
 ~~~json
 {
@@ -501,9 +501,9 @@ Ví dụ `offset=30` trong tập ổn định chỉ có 23 bản ghi:
 }
 ~~~
 
-Đây là **trang vượt cuối**, không phải collection toàn bộ rỗng. Để phân biệt từ response, client có thể dùng `offset`, `page` hoặc `totalCount` nếu API cung cấp; không chỉ nhìn `items.length`.
+This is a **past-the-end page**, not an empty collection overall. Clients can distinguish them via `offset`, `page`, or `totalCount` (if provided)—not merely `items.length`.
 
-### 7.4. Cha không tồn tại
+### 7.4. Nonexistent Parent Resource
 
 Request:
 
@@ -512,13 +512,13 @@ GET /v1/customers/cus-unknown/orders HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu `cus-unknown` không tồn tại hoặc không được phép tiết lộ, API có thể trả **404 Not Found** cho **tài nguyên cha**. Điều này khác trường hợp khách hàng có tồn tại, được phép truy cập nhưng chưa có đơn: khi đó **200 với `items: []`** thường phù hợp hơn.
+If `cus-unknown` does not exist or cannot be disclosed, the API can return **404 Not Found** for the **parent resource**. That contrasts with an existing, accessible customer who simply has no orders yet: **200 with `items: []`** is normally appropriate there.
 
-**Phân quyền vẫn quan trọng:** một số API chọn 404 để không tiết lộ tài nguyên thuộc tenant khác; không suy ra “404 nghĩa là không có dữ liệu của mọi tenant”.
+**Authorization still matters:** some APIs return `404` to avoid disclosing another tenant's resource; never infer "`404` means no data exists across all tenants."
 
-## 8. Vì sao 200 + items: [] thường phù hợp hơn 204 hoặc 404?
+## 8. Why Is `200` + `items: []` Usually Better Than `204` or `404`?
 
-Khi client gọi một collection hợp lệ mà không có item, thông thường nên dùng:
+When a client calls a valid collection with zero matching items, normally use:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -527,25 +527,25 @@ Content-Type: application/json
 { "items": [], "page": { "limit": 20, "hasNext": false } }
 ~~~
 
-**Lợi ích của 200:**
+**Benefits of `200`:**
 
-- Client có thể parse cùng một response schema với các trang có item.
-- Có thể trả metadata như `limit`, `hasNext`, `totalCount`, `nextCursor`.
-- Có thể phân biệt truy vấn rỗng với lỗi truy vấn theo status.
-- Tránh việc client phải phát triển nhánh đặc biệt cho một loại trang bình thường.
-- Dễ mô tả response shape và kiểm thử hợp đồng.
+- Clients parse the exact same response schema as populated pages.
+- Metadata such as `limit`, `hasNext`, `totalCount`, and `nextCursor` can still be returned.
+- Empty queries are clearly distinguished from query errors via HTTP status.
+- Clients avoid writing special branches for a normal empty page.
+- Response shapes and contract tests remain uniform.
 
-**204 No Content** là status HTTP hợp lệ trong bối cảnh thích hợp, nhưng **không có body**. Nếu API list đang cam kết JSON metadata, dùng 204 cho trang rỗng làm mất metadata và buộc client xử lý khác.
+**204 No Content** is valid HTTP in appropriate contexts, yet **forbids a body**. In list APIs promising JSON metadata, returning `204` on empty pages drops metadata and forces special client handling.
 
-**404 Not Found** nói về việc không tìm thấy tài nguyên đích (hoặc server không muốn tiết lộ), không mặc nhiên là “query trả 0 phần tử”. Dùng 404 cho list không có kết quả dễ khiến client coi một trạng thái dữ liệu bình thường như lỗi.
+**404 Not Found** indicates the target resource was not found (or is concealed), not merely "query matched 0 rows." Returning `404` for empty lists misleads clients into treating normal empty data as an error.
 
-**206 Partial Content** là mã phản hồi cho HTTP range requests khi trả một phần representation. **Không mặc định dùng 206 chỉ vì API phân trang JSON**: pagination theo `limit`/`offset` hoặc cursor là lựa chọn ở tầng ứng dụng, thường trả 200. Chỉ khi API có hợp đồng HTTP range thật sự phù hợp mới xem xét 206 theo ngữ nghĩa riêng.
+**206 Partial Content** is for HTTP range requests returning a partial representation. **Do not use `206` by default simply for paginated JSON**: `limit`/`offset` or cursor pagination is an application-level contract normally using `200`. Consider `206` only when implementing true HTTP byte/unit range semantics.
 
-Tương tự, **416 Range Not Satisfiable** thuộc cơ chế HTTP Range khi phạm vi byte/range không thể được đáp ứng theo quy tắc giao thức; **không mặc định dùng 416 cho `page=9` hoặc `offset=30` vượt cuối collection**. Đó là tình huống phân trang ứng dụng cần được xử lý theo hợp đồng riêng, trong bài này là 200 với `items: []`.
+Likewise, **416 Range Not Satisfiable** belongs to HTTP Range mechanics when requested byte/range bounds cannot be satisfied; **never default to `416` for `page=9` or `offset=30` past the end of a collection**. That is an application pagination case handled per contract—here `200` with `items: []`.
 
-## 9. Đếm tổng: totalCount và totalPages có thật sự cần không?
+## 9. Total Counts: Are `totalCount` and `totalPages` Truly Needed?
 
-Một số giao diện cần hiển thị “23 kết quả, 3 trang”. API có thể thêm:
+Some UIs display "23 results, 3 pages." An API may add:
 
 ~~~json
 {
@@ -565,7 +565,7 @@ Một số giao diện cần hiển thị “23 kết quả, 3 trang”. API có
 }
 ~~~
 
-Nếu `totalCount` chính xác là 23, `pageSize=10` và API đánh số trang từ 1:
+If exact `totalCount` is 23, `pageSize=10`, and pages are 1-based:
 
 ~~~text
 totalPages = ceil(totalCount / pageSize)
@@ -573,9 +573,9 @@ totalPages = ceil(totalCount / pageSize)
            = 3
 ~~~
 
-### 9.1. Với collection hoàn toàn rỗng
+### 9.1. For a Completely Empty Collection
 
-Nếu `totalCount=0`, một quy ước thường gặp là `totalPages=0`:
+When `totalCount=0`, a common convention is `totalPages=0`:
 
 ~~~json
 {
@@ -591,41 +591,41 @@ Nếu `totalCount=0`, một quy ước thường gặp là `totalPages=0`:
 }
 ~~~
 
-Một số giao diện chọn hiển thị “trang 1/1” dù không có item; đó là **quy ước UI**, không bắt buộc API phải trả `totalPages=1`. Nếu API chọn quy tắc khác, cần ghi rõ để tránh lỗi chia trang, nút Next/Previous và việc hiển thị “0/0”.
+Some UIs display "page 1/1" despite zero items; that is a **UI convention**, not an API obligation to return `totalPages=1`. If an API picks another rule, document it clearly to avoid division-by-page bugs, broken Next/Previous buttons, and confusing "0/0" labels.
 
-### 9.2. Tổng số phần tử có thể rất đắt
+### 9.2. Counting Total Items Can Be Very Expensive
 
-Để trả `totalCount` chính xác, server có thể cần thêm một truy vấn `COUNT(*)` trên tập dữ liệu có filter, tenant, quyền và điều kiện truy cập phức tạp. Với collection lớn, phép đếm có thể tốn thời gian hoặc không cùng snapshot với truy vấn item.
+Computing exact `totalCount` may require an extra `COUNT(*)` over large sets with complex filters, tenant checks, and row-level permissions. Counting can be slow or read a different snapshot from the page query.
 
-**Không bắt buộc mỗi list endpoint phải trả totalCount.** Nhiều API cursor chỉ cung cấp `hasNext` và `nextCursor` để giảm chi phí. Client muốn “Load more” thường không cần biết tổng số trang.
+**Not every list endpoint must return `totalCount`.** Many cursor APIs return only `hasNext` and `nextCursor` to avoid the cost. "Load more" clients generally do not need total page counts.
 
-### 9.3. Exact count, estimated count và unknown count
+### 9.3. Exact Count, Estimated Count, and Unknown Count
 
-Nếu vẫn công bố số lượng, phải nói rõ:
+When exposing counts, state clearly:
 
-| Loại | Ý nghĩa | Khuyến nghị |
+| Kind | Meaning | Recommendation |
 | --- | --- | --- |
-| **Exact count** | Tổng số phần tử khớp filter/authorization ở một thời điểm/snapshot | Công bố phạm vi và tính nhất quán |
-| **Estimated count** | Số ước lượng | Đánh dấu rõ `isEstimated` hoặc tên field; không giả chính xác |
-| **Unknown/omitted** | Không tính hoặc không thể công bố | Bỏ field hoặc dùng quy ước null riêng đã khai báo |
+| **Exact count** | Total items matching filters/authorization at a point/snapshot | Publish scope and consistency |
+| **Estimated count** | Approximate value | Flag explicitly with `isEstimated` or field naming; never disguise as exact |
+| **Unknown/omitted** | Not computed or cannot be published | Omit field or use a declared null convention |
 
-Không nên trả `totalCount=0` khi server **không đếm**, vì client sẽ hiểu là không có dữ liệu. Trường không được tính cần phân biệt rõ với **giá trị 0 thực**.
+Never return `totalCount=0` when the server **skipped counting**, because clients will think zero items exist. Uncomputed counts must stay distinct from **actual zero**.
 
-### 9.4. Count có thể không đồng bộ với item
+### 9.4. Counts Can Drift Out of Sync with Items
 
-Nếu một request đếm tổng trước rồi đọc dữ liệu sau, giữa hai bước có thể xuất hiện/xóa bản ghi. Khi API đòi hỏi total chính xác nhất quán với page, cần cơ chế transaction/snapshot hoặc chiến lược phù hợp. Nếu chỉ có nhất quán tại thời điểm riêng, phải mô tả độ lệch có thể xảy ra.
+If a request counts first and reads items second, inserts/deletes can happen in between. When exact consistency between total and page is required, use transactions/snapshots or appropriate guarantees. If evaluated at separate moments, document the potential skew.
 
-## 10. Sắp xếp ổn định là điều kiện quan trọng của phân trang
+## 10. Stable Sorting Is Essential for Pagination
 
-Khi API trả nhiều trang, cần một thứ tự xác định để client không thấy item lặp hoặc bỏ sót chỉ vì thứ tự không ổn định.
+Multi-page APIs require deterministic ordering so clients do not hit duplicate or skipped items merely from unstable row order.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /v1/orders?limit=10&sort=createdAt_desc
 ~~~
 
-Nếu nhiều đơn có cùng `createdAt`, chỉ `ORDER BY created_at DESC` có thể không xác định thứ tự giữa chúng. Nên có **tie-breaker** ổn định như ID:
+When multiple orders share `createdAt`, `ORDER BY created_at DESC` alone leaves their relative order undetermined. Include a stable **tie-breaker** such as ID:
 
 ~~~sql
 SELECT id, created_at, status
@@ -636,25 +636,25 @@ LIMIT :limit
 OFFSET :offset;
 ~~~
 
-Ở đây `id` giúp phá hòa khi timestamp bằng nhau. Đây là ví dụ SQL minh họa; cách binding, index và quy tắc tenant phải phù hợp DBMS được dùng.
+Here `id` breaks ties on colliding timestamps. This SQL is illustrative; parameter binding, indexes, and tenant rules must fit your DBMS.
 
-### 10.1. Sắp xếp phải thống nhất giữa các trang
+### 10.1. Sort Order Must Stay Constant Across Pages
 
-Nếu page 1 dùng `sort=createdAt_desc` nhưng page 2 chuyển thành `sort=id_asc`, client không còn đang duyệt **cùng một collection theo cùng thứ tự**.
+If page 1 uses `sort=createdAt_desc` and page 2 switches to `sort=id_asc`, the client is no longer paging through **the same collection in the same order**.
 
-Với offset, phải giữ cố định **filter, sort, page size policy** và phạm vi quyền. Với cursor, server nên buộc cursor vào filter/sort hoặc từ chối cursor không còn phù hợp.
+With offset, keep **filters, sort, page-size policy**, and permissions constant. With cursors, bind cursors to filters/sort or reject mismatched cursors.
 
-### 10.2. Thêm bản ghi có thể làm lệch offset
+### 10.2. Inserts Can Shift Offsets
 
-Giả sử trang 1 hiển thị các đơn mới nhất. Trong lúc client chuẩn bị lấy trang 2, có một đơn mới được tạo ở đầu danh sách. Offset của các item cũ dịch sang phải. Nếu client vẫn lấy `offset=10`, nó có thể nhìn lại một đơn đã có ở trang 1; nếu có bản ghi bị xóa, nó có thể bỏ sót một đơn.
+Suppose page 1 shows the newest orders. While the client prepares page 2, a new order arrives at the head of the list. Existing items shift right in offset. Requesting `offset=10` can repeat an order from page 1; deletions can skip an order.
 
-Đây là **nhược điểm của offset pagination trên tập dữ liệu biến động**, không phải lỗi lập trình chỉ cần tăng offset khác đi là xong. Cursor dựa trên khóa ổn định thường phù hợp hơn khi cần duyệt liên tục các bản ghi đang thay đổi, nhưng cũng phải thiết kế quy tắc nhất quán và snapshot nếu cần cam kết mạnh.
+This is an **inherent weakness of offset pagination on mutating sets**, not a coding bug fixed by tweaking offset arithmetic. Keyset cursors over stable keys fit continuously changing feeds better, though consistency and snapshots still require careful design when strong guarantees are needed.
 
-## 11. Cursor/keyset và tính nhất quán khi dữ liệu thay đổi
+## 11. Cursor/Keyset and Consistency Under Mutating Data
 
-Một chiến lược cursor thường dựa trên **khóa sắp xếp cuối cùng** trả cho client, thay vì vị trí số `offset`.
+Cursor strategies typically anchor on the **last sort key** returned to the client rather than numeric `offset`.
 
-Với sort `created_at DESC, id DESC`, truy vấn minh họa để lấy trang tiếp sau `lastCreatedAt, lastId`:
+Under `created_at DESC, id DESC`, an illustrative query for the page after `lastCreatedAt, lastId`:
 
 ~~~sql
 SELECT id, created_at, status
@@ -672,50 +672,50 @@ ORDER BY created_at DESC, id DESC
 LIMIT :effectiveLimitPlusOne;
 ~~~
 
-Server lấy tối đa `limit+1`, trả tối đa `limit`, và quyết định có `nextCursor`. Trong thực tế:
+The server fetches up to `limit+1`, returns up to `limit`, and computes `nextCursor`. In practice:
 
-- `lastCreatedAt` và `lastId` nằm trong hoặc được tham chiếu bởi cursor opaque.
-- Phải áp dụng **filter, tenant, quyền** nhất quán với request đầu.
-- Cần index thích hợp để truy vấn keyset hiệu quả.
-- Nếu `created_at` hoặc sort key của một item thay đổi, có thể vẫn phát sinh item bị lặp/bỏ sót nếu không có snapshot hoặc quy tắc bất biến.
+- `lastCreatedAt` and `lastId` reside in or are referenced by the opaque cursor.
+- **Filters, tenant, and permissions** must stay identical to the initial request.
+- Suitable indexes are needed for efficient keyset queries.
+- If `created_at` or another sort key mutates, duplicates/skips can still occur without snapshots or key immutability.
 
-**Cursor không tự bảo đảm snapshot consistency.** Nó chỉ cung cấp một cách tiếp tục duyệt thường ổn định hơn offset với một số kiểu thay đổi. Nếu nghiệp vụ cần danh sách **đúng như tại một thời điểm**, API phải mô tả rõ snapshot token, watermark, transaction isolation hoặc cách duyệt export có tính nhất quán mạnh.
+**Cursors do not automatically guarantee snapshot consistency.** They merely offer continuation generally more resilient than offset to certain mutations. If the business requires an **exact point-in-time list**, specify snapshot tokens, watermarks, transaction isolation, or strongly consistent exports.
 
-### 11.1. Snapshot và hành vi khi trang cuối thay đổi
+### 11.1. Snapshots and Changing Final Pages
 
-Một API có thể chụp trạng thái tập kết quả ở đầu phiên duyệt và phát hành cursor tham chiếu snapshot. Khi đó `hasNext` và “trang cuối” có thể gắn với **snapshot này**, không phụ thuộc các bản ghi mới đến sau.
+An API can capture the result set at traversal start and issue snapshot-referencing cursors. Then `hasNext` and the "final page" reflect **that snapshot**, unaffected by later inserts.
 
-Nhưng snapshot có chi phí lưu trữ/transaction và thời hạn sống. Nếu cursor hết hạn, server phải báo lỗi rõ thay vì âm thầm bắt đầu từ trang đầu hoặc trả danh sách rỗng.
+Snapshots carry storage/transaction cost and TTLs. When expired, return an explicit error rather than silently restarting from page 1 or returning an empty list.
 
-### 11.2. Không dùng hasNext như cam kết lịch sử không đổi
+### 11.2. Do Not Treat `hasNext` as an Immutable History Guarantee
 
-Khi một hệ thống A đồng bộ dữ liệu định kỳ, phân trang chỉ là **cơ chế truy cập collection**. Để bảo đảm không bỏ lỡ thay đổi giữa các lần đồng bộ, A có thể cần:
+When System A syncs periodically, pagination is only a **collection access mechanism**. To avoid missing changes between syncs, A may need:
 
-- Truy vấn theo `updatedSince` với watermark và tie-breaker.
-- Change feed hoặc webhook có xử lý trùng và thứ tự.
-- Export có snapshot nhất quán.
-- Đối soát định kỳ theo business ID.
+- `updatedSince` queries with watermarks and tie-breakers.
+- Change feeds or webhooks with dedup and ordering handling.
+- Snapshot-consistent exports.
+- Periodic reconciliation by business ID.
 
-Không nên xem “đã đọc hết các trang ở thời điểm này” là chứng minh rằng **mọi thay đổi tương lai đã được nhận**.
+Never treat "finished paging right now" as proof that **all future mutations are accounted for**.
 
-## 12. Metadata trang cuối: chọn một tín hiệu có thể lập trình được
+## 12. Final-Page Metadata: Pick Machine-Readable Signals
 
-Một API có thể chọn một hoặc vài tín hiệu:
+An API can expose one or more signals:
 
-| Tín hiệu | Ví dụ | Ý nghĩa |
+| Signal | Example | Meaning |
 | --- | --- | --- |
-| `hasNext` | `false` | Server đã xác định không có trang tiếp theo |
-| `nextCursor` | `null` | Không có cursor cho trang tiếp theo |
-| `next` link | Không có | Không còn liên kết điều hướng tiếp |
-| `nextOffset` | `null` | Không có offset tiếp được phát hành |
-| `isLastPage` | `true` | Trang này là trang cuối |
-| `totalPages` + `pageNumber` | `3` và `3` | Trang hiện tại đạt tổng số trang chính xác |
+| `hasNext` | `false` | Server confirmed no subsequent page exists |
+| `nextCursor` | `null` | No cursor issued for a next page |
+| `next` link | Absent | No remaining next navigation link |
+| `nextOffset` | `null` | No next offset issued |
+| `isLastPage` | `true` | Current page is the last page |
+| `totalPages` + `pageNumber` | `3` and `3` | Current page reached exact total page count |
 
-Các field này có thể cùng tồn tại nhưng phải **nhất quán**. Đừng trả `hasNext=false` đồng thời `nextCursor` khác null theo một cách khiến client không biết tín hiệu nào có ưu tiên.
+These fields may coexist yet must stay **consistent**. Never return `hasNext=false` alongside a non-null `nextCursor` in a way that leaves clients guessing which takes precedence.
 
-### 12.1. Link header là một lựa chọn
+### 12.1. `Link` Header Is an Option
 
-Ngoài JSON, một API có thể dùng HTTP `Link` theo quy ước Web Linking:
+Beyond JSON, an API can use HTTP `Link` per Web Linking:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -730,49 +730,49 @@ Link: </v1/orders?limit=10&offset=10>; rel="next"
 }
 ~~~
 
-Ví dụ body chỉ rút gọn, không nhất thiết chứa đủ `limit` item. `Link` giúp client có đường truy cập tiếp thay vì tự ghép URI; tuy nhiên server phải sinh link theo **filter/sort/tenant** và chính sách bảo mật, không chèn token bí mật vào query.
+The body above is abbreviated and need not contain `limit` items. `Link` gives clients ready-made next URIs instead of manual string assembly; servers must still construct links preserving **filters/sort/tenant** and security policies without injecting secrets into queries.
 
-Nếu API đã công bố `nextCursor`, việc cung cấp thêm `Link` có thể hữu ích nhưng không bắt buộc. Client nên ưu tiên một quy tắc duyệt được công bố, không trộn offset và cursor tùy tiện.
+If `nextCursor` is already published, adding `Link` is helpful though optional. Clients should follow one documented traversal pattern rather than mixing offset and cursor arbitrarily.
 
-### 12.2. Đừng suy ra “còn trang sau” chỉ từ totalCount cũ
+### 12.2. Do Not Infer "More Pages Exist" from Stale `totalCount`
 
-Một UI đã tải `totalCount=100` nhưng dữ liệu có thể bị xóa sau đó. Để lấy trang kế, nên dùng **next token/link** server đã cấp, hoặc metadata trang hiện tại theo contract, thay vì luôn tính `page+1` từ tổng số đã cache trước đó.
+A UI might have read `totalCount=100` earlier, then records were deleted. To fetch the next page, follow the server's **next token/link** or current page metadata per contract instead of always computing `page+1` against a cached count.
 
-## 13. HTTP semantics: status nào cho trang cuối và danh sách rỗng?
+## 13. HTTP Semantics: Which Status for Final Pages and Empty Lists?
 
-| Tình huống | Status nên cân nhắc | Ghi chú |
+| Scenario | Recommended Status | Notes |
 | --- | --- | --- |
-| Trang có item | **200 OK** | Trả JSON collection và metadata |
-| Trang cuối có ít item | **200 OK** | `hasNext=false`, không phải lỗi |
-| Trang cuối có đúng limit item | **200 OK** | Vẫn có thể `hasNext=false` |
-| Trang đầu không có item | **200 OK** | `items: []`, metadata nhất quán |
-| Offset/page hợp lệ nhưng vượt cuối | **200 OK** theo hợp đồng mẫu | `items: []`; không tự báo 404 |
-| Tài nguyên cha không tồn tại | **404 Not Found** khi phù hợp | Khác với collection có 0 phần tử |
-| Tham số `limit` sai kiểu hoặc âm | **400 Bad Request** hoặc 422 | Sửa query |
-| `limit` vượt max | **400/422** nếu chọn reject | Hoặc clamp có giải thích |
-| Cursor sai hoặc không phù hợp | **400/422** theo contract | Không coi như trang cuối |
-| Cursor đã hết hạn | **400/410** theo contract cụ thể | Cần bắt đầu phiên duyệt mới |
-| Không có credential | **401 Unauthorized** | Xử lý xác thực |
-| Không đủ quyền | **403 Forbidden**, đôi khi 404 để che giấu | Không rò rỉ bản ghi/count |
-| Quá hạn mức | **429 Too Many Requests** | Chờ theo policy/`Retry-After` |
-| Dịch vụ không sẵn sàng | **503 Service Unavailable** | Retry có giới hạn khi an toàn |
+| Populated page | **200 OK** | Returns JSON collection and metadata |
+| Partial final page | **200 OK** | `hasNext=false`, not an error |
+| Full final page (`items.length == limit`) | **200 OK** | Can still have `hasNext=false` |
+| Empty page 1 | **200 OK** | `items: []`, consistent metadata |
+| Valid offset/page past end | **200 OK** per sample contract | `items: []`; never auto-404 |
+| Missing parent resource | **404 Not Found** when appropriate | Distinct from a 0-item collection |
+| Non-integer or negative `limit` | **400 Bad Request** or `422` | Fix query |
+| `limit` over maximum | **400/422** if rejecting | Or clamp with explicit disclosure |
+| Invalid or mismatched cursor | **400/422** per contract | Never treat as final page |
+| Expired cursor | **400/410** per specific contract | Must start a new traversal session |
+| Missing credentials | **401 Unauthorized** | Authenticate |
+| Insufficient permissions | **403 Forbidden**, or `404` to conceal existence | Never leak items or counts |
+| Rate limit exceeded | **429 Too Many Requests** | Wait per policy/`Retry-After` |
+| Service unavailable | **503 Service Unavailable** | Bounded retry when safe |
 
-Một vài điểm cần nhớ:
+Key reminders:
 
-- **204 No Content** không có body; dùng cho list rỗng là lựa chọn có thể hợp lệ nhưng bất tiện nếu API cần JSON metadata.
-- **206 Partial Content** là status dành cho HTTP Range khi trả một phần representation, **không mặc định** là “trang 2 của JSON list”.
-- **304 Not Modified** có thể xuất hiện khi GET collection được cache và client xác thực bằng `If-None-Match`; 304 **không có body** và client phải dùng biểu diễn đã lưu. Đây là cache validation, **không phải dấu hiệu trang cuối**.
-- Một trang rỗng không nên được mô tả như lỗi server 500. Tập kết quả 0 item là một trạng thái nghiệp vụ hợp lệ nếu query được xử lý thành công.
+- **204 No Content** has no body; valid for empty lists in theory yet awkward if JSON metadata is required.
+- **206 Partial Content** belongs to HTTP Range partial representations, **not** "page 2 of a JSON list."
+- **304 Not Modified** occurs on conditional cached GETs with `If-None-Match`; `304` **has no body** and tells the client to reuse its cached representation. That is cache validation, **not an end-of-list signal**.
+- An empty page should never be reported as a `500` server error. Zero matching items is a normal business state for a successful query.
 
-## 14. Validation và error contract cho tham số phân trang
+## 14. Validation and Error Contract for Pagination Parameters
 
-Một query như:
+A query like:
 
 ~~~text
 GET /v1/orders?limit=-5&offset=abc
 ~~~
 
-có **hai lỗi đầu vào**: page size âm và offset không phải số nguyên. Server nên trả lỗi có thể lập trình được, ví dụ theo RFC 9457:
+has **two input errors**: negative page size and non-integer offset. Return machine-readable errors, such as RFC 9457:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -780,41 +780,41 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/invalid-pagination",
-  "title": "Tham số phân trang không hợp lệ",
+  "title": "Invalid pagination parameters",
   "status": 400,
   "code": "INVALID_PAGINATION",
   "invalidParams": [
-    { "name": "limit", "reason": "Phải là số nguyên trong khoảng 1..100." },
-    { "name": "offset", "reason": "Phải là số nguyên không âm." }
+    { "name": "limit", "reason": "Must be an integer in 1..100." },
+    { "name": "offset", "reason": "Must be a non-negative integer." }
   ]
 }
 ~~~
 
-Các field `code` và `invalidParams` là **phần mở rộng do API minh họa định nghĩa**, không phải member bắt buộc của mọi Problem Details.
+`code` and `invalidParams` are **illustrative API extensions**, not mandatory members of every Problem Details payload.
 
-### 14.1. Kiểm tra đầu vào trước khi query database
+### 14.1. Validate Inputs Before Querying the Database
 
-Server nên:
+The server should:
 
-1. Parse query đúng quy ước, không lấy first/last khi scalar bị lặp mơ hồ.
-2. Kiểm tra `limit`/`offset`/`page` là số nguyên hợp lệ trong khoảng chấp nhận.
-3. Kiểm tra overflow khi tính `(page-1)*pageSize`.
-4. Chỉ cho một chiến lược phân trang trong một request nếu hợp đồng không hỗ trợ trộn.
-5. Xác minh cursor thuộc đúng bộ lọc/sort/tenant và còn hiệu lực.
-6. Kiểm tra quyền, giới hạn filter và giới hạn tải.
-7. Sau đó mới thực hiện truy vấn và dựng metadata.
+1. Parse queries per convention, rejecting ambiguous repeated scalar parameters.
+2. Validate `limit`/`offset`/`page` are integers within allowed bounds.
+3. Guard against overflow when computing `(page-1)*pageSize`.
+4. Permit only one pagination strategy per request unless mixing is explicitly supported.
+5. Verify cursors match filters/sort/tenant and have not expired.
+6. Enforce permissions, filter caps, and load budgets.
+7. Only then execute the query and build metadata.
 
-### 14.2. Không biến input sai thành empty result
+### 14.2. Never Turn Invalid Input into an Empty Result
 
-Ví dụ `limit=abc` hoặc cursor bị tamper **không phải “không có kết quả”**. Nếu server trả 200 `items: []`, client có thể hiểu sai rằng đồng bộ đã hoàn tất và bỏ qua lỗi. Cần trả status/error code để client biết phải sửa request hoặc khởi động lại pagination session.
+`limit=abc` or a tampered cursor **does not mean "no results."** Returning `200` `items: []` fools clients into thinking synchronization succeeded cleanly. Return an error status/code so the client fixes the request or restarts its pagination session.
 
-### 14.3. Hành vi thay đổi limit là một phần của hợp đồng
+### 14.3. Changing `limit` Behavior Affects the Contract
 
-Nếu trước đây `maxLimit=500` nhưng sau đó giảm thành 100, những client gửi 500 có thể bắt đầu nhận 422 (chính sách reject) hoặc chỉ nhận 100 item (chính sách clamp). Đây là **thay đổi có thể phá vỡ client**, đặc biệt nếu client tăng offset theo giá trị đã yêu cầu. Cần thử nghiệm client cũ, thông báo chính sách và có giai đoạn chuyển tiếp phù hợp.
+Lowering `maxLimit` from `500` to `100` breaks clients sending `500`—they suddenly receive `422` (if rejecting) or only `100` items (if clamping). That is a **potentially breaking change**, especially if clients increment offsets by requested values. Test legacy clients, announce changes, and provide a transition period.
 
-## 15. OpenAPI 3.1: hợp đồng mẫu cho trang có và không có kết quả
+## 15. OpenAPI 3.1: Sample Contract for Populated and Empty Pages
 
-Ví dụ rút gọn cho endpoint dùng **offset pagination**:
+Abbreviated example for an **offset-paginated** endpoint:
 
 ~~~yaml
 openapi: 3.1.0
@@ -824,12 +824,12 @@ info:
 paths:
   /v1/orders:
     get:
-      summary: Liệt kê đơn theo offset
+      summary: List orders with offset
       description: >
-        limit mặc định 20, tối đa 100; nếu limit vượt 100 trả lỗi.
-        Offset bắt đầu từ 0. Tập hợp rỗng và trang vượt cuối trả
-        200 với items: []. hasNext chỉ phản ánh trạng thái truy vấn
-        tại thời điểm được xử lý, không bảo đảm snapshot.
+        Default limit 20, max 100; limit above 100 returns an error.
+        Offset starts at 0. Empty collections and past-the-end pages
+        return 200 with items: []. hasNext reflects query state at
+        processing time and does not guarantee a snapshot.
       parameters:
         - name: limit
           in: query
@@ -854,7 +854,7 @@ paths:
             enum: [CONFIRMED, CANCELLED, SHIPPED]
       responses:
         "200":
-          description: Trang dữ liệu, có thể không có item
+          description: Result page, possibly empty
           content:
             application/json:
               schema:
@@ -887,18 +887,18 @@ paths:
                       hasNext:
                         type: boolean
         "400":
-          description: Tham số không hợp lệ
+          description: Invalid parameter
         "422":
-          description: Giá trị vượt ràng buộc của API
+          description: Value exceeds API constraints
         "429":
-          description: Vượt hạn mức
+          description: Rate limit exceeded
 ~~~
 
-Đây là **ví dụ OpenAPI chưa hoàn chỉnh**: cần bổ sung security scheme, response lỗi Problem Details, mã nghiệp vụ, pagination filters và ví dụ endpoint thực tế. OpenAPI nêu kiểu/giới hạn, nhưng **server phải thực thi validation**; không thể chỉ viết `maximum: 100` rồi mặc định framework chặn.
+This **OpenAPI snippet is incomplete**: add security schemes, Problem Details error responses, business codes, pagination filters, and concrete examples. OpenAPI declares types/bounds, yet **the server must enforce validation**; never write `maximum: 100` assuming frameworks reject automatically.
 
-### 15.1. Một phiên bản khác dùng cursor
+### 15.1. Cursor-Based Variant
 
-Nếu chọn cursor pagination, có thể mô tả request như:
+For cursor pagination, declare request parameters:
 
 ~~~yaml
 parameters:
@@ -915,10 +915,10 @@ parameters:
     required: false
     schema:
       type: string
-    description: Opaque cursor do API phát hành; không tự giải mã.
+    description: API-issued opaque cursor; do not decode.
 ~~~
 
-Schema response có thể dùng:
+Response schema:
 
 ~~~yaml
 type: object
@@ -942,13 +942,13 @@ properties:
         type: [string, "null"]
 ~~~
 
-Nếu công bố `hasNext=true` mà `nextCursor=null`, API cần giải thích vì sao và client xử lý thế nào. Còn theo hợp đồng minh họa ở bài này, hai trường **phải nhất quán**.
+If an API returns `hasNext=true` alongside `nextCursor=null`, it must explain why and how clients proceed. Under this lesson's illustrative contract, the two fields **must stay consistent**.
 
-## 16. Thuật toán client duyệt hết các trang
+## 16. Client Algorithm to Traverse All Pages
 
-Một client tải trang thường cần biết ba điều: **trang có data không**, **còn trang nữa không**, và **request có lỗi không**.
+A paging client needs to know three things: **does the page have data**, **are more pages left**, and **did the request error**.
 
-### 16.1. Với cursor: tin nextCursor hơn đoán từ số item
+### 16.1. With Cursors: Trust `nextCursor` Over Item Count
 
 ~~~text
 cursor = NONE
@@ -983,11 +983,11 @@ while true:
         stopAndInvestigateUnexpectedPaginationLoop()
 ~~~
 
-Ví dụ là **pseudocode**; cú pháp `<cursor-if-any>` là ký hiệu chú thích, không phải URI thật. Trong code production, dùng URL builder để encode cursor, giới hạn deadline và có cơ chế xử lý checkpoint an toàn. Bộ `seenIds` chỉ là phương án minh họa chống xử lý trùng; trên tập rất lớn, có thể cần lưu trạng thái theo batch/DB hoặc xử lý idempotent thay vì giữ mọi ID trong RAM.
+This is **pseudocode**; `<cursor-if-any>` is placeholder notation, not a real URI. In production, use URL builders to encode cursors, enforce deadlines, and persist checkpoints safely. `seenIds` illustrates duplicate prevention; for huge sets, persist state in batches/DB or use idempotent handlers rather than holding all IDs in RAM.
 
-**Quan trọng:** nếu trang trả `items=[]` nhưng `hasNext=true` theo một hợp đồng đặc biệt, client cần xử lý theo quy tắc đó hoặc báo bất thường. Không tự vòng lặp vô hạn vì cursor không đổi.
+**Important:** if a page returns `items=[]` with `hasNext=true` under a special contract, handle per that contract or flag anomalies—never loop forever on an unchanging cursor.
 
-### 16.2. Với offset: dùng effective limit và hasNext
+### 16.2. With Offset: Use Effective Limit and `hasNext`
 
 ~~~text
 offset = 0
@@ -1010,77 +1010,77 @@ while true:
     offset = offset + effectiveLimit
 ~~~
 
-Nếu API **clamp limit** mà client vẫn cộng `requestedLimit=500` trong khi server chỉ trả 100, client có thể bỏ qua 400 item ở giữa. Hãy dùng **effective limit** hoặc, tốt hơn, `nextOffset`/link do server cấp nếu hợp đồng hỗ trợ.
+If the API **clamps limits** and the client keeps adding `requestedLimit=500` when the server returned 100, the client skips 400 items per step. Advance by **effective limit**—or better, follow server-issued `nextOffset`/links if supported.
 
-Offset tăng theo effective limit giả định server cung cấp các trang có chiều rộng logic bằng effective limit, **không phải** theo số item mà client tự lọc tại frontend. Nếu client nhận 100 item và chỉ hiển thị 20 do tự lọc, nó vẫn cần dịch offset theo trang server để không đọc trùng.
+Incrementing by effective limit assumes the server stepped by `effectiveLimit` logically, **not** by however many items the client kept after frontend filtering. Even if the client displays only 20 of 100 items, advance offset by the server's page step to avoid re-reading items.
 
-### 16.3. Không biến trang rỗng thành lỗi retry
+### 16.3. Never Treat Empty Pages as Retryable Errors
 
-Nếu GET trả **200 + `items=[]` + `hasNext=false`**, đây là hoàn thành bình thường, không phải lý do gọi lại liên tục.
+If GET returns **200 + `items=[]` + `hasNext=false`**, traversal succeeded normally—do not retry continuously.
 
-Nếu GET trả **400/422** do cursor sai, client cần sửa hoặc khởi động phiên duyệt mới; không retry cùng cursor mãi.
+If GET returns **400/422** for an invalid cursor, fix the request or restart traversal; never retry the broken cursor forever.
 
-Nếu GET trả **429**, giảm tốc và dùng `Retry-After` khi có; **503** có thể cần retry có giới hạn, phù hợp với chính sách API. Các lỗi không được âm thầm chuyển thành “hết trang”.
+If GET returns **429**, throttle and honor `Retry-After` if present; **503** may warrant bounded retries per API policy. Never silently convert errors into "end of list."
 
-## 17. Hiệu năng của giới hạn trang và phép đếm
+## 17. Performance of Page Size Limits and Counting
 
-Một `limit` nhỏ thường giảm kích thước response nhưng tăng số request để đọc hết collection. Một `limit` quá lớn giảm số request nhưng có thể làm tăng độ trễ mỗi lần, bộ nhớ và nguy cơ timeout.
+Small `limit` shrinks responses yet increases round trips to read the whole collection. Huge `limit` cuts round trips yet raises per-call latency, memory, and timeout risk.
 
-Cần cân bằng:
+Balance the trade-offs:
 
-| Yếu tố | Limit quá nhỏ | Limit quá lớn |
+| Factor | Too-Small `limit` | Too-Large `limit` |
 | --- | --- | --- |
-| Số request | Nhiều | Ít hơn |
-| Kích thước mỗi body | Nhỏ | Lớn |
-| Độ trễ trả trang đầu | Có thể thấp | Có thể cao |
-| Rủi ro timeout/gián đoạn | Nhỏ cho mỗi trang | Lớn cho từng request |
-| Bộ nhớ client/server | Thường thấp | Có thể cao |
-| Chi phí kết nối và authentication | Tăng khi nhiều request | Giảm số request nhưng tăng lượng dữ liệu từng lần |
-| Khả năng điều tiết lưu lượng | Dễ chia nhỏ | Có thể tạo đỉnh tải |
+| Request count | High | Lower |
+| Payload size per call | Small | Large |
+| First-page latency | Often low | Often high |
+| Timeout / interruption risk | Low per page | High per request |
+| Client / server memory | Usually low | Potentially high |
+| Connection & auth overhead | Grows with many requests | Fewer requests, heavier per-call work |
+| Traffic smoothing | Easier to pace | Can create load spikes |
 
-Không chọn `maxLimit` chỉ từ số item; item có thể có quan hệ nặng, chứa dữ liệu lồng và thay đổi kích thước theo filter. Có thể cần **projection/field selection**, batch export hoặc giới hạn đặc thù cho từng endpoint.
+Never pick `maxLimit` solely from item count; items may expand heavy relationships, contain nested objects, and vary wildly in byte size across filters. Consider **projection/field selection**, batch exports, or per-endpoint limits.
 
-### 17.1. Offset lớn có thể tốn kém
+### 17.1. Large Offsets Can Be Costly
 
-Truy vấn `OFFSET 100000 LIMIT 20` có thể buộc database duyệt/bỏ qua nhiều hàng trước khi trả 20 hàng, tùy DBMS, index và query plan. Cursor/keyset thường hiệu quả hơn cho feed rất lớn khi điều kiện sắp xếp phù hợp.
+`OFFSET 100000 LIMIT 20` can force the database to walk/skip many rows before returning 20, depending on DBMS, indexes, and query plan. Cursor/keyset pagination scales better for very large feeds under compatible sorts.
 
-Nhưng cursor không phải luôn tốt hơn: giao diện muốn nhảy tới trang số 83 và cần tổng số trang có thể thuận tiện với offset/page-number, nếu dữ liệu và tải cho phép.
+Still, cursors are not always superior: UIs jumping directly to page 83 and displaying page totals fit offset/page-number well when data size and load allow.
 
-### 17.2. Limit + 1 cũng phải có giới hạn
+### 17.2. `Limit + 1` Must Also Be Bounded
 
-Nếu cần xác định `hasNext`, chỉ lấy thêm **một bản ghi** so với effective limit. Không nên lấy toàn bộ 1 triệu đơn vào memory rồi cắt thành 20 phần tử. Hãy đẩy việc lọc, sắp xếp, phân quyền và giới hạn vào tầng dữ liệu phù hợp.
+When detecting `hasNext`, fetch just **one extra record** beyond the effective limit. Never load all 1 million orders into memory and slice 20. Push filtering, sorting, authorization, and limits down into the data layer.
 
-### 17.3. Không tính totalCount bằng cách tải hết danh sách nếu không cần
+### 17.3. Do Not Compute `totalCount` by Fetching All Pages Unnecessarily
 
-Client chỉ cần nút “Xem thêm” thì có thể dùng `hasNext`/cursor. Việc tải toàn bộ trang để tự đếm ở frontend làm tốn băng thông và tăng rủi ro lỗi, đặc biệt với data thay đổi liên tục.
+If the client only needs a "Load more" button, `hasNext`/cursor suffices. Fetching every page solely to count rows on the frontend wastes bandwidth and invites drift on mutating data.
 
-## 18. Bảo mật: kết quả rỗng và metadata cũng có thể rò rỉ thông tin
+## 18. Security: Empty Results and Metadata Can Still Leak Information
 
-Một response không có item **vẫn có thể tiết lộ thông tin**:
+Even a response with zero items **can disclose sensitive information**:
 
-- `totalCount` của bản ghi thuộc tenant khác.
-- `hasNext` phản ánh sự tồn tại của bản ghi caller không có quyền.
-- `nextCursor` chứa ID nội bộ, timestamp hoặc định danh tenant chưa được bảo vệ.
-- Query phân trang trong URL chứa token hoặc thông tin cá nhân và bị ghi log.
-- Cache dùng chung trả trang dữ liệu theo quyền của người dùng khác.
+- `totalCount` including another tenant's records.
+- `hasNext` revealing existence of records the caller cannot access.
+- `nextCursor` exposing unencrypted internal IDs, timestamps, or tenant identifiers.
+- Pagination query params putting tokens or PII into URLs logged by proxies.
+- Shared caches serving another user's authorized pages.
 
-Các biện pháp:
+Safeguards:
 
-1. **Phân quyền trước hoặc trong truy vấn dữ liệu**, không chỉ lọc item sau khi đếm.
-2. `totalCount`, `hasNext` và `nextCursor` phải xét đúng **phạm vi quyền của caller**.
-3. Cursor nên opaque, có kiểm tra tính toàn vẹn/chữ ký hoặc tham chiếu server-side được xác thực, kèm thời hạn và ràng buộc cần thiết.
-4. Không coi cursor là credential; vẫn kiểm tra authentication/authorization với mỗi request.
-5. Giới hạn `limit`, `offset`, số filter và độ dài URI để tránh lạm dụng tài nguyên.
-6. Với dữ liệu cá nhân, dùng `Cache-Control: private`/`no-store` theo chính sách; không để shared cache dùng nhầm response giữa các danh tính.
-7. Không tự trả metadata tổng toàn bộ dữ liệu mà người dùng không có quyền xem.
-8. Dùng parameterized queries và schema validation để không biến sort/filter/offset thành nguy cơ injection.
-9. Theo dõi các mẫu truy vấn tuần tự quá nhanh và áp dụng rate limit khi cần.
+1. **Enforce authorization before or inside the data query**, never merely filtering items after counting.
+2. `totalCount`, `hasNext`, and `nextCursor` must reflect only the **caller's authorized scope**.
+3. Cursors should be opaque, integrity-checked/signed or authenticated server-side references, with TTL and scope bindings.
+4. Never treat cursors as credentials; re-verify auth/permissions on every call.
+5. Cap `limit`, `offset`, filter counts, and URI length to prevent resource abuse.
+6. For private data, set `Cache-Control: private`/`no-store` per policy; prevent shared caches from mixing identities.
+7. Never expose global system-wide counts to callers lacking permission.
+8. Use parameterized queries and schema validation so sort/filter/offset never enable injection.
+9. Monitor rapid sequential scraping patterns and apply rate limits as needed.
 
-**Empty list không đồng nghĩa tài nguyên không tồn tại và cũng không đồng nghĩa người gọi có quyền thấy toàn bộ collection.** Server cần tách quyền truy cập collection và tập item mà người gọi được phép nhận.
+**An empty list means neither that the resource doesn't exist nor that the caller can see the whole collection.** Separate collection-access permission from item visibility.
 
-## 19. Tình huống tích hợp: đồng bộ đơn hàng từ hệ thống B
+## 19. Integration Scenario: Syncing Orders from System B
 
-Giả sử A đồng bộ đơn hàng đã xác nhận từ B bằng cursor. B đặt giới hạn:
+Suppose A syncs confirmed orders from B via cursors. B enforces:
 
 ~~~text
 defaultLimit = 20
@@ -1088,9 +1088,9 @@ maxLimit     = 100
 requestedLimit = 10
 ~~~
 
-Ở thời điểm bắt đầu duyệt, có **23 đơn** phù hợp bộ lọc và phạm vi quyền. Để dễ mô tả, giả sử dữ liệu **không thay đổi** trong suốt ba request.
+At traversal start, **23 orders** match the filter and permission scope. For clarity, assume data **stays static** across three calls.
 
-### 19.1. Trang đầu
+### 19.1. First Page
 
 ~~~http
 GET /v1/orders?status=CONFIRMED&limit=10 HTTP/1.1
@@ -1125,9 +1125,9 @@ Cache-Control: private, no-store
 }
 ~~~
 
-`cursor-after-010` là **chuỗi minh họa**, không phải cách xây cursor được khuyến nghị. Trong API thật, cursor phải được tạo và xác minh ở server, client chỉ chuyển lại nguyên giá trị.
+`cursor-after-010` is an **illustrative string**, not a recommended cursor construction. In real APIs, servers generate and verify cursors while clients pass them back verbatim.
 
-### 19.2. Trang giữa
+### 19.2. Middle Page
 
 ~~~http
 GET /v1/orders?status=CONFIRMED&limit=10&cursor=cursor-after-010 HTTP/1.1
@@ -1161,7 +1161,7 @@ Content-Type: application/json
 }
 ~~~
 
-### 19.3. Trang cuối chỉ có 3 phần tử
+### 19.3. Final Page with Only 3 Items
 
 ~~~http
 GET /v1/orders?status=CONFIRMED&limit=10&cursor=cursor-after-020 HTTP/1.1
@@ -1188,11 +1188,11 @@ Content-Type: application/json
 }
 ~~~
 
-A dừng vì **server đã xác nhận không còn trang kế tiếp**, không phải vì gặp lỗi hoặc thiếu dữ liệu.
+A stops because **the server confirmed no next page exists**, not due to an error or missing data.
 
-### 19.4. Nếu query không có kết quả
+### 19.4. When the Query Matches Zero Items
 
-Nếu A chỉ yêu cầu các đơn có `status=CANCELLED` và không có đơn nào trong phạm vi:
+If A requests `status=CANCELLED` and none exist in scope:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1209,140 +1209,140 @@ Content-Type: application/json
 }
 ~~~
 
-A hoàn tất bình thường, có thể ghi “0 đơn được đồng bộ” thay vì báo “API bị lỗi”.
+A finishes cleanly, recording "0 orders synced" rather than reporting an "API failure."
 
-### 19.5. Nếu dữ liệu thay đổi trong khi duyệt
+### 19.5. When Data Mutates During Traversal
 
-Trường hợp có đơn mới hoặc đơn bị xóa/chuyển trạng thái giữa các trang, A cần tuân theo **cam kết consistency của B**. Nếu yêu cầu đồng bộ đầy đủ và chính xác, hai hệ thống phải chọn snapshot, watermark/change feed hoặc đối soát theo ID. `hasNext=false` chỉ nói không còn trang sau theo **trạng thái truy vấn đã đánh giá**, không thể thay thế cơ chế nhận mọi thay đổi trong tương lai.
+If orders are created, deleted, or change status between pages, A must follow **B's consistency commitment**. For strict completeness, both systems should use snapshots, watermarks/change feeds, or ID-level reconciliation. `hasNext=false` only means no further pages exist for **the evaluated query state**—it cannot substitute for receiving future mutations.
 
-## 20. Những ngộ nhận thường gặp
+## 20. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “limit là số item server bắt buộc phải trả.” | Limit là kích thước tối đa/mục tiêu theo hợp đồng; trang cuối có thể ít hơn |
-| “Mỗi trang có đúng limit item thì chắc chắn còn trang sau.” | Trang cuối có thể đầy; cần `hasNext`/next link hoặc lookahead |
-| “Danh sách rỗng là 404.” | Collection hợp lệ có thể có 0 item; thường trả 200 + `[]` |
-| “Trang vượt cuối là lỗi server.” | Offset/page hợp lệ vượt cuối thường trả 200 + empty items |
-| “204 tốt hơn 200 vì ít byte.” | 204 không có body, mất metadata và tạo nhánh xử lý riêng |
-| “206 là status chuẩn cho mọi trang thứ hai.” | 206 gắn với HTTP Range, không mặc định cho JSON pagination |
-| “totalCount bắt buộc luôn có.” | Có thể tốn kém hoặc không cần; cursor thường chỉ cần next token |
-| “totalCount=0 nghĩa là chưa tính count.” | 0 là giá trị thực; unknown nên có biểu diễn riêng |
-| “Không cần sort nếu database trả theo ID.” | Không ORDER BY thì thứ tự không được hợp đồng đảm bảo |
-| “createdAt là đủ để sắp xếp duy nhất.” | Có thể trùng timestamp; cần tie-breaker ổn định |
-| “Cursor tự giải quyết mọi dữ liệu thay đổi.” | Cần xem sort key, snapshot và consistency |
-| “Cursor là một offset được mã hóa Base64.” | Có thể chứa nhiều trạng thái và ràng buộc; client phải coi opaque |
-| “Đổi maxLimit không ảnh hưởng client.” | Có thể làm client lỗi hoặc bỏ sót item nếu offset cộng sai |
-| “Nếu page size là 100, next offset luôn bằng returnedCount.” | Phải theo effective limit/next link và chính sách trả trang |
-| “hasNext chỉ cần so items.length với limit.” | Trang đầy vẫn có thể là trang cuối; nên dùng lookahead hoặc cơ chế khác |
-| “GET 200 không có item nghĩa là hệ thống không có đơn nào.” | Có thể do filter, quyền hoặc trang vượt cuối |
-| “Mọi người dùng xem cùng một totalCount.” | Count cần theo phạm vi phân quyền và bộ lọc |
-| “Vượt max thì server tự clamp là chuyện nội bộ.” | Là hành vi hợp đồng cần mô tả và phản ánh effective limit |
-| “Cứ gặp empty page thì retry đến khi có item.” | Empty result bình thường không phải lỗi hạ tầng |
+| "`limit` is the exact item count the server must return." | `limit` is the max/target page size per contract; final pages can have fewer |
+| "Any page with `limit` items definitely has another page." | The final page can be completely full; check `hasNext`/next link or lookahead |
+| "An empty list should return `404`." | Valid collections can contain 0 items; normally return `200` + `[]` |
+| "Paging past the end is a server error." | Valid past-the-end offsets/pages normally return `200` + empty items |
+| "`204` beats `200` because it saves bytes." | `204` has no body, strips metadata, and forces special client branches |
+| "`206` is the standard status for every page 2." | `206` is for HTTP Range, not default JSON pagination |
+| "`totalCount` is always required." | Often costly or unneeded; cursors usually need only next tokens |
+| "`totalCount=0` means count wasn't computed." | `0` is a real count; unknown counts need a distinct representation |
+| "No sort needed if the DB returns by ID." | Without `ORDER BY`, ordering is not contractually guaranteed |
+| "`createdAt` alone guarantees unique order." | Timestamps collide; add a stable tie-breaker |
+| "Cursors solve all mutating-data issues." | Must still evaluate sort keys, snapshots, and consistency |
+| "A cursor is just a Base64-encoded offset." | Can hold complex state and bindings; clients must treat as opaque |
+| "Changing `maxLimit` won't affect clients." | Can break clients or skip items if offsets increment wrongly |
+| "If page size is 100, next offset always equals `returnedCount`." | Follow effective limit / next link and pagination rules |
+| "`hasNext` just checks `items.length == limit`." | Full pages can still be last; use lookahead or equivalent |
+| "`GET 200` with 0 items means the system has zero orders." | Could be filters, permissions, or past-the-end paging |
+| "All users see the same `totalCount`." | Counts must respect permission scopes and filters |
+| "Silent clamping when over max is an internal detail." | It is contractual behavior that must disclose effective limit |
+| "Retry empty pages until items appear." | Normal empty results are not infrastructure errors |
 
-## 21. Ma trận kiểm thử chấp nhận
+## 21. Acceptance Test Matrix
 
-| Kiểm thử | Kết quả mong đợi của hợp đồng mẫu |
+| Test | Expected Result Under Sample Contract |
 | --- | --- |
-| Không có `limit` | Áp dụng mặc định 20 |
-| `limit=1` | Hợp lệ, tối đa 1 item |
-| `limit=100` | Hợp lệ, tối đa 100 item |
-| `limit=101` | Trả lỗi theo chính sách reject, không clamp ngầm |
-| `limit=0` / `limit=-1` | Trả lỗi validation |
-| `limit=abc` / `limit=` | Trả lỗi parse/validation |
-| `limit=10&limit=20` | Từ chối scalar lặp |
-| `offset=-1` | Lỗi vì offset phải không âm |
-| `offset=0, limit=10` với 23 item | Trả 10, `hasNext=true` |
-| `offset=10, limit=10` với 23 item | Trả 10, `hasNext=true` |
-| `offset=20, limit=10` với 23 item | Trả 3, `hasNext=false` |
-| `offset=30, limit=10` với 23 item | Trả 200, `items=[]`, `hasNext=false` |
-| Tổng 20 item, trang thứ hai 10 item | `hasNext=false` dù trang đầy |
-| Tổng 0 item | 200, `items=[]`, `returnedCount=0` |
-| Filter không khớp item nào | 200, `items=[]`, không phải 404 |
-| Parent ID không tồn tại | 404 theo chính sách tài nguyên cha |
-| Cursor sai chữ ký/khác bộ lọc | Lỗi riêng, không trả empty result |
-| Cursor hết hạn | Lỗi có thể lập trình, yêu cầu khởi động lại phiên |
-| Page size yêu cầu khác effective limit | Metadata phản ánh giới hạn thực áp dụng |
-| 2 item trùng createdAt | Tie-breaker đảm bảo thứ tự xác định |
-| Bản ghi được thêm giữa hai trang offset | Kiểm thử hành vi consistency, phát hiện khả năng lặp/bỏ sót |
-| Count không được tính | Không trả `totalCount=0` giả |
-| Người dùng thiếu quyền | Không lộ item, count hoặc cursor ngoài quyền |
-| Request quá nhanh | 429 theo rate limit, client tuân thủ retry |
-| Response lỗi 503 | Client xử lý lỗi có giới hạn, không coi là hết trang |
+| Omitted `limit` | Applies default 20 |
+| `limit=1` | Valid, at most 1 item |
+| `limit=100` | Valid, at most 100 items |
+| `limit=101` | Rejected per reject policy, never clamped silently |
+| `limit=0` / `limit=-1` | Validation error |
+| `limit=abc` / `limit=` | Parse/validation error |
+| `limit=10&limit=20` | Rejects duplicate scalar |
+| `offset=-1` | Error since offset must be non-negative |
+| `offset=0, limit=10` on 23 items | Returns 10, `hasNext=true` |
+| `offset=10, limit=10` on 23 items | Returns 10, `hasNext=true` |
+| `offset=20, limit=10` on 23 items | Returns 3, `hasNext=false` |
+| `offset=30, limit=10` on 23 items | Returns `200`, `items=[]`, `hasNext=false` |
+| 20 total items, page 2 has 10 items | `hasNext=false` despite full page |
+| 0 total items | `200`, `items=[]`, `returnedCount=0` |
+| Filter matches 0 items | `200`, `items=[]`, not `404` |
+| Nonexistent parent ID | `404` per parent-resource policy |
+| Invalid signature / wrong-filter cursor | Explicit error, never empty result |
+| Expired cursor | Machine-readable error prompting restart |
+| Requested page size != effective limit | Metadata reflects actual applied limit |
+| 2 items with identical `createdAt` | Tie-breaker ensures deterministic order |
+| Record inserted between offset pages | Consistency test reveals duplicate/omission behavior |
+| Count not computed | Never returns fake `totalCount=0` |
+| Unauthorized user | Never leaks items, counts, or out-of-scope cursors |
+| Too-frequent requests | `429` per rate limit, client honors retry |
+| `503` error response | Client performs bounded retry rather than treating as end-of-list |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Collection có 23 item, `limit=10`, `offset=20`. Server trả bao nhiêu item và `hasNext` là gì?
+**Question 1.** A collection has 23 items, `limit=10`, `offset=20`. How many items does the server return and what is `hasNext`?
 
-**Trả lời:** Trả 3 item; `hasNext=false` nếu dữ liệu ổn định và không còn item phù hợp.
+**Answer:** Returns 3 items; `hasNext=false` assuming static data and no further matching items.
 
-**Câu 2.** Collection có chính xác 20 item và `limit=10`. Trang thứ hai có đủ 10 item. Có chắc còn trang ba không?
+**Question 2.** A collection has exactly 20 items and `limit=10`. Page 2 returns all 10 items. Is page 3 guaranteed to exist?
 
-**Trả lời:** Không. Đây có thể là trang cuối đầy. Server nên xác định bằng lookahead `limit+1`, count phù hợp hoặc cơ chế khác và trả `hasNext=false`.
+**Answer:** No. That can be a full final page. The server should check via `limit+1` lookahead, accurate counting, or equivalent and return `hasNext=false`.
 
-**Câu 3.** Client yêu cầu `limit=500`, server chỉ hỗ trợ tối đa 100. Hai chính sách chính là gì?
+**Question 3.** A client sends `limit=500`, while the server allows at most 100. What are the two main policies?
 
-**Trả lời:** Từ chối với lỗi validation rõ ràng hoặc clamp xuống 100 rồi công bố **effective limit**. Hợp đồng phải chọn một chính sách, không được thay đổi âm thầm.
+**Answer:** Reject with a clear validation error, or clamp to 100 and publish **effective limit**. The contract must pick one policy and never change silently.
 
-**Câu 4.** `GET /orders?status=CANCELLED` không có item. Nên trả 404 hay 200?
+**Question 4.** `GET /orders?status=CANCELLED` matches zero items. Return `404` or `200`?
 
-**Trả lời:** Với collection hợp lệ, thường trả **200 OK** kèm `items: []` và metadata. 404 thường dành cho tài nguyên không tồn tại hoặc bị che giấu, không phải bộ lọc trả 0 kết quả.
+**Answer:** For a valid collection, normally return **`200 OK`** with `items: []` and metadata. `404` is generally for nonexistent or concealed resources, not filters returning 0 matches.
 
-**Câu 5.** Cursor response cuối có `items.length=10` và `nextCursor=null`. Client có nên gọi tiếp vì trang đầy không?
+**Question 5.** A final cursor response has `items.length=10` and `nextCursor=null`. Should the client keep calling because the page is full?
 
-**Trả lời:** Không. Theo hợp đồng có `nextCursor=null`/ `hasNext=false`, đó là trang cuối, dù đủ 10 item.
+**Answer:** No. Under a contract with `nextCursor=null` / `hasNext=false`, that is the final page despite having 10 items.
 
-**Câu 6.** Tại sao chỉ `ORDER BY created_at DESC` có thể chưa đủ cho phân trang ổn định?
+**Question 6.** Why can `ORDER BY created_at DESC` alone be insufficient for stable pagination?
 
-**Trả lời:** Các item có thể trùng timestamp. Cần tie-breaker duy nhất như `id DESC`, và giữ cùng thứ tự trên tất cả trang.
+**Answer:** Items can share timestamps. Add a unique tie-breaker such as `id DESC` and preserve that exact ordering across all pages.
 
-**Câu 7.** Client nhận 200 `items: []` nhưng thực tế đang dùng cursor đã hết hạn. Server có nên xem đây là kết quả hợp lệ?
+**Question 7.** A client receives `200` `items: []` when actually passing an expired cursor. Should the server treat that as valid?
 
-**Trả lời:** Không. Cursor không hợp lệ/hết hạn là **lỗi request hoặc trạng thái phiên duyệt**, cần mã lỗi rõ thay vì ngụy trang thành trang cuối.
+**Answer:** No. An invalid/expired cursor is a **request or session-state error** needing an explicit error code rather than masquerading as a final page.
 
-**Câu 8.** API trả `totalCount=0` khi chưa thực hiện phép đếm. Vì sao nguy hiểm?
+**Question 8.** An API returns `totalCount=0` without actually counting. Why is that dangerous?
 
-**Trả lời:** Client sẽ hiểu không có item nào, dừng duyệt hoặc báo cáo sai. Unknown phải được biểu diễn khác số 0 thực.
+**Answer:** Clients assume zero items exist, stop paging, or misreport. Unknown counts must be represented differently from true 0.
 
-**Câu 9.** Tại sao offset pagination có thể thấy item lặp dù client cộng đúng `offset += limit`?
+**Question 9.** Why can offset pagination repeat items even when the client adds `offset += limit` properly?
 
-**Trả lời:** Dữ liệu có thể được thêm/xóa/sắp xếp lại giữa các request. Offset là vị trí trong một tập biến động; cần xét cursor/snapshot khi muốn giảm rủi ro.
+**Answer:** Data can be inserted, deleted, or reordered between requests. Offset indexes a mutating set; consider cursors or snapshots to reduce that risk.
 
-**Câu 10.** Một response có 0 item nhưng `hasNext=true`. Client nên làm gì?
+**Question 10.** A response has 0 items yet `hasNext=true`. What should the client do?
 
-**Trả lời:** Kiểm tra hợp đồng. Với thiết kế minh họa ở bài này, đó là **bất thường** cần xử lý có giới hạn, không tiếp tục gọi vô hạn. Với hệ thống có ngữ nghĩa đặc biệt, phải tuân theo tài liệu cụ thể và phát hiện loop.
+**Answer:** Check the contract. Under this lesson's illustrative design, that is an **anomaly** requiring bounded handling rather than infinite retries. In systems defining special empty-intermediate-page semantics, follow those rules with loop detection.
 
-## 23. Checklist thiết kế collection, trang cuối và kết quả rỗng
+## 23. Checklist for Collection, Final Page, and Empty Results Design
 
-- [ ] **Default limit, maximum limit và phạm vi giá trị** được công bố.
-- [ ] Hợp đồng nêu rõ **reject** hay **clamp** khi client vượt max.
-- [ ] Khi clamp, response thể hiện **effective limit** hoặc cung cấp next link do server tạo.
-- [ ] `limit=0`, số âm, số thực, chuỗi rỗng, scalar lặp và overflow được xử lý nhất quán.
-- [ ] Đã chọn **offset/page-number** hoặc **cursor**, không trộn mơ hồ.
-- [ ] `page` bắt đầu từ 0 hay 1, `offset` bắt đầu từ 0, được mô tả rõ.
-- [ ] Trang cuối có **ít hơn limit** và trang cuối **đúng bằng limit** đều có tín hiệu kết thúc đúng.
-- [ ] `hasNext` được tính từ kết quả có filter và quyền đúng, không dựa vào item không được phép xem.
-- [ ] Nếu có `nextCursor`, `nextOffset` hoặc Link, chúng **nhất quán** với `hasNext`.
-- [ ] Collection rỗng và trang vượt cuối trả **200 + `items: []`** theo hợp đồng, không ngầm xem là lỗi.
-- [ ] Parent không tồn tại được phân biệt với parent có collection rỗng.
-- [ ] Cursor không hợp lệ/hết hạn có **mã lỗi riêng**, không bị biến thành empty result.
-- [ ] `totalCount` là exact, estimated hay omitted được công bố rõ; giá trị 0 không bị dùng thay unknown.
-- [ ] `totalPages` với `totalCount=0` có quy ước nhất quán.
-- [ ] Sorting có **tie-breaker ổn định** và giữ nguyên filter/sort trong một phiên duyệt.
-- [ ] Đã công bố mức **consistency** khi dữ liệu được thêm, xóa hoặc cập nhật giữa các trang.
-- [ ] Nếu cần đồng bộ đủ lịch sử, có snapshot/watermark/change feed hoặc cơ chế đối soát.
-- [ ] Page size, filter, tenant và quyền được ràng buộc phù hợp khi dùng cursor.
-- [ ] Query và phép count có index/giới hạn tải phù hợp; không load toàn bộ rồi cắt bằng RAM.
-- [ ] Cache, dữ liệu cá nhân và `totalCount` không rò rỉ dữ liệu ngoài quyền.
-- [ ] OpenAPI, ví dụ response và kiểm thử hợp đồng mô tả đầy đủ **200 trang rỗng, 200 trang cuối, lỗi cursor và limit**.
-- [ ] Client không suy đoán còn trang chỉ từ `items.length == limit`; không retry empty page như lỗi.
-- [ ] Thay đổi default/max limit, cách đánh số trang hoặc metadata được đánh giá như **thay đổi tương thích API**.
+- [ ] **Default limit, maximum limit, and valid ranges** are published.
+- [ ] Contract explicitly chooses **reject** vs. **clamp** when clients exceed max.
+- [ ] When clamping, responses expose **effective limit** or server-built `next` links.
+- [ ] `limit=0`, negatives, floats, empty strings, duplicate scalars, and overflow are handled consistently.
+- [ ] **Offset/page-number** vs. **cursor** is chosen cleanly without ambiguous mixing.
+- [ ] Whether `page` is 0- or 1-based and `offset` is 0-based is clearly documented.
+- [ ] Both partial final pages and **full** final pages emit accurate termination signals.
+- [ ] `hasNext` is computed from properly filtered and authorized rows, never unauthorized items.
+- [ ] `nextCursor`, `nextOffset`, and `Link` headers stay **consistent** with `hasNext`.
+- [ ] Empty collections and past-the-end pages return **`200` + `items: []`** per contract rather than treating as errors.
+- [ ] Nonexistent parents are distinguished from parents with empty child collections.
+- [ ] Invalid/expired cursors return **distinct error codes**, never empty results.
+- [ ] Whether `totalCount` is exact, estimated, or omitted is explicit; 0 never stands in for unknown.
+- [ ] `totalPages` when `totalCount=0` follows a consistent rule.
+- [ ] Sorting has a **stable tie-breaker**, keeping filters/sort fixed per traversal session.
+- [ ] **Consistency** under inserts, deletes, and updates between pages is published.
+- [ ] Full historical sync requirements use snapshots/watermarks/change feeds or reconciliation.
+- [ ] Page size, filters, tenant, and permissions bind properly to cursors.
+- [ ] Queries and counts use indexes and load bounds rather than loading everything into RAM.
+- [ ] Caches, personal data, and `totalCount` never leak unauthorized data.
+- [ ] OpenAPI, response examples, and contract tests cover **`200` empty page, `200` final page, cursor errors, and limit errors**.
+- [ ] Clients never infer more pages solely from `items.length == limit` and never retry empty pages as errors.
+- [ ] Changes to default/max limits, page numbering, or metadata are evaluated as **API compatibility changes**.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-**Một trang là một phần của collection, không phải một lời hứa có đủ số phần tử theo `limit`.** API phải cho biết **giới hạn kích thước thực tế**, **cách nhận diện trang cuối** và **cách biểu diễn kết quả rỗng** để client không tự đoán.
+**A page is a slice of a collection, not a promise of `limit` items.** APIs must state **effective size limits**, **how the final page is signaled**, and **how empty results are represented** so clients never guess.
 
-Với endpoint collection thông thường, **200 OK + `items: []`** là cách rõ ràng để biểu diễn query thành công nhưng không có phần tử. **Trang cuối có thể đầy đúng page size**; do đó tín hiệu `hasNext=false`, `nextCursor=null` hoặc thiếu next link theo hợp đồng đáng tin hơn việc đếm item trên một trang. **404** là vấn đề nhận diện/quyền của tài nguyên, **204** không có body, và **206** không mặc định dùng cho JSON pagination.
+For standard collection endpoints, **`200 OK` + `items: []`** cleanly expresses a successful query with zero items. **The final page can be completely full**; therefore contractual `hasNext=false`, `nextCursor=null`, or absent `next` links are far more reliable than counting items on a page. **`404`** reflects resource identification/authorization, **`204`** carries no body, and **`206`** is not a default for JSON pagination.
 
-Khi thiết kế API tích hợp, cần công bố và kiểm thử thêm **sorting, filter, count, consistency, phân quyền, hiệu năng, cache, retry và khả năng tương thích**. Có như vậy, hệ thống khác mới biết chính xác khi nào tiếp tục lấy dữ liệu, khi nào dừng bình thường và khi nào phải sửa request hay đối soát.
+In integration APIs, also document and test **sorting, filtering, counting, consistency, authorization, performance, caching, retries, and compatibility**. Then external systems know precisely when to keep fetching, when to stop normally, and when to fix requests or reconcile.
 
-**Tài liệu tham khảo định hướng:** RFC 9110 (*HTTP Semantics*, GET và status codes); RFC 9111 (*HTTP Caching*); RFC 8288 (*Web Linking*, quan hệ `next`); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1 (Parameters, schemas và responses). Các URI, giới hạn, ID và chính sách trong bài là ví dụ học tập; cần xác nhận với hợp đồng và dữ liệu thực tế trước khi triển khai.
+**Guidance references:** RFC 9110 (*HTTP Semantics*, GET and status codes); RFC 9111 (*HTTP Caching*); RFC 8288 (*Web Linking*, `next` relation); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1 (Parameters, schemas, and responses). All URIs, limits, IDs, and policies here are educational examples; validate against real contracts and workloads before production deployment.

@@ -1,33 +1,33 @@
-# Lựa chọn RowSet hoặc ánh xạ sang đối tượng ứng dụng
+# Choosing Between RowSet and Mapping to Application Objects
 
-## 1. Hai cách mang kết quả truy vấn ra khỏi tầng JDBC
+## 1. Two Ways to Carry Query Results Out of the JDBC Layer
 
-Trong ứng dụng Java sử dụng **JDBC** để truy cập cơ sở dữ liệu quan hệ, tầng repository thường lấy `Connection` từ `DataSource`, thực thi câu SQL tham số hóa bằng `PreparedStatement` và đọc các hàng từ `ResultSet`. Vấn đề thiết kế xuất hiện khi tầng nghiệp vụ, giao diện hoặc tác vụ xử lý cần **sử dụng dữ liệu sau khi repository đã đóng kết nối**.
+In Java applications using **JDBC** to access relational databases, the repository layer typically obtains a `Connection` from a `DataSource`, executes parameterized SQL with `PreparedStatement`, and reads rows from a `ResultSet`. A design question arises when the business layer, UI, or background task needs to **use the data after the repository has already closed the connection**.
 
-Có hai cách chính:
+There are two primary approaches:
 
-1. **RowSet ngoại tuyến (*disconnected RowSet*)**, điển hình là `CachedRowSet`: chép các hàng và metadata của một `ResultSet` vào đối tượng có giao diện con trỏ giống JDBC. Tầng gọi có thể duyệt, di chuyển con trỏ và, với một số triển khai, chỉnh sửa bản sao dữ liệu mà không giữ kết nối DB mở.
-2. **Ánh xạ thành đối tượng ứng dụng**: đọc từng hàng và tạo `record`, DTO hoặc domain object, chẳng hạn `List<WorkOrderView>`; tầng nghiệp vụ làm việc với mô hình Java thay vì các tên cột và phương thức `ResultSet`.
+1. **Offline RowSet (*disconnected RowSet*)**, typically `CachedRowSet`: copies the rows and metadata of a `ResultSet` into an object with a JDBC-like cursor interface. The caller can iterate, move the cursor, and—with some implementations—edit the copy without keeping a DB connection open.
+2. **Mapping to application objects**: reads each row and constructs a `record`, DTO, or domain object, such as `List<WorkOrderView>`; the business layer works with Java models rather than column names and `ResultSet` methods.
 
-Cả hai đều có thể tách dữ liệu đã đọc khỏi vòng đời kết nối. Nhưng chúng có **hợp đồng, chi phí và mức phụ thuộc vào lược đồ** rất khác nhau.
+Both can decouple fetched data from the connection lifecycle. However, they have very different **contracts, overhead, and schema coupling**.
 
-Ví dụ: hệ thống quản lý đơn công việc cần liệt kê hàng trăm đơn để xem ngoại tuyến, đôi khi chỉnh sửa trạng thái rồi gửi thay đổi. Một công cụ quản trị dữ liệu chung có thể muốn hiển thị các cột động; một dịch vụ nghiệp vụ lại cần kiểu dữ liệu rõ ràng và quy tắc trạng thái. Hai nhu cầu này không nhất thiết nên dùng cùng một kiểu kết quả.
+For example, a work-order management system may need to list hundreds of orders for offline viewing, occasionally editing statuses and submitting changes. A generic data administration tool may want to render dynamic columns; a business service needs strong types and state rules. These two needs do not necessarily call for the same return type.
 
-**Mục tiêu bài học:** phân biệt `CachedRowSet` với `ResultSet` và `JdbcRowSet`; đánh giá lựa chọn RowSet hoặc DTO/domain object; viết ví dụ với `DataSource`, `PreparedStatement`, `ResultSet` và `RowSetProvider`; hiểu vòng đời tài nguyên, bộ nhớ, dữ liệu lỗi thời, đồng bộ và xung đột; áp dụng một quy trình ra quyết định có thể kiểm thử.
+**Lesson objectives:** distinguish `CachedRowSet` from `ResultSet` and `JdbcRowSet`; evaluate choosing a RowSet versus a DTO/domain object; write examples with `DataSource`, `PreparedStatement`, `ResultSet`, and `RowSetProvider`; understand resource lifecycles, memory, stale data, synchronization, and conflicts; and apply a testable decision process.
 
-## 2. RowSet là gì và loại nào thực sự ngoại tuyến?
+## 2. What Is RowSet and Which Types Are Truly Offline?
 
-`javax.sql.RowSet` là giao diện JDBC mở rộng `java.sql.ResultSet`, cho phép các thành phần hoạt động với mô hình tập hàng. Các giao diện triển khai phổ biến nằm trong gói `javax.sql.rowset`.
+`javax.sql.RowSet` is a JDBC interface extending `java.sql.ResultSet`, enabling components to work with a row-set model. Common implementation interfaces live in the `javax.sql.rowset` package.
 
-| Loại | Đặc tính quan trọng | Có thể tách kết nối? | Tình huống phù hợp |
+| Type | Key Characteristics | Can Disconnect? | Suitable Scenarios |
 |---|---|---|---|
-| `JdbcRowSet` | Bọc một `ResultSet` kết nối trực tiếp, cung cấp giao diện RowSet và sự kiện | **Không** theo ý nghĩa snapshot ngoại tuyến; cần kết nối khi thao tác | Thành phần cần cursor JDBC có kết nối và RowSet listener |
-| `CachedRowSet` | Lưu bản sao hàng và metadata trong bộ nhớ; cho phép duyệt khi đã đóng connection | **Có** sau khi nạp dữ liệu | Ảnh chụp kết quả nhỏ/vừa, công cụ xem bảng, thao tác tạm thời |
-| `WebRowSet` | Mở rộng `CachedRowSet` với khả năng đọc/ghi biểu diễn XML | **Có** | Trao đổi theo hợp đồng XML đã kiểm soát; lưu ý dữ liệu nhạy cảm |
-| `FilteredRowSet` | Mở rộng `WebRowSet`, lọc các hàng ở phía Java theo `Predicate` | **Có** | Lọc hiển thị sau khi đã nạp; không thay thế `WHERE` về bảo mật |
-| `JoinRowSet` | Kết hợp các RowSet theo cột khớp theo khả năng triển khai | Thường hoạt động trên dữ liệu đã nạp | Ghép các tập dữ liệu nhỏ cho công cụ hỗ trợ; không thay thế SQL JOIN quy mô lớn |
+| `JdbcRowSet` | Wraps a live connected `ResultSet`, providing the RowSet interface and events | **No** in the sense of an offline snapshot; needs a connection while operating | Components needing a connected JDBC cursor and RowSet listeners |
+| `CachedRowSet` | Stores a copy of rows and metadata in memory; allows traversal after closing connection | **Yes** once data is loaded | Small/medium result snapshots, table viewers, temporary edits |
+| `WebRowSet` | Extends `CachedRowSet` with XML read/write representation | **Yes** | Exchange under controlled XML contracts; watch sensitive data |
+| `FilteredRowSet` | Extends `WebRowSet`, filtering rows in Java via `Predicate` | **Yes** | Display filtering after loading; does not replace `WHERE` for security |
+| `JoinRowSet` | Combines RowSets by match columns per implementation support | Usually operates on loaded data | Joining small datasets in support tools; does not replace large-scale SQL JOINs |
 
-JDK cung cấp cơ chế tạo RowSet qua `RowSetProvider.newFactory()`:
+The JDK provides RowSet creation via `RowSetProvider.newFactory()`:
 
 ```java
 import javax.sql.rowset.CachedRowSet;
@@ -39,47 +39,47 @@ RowSetFactory factory = RowSetProvider.newFactory();
 CachedRowSet snapshot = factory.createCachedRowSet();
 JdbcRowSet connected = factory.createJdbcRowSet();
 
-// Hai đối tượng mới tạo chưa chứa dữ liệu.
-// Cần đóng tài nguyên đúng lúc sau khi sử dụng.
+// Both newly created objects contain no data yet.
+// Close resources promptly after use.
 snapshot.close();
 connected.close();
 ```
 
-Các lớp chuẩn thuộc module Java `java.sql.rowset` khi dùng Java modular. Đừng đồng nhất mọi `RowSet` với một snapshot ngoại tuyến: **`JdbcRowSet` vẫn dựa vào kết nối**, trong khi `CachedRowSet` giữ các hàng được sao chép để tiếp tục đọc sau khi `Connection` ban đầu đóng.
+The standard classes belong to Java module `java.sql.rowset` when using modular Java. Never equate every `RowSet` with an offline snapshot: **`JdbcRowSet` still relies on a connection**, whereas `CachedRowSet` retains copied rows for continued reading after the original `Connection` closes.
 
-### Đặc điểm của `CachedRowSet`
+### Characteristics of `CachedRowSet`
 
-`CachedRowSet` thường cung cấp:
+`CachedRowSet` typically provides:
 
-- Các thao tác con trỏ như `next()`, `beforeFirst()`, `absolute()` và getter như `getString()`, `getBigDecimal()`.
-- Thông tin cột qua `ResultSetMetaData`, giúp thành phần hiển thị bảng động mà không cần một kiểu Java định sẵn cho mỗi câu truy vấn.
-- Bản sao hàng trên phía Java; việc duyệt không cần giữ `Connection` nạp dữ liệu ban đầu đang mở.
-- Hỗ trợ đánh dấu chỉnh sửa cục bộ và API đồng bộ qua `acceptChanges()` khi được cấu hình, nhưng việc đồng bộ **không tự động** xảy ra sau mỗi `updateRow()`.
+- Cursor operations such as `next()`, `beforeFirst()`, `absolute()`, and getters like `getString()`, `getBigDecimal()`.
+- Column information via `ResultSetMetaData`, letting UI components render dynamic tables without defining a Java type per query.
+- A Java-side copy of rows; traversal does not require keeping the initial loading `Connection` open.
+- Support for tracking local edits and a sync API via `acceptChanges()` when configured, though syncing **does not happen automatically** on every `updateRow()`.
 
-Đây là công cụ quản lý **dữ liệu quan hệ dạng bảng**. Nó không tự chuyển hàng thành domain object, không xác thực mọi quy tắc nghiệp vụ và không đảm bảo rằng dữ liệu vẫn mới so với DB.
+It is a tool for managing **tabular relational data**. It does not automatically turn rows into domain objects, enforce all business rules, or guarantee data stays fresh relative to the DB.
 
-## 3. So sánh trực tiếp: RowSet và đối tượng ứng dụng
+## 3. Direct Comparison: RowSet vs. Application Objects
 
-| Tiêu chí | `CachedRowSet` | `List<DTO>` / `List<record>` / domain object |
+| Criterion | `CachedRowSet` | `List<DTO>` / `List<record>` / Domain Object |
 |---|---|---|
-| Cách truy cập | Tên/chỉ số cột, getter JDBC, con trỏ có trạng thái | Thuộc tính/phương thức Java có kiểu rõ ràng |
-| Phụ thuộc lược đồ SQL | Tương đối trực tiếp: nhãn cột và kiểu SQL đi theo snapshot | Lớp ánh xạ cô lập thay đổi cột khỏi các tầng khác |
-| Tính tiện lợi cho bảng cột động | Cao, có `ResultSetMetaData` | Cần thiết kế DTO động hoặc cấu trúc bảng riêng |
-| Kiểm tra bất biến nghiệp vụ | Không tự cung cấp | Có thể kiểm tra ngay tại constructor/factory của domain object |
-| Dữ liệu sau khi đóng kết nối | Có, nếu đã populate đầy đủ | Có, nếu đã sao chép đủ giá trị cần dùng |
-| Sửa dữ liệu cục bộ | Có API `updateXxx()`/`updateRow()`, tùy RowSet | Thường tạo object mới hoặc lệnh thay đổi rõ ràng |
-| Đẩy sửa đổi về DB | Cần `acceptChanges()` và cấu hình đồng bộ; có giới hạn driver/provider | Repository thực thi SQL `UPDATE ... WHERE ...` theo nghiệp vụ |
-| Khả năng tuần tự hóa | Một số RowSet hỗ trợ serialization/XML nhưng rủi ro tương thích và lộ dữ liệu | DTO có thể được chuyển thành JSON/API schema theo hợp đồng riêng |
-| Tính an toàn khi dùng chung | Con trỏ và trạng thái chỉnh sửa là mutable; không mặc định an toàn đa luồng | Record/DTO bất biến dễ dùng chung hơn, nếu trường bên trong cũng bất biến |
-| Bộ nhớ | Lưu dữ liệu dạng bảng, metadata và có thể cả trạng thái gốc/phần thay đổi | Chỉ giữ những trường bạn ánh xạ, tùy mô hình |
-| API nghiệp vụ ổn định | Dễ lộ chi tiết JDBC ra tầng trên | Dễ giữ ranh giới rõ giữa persistence và domain |
-| Dữ liệu rất lớn | Không phù hợp nếu nạp toàn bộ vào RAM | `List` toàn bộ cũng không phù hợp; cần phân trang/stream xử lý từng phần |
+| Access style | Column name/index, JDBC getters, stateful cursor | Strongly typed Java properties/methods |
+| SQL schema coupling | Relatively direct: column labels and SQL types travel with snapshot | Mapping layer isolates column changes from upper layers |
+| Convenience for dynamic columns | High, includes `ResultSetMetaData` | Requires dynamic DTOs or custom table structures |
+| Business invariant validation | Not provided automatically | Can be enforced right in domain object constructors/factories |
+| Data after connection closes | Yes, if fully populated | Yes, if all needed values were copied |
+| Local data edits | Has `updateXxx()`/`updateRow()`, depending on RowSet | Usually creates new objects or explicit update commands |
+| Pushing edits back to DB | Requires `acceptChanges()` and sync setup; driver/provider limits apply | Repository executes business-specific SQL `UPDATE ... WHERE ...` |
+| Serialization | Some RowSets support Java serialization/XML, with compatibility and exposure risks | DTOs convert cleanly to JSON/API schemas under explicit contracts |
+| Safe sharing | Cursor and edit state are mutable; not thread-safe by default | Immutable records/DTOs are easier to share if fields are also immutable |
+| Memory | Stores tabular data, metadata, and possibly original/delta state | Holds only the fields you map, depending on model |
+| Stable business API | Easily leaks JDBC details to upper layers | Keeps clean boundary between persistence and domain |
+| Very large datasets | Unsuitable if loading everything into RAM | Full `List` is also unsuitable; needs pagination/chunked streaming |
 
-Không có quy tắc “RowSet luôn chậm” hay “record luôn tốt hơn”. Chi phí phụ thuộc số hàng, số cột, dữ liệu lớn trong từng cột, logic của ứng dụng, khả năng đồng bộ và cách driver tạo `ResultSet`. Tuy nhiên, với ứng dụng nghiệp vụ Java thông thường, **đối tượng ứng dụng thường dễ kiểm soát và bảo trì hơn**, còn `CachedRowSet` hữu ích khi tầng gọi thực sự cần mô hình bảng/con trỏ.
+There is no universal rule that "RowSet is always slow" or "records are always better." Cost depends on row count, column count, large column payloads, application logic, sync capability, and how the driver builds `ResultSet`. Still, for typical Java business applications, **application objects are usually easier to control and maintain**, while `CachedRowSet` is useful when the caller genuinely needs a table/cursor model.
 
-## 4. Một mô hình dữ liệu dùng chung cho hai cách đọc
+## 4. A Shared Data Model for Both Approaches
 
-Giả sử cơ sở dữ liệu có bảng:
+Assume the database has this table:
 
 ```sql
 CREATE TABLE work_orders (
@@ -92,15 +92,15 @@ CREATE TABLE work_orders (
 );
 ```
 
-Dữ liệu ví dụ:
+Sample data:
 
 | `id` | `tenant_id` | `title` | `status` | `total_amount` | `version` |
 |---:|---:|---|---|---:|---:|
-| 101 | 7 | Kiểm tra hợp đồng | `OPEN` | 125.50 | 2 |
-| 102 | 7 | Đối soát chứng từ | `IN_REVIEW` | 300.00 | 5 |
-| 201 | 8 | Duyệt báo cáo | `OPEN` | 78.00 | 1 |
+| 101 | 7 | Contract review | `OPEN` | 125.50 | 2 |
+| 102 | 7 | Document reconciliation | `IN_REVIEW` | 300.00 | 5 |
+| 201 | 8 | Report approval | `OPEN` | 78.00 | 1 |
 
-Ứng dụng cần lấy **các đơn thuộc tenant 7**, và chỉ cần bốn cột cho danh sách:
+The application needs **work orders belonging to tenant 7**, selecting only four columns for the list:
 
 ```sql
 SELECT id, status, total_amount, version
@@ -109,13 +109,13 @@ WHERE tenant_id = ?
 ORDER BY id;
 ```
 
-Cột `tenant_id` được dùng để **lọc ở database**. RowSet hoặc DTO chỉ chứa các hàng đã được DB trả về. Không được tải đơn của tất cả tenant rồi sử dụng `FilteredRowSet` hoặc Java `stream().filter(...)` làm cơ chế **phân quyền duy nhất**: dữ liệu không được phép có thể đã được tải vào bộ nhớ từ trước.
+The `tenant_id` column is used to **filter in the database**. The RowSet or DTO contains only rows returned by the DB. Never load orders for all tenants and use `FilteredRowSet` or Java `stream().filter(...)` as the **sole authorization mechanism**: unauthorized data would already have been loaded into memory.
 
-Từ cùng câu `SELECT` này, ta có thể chọn `CachedRowSet` hoặc `List<WorkOrderView>`.
+From this same `SELECT`, we can choose `CachedRowSet` or `List<WorkOrderView>`.
 
-## 5. Cách A: dùng `CachedRowSet` để giữ snapshot ngoại tuyến
+## 5. Approach A: Using `CachedRowSet` for an Offline Snapshot
 
-Repository sau dùng `PreparedStatement` tham số hóa, lấy dữ liệu từ `ResultSet` rồi gọi `populate(rs)`. Sau khi populate xong, kết nối và statement được đóng, còn `CachedRowSet` được trả về cho tầng gọi.
+The following repository uses a parameterized `PreparedStatement`, reads data from `ResultSet`, and calls `populate(rs)`. Once population finishes, the connection and statement are closed, while `CachedRowSet` is returned to the caller.
 
 ```java
 import java.sql.Connection;
@@ -171,16 +171,16 @@ public final class WorkOrderRepository {
 }
 ```
 
-**Diễn biến tài nguyên:**
+**Resource sequence:**
 
-1. `RowSetProvider` tạo một `CachedRowSet` trống.
-2. `ps.setLong(1, tenantId)` gắn tenant đã được xác thực vào câu `SELECT`.
-3. `executeQuery()` trả `ResultSet` còn gắn với `Connection`.
-4. `snapshot.populate(rs)` sao chép **toàn bộ kết quả truy vấn** cần thiết vào đối tượng RowSet.
-5. `ResultSet`, `PreparedStatement` và `Connection` được đóng khi ra khỏi khối `try-with-resources`.
-6. Tầng gọi nhận `snapshot` để tiếp tục duyệt **mà không cần connection cũ**; tầng gọi chịu trách nhiệm đóng `snapshot` khi xong.
+1. `RowSetProvider` creates an empty `CachedRowSet`.
+2. `ps.setLong(1, tenantId)` binds the verified tenant to the `SELECT`.
+3. `executeQuery()` returns a `ResultSet` still attached to `Connection`.
+4. `snapshot.populate(rs)` copies **the entire required query result** into the RowSet.
+5. `ResultSet`, `PreparedStatement`, and `Connection` close upon exiting `try-with-resources`.
+6. The caller receives `snapshot` to keep iterating **without the old connection**; the caller is responsible for closing `snapshot` when done.
 
-Đọc dữ liệu đã nạp:
+Reading the loaded data:
 
 ```java
 try (CachedRowSet rows = repository.loadSnapshot(7L)) {
@@ -191,18 +191,18 @@ try (CachedRowSet rows = repository.loadSnapshot(7L)) {
                 rows.getBigDecimal("total_amount");
         long version = rows.getLong("version");
 
-        // Hiển thị / tính toán với bản sao dữ liệu hiện tại.
+        // Display / compute using current copy of data.
     }
 
-    rows.beforeFirst(); // Duyệt lại nếu cần.
+    rows.beforeFirst(); // Re-traverse if needed.
 }
 ```
 
-Đoạn code giả định `repository` là một `WorkOrderRepository` đã được khởi tạo. Hàng snapshot vẫn là **hàng dạng bảng**: tầng gọi phải biết tên cột `"id"`, `"status"`, `"total_amount"` và `"version"`. Với cột nullable dùng getter nguyên thủy như `getLong()`, cần gọi `wasNull()` ngay sau getter; trong ví dụ, `id` và `version` đã được khai báo `NOT NULL`.
+This snippet assumes `repository` is an initialized `WorkOrderRepository`. Snapshot rows remain **tabular rows**: the caller must know column names `"id"`, `"status"`, `"total_amount"`, and `"version"`. For nullable columns read with primitive getters like `getLong()`, call `wasNull()` right after the getter; in our example, `id` and `version` are declared `NOT NULL`.
 
-### 5.1. RowSet hữu ích khi cột có thể thay đổi
+### 5.1. RowSet Is Helpful When Columns Can Vary
 
-Trong một công cụ xem kết quả SQL do nhân viên vận hành được phân quyền sử dụng, số cột và tên cột có thể khác giữa các báo cáo. `CachedRowSet` giữ `ResultSetMetaData`, nhờ vậy có thể vẽ bảng mà không định nghĩa record mới cho từng truy vấn:
+In an SQL result-viewer tool used by authorized operations staff, column counts and names may vary across reports. `CachedRowSet` preserves `ResultSetMetaData`, making it possible to render tables without defining a new record per query:
 
 ```java
 java.sql.ResultSetMetaData columns = rows.getMetaData();
@@ -211,21 +211,21 @@ int numberOfColumns = columns.getColumnCount();
 for (int i = 1; i <= numberOfColumns; i++) {
     String label = columns.getColumnLabel(i);
     int jdbcType = columns.getColumnType(i);
-    // Dùng nhãn/kiểu để cấu hình thành phần hiển thị.
+    // Use label/type to configure UI rendering component.
 }
 ```
 
-Tuy nhiên, metadata chỉ mô tả kết quả truy vấn, **không tự lọc dữ liệu nhạy cảm**. Cần kiểm soát câu SQL được phép chạy, danh sách cột, tenant, quyền truy cập và số hàng tối đa **trước khi populate**.
+However, metadata only describes query results and **does not automatically filter sensitive data**. Control allowed SQL queries, column lists, tenant scope, permissions, and row limits **before `populate`**.
 
-### 5.2. Không tự coi RowSet là dữ liệu mới nhất
+### 5.2. Never Treat RowSet as the Latest Data
 
-Giả sử tenant 7 tải đơn `101` với `status = OPEN` và `version = 2`, rồi kết nối đóng. Trong lúc người dùng chỉnh sửa, một transaction khác chuyển đơn sang `CANCELLED` và tăng version lên `3`. Bản `CachedRowSet` vẫn phản ánh ảnh chụp khi nạp; việc con trỏ cuộn được không khiến nó tự nhận thay đổi của DB.
+Suppose tenant 7 loads order `101` with `status = OPEN` and `version = 2`, then closes the connection. While the user edits, another transaction transitions the order to `CANCELLED` and increments version to `3`. The `CachedRowSet` copy still reflects the snapshot at load time; cursor scrollability does not make it observe DB changes.
 
-> **Snapshot ngoại tuyến không đồng nghĩa với bảo đảm tính mới.** Mỗi lần dùng snapshot để quyết định cập nhật, phải kiểm tra lại các điều kiện nghiệp vụ khi ghi dữ liệu vào cơ sở dữ liệu.
+> **An offline snapshot does not guarantee freshness.** Whenever using a snapshot to decide an update, re-verify business preconditions when writing to the database.
 
-## 6. Cách B: ánh xạ ResultSet sang record hoặc DTO
+## 6. Approach B: Mapping `ResultSet` to a Record or DTO
 
-Nếu tầng trên cần các thuộc tính rõ ràng và không nên biết cú pháp JDBC, hãy chuyển dữ liệu sang đối tượng Java ngay trong repository.
+If upper layers need explicit properties and should remain unaware of JDBC syntax, convert rows into Java objects directly inside the repository.
 
 ```java
 import java.math.BigDecimal;
@@ -247,9 +247,9 @@ public record WorkOrderView(
 }
 ```
 
-`WorkOrderView` là **read model/DTO**, không phải đối tượng trực tiếp phụ trách mọi thao tác nghiệp vụ. Trong trường hợp này, các trường `String` và `BigDecimal` là bất biến nên record có thể được sử dụng thuận tiện ở nhiều tầng mà không mang theo con trỏ mutable. Nếu muốn domain object đầy đủ, có thể dùng enum trạng thái và thêm phương thức kiểm tra bất biến/điều kiện chuyển trạng thái.
+`WorkOrderView` is a **read model/DTO**, not an object directly responsible for all business operations. Here `String` and `BigDecimal` fields are immutable, so the record passes safely across layers without carrying a mutable cursor. If you want a full domain object, use a status enum and add methods enforcing invariants and state transitions.
 
-Tiếp tục trong `WorkOrderRepository` ở mục trước, thêm phương thức:
+Continuing in `WorkOrderRepository` from the previous section, add a method:
 
 ```java
 import java.sql.Connection;
@@ -286,31 +286,31 @@ public List<WorkOrderView> loadViews(long tenantId)
 }
 ```
 
-Khi phương thức trả về, `ResultSet`, `PreparedStatement` và `Connection` đã được đóng. Tầng nghiệp vụ xử lý danh sách `WorkOrderView` như dữ liệu Java:
+When the method returns, `ResultSet`, `PreparedStatement`, and `Connection` are already closed. The business layer handles the `WorkOrderView` list as plain Java data:
 
 ```java
 List<WorkOrderView> orders = repository.loadViews(7L);
 
 for (WorkOrderView order : orders) {
     if ("OPEN".equals(order.status())) {
-        // Dùng dữ liệu đã ánh xạ cho quy tắc hiển thị/nghiệp vụ.
+        // Use mapped data for display/business rules.
     }
 }
 ```
 
-**Lợi ích của cách ánh xạ:**
+**Benefits of mapping:**
 
-- Tầng gọi không phụ thuộc tên cột như `"total_amount"`; cách chuyển đổi SQL → Java nằm ở repository.
-- Có vị trí tập trung để xử lý `NULL`, `BigDecimal`, ngày giờ, enum và validation.
-- API dịch vụ rõ hơn: `List<WorkOrderView>` mô tả ý nghĩa dữ liệu tốt hơn một cursor tổng quát.
-- Có thể tạo DTO khác nhau cho màn hình danh sách, chi tiết hoặc API mà không trả dư các cột nhạy cảm.
-- Dễ kiểm thử logic nghiệp vụ với record/DTO tự tạo, không cần dựng một `ResultSet` giả.
+- The caller does not depend on column names such as `"total_amount"`; SQL -> Java conversion stays inside the repository.
+- Provides a central place to handle `NULL`, `BigDecimal`, dates/times, enums, and validation.
+- Clearer service APIs: `List<WorkOrderView>` expresses data semantics better than a generic cursor.
+- Distinct DTOs can be tailored for list views, detail views, or APIs without exposing extra sensitive columns.
+- Business logic is easy to unit-test with hand-constructed records/DTOs without mocking a `ResultSet`.
 
-**Chi phí đánh đổi:** phải duy trì mã mapping và sửa DTO khi nghiệp vụ thay đổi. Nếu biểu diễn một báo cáo có hàng trăm cột động, việc tạo một record mới cho mỗi truy vấn có thể không phù hợp; khi đó RowSet hoặc mô hình bảng động có thể tiện hơn.
+**Trade-offs:** you must maintain mapping code and update DTOs when business requirements evolve. If rendering a report with hundreds of dynamic columns, defining a new record per query may be impractical; in such cases a RowSet or dynamic table model may be more convenient.
 
-### 6.1. Không đồng nhất DTO với domain entity
+### 6.1. Do Not Equate a DTO with a Domain Entity
 
-Một DTO chỉ ghi lại dữ liệu cần hiển thị; domain object có thể phải bảo vệ quy tắc nghiệp vụ. Ví dụ:
+A DTO merely captures data for display; a domain object may need to enforce business rules. For example:
 
 ```java
 enum WorkOrderStatus {
@@ -340,11 +340,11 @@ public record WorkOrder(
 }
 ```
 
-Mã trên minh họa một phần bất biến của domain. Repository có thể chuyển `rs.getString("status")` thành `WorkOrderStatus.valueOf(...)`, và phải có chính sách khi DB chứa trạng thái không nhận diện được. Những kiểm tra ở Java giúp phát hiện dữ liệu không hợp lệ, nhưng **không thay thế ràng buộc DB** hay điều kiện cập nhật SQL.
+This snippet illustrates partial domain invariants. The repository can convert `rs.getString("status")` via `WorkOrderStatus.valueOf(...)`, and should define a policy if the DB contains an unrecognized status. Java-side checks catch invalid data, yet **never replace DB constraints** or conditional SQL updates.
 
-## 7. Cập nhật ngoại tuyến: local change khác hoàn toàn commit DB
+## 7. Offline Updates: Local Changes Differ Completely from DB Commits
 
-`CachedRowSet` có API chỉnh sửa:
+`CachedRowSet` provides an editing API:
 
 ```java
 try (CachedRowSet rows = repository.loadSnapshot(7L)) {
@@ -357,28 +357,28 @@ try (CachedRowSet rows = repository.loadSnapshot(7L)) {
         }
     }
 
-    // Giá trị APPROVED hiện là thay đổi trong RowSet ngoại tuyến;
-    // database chưa được cập nhật bởi updateRow() này.
+    // APPROVED is currently a change inside the offline RowSet;
+    // the database has not been updated by this updateRow().
 
-    rows.restoreOriginal(); // Hủy các thay đổi cục bộ của RowSet.
+    rows.restoreOriginal(); // Discards local RowSet changes.
 }
 ```
 
-**Không nhầm với `ResultSet` cập nhật trực tiếp trên connection:** với `CachedRowSet` đã ngắt kết nối, `updateRow()` ghi thay đổi vào bộ đệm/thông tin thay đổi của RowSet, **không lập tức thực thi SQL lên DB**. `restoreOriginal()` phục hồi dữ liệu gốc trong RowSet theo hợp đồng triển khai, không rollback bất cứ transaction DB nào trước đó.
+**Do not confuse this with an updatable connected `ResultSet`:** on a disconnected `CachedRowSet`, `updateRow()` writes edits into the RowSet's buffer/change tracker and **does not immediately execute SQL against the DB**. `restoreOriginal()` restores original values inside the RowSet per implementation contract; it does not roll back any prior DB transaction.
 
-Để gửi thay đổi về nguồn dữ liệu, `CachedRowSet` có các API `acceptChanges()` hoặc `acceptChanges(Connection)`. Tuy nhiên, cơ chế này dựa vào **`SyncProvider`** và metadata/khả năng của nguồn dữ liệu:
+To push changes back to the data source, `CachedRowSet` offers `acceptChanges()` or `acceptChanges(Connection)`. However, this mechanism relies on **`SyncProvider`** and data-source metadata/capabilities:
 
-- RowSet phải có đủ thông tin để xác định hàng/bảng gốc, khóa hoặc cột cần đồng bộ; snapshot tạo bằng `populate(ResultSet)` không tự bảo đảm rằng provider có thể dựng và gửi cập nhật đúng.
-- Provider có thể cần connection, cấu hình lệnh truy vấn hoặc quyền cập nhật phù hợp.
-- Khi dữ liệu ở DB đã thay đổi kể từ khi nạp, quá trình đồng bộ có thể phát hiện xung đột và ném `SyncProviderException`. Mức phát hiện phụ thuộc provider, bản ghi và cấu hình.
-- Không coi việc gọi `acceptChanges()` là cơ chế kiểm tra toàn bộ quy tắc trạng thái, quyền tenant hoặc optimistic locking của ứng dụng.
-- Phải xác minh cách provider quản lý commit, rollback và connection trước khi đưa vào transaction nghiệp vụ lớn; không tự giả định nó phối hợp hoàn hảo với transaction khác.
+- The RowSet must have enough metadata to identify the base table, keys, or columns to sync; a snapshot created via `populate(ResultSet)` does not automatically guarantee the provider can construct and send valid updates.
+- The provider may need a connection, command configuration, or matching write permissions.
+- When DB data changed since load time, syncing can detect a conflict and throw `SyncProviderException`. Detection depends on the provider, record, and configuration.
+- Do not treat calling `acceptChanges()` as enforcing all application state rules, tenant authorization, or optimistic locking.
+- Verify how the provider manages commit, rollback, and connections before mixing it into a larger business transaction; never assume seamless coordination with other transaction steps.
 
-Vì thế, trong ứng dụng nghiệp vụ, có thể **dùng RowSet để hiển thị/chỉnh sửa tạm thời**, rồi chuyển dữ liệu người dùng xác nhận thành một lệnh cập nhật rõ ràng qua `PreparedStatement`. Cách này giúp điều kiện ở `WHERE` và phạm vi transaction dễ đọc, dễ kiểm soát và dễ kiểm thử.
+Therefore, in business applications, you can **use RowSet for temporary viewing/editing**, then translate user-confirmed edits into an explicit update command via `PreparedStatement`. This keeps `WHERE` conditions and transaction scope readable, controllable, and easy to test.
 
-### 7.1. Dùng phiên bản cũ để cập nhật an toàn
+### 7.1. Using the Old Version for Safe Updates
 
-Ví dụ, khi gửi yêu cầu thay trạng thái của đơn `101`, tầng ứng dụng giữ `version = 2` được đọc lúc ban đầu:
+For example, when submitting a status change for order `101`, the application keeps `version = 2` read initially:
 
 ```sql
 UPDATE work_orders
@@ -390,10 +390,10 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Câu SQL thể hiện ba điều kiện: bản ghi đích, tenant được phép truy cập và trạng thái/phiên bản cũ. Nếu đơn đã đổi sang `CANCELLED` hoặc version thành `3`, lệnh không thỏa điều kiện; trong một số mức cô lập có thể phát sinh lỗi xung đột transaction cần xử lý riêng.
+The SQL enforces three conditions: target record, authorized tenant, and expected prior status/version. If the order already changed to `CANCELLED` or version became `3`, the statement matches no rows; under certain isolation levels, transaction conflict errors may also occur and must be handled separately.
 
 ```java
-// Phương thức trong WorkOrderRepository, dùng một thao tác SQL độc lập.
+// Method in WorkOrderRepository executing an independent SQL operation.
 public boolean approveIfUnchanged(
         long id, long tenantId, long expectedVersion)
         throws SQLException {
@@ -422,44 +422,44 @@ public boolean approveIfUnchanged(
 }
 ```
 
-Mã đơn giản này giả định một `Connection` được quản lý ở chế độ auto-commit cho thao tác độc lập. Nếu thuộc transaction nhiều bước, tầng quản lý transaction phải dùng chung connection và chỉ xác nhận nghiệp vụ sau `commit()` thành công. Khi `count == 0`, không thể biết chắc chỉ từ count rằng “bản ghi không tồn tại”: có thể do tenant, trạng thái hoặc phiên bản không khớp.
+This simple code assumes a `Connection` in auto-commit mode for a standalone operation. If part of a multi-step transaction, the transaction management layer must share one connection and confirm business success only after `commit()` succeeds. When `count == 0`, you cannot tell from the count alone that "the record does not exist": tenant, status, or version may have mismatched.
 
-Tương tự, khi gửi thay đổi từ DTO về DB, đừng đọc phiên bản mới nhất rồi áp đặt nội dung cũ với phiên bản mới. Việc đó vô hiệu hóa cơ chế phát hiện ghi đè vì snapshot người dùng đang giữ thực chất đã lỗi thời.
+Similarly, when sending changes from a DTO back to the DB, never read the latest version and overwrite it with stale content under the new version. Doing so defeats overwrite detection because the user's snapshot was actually stale.
 
-## 8. Chọn theo nhu cầu: một sơ đồ quyết định
+## 8. Choosing by Need: A Decision Flowchart
 
 ```mermaid
 flowchart TD
-    Start["Cần dữ liệu JDBC sau khi đóng Connection"] --> Huge{"Số hàng hoặc payload quá lớn để nạp hết RAM?"}
-    Huge -->|Có| Stream["Phân trang/keyset hoặc xử lý ResultSet từng phần"]
-    Huge -->|Không| Dynamic{"Tầng gọi có cần cột động và con trỏ kiểu ResultSet?"}
-    Dynamic -->|Có| Cached["Xem xét CachedRowSet, giới hạn số hàng/cột"]
-    Dynamic -->|Không| Model["Ánh xạ sang record/DTO/domain object"]
-    Cached --> Sync{"Cần sửa và đẩy dữ liệu về DB?"}
-    Sync -->|Không| Done["Dùng snapshot chỉ đọc, đóng RowSet sau sử dụng"]
-    Sync -->|Có| Update["Ưu tiên lệnh UPDATE có version/điều kiện; chỉ dùng acceptChanges khi provider đã được kiểm thử"]
+    Start["Need JDBC data after closing Connection"] --> Huge{"Row count or payload too big for RAM?"}
+    Huge -->|Yes| Stream["Paginate/keyset or process ResultSet incrementally"]
+    Huge -->|No| Dynamic{"Does caller need dynamic columns and ResultSet-style cursor?"}
+    Dynamic -->|Yes| Cached["Consider CachedRowSet, capping rows/columns"]
+    Dynamic -->|No| Model["Map to record/DTO/domain object"]
+    Cached --> Sync{"Need to edit and push data back to DB?"}
+    Sync -->|No| Done["Use read-only snapshot, close RowSet after use"]
+    Sync -->|Yes| Update["Prefer conditional/versioned UPDATE; use acceptChanges only with a tested provider"]
 ```
 
-Một vài lựa chọn thường gặp:
+Common choices:
 
-| Nhu cầu thực tế | Lựa chọn đề xuất | Lý do |
+| Practical Need | Recommended Option | Reason |
 |---|---|---|
-| API trả danh sách đơn đã chuẩn hóa | `List<WorkOrderView>` | Có hợp đồng kiểu rõ và không lộ chi tiết JDBC |
-| Logic nghiệp vụ chuyển trạng thái | Domain object/command + SQL có điều kiện | Bảo vệ bất biến và phát hiện xung đột |
-| Bảng dữ liệu nội bộ có cột tùy truy vấn | `CachedRowSet` hoặc một mô hình bảng động được kiểm soát | Có metadata cột và API cursor |
-| UI chỉnh sửa ngoại tuyến rồi đồng bộ | DTO/command có version thường dễ kiểm soát; RowSet nếu đã kiểm thử `SyncProvider` | Cần quy trình giải quyết xung đột và xác thực |
-| Biểu diễn RowSet/XML theo hợp đồng cũ | `WebRowSet` khi thật sự cần XML | Không dùng XML như cách trao đổi công khai mặc định |
-| Báo cáo hàng triệu bản ghi | Xử lý dòng dần, phân trang hoặc xuất stream | Không giữ toàn bộ hàng trong `CachedRowSet` hoặc `List` |
-| Ghép bảng SQL phức tạp | SQL `JOIN` rồi ánh xạ DTO phù hợp | DB thực hiện lọc/ghép trước, hạn chế copy dữ liệu |
-| Cache dữ liệu chỉ đọc có hạn dùng | DTO bất biến, hoặc snapshot nếu thật sự cần cursor | Dễ xác định TTL và tránh mutate nhầm |
+| API returning normalized order list | `List<WorkOrderView>` | Clear typed contract without leaking JDBC details |
+| Business logic for state transitions | Domain object/command + conditional SQL | Protects invariants and detects conflicts |
+| Internal data grid with query-dependent columns | `CachedRowSet` or controlled dynamic table model | Provides column metadata and cursor API |
+| Offline editing UI then sync | Versioned DTO/command is usually easier to control; RowSet if `SyncProvider` is tested | Requires conflict resolution and validation |
+| Legacy RowSet/XML representation contract | `WebRowSet` when XML is truly required | Do not use XML as default public interchange |
+| Multi-million-row reports | Incremental row processing, pagination, or streaming export | Do not hold all rows in `CachedRowSet` or `List` |
+| Complex SQL table joins | SQL `JOIN` then map to suitable DTO | DB filters/joins first, avoiding excessive data copying |
+| Read-only cached data with expiration | Immutable DTO, or snapshot if cursor is truly needed | Easy to enforce TTL and prevent accidental mutation |
 
-Tập trung vào **hợp đồng API mà tầng sử dụng cần**, không chọn RowSet chỉ vì nó “có sẵn trong JDBC”, cũng không tạo hàng chục record nếu công cụ thực sự cần khám phá cấu trúc cột động.
+Focus on **the API contract required by the caller**—neither picking RowSet just because it "comes built into JDBC" nor creating dozens of records when a tool genuinely needs to explore dynamic column structures.
 
-## 9. Dữ liệu lớn, bộ nhớ và vòng đời tài nguyên
+## 9. Large Datasets, Memory, and Resource Lifecycle
 
-`CachedRowSet.populate(rs)` sao chép kết quả vào bộ nhớ ứng dụng. Nếu kết quả có một triệu hàng, nhiều cột `BLOB`, `CLOB` hoặc chuỗi lớn, RowSet có thể tiêu thụ bộ nhớ đáng kể; nó còn có thể cần lưu metadata và trạng thái gốc để hỗ trợ cập nhật/đồng bộ.
+`CachedRowSet.populate(rs)` copies results into application memory. If a result has one million rows, many `BLOB`/`CLOB` columns, or long strings, the RowSet can consume substantial memory; it may also retain metadata and original state to support updates/sync.
 
-Nhưng `List<WorkOrderView>` cũng không tự tiết kiệm bộ nhớ khi nạp một triệu object vào RAM. Với kết quả quá lớn, cần thay **chiến lược tải dữ liệu**:
+Yet `List<WorkOrderView>` does not magically save memory when loading one million objects into RAM either. For very large results, change **the loading strategy**:
 
 ```java
 String sql = """
@@ -472,7 +472,7 @@ String sql = """
 try (Connection connection = dataSource.getConnection();
      PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, tenantId);
-    ps.setFetchSize(200); // Gợi ý cho driver; không bảo đảm streaming.
+    ps.setFetchSize(200); // Driver hint; does not guarantee streaming.
 
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
@@ -482,85 +482,85 @@ try (Connection connection = dataSource.getConnection();
                     rs.getBigDecimal("total_amount"),
                     rs.getLong("version")
             );
-            processOneRow(row); // Phác họa callback xử lý một hàng.
+            processOneRow(row); // Application-provided per-row callback sketch.
         }
     }
 }
 ```
 
-`processOneRow(...)` là phương thức/callback do ứng dụng cung cấp, không phải API JDBC. Với dữ liệu thực sự lớn, nên có giới hạn kết quả/phân trang theo khóa chính, timeout, quyền truy cập và kiểm tra độ chậm/khả năng stream của driver. `setFetchSize()` chỉ là gợi ý; một số driver cần cấu hình cursor hoặc transaction riêng để đọc từng đợt.
+`processOneRow(...)` is an application callback/method, not a JDBC API. For truly large datasets, apply primary-key limits/pagination, timeouts, access checks, and verify driver latency/streaming behavior. `setFetchSize()` is only a hint; some drivers need specific cursor or transaction settings to fetch in batches.
 
-### Quy tắc vòng đời
+### Lifecycle Rules
 
-- Không trả trực tiếp `ResultSet` từ phương thức đã đóng `Connection`; con trỏ đó không còn hợp lệ theo hợp đồng JDBC thông thường.
-- Nếu trả `CachedRowSet`, tầng nhận có trách nhiệm `close()` sau sử dụng; không chia sẻ một cursor mutable giữa nhiều luồng đồng thời mà không có thiết kế đồng bộ rõ ràng.
-- Nếu trả `List<record>`, đảm bảo các trường đã sao chép độc lập với `ResultSet`. Với dữ liệu LOB, đừng giữ `Blob`, `Clob` hoặc stream còn phụ thuộc connection đã đóng mà không xử lý vòng đời phù hợp.
-- Tránh giữ transaction mở xuyên suốt thời gian người dùng chỉnh sửa biểu mẫu. Đọc dữ liệu, đóng connection, rồi mở transaction **mới** khi ghi với version/điều kiện.
-- Đối với snapshot, luôn xác định thời gian dữ liệu còn đáng tin và cần làm mới; RowSet không tự biết lúc nào dữ liệu ngoài DB đã đổi.
+- Never return `ResultSet` directly from a method that already closed `Connection`; that cursor is no longer valid under the standard JDBC contract.
+- When returning `CachedRowSet`, the receiver is responsible for calling `close()` after use; never share a mutable cursor across concurrent threads without explicit synchronization.
+- When returning `List<record>`, ensure fields were copied independently of `ResultSet`. For LOB data, do not retain `Blob`, `Clob`, or streams still tied to a closed connection without proper lifecycle handling.
+- Avoid holding transactions open while users edit forms. Read data, close the connection, then open a **new** transaction when writing with version/conditions.
+- For snapshots, always define how long data remains trustworthy and when to refresh; a RowSet does not automatically know when external DB data changed.
 
-## 10. Bảo mật và tính tương thích
+## 10. Security and Compatibility
 
-### 10.1. RowSet không thay thế phân quyền ở truy vấn
+### 10.1. RowSet Does Not Replace Query-Level Authorization
 
-`FilteredRowSet` có thể lọc hàng trong bộ nhớ để hiển thị, nhưng nếu nạp dữ liệu nhiều tenant trước đó, chương trình đã mang dữ liệu trái quyền vào bộ nhớ. Hãy dùng `WHERE tenant_id = ?`, kiểm tra quyền từ ngữ cảnh xác thực và chỉ chọn cột cần thiết **trước khi populate hoặc mapping**.
+`FilteredRowSet` can filter rows in memory for display, but if multi-tenant rows were loaded beforehand, the program has already pulled unauthorized data into memory. Apply `WHERE tenant_id = ?`, check permissions from the authenticated context, and select only needed columns **before populating or mapping**.
 
-Ngoài ra, RowSet có thể chứa giá trị nhạy cảm như email, số tài khoản, token, hoặc dữ liệu tệp trong các cột đã được chọn. Không ghi `CachedRowSet` hoặc toàn bộ DTO vào log chung; chỉ ghi thông tin thao tác, `SQLState` và metadata kỹ thuật đã kiểm soát.
+Furthermore, a RowSet may hold sensitive values like emails, account numbers, tokens, or file contents in selected columns. Never log `CachedRowSet` or entire DTOs wholesale; log only operation IDs, `SQLState`, and controlled technical metadata.
 
-### 10.2. Không tùy tiện serialize RowSet
+### 10.2. Do Not Serialize RowSets Arbitrarily
 
-Các RowSet ngoại tuyến có khả năng serialization hoặc trao đổi XML (đặc biệt `WebRowSet`). Điều đó không có nghĩa nên đưa object Java serialized vào API công khai, session hoặc hệ thống cache mà không kiểm soát:
+Offline RowSets support Java serialization or XML exchange (especially `WebRowSet`). That does not mean you should put Java-serialized objects into public APIs, sessions, or caches without controls:
 
-- Có thể tiết lộ toàn bộ hàng, tên cột và metadata mà người nhận không cần.
-- Thay đổi class/provider/JDK có thể gây khó tương thích qua phiên bản.
-- Deserialization dữ liệu Java không tin cậy có rủi ro bảo mật; không nhận object serialized tùy ý từ client.
-- Một RowSet đã chỉnh sửa có cả trạng thái bản gốc/bản thay đổi; có thể mang dữ liệu cũ hoặc dữ liệu nhạy cảm không chủ đích.
+- Can expose all rows, column names, and metadata unnecessary for the recipient.
+- Class/provider/JDK changes can cause cross-version compatibility issues.
+- Deserializing untrusted Java data carries security risks; never accept arbitrary serialized objects from clients.
+- An edited RowSet carries both original and modified state, potentially leaking stale or unintended sensitive data.
 
-Với API công khai, thường nên ánh xạ sang DTO có schema JSON/Protobuf đã kiểm soát và chỉ xuất các trường người nhận được quyền xem. Nếu buộc phải dùng WebRowSet/XML cho tích hợp cũ, hãy có chính sách lọc cột, giới hạn kích thước, xác thực và kiểm soát truyền tải riêng.
+For public APIs, prefer mapping to DTOs with controlled JSON/Protobuf schemas exporting only authorized fields. If `WebRowSet`/XML is mandated by legacy integration, enforce column filtering, size limits, authentication, and transport security.
 
-### 10.3. Tính di động không đồng nghĩa đồng bộ chắc chắn
+### 10.3. Portability Does Not Guarantee Identical Sync
 
-`CachedRowSet` là API chuẩn, nhưng provider đồng bộ, hành vi `acceptChanges()`, nhận diện khóa chính và xử lý xung đột không phải lúc nào cũng giống nhau. Trước khi dùng tính năng đồng bộ, cần kiểm tra phiên bản JDK, `SyncProvider`, JDBC driver, lược đồ, quyền cập nhật và ràng buộc transaction của ứng dụng.
+`CachedRowSet` is a standard API, yet sync providers, `acceptChanges()` behavior, primary-key detection, and conflict handling are not always identical. Before relying on sync features, test your exact JDK version, `SyncProvider`, JDBC driver, schema, write permissions, and application transaction constraints.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Trả `ResultSet` ra ngoài `try-with-resources` của connection | Tầng gọi dùng con trỏ đã đóng | Chép sang `CachedRowSet` hoặc ánh xạ sang DTO trước khi đóng |
-| Coi `JdbcRowSet` là offline | Vẫn cần connection cho hoạt động dữ liệu | Dùng `CachedRowSet` khi thật sự cần disconnected cursor |
-| Dùng `CachedRowSet` cho kết quả không giới hạn hàng | Tốn RAM, nguy cơ OOM | Phân trang, giới hạn cột/hàng hoặc xử lý từng phần |
-| Dùng `List` và tin rằng luôn ít RAM hơn | Danh sách vẫn giữ toàn bộ dữ liệu | Đo kích thước thực và chọn streaming/paging khi cần |
-| Đọc một snapshot rồi tin trạng thái mãi không đổi | Ghi đè dữ liệu mới hoặc áp dụng quy tắc cũ | Lưu phiên bản và kiểm tra trong `UPDATE ... WHERE ...` |
-| Tưởng `CachedRowSet.updateRow()` tự ghi DB | Thay đổi chỉ còn trong snapshot | Phân biệt local edit và đồng bộ/SQL cập nhật |
-| Gọi `acceptChanges()` mà không xử lý xung đột | Có thể ghi sai hoặc gặp lỗi đồng bộ khó xử lý | Kiểm thử `SyncProvider`, quyền, khóa và chính sách conflict |
-| Trả RowSet thẳng qua API nghiệp vụ | Rò cấu trúc SQL và khó kiểm tra bất biến | Dùng record/DTO/domain object có kiểu rõ |
-| Dùng `FilteredRowSet` thay kiểm tra quyền SQL | Dữ liệu trái quyền đã được tải lên ứng dụng | Thực hiện lọc/ủy quyền trước khi truy vấn |
-| Giữ con trỏ mutable trong cache chia sẻ nhiều luồng | Tranh chấp vị trí cursor, sửa nhầm hàng | Dùng snapshot bất biến hoặc quản lý vòng đời riêng |
-| Chuyển `CLOB`/`BLOB` từ RowSet thành đối tượng phụ thuộc connection | Không đọc được sau khi connection đóng | Sao chép dữ liệu phù hợp hoặc dùng cơ chế streaming có vòng đời rõ |
-| Ghi nguyên RowSet vào log | Có thể lộ toàn bộ hàng và metadata | Log mã thao tác và trường kỹ thuật đã cho phép |
+| Returning `ResultSet` outside connection `try-with-resources` | Caller receives a closed cursor | Copy to `CachedRowSet` or map to DTO before closing |
+| Treating `JdbcRowSet` as offline | Still requires a connection for data operations | Use `CachedRowSet` when a disconnected cursor is genuinely needed |
+| Using `CachedRowSet` for unbounded row counts | High RAM usage, OOM risk | Paginate, limit columns/rows, or process incrementally |
+| Using `List` assuming it always uses less RAM | List still retains the entire dataset | Measure actual size and switch to streaming/paging when needed |
+| Reading a snapshot and assuming state never changes | Overwrites newer data or acts on stale rules | Store versions and check inside `UPDATE ... WHERE ...` |
+| Assuming `CachedRowSet.updateRow()` writes to DB | Changes stay only in the snapshot | Distinguish local edits from sync/SQL updates |
+| Calling `acceptChanges()` without conflict handling | Incorrect writes or hard-to-handle sync failures | Test `SyncProvider`, permissions, keys, and conflict policy |
+| Returning RowSet directly across business APIs | Leaks SQL structure and hinders invariant enforcement | Use strongly typed records/DTOs/domain objects |
+| Using `FilteredRowSet` instead of SQL authorization | Unauthorized data already loaded into application | Filter/authorize prior to querying |
+| Keeping mutable cursors in multi-threaded shared caches | Cursor position races, wrong-row edits | Use immutable snapshots or separate lifecycles |
+| Passing connection-bound `CLOB`/`BLOB` out of RowSet | Unreadable once connection closes | Copy data safely or use scoped streaming |
+| Logging whole RowSets | May leak all rows and metadata | Log operation IDs and approved technical fields |
 
-## 12. Bài thực hành tự kiểm chứng
+## 12. Self-Verification Practice
 
-Thực hiện với một database thử nghiệm, `DataSource` và `work_orders` như mô hình ở mục 4:
+Run against a test database, `DataSource`, and `work_orders` matching the model in Section 4:
 
-1. **Tạo snapshot:** gọi `repository.loadSnapshot(7L)`, đóng connection theo `try-with-resources` trong repository; ở tầng gọi dùng `rows.next()`, `beforeFirst()` để duyệt lại. Xác nhận vẫn đọc được mà không mở lại connection.
-2. **Đọc DTO:** gọi `repository.loadViews(7L)`. So sánh hai hàng với kết quả RowSet, xác nhận thứ tự, kiểu `BigDecimal` và version đúng.
-3. **So sánh chi phí:** nạp 100, 10.000 và 100.000 hàng dữ liệu giả trong môi trường test, đo thời gian populate/mapping, bộ nhớ dùng và thời gian chiếm connection. Không kết luận chung từ một bộ số liệu.
-4. **Chỉnh sửa cục bộ:** gọi `updateString()` rồi `updateRow()` trên `CachedRowSet`; truy vấn DB qua connection khác để xác nhận giá trị chưa tự thay đổi. Gọi `restoreOriginal()` để xem snapshot được phục hồi.
-5. **Mô phỏng xung đột:** A đọc đơn `102` ở `version = 5`; B thay trạng thái và tăng version lên `6`. A cố phê duyệt bằng `approveIfUnchanged(102, 7, 5)`; kết quả không được áp dụng, không tự ghi đè `version = 6`.
-6. **Kiểm tra quyền:** nạp tenant 7, xác nhận không có hàng tenant 8. Thử một màn hình lọc tại Java và giải thích vì sao vẫn cần SQL lọc tenant.
-7. **Đọc dữ liệu rất lớn:** dùng vòng lặp `ResultSet.next()` với `setFetchSize()`; so sánh với nạp tất cả vào RowSet/List. Kiểm chứng hành vi streaming thực tế của driver.
-8. **Khảo sát đồng bộ:** nếu dự án có yêu cầu offline edit thật, dựng bảng test và kiểm tra khả năng `acceptChanges(Connection)` của provider, dữ liệu khóa, phản ứng khi DB đã đổi và kết quả `SyncProviderException`. Không chạy thử trực tiếp trên dữ liệu thật.
+1. **Create snapshot:** call `repository.loadSnapshot(7L)`, closing the connection via `try-with-resources` inside the repository; in the caller use `rows.next()` and `beforeFirst()` to re-traverse. Verify it remains readable without reopening a connection.
+2. **Read DTOs:** call `repository.loadViews(7L)`. Compare the two rows with the RowSet result, verifying ordering, `BigDecimal` values, and versions match.
+3. **Compare cost:** populate 100, 10,000, and 100,000 synthetic rows in a test environment; measure populate/mapping time, memory used, and connection hold time. Do not generalize from a single dataset.
+4. **Local edits:** call `updateString()` then `updateRow()` on `CachedRowSet`; query the DB on another connection to verify values did not change automatically. Call `restoreOriginal()` to observe snapshot restoration.
+5. **Simulate conflict:** A reads order `102` at `version = 5`; B updates status and increments version to `6`. A attempts approval via `approveIfUnchanged(102, 7, 5)`; the update is not applied and does not overwrite `version = 6`.
+6. **Check authorization:** load tenant 7 and verify no tenant 8 rows appear. Test a Java-side filter screen and explain why SQL tenant filtering is still required.
+7. **Read very large datasets:** use a `ResultSet.next()` loop with `setFetchSize()`; compare with loading everything into a RowSet/List. Verify actual driver streaming behavior.
+8. **Investigate sync:** if your project truly requires offline editing, build a test table and inspect provider `acceptChanges(Connection)` behavior, key metadata, reaction when DB data changed, and `SyncProviderException` output. Never test directly against production data.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- `JdbcRowSet` và `CachedRowSet` khác nhau như thế nào về vòng đời kết nối?
-- Khi nào cần `ResultSetMetaData` và con trỏ động hơn một record có kiểu cố định?
-- Vì sao `CachedRowSet.updateRow()` không đồng nghĩa một transaction DB đã commit?
-- Khi một người dùng đã sửa dữ liệu trong lúc snapshot của bạn nằm ngoại tuyến, nên kiểm tra điều kiện gì khi ghi?
-- `CachedRowSet` có luôn tiết kiệm RAM hơn `List<DTO>` không? Nếu không, cách xử lý một triệu hàng là gì?
-- Vì sao không được dùng `FilteredRowSet` làm lớp kiểm soát truy cập giữa các tenant?
-- Khi nào nên chọn một DTO bất biến thay vì trả RowSet qua API?
+- How do `JdbcRowSet` and `CachedRowSet` differ regarding connection lifecycle?
+- When are `ResultSetMetaData` and a dynamic cursor preferable to a fixed-type record?
+- Why does `CachedRowSet.updateRow()` not mean a DB transaction has committed?
+- When another user modifies data while your snapshot is offline, what conditions should be checked on write?
+- Does `CachedRowSet` always save RAM compared to `List<DTO>`? If not, how should one million rows be handled?
+- Why must `FilteredRowSet` never serve as an access-control layer between tenants?
+- When should you choose an immutable DTO instead of returning a RowSet across an API?
 
-### Ghi nhớ
+### Key Takeaway
 
-**`CachedRowSet`** phù hợp khi cần **snapshot quan hệ có con trỏ và metadata cột** tiếp tục sử dụng sau khi đóng connection. **Record/DTO/domain object** phù hợp khi cần **hợp đồng Java rõ ràng, bảo vệ bất biến nghiệp vụ và tách tầng ứng dụng khỏi JDBC**. Cả hai đều giữ dữ liệu đã đọc nên có thể lỗi thời, và cả hai đều có thể tốn RAM nếu nạp quá nhiều hàng. Với dữ liệu lớn, hãy phân trang hoặc xử lý từng phần; với cập nhật ngoại tuyến, hãy tách rõ thay đổi cục bộ khỏi việc ghi DB, kiểm tra version/trạng thái/quyền bằng SQL có điều kiện và quản lý transaction đến khi commit thành công. Lựa chọn tốt nhất là lựa chọn đáp ứng nhu cầu của tầng gọi với mức phức tạp và rủi ro đồng bộ thấp nhất.
+**`CachedRowSet`** fits when you need **a relational snapshot with a cursor and column metadata** usable after closing the connection. **Records/DTOs/domain objects** fit when you need **explicit Java contracts, business invariant protection, and decoupling upper layers from JDBC**. Both retain read data that can become stale, and both can consume heavy RAM if too many rows are loaded. For large datasets, paginate or process incrementally; for offline updates, separate local edits from DB writes, enforce version/status/permission checks via conditional SQL, and manage transactions until commit succeeds. The best choice satisfies the caller's contract with the lowest complexity and synchronization risk.

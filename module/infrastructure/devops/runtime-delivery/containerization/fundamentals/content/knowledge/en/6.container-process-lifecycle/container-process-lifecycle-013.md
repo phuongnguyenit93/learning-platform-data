@@ -1,84 +1,84 @@
-# Chạy container và quản lý vòng đời tiến trình
+# Running Containers and Managing the Process Lifecycle
 
-## Chính sách restart và những điều kiện không tự khởi động lại
+## Restart Policies and Conditions Where Containers Do Not Automatically Restart
 
-Restart policy là cấu hình để Docker daemon tự khởi động lại container khi tiến trình chính kết thúc theo những điều kiện đã chọn. Chính sách này giúp dịch vụ phục hồi sau một số lỗi tiến trình hoặc sau khi daemon khởi động lại. Tuy nhiên, restart policy chỉ phản ứng với vòng đời container mà daemon quản lý; nó không tự sửa lỗi ứng dụng, không bảo đảm dịch vụ đã sẵn sàng và không xử lý mọi tình huống khiến container không thể khởi chạy.
+A restart policy configures the Docker daemon to automatically restart a container when its main process exits under selected conditions. This helps services recover from certain process failures or daemon restarts. However, a restart policy reacts only to the daemon-managed container lifecycle; it does not fix application bugs, guarantee service readiness, or resolve every situation preventing a container from starting.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói ứng dụng qua image và layers, cách runtime tạo tiến trình trong môi trường cô lập bằng namespaces và cgroups, đồng thời thực hành chạy image, quản lý tài nguyên, mạng, lưu trữ, bảo mật và vòng đời triển khai. Hiểu restart policy giúp thiết kế dịch vụ có khả năng phục hồi, phân biệt lỗi tiến trình với lỗi health check hoặc lỗi khởi tạo hạ tầng, và tránh tạo vòng lặp restart che khuất nguyên nhân sự cố.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package applications via images and layers, how runtimes spawn processes in isolated environments using namespaces and cgroups, and practice running images while managing resources, networking, storage, security, and deployment lifecycles. Understanding restart policies helps in designing resilient services, distinguishing process exits from health check failures or infrastructure startup errors, and avoiding restart loops that obscure incident root causes.
 
-### 1. Restart policy hoạt động ở đâu trong vòng đời container?
+### 1. Where Do Restart Policies Operate in the Container Lifecycle?
 
-Docker daemon theo dõi tiến trình chính của container. Khi tiến trình chính kết thúc, daemon ghi nhận exit code và đánh giá restart policy đã cấu hình. Nếu điều kiện chính sách được thỏa mãn, daemon bắt đầu lại container; nếu không, container giữ trạng thái đã dừng.
+The Docker daemon monitors a container's main process. When the main process exits, the daemon records its exit code and evaluates the configured restart policy. If policy conditions are met, the daemon starts the container again; otherwise, the container remains stopped.
 
 ```mermaid
 flowchart TD
-    A[Container được tạo với restart policy] --> B[Daemon khởi chạy tiến trình chính]
-    B --> C{Tiến trình chính còn chạy?}
-    C -->|Có| D[Container running]
+    A[Container created with restart policy] --> B[Daemon starts main process]
+    B --> C{Main process still running?}
+    C -->|Yes| D[Container running]
     D --> C
-    C -->|Không| E[Daemon ghi exit code và trạng thái]
-    E --> F{Policy có cho phép restart?}
-    F -->|Có| G[Chờ backoff rồi thử khởi chạy lại]
+    C -->|No| E[Daemon records exit code and state]
+    E --> F{Does policy allow restart?}
+    F -->|Yes| G[Wait backoff then retry startup]
     G --> B
-    F -->|Không| H[Container exited]
+    F -->|No| H[Container exited]
 ```
 
-Restart policy không tạo ra một tiến trình giám sát bên trong container. Docker daemon quản lý việc khởi chạy lại từ bên ngoài. Tiến trình chính vẫn phải được thiết kế để chạy foreground, xử lý tín hiệu và trả exit code có ý nghĩa. Nếu ứng dụng gặp lỗi logic nhưng vẫn chạy, daemon không thể biết chỉ từ trạng thái tiến trình rằng dịch vụ đã ngừng phục vụ.
+Restart policies do not spawn a supervisor process inside the container. The Docker daemon manages restarts externally. The main process must still run in the foreground, handle signals, and return meaningful exit codes. If an application hits a logic bug while staying alive, the daemon cannot tell from process state alone that the service stopped serving traffic.
 
-### 2. Bốn restart policy của Docker
+### 2. Docker's Four Restart Policies
 
-Docker Engine cung cấp bốn lựa chọn phổ biến:
+Docker Engine provides four common options:
 
-| Policy | Điều kiện khởi động lại | Hành vi cần nhớ |
+| Policy | Restart Condition | Behavior to Remember |
 |---|---|---|
-| `no` | Không tự khởi động lại | Là mặc định nếu không cấu hình policy |
-| `on-failure` | Tiến trình chính kết thúc với exit code khác `0` | Có thể giới hạn số lần thử bằng `:max-retries`; không tự restart chỉ vì daemon được khởi động lại |
-| `always` | Container kết thúc vì bất kỳ lý do nào | Tự khởi động lại; nếu bị dừng thủ công, việc restart bị hoãn cho tới khi daemon khởi động lại hoặc container được khởi động thủ công |
-| `unless-stopped` | Container kết thúc vì bất kỳ lý do nào, trừ khi đã được dừng thủ công và trạng thái dừng đó vẫn được giữ | Gần giống `always`, nhưng container đã được dừng thủ công sẽ tiếp tục ở trạng thái dừng sau khi daemon khởi động lại |
+| `no` | Does not automatically restart | Default if no policy is configured |
+| `on-failure` | Main process exits with non-zero exit code | Max attempts can be capped with `:max-retries`; does not auto-restart solely because the daemon restarted |
+| `always` | Container exits for any reason | Automatically restarts; if manually stopped, restarts are deferred until the daemon restarts or the container is manually started |
+| `unless-stopped` | Container exits for any reason, unless manually stopped and that stopped state persists | Similar to `always`, except manually stopped containers remain stopped across daemon restarts |
 
-Có thể khai báo policy khi tạo container:
+Policies can be declared when creating a container:
 
 ```bash
-# Mặc định: không tự restart
+# Default: do not auto-restart
 docker run -d --name api-default my-company/api:1.0
 
-# Restart khi tiến trình kết thúc khác 0
+# Restart when process exits with non-zero code
 docker run -d --name api-retry \
   --restart on-failure:5 \
   my-company/api:1.0
 
-# Luôn khởi động lại khi container kết thúc
+# Always restart when container exits
 docker run -d --name api-always \
   --restart always \
   my-company/api:1.0
 
-# Giữ trạng thái dừng nếu người vận hành đã stop container
+# Keep stopped state if operator explicitly stopped the container
 docker run -d --name api-managed \
   --restart unless-stopped \
   my-company/api:1.0
 ```
 
-`on-failure:5` cho phép Docker thử restart tối đa năm lần theo chính sách đó sau khi tiến trình kết thúc với mã khác `0`. Giới hạn này không phải số lần chạy tổng cộng trong suốt đời container; khi ứng dụng đã chạy ổn định theo ngưỡng của Docker, chu kỳ theo dõi restart được làm mới.
+`on-failure:5` lets Docker attempt up to five restarts under that policy after the process exits with a non-zero code. This cap is not a lifetime run limit across the container's entire existence; once the application runs stably past Docker's threshold, the restart tracking cycle resets.
 
-### 3. Exit code quyết định `on-failure`
+### 3. Exit Code Governs `on-failure`
 
-`on-failure` chỉ restart khi tiến trình chính kết thúc với exit code khác `0`. Nếu command chạy xong thành công với mã `0`, container sẽ dừng và policy này không khởi động lại container.
+`on-failure` restarts only when the main process exits with a non-zero exit code. If a command finishes cleanly with `0`, the container stops and this policy does not restart it.
 
-Ví dụ một container chạy tác vụ một lần:
+Example of a one-shot container task:
 
 ```bash
-# Kết thúc thành công với exit code 0
+# Exits cleanly with exit code 0
 docker run --name report-once \
   --restart on-failure:3 \
   alpine:3.20 sh -c 'echo report generated; exit 0'
 
-# Container sẽ ở trạng thái exited sau khi lệnh hoàn thành
+# Container stays in exited state after command completes
 docker ps -a --filter name=report-once
 ```
 
-Một tác vụ batch hoàn thành thành công thường nên kết thúc và giữ kết quả để hệ thống bên ngoài đọc. Nếu đặt `always`, một tác vụ thành công cũng có thể được chạy lại liên tục, tạo vòng lặp không mong muốn.
+A batch job completing successfully should exit and preserve its output for external systems to read. Setting `always` on a batch task would cause even a successful run to re-execute continuously, creating an unwanted loop.
 
-Ngược lại, nếu ứng dụng trả mã lỗi:
+Conversely, if the application returns an error code:
 
 ```bash
 docker run --name report-retry \
@@ -86,108 +86,108 @@ docker run --name report-retry \
   alpine:3.20 sh -c 'echo failed >&2; exit 2'
 ```
 
-Docker có thể thử khởi chạy lại theo policy. Khi đạt giới hạn retry, container ngừng được tự khởi động lại và cần người vận hành hoặc hệ thống điều phối kiểm tra nguyên nhân.
+Docker attempts restarts per policy. Once the retry limit is reached, the container stops auto-restarting and requires an operator or orchestrator to investigate the cause.
 
-Một số mã thường gặp:
+Common exit codes:
 
-| Exit code | Diễn giải thường gặp | Cách xác minh |
+| Exit Code | Common Interpretation | How to Verify |
 |---|---|---|
-| `0` | Tiến trình kết thúc thành công | Xác định workload có phải tác vụ chạy một lần hay không |
-| `1` hoặc mã khác `0` | Ứng dụng báo lỗi theo quy ước riêng | Đọc log và tài liệu ứng dụng |
-| `137` | Thường tương ứng với `SIGKILL` (128 + 9) | Kiểm tra `.State.OOMKilled`, sự kiện `oom`, log kernel và thao tác kill thủ công |
-| `143` | Thường tương ứng với `SIGTERM` (128 + 15) | Kiểm tra ai gửi tín hiệu và ứng dụng kết thúc theo cách nào |
+| `0` | Process terminated successfully | Check whether the workload is meant to be a one-off task |
+| `1` or other non-zero | Application reported an error per its convention | Read logs and application documentation |
+| `137` | Commonly corresponds to `SIGKILL` (128 + 9) | Check `.State.OOMKilled`, `oom` events, kernel logs, and manual kills |
+| `143` | Commonly corresponds to `SIGTERM` (128 + 15) | Check who sent the signal and how the app terminated |
 
-Exit code không tự cho biết nguyên nhân gốc. Ví dụ `137` có thể do OOM kill, nhưng cũng có thể do người vận hành gửi `SIGKILL` hoặc một thành phần khác kết thúc tiến trình. Cần kết hợp trạng thái, log và sự kiện trước khi kết luận.
+An exit code alone does not pinpoint root cause. For example, `137` can result from an OOM kill, an operator issuing `SIGKILL`, or another component terminating the process. Combine state, logs, and events before drawing conclusions.
 
-### 4. Thời gian khởi chạy thành công và backoff
+### 4. Successful Startup Threshold and Backoff
 
-Docker chỉ áp dụng restart policy sau khi container khởi chạy thành công và đã chạy ít nhất khoảng 10 giây. Ngưỡng này giúp tránh coi một lần khởi chạy chưa hoàn tất là một workload đã ổn định để đưa vào chu kỳ restart thông thường.
+Docker activates restart policy tracking only after a container starts successfully and runs for at least roughly 10 seconds. This threshold avoids treating an incomplete startup as a stable workload entering normal restart cycles.
 
-Khi container liên tục thoát, Docker sử dụng thời gian chờ tăng dần giữa các lần thử (exponential backoff). Thời gian chờ bắt đầu ngắn, tăng sau mỗi lần restart thất bại và có giới hạn tối đa; khi container chạy ổn định đủ lâu, bộ đếm backoff được đặt lại. Cơ chế này giảm áp lực khi ứng dụng crash liên tục và tránh daemon khởi chạy lại quá dồn dập.
+When a container repeatedly exits, Docker applies increasing wait delays between attempts (exponential backoff). The delay starts short, grows after each failed restart up to a maximum cap, and resets once the container runs stably long enough. This reduces pressure during crash loops and keeps the daemon from thrashing restarts.
 
-Điều này tạo ra một số hệ quả vận hành:
+This creates several operational consequences:
 
-- Container thoát rất nhanh ngay từ lần đầu có thể không đi vào chu kỳ restart như người vận hành mong đợi vì chưa đạt ngưỡng chạy thành công.
-- Khi restart liên tục, khoảng thời gian giữa các lần thử tăng lên; việc chỉ quan sát `docker ps` ở một thời điểm có thể bỏ lỡ các lần chuyển trạng thái.
-- Một lần chạy ổn định đủ lâu có thể làm bộ đếm backoff được làm mới; sau đó lỗi mới sẽ bắt đầu chu kỳ retry mới.
-- Backoff không thay thế giới hạn retry của `on-failure`; hai cơ chế giải quyết các khía cạnh khác nhau.
+- A container exiting very quickly on its very first run may not enter the restart cycle as expected if it did not cross the successful-startup threshold.
+- During repeated restarts, intervals between attempts grow; inspecting `docker ps` at a single instant may miss state transitions.
+- A sufficiently long healthy run resets the backoff counter; subsequent failures begin a fresh retry cycle.
+- Backoff does not replace `on-failure`'s retry cap; the two mechanisms address different aspects.
 
-### 5. Khi nào container không tự khởi động lại?
+### 5. When Does a Container Not Restart Automatically?
 
-Có nhiều tình huống container không được restart, dù người vận hành kỳ vọng dịch vụ sẽ tự phục hồi.
+There are several scenarios where a container does not restart even when operators expect self-recovery.
 
-#### 5.1. Policy không cho phép restart theo exit code
+#### 5.1. Policy Disallows Restart for That Exit Code
 
-Với `no`, Docker không tự restart khi tiến trình chính kết thúc. Với `on-failure`, exit code `0` được xem là kết thúc thành công nên container không được restart. Nếu workload cần chạy lặp lại ngay cả sau khi hoàn thành thành công, phải chọn mô hình chạy phù hợp như service liên tục hoặc scheduler cho batch job.
+With `no`, Docker never auto-restarts when the main process exits. With `on-failure`, exit code `0` counts as a successful completion, so the container does not restart. If a workload must run repeatedly even after succeeding, use an appropriate execution model such as a continuous service or a batch job scheduler.
 
-#### 5.2. Container bị dừng thủ công
+#### 5.2. Container Was Manually Stopped
 
-Khi người vận hành dùng `docker stop`, Docker dừng container theo yêu cầu. Restart policy bị tạm vô hiệu hóa cho container đó cho tới khi daemon khởi động lại hoặc container được khởi động thủ công. Đây là hành vi chủ ý để daemon không lập tức khởi động lại một container mà người vận hành vừa yêu cầu dừng.
+When an operator runs `docker stop`, Docker stops the container as requested. The restart policy is suppressed for that container until the daemon restarts or the container is started manually. This is intentional so the daemon does not immediately relaunch a container an operator explicitly stopped.
 
-`always` và `unless-stopped` khác nhau khi daemon khởi động lại:
+`always` and `unless-stopped` diverge upon daemon restart:
 
-- Với `always`, container đã bị dừng thủ công có thể được khởi động lại khi Docker daemon khởi động lại.
-- Với `unless-stopped`, Docker giữ trạng thái dừng thủ công qua lần daemon khởi động lại.
+- With `always`, a manually stopped container can be started again when the Docker daemon restarts.
+- With `unless-stopped`, Docker preserves the manual stop state across daemon restarts.
 
-Ví dụ:
+Example:
 
 ```bash
-# Dừng container theo yêu cầu vận hành
+# Stop container per operational request
 docker stop api-managed
 
-# Xem trạng thái
+# Inspect state
 docker ps -a --filter name=api-managed
 
-# Khởi động thủ công để tiếp tục áp dụng policy
+# Manually start to resume policy enforcement
 docker start api-managed
 ```
 
-`docker kill` khác với `docker stop`: nó gửi tín hiệu trực tiếp tới tiến trình. Nếu tiến trình kết thúc, restart policy đánh giá exit code và trạng thái theo policy; không nên xem mọi cách kết thúc thủ công là cùng một hành vi.
+`docker kill` differs from `docker stop`: it sends a signal directly to the process. If the process terminates, the restart policy evaluates the exit code and state per policy; do not assume all manual termination methods behave identically.
 
-#### 5.3. `on-failure` không restart chỉ vì daemon khởi động lại
+#### 5.3. `on-failure` Does Not Restart Simply Because the Daemon Restarted
 
-`on-failure` tập trung vào việc tiến trình kết thúc với exit code khác `0`. Nó không có nghĩa container sẽ tự chạy lại mỗi khi Docker daemon hoặc máy chủ khởi động lại. Nếu yêu cầu là container cần được khởi động lại cùng daemon, hãy xem xét `always` hoặc `unless-stopped` và chính sách vận hành mong muốn.
+`on-failure` focuses on the main process exiting with a non-zero exit code. It does not mean the container automatically restarts every time the Docker daemon or host reboots. If the requirement is for the container to start alongside the daemon, evaluate `always` or `unless-stopped` against your operational policy.
 
-#### 5.4. Tiến trình vẫn chạy nhưng ứng dụng không còn hoạt động đúng
+#### 5.4. Process Still Running While Application Stopped Working Properly
 
-Restart policy quan sát việc tiến trình chính kết thúc. Nếu server bị deadlock, ngừng xử lý request, mất kết nối database nhưng vẫn giữ PID 1, container vẫn có thể ở trạng thái `running`; Docker không tự restart chỉ vì ứng dụng không còn đáp ứng nghiệp vụ.
+Restart policies watch for main process termination. If a server deadlocks, stops handling requests, or loses database connectivity while keeping PID 1 alive, the container stays `running`; Docker does not restart it merely because the app stopped serving business requests.
 
-Trong tình huống này cần health check, readiness/liveness probe hoặc cơ chế giám sát ở lớp điều phối. Docker Engine ghi nhận health status, nhưng health check trả `unhealthy` không tự động kích hoạt restart policy của Docker standalone.
+This scenario requires health checks, readiness/liveness probes, or orchestration-layer monitoring. Docker Engine records health status, yet an `unhealthy` result does not trigger standalone Docker restart policies automatically.
 
-#### 5.5. Lỗi xảy ra trước khi tiến trình chính chạy
+#### 5.5. Failure Occurred Before the Main Process Started
 
-Restart policy không phải cơ chế sửa mọi lỗi tạo hoặc khởi chạy container. Các lỗi như image không tải được, cấu hình mount không hợp lệ, thiếu network, lỗi runtime tạo namespace, daemon không hoạt động hoặc cấu hình bảo mật từ chối có thể khiến container không bắt đầu được tiến trình chính. Khi không có một lần chạy tiến trình để theo dõi, restart policy không thể thay thế việc sửa cấu hình hoặc khôi phục hạ tầng.
+A restart policy cannot fix every container creation or startup error. Failures such as unpullable images, invalid mount configurations, missing networks, runtime namespace errors, an inactive daemon, or security policy denials prevent the main process from ever launching. Without a running process to monitor, a restart policy cannot substitute for fixing configuration or restoring infrastructure.
 
-Hãy xem thông báo lỗi từ Docker CLI, `.State.Error`, log daemon và sự kiện runtime. Nếu lỗi do image/tag sai hoặc secret/volume không tồn tại, cần sửa đầu vào triển khai trước khi thử lại.
+Inspect Docker CLI errors, `.State.Error`, daemon logs, and runtime events. If the error stems from a bad image/tag or missing secret/volume, fix deployment inputs before retrying.
 
-#### 5.6. Đã đạt giới hạn retry
+#### 5.6. Retry Limit Reached
 
-Với `on-failure:max-retries`, khi số lần restart theo giới hạn đã hết, Docker dừng thử tự động. Container thường giữ trạng thái đã dừng và cần điều tra log, exit code, dependency và cấu hình. Tăng retry limit mà không xử lý nguyên nhân có thể kéo dài thời gian sự cố và làm khó phát hiện lỗi dai dẳng.
+With `on-failure:max-retries`, once the capped number of restarts is exhausted, Docker stops retrying automatically. The container stays stopped and requires inspecting logs, exit codes, dependencies, and config. Raising retry limits without addressing root cause prolongs incidents and hides persistent errors.
 
-### 6. Restart policy và health check không giống nhau
+### 6. Restart Policies and Health Checks Are Not the Same
 
-Health check chạy một lệnh kiểm tra để đánh giá ứng dụng. Restart policy phản ứng với việc tiến trình chính kết thúc. Hai cơ chế trả lời hai câu hỏi khác nhau:
+Health checks run a test command to evaluate application health. Restart policies react to main process termination. The two mechanisms answer different questions:
 
-| Tình huống | Container state | Health status | Docker restart policy có tự restart không? |
+| Scenario | Container State | Health Status | Does Docker Restart Policy Auto-Restart? |
 |---|---|---|---|
-| Ứng dụng chạy và health check thành công | `running` | `healthy` | Không cần restart |
-| Ứng dụng chạy nhưng health check thất bại | `running` | `unhealthy` | Không, chỉ vì health check thất bại |
-| Tiến trình chính kết thúc với mã `0`, policy `on-failure` | `exited` | Có thể không còn được cập nhật | Không |
-| Tiến trình chính kết thúc với mã khác `0`, policy `on-failure` | `restarting` rồi có thể `running` hoặc `exited` | Phụ thuộc lần khởi chạy mới | Có, nếu còn retry và điều kiện policy thỏa mãn |
-| Tiến trình chính kết thúc, policy `always` | `restarting` rồi có thể `running` | Phụ thuộc lần khởi chạy mới | Có, trừ trường hợp trạng thái dừng thủ công đang được áp dụng |
+| App running and health check passes | `running` | `healthy` | No restart needed |
+| App running yet health check fails | `running` | `unhealthy` | No, not solely due to health check failure |
+| Main process exits `0`, policy `on-failure` | `exited` | May stop updating | No |
+| Main process exits non-zero, policy `on-failure` | `restarting`, then possibly `running` or `exited` | Depends on new run | Yes, if retries remain and policy conditions hold |
+| Main process exits, policy `always` | `restarting`, then possibly `running` | Depends on new run | Yes, unless manual stop suppression applies |
 
-Ví dụ health check:
+Health check example:
 
 ```dockerfile
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1
 ```
 
-Nếu probe thất bại ba lần, Docker đánh dấu container `unhealthy`; tiến trình chính vẫn có thể tiếp tục chạy. Với Docker standalone, cần có hệ thống bên ngoài quan sát health status và quyết định có restart, rollback, chuyển lưu lượng hay cảnh báo. Nền tảng điều phối như Kubernetes có các cơ chế probe và controller riêng; không nên đồng nhất chúng với Docker restart policy.
+If the probe fails three times, Docker marks the container `unhealthy`; the main process can still remain running. In standalone Docker, an external system must watch health status to decide whether to restart, roll back, shift traffic, or alert. Orchestrators like Kubernetes provide their own probes and controllers; do not conflate them with Docker restart policies.
 
-### 7. Cấu hình hoặc thay đổi restart policy
+### 7. Configuring or Updating a Restart Policy
 
-Khi tạo container:
+At container creation:
 
 ```bash
 docker run -d \
@@ -196,20 +196,20 @@ docker run -d \
   my-company/inventory-api:3.1
 ```
 
-Với container đã tồn tại, có thể cập nhật policy bằng `docker update`:
+On an existing container, update the policy with `docker update`:
 
 ```bash
-# Chuyển sang restart khi lỗi, tối đa 4 lần
+# Switch to restart on failure, max 4 attempts
 docker update --restart=on-failure:4 inventory-api
 
-# Chuyển sang always
+# Switch to always
 docker update --restart=always inventory-api
 
-# Tắt restart tự động
+# Disable automatic restarts
 docker update --restart=no inventory-api
 ```
 
-Kiểm tra policy:
+Inspect the policy:
 
 ```bash
 docker inspect \
@@ -217,9 +217,9 @@ docker inspect \
   inventory-api
 ```
 
-Kết quả thường chứa tên policy và số lần thử tối đa. Việc thay policy không tự sửa command, environment, volume, network hoặc image của container. Nếu thay đổi cấu hình ứng dụng, cần cập nhật cấu hình triển khai và tạo lại container theo quy trình release.
+Output normally includes the policy name and maximum retry count. Updating the policy does not modify the container's command, environment variables, volumes, networks, or image. To change application configuration, update deployment settings and recreate the container via your release process.
 
-Trong Docker Compose, có thể khai báo thuộc tính `restart` ở service:
+In Docker Compose, declare the `restart` attribute on a service:
 
 ```yaml
 services:
@@ -228,94 +228,94 @@ services:
     restart: unless-stopped
 ```
 
-Giá trị `restart` của Compose tương ứng với restart policy của container. Trong môi trường Swarm, `deploy.restart_policy` là cấu hình của dịch vụ điều phối và có ngữ nghĩa ở lớp service; cần phân biệt với thuộc tính `restart` của container đơn lẻ.
+Compose's `restart` setting maps to the container restart policy. In Swarm mode, `deploy.restart_policy` is an orchestrator service-level setting with service semantics; distinguish it from standalone container `restart` settings.
 
-### 8. Quan sát số lần restart và tìm nguyên nhân
+### 8. Monitoring Restart Counts and Finding Root Causes
 
-Các trường hữu ích trong `docker inspect`:
+Useful `docker inspect` fields:
 
-- `.State.Status`: trạng thái hiện tại như `running`, `restarting` hoặc `exited`.
-- `.State.ExitCode`: exit code của lần tiến trình kết thúc gần nhất.
-- `.State.OOMKilled`: cho biết engine ghi nhận container bị OOM kill hay không.
-- `.State.Error`: thông tin lỗi liên quan tới trạng thái container nếu có.
-- `.RestartCount`: số lần container đã được restart theo thông tin engine.
-- `.HostConfig.RestartPolicy`: policy và giới hạn retry được cấu hình.
+- `.State.Status`: current state such as `running`, `restarting`, or `exited`.
+- `.State.ExitCode`: exit code of the latest process termination.
+- `.State.OOMKilled`: whether the engine recorded an OOM kill.
+- `.State.Error`: error details associated with container state if any.
+- `.RestartCount`: number of times the container has been restarted per the engine.
+- `.HostConfig.RestartPolicy`: configured policy and retry cap.
 
-Ví dụ:
+Examples:
 
 ```bash
-# Xem trạng thái, exit code và cờ OOM
+# View status, exit code, OOM flag, error, and restarts
 docker inspect --format \
   'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} restarts={{.RestartCount}}' \
   inventory-api
 
-# Xem policy hiện tại
+# View current policy
 docker inspect --format '{{json .HostConfig.RestartPolicy}}' inventory-api
 
-# Xem log gần đây
+# View recent logs
 docker logs --since 10m --timestamps inventory-api
 
-# Theo dõi sự kiện của container
+# Stream container events
 docker events --filter container=inventory-api
 ```
 
-Nếu container đang restart liên tục, cần kiểm tra:
+If a container restarts continuously, check:
 
-1. Command thực tế và `ENTRYPOINT`/`CMD` có đúng không.
-2. Ứng dụng có thiếu biến môi trường, file cấu hình, secret hoặc quyền filesystem không.
-3. Dependency như database, DNS hoặc API bên ngoài có sẵn sàng không.
-4. Exit code và log có chỉ ra lỗi ứng dụng, lỗi cấu hình hay bị gửi tín hiệu không.
-5. `.State.OOMKilled`, memory limit và metric cgroup có cho thấy thiếu bộ nhớ không.
-6. Restart policy có phù hợp với workload và có đạt giới hạn retry không.
+1. Whether the effective command and `ENTRYPOINT`/`CMD` are valid.
+2. Whether the app lacks environment variables, config files, secrets, or filesystem permissions.
+3. Whether dependencies such as databases, DNS, or external APIs are reachable.
+4. Whether exit codes and logs indicate app bugs, config errors, or delivered signals.
+5. Whether `.State.OOMKilled`, memory limits, and cgroup metrics indicate memory exhaustion.
+6. Whether the restart policy fits the workload and whether retry caps were hit.
 
-Một ứng dụng có thể restart thành công về mặt tiến trình nhưng tiếp tục lỗi ngay sau khi chạy. Hãy theo dõi cả thời gian sống của mỗi lần chạy, health status và số lần restart, không chỉ trạng thái tại một thời điểm.
+An application can restart cleanly at the process level yet crash immediately afterward. Track run lifetime per attempt, health status, and restart count rather than merely checking status at a single instant.
 
-### 9. Chọn policy theo loại workload
+### 9. Choosing Policies by Workload Type
 
-| Loại workload | Lựa chọn thường phù hợp | Lý do và lưu ý |
+| Workload Type | Typical Appropriate Choice | Rationale and Notes |
 |---|---|---|
-| API hoặc worker chạy liên tục | `unless-stopped` hoặc `always` | Phục hồi sau khi tiến trình lỗi; chọn theo yêu cầu có khởi động lại sau daemon restart hay không |
-| Tác vụ batch chạy một lần | `no` hoặc `on-failure` | Giữ kết quả thành công; chỉ thử lại khi lỗi nếu thao tác có thể chạy lại an toàn |
-| Migration/schema update | Thường `no` và do pipeline điều phối | Tránh tự chạy migration lặp ngoài dự kiến; cần idempotency và kiểm soát thứ tự |
-| Công cụ debug tạm thời | `no` | Không tự hồi sinh sau khi người vận hành đã kết thúc tác vụ |
-| Dịch vụ cần người vận hành quyết định sau lỗi | `on-failure` có giới hạn hoặc `no` | Tránh restart vô hạn khi lỗi cấu hình hoặc dữ liệu cần can thiệp |
-| Container phụ thuộc controller bên ngoài | Theo mô hình của nền tảng điều phối | Controller có thể quản lý desired state, health và rollout ở cấp workload |
+| Continuous API or worker | `unless-stopped` or `always` | Recovers from process crashes; choose based on whether manual stop should persist across daemon restarts |
+| One-off batch task | `no` or `on-failure` | Preserves successful exit; retry on error only if re-execution is safe |
+| Migration/schema update | Usually `no`, orchestrated by pipeline | Avoids unexpected repeated migrations; requires idempotency and strict ordering |
+| Temporary debug utility | `no` | Does not resurrect after an operator ends the task |
+| Service requiring operator review after failure | Capped `on-failure` or `no` | Prevents endless restart loops on bad config or data requiring intervention |
+| Container managed by an external controller | Follow orchestrator model | Controller manages desired state, health, and rollouts at workload level |
 
-Không có policy tốt nhất cho mọi container. Hãy cân nhắc liệu workload có thể chạy lại an toàn hay không. Ví dụ, một job ghi dữ liệu dở dang cần cơ chế idempotency, checkpoint hoặc transaction trước khi bật retry tự động. Nếu mỗi lần chạy tạo thêm tác dụng phụ không thể đảo ngược, restart có thể làm sự cố nặng hơn.
+No single policy fits every container. Evaluate whether the workload can safely re-run. For example, a job performing partial writes needs idempotency, checkpoints, or transactions before enabling automatic retries. If each execution creates irreversible side effects, restarts can worsen an incident.
 
-### 10. Ví dụ: phân biệt lỗi tiến trình với lỗi health check
+### 10. Example: Distinguishing Process Failures from Health Check Failures
 
-Giả sử một API có hai tình huống:
+Consider two scenarios for an API:
 
-**Tình huống A — tiến trình kết thúc với lỗi:** server phát hiện cấu hình không hợp lệ và thoát với mã `2`. Với `on-failure:5`, Docker thử khởi động lại theo giới hạn. Nếu cấu hình không đổi, server tiếp tục thoát và cuối cùng hết lượt retry. Cách xử lý đúng là xem log, sửa cấu hình hoặc secret, rồi triển khai lại.
+**Scenario A — process exits with an error:** the server detects invalid config and exits with code `2`. With `on-failure:5`, Docker retries within the cap. If config remains unchanged, the server exits repeatedly until retries exhaust. The proper fix is reading logs, fixing the config or secret, and redeploying.
 
-**Tình huống B — tiến trình vẫn chạy nhưng không phục vụ request:** server bị deadlock và health check liên tục thất bại. Container vẫn có PID 1 và trạng thái `running`; Docker đánh dấu health `unhealthy` nhưng không tự restart chỉ vì health check. Cần hệ thống giám sát hoặc orchestrator phát hiện và quyết định hành động. Có thể cải thiện health probe, sửa lỗi ứng dụng hoặc dùng controller phù hợp.
+**Scenario B — process keeps running yet stops serving requests:** the server deadlocks and health checks fail repeatedly. The container retains PID 1 and `running` state; Docker marks health `unhealthy` yet does not auto-restart based on health check alone. Monitoring or an orchestrator must detect this and decide an action—improving health probes, fixing the app bug, or using an appropriate controller.
 
-Hai tình huống đều làm dịch vụ không sẵn sàng, nhưng chỉ tình huống A trực tiếp thỏa điều kiện exit của restart policy. Đây là lý do cần quan sát process state, exit code và health status cùng nhau.
+Both scenarios render the service unavailable, yet only Scenario A triggers a restart policy's exit condition. That is why process state, exit code, and health status must all be observed together.
 
-### 11. Những hiểu lầm thường gặp
+### 11. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| `always` nghĩa là container không bao giờ dừng | Người vận hành vẫn có thể stop; policy có quy tắc riêng cho trạng thái dừng thủ công |
-| `unless-stopped` giống hoàn toàn `always` | Khác biệt quan trọng xuất hiện khi daemon khởi động lại sau khi container đã bị dừng thủ công |
-| `on-failure` restart mọi lần container thoát | Chỉ restart khi tiến trình chính kết thúc với exit code khác `0` và điều kiện retry còn hiệu lực |
-| Health check `unhealthy` sẽ kích hoạt Docker restart policy | Docker standalone không tự restart chỉ vì health status unhealthy |
-| Restart policy sửa được lỗi image hoặc mount | Lỗi tạo/khởi chạy trước khi tiến trình chạy cần sửa cấu hình hoặc hạ tầng |
-| Exit code 137 luôn có nghĩa OOM | Có thể do `SIGKILL` từ nhiều nguyên nhân; cần kiểm tra `.State.OOMKilled` và log |
-| Restart liên tục luôn giúp dịch vụ phục hồi | Nếu lỗi cấu hình hoặc dependency chưa được sửa, restart có thể tạo vòng lặp và tăng tải |
-| Restart policy thay thế orchestration | Policy chỉ quản lý vòng đời container; desired state, rollout, placement và health remediation là phạm vi rộng hơn |
+| `always` means a container never stops | Operators can still stop it; the policy has specific rules for manual stops |
+| `unless-stopped` is completely identical to `always` | A key difference appears when the daemon restarts after a manual container stop |
+| `on-failure` restarts every time a container exits | Restarts only when the main process exits non-zero and retry limits remain |
+| An `unhealthy` health check triggers Docker restart policies | Standalone Docker does not auto-restart merely because health status is unhealthy |
+| Restart policies fix image or mount errors | Creation/startup errors before process launch require fixing configuration or infrastructure |
+| Exit code `137` always means OOM | Can result from `SIGKILL` for several reasons; check `.State.OOMKilled` and logs |
+| Continuous restarts always help services recover | If config or dependency issues remain unfixed, restarts create crash loops and extra load |
+| Restart policies replace orchestration | Policies only manage single-container lifecycles; desired state, rollouts, placement, and health remediation span a wider scope |
 
-### 12. Quy trình thiết kế và vận hành an toàn
+### 12. Safe Design and Operational Workflow
 
-1. **Xác định loại workload:** dịch vụ chạy liên tục, batch job, migration hay tác vụ tạm thời.
-2. **Chọn policy theo exit semantics:** quyết định khi nào exit code `0` hoặc khác `0` cần được chạy lại.
-3. **Đánh giá khả năng chạy lặp:** bảo đảm thao tác có tính idempotent hoặc có transaction/checkpoint nếu retry có thể lặp tác dụng phụ.
-4. **Thiết kế shutdown:** xử lý `SIGTERM`, đặt stop timeout phù hợp và tránh để PID 1 kết thúc trước khi ứng dụng dọn tài nguyên.
-5. **Tách health khỏi process state:** dùng health check và hệ thống giám sát cho trường hợp tiến trình còn chạy nhưng ứng dụng không khỏe.
-6. **Giới hạn retry:** chọn số lần thử hợp lý cho `on-failure`; không để lỗi dai dẳng tạo vòng lặp vô hạn mà không có cảnh báo.
-7. **Quan sát và cảnh báo:** theo dõi `RestartCount`, exit code, OOMKilled, logs, events và thời gian sống mỗi lần chạy.
-8. **Kiểm thử các tình huống dừng:** thử exit `0`, exit khác `0`, `docker stop`, daemon restart và health check thất bại trong môi trường staging.
-9. **Chuẩn bị can thiệp:** ghi rõ khi nào cần dừng restart, sửa cấu hình, rollback image hoặc yêu cầu người vận hành xác nhận.
+1. **Identify workload type:** continuous service, batch job, migration, or ephemeral task.
+2. **Choose policy by exit semantics:** decide when `0` versus non-zero exit codes warrant re-runs.
+3. **Evaluate re-run safety:** ensure operations are idempotent or backed by transactions/checkpoints if retries can repeat side effects.
+4. **Design shutdown:** handle `SIGTERM`, set an adequate stop timeout, and avoid PID 1 exiting before resource cleanup.
+5. **Decouple health from process state:** use health checks and monitoring when processes stay alive while failing to serve.
+6. **Cap retries:** set sensible limits on `on-failure`; never let persistent errors spin in silent infinite loops.
+7. **Observe and alert:** track `RestartCount`, exit codes, `OOMKilled`, logs, events, and per-run uptime.
+8. **Test stop scenarios:** test `0` exits, non-zero exits, `docker stop`, daemon restarts, and failing health checks in staging.
+9. **Prepare intervention:** document when to halt restarts, fix config, roll back images, or require operator confirmation.
 
-Restart policy là một phần của chiến lược phục hồi container. Nó giúp daemon tự khởi động lại tiến trình khi điều kiện phù hợp, nhưng chỉ hoạt động trong phạm vi vòng đời và exit status mà Docker theo dõi. Khi phân biệt rõ `no`, `on-failure`, `always`, `unless-stopped`, hiểu hành vi khi dừng thủ công hoặc daemon restart, và kết hợp process state với health monitoring, nhóm có thể chọn chính sách phù hợp cho từng dịch vụ mà không che khuất lỗi gốc hoặc tạo vòng lặp khởi động ngoài ý muốn.
+Restart policies form one layer of a container recovery strategy. They enable the daemon to relaunch processes under defined conditions, yet operate strictly within the lifecycle and exit-status bounds tracked by Docker. By distinguishing `no`, `on-failure`, `always`, and `unless-stopped`, understanding manual stop and daemon restart behavior, and combining process state with health monitoring, teams can pick the right policy per service without masking root faults or triggering unintended restart loops.

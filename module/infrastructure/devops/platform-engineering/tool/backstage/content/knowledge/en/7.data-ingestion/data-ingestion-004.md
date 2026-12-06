@@ -1,33 +1,33 @@
-# Kết nối nguồn dữ liệu ngoài bằng provider thích hợp
+# Connecting External Data Sources with the Appropriate Provider
 
-> **Chương: Nạp dữ liệu.** Trong **DEVOPS_BACKSTAGE**, Software Catalog cần phản ánh thông tin phần mềm và ownership đang được quản lý ở Git, hệ thống danh tính, CMDB hoặc các nền tảng nội bộ. Backstage cung cấp nhiều cách nạp dữ liệu: location, integration, entity provider và processor. Chọn đúng cơ chế giúp dữ liệu đồng bộ có kiểm soát, tránh tạo bản sao và giữ được nguồn có thẩm quyền.
+> **Chapter: Data Ingestion.** In **DEVOPS_BACKSTAGE**, the Software Catalog must reflect software information and ownership managed in Git, identity systems, CMDBs, or internal platforms. Backstage offers several ways to ingest data: locations, integrations, entity providers, and processors. Choosing the right mechanism keeps data synchronized under control, avoids duplicates, and preserves authoritative sources.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt integration, catalog location, entity provider và catalog processor.
-2. Chọn provider phù hợp với nguồn dữ liệu và loại entity cần đồng bộ.
-3. Cấu hình GitHub Discovery để phát hiện descriptor trong các repository.
-4. Cấu hình GitHub Org provider để đồng bộ User và Group, đồng thời phân biệt đồng bộ danh tính với đăng nhập.
-5. Thiết kế luồng đồng bộ định kỳ hoặc theo sự kiện từ một hệ thống ngoài.
-6. Hiểu full mutation, delta mutation, quyền sở hữu entity và hành vi xóa dữ liệu.
-7. Xử lý pagination, rate limit, lỗi nguồn, dữ liệu trùng, thay đổi schema và quan hệ không phân giải.
-8. Xây dựng tiêu chí bảo mật và vận hành cho các tích hợp của portal.
+1. Distinguish between integrations, catalog locations, entity providers, and catalog processors.
+2. Select the appropriate provider for a given data source and entity kind to synchronize.
+3. Configure GitHub Discovery to discover descriptors in repositories.
+4. Configure the GitHub Org provider to sync Users and Groups, while distinguishing identity sync from user login.
+5. Design a scheduled or event-driven synchronization flow from an external system.
+6. Understand full mutations, delta mutations, entity ownership, and data deletion behavior.
+7. Handle pagination, rate limits, source errors, duplicate data, schema changes, and unresolved relations.
+8. Establish security and operational criteria for portal integrations.
 
-## 2. Bài toán: dữ liệu phần mềm đang nằm ở nhiều hệ thống
+## 2. The Problem: Software Data Lives in Many Systems
 
-Một tổ chức thường đã có các nguồn quản lý dữ liệu trước khi triển khai Backstage:
+An organization typically already has systems managing data before deploying Backstage:
 
-- **GitHub/GitLab/Bitbucket/Azure DevOps:** repository, descriptor, source code và thông tin dự án.
-- **GitHub Organization, LDAP hoặc Microsoft Entra ID:** người dùng, nhóm và cấu trúc tổ chức.
-- **CMDB hoặc service registry nội bộ:** hệ thống, ứng dụng, tài nguyên, owner và thông tin vận hành.
-- **Cloud/Kubernetes:** cluster, workload, namespace và trạng thái runtime.
-- **CI/CD và monitoring:** pipeline, release, deployment, metric và health.
+- **GitHub/GitLab/Bitbucket/Azure DevOps:** repositories, descriptors, source code, and project metadata.
+- **GitHub Organization, LDAP, or Microsoft Entra ID:** users, groups, and organizational structure.
+- **CMDB or internal service registry:** systems, applications, resources, owners, and operational metadata.
+- **Cloud/Kubernetes:** clusters, workloads, namespaces, and runtime status.
+- **CI/CD and monitoring:** pipelines, releases, deployments, metrics, and health.
 
-Nếu nhập thủ công tất cả dữ liệu vào nhiều file YAML riêng lẻ, thông tin sẽ nhanh chóng lệch khỏi nguồn gốc. Ví dụ, một nhân viên chuyển team trong hệ thống danh tính nhưng owner của hàng chục Component vẫn giữ Group cũ; repository bị archive nhưng entity vẫn tồn tại; hoặc CMDB cập nhật service ID nhưng Catalog chưa biết.
+If all data is manually entered into many separate YAML files, information will quickly drift from the source of truth. For example, an employee switches teams in the identity system while dozens of Components still list the old Group as owner; a repository is archived while the entity remains; or the CMDB updates a service ID while the Catalog is unaware.
 
-Mục tiêu của data ingestion là **đưa dữ liệu từ nguồn có thẩm quyền vào mô hình entity của Backstage**, sau đó để Catalog chuẩn hóa, kiểm tra, liên kết và cung cấp cho các plugin.
+The goal of data ingestion is to **bring data from authoritative sources into Backstage's entity model**, then let the Catalog normalize, validate, link, and serve it to plugins.
 
 ```mermaid
 flowchart LR
@@ -43,15 +43,15 @@ flowchart LR
   OBS --> UI
 ```
 
-Catalog metadata và runtime data có thể cùng xuất hiện trên một trang entity nhưng không nhất thiết được nạp theo cùng cơ chế. Ví dụ, owner có thể đến từ directory provider, Component đến từ Git repository, còn trạng thái Pod đến từ Kubernetes plugin.
+Catalog metadata and runtime data can appear together on the same entity page without needing to be ingested through the same mechanism. For example, the owner can come from a directory provider, the Component from a Git repository, and Pod status from the Kubernetes plugin.
 
-## 3. Bốn khái niệm cần phân biệt
+## 3. Four Concepts to Distinguish
 
-### 3.1 Integration: kết nối và truy cập nguồn
+### 3.1 Integration: Connecting to and Accessing Sources
 
-Integration cung cấp cách Backstage giao tiếp với một hệ thống ngoài. Tùy integration, nó có thể cung cấp URL reader, API client hoặc cơ chế credentials cho plugin.
+An integration provides the way Backstage communicates with an external system. Depending on the integration, it may provide a URL reader, API client, or credentials mechanism for plugins.
 
-Ví dụ GitHub integration trong `app-config.yaml`:
+Example GitHub integration in `app-config.yaml`:
 
 ```yaml
 integrations:
@@ -60,11 +60,11 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Token là biến môi trường do backend nhận từ secret store hoặc môi trường triển khai. Không commit token thật vào Git. Integration này cho phép các phần của Backstage truy cập GitHub theo cấu hình; bản thân nó không tự quyết định repository nào sẽ được đưa vào Catalog.
+The token is an environment variable supplied to the backend by a secret store or deployment environment. Never commit real tokens to Git. This integration allows parts of Backstage to access GitHub as configured; on its own, it does not decide which repositories enter the Catalog.
 
-### 3.2 Location: chỉ ra một descriptor cụ thể
+### 3.2 Location: Pointing to a Specific Descriptor
 
-Location là tham chiếu tới nguồn có thể chứa entity descriptor, thường là một URL tới `catalog-info.yaml`:
+A Location is a reference to a source that can contain entity descriptors, typically a URL to `catalog-info.yaml`:
 
 ```yaml
 catalog:
@@ -73,47 +73,47 @@ catalog:
       target: https://github.com/acme/payments-service/blob/main/catalog-info.yaml
 ```
 
-Cách này phù hợp khi số lượng location nhỏ, danh sách được quản lý tĩnh hoặc bạn muốn đăng ký một descriptor cụ thể. Catalog dùng URL reader và integration tương ứng để đọc file.
+This fits when the number of locations is small, the list is statically managed, or you want to register a specific descriptor. The Catalog uses the URL reader and corresponding integration to read the file.
 
-### 3.3 Entity Provider: đồng bộ một tập entity từ nguồn ngoài
+### 3.3 Entity Provider: Syncing a Set of Entities from an External Source
 
-Entity provider là thành phần đứng ở ranh giới nguồn dữ liệu và Catalog. Provider quyết định khi nào lấy dữ liệu, cách phân trang, chuyển đổi thành entity và gửi các thay đổi vào Catalog.
+An entity provider sits at the boundary between a data source and the Catalog. The provider decides when to fetch data, how to paginate, how to transform records into entities, and how to submit changes to the Catalog.
 
-Dùng provider khi muốn đồng bộ từ một hệ thống nguồn theo lịch hoặc sự kiện, ví dụ:
+Use a provider when you want to sync from a source system on a schedule or via events, such as:
 
-- Quét tổ chức GitHub để tìm repository có `catalog-info.yaml`.
-- Lấy danh sách User/Group từ GitHub Organization hoặc directory.
-- Chuyển các bản ghi service trong CMDB thành Component/Resource.
-- Đồng bộ tài nguyên từ một service registry nội bộ.
+- Scanning a GitHub organization to find repositories with `catalog-info.yaml`.
+- Fetching Users/Groups from a GitHub Organization or directory.
+- Transforming service records in a CMDB into Component/Resource entities.
+- Syncing resources from an internal service registry.
 
-Provider quản lý tập entity do chính provider đó cung cấp. Vì vậy định danh provider phải ổn định và mỗi entity nên có một nguồn sở hữu rõ ràng.
+A provider manages the set of entities it supplies. Therefore, the provider identifier must be stable and each entity should have a clear owning source.
 
-### 3.4 Processor: xử lý entity trong Catalog pipeline
+### 3.4 Processor: Processing Entities in the Catalog Pipeline
 
-Processor tham gia vào vòng xử lý entity của Catalog. Processor có thể parse, validate, làm giàu metadata, tạo quan hệ hoặc phát hiện entity con theo logic được thiết kế.
+A processor participates in the Catalog's entity processing loop. Processors can parse, validate, enrich metadata, create relations, or discover child entities according to designed logic.
 
-Dùng processor khi cần:
+Use a processor when you need to:
 
-- Chuẩn hóa hoặc bổ sung field dựa trên entity đã được nạp.
-- Kiểm tra quy tắc của một kind hoặc metadata.
-- Xử lý một loại location tùy chỉnh.
+- Normalize or supplement fields based on already-ingested entities.
+- Enforce rules for a kind or metadata.
+- Handle a custom location type.
 
-Nếu mục tiêu là gọi một API ngoài theo lịch để đồng bộ hàng nghìn bản ghi, Entity Provider thường phù hợp hơn. Processor chạy trong processing loop chung; một lời gọi API chậm ở processor có thể làm chậm xử lý của các entity khác.
+If the goal is to call an external API on a schedule to sync thousands of records, an Entity Provider is usually a better fit. Processors run inside the shared processing loop; a slow API call in a processor can slow down processing for all other entities.
 
-### 3.5 So sánh nhanh
+### 3.5 Quick Comparison
 
-| Cơ chế | Trách nhiệm chính | Chọn khi |
+| Mechanism | Primary Responsibility | Choose When |
 |---|---|---|
-| Integration | Cung cấp kết nối, URL reader và credentials | Plugin cần truy cập Git/Cloud/Directory |
-| Location | Đăng ký nguồn descriptor cụ thể | Danh sách nguồn nhỏ và quản lý tĩnh |
-| Entity Provider | Khám phá và đồng bộ tập entity từ nguồn có thẩm quyền | Đồng bộ định kỳ hoặc theo event |
-| Processor | Validate, transform, enrich entity trong Catalog pipeline | Xử lý entity đã được nạp hoặc location tùy chỉnh |
+| Integration | Provides connectivity, URL readers, and credentials | Plugins need access to Git/Cloud/Directory |
+| Location | Registers a specific descriptor source | Source list is small and statically managed |
+| Entity Provider | Discovers and syncs an entity set from an authoritative source | Periodic or event-driven sync is needed |
+| Processor | Validates, transforms, enriches entities in the Catalog pipeline | Processing already-ingested entities or custom locations |
 
 ```mermaid
 flowchart TD
-  SRC["Nguồn dữ liệu ngoài"] --> CONN["Integration / API client"]
-  CONN --> DISC["Entity Provider<br/>lấy và chuyển đổi dữ liệu"]
-  DISC --> RAW["Entity đầu vào"]
+  SRC["External data source"] --> CONN["Integration / API client"]
+  CONN --> DISC["Entity Provider<br/>fetch and transform data"]
+  DISC --> RAW["Input entities"]
   LOC["Catalog Location"] --> READ["URL reader / location processor"]
   READ --> RAW
   RAW --> PROC["Catalog processing pipeline"]
@@ -123,35 +123,35 @@ flowchart TD
   API --> UI["Portal UI"]
 ```
 
-## 4. Chọn provider theo loại nguồn dữ liệu
+## 4. Choosing a Provider by Data Source Type
 
-Không có một provider chung phù hợp cho mọi hệ thống. Hãy bắt đầu bằng câu hỏi: nguồn ngoài đang quản lý loại dữ liệu nào và Backstage cần tạo entity kind nào?
+No single provider fits every system. Start by asking: what type of data does the external source manage, and which entity kinds does Backstage need to create?
 
-| Nguồn dữ liệu | Dữ liệu cần đưa vào Catalog | Cách tích hợp phù hợp | Lưu ý |
+| Data Source | Data to Bring into Catalog | Suitable Integration Approach | Notes |
 |---|---|---|---|
-| GitHub repositories | Component/API/descriptor trong repo | GitHub Discovery provider | Quét repository có catalog file theo path/filter |
-| GitHub Organization | User và Group | GitHub Org provider | Đồng bộ tổ chức, không cung cấp đăng nhập |
-| LDAP / Microsoft Entra ID | User, Group và quan hệ tổ chức | Directory provider tương ứng | Ánh xạ thuộc tính và namespace |
-| GitLab/Bitbucket/Azure DevOps | Descriptor hoặc metadata repository | Integration/provider của SCM hoặc location | Chọn module đúng SCM và phiên bản |
-| CMDB / service registry | Component, Resource, System | Custom Entity Provider | Cần mapping và quản lý vòng đời entity |
-| Kubernetes | Runtime resources và trạng thái workload | Kubernetes plugin/integration | Phân biệt runtime view với catalog ownership |
-| CI/CD / Monitoring | Pipeline, deployment, metric, health | Plugin/API integration chuyên biệt | Thường hiển thị trạng thái vận hành thay vì tạo Component mới |
+| GitHub repositories | Components/APIs/descriptors in repos | GitHub Discovery provider | Scans repositories with catalog files by path/filters |
+| GitHub Organization | Users and Groups | GitHub Org provider | Syncs organization structure, does not provide login |
+| LDAP / Microsoft Entra ID | Users, Groups, and org relationships | Corresponding directory provider | Map attributes and namespaces |
+| GitLab/Bitbucket/Azure DevOps | Descriptors or repo metadata | SCM integration/provider or location | Choose module matching SCM and version |
+| CMDB / service registry | Components, Resources, Systems | Custom Entity Provider | Requires mapping and entity lifecycle management |
+| Kubernetes | Runtime resources and workload status | Kubernetes plugin/integration | Separate runtime views from catalog ownership |
+| CI/CD / Monitoring | Pipelines, deployments, metrics, health | Dedicated plugin/API integration | Typically displays operational state rather than creating new Components |
 
-Một nguồn có thể cung cấp nhiều loại dữ liệu. Ví dụ GitHub vừa có thể cung cấp descriptor cho Component, vừa cung cấp User/Group qua provider khác. Hai luồng này cần cấu hình và quyền truy cập riêng.
+One source can supply multiple types of data. For instance, GitHub can supply descriptors for Components as well as Users/Groups via a separate provider. These two flows require separate configurations and access permissions.
 
-## 5. Ví dụ 1: GitHub Discovery cho repository
+## 5. Example 1: GitHub Discovery for Repositories
 
-GitHub Discovery tìm repository trong một organization hoặc GitHub App và phát hiện file descriptor theo đường dẫn được cấu hình. Đây là lựa chọn phù hợp khi nhiều repository tuân theo một quy ước chung như `catalog-info.yaml` ở thư mục gốc.
+GitHub Discovery finds repositories within an organization or GitHub App and discovers descriptor files at configured paths. This is a good fit when many repositories follow a shared convention such as `catalog-info.yaml` in the root directory.
 
-### 5.1 Cài backend module
+### 5.1 Installing the Backend Module
 
-GitHub entity provider không mặc định có sẵn trong mọi backend. Cài module:
+The GitHub entity provider is not included by default in every backend. Install the module:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-github
 ```
 
-Đăng ký module trong `packages/backend/src/index.ts` của backend system mới:
+Register the module in `packages/backend/src/index.ts` under the new backend system:
 
 ```ts
 const backend = createBackend();
@@ -159,15 +159,15 @@ const backend = createBackend();
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-github'));
 
-// Các plugin backend khác...
+// Other backend plugins...
 backend.start();
 ```
 
-Nếu backend đã có `createBackend()` và đăng ký Catalog plugin, chỉ bổ sung module phù hợp vào cấu trúc hiện có. Không tạo một backend instance thứ hai.
+If the backend already has `createBackend()` and the Catalog plugin registered, simply add the appropriate module to the existing setup. Do not create a second backend instance.
 
-### 5.2 Cấu hình GitHub integration
+### 5.2 Configuring the GitHub Integration
 
-Trong `app-config.yaml`:
+In `app-config.yaml`:
 
 ```yaml
 integrations:
@@ -176,13 +176,13 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Đặt `GITHUB_TOKEN` trong môi trường backend hoặc secret manager. Với repository private, token cần quyền đọc nội dung repository; tài liệu GitHub integration nêu scope `repo` cho Personal Access Token. Với GitHub App, cấp quyền tối thiểu phù hợp, trong đó quyền `Contents: Read-only` đủ cho việc đọc component descriptor theo hướng dẫn GitHub Discovery.
+Set `GITHUB_TOKEN` in the backend environment or secret manager. For private repositories, the token needs permission to read repository contents; GitHub integration documentation states the `repo` scope for a Personal Access Token. For a GitHub App, grant minimum required permissions, where `Contents: Read-only` is sufficient for reading component descriptors per the GitHub Discovery guide.
 
-Với tổ chức lớn, GitHub App thường cho mô hình quyền và giới hạn API rõ ràng hơn. Kiểm tra lại quyền trên đúng organization và installation; có credentials trong config chưa chứng minh App đã được cài vào tổ chức.
+For large organizations, a GitHub App usually provides a clearer permission model and API rate limits. Verify permissions on the right organization and installation; having credentials in config does not prove the App is installed on the organization.
 
-### 5.3 Cấu hình discovery provider
+### 5.3 Configuring the Discovery Provider
 
-Ví dụ:
+Example:
 
 ```yaml
 catalog:
@@ -194,6 +194,9 @@ catalog:
         filters:
           branch: main
           repository: '.*'
+          visibility:
+            - private
+            - internal
           topic:
             include:
               - backstage-catalog
@@ -206,58 +209,58 @@ catalog:
             minutes: 3
 ```
 
-Giải thích:
+Explanation:
 
-- `github` là nhóm cấu hình provider của GitHub Discovery.
-- `acmeRepositories` là provider ID do bạn đặt; cần giữ ổn định qua các lần triển khai.
-- `organization` xác định organization cần quét.
-- `catalogPath` xác định đường dẫn descriptor trong repository; mặc định phổ biến là `/catalog-info.yaml`.
-- `filters.branch` chọn branch. Ví dụ `main`; giá trị branch filter không dùng dấu slash.
-- `filters.repository` là regular expression lọc tên repository.
-- `filters.topic` lọc GitHub repository topics; ví dụ chỉ nhận repo có topic `backstage-catalog` và loại repo có topic `archived-experiments`.
-- `schedule.frequency` đặt chu kỳ chạy; `schedule.timeout` giới hạn thời gian một lần chạy.
+- `github` is the provider configuration group for GitHub Discovery.
+- `acmeRepositories` is the provider ID you choose; keep it stable across deployments.
+- `organization` specifies the organization to scan.
+- `catalogPath` specifies the descriptor path inside repositories; common default is `/catalog-info.yaml`.
+- `filters.branch` selects the branch. For example, `main`; branch filter values do not include slashes.
+- `filters.repository` is a regular expression filtering repository names.
+- `filters.topic` filters GitHub repository topics; e.g., accepting only repos with `backstage-catalog` and excluding repos with `archived-experiments`.
+- `schedule.frequency` sets the run interval; `schedule.timeout` caps the duration of a single run.
 
-Các filter là ví dụ minh họa. Hãy chọn pattern và topic theo quy ước thực tế, tránh quét toàn bộ tổ chức khi chỉ cần một tập repository.
+The filters shown are illustrative examples. Choose patterns and topics based on real conventions, and avoid scanning the entire organization when only a subset of repositories is needed.
 
-### 5.4 Kiểm tra kết quả discovery
+### 5.4 Verifying Discovery Results
 
-1. Xác nhận GitHub module đã được cài và backend khởi động không lỗi.
-2. Kiểm tra integration trỏ đúng GitHub host và credentials có quyền đọc.
-3. Đảm bảo repository có descriptor ở branch và path khớp cấu hình.
-4. Kiểm tra repository có thỏa các filter không.
-5. Chờ lần chạy provider đầu tiên hoặc kiểm tra scheduler/provider logs.
-6. Mở Catalog, tìm entity theo `metadata.name`.
-7. Xác nhận source location và owner/reference được xử lý đúng.
+1. Confirm the GitHub module is installed and the backend starts without errors.
+2. Check that the integration points to the right GitHub host and credentials have read access.
+3. Ensure the repository has a descriptor on the branch and path matching the config.
+4. Check whether the repository satisfies the filters.
+5. Wait for the first provider run or inspect scheduler/provider logs.
+6. Open the Catalog and search for the entity by `metadata.name`.
+7. Confirm the source location and owner/references are processed properly.
 
-Discovery provider phát hiện location/entity descriptor. Nó không tự sửa YAML thiếu owner hoặc biến mọi repository thành Component hợp lệ. Repository không có file ở `catalogPath` hoặc không thỏa filter sẽ không được phát hiện.
+Discovery providers detect locations/entity descriptors. They do not fix YAML missing an owner or turn every repository into a valid Component. Repositories without a file at `catalogPath` or failing filters will not be discovered.
 
-## 6. Ví dụ 2: GitHub Org provider cho User và Group
+## 6. Example 2: GitHub Org Provider for Users and Groups
 
-GitHub Org provider lấy dữ liệu tổ chức như teams và members để tạo entity `Group` và `User` trong Catalog. Đây là luồng bổ sung cho GitHub Discovery:
+The GitHub Org provider fetches organizational data such as teams and members to create `Group` and `User` entities in the Catalog. This complements GitHub Discovery:
 
 - GitHub Discovery: repository → descriptor → Component/API/Resource...
 - GitHub Org: organization/team/member → Group/User.
 
-**GitHub Org provider không phải authentication provider.** Nó tạo dữ liệu tổ chức trong Catalog; người dùng đăng nhập Backstage qua auth provider được cấu hình riêng.
+**The GitHub Org provider is not an authentication provider.** It populates organizational data in the Catalog; users sign in to Backstage via a separately configured auth provider.
 
-### 6.1 Cài module
+### 6.1 Installing the Module
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-github-org
 ```
 
-Đăng ký trong backend:
+Register in the backend:
 
 ```ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-github-org'));
 ```
 
-Nếu đang dùng cả GitHub Discovery, giữ cả hai module trong cùng backend. Chúng phục vụ hai nguồn entity khác nhau.
+If also using GitHub Discovery, keep both modules in the same backend. They serve two distinct entity sources.
 
-### 6.2 Cấu hình tổ chức
+### 6.2 Configuring the Organization
 
-Ví dụ:
+Example:
 
 ```yaml
 catalog:
@@ -276,35 +279,35 @@ catalog:
             minutes: 50
 ```
 
-Một số điểm cần lưu ý:
+Points to note:
 
-- `id` là định danh provider ổn định; không đổi tùy tiện vì entity được liên kết với provider ID.
-- `githubUrl` là GitHub.com hoặc GitHub Enterprise tương ứng.
-- `orgs` là danh sách organization cần đồng bộ.
-- `schedule` xác định thời gian chạy lần đầu, chu kỳ và timeout.
-- Provider có thể cấu hình page size và các transformer để phù hợp dữ liệu tổ chức lớn.
+- `id` is a stable provider identifier; do not change it arbitrarily because entities are tied to the provider ID.
+- `githubUrl` is GitHub.com or the corresponding GitHub Enterprise URL.
+- `orgs` is the list of organizations to sync.
+- `schedule` defines initial delay, run frequency, and timeout.
+- The provider can configure page size and transformers to accommodate large organization datasets.
 
-Khi chỉ đồng bộ một organization, Group thường dùng namespace `default`. Khi đồng bộ nhiều organization, namespace Group có thể dựa trên tên organization để tránh trùng tên. Hãy xác minh entity refs sau lần đồng bộ đầu tiên.
+When syncing a single organization, Groups typically use the `default` namespace. When syncing multiple organizations, Group namespaces may be based on organization names to avoid name collisions. Verify entity refs after the first sync.
 
-### 6.3 Quyền và kiểm chứng
+### 6.3 Permissions and Verification
 
-GitHub Org provider cần quyền đọc dữ liệu tổ chức, team và thành viên. Với PAT, kiểm tra scope cần thiết theo tài liệu GitHub integration; với GitHub App, kiểm tra quyền App và installation trên organization.
+The GitHub Org provider needs permission to read organization, team, and member data. For a PAT, check required scopes in the GitHub integration docs; for a GitHub App, verify App permissions and installation on the organization.
 
-Sau khi chạy:
+After running:
 
-1. Mở Catalog, lọc kind `Group` và `User`.
-2. Tìm Group tương ứng team trong GitHub.
-3. Mở Group để kiểm tra danh sách thành viên và nhóm con.
-4. Kiểm tra User entity và các thuộc tính profile đã được ánh xạ.
-5. So sánh owner reference của một Component với Group entity vừa được nạp.
+1. Open the Catalog and filter by kind `Group` and `User`.
+2. Find Groups corresponding to GitHub teams.
+3. Open a Group to inspect member lists and child groups.
+4. Inspect User entities and mapped profile attributes.
+5. Compare a Component's owner reference against the newly ingested Group entity.
 
-Nếu entity User/Group không xuất hiện, xem provider logs, quyền organization và cấu hình namespace. Không tạo Group trùng thủ công để che lỗi đồng bộ.
+If User/Group entities do not appear, check provider logs, organization permissions, and namespace configuration. Never manually create duplicate Groups to mask sync errors.
 
-## 7. Ví dụ 3: Directory provider và nguồn danh tính
+## 7. Example 3: Directory Providers and Identity Sources
 
-Nhiều doanh nghiệp quản lý người dùng và nhóm trong LDAP, Active Directory hoặc Microsoft Entra ID. Trong trường hợp này, nên dùng provider/module tích hợp tương ứng để chuyển đổi directory record thành User/Group.
+Many enterprises manage users and groups in LDAP, Active Directory, or Microsoft Entra ID. In this case, use the corresponding integration provider/module to convert directory records into Users/Groups.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
@@ -322,33 +325,33 @@ sequenceDiagram
   CAT-->>UI: Entity data
 ```
 
-Các bước thiết kế:
+Design steps:
 
-- Xác định thuộc tính nguồn cho User: ID ổn định, tên hiển thị, email, profile.
-- Xác định thuộc tính nguồn cho Group: ID, display name, parent group và membership.
-- Quy định cách chuyển ID nguồn thành `metadata.name` và namespace.
-- Xử lý trường hợp đổi tên, chuyển team, tài khoản bị disable và nhóm bị xóa.
-- Chọn nguồn có thẩm quyền nếu cùng một User/Group xuất hiện ở nhiều hệ thống.
-- Chỉ đưa thuộc tính cần thiết vào Catalog; tránh đồng bộ dữ liệu cá nhân không phục vụ mục đích portal.
+- Identify source attributes for User: stable ID, display name, email, profile.
+- Identify source attributes for Group: ID, display name, parent group, and membership.
+- Define how source IDs map to `metadata.name` and namespace.
+- Handle renames, team transfers, disabled accounts, and deleted groups.
+- Designate an authoritative source if the same User/Group appears in multiple systems.
+- Bring only necessary attributes into the Catalog; avoid syncing personal data that does not serve the portal.
 
-Backstage có các integration/provider cho LDAP và Microsoft Entra ID tùy phiên bản/module. Cài đúng backend module và làm theo cấu hình của provider tương ứng. Không sao chép cấu hình GitHub Org sang LDAP/Entra vì schema, authentication và mapping khác nhau.
+Backstage provides integrations/providers for LDAP and Microsoft Entra ID depending on version/modules. Install the right backend module and follow that provider's configuration. Do not copy GitHub Org config to LDAP/Entra because schemas, authentication, and mappings differ.
 
-**Phân biệt hai luồng:**
+**Distinguishing the two flows:**
 
-| Đồng bộ User/Group | Đăng nhập |
+| User/Group Sync | Sign-In (Authentication) |
 |---|---|
-| Tạo entity User/Group trong Catalog | Xác thực người dùng vào Backstage |
-| Phục vụ ownership, membership và khám phá | Tạo session/credentials cho ứng dụng |
-| Dùng directory/org entity provider | Dùng auth provider |
-| Không tự cấp quyền cho plugin | Cũng không tự cấp mọi quyền nghiệp vụ |
+| Creates User/Group entities in the Catalog | Authenticates users into Backstage |
+| Supports ownership, membership, and discovery | Establishes app sessions/credentials |
+| Uses directory/org entity providers | Uses auth providers |
+| Does not automatically grant plugin permissions | Nor does it automatically grant all business permissions |
 
-## 8. Nguồn CMDB hoặc service registry nội bộ: custom Entity Provider
+## 8. CMDB or Internal Service Registry Sources: Custom Entity Providers
 
-Nếu hệ thống nội bộ là nguồn có thẩm quyền về service/resource nhưng không có provider sẵn, có thể viết custom Entity Provider để chuyển dữ liệu thành entity Backstage.
+If an internal system is the authoritative source for services/resources but lacks a built-in provider, you can write a custom Entity Provider to transform its data into Backstage entities.
 
-### 8.1 Thiết kế mapping trước khi viết code
+### 8.1 Designing the Mapping Before Writing Code
 
-Ví dụ CMDB trả về:
+Example CMDB response:
 
 ```json
 {
@@ -361,20 +364,20 @@ Ví dụ CMDB trả về:
 }
 ```
 
-Mapping sang Component:
+Mapping to Component:
 
-| Trường CMDB | Trường Catalog | Quy tắc |
+| CMDB Field | Catalog Field | Rule |
 |---|---|---|
-| `serviceId` | Annotation nội bộ | Giữ ID nguồn ổn định để truy vết |
-| `serviceName` | `metadata.name` | Chuẩn hóa thành tên entity ổn định, kiểm tra trùng |
-| `teamId` | `spec.owner` | Ánh xạ tới Group ref đã tồn tại |
-| `serviceClass` | `spec.type` | Mapping từ bảng giá trị đã thống nhất |
-| `stage` | `spec.lifecycle` | Chuyển `live` thành `production` theo quy tắc rõ |
-| `repository` | `metadata.links` hoặc annotation | Chỉ nhận URL từ host được phép |
+| `serviceId` | Internal annotation | Preserve stable source ID for traceability |
+| `serviceName` | `metadata.name` | Normalize into a stable entity name, check for duplicates |
+| `teamId` | `spec.owner` | Map to an existing Group ref |
+| `serviceClass` | `spec.type` | Map from an agreed value lookup table |
+| `stage` | `spec.lifecycle` | Convert `live` to `production` per explicit rule |
+| `repository` | `metadata.links` or annotation | Accept URLs only from approved hosts |
 
-Không copy dữ liệu nguồn vào Catalog một cách máy móc. Xác định trường nào là authoritative, cách xử lý giá trị null, trạng thái đã xóa và xung đột với descriptor do team quản lý trong Git.
+Do not copy source data into the Catalog blindly. Define which fields are authoritative, how to handle null values, deleted states, and conflicts with team-managed descriptors in Git.
 
-### 8.2 Luồng của custom provider
+### 8.2 Custom Provider Flow
 
 ```mermaid
 flowchart TD
@@ -387,18 +390,18 @@ flowchart TD
   G --> H["Catalog database"]
 ```
 
-Provider cần có:
+A provider needs:
 
-1. **Identity ổn định:** tên provider duy nhất để Catalog theo dõi entity do provider sở hữu.
-2. **Kết nối nguồn:** client gọi API, xác thực, timeout và xử lý pagination.
-3. **Mapping:** chuyển source record thành entity đúng schema.
-4. **Mutation:** gửi full snapshot hoặc delta thay đổi.
-5. **Schedule/event:** chọn chu kỳ đồng bộ hoặc tiếp nhận webhook.
-6. **Xử lý lỗi:** log, retry/backoff, kiểm tra dữ liệu và bảo vệ trước khi xóa entity.
+1. **Stable identity:** a unique provider name so the Catalog can track entities owned by the provider.
+2. **Source connectivity:** API client, authentication, timeouts, and pagination handling.
+3. **Mapping:** transforms source records into schema-compliant entities.
+4. **Mutation:** submits full snapshots or delta changes.
+5. **Schedule/events:** selects sync cadence or handles incoming webhooks.
+6. **Error handling:** logging, retry/backoff, data validation, and safeguards before entity deletion.
 
-### 8.3 Ví dụ mutation của Entity Provider
+### 8.3 Entity Provider Mutation Examples
 
-Đoạn TypeScript sau minh họa cách gửi snapshot đã được chuyển đổi sang Catalog. Đây là phần cốt lõi của provider; phần khởi tạo module, API client và scheduler cần được triển khai theo backend system/version đang dùng.
+The following TypeScript snippet illustrates how to submit transformed snapshots to the Catalog. This is the core of the provider; module initialization, API client, and scheduler must be implemented according to your backend system/version.
 
 ```ts
 import type { Entity } from '@backstage/catalog-model';
@@ -419,9 +422,9 @@ async function publishSnapshot(
 }
 ```
 
-`type: 'full'` có nghĩa provider công bố lại toàn bộ tập entity mà nó sở hữu. Entity cũ của provider không còn trong snapshot mới có thể bị loại bỏ. Vì vậy không gọi full mutation với mảng rỗng khi API nguồn đang lỗi hoặc trả kết quả không đầy đủ.
+`type: 'full'` means the provider re-declares the entire entity set it owns. Previously owned entities absent from the new snapshot may be removed. Therefore, never invoke a full mutation with an empty array when the source API fails or returns partial results.
 
-Với cập nhật nhỏ, provider có thể gửi delta:
+For small updates, a provider can send a delta:
 
 ```ts
 await connection.applyMutation({
@@ -441,25 +444,25 @@ await connection.applyMutation({
 });
 ```
 
-Delta mutation chỉ thêm/xóa những entity được chỉ định. Đây là lựa chọn hữu ích khi nguồn có webhook/event hoặc có thể phát hiện chính xác bản ghi thay đổi. Hình thức mutation và vòng đời provider cần đối chiếu API của Backstage version đang cài.
+A delta mutation only adds/removes the specified entities. This is useful when the source provides webhooks/events or can accurately detect changed records. Exact mutation shapes and provider lifecycle APIs should be checked against the installed Backstage version.
 
-### 8.4 Full, delta hay incremental?
+### 8.4 Full, Delta, or Incremental?
 
-| Kiểu | Đặc điểm | Dùng khi |
+| Type | Characteristics | Use When |
 |---|---|---|
-| Full | Gửi lại snapshot đầy đủ; Catalog so sánh tập mới với tập do provider quản lý | Dataset vừa/nhỏ, nguồn có thể trả snapshot đầy đủ |
-| Delta | Chỉ gửi entity thêm/cập nhật và entity xóa | Nguồn có event hoặc biết rõ thay đổi |
-| Incremental provider | Đọc từng trang theo nhiều burst, có mark/sweep và backoff | Dataset lớn, pagination dài hoặc không thể giữ toàn bộ dữ liệu trong bộ nhớ |
+| Full | Resends complete snapshot; Catalog diffs new set against provider-managed set | Small/medium datasets where source can return a full snapshot |
+| Delta | Sends only added/updated and removed entities | Source emits events or explicitly tracks changes |
+| Incremental provider | Reads pages across multiple bursts with mark/sweep and backoff | Large datasets, long pagination, or cannot hold entire dataset in memory |
 
-Với nguồn lớn, full snapshot có thể tiêu thụ nhiều bộ nhớ và làm tăng tải processing queue. Delta tiết kiệm hơn nhưng nếu bỏ lỡ event xóa khi Backstage ngừng hoạt động, trạng thái Catalog có thể không còn khớp nguồn. Incremental ingestion giải quyết bài toán dataset phân trang lớn bằng các đợt ingest nhỏ và cơ chế mark/sweep.
+For large sources, full snapshots can consume significant memory and overload the processing queue. Delta is more efficient, though missing a delete event during Backstage downtime can leave Catalog state out of sync with the source. Incremental ingestion solves large paginated datasets using small ingestion bursts and a mark/sweep mechanism.
 
-## 9. Chọn chiến lược đồng bộ: schedule và event
+## 9. Choosing a Sync Strategy: Schedule and Events
 
-### 9.1 Đồng bộ định kỳ
+### 9.1 Periodic Sync
 
-Schedule phù hợp với nguồn không có webhook hoặc khi cần đối soát toàn bộ theo chu kỳ.
+Schedules fit sources without webhooks or when periodic full reconciliation is required.
 
-Ví dụ GitHub Discovery chạy mỗi 30 phút:
+Example GitHub Discovery running every 30 minutes:
 
 ```yaml
 schedule:
@@ -471,13 +474,13 @@ schedule:
     seconds: 30
 ```
 
-Không đặt chu kỳ quá ngắn nếu nguồn có rate limit hoặc số repository lớn. Hãy đo thời gian chạy, số API calls, độ trễ chấp nhận được và giới hạn của upstream.
+Do not set overly short intervals if the source enforces rate limits or has many repositories. Measure run duration, API call counts, acceptable latency, and upstream limits.
 
-### 9.2 Đồng bộ theo sự kiện
+### 9.2 Event-Driven Sync
 
-Với nguồn hỗ trợ webhook, provider có thể nhận sự kiện tạo/sửa/xóa và gửi delta mutation tương ứng.
+For sources supporting webhooks, a provider can receive create/update/delete events and send corresponding delta mutations.
 
-Ví dụ GitHub Discovery hỗ trợ event khi được cấu hình cùng Events backend module phù hợp. Webhook có thể phát sự kiện push/repository; provider xử lý event và cập nhật Catalog. Cần bảo vệ webhook bằng secret, kiểm tra chữ ký và chỉ nhận các event type cần thiết.
+For example, GitHub Discovery supports events when configured with the appropriate Events backend module. Webhooks can emit `push`/`repository` events; the provider processes the event and updates the Catalog. Secure webhooks with a secret, verify signatures, and accept only required event types.
 
 ```mermaid
 sequenceDiagram
@@ -494,64 +497,64 @@ sequenceDiagram
   CAT->>CAT: Process changed entities
 ```
 
-Không nên chỉ dựa vào webhook. Một lịch đồng bộ đối soát định kỳ có thể phát hiện event bị mất, endpoint tạm thời không khả dụng hoặc provider bị gián đoạn.
+Do not rely solely on webhooks. A periodic reconciliation schedule catches missed events, temporary endpoint outages, or provider interruptions.
 
-### 9.3 Hybrid: event nhanh, schedule đối soát
+### 9.3 Hybrid: Fast Events, Scheduled Reconciliation
 
-Một chiến lược thường phù hợp cho portal:
+A strategy well suited for portals:
 
-- Event xử lý thay đổi thường gặp để giảm độ trễ.
-- Scheduled full/incremental sync đối soát để khôi phục trạng thái nếu event bị bỏ lỡ.
-- Webhook chỉ là tín hiệu thay đổi; provider có thể truy vấn lại nguồn để lấy trạng thái hiện tại thay vì tin toàn bộ payload.
-- Dùng idempotent mapping để cùng một event được xử lý lặp không tạo entity trùng.
+- Events handle routine changes to minimize latency.
+- Scheduled full/incremental sync reconciles state in case events were missed.
+- Webhooks act purely as change signals; the provider re-queries the source for current state rather than trusting the full payload.
+- Use idempotent mapping so repeated delivery of the same event does not create duplicate entities.
 
-## 10. Quản lý vòng đời entity và nguồn có thẩm quyền
+## 10. Managing Entity Lifecycle and Authoritative Sources
 
-### 10.1 Mỗi entity cần một nguồn sở hữu rõ ràng
+### 10.1 Every Entity Needs a Clear Owning Source
 
-Catalog theo dõi entity do từng provider phát ra. Tránh để hai provider cùng phát ra một entity reference, ví dụ cả GitHub Discovery và CMDB provider đều tạo `component:default/payments-api`.
+The Catalog tracks entities emitted by each provider. Avoid having two providers emit the same entity reference—for example, both GitHub Discovery and a CMDB provider creating `component:default/payments-api`.
 
-Chọn nguồn theo loại dữ liệu:
+Choose sources by data type:
 
-- Git repository sở hữu metadata kỹ thuật do team duy trì như description, tags, links và spec.
-- Directory provider sở hữu User/Group và membership.
-- CMDB sở hữu tài nguyên hoặc thông tin inventory nếu đó là nguồn chính thức.
-- Monitoring/CI integration cung cấp trạng thái runtime và pipeline qua plugin phù hợp.
+- Git repositories own team-maintained technical metadata such as descriptions, tags, links, and `spec`.
+- Directory providers own Users/Groups and memberships.
+- CMDB owns resources or inventory metadata if it is the official source.
+- Monitoring/CI integrations provide runtime and pipeline status via dedicated plugins.
 
-Nếu cần kết hợp nhiều nguồn, xác định field nào do nguồn nào quản lý. Một provider có thể tạo entity cơ sở, processor hoặc integration khác bổ sung dữ liệu theo quy tắc không ghi đè thông tin do team quản lý.
+If multiple sources must be combined, define which source owns which fields. One provider can create the base entity, while another processor or integration enriches data under rules that do not overwrite team-managed fields.
 
-### 10.2 Xóa entity khi nguồn không còn bản ghi
+### 10.2 Deleting Entities When Records Leave the Source
 
-Full mutation coi snapshot mới là toàn bộ tập entity hiện tại của provider. Nếu một bản ghi biến mất khỏi snapshot, Catalog có thể loại bỏ entity do provider đó sở hữu. Delta mutation xóa entity cụ thể qua danh sách `removed`.
+A full mutation treats the new snapshot as the provider's entire current entity set. If a record disappears from the snapshot, the Catalog may remove the entity owned by that provider. A delta mutation removes specific entities via the `removed` list.
 
-Vì vậy, cần bảo vệ các tình huống:
+Therefore, guard against these situations:
 
-- API nguồn trả về rỗng do lỗi nhưng provider nhầm đó là snapshot hợp lệ.
-- Pagination bị dừng giữa chừng nhưng provider vẫn gửi full mutation.
-- Token hết quyền khiến provider chỉ đọc được một phần organization.
-- Repository chuyển organization hoặc bị archive.
-- Provider ID bị đổi làm Catalog xem như một nguồn khác.
+- Source API returns empty due to an error, and the provider mistakes it for a valid snapshot.
+- Pagination stops halfway, yet the provider submits a full mutation.
+- Token permissions expire, leaving the provider able to read only part of an organization.
+- A repository moves organizations or gets archived.
+- A provider ID is renamed, causing the Catalog to treat it as a different source.
 
-Trước khi phát mutation có nhiều removals, kiểm tra snapshot hoàn chỉnh, số lượng bản ghi, tỷ lệ giảm bất thường và trạng thái nguồn. Có thể đặt ngưỡng từ chối snapshot hoặc yêu cầu xác nhận cho thao tác xóa lớn.
+Before emitting a mutation with many removals, verify snapshot completeness, record counts, abnormal drop ratios, and source health. Consider threshold checks to reject suspicious snapshots or require confirmation for bulk deletions.
 
-### 10.3 Provider ID và orphan strategy
+### 10.3 Provider ID and Orphan Strategy
 
-Provider ID là định danh ổn định. Không đổi tên provider chỉ để làm cấu hình đẹp hơn nếu chưa có kế hoạch migration.
+A provider ID is a stable identifier. Do not rename a provider just to tidy configuration without a migration plan.
 
-Theo hành vi mặc định, entity do provider tạo có thể bị Catalog xóa khi provider không còn được cấu hình. Cấu hình `catalog.orphanProviderStrategy` có thể thay đổi cách xử lý entity mồ côi, nhưng cần chọn có chủ đích. Ví dụ:
+By default, entities created by a provider may be deleted by the Catalog when the provider is removed from configuration. Configuring `catalog.orphanProviderStrategy` changes how orphaned entities are handled, but should be chosen deliberately. Example:
 
 ```yaml
 catalog:
   orphanProviderStrategy: keep
 ```
 
-`keep` giữ entity do provider cũ tạo khi provider bị gỡ cấu hình; điều này có thể để lại dữ liệu cũ nếu không có quy trình cleanup. Không dùng cấu hình này để che một provider bị lỗi hoặc mất nguồn có thẩm quyền.
+`keep` preserves entities created by an unconfigured provider when removed from configuration; this can leave stale data behind unless a cleanup process exists. Do not use this setting to mask a broken provider or lost authoritative source.
 
-## 11. Kiểm soát Catalog rules và loại entity được nạp
+## 11. Controlling Catalog Rules and Permitted Entity Types
 
-Mặc định, Catalog chỉ cho phép một số kind cơ bản như Component, API và Location. Khi provider cần đưa Group, User, Resource, System hoặc Template vào Catalog, hãy kiểm tra `catalog.rules` và rules của location/provider.
+By default, the Catalog permits only a few basic kinds such as `Component`, `API`, and `Location`. When a provider needs to ingest `Group`, `User`, `Resource`, `System`, or `Template` into the Catalog, check `catalog.rules` and location/provider rules.
 
-Ví dụ cho phép thêm các kind cần thiết:
+Example allowing additional required kinds:
 
 ```yaml
 catalog:
@@ -568,107 +571,107 @@ catalog:
         - Domain
 ```
 
-Khi khai báo `catalog.rules`, danh sách mới thay thế danh sách mặc định. Vì vậy hãy giữ lại các kind cơ bản mà ứng dụng vẫn cần. Với location riêng, có thể áp dụng rules hẹp hơn để chỉ chấp nhận kind cần thiết.
+When `catalog.rules` is declared, the new list replaces the default list. Keep the core kinds the application still needs. For specific locations, narrower rules can be applied to accept only required kinds.
 
-Quy tắc cho phép kind không thay thế xác thực nguồn. Vẫn cần kiểm tra ai được phép đăng ký location, provider nào có thể truy cập hệ thống ngoài và entity nào được phép đi vào Catalog.
+Kind allowance rules do not replace source authentication. You must still verify who can register locations, which providers can access external systems, and which entities are permitted into the Catalog.
 
-## 12. Vận hành và xử lý lỗi
+## 12. Operations and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Checks |
 |---|---|---|
-| Không thấy entity từ GitHub | Module chưa đăng ký, provider config sai hoặc filter loại repo | Backend startup log, provider ID, branch, path, topic |
-| GitHub API trả 401/403 | Token/App thiếu quyền hoặc installation sai | Integration credentials, repo/org permissions |
-| GitHub API rate limit | Quét quá nhiều repo hoặc lịch quá dày | API quota, schedule, page size, GitHub App |
-| Không thấy User/Group | GitHub Org provider chưa cài hoặc không có quyền org | Module, org list, provider logs và token scopes |
-| User/Group đồng bộ nhưng không đăng nhập được | Nhầm entity provider với auth provider | Cấu hình authentication riêng |
-| CMDB entity trùng Git entity | Hai provider cùng sở hữu entity ref | Source-of-truth map, provider ownership |
-| Entity bị xóa hàng loạt | Snapshot rỗng/thiếu, provider ID hoặc scope thay đổi | Kiểm tra lần fetch, pagination, mutation và logs |
-| Entity cũ còn sau khi xóa nguồn | Provider không gửi deletion hoặc orphan strategy giữ lại | Kiểm tra provider status và ownership |
-| Owner không phân giải | Group/User chưa được nạp hoặc namespace sai | Directory sync và entity references |
-| Catalog processing chậm | Processor gọi upstream chậm hoặc queue quá tải | Processing latency, external calls trong processor |
-| Event không cập nhật entity | Webhook chưa gửi, signature sai hoặc event module thiếu | Webhook delivery, event topics, provider event logs |
-| Data source timeout | Mạng, DNS, TLS hoặc API upstream | Kết nối từ backend runtime, timeout và retry |
+| No GitHub entities appear | Module not registered, wrong provider config, or filter excludes repos | Backend startup logs, provider ID, branch, path, topics |
+| GitHub API returns 401/403 | Token/App lacks permissions or wrong installation | Integration credentials, repo/org permissions |
+| GitHub API rate limit | Scanning too many repos or schedule too frequent | API quota, schedule, page size, GitHub App |
+| Users/Groups missing | GitHub Org provider not installed or lacks org permissions | Module, org list, provider logs, and token scopes |
+| Users/Groups synced but cannot log in | Confusing entity provider with auth provider | Configure authentication separately |
+| CMDB entities collide with Git entities | Two providers claim the same entity ref | Source-of-truth map, provider ownership |
+| Mass entity deletion | Empty/partial snapshot, provider ID or scope changed | Inspect last fetch, pagination, mutations, and logs |
+| Stale entities remain after source deletion | Provider didn't emit deletion or orphan strategy kept them | Check provider status and ownership |
+| Owner does not resolve | Group/User not ingested yet or wrong namespace | Directory sync and entity references |
+| Slow Catalog processing | Processor making slow upstream calls or queue overloaded | Processing latency, external calls in processors |
+| Events do not update entities | Webhook not sent, wrong signature, or missing event module | Webhook deliveries, event topics, provider event logs |
+| Data source timeout | Network, DNS, TLS, or upstream API issues | Connectivity from backend runtime, timeouts, and retries |
 
-### 12.1 Quy trình debug theo từng lớp
+### 12.1 Layer-by-Layer Debugging Workflow
 
-1. **Backend module:** xác nhận provider package đã được cài và đăng ký trong backend.
-2. **Integration:** kiểm tra host, credentials, quyền và khả năng truy cập từ mạng backend.
-3. **Provider configuration:** kiểm tra provider ID, organization/project, filters, path và schedule.
-4. **Nguồn dữ liệu:** xác minh API trả đủ bản ghi, pagination hoàn tất và schema không đổi.
-5. **Mapping:** kiểm tra entity ref, kind, namespace, owner, type và field bắt buộc.
-6. **Mutation:** kiểm tra full/delta, added/removed và các cảnh báo xóa dữ liệu.
-7. **Catalog pipeline:** kiểm tra processing errors, relation warnings và thời gian xử lý.
-8. **Frontend:** mở Catalog API/Network để xác minh entity đã được lưu và truy vấn được.
+1. **Backend module:** verify the provider package is installed and registered in the backend.
+2. **Integration:** check host, credentials, permissions, and reachability from the backend network.
+3. **Provider configuration:** verify provider ID, organization/project, filters, path, and schedule.
+4. **Data source:** confirm the API returns all records, pagination completes, and schema hasn't changed.
+5. **Mapping:** verify entity ref, kind, namespace, owner, type, and required fields.
+6. **Mutation:** inspect full/delta, added/removed, and deletion warnings.
+7. **Catalog pipeline:** inspect processing errors, relation warnings, and processing latency.
+8. **Frontend:** check the Catalog API/Network tab to verify the entity is stored and queryable.
 
-Đặt request ID/provider ID trong log để nối sự kiện từ lần fetch tới mutation và processing. Không log token, webhook secret, private key hoặc toàn bộ payload có dữ liệu cá nhân.
+Include request IDs/provider IDs in logs to trace events from fetch through mutation and processing. Never log tokens, webhook secrets, private keys, or full payloads containing personal data.
 
-## 13. Bài thực hành: chọn provider cho ba nguồn dữ liệu
+## 13. Hands-On Exercise: Choosing Providers for Three Data Sources
 
-### Nhiệm vụ
+### Assignment
 
-Một tổ chức muốn đưa ba nhóm dữ liệu vào DEVOPS_BACKSTAGE:
+An organization wants to bring three groups of data into DEVOPS_BACKSTAGE:
 
-- Repository trong GitHub Organization `acme` có `catalog-info.yaml`.
-- Team và thành viên trong cùng organization.
-- Danh sách service nội bộ từ CMDB có API phân trang.
+- Repositories in GitHub Organization `acme` containing `catalog-info.yaml`.
+- Teams and members in the same organization.
+- An internal service list from a CMDB with a paginated API.
 
-Hãy thiết kế ba luồng ingestion riêng.
+Design three separate ingestion flows.
 
-### Phần A — GitHub repositories
+### Part A — GitHub Repositories
 
-1. Cài `@backstage/plugin-catalog-backend-module-github`.
-2. Cấu hình GitHub integration với credentials chỉ đọc cần thiết.
-3. Thêm GitHub Discovery provider, lọc organization `acme`, branch `main` và path `/catalog-info.yaml`.
-4. Chọn schedule phù hợp với số repository và quota.
-5. Xác minh Component được tìm thấy trong Catalog.
+1. Install `@backstage/plugin-catalog-backend-module-github`.
+2. Configure the GitHub integration with required read-only credentials.
+3. Add the GitHub Discovery provider, filtering organization `acme`, branch `main`, and path `/catalog-info.yaml`.
+4. Choose a schedule appropriate for repository count and quota.
+5. Verify Components are discovered in the Catalog.
 
-### Phần B — Organization data
+### Part B — Organization Data
 
-1. Cài `@backstage/plugin-catalog-backend-module-github-org`.
-2. Cấu hình organization `acme` và provider ID ổn định.
-3. Cấp quyền đọc teams và members.
-4. Chờ đồng bộ; kiểm tra Group, User và membership.
-5. Xác nhận owner reference của Component phân giải đúng.
+1. Install `@backstage/plugin-catalog-backend-module-github-org`.
+2. Configure organization `acme` and a stable provider ID.
+3. Grant read permissions for teams and members.
+4. Wait for sync; verify Groups, Users, and memberships.
+5. Confirm Component owner references resolve properly.
 
-### Phần C — CMDB
+### Part C — CMDB
 
-1. Xác định schema bản ghi service, ID ổn định và quy tắc mapping.
-2. Thiết kế custom Entity Provider có pagination và timeout.
-3. Chọn full mutation cho snapshot nhỏ, hoặc incremental provider nếu dataset lớn.
-4. Xử lý bản ghi xóa, nguồn trả rỗng bất thường và lỗi giữa các trang.
-5. Đề xuất log, metrics, retry/backoff và ngưỡng bảo vệ deletion.
+1. Define the service record schema, stable IDs, and mapping rules.
+2. Design a custom Entity Provider with pagination and timeouts.
+3. Choose full mutations for small snapshots, or an incremental provider if the dataset is large.
+4. Handle deleted records, unexpected empty responses, and mid-pagination failures.
+5. Propose logs, metrics, retry/backoff, and deletion safeguard thresholds.
 
-### Kết quả cần nộp
+### Deliverables
 
-| Nguồn | Provider | Entity kind | Nguồn có thẩm quyền | Cách cập nhật |
+| Source | Provider | Entity Kind | Authoritative Source | Update Method |
 |---|---|---|---|---|
 | GitHub repos | GitHub Discovery | Component/API/... | Git repository | Schedule + optional events |
 | GitHub org | GitHub Org | User/Group | GitHub organization | Schedule + optional events |
 | CMDB | Custom Entity Provider | Component/Resource/System | CMDB | Paginated sync |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Giải thích được vì sao chọn từng provider.
-- Không nhầm GitHub Org provider với đăng nhập GitHub.
-- Có provider ID ổn định và nguồn sở hữu entity rõ ràng.
-- Mapping field và entity references nhất quán.
-- Có chiến lược schedule/event và xử lý rate limit.
-- Có bảo vệ trước snapshot thiếu hoặc xóa hàng loạt.
-- Không để secret trong source control hoặc log.
+- Explain why each provider was chosen.
+- Do not confuse the GitHub Org provider with GitHub login.
+- Establish stable provider IDs and clear entity ownership.
+- Keep field mappings and entity references consistent.
+- Define a schedule/event strategy and rate-limit handling.
+- Guard against incomplete snapshots or mass deletions.
+- Keep secrets out of source control and logs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Integration khác Entity Provider ở trách nhiệm nào?
-2. Khi nào dùng location tĩnh thay vì GitHub Discovery?
-3. GitHub Discovery và GitHub Org provider tạo ra loại dữ liệu khác nhau thế nào?
-4. Vì sao Entity Provider thường phù hợp hơn Processor khi cần đồng bộ CMDB theo lịch?
-5. Full mutation có thể xóa entity cũ trong trường hợp nào?
-6. Delta mutation có rủi ro gì nếu event xóa bị mất?
-7. Khi nào nên dùng incremental entity provider?
-8. Vì sao User/Group trong Catalog không đồng nghĩa người dùng đã có thể đăng nhập?
-9. Nếu hai provider cùng phát ra một entity ref, vấn đề quản trị nào xuất hiện?
+1. How does an Integration differ from an Entity Provider in responsibility?
+2. When should static locations be used instead of GitHub Discovery?
+3. How do GitHub Discovery and the GitHub Org provider produce different kinds of data?
+4. Why is an Entity Provider generally better suited than a Processor for scheduled CMDB syncing?
+5. Under what circumstances can a full mutation delete existing entities?
+6. What risk does a delta mutation carry if a deletion event is lost?
+7. When should an incremental entity provider be used?
+8. Why does having User/Group entities in the Catalog not mean users can log in?
+9. If two providers emit the same entity ref, what governance issue arises?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Backstage — External Integrations](https://backstage.io/docs/features/software-catalog/external-integrations/)
 - [Backstage — GitHub Discovery](https://backstage.io/docs/integrations/github/discovery/)
@@ -679,5 +682,4 @@ Hãy thiết kế ba luồng ingestion riêng.
 - [Backstage — Incremental Entity Providers](https://backstage.io/docs/features/software-catalog/external-integrations/incremental-entity-providers/)
 - [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/)
 
-> **Lưu ý phiên bản:** backend module, provider configuration, event support và API có thể thay đổi giữa các phiên bản Backstage. Các ví dụ GitHub Discovery và GitHub Org dựa trên tài liệu chính thức hiện hành; với LDAP, Entra ID, GitLab hoặc hệ thống nội bộ, cần dùng module và schema đúng với phiên bản triển khai. Bài tập này tập trung vào lựa chọn kiến trúc và luồng ingestion; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version Note:** Backend modules, provider configurations, event support, and APIs may vary across Backstage versions. The GitHub Discovery and GitHub Org examples are based on current official documentation; for LDAP, Entra ID, GitLab, or internal systems, use the modules and schemas matching your deployed version. This exercise focuses on architectural choices and ingestion flows; a dedicated Content QA pass has not yet been performed.

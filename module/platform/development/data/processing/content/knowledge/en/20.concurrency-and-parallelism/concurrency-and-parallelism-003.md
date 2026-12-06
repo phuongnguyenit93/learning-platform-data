@@ -1,133 +1,133 @@
-# Giữ các bước phụ thuộc chạy đúng thứ tự
+# Keeping Dependent Steps Running in the Right Order
 
-Trong một pipeline **DATA_PROCESSING**, nhiều tác vụ có thể chạy **đồng thời** để tận dụng CPU, I/O và nhiều worker. Tuy nhiên, việc một tác vụ *được phép bắt đầu* không có nghĩa nó *đã có đủ dữ liệu và trạng thái* để cho ra kết quả đúng. Chẳng hạn, bước tính doanh thu phải đợi bước kiểm tra bản ghi và lấy đơn giá; bước công bố báo cáo phải đợi **tất cả** phần tổng hợp cần thiết và sink đã commit; một sự kiện hoàn tiền có thể cần được áp dụng theo thứ tự phiên bản của cùng thanh toán.
+In a **DATA_PROCESSING** pipeline, multiple tasks can run **concurrently** to leverage CPU, I/O, and multiple workers. However, the fact that a task *is allowed to start* does not mean it *already has sufficient data and state* to produce the right result. For example, revenue calculation must wait for record validation and unit-price loading; report publication must wait until **all** required aggregations and sink commits succeed; a refund event may need to be applied in version order for the same payment.
 
-Bài trong chương **Đồng thời và song song** này trình bày cách biểu diễn **phụ thuộc dữ liệu, phụ thuộc điều khiển và phụ thuộc commit** thành một đồ thị công việc; cách duy trì thứ tự đúng mà vẫn cho những bước độc lập chạy song song; và cách xử lý bằng **Java 17, Collections, Stream API, CompletableFuture và ExecutorService**. Các nguyên tắc cũng được áp dụng cho batch, micro-batch, streaming, cửa sổ thời gian, trạng thái phân tán, backpressure, retry và kiểm chứng kết quả.
+This lesson in the **Concurrency and Parallelism** chapter shows how to model **data dependencies, control dependencies, and commit dependencies** as a work graph; how to preserve required ordering while letting independent steps run in parallel; and how to implement this using **Java 17, Collections, Stream API, CompletableFuture, and ExecutorService**. The principles also apply to batch, micro-batch, streaming, time windows, distributed state, backpressure, retries, and result verification.
 
-**Thông điệp trung tâm:** cần bảo đảm **thứ tự của những quan hệ bắt buộc**, không phải ép **mọi** tác vụ chạy tuần tự. Quá ít ràng buộc tạo race condition và kết quả sai; quá nhiều ràng buộc tạo nghẽn, deadlock hoặc mất lợi ích song song.
+**Core message:** enforce **the ordering of mandatory relationships**, rather than forcing **every** task to run sequentially. Too few constraints cause race conditions and wrong results; too many constraints create bottlenecks, deadlocks, or lose parallel gains.
 
-## 1. Phân biệt thứ tự nghiệp vụ với thứ tự chạy
+## 1. Distinguish Business Order from Execution Order
 
-Xét một lô đơn hàng. Pipeline có những bước:
+Consider an order batch. The pipeline has these steps:
 
-1. Đọc dữ liệu nguồn.
-2. Chuẩn hóa và validate.
-3. Nạp dữ liệu giá tham chiếu.
-4. Join đơn hàng với giá.
-5. Tổng hợp doanh thu.
-6. Ghi sink và chỉ sau khi ghi an toàn mới lưu checkpoint/đánh dấu run hoàn tất.
+1. Read source data.
+2. Normalize and validate.
+3. Load reference price data.
+4. Join orders with prices.
+5. Aggregate revenue.
+6. Write to sink, and only after safe write persistence save the checkpoint / mark the run completed.
 
-Không nhất thiết phải chờ **nạp giá xong** mới bắt đầu **đọc và validate đơn hàng**, vì hai việc này có thể độc lập. Tuy nhiên, **join** phải đợi **cả** dữ liệu đơn đã validate **và** bảng giá sẵn sàng.
+You do not need to wait for **price loading to finish** before starting **order reading and validation**, because those two are independent. However, **join** must wait for **both** validated orders **and** the price table to be ready.
 
 ~~~mermaid
 flowchart TD
-    A[Đọc đơn hàng] --> B[Validate và chuẩn hóa]
-    R[Nạp snapshot giá] --> J[Join và làm giàu]
+    A[Read orders] --> B[Validate and normalize]
+    R[Load price snapshot] --> J[Join and enrich]
     B --> J
-    J --> G[Gom nhóm và tổng hợp]
-    G --> V[Kiểm tra kết quả]
-    V --> S[Ghi và commit sink]
-    S --> C[Lưu checkpoint / công bố COMPLETED]
+    J --> G[Group and aggregate]
+    G --> V[Verify results]
+    V --> S[Write and commit sink]
+    S --> C[Save checkpoint / publish COMPLETED]
 ~~~
 
-Đây là một **DAG** (*directed acyclic graph*: đồ thị có hướng không chu trình). Mỗi mũi tên có nghĩa **bước đích cần kết quả hoặc trạng thái đã đạt yêu cầu từ bước nguồn**; nó không có nghĩa phải tạo thêm một thread hay một file trung gian cho từng bước.
+This is a **DAG** (*directed acyclic graph*). Each arrow means **the target step requires results or satisfied state from the source step**; it does not mean you must spawn a separate thread or intermediate file for each step.
 
-**Đúng thứ tự** không nhất thiết là `A,B,R,J,G,V,S,C`. Thứ tự `R,A,B,J,G,V,S,C` cũng có thể đúng. Thậm chí `R` và `A/B` chạy đồng thời vẫn đúng nếu `J` chỉ bắt đầu khi hai nhánh đạt điều kiện.
+**Correct order** does not have to be `A,B,R,J,G,V,S,C`. `R,A,B,J,G,V,S,C` can also be right. Even running `R` and `A/B` concurrently is valid as long as `J` only starts when both branches meet their preconditions.
 
-### Tại sao không nên chạy tất cả tuần tự?
+### Why not run everything sequentially?
 
-Nếu đọc nguồn và nạp giá mỗi thao tác mất khoảng 2 giây, thực hiện lần lượt có thể tốn gần 4 giây trước khi join. Nếu chúng thực sự độc lập, có thể chạy cùng lúc để thời gian chờ gần thời gian của nhánh chậm hơn. Đây chỉ là minh họa; lợi ích thực tế còn phụ thuộc giới hạn kết nối, CPU, băng thông và tranh chấp tài nguyên.
+If reading the source and loading prices each take about 2 seconds, running them one after another takes nearly 4 seconds before joining. If they are truly independent, running them concurrently brings wait time closer to the slower branch. This is illustrative only; real gains depend on connection limits, CPU, bandwidth, and resource contention.
 
-### Tại sao không nên chạy tất cả song song?
+### Why not run everything in parallel?
 
-Nếu tổng hợp bắt đầu trước khi join tạo xong dữ liệu, nó có thể nhận một phần records và công bố tổng thiếu. Nếu checkpoint tiến trước sink commit, lỗi ngay sau đó có thể làm mất output vĩnh viễn. Việc “các thread đều chạy nhanh” không chứng minh rằng kết quả được **công bố theo thứ tự hợp lệ**.
+If aggregation starts before the join finishes producing data, it can receive only partial records and publish an understated total. If the checkpoint advances before the sink commits, a crash right afterward can permanently lose output. The fact that "all threads ran fast" does not prove results were **published in a valid order**.
 
-## 2. Bốn loại phụ thuộc cần nhận diện
+## 2. Four Types of Dependencies to Identify
 
-| Loại phụ thuộc | Bản chất | Ví dụ | Cơ chế thường dùng |
+| Dependency type | Nature | Example | Common mechanism |
 |---|---|---|---|
-| **Data dependency** | Bước sau dùng output của bước trước | Join cần fact hợp lệ và reference | `thenApply`, `thenCombine`, pipeline stage |
-| **Control dependency** | Bước sau chỉ được phép chạy sau điều kiện | Chỉ publish khi validate PASS | Conditional stage, barrier |
-| **Ordering/state dependency** | Các cập nhật cùng state cần thứ tự | `accountVersion 11` sau 10 | Keyed queue, sequence, state owner |
-| **Durability/commit dependency** | Tiến độ không được vượt dữ liệu đã commit | Checkpoint sau sink commit | Transaction/idempotency và commit protocol |
+| **Data dependency** | Later step consumes earlier step's output | Join needs valid facts and reference data | `thenApply`, `thenCombine`, pipeline stage |
+| **Control dependency** | Later step runs only after a condition holds | Publish only when validation PASSes | Conditional stage, barrier |
+| **Ordering/state dependency** | Updates to the same state need order | `accountVersion 11` after 10 | Keyed queue, sequence, state owner |
+| **Durability/commit dependency** | Progress must not overtake committed data | Checkpoint after sink commit | Transactions/idempotency and commit protocol |
 
-Ngoài ra còn có **resource dependency** (phải đợi slot, connection, memory) và **temporal dependency** (cần chờ event đến muộn, watermark hoặc timeout). Resource dependency không phải thứ tự nghiệp vụ; temporal dependency không thể suy chỉ từ thứ tự các thread.
+There are also **resource dependencies** (waiting for slots, connections, memory) and **temporal dependencies** (waiting for late events, watermarks, or timeouts). A resource dependency is not a business order; a temporal dependency cannot be inferred from thread order alone.
 
-### Phụ thuộc trực tiếp và bắc cầu
+### Direct and transitive dependencies
 
-Nếu `A -> B` và `B -> C`, thì `C` cũng phụ thuộc **gián tiếp** vào `A`. Không phải luôn cần thêm cạnh `A -> C`, nhưng trong hệ thực thi phải chắc rằng `B` chỉ đánh dấu **hoàn tất** khi hậu điều kiện của nó đạt, không chỉ khi đã **khởi chạy** thao tác bất đồng bộ.
+If `A -> B` and `B -> C`, then `C` depends **transitively** on `A`. You do not always need an extra edge `A -> C`, yet the execution runtime must ensure `B` is marked **complete** only when its postconditions are met—not merely when an async operation was **launched**.
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~java
-// Minh họa SAI: beginWrite() chỉ khởi chạy ghi bất đồng bộ.
+// WRONG illustration: beginWrite() only launches an async write.
 void stageB() {
     beginWrite();
-    return; // Ghi chưa commit nhưng scheduler tưởng B đã xong.
+    return; // Write is not committed yet, but scheduler thinks B is done.
 }
 ~~~
 
-Bước C phụ thuộc “B hoàn tất” sẽ chạy quá sớm. Nếu `beginWrite()` trả `CompletionStage`/future, B phải **trả future đại diện cho cả lần ghi** hoặc đợi kết quả theo giao thức thích hợp.
+Step C, depending on "B complete," will start too early. If `beginWrite()` returns a `CompletionStage`/future, B must **return the future representing the entire write** or await its outcome per protocol.
 
-## 3. Hình thức hóa một đồ thị công việc hợp lệ
+## 3. Formalizing a Valid Work Graph
 
-Mô hình hóa pipeline bằng đồ thị `G=(V,E)`:
+Model the pipeline as a graph `G=(V,E)`:
 
-- `V`: tập stage/task cụ thể.
-- `E`: cạnh `u -> v` nghĩa là `u` phải đạt điều kiện hoàn thành để `v` có thể bắt đầu hoặc commit.
-- `indegree(v)`: số phụ thuộc trực tiếp của `v` chưa thỏa.
+- `V`: set of concrete stages/tasks.
+- `E`: edge `u -> v` means `u` must satisfy its completion condition before `v` can start or commit.
+- `indegree(v)`: number of unsatisfied direct prerequisites of `v`.
 
-Một scheduler DAG có thể:
+A DAG scheduler can:
 
-1. Khởi chạy mọi node không có phụ thuộc chưa thỏa.
-2. Khi node `u` hoàn thành **thành công và tạo output hợp lệ**, đánh dấu kết quả của nó.
-3. Với mỗi node `v` phụ thuộc `u`, giảm số điều kiện còn thiếu.
-4. Chỉ khởi chạy `v` khi **mọi** tiền điều kiện của `v` đã đủ.
-5. Nếu một node lỗi, áp chính sách retry/fail/compensate, không tự đánh dấu thành công.
-6. Kiểm tra không có chu trình trước khi chạy.
+1. Launch every node with zero unsatisfied prerequisites.
+2. When node `u` completes **successfully and produces valid output**, record its result.
+3. For each node `v` depending on `u`, decrement the count of remaining prerequisites.
+4. Launch `v` only when **all** prerequisites of `v` are satisfied.
+5. If a node fails, apply retry/fail/compensate policies—never mark it successful automatically.
+6. Verify there are no cycles before execution.
 
-Đây là ý tưởng của **topological scheduling**; một thứ tự topo chỉ cho biết thứ tự hợp lệ, **không** buộc mọi node chạy nối tiếp.
+This is the idea behind **topological scheduling**; a topological order identifies valid precedence, **not** a mandate to run all nodes serially.
 
-### Ví dụ chu trình không thể thỏa
+### Example of an unsatisfiable cycle
 
 ~~~text
-A chờ B
-B chờ C
-C chờ A
+A waits for B
+B waits for C
+C waits for A
 ~~~
 
-Nếu cả ba chỉ hoàn tất sau khi node kia hoàn tất, không có node nào có thể tiến. Một DAG scheduler phải phát hiện **cycle** và từ chối cấu hình, không chờ vô hạn rồi coi là “xử lý nguồn chậm”.
+If all three only complete after another completes, no node can make progress. A DAG scheduler must detect the **cycle** and reject the configuration rather than waiting forever and blaming "slow source processing."
 
-### Ràng buộc thường không nên tạo cạnh
+### Constraints that usually should NOT become edges
 
-Nếu hai bước chỉ đọc một snapshot bất biến, không sửa shared state và không cần đầu ra nhau, thêm cạnh giả sẽ làm tăng critical path. Ví dụ phân tích thống kê kiểm tra chất lượng và nạp bảng dimension có thể chạy độc lập; chỉ stage publish cần kết quả cả hai nếu cả hai là điều kiện phát hành.
+If two steps only read an immutable snapshot, mutate no shared state, and do not consume each other's outputs, adding a spurious edge lengthens the critical path. For instance, quality-metric profiling and dimension loading can run independently; only the publish stage needs both if both are release gates.
 
-## 4. Thứ tự của event, record, chunk và stage là những phạm vi khác nhau
+## 4. Ordering at Event, Record, Chunk, and Stage Levels Are Different Scopes
 
-| Phạm vi | Một ràng buộc ví dụ | Có phải giữ thứ tự toàn hệ thống? |
+| Scope | Example constraint | Must global system order be kept? |
 |---|---|---|
-| **Trong một record** | Parse trước validate kiểu số; validate trước tính tổng | Cần thứ tự nhân quả của record đó |
-| **Trong cùng entity key** | Áp `orderVersion 12` sau 11 khi event mang delta | Cần quy tắc order theo key |
-| **Giữa các khóa khác nhau** | Đơn A và đơn B không chia sẻ state | Thường có thể song song |
-| **Trong một chunk** | Validate xong mới chốt partial aggregate của chunk | Cần đúng dependency nội bộ |
-| **Giữa các chunk** | Global merge chờ partial của tất cả chunk thuộc snapshot | Cần barrier theo run/snapshot |
-| **Giữa các stage** | Join sau khi hai input đủ điều kiện | Cần DAG dependency |
-| **Với sink/checkpoint** | Không commit tiến độ trước output an toàn | Cần durability protocol |
+| **Within one record** | Parse before numeric validation; validate before summing | Causal order for that record is required |
+| **Within one entity key** | Apply `orderVersion 12` after 11 when events carry deltas | Per-key ordering rule is required |
+| **Across different keys** | Order A and Order B share no state | Often can run in parallel |
+| **Within one chunk** | Validate before finalizing chunk partial aggregate | Internal dependencies must hold |
+| **Across chunks** | Global merge waits for partials of all snapshot chunks | Run/snapshot barrier is required |
+| **Across stages** | Join after both inputs meet readiness conditions | DAG dependency is required |
+| **With sink/checkpoint** | Never commit progress ahead of safe output | Durability protocol is required |
 
-Ép toàn bộ event ở mọi partition vào **một hàng đợi duy nhất** có thể đúng nhưng làm mất khả năng mở rộng. Ngược lại, cho nhiều worker cùng cập nhật một `HashMap` hoặc một tổng tiền mutable không có giao thức có thể sinh race condition, kể cả khi từng record được xử lý đúng.
+Forcing every event across all partitions into **a single queue** may be correct, yet destroys scalability. Conversely, letting multiple workers update a shared `HashMap` or mutable money total without a protocol causes race conditions even if each individual record is processed accurately.
 
-**Hỏi đúng câu:** *những tác vụ nào chia sẻ dữ liệu hay trạng thái mà thứ tự ảnh hưởng tới kết quả?* Chính các tác vụ đó cần quan hệ ordering hoặc một phép toán được chứng minh an toàn khi giao hoán/kết hợp.
+**Ask the right question:** *which tasks share data or state where ordering affects the outcome?* Those tasks are the ones requiring an ordering relation or an operation proven safe under commutativity/associativity.
 
-## 5. Trình tự “đọc -> validate -> biến đổi -> tổng hợp” không phải luôn một thứ tự tuyến tính
+## 5. "Read -> Validate -> Transform -> Aggregate" Is Not Always a Linear Chain
 
-Một pipeline DATA_PROCESSING điển hình có thể có:
+A typical DATA_PROCESSING pipeline can look like:
 
 ~~~mermaid
 flowchart LR
     R[Read fact] --> P[Parse]
     P --> V[Validate]
-    V -->|Hợp lệ| D[Dedup]
-    V -->|Không hợp lệ| Q[Quarantine]
+    V -->|Valid| D[Dedup]
+    V -->|Invalid| Q[Quarantine]
     D --> J[Join]
     X[Reference snapshot] --> J
     J --> A[Aggregate]
@@ -137,18 +137,18 @@ flowchart LR
     K --> C
 ~~~
 
-Đây là **hai nhánh kết quả** có điều kiện commit: nhánh hợp lệ và nhánh quarantine. Nếu hệ thống yêu cầu mọi record bị lỗi đều có dấu vết bền vững, run không thể `COMPLETED` trước khi **cả** sink chính và quarantine sink đạt yêu cầu.
+There are **two output branches** with commit requirements: the valid branch and the quarantine branch. If the system requires a durable trace of every failed record, the run cannot become `COMPLETED` before **both** the main sink and quarantine sink meet their commit requirements.
 
-Nếu phép parse trả nhiều dòng con bằng `flatMap`, cardinality sau stage có thể lớn hơn số input; phụ thuộc của publish phải căn cứ vào **điều kiện hoàn tất và kiểm chứng**, không chỉ so các count bằng nhau mà không hiểu ý nghĩa.
+If parsing expands records via `flatMap`, post-stage cardinality can exceed input count; publication dependencies must rely on **completion and verification conditions**, not naive count equality without understanding semantics.
 
-Một số bước có thể được gộp trên cùng traversal của Java Stream. Ví dụ `filter -> map -> reduce` không cần biến thành ba job vật lý; dependency vẫn được bảo đảm qua dòng dữ liệu và terminal operation trong cùng pipeline, miễn không có side effect thiếu kiểm soát.
+Several steps can be fused within a single Java Stream traversal. For example, `filter -> map -> reduce` need not become three physical jobs; dependencies are preserved via dataflow and the terminal operation within one pipeline, provided there are no uncontrolled side effects.
 
-## 6. Java Memory Model: đúng thứ tự gọi chưa đủ nếu chia sẻ mutable state
+## 6. Java Memory Model: Correct Call Order Is Not Enough When Sharing Mutable State
 
-Giả sử hai thread:
+Consider two threads:
 
 ~~~java
-// Minh họa vấn đề chia sẻ state, không phải mã hoàn chỉnh.
+// Illustrates a state-sharing bug; not a complete program.
 boolean ready = false;
 Map<String, BigDecimal> prices = new HashMap<>();
 
@@ -159,33 +159,33 @@ ready = true;
 // Thread B:
 if (ready) {
     BigDecimal value = prices.get("P1");
-    // Không được mặc định luôn thấy trạng thái đầy đủ.
+    // Cannot assume Thread B always sees complete state.
 }
 ~~~
 
-Ở đây có hai vấn đề:
+There are two bugs here:
 
-1. Đọc/ghi `ready` giữa thread không có cơ chế đồng bộ.
-2. `HashMap` không được thiết kế để đọc/ghi cạnh tranh không đồng bộ.
+1. Reading/writing `ready` across threads has no synchronization mechanism.
+2. `HashMap` is not designed for unsynchronized concurrent reads/writes.
 
-Trong Java Memory Model, **happens-before** giúp xác định khi nào các ghi trước được bảo đảm nhìn thấy ở thread khác. Chỉ dựa vào thời gian đồng hồ “Thread A đã chạy trước Thread B” không đủ.
+In the Java Memory Model, **happens-before** defines when earlier writes are guaranteed to be visible to another thread. Relying solely on wall-clock timing ("Thread A ran before Thread B") is insufficient.
 
-Một số công cụ thiết lập quan hệ thứ tự và tính hiển thị phù hợp:
+Appropriate mechanisms for establishing ordering and visibility:
 
-- Hoàn thành và quan sát kết quả của một `Future` qua `get()`; sử dụng chuỗi `CompletableFuture` để mô tả dependency bất đồng bộ.
-- `synchronized`/monitor đúng cách khi cùng lock bảo vệ dữ liệu.
-- `volatile` cho một số tín hiệu/thuộc tính đơn giản, **không** biến nhiều thao tác trên Map thành một transaction.
-- `Lock` và các collection concurrent khi hợp đồng phù hợp.
-- Dữ liệu **bất biến** được công bố an toàn rồi chia sẻ cho nhiều reader.
+- Completing and observing a `Future` via `get()`; chaining `CompletableFuture` stages to describe async dependencies.
+- Proper `synchronized`/monitors when the same lock guards the data.
+- `volatile` for certain simple signals/fields—**does not** turn multiple Map operations into a transaction.
+- `Lock` and concurrent collections where contracts match.
+- **Immutable** data safely published and shared across multiple readers.
 
-### Không coi `volatile ready` là phép màu
+### Do not treat `volatile ready` as magic
 
-Nếu đổi `ready` thành `volatile`, các ghi trước khi A gán `ready=true` có thể được công bố tới reader kiểm tra `ready` phù hợp. Nhưng nếu A tiếp tục thay đổi `prices` đồng thời với B, một `HashMap` thường vẫn không an toàn. Hơn nữa, `volatile` **không** bảo đảm snapshot nhất quán của nhiều field thay đổi độc lập.
+If `ready` becomes `volatile`, writes before A sets `ready=true` can become visible to a reader properly checking `ready`. Yet if A keeps mutating `prices` concurrently with B, a standard `HashMap` remains unsafe. Moreover, `volatile` **does not** guarantee a consistent snapshot across multiple independently mutated fields.
 
-Khi cần làm mới reference cache, một cách dễ hiểu là **xây dựng một Map bất biến hoàn chỉnh rồi thay thế tham chiếu theo cơ chế công bố an toàn**; nếu cần snapshot version đi cùng Map, đặt cả hai vào cùng một đối tượng bất biến và công bố nguyên đối tượng.
+When refreshing a reference cache, a clear pattern is **building a complete immutable Map and atomically swapping the reference via safe publication**; if a snapshot version accompanies the Map, place both inside one immutable object and publish the whole object.
 
 ~~~java
-// Ví dụ pattern, cần đặt trong một class có imports tương ứng.
+// Pattern example; place inside a class with appropriate imports.
 record ReferenceSnapshot(long version, Map<String, BigDecimal> prices) {
     ReferenceSnapshot {
         prices = Map.copyOf(prices);
@@ -195,67 +195,67 @@ record ReferenceSnapshot(long version, Map<String, BigDecimal> prices) {
 private volatile ReferenceSnapshot activeSnapshot =
         new ReferenceSnapshot(0, Map.of());
 
-// Worker refresh: xây xong snapshot mới rồi publish một lần.
+// Refresh worker: build the new snapshot completely, then publish once.
 // activeSnapshot = new ReferenceSnapshot(42, newlyLoadedPrices);
 
-// Reader: lấy MỘT tham chiếu snapshot rồi chỉ tra trên bản đó.
+// Reader: grab ONE snapshot reference and look up only against that instance.
 // ReferenceSnapshot chosen = activeSnapshot;
 // chosen.prices().get("P1");
 ~~~
 
-Đoạn này chỉ minh họa logic công bố một snapshot nội bộ JVM; không thiết lập transaction xuyên DB, broker hoặc nhiều process. Nếu source yêu cầu **không được hạ version**, cần kiểm tra version/compare-and-set ở tầng quản lý snapshot; `volatile` đơn thuần không ngăn một refresh cũ ghi đè refresh mới.
+This snippet illustrates publishing a JVM-local snapshot; it establishes no transaction across DBs, brokers, or processes. If the source requires **no version downgrades**, enforce version/compare-and-set checks in the snapshot manager; `volatile` alone cannot stop an old refresh from overwriting a newer refresh.
 
-## 7. CompletableFuture: mô tả quan hệ phụ thuộc thay vì sleep đoán thời gian
+## 7. CompletableFuture: Express Dependencies Instead of Guessing Delays with Sleep
 
-Trong Java, `CompletableFuture` biểu diễn kết quả có thể đến sau và cho phép nối các stage phụ thuộc:
+In Java, `CompletableFuture` represents a result that may arrive later and allows chaining dependent stages:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `thenApply(fn)` | Biến đổi **kết quả** của bước trước khi thành công; trả một giá trị |
-| `thenCompose(fn)` | Bước sau **trả future**, nối/flatten kết quả bất đồng bộ |
-| `thenCombine(other,fn)` | Chỉ chạy khi **cả hai future** hoàn thành thành công |
-| `allOf(f1,f2,...)` | Future đại diện cho khi **tất cả future** đã hoàn tất; nếu có future lỗi, kết quả tổng cũng lỗi |
-| `thenRun(...)` / `thenAccept(...)` | Chạy bước phụ thuộc chỉ sau thành công, không tạo kết quả trả về |
-| `exceptionally(...)` / `handle(...)` | Xử lý lỗi; cần tránh chuyển lỗi nghiệp vụ thành “thành công giả” |
-| `join()` / `get()` | Chờ kết quả; có thể block thread gọi và ném lỗi theo API |
+| `thenApply(fn)` | Transform the previous step's **result** on success; returns a value |
+| `thenCompose(fn)` | Next step **returns a future**; chains/flattens async work |
+| `thenCombine(other,fn)` | Runs only when **both futures** complete successfully |
+| `allOf(f1,f2,...)` | Future representing when **all futures** have finished; if any fails, the combined future completes exceptionally |
+| `thenRun(...)` / `thenAccept(...)` | Runs a dependent step only on success, returning no value |
+| `exceptionally(...)` / `handle(...)` | Error handling; avoid turning business errors into "fake success" |
+| `join()` / `get()` | Waits for result; can block caller and throw per API contract |
 
-**Không** nên dùng:
+**Do not** do this:
 
 ~~~java
 startLoadReference();
-Thread.sleep(500); // Giả sử sau 500ms ref đã sẵn sàng.
+Thread.sleep(500); // Assumes reference is ready after 500ms.
 startEnrichment();
 ~~~
 
-Delay không phải dependency. Source có thể chậm hơn do mạng, GC, retry hoặc backpressure. Cũng không nên dùng vòng lặp kiểm tra cờ non-volatile hoặc busy-wait vì tạo race và lãng phí CPU.
+A delay is not a dependency. The source can be slower due to network, GC, retries, or backpressure. Nor should you spin-loop checking non-volatile flags or busy-wait, which creates races and wastes CPU.
 
-### `thenApply` và `thenCompose` khác nhau ra sao?
+### How do `thenApply` and `thenCompose` differ?
 
-Nếu `lookupAsync` trả `CompletableFuture<Price>`:
+If `lookupAsync` returns `CompletableFuture<Price>`:
 
 ~~~java
-// thenApply ở đây tạo nested future, thường không phải mục tiêu:
+// thenApply here yields a nested future, usually not intended:
 CompletableFuture<CompletableFuture<Price>> nested =
         orderFuture.thenApply(order -> lookupAsync(order.productId()));
 
-// thenCompose nối dependency và trả Future<Price>:
+// thenCompose chains the dependency and returns Future<Price>:
 CompletableFuture<Price> composed =
         orderFuture.thenCompose(order -> lookupAsync(order.productId()));
 ~~~
 
-Đoạn code là **mã minh họa**; `orderFuture` và `lookupAsync` phải do chương trình cung cấp. Dùng `thenCompose` khi việc tiếp theo đã là bất đồng bộ để **future ngoài đại diện cho cả công việc con**, thay vì đánh dấu hoàn tất sớm.
+The code is **illustrative**; `orderFuture` and `lookupAsync` must be provided by the program. Use `thenCompose` when the next step is itself asynchronous so **the outer future represents the entire nested operation**, rather than completing prematurely.
 
-## 8. Java 17: pipeline DAG có hai nhánh độc lập, join và checkpoint đúng thứ tự
+## 8. Java 17: DAG Pipeline with Two Independent Branches, Ordered Join, and Checkpoint
 
-Ví dụ sau **chạy độc lập** bằng Java 17, không cần framework ngoài. Pipeline gồm:
+The following **standalone** Java 17 example requires no external frameworks. The pipeline has:
 
-- Nhánh A: đọc và validate fact.
-- Nhánh B: nạp bảng giá immutable.
-- Join **chỉ khi hai nhánh thành công**.
-- Tổng hợp sau join.
-- Ghi một sink mô phỏng rồi mới ghi checkpoint mô phỏng.
+- Branch A: read and validate facts.
+- Branch B: load immutable price table.
+- Join **only when both branches succeed**.
+- Aggregate after the join.
+- Write a simulated sink, and only then write a simulated checkpoint.
 
-Đặt trong file `DependencyDagDemo.java`:
+Save in `DependencyDagDemo.java`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -334,7 +334,7 @@ public final class DependencyDagDemo {
     public static void main(String[] args) {
         ExecutorService executor = Executors.newFixedThreadPool(4);
 
-        // HashMap là sink mô phỏng một tiến trình, không phải database.
+        // HashMap simulates an in-process sink, not a database.
         Map<String, BigDecimal> inMemorySink = new HashMap<>();
 
         try {
@@ -348,7 +348,7 @@ public final class DependencyDagDemo {
                             DependencyDagDemo::loadReferenceSnapshot,
                             executor);
 
-            // Chạy sau khi CẢ facts và reference đều thành công.
+            // Runs after BOTH facts and reference succeed.
             CompletableFuture<List<EnrichedOrder>> joined =
                     facts.thenCombineAsync(
                             reference,
@@ -360,7 +360,7 @@ public final class DependencyDagDemo {
                             DependencyDagDemo::aggregate,
                             executor);
 
-            // Chỉ bắt đầu sau khi aggregate đã hoàn tất.
+            // Starts only after aggregate finishes.
             CompletableFuture<Void> sinkCommit =
                     totals.thenAcceptAsync(result -> {
                         inMemorySink.clear();
@@ -369,13 +369,13 @@ public final class DependencyDagDemo {
                                 "SINK_COMMITTED=" + new TreeMap<>(result));
                     }, executor);
 
-            // Phụ thuộc vào việc sinkCommit thành công.
+            // Depends on sinkCommit succeeding.
             CompletableFuture<Void> checkpoint =
                     sinkCommit.thenRunAsync(() ->
                             System.out.println("CHECKPOINT_COMMITTED"),
                             executor);
 
-            // Chờ DAG kết thúc, exception sẽ lan ra nếu một stage lỗi.
+            // Wait for DAG completion; exception propagates if any stage fails.
             checkpoint.join();
         } finally {
             executor.shutdown();
@@ -384,32 +384,32 @@ public final class DependencyDagDemo {
 }
 ~~~
 
-Kết quả logic:
+Logical output:
 
 ~~~text
 SINK_COMMITTED={SG=31.50, VN=60.00}
 CHECKPOINT_COMMITTED
 ~~~
 
-Hai nhánh nạp facts và reference **có thể hoàn tất theo bất kỳ thứ tự nào**, nhưng `thenCombineAsync` không làm giàu trước khi chúng đều thành công. `sinkCommit` chỉ bắt đầu sau khi có tổng; `checkpoint` chỉ chạy sau `sinkCommit`. Đây là thứ tự **theo dependency**, không phải dựa vào `Thread.sleep`.
+The fact-loading and reference-loading branches **can complete in any order**, yet `thenCombineAsync` does not run enrichment until both succeed. `sinkCommit` starts only after totals are ready; `checkpoint` runs only after `sinkCommit`. This is **dependency-driven ordering**, not `Thread.sleep` guesswork.
 
-### Giới hạn của ví dụ rất quan trọng
+### Very important limitations of the example
 
-- `HashMap` và `println` **không** phải sink bền vững hay checkpoint thật. Nếu ứng dụng crash, dữ liệu Map mất; không thể suy ra exactly-once end-to-end.
-- Ví dụ không có transaction phân tán. Với DB/broker, cần commit protocol hoặc result key/version idempotent để replay an toàn.
-- Dữ liệu mẫu hợp lệ; production nên có nhánh quarantine, schema version, dedup và metric cho record lỗi.
-- Nếu nạp reference thất bại, `joined` và các stage sau không hoàn thành thành công; `checkpoint.join()` ném `CompletionException`. Không được tự chặn exception rồi đánh dấu run thành công.
-- Dùng `ExecutorService` có giới hạn số worker giúp tránh tạo thread vô hạn. Executor shutdown sau khi pipeline hoàn tất/lỗi, nhưng cleanup tài nguyên ngoài còn cần được xử lý riêng.
-- `Map.copyOf(sums)` tạo Map bất biến; thứ tự iteration của nó không được đảm bảo như `TreeMap`, vì vậy output log dùng `new TreeMap<>(result)` để in ổn định.
-- Nếu có nhiều input partitions hoặc nhiều batches, **một future cho toàn bộ batch** không nhất thiết là cách điều phối hiệu quả nhất; nên thiết kế nhiều task theo chunk rồi barrier/merge có kiểm soát.
-- Nếu một stage trả `CompletableFuture<Void>` đại diện cho ghi DB bất đồng bộ, phải nối bằng `thenCompose` để **future của stage hoàn tất khi ghi thật đã commit**, không chỉ khi lệnh gửi đi.
+- `HashMap` and `println` are **not** a durable sink or real checkpoint. If the app crashes, Map data is lost; end-to-end exactly-once cannot be inferred.
+- The example has no distributed transaction. With DBs/brokers, use commit protocols or idempotent result keys/versions for safe replay.
+- Sample rows are valid; production needs quarantine branches, schema versions, dedup, and error-record metrics.
+- If reference loading fails, `joined` and downstream stages fail to complete normally; `checkpoint.join()` throws `CompletionException`. Never catch and swallow the exception while marking the run successful.
+- Using a bounded-worker `ExecutorService` avoids spawning unbounded threads. The executor shuts down after pipeline completion/failure, though external resource cleanup still needs dedicated handling.
+- `Map.copyOf(sums)` produces an immutable Map; its iteration order is not guaranteed like `TreeMap`, so output logging wraps with `new TreeMap<>(result)` for stable printing.
+- With many input partitions or batches, **one future for the whole batch** is not always the best coordination granularity; design chunked tasks with controlled barriers/merges.
+- If a stage returns `CompletableFuture<Void>` representing an async DB write, chain it via `thenCompose` so **the stage's future completes when the write actually commits**, not merely when the command is dispatched.
 
-## 9. Khi hai nhánh phải hội tụ: allOf, thenCombine và kết quả từng nhánh
+## 9. When Branches Converge: `allOf`, `thenCombine`, and Branch Outcomes
 
-Giả sử 4 chunks độc lập cùng thực hiện validate:
+Suppose 4 independent chunks perform validation concurrently:
 
 ~~~java
-// Ví dụ cấu trúc, giả định các future được tạo và quản lý ở ngoài.
+// Structural example; assumes futures are created and managed externally.
 CompletableFuture<Void> barrier =
         CompletableFuture.allOf(chunk0, chunk1, chunk2, chunk3);
 
@@ -417,28 +417,28 @@ CompletableFuture<Void> publish =
         barrier.thenRun(() -> publishAfterAllChunks());
 ~~~
 
-`allOf` chỉ đại diện cho **những future được truyền vào**, không tự đếm đủ tổng số chunk được dự kiến trong manifest. Nếu quên `chunk3`, barrier vẫn có thể kết thúc “đúng” theo tập future nó biết nhưng **sai với run thực tế**.
+`allOf` only tracks **the futures passed to it**; it does not verify that all expected chunks in the manifest are included. If `chunk3` is forgotten, the barrier can finish "cleanly" for the futures it knows about while **wrong for the actual run**.
 
-Để publish batch, cần kiểm tra:
+To publish a batch, verify:
 
-- Manifest khai báo đúng **tập chunk** của snapshot/run.
-- Mỗi chunk có status và output version được commit theo policy.
-- Mọi required branch, kể cả quarantine nếu bắt buộc, đã hoàn thành.
-- Aggregate/merge đã xử lý đúng partial từ mỗi chunk **một lần theo logic**.
-- Không có chunk được gắn success chỉ vì task đã gửi write async.
-- Kết quả đã đối soát và sink publish an toàn.
+- The manifest declares the exact **set of chunks** for the snapshot/run.
+- Each chunk has a committed status and output version per policy.
+- All required branches, including quarantine if mandatory, have completed.
+- Aggregation/merge processed each chunk's partial **once logically**.
+- No chunk is marked succeeded merely because an async write was dispatched.
+- Results are reconciled and the sink publishes safely.
 
-**Đừng nhầm “đã chờ tất cả future” với “đã chờ đủ tất cả dữ liệu nghiệp vụ”.** Cần cả dependency graph **và** manifest/contract đầy đủ.
+**Do not confuse "waited for all passed futures" with "waited for all required business data."** You need both the dependency graph **and** a complete manifest/contract.
 
-### `allOf` không tự giải quyết lỗi toàn run
+### `allOf` does not resolve run-wide failures by itself
 
-Nếu một future lỗi, future tổng hoàn thành exceptional theo API. Điều đó **không có nghĩa** những task còn lại đã bị hủy ngay hoặc side effect đã được rollback. Muốn fail-fast, cancel, retry, quarantine hoặc rollback cần chính sách rõ và cancellation cooperation.
+If one future fails, the combined future completes exceptionally per API. That **does not mean** remaining tasks are immediately canceled or side effects rolled back. Fail-fast, cancellation, retries, quarantine, or rollback require explicit policies and cooperative cancellation.
 
-Ví dụ, một chunk vừa ghi object staging thành công trong khi chunk khác lỗi; run chưa publish nhưng staging vẫn tồn tại. Cần dọn hoặc tái sử dụng an toàn khi retry, không giả định `allOf` đảo ngược I/O.
+For instance, one chunk might finish writing staging objects while another fails; the run does not publish, yet staging files still exist. You must clean up or safely reuse them on retry, never assuming `allOf` undoes I/O.
 
-## 10. Thứ tự side effect: tính toán thuần có thể song song hơn ghi kết quả
+## 10. Side-Effect Order: Pure Computation Parallelizes Better Than Writing Results
 
-Các phép toán **thuần** (*pure functions*) không đọc/ghi state thay đổi bên ngoài thường dễ chạy song song:
+**Pure operations** that neither read nor mutate external changing state are usually easiest to parallelize:
 
 ~~~java
 var normalized = records.parallelStream()
@@ -447,27 +447,27 @@ var normalized = records.parallelStream()
         .toList();
 ~~~
 
-Đoạn trên là ví dụ khái niệm: `records` và các class chức năng được giả định đã tồn tại. Nó an toàn theo ngữ nghĩa khi mapper/predicate độc lập, thread-safe và không dựa vào encounter order của side effect; vẫn phải xem xét memory/cost và đặc tính nguồn.
+This is a conceptual example: `records` and the helper classes are assumed to exist. It is semantically safe when mappers/predicates are independent, thread-safe, and do not rely on side-effect encounter order; memory/cost and source characteristics still apply.
 
-Ngược lại:
+Conversely:
 
 ~~~java
-// Ví dụ SAI nếu HashMap bị nhiều thread cập nhật.
+// WRONG example if HashMap is updated by multiple threads.
 Map<String, Long> totals = new HashMap<>();
 records.parallelStream().forEach(record -> {
     totals.merge(record.region(), record.amount(), Long::sum);
 });
 ~~~
 
-Cùng `HashMap` mutable không đồng bộ bị ghi cạnh tranh. Ngay cả khi thay bằng `ConcurrentHashMap` để tránh race trên cấu trúc, còn cần xét:
+The same unsynchronized mutable `HashMap` is written concurrently. Even if switched to `ConcurrentHashMap` to avoid structural races, also check:
 
-- Phép cộng có overflow không?
-- Đếm duplicate event có chính xác không?
-- Thứ tự thao tác có tác động business không?
-- Aggregate cần retract nếu event là UPSERT hay DELETE không?
-- Có yêu cầu ghi sink đúng một lần sau checkpoint không?
+- Can addition overflow?
+- Are duplicate events counted accurately?
+- Does operation order affect business logic?
+- Must aggregations retract when events are UPSERT or DELETE?
+- Is exactly-once sink writing after checkpointing required?
 
-### Dùng collector cho partial/group aggregate
+### Using collectors for partial/group aggregation
 
 ~~~java
 import java.math.BigDecimal;
@@ -485,75 +485,75 @@ Map<String, BigDecimal> totals = rows.parallelStream()
                         BigDecimal::add)));
 ~~~
 
-Đoạn mã là **ví dụ để đặt trong một class có `rows` hợp lệ**. `groupingBy` và `reducing` giúp framework quản lý các partial accumulator, tránh tự chia sẻ một `HashMap` mutable giữa threads. Nhưng vẫn phải validate `region`/`amount` không null, dedup đúng và dùng arithmetic phù hợp. Với `double`, đổi thứ tự cộng có thể thay các chữ số cuối do sai số dấu phẩy động.
+This snippet is **an example meant to sit inside a class with valid `rows`**. `groupingBy` and `reducing` let the framework manage partial accumulators, avoiding sharing a mutable `HashMap` across threads. Still, validate non-null `region`/`amount`, deduplicate properly, and use suitable arithmetic. With `double`, changing addition order can alter trailing digits due to floating-point error.
 
-## 11. Stream API: encounter order, forEach, forEachOrdered và trạng thái
+## 11. Stream API: Encounter Order, `forEach`, `forEachOrdered`, and State
 
-**Encounter order** là thứ tự logic của stream nếu nguồn có định nghĩa; chẳng hạn `List` thường có thứ tự, còn một `HashSet` thường không bảo đảm một thứ tự ổn định.
+**Encounter order** is the stream's logical sequence if defined by its source; for example, a `List` typically has an order, whereas a `HashSet` normally guarantees no stable order.
 
-| API/tình huống | Ý nghĩa về thứ tự |
+| API/situation | Ordering meaning |
 |---|---|
-| `list.stream()` | Có encounter order từ List |
-| `list.parallelStream().map(...).toList()` | Với stream ordered, kết quả List giữ encounter order theo hợp đồng của `toList()` |
-| `parallelStream().forEach(...)` | **Không bảo đảm** thứ tự side effect |
-| `parallelStream().forEachOrdered(...)` | Tôn trọng encounter order nếu có, có thể giảm hiệu quả song song |
-| `unordered()` | Cho phép bỏ ràng buộc encounter order, chỉ khi nghiệp vụ cho phép |
-| `sorted(comparator)` | Thiết lập thứ tự phần tử theo comparator, có chi phí state/sort |
-| `distinct()` | Khử phần tử trùng theo `equals`; không tự đồng nghĩa dedup event nghiệp vụ |
+| `list.stream()` | Has encounter order from the List |
+| `list.parallelStream().map(...).toList()` | For ordered streams, resulting List preserves encounter order per `toList()` contract |
+| `parallelStream().forEach(...)` | **No guarantee** of side-effect order |
+| `parallelStream().forEachOrdered(...)` | Respects encounter order if present; may reduce parallel efficiency |
+| `unordered()` | Permits dropping encounter-order constraints, only when business logic allows |
+| `sorted(comparator)` | Establishes element order by comparator; incurs state/sort cost |
+| `distinct()` | Removes duplicate elements by `equals`; not automatically equivalent to business event dedup |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
 
 List<Integer> ids = List.of(1, 2, 3, 4);
 
-// Thứ tự hiển thị không bảo đảm:
+// Output order is not guaranteed:
 ids.parallelStream().forEach(System.out::println);
 
-// Nếu nguồn ordered, thứ tự gọi action tương ứng encounter order:
+// If the source is ordered, action invocation order matches encounter order:
 ids.parallelStream().forEachOrdered(System.out::println);
 ~~~
 
-**Nhưng `forEachOrdered` không phải commit protocol.** Nó không bảo đảm một lệnh ghi bất đồng bộ bên trong action đã commit trước khi action sau bắt đầu gửi; không tự ngăn các writer bên ngoài, không ghi checkpoint, không giải quyết retry.
+**However, `forEachOrdered` is not a commit protocol.** It does not ensure an asynchronous write inside the action has committed before the next action starts dispatching; it does not block external writers, write checkpoints, or handle retries.
 
-Ví dụ action gọi `asyncWrite(event)` rồi return ngay: `forEachOrdered` chỉ kiểm soát thứ tự **gọi action**, không chờ các future của `asyncWrite` hoàn thành. Cần nối future hoặc một queue/transaction có ordering thật.
+For example, if the action calls `asyncWrite(event)` and returns immediately: `forEachOrdered` only controls **action invocation order**, without waiting for `asyncWrite` futures to complete. You must chain futures or use a truly ordered queue/transaction.
 
-### `sorted()` không thay cho thứ tự event theo entity
+### `sorted()` is no substitute for per-entity event order
 
-Nếu consumer nhận các event theo timestamp nhưng đồng hồ nguồn lệch, `sorted(comparing(Event::occurredAt))` không bảo đảm thứ tự **phiên bản nghiệp vụ**. Nếu sự kiện là delta cần tuần tự, nên dùng `entitySequence/version` đáng tin; timestamp chỉ là một thuộc tính và có thể trùng hoặc đến muộn.
+If a consumer receives events with timestamps from skewed source clocks, `sorted(comparing(Event::occurredAt))` does not guarantee **business version order**. When events are deltas requiring strict order, rely on a trustworthy `entitySequence/version`; timestamps are just attributes that can collide or arrive out of order.
 
-## 12. Đồng thời không đồng nghĩa song song
+## 12. Concurrency Does Not Mean Parallelism
 
-- **Concurrency (đồng thời):** quản lý nhiều công việc cùng khoảng thời gian, có thể xen kẽ tiến độ.
-- **Parallelism (song song):** thực thi nhiều công việc thực sự cùng lúc trên nhiều lõi/worker.
+- **Concurrency:** managing multiple tasks in the same timeframe, possibly interleaving progress.
+- **Parallelism:** executing multiple tasks truly simultaneously across multiple cores/workers.
 
-Một chương trình có nhiều future chưa chắc sử dụng nhiều CPU đồng thời nếu executor chỉ có một thread. Ngược lại, một phép tính song song có thể vẫn cần các **barrier** khi kết hợp partial result.
+A program with many futures might not use multiple CPU cores simultaneously if its executor has only one thread. Conversely, a parallel computation can still need **barriers** when combining partial results.
 
-| Yêu cầu | Thường có thể song song? | Điều kiện |
+| Requirement | Usually parallelizable? | Condition |
 |---|---|---|
-| Parse/validate 1.000 file độc lập | Có | Snapshot/file độc lập, nhánh lỗi và đối soát |
-| Join fact với reference snapshot bất biến | Có | Ref đã sẵn sàng, bản ghi/khóa độc lập |
-| Sum theo nhiều partition | Có | Kết hợp partial đúng, overflow/precision rõ |
-| Áp delta version 11 trước version 10 của cùng entity | Không, nếu delta phụ thuộc nhau | Phải buffer/sắp thứ tự/đợi version thiếu |
-| Ghi output và lưu checkpoint | Có thể chuẩn bị song song, nhưng commit phải có protocol | Không công bố checkpoint vượt output an toàn |
-| Các event cùng khóa nhưng phép toán giao hoán | Có thể với điều kiện cụ thể | Phải chứng minh tính kết hợp/giao hoán và trạng thái commit |
+| Parse/validate 1,000 independent files | Yes | Independent snapshots/files, error branch, and reconciliation |
+| Join facts with immutable reference snapshot | Yes | Reference ready, records/keys independent |
+| Sum across multiple partitions | Yes | Valid partial combination, clear overflow/precision |
+| Apply delta v11 before v10 for same entity | No, if deltas depend on each other | Must buffer/reorder/wait for missing version |
+| Write output and save checkpoint | Prep can be parallel, but commit needs protocol | Never advance checkpoint past safe output |
+| Events on same key with commutative operation | Conditionally yes | Must prove associativity/commutativity and commit state |
 
-**Không nên gắn nhãn “cần đúng thứ tự” cho mọi phép tính trên cùng khóa.** Ví dụ hai phép cộng số nguyên an toàn, không tràn, không có side effect quan sát thứ tự có thể được ghép song song. Nhưng hai lệnh “đặt trạng thái = ACTIVE” và “đặt trạng thái = CLOSED” rõ ràng không giao hoán.
+**Do not label every operation on the same key as "must be strictly ordered."** For instance, two safe non-overflowing integer additions with no order-observing side effects can be merged in parallel. By contrast, two commands "set status = ACTIVE" and "set status = CLOSED" clearly do not commute.
 
-## 13. Giữ thứ tự theo khóa thay vì khóa cả pipeline
+## 13. Preserve Order Per Key Instead of Locking the Whole Pipeline
 
-Giả sử một stream có các event:
+Suppose a stream receives these events:
 
-| Event | orderId | entityVersion | Thao tác |
+| Event | orderId | entityVersion | Operation |
 |---|---|---:|---|
-| E1 | O-10 | 1 | Tạo đơn |
-| E2 | O-11 | 1 | Tạo đơn |
-| E3 | O-10 | 2 | Thanh toán |
-| E4 | O-11 | 2 | Đóng đơn |
-| E5 | O-10 | 3 | Hoàn tiền |
+| E1 | O-10 | 1 | Create order |
+| E2 | O-11 | 1 | Create order |
+| E3 | O-10 | 2 | Pay |
+| E4 | O-11 | 2 | Close order |
+| E5 | O-10 | 3 | Refund |
 
-Nếu việc áp dụng trạng thái cần version liên tục, E3 phải được áp dụng sau E1 đối với `O-10`. Nhưng E2 và E1 thuộc **hai đơn khác nhau**, nên có thể xử lý cùng lúc.
+If state application requires contiguous versions, E3 must apply after E1 for `O-10`. Yet E2 and E1 belong to **two different orders**, so they can run simultaneously.
 
 ~~~text
 Per-key order:
@@ -561,30 +561,30 @@ Per-key order:
 O-10: E1(v1) --> E3(v2) --> E5(v3)
 O-11: E2(v1) --> E4(v2)
 
-Hai hàng đợi key có thể chạy song song.
-Trong một hàng đợi, các thao tác phụ thuộc nhau đi đúng thứ tự.
+The two key queues can run in parallel.
+Within one queue, dependent operations follow the right order.
 ~~~
 
-Điều này thường được gọi là **serial execution per key** hoặc **keyed state processing**.
+This is commonly called **serial execution per key** or **keyed state processing**.
 
-### Các cách triển khai
+### Implementation options
 
-| Cách | Ý tưởng | Phạm vi và rủi ro |
+| Approach | Idea | Scope and risks |
 |---|---|---|
-| Một hàng đợi theo key | Tác vụ cùng key lần lượt chạy | Số key lớn, bộ nhớ cho queue/tail |
-| Partition theo entity key | Các event cùng key được đưa về một owner | Thứ tự chỉ theo partition và chính sách producer |
-| Keyed actor/state owner | Một logical owner cập nhật state của key | Chuyển ownership/rebalance cần checkpoint |
-| Lock theo key | Chỉ một thread sửa state của key | Dễ deadlock nếu giữ lock qua I/O/đa key |
-| Optimistic version check | Dùng CAS/version tại state store hoặc DB | Xung đột cần retry; không thay thế yêu cầu delta đúng thứ tự |
-| Giao hoán/CRDT hoặc phép kết hợp | Giảm yêu cầu thứ tự cho phép toán thích hợp | Phải chứng minh hợp đồng và merge semantics |
+| Per-key queue | Tasks with the same key run one after another | Large key counts, memory for queues/tails |
+| Partition by entity key | Events with the same key go to one owner | Ordering holds only per partition and producer policy |
+| Keyed actor/state owner | One logical owner updates key state | Ownership transfer/rebalance requires checkpointing |
+| Per-key lock | Only one thread mutates the key's state | Deadlock risk if holding locks across I/O or multiple keys |
+| Optimistic version check | CAS/version at state store or DB | Conflicts require retries; cannot substitute for ordered deltas |
+| Commutative/CRDT or associative op | Relaxes ordering requirement for suitable operations | Must prove contract and merge semantics |
 
-**Không dùng một lock toàn cục** nếu chỉ cần tuần tự cho từng `orderId`. Global lock làm mọi đơn xếp hàng, còn đúng thứ tự theo khóa có thể đạt được với nhiều task độc lập.
+**Never use a single global lock** when only per-`orderId` serialization is required. A global lock lines up every order, whereas per-key ordering allows many independent tasks to run concurrently.
 
-## 14. Java 17: sequencer theo khóa cho tác vụ bất đồng bộ
+## 14. Java 17: Per-Key Sequencer for Asynchronous Tasks
 
-Ví dụ độc lập sau minh họa một **keyed task sequencer** trong **một tiến trình Java 17**. Các task cùng key được nối bởi `CompletableFuture.thenRunAsync`; task ở các key khác nhau có thể chạy trên executor khác thread.
+The following standalone example illustrates a **keyed task sequencer** inside **one Java 17 process**. Tasks for the same key are chained with `CompletableFuture.thenRunAsync`; tasks on different keys can run on different executor threads.
 
-Đặt vào file `PerKeySequencerDemo.java`:
+Save in `PerKeySequencerDemo.java`:
 
 ~~~java
 import java.util.HashMap;
@@ -626,9 +626,9 @@ public final class PerKeySequencerDemo {
             tails.put(key, current);
 
             current.whenComplete((ignored, error) -> {
-                // Chỉ dọn tail khi hoàn tất thành công.
-                // Failure giữ key ở trạng thái fail-stop cho tới
-                // khi coordinator thực hiện recovery có kiểm soát.
+                // Clean up tail only on successful completion.
+                // Failure leaves the key fail-stop until the coordinator
+                // performs controlled recovery.
                 if (error == null) {
                     synchronized (this) {
                         if (tails.get(key) == current) {
@@ -677,84 +677,84 @@ public final class PerKeySequencerDemo {
 }
 ~~~
 
-Một lần chạy có thể in các dòng của O-10 và O-11 **xen kẽ**, nhưng phải giữ:
+A run may print lines for O-10 and O-11 **interleaved**, yet must preserve:
 
 ~~~text
 O-10 version=1
-... (có thể xen dòng O-11)
+... (O-11 lines may interleave)
 O-10 version=2
 O-10 version=3
 
-Trong riêng O-11:
-O-11 version=1 đứng trước O-11 version=2.
+Within O-11 alone:
+O-11 version=1 precedes O-11 version=2.
 
-ALL_KEYS_FINISHED xuất hiện sau mọi tác vụ thành công.
+ALL_KEYS_FINISHED appears after all successful tasks.
 ~~~
 
-### Vì sao nối future giữ thứ tự?
+### Why does chaining futures preserve order?
 
-Mỗi lần `submit(key,operation)` đọc **tail future hiện hành của key**, rồi tạo `current` phụ thuộc tail đó. Nếu task mới được xếp khi tail cũ chưa xong, nó không được gọi trước khi tail cũ thành công. `synchronized` bảo vệ thao tác lấy/thay tail khi nhiều thread cùng submit.
+Each `submit(key,operation)` reads the **key's current tail future**, then creates `current` depending on that tail. If a new task arrives before the old tail finishes, it is not invoked until the old tail succeeds. `synchronized` guards reading/replacing the tail across concurrent submitters.
 
-Nếu task cũ lỗi, `thenRunAsync` phụ thuộc lỗi sẽ không chạy action tiếp theo. Ví dụ chọn chính sách **fail-stop theo key**, tránh âm thầm bỏ qua một event cập nhật bắt buộc. Để phục hồi, hệ thống thật phải **đánh dấu key bị lỗi, retry event/state từ checkpoint, hoặc chuyển vào quarantine** theo hợp đồng; ví dụ không triển khai recovery/reset.
+If an earlier task fails, the dependent `thenRunAsync` will not run subsequent actions. The example chooses a **fail-stop per key** policy to avoid silently skipping a mandatory state update. For recovery, a real system must **flag the failed key, replay event/state from checkpoint, or move it to quarantine** per contract; the demo does not implement recovery/reset.
 
-### Giới hạn quan trọng của sequencer
+### Important limitations of the sequencer
 
-1. Thứ tự được giữ là **thứ tự lời gọi `submit` nhận lock**, không tự phải là event time hay entityVersion. Nếu producer gửi v3 trước v2, sequencer sẽ giữ thứ tự **sai nghiệp vụ** nếu chưa có bước phát hiện/reorder theo version.
-2. Mỗi instance chỉ biết các key trong **một JVM**. Hai process dùng hai `KeySequencer` độc lập không cùng nhau bảo vệ trạng thái phân tán.
-3. Task không được khởi chạy một I/O async rồi **return trước khi I/O commit**: `Runnable` hoàn thành không đồng nghĩa side effect ngoài hoàn thành. Với task async, cần thiết kế tail dưới dạng `thenCompose` trên future đại diện cho toàn bộ I/O.
-4. Khi một task ném exception, các future phụ thuộc của key không chạy. Nếu không có giám sát/khôi phục, key có thể bị kẹt.
-5. Mã không có queue size limit; nếu producer gửi nhanh hơn worker, số future chờ có thể tăng và gây thiếu bộ nhớ.
-6. Mã không lưu state/checkpoint bền vững, không hỗ trợ rebalance, event dedup hay transaction sink. Đây là **mẫu điều phối nội bộ**, không phải một broker consumer đầy đủ.
-7. Nếu nhiều key **chia sẻ cùng một trạng thái** (ví dụ cùng account balance), khóa `orderId` có thể không phải khóa đúng. Phải chọn **key của invariant cần bảo vệ**.
+1. The preserved order is **the order in which `submit` acquires the lock**, which is not necessarily event time or `entityVersion`. If a producer sends v3 before v2, the sequencer preserves the **wrong business order** unless paired with version detection/reordering.
+2. Each instance only knows keys within **one JVM**. Two processes running independent `KeySequencer` instances cannot jointly guard distributed state.
+3. A task must not launch async I/O and **return before the I/O commits**: `Runnable` completion does not mean external side effects completed. For async tasks, chain tails using `thenCompose` over the future representing the full I/O.
+4. When a task throws an exception, dependent futures for that key never run. Without monitoring/recovery, that key can stay stuck.
+5. The code has no queue size limit; if producers submit faster than workers drain, queued futures grow and can exhaust memory.
+6. The code saves no durable state/checkpoint, and supports neither rebalance, event dedup, nor transactional sinks. It is an **internal coordination pattern**, not a full broker consumer.
+7. If multiple keys **share the same state** (such as the same account balance), `orderId` may be the wrong lock key. Choose **the key of the invariant being protected**.
 
-## 15. Thứ tự lời gọi không đồng nghĩa thứ tự phiên bản nghiệp vụ
+## 15. Call Order Is Not Business Version Order
 
-Giả sử dữ liệu đến theo thứ tự:
+Suppose records arrive in this order:
 
 ~~~text
 order O-10:
-   v10  -> được nhận
-   v12  -> được nhận
-   v11  -> được nhận muộn
+   v10  -> received
+   v12  -> received
+   v11  -> received late
 ~~~
 
-Nếu `v12` và `v11` là các **delta phụ thuộc version trước**, áp dụng `v12` ngay rồi áp `v11` là sai, dù đã giữ FIFO theo thứ tự nhận. Cần một state machine dựa trên **expected version**.
+If `v12` and `v11` are **deltas depending on the prior version**, applying `v12` immediately and then `v11` is wrong—even if FIFO arrival order was preserved. You need a state machine based on **expected version**.
 
-Một policy có thể là:
+A possible policy:
 
 ~~~text
 State currentVersion = 9
-Khi nhận incomingVersion:
+On receiving incomingVersion:
 
   incomingVersion <= currentVersion
-      -> duplicate/stale; xác minh key và payload theo policy
+      -> duplicate/stale; verify key and payload per policy
 
   incomingVersion == currentVersion + 1
-      -> áp dụng, tăng currentVersion;
-         kiểm tra buffer và áp dụng liên tiếp các phiên bản đã chờ
+      -> apply, increment currentVersion;
+         check buffer and consecutively apply waiting versions
 
   incomingVersion > currentVersion + 1
-      -> thiếu version trung gian;
-         buffer / yêu cầu replay / timeout theo policy
+      -> missing intermediate version;
+         buffer / request replay / timeout per policy
 ~~~
 
-Nếu sự kiện là **full-state snapshot** và version từ nguồn có thứ tự đáng tin, có thể chỉ giữ snapshot có version lớn nhất, chứ không nhất thiết chờ mọi version trung gian. Nếu là **delta** (“trừ 100 đồng”, “cộng 1 sản phẩm”), thường không được bỏ phiên bản trung gian.
+If events are **full-state snapshots** and source versions are reliably ordered, you might retain only the highest-version snapshot without waiting for every intermediate version. If they are **deltas** ("subtract 100 VND," "add 1 item"), intermediate versions usually cannot be skipped.
 
-### Vấn đề duplicate và version conflict
+### Duplicates and version conflicts
 
-Hai message cùng `eventId` nhưng khác payload có thể phản ánh lỗi producer. Hai message cùng `entityVersion` nhưng khác nội dung có thể phản ánh transaction conflict hoặc hiểu sai namespace. Đừng tự chọn “đến sau thắng” nếu không có quy tắc nguồn.
+Two messages sharing the same `eventId` with different payloads may reflect a producer bug. Two messages sharing the same `entityVersion` with different contents may reflect a transaction conflict or namespace confusion. Never blindly pick "last arrival wins" without a source rule.
 
-Dedupe theo `eventId` là một trách nhiệm; kiểm tra thứ tự `entityVersion` là trách nhiệm khác; commit offset là trách nhiệm thứ ba. Ba cơ chế phải phối hợp, không thay thế cho nhau.
+Deduplication by `eventId` is one responsibility; checking `entityVersion` order is a second responsibility; committing offsets is a third. All three mechanisms must work together, not replace one another.
 
-### Event time có thể khác thứ tự nghiệp vụ
+### Event time can differ from business order
 
-Một thiết bị gửi event lúc 10:00 nhưng mạng đứt và gửi lúc 10:20; event lúc 10:05 có thể đến consumer trước. Sắp thứ tự theo `occurredAt` có thể là mong muốn cho một phép phân tích thời gian, nhưng không bảo đảm thứ tự transaction nếu đồng hồ nhiều thiết bị lệch hoặc nhiều event có cùng timestamp.
+A device generates an event at 10:00, loses network connectivity, and sends it at 10:20; a 10:05 event may reach the consumer first. Sorting by `occurredAt` may be desired for time-series analytics, yet it does not guarantee transaction order when device clocks skew or multiple events share a timestamp.
 
-Khi xử lý state phụ thuộc thứ tự, ưu tiên một **sequence/revision có hợp đồng**; khi xử lý cửa sổ thời gian, dùng event-time + watermark/lateness; không trộn hai mục tiêu.
+When processing order-dependent state, prefer a **contracted sequence/revision**; when processing time windows, use event-time + watermarks/lateness; do not conflate the two goals.
 
-## 16. Barrier trong batch: mọi chunk cần thiết phải xong trước global merge
+## 16. Barriers in Batch: Every Required Chunk Must Finish Before Global Merge
 
-Một snapshot chứa 4 chunk và có hai stage:
+A snapshot has 4 chunks and two stages:
 
 ~~~text
           VALIDATE                  AGGREGATE
@@ -764,11 +764,11 @@ Chunk 2:     V2 -----> local partial A2 ---+--> global merge --> publish
 Chunk 3:     V3 -----> local partial A3 --/
 ~~~
 
-Nếu một chunk còn RUNNING hoặc FAILED, công bố một tổng “toàn bộ snapshot” từ ba chunk khác là sai, trừ khi hợp đồng cố ý công bố **PARTIAL** có nhãn và mức thiếu dữ liệu.
+If one chunk is still RUNNING or FAILED, publishing a "full snapshot" total from the other three chunks is wrong—unless the contract explicitly publishes **PARTIAL** with labels and missing-data indicators.
 
-### Bất biến của một run hoàn chỉnh
+### Invariants of a complete run
 
-Cho `ExpectedChunks` là tập chunk đã chốt từ manifest:
+Let `ExpectedChunks` be the chunk set locked from the manifest:
 
 ~~~text
 CommittedChunks == ExpectedChunks
@@ -780,243 +780,243 @@ SinkPublished == true
 OnlyThen: RunStatus = COMPLETED
 ~~~
 
-Không dùng `size(committed) == expectedCount` nếu cùng chunk có thể ghi hai lần hoặc tập ID sai; cần so **tập định danh** và version của từng chunk.
+Do not check `size(committed) == expectedCount` if the same chunk could write twice or the ID set could be wrong; compare the **set of identifiers** and each chunk's version.
 
-### Global aggregation và tính kết hợp
+### Global aggregation and associativity
 
-Các phép `sum/count/min/max` có thể được tính cục bộ rồi ghép nếu hợp đồng số học phù hợp. Average phải ghép **sum và count**, không lấy trung bình những average. Exact distinct count không phải tổng distinct count của các chunk, vì cùng key có thể nằm ở nhiều chunk.
+`sum/count/min/max` can be computed locally and merged if arithmetic contracts allow. Average must merge **sum and count**, not average the averages. Exact distinct count is not the sum of per-chunk distinct counts, because the same key can appear in multiple chunks.
 
-Một số phép như global sort, sessionization hay join theo khóa có thể cần shuffle, merge hoặc trao đổi state ở biên chunk. Thứ tự **hoàn tất task** (V2 trước V0) không nên ảnh hưởng kết quả nếu phép toán được thiết kế theo dữ liệu và comparator ổn định.
+Operations such as global sort, sessionization, or keyed joins may require shuffling, merging, or exchanging state at chunk boundaries. Task **completion order** (V2 before V0) should not affect the result if operations are data-driven and use stable comparators.
 
-### “Đã nhận đủ file” khác “đã xác minh hoàn tất nguồn”
+### "Received enough files" differs from "verified source completeness"
 
-Một object storage listing đang thay đổi có thể trả thiếu file mới; một source tạm ngắt có thể khiến job tưởng đã tới EOF. Barrier chỉ kiểm soát các chunk **đã được biết**. Cần snapshot/manifest, expected source version, count/checksum hoặc một điều kiện hoàn tất nguồn đáng tin.
+A mutating object storage listing can omit newly arriving files; a temporary source stall can trick a job into thinking it hit EOF. A barrier only tracks chunks **it already knows about**. You need a snapshot/manifest, expected source version, counts/checksums, or a reliable source-completion marker.
 
-## 17. Streaming: không thể đợi “mọi event của toàn bộ nguồn”
+## 17. Streaming: Cannot Wait for "Every Event in the Entire Source"
 
-Một luồng liên tục không có điểm kết thúc tổng quát. Do đó, thay vì barrier “xử lý hết tất cả event”, thiết kế thường dùng:
+A continuous stream has no global end. Therefore, instead of a barrier that "processes all events," designs commonly use:
 
-- **Barrier theo key/partition:** đảm bảo trạng thái của một nhóm thực thể đến vị trí đã commit.
-- **Barrier theo micro-batch/offset range:** đợt `[startOffset,endOffset)` được đọc, xử lý và commit.
-- **Window completion:** cửa sổ event time được công bố theo watermark/allowed lateness.
-- **Reference readiness barrier:** chỉ enrich sau khi bảng tham chiếu/bootstrap đạt phiên bản yêu cầu.
-- **Checkpoint barrier:** ảnh trạng thái ở một mốc phối hợp để phục hồi nhất quán.
-- **External transaction barrier:** chỉ thông báo thành công sau khi sink đạt điều kiện commit.
+- **Per-key/partition barrier:** ensures entity-group state reaches a committed position.
+- **Micro-batch/offset-range barrier:** a slice `[startOffset,endOffset)` is read, processed, and committed.
+- **Window completion:** event-time windows emit per watermark/allowed lateness.
+- **Reference readiness barrier:** enrich only after reference/bootstrap tables reach the required version.
+- **Checkpoint barrier:** captures state at a coordinated point for consistent recovery.
+- **External transaction barrier:** reports success only after the sink reaches its commit condition.
 
-### Ví dụ tumbling window
+### Tumbling window example
 
 ~~~text
 Window W1: [10:00, 10:05)
 Window W2: [10:05, 10:10)
 
 E1 event time 10:04:59  -> W1
-E2 event time 10:05:00  -> W2 (biên phải mở)
-E3 event time 10:04:58, đến consumer lúc 10:10 -> W1 nếu policy cho phép
+E2 event time 10:05:00  -> W2 (right boundary is open)
+E3 event time 10:04:58, arrives at consumer at 10:10 -> W1 if policy allows
 ~~~
 
-Không được dùng `processingTime=10:10` để tự chuyển E3 sang W2. E3 có thể đến sau khi W1 đã phát kết quả tạm; pipeline cần chính sách **late update/retraction** hoặc side output/backfill.
+Do not use `processingTime=10:10` to move E3 into W2. E3 may arrive after W1 has emitted a provisional result; the pipeline needs a **late update/retraction** policy, side output, or backfill.
 
-**Watermark không phải checkpoint nguồn.** Nó là tín hiệu đánh giá tiến độ event time; nó không chứng minh sink đã commit mọi output hoặc một bản reference CDC đã được áp dụng an toàn.
+**A watermark is not a source checkpoint.** It is a signal tracking event-time progress; it does not prove the sink committed all outputs or that a CDC reference record has been safely applied.
 
-### Hai nguồn join cùng tiến độ khác nhau
+### Two joined streams progressing at different speeds
 
-Một temporal join giữa fact và reference có thể nhận fact event time đến 10:10 trong khi stream reference chỉ mới áp dụng giá có hiệu lực tới 10:04. Nếu join chạy theo latest ref quá sớm, kết quả có thể sai.
+A temporal join between fact and reference streams may receive fact event times up to 10:10 while the reference stream has only applied prices effective up to 10:04. Joining eagerly against the latest available reference produces wrong results.
 
-Cần một điều kiện rõ:
+Require an explicit condition:
 
-- Chờ snapshot reference READY hoặc log position phù hợp.
-- Dùng valid-time history và xử lý fact PENDING khi chưa đủ thông tin.
-- Định nghĩa correction khi reference tới muộn.
-- Không gọi kết quả FINAL chỉ vì nhánh fact đã phát xong cửa sổ.
+- Wait for reference snapshot READY or a matching log position.
+- Maintain valid-time history and hold fact records in PENDING until enough information exists.
+- Define corrections when reference updates arrive late.
+- Never label output FINAL just because the fact branch finished emitting the window.
 
-**Barriers của nhiều nguồn phải gắn với đúng điều kiện nghiệp vụ**, không chỉ là “hai future đã resolve” với dữ liệu chưa đầy đủ hoặc state chưa commit.
+**Multi-source barriers must bind to real business preconditions**, not merely "two futures resolved" with incomplete data or uncommitted state.
 
-## 18. Phân tán: partition order, rebalance và checkpoint frontier
+## 18. Distributed: Partition Order, Rebalance, and Checkpoint Frontier
 
-Một broker có nhiều partition có thể cung cấp thứ tự trong **mỗi partition**. Không thể so `P0/offset=100` với `P1/offset=200` để suy ra event nào diễn ra trước trên toàn hệ thống.
+A multi-partition broker can provide ordering **within each partition**. You cannot compare `P0/offset=100` with `P1/offset=200` to deduce which event happened first globally.
 
 ~~~text
 Partition P0:  (100,E1) -> (101,E2) -> (102,E3)
 Partition P1:  (200,F1) -> (201,F2)
 
-Worker A xử lý P0
-Worker B xử lý P1
+Worker A handles P0
+Worker B handles P1
 ~~~
 
-Nếu cần state theo `orderId`, producer và consumer phải chọn partition key/owner phù hợp, cộng với quy tắc version nếu nhiều producer có thể phát theo thứ tự khác nghiệp vụ. Nếu partition count/partitioner thay đổi, cùng key có thể tới owner khác và state phải được chuyển/khôi phục.
+If per-`orderId` state is needed, producers and consumers must choose compatible partition keys/owners, plus version rules if multiple producers can emit out of business order. If partition counts or partitioners change, the same key can route to a different owner and state must be transferred/restored.
 
 ### Contiguous committed frontier
 
-Giả sử trong P0, các offset:
+Suppose within P0, offsets are:
 
 ~~~text
-offset 10: hoàn tất và ghi sink an toàn
-offset 11: vẫn đang xử lý
-offset 12: hoàn tất trước offset 11
+offset 10: finished and safely written to sink
+offset 11: still processing
+offset 12: finished before offset 11
 ~~~
 
-Nếu checkpoint lưu **nextOffset=13** lúc offset 11 chưa an toàn, restart có thể bỏ qua offset 11. Theo giả định log tuần tự và checkpoint dạng next offset, mốc an toàn tối đa lúc này là **11**. Chỉ khi 11 hoàn tất thì mới có thể tiến mốc qua 12 và commit **13**.
+If a checkpoint stores **nextOffset=13** while offset 11 is not yet safe, a restart can skip offset 11. Under sequential log semantics and next-offset checkpointing, the maximum safe marker right now is **11**. Only after 11 finishes can the frontier advance past 12 and commit **13**.
 
-Cần một trong các cách:
+You need one of:
 
-- xử lý tuần tự trong từng partition;
-- cho chạy async nhưng theo dõi những offset đang chờ và **frontier không có lỗ**;
-- hoặc dùng transaction/checkpoint framework có bảo đảm tương ứng.
+- Sequential processing within each partition;
+- Async execution that tracks pending offsets and advances a **gap-free frontier**;
+- Or a transaction/checkpoint framework providing equivalent guarantees.
 
-**Đọc đến offset 13** không đồng nghĩa **xử lý an toàn đến 13**. Phân biệt fetched, processed, sink committed và checkpointed.
+**Reading up to offset 13** does not mean **safely processed up to 13**. Distinguish fetched, processed, sink committed, and checkpointed.
 
-### Rebalance và zombie worker
+### Rebalance and zombie workers
 
-Khi P0 chuyển từ worker A sang B:
+When P0 moves from worker A to B:
 
-1. B cần biết checkpoint position **đã commit**, không lấy vị trí fetch riêng của A.
-2. B cần khôi phục keyed state, dedup/window state và timer thích hợp.
-3. A không được tiếp tục commit state/output khi đã mất quyền sở hữu.
-4. Retry hoặc replay phải an toàn với idempotent sink.
-5. Nếu state chứa nhiều nguồn reference/fact, khôi phục từ mốc nhất quán.
+1. B must know the **committed** checkpoint position, not A's local fetch position.
+2. B must restore keyed state, dedup/window state, and appropriate timers.
+3. A must not keep committing state/output after losing ownership.
+4. Retries or replays must be safe with an idempotent sink.
+5. If state combines multiple reference/fact sources, restore from a consistent point.
 
-**Fencing** bằng generation/epoch/lease hoặc conditional write giúp ngăn worker cũ (“zombie”) vẫn ghi sau khi partition chuyển owner. Chỉ có mutex trong Java JVM không bảo vệ hai tiến trình trên hai máy.
+**Fencing** via generation/epoch/lease or conditional writes stops old ("zombie") workers from writing after partition ownership shifts. A mutex inside one Java JVM cannot protect two processes on separate machines.
 
-## 19. Checkpoint và sink: quan hệ thứ tự không thay thế transaction
+## 19. Checkpoints and Sinks: Execution Order Does Not Replace Transactions
 
-Một pipeline có thể áp dụng đúng thứ tự xử lý nhưng vẫn mất hoặc nhân dữ liệu nếu lưu tiến độ không an toàn.
+A pipeline can apply processing in the right order and still lose or duplicate data if progress persistence is unsafe.
 
-### Crash sau sink commit, trước checkpoint
+### Crash after sink commit, before checkpoint
 
 ~~~text
-Đọc E100
+Read E100
   -> aggregate
-  -> sink commit thành công
-  -> CRASH trước checkpoint
+  -> sink commit succeeds
+  -> CRASH before checkpoint
 
-Restart từ checkpoint cũ
-  -> đọc E100 lại
+Restart from old checkpoint
+  -> re-read E100
 ~~~
 
-Nếu sink dùng `total = total + amount` thiếu event-level idempotency, E100 có thể bị cộng **hai lần**.
+If the sink runs `total = total + amount` without event-level idempotency, E100 can be added **twice**.
 
-### Crash sau checkpoint, trước sink commit
+### Crash after checkpoint, before sink commit
 
 ~~~text
-Đọc E100
-  -> checkpoint tiến qua E100
-  -> CRASH trước sink commit
+Read E100
+  -> checkpoint advances past E100
+  -> CRASH before sink commit
 
-Restart bỏ E100
-  -> output bị thiếu
+Restart skips E100
+  -> output is missing
 ~~~
 
-Một giải pháp production cần **phối hợp durable checkpoint và sink** theo một giao thức:
+A production solution must **coordinate durable checkpoints and sinks** under a protocol:
 
-| Cách | Mục đích | Giới hạn |
+| Approach | Purpose | Limitation |
 |---|---|---|
-| Transaction chung | Ghi output và tiến độ cùng commit | Chỉ dùng được nếu hệ thống hỗ trợ cùng phạm vi transaction |
-| Sink upsert theo event/result ID + revision | Replay cùng event không tạo output mới | Aggregate update phải có semantics tương thích |
-| Staging + atomic publish | Chỉ công bố khi toàn bộ output đã chuẩn bị/kiểm tra | Cần manifest, ownership và cleanup |
-| Outbox / change log | Đảm bảo thay đổi nghiệp vụ và event xuất phát cùng transaction nguồn | Relay/consumer vẫn có thể replay, cần idempotency |
-| Checkpoint có state + position nhất quán | Khôi phục DAG xử lý ở một mốc | Sink ngoài vẫn cần commit protocol |
+| Shared transaction | Commit output and progress together | Only usable if systems support a common transaction scope |
+| Sink upsert by event/result ID + revision | Replaying the same event creates no new output | Aggregate updates must have compatible semantics |
+| Staging + atomic publish | Expose output only after everything is prepared/verified | Requires manifests, ownership, and cleanup |
+| Outbox / change log | Ensure business change and event originate in the same source transaction | Relay/consumer can still replay; needs idempotency |
+| Consistent state + position checkpoint | Recover DAG processing at a point | External sinks still need a commit protocol |
 
-**Happens-before trong JVM chỉ giải quyết thứ tự và visibility của bộ nhớ theo mô hình Java; nó không biến hai API ghi vào hai hệ thống bên ngoài thành một transaction atomic.**
+**Happens-before in the JVM only governs memory order and visibility within Java's memory model; it does not turn two writes to two external systems into an atomic transaction.**
 
-### Checkpoint sau branch lỗi
+### Checkpoint after error branch
 
-Nếu nhánh quarantine bắt buộc bền vững, một record không hợp lệ chỉ được xem là đã xử lý xong khi lỗi đã được ghi an toàn vào side output theo chính sách. Không được bỏ qua record sai rồi commit offset mà không giữ lý do khi hợp đồng yêu cầu audit.
+If the quarantine branch must be durable, an invalid record is only considered processed once the error has been safely written to the side output per policy. Never skip an invalid record and commit the offset without preserving the reason when the contract requires auditing.
 
-## 20. Phục hồi lỗi trong DAG: retry, fail-fast, cancel và partial result
+## 20. Error Recovery in a DAG: Retry, Fail-Fast, Cancel, and Partial Results
 
-Lỗi của một stage không nhất thiết chỉ ảnh hưởng một thread. Nó có thể làm mọi bước downstream phụ thuộc kết quả đó trở nên **không hợp lệ**.
+A stage failure does not necessarily affect just one thread. It can render every downstream step depending on that result **invalid**.
 
-| Lỗi | Rủi ro | Hướng xử lý |
+| Failure | Risk | Handling direction |
 |---|---|---|
-| Parse fail vì một record lỗi | Bước sau thiếu dữ liệu không có dấu vết | Quarantine và đối soát, hoặc fail run |
-| Nạp reference timeout | Join không có dữ liệu đáng tin | Retry/backoff hoặc fail/PENDING |
-| Một chunk aggregate lỗi | Global merge thiếu một partial | Không publish FULL; retry chunk |
-| Sink timeout không rõ đã commit chưa | Retry có thể ghi trùng | Idempotency key và kiểm tra commit |
-| Checkpoint store không sẵn sàng | Không có mốc phục hồi an toàn | Không báo COMPLETED; giữ output staging |
-| Worker chết trong lúc async lookup | In-flight future mất | Replay từ checkpoint bền vững |
-| Một event version thiếu | Chuỗi delta không liên tục | Buffer/replay/timeout, không tự áp vượt |
-| Cancel task giữa write | Có thể đã tạo side effect ngoài | Cancellation không tự rollback; reconciliation |
+| Parse fails on an invalid record | Downstream silently misses records | Quarantine and reconcile, or fail run |
+| Reference load times out | Join lacks trustworthy data | Retry/backoff or fail/PENDING |
+| One aggregate chunk fails | Global merge misses a partial | Never publish FULL; retry chunk |
+| Sink timeout, commit status unknown | Retry might double-write | Idempotency key and commit check |
+| Checkpoint store unavailable | No safe recovery boundary | Do not report COMPLETED; keep output staged |
+| Worker dies during async lookup | In-flight future lost | Replay from durable checkpoint |
+| Event version missing | Discontinuous delta stream | Buffer/replay/timeout; never skip ahead |
+| Cancel task mid-write | External side effect may remain | Cancellation does not roll back; reconcile |
 
-### Lỗi không nên được nuốt bằng giá trị mặc định
+### Errors must not be swallowed with default values
 
 ~~~java
-// RỦI RO: biến lỗi đọc giá thành "giá 0" rồi downstream thành công.
+// RISKY: turns price-read failure into "price 0" and lets downstream succeed.
 CompletableFuture<BigDecimal> price = loadPriceAsync()
         .exceptionally(error -> BigDecimal.ZERO);
 ~~~
 
-Đoạn này chỉ là minh họa API. Nếu giá 0 không phải fallback hợp đồng cho phép, nó làm sai số liệu mà hệ thống vẫn báo success. Cần phân biệt **thất bại vì nguồn chưa sẵn sàng** với **giá thực sự bằng 0**, và định tuyến lỗi theo policy.
+This snippet is API-illustrative only. Unless price 0 is an explicitly contracted fallback, it corrupts metrics while the system reports success. Distinguish **source-unavailable failures** from **actual zero prices**, and route errors per policy.
 
-### Cancellation không tự làm sạch side effect
+### Cancellation does not automatically clean up side effects
 
-Gọi `future.cancel(true)` hoặc một timeout handler không có nghĩa database write đang chạy đã bị rollback. Có thể task không bị ngắt hoặc external request vẫn hoàn tất. Cần idempotency, attempt ID, lease/fencing hoặc transaction để phân biệt output hợp lệ sau retry.
+Calling `future.cancel(true)` or a timeout handler does not mean an in-flight database write rolled back. The task might ignore interruption or the external request might still complete. You need idempotency, attempt IDs, leases/fencing, or transactions to distinguish valid outputs after retries.
 
-### `allOf` không cung cấp rollback
+### `allOf` does not provide rollback
 
-Nếu ba trong bốn chunk đã ghi staging và chunk cuối thất bại, `allOf` có thể trả lỗi nhưng những file staging đã ghi vẫn tồn tại. Việc dọn/reuse/commit ở run tiếp theo phải dựa vào manifest/attempt, không dựa vào kỳ vọng “exception khiến mọi thứ biến mất”.
+If three of four chunks wrote staging outputs and the last failed, `allOf` can fail yet the written staging files remain. Cleanup, reuse, or commit on the next run must be driven by manifests/attempts, not by hoping an exception makes everything vanish.
 
-## 21. Deadlock, thread starvation và thread pool
+## 21. Deadlocks, Thread Starvation, and Thread Pools
 
-Dùng future không làm mã tự động thoát deadlock. Một lỗi thiết kế là **block đợi task con trên cùng executor đã hết slot**:
+Using futures does not automatically prevent deadlocks. A classic design flaw is **blocking on a child task inside the same saturated executor**:
 
 ~~~java
-// Ý tưởng nguy hiểm: executor chỉ có 1 thread.
+// Dangerous idea: executor has only 1 thread.
 ExecutorService oneThread = Executors.newFixedThreadPool(1);
 
-// Task A chiếm slot và chờ task B.
+// Task A holds the slot and waits for task B.
 Future<?> a = oneThread.submit(() -> {
     Future<?> b = oneThread.submit(() -> {
-        // Công việc thực sự của B.
+        // Actual work of B.
     });
-    b.get(); // B không thể chạy vì slot đang bị A chiếm.
+    b.get(); // B cannot run because A holds the only slot.
 });
 ~~~
 
-Đoạn trên là ví dụ khái niệm; mã hoàn chỉnh cần xử lý checked exception và shutdown executor. Nguy cơ là **thread starvation deadlock**: task đang chạy giữ thread duy nhất, trong khi task mà nó chờ không có thread để chạy.
+This is a conceptual snippet; complete code must handle checked exceptions and executor shutdown. The hazard is **thread starvation deadlock**: the running task holds the lone thread while the task it awaits has no thread on which to run.
 
-Cách giảm:
+Mitigations:
 
-- Biểu diễn dependency **bất đồng bộ bằng `thenCompose`/`thenCombine`** thay vì block trong một pool nhỏ.
-- Không gọi `join()` bên trong những task của cùng pool nếu các task cần chờ còn chưa có slot.
-- Chia pool/giới hạn riêng cho blocking I/O và CPU khi kiến trúc cần.
-- Dùng timeout/metrics để phát hiện không tiến, nhưng timeout chỉ báo lỗi; không tự làm công việc hoàn tất.
-- Đảm bảo graph không có chu trình và lock order được xác định.
+- Express dependencies **asynchronously via `thenCompose`/`thenCombine`** rather than blocking inside a small pool.
+- Never call `join()` inside tasks on the same pool if awaited tasks might still lack slots.
+- Separate pools/limits for blocking I/O and CPU when architecture requires.
+- Use timeouts/metrics to detect stalled progress, noting timeouts only report failure—they do not complete the work.
+- Ensure the graph is acyclic and lock ordering is fixed.
 
 ### Lock inversion
 
-Nếu task A giữ lock của account X rồi đợi lock Y, trong khi B giữ lock Y rồi đợi X, hai task có thể deadlock. Khi cần transaction nhiều key, dùng một **thứ tự khóa chuẩn hóa** hoặc cơ chế transaction/actor phù hợp; không lấy lock theo thứ tự input ngẫu nhiên.
+If task A acquires account X's lock and waits for lock Y, while B acquires Y and waits for X, the two tasks can deadlock. When multi-key transactions are needed, enforce a **canonical lock order** or use a suitable transaction/actor mechanism; never acquire locks in arbitrary input order.
 
-### Không giữ lock lâu qua I/O ngoài
+### Never hold locks across external I/O
 
-Một lock per key bảo vệ cập nhật state trong RAM có thể hữu ích, nhưng nếu giữ nó trong suốt lời gọi mạng không có timeout, một hot key có thể bị chặn lâu và tăng backlog. Có thể tách chuẩn bị dữ liệu, I/O và commit thành state machine; chỉ giữ lock khi thực sự cần bảo vệ invariant.
+A per-key lock protecting in-memory state updates can be useful, yet holding it across an unbounded network call can stall a hot key and pile up backlog. Separate data prep, I/O, and commit into a state machine; hold locks only while protecting the invariant.
 
-## 22. Backpressure: đúng thứ tự phải đi kèm giới hạn tài nguyên
+## 22. Backpressure: Correct Ordering Must Come with Resource Bounds
 
-Một pipeline có thể chạy đúng thứ tự nhưng không vận hành được nếu source sinh 50.000 event/giây còn stage downstream xử lý 10.000 event/giây:
+A pipeline can obey every ordering rule yet fail operationally if the source emits 50,000 events/sec while the downstream stage handles 10,000 events/sec:
 
 ~~~text
 Source (50k/s)
        |
        v
-Unbounded queue (+40k/s) -> RAM tăng vô hạn
+Unbounded queue (+40k/s) -> RAM grows without bound
        |
        v
 Sink (10k/s)
 ~~~
 
-Hàng đợi vô hạn không làm pipeline tự cân bằng. Muốn giữ correctness và ổn định:
+Unbounded queues never self-balance a pipeline. To preserve correctness and stability:
 
-1. Giới hạn **số item chờ** và **số tác vụ đang chạy**.
-2. Cho upstream biết downstream hết capacity để giảm tốc hoặc tạm dừng đọc.
-3. Chia tải theo key/partition; đo hot key và số lượng key đang tồn tại.
-4. Giới hạn song song của lookup DB/API và số connection.
-5. Đặt timeout, retry có backoff và ngân sách retry.
-6. Khi cần buffer event đợi version/reference, lưu vào state store bền vững hoặc spill theo hợp đồng.
-7. Tính retention của broker và khả năng consumer đuổi kịp trước khi log hết hạn.
+1. Bound **queued items** and **active tasks**.
+2. Signal upstream when downstream runs out of capacity so it slows down or pauses reading.
+3. Partition load by key/partition; monitor hot keys and active key counts.
+4. Limit DB/API lookup concurrency and connection counts.
+5. Set timeouts, retries with backoff, and a retry budget.
+6. When buffering events waiting for versions/references, persist to a durable state store or spill per contract.
+7. Size against broker retention so consumers catch up before logs expire.
 
-### Bounded queue trong Java
+### Bounded queues in Java
 
-Một `ArrayBlockingQueue` có dung lượng cố định có thể tạo cơ chế chặn producer khi queue đầy:
+A fixed-capacity `ArrayBlockingQueue` can block the producer when full:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -1024,27 +1024,27 @@ import java.util.concurrent.BlockingQueue;
 
 BlockingQueue<String> queue = new ArrayBlockingQueue<>(100);
 
-// put(...) có thể block nếu queue đang đầy.
-// take() có thể block nếu queue đang rỗng.
-// Cần timeout, shutdown và interrupt policy khi vận hành thật.
+// put(...) can block if the queue is full.
+// take() can block if the queue is empty.
+// Production needs timeouts, shutdown, and interrupt policies.
 ~~~
 
-Đây là mẫu thành phần, không phải pipeline hoàn chỉnh. **Queue FIFO** chỉ giữ thứ tự **enqueue** theo quy tắc queue; nhiều consumer xử lý song song có thể hoàn tất/commit lệch thứ tự. Nếu state yêu cầu thứ tự theo key, còn cần keyed sequencer hoặc cơ chế owner/partition phù hợp.
+This is a building-block pattern, not a full pipeline. A **FIFO queue** only preserves **enqueue order** per queue rules; multiple consumers processing concurrently can still finish/commit out of order. If state requires per-key order, you still need a keyed sequencer or suitable owner/partitioning mechanism.
 
-### Tối ưu throughput mà không phá dependency
+### Optimizing throughput without breaking dependencies
 
-- Những stage **thuần** và độc lập có thể chạy song song.
-- Những stage phụ thuộc chỉ đợi đủ đầu vào **trực tiếp**, không chờ toàn hệ thống.
-- Một khóa nóng nên có phép tối ưu riêng thay vì tăng global thread count vô hạn.
-- Cân nhắc local pre-aggregation trước shuffle khi phép toán kết hợp được.
-- Tách giới hạn CPU, I/O và sink; đo nút thắt thực.
-- Không giảm TTL/window hoặc bỏ checkpoint chỉ để tránh backpressure nếu làm sai semantics.
+- **Pure** and independent stages can run in parallel.
+- Dependent stages wait only for their **direct** inputs, not the whole system.
+- Optimize hot keys specifically instead of increasing global thread count indefinitely.
+- Consider local pre-aggregation before shuffling when operations are associative.
+- Separate CPU, I/O, and sink limits; measure the true bottleneck.
+- Never shrink TTLs/windows or skip checkpoints just to avoid backpressure if doing so breaks semantics.
 
-## 23. Kiểm chứng thứ tự bằng bất biến thay vì tin vào log
+## 23. Verifying Ordering with Invariants Instead of Trusting Logs
 
-Một số bất biến thiết yếu:
+Essential invariants:
 
-### Stage dependency
+### Stage dependencies
 
 ~~~text
 For each publishedResult:
@@ -1058,7 +1058,7 @@ For each publishedResult:
 
 ### Per-key versioned state
 
-Với nguồn có version liên tục và delta cần đủ mọi event:
+For sources with contiguous versions where deltas require every event:
 
 ~~~text
 appliedVersions(key) = v_start, v_start+1, ..., v_current
@@ -1066,9 +1066,9 @@ NoMissingRequiredVersion(key)
 NoDuplicateLogicalEventApplied(key)
 ~~~
 
-Nếu nguồn cho phép full-state replacement, invariant có thể khác: currentVersion không giảm và payload của latest version hợp lệ, nhưng không tuyên bố đã tái tạo đủ lịch sử.
+If the source permits full-state replacement, the invariant may differ: `currentVersion` is non-decreasing and the latest version's payload is valid, without claiming full intermediate history reconstruction.
 
-### Barrier của batch
+### Batch barrier
 
 ~~~text
 CommittedChunkIds = ExpectedChunkIds
@@ -1076,156 +1076,155 @@ AggregateFinal = merge(exactly_one_committed_partial_per_chunk)
 RunStatus=COMPLETED only after sink and required metadata commit
 ~~~
 
-### Checkpoint theo partition
+### Per-partition checkpoint
 
-Nếu các offset đã xử lý an toàn là 10 và 12 nhưng chưa an toàn 11, không được commit next offset 13 nếu restore từ đó làm mất offset 11. Dùng **frontier không có lỗ** phù hợp với protocol nguồn.
+If offsets 10 and 12 are safely processed while 11 is not yet safe, do not commit next offset 13 if restoring from 13 would lose offset 11. Advance a **gap-free frontier** matching the source protocol.
 
-### Correctness khác determinism
+### Correctness vs. determinism
 
-Một phép toán giao hoán có thể cho cùng kết quả dù thứ tự task thay đổi. Nhưng một `double sum` có thể lệch vài chữ số cuối do cộng khác thứ tự; cần quy tắc tolerance hoặc số học chính xác nếu nghiệp vụ đòi. Một thuật toán có thể đúng theo ngữ nghĩa dù log task xuất hiện theo thứ tự khác nhau.
+A commutative operation can yield the same result even when task order varies. Yet a `double sum` can drift in the last few digits under different addition orders; define tolerance rules or exact arithmetic if business requires. An algorithm can be semantically correct even if task logs interleave differently.
 
-Ngược lại, một pipeline có output **trông ổn định** trong thử nghiệm nhỏ vẫn có thể sai dưới race mà test chưa kích hoạt.
+Conversely, a pipeline whose output **looks stable** in small tests can still harbor a race condition that tests haven't triggered yet.
 
-## 24. Ma trận kiểm thử đồng thời, dependency và phục hồi
+## 24. Testing Matrix for Concurrency, Dependencies, and Recovery
 
-| Ca thử | Tình huống | Kỳ vọng |
+| Test case | Scenario | Expectation |
 |---|---|---|
-| Hai nhánh độc lập | Reference load chậm, fact validate nhanh | Join chỉ chạy khi **cả hai** sẵn sàng |
-| Đảo thứ tự hoàn tất | Reference xong trước fact | Kết quả giống trường hợp fact xong trước |
-| Failure ở nhánh reference | Future ném exception | Không join/publish giả, checkpoint không thành công |
-| Failure ở nhánh fact | Validation fatal | Không aggregate như dữ liệu đầy đủ |
-| Async write chưa commit | Hàm chỉ trả sau khi gửi request | Downstream không coi là sink committed |
-| Quarantine branch chậm | Sink chính xong, side output chưa commit | Không đánh dấu hoàn tất nếu quarantine là required |
-| Một chunk bị thiếu | Manifest 4, chỉ tạo 3 futures | Barrier không được coi run đủ dữ liệu |
-| Duplicate attempt | Chunk 2 retry, có hai outputs staging | Chỉ một attempt chính thức được commit |
-| `allOf` một nhánh lỗi | Các nhánh khác có side effects | Run fail/partial đúng policy, staging xử lý an toàn |
-| Cùng key 3 update | v1,v2,v3 được submit đúng thứ tự | Per-key action chạy v1→v2→v3 |
-| Hai key | O-10 và O-11 | Có thể xen kẽ/sóng song; từng key giữ order |
-| Version đến lệch | v1,v3,v2 | Buffer/replay hoặc chính sách full-state, không áp delta sai |
-| Duplicate event ID | Cùng event hai offset | Chỉ áp một lần về logic |
-| Same version khác payload | v3 xung đột | Quarantine/fail, không “last arrival wins” |
-| Parallel `forEach` | List 1,2,3,4 | Không dựa vào print order |
-| `forEachOrdered` + async write | Gọi I/O theo thứ tự nhưng commit lệch | Không ngộ nhận đã bảo đảm sink order |
-| Shared `HashMap` mutable | Nhiều worker ghi đồng thời | Test phát hiện lỗi; chuyển collector/state owner |
-| Cache refresh khi đọc | Reference v1→v2 | Reader dùng snapshot theo policy, không trộn field/version |
-| Single-thread future deadlock | Task A chờ B trong cùng pool | Thiết kế không block pool, có cảnh báo |
-| Queue tăng không giới hạn | Source nhanh hơn sink | Backpressure và giới hạn RAM |
-| Hot key | Một key chiếm phần lớn event | Không phá order, đo và giới hạn backlog |
-| Offset xử lý lệch | P0: 10 done, 11 pending, 12 done | Checkpoint không vượt offset 11 |
-| Hai partition | P0/P1 có offset khác nhau | Checkpoint theo từng partition |
-| Sink commit, checkpoint crash | Replay bản cũ | Sink không nhân kết quả |
-| Checkpoint trước sink | Crash ngay trước ghi | Không bỏ mất event/partial |
-| Rebalance | Partition chuyển worker | Restore state/frontier đúng |
-| Zombie worker | Owner cũ vẫn ghi | Fencing/conditional write ngăn ghi sai |
-| Tumbling window boundary | Event đúng 10:05 | Thuộc `[10:05,10:10)`, không W trước |
-| Late event | Event 10:04 đến lúc 10:10 | Lateness/retraction theo policy |
-| Fact sớm, reference chậm | Đơn 10:08, giá mới chưa tới | Chờ/provisional/correction, không final sai |
-| Retry thất bại vĩnh viễn | Stage sau phụ thuộc task lỗi | Không đánh dấu completed bằng default |
-| Empty input đã xác minh | Không có record nhưng snapshot đã final | Run có thể hoàn tất rỗng theo policy |
-| Source tạm idle | Chưa có record mới, nguồn chưa final | Không coi idle là EOF/toàn bộ hoàn tất |
-| Nondeterministic scheduling | Chạy test lặp nhiều interleavings | Cùng business result, dù log khác thứ tự |
+| Two independent branches | Reference loads slowly, facts validate fast | Join runs only when **both** are ready |
+| Inverted completion order | Reference finishes before facts | Identical result to facts finishing first |
+| Reference branch failure | Future throws exception | No fake join/publish; checkpoint does not succeed |
+| Fact branch failure | Fatal validation error | No aggregation as complete data |
+| Uncommitted async write | Function returns right after sending request | Downstream does not treat sink as committed |
+| Slow quarantine branch | Main sink finishes, side output uncommitted | Run not marked complete if quarantine is required |
+| Missing chunk | Manifest expects 4, only 3 futures created | Barrier must not treat run as complete |
+| Duplicate attempt | Chunk 2 retried, two staging outputs exist | Only one authoritative attempt committed |
+| `allOf` one branch fails | Other branches had side effects | Run fails/partials per policy; staging handled safely |
+| 3 updates on same key | v1,v2,v3 submitted in order | Per-key actions run v1→v2→v3 |
+| Two keys | O-10 and O-11 | Can interleave/run in parallel; each key keeps order |
+| Out-of-order versions | v1,v3,v2 | Buffer/replay or full-state policy; never apply delta out of order |
+| Duplicate event ID | Same event at two offsets | Logically applied once |
+| Same version different payload | Conflicting v3 | Quarantine/fail; never "last arrival wins" |
+| Parallel `forEach` | List 1,2,3,4 | Do not rely on print order |
+| `forEachOrdered` + async write | I/O called in order but commits out of order | Do not mistake for guaranteed sink order |
+| Shared mutable `HashMap` | Multiple workers writing concurrently | Test exposes failure; switch to collector/state owner |
+| Cache refresh during reads | Reference v1→v2 | Readers use snapshot per policy; no mixed fields/versions |
+| Single-thread future deadlock | Task A waits on B in same pool | Non-blocking design, plus diagnostics |
+| Unbounded queue growth | Source faster than sink | Backpressure and RAM bounds hold |
+| Hot key | One key dominates events | Preserves order; backlog measured and bounded |
+| Out-of-order offsets | P0: 10 done, 11 pending, 12 done | Checkpoint does not pass offset 11 |
+| Two partitions | P0/P1 have separate offsets | Checkpoint per partition |
+| Sink commits, checkpoint crashes | Replays old position | Sink does not double-apply via idempotency |
+| Checkpoint before sink | Crash right before write | No lost event/partial |
+| Rebalance | Partition switches worker | Restores state/frontier accurately |
+| Zombie worker | Old owner keeps writing | Fencing/conditional write blocks stale write |
+| Tumbling window boundary | Event right at 10:05 | Assigned to `[10:05,10:10)`, not prior window |
+| Late event | 10:04 event arrives at 10:10 | Lateness/retraction per policy |
+| Early fact, slow reference | 10:08 order, new price hasn't arrived | Wait/provisional/correction; no wrong final |
+| Permanent retry failure | Downstream depends on failed task | Never mark completed with default fallback |
+| Verified empty input | Zero records, snapshot finalized | Run can complete empty per policy |
+| Temporarily idle source | No new records yet, source not finalized | Never treat idle as EOF/full completion |
+| Nondeterministic scheduling | Repeat test across many interleavings | Identical business result despite varying log order |
 
-### Cách thử race có chủ đích
+### Deliberately provoking races
 
-Nên thiết kế test harness có:
+Design test harnesses with:
 
-- `CountDownLatch` hoặc barrier thử nghiệm để ép task hoàn thành theo hai thứ tự khác nhau;
-- fake reference store có thể trì hoãn kết quả;
-- fake sink có chế độ “ghi xong nhưng ACK thất lạc” và “checkpoint xong nhưng process crash”;
-- snapshot cố định, event IDs và expected versions rõ;
-- phép đếm tất cả missing/duplicate/conflict, đối soát output với single-thread reference implementation;
-- stress test với nhiều key, một hot key, queue sát capacity và executor rất nhỏ.
+- `CountDownLatch` or test barriers forcing tasks to complete in two opposite orders;
+- A fake reference store capable of delaying responses;
+- A fake sink with modes for "committed but ACK lost" and "checkpointed then process crashed";
+- Fixed snapshots, explicit event IDs, and expected versions;
+- Accounting for all missing/duplicate/conflict cases, reconciling output against a single-thread reference implementation;
+- Stress tests with many keys, one hot key, near-full queues, and tiny executors.
 
-**Không** coi việc thêm `Thread.sleep` vào production là cơ chế đồng bộ; trong test có thể dùng độ trễ để kích hoạt race, nhưng nên dùng latch/barrier để test có thể điều khiển và tái lập tốt hơn.
+**Never** treat `Thread.sleep` in production as synchronization; in tests delays can help expose races, though latches/barriers provide far better controllability and reproducibility.
 
-## 25. Quan sát tiến độ và cảnh báo tắc nghẽn
+## 25. Observing Progress and Alerting on Bottlenecks
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `pipeline_stage_started_total{stage}` | Stage đã được lên lịch bao nhiêu lần |
-| `pipeline_stage_succeeded_total{stage}` | Stage thật sự hoàn thành thành công |
-| `pipeline_stage_failed_total{stage,reason}` | Lỗi ở ranh giới nào |
-| `pipeline_dependency_wait_seconds{stage}` | Thời gian stage đợi các tiền điều kiện |
-| `pipeline_running_tasks` | Số task đang chạy |
-| `pipeline_queued_tasks` | Số task đang chờ |
-| `pipeline_executor_active_threads` | Độ bão hòa của executor |
-| `pipeline_backpressure_seconds_total` | Thời gian upstream bị điều tiết |
-| `pipeline_key_queue_depth` | Backlog theo phân bố key/hot-key, tránh label cardinality cao |
-| `pipeline_ordering_gaps_total` | Phiên bản/offset thiếu hoặc tới lệch |
-| `pipeline_duplicate_events_total` | Event replay đã được xử lý no-op |
-| `pipeline_stale_version_rejected_total` | Phiên bản cũ bị chặn |
-| `pipeline_dependency_cycles_total` | Cấu hình DAG có chu trình |
-| `pipeline_barrier_wait_seconds` | Độ trễ chờ chunk/branch còn thiếu |
-| `pipeline_checkpoint_lag_records` | Tiến độ fetch vượt tiến độ commit an toàn |
-| `pipeline_checkpoint_failures_total` | Lỗi checkpoint |
-| `pipeline_sink_commit_failures_total` | Lỗi commit output |
-| `pipeline_rebalances_total` | Số lần partition chuyển owner |
-| `pipeline_late_events_total` | Sự kiện event time tới muộn |
-| `pipeline_result_reconciliation_failures_total` | Kết quả khác bất biến tham chiếu |
+| `pipeline_stage_started_total{stage}` | How many times a stage was scheduled |
+| `pipeline_stage_succeeded_total{stage}` | Stages genuinely completed successfully |
+| `pipeline_stage_failed_total{stage,reason}` | Which boundary failed |
+| `pipeline_dependency_wait_seconds{stage}` | Time spent waiting on prerequisites |
+| `pipeline_running_tasks` | Currently running tasks |
+| `pipeline_queued_tasks` | Currently queued tasks |
+| `pipeline_executor_active_threads` | Executor saturation |
+| `pipeline_backpressure_seconds_total` | Duration upstream was throttled |
+| `pipeline_key_queue_depth` | Backlog by key/hot-key distribution, avoiding high-cardinality labels |
+| `pipeline_ordering_gaps_total` | Missing or out-of-order versions/offsets |
+| `pipeline_duplicate_events_total` | Replayed events handled as no-ops |
+| `pipeline_stale_version_rejected_total` | Stale versions blocked |
+| `pipeline_dependency_cycles_total` | Cyclic DAG configurations |
+| `pipeline_barrier_wait_seconds` | Delay waiting on missing chunks/branches |
+| `pipeline_checkpoint_lag_records` | Fetch progress ahead of safe commit progress |
+| `pipeline_checkpoint_failures_total` | Checkpoint failures |
+| `pipeline_sink_commit_failures_total` | Output commit failures |
+| `pipeline_rebalances_total` | Partition ownership transfers |
+| `pipeline_late_events_total` | Late-arriving event-time events |
+| `pipeline_result_reconciliation_failures_total` | Results diverging from reference invariants |
 
-Không đưa `eventId`, `orderId` hoặc mã khách hàng cụ thể vào metric labels vì cardinality cao. Có thể ghi chúng trong log/trace/audit hạn chế truy cập để truy ra task, attempt, key, version, partition, offset và dependency stage.
+Do not put specific `eventId`, `orderId`, or customer IDs into metric labels because of high cardinality. Record them in access-controlled logs/traces/audits to trace task, attempt, key, version, partition, offset, and dependency stage.
 
-### Một số cảnh báo đáng ưu tiên
+### High-priority alerts
 
-- Stage đang RUNNING nhưng **không có progress** và executor bão hòa.
-- Queued tasks tăng liên tục, thời gian đợi dependency vượt SLA.
-- Checkpoint không tiến nhưng fetched offset vẫn tăng.
-- Keyed queue của một entity bị fail-stop hoặc có gap version kéo dài.
-- Reference READY=false trong khi stage enrichment đang ghi FINAL.
-- Có run thiếu chunk nhưng output bị gắn COMPLETED.
-- Sink commit thất bại sau khi coordinator đã đánh dấu stage thành công.
+- Stage is RUNNING with **zero progress** and a saturated executor.
+- Queued tasks grow continuously; dependency wait times breach SLA.
+- Checkpoints stall while fetched offsets keep advancing.
+- A key queue for an entity enters fail-stop or has a prolonged version gap.
+- `reference READY=false` while enrichment writes FINAL outputs.
+- A run is missing chunks yet output is tagged COMPLETED.
+- Sink commit fails after the coordinator already marked the stage succeeded.
 
-Bộ metric cần giúp trả lời: **tắc ở điều kiện nghiệp vụ, tắc ở tài nguyên, hay đang chờ lỗi phục hồi?** Không nên chữa cả ba loại bằng cách tăng số thread.
+Metrics should answer: **are we blocked on business preconditions, blocked on resources, or waiting on error recovery?** Never try to fix all three simply by adding threads.
 
-## 26. Các sai lầm thường gặp
+## 26. Common Mistakes
 
-1. **Cho tất cả stage chạy song song rồi dùng sleep để chờ.** Sleep không chứng minh dependency được thỏa.
-2. **Ép mọi stage chạy tuần tự dù độc lập.** Làm tăng critical path và giảm throughput.
-3. **Coi future “đã được tạo” là dữ liệu đã sẵn sàng.** Phải chờ future hoàn tất thành công.
-4. **Dùng `thenApply` với một tác vụ trả future và không flatten.** Future ngoài có thể kết thúc sớm.
-5. **Coi `allOf` là đủ input mà không có manifest.** Quên một chunk vẫn có thể “đợi xong tất cả future đã biết”.
-6. **Nuốt exception bằng giá trị mặc định không hợp đồng.** Join sai nhưng checkpoint vẫn báo thành công.
-7. **Dùng shared mutable `HashMap` trong `parallelStream().forEach`.** Race và cấu trúc dữ liệu không thread-safe.
-8. **Cho rằng `volatile` làm nhiều thao tác thành transaction.** Chỉ hỗ trợ quy tắc visibility cụ thể.
-9. **Cho rằng `forEachOrdered` đồng bộ commit I/O bất đồng bộ.** Nó chỉ ràng buộc việc thực thi action theo encounter order.
-10. **Coi arrival order của broker là business version order.** Event có thể bị trễ/đổi partition.
-11. **Dùng một global lock thay cho per-key sequencing.** Tạo nghẽn không cần thiết.
-12. **Dùng per-key sequencer trong một JVM để suy ra thứ tự trên nhiều worker.** Không có owner/partition coordination.
-13. **Bỏ qua version gap đối với delta updates.** Áp state sai dù đã FIFO.
-14. **Để một task block chờ task con trong executor cạn thread.** Thread starvation deadlock.
-15. **Không giới hạn queue/futures chờ.** Bộ nhớ tăng theo backlog.
-16. **Đếm chunk attempt như chunk hoàn tất.** Replay có thể nhân kết quả.
-17. **Đánh dấu stage thành công khi mới bắt đầu ghi async.** Bước sau chạy quá sớm.
-18. **Checkpoint fetched position thay vì committed frontier.** Có thể bỏ record chưa hoàn tất.
-19. **Dùng watermark làm checkpoint nguồn hoặc sink.** Hai khái niệm khác nhau.
-20. **Cho rằng Java happens-before đồng nghĩa commit phân tán atomic.** Không bảo vệ hai hệ thống lưu trữ độc lập.
-21. **Hủy future rồi nghĩ mọi side effect đã rollback.** I/O ngoài có thể đã ghi.
-22. **Không fencing worker sau rebalance.** Owner cũ và mới cùng commit.
-23. **Dùng nguyên nhân lỗi dữ liệu để retry vô hạn.** Làm nghẽn cả partition/key.
-24. **Chỉ xem log theo thời gian để xác minh order.** Log khác thread có thể xen kẽ nhưng business invariant vẫn đúng hoặc ngược lại.
-25. **Chỉ kiểm tra tổng cuối mà bỏ qua bản ghi thiếu/duplicate.** Các lỗi có thể bù trừ số học và che nhau.
+1. **Running all stages in parallel and using sleep to wait.** Sleep does not prove dependencies are met.
+2. **Forcing all stages to run sequentially even when independent.** Lengthens the critical path and hurts throughput.
+3. **Treating a "created" future as ready data.** You must await successful completion of the future.
+4. **Using `thenApply` on a future-returning task without flattening.** The outer future can finish early.
+5. **Treating `allOf` as complete input without a manifest.** Missing a chunk can still "wait for all known futures."
+6. **Swallowing exceptions with uncontracted default values.** Join fails silently while checkpoint reports success.
+7. **Using a shared mutable `HashMap` in `parallelStream().forEach`.** Races and non-thread-safe data structure.
+8. **Assuming `volatile` turns multiple operations into a transaction.** It only provides specific visibility rules.
+9. **Assuming `forEachOrdered` synchronizes async I/O commits.** It only constrains action invocation to encounter order.
+10. **Treating broker arrival order as business version order.** Events can be delayed or cross partitions.
+11. **Using a global lock instead of per-key sequencing.** Creates unnecessary contention.
+12. **Using an in-JVM per-key sequencer to infer multi-worker global order.** Lacks owner/partition coordination.
+13. **Ignoring version gaps for delta updates.** Corrupts state despite FIFO processing.
+14. **Blocking inside a task waiting on a child task in a thread-starved executor.** Thread starvation deadlock.
+15. **Leaving queues/pending futures unbounded.** Memory grows with backlog.
+16. **Counting chunk attempts as completed chunks.** Retries can multiply results.
+17. **Marking a stage succeeded as soon as an async write starts.** Downstream runs prematurely.
+18. **Checkpointing fetched position instead of committed frontier.** Can skip incomplete records.
+19. **Using watermarks as source or sink checkpoints.** Two different concepts.
+20. **Assuming Java happens-before means atomic distributed commit.** Does not protect two independent storage systems.
+21. **Canceling a future and assuming all side effects rolled back.** External I/O may already be persisted.
+22. **Failing to fence workers after rebalance.** Old and new owners commit concurrently.
+23. **Retrying data-error records infinitely.** Blocks the entire partition/key.
+24. **Reading logs chronologically to verify order.** Concurrent thread logs interleave even when business invariants hold, or vice versa.
+25. **Checking only final totals while ignoring missing/duplicate records.** Arithmetic errors can offset and hide each other.
 
-## 27. Checklist thiết kế các bước phụ thuộc
+## 27. Checklist for Designing Dependent Steps
 
-- [ ] Đã liệt kê stage/task và vẽ **DAG không có chu trình**.
-- [ ] Mỗi cạnh có nghĩa rõ: cần output, điều kiện, state order, reference readiness hay sink commit.
-- [ ] Những bước **độc lập** không bị ép chờ nhau không cần thiết.
-- [ ] Bước phụ thuộc **future đại diện cho công việc hoàn tất thực sự**, không chỉ gửi I/O.
-- [ ] Có phân biệt **per-record, per-key, per-partition, per-chunk, per-stage và per-run ordering**.
-- [ ] Nếu state theo key có version, đã định nghĩa xử lý duplicate, stale, gap, replay và conflict.
-- [ ] Dùng dữ liệu bất biến, collector an toàn hoặc đồng bộ khi chia sẻ mutable state giữa thread.
-- [ ] Với Java Stream API, đã xác định encounter order và tránh side effect sai trong parallelStream.
-- [ ] Với CompletableFuture, dùng đúng `thenCompose`/`thenCombine`/`allOf` và xử lý exception.
-- [ ] Không block chờ task con trên executor có nguy cơ thiếu thread; có timeout và deadlock diagnostics.
-- [ ] Có bounded queue, giới hạn số task/in-flight và backpressure.
-- [ ] Batch có manifest xác định đủ chunk và required branches trước merge/publish.
-- [ ] Streaming có chính sách event-time/window, watermark, late data và reference readiness.
-- [ ] Partitioned log có checkpoint **theo từng partition**, không tiến qua offset chưa xử lý an toàn.
-- [ ] Đã thiết kế state restore, rebalance, fencing và phân phối key ổn định.
-- [ ] Output, quarantine bắt buộc và checkpoint được phối hợp commit; retry idempotent.
-- [ ] Có kiểm thử cố tình đảo thứ tự hoàn tất, missing version, crash/retry, hot key và nguồn idle.
-- [ ] Có đối soát dữ liệu và metric dependency wait, queue, checkpoint, lag, fail/retry và sink commit.
-- [ ] Không gắn nhãn COMPLETED/FINAL khi một dependency bắt buộc còn thiếu hoặc chưa commit.
+- [ ] Listed stages/tasks and drawn an **acyclic DAG**.
+- [ ] Every edge has clear meaning: output needed, condition, state order, reference readiness, or sink commit.
+- [ ] **Independent** steps are not forced to wait unnecessarily on each other.
+- [ ] Dependent steps await the **future representing actual work completion**, not just I/O dispatch.
+- [ ] Distinguished **per-record, per-key, per-partition, per-chunk, per-stage, and per-run ordering**.
+- [ ] For versioned keyed state, defined handling for duplicates, stale events, gaps, replays, and conflicts.
+- [ ] Used immutable data, safe collectors, or synchronization whenever mutable state is shared across threads.
+- [ ] With Java Stream API, identified encounter order and avoided unsafe side effects in `parallelStream`.
+- [ ] With `CompletableFuture`, used `thenCompose`/`thenCombine`/`allOf` appropriately and handled exceptions.
+- [ ] No blocking wait on child tasks inside an executor prone to starvation; timeouts and deadlock diagnostics in place.
+- [ ] Bounded queues, task/in-flight limits, and backpressure configured.
+- [ ] Batch runs have a manifest verifying all chunks and required branches before merge/publish.
+- [ ] Streaming jobs have event-time/window policies, watermarks, late-data rules, and reference readiness.
+- [ ] Partitioned logs checkpoint **per partition**, never advancing past safely processed offsets.
+- [ ] Designed state restore, rebalance, fencing, and stable key distribution.
+- [ ] Outputs, mandatory quarantine, and checkpoints coordinate commits; retries are idempotent.
+- [ ] Tests deliberately invert completion order, inject missing versions, crash/retry, hot keys, and idle sources.
+- [ ] Data reconciliation and metrics track dependency waits, queues, checkpoints, lag, failures/retries, and sink commits.
+- [ ] Never tag COMPLETED/FINAL when a mandatory dependency is missing or uncommitted.
 
-**Ghi nhớ:** **Giữ các bước phụ thuộc chạy đúng thứ tự** không có nghĩa biến pipeline thành một vòng lặp tuần tự khổng lồ. Hãy để những công việc độc lập chạy đồng thời, còn những công việc chia sẻ dữ liệu/trạng thái hoặc yêu cầu commit thì được nối bằng **DAG, future, keyed sequencing, barrier và giao thức checkpoint/sink** tương ứng. Trong **DATA_PROCESSING**, tính đúng đắn phải được chứng minh từ hợp đồng dữ liệu, thứ tự version, trạng thái đã commit và bất biến đối soát — không từ `Thread.sleep`, thời gian ghi log hoặc số thread đang chạy.
-
+**Takeaway:** **Keeping dependent steps running in the right order** does not mean turning a pipeline into one giant sequential loop. Let independent work run concurrently, while connecting steps that share data/state or require commits via **DAGs, futures, keyed sequencing, barriers, and matching checkpoint/sink protocols**. In **DATA_PROCESSING**, correctness must be proven from data contracts, version ordering, committed state, and reconciliation invariants—not from `Thread.sleep`, log timestamps, or active thread counts.

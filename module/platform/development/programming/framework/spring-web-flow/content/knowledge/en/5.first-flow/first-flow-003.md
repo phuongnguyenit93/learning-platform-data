@@ -1,16 +1,16 @@
-# Cấu trúc tài liệu XML và schema Web Flow
+# XML Document Structure and Web Flow Schema
 
-Trong chương **Flow đầu tiên**, sau khi xác định hành trình người dùng bằng sơ đồ trạng thái, bước tiếp theo là chuyển sơ đồ thành một **flow definition** mà Spring Web Flow có thể đọc và thực thi. Với cách cấu hình XML, mỗi flow được mô tả trong một tài liệu có phần tử gốc `<flow>`, các state, event và transition; còn **XML Schema (XSD)** quy định những phần tử và thuộc tính nào được phép xuất hiện, cũng như cách lồng ghép chúng.
+In the **First Flow** chapter, after defining the user journey with a state diagram, the next step is converting the diagram into a **flow definition** that Spring Web Flow can parse and execute. With XML configuration, each flow is described in a document with a `<flow>` root element, states, events, and transitions; **XML Schema (XSD)** governs which elements and attributes are allowed and how they nest.
 
-Bài này tập trung vào cách đọc, tổ chức và viết file XML của **Spring Web Flow**. Người học sẽ tạo được một định nghĩa flow tối thiểu, hiểu namespace và `xsi:schemaLocation`, xác định đúng vị trí `view-state`, `action-state`, `decision-state`, `subflow-state`, `end-state`, và biết phân biệt lỗi cấu trúc XML với lỗi điều hướng hoặc nghiệp vụ khi chạy.
+This lesson focuses on reading, organizing, and writing **Spring Web Flow** XML files. Learners will create a minimal flow definition, understand namespaces and `xsi:schemaLocation`, properly place `view-state`, `action-state`, `decision-state`, `subflow-state`, and `end-state`, and distinguish XML structural errors from runtime navigation or business errors.
 
-Một flow hoàn chỉnh còn phải phối hợp với Spring MVC, binding, validation, scope, phiên làm việc và cơ chế phục hồi sau lỗi. XML là bản mô tả điều hướng ở trung tâm, còn view, action và service triển khai những phần việc cụ thể.
+A complete flow also needs to coordinate with Spring MVC, binding, validation, scopes, session management, and error recovery mechanisms. XML serves as the central navigation specification, while views, actions, and services implement the concrete work.
 
-## 1. Flow definition nằm ở đâu trong ứng dụng?
+## 1. Where do flow definitions live in an application?
 
-Một ứng dụng có thể có nhiều flow, chẳng hạn đăng ký workshop, đổi lịch hẹn và yêu cầu hoàn tiền. Mỗi flow có **flow ID** và một định nghĩa riêng. Khi HTTP request được ánh xạ tới flow ID, `FlowExecutor` khởi tạo hoặc tiếp tục một lần thực thi của flow đó.
+An application can have multiple flows, such as workshop registration, appointment rescheduling, and refund requests. Each flow has a **flow ID** and its own definition. When an HTTP request is mapped to a flow ID, `FlowExecutor` starts or resumes an execution of that flow.
 
-Một bố cục thường dùng trong ứng dụng Spring MVC với JSP:
+A common layout in a Spring MVC application with JSP:
 
 ```text
 src/main/webapp/
@@ -27,21 +27,21 @@ src/main/webapp/
 │           └── cancelled.jsp
 ```
 
-Đường dẫn và tên file trên là **quy ước tổ chức** cho ví dụ, không phải yêu cầu cứng của XSD. Ứng dụng có thể đăng ký flow definition từ vị trí khác qua `FlowDefinitionRegistry`. File XML chứa định nghĩa trạng thái và chuyển tiếp; JSP chứa giao diện; bean Java triển khai action và nghiệp vụ.
+The paths and filenames above are an **organizational convention** for this example, not a strict XSD requirement. An application can register flow definitions from other locations via `FlowDefinitionRegistry`. The XML file defines states and transitions; JSP provides the UI; Java beans implement actions and business logic.
 
-Đừng nhầm:
+Do not confuse:
 
-- **Flow definition**: bản thiết kế có thể tái sử dụng, ví dụ `registration-flow.xml`.
-- **Flow execution**: một lần người dùng đi qua bản thiết kế, có context và khóa thực thi riêng.
-- **Flow ID**: tên logic dùng để tra cứu định nghĩa, ví dụ `registration`.
-- **State ID**: định danh duy nhất của một trạng thái bên trong flow, ví dụ `review`.
-- **View name**: tên giao diện mà view resolver giải quyết, ví dụ `registration/review`.
+- **Flow definition**: the reusable blueprint, e.g. `registration-flow.xml`.
+- **Flow execution**: a single user run through the blueprint, with its own context and execution key.
+- **Flow ID**: the logical name used to look up the definition, e.g. `registration`.
+- **State ID**: the unique identifier of a state inside a flow, e.g. `review`.
+- **View name**: the UI name resolved by the view resolver, e.g. `registration/review`.
 
-Một flow có thể được thực thi nhiều lần và nhiều người dùng có thể ở các state khác nhau của cùng định nghĩa XML.
+One flow can be executed many times, and multiple users can be in different states of the same XML definition.
 
-## 2. Khung XML tối thiểu và vai trò của schema
+## 2. Minimal XML skeleton and the role of the schema
 
-Một tài liệu XML Spring Web Flow có thể bắt đầu như sau:
+A Spring Web Flow XML document can begin like this:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -60,28 +60,28 @@ Một tài liệu XML Spring Web Flow có thể bắt đầu như sau:
 </flow>
 ```
 
-Giải thích từng thành phần:
+Explanation of each part:
 
-| Thành phần | Ý nghĩa |
+| Element / Attribute | Meaning |
 | --- | --- |
-| `<?xml version="1.0" encoding="UTF-8"?>` | Khai báo phiên bản XML và cách mã hóa ký tự. |
-| `<flow> ... </flow>` | Phần tử gốc chứa định nghĩa của một flow. |
-| `xmlns="http://www.springframework.org/schema/webflow"` | Namespace mặc định: các phần tử không có tiền tố như `view-state` thuộc bộ từ vựng của Spring Web Flow. |
-| `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"` | Khai báo tiền tố chuẩn để sử dụng thuộc tính liên quan XML Schema. |
-| `xsi:schemaLocation="namespace-uri schema-url"` | Gắn namespace Spring Web Flow với địa chỉ XSD tương ứng. |
-| `start-state="enterDetails"` | Chỉ rõ state bắt đầu. Có thể không khai báo nếu dựa vào quy tắc state bắt đầu mặc định của flow. |
-| `id="enterDetails"` | Tên state phải được tham chiếu nhất quán trong cùng flow. |
-| `on="cancel"` và `to="cancelled"` | Từ event `cancel`, chuyển sang state `cancelled`. |
+| `<?xml version="1.0" encoding="UTF-8"?>` | Declares the XML version and character encoding. |
+| `<flow> ... </flow>` | Root element containing one flow definition. |
+| `xmlns="http://www.springframework.org/schema/webflow"` | Default namespace: unprefixed elements like `view-state` belong to Spring Web Flow's vocabulary. |
+| `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"` | Declares the standard prefix for XML Schema attributes. |
+| `xsi:schemaLocation="namespace-uri schema-url"` | Associates the Spring Web Flow namespace with its XSD location. |
+| `start-state="enterDetails"` | Explicitly specifies the initial state. Can be omitted if relying on the flow's default start-state rule. |
+| `id="enterDetails"` | State name that must be referenced consistently within the same flow. |
+| `on="cancel"` and `to="cancelled"` | On the `cancel` event, transition to the `cancelled` state. |
 
-Cặp giá trị trong `xsi:schemaLocation` được viết theo thứ tự **namespace URI rồi tới URL của XSD**, cách nhau bằng khoảng trắng. Thuộc tính này có thể chứa nhiều cặp nếu tài liệu dùng nhiều namespace. Chuỗi `http://www.springframework.org/schema/webflow` là **định danh namespace**, không có nghĩa mọi request phải gửi đến URL đó.
+Pairs in `xsi:schemaLocation` are written in the order **namespace URI followed by XSD URL**, separated by whitespace. This attribute may hold multiple pairs if the document uses multiple namespaces. The string `http://www.springframework.org/schema/webflow` is a **namespace identifier**; it does not mean every request must fetch that URL.
 
-Trong ứng dụng đã cài thư viện Spring phù hợp, cơ chế XML resolver/catalog thường có thể phân giải schema tới tài nguyên đóng gói trong JAR. Vì vậy không nên giả định rằng cứ mở được URL XSD trên Internet thì ứng dụng chắc chắn load được flow, hoặc ngược lại. Điều quan trọng là version thư viện, namespace và schema phải tương thích.
+In an application with compatible Spring libraries installed, the XML resolver/catalog typically resolves the schema to resources packaged inside the JAR. Therefore, do not assume that being able to open the XSD URL on the Internet guarantees the application can load the flow, or vice versa. What matters is that library version, namespace, and schema are compatible.
 
-**Hai tầng kiểm tra khác nhau:** trình phân tích XML kiểm tra dấu ngoặc, đóng/mở tag, escape ký tự; XSD kiểm tra hình dạng và thuộc tính tài liệu. Engine Spring Web Flow tiếp tục kiểm tra hoặc xử lý các vấn đề ngữ nghĩa như bean expression, state đích, event, binding, validation và điều kiện nghiệp vụ. XSD hợp lệ chưa bảo đảm flow hoạt động đúng.
+**Two distinct validation layers:** the XML parser checks brackets, tag matching, and character escaping; XSD checks document structure and attributes. The Spring Web Flow engine then validates and processes semantic concerns such as bean expressions, target states, events, binding, validation, and business conditions. Passing XSD validation does not guarantee the flow works properly.
 
-## 3. Một flow ba bước: nhập, xem lại, xác nhận
+## 3. A three-step flow: enter, review, confirm
 
-Xét hành trình **đăng ký tham gia workshop**: người dùng nhập họ tên và email, xem lại rồi xác nhận. Định nghĩa dưới đây minh họa cấu trúc XML chính, gồm cả hủy và phục hồi khi lưu lỗi.
+Consider a **workshop registration** journey: the user enters full name and email, reviews, and confirms. The definition below illustrates the core XML structure, including cancellation and error recovery.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -92,11 +92,11 @@ Xét hành trình **đăng ký tham gia workshop**: người dùng nhập họ t
         http://www.springframework.org/schema/webflow/spring-webflow.xsd"
       start-state="enterDetails">
 
-    <!-- JavaBean giữ dữ liệu bản nháp của một flow execution -->
+    <!-- JavaBean holding draft data for one flow execution -->
     <var name="registration"
          class="com.example.registration.RegistrationDraft"/>
 
-    <!-- Bước 1: binding form và kiểm tra dữ liệu -->
+    <!-- Step 1: form binding and input validation -->
     <view-state id="enterDetails"
                 view="registration/details"
                 model="registration">
@@ -116,36 +116,36 @@ Xét hành trình **đăng ký tham gia workshop**: người dùng nhập họ t
                     validate="false"/>
     </view-state>
 
-    <!-- Bước 2: chỉ xem lại, chưa ghi dữ liệu -->
+    <!-- Step 2: review only, no persistence yet -->
     <view-state id="review" view="registration/review">
         <transition on="edit" to="enterDetails"/>
         <transition on="confirm" to="persist"/>
         <transition on="cancel" to="cancelled"/>
     </view-state>
 
-    <!-- Bước 3: thực thi action ghi dữ liệu -->
+    <!-- Step 3: execute the persistence action -->
     <action-state id="persist">
         <evaluate expression="registrationAction.submit(registration)"/>
         <transition on="success" to="completed"/>
         <transition on="recoverableError" to="retryView"/>
     </action-state>
 
-    <!-- Lỗi tạm thời có đường phục hồi -->
+    <!-- Temporary error with recovery path -->
     <view-state id="retryView" view="registration/retry">
         <transition on="retry" to="persist"/>
         <transition on="edit" to="enterDetails"/>
         <transition on="cancel" to="cancelled"/>
     </view-state>
 
-    <!-- Các kết quả kết thúc flow -->
+    <!-- Flow termination outcomes -->
     <end-state id="completed" view="registration/completed"/>
     <end-state id="cancelled" view="registration/cancelled"/>
 </flow>
 ```
 
-Ở đây, `RegistrationDraft` là JavaBean của ứng dụng; `registrationAction` là Spring bean có phương thức `submit(...)` trả kết quả mà flow hiểu thành event `success` hoặc `recoverableError`. Các class và view được đặt tên cho ví dụ, **không phải class dựng sẵn của Spring Web Flow**.
+Here, `RegistrationDraft` is an application JavaBean; `registrationAction` is a Spring bean with a `submit(...)` method returning a result that the flow interprets as `success` or `recoverableError`. These classes and views are named for illustration and are **not built-in Spring Web Flow classes**.
 
-Sơ đồ điều hướng tương ứng:
+Corresponding navigation diagram:
 
 ```mermaid
 stateDiagram-v2
@@ -164,57 +164,57 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Một vài đặc điểm của XML cần nhận diện ngay:
+Several XML characteristics to recognize immediately:
 
-1. `<var>` khai báo đối tượng bản nháp có vòng đời phù hợp với flow; nó không đại diện cho một bảng dữ liệu hay một controller.
-2. `<view-state model="registration">` xác định model được bind khi xử lý form ở state nhập liệu.
-3. `<binder>` liệt kê các trường client được phép gửi vào model; không cấp quyền ghi tùy tiện mọi thuộc tính của bean.
-4. `<transition on="next">` chỉ chuyển sang `review` khi binding/validation theo cấu hình có thể hoàn thành. Khi có lỗi form, view hiện tại được giữ để hiển thị lỗi.
-5. `<transition on="cancel" bind="false" validate="false">` cho phép hủy ngay cả khi dữ liệu nhập chưa hợp lệ.
-6. `<action-state>` dùng cho logic hệ thống có thể trả về event và chọn nhánh kế tiếp; view `review` không gọi lưu dữ liệu.
-7. `<end-state>` đóng execution với một kết quả cụ thể. Gửi event vào một execution đã kết thúc phải được xử lý theo cơ chế hết hạn/không còn hiệu lực của ứng dụng.
+1. `<var>` declares a draft object whose lifecycle matches the flow; it does not represent a database table or a controller.
+2. `<view-state model="registration">` specifies the model bound when handling form submissions on the input state.
+3. `<binder>` lists the fields the client is allowed to submit into the model; it avoids granting arbitrary write access to every property of the bean.
+4. `<transition on="next">` only moves to `review` when configured binding/validation completes cleanly. On form errors, the current view is retained to display errors.
+5. `<transition on="cancel" bind="false" validate="false">` allows cancelling even when the entered data is invalid.
+6. `<action-state>` runs system logic that can return an event and select the next branch; the `review` view never triggers a save.
+7. `<end-state>` closes the execution with a specific outcome. Sending an event to an already finished execution must be handled according to the application's expiration/invalidation policy.
 
-XML định nghĩa được **đường đi**, còn việc chống ghi trùng khi người dùng retry phải được thực hiện ở service/database bằng khóa yêu cầu/idempotency. State engine không thay thế transaction.
+XML defines the **path**, whereas duplicate-write prevention when users retry must be implemented in the service/database using a request key/idempotency. The state engine does not replace transactions.
 
-## 4. Cây cấu trúc và quy tắc lồng phần tử
+## 4. Structure tree and element nesting rules
 
-Khi đọc một flow lớn, nên nhìn tài liệu như **cây phần tử** thay vì danh sách URL:
+When reading a large flow, view the document as an **element tree** rather than a list of URLs:
 
 ```text
 flow
-├── var / input (khai báo dữ liệu và đầu vào, tùy tình huống)
-├── on-start (hành động khi khởi chạy, nếu có)
+├── var / input (data and input declarations, as needed)
+├── on-start (startup action, if any)
 ├── view-state
-│   ├── binder (các property được bind)
-│   ├── on-entry / on-render / on-exit (theo nhu cầu)
-│   └── transition (sự kiện người dùng)
+│   ├── binder (properties to bind)
+│   ├── on-entry / on-render / on-exit (as needed)
+│   └── transition (user events)
 ├── action-state
-│   ├── evaluate (lệnh chạy khi vào state)
-│   └── transition (event kết quả action)
+│   ├── evaluate (expression run on entering state)
+│   └── transition (action outcome events)
 ├── decision-state
-│   └── if (điều kiện then/else)
+│   └── if (then/else condition)
 ├── subflow-state
-│   ├── input (dữ liệu truyền tới flow con)
-│   └── transition (kết quả từ flow con)
+│   ├── input (data passed to child flow)
+│   └── transition (outcomes from child flow)
 └── end-state
-    └── output (giá trị trả về khi flow kết thúc, nếu cần)
+    └── output (return values when flow ends, if needed)
 ```
 
-Đây là **bản đồ khái niệm**, không phải đặc tả thứ tự phần tử đầy đủ của XSD. Với từng phần tử, phải tuân thủ các vị trí con và thứ tự được schema của phiên bản đang dùng cho phép. Chẳng hạn, `<transition>` có ý nghĩa bên trong một state hoặc điểm gắn hành vi hỗ trợ transition; đặt transition tùy tiện ở mọi vị trí trong file sẽ không tạo ra sự kiện hợp lệ.
+This is a **conceptual map**, not a complete XSD element-ordering specification. For each element, follow the allowed child positions and order dictated by the schema of your version. For instance, `<transition>` is meaningful inside a state or behavior point that supports transitions; placing transitions arbitrarily anywhere in the file will not produce valid events.
 
-Không phải flow nào cũng cần đủ mọi loại state. Flow đơn giản chỉ có `view-state` và `end-state`; flow nhiều bước có thể thêm `action-state`, `decision-state` hay `subflow-state`.
+Not every flow needs every type of state. Simple flows have only `view-state` and `end-state`; multi-step flows may add `action-state`, `decision-state`, or `subflow-state`.
 
-## 5. Các loại state và thuộc tính cốt lõi
+## 5. State types and core attributes
 
-| Loại state | Dùng khi nào? | Các thành phần hay gặp |
+| State type | When to use | Common elements / attributes |
 | --- | --- | --- |
-| `view-state` | Hiển thị màn hình, chờ người dùng gửi event | `id`, `view`, `model`, `binder`, `transition` |
-| `action-state` | Thực thi service/action, phân nhánh theo kết quả | `id`, `evaluate` hoặc action tương ứng, `transition` |
-| `decision-state` | Rẽ nhánh dựa trên điều kiện không cần người dùng | `id`, `if test="..." then="..." else="..."` |
-| `subflow-state` | Gọi một flow con và chờ kết quả | `id`, `subflow`, `input`, `transition` |
-| `end-state` | Kết thúc execution hoặc trả kết quả cho flow cha | `id`, `view` tùy tình huống, `output` |
+| `view-state` | Render a screen and wait for user events | `id`, `view`, `model`, `binder`, `transition` |
+| `action-state` | Execute a service/action and branch by outcome | `id`, `evaluate` or corresponding action, `transition` |
+| `decision-state` | Branch on a condition without user input | `id`, `if test="..." then="..." else="..."` |
+| `subflow-state` | Call a child flow and wait for its result | `id`, `subflow`, `input`, `transition` |
+| `end-state` | End the execution or return outputs to parent flow | `id`, optional `view`, `output` |
 
-### View-state: trạng thái có giao diện
+### View-state: states with a UI
 
 ```xml
 <view-state id="editProfile"
@@ -231,11 +231,11 @@ Không phải flow nào cũng cần đủ mọi loại state. Flow đơn giản 
 </view-state>
 ```
 
-`id` là tên state; `view` là tên logic của template cần render; `model` là tên object để binding. Trong nhiều dự án, tên view được resolve thông qua `ViewResolver` của Spring MVC. Tên `account/edit` không có nghĩa cần tạo URL HTTP tương ứng.
+`id` is the state name; `view` is the logical template name to render; `model` is the object name for binding. In many projects, view names are resolved via Spring MVC's `ViewResolver`. The name `account/edit` does not imply creating a matching HTTP URL.
 
-Để giữ event và state nhất quán, form nên POST về URL flow execution do Web Flow cung cấp, ví dụ dùng tên nút `_eventId_save` hoặc tham số `_eventId=save` theo quy ước của Web Flow. **Không gửi một request GET có side effect để kích hoạt lưu bản ghi.**
+To keep events and states consistent, forms should POST to the flow execution URL provided by Web Flow, e.g., using button names `_eventId_save` or parameter `_eventId=save` per Web Flow conventions. **Never send a GET request with side effects to trigger saving a record.**
 
-### Action-state: kết quả của lệnh trở thành event
+### Action-state: command outcomes become events
 
 ```xml
 <action-state id="submitApplication">
@@ -246,9 +246,9 @@ Không phải flow nào cũng cần đủ mọi loại state. Flow đơn giản 
 </action-state>
 ```
 
-Phương thức action cần tạo kết quả phù hợp với cơ chế event của Web Flow, chẳng hạn trả về `org.springframework.webflow.execution.Event` có ID `success`. Không nên suy luận rằng một exception bất kỳ tự động trở thành event `temporaryFailure`. Action/service phải bắt và phân loại đúng các lỗi có thể phục hồi; exception không xử lý sẽ theo cơ chế xử lý lỗi của ứng dụng.
+The action method needs to produce a result compatible with Web Flow's event mechanism, such as returning an `org.springframework.webflow.execution.Event` with ID `success`. Do not assume any thrown exception automatically turns into a `temporaryFailure` event. The action/service must catch and properly classify recoverable errors; unhandled exceptions follow the application's error-handling mechanism.
 
-### Decision-state: kiểm tra điều kiện để chọn nhánh
+### Decision-state: checking conditions to branch
 
 ```xml
 <decision-state id="checkEligibility">
@@ -258,31 +258,31 @@ Phương thức action cần tạo kết quả phù hợp với cơ chế event 
 </decision-state>
 ```
 
-Đây là một nhánh điều kiện, không phải bước người dùng nhấn nút. Biểu thức `test` được đánh giá trong context của flow và phải cho kết quả boolean có ý nghĩa. Nếu điều kiện kiểm tra dữ liệu biến động (tồn kho, số chỗ, quyền truy cập), service ghi dữ liệu vẫn phải xác thực lần nữa ở ranh giới transaction.
+This is a conditional branch, not a step where the user clicks a button. The `test` expression is evaluated in the flow context and must yield a meaningful boolean result. If the condition inspects volatile data (inventory, seat counts, permissions), the write service must still re-validate at the transaction boundary.
 
-### End-state: kết thúc có chủ đích
+### End-state: intentional termination
 
 ```xml
 <end-state id="completed" view="application/completed"/>
 <end-state id="cancelled" view="application/cancelled"/>
 ```
 
-Hai state kết thúc có thể render hai trang khác nhau hoặc trả hai kết quả khác nhau cho flow cha. Đừng dùng `completed` cho cả thành công và hủy: nó làm các caller khó phân biệt kết quả.
+Two end states can render two different pages or return two different outcomes to a parent flow. Do not reuse `completed` for both success and cancellation: it makes it hard for callers to distinguish outcomes.
 
-## 6. Event và transition trong XML
+## 6. Events and transitions in XML
 
-Một transition phổ biến có hai thuộc tính trung tâm:
+A typical transition has two core attributes:
 
 ```xml
 <transition on="confirm" to="persist"/>
 ```
 
-- `on`: tên event cần nhận ở state hiện tại.
-- `to`: ID state đích trong cùng flow.
+- `on`: the event name to match in the current state.
+- `to`: the target state ID within the same flow.
 
-Cần hiểu sự khác nhau giữa **event do người dùng gửi** và **event do action trả về**. Ví dụ `_eventId_confirm` có thể phát từ nút submit của `review`, còn `success` phát từ `registrationAction.submit(...)` sau khi xử lý nghiệp vụ. Đừng yêu cầu form tự gửi `success` thay cho kết quả thực tế của service.
+Understand the difference between **user-submitted events** and **action-returned events**. For example, `_eventId_confirm` may come from a submit button in `review`, whereas `success` comes from `registrationAction.submit(...)` after business processing. Never let a form directly send `success` in place of an actual service result.
 
-Một số transition có thể mang hành vi trước khi chuyển state. Chẳng hạn trong view-state có model:
+Some transitions carry behavior before changing state. For example, in a view-state with a model:
 
 ```xml
 <transition on="next"
@@ -296,46 +296,46 @@ Một số transition có thể mang hành vi trước khi chuyển state. Chẳ
             validate="false"/>
 ```
 
-Không áp dụng một cách máy móc thuộc tính `bind`, `validate` cho mọi loại state. Chúng liên quan cụ thể đến quá trình xử lý form/view; với action-state, điều quan trọng là event trả về và nhánh transition.
+Do not mechanically apply `bind` and `validate` attributes to every state type. They specifically pertain to form/view processing; in an action-state, what matters are the returned event and transition branches.
 
-Nếu định nghĩa `on="confirm"` chỉ tại `review`, thì gửi event `confirm` khi đang ở `enterDetails` không phải cách hợp lệ để bỏ qua bước nhập thông tin. Flow engine kiểm tra event theo **state hiện tại**, giúp bảo vệ tính nhất quán điều hướng. Dù vậy, logic nghiệp vụ vẫn phải tự kiểm tra phân quyền và các ràng buộc dữ liệu; không lấy sự tồn tại của transition làm kiểm tra quyền truy cập.
+If `on="confirm"` is defined only on `review`, sending a `confirm` event while in `enterDetails` is not a valid way to skip the data-entry step. The flow engine evaluates events against the **current state**, protecting navigation consistency. Even so, business logic must still verify authorization and data constraints independently; never treat the presence of a transition as an access control check.
 
-## 7. Khai báo dữ liệu, scope và flow input/output
+## 7. Data declarations, scopes, and flow input/output
 
-Một flow thường cần dữ liệu sống qua nhiều màn hình. XML có thể khai báo một bean của flow bằng `<var>`:
+A flow typically needs data that lives across multiple screens. XML can declare a flow bean with `<var>`:
 
 ```xml
 <var name="registration"
      class="com.example.registration.RegistrationDraft"/>
 ```
 
-Object này thường được quản lý trong `flowScope` của execution. Từ flow và các view, có thể tham chiếu qua tên `registration` hoặc cách truy cập tường minh như `flowScope.registration` tùy context biểu thức.
+This object is normally managed in the execution's `flowScope`. From the flow and views, it can be referenced by the name `registration` or explicitly via `flowScope.registration` depending on the expression context.
 
-Các scope được dùng nhiều:
+Commonly used scopes:
 
-| Scope | Vòng đời | Phù hợp |
+| Scope | Lifetime | Best suited for |
 | --- | --- | --- |
-| `requestScope` | Một request xử lý flow | Giá trị trung gian ngắn hạn |
-| `flashScope` | Dữ liệu ngắn hạn phục vụ chuyển tiếp/render | Thông điệp vừa phát sinh |
-| `viewScope` | Trong một view-state cụ thể | Lựa chọn hiển thị của cùng màn hình |
-| `flowScope` | Suốt một flow execution | Bản nháp giữ qua nhập/xem lại/quay lại |
-| `conversationScope` | Context hội thoại chứa các flow liên quan | Dữ liệu dùng chung khi có thiết kế rõ ràng |
+| `requestScope` | Single flow-handling request | Short-lived intermediate values |
+| `flashScope` | Short-lived data across redirect/render | Newly produced status messages |
+| `viewScope` | Within one specific view-state | Display state for the same screen |
+| `flowScope` | Throughout one flow execution | Draft kept across enter/review/back |
+| `conversationScope` | Conversation context spanning related flows | Shared data when explicitly designed |
 
-**Flow scope khác session scope.** Nếu lưu bản nháp vào một thuộc tính session chung có tên cố định, hai tab cùng mở flow có thể ghi đè dữ liệu lẫn nhau. Flow execution cho phép giữ bản nháp theo từng lần chạy; khi cần lưu lâu hơn vòng đời execution, service nên lưu bản nháp vào database rồi trả về khóa tham chiếu.
+**Flow scope is not session scope.** Storing a draft in a shared session attribute with a fixed name lets two tabs running the same flow overwrite each other. Flow execution isolates drafts per run; when data must outlive an execution, the service should persist the draft to a database and return a reference key.
 
-### Dữ liệu đi vào flow
+### Data entering a flow
 
-Một flow có thể nhận input khi được gọi trực tiếp hoặc từ flow cha:
+A flow can accept inputs when invoked directly or from a parent flow:
 
 ```xml
 <input name="campaignId" required="false"/>
 ```
 
-Input mapping và nơi dữ liệu xuất hiện cần được kiểm tra theo cấu hình flow. Không dùng `campaignId` do request gửi tới để bỏ qua xác thực, và không tin rằng việc khai báo `required="true"` là một bước phân quyền.
+Input mapping and where the data lands must be verified against the flow configuration. Do not trust a `campaignId` sent in a request to bypass verification, and do not assume `required="true"` acts as an authorization check.
 
-### Dữ liệu trả ra khi flow kết thúc
+### Data returned when a flow ends
 
-Khi một flow hoạt động như subflow, end-state có thể trả output về flow cha:
+When a flow acts as a subflow, an end-state can return outputs to the parent flow:
 
 ```xml
 <end-state id="selected">
@@ -343,13 +343,13 @@ Khi một flow hoạt động như subflow, end-state có thể trả output v�
 </end-state>
 ```
 
-Tên output biểu thị hợp đồng dữ liệu; caller cần biết đang chờ giá trị nào. Tránh truyền trực tiếp một object lớn hoặc dữ liệu bảo mật khi chỉ cần ID.
+Output names represent a data contract; the caller needs to know which values to expect. Avoid passing large objects or sensitive data directly when an ID suffices.
 
-## 8. Lifecycle: chạy hành động tại thời điểm phù hợp
+## 8. Lifecycle: running actions at the right time
 
-Ngoài transition, Web Flow có các hook lifecycle cho một số thời điểm quan trọng. Chúng giúp tách logic khởi tạo/chuẩn bị dữ liệu khỏi event điều hướng.
+Beyond transitions, Web Flow provides lifecycle hooks for key points in time. They help separate initialization/data preparation from navigation events.
 
-### Khi flow bắt đầu: `on-start`
+### When the flow starts: `on-start`
 
 ```xml
 <on-start>
@@ -357,9 +357,9 @@ Ngoài transition, Web Flow có các hook lifecycle cho một số thời điể
 </on-start>
 ```
 
-Hook này có thể khởi tạo dữ liệu mặc định hoặc lấy các lựa chọn hiển thị. Không đặt thao tác ghi giao dịch cuối cùng vào `on-start` nếu mục đích chỉ là mở màn hình: người dùng có thể bắt đầu flow rồi hủy.
+This hook can initialize default values or load display options. Never place final transaction writes inside `on-start` if the intent is merely opening a screen: the user might start the flow and then cancel.
 
-### Khi vào state: `on-entry`
+### When entering a state: `on-entry`
 
 ```xml
 <view-state id="review" view="registration/review">
@@ -373,15 +373,15 @@ Hook này có thể khởi tạo dữ liệu mặc định hoặc lấy các l�
 </view-state>
 ```
 
-`on-entry` có thể chạy mỗi lần flow đi vào state `review`. Vì người dùng có thể quay lại và vào lại, action dùng ở đây nên an toàn khi gọi lặp; ví dụ tính giá dự kiến là thao tác đọc/tính toán, còn xác nhận thanh toán phải có state và service riêng.
+`on-entry` can run every time the flow enters `review`. Because the user may go back and re-enter, actions here should be safe to call repeatedly; for instance, estimating a fee is a read/calculation operation, while confirming payment must have its own dedicated state and service.
 
-### Khi render hoặc khi rời state
+### On render or exit
 
-`on-render` giúp chuẩn bị dữ liệu hiển thị ở view-state khi render; `on-exit` hỗ trợ hành động dọn dẹp hay kết thúc trách nhiệm của state khi rời state. Cần chọn hook dựa trên **thời điểm thực tế** và khả năng được gọi lại, tránh đặt side effect không idempotent trong hook render. Không phải mọi hook đều áp dụng cho mọi state hoặc được dùng tùy vị trí; phải xem XSD tương ứng của project.
+`on-render` prepares display data for a view-state when rendering; `on-exit` supports cleanup or wrapping up state responsibilities when leaving a state. Choose hooks based on **actual timing** and repeatability, avoiding non-idempotent side effects inside render hooks. Not every hook applies to every state or may be placed arbitrarily; consult your project's XSD.
 
-## 9. Subflow-state và hợp đồng giữa hai flow
+## 9. Subflow-state and the contract between two flows
 
-Khi một đoạn hành trình có ý nghĩa độc lập và dùng lại được, có thể khai báo `subflow-state` để gọi một định nghĩa flow khác. Ví dụ flow đăng ký gọi flow xác minh email trước bước review:
+When a portion of a journey has independent meaning and is reusable, declare a `subflow-state` to invoke another flow definition. For example, the registration flow calls an email verification flow before the review step:
 
 ```xml
 <subflow-state id="verifyEmail" subflow="emailVerification">
@@ -391,47 +391,47 @@ Khi một đoạn hành trình có ý nghĩa độc lập và dùng lại đư�
 </subflow-state>
 ```
 
-Flow con `emailVerification` phải được đăng ký trong registry và thiết kế để nhận input `email`, sau đó kết thúc bằng outcome tương ứng. Đây là **đoạn XML minh họa**: để chèn vào flow chính cần thêm state và sửa transition trước đó sao cho hành trình đi qua `verifyEmail`.
+The child flow `emailVerification` must be registered in the registry and designed to accept the `email` input, then end with the matching outcomes. This is an **illustrative XML snippet**: inserting it into the main flow requires adding the state and updating the preceding transition so the journey routes through `verifyEmail`.
 
-Một hợp đồng tốt cần nêu:
+A solid contract specifies:
 
-- **Input:** flow cha truyền gì vào flow con, có bắt buộc không, có kiểm tra dữ liệu không?
-- **Outcome:** flow con có những kết quả kết thúc nào, ví dụ `verified`, `cancelled`, `expired`?
-- **Output:** flow con có trả dữ liệu không, flow cha đọc và xử lý như thế nào?
-- **Scope:** dữ liệu nào thuộc flow con, dữ liệu nào thuộc flow cha hoặc conversation?
+- **Input:** what the parent passes into the child flow, whether it is required, and how it is validated.
+- **Outcomes:** which end outcomes the child flow produces, e.g. `verified`, `cancelled`, `expired`.
+- **Output:** whether the child flow returns data, and how the parent reads and handles it.
+- **Scope:** which data belongs to the child flow versus the parent flow or conversation.
 
-Không nên mặc định rằng mọi biến `flowScope` của cha đều trở thành dữ liệu công khai của con. Truyền input/output có chủ đích giúp giữ các flow độc lập và giảm phụ thuộc vào session chung.
+Do not assume all parent `flowScope` variables automatically become public data for the child. Explicit input/output passing keeps flows decoupled and reduces reliance on shared session state.
 
-## 10. Schema kiểm tra được gì và không kiểm tra được gì?
+## 10. What can the schema validate—and what can't it?
 
-XSD rất hữu ích nhưng không phải bộ kiểm thử toàn bộ hành trình. Có thể phân chia theo từng tầng:
+XSD is very useful, but it is not a full-journey test suite. Concerns break down by layer:
 
-| Tầng | Loại vấn đề | Ví dụ |
+| Layer | Issue type | Example |
 | --- | --- | --- |
-| XML well-formedness | Sai cú pháp XML | Thiếu `</view-state>`, dùng `&` chưa escape |
-| XML Schema (XSD) | Sai phần tử/thuộc tính/vị trí theo schema | Viết nhầm `<viewstate>` thay `<view-state>` |
-| Flow definition và biểu thức | Tham chiếu sai ID, flow, bean hoặc expression | `to="revieww"`, bean `registrationAction` chưa đăng ký |
-| Binding/validation | Dữ liệu form không bind được hoặc không hợp lệ | Email sai định dạng; tên property không khớp bean |
-| Nghiệp vụ và transaction | Điều kiện thực tế, concurrency, retry | Số chỗ đã hết, lưu lặp sau timeout |
-| Bảo mật và phiên | Quyền truy cập, CSRF, execution hết hạn | Gửi event cũ sau khi flow đóng |
+| XML well-formedness | Invalid XML syntax | Missing `</view-state>`, unescaped `&` |
+| XML Schema (XSD) | Invalid element/attribute/placement per schema | Typing `<viewstate>` instead of `<view-state>` |
+| Flow definition and expressions | Invalid ID, flow, bean, or expression reference | `to="revieww"`, unregistered bean `registrationAction` |
+| Binding/validation | Form data fails to bind or fails validation | Malformed email; property name mismatch on bean |
+| Business logic and transactions | Runtime conditions, concurrency, retries | Out of seats, duplicate save after timeout |
+| Security and sessions | Permissions, CSRF, expired executions | Submitting an old event after flow closure |
 
-Ví dụ, một trình kiểm tra schema có thể chấp nhận thuộc tính `to="missingState"` về mặt kiểu chuỗi. Nhưng điều đó không chứng minh state `missingState` tồn tại. Tương tự, biểu thức `registrationAction.submit(registration)` hợp lệ về mặt XML không bảo đảm Spring đã đăng ký bean hoặc phương thức đó trả đúng event mong đợi.
+For example, a schema validator may accept `to="missingState"` because it is a valid string type. That does not prove the `missingState` state exists. Likewise, an XML-valid expression `registrationAction.submit(registration)` does not guarantee Spring has registered the bean or that the method returns the expected event.
 
-Dấu `&` trong XML attribute phải được viết `&amp;`; ký tự nhỏ hơn phải escape phù hợp khi đứng trong nội dung/thuộc tính. Ví dụ trong một biểu thức phức tạp, cần đảm bảo cả **XML escaping** lẫn **cú pháp biểu thức** đều hợp lệ.
+An `&` inside an XML attribute must be written `&amp;`; less-than characters must be escaped appropriately inside text or attributes. For complex expressions, ensure both **XML escaping** and **expression syntax** are valid.
 
-## 11. Đăng ký flow definition với Spring MVC
+## 11. Registering flow definitions with Spring MVC
 
-Định nghĩa XML không tự xuất hiện thành một endpoint nếu ứng dụng chưa đăng ký flow và kết nối cơ chế xử lý request. Các thành phần thường có:
+An XML definition does not automatically become an endpoint unless the application registers the flow and wires request handling. Typical components include:
 
-| Thành phần | Công việc |
+| Component | Responsibility |
 | --- | --- |
-| `FlowDefinitionRegistry` | Quản lý tập flow definition được đăng ký |
-| `FlowExecutor` | Bắt đầu, tiếp tục và kết thúc execution |
-| `FlowHandlerMapping` | Ánh xạ URL/request tới flow trong registry |
-| `FlowHandlerAdapter` | Cầu nối request của Spring MVC tới `FlowExecutor` |
-| `ViewResolver` | Giải quyết tên view thành template/JSP tương ứng |
+| `FlowDefinitionRegistry` | Manages the set of registered flow definitions |
+| `FlowExecutor` | Launches, resumes, and terminates executions |
+| `FlowHandlerMapping` | Maps URLs/requests to flows in the registry |
+| `FlowHandlerAdapter` | Bridges Spring MVC requests to `FlowExecutor` |
+| `ViewResolver` | Resolves view names to matching templates/JSPs |
 
-Ví dụ khung Java config thường gặp trong dự án đã cài và tích hợp Spring Web Flow:
+A common Java config skeleton in a project with Spring Web Flow installed and integrated:
 
 ```java
 @Configuration
@@ -469,15 +469,15 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
 }
 ```
 
-Đây là **khung minh họa**, chưa gồm các import, security, cấu hình view resolver và các bean nghiệp vụ. API cấu hình, package và mức tương thích với Spring MVC/Jakarta Servlet phụ thuộc phiên bản Spring Web Flow thực tế. Không lấy riêng đoạn code này làm cam kết rằng mọi phiên bản Spring Boot đều chạy trực tiếp.
+This is an **illustrative skeleton**, omitting imports, security, view resolver setup, and business beans. Configuration APIs, packages, and compatibility with Spring MVC/Jakarta Servlet depend on your actual Spring Web Flow version. Do not treat this snippet alone as a guarantee that every Spring Boot version runs it verbatim.
 
-Khi đăng ký với ID `registration`, ứng dụng có thể có đường truy cập bắt đầu flow tương ứng theo mapping đã cấu hình. Các bước sau gửi event tới **URL flow execution** do engine cung cấp, không cần tạo controller method mới cho từng state.
+Once registered under ID `registration`, the application exposes a starting path matching the configured mapping. Subsequent steps send events to the **flow execution URL** supplied by the engine, without writing new controller methods for each state.
 
-## 12. Cách tìm và sửa các lỗi XML thường gặp
+## 12. How to find and fix common XML mistakes
 
-### Lỗi 1: Namespace sai hoặc thiếu schema
+### Mistake 1: Wrong namespace or missing schema
 
-Ví dụ sai:
+Incorrect example:
 
 ```xml
 <flow xmlns="http://example.com/my-own-namespace">
@@ -485,67 +485,67 @@ Ví dụ sai:
 </flow>
 ```
 
-Cú pháp XML có thể hoàn toàn hợp lệ nhưng trình xử lý Spring Web Flow sẽ không nhận được phần tử thuộc namespace đúng. Hãy dùng namespace Spring Web Flow và cặp `xsi:schemaLocation` phù hợp với thư viện.
+The XML syntax may be completely valid, yet the Spring Web Flow parser will not recognize elements in the wrong namespace. Use the Spring Web Flow namespace and an `xsi:schemaLocation` pair matching your library.
 
-### Lỗi 2: Nhầm tên state và tên view
+### Mistake 2: Confusing state names with view names
 
 ```xml
 <view-state id="review" view="registration/review"/>
 <transition on="next" to="registration/review"/>
 ```
 
-`to` cần tham chiếu **state ID**, không tham chiếu tên template `registration/review`. Nếu transition được đặt trong state thích hợp thì đích nên là `review`. Ví dụ trên cũng cho thấy `<transition>` đứng ngoài state cần được xem lại theo XSD, thay vì chỉ sửa chuỗi `to`.
+`to` must reference a **state ID**, not the template name `registration/review`. Inside the appropriate state, the target should be `review`. The snippet above also shows that a `<transition>` sitting outside a state needs to be checked against XSD rather than merely fixing the `to` string.
 
-### Lỗi 3: Event không khớp tên
+### Mistake 3: Mismatched event names
 
 ```xml
 <transition on="confirm" to="persist"/>
 ```
 
-Nếu form gửi `_eventId_submit` trong khi state chỉ có transition `confirm`, flow không thể lấy đó làm xác nhận hợp lệ. Hãy thống nhất event giữa XML và tên nút ở view.
+If the form submits `_eventId_submit` while the state only has a `confirm` transition, the flow cannot accept it as a valid confirmation. Keep event names aligned between XML and view button names.
 
-### Lỗi 4: Nhầm validation form với kiểm tra nghiệp vụ
+### Mistake 4: Confusing form validation with business checks
 
-Một form có email đúng định dạng không đồng nghĩa người dùng có quyền đăng ký, suất còn trống hoặc lịch hẹn còn hiệu lực. XSD không thể chứng minh các điều này. Validation xử lý dữ liệu đầu vào; service kiểm tra quyền, transaction và ràng buộc nghiệp vụ tại thời điểm ghi.
+A form with a properly formatted email does not mean the user is authorized to register, seats remain, or the appointment is still active. XSD cannot verify any of that. Validation handles input shape; the service verifies permissions, transactions, and business rules at write time.
 
-### Lỗi 5: Gọi ghi dữ liệu trong hook hiển thị
+### Mistake 5: Performing writes inside display hooks
 
-`on-render` hoặc `on-entry` của màn review có thể xảy ra nhiều lần. Nếu hook gọi lệnh tạo đơn, refresh hay quay lại sẽ tạo side effect không mong muốn. Đặt lệnh ghi trong action-state được kích hoạt từ event xác nhận, đồng thời bảo vệ chống gọi lặp tại service.
+`on-render` or `on-entry` on the review screen can run multiple times. If the hook calls a creation command, refreshing or going back will cause unintended side effects. Place writes inside an action-state triggered by a confirmation event, and guard against duplicate calls in the service.
 
-### Lỗi 6: Giữ toàn bộ hành trình trong session chung
+### Mistake 6: Keeping the whole journey in shared session
 
-Nếu viết controller tự lấy `session.setAttribute("draft", ...)` và dùng một khóa cố định, hai tab có thể làm lẫn bản nháp. Trong flow XML, hãy khai báo `<var>`/`flowScope` phù hợp; chỉ đưa dữ liệu thực sự cần chia sẻ ra các scope rộng hơn.
+If a controller manually calls `session.setAttribute("draft", ...)` with a fixed key, two tabs can mix up drafts. In flow XML, declare appropriate `<var>`/`flowScope` variables; only elevate data that genuinely needs sharing to broader scopes.
 
-### Lỗi 7: Không có nhánh phục hồi hợp lệ
+### Mistake 7: Missing a valid recovery branch
 
-Nếu action trả event `recoverableError` nhưng XML chỉ khai báo transition `success`, người dùng không có đường đi rõ ràng khi lỗi tạm thời xuất hiện. Bảng event/transition phải phản ánh đủ các kết quả action dự kiến.
+If an action returns `recoverableError` while the XML only declares a `success` transition, the user has no clear path when a temporary error occurs. The event/transition table must cover every expected action outcome.
 
-## 13. Kiểm thử định nghĩa XML theo từng lớp
+## 13. Testing XML definitions layer by layer
 
-Một quy trình kiểm thử có thể chia thành ba lớp:
+A testing strategy can be split into three layers:
 
-**Lớp 1 — Cú pháp và schema:** XML có parse được, namespace và các phần tử hợp lệ không? Khi ứng dụng load registry, định nghĩa có đăng ký được với ID mong đợi không?
+**Layer 1 — Syntax and schema:** Does the XML parse cleanly, and are the namespace and elements valid? When the application loads the registry, is the definition registered under the expected ID?
 
-**Lớp 2 — Hành trình state/event:** bắt đầu có đúng state, sự kiện có chuyển đúng nơi, form sai có bị giữ lại, hủy có bỏ qua validation và retry có giữ bản nháp không?
+**Layer 2 — State/event journey:** Does startup land on the right state, do events route to the right places, are invalid forms retained, does cancel skip validation, and does retry preserve the draft?
 
-**Lớp 3 — Hệ thống thực:** bean/action có được gọi đúng lần, transaction và idempotency có tránh lưu trùng, security có bảo vệ request, flow execution hết hạn có kết thúc an toàn không?
+**Layer 3 — Real system:** Are beans/actions invoked the right number of times, do transactions and idempotency prevent duplicate writes, does security protect requests, and do expired flow executions terminate safely?
 
-Bảng kịch bản cụ thể cho flow `registration`:
+Concrete scenario table for the `registration` flow:
 
-| Kịch bản | Tác động | Kỳ vọng |
+| Scenario | Trigger | Expectation |
 | --- | --- | --- |
-| Khởi động | Bắt đầu flow `registration` | State hiện tại là `enterDetails` |
-| Nhập hợp lệ | Gửi `next` với fullName/email đúng | Đến `review` |
-| Nhập lỗi | Gửi `next` với email sai | Ở lại `enterDetails` và hiển thị lỗi |
-| Hủy form lỗi | Gửi `cancel` dù email sai | Đến `cancelled` mà chưa gọi action lưu |
-| Quay lại sửa | `review` phát `edit` | Về `enterDetails`, bản nháp còn |
-| Xác nhận thành công | `review` phát `confirm`, action trả `success` | Đến `completed`, lưu một yêu cầu |
-| Lưu lỗi tạm thời | Action trả `recoverableError` | Đến `retryView`, giữ bản nháp |
-| Thử lại | `retryView` phát `retry` | Action được gọi lại với cùng khóa yêu cầu nghiệp vụ |
-| Event sai state | Gửi `confirm` từ `enterDetails` | Không được vượt bước kiểm tra dữ liệu |
-| Execution hết hạn | Gửi request bằng khóa cũ | Xử lý theo chính sách hết hạn, không lưu thêm |
+| Startup | Start flow `registration` | Current state is `enterDetails` |
+| Valid input | Send `next` with valid fullName/email | Reaches `review` |
+| Invalid input | Send `next` with invalid email | Stays in `enterDetails` and displays error |
+| Cancel invalid form | Send `cancel` even with invalid email | Reaches `cancelled` without calling save action |
+| Back to edit | `review` emits `edit` | Returns to `enterDetails`, draft preserved |
+| Confirm success | `review` emits `confirm`, action returns `success` | Reaches `completed`, one request saved |
+| Temporary save error | Action returns `recoverableError` | Reaches `retryView`, draft preserved |
+| Retry | `retryView` emits `retry` | Action called again with the same business request key |
+| Wrong-state event | Send `confirm` from `enterDetails` | Cannot bypass input validation step |
+| Expired execution | Send request with old key | Handled per expiration policy, no extra save |
 
-Mã giả cho một đường kiểm thử:
+Pseudocode for a test path:
 
 ```text
 startFlow("registration")
@@ -565,20 +565,20 @@ submitEvent("confirm")
   -> assertPersistedExactlyOnce()
 ```
 
-Đây là mã giả thể hiện mục tiêu kiểm tra, không phải API thật của framework test. Khi triển khai có thể dùng công cụ test flow của Spring Web Flow kết hợp mock service, rồi viết kiểm thử tích hợp riêng cho ràng buộc database.
+This is pseudocode expressing test goals, not a real test framework API. When implementing, you can use Spring Web Flow's flow testing utilities alongside mock services, then write separate integration tests for database constraints.
 
-## 14. Bài thực hành: đọc và mở rộng flow XML
+## 14. Exercise: reading and extending an XML flow
 
-Từ định nghĩa đăng ký workshop ở mục 3, hãy thực hiện:
+Starting from the workshop registration definition in Section 3:
 
-1. Thêm trường `seats` (số chỗ) vào `RegistrationDraft` và whitelist binding tương ứng.
-2. Bổ sung Bean Validation cho `fullName`, `email` và `seats`; kiểm tra rằng dữ liệu sai không đến `review`.
-3. Tạo `decision-state` `checkAvailability` trước `persist` để hiển thị `soldOut` nếu chưa đủ chỗ.
-4. Định nghĩa thêm event `edit` và `cancel` từ state `soldOut`, bảo toàn dữ liệu đã nhập.
-5. Điều chỉnh service lưu để kiểm tra lại số chỗ tại transaction, xử lý conflict và dùng khóa idempotency cho retry.
-6. Vẽ lại sơ đồ Mermaid để so sánh state/transition thực tế với XML sau khi mở rộng.
-7. Viết test cho: hợp lệ, email sai, hủy khi nhập sai, quay lại sửa, hết chỗ, conflict khi lưu, lỗi tạm thời và gửi lặp.
+1. Add a `seats` field to `RegistrationDraft` and the corresponding binding whitelist entry.
+2. Add Bean Validation constraints for `fullName`, `email`, and `seats`; verify invalid data cannot reach `review`.
+3. Create a `decision-state` `checkAvailability` before `persist` to display `soldOut` if there are not enough seats.
+4. Define `edit` and `cancel` transitions from `soldOut` while preserving previously entered data.
+5. Update the persistence service to re-check available seats inside the transaction, handle conflicts, and use an idempotency key for retries.
+6. Redraw the Mermaid diagram to compare the actual states/transitions against the extended XML.
+7. Write tests for: valid flow, invalid email, cancel with invalid input, back to edit, sold out, save conflict, temporary error, and duplicate submission.
 
-Khi review bài làm, hãy tự kiểm tra: **(a)** có đúng một root `<flow>` với namespace/schema phù hợp; **(b)** mọi state ID và transition đích khớp nhau; **(c)** các event form và event action được phân biệt; **(d)** lifecycle hook không gây ghi lặp; **(e)** flow scope giữ đúng dữ liệu cho toàn hành trình; **(f)** mọi nhánh lỗi quan trọng có đường xử lý; **(g)** tính đúng đắn của transaction và bảo mật được kiểm tra ngoài XSD.
+When reviewing your work, self-check: **(a)** exactly one `<flow>` root with the right namespace/schema; **(b)** all state IDs and transition targets match; **(c)** form events and action events are kept distinct; **(d)** lifecycle hooks do not cause duplicate writes; **(e)** flow scope properly holds data across the entire journey; **(f)** every important error branch has a handling path; **(g)** transaction correctness and security are tested beyond XSD.
 
-Nắm rõ cấu trúc tài liệu XML và schema giúp bạn đọc một flow như một bản đồ điều hướng có thể kiểm chứng. Từ đó, việc thay đổi màn hình, bổ sung state hoặc tách subflow trở thành sửa một đặc tả rõ ràng, trong khi binding, validation, scope, Spring MVC và phục hồi lỗi vẫn được kiểm soát theo trách nhiệm riêng của từng thành phần.
+Understanding XML document structure and schemas lets you read a flow as a verifiable navigation map. From there, changing screens, adding states, or extracting subflows becomes updating a clear specification while binding, validation, scopes, Spring MVC, and error recovery remain controlled by their respective responsibilities.

@@ -1,205 +1,205 @@
-# Áp dụng giảm chức năng có kiểm soát để giữ luồng nghiệp vụ chính
+# Applying Graceful Degradation to Protect Core Business Flows
 
-Khi một dịch vụ bắt đầu quá tải hoặc phụ thuộc bên ngoài hoạt động không ổn định, cố giữ mọi tính năng như bình thường có thể khiến cả hệ thống ngừng phục vụ. **Giảm chức năng có kiểm soát** (*graceful degradation*) là chủ động thu hẹp, làm chậm hoặc tạm dừng những khả năng ít thiết yếu để **bảo vệ luồng nghiệp vụ cốt lõi** trong một khoảng thời gian xác định. Ví dụ, một trang thương mại điện tử có thể ngừng gợi ý sản phẩm và tính toán điểm thưởng tức thời để khách hàng vẫn xem được giá, kiểm tra hàng tồn và hoàn tất đơn hợp lệ.
+When a service starts overloading or an external dependency becomes unstable, trying to keep every feature running normally can bring down the entire system. **Graceful degradation** means proactively narrowing, slowing, or pausing less essential capabilities to **protect core business flows** for a defined period. For example, an e-commerce site can stop product recommendations and real-time loyalty point updates so customers can still view prices, check inventory, and complete valid orders.
 
-Trong chương **Giảm thiểu tác động** của module `DEVOPS_INCIDENT_MANAGEMENT`, giảm chức năng là một quyết định ứng cứu được điều phối bởi *Incident Command*: phát hiện và phân cấp sự cố, giới hạn ảnh hưởng, kiểm tra phục hồi, truyền thông về chức năng suy giảm, rồi điều tra nguyên nhân và cải tiến runbook qua postmortem không đổ lỗi và diễn tập. **Giảm chức năng thành công không đồng nghĩa lỗi đã được sửa tận gốc**, và cũng không có nghĩa mọi yêu cầu phải nhận HTTP 200.
+In the **Impact Mitigation** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module, graceful degradation is a response decision coordinated by *Incident Command*: detecting and classifying incidents, limiting impact, verifying recovery, communicating degraded features, then investigating causes and improving runbooks through blameless postmortems and drills. **Successful degradation does not mean the root cause is fixed**, nor does it mean every request must return HTTP 200.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners will be able to:**
 
-1. Xác định luồng nghiệp vụ chính và phân biệt phần bắt buộc với phần có thể cắt giảm.
-2. Thiết kế các mức vận hành suy giảm, hành vi thay thế và tiêu chí kích hoạt/thoát rõ ràng.
-3. Lựa chọn biện pháp như bỏ qua chức năng tùy chọn, phục vụ kết quả thay thế an toàn, giới hạn tải hoặc xếp hàng công việc không gấp.
-4. Bảo vệ tính đúng đắn giao dịch, xác thực, dữ liệu và quyền lợi người dùng khi hệ thống hoạt động không đầy đủ.
-5. Đo tác động thực tế, điều phối trong Incident Command, truyền thông rõ ràng và khôi phục chức năng theo từng giai đoạn.
+1. Identify core business flows and distinguish mandatory parts from reducible parts.
+2. Design degraded operating modes, fallback behaviors, and clear entry/exit criteria.
+3. Choose measures such as skipping optional features, serving safe alternative results, limiting load, or queuing non-urgent work.
+4. Protect transaction correctness, authentication, data, and user entitlements while operating partially.
+5. Measure real impact, coordinate in Incident Command, communicate clearly, and restore features in stages.
 
-## 1. Giảm chức năng có kiểm soát là gì?
+## 1. What Is Graceful Degradation?
 
-**Graceful degradation** là khả năng hệ thống tiếp tục cung cấp một **tập chức năng nhỏ hơn nhưng được xác định trước và có thể tin cậy** khi không thể duy trì đầy đủ trải nghiệm bình thường. Khác với việc để timeout ngẫu nhiên, phương án này cho người dùng một kết quả đã được thiết kế: chẳng hạn hiển thị trang sản phẩm mà không có gợi ý, hoặc thông báo một báo cáo sẽ được xử lý sau khi tài nguyên phục hồi.
+**Graceful degradation** is a system's ability to keep delivering a **smaller, predefined, reliable set of features** when the full normal experience cannot be sustained. Unlike letting requests time out randomly, this approach gives users a designed outcome: for instance, showing the product page without recommendations, or notifying them a report will run once resources recover.
 
-Một chế độ suy giảm được coi là **có kiểm soát** khi đáp ứng các đặc điểm:
+A degraded mode is considered **controlled** when it satisfies these characteristics:
 
-- **Có mục tiêu nghiệp vụ:** nói rõ luồng nào phải tiếp tục hoạt động và luồng nào tạm giảm.
-- **Có ranh giới:** xác định người dùng, tenant, vùng, API hoặc nhóm công việc bị tác động.
-- **Có hành vi đúng đắn:** lỗi phụ thuộc không biến thành thông báo thành công giả, mất yêu cầu hay bỏ qua kiểm soát an toàn.
-- **Có điều kiện kích hoạt và dừng:** ai quyết định, dựa trên tín hiệu nào, trong thời gian bao lâu.
-- **Có khả năng quan sát:** đo được mức sử dụng chế độ suy giảm, chất lượng luồng chính và phần nợ xử lý tồn.
-- **Có truyền thông và đường khôi phục:** người dùng/đội hỗ trợ biết chức năng còn thiếu, đội trực biết điều kiện bật lại.
+- **Clear business objective:** explicitly states which flows must stay operational and which are temporarily reduced.
+- **Defined boundary:** identifies affected users, tenants, regions, APIs, or job classes.
+- **Correct behavior:** dependency failures do not turn into fake success messages, dropped requests, or bypassed safety controls.
+- **Activation and stop conditions:** who decides, based on which signals, and for how long.
+- **Observability:** measures usage of degraded mode, core flow quality, and accumulated processing debt.
+- **Communication and recovery path:** users/support know what is missing; on-call knows re-enable conditions.
 
-### So sánh các trạng thái
+### Comparing System States
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 |---|---|---|
-| **Bình thường** | Tất cả chức năng vận hành theo cam kết | Xem sản phẩm, mua hàng, gợi ý, điểm thưởng, báo cáo đều hoạt động |
-| **Suy giảm có chủ đích** | Chức năng thứ yếu bị giới hạn, chức năng chính vẫn đúng và đủ an toàn | Tắt gợi ý; chậm cập nhật báo cáo; vẫn thanh toán hợp lệ |
-| **Tạm dừng có kiểm soát** | Một luồng thiết yếu không thể thực hiện an toàn nên từ chối có giải thích | Tạm dừng tạo giao dịch mới khi không xác minh được trạng thái thu tiền |
-| **Gián đoạn không kiểm soát** | Lỗi lan truyền, yêu cầu timeout hoặc trả dữ liệu sai, không có cam kết rõ | Mọi request treo vì service gợi ý chiếm hết thread pool |
-| **Khôi phục** | Luồng đã suy giảm trở lại ngưỡng chấp nhận được, hậu quả còn tồn được xử lý/kiểm soát | Mở lại chức năng theo canary, hàng đợi xử lý xong và dữ liệu đối soát đúng |
+| **Normal** | All functions operate per commitment | Viewing products, ordering, recommendations, loyalty points, reporting all work |
+| **Intentional degradation** | Secondary features limited; core functions stay accurate and safe | Recommendations off; slower report updates; checkout remains valid |
+| **Controlled pause** | An essential flow cannot run safely, so it rejects with explanation | Pausing new transactions when charge status cannot be verified |
+| **Uncontrolled outage** | Failures cascade, requests time out or return bad data with no clear guarantee | All requests hang because recommendation service exhausts thread pools |
+| **Recovery** | Degraded flows return to acceptable bounds; backlog handled/controlled | Re-enabling features via canary, queues drained, data reconciled |
 
-Một hệ thống có thể **suy giảm chủ đích** mà vẫn bị đánh dấu không đạt SLO đầy đủ. Báo cáo sự cố phải phản ánh điều này: kết quả “đơn hàng thành công” không xóa đi thực tế tính năng xem lịch sử điểm thưởng đang không khả dụng.
+A system can be **intentionally degraded** and still count as missing its full SLO. Incident reports must reflect this: "orders succeeded" does not erase the fact that loyalty history viewing was unavailable.
 
-## 2. Xác định luồng nghiệp vụ cần được bảo vệ
+## 2. Identifying Business Flows That Must Be Protected
 
-Trước sự cố, các nhóm sản phẩm, kỹ thuật và vận hành nên thống nhất **hành trình người dùng quan trọng** và những phụ thuộc nào là bắt buộc. Trong sự cố, IC dùng thông tin đó để ưu tiên giảm tác động; không tự quyết định rằng tính năng có vẻ “phụ” đối với đội kỹ thuật cũng là thứ yếu với khách hàng.
+Before incidents occur, product, engineering, and operations teams should agree on **critical user journeys** and which dependencies are mandatory. During an incident, the IC uses that map to prioritize impact reduction—never assume a feature that looks "secondary" to engineers is also secondary to customers.
 
-### Phân loại theo hậu quả của việc mất chức năng
+### Classification by Consequence of Losing Functionality
 
-| Nhóm | Câu hỏi nhận diện | Ví dụ ở hệ thống bán hàng | Hướng ứng xử trong sự cố |
+| Category | Identifying Question | E-Commerce Example | Incident Handling Direction |
 |---|---|---|---|
-| **Bắt buộc về an toàn và tính đúng đắn** | Nếu bỏ qua, dữ liệu/quyền/giao dịch có sai hoặc gây hại không? | Xác thực, quyền truy cập, tính tổng tiền, tồn kho, chống thanh toán trùng | Giữ đầy đủ bảo đảm; nếu không thể thực hiện an toàn, từ chối hoặc tạm dừng luồng liên quan |
-| **Luồng nghiệp vụ cốt lõi** | Người dùng có đạt mục tiêu chính khi mất luồng này không? | Xem thông tin giá chính xác, thêm giỏ, đặt hàng, biết kết quả thanh toán | Ưu tiên năng lực xử lý, giới hạn tải phía ngoài và các phần không thiết yếu |
-| **Nâng cao trải nghiệm** | Bỏ trong ngắn hạn có giữ được kết quả nghiệp vụ chính không? | Gợi ý sản phẩm, hiệu ứng UI, cá nhân hóa, ảnh phụ | Tắt có kiểm soát hoặc dùng kết quả thay thế đã kiểm chứng |
-| **Bất đồng bộ/không khẩn cấp** | Có thể trì hoãn mà không mất cam kết nghiệp vụ hoặc dữ liệu? | Tổng hợp báo cáo nội bộ, phân tích hành vi, email quảng bá | Giảm tốc độ, tạm dừng hoặc đưa vào hàng đợi bền vững có giới hạn |
+| **Safety and correctness mandatory** | If skipped, could data/permissions/transactions break or cause harm? | Authentication, access control, totals calculation, inventory, duplicate-charge prevention | Keep full guarantees; if unable to run safely, reject or pause the related flow |
+| **Core business flow** | Can users achieve their main goal without this flow? | Viewing accurate prices, adding to cart, ordering, knowing payment outcome | Prioritize processing capacity; limit external load and non-essential parts |
+| **Experience enhancement** | Does short-term removal preserve the main business outcome? | Product recommendations, UI effects, personalization, secondary images | Disable under control or serve tested fallback results |
+| **Asynchronous / non-urgent** | Can it be delayed without breaking business commitments or losing data? | Internal report aggregation, behavioral analytics, promotional emails | Slow down, pause, or buffer into bounded durable queues |
 
-**Phân loại tùy bối cảnh.** Công cụ báo cáo có thể là thứ yếu ở cửa hàng trực tuyến nhưng là chức năng cốt lõi của một sản phẩm phân tích dữ liệu. Tính năng kiểm tra gian lận tưởng như một service phụ vẫn có thể là **điều kiện an toàn bắt buộc** cho thanh toán. Hãy thẩm định với người hiểu nghiệp vụ, tuân thủ và cam kết dịch vụ.
+**Classification depends on context.** A reporting tool might be secondary in an online store yet be the core product of an analytics SaaS. Fraud checks that look like an auxiliary service may still be a **mandatory safety precondition** for payments. Validate with stakeholders who understand business rules, compliance, and service commitments.
 
-### Bản đồ phụ thuộc: cắt đúng phần nào?
+### Dependency Map: Where to Cut?
 
-Giả sử một luồng mua hàng gọi đồng bộ nhiều dịch vụ:
+Suppose a purchase flow calls several services synchronously:
 
 ```mermaid
 flowchart TD
-    U["Khách hàng mở checkout"] --> A["Checkout API"]
-    A --> P["Giá và khuyến mãi bắt buộc"]
-    A --> I["Kiểm tra tồn kho"]
-    A --> PAY["Xác nhận thanh toán"]
-    A -. "Tùy chọn" .-> R["Gợi ý mua kèm"]
-    A -. "Không gấp" .-> E["Analytics / sự kiện marketing"]
-    P --> DB[("Dữ liệu giá")]
-    I --> DB2[("Dữ liệu tồn kho")]
+    U["Customer opens checkout"] --> A["Checkout API"]
+    A --> P["Mandatory pricing and promotions"]
+    A --> I["Inventory check"]
+    A --> PAY["Payment confirmation"]
+    A -. "Optional" .-> R["Cross-sell recommendations"]
+    A -. "Non-urgent" .-> E["Analytics / marketing events"]
+    P --> DB[("Pricing data")]
+    I --> DB2[("Inventory data")]
     PAY --> PG["Payment Gateway"]
 ```
 
-Trong ví dụ, có thể bỏ lời gọi gợi ý và giảm mức ưu tiên analytics nếu nhánh không ảnh hưởng dữ liệu đơn hàng. Không thể đơn giản bỏ kiểm tra tồn kho hoặc trả “đã thanh toán” khi gateway chưa cho biết kết quả. **Luồng chính phải giữ nguyên ý nghĩa nghiệp vụ**, ngay cả khi giao diện và các chức năng xung quanh bị rút gọn.
+In this example, you can drop recommendation calls and deprioritize analytics if that branch does not affect order data. You cannot simply skip inventory checks or return "paid" when the gateway has not reported a result. **Core flows must preserve business semantics**, even when UI and surrounding features are stripped back.
 
-## 3. Thiết kế các chế độ suy giảm từ trước
+## 3. Pre-Designing Degradation Modes
 
-Nếu chỉ nghĩ tới suy giảm sau khi hệ thống đã hỏng, đội ứng trực dễ phải sửa code trực tiếp trong lúc gấp. Một thiết kế tốt có vài **chế độ vận hành đã thử nghiệm**, mỗi chế độ chỉ rõ chức năng bật/tắt, mức ưu tiên, tác dụng phụ và cách quay về.
+Waiting until a system breaks to invent degradation forces on-call engineers to patch code in a rush. Good designs have several **pre-tested operating modes**, each specifying enabled/disabled features, priority levels, side effects, and how to return to normal.
 
-| Chế độ minh họa | Khi cân nhắc | Luồng vẫn cung cấp | Chức năng giảm/tắt | Điều cần đo |
+| Illustrative Mode | When Considered | Flows Still Provided | Reduced/Disabled Features | What to Measure |
 |---|---|---|---|---|
-| **Normal** | Hệ thống khỏe | Toàn bộ hành trình | Không có | SLI/SLO và sức chứa bình thường |
-| **Degraded-L1** | Phụ thuộc tùy chọn chậm hoặc tài nguyên bắt đầu căng | Tìm, xem giá, giỏ hàng, thanh toán an toàn | Gợi ý, hiệu ứng, thống kê thời gian thực | Thành công luồng chính, p95, lỗi phụ thuộc |
-| **Degraded-L2** | Quá tải có nguy cơ lan rộng | Ưu tiên xem giỏ, xác nhận đơn hợp lệ | Báo cáo nền, tác vụ không gấp; giới hạn một số yêu cầu | Tải DB, backlog/tuổi hàng đợi, từ chối có chủ đích |
-| **Protect-Integrity** | Không chứng minh được tính đúng đắn của ghi/giao dịch | Các luồng đọc đã xác minh hoặc thông báo trạng thái | Tạm chặn đường ghi có nguy cơ sai, tạm dừng thanh toán mới nếu cần | Giao dịch trạng thái chưa rõ, đối soát, khả năng mở lại an toàn |
-| **Restore** | Nguyên nhân đã khống chế, năng lực còn dự phòng | Chức năng chính ổn định | Mở lại dần chức năng phụ | Lỗi tái phát, tải đột biến, backlog giải phóng |
+| **Normal** | System healthy | Full user journey | None | Normal SLIs/SLOs and headroom |
+| **Degraded-L1** | Optional dependencies slow or resources tightening | Search, pricing, cart, safe checkout | Recommendations, effects, real-time stats | Core flow success, p95, dependency errors |
+| **Degraded-L2** | Overload threatens cascading failure | Prioritize cart view, valid order confirmation | Background reports, non-urgent jobs; rate-limit some requests | DB load, queue backlog/age, intentional rejections |
+| **Protect-Integrity** | Cannot prove correctness of writes/transactions | Verified read flows or status notices | Temporarily block risky write paths, pause new payments if needed | Unknown-state transactions, reconciliation, safe re-open |
+| **Restore** | Cause contained, capacity has headroom | Core functions stable | Gradually re-enable secondary features | Recurrence errors, load spikes, backlog drain |
 
-Những nhãn trên chỉ là **mẫu thiết kế**, không phải chuẩn ngành. Không tự động nhảy từ L1 sang L2 theo một con số CPU cố định trong mọi hệ thống. Quyết định nên dựa vào **tác động người dùng, tài nguyên bão hòa, tín hiệu lỗi, tốc độ xấu đi và nguy cơ dữ liệu**, cùng tiêu chí đã được xác nhận qua thử nghiệm.
+These labels are **design patterns**, not industry standards. Never jump automatically from L1 to L2 based on a fixed CPU number across every system. Decisions should rely on **user impact, resource saturation, error signals, degradation speed, and data risk**, using criteria validated through testing.
 
-### Quy tắc quan trọng khi chuyển chế độ
+### Important Rules When Switching Modes
 
-1. Mỗi chế độ cần có **một nguồn trạng thái rõ ràng**, được audit, tránh nhiều người thay đổi các flag xung đột.
-2. Xác định **ưu tiên và phụ thuộc giữa các cờ**; ví dụ tắt gợi ý tại backend thì cờ UI không được tiếp tục cố tải gợi ý.
-3. Có **đường mặc định an toàn** khi không truy cập được cấu hình; không thể mặc định “bỏ qua kiểm tra” cho bảo mật hoặc giao dịch.
-4. Giảm khả năng dao động (*flapping*): điều kiện bật lại thường cần bằng chứng ổn định mạnh hơn điều kiện kích hoạt suy giảm.
-5. Sửa hậu quả của tác vụ đã bắt đầu: chuyển chế độ không tự động hủy được request cũ hoặc hoàn nguyên dữ liệu đã ghi.
+1. Each mode needs a **single clear source of state**, audited, to prevent people from toggling conflicting flags.
+2. Define **precedence and dependencies across flags**; e.g., if backend disables recommendations, UI flags must not keep trying to fetch them.
+3. Have a **safe default path** when configuration is unreachable; never default to "skip checks" for security or transactions.
+4. Prevent oscillation (*flapping*): re-enabling usually needs stronger stability evidence than entering degradation.
+5. Address already-started tasks: switching modes does not automatically cancel in-flight requests or revert written data.
 
-## 4. Các cơ chế để giữ luồng chính sống sót
+## 4. Mechanisms to Keep Core Flows Alive
 
-### 4.1. Cắt đường phụ thuộc tùy chọn
+### 4.1. Cutting Optional Dependency Paths
 
-Tắt gợi ý, làm giàu metadata, phân tích thời gian thực hoặc các phép tính hình thức bằng feature flag, circuit breaker hay thay đổi route nếu **đường OFF đã được kiểm chứng**. Một thao tác tắt chỉ hữu ích khi ngăn request thật đến phụ thuộc lỗi và giảm giữ tài nguyên.
+Disable recommendations, metadata enrichment, real-time analytics, or cosmetic calculations via feature flags, circuit breakers, or route changes if the **OFF path is verified**. Turning something off only helps when it actually stops requests to the failing dependency and reduces held resources.
 
-Ví dụ: trang sản phẩm trả thông tin giá và tồn kho từ nguồn tin cậy, còn ô gợi ý có thể ẩn. Đừng chỉ ẩn component giao diện nếu backend vẫn chờ service gợi ý; và đừng để cờ tắt trên UI vô tình biến thành “không cần xác minh giá” ở backend.
+Example: product pages return trusted price and stock info while hiding the recommendation box. Do not merely hide a UI component if the backend still waits on the recommendation service; and never let a UI toggle off accidentally mean "skip price verification" on the backend.
 
-### 4.2. Fallback có ý nghĩa, không tạo kết quả giả
+### 4.2. Meaningful Fallbacks Without Fake Results
 
-**Fallback** là trả một kết quả thay thế khi phụ thuộc chính không dùng được. Có nhiều mức độ an toàn:
+A **fallback** returns an alternative result when a primary dependency is unavailable. Safety levels vary widely:
 
-| Nhu cầu | Fallback có thể chấp nhận nếu đã thử nghiệm | Fallback nguy hiểm |
+| Need | Acceptable Fallback If Tested | Dangerous Fallback |
 |---|---|---|
-| Gợi ý sản phẩm | Danh sách rỗng hoặc danh sách phổ biến được phép công bố | Chặn toàn bộ trang sản phẩm cho tới khi gợi ý hồi phục |
-| Ảnh phụ của sản phẩm | Ảnh mặc định/placeholder được ghi rõ | Thay hình của sản phẩm khác khiến khách hàng hiểu nhầm |
-| Báo cáo nội bộ | Hiển thị bản snapshot với nhãn **“dữ liệu tại thời điểm…”**, nếu nghiệp vụ cho phép | Trình bày dữ liệu cũ như thông tin thời gian thực |
-| Tra cứu đơn hàng | Trả trạng thái “đang cập nhật” nếu chưa có thông tin tin cậy, cùng khả năng kiểm tra lại | Khẳng định đơn đã hoàn tất khi chưa có xác nhận |
-| Thanh toán | Hiển thị trạng thái chưa xác định, tra cứu qua idempotency key/đối soát | Mặc định “thành công” hoặc retry không kiểm soát khi gateway timeout |
-| Phân quyền | Thực thi chế độ an toàn đã thiết kế và chính sách truy cập | Bỏ qua xác thực/ủy quyền để giảm lỗi |
+| Product recommendations | Empty list or publishable popular items | Blocking the entire product page until recommendations recover |
+| Secondary product images | Clearly labeled default/placeholder image | Substituting a different product's image and misleading customers |
+| Internal reports | Snapshot labeled **"data as of..."**, if business allows | Presenting stale data as real-time information |
+| Order lookup | Return "updating" when trusted info is absent, with retry lookup | Claiming an order is complete without confirmation |
+| Payments | Show unknown status, query via idempotency key/reconciliation | Defaulting to "success" or retrying uncontrollably on gateway timeout |
+| Authorization | Enforce designed safe mode and access policy | Bypassing authentication/authorization to reduce errors |
 
-Dữ liệu cache có thể dùng làm fallback **chỉ khi** còn giá trị theo yêu cầu nghiệp vụ, có nguồn gốc rõ, không vi phạm quyền truy cập và người dùng biết mức độ mới/cũ. Không dùng thông tin giá, tồn kho hoặc giới hạn tín dụng quá hạn để xác nhận giao dịch nếu chưa có thiết kế kiểm chứng riêng.
+Cached data is valid as fallback **only when** business rules permit it, provenance is clear, access controls hold, and users know freshness. Never use expired pricing, inventory, or credit-limit data to confirm transactions unless specifically designed and verified.
 
-### 4.3. Bảo vệ tài nguyên bằng ưu tiên và load shedding
+### 4.3. Protecting Resources via Prioritization and Load Shedding
 
-Khi không đủ năng lực xử lý toàn bộ nhu cầu, hệ thống có thể:
+When capacity cannot serve all demand, the system can:
 
-- Đặt giới hạn concurrency/quota riêng cho các lớp công việc (*bulkhead*), tránh một loại request chiếm toàn bộ pool.
-- Giới hạn tốc độ theo tenant, API hoặc lớp ưu tiên, bảo vệ tính công bằng và tránh khách hàng ồn ào (*noisy neighbor*).
-- Từ chối sớm yêu cầu vượt năng lực (*load shedding*) thay vì để mọi request chờ và timeout dây chuyền.
-- Giảm hoặc tạm dừng tác vụ nền không gấp, dành ngân sách tài nguyên cho luồng giao dịch quan trọng.
-- Giới hạn retry, dùng backoff có jitter, deadline end-to-end và circuit breaker để không khuếch đại tải từ phụ thuộc lỗi.
+- Enforce per-work-class concurrency limits/quotas (*bulkheads*) so one request type cannot exhaust the entire pool.
+- Rate-limit by tenant, API, or priority class to preserve fairness and stop a *noisy neighbor*.
+- Reject excess requests early (*load shedding*) rather than letting everything queue and time out in a cascade.
+- Throttle or pause non-urgent background jobs, reserving resource budgets for critical transactions.
+- Bound retries, use backoff with jitter, end-to-end deadlines, and circuit breakers so failing dependencies do not amplify load.
 
-**Từ chối có chủ đích vẫn là một phần của graceful degradation**, nếu phản hồi đúng và có khả năng phục hồi. Với API HTTP, tùy ngữ nghĩa và hợp đồng đã thiết kế, có thể dùng `429 Too Many Requests` cho giới hạn yêu cầu hoặc `503 Service Unavailable` khi tạm không phục vụ, kèm `Retry-After` khi có thời gian thử lại phù hợp. Không hứa một thời điểm thử lại chính xác nếu không thể bảo đảm; tránh retry vô hạn gây bão tải.
+**Intentional rejection is still part of graceful degradation** when responses are accurate and recoverable. For HTTP APIs, per designed semantics and contracts, use `429 Too Many Requests` for rate limits or `503 Service Unavailable` when temporarily unable to serve, with `Retry-After` when an appropriate retry interval is known. Do not promise an exact retry time if it cannot be honored; avoid unbounded retries causing load storms.
 
-### 4.4. Hoãn việc không gấp bằng hàng đợi bền vững
+### 4.4. Deferring Non-Urgent Work with Durable Queues
 
-Một số chức năng có thể chuyển từ xử lý đồng bộ sang **nhận việc và thực hiện sau**, nếu nghiệp vụ cho phép và hệ thống đã thiết kế cơ chế này. Đặc biệt cần phân biệt:
+Some functions can shift from synchronous execution to **accept and process later**, if business rules allow and the system was built for it. Clearly distinguish:
 
-- **Đã nhận yêu cầu (accepted):** bản ghi công việc đã được lưu bền vững, có định danh và đường kiểm tra trạng thái.
-- **Đang chờ xử lý (pending):** chưa hoàn thành; người dùng không nên nhận thông báo thành công cuối cùng.
-- **Hoàn tất (completed):** tác dụng nghiệp vụ đã được thực hiện và kiểm chứng theo hợp đồng.
+- **Accepted:** work record durably stored with an identifier and status lookup path.
+- **Pending:** not yet finished; users should not receive a final success confirmation.
+- **Completed:** business effect executed and verified per contract.
 
-Nếu API trả `202 Accepted`, nó phải phản ánh chính xác việc yêu cầu đã được nhận để xử lý **chứ không phải kết quả nghiệp vụ đã thành công**. Nếu queue không bền vững hoặc đã chạm giới hạn, không nhận yêu cầu rồi để mất. Phải có **giới hạn độ sâu/tuổi queue, chính sách lưu giữ, idempotency, cơ chế theo dõi/đối soát, cách replay và cách thông báo cho người dùng**.
+If an API returns `202 Accepted`, it must accurately mean the request was accepted for processing—**not that the business result succeeded**. If the queue is non-durable or at capacity, do not accept requests only to drop them. Require **depth/age bounds, retention policies, idempotency, tracking/reconciliation, replay mechanisms, and user notifications**.
 
-Các job báo cáo có thể chờ, nhưng thao tác được kỳ vọng xác nhận ngay như khóa tồn kho hay thu tiền không thể tự chuyển sang “sẽ làm sau” mà không thay đổi hợp đồng nghiệp vụ và thiết kế giao dịch.
+Report jobs can wait, whereas operations expected to confirm immediately—like inventory locking or charging money—cannot simply turn into "we'll do it later" without changing the business contract and transaction design.
 
-## 5. Vì sao bỏ tải phụ có thể giúp giữ luồng chính?
+## 5. Why Shedding Secondary Load Helps Keep Core Flows Alive
 
-Giả sử một cụm xử lý tối đa khoảng **100 đơn vị năng lực xử lý mỗi giây** cho workload đã đo. Trong đợt cao điểm, luồng nghiệp vụ chính cần 72 đơn vị, còn gợi ý và phân tích trực tuyến dùng thêm 38 đơn vị. Tổng nhu cầu 110 vượt năng lực 100:
+Suppose a cluster handles roughly **100 processing capacity units per second** for a measured workload. During peak traffic, core business flows require 72 units, while live recommendations and analytics use 38 units. Total demand of 110 exceeds capacity of 100:
 
 \[
-\text{Tải yêu cầu} = 72 + 38 = 110 > 100.
+\text{Requested load} = 72 + 38 = 110 > 100.
 \]
 
-Nếu thiết kế cho phép bỏ hoàn toàn 38 đơn vị từ các chức năng không thiết yếu, tổng tải còn 72, tạo khoảng dự phòng giả định 28 đơn vị. Đây chỉ là **mô hình minh họa**. Trong thực tế:
+If design allows dropping all 38 units from non-essential features, total load becomes 72, leaving a hypothetical 28-unit margin. This is only an **illustrative model**. In reality:
 
-- Không phải mọi request có cùng chi phí CPU/IO/DB; bottleneck có thể nằm ở một database hoặc quota downstream.
-- Một chức năng bị tắt có thể vẫn phát sinh job, retry hoặc connection tồn dư.
-- Tải không giảm tức thời do request đang chạy, backlog và cache chưa ổn định.
-- Phần tài nguyên được giải phóng có thể thuộc một pool riêng, **không** giúp ích cho bottleneck của luồng chính.
+- Not all requests carry equal CPU/IO/DB cost; the bottleneck may sit in a database or downstream quota.
+- A disabled feature may still leave residual jobs, retries, or connections.
+- Load does not drop instantaneously due to in-flight requests, backlogs, and unstabilized caches.
+- Freed resources might sit in an isolated pool that does **not** relieve the core flow's bottleneck.
 
-Vì vậy, hãy đo **tài nguyên thực tại điểm nghẽn** cùng kết quả nghiệp vụ trước/sau. Mục tiêu không phải làm biểu đồ CPU đẹp hơn, mà là giảm lỗi và thời gian chờ của luồng cần bảo vệ.
+Therefore, measure **actual resources at the bottleneck** alongside before/after business outcomes. The goal is not a prettier CPU graph, but fewer errors and lower wait times on the protected flow.
 
-### Khi không có cách giảm an toàn
+### When Safe Reduction Is Not Possible
 
-Nếu luồng chính đang tạo dữ liệu sai hoặc không kiểm chứng được trạng thái thanh toán, ưu tiên **ngăn phát sinh tác động khó đảo ngược** thay vì cố giữ lưu lượng. Có thể tạm từ chối ghi hoặc đưa hệ thống vào chế độ chỉ đọc đã xác minh, thông báo rõ phạm vi hạn chế và tiếp tục khôi phục an toàn. *Graceful degradation* bao gồm quyền nói **“chưa thể thực hiện an toàn”** một cách minh bạch.
+If the core flow is corrupting data or payment states cannot be verified, prioritize **stopping hard-to-reverse impact** over maintaining throughput. Temporarily reject writes or switch to a verified read-only mode, communicate the restriction clearly, and continue safe recovery. *Graceful degradation* includes the right to transparently say **"cannot perform safely yet."**
 
-## 6. Thiết kế cơ chế kích hoạt, dừng và bật lại
+## 6. Designing Activation, Stop, and Re-enable Mechanisms
 
-Không nên để một biểu đồ đơn lẻ quyết định toàn bộ trạng thái sản phẩm. Tập tín hiệu hợp lý thường gồm **tác động thực tế + độ bão hòa hệ thống + xu hướng**, có người chịu trách nhiệm diễn giải.
+Never let a single chart dictate overall product state. A sound signal set combines **real user impact + system saturation + trend**, interpreted by an accountable owner.
 
-| Tín hiệu | Gợi ý hành động | Cần kiểm tra thêm |
+| Signal | Suggested Action | Further Checks Needed |
 |---|---|---|
-| p95 trang tăng, Recommendation API timeout | Bỏ nhánh gợi ý có thể giúp luồng xem/đặt hàng | Luồng chính còn độc lập hay vẫn có call khác tới phụ thuộc lỗi? |
-| DB connection dùng gần giới hạn, backlog tăng | Giảm concurrency, tạm dừng báo cáo nặng | Có làm quá hạn tác vụ hoặc ảnh hưởng kiểm tra tồn kho/đơn hàng? |
-| Checkout lỗi, nhưng analytics vẫn tăng tải | Ưu tiên checkout, dừng analytics chưa gấp | Có mất sự kiện nghiệp vụ bắt buộc hay chỉ dừng sự kiện marketing? |
-| Tỷ lệ giao dịch ghi trùng bắt đầu xuất hiện | Cô lập đường ghi/retry gây hại, escalations nghiệp vụ | Cần tra cứu trạng thái bên thứ ba và đối soát trước khi mở lại |
-| Tải hồi phục và lỗi giảm trong một cửa sổ | Cân nhắc bật lại từng phần | Có còn backlog, cache lạnh hoặc lỗi xuất hiện theo chu kỳ dài? |
+| Page p95 rises, Recommendation API times out | Dropping recommendation branch may help browse/order flows | Is core flow isolated, or do other calls still hit the broken dependency? |
+| DB connections near limit, backlog rising | Lower concurrency, pause heavy reports | Will this expire tasks or hurt inventory/order checks? |
+| Checkout fails while analytics load climbs | Prioritize checkout, stop non-urgent analytics | Are mandatory business events lost, or only marketing events stopped? |
+| Duplicate transaction writes start appearing | Isolate harmful write/retry path, business escalation | Need third-party status lookup and reconciliation before reopening |
+| Load recovers and errors drop over a window | Consider partial re-enabling | Are backlogs, cold caches, or periodic long-cycle errors still lurking? |
 
-### Ngưỡng kích hoạt/thoát và chống dao động
+### Entry/Exit Thresholds and Anti-Flapping
 
-Với mỗi chế độ suy giảm, xác định:
+For each degradation mode, specify:
 
-1. **Điều kiện vào:** tập SLI và giới hạn tài nguyên có ý nghĩa, mức nghiêm trọng và thời gian xác nhận.
-2. **Thời gian tối thiểu hoặc khoảng quan sát:** tránh bật/tắt liên tục do nhiễu; không cứng nhắc trì hoãn khi dữ liệu đang bị phá hỏng.
-3. **Điều kiện ra:** yêu cầu tín hiệu khỏe ổn định, còn headroom, backlog và tính đúng đắn đã kiểm tra.
-4. **Ngưỡng dừng/rollback:** nếu giảm chức năng lại làm hỏng luồng chính, cần dừng và chọn phương án khác.
-5. **Quyền kiểm soát:** khi nào được tự động chuyển, khi nào cần IC xác nhận hoặc chuyên gia nghiệp vụ phê duyệt theo quy trình.
+1. **Entry criteria:** meaningful SLIs and resource bounds, severity, and confirmation duration.
+2. **Minimum hold or observation window:** avoid rapid flapping on noise; never rigidly delay when data is being corrupted.
+3. **Exit criteria:** require stable healthy signals, headroom, and verified backlog and correctness.
+4. **Stop/rollback threshold:** if degradation itself breaks core flows, halt and pick another option.
+5. **Control authority:** when transitions can be automatic vs. requiring IC confirmation or business approval per process.
 
-Một chính sách có thể dùng ngưỡng khác nhau để **bật suy giảm nhanh** và **khôi phục chậm hơn** (*hysteresis*), tránh trạng thái dao động. Không có ngưỡng phần trăm mặc định áp dụng cho mọi dịch vụ: phải lấy từ SLO, tải đại diện và thử nghiệm.
+A policy can use asymmetric thresholds—**degrade fast** and **recover slower** (*hysteresis*)—to prevent oscillation. No default percentage threshold fits every service: derive them from SLOs, representative load, and testing.
 
-## 7. Mã giả: làm giàu trang sản phẩm có fallback an toàn
+## 7. Pseudocode: Enriching a Product Page with Safe Fallback
 
-Ví dụ sau chỉ minh họa **chức năng gợi ý sản phẩm không thiết yếu**; không phải đoạn mã sản xuất. Các thành phần `flags`, `bulkhead`, `recommender` và `metrics` được giả định đã có.
+The following example illustrates **non-essential product recommendations** only; it is not production code. Components `flags`, `bulkhead`, `recommender`, and `metrics` are assumed available.
 
 ```python
 async def get_product_page(request, catalog, recommender, flags, bulkhead, metrics):
-    # Luồng bắt buộc: chỉ trả kết quả khi giá và dữ liệu sản phẩm hợp lệ.
+    # Mandatory path: return only when pricing and product data are valid.
     product = await catalog.get_verified_product(request.product_id)
 
-    # Nhánh suy giảm: gợi ý có thể vắng mặt mà trang vẫn đúng nghiệp vụ.
+    # Degraded branch: recommendations can be absent while the page stays accurate.
     recommendations = []
     degraded = not flags.evaluate(
         "recommendations.enabled",
         context={"tenant": request.tenant_id},
-        default=False,  # An toàn chỉ vì gợi ý là tính năng không bắt buộc.
+        default=False,  # Safe only because recommendations are optional.
     )
 
     if not degraded:
@@ -208,7 +208,7 @@ async def get_product_page(request, catalog, recommender, flags, bulkhead, metri
             try:
                 recommendations = await recommender.find(
                     product.id,
-                    timeout_ms=100,  # Ngưỡng minh họa.
+                    timeout_ms=100,  # Illustrative threshold.
                 )
             except RecommendationUnavailable:
                 degraded = True
@@ -227,132 +227,132 @@ async def get_product_page(request, catalog, recommender, flags, bulkhead, metri
     }
 ```
 
-Điểm quan trọng: request chỉ được trả thành công khi **dữ liệu sản phẩm bắt buộc** đã được kiểm chứng; nhánh gợi ý có thể bị bỏ qua. Ứng dụng thật cần xử lý timeout/cancellation, circuit breaker, trạng thái lỗi cụ thể, khả năng giải phóng slot khi có exception và kiểm thử đồng thời. Đặc biệt không áp dụng kiểu `except` rồi trả thành công cho tính giá, phân quyền hoặc giao dịch tài chính.
+Key point: requests only return success when **mandatory product data** is verified; the recommendation branch can be omitted. Real applications must handle timeouts/cancellation, circuit breakers, specific error states, guaranteed slot release on exceptions, and concurrency testing. Above all, never apply `except` and return success for pricing, authorization, or financial transactions.
 
-Đừng dựa vào mã ví dụ để thay thế việc đặt deadline toàn tuyến. Một luồng gọi nhiều phụ thuộc đồng bộ nên phân bổ ngân sách thời gian và giới hạn retry; nếu mỗi phụ thuộc chờ toàn bộ timeout của người dùng, “fallback” có thể đến quá muộn để còn ý nghĩa.
+Do not rely on example code as a substitute for end-to-end deadlines. A flow making multiple synchronous dependency calls should budget time and limit retries; if every hop waits the user's entire timeout, the "fallback" may arrive too late to matter.
 
-## 8. Quy trình Incident Command khi kích hoạt chế độ suy giảm
+## 8. Incident Command Workflow When Activating Degraded Mode
 
 ```mermaid
 flowchart TD
-    A["Phát hiện tác động lên người dùng"] --> B["Xác định luồng chính, điểm nghẽn và chức năng có thể giảm"]
-    B --> C["Chọn chế độ suy giảm / phạm vi dự kiến"]
-    C --> D{"Đường suy giảm có an toàn với dữ liệu và quyền?"}
-    D -->|Chưa / Không| E["Tham vấn chuyên gia; từ chối có chủ đích hoặc đổi phương án"]
+    A["Detect user impact"] --> B["Identify core flow, bottleneck, and reducible features"]
+    B --> C["Choose degradation mode / intended scope"]
+    C --> D{"Is degradation path safe for data and permissions?"}
+    D -->|Unclear / No| E["Consult specialists; intentionally reject or switch option"]
     E --> C
-    D -->|Có| F["IC chốt owner, tiêu chí dừng, thông báo"]
-    F --> G["Kích hoạt có audit; giới hạn phạm vi khi phù hợp"]
-    G --> H["Đo hiệu lực, luồng chính, tải hạ nguồn, dữ liệu và backlog"]
-    H --> I{"Luồng chính đã phục hồi an toàn?"}
-    I -->|Chưa| J["Dừng/hoàn tác khi an toàn hoặc giảm sâu hơn"]
+    D -->|Yes| F["IC locks owner, stop criteria, notice"]
+    F --> G["Activate with audit; bound scope when appropriate"]
+    G --> H["Measure effectiveness, core flow, downstream load, data, backlog"]
+    H --> I{"Has core flow recovered safely?"}
+    I -->|Not yet| J["Stop/revert when safe or degrade further"]
     J --> C
-    I -->|Rồi| K["Theo dõi ổn định; ghi nhận dịch vụ đang suy giảm"]
-    K --> L["Sửa nguyên nhân, mở lại từng bước, đóng backlog"]
+    I -->|Yes| K["Monitor stability; record service as degraded"]
+    K --> L["Fix root cause, reopen in steps, drain backlog"]
 ```
 
-### Bước 1 — Đo tác động và xác định ưu tiên
+### Step 1 — Measure Impact and Set Priorities
 
-IC xác minh người dùng nào chịu ảnh hưởng, các hành trình bị hỏng, mức nghiêm trọng theo thang tổ chức và xu hướng xấu đi. *Technical lead* dựng đường phụ thuộc, chỉ ra tài nguyên bị bão hòa và cách một chức năng thứ yếu có thể lan truyền lỗi. Nếu chưa chắc nguyên nhân, ghi rõ **giả thuyết** thay vì kết luận.
+The IC confirms affected users, broken journeys, severity per organizational scale, and worsening trend. The *Technical lead* maps dependency paths, saturated resources, and how a secondary feature may be propagating failure. If the cause is uncertain, record it as a **hypothesis** rather than a conclusion.
 
-**Mục tiêu ứng cứu phải có thể đo được**, ví dụ: “Giữ tỉ lệ xác nhận đặt hàng hợp lệ trong giới hạn chấp nhận của dịch vụ, ngăn giao dịch trùng, dù tính năng gợi ý tạm tắt.” Tránh mục tiêu chung chung như “giảm CPU”.
+**Response objectives must be measurable**, e.g.: "Keep valid order confirmation rate within acceptable service bounds and prevent duplicate transactions, even while recommendations stay off." Avoid vague goals like "reduce CPU."
 
-### Bước 2 — Chọn chế độ và kiểm tra tính an toàn
+### Step 2 — Choose Mode and Verify Safety
 
-Với từng biện pháp, hỏi:
+For each measure, ask:
 
-- Tác động bị cắt cụ thể là gì? Chức năng phụ đã thực sự tách khỏi điểm nghẽn chưa?
-- Nhóm khách hàng và chức năng nào sẽ bị suy giảm? Có cần cập nhật giao diện, API contract hoặc hỗ trợ không?
-- Dữ liệu, quyền truy cập, tính tiền, kiểm tra gian lận và sự kiện bắt buộc vẫn đúng chứ?
-- Nếu chuyển công việc vào queue, có lưu bền vững, giới hạn tuổi, định danh theo dõi và cách replay không?
-- Có đường hoàn tác an toàn và rủi ro của chính việc bật lại không?
-- Bằng chứng nào sẽ chứng minh chức năng chính phục hồi?
+- What exact impact is being cut? Is the secondary feature truly decoupled from the bottleneck?
+- Which customer groups and features will degrade? Do UI, API contracts, or support need updates?
+- Do data, access rights, billing, fraud checks, and mandatory events stay accurate?
+- If moving work to a queue, is there durable storage, age bounds, tracking IDs, and replay?
+- Is there a safe backout path, and what are the risks of re-enabling?
+- What evidence will prove core functions recovered?
 
-**Suy giảm được lập kế hoạch** thường đáng tin cậy hơn vá một nhánh code mới trong sự cố. Nếu đường OFF chưa được thử hoặc phụ thuộc lẫn nhau không rõ, xem đây là thay đổi có rủi ro, cần bổ sung kiểm tra hoặc dùng một biện pháp cô lập đã kiểm chứng.
+**Pre-planned degradation** is usually far more reliable than patching a new code branch mid-incident. If the OFF path is untested or coupling is unclear, treat it as a risky change—add checks or choose a verified isolation measure.
 
-### Bước 3 — Phân vai, ghi nhận và thực hiện
+### Step 3 — Assign Roles, Record, and Execute
 
-**Incident Commander** điều phối quyết định, thứ tự ưu tiên, mốc đánh giá và truyền thông. **Technical lead/on-call** chịu trách nhiệm kiểm tra chế độ, triển khai thay đổi, theo dõi số liệu và cách quay lui. **Communications lead** công bố tác động lên người dùng và thời điểm cập nhật tiếp. Mời đại diện nghiệp vụ/dữ liệu/bảo mật khi một hành động có thể thay đổi kết quả giao dịch hoặc ràng buộc pháp lý.
+The **Incident Commander** coordinates decisions, priorities, review checkpoints, and communications. The **Technical lead/on-call** verifies the mode, deploys changes, monitors metrics, and prepares backout. The **Communications lead** announces user impact and the next update time. Involve business/data/security representatives whenever an action can alter transaction outcomes or legal obligations.
 
-Ghi **chế độ cũ, chế độ mới, các flag/rule liên quan, phạm vi, người thao tác, lý do, thời điểm, kết quả kỳ vọng và điều kiện dừng**. Tránh nhiều người cùng bật/tắt các rule khác nhau khiến không thể biết tác động từ đâu.
+Record **old mode, new mode, related flags/rules, scope, operator, reason, timestamp, expected result, and stop conditions**. Avoid multiple people toggling different rules simultaneously, making impact attribution impossible.
 
-### Bước 4 — Xác nhận cả trạng thái kỹ thuật và trải nghiệm người dùng
+### Step 4 — Verify Both Technical State and User Experience
 
-Đo tại ba lớp:
+Measure across three layers:
 
-1. **Cấu hình đã đổi:** chế độ/flag/quota có giá trị mới.
-2. **Hành vi đã đổi:** yêu cầu thực tế không còn đi nhánh phụ, concurrency và retry giảm, công việc không gấp được hoãn theo thiết kế.
-3. **Người dùng được bảo vệ:** tỉ lệ hoàn tất hành trình chính, độ trễ, lỗi, tính đúng đắn dữ liệu và lượng yêu cầu bị từ chối có chủ đích đều được nhìn thấy.
+1. **Config changed:** mode/flag/quota reflects the new value.
+2. **Behavior changed:** actual requests bypass the secondary path, concurrency and retries drop, non-urgent work defers as designed.
+3. **Users protected:** core journey completion rate, latency, errors, data correctness, and intentional rejection volume are all visible.
 
-Nếu chỉ báo cấu hình “Degraded-L1 ON”, chưa thể tuyên bố giảm thiểu thành công. Nếu 5xx giảm vì hệ thống âm thầm bỏ qua xác nhận thanh toán hoặc xóa request khỏi queue, đó **không** phải phục hồi.
+Seeing only "Degraded-L1 ON" in config is not enough to declare mitigation succeeded. If 5xx drops because the system silently skips payment confirmation or deletes queued requests, that is **not** recovery.
 
-### Bước 5 — Theo dõi, bàn giao, khôi phục và sửa lâu dài
+### Step 5 — Monitor, Hand Off, Restore, and Fix Permanently
 
-Duy trì quan sát trong cửa sổ phù hợp với cơ chế lỗi, đặc biệt khi hệ thống có cache, backlog hoặc lỗi tích lũy theo giờ. Truyền thông phần chức năng vẫn bị tắt. Sau khi nguyên nhân được khắc phục, có đủ headroom và hậu quả tồn dư đã được xử lý, **mở lại theo mức kiểm soát** thay vì bật đồng loạt. Gỡ các biện pháp tạm thời khi an toàn và theo dõi kết quả sau mở lại.
+Observe over a window matching the failure mode, especially with caches, backlogs, or hourly accumulation bugs. Communicate features that remain off. After the cause is resolved, headroom exists, and residual consequences are handled, **re-enable in controlled stages** instead of all at once. Remove temporary measures when safe and monitor post-restoration results.
 
-## 9. Ví dụ xuyên suốt: đợt cao điểm bán hàng
+## 9. End-to-End Example: Peak Sales Event
 
-**Bối cảnh giả định:** Một website bán hàng nhận nhiều lượt truy cập trong đợt khuyến mãi. Recommendation API và pipeline cập nhật điểm thưởng bắt đầu chậm. Product API gọi Recommendation đồng bộ; worker điểm thưởng tranh chấp kết nối database với checkout. Người dùng bắt đầu bị timeout khi mở sản phẩm và đặt hàng.
+**Hypothetical context:** An e-commerce website sees heavy traffic during a promotion. The Recommendation API and loyalty points pipeline slow down. Product API calls Recommendation synchronously; loyalty workers contend with checkout for database connections. Users start timing out on product pages and orders.
 
-Các số liệu bên dưới **chỉ minh họa**; không dùng làm ngưỡng SLO hoặc SEV cho hệ thống thực tế.
+Metrics below are **illustrative only**; do not use them as SLO or SEV thresholds for real systems.
 
-| Mốc | Quan sát | Quyết định và bằng chứng |
+| Time | Observation | Decision and Evidence |
 |---|---|---|
-| 20:01 | p95 trang sản phẩm tăng lên 5 giây; checkout 5xx đạt 9%; DB pool gần đầy | IC mở sự cố, ưu tiên luồng xem sản phẩm và tạo đơn hợp lệ |
-| 20:05 | Trace cho thấy nhiều request chờ Recommendation; worker điểm thưởng tăng số connection | Xác định hai tải thứ yếu có thể cắt/hoãn; xác nhận không phụ thuộc kết quả thanh toán |
-| 20:08 | Kích hoạt chế độ Degraded-L1: ẩn/bỏ gọi gợi ý ở backend | Giảm request phụ; hiển thị nội dung sản phẩm cốt lõi |
-| 20:10 | Tạm giảm concurrency worker điểm thưởng, đảm bảo event nguồn đã được lưu bền vững | Bảo vệ pool; backlog điểm thưởng tăng có kiểm soát |
-| 20:15 | Product p95 còn 750 ms; checkout 5xx còn 0,4%; kiểm tra giá, tồn kho, giao dịch không sai | Xác nhận luồng chính phục hồi; chức năng phụ vẫn suy giảm |
-| 20:24 | Backlog điểm thưởng tiếp tục tăng nhưng dự kiến còn trong giới hạn lưu giữ | Thông báo phần điểm thưởng cập nhật chậm; theo dõi thời hạn xử lý |
-| Sau ổn định | Sửa timeout/retry, tách pool và tối ưu worker; kiểm thử tải, mở lại từng bước | Loại bỏ cơ chế lan truyền và gỡ chế độ suy giảm an toàn |
+| 20:01 | Product page p95 rises to 5s; checkout 5xx hits 9%; DB pool near full | IC opens incident, prioritizes product viewing and valid order creation |
+| 20:05 | Traces show requests waiting on Recommendation; loyalty workers increasing connections | Identifies two secondary loads to cut/defer; confirms payment outcome does not depend on them |
+| 20:08 | Activates Degraded-L1 mode: skips recommendation calls on backend | Reduces secondary requests; renders core product content |
+| 20:10 | Temporarily lowers loyalty worker concurrency after confirming source events are durably stored | Protects pool; loyalty backlog grows under control |
+| 20:15 | Product p95 drops to 750 ms; checkout 5xx drops to 0.4%; verifies prices, stock, transactions accurate | Confirms core flow recovery; secondary features remain degraded |
+| 20:24 | Loyalty backlog grows further but projected within retention limits | Announces delayed loyalty point updates; tracks processing deadline |
+| Post-stabilization | Fixes timeouts/retries, separates pools, optimizes workers; load tests, re-enables in stages | Eliminates propagation mechanism and safely exits degraded mode |
 
-### Vì sao không “tắt luôn điểm thưởng”?
+### Why Not "Turn Off Loyalty Points Completely"?
 
-Nếu điểm thưởng là quyền lợi đã cam kết, việc không hiển thị cập nhật ngay **không được làm mất quyền lợi**. Có thể hoãn *việc tính và hiển thị* chỉ khi sự kiện giao dịch nguồn được lưu bền vững, có khóa chống trùng, cơ chế replay và đối soát. Nếu hệ thống điểm thưởng tham gia trực tiếp vào tính tổng tiền hoặc áp dụng giảm giá trước khi thanh toán, phần đó **không phải chức năng có thể tùy tiện hoãn**.
+If loyalty points are a committed entitlement, delaying immediate display **must not lose customer entitlements**. Deferring *calculation and display* is valid only when source transaction events are durably stored with deduplication keys, replay, and reconciliation. If the loyalty system participates directly in computing order totals or applying pre-checkout discounts, that part is **not something you can arbitrarily defer**.
 
-### Điều gì cần công bố cho người dùng?
+### What Should Be Communicated to Users?
 
-Ví dụ: “Tính năng đề xuất sản phẩm đang tạm thời không khả dụng. Việc đặt hàng và thanh toán vẫn hoạt động; cập nhật điểm thưởng có thể chậm hơn thông thường. Chúng tôi đang theo dõi và sẽ thông báo khi xử lý hoàn tất.” Chỉ dùng thông điệp này nếu **đã kiểm chứng** các luồng chính thực sự hoạt động; nếu checkout còn lỗi phải thông báo đúng tình trạng.
+Example: "Product recommendations are temporarily unavailable. Ordering and checkout continue to operate normally; loyalty point updates may be delayed. We are monitoring and will notify you once full processing completes." Use this message only if you **verified** core flows genuinely work; if checkout still fails, report actual status truthfully.
 
-## 10. Tình huống khác và giới hạn nghiệp vụ
+## 10. Other Contexts and Business Boundaries
 
-| Bối cảnh | Phần có thể suy giảm nếu thiết kế cho phép | Phần phải bảo vệ | Sai lầm dễ gặp |
+| Context | What Can Degrade If Design Allows | What Must Be Protected | Common Mistake |
 |---|---|---|---|
-| **Ứng dụng gọi xe** | Bản đồ nâng cao, ước tính thời gian từ nguồn phụ, gợi ý điểm đến | Xác nhận chuyến, vị trí/điều kiện an toàn cần thiết, trạng thái và tính tiền chính xác | Trả giá hoặc điểm đón sai nhưng vẫn báo thành công |
-| **Nền tảng nội dung** | Cá nhân hóa, thumbnail, thông báo đẩy không gấp | Quyền xem nội dung, phát/tải đúng tài nguyên được cấp phép | Fallback cache làm lộ nội dung của tenant khác |
-| **SaaS phân tích** | Báo cáo ít quan trọng, refresh chart thời gian thực | Truy vấn cốt lõi theo cam kết, chính sách dữ liệu và quyền truy cập | Hiển thị snapshot cũ như dữ liệu mới |
-| **Ngân hàng/thanh toán** | Một số báo cáo/phân tích hoặc giao diện không thiết yếu | Trạng thái tài khoản, giới hạn giao dịch, xác thực, chống trùng và đối soát | Bỏ xác minh nghiệp vụ để giảm timeout |
-| **Hệ thống gửi thông báo** | Hoãn email marketing, giảm tần suất digest | Cảnh báo an toàn hoặc thông báo bắt buộc theo cam kết và ưu tiên | Dùng chung quota để marketing làm chậm thông báo khẩn cấp |
-| **Đặt vé/tồn kho** | Gợi ý, bộ lọc phụ, cập nhật số liệu thống kê | Khóa chỗ, chống oversell, báo kết quả đặt vé trung thực | Cho đặt chỗ khi trạng thái tồn kho không tin cậy |
+| **Ride-hailing app** | Rich maps, secondary ETAs, destination suggestions | Trip confirmation, required safety checks/location, accurate status and fare | Returning wrong fare or pickup while reporting success |
+| **Content platform** | Personalization, thumbnails, non-urgent push notifications | Content access rights, streaming/downloading authorized assets | Cache fallback leaking another tenant's content |
+| **Analytics SaaS** | Low-priority reports, real-time chart refresh | Committed core queries, data policies, access permissions | Showing stale snapshots as live data |
+| **Banking/payments** | Non-essential reports/analytics or UI widgets | Account state, transaction limits, auth, deduplication, reconciliation | Skipping business verification to reduce timeouts |
+| **Notification system** | Deferring marketing emails, throttling digest frequency | Security alerts or mandatory contractual notifications with priority | Sharing quotas so marketing delays urgent alerts |
+| **Ticketing/inventory** | Recommendations, auxiliary filters, stats updates | Seat locking, oversell prevention, truthful booking results | Allowing bookings when inventory state is unreliable |
 
-**Đúng nghĩa nghiệp vụ quan trọng hơn vẻ ngoài “hệ thống còn hoạt động”.** Một ứng dụng trả HTTP 200 nhưng xác nhận giao dịch khi chưa kiểm chứng có thể gây tác động lớn hơn việc trả lỗi có chủ đích và cho người dùng kiểm tra trạng thái sau.
+**Business accuracy matters more than appearing "still up."** An app returning HTTP 200 to confirm unverified transactions can cause far greater harm than returning an intentional error and letting users check status later.
 
-## 11. Đo hiệu quả của chế độ suy giảm
+## 11. Measuring the Effectiveness of Degradation Mode
 
-Để nhận biết biện pháp có giảm thiệt hại hay không, dashboard nên tách **mức suy giảm có chủ đích** khỏi **lỗi không mong muốn**. Nếu chỉ bỏ traffic bị từ chối khỏi mẫu đo, tỷ lệ thành công có thể trông tốt lên trong khi khách hàng vẫn không hoàn thành mục tiêu.
+To tell whether a measure reduces harm, dashboards should separate **intentional degradation** from **unintended errors**. Simply dropping rejected traffic from the denominator can make success rates look better while customers still fail to achieve their goals.
 
-| Nhóm chỉ số | Câu hỏi | Ví dụ tín hiệu |
+| Metric Group | Question | Example Signals |
 |---|---|---|
-| **Luồng chính** | Người dùng có đạt mục tiêu quan trọng không? | Tỷ lệ đặt hàng thành công, kết quả thanh toán đúng, latency p95 |
-| **Phạm vi suy giảm** | Bao nhiêu người dùng/tính năng không đầy đủ? | Số request dùng fallback, tỷ lệ request bị load shedding, tenant/vùng ảnh hưởng |
-| **Tài nguyên** | Có thật đã giải phóng bottleneck không? | Connection pool, in-flight, CPU, queue age, retry và downstream saturation |
-| **Tính đúng đắn** | Có mất, trùng hoặc sai dữ liệu/giao dịch? | Đối soát đơn, trạng thái thanh toán chưa rõ, replay duplicate |
-| **Nợ công việc** | Việc được hoãn có xử lý được sau đó không? | Backlog depth/age, DLQ, thời gian xử lý bù, tỷ lệ quá hạn |
-| **Khôi phục** | Mở lại có an toàn, không gây tải dồn? | Lỗi khi canary bật lại, headroom, tốc độ giảm backlog |
+| **Core flow** | Are users achieving key goals? | Successful order rate, accurate payment outcomes, p95 latency |
+| **Degradation scope** | How many users/features are incomplete? | Fallback request count, load-shedding rate, affected tenants/regions |
+| **Resources** | Was the bottleneck truly relieved? | Connection pools, in-flight, CPU, queue age, retries, downstream saturation |
+| **Correctness** | Is any data/transaction lost, duplicated, or corrupted? | Order reconciliation, unknown payment states, replay duplicates |
+| **Work debt** | Can deferred work still complete later? | Backlog depth/age, DLQ, catch-up duration, overdue rate |
+| **Recovery** | Is re-enabling safe without load spikes? | Errors during canary re-enable, headroom, backlog drain rate |
 
-Các metric cần gắn với vùng/API/chế độ suy giảm ở mức cardinality hợp lý và tránh đưa định danh cá nhân vào log/nhãn. Quan sát qua nhiều lát cắt giúp thấy tác động bất công: ví dụ tenant nhỏ bị giới hạn quá mạnh trong khi tenant lớn tiếp tục tiêu hết quota.
+Metrics should tag region/API/degraded mode at reasonable cardinality without putting PII into logs or labels. Slicing across cohorts helps spot unfair impact—such as small tenants being heavily throttled while large tenants consume the entire quota.
 
-### Phân biệt bốn cột mốc
+### Distinguishing Four Milestones
 
-1. **Mode activated:** cấu hình suy giảm đã được áp dụng.
-2. **Impact mitigated:** tác động tổng thể đã giảm có bằng chứng, nhưng có thể còn tính năng thiếu hoặc hàng đợi.
-3. **Core service recovered:** luồng nghiệp vụ chính và dữ liệu đạt tiêu chí chấp nhận trong khoảng quan sát phù hợp.
-4. **Fully restored / permanent fix:** chức năng đầy đủ được mở lại an toàn, tồn đọng được xử lý, nguyên nhân và biện pháp phòng ngừa đã được theo dõi/kiểm chứng theo quy trình.
+1. **Mode activated:** degradation configuration has been applied.
+2. **Impact mitigated:** overall harm has demonstrably dropped, though missing features or queues may remain.
+3. **Core service recovered:** primary business flows and data meet acceptance criteria over an appropriate observation window.
+4. **Fully restored / permanent fix:** full functionality is safely reopened, backlog is cleared, and root causes plus preventive controls are tracked/verified per process.
 
-Đừng dùng một nhãn “resolved” cho tất cả nếu công cụ/tổ chức có định nghĩa riêng; trong truyền thông, nêu rõ chức năng **đang hoạt động**, chức năng **chưa hoạt động** và rủi ro còn lại.
+Do not use one blanket "resolved" label if internal tooling defines distinctions; in communications, state what is **working**, what is **not yet working**, and remaining risks.
 
-## 12. Mẫu runbook kích hoạt graceful degradation
+## 12. Sample Runbook for Activating Graceful Degradation
 
-Mẫu YAML này là **nhật ký/khung quyết định minh họa**, không phải cấu hình có thể thực thi trực tiếp. Mọi ngưỡng và đường dẫn thao tác của hệ thống thật phải được kiểm thử và điền theo hạ tầng thực.
+This YAML template is an **illustrative decision log/framework**, not directly executable config. Every threshold and operational path for a real system must be tested and populated for actual infrastructure.
 
 ```yaml
 incident_id: "INC-EXAMPLE-406"
@@ -360,136 +360,136 @@ service: "shopping-platform"
 requested_mode: "Degraded-L1"
 previous_mode: "Normal"
 impact:
-  symptoms: "Product p95 tăng, checkout 5xx tăng"
+  symptoms: "Product p95 rising, checkout 5xx rising"
   critical_journeys:
-    - "Xem sản phẩm và giá đáng tin cậy"
-    - "Đặt hàng và thanh toán hợp lệ"
-  suspected_cause: "Recommendation timeout, worker điểm thưởng tranh chấp DB pool"
+    - "View products and reliable pricing"
+    - "Valid ordering and checkout"
+  suspected_cause: "Recommendation timeouts, loyalty workers contending for DB pool"
 decision:
-  incident_commander: "IC ca trực"
+  incident_commander: "On-duty IC"
   technical_owner: "On-call Shopping"
   communications_owner: "Communications lead"
-  rationale: "Giải phóng tài nguyên cho Product và Checkout"
+  rationale: "Free resources for Product and Checkout"
 activation:
-  scope: "Production; theo vùng và tenant được đánh giá"
+  scope: "Production; per evaluated region and tenant"
   changes:
-    - "Bỏ lời gọi Recommendation ở backend"
-    - "Giảm concurrency worker điểm thưởng"
+    - "Skip Recommendation calls on backend"
+    - "Reduce loyalty worker concurrency"
   prerequisites:
-    - "Nhánh không có gợi ý đã kiểm thử"
-    - "Sự kiện điểm thưởng được lưu bền vững"
-    - "Giới hạn backlog/tuổi hàng đợi được giám sát"
-  previous_values: "Lưu revision, flag, quota trước khi đổi"
+    - "Recommendation-free branch tested"
+    - "Loyalty events durably stored"
+    - "Queue backlog/age limits monitored"
+  previous_values: "Save revision, flags, quotas before changing"
 expected_effect:
-  - "Giảm request chờ và connection DB"
-  - "Product, Checkout hồi phục theo SLI"
+  - "Reduce waiting requests and DB connections"
+  - "Product and Checkout recover per SLIs"
 validation:
-  - "Đo tỉ lệ sử dụng fallback và request thực tế đến Recommendation"
-  - "Xác minh giá, tồn kho, trạng thái đơn và thanh toán"
-  - "Theo dõi 5xx, p95, DB pool, backlog và DLQ"
-  - "Đối soát sự kiện điểm thưởng không bị mất hoặc trùng"
+  - "Measure fallback usage and actual requests to Recommendation"
+  - "Verify pricing, inventory, order state, and payments"
+  - "Monitor 5xx, p95, DB pool, backlog, and DLQ"
+  - "Reconcile loyalty events for zero loss or duplication"
 stop_conditions:
-  - "Luồng checkout xấu đi hoặc xuất hiện giao dịch sai"
-  - "Backlog đến gần giới hạn lưu giữ"
-  - "Tải được chuyển sang thành phần khác và gây lỗi"
-failure_response: "Dừng thay đổi bổ sung, đánh giá rollback an toàn hoặc chế độ bảo vệ sâu hơn"
+  - "Checkout worsens or erroneous transactions appear"
+  - "Backlog approaches retention limit"
+  - "Load shifts to another component and causes failures"
+failure_response: "Halt further changes; assess safe rollback or deeper protection mode"
 residual_risk:
-  - "Không có gợi ý sản phẩm"
-  - "Điểm thưởng cập nhật chậm"
-review: "Theo mốc do IC thống nhất và tại bàn giao ca"
+  - "No product recommendations"
+  - "Loyalty points update slowly"
+review: "At checkpoints agreed by IC and shift handoff"
 restoration:
   prerequisites:
-    - "Nguyên nhân đã được khống chế/kiểm chứng"
-    - "Luồng chính ổn định, có headroom và backlog trong giới hạn"
-  approach: "Mở lại chức năng theo phạm vi nhỏ, tăng từng bước"
+    - "Root cause contained/verified"
+    - "Core flow stable with headroom and bounded backlog"
+  approach: "Re-enable features in small scope, ramping step by step"
 follow_up:
-  - "Sửa timeout/retry, kiểm thử failure mode"
-  - "Cải thiện quota/bulkhead và cảnh báo backlog"
-  - "Cập nhật runbook, postmortem và diễn tập"
+  - "Fix timeouts/retries, test failure modes"
+  - "Improve quotas/bulkheads and backlog alerts"
+  - "Update runbook, postmortem, and drills"
 ```
 
-Runbook thực tế nên chỉ đến nơi điều khiển flag/quota, dashboard, người có quyền thay đổi, quy trình rollback, thời gian để cấu hình lan truyền và cách bàn giao khi đổi ca. Không ghi token hoặc thông tin bí mật vào nội dung bài/runbook.
+Real runbooks should point to flag/quota controls, dashboards, authorized operators, rollback procedures, config propagation times, and shift handoff instructions. Never place tokens or secrets inside lesson text or runbooks.
 
-## 13. Truyền thông trong khi dịch vụ suy giảm
+## 13. Communicating While the Service Is Degraded
 
-Thông báo hiệu quả cần **trung thực về mức dịch vụ hiện tại**, thay vì chỉ nói “đã giảm tải”. Với người dùng, diễn đạt theo chức năng bị ảnh hưởng và hành động họ có thể thực hiện; với nội bộ, thêm nguyên nhân nghi ngờ, bằng chứng và ngưỡng theo dõi.
+Effective updates must be **honest about current service levels**, rather than just saying "load reduced." For users, describe affected functionality and actions they can take; internally, include suspected cause, evidence, and monitoring thresholds.
 
-Một thông báo nội bộ mẫu:
+Sample internal update:
 
-> “Đơn hàng và checkout đang chịu độ trễ cao do tải phụ thuộc tăng. Đội ứng trực đã kích hoạt chế độ giảm chức năng: tạm tắt gợi ý và giảm xử lý điểm thưởng không gấp. Chúng tôi đang xác minh tỷ lệ đơn hoàn tất và đối soát giao dịch; chưa tuyên bố hệ thống khôi phục đầy đủ. Bản cập nhật tiếp theo theo mốc của Incident Commander.”
+> "Ordering and checkout are experiencing high latency due to elevated dependency load. On-call has activated degraded mode: temporarily disabling recommendations and throttling non-urgent loyalty processing. We are verifying order completion rates and reconciling transactions; full recovery is not yet declared. Next update at the Incident Commander's checkpoint."
 
-Khi đã có bằng chứng:
+Once evidence is gathered:
 
-> “Luồng xem sản phẩm, đặt hàng và thanh toán đã trở lại mức chấp nhận được trong cửa sổ theo dõi hiện tại. Gợi ý sản phẩm vẫn tạm ngừng và điểm thưởng có thể cập nhật chậm. Đội đang tiếp tục theo dõi backlog và sẽ thông báo khi các chức năng này được mở lại.”
+> "Product viewing, ordering, and payment flows have returned to acceptable bounds during the current observation window. Product recommendations remain paused and loyalty points may update more slowly. The team continues monitoring backlog and will announce when these features reopen."
 
-Không đưa ra thời hạn khôi phục thiếu căn cứ. Nếu các điều kiện suy giảm ảnh hưởng nghĩa vụ hoặc quyền lợi khách hàng, phối hợp bộ phận nghiệp vụ/hỗ trợ để thông báo chính xác theo chính sách tổ chức.
+Never offer unfounded ETAs. If degraded conditions affect customer commitments or entitlements, coordinate with business/support teams for accurate messaging per organizational policy.
 
-## 14. Khôi phục đầy đủ sau khi đã ổn định
+## 14. Full Restoration After Stabilization
 
-Chuyển từ chế độ suy giảm về bình thường cũng là một thay đổi có rủi ro. Nếu mở lại Recommendation và worker điểm thưởng cùng lúc, tài nguyên có thể bị chiếm hết một lần nữa; nếu dồn backlog quá nhanh, DB đang hồi phục có thể sập lại.
+Transitioning from degraded mode back to normal is itself a risky change. Re-enabling Recommendation and loyalty workers simultaneously can re-exhaust resources; draining backlog too aggressively can knock down a recovering database.
 
-Quy trình đề xuất:
+Suggested process:
 
-1. **Xác minh cơ chế gây lỗi đã được kiểm soát:** sửa timeout/retry, tách pool, mở rộng năng lực đã kiểm chứng hoặc điều chỉnh kiến trúc theo kết luận điều tra.
-2. **Đánh giá phần hậu quả tồn:** lượng công việc trong queue, giao dịch trạng thái chưa rõ, dữ liệu cache cũ, thông báo chậm, lỗi có thể tái phát theo chu kỳ.
-3. **Khôi phục có thứ tự:** tăng tốc xử lý backlog với quota an toàn, mở lại tính năng ít rủi ro cho một phần lưu lượng, theo dõi kết quả rồi mở rộng.
-4. **Dùng tiêu chí dừng rõ:** nếu luồng cốt lõi xấu đi, tài nguyên vượt ngưỡng hoặc dữ liệu bất thường, ngừng tăng tốc và quay về chế độ bảo vệ được kiểm chứng.
-5. **Xác nhận trạng thái cuối:** luồng cốt lõi lẫn phần chức năng đã suy giảm đạt yêu cầu, tác vụ bị hoãn được xử lý/đối soát, người dùng được cập nhật.
-6. **Đóng vòng lặp cải tiến:** ghi postmortem không đổ lỗi, giao owner cho hành động phòng ngừa, cập nhật runbook và diễn tập chuyển mode.
+1. **Verify failure mechanism is controlled:** fixed timeouts/retries, separated pools, verified capacity expansion, or architectural adjustments per investigation findings.
+2. **Assess remaining consequences:** queue volume, indeterminate transactions, stale caches, delayed notices, periodic recurring errors.
+3. **Restore in order:** accelerate backlog drain under safe quotas, reopen low-risk features for a traffic slice, observe, then expand.
+4. **Enforce clear stop criteria:** if core flows degrade, resources cross limits, or data anomalies appear, halt ramp-up and return to a verified protection mode.
+5. **Confirm final state:** core flows and previously degraded functions meet expectations, deferred tasks are processed/reconciled, users are updated.
+6. **Close the improvement loop:** write a blameless postmortem, assign preventive action items with owners, update runbooks, and rehearse mode switching.
 
-Một chế độ suy giảm kéo dài có thể trở thành **nợ vận hành**: mất tính năng, backlog tích tụ hoặc nhóm trực sau không biết vì sao flag đang OFF. Vì vậy, mỗi biện pháp phải có owner, mốc đánh giá và điều kiện gỡ.
+A prolonged degraded mode can become **operational debt**: lost features, growing backlogs, or subsequent shifts not knowing why a flag is OFF. Therefore, every measure needs an owner, review checkpoint, and removal criteria.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Vì sao gây hại | Cách làm đúng |
+| Mistake | Why Harmful | Right Practice |
 |---|---|---|
-| “Graceful degradation nghĩa là trả HTTP 200 bằng mọi giá.” | Xác nhận sai giao dịch hoặc che mất tác động thật | Chỉ trả thành công khi kết quả nghiệp vụ đã đạt; nếu không, phản hồi trạng thái trung thực |
-| “Dịch vụ phụ nào cũng tắt được.” | Có thể bỏ qua bảo mật, kiểm tra gian lận hoặc tính giá bắt buộc | Phân loại chức năng cùng nghiệp vụ và xác minh đường OFF |
-| “Ẩn UI là đã giảm tải backend.” | Lời gọi/job nền vẫn chạy và tranh tài nguyên | Chặn tại điểm phát sinh tải, xác minh bằng trace/metric |
-| “Cho vào queue là xong.” | Queue có thể mất, đầy, hết TTL hoặc replay trùng | Chỉ nhận khi đã lưu bền vững; giám sát backlog, idempotency, đối soát |
-| “Đáp cache bất kỳ vẫn tốt hơn lỗi.” | Có thể sai giá, sai tồn kho, lộ quyền hoặc vượt giới hạn tuổi dữ liệu | Chỉ dùng snapshot được phép và ghi rõ độ mới khi cần |
-| “CPU giảm thì người dùng đã phục hồi.” | Luồng checkout vẫn có thể lỗi, bị chặn hoặc sai dữ liệu | Đo outcome nghiệp vụ, không chỉ hạ tầng |
-| “Thấy xanh lại thì bật mọi chức năng cùng lúc.” | Tải dồn gây tái phát và làm đứt công việc tồn | Khôi phục theo giai đoạn, ngưỡng dừng và theo dõi hạ nguồn |
-| “Mode suy giảm chỉ là kỹ thuật, không cần báo ai.” | Người dùng không biết khả năng đang thiếu hoặc chậm | IC phối hợp truyền thông, ghi phạm vi và mốc cập nhật |
+| "Graceful degradation means returning HTTP 200 at all costs." | Falsely confirms transactions or hides true impact | Return success only when business outcomes succeed; otherwise respond truthfully |
+| "Any secondary service can be turned off." | May bypass security, fraud checks, or mandatory pricing | Classify features with business owners and verify the OFF path |
+| "Hiding the UI reduces backend load." | Background calls/jobs still run and contend for resources | Block where load originates; verify via traces/metrics |
+| "Just put it in a queue." | Queues can drop, fill, expire TTL, or replay duplicates | Accept only with durable storage; monitor backlog, idempotency, reconciliation |
+| "Any cached response beats an error." | Can serve wrong prices, stock, permissions, or stale data | Use only authorized snapshots and label freshness when required |
+| "CPU dropped so users recovered." | Checkout can still fail, be blocked, or corrupt data | Measure business outcomes, not just infrastructure |
+| "Once green, turn everything back on at once." | Load spike causes recurrence and disrupts pending work | Restore in stages with stop gates and downstream monitoring |
+| "Degraded mode is technical—no need to inform anyone." | Users don't know capabilities are missing or slow | IC coordinates communications, notes scope and update checkpoints |
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercises
 
-**Tình huống A — Cắt tính năng nào?** Product API đang chậm vì Recommendation chiếm phần lớn số request chờ; cùng lúc hệ thống kiểm tra tồn kho cũng dùng tài nguyên database. Một thành viên đề nghị bỏ cả gợi ý và kiểm tra tồn kho để bảo đảm trang tải nhanh.
+**Scenario A — Which feature to cut?** Product API is slow because Recommendation holds most waiting requests; meanwhile inventory checks also share database resources. A team member proposes dropping both recommendations and inventory checks to guarantee fast page loads.
 
-*Gợi ý:* Có thể tắt gợi ý đã có fallback an toàn. Không được tự bỏ kiểm tra tồn kho nếu điều đó khiến xác nhận đơn sai hoặc bán vượt số lượng; cần cô lập tài nguyên, điều chỉnh tải hoặc tạm từ chối giao dịch khi không kiểm chứng được tồn kho.
+*Hint:* You can disable recommendations if a safe fallback exists. Never drop inventory checks if doing so causes invalid order confirmations or overselling; isolate resources, tune load, or temporarily reject transactions when stock cannot be verified.
 
-**Tình huống B — Chuyển sang xử lý sau có hợp lệ?** API xuất báo cáo có thể mất vài phút. Đội trực muốn trả `202 Accepted` và xử lý bất đồng bộ, nhưng queue chỉ ở RAM và mất khi worker restart.
+**Scenario B — Is async deferral valid?** A report export API can take several minutes. On-call wants to return `202 Accepted` and process asynchronously, but the queue lives only in RAM and disappears if workers restart.
 
-*Gợi ý:* Chưa đủ điều kiện. Muốn trả accepted phải có đường nhận việc đáng tin cậy, định danh và khả năng tra cứu, giới hạn queue, xử lý trùng và chính sách thất bại. Nếu chưa có, nên giới hạn/từ chối với thông báo phù hợp thay vì hứa thực hiện rồi làm mất việc.
+*Hint:* Conditions are not met. Returning accepted requires durable intake, tracking IDs and lookup, queue limits, deduplication, and failure policies. Without those, rate-limit or reject cleanly instead of promising work that gets lost.
 
-**Tình huống C — Chỉ số “đẹp” có đáng tin?** Sau khi tắt feature gợi ý, HTTP 5xx giảm từ 10% còn 1% nhưng 40% yêu cầu checkout nhận thông điệp “thử lại sau”. Product team đề nghị đóng sự cố vì lỗi HTTP đã giảm.
+**Scenario C — Can "pretty" metrics be trusted?** After disabling recommendations, HTTP 5xx drops from 10% to 1%, yet 40% of checkout requests receive "try again later." The product team proposes closing the incident because HTTP errors dropped.
 
-*Gợi ý:* Chưa thể kết luận khôi phục luồng chính. Phải đo tỉ lệ hoàn tất checkout và phân loại các yêu cầu bị giới hạn, kiểm tra backlog/giao dịch dở dang và truyền thông mức suy giảm thực tế.
+*Hint:* Cannot declare core flow recovery. Measure checkout completion rate, classify rate-limited requests, inspect backlog/in-flight transactions, and communicate actual degradation levels.
 
-**Tình huống D — Mở lại có an toàn?** Sau một giờ bình ổn, backlog tích 500 nghìn job không khẩn cấp. Đội trực định khởi động toàn bộ consumer cùng lúc để xử lý nhanh rồi bật gợi ý cho 100% khách hàng.
+**Scenario D — Is reopening safe?** After an hour of stability, 500k non-urgent jobs sit in backlog. On-call plans to start all consumers simultaneously to clear it fast and enable recommendations for 100% of customers.
 
-*Gợi ý:* Dễ tạo tải đột biến lên DB và phụ thuộc. Cần xác minh capacity, tăng concurrency theo ngưỡng, theo dõi queue age/lỗi và mở feature theo canary. Chỉ xác nhận khôi phục đầy đủ khi dữ liệu/job tồn được xử lý theo nghĩa vụ và các chức năng hoạt động ổn định.
+*Hint:* Likely to cause a load spike on DB and dependencies. Verify capacity, raise concurrency by thresholds, watch queue age/errors, and canary features. Declare full recovery only once pending data/jobs meet commitments and features run stably.
 
-## 17. Checklist dùng trong ca trực
+## 17. On-Call Shift Checklist
 
-**Trước khi giảm chức năng**
+**Before degrading features**
 
-- [ ] Xác định luồng nghiệp vụ chính, chức năng phụ, yêu cầu bảo mật và tính đúng đắn không thể bỏ qua.
-- [ ] Đo tác động, điểm nghẽn, nhóm người dùng bị ảnh hưởng và xu hướng tải.
-- [ ] Xác minh nhánh OFF/fallback/quota/queue đã thử nghiệm và không tạo trạng thái sai.
-- [ ] Chọn phạm vi, người quyết định, người thao tác, ngưỡng dừng, cách quay lui và tín hiệu thành công.
-- [ ] Chuẩn bị thông điệp về chức năng bị tắt/chậm, có mốc cập nhật.
+- [ ] Identify core business flows, secondary features, and non-negotiable security and correctness rules.
+- [ ] Measure impact, bottlenecks, affected user groups, and load trends.
+- [ ] Verify OFF/fallback/quota/queue branches are tested and create no invalid states.
+- [ ] Choose scope, decision-maker, operator, stop thresholds, backout plan, and success signals.
+- [ ] Prepare user messaging about disabled/slowed features and an update checkpoint.
 
-**Sau khi kích hoạt**
+**After activation**
 
-- [ ] Xác minh mode/rule đã có hiệu lực trên request và job thực tế.
-- [ ] Kiểm tra giao dịch chính, độ trễ, lỗi, tải hạ nguồn và tính đúng đắn dữ liệu.
-- [ ] Đo request bị từ chối, fallback được dùng, backlog/DLQ và tuổi tác vụ.
-- [ ] Ghi nhật ký quyết định, tác động còn tồn, owner và mốc đánh giá lại.
-- [ ] Sau sửa lỗi, mở lại có kiểm soát, xử lý tồn đọng và cập nhật runbook/postmortem/diễn tập.
+- [ ] Verify mode/rules took effect on live requests and jobs.
+- [ ] Check core transactions, latency, errors, downstream load, and data correctness.
+- [ ] Measure rejected requests, fallback usage, backlog/DLQ, and task age.
+- [ ] Log decision, residual impact, owner, and re-evaluation time.
+- [ ] After fixing the bug, reopen under control, clear backlog, and update runbook/postmortem/drills.
 
-## Ghi nhớ
+## Takeaways
 
-**Giảm chức năng có kiểm soát là bảo toàn ý nghĩa của luồng nghiệp vụ chính khi phải hy sinh một phần trải nghiệm hoặc năng lực không thiết yếu.** Phương án cần được chuẩn bị trước, có cơ chế giới hạn tải/fallback an toàn, có bằng chứng thực tế và có thể truyền thông rõ ràng. Luồng quan trọng vẫn phải đúng về giá, quyền, dữ liệu và kết quả giao dịch; khi không thể bảo đảm các điều kiện này, từ chối có chủ đích có thể an toàn hơn trả thành công sai.
+**Graceful degradation preserves the business integrity of core flows when sacrificing non-essential experience or capacity.** Measures must be prepared beforehand with safe load-limiting/fallback mechanisms, verified with real evidence, and communicated clearly. Critical flows must stay accurate on pricing, permissions, data, and transaction outcomes; when those guarantees cannot hold, intentional rejection can be safer than false success.
 
-Trong Incident Command, hãy chọn chức năng được giảm theo **tác động nghiệp vụ**, xác minh không tạo lỗi mới, theo dõi cả người dùng và tài nguyên, khôi phục theo từng bước và xử lý đầy đủ công việc tồn. Postmortem không đổ lỗi và diễn tập sau đó phải biến chế độ suy giảm thành một công cụ ứng cứu đã kiểm chứng, thay vì một thao tác khẩn cấp không ai hiểu rõ.
+In Incident Command, choose features to degrade by **business impact**, verify no new failures emerge, watch both users and resources, restore step by step, and drain backlog thoroughly. Blameless postmortems and drills should turn degradation modes into well-tested response tools rather than emergency improvisations nobody understands.

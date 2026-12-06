@@ -1,18 +1,18 @@
-# Khóa lạc quan với yêu cầu tăng phiên bản chủ động trong Hibernate
+# Optimistic Locking with Forced Version Increment in Hibernate
 
-Trong Hibernate, **khóa lạc quan (*optimistic locking*)** giúp phát hiện hai transaction cùng sửa một dữ liệu dựa trên phiên bản cũ. Cơ chế phổ biến là khai báo thuộc tính `@Version`: mỗi lần entity được cập nhật thành công, Hibernate kiểm tra version hiện tại trong database rồi tăng version để những transaction khác nhận ra dữ liệu đã đổi.
+In Hibernate, **optimistic locking** helps detect when two transactions concurrently modify the same data based on a stale version. The common mechanism is declaring a `@Version` attribute: each time an entity is successfully updated, Hibernate checks the current version in the database and increments it so other transactions notice that the data has changed.
 
-Có một tình huống đặc biệt: một use case cần báo cho các transaction khác biết rằng **aggregate hoặc entity đã có thay đổi về mặt nghiệp vụ, dù các thuộc tính thông thường của entity không đổi**. Ví dụ, một `PurchaseOrder` có danh sách `OrderLine`; transaction chỉ thêm một dòng con hoặc cập nhật một entity liên quan, trong khi hàng cha không có field scalar nào thay đổi. Nếu muốn version của root cũng tham gia phát hiện xung đột, JPA cung cấp chế độ khóa **`LockModeType.OPTIMISTIC_FORCE_INCREMENT`**.
+There is a special scenario: a use case needs to signal to other transactions that **an aggregate or entity has changed from a business perspective, even though the entity's own ordinary attributes did not change**. For instance, a `PurchaseOrder` has a list of `OrderLine`s; a transaction only adds a child line or updates a related entity, while the parent row has no scalar field changes. If you want the root's version to also participate in conflict detection, JPA provides **`LockModeType.OPTIMISTIC_FORCE_INCREMENT`**.
 
-Chế độ này yêu cầu provider tăng version của entity được khóa trong transaction, kể cả khi entity không có thay đổi thông thường cần ghi. Nó vẫn là **khóa lạc quan**: không giữ một row lock để chặn transaction khác như `PESSIMISTIC_WRITE`; xung đột được phát hiện bằng kiểm tra version khi provider thực hiện thao tác tương ứng.
+This mode asks the provider to increment the locked entity's version within the transaction, even when the entity has no normal dirty changes to write. It remains **optimistic locking**: it does not hold a row lock to block other transactions like `PESSIMISTIC_WRITE`; conflicts are detected via version checks when the provider performs the corresponding operation.
 
-Bài học giải thích `@Version`, khác biệt giữa `OPTIMISTIC` và `OPTIMISTIC_FORCE_INCREMENT`, cách dùng trong JPA/Hibernate và Spring Data JPA, cách phối hợp với aggregate root, thời điểm version thực sự tăng, cách xử lý conflict và những giới hạn cần hiểu trước khi áp dụng.
+This lesson explains `@Version`, the differences between `OPTIMISTIC` and `OPTIMISTIC_FORCE_INCREMENT`, usage in JPA/Hibernate and Spring Data JPA, coordination with aggregate roots, when the version actually increments, conflict handling, and limitations to understand before applying it.
 
-## 1. Ôn lại khóa lạc quan và thuộc tính `@Version`
+## 1. Reviewing optimistic locking and `@Version`
 
-Khóa lạc quan giả định xung đột ghi không xảy ra thường xuyên. Thay vì khóa hàng ngay từ đầu, Hibernate cho phép nhiều transaction đọc cùng một phiên bản rồi kiểm tra xem dữ liệu có còn đúng phiên bản khi ghi hay không.
+Optimistic locking assumes write conflicts do not occur frequently. Instead of locking rows upfront, Hibernate allows multiple transactions to read the same version and then checks whether the data still matches that version upon writing.
 
-Một entity đơn giản:
+A simple entity:
 
 ```java
 import jakarta.persistence.Column;
@@ -60,17 +60,17 @@ public class InventoryItem {
     public void reserve(int quantity) {
         if (quantity <= 0) {
             throw new IllegalArgumentException(
-                "Quantity phải lớn hơn 0");
+                "Quantity must be greater than 0");
         }
         if (availableQuantity < quantity) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
         availableQuantity -= quantity;
     }
 }
 ```
 
-Cột database tương ứng:
+Corresponding database columns:
 
 ```sql
 CREATE TABLE inventory_items (
@@ -81,13 +81,13 @@ CREATE TABLE inventory_items (
 );
 ```
 
-`@Version` đánh dấu thuộc tính mà provider dùng để kiểm soát optimistic locking. Kiểu version phải thuộc các kiểu được Jakarta Persistence/provider hỗ trợ, thường là số nguyên hoặc timestamp phù hợp. Ví dụ dùng `Long`.
+`@Version` marks the attribute the provider uses to control optimistic locking. The version type must be one of the types supported by Jakarta Persistence/the provider, usually an integer or an appropriate timestamp. This example uses `Long`.
 
-**Không tự tăng hoặc gán lại trường version trong business code.** Hibernate/JPA quản lý giá trị này. Ứng dụng có thể đọc version để hiển thị hoặc đưa vào API concurrency token, nhưng không được tự sửa field như một thuộc tính thông thường.
+**Do not manually increment or reassign the version field in business code.** Hibernate/JPA manages this value. The application can read the version for display or to include in an API concurrency token, but must not edit the field like a regular property.
 
-### Hibernate sinh SQL kiểm tra version thế nào?
+### How does Hibernate generate version-checking SQL?
 
-Giả sử database đang có:
+Suppose the database currently holds:
 
 ```text
 id = 10
@@ -95,7 +95,7 @@ available_quantity = 8
 version = 4
 ```
 
-Một transaction tải entity, trừ số lượng và flush. SQL minh họa:
+A transaction loads the entity, deducts quantity, and flushes. Illustrative SQL:
 
 ```sql
 UPDATE inventory_items
@@ -105,15 +105,15 @@ WHERE id = 10
   AND version = 4;
 ```
 
-Điều kiện `WHERE version = 4` bảo đảm update chỉ thành công nếu hàng vẫn ở phiên bản mà transaction đã đọc. Nếu transaction khác đã cập nhật trước và version trở thành 5, câu lệnh này không cập nhật được hàng như mong đợi; provider nhận diện xung đột optimistic locking và thông báo lỗi phù hợp.
+The `WHERE version = 4` predicate guarantees the update only succeeds if the row is still at the version the transaction read. If another transaction updated earlier and version became 5, this statement fails to update the row as expected; the provider detects an optimistic locking conflict and reports an appropriate error.
 
-Hình dạng SQL thực tế có thể khác theo dialect, kiểu version, batch và Hibernate version, nhưng nguyên tắc là **so sánh version cũ và ghi version mới một cách nguyên tử**.
+Actual SQL shape can vary by dialect, version type, batching, and Hibernate version, but the principle is **atomically comparing the old version and writing the new version**.
 
-## 2. Vì sao cần tăng version chủ động?
+## 2. Why is forced version increment needed?
 
-Trong tình huống thông thường, một entity thay đổi field persistent thì Hibernate tự tăng version khi cập nhật. Nhưng không phải mọi thay đổi trong mô hình đối tượng đều nhất thiết làm thay đổi row version của entity mà nghiệp vụ coi là **aggregate root**.
+In standard cases, when an entity's persistent fields change, Hibernate automatically increments its version on update. However, not every change in an object model necessarily alters the row version of the entity that the business treats as the **aggregate root**.
 
-Ví dụ mô hình đơn hàng:
+Example order model:
 
 ```text
 PurchaseOrder (root, version = 7)
@@ -121,91 +121,91 @@ PurchaseOrder (root, version = 7)
     └── OrderLine #2 (quantity = 1)
 ```
 
-Hai transaction cùng tải đơn hàng version 7:
+Two transactions both load the order at version 7:
 
-- Transaction A thêm một `OrderLine` mới.
-- Transaction B thay đổi một `OrderLine` hiện có.
-- Các thao tác ghi tập trung vào bảng con; tùy mapping và ownership, row của `purchase_orders` có thể không được cập nhật như một entity scalar thông thường.
+- Transaction A adds a new `OrderLine`.
+- Transaction B modifies an existing `OrderLine`.
+- The write operations focus on the child table; depending on mapping and ownership, the `purchase_orders` row might not be updated like a normal scalar entity.
 
-Nếu root version không tăng, một transaction khác đang dựa trên version 7 của root có thể không nhận được tín hiệu rằng aggregate đã thay đổi thông qua các thao tác con.
+If the root version does not increment, another transaction relying on root version 7 might not receive a signal that the aggregate has changed through child operations.
 
-Đây là lúc có thể yêu cầu **force increment** trên root:
+This is when you can request **force increment** on the root:
 
 ```text
 Transaction A:
-    Đọc PurchaseOrder version 7
-    Yêu cầu OPTIMISTIC_FORCE_INCREMENT
-    Thay đổi OrderLine
-    Root version được tăng theo cơ chế provider
-    Commit
+    Reads PurchaseOrder version 7
+    Requests OPTIMISTIC_FORCE_INCREMENT
+    Modifies OrderLine
+    Root version is incremented per provider mechanism
+    Commits
 
 Transaction B:
-    Cũng dựa trên PurchaseOrder version 7
-    Yêu cầu OPTIMISTIC_FORCE_INCREMENT
-    Một trong các transaction không thể xác nhận version cũ
+    Also relies on PurchaseOrder version 7
+    Requests OPTIMISTIC_FORCE_INCREMENT
+    One transaction fails to validate the old version
     -> Optimistic locking conflict
 ```
 
-Ý nghĩa nghiệp vụ: **mọi thao tác làm thay đổi aggregate đều tham gia cùng một giao thức version trên root**.
+Business meaning: **every operation modifying the aggregate participates in the same version protocol on the root**.
 
-Không nên mặc định rằng Hibernate luôn tăng version của parent mỗi khi bất kỳ child entity nào đổi. Hành vi versioning còn phụ thuộc mapping, ownership và loại thay đổi. Nếu invariant yêu cầu root version phản ánh thay đổi aggregate, hãy thể hiện rõ chính sách đó và kiểm tra nó trong mapping/thao tác thực tế.
+Do not assume Hibernate always increments the parent's version whenever any child entity changes. Versioning behavior also depends on mapping, ownership, and the kind of change. If an invariant requires the root version to reflect aggregate changes, express that policy explicitly and verify it in your actual mapping/operations.
 
-## 3. Phân biệt `OPTIMISTIC` và `OPTIMISTIC_FORCE_INCREMENT`
+## 3. Distinguishing `OPTIMISTIC` and `OPTIMISTIC_FORCE_INCREMENT`
 
-JPA cung cấp hai lock mode lạc quan thường được so sánh:
+JPA offers two frequently compared optimistic lock modes:
 
-- `LockModeType.OPTIMISTIC`: yêu cầu kiểm tra optimistic lock cho entity versioned trong transaction. Nếu version thay đổi theo cách gây xung đột, provider phải báo lỗi. Mode này **không yêu cầu tăng version chỉ vì đã lấy lock**.
-- `LockModeType.OPTIMISTIC_FORCE_INCREMENT`: yêu cầu kiểm tra optimistic lock và **tăng version của entity** trong transaction, kể cả khi không có thay đổi state thông thường cần ghi.
+- `LockModeType.OPTIMISTIC`: requests an optimistic lock check for a versioned entity within the transaction. If the version changes in a conflicting way, the provider must report an error. This mode **does not require incrementing version merely because the lock was acquired**.
+- `LockModeType.OPTIMISTIC_FORCE_INCREMENT`: requests an optimistic lock check and **increments the entity's version** within the transaction, even when no ordinary state changes need to be written.
 
-| Tiêu chí | `OPTIMISTIC` | `OPTIMISTIC_FORCE_INCREMENT` |
+| Criterion | `OPTIMISTIC` | `OPTIMISTIC_FORCE_INCREMENT` |
 | --- | --- | --- |
-| Kiểm tra version | Có | Có |
-| Chủ động tăng version khi entity không dirty | Không yêu cầu | Có |
-| Dùng để xác nhận entity không bị thay đổi trong transaction | Có | Có, đồng thời thay đổi version |
-| Phù hợp khi cần phát tín hiệu thay đổi ở root | Không đủ nếu cần version tăng | Phù hợp |
-| Tạo row lock để chặn transaction khác ngay từ đầu | Không | Không |
-| Có thể phát sinh optimistic lock exception | Có | Có |
-| Có thể tăng số lần ghi/version conflict | Không chỉ vì lock mode | Có |
+| Checks version | Yes | Yes |
+| Actively increments version when entity is not dirty | Not required | Yes |
+| Used to verify entity was not modified during transaction | Yes | Yes, while also changing version |
+| Suitable when signaling change at root is needed | Insufficient if version must increment | Suitable |
+| Creates row lock blocking other transactions from the start | No | No |
+| Can raise optimistic lock exception | Yes | Yes |
+| Can increase writes/version conflicts | Not just from the lock mode | Yes |
 
-### Ví dụ trực quan
+### Intuitive example
 
-Giả sử một transaction chỉ kiểm tra trạng thái đơn hàng, không thay đổi entity:
+Suppose a transaction only checks order status without modifying the entity:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 
 em.lock(order, LockModeType.OPTIMISTIC);
-// Chỉ yêu cầu kiểm tra version theo optimistic locking.
+// Only requests optimistic locking version verification.
 ```
 
-Nếu muốn **tăng version dù không sửa field nào**:
+If you want to **increment the version even without editing any field**:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 
 em.lock(order, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
-// Provider được yêu cầu force version increment.
+// Provider is instructed to force a version increment.
 ```
 
-Hai đoạn code có ý nghĩa khác nhau. Không thay `OPTIMISTIC_FORCE_INCREMENT` bằng `OPTIMISTIC` nếu nghiệp vụ phụ thuộc vào việc version root phải đổi.
+The two snippets mean different things. Do not replace `OPTIMISTIC_FORCE_INCREMENT` with `OPTIMISTIC` if business logic depends on the root version changing.
 
-### Khóa lạc quan khác khóa bi quan
+### Optimistic locks differ from pessimistic locks
 
-`OPTIMISTIC_FORCE_INCREMENT` không tương đương `PESSIMISTIC_FORCE_INCREMENT` hoặc `PESSIMISTIC_WRITE`.
+`OPTIMISTIC_FORCE_INCREMENT` is not equivalent to `PESSIMISTIC_FORCE_INCREMENT` or `PESSIMISTIC_WRITE`.
 
-| Lock mode | Cơ chế chính |
+| Lock mode | Primary mechanism |
 | --- | --- |
-| `OPTIMISTIC` | Kiểm tra version, không yêu cầu tăng version chỉ vì khóa |
-| `OPTIMISTIC_FORCE_INCREMENT` | Kiểm tra version và yêu cầu tăng version |
-| `PESSIMISTIC_READ` | Yêu cầu khóa bi quan đọc theo khả năng DB/provider |
-| `PESSIMISTIC_WRITE` | Yêu cầu khóa bi quan ghi, thường dựa trên row lock |
-| `PESSIMISTIC_FORCE_INCREMENT` | Khóa bi quan và yêu cầu tăng version |
+| `OPTIMISTIC` | Checks version, does not force increment merely for locking |
+| `OPTIMISTIC_FORCE_INCREMENT` | Checks version and requests version increment |
+| `PESSIMISTIC_READ` | Requests pessimistic read lock per DB/provider capabilities |
+| `PESSIMISTIC_WRITE` | Requests pessimistic write lock, usually row-lock based |
+| `PESSIMISTIC_FORCE_INCREMENT` | Pessimistic lock and requests version increment |
 
-Chọn optimistic force increment khi muốn phát hiện xung đột mà không chủ động giữ row lock trong suốt công việc. Nếu cần transaction khác bị chặn ngay khi tranh chấp, xem xét pessimistic locking và chi phí lock/timeout/deadlock.
+Choose optimistic force increment when you want to detect conflicts without actively holding row locks throughout the work. If other transactions need to be blocked immediately upon contention, evaluate pessimistic locking and its lock/timeout/deadlock costs.
 
-## 4. Dùng `EntityManager.lock()` để force increment
+## 4. Using `EntityManager.lock()` to force increment
 
-Ví dụ JPA:
+JPA example:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -228,7 +228,7 @@ public class OrderCommandService {
 
         if (order == null) {
             throw new IllegalArgumentException(
-                "Không tìm thấy đơn hàng");
+                "Order not found");
         }
 
         em.lock(
@@ -236,17 +236,17 @@ public class OrderCommandService {
             LockModeType.OPTIMISTIC_FORCE_INCREMENT
         );
 
-        // Các thao tác thay đổi aggregate được thực hiện ở đây.
-        // Ví dụ thêm/xóa OrderLine hoặc đổi trạng thái nghiệp vụ.
+        // Operations modifying the aggregate happen here.
+        // For example, adding/removing OrderLine or changing business state.
     }
 }
 ```
 
-`EntityManager.lock(entity, lockMode)` áp dụng lock mode cho một entity đã được quản lý bởi EntityManager hiện tại. Vì vậy, hãy tải entity bằng context hiện tại rồi yêu cầu lock. Gọi lock trên một object detached không phải cách hợp lệ để áp dụng lock mode; JPA có thể ném `IllegalArgumentException`.
+`EntityManager.lock(entity, lockMode)` applies a lock mode to an entity already managed by the current EntityManager. Therefore, load the entity via the current context and then request the lock. Calling lock on a detached object is not a valid way to apply a lock mode; JPA may throw `IllegalArgumentException`.
 
-### Dùng lock ngay khi tải entity
+### Locking right when loading the entity
 
-Có thể yêu cầu lock mode ngay trong `find`:
+You can request the lock mode right in `find`:
 
 ```java
 PurchaseOrder order = em.find(
@@ -256,11 +256,11 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Cách này làm ý định của use case rõ từ lúc nạp entity: transaction cần kiểm tra version và yêu cầu tăng version.
+This makes the use case's intent clear as soon as the entity is loaded: the transaction needs a version check and a version increment.
 
-### Dùng lock trên JPQL query
+### Locking on a JPQL query
 
-JPA query hỗ trợ `setLockMode`:
+JPA queries support `setLockMode`:
 
 ```java
 PurchaseOrder order = em.createQuery(
@@ -272,15 +272,15 @@ PurchaseOrder order = em.createQuery(
     .getSingleResult();
 ```
 
-Nếu query trả về nhiều entity và lock mode áp dụng cho các entity được trả về, số lượng version cần cập nhật có thể tăng đáng kể. Chỉ yêu cầu force increment trên các entity mà invariant thực sự cần bảo vệ.
+If a query returns many entities and the lock mode applies to all returned entities, the number of version updates can increase substantially. Only request force increment on entities whose invariants genuinely require protection.
 
-### Phải có transaction phù hợp
+### An active transaction is required
 
-Optimistic lock mode được sử dụng trong một transaction có ranh giới rõ ràng. Hãy đặt lời gọi trong transaction đang hoạt động; ví dụ trên dùng `@Transactional`. Nếu thao tác được gọi ngoài transaction hoặc qua một môi trường persistence không hỗ trợ lock mode theo cách mong đợi, provider có thể báo lỗi hoặc semantics không đáp ứng mục tiêu.
+Optimistic lock modes are used within a clearly bounded transaction. Place the call inside an active transaction; the example above uses `@Transactional`. If the operation is invoked outside a transaction or in a persistence environment that does not support the lock mode as expected, the provider may throw an error or semantics will not fulfill the goal.
 
-## 5. Ví dụ aggregate root: thay đổi dòng đơn hàng nhưng tăng version của root
+## 5. Aggregate root example: modifying order lines while incrementing root version
 
-Giả sử `PurchaseOrder` có nhiều `OrderLine`. Root có `@Version`:
+Suppose `PurchaseOrder` has many `OrderLine`s. The root has `@Version`:
 
 ```java
 import jakarta.persistence.CascadeType;
@@ -341,7 +341,7 @@ public class PurchaseOrder {
 }
 ```
 
-Entity con:
+Child entity:
 
 ```java
 import jakarta.persistence.Entity;
@@ -382,16 +382,16 @@ public class OrderLine {
     public void changeQuantity(int quantity) {
         if (quantity <= 0) {
             throw new IllegalArgumentException(
-                "Quantity phải lớn hơn 0");
+                "Quantity must be greater than 0");
         }
         this.quantity = quantity;
     }
 }
 ```
 
-Trong mô hình này, `OrderLine.purchaseOrder` là owning side của foreign key. Thay đổi collection phía `PurchaseOrder.lines` cần đồng bộ owning side bằng helper `addLine`/`removeLine`.
+In this model, `OrderLine.purchaseOrder` is the owning side of the foreign key. Modifying the collection on `PurchaseOrder.lines` must synchronize the owning side via `addLine`/`removeLine` helpers.
 
-### Service chủ động tăng root version
+### Service explicitly incrementing the root version
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -418,7 +418,7 @@ public class PurchaseOrderService {
 
         if (order == null) {
             throw new IllegalArgumentException(
-                "PurchaseOrder không tồn tại");
+                "PurchaseOrder does not exist");
         }
 
         em.lock(
@@ -429,34 +429,34 @@ public class PurchaseOrderService {
         OrderLine line = new OrderLine(sku, quantity);
         order.addLine(line);
 
-        // Cascade PERSIST/ALL quản lý entity con theo mapping.
-        // Root version được yêu cầu tăng dù root không đổi field scalar.
+        // Cascade PERSIST/ALL manages the child entity per mapping.
+        // Root version is requested to increment even though root scalar fields did not change.
     }
 }
 ```
 
-Ở đây có hai việc riêng:
+Two distinct things happen here:
 
-1. `order.addLine(line)` thay đổi aggregate và tạo entity con.
-2. `em.lock(order, OPTIMISTIC_FORCE_INCREMENT)` yêu cầu tăng version của root, tạo điểm kiểm soát xung đột cho các transaction khác cùng thao tác trên aggregate.
+1. `order.addLine(line)` modifies the aggregate and creates the child entity.
+2. `em.lock(order, OPTIMISTIC_FORCE_INCREMENT)` requests incrementing the root version, creating a conflict checkpoint for other transactions operating on the same aggregate.
 
-Trong thực tế, có thể chọn thứ tự gọi lock trước hoặc sau khi thay đổi collection tùy luồng, nhưng nên **yêu cầu lock ngay sau khi tải root và trước khi thực hiện logic dựa trên state** để ý định concurrency rõ ràng. Quan trọng là tất cả đường ghi liên quan cùng tuân thủ giao thức này.
+In practice, you can choose whether to call lock before or after editing the collection depending on the flow, though it is good to **request the lock right after loading the root and before executing state-based logic** so concurrency intent is clear. What matters is that all related write paths follow this same protocol.
 
-### Vì sao không chỉ dựa vào version của OrderLine?
+### Why not rely solely on OrderLine's version?
 
-Nếu hai transaction cập nhật **hai OrderLine khác nhau**, mỗi dòng con có thể có version riêng và cả hai update đều hợp lệ. Nhưng aggregate có thể có invariant xuyên nhiều dòng, ví dụ:
+If two transactions update **two different OrderLines**, each child line can have its own version and both updates are valid. Yet the aggregate may have cross-line invariants, such as:
 
-- Tổng số lượng trong đơn không vượt giới hạn.
-- Tổng giá trị đơn phải nằm trong một hạn mức.
-- Chỉ được có một dòng đại diện cho một nhóm sản phẩm.
-- Không được thêm dòng khi đơn hàng đã chuyển trạng thái đóng.
-- Thay đổi một dòng phải phối hợp với trạng thái/phê duyệt của root.
+- Total quantity across the order must not exceed a limit.
+- Total order value must stay within a cap.
+- At most one line can represent a product group.
+- Lines cannot be added once the order transitions to closed status.
+- Editing a line must coordinate with root status/approval.
 
-Version của từng child chỉ bảo vệ từng child. Force increment version của root giúp các thao tác thay đổi aggregate **cùng tranh chấp trên một version chung**.
+Each child's version only protects that child. Force-incrementing the root version makes operations modifying the aggregate **contend on a single shared version**.
 
-## 6. Cơ chế phát hiện xung đột khi hai transaction cùng force increment
+## 6. Conflict detection mechanism when two transactions both force increment
 
-Giả sử row root ban đầu:
+Suppose the initial root row is:
 
 ```text
 purchase_orders:
@@ -464,9 +464,9 @@ purchase_orders:
     version = 7
 ```
 
-Hai transaction A và B cùng tải root version 7, sau đó cùng yêu cầu `OPTIMISTIC_FORCE_INCREMENT`.
+Two transactions A and B both load root version 7, and then both request `OPTIMISTIC_FORCE_INCREMENT`.
 
-Một cách hình dung SQL mà provider có thể thực hiện:
+One way to visualize the SQL the provider may execute:
 
 ```sql
 UPDATE purchase_orders
@@ -475,7 +475,7 @@ WHERE id = 501
   AND version = 7;
 ```
 
-Một transaction cập nhật được row. Transaction còn lại không còn tìm thấy row với `version = 7`, do đó provider phát hiện optimistic locking conflict.
+One transaction updates the row. The other no longer finds a row with `version = 7`, so the provider detects an optimistic locking conflict.
 
 ```mermaid
 sequenceDiagram
@@ -493,28 +493,28 @@ sequenceDiagram
     B->>DB: Rollback
 ```
 
-Sơ đồ minh họa một thứ tự thực thi có thể xảy ra. Trong thực tế, provider có thể trì hoãn version update đến flush/commit; hai transaction không nhất thiết gửi SQL đúng tại thời điểm gọi `lock`. Điều bất biến là chỉ một transaction có thể xác nhận dựa trên cùng version cũ theo giao thức optimistic locking.
+The diagram illustrates one possible execution order. In practice, the provider may defer the version update until flush/commit; the two transactions do not necessarily send SQL right at the `lock` call. The invariant is that only one transaction can validate against the same old version under the optimistic locking protocol.
 
-### Đây không phải khóa chặn
+### This is not a blocking lock
 
-Cả A và B có thể đọc cùng version và tiếp tục tính toán trong bộ nhớ. Một transaction không nhất thiết phải chờ transaction kia giải phóng row lock như với pessimistic locking. Xung đột được phát hiện khi provider thực hiện kiểm tra/cập nhật version.
+Both A and B can read the same version and continue computing in memory. One transaction does not necessarily have to wait for the other to release a row lock as with pessimistic locking. The conflict is detected when the provider performs the version check/update.
 
-Vì vậy, nếu nghiệp vụ cần ngăn transaction khác tiến vào critical section ngay từ đầu, optimistic force increment không đáp ứng cùng mục tiêu với `PESSIMISTIC_WRITE`.
+Therefore, if business requirements need to prevent other transactions from entering the critical section right from the start, optimistic force increment does not serve the same goal as `PESSIMISTIC_WRITE`.
 
-### Lỗi có thể xuất hiện ở đâu?
+### Where can the error surface?
 
-Tùy provider và thời điểm thực hiện version check, exception có thể xuất hiện khi:
+Depending on the provider and when the version check runs, the exception may occur when:
 
-- Gọi `lock` hoặc thao tác lấy lock.
-- Gọi `flush`.
-- `commit` transaction.
-- Kết thúc transaction qua Spring interceptor.
+- Calling `lock` or acquiring the lock.
+- Calling `flush`.
+- `commit`ting the transaction.
+- Exiting the transaction through a Spring interceptor.
 
-Không đặt giả định rằng dòng `em.lock(...)` luôn là nơi exception xuất hiện. Trong Spring, lỗi commit có thể xảy ra sau khi method `@Transactional` đã chạy xong phần thân.
+Do not assume the `em.lock(...)` line is always where the exception is thrown. In Spring, commit failures can happen after the `@Transactional` method body has finished running.
 
-## 7. Version có tăng ngay khi gọi lock không?
+## 7. Does version increment immediately when calling lock?
 
-Không nên dựa vào việc đọc lại field version ngay sau lời gọi `OPTIMISTIC_FORCE_INCREMENT` để kết luận version đã được tăng.
+Do not rely on reading the version field immediately after calling `OPTIMISTIC_FORCE_INCREMENT` to conclude the version has already incremented.
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, id);
@@ -523,32 +523,32 @@ Long before = order.getVersion();
 em.lock(order, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 
 Long immediatelyAfter = order.getVersion();
-// Không nên giả định giá trị ở đây luôn là before + 1.
+// Do not assume the value here is always before + 1.
 ```
 
-JPA cho phép provider thực hiện version increment ở thời điểm phù hợp trong transaction; việc tăng có thể được trì hoãn đến flush hoặc commit. Vì vậy:
+JPA allows the provider to perform the version increment at an appropriate point within the transaction; incrementing may be deferred until flush or commit. Therefore:
 
-- Không viết business logic phụ thuộc version tăng ngay tại dòng `lock`.
-- Không tự tăng field `version` để “đồng bộ” giá trị.
-- Nếu cần kiểm tra kết quả, quan sát sau khi transaction hoàn tất và tải entity trong một Persistence Context mới.
-- Exception optimistic locking cũng có thể được ném ở thời điểm flush/commit thay vì lúc yêu cầu lock.
+- Do not write business logic depending on version incrementing right at the `lock` line.
+- Do not manually increment the `version` field to "sync" the value.
+- To verify the outcome, inspect after the transaction completes and load the entity in a fresh Persistence Context.
+- Optimistic locking exceptions can also be thrown at flush/commit time rather than when requesting the lock.
 
-### Ví dụ kiểm tra sau commit
+### Example post-commit verification
 
-Một test integration có thể:
+An integration test can:
 
-1. Mở transaction và tải root.
-2. Ghi lại version hiện tại.
-3. Gọi `OPTIMISTIC_FORCE_INCREMENT`.
-4. Commit transaction.
-5. Mở EntityManager/transaction mới.
-6. Tải root và kiểm tra version đã thay đổi.
+1. Open a transaction and load the root.
+2. Record the current version.
+3. Call `OPTIMISTIC_FORCE_INCREMENT`.
+4. Commit the transaction.
+5. Open a new EntityManager/transaction.
+6. Load the root and verify the version changed.
 
-Không dùng cùng managed instance để kiểm tra dữ liệu database sau commit nếu mục tiêu là quan sát giá trị thực đã được lưu; Persistence Context có thể giữ trạng thái hiện tại và không phát SELECT mới.
+Do not use the same managed instance to inspect database values after commit if the goal is to observe the actually persisted value; the Persistence Context may hold current state without issuing a new SELECT.
 
-## 8. Dùng `find(..., LockModeType.OPTIMISTIC_FORCE_INCREMENT)`
+## 8. Using `find(..., LockModeType.OPTIMISTIC_FORCE_INCREMENT)`
 
-Nếu ngay khi bắt đầu use case đã biết phải tăng version, có thể dùng overload của `find`:
+If you know right at the start of a use case that version must increment, you can use the `find` overload:
 
 ```java
 @Transactional
@@ -560,24 +560,24 @@ public void changeOrderContents(Long orderId) {
     );
 
     if (order == null) {
-        throw new IllegalArgumentException("Order không tồn tại");
+        throw new IllegalArgumentException("Order does not exist");
     }
 
-    // Kiểm tra state và thay đổi aggregate.
+    // Check state and modify aggregate.
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- Lock policy xuất hiện cùng lúc entity được tải.
-- Caller dễ nhận ra use case này tham gia version protocol.
-- Tránh một đoạn code tải entity rồi quên yêu cầu force increment.
+- Lock policy appears right when the entity is loaded.
+- Callers can easily see this use case participates in the version protocol.
+- Avoids loading an entity and forgetting to request force increment.
 
-Nếu chỉ một số nhánh nghiệp vụ cần tăng version, gọi `em.lock` ở nhánh tương ứng có thể thể hiện ý định tốt hơn.
+If only certain business branches need the version incremented, calling `em.lock` in those branches may express intent better.
 
-## 9. Dùng JPQL query với lock mode
+## 9. Using JPQL queries with a lock mode
 
-JPA hỗ trợ áp dụng lock mode cho SELECT query:
+JPA supports applying a lock mode to a SELECT query:
 
 ```java
 TypedQuery<PurchaseOrder> query = em.createQuery(
@@ -591,18 +591,18 @@ PurchaseOrder order = query
     .getSingleResult();
 ```
 
-Một số lưu ý:
+Some points to note:
 
-- Lock mode được áp dụng cho entity được query trả về theo semantics của JPA.
-- Không phải mọi query shape hoặc projection đều hỗ trợ entity locking theo cùng cách; dùng query trả entity phù hợp.
-- Nếu query trả nhiều root, mỗi entity được khóa có thể làm tăng version và tăng xung đột.
-- Không áp dụng force increment cho một danh sách lớn chỉ để “đảm bảo cache mới”; đây là concurrency policy có tác động ghi thực sự.
+- The lock mode applies to the entity returned by the query per JPA semantics.
+- Not every query shape or projection supports entity locking the same way; use queries returning appropriate entities.
+- If a query returns multiple roots, each locked entity can increment its version and increase conflicts.
+- Do not apply force increment to a large list just to "ensure fresh cache"; this is a concurrency policy with actual write impact.
 
-## 10. Spring Data JPA: khai báo `@Lock` ở repository
+## 10. Spring Data JPA: declaring `@Lock` on a repository
 
-Spring Data JPA cung cấp annotation `org.springframework.data.jpa.repository.Lock` để gắn lock mode cho query method.
+Spring Data JPA provides `org.springframework.data.jpa.repository.Lock` to attach a lock mode to a query method.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Optional;
@@ -643,41 +643,41 @@ public class PurchaseOrderApplicationService {
         PurchaseOrder order = orders
             .findAndForceIncrementVersion(orderId)
             .orElseThrow(() ->
-                new IllegalArgumentException("Order không tồn tại"));
+                new IllegalArgumentException("Order does not exist"));
 
         order.addLine(new OrderLine(sku, quantity));
     }
 }
 ```
 
-Ở đây `@Lock` chỉ định lock mode cho repository query. Service vẫn cần transaction boundary để toàn bộ thao tác được quản lý nhất quán.
+Here `@Lock` specifies the lock mode for the repository query. The service still needs a transaction boundary so the entire operation is managed consistently.
 
-### Dùng derived query method
+### Using derived query methods
 
-Spring Data cũng có thể gắn `@Lock` lên method query derivation nếu method được hỗ trợ:
+Spring Data can also attach `@Lock` to query-derivation methods if supported:
 
 ```java
 @Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
 Optional<PurchaseOrder> findById(Long id);
 ```
 
-Tuy nhiên, repository đã kế thừa `findById` từ `JpaRepository`; nếu cần tùy biến method kế thừa, kiểm tra quy tắc override và cách Spring Data áp dụng annotation trong phiên bản đang dùng. Một method riêng như `findAndForceIncrementVersion` giúp ý nghĩa rõ ràng hơn và tránh người đọc nhầm mọi thao tác tìm ID đều tăng version.
+However, the repository already inherits `findById` from `JpaRepository`; if customizing an inherited method, verify override rules and how Spring Data applies annotations in your version. A dedicated method like `findAndForceIncrementVersion` makes intent clearer and prevents readers from assuming every find-by-ID operation increments versions.
 
-## 11. Force increment để bảo vệ invariant của aggregate root
+## 11. Force increment to protect aggregate root invariants
 
-Một aggregate có thể bao gồm nhiều entity và collection. Các invariant thường nằm ở cấp root, trong khi SQL update lại xảy ra ở child.
+An aggregate can contain multiple entities and collections. Invariants often live at the root level, whereas SQL updates happen on children.
 
-Ví dụ `ShoppingCart` có các `CartLine`. Quy tắc nghiệp vụ: tổng số lượng không vượt 20.
+For example, `ShoppingCart` has `CartLine`s. Business rule: total quantity must not exceed 20.
 
-Hai transaction:
+Two transactions:
 
-- A đọc tổng hiện tại là 12 và thêm 5.
-- B cũng đọc tổng 12 và thêm 6.
-- Nếu mỗi transaction chỉ thêm child row độc lập, cả hai có thể nghĩ điều kiện còn hợp lệ; kết quả 23 vi phạm giới hạn.
+- A reads current total of 12 and adds 5.
+- B also reads total of 12 and adds 6.
+- If each transaction merely inserts a child row independently, both think the condition holds; the resulting 23 violates the cap.
 
-Nếu cả hai thao tác đều force increment version của `ShoppingCart`, chỉ một transaction có thể commit dựa trên version cũ. Transaction còn lại phải rollback, tải state mới và tính lại tổng.
+If both operations force-increment `ShoppingCart`'s version, only one transaction can commit against the old version. The other must roll back, load fresh state, and recompute the total.
 
-### Ví dụ
+### Example
 
 ```java
 @Entity
@@ -701,7 +701,7 @@ public class ShoppingCart {
     public void addLine(CartLine line) {
         if (totalQuantity() + line.getQuantity() > 20) {
             throw new IllegalStateException(
-                "Giỏ hàng vượt quá 20 sản phẩm");
+                "Cart exceeds 20 items");
         }
         lines.add(line);
         line.setCart(this);
@@ -721,24 +721,24 @@ public void addCartLine(Long cartId, CartLine line) {
     );
 
     if (cart == null) {
-        throw new IllegalArgumentException("Cart không tồn tại");
+        throw new IllegalArgumentException("Cart does not exist");
     }
 
     cart.addLine(line);
 }
 ```
 
-Kết quả: version root là điểm tranh chấp chung. Nếu A commit trước, B gặp optimistic lock conflict. Khi retry B trong transaction mới, B đọc lại tổng đã tăng và có thể nhận lỗi vượt giới hạn.
+Result: the root version becomes the shared contention point. If A commits first, B hits an optimistic lock conflict. When B retries in a new transaction, B reads the increased total and can receive the limit-exceeded error.
 
-**Điều kiện bắt buộc:** mọi luồng ghi có thể làm thay đổi invariant phải tuân thủ cùng giao thức. Nếu một batch job, native SQL hoặc service khác chèn `CartLine` mà không kiểm tra/increment version root, cơ chế này không bảo vệ được invariant khỏi đường ghi đó.
+**Mandatory condition:** all write paths capable of affecting the invariant must follow the same protocol. If a batch job, native SQL, or another service inserts a `CartLine` without checking/incrementing the root version, this mechanism cannot protect the invariant from that write path.
 
-### Force increment không tự tính lại business rule
+### Force increment does not automatically recompute business rules
 
-Version conflict chỉ cho biết dữ liệu đã thay đổi từ phiên bản transaction đọc. Nó không tự động chạy lại `totalQuantity()` hoặc quyết định có được thêm dòng hay không. Ứng dụng phải rollback, tải state mới và **thực hiện lại toàn bộ kiểm tra nghiệp vụ**.
+A version conflict only tells you that data changed since the transaction read it. It does not automatically re-run `totalQuantity()` or decide whether the line can be added. The application must roll back, load the fresh state, and **re-run all business checks**.
 
-## 12. Kết hợp version root và version child
+## 12. Combining root version and child version
 
-Một hệ thống có thể version cả root và child:
+A system can version both root and child:
 
 ```java
 @Entity
@@ -754,30 +754,30 @@ public class OrderLine {
 }
 ```
 
-Lợi ích:
+Benefits:
 
-- `OrderLine.version` bảo vệ cập nhật đồng thời cùng một dòng.
-- `PurchaseOrder.version` bảo vệ các thay đổi aggregate cần phối hợp trên root.
+- `OrderLine.version` protects concurrent updates to the same line.
+- `PurchaseOrder.version` protects aggregate changes needing coordination at the root.
 
-Hai version giải quyết hai phạm vi khác nhau. Nếu hai transaction sửa hai dòng con khác nhau nhưng cùng phải tuân thủ invariant chung, version của từng child không đủ; force increment root giúp chúng tranh chấp cùng một điểm kiểm soát.
+The two versions protect different scopes. If two transactions edit two different child lines that must still satisfy a shared invariant, per-child versions are insufficient; force-incrementing the root makes them contend at a single checkpoint.
 
-Ngược lại, nếu chỉ cần bảo vệ từng dòng con và không có invariant xuyên dòng, ép mọi cập nhật phải increment root có thể tạo contention không cần thiết.
+Conversely, if you only need to protect individual child rows and have no cross-line invariant, forcing every update to increment the root can create unnecessary contention.
 
-### Có nên tăng version root cho mọi thay đổi child?
+### Should every child change increment the root version?
 
-Chỉ khi đó là chính sách nhất quán của aggregate. Một aggregate lớn với hàng nghìn child có thể trở thành điểm nóng nếu mọi thao tác đều increment cùng một root version. Khi đó cần cân nhắc:
+Only when that is the aggregate's consistency policy. A large aggregate with thousands of children can become a hotspot if every operation increments the same root version. In that case, consider:
 
-- Chia aggregate theo ranh giới consistency thực tế.
-- Chỉ force increment với những use case tác động invariant xuyên nhiều entity.
-- Dùng locking/constraint ở cấp database cho quy tắc phù hợp.
-- Chuyển một số thao tác thành command có tính nguyên tử ở database.
-- Đo tần suất conflict và retry thực tế.
+- Splitting the aggregate along actual consistency boundaries.
+- Force-incrementing only for use cases affecting cross-entity invariants.
+- Using database-level locking/constraints for suitable rules.
+- Turning some operations into atomic database commands.
+- Measuring actual conflict and retry rates.
 
-Force increment là công cụ tạo **một điểm kiểm soát đồng thời**, nhưng điểm kiểm soát tập trung cũng có thể giới hạn throughput.
+Force increment is a tool for creating **a single concurrency checkpoint**, yet a centralized checkpoint can also limit throughput.
 
-## 13. Optimistic force increment không thay thế validation và database constraint
+## 13. Optimistic force increment does not replace validation and database constraints
 
-Giả sử một đơn hàng không được có hai dòng trùng SKU. Có thể kiểm tra trong Java:
+Suppose an order cannot have two lines with the same SKU. You can check in Java:
 
 ```java
 if (order.containsSku(sku)) {
@@ -785,16 +785,16 @@ if (order.containsSku(sku)) {
 }
 ```
 
-Nhưng hai transaction cùng kiểm tra “chưa có SKU này” rồi cùng insert vẫn có thể tạo race condition nếu không có cơ chế đồng bộ phù hợp.
+Yet two transactions both checking "this SKU is not present yet" and both inserting can still race without proper synchronization.
 
-Các công cụ bổ sung:
+Complementary tools:
 
-- `OPTIMISTIC_FORCE_INCREMENT` trên root để các transaction tuân thủ cùng version protocol xung đột với nhau.
-- Unique constraint ở database trên cặp cột nghiệp vụ thích hợp để chặn duplicate từ mọi đường ghi.
-- Validation trong domain để trả lỗi dễ hiểu.
-- Locking hoặc câu SQL atomic nếu invariant đòi hỏi.
+- `OPTIMISTIC_FORCE_INCREMENT` on the root so transactions following the same version protocol conflict with each other.
+- A database unique constraint on the appropriate business columns to block duplicates from any write path.
+- Domain validation to return clear errors.
+- Locking or atomic SQL if invariants require it.
 
-Ví dụ unique constraint:
+Unique constraint example:
 
 ```sql
 ALTER TABLE order_lines
@@ -802,15 +802,15 @@ ADD CONSTRAINT uk_order_line_sku
 UNIQUE (purchase_order_id, sku);
 ```
 
-Constraint trên phù hợp nếu domain cho phép mỗi SKU chỉ có một dòng trong một đơn. Nếu một SKU được phép xuất hiện nhiều dòng với cấu hình khác nhau, constraint phải phản ánh khóa nghiệp vụ thực tế, không sao chép ví dụ một cách máy móc.
+This constraint fits if the domain allows at most one line per SKU in an order. If a SKU may appear on multiple lines with different configurations, the constraint must reflect the true business key rather than copying the example mechanically.
 
-**Force increment không thay thế unique constraint.** Nó điều phối các writer tham gia cùng giao thức; database constraint bảo vệ dữ liệu ở tầng lưu trữ.
+**Force increment does not replace unique constraints.** It coordinates writers participating in the same protocol; database constraints protect data at the storage layer.
 
-## 14. Tăng version chủ động và dữ liệu detached/API concurrency token
+## 14. Forced version increment and detached data / API concurrency tokens
 
-Một API có thể trả version của root để client gửi lại khi thực hiện thao tác tiếp theo.
+An API can return the root's version for the client to send back on the next operation.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -822,9 +822,9 @@ Ví dụ response:
 }
 ```
 
-Client giữ version 7. Trong lúc đó một thao tác khác thêm dòng và force increment root lên version 8. Client cũ gửi command dựa trên version 7.
+The client holds version 7. Meanwhile, another operation adds a line and force-increments the root to version 8. The stale client sends a command based on version 7.
 
-Server có thể dùng version để từ chối command stale, thông qua optimistic lock hoặc kiểm tra version đầu vào:
+The server can use the version to reject stale commands via optimistic locking or input version validation:
 
 ```java
 @Transactional
@@ -840,7 +840,7 @@ public void updateOrder(
     );
 
     if (order == null) {
-        throw new IllegalArgumentException("Order không tồn tại");
+        throw new IllegalArgumentException("Order does not exist");
     }
 
     if (!order.getVersion().equals(expectedVersion)) {
@@ -851,15 +851,15 @@ public void updateOrder(
 }
 ```
 
-Trong code thực tế, phải xác định lúc nào provider cập nhật field version và cách so sánh version mà client gửi. Một cách phổ biến là so expected version với version đã đọc **trước khi thay đổi**, sau đó để provider thực hiện kiểm tra/increment khi flush/commit. Không tự sửa version để làm cho điều kiện khớp.
+In real code, you must determine when the provider updates the version field and how to compare the client-supplied version. A common pattern is comparing expected version against the version read **before modifications**, then letting the provider check/increment at flush/commit. Never manually alter the version to make the check pass.
 
-Version token hữu ích cho API, nhưng không thay thế authorization. Client không được phép sửa một đơn hàng chỉ vì biết đúng version; server vẫn phải xác minh quyền truy cập và tenant.
+Version tokens are useful for APIs, but they do not replace authorization. A client is not permitted to edit an order merely because it knows the right version; the server must still verify access rights and tenant ownership.
 
-## 15. `OPTIMISTIC_FORCE_INCREMENT` và `@Version` trên entity không versioned
+## 15. `OPTIMISTIC_FORCE_INCREMENT` and `@Version` on unversioned entities
 
-Optimistic lock mode dựa trên version attribute. Entity cần có `@Version` hợp lệ để provider thực hiện cơ chế theo chuẩn.
+Optimistic lock modes rely on a version attribute. An entity needs a valid `@Version` for the provider to execute the standard mechanism.
 
-Ví dụ entity không version:
+Unversioned entity example:
 
 ```java
 @Entity
@@ -872,81 +872,81 @@ public class LegacyRecord {
 }
 ```
 
-Không nên gọi:
+Do not call:
 
 ```java
 em.lock(record, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 ```
 
-và kỳ vọng Hibernate tự tạo một bộ đếm version cho entity. Nếu entity không versioned, yêu cầu optimistic locking có thể dẫn đến `PersistenceException`/lỗi provider theo quy tắc API.
+and expect Hibernate to synthesize a version counter for the entity. If an entity is unversioned, requesting optimistic locking can result in `PersistenceException`/provider errors per API rules.
 
-Hãy bổ sung `@Version` và migration cột version nếu muốn sử dụng chiến lược này. Nếu không thể thay đổi schema, cân nhắc giải pháp concurrency khác như pessimistic lock, constraint hoặc cơ chế kiểm soát chuyên biệt ở database.
+Add `@Version` and migrate the version column if you want to use this strategy. If the schema cannot be changed, consider other concurrency solutions such as pessimistic locks, constraints, or dedicated database controls.
 
-### Cột version phải do provider quản lý
+### The version column must be provider-managed
 
-Ví dụ DDL:
+DDL example:
 
 ```sql
 ALTER TABLE purchase_orders
 ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
 ```
 
-Đây chỉ là migration minh họa. Khi thêm version vào bảng có dữ liệu hiện tại, cần kiểm tra default, backfill, kiểu cột và cách Hibernate validate schema. Không tự thêm cột version trong Java mà bỏ qua schema production.
+This is only an illustrative migration. When adding a version to a table with existing data, verify defaults, backfill, column type, and how Hibernate validates the schema. Do not add a version field in Java while neglecting the production schema.
 
-## 16. Khi nào force increment có thể làm tăng contention?
+## 16. When can force increment increase contention?
 
-Giả sử một `Project` có 5.000 task. Nếu mọi lần đổi trạng thái một task đều force increment `Project.version`, 100 transaction cùng cập nhật task khác nhau vẫn tranh chấp một version duy nhất.
+Suppose a `Project` has 5,000 tasks. If every status change on a task force-increments `Project.version`, 100 transactions updating different tasks still contend on a single version.
 
-Hệ quả:
+Consequences:
 
-- Nhiều transaction đọc cùng version cũ.
-- Một số transaction commit thành công, số còn lại rollback.
-- Retry tăng tải database và có thể làm tăng latency.
-- Một root version trở thành điểm nghẽn dù các child row khác nhau.
+- Many transactions read the same old version.
+- Some commit, while the rest roll back.
+- Retries increase database load and can increase latency.
+- A single root version becomes a bottleneck despite distinct child rows.
 
-### Chọn phạm vi bảo vệ đúng
+### Choosing the right protection scope
 
-| Tình huống | Lựa chọn thường phù hợp |
+| Scenario | Typically suitable choice |
 | --- | --- |
-| Hai người sửa cùng một entity | `@Version` tự động khi cập nhật |
-| Hai thao tác khác nhau trên cùng aggregate có invariant chung | Cân nhắc force increment root |
-| Nhiều child độc lập, không có invariant xuyên child | Version từng child có thể đủ |
-| Cần chặn transaction khác ngay khi vào critical section | Cân nhắc `PESSIMISTIC_WRITE` |
-| Quy tắc duy nhất trên cột/cặp cột | Database unique constraint |
-| Thay đổi dữ liệu bằng bulk/native SQL | Cơ chế version/constraint phải được xử lý rõ trong SQL hoặc workflow |
+| Two users editing the same entity | Automatic `@Version` on update |
+| Two different operations on the same aggregate with shared invariant | Consider root force increment |
+| Many independent children without cross-child invariants | Per-child version may suffice |
+| Need to block other transactions upon entering critical section | Consider `PESSIMISTIC_WRITE` |
+| Uniqueness rule on column/column pair | Database unique constraint |
+| Modifying data via bulk/native SQL | Version/constraint mechanism must be handled explicitly in SQL or workflow |
 
-Đừng dùng force increment chỉ để làm version “tăng đều” cho đẹp log. Mỗi lần tăng tạo một xung đột có thể quan sát được đối với transaction đang dựa trên version cũ.
+Do not use force increment just to make versions "increment uniformly" for prettier logs. Every increment creates an observable conflict for transactions relying on the previous version.
 
-## 17. Xử lý optimistic lock exception đúng cách
+## 17. Handling optimistic lock exceptions properly
 
-Các lỗi có thể gặp gồm:
+Possible errors include:
 
-- `jakarta.persistence.OptimisticLockException` ở tầng JPA.
-- `org.hibernate.StaleObjectStateException` hoặc loại stale-state tương ứng ở tầng Hibernate.
-- `ObjectOptimisticLockingFailureException` trong tích hợp Spring, tùy đường chuyển đổi exception.
-- Lỗi có thể xuất hiện khi flush/commit chứ không chỉ tại lời gọi lock.
+- `jakarta.persistence.OptimisticLockException` at the JPA layer.
+- `org.hibernate.StaleObjectStateException` or equivalent stale-state types at the Hibernate layer.
+- `ObjectOptimisticLockingFailureException` in Spring integration, depending on exception translation.
+- Errors may appear at flush/commit rather than only at the lock call.
 
-Khi xung đột xảy ra, transaction hiện tại thường được đánh dấu rollback-only hoặc không thể tiếp tục theo cách bình thường. **Không bắt exception rồi tiếp tục sửa entity trong cùng Persistence Context như chưa có gì xảy ra.**
+When a conflict happens, the current transaction is usually marked rollback-only or cannot proceed normally. **Do not catch the exception and keep modifying entities in the same Persistence Context as if nothing happened.**
 
-### Quy trình xử lý
+### Handling workflow
 
-1. Để transaction hiện tại rollback.
-2. Kết thúc/đóng Persistence Context thuộc unit of work đó.
-3. Nếu use case có thể retry, mở transaction mới.
-4. Đọc lại root và child state mới nhất có thể nhìn thấy.
-5. Chạy lại validation và business rule.
-6. Thực hiện command một lần nữa nếu vẫn hợp lệ.
-7. Giới hạn số lần retry và có backoff phù hợp.
+1. Let the current transaction roll back.
+2. End/close the Persistence Context belonging to that unit of work.
+3. If the use case is retryable, open a new transaction.
+4. Reload the latest visible root and child state.
+5. Re-run validation and business rules.
+6. Execute the command again if still valid.
+7. Bound the retry count and apply appropriate backoff.
 
-### Vì sao không retry đúng câu SQL cũ?
+### Why not retry just the old SQL statement?
 
-Giả sử transaction A và B cùng thêm dòng để tổng số lượng không vượt 20. A commit trước. Nếu B chỉ thử lại thao tác tăng version mà không tải lại danh sách dòng và tính lại tổng, B vẫn dùng kết quả tính toán từ state cũ. Version check mới có thể thành công trong một lần thử sau, nhưng invariant vẫn có thể bị vi phạm nếu logic không chạy lại.
+Suppose transactions A and B both add a line subject to a total quantity cap of 20. A commits first. If B only retries the version-increment operation without reloading the line list and recomputing the total, B still uses the computation from stale state. The new version check might succeed on a later attempt, yet the invariant can still be violated if the logic is not re-executed.
 
-**Retry phải bao trùm toàn bộ quyết định nghiệp vụ**, không chỉ câu update version.
+**Retries must encompass the entire business decision**, not just the version-update statement.
 
-### Ví dụ retry ở boundary ngoài
+### Example retry at an outer boundary
 
-Một coordinator không giữ transaction qua các lần thử:
+A coordinator that does not hold a transaction across attempts:
 
 ```java
 @Service
@@ -973,7 +973,7 @@ public class OrderRetryCoordinator {
                 if (attempt == maxAttempts) {
                     throw ex;
                 }
-                // Backoff có giới hạn có thể được thêm tại đây.
+                // Bounded backoff can be added here.
             }
         }
     }
@@ -984,17 +984,17 @@ public class OrderAttemptService {
 
     @Transactional
     public void addLine(Long orderId, String sku, int quantity) {
-        // Mỗi lần gọi qua Spring proxy tạo unit of work mới.
-        // Load lại root, force increment, kiểm tra và sửa.
+        // Each call through the Spring proxy creates a new unit of work.
+        // Reload root, force increment, validate, and edit.
     }
 }
 ```
 
-Ví dụ minh họa cách đặt retry ngoài transaction method. Cần bảo đảm `OrderAttemptService` là bean riêng để lời gọi đi qua proxy, và exception được Spring chuyển đổi đúng kiểu mà coordinator bắt. Trong hệ thống thật, nên có backoff/jitter và phân loại lỗi để không retry mọi exception.
+This example illustrates placing retry logic outside the transactional method. Ensure `OrderAttemptService` is a separate bean so calls go through the proxy, and that Spring translates exceptions to the type caught by the coordinator. In real systems, add backoff/jitter and error classification so you do not retry every exception.
 
-## 18. Kết hợp với `PESSIMISTIC_FORCE_INCREMENT` và `PESSIMISTIC_WRITE`
+## 18. Combining with `PESSIMISTIC_FORCE_INCREMENT` and `PESSIMISTIC_WRITE`
 
-Đôi khi optimistic conflict quá thường xuyên hoặc use case cần ngăn các transaction khác đọc/ghi theo cách nhất định trong lúc critical section diễn ra.
+Sometimes optimistic conflicts occur too frequently, or a use case needs to prevent other transactions from reading/writing in a certain way while a critical section runs.
 
 ### `PESSIMISTIC_WRITE`
 
@@ -1006,7 +1006,7 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Provider yêu cầu database áp dụng pessimistic write lock theo khả năng dialect/database. Transaction khác có thể phải chờ, timeout hoặc gặp deadlock tùy tình huống.
+The provider asks the database to apply a pessimistic write lock per dialect/database capabilities. Other transactions may wait, time out, or encounter deadlocks depending on the situation.
 
 ### `PESSIMISTIC_FORCE_INCREMENT`
 
@@ -1018,36 +1018,36 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Mode này kết hợp pessimistic locking với yêu cầu tăng version của entity versioned.
+This mode combines pessimistic locking with requesting a version increment on a versioned entity.
 
-### Chọn theo mục tiêu
+### Choosing by goal
 
-- **Muốn phát hiện có ai đó thay đổi kể từ lúc đọc:** `OPTIMISTIC`.
-- **Muốn buộc version tăng để các transaction cùng aggregate xung đột:** `OPTIMISTIC_FORCE_INCREMENT`.
-- **Muốn giữ lock database trong critical section:** `PESSIMISTIC_WRITE`.
-- **Muốn pessimistic lock đồng thời tăng version:** `PESSIMISTIC_FORCE_INCREMENT`.
+- **Want to detect if someone changed the row since read:** `OPTIMISTIC`.
+- **Want to force version increment so same-aggregate transactions conflict:** `OPTIMISTIC_FORCE_INCREMENT`.
+- **Want to hold a database lock during the critical section:** `PESSIMISTIC_WRITE`.
+- **Want a pessimistic lock while also incrementing version:** `PESSIMISTIC_FORCE_INCREMENT`.
 
-Pessimistic locking có thể giảm số lần retry nhưng tăng thời gian giữ lock, nguy cơ deadlock và phụ thuộc database. Không chuyển sang pessimistic chỉ vì thấy một optimistic exception; trước hết cần đo conflict rate và xác định invariant.
+Pessimistic locking can reduce retries, but it increases lock hold duration, deadlock risk, and database dependency. Do not switch to pessimistic locking merely after seeing one optimistic exception; first measure conflict rates and define invariants.
 
-## 19. Những điểm cần chú ý khi dùng với collection và association
+## 19. Points of attention with collections and associations
 
-Force increment root hữu ích khi thay đổi association hoặc child là một phần của aggregate. Tuy nhiên, cần hiểu mapping:
+Root force increment is useful when association or child edits are part of an aggregate. However, you must understand the mapping:
 
-- Với `@OneToMany(mappedBy = "...")`, child thường sở hữu foreign key; thay đổi child có thể phát SQL trên bảng child.
-- Với `@ManyToMany`, thay đổi join table có thể không giống cập nhật field scalar của root.
-- Với `@ElementCollection`, collection table được quản lý theo owner; version behavior cần được kiểm chứng theo mapping/provider.
-- Với child entity có `@Version` riêng, root version và child version bảo vệ những phạm vi khác nhau.
-- `CascadeType.ALL` và `orphanRemoval` quyết định lifecycle, không tự thay thế version protocol.
+- With `@OneToMany(mappedBy = "...")`, the child usually owns the foreign key; child changes may emit SQL on the child table.
+- With `@ManyToMany`, modifying the join table differs from updating a scalar field on the root.
+- With `@ElementCollection`, the collection table is managed by the owner; version behavior must be verified per mapping/provider.
+- When child entities have their own `@Version`, root version and child version protect different scopes.
+- `CascadeType.ALL` and `orphanRemoval` govern lifecycle, not the version protocol.
 
-Nếu business invariant yêu cầu “mọi thay đổi association đều thay đổi version root”, hãy gọi force increment trên root trong use case tương ứng và kiểm tra mọi đường ghi. Không suy ra quy tắc này chỉ từ việc field Java là `List` hay `Set`.
+If a business invariant requires "every association change alters the root version," invoke force increment on the root in the relevant use cases and check all write paths. Never infer this rule merely from a Java field being a `List` or `Set`.
 
-### Có nên dùng `OPTIMISTIC_FORCE_INCREMENT` với `@ManyToMany`?
+### Should `OPTIMISTIC_FORCE_INCREMENT` be used with `@ManyToMany`?
 
-Có thể áp dụng cho entity versioned được khóa, nhưng hãy xác định root nào thực sự sở hữu nghiệp vụ. Một `Tag` có thể được nhiều `Article` dùng chung; thay đổi quan hệ của một article không nhất thiết phải tăng version của mọi tag hoặc article khác. Chọn đúng entity root và ranh giới aggregate trước khi thêm lock mode.
+It can be applied to a locked versioned entity, but determine which root truly owns the business concern. A `Tag` may be shared by many `Article`s; changing one article's tags does not necessarily have to increment the version of every tag or other article. Select the right root entity and aggregate boundary before adding lock modes.
 
-## 20. Force increment và bulk update/native SQL
+## 20. Force increment and bulk updates / native SQL
 
-Các câu bulk JPQL/SQL không đi qua dirty checking từng entity theo cách thông thường. Nếu có đường ghi ngoài Hibernate:
+Bulk JPQL/SQL statements bypass standard per-entity dirty checking. If there is a write path outside Hibernate:
 
 ```sql
 UPDATE order_lines
@@ -1055,16 +1055,16 @@ SET quantity = 4
 WHERE id = 900;
 ```
 
-database không tự biết cần tăng `purchase_orders.version` trừ khi SQL, trigger hoặc workflow được thiết kế như vậy.
+the database does not automatically know to increment `purchase_orders.version` unless SQL, triggers, or the workflow are designed to do so.
 
-Nếu invariant dựa trên root version, mọi writer cần tuân thủ:
+If an invariant relies on the root version, all writers must comply:
 
-- Thao tác qua Hibernate gọi `OPTIMISTIC_FORCE_INCREMENT`.
-- Bulk JPQL/native SQL có thể cần cập nhật root version một cách tường minh và kiểm tra version cũ.
-- Stored procedure cần thực thi cùng quy tắc concurrency.
-- Job import và service khác phải theo protocol hoặc dùng cơ chế database bảo vệ invariant.
+- Hibernate operations invoke `OPTIMISTIC_FORCE_INCREMENT`.
+- Bulk JPQL/native SQL may need to update the root version explicitly and check the old version.
+- Stored procedures must enforce the same concurrency rules.
+- Import jobs and other services must follow the protocol or use database mechanisms to protect invariants.
 
-Ví dụ SQL tường minh minh họa compare-and-increment:
+Illustrative explicit SQL for compare-and-increment:
 
 ```sql
 UPDATE purchase_orders
@@ -1073,49 +1073,49 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Ứng dụng phải kiểm tra số dòng cập nhật. Nếu số dòng là 0, root không còn ở version mong đợi hoặc không tồn tại; xử lý như conflict/not found theo ngữ cảnh.
+The application must check the updated row count. If the count is 0, the root is no longer at the expected version or does not exist; handle as conflict/not found per context.
 
-**Không cập nhật version trực tiếp bằng native SQL rồi tiếp tục dùng entity managed cũ** mà không đồng bộ Persistence Context. Entity có thể giữ version cũ và lần flush sau gặp optimistic conflict. Cần refresh/clear hoặc kết thúc context theo workflow phù hợp.
+**Do not update version directly with native SQL and then keep using an old managed entity** without synchronizing the Persistence Context. The entity may retain the old version and hit an optimistic conflict on the next flush. Refresh/clear or close the context according to the appropriate workflow.
 
-## 21. Lock scope: force increment root không tự khóa toàn bộ object graph
+## 21. Lock scope: root force increment does not automatically lock the entire object graph
 
-JPA có khái niệm lock scope cho một số lock mode, nhưng không nên hiểu `OPTIMISTIC_FORCE_INCREMENT` như lệnh khóa đệ quy mọi entity con trong aggregate.
+JPA defines a lock scope concept for some lock modes, but `OPTIMISTIC_FORCE_INCREMENT` should not be thought of as recursively locking every child entity in an aggregate.
 
-Force increment trên root tác động vào version của **entity được yêu cầu lock**. Nếu cần kiểm tra version của child hoặc bảo vệ child độc lập, phải cấu hình/thực hiện lock tương ứng cho child. Nếu invariant xuyên aggregate, root version là điểm đồng bộ do tất cả writer chủ động tham gia.
+Force increment on the root affects the version of **the entity requested to be locked**. If you need to check child versions or protect children independently, configure/apply corresponding locks to the children. If an invariant spans the aggregate, the root version serves as the synchronization point actively joined by all writers.
 
-Ví dụ:
+Example:
 
 ```java
 em.lock(order, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 ```
 
-không có nghĩa mọi `OrderLine.version` đều tự tăng. Hãy giữ rõ ranh giới:
+does not mean every `OrderLine.version` increments automatically. Keep boundaries clear:
 
 ```text
-PurchaseOrder.version -> bảo vệ quyết định cấp aggregate
-OrderLine.version     -> bảo vệ cập nhật từng dòng
-Database constraints  -> bảo vệ quy tắc ở tầng lưu trữ
+PurchaseOrder.version -> protects aggregate-level decisions
+OrderLine.version     -> protects per-line updates
+Database constraints  -> protect storage-layer rules
 ```
 
-Mỗi lớp giải quyết một loại xung đột khác nhau.
+Each layer addresses a different class of conflicts.
 
-## 22. Kiểm thử hai transaction đồng thời
+## 22. Testing two concurrent transactions
 
-Một bài kiểm thử integration nên dùng hai EntityManager/transaction độc lập và một database có hỗ trợ concurrency thực tế. Không kiểm thử force increment bằng cách gọi hai lần trong cùng Persistence Context, vì L1 identity sẽ khiến cả hai thao tác không đại diện cho hai transaction độc lập.
+An integration test should use two independent EntityManagers/transactions and a database with real concurrency support. Do not test force increment by calling twice inside the same Persistence Context, as L1 identity prevents the two operations from representing two independent transactions.
 
-### Kịch bản kiểm thử khái niệm
+### Conceptual test scenario
 
-1. Tạo `PurchaseOrder` có version 3 và commit.
-2. Mở EntityManager A và B.
-3. A tải root version 3.
-4. B tải root version 3.
-5. Cả A và B yêu cầu `OPTIMISTIC_FORCE_INCREMENT`.
-6. A thay đổi aggregate và commit.
-7. B thử commit dựa trên version cũ.
-8. B phải nhận optimistic locking conflict ở thời điểm provider kiểm tra version.
-9. Mở context mới, xác nhận version root đã tăng một lần theo transaction thành công.
+1. Create `PurchaseOrder` with version 3 and commit.
+2. Open EntityManagers A and B.
+3. A loads root version 3.
+4. B loads root version 3.
+5. Both A and B request `OPTIMISTIC_FORCE_INCREMENT`.
+6. A modifies the aggregate and commits.
+7. B attempts to commit based on the old version.
+8. B must receive an optimistic locking conflict when the provider checks version.
+9. Open a new context and verify the root version incremented once from the winning transaction.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 sequenceDiagram
@@ -1137,24 +1137,24 @@ sequenceDiagram
     B->>DB: Rollback
 ```
 
-Trong test, exception có thể xuất hiện ở `flush` hoặc `commit`; không hard-code assertion rằng nó phải xảy ra ngay tại `em.lock`. Sau khi rollback B, đóng context B và xác nhận dữ liệu trong context mới.
+In the test, the exception may occur at `flush` or `commit`; do not hardcode an assertion that it must throw right at `em.lock`. After rolling back B, close context B and verify data in a fresh context.
 
-### Vì sao test phải dùng hai transaction thực?
+### Why must tests use two real transactions?
 
-Optimistic locking là bài toán concurrency ở database. Một unit test thuần Java với hai object mới chỉ kiểm tra `equals` hoặc business logic; nó không chứng minh version predicate được thực thi đúng.
+Optimistic locking is a database concurrency problem. A pure Java unit test with two new objects only checks `equals` or business logic; it does not prove the version predicate executes properly.
 
-Dùng Testcontainers hoặc database integration tương thích với production nếu cần kiểm chứng dialect/locking behavior. H2 có thể hữu ích cho một số test nhưng không thay thế việc xác minh hành vi concurrency trên database triển khai.
+Use Testcontainers or a production-compatible integration database when verifying dialect/locking behavior. H2 can be useful for some tests, but does not replace verifying concurrency behavior on the deployed database.
 
-## 23. Quan sát SQL và version qua log
+## 23. Observing SQL and version via logs
 
-Bật log SQL Hibernate trong môi trường phát triển để thấy câu UPDATE version. Ví dụ Spring Boot với Hibernate 6:
+Enable Hibernate SQL logging in development to inspect the version UPDATE statement. Spring Boot with Hibernate 6 example:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Với update thông thường, có thể quan sát dạng:
+For a force-only update, you may observe a form like:
 
 ```sql
 UPDATE purchase_orders
@@ -1163,7 +1163,7 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Còn update field thường có thể là:
+Whereas an ordinary field update might look like:
 
 ```sql
 UPDATE purchase_orders
@@ -1173,187 +1173,187 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Tên cột, thứ tự bind và số câu SQL thay đổi theo mapping/dialect. `OPTIMISTIC_FORCE_INCREMENT` có thể được thực thi ở thời điểm provider lựa chọn trong transaction; log giúp xác nhận nó có tham gia SQL thực tế.
+Column names, bind order, and SQL statement counts vary by mapping/dialect. `OPTIMISTIC_FORCE_INCREMENT` may execute at a point in the transaction chosen by the provider; logs help confirm it actually participated in SQL.
 
-Không bật bind logging nhạy cảm trên production một cách tùy tiện. Log có thể chứa giá trị tham số, ID nghiệp vụ và dữ liệu cá nhân.
+Do not leave sensitive bind logging enabled indiscriminately in production. Logs can contain parameter values, business IDs, and personal data.
 
-## 24. Những lỗi thường gặp
+## 24. Common mistakes
 
-### Lỗi 1: nhầm `OPTIMISTIC` với `OPTIMISTIC_FORCE_INCREMENT`
+### Mistake 1: confusing `OPTIMISTIC` with `OPTIMISTIC_FORCE_INCREMENT`
 
-`OPTIMISTIC` yêu cầu kiểm tra version, còn `OPTIMISTIC_FORCE_INCREMENT` yêu cầu tăng version ngay cả khi entity không dirty.
+`OPTIMISTIC` requests version checking, whereas `OPTIMISTIC_FORCE_INCREMENT` requests incrementing version even when the entity is not dirty.
 
-**Cách xử lý:** chọn đúng mode theo mục tiêu. Nếu cần root version đổi sau thay đổi child/aggregate, phải dùng force increment hoặc một cơ chế cập nhật version rõ ràng khác.
+**Fix:** pick the mode matching the goal. If the root version must change after child/aggregate edits, use force increment or another explicit version-update mechanism.
 
-### Lỗi 2: entity chưa có `@Version`
+### Mistake 2: entity lacks `@Version`
 
-Optimistic lock mode dựa trên version attribute. Entity không versioned không có cơ sở để thực hiện chiến lược này.
+Optimistic lock modes rely on a version attribute. Unversioned entities lack the basis for this strategy.
 
-**Cách xử lý:** thêm `@Version` và migration cột version phù hợp, hoặc chọn concurrency mechanism khác.
+**Fix:** add `@Version` and an appropriate version-column migration, or pick a different concurrency mechanism.
 
-### Lỗi 3: tự tăng field version trong Java
+### Mistake 3: manually incrementing the version field in Java
 
-Code viết `version++` có thể xung đột với provider, làm sai dirty checking và version predicate.
+Writing `version++` can conflict with the provider, corrupting dirty checking and the version predicate.
 
-**Cách xử lý:** để Hibernate/JPA quản lý version; yêu cầu force increment bằng lock mode.
+**Fix:** let Hibernate/JPA manage version; request a force increment via the lock mode.
 
-### Lỗi 4: mong version đổi ngay sau `em.lock`
+### Mistake 4: expecting version to change immediately after `em.lock`
 
-Provider có thể trì hoãn version increment tới flush/commit.
+The provider may defer the version increment until flush/commit.
 
-**Cách xử lý:** kiểm tra sau khi transaction hoàn tất trong context mới; không dùng giá trị version tức thời để điều khiển business branch.
+**Fix:** verify in a new context after the transaction finishes; do not branch business logic on the immediate post-lock version value.
 
-### Lỗi 5: cho rằng force increment tạo row lock
+### Mistake 5: assuming force increment creates a row lock
 
-Đây vẫn là optimistic locking. Transaction khác không nhất thiết bị chặn ngay từ đầu.
+It is still optimistic locking. Other transactions are not necessarily blocked upfront.
 
-**Cách xử lý:** nếu cần chặn, xem `PESSIMISTIC_WRITE` và chính sách timeout/deadlock.
+**Fix:** if blocking is required, evaluate `PESSIMISTIC_WRITE` and timeout/deadlock policies.
 
-### Lỗi 6: chỉ force increment ở một service nhưng bỏ qua đường ghi khác
+### Mistake 6: using force increment in one service while ignoring other write paths
 
-Job nền, native SQL hoặc một service khác có thể thay đổi child mà không tăng root version.
+Background jobs, native SQL, or another service may modify children without incrementing the root version.
 
-**Cách xử lý:** mọi writer liên quan invariant phải tham gia protocol; bổ sung constraint/trigger hoặc SQL compare-and-increment cho đường ghi ngoài ORM.
+**Fix:** every writer affecting the invariant must join the protocol; add constraints/triggers or SQL compare-and-increment for non-ORM write paths.
 
-### Lỗi 7: chỉ version child nhưng invariant nằm ở root
+### Mistake 7: versioning only the child when the invariant lives on the root
 
-Hai transaction sửa hai child khác nhau có thể không xung đột, dù tổng hợp của chúng vi phạm một quy tắc chung.
+Two transactions editing two different children may not conflict, even if their combined result violates a shared rule.
 
-**Cách xử lý:** force increment root hoặc thiết kế cơ chế đồng bộ ở cấp aggregate.
+**Fix:** force-increment the root or design synchronization at the aggregate level.
 
-### Lỗi 8: bắt optimistic exception rồi tiếp tục trong transaction cũ
+### Mistake 8: catching optimistic exceptions and continuing in the old transaction
 
-Transaction có thể rollback-only và persistence context không còn đáng tin.
+The transaction may be rollback-only and the persistence context unreliable.
 
-**Cách xử lý:** để rollback, mở transaction/context mới rồi tải và tính lại toàn bộ nghiệp vụ nếu retry được.
+**Fix:** allow rollback, open a fresh transaction/context, and reload/recompute the whole business operation if retryable.
 
-### Lỗi 9: retry chỉ câu update version
+### Mistake 9: retrying only the version-update statement
 
-Logic nghiệp vụ đã tính từ dữ liệu cũ vẫn có thể sai sau khi version được tải lại.
+Business logic computed from stale data may still be wrong after reloading version.
 
-**Cách xử lý:** retry nguyên use case từ bước đọc và validation, không chỉ lặp câu SQL cuối.
+**Fix:** retry the entire use case from reading and validation, not just the final SQL update.
 
-### Lỗi 10: tăng version root cho mọi thay đổi nhỏ
+### Mistake 10: incrementing the root version for every minor edit
 
-Một root nóng có thể trở thành điểm contention, gây nhiều rollback/retry.
+A hot root can become a contention point, causing excessive rollbacks/retries.
 
-**Cách xử lý:** chỉ force increment khi invariant cần đồng bộ; đo conflict rate và cân nhắc chia aggregate.
+**Fix:** only force increment when invariants require synchronization; measure conflict rates and consider splitting the aggregate.
 
-### Lỗi 11: dùng force increment như unique constraint
+### Mistake 11: using force increment as a unique constraint
 
-Version conflict không thay thế unique constraint cho mã đơn hàng, SKU hay cặp business key.
+Version conflicts do not replace unique constraints on order numbers, SKUs, or business key pairs.
 
-**Cách xử lý:** giữ database constraint phù hợp và xử lý duplicate ở tầng nghiệp vụ.
+**Fix:** keep proper database constraints and handle duplicates at the business layer.
 
-### Lỗi 12: dùng detached entity để yêu cầu lock
+### Mistake 12: passing a detached entity to request a lock
 
-`EntityManager.lock` yêu cầu entity managed trong context hiện tại.
+`EntityManager.lock` requires an entity managed in the current context.
 
-**Cách xử lý:** tải managed instance bằng `find`/query trong transaction rồi áp dụng lock mode.
+**Fix:** load a managed instance via `find`/query inside the transaction and then apply the lock mode.
 
-### Lỗi 13: cho rằng mọi child tự làm root version tăng
+### Mistake 13: assuming every child automatically bumps the root version
 
-Điều đó phụ thuộc mapping và provider; không được suy ra từ quan hệ Java.
+That depends on mapping and provider; never infer it from Java associations.
 
-**Cách xử lý:** nếu root version là invariant cần thiết, yêu cầu force increment một cách tường minh và kiểm tra SQL.
+**Fix:** if root version is a required invariant, explicitly request force increment and inspect the SQL.
 
-### Lỗi 14: dùng lock mode trên một query trả về quá nhiều entity
+### Mistake 14: applying a lock mode on a query returning too many entities
 
-Nhiều entity bị force increment có thể tạo lượng update và contention không cần thiết.
+Force-incrementing many entities can generate unnecessary updates and contention.
 
-**Cách xử lý:** query đúng root cần bảo vệ và giới hạn phạm vi.
+**Fix:** query only the target roots needing protection and narrow the scope.
 
-### Lỗi 15: dùng force increment để khắc phục stale cache
+### Mistake 15: using force increment to fix stale caches
 
-Versioning là cơ chế concurrency, không phải API eviction cache. Việc tăng version có thể làm cache/version state thay đổi theo provider, nhưng không nên dùng như thao tác “clear cache”.
+Versioning is a concurrency mechanism, not a cache-eviction API. Incrementing version may affect cache/version state per provider, but should not be used as a "clear cache" operation.
 
-**Cách xử lý:** xử lý cache bằng API cache phù hợp; dùng force increment chỉ khi cần concurrency token thay đổi.
+**Fix:** manage caches via proper cache APIs; use force increment only when a concurrency token change is needed.
 
-## 25. Quy trình quyết định có cần force increment hay không
+## 25. Decision checklist for using force increment
 
-Trước khi dùng, trả lời các câu hỏi:
+Before using it, answer:
 
-1. **Invariant thuộc một entity hay toàn aggregate?** Nếu chỉ một row, version thông thường có thể đủ.
-2. **Thay đổi child có chắc làm version root tăng tự động theo mapping hiện tại không?** Nếu không và invariant cần root token, force increment là một lựa chọn.
-3. **Mọi đường ghi có thể thay đổi aggregate có tham gia cùng giao thức không?** Nếu không, version root không bảo vệ được toàn bộ dữ liệu.
-4. **Xung đột có hiếm không?** Nếu rất thường xuyên, optimistic retry có thể kém hiệu quả; cân nhắc pessimistic lock hoặc thiết kế lại aggregate.
-5. **Có unique/check/FK constraint nào diễn đạt invariant trực tiếp ở database không?** Dùng constraint khi phù hợp.
-6. **Retry có an toàn không?** Use case phải có khả năng tải lại state, tính lại và tránh lặp side effect.
-7. **Version được expose ra API hoặc cache không?** Nếu có, tăng version chủ động có thể làm client cũ nhận diện state stale như mong muốn.
+1. **Does the invariant belong to one entity or the whole aggregate?** If just one row, normal versioning may suffice.
+2. **Are child edits guaranteed to auto-increment the root version under the current mapping?** If not and the invariant needs a root token, force increment is an option.
+3. **Do all write paths capable of altering the aggregate follow the same protocol?** If not, root version alone cannot protect all data.
+4. **Are conflicts rare?** If very frequent, optimistic retries may be inefficient; consider pessimistic locking or aggregate redesign.
+5. **Can a unique/check/FK constraint express the invariant directly in the database?** Use constraints where appropriate.
+6. **Is retrying safe?** The use case must be able to reload state, recompute, and avoid duplicating side effects.
+7. **Is the version exposed to APIs or caches?** If so, proactively incrementing version makes stale clients recognize stale state as intended.
 
-### Chọn lock mode theo nhu cầu
+### Choosing lock mode by goal
 
-| Mục tiêu | Lựa chọn |
+| Goal | Choice |
 | --- | --- |
-| Entity chỉ cần kiểm tra không bị thay đổi trong transaction | `OPTIMISTIC` |
-| Muốn root version tăng dù không sửa field root | `OPTIMISTIC_FORCE_INCREMENT` |
-| Muốn chặn writer khác bằng database lock | `PESSIMISTIC_WRITE` |
-| Muốn pessimistic lock và tăng version | `PESSIMISTIC_FORCE_INCREMENT` |
-| Bảo vệ duy nhất của một business key | Unique constraint |
-| Bảo vệ giá trị trong giới hạn | Check constraint hoặc cập nhật atomic phù hợp |
-| Bảo vệ invariant qua nhiều child | Root version protocol, locking hoặc mô hình dữ liệu phù hợp |
+| Entity only needs verification that it did not change during transaction | `OPTIMISTIC` |
+| Want root version to increment even without modifying root fields | `OPTIMISTIC_FORCE_INCREMENT` |
+| Want to block other writers with a database lock | `PESSIMISTIC_WRITE` |
+| Want a pessimistic lock and version increment | `PESSIMISTIC_FORCE_INCREMENT` |
+| Protect uniqueness of a business key | Unique constraint |
+| Protect value within bounds | Check constraint or appropriate atomic update |
+| Protect invariant across multiple children | Root version protocol, locking, or suitable data model |
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-**1. `@Version` dùng để làm gì?**
+**1. What is `@Version` for?**
 
-Nó cung cấp version attribute để provider phát hiện cập nhật dựa trên phiên bản cũ. Khi update thành công, provider cập nhật version theo cơ chế optimistic locking.
+It provides a version attribute so the provider detects updates based on stale versions. On successful update, the provider updates the version under optimistic locking.
 
-**2. `OPTIMISTIC_FORCE_INCREMENT` khác `OPTIMISTIC` ở điểm nào?**
+**2. How does `OPTIMISTIC_FORCE_INCREMENT` differ from `OPTIMISTIC`?**
 
-Cả hai yêu cầu kiểm tra optimistic lock; force increment còn yêu cầu tăng version của entity ngay cả khi không có thay đổi persistent state thông thường.
+Both request optimistic lock checking; force increment also requests incrementing the entity's version even without normal persistent state changes.
 
-**3. Force increment có tạo row lock và chặn transaction khác ngay khi gọi không?**
+**3. Does force increment create a row lock and block other transactions immediately upon invocation?**
 
-Không. Đây là optimistic locking. Xung đột được phát hiện khi provider thực hiện version check/update, thường ở flush hoặc commit.
+No. It is optimistic locking. Conflicts are detected when the provider performs the version check/update, usually at flush or commit.
 
-**4. Vì sao một aggregate root có thể cần force increment khi chỉ child thay đổi?**
+**4. Why might an aggregate root need force increment when only a child changes?**
 
-Vì invariant có thể trải trên nhiều child; version riêng của từng child không tạo một điểm xung đột chung. Root version cung cấp token đồng bộ cho toàn aggregate nếu mọi writer cùng tham gia protocol.
+Because an invariant may span multiple children; per-child versions do not create a single shared conflict point. The root version provides a synchronization token for the entire aggregate if all writers join the protocol.
 
-**5. Có thể tự viết `order.version++` không?**
+**5. Can you manually write `order.version++`?**
 
-Không nên. Provider quản lý version; dùng lock mode hoặc cơ chế persistence được thiết kế đúng.
+You should not. The provider manages version; use lock modes or properly designed persistence mechanisms.
 
-**6. Version có nhất thiết tăng ngay sau `em.lock` không?**
+**6. Does version necessarily increment right after `em.lock`?**
 
-Không. Provider có thể trì hoãn increment tới flush/commit; kiểm tra trong context mới sau transaction để xác nhận kết quả.
+No. The provider may defer the increment until flush/commit; inspect in a new context after the transaction to verify the result.
 
-**7. Có thể gọi `em.lock` trên entity detached không?**
+**7. Can you call `em.lock` on a detached entity?**
 
-Không theo workflow JPA thông thường; cần tải entity managed trong EntityManager hiện tại rồi áp dụng lock mode.
+Not in standard JPA workflows; load a managed entity inside the current EntityManager and then apply the lock mode.
 
-**8. Nếu optimistic conflict xảy ra, có nên bắt exception rồi tiếp tục transaction đó không?**
+**8. If an optimistic conflict occurs, should you catch the exception and continue that transaction?**
 
-Không. Rollback, kết thúc context lỗi và chỉ retry trong transaction mới nếu use case an toàn.
+No. Roll back, end the failed context, and only retry in a new transaction if the use case is safe.
 
-**9. Hai transaction sửa hai child khác nhau có chắc xung đột không?**
+**9. Are two transactions modifying two different children guaranteed to conflict?**
 
-Không nếu chỉ version child được kiểm tra và không có root-level protocol. Force increment root khiến chúng cùng tranh chấp trên root version.
+No if only child versions are checked and there is no root-level protocol. Force-incrementing the root makes them contend on the root version.
 
-**10. Force increment có thay unique constraint không?**
+**10. Does force increment replace unique constraints?**
 
-Không. Unique constraint bảo vệ quy tắc duy nhất ở database; version lock bảo vệ concurrent state dựa trên version.
+No. Unique constraints enforce uniqueness in the database; version locks protect concurrent state based on version.
 
-**11. Nếu một batch job native SQL sửa child mà không tăng root version, cơ chế root force increment có đủ bảo vệ không?**
+**11. If a native SQL batch job modifies a child without incrementing the root version, does root force increment protect sufficiently?**
 
-Không. Đường ghi ngoài ORM phải tham gia cùng protocol hoặc có constraint/trigger/cơ chế database tương đương.
+No. Non-ORM write paths must follow the same protocol or have equivalent database constraints/triggers/mechanisms.
 
-**12. Khi nào nên dùng pessimistic locking thay force increment?**
+**12. When should pessimistic locking be used instead of force increment?**
 
-Khi cần transaction khác bị chặn trong critical section hoặc optimistic conflict/retry quá thường xuyên, sau khi đánh giá lock duration, timeout và deadlock.
+When other transactions must be blocked inside a critical section or optimistic conflicts/retries occur too frequently, after evaluating lock duration, timeouts, and deadlocks.
 
-## 27. Ghi nhớ
+## 27. Takeaways
 
-- **`@Version` là nền tảng của optimistic locking**: provider kiểm tra version cũ và cập nhật version mới khi entity được ghi.
-- **`OPTIMISTIC` kiểm tra version; `OPTIMISTIC_FORCE_INCREMENT` còn yêu cầu tăng version**, kể cả khi entity không dirty.
-- **Force increment hữu ích cho aggregate root** khi một thay đổi child phải làm các transaction khác nhận ra toàn aggregate đã đổi.
-- **Đây không phải pessimistic row lock.** Transaction có thể cùng đọc version cũ; conflict xuất hiện khi kiểm tra/cập nhật version.
-- **Thời điểm tăng version có thể bị trì hoãn** tới flush/commit; không phụ thuộc vào giá trị field ngay sau lời gọi lock.
-- **Mọi writer phải tuân thủ cùng version protocol.** Native SQL, bulk update và job ngoài ORM không tự động tham gia.
-- **Optimistic lock exception yêu cầu rollback và context mới**; retry phải chạy lại toàn bộ business decision, không chỉ câu update cuối.
-- **Version root và version child bảo vệ phạm vi khác nhau.** Dùng đúng nơi invariant cần kiểm soát.
-- **Force increment có chi phí contention.** Chỉ tăng version khi nghiệp vụ cần một điểm đồng bộ chung.
-- **Constraint, validation và locking bổ sung cho nhau.** Không dùng versioning thay cho unique/check/FK constraint.
+- **`@Version` is the foundation of optimistic locking**: the provider checks the old version and writes the new version when the entity is written.
+- **`OPTIMISTIC` checks version; `OPTIMISTIC_FORCE_INCREMENT` also requests incrementing version**, even when the entity is not dirty.
+- **Force increment is useful for aggregate roots** when a child modification must notify other transactions that the entire aggregate changed.
+- **It is not a pessimistic row lock.** Transactions can read the same old version concurrently; conflicts arise when checking/updating the version.
+- **Version increment timing may be deferred** until flush/commit; do not depend on the field value immediately after the lock call.
+- **All writers must follow the same version protocol.** Native SQL, bulk updates, and external jobs do not automatically participate.
+- **Optimistic lock exceptions require rollback and a new context**; retries must re-run the entire business decision, not just the final update statement.
+- **Root version and child version protect different scopes.** Apply them precisely where invariants need control.
+- **Force increment carries contention cost.** Increment version only when business rules require a shared synchronization point.
+- **Constraints, validation, and locking complement one another.** Never use versioning in place of unique/check/FK constraints.
 
-Trong Hibernate, khóa lạc quan với yêu cầu tăng phiên bản chủ động là cách nói rõ rằng **một thao tác nghiệp vụ đã làm thay đổi trạng thái mà các transaction khác cần quan sát**, ngay cả khi row của entity root không có field thông thường nào thay đổi. Khi đặt force increment đúng aggregate, mọi writer tuân thủ cùng giao thức và retry được thiết kế đúng, version trở thành một tín hiệu concurrency hữu ích thay vì chỉ là một cột số tăng tự động.
+In Hibernate, optimistic locking with forced version increment explicitly states that **a business operation altered state that other transactions must observe**, even if no ordinary field changed on the root entity row. When force increment is applied to the right aggregate, all writers follow the same protocol, and retries are designed properly, the version becomes a meaningful concurrency signal rather than just an auto-incrementing number column.

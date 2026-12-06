@@ -1,45 +1,45 @@
-# Kiểm chứng tên, thứ tự và kiểu tham số trong SQL thực thi
+# Verifying Parameter Names, Order, and Types in Executed SQL
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Tham số** của module **MYBATIS**, một câu lệnh không báo lỗi chưa đủ chứng minh đầu vào đã được truyền đúng. Hai giá trị cùng kiểu có thể bị đặt nhầm vị trí; một bộ lọc có thể biến mất trong SQL động; một giá trị thời gian có thể được chuyển đổi khác với ý nghĩa nghiệp vụ.
+In the **Parameters** chapter of the **MYBATIS** module, a statement executing without errors does not prove inputs were passed properly. Two values of the same type can end up swapped; a filter can disappear inside dynamic SQL; a date/time value can be converted differently from business intent.
 
-MyBatis giúp chủ động viết SQL và ánh xạ tham số Java qua JDBC. Để kiểm chứng cơ chế này, cần theo dõi ba hợp đồng:
+MyBatis lets you write SQL directly and map Java parameters over JDBC. To verify this mechanism, trace three contracts:
 
-1. **Tên:** biểu thức tham số lấy đúng giá trị nào từ đầu vào?
-2. **Thứ tự:** giá trị đó được bind vào vị trí JDBC nào trong SQL cuối cùng?
-3. **Kiểu:** TypeHandler và JDBC driver xử lý giá trị theo kiểu nào?
+1. **Name:** which value from the input does the parameter expression select?
+2. **Order:** which JDBC position in the final SQL receives that value?
+3. **Type:** which type do the `TypeHandler` and JDBC driver use to handle that value?
 
-Bài học hướng dẫn đối chiếu chữ ký Mapper, SQL động, BoundSql, thông tin quan sát JDBC và dữ liệu kết quả. Đây cũng là nền tảng để kiểm thử truy vấn có TypeHandler, giao dịch, cache, batch hoặc tích hợp Spring Boot.
+This lesson guides you through cross-checking the Mapper signature, dynamic SQL, `BoundSql`, JDBC observations, and result data. It also lays the groundwork for testing queries involving `TypeHandler`s, transactions, caching, batching, or Spring Boot integration.
 
-Phạm vi chính là câu lệnh dùng tham số IN và PreparedStatement trong MyBatis 3. Thủ tục lưu trữ với OUT/INOUT cần kiểm tra thêm mode và cách đăng ký tham số tương ứng.
+The primary scope is statements with `IN` parameters and `PreparedStatement` in MyBatis 3. Stored procedures with `OUT`/`INOUT` require additionally checking parameter modes and registration.
 
-## 2. Kiểm chứng theo nhiều lớp bằng chứng
+## 2. Verifying Across Multiple Layers of Evidence
 
 ```text
-Chữ ký Mapper và đối số gọi
-    -> Tên truy cập tham số
-    -> SQL động tạo ra BoundSql
-    -> Danh sách ParameterMapping theo thứ tự
-    -> Giá trị/kiểu được bind qua JDBC
-    -> Database thực thi trên schema thực tế
-    -> Kết quả hoặc thay đổi dữ liệu được kiểm tra
+Mapper signature and call arguments
+    -> Parameter access names
+    -> Dynamic SQL producing BoundSql
+    -> Ordered list of ParameterMappings
+    -> Values/types bound via JDBC
+    -> Database executes against real schema
+    -> Results or data changes verified
 ```
 
-Mỗi lớp trả lời một câu hỏi riêng:
+Each layer answers a distinct question:
 
-| Lớp | Điều có thể xác nhận | Điều chưa thể kết luận chỉ từ lớp đó |
+| Layer | What Can Be Confirmed | What Cannot Be Concluded from This Layer Alone |
 | --- | --- | --- |
-| Chữ ký và @Param | Hợp đồng tên mà Mapper khai báo | XML đã dùng đúng tên và SQL đã chạy đúng |
-| BoundSql | SQL cuối cùng, thứ tự mapping và thông tin cấu hình kiểu | Driver đã thực sự nhận đúng giá trị |
-| Quan sát JDBC | Vị trí và cách thiết lập tham số trên đường thực thi | Ngữ nghĩa lọc phù hợp nghiệp vụ |
-| Kiểm thử dữ liệu | Kết quả và tác động đúng trên trường hợp đại diện | Mọi tổ hợp đầu vào hoặc mọi hệ quản trị đều đúng |
+| Signature and `@Param` | Naming contract declared by the Mapper | That XML used the right names and SQL ran properly |
+| `BoundSql` | Final SQL, mapping order, and configured type info | That the driver actually received the right values |
+| JDBC observation | Positions and how parameters were set on the execution path | That filter semantics fit business rules |
+| Data testing | Correct results and effects on representative cases | That all input combinations or all database engines work |
 
-Không dùng một dòng log như bằng chứng duy nhất cho toàn bộ chuỗi này.
+Do not treat a single log line as the sole proof for this entire chain.
 
-## 3. Ví dụ xuyên suốt: lọc đơn hàng
+## 3. End-to-End Example: Filtering Orders
 
-Giả sử bảng `purchase_order` có:
+Suppose the `purchase_order` table has:
 
 ```text
 id             BIGINT
@@ -49,9 +49,9 @@ id             BIGINT
  created_at    TIMESTAMP
 ```
 
-Cột `id` là định danh đơn. Thời gian trong ví dụ là thời gian không kèm múi giờ và được ứng dụng thống nhất ý nghĩa trước khi truy vấn.
+`id` is the order identifier. Timestamps in this example are without time zone and follow a consistent application convention before querying.
 
-### 3.1. Mapper interface
+### 3.1. Mapper Interface
 
 ```java
 package example.persistence;
@@ -73,7 +73,7 @@ public interface OrderSearchMapper {
 }
 ```
 
-Thứ tự Java là `status`, `tenantId`, `minimumTotal`, `fromTime`. Vì mỗi đối số có @Param, SQL có thể tham chiếu theo tên thay vì buộc người đọc suy luận bằng vị trí khai báo.
+The Java parameter order is `status`, `tenantId`, `minimumTotal`, `fromTime`. Because each argument has `@Param`, SQL can reference them by name instead of forcing readers to track declaration positions.
 
 ### 3.2. Mapper XML
 
@@ -113,15 +113,15 @@ Thứ tự Java là `status`, `tenantId`, `minimumTotal`, `fromTime`. Vì mỗi 
 </mapper>
 ```
 
-Các kiểu được ghi tường minh để dễ đối chiếu trong bài. Dự án có thể để MyBatis suy luận khi ngữ cảnh đủ rõ, nhưng khi chẩn đoán phải biết thông tin kiểu thực tế đến từ đâu.
+Types are stated explicitly for easy cross-reference in this lesson. A project may let MyBatis infer them when context is clear, though during diagnostics you must know where the effective type info comes from.
 
-`resultType="map"` chỉ là hình dạng kết quả của từng dòng. Nó không ảnh hưởng việc @Param đặt tên đầu vào. Khi kiểm tra key trong Map kết quả, cần chú ý nhãn cột do driver trả; ví dụ kiểm thử bên dưới tập trung vào tập ID về mặt nghiệp vụ, không giả định mọi driver đều viết key cùng hoa thường.
+`resultType="map"` only shapes each output row. It does not affect how `@Param` names input parameters. When checking keys in result maps, pay attention to column labels returned by the driver; the test examples below focus on business ID sets rather than assuming every driver uses identical key casing.
 
-Để chạy truy vấn cần có DataSource, JDBC driver hỗ trợ các kiểu dùng trong ví dụ, schema và Mapper/XML được nạp đúng. `tenantId` là đầu vào bắt buộc và phải được ứng dụng xác nhận theo ngữ cảnh được phép truy cập.
+Running this query requires a `DataSource`, a JDBC driver supporting the example's types, the schema, and properly loaded Mapper/XML. `tenantId` is a required input and must be validated by the application against an authorized context.
 
-## 4. Kiểm chứng tên trước khi kiểm chứng vị trí
+## 4. Verify Names Before Verifying Positions
 
-Lời gọi minh họa:
+Illustrative call:
 
 ```java
 mapper.search(
@@ -132,24 +132,24 @@ mapper.search(
 );
 ```
 
-Hợp đồng tên:
+Name contract:
 
-| Tên SQL dùng | Giá trị mong đợi | Nguồn Java |
+| Name Used in SQL | Expected Value | Java Source |
 | --- | --- | --- |
-| `tenantId` | Long 42 | Đối số thứ hai |
-| `status` | String PAID | Đối số thứ nhất |
-| `minimumTotal` | BigDecimal 100.00 | Đối số thứ ba |
-| `fromTime` | LocalDateTime đầu ngày 01/01/2026 | Đối số thứ tư |
+| `tenantId` | `Long` `42` | Second argument |
+| `status` | `String` `"PAID"` | First argument |
+| `minimumTotal` | `BigDecimal` `100.00` | Third argument |
+| `fromTime` | `LocalDateTime` start of `2026-01-01` | Fourth argument |
 
-Nếu XML viết `#{tenant}` thay vì `#{tenantId}`, vấn đề cần kiểm tra là tên tham số. Đổi thứ tự Java hoặc sửa resultMap không khắc phục tên không tồn tại.
+If XML writes `#{tenant}` instead of `#{tenantId}`, the issue to investigate is parameter naming. Reordering Java arguments or changing `resultMap` will not fix a missing parameter name.
 
-Với DTO trực tiếp, tên tham số thường là đường dẫn thuộc tính. Với DTO có @Param("query"), đường dẫn có thể là `query.tenantId`. Với Map, cần key tương ứng. Không áp dụng một đường dẫn cho mọi hình dạng nguồn đầu vào.
+For a direct DTO, parameter names are typically property paths. For a DTO with `@Param("query")`, paths may look like `query.tenantId`. For a `Map`, matching keys are required. Do not apply a single path convention across every input shape.
 
-Một scalar trực tiếp có handler phù hợp là trường hợp đặc biệt có thể bind chính giá trị nguồn mà không đọc thuộc tính theo tên placeholder. Vì vậy, một tên placeholder tình cờ hoạt động với scalar không chứng minh tên đó sẽ tiếp tục đúng khi chuyển sang DTO hoặc nhiều đối số.
+A direct scalar with an appropriate handler is a special case that can bind the source value itself without reading a property named after the placeholder. Thus, a placeholder name happening to work with a scalar does not prove that name will keep working when switching to a DTO or multiple arguments.
 
-## 5. Thứ tự bind do SQL cuối cùng quyết định
+## 5. Bind Order Is Determined by the Final SQL
 
-Với đầy đủ bốn bộ lọc, SQL khái niệm sau khi dựng là:
+With all four filters present, the conceptual generated SQL is:
 
 ```sql
 SELECT id, tenant_id, status, total_amount, created_at
@@ -161,22 +161,22 @@ WHERE tenant_id = ?
 ORDER BY id
 ```
 
-Bảng bind mong đợi:
+Expected bind table:
 
-| Chỉ số JDBC | Property của mapping | Giá trị | Kiểu Java | JDBC type khai báo |
+| JDBC Index | Mapping Property | Value | Java Type | Declared JDBC Type |
 | --- | --- | --- | --- | --- |
-| 1 | `tenantId` | 42 | Long | BIGINT |
-| 2 | `status` | PAID | String | VARCHAR |
-| 3 | `minimumTotal` | 100.00 | BigDecimal | DECIMAL |
-| 4 | `fromTime` | 2026-01-01T00:00 | LocalDateTime | TIMESTAMP |
+| 1 | `tenantId` | `42` | `Long` | `BIGINT` |
+| 2 | `status` | `PAID` | `String` | `VARCHAR` |
+| 3 | `minimumTotal` | `100.00` | `BigDecimal` | `DECIMAL` |
+| 4 | `fromTime` | `2026-01-01T00:00` | `LocalDateTime` | `TIMESTAMP` |
 
-Chỉ số JDBC bắt đầu từ 1. MyBatis lấy giá trị theo từng mapping và bind theo thứ tự các placeholder trong SQL, không lấy nguyên thứ tự đối số Java rồi gán lần lượt bất kể tên.
+JDBC indices are 1-based. MyBatis fetches values per mapping and binds them in the order placeholders appear in SQL—not by taking Java arguments in order regardless of name.
 
-Vì vậy, đối số `tenantId` thứ hai ở Java vẫn được bind tại vị trí thứ nhất trong SQL của ví dụ.
+Thus, the second Java argument `tenantId` is still bound at the first SQL position in this example.
 
-### 5.1. SQL động làm thứ tự thay đổi
+### 5.1. Dynamic SQL Changes the Order
 
-Nếu status là null nhưng minimumTotal và fromTime vẫn có giá trị:
+If `status` is `null` while `minimumTotal` and `fromTime` have values:
 
 ```sql
 WHERE tenant_id = ?
@@ -184,7 +184,7 @@ WHERE tenant_id = ?
   AND created_at >= ?
 ```
 
-thì danh sách mapping mong đợi là:
+the expected mapping list is:
 
 ```text
 1 -> tenantId
@@ -192,21 +192,21 @@ thì danh sách mapping mong đợi là:
 3 -> fromTime
 ```
 
-Không có một placeholder bị bỏ trống dành cho status. Nhánh không xuất hiện trong SQL cuối cùng thì mapping tương ứng cũng không nằm ở vị trí cũ.
+There is no empty placeholder reserved for `status`. When a branch disappears from the final SQL, its mapping is gone from the list as well.
 
-### 5.2. Một giá trị có thể xuất hiện nhiều lần
+### 5.2. One Value Can Appear Multiple Times
 
-Nếu cùng `#{tenantId}` xuất hiện ở hai chỗ trong một statement, có hai vị trí JDBC cần thiết lập dù chỉ có một giá trị đầu vào mang tên đó.
+If `#{tenantId}` appears in two places in a statement, two JDBC positions must be set even though there is only one input value by that name.
 
-Do đó, số mapping không nhất thiết bằng số đối số của phương thức Mapper.
+Consequently, the number of mappings does not have to equal the number of Mapper method arguments.
 
-Không đếm ký tự `?` bằng cách duyệt chuỗi SQL rồi xem đó là kiểm chứng hoàn chỉnh. Ký tự này có thể xuất hiện trong literal, comment hoặc cú pháp riêng của hệ quản trị. Với câu lệnh MyBatis, danh sách parameter mappings là bằng chứng cấu trúc phù hợp hơn để đối chiếu các placeholder do binding tạo ra.
+Do not count `?` characters by scanning the SQL string and treat that as complete verification. Question marks can appear inside literals, comments, or database-specific operators. For a MyBatis statement, `getParameterMappings()` is far better structural evidence for binding placeholders.
 
-## 6. Đọc BoundSql để kiểm tra cấu trúc
+## 6. Inspecting BoundSql to Verify Structure
 
-`BoundSql` mô tả SQL sau khi đánh giá nội dung động cho một đối tượng tham số cụ thể, cùng thông tin mapping và các tham số bổ sung có liên quan.
+`BoundSql` describes the SQL after evaluating dynamic content for a specific parameter object, along with mapping metadata and related additional parameters.
 
-Có thể kiểm tra:
+You can inspect it with:
 
 ```java
 import java.math.BigDecimal;
@@ -242,155 +242,155 @@ for (ParameterMapping mapping : boundSql.getParameterMappings()) {
         "%d | property=%s | javaType=%s | jdbcType=%s | handler=%s%n",
         jdbcIndex++,
         mapping.getProperty(),
-        javaType == null ? "không xác định" : javaType.getName(),
+        javaType == null ? "unknown" : javaType.getName(),
         mapping.getJdbcType(),
-        handler == null ? "không xác định" : handler.getClass().getName()
+        handler == null ? "unknown" : handler.getClass().getName()
     );
 }
 ```
 
-Ví dụ giả định `factory` đã được xây dựng và statement đã được nạp. Các giá trị mẫu được tạo riêng để phục vụ kiểm tra cấu trúc.
+This assumes `factory` is already built and the statement is loaded. Sample values are created separately for structural inspection.
 
-Map trong đoạn này cung cấp các tên mà XML dùng. Nó không chứng minh Mapper proxy đã phân giải đối số đúng, vì đoạn kiểm tra không gọi phương thức Mapper thật và có thể không có toàn bộ alias tên mà proxy tạo thêm. Cần bổ sung một lời gọi Mapper thực tế trong kiểm thử tích hợp.
+The `Map` here supplies the names XML expects. It does not prove the Mapper proxy resolves method arguments properly, because this snippet never invokes the real Mapper method and may lack extra aliases the proxy generates. Pair it with an actual Mapper call in integration tests.
 
-Việc gọi `getBoundSql` đánh giá cấu trúc SQL cho đầu vào đã cung cấp; nó không tự gửi truy vấn xuống JDBC và không chứng minh schema tồn tại.
+Calling `getBoundSql` evaluates SQL structure for the supplied input; it does not send the query over JDBC and does not prove the schema exists.
 
-### 6.1. Điều nên đối chiếu
+### 6.1. What to Cross-Check
 
-Với đầy đủ bộ lọc:
+With all filters active:
 
 ```text
 tenantId, status, minimumTotal, fromTime
 ```
 
-Với status bị bỏ qua:
+With `status` omitted:
 
 ```text
 tenantId, minimumTotal, fromTime
 ```
 
-Đồng thời đối chiếu Java type, JDBC type khai báo và lớp handler. Trong một cấu hình suy luận kiểu, có thể gặp thông tin tổng quát như Object hoặc một handler phân giải tiếp lúc chạy. Không tự kết luận rằng metadata tổng quát luôn có nghĩa giá trị bind sai.
+Also cross-check Java type, declared JDBC type, and handler class. When types are inferred, you may see generic metadata like `Object` or a runtime-resolving handler. Do not assume generic metadata automatically means the wrong value was bound.
 
-### 6.2. Không tạo một bộ phân giải giá trị sơ sài
+### 6.2. Do Not Build a Naive Value Resolver
 
-Cách lấy:
+Doing:
 
 ```java
 parameters.get(mapping.getProperty());
 ```
 
-chỉ phù hợp với một số Map phẳng đơn giản. Nó không phải bộ phân giải tổng quát cho mọi tham số MyBatis.
+only works for simple flat `Map`s. It is not a general-purpose resolver for all MyBatis parameters.
 
-Các trường hợp khác có thể có:
+Other cases include:
 
-- Đường dẫn thuộc tính như `query.minimumTotal`.
-- Scalar trực tiếp có handler riêng.
-- Giá trị tạo bởi bind.
-- Tham số bổ sung phục vụ foreach.
-- Cấu trúc tham số có tên do Mapper tạo.
-- Chi tiết lưu giá trị trong mapping thay đổi theo cách xây dựng SQL và phiên bản.
+- Property paths like `query.minimumTotal`.
+- Direct scalars with their own handlers.
+- Values created by `<bind>`.
+- Additional parameters created for `<foreach>`.
+- Named parameter structures constructed by the Mapper.
+- Value storage details in mappings that vary with how SQL is built and MyBatis versions.
 
-Khi viết công cụ quan sát, phải tuân theo đường phân giải của phiên bản đang dùng hoặc quan sát tại ranh giới JDBC. Không in một bảng giá trị sai rồi dùng nó để kết luận MyBatis bind sai.
+When building diagnostic tools, follow the resolution path of your MyBatis version or observe at the JDBC boundary. Do not print an inaccurate table of values and blame MyBatis for bad binding.
 
-## 7. Quan sát JDBC và hiểu log đúng cách
+## 7. Observing JDBC and Reading Logs Properly
 
-Trong logging MyBatis thường gặp các dòng có ý nghĩa tương tự:
+MyBatis logs commonly show lines like:
 
 ```text
 Preparing: ... WHERE tenant_id = ? AND status = ? ...
 Parameters: 42(Long), PAID(String), ...
 ```
 
-Định dạng cụ thể phụ thuộc cơ chế logging và tích hợp. Phần Preparing thể hiện SQL, còn Parameters thể hiện giá trị theo thứ tự quan sát tương ứng.
+Exact formatting depends on logging setup and integration. `Preparing` shows the SQL, and `Parameters` shows values in observed order.
 
-Đối với câu chuẩn bị sẵn, thường không có một chuỗi SQL duy nhất đã được MyBatis tự nối toàn bộ literal rồi gửi xuống database theo cách log hiển thị. SQL và các giá trị tham số được truyền theo cơ chế JDBC.
+For prepared statements, MyBatis does not usually splice all literals into a single SQL string to send to the database as a display log might show. SQL and parameter values are transmitted separately via JDBC.
 
-Một công cụ proxy DataSource có thể dựng lại chuỗi để hỗ trợ quan sát. Chuỗi đó là biểu diễn chẩn đoán; nó không thay thế hợp đồng bind hoặc ngữ nghĩa driver.
+A `DataSource` proxy tool can reconstruct an inline string for diagnostics. That string is an observability aid; it does not replace the binding contract or driver semantics.
 
-### 7.1. Khi cần xem các lời gọi setter
+### 7.1. When You Need to Inspect Setter Calls
 
-Với kiểm tra sâu hơn, có thể dùng công cụ quan sát hoặc wrapper JDBC trong môi trường kiểm thử để xác nhận:
+For deeper verification, test-environment observers or JDBC wrappers can confirm:
 
 ```text
-Vị trí 1 -> thao tác ghi giá trị Long
-Vị trí 2 -> thao tác ghi giá trị String
-Vị trí 3 -> thao tác ghi BigDecimal
-Vị trí 4 -> thao tác thời gian theo handler và driver tương ứng
+Position 1 -> Long value assignment
+Position 2 -> String value assignment
+Position 3 -> BigDecimal assignment
+Position 4 -> date/time operation per matching handler and driver
 ```
 
-Không cố định mọi kiểu thời gian vào một phương thức setter duy nhất trong suy luận chung. Một handler có thể dùng `setObject` với đối tượng thời gian hoặc cơ chế phù hợp khác, tùy kiểu và phiên bản.
+Do not assume every date/time type maps to a single fixed setter across all engines. A handler may use `setObject` with a `java.time` object or another suitable mechanism depending on type and version.
 
-Nếu viết kiểm thử handler tùy chỉnh, có thể xác nhận chính xác setter mà handler đó được thiết kế để gọi. Nếu kiểm tra tích hợp nhiều driver, hãy ưu tiên kết quả chuyển đổi đúng với hợp đồng dữ liệu thay vì giả định mọi driver có cùng đường triển khai.
+When unit testing a custom handler, you can verify the exact setter that handler is designed to call. In multi-driver integration tests, prioritize conversion outcomes matching the data contract rather than assuming all drivers share one implementation path.
 
-### 7.2. Chỉ quan sát dữ liệu cần thiết
+### 7.2. Observe Only Necessary Data
 
-Bài dùng đầu vào tổng hợp để có thể đọc trực tiếp giá trị. Với dữ liệu thực, nên chọn trường được phép quan sát và che các giá trị cần bảo vệ theo chính sách dự án, thay vì in toàn bộ đối tượng tham số.
+This lesson uses synthetic inputs so values can be read directly. With real data, log only permitted fields and mask sensitive values per project policy rather than dumping entire parameter objects.
 
-Mục đích chẩn đoán là nối được tên, vị trí, kiểu và giá trị đại diện; không cần biến logging thành bản sao toàn bộ dữ liệu nghiệp vụ.
+The goal of diagnostics is linking names, positions, types, and representative values; logging does not need to duplicate entire business payloads.
 
-## 8. Java type, JDBC type và kiểu cột là ba lớp khác nhau
+## 8. Java Type, JDBC Type, and Column Type Are Three Distinct Layers
 
-| Lớp | Ví dụ | Câu hỏi cần trả lời |
+| Layer | Example | Question to Answer |
 | --- | --- | --- |
-| Java type | BigDecimal | Đối tượng đầu vào thật thuộc lớp nào? |
-| JDBC type | DECIMAL | Mapping và driver trao đổi giá trị theo kiểu gì? |
-| Kiểu cột | DECIMAL có precision/scale cụ thể | Database lưu và so sánh theo quy tắc nào? |
+| Java type | `BigDecimal` | What is the actual class of the input object? |
+| JDBC type | `DECIMAL` | How do mapping and driver exchange the value? |
+| Column type | `DECIMAL` with specific precision/scale | How does the database store and compare values? |
 
-Các khai báo trong `#{...}` không tự làm thay đổi schema. `jdbcType=DECIMAL` không tự sửa một cột đang lưu chuỗi, cũng không tự chọn scale tiền tệ theo nghiệp vụ.
+Declarations inside `#{...}` do not alter schema. `jdbcType=DECIMAL` will not fix a column storing strings, nor does it pick a business currency scale.
 
-### 8.1. Số nguyên
+### 8.1. Integers
 
-Nếu ID là BIGINT và mô hình Java dùng Long, kiểm tra rằng giá trị không bị chuyển qua Integer hoặc chuỗi số ngoài ý muốn. Giá trị nhỏ có thể che lỗi giới hạn kiểu; một trường hợp đại diện nên đủ để phát hiện sự khác biệt mà dự án quan tâm.
+If IDs are `BIGINT` and the Java model uses `Long`, verify values are not inadvertently turned into `Integer` or numeric strings. Small sample values can hide type-range bugs; pick representative test values large enough to expose differences your project cares about.
 
-### 8.2. Số thập phân
+### 8.2. Decimals
 
-Khởi tạo mẫu bằng:
+Initializing samples with:
 
 ```java
 new BigDecimal("100.00")
 ```
 
-giữ rõ giá trị thập phân dự định. Không dùng giá trị double trung gian rồi xem mọi sai khác thập phân là lỗi MyBatis.
+preserves the exact intended decimal value. Do not pass through intermediate `double` values and blame MyBatis for decimal rounding artifacts.
 
-Cần thống nhất precision, scale, làm tròn và đơn vị tiền tệ. Một ngưỡng 100.00 trong cùng câu SQL không có ý nghĩa đúng nếu các dòng dữ liệu thuộc những loại tiền không được quy đổi hoặc phân biệt.
+Align precision, scale, rounding, and currency units. A threshold of `100.00` in one SQL query makes no sense if rows mix currencies without conversion or filtering.
 
-### 8.3. Thời gian
+### 8.3. Date and Time
 
-`LocalDateTime` không mang múi giờ. Bind nó vào TIMESTAMP phù hợp với ví dụ thời gian cục bộ đã thống nhất, nhưng chưa biểu đạt một thời điểm toàn cầu có timezone.
+`LocalDateTime` carries no time zone. Binding it to `TIMESTAMP` fits this example's agreed local-time convention, but does not express a global instant with time zone.
 
-Khi hệ thống dùng Instant, cột có timezone hoặc quy ước UTC, phải kiểm chứng lại kiểu cột, handler, driver và precision. Một phép kiểm tra chỉ ở thời điểm tròn giây có thể không phát hiện việc mất phần lẻ giây.
+When a system uses `Instant`, time-zone-aware columns, or UTC conventions, verify column types, handlers, drivers, and sub-second precision. Testing only whole-second timestamps can miss fractional-second truncation.
 
-### 8.4. Enum và kiểu tùy chỉnh
+### 8.4. Enums and Custom Types
 
-Một enum có thể được lưu bằng tên, ordinal hoặc mã nghiệp vụ. Tên enum trong log không tự chứng minh database nhận đúng mã cần lưu.
+An enum can be stored by name, ordinal, or business code. Seeing an enum name in logs does not prove the database received the intended storage code.
 
-Cần kiểm tra handler được chọn và dữ liệu thô trong cột khi hợp đồng yêu cầu mã riêng. Nếu ghi và đọc đều dùng một quy tắc sai tương thích với nhau, kiểm tra round-trip đơn thuần có thể bỏ sót lỗi biểu diễn lưu trữ.
+Inspect both the selected handler and raw column contents when a custom code is required. If both write and read paths share a broken but symmetric rule, a simple round-trip test alone can miss the storage-format bug.
 
-## 9. NULL, thiếu tham số và nhánh bị bỏ là ba trường hợp khác nhau
+## 9. NULL, Missing Parameter, and Omitted Branch Are Three Separate Cases
 
-### 9.1. Tên tham số không tồn tại
+### 9.1. Parameter Name Does Not Exist
 
-Nếu SQL yêu cầu `tenantId` nhưng cấu trúc đầu vào không có tên đó, có thể nhận lỗi phân giải tham số. Đây không phải cùng trường hợp với key tồn tại có giá trị null.
+If SQL asks for `tenantId` while the input structure lacks that name, parameter resolution raises an error. This is not the same as a key existing with a `null` value.
 
-### 9.2. Giá trị null được bind
+### 9.2. Null Value Is Bound
 
-Với một placeholder vẫn xuất hiện và giá trị null, cần kiểm tra JDBC type dùng cho nhánh `setNull` tương ứng. MyBatis có `jdbcTypeForNull` làm cấu hình chung, nhưng driver có thể cần kiểu cụ thể cho một cột.
+When a placeholder remains in SQL and its value is `null`, check the JDBC type used for the corresponding `setNull` branch. MyBatis uses `jdbcTypeForNull` as a global fallback, though drivers may need a specific type for a given column.
 
-Khai báo cục bộ như `jdbcType=VARCHAR` giúp làm rõ hợp đồng của tham số nullable. Nó không làm phép so sánh `column = NULL` thành `column IS NULL`.
+Local declarations like `jdbcType=VARCHAR` clarify the contract for nullable parameters. They do not turn `column = NULL` into `column IS NULL`.
 
-### 9.3. Nhánh SQL động không xuất hiện
+### 9.3. Dynamic SQL Branch Does Not Appear
 
-Trong ví dụ, status null làm mệnh đề status bị bỏ qua. Không có một lần bind SQL NULL cho status ở câu lệnh đó; mapping của status đã không xuất hiện trong SQL cuối.
+In the example, a `null` `status` causes the status clause to be omitted. There is no SQL `NULL` binding for `status` on that call; its mapping simply does not appear in the final SQL.
 
-Nếu yêu cầu là tìm đơn có status NULL, phải viết một nhánh SQL khác với `IS NULL`. Nếu status bắt buộc, cần kiểm tra đầu vào thay vì âm thầm bỏ điều kiện.
+If the requirement is finding orders with a `NULL` status, write a different SQL branch with `IS NULL`. If `status` is required, validate input instead of silently dropping the predicate.
 
-Trong các trường hợp có @Param, `_parameter != null` chưa đủ để xác nhận từng giá trị bên trong khác null. Phải kiểm tra đúng tên tham số hoặc đường dẫn.
+When `@Param` is used, `_parameter != null` is not enough to check whether each value inside is non-null. Check the exact parameter name or path.
 
-## 10. Dữ liệu kiểm thử phải làm lộ việc gán nhầm
+## 10. Test Data Must Expose Misbinding
 
-Giả sử tạo tập dữ liệu:
+Suppose we create a dataset:
 
-| ID | tenant_id | status | total_amount | created_at |
+| ID | `tenant_id` | `status` | `total_amount` | `created_at` |
 | --- | --- | --- | --- | --- |
 | 101 | 42 | PAID | 150.00 | 2026-01-10 09:00:00 |
 | 102 | 42 | NEW | 200.00 | 2026-01-10 09:00:00 |
@@ -398,110 +398,110 @@ Giả sử tạo tập dữ liệu:
 | 104 | 42 | PAID | 50.00 | 2026-01-10 09:00:00 |
 | 105 | 42 | PAID | 150.00 | 2025-12-10 09:00:00 |
 
-Dùng các giá trị đầu vào đã nêu, chỉ ID 101 được trả về.
+With the inputs given earlier, only ID `101` is returned.
 
-Các biến thể có ý nghĩa:
+Meaningful variations:
 
-| Thay đổi đầu vào | Tập ID mong đợi |
+| Input Change | Expected ID Set |
 | --- | --- |
-| Đủ bốn bộ lọc | 101 |
-| status = null, các giá trị khác giữ nguyên | 101, 102 |
-| minimumTotal = null, các giá trị khác giữ nguyên | 101, 104 |
-| fromTime = null, các giá trị khác giữ nguyên | 101, 105 |
+| All four filters | `101` |
+| `status = null`, others unchanged | `101`, `102` |
+| `minimumTotal = null`, others unchanged | `101`, `104` |
+| `fromTime = null`, others unchanged | `101`, `105` |
 
-Mỗi dòng bị loại bởi một lý do khác nhau. Nếu mọi dữ liệu mẫu đều cùng tenant, cùng status và cùng ngày, một câu SQL bỏ nhầm điều kiện vẫn có thể trả tập kết quả trông đúng.
+Each excluded row fails for a different reason. If all sample rows shared the same tenant, status, and date, a SQL statement that accidentally dropped a condition could still appear to return the right results.
 
-Nên dùng các giá trị phân biệt được nhau khi có hai tham số cùng kiểu. Ví dụ, nếu một truy vấn khác nhận tenantId và accountId đều là Long, dùng cùng số 1 cho cả hai có thể che lỗi gán nhầm.
+Pick distinguishable values whenever two parameters share the same Java type. For instance, if another query accepts both `tenantId` and `accountId` as `Long`, passing `1L` for both can hide a parameter swap.
 
-Kiểm tra cả tập ID và các giá trị cần thiết, không chỉ kiểm tra có một dòng. Một dòng sai vẫn có thể làm phép kiểm tra số lượng vượt qua.
+Assert the exact ID set and relevant values, not just row count. A wrong row can still pass a size-1 assertion.
 
-## 11. Biến thể bind, foreach và tham số lặp
+## 11. bind, foreach, and Repeated Parameter Variants
 
-### 11.1. Giá trị do bind tạo
+### 11.1. Values Created by bind
 
-Ví dụ:
+For example:
 
 ```xml
 <bind name="statusPattern" value="'%' + status + '%'" />
 AND status LIKE #{statusPattern, jdbcType=VARCHAR}
 ```
 
-Đoạn này giả định status đã được kiểm tra khác null và nghiệp vụ thực sự muốn LIKE. Giá trị bind nằm trong ngữ cảnh SQL động, không nhất thiết là một field của DTO hoặc key ban đầu của Map.
+This assumes `status` is already checked non-null and business rules actually want `LIKE`. The `bind` variable lives in the dynamic SQL context, not necessarily as a DTO field or original `Map` key.
 
-Cần kiểm chứng giá trị sau biến đổi, không chỉ giá trị status ban đầu. Bind vẫn phải đi qua `#{...}` để truyền như một giá trị JDBC.
+Verify the transformed value, not only the raw `status`. `bind` variables must still go through `#{...}` to be passed as JDBC values.
 
-### 11.2. Danh sách trong foreach
+### 11.2. Lists in foreach
 
-Với một collection được đặt tên, foreach tạo nhiều placeholder và nhiều mapping tương ứng. Tên nội bộ dùng để giữ từng phần tử có thể mang tính triển khai và thay đổi giữa các phiên bản.
+With a named collection, `foreach` emits multiple placeholders and matching mappings. Internal names holding each element are implementation details that can vary across versions.
 
-Không viết công cụ chẩn đoán phụ thuộc một mẫu tên nội bộ cố định rồi xem mọi thay đổi tên là lỗi nghiệp vụ. Hãy kiểm tra số phần tử được bind, thứ tự giá trị, kiểu của từng phần tử và ngữ nghĩa SQL.
+Do not write diagnostic tools tied to one fixed internal naming pattern and flag any variation as a business bug. Instead, verify the number of bound elements, value order, each element's type, and SQL semantics.
 
-Danh sách null, rỗng, có phần tử null hoặc quá lớn là các tình huống riêng. Việc SQL có đúng số placeholder chưa chứng minh chính sách cho danh sách rỗng hoặc giới hạn tham số của database đã được đáp ứng.
+`null`, empty, `null`-element, and oversized lists are separate cases. Having the right number of placeholders in SQL does not prove empty-list policy or database parameter limits are satisfied.
 
-### 11.3. Cùng một tên được dùng nhiều lần
+### 11.3. The Same Name Used Multiple Times
 
-Trong SQL có hai vị trí dùng cùng một property, danh sách mapping có thể lặp property đó. Đây không mặc nhiên là lỗi trùng tên.
+When SQL references the same property in two spots, the mapping list repeats that property. That is not inherently a duplicate-name error.
 
-Ngược lại, nếu hai tham số nghiệp vụ đáng lẽ khác nhau nhưng XML vô tình dùng cùng một property ở cả hai vị trí, cấu trúc vẫn có thể hợp lệ và chỉ kiểm tra dữ liệu phân biệt mới phát hiện được.
+Conversely, if two business parameters should be distinct yet XML accidentally reuses the same property in both slots, the structure stays valid and only distinguishable test data will catch the bug.
 
-## 12. Cache, batch và giao dịch ảnh hưởng việc quan sát
+## 12. How Caching, Batching, and Transactions Affect Observation
 
-**Cache:** một lần gọi SELECT có thể được phục vụ từ cache thích hợp, nên không nhất thiết có lần bind JDBC mới để quan sát. Trong kiểm thử xác nhận đường JDBC, cần thiết lập ngữ cảnh để câu lệnh thực sự đi tới driver, chẳng hạn dùng phiên mới và kiểm soát cache cấp hai nếu có.
+**Caching:** a `SELECT` call may be served from an applicable cache, producing no new JDBC binding to observe. In tests verifying the JDBC path, configure context so the query actually hits the driver—such as using a fresh session and controlling second-level cache if enabled.
 
-**Batch:** giá trị có thể được thiết lập khi lệnh được thêm vào batch, nhưng lỗi thực thi ở database có thể chỉ xuất hiện khi flush hoặc commit. Cần nối thông tin tham số với đúng phần tử lô và thời điểm lỗi.
+**Batching:** values may be set when statements are added to a batch, whereas database execution errors may only surface at flush or commit. Correlate parameter info with the exact batch item and failure point.
 
-**Giao dịch:** một UPDATE nhận tham số đúng vẫn chưa chứng minh dữ liệu đã được commit. Muốn xác nhận dữ liệu bền vững, phải kiểm tra ở ngữ cảnh đọc phù hợp sau khi commit thành công.
+**Transactions:** an `UPDATE` receiving the right parameters does not prove data was committed. To confirm durable changes, read back in an appropriate context after a successful commit.
 
-**Spring Boot/MyBatis-Spring:** Mapper thường đi qua session và giao dịch do tích hợp quản lý. Hãy quan sát đúng DataSource/factory của Mapper đó; kiểm tra một factory thuần được dựng riêng chưa chứng minh ứng dụng Spring dùng cùng đường cấu hình.
+**Spring Boot / MyBatis-Spring:** Mappers normally go through integration-managed sessions and transactions. Observe the actual `DataSource`/factory used by that Mapper; testing a separately constructed plain factory does not prove the Spring app uses the same configuration.
 
-Không thay đổi các cơ chế trên tùy tiện chỉ để log hiện nhiều dòng. Trước hết xác định phép kiểm tra đang muốn chứng minh cấu trúc SQL, lời gọi JDBC hay trạng thái dữ liệu.
+Do not change these mechanisms casually just to get more log lines. First decide whether your test aims to prove SQL structure, JDBC calls, or persisted data state.
 
-## 13. Quy trình kiểm chứng có thể lặp lại
+## 13. A Repeatable Verification Workflow
 
-1. **Chốt một lời gọi đại diện.** Ghi rõ statement ID, tên tham số, giá trị tổng hợp và kết quả kỳ vọng.
-2. **Đối chiếu hợp đồng nguồn.** Xác định scalar, DTO, Map hay cấu trúc @Param; kiểm tra các đường dẫn thuộc tính.
-3. **Dựng BoundSql cho cùng hình dạng đầu vào.** Xác nhận nhánh động, thứ tự mapping và thông tin kiểu cấu hình.
-4. **Gọi Mapper thực tế.** Xác nhận bước phân giải đối số của proxy, không chỉ lời gọi trực tiếp với Map tự tạo.
-5. **Quan sát JDBC khi cần.** Đối chiếu vị trí, giá trị và cơ chế chuyển kiểu trên dữ liệu được phép quan sát.
-6. **Kiểm tra dữ liệu kết quả.** Dùng tập dữ liệu có khả năng phân biệt các điều kiện.
-7. **Bổ sung biến thể có ý nghĩa.** NULL, biên thời gian, số thập phân, chuỗi đặc biệt và collection nếu truy vấn sử dụng.
+1. **Pin down a representative call.** Record statement ID, parameter names, synthetic values, and expected output.
+2. **Check the source contract.** Identify scalar, DTO, `Map`, or `@Param` structure; verify property paths.
+3. **Build BoundSql for the same input shape.** Confirm dynamic branches, mapping order, and configured type info.
+4. **Invoke the actual Mapper.** Verify proxy argument resolution, not just direct calls with a hand-built `Map`.
+5. **Observe JDBC when needed.** Confirm positions, values, and conversions on non-sensitive data.
+6. **Assert result data.** Use a dataset capable of distinguishing every condition.
+7. **Add meaningful variants.** `NULL`, date/time boundaries, decimals, special strings, and collections where applicable.
 
-Không cần biến mọi phép kiểm tra thành so sánh nguyên văn khoảng trắng của SQL. Hãy kiểm tra những thuộc tính có ý nghĩa: điều kiện nào xuất hiện, mapping nào theo thứ tự nào và dữ liệu nào được trả.
+Do not turn every test into brittle whitespace comparisons of raw SQL strings. Assert meaningful properties: which predicates appear, which mappings occur in what order, and which rows are returned.
 
-Các bước trên là hướng dẫn áp dụng trong dự án, không phải xác nhận rằng những đoạn mã của bài đã được chạy trong môi trường hiện tại.
+These steps are project application guidelines, not confirmation that the code snippets here have been executed in the current environment.
 
-## 14. Bảng chẩn đoán nhanh
+## 14. Quick Diagnostic Table
 
-| Biểu hiện | Hướng điều tra |
+| Symptom | Where to Investigate |
 | --- | --- |
-| SQL đúng nhưng giá trị bind không đúng | Hợp đồng tên, đối tượng nguồn và biểu thức tham số |
-| Thứ tự nhìn khác chữ ký Java | So với thứ tự placeholder SQL cuối, không so máy móc với chữ ký |
-| Thiếu một mapping so với dự kiến | Nhánh SQL động có bị loại không |
-| Mapping đúng nhưng driver lỗi kiểu | TypeHandler, JDBC type, kiểu cột và driver |
-| Có null trong log nhưng truy vấn không tìm cột NULL | Kiểm tra `=` và `IS NULL` |
-| Không có log JDBC ở lần gọi sau | Cache hoặc đường thực thi khác |
-| Lỗi xuất hiện cuối lô ghi | Flush/commit batch và dữ liệu của từng phần tử |
-| Kiểm tra Map phẳng thành công nhưng Mapper thật lỗi | Hai đường gọi cung cấp nguồn tham số khác nhau |
-| Truy vấn chạy được nhưng trả nhầm dữ liệu | Dữ liệu kiểm thử chưa phân biệt được các tham số hoặc điều kiện |
+| SQL looks right, bound value is wrong | Naming contract, source object, and parameter expressions |
+| Order looks different from Java signature | Compare against final SQL placeholder order, not mechanically against Java signature |
+| A mapping is missing compared to expectations | Was its dynamic SQL branch skipped? |
+| Mapping is right, driver throws type error | `TypeHandler`, JDBC type, column type, and driver |
+| `null` appears in logs, query misses `NULL` columns | Check `=` vs. `IS NULL` |
+| No JDBC logs on subsequent call | Cache or another execution path |
+| Error surfaces at end of write batch | Batch flush/commit and data of each item |
+| Flat `Map` test passes, real Mapper fails | Both call paths supply different parameter shapes |
+| Query succeeds, returns wrong data | Test data fails to distinguish parameters or predicates |
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Thứ tự bind có bắt buộc giống thứ tự đối số Java không?
-2. Khi status bị loại khỏi SQL động, vị trí thứ hai có còn được dành cho status không?
-3. BoundSql có chứng minh JDBC driver đã thực thi SQL không?
-4. Vì sao không thể dùng `map.get(mapping.getProperty())` làm bộ phân giải tổng quát?
-5. Log Parameters hiển thị BigDecimal có đủ chứng minh scale và cột lưu trữ đúng không?
-6. Một câu SELECT được trả từ cache có nhất thiết tạo lời gọi bind mới không?
-7. Vì sao dữ liệu kiểm thử chỉ có một tenant dễ bỏ sót lỗi?
+1. Must bind order match Java argument order?
+2. When `status` is dropped by dynamic SQL, is position 2 still reserved for `status`?
+3. Does `BoundSql` prove the JDBC driver executed the SQL?
+4. Why can `map.get(mapping.getProperty())` not serve as a general-purpose resolver?
+5. Does a `Parameters` log showing `BigDecimal` prove scale and column storage are right?
+6. Does a `SELECT` served from cache necessarily generate a new bind call?
+7. Why does test data with only one tenant easily miss bugs?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. Không. Thứ tự do placeholder và parameter mappings của SQL cuối quyết định.
-2. Không. Những mapping còn lại được bind theo thứ tự mới.
-3. Không. Nó mô tả cấu trúc cho đầu vào đã cung cấp; cần gọi đường thực thi thực tế.
-4. Có thể có đường dẫn lồng, scalar, bind, foreach và các tham số bổ sung hoặc cơ chế lưu giá trị khác.
-5. Chưa. Phải xét giá trị thực, TypeHandler, schema, precision/scale và hành vi driver/database.
-6. Không nhất thiết. Kết quả có thể không cần đi qua JDBC ở lần gọi đó.
-7. Bỏ hoặc gán sai điều kiện tenant vẫn có thể trả cùng tập dữ liệu, làm phép kiểm tra vượt qua dù hợp đồng đã sai.
+1. No. Order is determined by placeholders and parameter mappings in the final SQL.
+2. No. Remaining mappings shift and bind in the new order.
+3. No. It describes structure for the supplied input; you must run the actual execution path.
+4. There may be nested paths, scalars, `bind`, `foreach`, additional parameters, or other value-storage mechanisms.
+5. Not yet. You must inspect actual values, `TypeHandler`, schema, precision/scale, and driver/database behavior.
+6. Not necessarily. Results may be returned without hitting JDBC on that call.
+7. Dropping or misbinding the tenant predicate can still return the same dataset, letting the test pass despite a broken contract.
 
-Kiểm chứng tham số có cơ sở khi nối được **tên đầu vào, vị trí placeholder, kiểu chuyển đổi và kết quả dữ liệu** trong cùng một tình huống cụ thể. Bốn bằng chứng này giúp phân biệt lỗi cấu hình với lỗi SQL và tránh kết luận dựa trên một câu lệnh chỉ đơn giản là không ném ngoại lệ.
+Parameter verification stands on solid ground when you link **input name, placeholder position, type conversion, and data result** within one concrete scenario. Those four pieces of evidence separate configuration errors from SQL errors and prevent drawing conclusions just because a statement did not throw an exception.

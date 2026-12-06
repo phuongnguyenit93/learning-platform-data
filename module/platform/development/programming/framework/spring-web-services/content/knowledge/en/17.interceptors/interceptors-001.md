@@ -1,95 +1,95 @@
-# EndpointInterceptor và vị trí trước, sau lời gọi endpoint
+# EndpointInterceptor and Its Position Before and After Endpoint Invocation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Interceptor** của module **SPRING_WEB_SERVICES**, bài này nghiên cứu `EndpointInterceptor` — cơ chế chèn xử lý dùng chung vào đường đi của một SOAP request trong Spring Web Services (Spring-WS).
+In the **Interceptors** chapter of the **SPRING_WEB_SERVICES** module, this lesson examines `EndpointInterceptor` — the mechanism for inserting shared processing into the path of a SOAP request in Spring Web Services (Spring-WS).
 
-Phạm vi học gắn với **SOAP contract-first**: XSD định nghĩa payload, WSDL mô tả operation/binding, JAXB ánh xạ XML sang Java, `@Endpoint` thực hiện nghiệp vụ, còn interceptor hỗ trợ kiểm tra schema, bảo mật thông điệp, tracing và các chính sách trước/sau khi gọi endpoint.
+The scope of study is tied to **contract-first SOAP**: XSD defines the payload, WSDL describes operations/bindings, JAXB maps XML to Java, `@Endpoint` executes business logic, and interceptors support schema validation, message security, tracing, and pre/post-endpoint policies.
 
-Học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vị trí của `EndpointInterceptor` so với `MessageDispatcher`, `EndpointMapping`, `EndpointInvocationChain`, `EndpointAdapter` và `EndpointExceptionResolver`.
-2. Viết đúng bốn callback `handleRequest`, `handleResponse`, `handleFault` và `afterCompletion`, biết điều kiện để mỗi callback được thực thi.
-3. Dự đoán thứ tự chạy với nhiều interceptor: **request xuôi**, **response/fault và completion ngược** trong các chain đủ điều kiện.
-4. Phân biệt giá trị trả về `true`/`false` của các callback; biết tại sao `false` không tự tạo SOAP Fault.
-5. Đặt đúng trách nhiệm: schema validation, WS-Security, correlation/tracing ở interceptor; nghiệp vụ ở service; Fault mapping ở exception resolver.
-6. Đăng ký interceptor qua `@EnableWs` và `WsConfigurer.addInterceptors`, nhận diện interceptor chọn lọc theo QName/SOAPAction.
-7. Xây dựng interceptor đo thời gian xử lý không giữ mutable request state trong singleton và không ghi log dữ liệu nhạy cảm.
-8. Viết unit test cho interceptor và kiểm thử qua `MockWebServiceClient`; hiểu giới hạn của test không có HTTP/TLS thực.
-9. Phân tích các trường hợp dừng sớm, exception, SOAP Fault, endpoint không được mapping, request lỗi XML và thiếu security policy.
-10. Thiết kế chuỗi interceptor dễ bảo trì, có xử lý lỗi an toàn và phù hợp hợp đồng SOAP/WSDL với đối tác doanh nghiệp.
+1. Explain the position of `EndpointInterceptor` relative to `MessageDispatcher`, `EndpointMapping`, `EndpointInvocationChain`, `EndpointAdapter`, and `EndpointExceptionResolver`.
+2. Correctly implement the four callbacks `handleRequest`, `handleResponse`, `handleFault`, and `afterCompletion`, and know the conditions under which each callback is executed.
+3. Predict the execution order with multiple interceptors: **forward for requests**, **reverse for responses/faults and completion** within eligible chains.
+4. Distinguish between the `true`/`false` return values of callbacks; understand why returning `false` does not automatically create a SOAP Fault.
+5. Assign responsibilities properly: schema validation, WS-Security, and correlation/tracing in interceptors; business logic in services; Fault mapping in exception resolvers.
+6. Register interceptors via `@EnableWs` and `WsConfigurer.addInterceptors`, and recognize selective interceptors by QName/SOAPAction.
+7. Build a timing interceptor without holding mutable request state in a singleton and without logging sensitive data.
+8. Write unit tests for interceptors and test through `MockWebServiceClient`; understand the limitations of tests without real HTTP/TLS.
+9. Analyze early termination, exceptions, SOAP Faults, unmapped endpoints, malformed XML requests, and missing security policies.
+10. Design maintainable interceptor chains with safe error handling that comply with SOAP/WSDL contracts for enterprise partners.
 
-## 1. EndpointInterceptor giải quyết vấn đề gì?
+## 1. What Problem Does EndpointInterceptor Solve?
 
-Giả sử dịch vụ tra cứu đơn hàng có nhiều operation: `GetOrder`, `SubmitOrder` và `CancelOrder`. Mỗi lời gọi cần một số bước chung:
+Suppose an order lookup service has multiple operations: `GetOrder`, `SubmitOrder`, and `CancelOrder`. Every call needs several common steps:
 
-- Xác thực payload có khớp XSD không.
-- Xác minh `wsse:Security`, chữ ký, timestamp hoặc chứng chỉ khi hợp đồng yêu cầu.
-- Tạo correlation ID để liên kết log giữa các thành phần.
-- Đo thời gian xử lý và số lượng SOAP Fault.
-- Áp dụng kiểm tra header/protocol đã thỏa thuận.
-- Ghi dấu vết kiểm toán ở mức cho phép mà không làm lộ dữ liệu nghiệp vụ.
+- Validating whether the payload matches the XSD.
+- Verifying `wsse:Security`, signatures, timestamps, or certificates when required by the contract.
+- Generating a correlation ID to link logs across components.
+- Measuring processing time and counting SOAP Faults.
+- Applying agreed-upon header/protocol checks.
+- Recording an audit trail at a permitted level without exposing business data.
 
-Nếu chép các bước đó vào từng phương thức `@Endpoint`, code bị lặp, dễ bỏ sót operation mới và khó kiểm thử nhất quán.
+If you copy those steps into every `@Endpoint` method, code becomes duplicated, new operations are easily missed, and consistent testing becomes difficult.
 
-**`EndpointInterceptor` cho phép tách các xử lý cắt ngang ra khỏi endpoint**. Nó được gọi bởi hạ tầng Spring-WS như một phần của `EndpointInvocationChain` sau khi mapping đã chọn endpoint. Đây là khái niệm **server-side**, khác với `ClientInterceptor` được dùng khi một `WebServiceTemplate` gọi SOAP service khác.
+**`EndpointInterceptor` allows you to separate cross-cutting concerns from endpoints**. It is invoked by the Spring-WS infrastructure as part of the `EndpointInvocationChain` after the mapping has selected an endpoint. This is a **server-side** concept, distinct from `ClientInterceptor`, which is used when a `WebServiceTemplate` calls another SOAP service.
 
-### 1.1. Điểm phân biệt quan trọng
+### 1.1. Key Distinctions
 
-| Thành phần | Câu hỏi chịu trách nhiệm | Ví dụ |
+| Component | Responsible Question | Example |
 | --- | --- | --- |
-| `EndpointMapping` | “Request thuộc endpoint nào?” | QName `{urn:example:orders:v1}GetOrderRequest` → method `getOrder`. |
-| `EndpointInvocationChain` | “Endpoint nào đi kèm những interceptor nào?” | Endpoint cùng [tracing, schema validation, security] đã đăng ký. |
-| **`EndpointInterceptor`** | “Cần làm gì trước/sau endpoint?” | XSD validation, WS-Security, metrics, request ID. |
-| `EndpointAdapter` | “Làm sao gọi endpoint đã chọn?” | Đọc JAXB request, gọi method, ghi response. |
-| `@Endpoint` / application service | “Use case làm gì?” | Tra cứu đơn hàng, kiểm tra quyền trên tài nguyên. |
-| `EndpointExceptionResolver` | “Exception nào cần thành SOAP Fault gì?” | `OrderNotFoundException` → Fault detail phù hợp WSDL. |
-| HTTP filter/gateway | “Cần xử lý gì trước khi SOAP dispatcher chạy?” | TLS, body size, request path, rate limit/transport policy. |
+| `EndpointMapping` | "Which endpoint does the request belong to?" | QName `{urn:example:orders:v1}GetOrderRequest` → method `getOrder`. |
+| `EndpointInvocationChain` | "Which interceptors accompany which endpoint?" | Endpoint together with registered [tracing, schema validation, security]. |
+| **`EndpointInterceptor`** | "What needs to be done before/after the endpoint?" | XSD validation, WS-Security, metrics, request ID. |
+| `EndpointAdapter` | "How to invoke the selected endpoint?" | Read JAXB request, invoke method, write response. |
+| `@Endpoint` / application service | "What does the use case do?" | Look up order, check permissions on the resource. |
+| `EndpointExceptionResolver` | "Which exception maps to which SOAP Fault?" | `OrderNotFoundException` → Fault detail conforming to WSDL. |
+| HTTP filter/gateway | "What needs to be handled before the SOAP dispatcher runs?" | TLS, body size, request path, rate limit/transport policy. |
 
-**Endpoint interceptor không có nhiệm vụ định tuyến thay `EndpointMapping` và không thay thế hoàn toàn authentication/authorization.** Nó là một điểm kiểm soát hữu ích nhưng phải được gắn vào đúng chain, xử lý đúng thứ tự và có security policy rõ ràng.
+**An endpoint interceptor is not responsible for routing in place of `EndpointMapping` and does not completely replace authentication/authorization.** It is a useful control point, but it must be attached to the right chain, executed in the right order, and backed by a clear security policy.
 
-## 2. Vị trí của interceptor trong luồng SOAP
+## 2. Position of Interceptors in the SOAP Flow
 
-Trong ứng dụng Spring-WS dùng SOAP/HTTP, một request thường đi qua:
+In a Spring-WS application using SOAP/HTTP, a request typically passes through:
 
 ```mermaid
 flowchart TD
     C["SOAP client"] --> T["HTTP/TLS, proxy, Servlet"]
     T --> S["MessageDispatcherServlet"]
     S --> D["MessageDispatcher / MessageContext"]
-    D --> M["EndpointMapping tìm endpoint"]
-    M -->|Có| CH["EndpointInvocationChain"]
-    M -->|Không| U["Không có endpoint / xử lý lỗi tương ứng"]
+    D --> M["EndpointMapping finds endpoint"]
+    M -->|Yes| CH["EndpointInvocationChain"]
+    M -->|No| U["No endpoint / corresponding error handling"]
     CH --> I1["Interceptor 1: handleRequest"]
     I1 --> I2["Interceptor 2: handleRequest"]
     I2 --> I3["Interceptor 3: handleRequest"]
     I3 --> A["EndpointAdapter.invoke"]
     A --> E["@Endpoint / application service"]
-    E -->|Response bình thường| R["handleResponse 3 → 2 → 1"]
-    E -->|SOAP Fault đã được tạo| F["handleFault 3 → 2 → 1"]
-    E -->|Exception| X["EndpointExceptionResolver hoặc lỗi chưa xử lý"]
-    X -->|Tạo SOAP Fault| F
-    R --> Z["afterCompletion theo thứ tự đảo ngược"]
+    E -->|Normal response| R["handleResponse 3 → 2 → 1"]
+    E -->|SOAP Fault already created| F["handleFault 3 → 2 → 1"]
+    E -->|Exception| X["EndpointExceptionResolver or unhandled error"]
+    X -->|Creates SOAP Fault| F
+    R --> Z["afterCompletion in reverse order"]
     F --> Z
-    Z --> O["Transport gửi response nếu đủ điều kiện"]
+    Z --> O["Transport sends response if eligible"]
 ```
 
-Sơ đồ diễn giải **thứ tự khái niệm trong trường hợp endpoint được mapping và các callback đều tiếp tục xử lý**. Nhánh `false`, exception ở interceptor, response trống và lỗi trước khi tạo `MessageContext` có đường đi riêng được phân tích ở các mục sau.
+This diagram illustrates the **conceptual order when an endpoint is mapped and all callbacks continue processing**. The `false` branch, exceptions inside interceptors, empty responses, and errors occurring before `MessageContext` creation follow distinct paths analyzed in subsequent sections.
 
-### 2.1. Mapping xảy ra trước endpoint interceptor
+### 2.1. Mapping Occurs Before Endpoint Interceptors
 
-Một `EndpointInterceptor` chỉ được gắn với chain sau khi `EndpointMapping` tìm ra endpoint. Vì vậy:
+An `EndpointInterceptor` is only attached to the chain after `EndpointMapping` finds an endpoint. Therefore:
 
-- Interceptor theo endpoint **không đảm bảo** chạy với XML sai cú pháp không tạo được SOAP message.
-- Request có QName không khớp bất kỳ mapping nào có thể **không đi qua** các interceptor thuộc chain endpoint.
-- Authentication bắt buộc ở **mọi** lời gọi có thể cần thêm biện pháp tại TLS/gateway/Servlet filter ngoài WS-Security interceptor trong Spring-WS.
-- Nếu custom mapping dùng `tenantId` hoặc action header **trước** khi security interceptor xác minh, đó vẫn là dữ liệu chưa được bảo đảm tính xác thực.
+- Endpoint-based interceptors are **not guaranteed** to run on malformed XML that fails to construct a SOAP message.
+- Requests with a QName that does not match any mapping may **not pass through** interceptors belonging to an endpoint chain.
+- Mandatory authentication on **every** call may require additional enforcement at the TLS/gateway/Servlet filter layer beyond a WS-Security interceptor in Spring-WS.
+- If a custom mapping uses `tenantId` or an action header **before** a security interceptor verifies it, that data is still unauthenticated.
 
-Một interceptor kiểm tra chữ ký **không chứng minh** tất cả endpoint được bảo vệ nếu nó chỉ được đăng ký ở một nhóm route.
+An interceptor that verifies signatures **does not prove** all endpoints are protected if it is only registered on one group of routes.
 
-### 2.2. Adapter chỉ gọi endpoint sau khi request interceptor cho phép
+### 2.2. Adapter Only Invokes the Endpoint After Request Interceptors Permit It
 
-Với request hợp lệ:
+For a valid request:
 
 ```text
 SOAP Body QName → EndpointMapping
@@ -101,11 +101,11 @@ SOAP Body QName → EndpointMapping
                  → response/fault callbacks
 ```
 
-Nếu một `handleRequest` trả `false`, phần còn lại của request chain và endpoint **không được tiếp tục gọi**. Đừng dựa vào endpoint để tự từ chối dữ liệu mà một interceptor đã nhận trách nhiệm xử lý hoặc đã chặn.
+If a `handleRequest` returns `false`, the remainder of the request chain and the endpoint **will not continue to be called**. Do not rely on the endpoint to reject data that an interceptor was supposed to handle or block.
 
-## 3. Bốn callback của EndpointInterceptor
+## 3. Four Callbacks of EndpointInterceptor
 
-Interface Spring-WS ở package `org.springframework.ws.server`:
+The Spring-WS interface in package `org.springframework.ws.server`:
 
 ```java
 package org.springframework.ws.server;
@@ -133,18 +133,18 @@ public interface EndpointInterceptor {
 }
 ```
 
-Đây là **hình thức chữ ký API để học**, không phải hướng dẫn sao chép interface này vào code ứng dụng. Ở dự án thật chỉ cần import interface từ thư viện Spring-WS.
+This is the **API signature reference for learning**, not an instruction to copy this interface into your application code. In a real project, simply import the interface from the Spring-WS library.
 
-| Callback | Thời điểm | Return | Công việc thường gặp |
+| Callback | Timing | Return | Common Tasks |
 | --- | --- | --- | --- |
-| `handleRequest` | Sau mapping, **trước** `EndpointAdapter.invoke`. | `true` tiếp tục; `false` dừng request chain. | Validation, security checks, chuẩn hóa metadata, bắt đầu timing. |
-| `handleResponse` | Sau khi endpoint được gọi và có **response bình thường** để xử lý. | `true` tiếp tục chuỗi xử lý response; `false` chặn luồng response tương ứng. | Metrics, thêm SOAP Header được cho phép, đánh dấu kết quả. |
-| `handleFault` | Khi có **SOAP Fault response** được xử lý trong chain. | `true` tiếp tục chuỗi xử lý fault; `false` chặn luồng fault tương ứng. | Fault metrics, correlation, quan sát lỗi an toàn. |
-| `afterCompletion` | Kết thúc vòng xử lý sau request/response/fault theo điều kiện chain. | `void`. | Dọn tài nguyên/hoàn tất metric, nhưng không thay thế `finally` cho mọi lỗi trước đó. |
+| `handleRequest` | After mapping, **before** `EndpointAdapter.invoke`. | `true` continues; `false` stops the request chain. | Validation, security checks, metadata normalization, starting timing. |
+| `handleResponse` | After the endpoint is invoked and a **normal response** exists to process. | `true` continues the response chain; `false` blocks the corresponding response flow. | Metrics, adding permitted SOAP Headers, recording outcome. |
+| `handleFault` | When a **SOAP Fault response** is processed in the chain. | `true` continues the fault chain; `false` blocks the corresponding fault flow. | Fault metrics, correlation, safe error observation. |
+| `afterCompletion` | End of processing lifecycle after request/response/fault per chain conditions. | `void`. | Resource cleanup/metric finalization, though not a replacement for `finally` for all prior errors. |
 
-### 3.1. Tham số `MessageContext`
+### 3.1. The `MessageContext` Parameter
 
-`MessageContext` đại diện cho cuộc trao đổi SOAP tại Spring-WS. Có thể đọc:
+`MessageContext` represents the SOAP exchange within Spring-WS. You can read and store properties:
 
 ```java
 messageContext.getRequest();
@@ -154,29 +154,29 @@ messageContext.getProperty("some.request.scoped.key");
 messageContext.setProperty("some.request.scoped.key", value);
 ```
 
-Không phải mọi thời điểm đều có response. Vì thế phải kiểm tra `hasResponse()` khi logic cần đọc response; `handleRequest` thường chỉ có request.
+A response does not exist at every point. Therefore, check `hasResponse()` when logic needs to read the response; `handleRequest` usually only has a request.
 
-Không nhầm `MessageContext` với `TransportContext`. Nếu cần thông tin HTTP Servlet, Spring-WS có `TransportContextHolder` và loại connection tương ứng; nhưng đó là **transport detail**, không phải XML payload hoặc security principal.
+Do not confuse `MessageContext` with `TransportContext`. If HTTP Servlet details are needed, Spring-WS provides `TransportContextHolder` and the corresponding connection type; however, those are **transport details**, not the XML payload or security principal.
 
-### 3.2. Tham số `endpoint`
+### 3.2. The `endpoint` Parameter
 
-`endpoint` là đối tượng đã được `EndpointMapping` chọn. Với annotation-driven mapping, nó có thể là đối tượng đại diện cho method endpoint, không bắt buộc là instance của class `@Endpoint`. Tránh ép kiểu vô điều kiện sang `OrderEndpoint`.
+`endpoint` is the object selected by `EndpointMapping`. With annotation-driven mapping, it may be an object representing the endpoint method, not necessarily an instance of the `@Endpoint` class itself. Avoid unconditionally casting it to `OrderEndpoint`.
 
-Có thể dùng endpoint cho metrics tên operation hoặc chính sách phạm vi xử lý, nhưng nên khai báo rõ cách định danh và tránh log toàn bộ `toString()` khi nó có thông tin không phù hợp.
+You can use `endpoint` for operation name metrics or scoping policies, but clearly define how it is identified and avoid logging the entire `toString()` if it contains inappropriate details.
 
-### 3.3. Tham số `ex` trong `afterCompletion`
+### 3.3. The `ex` Parameter in `afterCompletion`
 
-`afterCompletion(messageContext, endpoint, ex)` có thể nhận exception khi có lỗi trong xử lý. `ex == null` **không nhất thiết** có nghĩa nghiệp vụ thành công: ứng dụng có thể đã tạo SOAP Fault được xử lý qua exception resolver hoặc callback khác mà không còn exception chưa giải quyết.
+`afterCompletion(messageContext, endpoint, ex)` may receive an exception when an error occurred during processing. `ex == null` **does not necessarily** mean business success: the application may have produced a SOAP Fault handled by an exception resolver or another callback, leaving no unresolved exception.
 
-Để phân loại kết quả, hãy kết hợp thông tin Fault/response thực tế và chính sách metrics; không chỉ dùng `ex != null` làm bộ đếm “SOAP Fault”.
+To classify outcomes, combine actual Fault/response state with your metrics policy; do not rely solely on `ex != null` as a "SOAP Fault" counter.
 
-## 4. `handleRequest`: trước khi endpoint được gọi
+## 4. `handleRequest`: Before Endpoint Invocation
 
-Đây là điểm mở rộng phổ biến nhất.
+This is the most commonly used extension point.
 
-### 4.1. Một request ví dụ
+### 4.1. An Example Request
 
-Client gửi:
+The client sends:
 
 ```xml
 <soapenv:Envelope
@@ -191,51 +191,51 @@ Client gửi:
 </soapenv:Envelope>
 ```
 
-Sau khi `PayloadRootAnnotationMethodEndpointMapping` chọn method cho QName `{urn:example:orders:v1}GetOrderRequest`, các request interceptors có thể:
+After `PayloadRootAnnotationMethodEndpointMapping` selects the method for QName `{urn:example:orders:v1}GetOrderRequest`, request interceptors can:
 
-- Kiểm tra request XML theo XSD.
-- Xác minh WS-Security Header bắt buộc và chữ ký/timestamp.
-- Tạo request ID hoặc đặt metadata truy vết.
-- Từ chối theo chính sách chung áp dụng cho chain đã chọn.
+- Validate the request XML against the XSD.
+- Verify the required WS-Security Header and signature/timestamp.
+- Generate a request ID or attach tracing metadata.
+- Reject the call according to a shared policy applied to the selected chain.
 
-### 4.2. `true` nghĩa là gì?
+### 4.2. What Does `true` Mean?
 
-`true` nghĩa là interceptor hoàn thành phần xử lý request của mình và **cho phép request chain tiếp tục**. Nó không chứng minh:
+`true` means the interceptor has completed its request processing and **allows the request chain to continue**. It does not prove that:
 
-- XML đã được validate nếu interceptor không thực hiện validation.
-- Chữ ký WS-Security hợp lệ nếu chưa chạy security interceptor.
-- Caller có quyền truy cập đơn hàng hoặc tenant.
-- Endpoint chắc chắn được gọi (interceptor **sau** có thể dừng chuỗi).
+- The XML was validated, if this interceptor does not perform validation.
+- The WS-Security signature is valid, if a security interceptor has not run yet.
+- The caller is authorized to access the order or tenant.
+- The endpoint will definitely be invoked (a **subsequent** interceptor may stop the chain).
 
-Do đó không viết test chỉ dựa vào `handleRequest() == true` rồi kết luận request an toàn.
+Therefore, do not write tests that only assert `handleRequest() == true` and conclude the request is secure.
 
-### 4.3. `false` nghĩa là gì?
+### 4.3. What Does `false` Mean?
 
-`false` thông báo cho dispatcher **không gọi interceptor tiếp theo và không gọi endpoint**. Đây là tín hiệu điều khiển pipeline.
+`false` tells the dispatcher **not to invoke subsequent interceptors and not to invoke the endpoint**. It is a pipeline control signal.
 
-Ví dụ một interceptor được thiết kế để từ chối request sai theo schema có thể chuẩn bị SOAP Fault rồi trả `false`. Nhưng:
+For example, an interceptor designed to reject schema-invalid requests may prepare a SOAP Fault and then return `false`. However:
 
-**Trả `false` một mình không tự sinh SOAP Fault.** Nếu interceptor muốn client nhận phản hồi cụ thể, nó phải bảo đảm cách tạo SOAP response/Fault phù hợp với Spring-WS và hợp đồng. Nếu không, có thể không có response như mong đợi.
+**Returning `false` alone does not automatically generate a SOAP Fault.** If an interceptor intends for the client to receive a specific response, it must ensure the SOAP response/Fault is created appropriately according to Spring-WS and the contract. Otherwise, the expected response may not be produced.
 
-### 4.4. Có nên tự chặn mọi request bằng custom code?
+### 4.4. Should You Write Custom Code to Intercept Everything?
 
-Không nếu đã có interceptor chuẩn:
+No, if standard interceptors already exist:
 
-- Kiểm tra payload XSD → `PayloadValidatingInterceptor`.
-- WS-Security token/signature → `Wss4jSecurityInterceptor` khi đúng stack/version.
-- Logging XML → `PayloadLoggingInterceptor` hoặc `SoapEnvelopeLoggingInterceptor` với chính sách chống lộ dữ liệu.
-- Chuyển XML payload theo schema chuyển đổi → `PayloadTransformingInterceptor` trong tình huống thích hợp.
+- XSD payload validation → `PayloadValidatingInterceptor`.
+- WS-Security token/signature → `Wss4jSecurityInterceptor` when matching your stack/version.
+- XML logging → `PayloadLoggingInterceptor` or `SoapEnvelopeLoggingInterceptor` with data-leak prevention policies.
+- Transforming XML payloads across schema versions → `PayloadTransformingInterceptor` in suitable scenarios.
 
-Custom interceptor nên tập trung vào nhu cầu **không được interceptor chuẩn đáp ứng** như correlation ID nội bộ, metrics theo contract, kiểm tra một header protocol riêng đã thống nhất.
+Custom interceptors should focus on requirements **not already addressed by standard interceptors**, such as internal correlation IDs, contract-level metrics, or checking an agreed custom protocol header.
 
-## 5. `handleResponse`: sau endpoint khi có response bình thường
+## 5. `handleResponse`: After the Endpoint When a Normal Response Exists
 
-Khi endpoint hoàn tất và tạo một SOAP response không phải Fault, `handleResponse` được gọi theo **thứ tự ngược** của các interceptor đã đi qua `handleRequest` thành công.
+When the endpoint completes and produces a non-Fault SOAP response, `handleResponse` is called in **reverse order** of the interceptors that successfully passed through `handleRequest`.
 
-### 5.1. Ví dụ
+### 5.1. Example
 
 ```text
-Đăng ký: I1 = tracing, I2 = schema validation, I3 = audit
+Registered: I1 = tracing, I2 = schema validation, I3 = audit
 
 Request:
   I1.handleRequest
@@ -243,49 +243,49 @@ Request:
   I3.handleRequest
   EndpointAdapter → OrderEndpoint
 
-Response bình thường:
+Normal response:
   I3.handleResponse
   I2.handleResponse
   I1.handleResponse
 
-Hoàn tất:
+Completion:
   I3.afterCompletion
   I2.afterCompletion
   I1.afterCompletion
 ```
 
-Đây là thứ tự lý tưởng khi **cả ba interceptor đều tiếp tục** và dispatcher xử lý response theo chain bình thường.
+This is the ideal order when **all three interceptors continue** and the dispatcher processes the response normally along the chain.
 
-### 5.2. Những gì thích hợp trong response callback
+### 5.2. Appropriate Tasks in the Response Callback
 
-- Đếm số response thành công sau khi biết trạng thái.
-- Kiểm tra hoặc làm giàu metadata response mà hợp đồng cho phép.
-- Xác thực response theo schema với interceptor chuẩn khi cần.
-- Hoàn thiện trace/span đã bắt đầu từ `handleRequest`.
-- Chuẩn hóa một số SOAP Header như correlation theo contract nếu được phép.
+- Counting successful responses once the status is known.
+- Inspecting or enriching response metadata permitted by the contract.
+- Validating the response against the schema with a standard interceptor when needed.
+- Finishing a trace/span started in `handleRequest`.
+- Normalizing certain SOAP Headers such as contract-allowed correlation headers.
 
-Không nên sửa tùy tiện XML business payload đã được JAXB sinh theo XSD, nhất là sau khi thông điệp đã ký hoặc trước khi security response signing. Thứ tự giữa **mapper → schema validation → WS-Security signing** là quyết định kiến trúc có ảnh hưởng trực tiếp tới tính đúng đắn và bảo mật.
+Do not arbitrarily modify JAXB-generated business XML payloads defined by the XSD, especially after the message has been signed or before response security signing. The ordering among **mapper → schema validation → WS-Security signing** is an architectural decision that directly affects correctness and security.
 
-### 5.3. Giá trị `false` của response callback
+### 5.3. Returning `false` from the Response Callback
 
-Khác với `handleRequest`, `handleResponse` xử lý **đường phản hồi**. Theo tài liệu Spring-WS, `false` ở `handleResponse` chặn việc tiếp tục response chain; tài liệu reference còn lưu ý trường hợp này có thể khiến response **không được gửi về client**.
+Unlike `handleRequest`, `handleResponse` operates on the **response path**. According to Spring-WS documentation, returning `false` in `handleResponse` blocks continuation of the response chain; the reference documentation also notes that this can prevent the response from **being sent back to the client**.
 
-Đừng dùng `return false` để biểu thị “response không hợp lệ nhưng vẫn trả response bình thường”. Khi validation thất bại, cần hiểu chính sách xử lý lỗi/transport; một số interceptor chuẩn chặn response thay vì tự biến nó thành SOAP Fault.
+Do not use `return false` to mean "the response is invalid, yet still send a normal response." When validation fails, understand the error/transport policy; some standard interceptors block the response rather than automatically turning it into a SOAP Fault.
 
-### 5.4. Không dùng để sửa trạng thái database sau commit tùy ý
+### 5.4. Do Not Use It for Arbitrary Post-Commit Database Updates
 
-`handleResponse` không phải transaction callback bảo đảm chắc chắn client đã nhận được thông điệp. Tầng HTTP có thể mất kết nối **sau** khi response được tạo; interceptor có thể chạy trước khi network gửi hoàn tất.
+`handleResponse` is not a transaction callback guaranteeing that the client received the message. The HTTP layer can drop the connection **after** the response is created; the interceptor may run before network transmission finishes.
 
-Nghiệp vụ ghi dữ liệu, idempotency, outbox và transaction phải đặt ở application service/infrastructure. Không lấy thời điểm `handleResponse` làm bằng chứng “đối tác đã xác nhận”.
+Data writes, idempotency, outbox patterns, and transactions belong in the application service/infrastructure. Never treat `handleResponse` execution as proof that "the partner confirmed receipt."
 
-## 6. `handleFault`: sau khi có SOAP Fault
+## 6. `handleFault`: After a SOAP Fault Is Produced
 
-Khi pipeline tạo một SOAP Fault, interceptor đã tham gia có thể nhận `handleFault` theo thứ tự đảo ngược. Fault có thể phát sinh do:
+When the pipeline creates a SOAP Fault, participating interceptors can receive `handleFault` in reverse order. A Fault may arise from:
 
-- Schema request invalid và interceptor chuẩn tạo Fault.
-- Exception nghiệp vụ được `EndpointExceptionResolver` ánh xạ.
-- Lỗi SOAP Header/mustUnderstand hoặc lỗi xử lý protocol ở tầng tương ứng.
-- Lỗi WS-Security được security stack chuyển thành SOAP Fault theo profile.
+- An invalid request schema where a standard interceptor produces a Fault.
+- A business exception mapped by `EndpointExceptionResolver`.
+- A SOAP Header/`mustUnderstand` error or protocol processing error at the corresponding layer.
+- A WS-Security failure converted into a SOAP Fault by the security stack according to the profile.
 
 ### 6.1. SOAP 1.1 Fault
 
@@ -301,66 +301,66 @@ Khi pipeline tạo một SOAP Fault, interceptor đã tham gia có thể nhận 
 </soapenv:Envelope>
 ```
 
-SOAP 1.2 dùng `Code`/`Reason` thay vì `faultcode`/`faultstring`. Một interceptor ghi metrics nên xác nhận **SOAP version** và dạng Fault thực tế khi cần phân loại lỗi.
+SOAP 1.2 uses `Code`/`Reason` instead of `faultcode`/`faultstring`. An interceptor recording metrics should verify the **SOAP version** and actual Fault structure when classifying errors.
 
-### 6.2. Fault không phải lúc nào cũng đi qua callback
+### 6.2. Faults Do Not Always Pass Through the Callback
 
-Nếu TLS handshake thất bại, XML không parse được trước khi dispatcher có `MessageContext`, gateway chặn HTTP 413 hoặc request không có endpoint mapping, endpoint interceptor có thể **không được chạy**. Vì thế, không dùng `handleFault` làm nguồn metrics duy nhất cho toàn bộ lỗi của hệ thống.
+If the TLS handshake fails, XML cannot be parsed before the dispatcher creates a `MessageContext`, a gateway rejects with HTTP 413, or a request has no endpoint mapping, endpoint interceptors may **not execute**. Therefore, do not use `handleFault` as the sole metrics source for all system errors.
 
-### 6.3. `handleFault` khác `EndpointExceptionResolver`
+### 6.3. `handleFault` vs. `EndpointExceptionResolver`
 
-| Nhu cầu | Thành phần phù hợp |
+| Requirement | Appropriate Component |
 | --- | --- |
-| Chọn exception nghiệp vụ nào thành SOAP Fault gì | `EndpointExceptionResolver` hoặc cơ chế xử lý Fault chuyên trách. |
-| Sinh typed Fault detail theo XSD/WSDL | Resolver/Fault mapper có kiểm thử contract. |
-| Ghi metric “SOAP Fault đã được tạo” | `handleFault` của interceptor thích hợp. |
-| Gắn correlation header an toàn vào Fault | Interceptor khi còn có thể thao tác SOAP message phù hợp. |
-| Bảo đảm response Fault có chữ ký theo security profile | Security interceptor/stack đã cấu hình và kiểm thử. |
-| Lỗi HTTP trước khi tạo SOAP message | Gateway/Servlet/transport error handling, không chờ `handleFault`. |
+| Choosing which business exception maps to which SOAP Fault | `EndpointExceptionResolver` or a dedicated Fault handling mechanism. |
+| Generating typed Fault detail per XSD/WSDL | Resolver/Fault mapper with contract tests. |
+| Recording a "SOAP Fault generated" metric | `handleFault` of an appropriate interceptor. |
+| Attaching a safe correlation header to a Fault | Interceptor while the SOAP message can still be appropriately manipulated. |
+| Ensuring Fault responses are signed per the security profile | Configured and tested security interceptor/stack. |
+| HTTP errors prior to SOAP message creation | Gateway/Servlet/transport error handling, do not wait for `handleFault`. |
 
-**Không** đưa toàn bộ exception-to-fault mapping vào một interceptor tracing chỉ vì nó có callback `handleFault`.
+**Do not** place all exception-to-fault mapping inside a tracing interceptor simply because it has a `handleFault` callback.
 
-## 7. `afterCompletion`: dọn dẹp và kết thúc vòng xử lý
+## 7. `afterCompletion`: Cleanup and End of Processing Lifecycle
 
-`afterCompletion` được gọi vào cuối vòng xử lý đối với những interceptor **đủ điều kiện tham gia chain** theo hợp đồng của Spring-WS, thường theo thứ tự ngược so với request. Nó phù hợp để:
+`afterCompletion` is called at the end of the processing lifecycle for interceptors **eligible to participate in the chain** under the Spring-WS contract, usually in reverse order of the request. It is suitable for:
 
-- Ghi metric thời gian tổng đã lưu trong `MessageContext`.
-- Đóng/hoàn tất tài nguyên riêng của interceptor nếu có.
-- Hoàn thiện tracing context và dọn trạng thái gắn với phạm vi xử lý.
-- Ghi lại tình huống exception an toàn, không lộ stack trace cho client.
+- Recording total duration metrics stored in `MessageContext`.
+- Closing/finalizing interceptor-owned resources if any exist.
+- Completing the tracing context and cleaning up processing-scoped state.
+- Safely logging exception conditions without leaking stack traces to the client.
 
-### 7.1. Không coi đây là `finally` tuyệt đối
+### 7.1. Do Not Treat It as an Absolute `finally`
 
-Tài liệu API nêu rằng callback chỉ áp dụng khi `handleRequest` của interceptor đã hoàn tất thành công theo điều kiện chain. Nếu exception xảy ra **ngay trong phần khởi tạo của `handleRequest`** hoặc request bị chặn ở tầng sớm hơn, interceptor đó có thể không nhận `afterCompletion`.
+The API documentation notes that this callback only applies once the interceptor's `handleRequest` has completed under the chain conditions. If an exception occurs **during the initialization part of `handleRequest`** or the request is blocked at an earlier layer, that interceptor may not receive `afterCompletion`.
 
-Vì vậy:
+Therefore:
 
-- Nếu tự mở tài nguyên ở `handleRequest` và các bước mở tiếp theo có thể ném exception, phải tự xử lý cleanup bằng `try/finally` ngay trong logic đó.
-- Không gắn tài nguyên request vào singleton field rồi chỉ chờ `afterCompletion` dọn.
-- Không trông chờ `afterCompletion` cho request lỗi TLS, XML parser hoặc không map được endpoint.
-- Nếu dùng ThreadLocal riêng, thiết kế xử lý đầy đủ các đường đi và không tạo rò state sang request sau; ưu tiên **`MessageContext` request-scoped property**.
+- If you open resources in `handleRequest` and subsequent steps can throw an exception, clean them up with `try/finally` right inside that logic.
+- Do not attach request resources to a singleton field and rely solely on `afterCompletion` to clean them up.
+- Do not expect `afterCompletion` for requests failing TLS, XML parsing, or endpoint mapping.
+- If using a custom `ThreadLocal`, handle all code paths thoroughly so state does not leak to subsequent requests; prefer **`MessageContext` request-scoped properties**.
 
-### 7.2. Thứ tự hoàn tất
+### 7.2. Completion Order
 
-Với I1, I2, I3 cùng xử lý request:
+With I1, I2, and I3 processing a request together:
 
 ```text
 I1.handleRequest → I2.handleRequest → I3.handleRequest
-→ endpoint / response hoặc fault
+→ endpoint / response or fault
 → I3.afterCompletion → I2.afterCompletion → I1.afterCompletion
 ```
 
-Nếu `I2.handleRequest` trả `false`, endpoint và I3 không chạy. Phạm vi callback hoàn tất được giới hạn bởi các interceptor đã tham gia; **không suy diễn** rằng I3 sẽ được gọi hoặc rằng nó có thể dọn tài nguyên mà nó chưa tạo.
+If `I2.handleRequest` returns `false`, the endpoint and I3 do not run. The scope of completion callbacks is bounded by the interceptors that participated; **do not assume** I3 will be invoked or that it can clean up resources it never created.
 
-### 7.3. Callback không bảo đảm client đã nhận bytes
+### 7.3. The Callback Does Not Guarantee the Client Received the Bytes
 
-`afterCompletion` là callback trong vòng xử lý phía server, **không phải ACK từ client** và không có nghĩa transport đã gửi xong/thành công mọi byte SOAP. Đừng dùng nó để xác nhận giao dịch tài chính, delivery guarantee hoặc đóng một quy trình nghiệp vụ cần xác nhận từ phía đối tác.
+`afterCompletion` is a server-side processing lifecycle callback, **not a client ACK**, and does not mean the transport finished/succeeded in delivering every SOAP byte. Do not use it to confirm financial transactions, guarantee delivery, or close a business workflow requiring partner acknowledgment.
 
-## 8. Luồng nhiều interceptor và các nhánh đặc biệt
+## 8. Multi-Interceptor Flow and Special Branches
 
-Để tránh nhầm khi review code, nên mô tả thứ tự cho từng kịch bản.
+To avoid confusion during code reviews, map out the exact order for each scenario.
 
-### 8.1. Kịch bản A — response thành công
+### 8.1. Scenario A — Successful Response
 
 ```text
 Client → MessageDispatcher
@@ -369,68 +369,68 @@ Client → MessageDispatcher
    → I2.handleRequest() = true
    → I3.handleRequest() = true
    → EndpointAdapter.invoke(endpoint)
-   → response SOAP bình thường
+   → normal SOAP response
    → I3.handleResponse() = true
    → I2.handleResponse() = true
    → I1.handleResponse() = true
-   → afterCompletion cho chain thích hợp (thường 3 → 2 → 1)
+   → afterCompletion for eligible chain (usually 3 → 2 → 1)
 ```
 
-### 8.2. Kịch bản B — interceptor dừng sớm
+### 8.2. Scenario B — Early Termination by an Interceptor
 
 ```text
 EndpointMapping → I1.handleRequest() = true
                 → I2.handleRequest() = false
-                X I3.handleRequest() không chạy
-                X EndpointAdapter/endpoint không chạy
+                X I3.handleRequest() does not run
+                X EndpointAdapter/endpoint does not run
 ```
 
-Điều còn lại phụ thuộc cách I2 xử lý phản hồi và hợp đồng dispatcher. Nếu I2 định từ chối request, nó phải làm đúng nhiệm vụ tạo response/Fault hoặc kích hoạt cơ chế lỗi đã cấu hình, **không chỉ trả false và giả định client sẽ thấy SOAP Fault**.
+What happens next depends on how I2 handles the response and the dispatcher contract. If I2 intends to reject the request, it must properly create the response/Fault or trigger the configured error mechanism, **not merely return false and assume the client will see a SOAP Fault**.
 
-### 8.3. Kịch bản C — endpoint ném exception nghiệp vụ
+### 8.3. Scenario C — Endpoint Throws a Business Exception
 
 ```text
 Mapping → interceptors.handleRequest(true)
-        → Adapter gọi endpoint
+        → Adapter invokes endpoint
         → OrderNotFoundException
         → EndpointExceptionResolver
-        → SOAP Fault được tạo (nếu có mapping phù hợp)
-        → handleFault theo chain đủ điều kiện
-        → afterCompletion phù hợp
+        → SOAP Fault created (if a matching mapping exists)
+        → handleFault along eligible chain
+        → appropriate afterCompletion
 ```
 
-Nếu không resolver nào xử lý exception, lỗi có thể được đẩy ra tầng khác; không đảm bảo `handleFault` chạy.
+If no resolver handles the exception, the error may propagate to another layer; `handleFault` is not guaranteed to run.
 
-### 8.4. Kịch bản D — response XML không hợp lệ
+### 8.4. Scenario D — Invalid Response XML
 
 ```text
-Endpoint tạo response
-→ response validation interceptor phát hiện sai XSD
-→ chặn response theo cấu hình
-→ có thể không gửi SOAP response bình thường
+Endpoint creates response
+→ response validation interceptor detects XSD violation
+→ blocks response per configuration
+→ may not send normal SOAP response
 ```
 
-Phân biệt với **request validation failure**: interceptor `PayloadValidatingInterceptor` phía server có thể tạo SOAP Fault cho request sai schema, trong khi response sai schema thường bị chặn/log theo cách khác. Hãy kiểm thử cả hai thay vì mặc định mọi trường hợp cùng một Fault.
+Distinguish this from a **request validation failure**: a server-side `PayloadValidatingInterceptor` can generate a SOAP Fault for a schema-invalid request, whereas a schema-invalid response is often blocked/logged differently. Test both cases instead of assuming every case produces the same Fault.
 
-### 8.5. Kịch bản E — không có endpoint được mapping
+### 8.5. Scenario E — No Endpoint Mapped
 
 ```text
-SOAP request hợp lệ → EndpointMapping không tìm thấy endpoint
-                   → không có EndpointInvocationChain thích hợp
-                   → không thể giả định I1/I2/I3 của chain được chạy
+Valid SOAP request → EndpointMapping finds no endpoint
+                   → no eligible EndpointInvocationChain
+                   → cannot assume chain interceptors I1/I2/I3 ran
 ```
 
-Nếu bảo mật phải áp dụng cho **mọi HTTP request**, kể cả những request chưa map, cần thêm lớp transport/gateway hoặc security filter độc lập với endpoint mapping.
+If security must apply to **every HTTP request**, including unmapped ones, add a transport/gateway layer or security filter independent of endpoint mapping.
 
-### 8.6. Kịch bản F — `handleResponse` hoặc `handleFault` trả false
+### 8.6. Scenario F — `handleResponse` or `handleFault` Returns False
 
-Callback response/fault có khả năng dừng đường phản hồi. Đừng dùng `false` như một “cờ warning”, vì nó thay đổi điều khiển pipeline. Với yêu cầu “response không đúng schema”, hãy thiết kế cơ chế lỗi/test rõ ràng thay vì âm thầm chặn rồi khiến client timeout.
+Response/fault callbacks can halt the response path. Never use `false` as a "warning flag," because it alters pipeline control. For a requirement like "response does not match schema," design explicit error handling/tests rather than silently blocking it and causing client timeouts.
 
-## 9. Thực hành: một SOAP endpoint theo XSD/WSDL
+## 9. Practice: A SOAP Endpoint Following XSD/WSDL
 
-Ta dùng một hợp đồng `GetOrder` đơn giản để kiểm tra callback thực tế.
+Let us use a simple `GetOrder` contract to observe actual callbacks.
 
-### 9.1. XSD dữ liệu
+### 9.1. Data XSD
 
 **`src/main/resources/xsd/orders-v1.xsd`**:
 
@@ -467,9 +467,9 @@ Ta dùng một hợp đồng `GetOrder` đơn giản để kiểm tra callback t
 </xs:schema>
 ```
 
-`GetOrderRequest` và `GetOrderResponse` là **global elements** trong namespace `urn:example:orders:v1`. XSD là nguồn contract cho JAXB/XJC và schema validation.
+`GetOrderRequest` and `GetOrderResponse` are **global elements** in the `urn:example:orders:v1` namespace. The XSD is the contract source for JAXB/XJC and schema validation.
 
-### 9.2. SOAP Body request
+### 9.2. SOAP Body Request
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -477,11 +477,11 @@ Ta dùng một hợp đồng `GetOrder` đơn giản để kiểm tra callback t
 </ord:GetOrderRequest>
 ```
 
-Ví dụ này là **payload**, không phải toàn bộ SOAP Envelope. Với SOAP 1.1 thật, payload được đặt trong `soap:Body` theo Envelope namespace `http://schemas.xmlsoap.org/soap/envelope/`.
+This example shows the **payload**, not the full SOAP Envelope. In actual SOAP 1.1, the payload is placed inside `soap:Body` using the Envelope namespace `http://schemas.xmlsoap.org/soap/envelope/`.
 
-### 9.3. Endpoint gọn
+### 9.3. Concise Endpoint
 
-Giả sử JAXB/XJC sinh class `GetOrderRequest`, `GetOrderResponse` và các accessor tương ứng:
+Assuming JAXB/XJC generates `GetOrderRequest`, `GetOrderResponse`, and their accessors:
 
 ```java
 package com.example.orders.soap.endpoint;
@@ -522,7 +522,7 @@ public class OrderEndpoint {
 }
 ```
 
-Ví dụ giả định interface ứng dụng:
+The example assumes an application interface:
 
 ```java
 package com.example.orders.application;
@@ -532,20 +532,20 @@ public interface OrderLookupService {
 }
 ```
 
-Lớp endpoint **không** gọi interceptor trực tiếp. Spring-WS tự gọi các interceptor đã đăng ký quanh `EndpointAdapter`. Service tập trung nghiệp vụ; interceptor tập trung chính sách chung.
+The endpoint class **does not** call interceptors directly. Spring-WS automatically invokes registered interceptors around `EndpointAdapter`. The service focuses on business logic; interceptors focus on shared policies.
 
-**Ghi chú:** Đây là các đoạn code theo cấu trúc minh họa, cần XJC output/JAXB runtime, Spring context, WSDL exposure và Servlet mapping trong project thật. Với XSD global element dùng anonymous complex type như ví dụ, XJC thường sinh lớp root tương ứng; luôn kiểm tra `@XmlRootElement`/`ObjectFactory` của mã sinh thực tế.
+**Note:** These are illustrative structural snippets; in a real project you need XJC output/JAXB runtime, Spring context, WSDL exposure, and Servlet mapping. With XSD global elements using anonymous complex types as shown, XJC typically generates corresponding root classes; always check `@XmlRootElement`/`ObjectFactory` in your actual generated code.
 
-## 10. Viết interceptor đo thời gian bằng MessageContext
+## 10. Writing a Timing Interceptor Using MessageContext
 
-Mục tiêu ví dụ: đo thời gian xử lý **chỉ cho request đi qua chain**, phân biệt response/fault và không lưu trạng thái request trong singleton field.
+Example goal: measure processing time **only for requests passing through the chain**, distinguish response vs. fault, and avoid storing request state in a singleton field.
 
-### 10.1. Vì sao dùng `MessageContext` properties?
+### 10.1. Why Use `MessageContext` Properties?
 
-`@Endpoint` và `EndpointInterceptor` thường là Spring singleton, xử lý nhiều request đồng thời. Nếu viết:
+`@Endpoint` and `EndpointInterceptor` are typically Spring singletons handling many concurrent requests. If you write:
 
 ```java
-// Không an toàn: cùng một field mutable cho nhiều request đồng thời.
+// Unsafe: a single mutable field shared across concurrent requests.
 private long startedAt;
 
 @Override
@@ -555,11 +555,11 @@ public boolean handleRequest(MessageContext ctx, Object endpoint) {
 }
 ```
 
-hai thread có thể ghi đè `startedAt`, khiến thời gian đo sai và có nguy cơ lẫn dữ liệu giữa requests.
+two threads can overwrite `startedAt`, causing inaccurate timing and risking cross-request data mix-ups.
 
-Thay vì thế, lưu timestamp trong **`MessageContext` của từng lần trao đổi**.
+Instead, store the timestamp in the **per-exchange `MessageContext`**.
 
-### 10.2. Implementation đầy đủ
+### 10.2. Full Implementation
 
 **`SoapTimingInterceptor.java`**
 
@@ -632,31 +632,31 @@ public final class SoapTimingInterceptor
 }
 ```
 
-### 10.3. Vì sao ví dụ này tương đối an toàn?
+### 10.3. Why Is This Example Relatively Safe?
 
-- `START_KEY` và `OUTCOME_KEY` là key **request-scoped**, không phải mutable instance field.
-- `System.nanoTime()` phù hợp đo khoảng thời gian, không dùng làm timestamp để đồng bộ giữa hệ thống.
-- Không log SOAP Body, UsernameToken, mật khẩu, private key hay chữ ký.
-- `handleResponse`/`handleFault` chỉ đánh dấu loại kết quả, không sửa hợp đồng XML.
-- `afterCompletion` tính khoảng thời gian từ một timestamp có sẵn; nếu thiếu timestamp, tránh ép kiểu hoặc NPE.
-- Nếu có exception trước khi `handleRequest` hoàn thành, có thể không có timing record. Vì vậy, monitoring tổng thể nên bổ sung **metrics tại Servlet/gateway/transport** khi muốn quan sát mọi request.
+- `START_KEY` and `OUTCOME_KEY` are **request-scoped** keys, not mutable instance fields.
+- `System.nanoTime()` is suitable for measuring elapsed durations, not as a wall-clock timestamp for synchronization across systems.
+- Does not log SOAP Body, UsernameToken, passwords, private keys, or signatures.
+- `handleResponse`/`handleFault` only mark the outcome type without modifying the XML contract.
+- `afterCompletion` computes duration from an existing timestamp; if the timestamp is absent, unsafe casts or NPEs are avoided.
+- If an exception occurs before `handleRequest` finishes, there may be no timing record. Therefore, overall monitoring should add **metrics at the Servlet/gateway/transport layer** to observe all requests.
 
-### 10.4. Điều gì cần bổ sung để dùng production?
+### 10.4. What Else Is Needed for Production?
 
-Ví dụ dùng `logger.info` để dễ học. Production có thể cần:
+The example uses `logger.info` for learning clarity. Production may require:
 
-- Metric library/tracing được đội nền tảng quản lý thay vì log cho mỗi request.
-- Bổ sung operation name **ổn định** theo QName, không lưu payload nhạy cảm.
-- Correlation ID do server tạo và chuẩn hóa header do client gửi.
-- Sampling, log levels, retention, phân loại SOAP Fault và giới hạn cardinality metric labels.
-- Không đưa `orderId`, raw SOAPAction hay tenantId tự khai vào nhãn metric có cardinality không giới hạn.
-- Phân biệt exception chưa xử lý, Fault đã được resolver xử lý, response bình thường và trường hợp không có response.
+- Platform-managed metrics/tracing libraries instead of logging every request.
+- Adding a **normalized** operation name by QName without storing sensitive payloads.
+- A server-generated correlation ID and sanitization of client-supplied headers.
+- Sampling, log levels, retention, SOAP Fault classification, and bounding metric label cardinality.
+- Never putting `orderId`, raw SOAPAction, or self-declared `tenantId` into metric labels with unbounded cardinality.
+- Distinguishing unhandled exceptions, resolver-handled Faults, normal responses, and no-response cases.
 
-**Không sử dụng metric “afterCompletion đã chạy” như bằng chứng HTTP response đã đến client.**
+**Do not treat the metric "afterCompletion executed" as proof that the HTTP response reached the client.**
 
-## 11. Đăng ký interceptor với `WsConfigurer`
+## 11. Registering Interceptors with `WsConfigurer`
 
-Spring-WS annotation-driven configuration hỗ trợ `@EnableWs` và `WsConfigurer.addInterceptors(...)`. Cách đăng ký thông dụng:
+Spring-WS annotation-driven configuration supports `@EnableWs` and `WsConfigurer.addInterceptors(...)`. Standard registration:
 
 ```java
 package com.example.orders.soap.config;
@@ -687,11 +687,11 @@ public class WebServiceConfiguration implements WsConfigurer {
 }
 ```
 
-`SoapTimingInterceptor` đã có `@Component` nên được tiêm vào config khi nằm trong phạm vi component scanning; có thể dùng `@Bean` thay thế nếu muốn quản lý rõ vòng đời.
+Since `SoapTimingInterceptor` has `@Component`, it is injected into the config when within component-scanning scope; `@Bean` can be used instead if you want explicit lifecycle management.
 
-### 11.1. Nếu cần nhiều interceptor
+### 11.1. When Multiple Interceptors Are Needed
 
-Ví dụ muốn thứ tự:
+Suppose you want the order:
 
 ```text
 1. Timing/tracing
@@ -700,13 +700,13 @@ Ví dụ muốn thứ tự:
 4. Endpoint
 ```
 
-Hãy đăng ký theo thứ tự có chủ ý và kiểm tra trên môi trường thực. Khi các callback trả về bình thường, response đi theo chiều đảo ngược: validation → security → tracing.
+Register them deliberately in that order and verify in a real environment. When callbacks return normally, the response flows in reverse: validation → security → tracing.
 
-**Không có một thứ tự tối ưu cho mọi ứng dụng.** Một số bước đọc XML nên diễn ra sau kiểm tra kích thước/parse an toàn; WS-Security có yêu cầu phải kiểm tra ký/encryption theo security profile; XSD response validation và ký response cần phối hợp cẩn thận để tránh sửa nội dung sau khi ký.
+**There is no single optimal order for every application.** Certain XML-reading steps should happen after size checks/safe parsing; WS-Security requires verifying signatures/encryption according to the security profile; XSD response validation and response signing must be coordinated carefully to avoid altering signed content after signing.
 
-### 11.2. Bean schema validator đầy đủ vòng đời
+### 11.2. Schema Validator Bean with Full Lifecycle
 
-`PayloadValidatingInterceptor` là interceptor chuẩn của Spring-WS, có thể cấu hình bằng XSD. Để bảo đảm framework quản lý việc khởi tạo/afterPropertiesSet của interceptor, nên tạo **Spring bean** thay vì tùy tiện dùng `new` ở bất kỳ chỗ nào.
+`PayloadValidatingInterceptor` is a standard Spring-WS interceptor configurable with an XSD. To ensure the framework manages initialization/`afterPropertiesSet` for the interceptor, declare it as a **Spring bean** rather than arbitrarily calling `new` anywhere.
 
 **`SchemaInterceptorBeans.java`**
 
@@ -736,7 +736,7 @@ public class SchemaInterceptorBeans {
 }
 ```
 
-Để đưa validator vào chain, thay đổi constructor `WebServiceConfiguration` để nhận `PayloadValidatingInterceptor`:
+To add the validator to the chain, update the `WebServiceConfiguration` constructor to accept `PayloadValidatingInterceptor`:
 
 ```java
 private final SoapTimingInterceptor timing;
@@ -756,35 +756,35 @@ public void addInterceptors(List<EndpointInterceptor> interceptors) {
 }
 ```
 
-Đây là **đoạn thay thế** cho phần field/constructor/`addInterceptors` của class trước, không copy nguyên hai phiên bản vào cùng class. Cần import `PayloadValidatingInterceptor` đúng package và bảo đảm file `xsd/orders-v1.xsd` nằm trong classpath.
+This is a **replacement** for the fields/constructor/`addInterceptors` of the earlier class—do not copy both versions into the same class. Make sure `PayloadValidatingInterceptor` is imported from the right package and `xsd/orders-v1.xsd` is on the classpath.
 
-**Lưu ý API:** `setSchema(Resource)` nhận `ClassPathResource`; API `setXsdSchema(XsdSchema)` là một cấu hình khác với loại tham số khác. Khi dùng Spring-WS khác nhánh, kiểm tra tài liệu của đúng phiên bản.
+**API Note:** `setSchema(Resource)` accepts `ClassPathResource`; `setXsdSchema(XsdSchema)` is a different configuration method taking a different parameter type. When using a different Spring-WS branch, check the documentation for your exact version.
 
-### 11.3. Nếu ứng dụng dùng WS-Security
+### 11.3. When the Application Uses WS-Security
 
-Một interceptor như `Wss4jSecurityInterceptor` cần được tạo thành bean với **validation actions**, crypto/truststore, callback handlers và policy phù hợp. Chỉ thêm một bean vào danh sách mà không cấu hình hành động xác minh **không tạo ra authentication**.
+An interceptor such as `Wss4jSecurityInterceptor` must be configured as a bean with appropriate **validation actions**, crypto/truststore, callback handlers, and policies. Simply adding a bean to the list without configuring verification actions **does not enforce authentication**.
 
-Cần xác minh security interceptor có trong **mọi chain bắt buộc**, không bị custom mapping hoặc interceptor chọn lọc khiến operation mới bỏ qua kiểm tra. XSD validation không thay thế chữ ký, timestamp, mTLS hoặc authorization.
+Verify that the security interceptor is present in **every mandatory chain** and is not bypassed by custom mappings or selective interceptors for newly added operations. XSD validation does not replace signatures, timestamps, mTLS, or authorization.
 
-## 12. Interceptor áp dụng toàn cục hay theo một nhóm endpoint?
+## 12. Global Interceptors vs. Endpoint-Group Interceptors
 
-Tùy cấu hình, interceptor có thể áp dụng cho tất cả endpoint do một context/mapping quản lý hoặc **chọn lọc** theo QName/SOAPAction.
+Depending on configuration, an interceptor can apply to all endpoints managed by a context/mapping or **selectively** by QName/SOAPAction.
 
-### 12.1. Phạm vi rộng
+### 12.1. Broad Scope
 
-Khi thêm vào `WsConfigurer.addInterceptors` với annotation-driven mapping thông thường, interceptor được dùng trong cấu hình endpoint mappings tương ứng. Đây là cách đơn giản cho tracing chung và một số policy mặc định.
+When added via `WsConfigurer.addInterceptors` with standard annotation-driven mapping, the interceptor is applied to the corresponding endpoint mappings configuration. This is a straightforward approach for general tracing and baseline policies.
 
-Tuy vậy, đừng khẳng định tự động nó bảo vệ:
+However, never assume it automatically protects:
 
-- Request thất bại **trước khi có EndpointInvocationChain**.
-- Endpoint được đăng ký trên một `MessageDispatcher` khác.
-- Custom `EndpointMapping` quản lý interceptor riêng không dùng cấu hình chung.
-- Một URL HTTP không thuộc Spring-WS.
-- Client-side `WebServiceTemplate` gọi đi.
+- Requests failing **before an EndpointInvocationChain exists**.
+- Endpoints registered on a different `MessageDispatcher`.
+- A custom `EndpointMapping` managing its own interceptors outside the shared configuration.
+- HTTP URLs not routed through Spring-WS.
+- Outbound client-side `WebServiceTemplate` calls.
 
-### 12.2. Chọn lọc theo payload root hoặc SOAPAction
+### 12.2. Selective Interception by Payload Root or SOAPAction
 
-Spring-WS có cơ chế lựa chọn interceptor theo request message, trong đó `SmartEndpointInterceptor` có phương thức:
+Spring-WS provides a mechanism to select interceptors per request message, where `SmartEndpointInterceptor` exposes:
 
 ```java
 boolean shouldIntercept(
@@ -792,9 +792,9 @@ boolean shouldIntercept(
         Object endpoint);
 ```
 
-Các lớp hỗ trợ như `PayloadRootSmartSoapEndpointInterceptor` hoặc `SoapActionSmartEndpointInterceptor` giúp phạm vi áp dụng theo message type; XML namespace/QName hay SOAPAction cần khớp cấu hình cụ thể.
+Helper classes such as `PayloadRootSmartSoapEndpointInterceptor` or `SoapActionSmartEndpointInterceptor` scope execution by message type; XML namespace/QName or SOAPAction must match the specific configuration.
 
-Dạng cấu hình XML Spring-WS từng được dùng:
+An XML configuration form previously used in Spring-WS:
 
 ```xml
 <sws:interceptors>
@@ -806,25 +806,25 @@ Dạng cấu hình XML Spring-WS từng được dùng:
 </sws:interceptors>
 ```
 
-Ví dụ XML này **minh họa phạm vi cấu hình** và cần khai báo `xmlns:sws`, `schemaLocation` cùng các bean thực tế; không phải ApplicationContext XML độc lập. Khi dùng `@EnableWs`/Java configuration, dùng các API/configuration được hỗ trợ bởi phiên bản Spring-WS đã chọn thay vì trộn các kiểu cấu hình thiếu chủ đích.
+This XML snippet **illustrates scope configuration** and requires `xmlns:sws`, `schemaLocation`, and actual bean definitions; it is not a standalone ApplicationContext XML. When using `@EnableWs`/Java configuration, use the APIs/configuration supported by your chosen Spring-WS version rather than mixing configuration styles unintentionally.
 
-### 12.3. Điểm nguy hiểm với security interceptor chọn lọc
+### 12.3. Risk with Selective Security Interceptors
 
-Nếu một operation mới `ExportOrdersRequest` không khớp điều kiện security interceptor, nó có thể **bỏ qua kiểm tra chữ ký**, mặc dù `GetOrderRequest` đã được bảo vệ.
+If a new operation `ExportOrdersRequest` does not match the security interceptor's condition, it could **bypass signature verification**, even though `GetOrderRequest` is protected.
 
-Đối với yêu cầu bắt buộc trên toàn bộ dịch vụ:
+For mandatory service-wide requirements:
 
-1. Dùng chính sách fail-closed tại transport/security boundary.
-2. Cấu hình interceptor bảo mật bao phủ **tất cả operation cần bảo vệ**.
-3. Test độc lập từng QName/SOAPAction và cả trường hợp sai/không map.
-4. Với custom mapping, kiểm tra `EndpointInvocationChain` thực sự có interceptor phù hợp.
-5. Đừng dùng HTTP Header hoặc tenantId tự khai để chọn “cấp bảo mật thấp hơn”.
+1. Enforce fail-closed policies at the transport/security boundary.
+2. Configure security interceptors to cover **all operations requiring protection**.
+3. Test each QName/SOAPAction independently as well as malformed/unmapped requests.
+4. For custom mappings, verify that the actual `EndpointInvocationChain` includes the required interceptors.
+5. Never use an HTTP Header or self-declared `tenantId` to choose a "lower security level."
 
-## 13. Interceptor, SOAP Header và `mustUnderstand`
+## 13. Interceptors, SOAP Headers, and `mustUnderstand`
 
-SOAP Header mang các block như WS-Security, WS-Addressing, correlation hoặc thông tin giao thức riêng. Với SOAP 1.1, thuộc tính `actor` chỉ SOAP actor đích; với SOAP 1.2, `role` chỉ vai trò node đích. `mustUnderstand` yêu cầu node được nhắm tới hiểu/xử lý block bắt buộc.
+SOAP Headers carry blocks such as WS-Security, WS-Addressing, correlation IDs, or custom protocol metadata. In SOAP 1.1, the `actor` attribute specifies the target SOAP actor; in SOAP 1.2, `role` specifies the target node role. `mustUnderstand` requires the targeted node to understand/process the mandatory block.
 
-Ví dụ SOAP 1.1:
+SOAP 1.1 example:
 
 ```xml
 <soapenv:Envelope
@@ -844,51 +844,51 @@ Ví dụ SOAP 1.1:
 </soapenv:Envelope>
 ```
 
-Một SOAP-aware interceptor có thể xem/khai báo header mình hiểu qua các API liên quan (ví dụ `SoapEndpointInterceptor` có thêm cơ chế `understands(...)`). Tuy nhiên:
+A SOAP-aware interceptor can inspect/declare headers it understands through relevant APIs (for instance, `SoapEndpointInterceptor` adds an `understands(...)` mechanism). However:
 
-- `mustUnderstand="1"` **không chứng minh** header là thật.
-- Một header tên `AdminRole` **không cấp quyền** nếu caller tự gửi.
-- Chữ ký WS-Security chỉ bảo vệ các phần **thực sự được ký** theo profile; cần kiểm tra đúng signed parts và tránh XML Signature Wrapping.
-- Nếu một header được đánh dấu bắt buộc mà node không hiểu/xử lý, giao thức có thể yêu cầu SOAP `MustUnderstand` Fault.
-- Không nên viết một interceptor “trả true” rồi mặc định nó đã hoàn thành yêu cầu security của header.
+- `mustUnderstand="1"` **does not prove** the header is authentic.
+- A header named `AdminRole` **does not grant permissions** if sent by the caller.
+- WS-Security signatures only protect parts that are **actually signed** per the profile; verify signed parts properly and prevent XML Signature Wrapping.
+- If a header is marked mandatory and the node does not understand/handle it, the protocol may require a SOAP `MustUnderstand` Fault.
+- Do not write an interceptor that merely "returns true" and assume it satisfies the header's security requirements.
 
-Với security yêu cầu WS-Security, dùng stack đã được duy trì và cấu hình trust/crypto/timestamp, thay vì tự viết parser XML để quyết định chữ ký có hợp lệ không.
+For security requiring WS-Security, use a maintained stack configured with trust/crypto/timestamps rather than writing a custom XML parser to decide if a signature is valid.
 
-## 14. Logging và dữ liệu nhạy cảm trong interceptor
+## 14. Logging and Sensitive Data in Interceptors
 
-`PayloadLoggingInterceptor` ghi phần payload; `SoapEnvelopeLoggingInterceptor` có thể ghi cả SOAP Envelope/Header. Chúng hữu ích khi phát triển nhưng có rủi ro lớn trong dịch vụ doanh nghiệp.
+`PayloadLoggingInterceptor` logs the payload; `SoapEnvelopeLoggingInterceptor` can log the entire SOAP Envelope/Header. They are useful during development, but carry significant risks in enterprise services.
 
-### 14.1. Những gì có thể bị lộ
+### 14.1. What Can Be Exposed
 
-- UsernameToken, password digest và nonce.
-- Thông tin chứng chỉ, security token hoặc chữ ký XML.
-- Thông tin tài khoản, hóa đơn, dữ liệu khách hàng trong SOAP Body.
-- Header mang tenant ID, user ID, correlation ID giả mạo hoặc thông tin định tuyến nhạy cảm.
-- Lỗi chứa stack trace, SQL query hoặc đường dẫn nội bộ.
-- MTOM attachments/dữ liệu nhị phân nếu công cụ log xử lý không cẩn thận.
+- UsernameToken, password digest, and nonce.
+- Certificate details, security tokens, or XML signatures.
+- Account details, invoices, and customer data in the SOAP Body.
+- Headers containing tenant IDs, user IDs, spoofed correlation IDs, or sensitive routing info.
+- Errors containing stack traces, SQL queries, or internal paths.
+- MTOM attachments/binary data if logging tools handle them carelessly.
 
-### 14.2. Chính sách logging an toàn
+### 14.2. Safe Logging Policy
 
-- Mặc định log **operation/QName được chuẩn hóa**, thời gian, kết quả thành công/Fault và server-generated correlation ID.
-- Chỉ log phần payload có thể dùng sau khi **masking/redaction** và được phê duyệt.
-- Không ghi toàn bộ `wsse:Security` hoặc private key/keystore password.
-- Giới hạn mức log theo môi trường và retention/access control.
-- Không dùng giá trị do client tự khai làm metric label cardinality không giới hạn.
-- Cần hiểu XML canonicity: hai XML có prefix khác nhau nhưng cùng QName/ngữ nghĩa không nên bị coi là thay đổi contract chỉ vì chuỗi log khác.
+- By default, log the **normalized operation/QName**, duration, success/Fault outcome, and server-generated correlation ID.
+- Only log usable payload portions after approved **masking/redaction**.
+- Never log full `wsse:Security` blocks, private keys, or keystore passwords.
+- Restrict log verbosity by environment and enforce retention/access controls.
+- Do not use client-supplied values as unbounded-cardinality metric labels.
+- Understand XML canonicity: two XML documents with different prefixes but identical QNames/semantics should not be treated as contract changes merely because the logged strings differ.
 
-### 14.3. Interceptor có thể làm thay đổi chữ ký?
+### 14.3. Can an Interceptor Invalidate a Signature?
 
-Có. Nếu sửa SOAP Body/Header **sau** khi thông điệp đã được ký và checksum/chữ ký bao phủ phần đó, chữ ký có thể không còn hợp lệ. Khi cần ký response, thiết kế thứ tự thao tác để dữ liệu được hoàn thiện/validate **trước** bước tạo chữ ký cuối cùng; kiểm thử điều đó bằng client độc lập.
+Yes. If an interceptor modifies a SOAP Body/Header **after** the message was signed and the checksum/signature covers that part, the signature may become invalid. When response signing is needed, design the operation order so data is finalized/validated **before** the final signing step; test this with an independent client.
 
-Với inbound, đừng sửa phần XML được ký trước khi kiểm chứng signature theo cách làm mất ngữ nghĩa và mở cửa cho parser differential hoặc signature wrapping.
+For inbound messages, do not modify signed XML sections prior to signature verification in ways that alter semantics and open the door to parser differentials or signature wrapping.
 
-## 15. Kiểm thử interceptor bằng unit test
+## 15. Testing Interceptors with Unit Tests
 
-Trước khi kiểm tra cả SOAP dispatcher, nên kiểm tra logic riêng của interceptor.
+Before testing the full SOAP dispatcher, test the interceptor's own logic in isolation.
 
-### 15.1. Test `handleRequest` và response marker
+### 15.1. Testing `handleRequest` and Response Markers
 
-Vì `SoapTimingInterceptor` dùng `MessageContext` làm nơi lưu property, ta có thể tạo mock context với Mockito:
+Because `SoapTimingInterceptor` uses `MessageContext` to store properties, you can create a mock context with Mockito:
 
 ```java
 package com.example.orders.soap.interceptor;
@@ -954,13 +954,13 @@ class SoapTimingInterceptorTest {
 }
 ```
 
-Với Mockito, `any(Long.class)` khớp giá trị timestamp được autobox thành `Long`. Nếu Mockito/JUnit version trong dự án khác, cần xác minh API tương ứng.
+In Mockito, `any(Long.class)` matches the autoboxed `Long` timestamp value. If your project uses a different Mockito/JUnit version, verify the corresponding API.
 
-**Giới hạn:** test này **không xác minh thứ tự của nhiều interceptor do dispatcher gọi**, không tạo SOAP response và không đi qua transport. Đây chỉ là unit test callback.
+**Limitation:** This test **does not verify the multi-interceptor ordering called by the dispatcher**, does not generate a SOAP response, and does not go through transport. It is purely a callback unit test.
 
-### 15.2. Test dừng sớm không gọi endpoint
+### 15.2. Testing Early Termination Without Invoking the Endpoint
 
-Tạo một interceptor cố ý dừng để học cơ chế:
+Create an intentionally stopping interceptor to study the mechanism:
 
 ```java
 import org.springframework.ws.context.MessageContext;
@@ -976,17 +976,17 @@ final class StopInterceptor extends EndpointInterceptorAdapter {
 }
 ```
 
-Khi đưa vào một Spring-WS test context, cần assert rằng service/endpoint **không được gọi**. Vì ví dụ này **không tạo SOAP Fault**, đừng kỳ vọng client tự nhận một Fault đẹp hoặc coi đây là cấu hình bảo mật có thể dùng production.
+When placed into a Spring-WS test context, assert that the service/endpoint is **not invoked**. Because this example **does not create a SOAP Fault**, do not expect the client to receive a nicely formatted Fault automatically or treat this as a production-ready security configuration.
 
-Một test hữu ích khác là interceptor đầu tiên đặt marker rồi interceptor tiếp theo dừng: kiểm tra interceptor phía sau và endpoint không chạy, đồng thời kiểm tra callback completion theo phiên bản/configuration được dùng.
+Another useful test has the first interceptor set a marker and the next interceptor stop: verify that the downstream interceptor and endpoint do not run, and check completion callbacks according to the version/configuration in use.
 
-## 16. Kiểm thử interceptor trong Spring-WS dispatcher
+## 16. Testing Interceptors in the Spring-WS Dispatcher
 
-`MockWebServiceClient` giúp đưa SOAP payload vào `MessageDispatcher` trong Spring ApplicationContext và nhận response để kiểm tra. Test này bao gồm mapping, adapter, interceptor, JAXB và resolver **đã đăng ký** mà không cần socket HTTP thật.
+`MockWebServiceClient` feeds a SOAP payload into `MessageDispatcher` within a Spring ApplicationContext and inspects the response. This tests **registered** mappings, adapters, interceptors, JAXB, and resolvers without needing a real HTTP socket.
 
-### 16.1. Test thành công với endpoint và interceptor
+### 16.1. Successful Test with Endpoint and Interceptor
 
-Giả sử đã có `OrderEndpoint`, `OrderLookupService`, `SoapTimingInterceptor` và JAXB classes như các phần trước.
+Assuming `OrderEndpoint`, `OrderLookupService`, `SoapTimingInterceptor`, and JAXB classes from earlier sections exist:
 
 ```java
 package com.example.orders.soap;
@@ -1067,13 +1067,13 @@ class SoapDispatcherTest {
 }
 ```
 
-Trong cấu hình `@Configuration` thông thường, method `@Bean timing()` được Spring quản lý; việc gọi nó trong `addInterceptors` sử dụng cùng bean khi cấu hình proxy bean methods được bật mặc định. Nếu cấu hình `proxyBeanMethods=false` hoặc dùng cơ chế khác, nên tiêm bean trực tiếp để tránh tạo instance không được quản lý.
+In a standard `@Configuration` class, the `@Bean timing()` method is managed by Spring; calling it inside `addInterceptors` returns the same bean when proxy bean methods are enabled by default. If `proxyBeanMethods=false` or another mechanism is used, inject the bean directly to avoid creating an unmanaged instance.
 
-**Điều kiện của ví dụ:** test class cần JUnit Jupiter, Spring Test, `spring-ws-test`, JAXB generated classes/runtime và Spring-WS annotation-driven config thích hợp. Không có database; service dùng stub chỉ để kiểm tra dispatcher.
+**Example prerequisites:** the test class requires JUnit Jupiter, Spring Test, `spring-ws-test`, JAXB generated classes/runtime, and appropriate Spring-WS annotation-driven configuration. There is no database; the service is stubbed solely to test the dispatcher.
 
-### 16.2. Test thứ tự I1/I2/I3
+### 16.2. Testing I1/I2/I3 Ordering
 
-Để kiểm tra thứ tự chính xác, tạo các interceptor có cùng `List<String> events` ở test scope, mỗi callback append chuỗi:
+To verify exact ordering, create interceptors sharing a test-scoped `List<String> events`, where each callback appends a string:
 
 ```text
 I1:request
@@ -1088,174 +1088,174 @@ I2:completion
 I1:completion
 ```
 
-Đó là **kỳ vọng kiểm thử** khi tất cả callback đều tiếp tục và response bình thường. Cần dùng cấu hình Spring-WS thật, không chỉ tự gọi method interceptor bằng tay, vì gọi tay không chứng minh dispatcher vận hành đúng.
+This is the **expected test assertion** when all callbacks continue and the response is normal. Use real Spring-WS configuration rather than manually calling interceptor methods, because manual calls do not prove the dispatcher behaves correctly.
 
-### 16.3. Test SOAP Fault và nhánh validation
+### 16.3. Testing SOAP Faults and Validation Branches
 
-Nếu service ném `OrderNotFoundException` và resolver tạo SOAP Fault, test phải khẳng định:
+If the service throws `OrderNotFoundException` and a resolver creates a SOAP Fault, the test must assert that:
 
-- Endpoint đã thực sự được gọi với request **hợp lệ theo XSD**.
-- Resolver ánh xạ lỗi thành đúng Fault code/reason và detail nếu hợp đồng yêu cầu.
-- Các interceptor phù hợp đi qua `handleFault`, không chỉ `handleResponse`.
-- Fault không làm rò stack trace hoặc dữ liệu nhạy cảm.
+- The endpoint was actually invoked with an **XSD-valid** request.
+- The resolver mapped the error to the right Fault code/reason and detail if required by the contract.
+- Eligible interceptors passed through `handleFault`, not `handleResponse`.
+- The Fault does not leak stack traces or sensitive data.
 
-Ngược lại, nếu request gửi `orderId=BAD` không khớp XSD pattern `ORD-[0-9]{6}`, schema validator có thể chặn **trước endpoint**. Test Fault đó thuộc tầng **validation**, không phải test `OrderNotFoundException` trong domain.
+Conversely, if the request sends `orderId=BAD` which violates the XSD pattern `ORD-[0-9]{6}`, the schema validator can block it **before the endpoint**. Testing that Fault belongs to the **validation** layer, not testing `OrderNotFoundException` in the domain.
 
-### 16.4. `MockWebServiceClient` không kiểm tra transport thật
+### 16.4. `MockWebServiceClient` Does Not Test Real Transport
 
-Nó không chứng minh:
+It does not prove:
 
-- TLS/mTLS và certificate trust.
-- HTTP Servlet mapping, `Content-Type`, SOAPAction thực trên wire hoặc reverse proxy.
-- Gateway body limits, chunked transfer, network timeout.
-- Client SOAP đối tác xử lý chính xác WSDL/XSD/WS-Security.
-- WS-Security interceptor đã chạy nếu test context **không đăng ký** nó.
+- TLS/mTLS and certificate trust.
+- HTTP Servlet mapping, `Content-Type`, actual wire SOAPAction, or reverse proxies.
+- Gateway body limits, chunked transfer, or network timeouts.
+- Partner SOAP clients correctly handling WSDL/XSD/WS-Security.
+- That a WS-Security interceptor ran if the test context **did not register** it.
 
-Cần integration/conformance tests qua HTTP/TLS thật bên cạnh dispatcher test.
+Real HTTP/TLS integration/conformance tests are needed alongside dispatcher tests.
 
-## 17. EndpointInterceptor và ClientInterceptor khác nhau
+## 17. Differences Between EndpointInterceptor and ClientInterceptor
 
-Một Spring-WS application có thể vừa cung cấp SOAP endpoint vừa gọi SOAP client downstream.
+A Spring-WS application can both expose SOAP endpoints and invoke downstream SOAP services as a client.
 
-| Đặc điểm | Server `EndpointInterceptor` | Client `ClientInterceptor` |
+| Aspect | Server `EndpointInterceptor` | Client `ClientInterceptor` |
 | --- | --- | --- |
-| Vị trí | `MessageDispatcher` quanh lời gọi endpoint. | `WebServiceTemplate` quanh request/response khi client gửi đi. |
-| Callback request | `handleRequest(MessageContext, Object endpoint)`. | `handleRequest(MessageContext)`. |
-| Callback response | `handleResponse(MessageContext, Object endpoint)`. | `handleResponse(MessageContext)`. |
-| Callback fault | `handleFault(MessageContext, Object endpoint)`. | `handleFault(MessageContext)`. |
-| Hoàn tất | `afterCompletion(MessageContext, Object, Exception)`. | `afterCompletion(MessageContext, Exception)`. |
-| Mục đích | Validation inbound, security server, tracing endpoint. | Đặt SOAP Headers/action, security outbound, kiểm tra response, tracing client. |
-| Cấu hình | `WsConfigurer` hoặc endpoint mapping. | `WebServiceTemplate`/client interceptor list. |
+| Position | `MessageDispatcher` around endpoint invocation. | `WebServiceTemplate` around outbound client request/response. |
+| Request callback | `handleRequest(MessageContext, Object endpoint)`. | `handleRequest(MessageContext)`. |
+| Response callback | `handleResponse(MessageContext, Object endpoint)`. | `handleResponse(MessageContext)`. |
+| Fault callback | `handleFault(MessageContext, Object endpoint)`. | `handleFault(MessageContext)`. |
+| Completion | `afterCompletion(MessageContext, Object, Exception)`. | `afterCompletion(MessageContext, Exception)`. |
+| Purpose | Inbound validation, server security, endpoint tracing. | Setting SOAP Headers/action, outbound security, inspecting response, client tracing. |
+| Configuration | `WsConfigurer` or endpoint mapping. | `WebServiceTemplate`/client interceptor list. |
 
-**Đừng dùng một class implements `ClientInterceptor` rồi mong `MessageDispatcher` tự chạy nó.** Hai interfaces có chữ ký khác nhau và nằm ở hai phía giao tiếp.
+**Do not implement `ClientInterceptor` in a class and expect `MessageDispatcher` to run it automatically.** The two interfaces have different signatures and sit on opposite sides of the communication.
 
-Khi dùng WS-Security outbound, client interceptor có thể tạo chữ ký/token; server interceptor xác minh. Hai bên cần thống nhất security profile và kiểm thử message thực, không chỉ đồng ý tên annotation.
+When using outbound WS-Security, a client interceptor can generate signatures/tokens; the server interceptor verifies them. Both sides must agree on the security profile and test real messages, not just annotation names.
 
-## 18. Kiến trúc an toàn với WS-Security và phân quyền
+## 18. Secure Architecture with WS-Security and Authorization
 
-Trong hệ thống doanh nghiệp, interceptor có thể làm một phần của **authentication pipeline**, nhưng authorization vẫn cần ngữ cảnh nghiệp vụ.
+In enterprise systems, interceptors can form part of the **authentication pipeline**, yet authorization still requires business context.
 
-Ví dụ request `GetOrderRequest` chứa `tenantId` và `orderId`:
+For example, a `GetOrderRequest` containing `tenantId` and `orderId`:
 
 ```text
-1. HTTP/TLS/gateway kiểm tra kênh và giới hạn cơ bản.
-2. MessageDispatcher chọn endpoint theo QName/SOAPAction.
-3. Security interceptor xác minh WS-Security token,
-   signature, timestamp, certificate và signed parts.
-4. Schema validator kiểm tra payload theo XSD.
-5. EndpointAdapter/JAXB chuyển XML sang GetOrderRequest.
-6. Endpoint yêu cầu authenticated caller từ trusted provider.
-7. Application service kiểm tra quyền đối với tenant/order cụ thể.
-8. Repository chỉ truy vấn dữ liệu đúng phạm vi.
-9. SOAP response hoặc Fault đi qua các interceptor theo policy.
+1. HTTP/TLS/gateway checks channel and basic limits.
+2. MessageDispatcher selects endpoint by QName/SOAPAction.
+3. Security interceptor verifies WS-Security token,
+   signature, timestamp, certificate, and signed parts.
+4. Schema validator checks payload against XSD.
+5. EndpointAdapter/JAXB converts XML to GetOrderRequest.
+6. Endpoint requires an authenticated caller from a trusted provider.
+7. Application service checks permission for the specific tenant/order.
+8. Repository queries only data within the authorized scope.
+9. SOAP response or Fault passes through interceptors per policy.
 ```
 
-Thứ tự security/validation trong ứng dụng cụ thể phải xem xét rủi ro XML parsing, signed XML, encryption, performance và chính sách của đối tác; **không** chép thứ tự minh họa mà không kiểm tra.
+The exact ordering of security/validation in a concrete application must consider XML parsing risks, signed XML, encryption, performance, and partner policies; **do not** copy an illustrative sequence without evaluating it.
 
-### 18.1. Xác thực != phân quyền
+### 18.1. Authentication != Authorization
 
-Dù chữ ký và mTLS chứng minh message từ `partner-a`, request vẫn có thể chỉ `tenant-b` mà caller không được xem. Authorization service phải kiểm tra **authenticated principal + operation permission + tenant/resource**.
+Even if a signature and mTLS prove the message came from `partner-a`, the request could still specify `tenant-b`, which the caller is not permitted to view. The authorization service must verify **authenticated principal + operation permission + tenant/resource**.
 
-Không tin:
+Do not trust:
 
-- `tenantId` hoặc `role=admin` do client tự khai trong SOAP Body/Header.
-- HTTP SOAPAction hoặc WS-Addressing Action như bằng chứng quyền.
-- `mustUnderstand` như bằng chứng chữ ký được xác minh.
-- `X-Forwarded-Client-Cert` nếu trust boundary gateway không được bảo đảm.
+- Self-declared `tenantId` or `role=admin` from the client inside the SOAP Body/Header.
+- HTTP SOAPAction or WS-Addressing Action as proof of permission.
+- `mustUnderstand` as proof that a signature was verified.
+- `X-Forwarded-Client-Cert` if the gateway trust boundary is not secured.
 
-### 18.2. Tránh XML Signature Wrapping
+### 18.2. Preventing XML Signature Wrapping
 
-Một chữ ký XML có thể hợp lệ với phần tử A, nhưng code ứng dụng lại xử lý phần tử B chưa được ký nếu có sai lệch trong cách chọn node. Cần bảo đảm **security processor xác minh đúng payload/Header mà JAXB/endpoint thực sự sử dụng**, dùng thư viện/policy được bảo trì, chống duplicate IDs và external entities.
+An XML signature might be valid for element A, while application code processes an unsigned element B if there is a mismatch in node selection. Ensure the **security processor verifies the exact payload/Header that JAXB/the endpoint actually consumes**, using maintained libraries/policies and blocking duplicate IDs and external entities.
 
-### 18.3. Interceptor không thay cho các lớp bảo vệ bên ngoài
+### 18.3. Interceptors Do Not Replace External Protection Layers
 
-Một request XML quá lớn có thể làm cạn tài nguyên **trước khi** interceptor có cơ hội xử lý. Cần:
+An oversized XML request can exhaust resources **before** an interceptor gets a chance to run. You need:
 
-- Giới hạn HTTP body size tại gateway/transport.
-- Cấu hình XML parser chống DTD/XXE, entity expansion và tài nguyên external.
-- Giới hạn độ sâu/cấu trúc XML và timeout phù hợp.
-- Kiểm soát concurrency/rate limit và retry/idempotency.
-- Dùng TLS/mTLS, truststore và chính sách chứng chỉ ở transport.
-- Dùng WS-Security interceptor cho bảo vệ thông điệp end-to-end khi hợp đồng yêu cầu.
+- HTTP body size limits at the gateway/transport layer.
+- XML parser configuration blocking DTD/XXE, entity expansion, and external resources.
+- XML depth/structure limits and appropriate timeouts.
+- Concurrency/rate limiting and retry/idempotency controls.
+- TLS/mTLS, truststores, and certificate policies at the transport layer.
+- WS-Security interceptors for end-to-end message protection when required by the contract.
 
-## 19. Chẩn đoán lỗi theo callback
+## 19. Troubleshooting by Callback
 
-| Triệu chứng | Nguyên nhân khả dĩ | Điểm kiểm tra |
+| Symptom | Possible Cause | Inspection Point |
 | --- | --- | --- |
-| `handleRequest` không chạy | Không có mapping/chain, bean chưa đăng ký, request lỗi sớm. | Endpoint QName, `@EnableWs`, `WsConfigurer`, bean interceptors, dispatcher logs. |
-| Request chạy nhưng endpoint không được gọi | Một interceptor trả `false` hoặc ném exception. | Thứ tự interceptors, điều kiện validation/security và Fault/response. |
-| `handleResponse` không chạy | Endpoint trả Fault, không tạo response, exception hoặc chain đã dừng. | `MessageContext.hasResponse()` và Fault handling. |
-| `handleFault` không chạy dù HTTP lỗi | Lỗi ở TLS/gateway/parser trước SOAP, không có Fault response. | HTTP status/transport logs và parser. |
-| `afterCompletion` không chạy như kỳ vọng | Interceptor chưa được gọi hoặc request hook chưa hoàn tất đủ điều kiện. | Scope chain, thứ tự và nhánh short-circuit/exception. |
-| Endpoint được gọi dù chữ ký sai | Security interceptor không có/không bảo phủ route hoặc cấu hình xác minh thiếu. | Registered chain, WSS4J actions, certificate trust và negative tests. |
-| Response lỗi sau khi ký | Interceptor sau đó sửa nội dung được ký. | Thứ tự response callbacks và security signing. |
-| Không hợp lệ theo XSD nhưng JAXB vẫn đọc được | Không bật schema validation hoặc model không kiểm hết facets. | `PayloadValidatingInterceptor`, XSD path, validateRequest. |
-| SOAP Fault thiếu detail | Exception resolver chỉ tạo code/reason. | Fault mapping và XSD/WSDL typed detail. |
-| Metrics lỗi/thiếu request | Chỉ đo ở `afterCompletion` của endpoint chain. | Thêm HTTP/gateway metrics cho lỗi trước mapping. |
-| Hai request dùng chung start time | Mutable singleton field trong interceptor. | Dùng `MessageContext` property, không lưu per-request state trong field. |
-| Log lộ token hoặc thông tin khách hàng | Logging toàn Envelope/Body trong production. | Masking, log level, cấu hình logging interceptors. |
-| Test pass nhưng production bị lỗi TLS | Test dùng `MockWebServiceClient`, không có network. | Integration test qua HTTPS/mTLS thực. |
+| `handleRequest` does not run | No mapping/chain, unregistered bean, early request failure. | Endpoint QName, `@EnableWs`, `WsConfigurer`, interceptor beans, dispatcher logs. |
+| Request runs but endpoint is not called | An interceptor returned `false` or threw an exception. | Interceptor order, validation/security conditions, and Fault/response handling. |
+| `handleResponse` does not run | Endpoint returned a Fault, produced no response, threw an exception, or chain stopped. | `MessageContext.hasResponse()` and Fault handling. |
+| `handleFault` does not run despite HTTP error | Failure at TLS/gateway/parser before SOAP; no Fault response created. | HTTP status/transport logs and parser. |
+| `afterCompletion` does not run as expected | Interceptor was not invoked or request hook did not complete cleanly. | Chain scope, ordering, and short-circuit/exception branches. |
+| Endpoint is called despite invalid signature | Security interceptor missing/not covering route or incomplete verification config. | Registered chain, WSS4J actions, certificate trust, and negative tests. |
+| Response fails verification after signing | A later interceptor modified signed content. | Ordering of response callbacks and security signing. |
+| Invalid per XSD yet JAXB still reads it | Schema validation disabled or model does not check all facets. | `PayloadValidatingInterceptor`, XSD path, `validateRequest`. |
+| SOAP Fault lacks detail | Exception resolver only sets code/reason. | Fault mapping and XSD/WSDL typed detail. |
+| Metrics missing/underreporting requests | Only measuring in `afterCompletion` of the endpoint chain. | Add HTTP/gateway metrics for pre-mapping errors. |
+| Two requests share start time | Mutable singleton field inside interceptor. | Use `MessageContext` properties; never store per-request state in fields. |
+| Logs expose tokens or customer data | Logging full Envelope/Body in production. | Masking, log levels, logging interceptor configuration. |
+| Tests pass but production fails TLS | Tests use `MockWebServiceClient` without networking. | Integration tests over real HTTPS/mTLS. |
 
-### 19.1. Một quy trình chẩn đoán cụ thể
+### 19.1. A Concrete Diagnostic Flow
 
 ```text
 SOAP client
   ↓
-TLS / HTTP / Servlet / parsing thành SOAP message
+TLS / HTTP / Servlet / parsing into SOAP message
   ↓
-EndpointMapping có tìm thấy QName đúng?
+Did EndpointMapping find the right QName?
   ↓
-EndpointInvocationChain chứa những interceptor nào?
+Which interceptors are in EndpointInvocationChain?
   ↓
-Có interceptor nào trả false hoặc ném exception?
+Did any interceptor return false or throw an exception?
   ↓
-EndpointAdapter có hỗ trợ method/JAXB classes?
+Does EndpointAdapter support the method/JAXB classes?
   ↓
-Endpoint/application service có chạy?
+Did the endpoint/application service execute?
   ↓
-Response thường hay SOAP Fault được tạo?
+Was a normal response or a SOAP Fault created?
   ↓
-Callback response/fault chạy ở thứ tự nào?
+In what order did response/fault callbacks execute?
   ↓
-HTTP transport thật gửi gì về client?
+What did the real HTTP transport send back to the client?
 ```
 
-Phân biệt lỗi **trước mapping**, lỗi **interceptor**, lỗi **adapter/JAXB**, lỗi **business** và lỗi **response/transport** trước khi sửa code.
+Distinguish **pre-mapping** errors, **interceptor** errors, **adapter/JAXB** errors, **business** errors, and **response/transport** errors before modifying code.
 
-## 20. Checklist khi thiết kế interceptor cho SOAP endpoint
+## 20. Checklist When Designing Interceptors for SOAP Endpoints
 
-- [ ] Interceptor có trách nhiệm rõ: validation, security, tracing, logging hay một policy chung cụ thể.
-- [ ] Không đưa toàn bộ logic business và repository access vào `EndpointInterceptor`.
-- [ ] Có sơ đồ/thứ tự request và response/fault callbacks; không dựa vào thứ tự may rủi.
-- [ ] Hiểu rõ `handleRequest true/false` và xử lý phản hồi khi dừng sớm.
-- [ ] Không dùng `handleResponse false`/`handleFault false` như cờ warning vì có thể chặn response.
-- [ ] `afterCompletion` không bị coi là `finally` tuyệt đối hoặc ACK từ client.
-- [ ] Không lưu dữ liệu request trong field của singleton interceptor; dùng context-scoped properties.
-- [ ] Có kiểm tra `MessageContext.hasResponse()` nếu đọc response trong nhánh không đảm bảo có phản hồi.
-- [ ] XSD validation được đăng ký và có request/response tests.
-- [ ] WS-Security validation thực sự bật token/signature/timestamp/trust theo policy, không chỉ có bean.
-- [ ] Mọi route cần bảo vệ đều được interceptor tương ứng bao phủ; test cả operation mới.
-- [ ] Exception nghiệp vụ được map thành Fault đúng SOAP version và WSDL detail.
-- [ ] Có test `false`/exception/missing mapping/invalid payload/invalid signature và xác minh endpoint không bị gọi khi bị chặn.
-- [ ] Logging/metrics chỉ ghi thông tin được phép, không log secret.
-- [ ] Thứ tự schema validation, SOAP response signing và message transformation được kiểm thử với SOAP client thật.
-- [ ] Unit tests cho callback và dispatcher tests qua `MockWebServiceClient`.
-- [ ] HTTP/TLS/mTLS, reverse proxy, body size và interoperability được test ngoài Spring-WS mock dispatcher.
-- [ ] Khi nâng Spring-WS hoặc thay WSDL/XSD, kiểm tra lại interface/API và toàn bộ callback behavior.
+- [ ] The interceptor has a clear responsibility: validation, security, tracing, logging, or a specific shared policy.
+- [ ] Business logic and repository access are kept out of `EndpointInterceptor`.
+- [ ] Request and response/fault callback ordering is documented and intentional, not left to chance.
+- [ ] `handleRequest true/false` behavior is well understood and early-termination responses are handled properly.
+- [ ] `handleResponse false`/`handleFault false` are not used as warning flags since they can block responses.
+- [ ] `afterCompletion` is not treated as an absolute `finally` block or a client ACK.
+- [ ] No request data is stored in singleton interceptor fields; context-scoped properties are used instead.
+- [ ] `MessageContext.hasResponse()` is checked when reading responses along paths where a response is not guaranteed.
+- [ ] XSD validation is registered with both request and response tests.
+- [ ] WS-Security validation actively enables token/signature/timestamp/trust checks per policy, not merely registering a bean.
+- [ ] Every route requiring protection is covered by the corresponding interceptors; new operations are tested too.
+- [ ] Business exceptions map to Faults matching the SOAP version and WSDL detail.
+- [ ] Tests cover `false`/exception/missing mapping/invalid payload/invalid signature and verify the endpoint is not called when blocked.
+- [ ] Logging/metrics only record permitted details and never log secrets.
+- [ ] Ordering among schema validation, SOAP response signing, and message transformation is tested with a real SOAP client.
+- [ ] Unit tests cover callbacks and dispatcher tests run via `MockWebServiceClient`.
+- [ ] HTTP/TLS/mTLS, reverse proxy, body size, and interoperability are tested outside Spring-WS mock dispatchers.
+- [ ] When upgrading Spring-WS or changing WSDL/XSD, interfaces/APIs and all callback behaviors are re-verified.
 
-## 21. Bài tập thực hành và đáp án
+## 21. Practice Exercises and Answers
 
-### Bài 1 — Xác định vị trí
+### Exercise 1 — Identifying Position
 
-Request SOAP đi tới Spring-WS. `EndpointMapping` chọn method `getOrder` và interceptor chain có hai phần tử I1, I2. Endpoint được gọi ở đâu?
+A SOAP request arrives at Spring-WS. `EndpointMapping` selects method `getOrder`, and the interceptor chain has two elements I1 and I2. Where is the endpoint invoked?
 
-**Đáp án:** Sau khi `I1.handleRequest` và `I2.handleRequest` đều cho tiếp tục bằng `true`, `EndpointAdapter` mới gọi `getOrder`. Mapping đi trước interceptor; adapter/endpoint đi sau request callbacks.
+**Answer:** Only after both `I1.handleRequest` and `I2.handleRequest` allow continuation by returning `true` does `EndpointAdapter` invoke `getOrder`. Mapping runs before interceptors; adapter/endpoint runs after request callbacks.
 
-### Bài 2 — Thứ tự request và response
+### Exercise 2 — Request and Response Order
 
-Đăng ký interceptor theo I1, I2, I3. Cả ba trả `true`; endpoint trả response thành công. Viết thứ tự.
+Interceptors are registered as I1, I2, I3. All three return `true`; the endpoint returns a successful response. Write the execution order.
 
-**Đáp án:**
+**Answer:**
 
 ```text
 I1.handleRequest
@@ -1270,90 +1270,89 @@ I2.afterCompletion
 I1.afterCompletion
 ```
 
-Thứ tự callback hoàn tất được mô tả trong trường hợp chain đủ điều kiện, không phải lời hứa mọi nhánh lỗi đều gọi đủ.
+The completion callback order applies within an eligible chain, not as a guarantee that every failure branch invokes all of them.
 
-### Bài 3 — Dừng sớm
+### Exercise 3 — Early Termination
 
-I1 trả `true`, I2 trả `false`. I3 có chạy không? Endpoint có được gọi không? Client có chắc nhận SOAP Fault?
+I1 returns `true`, I2 returns `false`. Does I3 run? Is the endpoint invoked? Is the client guaranteed to receive a SOAP Fault?
 
-**Đáp án:** I3 và endpoint **không được tiếp tục gọi**. Client **không chắc** nhận SOAP Fault chỉ vì I2 trả `false`; interceptor phải thực hiện cách tạo response/Fault đúng hợp đồng hoặc có cơ chế lỗi được cấu hình.
+**Answer:** I3 and the endpoint **do not continue to run**. The client is **not guaranteed** to receive a SOAP Fault just because I2 returned `false`; the interceptor must actively create a contract-compliant response/Fault or rely on a configured error mechanism.
 
-### Bài 4 — Fault và exception resolver
+### Exercise 4 — Faults and Exception Resolvers
 
-`OrderNotFoundException` được `SoapFaultMappingExceptionResolver` chuyển thành SOAP 1.1 Fault. Nên dùng `handleResponse` hay `handleFault` để đếm loại phản hồi đó?
+`OrderNotFoundException` is converted by `SoapFaultMappingExceptionResolver` into a SOAP 1.1 Fault. Should `handleResponse` or `handleFault` be used to count that response type?
 
-**Đáp án:** `handleFault` phù hợp với phản hồi SOAP Fault trong chain đủ điều kiện. Nếu cần kiểm tra typed fault detail, đó là trách nhiệm của Fault mapper/resolver và contract test, không nên để interceptor metrics sinh XML detail.
+**Answer:** `handleFault` matches SOAP Fault responses in an eligible chain. Generating typed fault details belongs to the Fault mapper/resolver and contract tests, not a metrics interceptor constructing XML details.
 
-### Bài 5 — Request sai XSD
+### Exercise 5 — XSD-Invalid Request
 
-XSD yêu cầu `ORD-[0-9]{6}` nhưng request gửi `ORD-42`. Nếu `PayloadValidatingInterceptor` bật request validation, có nên kỳ vọng endpoint chạy rồi ném `OrderNotFoundException`?
+The XSD requires `ORD-[0-9]{6}`, yet the request sends `ORD-42`. If `PayloadValidatingInterceptor` has request validation enabled, should you expect the endpoint to run and throw `OrderNotFoundException`?
 
-**Đáp án:** Không. Request có thể bị interceptor validation chặn **trước endpoint**. Cần test riêng tình huống dữ liệu **hợp lệ theo XSD nhưng không tồn tại trong nghiệp vụ**.
+**Answer:** No. The request can be blocked by the validation interceptor **before reaching the endpoint**. Test the scenario where data is **XSD-valid yet absent in business records** separately.
 
-### Bài 6 — Mutable singleton
+### Exercise 6 — Mutable Singleton
 
-Interceptor có `private long startTime;` và mỗi request ghi `System.nanoTime()` vào field. Điều gì sai?
+An interceptor has `private long startTime;` and each request writes `System.nanoTime()` into the field. What is wrong?
 
-**Đáp án:** Interceptor thường là singleton dùng đồng thời cho nhiều request. Field mutable có thể bị thread khác ghi đè, tạo race condition. Sử dụng `MessageContext.setProperty/getProperty` hoặc một scope phù hợp, không giữ state request trong instance field.
+**Answer:** Interceptors are usually singletons shared concurrently across many requests. A mutable field can be overwritten by another thread, causing a race condition. Use `MessageContext.setProperty/getProperty` or an appropriate scope instead of storing per-request state in instance fields.
 
-### Bài 7 — `afterCompletion` là ACK?
+### Exercise 7 — Is `afterCompletion` an ACK?
 
-Một developer ghi trạng thái “client đã nhận hóa đơn” vào DB trong `afterCompletion`. Điều đó có đúng không?
+A developer writes "client received invoice" to the DB inside `afterCompletion`. Is that valid?
 
-**Đáp án:** Không. Callback chỉ cho biết vòng xử lý ở server đã đến bước tương ứng; mạng có thể lỗi sau đó. Cần cơ chế xác nhận/giao dịch nghiệp vụ hoặc protocol ACK rõ nếu yêu cầu chứng minh phía nhận đã xử lý.
+**Answer:** No. The callback only indicates server-side processing reached that stage; the network can still fail afterward. Use explicit business transactions or protocol ACKs if proof of recipient processing is required.
 
-### Bài 8 — Bảo vệ tất cả routes
+### Exercise 8 — Protecting All Routes
 
-`GetOrderRequest` đi qua `Wss4jSecurityInterceptor` nhưng `ExportOrdersRequest` được custom mapping không gắn security interceptor. Có thể coi service được bảo vệ hoàn toàn không?
+`GetOrderRequest` goes through `Wss4jSecurityInterceptor`, but `ExportOrdersRequest` has a custom mapping without the security interceptor attached. Can the service be considered fully protected?
 
-**Đáp án:** Không. Operation export có thể là lỗ hổng bypass. Phải áp chính sách nhất quán lên mọi chain, kiểm tra custom mappings và bổ sung negative tests cho từng operation.
+**Answer:** No. The export operation can be a bypass vulnerability. Apply consistent policies across every chain, audit custom mappings, and add negative tests for every operation.
 
-### Bài 9 — SOAP Header `mustUnderstand`
+### Exercise 9 — SOAP Header `mustUnderstand`
 
-Client gửi `<x:AdminRole soap:mustUnderstand="1">true</x:AdminRole>`. Một interceptor đọc được header. Có được cấp quyền admin không?
+A client sends `<x:AdminRole soap:mustUnderstand="1">true</x:AdminRole>`. An interceptor reads the header. Should admin privileges be granted?
 
-**Đáp án:** Không. `mustUnderstand` chỉ quy định nghĩa vụ xử lý SOAP Header, không xác minh claim. Cần principal đã được xác thực và kiểm tra quyền theo policy.
+**Answer:** No. `mustUnderstand` only specifies SOAP Header processing obligations, not claim verification. Require an authenticated principal and enforce authorization per policy.
 
-### Bài 10 — ClientInterceptor khác EndpointInterceptor
+### Exercise 10 — `ClientInterceptor` vs. `EndpointInterceptor`
 
-Một `WebServiceTemplate` gửi SOAP request ra ngoài. Có nên cấu hình `EndpointInterceptor` để thêm SOAPAction cho outbound client không?
+A `WebServiceTemplate` sends outbound SOAP requests. Should an `EndpointInterceptor` be configured to add SOAPAction for the outbound client?
 
-**Đáp án:** Không. Client dùng `WebServiceMessageCallback`/`SoapMessage.setSoapAction(...)` hoặc `ClientInterceptor` tương ứng; `EndpointInterceptor` chạy server-side quanh endpoint invocation.
+**Answer:** No. The client uses `WebServiceMessageCallback`/`SoapMessage.setSoapAction(...)` or the corresponding `ClientInterceptor`; `EndpointInterceptor` runs server-side around endpoint invocations.
 
-### Bài 11 — Phân loại lỗi trước mapping
+### Exercise 11 — Classifying Pre-Mapping Errors
 
-Gateway chặn request quá lớn bằng HTTP 413. Vì sao `handleFault` không ghi metric?
+A gateway blocks an oversized request with HTTP 413. Why does `handleFault` not record a metric?
 
-**Đáp án:** Request bị từ chối **trước Spring-WS MessageDispatcher/EndpointInvocationChain**, nên endpoint interceptor không chạy. Cần metrics ở gateway/transport nếu muốn quan sát lỗi này.
+**Answer:** The request was rejected **before Spring-WS `MessageDispatcher`/`EndpointInvocationChain`**, so endpoint interceptors do not run. Add gateway/transport metrics to observe these errors.
 
-### Bài 12 — Interceptor sửa response sau chữ ký
+### Exercise 12 — Interceptor Modifying a Signed Response
 
-Một response được ký theo WS-Security rồi interceptor khác sửa phần SOAP Body được ký. Client thấy lỗi gì và xử lý thế nào?
+A response is signed with WS-Security and another interceptor then modifies the signed SOAP Body. What error does the client see and how should it be fixed?
 
-**Đáp án:** Chữ ký có thể không còn hợp lệ. Thiết kế thứ tự tạo/validate XML và ký cuối cùng sao cho không ai sửa signed parts sau ký; test bằng client độc lập có xác minh chữ ký.
+**Answer:** The signature may no longer be valid. Design the ordering so XML creation/validation happens first and signing runs last, ensuring nothing alters signed parts afterward; test using an independent client that verifies signatures.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-Tài liệu về các API trong bài được đối chiếu với **Spring Web Services 4.1.4**. Với Spring-WS 5.x hoặc phiên bản khác, phải đọc lại API và release notes trước khi áp dụng nguyên trạng.
+APIs in this lesson were verified against **Spring Web Services 4.1.4**. For Spring-WS 5.x or other versions, re-read the API docs and release notes before applying unchanged.
 
-1. [Spring-WS 4.1.4 — Reference Documentation](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — mục *Endpoint mappings* và *Intercepting Requests — EndpointInterceptor*, cùng logging/validation/security/test.
-2. [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html) — chữ ký và hợp đồng bốn callbacks, điều kiện gọi.
-3. [EndpointInterceptorAdapter API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/interceptor/EndpointInterceptorAdapter.html) — default implementation cho pre/post hooks.
-4. [EndpointInvocationChain API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInvocationChain.html) — endpoint và interceptors được mapping chọn.
-5. [WsConfigurer API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/config/annotation/WsConfigurer.html) — `addInterceptors` và annotation-driven configuration.
-6. [SmartEndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/SmartEndpointInterceptor.html) — `shouldIntercept` để giới hạn phạm vi.
-7. [PayloadValidatingInterceptor API (server)](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/interceptor/PayloadValidatingInterceptor.html) — kiểm tra XSD và SOAP Fault khi request invalid.
-8. [EndpointExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointExceptionResolver.html) — xử lý exception thành response/Fault.
-9. [MockWebServiceClient API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html) — kiểm thử SOAP dispatcher.
-10. [ClientInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/support/interceptor/ClientInterceptor.html) — interception phía SOAP client.
-11. [W3C SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/) — SOAP Envelope/Header, mustUnderstand, roles và Fault processing.
-12. [Spring-WS — Securing Your Web Services](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/#security) — WSS4J, signature, certificate, timestamp và xử lý lỗi bảo mật.
+1. [Spring-WS 4.1.4 — Reference Documentation](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — *Endpoint mappings* and *Intercepting Requests — EndpointInterceptor*, plus logging/validation/security/testing.
+2. [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html) — signature and contract of the four callbacks and invocation conditions.
+3. [EndpointInterceptorAdapter API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/interceptor/EndpointInterceptorAdapter.html) — default implementation for pre/post hooks.
+4. [EndpointInvocationChain API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInvocationChain.html) — endpoint and interceptors selected by mapping.
+5. [WsConfigurer API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/config/annotation/WsConfigurer.html) — `addInterceptors` and annotation-driven configuration.
+6. [SmartEndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/SmartEndpointInterceptor.html) — `shouldIntercept` for scoping.
+7. [PayloadValidatingInterceptor API (server)](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/interceptor/PayloadValidatingInterceptor.html) — XSD checking and SOAP Faults on invalid requests.
+8. [EndpointExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointExceptionResolver.html) — resolving exceptions into responses/Faults.
+9. [MockWebServiceClient API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html) — testing the SOAP dispatcher.
+10. [ClientInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/support/interceptor/ClientInterceptor.html) — SOAP client-side interception.
+11. [W3C SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/) — SOAP Envelope/Header, mustUnderstand, roles, and Fault processing.
+12. [Spring-WS — Securing Your Web Services](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/#security) — WSS4J, signatures, certificates, timestamps, and security error handling.
 
-**Phạm vi kiểm chứng:** Ví dụ code dùng Java 17+, Spring-WS 4.1.x, JAXB/Jakarta thích hợp và các lớp ứng dụng minh họa. Bài này trình bày kiến trúc và mã mẫu chứ chưa tạo một Spring Boot project độc lập; trước khi chạy cần có dependencies, WSDL/XSD, code generator, servlet mapping và security configuration theo project thật.
+**Verification Scope:** Code examples use Java 17+, Spring-WS 4.1.x, appropriate JAXB/Jakarta libraries, and illustrative application classes. This lesson presents architecture and sample code rather than a standalone Spring Boot project; before running, provide dependencies, WSDL/XSD, code generators, servlet mappings, and security configuration tailored to your real project.
 
-## Tổng kết
+## Summary
 
-**`EndpointInterceptor` là điểm mở rộng quanh lời gọi endpoint trong Spring-WS.** Khi đã có `EndpointInvocationChain`, `handleRequest` chạy **trước** `EndpointAdapter`, còn `handleResponse` và `handleFault` xử lý phản hồi tương ứng **sau** khi endpoint/exception handling tạo message; `afterCompletion` hỗ trợ kết thúc vòng xử lý trong những điều kiện chain thích hợp. Với nhiều interceptor, request thường đi **xuôi** theo danh sách, response/fault/completion đi **ngược**.
+**`EndpointInterceptor` is the extension point around endpoint invocation in Spring-WS.** Once an `EndpointInvocationChain` exists, `handleRequest` runs **before** `EndpointAdapter`, while `handleResponse` and `handleFault` process the corresponding replies **after** endpoint/exception handling creates a message; `afterCompletion` helps finalize the processing lifecycle under appropriate chain conditions. With multiple interceptors, requests typically proceed **forward** along the list, while responses/faults/completion proceed **in reverse**.
 
-Điểm quan trọng nhất khi thiết kế thực tế: **`true`/`false` điều khiển pipeline, không tự chứng minh bảo mật hay tạo SOAP Fault**. Hãy dùng interceptor chuẩn cho schema validation và WS-Security, giữ logic nghiệp vụ trong application service, ánh xạ exception sang Fault theo WSDL, giới hạn logging dữ liệu nhạy cảm và kiểm thử cả nhánh thành công, lỗi, dừng sớm, security failure và transport failure. Đó là nền tảng để dịch vụ SOAP contract-first vận hành an toàn, dễ quan sát và tương thích với đối tác doanh nghiệp.
-
+The most important practical takeaway: **`true`/`false` controls the pipeline; it does not prove security or create a SOAP Fault on its own**. Use standard interceptors for schema validation and WS-Security, keep business logic in application services, map exceptions to WSDL-compliant Faults, restrict sensitive data logging, and test success, fault, early-termination, security-failure, and transport-failure paths. That foundation keeps contract-first SOAP services secure, observable, and interoperable with enterprise partners.

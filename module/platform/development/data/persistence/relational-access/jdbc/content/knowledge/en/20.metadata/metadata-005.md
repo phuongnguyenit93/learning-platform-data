@@ -1,14 +1,14 @@
-# Kiểm tra hỗ trợ giao dịch, batch và khóa sinh
+# Checking Transaction, Batch, and Generated Key Support
 
-## 1. Vì sao cần kiểm tra năng lực của JDBC driver và cơ sở dữ liệu?
+## 1. Why Check JDBC Driver and Database Capabilities?
 
-Khi xây dựng ứng dụng Java dùng **JDBC** để truy cập cơ sở dữ liệu quan hệ, việc một API xuất hiện trong `java.sql` không có nghĩa là mọi tổ hợp **driver + hệ quản trị cơ sở dữ liệu + cấu hình kết nối** đều hỗ trợ giống nhau. Đây là vấn đề quan trọng khi lập trình các thao tác CRUD và những tính năng như:
+When building a Java application using **JDBC** to access a relational database, the fact that an API appears in `java.sql` does not mean every combination of **driver + DBMS + connection configuration** supports it identically. This matters when implementing CRUD operations and features such as:
 
-- **Transaction:** thực hiện nhiều lệnh SQL theo một đơn vị thành công hoặc thất bại; dùng `commit()`, `rollback()` và mức cô lập.
-- **Batch:** gửi nhiều bộ tham số cho một `PreparedStatement` bằng `addBatch()` và `executeBatch()` nhằm giảm chi phí thực thi/giao tiếp.
-- **Khóa sinh (generated keys):** sau `INSERT`, lấy khóa chính do cơ sở dữ liệu tự tạo qua `getGeneratedKeys()` thay vì tự đoán ID.
+- **Transactions:** executing multiple SQL statements as a single unit of success or failure; using `commit()`, `rollback()`, and isolation levels.
+- **Batching:** sending multiple parameter sets for a `PreparedStatement` via `addBatch()` and `executeBatch()` to reduce execution/network round-trip overhead.
+- **Generated keys:** after an `INSERT`, retrieving the database-generated primary key via `getGeneratedKeys()` instead of guessing the ID.
 
-JDBC có giao diện **`DatabaseMetaData`**, lấy từ `Connection.getMetaData()`, để hỏi driver/cơ sở dữ liệu về các đặc tính hỗ trợ. Ba phương thức trọng tâm:
+JDBC provides the **`DatabaseMetaData`** interface, obtained from `Connection.getMetaData()`, to query the driver/database about supported features. Three core methods:
 
 ```java
 DatabaseMetaData metadata = connection.getMetaData();
@@ -18,15 +18,15 @@ boolean batchSupported = metadata.supportsBatchUpdates();
 boolean generatedKeysSupported = metadata.supportsGetGeneratedKeys();
 ```
 
-Những giá trị này giúp chương trình **chọn đường xử lý phù hợp** trước khi thực hiện lệnh thay đổi dữ liệu. Ví dụ, nếu batch không được hỗ trợ, ứng dụng có thể dùng các lần gọi `executeUpdate()` riêng lẻ; nếu không hỗ trợ generated keys, cần cơ chế lấy ID phù hợp với DB hoặc báo rõ tính năng không khả dụng.
+These values help the program **choose an appropriate execution path** before executing data-modifying statements. For example, if batching is unsupported, the application can use individual `executeUpdate()` calls; if generated keys are unsupported, it needs a DB-appropriate ID retrieval mechanism or must clearly report the feature as unavailable.
 
-> **Giới hạn quan trọng:** `supports...()` là **thông tin năng lực do driver cung cấp**, không phải chứng nhận rằng mọi câu SQL, mọi bảng hoặc mọi chế độ kết nối đều hoạt động đúng ý định. Cần kiểm thử với driver, phiên bản database và kiểu bảng thực tế.
+> **Important limitation:** `supports...()` is **capability information reported by the driver**, not a guarantee that every SQL statement, every table, or every connection mode behaves as intended. Test with the actual driver, database version, and table types.
 
-**Mục tiêu học tập:** biết khi nào nên truy vấn `DatabaseMetaData`; đọc và diễn giải ba cờ hỗ trợ; kiểm tra mức cô lập và các giới hạn transaction; chọn cách triển khai `PreparedStatement` cho batch và generated keys; kiểm tra số dòng bị ảnh hưởng và xử lý `SQLException` có transaction an toàn.
+**Learning objectives:** know when to query `DatabaseMetaData`; read and interpret the three support flags; check isolation levels and transaction limits; choose `PreparedStatement` approaches for batching and generated keys; inspect affected row counts and handle `SQLException` with safe transactions.
 
-## 2. `DatabaseMetaData` lấy từ đâu?
+## 2. Where Does `DatabaseMetaData` Come From?
 
-Mỗi kết nối JDBC có thể cung cấp metadata về driver và DB đang được truy cập:
+Each JDBC connection can provide metadata about the driver and DB being accessed:
 
 ```java
 import java.sql.Connection;
@@ -34,7 +34,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 
-// dataSource đã được cấu hình với driver và thông tin kết nối.
+// dataSource is already configured with the driver and connection details.
 try (Connection connection = dataSource.getConnection()) {
     DatabaseMetaData md = connection.getMetaData();
 
@@ -46,33 +46,33 @@ try (Connection connection = dataSource.getConnection()) {
     boolean batches = md.supportsBatchUpdates();
     boolean generatedKeys = md.supportsGetGeneratedKeys();
 
-    // Sử dụng các giá trị trên để chọn chính sách truy cập dữ liệu.
+    // Use these values to choose the data access policy.
 }
 ```
 
-`DataSource` là nguồn cấp kết nối và thường được cấu hình với connection pool; `try-with-resources` bảo đảm `Connection.close()` được gọi khi xong, thường trả kết nối vào pool. Chỉ đọc metadata không yêu cầu thực thi DML.
+`DataSource` is the connection provider and is commonly configured with a connection pool; `try-with-resources` ensures `Connection.close()` is called when done, typically returning the connection to the pool. Reading metadata alone does not require executing DML.
 
-| API | Nội dung trả về | Cách sử dụng |
+| API | Returned Content | Usage |
 |---|---|---|
-| `Connection.getMetaData()` | `DatabaseMetaData` | Điểm bắt đầu kiểm tra năng lực |
-| `supportsTransactions()` | `boolean` | Kiểm tra DB/driver có báo hỗ trợ transaction hay không |
-| `supportsBatchUpdates()` | `boolean` | Kiểm tra khả năng thực thi batch JDBC |
-| `supportsGetGeneratedKeys()` | `boolean` | Kiểm tra khả năng trả khóa tự sinh qua API JDBC |
-| `getDatabaseProductName()` | `String` | Xác định hệ quản trị để lựa chọn cách viết SQL phù hợp |
-| `getDatabaseProductVersion()` | `String` | Biết phiên bản DB khi phân tích khác biệt tính năng |
-| `getDriverName()`, `getDriverVersion()` | `String` | Biết driver đang dùng để tái hiện lỗi tương thích |
+| `Connection.getMetaData()` | `DatabaseMetaData` | Starting point for checking capabilities |
+| `supportsTransactions()` | `boolean` | Check whether the DB/driver reports transaction support |
+| `supportsBatchUpdates()` | `boolean` | Check JDBC batch execution capability |
+| `supportsGetGeneratedKeys()` | `boolean` | Check capability to return auto-generated keys via the JDBC API |
+| `getDatabaseProductName()` | `String` | Identify the DBMS to select compatible SQL |
+| `getDatabaseProductVersion()` | `String` | Know the DB version when analyzing feature differences |
+| `getDriverName()`, `getDriverVersion()` | `String` | Know the active driver to reproduce compatibility issues |
 
-Không ghi nguyên `metadata.getURL()` hoặc thông tin `metadata.getUserName()` vào log chung: URL có thể chứa thông tin kết nối và tham số nhạy cảm, còn tên tài khoản DB thường không cần thiết cho chẩn đoán thông thường.
+Do not write raw `metadata.getURL()` or `metadata.getUserName()` to general logs: URLs can contain connection details and sensitive parameters, and the DB username is usually unnecessary for routine diagnostics.
 
-### Đọc metadata có phải là thao tác “cố định một lần”?
+### Is Reading Metadata a "One-Time Fixed" Operation?
 
-Không nên giả định toàn bộ môi trường luôn bất biến. Driver có thể thay đổi khi triển khai, cấu hình connection pool có thể chuyển đến một DB khác, và khả năng hỗ trợ có thể phụ thuộc chế độ hoặc cấu hình cụ thể. Có thể kiểm tra năng lực khi khởi tạo dịch vụ và lưu vào đối tượng cấu hình cho cùng nguồn kết nối, nhưng cần đánh giá lại khi thay driver/DB hoặc khi kiểm thử trên môi trường khác.
+Do not assume the entire environment is permanently immutable. Drivers can change across deployments, connection pool configurations can point to a different DB, and feature support can depend on specific modes or settings. You can inspect capabilities at service startup and store them in a configuration object for that connection source, but re-evaluate whenever changing drivers/DBs or testing in a different environment.
 
-Đừng gọi nhiều phương thức metadata trong mỗi vòng lặp xử lý hàng dữ liệu. Một số truy vấn metadata cần giao tiếp với DB; nên tách kiểm tra năng lực ra khỏi đường xử lý nóng nếu đặc tính môi trường đã được xác định.
+Do not call multiple metadata methods inside every loop processing data rows. Some metadata queries communicate with the DB; keep capability checks out of hot paths once environment characteristics have been established.
 
-## 3. Xây dựng bản chụp năng lực JDBC có kiểu rõ ràng
+## 3. Building a Strongly Typed JDBC Capability Snapshot
 
-Đoạn mã sau dùng Java 17+ với `record` để gom các năng lực cần thiết vào một kết quả tự chứa. Nó **chỉ đọc**, không thay đổi transaction hay dữ liệu.
+The following snippet uses Java 17+ with a `record` to gather the necessary capabilities into a self-contained result. It is **read-only** and alters neither transactions nor data.
 
 ```java
 import java.sql.Connection;
@@ -120,9 +120,9 @@ public final class JdbcCapabilityInspector {
 }
 ```
 
-Giá trị `defaultIsolation` là mức cô lập mặc định do metadata báo; `connectionIsolation` là mức cô lập của **kết nối đang được cấp**. Hai giá trị có thể khác nhau nếu pool hoặc framework thay đổi cấu hình. Các cờ `readCommitted`, `serializable` và `savepoints` giúp kiểm tra thêm những khả năng có liên quan đến transaction.
+`defaultIsolation` is the default isolation level reported by metadata; `connectionIsolation` is the isolation level of the **issued connection**. The two values can differ if a pool or framework changes the configuration. Flags `readCommitted`, `serializable`, and `savepoints` help check additional transaction-related capabilities.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 JdbcCapabilityInspector.Capabilities capabilities =
@@ -134,27 +134,27 @@ if (!capabilities.transactions()) {
 }
 
 if (capabilities.batchUpdates()) {
-    // Có thể xem xét dùng addBatch()/executeBatch().
+    // Consider using addBatch()/executeBatch().
 }
 
 if (capabilities.generatedKeys()) {
-    // Có thể xem xét RETURN_GENERATED_KEYS/getGeneratedKeys().
+    // Consider RETURN_GENERATED_KEYS/getGeneratedKeys().
 }
 ```
 
-`Capabilities` không lưu credential hoặc tham số SQL. Khi hiển thị thông tin driver/DB cho trang chẩn đoán nội bộ, chỉ cấp quyền phù hợp và tránh trả chi tiết môi trường ra API công khai.
+`Capabilities` does not store credentials or SQL parameters. When displaying driver/DB info on an internal diagnostics page, grant appropriate permissions and avoid exposing environment details on public APIs.
 
-## 4. Kiểm tra transaction: `supportsTransactions()`
+## 4. Checking Transactions: `supportsTransactions()`
 
 ```java
 boolean supported = connection.getMetaData().supportsTransactions();
 ```
 
-Nếu `supported == false`, ứng dụng không nên phụ thuộc vào khả năng commit/rollback nhiều lệnh như một transaction hoàn chỉnh. Với một nghiệp vụ bắt buộc bảo đảm **tất cả cùng thành công hoặc tất cả bị hủy**, cách đúng là từ chối triển khai đường ghi đó trên cấu hình hiện tại hoặc chuyển sang cơ sở dữ liệu/cơ chế transaction phù hợp; không âm thầm chạy các lệnh độc lập rồi tuyên bố đã có tính nguyên tử.
+If `supported == false`, the application should not rely on committing or rolling back multiple statements as a single complete transaction. For a business workflow that strictly requires **all-or-nothing atomicity**, the right approach is to refuse running that write path on the current configuration or switch to a suitable database/transaction mechanism; do not silently run independent statements and claim atomicity.
 
-Nếu `supported == true`, ứng dụng có thể tiếp tục kiểm tra **mức cô lập**, hỗ trợ savepoint và khả năng transaction với loại statement dự kiến. Điều này không tự bật transaction: `autoCommit` là trạng thái của **`Connection`**, cần được quản lý riêng.
+If `supported == true`, the application can proceed to check **isolation levels**, savepoint support, and transaction support for the intended statement types. This does not automatically start a transaction: `autoCommit` is a state of **`Connection`** that must be managed separately.
 
-### Phân biệt hỗ trợ transaction với `autoCommit`
+### Distinguishing Transaction Support from `autoCommit`
 
 ```java
 boolean canTransact = connection.getMetaData().supportsTransactions();
@@ -162,16 +162,16 @@ boolean autoCommitNow = connection.getAutoCommit();
 int isolationNow = connection.getTransactionIsolation();
 ```
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 |---|---|
-| `supportsTransactions() == true`, `getAutoCommit() == true` | DB/driver báo hỗ trợ transaction, nhưng connection đang tự commit theo quy tắc JDBC. |
-| `supportsTransactions() == true`, `getAutoCommit() == false` | Connection đang cho phép kiểm soát ranh giới commit/rollback theo cấu hình hiện hành. |
-| `supportsTransactions() == false` | Không được coi `rollback()` là bảo đảm cho nghiệp vụ nhiều lệnh. |
-| `getTransactionIsolation() == TRANSACTION_NONE` | Kết nối báo không hỗ trợ transaction isolation; cần xem lại giả định transaction. |
+| `supportsTransactions() == true`, `getAutoCommit() == true` | DB/driver reports transaction support, but the connection auto-commits per JDBC rules. |
+| `supportsTransactions() == true`, `getAutoCommit() == false` | The connection allows controlling commit/rollback boundaries under current configuration. |
+| `supportsTransactions() == false` | `rollback()` must not be treated as a guarantee for multi-statement workflows. |
+| `getTransactionIsolation() == TRANSACTION_NONE` | Connection reports no transaction isolation support; review transaction assumptions. |
 
-Đừng gọi `setAutoCommit(false)` trong lúc chỉ **kiểm tra metadata**. Đây là thao tác thay đổi trạng thái kết nối, có thể can thiệp transaction do framework quản lý. Chỉ thay đổi trên connection mà thành phần hiện tại thực sự sở hữu và điều phối transaction.
+Do not call `setAutoCommit(false)` when you are only **reading metadata**. That mutates connection state and can interfere with framework-managed transactions. Only mutate it on connections whose transaction lifecycle the current component truly owns and coordinates.
 
-### Kiểm tra mức cô lập và savepoint
+### Checking Isolation Levels and Savepoints
 
 ```java
 DatabaseMetaData md = connection.getMetaData();
@@ -187,13 +187,13 @@ boolean serializableSupported =
 boolean savepointsSupported = md.supportsSavepoints();
 ```
 
-Các mức JDBC phổ biến gồm `TRANSACTION_READ_UNCOMMITTED`, `TRANSACTION_READ_COMMITTED`, `TRANSACTION_REPEATABLE_READ` và `TRANSACTION_SERIALIZABLE`. `TRANSACTION_NONE` biểu thị không hỗ trợ transaction. Hỗ trợ một mức không có nghĩa mọi DB thực hiện hành vi khóa và snapshot giống nhau; cần hiểu mô hình isolation của hệ quản trị thực tế.
+Common JDBC levels include `TRANSACTION_READ_UNCOMMITTED`, `TRANSACTION_READ_COMMITTED`, `TRANSACTION_REPEATABLE_READ`, and `TRANSACTION_SERIALIZABLE`. `TRANSACTION_NONE` indicates no transaction support. Supporting a level does not mean all DBs implement identical locking and snapshot behavior; understand the actual DBMS's isolation model.
 
-`supportsSavepoints()` kiểm tra khả năng tạo `Savepoint` để rollback một phần transaction. Nếu trả `false`, logic nghiệp vụ không được giả định rằng `connection.setSavepoint()` sẽ chạy được. Trường hợp không hỗ trợ rollback một phần cần thiết kế lại ranh giới nghiệp vụ hoặc rollback toàn transaction.
+`supportsSavepoints()` checks the ability to create a `Savepoint` for partial transaction rollback. If it returns `false`, business logic must not assume `connection.setSavepoint()` will work. When partial rollback is unsupported, redesign business boundaries or roll back the entire transaction.
 
-### Transaction với DDL không giống DML
+### Transactions with DDL Differ from DML
 
-Nhiều hệ quản trị có quy tắc riêng cho `CREATE TABLE`, `ALTER TABLE` hoặc các lệnh thay đổi schema. JDBC còn có metadata:
+Many DBMSs have special rules for `CREATE TABLE`, `ALTER TABLE`, or schema-changing commands. JDBC also provides metadata:
 
 ```java
 boolean ddlAndDmlTogether =
@@ -206,11 +206,11 @@ boolean ddlIgnoredInTransactions =
         md.dataDefinitionIgnoredInTransactions();
 ```
 
-Các cờ này giúp đặt câu hỏi đúng về DDL trong transaction. Không suy từ `supportsTransactions() == true` rằng một lệnh `ALTER TABLE` luôn rollback được. Cần kiểm thử DDL/transaction theo DB cụ thể; triển khai migration schema không nên trộn tùy tiện với transaction nghiệp vụ.
+These flags help ask the right questions about DDL inside transactions. Do not infer from `supportsTransactions() == true` that an `ALTER TABLE` statement can always be rolled back. Test DDL/transaction behavior on the specific DB; schema migrations should not be arbitrarily mixed with business transactions.
 
-## 5. Ví dụ transaction JDBC dùng khi đã kiểm tra hỗ trợ
+## 5. JDBC Transaction Example Used After Checking Support
 
-Giả sử chuyển tiền giữa hai tài khoản. Bảng mẫu:
+Suppose we transfer money between two accounts. Sample table:
 
 ```sql
 CREATE TABLE accounts (
@@ -219,7 +219,7 @@ CREATE TABLE accounts (
 );
 ```
 
-Hai lệnh `UPDATE` phải cùng thành công:
+Two `UPDATE` statements must succeed together:
 
 ```sql
 UPDATE accounts
@@ -231,7 +231,7 @@ SET balance = balance + ?
 WHERE id = ?;
 ```
 
-Ví dụ Java sau kiểm tra khả năng transaction, sử dụng một `Connection` duy nhất và điều khiển commit/rollback theo số dòng bị ảnh hưởng. Nó giả định connection mới cấp có `autoCommit = true` và chưa thuộc transaction do framework quản lý.
+The following Java example checks transaction capability, uses a single `Connection`, and controls commit/rollback based on affected row counts. It assumes a freshly obtained connection has `autoCommit = true` and is not already inside a framework-managed transaction.
 
 ```java
 import java.math.BigDecimal;
@@ -306,8 +306,8 @@ public final class TransferService {
                 }
                 throw error;
             } finally {
-                // Bật lại auto-commit chỉ khi transaction đã kết thúc.
-                // Nếu rollback thất bại, không vô tình commit phần dang dở.
+                // Re-enable auto-commit only after the transaction has ended.
+                // If rollback failed, do not accidentally commit partial work.
                 if (finished) {
                     connection.setAutoCommit(true);
                 }
@@ -317,23 +317,23 @@ public final class TransferService {
 }
 ```
 
-Các điểm cần hiểu:
+Key takeaways:
 
-- `supportsTransactions()` quyết định ứng dụng có thể **thử** transaction theo hợp đồng driver hay không; tính đúng của hai lệnh còn phụ thuộc SQL và ràng buộc bảng.
-- `BigDecimal` giữ độ chính xác của tiền so với `double`.
-- `executeUpdate() == 1` đảm bảo câu lệnh đã tác động đúng một hàng theo điều kiện được đặt trong `WHERE`. Điều kiện đủ số dư nằm trong chính SQL giảm tiền.
-- Nếu trừ tiền thành công nhưng cộng tiền không tác động hàng nào, `rollback()` hoàn tác cả phần giảm trên cùng connection.
-- Chỉ khi `commit()` thành công mới thông báo giao dịch hoàn tất. Nếu kết nối mất trong lúc commit, kết quả thực tế có thể không rõ; với nghiệp vụ tiền phải có khóa chống thực thi lặp, đối soát và chiến lược xử lý riêng.
+- `supportsTransactions()` determines whether the application can **attempt** transactions under the driver contract; correctness of the two statements still depends on SQL and table constraints.
+- `BigDecimal` preserves monetary precision compared to `double`.
+- `executeUpdate() == 1` ensures the statement affected exactly one row matching the `WHERE` condition. The sufficient-balance check is placed directly inside the debit SQL.
+- If the debit succeeds but the credit affects no rows, `rollback()` undoes the debit on the same connection.
+- Report the transfer complete only after `commit()` succeeds. If the connection drops during commit, the actual outcome can be indeterminate; financial workflows require idempotency keys, reconciliation, and dedicated recovery strategies.
 
-Với kết nối do transaction manager quản lý, không tự tắt/bật auto-commit hoặc gọi commit theo cách trên. Tầng transaction của ứng dụng cần sở hữu ranh giới commit/rollback.
+For connections managed by a transaction manager, do not toggle auto-commit or call commit as shown above. The application's transaction layer must own commit/rollback boundaries.
 
-## 6. Kiểm tra batch: `supportsBatchUpdates()`
+## 6. Checking Batch Support: `supportsBatchUpdates()`
 
 ```java
 boolean canBatch = connection.getMetaData().supportsBatchUpdates();
 ```
 
-Nếu `true`, driver báo hỗ trợ cơ chế JDBC batch:
+If `true`, the driver reports support for the JDBC batch mechanism:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -350,24 +350,24 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Với `PreparedStatement`, cùng một SQL được thực thi với nhiều bộ giá trị. Tùy driver/DB, batch có thể giảm số lần giao tiếp hoặc cải thiện hiệu năng; bản thân cờ `supportsBatchUpdates()` **không bảo đảm sẽ nhanh hơn** với mọi kích thước batch và câu SQL.
+With `PreparedStatement`, the same SQL executes with multiple parameter sets. Depending on driver/DB, batching can reduce round trips or improve throughput; the `supportsBatchUpdates()` flag itself **does not guarantee faster execution** for every batch size or SQL statement.
 
-### Không giả định mọi update count là số dương
+### Do Not Assume Every Update Count Is Positive
 
-`executeBatch()` trả một mảng `int[]` theo thứ tự các lệnh đã thêm. Phần tử có thể là số không âm hoặc hai hằng:
+`executeBatch()` returns an `int[]` array matching the order of added commands. Elements can be non-negative integers or two constants:
 
-| Giá trị | Nghĩa trong batch JDBC | Phản ứng |
+| Value | Meaning in JDBC Batch | Response |
 |---|---|---|
-| `0` | Driver báo không có hàng bị tác động | Với thao tác mong chờ đúng một hàng, xem là không đạt điều kiện |
-| `1` hoặc số dương khác | Driver báo số hàng tác động | Kiểm tra theo số dòng kỳ vọng |
-| `Statement.SUCCESS_NO_INFO` (`-2`) | Lệnh thành công nhưng không có số hàng cụ thể | Không thể xác nhận “đúng một hàng” chỉ bằng count |
-| `Statement.EXECUTE_FAILED` (`-3`) | Lệnh bị lỗi trong batch khi driver tiếp tục sau lỗi | Xử lý batch thất bại; rollback nếu cần tất cả cùng thành công |
+| `0` | Driver reports no rows affected | For operations expecting exactly one row, treat as unmet condition |
+| `1` or another positive integer | Driver reports affected row count | Verify against expected row count |
+| `Statement.SUCCESS_NO_INFO` (`-2`) | Statement succeeded, exact row count unavailable | Cannot prove "exactly one row" from count alone |
+| `Statement.EXECUTE_FAILED` (`-3`) | Statement failed in batch when driver continues after errors | Handle batch failure; roll back if all-or-nothing is required |
 
-Khi một lệnh thất bại, driver có thể ném `BatchUpdateException` và cung cấp các count đã ghi nhận qua `getUpdateCounts()`. Một số driver dừng ngay tại lỗi, driver khác tiếp tục các lệnh sau. Không suy từ độ dài mảng rằng mọi lệnh đã được commit.
+When a statement fails, the driver may throw `BatchUpdateException` and expose recorded counts via `getUpdateCounts()`. Some drivers stop immediately at the error, while others continue executing subsequent entries. Do not infer from array length that all commands were committed.
 
-### Fallback khi không hỗ trợ batch
+### Fallback When Batching Is Unsupported
 
-Hàm sau **nhận connection do tầng transaction cung cấp**, để cùng một transaction có thể sử dụng batch nếu được hỗ trợ hoặc các lần `executeUpdate()` riêng lẻ nếu không.
+The following function **receives a connection provided by the transaction layer**, so the same transaction can use batching when supported or individual `executeUpdate()` calls otherwise.
 
 ```java
 import java.math.BigDecimal;
@@ -406,7 +406,7 @@ static int[] updatePrices(Connection connection, List<PriceChange> changes)
             return counts;
         }
 
-        // Driver không hỗ trợ batch: thực thi từng bộ tham số.
+        // Driver does not support batching: execute each parameter set individually.
         int[] counts = new int[changes.size()];
         for (int i = 0; i < changes.size(); i++) {
             PriceChange change = changes.get(i);
@@ -422,30 +422,30 @@ static int[] updatePrices(Connection connection, List<PriceChange> changes)
 }
 ```
 
-Ở nhánh batch, ví dụ xem `SUCCESS_NO_INFO` là đủ để biết **lệnh thành công** khi mục tiêu chỉ yêu cầu thực thi thành công. Nếu nghiệp vụ bắt buộc **chính xác một hàng cho mỗi ID**, `SUCCESS_NO_INFO` **chưa đủ bằng chứng**; thay vì chấp nhận nhánh đó, hãy chọn cách thực thi riêng từng câu lệnh hoặc kiểm tra một cơ chế xác nhận đáng tin cậy khác.
+In the batch branch, the example treats `SUCCESS_NO_INFO` as sufficient to know **the command succeeded** when only successful execution is required. If business rules strictly require **exactly one row per ID**, `SUCCESS_NO_INFO` is **insufficient proof**; instead of accepting that branch, choose individual statement execution or another reliable verification mechanism.
 
-Điểm quan trọng về transaction: phương thức `updatePrices` **không gọi commit/rollback**. Tầng gọi cần mở một transaction trên **cùng connection** nếu toàn bộ danh sách phải đồng thời thành công hoặc cùng thất bại. Nếu phương thức ném exception giữa batch hoặc vòng lặp, tầng gọi phải rollback. Batch không tự bảo đảm tính nguyên tử.
+Important point about transactions: `updatePrices` **does not call commit/rollback**. The caller must open a transaction on **the same connection** if the entire list must succeed or fail together. If the method throws an exception mid-batch or mid-loop, the caller must roll back. Batching does not automatically provide atomicity.
 
-Nếu ứng dụng cần biết số hàng lớn hơn kiểu `int`, JDBC còn có `executeLargeBatch()` trả `long[]` trên driver hỗ trợ.
+If the application needs row counts larger than `int`, JDBC also offers `executeLargeBatch()` returning `long[]` on supporting drivers.
 
-## 7. Kiểm tra khóa sinh: `supportsGetGeneratedKeys()`
+## 7. Checking Generated Keys: `supportsGetGeneratedKeys()`
 
 ```java
 boolean canReturnKeys =
         connection.getMetaData().supportsGetGeneratedKeys();
 ```
 
-Giả sử bảng có cột `id` tự sinh:
+Suppose a table has an auto-generated `id` column:
 
 ```sql
--- Ví dụ lược đồ, cú pháp IDENTITY có thể khác giữa các RDBMS:
+-- Example schema; IDENTITY syntax may vary across RDBMSs:
 CREATE TABLE customers (
     id   BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     name VARCHAR(120) NOT NULL
 );
 ```
 
-Với driver hỗ trợ, cách lấy khóa sinh bằng JDBC là:
+With a supporting driver, here is how to retrieve generated keys in JDBC:
 
 ```java
 import java.sql.Connection;
@@ -457,7 +457,7 @@ import java.sql.Statement;
 public final class CustomerInsert {
     private CustomerInsert() {}
 
-    // Connection do tầng transaction sở hữu, được truyền vào phương thức.
+    // Connection owned by the transaction layer, passed into this method.
     public static long insertCustomer(Connection connection, String name)
             throws SQLException {
         if (name == null || name.isBlank()) {
@@ -492,98 +492,98 @@ public final class CustomerInsert {
 }
 ```
 
-**Phân biệt ba bước:**
+**Distinguish three steps:**
 
-1. `supportsGetGeneratedKeys()`: hỏi driver có báo hỗ trợ API lấy khóa sinh hay không.
-2. `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)`: yêu cầu statement giữ khóa tự sinh khi thực thi.
-3. `getGeneratedKeys()`: sau `executeUpdate()`, lấy `ResultSet` chứa các khóa mà driver trả. Đây **không phải** update count; `executeUpdate() == 1` không cho biết giá trị ID.
+1. `supportsGetGeneratedKeys()`: asks whether the driver advertises support for the generated keys API.
+2. `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)`: instructs the statement to retain auto-generated keys during execution.
+3. `getGeneratedKeys()`: after `executeUpdate()`, retrieves the `ResultSet` containing the keys returned by the driver. This is **not** the update count; `executeUpdate() == 1` does not tell you the ID value.
 
-Với ví dụ bảng `customers` có ID kiểu `BIGINT`, `keys.getLong(1)` đọc khóa ở cột đầu tiên của result set khóa sinh. Cách trình bày cột, kiểu khóa và số hàng trả về phụ thuộc driver/DB. Nếu khóa là UUID hoặc kiểu khác, không dùng `getLong()`.
+For the `customers` table example with a `BIGINT` ID, `keys.getLong(1)` reads the key from the first column of the generated keys result set. Column layout, key types, and returned row count depend on the driver/DB. If the key is a UUID or another type, do not use `getLong()`.
 
-### Cờ hỗ trợ true vẫn có thể không trả khóa mong muốn
+### A `true` Support Flag Still May Not Return the Desired Key
 
-`supportsGetGeneratedKeys() == true` không có nghĩa bất kỳ bảng và câu `INSERT` nào cũng có khóa do database sinh. Chẳng hạn:
+`supportsGetGeneratedKeys() == true` does not mean every table and `INSERT` statement has a database-generated key. For instance:
 
-- Cột ID được ứng dụng tự gán nên không có khóa mới để trả.
-- SQL có `INSERT ... SELECT`, multi-row insert, trigger hoặc biểu thức DB riêng mà driver xử lý khác với `INSERT ... VALUES (?)` đơn giản.
-- Driver hỗ trợ API chung nhưng không trả giá trị mong muốn với kiểu khóa hoặc cấu hình hiện tại.
-- Sau `INSERT` vào nhiều hàng hoặc `executeBatch()`, số khóa và thứ tự khóa được trả cần được kiểm chứng với driver; không gán ID theo vị trí một cách mù quáng.
+- The ID column is application-assigned, so there is no newly generated key to return.
+- The SQL uses `INSERT ... SELECT`, multi-row insert, triggers, or DB-specific expressions that the driver handles differently from a simple `INSERT ... VALUES (?)`.
+- The driver supports the general API but does not return the expected value for the current key type or configuration.
+- After inserting multiple rows or calling `executeBatch()`, the number and order of returned keys must be verified with the driver; do not assign IDs positionally without verification.
 
-Nếu driver báo không hỗ trợ hoặc `getGeneratedKeys()` không trả khóa, ứng dụng cần **chiến lược DB-specific đã được kiểm chứng**, ví dụ câu `INSERT ... RETURNING ...` trên hệ quản trị hỗ trợ, hoặc cơ chế ID do ứng dụng cấp phát. Không dùng `SELECT MAX(id)` để suy ID vừa chèn: câu lệnh đó có thể lấy ID của transaction khác trong môi trường đồng thời.
+If the driver reports lack of support or `getGeneratedKeys()` returns no key, the application needs a **verified DB-specific strategy**, such as `INSERT ... RETURNING ...` on supporting DBMSs, or application-allocated IDs. Never use `SELECT MAX(id)` to guess the just-inserted ID: that query can pick up an ID from another concurrent transaction.
 
-Ví dụ `CustomerInsert.insertCustomer(...)` nhận `Connection` từ tầng gọi và **không tự commit**. Nếu việc trả ID là điều kiện bắt buộc của nghiệp vụ, tầng gọi nên sở hữu một transaction: dùng connection đó để chèn và đọc khóa, **rollback khi thiếu khóa** rồi chỉ `commit()` sau khi có khóa hợp lệ. Nếu chạy trong chế độ auto-commit, `INSERT` có thể đã được commit ngay cả khi `getGeneratedKeys()` không trả hàng và code ném `SQLException`; việc ném ngoại lệ không tự hoàn tác bản ghi đã chèn.
+The `CustomerInsert.insertCustomer(...)` example takes `Connection` from its caller and **does not commit itself**. If returning the ID is a mandatory business requirement, the caller should own a transaction: use that connection to insert and read the key, **roll back if the key is missing**, and `commit()` only after obtaining a valid key. If executed in auto-commit mode, the `INSERT` may already be committed even if `getGeneratedKeys()` returns no rows and the code throws `SQLException`; throwing an exception does not automatically undo the inserted row.
 
-Một khóa sinh được đọc trước commit **không chứng minh giao dịch đã commit**. Một số cơ chế cấp phát ID không hoàn tác bộ đếm khi transaction rollback nên có thể có khoảng trống ID; đây thường là hành vi bình thường.
+A generated key read before commit **does not prove the transaction committed**. Some ID generators do not roll back counters when a transaction rolls back, which can leave gaps in IDs; this is usually normal behavior.
 
-## 8. Chọn đường thực thi dựa trên metadata
+## 8. Choosing Execution Paths Based on Metadata
 
-Để sử dụng các cờ hỗ trợ đúng mục đích, có thể thiết lập một ma trận quyết định:
+To apply capability flags properly, you can establish a decision matrix:
 
-| Năng lực | Metadata báo hỗ trợ | Metadata báo không hỗ trợ | Kiểm chứng bổ sung |
+| Capability | Metadata Reports Supported | Metadata Reports Unsupported | Additional Verification |
 |---|---|---|---|
-| Transaction | Dùng một connection và `commit()/rollback()` khi sở hữu transaction | Từ chối nghiệp vụ bắt buộc nguyên tử hoặc thay cấu hình | Thử rollback các DML thực tế; kiểm tra storage engine, isolation, DDL |
-| Batch | Có thể dùng `addBatch()/executeBatch()` | Thực thi từng lệnh `executeUpdate()`, giữ cùng transaction nếu cần | Đọc count, `BatchUpdateException`; đo hiệu năng |
-| Generated keys | Dùng `RETURN_GENERATED_KEYS` và `getGeneratedKeys()` | Dùng kỹ thuật lấy ID theo DB hoặc ID do ứng dụng cấp | Thử kiểu ID, insert một/nhiều hàng, batch và rollback |
+| Transaction | Use one connection and `commit()/rollback()` when owning the transaction | Reject workflows requiring atomicity or change configuration | Test rolling back actual DML; check storage engine, isolation, DDL |
+| Batch | Can use `addBatch()/executeBatch()` | Execute individual `executeUpdate()` calls, keeping the same transaction if needed | Inspect counts, `BatchUpdateException`; benchmark performance |
+| Generated keys | Use `RETURN_GENERATED_KEYS` and `getGeneratedKeys()` | Use DB-specific ID retrieval or application-assigned IDs | Test key type, single/multi-row inserts, batching, and rollback |
 
-Không nên viết logic theo tên DB kiểu “MySQL luôn hỗ trợ X, PostgreSQL luôn hỗ trợ Y” mà bỏ qua phiên bản driver, phiên bản server và đường SQL cụ thể. Metadata là bước phát hiện ban đầu; kiểm thử tích hợp khẳng định đặc tính mà nghiệp vụ thực sự cần.
+Do not hardcode logic by DB name such as "MySQL always supports X, PostgreSQL always supports Y" while ignoring driver version, server version, and the exact SQL path. Metadata is the initial discovery step; integration tests confirm the behavior your business logic actually needs.
 
-### Phân biệt “không hỗ trợ” với “không hoạt động trên một trường hợp”
+### Distinguishing "Unsupported" from "Failing in a Specific Case"
 
-- `supportsBatchUpdates() == false`: theo thông tin driver, không nên dùng API batch như cơ chế dựa vào đó; có thể chọn fallback ngay.
-- `supportsBatchUpdates() == true` nhưng một câu batch thất bại: đó có thể là lỗi ràng buộc, timeout hoặc hạn chế của loại statement; không tự suy toàn bộ batch không được hỗ trợ.
-- `supportsGetGeneratedKeys() == true` nhưng `keys.next() == false`: API có thể được hỗ trợ nhưng statement/bảng không trả khóa; phải xử lý thiếu kết quả theo hợp đồng.
-- `supportsTransactions() == true` nhưng `rollback()` không phục hồi dữ liệu: cần xem DB, loại bảng, thay đổi DDL, kết nối và hành vi transaction; chỉ đọc cờ không đủ.
+- `supportsBatchUpdates() == false`: per driver info, do not rely on the batch API; choose the fallback immediately.
+- `supportsBatchUpdates() == true` but a batch statement fails: this could be a constraint error, timeout, or statement-type limitation; do not assume all batching is unsupported.
+- `supportsGetGeneratedKeys() == true` yet `keys.next() == false`: the API may be supported while that statement/table returns no key; handle missing results per contract.
+- `supportsTransactions() == true` yet `rollback()` does not revert data: inspect DB, table type, DDL changes, connection, and transaction behavior; reading the flag alone is insufficient.
 
-## 9. Thử nghiệm tích hợp để xác minh metadata
+## 9. Integration Tests to Verify Metadata
 
-Trên database thử nghiệm với phiên bản driver dự định dùng khi triển khai:
+On a test database with the driver version intended for deployment:
 
-### Tình huống A — Transaction
+### Scenario A — Transactions
 
-1. Gọi `supportsTransactions()` và ghi nhận kết quả; kiểm tra `getAutoCommit()` và `getTransactionIsolation()` của kết nối.
-2. Với DB báo hỗ trợ, tạo dữ liệu thử trong bảng có hỗ trợ transaction.
-3. Mở một connection, gọi `setAutoCommit(false)`, thực hiện `INSERT`/`UPDATE`, kiểm tra thay đổi thấy được trên **cùng connection**.
-4. Gọi `rollback()`, sau đó truy vấn lại để xác nhận các thay đổi chưa commit bị hoàn tác.
-5. Thực hiện lại và `commit()` để xác nhận khác biệt; không chạy thử nghiệm này trên dữ liệu thật.
+1. Call `supportsTransactions()` and record the result; check `getAutoCommit()` and `getTransactionIsolation()` on the connection.
+2. On a DB reporting support, create test data in a transaction-capable table.
+3. Open a connection, call `setAutoCommit(false)`, execute `INSERT`/`UPDATE`, and check that changes are visible on **the same connection**.
+4. Call `rollback()`, then re-query to confirm uncommitted changes were undone.
+5. Repeat and call `commit()` to confirm the difference; never run these tests against production data.
 
-### Tình huống B — Batch
+### Scenario B — Batching
 
-1. Gọi `supportsBatchUpdates()`.
-2. Với driver báo hỗ trợ, thêm nhiều bộ tham số bằng `addBatch()` rồi `executeBatch()`.
-3. Kiểm tra `counts.length`, từng phần tử `0`/số dương/`SUCCESS_NO_INFO`/`EXECUTE_FAILED`, và hành vi `BatchUpdateException`.
-4. Với trường hợp lỗi, nếu đang trong transaction do test quản lý, rollback toàn bộ và xác nhận dữ liệu không bị ghi một phần.
-5. So sánh với việc gọi `executeUpdate()` riêng từng lệnh trên cùng lượng dữ liệu mẫu; đo thời gian thực tế trước khi quyết định batch size.
+1. Call `supportsBatchUpdates()`.
+2. With a supporting driver, add multiple parameter sets using `addBatch()` and call `executeBatch()`.
+3. Inspect `counts.length`, each element (`0`/positive/`SUCCESS_NO_INFO`/`EXECUTE_FAILED`), and `BatchUpdateException` behavior.
+4. On failure, if inside a test-managed transaction, roll back everything and confirm no partial writes remain.
+5. Compare against individual `executeUpdate()` calls on the same sample dataset; measure actual timings before deciding batch size.
 
-### Tình huống C — Generated keys
+### Scenario C — Generated Keys
 
-1. Gọi `supportsGetGeneratedKeys()`.
-2. Trên bảng có ID do DB tự sinh, thực hiện `INSERT` một hàng với `RETURN_GENERATED_KEYS`.
-3. Kiểm tra `executeUpdate() == 1` và result set `getGeneratedKeys()` có ID hợp lệ; truy vấn bảng để đối chiếu.
-4. Thử khi transaction rollback và quan sát hàng không còn dù số ID có thể không được tái sử dụng.
-5. Nếu hệ thống thực sự cần insert nhiều hàng hoặc batch, kiểm tra số lượng, thứ tự và kiểu khóa mà driver trả trong **đúng kiểu statement đó**.
+1. Call `supportsGetGeneratedKeys()`.
+2. On a table with a DB-generated ID, perform a single-row `INSERT` with `RETURN_GENERATED_KEYS`.
+3. Verify `executeUpdate() == 1` and that `getGeneratedKeys()` returns a valid ID; query the table to cross-check.
+4. Test when the transaction rolls back and observe that the row disappears even though the ID value may not be reused.
+5. If the system genuinely needs multi-row inserts or batching, verify the count, order, and type of keys returned by the driver for **that exact statement form**.
 
-### Tình huống D — Tính di động
+### Scenario D — Portability
 
-Chạy cùng bộ kiểm tra với các môi trường có driver/phiên bản server khác nhau. Lưu kết quả vào bảng tương thích của dự án (không chứa credential) để lựa chọn fallback và xác định các tính năng được phép bật.
+Run the same test suite across environments with different drivers/server versions. Record results in a project compatibility matrix (without credentials) to choose fallbacks and determine which features may be enabled.
 
-## 10. Lỗi triển khai thường gặp
+## 10. Common Implementation Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Có `Connection.commit()` trong API nên mặc định DB hỗ trợ transaction | Nghiệp vụ nhiều lệnh có thể không nguyên tử | Kiểm tra `supportsTransactions()` và thử rollback DML |
-| `supportsTransactions() == true` nên cho rằng connection đã tắt auto-commit | Mỗi lệnh có thể tự commit | Kiểm tra `getAutoCommit()` và để transaction owner điều khiển |
-| Đổi isolation hoặc auto-commit khi chỉ đọc metadata | Ảnh hưởng transaction của pool/framework | Giữ kiểm tra năng lực ở chế độ đọc |
-| `supportsBatchUpdates() == true` nên mọi count phải bằng `1` | Driver có thể trả `SUCCESS_NO_INFO` | Diễn giải các hằng JDBC, chọn chính sách kiểm chứng phù hợp |
-| Chạy batch mà không có transaction nhưng muốn “tất cả hoặc không gì” | Một phần lệnh có thể đã được commit | Dùng transaction cùng connection khi hỗ trợ |
-| `supportsGetGeneratedKeys() == true` nên không kiểm tra `keys.next()` | Có thể không có khóa trả về | Kiểm tra result set và kiểu khóa thực tế |
-| Dùng `SELECT MAX(id)` lấy khóa vừa sinh | Có thể lấy ID của transaction khác | Dùng `getGeneratedKeys()` hoặc kỹ thuật an toàn của DB |
-| Lấy khóa sinh trước commit rồi tuyên bố đã tạo dữ liệu bền vững | Transaction có thể rollback | Xác nhận commit theo hợp đồng ứng dụng |
-| Tắt kiểm tra metadata vì đã biết tên DB | Driver/config/phiên bản có thể thay đổi | Kiểm tra khả năng ở cấu hình triển khai, có test tích hợp |
-| Ghi toàn bộ `DatabaseMetaData` hoặc JDBC URL vào log | Có thể lộ chi tiết kết nối | Chỉ ghi trường cần thiết và đã được kiểm soát |
+| Assuming DB supports transactions because `Connection.commit()` exists in the API | Multi-statement operations may not be atomic | Check `supportsTransactions()` and test DML rollback |
+| Assuming auto-commit is off because `supportsTransactions() == true` | Each statement may auto-commit | Check `getAutoCommit()` and let the transaction owner control it |
+| Changing isolation or auto-commit while only reading metadata | Disrupts pool/framework transactions | Keep capability checks read-only |
+| Assuming every count must equal `1` when `supportsBatchUpdates() == true` | Driver may return `SUCCESS_NO_INFO` | Interpret JDBC constants and choose an appropriate verification policy |
+| Running a batch without a transaction when expecting "all or nothing" | Partial commands may already be committed | Use a transaction on the same connection when supported |
+| Skipping `keys.next()` check because `supportsGetGeneratedKeys() == true` | No key may actually be returned | Inspect the result set and actual key type |
+| Using `SELECT MAX(id)` to fetch a newly generated key | Can pick up an ID from another transaction | Use `getGeneratedKeys()` or a safe DB-specific technique |
+| Reading a generated key before commit and claiming durable creation | Transaction may still roll back | Confirm commit per application contract |
+| Skipping metadata checks because the DB name is already known | Driver/config/version may change | Check capabilities in the deployed config with integration tests |
+| Logging full `DatabaseMetaData` or JDBC URLs | May leak connection details | Log only necessary, sanitized fields |
 
-## 11. Ghi nhớ
+## 11. Summary
 
-`DatabaseMetaData` là công cụ JDBC để **phát hiện khả năng của driver và cơ sở dữ liệu** trước khi lựa chọn cách thực thi SQL. Ba kiểm tra quan trọng là:
+`DatabaseMetaData` is the JDBC tool for **detecting driver and database capabilities** before choosing how to execute SQL. Three key checks are:
 
 ```java
 md.supportsTransactions();
@@ -591,4 +591,4 @@ md.supportsBatchUpdates();
 md.supportsGetGeneratedKeys();
 ```
 
-Kết quả giúp chọn transaction với `commit()/rollback()`, batch với `addBatch()/executeBatch()` và lấy khóa sinh với `Statement.RETURN_GENERATED_KEYS` cùng `getGeneratedKeys()`. Nhưng **cờ hỗ trợ không thay thế kiểm thử tích hợp**: ứng dụng vẫn phải kiểm tra `autoCommit`, isolation, update count, trạng thái transaction, tính chất của bảng, kiểu khóa và sai khác giữa driver. Dùng `DataSource` để lấy kết nối, `PreparedStatement` để tham số hóa SQL và `ResultSet` để đọc khóa sinh; xác nhận đầy đủ kết quả rồi mới coi thao tác nghiệp vụ hoàn tất.
+Their results guide choosing transactions with `commit()/rollback()`, batching with `addBatch()/executeBatch()`, and generated keys with `Statement.RETURN_GENERATED_KEYS` plus `getGeneratedKeys()`. However, **support flags do not replace integration tests**: the application must still verify `autoCommit`, isolation, update counts, transaction state, table characteristics, key types, and driver differences. Use `DataSource` to obtain connections, `PreparedStatement` to parameterize SQL, and `ResultSet` to read generated keys; confirm full results before treating a business operation as complete.

@@ -1,107 +1,107 @@
-# Cấp thông tin xác thực ngắn hạn hoặc có phạm vi giới hạn cho CI
+# Provisioning Short-Lived or Scoped Credentials for CI
 
-## 1. Bài toán: pipeline phải có quyền, nhưng không nên giữ quyền vô thời hạn
+## 1. Problem: Pipelines Need Permissions, Not Indefinite Access
 
-Khi tích hợp Ansible vào CI/CD, pipeline cần xác thực để đọc inventory, truy cập các máy được quản lý, gọi API cloud, lấy bí mật và đôi khi thay đổi cấu hình production. Cách đơn giản là tạo một tài khoản quản trị rồi lưu mật khẩu hoặc SSH private key dưới dạng secret của hệ thống CI. Nhưng nếu runner, workflow hoặc một dependency bị xâm nhập, kẻ tấn công có thể sử dụng credential đã lấy **ngay cả sau khi job kết thúc**, đặc biệt khi credential có quyền rộng và không có thời điểm hết hạn.
+When integrating Ansible into CI/CD, the pipeline needs authentication to read inventories, access managed machines, call cloud APIs, retrieve secrets, and sometimes modify production configuration. A naive approach creates an administrative account and stores its password or SSH private key as a CI secret. However, if a runner, workflow, or dependency is compromised, an attacker can exploit those stolen credentials **even after the job ends**—especially if the credentials have broad privileges and no expiration.
 
-**Thông tin xác thực ngắn hạn** (short-lived credentials) tự hết hiệu lực sau một khoảng thời gian ngắn, ví dụ token phiên 15 phút hoặc SSH certificate có thời hạn vài phút. **Thông tin xác thực có phạm vi giới hạn** (scoped credentials) chỉ cho phép đúng hành động cần thiết, chẳng hạn đọc danh sách máy staging hoặc cấu hình một nhóm host, thay vì toàn bộ tài khoản cloud/cluster.
+**Short-lived credentials** expire automatically after a brief interval, such as a 15-minute session token or an SSH certificate valid for a few minutes. **Scoped credentials** permit only the exact actions needed—such as listing staging machines or configuring a specific host group—rather than granting access to the entire cloud account or cluster.
 
-Hai tính chất này bổ sung cho nhau: token hết hạn nhanh vẫn nguy hiểm nếu có quyền `Administrator` trong 15 phút; một token chỉ đọc cũng có thể bị lạm dụng lâu dài nếu không bao giờ hết hạn. CI tốt nên dùng **định danh workload có thể xác minh, quyền tối thiểu, thời hạn ngắn và kiểm soát môi trường**.
+These two properties complement each other: a fast-expiring token is still dangerous if it holds `Administrator` privileges for 15 minutes; conversely, a read-only token can still be abused long-term if it never expires. Well-designed CI uses **verifiable workload identities, least privilege, short lifetimes, and environment controls**.
 
-Trong module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, bài học vận dụng inventory, playbook, modules, roles, collections, Jinja2, Ansible Vault và các bước kiểm tra trước khi chạy để cấp quyền CI hợp lý và vận hành nhiều máy nhất quán.
+Within the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module, this lesson applies inventories, playbooks, modules, roles, collections, Jinja2, Ansible Vault, and pre-run checks to provision CI access cleanly and operate multiple hosts consistently.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **danh tính CI**, **token xác thực**, **credential phiên làm việc** và **quyền thực thi**.
-2. Giải thích cơ chế OIDC federation để CI lấy credential ngắn hạn mà không lưu cloud access key dài hạn.
-3. Thiết kế quyền cloud API, SSH vào managed nodes, `become` và secret manager theo từng công việc.
-4. Viết một workflow CI và playbook Ansible mẫu sử dụng AWS STS credential tạm thời cho công việc chỉ đọc.
-5. Hiểu cách SSH certificate và dynamic secrets giảm rủi ro khi cấu hình server qua Ansible.
-6. Kiểm tra claim, expiration, logs, phạm vi host và cách ứng phó khi credential bị lộ hoặc hết hạn giữa job.
+1. Distinguish **CI identity**, **authentication tokens**, **session credentials**, and **execution permissions**.
+2. Explain OIDC federation so CI obtains short-lived credentials without storing long-lived cloud access keys.
+3. Design least-privilege permissions for cloud APIs, SSH to managed nodes, `become`, and secret managers per job.
+4. Write a sample CI workflow and Ansible playbook using temporary AWS STS credentials for read-only tasks.
+5. Understand how SSH certificates and dynamic secrets reduce risk when configuring servers via Ansible.
+6. Verify claims, expiration, logs, host scope, and incident response when credentials leak or expire mid-job.
 
-> **Phân biệt quan trọng:** Ansible Vault mã hóa giá trị **khi lưu trữ**; nó không tự biến mật khẩu SSH hoặc API key thành thông tin xác thực ngắn hạn. Muốn giảm tuổi thọ credential phải sử dụng cơ chế phát hành, hết hạn và thu hồi của hệ thống xác thực tương ứng.
+> **Important distinction:** Ansible Vault encrypts values **at rest**; it does not turn SSH passwords or API keys into short-lived credentials. Reducing credential lifetime requires using the issuance, expiration, and revocation mechanisms of the corresponding authentication system.
 
-## 2. Ai đang xác thực với ai?
+## 2. Who Authenticates to Whom?
 
-Trong một pipeline, ít nhất có bốn chủ thể cần phân biệt:
+In a pipeline, at least four distinct actors must be separated:
 
-| Chủ thể | Ví dụ | Vai trò |
+| Actor | Examples | Role |
 | --- | --- | --- |
-| **Hệ thống CI/runner** | GitHub Actions, GitLab CI, Jenkins agent | Chạy workflow, build artifacts và gọi Ansible |
-| **Identity provider (IdP)** | OIDC issuer của CI | Xác nhận job đến từ repo, ref/branch, môi trường hoặc workflow nhất định |
-| **Credential issuer/broker** | AWS STS, cloud workload identity federation, secret manager, SSH certificate authority | Kiểm tra danh tính CI và phát hành credential đúng phạm vi/thời hạn |
-| **Hệ thống đích** | Cloud API, Linux SSH, Kubernetes API, network devices | Quyết định có chấp nhận credential và cho phép hành động hay không |
+| **CI system / runner** | GitHub Actions, GitLab CI, Jenkins agent | Executes workflows, builds artifacts, and invokes Ansible |
+| **Identity provider (IdP)** | CI's OIDC issuer | Attests that the job comes from a specific repo, ref/branch, environment, or workflow |
+| **Credential issuer / broker** | AWS STS, cloud workload identity federation, secret manager, SSH certificate authority | Verifies CI identity and issues scoped, time-bounded credentials |
+| **Target system** | Cloud API, Linux SSH, Kubernetes API, network devices | Decides whether to accept credentials and allow actions |
 
-Luồng điển hình của OIDC federation:
+Typical OIDC federation flow:
 
 ```mermaid
 flowchart TD
-    A["Job CI trên runner"] --> B["Yêu cầu OIDC token từ CI issuer"]
-    B --> C["JWT có iss, aud, sub, exp và claims"]
-    C --> D["Credential broker / STS xác minh token và trust policy"]
-    D --> E{"Danh tính và claims hợp lệ?"}
-    E -- Không --> X["Từ chối phát hành quyền"]
-    E -- Có --> F["Cấp credential thời hạn ngắn + quyền giới hạn"]
-    F --> G["Ansible trong đúng job"]
-    G --> H["Cloud API / SSH / Kubernetes theo quyền được cấp"]
-    H --> I["Log kiểm toán và kiểm tra kết quả"]
+    A["CI job on runner"] --> B["Request OIDC token from CI issuer"]
+    B --> C["JWT containing iss, aud, sub, exp, and claims"]
+    C --> D["Credential broker / STS verifies token and trust policy"]
+    D --> E{"Identity and claims valid?"}
+    E -- No --> X["Deny permission issuance"]
+    E -- Yes --> F["Issue short-lived + scoped credentials"]
+    F --> G["Ansible inside the authorized job"]
+    G --> H["Cloud API / SSH / Kubernetes per granted permissions"]
+    H --> I["Audit logs and result verification"]
 ```
 
-CI thường nhận một **OIDC ID token** có chữ ký và dùng nó để đổi lấy credential của hệ thống đích. Token OIDC chứng minh danh tính job khi bên nhận xác minh đầy đủ; nó **không tự trở thành** SSH private key hoặc AWS access key. AWS STS có thể đổi token thành AWS session credentials; một SSH CA/broker có thể xác minh token rồi ký public key dùng để đăng nhập host.
+CI typically receives a signed **OIDC ID token** and exchanges it for target-system credentials. An OIDC token proves the job's identity once fully verified by the recipient; it **does not automatically become** an SSH private key or AWS access key. AWS STS exchanges the token for AWS session credentials; an SSH CA/broker verifies the token and signs a public key used to log into hosts.
 
-### Các thuộc tính cần kiểm tra trên OIDC token
+### Claims to Verify on an OIDC Token
 
-| Thuộc tính | Ý nghĩa | Kiểm soát cần có |
+| Claim | Meaning | Required Control |
 | --- | --- | --- |
-| `iss` (issuer) | Ai phát hành token | Chỉ chấp nhận issuer CI đã đăng ký tin cậy |
-| `aud` (audience) | Token dành cho dịch vụ/broker nào | Phải khớp audience broker yêu cầu, tránh dùng sai mục đích |
-| `sub` (subject) | Danh tính job/repo/branch/environment theo quy tắc của IdP | Giới hạn đúng repo và protected ref/environment, tránh wildcard rộng |
-| `exp`, `nbf`, `iat` | Thời gian hết hạn, bắt đầu có hiệu lực và phát hành | Kiểm tra thời gian token còn hợp lệ, clock skew và TTL |
-| Các claims bổ sung | Repository, workflow, run, environment, actor nếu IdP cung cấp | Chỉ tin claims sau xác minh chữ ký và theo chính sách của broker |
+| `iss` (issuer) | Who issued the token | Accept only trusted, registered CI issuers |
+| `aud` (audience) | Which service/broker the token is intended for | Must match broker's expected audience to prevent token misuse |
+| `sub` (subject) | Job/repo/branch/environment identity per IdP format | Restrict to exact repo and protected ref/environment; avoid broad wildcards |
+| `exp`, `nbf`, `iat` | Expiration, not-before, and issued-at timestamps | Enforce token validity windows, clock skew, and TTL |
+| Additional claims | Repository, workflow, run, environment, actor (if provided by IdP) | Trust claims only after signature verification and per broker policy |
 
-Một JWT trông giống JSON hợp lệ chưa chứng minh nó đáng tin: broker phải xác minh chữ ký bằng khóa của issuer được tin cậy, kiểm tra `iss`, `aud`, thời hạn và các điều kiện danh tính. **Không đọc payload JWT rồi tự coi các trường là đáng tin**. Bên nhận cũng phải chấp nhận đúng loại token cho mục đích xác thực đó.
+A JWT that looks like valid JSON is not automatically trustworthy: the broker must verify the signature using the trusted issuer's keys and check `iss`, `aud`, expiration, and identity conditions. **Never parse a JWT payload and blindly trust its fields.** The recipient must also enforce the expected token type for that authentication purpose.
 
-## 3. So sánh các phương án cấp credential cho CI
+## 3. Comparing CI Credential Provisioning Approaches
 
-| Phương án | Thời hạn | Phạm vi điển hình | Ưu điểm | Giới hạn |
+| Approach | Lifetime | Typical Scope | Advantages | Limitations |
 | --- | --- | --- | --- | --- |
-| **OIDC federation → cloud STS** | Theo session, thường tính bằng phút/giờ | IAM role và policy của job | Không cần lưu cloud access key dài hạn trong CI | Phải cấu hình trust policy chính xác và tránh role quá rộng |
-| **OIDC federation → secret broker** | Token/lease có TTL | Policy theo path, role, namespace | Dynamic credentials có thể được cấp/thu hồi riêng | Cần vận hành broker và lifecycle của lease |
-| **SSH user certificate ngắn hạn** | Theo thời hạn trên cert | Principal, username, host/domain theo chính sách SSH CA | Không cần lưu một private key SSH dài hạn cho mọi job | Phải có SSH CA, trust cấu hình trên host và signer an toàn |
-| **Kubernetes ServiceAccount token qua TokenRequest** | Thời hạn do API server giới hạn | RBAC theo namespace/resources/verbs | Có thể phục vụ job cần thao tác Kubernetes API | Token vẫn là bearer credential, phải bảo vệ và xử lý rotation |
-| **API token cố định nhưng scope hẹp** | Đến khi thu hồi/hết hạn do nhà cung cấp | Resource/actions cụ thể | Dùng được khi dịch vụ không hỗ trợ federation | Rủi ro tồn lưu lâu; cần rotation, kiểm toán và hạn chế sử dụng |
-| **SSH key/mật khẩu dùng chung, quyền cao** | Thường dài hạn | Nhiều host hoặc quyền quản trị | Dễ bắt đầu | Rủi ro cao, khó truy vết và khó thu hồi chọn lọc |
+| **OIDC federation → cloud STS** | Per session, typically minutes/hours | Job's IAM role and policy | No long-lived cloud access keys stored in CI | Trust policy must be precise; avoid overly broad roles |
+| **OIDC federation → secret broker** | Token/lease with TTL | Policy by path, role, namespace | Dynamic credentials issued/revoked individually | Requires operating broker and lease lifecycles |
+| **Short-lived SSH user certificates** | Validity window on certificate | Principal, username, host/domain per SSH CA policy | Eliminates storing one long-lived SSH private key across jobs | Requires SSH CA, host trust setup, and secure signer |
+| **Kubernetes ServiceAccount token via TokenRequest** | Bounded by API server | RBAC by namespace/resources/verbs | Enables jobs interacting with Kubernetes API | Token remains a bearer credential; requires protection and rotation handling |
+| **Static API token with narrow scope** | Until revoked/expired by provider | Specific resources/actions | Usable when services lack federation support | Longer persistence risk; needs rotation, auditing, and restricted use |
+| **Shared high-privilege SSH key/password** | Usually long-lived | Many hosts or admin privileges | Easy to set up initially | High risk, hard to trace, hard to revoke selectively |
 
-Không phải hệ thống nào cũng phát hành credential động. Khi bắt buộc dùng static secret, hãy thiết lập **scope nhỏ nhất, một credential cho một môi trường và mục đích, expiration/rotation phù hợp, lưu trong secret store có kiểm soát và quy trình thu hồi rõ ràng**.
+Not every system supports dynamic credentials. When forced to use static secrets, enforce **minimal scope, one credential per environment and purpose, appropriate expiration/rotation, controlled secret-store storage, and a clear revocation procedure**.
 
-## 4. Thiết kế quyền tối thiểu dựa trên công việc
+## 4. Designing Least Privilege Around Job Responsibilities
 
-Trước khi cấp credential, hãy mô tả chính xác **job sẽ làm gì**. Ví dụ:
+Before issuing credentials, define precisely **what the job will do**. For example:
 
-| Loại job | Hành động cần thiết | Quyền nên cấp | Quyền không nên cấp |
+| Job Type | Necessary Actions | Permissions to Grant | Permissions to Withhold |
 | --- | --- | --- | --- |
-| Lint/syntax test | `ansible-lint`, `--syntax-check` trên file | Đọc repository và dependencies đã phê duyệt | Production cloud/SSH credentials |
-| Kiểm tra inventory cloud staging | Liệt kê instance được định danh bằng tag | Quyền đọc API tương ứng trong account/region staging | Tạo/xóa instance hoặc truy cập production |
-| Kiểm tra trạng thái server | SSH vào nhóm host staging, thực thi task chỉ đọc | Principal SSH của job đọc; không `become` nếu không cần | SSH mọi host bằng tài khoản root |
-| Triển khai staging | Quản lý đúng ứng dụng/dịch vụ staging | Quyền ghi có giới hạn đối với nhóm tài nguyên | Sửa IAM, network, tất cả tài khoản/cluster |
-| Triển khai production | Chỉ vào hosts/namespace mục tiêu, theo approval | Quyền riêng cho protected environment với TTL phù hợp | Tái sử dụng credential staging hoặc credential admin chung |
+| Lint/syntax test | `ansible-lint`, `--syntax-check` on files | Read repository and approved dependencies | Production cloud/SSH credentials |
+| Staging cloud inventory check | List instances tagged for staging | Read-only API access in staging account/region | Creating/deleting instances or accessing production |
+| Server state check | SSH into staging hosts, run read-only tasks | Read-only SSH job principal; no `become` if unnecessary | SSH to all hosts as root |
+| Staging deployment | Manage specific staging app/service | Scoped write permissions for target resource group | Modifying IAM, networking, all accounts/clusters |
+| Production deployment | Target approved hosts/namespace only | Dedicated protected-environment permissions with suitable TTL | Reusing staging credentials or shared admin credentials |
 
-**Hai lớp kiểm soát độc lập** cần đi cùng nhau:
+**Two independent control layers** must work together:
 
-- **Bên phát hành credential:** trust policy quyết định job nào *được nhận credential*. Ví dụ chỉ workflow từ protected branch của repository được cấp role staging.
-- **Bên sử dụng credential:** IAM/RBAC/sudoers/SSH principals quyết định credential đó *được phép làm gì*. Trust policy chặt nhưng role mang quyền quản trị rộng vẫn là thiết kế yếu.
+- **Issuer side:** trust policy decides which job *can receive credentials*. For example, only workflows from a protected branch of the repository can assume the staging role.
+- **Consumer side:** IAM/RBAC/sudoers/SSH principals decide what those credentials *are allowed to do*. A tight trust policy paired with an overly broad admin role is still a weak design.
 
-Riêng Ansible còn có **phạm vi inventory**. `--limit web_staging` giúp giảm phạm vi vận hành, nhưng **không thay thế** IAM/RBAC/SSH policy; người lấy được credential rộng vẫn có thể truy cập mục tiêu khác ngoài playbook đã review.
+Ansible also has **inventory scoping**. `--limit web_staging` reduces operational blast radius, yet **does not replace** IAM/RBAC/SSH policies; anyone obtaining broad credentials can still target hosts outside the reviewed playbook.
 
-## 5. Ví dụ hoàn chỉnh: GitHub Actions OIDC → AWS STS → Ansible chỉ đọc
+## 5. Complete Example: GitHub Actions OIDC → AWS STS → Read-Only Ansible
 
-Phần này minh họa một CI job **đọc danh sách EC2 staging** thông qua collection `amazon.aws`. Job lấy credential tạm thời bằng OIDC, không lưu `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` dài hạn trong GitHub repository secrets.
+This section illustrates a CI job **reading staging EC2 instances** via the `amazon.aws` collection. The job obtains temporary credentials via OIDC without storing long-lived `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` values in GitHub repository secrets.
 
-> Các tên tài khoản, repository, role, region và tài nguyên trong ví dụ là **giả định**. Ví dụ cần cloud account, OIDC provider và IAM role đã được quản trị viên thiết lập; không thể chạy nguyên xi trên một tài khoản chưa cấu hình trust.
+> Account IDs, repository names, roles, regions, and resources in this example are **fictitious**. Running it requires an administrator to configure the cloud account, OIDC provider, and IAM role; it will not work as-is against an unconfigured account.
 
-### 5.1. Tạo trust policy cho role ở phía AWS
+### 5.1. Creating the Role Trust Policy in AWS
 
-Giả sử repo GitHub là `example-org/infra-ansible`, workflow chỉ được phép lấy role khi chạy từ branch `main`. Role ở account AWS ví dụ `111122223333` có trust policy:
+Assume the GitHub repo is `example-org/infra-ansible`, and the workflow may assume the role only when running from the `main` branch. The role in example AWS account `111122223333` has this trust policy:
 
 ```json
 {
@@ -125,18 +125,18 @@ Giả sử repo GitHub là `example-org/infra-ansible`, workflow chỉ được 
 }
 ```
 
-Các điểm cần hiểu:
+Key details to understand:
 
-1. `Principal.Federated` yêu cầu OIDC provider `token.actions.githubusercontent.com` đã tồn tại và được cấu hình tin cậy trong đúng AWS account.
-2. `aud: sts.amazonaws.com` ràng buộc token được cấp cho AWS STS.
-3. `sub` ở ví dụ giới hạn **đúng repository và branch main**. Nếu không giới hạn, workflow từ repo hoặc nhánh không được tin cậy có thể lấy quyền.
-4. Nếu workflow dùng **GitHub Environment** (ví dụ `environment: production`), định dạng `sub` mặc định có thể chuyển thành dạng `repo:example-org/infra-ansible:environment:production`. Khi đó phải cập nhật trust policy và áp dụng **environment protection rules**; không giả định trust policy theo branch ở trên vẫn khớp.
+1. `Principal.Federated` requires the `token.actions.githubusercontent.com` OIDC provider to already exist and be trusted in the target AWS account.
+2. `aud: sts.amazonaws.com` binds the token for AWS STS exchange.
+3. `sub` in the example restricts access to the **exact repository and `main` branch**. Without this constraint, workflows from untrusted repos or branches could obtain permissions.
+4. If the workflow uses a **GitHub Environment** (such as `environment: production`), the default `sub` format changes to `repo:example-org/infra-ansible:environment:production`. Update the trust policy accordingly and configure **environment protection rules**; do not assume the branch-based trust policy above still matches.
 
-Không nên dùng `StringLike` với wildcard `repo:example-org/*` hoặc `repo:*` để “cho dễ chạy” vì làm rộng nguồn cấp quyền. Tách role theo staging/production, yêu cầu phê duyệt khi lấy quyền production và chỉ cho phép workflow trusted.
+Avoid using `StringLike` with wildcards like `repo:example-org/*` or `repo:*` “for convenience,” as it widens who can obtain credentials. Separate roles for staging and production, require approvals for production access, and restrict to trusted workflows.
 
-### 5.2. Policy quyền đọc thực sự của role
+### 5.2. Actual Read-Permission Policy on the Role
 
-Trust policy chỉ quyết định **ai được assume role**. Quyền khi đã assume được xác định bởi identity policy gắn vào role. Với ví dụ chỉ liệt kê EC2 trong region `ap-southeast-1`:
+The trust policy governs only **who can assume the role**. Permissions once assumed are controlled by the identity policy attached to the role. For listing EC2 instances in `ap-southeast-1`:
 
 ```json
 {
@@ -157,17 +157,17 @@ Trust policy chỉ quyết định **ai được assume role**. Quyền khi đã
 }
 ```
 
-Một số hành động `Describe`, bao gồm `ec2:DescribeInstances`, **không hỗ trợ giới hạn quyền theo từng instance ARN**, nên `Resource: "*"` được dùng cho hành động đó. Điều kiện region giới hạn nơi gọi API; filter theo tag ở playbook **chỉ lọc kết quả truy vấn**, không tạo ranh giới phân quyền bổ sung. Nếu bắt buộc phân tách dữ liệu staging và production mạnh hơn, hãy dùng account hoặc ranh giới IAM phù hợp, không dựa vào filter tag ở playbook.
+Certain `Describe` actions, including `ec2:DescribeInstances`, **do not support resource-level ARN restrictions**, so `Resource: "*"` is used for that action. The region condition limits where API calls apply; playbook tag filters **only filter query results** and do not establish an authorization boundary. If strict separation between staging and production data is mandatory, use separate accounts or proper IAM boundaries rather than relying on playbook tag filters.
 
-Role chỉ có quyền đọc và không có quyền `ec2:TerminateInstances`, `iam:PassRole` hoặc `iam:*`. Kiểm tra các chính sách khác, permission boundary và SCP nếu tổ chức sử dụng; không mặc định một policy ví dụ mô tả toàn bộ quyền thực tế.
+This role has read-only access and lacks `ec2:TerminateInstances`, `iam:PassRole`, or `iam:*`. Check other attached policies, permission boundaries, and SCPs if your organization uses them; never assume one sample policy describes all effective permissions.
 
-### 5.3. Playbook Ansible đọc trạng thái cloud
+### 5.3. Ansible Playbook Reading Cloud State
 
-Tệp minh họa `playbooks/verify-staging-ec2.yml`:
+Sample file `playbooks/verify-staging-ec2.yml`:
 
 ```yaml
 ---
-- name: Xác minh danh sách EC2 staging từ CI
+- name: Verify staging EC2 inventory from CI
   hosts: localhost
   connection: local
   gather_facts: false
@@ -177,13 +177,13 @@ Tệp minh họa `playbooks/verify-staging-ec2.yml`:
     target_environment: staging
 
   tasks:
-    - name: Chỉ cho phép chế độ truy vấn staging dự kiến
+    - name: Allow only expected staging query parameters
       ansible.builtin.assert:
         that:
           - target_region == 'ap-southeast-1'
           - target_environment == 'staging'
 
-    - name: Đọc EC2 instances gắn tag môi trường
+    - name: Read EC2 instances with environment tag
       amazon.aws.ec2_instance_info:
         region: "{{ target_region }}"
         filters:
@@ -191,16 +191,16 @@ Tệp minh họa `playbooks/verify-staging-ec2.yml`:
       register: ec2_inventory
       no_log: true
 
-    - name: Chỉ in số lượng, không công khai inventory nhạy cảm
+    - name: Print count only, without exposing sensitive inventory details
       ansible.builtin.debug:
-        msg: "Số EC2 instances được trả về: {{ ec2_inventory.instances | length }}"
+        msg: "Number of EC2 instances returned: {{ ec2_inventory.instances | length }}"
 ```
 
-Module `amazon.aws.ec2_instance_info` được chạy tại controller và sử dụng AWS credentials theo cơ chế mặc định của AWS SDK/Boto3. Credential do job tạm thời cấp sẽ có trong môi trường tác vụ sau bước assume role. `no_log: true` giúp Ansible không ghi toàn bộ response ra console, nhưng không ngăn được mã độc trong workflow đọc credential đã cấp trên runner.
+`amazon.aws.ec2_instance_info` runs on the controller and picks up AWS credentials via the AWS SDK/Boto3 default chain. Temporary credentials obtained by the job are present in the task environment after the assume-role step. `no_log: true` prevents Ansible from printing the full response to the console, though it does not stop malicious code inside the workflow from reading credentials present on the runner.
 
-### 5.4. Workflow GitHub Actions minh họa
+### 5.4. Sample GitHub Actions Workflow
 
-Tệp `.github/workflows/verify-staging-ec2.yml`:
+File `.github/workflows/verify-staging-ec2.yml`:
 
 ```yaml
 name: Verify staging EC2 through Ansible
@@ -245,144 +245,144 @@ jobs:
         run: ansible-playbook -i 'localhost,' playbooks/verify-staging-ec2.yml
 ```
 
-Workflow dùng trigger thủ công `workflow_dispatch`, kiểm tra branch `main` và cấp `id-token: write` **chỉ trong job cần federation**. Permission này cho phép job xin GitHub OIDC token; nó **không có nghĩa** job được quyền ghi vào mọi repository hoặc tự động được cấp AWS role. Role chỉ được cấp nếu AWS trust policy khớp.
+The workflow uses the manual `workflow_dispatch` trigger, checks the `main` branch, and grants `id-token: write` **only to the job requiring federation**. This permission lets the job request a GitHub OIDC token; it **does not** grant write access across repositories or automatically grant the AWS role. The role is issued only if the AWS trust policy matches.
 
-Hai file phụ thuộc cần chuẩn bị trong repository thực tế:
+Two dependency files to prepare in a real repository:
 
 ```yaml
-# requirements.yml — minh họa cấu trúc, thay version bằng bản đã kiểm thử
+# requirements.yml — structure sample, replace version with a tested release
 ---
 collections:
   - name: amazon.aws
-    version: "<VERSION_DA_PHE_DUYET>"
+    version: "<APPROVED_VERSION>"
 ```
 
 ```text
-# ci/requirements-python.txt — minh họa, cần pin version trong CI thật
+# ci/requirements-python.txt — illustrative, pin versions in real CI
 ansible-core
 boto3
 botocore
 ```
 
-**Quan trọng:** `<VERSION_DA_PHE_DUYET>` là placeholder; phải thay bằng **phiên bản collection thực tế được nhóm thử nghiệm và chấp thuận** trước khi chạy. Tương tự, trong production nên pin các thư viện Python, collection, GitHub Actions bằng **commit SHA** đáng tin cậy, tránh chạy dependency thay đổi âm thầm. Một workflow chạy đúng chỉ chứng minh việc kết nối đã hoạt động ở thời điểm kiểm thử; không thể từ đó kết luận mọi vai trò cloud có quyền phù hợp.
+**Important:** `<APPROVED_VERSION>` is a placeholder and must be replaced with an **actual collection version tested and approved by the team** before running. Similarly, in production, pin Python libraries, collections, and GitHub Actions using trusted **commit SHAs** to prevent dependencies from changing silently. A passing workflow only proves connectivity worked at test time; it does not imply all cloud roles are properly scoped.
 
-### 5.5. Vì sao đây là credential ngắn hạn?
+### 5.5. Why Are These Short-Lived Credentials?
 
-`aws-actions/configure-aws-credentials` sử dụng OIDC để gọi AWS STS `AssumeRoleWithWebIdentity` theo trust policy đã thiết lập. AWS cấp temporary access key, secret key và session token cho role; trong ví dụ `role-duration-seconds: 900` yêu cầu phiên khoảng **15 phút**, miễn là chính sách và giới hạn dịch vụ chấp nhận. Session sẽ hết hạn, không cần lưu access key dài hạn trong GitHub secrets.
+`aws-actions/configure-aws-credentials` uses OIDC to call AWS STS `AssumeRoleWithWebIdentity` under the configured trust policy. AWS issues a temporary access key, secret key, and session token for the role; `role-duration-seconds: 900` requests roughly a **15-minute** session, subject to policy and service limits. The session expires automatically, eliminating long-lived access keys in GitHub secrets.
 
-Luồng phân quyền:
+Authorization flow:
 
 ```text
-GitHub job trên main
-  -> GitHub OIDC token (chỉ job có id-token: write)
-  -> AWS STS kiểm tra aud, sub, issuer, thời hạn
+GitHub job on main
+  -> GitHub OIDC token (only job with id-token: write)
+  -> AWS STS validates aud, sub, issuer, expiration
   -> IAM role ansible-ci-staging-read
-  -> temporary AWS credentials, TTL khoảng 15 phút
+  -> temporary AWS credentials, ~15-minute TTL
   -> amazon.aws.ec2_instance_info
-  -> chỉ được gọi ec2:DescribeInstances trong region được phép
+  -> allowed only to call ec2:DescribeInstances in allowed region
 ```
 
-Nếu job bị chiếm quyền ngay khi credential còn hiệu lực, kẻ tấn công vẫn có thể gọi API trong phạm vi role **cho đến khi session hết hạn hoặc quyền bị chặn**. Credential tạm thời giảm thời gian khai thác, không vô hiệu hóa mọi rủi ro ngay lập tức. Vì vậy cần hạn chế code không đáng tin, quyền action, network egress, log và theo dõi CloudTrail.
+If the job is hijacked while credentials remain active, an attacker can still call APIs within the role's scope **until the session expires or permissions are revoked**. Temporary credentials shrink the window of exposure rather than eliminating all risk instantly. Therefore, restrict untrusted code, allowed actions, network egress, logs, and monitor CloudTrail.
 
-## 6. Với Ansible SSH đến Linux: SSH certificate ngắn hạn
+## 6. For Ansible SSH to Linux: Short-Lived SSH Certificates
 
-Cloud STS credentials cấp ở ví dụ trên **không tự cấp quyền SSH** đến EC2 hoặc máy Linux khác. Nếu pipeline cần thực thi playbook cấu hình trên host, hãy thiết kế thêm kênh xác thực SSH riêng.
+Cloud STS credentials issued above **do not automatically grant SSH access** to EC2 or other Linux hosts. If the pipeline must run configuration playbooks over hosts, design a separate SSH authentication channel.
 
-Một phương án là **OpenSSH user certificates** do SSH CA của tổ chức ký:
+One option is **OpenSSH user certificates** signed by the organization's SSH CA:
 
-1. Runner tạo **private/public key mới cho mỗi job**. Private key chỉ nằm trên runner cô lập và bị hủy khi job kết thúc.
-2. Job cung cấp OIDC token và public key cho **dịch vụ ký SSH**. Dịch vụ này xác minh issuer, audience, repository, môi trường, quyền được yêu cầu và thời hạn.
-3. Dịch vụ ký public key thành SSH certificate với `valid_before` ngắn, `principals` cụ thể và các critical options thích hợp.
-4. Các máy Linux đích tin **public key của SSH CA**, và chỉ chấp nhận principals được cấp cho tài khoản đích.
-5. Ansible dùng private key theo job kèm certificate công khai tương ứng để SSH vào các host được phép.
+1. The runner generates a **fresh private/public keypair per job**. The private key stays only on the isolated runner and is destroyed when the job finishes.
+2. The job sends its OIDC token and public key to an **SSH signing service**. The service validates issuer, audience, repository, environment, requested permissions, and lifetime.
+3. The service signs the public key into an SSH certificate with a short `valid_before`, specific `principals`, and suitable critical options.
+4. Target Linux hosts trust the **SSH CA public key** and accept only principals mapped to target accounts.
+5. Ansible uses the per-job private key alongside the matching public certificate to SSH into allowed hosts.
 
 ```mermaid
 flowchart LR
-    A["CI tạo SSH keypair tạm thời"] --> B["Broker xác minh OIDC"]
-    B --> C["SSH CA ký public key: TTL + principal"]
-    C --> D["Runner nhận cert, giữ private key"]
+    A["CI generates ephemeral SSH keypair"] --> B["Broker verifies OIDC"]
+    B --> C["SSH CA signs public key: TTL + principal"]
+    C --> D["Runner receives cert, keeps private key"]
     D --> E["Ansible SSH"]
-    E --> F["sshd xác minh cert và trusted CA/principal"]
-    F --> G["Tài khoản triển khai giới hạn"]
+    E --> F["sshd validates cert, trusted CA, and principal"]
+    F --> G["Restricted deployment account"]
 ```
 
-### 6.1. Cấu hình phía máy được quản lý
+### 6.1. Managed Host Configuration
 
-Ví dụ trên Linux host (do bộ phận hạ tầng áp dụng sau khi đã thiết lập SSH CA đúng quy trình), `sshd_config` có thể chứa:
+For example, on a Linux host (configured by infrastructure engineers after proper SSH CA setup), `sshd_config` may contain:
 
 ```text
 TrustedUserCAKeys /etc/ssh/trusted_ci_user_ca.pub
 AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u
 ```
 
-Tài khoản `ansible-deploy` được cấu hình chỉ chấp nhận principal, ví dụ `ci-staging-config` trong `/etc/ssh/auth_principals/ansible-deploy`. Public key CA phải được phân phối an toàn; **private key SSH CA tuyệt đối không đưa vào runner CI**. Principal phải phù hợp nhóm host và môi trường.
+The `ansible-deploy` account is configured to accept only specific principals, such as `ci-staging-config` inside `/etc/ssh/auth_principals/ansible-deploy`. The CA public key must be distributed securely; **the SSH CA private key must never be placed on CI runners**. Principals must align with host groups and environments.
 
-Sau đó, bộ phận vận hành thiết lập thêm chính sách tài khoản, quyền truy cập host và quyền `sudo/become` theo nhu cầu. Việc có SSH certificate hợp lệ chỉ cho phép **xác thực SSH**; nó không tự tạo ra quyền root. Nếu dùng `sudoers`, giới hạn quyền theo lệnh được phê duyệt và thiết kế module phù hợp; không cấp `NOPASSWD: ALL` cho mọi job chỉ vì Ansible cần cấu hình một dịch vụ.
+Operations teams then configure account policies, host access, and `sudo/become` privileges as needed. Holding a valid SSH certificate grants **SSH authentication** only; it does not confer root privileges. When using `sudoers`, constrain commands to approved actions and design modules accordingly—never grant `NOPASSWD: ALL` to every job simply because Ansible configures a service.
 
-### 6.2. Các bước phía runner
+### 6.2. Runner-Side Steps
 
-Ví dụ lệnh Linux runner sau khi đã có biến `RUNNER_TEMP` của CI và đã thiết lập broker:
+Example commands on a Linux runner using CI's `RUNNER_TEMP` variable and an established broker:
 
 ```bash
-# Tạo private/public key mới cho chính job này.
+# Generate a fresh private/public keypair strictly for this job.
 ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/ansible_ci"
 chmod 600 "$RUNNER_TEMP/ansible_ci"
 
-# Dịch vụ ký SSH được ủy quyền xác thực OIDC rồi trả certificate.
-# Đặt certificate do dịch vụ ký trả về tại:
+# The authorized SSH signing service validates OIDC and returns the certificate.
+# Save the certificate returned by the signing service to:
 # "$RUNNER_TEMP/ansible_ci-cert.pub"
-# Không ký bằng private key CA trong runner.
+# Never sign with a CA private key inside the runner.
 
-# Xem principal và thời hạn của certificate công khai, không in private key.
+# Inspect principals and validity of the public certificate, not the private key.
 ssh-keygen -L -f "$RUNNER_TEMP/ansible_ci-cert.pub"
 
-# Ansible sử dụng key tạm thời và certificate cùng basename.
+# Ansible uses the ephemeral key and matching certificate sharing the basename.
 ANSIBLE_PRIVATE_KEY_FILE="$RUNNER_TEMP/ansible_ci" \
   ansible-playbook -i inventories/staging/hosts.yml site.yml \
   --limit web_staging --syntax-check
 ```
 
-`--syntax-check` trong lệnh cuối **không thực sự SSH** tới thiết bị. Khi cần xác minh đăng nhập, thực thi một playbook **chỉ đọc** qua inventory staging rồi mới triển khai tác vụ thay đổi. Đoạn trên cố ý không đưa lệnh gọi broker vì API ký cert phụ thuộc hệ thống của tổ chức. Phải có bước lấy certificate hợp lệ trước khi dùng Ansible.
+`--syntax-check` in the final command **does not actually SSH** to devices. To verify login, run a **read-only** playbook against the staging inventory before running mutating tasks. The snippet intentionally omits the broker call because certificate-signing APIs vary by organization; a valid certificate retrieval step must precede Ansible execution.
 
-OpenSSH tự tìm tệp certificate có tên `<private-key>-cert.pub` cạnh private key khi cấu hình phù hợp; cũng có thể cấu hình tường minh `CertificateFile` trong SSH config. Thời hạn vài phút đến vài chục phút tùy yêu cầu triển khai; đừng phát cert quá ngắn khiến deployment đang chạy bị gián đoạn khi cần thiết lập **kết nối SSH mới**.
+OpenSSH automatically discovers a certificate named `<private-key>-cert.pub` alongside the private key when properly configured, or `CertificateFile` can be explicitly specified in SSH config. Set lifetimes to minutes or tens of minutes depending on deployment needs; avoid overly short certificates that could disrupt an active deployment when **new SSH connections** are opened.
 
-**Cần phân biệt:** Thời hạn SSH certificate được xác nhận khi tạo kết nối. Một kết nối SSH đang tồn tại có thể tiếp tục hoạt động sau thời điểm cert hết hạn, tùy cơ chế phiên và cấu hình. TTL không phải nút ngắt tức thời mọi phiên. Muốn ứng phó khẩn cấp, cần khả năng cô lập runner, ngắt phiên, thu hồi quyền hoặc dùng danh sách chứng chỉ/CA bị thu hồi theo thiết kế.
+**Key distinction:** SSH certificate expiration is checked at connection establishment. An already open SSH connection can remain active past certificate expiration depending on session handling and configuration. TTL is not an instant kill switch for existing sessions. Emergency response requires isolating runners, terminating sessions, revoking permissions, or using certificate revocation lists/CA rotation as designed.
 
-## 7. Khi dùng Secret Manager hoặc Vault để cấp credential động
+## 7. Using a Secret Manager or Vault for Dynamic Credentials
 
-Một số môi trường không dùng cloud IAM trực tiếp mà cần mật khẩu database, token API của thiết bị, token dịch vụ hoặc SSH certificate. Trong trường hợp đó, pipeline có thể xác thực với **secret manager** qua OIDC/JWT hoặc workload identity, rồi yêu cầu cấp **dynamic secrets** với TTL:
+Some environments do not use cloud IAM directly and instead require database passwords, device API tokens, service tokens, or SSH certificates. In those cases, the pipeline can authenticate to a **secret manager** via OIDC/JWT or workload identity, then request **dynamic secrets** with a TTL:
 
 ```text
 CI workload identity (OIDC)
       |
       v
-Secret broker xác thực issuer/audience/subject
+Secret broker validates issuer/audience/subject
       |
       v
-Token của broker: policy theo path/role + TTL
+Broker token: policy by path/role + TTL
       |
       v
-Yêu cầu credential động: lease + TTL + khả năng revoke
+Request dynamic credential: lease + TTL + revocability
       |
       v
-Ansible chạy đúng tác vụ được phép
+Ansible runs strictly permitted tasks
       |
       v
-Job kết thúc: revoke nếu hỗ trợ + TTL tự hết hạn
+Job ends: revoke if supported + TTL auto-expires
 ```
 
-Ví dụ policy có thể cho phép job staging **chỉ đọc** một secret path hoặc xin credential giới hạn cho nhóm database staging; job production phải dùng role và phê duyệt riêng. Broker phải xác minh identity thực sự của job và thực thi policy tại server. Việc pipeline tự ghi biến `ENVIRONMENT=staging` chưa đủ chứng minh nó được quyền staging.
+For example, a policy might allow a staging job to **read** only one secret path or obtain a scoped credential for staging databases; production jobs must use separate roles and approvals. The broker must verify the job's true identity and enforce policies server-side. Simply setting `ENVIRONMENT=staging` in the pipeline does not prove staging authorization.
 
-Trong playbook, nếu credential đã được truyền an toàn từ broker vào biến `scoped_api_token`, có thể dùng:
+In a playbook, if credentials have been securely supplied by the broker into `scoped_api_token`, they can be used as follows:
 
 ```yaml
 ---
-- name: Kiểm tra API với token đã được cấp phạm vi nhỏ
+- name: Check API using a narrowly scoped token
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Gọi API kiểm tra trạng thái bằng token tạm
+    - name: Call status check API with temporary token
       ansible.builtin.uri:
         url: "{{ target_health_api_url }}"
         method: GET
@@ -394,48 +394,48 @@ Trong playbook, nếu credential đã được truyền an toàn từ broker và
       no_log: true
 ```
 
-Trong ví dụ, `target_health_api_url` và `scoped_api_token` là dữ liệu do môi trường đáng tin cậy cấp, không phải giá trị hardcode. `no_log: true` hạn chế việc task ghi token hoặc response vào log; **không** ngăn mã độc có quyền chạy trên runner đọc token từ biến, file hoặc process memory. Phải giới hạn cả môi trường thực thi và quyền của các bước workflow.
+In this example, `target_health_api_url` and `scoped_api_token` are supplied by a trusted environment, not hardcoded. `no_log: true` prevents Ansible from logging the token or response; it **does not** stop malicious scripts running on the same runner from reading the token from variables, files, or process memory. You must constrain both the execution environment and permissions of workflow steps.
 
-### Ansible Vault khác credential động
+### How Ansible Vault Differs from Dynamic Credentials
 
-| Tính chất | Ansible Vault | Credential động từ issuer/broker |
+| Property | Ansible Vault | Dynamic Credentials from Issuer/Broker |
 | --- | --- | --- |
-| Mục tiêu | Mã hóa dữ liệu trong file/chuỗi khi lưu trữ | Phát hành quyền truy cập trong một khoảng thời gian |
-| Thời hạn | Không tự hết hạn theo file mã hóa | Có TTL, session hoặc lease do hệ thống cấp |
-| Thu hồi | Đổi hoặc vô hiệu hóa secret gốc, thay đổi quyền truy cập | Có thể revoke session/lease/role hoặc chờ hết TTL tùy hệ thống |
-| Nguy cơ sau khi giải mã | Giá trị có thể tồn tại trong memory/log nếu sử dụng sai | Giá trị cũng có thể lộ trong job; TTL hạn chế cửa sổ lạm dụng |
-| Phù hợp | Bảo vệ dữ liệu cấu hình nhạy cảm lưu trong Git | CI cần truy cập tạm thời đến cloud/API/SSH |
+| Purpose | Encrypts data in files/strings at rest | Issues access rights for a bounded period |
+| Expiration | Encrypted files do not auto-expire | Has system-issued TTL, session, or lease |
+| Revocation | Rotate or disable underlying secrets, change access permissions | Can revoke session/lease/role or wait for TTL expiry depending on system |
+| Post-decryption risk | Values can linger in memory/logs if mishandled | Values can also leak in job; TTL limits abuse window |
+| Best fit | Protecting sensitive configuration data stored in Git | CI needing temporary access to cloud/API/SSH |
 
-Có thể dùng **cả hai**: Vault bảo vệ dữ liệu cấu hình lưu trữ, còn runtime token hoặc SSH certificate được cấp ngắn hạn để pipeline thực thi. Không bao giờ để mật khẩu giải mã Vault và chính secrets của production cùng phạm vi truy cập với mọi pipeline PR.
+**Both** can be used together: Vault protects static configuration secrets in storage, while runtime tokens or SSH certificates are issued short-lived for pipeline execution. Never give every PR pipeline the same access scope to Vault decryption keys and production secrets.
 
-## 8. Quy trình CI/CD nhiều giai đoạn và điểm cấp credential
+## 8. Multi-Stage CI/CD Workflows and Credential Issuance Points
 
-Một pipeline Ansible nên thiết kế theo nguyên tắc **chỉ phát hành credential khi thật sự cần**:
+An Ansible pipeline should follow the principle of **issuing credentials only when truly needed**:
 
 ```mermaid
 flowchart TD
-    A["PR hoặc commit"] --> B["Lint + syntax check, không có production secrets"]
-    B --> C{"Review và policy checks đạt?"}
-    C -- Không --> X["Dừng"]
-    C -- Có --> D["Build môi trường Ansible với dependency đã pin"]
-    D --> E["Staging job được tin cậy"]
-    E --> F["Lấy credential staging ngắn hạn"]
-    F --> G["--list-hosts, --check, kiểm tra thực tế staging"]
-    G --> H{"Đạt acceptance tests?"}
-    H -- Không --> Y["Rollback staging / điều tra"]
-    H -- Có --> I["Production approval theo policy"]
-    I --> J["Lấy credential production riêng, TTL phù hợp"]
-    J --> K["Rollout giới hạn batch + xác minh hậu thay đổi"]
-    K --> L["Audit, revoke nếu hỗ trợ, đóng session"]
+    A["PR or commit"] --> B["Lint + syntax check, no production secrets"]
+    B --> C{"Review and policy checks passed?"}
+    C -- No --> X["Stop"]
+    C -- Yes --> D["Build Ansible environment with pinned dependencies"]
+    D --> E["Trusted staging job"]
+    E --> F["Obtain short-lived staging credentials"]
+    F --> G["--list-hosts, --check, real staging checks"]
+    G --> H{"Acceptance tests passed?"}
+    H -- No --> Y["Rollback staging / investigate"]
+    H -- Yes --> I["Production approval per policy"]
+    I --> J["Obtain separate production credentials, suitable TTL"]
+    J --> K["Batched rollout + post-change verification"]
+    K --> L["Audit, revoke if supported, close session"]
 ```
 
-### Vòng 1 — PR không có quyền production
+### Stage 1 — PRs Without Production Privileges
 
-Chạy lint, syntax check, kiểm tra YAML/roles/collections, unit tests. Với những kiểm tra không cần hệ thống đích, tránh tạo cloud STS session hay nạp SSH credential. Đặc biệt, không chạy workflow có quyền ghi production trên code chưa được tin cậy từ pull request của fork.
+Run lint, syntax checks, YAML/role/collection validation, and unit tests. For checks that do not require target systems, avoid creating cloud STS sessions or loading SSH credentials. In particular, never run workflows with production write access on untrusted code from fork pull requests.
 
-### Vòng 2 — staging với quyền riêng
+### Stage 2 — Staging with Dedicated Permissions
 
-Sau khi code được review, job staging mới yêu cầu credential. Xác nhận inventory và giới hạn:
+Only after code review does the staging job request credentials. Verify inventory and limits:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml site.yml --list-hosts
@@ -444,50 +444,50 @@ ansible-playbook -i inventories/staging/hosts.yml site.yml \
   --check --diff --limit web_staging
 ```
 
-`--check` và `--diff` chỉ phản ánh mức hỗ trợ của các modules và có thể vẫn truy cập dịch vụ thật để đọc trạng thái. Không xem nó là sandbox hoặc bảo đảm không có side effect với **mọi** plugin/command. Với hệ thống nhạy cảm, cần kiểm tra từng module, dùng staging cô lập và không cho chạy lệnh tùy ý từ PR không đáng tin.
+`--check` and `--diff` reflect only what modules support and may still contact real services to read state. Do not treat them as sandboxes or guarantees of zero side effects across **all** plugins and commands. For sensitive systems, review individual modules, use isolated staging, and disallow arbitrary commands from untrusted PRs.
 
-### Vòng 3 — production sau phê duyệt
+### Stage 3 — Production After Approval
 
-Tách role/service account cho production; dùng protected environment, approval, kiểm tra artifact và commit đã phê duyệt trước khi cấp credential. Nếu cần SSH vào host, xác định đúng nhóm host và quyền `become`. Dùng `serial`/`--limit` theo kế hoạch triển khai, kiểm tra sức khỏe sau mỗi batch và có rollback.
+Use separate roles/service accounts for production; enforce protected environments, approvals, artifact verification, and approved commits before issuing credentials. When SSHing to hosts, verify the target host group and `become` privileges. Use `serial`/`--limit` per deployment plan, verify health after each batch, and keep a rollback plan ready.
 
-Đối với GitHub Actions, cần cân nhắc rủi ro khi dùng `pull_request_target` hoặc khi checkout và chạy code từ nguồn chưa được tin cậy trong job có thể xin OIDC token. Chỉ job có source code đã được kiểm soát và điều kiện tin cậy khớp bên broker mới nên được phát credential có quyền ghi.
+In GitHub Actions, carefully evaluate risks of `pull_request_target` or checking out and running code from untrusted sources in jobs capable of requesting OIDC tokens. Only jobs running controlled source code that satisfy broker trust conditions should be issued write-capable credentials.
 
-## 9. TTL ngắn đến mức nào là đủ?
+## 9. How Short Should a TTL Be?
 
-Không có một TTL phù hợp mọi job. Cần cân bằng **cửa sổ rủi ro** và **thời lượng thao tác hợp lệ**:
+There is no single TTL suitable for every job. Balance **risk window** against **valid operation duration**:
 
-| Công việc | Cách tiếp cận TTL | Cần chú ý |
+| Workload | TTL Approach | Considerations |
 | --- | --- | --- |
-| Kiểm tra API chỉ đọc trong vài phút | Session ngắn, ví dụ 10–15 phút nếu issuer cho phép | Chỉ tạo trước bước dùng; hết hạn sớm vẫn dễ chạy lại |
-| Deploy một nhóm host nhỏ | TTL đủ cho thời gian tối đa hợp lý của batch | Dự phòng connect/retry, tăng sự cố nếu phiên hết hạn giữa batch |
-| Rolling deployment dài | Tách thành các giai đoạn/batch hoặc hỗ trợ cấp lại token an toàn | Không dùng một session sắp hết hạn cho toàn bộ chiến dịch |
-| SSH certificate | TTL theo thời gian cần tạo **kết nối mới**, ví dụ khoảng 10–30 phút trong lab | Kết nối đang mở không nhất thiết bị đóng khi cert hết hạn |
-| Dynamic database/API credentials | TTL theo lease của broker và công việc | Nếu cần gia hạn, phải xử lý renew/revoke và trường hợp mất kết nối |
+| Read-only API check lasting a few minutes | Short session, e.g., 10–15 minutes if issuer allows | Mint right before use; early expiration is easy to re-run |
+| Small host group deployment | TTL covering reasonable max batch duration | Account for connects/retries; mid-batch expiry increases incident risk |
+| Long rolling deployment | Split into phases/batches or support safe token refresh | Do not use one nearly expired session for an entire campaign |
+| SSH certificate | TTL matching window needed to open **new connections**, e.g., ~10–30 minutes in labs | Open connections are not necessarily closed when the cert expires |
+| Dynamic database/API credentials | TTL matching broker lease and task | If renewal is needed, handle renew/revoke and connection drops |
 
-**Không thể suy luận** rằng “token 15 phút tức chỉ được tác động 15 phút”. Nếu lệnh đã thay đổi hạ tầng trước khi token hết hạn, thay đổi đó tồn tại sau đó. Trong các hệ thống cho phép session tiếp tục tồn tại hoặc renew, cần có kiểm soát phiên, kiểm toán và khả năng dừng rollout/thu hồi.
+**Do not assume** “a 15-minute token means only 15 minutes of impact.” If commands already modified infrastructure before expiration, those changes persist afterward. In systems permitting sessions to persist or renew, enforce session controls, auditing, and the ability to halt rollouts or revoke access.
 
-Nên đo thời lượng thực tế của job và chọn TTL với biên phù hợp theo chính sách. Cấp credential **sau** các bước build/lint dài, càng gần lúc sử dụng càng tốt. Tránh gia hạn vô hạn để che giấu một thiết kế workflow kéo dài bất thường.
+Measure actual job durations and choose TTLs with reasonable margins per policy. Issue credentials **after** lengthy build/lint steps, as close to actual use as possible. Avoid endless renewals just to mask abnormally slow workflow designs.
 
-## 10. Chống rò rỉ credential trong Ansible và runner
+## 10. Preventing Credential Leaks in Ansible and Runners
 
-### Những kênh dễ lộ bí mật
+### Common Leak Channels
 
-| Kênh | Ví dụ sai | Cách giảm rủi ro |
+| Channel | Bad Example | Mitigation |
 | --- | --- | --- |
-| Log task | `debug: var=ansible_password`, in kết quả module có token | Dùng `no_log: true` cho task nhạy cảm; chỉ in thông tin đã loại bí mật |
-| Command-line arguments | Truyền `-e "api_token=..."` trong shell | Không đặt token trực tiếp trên command line; dùng integration/lookup/secret file an toàn |
-| Environment variables | Dùng `env` hoặc `printenv` trong workflow | Chỉ cấp env cho bước cần dùng, tránh log và cô lập job |
-| Artifact và cache | Lưu kubeconfig, SSH key, dynamic secret vào build cache | Không cache credentials; kiểm tra upload artifact và quyền truy cập |
-| Verbose network logs | Bật `-vvvv` hoặc persistent connection logging | Giới hạn mức log, tắt ghi credential, bảo vệ log khi cần debug |
-| Runner không cô lập | Dùng chung workspace chứa private key từ job trước | Runner ephemeral/isolated, dọn workspace và secret file đúng cách |
-| Supply chain | Chạy action hoặc script từ nguồn không được kiểm duyệt | Pin dependencies/actions theo version/SHA phê duyệt, review scripts |
+| Task logs | `debug: var=ansible_password`, printing module output with tokens | Set `no_log: true` on sensitive tasks; print only sanitized info |
+| Command-line arguments | Passing `-e "api_token=..."` in shell | Never put tokens directly on CLI; use integrations/lookups/secure secret files |
+| Environment variables | Running `env` or `printenv` in workflow | Scope env vars to exact steps needing them, avoid logging, isolate jobs |
+| Artifacts and caches | Saving kubeconfigs, SSH keys, dynamic secrets in build caches | Never cache credentials; audit artifact uploads and access rights |
+| Verbose network logs | Enabling `-vvvv` or persistent connection logging | Limit log verbosity, disable credential logging, restrict debug logs |
+| Unisolated runners | Sharing workspaces holding private keys from prior jobs | Use ephemeral/isolated runners, properly purge workspaces and secret files |
+| Supply chain | Running unvetted actions or scripts | Pin dependencies/actions by approved version/SHA, review scripts |
 
-Đừng dựa hoàn toàn vào cơ chế masking của CI: nếu secret được biến đổi (Base64, chia chuỗi, encode, substring), hệ thống log có thể không nhận ra để che. Việc một giá trị bị mask **không chứng minh** secret chưa từng đi ra khỏi runner.
+Do not rely solely on CI masking: if a secret is transformed (Base64, split strings, encoded, substringed), log redaction may miss it. Seeing a masked value in logs **does not prove** the secret never left the runner.
 
-### Ví dụ xử lý tham số có secret trong Ansible
+### Example Handling Secret Parameters in Ansible
 
 ```yaml
-- name: Yêu cầu một API dùng token riêng của job
+- name: Query an API using a job-scoped token
   ansible.builtin.uri:
     url: "{{ api_base_url }}/status"
     method: GET
@@ -497,122 +497,122 @@ Nên đo thời lượng thực tế của job và chọn TTL với biên phù h
   register: private_api_response
   no_log: true
 
-- name: Chỉ công khai kết quả đã kiểm tra
+- name: Expose only checked status
   ansible.builtin.assert:
     that:
       - private_api_response.status == 200
-    fail_msg: "API không sẵn sàng"
+    fail_msg: "API is not ready"
 ```
 
-Nếu response có dữ liệu nhạy cảm, đừng đưa `private_api_response` vào `debug` hoặc lưu file artifact. Dù `no_log` hạn chế output của task, nếu workflow cho phép script không đáng tin chạy cùng runner thì script đó có thể đọc token đang nằm trong môi trường. Vì vậy, **bảo vệ thời điểm cấp credential và cô lập job** quan trọng tương đương cách xử lý biến trong Ansible.
+If the response contains sensitive data, do not pass `private_api_response` to `debug` or write it to artifacts. While `no_log` suppresses task output, if a workflow allows untrusted scripts on the same runner, those scripts can still read tokens from the environment. Therefore, **protecting when credentials are issued and isolating jobs** is just as important as Ansible variable hygiene.
 
-### Những quyền cần giới hạn thêm
+### Additional Privileges to Constrain
 
-- **SSH host:** tài khoản triển khai riêng, principals theo môi trường, quyền đăng nhập nhóm host cần thiết. Chỉ cấp `become` cho tác vụ thật sự đòi hỏi nâng quyền.
-- **Cloud IAM:** một role cho từng giai đoạn và mục đích, actions tối thiểu, ràng buộc account/region/resource nơi API hỗ trợ.
-- **Kubernetes:** ServiceAccount riêng với `Role/RoleBinding` namespace-scoped, giới hạn resources/verbs; tránh `cluster-admin`.
-- **Secret manager:** policy theo path và TTL, không cho job staging đọc secret production.
-- **CI platform:** quyền repository read-only mặc định; OIDC token chỉ ở job cần; protected refs, approvals và audit logs.
+- **SSH hosts:** dedicated deployment accounts, per-environment principals, login restricted to needed host groups. Grant `become` only to tasks genuinely requiring elevation.
+- **Cloud IAM:** separate roles per stage and purpose, minimal actions, constrained by account/region/resource where APIs support it.
+- **Kubernetes:** dedicated ServiceAccounts with namespace-scoped `Role/RoleBinding`, constrained resources/verbs; avoid `cluster-admin`.
+- **Secret managers:** policies by path and TTL; prevent staging jobs from reading production secrets.
+- **CI platforms:** read-only repository permissions by default; OIDC tokens only on jobs requiring them; protected refs, approvals, and audit logs.
 
-## 11. Xử lý lỗi, credential hết hạn và sự cố an ninh
+## 11. Handling Errors, Expired Credentials, and Security Incidents
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| AWS STS `AccessDenied` khi assume role | Trust policy không khớp `aud`/`sub`/issuer, role ARN sai | Đối chiếu repo, ref, environment, audience và provider cấu hình trên AWS |
-| OIDC hoạt động trên main nhưng fail ở environment job | Subject claim thay đổi khi job có `environment` | Điều chỉnh trust policy theo claim thực và thiết lập protection rules cho environment |
-| AWS API trả `AccessDenied` sau khi assume thành công | Role được nhận nhưng thiếu action hoặc permission boundary/SCP chặn | Phân biệt lỗi trust với lỗi quyền; cấp đúng action tối thiểu |
-| Credential `ExpiredToken` giữa job | Session TTL ngắn so với job hoặc token được tạo quá sớm | Tách bước, cấp lại phiên hợp lệ tại điểm cần, cân nhắc chia batch; tránh vô hạn gia hạn |
-| SSH báo `Permission denied (publickey)` | Certificate hết hạn, CA không được tin, principal sai hoặc username sai | Kiểm tra `ssh-keygen -L`, trusted CA, principals và sshd logs |
-| SSH đăng nhập được nhưng Ansible `become` lỗi | SSH authentication và sudo policy là hai lớp khác nhau | Cấp quyền sudo thật sự cần hoặc điều chỉnh task, không mở toàn quyền mặc định |
-| Secret broker trả 403 | JWT role, path policy hoặc audience không hợp lệ | Kiểm tra token trust, claim bindings, policy path, không đưa token vào log |
-| Job kiểm tra syntax pass nhưng không truy cập host | `--syntax-check` không chứng minh quyền SSH/cloud | Chạy playbook chỉ đọc và giới hạn trên lab/staging |
-| Token xuất hiện trong CI log | Task/debug/verbose/shell in secret; masking không bảo vệ được | Ngừng job, thu hồi credential hoặc chặn quyền, xóa log theo policy và điều tra phạm vi ảnh hưởng |
-| Pipeline dùng nhầm production role | ARN/namespace sai, workflow cấp quyền rộng | Tách role, account, protected environment và kiểm tra trước khi phát quyền |
+| AWS STS `AccessDenied` on assume role | Trust policy mismatches `aud`/`sub`/issuer, or wrong role ARN | Cross-check repo, ref, environment, audience, and AWS provider config |
+| OIDC works on main but fails in environment job | Subject claim changes when a job uses `environment` | Update trust policy for actual claim and configure environment protection rules |
+| AWS API returns `AccessDenied` after successful assume | Role assumed, but missing action or blocked by permission boundary/SCP | Separate trust errors from permission errors; grant minimal required actions |
+| `ExpiredToken` mid-job | Session TTL too short for job or token minted too early | Reorder steps, mint valid sessions closer to use, consider batching; avoid infinite renewal |
+| SSH reports `Permission denied (publickey)` | Expired certificate, untrusted CA, wrong principal, or wrong username | Inspect `ssh-keygen -L`, trusted CA, principals, and sshd logs |
+| SSH connects but Ansible `become` fails | SSH auth and sudo policy are separate layers | Grant strictly required sudo rights or adjust task; do not open blanket privileges |
+| Secret broker returns 403 | Invalid JWT role, path policy, or audience | Check token trust, claim bindings, and policy paths without logging tokens |
+| Syntax check passes but host unreachable | `--syntax-check` does not prove SSH/cloud permissions | Run read-only playbooks scoped to lab/staging |
+| Token appears in CI logs | Task/debug/verbose/shell printed secret; masking failed | Halt job, revoke credentials or block permissions, purge logs per policy, investigate impact |
+| Pipeline uses wrong production role | Wrong ARN/namespace, overly broad workflow permissions | Separate roles, accounts, protected environments, and validate before issuing permissions |
 
-### Khi nghi ngờ credential bị lộ
+### When Credential Compromise Is Suspected
 
-1. **Dừng job** và cô lập runner/workflow liên quan, bảo toàn bằng chứng theo quy trình ứng phó.
-2. **Vô hiệu hóa khả năng phát hành mới** bằng cách chặn trust policy, secret broker role hoặc quyền CI nếu cần.
-3. **Thu hồi hoặc hạn chế session đã cấp** bằng cơ chế của nhà cung cấp. Không coi thay đổi trust policy luôn thu hồi tức thời mọi session đã phát hành trước đó.
-4. Kiểm tra audit logs của cloud, SSH CA, API gateway, Kubernetes hoặc secret manager: danh tính, thời điểm, hành động, tài nguyên bị tác động.
-5. **Xoay vòng các secret lâu dài** có thể đã lộ, thu hồi SSH certificates/keys hoặc kết thúc sessions nếu hệ thống hỗ trợ, sửa quyền và điều kiện phát hành.
-6. Khôi phục cấu hình/tài nguyên nếu phát hiện thay đổi trái phép; sau đó sửa pipeline trước khi bật lại.
+1. **Halt the job** and isolate involved runners/workflows while preserving evidence per incident response procedures.
+2. **Disable new issuance** by blocking the trust policy, secret broker role, or CI permissions as needed.
+3. **Revoke or restrict active sessions** using provider mechanisms. Do not assume updating a trust policy immediately invalidates previously issued sessions.
+4. Inspect audit logs across cloud, SSH CA, API gateway, Kubernetes, or secret manager: identities, timestamps, actions, and affected resources.
+5. **Rotate long-lived secrets** that may have been exposed, revoke SSH certificates/keys or terminate sessions where supported, and fix permissions/issuance conditions.
+6. Restore configurations/resources if unauthorized changes occurred, then fix the pipeline before re-enabling it.
 
-Nếu job đã triển khai một thay đổi có tác động ngoài mong muốn, việc credential hết hạn **không tự rollback** hệ thống. Phải có kế hoạch khôi phục và kiểm tra trạng thái thực tế.
+If a job already applied an unintended change, credential expiration **does not automatically roll back** the system. Maintain a recovery plan and verify actual system state.
 
-## 12. Kiểm tra một thiết kế cấp quyền CI trước khi phê duyệt
+## 12. Reviewing a CI Credential Design Before Approval
 
-Một checklist ngắn giúp reviewer nhận ra phạm vi rộng hoặc thời hạn quá dài:
+A concise checklist helps reviewers spot overly broad scopes or excessive lifetimes:
 
-| Câu hỏi kiểm tra | Bằng chứng mong muốn |
+| Review Question | Expected Evidence |
 | --- | --- |
-| Credential được cấp cho **job nào**? | Repo/workflow/ref/environment và claims ràng buộc rõ trong trust policy |
-| Ai xác minh token? | OIDC provider có chữ ký, issuer, audience và subject xác định |
-| Credential sống bao lâu? | TTL/session duration phù hợp thời lượng việc cần làm và chính sách |
-| Credential được phép làm gì? | IAM/RBAC/sudo/SSH principals, đúng host/account/namespace/action |
-| Có phân biệt staging và production? | Role, trust, identity, environment và approval riêng |
-| Có thể truy vết không? | Logs cấp token, assume role, SSH CA issuance, CI run ID, cloud audit |
-| Credential nằm ở đâu và có bị in ra không? | Runner cô lập, secret store, `no_log` và log kiểm duyệt |
-| Khi hết hạn giữa triển khai thì sao? | Runbook retry/refresh có kiểm soát, trạng thái partial deploy và rollback |
-| Thu hồi bằng cách nào? | Revoke lease/session khi hỗ trợ, chặn issuance mới, cô lập runner |
-| Tác vụ có cần credential ngay từ đầu? | Chỉ cấp sau khi lint/build/review, trước bước cần truy cập |
+| **Which job** receives the credential? | Repo/workflow/ref/environment and claims explicitly constrained in trust policy |
+| Who verifies the token? | OIDC provider with verified signature, issuer, audience, and subject |
+| How long does the credential live? | TTL/session duration aligned with task duration and policy |
+| What can the credential do? | IAM/RBAC/sudo/SSH principals scoped to exact hosts/accounts/namespaces/actions |
+| Are staging and production separated? | Separate roles, trusts, identities, environments, and approvals |
+| Is it traceable? | Token issuance, assume-role, SSH CA issuance, CI run ID, and cloud audit logs |
+| Where does it live and can it leak? | Isolated runners, secret stores, `no_log`, and log reviews |
+| What if it expires mid-deployment? | Controlled retry/refresh runbook, partial-deploy handling, and rollback |
+| How is it revoked? | Lease/session revocation where supported, blocking new issuance, isolating runners |
+| Does the task need credentials up front? | Issued only after lint/build/review, right before access is needed |
 
-**Ví dụ đối chiếu:** Workflow `verify-staging` chạy `--syntax-check` trên PR và không lấy credentials. Chỉ sau khi commit được đưa lên branch được phê duyệt, job đọc cloud mới xin OIDC token để assume role `ansible-ci-staging-read` trong 15 phút. Đây là một thiết kế giảm cả **thời gian tồn tại quyền** và **bề rộng thao tác**.
+**Comparison example:** The `verify-staging` workflow runs `--syntax-check` on PRs without obtaining credentials. Only after a commit reaches an approved branch does the cloud-read job request an OIDC token to assume `ansible-ci-staging-read` for 15 minutes. This design reduces both **permission lifetime** and **action breadth**.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1 — Phân loại credential
+### Exercise 1 — Credential Classification
 
-Một pipeline dùng các giá trị: GitHub OIDC ID token, AWS STS session token, SSH certificate được CA ký, private key SSH của job và mật khẩu được Ansible Vault mã hóa. Hãy phân biệt giá trị nào chứng minh danh tính ban đầu, giá trị nào cho phép truy cập hệ thống đích, giá trị nào có TTL tự nhiên, và giá trị nào vẫn cần chính sách thu hồi riêng.
+A pipeline uses: a GitHub OIDC ID token, an AWS STS session token, a CA-signed SSH certificate, a per-job SSH private key, and an Ansible Vault-encrypted password. Distinguish which item proves initial identity, which grants target-system access, which has an inherent TTL, and which still requires separate revocation policies.
 
-### Bài tập 2 — Đọc và thu hẹp trust policy
+### Exercise 2 — Reading and Narrowing a Trust Policy
 
-Trong ví dụ AWS, thử thay `sub` thành wildcard cho tất cả repositories rồi phân tích rủi ro. Khôi phục điều kiện theo đúng `repo:example-org/infra-ansible:ref:refs/heads/main`. Giải thích tại sao `aud` và `iss` cũng cần được xác minh và vì sao môi trường GitHub được bảo vệ có thể làm thay đổi định dạng `sub`.
+In the AWS example, test changing `sub` to a wildcard covering all repositories and analyze the risk. Restore the condition to `repo:example-org/infra-ansible:ref:refs/heads/main`. Explain why `aud` and `iss` must also be verified and why protected GitHub environments alter the `sub` format.
 
-### Bài tập 3 — Chạy CI read-only trên cloud sandbox
+### Exercise 3 — Running Read-Only CI in a Cloud Sandbox
 
-Trong AWS sandbox được cấp quyền, tạo role có trust và policy đọc riêng, dùng GitHub workflow minh họa sau khi thay các giá trị giả định và pin dependency. Chạy playbook chỉ đọc `verify-staging-ec2.yml`, ghi nhận session TTL và xem audit log tương ứng. Đảm bảo việc cố tình gọi một hành động `TerminateInstances` được **từ chối**, không thử trên tài nguyên có giá trị.
+In an authorized AWS sandbox, create a role with a dedicated trust and read-only policy, and use the illustrative GitHub workflow after replacing placeholders and pinning dependencies. Run the read-only `verify-staging-ec2.yml` playbook, note the session TTL, and inspect the corresponding audit logs. Confirm that intentionally calling `TerminateInstances` is **denied**, without testing against valuable resources.
 
-### Bài tập 4 — Thiết kế SSH certificate cho Ansible
+### Exercise 4 — Designing SSH Certificates for Ansible
 
-Vẽ chuỗi `CI job → OIDC → SSH signing broker → SSH certificate → Linux host`. Xác định principal dùng cho staging, thời hạn cert, cách phát hành public CA cho máy đích và cách giới hạn sudo. Giải thích vì sao không đặt private key CA vào GitHub secrets hoặc runner.
+Diagram the chain `CI job → OIDC → SSH signing broker → SSH certificate → Linux host`. Specify the staging principal, certificate lifetime, how the CA public key is distributed to targets, and how sudo is constrained. Explain why the CA private key must never reside in GitHub secrets or on runners.
 
-### Bài tập 5 — TTL và job dài
+### Exercise 5 — TTL and Long Jobs
 
-Một deployment có 8 batches, mỗi batch cần tối đa 6 phút; STS session chỉ 15 phút. Hãy đề xuất cách tách giai đoạn hoặc cấp lại session có kiểm soát giữa các batches. Nêu điều phải làm nếu credential hết hạn sau khi batch 3 đã cập nhật một phần host.
+A deployment has 8 batches taking up to 6 minutes each, while the STS session lasts only 15 minutes. Propose how to split stages or issue controlled session refreshes between batches. State what must be done if credentials expire after batch 3 has updated part of the fleet.
 
-### Bài tập 6 — Kiểm tra lộ secret
+### Exercise 6 — Auditing Secret Leaks
 
-Một workflow chạy `set -x`, đưa token vào `--extra-vars` trên dòng lệnh và upload toàn bộ workspace làm artifact. Hãy chỉ ra những vị trí có khả năng lộ secret, đề xuất cách truyền credential qua integration/secret manager và điều chỉnh quyền của job.
+A workflow runs `set -x`, passes a token via `--extra-vars` on the command line, and uploads the entire workspace as an artifact. Point out every place the secret could leak, propose how to pass credentials via integrations/secret managers, and adjust job permissions.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. OIDC ID token và AWS STS credential khác nhau về mục đích gì?
-2. Vì sao một IAM role có trust policy đúng vẫn có thể nguy hiểm?
-3. Khi dùng `--limit` trong Ansible, liệu điều đó có làm credential chỉ còn truy cập được host trong `--limit`?
-4. Vì sao `no_log: true` không bảo vệ được token khỏi một script độc hại chạy cùng job?
-5. Ansible Vault có tự làm mật khẩu SSH hết hạn không?
-6. Vì sao một SSH certificate hết hạn không bảo đảm mọi kết nối đã thiết lập bị ngắt tức thời?
-7. Tại sao phải tách credential staging và production ngay cả khi cả hai môi trường dùng cùng playbook?
-8. Nếu AWS session hết hạn giữa rolling deployment, thay đổi đã áp dụng trước đó có tự rollback không?
+1. How do an OIDC ID token and AWS STS credentials differ in purpose?
+2. Why can an IAM role with a strict trust policy still be dangerous?
+3. When using `--limit` in Ansible, does that restrict the credentials themselves to only the `--limit` hosts?
+4. Why does `no_log: true` fail to protect a token from a malicious script running in the same job?
+5. Does Ansible Vault automatically make an SSH password expire?
+6. Why does an expired SSH certificate not guarantee every open connection drops immediately?
+7. Why must staging and production credentials remain separate even when both environments share the same playbook?
+8. If an AWS session expires mid-rolling deployment, do previously applied changes roll back automatically?
 
-## 14. Ghi nhớ khi vận hành
+## 14. Operational Takeaways
 
-Cấp credential cho Ansible CI/CD là bài toán kết hợp **danh tính job, thời hạn sống và giới hạn quyền**. Ưu tiên OIDC federation để trao đổi lấy cloud STS session, secret manager lease hoặc SSH certificate ngắn hạn. Tách quyền theo môi trường và mục đích; kiểm soát issuer/audience/subject cùng IAM/RBAC/sudo/SSH principals. Chỉ phát hành quyền khi bước CI thực sự cần, bảo vệ runner và logs, xác minh phạm vi inventory trước khi chạy, đồng thời chuẩn bị cách xử lý expiration, revoke và rollback. Ansible Vault tiếp tục hữu ích cho dữ liệu bí mật lưu trữ, nhưng **không thay thế** các cơ chế phát hành và thu hồi credential ngắn hạn.
+Provisioning credentials for Ansible CI/CD combines **job identity, lifetime bounds, and privilege limits**. Prefer OIDC federation to exchange for short-lived cloud STS sessions, secret manager leases, or SSH certificates. Separate permissions by environment and purpose; enforce issuer/audience/subject checks alongside IAM/RBAC/sudo/SSH principals. Issue permissions only when the CI step actually requires them, harden runners and logs, verify inventory scope before running, and prepare procedures for expiration, revocation, and rollback. Ansible Vault remains valuable for secrets at rest, but **does not replace** short-lived credential issuance and revocation mechanisms.
 
-### Tài liệu tham khảo
+### References
 
 - [Ansible: Protecting sensitive data with Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html)
-- [Ansible: Logging Ansible output và `no_log`](https://docs.ansible.com/projects/ansible/latest/reference_appendices/logging.html)
+- [Ansible: Logging Ansible output and `no_log`](https://docs.ansible.com/projects/ansible/latest/reference_appendices/logging.html)
 - [Ansible: Variables and precedence](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)
 - [Ansible: `amazon.aws.ec2_instance_info` module](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/ec2_instance_info_module.html)
 - [GitHub Docs: Configuring OpenID Connect in Amazon Web Services](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
-- [GitHub Docs: OpenID Connect reference và subject claims](https://docs.github.com/en/actions/reference/security/oidc)
-- [GitHub Docs: Automatic token authentication và quyền `GITHUB_TOKEN`](https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication)
+- [GitHub Docs: OpenID Connect reference and subject claims](https://docs.github.com/en/actions/reference/security/oidc)
+- [GitHub Docs: Automatic token authentication and `GITHUB_TOKEN` permissions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication)
 - [AWS IAM: Creating a role for OpenID Connect federation](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-idp_oidc.html)
 - [AWS STS: AssumeRoleWithWebIdentity](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRoleWithWebIdentity.html)
 - [AWS IAM: Session duration and temporary credentials](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp.html)
 - [OpenSSH: ssh-keygen certificate options](https://man.openbsd.org/ssh-keygen)
 - [OpenSSH: sshd_config trusted user certificate authorities](https://man.openbsd.org/sshd_config)
 - [HashiCorp Vault: JWT/OIDC authentication](https://developer.hashicorp.com/vault/docs/auth/jwt)
-- [HashiCorp Vault: Dynamic secrets và leases](https://developer.hashicorp.com/vault/docs/concepts/lease)
+- [HashiCorp Vault: Dynamic secrets and leases](https://developer.hashicorp.com/vault/docs/concepts/lease)

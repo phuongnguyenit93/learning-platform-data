@@ -1,41 +1,41 @@
-# Ghép metadata phản hồi 304 với nội dung đã có trong bộ nhớ đệm
+# Combining 304 Response Metadata with Cached Content
 
-Một client từng tải tài liệu JSON qua `GET /manual` và giữ nó trong bộ nhớ đệm (*cache*). Khi tài liệu cần được kiểm chứng lại, client gửi một request kèm `If-None-Match` hoặc `If-Modified-Since`. Nếu server xác định representation chưa thay đổi theo điều kiện, nó trả `304 Not Modified` với **các HTTP fields nhưng không có response content**.
+A client previously downloaded a JSON document via `GET /manual` and kept it in a *cache*. When the document needs to be revalidated, the client sends a request with `If-None-Match` or `If-Modified-Since`. If the server determines the representation has not changed per the condition, it returns `304 Not Modified` with **HTTP fields but no response content**.
 
-Vấn đề lập tức xuất hiện: **ứng dụng cần hiển thị JSON nào khi response mới không có body?** Câu trả lời không phải “đọc body của `304`” và cũng không phải “giữ nguyên mọi thứ của bản cũ”. Bên nhận phải **tìm đúng stored response**, **cập nhật metadata của bản đó từ response `304`** theo quy tắc HTTP caching, rồi **tái sử dụng representation data đã lưu** khi những điều kiện sử dụng lại được đáp ứng.
+A question immediately arises: **which JSON should the application display when the new response has no body?** The answer is neither "read the body of `304`" nor "keep everything from the old copy unchanged." The recipient must **find the right stored response**, **update its metadata from the `304` response** per HTTP caching rules, and then **reuse the stored representation data** when reuse conditions are met.
 
-Đây là ý nghĩa của việc **ghép (combine/update) một phản hồi `304` với nội dung đã có trong cache**. Bài học đi từ một HTTP trace cụ thể, qua thao tác chọn và cập nhật stored response, đến các tình huống nhiều ETag, `Vary`, thời gian freshness, HTTP/1.1–HTTP/3 và triển khai Java minh họa.
+That is the meaning of **combining/updating a `304` response with content already in cache**. This lesson moves from a concrete HTTP trace, through selecting and updating a stored response, to multi-ETag cases, `Vary`, freshness timing, HTTP/1.1–HTTP/3, and an illustrative Java implementation.
 
-## 1. Phân biệt ba đối tượng trước khi ghép
+## 1. Distinguishing three entities before combining
 
-| Đối tượng | Chứa gì? | Vai trò |
+| Entity | What does it contain? | Role |
 | --- | --- | --- |
-| **Stored response** | Status, các response fields, representation body và thông tin phục vụ cache | Bản `200 OK` trước đó đã được lưu |
-| **Revalidation request** | Method, URI, các request fields lựa chọn, điều kiện như `If-None-Match` | Hỏi origin xem biểu diễn hiện tại còn khớp bản đã lưu không |
-| **`304 Not Modified` response** | Status `304` và các response fields thích hợp, **không có body** | Xác thực lại và có thể cập nhật metadata của stored response |
+| **Stored response** | Status, response fields, representation body, and cache-related data | The previous `200 OK` copy that was stored |
+| **Revalidation request** | Method, URI, selecting request fields, conditions such as `If-None-Match` | Asks origin whether the current representation still matches the stored copy |
+| **`304 Not Modified` response** | Status `304` and appropriate response fields, **no body** | Revalidates and may update metadata of a stored response |
 
-Một ví dụ:
+Example flow:
 
 ```mermaid
 flowchart TD
-    A["Stored response: 200, ETag v3, JSON body"] --> B["Cache cần revalidate"]
+    A["Stored response: 200, ETag v3, JSON body"] --> B["Cache needs to revalidate"]
     B --> C["GET + If-None-Match v3"]
-    C --> D{"Origin trả gì?"}
-    D -->|"304"| E["Tìm đúng stored response"]
-    E --> F["Cập nhật metadata theo RFC 9111"]
-    F --> G["Giữ representation body đã lưu"]
-    D -->|"200 + body mới"| H["Lưu/thay thế response nếu được phép"]
-    G --> I["Phục vụ dữ liệu cho yêu cầu phù hợp"]
+    C --> D{"What does origin return?"}
+    D -->|"304"| E["Locate the matching stored response"]
+    E --> F["Update metadata per RFC 9111"]
+    F --> G["Keep stored representation body"]
+    D -->|"200 + new body"| H["Store/replace response if permitted"]
+    G --> I["Serve data to eligible request"]
     H --> I
 ```
 
-**Nguyên tắc trung tâm:** Response `304` **không phải một bản JSON mới dài 0 byte**. Nó là thông điệp xác thực lại, có thể cung cấp thông tin để **cập nhật một stored response đã tồn tại**.
+**Core principle:** A `304` response **is not a new 0-byte JSON copy**. It is a revalidation message that can supply information to **update an existing stored response**.
 
-## 2. Ví dụ xuyên suốt: bản 200 có nội dung trong cache
+## 2. Running example: a cached 200 response with content
 
-Giả sử client gọi một tài nguyên có URI `https://docs.example.test/manual` và muốn bản tiếng Việt dạng JSON.
+Suppose a client calls a resource at URI `https://docs.example.test/manual` and wants the Vietnamese version in JSON format.
 
-**Request đầu tiên:**
+**First request:**
 
 ```http
 GET /manual HTTP/1.1
@@ -45,7 +45,7 @@ Accept-Language: vi
 
 ```
 
-**Response đầu tiên từ origin:**
+**First response from origin:**
 
 ```http
 HTTP/1.1 200 OK
@@ -61,36 +61,36 @@ Content-Length: 16
 {"title":"HTTP"}
 ```
 
-Ở đây, `{"title":"HTTP"}` dài **16 byte ASCII**. `Content-Length: 16` mô tả độ dài body của response HTTP/1.1 này; dấu xuống dòng của code block không được tính là byte bổ sung của body.
+Here, `{"title":"HTTP"}` is **16 ASCII bytes** long. `Content-Length: 16` describes the body length of this HTTP/1.1 response; the trailing newline of the code block does not count as an extra body byte.
 
-### 2.1. Cache cần lưu những gì?
+### 2.1. What does the cache need to store?
 
-Trong một mô hình học tập đơn giản, cache có thể ghi nhận:
+In a simplified learning model, a cache might record:
 
-| Thuộc tính đã lưu | Giá trị minh họa |
+| Stored property | Illustrative value |
 | --- | --- |
 | URI / method | `GET https://docs.example.test/manual` |
-| Request fields tham gia lựa chọn | `Accept: application/json`, `Accept-Language: vi` |
-| Status của stored response | `200 OK` |
-| Content | 16 byte `{"title":"HTTP"}` |
+| Selecting request fields | `Accept: application/json`, `Accept-Language: vi` |
+| Stored response status | `200 OK` |
+| Content | 16 bytes `{"title":"HTTP"}` |
 | Representation metadata | `Content-Type: application/json`, `Content-Language: vi` |
 | Validator | `ETag: "manual-json-vi-v3"`, `Last-Modified: ...08:55:00 GMT` |
 | Cache directives | `Cache-Control: public, max-age=60` |
 | Response date | `Tue, 10 Nov 2026 09:00:00 GMT` |
-| Biến thể | `Vary: Accept, Accept-Language` |
-| Thông tin thời gian bổ sung | Thời điểm nhận request/response, Age nếu có, các dữ liệu để tính tuổi |
+| Variant header | `Vary: Accept, Accept-Language` |
+| Additional timing info | Request/response timestamps, Age if present, data for computing age |
 
-Một HTTP cache thực tế có thêm trạng thái quản lý để tính **current age**, **freshness lifetime**, lựa chọn bản phù hợp và áp dụng các điều kiện khác của RFC 9111. **Không đủ** nếu chỉ lưu mỗi `URL → body`, và cũng không đủ nếu chỉ lưu `URL → ETag`.
+A real HTTP cache tracks additional state to compute **current age** and **freshness lifetime**, select the right copy, and apply the other rules of RFC 9111. Storing only `URL -> body` is **not enough**, nor is storing only `URL -> ETag`.
 
-### 2.2. Cache còn fresh khác với cache cần revalidation
+### 2.2. Fresh cache vs. cache needing revalidation
 
-Ở ví dụ, `max-age=60` chỉ định thời hạn freshness theo quy tắc caching. Khi response còn fresh và được phép tái sử dụng, cache có thể phục vụ bản lưu **không hỏi origin**.
+In the example, `max-age=60` specifies a freshness lifetime under caching rules. While the response is fresh and eligible for reuse, the cache can serve the stored copy **without asking origin**.
 
-Khi cần kiểm chứng lại (ví dụ bản đã stale, client buộc revalidate hoặc policy liên quan), cache gửi request có điều kiện. Response `304` xuất hiện trong **trao đổi kiểm chứng lại**, không phải trong mọi lần cache được sử dụng.
+When revalidation is required (for instance, the copy became stale, the client forced revalidation, or a policy applies), the cache sends a conditional request. The `304` response appears during **revalidation exchanges**, not on every cache usage.
 
-## 3. Revalidation request: hỏi origin về đúng biểu diễn
+## 3. Revalidation request: asking origin about the exact representation
 
-Giả sử đến 09:03:00 GMT, cache quyết định kiểm chứng bản đã lưu. Request có thể là:
+Suppose at 09:03:00 GMT the cache decides to validate the stored copy. The request may be:
 
 ```http
 GET /manual HTTP/1.1
@@ -101,19 +101,19 @@ If-None-Match: "manual-json-vi-v3"
 
 ```
 
-Đọc request theo lớp ngữ nghĩa:
+Reading the request by semantic layers:
 
-1. `GET` tiếp tục yêu cầu biểu diễn của tài nguyên đích, không phải một method HTTP mới.
-2. `/manual` và `Host` xác định target URI, cùng ngữ cảnh scheme của kết nối.
-3. `Accept` và `Accept-Language` giữ việc chọn **biểu diễn JSON tiếng Việt** tương ứng.
-4. `If-None-Match` mang **validator đã lưu** để hỏi biểu diễn hiện tại còn khớp hay không.
-5. Đây là request không có body trong ví dụ; dòng trống kết thúc header section.
+1. `GET` continues requesting a representation of the target resource, not a new HTTP method.
+2. `/manual` and `Host` identify the target URI alongside the connection's scheme context.
+3. `Accept` and `Accept-Language` preserve selection of the corresponding **Vietnamese JSON representation**.
+4. `If-None-Match` carries the **stored validator** to ask whether the current representation still matches.
+5. This is a bodyless request in the example; the blank line ends the header section.
 
-Vì `If-None-Match` dùng **weak comparison**, một matching entity tag có thể dẫn tới `304` trên `GET`, kể cả khi ETag là weak theo cú pháp `W/"..."`. Không tự thay giá trị validator hoặc bỏ dấu nháy.
+Because `If-None-Match` uses **weak comparison**, a matching entity tag can yield `304` on `GET`, even when the ETag is weak (`W/"..."`). Do not alter validator values or strip quotes yourself.
 
-### 3.1. Response 304 có metadata mới
+### 3.1. A 304 response with updated metadata
 
-Origin xác định selected representation vẫn phù hợp với ETag đó, rồi trả:
+Origin determines that the selected representation still matches that ETag, and returns:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -124,36 +124,36 @@ Vary: Accept, Accept-Language
 
 ```
 
-**Điều quan sát được:**
+**What can be observed:**
 
-- Status bây giờ là **`304 Not Modified`**; đây là kết quả của request kiểm chứng.
-- `Date` cho biết thời điểm của response mới.
-- `Cache-Control` được origin cung cấp lại với `max-age=300`; nó có thể ảnh hưởng đến freshness của stored response sau khi cập nhật.
-- `ETag` vẫn nhận diện selected representation phù hợp.
-- `Vary` tiếp tục mô tả các request fields ảnh hưởng đến lựa chọn representation.
-- Sau dòng trống **không có body**. Origin không gửi lại 16 byte JSON.
+- Status is now **`304 Not Modified`**; this is the outcome of the validation request.
+- `Date` indicates the timestamp of the new response.
+- `Cache-Control` is supplied again by origin with `max-age=300`; it can affect the freshness of the stored response after updating.
+- `ETag` still identifies the matching selected representation.
+- `Vary` continues describing the request fields affecting representation selection.
+- After the blank line, **there is no body**. Origin did not resend the 16 bytes of JSON.
 
-**Bên nhận chưa thể phục vụ content chỉ bằng cách parse response này.** Nó phải tìm stored response tương ứng, cập nhật metadata theo RFC 9111, sau đó sử dụng **16 byte JSON đã lưu**.
+**The recipient cannot serve content merely by parsing this response.** It must find the matching stored response, update metadata per RFC 9111, and then use the **stored 16 bytes of JSON**.
 
-## 4. Ghép từng phần: metadata mới và body cũ
+## 4. Combining part by part: new metadata and old body
 
-Để hiểu rõ, hãy so sánh stored response trước kiểm chứng với dữ liệu sau cập nhật.
+To see this clearly, compare the stored response before validation with the data after updating.
 
-| Thành phần | Bản đã lưu trước 304 | Response 304 từ origin | Stored response sau khi ghép |
+| Component | Stored copy before 304 | 304 response from origin | Stored response after combining |
 | --- | --- | --- | --- |
-| **Status được lưu** | `200 OK` | `304 Not Modified` | **Vẫn là response `200` đã lưu** |
-| **Date** | `09:00:00 GMT` | `09:03:00 GMT` | Cập nhật theo metadata mới |
-| **Cache-Control** | `public, max-age=60` | `public, max-age=300` | Cập nhật theo field mới |
-| **ETag** | `"manual-json-vi-v3"` | Cùng tag | Tiếp tục dùng validator tương ứng |
-| **Vary** | `Accept, Accept-Language` | Cùng giá trị | Giữ/điều chỉnh lựa chọn bản theo field mới |
-| **Content-Type** | `application/json` | Không có trong 304 ví dụ | **Giữ từ stored response** |
-| **Content-Language** | `vi` | Không có trong 304 ví dụ | **Giữ từ stored response** |
-| **Last-Modified** | `08:55:00 GMT` | Không có trong 304 ví dụ | **Giữ từ stored response** |
-| **Representation body** | `{"title":"HTTP"}` | **Không có** | **Giữ nguyên 16 byte đã lưu** |
+| **Stored status** | `200 OK` | `304 Not Modified` | **Remains the stored `200` response** |
+| **Date** | `09:00:00 GMT` | `09:03:00 GMT` | Updated from new metadata |
+| **Cache-Control** | `public, max-age=60` | `public, max-age=300` | Updated from new field |
+| **ETag** | `"manual-json-vi-v3"` | Same tag | Continues using corresponding validator |
+| **Vary** | `Accept, Accept-Language` | Same value | Keep/adjust selection per new field |
+| **Content-Type** | `application/json` | Absent in 304 example | **Retained from stored response** |
+| **Content-Language** | `vi` | Absent in 304 example | **Retained from stored response** |
+| **Last-Modified** | `08:55:00 GMT` | Absent in 304 example | **Retained from stored response** |
+| **Representation body** | `{"title":"HTTP"}` | **Absent** | **Retains exact stored 16 bytes** |
 
-### 4.1. Stored response có thể được hình dung như sau
+### 4.1. How the stored response can be visualized
 
-Sau khi cập nhật, một cache có thể biểu diễn **bản đã lưu được xác thực lại** như:
+After updating, a cache can represent the **revalidated stored copy** as:
 
 ```http
 HTTP/1.1 200 OK
@@ -169,101 +169,101 @@ Content-Length: 16
 {"title":"HTTP"}
 ```
 
-Đây là **minh họa một stored response sau khi metadata đã được cập nhật**, không phải response `200` mà origin đã gửi lại tại 09:03. Thực tế origin chỉ gửi **`304` không có body**; cache đã giữ content từ lần tải đầu.
+This illustrates a **stored response after its metadata has been updated**, not a `200` response resent by origin at 09:03. In reality origin sent only **`304` with no body**; the cache kept the content from the initial fetch.
 
-### 4.2. Quy tắc thay field không đồng nghĩa “chép mọi header tùy ý”
+### 4.2. Field replacement rules do not mean "copy every header arbitrarily"
 
-Theo RFC 9111, cache cập nhật các stored header fields bằng field tương ứng từ response `304` theo quy tắc cập nhật stored responses. Trong bài này:
+Per RFC 9111, a cache updates stored header fields with corresponding fields from the `304` response according to stored-response update rules. In this lesson:
 
-- Một field có trong `304` như `Cache-Control` có thể **thay giá trị cũ** trong stored response theo quy tắc HTTP, không nối bừa `max-age=60` và `max-age=300` thành hai chính sách cùng tồn tại.
-- Field không xuất hiện ở `304` như `Content-Type` có thể **tiếp tục lấy từ stored response** trong ví dụ.
-- **Representation body không bị thay bằng body rỗng của `304`**.
-- Phải áp dụng **ngoại lệ và ngữ nghĩa riêng của từng field**, đặc biệt là field về framing, freshness, validator và trường hợp `Vary` thay đổi.
+- A field present in `304` such as `Cache-Control` can **replace the old value** in the stored response per HTTP rules, rather than blindly concatenating `max-age=60` and `max-age=300` as two coexisting policies.
+- Fields absent from `304` such as `Content-Type` can **continue to be taken from the stored response** in the example.
+- **The representation body is not replaced by the empty body of `304`.**
+- **Exceptions and field-specific semantics** must be applied, especially for framing, freshness, validators, and cases where `Vary` changes.
 
-Một response `304` không có body **không thể tự khôi phục** content nếu cache đã mất hoặc không tìm được bản phù hợp.
+A bodyless `304` response **cannot by itself recover** content if the cache lost or could not locate a matching copy.
 
-## 5. Bước bắt buộc trước khi ghép: chọn đúng stored response
+## 5. Mandatory step before combining: selecting the right stored response
 
-Cache có thể có **nhiều stored responses cho cùng URI**. Chúng có thể khác nhau theo `Accept`, `Accept-Language`, `Accept-Encoding` hoặc những yếu tố khác. Vì vậy, thao tác ghép không phải “tìm URL rồi sửa tất cả”.
+A cache may hold **multiple stored responses for the same URI**. They may differ by `Accept`, `Accept-Language`, `Accept-Encoding`, or other factors. Hence combining is not "look up the URL and update everything."
 
-### 5.1. Ví dụ có ba biến thể trong cache
+### 5.1. Example with three variants in cache
 
-| Stored response | Request lựa chọn tương ứng | Validator | Body |
+| Stored response | Matching selection request | Validator | Body |
 | --- | --- | --- | --- |
-| A | `Accept: application/json`, `Accept-Language: vi` | `"manual-json-vi-v3"` | JSON tiếng Việt |
-| B | `Accept: application/json`, `Accept-Language: en` | `"manual-json-en-v2"` | JSON tiếng Anh |
-| C | `Accept: text/html`, `Accept-Language: vi` | `"manual-html-vi-v7"` | HTML tiếng Việt |
+| A | `Accept: application/json`, `Accept-Language: vi` | `"manual-json-vi-v3"` | Vietnamese JSON |
+| B | `Accept: application/json`, `Accept-Language: en` | `"manual-json-en-v2"` | English JSON |
+| C | `Accept: text/html`, `Accept-Language: vi` | `"manual-html-vi-v7"` | Vietnamese HTML |
 
-Giả sử `304` xác thực lại biểu diễn A và có ETag `"manual-json-vi-v3"`. **Không được cập nhật nhầm B hoặc C** rồi coi những body này là bản đã được kiểm chứng chỉ vì cả ba cùng có URI `/manual`.
+Suppose a `304` revalidates representation A and carries ETag `"manual-json-vi-v3"`. **You must not mistakenly update B or C** and treat those bodies as validated merely because all three share the URI `/manual`.
 
 ```mermaid
 flowchart LR
-    A["GET /manual + Accept JSON + lang vi"] --> B{"Chọn stored response phù hợp theo Vary"}
+    A["GET /manual + Accept JSON + lang vi"] --> B{"Select matching stored response per Vary"}
     B --> C["A: JSON vi, ETag vi-v3"]
     B --> D["B: JSON en, ETag en-v2"]
     B --> E["C: HTML vi, ETag html-v7"]
     C --> F["Revalidate If-None-Match vi-v3"]
-    F --> G["304: chọn bản phù hợp để cập nhật"]
-    G --> H["Giữ body JSON vi, cập nhật metadata"]
+    F --> G["304: select matching copy to update"]
+    G --> H["Keep JSON vi body, update metadata"]
 ```
 
-### 5.2. Vai trò của validator khi chọn bản được cập nhật
+### 5.2. Role of validators when selecting which copies to update
 
-RFC 9111 §4.3.4 đưa ra các quy tắc xác định **những stored responses nào được 304 xác thực và cập nhật**. Cách đọc thực tế:
+RFC 9111 §4.3.4 sets out the rules determining **which stored responses are validated and updated by a 304**. Practical reading:
 
-1. Nếu `304` chứa **strong validator**, dùng strong validator để nhận diện những stored responses phù hợp với biểu diễn đã được xác thực.
-2. Nếu `304` chứa **weak validator**, phải áp dụng quy tắc chọn stored response phù hợp với validator yếu, thay vì suy rằng mọi bản có chuỗi giống nhau đều được cập nhật như thể có strong validator.
-3. Nếu `304` **không có validator**, chỉ có thể cập nhật khi trường hợp chọn bản được xác định **không mơ hồ** theo RFC 9111; không tùy ý chọn đại một bản cùng URL.
-4. Nếu **không xác định được stored response hợp lệ**, **không ghép** metadata của `304` với một body không liên quan.
+1. If the `304` contains a **strong validator**, use the strong validator to identify stored responses matching the validated representation.
+2. If the `304` contains a **weak validator**, apply the stored-response selection rules appropriate to weak validators, rather than assuming every copy with a similar string is updated as if a strong validator were present.
+3. If the `304` contains **no validator**, updates may occur only when stored-response selection is **unambiguous** per RFC 9111; do not arbitrarily pick one copy sharing the URL.
+4. If **no valid stored response can be identified**, **do not combine** `304` metadata with an unrelated body.
 
-Đây là lý do cache phải lưu đủ thông tin validator, request selection và thời điểm của response. **Nhiều bản lưu với cùng một URI không đồng nghĩa một response `304` xác thực tất cả.**
+This is why caches must store validator, request-selection, and timing metadata. **Multiple stored entries for one URI does not mean a single `304` validates them all.**
 
-### 5.3. Strong và weak ETag khác nhau
+### 5.3. Strong and weak ETags differ
 
 ```http
 ETag: "manual-json-vi-v3"
 ```
 
-là strong entity tag theo cú pháp. Trong khi:
+is syntactically a strong entity tag. Meanwhile:
 
 ```http
 ETag: W/"manual-json-vi-v3"
 ```
 
-là weak entity tag. Cả hai có thể dùng cho `If-None-Match` vì field này dùng **weak comparison**, nhưng **cách cache chọn stored responses để cập nhật sau `304`** phải theo quy tắc RFC 9111, không đơn thuần suy từ việc request dùng weak comparison.
+is a weak entity tag. Both can be used in `If-None-Match` since that field uses **weak comparison**, yet **how a cache selects stored responses to update after `304`** must follow RFC 9111 rules, rather than being inferred solely from the request using weak comparison.
 
-**Không bỏ `W/`**, không tự thay chữ hoa/thường trong opaque tag và không biến ETag thành một khóa nhận diện tài nguyên duy nhất trên toàn hệ thống.
+**Do not strip `W/`**, alter casing in the opaque tag, or turn an ETag into a system-wide unique resource key.
 
-### 5.4. 304 không có ETag hoặc không còn stored response
+### 5.4. 304 without an ETag or without a stored response
 
-Origin có thể gửi một response `304` hợp lệ mà không chứa ETag trong những ngữ cảnh thích hợp. Tuy nhiên, cache không được **ghép bừa** chỉ dựa vào tên URL. RFC 9111 đặt quy tắc cho trường hợp không có validator để tránh nhầm những stored responses khác nhau.
+An origin may send a valid `304` response without an ETag in appropriate contexts. However, a cache must not **combine blindly** based solely on URL name. RFC 9111 specifies rules for the no-validator case to avoid confusing distinct stored responses.
 
-Nếu ứng dụng chỉ giữ lại mốc ngày `Last-Modified` nhưng đã xóa body khỏi bộ nhớ, thì dù request kèm `If-Modified-Since` có thể nhận `304`, ứng dụng vẫn **không có representation để hiển thị**.
+If an application kept only a `Last-Modified` date yet deleted the body from memory, then even though a request with `If-Modified-Since` can receive `304`, the application still **has no representation to display**.
 
-**Giải pháp thông thường:** Gửi lại `GET` không kèm điều kiện cũ để lấy response đầy đủ, hoặc để một HTTP cache thực sự xử lý các quy tắc lựa chọn và tái xác thực. Đừng tạo JSON giả hoặc trộn metadata từ `304` vào một body không liên quan.
+**Typical solution:** Send an unconditional `GET` to retrieve the full response, or let a genuine HTTP cache handle selection and revalidation rules. Do not fabricate JSON or merge metadata from `304` into an unrelated body.
 
-## 6. Cần cập nhật những metadata nào?
+## 6. Which metadata fields need to be updated?
 
-Response `304` có thể mang một số field cần thiết cho việc tái sử dụng stored response. Những ví dụ điển hình gồm:
+A `304` response may carry fields necessary for reusing a stored response. Typical examples include:
 
-| Field | Nếu xuất hiện trong 304 | Vì sao quan trọng |
+| Field | When present in 304 | Why it matters |
 | --- | --- | --- |
-| `Date` | Có thể thay giá trị cũ trong stored metadata | Đánh giá tuổi response, kết hợp với các thông số thời gian |
-| `Cache-Control` | Cập nhật chỉ dẫn cache | Ảnh hưởng freshness, điều kiện lưu/tái sử dụng |
-| `Expires` | Cập nhật thông tin thời hạn khi áp dụng | Có thể quyết định khi nào response hết fresh |
-| `ETag` | Giúp nhận diện và duy trì validator | Xác thực tiếp những lần sau |
-| `Last-Modified` | Có thể tiếp tục phản ánh thời điểm sửa đổi | Hỗ trợ điều kiện bằng ngày khi thích hợp |
-| `Vary` | Ảnh hưởng quy tắc lựa chọn stored response | Tránh dùng body sai ngôn ngữ/media type/encoding |
-| `Content-Location` | Metadata liên quan biểu diễn khi được cung cấp | Không nhầm với `Location` dùng trong redirect |
-| `Age` | Là dữ liệu về tuổi response theo ngữ nghĩa cache | Cần tính freshness/age theo quy tắc, không bỏ qua |
+| `Date` | Can replace the old value in stored metadata | Evaluates response age together with timing fields |
+| `Cache-Control` | Updates cache directives | Affects freshness and storage/reuse conditions |
+| `Expires` | Updates expiration info where applicable | Can determine when the response ceases to be fresh |
+| `ETag` | Helps identify and maintain the validator | Supports subsequent validations |
+| `Last-Modified` | Can continue reflecting modification time | Supports date-based conditions when appropriate |
+| `Vary` | Affects stored response selection rules | Prevents serving a body with wrong language/media type/encoding |
+| `Content-Location` | Representation-related metadata when provided | Do not confuse with `Location` used in redirects |
+| `Age` | Response age data under cache semantics | Needed to compute freshness/age per rules; do not ignore |
 
-**Không phải `304` nào cũng chứa tất cả các field trên.** Khi cập nhật, phải xét field có mặt, các điều kiện cho phép cập nhật và quy tắc cụ thể của cache. Một response 304 không phải bản sao toàn bộ headers của response 200 trước đó.
+**Not every `304` contains all of these fields.** When updating, evaluate which fields are present, conditions allowing updates, and cache-specific rules. A `304` response is not a copy of every header from the previous `200` response.
 
-### 6.1. 304 và Content-Length: một bẫy khi đọc trace
+### 6.1. 304 and Content-Length: a trap when reading traces
 
-Theo HTTP semantics, `304` **không có response content**, kể cả nếu nó có `Content-Length` hợp lệ theo quy tắc đặc biệt.
+Per HTTP semantics, `304` **has no response content**, even if it carries a valid `Content-Length` under special rules.
 
-Ví dụ:
+For example:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -272,103 +272,103 @@ Content-Length: 16
 
 ```
 
-Trong tình huống được phép, `Content-Length: 16` nêu độ dài content **mà response `200 OK` tương ứng sẽ có**, không yêu cầu client đọc 16 byte sau dòng trống của `304`. Body trên đường truyền của `304` vẫn **không có**.
+In permitted situations, `Content-Length: 16` states the content length **that the corresponding `200 OK` response would have**, not asking the client to read 16 bytes after the `304` blank line. The body on the wire for `304` remains **absent**.
 
-Do đó:
+Therefore:
 
-- **Sai:** chờ 16 byte body mới của `304`, rồi coi connection bị cắt nếu không thấy.
-- **Sai:** dùng `Content-Length: 0` để kết luận biểu diễn cũ có 0 byte mà không kiểm tra ngữ nghĩa/status.
-- **Đúng:** xác định body length của `304` từ **status code**; áp dụng các quy tắc field và stored response khi cập nhật metadata.
+- **Wrong:** waiting for 16 new body bytes on `304`, then treating the connection as truncated when none appear.
+- **Wrong:** using `Content-Length: 0` to conclude the old representation was 0 bytes without checking semantics/status.
+- **Right:** determining the body length of `304` from its **status code**; applying field and stored-response rules when updating metadata.
 
-Một stored response `200` cũ vẫn mang **body 16 byte** được lưu. Khi serve lại content, việc tạo response mới phải có framing phù hợp với số byte thực tế sẽ gửi.
+An old stored `200` response still holds its stored **16-byte body**. When serving content again, the newly constructed response must use framing matching the actual bytes being sent.
 
-### 6.2. Content-Type và Content-Encoding không phải body
+### 6.2. Content-Type and Content-Encoding are not the body
 
-Nếu `304` không chứa `Content-Type`, không có nghĩa representation cũ mất media type. Cache có thể giữ metadata cũ theo quy tắc cập nhật.
+If `304` omits `Content-Type`, that does not mean the old representation lost its media type. The cache can retain the old metadata under the update rules.
 
-Nếu response `200` trước đó có `Content-Encoding: gzip`, body được lưu có thể là **representation data đã áp dụng gzip**. Không được tự giải nén rồi vẫn giữ `Content-Encoding: gzip` và `Content-Length` của bản nén, vì điều đó khiến metadata không khớp content được phục vụ.
+If the previous `200` response had `Content-Encoding: gzip`, the stored body may be **gzip-applied representation data**. You must not decompress it yourself while still keeping `Content-Encoding: gzip` and the compressed `Content-Length`, as that causes metadata to mismatch the served content.
 
-**Quy tắc nhất quán:** Khi cache phục vụ representation đã lưu, các field mô tả nội dung phải tương thích với **đúng những byte đang gửi**.
+**Consistency rule:** When a cache serves a stored representation, content-describing fields must be compatible with **the exact bytes being sent**.
 
-## 7. Freshness sau 304: không đơn giản là “đếm lại từ 0”
+## 7. Freshness after 304: not simply "resetting to 0"
 
-Một phản hồi `304` có thể cập nhật `Cache-Control: max-age=...`, `Date`, `Expires` hoặc `Age`. Nhưng một cache không được coi “vừa nhận 304” là lý do tự động xóa mọi thông tin tuổi và cho response fresh thêm nguyên thời hạn mới mà không tính toán.
+A `304` response can update `Cache-Control: max-age=...`, `Date`, `Expires`, or `Age`. However, a cache must not treat "just received 304" as grounds to discard all age information and grant a full new lifetime without calculation.
 
-RFC 9111 quy định cách tính **current age** và **freshness lifetime**. Thông tin có thể tham gia gồm:
+RFC 9111 defines how to compute **current age** and **freshness lifetime**. Participating inputs may include:
 
-- `Date` của response.
-- `Age` nếu có và dữ liệu liên quan tới tuổi hiện tại.
-- Thời điểm cache đã gửi request và nhận response.
-- `Cache-Control: max-age`, `s-maxage` hoặc `Expires` theo trường hợp.
-- Các quy tắc cache khác, như `no-cache`, `must-revalidate` và các trường hợp chỉ được heuristic freshness.
+- Response `Date`.
+- `Age` if present and data related to current age.
+- Timestamps when the cache sent the request and received the response.
+- `Cache-Control: max-age`, `s-maxage`, or `Expires` as applicable.
+- Other cache rules, such as `no-cache`, `must-revalidate`, and cases eligible only for heuristic freshness.
 
-### 7.1. Ví dụ thay đổi Cache-Control
+### 7.1. Example: changing Cache-Control
 
-Trước revalidation:
+Before revalidation:
 
 ```http
 Cache-Control: public, max-age=60
 Date: Tue, 10 Nov 2026 09:00:00 GMT
 ```
 
-Sau khi `304` tới:
+After `304` arrives:
 
 ```http
 Cache-Control: public, max-age=300
 Date: Tue, 10 Nov 2026 09:03:00 GMT
 ```
 
-Cache có thể cập nhật các fields tương ứng để xác định freshness mới. **Không** giữ đồng thời hai chỉ dẫn `max-age=60` và `max-age=300` như hai giá trị độc lập của cùng directive.
+The cache can update the corresponding fields to determine the new freshness. **Do not** keep both `max-age=60` and `max-age=300` simultaneously as two independent values of the same directive.
 
-### 7.2. Những chỉ dẫn cache không được làm mất ý nghĩa
+### 7.2. Cache directives whose meaning must not be lost
 
-| Directive | Điều cần nhớ |
+| Directive | What to remember |
 | --- | --- |
-| `max-age=N` | Giới hạn freshness theo thời gian, tính với current age |
-| `no-cache` | Có thể lưu, nhưng phải xác thực lại trước khi tái sử dụng theo phạm vi chỉ dẫn |
-| `no-store` | Cấm lưu response theo quy tắc, không phải “lưu lại rồi kiểm tra sau” |
-| `private` | Giới hạn khả năng lưu của shared cache đối với response theo ngữ nghĩa directive |
-| `must-revalidate` | Không tự dùng bản stale ngoài điều kiện cho phép chỉ vì muốn tránh mạng |
-| `Vary` | Ảnh hưởng việc request nào được phép sử dụng cùng stored response |
+| `max-age=N` | Limits freshness by duration, computed with current age |
+| `no-cache` | May be stored, but must be revalidated before reuse within the directive's scope |
+| `no-store` | Prohibits storing the response per rules, not "store and check later" |
+| `private` | Restricts shared caches from storing the response per directive semantics |
+| `must-revalidate` | Must not serve stale copies outside permitted conditions merely to avoid network traffic |
+| `Vary` | Governs which requests are allowed to share the same stored response |
 
-**Sai lầm phổ biến:** Coi response `304` như một “vé gia hạn vô điều kiện” cho mọi bản trong cache. Nó chỉ giúp **những stored responses được xác thực đúng** và không vượt qua các ràng buộc cache khác.
+**Common mistake:** Treating a `304` response as an "unconditional renewal ticket" for everything in cache. It assists only **properly validated stored responses** and does not bypass other cache constraints.
 
-## 8. 304 không giống 200 body rỗng hoặc 204 No Content
+## 8. 304 is unlike empty-body 200 or 204 No Content
 
-| Status / tình huống | Có body ở response hiện tại? | Ghép với bản đã lưu như thế nào? |
+| Status / situation | Body in current response? | How does it combine with a stored copy? |
 | --- | --- | --- |
-| `304 Not Modified` | **Không có response content** | Xác thực stored response phù hợp và cập nhật metadata theo HTTP caching |
-| `200 OK`, `Content-Length: 0` | Có thể có body **0 byte** | Đây là một response `200` mới; không tự dùng body của bản `200` cũ |
-| `200 OK`, JSON `[]` | Có **2 byte ASCII** | JSON array rỗng là content mới, không phải `304` |
-| `204 No Content` | **Không có content** | Trả kết quả thành công không có response body; không tự coi là revalidation `304` |
-| `206 Partial Content` | Có thể có **một phần** representation data | Áp dụng quy tắc range; không tự ghép với cache như `304` |
-| `412 Precondition Failed` | Có thể có hoặc không | Precondition thất bại; không phải chỉ thị giữ body cũ như một `304` |
+| `304 Not Modified` | **No response content** | Validates matching stored response and updates metadata per HTTP caching |
+| `200 OK`, `Content-Length: 0` | May have a **0-byte** body | This is a new `200` response; do not reuse the old `200` body |
+| `200 OK`, JSON `[]` | Has **2 ASCII bytes** | Empty JSON array is new content, not `304` |
+| `204 No Content` | **No content** | Returns success with no response body; do not treat as `304` revalidation |
+| `206 Partial Content` | May have **part** of representation data | Apply range rules; do not merge with cache like `304` |
+| `412 Precondition Failed` | May or may not | Precondition failed; not a directive to keep old body like `304` |
 
-### 8.1. 304 và conditional GET có liên quan thế nào?
+### 8.1. How are 304 and conditional GET related?
 
-`304` được dùng cho **conditional `GET` hoặc `HEAD`**, khi điều kiện phù hợp khiến server không gửi lại representation content.
+`304` is used for **conditional `GET` or `HEAD`**, when an appropriate condition lets the server avoid resending representation content.
 
-Client có thể dùng:
+Clients can use:
 
 ```http
 If-None-Match: "manual-json-vi-v3"
 ```
 
-hoặc:
+or:
 
 ```http
 If-Modified-Since: Tue, 10 Nov 2026 08:55:00 GMT
 ```
 
-`If-None-Match` có ưu tiên cao hơn `If-Modified-Since` nếu cả hai được gửi. `If-None-Match` dùng weak comparison của ETag, còn `If-Modified-Since` đánh giá điều kiện theo mốc sửa đổi của selected representation.
+`If-None-Match` takes higher precedence than `If-Modified-Since` if both are sent. `If-None-Match` uses weak ETag comparison, while `If-Modified-Since` evaluates the condition against the modification timestamp of the selected representation.
 
-**Cả hai không đảm bảo luôn có `304`.** Nếu biểu diễn đã thay đổi, điều kiện không có hiệu lực, hoặc request không phù hợp với precondition, server có thể trả status khác theo HTTP semantics.
+**Neither guarantees `304` will always occur.** If the representation changed, the condition does not apply, or the request conflicts with preconditions, the server may return another status per HTTP semantics.
 
-## 9. Cache trung gian có thể phục vụ 200 sau khi nhận 304
+## 9. Intermediate caches can serve 200 after receiving 304
 
-Đừng nhầm status của **giao dịch origin–cache** với status của **giao dịch cache–client**.
+Do not confuse the status of the **origin–cache exchange** with the status of the **cache–client exchange**.
 
-Ví dụ: Client gửi một `GET` thông thường đến reverse proxy. Proxy có stored response nhưng cần revalidate. Proxy gửi một conditional `GET` đến origin:
+Example: A client sends a plain `GET` to a reverse proxy. The proxy holds a stored response that needs revalidation. The proxy sends a conditional `GET` to the origin:
 
 ```mermaid
 sequenceDiagram
@@ -376,33 +376,33 @@ sequenceDiagram
     participant P as Shared cache / proxy
     participant O as Origin
     C->>P: GET /manual
-    Note over P: Có 200 + JSON đã lưu nhưng cần revalidate
+    Note over P: Has stored 200 + JSON but needs revalidation
     P->>O: GET /manual + If-None-Match "v3"
-    O-->>P: 304 + metadata, không có body
-    Note over P: Chọn đúng stored response, cập nhật fields
-    P-->>C: 200 + JSON body đã lưu (nếu được phép)
+    O-->>P: 304 + metadata, no body
+    Note over P: Select matching stored response, update fields
+    P-->>C: 200 + stored JSON body (if eligible)
 ```
 
-Ở đây, origin thật sự chỉ chuyển `304` và metadata, nhưng client có thể nhận **`200 OK` với body** do cache đã phục vụ response được xác thực. Nếu client **tự gửi một conditional request** tới proxy, proxy còn phải xét điều kiện của client và có thể trả `304` khi phù hợp.
+Here, origin truly transferred only `304` and metadata, yet the client can receive **`200 OK` with a body** because the cache served the validated response. If the client **itself sends a conditional request** to the proxy, the proxy must also evaluate the client's condition and may return `304` when appropriate.
 
-**Không thể suy chỉ từ DevTools hoặc log của một chặng rằng mọi chặng đều cùng status.** Hãy xác định rõ **ai gửi request, ai gửi response và cache đang đứng ở đâu**.
+**You cannot infer from DevTools or logs of one hop that every hop saw the same status.** Clearly identify **who sent the request, who sent the response, and where the cache sits**.
 
-## 10. Quy trình triển khai an toàn khi nhận 304
+## 10. Safe processing workflow when receiving 304
 
-Một thuật toán đọc để thiết kế cache:
+A readable algorithm for cache design:
 
 ```text
-1. Nhận 304 từ origin cho conditional GET/HEAD.
-2. Xác định ngữ cảnh request và tập stored responses có thể liên quan.
-3. Chọn stored response được xác thực theo quy tắc validator của RFC 9111.
-4. Nếu không có stored response hợp lệ: KHÔNG ghép body tùy ý.
-5. Nếu tìm được: cập nhật các response header fields theo quy tắc RFC 9111.
-6. KHÔNG thay representation body bằng body rỗng của 304.
-7. Tính lại Age, freshness và xét Vary/các điều kiện lưu, dùng lại.
-8. Đáp ứng request của client với status, fields và content phù hợp.
+1. Receive 304 from origin for conditional GET/HEAD.
+2. Identify request context and candidate stored responses.
+3. Select validated stored response per RFC 9111 validator rules.
+4. If no valid stored response exists: DO NOT merge with an arbitrary body.
+5. If found: update response header fields per RFC 9111 rules.
+6. DO NOT replace representation body with the empty body of 304.
+7. Recompute Age, freshness, and check Vary/storage and reuse conditions.
+8. Fulfill client request with appropriate status, fields, and content.
 ```
 
-### 10.1. Pseudocode ngắn
+### 10.1. Short pseudocode
 
 ```text
 stored = findMatchingStoredResponse(
@@ -425,22 +425,22 @@ else:
     serveIfEligible(updated, clientRequest)
 ```
 
-**Pseudocode không phải một thuật toán cache chuẩn đầy đủ.** Các hàm đại diện cho nhiều quy tắc của RFC 9111, bao gồm việc lựa chọn stored response, age/freshness, kết hợp field và điều kiện cache khác.
+**Pseudocode is not a complete standard cache algorithm.** The functions represent many RFC 9111 rules, including stored response selection, age/freshness, field combination, and other cache conditions.
 
-### 10.2. Điểm cần đặc biệt lưu ý trong ứng dụng thực tế
+### 10.2. Key details to watch in real applications
 
-- **Phân biệt URL và selected representation:** không gộp bản `vi` với bản `en`.
-- **Đừng thay body:** `304` không cung cấp content mới.
-- **Không đảo ngược Content-Encoding:** body gzip phải đi kèm metadata mô tả đúng bytes đã lưu.
-- **Không coi ETag là thông tin xác thực:** quyền truy cập vẫn được kiểm tra theo hệ thống bảo mật.
-- **Không bỏ qua cache directives:** nếu `no-store` hoặc restriction khác không cho lưu/tái sử dụng, không cố “merge để dùng tạm”.
-- **Không dùng lại bản chưa hoàn chỉnh:** response `200` bị ngắt truyền hoặc thiếu byte body không tự trở thành representation đầy đủ chỉ vì nhận được `304`.
+- **Distinguish URL from selected representation:** do not merge `vi` and `en` copies.
+- **Do not replace the body:** `304` provides no new content.
+- **Do not invert Content-Encoding:** a gzip body must stay paired with metadata describing those exact stored bytes.
+- **Do not treat ETag as authentication:** access rights must still be checked by security controls.
+- **Do not bypass cache directives:** if `no-store` or another restriction forbids storage/reuse, do not try to "merge temporarily."
+- **Do not reuse incomplete copies:** a truncated `200` response missing body bytes does not magically become a complete representation just because `304` arrived.
 
-## 11. Ví dụ Java 11+: giữ body, cập nhật metadata từ 304
+## 11. Java 11+ example: keeping the body, updating metadata from 304
 
-Ví dụ dưới đây là **demo với một URI và một biến thể duy nhất**: `GET` lấy JSON, lưu body cùng một số fields, rồi gửi revalidation bằng ETag. Khi server trả `304`, chương trình **không thay `body`** mà chỉ cập nhật những metadata hiển thị.
+The example below is a **demo with a single URI and a single variant**: `GET` fetches JSON, stores the body and a few fields, then sends revalidation using ETag. When the server returns `304`, the program **does not overwrite `body`** and only updates the displayed metadata.
 
-Code **không triển khai đầy đủ HTTP cache RFC 9111** (không có selection theo `Vary`, Age, tất cả validators, authorization, concurrency hay chính sách lưu).
+The code **does not implement a full RFC 9111 HTTP cache** (no `Vary` selection, Age, full validator handling, authorization, concurrency, or storage policies).
 
 ```java
 import java.net.URI;
@@ -473,8 +473,8 @@ public class Merge304Example {
                 throw new IllegalArgumentException("Not a 304");
             }
 
-            // Chi cap nhat field thuc su co trong 304.
-            // KHONG gan body = response304.body()!
+            // Only update fields actually present in 304.
+            // DO NOT assign body = response304.body()!
             response304.headers().firstValue("Date")
                     .ifPresent(value -> date = value);
             response304.headers().firstValue("Cache-Control")
@@ -505,7 +505,7 @@ public class Merge304Example {
 
         Stored stored = new Stored(initial);
         if (stored.etag == null) {
-            System.out.println("Server khong cung cap ETag.");
+            System.out.println("Server did not provide an ETag.");
             return;
         }
 
@@ -519,15 +519,15 @@ public class Merge304Example {
                 conditionalRequest, HttpResponse.BodyHandlers.ofByteArray());
 
         if (checked.statusCode() == 304) {
-            // Demo gia dinh ETag chon dung mot stored response.
+            // Demo assumes ETag uniquely selects the single stored response.
             stored.mergeForDemonstration(checked);
-            System.out.println("Date da cap nhat: " + stored.date);
+            System.out.println("Updated Date: " + stored.date);
             System.out.println("Cache-Control: " + stored.cacheControl);
-            System.out.println("Body da luu: "
+            System.out.println("Stored body: "
                     + new String(stored.body, StandardCharsets.UTF_8));
         } else if (checked.statusCode() == 200) {
             stored = new Stored(checked);
-            System.out.println("Body moi: "
+            System.out.println("New body: "
                     + new String(stored.body, StandardCharsets.UTF_8));
         } else {
             System.out.println("HTTP " + checked.statusCode());
@@ -536,20 +536,20 @@ public class Merge304Example {
 }
 ```
 
-**Giới hạn học thuật quan trọng:** `mergeForDemonstration` chỉ minh họa nguyên lý **field mới cập nhật, body cũ giữ nguyên**. Nó không kiểm tra đầy đủ việc 304 khớp stored response, không xử lý toàn bộ field values/multiple values, `Vary`, age/freshness, phân loại các chỉ dẫn `private`/`no-store`, hay quy tắc cập nhật chi tiết trong RFC 9111. Không nên lấy class này làm HTTP cache production.
+**Important academic limitation:** `mergeForDemonstration` illustrates only the principle of **new fields updating, old body preserved**. It does not fully verify that the 304 matches the stored response, does not handle all field values/multiple values, `Vary`, age/freshness, `private`/`no-store` classification, or the detailed update rules in RFC 9111. Do not use this class as a production HTTP cache.
 
-## 12. Thực hành quan sát bằng curl
+## 12. Hands-on observation with curl
 
-Cần một origin thử nghiệm hỗ trợ `ETag` và revalidation ở `http://localhost:8080/manual`. Ví dụ:
+Requires a test origin supporting `ETag` and revalidation at `http://localhost:8080/manual`. Example:
 
 ```bash
-# Gọi GET lần đầu để quan sát ETag, body và Cache-Control
+# Initial GET to observe ETag, body, and Cache-Control
 curl --http1.1 -i -v \
   -H 'Accept: application/json' \
   -H 'Accept-Language: vi' \
   http://localhost:8080/manual
 
-# Revalidate bằng ETag thực tế server đã gửi
+# Revalidate using the actual ETag sent by the server
 curl --http1.1 -i -v \
   -H 'Accept: application/json' \
   -H 'Accept-Language: vi' \
@@ -557,121 +557,121 @@ curl --http1.1 -i -v \
   http://localhost:8080/manual
 ```
 
-Khi nhìn output:
+When reading the output:
 
-1. Lần đầu có thể trả `200`, fields và JSON body.
-2. Lần hai có thể trả `304` **không body** nếu ETag tương ứng vẫn phù hợp.
-3. Dùng `curl -i` để nhìn response headers và `-v` để quan sát request.
-4. Phải thay ETag mẫu bằng giá trị do server thật sự cung cấp; không bịa ETag và mong `304`.
-5. Hai lệnh này **không tự tạo bộ cache cho ứng dụng**; để thấy kết hợp metadata/body, cần một HTTP cache hoặc code minh họa có khả năng lưu stored response.
+1. The first call can return `200`, fields, and the JSON body.
+2. The second call can return `304` **with no body** if the corresponding ETag still matches.
+3. Use `curl -i` to see response headers and `-v` to inspect the request.
+4. You must replace the example ETag with the value actually provided by the server; do not invent an ETag and expect `304`.
+5. These two commands **do not create a cache for your application by themselves**; to see metadata/body combination in action, you need an HTTP cache or demonstration code that retains stored responses.
 
-Nếu chạy trên PowerShell, dùng `curl.exe` và điều chỉnh dấu nháy theo shell. Với trace có cookie, `Authorization` hoặc token, cần xóa thông tin nhạy cảm trước khi chia sẻ.
+If running on PowerShell, use `curl.exe` and adjust quoting for the shell. For traces containing cookies, `Authorization`, or tokens, redact sensitive details before sharing.
 
-## 13. Cùng ngữ nghĩa trên HTTP/1.1, HTTP/2 và HTTP/3
+## 13. Same semantics across HTTP/1.1, HTTP/2, and HTTP/3
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Request `GET` | Request line `GET /manual HTTP/1.1` | `:method: GET` và các pseudo-header | Pseudo-header tương tự |
-| Validator | Dòng `If-None-Match: ...` với CRLF | Field trong HEADERS block, nén HPACK | Field trong HEADERS block, nén QPACK |
+| `GET` request | Request line `GET /manual HTTP/1.1` | `:method: GET` and pseudo-headers | Similar pseudo-headers |
+| Validator | `If-None-Match: ...` line with CRLF | Field in HEADERS block, HPACK-compressed | Field in HEADERS block, QPACK-compressed |
 | Response status | `HTTP/1.1 304 Not Modified` | `:status: 304` | `:status: 304` |
-| Response content của 304 | **Không có** | **Không có** | **Không có** |
-| Content của stored response | Byte body theo framing HTTP/1.1 | DATA frames khi bản 200 được gửi | DATA frames trên QUIC stream khi bản 200 được gửi |
-| Cache merge | Ngữ nghĩa theo RFC 9111 | **Không đổi** | **Không đổi** |
+| 304 response content | **None** | **None** | **None** |
+| Stored response content | Body bytes per HTTP/1.1 framing | DATA frames when 200 was sent | DATA frames on QUIC stream when 200 was sent |
+| Cache merge | Semantics per RFC 9111 | **Unchanged** | **Unchanged** |
 
-HTTP/1.1 dùng các dòng `CRLF`, `Content-Length` hoặc transfer coding như chunked trong những trường hợp thích hợp. HTTP/2 và HTTP/3 dùng HEADERS/DATA frames và streams thay cho cấu trúc raw text HTTP/1.1. **Không được xem một response `304` của HTTP/2/3 là có content chỉ vì một stream vừa được đóng**.
+HTTP/1.1 uses `CRLF` lines, `Content-Length`, or transfer codings like chunked where applicable. HTTP/2 and HTTP/3 use HEADERS/DATA frames and streams instead of HTTP/1.1 raw text structure. **You must not assume an HTTP/2/3 `304` response had content merely because a stream just closed.**
 
-Khi có CDN/proxy chuyển HTTP/3 từ client sang HTTP/2 hoặc HTTP/1.1 ở phía origin, cache có thể nằm tại một chặng trung gian. Vì vậy trạng thái `304` và response `200` có body sau cache có thể được quan sát ở những chặng khác nhau.
+When a CDN/proxy translates HTTP/3 from the client into HTTP/2 or HTTP/1.1 toward the origin, a cache may sit at an intermediate hop. Therefore, a `304` status and a `200` response with body from cache can be observed on different hops.
 
-## 14. Lỗi thường gặp khi ghép 304 và stored response
+## 14. Common pitfalls when combining 304 and stored responses
 
-| Triệu chứng | Sai lầm thường gặp | Cách xử lý đúng |
+| Symptom | Common mistake | Right fix |
 | --- | --- | --- |
-| Ứng dụng hiển thị rỗng sau 304 | Thay stored body bằng body của 304 | **Giữ representation data** từ stored response hợp lệ |
-| Cache giữ `max-age=60` dù 304 có `max-age=300` | Không cập nhật stored metadata | Áp dụng quy tắc cập nhật header fields |
-| Cache giữ cả hai `max-age` | Nối trường cũ/mới mà không phân biệt | Thay giá trị field phù hợp theo chuẩn |
-| JSON tiếng Anh xuất hiện sau revalidation của bản Việt | Chọn stored response chỉ theo URL | Xét `Vary` và selected representation |
-| Trả 200 từ cache nhưng không có body | Chỉ lưu ETag mà không lưu representation | Lấy full response hoặc dùng HTTP cache phù hợp |
-| Nhận 304 có `Content-Length: 16` rồi chờ 16 byte | Nhầm body length của 304 | Status 304 quy định **không có content** |
-| Client nhận 200 dù proxy nhận 304 | Nhầm hai chặng HTTP | Proxy có thể phục vụ stored 200 đã được kiểm chứng |
-| Cache dùng response cũ dù có `no-store` | Bỏ qua restriction của cache | Tôn trọng cache directives |
-| Response 304 không có validator, có nhiều bản lưu | Ghép bừa với bản “gần nhất” | Áp dụng quy tắc xác định stored response của RFC 9111 |
-| Dùng byte body gzip nhưng báo Content-Encoding identity | Metadata không khớp dữ liệu được lưu | Giữ consistent representation metadata và body |
-| Tưởng vừa nhận 304 là Age = 0 | Bỏ qua các thông số tuổi HTTP cache | Tính freshness/age theo RFC 9111 |
-| Stored 200 bị cắt truyền nhưng vẫn dùng sau 304 | Xem 304 như cơ chế “chữa” content thiếu byte | Không thay thế kiểm tra message completeness |
+| Application displays blank after 304 | Replacing stored body with 304's body | **Preserve representation data** from valid stored response |
+| Cache keeps `max-age=60` despite 304 having `max-age=300` | Not updating stored metadata | Apply header field update rules |
+| Cache keeps both `max-age` values | Concatenating old/new fields indiscriminately | Replace field values properly per standard |
+| English JSON appears after revalidating Vietnamese copy | Selecting stored response by URL alone | Check `Vary` and selected representation |
+| Returning 200 from cache with no body | Storing only ETag without representation | Fetch full response or use proper HTTP cache |
+| Receiving 304 with `Content-Length: 16` and waiting for 16 bytes | Misreading body length of 304 | Status 304 mandates **no content** |
+| Client receives 200 even though proxy got 304 | Confusing two HTTP hops | Proxy can serve the validated stored 200 |
+| Cache reuses old response despite `no-store` | Ignoring cache restrictions | Obey cache directives |
+| 304 lacks validator while multiple stored copies exist | Merging blindly with the "latest" copy | Apply RFC 9111 stored response matching rules |
+| Serving gzip body bytes while claiming identity Content-Encoding | Metadata mismatches stored data | Keep representation metadata and body consistent |
+| Assuming receiving 304 sets Age = 0 | Ignoring HTTP cache age calculations | Compute freshness/age per RFC 9111 |
+| Truncated stored 200 still served after 304 | Treating 304 as a "fix" for missing bytes | Does not replace message completeness checks |
 
-**Quy trình chẩn đoán:** (1) xem request URI/method và các field lựa chọn; (2) kiểm tra ETag/Last-Modified từ stored response; (3) xác định `304` do origin hay cache gửi; (4) chọn đúng stored response; (5) kiểm tra metadata nào cập nhật; (6) xác nhận body cũ được giữ; (7) tính lại freshness và xét hạn chế cache; (8) kiểm tra status và content thực tế phục vụ client.
+**Diagnostic checklist:** (1) inspect request URI/method and selecting fields; (2) check ETag/Last-Modified from stored response; (3) determine whether `304` came from origin or cache; (4) select the exact stored response; (5) check which metadata fields update; (6) confirm old body is preserved; (7) recompute freshness and check cache restrictions; (8) verify actual status and content served to client.
 
-## 15. Bài tập tự kiểm tra có đáp án
+## 15. Self-check exercises with answers
 
-**Câu 1.** Vì sao `304 Not Modified` không mang JSON body nhưng ứng dụng vẫn có thể hiển thị JSON?
+**Question 1.** Why does `304 Not Modified` carry no JSON body, yet the application can still display JSON?
 
-**Đáp án:** Vì client/cache **đã lưu representation body** từ response trước. `304` xác thực bản đó và có thể cập nhật metadata; nội dung ứng dụng được lấy từ **stored response phù hợp**.
+**Answer:** Because the client/cache **already stored the representation body** from a prior response. `304` validates that copy and can update metadata; application content comes from the **appropriate stored response**.
 
-**Câu 2.** Cache có `200` với `Content-Length: 16` và body `{"title":"HTTP"}`. 304 chỉ trả `Date` và `Cache-Control` mới. Body sau khi ghép là gì?
+**Question 2.** A cache holds a `200` with `Content-Length: 16` and body `{"title":"HTTP"}`. `304` returns only new `Date` and `Cache-Control`. What is the body after combining?
 
-**Đáp án:** Vẫn là **16 byte** `{"title":"HTTP"}`; thay đổi metadata thích hợp, **không xóa body**.
+**Answer:** Still the **16 bytes** `{"title":"HTTP"}`; update appropriate metadata, **do not delete the body**.
 
-**Câu 3.** Stored response có `Cache-Control: max-age=60`, response `304` có `max-age=300`. Cache nên giữ đồng thời cả hai chỉ dẫn?
+**Question 3.** Stored response has `Cache-Control: max-age=60`, and the `304` response has `max-age=300`. Should the cache keep both directives at once?
 
-**Đáp án:** **Không.** Cache phải cập nhật các stored header fields theo RFC 9111; không nối bừa hai `max-age` vào cùng một chính sách.
+**Answer:** **No.** The cache must update stored header fields per RFC 9111; do not blindly concatenate two `max-age` values into one policy.
 
-**Câu 4.** Có hai biến thể của `/manual`: JSON tiếng Việt và HTML tiếng Anh. 304 xác thực ETag JSON tiếng Việt. Có thể cập nhật bản HTML tiếng Anh theo cùng 304 không?
+**Question 4.** There are two variants of `/manual`: Vietnamese JSON and English HTML. `304` validates the Vietnamese JSON ETag. Can the English HTML copy be updated from the same `304`?
 
-**Đáp án:** **Không tự động.** Cache phải chọn stored responses theo validator và các quy tắc lựa chọn, trong đó có `Vary`; không ghép chỉ dựa vào URI giống nhau.
+**Answer:** **Not automatically.** Caches must select stored responses according to validators and selection rules, including `Vary`; do not merge solely based on identical URIs.
 
-**Câu 5.** `304` có `Content-Length: 16` thì phải đọc thêm bao nhiêu byte response body?
+**Question 5.** If `304` has `Content-Length: 16`, how many extra bytes of response body must be read?
 
-**Đáp án:** **0 byte.** Field đó trong 304, khi được phép, mô tả độ dài của response `200 GET` tương ứng, không phải body hiện tại.
+**Answer:** **0 bytes.** That field in a `304`, when allowed, describes the length of the corresponding `200 GET` response, not the current body.
 
-**Câu 6.** Client giữ ETag nhưng đã xóa body. Origin trả `304`. Client có thể khôi phục JSON từ 304 không?
+**Question 6.** A client keeps the ETag yet deleted the body. Origin returns `304`. Can the client recover the JSON from `304`?
 
-**Đáp án:** Không. Cần một stored response phù hợp có content hoặc gửi `GET` không điều kiện để lấy full representation.
+**Answer:** No. You need an appropriate stored response with content or must send an unconditional `GET` to retrieve the full representation.
 
-**Câu 7.** Response 304 có `Date` mới. Có được tự đặt mọi stored response thành Age = 0 không?
+**Question 7.** A `304` response has a new `Date`. Can you automatically set Age = 0 on all stored responses?
 
-**Đáp án:** Không. Cần tính current age và freshness theo quy tắc HTTP caching; nhận `304` không phải lý do bỏ qua Age hay thông tin thời gian khác.
+**Answer:** No. Current age and freshness must be computed per HTTP caching rules; receiving `304` is no reason to ignore Age or other timing data.
 
-**Câu 8.** Client gửi `GET` thường đến proxy, proxy revalidate origin và nhận `304`. Client có thể nhận status nào?
+**Question 8.** A client sends a normal `GET` to a proxy; the proxy revalidates with origin and receives `304`. What status can the client receive?
 
-**Đáp án:** Có thể nhận **`200 OK` với content đã cache** sau khi proxy ghép metadata; client không nhất thiết nhìn thấy `304` trên chặng proxy–origin.
+**Answer:** It can receive **`200 OK` with cached content** after the proxy combines metadata; the client does not necessarily see `304` from the proxy–origin hop.
 
-**Câu 9.** `Vary: Accept-Language` có ảnh hưởng gì tới việc ghép metadata?
+**Question 9.** How does `Vary: Accept-Language` affect combining metadata?
 
-**Đáp án:** Nó giúp xác định request nào phù hợp với một stored response. Cache không được dùng bản tiếng Anh cho request tiếng Việt nếu điều kiện lựa chọn không thỏa mãn.
+**Answer:** It helps determine which requests match a stored response. A cache must not serve the English copy to a Vietnamese request if selection conditions are not met.
 
-**Câu 10.** `304` có strong ETag `"v3"`, nhưng cache chỉ có bản gắn `"v4"`. Có thể ghép metadata vào bản `v4`?
+**Question 10.** `304` has strong ETag `"v3"`, while the cache only has a copy tagged `"v4"`. Can metadata be combined into the `v4` copy?
 
-**Đáp án:** **Không.** Không có stored response được xác định đúng bằng validator phù hợp thì không được cập nhật một body bất kỳ.
+**Answer:** **No.** Without a stored response properly identified by a matching validator, you must not update an arbitrary body.
 
-**Câu 11.** `304` có thể làm thay đổi `Content-Type` hoặc `Vary` của stored response không?
+**Question 11.** Can `304` change `Content-Type` or `Vary` of a stored response?
 
-**Đáp án:** Các header fields có thể được cập nhật theo quy tắc HTTP caching khi 304 mang giá trị mới; nhưng phải giữ sự nhất quán của **representation body đã lưu** và các điều kiện lựa chọn response.
+**Answer:** Header fields may be updated per HTTP caching rules when `304` carries new values; however, consistency with the **stored representation body** and response selection conditions must be preserved.
 
-**Câu 12.** `200` với body 0 byte có được coi giống `304` với body không tồn tại không?
+**Question 12.** Should `200` with a 0-byte body be treated like `304` with no body?
 
-**Đáp án:** Không. `200` là response thông thường (có thể có content dài 0); `304` xác thực representation đã lưu và **không có response content**.
+**Answer:** No. `200` is a normal response (which may have 0-length content); `304` validates a stored representation and **has no response content**.
 
-**Câu 13.** Nếu body đã lưu là gzip và cache trả lại body đó, có được bỏ `Content-Encoding: gzip` mà không giải nén không?
+**Question 13.** If the stored body is gzipped and the cache serves that body, may it drop `Content-Encoding: gzip` without decompressing?
 
-**Đáp án:** Không. Metadata phải tương ứng với **byte representation đang phục vụ**. Muốn thay encoding phải chuyển đổi nội dung và metadata phù hợp.
+**Answer:** No. Metadata must correspond to the **representation bytes being served**. To change encoding, you must transform both content and metadata properly.
 
-**Câu 14.** Phép so ETag ở `If-None-Match` có phải luôn là strong comparison không?
+**Question 14.** Is ETag comparison in `If-None-Match` always strong comparison?
 
-**Đáp án:** Không. `If-None-Match` dùng **weak comparison**. Nhưng việc **chọn stored response để cập nhật sau `304`** vẫn phải tuân theo thuật toán RFC 9111, không phải cứ cùng URL thì ghép.
+**Answer:** No. `If-None-Match` uses **weak comparison**. Yet **selecting stored responses to update after `304`** must still follow the RFC 9111 algorithm, rather than merging simply by matching URLs.
 
-## Ghi nhớ
+## Key takeaways
 
-- Response **`304 Not Modified` không có body**. Việc tái sử dụng content phải dựa vào **stored response phù hợp** đã có trong cache.
-- Ghép 304 có **hai nhiệm vụ độc lập**: **chọn đúng stored response** rồi **cập nhật metadata** theo RFC 9111, trong khi **giữ representation body đã lưu**.
-- Những response fields như `Date`, `Cache-Control`, `ETag` và `Vary` có thể ảnh hưởng đến freshness, validator hoặc khả năng dùng lại stored response; không nối field một cách tùy tiện.
-- **`Content-Length` trong 304 không có nghĩa 304 gửi body**. Không tự thay body cũ bằng chuỗi rỗng, cũng không dùng body từ một biến thể khác.
-- **`Vary`, selected representation, Age và cache directives** vẫn phải được xét sau khi revalidation. `304` không tự làm mọi bản trong cache fresh.
-- Proxy có thể nhận **`304` từ origin** nhưng gửi **`200` với body đã lưu** tới client; hãy phân biệt chặng HTTP khi phân tích trace.
-- HTTP/1.1, HTTP/2 và HTTP/3 có cách framing khác nhau nhưng **ngữ nghĩa 304 và quy tắc HTTP caching không đổi**.
+- A **`304 Not Modified` response has no body**. Reusing content relies on an **appropriate stored response** already present in the cache.
+- Combining 304 involves **two distinct tasks**: **selecting the right stored response** and **updating metadata** per RFC 9111, while **preserving the stored representation body**.
+- Response fields like `Date`, `Cache-Control`, `ETag`, and `Vary` can affect freshness, validators, or stored response reusability; do not concatenate fields arbitrarily.
+- **`Content-Length` in 304 does not mean 304 sends a body**. Do not replace the old body with an empty string, and do not serve a body from a different variant.
+- **`Vary`, selected representation, Age, and cache directives** must still be evaluated after revalidation. `304` does not make every cached copy fresh automatically.
+- A proxy can receive **`304` from origin** while sending **`200` with stored body** to the client; distinguish HTTP hops when analyzing traces.
+- HTTP/1.1, HTTP/2, and HTTP/3 differ in framing, yet **304 semantics and HTTP caching rules remain unchanged**.
 
-### Tài liệu chuẩn
+### Authoritative references
 
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): §3 về lưu/đánh giá response và cập nhật header fields; §4.2 về freshness; §4.3 về validation, đặc biệt **§4.3.4 Updating Stored Responses upon Validation**.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `304 Not Modified`, `ETag`, `If-None-Match`, `If-Modified-Since` và các điều kiện request.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing, `Content-Length` và phân định response body.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): biểu diễn HTTP message bằng HEADERS/DATA frames và streams.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): §3 on storing/evaluating responses and updating header fields; §4.2 on freshness; §4.3 on validation, especially **§4.3.4 Updating Stored Responses upon Validation**.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `304 Not Modified`, `ETag`, `If-None-Match`, `If-Modified-Since`, and request conditions.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing, `Content-Length`, and response body delimitation.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): representing HTTP messages using HEADERS/DATA frames and streams.

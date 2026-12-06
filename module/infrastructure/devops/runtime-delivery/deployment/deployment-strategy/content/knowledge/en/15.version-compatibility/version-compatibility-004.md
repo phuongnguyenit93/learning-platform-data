@@ -1,68 +1,68 @@
-# Xử lý thay đổi định dạng cache, khóa cache và thời hạn dữ liệu
+# Handling Cache Format Changes, Cache Keys, and Data Expiration
 
-> **Chương:** Tương thích phiên bản  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Version Compatibility  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk level; practicing traffic shifting, health checks, release observation, ensuring data compatibility, and rollback on Kubernetes or cloud platforms.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt version của ứng dụng, version định dạng value trong cache và version của cache key.
-2. Nhận diện lỗi khi Pod phiên bản cũ và mới cùng đọc/ghi một cache namespace.
-3. Thiết kế cache key có namespace, tenant, scope và dimension đủ để tránh collision hoặc rò rỉ dữ liệu.
-4. Chọn chiến lược chuyển đổi định dạng: đọc tương thích, dual-read, dual-write có kiểm soát, namespace mới hoặc cold-cache migration.
-5. Xác định TTL, max staleness, eviction và thời điểm an toàn để xóa định dạng/key cũ.
-6. Lập kế hoạch invalidation, rollback và xử lý cache stampede trong lúc rollout.
-7. Kiểm thử tính tương thích của cache qua Rolling Update, Blue-Green và Canary.
+1. Distinguish application version, cache value format version, and cache key version.
+2. Identify failures when old and new Pod versions concurrently read and write to a shared cache namespace.
+3. Design cache keys with sufficient namespace, tenant, scope, and dimensions to prevent collisions or data leaks.
+4. Select a format transition strategy: compatible readers, dual-read, controlled dual-write, new namespace, or cold-cache migration.
+5. Determine TTL, max staleness, eviction, and safe timing to remove old formats and keys.
+6. Plan invalidation, rollback, and cache stampede mitigation during rollout.
+7. Test cache compatibility across Rolling Update, Blue-Green, and Canary deployments.
 
-## 1. Vì sao thay đổi cache có thể làm hỏng rollout?
+## 1. Why Can Cache Changes Break a Rollout?
 
-Cache thường được xem là dữ liệu tạm, nhưng nhiều hệ thống phụ thuộc vào nó để giảm tải database, giữ session, lưu kết quả tính toán, chống duplicate hoặc đồng bộ trạng thái giữa các service. Khi ứng dụng thay đổi cách serialize value, cấu trúc object, cache key hoặc TTL, các phiên bản cũ và mới có thể không còn hiểu cùng một dữ liệu.
+Caches are often treated as temporary data, yet many systems rely on them to reduce database load, store sessions, hold computed results, prevent duplicates, or synchronize state across services. When an application changes value serialization, object structure, cache keys, or TTL, old and new versions may no longer understand the same data.
 
-Ví dụ một API catalog đang lưu value:
+For example, a catalog API currently stores values as:
 
-`catalog:product:42` → JSON gồm `id`, `name`, `price_cents`.
+`catalog:product:42` → JSON with `id`, `name`, `price_cents`.
 
-Phiên bản mới thay đổi thành:
+The new version changes this to:
 
-`catalog:product:42` → JSON gồm `product_id`, `title`, `price`, `currency`.
+`catalog:product:42` → JSON with `product_id`, `title`, `price`, `currency`.
 
-Trong Rolling Update, Pod cũ và mới có thể cùng đọc/ghi key đó. Pod mới ghi cấu trúc mới; Pod cũ vẫn cố đọc trường name và price_cents. Hậu quả có thể là:
+During a Rolling Update, old and new Pods can read and write that same key concurrently. New Pods write the new structure; old Pods still attempt to read `name` and `price_cents`. Consequences can include:
 
-- Deserialize lỗi hoặc trả giá trị null.
-- Giá tiền bị hiểu sai đơn vị.
-- Cache entry bị ghi đè qua lại giữa hai format.
-- Một phiên bản liên tục miss cache vì key đã đổi.
-- Invalidation không xóa hết key cũ.
-- Dữ liệu cũ tồn tại lâu hơn thời gian rollback.
-- Cache miss đồng loạt làm database quá tải.
+- Deserialization errors or null values.
+- Price units being misinterpreted.
+- Cache entries being overwritten back and forth between formats.
+- One version continuously missing the cache because keys changed.
+- Invalidation failing to delete old keys.
+- Stale data outliving the rollback window.
+- Simultaneous cache misses overloading the database.
 
-**Cache là một hợp đồng giữa các phiên bản đang chạy.** Cần kiểm tra đồng thời ba phần: key, value format và expiration policy. Chỉ đổi serializer mà không đổi key namespace có thể khiến hai phiên bản ghi đè dữ liệu của nhau; chỉ đổi key mà không tính TTL có thể khiến dữ liệu cũ vẫn tồn tại ngoài dự kiến.
+**The cache is a contract between running versions.** You must examine all three parts simultaneously: key, value format, and expiration policy. Changing the serializer without changing the key namespace lets two versions overwrite each other's data; changing the key without accounting for TTL leaves old data around longer than expected.
 
-## 2. Phân biệt ba loại version
+## 2. Distinguishing Three Types of Versions
 
-### 2.1. Application version
+### 2.1. Application Version
 
-Version của ứng dụng định danh binary/image hoặc release đang chạy, ví dụ `catalog-api:v2.8.0`. Nó thay đổi khi phát hành code hoặc dependency.
+The application version identifies the running binary/image or release, such as `catalog-api:v2.8.0`. It changes whenever code or dependencies are released.
 
-Application version không tự cho biết cache value đang dùng format nào. Hai application version khác nhau có thể cùng đọc một cache schema; một application version cũng có thể hỗ trợ nhiều schema.
+Application version alone does not tell you which format a cache value uses. Two different application versions can read the same cache schema; one application version can also support multiple schemas.
 
-### 2.2. Cache key version
+### 2.2. Cache Key Version
 
-Key version là namespace hoặc prefix dùng để phân biệt nhóm key có semantics khác nhau.
+Key version is a namespace or prefix used to separate groups of keys with different semantics.
 
-Ví dụ:
+Example:
 
 `catalog:v1:product:42`  
 `catalog:v2:product:42`
 
-Key version giúp tách biệt entry cũ và mới khi cấu trúc, ý nghĩa hoặc dimension của key thay đổi. Nó tránh việc code mới đọc nhầm value cũ nếu value format không tương thích.
+Key versioning isolates old and new entries when key structure, meaning, or dimensions change. It prevents new code from misreading old values if value formats are incompatible.
 
-### 2.3. Cache value schema version
+### 2.3. Cache Value Schema Version
 
-Value schema version mô tả cấu trúc dữ liệu được serialize bên trong entry.
+Value schema version describes the structure of data serialized inside an entry.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -76,113 +76,113 @@ Ví dụ:
 }
 ```
 
-Schema version có thể nằm trong payload, envelope hoặc metadata riêng. Nó giúp reader xác định cách decode. Tuy nhiên, schema marker không tự tạo ra compatibility; code vẫn phải có decoder tương ứng.
+The schema version can live in the payload, an envelope, or separate metadata. It tells the reader how to decode the data. However, a schema marker does not create compatibility on its own; code must still implement the corresponding decoders.
 
-### 2.4. Vì sao phải quản lý riêng?
+### 2.4. Why Manage Them Separately?
 
-| Loại version | Thay đổi khi nào? | Câu hỏi cần trả lời |
+| Version Type | When Does It Change? | Question to Answer |
 |---|---|---|
-| Application version | Code/image được phát hành | Instance nào đang chạy code nào? |
-| Cache key version | Namespace hoặc ý nghĩa key thay đổi | Hai phiên bản có ghi vào cùng một key không? |
-| Cache value schema version | Cấu trúc/kiểu dữ liệu value thay đổi | Reader có decode được payload hiện tại không? |
+| Application version | Code/image is released | Which instance is running which code? |
+| Cache key version | Key namespace or meaning changes | Are two versions writing to the same key? |
+| Cache value schema version | Value structure/data type changes | Can readers decode the current payload? |
 
-Một release có thể giữ nguyên key version nhưng nâng value schema nếu reader tương thích ngược và việc ghi đè an toàn. Ngược lại, có thể cần đổi key version dù JSON schema gần như không đổi, chẳng hạn khi semantics của key bổ sung currency hoặc tenant scope.
+A release can keep the same key version while bumping the value schema if readers are backward-compatible and overwrites are safe. Conversely, you may need to bump the key version even when the JSON schema barely changes—for example, when key semantics add currency or tenant scope.
 
-## 3. Thiết kế cache key ổn định và an toàn
+## 3. Designing Stable and Safe Cache Keys
 
-### 3.1. Key phải chứa đủ dimension ảnh hưởng kết quả
+### 3.1. Keys Must Include All Dimensions Affecting Output
 
-Cache key cần đại diện cho mọi input có thể làm thay đổi kết quả. Với dữ liệu catalog, các dimension có thể gồm:
+A cache key must represent every input that can alter the result. For catalog data, dimensions may include:
 
-- Tenant hoặc organization.
+- Tenant or organization.
 - Product ID.
-- Locale/ngôn ngữ.
+- Locale/language.
 - Currency.
-- Region hoặc market.
-- User permission/visibility scope nếu kết quả phụ thuộc quyền.
-- API/query version nếu semantics thay đổi.
-- Feature variant nếu output phụ thuộc feature flag.
+- Region or market.
+- User permission/visibility scope if output depends on permissions.
+- API/query version if semantics change.
+- Feature variant if output depends on a feature flag.
 
-Ví dụ key thiếu tenant:
+Example key missing tenant:
 
 `product:42`
 
-Nếu product ID chỉ unique trong từng tenant, key này có thể trả dữ liệu tenant A cho tenant B. Key đầy đủ hơn:
+If product IDs are unique only within a tenant, this key can serve tenant A's data to tenant B. A more complete key:
 
 `catalog:v2:tenant:acme:product:42:locale:vi-VN:currency:VND`
 
-Không đưa toàn bộ query string tùy ý vào key mà không canonicalize. Thứ tự query parameter khác nhau có thể tạo nhiều key cho cùng một kết quả; ngược lại, bỏ một dimension quan trọng có thể tạo collision logic.
+Do not dump arbitrary query strings into a key without canonicalization. Different query parameter ordering can create multiple keys for the same result; conversely, omitting an important dimension causes logical collisions.
 
 ### 3.2. Canonicalization
 
-Trước khi hash hoặc ghép dimension, chuẩn hóa input:
+Before hashing or concatenating dimensions, normalize inputs:
 
-- Chuẩn hóa chữ hoa/thường theo semantics.
-- Sắp xếp query parameters nếu thứ tự không có ý nghĩa.
-- Chuẩn hóa số, đơn vị, timezone và locale.
-- Phân biệt giá trị thiếu với giá trị mặc định.
-- Chuẩn hóa null/empty nếu chúng có ý nghĩa khác nhau.
-- Chỉ đưa vào key những trường thực sự ảnh hưởng output.
+- Normalize casing per semantics.
+- Sort query parameters if order is insignificant.
+- Normalize numbers, units, timezones, and locales.
+- Distinguish missing values from default values.
+- Normalize null/empty if they have different meanings.
+- Include only fields that actually affect output.
 
-Ví dụ hai request:
+Example two requests:
 
 `?sort=price&region=vn`  
 `?region=vn&sort=price`
 
-Nếu thứ tự không có ý nghĩa, chúng nên tạo cùng cache key sau canonicalization.
+If order has no meaning, they should produce the same cache key after canonicalization.
 
-### 3.3. Không để lộ dữ liệu nhạy cảm trong key
+### 3.3. Do Not Expose Sensitive Data in Keys
 
-Không đưa email, số điện thoại, access token hoặc thông tin cá nhân trực tiếp vào cache key nếu không cần thiết. Log key có thể vô tình làm lộ dữ liệu.
+Avoid placing emails, phone numbers, access tokens, or personal information directly in cache keys unless strictly necessary. Key logging can inadvertently leak data.
 
-Nếu cần phân biệt theo identity, dùng ID nội bộ hoặc hash có kiểm soát. Hash không phải biện pháp mã hóa và vẫn có thể bị dò nếu input có miền giá trị nhỏ; không dùng nó để thay thế quyền truy cập.
+If you need identity differentiation, use internal IDs or controlled hashes. Hashing is not encryption and can still be brute-forced over small input domains; never use it to replace access control.
 
-### 3.4. Namespace theo môi trường và service
+### 3.4. Namespace by Environment and Service
 
-Các môi trường dev, staging và production không nên vô tình dùng chung namespace cache. Có thể dùng prefix:
+Dev, staging, and production environments must never accidentally share a cache namespace. Use prefixes:
 
 `prod:catalog:v2:tenant:...`  
 `staging:catalog:v2:tenant:...`
 
-Với cache dùng chung nhiều service, thêm service/domain prefix để tránh collision:
+When multiple services share a cache, add a service/domain prefix to avoid collisions:
 
 `prod:catalog-api:v2:product:42`  
 `prod:pricing:v1:product:42`
 
-Không dùng tên môi trường làm cơ chế bảo mật duy nhất. Phân tách network, credential và ACL vẫn cần thiết.
+Do not rely on environment names as the sole security boundary. Network isolation, separate credentials, and ACLs remain necessary.
 
-### 3.5. Key version nên thay đổi khi semantics thay đổi
+### 3.5. Bump Key Version When Semantics Change
 
-Đổi key version khi:
+Change the key version when:
 
-- Value format không tương thích với reader cũ.
-- Key bổ sung dimension mới như tenant, currency hoặc permission scope.
-- Cùng một key trước đây đại diện cho dữ liệu khác về semantics.
-- Cách tính kết quả thay đổi khiến entry cũ không còn đúng.
-- Cần tách cohort Canary khỏi stable để tránh cache contamination.
-- Muốn chuyển dần sang namespace mới mà không ghi đè namespace cũ.
+- The value format is incompatible with old readers.
+- The key adds new dimensions such as tenant, currency, or permission scope.
+- The same key previously represented semantically different data.
+- Result calculation logic changes so old entries are no longer valid.
+- Canary cohorts must be separated from stable to avoid cache contamination.
+- You want a gradual cutover to a new namespace without overwriting the old namespace.
 
-Không nhất thiết tăng key version chỉ vì mọi lần deploy. Version key phản ánh hợp đồng cache, không phải số lần build.
+Do not bump the key version on every deploy. Key versions reflect the cache contract, not build numbers.
 
-## 4. Thiết kế value format có khả năng tiến hóa
+## 4. Designing Evolvable Value Formats
 
-### 4.1. Ưu tiên thay đổi tương thích
+### 4.1. Prefer Compatible Changes
 
-Một format có khả năng tiến hóa nên ưu tiên:
+An evolvable format should favor:
 
-- Thêm field optional với default rõ ràng.
-- Reader bỏ qua field không biết nếu serialization format cho phép.
-- Giữ nguyên ý nghĩa và đơn vị của field hiện hữu.
-- Không tái sử dụng tên field cũ cho ý nghĩa mới.
-- Không đổi kiểu dữ liệu đột ngột.
-- Có schema/version marker nếu nhiều format cùng tồn tại.
-- Có decoder cho các version còn nằm trong cửa sổ hỗ trợ.
+- Adding optional fields with explicit defaults.
+- Readers ignoring unknown fields when the serialization format allows.
+- Keeping the meaning and units of existing fields unchanged.
+- Never reusing old field names for new meanings.
+- Avoiding abrupt data type changes.
+- Including schema/version markers when multiple formats coexist.
+- Maintaining decoders for all versions still within the support window.
 
-Ví dụ, thêm `currency` là thay đổi có thể tương thích nếu reader cũ bỏ qua field này và `price_cents` vẫn giữ nguyên ý nghĩa. Đổi `price_cents` thành `price` nhưng đổi đơn vị từ minor unit sang decimal currency là thay đổi semantics; cần migration hoặc namespace mới.
+For example, adding `currency` can be compatible if old readers ignore it and `price_cents` keeps its meaning. Renaming `price_cents` to `price` while switching from minor units to decimal currency is a semantic change; it requires a migration or a new namespace.
 
-### 4.2. Dùng envelope cho cache value
+### 4.2. Using an Envelope for Cache Values
 
-Có thể bọc payload bằng metadata:
+Payloads can be wrapped with metadata:
 
 ```json
 {
@@ -200,59 +200,59 @@ Có thể bọc payload bằng metadata:
 }
 ```
 
-Envelope giúp quan sát version, thời điểm tạo và nguồn dữ liệu. Không cần đưa mọi metadata vào từng entry nếu chi phí lớn; chọn thông tin cần thiết để debug và migration.
+An envelope makes version, creation time, and data source observable. You do not need to put every metadata field into every entry if overhead is large; pick what is necessary for debugging and migration.
 
-Timestamp trong payload không thay thế TTL của cache engine. TTL quyết định entry bị expire/evict theo cơ chế lưu trữ; created_at chỉ là metadata để ứng dụng đánh giá tuổi dữ liệu hoặc freshness.
+Timestamps in payloads do not replace the cache engine's TTL. TTL controls when the storage layer expires/evicts entries; `created_at` is merely application metadata to judge data age or freshness.
 
-### 4.3. Deserialize phải kiểm tra version
+### 4.3. Deserialization Must Check Version
 
-Reader nên:
+Readers should:
 
-1. Parse envelope.
-2. Kiểm tra schema version.
-3. Chọn decoder tương ứng.
-4. Validate field bắt buộc, range và đơn vị.
-5. Từ chối payload không hợp lệ.
-6. Ghi metric/log theo lý do decode fail.
-7. Xử lý cache miss/rebuild theo policy.
+1. Parse the envelope.
+2. Inspect the schema version.
+3. Select the matching decoder.
+4. Validate required fields, bounds, and units.
+5. Reject invalid payloads.
+6. Emit metrics/logs by decode failure reason.
+7. Handle cache miss/rebuild according to policy.
 
-Không nên catch mọi exception rồi trả object rỗng như thể cache hợp lệ. Cách đó che giấu incompatibility và có thể đưa dữ liệu sai vào nghiệp vụ.
+Do not catch all exceptions and return an empty object as though the cache hit were valid. That hides incompatibilities and injects bad data into business logic.
 
-### 4.4. Compression và serializer cũng là format
+### 4.4. Compression and Serializers Are Also Part of the Format
 
-Thay đổi cache format không chỉ là đổi JSON field. Cần tính cả:
+Cache format changes go beyond JSON fields. Account for:
 
-- JSON, MessagePack, Protobuf, Avro hoặc serializer riêng.
-- Compression algorithm và header.
+- JSON, MessagePack, Protobuf, Avro, or custom serializers.
+- Compression algorithms and headers.
 - Character encoding.
-- Endianness/number representation nếu dùng binary format.
-- Encryption envelope và key rotation.
-- Null handling, enum encoding và timestamp precision.
+- Endianness/numeric representation in binary formats.
+- Encryption envelopes and key rotation.
+- Null handling, enum encoding, and timestamp precision.
 
-Nếu code mới không thể decode payload cũ, cần giữ decoder cũ trong thời gian cần thiết hoặc tách namespace.
+If new code cannot decode old payloads, retain the old decoder as long as needed or separate namespaces.
 
-## 5. Chiến lược chuyển đổi cache format
+## 5. Cache Format Transition Strategies
 
-Không có một chiến lược phù hợp cho mọi trường hợp. Chọn theo khả năng tương thích, dung lượng cache, chi phí rebuild và mức độ quan trọng của cache hit.
+No single strategy fits every case. Choose based on compatibility, cache size, rebuild cost, and how critical cache hit rate is.
 
-### 5.1. Reader mới đọc được cả format cũ và mới
+### 5.1. New Readers Read Both Old and New Formats
 
-Đây thường là cách chuyển đổi ít gián đoạn khi có thể duy trì tương thích.
+This is usually the least disruptive transition when compatibility can be maintained.
 
-Trình tự:
+Sequence:
 
-1. Phát hành reader có thể decode v1 và v2.
-2. Giữ writer ở format v1 trong lúc reader mới lan rộng.
-3. Xác nhận toàn bộ instance cần thiết đã hỗ trợ cả hai.
-4. Chuyển writer sang v2.
-5. Theo dõi decode error và cache hit.
-6. Chỉ bỏ decoder v1 sau khi không còn entry v1 và hết cửa sổ rollback.
+1. Release readers able to decode both v1 and v2.
+2. Keep writers on v1 while the new reader rolls out across instances.
+3. Confirm all required instances support both formats.
+4. Switch writers to v2.
+5. Monitor decode errors and cache hit rate.
+6. Remove the v1 decoder only after no v1 entries remain and the rollback window has closed.
 
-Ưu điểm là không cần xóa cache ngay. Hạn chế là code phải duy trì nhiều decoder trong một khoảng thời gian.
+The benefit is avoiding an immediate cache wipe. The trade-off is maintaining multiple decoders in code for a period of time.
 
-### 5.2. Dual-read: đọc mới trước, fallback sang cũ
+### 5.2. Dual-Read: Read New First, Fall Back to Old
 
-Khi key namespace thay đổi, reader có thể ưu tiên key mới rồi fallback key cũ:
+When key namespaces change, readers can prioritize the new key and fall back to the old key:
 
 ```text
 value = cache.get(new_key)
@@ -268,362 +268,362 @@ if value is missing:
     cache.set(new_key, encode_v2(value), ttl = new_ttl)
 ```
 
-Cần chú ý:
+Watch out for:
 
-- Chỉ fallback sang old key nếu old format vẫn được hiểu và semantics còn đúng.
-- Không ghi new key từ legacy value nếu conversion không đầy đủ hoặc thiếu dimension.
-- Đặt TTL cho new key theo freshness của source, không tự gia hạn vô hạn dữ liệu cũ.
-- Theo dõi tỷ lệ hit new key, fallback old key và rebuild.
-- Có kế hoạch dừng đọc old key sau khi migration hoàn tất.
+- Fall back to the old key only if the old format is still understood and semantics remain valid.
+- Do not populate the new key from a legacy value if conversion is incomplete or missing dimensions.
+- Set the new key's TTL based on source freshness rather than indefinitely extending old data's lifetime.
+- Track hit rates for new keys, old-key fallbacks, and rebuilds.
+- Plan to stop reading the old key once migration is complete.
 
-### 5.3. Dual-write: ghi cả key cũ và mới
+### 5.3. Dual-Write: Write Both Old and New Keys
 
-Dual-write có thể cần thiết khi old và new application instances cùng chạy trong Rolling Update:
+Dual-write may be needed when old and new application instances run together during a Rolling Update:
 
-- New writer ghi format mới cho reader mới.
-- Đồng thời duy trì old key/format để reader cũ vẫn hoạt động.
+- New writers write the new format for new readers.
+- Simultaneously maintain old keys/formats so old readers keep working.
 
-Tuy nhiên, dual-write có rủi ro:
+However, dual-write carries risks:
 
-- Hai lần ghi không nguyên tử; một lần thành công, một lần thất bại.
-- Hai format có thể chứa giá trị khác nhau.
-- Invalidation chỉ xóa một namespace.
-- Tăng write amplification và chi phí cache.
-- Old writer có thể ghi đè dữ liệu cũ sau new writer.
-- Retry có thể đảo thứ tự cập nhật.
+- Two writes are non-atomic; one may succeed while the other fails.
+- The two formats can hold divergent values.
+- Invalidation may delete only one namespace.
+- Increases write amplification and cache cost.
+- Old writers can overwrite newer data with stale data after a new writer writes.
+- Retries can invert update order.
 
-Chỉ dual-write khi có quy tắc xác định nguồn chân lý, thứ tự ghi, xử lý partial failure và idempotency. Nếu cache chỉ là bản sao có thể rebuild, thường có thể tránh dual-write bằng reader tương thích và namespace mới.
+Use dual-write only when you have rules for source of truth, write ordering, partial-failure handling, and idempotency. If the cache is purely rebuildable derived data, you can usually avoid dual-write by using compatible readers and a new namespace.
 
-### 5.4. Namespace mới và cold cache
+### 5.4. New Namespace and Cold Cache
 
-Nếu format mới không tương thích và việc convert không đáng tin cậy, tạo key namespace mới:
+If the new format is incompatible and conversion is unreliable, create a new key namespace:
 
 `catalog:v1:product:42`  
 `catalog:v2:product:42`
 
-Code mới chỉ đọc/ghi v2; code cũ tiếp tục dùng v1 trong thời gian coexistence. Cache v2 sẽ cold lúc đầu, nên cần:
+New code reads/writes only v2; old code continues using v1 during coexistence. The v2 cache starts cold, so you must:
 
-- Ước lượng database capacity cho cache miss.
-- Warm-up theo batch có rate limit.
-- Jitter TTL để tránh expiration đồng loạt.
-- Theo dõi hit ratio, source latency và queue backlog.
-- Không xóa v1 cho đến khi không còn reader cũ và rollback window kết thúc.
+- Estimate database capacity for cache misses.
+- Warm up in rate-limited batches.
+- Jitter TTLs to prevent simultaneous expirations.
+- Monitor hit ratios, source latency, and queue backlogs.
+- Avoid deleting v1 until no old readers remain and the rollback window closes.
 
-Namespace mới giảm nguy cơ đọc nhầm format nhưng không tự giải quyết quá tải do cold cache.
+A new namespace reduces the risk of misreading formats, but does not by itself prevent cold-cache overload.
 
-### 5.5. Chọn chiến lược
+### 5.5. Choosing a Strategy
 
-| Điều kiện | Chiến lược phù hợp | Rủi ro chính |
+| Condition | Suitable Strategy | Primary Risk |
 |---|---|---|
-| Format mới tương thích ngược | Reader mới hỗ trợ v1/v2, chuyển writer sau | Duy trì nhiều decoder |
-| Key thay đổi, conversion rõ ràng | Dual-read và backfill on-read | Tăng latency ở lần fallback |
-| Old reader vẫn cần dữ liệu trong rollout | Dual-write có kiểm soát hoặc giữ old namespace | Partial write và stale overwrite |
-| Format không thể chuyển đổi an toàn | Namespace mới, cold cache | Cache miss và tải source |
-| Cache có thể rebuild nhanh | Xóa/đổi namespace có kế hoạch | Stampede và tăng tải database |
-| Cache chứa session hoặc workflow state | Migration tương thích, không flush tùy tiện | Mất session hoặc trạng thái nghiệp vụ |
+| New format is backward-compatible | New readers support v1/v2; switch writers later | Maintaining multiple decoders |
+| Keys change, conversion is well-defined | Dual-read and backfill on read | Extra latency on fallback reads |
+| Old readers still need data during rollout | Controlled dual-write or keep old namespace | Partial writes and stale overwrites |
+| Format cannot be converted safely | New namespace, cold cache | Cache misses and source load |
+| Cache can rebuild quickly | Planned namespace switch/cleanup | Stampede and increased database load |
+| Cache holds session or workflow state | Compatible migration, never flush arbitrarily | Loss of sessions or business state |
 
-## 6. TTL, freshness và thời hạn hỗ trợ format
+## 6. TTL, Freshness, and Format Support Windows
 
-### 6.1. TTL không chỉ là con số để giảm dung lượng
+### 6.1. TTL Is Not Just a Number to Save Space
 
-TTL (time to live) là thời gian một cache entry được phép tồn tại trước khi hết hạn theo cache engine. TTL ảnh hưởng:
+TTL (time to live) is how long the cache engine allows an entry to persist before expiring. TTL affects:
 
-- Độ mới của dữ liệu.
-- Tỷ lệ cache hit.
-- Tải lên database hoặc upstream.
-- Thời gian entry format cũ còn tồn tại.
-- Thời gian cần duy trì decoder cũ.
-- Khả năng rollback.
+- Data freshness.
+- Cache hit rate.
+- Load on the database or upstream.
+- How long old-format entries remain alive.
+- How long old decoders must be maintained.
+- Rollback feasibility.
 
-TTL không nhất thiết đảm bảo dữ liệu chính xác đến từng giây. Một entry có thể bị xóa sớm do eviction; cũng có thể tồn tại lâu hơn mong muốn nếu ứng dụng refresh TTL mỗi lần đọc.
+TTL does not guarantee second-level precision. Entries may be removed early by eviction, or live longer than expected if the application refreshes TTL on every read.
 
-### 6.2. Phân biệt TTL, freshness và max staleness
+### 6.2. Distinguishing TTL, Freshness, and Max Staleness
 
-- **TTL:** thời hạn cache engine giữ entry.
-- **Freshness window:** thời gian ứng dụng coi dữ liệu là đủ mới để dùng.
-- **Max staleness:** tuổi dữ liệu cũ tối đa có thể chấp nhận trước khi phải refresh hoặc từ chối.
-- **Refresh interval:** tần suất ứng dụng chủ động làm mới.
-- **Retention window:** thời gian cần giữ một version/schema/namespace để reader hoặc rollback còn hỗ trợ.
+- **TTL:** duration the cache engine keeps an entry.
+- **Freshness window:** duration for which the application considers data fresh enough to use.
+- **Max staleness:** maximum acceptable age of stale data before it must be refreshed or rejected.
+- **Refresh interval:** how frequently the application proactively refreshes entries.
+- **Retention window:** duration a version/schema/namespace must be retained so readers or rollbacks remain supported.
 
-Các khái niệm có liên quan nhưng không thay thế nhau. Ví dụ cache TTL 1 giờ không có nghĩa nghiệp vụ chấp nhận dữ liệu cũ 1 giờ; ứng dụng có thể cần refresh sớm hơn.
+These concepts are related but not interchangeable. For instance, a 1-hour cache TTL does not mean the business accepts 1-hour-old data; the application may need to refresh sooner.
 
-### 6.3. TTL tuyệt đối và sliding expiration
+### 6.3. Absolute TTL vs. Sliding Expiration
 
-| Loại | Cách hoạt động | Khi phù hợp | Rủi ro |
+| Type | How It Works | When Appropriate | Risk |
 |---|---|---|---|
-| Absolute TTL | Hết hạn sau khoảng thời gian kể từ lúc ghi | Dữ liệu cần freshness giới hạn | Key nóng vẫn hết hạn và cần rebuild |
-| Sliding TTL | Mỗi lần truy cập có thể gia hạn thời hạn | Session hoặc dữ liệu cần tồn tại khi còn hoạt động | Key nóng có thể tồn tại rất lâu |
-| TTL theo loại dữ liệu | Mỗi nhóm entry có thời hạn riêng | Catalog, pricing, profile, session khác nhau | Cần quản trị policy |
-| Không TTL | Entry tồn tại đến khi xóa/evict | Chỉ khi có invalidation/retention rõ | Dễ giữ format cũ hoặc dữ liệu lỗi vô hạn |
+| Absolute TTL | Expires fixed time after write | Data requiring bounded freshness | Hot keys still expire and need rebuild |
+| Sliding TTL | Each access can extend expiration | Sessions or active-only data | Hot keys can live indefinitely |
+| Data-type-specific TTL | Each entry group has its own duration | Different needs for catalog, pricing, profile, session | Requires policy governance |
+| No TTL | Entries persist until deleted/evicted | Only with explicit invalidation/retention | Easily traps old formats or corrupt data forever |
 
-Không dùng sliding TTL cho dữ liệu cần tự hết hạn sau một mốc nghiệp vụ cố định nếu mỗi lần đọc có thể kéo dài hiệu lực ngoài ý muốn.
+Avoid sliding TTL for data that must expire after a fixed business deadline if reads can unintentionally prolong its validity.
 
-### 6.4. TTL và cửa sổ rollback
+### 6.4. TTL and Rollback Windows
 
-Giả sử:
+Suppose:
 
-- Cache format v1 có TTL tối đa 24 giờ.
-- Rollout v2 mất 2 giờ.
-- Rollback cần thêm 30 phút để hoàn tất.
-- Có thể còn request/worker đang chạy và cache refresh trễ.
+- Cache format v1 has a maximum TTL of 24 hours.
+- The v2 rollout takes 2 hours.
+- Rollback takes another 30 minutes to complete.
+- In-flight requests/workers may still trigger late cache refreshes.
 
-Không nên xóa decoder v1 ngay sau khi 100% traffic chuyển sang v2. Cần đợi ít nhất thời gian entry v1 có thể còn sống, cộng thêm propagation/processing margin và cửa sổ rollback đã định nghĩa. Nếu old namespace có sliding TTL, entry có thể không tự hết hạn như dự tính.
+Do not remove the v1 decoder right after 100% of traffic moves to v2. Wait at least as long as v1 entries can stay alive, plus propagation/processing margin and the defined rollback window. If the old namespace uses sliding TTL, entries may not expire on schedule.
 
-Quy tắc thực hành: chỉ bỏ hỗ trợ format cũ khi đã chứng minh không còn writer/reader cũ, không còn entry cần đọc và rollback về code cũ không còn nằm trong kế hoạch.
+Rule of thumb: drop support for an old format only after proving no old writers/readers remain, no entries need reading, and rollback to old code is no longer planned.
 
-### 6.5. TTL jitter và expiration storm
+### 6.5. TTL Jitter and Expiration Storms
 
-Nếu hàng triệu key cùng được tạo trong một đợt với TTL đúng 1 giờ, chúng có thể hết hạn gần như đồng thời. Điều này tạo cache miss spike và làm database quá tải.
+If millions of keys are populated together with an exact 1-hour TTL, they can expire almost simultaneously, causing a cache miss spike and overloading the database.
 
-Có thể thêm jitter:
+Add jitter:
 
 ```text
 effective_ttl = base_ttl + random(0, jitter_window)
 cache.set(key, value, ttl = effective_ttl)
 ```
 
-Jitter chỉ áp dụng khi semantics cho phép thời hạn biến thiên. Không dùng để kéo dài dữ liệu vượt quá max staleness hoặc thời hạn bảo mật.
+Apply jitter only when semantics permit variable lifetimes. Never extend data past max staleness or security expirations.
 
-## 7. Invalidation khi thay đổi key hoặc format
+## 7. Invalidation When Keys or Formats Change
 
-### 7.1. Invalidation phải biết tất cả namespace
+### 7.1. Invalidation Must Know About Every Namespace
 
-Nếu một product đổi giá, hệ thống có thể cần invalidation cho:
+If a product's price changes, the system may need to invalidate:
 
 - `catalog:v1:product:42`
 - `catalog:v2:product:42`
-- Key theo locale/currency/tenant.
-- Aggregate/list/search cache có chứa product đó.
-- Cache ở CDN, application memory hoặc service khác.
+- Locale/currency/tenant-scoped keys.
+- Aggregate/list/search caches containing that product.
+- Caches in CDNs, application memory, or other services.
 
-Nếu chỉ xóa key mới, old Pod có thể tiếp tục đọc dữ liệu cũ. Nếu chỉ xóa key cũ, new Pod có thể giữ stale entry trong namespace mới.
+Deleting only the new key leaves old Pods reading stale data. Deleting only the old key leaves new Pods serving stale entries from the new namespace.
 
-### 7.2. Invalidation theo event
+### 7.2. Event-Driven Invalidation
 
-Một mô hình phổ biến:
+A common pattern:
 
-1. Transaction cập nhật source of truth.
-2. Ghi event invalidation vào outbox cùng transaction.
-3. Consumer nhận event và xóa/đánh dấu stale các key liên quan.
-4. Consumer xử lý idempotent để event duplicate không gây hại.
-5. Retry/DLQ xử lý lỗi và có reconciliation định kỳ.
+1. Transaction updates the source of truth.
+2. Write an invalidation event to an outbox in the same transaction.
+3. Consumers receive the event and delete/mark stale all relevant keys.
+4. Consumers act idempotently so duplicate events are harmless.
+5. Retries/DLQs handle failures, backed by periodic reconciliation.
 
-Không phát event invalidation trước khi transaction source of truth commit nếu event có thể làm cache xóa rồi được refill từ dữ liệu cũ.
+Do not emit an invalidation event before the source-of-truth transaction commits if the event could cause the cache to be cleared and refilled with old data.
 
-### 7.3. Versioned namespace thay cho xóa hàng loạt
+### 7.3. Versioned Namespaces Instead of Mass Deletion
 
-Khi thay đổi semantics lớn, tăng namespace key version có thể đơn giản hơn việc tìm và xóa từng key:
+For major semantic changes, incrementing the namespace key version can be simpler than locating and deleting individual keys:
 
-- Old app đọc `catalog:v1:*`.
-- New app đọc `catalog:v2:*`.
-- Khi cutover xong và hết retention window, dọn `v1`.
+- Old apps read `catalog:v1:*`.
+- New apps read `catalog:v2:*`.
+- After cutover and the retention window end, clean up `v1`.
 
-Tuy nhiên, namespace mới không tự invalidation các cache phụ thuộc khác. Cần lập bản đồ cache graph và xử lý downstream/CDN/application cache tương ứng.
+However, a new namespace does not automatically invalidate dependent caches. Map your cache graph and handle downstream/CDN/application caches accordingly.
 
-### 7.4. Xóa key an toàn trong Redis
+### 7.4. Safely Deleting Keys in Redis
 
-Với Redis lớn, tránh dùng lệnh quét toàn bộ key đồng bộ như `KEYS pattern` trên production vì có thể chặn server. Dùng `SCAN` theo batch và `UNLINK` khi phù hợp để giải phóng bất đồng bộ; vẫn cần giới hạn tốc độ và theo dõi tải.
+On large Redis instances, avoid synchronous full-scan commands like `KEYS pattern` in production as they can block the server. Use batched `SCAN` and `UNLINK` where appropriate for asynchronous freeing; still rate-limit and monitor load.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```bash
 redis-cli --scan --pattern 'prod:catalog:v1:*' | head -n 100
 redis-cli UNLINK 'prod:catalog:v1:product:42'
 ```
 
-Lệnh trên chỉ minh họa thao tác với một số key; không pipe toàn bộ namespace vào một lần xóa thiếu kiểm soát. Trong production, dùng script/job có batch size, rate limit, checkpoint và xác nhận pattern chính xác.
+These commands only illustrate operating on a sample of keys; do not pipe an entire namespace into an uncontrolled deletion. In production, use a script/job with batch size, rate limits, checkpoints, and verified exact patterns.
 
-## 8. Rollout khi Pod cũ và mới cùng chạy
+## 8. Rollout When Old and New Pods Run Concurrently
 
-### 8.1. Compatibility matrix
+### 8.1. Compatibility Matrix
 
-Trước khi deploy, lập ma trận:
+Before deploying, build a matrix:
 
-| Writer | Reader cũ | Reader mới | An toàn? |
+| Writer | Old Reader | New Reader | Safe? |
 |---|---|---|---|
 | Writer v1 | Format v1 | Format v1 | Baseline |
-| Writer v1 | Đọc v1 | Đọc v1 | Có nếu decoder mới hỗ trợ |
-| Writer v2 | Không hiểu v2 | Đọc v2 | Không an toàn khi Pod cũ còn đọc cùng key |
-| Writer v2 dual-write | Đọc v1 | Đọc v2 | Chỉ an toàn nếu dual-write nhất quán |
-| Namespace v2 riêng | Old Pod đọc v1 | New Pod đọc v2 | Giảm collision, cần kiểm soát cold cache |
+| Writer v1 | Reads v1 | Reads v1 | Yes if new decoder supports it |
+| Writer v2 | Cannot understand v2 | Reads v2 | Unsafe while old Pods read the same key |
+| Writer v2 dual-write | Reads v1 | Reads v2 | Safe only if dual-writes are consistent |
+| Separate v2 namespace | Old Pods read v1 | New Pods read v2 | Reduces collisions; requires cold-cache control |
 
-Điền ma trận theo implementation thật. Không coi hai writer là tương thích chỉ vì payload đều là JSON.
+Populate the matrix based on actual implementation. Never treat two writers as compatible just because both payloads are JSON.
 
 ### 8.2. Rolling Update
 
-Trong Rolling Update, Pod cũ và mới thường coexist. Quy trình an toàn:
+During a Rolling Update, old and new Pods typically coexist. Safe sequence:
 
-1. Phát hành reader mới hiểu cả cache format cũ và mới.
-2. Chờ toàn bộ Pod cần thiết chạy reader tương thích.
-3. Chuyển writer sang format mới hoặc namespace mới.
-4. Theo dõi decode error, hit ratio, source load và stale reads.
-5. Đợi entry cũ hết TTL/retention và hết cửa sổ rollback.
-6. Phát hành bản dọn decoder/key cũ sau đó.
+1. Release new readers that understand both old and new cache formats.
+2. Wait until all necessary Pods run compatible readers.
+3. Switch writers to the new format or new namespace.
+4. Monitor decode errors, hit ratios, source load, and stale reads.
+5. Wait for old entries to pass TTL/retention and for the rollback window to close.
+6. Release cleanup to remove old decoders/keys afterward.
 
-Nếu format mới không thể đọc bởi code cũ, không để old và new writer dùng chung key namespace trong giai đoạn coexistence.
+If the new format cannot be read by old code, never let old and new writers share a key namespace during coexistence.
 
 ### 8.3. Blue-Green
 
-Blue và Green có thể chạy đồng thời sau cùng một cache cluster. Vì vậy Blue-Green không tự cô lập cache.
+Blue and Green may run concurrently against the same cache cluster. Thus Blue-Green does not automatically isolate caches.
 
-Các lựa chọn:
+Options:
 
-- Dùng namespace v1/v2 riêng để tránh collision.
-- Cho Green đọc v1 và ghi v2 trong giai đoạn kiểm chứng.
-- Chuyển traffic sau khi smoke test và cache warm-up đạt.
-- Giữ Blue có khả năng rollback trong thời gian dữ liệu vẫn tương thích.
-- Không xóa v1 cho đến khi Blue không còn cần và rollback window kết thúc.
+- Use separate v1/v2 namespaces to prevent collisions.
+- Let Green read v1 and write v2 during verification.
+- Shift traffic after smoke tests and cache warm-up succeed.
+- Keep Blue rollback-ready while data remains compatible.
+- Do not delete v1 until Blue is no longer needed and the rollback window closes.
 
-Nếu Blue và Green chia sẻ session cache, phải bảo đảm session schema tương thích hoặc có migration riêng.
+If Blue and Green share a session cache, ensure the session schema is compatible or run a dedicated migration.
 
 ### 8.4. Canary
 
-Canary có thể nhận một phần traffic trong khi stable vẫn dùng phần lớn traffic. Cần quyết định:
+Canary receives a slice of traffic while stable handles the majority. Decide:
 
-- Canary dùng cùng key namespace hay namespace riêng?
-- Stable có thể đọc value do Canary ghi không?
-- Canary có ghi cache ảnh hưởng stable không?
-- Cache hit/miss có được gắn nhãn theo version/cohort?
-- Rollback có cần xóa key do Canary tạo không?
+- Does Canary use the same key namespace or a separate one?
+- Can stable read values written by Canary?
+- Will Canary cache writes affect stable?
+- Are cache hits/misses tagged by version/cohort?
+- Will rollback need to delete keys created by Canary?
 
-Nếu Canary ghi format mới vào key dùng chung mà stable không hiểu, chỉ 1% traffic vẫn có thể làm hỏng request của stable. Phần trăm Canary nhỏ không giới hạn blast radius khi shared cache bị ghi dữ liệu không tương thích.
+If Canary writes an incompatible new format to a shared key that stable cannot understand, even 1% traffic can break stable requests. A small Canary percentage does not limit blast radius when a shared cache is polluted with incompatible data.
 
-## 9. Cache stampede, cold cache và tải lên source of truth
+## 9. Cache Stampedes, Cold Cache, and Source-of-Truth Load
 
-### 9.1. Cache stampede
+### 9.1. Cache Stampede
 
-Khi nhiều request cùng miss một key nóng, chúng có thể đồng thời truy vấn database/upstream để rebuild. Trong migration namespace mới, điều này dễ xảy ra vì cache v2 ban đầu trống.
+When many requests miss a hot key simultaneously, they can concurrently query the database/upstream to rebuild it. During a new-namespace migration, this is likely because the v2 cache starts empty.
 
-Biện pháp:
+Mitigations:
 
-- Single-flight/request coalescing theo key.
-- Distributed lock có timeout và fencing/token nếu cần.
-- Stale-while-revalidate cho dữ liệu có thể dùng stale trong giới hạn.
-- Warm-up theo batch có rate limit.
+- Per-key single-flight / request coalescing.
+- Distributed locks with timeouts and fencing tokens if needed.
+- Stale-while-revalidate for data that tolerates bounded staleness.
+- Rate-limited batch warm-up.
 - TTL jitter.
-- Giới hạn concurrency và queue rebuild.
-- Circuit breaker và fallback có kiểm soát.
+- Concurrency limits and rebuild queues.
+- Circuit breakers and controlled fallbacks.
 
-Distributed lock không tự đảm bảo đúng nếu lock hết hạn trong khi owner cũ vẫn chạy. Cần thiết kế lease, fencing token hoặc chấp nhận duplicate rebuild nếu thao tác chỉ là tính toán idempotent.
+Distributed locks do not guarantee correctness if a lock expires while the old owner is still running. Design leases, fencing tokens, or accept duplicate rebuilds when computation is idempotent.
 
-### 9.2. Stale-while-revalidate
+### 9.2. Stale-While-Revalidate
 
-Với dữ liệu có thể chấp nhận stale trong một khoảng thời gian:
+For data where bounded staleness is acceptable:
 
-1. Trả entry cũ nếu chưa vượt max staleness.
-2. Kích hoạt một refresh nền duy nhất.
-3. Ghi entry mới sau khi đọc source of truth.
-4. Nếu refresh lỗi, tiếp tục dùng stale trong giới hạn.
-5. Khi vượt max staleness, áp dụng degraded behavior hoặc từ chối.
+1. Return the stale entry if it has not exceeded max staleness.
+2. Trigger a single background refresh.
+3. Write the new entry after reading from the source of truth.
+4. If refresh fails, continue serving stale within limits.
+5. Once max staleness is exceeded, apply degraded behavior or reject.
 
-Không dùng stale-while-revalidate cho dữ liệu quyền truy cập, số dư, tồn kho hoặc giá thanh toán nếu nghiệp vụ yêu cầu freshness mạnh mà không có cơ chế xác nhận khác.
+Never use stale-while-revalidate for access control, account balances, inventory counts, or checkout prices if business rules require strict freshness without an alternative validation step.
 
-### 9.3. Warm-up có kiểm soát
+### 9.3. Controlled Warm-Up
 
-Trước khi chuyển lượng traffic lớn sang namespace mới:
+Before shifting heavy traffic to a new namespace:
 
-- Chọn tập key nóng dựa trên metrics, không quét toàn bộ dữ liệu tùy tiện.
-- Warm-up theo batch và rate limit.
-- Không để nhiều Pod cùng warm-up trùng lặp.
-- Theo dõi database CPU, query latency, connection pool và cache eviction.
-- Dừng warm-up nếu source of truth bị quá tải.
-- So sánh hit ratio và latency trước/sau promotion.
+- Select hot keys from metrics rather than arbitrarily scanning all data.
+- Warm up in rate-limited batches.
+- Prevent multiple Pods from duplicating warm-up work.
+- Monitor database CPU, query latency, connection pools, and cache evictions.
+- Pause warm-up if the source of truth becomes overloaded.
+- Compare hit ratios and latencies before and after promotion.
 
-## 10. Ví dụ triển khai migration cache v1 sang v2
+## 10. Example Implementation: Migrating Cache v1 to v2
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Catalog API đang chạy v1 với:
+Catalog API currently runs v1 with:
 
 - Key: `catalog:v1:product:{id}`
-- Value: JSON có `id`, `name`, `price_cents`
-- TTL: 30 phút
+- Value: JSON with `id`, `name`, `price_cents`
+- TTL: 30 minutes
 
-Bản v2 thay đổi:
+Release v2 changes to:
 
 - Key: `catalog:v2:tenant:{tenant}:product:{id}:currency:{currency}`
-- Value: JSON có `product_id`, `title`, `price.amount_minor`, `price.currency`
-- TTL: 20 phút
+- Value: JSON with `product_id`, `title`, `price.amount_minor`, `price.currency`
+- TTL: 20 minutes
 
-Key mới bổ sung tenant và currency vì kết quả có thể khác theo phạm vi khách hàng và tiền tệ. Đây là thay đổi semantics của key, không chỉ thay đổi cách đặt tên.
+The new key adds `tenant` and `currency` because output can vary by customer scope and currency. This is a change in key semantics, not merely naming.
 
-### 10.2. Giai đoạn 0 — Chuẩn bị
+### 10.2. Phase 0 — Preparation
 
-- Kiểm tra nguồn dữ liệu có đủ tenant/currency để rebuild.
-- Xác định các reader/writer v1 còn hoạt động.
-- Kiểm thử v2 decoder và format.
-- Xác định policy invalidation cho cả v1 và v2.
-- Đo tải database nếu namespace v2 cold.
-- Ghi rõ max staleness và cửa sổ rollback.
+- Verify the data source has enough tenant/currency data to rebuild.
+- Identify all active v1 readers and writers.
+- Test the v2 decoder and format.
+- Define invalidation policies for both v1 and v2.
+- Measure database load if the v2 namespace starts cold.
+- Document max staleness and the rollback window.
 
-### 10.3. Giai đoạn 1 — Reader tương thích
+### 10.3. Phase 1 — Compatible Readers
 
-Phát hành phiên bản trung gian có thể:
+Release an intermediate version that:
 
-- Đọc v2 nếu tồn tại.
-- Nếu v2 miss, đọc v1 chỉ khi dữ liệu v1 có đủ dimension để chuyển đổi chính xác.
-- Nếu conversion không thể xác định tenant/currency, bỏ qua v1 và rebuild từ source of truth.
-- Ghi v2 sau khi validate.
-- Chưa xóa v1.
+- Reads v2 if present.
+- On v2 miss, reads v1 only if v1 data contains enough dimensions to convert accurately.
+- If conversion cannot determine tenant/currency, ignores v1 and rebuilds from the source of truth.
+- Writes v2 after validation.
+- Does not delete v1 yet.
 
-Không suy diễn currency hoặc tenant mặc định khi không có bằng chứng; dữ liệu cache sai có thể tạo sai giá.
+Never infer a default currency or tenant without proof; corrupt cached data can cause incorrect pricing.
 
-### 10.4. Giai đoạn 2 — Chuyển writer
+### 10.4. Phase 2 — Switch Writers
 
-Sau khi reader tương thích đã phủ đủ instance:
+Once compatible readers are deployed across sufficient instances:
 
-- New writer chỉ ghi namespace v2.
-- Nếu old writer còn tồn tại, giữ v1 behavior cho đến khi không còn old instance hoặc có dual-write đã kiểm thử.
-- Đo hit ratio v2, fallback v1, rebuild rate và database latency.
-- So sánh kết quả v1/v2 ở những trường hợp có thể đối chiếu.
+- New writers write only to the v2 namespace.
+- While old writers still exist, preserve v1 behavior until old instances are gone or tested dual-write is used.
+- Measure v2 hit ratio, v1 fallback rate, rebuild rate, and database latency.
+- Compare v1/v2 outputs on matching cases.
 
-### 10.5. Giai đoạn 3 — Dọn namespace cũ
+### 10.5. Phase 3 — Clean Up Old Namespace
 
-Chỉ dọn v1 khi:
+Clean up v1 only when:
 
-- Không còn writer v1.
-- Không còn reader cần v1.
-- Không còn rollback về code chỉ hiểu v1.
-- TTL/retention của v1 đã hết hoặc có migration/invalidation hoàn chỉnh.
-- Không có session/workflow state quan trọng còn nằm trong v1.
-- Metrics xác nhận không còn fallback đọc v1 trong cửa sổ quan sát.
+- No v1 writers remain.
+- No readers require v1.
+- Rollback to code that only understands v1 is no longer active.
+- v1 TTL/retention has expired or full migration/invalidation has finished.
+- No critical session/workflow state remains in v1.
+- Metrics confirm zero v1 fallback reads over the observation window.
 
-Dọn theo batch và theo dõi eviction, memory, latency. Không flush toàn bộ cache chỉ để kết thúc migration nếu cache còn phục vụ dữ liệu khác.
+Clean up in batches while monitoring evictions, memory, and latency. Never flush the entire cache just to finish a migration if the cache serves other data.
 
 ### 10.6. Rollback
 
-Nếu v2 có lỗi trước khi v1 bị dọn:
+If v2 fails before v1 is cleaned up:
 
-1. Đưa traffic về stable/reader tương thích.
-2. Khôi phục writer v1 nếu version cũ vẫn có thể đọc source/cache.
-3. Giữ namespace v2 để điều tra hoặc xóa có kiểm soát.
-4. Đối chiếu dữ liệu v2 đã tạo.
-5. Kiểm tra v1 có đủ dimension/semantics để phục vụ request hiện tại không.
+1. Route traffic back to stable / compatible readers.
+2. Restore v1 writers if the old version can still read the source/cache.
+3. Keep the v2 namespace for investigation or delete it in a controlled manner.
+4. Reconcile data created under v2.
+5. Verify v1 has sufficient dimensions/semantics to serve current requests.
 
-Nếu v2 đã ghi dữ liệu nghiệp vụ không thể đọc bởi v1, rollback ứng dụng có thể không an toàn. Cần forward fix hoặc adapter; cache không phải nơi duy nhất cần xem xét.
+If v2 has written business data that v1 cannot read, application rollback may be unsafe. A forward fix or adapter is needed; the cache is not the only layer to check.
 
-## 11. Kiểm thử tương thích cache
+## 11. Testing Cache Compatibility
 
-### 11.1. Test matrix
+### 11.1. Test Matrix
 
-| Kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test | How to Execute | Expected Result |
 |---|---|---|
-| Reader mới đọc value cũ | Seed payload v1, chạy decoder mới | Decode đúng hoặc fallback có chủ đích |
-| Reader cũ gặp value mới | Chạy code cũ trên payload v2 | Không xảy ra nếu không tương thích; phải được cô lập |
-| Key dimension | Thay tenant/locale/currency | Không trả nhầm entry |
-| TTL | Đọc PTTL/expiry theo policy | Entry hết hạn trong giới hạn |
-| Invalidation | Cập nhật source rồi phát event | Tất cả namespace liên quan được invalidated |
-| Partial dual-write | Mô phỏng một lần ghi thất bại | Không coi hai namespace đã đồng bộ |
-| Cold cache | Xóa namespace test và tăng tải | Source không bị stampede |
-| Stale cache | Làm refresh thất bại | Chỉ dùng stale trong max staleness |
-| Rollback | Chuyển lại code cũ | Old code chỉ thấy format nó hỗ trợ |
-| Multi-version coexistence | Chạy Pod cũ và mới cùng lúc | Không có writer phá reader |
-| Cache outage | Ngắt cache | Fallback/source behavior đúng |
-| Serialization edge cases | Null, field thiếu, enum mới, số lớn | Decode/validation đúng hoặc reject rõ |
+| New reader reads old value | Seed v1 payload, run new decoder | Decodes cleanly or executes intentional fallback |
+| Old reader encounters new value | Run old code against v2 payload | Must not occur if incompatible; must be isolated |
+| Key dimensions | Vary tenant/locale/currency | Never returns the wrong entry |
+| TTL | Inspect PTTL/expiry per policy | Entries expire within bounds |
+| Invalidation | Update source then emit event | All related namespaces invalidated |
+| Partial dual-write | Simulate one write failing | Two namespaces not assumed synchronized |
+| Cold cache | Clear test namespace and apply load | Source does not suffer a stampede |
+| Stale cache | Make refresh fail | Stale served only within max staleness |
+| Rollback | Revert to old code | Old code sees only formats it supports |
+| Multi-version coexistence | Run old and new Pods together | No writer breaks any reader |
+| Cache outage | Disconnect cache | Fallback/source behavior works properly |
+| Serialization edge cases | Nulls, missing fields, new enums, large numbers | Decodes/validates properly or rejects cleanly |
 
-### 11.2. Contract tests cho cache
+### 11.2. Contract Tests for Cache
 
-Có thể lưu fixture theo schema:
+Store schema fixtures such as:
 
 - `product-v1-valid.json`
 - `product-v1-missing-optional.json`
@@ -631,163 +631,162 @@ Có thể lưu fixture theo schema:
 - `product-v2-unknown-field.json`
 - `product-v2-invalid-currency.json`
 
-Reader mới cần có test cho mọi format trong compatibility window. Writer mới cần có golden fixture để tránh vô tình thay đổi semantics mà không tăng schema/key version.
+New readers must be tested against every format in the compatibility window. New writers need golden fixtures to prevent accidentally changing semantics without bumping schema/key versions.
 
-### 11.3. Kiểm thử trong môi trường có nhiều phiên bản
+### 11.3. Testing in a Multi-Version Environment
 
-Mô phỏng:
+Simulate:
 
-- Một Pod stable chạy reader/writer v1.
-- Một Pod candidate chạy reader/writer v2.
-- Cùng cache backend hoặc namespace riêng theo kế hoạch.
-- Traffic chia theo cohort.
-- Invalidation event tới trong lúc cả hai version hoạt động.
-- Một Pod bị restart và cache local mất.
-- Rollback sau khi candidate đã ghi một số entry.
+- A stable Pod running v1 reader/writer.
+- A candidate Pod running v2 reader/writer.
+- Shared cache backend or separate namespaces as planned.
+- Traffic split by cohort.
+- Invalidation events arriving while both versions operate.
+- A Pod restarting and losing local cache.
+- Rollback after candidate has written entries.
 
-Kiểm tra log, metrics và payload thực tế để xác nhận ma trận compatibility, không chỉ dựa vào unit test serializer.
+Inspect logs, metrics, and actual payloads to verify the compatibility matrix rather than relying solely on serializer unit tests.
 
-## 12. Quan sát và cảnh báo
+## 12. Observability and Alerting
 
-Theo dõi ít nhất:
+Track at least:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Cache hit/miss theo key version | Biết namespace mới đã được sử dụng đến đâu |
-| Decode/deserialize error theo schema version | Phát hiện reader không hiểu payload |
-| Fallback read từ old namespace | Đo mức phụ thuộc format cũ |
-| Rebuild rate và source latency | Phát hiện cold-cache load |
-| Entry age / stale serve count | Đo freshness |
-| TTL distribution / eviction rate | Phát hiện expiry spike hoặc memory pressure |
-| Invalidation lag | Thời gian từ source update đến cache invalidation |
-| Dual-write partial failure | Phát hiện hai namespace lệch nhau |
-| Stampede/lock contention | Phát hiện nhiều request rebuild cùng key |
-| Key cardinality và memory | Phát hiện key dimension bùng nổ |
+| Cache hit/miss by key version | Tracks adoption of the new namespace |
+| Decode/deserialization errors by schema version | Detects readers unable to understand payloads |
+| Fallback reads from old namespace | Measures dependency on the old format |
+| Rebuild rate and source latency | Detects cold-cache load |
+| Entry age / stale serve count | Measures freshness |
+| TTL distribution / eviction rate | Detects expiry spikes or memory pressure |
+| Invalidation lag | Time from source update to cache invalidation |
+| Dual-write partial failures | Detects divergence between two namespaces |
+| Stampede/lock contention | Detects many requests rebuilding the same key |
+| Key cardinality and memory | Detects key dimension explosion |
 
-Gắn app_version, cache_key_version và value_schema_version vào log/trace hoặc metric label có cardinality kiểm soát. Không gắn raw key, user ID hay tenant ID vào metric label nếu cardinality cao hoặc có dữ liệu nhạy cảm.
+Attach `app_version`, `cache_key_version`, and `value_schema_version` to logs/traces or cardinality-bounded metric labels. Never put raw keys, user IDs, or tenant IDs into metric labels if cardinality is high or data is sensitive.
 
-Cảnh báo nên có ngưỡng theo baseline:
+Alerts should use baseline-relative thresholds:
 
-- Decode error tăng sau rollout.
-- Hit ratio namespace mới thấp hơn dự kiến.
-- Database latency tăng do rebuild.
-- Old namespace vẫn có write sau thời hạn migration.
-- Invalidation lag vượt freshness SLO.
-- Stale serve vượt max staleness.
-- Cache memory/eviction tăng đột biến.
+- Decode errors spike after rollout.
+- New namespace hit ratio is lower than expected.
+- Database latency spikes due to rebuilds.
+- Old namespace still receives writes past migration deadline.
+- Invalidation lag exceeds freshness SLO.
+- Stale serves exceed max staleness.
+- Cache memory/evictions surge unexpectedly.
 
-## 13. Runbook khi migration cache gây lỗi
+## 13. Runbook When a Cache Migration Fails
 
-### Bước 1 — Xác định phạm vi
+### Step 1 — Identify Scope
 
-- Version ứng dụng nào đang chạy?
-- Key version và value schema version nào đang được ghi?
-- Pod stable/canary có dùng chung namespace không?
-- Lỗi xảy ra ở decode, key lookup, TTL hay invalidation?
-- Cache miss có làm database/upstream quá tải không?
+- Which application versions are running?
+- Which key versions and value schema versions are being written?
+- Are stable and canary Pods sharing a namespace?
+- Is the failure in decoding, key lookup, TTL, or invalidation?
+- Are cache misses overloading the database/upstream?
 
-### Bước 2 — Giữ trạng thái an toàn
+### Step 2 — Stabilize to a Safe State
 
-- Dừng tăng traffic candidate.
-- Không xóa cache hàng loạt khi chưa biết dữ liệu và dependency.
-- Nếu format mới không tương thích với old reader, dừng writer mới hoặc cô lập namespace.
-- Giữ đủ capacity cho source of truth.
-- Hạn chế các tác vụ có thể tạo thêm dữ liệu không tương thích.
+- Halt candidate traffic expansion.
+- Do not mass-delete the cache without understanding data and dependencies.
+- If the new format is incompatible with old readers, stop new writers or isolate the namespace.
+- Preserve sufficient capacity on the source of truth.
+- Limit tasks that generate more incompatible data.
 
-### Bước 3 — Khôi phục đường đọc
+### Step 3 — Restore the Read Path
 
-- Dùng reader hỗ trợ cả hai format nếu đã được kiểm thử.
-- Nếu rollback, xác nhận old reader chỉ truy cập namespace/value tương thích.
-- Nếu cần, chuyển route về version stable nhưng giữ candidate cache để phân tích.
-- Không đổi TTL để che lỗi decode hoặc invalidation.
+- Use readers supporting both formats if tested.
+- If rolling back, confirm old readers touch only compatible namespaces/values.
+- If needed, route back to stable while keeping candidate cache for analysis.
+- Do not alter TTLs to mask decode or invalidation bugs.
 
-### Bước 4 — Đối soát và phục hồi
+### Step 4 — Reconcile and Recover
 
-- Rebuild key từ source of truth nếu cache chỉ là derived data.
-- Với session/workflow state, kiểm tra mất trạng thái và phục hồi từ durable store.
-- Xử lý dual-write partial failure và invalidation backlog.
-- So sánh output v1/v2 với cùng input.
-- Xác nhận hit ratio, latency và data correctness trở lại bình thường.
+- Rebuild keys from the source of truth if cache is purely derived data.
+- For session/workflow state, check for lost state and recover from durable storage.
+- Resolve dual-write partial failures and invalidation backlogs.
+- Compare v1/v2 outputs for identical inputs.
+- Confirm hit ratio, latency, and data correctness return to normal.
 
-### Bước 5 — Tiếp tục migration
+### Step 5 — Resume Migration
 
-- Sửa compatibility hoặc tạo namespace version mới.
-- Chạy lại contract test và mixed-version test.
-- Xác định lại TTL/retention và rollback window.
-- Chỉ tiếp tục promotion khi metrics và nghiệp vụ đạt guardrail.
+- Fix compatibility or introduce a new namespace version.
+- Re-run contract tests and mixed-version tests.
+- Re-evaluate TTL/retention and rollback windows.
+- Resume promotion only when metrics and business checks meet guardrails.
 
-## 14. Lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-1. **Dùng cùng key cho value format không tương thích.** Pod mới ghi payload khiến Pod cũ decode sai; version hóa key hoặc triển khai reader tương thích trước.
-2. **Coi application version là cache schema version.** Hai version code không cho biết payload format; ghi schema version riêng.
-3. **Thiếu tenant/locale/currency trong key.** Dữ liệu của một phạm vi có thể bị trả cho phạm vi khác; liệt kê mọi dimension ảnh hưởng output.
-4. **Đổi key nhưng quên invalidation cũ.** Old Pod tiếp tục đọc stale entry; xử lý mọi namespace và downstream cache.
-5. **Dual-write không có consistency rule.** Hai lần ghi có thể lệch hoặc bị ghi đè sai thứ tự; xác định owner, ordering, retry và partial failure.
-6. **Xóa namespace cũ ngay sau promotion.** Rollback hoặc Pod cũ còn hoạt động có thể mất dữ liệu; đợi hết compatibility/retention window.
-7. **Dùng sliding TTL không phù hợp.** Key nóng tồn tại vô hạn, giữ format cũ quá lâu; dùng absolute TTL khi cần giới hạn tuổi.
-8. **Flush cache toàn bộ để migration.** Tạo stampede và tăng tải source; dùng namespace mới, warm-up và cleanup theo batch.
-9. **Dùng KEYS trên Redis production.** Quét đồng bộ có thể ảnh hưởng server; dùng SCAN theo batch và UNLINK có kiểm soát.
-10. **Không có TTL jitter.** Nhiều key hết hạn cùng lúc; phân tán thời điểm expire trong giới hạn freshness.
-11. **Dùng stale cache cho dữ liệu nhạy cảm.** Giá, tồn kho hoặc quyền truy cập có thể sai; định nghĩa max staleness theo nghiệp vụ.
-12. **Không test mixed-version.** Unit test từng serializer không phát hiện old writer/new reader va chạm; chạy old/new đồng thời trên cùng topology.
-13. **Không đo cache miss/rebuild.** Migration có thể làm database quá tải dù API không có decode error; theo dõi source load và hit ratio.
-14. **Xem cache là source of truth.** Rebuild có thể làm mất session hoặc workflow state; phân loại cache-derived data và state cần durable storage.
+1. **Sharing a key for incompatible value formats.** New Pods write payloads old Pods fail to decode; Pods overwrite one another. Version keys or deploy compatible readers first.
+2. **Treating application version as cache schema version.** Code versions do not tell you payload format; record schema versions explicitly.
+3. **Omitting tenant/locale/currency from keys.** One scope's data can leak to another; list every dimension affecting output.
+4. **Changing keys while forgetting old invalidation.** Old Pods keep reading stale entries; handle all namespaces and downstream caches.
+5. **Dual-writing without consistency rules.** Two writes can diverge or overwrite out of order; define ownership, ordering, retries, and partial failures.
+6. **Deleting the old namespace right after promotion.** Rollbacks or lingering old Pods can lose data; wait out compatibility/retention windows.
+7. **Misusing sliding TTL.** Hot keys persist indefinitely, keeping old formats alive too long; use absolute TTL when bounded age is required.
+8. **Flushing the entire cache to migrate.** Triggers stampedes and source overload; use new namespaces, warm-up, and batched cleanup.
+9. **Running `KEYS` on production Redis.** Synchronous scans can stall the server; use batched `SCAN` and controlled `UNLINK`.
+10. **Omitting TTL jitter.** Many keys expire simultaneously; spread expiration within freshness bounds.
+11. **Serving stale cache for sensitive data.** Pricing, inventory, or permissions can be wrong; define max staleness per business rules.
+12. **Skipping mixed-version tests.** Serializer unit tests miss collisions between old writers and new readers; run old and new together on the same topology.
+13. **Not measuring cache misses/rebuilds.** Migrations can overload the database even without API decode errors; monitor source load and hit ratios.
+14. **Treating cache as source of truth.** Rebuilds can wipe sessions or workflow state; separate cache-derived data from state requiring durable storage.
 
-## 15. Checklist trước khi đổi cache format, key hoặc TTL
+## 15. Checklist Before Changing Cache Format, Keys, or TTL
 
-| Hạng mục | Câu hỏi | Bằng chứng cần có |
+| Item | Question | Required Evidence |
 |---|---|---|
-| Data semantics | Value đại diện cho dữ liệu nào và phụ thuộc input nào? | Data contract |
-| Key dimensions | Tenant, locale, currency, scope đã đầy đủ? | Key specification |
-| Key namespace | Có tách version/môi trường/service khi cần? | Prefix/version convention |
-| Value schema | Có schema marker và decoder tương thích? | Schema/fixture tests |
-| Mixed versions | Old/new reader-writer có thể coexist? | Compatibility matrix |
-| Migration | Dual-read/write, namespace mới hay rebuild? | Migration plan |
-| TTL | Absolute/sliding, freshness và max staleness? | TTL policy |
-| Retention | Khi nào có thể xóa key/schema cũ? | Removal criteria |
-| Invalidation | Mọi namespace và cache layer được xử lý? | Invalidation tests |
-| Capacity | Cold cache có làm source quá tải? | Load/warm-up test |
-| Rollback | Code cũ có đọc được dữ liệu hiện tại? | Rollback rehearsal |
-| Observability | Có metric theo key/schema/app version? | Dashboard và alert |
-| Ownership | Ai quyết định promotion/cleanup? | Owner và release record |
+| Data semantics | What data does the value represent and what inputs affect it? | Data contract |
+| Key dimensions | Are tenant, locale, currency, and scope included? | Key specification |
+| Key namespace | Are version/environment/service isolated where needed? | Prefix/version convention |
+| Value schema | Are schema markers and compatible decoders in place? | Schema/fixture tests |
+| Mixed versions | Can old/new readers and writers coexist? | Compatibility matrix |
+| Migration | Dual-read/write, new namespace, or rebuild? | Migration plan |
+| TTL | Absolute/sliding, freshness, and max staleness? | TTL policy |
+| Retention | When can old keys/schemas be deleted? | Removal criteria |
+| Invalidation | Are all namespaces and cache layers handled? | Invalidation tests |
+| Capacity | Will a cold cache overload the source? | Load/warm-up test |
+| Rollback | Can old code read current data? | Rollback rehearsal |
+| Observability | Are metrics segmented by key/schema/app version? | Dashboards and alerts |
+| Ownership | Who approves promotion and cleanup? | Owner and release record |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Vì sao không nên đổi cấu trúc JSON trong cùng một cache key khi Pod cũ và mới cùng chạy?
+**Question 1.** Why should you avoid changing JSON structure under the same cache key while old and new Pods run concurrently?
 
-*Gợi ý trả lời:* Writer mới có thể ghi payload mà reader cũ không hiểu; các Pod có thể ghi đè qua lại. Cần reader tương thích hoặc namespace version riêng.
+*Answer hint:* New writers can write payloads old readers cannot parse; Pods can overwrite each other. You need compatible readers or a separate versioned namespace.
 
-**Câu 2.** Cache key cần chứa tenant ID trong trường hợp nào?
+**Question 2.** When must a cache key include the tenant ID?
 
-*Gợi ý trả lời:* Khi ID hoặc kết quả chỉ unique trong tenant, hoặc output/permission/data scope phụ thuộc tenant. Thiếu tenant dimension có thể gây trả nhầm dữ liệu giữa khách hàng.
+*Answer hint:* When IDs or outputs are unique only per tenant, or output/permissions/data scope depend on tenant. Missing the tenant dimension can leak data across customers.
 
-**Câu 3.** Cache key version và value schema version khác nhau thế nào?
+**Question 3.** How do cache key version and value schema version differ?
 
-*Gợi ý trả lời:* Key version phân tách namespace/semantics của entry; value schema version mô tả cấu trúc payload. Có thể cần đổi một hoặc cả hai.
+*Answer hint:* Key version isolates entry namespaces/semantics; value schema version describes payload structure. You may need to bump one or both.
 
-**Câu 4.** Dual-read giúp gì khi đổi namespace?
+**Question 4.** How does dual-read help when changing namespaces?
 
-*Gợi ý trả lời:* Reader ưu tiên key mới, fallback key cũ nếu dữ liệu cũ còn hợp lệ, rồi chuyển đổi/rebuild sang key mới. Cần đo fallback và có kế hoạch bỏ đường đọc cũ.
+*Answer hint:* Readers check the new key first, fall back to the old key if old data is still valid, and convert/rebuild into the new key. Measure fallbacks and plan to remove the old read path.
 
-**Câu 5.** Vì sao dual-write có thể nguy hiểm?
+**Question 5.** Why can dual-write be dangerous?
 
-*Gợi ý trả lời:* Hai lần ghi không nguyên tử, có thể partial failure, sai thứ tự hoặc stale overwrite. Cần consistency rule, retry/idempotency và xử lý partial write.
+*Answer hint:* Two writes are non-atomic and prone to partial failures, reordering, or stale overwrites. It requires consistency rules, retries/idempotency, and partial-write handling.
 
-**Câu 6.** TTL 30 phút có nghĩa mọi cache entry biến mất chính xác sau 30 phút không?
+**Question 6.** Does a 30-minute TTL mean every cache entry vanishes in exactly 30 minutes?
 
-*Gợi ý trả lời:* Không. Cache engine có semantics expire/evict riêng; TTL có thể bị gia hạn nếu sliding expiration, và entry cũng có thể bị eviction sớm. Cần đo và hiểu policy.
+*Answer hint:* No. Cache engines have specific expiration/eviction semantics; TTL can be extended under sliding expiration, and entries can be evicted early. Measure and understand the policy.
 
-**Câu 7.** Khi nào có thể xóa namespace v1?
+**Question 7.** When can the v1 namespace be deleted?
 
-*Gợi ý trả lời:* Khi không còn writer/reader cần v1, entry cũ đã hết retention hoặc được migrate, rollback window kết thúc và metrics xác nhận không còn fallback đọc v1.
+*Answer hint:* When no writers/readers need v1, old entries have passed retention or migrated, the rollback window has closed, and metrics confirm zero v1 fallback reads.
 
-**Câu 8.** Vì sao 1% Canary vẫn có thể gây lỗi diện rộng qua shared cache?
+**Question 8.** Why can a 1% Canary still cause widespread errors via a shared cache?
 
-*Gợi ý trả lời:* Candidate có thể ghi format không tương thích vào key dùng chung; stable Pod có thể đọc nhầm entry dù phần lớn request không đi vào Canary.
+*Answer hint:* Candidate Pods can write incompatible formats to shared keys; stable Pods can misread those entries even though most requests do not hit Canary.
 
-## Kết luận
+## Conclusion
 
-Thay đổi cache an toàn cần quản lý đồng thời **key namespace, value schema và thời hạn dữ liệu**. Key phải chứa đủ dimension ảnh hưởng kết quả; value cần có contract/decoder rõ; TTL và retention phải phù hợp freshness, thời gian coexistence và cửa sổ rollback.
+Safe cache changes require managing **key namespace, value schema, and data expiration** together. Keys must carry every dimension affecting output; values need explicit contracts/decoders; and TTL and retention must align with freshness, coexistence duration, and rollback windows.
 
-Khi Pod cũ và mới cùng chạy, hãy triển khai reader tương thích trước writer mới, hoặc tách namespace nếu format không thể cùng tồn tại. Dùng dual-read/dual-write chỉ khi đã xử lý partial failure và invalidation; theo dõi cache hit, decode error, stale age, rebuild load và TTL. Chỉ dọn key/format cũ sau khi hết reader, writer, entry retention và rollback window. Cache miss có thể khôi phục được với derived data, nhưng session hoặc workflow state cần lưu trữ bền vững và quy trình migration riêng.
-
+When old and new Pods run together, deploy compatible readers before new writers, or isolate namespaces if formats cannot coexist. Use dual-read/dual-write only after addressing partial failures and invalidation; monitor cache hits, decode errors, stale age, rebuild load, and TTL. Clean up old keys/formats only after readers, writers, entry retention, and rollback windows end. Cache misses are recoverable for derived data, whereas sessions or workflow state require durable storage and dedicated migration procedures.

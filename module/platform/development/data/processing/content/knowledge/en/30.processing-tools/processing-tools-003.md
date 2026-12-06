@@ -1,16 +1,16 @@
-# Vai trò Spring Batch với công việc theo lô có tiến độ
+# Role of Spring Batch for Batch Jobs with Progress Tracking
 
-Trong một hệ thống xử lý dữ liệu, không phải mọi công việc đều kết thúc sau một yêu cầu HTTP hoặc có thể giữ toàn bộ dữ liệu trong bộ nhớ. Một đợt nhập một triệu bản ghi, chuẩn hóa dữ liệu khách hàng vào cuối ngày hay đối soát đơn hàng tháng có thể kéo dài hàng phút đến hàng giờ. Người vận hành cần trả lời được: **công việc đã xử lý đến đâu, phần nào đã ghi thành công, gặp lỗi ở bước nào, có thể tiếp tục từ điểm đã dừng hay phải chạy lại toàn bộ?**
+In a data processing system, not every job finishes within a single HTTP request or can hold all data in memory. Importing one million records, normalizing customer data at end of day, or reconciling monthly orders can run from minutes to hours. Operators need to answer: **how far has the job progressed, which parts have been committed, which step failed, and can it resume from where it stopped or must it re-run from scratch?**
 
-**Spring Batch** là framework thuộc hệ sinh thái Spring dành cho **xử lý dữ liệu theo lô có trạng thái và vòng đời rõ ràng**. Framework cung cấp mô hình `Job`, `Step`, `ItemReader`, `ItemProcessor`, `ItemWriter`, ranh giới giao dịch, cơ chế lưu metadata và khả năng khởi động lại công việc. Đây là một công cụ phù hợp với mô-đun **DATA_PROCESSING**, nơi pipeline cần thực hiện chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java, Java Collections hoặc Stream API, đồng thời kiểm soát lỗi, điều tiết tải và kiểm chứng kết quả.
+**Spring Batch** is a framework in the Spring ecosystem built for **batch data processing with explicit state and lifecycle**. The framework provides the `Job`, `Step`, `ItemReader`, `ItemProcessor`, and `ItemWriter` models, transaction boundaries, metadata persistence, and job restart capabilities. It fits the **DATA_PROCESSING** module well, where pipelines need to perform normalization, filtering, transformation, grouping, joining, and aggregation using Java, Java Collections, or the Stream API while controlling errors, throttling load, and verifying results.
 
-Bài học thuộc chương **Công cụ xử lý**. Trọng tâm là vai trò của Spring Batch khi xử lý **theo lô có tiến độ**, không phải giới thiệu một thư viện thay thế toàn bộ Java Stream API hay một hệ thống streaming phân tán.
+This lesson belongs to the **Processing Tools** chapter. The focus is the role of Spring Batch in **batch processing with progress tracking**, rather than introducing a library to replace the entire Java Stream API or a distributed streaming system.
 
-## 1. Tại sao một chương trình xử lý lô cần framework?
+## 1. Why Does a Batch Processing Program Need a Framework?
 
-Hãy xét yêu cầu nhập 800.000 giao dịch từ tệp CSV vào cơ sở dữ liệu. Từng dòng cần được chuẩn hóa tên khách hàng, kiểm tra số tiền, loại bỏ bản ghi không hợp lệ theo quy tắc, rồi ghi vào bảng đích.
+Consider a requirement to import 800,000 transactions from a CSV file into a database. Each row must have the customer name normalized, amount validated, invalid records filtered out by rules, and valid rows written to a destination table.
 
-Một vòng lặp Java đơn giản có thể xử lý dữ liệu:
+A simple Java loop can process the data:
 
 ```java
 for (TransactionRow row : rows) {
@@ -21,147 +21,147 @@ for (TransactionRow row : rows) {
 }
 ```
 
-Đoạn mã minh họa logic biến đổi; các kiểu và hàm ở đây là thành phần giả định của ứng dụng. Với tập dữ liệu nhỏ, cách làm này có thể đủ. Nhưng khi dữ liệu lớn và quá trình có thể bị gián đoạn, ứng dụng còn phải tự giải quyết các câu hỏi vận hành:
+This snippet illustrates transformation logic; the types and methods here are hypothetical application components. For a small dataset, this approach may suffice. However, when data is large and execution can be interrupted, the application must also solve operational questions on its own:
 
-- Nếu tiến trình chết ở dòng thứ 370.000, làm thế nào biết phần nào đã commit?
-- Nên ghi từng bản ghi hay theo nhóm để giảm số lần giao dịch và hạn chế bộ nhớ?
-- Nếu 20 dòng sai định dạng nhưng các dòng còn lại hợp lệ, có bỏ qua và ghi nhận lỗi hay dừng cả lô?
-- Nếu cơ sở dữ liệu tạm thời mất kết nối, có thể thử lại bao nhiêu lần và ở bước nào?
-- Khi cần xem tiến độ, các số `read`, `processed`, `written`, `skipped` và `failed` lấy từ đâu?
-- Làm sao phân biệt một lần chạy đã hoàn thành với một lần bị dừng hoặc thất bại?
+- If the process crashes at row 370,000, how do we know which portion was committed?
+- Should we write record-by-record or in groups to reduce transaction count and limit memory?
+- If 20 lines have invalid formatting while the rest are valid, should we skip and log the errors or fail the whole batch?
+- If the database temporarily loses connection, how many retries are allowed and at which step?
+- When viewing progress, where do `read`, `processed`, `written`, `skipped`, and `failed` counts come from?
+- How do we distinguish a completed run from one that was stopped or failed?
 
-Spring Batch cung cấp cấu trúc để trả lời các câu hỏi này. Logic nghiệp vụ như `normalize` và `isValid` vẫn do lập trình viên viết; Spring Batch quản lý cách dữ liệu đi qua các bước và cách lưu thông tin thực thi.
+Spring Batch provides the structure to answer these questions. Business logic such as `normalize` and `isValid` is still written by the developer; Spring Batch manages how data flows through steps and how execution metadata is stored.
 
-### Phân biệt vai trò các công cụ
+### Distinguishing Tool Roles
 
-| Công cụ | Mạnh ở đâu? | Chưa tự giải quyết điều gì? |
+| Tool | Where Is It Strong? | What Does It Not Solve Automatically? |
 | --- | --- | --- |
-| **Java Collections / Stream API** | Biến đổi, lọc, gom nhóm, join và tổng hợp dữ liệu trong ứng dụng Java. | Không tự lưu tiến độ chạy dài, trạng thái Job hay checkpoint để restart sau khi JVM dừng. |
-| **ExecutorService / CompletableFuture** | Chạy đồng thời, chờ kết quả, giới hạn số luồng, hủy tác vụ. | Không tự bảo đảm lịch sử thực thi, checkpoint dữ liệu hay khôi phục batch. |
-| **Spring Batch** | Điều phối công việc theo lô, chia Step/Chunk, quản lý giao dịch và metadata, restart, retry/skip. | Không thay thế logic biến đổi, không tự tạo kết quả đúng cho mọi nguồn dữ liệu và không mặc nhiên bảo đảm exactly-once với hệ thống bên ngoài. |
-| **Công cụ lập lịch** (cron, Kubernetes CronJob, bộ lập lịch ứng dụng) | Quyết định **khi nào** bắt đầu công việc. | Không tự xử lý từng bản ghi hoặc lưu trạng thái nội bộ của từng Step theo mô hình Spring Batch. |
+| **Java Collections / Stream API** | Transforming, filtering, grouping, joining, and aggregating data inside a Java application. | Does not automatically persist long-running progress, Job state, or checkpoints to restart after JVM termination. |
+| **ExecutorService / CompletableFuture** | Concurrent execution, awaiting results, bounding thread counts, cancelling tasks. | Does not automatically guarantee execution history, data checkpoints, or batch recovery. |
+| **Spring Batch** | Coordinating batch jobs, splitting Steps/Chunks, managing transactions and metadata, restart, retry/skip. | Does not replace transformation logic, does not automatically produce correct results for every source, and does not guarantee exactly-once with external systems by default. |
+| **Scheduling tools** (cron, Kubernetes CronJob, application schedulers) | Deciding **when** to start a job. | Does not process individual records or store internal state per Step according to the Spring Batch model. |
 
-Spring Batch có thể chạy trong ứng dụng Spring Boot, trong một quy trình được lên lịch hoặc được kích hoạt theo yêu cầu. Cơ chế lên lịch và cơ chế xử lý batch là hai trách nhiệm khác nhau.
+Spring Batch can run inside a Spring Boot application, in a scheduled process, or triggered on demand. Scheduling and batch processing are two separate responsibilities.
 
-## 2. Kiến trúc cơ bản: Job, Step và Chunk
+## 2. Core Architecture: Job, Step, and Chunk
 
-Một Job biểu diễn **một công việc nghiệp vụ hoàn chỉnh** như “nhập doanh số ngày 29-11”. Một Job có thể gồm nhiều Step để đọc, làm sạch, ghi dữ liệu và đối soát.
+A Job represents **a complete business task**, such as "import sales for November 29". A Job can contain multiple Steps to read, clean, write data, and reconcile.
 
 ```mermaid
 flowchart TD
     T[Scheduler / API / CLI] --> L[JobLauncher]
     L --> J[Job: importSalesJob]
-    J --> S1[Step 1: đọc và làm sạch CSV]
+    J --> S1[Step 1: read and clean CSV]
     S1 --> R[ItemReader]
     R --> P[ItemProcessor]
     P --> W[ItemWriter]
-    S1 --> S2[Step 2: đối soát sau nhập]
-    J -. metadata chạy .-> Repo[(JobRepository)]
+    S1 --> S2[Step 2: post-import reconciliation]
+    J -. execution metadata .-> Repo[(JobRepository)]
     S1 -. checkpoint / counts .-> Repo
-    S2 -. kết quả Step .-> Repo
+    S2 -. Step result .-> Repo
 ```
 
-| Khái niệm | Vai trò | Ví dụ trong pipeline |
+| Concept | Role | Example in Pipeline |
 | --- | --- | --- |
-| `Job` | Định nghĩa quy trình hoàn chỉnh gồm một hoặc nhiều Step. | `importSalesJob`. |
-| `JobParameters` | Tham số xác định lần xử lý, có tham số tham gia nhận dạng `JobInstance`. | Đường dẫn tệp, ngày dữ liệu, mã nguồn. |
-| `JobInstance` | Định danh logic của một Job với tập tham số nhận dạng. | Nhập doanh số ngày 29-11 từ nguồn A. |
-| `JobExecution` | Thông tin **một lần thực thi** của một JobInstance. | Lần đầu FAILED, lần chạy lại COMPLETED. |
-| `Step` | Đơn vị xử lý có ranh giới trạng thái và giao dịch riêng. | Đọc CSV, làm sạch, ghi dữ liệu. |
-| `StepExecution` | Thông tin thực thi một Step: trạng thái, bộ đếm, thời gian, lỗi. | Đã đọc 12.000, ghi 11.950, lọc 50. |
-| `ItemReader<T>` | Lấy dần từng đơn vị dữ liệu từ nguồn. | Đọc từng dòng CSV hoặc từng dòng JDBC. |
-| `ItemProcessor<I,O>` | Biến đổi, kiểm tra hoặc lọc từng item. | Chuẩn hóa tên; trả `null` để lọc bỏ. |
-| `ItemWriter<O>` | Ghi nhóm item đầu ra. | Batch insert vào bảng đích. |
-| `JobRepository` | Lưu metadata Job/Step, execution và execution context. | Trạng thái COMPLETED/FAILED, counts và checkpoint. |
-| `JobExplorer` | Cung cấp API đọc metadata thực thi. | Màn hình theo dõi tiến độ hoặc truy vấn lịch sử. |
+| `Job` | Defines the complete workflow consisting of one or more Steps. | `importSalesJob`. |
+| `JobParameters` | Parameters identifying an execution run, including parameters used to identify `JobInstance`. | File path, data date, source code. |
+| `JobInstance` | Logical identity of a Job with a set of identifying parameters. | Import sales for Nov 29 from source A. |
+| `JobExecution` | Information about **one execution attempt** of a JobInstance. | First run FAILED, retry COMPLETED. |
+| `Step` | Processing unit with its own state and transaction boundaries. | Read CSV, clean, write data. |
+| `StepExecution` | Execution info for one Step: status, counters, timing, errors. | Read 12,000, wrote 11,950, filtered 50. |
+| `ItemReader<T>` | Incrementally retrieves one unit of data from a source. | Read each CSV line or JDBC row. |
+| `ItemProcessor<I,O>` | Transforms, validates, or filters each item. | Normalize name; return `null` to filter out. |
+| `ItemWriter<O>` | Writes a group of output items. | Batch insert into destination table. |
+| `JobRepository` | Stores Job/Step metadata, executions, and execution contexts. | COMPLETED/FAILED status, counts, and checkpoints. |
+| `JobExplorer` | Provides an API to read execution metadata. | Progress monitoring screen or history query. |
 
-`JobRepository` là bộ phận quan trọng giúp Spring Batch quản lý công việc **qua nhiều lần thực thi**. Trong hệ thống cần restart tin cậy, hãy cấu hình repository bền vững, thường bằng cơ sở dữ liệu quan hệ và các bảng metadata được khởi tạo đúng phiên bản Spring Batch.
+`JobRepository` is the critical component enabling Spring Batch to manage work **across multiple executions**. In systems requiring reliable restarts, configure a persistent repository, typically using a relational database with metadata tables initialized for the exact Spring Batch version.
 
-### Hai cách viết Step thường gặp
+### Two Common Ways to Write a Step
 
-- **Chunk-oriented Step**: đọc từng item, xử lý rồi ghi theo nhóm; thích hợp nhập tệp, chuyển đổi bản ghi, load dữ liệu sang bảng đích.
-- **Tasklet Step**: chạy một thao tác tùy biến, chẳng hạn kiểm tra sự tồn tại của tệp, di chuyển tệp sau khi nhập hoặc gọi một thủ tục đối soát. Cần quản lý trạng thái và tính có thể chạy lại phù hợp.
+- **Chunk-oriented Step**: reads item by item, processes, and writes in groups; suitable for file imports, record transformations, and loading data into target tables.
+- **Tasklet Step**: runs a custom operation, such as checking file existence, moving a file after import, or calling a reconciliation procedure. State and restartability must be managed appropriately.
 
-Chọn theo ranh giới nghiệp vụ. Không cần ép mọi thao tác thành reader–processor–writer, nhưng cũng không nên nhét toàn bộ quá trình dài vào một Tasklet duy nhất nếu cần theo dõi số item và checkpoint theo nhóm.
+Choose based on business boundaries. Do not force every operation into reader–processor–writer, nor pack an entire long process into a single Tasklet if per-item tracking and grouped checkpoints are needed.
 
-## 3. Chunk-oriented processing tạo tiến độ và ranh giới giao dịch như thế nào?
+## 3. How Does Chunk-Oriented Processing Create Progress and Transaction Boundaries?
 
-Giả sử Step sử dụng `chunk(100, transactionManager)`:
+Suppose a Step uses `chunk(100, transactionManager)`:
 
-1. `ItemReader` lần lượt đọc tối đa 100 item (hoặc đến khi hết dữ liệu).
-2. `ItemProcessor` xử lý từng item; item trả về `null` được **lọc**, không đưa vào writer.
-3. `ItemWriter` nhận một `Chunk` gồm các item còn lại và ghi chúng.
-4. Nếu xử lý và ghi thành công, giao dịch của chunk được commit; metadata, counts và trạng thái của các thành phần có hỗ trợ `ItemStream` được cập nhật theo cơ chế checkpoint.
-5. Tiếp tục chunk kế tiếp cho tới khi nguồn dữ liệu kết thúc hoặc Step bị lỗi/dừng.
+1. `ItemReader` reads up to 100 items one by one (or until end of data).
+2. `ItemProcessor` processes each item; items returning `null` are **filtered** and not passed to the writer.
+3. `ItemWriter` receives a `Chunk` containing the remaining items and writes them.
+4. If processing and writing succeed, the chunk's transaction is committed; metadata, counts, and state of components supporting `ItemStream` are updated via the checkpoint mechanism.
+5. Proceed to the next chunk until the data source ends or the Step fails/stops.
 
 ```mermaid
 flowchart LR
     I[(CSV / JDBC)] --> R[Reader]
     R --> P[Processor]
-    P -->|item hợp lệ| B[Chunk tối đa 100 item đọc]
-    P -->|trả về null| F[Lọc]
+    P -->|valid item| B[Chunk up to 100 read items]
+    P -->|returns null| F[Filter]
     B --> W[Writer]
-    W -->|Commit thành công| DB[(Bảng đích)]
-    W -. rollback khi lỗi .-> RR[Retry / Skip / Fail]
+    W -->|Commit succeeds| DB[(Target table)]
+    W -. rollback on error .-> RR[Retry / Skip / Fail]
 ```
 
-Sơ đồ minh họa luồng khái niệm: thực tế chunk gom item đầu vào, processor lọc/biến đổi và writer nhận tập đầu ra sau xử lý. Khi một chunk đọc 100 bản ghi nhưng lọc 5, writer có thể chỉ nhận 95 bản ghi. Vì vậy **`readCount` và `writeCount` khác nhau là bình thường**, không tự động là mất dữ liệu.
+The diagram shows the conceptual flow: in practice, the chunk collects input items, the processor filters/transforms, and the writer receives the post-processed output set. When a chunk reads 100 records and filters 5, the writer may only receive 95 records. Therefore, **differing `readCount` and `writeCount` values are normal**, not automatically data loss.
 
-### Chunk size ảnh hưởng điều gì?
+### What Does Chunk Size Affect?
 
-| Chunk size | Điểm mạnh | Đánh đổi |
+| Chunk Size | Strengths | Trade-offs |
 | --- | --- | --- |
-| Rất nhỏ, ví dụ 1–10 | Giao dịch ngắn; khi lỗi dễ thu hẹp phần cần làm lại. | Nhiều lượt commit, overhead cao; throughput có thể thấp. |
-| Trung bình, ví dụ 100–1.000 | Cân bằng số lần ghi, bộ nhớ và khả năng rollback. | Phải đo theo kích thước item và độ trễ DB. |
-| Rất lớn, ví dụ hàng chục nghìn | Có thể giảm số lần commit với một số tải. | Giữ nhiều dữ liệu, giao dịch dài, lock lâu và rollback tốn kém. |
+| Very small, e.g., 1–10 | Short transactions; easier to narrow rework on failure. | Many commits, high overhead; throughput may be low. |
+| Medium, e.g., 100–1,000 | Balances write frequency, memory, and rollback scope. | Must measure based on item size and DB latency. |
+| Very large, e.g., tens of thousands | Can reduce commit count for certain workloads. | Holds more data, long transactions, longer locks, and expensive rollbacks. |
 
-**Chunk size không phải số luồng** và cũng không có nghĩa Spring Batch đọc toàn bộ tệp vào RAM. Một reader phù hợp có thể đọc tuần tự từng item; số item đang giữ còn phụ thuộc processor, writer, buffering, retry và cấu hình truy cập dữ liệu.
+**Chunk size is not the thread count**, nor does it mean Spring Batch reads the entire file into RAM. A suitable reader can read sequentially item by item; how many items are held in memory also depends on the processor, writer, buffering, retries, and data access configuration.
 
-Với nguồn/đích giao dịch qua nhiều hệ thống, chỉ một ranh giới chunk **không** bảo đảm tất cả tác dụng phụ được rollback cùng nhau. Ví dụ: nếu Step vừa ghi vào DB vừa gọi một API ngoài, DB rollback không thu hồi được API call đã hoàn thành.
+For sources/sinks transacting across multiple systems, a chunk boundary alone **does not** guarantee all side effects roll back together. For example, if a Step writes to a DB and calls an external API, a DB rollback cannot undo an already-completed API call.
 
-## 4. Tiến độ thực thi nằm ở đâu?
+## 4. Where Does Execution Progress Live?
 
-Mỗi lần Step chạy có một `StepExecution`. Spring Batch theo dõi các bộ đếm và trạng thái hữu ích:
+Each Step run has a `StepExecution`. Spring Batch tracks useful counters and statuses:
 
-| Thuộc tính | Diễn giải | Khi cần xem |
+| Property | Interpretation | When to Check |
 | --- | --- | --- |
-| `readCount` | Số item được reader đọc thành công. | Lượng dữ liệu đầu vào đã đi vào xử lý. |
-| `writeCount` | Số item được writer ghi theo thống kê Step. | Lượng đầu ra mà Step đã ghi thành công theo ranh giới thực thi. |
-| `filterCount` | Số item processor loại bỏ bằng cách trả về `null`. | Bao nhiêu item bị lọc theo quy tắc nghiệp vụ. |
-| `readSkipCount` | Số item bị skip do lỗi khi đọc. | Lỗi định dạng hoặc đọc nguồn được cấu hình cho phép bỏ qua. |
-| `processSkipCount` | Số item bị skip do lỗi khi xử lý. | Lỗi validation/biến đổi được cấu hình cho phép bỏ qua. |
-| `writeSkipCount` | Số item bị skip khi ghi. | Lỗi đầu ra được cấu hình cho phép bỏ qua. |
-| `commitCount` | Số lần giao dịch Step được commit theo bộ đếm. | Tốc độ commit và nhịp checkpoint, không phải tổng item. |
-| `rollbackCount` | Số lần rollback trong phạm vi Step. | Chẩn đoán retry, lỗi giao dịch hoặc dữ liệu. |
-| `BatchStatus` / `ExitStatus` | Trạng thái kỹ thuật và kết quả kết thúc của Step/Job. | Phân biệt STARTED, COMPLETED, FAILED, STOPPED với kết quả nghiệp vụ. |
+| `readCount` | Number of items successfully read by the reader. | Volume of input data that entered processing. |
+| `writeCount` | Number of items written by the writer according to Step statistics. | Output volume successfully written by the Step within execution boundaries. |
+| `filterCount` | Number of items removed by the processor returning `null`. | How many items were filtered out by business rules. |
+| `readSkipCount` | Number of items skipped due to read errors. | Formatting or source read errors permitted by skip configuration. |
+| `processSkipCount` | Number of items skipped due to processing errors. | Validation/transformation errors permitted by skip configuration. |
+| `writeSkipCount` | Number of items skipped during writing. | Output errors permitted by skip configuration. |
+| `commitCount` | Number of Step transactions committed per the counter. | Commit rate and checkpoint cadence, not total items. |
+| `rollbackCount` | Number of rollbacks within the Step scope. | Diagnosing retries, transaction failures, or data errors. |
+| `BatchStatus` / `ExitStatus` | Technical status and exit outcome of the Step/Job. | Distinguishing STARTED, COMPLETED, FAILED, STOPPED from business outcome. |
 
-Bộ đếm phục vụ quan sát thực thi; chúng không thay thế kiểm chứng số bản ghi tại hệ thống đích. Nếu writer tạo side effect ở dịch vụ ngoài, các bộ đếm không đủ để chứng minh nơi nhận đã commit chính xác từng item.
+Counters serve execution observation; they do not replace verifying record counts at the target system. If a writer produces side effects on an external service, counters alone cannot prove the receiver committed every item accurately.
 
-### Công thức % tiến độ: có điều kiện
+### Progress Percentage Formula: Conditional
 
-Nếu biết trước **tổng số item đầu vào ổn định** là `totalInput`, ước lượng sơ bộ:
+If a **stable total input item count** `totalInput` is known in advance, a rough estimate is:
 
 ```text
 readProgressPercent = 100 * readCount / totalInput
 ```
 
-Ví dụ, tệp có 80.000 bản ghi đầu vào và Step đã đọc 20.000 bản ghi thành công thì có thể hiển thị khoảng **25% dữ liệu đã đọc**. Đây **không phải** “25% thời gian còn lại” và cũng không phải “25% dữ liệu đã được ghi chính xác”.
+For example, if a file has 80,000 input records and the Step has successfully read 20,000 records, the UI can display about **25% of data read**. This is **not** "25% time remaining", nor is it "25% of data accurately written".
 
-Những giới hạn cần ghi rõ trên giao diện:
+Limitations to state clearly in the UI:
 
-- Nếu reader bỏ qua item hỏng bằng `readSkipCount`, tỷ lệ dựa riêng trên `readCount` có thể nhỏ hơn tiến độ thực tế.
-- Nếu job có nhiều Step khác nhau, không lấy `readCount` của một Step để thay cho tiến độ tổng Job. Có thể hiển thị tiến độ riêng từng Step hoặc trọng số thời gian đã đo thực tế.
-- Nếu dùng nguồn streaming hoặc truy vấn mà tổng số bản ghi chưa biết/đang thay đổi, không thể tính % chính xác từ một mẫu đếm tĩnh. Hãy hiển thị “đã đọc N”, tốc độ items/s và trạng thái.
-- Khi Step đang chạy, số đếm đọc từ repository có thể chỉ phản ánh **các mốc metadata đã được commit/cập nhật**, không phải từng item trong thời gian thực.
-- Chỉ hiển thị **hoàn thành** khi Job/Step có trạng thái kết thúc phù hợp; không suy ra COMPLETED từ phép chia chạm 100%.
+- If the reader skips corrupted items via `readSkipCount`, a percentage based solely on `readCount` can underreport actual progress.
+- If a job has multiple distinct Steps, do not use one Step's `readCount` as overall Job progress. Display progress per Step or weight by measured actual duration.
+- If using a streaming source or query whose total record count is unknown or changing, an accurate % cannot be computed from a static denominator. Display "read N", items/s throughput, and status instead.
+- While a Step is running, counters read from the repository may only reflect **committed/updated metadata checkpoints**, not real-time per-item counts.
+- Only display **completed** when the Job/Step reaches the appropriate terminal status; never infer COMPLETED just because division hits 100%.
 
-Ngoài số lượng, giao diện vận hành nên hiển thị thời điểm bắt đầu, thời gian chạy, throughput, lỗi gần nhất, mã batch và kết quả đối soát sau ghi.
+Beyond counts, an operational dashboard should display start time, elapsed duration, throughput, latest error, batch ID, and post-write reconciliation results.
 
-## 5. Ví dụ Spring Batch: nhập CSV, làm sạch và ghi JDBC theo chunk
+## 5. Spring Batch Example: CSV Import, Cleaning, and Chunked JDBC Write
 
-Cấu hình minh họa sau theo kiểu API của **Spring Batch 5.x với Java 17**, dùng Spring Framework, Spring JDBC và một `JobRepository`/`PlatformTransactionManager` đã được ứng dụng cấu hình. Ví dụ viết rõ ranh giới của framework; cấu hình cơ sở dữ liệu, nguồn tệp và cơ chế chạy Job do ứng dụng Spring Boot hoặc hạ tầng đảm nhiệm.
+The following configuration illustrates the **Spring Batch 5.x API style with Java 17**, using Spring Framework, Spring JDBC, and an application-configured `JobRepository`/`PlatformTransactionManager`. The example highlights framework boundaries; database configuration, file sources, and job launching are handled by the Spring Boot application or infrastructure.
 
-Đầu vào CSV có header:
+CSV input with header:
 
 ```csv
 orderId,customer,amount
@@ -170,7 +170,7 @@ O-102, ,45.00
 O-103,Tran Binh,230.00
 ```
 
-Mục tiêu là viết vào bảng:
+Target table:
 
 ```sql
 CREATE TABLE normalized_sale (
@@ -180,7 +180,7 @@ CREATE TABLE normalized_sale (
 );
 ```
 
-Cấu hình Java:
+Java configuration:
 
 ```java
 import java.math.BigDecimal;
@@ -236,7 +236,7 @@ public class SalesImportJobConfig {
         return row -> {
             String customer = row.customer().trim();
             if (customer.isEmpty()) {
-                return null; // Lọc khỏi đầu ra; tăng filterCount.
+                return null; // Filter from output; increments filterCount.
             }
             if (row.amount().signum() < 0) {
                 throw new IllegalArgumentException("Amount must be >= 0");
@@ -292,31 +292,31 @@ public class SalesImportJobConfig {
 }
 ```
 
-Mã minh họa sử dụng text block Java 17, có thể điều chỉnh theo schema và phiên bản dependency thực tế. Spring Batch cung cấp cấu trúc Step/Job; ứng dụng phải cấu hình hạ tầng batch metadata, transaction manager, datasource và cách kích hoạt Job. Khi dùng Spring Boot, cần phối hợp với cấu hình tự động của Boot theo phiên bản đang chạy; không thêm cấu hình `@EnableBatchProcessing` một cách tùy tiện khi chưa hiểu ảnh hưởng đến auto-configuration.
+This illustrative code uses Java 17 text blocks and can be adjusted to match actual schemas and dependency versions. Spring Batch supplies the Step/Job structure; the application must configure batch metadata infrastructure, transaction manager, datasource, and job launching. When using Spring Boot, coordinate with Boot's auto-configuration for the running version; do not blindly add `@EnableBatchProcessing` without understanding how it affects auto-configuration.
 
-### Phân tích cách dữ liệu đi qua Step
+### Analyzing How Data Flows Through the Step
 
-Với ba bản ghi đầu vào trên:
+With the three input records above:
 
-- Reader bỏ qua dòng header nhờ `linesToSkip(1)` rồi tạo `RawSale` cho từng dòng.
-- Processor chuẩn hóa khách hàng, giữ số tiền, và **lọc** `O-102` vì tên rỗng. `null` ở processor là phép lọc hợp lệ, không phải một lỗi mặc định.
-- Writer gửi hai item còn lại xuống JDBC theo chunk; khóa `order_id` giúp nhận diện bản ghi.
-- Nếu một bản ghi có số tiền âm, `IllegalArgumentException` khiến Step thất bại theo cấu hình hiện tại; chương trình chưa cấu hình skip hoặc retry.
-- Với `chunk(100)`, ba dòng chỉ tạo một nhóm cuối nhỏ hơn 100 item. Với tệp lớn, Step tiếp tục chia chunk.
+- The reader skips the header line via `linesToSkip(1)` and creates a `RawSale` per line.
+- The processor normalizes the customer name, keeps the amount, and **filters out** `O-102` because its name is blank. Returning `null` in a processor is valid filtering, not an error by default.
+- The writer sends the remaining two items to JDBC in a chunk; the `order_id` key identifies each record.
+- If a record has a negative amount, `IllegalArgumentException` causes the Step to fail under the current configuration; the program has not configured skip or retry yet.
+- With `chunk(100)`, three lines form a single final group smaller than 100 items. For larger files, the Step continues splitting into chunks.
 
-Lưu ý: `trim()` trên trường `customer` giả định không có giá trị `null`. Nếu dữ liệu thật có giá trị thiếu hoặc malformed, cần viết validation và chính sách xử lý lỗi tương ứng.
+Note: calling `trim()` on `customer` assumes no `null` values. If real data has missing or malformed values, write corresponding validation and error-handling policies.
 
-### Vì sao ví dụ hỗ trợ khái niệm restart?
+### Why Does the Example Support the Restart Concept?
 
-`FlatFileItemReader` có khả năng tham gia vòng đời `ItemStream` và lưu trạng thái đọc qua `ExecutionContext` khi được cấu hình, gắn tên riêng và sử dụng đúng trong Step. `JobRepository` giữ metadata phục vụ khôi phục theo các ranh giới đã commit. Khi Job FAILED rồi khởi chạy lại **cùng JobInstance**, Spring Batch có thể tiếp tục từ checkpoint phù hợp thay vì tự động bắt đầu từ dòng đầu.
+`FlatFileItemReader` can participate in the `ItemStream` lifecycle and save reading state via `ExecutionContext` when configured, uniquely named, and used properly in a Step. `JobRepository` stores metadata for recovery across committed boundaries. When a Job fails (`FAILED`) and is restarted with **the same JobInstance**, Spring Batch can resume from the appropriate checkpoint instead of automatically starting from the first line.
 
-Điều đó phụ thuộc vào nhiều điều kiện: nguồn tệp cần giữ nội dung và vị trí tương thích giữa các lần chạy; metadata repository phải bền vững; writer và giao dịch phải bảo đảm việc ghi chunk/đánh dấu checkpoint nhất quán. Nếu writer gửi dữ liệu sang hệ thống ngoài giao dịch, hoặc tệp bị thay đổi sau lỗi, cần thiết kế idempotency và cơ chế đối soát riêng.
+This depends on several conditions: the file source must retain compatible content and positions across runs; the metadata repository must be durable; and the writer and transactions must keep chunk writes and checkpoint markers consistent. If the writer sends data to a non-transactional external system, or the file is modified after a failure, separate idempotency and reconciliation mechanisms are required.
 
-Trong ví dụ, `JdbcBatchItemWriter` dùng `DataSource`; để phối hợp commit nghiệp vụ với checkpoint JDBC một cách đáng tin cậy, transaction manager và repository phải có cấu hình tương thích với các nguồn tài nguyên thực tế. Không tự giả định hai cơ sở dữ liệu độc lập sẽ commit nguyên tử chỉ vì đều nằm trong một Spring Batch Job.
+In the example, `JdbcBatchItemWriter` uses `DataSource`; to coordinate business commits with JDBC checkpoints reliably, the transaction manager and repository must be configured compatibly with the actual resources. Never assume two independent databases will commit atomically just because both participate in one Spring Batch Job.
 
-## 6. Đọc tiến độ và lịch sử bằng `JobExplorer`
+## 6. Reading Progress and History with `JobExplorer`
 
-Một trang giám sát có thể đọc metadata từ `JobExplorer`. Đoạn mã minh họa này chạy trong lớp service đã được Spring inject `JobExplorer`, với `executionId` là ID của lần chạy cần kiểm tra:
+A monitoring page can read metadata from `JobExplorer`. This illustrative snippet runs inside a service class where Spring has injected `JobExplorer`, with `executionId` identifying the run to inspect:
 
 ```java
 JobExecution job = jobExplorer.getJobExecution(executionId);
@@ -346,35 +346,35 @@ for (StepExecution step : job.getStepExecutions()) {
 }
 ```
 
-Các kiểu được dùng gồm `org.springframework.batch.core.JobExecution`, `org.springframework.batch.core.StepExecution` và `org.springframework.batch.core.explore.JobExplorer`. Đoạn trích chỉ đọc metadata; việc lưu/chia sẻ `executionId` cần thực hiện ở bước khởi chạy.
+The main types used are `org.springframework.batch.core.JobExecution`, `org.springframework.batch.core.StepExecution`, and `org.springframework.batch.core.explore.JobExplorer`. The snippet only reads metadata; saving/sharing `executionId` must be handled when launching the job.
 
-Với một dashboard thực tế, nên phân biệt:
+For a production dashboard, distinguish:
 
-1. **Tiến độ kỹ thuật:** trạng thái Job/Step, số item đã đọc/ghi/lọc/skip, tốc độ và thời gian thực thi.
-2. **Tiến độ nghiệp vụ:** bao nhiêu ngày dữ liệu/đơn hàng/khoảng thời gian đã đối soát và xác nhận thành công.
-3. **Khả năng xử lý lại:** danh sách bản ghi lỗi, checkpoint cuối, tham số Job và kết quả lần thử lại.
+1. **Technical progress:** Job/Step status, items read/written/filtered/skipped, throughput, and execution duration.
+2. **Business progress:** how many data days/orders/time ranges have been reconciled and confirmed.
+3. **Reprocessability:** list of failed records, latest checkpoint, Job parameters, and retry outcomes.
 
-Không nên truy vấn repository quá dày hoặc dùng polling để tạo cảm giác “thời gian thực” khi metadata chủ yếu cập nhật ở ranh giới chunk. Với hệ thống lớn, có thể bổ sung metrics từ Micrometer/observability, listener hoặc sự kiện chuyên dụng; vẫn dùng JobRepository làm nguồn trạng thái thực thi có thể kiểm chứng.
+Avoid polling the repository too aggressively to simulate "real-time" when metadata primarily updates at chunk boundaries. In large systems, supplement with Micrometer/observability metrics, listeners, or dedicated events while keeping `JobRepository` as the verifiable source of execution state.
 
-## 7. JobInstance, JobExecution và khởi động lại sau lỗi
+## 7. JobInstance, JobExecution, and Restarting After Failure
 
-Ba khái niệm rất dễ bị hiểu lẫn:
+Three concepts are easily confused:
 
 ```mermaid
 flowchart TD
     D[Job definition: importSalesJob] --> I[JobInstance: inputFile=A, batchDate=D]
     I --> E1[JobExecution #1: FAILED]
-    I --> E2[JobExecution #2: COMPLETED sau restart]
-    D --> I2[JobInstance khác: inputFile=B, batchDate=D]
+    I --> E2[JobExecution #2: COMPLETED after restart]
+    D --> I2[Another JobInstance: inputFile=B, batchDate=D]
     I2 --> E3[JobExecution #3: COMPLETED]
 ```
 
-- **Job definition** chỉ là cấu hình quy trình.
-- **JobInstance** được xác định theo tên Job và các `JobParameters` mang tính nhận dạng. JobInstance mô tả **cùng một đơn vị công việc logic**.
-- **JobExecution** là từng lần thử thực thi JobInstance. Nếu lần đầu thất bại và được restart đúng cách, repository có thể lưu một JobExecution mới cho **cùng JobInstance**.
-- Sau khi JobInstance đã COMPLETED, Spring Batch thông thường không cho chạy lại cùng instance như một lần mới; để xử lý bộ dữ liệu mới, dùng tham số nhận dạng mới phù hợp.
+- **Job definition** is just the workflow configuration.
+- **JobInstance** is identified by the Job name and identifying `JobParameters`. A JobInstance describes **the same logical unit of work**.
+- **JobExecution** is each individual execution attempt of a JobInstance. If the first attempt fails and is properly restarted, the repository can record a new JobExecution for **the same JobInstance**.
+- Once a JobInstance reaches COMPLETED, Spring Batch normally prevents re-running the same instance as a new run; to process a new dataset, supply appropriate new identifying parameters.
 
-Ví dụ gọi `JobLauncher` (đặt trong lớp service có sẵn biến `jobLauncher` và `importSalesJob`, với xử lý checked exception ở tầng gọi):
+Example calling `JobLauncher` (placed inside a service class with `jobLauncher` and `importSalesJob` injected, handling checked exceptions at the caller):
 
 ```java
 JobParameters params = new JobParametersBuilder()
@@ -386,28 +386,28 @@ JobExecution execution = jobLauncher.run(importSalesJob, params);
 System.out.println(execution.getId());
 ```
 
-Các import chính là `org.springframework.batch.core.JobParameters`, `org.springframework.batch.core.JobExecution`, `org.springframework.batch.core.JobParametersBuilder`, `org.springframework.batch.core.launch.JobLauncher` và `org.springframework.batch.core.Job`.
+Key imports are `org.springframework.batch.core.JobParameters`, `org.springframework.batch.core.JobExecution`, `org.springframework.batch.core.JobParametersBuilder`, `org.springframework.batch.core.launch.JobLauncher`, and `org.springframework.batch.core.Job`.
 
-**Quan trọng:** Muốn restart công việc đã thất bại, phải sử dụng cùng các tham số nhận dạng và chính sách restart hợp lệ. Nếu tự động tăng `run.id` hoặc gắn timestamp mới cho mỗi lần thử, bạn thường tạo **JobInstance mới**, dẫn đến đọc lại dữ liệu từ đầu thay vì khôi phục lần trước.
+**Important:** To restart a failed job, you must supply the same identifying parameters and a valid restart policy. Auto-incrementing `run.id` or attaching a fresh timestamp on every attempt typically creates a **new JobInstance**, causing data to be read from the beginning instead of resuming the previous run.
 
-### `ExecutionContext` không phải cơ chế lưu mọi trạng thái nghiệp vụ
+### `ExecutionContext` Is Not for Storing All Business State
 
-Spring Batch có `ExecutionContext` ở phạm vi Job và Step để lưu những giá trị cần thiết cho thực thi lại, chẳng hạn vị trí reader, trang dữ liệu hoặc checkpoint có thể tuần tự hóa. Các thành phần `ItemStream` tương tác với context qua `open`, `update` và `close`.
+Spring Batch provides Job-scoped and Step-scoped `ExecutionContext` to persist values needed for re-execution, such as reader position, data page, or serializable checkpoints. `ItemStream` components interact with the context via `open`, `update`, and `close`.
 
-Nhưng `ExecutionContext` không phù hợp để lưu hàng triệu bản ghi, object lớn hoặc dữ liệu nhạy cảm chưa được quản lý. Cần giữ state ngắn gọn, ổn định qua các lần chạy; dữ liệu nghiệp vụ lớn nên được lưu tại DB, file hoặc storage chuyên dụng. Nếu reader không hỗ trợ checkpoint, thứ tự dữ liệu thay đổi hoặc dữ liệu nguồn biến động, phải thiết kế khóa tiến độ ở tầng nghiệp vụ.
+However, `ExecutionContext` is unsuitable for storing millions of records, large objects, or unmanaged sensitive data. Keep state compact and stable across runs; large business data should live in a DB, file, or dedicated storage. If a reader does not support checkpoints, data ordering changes, or the source data mutates, design progress keys at the business layer.
 
-## 8. Xử lý lỗi theo chính sách: fail, filter, skip và retry
+## 8. Policy-Driven Error Handling: Fail, Filter, Skip, and Retry
 
-Bốn hành vi này có ý nghĩa khác nhau:
+These four behaviors have distinct meanings:
 
-| Cách xử lý | Khi nào chọn? | Ảnh hưởng kết quả |
+| Handling Approach | When to Choose? | Impact on Result |
 | --- | --- | --- |
-| **Filter** | Bản ghi hợp lệ nhưng không thuộc phạm vi xử lý. | Processor trả `null`, tăng `filterCount`. |
-| **Skip** | Bản ghi lỗi có thể bỏ qua theo chính sách đã định. | Tăng skip count; ghi nhận bản ghi lỗi để đối soát. |
-| **Retry** | Lỗi tạm thời có khả năng tự hết, chẳng hạn DB/network quá tải trong thời gian ngắn. | Thử lại có giới hạn; có thể làm tăng thời gian xử lý và số lần tương tác với nguồn ngoài. |
-| **Fail** | Lỗi nghiêm trọng hoặc vượt giới hạn skip/retry. | Step/Job FAILED; xử lý dữ liệu và restart tùy checkpoint/giao dịch. |
+| **Filter** | Record is valid but out of processing scope. | Processor returns `null`, increments `filterCount`. |
+| **Skip** | Invalid record can be bypassed per defined policy. | Increments skip count; log the failed record for reconciliation. |
+| **Retry** | Transient error likely to resolve on its own, e.g., brief DB/network overload. | Retries within a limit; can increase runtime and external interactions. |
+| **Fail** | Severe error or skip/retry limit exceeded. | Step/Job FAILED; data handling and restart depend on checkpoints/transactions. |
 
-Một phần cấu hình fault tolerance có thể được thêm vào Step (mã minh họa, giả định có lớp ngoại lệ `InvalidRowException` và một hệ thống dùng Spring JDBC):
+Fault tolerance configuration can be added to a Step (illustrative snippet assuming an application exception `InvalidRowException` and Spring JDBC):
 
 ```java
 return new StepBuilder("importSalesStep", repository)
@@ -423,35 +423,35 @@ return new StepBuilder("importSalesStep", repository)
         .build();
 ```
 
-`InvalidRowException` ở đây là kiểu exception do ứng dụng định nghĩa. Đây là **biến thể cấu hình** của Step trong mục 5, không đặt đồng thời hai bean Step cùng tên trong cùng cấu hình. Chính sách thực tế cần chọn rõ loại ngoại lệ, số lần cho phép và trách nhiệm lưu các bản ghi đã bị skip. `skipLimit(10)` đặt trần số item được skip trước khi Step chuyển sang lỗi.
+`InvalidRowException` here is an application-defined exception type. This is a **configuration variant** of the Step in section 5; do not register two Step beans with the same name in the same configuration. Production policy must explicitly specify exception types, allowed counts, and responsibility for persisting skipped records. `skipLimit(10)` caps the number of skipped items before the Step transitions to failure.
 
-Các nguyên tắc cần bảo đảm:
+Principles to uphold:
 
-- Không retry vô hạn cho dữ liệu lỗi cố định, ví dụ mã sản phẩm thiếu hoặc số tiền âm.
-- Không dùng skip để che lấp lỗi hệ thống nghiêm trọng; cần giới hạn tỷ lệ lỗi hoặc dừng batch theo yêu cầu nghiệp vụ.
-- Retry lời gọi có side effect ở hệ thống ngoài cần **idempotency**, vì một lần trước có thể đã thành công dù caller không nhận được phản hồi.
-- Khi một chunk rollback, một số item có thể phải được xử lý lại; processor có side effect hoặc phụ thuộc thời gian cần được thiết kế phù hợp.
-- Việc `ItemWriter` báo thành công không thay thế đối soát đầu ra, đặc biệt nếu có nhiều đích hoặc dữ liệu bị ghi ngoài giao dịch Step.
+- Never retry infinitely on permanent data errors, such as missing product codes or negative amounts.
+- Do not use skip to mask severe systemic failures; cap the error rate or stop the batch per business requirements.
+- Retrying calls with external side effects requires **idempotency**, because a prior attempt may have succeeded even if the caller did not receive the response.
+- When a chunk rolls back, some items may be reprocessed; processors with side effects or time dependencies must be designed accordingly.
+- `ItemWriter` reporting success does not replace output reconciliation, especially when multiple destinations exist or data is written outside the Step transaction.
 
-## 9. Thiết kế tiến độ và khả năng vận hành cho batch thực tế
+## 9. Designing Progress and Operability for Production Batches
 
-Giả sử hệ thống cần nhập 500.000 dòng mỗi đêm, dữ liệu có những dòng sai, nguồn cung cấp thỉnh thoảng chậm và khách hàng muốn có trang theo dõi tiến độ.
+Suppose a system must import 500,000 rows nightly, data contains malformed lines, the source is occasionally slow, and stakeholders want a progress monitoring page.
 
-Một thiết kế thực dụng:
+A pragmatic design:
 
-1. **Định danh lô rõ ràng:** tham số `batchDate`, mã nguồn dữ liệu và phiên bản đầu vào. Đảm bảo mỗi JobInstance tương ứng đúng một đơn vị dữ liệu có thể kiểm chứng.
-2. **Tách Step hợp lý:** xác minh đầu vào → nhập/chuyển đổi → đối soát → đánh dấu hoàn thành. Mỗi Step có kết quả và thông tin lỗi dễ hiểu.
-3. **Chọn reader restartable:** dùng reader có checkpoint phù hợp với CSV/JDBC; giữ nguồn dữ liệu nhất quán giữa các lần chạy.
-4. **Chọn chunk size sau khi đo:** bắt đầu với mức vừa phải, đo bộ nhớ, thời gian commit, throughput và chi phí rollback.
-5. **Ghi đầu ra an toàn:** xác định khóa duy nhất, upsert/idempotency hoặc chính sách chống ghi trùng. Nếu dùng nhiều cơ sở dữ liệu, xác định rõ bảo đảm giao dịch.
-6. **Giới hạn lỗi:** phân loại bản ghi sai, lỗi tạm thời và lỗi nghiêm trọng; đặt retry/skip limit, lưu file/bảng lỗi phục vụ đối soát.
-7. **Theo dõi tiến độ đúng nghĩa:** lấy metadata từ JobRepository/JobExplorer, bổ sung throughput và timestamp; % chỉ dùng khi mẫu số ổn định.
-8. **Vận hành restart có kiểm soát:** khi FAILED/STOPPED, kiểm tra checkpoint, tham số Job, side effect và kết quả đã commit trước khi chạy lại cùng JobInstance.
-9. **Đối soát cuối Job:** xác nhận số lượng đọc, lọc, skip, ghi và số bản ghi thực tế tại hệ thống đích; chỉ đánh dấu nghiệp vụ thành công khi đạt các tiêu chí.
+1. **Clear batch identification:** `batchDate` parameter, data source code, and input version. Ensure each JobInstance maps to a single verifiable unit of data.
+2. **Logical Step separation:** verify input → import/transform → reconcile → mark complete. Each Step produces understandable outcomes and error details.
+3. **Choose restartable readers:** use readers with checkpoints suited to CSV/JDBC; keep source data consistent across runs.
+4. **Choose chunk size after measuring:** start moderate, then measure memory, commit latency, throughput, and rollback cost.
+5. **Write output safely:** define unique keys, upsert/idempotency, or duplicate-prevention policies. If using multiple databases, define transaction guarantees explicitly.
+6. **Bound errors:** classify invalid records, transient errors, and fatal errors; set retry/skip limits and persist failed rows to an error table/file for reconciliation.
+7. **Meaningful progress tracking:** read metadata from JobRepository/JobExplorer, supplement with throughput and timestamps; only show % when the denominator is stable.
+8. **Controlled restart operations:** on FAILED/STOPPED, inspect checkpoints, Job parameters, side effects, and committed outputs before re-running the same JobInstance.
+9. **End-of-Job reconciliation:** verify read, filtered, skipped, and written counts alongside actual record counts in the target system; only mark business success when all criteria pass.
 
-### Tiến độ không phải chỉ là một con số %
+### Progress Is More Than a Percentage
 
-Một dashboard có thể trình bày:
+A dashboard can present:
 
 ```text
 Job: importSalesJob
@@ -469,48 +469,47 @@ Throughput:              1,850 rows/s (rolling)
 Business reconciliation: PENDING
 ```
 
-Đây là bộ số **minh họa**. Khi dùng thực tế, cần định nghĩa nhất quán mẫu số: số dòng dữ liệu, số item được đọc, số item bỏ qua do lỗi, số item bị filter và số item ghi. Không mặc định mọi số đọc/ghi trong một snapshot đều đã tương ứng chính xác với nhau tại từng thời điểm lấy mẫu.
+These numbers are **illustrative**. In practice, define denominators consistently: data line count, items read, items skipped on error, items filtered, and items written. Do not assume every read/write count in a mid-run snapshot aligns exactly at every sampling instant.
 
-## 10. Giới hạn của Spring Batch và cách kết hợp với các mô hình khác
+## 10. Spring Batch Limitations and Integration with Other Models
 
-Spring Batch chuyên xử lý công việc **có điểm bắt đầu, phạm vi hữu hạn và trạng thái kết thúc**. Framework có thể tích hợp message broker hoặc xử lý theo kiểu phân vùng, nhưng không tự biến một Job thành engine streaming vô hạn với watermark, window event-time và state phân tán.
+Spring Batch specializes in jobs with **a defined start, bounded scope, and terminal state**. The framework can integrate with message brokers or execute via partitioning, but it does not turn a Job into an unbounded streaming engine with watermarks, event-time windows, and distributed state.
 
-| Nhu cầu | Hướng tiếp cận phù hợp |
+| Need | Suitable Approach |
 | --- | --- |
-| Nhập hàng triệu bản ghi cuối ngày, cần restart và báo cáo tiến độ | Spring Batch theo Job/Step/Chunk. |
-| Biến đổi `List` hoặc `Stream` nhỏ ngay trong một request | Java Collections / Stream API. |
-| Chạy đồng thời một số thao tác I/O độc lập | `ExecutorService` / `CompletableFuture`; quản lý giới hạn và hủy. |
-| Xử lý sự kiện đến liên tục theo cửa sổ thời gian và event-time | Xem xét engine streaming phù hợp; Spring Batch có thể dùng cho công đoạn offline hoặc backfill. |
-| Chạy một Job trên nhiều nút | Cần thiết kế partitioning/remote chunking, phân chia dữ liệu và hạ tầng phù hợp; Spring Batch không tự tạo bảo đảm phân tán nếu chưa cấu hình. |
-| Kích hoạt Job đúng lịch | Scheduler hoặc orchestration bên ngoài kết hợp JobLauncher. |
+| Import millions of records end-of-day, needing restart and progress reporting | Spring Batch with Job/Step/Chunk. |
+| Transform a small `List` or `Stream` within a single request | Java Collections / Stream API. |
+| Execute several independent I/O operations concurrently | `ExecutorService` / `CompletableFuture`; manage bounds and cancellation. |
+| Process continuously arriving events by time windows and event-time | Consider an appropriate streaming engine; Spring Batch can handle offline stages or backfills. |
+| Run a Job across multiple nodes | Design partitioning/remote chunking, data splitting, and suitable infrastructure; Spring Batch does not provide distributed guarantees without configuration. |
+| Trigger a Job on schedule | External scheduler or orchestrator paired with JobLauncher. |
 
-Khi bật thực thi song song trong Spring Batch, cần kiểm tra **thread safety của reader/writer**, thứ tự đầu ra, tính nhất quán checkpoint và khả năng truy cập đồng thời vào một tập dữ liệu. Không tự chia sẻ một `FlatFileItemReader` có trạng thái giữa nhiều luồng mà chưa có thiết kế đồng bộ hoặc phân vùng nguồn phù hợp. Tăng số luồng cũng không giải quyết được giới hạn kết nối DB, tốc độ API, dung lượng bộ nhớ hay kích thước transaction log.
+When enabling parallel execution in Spring Batch, verify **reader/writer thread safety**, output ordering, checkpoint consistency, and concurrent access to shared datasets. Never share a stateful `FlatFileItemReader` across multiple threads without proper synchronization or source partitioning. Increasing threads also cannot overcome DB connection limits, API rate limits, memory capacity, or transaction log sizing.
 
-### Hiểu đúng các bảo đảm dữ liệu
+### Understanding Data Guarantees Accurately
 
-**“Job đã COMPLETED”** biểu thị trạng thái thực thi theo framework. Nó không tự động chứng minh mọi nghiệp vụ liên quan đã hoàn tất đúng trên hệ thống ngoài. Với dữ liệu quan trọng, cần các ràng buộc DB, giao dịch, khóa định danh, log sự kiện và bước đối soát.
+**"Job COMPLETED"** indicates execution status according to the framework. It does not automatically prove every related business action completed accurately on external systems. For critical data, enforce DB constraints, transactions, identifying keys, event logs, and reconciliation steps.
 
-**“Có thể restart”** phụ thuộc vào reader/writer và hạ tầng có khả năng khôi phục trạng thái. Khi dữ liệu đầu vào thay đổi hoặc output không idempotent, restart có thể tạo trùng lặp hay bỏ sót nếu không thiết kế trước.
+**"Restartable"** depends on stateful recovery support in readers, writers, and infrastructure. When input data mutates or outputs are non-idempotent, restarts can create duplicates or omissions unless designed upfront.
 
-**“Có progress”** nghĩa là có metadata để quan sát trạng thái và các bộ đếm. Phần trăm thời gian còn lại chỉ là dự báo khi có mẫu số và tốc độ tương đối ổn định; trạng thái xử lý không phải là sự bảo đảm về thời gian hoàn tất.
+**"Has progress"** means metadata exists to observe status and counters. Estimated time remaining is only a projection when the denominator and rate are relatively stable; processing status is not a guarantee of completion time.
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-Check Scenarios
 
-**Tình huống A:** Một Step đọc 1.000 bản ghi, processor trả `null` cho 100 bản ghi không thuộc phạm vi, 900 bản ghi được ghi thành công. `readCount` và `writeCount` khác nhau có phải do mất dữ liệu?
+**Scenario A:** A Step reads 1,000 records, the processor returns `null` for 100 out-of-scope records, and 900 records are written successfully. Does differing `readCount` and `writeCount` mean data loss?
 
-**Trả lời:** Không. Đây có thể là kết quả lọc được chủ đích. Cần đối chiếu `filterCount`, các bộ đếm skip và dữ liệu đầu ra trước khi kết luận.
+**Answer:** No. This can be intentional filtering. Cross-check `filterCount`, skip counters, and output data before concluding.
 
-**Tình huống B:** Job nhập CSV bị lỗi sau khi đã commit nhiều chunk. Người vận hành thêm tham số `run.id` mới và chạy lại để “tiếp tục”. Liệu công việc có restart từ checkpoint cũ?
+**Scenario B:** A CSV import Job fails after committing several chunks. An operator adds a new `run.id` parameter and re-runs to "resume". Will the job restart from the old checkpoint?
 
-**Trả lời:** Thông thường không. Tham số nhận dạng mới tạo JobInstance mới; lần chạy có nguy cơ bắt đầu lại từ đầu. Muốn restart, phải dùng cùng JobInstance, metadata repository bền vững và reader/writer hỗ trợ trạng thái khôi phục.
+**Answer:** Usually no. A new identifying parameter creates a new JobInstance; the run risks starting over from the beginning. To restart, use the same JobInstance, a durable metadata repository, and readers/writers supporting state recovery.
 
-**Tình huống C:** Giao diện hiển thị `readCount / total = 100%` nhưng Job có trạng thái FAILED vì writer không commit được chunk cuối. Có được thông báo “thành công” không?
+**Scenario C:** The UI shows `readCount / total = 100%` but the Job has status FAILED because the writer failed to commit the last chunk. Should "success" be reported?
 
-**Trả lời:** Không. Số item đã đọc không thay thế trạng thái Job hay kết quả đối soát. Cần xử lý lỗi, kiểm tra những bản ghi đã commit và kết thúc Job theo tiêu chí nghiệp vụ.
+**Answer:** No. Read item count does not replace Job status or reconciliation results. Handle the error, inspect committed records, and conclude the Job based on business criteria.
 
-**Tình huống D:** Một Step gọi API để cập nhật dữ liệu ngoài DB rồi retry khi timeout. Retry có thể cập nhật dữ liệu hai lần không?
+**Scenario D:** A Step calls an API to update external data outside the DB and retries on timeout. Can the retry update data twice?
 
-**Trả lời:** Có. Timeout không chứng minh yêu cầu đầu tiên thất bại. Cần idempotency key hoặc cơ chế đối soát, cùng chính sách retry có giới hạn.
+**Answer:** Yes. A timeout does not prove the first request failed. An idempotency key or reconciliation mechanism is needed alongside a bounded retry policy.
 
-**Ghi nhớ:** Trong hệ thống DATA_PROCESSING, Spring Batch tạo cấu trúc cho **công việc theo lô có tiến độ và có thể khôi phục**: Job định nghĩa mục tiêu; Step và Chunk chia xử lý thành đơn vị quản lý được; JobRepository lưu lịch sử và checkpoint; JobExplorer hỗ trợ quan sát. Logic biến đổi dữ liệu, quy tắc retry/skip, tính nhất quán nguồn–đích và việc đối soát cuối cùng vẫn là trách nhiệm thiết kế của ứng dụng.
-
+**Remember:** In a DATA_PROCESSING system, Spring Batch provides the structure for **batch jobs with progress tracking and recoverability**: Job defines the objective; Step and Chunk divide work into manageable units; JobRepository persists history and checkpoints; JobExplorer supports observability. Data transformation logic, retry/skip rules, source–sink consistency, and final reconciliation remain the application's design responsibility.

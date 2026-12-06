@@ -1,187 +1,187 @@
-# Tạo tài khoản dùng thử chỉ có quyền cần thiết trong Sonatype Nexus Repository
+# Creating a Least-Privilege Trial Account in Sonatype Nexus Repository
 
-## 1. Mục tiêu: một tài khoản thử nghiệm, một mục đích rõ ràng
+## 1. Objective: One Test Account, One Clear Purpose
 
-Sonatype Nexus Repository quản lý và phân phối artifact trong chuỗi CI/CD. Người dùng có thể đọc dependency từ **proxy/group repository**, tải bản phát hành từ **hosted repository** hoặc đẩy package, image lên registry của tổ chức. Những thao tác này không cần cùng mức quyền.
+Sonatype Nexus Repository manages and distributes artifacts across CI/CD pipelines. Users may read dependencies from **proxy/group repositories**, download releases from **hosted repositories**, or push packages and images to internal registries. Those actions do not require the same permission level.
 
-Khi mới cài đặt Nexus, một lỗi phổ biến là sử dụng tài khoản quản trị `admin` cho mọi hoạt động, hoặc gán vai trò có quyền trên tất cả repository cho một người chỉ muốn thử tải thư viện. Cách làm đó khiến thao tác thử nghiệm có thể ảnh hưởng nhầm đến phiên bản release, xóa artifact hoặc thay đổi cấu hình.
+When first setting up Nexus, a common mistake is using the `admin` account for everything, or assigning a role with access across all repositories to someone who only wants to test downloading a library. That approach allows test actions to accidentally impact release versions, delete artifacts, or alter settings.
 
-Bài trong phần **Quản trị ban đầu** này hướng dẫn tạo **một tài khoản local dùng thử, chỉ được phép đọc artifact ở một Maven hosted repository đã chọn**. Đây là ví dụ đại diện cho nguyên tắc **quyền tối thiểu (least privilege)** trong Nexus; sau khi hiểu cách tạo và kiểm chứng role, bạn có thể áp dụng cho npm, Docker registry hoặc tài khoản CI/CD theo nhu cầu thực.
+This lesson in the **Initial Administration** section walks through creating **a local trial account permitted only to read artifacts in one chosen Maven hosted repository**. It serves as a representative example of **least privilege** in Nexus; once you understand creating and verifying a role, you can apply the same pattern to npm, Docker registries, or CI/CD accounts as needed.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-- Giải thích được quan hệ giữa **user → role → privilege → repository/action**.
-- Xác định rõ repository cần đọc, thao tác được phép và các thao tác phải bị chặn.
-- Tạo role chỉ chứa privilege cần thiết và gán cho một user riêng biệt.
-- Kiểm tra đăng nhập, tải artifact và truy cập ngoài phạm vi mà không làm thay đổi dữ liệu thật.
-- Biết cách xử lý mật khẩu, quyền cộng dồn, anonymous access và thu hồi tài khoản khi kết thúc thử nghiệm.
+- Explain the relationship between **user → role → privilege → repository/action**.
+- Specify the target repository to read, permitted actions, and actions that must be blocked.
+- Create a role holding only necessary privileges and assign it to a separate user.
+- Verify sign-in, artifact downloads, and out-of-scope access denial without altering real data.
+- Know how to handle passwords, cumulative privileges, anonymous access, and account revocation after testing ends.
 
-> **Giả định:** ví dụ dùng Nexus Repository 3 có giao diện quản trị **Administration → Security → Roles/Users**, repository Maven 2 tên `maven-releases` và endpoint HTTPS `https://nexus.example.org`. Tên repository, tên mục trên giao diện, API và các privilege cụ thể có thể khác theo phiên bản/cấu hình. Hãy đối chiếu thực tế trước khi thao tác; mọi giá trị `example.org` trong bài là giả định.
+> **Assumptions:** Examples assume Nexus Repository 3 with admin UI **Administration → Security → Roles/Users**, a Maven 2 repository named `maven-releases`, and HTTPS endpoint `https://nexus.example.org`. Repository names, UI labels, APIs, and exact privilege names can vary by version and configuration. Verify against your live instance before acting; all `example.org` values are placeholders.
 
-## 2. Mô hình phân quyền của Nexus
+## 2. Nexus Authorization Model
 
-Trong Nexus, quyền thường được cấp thông qua **role** chứa một hoặc nhiều **privilege**. User có thể nhận một hoặc nhiều role; role cũng có thể bao gồm role khác. Quyền hiệu lực là tập quyền phát sinh từ tất cả role được gán, kể cả các role lồng nhau.
+In Nexus, permissions are normally granted through **roles** containing one or more **privileges**. Users can hold one or more roles; roles can also include other roles. Effective permissions equal the union of all assigned roles, including nested roles.
 
 ```mermaid
 flowchart TD
     U["User: nexus-demo-reader"] --> R["Role: role-demo-maven-readonly"]
     R --> P1["Privilege: maven-releases / read"]
-    R --> P2["Privilege: maven-releases / browse (tùy mục đích)"]
-    P1 --> A["Download artifact đã được phép"]
-    P2 --> B["Duyệt nội dung repository trên UI"]
-    W["Không cấp add / edit / delete / admin"] -.-> R
+    R --> P2["Privilege: maven-releases / browse (optional)"]
+    P1 --> A["Download approved artifacts"]
+    P2 --> B["Browse repository contents in UI"]
+    W["Do not grant add / edit / delete / admin"] -.-> R
 ```
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Ý nghĩa | Ví dụ trong bài |
+| Component | Meaning | Example in This Lesson |
 | --- | --- | --- |
-| **User** | Danh tính đăng nhập và thực hiện thao tác | `nexus-demo-reader` |
-| **Role** | Tập hợp privilege hoặc role khác có thể gán cho user | `role-demo-maven-readonly` |
-| **Privilege** | Quyền thực hiện một loại hành động trên đối tượng/phạm vi xác định | `nx-repository-view-maven2-maven-releases-read` |
-| **Repository** | Kho logic phục vụ artifact, có format và type riêng | `maven-releases` (Maven 2 hosted) |
-| **Action** | Thao tác cụ thể như browse, read, add, edit, delete | Tài khoản thử nghiệm chỉ cần read; có thể cần browse khi thử trên UI |
+| **User** | Identity that signs in and performs operations | `nexus-demo-reader` |
+| **Role** | Bundle of privileges or nested roles assignable to users | `role-demo-maven-readonly` |
+| **Privilege** | Permission to perform one action type on a defined target/scope | `nx-repository-view-maven2-maven-releases-read` |
+| **Repository** | Logical artifact store with its own format and type | `maven-releases` (Maven 2 hosted) |
+| **Action** | Specific operation such as browse, read, add, edit, delete | Trial account needs only `read`; may need `browse` for UI testing |
 
-Các hành động thường gặp:
+Common actions:
 
-| Hành động | Tác dụng điển hình | Có cần cho tài khoản chỉ tải artifact? |
+| Action | Typical Effect | Needed for a Download-Only Account? |
 | --- | --- | --- |
-| **browse** | Duyệt danh sách nội dung theo các công cụ/đường giao diện tương ứng | Chỉ khi yêu cầu xem danh sách trên UI |
-| **read** | Đọc/tải nội dung repository | **Có** |
-| **add** | Thêm nội dung mới | **Không** |
-| **edit** | Thay đổi nội dung đã có theo format và chính sách | **Không** |
-| **delete** | Xóa nội dung | **Không** |
-| **admin** hoặc privilege quản trị khác | Thay cấu hình, chính sách, người dùng, quyền, task | **Không** |
+| **browse** | Browse content listings in supported tools/UI screens | Only when UI listing access is required |
+| **read** | Read/download repository content | **Yes** |
+| **add** | Add new content | **No** |
+| **edit** | Modify existing content per format and policy | **No** |
+| **delete** | Delete content | **No** |
+| **admin** or other administrative privileges | Modify config, policies, users, permissions, tasks | **No** |
 
-Tên privilege repository-view của Nexus 3 thường có cấu trúc:
+Repository-view privilege names in Nexus 3 typically follow the structure:
 
 ```text
 nx-repository-view-<format>-<repository-name>-<action>
 ```
 
-Với Maven 2 và repository `maven-releases`:
+For Maven 2 and repository `maven-releases`:
 
 ```text
 nx-repository-view-maven2-maven-releases-read
 nx-repository-view-maven2-maven-releases-browse
 ```
 
-Lưu ý: đó là **tên privilege mẫu theo convention phổ biến**, không phải lời bảo đảm chúng xuất hiện nguyên văn trên mọi phiên bản hoặc hệ thống. Hãy chọn privilege thực sự hiện trong danh sách và kiểm tra format/type của repository mục tiêu.
+Note: these are **sample privilege names following a common convention**, not a guarantee they appear verbatim on every version or setup. Always pick privileges actually listed in your UI and check the target repository's format and type.
 
-**Không cấp** các quyền rộng như `nx-all`, các quyền quản trị bảo mật, quyền repository-admin, wildcard trên mọi repository hoặc role quản trị có sẵn để “thử cho tiện”. Trong mô hình role theo quyền cộng dồn, một role đọc hạn chế **không thu hồi được** quyền ghi mà user đã nhận từ role khác.
+**Do not grant** broad permissions such as `nx-all`, security admin privileges, repository-admin privileges, wildcards across all repositories, or built-in admin roles just for convenience. Because roles are additive, a narrow read role **cannot revoke** write privileges a user inherits from another role.
 
-## 3. Chốt phạm vi truy cập trước khi tạo user
+## 3. Lock Down Access Scope Before Creating the User
 
-Trước khi nhấn nút tạo tài khoản, hãy lập một bảng quyền nhỏ. Mục tiêu của tài khoản phải trả lời được: ai dùng, dùng để làm gì, đọc từ đâu, tới khi nào và ai chịu trách nhiệm thu hồi.
+Before clicking create, draft a small permission spec. The account purpose should answer: who uses it, why, reading from where, until when, and who owns revoking it.
 
-| Thuộc tính | Cấu hình đề xuất cho buổi thử nghiệm |
+| Attribute | Recommended Lab Configuration |
 | --- | --- |
 | User ID | `nexus-demo-reader` |
-| Loại tài khoản | Local user chỉ phục vụ thực hành, không dùng chung với `admin` |
-| Mục đích | Kiểm tra tải một artifact Maven đã tồn tại |
+| Account type | Local user strictly for practice, separate from `admin` |
+| Purpose | Verify downloading an existing Maven artifact |
 | Repository | `maven-releases`, Maven 2 hosted |
-| Quyền bắt buộc | `read` trong repository đó |
-| Quyền tùy chọn | `browse` cùng repository nếu cần duyệt UI |
-| Quyền bị loại | `add`, `edit`, `delete`, quyền quản trị, quyền repo khác |
-| Thời hạn | Thời gian thực hành có người chịu trách nhiệm; disable/xóa sau khi hoàn tất |
-| Cách xác thực | Mật khẩu riêng, được quản lý an toàn; chỉ truy cập HTTPS |
+| Required permissions | `read` on that repository |
+| Optional permissions | `browse` on the same repository if UI browsing is needed |
+| Excluded permissions | `add`, `edit`, `delete`, admin rights, other repository rights |
+| Expiration | Duration of practice session with an accountable owner; disable/delete afterward |
+| Authentication | Dedicated, securely managed password; HTTPS access only |
 
-Nên xác định trước **một artifact đã tồn tại** để làm mẫu, ví dụ (chỉ là đường dẫn minh họa):
+Identify **one existing artifact** upfront as a sample, for example (illustrative path only):
 
 ```text
 https://nexus.example.org/repository/maven-releases/
   com/example/demo/1.0.0/demo-1.0.0.pom
 ```
 
-Khi sử dụng, viết URL **một dòng** và thay bằng asset thật trong Nexus. Nếu repository chưa có artifact tương ứng, một HTTP 404 không chứng minh user thiếu quyền; nó có thể đơn giản là file chưa tồn tại. Không cần tạo repository hoặc upload artifact mới chỉ để chứng minh quyền đọc nếu tổ chức đã có một asset phi nhạy cảm phù hợp.
+When using it, put the URL on **one line** and substitute a real asset in Nexus. If the repository does not contain the artifact, an HTTP 404 does not prove the user lacks permissions; the file simply might not exist. You do not need to create a repository or upload a new artifact just to prove read access if a suitable non-sensitive asset already exists.
 
-### 3.1. Tại sao chọn một hosted repository?
+### 3.1. Why Choose a Hosted Repository?
 
-Hosted là nơi tổ chức lưu artifact đã publish. Chọn một hosted repository giúp quan sát trực tiếp quan hệ giữa quyền đọc và asset cần tải.
+Hosted is where the organization stores published artifacts. Picking a hosted repository lets you observe the direct relationship between read privileges and the target asset.
 
-Trong môi trường sử dụng Maven phổ biến, developer có thể đọc qua **group** (ví dụ `maven-public`) tổng hợp hosted và proxy. Trường hợp đó yêu cầu xem lại privilege của **endpoint group** và hành vi quyền hiệu lực theo phiên bản/cấu hình Nexus. Đừng tự động suy rằng role đọc `maven-releases` sẽ có hiệu lực tương đương khi truy cập `maven-public` hoặc ngược lại; hãy kiểm tra đúng URL client thực sự gọi.
+In common Maven setups, developers often read via a **group** (such as `maven-public`) aggregating hosted and proxy repos. That case requires inspecting **group endpoint** privileges and effective permission behavior for your Nexus version/configuration. Do not automatically assume a role reading `maven-releases` behaves identically against `maven-public` or vice versa; always test the exact URL clients call.
 
-### 3.2. Những điều cần kiểm tra sẵn
+### 3.2. Prerequisites to Verify First
 
-Người quản trị chuẩn bị:
+The administrator prepares:
 
-1. Xác nhận `maven-releases` tồn tại, đang online và là repository đúng format.
-2. Xác nhận có artifact thử nghiệm không nhạy cảm; ghi lại đường dẫn tải chính xác.
-3. Xác nhận Nexus đang phục vụ qua HTTPS và chính sách firewall/reverse proxy phù hợp.
-4. Kiểm tra có bật **anonymous access** hay không, vì truy cập không đăng nhập có thể làm sai lệch phép thử quyền.
-5. Xác định người quản trị có quyền tạo role và user; không trao tài khoản `admin` cho người chỉ cần thử tải package.
-6. Nếu dùng local user, bảo đảm cơ chế xác thực **Nexus local** hoạt động trong phần realm/authentication tương ứng; cách gọi mục cấu hình phụ thuộc bản Nexus.
+1. Confirm `maven-releases` exists, is online, and has the expected format.
+2. Confirm a non-sensitive test artifact exists; record its exact download path.
+3. Confirm Nexus serves over HTTPS with appropriate firewall/reverse-proxy rules.
+4. Check whether **anonymous access** is enabled, as unauthenticated access can skew permission tests.
+5. Identify an administrator authorized to create roles and users; never hand `admin` to someone who only needs to test downloading a package.
+6. If using a local user, confirm the **Nexus local** authentication realm is active under realms/authentication settings; menu names depend on Nexus version.
 
-## 4. Bước 1: tạo role đọc tối thiểu
+## 4. Step 1: Create a Minimal Read Role
 
-Đăng nhập bằng **tài khoản quản trị được ủy quyền** rồi đi tới khu vực Administration (biểu tượng bánh răng, tùy bản giao diện).
+Sign in with an **authorized administrative account** and open Administration (gear icon, depending on UI version).
 
-Quy trình minh họa:
+Illustrative workflow:
 
-1. Mở **Security → Roles**.
-2. Chọn **Create role** hoặc thao tác tương đương; đối với Nexus role cục bộ, chọn loại role phù hợp với cấu hình của hệ thống.
-3. Đặt **Role ID** là `role-demo-maven-readonly` và mô tả ngắn: “Chỉ đọc Maven releases cho bài thực hành; thu hồi sau buổi học”.
-4. Trong **Privileges**, thêm `nx-repository-view-maven2-maven-releases-read`.
-5. Nếu người dùng cần mở trình duyệt nội dung repository, thêm `nx-repository-view-maven2-maven-releases-browse`. Nếu kiểm tra bằng URL trực tiếp thì chỉ `read` thường là phạm vi hẹp hơn.
-6. Kiểm tra mục **Roles** được kế thừa: role demo không nên chứa role quản trị, wildcard hay các role rộng không liên quan.
-7. Lưu role và xem lại danh sách privilege đã gán.
+1. Open **Security → Roles**.
+2. Select **Create role** (or equivalent); for a local Nexus role, choose the local role type matching your system.
+3. Set **Role ID** to `role-demo-maven-readonly` and a short description: "Read-only Maven releases for practice lab; revoke after session."
+4. Under **Privileges**, add `nx-repository-view-maven2-maven-releases-read`.
+5. If the user needs to browse repository trees in the UI, also add `nx-repository-view-maven2-maven-releases-browse`. If testing solely via direct URLs, `read` alone keeps scope narrower.
+6. Check inherited **Roles**: the demo role must not inherit administrative, wildcard, or unrelated broad roles.
+7. Save the role and review the assigned privilege list.
 
-Ví dụ bảng cuối cùng khi bạn **chỉ dùng curl tải artifact**, không duyệt UI:
+Example final mapping when **only downloading artifacts with curl** without UI browsing:
 
-| Role | Privilege | Mục đích |
+| Role | Privilege | Purpose |
 | --- | --- | --- |
-| `role-demo-maven-readonly` | `nx-repository-view-maven2-maven-releases-read` | Cho phép download từ Maven hosted đã chọn |
+| `role-demo-maven-readonly` | `nx-repository-view-maven2-maven-releases-read` | Allows downloads from the selected Maven hosted repo |
 
-Nếu muốn người học tìm file bằng giao diện Nexus, thêm dòng `...-browse` theo nhu cầu. Việc cấp `browse` không tự cấp `read`; hai thao tác có vai trò khác nhau.
+If trainees need to locate files in the Nexus UI, add `...-browse` as needed. Granting `browse` does not imply `read`; the two actions serve distinct purposes.
 
-Không chọn những privilege sau cho bài thực hành này: quyền tạo/xóa repository, cấu hình blob store, tạo task, xem/sửa thông tin bảo mật, tạo user/role, sửa component hoặc xóa asset. Các quyền đó chỉ thuộc vai trò quản trị hoặc dịch vụ có nhiệm vụ riêng.
+Do not select any of these privileges for this lab: repository create/delete, blob store configuration, task creation, viewing/editing security settings, user/role creation, component editing, or asset deletion. Those belong strictly to administrative or dedicated service roles.
 
-### 4.1. Giới hạn theo nội dung với content selector
+### 4.1. Scoping by Content with a Content Selector
 
-Một số hệ thống cần cấp đọc **chỉ một namespace** trong repository dùng chung, ví dụ path Maven bắt đầu bằng `com/example/training/`. Khi phiên bản/tính năng Nexus phù hợp, quản trị viên có thể dùng **content selector** để tạo privilege theo bộ lọc nội dung.
+Some environments need read access limited to **only one namespace** in a shared repository, such as Maven paths starting with `com/example/training/`. Where supported by your Nexus version/edition, administrators can use a **content selector** to build a content-filtered privilege.
 
-Ví dụ biểu thức minh họa:
+Illustrative expression example:
 
 ```text
 path =^ "/com/example/training/"
 ```
 
-Trong Nexus, cú pháp và ngữ nghĩa selector phải đối chiếu tài liệu và trình kiểm tra selector của chính phiên bản đang chạy; đường dẫn thực tế, định dạng, repository type và API có thể ảnh hưởng phép thử. Đừng giả định rằng thêm selector là đủ nếu user vẫn có một role đọc **toàn bộ repository**. Quyền cộng dồn từ role khác vẫn có thể mở rộng quyền truy cập. Với bài đầu tiên, một repository riêng là lựa chọn dễ hiểu và dễ kiểm chứng hơn.
+In Nexus, selector syntax and semantics must be verified against documentation and the selector preview/test tool in your running version; actual paths, formats, repository types, and APIs can affect behavior. Do not assume adding a selector restricts a user if that user still holds another role granting read access to the **entire repository**. Cumulative permissions from other roles still broaden access. For a first exercise, a dedicated repository is clearer and easier to verify.
 
-## 5. Bước 2: tạo local user riêng cho buổi thực hành
+## 5. Step 2: Create a Dedicated Local User for the Lab
 
-Từ giao diện quản trị, đi tới **Security → Users** và tạo **local user** nếu hệ thống cho phép.
+In the admin UI, navigate to **Security → Users** and create a **local user** if permitted by system policy.
 
-Các trường thường gặp:
+Common fields:
 
-| Trường | Ví dụ | Lưu ý |
+| Field | Example | Notes |
 | --- | --- | --- |
-| User ID | `nexus-demo-reader` | Tên định danh dễ nhận biết, tránh trùng user thật |
-| First/Last name | Demo / Reader | Phục vụ nhận diện tài khoản thử |
-| E-mail | Địa chỉ thử nghiệm hợp lệ do tổ chức quản lý | Không dùng địa chỉ ngẫu nhiên của người ngoài |
-| Password | Giá trị mạnh, riêng cho tài khoản này | Nhập bằng giao diện được bảo vệ, lưu trong secret manager nếu cần |
-| Status | Active trong thời gian thực hành | Disable ngay khi không còn mục đích |
-| Roles | `role-demo-maven-readonly` | Không gán thêm role quản trị hoặc role rộng |
+| User ID | `nexus-demo-reader` | Clear identifier; avoid colliding with real users |
+| First/Last name | Demo / Reader | Helps identify the trial account |
+| E-mail | Valid test address managed by the organization | Do not use a random external person's address |
+| Password | Strong value unique to this account | Enter via secured UI; store in secret manager if needed |
+| Status | Active during the practice session | Disable immediately once no longer needed |
+| Roles | `role-demo-maven-readonly` | Do not attach admin or broad roles |
 
-Sau khi tạo, kiểm tra lại thông tin user và các role gắn trực tiếp. Nếu hệ thống tự bổ sung role mặc định hoặc mapping từ nguồn nhận dạng, cần xem **quyền hiệu lực sau kế thừa**, không chỉ đọc một dòng trong trường Roles.
+After creation, review the user's details and directly assigned roles. If the system auto-assigns default roles or maps roles from an identity source, inspect **effective permissions after inheritance** rather than reading only one line in the Roles field.
 
-Các nguyên tắc giữ credential an toàn:
+Credential hygiene principles:
 
-- Tài khoản thử nghiệm phải có mật khẩu riêng, không tái sử dụng mật khẩu quản trị.
-- Không đưa mật khẩu vào lệnh shell kèm tham số, file `pom.xml`, `settings.xml` được commit, ticket hoặc log CI.
-- Không chia sẻ nguyên credentials trong ảnh chụp màn hình hay tài liệu thực hành.
-- Nếu bài học chuyển sang tích hợp máy-máy, sử dụng secret manager/token do bản Nexus hỗ trợ, với quyền và vòng đời phù hợp; không lấy thông tin của tài khoản người học làm credential sản xuất.
-- Khóa/disable user ngay khi phát hiện thông tin đăng nhập lộ hoặc quyền quá rộng.
+- The trial account must have its own password; never reuse the admin password.
+- Never place passwords in shell command arguments, committed `pom.xml` or `settings.xml` files, tickets, or CI logs.
+- Never share raw credentials in screenshots or lab handouts.
+- If graduating to machine-to-machine integration, use Nexus-supported tokens and a secret manager with appropriate scope and lifecycle; never promote a trainee account's credentials into production.
+- Disable the user immediately if credentials leak or permissions are found to be too broad.
 
-**Lưu ý về identity provider:** nếu tổ chức sử dụng LDAP, SAML, OIDC hoặc cơ chế quản lý danh tính khác theo sản phẩm/cấu hình đang triển khai, user nhận role qua mapping có thể khác local user. Bài này chủ đích giới hạn vào trường hợp local để dễ quan sát quan hệ user–role–privilege.
+**Identity provider note:** if your organization uses LDAP, SAML, OIDC, or another external identity mechanism supported by your edition/config, role mapping for external users differs from local users. This lesson intentionally uses a local user to make the user–role–privilege relationship transparent.
 
-## 6. Bước 3: xác minh quyền đọc bằng thao tác an toàn
+## 6. Step 3: Verify Read Permissions Safely
 
-Kiểm tra nên gồm **ca dương tính** (đọc đúng artifact được phép) và **ca âm tính** (không đọc được artifact ngoài phạm vi), cộng với **kiểm tra cấu hình** (không có quyền ghi/quản trị). Chỉ nhìn thấy role trên giao diện chưa đủ để kết luận quyền thực tế.
+Verification should include a **positive case** (reading the permitted artifact), a **negative case** (blocked from reading an out-of-scope artifact), and a **configuration check** (no write or admin rights). Seeing the role in the UI alone is insufficient proof of effective permissions.
 
-### 6.1. Thử tải asset đã tồn tại
+### 6.1. Test Downloading an Existing Asset
 
-Trên máy kiểm tra có `curl` và kết nối HTTPS tới Nexus, dùng **đúng URL của artifact có thật**:
+On a test machine with `curl` and HTTPS connectivity to Nexus, use the **exact URL of a real artifact**:
 
 ```bash
 curl --user nexus-demo-reader \
@@ -191,15 +191,15 @@ curl --user nexus-demo-reader \
   'https://nexus.example.org/repository/maven-releases/com/example/demo/1.0.0/demo-1.0.0.pom'
 ```
 
-`curl --user nexus-demo-reader` thông thường sẽ yêu cầu nhập mật khẩu tương tác vì đối số chỉ chứa user, nhờ đó không phải ghi mật khẩu ngay trong dòng lệnh hoặc lịch sử shell. Dùng `curl.exe` thay vì alias `curl` nếu chạy trong Windows PowerShell có alias không tương thích. Hãy thay URL minh họa bằng đường dẫn có thật.
+`curl --user nexus-demo-reader` normally prompts interactively for the password when only the username is supplied, keeping the password out of the command line and shell history. On Windows PowerShell, call `curl.exe` instead of the `curl` alias if parameters conflict. Replace the illustrative URL with a real path.
 
-Nếu HTTP **200** và artifact thực sự được trả về, ca đọc thành công. Trong ví dụ, `--output /dev/null` không lưu nội dung. Để kiểm chứng byte thật ở bài kiểm thử nâng cao, tải vào file tạm trong môi trường cô lập và so sánh checksum với metadata tin cậy, rồi xóa file thử đúng quy trình.
+If HTTP **200** is returned and the artifact downloads cleanly, the read test passes. In the example, `--output /dev/null` discards content. For deeper byte-level verification in advanced testing, save to a temporary file in an isolated workspace, verify its checksum against trusted metadata, and delete the temp file cleanly.
 
-Nếu Nexus dùng cơ chế authentication khác Basic Auth, hãy sử dụng phương thức client được hỗ trợ. Không dùng `curl -k` để bỏ qua kiểm tra chứng chỉ TLS trong bài thực hành tiêu chuẩn.
+If Nexus uses an authentication mechanism other than Basic Auth, use a supported client method. Never pass `curl -k` to bypass TLS certificate validation in standard exercises.
 
-### 6.2. Thử vào một repository ngoài phạm vi
+### 6.2. Test Against an Out-of-Scope Repository
 
-Chọn **một URL asset có thật** trong repository mà user demo **không được cấp quyền**, ví dụ `maven-snapshots`. Thay bằng asset phù hợp trên môi trường thực tế:
+Pick an **existing asset URL** in a repository the demo user **does not have access to**, such as `maven-snapshots`. Substitute an actual asset from your environment:
 
 ```bash
 curl --user nexus-demo-reader \
@@ -209,13 +209,13 @@ curl --user nexus-demo-reader \
   'https://nexus.example.org/repository/maven-snapshots/com/example/demo/1.1.0-SNAPSHOT/demo-1.1.0-SNAPSHOT.pom'
 ```
 
-Đường dẫn phiên bản snapshot ở ví dụ chỉ minh họa; URL snapshot thực tế có thể mang tên tệp timestamped. Nếu endpoint thử là public hoặc asset không tồn tại, kết quả không đủ chứng minh tính giới hạn quyền. Vì vậy cần phối hợp phép thử với việc **kiểm tra role** và chính sách anonymous.
+The snapshot path above is illustrative; real snapshot URLs may carry timestamped filenames. If the tested endpoint is public or the asset does not exist, the test does not prove authorization boundaries. Combine HTTP tests with **role inspection** and anonymous policy checks.
 
-Kết quả mong muốn là user không truy cập được nội dung ngoài phạm vi. Tùy cấu hình Nexus/reverse proxy, phản hồi có thể là **403**, **401** hoặc **404** được che giấu. Không dựa vào một mã HTTP đơn lẻ để suy luận chính xác nguyên nhân.
+The expected outcome is that the user cannot access out-of-scope content. Depending on Nexus and reverse-proxy configuration, the response may be **403**, **401**, or a masked **404**. Never deduce exact root cause from a single HTTP status code alone.
 
-### 6.3. So sánh với truy cập không có danh tính
+### 6.3. Compare Against Unauthenticated Access
 
-Để loại trừ tình huống quyền đọc thực ra xuất phát từ anonymous access:
+To rule out the possibility that read access actually came from anonymous access:
 
 ```bash
 curl --silent --show-error \
@@ -224,126 +224,125 @@ curl --silent --show-error \
   'https://nexus.example.org/repository/maven-releases/com/example/demo/1.0.0/demo-1.0.0.pom'
 ```
 
-Nếu **cả yêu cầu có và không có đăng nhập đều được tải thành công**, repository có thể đang công khai qua anonymous hoặc cơ chế trung gian khác. Điều đó **không chứng minh role vừa cấp có tác dụng**. Hãy xem cấu hình anonymous access, proxy, cache và chính sách tổ chức; thực hiện kiểm tra với repository/asset được bảo vệ phù hợp.
+If **both authenticated and unauthenticated requests succeed**, the repository may be exposed via anonymous access or an intermediary layer. That **does not prove the newly granted role took effect**. Inspect anonymous access settings, proxies, caches, and policy, and retest against a properly protected repository/asset.
 
-### 6.4. Xác nhận không có quyền ghi, xóa và quản trị
+### 6.4. Confirm Absence of Write, Delete, and Admin Rights
 
-Đối với tài khoản chỉ đọc, kiểm tra **Security → Roles/Users** bằng quyền quản trị và bảo đảm user không có privilege `add`, `edit`, `delete`, quyền admin hoặc role rộng do kế thừa. Có thể đăng nhập user thử và xác nhận các chức năng quản trị không khả dụng.
+For a read-only account, inspect **Security → Roles/Users** as an admin and ensure the user has no `add`, `edit`, `delete`, admin privileges, or inherited broad roles. You may also sign in as the test user to verify admin features are unavailable.
 
-**Không thử nghiệm xóa artifact thật hoặc upload một gói mới vào release chỉ để kiểm tra quyền bị từ chối.** Nếu cần kiểm tra đường ghi theo tiêu chí chấp nhận, thực hiện trong repository sandbox riêng, dùng dữ liệu giả được phê duyệt và thiết kế thao tác có thể khôi phục; kiểm tra log, kết quả và quyền hiệu lực. Các thao tác đọc trong ví dụ trên không thay đổi trạng thái repository.
+**Do not try deleting real artifacts or uploading a package to a release repo just to test rejection.** If you need to test write denial for acceptance criteria, use a dedicated sandbox repository with approved dummy data and reversible operations, checking logs, outcomes, and effective permissions. The read checks above do not alter repository state.
 
-### 6.5. Bảng diễn giải kết quả HTTP
+### 6.5. Interpreting HTTP Status Codes
 
-| Hiện tượng | Khả năng cần kiểm tra | Bước tiếp theo |
+| Symptom | Possibilities to Check | Next Step |
 | --- | --- | --- |
-| 200 với asset thuộc repository được phép | Quyền đọc hoạt động hoặc nội dung được mở công khai | Thử không đăng nhập để phân biệt, kiểm tra checksum nếu cần |
-| 401 | Sai/mất credential, realm hoặc cơ chế xác thực | Kiểm tra user active, mật khẩu/token, cấu hình authentication, log |
-| 403 | Đã xác thực nhưng không có quyền, hoặc policy chặn | Đối chiếu privilege, role kế thừa, endpoint group/hosted |
-| 404 | Path hoặc version sai; đôi khi tài nguyên bị che giấu | Xác minh asset có thật với tài khoản được phép, kiểm tra download URL |
-| 30x | Redirect qua reverse proxy hoặc xử lý endpoint | Kiểm tra Location và HTTPS; không tự động gửi bí mật tới host ngoài dự kiến |
-| 5xx | Lỗi Nexus, storage, proxy hoặc upstream | Kiểm tra log, trạng thái repository, backend và kết nối mạng |
+| 200 on an asset in a permitted repo | Read permission works, or content is open publicly | Test unauthenticated to distinguish; verify checksum if needed |
+| 401 | Wrong/missing credentials, realm, or auth mechanism | Check user active status, password/token, auth config, logs |
+| 403 | Authenticated but unauthorized, or blocked by policy | Check privileges, inherited roles, group/hosted endpoint |
+| 404 | Wrong path or version; occasionally hidden resource | Verify asset exists using an authorized account; check download URL |
+| 30x | Reverse-proxy redirect or endpoint rewrite | Check `Location` and HTTPS; never auto-forward secrets to unexpected hosts |
+| 5xx | Nexus, storage, proxy, or upstream error | Check logs, repository status, backend, and network connectivity |
 
-## 7. Phân biệt quyền thử đọc và quyền publish của CI/CD
+## 7. Distinguishing Read Trial Rights from CI/CD Publish Rights
 
-Khi triển khai Nexus cho Maven, npm và Docker, mỗi loại client sẽ có mục đích riêng. Đừng mở rộng tài khoản demo để “dùng luôn” làm service account cho pipeline.
+When rolling out Nexus for Maven, npm, and Docker, each client type has distinct needs. Never expand a demo account into a shared pipeline service account.
 
-| Người dùng/ứng dụng | Nhu cầu | Phạm vi quyền hợp lý |
+| User / Application | Need | Appropriate Permission Scope |
 | --- | --- | --- |
-| Người thử tải Maven | Tải một JAR/POM | Read trên một hosted hoặc group đúng endpoint; browse nếu cần UI |
-| Developer dùng Maven/npm | Resolve dependency từ hosted + proxy | Read trên repository/group được phê duyệt; không tự có quyền publish |
-| CI publish release Maven | Deploy phiên bản release đã kiểm thử | Quyền ghi cần thiết trên `maven-releases` hosted, giới hạn đúng format/repo và chính sách redeploy |
-| CI publish npm | `npm publish` package nội bộ | Quyền publish trên `npm-hosted` theo hành động/giao thức thực tế |
-| CI push Docker | Push image lên Docker hosted | Quyền ghi phù hợp trên Docker hosted, endpoint connector đúng và TLS; có thể cần phối hợp read/add/edit |
-| Runtime/production | Pull package/image đã phê duyệt | Read trên registry/repository đích; không cấp quyền xóa hoặc cấu hình |
+| Maven download tester | Download a JAR/POM | `read` on a specific hosted or group endpoint; `browse` if UI needed |
+| Maven/npm developer | Resolve dependencies from hosted + proxy | `read` on approved repositories/groups; no publish rights by default |
+| CI Maven release publisher | Deploy tested release versions | Required write privileges on `maven-releases` hosted, scoped by format/repo and redeploy policy |
+| CI npm publisher | `npm publish` internal packages | Publish rights on `npm-hosted` per actual protocol actions |
+| CI Docker pusher | Push images to Docker hosted | Appropriate write rights on Docker hosted, proper connector endpoint and TLS; may need combined read/add/edit |
+| Runtime / production | Pull approved packages/images | `read` on target registry/repository; no delete or config rights |
 
-Với các thao tác publish, tập privilege có thể khác theo **format**, phiên bản Nexus và hành vi client (chẳng hạn một số quá trình push cần cả `add`, `edit` và/hoặc `read`). Vì vậy phải đo nhu cầu bằng luồng CI thật trong môi trường thử nghiệm; đừng sao chép role Maven read-only rồi mở mọi action trên mọi kho.
+For publishing operations, required privileges can vary by **format**, Nexus version, and client behavior (for example, some push workflows require `add`, `edit`, and/or `read`). Always measure requirements against real CI workflows in a test environment rather than cloning a Maven read-only role and enabling all actions across all repositories.
 
-Nếu organization dùng **content selector** để giới hạn namespace, quyền của client qua group/proxy và privilege khác có thể ảnh hưởng hiệu lực. Quyền tối thiểu luôn được xác định dựa trên **tập endpoint và hành động thật** mà client cần, rồi mới được kiểm chứng bằng phép thử.
+If your organization uses **content selectors** to restrict namespaces, group/proxy resolution and overlapping privileges can affect effective access. Least privilege is always determined from the **exact endpoints and actions** a client requires, then verified by testing.
 
-## 8. Những lỗi thường gặp khi tạo tài khoản dùng thử
+## 8. Common Issues When Creating Trial Accounts
 
-### 8.1. Người dùng vẫn tải được mọi package dù role mới chỉ read một repo
+### 8.1. User Can Still Download Every Package Despite a Single-Repo Read Role
 
-**Nguyên nhân có thể:** user được gán thêm role rộng, role lồng nhau, wildcard privilege, anonymous access, hoặc client đang truy cập endpoint/registry ngoài dự định.
+**Possible causes:** user holds another broad role, nested roles, wildcard privileges, anonymous access is enabled, or the client is hitting an unintended endpoint/registry.
 
-**Cách xử lý:** kiểm tra toàn bộ role hiệu lực và thử với tài nguyên thực sự được bảo vệ. So sánh yêu cầu authenticated/anonymous, kiểm tra URL và reverse proxy.
+**Resolution:** audit all effective roles and test against an actually protected resource. Compare authenticated vs. anonymous requests and check URLs and reverse proxies.
 
-### 8.2. Có `browse` nhưng tải file bị từ chối
+### 8.2. Has `browse` Yet File Download Is Denied
 
-**Nguyên nhân:** `browse` không đồng nghĩa với `read`. Trong nhiều cấu hình, user có thể thấy nội dung danh sách nhưng không có quyền đọc byte.
+**Cause:** `browse` does not equal `read`. In many configurations, users can view listings without permission to read bytes.
 
-**Cách xử lý:** thêm `read` chỉ cho đúng repository hoặc path cần dùng; thử lại URL artifact.
+**Resolution:** add `read` strictly for the required repository or path and retest the artifact URL.
 
-### 8.3. Có `read` nhưng UI không hiển thị cây nội dung
+### 8.3. Has `read` Yet UI Does Not Show Content Tree
 
-**Nguyên nhân:** browse qua UI có thể cần privilege `browse` hoặc quyền truy cập chức năng giao diện tương ứng.
+**Cause:** UI browsing can require the `browse` privilege or corresponding UI view permissions.
 
-**Cách xử lý:** trước tiên thử tải URL trực tiếp, sau đó bổ sung `browse` nếu nội dung đào tạo thực sự yêu cầu duyệt giao diện.
+**Resolution:** test direct URL download first, then add `browse` if the lab actually requires UI navigation.
 
-### 8.4. User không đăng nhập được dù đã tồn tại
+### 8.4. User Cannot Sign In Despite Existing
 
-**Nguyên nhân có thể:** tài khoản bị disable, nhập sai mật khẩu, cấu hình authentication realm không đúng, trùng user ID giữa các nguồn hoặc bị policy bên ngoài chặn.
+**Possible causes:** account disabled, wrong password, authentication realm disabled/misconfigured, duplicate User ID across realms, or external policy block.
 
-**Cách xử lý:** xác minh trạng thái Active, realm, auth log và cơ chế đổi/reset mật khẩu được hỗ trợ; tránh thử nhiều mật khẩu liên tiếp trên tài khoản thật.
+**Resolution:** verify Active status, realms, auth logs, and supported password reset flows; avoid repeatedly guessing passwords on real accounts.
 
-### 8.5. Tài khoản đọc trên hosted được nhưng Maven qua group thất bại
+### 8.5. Account Reads Hosted Directly, Yet Maven via Group Fails
 
-**Nguyên nhân:** client đang truy cập `maven-public` trong khi quyền đã cấp theo `maven-releases`, hoặc group chứa proxy/hosted member không khớp nhu cầu.
+**Cause:** client targets `maven-public` while permissions were granted only on `maven-releases`, or group members do not match expectations.
 
-**Cách xử lý:** kiểm tra URL trong `settings.xml`/CI, xác định đúng group/member và cấp quyền tối thiểu cho **endpoint client thực sự sử dụng**, rồi kiểm tra bằng một artifact tồn tại.
+**Resolution:** check URLs in `settings.xml`/CI, verify group/members, grant least-privilege access on the **endpoint the client actually calls**, and test with an existing asset.
 
-### 8.6. Quyền thay đổi nhưng CLI vẫn nhận 401/403
+### 8.6. Permissions Updated, Yet CLI Still Gets 401/403
 
-**Nguyên nhân có thể:** client đang dùng credential cũ trong Maven `settings.xml`, npm `.npmrc`, Docker credential store, reverse proxy cache hoặc thông tin xác thực khác với user bạn vừa cập nhật.
+**Possible causes:** client uses stale credentials in Maven `settings.xml`, npm `.npmrc`, Docker credential store, reverse-proxy cache, or authenticates as a different user than updated.
 
-**Cách xử lý:** xác định credential source an toàn, tránh in secret trong log; xác minh đúng user và endpoint. Với Docker, cần kiểm tra thêm repository connector, host name và TLS.
+**Resolution:** inspect credential sources safely without printing secrets in logs; confirm the exact user and endpoint. For Docker, also check repository connectors, hostnames, and TLS.
 
-## 9. Vòng đời của tài khoản thực hành
+## 9. Lifecycle of a Practice Account
 
-Tài khoản ít quyền vẫn cần người chịu trách nhiệm và thời hạn sử dụng. Một quy trình đơn giản:
+Even a low-privilege account needs an accountable owner and an expiration date. Simple lifecycle:
 
-1. **Ghi lại yêu cầu:** ai dùng, mục đích, repository, action, thời hạn.
-2. **Tạo role nhỏ:** chỉ privilege cần thiết, không kế thừa role có quyền rộng.
-3. **Tạo user:** credential riêng, không tái sử dụng admin.
-4. **Kiểm chứng:** đọc thành công asset cho phép; thử tài nguyên bị chặn; kiểm tra anonymous và các role khác.
-5. **Theo dõi trong thời gian dùng:** log xác thực, lỗi phân quyền và thay đổi role phù hợp với chính sách tổ chức.
-6. **Kết thúc:** disable user ngay khi hết hạn, thu hồi token/secret liên quan nếu có; xóa user/role demo khi không còn phụ thuộc và chính sách lưu giữ cho phép.
+1. **Log the request:** who uses it, purpose, repository, actions, expiration.
+2. **Create a narrow role:** only required privileges, inheriting no broad roles.
+3. **Create the user:** dedicated credentials, never reusing admin credentials.
+4. **Verify:** permitted asset reads succeed; blocked resources fail; check anonymous and other roles.
+5. **Monitor during use:** watch auth logs, authorization errors, and role changes per policy.
+6. **Retire:** disable the user as soon as it expires, revoke related tokens/secrets if any, and delete the demo user/role once no dependencies remain and retention policy permits.
 
-Không xóa repository hoặc artifact chỉ vì đã kết thúc tài khoản demo: **quyền truy cập** và **vòng đời artifact** là hai vấn đề khác nhau. Nếu role được dùng chung cho đối tượng khác, hãy kiểm tra danh sách user phụ thuộc trước khi xóa role.
+Never delete repositories or artifacts just because a demo account ended: **access permissions** and **artifact lifecycle** are separate concerns. If a role is shared with other principals, verify dependent users before deleting the role.
 
-Với tài khoản tích hợp CI/CD lâu dài, cần thay quy trình thực hành bằng chính sách cấp quyền dịch vụ, quản lý bí mật, rotation và giám sát phù hợp. Tránh dùng một tài khoản dùng chung cho mọi pipeline vì khó quy trách nhiệm thao tác và giới hạn phạm vi sự cố.
+For long-lived CI/CD integration accounts, replace ad-hoc lab steps with formal service-account provisioning, secret management, rotation, and monitoring policies. Avoid sharing one service account across all pipelines, as it obscures accountability and widens incident blast radius.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Tình huống A.** Bạn tạo `role-demo-maven-readonly` với đúng privilege `nx-repository-view-maven2-maven-releases-read`, nhưng user còn nhận `nx-all` từ một role khác. User có bị giới hạn quyền đọc không?
+**Scenario A.** You create `role-demo-maven-readonly` with `nx-repository-view-maven2-maven-releases-read`, yet the user also receives `nx-all` from another role. Is the user restricted to read-only?
 
-**Đáp án:** Không. Quyền hiệu lực được cộng dồn từ các role. Cần loại bỏ role rộng và kiểm tra kế thừa trước khi xem user là chỉ đọc.
+**Answer:** No. Effective permissions are cumulative across roles. Remove the broad role and check inheritance before treating the user as read-only.
 
-**Tình huống B.** User tải artifact bằng URL được nhưng không thấy danh sách file trên UI. Có nên cấp quyền quản trị repository?
+**Scenario B.** A user can download artifacts by URL yet cannot see the file tree in the UI. Should you grant repository admin permissions?
 
-**Đáp án:** Không. Hãy xem user cần duyệt UI thật không. Nếu cần, cấp `browse` trong phạm vi repository đó; không cấp quyền admin.
+**Answer:** No. First check if the user actually needs UI browsing. If so, grant `browse` scoped to that repository; never grant admin permissions.
 
-**Tình huống C.** Một yêu cầu không đăng nhập cũng tải được artifact mà user demo vừa tải. Có thể kết luận role read hoạt động chính xác không?
+**Scenario C.** An unauthenticated request also downloads the artifact the demo user just downloaded. Can you conclude the read role works properly?
 
-**Đáp án:** Chưa. Có thể repository cho anonymous đọc. Cần so sánh policy, role và thử tài nguyên có bảo vệ để xác minh hiệu lực.
+**Answer:** Not yet. The repository may allow anonymous reads. Compare policies and roles and test against a protected resource to verify role enforcement.
 
-**Tình huống D.** CI muốn dùng tài khoản demo để `npm publish` hoặc `docker push` nhằm tiết kiệm số lượng tài khoản. Điều gì cần thay đổi?
+**Scenario D.** CI wants to reuse the demo account for `npm publish` or `docker push` to reduce account count. What should change?
 
-**Đáp án:** Tạo service account và role riêng phù hợp với đúng format, hosted repository và hành động publish; quản lý secret theo chuẩn CI. Giữ tài khoản demo read-only cho mục đích thử đọc.
+**Answer:** Create dedicated service accounts and roles tailored to the exact format, hosted repository, and publish actions, with secrets managed per CI standards. Keep the demo account read-only for read testing.
 
-**Tình huống E.** Gọi URL ở repository ngoài quyền bị HTTP 404. Điều này chắc chắn là hệ thống từ chối vì thiếu quyền?
+**Scenario E.** Requesting a URL in an out-of-scope repository returns HTTP 404. Does this guarantee the system denied access due to missing permissions?
 
-**Đáp án:** Không. Có thể path sai, file chưa tồn tại, repository khác hoặc hệ thống cố tình che tài nguyên. Xác minh tồn tại asset bằng tài khoản được phép và đối chiếu log/quyền.
+**Answer:** No. It could be a wrong path, missing file, different repository, or intentional resource hiding. Confirm the asset exists using an authorized account and correlate logs/permissions.
 
-## 11. Checklist hoàn thành
+## 11. Completion Checklist
 
-- [ ] Chọn đúng một repository và asset đã tồn tại, tránh dùng dữ liệu nhạy cảm.
-- [ ] Role demo có privilege `read` tối thiểu, `browse` chỉ khi cần.
-- [ ] User demo được gán đúng role, không nhận quyền admin/wildcard qua vai trò khác.
-- [ ] Mật khẩu hoặc token không xuất hiện trong Git, log hay ví dụ chia sẻ.
-- [ ] Đã thử đọc asset được phép bằng URL thực tế và đối chiếu với truy cập anonymous.
-- [ ] Đã kiểm tra không có quyền ghi, xóa, quản trị và không mở truy cập ngoài phạm vi.
-- [ ] Đã ghi người phụ trách và thời hạn disable/thu hồi user thử nghiệm.
+- [ ] Selected one existing repository and non-sensitive existing asset.
+- [ ] Demo role includes minimal `read` privilege, and `browse` only if needed.
+- [ ] Demo user assigned only the intended role, receiving no admin/wildcard rights via other roles.
+- [ ] Passwords or tokens do not appear in Git, logs, or shared examples.
+- [ ] Tested reading the permitted asset via real URL and compared against anonymous access.
+- [ ] Confirmed absence of write, delete, admin rights, and out-of-scope access.
+- [ ] Recorded accountable owner and deadline to disable/revoke the trial user.
 
-**Kết luận:** Trong Sonatype Nexus Repository, cấp quyền theo mục đích của từng người dùng hoặc pipeline. Với bài thực hành ban đầu, một local user chỉ cần một role đọc giới hạn theo repository. Tạo tài khoản là bước đầu; việc **kiểm chứng quyền hiệu lực và thu hồi sau khi dùng** mới làm cho nguyên tắc quyền tối thiểu hoạt động trong thực tế.
-
+**Conclusion:** In Sonatype Nexus Repository, grant permissions tailored to each user's or pipeline's purpose. For an initial lab, one local user needs only a single repository-scoped read role. Creating the account is step one; **verifying effective permissions and retiring it afterward** is what puts least privilege into practice.

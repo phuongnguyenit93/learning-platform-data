@@ -1,83 +1,83 @@
-# Tính trung bình từ tổng và số lượng
+# Computing Average from Sum and Count
 
-## 1. Vì sao nên giữ cả tổng và số lượng?
+## 1. Why Keep Both Sum and Count?
 
-Trong module **DATA_PROCESSING**, pipeline thường đọc và chuẩn hóa dữ liệu, lọc các bản ghi đủ điều kiện, rồi dùng Java Collections hoặc Stream API để **gom nhóm và tổng hợp**. Một kết quả thường gặp là giá trị trung bình: giá trị đơn hàng trung bình theo khu vực, thời gian xử lý trung bình theo loại yêu cầu, hoặc điểm kiểm tra trung bình theo khóa học.
+In the **DATA_PROCESSING** module, pipelines commonly read and normalize data, filter eligible records, and then use Java Collections or the Stream API to **group and aggregate**. A frequent output is an average value: average order value by region, average handling time by request type, or average exam score by course.
 
-Tính trung bình có vẻ chỉ cần một phép chia, nhưng kết quả chỉ đúng khi trả lời được ba câu hỏi:
+Computing an average looks like a simple division, but the result is correct only when three questions are answered:
 
-1. **Giá trị nào được cộng?** Ví dụ số tiền của đơn đã được xác nhận, thời gian từ nhận đến hoàn tất, hay giá trị của từng lần giao?
-2. **Bản ghi nào được đếm?** Đếm đơn hàng, khách hàng, sự kiện hay giá trị không-null? Đơn hủy, bản ghi sai và bản sao do retry xử lý ra sao?
-3. **Tổng và số lượng có được tính trên cùng một tập không?** Nếu tử số đã lọc theo trạng thái nhưng mẫu số lại đếm tất cả các dòng nguồn, phép chia không phản ánh đúng chỉ số nghiệp vụ.
+1. **Which values are summed?** For example, amounts of confirmed orders, duration from receipt to completion, or values of individual deliveries?
+2. **Which records are counted?** Orders, customers, events, or non-null values? How are cancelled orders, malformed records, and retry duplicates handled?
+3. **Are the sum and count computed over the exact same set?** If the numerator filters by status while the denominator counts all raw source rows, the division does not reflect the business metric.
 
-Với một tập bản ghi hợp lệ, trung bình số học được định nghĩa bằng:
+For a set of valid records, the arithmetic mean is defined as:
 
 \[
 \overline{x}=\frac{S}{N}
 =\frac{\sum_{i=1}^{N}x_i}{N},\quad N>0
 \]
 
-Trong đó **S** là tổng của các giá trị đủ điều kiện, **N** là số đơn vị quan sát hợp lệ. Nếu `N = 0`, trung bình **không xác định**. Không nên tự báo `0`, vì “không có đơn để đo” khác với “có đơn và trung bình bằng 0”.
+Where **S** is the sum of eligible values and **N** is the count of valid observation units. If `N = 0`, the average is **undefined**. Do not report `0` automatically, because “no orders to measure” differs from “orders exist with an average of 0”.
 
-**Giữ cặp (tổng, số lượng)** là một thiết kế quan trọng: nó cho phép kiểm chứng phép tính, gộp kết quả từ các nhóm con, tổng hợp phân tán, lưu trạng thái streaming và tính lại trung bình mà không phải tính trung bình của các giá trị đã làm tròn.
+**Keeping the `(sum, count)` pair** is an essential design pattern: it lets you verify the calculation, merge results across subgroups, perform distributed aggregation, store streaming state, and recompute averages without averaging already-rounded values.
 
-## 2. Chốt ngữ nghĩa của trung bình trước khi tính
+## 2. Lock Down Mean Semantics Before Computing
 
-Ví dụ nghiệp vụ:
+Business example:
 
-> “Tính **giá trị đơn hàng trung bình theo khu vực** trong tập đơn hợp lệ đã chốt. Một mã đơn chỉ được tính một lần; đơn hủy bị loại; số tiền được ghi bằng đơn vị đồng (VND) và phải hợp lệ.”
+> “Compute the **average order value by region** across a closed set of valid orders. Each order ID must be counted at most once; cancelled orders are excluded; amounts are recorded in VND (dong) and must be valid.”
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
-| Đơn vị quan sát (grain) | **Một đơn hàng** theo `orderId` trong snapshot đã chốt |
-| Phân nhóm | `region` đã được chuẩn hóa theo danh mục tại cùng phiên bản |
-| Giá trị đo | `amountDong` của đơn đã được xác thực; là số nguyên đơn vị đồng |
-| Tập đủ điều kiện | Đơn hợp lệ và **không bị hủy**, mỗi `orderId` xuất hiện đúng một lần |
-| Tổng | Cộng `amountDong` của những đơn đủ điều kiện trong cùng khu vực |
-| Số lượng | Đếm **chính các đơn đã đóng góp vào tổng** |
-| Kết quả | `averageDong = sumDong / count`; chỉ làm tròn khi trình bày |
-| Nhóm rỗng | `count = 0`, tổng là 0, **average = không xác định** |
-| Thời điểm và phiên bản | Snapshot, quy tắc lọc, xử lý hủy, tiền tệ và danh mục khu vực phải cố định |
+| Unit of observation (grain) | **One order** by `orderId` in a closed snapshot |
+| Grouping | `region` normalized against the reference catalog at the same version |
+| Measured value | Validated `amountDong` of the order; integer in VND |
+| Eligible set | Valid and **not cancelled** orders, each `orderId` appearing exactly once |
+| Sum | Sum `amountDong` of eligible orders within the same region |
+| Count | Count **the exact orders that contributed to the sum** |
+| Result | `averageDong = sumDong / count`; round only at presentation |
+| Empty group | `count = 0`, sum is 0, **average = undefined** |
+| Point in time and version | Snapshot, filter rules, cancellation handling, currency, and region catalog must be fixed |
 
-Nếu muốn đo “**chi tiêu bình quân trên mỗi khách hàng**”, mẫu số phải là số khách hàng theo định nghĩa; nếu muốn đo “**giá trị của mỗi lần giao**”, mẫu số phải là số lần giao hợp lệ. Không thể giữ nguyên phép đếm số đơn rồi đổi tên chỉ số. Một khách có nhiều đơn sẽ khiến “trung bình đơn hàng” và “trung bình mỗi khách” khác nhau.
+If you want to measure “**average spend per customer**”, the denominator must be the customer count per definition; if you want to measure “**value per delivery**”, the denominator must be the count of valid deliveries. You cannot keep the order-count calculation and just rename the metric. One customer placing multiple orders makes “average per order” and “average per customer” diverge.
 
-### 2.1. Ví dụ dữ liệu xuyên suốt
+### 2.1. Running Data Example
 
-Dữ liệu thô của một kỳ báo cáo có các dòng sau:
+Raw data for a reporting period contains these rows:
 
-| Dòng nguồn | orderId | Khu vực | amountDong | Trạng thái | Xử lý |
+| Source row | orderId | Region | amountDong | Status | Handling |
 | ---: | --- | --- | ---: | --- | --- |
-| 1 | DH01 | HCM | 100000 | Hợp lệ | Nhận |
-| 2 | DH02 | HCM | 300000 | Hợp lệ | Nhận |
-| 3 | DH03 | HCM | 200000 | Hợp lệ | Nhận |
-| 4 | DH04 | HN | 400000 | Hợp lệ | Nhận |
-| 5 | DH05 | HN | 600000 | Hợp lệ | Nhận |
-| 6 | DH06 | HN | 500000 | Đã hủy | Loại khỏi chỉ số |
-| 7 | DH02 | HCM | 300000 | Bản gửi lại giống dòng 2 | Khử trùng, không đếm lần hai |
-| 8 | DH08 | DN | Không có | Sai hợp đồng bắt buộc số tiền | Cách ly để xử lý lỗi |
+| 1 | DH01 | HCM | 100000 | Valid | Accept |
+| 2 | DH02 | HCM | 300000 | Valid | Accept |
+| 3 | DH03 | HCM | 200000 | Valid | Accept |
+| 4 | DH04 | HN | 400000 | Valid | Accept |
+| 5 | DH05 | HN | 600000 | Valid | Accept |
+| 6 | DH06 | HN | 500000 | Cancelled | Exclude from metric |
+| 7 | DH02 | HCM | 300000 | Redelivery identical to row 2 | Deduplicate, do not double-count |
+| 8 | DH08 | DN | Missing | Violates required amount contract | Quarantine for error handling |
 
-Sau kiểm tra đầu vào và khử trùng, có **7 đơn khác nhau**, trong đó một đơn thiếu số tiền cần cách ly; còn **6 đơn có số tiền hợp lệ**, gồm **5 đơn không hủy** và **1 đơn hủy**. Cả tổng và số lượng của chỉ số đều chỉ lấy từ **5 đơn đủ điều kiện**.
+After input validation and deduplication, there are **7 distinct orders**, one of which lacks an amount and must be quarantined; **6 orders have valid amounts**, consisting of **5 non-cancelled orders** and **1 cancelled order**. Both the sum and count for the metric come exclusively from the **5 eligible orders**.
 
-| Khu vực | Các số tiền được tính (VND) | Tổng S (VND) | Số lượng N | Trung bình S/N (VND/đơn) |
+| Region | Included amounts (VND) | Sum S (VND) | Count N | Average S/N (VND/order) |
 | --- | --- | ---: | ---: | ---: |
-| HCM | 100000, 300000, 200000 | 600000 | 3 | 200000,00 |
-| HN | 400000, 600000 | 1000000 | 2 | 500000,00 |
-| DN | Không có đơn đủ điều kiện | 0 | 0 | Không xác định |
-| **Toàn bộ** | 5 đơn | **1600000** | **5** | **320000,00** |
+| HCM | 100000, 300000, 200000 | 600000 | 3 | 200000.00 |
+| HN | 400000, 600000 | 1000000 | 2 | 500000.00 |
+| DN | No eligible orders | 0 | 0 | Undefined |
+| **Overall** | 5 orders | **1600000** | **5** | **320000.00** |
 
-Lưu ý **DN** không có bản ghi đủ điều kiện; nó chỉ xuất hiện trong báo cáo nếu chủ động ghép với **danh mục khu vực đầy đủ**. Một phép `groupingBy` thông thường chỉ tạo nhóm có dữ liệu. Nếu hiển thị dòng DN, phải giữ `N = 0` và trung bình không xác định, không trình bày thành 0 VND/đơn.
+Note that **DN** has no eligible records; it appears in the report only if explicitly joined with the **full region catalog**. A standard `groupingBy` only produces groups that have data. If the DN row is displayed, keep `N = 0` and average undefined—do not render it as 0 VND/order.
 
-### 2.2. Tại sao không lấy trung bình của trung bình?
+### 2.2. Why Not Take the Average of Averages?
 
-Hai vùng có trung bình lần lượt **200000** và **500000**. Trung bình đơn giản của hai tỷ lệ là:
+Two regions have averages of **200000** and **500000** respectively. The unweighted mean of the two ratios is:
 
 \[
 \frac{200000+500000}{2}=350000
 \]
 
-Con số **350000 VND/đơn là sai** nếu câu hỏi là trung bình trên **mọi đơn hợp lệ**, bởi HCM có 3 đơn còn HN chỉ có 2 đơn. Phải cộng **tổng và số lượng** trước:
+The figure **350000 VND/order is wrong** when asking for the average across **all valid orders**, because HCM has 3 orders while HN has only 2. You must add **sums and counts** first:
 
 \[
 \overline{x}_{all}
@@ -86,7 +86,7 @@ Con số **350000 VND/đơn là sai** nếu câu hỏi là trung bình trên **m
 =320000
 \]
 
-Cũng có thể viết trung bình có trọng số:
+You can also express this as a weighted average:
 
 \[
 \overline{x}_{all}
@@ -94,75 +94,75 @@ Cũng có thể viết trung bình có trọng số:
 =320000
 \]
 
-Chỉ được gộp các **trung bình đã tính** theo công thức có trọng số nếu còn giữ **số lượng gốc**, độ chính xác chưa bị mất do làm tròn và các nhóm không giao nhau. Cách an toàn và dễ kiểm chứng nhất là **gộp (S, N)**.
+Combining **already-computed averages** via a weighted formula works only if you retain **original counts**, precision has not been lost to rounding, and the groups are disjoint. The safest and easiest approach to verify is to **merge `(S, N)`**.
 
-## 3. Cặp (S, N) là đơn vị tổng hợp có thể kết hợp
+## 3. The `(S, N)` Pair Is a Mergeable Aggregation Unit
 
-Với mỗi khu vực `g`, lưu trạng thái:
+For each region `g`, store the state:
 
 \[
 A_g=(S_g,N_g)
 \]
 
-Khi gặp một đơn hợp lệ có giá trị `v`, cập nhật:
+When encountering a valid order with value `v`, update:
 
 \[
 (S_g,N_g)\longrightarrow(S_g+v,\ N_g+1)
 \]
 
-Khi ghép hai tập bản ghi **không chồng lặp**, kết hợp:
+When combining two **non-overlapping** sets of records, merge:
 
 \[
 (S_1,N_1)\oplus(S_2,N_2)
 =(S_1+S_2,\ N_1+N_2)
 \]
 
-Phần tử đơn vị là `(0, 0)`. Khi phép cộng được thực hiện **chính xác**, phép kết hợp này có tính kết hợp và giao hoán: `(A ⊕ B) ⊕ C = A ⊕ (B ⊕ C)`. Vì thế pipeline có thể gom nhóm theo từng batch, từng partition hoặc từng cửa sổ rồi ghép trạng thái, miễn là **không đếm bản ghi hai lần**.
+The identity element is `(0, 0)`. When addition is performed **exactly**, this combination operation is associative and commutative: `(A ⊕ B) ⊕ C = A ⊕ (B ⊕ C)`. Therefore, a pipeline can group by batch, partition, or window and merge states, as long as **no record is counted twice**.
 
 ~~~mermaid
 flowchart TD
-    A["Bản ghi đã chuẩn hóa, lọc, khử trùng"] --> B["Chia thành các tập không chồng lặp"]
-    B --> C["Nhánh 1: tổng S1, số lượng N1"]
-    B --> D["Nhánh 2: tổng S2, số lượng N2"]
-    C --> E["Ghép trạng thái: S1+S2, N1+N2"]
+    A["Normalized, filtered, deduplicated records"] --> B["Split into non-overlapping sets"]
+    B --> C["Branch 1: sum S1, count N1"]
+    B --> D["Branch 2: sum S2, count N2"]
+    C --> E["Merge state: S1+S2, N1+N2"]
     D --> E
     E --> F{"N > 0?"}
-    F -- "Có" --> G["Trung bình = S/N, làm tròn ở đầu ra"]
-    F -- "Không" --> H["Chưa xác định / N/A"]
+    F -- "Yes" --> G["Average = S/N, round on output"]
+    F -- "No" --> H["Undefined / N/A"]
 ~~~
 
-**Tổng và số lượng là trạng thái cộng gộp được**; trung bình một mình không đủ để gộp nhóm khác kích thước. Một phép cộng trùng, bỏ sót hoặc join nhân bản đầu vào sẽ làm hỏng cả S và N cho dù phép chia cuối vẫn đúng về mặt số học.
+**Sum and count form additive state**; an average alone cannot merge groups of different sizes. Any duplicate addition, missed record, or row-multiplying join corrupts both S and N even if the final division is arithmetically sound.
 
-### 3.1. Ý nghĩa của số lượng
+### 3.1. Meaning of Count
 
-`N` phải là số **đơn vị quan sát** thực sự đóng góp vào S, không mặc nhiên là `list.size()` trước lọc. Có thể có nhiều phép đếm khác nhau:
+`N` must be the number of **observation units** that actually contributed to S, not blindly `list.size()` before filtering. Several distinct counts may exist:
 
-- `raw_rows`: số dòng vật lý được đọc, bao gồm bản gửi lại.
-- `unique_orders`: số `orderId` khác nhau sau khử trùng.
-- `valid_orders`: số đơn vượt qua quy tắc chất lượng.
-- `eligible_orders`: số đơn hợp lệ và không bị hủy, được tính vào trung bình.
-- `invalid_rows`: số dòng bị cách ly hoặc từ chối theo hợp đồng.
+- `raw_rows`: physical rows read, including redeliveries.
+- `unique_orders`: distinct `orderId`s after deduplication.
+- `valid_orders`: orders passing quality rules.
+- `eligible_orders`: valid, non-cancelled orders included in the average.
+- `invalid_rows`: rows quarantined or rejected per contract.
 
-Không được tùy tiện thay `eligible_orders` bằng `raw_rows` hay `valid_orders`. Nếu một đơn có nhiều sự kiện, dùng `Stream.count()` trên từng sự kiện sẽ đo “số sự kiện”, không phải “số đơn”.
+Do not arbitrarily substitute `eligible_orders` with `raw_rows` or `valid_orders`. If an order emits multiple events, calling `Stream.count()` per event measures “event count”, not “order count”.
 
-## 4. Giá trị thiếu, số 0 và mẫu số bằng 0
+## 4. Missing Values, Zeros, and Zero Denominators
 
-Giả sử `amountDong` từ JSON có thể thiếu trường, null, chuỗi rỗng hoặc sai kiểu. Quy tắc nghiệp vụ phải quyết định có được phép coi chúng là **0 đồng** không. Với ví dụ này, số tiền là trường bắt buộc; giá trị thiếu hoặc sai định dạng cần đi nhánh lỗi chứ không được tự thay 0.
+Suppose `amountDong` from JSON can be omitted, null, empty string, or wrong type. Business rules must decide whether they may be treated as **0 VND**. In this example, amount is mandatory; missing or malformed values go to the error branch rather than silently becoming 0.
 
-| Đầu vào | Ý nghĩa | Ảnh hưởng tới S và N theo hợp đồng ví dụ |
+| Input | Meaning | Effect on S and N per example contract |
 | --- | --- | --- |
-| Số tiền hợp lệ bằng 0 | Đơn hợp lệ, giá trị 0 | **S += 0, N += 1** |
-| Thiếu amount | Thiếu dữ liệu bắt buộc | Cách ly; không đưa vào S/N và báo lỗi nguồn |
-| amount = null | Null tường minh, trái hợp đồng | Cách ly; không tự dùng 0 |
-| amount = chuỗi rỗng | Không parse được thành số hợp lệ | Cách ly hoặc từ chối |
-| Đơn đã hủy | Bị loại theo chính sách chỉ số | **Không cộng S và không tăng N** |
-| Đơn gửi lại cùng event/order | Bản sao theo quy tắc nguồn | Không đếm lần hai |
+| Valid amount equal to 0 | Valid order, value 0 | **S += 0, N += 1** |
+| Missing amount | Missing required field | Quarantine; exclude from S/N and report source error |
+| amount = null | Explicit null, violates contract | Quarantine; do not default to 0 |
+| amount = empty string | Cannot parse as valid number | Quarantine or reject |
+| Cancelled order | Excluded by metric policy | **Do not add to S and do not increment N** |
+| Redelivered same event/order | Duplicate per source rules | Do not double-count |
 
-Ví dụ có 2 đơn hợp lệ với số tiền `0` và `100`: `S = 100`, `N = 2`, trung bình `50`. Nếu loại đơn bằng 0 vì nghĩ “rỗng”, kết quả sẽ sai thành 100.
+For example, with 2 valid orders of `0` and `100`: `S = 100`, `N = 2`, average `50`. Dropping the zero-amount order because it seems “empty” makes the result wrong at 100.
 
-### 4.1. COUNT(*) khác COUNT(column) trong SQL
+### 4.1. `COUNT(*)` vs. `COUNT(column)` in SQL
 
-SQL thường có sự khác biệt:
+SQL distinguishes:
 
 ~~~sql
 SELECT
@@ -175,21 +175,21 @@ FROM orders
 GROUP BY region;
 ~~~
 
-`COUNT(*)` đếm tất cả dòng; `COUNT(amount_dong)` và `AVG(amount_dong)` thường bỏ qua SQL NULL; `SUM(amount_dong)` cũng thường bỏ qua NULL. Vì vậy `SUM(amount_dong) / COUNT(*)` có thể cho kết quả khác `AVG(amount_dong)` khi có null.
+`COUNT(*)` counts all rows; `COUNT(amount_dong)` and `AVG(amount_dong)` typically ignore SQL NULLs; `SUM(amount_dong)` also typically ignores NULLs. Consequently, `SUM(amount_dong) / COUNT(*)` can yield a different result from `AVG(amount_dong)` when nulls exist.
 
-Nếu hợp đồng cấm thiếu số tiền, tốt nhất là **kiểm tra và phân loại dữ liệu lỗi trước khi tổng hợp**. Nếu nghiệp vụ thật sự muốn trung bình của các giá trị không-null, cần định nghĩa rõ tập được phép đo và dùng cùng tập đó cho S và N. Không nên để khác biệt `COUNT(*)` và `COUNT(column)` ngầm quyết định nghiệp vụ.
+If the contract forbids missing amounts, it is best to **validate and route invalid records before aggregation**. If the business truly wants the average of non-null values, define the measurable set explicitly and use that same set for both S and N. Never let the difference between `COUNT(*)` and `COUNT(column)` silently dictate business logic.
 
-### 4.2. Nhóm rỗng và chia cho 0
+### 4.2. Empty Groups and Division by Zero
 
-Không tính `0 / 0` và không trả `NaN` như một tỷ lệ hợp lệ để hiển thị. Trong Java có thể dùng `Optional<BigDecimal>`, hoặc trong hệ thống xuất báo cáo dùng một trường nullable kèm `count = 0`. Với một nhóm không có dữ liệu, trạng thái gốc là `S = 0`, `N = 0`; phép tính trung bình chỉ được thực hiện khi `N > 0`.
+Do not compute `0 / 0` and do not emit `NaN` as a valid display ratio. In Java you can return `Optional<BigDecimal>`, or in reporting systems use a nullable field alongside `count = 0`. For a group with no data, the initial state is `S = 0`, `N = 0`; division is performed only when `N > 0`.
 
-Trong SQL, có thể dùng `NULLIF(count, 0)` để tránh chia cho 0 khi đã chủ động xây một dòng cho nhóm rỗng. Với Java, kiểm tra mẫu số trước khi gọi `BigDecimal.divide`.
+In SQL, you can use `NULLIF(count, 0)` to avoid division by zero when explicitly generating rows for empty groups. In Java, check the denominator before calling `BigDecimal.divide`.
 
-## 5. Java 17: gom nhóm một lần, giữ tổng và số lượng
+## 5. Java 17: Single-Pass Grouping Keeping Sum and Count
 
-Đoạn mã sau minh họa một bộ gom nhóm theo `region`, dùng **BigInteger** cho tổng tiền nguyên để tránh tràn `long` khi số đơn lớn, dùng `long` cho số lượng với kiểm tra tràn và dùng **BigDecimal** khi chia. Kết quả trung bình chỉ làm tròn ở bước lấy kết quả hiển thị.
+The snippet below demonstrates grouping by `region`, using **BigInteger** for integer total amounts to avoid `long` overflow on large order volumes, `long` for count with overflow checks, and **BigDecimal** for division. The average is rounded only at display time.
 
-Giả định: đầu vào đã là một snapshot đã xác thực đơn vị tiền, `orderId` duy nhất và không có dòng thiếu/sai kiểu. Đoạn mã vẫn kiểm tra một số bất biến trước khi xử lý và loại đơn hủy theo hợp đồng; công đoạn đọc nguồn, sửa schema, giải quyết bản sao và quarantine thuộc phía trước.
+Assumption: the input is already a snapshot with validated currency, unique `orderId`s, and no missing/type-mismatched rows. The code still validates certain invariants before processing and filters out cancelled orders per contract; source reading, schema fixes, deduplication, and quarantine sit upstream.
 
 ~~~java
 import java.math.BigDecimal;
@@ -255,8 +255,8 @@ public final class MeanFromSumCount {
         Set<String> seenIds = new HashSet<>();
         Set<String> knownRegions = Set.of("HCM", "HN", "DN");
 
-        // Các điều kiện dưới đây phải được xác nhận bởi ingestion.
-        // Nếu có bản sao, hãy giải quyết theo eventId/revision ở bước trước.
+        // The conditions below must be guaranteed by ingestion.
+        // If duplicates exist, resolve by eventId/revision in an earlier step.
         for (Order o : orders) {
             Objects.requireNonNull(o, "order");
             if (o.orderId() == null || o.orderId().isBlank()
@@ -317,7 +317,7 @@ public final class MeanFromSumCount {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 HCM -> sum=600000, count=3, average=200000.00
@@ -326,20 +326,20 @@ ALL -> sum=1600000, count=5, average=320000.00
 DN average: N/A
 ~~~
 
-Trong code, `Collector.of` tạo một bộ tích lũy **(S, N)** cho mỗi nhóm. `Accumulator.merge` kết hợp trạng thái của các nhánh con nên logic có thể sử dụng khi giảm song song trên các tập không giao nhau. Bộ tích lũy có thể thay đổi nội bộ nhưng **không chia sẻ cùng một instance giữa các worker**; collector không khai báo thuộc tính `CONCURRENT`.
+In the code, `Collector.of` creates an **(S, N)** accumulator per group. `Accumulator.merge` combines sub-branch states so the logic can work when reducing in parallel across disjoint partitions. The accumulator is internally mutable, **but the same instance is never shared across workers**; the collector does not declare the `CONCURRENT` characteristic.
 
-`Math.addExact` giúp phát hiện tràn bộ đếm thay vì âm thầm chuyển số. `BigInteger` tránh tràn khi cộng tổng tiền qua nhiều đơn, còn `BigDecimal.divide(..., 2, HALF_UP)` được thực hiện **sau khi đã cộng đầy đủ**. Trong ví dụ tiền tính theo đơn vị đồng; hai chữ số thập phân chỉ là chính sách hiển thị chỉ số trung bình. Việc thanh toán hoặc chia tiền thật có thể cần quy tắc làm tròn khác do nghiệp vụ quy định.
+`Math.addExact` detects counter overflow instead of silently wrapping. `BigInteger` prevents overflow when summing amounts across many orders, while `BigDecimal.divide(..., 2, HALF_UP)` executes **after complete summation**. In this example amounts are in dong; two decimal places is purely a display policy for the average metric. Actual settlement or monetary splitting may require different rounding rules defined by the business.
 
-### 5.1. Vì sao không lưu trung bình trong accumulator?
+### 5.1. Why Not Store Average in the Accumulator?
 
-Giả sử đã xử lý 3 đơn HCM và 2 đơn HN. Nếu chỉ lưu trung bình của mỗi nhóm mà bỏ số lượng, không có cách nào biết mỗi giá trị trung bình đại diện cho bao nhiêu đơn. Lưu `(sum, count)` cho phép gộp chính xác; `average` chỉ là giá trị suy ra từ trạng thái.
+Suppose 3 HCM orders and 2 HN orders have been processed. If you keep only each group's average and discard counts, there is no way to know how many orders each average represents. Storing `(sum, count)` permits exact merging; `average` is strictly derived from state.
 
-Ngay cả khi có trung bình và số lượng, **làm tròn trung bình nhóm trước khi nhân trọng số** có thể tạo sai số. Hãy gộp các tổng gốc rồi chia một lần ở cuối.
+Even when you have both averages and counts, **rounding group averages before weighting** introduces error. Merge the raw sums and counts first, then divide once at the end.
 
-Một cách viết ngắn hơn với Stream là `Collectors.teeing`:
+A shorter Stream alternative is `Collectors.teeing`:
 
 ~~~java
-// Minh họa cho dữ liệu nhỏ, số lượng và tổng vừa phạm vi long:
+// Illustrative for small datasets where count and sum fit in long:
 record SumCount(long sum, long count) {}
 
 SumCount summary = cleanOrders.stream()
@@ -350,118 +350,118 @@ SumCount summary = cleanOrders.stream()
                 SumCount::new));
 ~~~
 
-Ví dụ này chỉ mô tả cách thu song song hai thống kê; `summingLong` có thể **tràn long** nếu tổng quá lớn. Với dữ liệu tài chính hoặc khối lượng lớn, dùng kiểu có miền giá trị phù hợp như `BigInteger`, và giữ nguyên kiểm tra bất biến. Chỉ thực hiện phép chia sau khi có đủ `sum` và `count`.
+This snippet only illustrates collecting two statistics together; `summingLong` can **overflow `long`** if the total is too large. For financial or high-volume data, use an appropriately sized type such as `BigInteger` and maintain invariant checks. Perform division only after both `sum` and `count` are finalized.
 
-## 6. Những lỗi làm trung bình sai dù phép chia đúng
+## 6. Mistakes That Break Averages Even When Division Is Right
 
-### 6.1. Không cùng tập bản ghi cho tử số và mẫu số
+### 6.1. Mismatched Record Sets for Numerator and Denominator
 
-Ví dụ lấy tổng đơn **không hủy** nhưng đếm tất cả đơn kể cả đã hủy:
+For instance, summing **non-cancelled** orders while counting all orders including cancelled ones:
 
 ~~~java
 long wrongCount = orders.size();
-// Trong khi sum được tính sau filter(o -> !o.canceled()).
+// While sum is computed after filter(o -> !o.canceled()).
 ~~~
 
-Nếu giữ DH06 trong `N`, tổng vẫn là 1600000 nhưng `N = 6` và trung bình khoảng 266666,67. Đây là lỗi **ngữ nghĩa dữ liệu**. Cùng một predicate tư cách phải được áp dụng trước **cả phép cộng và phép đếm**.
+Including DH06 in `N` keeps sum at 1600000 but makes `N = 6`, yielding an average around 266666.67. This is a **data semantics bug**. The exact same eligibility predicate must be applied before **both summation and counting**.
 
-### 6.2. Khử trùng lặp và join nhân bản
+### 6.2. Deduplication and Multiplying Joins
 
-Nếu DH02 bị gửi lại một lần với cùng giá trị 300000, tổng HCM thành 900000 và số lượng thành 4 nếu đếm cả hai. Trung bình HCM sẽ thành **225000**, khác 200000. Bản sao làm thay đổi mẫu số lẫn tử số.
+If DH02 is redelivered once with the same 300000 value, HCM's sum becomes 900000 and count becomes 4 if both are counted. HCM's average becomes **225000** instead of 200000. Duplicates distort both the denominator and the numerator.
 
-Với một phép join một-nhiều, một đơn có thể ghép với hai dòng lịch sử khu vực và bị tính hai lần sau `groupBy`. Trước khi tính trung bình theo đơn, phải bảo đảm **mỗi đơn đủ điều kiện chỉ đóng góp đúng một cặp (amount, 1)**. Nếu bảng tham chiếu có nhiều phiên bản, hãy join theo thời điểm hiệu lực hoặc phiên bản đã chốt rồi kiểm tra số lượng.
+With a one-to-many join, a single order can match two regional history rows and get counted twice after `groupBy`. Before averaging per order, ensure **each eligible order contributes at most one `(amount, 1)` pair**. If the reference table holds multiple versions, join by effective time or finalized version and check row counts.
 
-### 6.3. Chia trước khi gộp, làm tròn quá sớm
+### 6.3. Dividing Before Merging, Rounding Too Early
 
-Ví dụ một nhóm có 3 giá trị `100000`, `100000` và `100001` đồng. Tổng `S = 300001`, `N = 3`; trung bình thực là `100000,333...`, hiển thị hai chữ số là **100000,33**. Nếu tính trung bình từng phần rồi làm tròn, sau đó mới ghép các trung bình bằng nhau, có thể mất phần lẻ cần thiết.
+Suppose a group has 3 values: `100000`, `100000`, and `100001` dong. Sum `S = 300001`, `N = 3`; the true average is `100000.333...`, displayed at two decimals as **100000.33**. Computing partial averages and rounding them before merging discards the needed fractional precision.
 
-Khi tính bằng số nguyên, `sum / count` trong Java (nếu cả hai là kiểu nguyên) là phép **chia nguyên** và cắt phần thập phân. Hãy dùng `BigDecimal` hoặc kiểu tính phù hợp khi cần kết quả chính xác hơn số nguyên.
+When working with integers, `sum / count` in Java (if both operands are integral) performs **integer division** and truncates the fractional part. Use `BigDecimal` or an appropriate numeric type when higher precision is required.
 
-### 6.4. Tràn số và độ chính xác dấu phẩy động
+### 6.4. Integer Overflow and Floating-Point Precision
 
-`long` có thể tràn khi cộng đủ nhiều số; `double` có thể tạo sai số biểu diễn do nhiều số thập phân không thể lưu chính xác trong nhị phân. Với số tiền, dùng đơn vị nhỏ nhất dưới dạng số nguyên có kiểm tra tràn hoặc `BigDecimal/BigInteger`. Với dữ liệu cảm biến hoặc thống kê khoa học chấp nhận sai số, có thể dùng `double` nhưng cần công bố độ chính xác và, khi xử lý phân tán, chính sách sai số được chấp nhận.
+`long` can overflow when adding enough numbers; `double` introduces representation errors because many decimal fractions cannot be stored exactly in binary. For money, use the smallest currency unit as an integer with overflow checks or `BigDecimal/BigInteger`. For sensor data or scientific statistics accepting tolerances, `double` may be used provided precision and distributed error-tolerance policies are documented.
 
-### 6.5. Nhầm trung bình đơn giản và trung bình có trọng số
+### 6.5. Confusing Simple Averages with Weighted Averages
 
-Một số đại lượng đã là **tỷ lệ trên tập mẫu**: tỷ lệ giao đúng hạn, tỷ lệ lỗi, tỷ lệ chuyển đổi. Khi gộp khu vực, phải cộng **tử số và mẫu số của từng tỷ lệ** trước, không lấy trung bình các tỷ lệ vùng. Tương tự, “thời gian xử lý trung bình của tất cả yêu cầu” không phải trung bình đơn giản của các trung bình theo đội nếu số yêu cầu mỗi đội khác nhau.
+Some metrics are already **ratios over sample sets**: on-time delivery rate, error rate, conversion rate. When combining regions, add the **numerators and denominators of each ratio** first; do not average the regional percentages. Likewise, “average handling time across all requests” is not the simple mean of per-team averages if teams handle different request volumes.
 
-### 6.6. Không xác định rõ cách xử lý giá trị âm và dữ liệu điều chỉnh
+### 6.6. Undefined Handling of Negative Values and Adjustments
 
-Một dòng hoàn tiền có thể mang `amountDong < 0` trong sổ giao dịch. Nếu bài toán là giá trị đơn hàng gốc thì dòng hoàn tiền có thể là **một loại sự kiện khác** và cần liên kết về đơn; nếu bài toán là giá trị giao dịch thuần (*net amount*) thì số âm có thể hợp lệ. Ví dụ Java ở trên từ chối số âm theo **hợp đồng giá trị đơn không âm**, không phải một quy tắc có thể áp cho mọi chỉ số.
+A refund line can carry `amountDong < 0` in a transaction ledger. If the metric measures original order value, a refund may be **a separate event type** requiring linkage to the order; if the metric measures *net amount*, negatives may be valid. The Java example above rejects negatives per a **non-negative order value contract**, not a universal rule applicable to every metric.
 
-## 7. Từ Collections tới batch, streaming và xử lý phân tán
+## 7. From Collections to Batch, Streaming, and Distributed Processing
 
-### 7.1. Batch: chia lô rồi gộp trạng thái
+### 7.1. Batch: Splitting into Batches Then Merging State
 
-Với batch hữu hạn, có thể đọc các phần dữ liệu, tạo `(S_g, N_g)` cho từng khu vực rồi gộp theo cùng khóa. Khi dùng snapshot cố định và phép tính chính xác, thay kích thước batch **không làm đổi kết quả**.
+In bounded batch, you can read partitions of data, compute `(S_g, N_g)` per region, and merge by key. With a fixed snapshot and exact arithmetic, changing batch sizes **does not alter the result**.
 
-Ví dụ nhóm HCM được chia làm hai batch:
+For example, the HCM group is split into two batches:
 
 - Batch A: `100000, 300000` → `(400000, 2)`.
 - Batch B: `200000` → `(200000, 1)`.
-- Gộp: `(400000, 2) ⊕ (200000, 1) = (600000, 3)` → **200000**.
+- Merge: `(400000, 2) ⊕ (200000, 1) = (600000, 3)` → **200000**.
 
-Nếu mỗi batch tự chia rồi chỉ lấy trung bình hai batch, ta có `200000` và `200000` nên tình cờ giống kết quả thật; điều đó **không chứng minh cách tính đúng**. Đổi số liệu hoặc kích thước batch sẽ lộ sai lệch. Hãy gộp trạng thái `(S, N)` ở mọi trường hợp.
+If each batch divided independently and averaged the two batch averages, we would get `200000` and `200000`, which coincidentally matches the true result; that **does not prove the method is right**. Changing the numbers or batch sizes exposes the discrepancy. Always merge `(S, N)` state.
 
-### 7.2. Streaming: cập nhật và rút lại đóng góp
+### 7.2. Streaming: Updating and Retracting Contributions
 
-Trong streaming, trạng thái tổng hợp theo `(region, window)` có thể lưu `sum` và `count`. Mỗi event hợp lệ làm tăng tổng và số lượng **một lần**; phải liên kết state với checkpoint/offset để sau khi restart không cộng lại cùng event. Nếu engine cho phép nhận sự kiện nhiều lần, cần dedup theo `eventId` hoặc dùng cơ chế exactly-once trong phạm vi nguồn, state và sink được hỗ trợ.
+In streaming, aggregation state keyed by `(region, window)` can store `sum` and `count`. Each valid event increments sum and count **once**; state must be tied to checkpoints/offsets so restarts do not recount the same event. If the engine delivers events at-least-once, deduplicate by `eventId` or use end-to-end exactly-once within supported source, state, and sink boundaries.
 
-Nếu đơn DH02 đã ghi nhận 300000 nhưng một bản sửa đổi hợp lệ đổi thành **360000**, không được cộng thêm toàn bộ 360000 như một đơn mới. Với chỉ số theo **trạng thái hiện hành của đơn**, cần thực hiện điều chỉnh:
+If order DH02 was recorded at 300000 and a valid amendment changes it to **360000**, do not add another 360000 as a new order. For a metric tracking **current order state**, apply the adjustment:
 
 \[
 (S,N)\longrightarrow(S-300000+360000,\ N)
 \]
 
-Nếu đơn bị hủy và chính sách loại đơn hủy khỏi trung bình, cần **rút lại** đóng góp cũ: `S -= 300000` và `N -= 1` (hoặc theo giá trị mới được công nhận tùy quy tắc trạng thái). Nếu đơn chuyển khu vực từ HCM sang HN, cần trừ đóng góp ở nhóm HCM và cộng vào nhóm HN, giữ tổng toàn hệ thống nhất quán.
+If the order is cancelled and policy excludes cancelled orders from the average, **retract** the old contribution: `S -= 300000` and `N -= 1` (or apply the newly recognized value per state rules). If an order moves from HCM to HN, subtract its contribution from HCM and add it to HN to keep system totals consistent.
 
-Ở **cửa sổ theo event time**, sự kiện đến muộn có thể sửa `sum/count` của một cửa sổ cũ. Watermark và quy tắc chấp nhận sự kiện muộn quyết định lúc nào công bố kết quả tạm/chốt, nhưng không thay thế khóa dedup và chính sách cập nhật. Đầu ra được công bố cần hỗ trợ cập nhật/upsert hoặc phát bản điều chỉnh theo hợp đồng.
+In **event-time windows**, late events can modify `sum/count` of an earlier window. Watermarks and allowed-lateness rules govern when provisional/final results are emitted, but do not replace deduplication keys or update policies. Published outputs must support upserts or emit adjustments per contract.
 
-### 7.3. Phân tán: phép gộp chịu được thay đổi thứ tự
+### 7.3. Distributed Processing: Order-Independent Merging
 
-Trong xử lý phân tán, mỗi worker có thể tính một phần `(S, N)` rồi gửi kết quả cho bộ gộp theo khu vực. Với số nguyên hoặc `BigInteger`, phép cộng **đúng và có tính kết hợp**, nên đổi thứ tự merge không đổi S và N. Tuy nhiên phải bảo đảm **mỗi bản ghi thuộc đúng một phần nguồn** hoặc có bước khử trùng; tính kết hợp không bảo vệ khỏi đầu vào bị nhân bản.
+In distributed processing, each worker can compute partial `(S, N)` and send results to a per-region aggregator. With integers or `BigInteger`, addition is **exact and associative**, so changing merge order does not alter S or N. However, you must guarantee **each record belongs to exactly one source partition** or perform deduplication; associativity does not protect against duplicated inputs.
 
-Nếu một partition tính `sum=1000000,count=2` và partition khác tính `sum=600000,count=3`, tổng toàn hệ thống là `(1600000,5)` và trung bình 320000. Khi dùng `double`, thứ tự cộng khác nhau có thể tạo khác biệt số học nhỏ; với tiền hãy ưu tiên số học chính xác và chỉ làm tròn sau gộp.
+If one partition computes `sum=1000000,count=2` and another computes `sum=600000,count=3`, the global state is `(1600000,5)` and the average is 320000. With `double`, differing addition orders can introduce slight numerical variations; for currency, prefer exact arithmetic and round only after merging.
 
-**Backpressure:** nếu downstream xử lý chậm, cần giới hạn bản ghi chưa xác nhận và duy trì trạng thái/checkpoint nhất quán. Một lỗi ở sink sau khi tăng `sum/count` nhưng trước khi cam kết offset có thể dẫn đến cộng lại khi replay; hệ thống phải khôi phục cả state và vị trí nguồn theo cùng checkpoint hoặc xử lý bù/dedup. Không được nâng tiến độ đọc qua một batch lỗi rồi bỏ âm thầm các đóng góp bị thiếu.
+**Backpressure:** if downstream lags, bound unacknowledged records and keep state/checkpoints consistent. A sink failure after incrementing `sum/count` but before committing offsets can cause double addition on replay; the system must recover both state and source position from the same checkpoint or compensate/deduplicate. Never advance read progress past a failed batch and silently drop missing contributions.
 
-## 8. Kiểm chứng tổng, số lượng và trung bình
+## 8. Verifying Sums, Counts, and Averages
 
-Một bộ kiểm thử tốt không dừng ở việc xác minh kết quả chia. Cần kiểm tra cả tập dữ liệu hợp lệ, đếm trùng, trạng thái trung gian và điều kiện gộp.
+A strong test suite goes beyond checking division results. It verifies valid datasets, duplicate handling, intermediate state, and merge invariants.
 
-### 8.1. Bảng ca kiểm thử
+### 8.1. Test Case Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected result |
 | --- | --- |
-| Ba đơn HCM và hai đơn HN như ví dụ | HCM: `(600000,3)`, HN: `(1000000,2)`, toàn bộ: `(1600000,5)` |
-| Có bản sao của DH02 | Không tăng S hoặc N sau dedup |
-| Đơn hủy | Không đóng góp vào S và N |
-| Đơn hợp lệ với amount = 0 | **N tăng 1**, S không đổi |
-| Thiếu/null/sai kiểu số tiền | Quarantine/reject theo hợp đồng, không tự đổi 0 |
-| Nhóm DN không có đơn | `(0,0)` nếu hiển thị; trung bình **không xác định** |
-| Chia dữ liệu thành nhiều batch | Kết quả sau merge bằng tính một lượt |
-| Đảo thứ tự nguồn | Tổng và số lượng không đổi với dữ liệu hợp lệ |
-| Bản sửa đổi tăng tiền, cùng orderId | Điều chỉnh S theo chênh lệch, N giữ nguyên |
-| Một đơn chuyển vùng | Trừ đóng góp khỏi vùng cũ, cộng sang vùng mới |
-| Retry sau crash | Không làm cộng đôi một event/order |
-| Giá trị tiền lớn | Không tràn âm thầm; dùng kiểu hoặc cơ chế phát hiện tràn |
-| Trung bình có phần lẻ | Chia với độ chính xác và làm tròn đã chốt ở cuối |
-| Chạy phân tán với số partition khác | Kết quả cùng S/N; sai số hiển thị theo hợp đồng nếu dùng floating point |
+| Three HCM orders and two HN orders as in example | HCM: `(600000,3)`, HN: `(1000000,2)`, overall: `(1600000,5)` |
+| Duplicate delivery of DH02 | Neither S nor N increases after dedup |
+| Cancelled order | Contributes neither to S nor to N |
+| Valid order with amount = 0 | **N increases by 1**, S stays unchanged |
+| Missing/null/invalid amount type | Quarantine/reject per contract; do not default to 0 |
+| DN group with no orders | `(0,0)` if displayed; average is **undefined** |
+| Splitting data into multiple batches | Post-merge result matches single-pass calculation |
+| Reversed source ordering | Sum and count unchanged for valid data |
+| Revision increasing amount, same orderId | Adjust S by delta, N unchanged |
+| Order changing region | Subtract contribution from old region, add to new region |
+| Retry after crash | Does not double-add an event/order |
+| Large monetary values | No silent overflow; proper type or overflow detection |
+| Non-terminating average | Divided with finalized precision and rounding at the end |
+| Distributed run with varying partition counts | Identical S/N; display tolerance per contract if floating point |
 
-### 8.2. Các bất biến cần đối soát
+### 8.2. Invariants to Reconcile
 
-- `N_g >= 0` cho mỗi nhóm; số lượng biểu diễn đúng đơn vị quan sát đủ điều kiện.
-- Tổng số lượng của các nhóm **không giao nhau và bao phủ đầy đủ** bằng tổng đơn đủ điều kiện: `sum_g N_g = N_eligible`.
-- Tổng tiền các nhóm bằng tổng tiền trên toàn tập đủ điều kiện: `sum_g S_g = S_eligible`.
-- Trung bình được suy từ **S/N** khi N dương; với N bằng 0 không xuất giá trị trung bình hợp lệ.
-- Khi nhận lại cùng sự kiện/bản ghi, trạng thái đã cam kết không thay đổi nếu hợp đồng yêu cầu dedup.
-- Khi có update/retraction, thay đổi của tổng và số lượng toàn hệ thống khớp với đóng góp cũ và mới.
-- So sánh kết quả theo khóa nghiệp vụ và **cả S, N**, thay vì chỉ so trung bình được làm tròn. Hai cặp khác nhau như `(100,1)` và `(200,2)` đều có trung bình 100 nhưng không cùng khối lượng dữ liệu.
+- `N_g >= 0` for each group; count reflects the exact eligible observation units.
+- The sum of counts across **disjoint, exhaustive** groups equals total eligible orders: `sum_g N_g = N_eligible`.
+- The sum of amounts across groups equals the total amount across the eligible set: `sum_g S_g = S_eligible`.
+- Average is derived from **S/N** when N is positive; when N is 0, no valid average is emitted.
+- Upon redelivering the same event/record, committed state remains unchanged if deduplication is required by contract.
+- Upon updates/retractions, changes in global sum and count match old and new contributions.
+- Compare results by business key and **both S and N**, not solely by rounded averages. Different pairs like `(100,1)` and `(200,2)` both average to 100 despite differing data volumes.
 
-### 8.3. Kiểm thử Java minh họa
+### 8.3. Illustrative Java Tests
 
 ~~~java
-// Đặt trong phương thức kiểm thử với các record/classes ở phần 5.
+// Place inside a test method with the same records/classes as Section 5.
 var result = MeanFromSumCount.summarize(cleanOrders);
 
 if (!result.get("HCM").sumDong().equals(
@@ -485,23 +485,23 @@ if (!all.averageDong().orElseThrow().equals(
 }
 ~~~
 
-Đoạn trên cần được đặt trong phương thức có biến `cleanOrders` giống ví dụ chính. Trong dự án thực nên dùng JUnit và kiểm tra cả dữ liệu biên, duplicate, số 0, nhóm rỗng, trường hợp chia có phần lẻ và phục hồi sau lỗi. Các phép kiểm tra ở đây có mục đích minh họa **tiêu chí đúng** của phép tổng hợp, không phải chạy một vòng QA học thuật đầy đủ.
+This snippet must sit inside a method that defines `cleanOrders` as in the main example. In real projects, use JUnit and test boundary cases, duplicates, zeros, empty groups, non-terminating divisions, and error recovery. These checks illustrate **correctness criteria** for aggregation rather than a full production QA suite.
 
-## 9. Mẫu hợp đồng đầu ra và điểm cần chốt
+## 9. Output Contract Template and Decisions to Lock Down
 
-Một cấu trúc đầu ra có thể gồm:
+An output structure may include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `region` | Khóa nhóm đã chuẩn hóa |
-| `sum_amount_dong` | Tổng số tiền của các đơn đủ điều kiện |
-| `eligible_order_count` | Số đơn đã đóng góp vào tổng |
-| `average_amount_dong` | Số suy từ tổng/số lượng, nullable khi N = 0 |
-| `source_snapshot`, `rule_version` | Dữ liệu và quy tắc được dùng để tạo chỉ số |
-| `as_of` | Mốc thời gian của nguồn/trạng thái được chốt |
-| `quality_status` | Tình trạng đối soát dữ liệu trước khi công bố |
+| `region` | Normalized grouping key |
+| `sum_amount_dong` | Total amount of eligible orders |
+| `eligible_order_count` | Number of orders that contributed to the sum |
+| `average_amount_dong` | Value derived from sum/count, nullable when N = 0 |
+| `source_snapshot`, `rule_version` | Data and rules used to produce the metric |
+| `as_of` | Timestamp of the closed source/state |
+| `quality_status` | Data reconciliation status before publication |
 
-Ví dụ biểu diễn theo YAML để trao đổi nội bộ (chỉ là mô hình minh họa):
+Illustrative YAML representation for internal alignment (for illustration only):
 
 ~~~yaml
 metric: average_order_amount_by_region
@@ -521,31 +521,31 @@ correction_policy: "retract previous contribution, apply new"
 rule_version: "avg-order-v1"
 ~~~
 
-Trong thực tế, cần làm rõ trạng thái đơn nào là có thẩm quyền, mức độ đầy đủ nguồn, cách tính tiền khi có trả hàng/hoàn tiền và quyền truy cập dữ liệu lịch sử. Nếu thay công thức hoặc điều kiện lọc, nên ghi phiên bản luật và đánh giá việc backfill kết quả cũ.
+In practice, clarify which order states are authoritative, source completeness expectations, how returns/refunds affect amounts, and historical data access permissions. Whenever formulas or filter predicates change, version the rules and evaluate backfilling prior results.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-Check Practice
 
-Một nhóm A có 2 yêu cầu xử lý trong 10 và 20 phút; nhóm B có 3 yêu cầu trong 30, 40 và 50 phút. Chỉ tính các yêu cầu hoàn tất và không bị trùng.
+Group A has 2 requests handled in 10 and 20 minutes; group B has 3 requests handled in 30, 40, and 50 minutes. Include only completed, non-duplicate requests.
 
-**Câu hỏi 1.** Tính cặp (S,N) cho mỗi nhóm.
+**Question 1.** Compute `(S,N)` for each group.
 
-- A: `S_A = 10 + 20 = 30` phút, `N_A = 2`, trung bình **15 phút/yêu cầu**.
-- B: `S_B = 30 + 40 + 50 = 120` phút, `N_B = 3`, trung bình **40 phút/yêu cầu**.
+- A: `S_A = 10 + 20 = 30` minutes, `N_A = 2`, average **15 minutes/request**.
+- B: `S_B = 30 + 40 + 50 = 120` minutes, `N_B = 3`, average **40 minutes/request**.
 
-**Câu hỏi 2.** Trung bình trên cả hai nhóm là bao nhiêu?
+**Question 2.** What is the overall average across both groups?
 
 \[
-\overline{x}=\frac{30+120}{2+3}=30\ \text{phút/yêu cầu}
+\overline{x}=\frac{30+120}{2+3}=30\ \text{minutes/request}
 \]
 
-Không dùng `(15 + 40)/2 = 27,5` phút vì nhóm A và B có số yêu cầu khác nhau.
+Do not use `(15 + 40)/2 = 27.5` minutes because groups A and B have different request counts.
 
-**Câu hỏi 3.** Nếu một yêu cầu của nhóm B bị gửi lại hai lần do retry, có được tăng N thêm hai không? — **Không** nếu chỉ số theo yêu cầu duy nhất. Khử trùng theo khóa sự kiện/yêu cầu có thẩm quyền trước khi tổng hợp.
+**Question 3.** If a request in group B is redelivered twice due to retries, should N increase by two? — **No**, if the metric tracks unique requests. Deduplicate by authoritative event/request key before aggregating.
 
-**Câu hỏi 4.** Một yêu cầu mới hoàn tất với thời gian 0 phút có được tính không? — **Có**, nếu 0 là dữ liệu hợp lệ theo định nghĩa đo thời gian; tăng N một, S không đổi.
+**Question 4.** Is a newly completed request with a duration of 0 minutes counted? — **Yes**, if 0 is valid under the duration definition; increment N by one while S stays unchanged.
 
-**Câu hỏi 5.** Nhóm C không có yêu cầu hoàn tất, trung bình là 0 phút đúng không? — **Không**; số lượng bằng 0 nên trung bình không xác định, có thể hiển thị N/A.
+**Question 5.** Group C has no completed requests; is its average 0 minutes? — **No**; count is 0 so the average is undefined and can be displayed as N/A.
 
-**Câu hỏi 6.** Sau khi công bố, một yêu cầu nhóm B được đính chính thời gian từ 50 xuống 45 phút. Nếu chỉ số dựa trên trạng thái hiện hành, phải cập nhật thế nào? — `S_B` giảm 5, `N_B` giữ 3; kết quả mới của B là `115/3 = 38,333...` phút, hiển thị **38,33** nếu hợp đồng làm tròn hai chữ số. Cần lưu phiên bản/điều chỉnh theo chính sách công bố.
+**Question 6.** After publication, a group B request is corrected from 50 to 45 minutes. If the metric reflects current state, how must it be updated? — `S_B` decreases by 5, `N_B` stays 3; B's new average is `115/3 = 38.333...` minutes, displayed as **38.33** if the contract rounds to two decimals. Persist revisions/adjustments per publication policy.
 
-Khi thiết kế một bước **nhóm và tổng hợp**, hãy xác nhận rõ **cặp tổng–số lượng đang đo đúng tập bản ghi nào, cách xử lý bản sao/null/đơn hủy, điều kiện nhóm rỗng, thời điểm làm tròn và cách gộp trạng thái giữa các lô hoặc partition**. Giữ `(S,N)` đến ranh giới xuất kết quả giúp pipeline tính trung bình chính xác, kiểm chứng được, và tiếp tục xử lý an toàn trong batch, streaming hay hệ thống phân tán.
+When designing a **grouping and aggregation** stage, confirm **exactly which record set the sum–count pair measures, how duplicates/nulls/cancellations are handled, empty-group semantics, rounding timing, and how states merge across batches or partitions**. Carrying `(S,N)` all the way to the output boundary keeps averages accurate, verifiable, and safe across batch, streaming, and distributed systems.

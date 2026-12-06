@@ -1,84 +1,84 @@
-# Chuẩn bị policy và danh tính riêng cho từng nhóm kiểm thử
+# Preparing Isolated Policies and Identities for Each Test Group
 
-## 1. Vì sao không nên chạy mọi test bằng một Vault root token?
+## 1. Why Shouldn't Every Test Run with One Vault Root Token?
 
-Trong một ứng dụng Java sử dụng **Spring Vault**, kiểm thử có thể bao gồm đọc KV secrets, tạo dữ liệu fixture, xác thực AppRole/Kubernetes, gia hạn token hoặc lease, mã hóa Transit, cấp chứng thư PKI và xác nhận các thao tác không được phép. Một cách làm dễ nhưng nguy hiểm là chạy tất cả test bằng root token trong Vault dev server hoặc token quản trị của staging.
+In a Java application using **Spring Vault**, testing can cover reading KV secrets, creating fixture data, AppRole/Kubernetes authentication, renewing tokens or leases, Transit encryption, issuing PKI certificates, and verifying denied operations. An easy yet dangerous shortcut is running all tests with the root token on a Vault dev server or an administrative staging token.
 
-Nếu mọi test dùng cùng identity có quyền `sudo`/`root`, các case đáng lẽ phải trả `403 permission denied` sẽ vô tình thành công. Test bị lỗi có thể xóa dữ liệu của suite khác, sửa role, revoke lease hoặc làm lộ credential qua log. Kết quả **test xanh nhưng không chứng minh được policy dành cho workload production là đúng**.
+If every test uses the same identity with `sudo`/`root` privileges, cases that should return `403 permission denied` will accidentally succeed. Buggy tests can delete another suite's data, alter roles, revoke leases, or leak credentials through logs. The result is **green tests that fail to prove production workload policies are right**.
 
-Chủ đề của chương **Kiểm thử** này là **chuẩn bị Vault policy và danh tính riêng cho từng nhóm kiểm thử**. Trong module **SPRING_VAULT**, bạn sẽ áp dụng ranh giới phân quyền cho `VaultTemplate`/`VaultOperations`, cách xác thực workload và những bài thực hành KV, Transit, PKI, token/lease, lỗi và kiểm thử tích hợp.
+The topic of this **Testing** chapter is **preparing isolated Vault policies and identities for each test group**. In the **SPRING_VAULT** module, you will apply permission boundaries to `VaultTemplate`/`VaultOperations`, workload authentication, and hands-on practices for KV, Transit, PKI, tokens/leases, error handling, and integration testing.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Phân loại các suite và định nghĩa một **principal** (token/workload identity) theo đúng nhiệm vụ kiểm thử.
-2. Tách quyền quản trị fixture, quyền của ứng dụng, quyền kiểm tra lỗi từ chối và quyền dọn dữ liệu.
-3. Tạo ACL HCL với đường dẫn KV v2, Transit, PKI, lease và role được giới hạn rõ ràng.
-4. Chuẩn bị auth role và credential test ngắn hạn mà không phát tán root token.
-5. Chạy test Spring Vault bằng token đúng nhóm và viết assertion dương/âm có ý nghĩa.
-6. Cô lập các lượt chạy CI song song, thu hồi tài nguyên và xử lý dữ liệu bí mật an toàn.
+1. Classify test suites and define a **principal** (token/workload identity) matching each test's responsibility.
+2. Separate fixture administration permissions, application permissions, denied-access test permissions, and cleanup permissions.
+3. Author ACL HCL policies with explicitly scoped KV v2, Transit, PKI, lease, and role paths.
+4. Prepare auth roles and short-lived test credentials without distributing the root token.
+5. Run Spring Vault tests with the appropriate group token and write meaningful positive/negative assertions.
+6. Isolate parallel CI runs, revoke resources, and handle sensitive data safely.
 
-**Nguyên tắc:** Nếu test nhằm chứng minh quyền của `orders-service`, lời gọi Vault trong assertion phải được thực hiện dưới **danh tính tương đương orders-service**, không phải danh tính quản trị có thể bỏ qua ACL.
+**Principle:** If a test aims to prove the permissions of `orders-service`, Vault calls inside assertions must run under an **identity equivalent to `orders-service`**, not an administrative identity that bypasses ACLs.
 
-## 2. Những nhóm kiểm thử cần danh tính nào?
+## 2. Which Test Groups Need Which Identities?
 
-Không nhất thiết có một token riêng cho từng phương thức JUnit; mức tách hợp lý thường là **theo nhóm quyền/loại workload và theo lượt chạy test**.
+You do not necessarily need a separate token per JUnit method; a practical granularity is **by permission group/workload type and by test run**.
 
-| Nhóm | Mục tiêu | Vault identity đề xuất | Quyền cần thiết |
+| Group | Goal | Recommended Vault Identity | Required Permissions |
 | --- | --- | --- | --- |
-| Unit test dùng mock | Kiểm tra mapping và xử lý exception trong Java. | **Không cần** Vault token. | Không kết nối Vault thật. |
-| Bootstrap/infrastructure test | Tạo mounts, auth methods, role, policy trong Vault cô lập. | Bootstrap admin chỉ dùng trong setup. | Quyền quản trị có giới hạn trong môi trường test; không chuyển cho test application. |
-| Fixture writer | Tạo/cập nhật KV test data cho case đọc. | `it-orders-fixture`. | `create/update` ở đúng prefix fixture. |
-| Application read test | Xác minh ứng dụng đọc đúng KV key. | `it-orders-reader`. | `read` ở prefix dữ liệu test được giao. |
-| Negative authorization test | Xác nhận thiếu quyền read/write/other secret. | `it-orders-negative`. | Không có quyền nhạy cảm, hoặc có `deny` tường minh ở path kiểm tra. |
-| Transit test | Encrypt-only hoặc encrypt/decrypt round-trip. | `it-transit-encrypt`, `it-transit-crypt`. | Chỉ `update` ở endpoint encrypt/decrypt cần dùng. |
-| PKI test | Issue/sign certificate đúng role và từ chối role khác. | `it-pki-issuer`, `it-pki-denied`. | `update` ở một role test được phép. |
-| Dynamic secrets/token lifecycle | Đọc credential/lease, renew/revoke khi được ủy quyền. | `it-db-reader`, `it-lease-operator`. | Đúng endpoint và capability cần cho case. |
-| Cleanup | Dọn dữ liệu, role/key/lease được tạo trong run. | `it-cleanup` hoặc bootstrap job riêng. | Chỉ phạm vi tài nguyên của run, không quyền sửa môi trường khác. |
+| Mock-based unit tests | Verify mapping and exception handling in Java. | **None** (no Vault token needed). | No connection to real Vault. |
+| Bootstrap/infrastructure setup | Create mounts, auth methods, roles, and policies in an isolated Vault. | Bootstrap admin used only during setup. | Scoped admin permissions in the test environment; never passed to application tests. |
+| Fixture writer | Create/update KV test data for read cases. | `it-orders-fixture`. | `create/update` on the exact fixture prefix. |
+| Application read test | Verify application reads the right KV keys. | `it-orders-reader`. | `read` on the assigned test data prefix. |
+| Negative authorization test | Confirm missing read/write/other secret permissions. | `it-orders-negative`. | No sensitive permissions, or explicit `deny` on tested paths. |
+| Transit test | Encrypt-only or encrypt/decrypt round-trip. | `it-transit-encrypt`, `it-transit-crypt`. | Only `update` on the required encrypt/decrypt endpoints. |
+| PKI test | Issue/sign certificates on allowed role and reject other roles. | `it-pki-issuer`, `it-pki-denied`. | `update` on one allowed test role. |
+| Dynamic secrets/token lifecycle | Read credentials/leases, renew/revoke when authorized. | `it-db-reader`, `it-lease-operator`. | Exact endpoints and capabilities required by the test case. |
+| Cleanup | Clean up data, roles/keys/leases created during the run. | `it-cleanup` or dedicated bootstrap job. | Only resources scoped to the run; no permission to alter other environments. |
 
-Đừng dùng một identity `it-all-tests` có quyền đọc/ghi mọi mount cho tất cả suite. Cũng đừng cấp token bootstrap cho Spring application context rồi hy vọng những negative test vẫn bị từ chối.
+Do not use a single `it-all-tests` identity with read/write access across every mount for all suites. Likewise, do not hand a bootstrap token to the Spring application context and expect negative tests to fail properly.
 
-Một nguyên tắc hữu ích là **tách đường tạo dữ liệu thử nghiệm khỏi đường ứng dụng tiêu thụ dữ liệu**. Fixture writer có quyền ghi secret test; ứng dụng chỉ đọc. Từ chối truy cập phải được kiểm thử bằng identity thật sự không có quyền đó.
+A useful rule is **separating the path that creates test data from the path where the application consumes data**. The fixture writer has permission to write test secrets; the application only reads. Access denial must be tested using an identity that genuinely lacks that permission.
 
-## 3. Ranh giới môi trường: Vault cô lập, namespace và tiền tố run
+## 3. Environment Boundaries: Isolated Vault, Namespaces, and Run Prefixes
 
 ~~~text
 CI / Local Test Runner
 │
-├── Bootstrap job (admin test-only, tồn tại ngắn)
-│     ├── Mount KV v2 / Transit / PKI / DB trong Vault test
-│     ├── Tạo policy và auth roles cho từng suite
-│     └── Tạo fixture, bàn giao credential suite qua kênh bảo vệ
+├── Bootstrap job (test-only admin, short-lived)
+│     ├── Mount KV v2 / Transit / PKI / DB in test Vault
+│     ├── Create policies and auth roles for each suite
+│     └── Seed fixtures, deliver suite credentials over a protected channel
 │
-├── Suite A: KV reader          → token reader, chỉ read
-├── Suite B: KV negative        → token denied
-├── Suite C: Transit encrypt    → token chỉ encrypt
-├── Suite D: PKI issue          → token chỉ issue role test
-└── Cleanup job                → token cleanup, xóa phạm vi run
+├── Suite A: KV reader          → reader token, read-only
+├── Suite B: KV negative        → denied token
+├── Suite C: Transit encrypt    → encrypt-only token
+├── Suite D: PKI issue          → token limited to test role
+└── Cleanup job                → cleanup token, deletes run scope
 ~~~
 
-Ưu tiên **Vault server test riêng cho mỗi pipeline** (ví dụ container ephemeral) khi cần thử enable engine, tạo CA test hoặc revoke lease. Không thử những hành động gây side effect lên Vault production hay shared staging.
+Prefer an **isolated Vault test server per pipeline** (e.g., an ephemeral container) when testing engine enablement, creating test CAs, or revoking leases. Never run tests with side effects against production or shared staging Vault.
 
-Nếu dùng Vault test chung:
+If using a shared test Vault:
 
-- Dùng tên mount/role và tiền tố riêng cho môi trường: `secret/ci/<run-id>/...`, `transit-ci/`, `pki-ci/`, hoặc mount test tách biệt.
-- Tạo `run-id` mới từ hệ thống điều phối tin cậy (ví dụ job execution ID + nonce), chỉ dùng trong path đã được kiểm soát; không chấp nhận giá trị tùy ý từ PR chưa được tin cậy làm policy path.
-- Gán một **policy giới hạn đúng run-id** cho token test; không dùng policy wildcard xuyên mọi run.
-- Với Vault Enterprise, có thể thêm namespace riêng nếu tổ chức có tính năng và quyền tạo namespace; **Community không có Enterprise namespaces**, nên dùng mount/path isolation phù hợp.
-- Mỗi run chịu trách nhiệm cleanup secret/lease/token đã tạo, với cơ chế dọn bổ sung cho job bị hủy.
+- Use environment-specific mount/role names and prefixes: `secret/ci/<run-id>/...`, `transit-ci/`, `pki-ci/`, or isolated test mounts.
+- Generate a fresh `run-id` from a trusted orchestrator (e.g., job execution ID + nonce), used only within controlled paths; never accept arbitrary values from untrusted PRs as policy paths.
+- Bind a **policy restricted to the exact `run-id`** to test tokens; never use wildcard policies spanning all runs.
+- With Vault Enterprise, you can add dedicated namespaces if the organization has the feature and permissions to create namespaces; **Community does not have Enterprise namespaces**, so use appropriate mount/path isolation.
+- Each run is responsible for cleaning up created secrets/leases/tokens, with backup cleanup for canceled jobs.
 
-**Không coi prefix là boundary nếu ACL vẫn cho truy cập prefix của run khác.** Cần xác minh bằng cross-run negative test chứ không chỉ đặt tên thư mục khác nhau.
+**Do not treat prefixes as boundaries if ACLs still allow accessing another run's prefix.** Verify with cross-run negative tests rather than merely naming directories differently.
 
-## 4. Ví dụ policy HCL cho nhóm KV v2
+## 4. HCL Policy Examples for KV v2 Groups
 
-Giả định Vault test đã mount KV v2 tại `secret/` và run hiện tại có ID `run-7fd3`. Dữ liệu đọc của service `orders` nằm ở path logic:
+Assume the test Vault has KV v2 mounted at `secret/` and the current run has ID `run-7fd3`. Configuration data read by `orders` lives at the logical path:
 
 ~~~text
 ci/run-7fd3/orders/config
 ~~~
 
-Đường HTTP của KV v2 là `secret/data/ci/run-7fd3/orders/config`, trong khi listing/metadata sử dụng `secret/metadata/...`. Policy phải ghi **đường API đúng**, không chỉ path logic từ `kv.get`.
+The KV v2 HTTP path is `secret/data/ci/run-7fd3/orders/config`, while listing/metadata uses `secret/metadata/...`. Policies must specify the **actual API path**, not just the logical path passed to `kv.get`.
 
-### 4.1. Reader: chỉ đọc fixture của run hiện tại
+### 4.1. Reader: read only the current run's fixtures
 
 ~~~hcl
 # it-orders-reader.hcl
@@ -87,7 +87,7 @@ path "secret/data/ci/run-7fd3/orders/*" {
 }
 ~~~
 
-Nếu reader chỉ cần đúng một key, thu hẹp hơn:
+If the reader needs only one exact key, narrow it further:
 
 ~~~hcl
 path "secret/data/ci/run-7fd3/orders/config" {
@@ -95,11 +95,11 @@ path "secret/data/ci/run-7fd3/orders/config" {
 }
 ~~~
 
-Trong các ví dụ kế tiếp, giả sử dùng phiên bản policy chỉ đọc một key `config`. Token này không được ghi/xóa dữ liệu hoặc đọc `ci/run-another/...`.
+In subsequent examples, assume the single-key read policy for `config` is used. This token cannot write/delete data or read `ci/run-another/...`.
 
-**Chú ý:** Capability `list` ở `secret/metadata/…` có thể làm lộ **tên key** dù người dùng không có quyền đọc nội dung. Chỉ cấp khi test thật sự phải list; không list theo mặc định.
+**Note:** The `list` capability on `secret/metadata/...` can reveal **key names** even if the user lacks permission to read values. Grant it only when the test genuinely needs listing; do not grant `list` by default.
 
-### 4.2. Fixture writer: chỉ ghi dữ liệu của run
+### 4.2. Fixture writer: write only the run's data
 
 ~~~hcl
 # it-orders-fixture.hcl
@@ -108,9 +108,9 @@ path "secret/data/ci/run-7fd3/orders/*" {
 }
 ~~~
 
-Writer không có quyền cấu hình `sys/mounts`, tạo policy, cấp token cho service khác hoặc đọc dữ liệu production. Trong pipeline có thể để bootstrap job chạy lệnh chuẩn bị fixture trước rồi mới khởi động application tests; test runtime không nhận token writer.
+The writer cannot configure `sys/mounts`, create policies, issue tokens for other services, or read production data. In a pipeline, a bootstrap job can run commands to seed fixtures before starting application tests; the runtime test does not receive the writer token.
 
-### 4.3. Negative identity: khẳng định thiếu quyền
+### 4.3. Negative identity: assert missing permissions
 
 ~~~hcl
 # it-orders-negative.hcl
@@ -119,11 +119,11 @@ path "secret/data/ci/run-7fd3/orders/*" {
 }
 ~~~
 
-Một token không được gắn bất kỳ policy nào cấp quyền trên path test cũng có thể làm negative test; policy `deny` ở đây giúp diễn đạt rõ ý định. `deny` có ưu tiên cao hơn các capability khác trên path tương ứng. Nhưng cần kiểm tra **toàn bộ policy gắn với token**: nếu test chỉ kiểm tra một path mà token vẫn có quyền rộng ở nơi khác thì phân quyền tổng thể chưa an toàn.
+A token with no policy granting access on the test path can also serve negative tests; an explicit `deny` policy here expresses intent clearly. `deny` takes precedence over other capabilities on the matching path. However, inspect **all policies attached to the token**: if a test only checks one path while the token still holds broad permissions elsewhere, overall authorization is not safe.
 
-### 4.4. Cleanup: tách quyền phá hủy dữ liệu
+### 4.4. Cleanup: separate data-destruction permissions
 
-Với KV v2, xóa version và xóa metadata có nghĩa khác nhau. Job cleanup riêng có thể được cấp `delete` trên path metadata của prefix run:
+In KV v2, deleting a version and deleting metadata mean different things. A dedicated cleanup job can be granted `delete` on the metadata path under the run prefix:
 
 ~~~hcl
 # it-orders-cleanup.hcl
@@ -136,17 +136,17 @@ path "secret/metadata/ci/run-7fd3/orders" {
 }
 ~~~
 
-Thao tác xóa metadata trong KV v2 **xóa vĩnh viễn toàn bộ versions/metadata của key**, khác với soft delete một phiên bản. Chỉ dùng trên run test riêng, sau khi xác minh prefix run thực. Cleanup token không nên có quyền xóa metadata của run khác.
+Deleting metadata in KV v2 **permanently destroys all versions and metadata of the key**, unlike soft-deleting a single version. Only use this on an isolated test run after validating the real run prefix. Cleanup tokens must not have permission to delete metadata from other runs.
 
-### 4.5. Tại sao không dùng một policy cho cả reader và writer?
+### 4.5. Why not use one policy for both reader and writer?
 
-Nếu reader có `create/update` để “tiện khởi tạo data trước test”, test sẽ không phát hiện cấu hình production bị cấp dư quyền. Trong mô hình tốt, dữ liệu do một bootstrap/fixture identity tạo, sau đó ứng dụng đọc bằng token read-only. Negative test dùng một identity khác nhằm kiểm tra hành vi bị từ chối.
+If the reader has `create/update` "for convenience when seeding data before tests", tests will miss over-privileged production configurations. In a clean model, data is written by a bootstrap/fixture identity, then read by the application with a read-only token. Negative tests use another identity to verify denial behavior.
 
-## 5. Mở rộng cho Transit, PKI và dynamic secrets
+## 5. Extending to Transit, PKI, and Dynamic Secrets
 
-Chỉ bật các engine này trong Vault test được kiểm soát. Việc tạo Transit key, CA issuer hoặc DB role thường cần admin setup; runtime test chỉ thực thi endpoint đã chuẩn bị.
+Enable these engines only in a controlled test Vault. Creating Transit keys, CA issuers, or DB roles typically requires admin setup; runtime tests only exercise the prepared endpoints.
 
-### 5.1. Transit: kiểm tra quyền encrypt tách khỏi decrypt
+### 5.1. Transit: testing encrypt permissions separately from decrypt
 
 ~~~hcl
 # it-transit-encrypt.hcl
@@ -155,7 +155,7 @@ path "transit-ci/encrypt/ci-orders-key" {
 }
 ~~~
 
-Token này không được quyền `transit-ci/decrypt/ci-orders-key`. Một suite khác khi cần round-trip mã hóa và giải mã có thể nhận:
+This token has no access to `transit-ci/decrypt/ci-orders-key`. Another suite requiring an encrypt-decrypt round-trip can receive:
 
 ~~~hcl
 # it-transit-crypt.hcl
@@ -168,9 +168,9 @@ path "transit-ci/decrypt/ci-orders-key" {
 }
 ~~~
 
-Encrypt và decrypt trong Transit là các thao tác POST, nên dùng capability `update`. Test kiểm tra rằng encrypt-only token không thể decrypt. Không đưa quyền `transit-ci/keys/*` hoặc export/backup key cho application test.
+Encrypt and decrypt in Transit are POST operations, so they use the `update` capability. Tests verify an encrypt-only token cannot decrypt. Do not grant `transit-ci/keys/*` or key export/backup permissions to application tests.
 
-### 5.2. PKI: issue certificate trên role riêng
+### 5.2. PKI: issuing certificates on a dedicated role
 
 ~~~hcl
 # it-pki-issuer.hcl
@@ -179,9 +179,9 @@ path "pki-ci/issue/ci-client" {
 }
 ~~~
 
-CA/issuer và role `ci-client` được tạo trong **setup của môi trường test**; role giới hạn SAN, TTL và mục đích sử dụng. Test issue certificate bằng token này, sau đó thử gọi `pki-ci/issue/ci-admin` (không được cấp) để xác nhận bị từ chối. Không tạo root CA test vào mount production.
+The CA/issuer and `ci-client` role are created during **test environment setup**; the role constrains SANs, TTL, and key usage. Tests issue certificates with this token, then attempt to call `pki-ci/issue/ci-admin` (not granted) to confirm rejection. Never create test root CAs on a production mount.
 
-Nếu test ký CSR, dùng endpoint `pki-ci/sign/ci-client` và policy `update` tương ứng, không dùng quyền issue thay thế một cách ngẫu nhiên. Khi test rotation/CA, dùng môi trường ephemeral tách biệt vì các thao tác đó ảnh hưởng toàn bộ issuer/chuỗi tin cậy.
+If tests sign CSRs, use `pki-ci/sign/ci-client` and the corresponding `update` policy rather than substituting `issue` permissions arbitrarily. When testing rotation/CAs, use a separate ephemeral environment because those operations affect the entire issuer/trust chain.
 
 ### 5.3. Dynamic database credentials
 
@@ -192,22 +192,22 @@ path "database-ci/creds/ci-readonly" {
 }
 ~~~
 
-Lời gọi `GET database-ci/creds/ci-readonly` **tạo credential mới và lease**, dù HTTP method là GET. Vì vậy capability là `read`, nhưng mỗi lần test chạy sẽ tạo tài nguyên cần revoke/cleanup. Không gọi endpoint này làm liveness probe và không tái sử dụng DB production.
+Calling `GET database-ci/creds/ci-readonly` **creates new credentials and a lease**, even though the HTTP method is GET. Thus the capability is `read`, yet every test run allocates resources requiring revocation/cleanup. Never use this endpoint as a liveness probe and never reuse production databases.
 
-Test renewal/revoke cần phân quyền trên các system endpoint liên quan theo yêu cầu và phiên bản Vault; không cấp wildcard `sys/leases/*` cho toàn bộ nhóm reader nếu chỉ cần test cấp credential. Tách identity `it-lease-operator` cho case điều khiển lease, kiểm tra cả quyền và hiệu lực thật với backend.
+Renewal/revocation tests require permissions on the corresponding system endpoints per your requirements and Vault version; do not grant wildcard `sys/leases/*` to the entire reader group if you only need credential issuance tests. Separate an `it-lease-operator` identity for lease-control cases, verifying both permissions and real backend enforcement.
 
-### 5.4. Xác thực token và endpoint self
+### 5.4. Token authentication and self endpoints
 
-Nếu kiểm tra `auth/token/lookup-self`, `auth/token/renew-self` hay `sys/capabilities-self`, quyền `read` hoặc `update` tương ứng cần được xác minh theo policy token (kể cả `default` policy). Chỉ cần quan sát token còn hạn hoặc self-lookup **không đồng nghĩa** token có quyền đọc secret nghiệp vụ. Không cho application test `auth/token/create` hay cấp quyền quản trị token không cần thiết.
+When testing `auth/token/lookup-self`, `auth/token/renew-self`, or `sys/capabilities-self`, verify the corresponding `read` or `update` permissions against the token's policies (including the `default` policy). Merely observing that a token is valid or self-lookup succeeds **does not imply** the token can read business secrets. Never grant `auth/token/create` or unnecessary token-management privileges to application tests.
 
-## 6. Tạo policy và AppRole riêng cho test suite
+## 6. Creating Isolated Policies and AppRoles for Test Suites
 
-Các lệnh dưới đây chỉ chạy bằng bootstrap identity trong **Vault development/test độc lập**. HCL ở mục trước là nội dung các policy mà đội test/IaC quản lý; worker runtime không tự sửa policy.
+The commands below run strictly via the bootstrap identity in an **isolated development/test Vault**. The HCL snippets above represent policies managed by the test/IaC team; runtime workers never modify policies themselves.
 
-### 6.1. Bootstrap policy
+### 6.1. Bootstrapping policies
 
 ~~~bash
-# Thực hiện trong Vault test đã xác thực bằng bootstrap admin.
+# Executed against test Vault authenticated as bootstrap admin.
 vault policy write it-orders-reader it-orders-reader.hcl
 vault policy write it-orders-fixture it-orders-fixture.hcl
 vault policy write it-orders-negative it-orders-negative.hcl
@@ -215,15 +215,15 @@ vault policy write it-transit-encrypt it-transit-encrypt.hcl
 vault policy write it-pki-issuer it-pki-issuer.hcl
 ~~~
 
-Trong lab độc lập, có thể tạo file HCL từ nội dung đã khai báo; nếu chạy nhiều lượt song song, **tên policy/role cũng cần gắn run-id** để tránh run B ghi đè policy của run A. Các tên `it-orders-reader` trong ví dụ chỉ dùng để bài học dễ đọc.
+In an isolated lab, HCL files can be generated from declared definitions; when running multiple suites in parallel, **policy/role names must also include the `run-id`** so run B does not overwrite run A's policies. Names like `it-orders-reader` in the examples are kept simple for readability.
 
-### 6.2. AppRole với quyền và TTL riêng từng suite
+### 6.2. AppRole with per-suite permissions and TTLs
 
 ~~~bash
-# Bật auth mount test, nếu chưa bật.
+# Enable test auth mount if not already enabled.
 vault auth enable -path=approle-ci approle
 
-# Chỉ cấp policy reader; SecretID và token đều ngắn hạn.
+# Grant only the reader policy; both SecretID and token are short-lived.
 vault write auth/approle-ci/role/it-orders-reader \
   token_policies="it-orders-reader" \
   token_ttl="15m" \
@@ -239,32 +239,32 @@ vault write auth/approle-ci/role/it-orders-negative \
   secret_id_num_uses=1
 ~~~
 
-Thay role `it-orders-reader` bằng một tên có run-id khi chạy CI song song trên Vault dùng chung. Bản chất AppRole role quyết định policy sẽ gắn vào token lúc login; **policy không tự động áp dụng cho mọi token cùng tên service**.
+Replace `it-orders-reader` with a name containing `run-id` when running parallel CI jobs on a shared Vault. The AppRole role determines which policies are attached to the token at login; **policies do not automatically apply to all tokens sharing a service name**.
 
-Dùng phương thức bootstrap có trách nhiệm lấy RoleID và cấp SecretID, ví dụ:
+Use a responsible bootstrap procedure to fetch the RoleID and issue a SecretID, for example:
 
 ~~~bash
-# RoleID có thể được phân phối bằng kênh cấu hình đã được kiểm soát.
+# RoleID can be distributed through a controlled configuration channel.
 vault read -field=role_id auth/approle-ci/role/it-orders-reader/role-id
 
-# SecretID được trả dưới dạng response wrapping, hạn dùng 120 giây.
+# SecretID is returned via response wrapping with a 120-second TTL.
 vault write -wrap-ttl=120s -f \
   auth/approle-ci/role/it-orders-reader/secret-id
 ~~~
 
-Pipeline chỉ bàn giao **wrapping token**, không ghi SecretID rõ vào console/log. Workload nhận token đó, kiểm tra `creation_path` đúng và unwrap một lần trước AppRole login. Wrapping token cũng là bearer credential phải được bảo vệ. RoleID, SecretID và Vault token **không được commit** vào repository hoặc đưa vào test report.
+The pipeline only passes the **wrapping token**, without printing the raw SecretID to console/logs. The workload receives that token, verifies `creation_path`, and unwraps it once before AppRole login. A wrapping token is also a bearer credential that must be protected. RoleID, SecretID, and Vault tokens **must never be committed** to the repository or included in test reports.
 
-Môi trường thực có thể dùng Kubernetes auth/CI JWT/OIDC thay vì AppRole. Khi CI hỗ trợ identity federation, thường ưu tiên token ngắn hạn được Vault cấp dựa trên claims tin cậy thay vì cất SecretID dài hạn. Ràng buộc JWT role vào audience, repository/project, branch/ref, môi trường và job identity; tên claim cụ thể tùy OIDC provider. **Không cho pull request không tin cậy lấy token quản trị** chỉ vì nó được chạy trong CI.
+Real environments may use Kubernetes auth or CI JWT/OIDC instead of AppRole. When CI supports identity federation, prefer short-lived tokens issued by Vault from trusted claims rather than storing long-lived SecretIDs. Bind JWT roles tightly to audience, repository/project, branch/ref, environment, and job identity; exact claim names depend on the OIDC provider. **Never allow untrusted pull requests to obtain administrative tokens** simply because they run in CI.
 
-### 6.3. TokenAuthentication trong integration test
+### 6.3. TokenAuthentication in integration tests
 
-Trong integration test cục bộ hoặc Vault ephemeral, bootstrap có thể cấp riêng một **test token TTL ngắn** rồi đưa cho test process bằng kênh bảo vệ. Với Spring Vault, `TokenAuthentication` thích hợp để test *authorization* của một token cụ thể. Để test chính cơ chế AppRole/Kubernetes auth, dùng `AppRoleAuthentication` hoặc `KubernetesAuthentication` thực, không thay bằng TokenAuthentication và gọi là test auth.
+In local integration tests or ephemeral Vault instances, bootstrap can issue a dedicated **short-lived test token** and pass it to the test process over a protected channel. With Spring Vault, `TokenAuthentication` is suited for testing *authorization* of a specific token. To test the AppRole/Kubernetes authentication mechanism itself, use real `AppRoleAuthentication` or `KubernetesAuthentication`—never substitute `TokenAuthentication` and call it an authentication test.
 
-Hãy đảm bảo mỗi test suite có token được cấp **đúng policy cần kiểm tra**, không lẫn token bootstrap.
+Ensure each test suite receives a token issued with **the exact policy under test**, never mixed with the bootstrap token.
 
-## 7. Spring Vault: mỗi suite sử dụng VaultOperations riêng
+## 7. Spring Vault: Each Suite Uses Its Own VaultOperations
 
-Một test muốn kiểm tra reader token phải dùng một `VaultTemplate` được tạo với client authentication của **reader identity**. Ví dụ minh họa JUnit 5:
+A test verifying a reader token must use a `VaultTemplate` built with the **reader identity's** client authentication. Illustrative JUnit 5 example:
 
 ~~~java
 import java.net.URI;
@@ -284,17 +284,17 @@ import static org.junit.jupiter.api.Assertions.*;
 class KvReaderAuthorizationIT {
 
     private VaultTemplate readerTemplate() {
-        // Test harness cấp token riêng qua kênh bảo mật.
-        // Không dùng token root/admin được cấp cho bootstrap.
+        // Test harness supplies a dedicated token via a secure channel.
+        // Never use the root/admin token reserved for bootstrap.
         String token = System.getenv("IT_KV_READER_TOKEN");
         if (token == null || token.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu reader token cho integration test");
+                    "Missing reader token for integration test");
         }
 
         String vaultUri = System.getenv("IT_VAULT_URI");
         if (vaultUri == null || vaultUri.isBlank()) {
-            throw new IllegalStateException("Thiếu Vault test URI");
+            throw new IllegalStateException("Missing Vault test URI");
         }
 
         VaultEndpoint endpoint = VaultEndpoint.from(
@@ -322,13 +322,13 @@ class KvReaderAuthorizationIT {
 }
 ~~~
 
-Các biến môi trường ở đây chỉ để minh họa contract giữa test harness và test process, **không phải** yêu cầu cố định của Spring Vault. Secret test nên là **giá trị giả không nhạy cảm**. Với Vault test dùng TLS, client Java phải được cấu hình truststore đúng CA và hostname. Không hạ cấp TLS validation chỉ vì test đang chạy trong CI.
+The environment variables here illustrate the contract between test harness and test process and are **not** fixed requirements of Spring Vault. Test secrets should be **non-sensitive dummy values**. For TLS-enabled test Vaults, the Java client must be configured with the proper CA truststore and hostname. Never downgrade TLS validation simply because tests run in CI.
 
-**Quan trọng với `VaultTemplate`:** không tạo một bean singleton dùng bootstrap token rồi truyền vào mọi JUnit test. Nếu một `@SpringBootTest` sử dụng auto-configuration Spring Cloud Vault, cần xác minh instance `VaultOperations` đang được inject và credential mà nó sử dụng; đừng giả định override một property đã thay auth cho mọi bean tạo từ trước.
+**Important for `VaultTemplate`:** do not create one singleton bean using a bootstrap token and share it across all JUnit tests. When a `@SpringBootTest` uses Spring Cloud Vault auto-configuration, verify which `VaultOperations` instance is injected and which credentials it holds; never assume overriding one property swaps authentication on already-constructed beans.
 
-### 7.1. Negative test chứng minh reader không thể ghi
+### 7.1. Negative test proving the reader cannot write
 
-Một test sai thường chỉ assert là “không ghi được secret không tồn tại”. Điều đó dễ lẫn giữa `404` và `403`, khiến kết luận về quyền không chính xác. Hãy tạo fixture tồn tại bằng writer trước, dùng **reader token** và thử thao tác vượt quyền trên đúng path.
+A flawed test often asserts "cannot write a non-existent secret". That easily confuses `404` and `403`, leading to inaccurate conclusions about permissions. First create an existing fixture using the writer, then use the **reader token** to attempt an unauthorized operation on the exact path.
 
 ~~~java
 import java.util.Map;
@@ -341,7 +341,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class KvNegativeAuthorizationIT {
 
-    // Hàm này do test harness cung cấp bằng reader identity.
+    // Provided by the test harness using the reader identity.
     private VaultTemplate readerTemplate() {
         throw new UnsupportedOperationException("Test harness wiring");
     }
@@ -358,251 +358,251 @@ class KvNegativeAuthorizationIT {
 }
 ~~~
 
-Đoạn này **chỉ minh họa assertion**, không phải class chạy được độc lập vì wiring token đang để placeholder. Trong integration suite thực, dùng helper lấy token reader giống ví dụ trước và kiểm tra lỗi là **permission denied**, không chỉ bất kỳ `VaultException` do network/mount/schema; có thể xét Vault HTTP status/exception phù hợp client version. Sau request bị từ chối, đọc lại bằng reader để xác nhận fixture chưa bị thay đổi.
+This snippet **illustrates the assertion only** and is not a standalone runnable class because token wiring is left as a placeholder. In a real integration suite, use a reader-token helper like the previous example and verify the error is **permission denied**, not just any `VaultException` from network/mount/schema issues; inspect the Vault HTTP status/exception matching your client version. After the denied request, read again with the reader to confirm the fixture was not modified.
 
-Kiểm thử quyền cần phân biệt:
+Authorization testing must distinguish:
 
-- **Positive:** quyền cần có phải thực sự hoạt động bằng identity đích.
-- **Negative:** quyền không cần có phải thực sự bị từ chối bằng identity đích.
-- **Cross-run:** reader của run A không đọc/ghi dữ liệu run B.
-- **Side effect:** một request bị từ chối không làm thay đổi secret/lease/key/certificate.
+- **Positive:** required permissions genuinely work with the target identity.
+- **Negative:** disallowed permissions are genuinely denied with the target identity.
+- **Cross-run:** run A's reader cannot read/write run B's data.
+- **Side effect:** a denied request does not alter secrets/leases/keys/certificates.
 
-Không dùng `assertThrows(Exception.class, ...)` để qua test khi Vault đang down.
+Do not use `assertThrows(Exception.class, ...)` that lets tests pass while Vault is down.
 
-## 8. Tránh chia sẻ identity giữa các test chạy song song
+## 8. Avoiding Shared Identities Across Parallel Tests
 
-Một số lỗi khó tái hiện xuất hiện khi nhiều suite chạy đồng thời:
+Hard-to-reproduce failures occur when multiple suites run concurrently:
 
-- Suite A rotate key Transit trong khi suite B đang decrypt.
-- Suite A xóa metadata KV của suite B do dùng cùng path.
-- Suite cleanup A revoke token mà suite B cũng đang dùng.
-- Một JUnit test thay `VAULT_TOKEN` toàn tiến trình rồi test khác dùng nhầm.
-- `@DirtiesContext` hoặc cache Spring context giữ `VaultOperations` của suite trước.
-- Test TTL/lease dùng chung AppRole `secret_id_num_uses=1` khiến một suite tiêu thụ SecretID của suite khác.
+- Suite A rotates a Transit key while Suite B is decrypting.
+- Suite A deletes KV metadata belonging to Suite B because they share a path.
+- Suite A's cleanup revokes a token that Suite B is still using.
+- One JUnit test mutates a process-wide `VAULT_TOKEN` and another test picks it up by mistake.
+- `@DirtiesContext` or Spring context caching retains the previous suite's `VaultOperations`.
+- TTL/lease tests share an AppRole with `secret_id_num_uses=1`, causing one suite to consume another suite's SecretID.
 
-Giải pháp:
+Solutions:
 
-1. Tạo `run-id` riêng và chỉ dùng prefix được policy cho phép.
-2. Tạo token/role riêng cho từng suite hoặc từng scope chạy song song khi cần.
-3. Đặt mount riêng cho bài test phá hủy trạng thái CA, key rotation hay engine configuration.
-4. Không cập nhật environment variables hoặc static fields toàn JVM giữa những test song song.
-5. Trong Spring, dùng test configuration/bean riêng hoặc tách application context khi auth/endpoint khác nhau; chỉ reuse context khi identity và cấu hình thật sự giống.
-6. Không dùng chung SecretID một-lần-đăng-nhập cho nhiều instance; cấp SecretID riêng hoặc dùng workload auth cho từng pod.
-7. Cleanup chỉ được chạm tài nguyên do chính run tạo ra; kiểm tra prefix an toàn trước xóa.
+1. Generate a distinct `run-id` and restrict paths strictly to policy-allowed prefixes.
+2. Create dedicated tokens/roles per suite or parallel execution scope when needed.
+3. Use dedicated mounts for tests that mutate CA state, key rotation, or engine configuration.
+4. Never mutate JVM-global environment variables or static fields between parallel tests.
+5. In Spring, use distinct test configurations/beans or separate application contexts when auth/endpoints differ; only reuse contexts when identity and configuration are truly identical.
+6. Never share a single-use SecretID across multiple instances; issue separate SecretIDs or use per-pod workload auth.
+7. Cleanup may only touch resources created by its own run; verify safe prefixes before deleting.
 
-**Test isolation không chỉ là data isolation.** Nếu tất cả suite dùng cùng token, một test có thể giữ credential cho suite khác dù dữ liệu đã chia thư mục.
+**Test isolation is not merely data isolation.** If all suites share one token, one test can invalidate credentials for another even if data directories are separated.
 
-## 9. Kiểm thử xác thực workload thay vì chỉ kiểm tra ACL
+## 9. Testing Workload Authentication Instead of Only ACLs
 
-`TokenAuthentication` là công cụ tốt khi chỉ muốn xác minh quyền. Nhưng khi yêu cầu kiểm tra **Kubernetes/AppRole/JWT authentication**, test phải thật sự thực hiện login bằng auth method đó, dùng role riêng cho từng loại workload.
+`TokenAuthentication` is a good tool when you only want to verify permissions. However, when testing **Kubernetes/AppRole/JWT authentication**, tests must actually perform login through that auth method, using a distinct role for each workload type.
 
-| Nhóm | Cần xác nhận |
+| Group | What to Verify |
 | --- | --- |
-| AppRole positive | Đúng RoleID + SecretID chưa hết TTL/số lần dùng → token có policy dự kiến. |
-| AppRole negative | SecretID sai/hết hạn/đã dùng hết → login bị từ chối. |
-| Kubernetes auth | ServiceAccount/namespace/audience được bind đúng; token của service account khác không được cấp role tương tự. |
-| CI JWT/OIDC | Audience, issuer, bound claims, branch/environment và expiration đúng; PR không tin cậy không được token đặc quyền. |
-| Token lifecycle | TTL/max TTL/renewability/re-login theo auth method; không được tạo token quản trị ngoài policy. |
+| AppRole positive | Valid RoleID + unexpired/unused SecretID → token carries expected policies. |
+| AppRole negative | Wrong/expired/exhausted SecretID → login rejected. |
+| Kubernetes auth | ServiceAccount/namespace/audience bound accurately; tokens from other service accounts cannot assume the same role. |
+| CI JWT/OIDC | Audience, issuer, bound claims, branch/environment, and expiration enforced; untrusted PRs never receive privileged tokens. |
+| Token lifecycle | TTL/max TTL/renewability/re-login follow the auth method; no admin tokens issued outside policy. |
 
-Ví dụ AppRole role `it-orders-reader` với `secret_id_num_uses=1` chỉ cho một login bằng một SecretID; đó là giới hạn của **SecretID**, không phải quyền API `read` trên KV của token được trả về. Token dùng cho API KV vẫn có TTL riêng. Nếu muốn hai test cùng đăng nhập, chuẩn bị hai SecretID khác nhau, không tăng số lần dùng vô điều kiện.
+For example, AppRole role `it-orders-reader` with `secret_id_num_uses=1` allows only one login per SecretID; that limit governs the **SecretID**, not the KV `read` API permission of the resulting token. The token used for KV API calls has its own TTL. If two tests must log in concurrently, issue two separate SecretIDs rather than raising usage limits unconditionally.
 
-Trong Vault Enterprise, mỗi namespace có auth mount và policy riêng; request cần namespace phù hợp. Một test giả lập namespace sai không được chạy với root namespace token rồi xem là đại diện cho workload thật.
+In Vault Enterprise, each namespace has its own auth mounts and policies; requests require the appropriate namespace. A test simulating a wrong namespace must never run with a root-namespace token and be treated as representative of a real workload.
 
-## 10. Kết hợp policy test với hợp đồng engine
+## 10. Combining Policy Tests with Engine Contracts
 
-Cần kiểm tra **đường API thật** và side effect của engine; không chỉ tên role/policy.
+Test **real API paths** and engine side effects, not just role/policy names.
 
-| Engine | Positive test | Negative test | Cần cleanup |
+| Engine | Positive Test | Negative Test | Cleanup Required |
 | --- | --- | --- | --- |
-| KV v2 | Reader đọc `secret/data/ci/run-7fd3/orders/config`. | Reader không ghi `data/` hoặc list `metadata/` nếu chưa cấp quyền. | Dọn metadata key/version thuộc run. |
-| Transit | Encrypt-only token gọi `transit-ci/encrypt/ci-orders-key`. | Encrypt-only không decrypt hoặc export key. | Key test trong mount ephemeral; xóa/rotate bằng admin test riêng khi thích hợp. |
-| PKI | Issuer token gọi `pki-ci/issue/ci-client` với SAN được phép. | Không issue role khác hoặc SAN trái role. | Theo dõi serial/revoke nếu cần và hủy CA test. |
-| Database dynamic | Reader gọi `database-ci/creds/ci-readonly`, credential dùng được. | Token thiếu `read` không sinh credential. | Revoke lease/DB account, dọn role test. |
-| Token/lease | Auth token đúng policy; renew tự thân khi được phép. | Token không thể create/manage policy/secret khác. | Revoke token và lease gắn với run, xử lý orphan có chủ đích. |
-| KV/Transit/PKI sai namespace | Chỉ token đúng namespace/path được phép. | Identity namespace khác không tiếp cận resource. | Cleanup trong đúng namespace. |
+| KV v2 | Reader reads `secret/data/ci/run-7fd3/orders/config`. | Reader cannot write `data/` or list `metadata/` unless granted. | Clean up key metadata/versions belonging to the run. |
+| Transit | Encrypt-only token calls `transit-ci/encrypt/ci-orders-key`. | Encrypt-only cannot decrypt or export key. | Test key in ephemeral mount; delete/rotate via dedicated admin test when appropriate. |
+| PKI | Issuer token calls `pki-ci/issue/ci-client` with allowed SAN. | Cannot issue for another role or disallowed SAN. | Track serials/revoke if needed and destroy test CA. |
+| Database dynamic | Reader calls `database-ci/creds/ci-readonly`, credentials work. | Token lacking `read` cannot generate credentials. | Revoke leases/DB accounts, clean up test role. |
+| Token/lease | Auth token carries right policy; renews self when allowed. | Token cannot create/manage other policies/secrets. | Revoke tokens and leases tied to run; handle intentional orphans. |
+| Wrong namespace KV/Transit/PKI | Only tokens matching namespace/path succeed. | Identities from other namespaces cannot reach resource. | Clean up within the exact namespace. |
 
-Với `GET database-ci/creds/...`, HTTP method GET nhưng **có side effect tạo credential động**, nên không dùng làm health probe liên tục. Với PKI `issue`, cũng tạo certificate/keypair; không gọi trong beforeEach của mọi unit test trừ khi test thực sự cần nó.
+With `GET database-ci/creds/...`, the HTTP method is GET yet it **has the side effect of creating dynamic credentials**, so never use it as a continuous health probe. Similarly, PKI `issue` creates certificates/keypairs; do not invoke it in every test's `beforeEach` unless the test actually needs one.
 
-Một negative test “policy không có quyền” khác test “role có quyền nhưng request vi phạm ràng buộc”:
+A negative test for "policy lacks permission" differs from "role has permission but request violates constraints":
 
-- ACL: token không có `update` trên `pki-ci/issue/ci-client` → bị từ chối trước hoặc trong authorization.
-- Role constraint: token có `update` nhưng đề nghị SAN không thuộc domain cho phép → bị Vault PKI role từ chối.
+- ACL: token lacks `update` on `pki-ci/issue/ci-client` → rejected before or during authorization.
+- Role constraint: token has `update` but requests a SAN outside allowed domains → rejected by the Vault PKI role.
 
-Cả hai cần test riêng; không đánh đồng mã lỗi `403`, `400` hay `404` thành cùng một kết luận.
+Both need separate tests; do not collapse `403`, `400`, and `404` status codes into the same conclusion.
 
-## 11. Quy trình CI nhiều giai đoạn, không phát tán token admin
+## 11. Multi-Stage CI Workflow Without Distributing Admin Tokens
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant B as Bootstrap job
-    participant V as Vault test
+    participant V as Test Vault
     participant F as Fixture writer
     participant R as Reader suite
     participant N as Negative suite
     participant C as Cleanup job
-    B->>V: Setup mounts, policies, roles cho run-id
-    B->>F: Bàn giao credential fixture ngắn hạn
-    F->>V: Ghi KV fixture test
-    B->>R: Bàn giao token reader/role credential
-    B->>N: Bàn giao token denied
-    R->>V: Đọc KV / thao tác được cho phép
-    N->>V: Thử đọc/ghi path bị cấm
+    B->>V: Setup mounts, policies, roles for run-id
+    B->>F: Deliver short-lived fixture credentials
+    F->>V: Write KV test fixtures
+    B->>R: Deliver reader token/role credentials
+    B->>N: Deliver denied token
+    R->>V: Read KV / perform allowed operations
+    N->>V: Attempt read/write on forbidden path
     V-->>N: Permission denied
-    R-->>B: Test results không chứa secret
-    N-->>B: Test results không chứa secret
-    B->>C: Yêu cầu cleanup đúng run-id
-    C->>V: Revoke tokens/leases và xóa data test
+    R-->>B: Test results without secrets
+    N-->>B: Test results without secrets
+    B->>C: Request cleanup for exact run-id
+    C->>V: Revoke tokens/leases and delete test data
 ~~~
 
-Đội vận hành nên tách môi trường thực thi và secret scope giữa bootstrap và application tests. Một pipeline job có đủ quyền tạo token không nên chuyển environment chứa admin token xuống test runner để tiện thao tác.
+Operations teams should separate execution environments and secret scopes between bootstrap and application tests. A pipeline job with permission to create tokens should not pass an environment holding an admin token down to test runners for convenience.
 
-Một kịch bản triển khai:
+An implementation flow:
 
-1. **Bootstrap** (được phép quản trị Vault test): tạo mount nếu cần, policy HCL, AppRole/JWT roles, dữ liệu và danh tính suite.
-2. **Fixture**: ghi dữ liệu test với writer identity, sau đó hủy token writer.
-3. **Run**: mỗi suite dùng credential riêng, chạy positive/negative theo quyền.
-4. **Report**: xuất kết quả assertion, latency, loại HTTP lỗi và phiên bản môi trường; không đính kèm token/key/password.
-5. **Cleanup**: revoke lease/token, xóa secret/policy/role/mount test đúng phạm vi sau khi suites kết thúc, kể cả khi pipeline fail.
-6. **Audit**: lưu audit metadata an toàn để xác minh principal nào gọi path nào; không coi tên hiển thị token là bằng chứng khi token đã bị chia sẻ.
+1. **Bootstrap** (authorized to administer test Vault): creates mounts if needed, HCL policies, AppRole/JWT roles, data, and suite identities.
+2. **Fixture**: writes test data using the writer identity, then revokes the writer token.
+3. **Run**: each suite uses its own credentials, executing positive/negative cases per its permissions.
+4. **Report**: outputs assertion results, latency, HTTP error categories, and environment versions; attaches no tokens/keys/passwords.
+5. **Cleanup**: revokes leases/tokens and deletes test secrets/policies/roles/mounts in scope after suites finish, even if the pipeline fails.
+6. **Audit**: stores safe audit metadata to verify which principal called which path; do not rely on a token's display name as proof if the token was shared.
 
-Test chạy từ fork/PR không tin cậy nên dùng Vault hoàn toàn cô lập hoặc credential không có quyền vào tài nguyên nội bộ. JWT/OIDC role phải ràng buộc chặt claims và branch, đặc biệt với workflow có quyền deploy.
+Tests running from untrusted forks/PRs should use a completely isolated Vault or credentials with zero access to internal resources. JWT/OIDC roles must tightly bind claims and branches, especially for workflows with deployment privileges.
 
-### 11.1. Không lưu credential test trong log và artifact
+### 11.1. Never store test credentials in logs and artifacts
 
-Các giá trị cần che: `VAULT_TOKEN`, SecretID, JWT assertion, wrapping token, database password, private key PKI, Transit plaintext và bất kỳ response JSON có credential. Không nên bật HTTP wire logging đầy đủ cho Vault endpoint.
+Values to mask: `VAULT_TOKEN`, SecretID, JWT assertions, wrapping tokens, database passwords, PKI private keys, Transit plaintext, and any JSON response containing credentials. Do not enable full HTTP wire logging on Vault endpoints.
 
-Nếu cần đối chiếu policy, ghi **tên policy**, logical run-id, kết quả capabilities và status code; không ghi token. Trên môi trường test độc lập vẫn giữ quy tắc này để không tạo thói quen vô tình rò secret khi chuyển sang staging/production.
+When verifying policies, log **policy names**, logical `run-id`, capability outcomes, and status codes; never log tokens. Keep this discipline even in isolated test environments so habits do not accidentally leak secrets when working with staging/production.
 
-## 12. Kiểm tra capability trước test: hữu ích nhưng chưa đủ
+## 12. Pre-Test Capability Checks: Helpful Yet Insufficient
 
-Có thể dùng Vault CLI với đúng identity của suite:
+You can run Vault CLI with the suite's exact identity:
 
 ~~~bash
-# VAULT_TOKEN phải là token reader của test, không phải bootstrap token.
+# VAULT_TOKEN must be the test's reader token, not the bootstrap token.
 vault token capabilities secret/data/ci/run-7fd3/orders/config
 
-# Kiểm tra một path không nên có quyền.
+# Check a path that must be denied.
 vault token capabilities secret/data/ci/run-other/orders/config
 
-# Với Transit encrypt-only:
+# For Transit encrypt-only:
 vault token capabilities transit-ci/encrypt/ci-orders-key
 vault token capabilities transit-ci/decrypt/ci-orders-key
 ~~~
 
-Nếu một lệnh được thực hiện dưới admin token, kết quả capability chỉ nói về admin, không nói về reader. Cần chạy bằng credential thật của suite hoặc gọi `sys/capabilities-self` từ chính session đó.
+If a command runs under an admin token, capability results describe the admin, not the reader. Run using the suite's actual credentials or call `sys/capabilities-self` from that exact session.
 
-**Capability test không thay integration test:** `read` trên path không chứng minh secret tồn tại, `update` trên `pki/issue` không chứng minh PKI role cho phép SAN cụ thể, và một plugin có thể chưa được mount dù policy đã cho quyền. Sau capability check phải chạy positive operation và negative operation thích hợp.
+**Capability checks do not replace integration tests:** `read` on a path does not prove the secret exists, `update` on `pki/issue` does not prove the PKI role permits a specific SAN, and a plugin may not even be mounted even when a policy grants access. After capability checks, run the appropriate positive and negative operations.
 
-Không cần cấp quyền xem toàn bộ `sys/mounts` cho mọi suite. Inventory được tạo bởi bootstrap hoặc admin test riêng; runtime chỉ cần các endpoint đúng nghiệp vụ.
+Do not grant `sys/mounts` read access across every suite. Inventory is managed by bootstrap or dedicated admin tests; runtime tests need only business endpoints.
 
-## 13. Dọn tài nguyên và thu hồi danh tính sau test
+## 13. Cleaning Up Resources and Revoking Identities After Tests
 
-Cleanup là một phần của bảo mật kiểm thử, không phải công việc tùy chọn.
+Cleanup is part of test security, not an optional chore.
 
-- Revoke token/credential ngắn hạn khi test kết thúc; nếu token đã hết hạn có thể không cần revoke riêng nhưng cần theo dõi credential phụ trợ.
-- Với dynamic DB credentials, ghi nhận lease metadata và revoke/cleanup theo cơ chế backend; kiểm tra DB account test đã được vô hiệu hóa.
-- Với KV v2, phân biệt soft delete từng version và delete metadata vĩnh viễn; chỉ xóa prefix của run hiện tại.
-- Với PKI, quản lý serial/CA/role test, không động tới CA staging/production. Một certificate đã được phát hành có thể tồn tại tới hết hạn dù xóa role; kiểm tra revocation theo test cần thiết.
-- Với Transit, key thường không thể xóa nếu chưa cấu hình cho phép deletion; không bật deletion toàn hệ thống chỉ để cleanup. Dùng mount ephemeral và dọn mount bằng admin trong môi trường test.
-- Với auth roles/policies, không xóa role đang được run khác sử dụng; đặt tên có run-id.
-- Thiết kế finalizer/TTL cleanup job để thu hồi tài nguyên nếu CI bị kill trước bước dọn thông thường.
+- Revoke short-lived tokens/credentials when tests finish; if a token already expired, explicit revocation may be unnecessary, though auxiliary credentials still need tracking.
+- For dynamic DB credentials, record lease metadata and revoke/clean up via backend mechanisms; verify test DB accounts are disabled.
+- For KV v2, distinguish soft-deleting individual versions from permanently deleting metadata; only delete the current run's prefix.
+- For PKI, track test serials/CAs/roles without touching staging/production CAs. Issued certificates may remain valid until expiration even if the role is deleted; test revocation as needed.
+- For Transit, keys generally cannot be deleted unless deletion is explicitly enabled; do not enable deletion globally just for cleanup. Use an ephemeral mount and remove the mount via admin in the test environment.
+- For auth roles/policies, never delete a role used by another active run; include `run-id` in names.
+- Design a finalizer/TTL cleanup job to reclaim resources if CI is killed before normal cleanup runs.
 
-Nếu lựa chọn **một Vault dev container riêng cho mỗi job**, cleanup có thể đơn giản là hủy toàn bộ container và dữ liệu test sau khi test hoàn thành. Nhưng chỉ dùng cách đó khi môi trường thật sự hoàn toàn ephemeral và không lưu state/secret production.
+If you choose **one dedicated Vault dev container per job**, cleanup can simply destroy the entire container and test data when tests finish. Only rely on that when the environment is genuinely ephemeral and stores no production state/secrets.
 
-## 14. Bộ kiểm thử quyền khuyến nghị
+## 14. Recommended Authorization Test Suite
 
-| Test ID | Identity | Endpoint/hành vi | Kỳ vọng |
+| Test ID | Identity | Endpoint / Behavior | Expectation |
 | --- | --- | --- | --- |
-| KV-01 | Reader | `read secret/data/ci/run-7fd3/orders/config` | Thành công; dữ liệu fixture chính xác. |
-| KV-02 | Reader | `write` cùng path | Bị từ chối do không có create/update; dữ liệu không đổi. |
-| KV-03 | Negative | `read` cùng path có fixture tồn tại | Bị từ chối, không rò nội dung. |
-| KV-04 | Reader run A | `read` path của run B | Bị từ chối bởi policy, không phải chỉ vì key vắng mặt. |
-| KV-05 | Fixture writer | Ghi fixture trong prefix run | Thành công; không ghi được path ngoài run. |
-| TRANSIT-01 | Encrypt-only | Encrypt bằng key `ci-orders-key` | Thành công, ciphertext đúng định dạng. |
-| TRANSIT-02 | Encrypt-only | Decrypt ciphertext đã chuẩn bị | Bị từ chối vì thiếu quyền decrypt. |
-| PKI-01 | Issuer | Issue certificate bằng role `ci-client`, SAN đúng | Thành công, certificate chain hợp lệ. |
-| PKI-02 | Issuer | Issue bằng role `ci-admin` | Bị từ chối do thiếu quyền trên role khác. |
-| PKI-03 | Issuer | Issue `ci-client` nhưng SAN không được phép | Bị role validation từ chối. |
-| DB-01 | DB reader | Cấp credential dynamic theo role `ci-readonly` | Thành công, lease và quyền DB đúng. |
-| DB-02 | DB denied | Cấp credential cùng role | Bị từ chối; không tạo account mới. |
-| AUTH-01 | AppRole reader | RoleID + SecretID hợp lệ | Có token TTL ngắn, chỉ policies cần thiết. |
-| AUTH-02 | AppRole reader | SecretID đã dùng hết/hết TTL | Login bị từ chối. |
-| CLEAN-01 | Cleanup | Dọn đúng prefix run A | Thành công; run B không bị ảnh hưởng. |
+| KV-01 | Reader | `read secret/data/ci/run-7fd3/orders/config` | Succeeds; fixture data accurate. |
+| KV-02 | Reader | `write` same path | Denied due to missing create/update; data unchanged. |
+| KV-03 | Negative | `read` same path where fixture exists | Denied; no content leaked. |
+| KV-04 | Run A reader | `read` run B's path | Denied by policy, not merely missing key. |
+| KV-05 | Fixture writer | Write fixture under run prefix | Succeeds; cannot write outside run prefix. |
+| TRANSIT-01 | Encrypt-only | Encrypt with key `ci-orders-key` | Succeeds; properly formatted ciphertext. |
+| TRANSIT-02 | Encrypt-only | Decrypt prepared ciphertext | Denied due to missing decrypt permission. |
+| PKI-01 | Issuer | Issue certificate with role `ci-client`, valid SAN | Succeeds; valid certificate chain. |
+| PKI-02 | Issuer | Issue with role `ci-admin` | Denied due to missing permission on other role. |
+| PKI-03 | Issuer | Issue `ci-client` with disallowed SAN | Rejected by role validation. |
+| DB-01 | DB reader | Issue dynamic credentials via role `ci-readonly` | Succeeds; lease and DB permissions accurate. |
+| DB-02 | DB denied | Issue credentials via same role | Denied; no new account created. |
+| AUTH-01 | AppRole reader | Valid RoleID + SecretID | Receives short-TTL token with only required policies. |
+| AUTH-02 | AppRole reader | Exhausted/expired SecretID | Login rejected. |
+| CLEAN-01 | Cleanup | Clean up exact run A prefix | Succeeds; run B unaffected. |
 
-**Độ tin cậy của negative test:** phải bảo đảm test setup đúng (engine/role/fixture tồn tại). Nếu gọi sai path hoặc backend down, một `VaultException` không chứng minh phân quyền hoạt động. Kiểm tra status/error category và side effect bằng chính ứng dụng test.
+**Reliability of negative tests:** ensure test setup succeeded (engine/role/fixture exist). If calling the wrong path or the backend is down, a `VaultException` does not prove authorization works. Verify status/error category and side effects using the test application itself.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mọi suite dùng root token. | Authorization tests giả xanh; test có thể sửa cấu hình global. | Bootstrap admin riêng, runtime suite token tối thiểu. |
-| Fixture writer và reader cùng token. | Không test được việc reader không có quyền ghi. | Tách role/token writer và reader. |
-| Negative test chỉ assert bất kỳ exception. | Lỗi mạng/404 cũng làm test “pass”. | Xác minh permission denied và resource tồn tại. |
-| Dùng chung SecretID một lần cho nhiều test song song. | Login test va chạm, kết quả flaky. | Cấp SecretID riêng mỗi session hoặc dùng workload auth đúng cách. |
-| Policy path dùng logic KV v2, thiếu `data/`. | Đúng dữ liệu nhưng ACL không khớp endpoint. | Xây policy theo HTTP API path thật. |
-| Policy wildcard toàn `secret/*`. | Một suite đọc dữ liệu suite khác. | Giới hạn exact path/run prefix, test cross-run. |
-| Reuse `VaultTemplate` từ Spring context dùng token admin. | Không phản ánh identity thực. | Inject/configure test client đúng role cho mỗi nhóm. |
-| Bỏ cleanup sau khi test fail. | Tích tụ tokens, leases, certificates, DB accounts. | Finalizer, TTL, container ephemeral. |
-| CI runner của PR không tin cậy nhận credential staging. | Mã PR có thể lấy secret ngoài mục tiêu test. | JWT/OIDC bound claims, tách môi trường không tin cậy. |
-| Dùng database/PKI issue trong liveness probe. | Tạo tài nguyên mới ngoài ý muốn. | Chỉ test endpoint có side effect trong suite quản lý cleanup. |
+| Every suite uses the root token. | Authorization tests falsely pass; tests can mutate global config. | Dedicated bootstrap admin; least-privilege suite tokens at runtime. |
+| Fixture writer and reader share a token. | Cannot test that the reader lacks write permissions. | Separate writer and reader roles/tokens. |
+| Negative test asserts any exception. | Network errors/404s also make the test "pass". | Verify permission denied and that the resource exists. |
+| Sharing a single-use SecretID across parallel tests. | Login tests collide, causing flaky results. | Issue per-session SecretIDs or use proper workload auth. |
+| Policy paths use logical KV v2 paths missing `data/`. | Data exists yet ACLs fail to match endpoints. | Author policies against real HTTP API paths. |
+| Wildcard policy across all `secret/*`. | One suite reads another suite's data. | Restrict to exact paths/run prefixes; test cross-run access. |
+| Reusing `VaultTemplate` from Spring context with admin token. | Does not reflect real workload identity. | Inject/configure test clients per group role. |
+| Skipping cleanup after test failures. | Accumulated tokens, leases, certificates, DB accounts. | Finalizers, TTLs, ephemeral containers. |
+| Untrusted PR CI runner receives staging credentials. | PR code can extract secrets outside test scope. | JWT/OIDC bound claims; isolate untrusted environments. |
+| Calling database/PKI issue in liveness probes. | Allocates unintended resources repeatedly. | Only test side-effecting endpoints in suites managing cleanup. |
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive Exercise
 
-Một dự án `orders-service` dùng KV v2 để đọc cấu hình, Transit để mã hóa dữ liệu nhạy cảm và PKI để cấp chứng thư client. Bạn cần chuẩn bị ba nhóm test: **reader**, **security negative** và **PKI/Transit integration**.
+An `orders-service` project uses KV v2 for configuration, Transit to encrypt sensitive data, and PKI to issue client certificates. You need to prepare three test groups: **reader**, **security negative**, and **PKI/Transit integration**.
 
-Hãy thiết kế theo trình tự:
+Design them in order:
 
-1. Khởi tạo Vault test cô lập, bật `secret/` KV v2, `transit-ci/` và `pki-ci/`.
-2. Tạo run-id `run-7fd3`, các HCL policy đã giới thiệu và auth roles riêng.
-3. Bootstrap writer identity ghi `ci/run-7fd3/orders/config` với giá trị giả, rồi hủy writer token.
-4. Reader test dùng token chỉ có `read`, gọi `VaultTemplate`/`opsForKeyValue` và đọc thành công.
-5. Negative test dùng deny token, xác minh không đọc được cùng fixture **đã tồn tại**; reader cũng không ghi được.
-6. Encrypt-only test mã hóa thành công nhưng không decrypt được; không đòi quyền export Transit key.
-7. PKI issuer test chỉ issue role `ci-client` với SAN hợp lệ, không issue role khác hoặc SAN trái chính sách.
-8. Kiểm tra cross-run access bị từ chối: run A không nhìn dữ liệu run B.
-9. Dọn token, leases, KV metadata, PKI/Transit resources trong Vault test; không xóa nhầm run khác.
-10. Xuất báo cáo test có tên role/policy, run-id và kết quả; che token/SecretID/private key.
+1. Start an isolated test Vault, enabling `secret/` KV v2, `transit-ci/`, and `pki-ci/`.
+2. Create run-id `run-7fd3`, the HCL policies introduced above, and dedicated auth roles.
+3. Have the bootstrap writer identity write `ci/run-7fd3/orders/config` with dummy values, then revoke the writer token.
+4. Reader test uses a token with only `read`, calls `VaultTemplate`/`opsForKeyValue`, and reads successfully.
+5. Negative test uses the deny token, verifying it cannot read the same **existing** fixture; reader also cannot write.
+6. Encrypt-only test encrypts successfully but cannot decrypt; does not request Transit key export permissions.
+7. PKI issuer test issues only for role `ci-client` with valid SANs, failing on other roles or policy-violating SANs.
+8. Verify cross-run access is rejected: run A cannot see run B's data.
+9. Clean up tokens, leases, KV metadata, and PKI/Transit resources in test Vault without accidentally deleting another run.
+10. Output a test report listing role/policy names, run-id, and results; redact tokens/SecretIDs/private keys.
 
-Bảng nghiệm thu:
+Acceptance criteria:
 
-| Điều kiện | Bằng chứng PASS |
+| Requirement | Passing Evidence |
 | --- | --- |
-| Tách identity | Mỗi suite lấy token từ auth role/policy đúng nhiệm vụ. |
-| Quyền tối thiểu | Các operation hợp lệ thành công và operation vượt quyền bị từ chối. |
-| Cô lập run | Token run A không đọc, sửa hoặc xóa dữ liệu run B. |
-| Hợp đồng engine | KV/Transit/PKI trả response đúng, token thật được dùng. |
-| An toàn CI | Bootstrap/admin token không vào runner thực thi test của workload. |
-| Cleanup | Không còn secret/token/lease ngoài phạm vi cần giữ để debug có kiểm soát. |
-| Không lộ thông tin | Test report, log, trace, metrics không chứa credential rõ. |
+| Identity separation | Each suite obtains tokens from the auth role/policy matching its responsibility. |
+| Least privilege | Allowed operations succeed and over-privileged operations are denied. |
+| Run isolation | Run A's token cannot read, modify, or delete run B's data. |
+| Engine contracts | KV/Transit/PKI return accurate responses using real tokens. |
+| CI safety | Bootstrap/admin tokens never enter workload test runners. |
+| Cleanup | No secrets/tokens/leases remain outside controlled debugging scope. |
+| No data leaks | Test reports, logs, traces, and metrics contain no plaintext credentials. |
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. Vì sao unit test dùng mock không cần Vault token, còn integration test cần identity riêng?
-2. Nếu reader test dùng root token, assertion nào về ACL sẽ mất giá trị?
-3. KV v2 tại mount `secret/` khác nhau thế nào giữa path logical `ci/run-7fd3/orders/config` và ACL path?
-4. Tại sao fixture writer cần quyền khác reader, và cleanup cần quyền khác cả hai?
-5. Một token `it-transit-encrypt` nên được phép decrypt không? Dùng capability nào cho encrypt?
-6. Vì sao PKI test dùng SAN ngoài role và test thiếu ACL issue là hai trường hợp lỗi khác nhau?
-7. Khi `GET database-ci/creds/...` có side effect, vì sao không dùng làm health probe?
-8. Làm sao dùng AppRole SecretID có `secret_id_num_uses=1` cho nhiều suite song song?
-9. Khi nào chọn Vault ephemeral, khi nào dùng namespace Enterprise hoặc prefix run?
-10. Vì sao test thiếu quyền phải xác minh fixture tồn tại và error là permission denied?
-11. `TokenAuthentication` kiểm tra được Vault auth method Kubernetes/AppRole thật không?
-12. Làm sao tránh để PR không tin cậy tiếp cận root/admin credential trong CI?
-13. Những tài nguyên nào phải được thu hồi/xóa sau một test về dynamic secrets, PKI hoặc Transit?
-14. Báo cáo PASS cần ghi gì để chứng minh mỗi test dùng đúng workload identity?
+1. Why do mock-based unit tests need no Vault token, while integration tests require isolated identities?
+2. If a reader test uses the root token, which ACL assertions lose their value?
+3. On a KV v2 mount `secret/`, how does logical path `ci/run-7fd3/orders/config` differ from the ACL path?
+4. Why does a fixture writer need different permissions from a reader, and why does cleanup need permissions distinct from both?
+5. Should an `it-transit-encrypt` token be allowed to decrypt? Which capability is used for encrypt?
+6. Why are a PKI test with a disallowed SAN and a test missing the `issue` ACL two distinct failure cases?
+7. Since `GET database-ci/creds/...` has side effects, why shouldn't it be used as a health probe?
+8. How do you use AppRole SecretIDs with `secret_id_num_uses=1` across multiple parallel suites?
+9. When should you choose an ephemeral Vault versus Enterprise namespaces or run prefixes?
+10. Why must a permission-denied test verify both that the fixture exists and that the error is permission denied?
+11. Can `TokenAuthentication` verify real Kubernetes/AppRole Vault auth methods?
+12. How do you prevent untrusted PRs from reaching root/admin credentials in CI?
+13. Which resources must be revoked/deleted after testing dynamic secrets, PKI, or Transit?
+14. What should a PASS report record to prove each test used the right workload identity?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Vault — Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
 - [Spring Vault — VaultTemplate Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html)
 - [Spring Vault — Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault — Testing / Testcontainers reference](https://docs.spring.io/spring-vault/reference/)
 - [Spring Vault — KV Secrets Engine](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
-- [HashiCorp Vault — ACL policies, capabilities và deny](https://developer.hashicorp.com/vault/docs/concepts/policies)
+- [HashiCorp Vault — ACL policies, capabilities, and deny](https://developer.hashicorp.com/vault/docs/concepts/policies)
 - [HashiCorp Vault — AppRole auth method](https://developer.hashicorp.com/vault/docs/auth/approle)
-- [HashiCorp Vault — AppRole API, TTL và SecretID usage](https://developer.hashicorp.com/vault/api-docs/auth/approle)
+- [HashiCorp Vault — AppRole API, TTL, and SecretID usage](https://developer.hashicorp.com/vault/api-docs/auth/approle)
 - [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
 - [HashiCorp Vault — Token Capabilities](https://developer.hashicorp.com/vault/docs/commands/token/capabilities)
 - [HashiCorp Vault — Response Wrapping](https://developer.hashicorp.com/vault/docs/concepts/response-wrapping)

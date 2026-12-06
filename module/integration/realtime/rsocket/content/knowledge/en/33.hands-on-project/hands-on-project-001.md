@@ -1,22 +1,22 @@
-# Dựng cặp ứng dụng RSocket Java để quan sát bốn mô hình tương tác
+# Building a Pair of Java RSocket Applications to Observe the Four Interaction Models
 
-Trong bài thực hành này, bạn sẽ dựng hai tiến trình Java độc lập: một RSocket server nhận thông điệp và một RSocket client gửi yêu cầu. Hai tiến trình trao đổi dữ liệu qua TCP bằng bốn mô hình của RSocket: request-response, fire-and-forget, request-stream và request-channel. Bạn sẽ chạy kiểm thử cho handler, khởi động từng tiến trình, quan sát log và thử thay TCP bằng WebSocket.
+In this hands-on lab, you will build two independent Java processes: an RSocket server that receives messages and an RSocket client that sends requests. The two processes exchange data over TCP using the four RSocket interaction models: request-response, fire-and-forget, request-stream, and request-channel. You will run tests for the handlers, start each process, observe the logs, and try replacing TCP with WebSocket.
 
-RSocket phù hợp với giao tiếp bất đồng bộ, hai chiều và reactive. Một kết nối có thể mang nhiều luồng tương tác; mỗi route xác định thao tác mà server xử lý. Reactor cung cấp Mono cho kết quả không hoặc một phần tử và Flux cho một chuỗi phần tử, đồng thời truyền tín hiệu nhu cầu để điều tiết luồng.
+RSocket is well suited for asynchronous, bidirectional, and reactive communication. A single connection can carry multiple concurrent interaction streams; each route identifies the operation handled by the server. Reactor provides `Mono` for zero or one element and `Flux` for a sequence of elements, while propagating demand signals to regulate the stream.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Tạo project Maven gồm contract dùng chung, server và client.
-- Cấu hình RSocket server lắng nghe trên TCP và tạo requester từ client.
-- Cài đặt bốn handler với route riêng.
-- Gửi một request-response, một fire-and-forget, một request-stream và một request-channel.
-- Dùng StepVerifier kiểm tra kết quả và thứ tự phần tử ở tầng handler.
-- Nhận biết sự khác nhau giữa việc gửi fire-and-forget và xác nhận nghiệp vụ.
-- Quan sát vòng đời stream qua log, dừng ứng dụng và giải phóng cổng.
+- Create a Maven project consisting of a shared contract, server, and client.
+- Configure an RSocket server listening on TCP and create a requester from the client.
+- Implement four handlers with distinct routes.
+- Send a request-response, a fire-and-forget, a request-stream, and a request-channel interaction.
+- Use `StepVerifier` to verify results and element ordering at the handler layer.
+- Distinguish between sending a fire-and-forget message and receiving business confirmation.
+- Observe the stream lifecycle through logs, stop the applications, and release ports.
 
-Mô hình triển khai:
+Deployment model:
 
 ~~~text
 +--------------------------+             TCP :7000
@@ -31,22 +31,22 @@ Mô hình triển khai:
                                          +------------------------+
 ~~~
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Sử dụng JDK 21 và Maven 3.9 trở lên. Có thể kiểm tra bằng:
+Use JDK 21 and Maven 3.9 or later. You can verify them with:
 
 ~~~bash
 java -version
 mvn -version
 ~~~
 
-Ví dụ trong bài cố định Spring Boot 3.4.2, Java 21 và phiên bản thư viện Reactor do Spring Boot quản lý. Việc ghim phiên bản giúp cả nhóm chạy cùng một cấu hình. Khi nâng Spring Boot, hãy nâng phiên bản ở POM gốc rồi chạy lại toàn bộ kiểm thử.
+The example in this lab pins Spring Boot 3.4.2, Java 21, and the Reactor library version managed by Spring Boot. Pinning versions ensures the entire team runs the same configuration. When upgrading Spring Boot, update the version in the root POM and re-run all tests.
 
-TCP server sử dụng cổng 7000. Hãy bảo đảm cổng này chưa bị tiến trình khác chiếm và client có thể kết nối tới localhost.
+The TCP server uses port 7000. Ensure this port is not occupied by another process and that the client can connect to `localhost`.
 
-## 3. Tạo cấu trúc project
+## 3. Creating the Project Structure
 
-Tạo thư mục rsocket-lab với cấu trúc sau:
+Create the `rsocket-lab` directory with the following structure:
 
 ~~~text
 rsocket-lab/
@@ -67,11 +67,11 @@ rsocket-lab/
     └── src/main/resources/application.yml
 ~~~
 
-Contract chứa các kiểu dữ liệu được serialize qua mạng. Server và client phụ thuộc vào contract để tránh định nghĩa hai bản DTO có thể lệch nhau.
+The contract holds the data types serialized over the network. Both server and client depend on the contract to avoid defining two separate DTOs that could drift out of sync.
 
-### 3.1. POM gốc
+### 3.1. Root POM
 
-Tạo file pom.xml ở thư mục rsocket-lab:
+Create `pom.xml` in the `rsocket-lab` directory:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -104,11 +104,11 @@ Tạo file pom.xml ở thư mục rsocket-lab:
 </project>
 ~~~
 
-POM gốc quản lý Spring Boot và Java cho cả ba module. Không đặt plugin đóng gói Spring Boot ở đây vì contract chỉ là thư viện JAR, không phải ứng dụng có main class.
+The root POM manages Spring Boot and Java for all three modules. Do not place the Spring Boot packaging plugin here because the contract is only a library JAR, not an application with a main class.
 
-### 3.2. Module contract
+### 3.2. Contract Module
 
-File rsocket-contract/pom.xml:
+File `rsocket-contract/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -128,7 +128,7 @@ File rsocket-contract/pom.xml:
 </project>
 ~~~
 
-File rsocket-contract/src/main/java/dev/rsocketlab/contract/Messages.java:
+File `rsocket-contract/src/main/java/dev/rsocketlab/contract/Messages.java`:
 
 ~~~java
 package dev.rsocketlab.contract;
@@ -154,22 +154,22 @@ public final class Messages {
 }
 ~~~
 
-Các record là payload của bài lab:
+The records serve as the lab payloads:
 
-| Kiểu dữ liệu | Dùng ở đâu | Ý nghĩa |
+| Data Type | Used In | Meaning |
 |---|---|---|
-| GreetingRequest | Request-response, fire-and-forget | Một lời chào đơn |
-| StreamRequest | Request-stream | Tên và số phần tử server cần phát |
-| ChannelEvent | Request-channel | Một sự kiện đầu vào của client |
-| GreetingReply | Các response có dữ liệu | Nội dung, số thứ tự và thời điểm tạo |
+| GreetingRequest | Request-response, fire-and-forget | A single greeting |
+| StreamRequest | Request-stream | Name and number of items the server should emit |
+| ChannelEvent | Request-channel | A single client input event |
+| GreetingReply | Responses carrying data | Content, sequence number, and creation timestamp |
 
-Ứng dụng dùng JSON để mã hóa record. Trường createdAt giúp quan sát thời điểm server tạo từng phần tử; đây không phải đồng hồ dùng để đo độ trễ mạng chính xác.
+The application uses JSON to encode the records. The `createdAt` field helps observe when the server creates each item; it is not a clock for measuring exact network latency.
 
-## 4. Xây dựng RSocket server
+## 4. Building the RSocket Server
 
-### 4.1. Khai báo dependency
+### 4.1. Declaring Dependencies
 
-File rsocket-server/pom.xml:
+File `rsocket-server/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -224,11 +224,11 @@ File rsocket-server/pom.xml:
 </project>
 ~~~
 
-spring-boot-starter-rsocket cung cấp tích hợp RSocket của Spring. spring-boot-starter-json cung cấp bộ mã hóa và giải mã JSON. spring-boot-starter-test và reactor-test chỉ phục vụ kiểm thử.
+`spring-boot-starter-rsocket` provides Spring's RSocket integration. `spring-boot-starter-json` provides the JSON encoder and decoder. `spring-boot-starter-test` and `reactor-test` are for testing only.
 
-### 4.2. Điểm khởi chạy
+### 4.2. Entry Point
 
-File rsocket-server/src/main/java/dev/rsocketlab/server/ServerApplication.java:
+File `rsocket-server/src/main/java/dev/rsocketlab/server/ServerApplication.java`:
 
 ~~~java
 package dev.rsocketlab.server;
@@ -245,9 +245,9 @@ public class ServerApplication {
 }
 ~~~
 
-### 4.3. Cấu hình transport TCP
+### 4.3. Configuring the TCP Transport
 
-File rsocket-server/src/main/resources/application.yml:
+File `rsocket-server/src/main/resources/application.yml`:
 
 ~~~yaml
 spring:
@@ -265,11 +265,11 @@ logging:
     org.springframework.messaging.rsocket: DEBUG
 ~~~
 
-Server lắng nghe RSocket trực tiếp trên TCP cổng 7000. Đây là cổng RSocket, không phải HTTP endpoint. Khi client kết nối bằng TCP, nó không gửi HTTP request tới cổng này.
+The server listens for RSocket directly on TCP port 7000. This is an RSocket port, not an HTTP endpoint. When the client connects over TCP, it does not send an HTTP request to this port.
 
-### 4.4. Cài đặt bốn handler
+### 4.4. Implementing the Four Handlers
 
-File rsocket-server/src/main/java/dev/rsocketlab/server/GreetingController.java:
+File `rsocket-server/src/main/java/dev/rsocketlab/server/GreetingController.java`:
 
 ~~~java
 package dev.rsocketlab.server;
@@ -357,29 +357,29 @@ public class GreetingController {
 
     private GreetingReply reply(String name, int sequence, String mode) {
         return new GreetingReply(
-                "Xin chào " + name + " (" + mode + ")",
+                "Hello " + name + " (" + mode + ")",
                 sequence,
                 Instant.now());
     }
 }
 ~~~
 
-Mỗi annotation MessageMapping gắn một route với một handler. Client phải gửi đúng route, kể cả dấu chấm và thứ tự từ.
+Each `MessageMapping` annotation binds a route to a handler. The client must send the exact route, including dots and word order.
 
-| Route | Kiểu handler | Mô hình | Hành vi |
+| Route | Handler Type | Model | Behavior |
 |---|---|---|---|
-| greeting.request-response | Mono<GreetingReply> | Request-response | Nhận một request, trả một reply |
-| greeting.fire-and-forget | Mono<Void> | Fire-and-forget | Nhận payload và xử lý log, không trả payload |
-| greeting.request-stream | Flux<GreetingReply> | Request-stream | Nhận một request, phát nhiều reply |
-| greeting.request-channel | Flux<GreetingReply> nhận Flux<ChannelEvent> | Request-channel | Nhận một luồng sự kiện và phát một luồng reply |
+| greeting.request-response | Mono<GreetingReply> | Request-response | Receives one request, returns one reply |
+| greeting.fire-and-forget | Mono<Void> | Fire-and-forget | Receives payload and logs it, returns no payload |
+| greeting.request-stream | Flux<GreetingReply> | Request-stream | Receives one request, emits multiple replies |
+| greeting.request-channel | Flux<GreetingReply> taking Flux<ChannelEvent> | Request-channel | Receives an event stream and emits a reply stream |
 
-Ở request-channel, client có thể tiếp tục gửi sự kiện trong khi server đang phát kết quả. concatMap xử lý từng sự kiện theo thứ tự và chờ tác vụ của sự kiện trước hoàn tất rồi mới xử lý sự kiện tiếp theo. Cách viết này làm rõ thứ tự và tránh chạy đồng thời không giới hạn trong bài lab.
+In request-channel, the client can keep sending events while the server is emitting results. `concatMap` processes each event in order and waits for the previous event's work to finish before starting the next one. This makes ordering clear and avoids unbounded concurrency in the lab.
 
-Request-stream giới hạn count từ 1 đến 10 để đầu vào thử nghiệm có phạm vi rõ ràng. delayElements làm chậm từng phần tử để bạn quan sát stream; trong ứng dụng thật, khoảng trễ thường đến từ I/O hoặc nghiệp vụ thay vì một bộ hẹn giờ giả lập.
+Request-stream limits `count` from 1 to 10 so test inputs have a clear range. `delayElements` slows down each item so you can observe the stream; in a real application, delays typically come from I/O or business logic rather than an artificial timer.
 
-## 5. Kiểm thử handler ở server
+## 5. Testing Handlers on the Server
 
-File rsocket-server/src/test/java/dev/rsocketlab/server/GreetingControllerTest.java:
+File `rsocket-server/src/test/java/dev/rsocketlab/server/GreetingControllerTest.java`:
 
 ~~~java
 package dev.rsocketlab.server;
@@ -450,17 +450,17 @@ class GreetingControllerTest {
 }
 ~~~
 
-StepVerifier đăng ký vào Publisher và kiểm tra các tín hiệu theo thứ tự. Các test này kiểm tra logic reactive của handler; chúng chưa mở socket và chưa xác minh quá trình serialize payload qua mạng. Việc chạy cặp tiến trình ở phần sau là bước kiểm tra end-to-end của bài thực hành.
+`StepVerifier` subscribes to the Publisher and asserts signals in order. These tests verify the reactive handler logic; they do not open a socket or verify payload serialization over the network. Running the pair of processes in the next section serves as the end-to-end verification of this lab.
 
-## 6. Xây dựng RSocket client
+## 6. Building the RSocket Client
 
-### 6.1. Khai báo dependency
+### 6.1. Declaring Dependencies
 
-File rsocket-client/pom.xml:
+File `rsocket-client/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0"
+<project xmlns="http://www.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
@@ -501,9 +501,9 @@ File rsocket-client/pom.xml:
 </project>
 ~~~
 
-### 6.2. Điểm khởi chạy client
+### 6.2. Client Entry Point
 
-File rsocket-client/src/main/java/dev/rsocketlab/client/ClientApplication.java:
+File `rsocket-client/src/main/java/dev/rsocketlab/client/ClientApplication.java`:
 
 ~~~java
 package dev.rsocketlab.client;
@@ -520,9 +520,9 @@ public class ClientApplication {
 }
 ~~~
 
-### 6.3. Cấu hình đích kết nối
+### 6.3. Configuring the Connection Target
 
-File rsocket-client/src/main/resources/application.yml:
+File `rsocket-client/src/main/resources/application.yml`:
 
 ~~~yaml
 spring:
@@ -542,11 +542,11 @@ logging:
     io.rsocket: INFO
 ~~~
 
-Client là ứng dụng dòng lệnh, không cần HTTP server. Host và port được đọc từ cấu hình để có thể đổi đích kết nối khi chạy ở môi trường khác.
+The client is a command-line application and does not need an HTTP server. Host and port are read from configuration so the target endpoint can be changed when running in another environment.
 
-### 6.4. Tạo requester và gọi bốn route
+### 6.4. Creating the Requester and Calling the Four Routes
 
-File rsocket-client/src/main/java/dev/rsocketlab/client/RSocketDemoRunner.java:
+File `rsocket-client/src/main/java/dev/rsocketlab/client/RSocketDemoRunner.java`:
 
 ~~~java
 package dev.rsocketlab.client;
@@ -641,54 +641,54 @@ public class RSocketDemoRunner implements CommandLineRunner {
 }
 ~~~
 
-Spring Boot cung cấp RSocketRequester.Builder. Builder mở kết nối TCP tới host và port đã cấu hình. Mỗi lần gọi route tạo một request spec; data đặt payload đầu vào, còn retrieveMono, retrieveFlux hoặc send xác định cách client nhận kết quả.
+Spring Boot provides `RSocketRequester.Builder`. The builder opens a TCP connection to the configured host and port. Each `route` call creates a request spec; `data` sets the input payload, while `retrieveMono`, `retrieveFlux`, or `send` specifies how the client receives the result.
 
-Điểm cần quan sát ở fire-and-forget: send() không có kiểu reply và không chờ một xác nhận nghiệp vụ từ handler server. Khi Mono<Void> hoàn tất ở client, điều đó cho biết thao tác gửi phía client đã hoàn tất theo API; nó không chứng minh công việc phía server đã hoàn thành. Trong bài lab, hãy kiểm tra log server để thấy handler đã nhận payload.
+What to observe in fire-and-forget: `send()` has no reply type and does not wait for a business confirmation from the server handler. When `Mono<Void>` completes on the client, it indicates that the client-side send operation has completed according to the API; it does not prove that server-side processing has finished. In the lab, check the server logs to verify that the handler received the payload.
 
-Ở request-channel, data nhận một Publisher cùng kiểu phần tử. Client phát năm ChannelEvent cách nhau 150 ms; server xử lý tuần tự và phát lại năm GreetingReply. Hai chiều dữ liệu cùng tồn tại trong một tương tác.
+In request-channel, `data` accepts a `Publisher` along with its element type. The client emits five `ChannelEvent` items 150 ms apart; the server processes them sequentially and emits five `GreetingReply` items back. Both data directions coexist within a single interaction.
 
-## 7. Build và chạy hai tiến trình
+## 7. Building and Running the Two Processes
 
-Mở terminal thứ nhất tại thư mục rsocket-lab và đóng gói toàn bộ module:
+Open a first terminal in the `rsocket-lab` directory and package all modules:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Lệnh này biên dịch contract, server, client và chạy test của server. Khi build thành công, hai ứng dụng có thể chạy từ executable JAR.
+This command compiles the contract, server, and client, and runs the server tests. Once the build succeeds, the two applications can be launched from their executable JARs.
 
-Khởi động server trước:
+Start the server first:
 
 ~~~bash
 java -jar rsocket-server/target/rsocket-server-1.0.0-SNAPSHOT.jar
 ~~~
 
-Giữ terminal server mở. Khi server đã khởi động và lắng nghe cổng 7000, mở terminal thứ hai tại thư mục rsocket-lab:
+Keep the server terminal open. Once the server has started and is listening on port 7000, open a second terminal in the `rsocket-lab` directory:
 
 ~~~bash
 java -jar rsocket-client/target/rsocket-client-1.0.0-SNAPSHOT.jar
 ~~~
 
-Client lần lượt gọi bốn route rồi kết thúc. Server tiếp tục chạy để nhận kết nối khác.
+The client invokes the four routes sequentially and then exits. The server continues running to accept further connections.
 
-### 7.1. Kết quả mong đợi
+### 7.1. Expected Results
 
-Log client cần thể hiện các nhóm sau:
+The client logs should show the following groups:
 
-- REQUEST-RESPONSE: một dòng RR reply.
-- FIRE-AND-FORGET: thông báo gửi hoàn tất ở phía client.
-- REQUEST-STREAM: năm dòng STREAM item, sequence từ 1 đến 5.
-- REQUEST-CHANNEL: năm dòng CHANNEL item, sequence từ 1 đến 5.
+- REQUEST-RESPONSE: one `RR reply` line.
+- FIRE-AND-FORGET: a message indicating the send completed locally on the client.
+- REQUEST-STREAM: five `STREAM item` lines with sequences 1 through 5.
+- REQUEST-CHANNEL: five `CHANNEL item` lines with sequences 1 through 5.
 
-Log server cần có request-response completed, fire-and-forget received, request-stream started/completed và request-channel started/completed. Với fire-and-forget, log server là bằng chứng bài lab cho thấy handler đã chạy.
+The server logs should contain `request-response completed`, `fire-and-forget received`, `request-stream started/completed`, and `request-channel started/completed`. For fire-and-forget, the server log is the lab evidence that the handler ran.
 
-Thứ tự thời gian giữa log client và server có thể xen kẽ do hai tiến trình chạy độc lập. Hãy đối chiếu route và sequence thay vì yêu cầu mọi dòng log xuất hiện theo một thứ tự toàn cục cố định.
+Timestamps between client and server logs may interleave because the two processes run independently. Correlate by route and sequence rather than expecting every log line to appear in a fixed global order.
 
-## 8. Thử transport WebSocket
+## 8. Trying the WebSocket Transport
 
-TCP phù hợp cho kết nối dịch vụ Java trực tiếp. Khi cần đi qua hạ tầng HTTP hoặc reverse proxy hỗ trợ WebSocket, RSocket có thể chạy trên WebSocket. Server cần cấu hình transport và mapping path.
+TCP is well suited for direct Java service-to-service connections. When traffic must pass through HTTP infrastructure or a reverse proxy that supports WebSocket, RSocket can run over WebSocket. The server needs transport and mapping-path configuration.
 
-Tạo file rsocket-server/src/main/resources/application-ws.yml:
+Create `rsocket-server/src/main/resources/application-ws.yml`:
 
 ~~~yaml
 spring:
@@ -699,13 +699,13 @@ spring:
       port: 8080
 ~~~
 
-Khởi động server với profile ws:
+Start the server with the `ws` profile:
 
 ~~~bash
 java -jar rsocket-server/target/rsocket-server-1.0.0-SNAPSHOT.jar --spring.profiles.active=ws
 ~~~
 
-Trong RSocketDemoRunner, thay dòng tạo requester TCP bằng kết nối WebSocket:
+In `RSocketDemoRunner`, replace the TCP requester line with a WebSocket connection:
 
 ~~~java
 this.requester = builder
@@ -713,17 +713,17 @@ this.requester = builder
         .block(Duration.ofSeconds(5));
 ~~~
 
-Phương thức websocket trả về Mono<RSocketRequester>, vì vậy ví dụ chờ tối đa năm giây để thiết lập kết nối. Giữ nguyên các hàm gọi route; payload và handler không phụ thuộc transport. Build lại client rồi chạy như phần trước.
+The `websocket` method returns `Mono<RSocketRequester>`, so the example waits up to five seconds to establish the connection. Keep all route invocation methods unchanged; payloads and handlers are transport-independent. Rebuild the client and run it as before.
 
-Khi chuyển lại TCP, khôi phục builder.tcp(host, port), dừng server WebSocket và khởi động server với cấu hình mặc định. Một server instance trong bài lab chỉ nghe một transport tại một thời điểm.
+When switching back to TCP, restore `builder.tcp(host, port)`, stop the WebSocket server, and start the server with the default configuration. A single server instance in this lab listens on one transport at a time.
 
-## 9. Quan sát và chẩn đoán
+## 9. Observability and Diagnostics
 
-### 9.1. Quan sát vòng đời tương tác
+### 9.1. Observing Interaction Lifecycles
 
-Các log trong GreetingController ghi nhận lúc handler bắt đầu, hoàn tất, lỗi hoặc kết thúc do tín hiệu khác. Với stream và channel, doFinally có thể nhận các tín hiệu như ON_COMPLETE, ON_ERROR hoặc CANCEL. CANCEL thường xuất hiện khi phía nhận hủy subscription hoặc kết nối bị đóng trước khi stream hoàn tất.
+The logs in `GreetingController` record when handlers start, complete, fail, or terminate due to other signals. For streams and channels, `doFinally` can receive signals such as `ON_COMPLETE`, `ON_ERROR`, or `CANCEL`. `CANCEL` typically appears when the receiver cancels the subscription or the connection closes before the stream completes.
 
-Để xem log RSocket chi tiết hơn, tạm tăng mức log trong application.yml:
+To view more detailed RSocket logs, temporarily raise log levels in `application.yml`:
 
 ~~~yaml
 logging:
@@ -732,67 +732,67 @@ logging:
     org.springframework.messaging.rsocket: TRACE
 ~~~
 
-Mức TRACE có thể tạo nhiều log; chỉ bật trong lúc điều tra và đưa về INFO sau khi xong.
+`TRACE` can generate heavy logging; enable it only during investigation and revert to `INFO` afterward.
 
-### 9.2. Đọc hiện tượng theo mô hình
+### 9.2. Interpreting Symptoms by Model
 
-| Hiện tượng | Nơi kiểm tra trước | Nguyên nhân thường gặp |
+| Symptom | Where to Check First | Common Causes |
 |---|---|---|
-| Client báo connection refused | Host, port, trạng thái server | Server chưa chạy, sai cổng hoặc cổng bị chặn |
-| Không tìm thấy handler | Route ở client và MessageMapping ở server | Sai route hoặc controller không được Spring scan |
-| Payload không giải mã được | Dependency JSON và kiểu DTO | Thiếu codec, kiểu dữ liệu hai phía không tương thích |
-| Request-response không có reply | Log handler và lỗi client | Handler lỗi, timeout hoặc route không khớp |
-| Stream dừng sớm | Log doFinally và phía hủy subscription | Timeout, lỗi giữa luồng hoặc client kết thúc sớm |
-| Fire-and-forget không thấy reply | Log server | FNF không có response payload theo thiết kế |
-| Request-channel thiếu phần tử | Sequence ở client/server và log lỗi | Publisher đầu vào kết thúc sớm, bị cancel hoặc xử lý lỗi |
+| Client reports connection refused | Host, port, server status | Server not running, wrong port, or blocked port |
+| Handler not found | Client route and server `MessageMapping` | Wrong route or controller not scanned by Spring |
+| Payload cannot be decoded | JSON dependency and DTO types | Missing codec or incompatible data types on both sides |
+| Request-response returns no reply | Handler logs and client errors | Handler error, timeout, or route mismatch |
+| Stream stops early | `doFinally` logs and canceling side | Timeout, mid-stream error, or client exiting early |
+| Fire-and-forget shows no reply | Server logs | FNF has no response payload by design |
+| Request-channel misses items | Client/server sequences and error logs | Input publisher completed early, canceled, or threw an error |
 
-Không dùng việc client không nhận được reply để kết luận rằng fire-and-forget thất bại. Mô hình này không định nghĩa response payload. Nếu nghiệp vụ cần xác nhận đã ghi dữ liệu hoặc đã xử lý xong, hãy thiết kế một route request-response riêng, một event kết quả hoặc một cơ chế trạng thái có thể truy vấn.
+Do not conclude that fire-and-forget failed solely because the client received no reply. This model defines no response payload. If business logic requires confirmation that data was persisted or processed, design a dedicated request-response route, a result event, or a queryable status mechanism.
 
-### 9.3. Những điều cần đo khi đưa vào ứng dụng thật
+### 9.3. What to Measure in Production
 
-Bài lab dùng log để dễ quan sát. Một hệ thống vận hành thực tế nên theo dõi ít nhất:
+The lab uses logs for easy observation. A real production system should track at least:
 
-- Số kết nối đang hoạt động và số lần kết nối/ngắt kết nối.
-- Số request theo route, tỷ lệ lỗi và thời gian xử lý.
-- Số phần tử stream phát ra, thời gian stream sống và số lần bị cancel.
-- Áp lực bộ nhớ, CPU, event loop và các thao tác blocking.
-- Timeout, retry và số lần reconnect ở phía client.
+- Active connection count and connect/disconnect rates.
+- Request count per route, error rate, and processing latency.
+- Emitted stream items, stream lifetime, and cancellation count.
+- Memory pressure, CPU, event-loop utilization, and blocking operations.
+- Client-side timeouts, retries, and reconnect counts.
 
-Gắn route hoặc loại tương tác làm nhãn metric; tránh gắn giá trị payload như tên người dùng hoặc nội dung message vì cardinality cao và có thể chứa dữ liệu riêng tư. Không ghi toàn bộ payload vào log nếu chưa có lý do nghiệp vụ và quy tắc bảo vệ dữ liệu.
+Attach the route or interaction type as metric tags; avoid tagging with payload values such as usernames or message contents because of high cardinality and potential privacy exposure. Do not log full payloads without a business justification and data protection rules.
 
-## 10. Dọn dẹp sau thực hành
+## 10. Cleanup After the Lab
 
-1. Dừng client nếu tiến trình vẫn còn chạy bằng Ctrl+C.
-2. Dừng server bằng Ctrl+C để Spring đóng context và giải phóng listener.
-3. Nếu đã thử WebSocket, dừng tiến trình đang nghe cổng 8080.
-4. Kiểm tra cổng 7000 hoặc 8080 đã được giải phóng trước khi chạy lại. Trên Windows có thể dùng Get-NetTCPConnection -LocalPort 7000; trên Linux/macOS có thể dùng lsof -i :7000.
-5. Khi muốn xóa các sản phẩm build để làm lại từ đầu, chạy mvn clean tại thư mục gốc. Lệnh này xóa thư mục target của các module Maven.
+1. Stop the client if it is still running with `Ctrl+C`.
+2. Stop the server with `Ctrl+C` so Spring closes the context and releases the listener.
+3. If you tested WebSocket, stop the process listening on port 8080.
+4. Verify that port 7000 or 8080 is released before re-running. On Windows, you can use `Get-NetTCPConnection -LocalPort 7000`; on Linux/macOS, you can use `lsof -i :7000`.
+5. To delete build artifacts and start fresh, run `mvn clean` at the root directory. This removes the `target` directories of all Maven modules.
 
-Project không tạo cơ sở dữ liệu hoặc dữ liệu bền vững. Các thông điệp chỉ được xử lý trong bộ nhớ và ghi log.
+The project creates no database or persistent storage. Messages are processed in memory and logged only.
 
-## 11. Tiêu chí nghiệm thu
+## 11. Acceptance Criteria
 
-Đánh dấu hoàn thành khi tất cả điều kiện sau đều đúng:
+Mark as complete when all of the following conditions hold:
 
-- [ ] JDK 21 và Maven hoạt động; mvn clean verify kết thúc thành công.
-- [ ] Project có đủ ba module contract, server và client; hai ứng dụng dùng chung DTO từ contract.
-- [ ] Server khởi động trên TCP cổng 7000 và client kết nối được.
-- [ ] Request-response trả đúng một GreetingReply.
-- [ ] Fire-and-forget gửi được payload và log server xác nhận handler đã nhận; client không chờ reply nghiệp vụ.
-- [ ] Request-stream phát đúng năm phần tử theo sequence 1 đến 5.
-- [ ] Request-channel gửi năm sự kiện và nhận năm reply theo đúng thứ tự.
-- [ ] Các test StepVerifier đều pass, bao gồm trường hợp count không hợp lệ.
-- [ ] Người học giải thích được vì sao Mono<Void> ở fire-and-forget không phải xác nhận nghiệp vụ từ server.
-- [ ] Có thể đổi sang WebSocket bằng cấu hình transport, mapping path và requester tương ứng.
-- [ ] Đã dừng hai tiến trình và giải phóng cổng sau thực hành.
+- [ ] JDK 21 and Maven work; `mvn clean verify` succeeds.
+- [ ] The project has all three modules: `contract`, `server`, and `client`; both apps share DTOs from `contract`.
+- [ ] The server starts on TCP port 7000 and the client connects successfully.
+- [ ] Request-response returns exactly one `GreetingReply`.
+- [ ] Fire-and-forget sends the payload and server logs confirm handler execution; the client does not wait for a business reply.
+- [ ] Request-stream emits exactly five items with sequences 1 through 5.
+- [ ] Request-channel sends five events and receives five replies in order.
+- [ ] All `StepVerifier` tests pass, including the invalid `count` case.
+- [ ] You can explain why `Mono<Void>` in fire-and-forget is not a server-side business confirmation.
+- [ ] Switching to WebSocket works by updating the transport, mapping path, and corresponding requester.
+- [ ] Both processes have been stopped and ports released after the lab.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao request-response dùng Mono còn request-stream dùng Flux?
-2. Điều gì khiến request-channel khác request-stream khi nhìn từ hướng dữ liệu client gửi lên server?
-3. Khi client gọi send() cho fire-and-forget, client có thể khẳng định nghiệp vụ phía server đã ghi thành công hay chưa? Giải thích.
-4. concatMap trong handler request-channel đang bảo đảm đặc tính gì? Nếu thay bằng flatMap, điều gì có thể thay đổi?
-5. Khi chuyển từ TCP sang WebSocket, phần nào của ứng dụng phải đổi và phần nào có thể giữ nguyên?
-6. Vì sao test StepVerifier trực tiếp handler chưa thay thế được kiểm thử end-to-end qua socket?
+1. Why does request-response use `Mono` while request-stream uses `Flux`?
+2. What distinguishes request-channel from request-stream when looking at the client-to-server data direction?
+3. When the client calls `send()` for fire-and-forget, can the client assert that server-side business persistence succeeded? Explain.
+4. What property does `concatMap` preserve in the request-channel handler? What might change if you replace it with `flatMap`?
+5. When switching from TCP to WebSocket, which parts of the application must change and which parts can stay the same?
+6. Why can't `StepVerifier` tests calling handlers directly replace end-to-end tests over a socket?
 
-Hãy chạy lại bài lab sau khi chủ động đổi host/port, thay số lượng phần tử stream và hủy client giữa chừng. Quan sát log doFinally để liên hệ tín hiệu reactive với vòng đời kết nối thực tế.
+Re-run the lab after intentionally changing the host/port, varying the stream item count, and canceling the client mid-stream. Inspect the `doFinally` logs to connect reactive signals with the real connection lifecycle.

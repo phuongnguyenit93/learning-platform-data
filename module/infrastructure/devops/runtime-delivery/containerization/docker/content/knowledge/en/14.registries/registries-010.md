@@ -1,36 +1,36 @@
-# Chính sách lưu giữ image và giới hạn của việc chỉ xóa tag
+# Image retention policies and the limits of deleting tags alone
 
-## 1. Mục tiêu và tình huống vận hành
+## 1. Objectives and operational scenario
 
-Một registry chứa các Docker image của ứng dụng có thể tăng dung lượng nhanh khi mỗi commit, pull request và lần triển khai đều đẩy thêm image. Đội vận hành bắt đầu xóa những tag cũ để tiết kiệm dung lượng, nhưng sau đó phát hiện: hóa đơn lưu trữ không giảm ngay; một số bản phát hành không còn kéo lại được để rollback; hoặc image đang chạy vẫn hoạt động nhưng khi tạo container mới thì pull thất bại.
+A registry holding application Docker images can grow rapidly when every commit, pull request, and deployment pushes another image. Operations begins deleting old tags to save storage, only to discover afterward: the storage bill does not drop immediately; some releases can no longer be pulled for rollback; or running images still work yet creating a new container fails to pull.
 
-Vấn đề xuất phát từ việc **tag không phải toàn bộ image**. Một image được lưu trong registry thông qua các tài liệu manifest, image configuration và các blob/layer được định danh theo nội dung. Tag chủ yếu là **tên tham chiếu có thể thay đổi** trỏ tới manifest hoặc image index. Xóa tag, xóa manifest, xóa blob không còn tham chiếu và dọn storage là những việc liên quan nhưng **không đồng nghĩa**.
+The issue stems from the fact that **a tag is not the entire image**. An image is stored in a registry via manifest documents, image configurations, and content-addressed blobs/layers. A tag is primarily a **mutable reference name** pointing to a manifest or image index. Deleting a tag, deleting a manifest, deleting unreferenced blobs, and reclaiming storage are related actions, yet **not synonymous**.
 
-Bài thuộc chương **Registry** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**. Chủ đề gắn với kiến trúc Docker Engine, image, BuildKit/Buildx, Compose, bảo mật chuỗi cung ứng, tối ưu bản dựng và vận hành image theo vòng đời phát triển đến production.
+This lesson belongs to the **Registry** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. The topic connects with Docker Engine architecture, images, BuildKit/Buildx, Compose, supply chain security, build optimization, and managing image lifecycles from development to production.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả quan hệ **repository – tag – manifest/OCI image index – config – layer/blob – digest**.
-- Giải thích vì sao **xóa một tag** có thể chỉ làm mất tên truy cập chứ chưa giải phóng storage, và vì sao xóa sai manifest có thể ảnh hưởng nhiều tag.
-- Phân biệt việc xóa **image/tag ở Docker Engine local** với xóa tham chiếu/manifest trong **registry từ xa**.
-- Thiết kế retention policy theo môi trường, tuổi, số bản build, trạng thái triển khai, release và yêu cầu tuân thủ.
-- Bảo vệ image theo **digest** phục vụ deploy, rollback, điều tra sự cố, SBOM, chữ ký và attestation.
-- Hiểu cơ chế **garbage collection (GC)**, chia sẻ layer, trì hoãn thu hồi dung lượng và khác biệt giữa các registry.
-- Thực hiện các phép kiểm tra an toàn trước/sau khi dọn, tránh xóa nhầm artifact đang được sử dụng.
-- Xử lý tình huống “đã xóa tag nhưng dung lượng không giảm”, “pull theo digest lỗi” và “retention làm hỏng multi-platform image”.
+- Describe the relationship **repository – tag – manifest/OCI image index – config – layer/blob – digest**.
+- Explain why **deleting a tag** may only remove an access name without freeing storage, and why deleting the wrong manifest can break multiple tags.
+- Distinguish deleting **images/tags in a local Docker Engine** from deleting references/manifests in a **remote registry**.
+- Design retention policies by environment, age, build count, deployment state, releases, and compliance requirements.
+- Protect images by **digest** for deployment, rollback, incident investigation, SBOMs, signatures, and attestations.
+- Understand **garbage collection (GC)**, layer sharing, delayed storage reclamation, and differences across registries.
+- Run safety checks before/after cleanup to avoid accidentally deleting actively used artifacts.
+- Troubleshoot "deleted tags yet storage did not shrink," "pull by digest failed," and "retention broke multi-platform images."
 
-## 2. Image thực sự được lưu thế nào trong registry?
+## 2. How is an image actually stored in a registry?
 
-### 2.1 Mô hình tham chiếu
+### 2.1 Reference model
 
-Registry lưu các nội dung mà client phân giải qua repository và reference. Một tham chiếu như `registry.example.com/team/api:1.4.2` gồm:
+A registry stores content that clients resolve by repository and reference. A reference such as `registry.example.com/team/api:1.4.2` consists of:
 
-- **Registry**: `registry.example.com`, máy chủ/dịch vụ phân phối artifact.
-- **Repository**: `team/api`, nhóm tên quản lý image trong registry.
-- **Tag**: `1.4.2`, tên dễ đọc trỏ đến một manifest hoặc index tại thời điểm truy vấn.
-- **Digest**: mã băm nội dung, ví dụ có dạng `sha256:...`, dùng để định danh manifest, index hoặc blob theo đúng đối tượng.
-- **Image manifest**: mô tả image configuration và các filesystem layers.
-- **Image index/manifest list**: chỉ đến nhiều manifest (thường theo platform) và có thể thêm descriptor cho artifact/attestation tùy cấu trúc.
+- **Registry**: `registry.example.com`, the server/service distributing artifacts.
+- **Repository**: `team/api`, the named group managing images in the registry.
+- **Tag**: `1.4.2`, a human-readable name pointing to a manifest or index at query time.
+- **Digest**: content hash, e.g., formatted `sha256:...`, identifying a manifest, index, or blob by exact object.
+- **Image manifest**: describes the image configuration and filesystem layers.
+- **Image index/manifest list**: points to multiple manifests (typically by platform) and may include descriptors for artifacts/attestations depending on structure.
 
 ```mermaid
 flowchart TD
@@ -38,36 +38,36 @@ flowchart TD
     T2["Tag: team/api:stable"] --> IDX
     IDX --> AMD["Manifest linux/amd64 (digest B)"]
     IDX --> ARM["Manifest linux/arm64 (digest C)"]
-    AMD --> C1["Config AMD64"]
-    AMD --> L1["Layer blob chung"]
-    AMD --> L2["Layer blob AMD64"]
-    ARM --> C2["Config ARM64"]
+    AMD --> C1["AMD64 Config"]
+    AMD --> L1["Shared layer blob"]
+    AMD --> L2["AMD64 layer blob"]
+    ARM --> C2["ARM64 Config"]
     ARM --> L1
-    ARM --> L3["Layer blob ARM64"]
-    SB["SBOM / chữ ký / attestation"] -.->|"Quan hệ artifact/referrer tùy registry"| IDX
+    ARM --> L3["ARM64 layer blob"]
+    SB["SBOM / signature / attestation"] -.->|"Artifact/referrer relationship per registry"| IDX
 ```
 
-Sơ đồ chỉ thể hiện một khả năng. Hai tag `1.4.2` và `stable` có thể cùng trỏ tới **một index digest**; image AMD64 và ARM64 có manifest riêng; một số layer giống nội dung có thể dùng chung digest.
+The diagram shows one possible layout. Both `1.4.2` and `stable` can point to **one index digest**; AMD64 and ARM64 images have separate manifests; layers with identical content can share a digest.
 
-**Xóa tag `stable` không tự tạo ra lệnh xóa layer blob chung**. Nếu `1.4.2` vẫn tham chiếu index, nội dung thuộc đường tham chiếu đó cần tiếp tục khả dụng. Ngược lại, xóa một manifest hoặc index bằng một API có tác động rộng có thể làm nhiều tên hoặc tham chiếu khác không còn dùng được, tùy cách registry quản lý dữ liệu.
+**Deleting tag `stable` does not automatically trigger deletion of shared layer blobs.** If `1.4.2` still references the index, content along that reference path must remain available. Conversely, deleting a manifest or index via a broad-impact API can render multiple other names or references unusable, depending on how the registry manages data.
 
-### 2.2 Một image có nhiều loại digest
+### 2.2 An image has multiple digest types
 
-| Đối tượng | Digest dùng để định danh | Vai trò khi giữ/xóa |
+| Object | Digest identifying it | Role when retaining/deleting |
 | --- | --- | --- |
-| OCI image index / Docker manifest list | Digest của tài liệu index/list | Khóa tập manifest con và metadata của tham chiếu multi-platform |
-| Manifest của một platform | Digest của manifest cụ thể | Trỏ tới config và các layers của platform đó |
-| Image config | Digest của tài liệu config | Mô tả cấu hình và đặc tính image |
-| Layer/blob | Digest của nội dung blob | Dữ liệu filesystem có thể được nhiều manifest chia sẻ |
-| Artifact/SBOM/attestation | Digest của artifact manifest và các blob liên quan | Bằng chứng an ninh/chất lượng có vòng đời liên quan image |
+| OCI image index / Docker manifest list | Digest of the index/list document | Locks the child manifest set and metadata of a multi-platform reference |
+| Single-platform manifest | Digest of that specific manifest | Points to that platform's config and layers |
+| Image config | Digest of the config document | Describes image configuration and properties |
+| Layer/blob | Digest of blob content | Filesystem data that multiple manifests can share |
+| Artifact/SBOM/attestation | Digest of artifact manifest and related blobs | Security/quality evidence whose lifecycle ties to the image |
 
-Digest của **index** không bằng digest của manifest AMD64, cũng không bằng digest của từng layer. Trong một quy trình đa nền tảng, pin digest của manifest AMD64 không thay thế việc pin **index digest** nếu muốn cùng một tham chiếu tự chọn cả AMD64 và ARM64.
+The **index** digest does not equal the AMD64 manifest digest, nor does it equal any individual layer digest. In a multi-platform workflow, pinning the AMD64 manifest digest does not replace pinning the **index digest** if you want a single reference to auto-select both AMD64 and ARM64.
 
-### 2.3 Tag là tên, không phải bản sao đầy đủ
+### 2.3 A tag is a name, not a full copy
 
-Một registry có thể gắn nhiều tag cho cùng manifest hoặc index; vì vậy số lượng tag **không bằng** số lượng bộ layers độc lập.
+A registry can attach many tags to the same manifest or index; thus tag count **does not equal** the number of independent layer sets.
 
-Ví dụ logic:
+Logical example:
 
 ```text
 team/api:1.4.2  ─┐
@@ -75,200 +75,200 @@ team/api:stable ─┼──> sha256:<index-digest>
 team/api:prod   ─┘
 ```
 
-Ở đây, ba tag có thể chỉ đến đúng một artifact. Nếu xóa một tag, hai tag còn lại vẫn trỏ tới artifact. Ngược lại, xóa một **manifest/index theo digest** tại một registry có thể ảnh hưởng tất cả tag liên quan đến digest đó. Không áp dụng giả định “xóa một tag chỉ xóa một bản sao dữ liệu” khi lên kế hoạch lưu trữ.
+Here, three tags can point to a single artifact. Deleting one tag leaves the other two still pointing to the artifact. Conversely, deleting a **manifest/index by digest** in some registries can affect all tags pointing to that digest. Never assume "deleting one tag deletes one copy of the data" when planning storage.
 
-### 2.4 Content-addressable storage và deduplication
+### 2.4 Content-addressable storage and deduplication
 
-Các blobs được định danh bằng digest. Registry có thể tránh lưu nhiều bản trùng nội dung theo các cơ chế chia sẻ/deduplication của sản phẩm, storage backend hoặc phạm vi repository. Hai image khác nhau dùng chung base image có thể tham chiếu các blob giống nhau.
+Blobs are identified by digest. Registries can avoid storing duplicate copies of identical content depending on product deduplication mechanisms, storage backends, or repository scopes. Different images sharing a base image can reference the exact same blobs.
 
-Điều này dẫn đến ba hệ quả:
+This leads to three consequences:
 
-1. **Thêm một tag** cho cùng digest thường không tạo thêm toàn bộ layers.
-2. **Xóa một tag hoặc một manifest** chưa chắc giải phóng layer nếu nơi khác vẫn tham chiếu nội dung đó.
-3. **Dung lượng tính phí** có thể dựa trên logic riêng của dịch vụ, gồm blob storage, retention, replication, soft-delete hoặc snapshot, không đồng nhất số byte hiển thị bởi `docker image ls`.
+1. **Adding another tag** to the same digest usually does not create extra copies of all layers.
+2. **Deleting a tag or manifest** does not necessarily free layers if other objects still reference that content.
+3. **Billed storage** may follow service-specific logic—including blob storage, retention, replication, soft-delete, or snapshots—and will not match the bytes shown by `docker image ls`.
 
-Không mặc định mọi registry có cách chia sẻ blob, cách tính phí hay phạm vi GC giống nhau.
+Never assume every registry shares blobs, bills storage, or scopes GC the same way.
 
-## 3. Xóa tag, xóa manifest và xóa blob: ba hành động khác nhau
+## 3. Deleting tags, deleting manifests, and deleting blobs: three distinct actions
 
-### 3.1 Xóa tag hoặc bỏ liên kết tag (untag)
+### 3.1 Deleting or unlinking a tag (untag)
 
-Ở những registry hỗ trợ xóa từng tag riêng, thao tác này có thể gỡ **tên tham chiếu** khỏi repository. Manifest/index mà tag từng trỏ tới có thể:
+On registries supporting individual tag deletion, this removes a **reference name** from the repository. The manifest/index that the tag pointed to may:
 
-- Vẫn được một tag khác trong cùng repository tham chiếu.
-- Vẫn còn truy cập được theo digest nếu sản phẩm tiếp tục giữ nội dung.
-- Chuyển sang trạng thái không còn tag hoặc bị đánh dấu chờ chính sách dọn.
-- Được áp dụng soft-delete, thời gian chờ hoặc tác vụ GC tùy registry.
+- Still be referenced by another tag in the same repository.
+- Remain accessible by digest if the product retains the content.
+- Become untagged or marked for cleanup policy.
+- Enter soft-delete, a grace period, or a GC queue depending on the registry.
 
-**Không thể khẳng định một quy tắc chung rằng xóa tag luôn giữ hoặc luôn xóa manifest.** Phải đọc tài liệu và kiểm thử hành vi của registry đang dùng: Docker Hub, GitHub Container Registry, GitLab Container Registry, Harbor, Amazon ECR, Azure Container Registry, Google Artifact Registry, Docker Distribution tự vận hành... có các mô hình API, retention và storage lifecycle khác nhau.
+**You cannot assert a universal rule that deleting a tag always keeps or always deletes its manifest.** Read the docs and test the behavior of your actual registry: Docker Hub, GitHub Container Registry, GitLab Container Registry, Harbor, Amazon ECR, Azure Container Registry, Google Artifact Registry, self-hosted Docker Distribution, and others have different API, retention, and storage lifecycle models.
 
-Một thao tác xóa tag thành công chỉ chứng minh hành động trên **reference/tag** theo ngữ nghĩa của dịch vụ đó; chưa chứng minh số byte storage thực tế đã được reclaim.
+A successful tag deletion only confirms an operation on the **reference/tag** under that service's semantics; it does not prove physical storage bytes have been reclaimed.
 
-### 3.2 Xóa manifest hoặc image version
+### 3.2 Deleting a manifest or image version
 
-Một số sản phẩm có thao tác “delete image version”, “delete digest” hoặc “delete manifest”. Tác động có thể rộng hơn xóa một tag:
+Some products provide "delete image version," "delete digest," or "delete manifest" actions. The blast radius can be wider than deleting a single tag:
 
-- Manifest bị xóa có thể là mục tiêu của **nhiều tag**.
-- Nếu xóa **index đa nền tảng**, tham chiếu multi-platform có thể ngừng phân giải dù một số manifest con/blob còn tồn tại.
-- Nếu xóa một manifest con, index hiện còn tham chiếu digest đó có thể trở nên **không đầy đủ hoặc không pull được** trên platform tương ứng.
-- Nếu artifact bị xóa còn là mục tiêu của chữ ký/SBOM/attestation, dữ liệu bằng chứng có thể bị mồ côi hoặc bị dọn theo chính sách sản phẩm.
+- The deleted manifest may be the target of **multiple tags**.
+- Deleting a **multi-platform index** can break multi-platform resolution even if child manifests/blobs still exist.
+- Deleting a child manifest leaves the index referencing that digest **incomplete or unpullable** on the affected platform.
+- If the deleted artifact is the target of signatures/SBOMs/attestations, evidence may become orphaned or cleaned up per product policy.
 
-Nhiều API registry không phân biệt rõ trong UI giữa “xóa tag” và “xóa version/digest”. Trước khi nhấn Delete phải xác định **đối tượng xóa thực tế**, không chỉ dựa trên nhãn nút bấm.
+Many registry UIs do not clearly distinguish "delete tag" from "delete version/digest." Before clicking Delete, determine the **actual object being deleted**, not just the button label.
 
-### 3.3 Xóa blob và thu hồi storage
+### 3.3 Deleting blobs and reclaiming storage
 
-Blob/layer có thể vẫn tồn tại khi đã không còn manifest đang được giữ tham chiếu đến nó. Việc thu hồi những blob không còn được dùng thường cần cơ chế **garbage collection**, lifecycle task hoặc quy trình dọn storage của registry.
+Blobs/layers can remain even after no retained manifest references them. Reclaiming unused blobs generally requires **garbage collection**, lifecycle tasks, or registry storage cleanup procedures.
 
-Khái niệm **reachable** thường biểu thị nội dung còn nằm trên một đường tham chiếu được giữ lại (tag, manifest, index, artifact hoặc metadata theo quy tắc sản phẩm); **unreferenced** là nội dung không còn thuộc tập cần giữ theo cách registry xác định.
+**Reachable** generally refers to content still along a retained reference path (tag, manifest, index, artifact, or metadata per product rules); **unreferenced** means content no longer within the retained set as defined by the registry.
 
-Chỉ có registry/backend mới có đủ thông tin để quyết định blob nào được thu hồi an toàn. Không tự xóa file trong storage backend bằng lệnh filesystem khi chưa theo đúng quy trình hỗ trợ của sản phẩm: có thể làm hỏng registry, phá image khác đang chia sẻ blob hoặc lệch trạng thái metadata.
+Only the registry/backend has complete visibility to decide which blobs are safe to reclaim. Never manually delete files directly in the storage backend via filesystem commands outside the product's supported procedure: doing so can corrupt the registry, break other images sharing blobs, or desynchronize metadata.
 
-### 3.4 Vì sao một lệnh `docker image rm` không xóa registry?
+### 3.4 Why doesn't `docker image rm` delete from the registry?
 
 ```bash
 docker image rm my-app:old
 ```
 
-Lệnh trên tác động đến **image store ở Docker Engine mà CLI đang kết nối**. Nó không gửi yêu cầu xóa tag `my-app:old` trên registry từ xa chỉ vì image có nguồn gốc từ registry đó.
+This command affects the **image store in the Docker Engine connected to the CLI**. It does not send a request to delete `my-app:old` from a remote registry simply because the image originated there.
 
-Phân biệt:
+Distinguish:
 
-| Thao tác | Nơi bị ảnh hưởng | Điều không tự xảy ra |
+| Operation | What is affected | What does NOT happen automatically |
 | --- | --- | --- |
-| `docker image rm ...` | Image/tag/metadata ở Docker Engine local hoặc Engine remote theo context | Không xóa tag/manifest trên registry từ xa |
-| `docker system prune` | Nhiều đối tượng không dùng ở Engine đích, theo tùy chọn | Không là cơ chế retention của registry; có nguy cơ ảnh hưởng workload/cache |
-| Xóa tag qua giao diện/API registry | Tên tham chiếu ở registry, theo ngữ nghĩa sản phẩm | Không chắc xóa blob hay giảm storage ngay |
-| Xóa digest/version trên registry | Manifest/index và quan hệ liên quan theo API sản phẩm | Không bảo đảm chỉ ảnh hưởng một tag |
-| Registry GC | Blob/artifact không còn được giữ theo graph/chính sách registry | Không phải lệnh dọn container đang chạy trên host |
+| `docker image rm ...` | Images/tags/metadata in the local or context-selected remote Engine | Does not delete tags/manifests in a remote registry |
+| `docker system prune` | Various unused objects on the target Engine, per flags | Not a registry retention tool; risks deleting active workload/cache data |
+| Delete tag via registry UI/API | Reference name on the registry, per product semantics | May not immediately delete blobs or shrink storage |
+| Delete digest/version on registry | Manifest/index and related links per product API | Not guaranteed to affect only a single tag |
+| Registry GC | Blobs/artifacts no longer kept per registry graph/policy | Not a command to clean running containers on hosts |
 
-Nếu CLI đang dùng Docker context từ xa, `docker image rm` ảnh hưởng **Engine từ xa**, chứ không mặc nhiên là laptop. Cần kiểm tra `docker context show` trước khi thao tác.
+If the CLI uses a remote Docker context, `docker image rm` affects the **remote Engine**, not necessarily your laptop. Always run `docker context show` before acting.
 
-## 4. Khi nào xóa tag thật sự giải phóng dung lượng?
+## 4. When does deleting a tag actually free storage?
 
-Hãy xem ba trường hợp:
+Consider three cases:
 
-### Trường hợp A — Hai tag cùng một digest
+### Case A — Two tags sharing one digest
 
 ```text
 api:1.4.2  ─┐
 api:stable ──┴──> manifest/index A --> blobs B, C, D
 ```
 
-Xóa `api:stable` thường không giúp reclaim các blob B, C, D vì `api:1.4.2` vẫn cần manifest/index A. Việc giảm số tag có thể cải thiện quản lý tên nhưng không nhất thiết giảm bytes.
+Deleting `api:stable` usually does not reclaim blobs B, C, and D because `api:1.4.2` still needs manifest/index A. Reducing tag counts cleans up naming but does not necessarily free bytes.
 
-### Trường hợp B — Tag cuối của một version bị gỡ
+### Case B — Last tag of an older version removed
 
 ```text
 api:old --> manifest/index X --> blobs P, Q, R
 api:new --> manifest/index Y --> blobs P, Q, S
 ```
 
-Giả sử không còn tag/digest/metadata nào phải giữ X theo chính sách registry. Sau khi X bị loại khỏi tập giữ lại và GC thực thi, blob R **có thể** được reclaim; blob P và Q **cần giữ** vì image mới vẫn tham chiếu.
+Suppose no remaining tag/digest/metadata requires keeping X under registry policy. Once X is excluded from the retained set and GC runs, blob R **can** be reclaimed; blobs P and Q **must be kept** because the new image still references them.
 
-Do đó, mức dung lượng thu hồi không bằng kích thước toàn bộ image `api:old`. Nó phụ thuộc **phần nội dung không còn được tham chiếu**, chính sách GC và cơ chế lưu trữ.
+Thus, reclaimed space does not equal the full apparent size of `api:old`. It depends on **newly unreferenced content**, GC policy, and the storage mechanism.
 
-### Trường hợp C — Image không còn tag nhưng deployment pin digest
+### Case C — Image untagged, yet deployment pins digest
 
 ```text
-Deployment: api@sha256:<digest-cu>
-Tag api:old --> digest-cu
+Deployment: api@sha256:<old-digest>
+Tag api:old --> old-digest
 ```
 
-Nếu hệ thống đang triển khai bằng digest, gỡ tag `api:old` có thể không làm container đang chạy dừng lại. Tuy nhiên, một node mới hoặc đợt scale-out sau này cần **pull theo digest**; registry có thể cho phép hoặc từ chối tùy manifest còn được giữ.
+If deployments pin digests, removing `api:old` might not stop running containers. However, a new node or future scale-out event needs to **pull by digest**; the registry may allow or deny this depending on whether the manifest was kept.
 
-**Lưu ý đặc biệt:** “image đang chạy vẫn hoạt động sau khi xóa tag” không chứng minh rollback, disaster recovery hoặc tạo instance mới sẽ thành công. Content đã được tải về node hiện tại có thể còn ở local store trong khi registry không còn artifact cần pull.
+**Special note:** "Running containers kept working after deleting the tag" does not prove rollback, disaster recovery, or scaling new instances will succeed. Existing nodes may hold content in local caches while the registry no longer has the artifact to pull.
 
-## 5. Registry garbage collection: tại sao dung lượng không giảm ngay?
+## 5. Registry garbage collection: why doesn't space drop immediately?
 
-Một hệ thống registry thường cần xác định tập nội dung còn được giữ, sau đó thu hồi dữ liệu không còn sử dụng. Cơ chế thực tế có thể là **mark-and-sweep**, asynchronous cleanup, background jobs, lifecycle service hoặc cách dọn riêng của nhà cung cấp.
+A registry typically needs to determine the retained content set and then reclaim unused data. Actual implementations include **mark-and-sweep**, asynchronous cleanup, background jobs, lifecycle services, or provider-specific sweeps.
 
 ```mermaid
 flowchart LR
-    RET["Retention chọn candidate"] --> GUARD["Kiểm tra protected references"]
-    GUARD --> DEL["Untag / delete version theo API được hỗ trợ"]
-    DEL --> WAIT["Soft delete, grace period hoặc lịch GC"]
-    WAIT --> MARK["Registry xác định blob còn được giữ"]
-    MARK --> SWEEP["Reclaim nội dung đủ điều kiện"]
-    SWEEP --> MET["Đo bytes thực tế và khả năng pull"]
+    RET["Retention selects candidates"] --> GUARD["Check protected references"]
+    GUARD --> DEL["Untag / delete version via supported API"]
+    DEL --> WAIT["Soft delete, grace period, or GC schedule"]
+    WAIT --> MARK["Registry marks retained blobs"]
+    MARK --> SWEEP["Reclaim eligible content"]
+    SWEEP --> MET["Measure actual bytes and pullability"]
 ```
 
-### 5.1 Các lý do storage chưa giảm
+### 5.1 Reasons storage has not decreased yet
 
-- **Tag khác còn trỏ cùng digest**: chưa có nội dung nào thực sự không còn tham chiếu.
-- **Các image khác chia sẻ layer**: base image và thư viện chung vẫn cần blobs đó.
-- **Registry trì hoãn GC**: thao tác xóa chỉ đánh dấu trạng thái chờ dọn.
-- **Soft-delete hoặc retention window**: dữ liệu còn được giữ để khôi phục theo chính sách.
-- **Artifacts/attestations/caches**: manifest hoặc blob liên quan vẫn được một đối tượng khác tham chiếu.
-- **Replication, backup, snapshot hoặc chính sách backend**: dữ liệu chưa được thu hồi ở tất cả các bản sao hoặc đang tính vào billing.
-- **Bộ nhớ đệm/độ trễ thống kê**: dashboard dung lượng không cập nhật tức thì.
-- **Quota/cách tính dung lượng khác nhau**: logical size, physical used bytes và billable bytes có thể khác.
+- **Another tag points to the same digest**: no content is actually unreferenced yet.
+- **Other images share layers**: base images and common libraries still need those blobs.
+- **Registry defers GC**: deletion only marks items pending cleanup.
+- **Soft-delete or retention window**: data is kept for recovery per policy.
+- **Artifacts/attestations/caches**: related manifests or blobs are still referenced by another object.
+- **Replication, backups, snapshots, or backend policies**: data has not been reclaimed across all replicas or remains counted in billing.
+- **Caching / metric lag**: storage dashboards do not update instantaneously.
+- **Different quota/size definitions**: logical size, physical used bytes, and billable bytes can differ.
 
-Không được kết luận GC hỏng chỉ vì xóa tag xong mà biểu đồ chưa giảm trong vài phút.
+Never conclude GC is broken merely because a chart hasn't dropped minutes after deleting tags.
 
-### 5.2 Registry tự vận hành và registry được quản lý
+### 5.2 Self-hosted vs. managed registries
 
-Với registry tự vận hành dựa trên Docker Distribution, việc xóa manifest và chạy garbage collection có các yêu cầu riêng về cấu hình, quyền và tính nhất quán. Một số chế độ dọn truyền thống yêu cầu **ngăn ghi mới hoặc vận hành ở trạng thái bảo trì/read-only** trong lúc GC để tránh dữ liệu mới bị xóa nhầm. Có phiên bản/cấu hình hỗ trợ các chiến lược khác.
+With self-hosted registries based on Docker Distribution, deleting manifests and running garbage collection have specific configuration, permission, and consistency requirements. Some traditional GC modes require **blocking new writes or operating in maintenance/read-only mode** during GC to prevent newly pushed data from being deleted by mistake. Other versions/configs support different strategies.
 
-Với dịch vụ managed registry, nhà cung cấp thường tự quản lý GC, API xóa, lịch soft-delete và thống kê dung lượng; người dùng **không có quyền** chạy lệnh GC trực tiếp lên backend.
+With managed registry services, the provider usually handles GC, deletion APIs, soft-delete schedules, and storage metrics; users **cannot** run GC commands directly on the backend.
 
-**Quy tắc vận hành:** không sao chép một lệnh GC từ hướng dẫn của registry khác rồi chạy trên production. Hãy kiểm tra **sản phẩm, phiên bản, storage backend, replication, backup, chế độ đọc/ghi và hướng dẫn chính thức** trước khi thực hiện.
+**Operational rule:** never copy a GC command from another registry's guide and run it on production. Verify **exact product, version, storage backend, replication, backups, read/write mode, and official documentation** first.
 
-### 5.3 Số đo dung lượng nào đáng tin?
+### 5.3 Which storage metrics can be trusted?
 
-| Số đo | Nói lên điều gì | Không khẳng định |
+| Metric | What it tells you | What it does NOT prove |
 | --- | --- | --- |
-| Số tag trong repository | Bao nhiêu tên tham chiếu đang được quản lý | Tổng bytes lưu trữ thực |
-| Số manifest/version | Bao nhiêu artifact records hoặc manifest versions | Số blob duy nhất |
-| Tổng size hiển thị theo image | Dung lượng logic của các manifest/layer ở góc nhìn công cụ | Bytes vật lý sau dedup/GC |
-| Registry used storage | Dung lượng lưu trữ theo chỉ số provider/backend | Tổng dung lượng tính phí khi có snapshot/replica |
-| Billable storage | Số liệu dùng cho tính phí theo nhà cung cấp | Quy mô dữ liệu hiện có theo mỗi node triển khai |
-| Kết quả pull theo digest | Artifact vẫn truy xuất được hay không | Khả năng registry có thể khôi phục mọi phiên bản cũ |
+| Tag count in repository | How many reference names are managed | Total actual stored bytes |
+| Manifest/version count | How many artifact records or manifest versions exist | Unique blob count |
+| Sum of image sizes displayed | Logical size of manifests/layers from a tooling view | Physical bytes after dedup/GC |
+| Registry used storage | Stored capacity per provider/backend metrics | Total billable storage when snapshots/replicas exist |
+| Billable storage | Metric used for provider billing | Actual availability on deployment nodes |
+| Digest pull test | Whether the artifact remains retrievable | Whether the registry can restore any older version |
 
-Để đánh giá hiệu quả retention, ghi số liệu **trước/sau theo cửa sổ đủ dài**, đồng thời xác minh các digest cần bảo vệ vẫn pull được.
+To evaluate retention effectiveness, record metrics **before and after across a sufficiently long window**, while verifying protected digests remain pullable.
 
-## 6. Xây chính sách lưu giữ theo mục tiêu vận hành
+## 6. Designing retention policies around operational goals
 
-Retention policy là tập các quy tắc xác định **artifact nào phải giữ, artifact nào có thể loại và khi nào được thực hiện**. Quy tắc tốt cần rõ môi trường và rủi ro; không đơn giản là “xóa mọi tag quá 30 ngày”.
+A retention policy is a set of rules defining **which artifacts must be kept, which can be removed, and when execution occurs**. Good rules reflect environment and risk—not simply "delete every tag older than 30 days."
 
-Các mục tiêu thường có:
+Typical goals:
 
-- Kiểm soát chi phí storage và số lượng artifact do CI sinh.
-- Giữ đủ phiên bản để rollback khi triển khai lỗi.
-- Đảm bảo bản production/staging đang dùng có thể được pull lại khi node thay thế hoặc scale out.
-- Bảo tồn evidence phục vụ incident response, provenance, SBOM, chữ ký, kiểm toán và tuân thủ.
-- Loại artifact thử nghiệm bị bỏ quên hoặc hết vòng đời.
-- Tránh ghi đè/xóa nhầm tag phát hành quan trọng.
+- Control storage costs and the volume of CI-generated artifacts.
+- Keep enough versions to roll back failed deployments.
+- Ensure active production/staging images remain pullable when replacing nodes or scaling out.
+- Preserve evidence for incident response, provenance, SBOMs, signatures, audits, and compliance.
+- Remove abandoned or expired experimental artifacts.
+- Prevent overwriting or accidentally deleting critical release tags.
 
-### 6.1 Ma trận retention minh họa
+### 6.1 Illustrative retention matrix
 
-Đây là **ví dụ chính sách tham khảo**, không phải thời hạn chuẩn chung bắt buộc:
+These are **reference example policies**, not mandatory universal timeframes:
 
-| Nhóm artifact | Quy tắc minh họa | Điều kiện bảo vệ |
+| Artifact group | Illustrative rule | Protection conditions |
 | --- | --- | --- |
-| PR/feature branch | Xem xét xóa sau 7–14 ngày hoặc sau khi PR đóng | Giữ nếu còn được dùng bởi test/incident hoặc được đánh dấu ngoại lệ |
-| Development CI | Giữ 20–50 bản gần nhất, kèm TTL theo nhu cầu | Không xóa digest đang chạy ở dev cần tái tạo |
-| Integration/staging | Giữ 30–90 ngày hoặc đủ các đợt kiểm thử gần đây | Bảo vệ bản đang kiểm thử và candidate chờ promote |
-| Production releases | Giữ ít nhất các bản đang chạy và tập rollback đã quy định | Bảo vệ release được phê duyệt, digest đang deploy và bằng chứng liên quan |
-| Security/incident snapshot | Giữ tới khi hoàn tất điều tra hoặc hết yêu cầu pháp lý | Legal hold, audit và chủ sở hữu xác nhận |
-| Base image nội bộ | Dựa trên hỗ trợ/upstream và dependency của các image con | Không dọn bản nền còn cần cho tái lập/rollback theo chính sách |
-| Build cache artifact | TTL/ngưỡng dung lượng riêng cho cache | Phân biệt cache với image phát hành và kiểm soát quyền |
+| PR/feature branches | Consider deleting 7–14 days after creation or after PR closes | Keep if still used by tests/incidents or flagged as exempt |
+| Development CI | Keep latest 20–50 builds, plus TTL as needed | Do not delete digests running in dev that need reproduction |
+| Integration/staging | Keep 30–90 days or enough recent test cycles | Protect builds under test and candidates awaiting promotion |
+| Production releases | Keep at least running builds plus defined rollback set | Protect approved releases, deployed digests, and related evidence |
+| Security/incident snapshots | Keep until investigation closes or legal hold ends | Legal hold, audit, and owner sign-off |
+| Internal base images | Based on support lifecycle/upstream and child image dependencies | Do not prune bases still needed for rebuilds/rollbacks per policy |
+| Build cache artifacts | Separate TTL/size thresholds for cache | Separate cache from release images and enforce access controls |
 
-Các con số cần được xác định bằng **RTO/RPO, nhu cầu rollback, tốc độ phát hành, dung lượng, ràng buộc pháp lý và độ tin cậy của nguồn upstream**. Không coi 7 hay 30 ngày là quy tắc bảo mật mặc định đúng cho mọi tổ chức.
+Numbers must be derived from **RTO/RPO, rollback needs, release velocity, storage capacity, legal constraints, and upstream reliability**. Never treat 7 or 30 days as a universally correct security default.
 
-### 6.2 Quy tắc giữ theo số lượng và thời gian
+### 6.2 Count-based and age-based rules
 
-Hai kiểu quy tắc phổ biến:
+Two common rule types:
 
-- **Keep last N:** giữ N phiên bản mới nhất theo tiêu chí thứ tự do registry hỗ trợ.
-- **Expire older than X:** đưa vào diện xét dọn các artifact vượt quá một mốc tuổi.
+- **Keep last N:** retain the N newest versions by an ordering criterion supported by the registry.
+- **Expire older than X:** mark artifacts exceeding an age threshold for cleanup evaluation.
 
-Phải định nghĩa rõ “mới nhất” dựa trên timestamp nào: thời điểm push, thời điểm manifest được tạo, thời điểm tag được cập nhật, lần pull gần nhất hoặc dấu thời gian riêng của pipeline. **Last pulled** không phải thước đo đáng tin độc lập cho trạng thái sử dụng, bởi cache node, cơ chế pull policy và thiếu log có thể làm dữ liệu sai lệch.
+Clearly define what "newest" is based on: push timestamp, manifest creation time, tag update time, last pull time, or pipeline metadata timestamps. **Last pulled** is not a reliable standalone indicator of active use, because node caches, pull policies, and missing logs skew that data.
 
-Một image production ít được pull trong nhiều tháng **vẫn có thể cực kỳ quan trọng** cho khôi phục sau thảm họa. Không xóa chỉ vì ít pull.
+A production image rarely pulled for months **can still be critical** for disaster recovery. Never delete solely because of low pull counts.
 
-### 6.3 Bảo vệ bằng nhãn, tag và danh sách digest
+### 6.3 Protecting via labels, tags, and digest allowlists
 
-Có thể tổ chức tên image theo mục đích, ví dụ:
+Image names can be organized by purpose, for example:
 
 ```text
 team/api:pr-381-a91e2b4
@@ -278,47 +278,47 @@ team/api:staging
 team/api:stable
 ```
 
-- Tag PR/commit dễ nhận diện artifact ngắn hạn, nhưng chính sách cần xác minh PR/commit có còn tham chiếu active hay không.
-- Tag `release-*` có thể được bảo vệ, tốt nhất đi cùng chính sách immutable tag và release record.
-- Tag `staging`/`stable` thường là con trỏ di động. Chúng giúp người dùng tham chiếu thuận tiện nhưng không thay bản ghi digest bất biến.
-- Một **allowlist digest** dựa trên deployment đang chạy, release được phê duyệt và rollback set thường đáng tin hơn việc chỉ xem regex tên tag.
+- PR/commit tags easily identify short-lived artifacts, though policies must verify whether the PR/commit is still actively referenced.
+- `release-*` tags can be protected, ideally paired with immutable tag policies and release records.
+- `staging`/`stable` tags are usually moving pointers. They give humans convenient references yet do not replace immutable digest records.
+- A **digest allowlist** built from running deployments, approved releases, and the rollback set is generally more trustworthy than tag-name regexes alone.
 
-**Không dùng regex đơn giản làm lớp bảo vệ duy nhất**. Một digest production có thể không mang tag `prod-*` trong registry sau khi promote hoặc deploy theo digest.
+**Never rely on a simple regex as your sole protection layer.** A production digest might not carry a `prod-*` tag in the registry after promotion or digest-based deployment.
 
-## 7. Xác định image nào đang được dùng trước khi xóa
+## 7. Identifying actively used images before deletion
 
-### 7.1 Image đang chạy không đồng nghĩa image còn tag
+### 7.1 A running image does not mean its tag still exists
 
-Khi container đã tạo, Docker Engine giữ dữ liệu image cần cho container chạy. Việc registry xóa tag không yêu cầu container đang chạy lập tức dừng. Nhưng các tình huống sau có thể cần pull lại từ registry:
+Once a container is created, Docker Engine keeps the image data needed for that container to run. Deleting a tag in the registry does not cause running containers to stop immediately. However, these situations require re-pulling from the registry:
 
-1. Node mới tham gia cluster hoặc một replica mới được tạo.
-2. Workload bị reschedule từ node A sang node B.
-3. Một node bị xóa cache/image store do vận hành hoặc bị mất disk.
-4. Rollback cần tạo lại phiên bản cũ.
-5. Disaster recovery cần dựng lại hạ tầng từ định nghĩa triển khai.
-6. Image đang pin digest được pull lại để verify/chạy scan.
+1. A new node joins the cluster or a new replica is scheduled.
+2. A workload is rescheduled from node A to node B.
+3. A node's cache/image store is cleared during maintenance or disk loss.
+4. A rollback needs to recreate an earlier version.
+5. Disaster recovery rebuilds infrastructure from deployment specs.
+6. A digest-pinned image is re-pulled to verify or scan.
 
-Vì vậy, **đang chạy** chỉ là một phần của điều kiện giữ. Cần biết **artifact có thể tái phân phối** cho tất cả trường hợp phục hồi đã cam kết.
+Hence, **currently running** is only part of the retention criteria. You must ensure **artifacts remain redistributable** across all committed recovery scenarios.
 
-### 7.2 Thu thập danh sách cần giữ
+### 7.2 Gathering the protected inventory
 
-Nguồn dữ liệu nên kết hợp:
+Data sources to combine:
 
-| Nguồn | Thông tin quan trọng | Giới hạn |
+| Source | Important info | Limitation |
 | --- | --- | --- |
-| Deployment manifests / Compose | Image reference được định nghĩa cho service | Tag có thể đã thay đổi nội dung từ lúc deploy |
-| Docker Engine inspect | Image ID và thông tin runtime trên từng host | Image ID/config digest không phải lúc nào trùng manifest digest registry |
-| Registry/API metadata | Tag hiện trỏ digest nào, repository, manifest/index và trạng thái | Không biết mọi nơi artifact đang được sử dụng |
-| CI/CD release records | Commit, build outputs, index digest, các stage đã phê duyệt | Cần bảo đảm ghi nhận chính xác và không bị ghi đè |
-| Inventory đa node/cluster | Phiên bản thực sự đang chạy và các digest pinned | Không bao quát tất cả rollback artifact |
-| Incident/Compliance inventory | Những artifact có legal hold hoặc cần chứng cứ | Có thể được quản lý ngoài pipeline |
-| Security attestations/signatures | Bằng chứng gắn với image digest | Phải xác minh liên hệ digest và chính sách lưu giữ |
+| Deployment manifests / Compose | Image references configured for services | Tags may have changed content since deployment |
+| Docker Engine inspect | Image IDs and runtime info on each host | Image ID/config digest does not always equal registry manifest digest |
+| Registry/API metadata | Which digest tags currently point to, repo, manifest/index, status | Unaware of everywhere the artifact is used |
+| CI/CD release records | Commits, build outputs, index digests, approved stages | Must be recorded accurately and protected from overwrites |
+| Multi-node/cluster inventory | Actually running versions and pinned digests | Does not cover all rollback artifacts |
+| Incident/Compliance inventory | Artifacts under legal hold or needed as evidence | Often managed outside pipelines |
+| Security attestations/signatures | Evidence bound to image digests | Must verify digest linkage and retention policy |
 
-Không lấy `docker image inspect .Id` trên một host rồi mặc định đó là **registry manifest/index digest**. Image ID của Docker thường liên quan image configuration, trong khi `RepoDigests` hoặc kết quả inspect registry cung cấp góc nhìn khác. Để xây allowlist, dùng **registry digest** từ quá trình push/promotion hoặc truy vấn registry.
+Never take `docker image inspect .Id` on a host and assume it is the **registry manifest/index digest**. Docker Image IDs usually reflect image configuration, whereas `RepoDigests` or registry inspection provides the registry perspective. To build an allowlist, use **registry digests** from push/promotion records or registry queries.
 
-### 7.3 Multi-platform cần bảo vệ đúng cấp index
+### 7.3 Multi-platform requires protection at the index level
 
-Trong release AMD64 + ARM64:
+In an AMD64 + ARM64 release:
 
 ```text
 team/api:1.4.2
@@ -327,89 +327,89 @@ team/api:1.4.2
       -> arm64 manifest digest B
 ```
 
-Nếu cần giữ bản phát hành cho cả hai nền tảng, hãy bảo vệ **index I và các artifact reachable cần thiết**, không chỉ một manifest AMD64. Xóa nhầm B có thể làm node ARM64 không thể pull, dù CI trên AMD64 vẫn chạy bình thường.
+To retain the release for both platforms, protect **index I and all required reachable artifacts**, not only the AMD64 manifest. Accidentally deleting B can break pulls on ARM64 nodes while AMD64 CI continues passing.
 
-Khi index có SBOM/provenance/attestation descriptors hoặc các artifact tham chiếu ngoài graph chính, cần kiểm tra và bảo vệ chúng theo mô hình registry/sản phẩm đang dùng.
+When an index includes SBOM/provenance/attestation descriptors or external referrer artifacts, inspect and protect them according to your registry/product model.
 
-## 8. Thiết kế guardrails để không xóa nhầm
+## 8. Designing guardrails to prevent accidental deletion
 
-Một quy trình dọn image an toàn nên có nhiều lớp bảo vệ:
+A safe image cleanup workflow should layer multiple safeguards:
 
-1. **Inventory:** liệt kê repository, tags, manifests/digests, platforms, kích thước và trạng thái quản lý.
-2. **Protected set:** xác định digest của các bản đang chạy, bản rollback, bản đã phê duyệt và artifact có hold.
-3. **Candidate selection:** tìm artifact quá tuổi/vượt số lượng **sau khi loại protected set**, không chỉ dùng pattern tag.
-4. **Dependency graph:** kiểm tra tag khác cùng digest, multi-platform index, chữ ký, SBOM, OCI referrers và artifact liên quan.
-5. **Dry-run/report:** tạo bảng đề xuất xóa kèm lý do, digest, số tag và người duyệt; không xóa ở lần chạy thử.
-6. **Grace period:** thông báo/đánh dấu ứng viên trước khi xóa, cho phép nhóm sở hữu giữ lại hoặc khiếu nại.
-7. **Approval:** yêu cầu phê duyệt cho production, shared base hoặc dữ liệu bị ràng buộc.
-8. **Delete qua API được hỗ trợ:** thực hiện đúng phạm vi (tag hoặc manifest) với quyền tối thiểu.
-9. **Verify:** xác nhận các digest được bảo vệ vẫn truy xuất được từ registry và triển khai mới/rollback thử được.
-10. **GC/metrics:** chờ backend hoàn tất thu hồi theo chính sách, so logical/physical/billable storage.
-11. **Audit:** lưu người/yêu cầu/phê duyệt, candidate set, thao tác và kết quả, kể cả các lỗi một phần.
+1. **Inventory:** enumerate repositories, tags, manifests/digests, platforms, sizes, and management state.
+2. **Protected set:** identify digests of running deployments, rollback targets, approved releases, and held artifacts.
+3. **Candidate selection:** find expired/excess artifacts **only after excluding the protected set**, not by tag pattern alone.
+4. **Dependency graph:** check other tags sharing the digest, multi-platform indexes, signatures, SBOMs, OCI referrers, and linked artifacts.
+5. **Dry-run/report:** generate a proposed deletion list with reasons, digests, tag counts, and owners; delete nothing on dry runs.
+6. **Grace period:** notify/mark candidates before deletion so owning teams can retain or contest items.
+7. **Approval:** require sign-off for production, shared bases, or regulated data.
+8. **Delete via supported API:** act at the exact scope (tag or manifest) with least privilege.
+9. **Verify:** confirm protected digests remain retrievable from the registry and new deploys/rollbacks succeed.
+10. **GC/metrics:** wait for backend reclamation per schedule; compare logical, physical, and billable storage.
+11. **Audit:** record requester/approver, candidate set, actions, and outcomes, including partial failures.
 
-Đây là một chuỗi nghiệp vụ, không yêu cầu viết script trực tiếp sửa storage backend. Khi registry có retention engine, hãy ánh xạ guardrails này vào khả năng thực tế của sản phẩm và đặt báo cáo xem trước.
+This is a business workflow, not an invitation to write scripts directly modifying storage backends. When a registry provides a native retention engine, map these guardrails onto the product's actual capabilities and require preview reports.
 
-### 8.1 Đừng dùng `latest` hay thứ tự tag để suy ra an toàn
+### 8.1 Do not infer safety from `latest` or tag ordering
 
-Tag `latest` chỉ là một tên tham chiếu, không đảm bảo mới nhất hoặc đủ an toàn để rollback. Ngược lại, bản rollback ổn định có thể có tag `release-1.2.0` rất cũ nhưng vẫn phải giữ theo yêu cầu RTO.
+`latest` is merely a reference name—never guaranteed to be the newest or safe to roll back to. Conversely, a stable rollback build might carry a very old `release-1.2.0` tag that must still be kept to meet RTO.
 
-Một policy chỉ giữ 10 tag mới nhất có thể xóa cả phiên bản duy nhất đã vượt kiểm thử nghiêm ngặt trong khi 10 bản mới là build thử nghiệm. Nên tách lớp artifact theo trạng thái phê duyệt và mục đích sử dụng.
+A policy keeping only the 10 most recent tags could wipe out the single rigorously tested release while keeping 10 experimental builds. Classify artifacts by approval state and purpose.
 
-### 8.2 Tag immutability và ngăn ghi đè
+### 8.2 Tag immutability and preventing overwrites
 
-Trong registry hỗ trợ immutable tags, có thể cấm cập nhật tên `release-1.4.2` sau khi phát hành. Cách này giảm nguy cơ tag trôi đến digest khác và giúp truy vết tốt hơn.
+In registries supporting immutable tags, you can prohibit updating `release-1.4.2` once published. This reduces tag drift to other digests and improves traceability.
 
-Tuy nhiên:
+However:
 
-- **Immutable tag** không tự bảo đảm tag không bị xóa bởi tài khoản có quyền phù hợp, trừ khi sản phẩm cung cấp chính sách chặn xóa rõ ràng.
-- Tag bất biến vẫn có thể trỏ đến image có lỗ hổng hoặc bản phát hành lỗi.
-- Có thể cần quyền quản trị khẩn cấp để thu hồi image độc hại; phải định nghĩa quy trình đặc biệt có audit.
-- Tag `stable` được thiết kế di động không nên trộn cùng chính sách bất biến dành cho tag phiên bản.
+- **Immutable tags** do not automatically prevent tag deletion by accounts with sufficient rights, unless the product offers an explicit delete-lock policy.
+- An immutable tag can still point to a vulnerable image or faulty release.
+- Emergency administrative rights may be needed to yank a malicious image; define an exceptional audited process for this.
+- Moving tags like `stable` should not be mixed under immutability rules meant for versioned tags.
 
-## 9. Retention của image đa kiến trúc và artifact bảo mật
+## 9. Retention for multi-architecture images and security artifacts
 
-### 9.1 Index, manifest con và blob chia sẻ
+### 9.1 Indexes, child manifests, and shared blobs
 
-Một tag đa nền tảng có thể trỏ index được dùng chung bởi nhiều tag. Khi xóa tag đó, phải cân nhắc:
+A multi-platform tag may point to an index shared across multiple tags. Before deleting that tag, consider:
 
-- Có tag khác còn trỏ index không?
-- Index còn dùng bởi deployment pin digest hoặc rollback record không?
-- Manifest AMD64/ARM64 còn được index khác tham chiếu không?
-- Layer chung có được những image khác sử dụng không?
-- Image store và registry còn cung cấp đúng platform sau thao tác dọn không?
+- Do other tags still point to the index?
+- Is the index referenced by digest-pinned deployments or rollback records?
+- Are the AMD64/ARM64 manifests referenced by another index?
+- Are shared layers used by other images?
+- Will the image store and registry still serve every required platform after cleanup?
 
-Không định nghĩa GC theo cách “xóa một layer nếu không thấy tag trực tiếp mang tên nó”. Layer không mang tag theo cách đó; phải dựa trên manifest/index graph và quy tắc giữ hợp lệ.
+Never define GC as "delete a layer if no tag directly carries its name." Layers do not carry tags that way; cleanup must traverse the manifest/index graph and valid retention rules.
 
-### 9.2 Chữ ký, SBOM và OCI referrers
+### 9.2 Signatures, SBOMs, and OCI referrers
 
-Trong pipeline bảo mật chuỗi cung ứng, image có thể đi kèm:
+In supply chain security pipelines, images may be accompanied by:
 
-- **SBOM** mô tả package/dependency dùng để kiểm tra thành phần phần mềm.
-- **Signature** chứng minh artifact/digest được ký bởi danh tính hoặc khóa theo chính sách.
-- **Provenance/attestation** ghi nguồn, builder và thông tin quá trình phát hành.
-- **Scan report** cùng lịch sử kết quả đánh giá.
-- **OCI referrers** hoặc cơ chế lưu trữ artifact riêng liên kết evidence với digest.
+- **SBOMs** listing packages/dependencies for component tracking.
+- **Signatures** proving an artifact/digest was signed by a policy-approved identity or key.
+- **Provenance/attestations** recording source, builder, and release process details.
+- **Scan reports** and evaluation history.
+- **OCI referrers** or separate artifact stores linking evidence to digests.
 
-Những artifact này có **vòng đời lưu giữ liên quan nhưng không phải lúc nào chung ngữ nghĩa xóa**. Một số registry GC có cơ chế hiểu tham chiếu artifact; một số dùng tag hoặc đường dẫn riêng; một số quản lý referrer ở hệ thống khác.
+These artifacts have **related retention lifecycles yet do not always share deletion semantics**. Some registry GC implementations understand artifact references; others use separate tags or paths; others store referrers externally.
 
-Nếu xóa index manifest nhưng vẫn giữ một signature mang subject digest cũ, có thể còn bằng chứng nhưng không còn nội dung image để khôi phục. Ngược lại, GC không cẩn thận có thể xóa bằng chứng dù image vẫn còn. Policy cần **giữ và xóa theo tập liên quan**, được xác minh theo registry/chuỗi công cụ thực tế.
+If you delete an index manifest while keeping a signature targeting the old subject digest, you retain evidence without an image to recover. Conversely, careless GC can delete evidence while the image remains. Policies must **retain and delete as linked sets**, verified against your actual registry/toolchain.
 
-### 9.3 Bảo mật không đồng nghĩa giữ tất cả mãi mãi
+### 9.3 Security does not mean keeping everything forever
 
-Image chứa lỗ hổng nghiêm trọng hoặc vi phạm policy không nên tiếp tục được phép deploy chỉ vì cần giữ phục vụ điều tra. Có thể **chặn triển khai, thu hồi quyền pull thông thường hoặc cách ly** mà vẫn lưu artifact trong khu vực bằng chứng có kiểm soát nếu cần.
+An image with critical vulnerabilities or policy violations should not remain deployable just because it is needed for investigation. You can **block deployment, revoke normal pull access, or quarantine it** while retaining the artifact in a controlled evidence area if needed.
 
-Tách hai khái niệm:
+Separate two concepts:
 
-- **Khả dụng để triển khai:** ai được phép pull/run image này trong production.
-- **Bắt buộc lưu làm bằng chứng:** có cần bảo quản artifact gốc, scan report và provenance để điều tra hay tuân thủ không.
+- **Deployable availability:** who is allowed to pull/run this image in production.
+- **Evidentiary retention:** whether the original artifact, scan reports, and provenance must be preserved for forensics or compliance.
 
-Một policy bảo mật tốt không buộc “xóa ngay mọi thứ bị cấm” nếu điều đó phá bằng chứng đang được giữ hợp lệ.
+A sound security policy does not force "delete everything banned immediately" if doing so destroys legally held evidence.
 
-## 10. Quy trình kiểm tra an toàn trước khi xóa
+## 10. Safe pre-deletion verification workflow
 
-### 10.1 Chọn đúng Docker Engine và registry
+### 10.1 Select the right Docker Engine and registry
 
-Trước khi làm bất kỳ thao tác nào, xác nhận nơi bạn đang kiểm tra:
+Before acting, confirm what you are inspecting:
 
 ```bash
 docker context show
@@ -417,76 +417,76 @@ docker version
 docker info
 ```
 
-Lệnh `docker context show` cho biết CLI đang chọn Engine nào. Engine này có thể là host từ xa; **nó không xác định quyền hoặc cấu hình retention của registry**. Registry đích phải được xác minh riêng qua URL/repository và hệ thống quản trị.
+`docker context show` indicates which Engine the CLI targets. That Engine may be a remote host; **it does not define the registry's permissions or retention settings**. The target registry must be checked separately via its URL/repository and management plane.
 
-Chỉ thực hiện thao tác xóa trong registry thuộc quyền quản lý và đã có kế hoạch giữ dữ liệu.
+Only perform deletions in registries you are authorized to manage and with a retention plan in place.
 
-### 10.2 Xem manifest/index mà không làm thay đổi registry
+### 10.2 Inspect manifests/indexes without modifying the registry
 
-Khi đã có quyền pull hoặc public repository:
+Given pull permissions or a public repository:
 
 ```bash
 docker buildx imagetools inspect registry.example.com/team/api:1.4.2
 docker buildx imagetools inspect --raw registry.example.com/team/api:1.4.2
 ```
 
-Đây là **tham chiếu minh họa**, không phải registry thật được thiết lập cho bài học. Lệnh đọc metadata; nó giúp xác định tham chiếu hiện có trỏ tới manifest đơn hay index đa nền tảng, platform và digest có liên quan.
+These are **illustrative references**, not a live lab registry. These read-only commands inspect metadata to show whether the reference points to a single manifest or a multi-platform index, along with platforms and digests.
 
-Ghi nhận:
+Record:
 
-- Repository/tag được kiểm tra.
-- Index/manifest digest mà tag đang phân giải.
-- Danh sách platform và các manifest con nếu có.
-- Thời điểm kiểm tra cùng tên môi trường và pipeline liên quan.
-- Protected set và lý do giữ từng digest.
+- Inspected repository/tag.
+- Index/manifest digest the tag resolves to.
+- Platform list and child manifests if present.
+- Inspection timestamp plus related environment and pipeline names.
+- Protected set and retention rationale for each digest.
 
-### 10.3 So sánh hai tag có thật sự là hai phiên bản dữ liệu không?
+### 10.3 Compare whether two tags actually represent different data
 
-Ví dụ có `team/api:release-1.4.2` và `team/api:stable`:
+Suppose you have `team/api:release-1.4.2` and `team/api:stable`:
 
 ```bash
 docker buildx imagetools inspect registry.example.com/team/api:release-1.4.2
 docker buildx imagetools inspect registry.example.com/team/api:stable
 ```
 
-Nếu digest ở cấp root giống nhau, hai tag có thể đang trỏ cùng một manifest/index. Xóa một tag thường không làm mất dữ liệu cần cho tag còn lại, theo cách registry hỗ trợ, nhưng không được suy ra từ đó rằng storage đã giảm.
+If the root digest is identical, both tags currently point to the same manifest/index. Deleting one tag usually preserves data needed by the other, depending on registry support, yet you must not infer storage has shrunk.
 
-Nếu digest khác nhau, tiếp tục xem graph và nhu cầu giữ; không mặc định hai digest khác nhau nghĩa là toàn bộ layer data tách biệt.
+If the digests differ, inspect the graph and retention needs; never assume differing digests mean completely disjoint layer data.
 
-### 10.4 Registry API: đọc digest trước khi quyết định
+### 10.4 Registry API: read the digest before deciding
 
-Registry Distribution API thường cung cấp các yêu cầu đọc manifest theo dạng:
+Registry Distribution APIs typically provide manifest inspection via requests like:
 
 ```http
 HEAD /v2/team/api/manifests/1.4.2 HTTP/1.1
 Host: registry.example.com
 Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json
-Authorization: Bearer <access-token-duoc-cap-hop-le>
+Authorization: Bearer <valid-issued-access-token>
 ```
 
-Đây là **ví dụ cấu trúc HTTP**, không phải request nên gửi nguyên văn; token là placeholder. Khi thành công và registry hỗ trợ, response có thể chứa header `Docker-Content-Digest` với digest của manifest/index theo media type được trả về. Một số registry yêu cầu đăng nhập/token scope phù hợp hoặc xử lý content negotiation khác nhau.
+This is an **HTTP structure example**, not a literal command to execute; the token is a placeholder. On success when supported, the response may contain a `Docker-Content-Digest` header giving the manifest/index digest for the returned media type. Registries may require login/appropriate token scopes or handle content negotiation differently.
 
-**Đừng xóa theo digest chỉ vì vừa lấy được digest bằng HEAD.** Phải xác định đó là root index hay child manifest và các tag/digest còn được dùng trước khi ra quyết định.
+**Never delete by digest merely because you fetched a digest via HEAD.** Confirm whether it is a root index or child manifest and check all tags/digests still in use before deciding.
 
-### 10.5 Delete API có thể xóa rộng hơn một tag
+### 10.5 Delete APIs can reach further than a single tag
 
-Trong nhiều triển khai Docker Distribution Registry HTTP API v2, thao tác xóa **manifest theo digest** có đường dẫn khái niệm:
+In many Docker Distribution Registry HTTP API v2 implementations, deleting a **manifest by digest** uses the conceptual endpoint:
 
 ```http
-DELETE /v2/team/api/manifests/sha256:<digest-manifest-hoac-index>
+DELETE /v2/team/api/manifests/sha256:<manifest-or-index-digest>
 ```
 
-Đây **không phải hướng dẫn thực thi trực tiếp**: digest giả, registry có thể không hỗ trợ hoặc yêu cầu cấu hình cho phép delete, còn sản phẩm khác có cách xóa tag/version riêng. Xóa bằng digest là thao tác có thể phá vỡ nhiều tag hoặc index mà bạn không định xóa.
+This is **not a direct execution guide**: the digest is fake, a registry might disable or require explicit config for deletion, and other products have dedicated tag/version delete operations. Deleting by digest can break multiple tags or indexes you did not intend to remove.
 
-Không thể suy ra một registry hỗ trợ xóa tag bằng việc gửi yêu cầu DELETE tới tên tag. Trong một số API, xóa manifest chỉ hỗ trợ **digest**, trong khi sản phẩm managed cung cấp endpoint hoặc giao diện quản trị để xóa một **tag** riêng.
+Never assume a registry supports deleting a tag by sending `DELETE` to a tag name. Some APIs only accept **digests** for manifest deletion, while managed products provide specialized endpoints or admin UIs to delete a single **tag**.
 
-Cần xác minh tài liệu sản phẩm/phiên bản và dùng quyền tối thiểu; trước khi xóa thật phải có candidate report, protected digest list, cơ chế khôi phục hoặc phương án thay thế nếu cần.
+Check your product/version docs and use least privilege; before real deletion, prepare a candidate report, protected digest list, and recovery/fallback plan.
 
-## 11. Thực hành A — Quan sát giới hạn của việc xóa tag ở local image store
+## 11. Lab A — Observing the limits of deleting tags in a local image store
 
-**Mục tiêu:** hiểu rằng nhiều tag có thể cùng chỉ tới một image ID và xóa một tag không có nghĩa đã xóa nội dung; sau đó phân biệt kết quả với registry từ xa. Bài này chỉ tác động **Docker Engine thử nghiệm** bằng các tag có tiền tố `retention-lab-010`, không thao tác xóa registry.
+**Goal:** observe that multiple tags can point to a single image ID and removing one tag does not mean content was deleted; then contrast that with remote registries. This lab touches only a **test Docker Engine** using tags prefixed `retention-lab-010`, performing no registry deletions.
 
-### Bước 1 — Kiểm tra Engine và tên image lab
+### Step 1 — Check Engine and lab image names
 
 ```bash
 docker context show
@@ -494,18 +494,18 @@ docker version
 docker image ls --filter reference='retention-lab-010:*'
 ```
 
-Nếu image đã có cùng tên trong Engine dùng chung, **không ghi đè hoặc xóa chúng**; hãy chọn một tiền tố lab riêng. Lưu ý CLI có thể đang trỏ Engine từ xa.
+If images with this name already exist on a shared Engine, **do not overwrite or delete them**; pick a unique lab prefix. Remember the CLI may be pointing to a remote Engine.
 
-### Bước 2 — Pull một image nền công khai để học
+### Step 2 — Pull a public base image for study
 
 ```bash
 docker pull alpine:3.21
 docker image inspect --format '{{.Id}}' alpine:3.21
 ```
 
-Yêu cầu registry truy cập được và Docker Engine có quyền pull. Image nền chỉ phục vụ ví dụ, không phải artifact do bạn sở hữu trong registry.
+Requires registry reachability and pull access. The base image is only for the example, not an artifact you own in a registry.
 
-### Bước 3 — Tạo hai tag local cho cùng nội dung
+### Step 3 — Create two local tags for the same content
 
 ```bash
 docker tag alpine:3.21 retention-lab-010:release
@@ -515,9 +515,9 @@ docker image inspect --format '{{.Id}}' retention-lab-010:release
 docker image inspect --format '{{.Id}}' retention-lab-010:old
 ```
 
-Hai tag lab này thường cùng cho ra **image ID** vì bạn vừa tạo hai tên local cho một image đã có. Việc gắn tag không copy lại toàn bộ blob layer trong local image store.
+Both lab tags will yield the **same image ID** because you created two local names for one existing image. Tagging does not duplicate layer blobs in the local image store.
 
-### Bước 4 — Chỉ bỏ một tag lab
+### Step 4 — Remove only one lab tag
 
 ```bash
 docker image rm retention-lab-010:old
@@ -525,58 +525,58 @@ docker image inspect --format '{{.Id}}' retention-lab-010:release
 docker image ls --filter reference='retention-lab-010:*'
 ```
 
-Tag `:old` không còn xuất hiện ở local image store sau khi bỏ liên kết thành công, nhưng `:release` và `alpine:3.21` có thể vẫn cùng trỏ image nội dung đó.
+`:old` disappears from the local image store after unlinking, yet `:release` and `alpine:3.21` continue pointing to the same image content.
 
-**Giới hạn của bài lab:** việc `docker image rm` bỏ tag local **không phải bằng chứng về hành vi API xóa tag trên Docker Hub, ECR, ACR hoặc một registry khác**. Các registry có retention/GC và billing semantics riêng.
+**Lab limitation:** `docker image rm` unlinking a local tag **is not evidence of how tag-deletion APIs behave on Docker Hub, ECR, ACR, or any other registry**. Registries have their own retention/GC and billing semantics.
 
-### Bước 5 — Dọn duy nhất tag lab còn lại
+### Step 5 — Clean up only the remaining lab tag
 
 ```bash
 docker image rm retention-lab-010:release
 ```
 
-Không cần xóa `alpine:3.21` hoặc chạy `docker system prune`. Nếu image đang được container nào đó sử dụng hoặc lệnh trả lỗi, kiểm tra trước rồi chỉ thực hiện cleanup được phép.
+There is no need to delete `alpine:3.21` or run `docker system prune`. If an image is in use by a container or returns an error, inspect first and only perform authorized cleanup.
 
-**Quan sát cần ghi lại:** image ID của hai tag trước khi xóa; danh sách tag sau khi bỏ một tag; lý do không thể kết luận dung lượng registry giảm từ bài thực hành local này.
+**Observations to record:** the image IDs of both tags before removal; the tag list after removing one tag; and why you cannot conclude registry storage shrinks from this local exercise.
 
-## 12. Thực hành B — Thiết kế một báo cáo retention trước khi xóa thật
+## 12. Lab B — Designing a retention report before real deletion
 
-**Mục tiêu:** học cách quyết định candidate và protected references mà **không thực thi lệnh xóa**. Giả sử một repository `team/api` có dữ liệu kiểm kê giả lập:
+**Goal:** practice determining candidate and protected references **without executing delete commands**. Suppose repository `team/api` has the following simulated inventory:
 
-| Tag | Root digest giả định | Ngày push giả định | Mục đích |
+| Tag | Hypothetical root digest | Hypothetical push date | Purpose |
 | --- | --- | --- | --- |
-| `release-1.4.2` | `D4` | 15/11 | Đang chạy production |
-| `stable` | `D4` | 16/11 | Alias production |
-| `release-1.4.1` | `D3` | 01/11 | Rollback được phê duyệt |
-| `staging` | `D5` | 26/11 | Đang kiểm thử |
-| `pr-317-a1` | `D1` | 01/10 | PR đã đóng |
-| `pr-341-b2` | `D2` | 10/11 | PR đã đóng |
-| `pr-399-c3` | `D6` | 28/11 | PR đang mở |
+| `release-1.4.2` | `D4` | Nov 15 | Running in production |
+| `stable` | `D4` | Nov 16 | Production alias |
+| `release-1.4.1` | `D3` | Nov 01 | Approved rollback |
+| `staging` | `D5` | Nov 26 | Under testing |
+| `pr-317-a1` | `D1` | Oct 01 | Closed PR |
+| `pr-341-b2` | `D2` | Nov 10 | Closed PR |
+| `pr-399-c3` | `D6` | Nov 28 | Open PR |
 
-Các giá trị `D1` đến `D6` **không phải digest hợp lệ**, chỉ là ký hiệu để thực hành logic. Giả sử ngày đánh giá là 30/11, chính sách PR đóng quá 14 ngày là ứng viên dọn; release production và rollback phải giữ.
+Values `D1` through `D6` **are not valid digests**, only labels to practice logic. Assume the evaluation date is Nov 30, policy marks PRs closed >14 days as cleanup candidates, and production releases and rollbacks must be retained.
 
-### Bước 1 — Tạo protected set
+### Step 1 — Build the protected set
 
-Từ deploy/release/test/hold inventory, đánh dấu:
+From deploy/release/test/hold inventory, mark:
 
-- `D4`: production active và tag stable.
-- `D3`: bản rollback được phê duyệt.
-- `D5`: staging đang kiểm thử.
-- `D6`: PR còn mở, cần cho kiểm thử.
+- `D4`: active production and `stable` tag.
+- `D3`: approved rollback build.
+- `D5`: staging under testing.
+- `D6`: open PR needed for testing.
 
-Chỉ vì `D3` cũ hơn 14 ngày không khiến nó đủ điều kiện xóa: nó thuộc lớp release rollback, không thuộc lớp PR ephemeral.
+Being older than 14 days does not make `D3` eligible for deletion: it belongs to the rollback release tier, not ephemeral PR builds.
 
-### Bước 2 — Tạo candidate set
+### Step 2 — Build the candidate set
 
-`D1` và `D2` là **ứng viên** dựa vào tuổi và PR đã đóng, nhưng trước khi xóa cần xác minh:
+`D1` and `D2` are **candidates** based on age and closed PR status, yet before deleting, verify:
 
-- Không còn deployment/incident job nào tham chiếu theo digest đó.
-- Không có legal hold hoặc bảo lưu ngoại lệ.
-- Không còn tag khác trỏ vào cùng digest mà policy yêu cầu giữ.
-- Không có image index/referrer/signature/attestation cần bảo toàn không thể tách.
-- Có cơ chế khôi phục hoặc chấp nhận mất khả năng pull khi GC hoàn thành.
+- No deployment or incident job references those digests.
+- No legal hold or retention exemption applies.
+- No other tag points to those digests that policy requires keeping.
+- No inseparable image indexes/referrers/signatures/attestations must be preserved.
+- A recovery mechanism exists, or losing pullability after GC is acceptable.
 
-### Bước 3 — Báo cáo dry-run
+### Step 3 — Dry-run report
 
 ```text
 Retention plan (DRY RUN ONLY)
@@ -589,40 +589,40 @@ Deletion executed: NO
 Validation: active/rollback/staging references must remain pullable
 ```
 
-Trong sản phẩm thực, báo cáo nên có **digest đầy đủ, platform, artifact references, chủ sở hữu, nguồn kiểm kê, ngày giờ, người duyệt và lý do loại trừ**; không dùng một quy tắc ngày tháng duy nhất làm bằng chứng xóa an toàn.
+In real systems, the report should include **full digests, platforms, artifact references, owners, inventory sources, timestamps, approvers, and exclusion reasons**; never rely solely on a date rule as proof of safe deletion.
 
-### Bước 4 — Nghiệm thu sau khi có quyền thực hiện
+### Step 4 — Post-execution acceptance checks (when authorized)
 
-Nếu tổ chức thật sự áp dụng dọn sau phê duyệt, hãy đo:
+If the organization actually executes cleanup after approval, measure:
 
-- Các tag/manifest candidate đã được xử lý theo ngữ nghĩa registry chưa?
-- `D3`/`D4`/`D5`/`D6` còn pull được bằng tham chiếu được phê duyệt không?
-- Có còn đủ AMD64/ARM64 cho release đa nền tảng không?
-- Chữ ký/SBOM/attestation cần giữ có còn truy xuất và xác thực được không?
-- Storage giảm **sau khi** GC/retention backend hoàn tất theo lịch không?
-- Audit log ghi nhận đúng tác nhân, phạm vi và kết quả không?
+- Were candidate tags/manifests processed per registry semantics?
+- Are `D3`/`D4`/`D5`/`D6` still pullable via approved references?
+- Are both AMD64 and ARM64 still intact for multi-platform releases?
+- Are retained signatures/SBOMs/attestations still retrievable and verifiable?
+- Did storage decrease **after** backend GC/retention finished on schedule?
+- Do audit logs record the right actor, scope, and outcome?
 
-## 13. Retention automation trong CI/CD
+## 13. Retention automation in CI/CD
 
-Một pipeline retention thường tách thành hai công việc: **báo cáo ứng viên** và **xóa sau khi đủ điều kiện**. Đừng cho một job được quyền xóa production chạy ngay mỗi khi push code.
+A retention pipeline should typically split into two jobs: **candidate reporting** and **post-eligibility deletion**. Never allow a job with production delete rights to run on every code push.
 
 ```mermaid
 flowchart TD
-    SCHED["Lịch kiểm kê định kỳ"] --> INV["Registry inventory + CI/deploy inventory"]
-    INV --> POLICY["Áp retention rule theo môi trường"]
-    POLICY --> PROTECTED["Loại protected/rollback/legal-hold digests"]
+    SCHED["Scheduled periodic inventory"] --> INV["Registry inventory + CI/deploy inventory"]
+    INV --> POLICY["Apply per-environment retention rules"]
+    POLICY --> PROTECTED["Exclude protected/rollback/legal-hold digests"]
     PROTECTED --> PREVIEW["Dry-run: manifest/index, tag, size, reason"]
-    PREVIEW --> APPROVE{"Được phê duyệt?"}
-    APPROVE -->|"Không"| KEEP["Giữ nguyên, ghi audit"]
-    APPROVE -->|"Có"| DELETE["Delete qua API registry có hỗ trợ"]
-    DELETE --> VERIFY["Verify pull by digest và evidence"]
-    VERIFY --> GC["Đợi GC/soft-delete và kiểm tra storage"]
-    GC --> AUDIT["Lưu báo cáo, số liệu và lỗi"]
+    PREVIEW --> APPROVE{"Approved?"}
+    APPROVE -->|"No"| KEEP["Keep unchanged, log audit"]
+    APPROVE -->|"Yes"| DELETE["Delete via supported registry API"]
+    DELETE --> VERIFY["Verify pull by digest and evidence"]
+    VERIFY --> GC["Wait for GC/soft-delete and check storage"]
+    GC --> AUDIT["Archive report, metrics, and errors"]
 ```
 
-### 13.1 Policy-as-code minh họa
+### 13.1 Illustrative policy-as-code
 
-Đây là **cấu trúc YAML giả định cho thảo luận**, không phải cấu hình dùng được ngay của ECR, ACR, Harbor, GitLab hay bất kỳ sản phẩm nào:
+This is a **hypothetical YAML structure for discussion**, not an immediately usable config for ECR, ACR, Harbor, GitLab, or any specific product:
 
 ```yaml
 policy: example-only
@@ -647,134 +647,133 @@ execution:
   verify_protected_pulls: true
 ```
 
-Mục đích của ví dụ là thể hiện các điều kiện cần có. Muốn áp dụng, phải chuyển chúng sang schema/khả năng chính thức của registry và hệ thống triển khai. Một số sản phẩm không hỗ trợ bảo vệ digest hay PR status trực tiếp, khi đó bộ điều phối phải kiểm tra thêm trước khi gọi delete API.
+The purpose of this example is showing required conditions. To implement it, translate those conditions into the official schema/capabilities of your registry and deployment tooling. Some products do not directly understand digest protections or PR status, in which case the orchestrator must evaluate those checks before calling delete APIs.
 
-### 13.2 Vấn đề race condition
+### 13.2 Race condition concerns
 
-Giữa lúc tạo báo cáo và lúc xóa, tag `stable` có thể được cập nhật, deployment có thể được rollback hoặc PR có thể mở lại. Vì vậy:
+Between report generation and actual deletion, `:stable` might be updated, a deployment might roll back, or a PR might reopen. Therefore:
 
-- Xác minh lại **digest và trạng thái protected set** ngay trước xóa.
-- Không xóa theo tag mutable nếu chưa kiểm tra nó còn trỏ đúng digest dự kiến.
-- Dùng cơ chế concurrency lock/transaction/conditional delete khi registry cho phép.
-- Hạn chế quyền xóa và không chạy nhiều retention job tranh nhau trên cùng repository.
-- Ghi nhận kết quả xóa từng artifact và xử lý thất bại một phần có chủ đích.
+- Re-verify **digests and protected set status** immediately before deleting.
+- Never delete by mutable tag without confirming it still points to the expected digest.
+- Use concurrency locks/transactions/conditional deletes when supported by the registry.
+- Restrict delete permissions and never run competing retention jobs on the same repository.
+- Record per-artifact deletion results and handle partial failures explicitly.
 
-Một pipeline có dry-run từ hôm qua **không được mặc định** xóa tập ứng viên đó hôm nay mà không kiểm tra lại.
+A pipeline using yesterday's dry-run **must not blindly delete** that same candidate set today without re-verifying.
 
-### 13.3 Tách quyền quản lý tag và quyền xóa manifest
+### 13.3 Separating tag management from manifest deletion rights
 
-Nhóm phát hành có thể cần quyền push tag phiên bản, nhưng không nhất thiết có quyền xóa mọi manifest của repository production. Ngược lại, retention automation cần quyền xóa có kiểm soát, không nên giữ token quản trị toàn registry trong CI job không đáng tin.
+Release teams may need permission to push version tags without needing permission to delete arbitrary manifests in production repositories. Conversely, retention automation needs controlled delete rights and should never leave registry-wide admin tokens in untrusted CI jobs.
 
-Áp dụng nguyên tắc quyền tối thiểu, short-lived credentials khi phù hợp, phân tách môi trường và audit mọi thao tác nhạy cảm. Việc quản lý quyền registry là một phần của bảo mật chuỗi cung ứng, không chỉ là vấn đề tối ưu storage.
+Apply least privilege, short-lived credentials where appropriate, environment separation, and auditing for all sensitive actions. Registry permission management is part of supply chain security, not just storage optimization.
 
-## 14. Xóa sai có thể ảnh hưởng triển khai như thế nào?
+## 14. How can bad deletions break deployments?
 
-### 14.1 Rollback khi bản cũ không còn trên registry
+### 14.1 Rollback fails because the old release disappeared from the registry
 
-Giả sử production đang ở version `1.4.2` và cần quay lại `1.4.1`. Nếu policy đã xóa manifest/index của `1.4.1`, node đang có cached layers có thể chạy, nhưng node mới không thể pull, dẫn tới rollback không nhất quán.
+Suppose production runs `1.4.2` and needs to revert to `1.4.1`. If retention deleted the `1.4.1` manifest/index, existing nodes with cached layers might keep running, yet new nodes cannot pull, causing inconsistent rollbacks.
 
-Phòng tránh: giữ **index digest đã được phê duyệt** cho mọi rollback version trong cửa sổ hỗ trợ; định kỳ thử pull trên môi trường sạch, không dựa vào cache node cũ.
+Prevention: retain **approved index digests** for all rollback versions within the support window; periodically test pulls in a clean environment rather than relying on old node caches.
 
-### 14.2 Chỉ AMD64 còn pull được
+### 14.2 Only AMD64 remains pullable
 
-Một release đa kiến trúc được bảo vệ bằng một quy tắc chỉ giữ **child manifest AMD64**. Một bước dọn sau đó loại index hoặc manifest ARM64. CI chạy trên AMD64 vẫn thành công, nhưng triển khai sang ARM64 lỗi.
+A multi-architecture release was protected by a rule keeping only the **AMD64 child manifest**. Subsequent cleanup removed the index or the ARM64 manifest. AMD64 CI stays green, yet ARM64 deployments fail.
 
-Phòng tránh: inventory và protect index/manifest graph theo tập platform phải hỗ trợ; kiểm tra cả hai platform với `imagetools inspect` và smoke test tương ứng.
+Prevention: inventory and protect the index/manifest graph across all required platforms; verify both platforms via `imagetools inspect` and matching smoke tests.
 
-### 14.3 Signature không còn khớp artifact
+### 14.3 Signatures no longer match the artifact
 
-Chữ ký gắn với digest của index `I1`. Sau khi index được tạo lại với manifest con mới, nó có digest `I2`, nhưng pipeline chỉ giữ chữ ký cho `I1`. Việc xác minh `I2` có thể thất bại hoặc không có bằng chứng theo policy.
+A signature is bound to index digest `I1`. After rebuilding or re-indexing with a new child manifest, the index has digest `I2`, while the pipeline kept only the signature for `I1`. Verifying `I2` fails or lacks policy evidence.
 
-Phòng tránh: phát hành, ký và lưu chứng cứ theo **artifact thực tế**; tạo lại attestation/chữ ký khi có digest mới, không tự suy diễn bằng tên tag giống nhau.
+Prevention: publish, sign, and store evidence per **actual artifact**; generate fresh attestations/signatures whenever a digest changes rather than assuming matching tag names imply identical artifacts.
 
-### 14.4 Xóa tag nhưng hóa đơn không giảm
+### 14.4 Tags deleted, yet billing stays flat
 
-Nếu các versions chia sẻ phần lớn layers, sau khi xóa một số tag thì logical tag count giảm nhưng physical blob usage ít thay đổi. Nếu registry còn soft-delete/replication, chênh lệch có thể kéo dài.
+When versions share most layers, deleting tags reduces logical tag counts while physical blob usage barely moves. With soft-delete or replication, lag persists even longer.
 
-Phòng tránh: đo storage theo nhà cung cấp, xác nhận GC policy, tập reachable blobs và thời gian cập nhật số liệu. Không xóa thêm các image quan trọng chỉ để ép dashboard giảm tức thời.
+Prevention: measure storage per provider definitions, check GC policy, reachable blob sets, and metric refresh intervals. Never delete additional critical images just to force a dashboard downward immediately.
 
-## 15. Bảng chẩn đoán sự cố
+## 15. Troubleshooting table
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | How to resolve |
 | --- | --- | --- |
-| Đã xóa tag nhưng storage không giảm | Còn tag chung digest, blob chia sẻ, GC chậm, soft-delete | Xem root digest, manifest graph, lifecycle và metric sau thời gian phù hợp |
-| Không pull được theo tag sau dọn | Tag bị gỡ hoặc đổi; registry auth lỗi | Phân biệt 404/401/403, xác minh repo và digest release |
-| Tag bị xóa nhưng pull theo digest vẫn thành công | Manifest còn được registry giữ và cho phép truy cập | Không coi đó là cam kết lưu giữ vĩnh viễn; kiểm tra policy |
-| Pull theo digest lỗi dù container cũ vẫn chạy | Registry đã mất manifest hoặc quyền pull; host cũ còn cache | Kiểm tra release record, bản sao/backup và phương án phục hồi |
-| Nhiều tag biến mất sau thao tác xóa một digest | Các tag cùng trỏ một manifest; delete API có hiệu lực rộng | Điều tra graph, audit và semantics của registry, khôi phục theo khả năng |
-| `docker image rm` thành công nhưng tag registry còn | Chỉ xóa ở Engine local/remote Docker context | Dùng giao diện/API registry được cấp quyền nếu cần xóa tag trên registry |
-| Retention xóa bản production ít pull | Rule theo last-pull/age không biết active deployment | Bảo vệ digest theo deploy/release inventory |
-| Multi-platform image thiếu ARM64 sau cleanup | Xóa child manifest/index hoặc tag bị ghi đè | Kiểm tra index và các child digests, republish đúng artifact đã test |
-| Khôi phục tag trùng tên nhưng digest khác | Tag mutable, phát hành lại không khóa digest | Dùng digest được xác minh và release record đáng tin |
-| Chữ ký/SBOM báo missing | Evidence bị xóa, referrer không được giữ hoặc digest thay | Xem artifact graph, policy retention và quy trình ký/attest |
-| GC báo lỗi hoặc storage không nhất quán | Registry version/backend, concurrent write, thiếu quyền | Tạm ngừng tự động dọn; làm theo quy trình bảo trì/backup của sản phẩm |
-| Hóa đơn tăng dù image count giảm | Replicas, snapshots, storage metrics, orphaned blobs hoặc cache | Đối chiếu billable storage theo backend/provider, không chỉ đếm tag |
-| Job dọn chọn nhầm repository | Sai namespace, environment, credentials hoặc pattern | Thêm allowlist repo, dry-run, approval và scope token |
-| Retention chạy song song làm kết quả bất định | Race khi tag thay đổi hoặc hai jobs xóa chồng | Lock, recheck digest trước delete, audit và idempotent logic |
-| Registry không hỗ trợ xóa tag bằng API chuẩn | Sản phẩm yêu cầu xóa digest hoặc API riêng | Kiểm tra tài liệu provider; không suy từ Docker Engine CLI |
-| Các node sau deploy không thống nhất phiên bản | Tag được tái sử dụng/ghi đè, pull policy/cache khác | Pin release digest, kiểm tra resolved digest trên từng node |
+| Tags deleted, yet storage did not shrink | Other tags share digest, shared blobs, deferred GC, soft-delete | Inspect root digest, manifest graph, lifecycle, and metrics after proper delay |
+| Cannot pull by tag after cleanup | Tag removed or moved; registry auth error | Distinguish 404/401/403, verify repo and release digest |
+| Tag deleted, yet pull by digest still works | Manifest still retained and accessible by registry | Do not treat that as permanent retention; verify policy |
+| Pull by digest fails even though old container runs | Registry lost manifest or pull rights; old host holds cache | Check release record, replicas/backups, and recovery plan |
+| Multiple tags vanished after deleting one digest | Tags shared one manifest; broad-impact delete API | Investigate graph, audit, and registry semantics; restore if possible |
+| `docker image rm` succeeded, tag still in registry | Only deleted in local/remote Engine per Docker context | Use authorized registry UI/API to delete remote registry tags |
+| Retention deleted rarely pulled production build | Age/last-pull rule unaware of active deployments | Protect digests using deploy/release inventory |
+| Multi-platform image missing ARM64 after cleanup | Child manifest/index deleted or tag overwritten | Check index and child digests; republish tested artifact |
+| Restored same tag name, yet different digest | Mutable tag republished without digest lock | Use verified digests and trustworthy release records |
+| Signature/SBOM reported missing | Evidence deleted, referrers unkept, or digest changed | Inspect artifact graph, retention policy, and signing/attestation flow |
+| GC errors or inconsistent storage | Registry version/backend, concurrent writes, missing permissions | Pause auto-cleanup; follow vendor maintenance/backup procedures |
+| Bill rises even as image count drops | Replicas, snapshots, storage metrics, orphaned blobs, or caches | Reconcile billable storage per backend/provider, not tag count alone |
+| Cleanup job hit wrong repository | Wrong namespace, environment, credentials, or pattern | Enforce repo allowlists, dry-runs, approvals, and scoped tokens |
+| Parallel retention runs give nondeterministic results | Race as tags change or overlapping delete jobs | Locking, re-check digest pre-delete, audits, idempotent logic |
+| Registry lacks standard API tag deletion | Product requires digest deletion or custom API | Read provider docs; never extrapolate from Docker Engine CLI |
+| Nodes run inconsistent versions post-deploy | Tag reused/overwritten, differing pull policies/caches | Pin release digests; verify resolved digests on every node |
 
-### 15.1 Quy trình điều tra gọn
+### 15.1 Concise investigation workflow
 
-Khi thấy một lần dọn registry gây lỗi triển khai:
+When a registry cleanup breaks deployment:
 
-1. Xác nhận **registry, repository, environment và tài khoản** vừa thao tác.
-2. Đối chiếu **tag trước/sau** và root manifest/index digest từ lịch sử/CI release records.
-3. Kiểm tra artifact còn truy cập được theo **digest** hay không; phân biệt thiếu quyền và thiếu dữ liệu.
-4. Với multi-platform, xem manifest con và các nền tảng được yêu cầu.
-5. Kiểm tra deployment đang chạy, rollback set và những node có/không có image cache.
-6. Tra audit deletion và chính sách GC/soft-delete; không dọn thêm bằng tay khi chưa hiểu tác động.
-7. Thực hiện khôi phục bằng bản sao/artifact đã xác minh khi khả thi, rồi kiểm tra lại pull và chạy trên môi trường sạch.
-8. Sửa policy guardrails và thử dry-run trước lần dọn tiếp theo.
+1. Confirm **registry, repository, environment, and acting account**.
+2. Compare **before/after tags** and root manifest/index digests from history/CI release records.
+3. Test whether the artifact remains accessible by **digest**; distinguish missing permissions from missing data.
+4. For multi-platform images, inspect child manifests and required platforms.
+5. Check running deployments, rollback set, and which nodes have/lack cached images.
+6. Check deletion audits and GC/soft-delete policies; avoid extra manual deletions until impact is understood.
+7. Restore from verified replicas/artifacts where feasible, then re-test pulling and running in a clean environment.
+8. Tighten policy guardrails and run a dry-run before the next cleanup.
 
-## 16. Checklist trước và sau mỗi đợt dọn registry
+## 16. Pre- and post-cleanup checklist
 
-### Trước khi xóa
+### Before deletion
 
-- [ ] Đã xác minh đúng registry, repository, môi trường và phạm vi quyền.
-- [ ] Có inventory tag, root digest, platform và các artifact liên quan.
-- [ ] Có protected set từ active deployments, rollback releases và legal holds.
-- [ ] Đã phân biệt thao tác sẽ xóa **tag** hay **manifest/index/version**.
-- [ ] Đã kiểm tra tag đồng digest và blob/manifest được chia sẻ.
-- [ ] Đã đánh giá OCI referrers, SBOM, provenance, signature và scan evidence.
-- [ ] Đã có dry-run, người sở hữu review và phê duyệt thích hợp.
-- [ ] Đã có grace period và phương án khôi phục/backup đúng yêu cầu.
-- [ ] Đã ngăn race khi tag thay đổi hoặc nhiều job chạy cùng lúc.
-- [ ] Đã biết khi nào storage được GC và số đo nào sẽ dùng để nghiệm thu.
+- [ ] Verified exact registry, repository, environment, and permission scope.
+- [ ] Inventoried tags, root digests, platforms, and linked artifacts.
+- [ ] Built protected set from active deployments, rollback releases, and legal holds.
+- [ ] Distinguished whether the operation deletes a **tag** or a **manifest/index/version**.
+- [ ] Checked tags sharing digests and shared blobs/manifests.
+- [ ] Evaluated OCI referrers, SBOMs, provenance, signatures, and scan evidence.
+- [ ] Executed dry-run, owner review, and appropriate approvals.
+- [ ] Confirmed grace period and backup/recovery options per requirements.
+- [ ] Prevented races from changing tags or concurrent jobs.
+- [ ] Identified when storage GC runs and which metrics confirm acceptance.
 
-### Sau khi xóa
+### After deletion
 
-- [ ] Những digest **được bảo vệ** vẫn pull được từ registry.
-- [ ] Các release đa nền tảng còn đầy đủ manifest cần thiết.
-- [ ] Test tạo container mới và rollback theo phạm vi đã cam kết đạt.
-- [ ] Bằng chứng chữ ký/SBOM/provenance cần giữ vẫn xác thực được.
-- [ ] Audit ghi được candidate, hành động, tác nhân và kết quả.
-- [ ] Không có job nào ghi lại tag đã cố ý dọn theo cách gây nhầm lẫn.
-- [ ] Theo dõi GC, physical/billable storage sau thời gian cập nhật thích hợp.
-- [ ] Ghi nhận các trường hợp soft-delete, lỗi một phần và điều chỉnh policy.
+- [ ] **Protected** digests remain pullable from the registry.
+- [ ] Multi-platform releases still have all required manifests.
+- [ ] Fresh container creation and rollback tests succeed within committed scope.
+- [ ] Retained signature/SBOM/provenance evidence still validates.
+- [ ] Audit log captured candidates, actions, actor, and outcomes.
+- [ ] No job confusingly rewrote intentionally pruned tags.
+- [ ] Monitored GC and physical/billable storage after appropriate metric lag.
+- [ ] Documented soft-deletes, partial failures, and policy adjustments.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. **Tag trong registry có chứa nguyên bộ image layers không?** Không. Tag thường tham chiếu manifest/index; các blob/config/layers được định danh theo digest.
-2. **Xóa một tag có chắc tiết kiệm dung lượng không?** Không. Manifest/blob có thể còn được tag hoặc image khác tham chiếu, và GC có thể chưa chạy.
-3. **Hai tag khác tên có thể trỏ cùng digest không?** Có. Vì vậy số tag không bằng số tập blobs độc lập.
-4. **Vì sao xóa một manifest theo digest có thể nguy hiểm hơn chỉ untag?** Nó có thể ảnh hưởng nhiều tag và các tham chiếu phụ thuộc, tùy registry.
-5. **`docker image rm` có xóa tag trong registry từ xa không?** Không; nó thao tác trên Docker Engine image store theo context.
-6. **Một container đang chạy sau khi xóa tag có chứng minh rollback sẽ thành công không?** Không. Node mới cần pull lại image/manifest phù hợp.
-7. **GC là gì?** Cơ chế registry xác định và thu hồi dữ liệu đủ điều kiện không còn được giữ theo graph/chính sách.
-8. **Vì sao blob chung không được xóa khi một image cũ bị loại?** Image khác vẫn có thể tham chiếu tới cùng digest blob.
-9. **Policy “xóa mọi image quá 30 ngày” sai ở đâu?** Nó có thể xóa bản đang chạy, rollback hoặc legal-hold artifact nếu không có ngoại lệ.
-10. **Last-pull time có chắc xác định image còn dùng không?** Không. Node cache, pull policy và dữ liệu log có thể làm nhận định sai.
-11. **Nên bảo vệ digest nào trong release đa nền tảng?** Index digest và các manifest/blob cần thiết của các platform yêu cầu, cùng evidence liên quan.
-12. **Nếu xóa index AMD64/ARM64 nhưng giữ child manifest AMD64, có thể gặp lỗi gì?** Một tag multi-platform không còn đầy đủ, ARM64 không pull được hoặc tham chiếu root thất bại.
-13. **Khi xóa tag, chữ ký và SBOM có tự được giữ/xóa đúng không?** Không thể mặc định; phụ thuộc mô hình artifact/referrers và registry.
-14. **Có thể suy ra từ số image trong `docker image ls` rằng registry đang chiếm bao nhiêu bytes không?** Không. Local engine store và registry backend khác nhau.
-15. **Tại sao cần dry-run và recheck trước delete?** Để tránh xóa nhầm, xử lý tag đã đổi và các deployment mới được cập nhật trong khoảng chờ.
-16. **Immutable tag có đồng nghĩa không thể bị xóa không?** Không nhất thiết. Đó là chính sách chống ghi đè; chính sách chặn xóa là vấn đề riêng.
-17. **Retention nên phân loại image PR và production giống nhau không?** Không. Mục đích, thời gian sống, cổng phê duyệt và yêu cầu rollback khác nhau.
-18. **Làm sao đánh giá retention thành công?** Không chỉ nhìn số tag giảm; còn phải bảo đảm artifact cần giữ vẫn pull/run được, evidence hợp lệ và storage/billing giảm theo kỳ vọng sau GC.
-19. **Một bản image bị phát hiện có lỗ hổng nghiêm trọng có nên xóa ngay khỏi mọi nơi không?** Không mặc định. Cần chặn deploy và xử lý incident; có thể phải lưu artifact cách ly làm bằng chứng.
-20. **Vì sao không tự xóa blob trong storage backend?** Có thể phá các manifest/image dùng chung và làm lệch metadata; phải theo quy trình registry hỗ trợ.
+1. **Does a tag in a registry hold a full copy of image layers?** No. A tag usually references a manifest/index; blobs/configs/layers are content-addressed by digest.
+2. **Does deleting a tag guarantee saving storage space?** No. Manifests/blobs may still be referenced by other tags or images, and GC may not have run yet.
+3. **Can two differently named tags point to the same digest?** Yes. Hence tag count does not equal independent blob sets.
+4. **Why can deleting a manifest by digest be riskier than merely untagging?** It can affect multiple tags and dependent references, depending on the registry.
+5. **Does `docker image rm` delete tags in a remote registry?** No; it operates on the Docker Engine image store per context.
+6. **Does a container still running after tag deletion prove rollback will succeed?** No. New nodes need to pull the matching image/manifest again.
+7. **What is GC?** The registry mechanism that identifies and reclaims eligible data no longer kept by the reference graph or policy.
+8. **Why aren't shared blobs deleted when an old image is removed?** Other images may still reference the same blob digests.
+9. **What is wrong with a "delete every image older than 30 days" policy?** Without exceptions, it can delete active deployments, rollback releases, or legal-hold artifacts.
+10. **Does last-pull time reliably determine whether an image is still used?** No. Node caches, pull policies, and missing logs can skew it.
+11. **Which digests must be protected in a multi-platform release?** The index digest, required platform manifests/blobs, and linked evidence.
+12. **If you delete an AMD64/ARM64 index while keeping the AMD64 child manifest, what can fail?** The multi-platform tag breaks, ARM64 cannot pull, or root reference resolution fails.
+13. **When deleting a tag, are signatures and SBOMs automatically retained/deleted properly?** Never assume so; it depends on the artifact/referrers model and registry.
+14. **Can you infer how many bytes a registry uses from `docker image ls`?** No. Local engine stores and registry backends differ.
+15. **Why require dry-runs and re-checks before deleting?** To prevent accidental deletion and catch tags or deployments updated during the waiting window.
+16. **Does an immutable tag mean it cannot be deleted?** Not necessarily. Immutability prevents overwriting; deletion blocking is a separate policy.
+17. **Should retention treat PR images and production images identically?** No. Purpose, lifetime, approval gates, and rollback needs differ.
+18. **How do you evaluate whether retention succeeded?** Not merely by tag count dropping; protected artifacts must remain pullable/runnable, evidence valid, and storage/billing reduced as expected after GC.
+19. **Should an image discovered to have a critical vulnerability be deleted everywhere immediately?** Not by default. Block deployment and handle the incident; the artifact may need quarantined retention as evidence.
+20. **Why never delete blobs directly in the storage backend?** You can corrupt shared manifests/images and desynchronize metadata; follow registry-supported procedures.
 
-**Ghi nhớ:** **Tag chỉ là một lớp tham chiếu trong registry**, không phải bản sao dữ liệu image. Việc xóa tag có thể làm mất tên phiên bản nhưng **không tự bảo đảm xóa manifest hay thu hồi layer storage**. Chính sách lưu giữ an toàn phải được thiết kế dựa trên **digest, graph tham chiếu, active deployments, rollback, multi-platform, SBOM/chữ ký, GC và cơ chế riêng của registry**. Chỉ xóa sau khi có inventory, dry-run, protected set, phê duyệt và kế hoạch kiểm chứng/khôi phục.
-
+**Key takeaway:** **A tag is only a reference layer in a registry**, not a copy of image data. Deleting a tag removes a version name yet **does not guarantee deleting manifests or reclaiming layer storage**. Safe retention policies must be built around **digests, reference graphs, active deployments, rollbacks, multi-platform images, SBOMs/signatures, GC, and registry-specific semantics**. Delete only after inventory, dry-run, protected set exclusion, approval, and verification/recovery planning.

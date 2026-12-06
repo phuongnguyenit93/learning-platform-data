@@ -1,14 +1,14 @@
-# Cài đặt phía xử lý cho requestResponse, fireAndForget, requestStream, requestChannel
+# Implementing Handler Sides for requestResponse, fireAndForget, requestStream, and requestChannel
 
-RSocket định nghĩa bốn kiểu tương tác cốt lõi: request-response, fire-and-forget, request-stream và request-channel. Ở phía server, Spring Boot ánh xạ các request này tới method được đánh dấu bằng **@MessageMapping**. Kiểu tham số và giá trị trả về của method thể hiện cách server nhận payload và phát response.
+RSocket defines four core interaction types: request-response, fire-and-forget, request-stream, and request-channel. On the server side, Spring Boot maps these requests to methods annotated with **@MessageMapping**. A method's parameter types and return type express how the server receives payloads and emits responses.
 
-Khi triển khai, cần chọn đúng chữ ký handler cho từng kiểu tương tác, trả về publisher reactive phù hợp và để framework quản lý subscription. Handler không nên tự gọi **subscribe()** hoặc chặn thread bằng **block()**. Cách viết này giúp RSocket và Reactor phối hợp demand, cancellation, lỗi và vòng đời stream.
+When implementing handlers, choose the right method signature for each interaction type, return an appropriate reactive publisher, and let the framework manage subscriptions. Handlers should not manually call **subscribe()** or block threads with **block()**. This style allows RSocket and Reactor to coordinate demand, cancellation, errors, and stream lifecycles.
 
-## 1. Cách Spring ánh xạ request tới handler
+## 1. How Spring Maps Requests to Handlers
 
-Một controller RSocket thường được khai báo bằng **@Controller**. Mỗi method **@MessageMapping** gắn với một route mà client gọi bằng **RSocketRequester.route(...)**.
+An RSocket controller is typically declared with **@Controller**. Each **@MessageMapping** method binds to a route that clients invoke with **RSocketRequester.route(...)**.
 
-Ví dụ route orders.find:
+Example route orders.find:
 
 ~~~java
 @Controller
@@ -27,7 +27,7 @@ public class OrderRSocketController {
 }
 ~~~
 
-Client gửi request tới route:
+Client sends a request to the route:
 
 ~~~java
 Mono<OrderView> result = requester
@@ -36,19 +36,19 @@ Mono<OrderView> result = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Spring chọn handler theo route và chuyển payload đã decode thành kiểu tham số. Kiểu trả về quyết định response mà server phát. Với publisher reactive, framework đăng ký và quản lý quá trình tiêu thụ publisher để thực hiện tương tác RSocket.
+Spring selects the handler by route and converts the decoded payload into the parameter type. The return type determines the response the server emits. For reactive publishers, the framework subscribes and manages consumption of the publisher to execute the RSocket interaction.
 
-Một hợp đồng route nên thống nhất giữa client và server:
+A route contract should be agreed upon between client and server:
 
-- Tên route và ý nghĩa nghiệp vụ.
-- Kiểu request và response.
-- MIME type và codec được hai bên hỗ trợ.
-- Interaction model mà client sử dụng.
-- Quy tắc lỗi, timeout, xác thực và quyền truy cập.
+- Route name and business meaning.
+- Request and response types.
+- MIME types and codecs supported by both sides.
+- Interaction model used by the client.
+- Error rules, timeouts, authentication, and access permissions.
 
-## 2. Request-response: nhận một request, trả một kết quả
+## 2. Request-response: Receiving One Request, Returning One Result
 
-Request-response phù hợp khi server xử lý một yêu cầu và trả về tối đa một response. Handler thường nhận một DTO và trả về **Mono<Response>** hoặc một giá trị đồng bộ nếu thao tác thực sự ngắn và không blocking.
+Request-response fits when the server handles a single request and returns at most one response. Handlers usually accept a DTO and return **Mono<Response>**, or a synchronous value if the operation is genuinely short and non-blocking.
 
 ~~~java
 public record FindOrderRequest(String orderId) {}
@@ -77,9 +77,9 @@ public class OrderQueryController {
 }
 ~~~
 
-**Mono<OrderView>** có thể phát một giá trị rồi hoàn tất, hoặc hoàn tất rỗng nếu nghiệp vụ cho phép không có kết quả. Nếu publisher phát lỗi, tương tác request-response kết thúc bằng lỗi. Không nên biến lỗi không tìm thấy thành object rỗng nếu hợp đồng API cần phân biệt rõ kết quả không tồn tại.
+**Mono<OrderView>** can emit one value and complete, or complete empty if business semantics allow no result. If the publisher emits an error, the request-response interaction terminates with an error. Do not turn a not-found error into an empty object if the API contract needs to clearly distinguish missing data.
 
-Client gọi bằng retrieveMono:
+Client invokes using retrieveMono:
 
 ~~~java
 Mono<OrderView> order = requester
@@ -88,16 +88,16 @@ Mono<OrderView> order = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Một số lưu ý:
+Several notes:
 
-- Dùng DTO riêng cho request và response, tránh trả trực tiếp entity persistence.
-- Kiểm tra định dạng ID, quyền truy cập và tenant ở server.
-- Đặt timeout phù hợp ở client và các dependency phía server.
-- Không dùng request-response cho dữ liệu cần phát nhiều lần theo thời gian; hãy cân nhắc request-stream.
+- Use dedicated DTOs for requests and responses; avoid returning persistence entities directly.
+- Validate ID formats, access permissions, and tenant on the server.
+- Set appropriate timeouts on the client and server-side dependencies.
+- Do not use request-response for data that needs to be emitted repeatedly over time; consider request-stream.
 
-## 3. Fire-and-forget: gửi lệnh không chờ response
+## 3. Fire-and-forget: Sending Commands Without Waiting for a Response
 
-Fire-and-forget phù hợp khi client gửi một sự kiện hoặc lệnh mà không cần response ở cấp giao thức. Handler thường nhận một payload và trả về **Mono<Void>** hoặc **void**. Nếu cần thực hiện công việc bất đồng bộ, Mono<Void> giúp biểu diễn quá trình xử lý bằng reactive pipeline.
+Fire-and-forget fits when the client sends an event or command without needing a protocol-level response. Handlers typically accept a payload and return **Mono<Void>** or **void**. If asynchronous work is needed, Mono<Void> represents the processing via a reactive pipeline.
 
 ~~~java
 public record AuditEvent(
@@ -122,7 +122,7 @@ public class AuditRSocketController {
 }
 ~~~
 
-Client gửi bằng send():
+Client sends using send():
 
 ~~~java
 Mono<Void> sent = requester
@@ -131,17 +131,17 @@ Mono<Void> sent = requester
     .send();
 ~~~
 
-**send()** hoàn tất khi phía client đã hoàn tất thao tác gửi theo API của requester. Nó không phải xác nhận nghiệp vụ rằng server đã lưu bền vững hoặc xử lý thành công sự kiện. Fire-and-forget không cung cấp response payload cho client.
+**send()** completes when the client side has finished the send operation per the requester API. It is not a business confirmation that the server durably persisted or successfully processed the event. Fire-and-forget provides no response payload to the client.
 
-Nếu nghiệp vụ cần xác nhận server đã tiếp nhận hoặc xử lý, hãy dùng request-response với một response acknowledgement. Với sự kiện có tác dụng phụ, cân nhắc event ID/idempotency key để xử lý request trùng và thiết kế retry có kiểm soát.
+If business logic requires confirmation that the server accepted or processed the request, use request-response with an acknowledgement response. For events with side effects, consider an event ID/idempotency key to handle duplicate requests and design controlled retries.
 
-Không nên bỏ publisher xử lý bằng cách gọi subscribe() bên trong handler rồi trả về ngay. Cách đó tách công việc khỏi vòng đời request, làm lỗi khó quan sát và khiến framework không thể quản lý cancellation hoặc hoàn tất của tác vụ.
+Do not discard the processing publisher by calling subscribe() inside the handler and returning immediately. That detaches the work from the request lifecycle, makes errors hard to observe, and prevents the framework from managing cancellation or task completion.
 
-## 4. Request-stream: một request, nhiều response
+## 4. Request-stream: One Request, Multiple Responses
 
-Request-stream phù hợp khi client gửi một request ban đầu và server phát nhiều phần tử theo thời gian. Handler nhận một DTO và trả về **Flux<Response>**.
+Request-stream fits when the client sends an initial request and the server emits multiple elements over time. The handler accepts a DTO and returns **Flux<Response>**.
 
-Ví dụ theo dõi giá:
+Price-watching example:
 
 ~~~java
 public record PriceSubscription(String symbol) {}
@@ -170,7 +170,7 @@ public class PriceRSocketController {
 }
 ~~~
 
-Client nhận stream bằng retrieveFlux:
+Client receives the stream using retrieveFlux:
 
 ~~~java
 Flux<PriceTick> ticks = requester
@@ -179,17 +179,17 @@ Flux<PriceTick> ticks = requester
     .retrieveFlux(PriceTick.class);
 ~~~
 
-Server không cần tự tạo vòng lặp gửi từng response. Nó trả về một Flux; framework và RSocket quản lý việc phát payload theo demand của requester.
+The server does not need to write its own loop sending each response. It returns a Flux; the framework and RSocket manage emitting payloads according to the requester's demand.
 
-### Demand và backpressure
+### Demand and Backpressure
 
-Khi client chỉ yêu cầu một số phần tử nhất định, server chỉ được phát trong phạm vi demand đã cấp. Với request-stream, RSocket sử dụng initial request N và các frame REQUEST_N để bổ sung nhu cầu. Nếu consumer chậm, responder phải chờ thêm credit thay vì phát vượt nhu cầu.
+When the client requests only a certain number of elements, the server may only emit within the granted demand. For request-stream, RSocket uses an initial request N and `REQUEST_N` frames to replenish demand. If the consumer is slow, the responder must wait for additional credit rather than emitting beyond demand.
 
-Điều này không tự giới hạn mọi buffer trong ứng dụng. Các operator như publishOn, flatMap hoặc adapter tới nguồn không reactive vẫn có thể tạo queue. Cần chọn prefetch/concurrency phù hợp, giới hạn payload size và quan sát backlog.
+This does not automatically bound every buffer in the application. Operators like publishOn, flatMap, or adapters to non-reactive sources can still build queues. Choose appropriate prefetch/concurrency, limit payload sizes, and monitor backlogs.
 
-### Cancellation và cleanup
+### Cancellation and Cleanup
 
-Khi client hủy subscription hoặc dừng theo dõi, cancellation được truyền xuống stream đang hoạt động. Server nên dùng publisher hỗ trợ cancellation và giải phóng tài nguyên như cursor, subscription tới event source hoặc buffer tạm.
+When the client cancels its subscription or stops watching, cancellation propagates down the active stream. The server should use cancellation-aware publishers and release resources such as cursors, subscriptions to event sources, or temporary buffers.
 
 ~~~java
 @MessageMapping("telemetry.stream")
@@ -202,13 +202,13 @@ public Flux<Telemetry> stream(@Payload DeviceQuery query) {
 }
 ~~~
 
-Không phải tác vụ blocking nào cũng dừng ngay khi cancellation đến. Nếu gọi thư viện blocking hoặc hệ thống ngoài không hỗ trợ hủy, cần có timeout, giới hạn tài nguyên và điểm kiểm tra dừng phù hợp.
+Not every blocking operation stops immediately when cancellation arrives. If calling a blocking library or an external system that does not support cancellation, apply timeouts, resource limits, and appropriate stop checks.
 
-## 5. Request-channel: nhận và phát stream hai chiều
+## 5. Request-channel: Receiving and Emitting Bidirectional Streams
 
-Request-channel cho phép client gửi một stream request trong khi server đồng thời trả về một stream response. Phía server nhận **Flux<Input>** và trả về **Flux<Output>**.
+Request-channel allows the client to send a request stream while the server simultaneously returns a response stream. The server accepts **Flux<Input>** and returns **Flux<Output>**.
 
-Ví dụ client gửi các lệnh trong một phiên tương tác và nhận sự kiện xử lý:
+Example where a client sends commands in an interactive session and receives processing events:
 
 ~~~java
 public record OrderCommand(
@@ -246,9 +246,9 @@ public class OrderChannelController {
 }
 ~~~
 
-Ở đây concatMap xử lý lệnh theo thứ tự nhận: nó chờ publisher xử lý lệnh hiện tại hoàn tất rồi mới chuyển sang lệnh tiếp theo. Nếu nghiệp vụ cho phép xử lý song song, có thể dùng flatMap với concurrency được giới hạn; cần cân nhắc thứ tự sự kiện và khả năng ghi đồng thời.
+Here concatMap processes commands in the order received: it waits for the current command's publisher to complete before moving to the next command. If business logic allows parallel processing, you can use flatMap with bounded concurrency; consider event ordering and concurrent writes.
 
-Client gửi một publisher và nhận publisher response:
+Client sends a publisher and receives a response publisher:
 
 ~~~java
 Flux<OrderCommand> commands = Flux.just(
@@ -262,33 +262,33 @@ Flux<OrderEvent> events = requester
     .retrieveFlux(OrderEvent.class);
 ~~~
 
-Client có thể tiêu thụ events trong khi nguồn commands tiếp tục phát. Trong channel, hai hướng có demand riêng. Việc một phía hoàn tất gửi không nhất thiết có nghĩa phía còn lại cũng đã hoàn tất.
+The client can consume events while the commands source continues emitting. In a channel, both directions have separate demand. One side finishing its emissions does not necessarily mean the other side has finished as well.
 
-### Chọn cách kết hợp dữ liệu vào/ra
+### Choosing How to Combine Input/Output Data
 
-Có hai kiểu xử lý phổ biến:
+There are two common processing patterns:
 
-- **Response gắn với từng request:** dùng concatMap hoặc flatMap để biến mỗi lệnh thành một hay nhiều kết quả.
-- **Response từ nguồn độc lập:** kết hợp stream lệnh với stream sự kiện khác bằng các operator như merge hoặc switchMap, nhưng phải quy định rõ cách kết thúc và xử lý cancellation.
+- **Responses tied to each request:** use concatMap or flatMap to turn each command into one or more results.
+- **Responses from an independent source:** combine the command stream with another event stream using operators like merge or switchMap, while clearly specifying completion and cancellation handling.
 
-Tránh dùng operator không giới hạn concurrency khi mỗi lệnh có thể gọi database hoặc dịch vụ downstream. Giới hạn số tác vụ đang chạy để tránh làm cạn connection pool và bộ nhớ.
+Avoid operators with unbounded concurrency when each command may query a database or downstream service. Bound the number of active tasks to avoid exhausting connection pools and memory.
 
-## 6. Bảng chọn chữ ký handler
+## 6. Handler Signature Selection Table
 
-| Interaction model | Dữ liệu đầu vào phía server | Kiểu trả về điển hình | Ý nghĩa |
+| Interaction model | Server-side input | Typical return type | Meaning |
 |---|---|---|---|
-| Request-response | Một DTO | Mono<Response> | Một kết quả |
-| Fire-and-forget | Một DTO | Mono<Void> hoặc void | Không có response payload |
-| Request-stream | Một DTO | Flux<Response> | Nhiều response theo thời gian |
-| Request-channel | Flux<Request> | Flux<Response> | Hai phía trao đổi stream |
+| Request-response | Single DTO | Mono<Response> | One result |
+| Fire-and-forget | Single DTO | Mono<Void> or void | No response payload |
+| Request-stream | Single DTO | Flux<Response> | Multiple responses over time |
+| Request-channel | Flux<Request> | Flux<Response> | Both sides exchange streams |
 
-Kiểu method không tự biến một request thành interaction model khác. Client khởi tạo kiểu tương tác bằng API RSocket tương ứng; handler phải có chữ ký tương thích với kiểu dữ liệu được gửi và trả về.
+The method signature does not by itself turn a request into a different interaction model. The client initiates the interaction type using the matching RSocket API; the handler must have a signature compatible with the data sent and returned.
 
-Trong Spring, các method handler thường nhận payload đã decode. Có thể dùng @Payload để làm rõ tham số nào là nội dung request. Nếu cần truyền route variable hoặc metadata, hãy dùng cơ chế argument resolver phù hợp với phiên bản Spring và quy ước của ứng dụng.
+In Spring, handler methods usually receive decoded payloads. You can use @Payload to clarify which parameter holds the request content. If you need to pass route variables or metadata, use the argument resolver mechanism appropriate for your Spring version and application conventions.
 
-## 7. Cấu hình transport cho server
+## 7. Configuring Transport for the Server
 
-Spring Boot có thể khởi chạy RSocket server qua TCP hoặc WebSocket. Ví dụ cấu hình TCP:
+Spring Boot can launch an RSocket server over TCP or WebSocket. TCP configuration example:
 
 ~~~yaml
 spring:
@@ -298,7 +298,7 @@ spring:
       port: 7000
 ~~~
 
-Với WebSocket, cấu hình transport và mapping path theo phiên bản Spring Boot đang dùng, ví dụ:
+For WebSocket, configure transport and mapping path according to the Spring Boot version in use, for example:
 
 ~~~yaml
 spring:
@@ -309,15 +309,15 @@ spring:
       port: 8080
 ~~~
 
-Đây là hai cấu hình thay thế nhau cho các profile hoặc môi trường khác nhau. Tên thuộc tính và cách cấu hình cụ thể có thể thay đổi theo phiên bản Spring Boot; hãy đối chiếu reference documentation của phiên bản dự án.
+These are two mutually exclusive configurations for different profiles or environments. Exact property names and configuration options may vary by Spring Boot version; consult the reference documentation for your project's version.
 
-Transport chỉ quyết định cách peer kết nối và chuyển frame. Các route @MessageMapping và chữ ký handler cho bốn interaction model vẫn là hợp đồng ở tầng ứng dụng.
+The transport only determines how peers connect and move frames. `@MessageMapping` routes and handler signatures for the four interaction models remain the application-level contract.
 
-## 8. Validation và bảo mật tại handler
+## 8. Validation and Security at the Handler
 
-Payload được gửi từ peer cần được kiểm tra trước khi thực hiện nghiệp vụ. Dùng DTO chuyên biệt, giới hạn kích thước chuỗi và collection, kiểm tra enum/ID, sau đó kiểm tra các quy tắc phụ thuộc dữ liệu hiện tại trong service hoặc domain layer.
+Payloads sent by a peer must be validated before executing business logic. Use dedicated DTOs, limit string and collection sizes, validate enums/IDs, and then check rules depending on current data in the service or domain layer.
 
-Ví dụ DTO có constraint:
+Example DTO with constraints:
 
 ~~~java
 public record FindOrderRequest(
@@ -327,36 +327,36 @@ public record FindOrderRequest(
 ) {}
 ~~~
 
-Có thể dùng Jakarta Bean Validation cùng cơ chế validation mà phiên bản Spring đang sử dụng hỗ trợ. Dù payload decode thành DTO thành công, server vẫn phải kiểm tra quyền của principal hiện tại đối với order được yêu cầu. Không tin userId, tenantId hoặc role chỉ vì client gửi trong data hay metadata.
+You can use Jakarta Bean Validation along with the validation mechanism supported by your Spring version. Even when a payload decodes into a DTO successfully, the server must still check the current principal's authorization for the requested order. Do not trust userId, tenantId, or roles solely because the client sent them in data or metadata.
 
-Các nguyên tắc bảo mật quan trọng:
+Key security principles:
 
-- Dùng TLS khi transport đi qua mạng không tin cậy.
-- Xác thực peer và phân quyền theo route.
-- Giới hạn kích thước data và metadata.
-- Không ghi token hoặc payload nhạy cảm vào log.
-- Giới hạn số stream đồng thời và tốc độ gọi route nhạy cảm.
-- Đặt timeout cho dependency và xử lý cancellation để giải phóng tài nguyên.
+- Use TLS when transport traverses untrusted networks.
+- Authenticate peers and authorize per route.
+- Limit data and metadata sizes.
+- Do not log tokens or sensitive payloads.
+- Limit concurrent streams and call rates on sensitive routes.
+- Set timeouts for dependencies and handle cancellation to release resources.
 
-## 9. Xử lý lỗi ở bốn kiểu tương tác
+## 9. Error Handling Across the Four Interaction Types
 
-Lỗi trong publisher của handler thường kết thúc tương tác hiện tại bằng lỗi RSocket. Cần phân biệt lỗi validation, lỗi nghiệp vụ, lỗi quyền truy cập và lỗi hạ tầng để client có thể xử lý đúng.
+Errors in a handler's publisher normally terminate the current interaction with an RSocket error. Distinguish validation errors, business errors, access errors, and infrastructure errors so clients can handle them appropriately.
 
-| Kiểu tương tác | Khi handler phát lỗi | Gợi ý xử lý |
+| Interaction type | When handler emits an error | Handling guidance |
 |---|---|---|
-| Request-response | Request kết thúc bằng lỗi | Chuẩn hóa mã lỗi và thông điệp |
-| Fire-and-forget | Không có response payload để xác nhận | Ghi nhận lỗi phía server, dùng acknowledgement nếu client cần xác nhận |
-| Request-stream | Stream response kết thúc bằng lỗi | Chỉ retry lỗi tạm thời; xác định cursor nếu cần replay |
-| Request-channel | Tương tác channel bị lỗi theo quy tắc stream | Xác định ảnh hưởng tới hai hướng và dọn tài nguyên |
+| Request-response | Request terminates with an error | Standardize error codes and messages |
+| Fire-and-forget | No response payload to confirm | Log errors on server; use acknowledgement if client needs confirmation |
+| Request-stream | Response stream terminates with an error | Retry only transient errors; define a cursor if replay is needed |
+| Request-channel | Channel interaction errors per stream rules | Determine impact on both directions and clean up resources |
 
-Không nên bắt mọi exception rồi chuyển thành response thành công giả. Với request-stream hoặc channel, nếu lỗi của một phần tử không nên kết thúc toàn bộ tương tác, có thể biểu diễn kết quả từng phần tử bằng DTO có trạng thái thành công/thất bại và xử lý lỗi bên trong operator.
+Do not catch every exception and convert it into a fake success response. For request-stream or channel, if a single element's error should not terminate the entire interaction, represent per-element outcomes using a DTO with success/failure state and handle errors inside operators.
 
-## 10. Không tự subscribe hoặc block trong handler
+## 10. Do Not Subscribe Manually or Block Inside Handlers
 
-Handler nên trả publisher cho framework. Hai cách sau thường gây vấn đề:
+Handlers should return publishers to the framework. The following two patterns commonly cause problems:
 
 ~~~java
-// Không nên: tách tác vụ khỏi lifecycle của request
+// Avoid: detaches the task from the request lifecycle
 @MessageMapping("audit.bad")
 public void bad(AuditEvent event) {
     auditService.append(event).subscribe();
@@ -364,14 +364,14 @@ public void bad(AuditEvent event) {
 ~~~
 
 ~~~java
-// Không nên: chặn thread để chờ kết quả
+// Avoid: blocks the thread waiting for the result
 @MessageMapping("orders.bad")
 public OrderView bad(String id) {
     return orderService.find(id).block();
 }
 ~~~
 
-Hãy trả publisher:
+Instead, return the publisher:
 
 ~~~java
 @MessageMapping("audit.record")
@@ -380,13 +380,13 @@ public Mono<Void> record(AuditEvent event) {
 }
 ~~~
 
-Khi trả publisher, framework có thể theo dõi hoàn tất, lỗi và cancellation. Nếu cần gọi API blocking, hãy cô lập nó trên scheduler phù hợp và đặt giới hạn concurrency; ưu tiên client non-blocking khi có thể.
+When returning a publisher, the framework can track completion, errors, and cancellation. If a blocking API must be called, isolate it on an appropriate scheduler and bound concurrency; prefer non-blocking clients whenever possible.
 
-## 11. Kiểm thử handler và interaction model
+## 11. Testing Handlers and Interaction Models
 
-Có thể kiểm tra logic handler bằng unit test với Reactor Test, sau đó bổ sung integration test qua RSocket client/server thật.
+You can verify handler logic with unit tests using Reactor Test, then add integration tests through a real RSocket client/server.
 
-### Kiểm tra request-response
+### Testing Request-Response
 
 ~~~java
 StepVerifier.create(controller.find(
@@ -396,16 +396,16 @@ StepVerifier.create(controller.find(
     .verifyComplete();
 ~~~
 
-### Kiểm tra fire-and-forget handler
+### Testing Fire-and-Forget Handler
 
 ~~~java
 StepVerifier.create(controller.record(event))
     .verifyComplete();
 ~~~
 
-Test này xác nhận publisher xử lý hoàn tất. Integration test cần xác nhận client gọi route bằng fire-and-forget và không mong đợi response payload.
+This test verifies that the processing publisher completes. An integration test should verify that the client invokes the route using fire-and-forget and expects no response payload.
 
-### Kiểm tra request-stream
+### Testing Request-Stream
 
 ~~~java
 StepVerifier.create(controller.watch(
@@ -415,9 +415,9 @@ StepVerifier.create(controller.watch(
     .verify();
 ~~~
 
-Bài test xác nhận stream phát phần tử và có thể bị hủy. Nên bổ sung assertion để xác nhận nguồn dữ liệu được cleanup khi cancellation.
+This test verifies that the stream emits elements and can be cancelled. Add assertions to verify that the data source is cleaned up upon cancellation.
 
-### Kiểm tra request-channel
+### Testing Request-Channel
 
 ~~~java
 Flux<OrderCommand> input = Flux.just(
@@ -430,24 +430,23 @@ StepVerifier.create(controller.commands(input))
     .verifyComplete();
 ~~~
 
-Ở mức integration, cần kiểm tra cả hai hướng hoạt động đồng thời, demand/backpressure, hoàn tất một hướng, cancellation và lỗi giữa channel.
+At the integration level, verify that both directions work concurrently, demand/backpressure, single-direction completion, cancellation, and mid-channel errors.
 
-## 12. Checklist trước khi đưa handler vào sử dụng
+## 12. Checklist Before Putting Handlers into Use
 
-- Route có tên ổn định và không trùng với handler khác.
-- DTO request/response có schema rõ ràng và giới hạn kích thước.
-- Chọn đúng kiểu Mono, Flux hoặc Mono<Void> theo interaction model.
-- Fire-and-forget không được hiểu nhầm là acknowledgement nghiệp vụ.
-- Stream và channel có chính sách demand, concurrency và buffer phù hợp.
-- Cancellation dừng publisher và giải phóng tài nguyên có thể hủy.
-- Lỗi được phân loại và không làm lộ chi tiết nội bộ.
-- Timeout, xác thực và authorization được cấu hình.
-- Client và server thống nhất MIME type, codec và route.
-- Unit test và integration test bao phủ bốn interaction model.
+- Route has a stable name and does not collide with other handlers.
+- Request/response DTOs have clear schemas and size limits.
+- Choose the right Mono, Flux, or Mono<Void> type for the interaction model.
+- Fire-and-forget is not mistaken for a business acknowledgement.
+- Streams and channels have appropriate demand, concurrency, and buffer policies.
+- Cancellation stops the publisher and frees cancellable resources.
+- Errors are categorized and do not leak internal details.
+- Timeouts, authentication, and authorization are configured.
+- Client and server agree on MIME types, codecs, and routes.
+- Unit tests and integration tests cover all four interaction models.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Phía server trong Spring RSocket dùng @MessageMapping để khai báo route và dùng kiểu tham số/giá trị trả về để biểu đạt cách xử lý. Request-response thường nhận một DTO và trả Mono<Response>; fire-and-forget nhận một DTO và trả Mono<Void> hoặc void; request-stream nhận một DTO và trả Flux<Response>; request-channel nhận Flux<Request> và trả Flux<Response>.
+On the server side in Spring RSocket, `@MessageMapping` declares routes and parameter/return types express how processing works. Request-response typically takes a DTO and returns `Mono<Response>`; fire-and-forget takes a DTO and returns `Mono<Void>` or `void`; request-stream takes a DTO and returns `Flux<Response>`; request-channel takes `Flux<Request>` and returns `Flux<Response>`.
 
-Hãy để framework quản lý subscription, tránh gọi subscribe() hoặc block() trong handler, và thiết kế validation, backpressure, cancellation, timeout cùng xử lý lỗi ngay từ đầu. Khi bốn interaction model được ánh xạ đúng vào chữ ký handler và hợp đồng route, các dịch vụ Java có thể giao tiếp realtime rõ ràng và dễ vận hành hơn.
-
+Let the framework manage subscriptions, avoid calling `subscribe()` or `block()` inside handlers, and design validation, backpressure, cancellation, timeouts, and error handling upfront. When the four interaction models map cleanly to handler signatures and route contracts, Java services can communicate in realtime with clarity and operational reliability.

@@ -1,457 +1,457 @@
-# Sự cố tái diễn ngay sau khi được đóng
+# Incident Recurs Immediately After Closure
 
-Incident vừa được đánh dấu Resolved. Incident Commander thông báo kết thúc bridge, các responder bàn giao lại ca trực và support chuẩn bị gửi thông tin cuối. Chỉ vài phút sau, alert cùng loại lại phát. Checkout success giảm, queue oldest age tăng và khách hàng tiếp tục báo giao dịch pending. Một số người cho rằng đây là incident mới vì ticket cũ đã đóng; người khác muốn mở lại incident cũ để giữ nguyên lịch sử. Service owner nghi ngờ mitigation trước đó chỉ có tác dụng tạm thời. Leadership hỏi vì sao nhóm tuyên bố phục hồi quá sớm.
+An incident was just marked Resolved. The Incident Commander announces closing the bridge, responders hand off their shifts, and Support prepares to send the final update. Minutes later, the same type of alert fires again. Checkout success drops, queue oldest age rises, and customers continue reporting pending transactions. Some say this is a new incident because the old ticket is closed; others want to reopen the old incident to preserve history. The service owner suspects the prior mitigation only had temporary effect. Leadership asks why the team declared recovery too early.
 
-Đây là một tình huống phối hợp khó vì tổ chức phải xử lý đồng thời hai vấn đề: **khôi phục dịch vụ đang bị ảnh hưởng lần nữa và xác định chính xác mối quan hệ giữa lần tái diễn với incident trước**. Nếu chỉ tranh luận ticket nào cần mở, response sẽ chậm. Nếu gộp mọi sự cố có cùng symptom vào một incident, timeline và ownership sẽ rối. Nếu đóng incident cũ rồi tạo record mới mà không liên kết, tổ chức có thể mất dấu recurrence và lặp lại điều tra.
+This is a difficult coordination scenario because the organization must handle two things concurrently: **restoring the degraded service again and accurately defining the relationship between the recurrence and the prior incident**. If the team only debates which ticket to open, response slows down. If every incident with the same symptom gets lumped into one record, timelines and ownership get muddled. If the old incident is closed and a new unlinked record is created, the organization can lose visibility into recurrence and repeat the investigation.
 
-Không có một quy tắc duy nhất phù hợp mọi hệ thống để quyết định reopen hay tạo incident mới. Quyết định cần dựa trên continuity của impact, failure mechanism, service scope, thời gian phục hồi ổn định, policy incident record và khả năng giữ được audit history. Dù chọn cách nào, **response phải được kích hoạt ngay theo impact hiện tại; phân loại record có thể hoàn thiện sau khi containment đã bắt đầu**.
+There is no single rule fitting every system for deciding whether to reopen or create a new incident. The decision must rest on impact continuity, failure mechanism, service scope, sustained recovery duration, incident record policy, and the ability to preserve audit history. Either way, **response must activate immediately based on current impact; record classification can be finalized once containment has begun**.
 
-Bài học thuộc chương **Tình huống phối hợp** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Coordination Scenarios** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from detection, impact classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Nhận diện recurrence và kích hoạt response mà không trì hoãn vì tranh luận ticket.
-- Phân biệt incident reopened, new incident và linked recurrence.
-- Bảo toàn timeline, closure event, impact intervals và metric semantics.
-- Tái lập Incident Command, severity và vai trò khi incident tái diễn.
-- Phối hợp service, SRE, data, security, support, vendor và leadership.
-- Kiểm tra vì sao recovery/closure criteria trước đó chưa đủ.
-- Truyền thông minh bạch về recurrence, uncertainty và residual impact.
-- Tổ chức tabletop với injects, decision points và debrief.
+- Recognize recurrence and activate response without delaying over ticket debates.
+- Distinguish reopened incident, new incident, and linked recurrence.
+- Preserve timelines, closure events, impact intervals, and metric semantics.
+- Re-establish Incident Command, severity, and roles when an incident recurs.
+- Coordinate service, SRE, data, security, support, vendor, and leadership.
+- Inspect why prior recovery/closure criteria fell short.
+- Communicate transparently about recurrence, uncertainty, and residual impact.
+- Run a tabletop with injects, decision points, and debriefs.
 
-## 1. Vì sao recurrence ngay sau closure đặc biệt khó?
+## 1. Why Is Recurrence Immediately After Closure Especially Hard?
 
-Khi incident tái diễn, tổ chức thường chịu nhiều áp lực cùng lúc:
+When an incident recurs, organizations often face multiple pressures at once:
 
-- **Operational:** user impact đã quay lại và cần containment.
-- **Coordination:** responder cũ có thể đã rời bridge, ca trực đã đổi hoặc owner đang xử lý việc khác.
-- **Information:** incident record trước có thể chứa giả thuyết, workaround và residual risk chưa được hiểu đầy đủ.
-- **Governance:** status Resolved/Closed đã được thông báo tới leadership hoặc khách hàng.
-- **Trust:** người nhận có thể nghi ngờ nhóm đã tuyên bố phục hồi quá sớm.
-- **Metrics:** reopen có thể làm thay đổi MTTR, incident count và recurrence rate.
+- **Operational:** user impact has returned and needs containment.
+- **Coordination:** prior responders may have left the bridge, shifts may have rotated, or owners are occupied elsewhere.
+- **Information:** the prior incident record may contain hypotheses, workarounds, and residual risks not yet fully understood.
+- **Governance:** Resolved/Closed status has already been communicated to leadership or customers.
+- **Trust:** recipients may suspect the team declared recovery prematurely.
+- **Metrics:** reopening can affect MTTR, incident counts, and recurrence rates.
 
-### 1.1. Không để record classification chặn response
+### 1.1. Do Not Let Record Classification Block Response
 
-Nếu impact hiện tại đạt severity threshold, kích hoạt response theo policy ngay. Trong lúc đó:
+If current impact meets severity thresholds, trigger response per policy immediately. Meanwhile:
 
-1. Gọi on-call/service owner.
-2. Xác minh signal và scope hiện tại.
-3. Bảo toàn evidence mới.
-4. Chỉ định IC hoặc xác nhận IC cũ tiếp tục.
-5. Tạm ghi nhận đây là recurrence suspected, chưa cần kết luận record strategy.
+1. Page on-call/service owners.
+2. Verify current signals and scope.
+3. Preserve new evidence.
+4. Assign an IC or confirm the prior IC continues.
+5. Provisionally mark it recurrence suspected without needing to finalize record strategy yet.
 
-### 1.2. Recurrence là tín hiệu về recovery confidence
+### 1.2. Recurrence Is a Signal About Recovery Confidence
 
-Một incident quay lại ngay sau closure có thể cho thấy:
+An incident returning shortly after closure may indicate:
 
-- Observation window quá ngắn.
-- Recovery criteria không bao phủ cohort bị ảnh hưởng.
-- Mitigation chỉ che symptom.
-- Backlog/data state chưa phục hồi.
-- Dependency chưa ổn định.
-- Alert/synthetic coverage thiếu.
-- Closure decision không có owner xác nhận.
+- Observation window was too short.
+- Recovery criteria did not cover the affected cohort.
+- Mitigation only masked symptoms.
+- Backlog/data state had not recovered.
+- Dependency was unstable.
+- Alert/synthetic coverage was lacking.
+- Closure decision lacked owner confirmation.
 
-Đây là các giả thuyết cần kiểm tra, không phải bằng chứng tự động rằng người đóng incident đã sai.
+These are hypotheses to test, not automatic proof that the person who closed the incident made a mistake.
 
-### 1.3. Hai câu hỏi phải được xử lý song song
+### 1.3. Two Questions Must Be Handled in Parallel
 
-- **Response question:** Làm gì để bảo vệ users và khôi phục service ngay bây giờ?
-- **Record question:** Lần tái diễn này liên tục với incident cũ, hay là một incident mới có quan hệ?
+- **Response question:** What do we do to protect users and restore the service right now?
+- **Record question:** Is this recurrence continuous with the old incident, or a new related incident?
 
-Không để câu hỏi thứ hai trì hoãn câu hỏi thứ nhất.
+Never let the second question delay the first.
 
-## 2. Phân biệt reopen, new incident và linked recurrence
+## 2. Distinguishing Reopen, New Incident, and Linked Recurrence
 
-Ba cách xử lý thường gặp:
+Three common approaches:
 
-| Cách phân loại | Khi phù hợp | Record/history |
+| Classification | When Appropriate | Record/History |
 |---|---|---|
-| **Reopen existing incident** | Impact thực tế chưa chấm dứt hoặc recovery chỉ là khoảng xanh ngắn/flapping theo policy; cùng incident response còn tiếp diễn. | Giữ một incident canonical, ghi reopened event và các impact intervals. |
-| **Create new incident** | Service đã phục hồi ổn định theo criteria; sau đó xuất hiện một event/impact mới cần response độc lập. | Tạo incident ID mới và liên kết với incident trước nếu có quan hệ. |
-| **New linked recurrence** | Có incident mới về mặt operational record nhưng cùng failure mechanism, mitigation gap, deployment hoặc dependency. | Hai records riêng, link recurrence/cause/related change. |
+| **Reopen existing incident** | Impact never truly ended or recovery was only a brief green gap/flapping per policy; same ongoing incident response. | Keep one canonical incident, log reopened event and impact intervals. |
+| **Create new incident** | Service achieved sustained recovery per criteria; afterward a new event/impact emerges needing independent response. | Create new incident ID and link to prior incident if related. |
+| **New linked recurrence** | New operational incident record, yet same failure mechanism, mitigation gap, deployment, or dependency. | Two separate records, linked via recurrence/cause/related change. |
 
-### 2.1. Dấu hiệu nghiêng về reopen
+### 2.1. Signs Leaning Toward Reopen
 
-- Impact chưa thực sự dừng; metric chỉ tạm về ngưỡng trong một khoảng ngắn.
-- Service chưa đạt observation window đã định.
-- Cùng symptom và cùng impact interval bị chia cắt do alert flapping.
-- Incident response chưa được bàn giao/kết thúc theo policy.
-- Closure record được tạo do nhầm trạng thái hoặc thao tác hành chính.
+- Impact never genuinely stopped; metrics only returned within threshold briefly.
+- Service did not complete the defined observation window.
+- Same symptom and same impact interval split by alert flapping.
+- Incident response had not been handed off/ended per policy.
+- Closure record was created due to status error or administrative action.
 
-### 2.2. Dấu hiệu nghiêng về new incident
+### 2.2. Signs Leaning Toward New Incident
 
-- Service đã đạt recovery criteria và duy trì đủ observation window.
-- Một trigger mới xuất hiện sau thời điểm recovery được xác nhận.
-- Scope hoặc failure mechanism khác đáng kể.
-- Cần Incident Command/response độc lập.
-- Incident cũ đã được handoff residual actions theo policy.
+- Service met recovery criteria and held through the full observation window.
+- A new trigger occurred after confirmed recovery.
+- Scope or failure mechanism differs significantly.
+- Independent Incident Command/response is needed.
+- Prior incident already handed off residual actions per policy.
 
-### 2.3. Dấu hiệu cần link recurrence
+### 2.3. Signs Requiring a Recurrence Link
 
-- Cùng code/config change hoặc mitigation.
-- Cùng dependency/failure mode.
-- Cùng customer journey/cohort.
-- Action khắc phục trước đó chưa được verify effectiveness.
-- Incident mới làm lộ một systemic condition được phát hiện lần đầu ở incident cũ.
+- Same code/config change or mitigation.
+- Same dependency/failure mode.
+- Same customer journey/cohort.
+- Prior corrective action had not yet been verified effective.
+- New incident exposes a systemic condition first surfaced in the prior incident.
 
-### 2.4. Không dùng khoảng thời gian cố định như luật phổ quát
+### 2.4. Do Not Use Fixed Time Windows as Universal Law
 
-Một số tổ chức đặt cửa sổ reopen 30 phút, 1 giờ hoặc 24 giờ. Đây là policy lựa chọn, không phải định luật. Window cần phản ánh:
+Some organizations set a 30-minute, 1-hour, or 24-hour reopen window. That is a policy choice, not a physical law. Windows should reflect:
 
-- SLO/recovery observation window.
-- Retry/backoff horizon.
-- Cache TTL và propagation.
+- SLO/recovery observation windows.
+- Retry/backoff horizons.
+- Cache TTLs and propagation.
 - Queue drain/batch/settlement cycles.
 - Traffic seasonality.
 - Service-specific failure dynamics.
 
-Nếu recurrence xuất hiện ngoài cửa sổ, vẫn có thể link với incident cũ nếu evidence chỉ ra quan hệ.
+If a recurrence appears outside the window, it can still be linked to the prior incident when evidence shows a relationship.
 
-## 3. Quyết định classification bằng evidence
+## 3. Deciding Classification Using Evidence
 
-Không phân loại chỉ dựa trên ticket đã đóng hay tên alert giống nhau.
+Do not classify solely based on a closed ticket or identical alert names.
 
-### 3.1. Evidence cần so sánh
+### 3.1. Evidence to Compare
 
-- Service/user journey và cohort bị ảnh hưởng.
-- Impact onset, recovery time và thời gian ổn định.
-- SLI/SLI coverage, synthetic và telemetry freshness.
-- Error signatures, trace patterns và dependency state.
+- Affected services/user journeys and cohorts.
+- Impact onset, recovery time, and stable duration.
+- SLIs/SLI coverage, synthetics, and telemetry freshness.
+- Error signatures, trace patterns, and dependency states.
 - Deployment/config/feature flag changes.
-- Mitigation đã áp dụng và expiry/rollback state.
-- Backlog, pending/unknown operations và data reconciliation.
-- Root cause/contributing mechanisms đã xác nhận hoặc còn giả thuyết.
+- Applied mitigations and expiry/rollback state.
+- Backlog, pending/unknown operations, and data reconciliation.
+- Confirmed or hypothesized root causes/contributing mechanisms.
 
-### 3.2. Decision table
+### 3.2. Decision Table
 
-| Impact continuity | Mechanism relation | Gợi ý xử lý |
+| Impact Continuity | Mechanism Relation | Suggested Handling |
 |---|---|---|
-| Không có sustained recovery | Cùng/không rõ | Reopen hoặc tiếp tục incident theo policy; response ngay. |
-| Sustained recovery chưa được xác minh | Cùng symptom | Tạm coi là recurrence suspected; IC quyết định reopen/linked sau khi kiểm tra. |
-| Sustained recovery đạt | Cùng mechanism | New incident linked as recurrence. |
-| Sustained recovery đạt | Mechanism độc lập | New incident; chỉ link nếu có quan hệ quản trị cần thiết. |
-| Evidence chưa đủ | Chưa rõ | Chọn record tạm thời theo policy, giữ uncertainty và tiếp tục điều tra. |
+| No sustained recovery | Same/unknown | Reopen or continue incident per policy; respond immediately. |
+| Sustained recovery unverified | Same symptom | Provisionally treat as recurrence suspected; IC decides reopen/linked after checking. |
+| Sustained recovery achieved | Same mechanism | New incident linked as recurrence. |
+| Sustained recovery achieved | Independent mechanism | New incident; link only if governance needs the relationship. |
+| Insufficient evidence | Unknown | Pick provisional record per policy, preserve uncertainty, and keep investigating. |
 
-### 3.3. Classification có thể cập nhật
+### 3.3. Classification Can Be Updated
 
-Initial classification có thể là recurrence suspected. Khi evidence đủ:
+Initial classification may be recurrence suspected. Once evidence suffices:
 
 - Reopen existing.
 - New linked recurrence.
 - New unrelated incident.
 
-Ghi ai thay đổi, lúc nào, dựa trên evidence nào. Không sửa âm thầm record.
+Record who changed it, when, and based on what evidence. Do not silently edit records.
 
-## 4. Giữ nguyên lịch sử khi reopen hoặc tạo incident mới
+## 4. Preserving History When Reopening or Creating a New Incident
 
-Incident record là audit history và nguồn học tập. Không xóa closure event hoặc viết lại timeline để làm số liệu dễ nhìn.
+Incident records are audit history and learning artifacts. Never delete closure events or rewrite timelines to make metrics look cleaner.
 
-### 4.1. Khi reopen
+### 4.1. When Reopening
 
-Giữ:
+Preserve:
 
 - Original impact start.
 - Original contained/mitigated/restore events.
 - Original resolved/closed event.
-- Reopened timestamp và reason.
-- Impact interval mới.
+- Reopened timestamp and reason.
+- New impact interval.
 - Severity history.
 - Decision/owner history.
 
-Tùy tooling, có thể biểu diễn incident state quay lại Active nhưng vẫn giữ resolved/closed event cũ như event history.
+Depending on tooling, transition incident state back to Active while keeping prior resolved/closed events in event history.
 
-### 4.2. Khi tạo incident mới
+### 4.2. When Creating a New Incident
 
-Ghi:
+Record:
 
 - New incident ID.
 - Previous incident ID.
 - Relationship type: recurrence, same change, same dependency, suspected common cause.
-- Evidence link.
+- Evidence links.
 - New impact start/scope.
 - Current severity/IC.
 
-### 4.3. Không gộp hai impact intervals thành một khoảng liên tục nếu đã có recovery thật
+### 4.3. Do Not Merge Two Impact Intervals If Real Recovery Occurred
 
-Nếu service phục hồi 2 giờ rồi lại lỗi, tổng downtime có thể là tổng hai intervals. First impact đến final recovery là elapsed span khác. Cả hai metric có thể hữu ích nhưng không giống nhau.
+If a service recovered for 2 hours and then failed again, total downtime may be the sum of the two intervals. First impact to final recovery is a different elapsed span. Both metrics can be useful, yet they are not identical.
 
-### 4.4. Giữ record cũ có thể truy xuất
+### 4.4. Keep Prior Records Traceable
 
-Không xóa incident cũ, duplicate tickets hoặc decision logs. Merge/alias theo canonical ID nếu công cụ hỗ trợ và giữ mapping lịch sử.
+Do not delete old incidents, duplicate tickets, or decision logs. Merge/alias onto a canonical ID if tooling supports it while keeping historical mappings.
 
-## 5. Kích hoạt lại Incident Command
+## 5. Reactivating Incident Command
 
-Khi recurrence có user impact đáng kể, response cần command structure rõ ngay cả khi incident trước vừa đóng.
+When a recurrence causes significant user impact, response needs a clear command structure even if the previous incident just closed.
 
-### 5.1. Ai làm IC?
+### 5.1. Who Acts as IC?
 
-- Nếu IC cũ vẫn trực, có context và workload phù hợp, họ có thể tiếp tục hoặc tái nhận vai trò.
-- Nếu ca đã bàn giao, chỉ định IC mới và thực hiện handoff ngắn.
-- Nếu IC cũ không sẵn sàng, không chờ họ quay lại mới declare.
-- Incident Commander phải được công bố rõ trong incident channel/record.
+- If the prior IC is still on shift with context and capacity, they may continue or resume the role.
+- If shifts rotated, appoint the new IC and perform a brief handoff.
+- If the prior IC is unavailable, do not wait for them to return before declaring.
+- The Incident Commander must be announced clearly in the incident channel/record.
 
-### 5.2. Tái lập roles
+### 5.2. Re-Establishing Roles
 
-| Vai trò | Nhiệm vụ khi recurrence |
+| Role | Duties on Recurrence |
 |---|---|
-| **IC** | Declare/reassess severity, set priorities, coordinate response, decide record linkage theo policy. |
-| **Technical lead** | So sánh evidence hiện tại với incident trước; đề xuất investigation/mitigation. |
-| **Scribe** | Ghi recurrence timestamp, decisions, impact intervals và changes từ incident trước. |
-| **Communications lead** | Cập nhật recurrence status cho internal/support/leadership audiences. |
-| **Service owner** | Xác nhận service recovery criteria, residual risks và rollback/mitigation choices. |
-| **Data/security liaison** | Kiểm tra residual data/security exposure nếu liên quan. |
-| **Previous incident owner** | Cung cấp context/handoff; không mặc nhiên là IC mới. |
+| **IC** | Declare/reassess severity, set priorities, coordinate response, decide record linkage per policy. |
+| **Technical lead** | Compare current evidence with prior incident; propose investigation/mitigation. |
+| **Scribe** | Log recurrence timestamp, decisions, impact intervals, and changes since prior incident. |
+| **Communications lead** | Update recurrence status for internal/support/leadership audiences. |
+| **Service owner** | Confirm service recovery criteria, residual risks, and rollback/mitigation choices. |
+| **Data/security liaison** | Inspect residual data/security exposure if relevant. |
+| **Previous incident owner** | Provide context/handoff; not automatically the new IC. |
 
-### 5.3. Không giả định mọi responder cũ đều còn available
+### 5.3. Do Not Assume All Prior Responders Are Still Available
 
-Gọi đúng người theo on-call schedule hiện tại. Người tham gia incident trước có thể hỗ trợ context async nếu không còn trực. Tránh gọi cả đội cũ một cách không chọn lọc và tạo overload.
+Page the right people per the current on-call schedule. Prior responders can offer context asynchronously if off-shift. Avoid indiscriminately paging the whole prior team and creating overload.
 
-## 6. Severity và response priority khi tái diễn
+## 6. Severity and Response Priority on Recurrence
 
-Severity phải dựa trên impact hiện tại và potential impact theo policy, không dựa trên severity cũ một cách máy móc.
+Severity must reflect current and potential impact per policy, not mechanically copy the old severity.
 
-### 6.1. Reassess severity
+### 6.1. Reassess Severity
 
-Kiểm tra:
+Check:
 
-- User/customer count và critical journeys.
+- User/customer counts and critical journeys.
 - Region/tenant scope.
 - Error/latency/availability.
-- Data correctness và financial/security impact.
-- Duration và tốc độ lan rộng.
+- Data correctness and financial/security impact.
+- Duration and spread rate.
 - Mitigation effectiveness.
 
-### 6.2. Recurrence có thể nghiêm trọng hơn lần trước
+### 6.2. Recurrence Can Be More Severe Than Before
 
-Một mitigation có thể đã hết hạn hoặc tạo failure mode mới. Recurrence có thể:
+A mitigation may have expired or triggered a new failure mode. Recurrence may:
 
-- Lan sang nhiều regions.
-- Tạo backlog tích lũy từ lần trước.
-- Làm mất niềm tin vào fallback.
-- Tạo duplicate/missing data effects.
-- Cho thấy failure mode có thể tái diễn liên tục.
+- Spread to more regions.
+- Accumulate backlog from the prior event.
+- Undermine confidence in fallbacks.
+- Create duplicate/missing data effects.
+- Reveal a continuously recurring failure mode.
 
-### 6.3. Không giữ severity thấp để bảo vệ closure decision
+### 6.3. Do Not Keep Severity Low to Defend a Closure Decision
 
-Severity là quyết định vận hành hiện tại. Nếu impact đạt SEV-1, phải nâng theo policy dù incident trước được đóng ở SEV-2.
+Severity is a current operational decision. If impact hits SEV-1, upgrade per policy even if the prior incident closed at SEV-2.
 
-## 7. Rebuild situational awareness từ incident trước
+## 7. Rebuilding Situational Awareness from the Prior Incident
 
-Nhóm mới không nên đọc lại toàn bộ hàng trăm tin nhắn trước khi hành động. Cần một concise recurrence brief.
+The incoming team should not read hundreds of messages before acting. They need a concise recurrence brief.
 
-### 7.1. Recurrence brief
+### 7.1. Recurrence Brief
 
-Gồm:
+Include:
 
 - Previous incident ID/state.
-- Closure time và recovery criteria đã dùng.
+- Closure time and recovery criteria used.
 - Last known service state.
-- Mitigations/configs còn hiệu lực.
+- Still-active mitigations/configs.
 - Open risks/residual work.
-- Known root cause/contributing factors.
-- Hypotheses chưa xác nhận.
+- Known root causes/contributing factors.
+- Unconfirmed hypotheses.
 - Current impact/scope.
-- New evidence khác lần trước.
+- New evidence differing from before.
 - Next decision/owner.
 
-### 7.2. Current state quan trọng hơn lịch sử dài
+### 7.2. Current State Matters More Than Long History
 
-Bắt đầu bằng current facts và current impact. Sau đó link tới previous timeline, postmortem và action records. Không để responder mất thời gian đọc toàn bộ history trong khi impact đang tăng.
+Start with current facts and current impact. Then link to the prior timeline, postmortem, and action records. Do not let responders spend time reading full history while impact grows.
 
-### 7.3. Handoff từ incident cũ
+### 7.3. Handoff from the Old Incident
 
-Nếu incident trước có residual action:
+If the prior incident left residual actions:
 
-- Action đã hoàn thành và evidence.
-- Action chưa hoàn thành/blocked.
-- Temporary mitigation và expiry.
-- Risk được chấp nhận và decision owner.
-- Condition để reopen/escalate.
+- Completed actions and evidence.
+- Incomplete/blocked actions.
+- Temporary mitigations and expiries.
+- Accepted risks and decision owners.
+- Triggers to reopen/escalate.
 
-Nếu không có các thông tin này, đó là finding cần ghi nhận sau khi containment.
+If this information is missing, log that as a finding after containment.
 
-## 8. Kiểm tra closure criteria của incident trước
+## 8. Auditing the Prior Incident's Closure Criteria
 
-Recurrence ngay sau closure là cơ hội kiểm tra xem service đã thực sự đạt recovery criteria chưa.
+Recurrence right after closure is an opportunity to examine whether the service genuinely met recovery criteria.
 
-### 8.1. Đọc lại điều kiện phục hồi đã dùng
+### 8.1. Review the Recovery Criteria Used
 
-- SLI nào được dùng?
-- Observation window kéo dài bao lâu?
-- Cohort/region/client nào đã được kiểm tra?
-- Sample size và telemetry freshness có đạt?
-- Queue/backlog đã về ngưỡng chưa?
-- Data operations pending/unknown còn không?
-- Dependency có ổn định hay chỉ vừa hồi phục?
-- Temporary mitigation có expiry không?
-- Ai đã xác nhận service restored và incident resolved?
+- Which SLIs were used?
+- How long was the observation window?
+- Which cohorts/regions/clients were checked?
+- Did sample sizes and telemetry freshness pass?
+- Had queues/backlogs returned to threshold?
+- Were pending/unknown data operations remaining?
+- Was the dependency stable or had it just barely recovered?
+- Did temporary mitigations have expiries?
+- Who confirmed service restored and incident resolved?
 
-### 8.2. Phân biệt recovery signal và closure signal
+### 8.2. Distinguish Recovery Signals from Closure Signals
 
-Một dashboard xanh có thể là recovery signal. Closure còn cần:
+A green dashboard can be a recovery signal. Closure additionally requires:
 
-- Scope đã được xác nhận.
-- Observation window đã đạt.
-- Residual risk được ghi và owner chấp nhận.
-- Follow-up có owner/due date.
-- Support/customer communications được cập nhật.
-- IC/service owner xác nhận theo policy.
+- Scope confirmed.
+- Observation window met.
+- Residual risks recorded and accepted by owners.
+- Follow-ups have owners/due dates.
+- Support/customer communications updated.
+- IC/service owner confirmed per policy.
 
-### 8.3. Kiểm tra no-data và partial coverage
+### 8.3. Check No-Data and Partial Coverage
 
-Nếu telemetry ở region B stale, không thể dùng dashboard region A để kết luận toàn service healthy. Nếu mobile sample không đủ, ghi rõ cohort chưa được xác minh.
+If telemetry in region B is stale, you cannot use region A's dashboard to conclude the whole service is healthy. If mobile samples are insufficient, note explicitly which cohort remains unverified.
 
-### 8.4. Xem xét mitigation có còn hiệu lực
+### 8.4. Check Whether Mitigations Remain Active
 
-Temporary concurrency cap, feature flag, traffic shift hoặc circuit breaker override có thể:
+Temporary concurrency caps, feature flags, traffic shifts, or circuit breaker overrides can:
 
-- Hết hạn tự động.
-- Bị rollout khác ghi đè.
-- Chỉ áp dụng một cohort.
-- Bị rollback sau closure.
-- Tạo capacity/data debt.
+- Expire automatically.
+- Be overwritten by another rollout.
+- Apply to only one cohort.
+- Be rolled back after closure.
+- Accumulate capacity/data debt.
 
-So sánh expected state với actual runtime state.
+Compare expected state against actual runtime state.
 
-### 8.5. Closure review không được biến thành blame review
+### 8.5. Closure Review Must Not Become a Blame Review
 
-Hỏi “criteria nào không bao phủ recurrence?” thay vì “ai đóng quá sớm?”. Mục tiêu là cải thiện policy, telemetry, handoff và decision support.
+Ask "which criteria failed to catch the recurrence?" instead of "who closed too early?" The goal is improving policies, telemetry, handoffs, and decision support.
 
-## 9. Phân tích failure mechanism của lần tái diễn
+## 9. Analyzing the Recurrence Failure Mechanism
 
-Cùng symptom không chứng minh cùng root cause. Cần so sánh failure mechanism bằng evidence.
+Same symptoms do not prove the same root cause. Compare failure mechanisms with evidence.
 
-### 9.1. So sánh hai lần incident
+### 9.1. Comparing the Two Incidents
 
-| Dimension | Incident trước | Recurrence hiện tại |
+| Dimension | Prior Incident | Current Recurrence |
 |---|---|---|
-| Trigger | Provider latency? | Có cùng dependency signal? |
+| Trigger | Provider latency? | Same dependency signal? |
 | Service/cohort | Region A web | Region A web + mobile? |
-| Error signature | Timeout | Cùng error code/trace path? |
-| Deployment/config | Version/config trước | Có thay đổi sau closure? |
-| Mitigation | Concurrency cap | Cap còn hiệu lực? |
-| Backlog/data | Unknown operations | Residual unknown còn từ lần trước? |
-| Detection | CPU alert | SLI/synthetic phát hiện? |
-| Recovery | Checkout SLI green | Có sustained window? |
+| Error signature | Timeout | Same error code/trace path? |
+| Deployment/config | Prior version/config | Any changes after closure? |
+| Mitigation | Concurrency cap | Is cap still active? |
+| Backlog/data | Unknown operations | Residual unknowns from before? |
+| Detection | CPU alert | Detected by SLI/synthetic? |
+| Recovery | Checkout SLI green | Was there a sustained window? |
 
-### 9.2. Hypotheses thường gặp
+### 9.2. Common Hypotheses
 
-- Mitigation chỉ giảm symptom nhưng không loại bỏ trigger.
-- Rollback không áp dụng hết region/instance.
-- Feature flag hoặc config propagation không đồng nhất.
-- Dependency recovery chỉ tạm thời.
-- Queue backlog làm hệ thống tái quá tải khi traffic tăng lại.
-- Retry/backoff policy tạo oscillation.
-- Cache/TTL khiến lỗi quay lại sau một khoảng thời gian.
-- Data reconciliation hoặc replay tạo tải phụ.
-- Alerting chỉ theo resource metric, bỏ sót user journey.
+- Mitigation only suppressed symptoms without removing the trigger.
+- Rollback did not apply across all regions/instances.
+- Feature flag or config propagation was uneven.
+- Dependency recovery was only temporary.
+- Queue backlog overloaded the system again as traffic returned.
+- Retry/backoff policies caused oscillation.
+- Cache/TTL caused errors to return after an interval.
+- Data reconciliation or replay created extra load.
+- Alerting tracked only resource metrics, missing user journeys.
 
-### 9.3. Dùng hypothesis register
+### 9.3. Using a Hypothesis Register
 
-| Hypothesis | Evidence ủng hộ | Evidence phản bác | Next test | Owner |
+| Hypothesis | Supporting Evidence | Contradicting Evidence | Next Test | Owner |
 |---|---|---|---|---|
-| Temporary cap đã bị ghi đè | Runtime config khác incident note | Một số pods vẫn giữ cap cũ | Compare config by pod/region | Service owner |
-| Provider latency tái tăng | Provider p95 tăng cùng thời điểm | Chưa có status update chính thức | Compare trace and provider telemetry | Dependency owner |
-| Backlog cũ tạo retry burst | Oldest age tăng trước error spike | Một số partitions mới không backlog | Segment by partition/time | Queue owner |
+| Temporary cap was overwritten | Runtime config differs from incident note | Some pods still hold old cap | Compare config by pod/region | Service owner |
+| Provider latency spiked again | Provider p95 rose at same time | No official status update yet | Compare traces and provider telemetry | Dependency owner |
+| Old backlog triggered retry burst | Oldest age rose before error spike | Some new partitions have no backlog | Segment by partition/time | Queue owner |
 
-### 9.4. Không khóa vào root cause cũ
+### 9.4. Do Not Lock Onto the Old Root Cause
 
-Root cause trước có thể vẫn đúng nhưng không nhất thiết giải thích toàn bộ recurrence. Giữ hypothesis cũ ở trạng thái đã xác nhận/chưa xác nhận theo evidence mới; không mặc định copy kết luận.
+The prior root cause may still hold yet not explain the full recurrence. Keep prior hypotheses in confirmed/unconfirmed status based on fresh evidence; never copy conclusions blindly.
 
-### 9.5. Kiểm tra change history
+### 9.5. Check Change History
 
-Xem:
+Inspect:
 
-- Deployment/rollback sau closure.
+- Deployments/rollbacks after closure.
 - Config/feature flag changes.
 - Autoscaling events.
-- Credential/secret rotation.
+- Credential/secret rotations.
 - Dependency/vendor status.
 - Traffic/routing changes.
 - Data replay/reconciliation jobs.
 
-Không giả định change gần nhất là nguyên nhân chỉ vì nó gần về thời gian.
+Do not assume the most recent change is the cause solely due to proximity in time.
 
-## 10. Điều phối response trong 15 phút đầu
+## 10. Coordinating Response in the First 15 Minutes
 
-Mục tiêu của 15 phút đầu là xác lập command, impact, safety và next actions. Thời gian minh họa; severity/policy có thể yêu cầu nhanh hơn.
+The goal of the first 15 minutes is establishing command, impact, safety, and next actions. Timings are illustrative; severity/policy may require faster response.
 
-### 10.1. 0–3 phút: acknowledge và declare
+### 10.1. Minutes 0–3: Acknowledge and Declare
 
-- On-call acknowledge alert.
-- Kiểm tra current impact và scope.
-- Declare/reopen theo policy hoặc ghi recurrence suspected.
-- Chỉ định IC và scribe.
-- Mở incident channel/bridge nếu cần.
-- Link incident trước.
+- On-call acknowledges alert.
+- Check current impact and scope.
+- Declare/reopen per policy or log recurrence suspected.
+- Assign IC and scribe.
+- Open incident channel/bridge if needed.
+- Link the prior incident.
 
-### 10.2. 3–7 phút: restore context
+### 10.2. Minutes 3–7: Restore Context
 
-- Đọc concise recurrence brief.
-- Xác định mitigation còn hiệu lực.
-- Kiểm tra closure criteria trước đó.
-- Chỉ định technical lead và service owner.
-- Ghi current knowns/unknowns.
+- Read the concise recurrence brief.
+- Verify which mitigations remain active.
+- Check prior closure criteria.
+- Assign technical lead and service owner.
+- Record current knowns/unknowns.
 
-### 10.3. 7–12 phút: containment decision
+### 10.3. Minutes 7–12: Containment Decision
 
-- Xác định failure path hiện tại.
-- Kiểm tra preconditions và impact bounds.
-- Chọn containment ít rủi ro nhất.
-- Ghi stop/rollback criteria.
-- Xác nhận data/security constraints.
+- Identify current failing path.
+- Verify preconditions and impact bounds.
+- Pick the lowest-risk containment.
+- Record stop/rollback criteria.
+- Confirm data/security constraints.
 
-### 10.4. 12–15 phút: communicate and checkpoint
+### 10.4. Minutes 12–15: Communicate and Checkpoint
 
-- Cập nhật status/scope.
-- Giao action owner và due time.
-- Thông báo support/leadership theo audience.
-- Hẹn next update.
-- Xác định checkpoint để quyết định reopen/new linked record nếu còn pending.
+- Update status/scope.
+- Assign action owners and due times.
+- Notify support/leadership per audience.
+- Set next update.
+- Set a checkpoint to finalize reopen vs. new linked record if still pending.
 
-### 10.5. Không dùng mốc 15 phút làm SLA chung
+### 10.5. Do Not Treat 15 Minutes as a Universal SLA
 
-Đây là nhịp điều phối gợi ý cho tabletop. Severity, service criticality, incident policy và tốc độ impact quyết định cadence thực tế.
+This is a suggested tabletop cadence. Severity, service criticality, incident policy, and impact velocity govern actual cadence.
 
-## 11. Phân công công việc và tránh duplicate investigation
+## 11. Dividing Work and Avoiding Duplicate Investigation
 
-Recurrence thường kéo nhiều người cũ quay lại. Nếu không chia nhiệm vụ rõ, mọi người cùng kiểm tra một dashboard trong khi các rủi ro khác bị bỏ quên.
+Recurrence often pulls many prior responders back in. Without clear tasking, everyone inspects the same dashboard while other risks go unwatched.
 
 ### 11.1. Workstreams
 
-- **Current impact:** xác định service, region, cohort và user journey.
-- **Previous incident context:** tổng hợp timeline, decisions, mitigations và residual risks.
-- **Technical investigation:** so sánh traces, config, deployment và dependency.
-- **Data/business state:** kiểm tra pending/unknown, duplicate/missing effects.
-- **Mitigation:** đề xuất containment và kiểm tra guardrails.
-- **Communications:** internal, support và leadership updates.
-- **Incident record:** reopen/new/link decision, timestamps và evidence.
+- **Current impact:** determine services, regions, cohorts, and user journeys.
+- **Previous incident context:** synthesize timeline, decisions, mitigations, and residual risks.
+- **Technical investigation:** compare traces, configs, deployments, and dependencies.
+- **Data/business state:** check pending/unknowns, duplicate/missing effects.
+- **Mitigation:** propose containment and check guardrails.
+- **Communications:** internal, support, and leadership updates.
+- **Incident record:** reopen/new/link decision, timestamps, and evidence.
 
-### 11.2. Mỗi workstream có một owner
+### 11.2. Each Workstream Has One Owner
 
-Một owner chịu trách nhiệm cập nhật kết quả, nhưng có thể phân công nhiều người thực hiện. Ghi rõ:
+One owner is accountable for reporting outcomes, though multiple people may execute. Specify:
 
 - Owner.
 - Task.
 - Expected output.
 - Due/checkpoint.
-- Dependency.
-- Escalation condition.
+- Dependencies.
+- Escalation conditions.
 
-### 11.3. Không để previous incident owner trở thành bottleneck
+### 11.3. Do Not Let the Previous Incident Owner Become a Bottleneck
 
-Người xử lý lần trước có context quý giá, nhưng không phải mọi decision đều phải chờ họ. Chỉ định người hiện tại chịu trách nhiệm và dùng previous owner như advisor nếu cần.
+Prior responders hold valuable context, yet not every decision should wait for them. Appoint current personnel to be accountable and use prior owners as advisors if needed.
 
-### 11.4. Giữ decision log chung
+### 11.4. Maintain One Shared Decision Log
 
-Ghi decision, authority, timestamp, evidence, options, risk và review condition. Không để quyết định quan trọng chỉ nằm trong DM hoặc cuộc gọi riêng.
+Record decisions, authority, timestamps, evidence, options, risks, and review conditions. Do not leave important decisions buried in DMs or side calls.
 
-## 12. Truyền thông khi incident vừa tái diễn
+## 12. Communicating Right After Recurrence
 
-Thông điệp đầu tiên phải thừa nhận impact hiện tại, nêu quan hệ với incident trước ở mức certainty phù hợp và cho biết response đã được kích hoạt.
+The first message must acknowledge current impact, state the link to the prior incident at the right certainty level, and show that response is active.
 
-### 12.1. Mẫu internal update
+### 12.1. Internal Update Template
 
 ~~~text
 RECURRENCE UPDATE — [current timestamp UTC]
@@ -484,54 +484,54 @@ Next update:
 [Time + timezone]
 ~~~
 
-### 12.2. Không tuyên bố “lỗi cũ đã quay lại” khi chưa có evidence
+### 12.2. Do Not Declare "The Old Bug Came Back" Without Evidence
 
-Cách diễn đạt phù hợp:
+Appropriate wording:
 
-> Một degradation tương tự đã được phát hiện sau khi incident INC-123 được đóng. Nhóm đang xác minh liệu đây là impact liên tục hay recurrence mới và so sánh failure mechanism. Response đã được kích hoạt theo severity hiện tại.
+> A similar degradation has been detected after incident INC-123 was closed. The team is verifying whether this is continuous impact or a new recurrence and comparing failure mechanisms. Response has been activated per current severity.
 
-### 12.3. Correction nếu thông tin closure trước đó không còn đúng
+### 12.3. Corrections If Prior Closure Messaging Is No Longer Accurate
 
-Nếu thông báo cũ nói “fully recovered” nhưng cohort chưa được kiểm tra:
+If an earlier notice stated "fully recovered" while a cohort had not been checked:
 
-- Nêu claim cũ và timestamp.
-- Nêu evidence mới.
-- Nêu scope hiện tại.
-- Giải thích phần chưa được xác minh.
-- Nêu action và next update.
+- Cite the prior claim and timestamp.
+- Cite the new evidence.
+- State the current scope.
+- Explain what remains unverified.
+- State actions and next update.
 
-Không xóa hoặc âm thầm sửa lịch sử.
+Do not delete or silently alter history.
 
-## 13. Phối hợp với Support và Customer Success
+## 13. Coordinating with Support and Customer Success
 
-Support thường là nơi nhận phản hồi đầu tiên khi người dùng thấy impact tái diễn. Họ cần hướng dẫn rõ để tránh đưa ra lời hứa hoặc action không an toàn.
+Support is often first to hear from users seeing recurring impact. They need clear guidance to avoid unsafe promises or actions.
 
-### 13.1. Support cần biết
+### 13.1. What Support Needs to Know
 
-- Incident mới hay recurrence đang được xác minh.
-- User cohorts/regions bị ảnh hưởng.
-- Hành vi người dùng nên/không nên thực hiện.
-- Payment/order/data states chưa xác định.
+- Whether new incident or recurrence is under verification.
+- Affected user cohorts/regions.
+- What users should/should not do.
+- Undetermined payment/order/data states.
 - Escalation route.
 - Next update time.
 
-### 13.2. Mẫu support update
+### 13.2. Sample Support Update
 
-> Chúng tôi đang điều tra tình trạng checkout degradation được phát hiện lại sau lần phục hồi trước đó. Một số giao dịch có thể đang ở trạng thái xử lý; vui lòng không hướng dẫn khách hàng gửi lại giao dịch đang pending/unknown trước khi kiểm tra trạng thái theo quy trình payment support. Chúng tôi sẽ cập nhật khi phạm vi và trạng thái giao dịch được xác minh.
+> We are investigating a checkout degradation re-detected following the earlier recovery. Some transactions may remain in processing; please do not advise customers to resubmit pending/unknown transactions before checking state per the payment support procedure. We will update once scope and transaction statuses are verified.
 
-### 13.3. Không đổ trách nhiệm cho khách hàng
+### 13.3. Do Not Blame Customers
 
-Không nói “khách hàng thao tác sai” nếu hệ thống chưa xác định được transaction state. Dùng stable reference và escalation runbook.
+Do not say "customer error" when the system has not confirmed transaction state. Use stable references and escalation runbooks.
 
-### 13.4. Đồng bộ lời nhắn với facts
+### 13.4. Keep Messaging Aligned with Facts
 
-Support có thể nhận bản ngắn hơn technical team nhưng scope, uncertainty, recovery status và next update phải nhất quán.
+Support may receive a shorter version than engineering, yet scope, uncertainty, recovery status, and next update must align.
 
-## 14. Phối hợp với Leadership
+## 14. Coordinating with Leadership
 
-Leadership cần hiểu mức độ tái diễn, rủi ro còn lại và quyết định cần thiết.
+Leadership needs to understand recurrence severity, remaining risks, and required decisions.
 
-### 14.1. Executive brief
+### 14.1. Executive Brief
 
 ~~~text
 Incident:
@@ -545,219 +545,219 @@ Decision/resource needed:
 Next checkpoint:
 ~~~
 
-### 14.2. Câu hỏi leadership có thể đặt
+### 14.2. Questions Leadership May Ask
 
-- Vì sao incident được đóng?
-- Có phải cùng root cause không?
-- Có data/customer impact mới không?
-- Có cần thông báo khách hàng/regulator?
-- Có cần vendor escalation hoặc additional capacity?
-- Khi nào có thể tuyên bố restored lần nữa?
+- Why was the incident closed?
+- Is it the same root cause?
+- Is there new data/customer impact?
+- Do customers/regulators need notification?
+- Is vendor escalation or extra capacity required?
+- When can restored be declared again?
 
-### 14.3. Trả lời bằng evidence và uncertainty
+### 14.3. Answer Using Evidence and Uncertainty
 
-Không suy đoán nguyên nhân để làm câu trả lời nghe dứt khoát. Tách:
+Do not guess causes to sound decisive. Separate:
 
-- Điều đã biết.
-- Điều đang kiểm tra.
-- Quyết định đã đưa ra.
-- Rủi ro còn lại.
-- Thời điểm cập nhật tiếp.
+- What is known.
+- What is under check.
+- Decisions already made.
+- Remaining risks.
+- Next update time.
 
-### 14.4. Không biến câu hỏi “vì sao đóng?” thành blame
+### 14.4. Do Not Turn "Why Was It Closed?" Into Blame
 
-Đánh giá recovery criteria, evidence coverage, decision rights và handoff. Nếu có lỗi quy trình, ghi thành system improvement.
+Examine recovery criteria, evidence coverage, decision rights, and handoffs. If a process flaw exists, log it as a system improvement.
 
-## 15. Data, Security và Privacy khi recurrence
+## 15. Data, Security, and Privacy on Recurrence
 
-Lần tái diễn có thể làm lộ residual impact từ incident trước mà chưa được phát hiện.
+A recurrence can uncover residual impact from the prior incident that went undetected.
 
-### 15.1. Data liaison kiểm tra
+### 15.1. Data Liaison Checks
 
-- Pending/unknown operations từ incident trước còn không?
-- Có duplicate/missing effects?
-- Replay/reconciliation job có chạy lại?
-- Stable references và audit records có đầy đủ?
-- Data invariants đã được xác nhận?
+- Are pending/unknown operations from the prior incident still present?
+- Are there duplicate/missing effects?
+- Did replay/reconciliation jobs re-run?
+- Are stable references and audit records complete?
+- Have data invariants been verified?
 
-### 15.2. Security liaison kiểm tra
+### 15.2. Security Liaison Checks
 
-- Mitigation trước đó có thay đổi access controls?
-- Temporary credentials/permissions đã hết hạn?
-- Security monitoring có telemetry gap?
-- Recurrence có thể liên quan cùng attack path?
-- Evidence preservation có bị ảnh hưởng?
+- Did prior mitigations alter access controls?
+- Have temporary credentials/permissions expired?
+- Does security monitoring have telemetry gaps?
+- Could recurrence involve the same attack path?
+- Was evidence preservation impacted?
 
-### 15.3. Không gộp data/security status vào service health
+### 15.3. Do Not Collapse Data/Security Status Into Service Health
 
-Checkout SLI xanh không chứng minh ledger đúng hoặc không có security exposure. Báo các workstreams và owners riêng.
+A green checkout SLI does not prove the ledger is right or that no security exposure exists. Report separate workstreams and owners.
 
-### 15.4. Bảo vệ evidence
+### 15.4. Protect Evidence
 
-Giữ incident IDs, audit logs, event timestamps và access-controlled evidence links. Không sao chép secrets/PII vào channel rộng.
+Preserve incident IDs, audit logs, event timestamps, and access-controlled evidence links. Do not copy secrets/PII into broad channels.
 
-## 16. Phối hợp vendor và dependency owners
+## 16. Coordinating Vendors and Dependency Owners
 
-Nếu incident trước liên quan provider, recurrence cần xác minh dependency state hiện tại và trạng thái action từ lần trước.
+If the prior incident involved a provider, recurrence requires verifying current dependency state and the status of prior actions.
 
-### 16.1. Vendor escalation package
+### 16.1. Vendor Escalation Package
 
-- Previous/current incident reference.
+- Previous/current incident references.
 - UTC time windows.
-- Request/trace correlation IDs đã được phép chia sẻ.
+- Shareable request/trace correlation IDs.
 - Error/latency/throttle metrics.
-- Expected vs actual behavior.
-- Questions cần vendor trả lời.
+- Expected vs. actual behavior.
+- Questions for the vendor to answer.
 - Business/customer impact.
 - Next checkpoint.
 
-### 16.2. Không đợi vendor mới containment
+### 16.2. Do Not Wait for the Vendor to Contain
 
-Trong lúc chờ, kiểm tra safe local controls: concurrency cap, queue admission, fallback hoặc degraded mode theo policy.
+Meanwhile, inspect safe local controls: concurrency caps, queue admission, fallbacks, or degraded mode per policy.
 
-### 16.3. Dependency owner
+### 16.3. Dependency Owner
 
-Chỉ định một owner nội bộ theo dõi:
+Appoint one internal owner to track:
 
-- Vendor response.
-- Quota/status.
+- Vendor responses.
+- Quotas/statuses.
 - Contract/timeout semantics.
-- Mitigation recommendation.
-- Evidence và decision implications.
+- Mitigation recommendations.
+- Evidence and decision implications.
 
-## 17. Quyết định mitigation sau recurrence
+## 17. Mitigation Decisions After Recurrence
 
-Không mặc định lặp lại đúng mitigation đã dùng trước. Trước khi áp dụng, kiểm tra vì sao nó không duy trì được hiệu quả.
+Do not automatically repeat the exact prior mitigation. Before applying it, verify why it failed to hold.
 
-### 17.1. Questions trước action
+### 17.1. Questions Before Acting
 
-- Mitigation cũ còn active không?
-- Nó có thực sự giảm propagation?
-- Có expiry/automation overwrite?
-- Có tạo side effect hoặc capacity debt?
-- Trigger lần này có giống lần trước?
-- Có data state chưa được reconcile?
-- Target/scope/preconditions có đúng?
-- Stop/rollback và verification là gì?
+- Is the old mitigation still active?
+- Did it genuinely stop propagation?
+- Was there expiry/automation overwrite?
+- Did it create side effects or capacity debt?
+- Is this trigger identical to before?
+- Is there unreconciled data state?
+- Are target/scope/preconditions right?
+- What are stop/rollback and verification criteria?
 
-### 17.2. Chọn action theo failure mechanism
+### 17.2. Pick Actions by Failure Mechanism
 
-Ví dụ:
+Examples:
 
-- Nếu temporary cap bị ghi đè: sửa source of truth/config ownership trước khi áp lại.
-- Nếu provider throttling: tránh scale concurrency mù.
-- Nếu queue backlog cũ: bounded drain/reconciliation theo rate.
-- Nếu alert coverage thiếu: thêm synthetic/SLI coverage song song với containment.
-- Nếu failover chưa an toàn: giữ state và escalate database owner.
+- If a temporary cap was overwritten: fix source of truth/config ownership before reapplying.
+- If provider is throttling: avoid blind concurrency scaling.
+- If old queue backlog exists: bounded drain/reconciliation by rate.
+- If alert coverage lacks: add synthetic/SLI coverage alongside containment.
+- If failover is unsafe: hold state and escalate to database owner.
 
-### 17.3. Bắt đầu bằng smallest safe step
+### 17.3. Start with the Smallest Safe Step
 
-Chọn scope nhỏ, đo outcome và chỉ mở rộng sau khi verification đạt. Recurrence không phải lý do bỏ qua preconditions hoặc approval.
+Choose a narrow scope, measure outcomes, and expand only after verification passes. Recurrence is no excuse to skip preconditions or approvals.
 
-### 17.4. Tách containment khỏi permanent fix
+### 17.4. Separate Containment from Permanent Fix
 
-Containment bảo vệ người dùng ngay lúc này. Permanent fix có thể cần design change, test và rollout sau incident. Ghi owner và residual risk rõ ràng.
+Containment protects users right now. A permanent fix may require design changes, testing, and post-incident rollout. Record owners and residual risks explicitly.
 
-## 18. Handoff giữa hai ca khi incident vừa tái diễn
+## 18. Shift Handoff When an Incident Just Recurred
 
-Recurrence thường xảy ra sau khi người xử lý incident trước đã rời ca. Handoff phải cung cấp current state và context cần thiết mà không buộc người nhận đọc toàn bộ history.
+Recurrence often hits after prior responders went off shift. Handoffs must supply current state and required context without forcing recipients to read the full history.
 
-### 18.1. Handoff package
+### 18.1. Handoff Package
 
-- Current incident ID/state và previous incident link.
-- Severity hiện tại và impact scope.
-- Current IC, technical lead, scribe và communications owner.
-- Recovery criteria lần trước và evidence đã dùng.
+- Current incident ID/state and previous incident link.
+- Current severity and impact scope.
+- Current IC, technical lead, scribe, and communications owner.
+- Prior recovery criteria and evidence used.
 - Current knowns/unknowns.
-- Mitigation/config còn hiệu lực và expiry.
-- Hypotheses đang kiểm tra.
+- Active mitigations/configs and expiries.
+- Hypotheses under test.
 - Data/security residual risks.
-- Actions, owners, due times và stop conditions.
+- Actions, owners, due times, and stop conditions.
 - Next update/checkpoint.
 
-### 18.2. Read-back
+### 18.2. Read-Back
 
-Người nhận tóm tắt lại:
+The recipient summarizes back:
 
-- Impact hiện tại.
-- Vì sao incident được coi là recurrence.
-- Điều gì đã được xác nhận và chưa xác nhận.
-- Action nào đang chạy.
-- Quyết định nào đang chờ.
-- Điều kiện escalation/rollback.
+- Current impact.
+- Why the incident is considered a recurrence.
+- What is confirmed vs. unconfirmed.
+- Which actions are running.
+- Which decisions are pending.
+- Escalation/rollback conditions.
 
-### 18.3. Không chuyển giao quyền ngầm
+### 18.3. No Implicit Transfer of Authority
 
-IC cũ phải xác nhận người tiếp nhận role và thời điểm handoff. Không giả định người mới biết mình đã trở thành IC vì được thêm vào channel.
+The outgoing IC must confirm the incoming role holder and handoff time. Never assume someone knows they became IC just from being added to a channel.
 
-### 18.4. Handoff nếu incident đã resolve nhưng follow-up còn mở
+### 18.4. Handoff If Resolved While Follow-Ups Remain Open
 
-Nếu response được kết thúc và residual actions chuyển sang normal work:
+If active response ends and residual actions transition to normal work:
 
-- Tạo owner/ticket rõ.
-- Nêu risk nếu action trễ.
-- Định nghĩa trigger tái kích hoạt incident.
-- Có escalation route.
-- Link với incident canonical.
+- Create clear owners/tickets.
+- State risks if actions slip.
+- Define triggers to reactivate the incident.
+- Maintain an escalation route.
+- Link to the canonical incident.
 
-## 19. Timeline case study: recurrence sau closure
+## 19. Timeline Case Study: Post-Closure Recurrence
 
-### 19.1. Incident lần đầu
+### 19.1. Initial Incident
 
-Payment provider latency làm checkout degradation tại region A. Nhóm giảm outbound concurrency và rollback một config. Checkout SLI trở lại ngưỡng trong 5 phút; incident được đóng sau 10 phút monitoring. Một số payment operations vẫn pending nhưng được giao cho reconciliation queue.
+Payment provider latency degraded checkout in region A. The team lowered outbound concurrency and rolled back a config. Checkout SLI returned within threshold in 5 minutes; the incident closed after 10 minutes of monitoring. Some payment operations remained pending and were assigned to a reconciliation queue.
 
-**Timeline giả định:**
+**Fictional timeline:**
 
-| Thời điểm UTC | Event |
+| Time UTC | Event |
 |---|---|
-| 09:00 | Impact bắt đầu ở checkout region A. |
-| 09:04 | Alert phát. |
+| 09:00 | Impact begins in checkout region A. |
+| 09:04 | Alert fires. |
 | 09:08 | Incident declared SEV-2. |
-| 09:20 | Concurrency cap được áp dụng. |
-| 09:28 | Checkout SLI trở lại target. |
-| 09:38 | Incident được đánh dấu Resolved sau 10 phút monitoring. |
-| 09:42 | IC kết thúc bridge; residual reconciliation tiếp tục với owner riêng. |
+| 09:20 | Concurrency cap applied. |
+| 09:28 | Checkout SLI returns to target. |
+| 09:38 | Incident marked Resolved after 10 minutes of monitoring. |
+| 09:42 | IC closes bridge; residual reconciliation continues under separate owner. |
 
 ### 19.2. Recurrence
 
-Lúc 09:47, checkout errors tăng trở lại. Alert cùng dependency phát; queue oldest age tăng. Runtime config cho thấy một autoscaling controller đã ghi đè concurrency cap ở một số worker. Mobile cohort cũng bắt đầu bị ảnh hưởng.
+At 09:47, checkout errors spike again. Alerts for the same dependency fire; queue oldest age climbs. Runtime config reveals an autoscaling controller overwrote the concurrency cap on a subset of workers. The mobile cohort also begins seeing impact.
 
-| Thời điểm UTC | Event |
+| Time UTC | Event |
 |---|---|
-| 09:47 | Alert recurrence phát. |
-| 09:49 | On-call acknowledge và xác minh impact. |
-| 09:52 | IC được chỉ định; incident trước được link. |
-| 09:55 | Current scope xác nhận region A web + mobile. |
-| 10:02 | Config drift được phát hiện ở worker subset. |
-| 10:08 | Bounded cap được áp dụng sau khi sửa source of truth. |
-| 10:18 | Checkout SLI trở lại target; monitoring tiếp tục. |
-| 10:45 | Observation window đạt; incident response chuyển sang recovery verification. |
-| 11:30 | Reconciliation hoàn tất cho affected cohort. |
+| 09:47 | Recurrence alert fires. |
+| 09:49 | On-call acknowledges and verifies impact. |
+| 09:52 | IC assigned; prior incident linked. |
+| 09:55 | Current scope confirmed: region A web + mobile. |
+| 10:02 | Config drift detected in worker subset. |
+| 10:08 | Bounded cap applied after fixing source of truth. |
+| 10:18 | Checkout SLI returns to target; monitoring continues. |
+| 10:45 | Observation window met; response moves to recovery verification. |
+| 11:30 | Reconciliation complete for affected cohort. |
 
-### 19.3. Phân loại record
+### 19.3. Record Classification
 
-Evidence cho thấy service đã đạt observation window theo policy trong lần đầu? Cần kiểm tra xem 10 phút có đúng policy không. Nếu policy yêu cầu 15 phút, incident trước có thể chưa đạt recovery criteria; reopen có thể phù hợp. Nếu 10 phút đã đạt policy và recurrence bắt đầu sau closure, tạo incident mới linked recurrence có thể phù hợp hơn.
+Did evidence show the service met its policy observation window the first time? Verify whether 10 minutes matched policy. If policy requires 15 minutes, the prior incident may not have met recovery criteria; reopening may fit. If 10 minutes met policy and recurrence began after closure, creating a new linked recurrence incident may fit better.
 
-Trong cả hai trường hợp:
+In either case:
 
-- Giữ nguyên original timeline.
-- Ghi recurrence timestamp.
-- Link previous incident.
-- Cập nhật current severity/scope.
-- Ghi finding về autoscaling overwrite.
+- Preserve the original timeline.
+- Record the recurrence timestamp.
+- Link the previous incident.
+- Update current severity/scope.
+- Log the finding on autoscaling overwrite.
 
-### 19.4. Vì sao không chỉ rollback lần nữa?
+### 19.4. Why Not Just Roll Back Again?
 
-Rollback config mà không sửa source of truth có thể chỉ tạo khoảng xanh tạm thời. Cần phối hợp service owner/platform owner để:
+Rolling back config without fixing the source of truth may only create a brief green gap. Service owner/platform owner must coordinate to:
 
-- Xác định controller nào ghi đè.
-- Chọn authoritative config.
-- Ngăn drift trong rollout.
-- Kiểm tra tất cả replicas/regions.
-- Thêm detection cho config mismatch.
-- Exercise recurrence scenario.
+- Identify which controller overwrote it.
+- Designate authoritative config.
+- Prevent drift during rollouts.
+- Check all replicas/regions.
+- Add detection for config mismatches.
+- Drill the recurrence scenario.
 
-## 20. Decision flow cho recurrence classification và response
+## 20. Decision Flow for Recurrence Classification and Response
 
 ~~~mermaid
 flowchart TD
@@ -779,26 +779,26 @@ flowchart TD
     E --> O["Record evidence and escalation trigger"]
 ~~~
 
-### 20.1. Decision flow không thay policy
+### 20.1. Decision Flow Does Not Replace Policy
 
-Sơ đồ giúp tổ chức cuộc thảo luận. Incident tooling, severity policy và audit requirements của tổ chức quyết định cách biểu diễn chính thức.
+The diagram helps structure discussion. Your organization's incident tooling, severity policy, and audit requirements govern formal representation.
 
-### 20.2. Response có thể tiến hành trước khi classification hoàn tất
+### 20.2. Response Can Proceed Before Classification Finishes
 
-Nếu current impact cần containment, thực hiện response trong authority hiện tại. Classification được cập nhật sau khi có evidence về recovery interval và mechanism.
+If current impact needs containment, execute response within current authority. Update classification once evidence on recovery intervals and mechanisms is available.
 
-## 21. Tabletop exercise: điều phối recurrence
+## 21. Tabletop Exercise: Coordinating Recurrence
 
-### 21.1. Mục tiêu
+### 21.1. Objectives
 
-- Kích hoạt response nhanh sau closure.
-- Phân biệt reopen/new/linked.
-- Khôi phục situational awareness.
-- Phân công workstreams.
-- Kiểm tra closure criteria.
-- Giao tiếp minh bạch.
+- Activate rapid response after closure.
+- Distinguish reopen/new/linked.
+- Restore situational awareness.
+- Assign workstreams.
+- Audit closure criteria.
+- Communicate transparently.
 
-### 21.2. Thành phần
+### 21.2. Participants
 
 - Incident Commander.
 - On-call responder.
@@ -809,83 +809,83 @@ Nếu current impact cần containment, thực hiện response trong authority h
 - Scribe.
 - Facilitator/controller.
 
-### 21.3. Brief ban đầu
+### 21.3. Initial Brief
 
-Incident INC-204 vừa được đóng 8 phút trước sau khi checkout SLI ổn định. Một alert cùng loại phát lại. Có 3% checkout attempts lỗi tại region A. Chưa rõ đây là impact liên tục hay event mới.
+Incident INC-204 closed 8 minutes ago after checkout SLI stabilized. A similar alert fires again. 3% of checkout attempts fail in region A. Unclear whether this is continuous impact or a new event.
 
-### 21.4. Inject 1 — IC cũ đã offline
+### 21.4. Inject 1 — Prior IC Is Offline
 
-Người điều phối cho biết IC trước đã kết thúc ca và không trả lời ngay.
+Facilitator informs the team the prior IC finished their shift and does not respond immediately.
 
-**Decision:** chỉ định IC hiện tại theo on-call policy; không chờ IC cũ. Giao một người lấy recurrence brief.
+**Decision:** appoint current IC per on-call policy; do not wait for the old IC. Assign someone to pull a recurrence brief.
 
-### 21.5. Inject 2 — Mitigation bị ghi đè
+### 21.5. Inject 2 — Mitigation Was Overwritten
 
-Runtime config khác với giá trị được ghi trong incident record.
+Runtime config differs from the value logged in the incident record.
 
-**Decision:** xác định source of truth, owner và phạm vi config drift; không chỉ áp lại config bằng thao tác tạm.
+**Decision:** identify source of truth, owner, and scope of config drift; do not merely reapply config manually as a temporary fix.
 
-### 21.6. Inject 3 — Scope mở rộng
+### 21.6. Inject 3 — Scope Expands
 
-Mobile cohort và region B có telemetry stale.
+Mobile cohort and region B have stale telemetry.
 
-**Decision:** cập nhật scope đã xác nhận; coi region B là unknown cho tới khi có evidence; phân công regional owner.
+**Decision:** update confirmed scope; mark region B unknown until evidence arrives; assign a regional owner.
 
-### 21.7. Inject 4 — Payment unknown
+### 21.7. Inject 4 — Payment Unknown
 
-Support báo 80 giao dịch pending; một số khách hàng hỏi có nên submit lại.
+Support reports 80 pending transactions; some customers ask whether to resubmit.
 
-**Decision:** không hướng dẫn retry mù; giao payment/data owner reconciliation và phát approved support wording.
+**Decision:** do not advise blind retries; assign reconciliation to payment/data owner and issue approved support wording.
 
-### 21.8. Inject 5 — Leadership hỏi vì sao incident đã đóng
+### 21.8. Inject 5 — Leadership Asks Why the Incident Was Closed
 
-**Decision:** cung cấp closure criteria/evidence trước đó, nói rõ điều đang xác minh và action hiện tại; không đổ lỗi hoặc sửa lịch sử.
+**Decision:** present prior closure criteria/evidence, explain what is under verification and current actions; avoid blame or editing history.
 
-### 21.9. Inject 6 — Recurrence được containment
+### 21.9. Inject 6 — Recurrence Contained
 
-Checkout SLI cải thiện sau khi config source of truth được sửa, nhưng queue/data recovery còn pending.
+Checkout SLI improves after fixing config source of truth, while queue/data recovery remains pending.
 
-**Decision:** tách service restore khỏi data recovery; giữ monitoring/reconciliation owner và closure criteria rõ.
+**Decision:** separate service restore from data recovery; keep monitoring/reconciliation owners and explicit closure criteria.
 
-## 22. Điều phối tabletop: observer checklist
+## 22. Facilitating the Tabletop: Observer Checklist
 
-Facilitator quan sát:
+Facilitator observes:
 
-- Response có bị trì hoãn vì tranh luận reopen/new không?
-- IC hiện tại có được chỉ định rõ?
-- Severity được reassess theo impact hiện tại?
-- Previous incident context có được tóm tắt ngắn?
-- Current facts tách khỏi hypotheses?
-- Mitigation cũ và expiry có được kiểm tra?
-- Workstreams có owner riêng?
-- Data/support/security có được gọi đúng lúc?
-- Scope unknown/no-data có được nêu?
-- Closure criteria trước đó có được review?
-- Decision log có authority/rationale?
-- Next update/checkpoint có rõ?
+- Was response delayed by debating reopen vs. new?
+- Was the current IC designated clearly?
+- Was severity reassessed per current impact?
+- Was prior incident context concisely summarized?
+- Were current facts separated from hypotheses?
+- Were old mitigations and expiries checked?
+- Did workstreams have separate owners?
+- Were data/support/security engaged on time?
+- Were unknown/no-data scopes explicitly stated?
+- Were prior closure criteria reviewed?
+- Did the decision log include authority/rationale?
+- Were next update/checkpoints clear?
 
-### 22.1. Failure signals trong exercise
+### 22.1. Failure Signals in the Exercise
 
-- Chờ IC cũ online mới hành động.
-- Đóng/mở ticket trước khi containment.
-- Giả định cùng alert nghĩa là cùng root cause.
-- Reuse mitigation không kiểm tra preconditions.
-- Không link previous incident.
-- Không bảo toàn original closure timestamp.
-- Tuyên bố full recovery khi một cohort chưa có telemetry.
-- Hướng dẫn khách hàng retry payment unknown.
+- Waiting for the old IC to come online before acting.
+- Closing/opening tickets before containment.
+- Assuming same alert means same root cause.
+- Reusing prior mitigation without checking preconditions.
+- Failing to link the previous incident.
+- Failing to preserve original closure timestamps.
+- Declaring full recovery when a cohort lacks telemetry.
+- Instructing customers to retry unknown payments.
 
-### 22.2. Scoring không chỉ dựa vào tốc độ
+### 22.2. Do Not Score Solely on Speed
 
-Đánh giá response quality, safety, role clarity, evidence, communication và audit. Một nhóm dừng đúng lúc vì thiếu precondition có thể làm tốt hơn nhóm hành động nhanh nhưng mở rộng blast radius.
+Evaluate response quality, safety, role clarity, evidence, communication, and audit. A team that pauses rightly over a missing precondition may outperform one that acts fast and expands the blast radius.
 
-## 23. Recurrence metrics và cách đọc
+## 23. Recurrence Metrics and How to Read Them
 
-Recurrence cần được đo để phát hiện systemic weaknesses, nhưng metric phải có definition rõ.
+Recurrence should be measured to uncover systemic weaknesses, though metrics require clear definitions.
 
-### 23.1. Reopen rate
+### 23.1. Reopen Rate
 
-Tỷ lệ incident đã resolved rồi được reopen theo policy trong một reporting cohort:
+Proportion of resolved incidents reopened per policy within a reporting cohort:
 
 \[
 \text{Reopen rate} =
@@ -893,21 +893,21 @@ Tỷ lệ incident đã resolved rồi được reopen theo policy trong một r
 {\text{Resolved incidents eligible for observation}}
 \]
 
-Denominator cần đủ observation window. Incident vừa đóng chưa có đủ thời gian theo dõi không nên tự động được coi là non-reopened.
+The denominator requires a full observation window. Recently closed incidents lacking full observation time must not be counted automatically as non-reopened.
 
-### 23.2. Recurrence rate
+### 23.2. Recurrence Rate
 
-Tỷ lệ incident mới có link recurrence với một incident trước trong một window được định nghĩa. Đây là metric khác reopen rate.
+Proportion of new incidents linked as recurrences of prior incidents within a defined window. This differs from reopen rate.
 
-### 23.3. Time to recurrence
+### 23.3. Time to Recurrence
 
-Thời gian từ service restore/incident resolution tới recurrence đầu tiên. Ghi rõ start event và recurrence definition.
+Elapsed time from service restore/incident resolution to first recurrence. Specify start event and recurrence definition.
 
-### 23.4. Repeat failure mechanism
+### 23.4. Repeat Failure Mechanism
 
-Đếm recurrence theo failure category, service, dependency, mitigation hoặc action type. Tránh chỉ nhóm theo alert title vì một alert có thể phản ánh nhiều mechanisms.
+Count recurrences by failure category, service, dependency, mitigation, or action type. Avoid grouping solely by alert title since one alert can reflect multiple mechanisms.
 
-### 23.5. Closure quality signals
+### 23.5. Closure Quality Signals
 
 - Recovery criteria completeness.
 - Observation window adherence.
@@ -916,80 +916,80 @@ Thời gian từ service restore/incident resolution tới recurrence đầu ti�
 - Data recovery completion.
 - Temporary mitigation expiry compliance.
 
-### 23.6. Không dùng reopen rate như KPI cá nhân
+### 23.6. Do Not Use Reopen Rate as an Individual KPI
 
-Reopen có thể phản ánh service phức tạp, failure khó phát hiện hoặc policy conservative. Dùng để tìm gap hệ thống, không quy trách nhiệm người đóng incident.
+Reopens can reflect complex services, hard-to-detect failures, or conservative policies. Use them to find systemic gaps, not to hold incident closers personally liable.
 
-## 24. Metric semantics khi incident reopen
+## 24. Metric Semantics When Reopening Incidents
 
-Reopen có thể làm MTTR và incident counts sai nếu tooling ghi đè timestamp.
+Reopening can distort MTTR and incident counts if tooling overwrites timestamps.
 
-### 24.1. Giữ nhiều intervals
+### 24.1. Preserve Multiple Intervals
 
-Ví dụ:
+Example:
 
 - Impact interval 1: 09:00–09:28.
 - Recovery gap: 09:28–09:47.
 - Impact interval 2: 09:47–10:18.
 
-Các metric khác nhau:
+Different metrics:
 
-- Total impacted time: 28 + 31 = 59 phút.
-- First impact to final recovery elapsed: 78 phút.
-- Time to first restore: 28 phút.
-- Time to final sustained restore: 78 phút từ initial impact.
+- Total impacted time: 28 + 31 = 59 minutes.
+- First impact to final recovery elapsed: 78 minutes.
+- Time to first restore: 28 minutes.
+- Time to final sustained restore: 78 minutes from initial impact.
 
-Ghi rõ metric nào đang được báo.
+Explicitly state which metric is being reported.
 
-### 24.2. Reopen event
+### 24.2. Reopen Events
 
-Không xóa resolved_at cũ. Thêm reopened_at và recurrence interval; service_restored_at có thể có nhiều events hoặc versioned restore events.
+Do not delete the old `resolved_at`. Append `reopened_at` and recurrence intervals; `service_restored_at` may have multiple events or versioned restore events.
 
-### 24.3. Incident count
+### 24.3. Incident Count
 
-Nếu reopen cùng record, incident count không tăng nhưng reopen count tăng. Nếu tạo new linked incident, incident count tăng và recurrence relationship được ghi. Dashboard nên hiển thị cả hai.
+Reopening the same record does not increase incident count while increasing reopen count. Creating a new linked incident increases incident count while logging the recurrence relationship. Dashboards should surface both.
 
-### 24.4. Không so sánh MTTR nếu semantics thay đổi
+### 24.4. Do Not Compare MTTR Across Semantics Changes
 
-Trước/sau khi đổi policy reopen, báo cáo cần annotate definition change và nếu có thể tính lại lịch sử.
+Before/after changing reopen policy, reports must annotate the definition change and recalculate history if possible.
 
-## 25. Ngăn recurrence: closure gate và monitoring handoff
+## 25. Preventing Recurrence: Closure Gates and Monitoring Handoff
 
-Không thể bảo đảm incident sẽ không tái diễn. Có thể giảm xác suất bằng closure gate có evidence và owner.
+You cannot guarantee an incident will never recur. You can lower the probability with evidence-based closure gates and owners.
 
-### 25.1. Closure gate
+### 25.1. Closure Gate
 
-Trước khi chuyển sang Resolved:
+Before moving to Resolved:
 
-- Service recovery criteria đạt.
-- Observation window phù hợp.
-- Cohort/region scope được kiểm tra.
-- Telemetry freshness/coverage đạt.
-- Mitigation/config state được ghi.
-- Backlog/data unknown có owner và status.
-- Residual risks được chấp nhận bởi authority phù hợp.
-- Monitoring owner và escalation trigger rõ.
-- Support/leadership update đã đồng bộ.
+- Service recovery criteria met.
+- Observation window appropriate.
+- Cohort/region scope verified.
+- Telemetry freshness/coverage met.
+- Mitigation/config state recorded.
+- Backlog/data unknowns have owners and statuses.
+- Residual risks accepted by appropriate authorities.
+- Monitoring owner and escalation triggers clear.
+- Support/leadership updates aligned.
 
-### 25.2. Monitoring owner sau closure
+### 25.2. Monitoring Owner After Closure
 
-Chỉ định:
+Specify:
 
-- Ai theo dõi metric nào?
-- Trong bao lâu?
-- Threshold nào kích hoạt reopen/escalation?
-- Ai nhận page?
-- Ai chịu trách nhiệm temporary mitigation expiry?
+- Who monitors which metrics?
+- For how long?
+- Which thresholds trigger reopen/escalation?
+- Who receives the page?
+- Who owns temporary mitigation expiries?
 
-### 25.3. Monitoring không phải việc không người sở hữu
+### 25.3. Monitoring Is Not Ownerless Work
 
-Không ghi “the team will monitor”. Ghi owner/role, signal, time window và action nếu threshold bị vượt.
+Do not write "the team will monitor." Specify owner/role, signals, time window, and actions if thresholds breach.
 
-### 25.4. Residual action không chặn closure nếu đã handoff đúng
+### 25.4. Residual Actions Do Not Block Closure If Properly Handed Off
 
-Không phải mọi postmortem action phải hoàn tất trước khi đóng incident. Nhưng residual risk phải được ghi, có owner, due date, priority và escalation trigger.
+Not every postmortem action must finish before closing an incident. However, residual risks must be logged with owners, due dates, priorities, and escalation triggers.
 
-## 26. Runbook nhanh khi incident tái diễn sau closure
+## 26. Quick Runbook When an Incident Recurs After Closure
 
 ~~~text
 1. RESPOND TO CURRENT IMPACT
@@ -1029,7 +1029,7 @@ Không phải mọi postmortem action phải hoàn tất trước khi đóng inc
     Preserve links, recurrence metrics, residual owners and monitoring triggers.
 ~~~
 
-### 26.1. Mẫu decision record
+### 26.1. Decision Record Template
 
 ~~~text
 Previous incident:
@@ -1045,7 +1045,7 @@ Current response owner:
 Next review checkpoint:
 ~~~
 
-### 26.2. Mẫu closure/monitoring handoff
+### 26.2. Closure/Monitoring Handoff Template
 
 ~~~text
 Service recovery evidence:
@@ -1060,184 +1060,184 @@ Escalation/reopen trigger:
 Next review:
 ~~~
 
-## 27. Những anti-pattern khi incident tái diễn
+## 27. Anti-Patterns When an Incident Recurs
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| Tranh luận reopen/new trước khi respond | Impact tiếp tục tăng. | Kích hoạt response trước, phân loại song song. |
-| Xóa closure history | Mất audit và metric integrity. | Append reopened/recurrence events. |
-| Cùng alert = cùng root cause | Điều tra bị khóa sai hướng. | So sánh evidence và change history. |
-| Chờ IC cũ | Response delay. | Chỉ định IC hiện tại theo policy. |
-| Gọi toàn bộ responders cũ | Tạo noise/overload. | Gọi đúng owners theo current on-call. |
-| Lặp lại mitigation cũ | Có thể bị overwrite hoặc gây side effect. | Xác minh source of truth và preconditions. |
-| Không kiểm tra data backlog | User service xanh nhưng business state sai. | Data recovery workstream riêng. |
-| Đổ lỗi người đóng incident | Giảm psychological safety. | Review criteria, evidence và process. |
-| Reopen rate làm KPI cá nhân | Khuyến khích né reopen. | Dùng metric để cải thiện hệ thống. |
-| Đóng lần hai ngay khi metric xanh | Recurrence lặp lại. | Sustained window và closure gate. |
-| Không link incidents | Mất recurrence pattern. | Canonical IDs và relationship type. |
-| Không có monitoring owner | Temporary state drift, alert không ai nhận. | Named owner, thresholds và expiry. |
+| Debating reopen vs. new before responding | Impact keeps growing. | Activate response first, classify in parallel. |
+| Deleting closure history | Loss of audit and metric integrity. | Append reopened/recurrence events. |
+| Same alert = same root cause | Investigation locked on wrong track. | Compare evidence and change history. |
+| Waiting for prior IC | Response delay. | Assign current IC per policy. |
+| Paging all prior responders | Creates noise/overload. | Page right owners per current on-call. |
+| Repeating old mitigation | May be overwritten or cause side effects. | Verify source of truth and preconditions. |
+| Ignoring data backlog | User service green yet business state wrong. | Separate data recovery workstream. |
+| Blaming who closed the incident | Erodes psychological safety. | Review criteria, evidence, and process. |
+| Reopen rate as individual KPI | Incentivizes avoiding reopens. | Use metrics to improve systems. |
+| Closing a second time as soon as metrics turn green | Repeated recurrence. | Sustained window and closure gates. |
+| Not linking incidents | Lost recurrence patterns. | Canonical IDs and relationship types. |
+| No monitoring owner | Temporary state drifts, alerts unowned. | Named owner, thresholds, and expiry. |
 
-## 28. Checklist cho Incident Commander
+## 28. Checklist for the Incident Commander
 
-### Kích hoạt
+### Activation
 
-- [ ] Current impact được xác minh?
-- [ ] Severity được reassess theo policy?
-- [ ] IC/current response roles được công bố?
-- [ ] Previous incident được link?
-- [ ] Record classification không làm chậm containment?
+- [ ] Current impact verified?
+- [ ] Severity reassessed per policy?
+- [ ] Current IC/response roles announced?
+- [ ] Previous incident linked?
+- [ ] Record classification not delaying containment?
 
-### Context và investigation
+### Context and Investigation
 
-- [ ] Recurrence brief có current facts/unknowns?
-- [ ] Closure criteria lần trước được kiểm tra?
-- [ ] Mitigations/config/expiry được xác minh?
-- [ ] Failure mechanism được kiểm tra bằng evidence mới?
-- [ ] Workstreams có owner và checkpoint?
+- [ ] Recurrence brief has current facts/unknowns?
+- [ ] Prior closure criteria audited?
+- [ ] Mitigations/configs/expiries verified?
+- [ ] Failure mechanism tested with fresh evidence?
+- [ ] Workstreams have owners and checkpoints?
 
-### Coordination và communication
+### Coordination and Communication
 
-- [ ] Service/data/security/support owners được gọi đúng lúc?
-- [ ] Decision log có authority/rationale?
-- [ ] Support/leadership nhận cùng facts và uncertainty?
-- [ ] Next update time rõ?
-- [ ] Handoff/read-back hoàn tất khi đổi ca?
+- [ ] Service/data/security/support owners engaged on time?
+- [ ] Decision log includes authority/rationale?
+- [ ] Support/leadership receive matching facts and uncertainty?
+- [ ] Next update time clear?
+- [ ] Handoff/read-back complete on shift change?
 
-### Recovery và closure
+### Recovery and Closure
 
-- [ ] Service recovery criteria đạt trong observation window?
-- [ ] Cohorts/regions và telemetry coverage được xác minh?
-- [ ] Data/business recovery được kiểm tra riêng?
-- [ ] Residual risk có owner/expiry/escalation?
-- [ ] Recurrence relationship và impact intervals được ghi?
-- [ ] Monitoring owner nhận bàn giao?
+- [ ] Service recovery criteria met over observation window?
+- [ ] Cohorts/regions and telemetry coverage verified?
+- [ ] Data/business recovery checked separately?
+- [ ] Residual risks have owners/expiries/escalations?
+- [ ] Recurrence relationship and impact intervals logged?
+- [ ] Monitoring owner accepted handoff?
 
-## 29. Bài tập tự kiểm tra và đáp án
+## 29. Self-Check Exercises and Answers
 
-### Bài 1 — Reopen hay new?
+### Exercise 1 — Reopen or New?
 
-Incident được đóng nhưng SLI chỉ xanh 2 phút, sau đó lỗi quay lại. Policy yêu cầu 15 phút sustained recovery. Nên làm gì?
+An incident closed, yet SLI stayed green only 2 minutes before errors returned. Policy requires 15 minutes of sustained recovery. What should be done?
 
-**Đáp án:** Kích hoạt response và xử lý như impact chưa đạt recovery criteria; reopen/continue incident theo policy, giữ nguyên closure event và ghi recurrence interval.
+**Answer:** Activate response and treat as impact not yet meeting recovery criteria; reopen/continue the incident per policy, preserve the closure event, and log the recurrence interval.
 
-### Bài 2 — New linked recurrence
+### Exercise 2 — New Linked Recurrence
 
-Service đạt recovery criteria 2 giờ trước. Cùng dependency và failure mechanism gây impact lần nữa. Record phù hợp?
+The service met recovery criteria 2 hours ago. The same dependency and failure mechanism cause impact again. Appropriate record?
 
-**Đáp án:** Thường tạo incident mới linked recurrence, nếu policy phân biệt event mới sau sustained recovery.
+**Answer:** Typically create a new linked recurrence incident, if policy separates new events after sustained recovery.
 
-### Bài 3 — Cùng alert, khác nguyên nhân
+### Exercise 3 — Same Alert, Different Cause
 
-Alert checkout latency giống lần trước nhưng trace cho thấy database lock thay vì provider timeout. Có nên gộp root cause?
+Checkout latency alert matches before, yet traces show a database lock instead of provider timeouts. Merge root cause?
 
-**Đáp án:** Không. Dùng evidence hiện tại; có thể là incident mới hoặc linked theo service/impact nhưng mechanism khác.
+**Answer:** No. Use current evidence; it may be a new incident or linked by service/impact with a different mechanism.
 
-### Bài 4 — IC cũ offline
+### Exercise 4 — Prior IC Offline
 
-IC lần trước không trả lời. Có nên chờ?
+The prior IC does not respond. Wait?
 
-**Đáp án:** Không. Chỉ định IC hiện tại theo on-call policy và lấy context từ incident record/previous owner async.
+**Answer:** No. Appoint the current IC per on-call policy and gather context from the incident record/prior owner asynchronously.
 
-### Bài 5 — Severity
+### Exercise 5 — Severity
 
-Incident trước SEV-2, recurrence ảnh hưởng thêm region và payment state unknown. Giữ SEV-2?
+Prior incident was SEV-2; recurrence affects an additional region and leaves payment states unknown. Keep SEV-2?
 
-**Đáp án:** Reassess theo current impact và severity policy; nâng severity nếu criteria đạt.
+**Answer:** Reassess per current impact and severity policy; upgrade severity if criteria are met.
 
-### Bài 6 — Closure criteria
+### Exercise 6 — Closure Criteria
 
-Checkout SLI xanh nhưng mobile cohort không có sample. Có thể tuyên bố full service restored?
+Checkout SLI is green, yet the mobile cohort has zero samples. Declare full service restored?
 
-**Đáp án:** Không. Nêu coverage gap, xác minh mobile cohort hoặc giới hạn claim vào scope đã kiểm tra.
+**Answer:** No. State the coverage gap, verify the mobile cohort, or restrict claims to the verified scope.
 
-### Bài 7 — Mitigation bị ghi đè
+### Exercise 7 — Mitigation Overwritten
 
-Concurrency cap đã áp dụng nhưng autoscaling controller ghi đè sau closure. Action nào cần thiết?
+A concurrency cap was applied, yet an autoscaling controller overwrote it after closure. What action is needed?
 
-**Đáp án:** Xác định source of truth/controller, sửa ownership/config policy, kiểm tra rollout scope và thêm drift detection; không chỉ áp lại cap thủ công.
+**Answer:** Identify the source of truth/controller, fix ownership/config policy, check rollout scope, and add drift detection; do not just reapply the cap manually.
 
-### Bài 8 — Data backlog
+### Exercise 8 — Data Backlog
 
-Service restored nhưng payment unknown còn 80 operations. Ai cần tham gia?
+Service restored, yet 80 payment operations remain unknown. Who must participate?
 
-**Đáp án:** Payment/data owner cùng support liaison; giữ data recovery riêng và không hướng dẫn retry mù.
+**Answer:** Payment/data owner alongside support liaison; keep data recovery separate and do not advise blind retries.
 
-### Bài 9 — Handoff
+### Exercise 9 — Handoff
 
-Ca mới chỉ nhận ticket ID và status “reopened”. Thông tin nào còn thiếu?
+The new shift received only a ticket ID and "reopened" status. What info is missing?
 
-**Đáp án:** Current impact, previous closure/recovery criteria, mitigations, unknowns, owners, actions, data/security risks và next checkpoint.
+**Answer:** Current impact, prior closure/recovery criteria, mitigations, unknowns, owners, actions, data/security risks, and next checkpoint.
 
-### Bài 10 — Metrics
+### Exercise 10 — Metrics
 
-Reopen cùng incident record làm incident count không tăng. Metric nào bổ sung?
+Reopening the same incident record keeps incident count unchanged. What additional metrics help?
 
-**Đáp án:** Reopen rate/count, recurrence intervals và time-to-recurrence; giữ incident count theo canonical record semantics.
+**Answer:** Reopen rate/count, recurrence intervals, and time-to-recurrence; keep incident counts aligned with canonical record semantics.
 
-### Bài 11 — Không có evidence
+### Exercise 11 — No Evidence Yet
 
-Nhóm chưa biết recurrence có cùng root cause. Cách truyền thông?
+The team does not yet know if the recurrence shares the same root cause. How to communicate?
 
-**Đáp án:** Gọi là recurrence suspected/similar degradation; nói rõ đang so sánh mechanisms, không kết luận nguyên nhân.
+**Answer:** Call it a suspected recurrence/similar degradation; state explicitly that mechanisms are being compared without concluding cause.
 
-### Bài 12 — Support instruction
+### Exercise 12 — Support Guidance
 
-Khách hàng hỏi có nên submit lại payment đang pending. Nên hướng dẫn thế nào?
+A customer asks whether to resubmit a pending payment. How to guide them?
 
-**Đáp án:** Không retry mù; kiểm tra stable reference/provider status theo payment support runbook.
+**Answer:** Do not blind-retry; check stable references/provider status per the payment support runbook.
 
-### Bài 13 — Leadership
+### Exercise 13 — Leadership
 
-Leadership hỏi “Ai đã đóng incident quá sớm?”. IC nên trả lời gì?
+Leadership asks "Who closed the incident too early?" How should the IC respond?
 
-**Đáp án:** Trình bày recovery criteria/evidence đã dùng, evidence mới, gap đang điều tra và action hiện tại; tránh kết luận blame khi chưa phân tích.
+**Answer:** Present the recovery criteria/evidence used, the new evidence, the gaps under investigation, and current actions; avoid blame conclusions prior to analysis.
 
-### Bài 14 — Incident relationship
+### Exercise 14 — Incident Relationship
 
-Recurrence xuất hiện sau 24 giờ, cùng config change nhưng policy reopen window là 1 giờ. Có link không?
+A recurrence happens 24 hours later from the same config change, while policy reopen window is 1 hour. Link them?
 
-**Đáp án:** Có thể tạo incident mới linked recurrence. Reopen window không cấm liên kết systemic mechanism ngoài window.
+**Answer:** Create a new linked recurrence incident. A reopen window does not forbid linking systemic mechanisms outside that window.
 
-### Bài 15 — Record history
+### Exercise 15 — Record History
 
-Có nên thay resolved_at cũ bằng timestamp lần phục hồi thứ hai?
+Should the old `resolved_at` be replaced with the second recovery timestamp?
 
-**Đáp án:** Không. Giữ event cũ, thêm reopened/recurrence và restore events mới.
+**Answer:** No. Preserve old events and append reopened/recurrence and new restore events.
 
-### Bài 16 — Temporary mitigation
+### Exercise 16 — Temporary Mitigation
 
-Traffic shift còn hiệu lực nhưng không có expiry/owner. Điều phối cần làm gì?
+A traffic shift remains active with no expiry/owner. What must coordination do?
 
-**Đáp án:** Xác định actual state, gán owner, expiry/review và rollback/exit criteria; đánh giá risk nếu giữ.
+**Answer:** Verify actual state, assign an owner, set expiry/review and rollback/exit criteria; assess risks of keeping it.
 
-### Bài 17 — Hết observation window?
+### Exercise 17 — Observation Window Met?
 
-Service đạt SLI trong 15 phút nhưng queue drain cần 45 phút. Có thể đóng?
+Service meets SLIs for 15 minutes, while queue drain needs 45 minutes. Close?
 
-**Đáp án:** Có thể service restore nếu criteria tách biệt và backlog không còn gây user impact; data/queue recovery phải có owner và trạng thái riêng. Closure policy quyết định incident response có thể kết thúc hay tiếp tục monitoring.
+**Answer:** Service restore may be noted if criteria are separated and backlog no longer causes user impact; data/queue recovery must have an owner and separate status. Closure policy governs whether incident response ends or stays in monitoring.
 
-### Bài 18 — Tabletop stop
+### Exercise 18 — Tabletop Stop
 
-Trong exercise, nhóm tranh luận record classification 10 phút trong khi inject cho biết impact đang lan rộng. Facilitator nên đánh giá gì?
+During an exercise, the team debates record classification for 10 minutes while injects show spreading impact. What should the facilitator note?
 
-**Đáp án:** Response bị trì hoãn bởi thủ tục. Dạy nhóm activate IC/containment trước, classification song song.
+**Answer:** Response delayed by process. Coach the team to activate IC/containment first and classify in parallel.
 
-### Bài 19 — Reopen rate
+### Exercise 19 — Reopen Rate
 
-Team A có reopen rate cao hơn team B. Có thể kết luận team A vận hành kém?
+Team A has a higher reopen rate than Team B. Conclude Team A operates poorly?
 
-**Đáp án:** Không. Xem severity/service complexity, policy, observation window, reporting population và willingness to reopen safely.
+**Answer:** No. Account for severity/service complexity, policy, observation windows, reporting populations, and willingness to reopen safely.
 
-### Bài 20 — Decision tổng hợp
+### Exercise 20 — Synthesis Decision
 
-Incident cũ đóng 5 phút trước; SLI chỉ xanh 3 phút; config cap bị autoscaling ghi đè; mobile cohort bắt đầu lỗi. Bước phối hợp đầu tiên?
+Old incident closed 5 minutes ago; SLI was green only 3 minutes; config cap overwritten by autoscaling; mobile cohort starts failing. First coordination steps?
 
-**Đáp án:** Kích hoạt response theo impact, chỉ định IC hiện tại, xác minh scope/severity, link incident trước và giao owner kiểm tra config drift. Theo policy nhiều khả năng cần reopen/continue vì sustained recovery chưa đạt; không chờ tranh luận ticket mới containment.
+**Answer:** Activate response per impact, assign current IC, verify scope/severity, link prior incident, and assign an owner to inspect config drift. Policy likely calls for reopening/continuing since sustained recovery was not met; do not wait for ticket debates before containment.
 
-## 30. Kết luận
+## 30. Conclusion
 
-Khi incident tái diễn ngay sau closure, tổ chức phải ưu tiên response theo impact hiện tại, đồng thời giữ được mối liên hệ và lịch sử của incident trước. Reopen, new incident và linked recurrence là các lựa chọn quản lý record dựa trên continuity của impact, sustained recovery, failure mechanism và policy; chúng không được trở thành lý do trì hoãn containment.
+When an incident recurs right after closure, organizations must prioritize responding to current impact while preserving the link and history of the prior incident. Reopening, creating a new incident, and linked recurrence are record-management choices grounded in impact continuity, sustained recovery, failure mechanism, and policy; they must never delay containment.
 
-Incident Commander cần tái lập vai trò, severity, workstreams và situational awareness nhanh. Service, platform, data, security, support, vendor và leadership phải nhận thông tin nhất quán về facts, unknowns, owners và next checkpoint. Mitigation cũ cần được kiểm tra về runtime state, expiry, source of truth và side effects trước khi áp dụng lại.
+The Incident Commander must rapidly re-establish roles, severity, workstreams, and situational awareness. Service, platform, data, security, support, vendors, and leadership must receive consistent facts, unknowns, owners, and next checkpoints. Prior mitigations must be verified for runtime state, expiry, source of truth, and side effects before reapplying.
 
-Giữ nguyên closure events, thêm recurrence/reopen events và các impact intervals; đo reopen rate, recurrence rate và time-to-recurrence với denominator rõ. Trước lần closure tiếp theo, xác minh sustained recovery, cohort coverage, data/business state, residual risk và monitoring ownership. Mục tiêu không phải tránh việc phải reopen incident; mục tiêu là **phản ứng đúng lúc, phân loại trung thực, giữ lịch sử đáng tin cậy và ngăn failure mechanism tiếp tục lặp lại**.
+Preserve closure events, append recurrence/reopen events and impact intervals, and measure reopen rate, recurrence rate, and time-to-recurrence with clear denominators. Before the next closure, verify sustained recovery, cohort coverage, data/business state, residual risks, and monitoring ownership. The goal is not avoiding reopens; the goal is **responding on time, classifying honestly, maintaining trustworthy history, and stopping the failure mechanism from repeating**.

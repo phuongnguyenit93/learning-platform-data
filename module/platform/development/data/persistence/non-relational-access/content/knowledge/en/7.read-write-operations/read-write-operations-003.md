@@ -1,10 +1,10 @@
-# Đọc một phần dữ liệu bằng phép chiếu theo khả năng của kho
+# Reading Partial Data with Projections Matched to Store Capabilities
 
-## 1. Tại sao cần đọc một phần thay vì đọc toàn bộ đối tượng?
+## 1. Why Read Partial Data Instead of the Entire Object?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập các mô hình NoSQL gồm **document** (MongoDB), **key-value** (Redis), **wide-column** (Cassandra) và **graph** (Neo4j). Mỗi hệ thống có cách tổ chức và trả dữ liệu khác nhau. Một màn hình chỉ cần tên và giá sản phẩm không nhất thiết phải nhận cả mô tả dài, ảnh, danh sách thuộc tính kỹ thuật và lịch sử cập nhật.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access NoSQL models including **document** (MongoDB), **key-value** (Redis), **wide-column** (Cassandra), and **graph** (Neo4j). Each system organizes and returns data differently. A screen that only needs a product's name and price does not need to receive its long description, images, list of technical specifications, and update history.
 
-**Phép chiếu (projection)** là cách xác định **những trường, cột, thuộc tính hoặc biểu thức nào được trả về** từ một thao tác đọc. Ví dụ, từ document:
+A **projection** is how you specify **which fields, columns, properties, or expressions are returned** from a read operation. For example, from a document:
 
 ```json
 {
@@ -21,7 +21,7 @@ Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy 
 }
 ```
 
-API danh sách sản phẩm có thể chỉ cần:
+A product listing API might only need:
 
 ```json
 {
@@ -31,74 +31,74 @@ API danh sách sản phẩm có thể chỉ cần:
 }
 ```
 
-Đọc ít trường hơn có thể giảm kích thước dữ liệu truyền, chi phí giải mã, cấp phát bộ nhớ và nguy cơ đưa trường nhạy cảm lên API. **Nhưng projection không tự đảm bảo giảm số bản ghi phải quét hay tăng tốc mọi truy vấn.** Để biết có tiết kiệm I/O lưu trữ hoặc có dùng chỉ mục hiệu quả không, phải xem kế hoạch thực thi và cấu trúc lưu trữ cụ thể.
+Reading fewer fields can reduce network payload size, deserialization cost, memory allocation, and the risk of exposing sensitive fields in an API. **However, projection does not automatically guarantee fewer scanned records or faster execution for every query.** To know whether storage I/O is saved or indexes are used effectively, you must inspect the execution plan and physical storage layout.
 
-Ví dụ thực tế:
+Practical examples:
 
-| Nghiệp vụ | Thông tin cần dùng | Thông tin không cần ở lần đọc đó |
+| Business Flow | Needed Data | Unneeded Data for That Read |
 |---|---|---|
-| Danh sách sản phẩm | ID, tên, giá, ảnh đại diện | Mô tả dài, ảnh gốc, giá nhập |
-| Hiển thị phiên đăng nhập | User ID, quyền tối thiểu, hạn hết hạn | Hồ sơ người dùng đầy đủ |
-| Danh sách sự kiện IoT | Thời điểm, loại sự kiện, mã thiết bị | Payload thô kích thước lớn |
-| Gợi ý bạn bè | ID và tên của người được gợi ý | Toàn bộ thuộc tính node và mọi cạnh của graph |
+| Product listing | ID, name, price, thumbnail | Long description, raw images, supplier cost |
+| Login session display | User ID, minimal permissions, expiration | Full user profile |
+| IoT event list | Timestamp, event type, device ID | Large raw payload |
+| Friend recommendations | ID and name of recommended user | All node properties and every graph edge |
 
-Bài học thuộc chương **Thao tác đọc ghi** giải thích cách chọn projection theo khả năng thực của từng kho và cách ứng dụng Java sử dụng dữ liệu được chiếu mà không làm sai các thao tác cập nhật.
+This lesson in the **Read-Write Operations** chapter explains how to choose projections aligned with each store's actual capabilities and how a Java application uses projected data without breaking update operations.
 
-## 2. Phân biệt projection, filter và access path
+## 2. Distinguishing Projection, Filter, and Access Path
 
-Ba khái niệm thường xuất hiện trong cùng một truy vấn nhưng giải quyết những việc khác nhau:
+These three concepts often appear in the same query but solve different problems:
 
-- **Filter (điều kiện):** bản ghi nào được chọn, ví dụ `tenantId = "shop-7"`.
-- **Projection (phép chiếu):** trường nào được trả, ví dụ `name`, `price`.
-- **Access path (đường truy cập):** database tìm bản ghi bằng cách nào, ví dụ dùng chỉ mục ghép, tra cứu khóa, đọc partition hay duyệt cạnh.
+- **Filter:** which records are selected, e.g., `tenantId = "shop-7"`.
+- **Projection:** which fields are returned, e.g., `name`, `price`.
+- **Access path:** how the database locates the records, e.g., using a compound index, key lookup, partition read, or edge traversal.
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu nghiệp vụ] --> B[Filter / khóa / traversal]
-    B --> C[Database tìm dữ liệu theo access path]
-    C --> D[Projection: chọn trường hoặc biểu thức]
-    D --> E[Java DTO / read model]
-    E --> F[API hoặc xử lý nghiệp vụ]
+    A["Business requirement"] --> B["Filter / key / traversal"]
+    B --> C["Database locates data via access path"]
+    C --> D["Projection: select fields or expressions"]
+    D --> E["Java DTO / read model"]
+    E --> F["API or business processing"]
 ```
 
-Sơ đồ chỉ thể hiện trách nhiệm logic; bộ tối ưu truy vấn có thể kết hợp hoặc đẩy projection xuống một số bước thực thi. Không suy diễn database luôn đọc toàn bộ bản ghi trước rồi mới chiếu.
+The diagram shows logical responsibilities only; the query optimizer may combine or push projection down into certain execution steps. Do not assume the database always reads the full record first and projects afterward.
 
-Ví dụ:
+Example:
 
 ```text
-Lọc:       tenantId = shop-7 AND category = headphones
-Sắp xếp:   price ASC, id ASC
-Phân trang: 20 bản ghi
-Chiếu:     id, name, price
+Filter:     tenantId = shop-7 AND category = headphones
+Sort:       price ASC, id ASC
+Pagination: 20 records
+Projection: id, name, price
 ```
 
-Nếu truy vấn thiếu chỉ mục thích hợp và phải đọc hàng triệu bản ghi mới trả 20 kết quả, việc chỉ chọn ba trường **không sửa được vấn đề lọc kém hiệu quả**. Ngược lại, một chỉ mục chứa cả trường lọc và trường trả về có thể cho phép MongoDB phục vụ một số truy vấn mà không cần đọc document đầy đủ; điều này gọi là **covered query**, cần xác minh bằng `explain`.
+If the query lacks a suitable index and must scan millions of records to return 20 results, selecting only three fields **does not fix an inefficient filter**. Conversely, an index containing both the filter fields and the returned fields can allow MongoDB to serve certain queries without reading the full documents; this is called a **covered query** and must be verified with `explain`.
 
-### 2.1. Hợp đồng đọc cho một projection
+### 2.1. Read Contract for a Projection
 
-Trước khi viết câu lệnh, hãy xác định:
+Before writing the query, specify:
 
-| Yếu tố | Ví dụ |
+| Element | Example |
 |---|---|
-| Đầu vào | `tenantId`, `category`, `cursor` |
-| Đầu ra | `ProductCard(id, name, price)` |
-| Trường bắt buộc | ID, tên, giá; xử lý nếu thiếu/sai kiểu |
-| Trường tùy chọn | URL ảnh có thể vắng mặt hoặc `null` |
-| Giới hạn | Trả tối đa 20 kết quả mỗi trang |
-| Sắp xếp | Giá tăng dần, ID làm khóa phân xử |
-| Quyền truy cập | Không trả sản phẩm ngoài tenant hoặc trường nội bộ |
-| Độ mới dữ liệu | Cache có thể trễ hay giá phải đọc từ nguồn chính? |
-| Mục tiêu tải | p95 đọc và số byte/request cần kiểm tra bằng phép đo |
+| Inputs | `tenantId`, `category`, `cursor` |
+| Output | `ProductCard(id, name, price)` |
+| Required fields | ID, name, price; how to handle if missing/wrong type |
+| Optional fields | Image URL may be absent or `null` |
+| Limit | Return at most 20 results per page |
+| Sorting | Price ascending, ID as tie-breaker |
+| Access control | Never return out-of-tenant products or internal fields |
+| Data freshness | Can cache lag, or must price be read from the primary source? |
+| Load target | Read p95 and bytes/request verified by measurement |
 
-Projection nên được coi là **hợp đồng của một luồng đọc**. Nếu màn hình cần thêm trường, sửa hợp đồng đọc và đo lại thay vì mở rộng mọi entity thành “đọc tất cả cho tiện”.
+A projection should be treated as **the contract of a read flow**. If a screen needs an extra field, update the read contract and re-measure rather than expanding every entity to "read everything for convenience".
 
-## 3. MongoDB: chiếu các trường của document
+## 3. MongoDB: Projecting Document Fields
 
-MongoDB hỗ trợ projection trên truy vấn `find` bằng cú pháp include/exclude, và có `$project` trong aggregation pipeline để tạo lại cấu trúc kết quả hoặc tính biểu thức.
+MongoDB supports projections on `find` queries via include/exclude syntax, and provides `$project` in aggregation pipelines to reshape results or compute expressions.
 
-### 3.1. Chọn chính xác các trường cần trả
+### 3.1. Selecting Exactly the Fields to Return
 
-Ví dụ trong MongoDB shell:
+Example in the MongoDB shell:
 
 ```javascript
 db.products.find(
@@ -107,7 +107,7 @@ db.products.find(
 ).sort({ price: 1, _id: 1 }).limit(20);
 ```
 
-Phần thứ hai của `find` là projection. Giá trị `1` yêu cầu lấy trường. Trường `_id` **được trả về mặc định** trong phép chiếu include nếu không chủ động loại bỏ. Muốn không nhận `_id`:
+The second argument to `find` is the projection. A value of `1` requests the field. The `_id` field **is returned by default** in an inclusion projection unless explicitly excluded. To omit `_id`:
 
 ```javascript
 db.products.find(
@@ -116,19 +116,19 @@ db.products.find(
 );
 ```
 
-Một số quy tắc cần nhớ:
+Rules to keep in mind:
 
-- **Include:** `{ name: 1, price: 1 }` chỉ chọn các trường chỉ định cùng `_id` mặc định.
-- **Exclude:** `{ supplierCost: 0, internalNote: 0 }` loại các trường chỉ định nhưng để lại các trường còn lại, kể cả trường mới thêm về sau.
-- Trong projection `find` thông thường, không trộn include và exclude tùy ý; `_id` là ngoại lệ phổ biến.
-- Dùng đường dẫn dạng dấu chấm cho thuộc tính lồng nhau, ví dụ `"specifications.batteryHours": 1`.
-- Các operator projection đặc biệt như `$slice` và `$elemMatch` có ngữ nghĩa riêng; chúng không biến truy vấn thành join hay tìm kiếm tùy ý.
+- **Include:** `{ name: 1, price: 1 }` selects only the specified fields plus `_id` by default.
+- **Exclude:** `{ supplierCost: 0, internalNote: 0 }` omits the specified fields while keeping all remaining ones, including fields added in the future.
+- In standard `find` projections, you cannot arbitrarily mix include and exclude; `_id` is the common exception.
+- Use dot notation for nested properties, such as `"specifications.batteryHours": 1`.
+- Special projection operators like `$slice` and `$elemMatch` have specific semantics; they do not turn a query into an arbitrary join or search.
 
-**Chọn include thường phù hợp hơn cho DTO công khai**, vì khi document được thêm `supplierCost` hay `internalNote`, danh sách trường trả về không tự mở rộng. Vẫn cần kiểm soát quyền ở lớp truy vấn và API.
+**Inclusion projections are usually safer for public DTOs**, because when `supplierCost` or `internalNote` is later added to documents, the returned field list does not automatically expand. Access control is still required at both query and API layers.
 
-### 3.2. Đọc projection bằng MongoDB Java Driver
+### 3.2. Reading Projections with the MongoDB Java Driver
 
-Ví dụ nhận một kết quả dưới dạng BSON `Document` rồi tạo read model riêng:
+Example reading a result as a BSON `Document` and constructing a dedicated read model:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -157,13 +157,13 @@ if (row != null) {
 }
 ```
 
-Ví dụ giả định `_id` được lưu dưới dạng String và `price` là BSON Int64. Nếu dữ liệu dùng `ObjectId` hoặc kiểu số khác, việc gọi `getString`/`getLong` phải thay đổi tương ứng. Dữ liệu cũ thiếu trường hoặc có giá trị null cần được kiểm tra, không tùy tiện chuyển thành `0`. Trong code thực tế, bạn cũng phải quản lý client/pool, timeout và quyền truy cập.
+This example assumes `_id` is stored as String and `price` as BSON Int64. If data uses `ObjectId` or another numeric type, adjust `getString`/`getLong` accordingly. Legacy documents missing fields or containing null values must be validated rather than arbitrarily defaulted to `0`. In production code, you must also manage client/pool lifecycle, timeouts, and access control.
 
-**Không lấy `ProductCard` để lưu đè lại document gốc**. Nó không có `description`, `tenantId` hay `supplierCost`; nếu được chuyển thành document thay thế, các trường bị bỏ qua có thể bị mất.
+**Never take `ProductCard` and write it back to overwrite the original document.** It lacks `description`, `tenantId`, and `supplierCost`; if converted into a replacement document, the omitted fields would be lost.
 
-### 3.3. Projection với Spring Data MongoDB
+### 3.3. Projections with Spring Data MongoDB
 
-Spring Data cho phép truy vấn với trường được chỉ định qua `Query.fields()` hoặc `@Query(fields = ...)`. Với `MongoTemplate` có thể chọn ra dạng `Document` để chủ động kiểm tra cấu trúc:
+Spring Data allows specifying fields via `Query.fields()` or `@Query(fields = ...)`. With `MongoTemplate`, you can select into `Document` to inspect structure explicitly:
 
 ```java
 import org.bson.Document;
@@ -184,13 +184,13 @@ List<Document> cards = mongoTemplate.find(
     query, Document.class, "products");
 ```
 
-Với entity mapping, interface-based projection hoặc DTO/record projection của Spring Data cũng có thể trả về ít thuộc tính hơn. Tuy nhiên:
+With entity mapping, Spring Data's interface-based projections or DTO/record projections can also return fewer attributes. However:
 
-- **Closed projection** cho phép framework suy ra những property cần dùng trong nhiều trường hợp, nhưng truy vấn lồng nhau, biểu thức động và kiểu projection khác có thể tải thêm dữ liệu.
-- Không giả định mọi loại Spring Data projection đều tối ưu trường lưu trữ giống nhau hoặc tự áp dụng cho Redis, Cassandra, Neo4j.
-- Kiểm tra MongoDB command thực tế, `explain("executionStats")` và số byte truyền trước khi khẳng định có cải thiện hiệu năng.
+- **Closed projections** allow the framework to infer required properties in many cases, but nested queries, dynamic expressions, and other projection styles may load extra data.
+- Do not assume all Spring Data projection types optimize stored fields identically or apply uniformly across Redis, Cassandra, and Neo4j.
+- Inspect the actual MongoDB command, `explain("executionStats")`, and bytes transferred before claiming a performance gain.
 
-### 3.4. Aggregation projection: đổi tên, tính toán và cấu trúc lại
+### 3.4. Aggregation Projection: Renaming, Computing, and Reshaping
 
 ```javascript
 db.products.aggregate([
@@ -207,11 +207,11 @@ db.products.aggregate([
 ]);
 ```
 
-`$project` có thể đổi tên hoặc tính biểu thức, không chỉ cắt bớt thuộc tính. Khi thêm `$sort`, `$lookup` hoặc `$group`, phải xét thứ tự các stage và bộ tối ưu; projection sớm không luôn đồng nghĩa truy vấn nhanh. Trong ví dụ này chưa định nghĩa thứ tự sắp xếp, nên **không** coi 20 bản ghi trả về là một trang có thứ tự ổn định.
+`$project` can rename fields or compute expressions, not merely trim attributes. When adding `$sort`, `$lookup`, or `$group`, consider stage ordering and optimizer behavior; early projection does not always mean a fast query. Since this example defines no sort order, **do not** treat the 20 returned records as a stably ordered page.
 
-### 3.5. Projection và covered query
+### 3.5. Projection and Covered Queries
 
-Xét truy vấn:
+Consider this query:
 
 ```javascript
 db.products.createIndex({
@@ -228,15 +228,15 @@ db.products.find(
   .explain("executionStats");
 ```
 
-Chỉ mục chứa các trường được lọc, sắp xếp và trả về, nên **có thể** phục vụ một truy vấn covered khi các điều kiện khác cũng được đáp ứng. Nếu projection cần thêm `name` mà index không chứa trường đó, MongoDB có thể phải truy cập document. Hãy quan sát `totalDocsExamined`, `totalKeysExamined`, số kết quả và kế hoạch thực thi thay vì suy đoán.
+The index contains all filtered, sorted, and returned fields, so it **can** serve a covered query when other conditions are also met. If the projection also requests `name`, which is not in the index, MongoDB may have to fetch documents. Observe `totalDocsExamined`, `totalKeysExamined`, result count, and execution plan instead of guessing.
 
-Thêm mọi trường vào index để “cover tất cả” có chi phí ghi, bộ nhớ và lưu trữ. Chỉ tối ưu cho các mẫu truy vấn quan trọng, tránh index quá rộng không được sử dụng.
+Adding every field to an index to "cover everything" carries write, memory, and storage costs. Optimize only critical query patterns and avoid overly wide unused indexes.
 
-## 4. Redis: lấy field trong hash, không nhầm với projection document
+## 4. Redis: Reading Hash Fields, Not Document Projections
 
-Redis là kho key-value có nhiều cấu trúc dữ liệu. **Khả năng đọc một phần phụ thuộc vào kiểu giá trị và cách ứng dụng mã hóa dữ liệu**.
+Redis is a key-value store with multiple data structures. **Partial-read capability depends on the value type and how the application encodes data.**
 
-Nếu một đối tượng lưu dưới dạng hash:
+If an object is stored as a hash:
 
 ```text
 HSET product:shop-7:p-42 name "Tai nghe không dây" price "1250000" description "..."
@@ -245,13 +245,13 @@ HMGET product:shop-7:p-42 name price
 HGETALL product:shop-7:p-42
 ```
 
-- `HGET` lấy một field của hash.
-- `HMGET` lấy các field được chỉ định, trả kết quả theo thứ tự field yêu cầu; field thiếu nhận kết quả nil.
-- `HGETALL` lấy toàn bộ field và value của hash, có thể không phù hợp nếu hash lớn.
+- `HGET` retrieves one hash field.
+- `HMGET` retrieves the specified fields in the requested order; missing fields return nil.
+- `HGETALL` retrieves all fields and values of the hash, which may be unsuitable if the hash is large.
 
-**Không dùng `GET key` để lấy riêng một trường của hash**: `GET` đọc giá trị kiểu String và sẽ lỗi kiểu nếu key đang chứa hash. Ngược lại, nếu ứng dụng dùng `SET key "JSON..."`, `GET` trả toàn bộ chuỗi JSON; Redis core không tự hiểu field JSON bên trong. Những giải pháp có module JSON/search có thể hỗ trợ path/index khác nhưng phải kiểm tra khả năng cài đặt và ngữ nghĩa của module đó.
+**Do not use `GET key` to retrieve a single field of a hash**: `GET` reads String values and raises a type error if the key holds a hash. Conversely, if the application uses `SET key "JSON..."`, `GET` returns the whole JSON string; core Redis does not parse internal JSON fields. Solutions using JSON/search modules may support path/index projections, but you must verify module availability and semantics.
 
-### 4.1. Java với Spring Data Redis
+### 4.1. Java with Spring Data Redis
 
 ```java
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -270,30 +270,30 @@ if (values != null && values.size() == 2 &&
 }
 ```
 
-Ví dụ dùng `StringRedisTemplate` và quy ước field của hash chứa string. Vì vậy cần parse `price` và kiểm tra dữ liệu sai định dạng. Nếu hash không tồn tại hoặc một field bị thiếu, không thể tự đoán đó là “product không tồn tại”, “schema cũ” hay “cache hỏng” nếu không có hợp đồng dữ liệu.
+This example uses `StringRedisTemplate` and a convention that hash fields store strings. Hence `price` must be parsed and malformed data checked. If the hash does not exist or a field is missing, you cannot automatically infer whether it is "product does not exist", "old schema", or "corrupt cache" without a data contract.
 
-Một lần `HMGET` là một command đọc nhiều field, thuận lợi hơn việc gửi nhiều lệnh `HGET` tuần tự nếu chỉ cần vài field. Nhưng việc có thể đọc từng field **không tạo ra một chỉ mục lọc tất cả sản phẩm có price trong một khoảng**. Muốn truy vấn theo giá, cần cấu trúc/index riêng hoặc đọc từ datastore thích hợp.
+A single `HMGET` reads multiple fields in one command, which is better than sending sequential `HGET` calls when only a few fields are needed. However, being able to read individual fields **does not create a secondary index to filter all products with prices in a range**. Querying by price requires separate structures/indexes or reading from an appropriate datastore.
 
-### 4.2. Tính nhất quán của các field và cache
+### 4.2. Consistency of Fields and Cache
 
-Nếu ghi lại hash bằng một lệnh `HSET` với nhiều cặp field-value, Redis xử lý lệnh đó một cách nguyên tử. Nhưng nếu ứng dụng gửi hai lệnh `HSET` riêng để cập nhật `name` rồi `price`, request khác có thể đọc trạng thái trung gian. Việc chiếu ra hai field không tự giải quyết cập nhật đồng bộ.
+Writing a hash with one `HSET` containing multiple field-value pairs executes atomically as a single Redis command. But if the application sends two separate `HSET` commands to update `name` and then `price`, another request may read an intermediate state. Projecting two fields does not by itself guarantee atomic updates.
 
-Redis còn có TTL của key, eviction và replication. Đọc ít field không đảm bảo cache luôn mới hoặc luôn tồn tại. Với những trường cần dữ liệu chuẩn xác như giá khi thanh toán, phải đối chiếu nguồn dữ liệu có thẩm quyền và có chính sách cache invalidation.
+Redis also has key TTLs, eviction, and replication. Reading fewer fields does not guarantee the cache is always fresh or present. For fields requiring authoritative accuracy—such as price at checkout—reconcile against the authoritative source and enforce a cache invalidation policy.
 
-Một vài giới hạn cần nhớ:
+Key limitations to remember:
 
-| Dạng lưu Redis | Đọc một phần khả thi | Giới hạn |
+| Redis storage form | Possible partial read | Limitations |
 |---|---|---|
-| String JSON qua `SET` | Thường `GET` toàn bộ blob và parse ở client | Không tự có projection field trong Redis core |
-| Hash qua `HSET` | `HGET`, `HMGET` các field cụ thể | Không tự lọc nhiều hash theo điều kiện |
-| Sorted set | `ZRANGE`/biến thể theo điểm số và phạm vi | Kết quả là member/score, không phải projection của document |
-| RedisJSON hoặc module tìm kiếm | Có thể có truy vấn/path projection riêng | Phụ thuộc module và version triển khai, phải kiểm chứng |
+| JSON string via `SET` | Usually `GET` full blob and parse on client | No built-in field projection in core Redis |
+| Hash via `HSET` | `HGET`, `HMGET` specific fields | Does not filter across multiple hashes by condition |
+| Sorted set | `ZRANGE`/variants by score and range | Result is member/score, not a document projection |
+| RedisJSON or search module | May provide path queries/projections | Depends on deployed modules and versions; must verify |
 
-## 5. Cassandra: chọn cột trong một truy vấn đã định tuyến đúng partition
+## 5. Cassandra: Selecting Columns in a Properly Partition-Routed Query
 
-Cassandra lưu dữ liệu thành các hàng trong partition với clustering columns. CQL cho phép chỉ định cột ở mệnh đề `SELECT`, nhưng **việc chỉ chọn vài cột không biến Cassandra thành kho truy vấn điều kiện linh hoạt**. Đường truy cập vẫn cần phù hợp partition key và clustering key, hoặc dùng năng lực indexing riêng đã được cấu hình và đánh giá.
+Cassandra stores data as rows within partitions ordered by clustering columns. CQL allows listing columns in the `SELECT` clause, yet **selecting only a few columns does not turn Cassandra into a flexible ad-hoc query store**. The access path must still align with partition and clustering keys, or use a properly configured and evaluated indexing capability.
 
-Giả sử hệ thống thu thập sự kiện thiết bị theo ngày:
+Suppose a system collects device events by day:
 
 ```sql
 CREATE TABLE events_by_device (
@@ -308,7 +308,7 @@ CREATE TABLE events_by_device (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-Một màn hình danh sách chỉ cần thời gian, ID và loại sự kiện:
+A listing screen needs only timestamp, ID, and event type:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -318,9 +318,9 @@ WHERE device_id = 'device-17'
 LIMIT 20;
 ```
 
-Các cột `payload` và `metadata` không được yêu cầu trả về. Điều này có thể tiết kiệm dữ liệu chuyển qua mạng và công việc giải mã ở ứng dụng, nhất là khi payload lớn. Tuy nhiên, truy vấn vẫn phải đi đến partition phù hợp và đọc các cấu trúc lưu trữ liên quan; lượng I/O vật lý tiết kiệm được **phụ thuộc vào cách Cassandra lưu dữ liệu, compaction, tombstone và truy vấn cụ thể**.
+The `payload` and `metadata` columns are not requested. This can save network bandwidth and application decoding work, especially when payloads are large. However, the query still must route to the appropriate partition and read relevant storage structures; actual physical I/O saved **depends on Cassandra's storage layout, compaction, tombstones, and the specific query**.
 
-### 5.1. Java với Cassandra Java Driver
+### 5.1. Java with the Cassandra Java Driver
 
 ```java
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
@@ -339,44 +339,44 @@ for (Row row : rows) {
     java.time.Instant timestamp = row.getInstant("occurred_at");
     java.util.UUID id = row.getUuid("event_id");
     String type = row.getString("event_type");
-    // Xây dựng EventSummary từ các cột đã lấy.
+    // Build EventSummary from the retrieved columns.
 }
 ```
 
-Trong ví dụ, `day_bucket` được định nghĩa là `text`; nếu dùng CQL `date` thì Java driver cần bind kiểu ngày phù hợp. `session` là `CqlSession` được khởi tạo và quản lý ở tầng kết nối. Prepared statement giúp ràng buộc tham số rõ ràng; không ghép chuỗi input của người dùng vào CQL.
+In this example, `day_bucket` is defined as `text`; if using CQL `date`, the Java driver must bind the matching date type. `session` is a `CqlSession` initialized and managed at the connection layer. Prepared statements bind parameters cleanly; never concatenate user input into CQL strings.
 
-Nếu một phương thức repository nhận duy nhất `event_type = "ERROR"` nhưng bảng được phân vùng theo `(device_id, day_bucket)`, việc thêm projection chỉ chọn `event_type` **không làm câu truy vấn trở nên rẻ**. Có thể phải thiết kế bảng phục vụ truy vấn đó, dùng index phù hợp với phiên bản/khối lượng, hoặc đổi cách tổng hợp dữ liệu. Không sử dụng `ALLOW FILTERING` như giải pháp mặc định cho truy vấn trực tuyến có tải lớn.
+If a repository method receives only `event_type = "ERROR"` while the table is partitioned by `(device_id, day_bucket)`, adding a projection that selects only `event_type` **does not make the query cheap**. You may need a table designed for that query, an index evaluated for your version/volume, or a different aggregation design. Do not use `ALLOW FILTERING` as a default solution for high-load online queries.
 
-### 5.2. Những giới hạn thực tế khi chiếu cột
+### 5.2. Practical Limitations When Projecting Columns
 
-- **Partition trước projection:** xác định partition cần đọc; tránh fan-out hoặc partition quá lớn.
-- **Cột lớn:** bỏ cột `payload` khỏi `SELECT` giảm dữ liệu trả về, nhưng không phải bảo đảm server không có I/O liên quan.
-- **TTL/tombstone:** dữ liệu hết hạn hoặc bị xóa có thể ảnh hưởng hiệu năng của một partition dù chỉ đọc một vài cột.
-- **Phân trang:** driver dùng paging state/streaming theo kết quả; không tự tương đương offset đến trang thứ N.
-- **Nhất quán:** mức consistency được chọn ảnh hưởng số replica liên quan và độ mới của kết quả; projection không làm thay đổi bảo đảm nhất quán.
-- **Schema evolution:** cột mới không có dữ liệu ở row cũ có thể được trả về dưới dạng null; reader Java cần hợp đồng rõ ràng cho trường bắt buộc và tùy chọn.
+- **Partition before projection:** identify the target partition; avoid scatter-gather fan-out or oversized partitions.
+- **Large columns:** omitting `payload` from `SELECT` reduces returned data, though it does not guarantee zero server-side I/O for it.
+- **TTL/tombstones:** expired or deleted data can still hurt a partition's read performance even when selecting only a few columns.
+- **Pagination:** the driver uses paging state/streaming over results; it is not equivalent to arbitrary offset-to-page-N.
+- **Consistency:** the chosen consistency level determines involved replicas and freshness; projection does not change consistency guarantees.
+- **Schema evolution:** new columns without values on older rows can return null; the Java reader needs an explicit contract for required vs. optional fields.
 
-Spring Data Cassandra có khả năng map result theo entity và một số cơ chế projection tùy phiên bản. Hãy kiểm tra câu CQL thực sự được gửi và cách converter xử lý các cột không trả về. **Không gọi lưu toàn bộ entity chỉ được tải một phần** với kỳ vọng các cột khác chắc chắn được bảo toàn; các thao tác update, null và unset có ngữ nghĩa cần được kiểm tra trong driver/store.
+Spring Data Cassandra can map results to entities and supports some projection mechanisms depending on version. Inspect the actual CQL emitted and how converters treat unreturned columns. **Do not save a full entity that was only partially loaded** expecting omitted columns to be preserved; update, null, and unset semantics must be verified against the driver and store.
 
-## 6. Neo4j: chỉ trả thuộc tính node/relationship cần dùng
+## 6. Neo4j: Returning Only Needed Node/Relationship Properties
 
-Graph database được thiết kế cho truy vấn liên kết. Phép chiếu trong **Cypher** thường đặt tại mệnh đề `RETURN` và có thể tạo map kết quả, đổi tên thuộc tính hoặc tính biểu thức từ graph.
+Graph databases are designed for connected queries. Projection in **Cypher** normally resides in the `RETURN` clause and can construct result maps, rename properties, or compute expressions from the graph.
 
-Ví dụ truy vấn chi tiết một người dùng:
+Example querying a user's details:
 
 ```cypher
 MATCH (u:User {id: $userId})
 RETURN u.id AS id, u.displayName AS displayName;
 ```
 
-Query này trả hai giá trị cần dùng, thay vì `RETURN u` làm kết quả chứa cả node. Một cách khác là **map projection**:
+This query returns the two needed values instead of `RETURN u`, which returns the whole node. Another style is **map projection**:
 
 ```cypher
 MATCH (u:User {id: $userId})
 RETURN u { .id, .displayName } AS summary;
 ```
 
-Cypher còn có thể trả giá trị của cạnh:
+Cypher can also return properties of relationships:
 
 ```cypher
 MATCH (u:User {id: $userId})-[r:FOLLOWS]->(v:User)
@@ -385,9 +385,9 @@ ORDER BY followedUserId
 LIMIT 20;
 ```
 
-Ở đây projection chỉ trả ID và thời điểm theo dõi; nó không trả cả node `v` hoặc relationship `r`. Nhưng **database vẫn phải tìm node bắt đầu và duyệt cạnh phù hợp** để tạo kết quả. Nếu `u` có hàng triệu quan hệ `FOLLOWS` thì giảm số thuộc tính trả về không tự sửa vấn đề bậc node quá cao. Cần giới hạn depth, loại cạnh, điều kiện và đo query plan.
+Here the projection returns only the ID and follow timestamp; it does not return the whole `v` node or `r` relationship. Still, **the database must locate the starting node and traverse matching edges** to produce the result. If `u` has millions of `FOLLOWS` relationships, returning fewer properties does not fix a supernode degree problem. You must bound depth, edge types, filters, and measure the query plan.
 
-### 6.1. Neo4j Java Driver: ánh xạ từng trường
+### 6.1. Neo4j Java Driver: Mapping Field by Field
 
 ```java
 import org.neo4j.driver.Session;
@@ -411,56 +411,56 @@ try (Session neoSession = driver.session()) {
 }
 ```
 
-Ví dụ giả định `id` và `displayName` là hai thuộc tính String bắt buộc. Nếu một thuộc tính không tồn tại, giá trị Cypher có thể là `null` và lời gọi `asString()` có thể không phù hợp: cần kiểm tra `isNull()` hoặc xử lý bằng chính sách dữ liệu của ứng dụng.
+The example assumes `id` and `displayName` are required String properties. If a property is absent, the Cypher value may be `null` and calling `asString()` may fail: check `isNull()` or handle via the application's data policy.
 
-Với nhiều tenant, filter `tenantId` là bắt buộc và cần được áp dụng **trong truy vấn**, không chỉ lọc sau khi đã tải node. Tùy quy mô, cần index cho thuộc tính dùng để tìm node bắt đầu. Kiểm tra bằng `PROFILE` số node/cạnh được thăm và số hàng trung gian, đặc biệt khi có traversal nhiều bước.
+In multi-tenant systems, the `tenantId` filter is mandatory and must be applied **inside the query**, not merely filtered in Java after loading nodes. Depending on scale, create indexes on properties used to locate starting nodes. Use `PROFILE` to inspect node/edge hits and intermediate row counts, especially for multi-hop traversals.
 
-### 6.2. Projection không thay cho giới hạn quan hệ
+### 6.2. Projection Is Not a Substitute for Bounding Relationships
 
-Hãy phân biệt:
+Distinguish:
 
 ```cypher
-// Trả về tất cả node kết nối, có thể là rất nhiều.
+// Returns all connected nodes, potentially huge.
 MATCH (u:User {id: $userId})-[:FOLLOWS]->(friend:User)
 RETURN friend.id;
 ```
 
-và:
+from:
 
 ```cypher
-// Trả về tối đa 20 ID theo thứ tự xác định.
+// Returns at most 20 IDs in deterministic order.
 MATCH (u:User {id: $userId})-[:FOLLOWS]->(friend:User)
 RETURN friend.id AS friendId
 ORDER BY friendId
 LIMIT 20;
 ```
 
-Truy vấn thứ hai giới hạn kết quả trả về, nhưng nếu phải sắp xếp một tập cạnh lớn, server có thể vẫn xử lý nhiều hàng trung gian. Khi truy vấn graph nhiều bước, phép chiếu, `LIMIT` và pagination cần được thiết kế cùng pattern traversal và profile query.
+The second query limits returned results, yet if it must sort a large set of edges, the server may still process many intermediate rows. For multi-hop graph queries, projections, `LIMIT`, and pagination must be designed together with the traversal pattern and profiled.
 
-Ngoài ra, `OPTIONAL MATCH` có thể tạo ra giá trị `null` khi không có quan hệ hoặc property, và có thể nhân số hàng khi một node có nhiều quan hệ khớp. Đừng coi `null` đó tự động là một thuộc tính đã được lưu với giá trị null.
+Additionally, `OPTIONAL MATCH` produces `null` when a relationship or property is absent, and can multiply rows when a node has multiple matching relationships. Do not confuse that `null` with a property explicitly stored as null.
 
-## 7. So sánh các cơ chế đọc một phần theo từng kho
+## 7. Comparing Partial-Read Mechanisms Across Stores
 
-| Kho dữ liệu | Cơ chế điển hình | Lợi ích thường thấy | Điều không được giả định |
+| Datastore | Typical mechanism | Common benefits | What must not be assumed |
 |---|---|---|---|
-| MongoDB/document | `find` projection, `$project`, DTO/closed projection | Giảm field trả về; có thể covered query nếu index đủ | Lọc nhanh khi thiếu index; mọi projection đều covered |
-| Redis/key-value | `HGET`, `HMGET` của hash; module JSON nếu có | Không chuyển toàn hash khi chỉ cần vài field | `GET` JSON string tự cắt field; hash tự có secondary index |
-| Cassandra/wide-column | `SELECT col1, col2` trên bảng và partition phù hợp | Giảm dữ liệu trên wire, công việc decode | Projection cho phép truy vấn qua partition tùy ý |
-| Neo4j/graph | `RETURN n.prop`, map projection, biểu thức Cypher | Giảm thuộc tính kết quả và tạo read model rõ ràng | Số cạnh phải duyệt hoặc hàng trung gian giảm tương ứng |
+| MongoDB/document | `find` projection, `$project`, DTO/closed projection | Fewer fields returned; possible covered query with sufficient index | Fast filtering without index; that every projection is covered |
+| Redis/key-value | `HGET`, `HMGET` on hashes; JSON module if present | Avoids transferring whole hash when few fields needed | `GET` on JSON string trims fields; hashes have built-in secondary indexes |
+| Cassandra/wide-column | `SELECT col1, col2` on matching table and partition | Less wire traffic and decoding work | Projection allows querying across arbitrary partitions |
+| Neo4j/graph | `RETURN n.prop`, map projection, Cypher expressions | Fewer result attributes and clean read models | Traversed edge count or intermediate rows drop proportionally |
 
-Ba câu hỏi giúp đánh giá cùng một yêu cầu trên nhiều kho:
+Three questions help evaluate the same requirement across multiple stores:
 
-1. **Dữ liệu được lưu ở đâu?** Document, hash/string, partition row hay node/relationship?
-2. **Lấy bản ghi bằng cách nào?** Filter/index, key lookup, partition key hay graph traversal?
-3. **Chỉ trả phần cần dùng bằng cách nào?** Projection/document, hash fields, CQL column list hay Cypher RETURN?
+1. **Where is the data stored?** Document, hash/string, partition row, or node/relationship?
+2. **How are records located?** Filter/index, key lookup, partition key, or graph traversal?
+3. **How is only the needed subset returned?** Document projection, hash fields, CQL column list, or Cypher RETURN?
 
-Trả lời đủ cả ba trước khi chọn API Java. Việc giảm payload đáng làm, nhưng phải luôn gắn với đường truy cập phù hợp.
+Answer all three before choosing a Java API. Reducing payload size is worthwhile, but it must always pair with a suitable access path.
 
-## 8. Spring Data projection không có cùng ngữ nghĩa giữa mọi module
+## 8. Spring Data Projections Do Not Share Identical Semantics Across Modules
 
-Spring Data có nhiều cơ chế projection ở tầng Java, như interface-based projection, class/record DTO, dynamic projection và truy vấn khai báo. **Các kiểu Java này là công cụ ánh xạ dữ liệu, không phải hợp đồng chung về truy vấn vật lý của MongoDB, Redis, Cassandra và Neo4j.**
+Spring Data offers multiple projection mechanisms in Java, such as interface-based projections, class/record DTOs, dynamic projections, and declarative queries. **These Java types are data-mapping tools, not a universal contract for physical queries across MongoDB, Redis, Cassandra, and Neo4j.**
 
-Một closed projection trong Spring Data MongoDB có thể được biểu diễn như:
+A closed projection in Spring Data MongoDB can be expressed as:
 
 ```java
 interface ProductListItem {
@@ -477,19 +477,19 @@ interface ProductMongoRepository
 }
 ```
 
-Ở đây, `ProductDocument` là entity MongoDB do ứng dụng định nghĩa, còn interface `ProductListItem` là view của luồng đọc. Với closed projection, Spring Data MongoDB **có thể** giới hạn field được lấy khi câu truy vấn và mapping đủ thông tin. Tuy nhiên cần kiểm tra những chi tiết sau:
+Here `ProductDocument` is the application-defined MongoDB entity, while `ProductListItem` is the read-flow view. With a closed projection, Spring Data MongoDB **can** limit fetched fields when the query and mapping provide sufficient metadata. However, check these details:
 
-- **Interface projection:** getter nào được dùng? Có getter lồng nhau, biểu thức SpEL hoặc property tính toán khiến framework cần tải thêm không?
-- **Class/record DTO:** tên tham số constructor và conversion có khớp field lưu trữ, trường có missing/null có được xử lý hợp lý không?
-- **Nested projection:** có tạo ra việc tải một cấu trúc lồng nhau nhiều hơn mong muốn hay không?
-- **Dữ liệu thật sự gửi:** inspect query/command của MongoDB, CQL, Cypher hoặc Redis command; không đánh giá chỉ dựa vào kiểu trả về.
-- **Thực thi:** dữ liệu giảm trên mạng, nhưng query plan hoặc fan-out có được cải thiện không?
+- **Interface projections:** which getters are declared? Are there nested getters, SpEL expressions, or computed properties forcing the framework to load extra data?
+- **Class/record DTOs:** do constructor parameter names and conversions match stored fields, and are missing/null fields handled safely?
+- **Nested projections:** do they cause loading a larger nested structure than intended?
+- **Actual emitted query:** inspect the real MongoDB command, CQL, Cypher, or Redis command; never judge solely by Java return type.
+- **Execution:** network bytes dropped, but did query plan or fan-out improve?
 
-Không có bảo đảm rằng Spring Data Redis repository, Cassandra repository và Neo4j repository cùng diễn giải một interface projection theo cách giống Spring Data MongoDB. Một số loại projection có thể chỉ diễn ra **sau khi dữ liệu đã được lấy về**, hoặc có yêu cầu mapping riêng. Với các truy vấn quan trọng, lựa chọn native driver/template và trả về DTO tường minh thường giúp nhìn rõ các field, cột hoặc thuộc tính đang yêu cầu.
+There is no guarantee that Spring Data Redis, Cassandra, and Neo4j repositories interpret an interface projection the same way Spring Data MongoDB does. Some projection types may execute **after data has already been fetched**, or have distinct mapping requirements. For critical queries, using native drivers/templates and returning explicit DTOs makes requested fields, columns, or properties transparent.
 
-### 8.1. Read model khác write model
+### 8.1. Read Models Differ from Write Models
 
-Khuyến nghị tách rõ:
+Keep them clearly separated:
 
 ```java
 record ProductCard(
@@ -507,33 +507,33 @@ record ProductDetail(
 ) {}
 ```
 
-Trong các luồng khác nhau, cùng một bản ghi có thể được chiếu thành các read model khác nhau. Không tạo một `ProductEntity` luôn chứa đầy đủ mọi trường nếu nhu cầu thực sự chỉ là danh sách ID và tên.
+Across different flows, the same record can be projected into different read models. Do not build one `ProductEntity` containing every field if a flow only needs IDs and names.
 
-**Quan trọng:** một entity chỉ được tải một phần không phải snapshot đầy đủ của dữ liệu. Nếu gọi `save(partialEntity)`, driver, converter hoặc phương thức ghi có thể thay thế/ghi đè trường chưa được tải, sinh null/tombstone hoặc cập nhật tập quan hệ ngoài mong muốn tùy store.
+**Important:** a partially loaded entity is not a complete snapshot of the data. Calling `save(partialEntity)` may cause the driver, converter, or write method to replace/overwrite unloaded fields, generate nulls/tombstones, or alter relationships depending on the store.
 
-Với thao tác ghi, hãy biểu diễn ý định cụ thể:
+For writes, express exact intent:
 
-- **MongoDB:** `$set`/`$inc` với filter và optimistic revision nếu cần, thay vì replace document từ DTO thiếu trường.
-- **Redis:** `HSET` đúng các field cần thay, hoặc script/transaction nếu nhiều thay đổi phải nguyên tử.
-- **Cassandra:** câu `UPDATE` chỉ ghi các cột cần thay; phân biệt giá trị null và biến chưa được bind/unset theo driver.
-- **Neo4j:** `SET n.property = ...` hoặc Cypher cập nhật quan hệ có chủ đích; tránh lưu aggregate graph chưa tải đầy đủ rồi giả định giữ nguyên mọi cạnh.
+- **MongoDB:** `$set`/`$inc` with filter and optimistic revision when needed, instead of replacing the document from an incomplete DTO.
+- **Redis:** `HSET` only the fields to modify, or a script/transaction if multiple changes must be atomic.
+- **Cassandra:** `UPDATE` writing only the changed columns; distinguish null values from unbound/unset variables per driver.
+- **Neo4j:** `SET n.property = ...` or purposeful Cypher relationship updates; avoid saving a partially loaded graph aggregate assuming all edges remain intact.
 
-Một truy vấn đọc có projection **không tự cung cấp optimistic locking**. Nếu nghiệp vụ cần tránh lost update, phải có revision/điều kiện ghi, transaction hoặc cơ chế tương đương phù hợp từng kho.
+A read query with projection **does not by itself provide optimistic locking**. If business rules must prevent lost updates, use revisions/write conditions, transactions, or equivalent store-appropriate mechanisms.
 
-## 9. Projection và phân trang phải được thiết kế cùng nhau
+## 9. Projection and Pagination Must Be Designed Together
 
-Danh sách thường có yêu cầu **lọc, sắp xếp, phân trang rồi chiếu**. Nếu không xem xét các bước cùng nhau, một projection có thể trả đúng vài trường nhưng không còn đủ thông tin để lấy trang tiếp theo.
+List views typically require **filter, sort, paginate, then project**. If these steps are not designed together, a projection might return the right display fields while dropping the information needed to fetch the next page.
 
-Ví dụ ứng dụng chọn sản phẩm theo `(price ASC, _id ASC)`. Để dùng **keyset pagination**, cần nhớ cặp khóa cuối của trang trước:
+For example, an app sorts products by `(price ASC, _id ASC)`. To use **keyset pagination**, it must retain the last key pair from the previous page:
 
 ```javascript
-// Trang đầu
+// First page
 db.products.find(
   { tenantId: "shop-7", category: "headphones" },
   { _id: 1, name: 1, price: 1 }
 ).sort({ price: 1, _id: 1 }).limit(20);
 
-// Trang tiếp theo, sau bản ghi cuối có price=1250000, _id="p-42"
+// Next page, after the last record with price=1250000, _id="p-42"
 db.products.find(
   {
     tenantId: "shop-7",
@@ -547,22 +547,22 @@ db.products.find(
 ).sort({ price: 1, _id: 1 }).limit(20);
 ```
 
-Điều kiện trên giả định `_id` là String và `price` giữ cùng đơn vị tiền. Nếu projection bỏ mất `price` hoặc `_id`, tầng Java khó tạo cursor tiếp nối an toàn. Có thể giữ các trường sort trong **DTO nội bộ**, sau đó bỏ chúng khi trả JSON công khai nếu API không cần hiển thị.
+This condition assumes `_id` is a String and `price` uses a uniform currency unit. If the projection drops `price` or `_id`, Java cannot construct a safe continuation cursor. You can keep sort fields in an **internal DTO** and omit them from the public JSON response if the API does not display them.
 
-Theo từng kho:
+By datastore:
 
-- **MongoDB:** cần sort ổn định và chỉ mục phù hợp, tránh `skip` offset lớn nếu không cần.
-- **Redis:** nếu dùng sorted set để phân trang theo score, phải xác định hành vi khi score trùng và dữ liệu thay đổi; việc `HGET` chi tiết nhiều key có thể tạo nhiều round-trip.
-- **Cassandra:** paging state không phải offset tùy ý; đọc trên partition theo clustering order và truyền token trang một cách có kiểm soát.
-- **Neo4j:** `LIMIT` chỉ giới hạn kết quả trả, trong khi `ORDER BY` và traversal có thể vẫn xử lý số lượng lớn node/cạnh.
+- **MongoDB:** requires stable sorting and matching indexes; avoid large `skip` offsets when unnecessary.
+- **Redis:** if using sorted sets to paginate by score, define behavior for tie scores and concurrent updates; issuing `HGET` for details across many keys can cause many round-trips.
+- **Cassandra:** paging state is not an arbitrary offset; read within a partition by clustering order and pass page tokens cleanly.
+- **Neo4j:** `LIMIT` bounds returned results, whereas `ORDER BY` and traversal may still process large numbers of nodes/edges.
 
-Chọn ít trường hơn không đồng nghĩa có thể bỏ qua khóa sắp xếp, định danh và thông tin cần cho kiểm tra tính đúng khi phân trang.
+Selecting fewer fields does not mean you can drop sort keys, identifiers, or fields needed to verify pagination correctness.
 
-## 10. Projection, quyền truy cập và dữ liệu nhạy cảm
+## 10. Projection, Access Control, and Sensitive Data
 
-Phép chiếu có thể **giảm xác suất vô tình trả về trường nhạy cảm**, nhưng bản thân projection **không phải cơ chế phân quyền đầy đủ**.
+Projections can **reduce the likelihood of accidentally returning sensitive fields**, yet projection itself **is not a complete authorization mechanism**.
 
-Ví dụ document sản phẩm có `supplierCost` chỉ dành cho nhân viên nội bộ. API công khai nên chỉ chọn:
+For example, a product document has `supplierCost` meant only for internal staff. A public API should select only:
 
 ```javascript
 db.products.find(
@@ -571,164 +571,164 @@ db.products.find(
 );
 ```
 
-Thiết kế này tránh đưa `supplierCost` vào kết quả, nhưng còn phải thực thi:
+This avoids returning `supplierCost`, but you must also enforce:
 
-1. Xác thực người gọi và kiểm tra quyền đọc danh mục tương ứng.
-2. Áp dụng điều kiện tenant và trạng thái hiển thị **ngay trong truy vấn**; không chỉ lọc tại controller sau khi đã tải dữ liệu.
-3. Dùng danh sách field được phép (allowlist) cho API, không nhận projection tự do từ request rồi ghép trực tiếp thành truy vấn.
-4. Không log bản ghi thô, command hoặc bind parameters chứa dữ liệu riêng tư.
-5. Đặt quyền tối thiểu cho tài khoản database và cơ chế kiểm soát truy cập của ứng dụng.
+1. Authenticating the caller and verifying read permission for the target catalog.
+2. Applying tenant and visibility conditions **directly inside the query**; never filter only in the controller after loading data.
+3. Using a field allowlist for the API, never accepting arbitrary client-supplied projection strings and concatenating them into queries.
+4. Avoiding logging raw records, commands, or bind parameters containing private data.
+5. Applying least privilege to database accounts and application access controls.
 
-Tùy kho, database user có thể vẫn có quyền đọc toàn bộ document/hash/row/node dù API chỉ chiếu một vài field. Khi cần bảo vệ field ở mức datastore, phải dùng các biện pháp phù hợp với từng hệ (ví dụ tách dữ liệu nhạy cảm, quyền trên nguồn dữ liệu hoặc cơ chế mã hóa/ủy quyền), không coi projection là ranh giới duy nhất.
+Depending on the store, a database user may still have read privileges on the entire document/hash/row/node even when an API projects only a few fields. When field-level protection is required at the datastore tier, use mechanisms appropriate to that system (such as separating sensitive data, source-level permissions, or encryption/authorization), never treating projection as the sole security boundary.
 
-**Không chấp nhận projection từ client một cách vô điều kiện.** Nếu frontend gửi `fields=name,price,supplierCost`, backend cần đối chiếu với tập field được quyền xem trước khi tạo truy vấn. Việc không hiển thị trường trên giao diện không ngăn một client khác gọi API trực tiếp.
+**Never accept client projections unconditionally.** If a frontend sends `fields=name,price,supplierCost`, the backend must validate against the authorized field set before building the query. Hiding a field in the UI does not stop another client from calling the API directly.
 
-## 11. Nhất quán và xử lý lỗi khi chỉ đọc một phần
+## 11. Consistency and Error Handling When Reading Partial Data
 
-Projection xác định **phần nào của dữ liệu được trả về**, không đảm bảo thời điểm hay phiên bản dữ liệu.
+Projection defines **which subset of data is returned**, not the point in time or version of the data.
 
-Một vài tình huống cần thiết kế trước:
+Situations to design for in advance:
 
-| Tình huống | Rủi ro | Hướng giải quyết |
+| Scenario | Risk | Mitigation |
 |---|---|---|
-| Redis cache cũ hơn MongoDB | Giá trên danh sách và giá thanh toán khác nhau | Xác định nguồn có thẩm quyền, invalidation/TTL; xác thực lại giá khi đặt hàng |
-| Một hash Redis được cập nhật bằng nhiều lệnh riêng | Một `HMGET` có thể đọc bộ field ở trạng thái giữa các lần cập nhật | Cập nhật field liên quan bằng một lệnh hoặc cơ chế atomic phù hợp |
-| Cassandra dùng consistency level không đáp ứng độ mới | Cột được chiếu có thể phản ánh bản ghi cũ | Chọn consistency theo nghiệp vụ, đo và xử lý stale read |
-| Graph thay đổi trong lúc duyệt | Kết quả relationship và property có thể không còn đúng ở thời điểm tiếp theo | Đặt phạm vi transaction/snapshot và yêu cầu nghiệp vụ rõ ràng |
-| Document cũ thiếu trường bắt buộc mới | Mapper trả null hoặc lỗi khi xây DTO | Kiểm tra version/schema, validate và xử lý fallback có cơ sở |
-| Server timeout sau khi trả một phần trang | Ứng dụng không biết đã nhận đủ kết quả hay chưa | Không trả trang thiếu như thành công; có quy tắc retry/cursor phù hợp |
+| Redis cache older than MongoDB | Price on list view differs from checkout price | Define authoritative source, invalidation/TTL; re-verify price at order placement |
+| A Redis hash updated via separate commands | `HMGET` may read fields mid-update | Update related fields atomically in one command or suitable atomic mechanism |
+| Cassandra consistency level too weak for freshness | Projected columns may reflect stale record | Choose consistency per business need, measure and handle stale reads |
+| Graph changes during traversal | Relationships and properties may no longer hold immediately afterward | Define transaction/snapshot scope and explicit business guarantees |
+| Old document missing new required field | Mapper gets null or fails building DTO | Check version/schema, validate and apply principled fallback |
+| Server timeout after returning partial page | App does not know if full page was received | Never return an incomplete page as success; define retry/cursor rules |
 
-Ví dụ luồng “danh sách từ Redis, giá chuẩn từ MongoDB”:
+Example flow "list from Redis, authoritative price from MongoDB":
 
 ```mermaid
 flowchart LR
-    A[API danh sách sản phẩm] --> B[Redis: projection cache]
-    B --> C[Trả tóm tắt cho UI]
-    D[API đặt hàng] --> E[MongoDB: đọc dữ liệu có thẩm quyền]
-    E --> F[Kiểm tra giá và tồn kho trong quy trình chốt đơn]
+    A["Product list API"] --> B["Redis: projection cache"]
+    B --> C["Return summary to UI"]
+    D["Order placement API"] --> E["MongoDB: read authoritative data"]
+    E --> F["Verify price and inventory in checkout flow"]
 ```
 
-Đây là sơ đồ logic. Kho dữ liệu có thẩm quyền và mức bảo đảm giao dịch phải được lựa chọn đúng cho hệ thống, không có quy tắc MongoDB luôn là nguồn chuẩn cho mọi triển khai.
+This is a logical diagram. The authoritative store and transaction guarantees must be chosen properly for each system; there is no rule that MongoDB is always the source of truth for every deployment.
 
-Đọc bằng nhiều phép chiếu khác nhau ở nhiều thời điểm cũng có thể tạo dữ liệu không đồng nhất ở tầng ứng dụng. Nếu một quyết định nghiệp vụ cần một snapshot nhất quán của nhiều trường, cần thiết kế cách đọc và giao dịch/consistency tương ứng với datastore, thay vì ghép tùy ý nhiều request không liên quan.
+Reading via different projections at different times can also produce inconsistent views at the application tier. If a business decision requires a consistent snapshot across multiple fields, design the read and transaction/consistency mechanism at the datastore level rather than arbitrarily stitching unrelated requests together.
 
-## 12. Kiểm chứng hiệu năng: “ít trường hơn” có giúp thật không?
+## 12. Performance Verification: Does "Fewer Fields" Actually Help?
 
-Đánh giá projection bằng phép đo có thể lặp lại:
+Evaluate projections with repeatable measurements:
 
-| Chỉ số | Diễn giải |
+| Metric | Interpretation |
 |---|---|
-| Kích thước phản hồi | Số byte trả từ database và từ API, ảnh hưởng mạng và serialization |
-| Thời gian p50/p95/p99 | Độ trễ ở tải mục tiêu, đặc biệt ở phần đuôi phân bố |
-| CPU/bộ nhớ Java | Chi phí giải mã BSON/Redis/CQL/Bolt và tạo DTO |
-| Số lệnh/round-trip | Có giảm payload nhưng tăng số lần gọi để lấy trường thiếu? |
-| Số bản ghi/khóa/cạnh xử lý | Query vẫn phải scan/traverse bao nhiêu dữ liệu? |
-| Chỉ mục/partition | Access path có thực sự phù hợp với filter và sort không? |
-| Dữ liệu thiếu và lỗi mapping | Bao nhiêu bản ghi không có đủ field hoặc sai version? |
-| Cache hit và độ mới | Kết quả nhanh hơn có còn đúng nhu cầu nhất quán? |
+| Response size | Bytes transferred from database and API, affecting network and serialization |
+| Latency p50/p95/p99 | Latency at target load, especially tail distribution |
+| Java CPU/memory | Cost of decoding BSON/Redis/CQL/Bolt and instantiating DTOs |
+| Command/round-trip count | Did payload shrink while extra calls were added to fetch missing fields? |
+| Records/keys/edges processed | How much data does the query still scan or traverse? |
+| Indexes/partitions | Does the access path truly match filter and sort? |
+| Missing data and mapping errors | How many records lack required fields or have mismatched versions? |
+| Cache hit rate and freshness | Do faster responses still satisfy consistency requirements? |
 
-Cách quan sát theo kho:
+Observability by store:
 
-- **MongoDB:** dùng `explain("executionStats")`, kiểm tra `totalKeysExamined`, `totalDocsExamined`, stage và các chỉ mục. Đo sự khác biệt giữa projection có và không có trường được index cover.
-- **Redis:** đo latency và số byte/command thực tế cho `HMGET`, `HGETALL`, `GET`; chú ý number of round-trips khi lấy nhiều key.
-- **Cassandra:** quan sát tracing/metrics, số partition được truy vấn, tombstone, kích thước response và độ trễ theo consistency level.
-- **Neo4j:** dùng `PROFILE`/`EXPLAIN` phù hợp, đo node/relationship traversal, hàng trung gian, thời gian query và payload trả về.
+- **MongoDB:** use `explain("executionStats")` to inspect `totalKeysExamined`, `totalDocsExamined`, stages, and indexes. Measure the difference between projections covered vs. uncovered by an index.
+- **Redis:** measure latency and actual bytes/commands for `HMGET`, `HGETALL`, and `GET`; watch the number of round-trips when fetching many keys.
+- **Cassandra:** inspect tracing/metrics, partitions queried, tombstones, response size, and latency per consistency level.
+- **Neo4j:** use `PROFILE`/`EXPLAIN` appropriately, measuring node/relationship traversals, intermediate rows, query time, and returned payload.
 
-**Ví dụ thử nghiệm có đối chứng:** với cùng 100.000 sản phẩm giả có phân bố dữ liệu giống thực tế, chạy hai truy vấn MongoDB có cùng filter, sort và limit. Một truy vấn trả toàn document, một truy vấn chỉ lấy `_id`, `name`, `price`. So sánh kích thước network và p95, đồng thời quan sát query plan. Nếu hiệu năng không cải thiện đáng kể do bị giới hạn bởi số document quét, ưu tiên sửa access path thay vì thêm nhiều biến thể DTO.
+**Controlled experiment example:** with 100,000 synthetic products matching realistic data distributions, run two MongoDB queries with identical filter, sort, and limit. One returns full documents; one projects only `_id`, `name`, and `price`. Compare network bytes and p95 latency while inspecting the execution plan. If performance barely improves because it is bound by scanned documents, fix the access path before proliferating DTO variants.
 
-Không đưa toàn bộ dữ liệu nhạy cảm vào log khi đo; chỉ cần metrics và metadata truy vấn đủ để phân tích.
+Do not dump sensitive records into logs while benchmarking; collect only metrics and query metadata needed for analysis.
 
-### 12.1. Tránh những tối ưu làm tổng chi phí tăng
+### 12.1. Avoid Optimizations That Increase Total Cost
 
-Nếu một trang cần 20 sản phẩm, nhưng đầu tiên query ID rồi gọi `HGET` 20 lần tuần tự, tổng số round-trip có thể lớn hơn một truy vấn trả tóm tắt trực tiếp. Có thể cân nhắc pipelining/batching, cache read model đã định hình, hoặc giữ phép chiếu ngay tại kho chính. Lựa chọn dựa trên đo đạc, tần suất sử dụng và mức độ mới yêu cầu.
+If a page needs 20 products, querying IDs first and then issuing 20 sequential `HGET` calls can generate more total round-trip latency than a single query returning the summary directly. Consider pipelining/batching, caching a pre-shaped read model, or projecting directly at the primary store. Base the choice on measurements, access frequency, and required freshness.
 
-Tương tự, dùng hai lượt đọc để lấy trường “bỏ sót” có thể tạo thêm lỗi nhất quán và chi phí cao hơn việc đọc một lần đủ trường. **Projection nên khớp với nhu cầu của luồng đọc**, không cố tối thiểu từng byte bất chấp số request phát sinh.
+Similarly, issuing two reads to fetch "omitted" fields can introduce inconsistency bugs and cost more than reading all required fields in one call. **Projections should match the read flow's actual needs**, rather than minimizing bytes at the expense of multiplying requests.
 
-## 13. Quy trình thực hành trong ứng dụng Java
+## 13. Practical Workflow in a Java Application
 
-Có thể áp dụng sáu bước:
+Follow six steps:
 
-**Bước 1 — Xác định read model.** Ví dụ `ProductCard(id, name, price)`, `EventSummary(id, type, occurredAt)`, `UserCard(id, displayName)`. Phân biệt field bắt buộc, tùy chọn và field phục vụ cursor nhưng không hiển thị.
+**Step 1 — Define the read model.** For example `ProductCard(id, name, price)`, `EventSummary(id, type, occurredAt)`, `UserCard(id, displayName)`. Separate required fields, optional fields, and cursor-only fields omitted from public display.
 
-**Bước 2 — Chọn khóa và điều kiện truy cập.** MongoDB cần filter/index; Redis cần key và hash field; Cassandra cần partition/clustering; Neo4j cần node bắt đầu và pattern traversal.
+**Step 2 — Choose keys and access conditions.** MongoDB needs filters/indexes; Redis needs keys and hash fields; Cassandra needs partition/clustering keys; Neo4j needs starting nodes and traversal patterns.
 
-**Bước 3 — Viết câu lệnh native có projection.** Ghi rõ danh sách field/cột/property trả về bằng đúng API của driver hoặc Spring Data module.
+**Step 3 — Write native queries with projections.** Specify the exact fields/columns/properties using the driver or Spring Data module API.
 
-**Bước 4 — Ánh xạ sang DTO.** Validate giá trị missing, null, sai kiểu. Không dùng partial entity làm write model.
+**Step 4 — Map to DTOs.** Validate missing values, nulls, and wrong types. Never use a partial entity as a write model.
 
-**Bước 5 — Đặt giới hạn và quy tắc nhất quán.** Limit/pagination, timeout, tenant filter, read concern/consistency, TTL và retry phải có hợp đồng cụ thể.
+**Step 5 — Set bounds and consistency rules.** Define explicit contracts for limits/pagination, timeouts, tenant filters, read concern/consistency, TTL, and retries.
 
-**Bước 6 — Kiểm thử và đo.** Chạy trên dữ liệu có quy mô, kiểm tra kết quả, security, execution plan, latency, số byte và hành vi khi dữ liệu thay đổi hoặc lỗi.
+**Step 6 — Test and measure.** Run against realistic data scale, checking correctness, security, execution plans, latency, byte volume, and behavior under mutations or errors.
 
-### 13.1. Trường hợp tổng hợp: API danh sách sản phẩm và sự kiện
+### 13.1. End-to-End Scenario: Product Listing and Event APIs
 
-Một dịch vụ có yêu cầu:
+A service requires:
 
-- Hiển thị 20 sản phẩm theo danh mục, chỉ gồm `id`, `name`, `price`.
-- Hiển thị 30 sự kiện gần nhất của một thiết bị, chỉ gồm `eventId`, `eventType`, `occurredAt`.
-- Hiển thị danh sách người dùng được theo dõi với `id`, `displayName`.
+- Displaying 20 products by category with only `id`, `name`, `price`.
+- Displaying the 30 most recent events for a device with only `eventId`, `eventType`, `occurredAt`.
+- Displaying a list of followed users with `id`, `displayName`.
 
-Phương án thử nghiệm:
+Proposed test setup:
 
-| API | Kho dự kiến | Đường truy cập và phép chiếu |
+| API | Target Store | Access Path and Projection |
 |---|---|---|
-| Product list | MongoDB | Filter tenant/category, index theo sort, projection ba trường |
-| Product detail cache | Redis | Hash theo tenant/id, `HMGET` field cần dùng; fallback nguồn chính |
-| Recent device events | Cassandra | Partition `(deviceId, dayBucket)`, SELECT cột cần dùng, giới hạn số dòng |
-| Follow list | Neo4j | MATCH người dùng theo ID, duyệt `FOLLOWS`, RETURN ID/tên, limit |
+| Product list | MongoDB | Tenant/category filter, sort-aligned index, three-field projection |
+| Product detail cache | Redis | Hash by tenant/id, `HMGET` needed fields; primary-source fallback |
+| Recent device events | Cassandra | Partition `(deviceId, dayBucket)`, `SELECT` needed columns, row limit |
+| Follow list | Neo4j | `MATCH` user by ID, traverse `FOLLOWS`, `RETURN` ID/name, limit |
 
-Đối với từng API, ghi mục tiêu độ trễ, dữ liệu trả được phép, cơ chế phân trang, consistency và những tình huống lỗi mà UI phải xử lý. Sau đó đo xem phép chiếu thực sự cải thiện thời gian đọc hay chỉ giảm kích thước phản hồi.
+For each API, document latency targets, permitted output fields, pagination mechanism, consistency expectations, and UI error states. Then measure whether projection actually improves read latency or mainly reduces response size.
 
-## 14. Sai lầm phổ biến và cách sửa
+## 14. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng projection là filter | Vẫn phải scan nhiều bản ghi | Tách filter/access path khỏi danh sách field trả về |
-| Dùng `GET` trên Redis String JSON và kỳ vọng trả một field | Redis core trả toàn blob | Dùng hash + `HGET/HMGET` hoặc khả năng JSON module đã được xác minh |
-| Cassandra `SELECT col1` nhưng thiếu partition key | Truy vấn không hợp lệ hoặc tốn kém | Thiết kế bảng/query theo partition và clustering |
-| Neo4j `RETURN n.id` nên tin traversal rẻ | Đọc quá nhiều cạnh trước khi lọc/giới hạn | Bắt đầu từ node có index, giới hạn pattern và kiểm tra `PROFILE` |
-| Đọc DTO thiếu trường rồi `save` lại | Có thể làm mất field/quan hệ hoặc cập nhật null | Dùng write command theo field và optimistic concurrency |
-| Trả các trường không có quyền xem | Rò rỉ dữ liệu nội bộ | Projection allowlist, filter tenant và authorization |
-| Projection không giữ khóa sort/cursor | Trang tiếp theo thiếu thông tin định vị | Giữ khóa cần thiết trong read model nội bộ |
-| Luôn lấy từng field qua nhiều request riêng | Tăng network latency và rủi ro snapshot lệch | Dùng một projection phù hợp hoặc batch các request |
-| Thấy `Page<T>` trong Spring Data nên giả định mọi kho hỗ trợ offset | API phân trang không hoạt động như mong đợi | Chọn pagination theo khả năng từng datastore |
-| Cứ chọn ít field là tự động nhanh | Bottleneck vẫn ở scan hoặc traversal | Đo query plan, bytes, CPU và p95/p99 |
+| Treating projection as a filter | Still scans many records | Separate filter/access path from returned field list |
+| Using `GET` on a Redis JSON String expecting one field | Core Redis returns the entire blob | Use Hash + `HGET/HMGET` or a verified JSON module capability |
+| Cassandra `SELECT col1` without partition key | Invalid or expensive query | Design tables/queries around partition and clustering keys |
+| Neo4j `RETURN n.id` assuming traversal is cheap | Reads excessive edges before filtering/limiting | Start from indexed nodes, bound patterns, inspect `PROFILE` |
+| Reading an incomplete DTO then calling `save` | May lose fields/relationships or write nulls | Use field-level write commands and optimistic concurrency |
+| Returning unauthorized fields | Internal data leak | Allowlist projections, tenant filters, and authorization checks |
+| Projection omits sort/cursor keys | Next page lacks positioning data | Keep necessary keys in an internal read model |
+| Fetching each field via separate requests | Higher network latency and snapshot skew | Use one suitable projection or batch requests |
+| Seeing Spring Data `Page<T>` and assuming every store supports offsets | Pagination fails or behaves unexpectedly | Choose pagination matching each datastore's capabilities |
+| Assuming fewer fields always runs faster | Bottleneck remains in scanning or traversal | Measure query plan, bytes, CPU, and p95/p99 |
 
-## 15. Bài tập và câu hỏi tự kiểm tra
+## 15. Exercises and Self-Check Questions
 
-### Bài tập 1 — MongoDB
+### Exercise 1 — MongoDB
 
-Collection `orders` chứa `_id`, `tenantId`, `customerId`, `status`, `totalAmount`, `items` và `internalNote`.
+The `orders` collection contains `_id`, `tenantId`, `customerId`, `status`, `totalAmount`, `items`, and `internalNote`.
 
-1. Viết truy vấn trả 20 đơn hàng gần nhất của một tenant với `_id`, `status`, `totalAmount`.
-2. Xác định filter, sort, projection và chỉ mục cần đánh giá.
-3. Nếu `internalNote` mới được bổ sung, giải thích vì sao projection include giúp hạn chế rò rỉ.
-4. Xây dựng DTO riêng và giải thích lý do không `save` DTO đó trở lại document gốc.
+1. Write a query returning the 20 most recent orders for a tenant with `_id`, `status`, `totalAmount`.
+2. Identify the filter, sort, projection, and index to evaluate.
+3. If `internalNote` is added later, explain why an inclusion projection helps limit data leakage.
+4. Define a separate DTO and explain why you must not `save` that DTO back over the original document.
 
-### Bài tập 2 — Redis và Cassandra
+### Exercise 2 — Redis and Cassandra
 
-Redis hash `session:abc` gồm `userId`, `expiresAt`, `permissions`, `lastSeenIp`. Một endpoint chỉ cần userId và expiresAt. Hãy viết lệnh Redis phù hợp, rồi mô tả hành vi khi một field thiếu. Nếu cùng dữ liệu được lưu bằng `SET` JSON string, điều gì thay đổi?
+Redis hash `session:abc` contains `userId`, `expiresAt`, `permissions`, `lastSeenIp`. An endpoint needs only `userId` and `expiresAt`. Write the appropriate Redis command and describe the behavior if a field is missing. If the same data were stored using `SET` with a JSON string, what changes?
 
-Cassandra có bảng `events_by_device` như ở mục 5. Hãy viết CQL cho màn hình chỉ cần `event_type` và `occurred_at`, xác định partition key bắt buộc. Sau đó giải thích vì sao không thể chỉ thay `SELECT *` thành `SELECT event_type` để truy vấn mọi sự kiện ERROR trên toàn cluster một cách hiệu quả.
+Cassandra has the `events_by_device` table from Section 5. Write CQL for a screen needing only `event_type` and `occurred_at`, identifying the required partition key. Then explain why changing `SELECT *` to `SELECT event_type` cannot make querying all `ERROR` events across the entire cluster efficient.
 
-### Bài tập 3 — Neo4j và API tổng hợp
+### Exercise 3 — Neo4j and Combined API
 
-Một ứng dụng muốn lấy tên 10 người mà user đang theo dõi:
+An application wants the names of 10 users that a user follows:
 
-1. Viết Cypher trả `friend.id` và `friend.displayName`, có giới hạn kết quả.
-2. Khi node ban đầu có hàng triệu cạnh, projection giảm được chi phí gì, còn vấn đề gì chưa giải quyết?
-3. Nếu cần trả kết quả đồng thời từ Redis cache và MongoDB, đề xuất chính sách consistency và fallback khi cache miss.
+1. Write Cypher returning `friend.id` and `friend.displayName` with a result limit.
+2. When the starting node has millions of edges, what cost does projection reduce, and what problem remains unsolved?
+3. If results are served from both Redis cache and MongoDB, propose a consistency policy and fallback on cache miss.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khác biệt giữa **filter**, **projection** và **access path** là gì?
-2. Vì sao một truy vấn MongoDB trả ít field hơn chưa chắc là covered query?
-3. Khi nào Redis `HMGET` là lựa chọn phù hợp hơn `GET` hoặc `HGETALL`?
-4. Tại sao `SELECT` vài cột trong Cassandra không thay thế thiết kế partition key?
-5. Vì sao Neo4j `RETURN n.name` không tự giảm số quan hệ phải duyệt?
-6. Spring Data interface projection có tự bảo đảm mọi backend chỉ đọc các field tương ứng hay không?
-7. Rủi ro khi dùng đối tượng Java chỉ được tải một phần để thực hiện thao tác ghi là gì?
-8. Vì sao projection không thể thay thế quyền truy cập hoặc hợp đồng độ mới của dữ liệu?
-9. Một phép đo nào phân biệt được cải thiện payload với cải thiện access path?
+1. What is the difference between **filter**, **projection**, and **access path**?
+2. Why is a MongoDB query returning fewer fields not necessarily a covered query?
+3. When is Redis `HMGET` a better choice than `GET` or `HGETALL`?
+4. Why does `SELECT`ing a few columns in Cassandra not replace partition-key design?
+5. Why does Neo4j `RETURN n.name` not automatically reduce traversed relationships?
+6. Does a Spring Data interface projection guarantee that every backend reads only the corresponding fields?
+7. What is the risk of using a partially loaded Java object for a write operation?
+8. Why can projection not replace access control or data freshness contracts?
+9. What measurement distinguishes payload reduction from access-path improvement?
 
-**Ghi nhớ:** Projection là hợp đồng **trả những trường cần thiết**, nhưng hiệu quả còn phụ thuộc filter và cách tìm dữ liệu. Với MongoDB, dùng document projection và kiểm tra index; với Redis, chọn field theo cấu trúc dữ liệu; với Cassandra, SELECT cột trên partition phù hợp; với Neo4j, RETURN thuộc tính nhưng vẫn phải kiểm soát traversal. Trong Java, ưu tiên read model tường minh, giữ thông tin cần cho phân trang, bảo vệ dữ liệu nhạy cảm và không ghi lại một partial entity như thể nó là bản ghi đầy đủ.
+**Key takeaway:** Projection is the contract for **returning only the needed fields**, yet effectiveness also depends on filtering and how data is located. With MongoDB, use document projections and verify indexes; with Redis, select fields according to the data structure; with Cassandra, `SELECT` columns on an appropriate partition; with Neo4j, `RETURN` properties while still bounding traversal. In Java, prefer explicit read models, retain pagination keys, protect sensitive data, and never persist a partial entity as if it were the complete record.

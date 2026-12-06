@@ -1,67 +1,67 @@
-# Lỗi quyền tệp, filesystem đầy và độ trễ lưu trữ
+# File Permissions, Full Filesystems, and Storage Latency
 
-## 1. Tại sao lỗi lưu trữ khó xác định trong Kubernetes?
+## 1. Why Are Storage Errors Hard to Pinpoint in Kubernetes?
 
-Một ứng dụng có thể báo `Permission denied`, `No space left on device` hoặc mất vài giây để ghi một tệp. Trong môi trường Kubernetes, những biểu hiện này có thể đến từ nhiều lớp: user/group trong container, filesystem của image, lớp ghi của container, `emptyDir`, PersistentVolume (PV), PersistentVolumeClaim (PVC), CSI driver, filesystem của node, thiết bị lưu trữ hoặc dịch vụ lưu trữ qua mạng.
+An application may report `Permission denied`, `No space left on device`, or take several seconds to write a single file. In Kubernetes, these symptoms can originate from many layers: container user/group, image filesystem, container writable layer, `emptyDir`, PersistentVolume (PV), PersistentVolumeClaim (PVC), CSI driver, node filesystem, storage device, or network storage service.
 
-Ví dụ, Deployment `orders` vừa cập nhật để chạy bằng UID không phải root. Pod vẫn ở trạng thái `Running` nhưng ứng dụng không ghi được vào `/var/lib/orders`. Một Pod khác ghi được nhưng liên tục bị eviction do `ephemeral-storage` của node cạn. Pod thứ ba có PVC `Bound`, còn nhiều dung lượng nhưng thời gian ghi tăng đột biến làm HTTP request timeout. Ba sự cố cần ba hướng điều tra khác nhau.
+For example, the `orders` Deployment was recently updated to run as a non-root UID. The Pod stays `Running`, yet the application cannot write to `/var/lib/orders`. Another Pod can write, yet gets evicted repeatedly because node `ephemeral-storage` runs out. A third Pod has a `Bound` PVC with plenty of free capacity, yet write latency spikes and causes HTTP requests to time out. Three incidents require three distinct investigative paths.
 
-Trong chương **Chẩn đoán hạ tầng**, mục tiêu là xác định **lớp nào đang thất bại** trước khi thay đổi Pod, Deployment hoặc volume. Điều này gắn với cách Kubernetes điều phối workload theo trạng thái mong muốn (*desired state*): controller có thể tạo lại Pod đúng spec, nhưng nếu quyền truy cập, dung lượng hoặc hiệu năng lưu trữ chưa được sửa, Pod mới vẫn có thể gặp cùng lỗi.
+In the **Infrastructure Troubleshooting** chapter, the goal is to identify **which layer is failing** before modifying the Pod, Deployment, or volume. This ties directly to how Kubernetes reconciles workloads toward *desired state*: the controller can recreate a Pod matching its spec, yet if access permissions, capacity, or storage performance remain broken, the new Pod will hit the exact same failure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi **quyền tệp**, **hết dung lượng/inode/quota** và **độ trễ I/O** từ mã lỗi, log, Event và metric.
-- Xác định tiến trình đang ghi vào **container writable layer**, `emptyDir` hay **PVC**, không chỉ dựa vào tên đường dẫn.
-- Kiểm tra `securityContext`, UID/GID, mount mode, PV/PVC, filesystem và áp lực node bằng lệnh an toàn.
-- Đọc đúng các giới hạn của `requests/limits`, `fsGroup`, StorageClass và CSI.
-- Đề xuất thay đổi có kiểm soát, kiểm chứng sau sửa và tránh các thao tác có thể phá dữ liệu.
+- Distinguish **file permissions**, **capacity/inode/quota exhaustion**, and **I/O latency** from error codes, logs, Events, and metrics.
+- Identify whether a process writes to the **container writable layer**, `emptyDir`, or a **PVC**, rather than guessing from path names.
+- Inspect `securityContext`, UID/GID, mount modes, PV/PVC, filesystems, and node pressure using safe commands.
+- Read the exact limits and nuances of `requests/limits`, `fsGroup`, StorageClass, and CSI.
+- Propose controlled changes, verify after fixing, and avoid actions that could destroy data.
 
-## 2. Mô hình các lớp lưu trữ cần nhớ
+## 2. Storage Layers Model to Remember
 
 ```mermaid
 flowchart TD
-  APP["Ứng dụng trong container<br/>open/read/write/fsync"] --> PATH["Đường dẫn được truy cập"]
-  PATH --> ROOT["Writable layer của container<br/>ephemeral storage"]
+  APP["Application in container<br/>open/read/write/fsync"] --> PATH["Accessed path"]
+  PATH --> ROOT["Container writable layer<br/>ephemeral storage"]
   PATH --> EMPTY["emptyDir<br/>ephemeral storage"]
   PATH --> PVC["PVC mount"]
   ROOT --> NODE["Node filesystem / container runtime"]
   EMPTY --> NODE
   PVC --> CSI["CSI driver / PV"]
   CSI --> BACK["Block / file / network storage"]
-  NODE --> DISK["Ổ đĩa / filesystem của node"]
+  NODE --> DISK["Node disk / filesystem"]
   BACK --> DISK
 ```
 
-Đây là mô hình khái niệm. Một PVC có thể sử dụng ổ đĩa cục bộ, block device, NFS hoặc dịch vụ lưu trữ từ xa; PV không mặc định nằm trên cùng ổ đĩa vật lý với node. `emptyDir` kiểu mặc định thường dùng dung lượng lưu trữ cục bộ của node; `emptyDir.medium: Memory` dùng tmpfs và được tính vào bộ nhớ container/Pod theo giới hạn liên quan, không vận hành như một PVC.
+This is a conceptual model. A PVC may use local disks, block devices, NFS, or remote storage services; a PV does not necessarily reside on the same physical disk as the node. Default `emptyDir` typically consumes node-local storage; `emptyDir.medium: Memory` uses tmpfs and counts against container/Pod memory limits rather than behaving like a PVC.
 
-| Lớp | Vòng đời và đặc điểm | Lỗi thường gặp |
+| Layer | Lifecycle and Characteristics | Common Failures |
 | --- | --- | --- |
-| Container writable layer | Dữ liệu ghi lên lớp container thường mất khi container được tạo lại | Root filesystem read-only, node disk full, ephemeral-storage vượt giới hạn |
-| `emptyDir` | Tồn tại trong vòng đời **Pod**; mất khi Pod bị xóa khỏi node | Node thiếu dung lượng, inode cạn, `sizeLimit`, mount/permission |
-| PV/PVC | Vòng đời dữ liệu theo PV/PVC, StorageClass và reclaim policy | Quyền thư mục, volume full, CSI mount/attach, I/O chậm |
-| Node filesystem | Chứa thành phần của runtime, log, image và có thể dữ liệu ephemeral | `DiskPressure`, image/log chiếm nhiều, eviction |
-| Network/storage backend | Lưu trữ bên ngoài tiến trình/container | Độ trễ mạng, IOPS/throughput, quota backend, lỗi CSI |
+| Container writable layer | Data written to the container layer is typically lost when the container is recreated | Read-only root filesystem, node disk full, `ephemeral-storage` limit exceeded |
+| `emptyDir` | Exists for the **Pod** lifecycle; lost when the Pod is deleted from the node | Node out of space, inode exhaustion, `sizeLimit`, mount/permissions |
+| PV/PVC | Data lifecycle governed by PV/PVC, StorageClass, and reclaim policy | Directory permissions, volume full, CSI mount/attach, slow I/O |
+| Node filesystem | Holds runtime state, logs, images, and potentially ephemeral data | `DiskPressure`, high image/log consumption, eviction |
+| Network/storage backend | Storage external to the process/container | Network latency, IOPS/throughput limits, backend quotas, CSI errors |
 
-**Đừng suy từ đường dẫn đơn thuần.** Ví dụ `/var/lib/orders` có thể nằm trên image filesystem nếu quên mount, trên `emptyDir` trong staging nhưng trên PVC ở production. Phải kiểm tra `volumeMounts`, `volumes` và filesystem thực tế.
+**Never infer solely from the path.** For instance, `/var/lib/orders` might sit on the image filesystem if a mount was forgotten, on `emptyDir` in staging, and on a PVC in production. Always inspect `volumeMounts`, `volumes`, and the actual mounted filesystem.
 
-### 2.1. Tín hiệu từ ứng dụng cần dịch thành giả thuyết
+### 2.1. Translating application signals into hypotheses
 
-| Thông điệp hoặc mã lỗi thường gặp | Nhóm nghi vấn đầu tiên | Cần kiểm tra để phân biệt |
+| Common Message or Error Code | First Suspect Category | Checks to Distinguish |
 | --- | --- | --- |
-| `Permission denied`, `EACCES`, `EPERM` | Quyền tệp, UID/GID, policy, mount | `id`, `stat`, `securityContext`, `readOnly`, ACL/SELinux |
-| `Read-only file system`, `EROFS` | Mount hoặc filesystem đang chỉ đọc | `readOnlyRootFilesystem`, `volumeMounts.readOnly`, mount options, I/O error |
-| `No space left on device`, `ENOSPC` | Hết block hoặc inode, giới hạn volume | `df -h`, `df -i`, quota, `emptyDir` và node pressure |
-| `Disk quota exceeded`, `EDQUOT` | Quota theo user/project/filesystem | Quota trên filesystem, backend hoặc giới hạn cung cấp |
-| `Input/output error`, `EIO` | Lỗi I/O tại filesystem/thiết bị/backend | Event, CSI logs, storage health, lỗi node |
-| `Timeout`, `context deadline exceeded` | I/O, network hoặc dependency chậm | Metric latency theo thao tác, storage/network, CPU, retry |
+| `Permission denied`, `EACCES`, `EPERM` | File permissions, UID/GID, policy, mount | `id`, `stat`, `securityContext`, `readOnly`, ACL/SELinux |
+| `Read-only file system`, `EROFS` | Read-only mount or filesystem | `readOnlyRootFilesystem`, `volumeMounts.readOnly`, mount options, I/O errors |
+| `No space left on device`, `ENOSPC` | Block or inode exhaustion, volume limit | `df -h`, `df -i`, quotas, `emptyDir`, and node pressure |
+| `Disk quota exceeded`, `EDQUOT` | User/project/filesystem quota | Filesystem quotas, backend limits, or provisioning caps |
+| `Input/output error`, `EIO` | Filesystem/device/backend I/O failure | Events, CSI logs, storage health, node errors |
+| `Timeout`, `context deadline exceeded` | Slow I/O, network, or dependency | Per-operation latency metrics, storage/network, CPU, retries |
 
-Các mã lỗi mang tính gợi ý, không phải chẩn đoán cuối. Ví dụ một thư viện có thể đóng gói lỗi hệ điều hành thành exception riêng hoặc trả timeout sau khi nhiều lần retry.
+Error codes are suggestive, not final diagnoses. For example, a library might wrap an OS error in a custom exception or return a timeout after multiple retries.
 
-## 3. Quy trình triage ban đầu: kiểm tra đúng nơi trước khi sửa
+## 3. Initial Triage Workflow: Inspect the Right Place Before Editing
 
-Giả định ví dụ dùng namespace `shop-prod`, Deployment `orders`, container `app`, PVC `orders-data` và đường dẫn lưu dữ liệu `/var/lib/orders`. Thay bằng tên thật trong cluster.
+Assume examples use namespace `shop-prod`, Deployment `orders`, container `app`, PVC `orders-data`, and data path `/var/lib/orders`. Replace with actual cluster names.
 
-**Bước 1: Xác nhận cluster, workload và vòng đời Pod.**
+**Step 1: Confirm cluster, workload, and Pod lifecycle.**
 
 ```bash
 kubectl config current-context
@@ -71,73 +71,73 @@ kubectl -n shop-prod get pvc
 kubectl -n shop-prod get events --sort-by=.metadata.creationTimestamp
 ```
 
-Ghi lại namespace, Pod name, UID, node, image, version và thời điểm bắt đầu lỗi. Pod bị thay thế sau rollout hoặc autoscaling có UID mới; không thể dùng một Pod khỏe hiện tại để chứng minh Pod cũ chưa từng lỗi.
+Record namespace, Pod name, UID, node, image, version, and error start time. Pods replaced after a rollout or autoscaling get new UIDs; a currently healthy Pod does not prove an older Pod never failed.
 
-**Bước 2: Xem mô tả Pod, log và manifest đang chạy.**
+**Step 2: Inspect Pod description, logs, and live manifest.**
 
 ```bash
 kubectl -n shop-prod describe deployment orders
-kubectl -n shop-prod describe pod <ten-pod>
-kubectl -n shop-prod logs <ten-pod> -c app --timestamps --tail=200
-kubectl -n shop-prod get pod <ten-pod> -o yaml
+kubectl -n shop-prod describe pod <pod-name>
+kubectl -n shop-prod logs <pod-name> -c app --timestamps --tail=200
+kubectl -n shop-prod get pod <pod-name> -o yaml
 ```
 
-Nếu container đã restart, kiểm tra `kubectl logs <ten-pod> -c app --previous --timestamps`. Log trước đó chỉ còn nếu runtime vẫn giữ instance cũ; không tìm thấy log không đồng nghĩa là không có sự cố.
+If the container restarted, inspect `kubectl logs <pod-name> -c app --previous --timestamps`. Previous logs exist only if the runtime still retains the prior container instance; missing logs do not mean no incident occurred.
 
-**Bước 3: Xác định đường dẫn nào thực sự bị lỗi.** Trong Pod spec, đối chiếu `containers[].volumeMounts[].mountPath` và `spec.volumes[]`. Nếu volume dùng `subPath`, xác định chính xác thư mục con. Xem `readOnlyRootFilesystem`, `readOnly` trên volume mount, `runAsUser`, `runAsGroup` và `fsGroup`. Chỉ khi biết loại storage mới chọn lệnh đo hoặc thay đổi.
+**Step 3: Identify which exact path is failing.** In the Pod spec, match `containers[].volumeMounts[].mountPath` against `spec.volumes[]`. If the volume uses `subPath`, identify the exact subdirectory. Check `readOnlyRootFilesystem`, `readOnly` on the volume mount, `runAsUser`, `runAsGroup`, and `fsGroup`. Only once you know the storage type should you pick measurement commands or edits.
 
-**Bước 4: Thu trạng thái tại điểm lỗi.** Nếu image có sẵn tiện ích hệ điều hành và quyền đọc phù hợp:
+**Step 4: Capture state at the failure point.** If the image includes OS utilities and read access is appropriate:
 
 ```bash
-kubectl -n shop-prod exec <ten-pod> -c app -- id
-kubectl -n shop-prod exec <ten-pod> -c app -- df -h /var/lib/orders
-kubectl -n shop-prod exec <ten-pod> -c app -- df -i /var/lib/orders
-kubectl -n shop-prod exec <ten-pod> -c app -- stat /var/lib/orders
+kubectl -n shop-prod exec <pod-name> -c app -- id
+kubectl -n shop-prod exec <pod-name> -c app -- df -h /var/lib/orders
+kubectl -n shop-prod exec <pod-name> -c app -- df -i /var/lib/orders
+kubectl -n shop-prod exec <pod-name> -c app -- stat /var/lib/orders
 ```
 
-Các lệnh trên **chỉ đọc** thông tin, nhưng có thể không chạy được với image tối giản/distroless hoặc container đang crash. Khi đó dùng thông tin Pod spec, log, metric hoặc công cụ debug được phép; không thay đổi image production chỉ để thêm `df`/`stat`.
+These commands are **read-only**, though they may fail on minimal/distroless images or crashing containers. In those cases rely on Pod spec, logs, metrics, or approved debug tools; never modify a production image just to add `df`/`stat`.
 
-**Bước 5: Đối chiếu trạng thái node và PVC.**
+**Step 5: Cross-check node and PVC state.**
 
 ```bash
 kubectl -n shop-prod get pvc orders-data -o wide
 kubectl -n shop-prod describe pvc orders-data
 kubectl get nodes -o wide
-kubectl describe node <ten-node>
+kubectl describe node <node-name>
 ```
 
-Các dấu hiệu có thể gồm `FailedMount`, `FailedAttachVolume`, `DiskPressure`, `Evicted`, hoặc PVC `Pending`. Đừng mặc định PVC `Bound` nghĩa là ứng dụng có quyền ghi, còn đủ chỗ hoặc có độ trễ tốt.
+Signs may include `FailedMount`, `FailedAttachVolume`, `DiskPressure`, `Evicted`, or `Pending` PVC. Never assume a `Bound` PVC means the application has write permissions, free space, or good latency.
 
-## 4. Nhánh A: chẩn đoán lỗi quyền tệp
+## 4. Branch A: Troubleshooting File Permission Errors
 
-### 4.1. Hiểu UID, GID và quyền trên thư mục
+### 4.1. Understanding UID, GID, and directory permissions
 
-Với hệ thống tệp kiểu Unix/Linux, tiến trình chạy bằng một **UID** và các **GID**. Quyền đọc/ghi/truy cập phụ thuộc owner, group, mode bits, ACL và chính sách bảo mật bổ sung.
+On Unix/Linux filesystems, processes run with a **UID** and **GIDs**. Read/write/execute access depends on owner, group, mode bits, ACLs, and additional security policies.
 
-Ví dụ:
+Example:
 
 ```text
-Ứng dụng: uid=10001(app), gid=10001(app), nhóm bổ sung=2000
-Thư mục: /var/lib/orders  owner=0(root), group=2000, mode=2770
+Application: uid=10001(app), gid=10001(app), supplementary group=2000
+Directory:   /var/lib/orders  owner=0(root), group=2000, mode=2770
 ```
 
-Ứng dụng có thể ghi nếu filesystem và policy cho phép quyền `rwx` của group 2000 trên thư mục. Bit `setgid` (giá trị `2` ở đầu mode `2770`) giúp tệp/thư mục mới kế thừa group của thư mục cha trên filesystem phù hợp. Để tạo tệp trong thư mục, tiến trình thường cần quyền **write và execute/search** trên thư mục, không chỉ có quyền đọc.
+The application can write if the filesystem and policies allow group `2000`'s `rwx` bits on the directory. The `setgid` bit (`2` at the start of `2770`) helps new files/subdirectories inherit the parent directory's group on supporting filesystems. Creating a file inside a directory typically requires both **write and execute/search** permission on the directory, not just read permission.
 
-Kiểm tra:
+Check:
 
 ```bash
-kubectl -n shop-prod exec <ten-pod> -c app -- id
-kubectl -n shop-prod exec <ten-pod> -c app -- stat -c '%n %u:%g %a' /var/lib/orders
-kubectl -n shop-prod exec <ten-pod> -c app -- ls -ld /var/lib/orders
+kubectl -n shop-prod exec <pod-name> -c app -- id
+kubectl -n shop-prod exec <pod-name> -c app -- stat -c '%n %u:%g %a' /var/lib/orders
+kubectl -n shop-prod exec <pod-name> -c app -- ls -ld /var/lib/orders
 ```
 
-Lệnh `stat -c` phụ thuộc phiên bản tiện ích trong image; không phải mọi container có GNU coreutils. Khi không chạy được, đọc metadata bằng công cụ tương đương hoặc dùng môi trường debug được cho phép.
+`stat -c` syntax depends on the utility version inside the image; not every container ships GNU coreutils. When unavailable, inspect metadata with equivalent tools or an approved debug environment.
 
-Không chỉ kiểm tra thư mục cuối: thư mục cha cũng cần quyền traversal (execute). Một thư mục đích có mode phù hợp nhưng `/var/lib` hoặc thư mục `subPath` phía trên không có quyền vẫn gây `EACCES`.
+Do not check only the leaf directory: parent directories also need traversal (execute) permission. A target directory with valid mode bits can still throw `EACCES` if `/var/lib` or an intermediate `subPath` directory lacks traversal rights.
 
-### 4.2. Vai trò của `securityContext` và `fsGroup`
+### 4.2. Role of `securityContext` and `fsGroup`
 
-Kubernetes có thể khai báo danh tính tiến trình và nhóm bổ sung trên Pod:
+Kubernetes can declare process identity and supplementary groups on the Pod:
 
 ```yaml
 apiVersion: apps/v1
@@ -173,80 +173,80 @@ spec:
             claimName: orders-data
 ```
 
-Ý nghĩa của các trường:
+Field meanings:
 
-- `runAsUser`, `runAsGroup` xác định UID/GID chạy tiến trình, nếu không có cơ chế khác ghi đè theo container security context.
-- `runAsNonRoot` yêu cầu workload không chạy với root; cấu hình bất nhất với image/user có thể khiến container không khởi động.
-- `fsGroup` thêm nhóm filesystem cho container và có thể khiến Kubernetes/CSI điều chỉnh quyền một số volume được hỗ trợ để nhóm đó truy cập.
-- `fsGroupChangePolicy: OnRootMismatch` có thể giảm việc đổi ownership/permissions đệ quy đối với volume phù hợp bằng cách kiểm tra quyền thư mục gốc trước. Việc áp dụng thực tế phụ thuộc volume type và CSI driver; một số driver tự thực hiện xử lý `fsGroup`.
+- `runAsUser`, `runAsGroup` define the UID/GID running the process, unless overridden by a container-level `securityContext`.
+- `runAsNonRoot` requires the workload not to run as root; inconsistencies with the image user can prevent the container from starting.
+- `fsGroup` adds a filesystem group to the container and can instruct Kubernetes/CSI to adjust ownership/permissions on supported volumes so that group can access them.
+- `fsGroupChangePolicy: OnRootMismatch` can avoid recursive ownership/permission changes on supported volumes by checking root directory permissions first. Actual behavior depends on volume type and CSI driver; some drivers handle `fsGroup` themselves.
 
-**Ví dụ này không phải công thức sửa mọi PVC.** NFS với `root_squash`, filesystem có ACL đặc thù, volume chỉ đọc, driver không hỗ trợ thay đổi ownership hoặc cách CSI triển khai có thể khiến `fsGroup` không giải quyết được lỗi. Nếu một volume chứa nhiều ứng dụng/Pod dùng UID/GID khác nhau, thay đổi ownership có thể làm hỏng quyền truy cập của thành phần khác.
+**This example is not a universal fix for every PVC.** NFS with `root_squash`, filesystems with specialized ACLs, read-only volumes, drivers that do not support ownership changes, or CSI implementation specifics can prevent `fsGroup` from resolving the error. If a volume is shared across multiple apps/Pods using different UIDs/GIDs, changing ownership can break access for other components.
 
-### 4.3. Phân biệt "thiếu quyền" với "mount read-only"
+### 4.3. Distinguish "missing permission" from "read-only mount"
 
-Đọc cấu hình:
+Inspect configuration:
 
 ```bash
-kubectl -n shop-prod get pod <ten-pod> -o yaml
-kubectl -n shop-prod describe pod <ten-pod>
+kubectl -n shop-prod get pod <pod-name> -o yaml
+kubectl -n shop-prod describe pod <pod-name>
 kubectl -n shop-prod get pvc orders-data -o yaml
 ```
 
-Tìm các dấu hiệu:
+Look for these signals:
 
-| Tín hiệu | Diễn giải |
+| Signal | Interpretation |
 | --- | --- |
-| `volumeMounts[].readOnly: true` | Container bị mount volume ở chế độ chỉ đọc |
-| `securityContext.readOnlyRootFilesystem: true` | Root filesystem của container chỉ đọc; volume mount tách biệt vẫn có thể ghi nếu phù hợp |
-| Volume nguồn là ConfigMap/Secret/projected | Thường được mount chỉ đọc; không phải nơi ghi dữ liệu ứng dụng |
-| PVC `ReadOnlyMany` hoặc PV có ràng buộc read-only | Cần kiểm tra khả năng ghi được volume cung cấp |
-| `ReadWriteOnce` | Cho phép volume được mount read-write bởi một node; không tự bảo đảm đúng UID/quyền và có thể có nhiều Pod trên cùng node |
-| `ReadWriteOncePod` | Giới hạn truy cập read-write về một Pod trên volume/CSI có hỗ trợ |
+| `volumeMounts[].readOnly: true` | Container mounts the volume in read-only mode |
+| `securityContext.readOnlyRootFilesystem: true` | Container root filesystem is read-only; separate writable volume mounts may still be writable if properly configured |
+| Volume source is ConfigMap/Secret/projected | Normally mounted read-only; not for writing application data |
+| PVC `ReadOnlyMany` or PV with read-only constraint | Check whether the volume supports writes at all |
+| `ReadWriteOnce` | Allows read-write mounting by one node; does not ensure right UID/permissions and allows multiple Pods on the same node |
+| `ReadWriteOncePod` | Restricts read-write access to a single Pod on supported volumes/CSI |
 
-Lưu ý `ReadWriteMany` cũng không mặc nhiên bảo đảm mọi Pod đều được ghi: access mode nói về cách volume có thể được sử dụng, còn quyền filesystem, server export, ACL và policy vẫn phải đúng.
+Note that `ReadWriteMany` also does not automatically guarantee every Pod can write: access mode governs how the volume may be attached/mounted, while filesystem permissions, server exports, ACLs, and policies must still align.
 
-Một số trường hợp `EROFS` đến từ filesystem đã tự remount chỉ đọc sau lỗi I/O hoặc chính sách backend. Nếu spec vẫn cho phép ghi nhưng runtime báo chỉ đọc, cần kiểm tra node, CSI driver và storage backend, không sửa UID/GID một cách mù quáng.
+Some `EROFS` errors occur because the filesystem remounted read-only after an I/O error or backend policy trigger. If the spec allows writing while runtime reports read-only, inspect the node, CSI driver, and storage backend rather than blindly altering UID/GID.
 
-### 4.4. Cách khắc phục có kiểm soát
+### 4.4. Controlled remediation approach
 
-1. Xác nhận đường dẫn bị lỗi thực sự nằm trên volume nào và tiến trình có UID/GID nào.
-2. So sánh quyền thư mục đích, các thư mục cha, ACL/SELinux/AppArmor và cách volume được mount.
-3. Ưu tiên sửa **Pod security context hoặc chuẩn bị volume đúng từ khâu provisioning**, phù hợp quyền của backend.
-4. Kiểm tra quyền cả khi nhiều replica chạy, Pod restart, reschedule hoặc rolling update.
-5. Sau thay đổi, xác nhận ứng dụng ghi được dữ liệu thử nghiệm an toàn, không thay đổi dữ liệu nghiệp vụ hiện hữu.
+1. Confirm which volume the failing path actually resides on and which UID/GID the process runs with.
+2. Compare permissions of the target directory, parent directories, ACLs/SELinux/AppArmor, and mount flags.
+3. Prefer fixing **Pod securityContext or provisioning directory permissions cleanly from the start**, matching backend policies.
+4. Verify permissions across multiple replicas, Pod restarts, rescheduling, and rolling updates.
+5. After changes, confirm the application can safely write test data without altering existing business data.
 
-**Không dùng `chmod -R 777` hoặc `chown -R` trên volume production như phản xạ đầu tiên.** Các lệnh này có thể làm lộ dữ liệu, thay đổi hàng triệu inode, khiến Pod startup kéo dài, vi phạm policy hoặc phá quyền của workload khác. Init container chạy root để `chown` cũng không luôn giải quyết được NFS root squash/CSI và cần được kiểm tra trước trong môi trường kiểm thử.
+**Never run `chmod -R 777` or `chown -R` on a production volume as a first reflex.** Those commands can expose sensitive data, modify millions of inodes, stall Pod startup, violate policies, or break permissions for other workloads. Using a root init container to run `chown` also does not always solve NFS `root_squash`/CSI behavior and must be tested in staging first.
 
-## 5. Nhánh B: filesystem đầy, cạn inode và quota
+## 5. Branch B: Full Filesystem, Inode Exhaustion, and Quotas
 
-### 5.1. Ba nguyên nhân khác nhau cùng có thể thành `ENOSPC`
+### 5.1. Three distinct causes that can all surface as `ENOSPC`
 
-Một ứng dụng ghi file có thể nhận `No space left on device` khi:
+An application writing a file can receive `No space left on device` when:
 
-- **Không còn block khả dụng:** filesystem chứa dữ liệu đã đầy.
-- **Không còn inode:** filesystem không thể tạo thêm file/thư mục dù còn nhiều GB trống.
-- **Đã chạm giới hạn/quota riêng:** project/user quota, `emptyDir.sizeLimit`, giới hạn backend hoặc giới hạn ephemeral-storage, dù tổng dung lượng vật lý chưa cạn.
+- **No free blocks remain:** the filesystem holding the data is full.
+- **No free inodes remain:** the filesystem cannot allocate new files/directories even with many GB free.
+- **A separate limit/quota is reached:** project/user quota, `emptyDir.sizeLimit`, backend cap, or ephemeral-storage limit, even when physical capacity is not exhausted.
 
-Kiểm tra trực tiếp đúng đường dẫn:
+Check the exact path directly:
 
 ```bash
-kubectl -n shop-prod exec <ten-pod> -c app -- df -h /var/lib/orders
-kubectl -n shop-prod exec <ten-pod> -c app -- df -i /var/lib/orders
+kubectl -n shop-prod exec <pod-name> -c app -- df -h /var/lib/orders
+kubectl -n shop-prod exec <pod-name> -c app -- df -i /var/lib/orders
 ```
 
-Đọc `Filesystem`, `Size`, `Used`, `Avail`, `Use%` và `IUse%`. **`df -h` chỉ nói về filesystem mà đường dẫn đang nằm trên đó**, không tự chỉ ra PVC nào hay namespace nào gây tăng dung lượng. Cần đối chiếu `volumeMounts` và cấu hình PV/PVC; `df -i` giúp phát hiện inode cạn.
+Inspect `Filesystem`, `Size`, `Used`, `Avail`, `Use%`, and `IUse%`. **`df -h` only describes the filesystem backing that path**—it does not identify which PVC or namespace is consuming space. Cross-check `volumeMounts` and PV/PVC definitions; `df -i` catches inode exhaustion.
 
-Nếu nhận `Disk quota exceeded`, `df` có thể vẫn báo trống vì quota áp theo user, nhóm, project hoặc storage backend. Khi đó cần kiểm tra quota tương ứng qua công cụ/platform được quản trị cấp.
+If receiving `Disk quota exceeded`, `df` may still report free space because quotas apply per user, group, project, or storage backend. Check the corresponding quota via platform-authorized tools.
 
-### 5.2. PVC đầy khác node ephemeral-storage đầy
+### 5.2. Full PVC vs. full node ephemeral-storage
 
-**Trường hợp 1 — PVC đầy:** `/var/lib/orders` là PVC riêng. Ứng dụng báo `ENOSPC` ở đường dẫn này, `df -h /var/lib/orders` báo gần 100%. PVC có thể `Bound` bình thường vì nó đã được cấp phát; trạng thái `Bound` không theo dõi lượng dữ liệu còn trống.
+**Case 1 — Full PVC:** `/var/lib/orders` is a dedicated PVC. The application logs `ENOSPC` at this path, and `df -h /var/lib/orders` shows near 100%. The PVC can still show `Bound` because it is provisioned; `Bound` status does not track remaining free space.
 
-**Trường hợp 2 — Node ephemeral storage đầy:** ứng dụng ghi vào `/tmp`, container writable layer, container log hoặc `emptyDir` mặc định, khiến node `DiskPressure`/Pod bị eviction. Trong khi đó PVC `/var/lib/orders` vẫn còn rất nhiều dung lượng. Mở rộng PVC sẽ không giải quyết được vấn đề ở node filesystem.
+**Case 2 — Full node ephemeral storage:** the application writes to `/tmp`, container writable layer, container logs, or a default `emptyDir`, causing node `DiskPressure` and Pod eviction—while the `/var/lib/orders` PVC still has plenty of room. Expanding the PVC will not fix a node filesystem issue.
 
-**Trường hợp 3 — Pod bị giới hạn `ephemeral-storage`:** Kubernetes có thể phát hiện mức sử dụng ephemeral storage vượt giới hạn của container/Pod hoặc node có áp lực disk rồi eviction Pod. Cần kiểm tra Events và `resources.requests/limits.ephemeral-storage`, không diễn giải mọi eviction như "PVC đầy".
+**Case 3 — Pod hits `ephemeral-storage` limit:** Kubernetes can detect ephemeral storage usage exceeding a container/Pod limit or node disk pressure and evict the Pod. Inspect Events and `resources.requests/limits.ephemeral-storage` rather than interpreting every eviction as "PVC full".
 
-Ví dụ resource settings cho container sử dụng lưu trữ tạm:
+Example resource settings for a container using ephemeral storage:
 
 ```yaml
 resources:
@@ -260,9 +260,9 @@ resources:
     ephemeral-storage: 2Gi
 ```
 
-**`requests.ephemeral-storage`** giúp scheduler xét nhu cầu tài nguyên ephemeral cục bộ; **`limits.ephemeral-storage`** là giới hạn đối với phần sử dụng được kubelet theo dõi. Chúng **không tăng dung lượng PVC** và không cho phép ứng dụng ghi tùy ý khi node thực tế đã hết chỗ. Khả năng kế toán/giới hạn có phụ thuộc cấu hình filesystem và runtime của node.
+**`requests.ephemeral-storage`** helps the scheduler account for local ephemeral demand; **`limits.ephemeral-storage`** caps usage tracked by kubelet. They **do not expand PVC capacity** and cannot let applications keep writing once the node itself runs out of disk. Accounting/enforcement also depends on node filesystem and runtime configuration.
 
-### 5.3. `emptyDir` và trường hợp tmpfs
+### 5.3. `emptyDir` and tmpfs
 
 ```yaml
 volumes:
@@ -271,9 +271,9 @@ volumes:
       sizeLimit: 1Gi
 ```
 
-`emptyDir` phù hợp dữ liệu tạm, cache tái tạo được hoặc file trung gian không cần giữ qua lần tạo lại Pod. `sizeLimit` giới hạn dung lượng mong muốn và cách thực thi phụ thuộc filesystem/cluster; đừng coi nó là dự trữ chắc chắn 1 GiB cho mọi Pod. Dữ liệu trong `emptyDir` mất khi Pod bị xóa; việc container crash/restart **trong cùng Pod** không nhất thiết xóa dữ liệu đó.
+`emptyDir` suits scratch data, rebuildable caches, or intermediate files that do not need to survive Pod deletion. `sizeLimit` specifies desired capacity limits and enforcement depends on filesystem/cluster setup; do not treat it as a guaranteed 1 GiB reservation for every Pod. Data in `emptyDir` is lost when the Pod is deleted; container crashes/restarts **inside the same Pod** do not necessarily wipe that data.
 
-Khi đặt:
+When configured as:
 
 ```yaml
 emptyDir:
@@ -281,23 +281,23 @@ emptyDir:
   sizeLimit: 512Mi
 ```
 
-Volume dùng tmpfs và chiếm **memory**, cần xét bộ nhớ của container/Pod và nguy cơ OOM, không suy từ `df -h` của ổ đĩa node. Một cache tmpfs không thích hợp có thể khiến container bị `OOMKilled` thay vì gặp `DiskPressure`.
+The volume uses tmpfs and consumes **RAM**, so evaluate container/Pod memory limits and OOM risk instead of looking at node disk `df -h`. An oversized tmpfs cache can trigger `OOMKilled` rather than `DiskPressure`.
 
-### 5.4. Thu thập bằng chứng từ node và PVC
+### 5.4. Collecting evidence from node and PVC
 
 ```bash
-kubectl describe node <ten-node>
-kubectl -n shop-prod describe pod <ten-pod>
+kubectl describe node <node-name>
+kubectl -n shop-prod describe pod <pod-name>
 kubectl -n shop-prod describe pvc orders-data
 kubectl -n shop-prod get pvc orders-data -o yaml
 kubectl get storageclass
 ```
 
-Trong `kubectl describe node`, xem `Conditions`, đặc biệt `DiskPressure`, `Allocatable`/`Capacity` cho ephemeral-storage, và Events. `DiskPressure=True` mô tả áp lực trên filesystem mà kubelet giám sát; điều này có thể phát sinh từ image, container log, writable layer hoặc `emptyDir` và không tự kết luận PVC đã đầy.
+In `kubectl describe node`, inspect `Conditions`—especially `DiskPressure`—`Allocatable`/`Capacity` for ephemeral-storage, and Events. `DiskPressure=True` describes pressure on filesystems monitored by kubelet; it can originate from images, container logs, writable layers, or `emptyDir`, and does not prove a PVC is full.
 
-Đối với PVC, `spec.resources.requests.storage` là dung lượng yêu cầu, `status.capacity.storage` là dung lượng được cấp báo cáo, nhưng không cho biết số byte file hiện chiếm. Dữ liệu đang dùng cần lấy từ filesystem, CSI/kubelet volume metrics được hỗ trợ hoặc backend.
+On a PVC, `spec.resources.requests.storage` is requested size and `status.capacity.storage` is reported provisioned capacity, neither of which shows used file bytes. Actual usage comes from the filesystem, supported CSI/kubelet volume metrics, or the backend.
 
-Nếu có Prometheus scrape kubelet volume stats, các metric **có thể** gồm:
+If Prometheus scrapes kubelet volume stats, available metrics **may** include:
 
 ```promql
 kubelet_volume_stats_used_bytes{
@@ -319,75 +319,75 @@ kubelet_volume_stats_capacity_bytes{
 }
 ```
 
-Truy vấn thứ hai minh họa phần trăm sử dụng khi hai chuỗi metric có nhãn phù hợp. Tên/nhãn và khả năng xuất volume stats phụ thuộc driver, phiên bản kubelet, cấu hình Prometheus và số lượng node mount volume; không phải CSI driver nào cũng cung cấp thống kê đầy đủ. Với các trường hợp nhiều time series cho cùng PVC, cần điều chỉnh phép nối nhãn hoặc chọn series phù hợp trước khi tổng hợp. Inode stats nếu có cũng cần được giám sát.
+The second query illustrates usage percentage when both metric series carry matching labels. Exact metric names/labels and availability depend on driver, kubelet version, Prometheus config, and how many nodes mount the volume; not every CSI driver exposes complete stats. Where multiple time series exist for the same PVC, adjust label joins or select the right series before aggregating. Inode stats, if exposed, should also be monitored.
 
-### 5.5. Giải pháp theo nguyên nhân
+### 5.5. Solutions by root cause
 
-| Nguồn đầy | Hướng xử lý hợp lý | Không nên làm |
+| Source of Exhaustion | Reasonable Action | What Not to Do |
 | --- | --- | --- |
-| Dữ liệu ứng dụng trên PVC | Chính sách retention, dọn dữ liệu **được phép**, archive, phân vùng, xem xét mở rộng PVC | Xóa file nghiệp vụ tùy ý, xóa PVC/PV để giải phóng chỗ |
-| Container logs hoặc writable layer | Giảm log vô ích, kiểm tra rotation/retention, chuyển dữ liệu bền vững sang volume phù hợp | Xóa thủ công file runtime của kubelet/containerd khi chưa có runbook |
-| `emptyDir` cache | Giới hạn cache, dọn theo chính sách app, thiết kế tái tạo, xét `sizeLimit` | Dùng `emptyDir` để lưu dữ liệu bắt buộc tồn tại lâu dài |
-| Node `DiskPressure` | Xác định nguồn dùng chỗ, image GC/log rotation, cân bằng Pod/node theo quy trình quản trị | Xóa bừa dữ liệu node hoặc drain node đang chạy dữ liệu quan trọng |
-| Inode cạn | Điều tra số lượng file nhỏ, retention/compaction, quota | Chỉ mở rộng số GB mà không đánh giá khả năng tăng inode |
-| Backend/project quota | Liên hệ đơn vị quản trị storage, xác minh quota, tăng có kiểm soát nếu đủ điều kiện | Kết luận đĩa còn trống tức không có quota |
+| Application data on PVC | Retention policies, **authorized** cleanup, archiving, partitioning, consider PVC expansion | Arbitrarily delete business files, delete PVC/PV to free space |
+| Container logs or writable layer | Reduce noisy logging, check rotation/retention, move persistent data to proper volumes | Manually delete kubelet/containerd runtime files without a runbook |
+| `emptyDir` cache | Cap cache size, evict via app policy, design for rebuild, set `sizeLimit` | Use `emptyDir` for data that must persist long-term |
+| Node `DiskPressure` | Identify top consumers, image GC/log rotation, rebalance Pods/nodes per admin process | Randomly delete node files or drain nodes holding critical state |
+| Inode exhaustion | Investigate high small-file counts, retention/compaction, quotas | Expand GB blindly without confirming inode scaling |
+| Backend/project quota | Contact storage admins, verify quota, request controlled increase if eligible | Assume free disk space means no quota exists |
 
-**Mở rộng PVC** chỉ áp dụng nếu StorageClass cho phép expansion và driver/backend hỗ trợ. Khi đã xác minh đúng nguyên nhân, có thể thay đổi `spec.resources.requests.storage` lên mức lớn hơn theo runbook; cần kiểm tra các điều kiện resize, khả năng mở rộng filesystem và cảnh báo sau đó. Không thể mặc định giảm PVC về kích thước cũ, và thao tác expansion không sửa lỗi inode, quota khác lớp, permission hoặc latency. Luôn xét backup/snapshot, chi phí và tác động tới workload trước khi thao tác.
+**PVC expansion** applies only if the StorageClass allows expansion and the driver/backend supports it. Once the root cause is verified, `spec.resources.requests.storage` can be increased per runbook; verify resize conditions, filesystem expansion behavior, and follow-up alerts. PVCs generally cannot be shrunk back down, and expansion will not fix inode limits, cross-layer quotas, permissions, or latency. Always evaluate backups/snapshots, cost, and workload impact beforehand.
 
-## 6. Nhánh C: độ trễ lưu trữ cao nhưng volume vẫn `Bound`
+## 6. Branch C: High Storage Latency While Volume Remains `Bound`
 
-### 6.1. Phân biệt dung lượng, thông lượng, IOPS và latency
+### 6.1. Distinguish capacity, throughput, IOPS, and latency
 
-Một volume 100 GiB còn 70 GiB trống vẫn có thể rất chậm. Các khái niệm:
+A 100 GiB volume with 70 GiB free can still be painfully slow. Key metrics:
 
-| Chỉ số | Ý nghĩa | Ví dụ cách dùng |
+| Metric | Meaning | Example Use Case |
 | --- | --- | --- |
-| **Capacity** | Lượng dữ liệu có thể lưu | PVC 100 GiB còn bao nhiêu? |
-| **IOPS** | Số thao tác đọc/ghi mỗi giây | Nhiều tệp nhỏ/ghi ngẫu nhiên |
-| **Throughput** | Byte truyền mỗi giây | Đọc/ghi file lớn, backup |
-| **Latency** | Thời gian hoàn thành một thao tác I/O | p50/p95/p99 tăng gây request chậm |
-| **Queue depth** | Số thao tác chờ/đang xử lý | Hàng đợi tăng khi tải vượt năng lực |
-| **Errors/retries** | Thao tác bị lỗi hoặc thử lại | Timeout, `EIO`, failover backend |
+| **Capacity** | Amount of data that can be stored | How much space remains on the 100 GiB PVC? |
+| **IOPS** | Read/write operations per second | Many small files / random writes |
+| **Throughput** | Bytes transferred per second | Large file reads/writes, backups |
+| **Latency** | Time to complete an I/O operation | Rising p50/p95/p99 slows requests |
+| **Queue depth** | Number of queued/in-flight operations | Queue grows when load exceeds capacity |
+| **Errors/retries** | Failed or retried operations | Timeouts, `EIO`, backend failovers |
 
-Các chỉ số có liên quan nhưng không thay thế nhau. Một backend có throughput thấp vì ứng dụng chỉ gửi request nhỏ theo chuỗi; một backend cũng có thể đạt IOPS giới hạn, khiến latency cao dù CPU ứng dụng thấp.
+These metrics are related yet non-interchangeable. A backend can show low throughput because the application sends small sequential writes; a backend can also hit an IOPS cap, driving latency up even when application CPU is low.
 
-### 6.2. Đường đi I/O và vị trí có thể chậm
+### 6.2. The I/O path and where slowdowns occur
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng / runtime"] --> B["Filesystem trong Pod"]
-    B --> C["Mount / VFS của node"]
-    C --> D["CSI / block hoặc file client"]
+    A["Application / runtime"] --> B["Filesystem inside Pod"]
+    B --> C["Node mount / VFS"]
+    C --> D["CSI / block or file client"]
     D --> E["Network / storage transport"]
     E --> F["Storage backend"]
-    F --> G["Disk / SSD / cluster lưu trữ"]
+    F --> G["Disk / SSD / storage cluster"]
 ```
 
-Đối với local PV, bước network có thể không xuất hiện. Với NFS/file storage, locking, metadata ops, directory traversal hoặc nhiều file nhỏ có thể quyết định latency. Với database chạy trên PVC, thời gian query còn phụ thuộc lock, transaction, cache, fsync, index và CPU; độ trễ request không phải lúc nào cũng là lỗi storage vật lý.
+For local PVs, the network step may be absent. With NFS/file storage, locking, metadata ops, directory traversal, or many small files can dominate latency. For databases running on PVCs, query duration also depends on locks, transactions, caches, `fsync`, indexes, and CPU; slow requests are not always physical storage faults.
 
-### 6.3. Bằng chứng cần thu trước
+### 6.3. Evidence to collect first
 
-1. **Từ ứng dụng:** thời gian xử lý thao tác đọc/ghi/fsync, truy vấn database, timeout, retries; phân biệt p95/p99 với trung bình.
-2. **Từ Pod:** node, PVC, mount path, số replica, version, thời điểm bắt đầu lỗi và resource usage CPU/memory.
-3. **Từ Kubernetes:** `FailedMount`, `FailedAttachVolume`, volume health Events, node conditions, thay đổi storage class/CSI hoặc lịch sử reschedule.
-4. **Từ node:** disk latency, queue depth, I/O errors và áp lực CPU/memory; với storage qua mạng, kiểm tra packet loss/retransmission, DNS và network interface.
-5. **Từ storage backend:** latency/IOPS/throughput, throttling, quota, replication/rebuild/failover và tình trạng CSI nếu có quyền giám sát.
+1. **From application:** read/write/`fsync` duration, database query times, timeouts, retries; separate p95/p99 from averages.
+2. **From Pod:** node, PVC, mount path, replica count, version, error start time, and CPU/memory usage.
+3. **From Kubernetes:** `FailedMount`, `FailedAttachVolume`, volume health Events, node conditions, StorageClass/CSI changes, or rescheduling history.
+4. **From node:** disk latency, queue depth, I/O errors, and CPU/memory pressure; for network storage, check packet loss/retransmissions, DNS, and network interfaces.
+5. **From storage backend:** latency/IOPS/throughput, throttling, quotas, replication/rebuild/failover, and CSI health if monitoring access is available.
 
-Lệnh đọc ban đầu:
+Initial read-only commands:
 
 ```bash
-kubectl -n shop-prod get pod <ten-pod> -o wide
-kubectl -n shop-prod describe pod <ten-pod>
+kubectl -n shop-prod get pod <pod-name> -o wide
+kubectl -n shop-prod describe pod <pod-name>
 kubectl -n shop-prod describe pvc orders-data
 kubectl -n shop-prod get events --sort-by=.metadata.creationTimestamp
-kubectl describe node <ten-node>
+kubectl describe node <node-name>
 ```
 
-`kubectl top pod` chủ yếu cho CPU và bộ nhớ qua Resource Metrics API; **không cung cấp trực tiếp độ trễ ổ đĩa**. PVC `Bound` và Pod `Running/Ready` cũng không xác nhận I/O đạt SLO.
+`kubectl top pod` mainly reports CPU and memory via the Resource Metrics API; **it does not directly report disk latency**. Similarly, `Bound` PVC and `Running/Ready` Pod do not guarantee I/O meets SLOs.
 
-### 6.4. Đọc số liệu block device đúng cách
+### 6.4. Reading block device stats correctly
 
-Nếu đội vận hành có node-exporter và Prometheus, các metric từ Linux block device có thể giúp tính **thời gian đọc trung bình mỗi thao tác**:
+If operations run `node-exporter` and Prometheus, Linux block-device metrics can help compute **average read duration per operation**:
 
 ```promql
 rate(node_disk_read_time_seconds_total{
@@ -401,42 +401,42 @@ rate(node_disk_reads_completed_total{
 }[5m])
 ```
 
-Kết quả là **giây trên một lần đọc** trung bình trong cửa sổ 5 phút, nếu mẫu số lớn hơn 0 và các metric/nhãn phù hợp. Có thể nhân `1000` để đổi sang mili-giây. Với thiết bị không có I/O trong cửa sổ, phép chia có thể không xác định; dashboard cần xử lý trường hợp này.
+The result is average **seconds per read** over a 5-minute window, assuming the denominator is greater than 0 and metrics/labels align. Multiply by `1000` for milliseconds. When a device has zero I/O in the window, division may be undefined; dashboards must handle this gracefully.
 
-Một node có nhiều block device, partition, device-mapper hoặc lớp storage ảo. Metric của `nvme0n1` có thể không phản ánh chính xác một PVC đang nằm trên NFS hay backend ở xa. Chọn đúng thiết bị/mount, xem thêm read/write latency, queue, I/O errors và số liệu từ storage provider. Không coi `node_disk_io_time_seconds_total` là một phép đo phần trăm bận tuyệt đối trên mọi loại thiết bị song song.
+A node can have multiple block devices, partitions, device-mapper layers, or virtual storage abstractions. Metrics for `nvme0n1` may not reflect a PVC backed by NFS or a remote storage backend. Select the right device/mount, and inspect write latency, queue depth, I/O errors, and storage-provider metrics as well. Never treat `node_disk_io_time_seconds_total` as an absolute utilization percentage across parallel devices.
 
-Nếu node có `iostat` và có quyền truy cập vận hành phù hợp, có thể quan sát *thụ động*:
+If `iostat` is installed on the node and operational access allows, you can observe *passively*:
 
 ```bash
 iostat -xz 1 5
 ```
 
-`await`, `r_await`, `w_await` thường phản ánh độ trễ I/O ở tầng block theo cách thống kê của hệ điều hành; không có nghĩa đó là latency mà user nhìn thấy. Với NFS/CSI từ xa, cần metric client/server thích hợp. Dùng lệnh này ở node **nằm trong quyền quản trị**, không tự bật debug container đặc quyền trong production chỉ để có `iostat`.
+`await`, `r_await`, and `w_await` reflect block-layer I/O latency as accounted by the OS; they do not necessarily equal user-perceived latency. For remote NFS/CSI, inspect appropriate client/server metrics. Run this command on the node **only within authorized admin privileges**—do not launch privileged debug containers in production just to run `iostat`.
 
-### 6.5. Tránh benchmark gây thêm tải khi đang sự cố
+### 6.5. Avoid adding load with benchmarks during an incident
 
-Các công cụ như `fio`, `dd` hoặc ghi file test lớn có thể làm tăng áp lực lên volume, chiếm dung lượng, đụng dữ liệu hiện có và khiến sự cố trầm trọng hơn. Chỉ chạy bài benchmark trên volume test được cấp riêng, trong môi trường lab/staging, với kích thước, workload và tiêu chí dừng rõ ràng. Đọc metric thụ động, Events, log và trạng thái backend thường là bước đầu tốt hơn trong production.
+Tools like `fio`, `dd`, or writing large test files increase volume load, consume space, risk existing data, and worsen active incidents. Run benchmarks only on dedicated test volumes in lab/staging environments with explicit bounds on size, workload, and stop criteria. Passive metrics, Events, logs, and backend status are far better first steps in production.
 
-## 7. Phân biệt ba nhánh qua cùng một ví dụ
+## 7. Distinguishing All Three Branches on One Example
 
-Giả sử API `orders` gặp lỗi ghi file sau khi rolling update.
+Suppose the `orders` API hits file write errors after a rolling update.
 
-| Bằng chứng | Trường hợp A: quyền | Trường hợp B: đầy | Trường hợp C: chậm |
+| Evidence | Case A: Permissions | Case B: Full | Case C: Slow |
 | --- | --- | --- | --- |
-| Log | `EACCES: /var/lib/orders` | `ENOSPC: /var/lib/orders` | `write timeout` hoặc `fsync` kéo dài |
-| `df -h` / `df -i` đúng mount | Còn chỗ | Block/inode/quota chạm ngưỡng | Có thể còn nhiều chỗ |
-| `id` + `stat` | UID/GID không có quyền | Quyền có thể đúng | Quyền thường vẫn đúng |
-| PVC | Có thể `Bound` | Có thể `Bound` | Có thể `Bound` |
-| Kubernetes Events | Có thể không có | Có thể `DiskPressure`/`Evicted` nếu là ephemeral | Có thể không có Event |
-| Hướng xử lý | Kiểm tra Pod securityContext/mount/backend ACL | Xác định đúng lớp hết dung lượng/quota, retention/expansion | Đo latency/IOPS/network/backend theo thời gian |
+| Logs | `EACCES: /var/lib/orders` | `ENOSPC: /var/lib/orders` | `write timeout` or prolonged `fsync` |
+| `df -h` / `df -i` on exact mount | Space free | Blocks/inodes/quota at limit | Likely ample space free |
+| `id` + `stat` | UID/GID lacks permission | Permissions likely valid | Permissions usually valid |
+| PVC | Possibly `Bound` | Possibly `Bound` | Possibly `Bound` |
+| Kubernetes Events | Possibly none | Possibly `DiskPressure`/`Evicted` if ephemeral | Possibly no Events |
+| Action | Inspect Pod `securityContext`/mount/backend ACL | Identify exact exhausted space/quota layer, retention/expansion | Measure latency/IOPS/network/backend over time |
 
-Như vậy, `Running`, `Ready` và `Bound` là bằng chứng về trạng thái đối tượng, **không trực tiếp chứng minh** ứng dụng đang đọc/ghi thành công.
+Thus, `Running`, `Ready`, and `Bound` are object-lifecycle signals—**they do not directly prove** the application can read and write successfully.
 
-## 8. Case study 1: rollout đổi UID làm container không ghi được PVC
+## 8. Case Study 1: Rollout Changing UID Prevents Container from Writing to PVC
 
-**Bối cảnh:** Phiên bản `orders:1.4.0` được harden để chạy với `runAsUser: 10001`. Volume có thư mục `/var/lib/orders` owner UID 0, GID 0, mode `0755`. Pod lên `Running` nhưng API trả lỗi khi tạo file.
+**Context:** version `orders:1.4.0` was hardened to run with `runAsUser: 10001`. The volume's `/var/lib/orders` directory is owned by UID 0, GID 0, mode `0755`. Pods reach `Running`, yet the API errors when creating files.
 
-**Bộ bằng chứng minh họa:**
+**Illustrative evidence bundle:**
 
 ```text
 Application log:
@@ -452,24 +452,24 @@ PVC:
   Bound
 ```
 
-**Diễn giải:** mode `0755` cho phép group/others đọc và traverse nhưng không ghi vào thư mục. Nếu không có ACL/quyền bổ sung và tiến trình không phải owner, việc tạo file thường thất bại.
+**Interpretation:** mode `0755` allows group/others to read and traverse, not write into the directory. Without ACLs or additional permissions, a non-owner process fails to create files.
 
-**Quy trình điều tra:**
+**Investigation workflow:**
 
-1. Xác minh lỗi `EACCES` và đường dẫn trong log; kiểm tra đúng container của phiên bản mới.
-2. Đối chiếu UID/GID thực tế bằng `id`, owner/mode/ACL của thư mục cha và thư mục đích.
-3. Xem `volumeMounts` để chắc đó là PVC, không phải filesystem read-only.
-4. So sánh manifest và image của bản trước/sau để xác định thay đổi security context.
-5. Trong staging với dữ liệu mẫu, thử phương án cấu hình UID/GID/fsGroup hoặc provisioning lại quyền thư mục theo policy backend.
-6. Sau rollout an toàn, xác nhận request ghi thành công, không còn lỗi `EACCES`, Pod đủ Ready/Available, và dữ liệu cũ vẫn truy cập được.
+1. Confirm the `EACCES` error and path in logs; verify you are looking at the new revision's container.
+2. Check actual UID/GID via `id`, and owner/mode/ACLs on parent and target directories.
+3. Inspect `volumeMounts` to confirm it is the PVC, not a read-only filesystem.
+4. Diff manifest and image between previous and current revisions to identify `securityContext` changes.
+5. In staging with sample data, test configuring UID/GID/`fsGroup` or pre-provisioning directory permissions per backend policy.
+6. After a safe rollout, confirm test writes succeed, `EACCES` stops, Pods are Ready/Available, and historical data remains readable.
 
-**Không kết luận thiếu quyền chỉ từ UID khác owner:** POSIX group bits, ACL, supplementary groups, policy của hệ thống và volume driver có thể cấp hoặc từ chối quyền theo cách khác; phải xác nhận bằng quyền thực tế.
+**Do not infer missing permission solely because UID differs from owner:** POSIX group bits, ACLs, supplementary groups, system policies, and volume drivers can grant or deny access differently; confirm effective permissions directly.
 
-## 9. Case study 2: ứng dụng báo `ENOSPC` nhưng PVC còn 70%
+## 9. Case Study 2: Application Reports `ENOSPC` Yet PVC Has 70% Free
 
-**Bối cảnh:** Dịch vụ ghi tệp chính vào `/data` (PVC) nhưng cũng tạo temporary file ở `/tmp`. PVC còn 70% dung lượng, trong khi node bắt đầu báo `DiskPressure`, một số Pod bị `Evicted`.
+**Context:** a service writes primary files to `/data` (PVC) while creating temporary files in `/tmp`. The PVC has 70% free space, yet the node begins reporting `DiskPressure` and some Pods are `Evicted`.
 
-**Bằng chứng minh họa:**
+**Illustrative evidence:**
 
 ```text
 Application log: write /tmp/report-part-2398: no space left on device
@@ -479,134 +479,134 @@ Node condition: DiskPressure=True
 Pod Event: Evicted / node low on ephemeral-storage
 ```
 
-**Diễn giải:** lỗi xảy ra tại `/tmp`, không phải `/data`. Có thể `/tmp` nằm trên writable layer hoặc `emptyDir` dùng lưu trữ cục bộ; mở rộng PVC sẽ không xử lý được.
+**Interpretation:** the failure occurs at `/tmp`, not `/data`. `/tmp` likely sits on the container writable layer or an `emptyDir` backed by node-local storage; expanding the PVC will not resolve it.
 
-**Hướng khắc phục:**
+**Remediation:**
 
-- Xác định volume thực của `/tmp`; kiểm tra việc tạo file tạm có được dọn khi hoàn tất hoặc khi tiến trình bị kill không.
-- Xem usage ephemeral-storage, logs, image/layer và pressure của node theo metric và Event.
-- Thiết kế retention/cleanup an toàn, giới hạn file tạm, đặt requests/limits phù hợp và điều chỉnh số replica khi xét capacity.
-- Nếu dữ liệu tạm cần dung lượng lớn hoặc bền hơn, cân nhắc volume thích hợp và kế hoạch vận hành; không tự đổi từ `emptyDir` sang PVC khi chưa hiểu tính nhất quán dữ liệu.
+- Identify the actual volume backing `/tmp`; check whether temp files are cleaned up on completion or process termination.
+- Inspect ephemeral-storage usage, logs, image/layer consumption, and node pressure via metrics and Events.
+- Implement safe retention/cleanup, bound temp file sizes, configure appropriate requests/limits, and adjust replicas considering capacity.
+- If temp data requires larger or more durable capacity, evaluate an appropriate volume and operational plan; never switch from `emptyDir` to PVC blindly without understanding data consistency semantics.
 
-Nếu `df -h` còn trống mà ứng dụng báo `ENOSPC`, tiếp tục kiểm tra `df -i` và quota; đừng chấp nhận giả thuyết thiếu block nếu bằng chứng không khớp.
+If `df -h` shows free space while the application reports `ENOSPC`, check `df -i` and quotas next; do not accept a block-exhaustion hypothesis if evidence contradicts it.
 
-## 10. Case study 3: PVC khỏe về trạng thái nhưng request chậm sau peak traffic
+## 10. Case Study 3: PVC Looks Healthy Yet Requests Slow Down After Traffic Peak
 
-**Bối cảnh:** `orders` dùng PVC qua network storage. Sau khi HPA tăng replica từ 3 lên 8, p95 latency ghi dữ liệu tăng từ 80 ms lên 1.5 s; Pod vẫn Ready và PVC vẫn Bound.
+**Context:** `orders` uses a PVC over network storage. After HPA scales replicas from 3 to 8, write p95 latency jumps from 80 ms to 1.5 s; Pods stay Ready and the PVC stays Bound.
 
-**Các giả thuyết cần phân biệt:**
+**Hypotheses to distinguish:**
 
-1. Tất cả replica dùng một backend/volume có giới hạn IOPS hoặc throughput; contention tăng.
-2. Lời gọi network storage chịu latency/retransmission cao.
-3. Ứng dụng giữ file lock/transaction lock lâu hơn khi tăng concurrency.
-4. CSI hoặc backend đang rebuild/failover trong khoảng thời gian đó.
-5. CPU throttling hoặc request queue của chính ứng dụng tạo độ trễ trước khi chạm storage.
+1. All replicas share a backend/volume with capped IOPS or throughput; contention rises.
+2. Network storage calls experience high latency/retransmissions.
+3. The application holds file/transaction locks longer under higher concurrency.
+4. The CSI or backend is undergoing rebuild/failover during that window.
+5. CPU throttling or the application's own request queue adds delay before touching storage.
 
-**Thu bằng chứng:**
+**Gather evidence:**
 
-- So sánh request rate, lỗi và p95/p99 của `orders` trước/sau khi HPA scale.
-- Tìm span/log của thao tác file/database ghi chậm; xem liệu thời gian nằm trong `fsync`, lock, network call hay toàn bộ handler.
-- Đối chiếu replica count, Pod placement, node, mount, StorageClass, CSI/backend health và metric per-volume.
-- Kiểm tra latency/IOPS/throughput và queue theo cửa sổ có cùng timestamp, phân biệt lỗi một Pod với mọi replica.
+- Compare `orders` request rate, errors, and p95/p99 before vs. after HPA scale-out.
+- Inspect spans/logs of slow file/database operations; check whether time is spent in `fsync`, locks, network calls, or the overall handler.
+- Cross-check replica count, Pod placement, nodes, mounts, StorageClass, CSI/backend health, and per-volume metrics.
+- Inspect latency/IOPS/throughput and queue depth over identical timestamps, distinguishing single-Pod issues from all-replica degradation.
 
-Nếu xác định throughput/IOPS backend là nút thắt, có thể điều chỉnh storage tier/size, mô hình truy cập, batching, concurrency hoặc phân chia dữ liệu theo thiết kế. **Scale thêm replica** không mặc định cải thiện tình hình; với cùng backend bị quá tải, nó có thể làm latency tệ hơn.
+If backend throughput/IOPS is confirmed as the bottleneck, adjust storage tier/size, access patterns, batching, concurrency, or data sharding per design. **Scaling out more replicas** does not automatically help; against a saturated shared backend, it can make latency worse.
 
-## 11. Thiết kế cảnh báo và dashboard cho lớp lưu trữ
+## 11. Designing Alerts and Dashboards for the Storage Layer
 
-Một dashboard có ích nên nối được **tác động người dùng** với **trạng thái Kubernetes** và **tài nguyên storage**:
+A useful dashboard connects **user impact** with **Kubernetes state** and **storage resources**:
 
-| Lớp | Chỉ số gợi ý | Câu hỏi |
+| Layer | Suggested Signals | Question |
 | --- | --- | --- |
-| Ứng dụng | Error rate theo mã `EACCES/ENOSPC/EIO`, p95/p99 read/write, queue size | Request thất bại hay chậm ở thao tác nào? |
-| Workload/Kubernetes | Pod restarts, Evictions, Deployment Available/Desired, Event `FailedMount` | Kubernetes có giữ được desired state không? |
-| PVC/volume | Used/capacity, available, inode usage khi driver cung cấp | Dung lượng đang tiến tới ngưỡng nào? |
-| Node ephemeral | DiskPressure, ephemeral-storage, image/log usage, inode/FS metrics | Node có nguy cơ eviction không? |
-| I/O backend | Read/write latency, IOPS, throughput, queue/retry/errors | Backend có bị saturation, throttling hoặc lỗi không? |
+| Application | Error rates by `EACCES/ENOSPC/EIO`, p95/p99 read/write, queue size | Which operation is failing or slowing down? |
+| Workload/Kubernetes | Pod restarts, Evictions, Deployment Available/Desired, `FailedMount` Events | Is Kubernetes maintaining desired state? |
+| PVC/volume | Used/capacity, available space, inode usage where exposed by driver | Which threshold is capacity approaching? |
+| Node ephemeral | `DiskPressure`, ephemeral-storage, image/log usage, inode/FS metrics | Is the node at risk of eviction? |
+| Backend I/O | Read/write latency, IOPS, throughput, queues/retries/errors | Is the backend saturated, throttled, or failing? |
 
-Ví dụ, alert `PVC usage > 85%` cần cân nhắc tốc độ tăng và thời gian đến khi cạn, không chỉ một ngưỡng cố định. Có thể kết hợp cảnh báo inode và quota. Ngưỡng latency cần dựa vào profile workload và SLO; volume có nhiều thao tác tuần tự/tệp nhỏ có đặc tính khác volume stream dữ liệu lớn.
+For example, an alert like `PVC usage > 85%` should account for growth rate and time-to-full rather than relying solely on a static threshold. Consider pairing with inode and quota alerts. Latency thresholds should match workload profiles and SLOs; volumes handling sequential/small-file workloads behave differently from large-stream volumes.
 
-Metric volume có thể thiếu nếu driver không hỗ trợ. Khi đó cần thay bằng số liệu backend/agent phù hợp, không tạo dashboard hiển thị `0% used` từ giá trị thiếu và coi đó là an toàn.
+Volume metrics may be absent if a driver does not expose them. Substitute appropriate backend/agent metrics rather than building dashboards that display `0% used` from missing data and treat it as healthy.
 
-Một số quy tắc đặt câu hỏi khi đọc dashboard:
+Questions to ask when reading dashboards:
 
-- CPU Pod thấp **không chứng minh** storage không chậm; tiến trình có thể chờ I/O.
-- PVC `Bound` **không chứng minh** filesystem mount đã writable hoặc volume khỏe.
-- Node `DiskPressure=False` **không chứng minh** một PVC riêng không đầy.
-- `df -h` còn chỗ **không chứng minh** còn inode, quota, IOPS hoặc quyền ghi.
-- Một spike latency từ một request **chưa đủ** để quy trách nhiệm cho storage; cần nhiều mẫu và dữ liệu trùng thời điểm.
+- Low Pod CPU **does not prove** storage is fast; processes may be blocked waiting on I/O.
+- A `Bound` PVC **does not prove** the mounted filesystem is writable or healthy.
+- Node `DiskPressure=False` **does not prove** an individual PVC isn't full.
+- Free space in `df -h` **does not prove** inodes, quotas, IOPS, or write permissions are available.
+- A latency spike on a single request **is insufficient** to blame storage; collect multiple samples across matching timestamps.
 
-## 12. An toàn khi khắc phục sự cố lưu trữ production
+## 12. Safety When Troubleshooting Production Storage
 
-Các thao tác thay đổi storage có thể khó đảo ngược hơn thay đổi Deployment. Trước khi sửa cần phân biệt rõ **đọc/thu bằng chứng** với **thao tác tạo thay đổi**.
+Storage changes can be harder to reverse than Deployment changes. Before making edits, clearly separate **read-only evidence gathering** from **state-mutating actions**.
 
-### 12.1. Nên làm trước
+### 12.1. What to do first
 
-- Xác nhận cluster/context, namespace, Pod UID, image version, node, PVC/PV, StorageClass và mount path.
-- Chụp log có timestamp, Event, manifest live, trạng thái node và số liệu storage ở thời điểm lỗi.
-- Phân loại lỗi theo mã/hành vi: quyền, read-only, hết block/inode/quota hay latency.
-- Kiểm tra dữ liệu có cần bảo toàn và có snapshot/backup phù hợp với workload không.
-- Thử phương án tái hiện với dữ liệu giả trong lab/staging khi có thể.
+- Confirm cluster/context, namespace, Pod UID, image version, node, PVC/PV, StorageClass, and mount path.
+- Capture timestamped logs, Events, live manifests, node state, and storage metrics at the time of failure.
+- Classify by error code/behavior: permissions, read-only, block/inode/quota exhaustion, or latency.
+- Check whether data must be preserved and whether valid snapshots/backups exist for the workload.
+- Reproduce with dummy data in lab/staging whenever possible.
 
-### 12.2. Cần thận trọng đặc biệt
+### 12.2. Operations requiring extreme caution
 
-| Thao tác | Rủi ro đáng lưu ý |
+| Action | Key Risks |
 | --- | --- |
-| `chmod -R` / `chown -R` | Lộ dữ liệu, đổi ownership trên toàn volume, tốn I/O và làm hỏng quyền workload khác |
-| Xóa tệp/PVC/PV | Mất dữ liệu có thể không khôi phục; reclaim policy có thể xóa storage backend |
-| `kubectl delete pod`/drain node | Tác động availability, Pod identity và quá trình attach/detach volume |
-| Tăng PVC size | Phụ thuộc driver/StorageClass và chi phí; không tự sửa lỗi quyền hay latency |
-| Thay mount mode hoặc `fsGroup` | Có thể gây lỗi startup, sửa quyền ngoài dự kiến hoặc đụng tính năng CSI |
-| Chạy `fio`/`dd` trên volume thật | Làm tăng I/O, chạm quota, chiếm dung lượng và ảnh hưởng người dùng |
-| Xóa container/image data trên node | Có thể làm hỏng runtime, kubelet hoặc workload đang chạy |
+| `chmod -R` / `chown -R` | Data exposure, volume-wide ownership changes, heavy I/O, breaking other workloads |
+| Deleting files/PVCs/PVs | Irrecoverable data loss; reclaim policy may delete backend storage |
+| `kubectl delete pod` / node drain | Affects availability, Pod identity, and volume attach/detach cycles |
+| Increasing PVC size | Depends on driver/StorageClass and cost; does not fix permissions or latency |
+| Changing mount modes or `fsGroup` | Can break startup, alter permissions unexpectedly, or hit CSI quirks |
+| Running `fio`/`dd` on live volumes | Spikes I/O, hits quotas/capacity, degrades user traffic |
+| Deleting container/image data on a node | Can corrupt runtime, kubelet, or running workloads |
 
-Đặc biệt, nếu ứng dụng có database hoặc persistent queue, việc xóa/restart/copy filesystem khi workload đang ghi còn liên quan tới tính nhất quán và cơ chế recovery riêng. Cần theo quy trình vận hành của ứng dụng/storage, không dùng cách sửa file chung cho mọi loại dữ liệu.
+In particular, if the application runs a database or persistent queue, deleting, restarting, or copying filesystems while writes are active affects consistency and recovery protocols. Follow the application/storage operational runbook rather than applying generic filesystem fixes to stateful data.
 
-## 13. Thực hành có kiểm soát trong môi trường lab
+## 13. Controlled Practice in a Lab Environment
 
-**Mục đích:** phân biệt ba nhóm triệu chứng mà không phá workload production. Lab dùng namespace `storage-lab`, Pod thử nghiệm và volume dữ liệu giả. Các lệnh dưới đây là hướng dẫn quan sát; thao tác tạo lỗi chỉ được làm trên resource dành riêng cho lab.
+**Purpose:** distinguish all three symptom categories without risking production workloads. The lab uses namespace `storage-lab`, test Pods, and dummy-data volumes. Commands below are observational guides; fault-injection actions must be restricted strictly to lab-dedicated resources.
 
-### Bài A: quyền tệp
+### Exercise A: File permissions
 
-1. Chuẩn bị thư mục thử nghiệm trong volume lab có owner/group/mode đã biết.
-2. Chạy container test dưới UID không có quyền ghi và quan sát lỗi `EACCES`.
-3. Đọc `id`, `stat`, volumeMounts và `securityContext` để giải thích vì sao lỗi.
-4. Điều chỉnh quyền **đúng thư mục thử nghiệm** hoặc nhóm filesystem trên volume hỗ trợ.
-5. Kiểm tra thao tác ghi mẫu thành công, dữ liệu và quyền khác không thay đổi.
+1. Prepare a test directory inside a lab volume with a known owner/group/mode.
+2. Run a test container under a UID lacking write permission and observe `EACCES`.
+3. Read `id`, `stat`, `volumeMounts`, and `securityContext` to explain why it failed.
+4. Adjust permissions on **only the test directory** or filesystem group on a supported volume.
+5. Verify a sample write succeeds while other data and permissions remain unchanged.
 
-### Bài B: giới hạn filesystem
+### Exercise B: Filesystem limits
 
-1. Tạo `emptyDir` riêng với `sizeLimit` phù hợp và container ghi dữ liệu giả có giới hạn rõ ràng.
-2. Ghi lại vị trí mount, `df -h`, `df -i`, log lỗi, Event Pod/Node và kết quả khi đạt giới hạn.
-3. Xác nhận không nhầm với dung lượng của PVC khác.
-4. Dừng workload thử nghiệm và dọn theo vòng đời Pod/đúng runbook; không thao tác trên node dùng chung nếu không được phép.
+1. Create a dedicated `emptyDir` with an appropriate `sizeLimit` and a container writing clearly bounded dummy data.
+2. Record mount location, `df -h`, `df -i`, error logs, Pod/Node Events, and behavior upon hitting the limit.
+3. Verify you do not confuse it with capacity on a separate PVC.
+4. Stop the test workload and clean up per Pod lifecycle/runbook; never operate on shared nodes without permission.
 
-### Bài C: độ trễ I/O
+### Exercise C: I/O latency
 
-1. Tạo storage test độc lập, không chia sẻ dữ liệu với production.
-2. Đặt profile I/O nhỏ, có giới hạn về dung lượng, thời gian và tốc độ; quan sát read/write latency, IOPS và throughput từ client/backend.
-3. Thử các profile khác nhau (nhiều file nhỏ, file lớn, có/không fsync) để thấy kết quả phụ thuộc workload.
-4. Dừng benchmark, kiểm tra dữ liệu test đã được dọn đúng cách.
-5. So sánh latency tầng ứng dụng với metric tầng thiết bị để tránh đánh đồng hai số đo.
+1. Provision isolated test storage sharing no data with production.
+2. Configure a small, strictly bounded I/O profile (size, duration, rate); observe read/write latency, IOPS, and throughput from client/backend.
+3. Test different profiles (many small files, large files, with/without `fsync`) to observe workload dependence.
+4. Stop the benchmark and verify test data is cleaned up properly.
+5. Compare application-level latency with device-level metrics to avoid conflating the two measurements.
 
-**Tiêu chí hoàn thành lab:** chỉ ra được vị trí filesystem gây lỗi, chọn đúng bộ công cụ kiểm tra, giải thích bằng chứng trước/sau thay đổi và chứng minh không tác động tài nguyên bên ngoài phạm vi thử nghiệm.
+**Lab completion criteria:** identify the exact failing filesystem location, select the right diagnostic tools, explain before/after evidence, and demonstrate zero impact on resources outside test scope.
 
-## 14. Checklist chẩn đoán nhanh
+## 14. Quick Diagnostic Checklist
 
-| Câu hỏi | Dấu hiệu hoặc việc xác minh |
+| Question | Signs or Verification |
 | --- | --- |
-| Đang ở đúng cluster/namespace/Pod? | Context, Pod UID, node, image version, mốc thời gian |
-| Ứng dụng ghi vào lớp storage nào? | `volumeMounts`, `volumes`, đường dẫn, filesystem/mount |
-| Lỗi là `EACCES`, `EROFS`, `ENOSPC`, `EDQUOT` hay timeout? | Log ứng dụng, container state và Event |
-| UID/GID/ACL/mount mode có phù hợp? | `id`, `stat`, `securityContext`, mount read-only, backend policy |
-| Đã đo đúng filesystem? | `df -h`, `df -i` tại chính đường dẫn lỗi |
-| PVC còn dung lượng nhưng node bị DiskPressure? | Node Events, ephemeral-storage, logs, `emptyDir`, writable layer |
-| PVC đang `Bound` nhưng I/O chậm? | Metric latency/IOPS/queue, network, backend, app trace |
-| Có thay đổi gần thời điểm lỗi? | Rollout, image/securityContext, StorageClass/CSI, node, tải |
-| Hướng xử lý có thể làm mất dữ liệu? | Backup/snapshot, mức độ ảnh hưởng, quy trình triển khai |
-| Đã xác minh phục hồi ở cả app và Kubernetes? | Request thành công, p95/error rate, Pod Ready, Events và storage metrics |
+| Are you in the right cluster/namespace/Pod? | Context, Pod UID, node, image version, timestamp |
+| Which storage layer is the app writing to? | `volumeMounts`, `volumes`, path, filesystem/mount |
+| Is the error `EACCES`, `EROFS`, `ENOSPC`, `EDQUOT`, or timeout? | App logs, container state, and Events |
+| Do UID/GID/ACLs/mount mode align? | `id`, `stat`, `securityContext`, read-only mount, backend policy |
+| Did you measure the exact failing filesystem? | `df -h`, `df -i` on the exact failing path |
+| Does PVC have space while node hits `DiskPressure`? | Node Events, ephemeral-storage, logs, `emptyDir`, writable layer |
+| Is PVC `Bound` yet I/O is slow? | Latency/IOPS/queue metrics, network, backend, app traces |
+| Were there changes near failure time? | Rollout, image/`securityContext`, StorageClass/CSI, node, load |
+| Could the remediation risk data loss? | Backups/snapshots, blast radius, deployment workflow |
+| Did you verify recovery in both app and Kubernetes? | Successful requests, p95/error rate, Pod Ready, Events, and storage metrics |
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Một thông báo lỗi ghi tệp trong Kubernetes thường là giao điểm của **danh tính tiến trình**, **filesystem/mount**, **lưu trữ node hoặc PVC**, và **backend**. Lỗi quyền tệp cần kiểm tra UID/GID, ACL, `securityContext` và chế độ mount; `ENOSPC` cần xác định đúng filesystem, block/inode/quota hoặc ephemeral-storage; còn latency cần số đo I/O theo thời gian và bằng chứng từ cả ứng dụng lẫn backend. Trạng thái `Pod Running` hay `PVC Bound` chỉ xác nhận một phần vòng đời đối tượng, không bảo đảm thao tác lưu trữ thành công.
+A file write error in Kubernetes typically sits at the intersection of **process identity**, **filesystem/mount**, **node or PVC storage**, and **backend**. Permission errors require checking UID/GID, ACLs, `securityContext`, and mount modes; `ENOSPC` requires pinpointing the exact filesystem, block/inode/quota limit, or ephemeral-storage; and latency requires time-correlated I/O metrics plus evidence from both the application and backend. `Pod Running` and `PVC Bound` verify only part of the object lifecycle—they do not guarantee storage operations succeed.
 
-Khi đã xác định nguyên nhân, ưu tiên thay đổi nhỏ, có thể kiểm chứng, bảo toàn dữ liệu và đánh giá lại trạng thái mong muốn của workload sau rollout hoặc autoscaling. Chẩn đoán đúng lớp lỗi giúp tránh mở rộng PVC vô ích, sửa quyền quá rộng hoặc scale thêm replica vào một backend đã quá tải.
+Once root cause is confirmed, prefer minimal, verifiable changes that preserve data integrity and re-evaluate workload desired state after rollouts or autoscaling. Pinpointing the exact failing layer prevents pointless PVC expansions, overly permissive access modes, or scaling more replicas onto an already saturated backend.

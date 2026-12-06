@@ -1,28 +1,28 @@
-# Repository theo khả năng nghiệp vụ thay vì ép mọi kho vào một giao diện CRUD
+# Capability-Oriented Repositories Instead of Forcing All Stores into One CRUD Interface
 
-## 1. Vấn đề: một giao diện CRUD chưa đủ để diễn đạt nghiệp vụ
+## 1. The Problem: One CRUD Interface Cannot Express Business Capabilities
 
-Trong ứng dụng Java, các phương thức `save()`, `findById()`, `findAll()` và `deleteById()` thường là điểm khởi đầu thuận tiện để xây dựng tầng truy cập dữ liệu. Tuy nhiên, khi ứng dụng cần đọc/ghi ở **MongoDB, Redis, Cassandra và Neo4j**, cách tạo một `GenericRepository<T, ID>` rồi buộc mọi kho triển khai như nhau dễ che khuất các khả năng và giới hạn khác biệt.
+In Java applications, methods like `save()`, `findById()`, `findAll()`, and `deleteById()` are often a convenient starting point for building a data-access layer. However, when an application reads and writes across **MongoDB, Redis, Cassandra, and Neo4j**, creating a `GenericRepository<T, ID>` and forcing every store to implement it identically easily hides their distinct capabilities and constraints.
 
-Chẳng hạn, một hệ thống bán hàng có những nhu cầu sau:
+For instance, a retail system has the following requirements:
 
-- Xem **20 đơn hàng mới nhất của một khách**, phân trang theo thời gian.
-- **Giữ tồn kho nếu còn đủ hàng**, ngay cả khi nhiều yêu cầu đến đồng thời.
-- Đọc **giỏ hàng tạm thời** theo khóa khách hàng và thời hạn hết hạn.
-- Tìm **đường liên kết** giữa tài khoản, thiết bị và phương thức thanh toán.
-- Ghi **sự kiện theo khóa phân vùng**, với lưu lượng lớn và thứ tự theo thời gian.
+- View the **20 most recent orders for a customer**, paginated by time.
+- **Reserve inventory if enough stock remains**, even when multiple requests arrive concurrently.
+- Read a **temporary shopping cart** by customer key and expiration time.
+- Find **connection paths** among accounts, devices, and payment methods.
+- Record **events by partition key**, at high throughput and ordered by time.
 
-Nếu tất cả chỉ được biểu diễn bằng `findAll()` hoặc `save(entity)`, các điều kiện quan trọng biến mất khỏi hợp đồng: cần chỉ mục nào, phân vùng nào, cập nhật có điều kiện ra sao, giao dịch bao trùm đến đâu, dữ liệu có thể cũ hay không và thao tác nào có thể retry an toàn.
+If everything is represented only by `findAll()` or `save(entity)`, critical constraints disappear from the contract: which index is required, which partition is hit, how conditional updates work, how far transactions reach, whether data may be stale, and which operations can be safely retried.
 
-**Nguyên tắc của bài:** thiết kế repository/port theo **khả năng nghiệp vụ cần cung cấp**; adapter của từng kho chịu trách nhiệm chuyển khả năng đó thành truy vấn, khóa và giao dịch phù hợp với công nghệ.
+**Principle of this lesson:** design repositories/ports around **the business capabilities to be delivered**; each store's adapter is responsible for translating that capability into queries, keys, and transactions suited to its technology.
 
-Bài thuộc chương **Kiến trúc tích hợp** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Mục tiêu là giúp bạn tổ chức mã Java truy cập document, key-value, wide-column và graph theo đúng yêu cầu nghiệp vụ, đồng thời nhìn rõ đánh đổi về chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.
+This lesson belongs to the **Integration Architecture** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. Its goal is to help you organize Java code accessing document, key-value, wide-column, and graph stores according to business requirements, while clearly seeing trade-offs in indexing, consistency, transactions, scaling, and error handling.
 
-Sau bài học, bạn có thể thiết kế hợp đồng truy cập dữ liệu rõ nghĩa, chọn phạm vi repository, triển khai adapter cho các kho khác nhau và kiểm thử chúng theo cùng một hành vi quan sát được.
+After this lesson, you will be able to design clear data-access contracts, scope repositories properly, implement adapters for different stores, and test them against the same observable behavior.
 
-## 2. Vì sao ép mọi kho vào một CRUD chung gây vấn đề?
+## 2. Why Does Forcing Every Store into One Generic CRUD Cause Problems?
 
-Xem một giao diện có vẻ tiện lợi:
+Consider a seemingly convenient interface:
 
 ```java
 interface GenericRepository<T, ID> {
@@ -33,59 +33,59 @@ interface GenericRepository<T, ID> {
 }
 ```
 
-Các câu hỏi xuất hiện ngay khi dùng trong thực tế:
+Questions arise immediately in real-world usage:
 
-| Khả năng bị ẩn | Vấn đề khi chỉ có CRUD |
+| Hidden capability | Problem when only CRUD exists |
 | --- | --- |
-| Truy vấn theo khóa phân vùng | `findAll()` có thể đòi quét nhiều phân vùng của Cassandra |
-| Lọc, sắp xếp, phân trang | `findById()` không mô tả truy vấn lịch sử theo khách và thời gian |
-| Ghi có điều kiện | `save()` không nói được “chỉ giảm tồn nếu còn đủ” |
-| TTL và hết hạn | `deleteById()` không thể hiện vòng đời tự hết hạn của một giỏ hàng trong Redis |
-| Duyệt đường đi | `findAll()` không biểu diễn “tìm nút liên quan trong tối đa 3 bước” trên Neo4j |
-| Độ mới dữ liệu | `findById()` không cho biết có thể đọc từ cache hoặc replica trễ không |
-| Giao dịch và retry | `save()` không chỉ rõ ranh giới nguyên tử, trùng lặp hay timeout sau commit |
+| Query by partition key | `findAll()` might require scanning across many Cassandra partitions |
+| Filtering, sorting, pagination | `findById()` cannot describe querying history by customer and time |
+| Conditional writes | `save()` cannot express “decrement stock only if enough remains” |
+| TTL and expiration | `deleteById()` does not represent the auto-expiring lifecycle of a Redis cart |
+| Path traversal | `findAll()` does not express “find related nodes within at most 3 hops” in Neo4j |
+| Data freshness | `findById()` does not tell whether reads may come from a cache or lagging replica |
+| Transactions and retries | `save()` does not clarify atomic boundaries, duplicates, or post-commit timeouts |
 
-Vấn đề không nằm ở bản thân CRUD. Khi nghiệp vụ thực sự chỉ cần tạo, lấy, sửa và xóa một thực thể theo khóa, CRUD có thể đủ. Vấn đề xuất hiện khi **giao diện hứa một mô hình thao tác rộng hơn khả năng được thiết kế và kiểm chứng của kho bên dưới**.
+The problem does not lie in CRUD itself. When a business need genuinely only creates, retrieves, modifies, and deletes an entity by key, CRUD can suffice. The problem arises when **the interface promises a broader operation model than the underlying store is designed and verified to support**.
 
-Ví dụ, `findAll()` không có giới hạn trả về có thể hoạt động trong bản demo với 100 đối tượng nhưng gây đọc tràn bộ nhớ khi dữ liệu tăng tới hàng triệu bản ghi. Một API `save()` trả về đối tượng được ghi cũng không mặc nhiên xác nhận rằng mọi bản ghi phụ thuộc đã được commit nhất quán.
+For example, an unbounded `findAll()` may work in a demo with 100 objects but cause out-of-memory reads when data grows to millions of records. Likewise, a `save()` API returning the persisted object does not implicitly confirm that all dependent records were committed consistently.
 
-### 2.1. Hai mục đích khác nhau thường bị trộn lẫn
+### 2.1. Two Different Purposes Often Get Mixed Together
 
-Cần tách:
+Separate:
 
-1. **Mô hình nghiệp vụ:** người dùng cần thực hiện hành động gì và hệ thống phải bảo vệ bất biến nào?
-2. **Cơ chế lưu trữ:** MongoDB dùng document/index thế nào, Redis lưu theo key/TTL ra sao, Cassandra phân vùng theo truy vấn nào, Neo4j duyệt quan hệ bằng Cypher thế nào?
+1. **Business model:** what actions do users need to perform, and what invariants must the system protect?
+2. **Storage mechanics:** how does MongoDB use documents/indexes, how does Redis store keys/TTLs, how does Cassandra partition by query, and how does Neo4j traverse relationships with Cypher?
 
-Repository/port là một cách đặt **ranh giới giữa hai mục đích**. Mô hình nghiệp vụ có thể được diễn đạt bằng Java interface; adapter thực hiện chi tiết driver, truy vấn, ánh xạ dữ liệu và xử lý lỗi liên quan đến công nghệ.
+A repository/port is a way to draw **a boundary between those two purposes**. The business model can be expressed via Java interfaces; adapters handle driver details, queries, data mapping, and technology-specific error handling.
 
-Tuy nhiên, trừu tượng hóa cần thành thật. Nếu nghiệp vụ yêu cầu một phép duyệt đồ thị hoặc đòi kết quả có thể trễ một thời gian, hợp đồng phải thể hiện điều đó. Không nên cố xóa đi tính chất quan trọng của nguồn dữ liệu chỉ vì muốn dùng cùng một interface.
+However, abstraction must be honest. If the business requires a graph traversal or tolerates stale reads for a period, the contract must reflect that. Do not try to erase essential properties of a data source just to reuse the same interface.
 
-## 3. Đi từ use case đến hợp đồng repository
+## 3. Going from Use Cases to Repository Contracts
 
-Một phương pháp thiết kế đơn giản:
+A simple design method:
 
-1. **Viết hành động nghiệp vụ:** “khách xem lịch sử đơn”, “giữ hai sản phẩm còn tồn”, “tìm các tài khoản có thiết bị dùng chung”.
-2. **Ghi dữ liệu vào và ra:** khóa định danh, bộ lọc, thứ tự, giới hạn, hình dạng kết quả.
-3. **Xác định bất biến:** điều gì phải đúng sau khi thao tác thành công, kể cả khi có đồng thời?
-4. **Xác định mức đảm bảo:** điểm xác nhận ghi, độ mới khi đọc, phạm vi nguyên tử, dữ liệu tồn tại qua sự cố.
-5. **Quy định lỗi:** không tìm thấy, xung đột, timeout, từ chối tạm thời, kết quả không rõ đã ghi hay chưa.
-6. **Chọn tên và chữ ký phương thức** phản ánh thao tác nghiệp vụ; sau đó mới thiết kế adapter.
+1. **Write down the business action:** “customer views order history,” “reserve two in-stock items,” “find accounts sharing a device.”
+2. **List inputs and outputs:** identifier keys, filters, ordering, limits, result shape.
+3. **Identify invariants:** what must remain true after the operation succeeds, even under concurrency?
+4. **Determine guarantees:** write acknowledgment point, read freshness, atomicity scope, durability across failures.
+5. **Specify errors:** not found, conflict, timeout, transient rejection, unknown write outcome.
+6. **Choose method names and signatures** that reflect the business operation; only then design the adapter.
 
-Một bảng ánh xạ minh họa:
+An illustrative mapping table:
 
-| Use case | Hợp đồng phù hợp | Điều cần đảm bảo |
+| Use case | Appropriate contract | Guarantees required |
 | --- | --- | --- |
-| Khách xem đơn mới nhất | `OrderHistoryQuery.latestFor(customerId, cursor, limit)` | Chỉ đơn của khách; thứ tự và phân trang ổn định |
-| Kiểm tra và giữ tồn kho | `InventoryReservation.tryReserve(sku, qty, requestId)` | Không giữ vượt tồn; không lặp hiệu ứng |
-| Lấy giỏ đang hoạt động | `ActiveCartStore.load(customerId)` | Có thể rỗng do hết hạn; chính sách lưu bền rõ ràng |
-| Tìm quan hệ rủi ro | `AccountConnectionFinder.pathsFrom(accountId, maxDepth, limit)` | Giới hạn duyệt, lọc quan hệ và phân quyền |
-| Xem lịch sử thiết bị | `DeviceEventHistory.recent(deviceId, before, limit)` | Truy vấn đúng partition/bucket và thứ tự |
+| Customer views latest orders | `OrderHistoryQuery.latestFor(customerId, cursor, limit)` | Only that customer's orders; stable order and pagination |
+| Check and reserve inventory | `InventoryReservation.tryReserve(sku, qty, requestId)` | Never over-reserve; no duplicate side effects |
+| Load active cart | `ActiveCartStore.load(customerId)` | May be empty due to expiration; clear durability policy |
+| Find risk relationships | `AccountConnectionFinder.pathsFrom(accountId, maxDepth, limit)` | Bounded traversal, relationship filtering, and authorization |
+| View device history | `DeviceEventHistory.recent(deviceId, before, limit)` | Query exact partition/bucket and ordering |
 
-**Tên phương thức là một phần của thiết kế.** `tryReserve` gợi ý khả năng thất bại có kiểm soát; `latestFor` gợi ý thứ tự; `pathsFrom` diễn đạt phép duyệt quan hệ. Đây là thông tin nghiệp vụ sẽ mất nếu mọi hành động đều bị gọi là `save` hoặc `findAll`.
+**Method names are part of the design.** `tryReserve` hints at controlled failure; `latestFor` conveys ordering; `pathsFrom` expresses relationship traversal. This business information is lost if every action is called `save` or `findAll`.
 
-## 4. Phân biệt port nghiệp vụ với adapter lưu trữ
+## 4. Distinguishing Business Ports from Storage Adapters
 
-Một bố cục theo kiểu ports and adapters có thể như sau:
+A ports-and-adapters layout may look like this:
 
 ```mermaid
 flowchart TB
@@ -95,33 +95,33 @@ flowchart TB
     UC --> C[ActiveCartStore]
     UC --> G[AccountConnectionFinder]
     H --> M[MongoDB adapter]
-    H --> S[SQL adapter nếu phù hợp]
-    R --> I[Adapter bảo vệ tồn kho]
+    H --> S[SQL adapter if appropriate]
+    R --> I[Inventory-guarding adapter]
     C --> K[Redis adapter]
     G --> N[Neo4j adapter]
     M --> MD[(Document store)]
     S --> RD[(Relational store)]
-    I --> AD[(Nguồn tồn kho có thẩm quyền)]
+    I --> AD[(Authoritative inventory source)]
     K --> KV[(Key-value store)]
     N --> GD[(Graph store)]
 ```
 
-Các interface được đặt gần tầng ứng dụng hoặc domain tùy quy ước thiết kế. Tầng này quy định **cần làm gì**. Adapter là chi tiết triển khai, phụ thuộc driver và hạ tầng; tầng nghiệp vụ không phải import `MongoCollection`, `RedisTemplate`, `CqlSession` hoặc `Driver` của Neo4j.
+Interfaces sit near the application or domain layer depending on design conventions. That layer dictates **what needs to be done**. Adapters are implementation details depending on drivers and infrastructure; the business layer does not need to import `MongoCollection`, `RedisTemplate`, `CqlSession`, or Neo4j's `Driver`.
 
-Ví dụ: cùng một hợp đồng `OrderHistoryQuery` có thể có hai adapter, một dùng MongoDB và một dùng SQL. Điều đó **không có nghĩa** mọi loại kho đều phù hợp để đáp ứng hợp đồng: adapter chỉ được dùng khi có cách triển khai chính xác, hiệu quả và kiểm chứng được.
+For example, the same `OrderHistoryQuery` contract might have two adapters, one using MongoDB and one using SQL. That **does not mean** every kind of store is suited to fulfill the contract: an adapter should only be used when there is a correct, efficient, and verifiable way to implement it.
 
-Lợi ích của ranh giới này là:
+Benefits of this boundary include:
 
-- Thay đổi công nghệ khi yêu cầu phát triển mà hạn chế ảnh hưởng đến use case.
-- Có thể kiểm thử quy tắc nghiệp vụ mà không cần khởi động mọi cơ sở dữ liệu.
-- Đặt các kiểm thử hợp đồng (*contract tests*) chung cho những adapter hứa cùng hành vi.
-- Cho phép một hệ thống có nhiều khả năng lưu trữ, với trách nhiệm và độ mới dữ liệu được giải thích rõ.
+- Changing storage technology as requirements evolve with limited impact on use cases.
+- Testing business rules without starting every database.
+- Writing shared *contract tests* for adapters that promise the same behavior.
+- Allowing a system to combine multiple storage capabilities with clearly explained responsibilities and data freshness.
 
-Ranh giới không miễn trừ việc mô hình nghiệp vụ phải hiểu các giới hạn vận hành: ví dụ, một API không giới hạn kết quả sẽ vẫn là thiết kế tồi ngay cả khi được giấu sau interface đẹp.
+Boundaries do not exempt the business model from understanding operational limits: for instance, an unbounded API remains a poor design even if hidden behind a clean interface.
 
-## 5. Ví dụ Java: interface đi từ ngữ nghĩa nghiệp vụ
+## 5. Java Example: Interfaces Driven by Business Semantics
 
-Giả sử ứng dụng quản lý đơn hàng có các model đơn giản:
+Suppose an order management application has simple models:
 
 ```java
 import java.time.Instant;
@@ -154,15 +154,15 @@ record OrderPage(
 }
 
 interface OrderHistoryQuery {
-    // Hợp đồng: chỉ đơn của khách, mới nhất trước, tối đa 'limit'.
-    // cursor là token do hệ thống cấp, không phải SQL/CQL/Cypher của client.
+    // Contract: customer's orders only, newest first, up to 'limit'.
+    // cursor is a system-issued token, not client-supplied SQL/CQL/Cypher.
     OrderPage latestFor(CustomerId customerId, String cursor, int limit);
 }
 ```
 
-Ở đây, `OrderPage` và `OrderSummary` là **dữ liệu mà màn hình cần**, không phải bản sao một document MongoDB hoặc row Cassandra. `nextCursor` được phát từ hệ thống và cần được kiểm tra/cấp phát theo một quy tắc nhất quán. Nên giới hạn `limit` bằng cấu hình ứng dụng (ví dụ 1–100) và xác thực quyền đọc trước khi gọi repository.
+Here, `OrderPage` and `OrderSummary` represent **the data the screen needs**, not copies of a MongoDB document or Cassandra row. `nextCursor` is issued by the system and must be validated/generated under consistent rules. Enforce upper bounds on `limit` via application configuration (e.g., 1–100) and verify read permissions before calling the repository.
 
-Với nghiệp vụ giữ tồn kho, không dùng `save(Inventory)` vì người gọi có thể đọc một giá trị cũ rồi ghi đè khi có cập nhật cạnh tranh:
+For reserving inventory, do not use `save(Inventory)` because a caller might read a stale value and overwrite concurrent updates:
 
 ```java
 record ReservationId(String value) {}
@@ -174,8 +174,8 @@ record ReservationResult(
 ) {}
 
 interface InventoryReservation {
-    // Một requestId được xử lý lặp phải có kết quả nhất quán.
-    // accepted=true chỉ khi lượng hàng được giữ theo bất biến nghiệp vụ.
+    // Repeated processing of the same requestId must yield a consistent outcome.
+    // accepted=true only when stock is reserved according to business invariants.
     ReservationResult tryReserve(
         String sku,
         int quantity,
@@ -184,13 +184,13 @@ interface InventoryReservation {
 }
 ```
 
-Hợp đồng cần được mô tả thêm trong tài liệu: `quantity` phải dương, `requestId` bắt buộc và duy nhất theo phạm vi đã định, việc ghi đã thành công có bền theo cam kết không, và khi nhận timeout thì client có thể tra cứu kết quả bằng `requestId` như thế nào.
+The contract should be further documented: `quantity` must be positive, `requestId` is mandatory and unique within its defined scope, whether a successful write is durable as promised, and how the client can query the outcome using `requestId` after a timeout.
 
-**Chữ ký Java không tự bảo đảm các thuộc tính đó**. Adapter phải thực hiện đúng bằng cơ chế cập nhật có điều kiện, ràng buộc duy nhất hoặc giao dịch thích hợp; kiểm thử cạnh tranh và retry là bắt buộc.
+**Java signatures alone do not enforce these properties.** The adapter must implement them properly using conditional updates, unique constraints, or appropriate transactions; concurrency and retry testing are mandatory.
 
-### 5.1. Tách command và query khi nhu cầu khác nhau
+### 5.1. Separating Commands and Queries When Needs Differ
 
-Đọc lịch sử đơn hàng và đặt một đơn mới có ràng buộc rất khác nhau. Thay vì một interface lớn với mọi phương thức, có thể chia:
+Reading order history and placing a new order have very different constraints. Instead of one large interface with all methods, split them:
 
 ```java
 record PlaceOrderCommand(
@@ -212,17 +212,17 @@ interface OrderDetailsQuery {
 }
 ```
 
-`OrderPlacement` là khả năng thực hiện hành động có bất biến; `OrderDetailsQuery` là khả năng truy vấn dữ liệu được phép hiển thị. Việc tách này chỉ thực sự hữu ích nếu tránh được interface quá rộng hoặc giúp diễn đạt chính xác hành vi. Không cần tạo hàng chục interface nhỏ cho những thao tác vốn cùng một trách nhiệm rõ ràng.
+`OrderPlacement` represents the capability to perform an action with invariants; `OrderDetailsQuery` represents the capability to query authorized visible data. Splitting is truly helpful only when it avoids bloated interfaces or expresses behavior accurately. Do not create dozens of tiny interfaces for operations sharing one clear responsibility.
 
-## 6. Thiết kế hợp đồng gắn với mô hình truy cập dữ liệu
+## 6. Designing Contracts Aligned with Data Access Models
 
-Mỗi kho dữ liệu có những thao tác thuận lợi, nhưng repository phải được suy ra từ **câu hỏi nghiệp vụ**, rồi kiểm tra xem kho có triển khai phù hợp không.
+Each data store favors certain operations, yet repositories should be derived from **business questions**, then verified to ensure the store can implement them properly.
 
-### 6.1. Document / MongoDB: truy vấn theo trường và hình dạng đối tượng
+### 6.1. Document / MongoDB: Querying by Fields and Object Shape
 
-Trường hợp phù hợp: danh sách đơn hàng theo `customerId` và thời gian; chi tiết một đơn có các dòng hàng cần đọc cùng nhau. Adapter có thể tổ chức dữ liệu đơn thành mỗi document một đơn và chỉ mục ghép hỗ trợ truy vấn lịch sử.
+Fitting use cases: listing orders by `customerId` and time; order details with line items read together. The adapter can organize orders as one document per order with a compound index supporting history queries.
 
-Ví dụ *minh họa truy vấn cho trang đầu*, giả sử mọi đơn có `orderId` kiểu string:
+Example *illustrating the query for the first page*, assuming every order has a string `orderId`:
 
 ```javascript
 db.orders.createIndex({
@@ -237,9 +237,9 @@ db.orders.find(
 ).sort({ createdAt: -1, orderId: -1 }).limit(20);
 ```
 
-Chỉ mục và điều kiện truy vấn phải được kiểm tra bằng `explain` với dữ liệu thực tế. Nếu dùng cursor cho trang sau, điều kiện phải dựa trên cặp khóa sắp xếp `(createdAt, orderId)` và được xử lý nhất quán khi nhiều đơn có cùng `createdAt`.
+Indexes and query predicates must be verified with `explain` against realistic data. If using cursors for subsequent pages, conditions must rest on the sort key pair `(createdAt, orderId)` and handle ties consistently when multiple orders share the same `createdAt`.
 
-Adapter MongoDB có thể sử dụng Java driver với `MongoCollection<Document>`; ví dụ dưới chỉ triển khai thao tác trang đầu để làm rõ vị trí ánh xạ:
+A MongoDB adapter can use the Java driver with `MongoCollection<Document>`; the example below implements only the first-page operation to clarify where mapping lives:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -277,13 +277,13 @@ final class MongoLatestOrders {
 }
 ```
 
-Ví dụ sử dụng lớp adapter này chỉ để minh họa cách cô lập chi tiết BSON, truy vấn và ánh xạ bên trong tầng hạ tầng. Khi triển khai đầy đủ `OrderHistoryQuery`, cần thêm phân trang, xác thực cursor, xử lý lỗi và hợp đồng độ mới dữ liệu. Các trường BSON phải có đúng kiểu như đã quy định khi ghi; nếu không, phép ánh xạ phải kiểm tra và xử lý schema cũ.
+This adapter class only illustrates how to isolate BSON, query, and mapping details inside the infrastructure layer. A full `OrderHistoryQuery` implementation must add pagination, cursor validation, error handling, and data-freshness contracts. BSON fields must match the types written at ingestion; otherwise, mapping must validate and handle legacy schemas.
 
-**Ranh giới chính:** use case không cần biết cấu trúc `Document`; adapter hiểu cách thực hiện truy vấn để bảo đảm dữ liệu đúng, đủ và có thứ tự.
+**Key boundary:** the use case does not need to know the `Document` structure; the adapter knows how to execute the query to ensure accurate, complete, and ordered results.
 
-### 6.2. Key-value / Redis: cache, phiên và TTL là khả năng rõ nghĩa
+### 6.2. Key-Value / Redis: Cache, Sessions, and TTL as Explicit Capabilities
 
-Một interface `ActiveCartStore` biểu diễn giỏ hàng đang hoạt động có thể thiết kế như sau:
+An `ActiveCartStore` interface representing an active shopping cart can be designed as:
 
 ```java
 import java.time.Duration;
@@ -298,16 +298,16 @@ record CartSnapshot(
 interface ActiveCartStore {
     Optional<CartSnapshot> load(CustomerId customerId);
 
-    // Lưu giỏ với thời gian sống do nghiệp vụ cho phép.
+    // Store cart with a business-permitted time-to-live.
     void put(CartSnapshot cart, Duration ttl);
 
     void evict(CustomerId customerId);
 }
 ```
 
-Với Redis, adapter có thể ánh xạ `customerId` thành khóa có namespace, ví dụ `cart:v1:customer-101`, serialize dữ liệu và thiết lập TTL. Một cache miss hoặc hết hạn không nhất thiết là “khách hàng chưa từng có giỏ hàng”; đó là trạng thái **không có bản sao đang hoạt động** theo cam kết của store.
+With Redis, the adapter can map `customerId` to a namespaced key such as `cart:v1:customer-101`, serialize the payload, and set a TTL. A cache miss or expiration does not necessarily mean “the customer has never had a cart”; it represents the state of **no active copy available** per the store's commitment.
 
-Nếu Redis chỉ là **cache** cho dữ liệu bền từ kho khác, nên phân biệt hợp đồng:
+If Redis is solely a **cache** for durable data from another store, separate the contracts:
 
 ```java
 interface ProductCache {
@@ -321,13 +321,13 @@ interface ProductCatalog {
 }
 ```
 
-`ProductCatalog` là khả năng nghiệp vụ trả dữ liệu sản phẩm; `ProductCache` là cơ chế hỗ trợ có thể trượt và cần fallback. Tầng ứng dụng cần xác định dữ liệu giá, tồn kho hoặc quyền hạn có được phép phục vụ từ cache chậm cập nhật hay không. Không thể dùng TTL như lời bảo đảm rằng dữ liệu luôn mới.
+`ProductCatalog` is the business capability returning product data; `ProductCache` is an acceleration mechanism that may miss and needs a fallback. The application layer must determine whether prices, inventory, or permissions may be served from a lagging cache. A TTL cannot serve as a guarantee that data is always fresh.
 
-Điểm cần kiểm chứng với Redis: giá trị hết hạn, eviction khi đầy bộ nhớ, dữ liệu lúc restart, cache stampede, hot key và chính sách đồng bộ với nguồn có thẩm quyền.
+Items to verify with Redis: expired values, memory eviction, behavior on restart, cache stampedes, hot keys, and synchronization policies with the authoritative source.
 
-### 6.3. Wide-column / Cassandra: repository gắn với partition và truy vấn
+### 6.3. Wide-Column / Cassandra: Repositories Tied to Partitions and Queries
 
-Cassandra thường yêu cầu thiết kế bảng theo mẫu truy vấn. Hợp đồng:
+Cassandra typically requires designing tables around query patterns. Contract:
 
 ```java
 record ShipmentEvent(
@@ -338,7 +338,7 @@ record ShipmentEvent(
 ) {}
 
 interface ShipmentEventHistory {
-    // Truy cập theo shipmentId và giới hạn thời gian, có phân trang.
+    // Access by shipmentId and time bound, paginated.
     List<ShipmentEvent> recent(
         String shipmentId,
         Instant beforeExclusive,
@@ -347,7 +347,7 @@ interface ShipmentEventHistory {
 }
 ```
 
-Ví dụ CQL cho một cách lưu theo kiện hàng:
+Example CQL for storing events by shipment:
 
 ```sql
 CREATE TABLE shipment_events_by_shipment (
@@ -362,9 +362,9 @@ CREATE TABLE shipment_events_by_shipment (
 );
 ```
 
-Trong một partition `shipment_id`, các hàng được sắp xếp theo clustering columns. Adapter dùng Java driver và câu lệnh chuẩn bị sẵn (*prepared statement*) để truy cập đúng khóa phân vùng. Khi truy vấn tăng theo thời gian, một kiện hàng có lịch sử rất dài có thể làm partition quá lớn; lúc đó cần đánh giá bucket theo thời gian hoặc phương án tổ chức dữ liệu khác.
+Within a `shipment_id` partition, rows are sorted by clustering columns. The adapter uses the Java driver and *prepared statements* to hit the exact partition key. As events grow over time, a shipment with a very long history can make a partition too large; at that point, evaluate time bucketing or alternative data organization.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT occurred_at, event_id, status
@@ -374,13 +374,13 @@ WHERE shipment_id = ?
 LIMIT ?;
 ```
 
-Câu truy vấn chỉ mô tả trang đầu hoặc một cửa sổ dữ liệu; thực tế cần thiết kế cursor/phân trang nhất quán với thứ tự và cách driver cung cấp paging state. Không đưa thẳng paging state hoặc CQL query do người dùng tự tạo vào public API mà không kiểm soát.
+This query describes only the first page or a single data window; in practice, design cursors/pagination consistent with the sort order and driver paging state. Do not expose raw paging state or user-constructed CQL queries directly in public APIs without controls.
 
-Nếu có use case “tìm mọi sự kiện của tất cả kiện hàng có trạng thái ERROR”, đó là **mẫu truy cập khác**. Không nên thêm `findAllByStatus` vào repository trên rồi mong Cassandra tự tìm nhanh trên toàn bộ partition. Hãy thiết kế bảng/projection cho mẫu truy cập mới, hoặc cân nhắc kho tìm kiếm/phân tích thích hợp nếu yêu cầu cho phép.
+If a use case arises to “find all events across all shipments with status ERROR,” that is a **different access pattern**. Do not add `findAllByStatus` to the repository above and expect Cassandra to search across all partitions quickly. Design a dedicated table/projection for the new access pattern, or consider an appropriate search/analytics store if requirements allow.
 
-### 6.4. Graph / Neo4j: phép duyệt là hành vi, không phải CRUD của nút
+### 6.4. Graph / Neo4j: Traversal Is a Behavior, Not Node CRUD
 
-Khi nghiệp vụ hỏi “từ tài khoản A, tìm chuỗi tài khoản có liên hệ qua thiết bị chung trong tối đa 3 bước”, giao diện hợp lý là phép duyệt được giới hạn:
+When the business asks “from account A, find chains of accounts linked via shared devices within at most 3 hops,” a sensible interface is a bounded traversal:
 
 ```java
 record ConnectionPath(List<String> accountIds) {}
@@ -394,7 +394,7 @@ interface AccountConnectionFinder {
 }
 ```
 
-Adapter Neo4j có thể dùng Cypher, nhưng phải kiểm tra quyền và giới hạn số cạnh duyệt. Ví dụ cố định độ sâu tối đa 3 để minh họa:
+The Neo4j adapter can use Cypher, but it must check permissions and bound the number of traversed edges. An example fixing max depth at 3 for illustration:
 
 ```cypher
 MATCH (start:Account {id: $startId})
@@ -404,63 +404,63 @@ RETURN [node IN nodes(p) | node.id] AS accountIds
 LIMIT $limit
 ```
 
-Không được nội suy tùy ý biểu thức Cypher từ đầu vào người dùng. Các tham số `startId` và `limit` phải được ràng buộc, `limit` được chặn trên. Nếu nghiệp vụ cho chọn độ sâu linh hoạt, adapter cần kiểm soát cú pháp và giới hạn một cách an toàn, đồng thời đo kế hoạch truy vấn.
+Never interpolate arbitrary Cypher expressions from user input. Parameters `startId` and `limit` must be bound, and `limit` capped from above. If the business allows choosing flexible depth, the adapter must safely validate syntax and bounds while measuring query plans.
 
-Các bài toán quan hệ có thể dùng Neo4j khi cần duyệt nhiều bước, nhưng không vì vậy mà mọi phép `findById` đơn giản đều phải chuyển sang graph database. Đối với đồ thị có nút bậc cao, truy vấn số bước nhỏ vẫn có thể mở rộng rất nhiều quan hệ; cần profile truy vấn và giới hạn ngân sách.
+Relationship problems can use Neo4j when multi-hop traversals are needed, but that does not mean every simple `findById` lookup belongs in a graph database. In graphs with high-degree nodes (supernodes), even low-hop queries can expand across huge numbers of edges; profile queries and enforce resource budgets.
 
-## 7. Repository cần nói rõ quyền và trách nhiệm dữ liệu
+## 7. Repositories Must Specify Data Rights and Responsibilities
 
-Một interface có thể bị dùng sai nếu không công bố những điều kiện ngoài kiểu Java. Với mỗi phương thức, tài liệu cần thể hiện:
+An interface can be misused if constraints beyond Java types are left unstated. For each method, documentation should state:
 
-| Thuộc tính hợp đồng | Câu hỏi phải trả lời |
+| Contract property | Question to answer |
 | --- | --- |
-| Identity | Đầu vào định danh cá thể hay một tập? Ai được phép đọc/ghi? |
-| Query shape | Bộ lọc, sort, projection, phân trang và giới hạn nào được bảo đảm? |
-| Missing result | Không tồn tại, hết hạn và chưa đồng bộ được phân biệt như thế nào? |
-| Mutation semantics | Tạo mới, thay thế, append, compare-and-set hay cập nhật từng phần? |
-| Idempotency | Gọi hai lần với cùng mã yêu cầu có gây thêm hiệu ứng không? |
-| Consistency | Đọc sau ghi, concurrent write và replica lag được xử lý ra sao? |
-| Durability | Khi trả thành công, dữ liệu được xác nhận ghi ở mức nào? |
-| Atomic scope | Một khóa, một document, một partition, nhiều bản ghi hay một giao dịch? |
-| Failure | Timeout, kết quả chưa rõ, conflict, unavailable có diễn đạt được không? |
-| Bounds | Có giới hạn số kết quả, thời gian, kích thước, độ sâu duyệt và tải không? |
+| Identity | Does input identify an individual or a set? Who is allowed to read/write? |
+| Query shape | Which filters, sorts, projections, pagination, and limits are guaranteed? |
+| Missing result | How are non-existent, expired, and not-yet-synced states distinguished? |
+| Mutation semantics | Create-only, replace, append, compare-and-set, or partial update? |
+| Idempotency | Does calling twice with the same request ID produce extra side effects? |
+| Consistency | How are read-after-write, concurrent writes, and replica lag handled? |
+| Durability | When success is returned, to what level is the write confirmed? |
+| Atomic scope | One key, one document, one partition, multiple records, or a transaction? |
+| Failure | Can timeouts, unknown outcomes, conflicts, and unavailability be expressed? |
+| Bounds | Are there limits on result count, time, payload size, traversal depth, and load? |
 
-Phân quyền thường nằm ở biên ứng dụng hoặc domain service, nhưng repository tuyệt đối không được trở thành đường đi bỏ qua kiểm soát dữ liệu. Ví dụ, thay vì `findById(orderId)` rồi quên kiểm tra chủ sở hữu, có thể dùng `findVisibleOrder(orderId, requestingCustomer)` và buộc điều kiện sở hữu được kiểm tra ở một ranh giới đáng tin cậy. Với quyền phức tạp, cần phối hợp chính sách ứng dụng và lọc dữ liệu tại nguồn; tên phương thức không thay thế kiểm tra thực tế.
+Authorization typically lives at the application boundary or domain service, yet a repository must never become a bypass around data access controls. For example, instead of `findById(orderId)` and forgetting ownership checks, use `findVisibleOrder(orderId, requestingCustomer)` and enforce ownership at a trusted boundary. Complex permissions require coordinating application policy with source-level filtering; method names alone do not replace real checks.
 
-## 8. Tránh rò rỉ chi tiết hạ tầng ra tầng nghiệp vụ
+## 8. Avoiding Leaking Infrastructure Details to the Business Layer
 
-Dấu hiệu trừu tượng hóa chưa tốt:
+Signs of poor abstraction:
 
 ```java
-// Ví dụ nên tránh tại tầng ứng dụng:
+// Examples to avoid in the application layer:
 MongoCollection<Document> getOrderCollection();
 Object runRawCql(String query);
 String executeCypher(String cypher);
 void setRedisKey(String key, String payload);
 ```
 
-Khi use case gọi những API này, nó phải tự quyết định cấu trúc document, cách đặt key, CQL/Cypher, TTL, paging, retry và quyền truy cập. Khi thay đổi kho, gần như toàn bộ mã nghiệp vụ có thể phải thay.
+When use cases call these APIs, they must decide document shapes, key naming, CQL/Cypher syntax, TTLs, paging, retries, and access rules themselves. Changing stores could force nearly all business code to change.
 
-Một adapter hợp lý thực hiện các công việc cụ thể:
+A well-designed adapter performs concrete tasks:
 
-1. **Dịch yêu cầu** từ value objects và DTO nghiệp vụ thành thao tác driver.
-2. **Ánh xạ dữ liệu** từ BSON/Redis payload/CQL row/graph record sang kiểu Java của hợp đồng.
-3. **Bảo vệ giới hạn**: số kết quả, kích thước payload, cursor, deadline và concurrency.
-4. **Xử lý ngoại lệ**: chuyển lỗi kỹ thuật thành lỗi có ý nghĩa để use case quyết định retry/hiển thị.
-5. **Gắn quan sát**: metric, trace và log có phân loại thao tác, kết quả, mức trễ và mã lỗi.
+1. **Translates requests** from business value objects and DTOs into driver operations.
+2. **Maps data** from BSON/Redis payloads/CQL rows/graph records into contract Java types.
+3. **Enforces bounds**: result count, payload size, cursors, deadlines, and concurrency.
+4. **Handles exceptions**: translates technical errors into meaningful failures so use cases can decide on retries/display.
+5. **Attaches observability**: metrics, traces, and logs categorized by operation, outcome, latency, and error code.
 
-Điều này không yêu cầu giấu mọi tính chất công nghệ. Nếu nghiệp vụ thực sự cần **đọc dữ liệu có thể cũ trong 5 giây**, hợp đồng có thể có tên thể hiện điều đó, ví dụ `ProductSearchProjection`; nhưng không nên trả một tùy chọn driver thô như `ReadPreference` ra API nghiệp vụ nếu chính sách đọc đã được xác định bởi use case.
+This does not require hiding every technological property. If the business genuinely needs **reads that may be up to 5 seconds stale**, the contract can reflect that in its name, such as `ProductSearchProjection`; however, avoid exposing raw driver options like `ReadPreference` on business APIs when the read policy is already determined by the use case.
 
-## 9. Nhiều nguồn dữ liệu: xác định nơi có thẩm quyền và mức đồng bộ
+## 9. Multiple Data Sources: Defining Authority and Synchronization
 
-Một ứng dụng có thể dùng nhiều kho vì mỗi kho phục vụ một khả năng khác nhau. Tuy nhiên, cùng một giá trị nghiệp vụ không nên có nhiều “nguồn sự thật” mà không có quy tắc rõ ràng.
+An application may use multiple stores because each serves a distinct capability. Still, a single business value should not have multiple “sources of truth” without explicit rules.
 
-Ví dụ: đơn hàng được ghi ở nguồn có thẩm quyền, Redis chỉ giữ bản sao đọc nhanh và Neo4j có một projection các quan hệ phục vụ phân tích.
+For example: orders are written to the authoritative source, Redis holds a fast-read copy, and Neo4j maintains a relationship projection for analysis.
 
 ```mermaid
 flowchart LR
     C[Checkout use case] --> P[OrderPlacement port]
-    P --> A[(Kho đơn có thẩm quyền)]
+    P --> A[(Authoritative order store)]
     A --> O[Transactional outbox / event publishing]
     O --> E[Event consumer]
     E --> R[(Redis cache / read model)]
@@ -470,68 +470,68 @@ flowchart LR
     V --> G
 ```
 
-Đây là **một phương án kiến trúc**, không phải mẫu bắt buộc cho mọi ứng dụng. Có trường hợp một kho đáp ứng đủ các mẫu truy cập; việc thêm kho thứ hai chỉ tăng chi phí đồng bộ, sao lưu, bảo mật và phục hồi.
+This is **one architectural option**, not a mandatory pattern for every application. In some cases a single store satisfies all access patterns; adding a second store only increases synchronization, backup, security, and recovery overhead.
 
-Khi có bản sao/projection, cần xác định:
+When replicas/projections exist, determine:
 
-- **Ai là nguồn có thẩm quyền?** Khi dữ liệu lệch nhau, nguồn nào quyết định trạng thái đúng?
-- **Làm sao truyền thay đổi?** Sự kiện từ đâu, đảm bảo phát ra thế nào, có thể đến trễ hoặc đến lặp không?
-- **Độ mới được phép là bao lâu?** Luồng nào chấp nhận dữ liệu cuối cùng sẽ đồng bộ, luồng nào phải đọc trực tiếp từ nguồn ghi?
-- **Khi đồng bộ thất bại?** Có retry, dead-letter, cảnh báo, replay và rebuild projection không?
-- **Khi thay đổi schema?** Phiên bản sự kiện và backfill có được quản lý không?
+- **Who is the authoritative source?** When data diverges, which store dictates the true state?
+- **How are changes propagated?** Where do events originate, how is emission guaranteed, and can they arrive late or duplicated?
+- **What staleness is acceptable?** Which flows tolerate eventual consistency, and which must read directly from the write source?
+- **When synchronization fails?** Are there retries, dead-letter queues, alerts, replay, and projection rebuilds?
+- **When schemas change?** Are event versions and backfills managed?
 
-Nếu cùng một transaction của nguồn có thẩm quyền cần ghi dữ liệu và công bố sự kiện, cách **transactional outbox** thường đáng khảo sát: lưu thay đổi nghiệp vụ và bản ghi outbox trong cùng một giao dịch của nguồn hỗ trợ giao dịch, rồi chuyển giao sự kiện bất đồng bộ. Việc này giảm nguy cơ “ghi dữ liệu thành công nhưng mất sự kiện” so với hai lệnh độc lập. Tuy nhiên, consumer vẫn phải chịu được sự kiện trùng hoặc gửi lại; hệ thống không tự có giao dịch nguyên tử xuyên MongoDB, Redis, Cassandra, Neo4j chỉ vì thêm outbox.
+If an authoritative source transaction needs to write data and publish an event together, the **transactional outbox** pattern is often worth considering: save business changes and an outbox record within the same transaction of a transaction-capable source, then deliver events asynchronously. This reduces the risk of “write succeeded but event lost” compared to two independent calls. Nevertheless, consumers must still tolerate duplicate or redelivered events; adding an outbox does not magically create atomic transactions across MongoDB, Redis, Cassandra, and Neo4j.
 
-### 9.1. CQRS là lựa chọn kiến trúc, không phải điều kiện để dùng repository
+### 9.1. CQRS Is an Architectural Choice, Not a Prerequisite for Repositories
 
-Có thể dùng một mô hình đọc riêng để tối ưu `latestFor` trong khi mô hình ghi bảo vệ bất biến nghiệp vụ. Đó là một dạng tách luồng đọc/ghi (*CQRS*). Nhưng nếu cùng một model và cùng một kho đã đáp ứng nhu cầu, không cần dựng pipeline chỉ để “đúng mẫu kiến trúc”.
+You can use a dedicated read model to optimize `latestFor` while the write model protects business invariants. That is a form of separating reads and writes (*CQRS*). Yet if one model and one store already meet requirements, do not build a pipeline merely to follow an “architectural pattern.”
 
-Quyết định tách đọc/ghi nên dựa trên bằng chứng: truy vấn đọc phức tạp, tải đọc lớn, yêu cầu chỉ mục khác hẳn ghi hoặc khả năng chấp nhận độ trễ đồng bộ.
+Deciding to split reads and writes should be evidence-based: complex read queries, heavy read traffic, vastly different indexing needs from writes, or tolerance for sync lag.
 
-## 10. Transaction, nhất quán và lỗi thuộc về hợp đồng
+## 10. Transactions, Consistency, and Errors Belong to the Contract
 
-Chọn repository theo khả năng không dừng ở đặt tên phương thức. Người sử dụng cần hiểu thao tác hứa gì khi có lỗi.
+Capability-based repositories go beyond naming methods. Callers need to understand what an operation promises when failures occur.
 
-### 10.1. Phạm vi nguyên tử
+### 10.1. Atomicity Scope
 
-- **Một document** ở MongoDB, **một thao tác trên key** ở Redis, **một cập nhật theo mô hình Cassandra** hay **một transaction** ở Neo4j có các phạm vi bảo đảm khác nhau theo thao tác và cấu hình.
-- Một use case như “đặt hàng + trừ tồn + thanh toán” đi qua nhiều dịch vụ không thể suy ra có giao dịch nguyên tử chỉ từ việc mỗi repository có `save()`.
-- Nếu bắt buộc bảo vệ bất biến xuyên nhiều thực thể, chọn nguồn có thẩm quyền và chiến lược phù hợp: giao dịch tại một kho, cập nhật có điều kiện, reservation, hoặc phối hợp bất đồng bộ với bù trừ nơi nghiệp vụ cho phép.
+- **One document** in MongoDB, **one key operation** in Redis, **one update under Cassandra's model**, or **one transaction** in Neo4j each carry different guarantees depending on the operation and configuration.
+- A use case such as “place order + deduct stock + charge payment” spanning multiple services cannot infer an atomic transaction simply because every repository has `save()`.
+- If invariants must be protected across multiple entities, choose an authoritative source and suitable strategy: single-store transaction, conditional update, reservation, or asynchronous coordination with compensation where the business permits.
 
-Repository nên **không** tự hứa “giao dịch toàn hệ thống” nếu không thể kiểm chứng. Các điều kiện phải nằm trong hợp đồng hoặc trong use case phối hợp nhiều port.
+Repositories should **not** promise “system-wide transactions” if they cannot be verified. Preconditions belong in the contract or in the use case coordinating multiple ports.
 
-### 10.2. Timeout không đồng nghĩa thao tác chưa thực hiện
+### 10.2. Timeouts Do Not Mean an Operation Was Not Executed
 
-Ví dụ client Java gọi `tryReserve` và nhận timeout sau 2 giây. Có ba khả năng: lệnh chưa tới server; server đã từ chối; server đã giữ hàng nhưng phản hồi thất lạc.
+Suppose a Java client calls `tryReserve` and times out after 2 seconds. Three possibilities exist: the command never reached the server; the server rejected it; or the server reserved the stock but the response was lost.
 
-Hành vi phù hợp có thể là:
+Appropriate behavior may include:
 
-1. Tạo `requestId` duy nhất từ đầu.
-2. Ghi và tra cứu kết quả theo `requestId` ở nguồn có thẩm quyền.
-3. Nếu phản hồi bị mất, truy vấn lại trạng thái yêu cầu trước khi quyết định gửi lệnh gây tác dụng phụ.
-4. Chỉ retry theo chính sách phù hợp với tính lặp an toàn và giới hạn số lần thử.
+1. Generate a unique `requestId` up front.
+2. Persist and look up the outcome by `requestId` at the authoritative source.
+3. If the response is lost, query the request status before deciding whether to send another side-effecting command.
+4. Retry only under a policy aligned with safe repeatability and attempt limits.
 
-Nếu contract không quy định trạng thái chưa rõ, tầng ứng dụng có thể trả “thất bại” trong khi hàng đã được giữ, hoặc tự thực hiện một lần giữ mới. Đây là lỗi nghiệp vụ, không chỉ lỗi kết nối.
+If the contract leaves unknown states undefined, the application layer might return “failed” even though stock was reserved, or trigger a duplicate reservation. That is a business bug, not merely a connection error.
 
-### 10.3. Phân loại lỗi ở biên adapter
+### 10.3. Error Classification at the Adapter Boundary
 
-Một tập kết quả/ngoại lệ minh họa:
+An illustrative set of outcomes/exceptions:
 
-| Trạng thái | Ý nghĩa nghiệp vụ | Hành vi thường thấy |
+| State | Business meaning | Typical behavior |
 | --- | --- | --- |
-| `NotFound` | Không có dữ liệu theo điều kiện đã định | Trả rỗng/404 phù hợp với use case |
-| `Conflict` | Yêu cầu không còn hợp lệ với phiên bản/trạng thái hiện tại | Đọc lại, thông báo xung đột, thử lại có điều kiện |
-| `Unavailable` | Dịch vụ lưu trữ đang tạm không đáp ứng | Thử lại có giới hạn, circuit breaker hoặc trả lỗi tạm thời |
-| `UnknownWriteOutcome` | Không xác nhận được thao tác đã commit hay chưa | Tra cứu theo idempotency key; tránh retry mù |
-| `DataCorruptionOrMappingError` | Dữ liệu lưu không khớp schema/hợp đồng | Cảnh báo và xử lý có kiểm soát; không coi là không tìm thấy |
+| `NotFound` | No data matches the specified condition | Return empty/404 appropriate to the use case |
+| `Conflict` | Request is no longer valid against current version/state | Re-read, notify conflict, or conditionally retry |
+| `Unavailable` | Storage service temporarily unresponsive | Bounded retry, circuit breaker, or temporary error |
+| `UnknownWriteOutcome` | Cannot confirm whether the operation committed | Look up by idempotency key; avoid blind retries |
+| `DataCorruptionOrMappingError` | Stored data violates schema/contract | Alert and handle carefully; do not treat as not found |
 
-Không nên dịch **mọi** exception thành `Optional.empty()`; làm vậy sẽ biến mất kết nối thành “không có đơn hàng” và gây dữ liệu hiển thị sai. Ngược lại, không nên để tầng ứng dụng phân nhánh theo hàng chục loại exception riêng của MongoDB/Redis/Cassandra/Neo4j nếu các loại lỗi đó cùng một ý nghĩa với use case.
+Do not translate **every** exception into `Optional.empty()`; doing so turns a dropped connection into “no order exists” and displays incorrect information. Conversely, do not force the application layer to branch across dozens of MongoDB/Redis/Cassandra/Neo4j-specific exceptions when they share the same meaning for the use case.
 
-## 11. Tránh interface phình to và abstraction sai
+## 11. Avoiding Bloated Interfaces and Wrong Abstractions
 
-Hai thái cực thường gặp:
+Two common extremes:
 
-**Interface quá rộng:**
+**Overly broad interface:**
 
 ```java
 interface UniversalStore<T, ID> {
@@ -547,9 +547,9 @@ interface UniversalStore<T, ID> {
 }
 ```
 
-Chỉ một số kho có thể triển khai hợp lý một số phương thức; những adapter khác phải ném `UnsupportedOperationException` hoặc lén quét toàn bộ dữ liệu. Đây là dấu hiệu hợp đồng đang mô tả một tập chức năng tưởng tượng, không phải một khả năng nghiệp vụ nhất quán.
+Only some stores can meaningfully implement some of these methods; other adapters must throw `UnsupportedOperationException` or secretly perform full scans. This signals the contract describes an imaginary feature set rather than a cohesive business capability.
 
-**Interface quá vụn:**
+**Overly fragmented interfaces:**
 
 ```java
 interface FindOrderById { /* ... */ }
@@ -558,75 +558,75 @@ interface CountOrdersByCustomer { /* ... */ }
 interface FindOrderByStatus { /* ... */ }
 ```
 
-Chia nhỏ từng câu lệnh SQL/CQL có thể tạo rất nhiều interface mà không giúp mô hình nghiệp vụ rõ hơn. Hãy nhóm những thao tác phục vụ **cùng một trách nhiệm và cùng một ranh giới nhất quán**, rồi tách khi có lý do thật sự như tốc độ phát triển, kiểm thử, quyền hạn hoặc triển khai khác nhau.
+Splitting every SQL/CQL statement can produce countless interfaces without clarifying the business model. Group operations serving **the same responsibility and the same consistency boundary**, and split only when real reasons exist—such as pace of change, testing, permissions, or distinct implementations.
 
-Một cách kiểm tra nhanh: “Nếu thay đổi nơi lưu trữ nhưng không đổi hành vi nghiệp vụ, tôi có phải sửa use case không?” Nếu câu trả lời là có vì use case phải biết key, query syntax, cursor thô hoặc exception driver, ranh giới có thể đang bị rò rỉ.
+A quick sanity check: “If I change the storage location without changing business behavior, do I have to modify the use case?” If the answer is yes because the use case knows keys, query syntax, raw cursors, or driver exceptions, the boundary may be leaking.
 
-## 12. Kiểm thử repository theo hợp đồng, không chỉ mock
+## 12. Testing Repositories by Contract, Not Just Mocks
 
-Mock giúp kiểm thử quy tắc application service, nhưng không chứng minh adapter thực sự đảm bảo nguyên tử, chỉ mục, TTL, đồng bộ hay cách phân trang. Nên kết hợp hai lớp kiểm thử:
+Mocks help test application service rules, but they do not prove that an adapter genuinely enforces atomicity, indexes, TTLs, synchronization, or pagination. Combine two layers of testing:
 
-1. **Unit test/use case test:** thay port bằng fake để kiểm tra luồng nghiệp vụ, trường hợp thiếu dữ liệu, xung đột và quyết định hiển thị.
-2. **Contract/integration test:** chạy adapter với kho phù hợp hoặc môi trường kiểm thử đại diện; xác nhận hành vi quan sát được của port. Đối với concurrency, retry và tính nhất quán, cần phép thử có cạnh tranh thật.
+1. **Unit / use case tests:** replace ports with fakes to verify business flows, missing-data cases, conflicts, and display decisions.
+2. **Contract / integration tests:** run adapters against an actual store or representative test environment; verify observable port behavior. For concurrency, retries, and consistency, run real contention tests.
 
-Ví dụ bộ tình huống cho `InventoryReservation`:
+Example scenario suite for `InventoryReservation`:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Còn 5 sản phẩm, giữ 2 | Thành công; lượng còn lại đúng |
-| Còn 1 sản phẩm, giữ 2 | Từ chối; không ghi một phần làm âm tồn |
-| Hai yêu cầu khác nhau cùng giữ 4 khi chỉ còn 5 | Không thể cùng thành công nếu bất biến cấm vượt tồn |
-| Gửi lại cùng `requestId` | Không tạo một reservation mới hay trừ tồn lần thứ hai |
-| Timeout sau khi commit | Có thể xác định trạng thái bằng mã yêu cầu hoặc quy trình đối soát |
-| Khởi động lại thành viên trong lúc ghi | Hành vi phù hợp với cam kết độ bền và trạng thái lỗi |
+| 5 items in stock, reserve 2 | Succeeds; remaining quantity is accurate |
+| 1 item in stock, reserve 2 | Rejected; no partial write leaving negative stock |
+| Two distinct requests concurrently reserve 4 when only 5 remain | Both cannot succeed if invariants forbid over-reserving |
+| Resend the same `requestId` | Does not create a new reservation or deduct stock a second time |
+| Timeout after commit | Status can be determined via request ID or reconciliation process |
+| Member restart during write | Behavior matches durability commitments and error states |
 
-Đối với `OrderHistoryQuery`, bộ test cần xem thứ tự giảm dần, phân trang khi có cùng timestamp, lọc quyền sở hữu, giới hạn kết quả, dữ liệu đến trong lúc phân trang, và cách cursor hết hạn hoặc không hợp lệ.
+For `OrderHistoryQuery`, test suites should check descending order, pagination with identical timestamps, ownership filtering, result limits, new items arriving mid-pagination, and expired or invalid cursors.
 
-Đối với `AccountConnectionFinder`, kiểm thử đường đi đúng, node nhiều cạnh, vòng lặp, độ sâu lớn nhất, số kết quả, truy cập trái quyền và timeout. Một adapter vượt bài test đồ thị nhỏ chưa đủ cho tải thật: cần benchmark với phân bố quan hệ đại diện.
+For `AccountConnectionFinder`, test valid paths, high-degree nodes, cycles, maximum depth, result counts, unauthorized access, and timeouts. An adapter passing tiny graph tests is not enough for production load: benchmark with representative relationship distributions.
 
-**Contract test không có nghĩa mọi adapter phải cho cùng số millisecond**. Nó xác nhận cùng ý nghĩa nghiệp vụ; hiệu năng và khả năng mở rộng cần tiêu chí đo riêng cho từng phương án.
+**Contract tests do not mean every adapter must finish in the same number of milliseconds.** They verify shared business semantics; performance and scalability need separate criteria per implementation.
 
-## 13. Đánh giá hiệu năng và quan sát theo use case
+## 13. Evaluating Performance and Observability by Use Case
 
-Khi các repository có tên nghiệp vụ, việc đo lường cũng rõ ràng hơn. Thay vì chỉ giám sát “database query latency”, có thể ghi:
+When repositories have business names, measurement becomes clearer too. Instead of only monitoring “database query latency,” you can track:
 
-- `OrderHistoryQuery.latestFor`: p50/p95/p99, số trang, số dòng đọc, tình trạng sử dụng chỉ mục.
-- `InventoryReservation.tryReserve`: tỷ lệ thành công, xung đột, retry, kết quả không xác định, số lần vi phạm bất biến (mục tiêu bằng 0).
-- `ActiveCartStore.load`: cache hit/miss, TTL, độ trễ, mất kết nối.
-- `ShipmentEventHistory.recent`: partition được truy cập, kích thước dữ liệu và chi phí lấy trang tiếp.
-- `AccountConnectionFinder.findPaths`: độ sâu, số nút/cạnh được duyệt, mức phân nhánh và phân vị độ trễ.
+- `OrderHistoryQuery.latestFor`: p50/p95/p99, page counts, rows read, index usage status.
+- `InventoryReservation.tryReserve`: success rate, conflicts, retries, unknown outcomes, invariant violations (target: 0).
+- `ActiveCartStore.load`: cache hits/misses, TTLs, latency, disconnections.
+- `ShipmentEventHistory.recent`: accessed partitions, data sizes, cost of fetching next pages.
+- `AccountConnectionFinder.findPaths`: depth, nodes/edges traversed, branching factor, latency percentiles.
 
-Một trace có thể nối `HTTP request → use case → repository port → adapter → driver`. Log không nên ghi nội dung dữ liệu nhạy cảm, toàn bộ query có bí mật hoặc thông tin nhận dạng khi không cần thiết. Trường metric nên có số chiều hợp lý; không gắn từng `customerId` hoặc `orderId` vào nhãn metric làm nổ cardinality.
+A trace can link `HTTP request → use case → repository port → adapter → driver`. Logs should not record sensitive payloads, full queries containing secrets, or unnecessary identifying data. Metric labels should keep reasonable cardinality; never attach individual `customerId` or `orderId` values to metric tags and explode cardinality.
 
-Đánh giá chỉ có ý nghĩa khi dùng dataset và workload tương ứng nghiệp vụ: cache miss, khách có lịch sử cực dài, hot partition, nút đồ thị nhiều cạnh, sự cố replica, retry và dữ liệu mới cập nhật. Kết quả benchmark của một thao tác `findById` đơn giản không được dùng để kết luận toàn bộ hệ thống đáp ứng yêu cầu.
+Benchmarks are meaningful only with business-representative datasets and workloads: cache misses, customers with huge histories, hot partitions, high-degree graph nodes, replica failures, retries, and freshly updated data. Benchmark results of a simple `findById` call must never be used to conclude the entire system meets requirements.
 
-## 14. Lộ trình chuyển từ repository CRUD đang có
+## 14. Migration Path from Existing CRUD Repositories
 
-Không cần viết lại toàn bộ tầng persistence trong một lần. Có thể cải tiến theo từng use case quan trọng:
+There is no need to rewrite the entire persistence layer at once. You can evolve incrementally by critical use case:
 
-1. **Thống kê cách sử dụng hiện tại:** tìm các nơi gọi `findAll`, `save` và những truy vấn đặc biệt; đối chiếu với hành động nghiệp vụ.
-2. **Chọn đường truy cập rủi ro cao:** ví dụ cập nhật tồn kho cạnh tranh, lịch sử đơn hàng phân trang, cache của dữ liệu nhạy cảm.
-3. **Định nghĩa port theo khả năng:** mô tả đầu vào/đầu ra, bất biến, mức nhất quán, timeout và quyền truy cập.
-4. **Viết adapter bọc cơ chế cũ nếu đáp ứng được:** chuyển use case sang port mà không cần thay kho ngay.
-5. **Thêm contract tests và đo tải:** kiểm tra tính đúng đắn, khả năng retry, độ trễ và dữ liệu lớn.
-6. **Loại đường truy cập thô đã thay thế:** khi tất cả caller liên quan đã dùng port mới, gỡ phương thức chung đang khuyến khích cách truy vấn sai.
+1. **Inventory current usage:** find all calls to `findAll`, `save`, and special queries; map them to business actions.
+2. **Pick high-risk access paths:** such as concurrent inventory updates, paginated order history, or caches of sensitive data.
+3. **Define capability-based ports:** describe inputs/outputs, invariants, consistency level, timeouts, and access rights.
+4. **Write adapters wrapping old mechanisms if sufficient:** move use cases onto ports without needing to swap stores immediately.
+5. **Add contract tests and load measurements:** verify correctness, retry safety, latency, and large datasets.
+6. **Remove replaced raw access paths:** once all relevant callers use the new port, remove generic methods that encourage bad query patterns.
 
-Trong quá trình chuyển đổi, hai đường ghi cũ/mới cùng tồn tại có thể dẫn tới cập nhật không nhất quán. Cần kiểm soát thời điểm đổi luồng, xác định nguồn có thẩm quyền và tránh để một use case vô tình ghi hai nơi.
+During transition, coexisting old and new write paths can cause inconsistent updates. Control the cutover timing, establish the authoritative source, and prevent a use case from accidentally writing to two places.
 
-### Ví dụ trước và sau
+### Before and After Example
 
-**Trước** — use case phải biết cách lấy tất cả đơn rồi lọc trong bộ nhớ:
+**Before** — the use case knows how to fetch all orders and filter in memory:
 
 ```java
 List<Order> orders = genericRepository.findAll();
 List<Order> mine = orders.stream()
     .filter(o -> o.customerId().equals(customerId))
-    .sorted(/* sắp xếp theo ngày tạo */)
+    .sorted(/* sort by created date */)
     .limit(20)
     .toList();
 ```
 
-**Sau** — use case yêu cầu đúng mẫu truy cập và adapter lo truy vấn có giới hạn tại nguồn:
+**After** — the use case asks for the exact access pattern and the adapter performs bounded querying at the source:
 
 ```java
 OrderPage page = orderHistoryQuery.latestFor(
@@ -636,38 +636,38 @@ OrderPage page = orderHistoryQuery.latestFor(
 );
 ```
 
-Ví dụ trước còn có thể làm lộ dữ liệu giữa khách hàng nếu có nhầm lẫn phân quyền; ví dụ sau chỉ thực sự an toàn khi caller đã được xác thực và adapter thực hiện đúng kiểm tra chủ sở hữu/hợp đồng truy cập. Interface là công cụ giúp đặt ranh giới, không thay thế cơ chế bảo vệ dữ liệu.
+The “before” example could also leak data across customers if authorization mistakes occur; the “after” example is only truly safe when the caller is authenticated and the adapter enforces ownership/access contracts properly. Interfaces help establish boundaries, not replace data protection mechanisms.
 
-## 15. Bài thực hành thiết kế
+## 15. Design Practice Exercise
 
-Một ứng dụng Java quản lý khóa học có bốn chức năng:
+A Java course-management application has four features:
 
-1. Sinh viên xem **20 bài học đã hoàn thành gần nhất**.
-2. Hệ thống ghi nhận **một lần hoàn thành duy nhất cho mỗi học viên/bài học**, kể cả khi thiết bị gửi lại sự kiện.
-3. Trang chủ hiển thị **danh sách gợi ý tạm thời** và chấp nhận dữ liệu cũ trong tối đa 2 phút.
-4. Tìm **chuỗi môn học tiên quyết** trong tối đa 5 bước, có thể có nhiều nhánh.
+1. Students view their **20 most recently completed lessons**.
+2. The system records **a single completion per student/lesson**, even if the device resends the event.
+3. The home page displays a **temporary recommendation list** and tolerates data up to 2 minutes stale.
+4. Find **prerequisite course chains** up to 5 hops deep, possibly with multiple branches.
 
-Hãy thực hiện:
+Carry out the following:
 
-- Viết một interface Java cho từng khả năng hoặc nhóm khả năng có trách nhiệm thống nhất. Tên phương thức phải mô tả đầu vào, kết quả và ý nghĩa nghiệp vụ.
-- Với từng interface, nêu ranh giới nguyên tử, yêu cầu idempotency, độ mới, phân trang/độ sâu và lỗi có thể xảy ra.
-- Chọn ứng viên MongoDB, Redis, Cassandra, Neo4j hoặc một kho quan hệ; giải thích bằng cách truy cập dữ liệu và bất biến, không chỉ bằng tên sản phẩm.
-- Viết hai tình huống contract test cho hành vi đúng, một tình huống cạnh tranh hoặc retry, một tình huống hiệu năng với dữ liệu cực trị.
-- Nếu dùng nhiều kho, xác định nguồn dữ liệu có thẩm quyền, projection/cache, cách cập nhật và cách khôi phục.
+- Write a Java interface for each capability or cohesive group of capabilities. Method names must describe inputs, outputs, and business meaning.
+- For each interface, state the atomic boundary, idempotency requirements, freshness, pagination/depth bounds, and possible errors.
+- Select candidates among MongoDB, Redis, Cassandra, Neo4j, or a relational store; justify choices via data access patterns and invariants, not just product names.
+- Write two contract test cases for expected behavior, one concurrency or retry case, and one performance case with extreme data.
+- If using multiple stores, identify the authoritative data source, projections/caches, update mechanisms, and recovery paths.
 
-**Gợi ý tự đánh giá:** thao tác “hoàn thành bài học” cần một cơ chế tránh tạo hiệu ứng trùng, không thể được chứng minh chỉ bằng `save(Progress)`; danh sách gợi ý có thể cache nếu việc cũ 2 phút được phép; chuỗi tiên quyết là phép duyệt cần giới hạn, có thể đánh giá graph store; lịch sử hoàn thành cần được thiết kế theo khóa học viên và thứ tự thời gian.
+**Self-assessment hints:** the “complete lesson” action requires a mechanism preventing duplicate effects, which cannot be proven with `save(Progress)` alone; recommendation lists can be cached if 2-minute staleness is allowed; prerequisite chains are bounded traversals suited to evaluating a graph store; completion history should be designed around student keys and chronological order.
 
-## 16. Checklist trước khi chốt một repository
+## 16. Checklist Before Finalizing a Repository
 
-| Câu hỏi kiểm tra | Dấu hiệu đạt |
+| Check question | Sign of readiness |
 | --- | --- |
-| Phương thức có tên theo hành động nghiệp vụ? | Người đọc biết dùng để làm gì, không cần biết kho dữ liệu |
-| Kết quả có đúng hình dạng use case cần? | DTO/value object rõ nghĩa, tránh trả đối tượng driver |
-| Có giới hạn truy vấn? | Limit, cursor, time range hoặc max depth rõ ràng |
-| Có hợp đồng đúng đắn? | Bất biến, idempotency, quyền truy cập và độ mới được xác định |
-| Có lỗi phân loại rõ? | Missing, conflict, unavailable, unknown outcome được xử lý |
-| Adapter dùng đúng khả năng kho? | MongoDB index, Redis key/TTL, Cassandra partition, Neo4j traversal được chứng minh |
-| Có test và số đo? | Contract tests, concurrency, retry, benchmark theo tải thực tế |
-| Nếu nhiều kho thì đã rõ nguồn có thẩm quyền? | Có quy trình đồng bộ, xử lý trùng, replay và khôi phục |
+| Are methods named after business actions? | Readers understand what they do without knowing the datastore |
+| Do results match the shape needed by the use case? | Clear DTOs/value objects, avoiding returning driver objects |
+| Are queries bounded? | Explicit limit, cursor, time range, or max depth |
+| Is there a correctness contract? | Invariants, idempotency, access rights, and freshness are defined |
+| Are errors clearly classified? | Missing, conflict, unavailable, and unknown outcome are handled |
+| Does the adapter use store capabilities properly? | MongoDB indexes, Redis keys/TTLs, Cassandra partitions, Neo4j traversals are verified |
+| Are there tests and measurements? | Contract tests, concurrency, retries, and realistic workload benchmarks |
+| If multiple stores, is the authoritative source clear? | Defined sync workflow, duplicate handling, replay, and recovery |
 
-Repository không bắt buộc phải là một interface cho mỗi bảng/collection, cũng không phải một lớp bao trùm mọi tính năng của một database. **Ranh giới hữu ích là nhóm khả năng nghiệp vụ có cùng cam kết**. Khi interface thể hiện rõ việc đọc gì, ghi gì và điều gì phải đúng, ứng dụng Java có thể khai thác điểm mạnh của MongoDB, Redis, Cassandra hoặc Neo4j mà vẫn giữ cấu trúc mã dễ hiểu và có thể kiểm chứng.
+A repository does not have to be one interface per table/collection, nor a wrapper over every database feature. **A useful boundary is a cohesive group of business capabilities sharing the same commitments.** When interfaces clearly express what is read, what is written, and what must remain true, a Java application can leverage the strengths of MongoDB, Redis, Cassandra, or Neo4j while keeping its codebase understandable and verifiable.

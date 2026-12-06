@@ -1,17 +1,17 @@
-# Hàm cửa sổ, xếp hạng và tổng hợp theo nhóm cửa sổ trong HQL
+# Window Functions, Ranking, and Windowed Aggregation in HQL
 
-## 1. Bài toán: tính toán trên nhóm dữ liệu nhưng vẫn giữ từng hàng
+## 1. Problem Statement: Computing Over Row Groups While Keeping Each Row
 
-Một hệ thống bán hàng cần trả lời những câu hỏi như:
+An order-management system needs to answer questions like:
 
-- Mỗi đơn hàng đứng thứ mấy theo tổng tiền trong các đơn của cùng một khách?
-- Hai đơn có cùng tổng tiền có cùng hạng hay không?
-- Tổng tiền tích lũy của một khách thay đổi như thế nào sau từng đơn?
-- Trung bình ba đơn gần nhất của mỗi khách là bao nhiêu?
-- Đơn hiện tại chênh lệch bao nhiêu so với đơn trước đó?
-- Làm cách nào lấy **hai đơn lớn nhất của từng khách** mà không chạy một truy vấn riêng cho mỗi khách?
+- Where does each order rank by total amount among orders from the same customer?
+- Should two orders with the same total amount share the same rank or not?
+- How does a customer's cumulative total change after each order?
+- What is the moving average of each customer's three most recent orders?
+- How much does the current order differ from the previous order?
+- How can we fetch the **two largest orders per customer** without running a separate query for every customer?
 
-Truy vấn tổng hợp truyền thống với GROUP BY thường làm giảm nhiều hàng thành một hàng cho mỗi nhóm:
+Traditional aggregation with `GROUP BY` collapses multiple rows into one row per group:
 
 ~~~hql
 select o.customer.id, sum(o.totalAmount)
@@ -20,7 +20,7 @@ where o.status = :paid
 group by o.customer.id
 ~~~
 
-Kết quả cho biết tổng tiền của từng khách nhưng **không còn từng đơn hàng**. Nếu cần cả mã đơn và tổng tiền của khách tương ứng trong một tập kết quả, ta có thể dùng **window function**:
+The result shows each customer's total, yet **individual orders are gone**. When you need both the order ID and the customer's total in the same result set, you can use a **window function**:
 
 ~~~hql
 select
@@ -34,30 +34,30 @@ from PurchaseOrder o
 where o.status = :paid
 ~~~
 
-Ở đây, mỗi PurchaseOrder vẫn xuất hiện dưới dạng một hàng kết quả. Biểu thức SUM OVER tính tổng dựa trên nhóm các đơn có cùng customer, rồi gắn kết quả đó với từng hàng.
+Here, every `PurchaseOrder` remains as an output row. The `SUM OVER` expression computes the sum over the group of orders belonging to the same customer and attaches that value to each row.
 
-**Ý tưởng cốt lõi:** GROUP BY thay đổi độ hạt của kết quả; window function thực hiện phép tính trên một tập hàng liên quan nhưng thông thường vẫn giữ độ hạt của các hàng đầu vào.
+**Core idea:** `GROUP BY` changes the granularity of the result; a window function computes over a related set of rows while normally preserving the granularity of the input rows.
 
-Bài học thuộc chương **HQL nâng cao** của module Hibernate ORM. Ví dụ sử dụng Java 17+, Jakarta Persistence, Hibernate ORM 6.x và PostgreSQL. Window function là phần mở rộng quan trọng của HQL hiện đại; không mặc định mọi JPQL provider hoặc mọi phiên bản Hibernate đều chấp nhận toàn bộ cú pháp này. Hãy kiểm chứng trên phiên bản Hibernate và dialect thực tế của dự án.
+This lesson belongs to the **Advanced HQL** chapter of the Hibernate ORM module. Examples use Java 17+, Jakarta Persistence, Hibernate ORM 6.x, and PostgreSQL. Window functions are a major extension of modern HQL; do not assume every JPQL provider or every Hibernate version supports all of this syntax. Verify against your project's actual Hibernate version and dialect.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu ngữ nghĩa OVER, PARTITION BY, ORDER BY và window frame.
-2. Phân biệt ROW_NUMBER, RANK và DENSE_RANK khi dữ liệu có giá trị bằng nhau.
-3. Dùng COUNT, SUM, AVG, MIN và MAX dưới dạng windowed aggregate.
-4. Tính running total, moving average và tỷ trọng của một hàng trong tổng nhóm.
-5. Dùng LAG, LEAD, FIRST_VALUE và LAST_VALUE để so sánh các hàng liền kề.
-6. Lấy top-N per group bằng một truy vấn lồng thay vì tải hết về Java.
-7. Hiểu thứ tự xử lý WHERE, GROUP BY, HAVING và window expressions.
-8. Tránh nhân bản hàng khi join collection, xử lý null, tie-breaker và window frame.
-9. Tích hợp HQL window function với EntityManager, DTO/Tuple và Spring Data.
-10. Đánh giá hiệu năng bằng SQL thực tế, EXPLAIN ANALYZE và kiểm thử dữ liệu biên.
+1. Understand the semantics of `OVER`, `PARTITION BY`, `ORDER BY`, and window frames.
+2. Distinguish `ROW_NUMBER`, `RANK`, and `DENSE_RANK` when values tie.
+3. Use `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX` as windowed aggregates.
+4. Compute running totals, moving averages, and each row's share of a group total.
+5. Use `LAG`, `LEAD`, `FIRST_VALUE`, and `LAST_VALUE` to compare adjacent rows.
+6. Fetch top-N per group with a nested query instead of loading everything into Java.
+7. Understand logical evaluation order across `WHERE`, `GROUP BY`, `HAVING`, and window expressions.
+8. Avoid row multiplication from collection joins, handle nulls, tie-breakers, and window frames.
+9. Integrate HQL window functions with `EntityManager`, DTO/Tuple projections, and Spring Data.
+10. Evaluate performance using generated SQL, `EXPLAIN ANALYZE`, and boundary-case tests.
 
-## 2. Mô hình dữ liệu xuyên suốt
+## 2. Running Data Model
 
-Ta dùng hai entity Customer và PurchaseOrder:
+We use two entities, `Customer` and `PurchaseOrder`:
 
 ~~~java
 import jakarta.persistence.*;
@@ -121,9 +121,9 @@ enum OrderStatus {
 }
 ~~~
 
-Trong một project Java thực tế, mỗi public top-level class được đặt trong file riêng. Ví dụ giả định database có các cột tương ứng và migration đã được thực hiện.
+In a real Java project, each public top-level class lives in its own file. The examples assume corresponding database columns and completed migrations.
 
-Dữ liệu minh họa gồm các đơn đã thanh toán:
+Sample data of paid orders:
 
 | order_id | customer_id | created_at | total_amount |
 |---:|---:|---|---:|
@@ -133,26 +133,26 @@ Dữ liệu minh họa gồm các đơn đã thanh toán:
 | 301 | 2 | 2026-11-10 | 90.00 |
 | 302 | 2 | 2026-11-12 | 40.00 |
 
-Trong phần này các đơn đều PAID để phép tính dễ kiểm chứng. Những ứng dụng thật phải quyết định rõ có tính đơn DRAFT, CANCELLED, REFUNDED, giao dịch hoàn tiền hay không. Không cộng tiền của nhiều currency vào cùng một tổng khi chưa có quy tắc chuyển đổi và thời điểm tỷ giá xác định.
+In this section all orders are `PAID` so calculations are easy to verify. Real applications must explicitly decide whether to include `DRAFT`, `CANCELLED`, `REFUNDED`, or refund transactions. Never sum amounts across multiple currencies without explicit conversion rules and exchange-rate timestamps.
 
-### 2.1. HQL vẫn dùng tên entity và thuộc tính
+### 2.1. HQL Still Uses Entity and Attribute Names
 
-Ví dụ:
+Example:
 
 ~~~hql
 select o.id, o.customer.id, o.totalAmount
 from PurchaseOrder o
 ~~~
 
-HQL dùng PurchaseOrder, customer, id và totalAmount, **không dùng trực tiếp** tên bảng purchase_orders hay cột total_amount. Hibernate dựa trên mapping để sinh SQL sử dụng bảng và cột thực.
+HQL uses `PurchaseOrder`, `customer`, `id`, and `totalAmount`, **not directly** table `purchase_orders` or column `total_amount`. Hibernate uses mapping metadata to emit SQL referencing physical tables and columns.
 
-### 2.2. Window partition không phải physical database partition
+### 2.2. A Window Partition Is Not a Physical Database Partition
 
-Từ PARTITION trong OVER chỉ có nghĩa chia tập kết quả thành **các nhóm logic phục vụ phép tính**. Nó không tạo bảng, không thay đổi partitioning vật lý của PostgreSQL và không liên quan trực tiếp đến chiến lược phân vùng dữ liệu trên disk.
+The word `PARTITION` in `OVER` simply means dividing the result set into **logical groups for calculation**. It does not create tables, alter PostgreSQL physical table partitioning, or relate directly to on-disk storage partitioning.
 
-## 3. Cú pháp OVER, PARTITION BY và ORDER BY
+## 3. Syntax of `OVER`, `PARTITION BY`, and `ORDER BY`
 
-Hình dạng khái quát:
+General shape:
 
 ~~~hql
 window_function(arguments) over (
@@ -162,9 +162,9 @@ window_function(arguments) over (
 )
 ~~~
 
-Tùy hàm, PARTITION BY, ORDER BY và frame có thể tùy chọn hoặc có ý nghĩa khác nhau. Không phải mọi hàm đều sử dụng window frame theo cách giống SUM hoặc FIRST_VALUE.
+Depending on the function, `PARTITION BY`, `ORDER BY`, and frame clauses may be optional or behave differently. Not all functions use window frames the same way as `SUM` or `FIRST_VALUE`.
 
-Ví dụ:
+Example:
 
 ~~~hql
 select
@@ -179,15 +179,15 @@ from PurchaseOrder o
 where o.status = :paid
 ~~~
 
-Phân tích:
+Breakdown:
 
-- **row_number()** tạo số thứ tự 1, 2, 3… trong từng partition.
-- **over (...)** xác định tập hàng được hàm nhìn thấy.
-- **partition by o.customer.id** chia các đơn theo khách hàng.
-- **order by o.createdAt, o.id** xác định thứ tự của các đơn trong mỗi khách.
-- **where o.status = :paid** giới hạn tập hàng đầu vào trước khi tính window.
+- **`row_number()`** assigns sequence numbers 1, 2, 3… within each partition.
+- **`over (...)`** defines the row set visible to the function.
+- **`partition by o.customer.id`** splits orders by customer.
+- **`order by o.createdAt, o.id`** sets the ordering of orders within each customer.
+- **`where o.status = :paid`** filters input rows before window evaluation.
 
-### 3.1. Nếu không có PARTITION BY?
+### 3.1. What If `PARTITION BY` Is Omitted?
 
 ~~~hql
 select
@@ -196,9 +196,9 @@ select
 from PurchaseOrder o
 ~~~
 
-Toàn bộ tập kết quả sau lọc được xem như một partition. Số thứ tự không bắt đầu lại theo customer.
+The entire filtered result set is treated as a single partition. Sequence numbers do not reset per customer.
 
-### 3.2. Nếu không có ORDER BY?
+### 3.2. What If `ORDER BY` Is Omitted?
 
 ~~~hql
 select o.id,
@@ -206,9 +206,9 @@ select o.id,
 from PurchaseOrder o
 ~~~
 
-COUNT theo toàn bộ partition không cần thứ tự. Ngược lại, ROW_NUMBER không có order xác định có thể đánh số theo thứ tự không ổn định. Với ranking và phép tính phụ thuộc chuỗi thời gian, **chọn ORDER BY rõ ràng và có tie-breaker**.
+`COUNT` over an entire partition needs no order. Conversely, `ROW_NUMBER` without a deterministic order assigns unstable numbers. For ranking and sequence-dependent calculations, **specify an explicit `ORDER BY` with a tie-breaker**.
 
-### 3.3. ORDER BY trong OVER khác ORDER BY của query
+### 3.3. `ORDER BY` Inside `OVER` Differs from Query `ORDER BY`
 
 ~~~hql
 select
@@ -223,9 +223,9 @@ where o.status = :paid
 order by o.customer.id desc, o.createdAt desc
 ~~~
 
-ORDER BY bên trong OVER quyết định cách đánh số **trong từng khách**. ORDER BY ở cuối câu HQL quyết định **thứ tự hiển thị hàng kết quả**. Hai thứ tự không bắt buộc giống nhau. Không suy ra rằng ROW_NUMBER sẽ chạy theo thứ tự hàng đang hiển thị nếu thiếu ORDER BY bên trong OVER.
+`ORDER BY` inside `OVER` controls numbering **within each customer**. `ORDER BY` at the end of the HQL query controls the **display order of returned rows**. The two orders need not match. Never assume `ROW_NUMBER` follows the final query display order if `ORDER BY` inside `OVER` is missing.
 
-## 4. ROW_NUMBER: thứ tự duy nhất cho từng hàng trong nhóm
+## 4. `ROW_NUMBER`: Unique Sequence Number per Row in a Group
 
 ~~~hql
 select
@@ -241,7 +241,7 @@ where o.status = :paid
 order by o.customer.id, o.totalAmount desc, o.id
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 | customer_id | order_id | amount | row_number |
 |---:|---:|---:|---:|
@@ -251,20 +251,20 @@ Kết quả minh họa:
 | 2 | 301 | 90.00 | 1 |
 | 2 | 302 | 40.00 | 2 |
 
-ROW_NUMBER phân biệt **từng hàng**, kể cả khi các giá trị totalAmount bằng nhau. Nhờ thêm o.id vào ORDER BY, hai đơn cùng giá trị 100.00 có thứ tự xác định. Nếu bỏ o.id, hai đơn có cùng số tiền có thể đổi chỗ giữa các lần chạy.
+`ROW_NUMBER` distinguishes **every row**, even when `totalAmount` values tie. Adding `o.id` to `ORDER BY` gives the two 100.00 orders a deterministic order. Omitting `o.id` allows two equal-amount orders to swap places between runs.
 
-ROW_NUMBER phù hợp để:
+`ROW_NUMBER` fits when you want to:
 
-- Chọn bản ghi mới nhất trong mỗi nhóm.
-- Gán số thứ tự cho từng sự kiện của một tài khoản.
-- Chọn đúng N hàng theo một quy tắc thứ tự.
-- Loại bản ghi trùng dựa trên một business key, nếu đã xác định rõ hàng nào được giữ.
+- Pick the latest record in each group.
+- Number events within an account.
+- Take exactly N rows under an ordering rule.
+- Deduplicate records by a business key once you define which row wins.
 
-**Lưu ý:** ROW_NUMBER là giá trị tính tại thời điểm truy vấn; nó không phải ID bền vững của entity, không thay thế @Id và có thể đổi khi dữ liệu được thêm/sửa.
+**Note:** `ROW_NUMBER` is computed at query time; it is not a persistent entity ID, does not replace `@Id`, and shifts as rows are added or modified.
 
-## 5. RANK và DENSE_RANK: xử lý các giá trị đồng hạng
+## 5. `RANK` and `DENSE_RANK`: Handling Ties
 
-Không phải báo cáo nào cũng muốn hai giao dịch cùng số tiền có thứ hạng khác nhau.
+Not every report wants two transactions with the same amount to receive different ranks.
 
 ~~~hql
 select
@@ -284,7 +284,7 @@ where o.status = :paid
 order by o.customer.id, o.totalAmount desc, o.id
 ~~~
 
-Với khách 1:
+For customer 1:
 
 | order_id | amount | rank | dense_rank |
 |---:|---:|---:|---:|
@@ -292,17 +292,17 @@ Với khách 1:
 | 202 | 100.00 | 1 | 1 |
 | 203 | 60.00 | 3 | 2 |
 
-Khác biệt:
+Differences:
 
-- **ROW_NUMBER:** 1, 2, 3 — không có đồng hạng.
-- **RANK:** 1, 1, 3 — đồng hạng và bỏ qua thứ hạng 2.
-- **DENSE_RANK:** 1, 1, 2 — đồng hạng nhưng không để khoảng trống trong chuỗi thứ hạng.
+- **`ROW_NUMBER`:** 1, 2, 3 — no ties.
+- **`RANK`:** 1, 1, 3 — ties share rank and skip rank 2.
+- **`DENSE_RANK`:** 1, 1, 2 — ties share rank without gaps in the ranking sequence.
 
-Hai đơn 201 và 202 được coi là peers (cùng giá trị ORDER BY của window RANK) vì cùng totalAmount=100.00.
+Orders 201 and 202 are peers (sharing the same `ORDER BY` value in the `RANK` window) because both have `totalAmount = 100.00`.
 
-### 5.1. Một lỗi logic quan trọng: đưa ID vào ORDER BY của RANK
+### 5.1. A Critical Logic Bug: Including ID in `RANK`'s `ORDER BY`
 
-Nếu viết:
+If you write:
 
 ~~~hql
 rank() over (
@@ -311,33 +311,33 @@ rank() over (
 )
 ~~~
 
-thì o.id là duy nhất, nên hai đơn cùng tiền **không còn peer** trong cách xếp hạng đó. Kết quả có thể là 1, 2, 3 thay vì 1, 1, 3.
+since `o.id` is unique, two orders with equal amounts are **no longer peers** for that ranking. The output becomes 1, 2, 3 instead of 1, 1, 3.
 
-Hãy xác định ngữ nghĩa trước:
+Choose semantics first:
 
-- Muốn **đồng hạng theo tiền**: chỉ sắp theo o.totalAmount trong RANK/DENSE_RANK.
-- Muốn **chọn chính xác N hàng**: ROW_NUMBER với tie-breaker o.id.
-- Muốn **hiển thị đồng hạng theo tiền nhưng sắp xếp hàng ổn định**: giữ ORDER BY window chỉ theo tiền và đặt ORDER BY cuối query thêm o.id.
+- Want **ties by amount**: sort only by `o.totalAmount` inside `RANK`/`DENSE_RANK`.
+- Want **exactly N rows**: use `ROW_NUMBER` with `o.id` tie-breaker.
+- Want **ties by amount plus stable row ordering**: keep the window `ORDER BY` on amount alone, and add `o.id` to the outer query `ORDER BY`.
 
-### 5.2. Top N theo rank có thể nhiều hơn N hàng
+### 5.2. Top N by Rank Can Exceed N Rows
 
-Với các giá trị 100, 100, 60:
+For amounts 100, 100, 60:
 
-- ROW_NUMBER <= 2: đúng hai hàng.
-- RANK <= 2: hai hàng 100; rank 3 không được lấy.
-- DENSE_RANK <= 2: **ba hàng** vì lấy hai mức giá trị khác nhau, gồm cả 60.
+- `ROW_NUMBER <= 2`: exactly two rows.
+- `RANK <= 2`: two 100 rows; rank 3 is excluded.
+- `DENSE_RANK <= 2`: **three rows**, because it takes the top two distinct value tiers, including 60.
 
-Vì vậy cụm “top 2” phải nói rõ là **hai hàng**, **hai thứ hạng** hay **hai mức giá trị khác nhau**.
+Thus, "top 2" must specify **two rows**, **top two rank positions**, or **top two distinct values**.
 
-### 5.3. Các hàm xếp nhóm khác
+### 5.3. Other Ranking/Distribution Functions
 
-Nhiều database và Hibernate HQL hiện đại còn hỗ trợ các analytic functions như NTILE, PERCENT_RANK và CUME_DIST. Ví dụ NTILE(4) phân phối các hàng của partition thành bốn nhóm theo thứ tự với kích thước gần nhau; PERCENT_RANK/CUME_DIST mô tả vị trí tương đối trong phân phối.
+Many databases and modern Hibernate HQL also support analytic functions such as `NTILE`, `PERCENT_RANK`, and `CUME_DIST`. For example, `NTILE(4)` splits partition rows into four roughly equal ordered buckets; `PERCENT_RANK`/`CUME_DIST` express relative position in a distribution.
 
-Chúng hữu ích để làm percentile band hoặc phân nhóm báo cáo. Nhưng cần phân biệt thống kê phân phối với quy tắc business ranking và kiểm tra hỗ trợ kiểu trả về/cú pháp của Hibernate version cùng dialect sử dụng.
+These are useful for percentile bands or report bucketing. Distinguish statistical distribution metrics from business ranking rules, and verify return types and syntax on your Hibernate version and dialect.
 
-## 6. Windowed aggregate: SUM, COUNT, AVG, MIN và MAX
+## 6. Windowed Aggregates: `SUM`, `COUNT`, `AVG`, `MIN`, and `MAX`
 
-GROUP BY thu gọn dữ liệu:
+`GROUP BY` collapses rows:
 
 ~~~hql
 select o.customer.id, sum(o.totalAmount)
@@ -346,7 +346,7 @@ where o.status = :paid
 group by o.customer.id
 ~~~
 
-Trong khi window aggregate giữ các đơn:
+Whereas a windowed aggregate keeps the individual orders:
 
 ~~~hql
 select
@@ -367,7 +367,7 @@ where o.status = :paid
 order by o.customer.id, o.id
 ~~~
 
-Với khách 1 có ba đơn 100, 100, 60:
+For customer 1 with three orders (100, 100, 60):
 
 | order_id | amount | total_by_customer | order_count | avg_amount |
 |---:|---:|---:|---:|---:|
@@ -375,9 +375,9 @@ Với khách 1 có ba đơn 100, 100, 60:
 | 202 | 100.00 | 260.00 | 3 | 86.67… |
 | 203 | 60.00 | 260.00 | 3 | 86.67… |
 
-Mỗi hàng được gắn các chỉ số của partition mà nó thuộc về. COUNT(o.id) đếm số hàng có ID khác null; với entity ID không null, nó tương ứng số đơn còn lại sau WHERE và JOIN.
+Every row receives the metrics of its partition. `COUNT(o.id)` counts rows with non-null IDs; since entity IDs are non-null, it matches the number of orders surviving `WHERE` and `JOIN`.
 
-### 6.1. MIN/MAX trên partition
+### 6.1. `MIN`/`MAX` Over a Partition
 
 ~~~hql
 select
@@ -389,9 +389,9 @@ from PurchaseOrder o
 where o.status = :paid
 ~~~
 
-Phù hợp khi cần hiển thị giá trị của từng đơn cùng đơn nhỏ nhất/lớn nhất của khách.
+Useful when displaying each order alongside the customer's smallest and largest order amounts.
 
-### 6.2. Tỷ trọng một đơn trong tổng tiền khách
+### 6.2. An Order's Share of the Customer's Total
 
 ~~~hql
 select
@@ -406,17 +406,17 @@ from PurchaseOrder o
 where o.status = :paid
 ~~~
 
-Ý nghĩa là amount / total của khách. NULLIF tránh chia cho 0. Kiểu và độ chính xác phép chia cần được xác nhận theo numeric mapping và dialect. Nếu cần tỷ lệ phần trăm hiển thị, có thể nhân 100 và làm tròn trong DTO hoặc truy vấn theo quy tắc nghiệp vụ.
+This computes `amount / customer total`. `NULLIF` prevents division by zero. Division return types and precision must be confirmed for your numeric mapping and dialect. If a percentage is needed for display, multiply by 100 and round in the DTO or query per business rules.
 
-### 6.3. Null trong aggregate
+### 6.3. Nulls in Aggregates
 
-Phần lớn aggregate như SUM/AVG bỏ qua giá trị NULL; COUNT(expression) chỉ đếm giá trị khác NULL. Nếu toàn bộ giá trị của một partition đều NULL, SUM/AVG có thể trả NULL; COUNT(expression) trả 0. Trong schema totalAmount non-null của ví dụ điều này không xảy ra, nhưng ở báo cáo từ dữ liệu tùy chọn phải dùng COALESCE một cách có chủ đích.
+Most aggregates like `SUM`/`AVG` ignore `NULL` values; `COUNT(expression)` counts only non-null values. If all values in a partition are `NULL`, `SUM`/`AVG` return `NULL`, while `COUNT(expression)` returns `0`. With the non-null `totalAmount` schema in our example this does not happen, yet reports on optional fields must apply `COALESCE` intentionally.
 
-## 7. Window frame: không phải mọi hàng trong partition đều được tính
+## 7. Window Frames: Not Every Row in the Partition Is Included
 
-PARTITION BY xác định nhóm, ORDER BY xác định thứ tự, còn **window frame** xác định tập hàng cụ thể gần vị trí hiện tại mà các hàm có xét frame sẽ dùng.
+`PARTITION BY` defines groups, `ORDER BY` defines order, and the **window frame** defines the specific subset of rows relative to the current row used by frame-aware functions.
 
-Hình dạng:
+Form:
 
 ~~~hql
 over (
@@ -426,34 +426,34 @@ over (
 )
 ~~~
 
-Những từ khóa phổ biến:
+Common keywords:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 |---|---|
-| ROWS | Frame theo số hàng tương đối so với hàng hiện tại |
-| RANGE | Frame theo giá trị/thứ tự và peer groups theo quy tắc của SQL |
-| GROUPS | Frame theo nhóm các hàng đồng hạng trong thứ tự |
-| UNBOUNDED PRECEDING | Từ đầu partition |
-| n PRECEDING | n hàng/nhóm/đơn vị giá trị phía trước tùy frame unit |
-| CURRENT ROW | Tại hàng/peer group hiện tại tùy frame unit |
-| n FOLLOWING | Phía sau hàng hiện tại |
-| UNBOUNDED FOLLOWING | Đến cuối partition |
+| `ROWS` | Frame measured by physical row offset from the current row |
+| `RANGE` | Frame measured by value/order and peer groups per SQL rules |
+| `GROUPS` | Frame measured by peer groups in the ordering |
+| `UNBOUNDED PRECEDING` | From the start of the partition |
+| `n PRECEDING` | `n` rows/groups/value units prior, depending on frame unit |
+| `CURRENT ROW` | At the current row/peer group, depending on frame unit |
+| `n FOLLOWING` | Following the current row |
+| `UNBOUNDED FOLLOWING` | Through the end of the partition |
 
-Không phải mọi database/dialect đều hỗ trợ mọi frame unit hoặc offset theo cùng kiểu dữ liệu. Ví dụ dùng ROWS vì rõ và phù hợp với các phép tính theo hàng.
+Not all databases/dialects support all frame units or offset types equally. The example uses `ROWS` because it is clear and matches row-by-row calculations.
 
-### 7.1. Quy tắc frame mặc định dễ gây bất ngờ
+### 7.1. Surprising Default Frame Rules
 
-Với một window có ORDER BY nhưng không khai báo frame, nhiều database áp dụng frame mặc định tương đương:
+When a window specifies `ORDER BY` without an explicit frame, many databases apply a default frame equivalent to:
 
 ~~~sql
 RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
 ~~~
 
-CURRENT ROW ở RANGE thường bao gồm cả các peers có cùng ORDER BY value. Vì vậy nếu hai đơn có cùng createdAt hoặc totalAmount, running SUM có thể **nhảy qua nhiều hàng một lúc**. Nếu muốn tích lũy từng hàng theo một thứ tự ổn định, khai báo **ROWS** rõ ràng và thêm ID làm tie-breaker.
+`CURRENT ROW` in `RANGE` normally includes all peers sharing the same `ORDER BY` value. Thus, if two orders share the same `createdAt` or `totalAmount`, a running `SUM` can **jump across multiple rows at once**. To accumulate strictly row by row in a stable order, declare **`ROWS`** explicitly and add an ID tie-breaker.
 
-### 7.2. ROWS và RANGE khác nhau thế nào?
+### 7.2. How Do `ROWS` and `RANGE` Differ?
 
-Giả sử các đơn một khách có cùng ngày:
+Suppose a customer's orders share a date:
 
 | id | created_at | amount |
 |---:|---|---:|
@@ -461,14 +461,14 @@ Giả sử các đơn một khách có cùng ngày:
 | 202 | 2026-11-10 | 50 |
 | 203 | 2026-11-11 | 80 |
 
-Nếu ORDER BY chỉ theo createdAt:
+If `ORDER BY` uses only `createdAt`:
 
-- ROWS UNBOUNDED PRECEDING CURRENT ROW có thể tích lũy 100, 150, 230 theo thứ tự thực thi giữa peers; thứ tự hai đơn ngày 10 không ổn định nếu thiếu tie-breaker.
-- RANGE UNBOUNDED PRECEDING CURRENT ROW có thể cho **150 trên cả hai hàng ngày 10**, vì hai hàng là peers theo createdAt.
+- `ROWS UNBOUNDED PRECEDING AND CURRENT ROW` may accumulate 100, 150, 230 depending on execution order among peers; without a tie-breaker, the order of the two Nov 10 rows is unstable.
+- `RANGE UNBOUNDED PRECEDING AND CURRENT ROW` gives **150 on both Nov 10 rows**, because both rows are peers under `createdAt`.
 
-Để có running total từng đơn có thể lặp lại ổn định, dùng ORDER BY createdAt, id với ROWS. Để tính theo **ngày** như một đơn vị nghiệp vụ, có thể GROUP BY ngày trước rồi window trên tổng theo ngày.
+For a reproducible per-order running total, use `ORDER BY createdAt, id` with `ROWS`. To compute per **day** as a business unit, `GROUP BY` day first and then apply a window over daily totals.
 
-## 8. Running total: tổng tiền tích lũy theo thời gian
+## 8. Running Totals: Cumulative Amount Over Time
 
 ~~~hql
 select
@@ -486,7 +486,7 @@ where o.status = :paid
 order by o.customer.id, o.createdAt, o.id
 ~~~
 
-Với khách 1:
+For customer 1:
 
 | order_id | amount | running_total |
 |---:|---:|---:|
@@ -494,14 +494,14 @@ Với khách 1:
 | 202 | 100.00 | 200.00 |
 | 203 | 60.00 | 260.00 |
 
-Với khách 2, tổng bắt đầu lại:
+For customer 2, the total resets:
 
 | order_id | amount | running_total |
 |---:|---:|---:|
 | 301 | 90.00 | 90.00 |
 | 302 | 40.00 | 130.00 |
 
-### 8.1. Bỏ PARTITION BY để tính tổng lũy kế toàn hệ thống
+### 8.1. Omitting `PARTITION BY` for a System-Wide Running Total
 
 ~~~hql
 sum(o.totalAmount) over (
@@ -510,22 +510,22 @@ sum(o.totalAmount) over (
 )
 ~~~
 
-Đây là một chuỗi lũy kế trên **toàn bộ tập hàng phù hợp**, không khởi động lại theo customer.
+This creates a cumulative series across the **entire matching row set**, never resetting per customer.
 
-### 8.2. Tổng theo tháng khác tổng theo từng đơn
+### 8.2. Monthly Totals Differ from Per-Order Totals
 
-Nếu dashboard cần tổng tiền theo từng tháng rồi lũy kế, trước hết phải **gom dữ liệu về cấp tháng**. Không thể gọi running total theo từng đơn là “tổng tháng” chỉ vì hiển thị createdAt theo tháng.
+If a dashboard needs monthly totals followed by a cumulative sum across months, you must first **aggregate data to the monthly grain**. You cannot label a per-order running total as a "monthly total" simply because `createdAt` is formatted by month.
 
-Chiến lược:
+Strategy:
 
-1. Group các đơn theo customer + month, tính monthlyAmount.
-2. Chạy SUM(monthlyAmount) OVER(PARTITION BY customer ORDER BY month) trên kết quả đã group.
+1. Group orders by customer + month to compute `monthlyAmount`.
+2. Run `SUM(monthlyAmount) OVER (PARTITION BY customer ORDER BY month)` on the grouped result.
 
-Có thể biểu diễn bằng CTE/derived query ở HQL phiên bản hỗ trợ, hoặc dùng native SQL để làm rõ biểu thức date_trunc và kiểu dữ liệu tháng của PostgreSQL.
+This can be expressed via a CTE/derived query on supporting HQL versions, or native SQL to clarify PostgreSQL's `date_trunc` expression and month data types.
 
-## 9. Moving average: trung bình của N hàng gần nhất
+## 9. Moving Averages: Average of the Last N Rows
 
-Để tính trung bình ba đơn gần nhất **bao gồm đơn hiện tại**:
+To compute the average of the three most recent orders **including the current order**:
 
 ~~~hql
 select
@@ -541,30 +541,30 @@ from PurchaseOrder o
 where o.status = :paid
 ~~~
 
-Với khách có đơn tiền 100, 50, 80, 70 theo thứ tự:
+For a customer with sequential order amounts 100, 50, 80, 70:
 
-| Đơn thứ | Amount | Trung bình frame |
+| Order # | Amount | Frame average |
 |---:|---:|---:|
 | 1 | 100 | 100.00 |
 | 2 | 50 | 75.00 |
 | 3 | 80 | 76.67… |
 | 4 | 70 | 66.67… |
 
-Ở đơn thứ 4, frame chứa ba đơn gần nhất 50, 80, 70 nên trung bình là 66.67…
+At the 4th order, the frame holds the last three orders (50, 80, 70), yielding an average of 66.67…
 
-**ROWS BETWEEN 2 PRECEDING AND CURRENT ROW** nghĩa là ba hàng cuối theo thứ tự, **không phải ba ngày cuối**. Nếu khách có mười đơn trong một ngày, frame vẫn là ba đơn, không phải tất cả đơn trong ba ngày.
+**`ROWS BETWEEN 2 PRECEDING AND CURRENT ROW`** means the last three ordered rows, **not the last three days**. If a customer places ten orders on one day, the frame still covers three orders, not all orders across three days.
 
-### 9.1. Muốn sliding window theo thời gian thực?
+### 9.1. Need a True Time-Based Sliding Window?
 
-Nếu yêu cầu là “tổng tiền trong bảy ngày trước thời điểm đơn”, đó là một frame theo **khoảng thời gian**, không phải số hàng. Có thể cân nhắc RANGE frame với interval trong database hỗ trợ, hoặc một truy vấn/aggregate khác, tùy Hibernate version và dialect. Không đổi ROWS 6 PRECEDING thành “bảy ngày” khi số đơn mỗi ngày không cố định.
+If the requirement is "total amount in the seven days preceding the order," that is a **time-interval** frame, not a row count. Consider a `RANGE` frame with an interval on supporting databases, or an alternative query/aggregate, depending on Hibernate version and dialect. Never replace "seven days" with `ROWS 6 PRECEDING` when daily order counts vary.
 
-### 9.2. Trung bình sau khi lọc dữ liệu
+### 9.2. Moving Average After Filtering
 
-Nếu WHERE chỉ chọn đơn PAID, moving average sẽ nhìn thấy **các đơn PAID liền kề**, bỏ qua DRAFT/CANCELLED. Nếu muốn tính trên mọi đơn nhưng chỉ hiển thị hàng PAID, cần cấu trúc query lồng: window ở lớp trong, lọc output ở lớp ngoài. Đây là khác biệt semantics quan trọng.
+If `WHERE` keeps only `PAID` orders, the moving average sees **adjacent `PAID` orders**, skipping `DRAFT`/`CANCELLED`. If you want the window computed over all orders while displaying only `PAID` rows, nest the query: compute the window in the inner query and filter output in the outer query. This is a crucial semantic distinction.
 
-## 10. LAG và LEAD: so sánh hàng trước/sau
+## 10. `LAG` and `LEAD`: Comparing Previous and Next Rows
 
-Hàm LAG đọc biểu thức từ hàng trước trong thứ tự của partition; LEAD đọc từ hàng sau.
+`LAG` reads an expression from a preceding row in the partition order; `LEAD` reads from a following row.
 
 ~~~hql
 select
@@ -584,7 +584,7 @@ where o.status = :paid
 order by o.customer.id, o.createdAt, o.id
 ~~~
 
-Khách 1:
+Customer 1:
 
 | order_id | amount | previous_amount | next_amount |
 |---:|---:|---:|---:|
@@ -592,9 +592,9 @@ Khách 1:
 | 202 | 100.00 | 100.00 | 60.00 |
 | 203 | 60.00 | 100.00 | NULL |
 
-Hàng đầu tiên không có hàng trước; hàng cuối cùng không có hàng sau nên kết quả có thể là NULL.
+The first row has no preceding row and the last row has no following row, so those results can be `NULL`.
 
-### 10.1. Chênh lệch với đơn trước
+### 10.1. Difference from the Previous Order
 
 ~~~hql
 select
@@ -608,15 +608,15 @@ from PurchaseOrder o
 where o.status = :paid
 ~~~
 
-Đối với đơn đầu tiên của mỗi khách, kết quả phép trừ là NULL. Nếu business muốn coi chênh lệch đầu kỳ bằng 0 thì dùng COALESCE có chủ đích; không tự coi NULL là zero khi NULL mang ý nghĩa “chưa có kỳ trước”.
+For each customer's first order, the difference is `NULL`. If business rules treat the initial delta as 0, apply `COALESCE` deliberately; never automatically equate `NULL` with zero when `NULL` signifies "no prior period."
 
-### 10.2. LAG/LEAD không giống Java List.get(index - 1)
+### 10.2. `LAG`/`LEAD` Differ from Java `List.get(index - 1)`
 
-Database thực hiện tính toán sau khi đã áp dụng các filter/grouping của query. Nó không buộc ứng dụng phải tải toàn bộ lịch sử đơn rồi sắp xếp trong Java. Với dữ liệu lớn, lợi ích là đẩy phép tính cạnh nhau về database, dù database vẫn có thể cần sort partition.
+The database evaluates them after query filtering and grouping. It avoids pulling full order histories to Java for sorting. For large datasets, pushing neighbor comparisons to the database is beneficial, though the database may still need to sort partitions.
 
-## 11. FIRST_VALUE và LAST_VALUE: phải hiểu frame
+## 11. `FIRST_VALUE` and `LAST_VALUE`: Understanding Frames Is Mandatory
 
-FIRST_VALUE lấy giá trị của hàng đầu tiên trong frame; LAST_VALUE lấy giá trị của hàng cuối trong frame.
+`FIRST_VALUE` returns the value from the first row in the frame; `LAST_VALUE` returns the value from the last row in the frame.
 
 ~~~hql
 select
@@ -635,11 +635,11 @@ from PurchaseOrder o
 where o.status = :paid
 ~~~
 
-Frame được khai báo từ đầu đến cuối partition để LAST_VALUE biểu diễn **giá trị của đơn cuối cùng**, không phải đơn hiện tại.
+The frame spans from the start to the end of the partition so `LAST_VALUE` represents the **last order's value**, not the current order.
 
-### 11.1. Bẫy LAST_VALUE với frame mặc định
+### 11.1. The `LAST_VALUE` Default-Frame Trap
 
-Nếu viết:
+If you write:
 
 ~~~hql
 last_value(o.totalAmount) over (
@@ -648,17 +648,17 @@ last_value(o.totalAmount) over (
 )
 ~~~
 
-frame mặc định có thể kết thúc ở hàng hiện tại/peer group. LAST_VALUE khi đó thường trả về giá trị của **hàng hiện tại hoặc peer cuối của nó**, chứ không phải giá trị của đơn cuối cùng trong toàn partition.
+the default frame ends at the current row/peer group. Consequently, `LAST_VALUE` usually returns the value of **the current row or its last peer**, rather than the final order in the whole partition.
 
-Muốn lấy giá trị của hàng cuối partition, hãy dùng frame kết thúc bằng UNBOUNDED FOLLOWING khi được database/dialect hỗ trợ.
+To fetch the partition's final value, declare a frame ending with `UNBOUNDED FOLLOWING` where supported by the database/dialect.
 
-### 11.2. FIRST_VALUE và MIN không đồng nghĩa
+### 11.2. `FIRST_VALUE` Is Not Synonymous with `MIN`
 
-FIRST_VALUE(o.totalAmount) theo createdAt lấy tiền của đơn đầu tiên trong thời gian. MIN(o.totalAmount) lấy số tiền nhỏ nhất. Hai giá trị có thể khác nhau. Chọn hàm theo ngữ nghĩa business, không đổi qua lại chỉ vì cả hai đều trả một con số cho mỗi nhóm.
+`FIRST_VALUE(o.totalAmount)` ordered by `createdAt` returns the amount of the chronologically first order. `MIN(o.totalAmount)` returns the smallest amount. The two values can differ. Choose the function matching business semantics, not interchangeably merely because both produce one number per group.
 
-## 12. Thứ tự xử lý logic của query rất quan trọng
+## 12. Logical Query Processing Order Matters
 
-Một mô hình khái quát cho query SELECT:
+A conceptual model for a `SELECT` query:
 
 ~~~text
 FROM / JOIN
@@ -671,24 +671,24 @@ Window expressions
     ↓
 SELECT / DISTINCT
     ↓
-ORDER BY ngoài
+Outer ORDER BY
     ↓
 OFFSET / FETCH / LIMIT
 ~~~
 
-Đây là **thứ tự logic để suy luận kết quả**, không phải thứ tự vật lý mà optimizer bắt buộc phải thực thi từng bước.
+This is the **logical order for reasoning about results**, not the physical step-by-step plan an optimizer must execute.
 
-Hệ quả:
+Implications:
 
-- WHERE ảnh hưởng các hàng tham gia vào partition.
-- GROUP BY nếu có làm thay đổi độ hạt của các hàng đầu vào window.
-- Window expression thường không được phép xuất hiện trực tiếp trong WHERE của **cùng query block**.
-- ORDER BY ngoài sắp xếp kết quả hiển thị; nó không tự quyết định ORDER BY trong OVER.
-- LIMIT/OFFSET ngoài xảy ra sau khi các biểu thức window của query block được tính theo semantics SQL, nên không có nghĩa database chỉ phải window trên N hàng được hiển thị.
+- `WHERE` determines which rows enter partitions.
+- `GROUP BY`, if present, alters the granularity of rows fed into window functions.
+- Window expressions are normally disallowed directly inside `WHERE` of **the same query block**.
+- Outer `ORDER BY` orders displayed output; it does not determine `ORDER BY` inside `OVER`.
+- Outer `LIMIT`/`OFFSET` happens after window expressions in the query block are evaluated per SQL semantics, meaning the database does not necessarily compute windows over only N displayed rows.
 
-### 12.1. Không lọc ROW_NUMBER trực tiếp trong WHERE cùng cấp
+### 12.1. You Cannot Filter `ROW_NUMBER` Directly in the Same-Level `WHERE`
 
-Ví dụ không hợp lệ trong query block thông thường:
+Invalid in a standard query block:
 
 ~~~hql
 select o
@@ -699,13 +699,13 @@ where row_number() over (
 ) <= 2
 ~~~
 
-Window function không thuộc điều kiện WHERE ở cùng tầng. Cần **subquery/derived table hoặc CTE**: tính ROW_NUMBER ở lớp trong, rồi lọc giá trị vừa tính ở lớp ngoài.
+Window functions cannot appear in `WHERE` at the same level. Use a **subquery/derived table or CTE**: compute `ROW_NUMBER` in the inner layer and filter the computed value in the outer layer.
 
-## 13. Top N per group bằng HQL derived query
+## 13. Top N per Group with an HQL Derived Query
 
-Yêu cầu: lấy **đúng hai đơn PAID có tổng tiền lớn nhất cho mỗi khách**. Nếu hai đơn có cùng số tiền, dùng ID tăng dần làm tie-breaker để chọn chính xác hai hàng.
+Requirement: get **exactly the two largest `PAID` orders per customer**. If two orders tie on amount, use ascending ID as a tie-breaker to pick exactly two rows.
 
-Một dạng HQL hiện đại dùng derived root:
+A modern HQL form using a derived root:
 
 ~~~hql
 select
@@ -729,9 +729,9 @@ where ranked.rowPos <= :topN
 order by ranked.customerId, ranked.rowPos
 ~~~
 
-Đây là **HQL mở rộng**, không phải một JPQL query bảo đảm portable với mọi provider. Khả năng sử dụng derived root trong FROM và window expression phụ thuộc Hibernate version; cần thử trên phiên bản ứng dụng.
+This is an **extended HQL** feature, not a JPQL query guaranteed portable across all providers. Support for derived roots in `FROM` and window expressions depends on the Hibernate version; verify on your application version.
 
-Kết quả với topN=2:
+Output with `topN = 2`:
 
 | customer_id | order_id | amount | row_pos |
 |---:|---:|---:|---:|
@@ -740,9 +740,9 @@ Kết quả với topN=2:
 | 2 | 301 | 90.00 | 1 |
 | 2 | 302 | 40.00 | 2 |
 
-### 13.1. Vì sao không lấy tất cả về Java rồi group/sort?
+### 13.1. Why Not Load Everything into Java and Group/Sort?
 
-Cách naive:
+Naive approach:
 
 ~~~java
 List<PurchaseOrder> allPaidOrders = repository.findAllPaid();
@@ -759,19 +759,19 @@ Map<Long, List<PurchaseOrder>> topTwo = allPaidOrders.stream()
         )));
 ~~~
 
-Code này cần tải mọi đơn PAID, có thể tạo một graph rất lớn trong heap, và có thể phát thêm query lazy cho customer. Với hàng triệu đơn, đẩy top-N-per-group về database thường hợp lý hơn.
+This loads every `PAID` order, potentially creating a huge heap graph and firing extra lazy queries for customers. Across millions of orders, pushing top-N-per-group to the database is far more sensible.
 
-### 13.2. Phân biệt top-N theo thứ tự và top-N theo hạng
+### 13.2. Distinguishing Top-N by Row Position vs. Top-N by Rank
 
-Để **lấy tất cả đơn đồng hạng cao nhất**, dùng RANK hoặc DENSE_RANK trong lớp trong thay ROW_NUMBER. Nhưng số hàng có thể lớn hơn N. Business phải chọn:
+To **include all tied top orders**, use `RANK` or `DENSE_RANK` in the inner layer instead of `ROW_NUMBER`. Row counts can then exceed N. Business rules must pick:
 
-- **ROW_NUMBER <= N**: tối đa N hàng mỗi nhóm.
-- **RANK <= N**: thứ hạng theo vị trí có khoảng trống khi đồng hạng.
-- **DENSE_RANK <= N**: N mức giá trị/hạng phân biệt, có thể trả nhiều hơn N hàng.
+- **`ROW_NUMBER <= N`**: at most N rows per group.
+- **`RANK <= N`**: positional rank with gaps on ties.
+- **`DENSE_RANK <= N`**: N distinct value tiers/ranks, potentially returning more than N rows.
 
-Không thêm ID vào ORDER BY window của RANK nếu muốn bảo toàn đồng hạng theo amount; chỉ thêm ID ở ORDER BY kết quả ngoài để giữ trình tự hiển thị.
+Do not include ID in `RANK`'s window `ORDER BY` if ties by amount must be preserved; include ID only in the outer `ORDER BY` to keep display order stable.
 
-### 13.3. SQL tương đương khi cần native query
+### 13.3. Equivalent SQL When a Native Query Is Needed
 
 PostgreSQL:
 
@@ -793,18 +793,18 @@ WHERE ranked.row_pos <= 2
 ORDER BY customer_id, row_pos;
 ~~~
 
-Native SQL dùng tên bảng/cột thật. Nếu HQL version chưa hỗ trợ derived root hoặc cú pháp window mong muốn, query native là một lựa chọn rõ ràng; phải bind parameter, ánh xạ kết quả và kiểm thử trên dialect mục tiêu.
+Native SQL uses physical table and column names. If your HQL version lacks derived-root or required window syntax, native queries are a clean option; bind parameters, map results properly, and test against the target dialect.
 
-## 14. GROUP BY trước window: tổng hợp ở hai cấp độ
+## 14. `GROUP BY` Before Windowing: Two-Level Aggregation
 
-Giả sử muốn:
+Suppose you want:
 
-1. Tổng tiền theo **trạng thái** của từng khách.
-2. Tổng tiền của **mọi trạng thái** của khách ấy trên từng hàng tổng hợp.
+1. Total amount per **status** for each customer.
+2. Total amount across **all statuses** for that customer on each aggregated row.
 
-Đây là bài toán hai độ hạt: đầu tiên group theo (customer, status), sau đó window trên những hàng đã group.
+This is a two-granularity problem: first group by `(customer, status)`, then apply a window over the grouped rows.
 
-SQL PostgreSQL minh họa:
+Illustrative PostgreSQL SQL:
 
 ~~~sql
 WITH grouped AS (
@@ -826,7 +826,7 @@ FROM grouped
 ORDER BY customer_id, status;
 ~~~
 
-HQL hiện đại có thể biểu diễn bài toán tương tự bằng derived query hoặc CTE khi version hỗ trợ:
+Modern HQL can express the same problem using a derived query or CTE when supported by the version:
 
 ~~~hql
 select
@@ -847,20 +847,20 @@ from (
 order by grouped.customerId, grouped.orderStatus
 ~~~
 
-Lưu ý:
+Notes:
 
-- Window SUM ở lớp ngoài chạy trên **hàng tổng hợp**, không trực tiếp trên từng PurchaseOrder.
-- Nếu muốn chỉ tính đơn PAID, phải đặt filter ở lớp đúng ngữ nghĩa.
-- Nếu cần tỷ trọng từng trạng thái, có thể lấy subtotal chia customerTotal.
-- Một số HQL extension về derived table/CTE thay đổi theo Hibernate version; đừng mặc định cú pháp native SQL và HQL luôn hoán đổi được.
+- The outer window `SUM` operates on **aggregated rows**, not directly on individual `PurchaseOrder` rows.
+- If only `PAID` orders should count, place the filter at the semantically right layer.
+- To compute each status's share, divide `subtotal` by `customerTotal`.
+- HQL extensions for derived tables/CTEs vary by Hibernate version; do not assume native SQL and HQL syntax are always interchangeable.
 
-### 14.1. Không nhầm hai dạng tổng hợp
+### 14.1. Do Not Confuse the Two Aggregation Forms
 
 ~~~hql
 sum(o.totalAmount) over (partition by o.customer.id)
 ~~~
 
-trả tổng của khách trên **mỗi hàng đơn**.
+returns the customer's total on **every order row**.
 
 ~~~hql
 select o.customer.id, sum(o.totalAmount)
@@ -868,11 +868,11 @@ from PurchaseOrder o
 group by o.customer.id
 ~~~
 
-trả **một hàng cho mỗi khách**. Chọn theo độ hạt của report cần hiển thị.
+returns **one row per customer**. Choose based on the granularity required by the report.
 
-## 15. Tham số, điều kiện WHERE và nghiệp vụ thời gian
+## 15. Parameters, `WHERE` Predicates, and Time-Range Business Logic
 
-Truy vấn chạy trong một khoảng:
+A query running over a time range:
 
 ~~~hql
 select
@@ -889,11 +889,11 @@ where o.status = :paid
   and o.createdAt < :toTime
 ~~~
 
-Đây là running total **chỉ trong khoảng thời gian được chọn**, vì WHERE lọc dữ liệu trước window. Nó **không phải** tổng lũy kế từ ngày khách có đơn đầu tiên nếu fromTime nằm giữa lịch sử.
+This is a running total **solely within the selected time window**, because `WHERE` filters rows before window evaluation. It is **not** a cumulative lifetime total from the customer's very first order if `fromTime` falls mid-history.
 
-Nếu báo cáo muốn hiển thị các đơn của tháng 11 nhưng running total bắt đầu từ ngày đầu tiên của khách, phải tính window trên toàn bộ lịch sử phù hợp ở lớp trong rồi **lọc thời gian hiển thị ở lớp ngoài**. Tránh gọi cả hai phép tính bằng cùng tên cumulativeAmount.
+If a report displays November orders yet requires running totals starting from each customer's earliest order, evaluate the window over the full relevant history in an inner query, and **apply the display date filter in the outer query**. Avoid giving both calculations the same name `cumulativeAmount`.
 
-### 15.1. Bind named parameters
+### 15.1. Binding Named Parameters
 
 ~~~java
 List<Tuple> result = entityManager.createQuery("""
@@ -917,23 +917,23 @@ List<Tuple> result = entityManager.createQuery("""
     .getResultList();
 ~~~
 
-HQL dùng attribute names; Hibernate bind enum và Instant theo mapping. Đừng ghép trực tiếp tham số user input vào HQL string.
+HQL uses attribute names; Hibernate binds enum and `Instant` parameters per mapping. Never concatenate user parameters into the HQL string.
 
-### 15.2. Multi-tenant và phạm vi truy cập
+### 15.2. Multi-Tenancy and Access Scope
 
-Nếu dữ liệu là multi-tenant, điều kiện tenant phải được áp dụng **trước khi window** để tránh cộng dữ liệu của các tenant khác vào partition. Chỉ dùng customerId làm partition khi ID có semantics duy nhất trong scope được truy vấn. Một khóa partition có thể cần cả tenantId lẫn customerId:
+In multi-tenant datasets, tenant predicates must apply **before windowing** to prevent mixing other tenants' data into partitions. Partition by `customerId` alone only if IDs are unique within the queried scope. A partition key may need both `tenantId` and `customerId`:
 
 ~~~hql
 partition by o.tenantId, o.customer.id
 ~~~
 
-Đây là ví dụ với giả định PurchaseOrder có persistent attribute tenantId. Ngoài phép tính, service vẫn cần authorization và tenant isolation đầy đủ; PARTITION BY không phải cơ chế kiểm soát quyền.
+This example assumes `PurchaseOrder` has a persistent `tenantId` attribute. Beyond calculation, the service still needs full authorization and tenant isolation; `PARTITION BY` is not an access-control mechanism.
 
-## 16. Tích hợp với EntityManager và DTO/Tuple
+## 16. Integrating with `EntityManager` and DTO/`Tuple`
 
-Window queries thường chọn nhiều scalar expression nên trả kết quả DTO thay vì toàn bộ entity graph.
+Window queries typically select multiple scalar expressions, so returning DTOs instead of full entity graphs is standard.
 
-### 16.1. Typed Tuple
+### 16.1. Typed `Tuple`
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -971,11 +971,11 @@ for (Tuple row : rows) {
 }
 ~~~
 
-Kiểu Java mà Hibernate trả về cho từng hàm phụ thuộc chữ ký function, expression mapping và dialect. ROW_NUMBER thường dùng kiểu số nguyên đủ rộng như Long; trước khi khai báo DTO production, hãy xác nhận typed result trên Hibernate version sử dụng.
+The Java type Hibernate returns for each function depends on the function signature, expression mapping, and dialect. `ROW_NUMBER` commonly uses a wide integer type like `Long`; before defining production DTOs, confirm the typed result on your Hibernate version.
 
-### 16.2. Constructor projection
+### 16.2. Constructor Projection
 
-Một DTO:
+A DTO:
 
 ~~~java
 package com.example.shop.dto;
@@ -1012,9 +1012,9 @@ from PurchaseOrder o
 where o.status = :paid
 ~~~
 
-Constructor expression yêu cầu thứ tự và kiểu của các biểu thức khớp với DTO constructor. Nếu dialect trả một numeric type khác dự kiến hoặc function type không suy luận được, cần điều chỉnh query/mapping và test runtime; không ép kiểu bằng Java cast mù quáng.
+Constructor expressions require expression order and types to match the DTO constructor. If a dialect returns an unexpected numeric type or fails to infer a function type, adjust the query/mapping and verify at runtime rather than performing blind Java casts.
 
-### 16.3. Spring service và transaction read-only
+### 16.3. Spring Service and Read-Only Transactions
 
 ~~~java
 @Service
@@ -1049,54 +1049,54 @@ public class OrderAnalyticsService {
 }
 ~~~
 
-Ví dụ giả định đã import Service, PersistenceContext, Transactional và EntityManager. Trả DTO tránh để web layer vô tình trigger lazy loading. readOnly=true là gợi ý transaction/flush optimization tùy framework, không phải biện pháp hạn chế quyền ghi ở database trong mọi cấu hình.
+The example assumes imports for `Service`, `PersistenceContext`, `Transactional`, and `EntityManager`. Returning DTOs avoids accidentally triggering lazy loading in the web layer. `readOnly = true` is a framework-dependent transaction/flush optimization hint, not a guarantee of database-level write prohibition in all configurations.
 
-### 16.4. Chỉ trả đúng dữ liệu cần thiết
+### 16.4. Return Only Necessary Data
 
-Nếu use case chỉ cần báo cáo scalar, việc SELECT PurchaseOrder entity rồi ánh xạ trong Java có thể tăng memory và first-level cache. Constructor projection/Tuple giúp Hibernate không phải hydrate mọi entity. Tuy nhiên kết quả window query có thể vẫn rất lớn; cần giới hạn theo filter, ngày, tenant hoặc sử dụng batch/streaming phù hợp.
+When a use case needs only scalar reports, selecting `PurchaseOrder` entities and mapping in Java increases memory and first-level cache pressure. Constructor projections/`Tuple` avoid hydrating entities. Still, window query results can remain very large; restrict by filters, dates, tenants, or use batching/streaming as appropriate.
 
-## 17. Tương thích Hibernate, JPQL và database dialect
+## 17. Compatibility Across Hibernate, JPQL, and Database Dialects
 
-Một số điểm cần phân biệt:
+Distinguish the layers:
 
-| Tầng | Vai trò |
+| Layer | Role |
 |---|---|
-| HQL parser và semantic model | Nhận diện entity, thuộc tính, function và OVER |
-| Hibernate SQL AST/translator | Dịch biểu thức window thành SQL dialect hỗ trợ |
-| JDBC | Bind tham số, nhận các hàng kết quả |
-| PostgreSQL | Thực thi window function, sắp xếp partition và tính aggregate |
-| Jakarta Persistence API | Tạo Query/TypedQuery, quản lý kết quả và transaction |
+| HQL parser and semantic model | Recognizes entities, attributes, functions, and `OVER` |
+| Hibernate SQL AST/translator | Translates window expressions into dialect-supported SQL |
+| JDBC | Binds parameters, fetches result rows |
+| PostgreSQL | Executes window functions, sorts partitions, computes aggregates |
+| Jakarta Persistence API | Creates `Query`/`TypedQuery`, manages results and transactions |
 
-HQL window function là tính năng của **Hibernate ORM hiện đại, đặc biệt dòng 6.x**. JPQL chuẩn của những phiên bản Jakarta Persistence được dùng phổ biến không nên được giả định có cùng toàn bộ cú pháp window/derived table như HQL. Đừng viết query rồi mong đổi sang provider khác không cần chỉnh sửa.
+HQL window functions are a feature of **modern Hibernate ORM, especially the 6.x line**. Standard JPQL in commonly used Jakarta Persistence versions should not be assumed to support all of HQL's window and derived-table syntax. Do not write such queries expecting seamless provider switching without changes.
 
-### 17.1. Khi nào dùng HQL?
+### 17.1. When to Use HQL?
 
-HQL phù hợp nếu:
+HQL fits when:
 
-- Project đã cam kết dùng Hibernate.
-- Cần truy vấn dựa trên entity/association thay vì tên bảng.
-- Hàm window và derived root được phiên bản Hibernate mục tiêu hỗ trợ.
-- Hình dạng SQL sinh ra đủ rõ, có test và plan phù hợp.
+- The project is committed to Hibernate.
+- You want queries expressed over entities/associations rather than table names.
+- Window functions and derived roots are supported by the target Hibernate version.
+- Generated SQL shape is clear, tested, and has a sound execution plan.
 
-### 17.2. Khi nào dùng native SQL?
+### 17.2. When to Use Native SQL?
 
-Native SQL đáng cân nhắc nếu:
+Native SQL is worth considering when:
 
-- Cần PostgreSQL-specific frame, FILTER, NULL treatment hoặc function HQL version hiện tại chưa biểu diễn được.
-- Cần materialized CTE, optimizer hint hay xử lý dữ liệu báo cáo đặc thù.
-- Query phân tích phức tạp được nhóm database tối ưu trực tiếp bằng SQL.
+- You need PostgreSQL-specific frames, `FILTER`, `NULL` treatment, or functions not expressible in your HQL version.
+- You need materialized CTEs, optimizer hints, or specialized analytical processing.
+- Complex analytical queries are tuned directly in SQL by the database team.
 
-Native query sử dụng tên bảng/cột vật lý. Khi trả về DTO, cần result mapping/constructor projection phù hợp; không mặc định native SQL tự hiểu entity property paths.
+Native queries use physical table and column names. When returning DTOs, provide explicit result mappings/constructor projections; do not expect native SQL to understand entity property paths.
 
-### 17.3. H2 không luôn đại diện PostgreSQL
+### 17.3. H2 Does Not Always Represent PostgreSQL
 
-Integration test window SQL nên chạy trên cùng DB/dialect dùng thực tế, ví dụ PostgreSQL trong Testcontainers. H2 có thể chấp nhận một phần cú pháp nhưng có khác biệt ở ORDER BY NULL, frame, kiểu dữ liệu và function. Test pass trên H2 không chứng minh query HQL sẽ sinh SQL đúng trên PostgreSQL.
+Integration tests for window SQL should run on the actual production DB/dialect, such as PostgreSQL via Testcontainers. H2 may accept partial syntax yet differ on `ORDER BY NULL`, frames, data types, and functions. Passing tests on H2 does not prove an HQL query produces valid SQL on PostgreSQL.
 
-## 18. Window functions khác Hibernate collection fetching
+## 18. Window Functions Differ from Hibernate Collection Fetching
 
-Hai chữ "window" trong SQL analytics không liên quan đến window phân trang UI, và OVER không phải FETCH JOIN.
+The word "window" in SQL analytics is unrelated to UI pagination windows, and `OVER` is not `FETCH JOIN`.
 
-Một câu:
+A query:
 
 ~~~hql
 select
@@ -1105,9 +1105,9 @@ select
 from PurchaseOrder o
 ~~~
 
-vẫn là scalar query trên PurchaseOrder. Nó không yêu cầu Hibernate tải collection o.items hoặc o.customer.orders.
+remains a scalar query on `PurchaseOrder`. It does not instruct Hibernate to load `o.items` or `o.customer.orders`.
 
-Nếu đưa join collection vào:
+If you introduce a collection join:
 
 ~~~hql
 select
@@ -1117,73 +1117,73 @@ from PurchaseOrder o
 join o.items i
 ~~~
 
-thì mỗi Order xuất hiện nhiều lần trước phép window, làm COUNT và ranking có thể **sai ngữ nghĩa**. Ví dụ một đơn có 5 items tạo 5 hàng đầu vào; count(o.id) over có thể đếm 5 lần thay vì 1 đơn.
+each `Order` appears multiple times before window evaluation, making `COUNT` and ranking **semantically wrong**. For example, an order with 5 items yields 5 input rows; `count(o.id) over` counts 5 instead of 1 order.
 
-### 18.1. Cách tránh nhân bản đầu vào window
+### 18.1. How to Avoid Multiplying Window Inputs
 
-- Chỉ query root PurchaseOrder khi phép tính ở cấp đơn.
-- Nếu cần lọc đơn theo sự tồn tại của item, dùng EXISTS thay vì JOIN sinh duplicate.
-- Nếu phải dùng JOIN cho báo cáo theo item, xác định độ hạt là item và tính window ở cấp item.
-- Nếu cần aggregate items lên cấp order, GROUP BY trước trong query lồng rồi mới window trên các hàng order.
+- Query only the `PurchaseOrder` root when calculations are at order grain.
+- To filter orders by item existence, use `EXISTS` instead of a multiplying `JOIN`.
+- If a `JOIN` is needed for an item-level report, treat the grain as item and compute windows at item grain.
+- To aggregate items up to order level, `GROUP BY` first in a nested query, then window over the order-level rows.
 
-**Nguyên tắc:** window function không tự sửa cardinality sai do JOIN. Trước khi chọn PARTITION BY hãy xác định **mỗi hàng đầu vào đại diện cho thực thể/sự kiện nào**.
+**Rule:** window functions never fix wrong cardinality caused by a `JOIN`. Before choosing `PARTITION BY`, define **what entity or event each input row represents**.
 
-### 18.2. Vì sao không kết hợp collection fetch join và phân trang chỉ để lấy rank?
+### 18.2. Why Not Combine Collection Fetch Joins and Pagination Just to Rank?
 
-Một query fetch join items và phân trang PurchaseOrder có thể khiến Hibernate phải nạp mọi hàng joined rồi phân trang trong bộ nhớ. Window function không giải quyết vấn đề này. Nếu chỉ cần top-N/rank, chọn scalar projection; nếu cần chi tiết collection của N order, trước hết chọn N order ID rồi fetch association trong query thứ hai.
+A query fetch-joining `items` while paginating `PurchaseOrder` can force Hibernate to load all joined rows and paginate in memory. Window functions do not solve this. If you only need top-N/ranks, use scalar projections; if you need child collections for N orders, fetch the N order IDs first, then fetch associations in a second query.
 
-## 19. Giới hạn dữ liệu và chi phí thực thi
+## 19. Data Bounds and Execution Cost
 
-Window functions thường cần sắp xếp theo PARTITION BY và ORDER BY. Với tập dữ liệu rất lớn, database có thể phải sort nhiều hàng, dùng memory và spill ra disk.
+Window functions usually sort by `PARTITION BY` and `ORDER BY`. On huge datasets, the database may sort many rows, consume memory, and spill to disk.
 
-Các yếu tố làm truy vấn chậm:
+Factors making queries slow:
 
-- Không có filter thời gian/status/tenant phù hợp.
-- PARTITION BY trên key có rất nhiều hàng.
-- ORDER BY theo biểu thức phức tạp hoặc không có index hỗ trợ.
-- Nhiều window definitions khác nhau khiến optimizer phải sắp xếp nhiều lần.
-- JOIN collection làm nhân số hàng trước window.
-- Trả hàng triệu kết quả về application và map thành DTO không cần thiết.
-- Câu query lồng ở top-N per group phải tính ranking trên rất nhiều hàng trước khi lọc.
+- Missing selective time/status/tenant filters.
+- `PARTITION BY` on keys with huge partitions.
+- `ORDER BY` on complex expressions or unindexed columns.
+- Multiple distinct window definitions forcing the optimizer to sort repeatedly.
+- Collection `JOIN`s multiplying rows before windowing.
+- Returning millions of rows to the application and mapping unnecessary DTOs.
+- Nested top-N-per-group queries ranking vast numbers of rows before filtering.
 
-### 19.1. Index hỗ trợ query
+### 19.1. Indexes Supporting Window Queries
 
-Nếu running total thường phân theo customer và thứ tự thời gian:
+If running totals frequently partition by customer and order chronologically:
 
 ~~~sql
 CREATE INDEX idx_orders_customer_created_id
 ON purchase_orders(customer_id, created_at, id);
 ~~~
 
-Nếu query chỉ lấy đơn PAID và database thường lọc theo status:
+If queries filter `PAID` orders and the database narrows by status:
 
 ~~~sql
 CREATE INDEX idx_orders_status_customer_created_id
 ON purchase_orders(status, customer_id, created_at, id);
 ~~~
 
-Với ranking theo tiền:
+For ranking by amount:
 
 ~~~sql
 CREATE INDEX idx_orders_customer_amount_id
 ON purchase_orders(customer_id, total_amount DESC, id);
 ~~~
 
-Không tạo cả ba index theo thói quen; mỗi index tăng chi phí INSERT/UPDATE và storage. Chọn theo truy vấn thường xuyên, phân bố dữ liệu, filter và execution plan thực tế.
+Do not create all three indexes out of habit; every index adds `INSERT`/`UPDATE` overhead and storage cost. Choose based on frequent queries, data distribution, selectivity, and real execution plans.
 
-### 19.2. Index không biến mọi window query thành O(N nhỏ)
+### 19.2. Indexes Do Not Make Every Window Query O(small N)
 
-Index có thể giúp database đọc theo thứ tự và giảm sort, nhưng truy vấn tính rank/tổng cho **mọi đơn của mỗi khách** vẫn có thể phải xét nhiều hàng để trả kết quả. Lấy top-2 per group bằng ROW_NUMBER thường không tự tương đương “chỉ đọc hai hàng đầu của mỗi index partition” trên mọi plan.
+Indexes let the database read in order and skip sorts, yet computing ranks or totals across **all orders of every customer** can still scan many rows. Fetching top-2 per group via `ROW_NUMBER` does not automatically translate into "read only the top two index entries per partition" under every plan.
 
-Muốn giảm khối lượng xử lý:
+To reduce work:
 
-- Lọc trước theo tenant/status/date nếu nghiệp vụ cho phép.
-- Chỉ chọn thuộc tính cần cho report.
-- Tách danh sách parent cần quan tâm nếu có giới hạn rõ ràng.
-- Dùng bảng tổng hợp/materialized view cập nhật theo lịch khi report lớn và chấp nhận dữ liệu trễ.
-- Xây read model hoặc pre-aggregation riêng cho dashboard có lưu lượng cao.
+- Filter early by tenant/status/date when business rules allow.
+- Select only attributes required for the report.
+- Restrict the parent set if a clear subset applies.
+- Use scheduled summary tables or materialized views for heavy reports tolerating slight staleness.
+- Build dedicated read models or pre-aggregations for high-traffic dashboards.
 
-### 19.3. Pagination sau window
+### 19.3. Pagination After Windowing
 
 ~~~hql
 select
@@ -1196,13 +1196,13 @@ from PurchaseOrder o
 order by o.id
 ~~~
 
-Thêm setMaxResults(20) vào query kiểu này giới hạn kết quả trả về, **không bảo đảm database chỉ phải đánh số 20 hàng**. Cần xem plan: ORDER BY/window có thể yêu cầu xử lý nhiều dữ liệu trước khi LIMIT có hiệu lực.
+Adding `setMaxResults(20)` limits returned rows, **not guaranteeing the database only numbers 20 rows**. Inspect the plan: `ORDER BY`/windowing may require processing extensive data before `LIMIT` takes effect.
 
-Nếu chỉ cần trang danh sách, đừng tính window quá rộng khi không cần. Nếu cần top-N per group, dùng derived root và filter rank đúng nghĩa thay vì page chung.
+If you only need a paginated list, avoid unnecessary wide windows. If you need top-N per group, use a derived root with an explicit rank filter rather than outer paging.
 
-## 20. Đo SQL thật và giải thích execution plan
+## 20. Inspecting Real SQL and Interpreting Execution Plans
 
-### 20.1. Cấu hình logging khi học
+### 20.1. Logging Configuration While Learning
 
 ~~~yaml
 spring:
@@ -1218,7 +1218,7 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ~~~
 
-Chỉ bật bind TRACE ở môi trường an toàn vì có thể làm lộ thông tin khách hàng hoặc dữ liệu giao dịch. Không dùng logging parameter nhạy cảm mặc định ở production.
+Enable bind `TRACE` only in secure environments because it can expose customer details or transaction data. Never leave sensitive parameter logging enabled by default in production.
 
 HQL:
 
@@ -1234,7 +1234,7 @@ from PurchaseOrder o
 where o.status = :status
 ~~~
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 SELECT
@@ -1248,9 +1248,9 @@ FROM purchase_orders o
 WHERE o.status = ?;
 ~~~
 
-Điểm khác: HQL dùng entity property totalAmount, customer.id, createdAt; SQL dùng cột total_amount, customer_id, created_at. SQL thật có thể có thêm join, alias hoặc xử lý kiểu dữ liệu tùy mapping.
+Key difference: HQL uses entity properties `totalAmount`, `customer.id`, `createdAt`; SQL uses columns `total_amount`, `customer_id`, `created_at`. Real SQL may include additional joins, aliases, or type conversions depending on mapping.
 
-### 20.2. PostgreSQL EXPLAIN ANALYZE
+### 20.2. PostgreSQL `EXPLAIN ANALYZE`
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1266,65 +1266,65 @@ WHERE o.status = 'PAID'
 ORDER BY o.customer_id, o.created_at, o.id;
 ~~~
 
-Quan sát:
+Observe:
 
-- Node WindowAgg xử lý phép window.
-- Sort hoặc Incremental Sort có xuất hiện không.
-- Actual rows, loops và Estimated rows.
-- Buffers hit/read; có spill ra disk/tệp temporary không.
-- Tổng execution time và số hàng trả về.
-- Kế hoạch sử dụng index có phù hợp bộ lọc và ORDER BY không.
+- `WindowAgg` node executing the window operation.
+- Whether `Sort` or `Incremental Sort` appears.
+- Actual rows, loops, and estimated rows.
+- Buffers hit/read; whether temp/disk spills occur.
+- Total execution time and returned row count.
+- Whether index scans align with filters and `ORDER BY`.
 
-EXPLAIN ANALYZE thực thi truy vấn SELECT thật; chỉ chạy với dữ liệu phù hợp và theo chính sách môi trường. SQL window function có thể dùng nhiều memory tại database ngay cả khi ứng dụng chỉ nhận vài cột scalar.
+`EXPLAIN ANALYZE` actually executes the `SELECT` query; run it only against appropriate data per environment policies. SQL window functions can consume significant database memory even when the application receives only a few scalar columns.
 
-### 20.3. Hibernate Statistics không đo toàn bộ window cost
+### 20.3. Hibernate Statistics Do Not Measure Full Window Cost
 
-Hibernate Statistics có số statement, entity load, query execution, nhưng **không tự cung cấp thời gian Sort/WindowAgg hoặc số hàng intermediate** trong database. Để tối ưu thực sự, cần kết hợp Hibernate SQL log với PostgreSQL EXPLAIN, pg_stat_statements/metrics DB và latency của endpoint.
+Hibernate Statistics report statement counts, entity loads, and query executions, yet **do not capture Sort/`WindowAgg` duration or intermediate row counts** inside the database. To optimize thoroughly, combine Hibernate SQL logs with PostgreSQL `EXPLAIN`, `pg_stat_statements`/DB metrics, and endpoint latency.
 
-## 21. Các lỗi thường gặp khi viết HQL window function
+## 21. Common Errors When Writing HQL Window Functions
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Parser báo không hiểu OVER | Hibernate version/cú pháp HQL chưa hỗ trợ | Kiểm tra version; nâng cấp hoặc native SQL |
-| Dùng tên bảng purchase_orders trong HQL | HQL truy vấn entity, không phải bảng vật lý | Dùng PurchaseOrder |
-| Dùng total_amount trong HQL | Nhầm tên cột với persistent attribute | Dùng o.totalAmount |
-| ROW_NUMBER thay đổi giữa các lần chạy | ORDER BY thiếu tie-breaker | Thêm o.id vào ROW_NUMBER ORDER BY |
-| RANK không có đồng hạng dù số tiền bằng nhau | Đã thêm ID vào ORDER BY của RANK | Chỉ dùng khóa quyết định đồng hạng trong window rank |
-| RANK nhảy từ 1 sang 3 | Đúng semantics khi có hai hàng đồng hạng 1 | Dùng DENSE_RANK nếu muốn hạng liên tục |
-| Tổng lũy kế nhảy nhiều hàng cùng lúc | Frame mặc định RANGE gồm peer group | Khai báo ROWS và thứ tự ổn định |
-| LAST_VALUE luôn giống giá trị hiện tại | Frame kết thúc tại current row/peers | Dùng UNBOUNDED FOLLOWING nếu cần cuối partition |
-| Cùng khách bị cộng cả đơn CANCELLED | WHERE/filter nghiệp vụ sai | Lọc đúng tập đầu vào trước window |
-| Tổng tiền của khách khác bị lẫn | PARTITION BY thiếu khóa tenant/customer | Xác định đúng partition keys và authorization |
-| COUNT window lớn hơn số đơn thực tế | JOIN collection nhân các hàng order | Dùng root query/EXISTS hoặc aggregate trước |
-| Không dùng được window trong WHERE | Window không khả dụng trong cùng query block tại WHERE | Derived query/CTE và filter lớp ngoài |
-| Top-2 trả quá nhiều hàng | Dùng DENSE_RANK/RANK thay ROW_NUMBER | Xác định semantics top-N |
-| HQL query DTO báo constructor type mismatch | Kiểu/alias/constructor không khớp | Kiểm tra typed result và Java DTO |
-| Query chậm dù chỉ LIMIT 20 | Window/Sort xử lý nhiều hàng trước LIMIT | Giới hạn nguồn, index và xem execution plan |
-| Native SQL chạy nhưng HQL không parse | Cú pháp DB-specific không thuộc grammar HQL | Dùng HQL đúng version hoặc native query |
-| Running total trong tháng không cộng lịch sử trước tháng | WHERE lọc trước window | Tính toàn lịch sử trong query lồng, lọc hiển thị ngoài |
+| Parser does not recognize `OVER` | Unsupported Hibernate version/HQL syntax | Check version; upgrade or use native SQL |
+| Using table name `purchase_orders` in HQL | HQL queries entities, not physical tables | Use `PurchaseOrder` |
+| Using `total_amount` in HQL | Confusing column name with persistent attribute | Use `o.totalAmount` |
+| `ROW_NUMBER` varies between runs | `ORDER BY` lacks tie-breaker | Add `o.id` to `ROW_NUMBER` `ORDER BY` |
+| `RANK` produces no ties despite equal amounts | ID included in `RANK`'s `ORDER BY` | Put only tie-defining keys in window rank |
+| `RANK` jumps from 1 to 3 | Expected semantics when two rows tie at 1 | Use `DENSE_RANK` for gapless ranks |
+| Running total jumps across multiple rows | Default `RANGE` frame includes peer group | Specify `ROWS` and deterministic order |
+| `LAST_VALUE` always equals current row value | Frame ends at current row/peers | Use `UNBOUNDED FOLLOWING` for partition end |
+| `CANCELLED` orders included in customer sum | Wrong `WHERE`/business filter | Filter input set properly before windowing |
+| Other customers' totals mixed together | `PARTITION BY` missing tenant/customer key | Specify right partition keys and authorization |
+| Window `COUNT` exceeds real order count | Collection `JOIN` multiplied order rows | Use root query/`EXISTS` or pre-aggregate |
+| Window rejected in `WHERE` | Windows disallowed in `WHERE` of same block | Use derived query/CTE and outer filter |
+| Top-2 returns too many rows | Used `DENSE_RANK`/`RANK` instead of `ROW_NUMBER` | Clarify top-N semantics |
+| HQL DTO query throws constructor mismatch | Types/aliases/constructor disagree | Verify typed results and Java DTO |
+| Query slow despite `LIMIT 20` | Window/Sort processes many rows before `LIMIT` | Narrow source, add indexes, inspect plan |
+| Native SQL runs, yet HQL fails to parse | DB-specific syntax outside HQL grammar | Use version-supported HQL or native query |
+| Monthly running total omits prior months | `WHERE` filters before windowing | Window full history inside, filter display outside |
 
-## 22. Kiểm thử window functions trên dữ liệu có chủ đích
+## 22. Testing Window Functions on Intentional Datasets
 
-Không chỉ test dữ liệu mỗi khách có một đơn. Những tình huống biên mới cho thấy rõ sự khác nhau giữa các hàm:
+Do not test solely with one order per customer. Boundary cases expose differences across functions:
 
-| Trường hợp | Cần kiểm tra |
+| Case | What to verify |
 |---|---|
-| Khách A có 100, 100, 60 | ROW_NUMBER=1,2,3; RANK=1,1,3; DENSE_RANK=1,1,2 |
-| Khách B có 90, 40 | Các thứ hạng bắt đầu lại từ 1 |
-| Hai đơn cùng createdAt | Thứ tự có ID tie-breaker ổn định |
-| Khách không có đơn | Không xuất hiện trong query root PurchaseOrder trừ khi query Customer theo outer join |
-| Partition chỉ một hàng | COUNT=1, LAG/LEAD có thể NULL |
-| Moving AVG với chưa đủ N hàng | Frame chỉ chứa những hàng thực có |
-| LAST_VALUE | Frame full partition trả đúng hàng cuối |
-| Có đơn CANCELLED | Filter thay đổi tập hàng vào window |
-| Một đơn có nhiều OrderItem | Không vô tình đếm/nối nhiều lần khi analytics ở cấp order |
-| Multi-tenant | Partition và filter không trộn dữ liệu tenant |
-| Numeric lớn và precision | Tổng tiền không tràn/không bị làm tròn ngoài quy tắc |
-| NULL amount hoặc NULL timestamp nếu mapping cho phép | Null handling và sort được xác định rõ |
+| Customer A has 100, 100, 60 | `ROW_NUMBER`=1,2,3; `RANK`=1,1,3; `DENSE_RANK`=1,1,2 |
+| Customer B has 90, 40 | Ranks reset to 1 |
+| Two orders with same `createdAt` | Deterministic order via ID tie-breaker |
+| Customer with no orders | Absent in `PurchaseOrder`-rooted query unless outer-joining from `Customer` |
+| Single-row partition | `COUNT`=1, `LAG`/`LEAD` can be `NULL` |
+| Moving `AVG` with fewer than N rows | Frame includes only existing rows |
+| `LAST_VALUE` | Full-partition frame returns actual last row |
+| `CANCELLED` order present | Filter excludes/includes rows before windowing |
+| Order with multiple `OrderItem`s | Does not double-count when analyzing at order level |
+| Multi-tenant | Partitioning and filters do not mix tenant data |
+| Large numerics and precision | Sums do not overflow or round unexpectedly |
+| `NULL` amount or `NULL` timestamp if nullable | Explicit null handling and sort ordering |
 
-### 22.1. Integration test với PostgreSQL
+### 22.1. Integration Test with PostgreSQL
 
-Một skeleton:
+Skeleton:
 
 ~~~java
 @SpringBootTest
@@ -1333,139 +1333,139 @@ class HqlWindowFunctionIntegrationTest {
 
     @Test
     void ranksOrdersWithinEachCustomer() {
-        // Arrange: persist khách 1 với số tiền 100, 100, 60.
-        // Persist khách 2 với số tiền 90, 40.
-        // Commit fixture và dùng EntityManager mới.
+        // Arrange: persist customer 1 with amounts 100, 100, 60.
+        // Persist customer 2 with amounts 90, 40.
+        // Commit fixture and open a fresh EntityManager.
 
-        // Act: chạy HQL chọn ROW_NUMBER, RANK, DENSE_RANK.
+        // Act: run HQL selecting ROW_NUMBER, RANK, DENSE_RANK.
 
         // Assert:
-        // - Khách 1: row number 1,2,3.
-        // - Khách 1: rank 1,1,3; dense rank 1,1,2.
-        // - Khách 2: rank bắt đầu lại từ 1.
-        // - Kết quả không phụ thuộc thứ tự INSERT ngoài ORDER BY.
+        // - Customer 1: row numbers 1, 2, 3.
+        // - Customer 1: rank 1, 1, 3; dense rank 1, 1, 2.
+        // - Customer 2: ranks restart at 1.
+        // - Results do not depend on INSERT order beyond ORDER BY.
     }
 }
 ~~~
 
-Skeleton này cần các import, fixture và transaction phù hợp. Dùng PostgreSQL Testcontainers hoặc database thật đại diện cho production để kiểm tra Hibernate translator và window frame; không mặc định H2 tương đương.
+This skeleton requires appropriate imports, fixtures, and transactions. Use PostgreSQL Testcontainers or a real production-representative database to test Hibernate's translator and window frames; do not assume H2 behaves identically.
 
-### 22.2. Test running total
+### 22.2. Testing Running Totals
 
-Với khách 1 có các đơn theo thời gian 100, 100, 60:
+For customer 1 with chronological orders 100, 100, 60:
 
 ~~~text
 expected running totals = [100.00, 200.00, 260.00]
 ~~~
 
-Thêm một đơn CANCELLED xen vào và xác định rõ có muốn tính đơn đó hay không. Nếu HQL lọc PAID ở WHERE, đơn CANCELLED không được tham gia bất kỳ window sum nào trong query.
+Insert a `CANCELLED` order in between and verify whether it should be counted. If HQL filters `PAID` in `WHERE`, the `CANCELLED` order must not enter any window sum in that query.
 
-### 22.3. Test kết quả khi filter ở hai lớp
+### 22.3. Testing Two-Layer Filtering
 
-Chạy hai query:
+Run two queries:
 
-1. WHERE thời gian ở cùng query block với window.
-2. Window chạy trong derived query trên lịch sử đầy đủ, WHERE thời gian ở query ngoài.
+1. Date `WHERE` inside the same query block as the window.
+2. Window computed in a derived query over full history, date `WHERE` in the outer query.
 
-Assert running total khác nhau ở đơn đầu của khoảng được hiển thị. Đây là lỗi nghiệp vụ thường xuất hiện khi code báo cáo được tối ưu hoặc thêm filter từ UI mà không làm rõ semantics.
+Assert that the running total differs on the first displayed order of the period. This is a common business bug introduced when reports are optimized or UI filters are added without clarifying semantics.
 
-### 22.4. Test top-N với dữ liệu đồng hạng
+### 22.4. Testing Top-N with Tied Data
 
-Với hai đơn cùng 100 và đơn thứ ba 60:
+With two 100 orders and a third 60 order:
 
-- ROW_NUMBER <= 2 phải lấy đúng hai hàng.
-- DENSE_RANK <= 2 phải lấy cả ba hàng.
+- `ROW_NUMBER <= 2` must return exactly two rows.
+- `DENSE_RANK <= 2` must return all three rows.
 
-Đây không phải lỗi SQL; đó là sự khác nhau giữa hai định nghĩa “top 2”. Test phải phản ánh yêu cầu business đã chọn.
+This is not a SQL bug; it reflects two distinct definitions of "top 2." Tests must match the chosen business rule.
 
-## 23. Bài thực hành tổng hợp
+## 23. Comprehensive Practice Exercises
 
-### Bài A — Xếp hạng cơ bản
+### Exercise A — Basic Ranking
 
-1. Tạo ít nhất ba khách; mỗi khách có 3–5 đơn PAID.
-2. Cho hai đơn của một khách có cùng totalAmount.
-3. Viết HQL chọn ROW_NUMBER, RANK và DENSE_RANK theo totalAmount DESC.
-4. Giải thích tại sao hai đơn có cùng amount đồng hạng trong RANK nhưng không trong ROW_NUMBER.
-5. Thêm o.id vào ORDER BY của ROW_NUMBER, không thêm vào RANK nếu muốn đồng hạng.
+1. Seed at least three customers, each with 3–5 `PAID` orders.
+2. Give one customer two orders with identical `totalAmount`.
+3. Write HQL selecting `ROW_NUMBER`, `RANK`, and `DENSE_RANK` ordered by `totalAmount DESC`.
+4. Explain why two equal-amount orders tie in `RANK` but not in `ROW_NUMBER`.
+5. Add `o.id` to `ROW_NUMBER`'s `ORDER BY`, omitting it from `RANK` to preserve ties.
 
-### Bài B — Tổng hợp theo partition
+### Exercise B — Partition Aggregation
 
-1. Tính SUM/COUNT/AVG theo customer nhưng vẫn giữ mỗi order.
-2. So sánh với GROUP BY chỉ trả một hàng mỗi khách.
-3. Tính tỷ trọng amount / customerTotal bằng NULLIF để tránh chia cho 0.
-4. Kiểm tra tổng trên mỗi khách khác nhau và không bị rò rỉ giữa tenant.
+1. Compute `SUM`/`COUNT`/`AVG` per customer while keeping every order row.
+2. Compare against `GROUP BY`, which returns one row per customer.
+3. Compute `amount / customerTotal` using `NULLIF` to guard against zero division.
+4. Verify totals differ per customer and do not leak across tenants.
 
-### Bài C — Running total và moving average
+### Exercise C — Running Totals and Moving Averages
 
-1. Tính SUM theo createdAt/id với ROWS UNBOUNDED PRECEDING CURRENT ROW.
-2. Tạo hai đơn cùng createdAt; thử bỏ ID tie-breaker rồi quan sát tính không ổn định.
-3. So sánh ROWS và RANGE khi hai hàng có cùng sort key.
-4. Tính AVG 3 đơn gần nhất bằng ROWS BETWEEN 2 PRECEDING AND CURRENT ROW.
-5. Nêu khác biệt với yêu cầu “ba ngày gần nhất”.
+1. Compute `SUM` over `createdAt`/`id` with `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`.
+2. Create two orders with identical `createdAt`; remove the ID tie-breaker and observe nondeterminism.
+3. Compare `ROWS` vs. `RANGE` when two rows share the same sort key.
+4. Compute the 3-order moving `AVG` via `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW`.
+5. Explain how this differs from "last three days."
 
-### Bài D — LAG, LEAD và LAST_VALUE
+### Exercise D — `LAG`, `LEAD`, and `LAST_VALUE`
 
-1. Trả amount của đơn trước và sau trong cùng customer.
-2. Tính delta với previousAmount.
-3. Kiểm tra NULL ở hàng đầu/cuối.
-4. Dùng LAST_VALUE với và không có full-partition frame.
-5. Giải thích vì sao FIRST_VALUE không tương đương MIN.
+1. Return the previous and next order amounts within the same customer.
+2. Compute the delta from `previousAmount`.
+3. Inspect `NULL` on the first and last rows.
+4. Run `LAST_VALUE` with and without a full-partition frame.
+5. Explain why `FIRST_VALUE` is not equivalent to `MIN`.
 
-### Bài E — Top N per group
+### Exercise E — Top N per Group
 
-1. Viết derived HQL query tính ROW_NUMBER ở lớp trong.
-2. Chỉ lấy hàng có rowPos <= :topN ở lớp ngoài.
-3. Đổi sang DENSE_RANK để hiểu trường hợp đồng hạng.
-4. So sánh với phương án tải mọi đơn về Java rồi stream/group/sort.
-5. Kiểm tra execution plan, số hàng DB xử lý và memory ứng dụng.
+1. Write a derived HQL query computing `ROW_NUMBER` in the inner query.
+2. Filter `rowPos <= :topN` in the outer query.
+3. Switch to `DENSE_RANK` to observe tied behavior.
+4. Compare with loading all orders into Java and streaming/grouping/sorting.
+5. Inspect the execution plan, DB rows processed, and application memory.
 
-### Bài F — GROUP BY rồi WINDOW
+### Exercise F — `GROUP BY` Followed by `WINDOW`
 
-1. Gom đơn theo customer/status, tính subtotal.
-2. Dùng window SUM trên các subtotal để tính tổng theo customer.
-3. Tính tỷ trọng mỗi trạng thái trong tổng.
-4. So sánh ngữ nghĩa với window trên từng order.
-5. Nếu HQL version thiếu derived root/CTE cần thiết, viết native SQL tương đương và ghi rõ lý do.
+1. Group orders by customer/status to compute `subtotal`.
+2. Use windowed `SUM` over subtotals to compute the customer total.
+3. Compute each status's percentage share of the total.
+4. Compare semantics with windowing over raw orders.
+5. If your HQL version lacks the needed derived root/CTE, write equivalent native SQL and document why.
 
-### Bài G — Kiểm thử và tối ưu
+### Exercise G — Testing and Optimization
 
-1. Bật Hibernate SQL logger trong môi trường test.
-2. Chạy EXPLAIN ANALYZE cho running total và top-N.
-3. Thêm index theo customer/createdAt/id, quan sát plan.
-4. Tạo một khách có rất nhiều đơn để quan sát chi phí partition lớn.
-5. Thử JOIN OrderItem trước window, xác định vì sao COUNT sai.
-6. Chuyển sang EXISTS hoặc group trước window và xác nhận kết quả đúng.
+1. Enable Hibernate SQL logging in the test environment.
+2. Run `EXPLAIN ANALYZE` for running totals and top-N.
+3. Add an index on `(customer_id, created_at, id)` and observe the plan.
+4. Seed one customer with many orders to observe large-partition cost.
+5. Try joining `OrderItem` before windowing and identify why `COUNT` breaks.
+6. Switch to `EXISTS` or pre-aggregation and verify correct results.
 
-## 24. Checklist thiết kế một báo cáo window function
+## 24. Design Checklist for a Window Function Report
 
-Trước khi đưa query HQL analytics vào production, trả lời:
+Before shipping an HQL analytics query to production, answer:
 
-1. **Độ hạt đầu vào là gì?** Một hàng đại diện Order, OrderItem, Customer hay tổng theo tháng?
-2. **Partition key là gì?** Customer, tenant, status, tháng hay tổ hợp của chúng?
-3. **Sắp xếp theo gì?** Có tie-breaker để ROW_NUMBER/LAG/LEAD ổn định không?
-4. **Đồng hạng có ý nghĩa không?** Dùng ROW_NUMBER, RANK hay DENSE_RANK?
-5. **Frame là toàn partition hay một khoảng?** ROWS/RANGE/GROUPS khác nhau như thế nào?
-6. **WHERE lọc trước hay sau window?** Có vô tình thay đổi tổng lũy kế không?
-7. **Có join collection gây nhân bản hàng không?** Query đang tính ở cấp Order hay Item?
-8. **Có dữ liệu NULL/currency/hoàn tiền cần xử lý riêng không?**
-9. **Output là scalar/DTO hay entity?** Tránh hydrate graph không cần thiết.
-10. **Hibernate version/dialect có hỗ trợ cú pháp không?** Có test trên DB thật?
-11. **Dữ liệu có quá lớn không?** Có filter, index, read model hoặc pre-aggregation phù hợp?
-12. **Có xác nhận SQL plan và latency p95/p99 không?** Đừng chỉ đánh giá từ một dataset nhỏ.
+1. **What is the input grain?** Does one row represent an `Order`, `OrderItem`, `Customer`, or monthly total?
+2. **What is the partition key?** Customer, tenant, status, month, or a combination?
+3. **What is the sort order?** Is there a tie-breaker stabilizing `ROW_NUMBER`/`LAG`/`LEAD`?
+4. **Do ties matter?** Should you use `ROW_NUMBER`, `RANK`, or `DENSE_RANK`?
+5. **Is the frame the full partition or a sliding range?** How do `ROWS`/`RANGE`/`GROUPS` differ here?
+6. **Does `WHERE` filter before or after windowing?** Could it unintentionally alter cumulative sums?
+7. **Does a collection join multiply rows?** Is the query calculating at Order or Item grain?
+8. **Are there `NULL`s, currencies, or refunds needing special handling?**
+9. **Is output scalar/DTO or entity?** Avoid hydrating unneeded graphs.
+10. **Do your Hibernate version and dialect support the syntax?** Tested on the real DB?
+11. **Is data volume huge?** Are proper filters, indexes, read models, or pre-aggregations in place?
+12. **Have SQL plans and p95/p99 latencies been verified?** Never extrapolate solely from tiny datasets.
 
-## 25. Nguyên tắc ghi nhớ
+## 25. Key Principles to Remember
 
-Window function làm phép tính trên những hàng liên quan mà không tự động gộp toàn bộ chúng thành một hàng như GROUP BY.
+Window functions compute over related rows without automatically collapsing them into a single row like `GROUP BY`.
 
-- **OVER** mở ra ngữ cảnh window.
-- **PARTITION BY** chia dữ liệu thành các nhóm logic độc lập.
-- **ORDER BY trong OVER** quyết định thứ tự cho ranking và phép tính theo chuỗi.
-- **ROWS/RANGE/GROUPS frame** quyết định những hàng nào nằm trong phạm vi phép tính của các hàm có xét frame.
-- **ROW_NUMBER** đánh số từng hàng; **RANK** có đồng hạng và bỏ số; **DENSE_RANK** có đồng hạng nhưng không bỏ số.
-- **SUM/AVG/COUNT OVER** tính số liệu của partition nhưng vẫn giữ từng hàng đầu vào.
-- **LAG/LEAD** cho phép so sánh với hàng trước/sau; **LAST_VALUE** cần frame đúng nếu muốn giá trị cuối cả partition.
-- **Top-N per group** thường cần tính rank ở lớp query trong rồi lọc ở lớp ngoài.
-- **WHERE và JOIN** quyết định tập hàng tham gia window; lọc sai tầng hoặc join collection sai độ hạt có thể làm toàn bộ kết quả không đúng.
-- **Hibernate HQL nâng cao** dịch biểu thức window theo mapping entity sang SQL của database, nhưng vẫn cần kiểm chứng version, dialect và execution plan.
+- **`OVER`** establishes the window context.
+- **`PARTITION BY`** splits data into independent logical groups.
+- **`ORDER BY` inside `OVER`** governs ordering for ranking and sequential calculations.
+- **`ROWS`/`RANGE`/`GROUPS` frames** define which rows participate in frame-aware calculations.
+- **`ROW_NUMBER`** numbers every row sequentially; **`RANK`** ties with gaps; **`DENSE_RANK`** ties without gaps.
+- **`SUM`/`AVG`/`COUNT OVER`** compute partition metrics while keeping every input row.
+- **`LAG`/`LEAD`** compare against previous/next rows; **`LAST_VALUE`** requires an explicit full frame to get the partition's last value.
+- **Top-N per group** usually requires ranking in an inner query and filtering in an outer query.
+- **`WHERE` and `JOIN`** determine which rows enter the window; filtering at the wrong layer or joining at the wrong granularity corrupts the entire result.
+- **Modern Hibernate HQL** translates window expressions over entity mappings into database SQL, yet still requires verification against your version, dialect, and execution plans.
 
-Tư duy hiệu quả khi thiết kế truy vấn HQL window là: **xác định một hàng đại diện cho gì, nhóm theo khóa nào, sắp xếp theo tiêu chí nào, phép tính nhìn thấy những hàng nào và kết quả cần giữ ở độ hạt nào**. Khi năm điều đó rõ ràng, bạn có thể triển khai báo cáo xếp hạng, running total và moving average ngay trong database, đồng thời tránh tải toàn bộ lịch sử vào bộ nhớ Java chỉ để tính toán thủ công.
+An effective mental model for designing HQL window queries is: **define what one row represents, which key groups it, how it is ordered, which rows the calculation sees, and what grain the output must keep**. When those five points are clear, you can run rankings, running totals, and moving averages directly in the database while avoiding loading entire histories into Java memory for manual calculation.

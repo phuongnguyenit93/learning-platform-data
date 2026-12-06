@@ -1,91 +1,91 @@
-# Chọn cấu trúc dữ liệu theo phép tra cứu hoặc cập nhật
+# Choosing Data Structures by Lookup or Update Operation
 
-## 1. Cấu trúc dữ liệu phải phục vụ câu hỏi của pipeline
+## 1. Data Structures Must Serve the Pipeline's Questions
 
-Trong module **DATA_PROCESSING**, người học thiết kế pipeline đọc, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API cũng như các mô hình batch, streaming và xử lý phân tán. Một vấn đề thực tế là cùng một tập dữ liệu có thể được dùng cho những thao tác rất khác nhau:
+In the **DATA_PROCESSING** module, learners design pipelines for reading, normalizing, filtering, transforming, grouping, joining, and aggregating using Java Collections and the Stream API, alongside batch, streaming, and distributed processing models. A practical reality is that the same dataset can serve vastly different operations:
 
-- Tìm một đơn hàng theo `(tenantId, orderId)`.
-- Nhận bản cập nhật mới của đơn và **thay thế trạng thái cũ**.
-- Kiểm tra một `eventId` đã xuất hiện hay chưa để tránh xử lý lại.
-- Liệt kê các đơn có hạn giao trước một thời điểm.
-- Chọn **10 đơn có mức độ ưu tiên cao nhất**.
-- Giữ các sự kiện đang chờ worker khi sink chậm hơn nguồn.
-- Gom tổng doanh thu theo khu vực, hoặc ghép đơn với danh mục khách hàng.
+- Look up an order by `(tenantId, orderId)`.
+- Receive a new update for an order and **replace the old state**.
+- Check whether an `eventId` has already appeared to avoid reprocessing.
+- List orders whose due time falls before a given timestamp.
+- Select the **10 highest-priority orders**.
+- Buffer events waiting for workers when the sink is slower than the source.
+- Aggregate total revenue by region, or join orders with a customer catalog.
 
-Nếu cứ dùng `ArrayList` cho mọi tác vụ, việc tìm và cập nhật theo khóa có thể phải quét hàng triệu phần tử. Nếu đổi tất cả sang `HashMap`, việc tra cứu chính xác theo khóa rất nhanh nhưng lại không tự hỗ trợ **truy vấn khoảng có thứ tự**, **top-K**, **FIFO** hay **thứ tự xuất kết quả xác định**.
+If you use `ArrayList` for everything, looking up and updating by key can require scanning millions of elements. If you switch everything to `HashMap`, exact-key lookup becomes fast, yet it does not natively support **ordered range queries**, **top-K**, **FIFO**, or **deterministic output order**.
 
-**Chọn cấu trúc dữ liệu là chọn cách tổ chức trạng thái để thao tác quan trọng có chi phí và ngữ nghĩa phù hợp.** Quyết định phải dựa trên truy vấn và cập nhật thực tế, số lượng phần tử, kiểu khóa, giới hạn RAM, số worker, yêu cầu thời gian, retry và checkpoint. Không nên chọn chỉ vì một cấu trúc có độ phức tạp `O(1)` trên lý thuyết.
+**Choosing a data structure means choosing how to organize state so critical operations have appropriate cost and semantics.** Decisions must be grounded in actual queries and updates, element counts, key types, RAM limits, worker counts, timing requirements, retries, and checkpoints. Never choose a structure simply because it has theoretical `O(1)` complexity.
 
-### 1.1. Ví dụ mở đầu
+### 1.1. Introductory Example
 
-Giả sử một dịch vụ quản lý 1.000.000 đơn hiện hành. Mỗi giây:
+Suppose a service manages 1,000,000 active orders. Every second, it:
 
-- Nhận 5.000 thay đổi trạng thái theo `orderId`.
-- Tra 10.000 đơn cụ thể theo ID.
-- Cứ 5 giây xuất 100 đơn có hạn giao sớm nhất.
-- Mỗi phút tổng hợp giá trị đơn theo vùng.
+- Receives 5,000 status changes keyed by `orderId`.
+- Looks up 10,000 specific orders by ID.
+- Every 5 seconds, emits the 100 orders with the earliest due dates.
+- Every minute, aggregates order values by region.
 
-Nếu dùng một `List<Order>` rồi gọi `stream().filter(...)` để tìm ID, mỗi lượt tra có thể quét tuyến tính theo số đơn. Nếu xây **index bằng HashMap** theo khóa chính, tra và cập nhật theo ID thường rất rẻ. Nhưng xuất các đơn theo hạn giao vẫn cần sort hoặc một **index có thứ tự** khác.
+If you store a `List<Order>` and call `stream().filter(...)` to find an ID, each lookup can perform a linear scan over all orders. If you build a **HashMap index** on the primary key, ID lookups and updates are typically very cheap. However, emitting orders by due date still requires sorting or another **ordered index**.
 
-Vì thế, một thiết kế thực tế có thể gồm **một cấu trúc lưu trạng thái chính** và **một hoặc vài chỉ mục phụ**. Đổi lại, mỗi lần cập nhật phải giữ chúng nhất quán. Tối ưu phép tra cứu bằng cách tạo thêm index thường làm **tăng chi phí cập nhật và bộ nhớ**.
+Therefore, a practical design may combine **one primary state structure** with **one or more secondary indexes**. In return, every update must keep them consistent. Optimizing lookups by adding extra indexes generally **increases update cost and memory usage**.
 
-## 2. Chốt bốn yếu tố trước khi chọn
+## 2. Lock Down Four Factors Before Choosing
 
-### 2.1. Đơn vị bản ghi và khóa
+### 2.1. Record Grain and Keys
 
-Đầu tiên phải biết mỗi phần tử biểu diễn:
+First, clarify what each element represents:
 
-- Một **thực thể hiện hành**, ví dụ một đơn sau khi chọn revision có thẩm quyền.
-- Một **sự kiện**, ví dụ một cập nhật có `eventId` riêng.
-- Một **dòng chi tiết**, ví dụ `(tenantId, orderId, lineNo)`.
-- Một **giá trị tổng hợp**, ví dụ `(region, windowId) -> (sum,count)`.
+- A **current entity**, such as an order after selecting the authoritative revision.
+- An **event**, such as an update carrying its own `eventId`.
+- A **line item**, such as `(tenantId, orderId, lineNo)`.
+- An **aggregated value**, such as `(region, windowId) -> (sum,count)`.
 
-Bảng trạng thái “một đơn một dòng” có thể dùng `(tenantId, orderId)` làm khóa. Nhưng tập chống trùng theo `eventId` lại giải quyết câu hỏi khác. Hai sự kiện cập nhật hợp lệ của cùng đơn **không phải** bản sao chỉ vì có cùng `orderId`.
+A "one row per order" state table can use `(tenantId, orderId)` as its key. However, a deduplication set keyed by `eventId` answers a different question. Two valid update events for the same order are **not** duplicates merely because they share the same `orderId`.
 
-### 2.2. Tỷ lệ đọc và cập nhật
+### 2.2. Read-to-Update Ratio
 
-Nhiệm vụ **đọc nhiều, sửa ít** thường chấp nhận index hoặc bản sao cấu trúc để tăng tốc truy vấn. Nhiệm vụ **sửa liên tục, ít truy vấn khoảng** có thể ưu tiên một hash map thay vì duy trì nhiều cây có thứ tự. Cần ước lượng:
+Workloads that are **read-heavy and write-light** often justify indexes or structural copies to accelerate queries. Workloads that are **update-heavy with few range queries** may favor a hash map over maintaining multiple ordered trees. Estimate:
 
-- `lookup(key)` diễn ra bao nhiêu lần/giây?
-- `insert/upsert/delete(key)` diễn ra bao nhiêu lần/giây?
-- Có truy vấn `min/max`, `range`, `topK`, `prefix` hay phân trang không?
-- Dữ liệu có cần duyệt theo thứ tự nghiệp vụ không?
-- Bản ghi có thay đổi **những trường tham gia index** thường xuyên không?
+- How many `lookup(key)` calls occur per second?
+- How many `insert/upsert/delete(key)` calls occur per second?
+- Are there `min/max`, `range`, `topK`, `prefix`, or pagination queries?
+- Does the data need to be traversed in business order?
+- Do records frequently modify **fields that participate in indexes**?
 
-### 2.3. Thời gian sống và tài nguyên
+### 2.3. Lifetime and Resources
 
-Một batch có thể giữ toàn bộ dữ liệu đến khi kết thúc. Một stream vô hạn không thể giữ tất cả event ID và mọi cửa sổ mãi mãi trong RAM. Cần chọn retention, TTL, eviction, kích thước buffer, cách spill ra đĩa, state store và phục hồi sau crash.
+A batch job may retain all data until completion. An unbounded stream cannot keep every event ID and every window in RAM forever. You must decide retention, TTL, eviction, buffer sizing, disk spilling, state stores, and crash recovery.
 
-### 2.4. Mô hình đồng thời
+### 2.4. Concurrency Model
 
-Một `HashMap` được một worker sở hữu khác về tính an toàn so với `HashMap` bị nhiều thread cập nhật. `ConcurrentHashMap` cung cấp thao tác đồng thời ở mức khóa, **không** tạo transaction nhiều cấu trúc. Với xử lý phân tán, map của một JVM không tự được chia sẻ giữa các máy. Phải quyết định ownership, partition và checkpoint.
+A `HashMap` owned by a single worker has different safety guarantees than a `HashMap` updated by multiple threads. `ConcurrentHashMap` provides key-level concurrent operations, **not** multi-structure transactions. In distributed processing, a map inside one JVM is not automatically shared across machines. You must define ownership, partitioning, and checkpointing.
 
-## 3. Bản đồ lựa chọn cấu trúc trong Java
+## 3. Map of Java Data Structure Choices
 
-Bảng dưới đây nêu **chi phí điển hình** với `n` phần tử. Với hash table, `O(1)` là chi phí trung bình/kỳ vọng trong điều kiện phân bố hash phù hợp, **không** là cam kết thời gian hằng số trong mọi trường hợp.
+The table below lists **typical costs** for `n` elements. For hash tables, `O(1)` is the average/expected cost assuming well-distributed hashes, **not** a constant-time guarantee in every scenario.
 
-| Cấu trúc | Tra cứu/đọc chủ yếu | Thêm/sửa/xóa | Phù hợp | Không phù hợp khi |
+| Structure | Primary Lookup/Read | Insert/Update/Delete | Suitable For | Unsuitable When |
 | --- | --- | --- | --- | --- |
-| `ArrayList<E>` | `get(index)`: `O(1)`; tìm theo giá trị: `O(n)` | Thêm cuối: `O(1)` khấu hao; chèn/xóa giữa: `O(n)` | Batch hữu hạn, duyệt liên tiếp, truy cập theo chỉ số | Upsert theo ID liên tục |
-| `HashMap<K,V>` | `get(key)`: trung bình `O(1)` | `put/remove`: trung bình `O(1)` | Trạng thái hiện hành, lookup/join theo khóa chính | Truy vấn thứ tự/range theo khóa |
-| `HashSet<E>` | `contains`: trung bình `O(1)` | `add/remove`: trung bình `O(1)` | Kiểm tra tồn tại, tập eventId | Muốn lưu payload hoặc giải quyết phiên bản |
-| `TreeMap<K,V>` | `get`, `floorEntry`, `ceilingEntry`: `O(log n)` | `put/remove`: `O(log n)` | Khoảng khóa, duyệt tăng dần, min/max | Chỉ lookup đúng khóa, update rất nhiều |
-| `TreeSet<E>` | `contains`: `O(log n)` | `add/remove`: `O(log n)` | Tập có thứ tự, chọn phần tử kế cận | Muốn giữ hai bản ghi comparator xem là bằng |
-| `LinkedHashMap<K,V>` | `get`: trung bình `O(1)`; duyệt có thứ tự | `put/remove`: trung bình `O(1)` | Giữ insertion/access order, cache đơn giản | Truy vấn range theo giá trị khóa |
-| `ArrayDeque<E>` | Xem đầu/cuối: thường `O(1)` | Thêm/lấy ở hai đầu: khấu hao `O(1)` | Queue/deque trong một luồng | Nhiều thread chia sẻ không đồng bộ, tìm giữa |
-| `PriorityQueue<E>` | `peek`: `O(1)` | `offer/poll`: `O(log n)` | Lấy phần tử tốt nhất/kém nhất, top-K | Tra và sửa tùy ý theo ID; duyệt đã sắp toàn bộ |
-| `ArrayBlockingQueue<E>` | Lấy phần tử chờ theo FIFO | `put/take` có thể chặn khi đầy/rỗng | Producer–consumer bounded, backpressure | Lưu bền vững hoặc truy vấn ngẫu nhiên theo khóa |
-| `ConcurrentHashMap<K,V>` | Lookup đồng thời theo khóa | `compute/merge` cho cập nhật từng khóa | State shared giữa thread | Transaction nhiều khóa hoặc snapshot toàn cục nguyên tử |
+| `ArrayList<E>` | `get(index)`: `O(1)`; value search: `O(n)` | Append: amortized `O(1)`; mid-list insert/remove: `O(n)` | Bounded batches, sequential scans, indexed access | Frequent upserts by ID |
+| `HashMap<K,V>` | `get(key)`: average `O(1)` | `put/remove`: average `O(1)` | Current state, primary-key lookup/join | Ordered or range queries by key |
+| `HashSet<E>` | `contains`: average `O(1)` | `add/remove`: average `O(1)` | Membership checks, eventId sets | Storing payloads or resolving revisions |
+| `TreeMap<K,V>` | `get`, `floorEntry`, `ceilingEntry`: `O(log n)` | `put/remove`: `O(log n)` | Key ranges, ascending iteration, min/max | Exact-key lookup only with heavy updates |
+| `TreeSet<E>` | `contains`: `O(log n)` | `add/remove`: `O(log n)` | Ordered sets, finding adjacent elements | Retaining two records the comparator considers equal |
+| `LinkedHashMap<K,V>` | `get`: average `O(1)`; ordered iteration | `put/remove`: average `O(1)` | Preserving insertion/access order, simple caches | Range queries on key values |
+| `ArrayDeque<E>` | Peek head/tail: typically `O(1)` | Add/remove at both ends: amortized `O(1)` | Single-threaded queues/deques | Unsynchronized multi-thread sharing, middle search |
+| `PriorityQueue<E>` | `peek`: `O(1)` | `offer/poll`: `O(log n)` | Retrieving best/worst element, top-K | Arbitrary lookup/modification by ID; full sorted iteration |
+| `ArrayBlockingQueue<E>` | FIFO retrieval of queued items | `put/take` may block when full/empty | Bounded producer–consumer, backpressure | Durable storage or random-access lookup by key |
+| `ConcurrentHashMap<K,V>` | Concurrent lookup by key | `compute/merge` for per-key updates | State shared across threads | Multi-key transactions or atomic global snapshots |
 
-Bảng mô tả chủ yếu các phương thức thao tác chính; chi phí thực còn phụ thuộc kích thước đối tượng, GC, cache CPU, allocator, phân bố hash, lock, I/O và cách engine phân vùng.
+This table primarily describes core operations; real cost also depends on object size, GC, CPU caches, allocators, hash distribution, locking, I/O, and engine partitioning.
 
-`LinkedList` thường **không phải lựa chọn mặc định** thay `ArrayList`. Nó truy cập theo chỉ số `O(n)` và tốn thêm đối tượng/đường dẫn con trỏ. Chèn giữa có thể rẻ nếu đã cầm đúng node/iterator, nhưng **tìm vị trí cần chèn vẫn có chi phí**. Với queue trong một luồng, `ArrayDeque` thường có đặc tính sử dụng bộ nhớ và locality tốt hơn.
+`LinkedList` is generally **not the default replacement** for `ArrayList`. It has `O(n)` indexed access and extra per-node object/pointer overhead. Mid-list insertion can be cheap if you already hold the exact node/iterator, yet **locating the insertion point still costs time**. For single-threaded queues, `ArrayDeque` typically offers better memory efficiency and cache locality.
 
-## 4. Nhóm truy vấn 1: tra cứu và cập nhật chính xác theo khóa
+## 4. Query Group 1: Exact-Key Lookup and Update
 
-### 4.1. HashMap cho trạng thái hiện hành
+### 4.1. HashMap for Current State
 
-Nếu tác vụ phổ biến là “lấy đơn có khóa K” hoặc “cập nhật đơn có khóa K”, `HashMap<K,V>` thường phù hợp:
+When the dominant operations are "fetch order with key K" or "update order with key K," `HashMap<K,V>` is usually appropriate:
 
 ~~~java
 record OrderKey(String tenantId, String orderId) {}
@@ -95,22 +95,22 @@ Map<OrderKey, OrderState> state = new HashMap<>();
 OrderKey key = new OrderKey("A", "DH01");
 
 state.put(key, new OrderState(1, 100_000));
-OrderState current = state.get(key); // Theo đúng khóa.
+OrderState current = state.get(key); // Exact-key lookup.
 ~~~
 
-Trong Java, `record` tự cung cấp `equals` và `hashCode` dựa trên **từng thành phần**. Vì vậy `("A", "DH01")` và `("B", "DH01")` là hai khóa khác nhau. Không nên nối trực tiếp chuỗi các thành phần thành một khóa không có encoding rõ: `("AB","C")` và `("A","BC")` đều tạo `"ABC"` nếu chỉ dùng phép cộng chuỗi.
+In Java, a `record` automatically provides `equals` and `hashCode` based on **every component**. Thus `("A", "DH01")` and `("B", "DH01")` are distinct keys. Avoid concatenating components directly into a string key without explicit encoding: `("AB","C")` and `("A","BC")` both yield `"ABC"` under plain concatenation.
 
-**Điều kiện quan trọng:** các thuộc tính dùng để tính `equals/hashCode` không được thay đổi sau khi đưa khóa vào map. Một đối tượng khóa mutable bị đổi giá trị có thể không tìm lại được trong bucket cũ. Bản thân record có trường final, nhưng nếu trường của record trỏ tới đối tượng mutable, vẫn phải kiểm soát việc thay đổi **nội dung tham gia định danh**.
+**Critical condition:** fields used to compute `equals/hashCode` must not mutate after inserting the key into the map. A mutable key object whose value changes may become unfindable in its old bucket. While a record's fields are final, if a record component points to a mutable object, you must still guard against mutating **identity-bearing contents**.
 
-### 4.2. Update và revision không chỉ là phép `put`
+### 4.2. Updates and Revisions Are More Than `put`
 
-Nếu đọc thay đổi không đúng thứ tự, viết:
+When changes can arrive out of order, writing:
 
 ~~~java
 state.put(key, incoming);
 ~~~
 
-có thể khiến bản revision 2 đến muộn ghi đè revision 3 đã lưu. HashMap chỉ hỗ trợ **truy cập theo khóa**, không biết quy tắc nghiệp vụ nào là đúng. Cần một hàm cập nhật có hợp đồng:
+can allow a late revision 2 to overwrite an already stored revision 3. `HashMap` only provides **keyed access**—it does not know which business rule is valid. You need an update function with an explicit contract:
 
 ~~~java
 static OrderState keepNewest(
@@ -130,25 +130,25 @@ state.merge(key, new OrderState(3, 130_000),
         (oldValue, incoming) -> keepNewest(oldValue, incoming));
 ~~~
 
-Trong ví dụ này, `merge` chạy trên map tuần tự và giả định cùng revision phải có payload bằng nhau. Nếu có nhiều worker, cần sử dụng cấu trúc đồng thời hoặc một owner cho khóa; nếu cập nhật đồng thời cả **index phụ**, một `ConcurrentHashMap.merge` chưa đủ bảo vệ toàn bộ các cấu trúc.
+In this example, `merge` runs on a sequential map and assumes identical revisions must have identical payloads. With multiple workers, you need a concurrent structure or a single owner per key; if also updating a **secondary index**, a single `ConcurrentHashMap.merge` is insufficient to protect both structures together.
 
-### 4.3. HashSet cho “đã nhìn thấy?”; Map cho “đã thấy gì?”
+### 4.3. HashSet for "Have I Seen It?"; Map for "What Did I See?"
 
-`HashSet<String> seenEventIds` trả lời “event E07 đã xuất hiện chưa?”. Nhưng khi cùng `eventId` đến với payload khác nhau, set không lưu đủ thông tin để phát hiện xung đột. Khi nguồn có thể tái sử dụng ID sai quy tắc hoặc cần audit, nên lưu `Map<EventId, PayloadFingerprint>` hoặc thông tin nguồn có thẩm quyền.
+`HashSet<String> seenEventIds` answers "has event E07 appeared yet?". However, when the same `eventId` arrives with a different payload, a set does not retain enough information to detect the conflict. When sources may violate ID reuse rules or require auditing, store `Map<EventId, PayloadFingerprint>` or authoritative source metadata.
 
-Không nên dùng một `HashSet` vô hạn trong streaming để dedup. Số khóa tăng theo số event đã gặp; cần retention và state store phù hợp, hoặc sink idempotent theo khóa nguồn.
+Do not use an unbounded `HashSet` in streaming for deduplication. The key count grows with every event encountered; use appropriate retention and a state store, or a sink that is idempotent by source key.
 
-### 4.4. Khi bảng dữ liệu nằm ngoài RAM
+### 4.4. When the State Table Exceeds RAM
 
-Với vài triệu đến hàng tỷ thực thể, một `HashMap` trong mỗi worker có thể vượt heap hoặc làm GC nặng. Nếu kết quả phải bền vững và chia sẻ giữa tiến trình, có thể dùng database với **primary-key index**, key-value store hoặc state backend của engine. Quyết định giữa **bộ nhớ cục bộ** và **kho ngoài** phụ thuộc độ trễ lookup, độ bền, dung lượng, consistency, khả năng scale và chi phí vận hành.
+With millions to billions of entities, a `HashMap` inside each worker can exceed heap or trigger heavy GC. If results must be durable and shared across processes, use a database with a **primary-key index**, a key-value store, or the engine's state backend. Choosing between **local memory** and **external storage** depends on lookup latency, durability, capacity, consistency, scalability, and operational cost.
 
-“HashMap nhanh hơn SQL” không phải kết luận tổng quát: một lần đọc từ RAM ít chi phí I/O hơn, nhưng database có index, transaction, version, durability và chia sẻ trạng thái giữa nhiều dịch vụ mà một map đơn lẻ không cung cấp.
+"HashMap is faster than SQL" is not a universal conclusion: reading from RAM has less I/O overhead, but a database provides indexes, transactions, versioning, durability, and shared state across services that a standalone map does not.
 
-## 5. Nhóm truy vấn 2: tìm theo khoảng, thứ tự và phần tử kế cận
+## 5. Query Group 2: Range, Order, and Neighbor Queries
 
-### 5.1. TreeMap cho range query
+### 5.1. TreeMap for Range Queries
 
-Nếu yêu cầu là “tìm những đơn có `dueAt` trước 09:00”, ta cần truy cập các phần tử **theo thứ tự hạn giao**. `HashMap<OrderKey, Order>` buộc phải quét mọi đơn để kiểm tra `dueAt`, còn một `TreeMap<Instant,...>` có thể định vị đoạn khóa cần xem:
+If the requirement is "find orders with `dueAt` before 09:00," you need access **ordered by due date**. `HashMap<OrderKey, Order>` forces a full scan of every order to check `dueAt`, whereas a `TreeMap<Instant,...>` can locate the relevant key range directly:
 
 ~~~java
 NavigableMap<java.time.Instant, List<String>> dueIndex =
@@ -165,15 +165,15 @@ var beforeNine = dueIndex.headMap(
         false);
 ~~~
 
-`headMap(cutoff,false)` là **view** của các phần tử có khóa nhỏ hơn cutoff, không tự tạo bản sao độc lập. Nếu map gốc bị sửa, view có thể thay đổi; khi cần snapshot để phát hành, phải tạo cấu trúc riêng và bảo vệ tính nhất quán. Với một khóa thời gian có nhiều đơn, index phải lưu **tập/mảng các ID**, không thể dùng một giá trị đơn rồi `put` đè mất bản ghi cùng hạn.
+`headMap(cutoff,false)` returns a **view** of entries with keys strictly less than the cutoff, not an independent copy. If the backing map is mutated, the view changes; when publishing a snapshot, create a separate structure and guard consistency. When multiple orders share a timestamp key, the index must store a **set/list of IDs**, not a single value where `put` overwrites earlier orders at the same due time.
 
-Chi phí truy vấn khoảng thường gồm tìm điểm bắt đầu `O(log n)` và duyệt **k** phần tử được trả về; vì vậy nên hiểu gần `O(log n + k)`, cộng thêm chi phí truy cập các bucket và cấu trúc bên trong.
+Range query cost generally consists of `O(log n)` to find the starting point plus iterating **k** returned entries; think of it as roughly `O(log n + k)`, plus bucket and inner-structure access costs.
 
-### 5.2. TreeMap và TreeSet có bẫy “bằng nhau theo comparator”
+### 5.2. TreeMap and TreeSet Have a "Comparator Equality" Trap
 
-Đối với cấu trúc có thứ tự, hai phần tử có `compare(a,b)==0` thường được xem là cùng vị trí khóa. Nếu dùng comparator chỉ so `dueAt` cho `TreeSet<Order>`, hai đơn có cùng hạn giao có thể bị coi là **một** và một đơn bị loại khỏi tập.
+In ordered structures, two elements where `compare(a,b)==0` are usually treated as occupying the same key position. If you use a comparator comparing only `dueAt` in a `TreeSet<Order>`, two orders with the same due time may be treated as **one**, causing one order to be dropped from the set.
 
-Cần thêm **khóa phá hòa** có thẩm quyền:
+Add an authoritative **tie-breaker key**:
 
 ~~~java
 Comparator<Order> byDueAndId =
@@ -181,33 +181,33 @@ Comparator<Order> byDueAndId =
                   .thenComparing(Order::orderId);
 ~~~
 
-Ví dụ này giả định `Order` có hai accessor đó và `orderId` đủ duy nhất trong tập. Với nhiều tenant, khóa phá hòa nên gồm `tenantId` và `orderId`. Không dùng UUID ngẫu nhiên tạo mỗi lần đọc chỉ để né hòa, vì nó làm kết quả không tái lập được.
+This example assumes `Order` exposes those two accessors and `orderId` is unique within the set. In multi-tenant datasets, the tie-breaker should include `tenantId` and `orderId`. Never generate a random UUID on each read just to avoid ties, as that makes results non-reproducible.
 
-### 5.3. Chọn sort toàn bộ hay index duy trì liên tục?
+### 5.3. Full Sort or Continuously Maintained Index?
 
-Nếu **chỉ xuất một báo cáo vào cuối ngày**, việc giữ `ArrayList` rồi `sort` một lần có thể đơn giản và tiết kiệm chi phí update hơn. Nếu **mỗi giây lại hỏi những đơn đến hạn sớm nhất**, một index `TreeMap` cập nhật theo các thay đổi có thể giảm chi phí đọc.
+If you **only emit one report at the end of the day**, keeping an `ArrayList` and running `sort` once can be simpler and save update overhead. If you **query the earliest due orders every second**, a `TreeMap` index updated incrementally on changes can cut read cost.
 
-Đổi lại, với mỗi đơn thay hạn, phải:
+In return, whenever an order changes its due time, you must:
 
-1. Gỡ khóa đơn khỏi bucket hạn **cũ**.
-2. Xóa bucket nếu rỗng.
-3. Cập nhật trạng thái đơn chính.
-4. Thêm khóa đơn vào bucket hạn **mới**.
+1. Remove the order's key from the **old** due-time bucket.
+2. Delete the bucket if it becomes empty.
+3. Update the primary order state.
+4. Insert the order's key into the **new** due-time bucket.
 
-Bỏ quên bước 1 sẽ để **index cũ** cùng tồn tại với index mới. Kết quả có thể trả một đơn hai lần hoặc báo đơn vẫn đến hạn cũ, ngay cả khi `HashMap` trạng thái hiện hành đã đúng.
+Forgetting step 1 leaves the **stale index entry** alongside the new one. Queries may then return the same order twice or report its old due date even though the primary `HashMap` is up to date.
 
-## 6. Nhóm truy vấn 3: top-K, cực trị và xử lý theo thứ tự ưu tiên
+## 6. Query Group 3: Top-K, Extrema, and Priority Processing
 
-### 6.1. PriorityQueue cho phần tử tốt nhất đang chờ
+### 6.1. PriorityQueue for the Highest-Priority Pending Item
 
-`PriorityQueue` giữ phần tử đứng đầu theo comparator, phù hợp để lấy phần tử tốt nhất hoặc xấu nhất theo một tiêu chí. Các thao tác chính:
+`PriorityQueue` keeps the leading element according to a comparator, making it suitable for retrieving the best or worst item by a criterion. Key operations:
 
-- `peek()`: xem phần tử ưu tiên nhất, thường `O(1)`.
-- `offer()` / `poll()`: thêm/lấy đỉnh, `O(log n)`.
-- Tìm hoặc xóa **một phần tử tùy ý theo ID** thường `O(n)`, vì queue không tạo index tra cứu theo ID.
-- Iterator của `PriorityQueue` **không đảm bảo thứ tự đã sắp**, dù `poll` liên tiếp sẽ lấy theo thứ tự ưu tiên.
+- `peek()`: inspect the highest-priority element, typically `O(1)`.
+- `offer()` / `poll()`: insert/remove the head, `O(log n)`.
+- Searching for or removing **an arbitrary item by ID** is typically `O(n)`, because the queue maintains no ID lookup index.
+- `PriorityQueue`'s iterator **does not guarantee sorted order**, even though repeated `poll` calls extract items in priority order.
 
-Ví dụ chỉ cần 3 đơn có giá trị lớn nhất trong một snapshot:
+For example, finding the 3 highest-value orders in a snapshot:
 
 ~~~java
 record Candidate(String orderId, long amountDong) {}
@@ -234,37 +234,37 @@ List<Candidate> topK =
         worstFirst.stream().sorted(bestFirst).toList();
 ~~~
 
-Giả định `candidates` là một tập ứng viên đã hợp lệ và không có bản sao cần giải quyết. Với `n` ứng viên và K nhỏ, heap có thể dùng `O(K)` bộ nhớ bổ sung và khoảng `O(n log K)` thời gian duy trì ứng viên, thay vì sort toàn bộ `O(n log n)`. Đoạn này chỉ là **lựa chọn top-K trên một tập có điểm kết thúc**.
+This assumes `candidates` is a valid collection without unresolved duplicates. With `n` candidates and small K, the heap uses `O(K)` auxiliary memory and roughly `O(n log K)` time to maintain candidates, rather than `O(n log n)` full sorting. This snippet applies strictly to **top-K selection over a bounded dataset**.
 
-### 6.2. Khi cần sửa hoặc xóa ứng viên theo ID
+### 6.2. When Candidates Must Be Updated or Removed by ID
 
-Một đơn có thể tăng/giảm `priority` trong streaming. `PriorityQueue` không tự điều chỉnh vị trí khi đối tượng mutable bên trong bị sửa. Phải **remove rồi add**, xây lại heap hoặc dùng cấu trúc có index theo ID kết hợp thứ tự; `remove(Object)` tùy ý vẫn có thể tốn `O(n)`.
+An order's `priority` can rise or fall in streaming. `PriorityQueue` does not automatically reposition a mutable element modified in place. You must **remove then re-add**, rebuild the heap, or use a structure combining an ID index with ordering; arbitrary `remove(Object)` can still cost `O(n)`.
 
-Một lựa chọn khác là `TreeSet<OrderRank>` với comparator tổng ổn định và `Map<OrderKey, OrderRank>` để biết bản cũ cần xóa. Khi update, gỡ rank cũ trước rồi thêm rank mới. Cấu trúc này hỗ trợ cập nhật theo ID qua map và thứ tự qua set, đổi lại **một bản ghi phải được phản ánh trong hai cấu trúc**.
+Another option is a `TreeSet<OrderRank>` with a total deterministic comparator paired with a `Map<OrderKey, OrderRank>` to locate the old entry for removal. On update, remove the old rank first, then insert the new rank. This supports ID-based updates via the map and ordering via the set, at the cost of **keeping every record synchronized across two structures**.
 
-## 7. Nhóm truy vấn 4: FIFO, LIFO và hàng chờ có giới hạn
+## 7. Query Group 4: FIFO, LIFO, and Bounded Queues
 
-Nếu câu hỏi là “bản ghi nào đến trước để worker nhận trước?”, cấu trúc chính không phải map hay cây mà là **queue/deque**.
+If the question is "which record arrived first so a worker can pick it up first?", the primary structure is neither a map nor a tree, but a **queue/deque**.
 
-- **FIFO:** `ArrayDeque.addLast` rồi `removeFirst` trong một luồng, hoặc `ArrayBlockingQueue.put/take` giữa nhiều luồng.
-- **LIFO:** `ArrayDeque.push/pop` khi thuật toán cần stack.
-- **Ưu tiên theo deadline:** một priority queue thay vì FIFO, nhưng thứ tự công việc phải được hợp đồng cho phép.
-- **Queue bền vững:** một message broker/log riêng nếu cần phục hồi qua mất điện, giao hàng nhiều tiến trình và cơ chế ack.
+- **FIFO:** `ArrayDeque.addLast` and `removeFirst` within a single thread, or `ArrayBlockingQueue.put/take` across threads.
+- **LIFO:** `ArrayDeque.push/pop` when an algorithm requires a stack.
+- **Deadline priority:** a priority queue instead of FIFO, provided the contract allows reordering work.
+- **Durable queue:** a dedicated message broker/log when crash recovery, multi-process delivery, and acknowledgments are required.
 
-Nếu nguồn phát 1.000 event/giây và downstream xử lý 800 event/giây, backlog tăng **xấp xỉ 200 event/giây** khi tốc độ giữ ổn định. Queue dung lượng 2.000 bắt đầu rỗng sẽ đầy trong khoảng `2000/200 = 10` giây. Queue bounded tạo **backpressure**, không làm downstream nhanh hơn.
+If a source emits 1,000 events/sec and downstream processes 800 events/sec, backlog grows at **roughly 200 events/sec** under steady rates. An initially empty queue with capacity 2,000 fills in about `2000/200 = 10` seconds. A bounded queue applies **backpressure**; it does not make downstream faster.
 
-Với nhiều worker, thứ tự **lấy khỏi queue** khác thứ tự **hoàn tất công việc**. Một công việc vào trước có thể được commit sau công việc vào sau. Nếu cập nhật đơn đòi trình tự theo revision, cần partition theo khóa, kiểm tra version, hoặc cơ chế tuần tự hóa phù hợp.
+With multiple workers, **dequeue order** differs from **completion order**. An earlier task may commit after a later task. If order updates require revision sequencing, partition by key, check versions, or use an appropriate serialization mechanism.
 
-## 8. Kết hợp index chính và index phụ: ví dụ Java 17 hoàn chỉnh
+## 8. Combining Primary and Secondary Indexes: Complete Java 17 Example
 
-Ví dụ dưới đây thiết kế một kho **trạng thái đơn hiện hành trong một JVM**. Hợp đồng:
+The example below designs an **in-JVM current order state** store. Contract:
 
-- Mỗi đơn có khóa `(tenantId, orderId)`, revision tăng theo từng đơn.
-- `HashMap<OrderKey, Current>` là **nguồn sự thật trong RAM** cho trạng thái hiện hành, kể cả tombstone.
-- `TreeMap<Instant, TreeSet<OrderKey>>` là **chỉ mục phụ** để tìm đơn còn hiệu lực theo hạn giao tăng dần; các đơn cùng hạn được sắp theo tenant và orderId.
-- Khi thay đổi `dueAt` hoặc xóa đơn, phải **gỡ index cũ trước khi thêm index mới**.
-- Revision thấp không được ghi đè revision cao; cùng revision nhưng payload khác là xung đột.
-- `Map` và `TreeMap` trong ví dụ **không thread-safe**, chỉ được một worker gọi tuần tự; không có database transaction, checkpoint hay độ bền sau crash.
+- Each order is keyed by `(tenantId, orderId)`, with monotonically increasing revisions per order.
+- `HashMap<OrderKey, Current>` is the **in-memory source of truth** for current state, including tombstones.
+- `TreeMap<Instant, TreeSet<OrderKey>>` is a **secondary index** to find active orders in ascending due-date order; orders sharing a due date are sorted by tenant and orderId.
+- When `dueAt` changes or an order is deleted, the **old index entry must be removed before adding the new one**.
+- A lower revision must not overwrite a higher revision; an identical revision with a differing payload is a conflict.
+- The `Map` and `TreeMap` in this example are **not thread-safe** and must be called sequentially by a single worker; there are no database transactions, checkpoints, or crash durability.
 
 ~~~java
 import java.math.BigInteger;
@@ -310,10 +310,10 @@ public final class DataStructureChoiceExample {
                 Comparator.comparing(OrderKey::tenantId)
                           .thenComparing(OrderKey::orderId);
 
-        // Index chính: tìm hoặc cập nhật theo khóa thực thể.
+        // Primary index: lookup or update by entity key.
         private final Map<OrderKey, Current> current = new HashMap<>();
 
-        // Index phụ: truy vấn khoảng hạn giao và thứ tự ổn định.
+        // Secondary index: due-date range queries with stable ordering.
         private final NavigableMap<Instant, NavigableSet<OrderKey>> byDue =
                 new TreeMap<>();
 
@@ -360,18 +360,18 @@ public final class DataStructureChoiceExample {
 
             if (old != null) {
                 if (incoming.revision() < old.revision()) {
-                    return; // Thay đổi cũ đến muộn.
+                    return; // Late stale change.
                 }
                 if (incoming.revision() == old.revision()) {
                     if (!incoming.equals(old)) {
                         throw new IllegalStateException(
                                 "Conflicting revision for " + key);
                     }
-                    return; // Retry cùng nội dung.
+                    return; // Retry with identical payload.
                 }
             }
 
-            // Trong một JVM và một owner: cập nhật hai index tuần tự.
+            // Single JVM and single owner: update both indexes sequentially.
             removeIndex(key, old);
             current.put(key, incoming);
             addIndex(key, incoming);
@@ -381,7 +381,7 @@ public final class DataStructureChoiceExample {
             return Optional.ofNullable(current.get(key));
         }
 
-        // Cận trên loại trừ, duyệt theo hạn rồi tenantId/orderId.
+        // Exclusive upper bound, ordered by dueAt then tenantId/orderId.
         public List<OrderView> dueBefore(
                 Instant exclusiveCutoff, int limit) {
             Objects.requireNonNull(exclusiveCutoff, "cutoff");
@@ -411,7 +411,7 @@ public final class DataStructureChoiceExample {
             return List.copyOf(output);
         }
 
-        // Tính tổng trên trạng thái hiện hành, không cộng tombstone.
+        // Sum over active current state, excluding tombstones.
         public SortedMap<String, BigInteger> totalByRegion() {
             SortedMap<String, BigInteger> sums =
                     current.values().stream()
@@ -444,11 +444,11 @@ public final class DataStructureChoiceExample {
         store.apply(new Change(b1, 1, t0100, "HN", 300_000, false));
         store.apply(new Change(a3, 1, t0100, "HCM", 50_000, false));
 
-        // Đổi hạn và số tiền: phải cập nhật cả index chính và phụ.
+        // Change due date and amount: must update both primary and secondary indexes.
         store.apply(new Change(a1, 2, t0030, "HCM", 120_000, false));
         store.apply(new Change(a2, 2, t0100, "HCM", 200_000, true));
 
-        // Bản revision cũ đến sau không được ghi đè version 2.
+        // Older revision arriving later must not overwrite version 2.
         store.apply(new Change(a1, 1, t0200, "HCM", 100_000, false));
 
         System.out.println(store.find(a1).orElseThrow().revision());
@@ -465,125 +465,125 @@ public final class DataStructureChoiceExample {
 }
 ~~~
 
-### 8.1. Vì sao dùng cả HashMap lẫn TreeMap?
+### 8.1. Why Use Both HashMap and TreeMap?
 
-**Tìm chính xác theo ID:** `current.get(key)` thường có chi phí trung bình gần `O(1)`.
+**Exact lookup by ID:** `current.get(key)` typically has near `O(1)` average cost.
 
-**Liệt kê hạn trước cutoff:** `byDue.headMap(cutoff,false)` chỉ đi qua các bucket có hạn nằm trong phạm vi; mỗi bucket có `TreeSet<OrderKey>` để trả thứ tự xác định cho những đơn cùng hạn. Chi phí phụ thuộc số hạn khác nhau, số bản ghi trả về và thao tác sắp xếp duy trì các khóa trong bucket.
+**Listing orders due before cutoff:** `byDue.headMap(cutoff,false)` traverses only buckets within range; each bucket uses a `TreeSet<OrderKey>` to return deterministic ordering among same-due orders. Cost depends on the number of distinct due dates, returned record count, and maintaining sorted keys per bucket.
 
-**Cập nhật hạn:** phải xóa vị trí trong `byDue` rồi thêm vị trí mới. Với `d` hạn khác nhau và bucket kích thước `b`, chi phí cây thường liên quan `O(log d)` cho việc tìm bucket và `O(log b)` cho thao tác set. Một `HashMap` đơn lẻ tránh chi phí index phụ này nhưng mỗi truy vấn hạn sẽ phải duyệt toàn bộ `n` đơn.
+**Updating due date:** must remove the key's old position in `byDue` and add the new position. With `d` distinct due dates and bucket size `b`, tree costs generally involve `O(log d)` to locate the bucket and `O(log b)` for the set operation. A standalone `HashMap` avoids this secondary index overhead, yet every due-date query would have to scan all `n` orders.
 
-**Xóa đơn:** tombstone được giữ trong `current` để revision xóa không bị bản cũ đến muộn “phục sinh”; nhưng được loại khỏi `byDue` và phép tính tổng active.
+**Order deletion:** tombstones remain in `current` so a deleted revision cannot be "resurrected" by a late older revision, while being excluded from `byDue` and active totals.
 
-**Bản sao:** nếu cùng khóa, revision và payload, `apply` không đổi trạng thái; đây là lũy đẳng theo bản cập nhật đó. Bản revision thấp hơn không làm lùi trạng thái, nhưng không thể thay thế cơ chế checkpoint/dedup sự kiện cho toàn pipeline.
+**Duplicates:** when key, revision, and payload match, `apply` leaves state unchanged; this is idempotent for that update. Lower revisions do not regress state, though they cannot replace pipeline-wide checkpointing/event deduplication.
 
-### 8.2. Giới hạn và cải tiến trong hệ thống thật
+### 8.2. Limitations and Production Improvements
 
-Hàm `apply` ở ví dụ cập nhật hai cấu trúc **tuần tự trong RAM**. Nếu có lỗi nghiêm trọng giữa lệnh gỡ index và thêm index, index phụ có thể tạm sai. Nếu nhiều thread gọi đồng thời, có thể xảy ra race. Trong sản phẩm:
+The `apply` method in the example updates two structures **sequentially in RAM**. If a severe error occurs between removing and adding index entries, the secondary index may temporarily become inconsistent. If multiple threads call it concurrently, race conditions can occur. In production:
 
-- Dùng **một owner** tuần tự cho partition/khóa, hoặc lock/transaction bao quanh toàn bộ thay đổi liên quan; không chỉ đổi `HashMap` thành `ConcurrentHashMap` rồi coi là xong.
-- Với state lớn hoặc cần durability, dùng database có **secondary index** và transaction, hoặc state backend của engine có snapshot/checkpoint phù hợp.
-- Nếu cần đọc snapshot nhất quán khi vẫn có update, phải đồng bộ cách đọc hoặc dùng phiên bản bất biến/MVCC, không để reader quan sát map chính và index phụ ở hai thời điểm khác nhau.
-- Nếu số đơn quá lớn, index phụ có thể tiêu tốn lượng RAM đáng kể; cần đo chi phí thực, tối ưu dữ liệu lưu trong bucket hoặc dùng query/index của kho ngoài.
-- Mã không có cleanup/TTL cho các tombstone; retention của tombstone phải tương thích với nguồn có thể replay lại bản cũ.
+- Use a **single sequential owner** per partition/key, or a lock/transaction wrapping all related mutations; do not simply swap `HashMap` for `ConcurrentHashMap` and consider it done.
+- For large state or durability requirements, use a database with **secondary indexes** and transactions, or an engine state backend with proper snapshots/checkpoints.
+- If consistent snapshot reads are required alongside concurrent updates, synchronize reads or use immutable/MVCC versioning so readers never observe the primary map and secondary index at different points in time.
+- If order counts grow very large, secondary indexes can consume substantial RAM; measure real memory cost, optimize bucket storage, or offload to external store indexes.
+- The code lacks cleanup/TTL for tombstones; tombstone retention must align with the replay horizon for stale updates.
 
-## 9. Những đánh đổi về thuật toán và tài nguyên
+## 9. Algorithmic and Resource Trade-Offs
 
-### 9.1. Càng nhiều index, cập nhật càng đắt
+### 9.1. More Indexes Mean More Expensive Updates
 
-Giả sử mỗi đơn vừa có `Map<OrderKey,Current>`, index theo `dueAt`, index theo `region` và index theo `priority`. Một thay đổi cập nhật cả ba trường có thể phải **gỡ ba liên kết cũ và thêm ba liên kết mới**, kiểm tra ràng buộc duy nhất, rồi commit nhất quán.
+Suppose every order has `Map<OrderKey,Current>`, an index by `dueAt`, an index by `region`, and an index by `priority`. A single update changing all three fields may need to **remove three old links and insert three new links**, check uniqueness constraints, and commit consistently.
 
-Số index lớn giúp nhiều loại truy vấn nhanh hơn nhưng:
+More indexes accelerate diverse queries, yet they:
 
-- Dùng thêm **tham chiếu và bộ nhớ**.
-- Tăng **độ trễ ghi**.
-- Tăng nguy cơ **index stale** khi có lỗi giữa các bước.
-- Tăng chi phí phục hồi và checkpoint state.
-- Tăng complexity của xử lý đổi schema/rule version.
+- Consume additional **references and memory**.
+- Increase **write latency**.
+- Increase the risk of **stale indexes** on partial failure.
+- Increase state recovery and checkpointing costs.
+- Increase complexity during schema or rule version changes.
 
-Chỉ xây index cho các truy vấn **đủ thường xuyên hoặc đủ quan trọng** để lợi ích đọc vượt chi phí ghi/duy trì.
+Only build indexes for queries that are **frequent or critical enough** that read gains outweigh write and maintenance costs.
 
-### 9.2. Ví dụ ước lượng RAM
+### 9.2. RAM Estimation Example
 
-Nếu có 1.000.000 khóa và **giả sử đo được** mỗi entry của một cấu trúc (bao gồm key/value cùng overhead được phân bổ) tốn khoảng **200 byte**, ước lượng một cấu trúc đó là:
+If you have 1,000,000 keys and **assuming you measured** each entry in a structure (including key/value and allocated overhead) at roughly **200 bytes**, the estimated footprint for that single structure is:
 
 \[
 1{,}000{,}000\times200
-=200{,}000{,}000\ \mathrm{byte}
+=200{,}000{,}000\ \mathrm{bytes}
 \approx190.7\ \mathrm{MiB}
 \]
 
-Đây là **một giả thiết minh họa, không phải kích thước chuẩn của HashMap Java**. RAM thực phụ thuộc layout JVM, compressed references, chuỗi, số field, capacity, load factor, đối tượng được chia sẻ, số index và GC. Nếu dữ liệu được copy nhiều lần hoặc còn nằm trong queue/buffer, tổng heap có thể lớn hơn nhiều.
+This is an **illustrative assumption, not a universal size for a Java HashMap**. Real RAM depends on JVM object layout, compressed references, string sizes, field counts, capacity, load factor, shared objects, index count, and GC. If data is copied multiple times or sits in queues/buffers, total heap can be substantially higher.
 
-Nên đo với dữ liệu đại diện, đặt **giới hạn số khóa, giới hạn byte, retention và chỉ số cảnh báo**, thay vì lấy con số entry trung bình trong tài liệu làm cam kết tài nguyên.
+Measure using representative data and set **key limits, byte limits, retention, and alert thresholds**, rather than treating an average per-entry number from documentation as a resource guarantee.
 
-### 9.3. Chi phí trên giấy và chi phí thực
+### 9.3. Cost on Paper vs Real Cost
 
-Big-O mô tả tăng trưởng theo n, không tự cho biết độ trễ tuyệt đối. Một `ArrayList` nhỏ được duyệt tuần tự có thể nhanh hơn một `HashMap` cho vài chục phần tử do locality, chi phí hash và cấp phát. Ngược lại, khi mỗi giây cần hàng nghìn lần tra theo ID trên triệu đơn, quét List trở nên tốn kém.
+Big-O describes growth with n, not absolute latency. Scanning a small `ArrayList` sequentially can outperform a `HashMap` for a few dozen elements due to cache locality, hashing overhead, and allocation. Conversely, performing thousands of ID lookups per second across a million orders makes scanning a List prohibitively slow.
 
-Các điều kiện thực tế cần đo:
+Real-world conditions to measure:
 
-- Kích thước tập, tỷ lệ thao tác `get/put/delete/range/topK`.
-- Phân bố khóa, tỷ lệ khóa nóng (**hot key/skew**).
-- Độ lớn value, số allocation và áp lực GC.
-- Chi phí khóa/đồng bộ khi nhiều thread dùng chung state.
-- Tốc độ I/O của sink, network shuffle và lưu checkpoint.
-- Độ mới của dữ liệu và yêu cầu hiển thị kết quả xác định.
+- Collection size and the mix of `get/put/delete/range/topK` operations.
+- Key distribution and hot key ratios (**hot key/skew**).
+- Value sizes, allocation rates, and GC pressure.
+- Locking/synchronization cost when threads share state.
+- Sink I/O speed, network shuffle, and checkpoint storage.
+- Data freshness and deterministic output ordering requirements.
 
-Không benchmark bằng một nguồn nhỏ nếu môi trường sản xuất có 10 triệu bản ghi và nhiều worker. Không dùng benchmark chỉ đo `get` để kết luận cấu trúc tối ưu cho workload mà `update` chiếm phần lớn.
+Do not benchmark with a tiny input when production runs 10 million records across multiple workers. Do not use a `get`-only benchmark to choose the optimal structure for an `update`-heavy workload.
 
-## 10. Batch, streaming và phân tán: chọn cấu trúc ở đâu?
+## 10. Batch, Streaming, and Distributed: Where to Choose Which Structure?
 
-### 10.1. Batch hữu hạn
+### 10.1. Bounded Batch
 
-Trong batch, có thể đọc thành `ArrayList` để xử lý theo lô, dùng `HashMap` cho hash join, `Collectors.groupingBy` cho nhóm, rồi `sort` khi xuất kết quả. Nếu chỉ cần một truy vấn sắp xếp cuối đợt, duy trì `TreeMap` mọi lúc có thể là chi phí không cần thiết.
+In batch processing, you can read into an `ArrayList` for chunked processing, use `HashMap` for hash joins, `Collectors.groupingBy` for grouping, and `sort` when emitting output. If only a single sorted output is needed at the end of the batch, maintaining a `TreeMap` throughout may be unnecessary overhead.
 
-Với dữ liệu lớn vượt RAM, lựa chọn phải xét **external sort**, partition theo khóa, spill to disk và database index. `Stream.sorted()` có thể cần gom nhiều phần tử và không tạo phép sort streaming không giới hạn bộ nhớ cho nguồn vô hạn.
+When data exceeds RAM, choices must account for **external sort**, key partitioning, spill to disk, and database indexes. `Stream.sorted()` may buffer many elements and does not provide bounded-memory streaming sort over unbounded sources.
 
-Khi batch song song, map cục bộ theo partition rồi merge kết quả có thể giảm tranh chấp. Với aggregate cộng được như `(sum,count)`, các nhánh có thể kết hợp, nhưng nếu dùng `double` thì thứ tự cộng khác nhau có thể tạo chênh lệch nhỏ. Với tiền, nên dùng số nguyên hoặc `BigDecimal` thích hợp.
+In parallel batch processing, partition-local maps followed by a merge step can reduce contention. For additive aggregates like `(sum,count)`, branches can combine cleanly, though using `double` can introduce minor rounding differences across addition orders. For money, use integers or properly scaled `BigDecimal`.
 
-### 10.2. Streaming liên tục
+### 10.2. Continuous Streaming
 
-Một stream vô hạn không thể giữ toàn bộ các event trong `List` hay `HashSet` mãi mãi. Thông thường:
+An unbounded stream cannot retain all events in a `List` or `HashSet` forever. Typically:
 
-- Dùng **state store theo khóa** cho bản hiện hành hoặc dedup có retention.
-- Dùng **queue bounded** cho công việc đang chờ và tạo backpressure.
-- Dùng **state theo (key, window)** cho tổng hợp event time; đóng/dọn theo watermark và chính sách late data.
-- Dùng **index thứ cấp có giới hạn** nếu thường xuyên cần truy vấn khoảng/top-K trên tập trạng thái đang hoạt động.
-- Dùng **checkpoint với offset/position nguồn** để phục hồi, không chỉ snapshot ngẫu nhiên của một map RAM.
+- Use a **keyed state store** for current state or bounded-retention deduplication.
+- Use a **bounded queue** for pending work and backpressure.
+- Use **(key, window) state** for event-time aggregations; close and evict according to watermarks and late-data policies.
+- Use **bounded secondary indexes** when frequent range/top-K queries run over active state.
+- Use **checkpoints paired with source offsets/positions** for recovery, not arbitrary snapshots of an in-memory map.
 
-TTL quá ngắn có thể khiến sự kiện gửi lại sau TTL được tính như mới. TTL quá dài làm state phình lên. Nếu một event cập nhật lại số tiền hoặc khu vực, cần gỡ đóng góp cũ trước khi áp mới thay vì chỉ cộng thêm.
+A TTL that is too short can allow replayed events past the TTL to be counted as new. A TTL that is too long bloats state. If an event updates an amount or region, subtract the old contribution before applying the new one rather than blindly adding.
 
-### 10.3. Xử lý phân tán
+### 10.3. Distributed Processing
 
-Trong hệ phân tán, `HashMap` của worker A **không chia sẻ bộ nhớ** với worker B. Dữ liệu thường được phân vùng theo khóa để các thay đổi liên quan đi tới đúng owner. Nếu cần join theo `(tenantId, customerId)`, cả hai phía phải phân vùng/tra theo **cùng khóa đầy đủ**; không được chỉ hash `customerId` ở một phía.
+In distributed systems, worker A's `HashMap` **does not share memory** with worker B. Data is typically partitioned by key so related updates route to the proper owner. If joining on `(tenantId, customerId)`, both sides must partition/lookup by the **same full composite key**; do not hash only `customerId` on one side.
 
-Một số chiến lược:
+Common strategies:
 
-| Nhu cầu | Chiến lược có thể dùng | Điều kiện đúng |
+| Need | Viable Strategy | Correctness Condition |
 | --- | --- | --- |
-| Hash join lớn | Shuffle theo khóa, xây hash index ở phía thích hợp | Khóa thống nhất, kiểm soát số dòng nhân khi join |
-| Dimension nhỏ, đọc nhiều | Broadcast bảng tra cứu | Snapshot dimension đồng nhất giữa các worker |
-| Top-K toàn cục | Top-K cục bộ rồi merge ứng viên | Cùng comparator và tie-breaker xác định |
-| GroupBy phân tán | Pre-aggregate theo khóa rồi merge | Phép gộp đúng hợp đồng và không tính trùng |
-| State update theo ID | Keyed state có owner/partition | Rebalance chuyển state và offset nhất quán |
-| Truy vấn range toàn cục | Range partition / global sort / index ngoài | Không nhầm thứ tự cục bộ với thứ tự toàn cục |
+| Large hash join | Shuffle by key, build hash index on appropriate side | Consistent keys, control row multiplication during join |
+| Small, read-heavy dimension | Broadcast lookup table | Consistent dimension snapshot across workers |
+| Global top-K | Local top-K then merge candidates | Identical comparator and deterministic tie-breaker |
+| Distributed GroupBy | Pre-aggregate by key then merge | Sound merge function without double counting |
+| State update by ID | Partitioned keyed state with owner | Rebalancing migrates state and offsets consistently |
+| Global range query | Range partitioning / global sort / external index | Do not confuse local order with global order |
 
-**Hot key:** nếu 70% sự kiện thuộc cùng một khách/region, partition giữ khóa đó có thể quá tải dù các worker khác rảnh. Thay đổi cách phân vùng hoặc pre-aggregate có thể giảm skew nếu phép toán cho phép. Không tự thêm salt vào khóa định danh mà quên hợp nhất hoặc giải quyết thứ tự cập nhật của cùng thực thể.
+**Hot keys:** if 70% of events belong to one customer or region, the partition holding that key can overload even while other workers remain idle. Adjusting partitioning or pre-aggregating can mitigate skew if the operation allows. Never salt an entity key without merging or properly sequencing updates for that entity.
 
-## 11. Đồng thời, độ bền và ranh giới commit
+## 11. Concurrency, Durability, and Commit Boundaries
 
-### 11.1. ConcurrentHashMap chỉ bảo vệ cập nhật theo khóa
+### 11.1. ConcurrentHashMap Only Protects Per-Key Updates
 
-Ví dụ `ConcurrentHashMap.merge(key, delta, Long::sum)` có thể tránh mất cập nhật trên **một khóa**. Nhưng chuyển một đơn từ vùng HCM sang HN đòi trừ ở HCM và cộng sang HN. Hai thao tác riêng có thể bị quan sát ở trạng thái **nửa chừng**.
+For example, `ConcurrentHashMap.merge(key, delta, Long::sum)` can prevent lost updates on **a single key**. However, moving an order from HCM to HN requires subtracting from HCM and adding to HN. Two separate operations can be observed in an **inconsistent half-applied state**.
 
-Một chỉ mục thứ cấp khác còn tạo nhiều điểm cập nhật. Nếu cần snapshot nhất quán hoặc giao dịch nhiều khóa, phải dùng khóa/owner phù hợp, transaction, MVCC hoặc cơ chế checkpoint nhất quán của engine. Không suy luận “thread-safe map” thành “pipeline exactly-once”.
+A secondary index introduces even more update points. When consistent snapshots or multi-key transactions are needed, use proper locking/ownership, transactions, MVCC, or the engine's consistent checkpointing mechanism. Do not extrapolate "thread-safe map" into "exactly-once pipeline."
 
-### 11.2. Queue trong RAM không là checkpoint
+### 11.2. An In-Memory Queue Is Not a Checkpoint
 
-Nếu worker lấy event khỏi `ArrayBlockingQueue` rồi chết, event đó không tự quay lại queue. Nếu reader đã commit offset trước khi sink ghi thành công, có nguy cơ mất dữ liệu.
+If a worker takes an event from `ArrayBlockingQueue` and crashes, the event does not automatically return to the queue. If the reader already committed the offset before the sink succeeded, data can be lost.
 
-Phải phân biệt:
+Distinguish clearly:
 
 ~~~text
 read/enqueue event
@@ -592,61 +592,61 @@ read/enqueue event
     != checkpoint position + state durably committed
 ~~~
 
-Khi restart, nguồn có thể phát lại các event chưa commit. Kết quả an toàn cần **idempotent upsert**, version guard, dedup hoặc transaction/checkpoint phù hợp. Độ bền là thuộc tính của **quy trình lưu trạng thái và commit**, không phải thuộc tính mặc định của `HashMap`, `TreeMap` hay `PriorityQueue`.
+Upon restart, the source may replay uncommitted events. Safe outcomes require **idempotent upserts**, version guards, deduplication, or proper transactions/checkpoints. Durability is a property of **state persistence and commit protocols**, not an inherent property of `HashMap`, `TreeMap`, or `PriorityQueue`.
 
-### 11.3. Chiến lược tránh mất nhất quán khi giữ nhiều index
+### 11.3. Strategies to Prevent Multi-Index Inconsistency
 
-Với ví dụ có index chính và phụ:
+For the primary + secondary index example:
 
-1. **Một writer/owner trong một JVM:** đơn giản, dễ kiểm soát thứ tự; cần chặn hoặc tạo snapshot cho reader nếu muốn nhất quán.
-2. **Lock bảo vệ cập nhật và đọc:** hỗ trợ nhất quán trong tiến trình nhưng tăng contention; cần xử lý crash độc lập.
-3. **Database giao dịch với secondary index:** thích hợp khi cần durability, đọc nhiều phiên bản và nhiều tiến trình cùng truy cập.
-4. **State backend của stream engine:** có thể cung cấp keyed state và checkpoint nhất quán theo giới hạn công cụ.
-5. **Rebuild index từ state chính:** hữu ích nếu index phụ là dữ liệu dẫn xuất, cho phép tạo lại an toàn sau lỗi. Cần xác định thời điểm rebuild và khóa phiên bản nguồn.
+1. **Single writer/owner per JVM:** simple, predictable ordering; requires locking or snapshotting for consistent reads.
+2. **Locks guarding updates and reads:** supports in-process consistency at the cost of contention; still requires independent crash handling.
+3. **Transactional database with secondary indexes:** appropriate when durability, multi-version reads, and multi-process access are required.
+4. **Stream engine state backend:** can provide keyed state and consistent checkpoints within tool boundaries.
+5. **Rebuilding indexes from primary state:** useful when secondary indexes are derived data, enabling safe recovery after failure. Must define rebuild timing and source version locking.
 
-Một số engine cung cấp checkpoint exactly-once trong phạm vi state/connector cụ thể; không tự kết luận mọi sink ngoài hệ thống được bảo vệ theo cùng mức bảo đảm.
+Some engines offer exactly-once checkpoints within specific state/connector boundaries; do not assume arbitrary external sinks receive the same guarantee automatically.
 
-## 12. Kiểm thử tính đúng và đo hiệu năng
+## 12. Correctness Testing and Performance Benchmarking
 
-### 12.1. Ma trận kiểm thử chức năng
+### 12.1. Functional Test Matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Tra cứu theo `OrderKey(A,DH01)` và `OrderKey(B,DH01)` | Không trộn tenant |
-| Update revision cao hơn | Trạng thái chính thay đổi đúng, index phụ được cập nhật |
-| Revision thấp đến muộn | Không ghi đè giá trị mới |
-| Cùng revision và cùng payload | Không thay đổi trạng thái hoặc tạo dòng index trùng |
-| Cùng revision khác payload | Phát hiện xung đột, không chọn ngẫu nhiên |
-| Thay dueAt | Khóa cũ biến mất khỏi bucket cũ, xuất ở bucket mới |
-| Tombstone/xóa | Bản cũ không còn trong chỉ mục active; revision xóa vẫn được ghi nhận |
-| Hai đơn cùng hạn | Không bị gộp; tie-breaker xác định |
-| Query cutoff loại trừ | Đơn có `dueAt == cutoff` không xuất |
-| `limit = 0` | Trả danh sách rỗng |
-| `limit < 0` | Từ chối theo hợp đồng |
-| Cập nhật vùng | Tổng theo vùng phản ánh **trạng thái mới**, không cộng lại bản cũ |
-| Đảo thứ tự duyệt state | Kết quả truy vấn theo index vẫn có thứ tự đã chốt |
-| Xử lý nhiều worker | Không có race/dirty index nếu giao thức ownership đúng |
-| Restart từ checkpoint | Không mất hoặc nhân đôi kết quả đã cam kết |
-| Tập không có dữ liệu | Lookup rỗng, top-K rỗng, range query rỗng |
-| Tăng dữ liệu đến hàng triệu phần tử | Bộ nhớ, GC, latency và tốc độ update trong giới hạn đo được |
+| Lookup `OrderKey(A,DH01)` and `OrderKey(B,DH01)` | Tenants do not collide |
+| Higher-revision update | Primary state updates properly, secondary index updates |
+| Late lower revision | Does not overwrite newer value |
+| Same revision and same payload | Does not alter state or duplicate index entries |
+| Same revision, different payload | Detects conflict instead of picking arbitrarily |
+| Change `dueAt` | Old key vanishes from old bucket and appears in new bucket |
+| Tombstone/delete | Old entry gone from active index; deletion revision still recorded |
+| Two orders with identical due date | Not merged/dropped; deterministic tie-breaker |
+| Exclusive cutoff query | Order with `dueAt == cutoff` is excluded |
+| `limit = 0` | Returns empty list |
+| `limit < 0` | Rejected per contract |
+| Region update | Region total reflects **new state**, does not re-add old amount |
+| Shuffled state iteration order | Index query results still match defined ordering |
+| Multiple workers | No race or dirty index under proper ownership protocol |
+| Restart from checkpoint | No lost or duplicated committed results |
+| Empty dataset | Empty lookup, empty top-K, empty range query |
+| Scale to millions of items | Memory, GC, latency, and update rate stay within measured limits |
 
-### 12.2. Bất biến của hai chỉ mục
+### 12.2. Two-Index Invariants
 
-Gọi `M` là map trạng thái chính, `I` là index hạn giao. Với ví dụ ở phần 8, cần kiểm chứng:
+Let `M` be the primary state map and `I` be the due-date index. For the Section 8 example, verify:
 
-1. **Mọi khóa có bản ghi hiện hành chưa xóa trong M xuất hiện đúng một lần trong I**, tại đúng bucket `dueAt`.
-2. **Không có khóa bị xóa hoặc không có trong M** xuất hiện trong I.
-3. Không có bucket rỗng tồn tại sau khi xóa phần tử cuối nếu đó là quy ước quản lý bộ nhớ.
-4. Trong một bucket, các khóa được sắp theo `(tenantId, orderId)`; cùng `OrderKey` không xuất hai lần.
-5. Kết quả `dueBefore(cutoff, limit)` đúng thứ tự hạn rồi ID, và mọi phần tử có hạn **nhỏ hơn cutoff**.
-6. Tổng theo khu vực chỉ tính **trạng thái hiện hành chưa xóa**, một thực thể một lần.
-7. Cùng chuỗi thay đổi có thẩm quyền và cùng phiên bản luật tạo trạng thái cuối tương đương sau retry.
-8. Đầu vào chứa xung đột revision phải báo lỗi thay vì làm index sai âm thầm.
+1. **Every key with a non-deleted current record in M appears exactly once in I**, under the exact `dueAt` bucket.
+2. **No deleted key or key absent from M** appears in I.
+3. No empty buckets persist after removing their last element, if that is the memory management rule.
+4. Within a bucket, keys are sorted by `(tenantId, orderId)`; the same `OrderKey` never appears twice.
+5. `dueBefore(cutoff, limit)` results are sorted by due date then ID, and every element has a due date **strictly less than cutoff**.
+6. Regional totals count only **non-deleted current state**, once per entity.
+7. Identical sequences of authoritative changes under the same rule version yield equivalent final state after retries.
+8. Inputs with conflicting revisions raise an error instead of silently corrupting the index.
 
-### 12.3. Kiểm thử Java minh họa
+### 12.3. Illustrative Java Test
 
 ~~~java
-// Đặt trong phương thức test với DataStructureChoiceExample.
+// Place inside a test method alongside DataStructureChoiceExample.
 var store = new DataStructureChoiceExample.Store();
 var key = new DataStructureChoiceExample.OrderKey("A", "DH01");
 var oldDue = java.time.Instant.parse("2026-12-01T02:00:00Z");
@@ -676,58 +676,58 @@ if (!store.dueBefore(
 }
 ~~~
 
-Đây là test chức năng minh họa, không thay thế kiểm thử với nhiều lịch thực thi, crash giữa các lệnh cập nhật, checkpoint và database thật. Trong dự án nên bổ sung JUnit, property-based test, tập bản ghi có hàng nghìn khóa trùng thời điểm và kiểm tra hệ quả của các thay đổi schema hoặc quy tắc chuẩn hóa.
+This is an illustrative functional test and does not replace testing across execution schedules, crashes mid-update, checkpoints, and real databases. In production projects, add JUnit, property-based tests, datasets with thousands of keys sharing timestamps, and checks for schema or normalization rule changes.
 
-### 12.4. Benchmark đúng workload
+### 12.4. Workload-Accurate Benchmarking
 
-Để đo cấu trúc nào phù hợp, hãy chuẩn bị ít nhất:
+To benchmark which structure fits best, prepare at least:
 
-- **Dataset:** số phần tử, chiều dài chuỗi khóa, kích thước payload, số tenant và độ lệch phân bố.
-- **Workload mix:** tỉ lệ `get/upsert/delete/range/topK` và tần suất sửa trường index.
-- **Điều kiện:** heap, GC, số thread, partition, warmup và phiên bản JDK.
-- **Đo:** p50/p95/p99 latency từng loại thao tác, throughput, RAM sau ổn định, GC pause, số allocation, queue depth và chi phí checkpoint.
-- **Kiểm chứng:** so sánh kết quả đầu ra với một cách tính tham chiếu đúng trước khi tối ưu.
+- **Dataset:** element count, key string lengths, payload size, tenant count, and distribution skew.
+- **Workload mix:** ratio of `get/upsert/delete/range/topK` and frequency of indexed-field mutations.
+- **Environment:** heap, GC, thread count, partitions, warm-up, and JDK version.
+- **Measurements:** p50/p95/p99 latency per operation type, throughput, steady-state RAM, GC pauses, allocation count, queue depth, and checkpoint cost.
+- **Verification:** compare output against a trusted reference implementation before optimizing.
 
-Microbenchmark Java nên dùng công cụ phù hợp (ví dụ JMH) khi cần kết luận định lượng; không suy ra hiệu năng từ một phép đo `System.nanoTime()` duy nhất trên vài phần tử. Khi tối ưu một phép tra, cần kiểm tra phần **cập nhật index** có trở thành nút nghẽn mới hay không.
+Java microbenchmarks should use a proper harness (such as JMH) for quantitative conclusions; never infer performance from a single `System.nanoTime()` measurement over a few elements. When optimizing a lookup, check whether **index updates** become the new bottleneck.
 
-## 13. Bài thực hành: chọn đúng cấu trúc theo yêu cầu
+## 13. Practice Exercise: Choosing the Right Structure for Each Requirement
 
-Một nền tảng quản lý vận chuyển có 500.000 đơn hiện hành, 200.000 event/giờ và những nhu cầu:
+A shipping platform manages 500,000 active orders, 200,000 events/hour, and the following requirements:
 
-- A: Lấy thông tin một đơn theo `(tenantId, orderId)`.
-- B: Nhận version mới và thay thông tin cũ; không cho version thấp ghi đè.
-- C: Hiển thị 100 đơn có hạn giao gần nhất.
-- D: Lấy 10 đơn có priority cao nhất trong một báo cáo cuối ngày.
-- E: Chuyển event từ reader tới hai worker trong một JVM, không được tăng RAM vô hạn.
-- F: Tính tổng số tiền theo khu vực và phục hồi sau crash.
+- A: Fetch an order by `(tenantId, orderId)`.
+- B: Receive a new version and replace old info; block older versions from overwriting.
+- C: Display the 100 orders with the earliest due dates.
+- D: Fetch the 10 highest-priority orders in an end-of-day report.
+- E: Pass events from a reader to two workers within one JVM without unbounded RAM growth.
+- F: Sum monetary totals by region and recover after a crash.
 
-**Câu hỏi 1.** Với A và B, chọn cấu trúc nào? — **HashMap hoặc keyed state store** theo khóa ghép. Phần ứng dụng quyết định version nào thắng; map không tự làm việc này.
+**Question 1.** For A and B, which structure? — **HashMap or keyed state store** by composite key. Application logic decides which version wins; the map does not enforce that automatically.
 
-**Câu hỏi 2.** Với C, `HashMap` có đủ không? — Có thể quét toàn map rồi sort khi truy vấn ít. Nếu truy vấn liên tục và update hạn không quá nhiều, thêm **TreeMap theo dueAt** với tập khóa có thứ tự có thể phù hợp. Khi cập nhật, xóa chỉ mục cũ và thêm chỉ mục mới.
+**Question 2.** For C, is `HashMap` enough? — You could scan the map and sort if queries are rare. If queried continuously and due-date updates are moderate, adding a **TreeMap keyed by dueAt** with ordered key sets is suitable. On update, remove the old index entry and add the new one.
 
-**Câu hỏi 3.** Với D, có nhất thiết sort toàn bộ 500.000 đơn? — **Không** khi chỉ cần top 10 từ một tập hữu hạn: có thể dùng heap K phần tử. Cần comparator có khóa phá hòa ổn định để chọn đúng kết quả tại ranh giới.
+**Question 3.** For D, must you sort all 500,000 orders? — **No**, when you only need top 10 over a bounded set: a K-element heap works. Use a comparator with a deterministic tie-breaker to handle boundary ties properly.
 
-**Câu hỏi 4.** Với E, chọn `ArrayDeque` hay `ArrayBlockingQueue`? — Nếu reader/worker là nhiều thread chia sẻ queue, **ArrayBlockingQueue có capacity** hỗ trợ producer–consumer an toàn và backpressure. `ArrayDeque` không thread-safe khi truy cập đồng thời không được bảo vệ.
+**Question 4.** For E, choose `ArrayDeque` or `ArrayBlockingQueue`? — With a reader and multiple worker threads sharing a queue, a bounded **ArrayBlockingQueue** provides safe producer–consumer coordination and backpressure. `ArrayDeque` is not thread-safe under unprotected concurrent access.
 
-**Câu hỏi 5.** Với F, một `ConcurrentHashMap<Region, Long>` có đủ để bảo đảm an toàn sau mất điện? — **Không**. Nó có thể hỗ trợ cập nhật đồng thời trong RAM nhưng cần **durable state/checkpoint**, thứ tự cam kết nguồn–sink và cơ chế replay/idempotency phù hợp.
+**Question 5.** For F, is `ConcurrentHashMap<Region, Long>` enough to guarantee safety after power loss? — **No**. It supports concurrent in-memory updates, but you still need **durable state/checkpoints**, proper source–sink commit ordering, and replay/idempotency mechanisms.
 
-**Câu hỏi 6.** Nếu dữ liệu càng nhiều thì cứ thêm mọi loại index có phải tốt nhất? — **Không**. Index làm phép đọc nhanh hơn theo một số truy vấn nhưng tăng RAM, chi phí ghi và số điểm phải duy trì nhất quán. Chỉ giữ index đáp ứng nhu cầu đo được.
+**Question 6.** As data grows, is adding every kind of index best? — **No**. Indexes speed up specific reads at the cost of RAM, write latency, and more consistency points. Maintain only indexes justified by measured needs.
 
-**Câu hỏi 7.** Khi worker cập nhật trạng thái chính xong nhưng chết trước khi cập nhật chỉ mục hạn, dữ liệu có thể thế nào? — **State và index không khớp**. Cần transaction/lock phù hợp trong cùng tiến trình, store có cơ chế cập nhật nhất quán hoặc khả năng rebuild index từ state chính và checkpoint.
+**Question 7.** If a worker updates primary state and crashes before updating the due-date index, what happens? — **State and index diverge**. You need in-process locking/transactions, a store with atomic multi-index updates, or the ability to rebuild indexes from primary state and checkpoints.
 
-**Câu hỏi 8.** Trong hệ phân tán, các worker dùng cùng `HashMap` class có đồng nghĩa chúng chia sẻ trạng thái không? — **Không**. Mỗi JVM có bộ nhớ riêng; cần partition theo khóa, state backend/broker và giao thức chuyển quyền sở hữu/checkpoint.
+**Question 8.** In a distributed system, does using the same `HashMap` class across workers mean they share state? — **No**. Each JVM has separate memory; you need key partitioning, a state backend/broker, and protocols for ownership handoff and checkpointing.
 
-## 14. Checklist quyết định cấu trúc dữ liệu
+## 14. Data Structure Decision Checklist
 
-Trước khi chốt một cấu trúc, hãy xác nhận:
+Before finalizing a data structure, verify:
 
-1. **Truy vấn chính là gì?** Tra đúng khóa, duyệt có thứ tự, range, top-K, queue, hay tổng hợp?
-2. **Độ lớn và tỷ lệ đọc/ghi ra sao?** Dữ liệu nhỏ, batch hữu hạn hay stream liên tục?
-3. **Khóa có đúng và bất biến không?** Có thiếu tenant, chuẩn hóa sai, hoặc comparator thiếu tie-breaker không?
-4. **Có cần index phụ không?** Nếu có, cập nhật và xóa index cũ được thực hiện nhất quán thế nào?
-5. **Bộ nhớ có giới hạn không?** Retention, TTL, eviction, spill và cảnh báo tăng state ra sao?
-6. **Ai sở hữu dữ liệu?** Một thread, nhiều thread hay nhiều worker phân tán?
-7. **Có cần khôi phục không?** RAM, durable state, checkpoint và sink commit liên kết thế nào?
-8. **Có thể kiểm chứng không?** Kết quả đúng theo khóa/grain và đối soát được sau retry, thay số worker hoặc chia lại batch?
+1. **What is the primary query?** Exact key lookup, ordered scan, range, top-K, queue, or aggregation?
+2. **What is the scale and read/write ratio?** Small dataset, bounded batch, or continuous stream?
+3. **Is the key correct and immutable?** Any missing tenant, bad normalization, or comparator lacking a tie-breaker?
+4. **Are secondary indexes needed?** If so, how are updates and old-entry removals kept consistent?
+5. **Is memory bounded?** What are the retention, TTL, eviction, spill, and state-growth alerts?
+6. **Who owns the data?** One thread, multiple threads, or distributed workers?
+7. **Is crash recovery needed?** How do RAM, durable state, checkpoints, and sink commits coordinate?
+8. **Is it verifiable?** Are results accurate by key/grain and reconcilable across retries, worker counts, or batch re-chunking?
 
-**Kết luận:** `ArrayList` phù hợp lưu và duyệt một lô có thứ tự, `HashMap`/`HashSet` cho tra cứu và nhận diện tồn tại theo khóa, `TreeMap`/`TreeSet` cho truy vấn thứ tự và khoảng, `PriorityQueue` cho cực trị/top-K, còn queue bounded cho điều tiết luồng công việc. Nhưng trong pipeline thực tế, **đúng cấu trúc chưa đủ**: điều quyết định là hợp đồng khóa, chi phí cập nhật, giới hạn tài nguyên và tính nhất quán của trạng thái với checkpoint và kết quả đầu ra. Khi chọn dựa trên workload rồi đo/kiểm chứng các bất biến, pipeline Java Collections và Stream API trong batch, streaming hoặc xử lý phân tán sẽ vừa hiệu quả vừa đáng tin cậy.
+**Conclusion:** `ArrayList` fits storing and iterating an ordered batch, `HashMap`/`HashSet` fit key lookup and membership checks, `TreeMap`/`TreeSet` fit ordered and range queries, `PriorityQueue` fits extrema/top-K, and bounded queues regulate work flow. Yet in real pipelines, **picking the right data structure is not enough**: what decides success are key contracts, update costs, resource bounds, and consistency across state, checkpoints, and emitted output. When chosen around actual workloads and verified against invariants, Java Collections and Stream API pipelines across batch, streaming, and distributed processing remain both efficient and reliable.

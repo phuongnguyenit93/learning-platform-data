@@ -1,63 +1,63 @@
-# Phân biệt `down` thông thường với `down --volumes`
+# Distinguishing Regular `down` from `down --volumes`
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Volume và dữ liệu** của module **DEVOPS_DOCKER_COMPOSE**, chúng ta sử dụng Docker Compose để dựng và vận hành ứng dụng nhiều container có service, network, volume, biến môi trường và healthcheck. Sau một phiên phát triển hoặc kiểm thử tích hợp, cần dọn container và network nhưng đôi khi **phải giữ database**, đôi khi lại **muốn xóa toàn bộ dữ liệu thử nghiệm để chạy từ đầu**.
+In the **Volumes and Data** chapter of the **DEVOPS_DOCKER_COMPOSE** module, we use Docker Compose to build and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks. After a development or integration-testing session, you need to clean up containers and networks—sometimes **preserving the database**, and other times **wiping all test data to start fresh**.
 
-Hai lệnh trông rất giống nhau:
+Two commands look nearly identical:
 
 ~~~bash
 docker compose down
 docker compose down --volumes
 ~~~
 
-Tuy nhiên, sự khác biệt về dữ liệu là rất lớn. `docker compose down` dừng và gỡ các container, cùng network do project quản lý theo phạm vi mặc định, nhưng **không tự xóa named volume**. Tùy chọn `--volumes` (viết tắt `-v`) yêu cầu xóa thêm **named volume được khai báo trong mục `volumes:` của mô hình Compose** và **anonymous volume gắn với các container bị gỡ**.
+Yet the impact on data is enormous. `docker compose down` stops and removes containers along with project-managed networks within its default scope, while **not deleting named volumes**. The `--volumes` flag (shorthand `-v`) additionally requests deleting **named volumes declared in the Compose model's `volumes:` section** and **anonymous volumes attached to removed containers**.
 
-**Cảnh báo:** Nếu volume chứa database, tệp upload hoặc trạng thái quan trọng, `down --volumes` có thể gây mất dữ liệu không thể phục hồi nếu không có bản sao lưu.
+**Warning:** If volumes hold a database, uploaded files, or critical state, `down --volumes` can cause irreversible data loss if no backup exists.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả chính xác những tài nguyên `down` và `down --volumes` gỡ bỏ hoặc giữ lại.
-- Phân biệt **named volume**, **anonymous volume**, **bind mount**, dữ liệu trong **lớp ghi container** và **external volume**.
-- Dự đoán dữ liệu nào sống sót sau chu kỳ `up → down → up`, dữ liệu nào biến mất sau `down -v`.
-- Giải thích vì sao anonymous volume có thể **vẫn tồn tại sau `down` nhưng không tự được gắn lại** khi tạo container mới.
-- Dùng lệnh kiểm tra Compose, nhãn project, mount và volume trước khi xóa.
-- Thực hành một stack **Redis + Alpine writer** để kiểm chứng cả ba kiểu lưu trữ.
-- Chọn cách dọn stack an toàn cho dev/CI, dự án dùng nhiều project và dữ liệu cần backup.
+- Describe accurately which resources `down` and `down --volumes` remove versus keep.
+- Distinguish **named volumes**, **anonymous volumes**, **bind mounts**, **container writable layer** data, and **external volumes**.
+- Predict which data survives an `up → down → up` cycle and which disappears after `down -v`.
+- Explain why an anonymous volume may **still exist after `down` yet fail to reattach automatically** when creating new containers.
+- Run inspection commands checking Compose models, project labels, mounts, and volumes before deleting anything.
+- Practice a **Redis + Alpine writer** stack to verify all three storage types.
+- Choose safe stack-cleanup strategies for dev/CI, multi-project setups, and data requiring backups.
 
-## 1. Phân biệt `stop`, `down` và `down --volumes`
+## 1. Distinguishing `stop`, `down`, and `down --volumes`
 
-Trước hết, xét một project Compose đã có service `api`, `cache` và network mặc định.
+First, consider a Compose project containing `api`, `cache`, and the default network.
 
-| Lệnh | Container của service hiện tại | Network do Compose quản lý | Named volume trong `volumes:` | Dữ liệu trong lớp ghi container |
+| Command | Containers of current services | Compose-managed networks | Named volumes in `volumes:` | Data in container writable layer |
 | --- | --- | --- | --- | --- |
-| `docker compose stop` | **Giữ**, chỉ dừng tiến trình | Giữ | Giữ | Giữ vì container chưa bị xóa |
-| `docker compose start` | Khởi động lại các container đã dừng | Tiếp tục dùng tài nguyên có sẵn | Giữ | Giữ |
-| `docker compose down` | **Dừng và xóa** | **Gỡ** network mặc định và network không external thuộc mô hình | **Giữ** | **Mất** cùng container bị xóa |
-| `docker compose down --volumes` | **Dừng và xóa** | **Gỡ** như `down` | **Xóa** named volume thuộc phạm vi tùy chọn | **Mất** cùng container bị xóa |
+| `docker compose stop` | **Kept**, only stops processes | Kept | Kept | Kept because containers are not removed |
+| `docker compose start` | Restarts stopped containers | Continues using existing resources | Kept | Kept |
+| `docker compose down` | **Stopped and removed** | **Removes** default and non-external model networks | **Kept** | **Lost** with removed containers |
+| `docker compose down --volumes` | **Stopped and removed** | **Removes** like `down` | **Deletes** named volumes within option scope | **Lost** with removed containers |
 
-Bảng cần được đọc cùng các ngoại lệ:
+Read the table together with these exceptions:
 
-- `down` mặc định xử lý container của **service hiện đang được định nghĩa trong mô hình Compose**. Container thuộc service cũ đã bỏ khỏi mô hình có thể là **orphan**; muốn dọn thêm chúng phải xem xét `--remove-orphans`.
-- Network/volume khai báo `external: true` có vòng đời nằm **ngoài project**; Compose không xóa chúng bằng `down` hay `down --volumes`.
-- **Anonymous volume** không bị xóa bởi `down` theo mặc định, nhưng có thể bị xóa bởi `down --volumes` nếu đang gắn vào các container bị gỡ.
-- **Bind mount** trỏ tới đường dẫn host, không phải Docker managed volume cần xóa khi `down -v`; tệp trong thư mục host không tự bị xóa.
-- Cả hai lệnh không mặc nhiên xóa image: muốn quản lý image phải dùng hành động/tùy chọn khác, ví dụ `--rmi`.
+- By default, `down` handles containers of **services currently defined in the Compose model**. Containers from older services removed from the model may be **orphans**; cleaning them up requires `--remove-orphans`.
+- Networks/volumes declared `external: true` have lifecycles **outside the project**; Compose does not remove them with `down` or `down --volumes`.
+- **Anonymous volumes** are not deleted by `down` by default, yet can be deleted by `down --volumes` if attached to containers removed by `down`.
+- **Bind mounts** point to host paths, not Docker-managed volumes deleted by `down -v`; files in host directories are not deleted.
+- Neither command deletes images by default: managing images requires separate actions/flags such as `--rmi`.
 
-`-v` và `--volumes` là **hai cách viết cùng một tùy chọn của lệnh `docker compose down`**:
+`-v` and `--volumes` are **two spellings of the same flag on `docker compose down`**:
 
 ~~~bash
 docker compose down -v
 docker compose down --volumes
 ~~~
 
-Chúng không phải hai mức xóa khác nhau. Khi thấy `-v` trong lệnh `docker run -v source:target`, đó là **cờ gắn volume** của lệnh khác, không nên nhầm với cờ xóa volume của `down`.
+They are not two different deletion levels. When you see `-v` in `docker run -v source:target`, that is a **volume-mount flag** on a different command—do not confuse it with `down`'s volume-deletion flag.
 
-## 2. Cần hiểu chính xác dữ liệu nằm ở đâu
+## 2. Know Exactly Where Data Lives
 
-Compose có nhiều cơ chế lưu dữ liệu. Nếu chưa biết dữ liệu nằm ở loại mount nào, rất dễ hiểu sai kết quả của `down`.
+Compose offers several data storage mechanisms. Without knowing which mount holds your data, it is easy to misread the outcome of `down`.
 
-### 2.1. Named volume: tên ổn định, dùng lại được
+### 2.1. Named Volume: Stable Name, Reusable
 
 ~~~yaml
 services:
@@ -70,16 +70,16 @@ volumes:
   cache_data:
 ~~~
 
-- `cache_data` là **tên logical** trong Compose file.
-- Nếu project name là `store_dev`, Docker thường tạo volume vật lý tên `store_dev_cache_data`, trừ khi cấu hình tên tường minh hoặc external.
-- `/data` là đường dẫn volume được gắn **bên trong container Redis**.
-- Nếu Redis thực sự ghi dữ liệu vào `/data`, volume có thể giữ các tệp này qua việc xóa/tạo lại container.
+- `cache_data` is the **logical name** in the Compose file.
+- If the project name is `store_dev`, Docker typically creates physical volume `store_dev_cache_data`, unless an explicit name or `external` is configured.
+- `/data` is the volume path mounted **inside the Redis container**.
+- Provided Redis actually writes data to `/data`, the volume preserves those files across container removal and recreation.
 
-Khi `docker compose down` xóa container Redis, named volume vẫn có tên ổn định để `up` lần sau gắn lại. Với `down --volumes`, volume `cache_data` trong mục `volumes:` sẽ nằm trong phạm vi yêu cầu xóa.
+When `docker compose down` removes the Redis container, the named volume retains a stable name so the next `up` reattaches it. With `down --volumes`, `cache_data` in `volumes:` falls within the deletion scope.
 
-**“Đã mount volume” không chứng minh ứng dụng có ghi đúng vào mount.** Nếu ứng dụng ghi vào `/tmp` thay vì `/data`, phần dữ liệu đó vẫn có thể mất cùng container ở cả hai cách `down`.
+**"Mounted a volume" does not prove the app writes to that mount.** If the application writes to `/tmp` instead of `/data`, that data will still be lost with the container under both forms of `down`.
 
-### 2.2. Anonymous volume: có dữ liệu nhưng không có tên logic ổn định
+### 2.2. Anonymous Volume: Holds Data Without a Stable Logical Name
 
 ~~~yaml
 services:
@@ -90,18 +90,18 @@ services:
       - /scratch
 ~~~
 
-Dòng `- /scratch` là một volume mount chỉ có **đường đích**, không cung cấp tên nguồn. Docker tạo một **anonymous volume** với tên ngẫu nhiên và gắn vào `/scratch`.
+`- /scratch` is a volume mount specifying only the **target path**, with no source name. Docker creates an **anonymous volume** with a random name and mounts it at `/scratch`.
 
-Cần ghi nhớ hai sự thật cùng lúc:
+Keep two facts in mind simultaneously:
 
-1. Khi container bị xóa bằng `docker compose down`, anonymous volume **không bị xóa mặc định**.
-2. Vì nó không có tên ổn định trong mô hình Compose, lần `up` mới **không tự gắn lại volume cũ**; một anonymous volume mới có thể được tạo và file cũ không xuất hiện trong container mới.
+1. When a container is removed with `docker compose down`, the anonymous volume **is not deleted by default**.
+2. Because it has no stable name in the Compose model, the next `up` **does not automatically reattach the old volume**; a new anonymous volume may be created and old files will not appear in the new container.
 
-Vì vậy, không thể kết luận “dữ liệu đã mất khỏi Docker Engine” chỉ vì `cat /scratch/file.txt` không còn thấy nội dung sau `down → up`. Dữ liệu có thể đang nằm trong **anonymous volume cũ không còn được tham chiếu**.
+Therefore, never conclude "data was deleted from Docker Engine" simply because `cat /scratch/file.txt` finds nothing after `down → up`. The data may still sit inside an **old unreferenced anonymous volume**.
 
-Nếu cần dữ liệu dễ sử dụng lại, nên chọn **named volume** hoặc bind mount có đường dẫn rõ ràng.
+If data must be reused easily, choose a **named volume** or a bind mount with an explicit path.
 
-### 2.3. Bind mount: lưu vào đường dẫn host
+### 2.3. Bind Mount: Stored at a Host Path
 
 ~~~yaml
 services:
@@ -112,26 +112,26 @@ services:
       - ./host-data:/host-data
 ~~~
 
-Đường dẫn `./host-data` được giải quyết dựa trên ngữ cảnh của Compose file. Nội dung `/host-data` mà container ghi sẽ nằm trong thư mục host tương ứng.
+`./host-data` is resolved relative to the Compose file context. Contents written to `/host-data` by the container reside in that host directory.
 
-- `docker compose down` **không xóa** thư mục/file `./host-data`.
-- `docker compose down --volumes` cũng **không xóa** thư mục/file này.
-- Tuy nhiên, ứng dụng hoặc người dùng **vẫn có thể sửa/xóa** nội dung bind mount qua thao tác khác. `down -v` không xóa bind mount không có nghĩa bind mount tự động an toàn hoặc đã được backup.
+- `docker compose down` **does not delete** `./host-data` directories or files.
+- `docker compose down --volumes` also **does not delete** those directories or files.
+- However, applications or users **can still edit or delete** bind mount contents through other actions. The fact that `down -v` does not delete bind mounts does not mean bind mounts are automatically safe or backed up.
 
-Trên Docker Desktop, đường dẫn và quyền mount đi qua lớp tích hợp filesystem của hệ điều hành host; nếu có lỗi permission hoặc thư mục chưa được chia sẻ, cần xử lý riêng.
+On Docker Desktop, paths and mount permissions go through the host OS filesystem integration layer; if permission or file-sharing errors arise, resolve them separately.
 
-### 2.4. Lớp ghi của container: không được volume bảo vệ
+### 2.4. Container Writable Layer: Unprotected by Volumes
 
-Nếu chương trình lưu `/tmp/report.txt` mà `/tmp` **không có mount**, tệp nằm trong lớp ghi của container.
+If a program saves `/tmp/report.txt` while `/tmp` **has no mount**, the file sits in the container's writable layer.
 
-- `stop` giữ container nên tệp còn.
-- `start` dùng lại container nên tệp có thể còn.
-- `down` xóa container nên tệp không còn cùng container đó.
-- `down --volumes` cũng xóa container nên tệp không còn.
+- `stop` keeps the container, so the file remains.
+- `start` reuses the container, so the file can remain.
+- `down` removes the container, so the file disappears with it.
+- `down --volumes` also removes the container, so the file disappears with it.
 
-Lựa chọn **có hay không có `--volumes` chỉ quyết định thêm việc xóa các Docker volumes thuộc phạm vi**; nó không bảo vệ dữ liệu trong container writable layer khi container bị gỡ.
+Whether **`--volumes` is passed only determines whether in-scope Docker volumes are also deleted**; it never protects writable-layer data when the container is removed.
 
-### 2.5. External volume: có vòng đời riêng
+### 2.5. External Volume: Independent Lifecycle
 
 ~~~yaml
 services:
@@ -146,9 +146,9 @@ volumes:
     name: shared-redis-data
 ~~~
 
-Trong ví dụ này, volume có tên thực là `shared-redis-data` **phải tồn tại trước**; Compose không tự tạo volume external. Cả `down` lẫn `down --volumes` đều **không xóa** volume khai báo `external: true`.
+In this example, a volume named `shared-redis-data` **must already exist**; Compose does not auto-create external volumes. Neither `down` nor `down --volumes` **deletes** a volume declared `external: true`.
 
-Đừng nhầm `external: true` với `name:` đơn thuần:
+Do not confuse `external: true` with a standalone `name:`:
 
 ~~~yaml
 volumes:
@@ -156,111 +156,111 @@ volumes:
     name: shared-redis-data
 ~~~
 
-Trong trường hợp **không có `external: true`**, `name:` chỉ định đúng tên vật lý, **không tự thêm tiền tố project**, nhưng volume vẫn là tài nguyên nằm trong phạm vi Compose quản lý. Nếu được khai báo ở mục `volumes:`, `down --volumes` có thể yêu cầu xóa volume đó. Dùng tên tường minh giống nhau ở nhiều project có nguy cơ chia sẻ dữ liệu và dọn nhầm; không coi `name:` là cơ chế bảo vệ volume khỏi xóa.
+**Without `external: true`**, `name:` sets the exact physical name **without prepending a project prefix**, yet the volume remains a Compose-managed resource. Because it is declared under `volumes:`, `down --volumes` can request deleting it. Sharing an identical explicit `name:` across projects risks accidental data sharing and accidental deletion; never treat `name:` as deletion protection.
 
-## 3. Bảng kết quả theo từng kiểu dữ liệu
+## 3. Outcomes Matrix by Data Location
 
-Giả sử stack có đúng các mount đã khai báo, và lệnh được chạy trong **đúng project**.
+Assume the stack has the declared mounts properly configured and commands run against **the right project**.
 
-| Nơi chứa dữ liệu | `stop → start` | `down → up` | `down --volumes → up` |
+| Where data is stored | `stop → start` | `down → up` | `down --volumes → up` |
 | --- | --- | --- | --- |
-| Named volume `cache_data:/data` do Compose quản lý | Giữ | **Giữ, tự gắn lại** | **Bị xóa rồi tạo mới**, dữ liệu cũ mất nếu không khôi phục |
-| Anonymous volume `/scratch` | Giữ | Volume cũ còn nhưng **không tự gắn lại**; thường thấy mount mới | Anonymous volume gắn container bị gỡ được **xóa**; lần `up` có mount mới |
-| Bind mount `./host-data:/host-data` | Giữ | **Giữ**, cùng đường dẫn host | **Giữ**, không bị `down -v` xóa |
-| File `/tmp/report.txt` ngoài các mount | Giữ | **Mất** vì container bị gỡ | **Mất** vì container bị gỡ |
-| Volume `external: true` | Giữ | **Giữ** | **Giữ** vì do bên ngoài quản lý |
+| Compose-managed named volume `cache_data:/data` | Kept | **Kept, automatically reattached** | **Deleted then recreated**, old data lost unless restored |
+| Anonymous volume `/scratch` | Kept | Old volume remains yet **not auto-reattached**; usually gets a fresh mount | Anonymous volume attached to removed container is **deleted**; next `up` gets a new mount |
+| Bind mount `./host-data:/host-data` | Kept | **Kept**, same host path | **Kept**, not deleted by `down -v` |
+| Unmounted file `/tmp/report.txt` | Kept | **Lost** because container is removed | **Lost** because container is removed |
+| Volume `external: true` | Kept | **Kept** | **Kept** because externally managed |
 
-Cột `down → up` giả định project name, tên volume, các mount path và cấu hình nguồn dữ liệu vẫn nhất quán. Nếu thay `-p`, đổi `volumes.*.name` hoặc đổi đường dẫn mount, Compose có thể dùng volume khác; dữ liệu cũ chưa chắc đã mất, mà chỉ **không còn gắn vào đúng chỗ**.
+The `down → up` column assumes the project name, volume name, mount paths, and data source configuration stay consistent. Changing `-p`, `volumes.*.name`, or mount targets can make Compose use a different volume; old data may not be deleted, merely **no longer mounted in the right place**.
 
-### Vì sao `down --volumes` không nhất thiết “xóa sạch mọi volume của project”?
+### Why Does `down --volumes` Not Necessarily "Wipe Every Volume of the Project"?
 
-Cờ này có phạm vi cụ thể:
+This flag has a specific scope:
 
-- Xóa **named volumes được khai báo trong phần `volumes:` của mô hình hiện tại**.
-- Xóa **anonymous volumes đang gắn với các container mà `down` gỡ**.
-- **Không xóa external volumes**.
-- **Không tự dọn** mọi anonymous volume đã bị bỏ lại bởi những lần `down` trước; chúng không còn gắn với container đang bị gỡ.
-- **Không tự xóa** volume cũ không còn được khai báo trong Compose model hiện tại chỉ vì tên của nó trông giống project.
-- **Không xóa bind mount** hay mọi dữ liệu ở đường dẫn host.
+- Deletes **named volumes declared in the current model's `volumes:` section**.
+- Deletes **anonymous volumes currently attached to containers removed by `down`**.
+- **Does not delete external volumes**.
+- **Does not clean up** anonymous volumes left stranded by earlier `down` runs; they are no longer attached to the containers being removed.
+- **Does not delete** old volumes no longer declared in the active Compose model merely because their names resemble the project.
+- **Does not delete bind mounts** or any data at host paths.
 
-Nếu một volume đang được container ngoài phạm vi lệnh sử dụng, Docker có thể từ chối thao tác xóa do volume đang được dùng. Điều đó không thay đổi yêu cầu phải xác minh chủ sở hữu và backup trước khi đưa ra lệnh phá hủy dữ liệu.
+If a volume is still used by a container outside the command's scope, Docker may refuse to delete it because it is in use. That does not remove the requirement to verify ownership and backups before issuing any destructive command.
 
-## 4. Sơ đồ vòng đời của một named volume
+## 4. Lifecycle Diagram of a Named Volume
 
 ~~~mermaid
 flowchart TD
     A["compose.yaml<br/>volumes: cache_data:"] --> B["docker compose up -d"]
-    B --> C["Container Redis + volume dữ liệu"]
-    C --> D{"Lệnh dọn?"}
-    D -->|"docker compose stop"| E["Giữ container, network, volume"]
+    B --> C["Redis container + data volume"]
+    C --> D{"Cleanup command?"}
+    D -->|"docker compose stop"| E["Keeps container, network, volume"]
     E --> F["docker compose start"]
     F --> C
-    D -->|"docker compose down"| G["Gỡ container và network<br/>Giữ cache_data"]
+    D -->|"docker compose down"| G["Removes container and network<br/>Keeps cache_data"]
     G --> H["docker compose up -d"]
-    H --> I["Container mới gắn lại<br/>cache_data cũ"]
+    H --> I["New container reattaches<br/>old cache_data"]
     I --> C
-    D -->|"docker compose down --volumes"| J["Gỡ container/network<br/>và yêu cầu xóa cache_data"]
+    D -->|"docker compose down --volumes"| J["Removes container/network<br/>and requests deleting cache_data"]
     J --> K["docker compose up -d"]
-    K --> L["Tạo volume mới<br/>Không có dữ liệu cũ"]
+    K --> L["Creates fresh volume<br/>No old data"]
 ~~~
 
-Đây là cơ sở để lựa chọn cách dọn:
+This guides cleanup choices:
 
-- **Muốn cập nhật container, giữ database:** dùng `down` không có `-v` hoặc để `up` quản lý recreate phù hợp.
-- **Muốn reset dữ liệu test:** cân nhắc `down -v` **chỉ sau khi** xác nhận phạm vi và dữ liệu có thể mất.
-- **Muốn giữ cả container để khởi động lại nhanh:** dùng `stop/start`.
+- **Update containers, keep the database:** use `down` without `-v`, or let `up` perform appropriate recreation.
+- **Reset test data completely:** consider `down -v` **only after** verifying scope and confirming data is disposable.
+- **Keep containers for fast restarts:** use `stop`/`start`.
 
-## 5. Cú pháp và các tùy chọn dễ nhầm
+## 5. Easily Confused Syntax and Flags
 
-### `down` bình thường
+### Regular `down`
 
 ~~~bash
 docker compose down
 ~~~
 
-Compose dừng và gỡ các container service trong mô hình hiện tại cùng network thông thường do project quản lý. Nó **giữ lại named volume** và anonymous volume theo mặc định, nhưng anonymous volume cũ không có định danh tự động để lần `up` mới gắn lại.
+Compose stops and removes service containers in the current model along with regular project-managed networks. It **keeps named volumes** and anonymous volumes by default, though old anonymous volumes lack a persistent identifier for the next `up` to reattach.
 
 ### `down --volumes` / `down -v`
 
 ~~~bash
 docker compose down --volumes
-# Tương đương:
+# Equivalent:
 docker compose down -v
 ~~~
 
-Ngoài việc dừng/gỡ container và network, Compose xóa các volumes thuộc phạm vi cờ. Đây **không phải** một lệnh “chỉ dọn network” và không nên dùng theo thói quen khi dữ liệu cần bảo toàn.
+In addition to stopping/removing containers and networks, Compose deletes volumes within the flag's scope. This is **not** a "network-only cleanup" command and should never be used out of habit when data must be preserved.
 
-### `down --remove-orphans` là chuyện khác
+### `down --remove-orphans` Is Different
 
 ~~~bash
 docker compose down --remove-orphans
 ~~~
 
-Tùy chọn này thêm việc gỡ container của những service **không còn được định nghĩa trong mô hình hiện tại** nhưng thuộc cùng Compose project. Nó **không đồng nghĩa** `--volumes`. Nếu kết hợp các cờ:
+This option additionally removes containers for services **no longer defined in the current model** that belong to the same Compose project. It is **not equivalent** to `--volumes`. Combining flags:
 
 ~~~bash
 docker compose down --remove-orphans --volumes
 ~~~
 
-thì vừa có rủi ro xóa orphan containers, vừa có rủi ro xóa volumes theo phạm vi `--volumes`. Phải đánh giá **cả hai** loại tác động, nhất là khi tổ hợp `-f` và profiles thay đổi.
+carries both the risk of removing orphan containers and the risk of deleting in-scope volumes. Evaluate **both** impacts, especially when `-f` combinations or profiles change.
 
-### `down --rmi` cũng độc lập
+### `down --rmi` Is Also Independent
 
 ~~~bash
 docker compose down --rmi local
 ~~~
 
-`--rmi` điều khiển việc xóa image theo chế độ được hỗ trợ, **không tương đương với `--volumes`**. Cách xử lý image không bảo đảm dữ liệu volume sẽ được giữ hay xóa theo ý muốn; đừng dùng tên cờ gần giống nhau để suy đoán tác dụng.
+`--rmi` controls removing images per supported mode, **not `--volumes`**. Image removal options do not preserve or delete volume data on their own; never guess a flag's behavior from similar-looking names.
 
-### `docker compose up -V` khác `down -v`
+### `docker compose up -V` Differs from `down -v`
 
-`up -V` (hay `up --renew-anon-volumes`) yêu cầu tạo lại **anonymous volumes** thay vì lấy dữ liệu từ container cũ khi Compose tái tạo container. Nó **không phải** cách xóa named volume như `down --volumes`. Nếu mục tiêu là giữ database trong named volume, đừng nhầm hai loại dữ liệu này.
+`up -V` (or `up --renew-anon-volumes`) requests creating fresh **anonymous volumes** instead of carrying over old containers' anonymous volumes during recreation. It is **not** a command to delete named volumes like `down --volumes`. When preserving a database in a named volume, never confuse these two data types.
 
-## 6. Trước khi xóa: xác định đúng project và đúng volume
+## 6. Before Deleting: Identify the Exact Project and Volumes
 
-Đầu vào của một lệnh `down` bao gồm **Docker context, project name, danh sách Compose files, profiles và biến môi trường**. Nếu lúc `up` dùng `-p store_dev` nhưng khi `down` lại bỏ `-p`, bạn có thể thao tác vào project khác hoặc nghĩ rằng dữ liệu biến mất.
+Inputs to a `down` command include **Docker context, project name, Compose file list, profiles, and environment variables**. If `up` used `-p store_dev` and `down` omits `-p`, you may target a different project or mistakenly think data disappeared.
 
-### Kiểm tra chỉ đọc
+### Read-Only Checks
 
 ~~~bash
 docker context show
@@ -271,64 +271,64 @@ docker compose -p store_dev config
 docker compose -p store_dev ps -a
 ~~~
 
-- `config --volumes` hiển thị **tên logical volumes được khai báo trong mô hình**; chưa phải bằng chứng tất cả dữ liệu chỉ nằm ở những volume đó.
-- `config` toàn bộ giúp phát hiện `volumes:`, `external: true`, `name:`, bind mounts, mount path của service và giá trị nội suy.
-- `ps -a` hiển thị container của service kể cả khi đã dừng; dùng để xác nhận đang quản lý đúng project.
-- Nếu stack được khởi động bằng nhiều tệp `-f`, `--profile` hoặc `--env-file`, hãy dùng **đúng các tùy chọn đó** khi kiểm tra và dọn.
+- `config --volumes` prints **logical volume names declared in the model**; it does not prove all data lives solely in those volumes.
+- Full `config` reveals `volumes:`, `external: true`, `name:`, bind mounts, service mount paths, and interpolated values.
+- `ps -a` shows service containers including stopped ones, confirming you are managing the right project.
+- If the stack started with multiple `-f` files, `--profile`, or `--env-file`, pass **those exact options** during inspection and cleanup.
 
-### Xem volume thật trên Docker Engine
+### Inspecting Real Volumes on Docker Engine
 
 ~~~bash
 docker volume ls
 docker volume ls --filter "label=com.docker.compose.project=store_dev"
 ~~~
 
-Compose thường gắn nhãn `com.docker.compose.project` và `com.docker.compose.volume` cho **named volumes do Compose quản lý**. Volume external hoặc anonymous có thể không xuất hiện trong bộ lọc này theo cách bạn kỳ vọng. Vì vậy **không dùng duy nhất kết quả filter nhãn** để khẳng định đã thấy toàn bộ dữ liệu.
+Compose typically attaches `com.docker.compose.project` and `com.docker.compose.volume` labels to **Compose-managed named volumes**. External or anonymous volumes may not appear under this filter as expected. Therefore, **never rely solely on label filter output** to claim you have seen all data.
 
-Sau khi biết tên volume vật lý, kiểm tra:
+Once you know the physical volume name, inspect it:
 
 ~~~bash
 docker volume inspect store_dev_cache_data
 ~~~
 
-Đây chỉ là **tên ví dụ**, thay bằng tên thật. Lệnh inspect hiển thị `Name`, `Driver`, `Mountpoint`, nhãn và thuộc tính khác của volume; đường `Mountpoint` là nơi Docker quản lý dữ liệu, không phải đường dẫn nên thao tác/xóa trực tiếp bằng shell host.
+This is an **example name**; substitute the real name. `inspect` displays `Name`, `Driver`, `Mountpoint`, labels, and other volume attributes; `Mountpoint` is Docker's managed data location, not a path to modify or delete directly from the host shell.
 
-### Xem chính xác mount của container
+### Inspecting Exact Container Mounts
 
-Nếu còn container hoạt động, lấy ID:
+If containers are still active, get the ID:
 
 ~~~bash
 docker compose -p store_dev ps -q cache
 ~~~
 
-Với ID thực tế đã nhận được:
+With the actual ID returned:
 
 ~~~bash
 docker inspect --format '{{range .Mounts}}{{println .Type .Name .Destination .Source}}{{end}}' <CONTAINER_ID>
 ~~~
 
-Khi đọc kết quả:
+Reading the output:
 
-- `Type=volume`, `Name=store_dev_cache_data`, `Destination=/data`: named volume Redis.
-- `Type=volume`, `Name=<chuoi-ngau-nhien>`, `Destination=/scratch`: anonymous volume.
-- `Type=bind`, `Destination=/host-data`: bind mount, xem `Source` để biết thư mục host thật.
+- `Type=volume`, `Name=store_dev_cache_data`, `Destination=/data`: Redis named volume.
+- `Type=volume`, `Name=<random-string>`, `Destination=/scratch`: anonymous volume.
+- `Type=bind`, `Destination=/host-data`: bind mount; inspect `Source` for the actual host directory.
 
-**Chỉ thay placeholder sau khi đã quan sát ID/tên thật**. Không chạy lệnh xóa theo chuỗi tên suy đoán.
+**Replace placeholders only after observing real IDs/names.** Never run deletion commands using guessed names.
 
-## 7. Lab: chứng minh `down` và `down --volumes` bằng dữ liệu thật
+## 7. Lab: Proving `down` vs. `down --volumes` with Real Data
 
-Lab này tạo một stack hai service:
+This lab creates a two-service stack:
 
-- **`cache`** dùng Redis, bật AOF và gắn **named volume `cache_data`** vào `/data`, có healthcheck.
-- **`writer`** dùng Alpine, gắn một **anonymous volume** tại `/scratch` và một **bind mount** tại `/host-data`, chờ Redis healthy trước khi khởi động.
+- **`cache`** running Redis with AOF enabled, mounting **named volume `cache_data`** at `/data`, with a healthcheck.
+- **`writer`** running Alpine, mounting an **anonymous volume** at `/scratch` and a **bind mount** at `/host-data`, waiting for Redis to become healthy.
 
-Ta sẽ ghi ba loại dữ liệu rồi so sánh hai lần dọn.
+We will write three kinds of data and compare two cleanup runs.
 
-**Yêu cầu:** Docker Engine/Desktop hoạt động, `docker compose version` chạy được, image Redis/Alpine có thể được tải. Tạo một thư mục **riêng cho lab**, tránh dùng project name trùng môi trường khác. Không dùng dữ liệu thật.
+**Prerequisites:** Docker Engine/Desktop active, `docker compose version` working, ability to pull Redis/Alpine images. Create a **dedicated lab directory**, avoiding project names used by other environments. Never use real data.
 
-### Bước 1: Tạo thư mục lab và `compose.yaml`
+### Step 1: Create the Lab Directory and `compose.yaml`
 
-Tạo thư mục `host-data` bên cạnh `compose.yaml` (có thể dùng `mkdir host-data`). Điều này giúp nhìn thấy bind mount rõ ràng.
+Create `host-data` alongside `compose.yaml` (e.g., via `mkdir host-data`). This makes the bind mount clearly observable.
 
 ~~~text
 down-volumes-lab/
@@ -336,7 +336,7 @@ down-volumes-lab/
 └── host-data/
 ~~~
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ~~~yaml
 name: down-volumes-lab
@@ -367,11 +367,11 @@ volumes:
   cache_data:
 ~~~
 
-Trong lab không publish cổng Redis ra host; service `writer` cũng không cần cổng host. Vì hai service cùng mạng mặc định của project, có thể dùng hostname `cache` nếu ứng dụng muốn truy cập Redis. Tuy nhiên `writer` ở đây chỉ phục vụ **quan sát mount**, không thực hiện logic Redis.
+The lab does not publish Redis ports to the host; `writer` needs no host ports either. Because both services share the project's default network, `cache` would be reachable by hostname if needed. Here, however, `writer` exists strictly to **observe mounts**, not to run Redis logic.
 
-**Lưu ý về dữ liệu Redis:** lệnh `--appendonly yes` bật Redis AOF; image Redis chính thức dùng `/data` cho dữ liệu. Các phép thử còn gọi `SAVE` để ghi snapshot, giúp quan sát rõ dữ liệu tồn tại trên volume qua lần tạo lại container. Đây không phải thay thế cho backup production.
+**Note on Redis data:** `--appendonly yes` enables Redis AOF; the official Redis image uses `/data` for storage. Tests also invoke `SAVE` to write a snapshot, clearly demonstrating persistence across container recreation. This does not replace production backups.
 
-### Bước 2: Kiểm tra cấu hình và khởi động
+### Step 2: Validate Configuration and Start
 
 ~~~bash
 docker compose config --quiet
@@ -381,13 +381,13 @@ docker compose up -d
 docker compose ps
 ~~~
 
-`config --volumes` dự kiến liệt kê tên logical `cache_data`. Phần `services.writer.volumes` trong `config` còn cho thấy các mount `/scratch` và `/host-data`.
+`config --volumes` should list logical name `cache_data`. Under `services.writer.volumes`, `config` also shows the `/scratch` and `/host-data` mounts.
 
-Compose tạo network mặc định cho project, named volume `down-volumes-lab_cache_data` và một anonymous volume có tên ngẫu nhiên gắn vào `writer`.
+Compose creates the project's default network, named volume `down-volumes-lab_cache_data`, and a randomly named anonymous volume attached to `writer`.
 
-### Bước 3: Ghi dữ liệu vào ba kiểu lưu trữ
+### Step 3: Write Data into All Three Storage Types
 
-Ghi Redis:
+Write to Redis:
 
 ~~~bash
 docker compose exec cache redis-cli PING
@@ -396,9 +396,9 @@ docker compose exec cache redis-cli SAVE
 docker compose exec cache redis-cli GET lesson_key
 ~~~
 
-Kết quả kỳ vọng: `PONG`, `OK`, `OK`, `"named-volume-survives"`.
+Expected output: `PONG`, `OK`, `OK`, `"named-volume-survives"`.
 
-Ghi tệp vào anonymous volume và bind mount:
+Write files to the anonymous volume and bind mount:
 
 ~~~bash
 docker compose exec writer sh -c "echo anonymous-first > /scratch/run.txt"
@@ -408,11 +408,11 @@ docker compose exec writer cat /scratch/run.txt
 docker compose exec writer cat /host-data/keep.txt
 ~~~
 
-Hai lệnh `cat` lần lượt in `anonymous-first` và `bind-kept`.
+The two `cat` commands print `anonymous-first` and `bind-kept` respectively.
 
-**Ghi chú:** Bạn có thể mở `host-data/keep.txt` ngay trên host để xem nội dung. Ngược lại, không nên thao tác trực tiếp vào thư mục quản lý nội bộ của Docker named/anonymous volume qua host.
+**Note:** You can open `host-data/keep.txt` directly on the host to inspect its contents. Conversely, do not touch Docker's internal storage directories for named/anonymous volumes from the host.
 
-### Bước 4: Ghi nhận volume trước khi dọn
+### Step 4: Record Volumes Before Cleanup
 
 ~~~bash
 docker volume ls --filter "label=com.docker.compose.project=down-volumes-lab"
@@ -420,22 +420,22 @@ docker volume inspect down-volumes-lab_cache_data
 docker compose ps -q writer
 ~~~
 
-Từ container ID `writer`, kiểm tra các mount:
+Using `writer`'s container ID, inspect its mounts:
 
 ~~~bash
 docker inspect --format '{{range .Mounts}}{{println .Type .Name .Destination}}{{end}}' <WRITER_CONTAINER_ID>
 ~~~
 
-Bạn nên thấy:
+You should see:
 
 ~~~text
 volume  <anonymous-volume-name>   /scratch
 bind                                 /host-data
 ~~~
 
-Thứ tự dòng và khoảng trắng là ví dụ; `Name` của bind mount có thể rỗng. **Ghi lại tên thật của anonymous volume** gắn tại `/scratch` để đối chiếu sau lần `down`. Không dùng tên mẫu trong các lệnh tiếp theo.
+Line order and spacing are illustrative; `Name` for the bind mount may be empty. **Record the real name of the anonymous volume** mounted at `/scratch` to compare after `down`. Do not use placeholder text in subsequent commands.
 
-### Bước 5: Chạy `down` **không** có `--volumes`
+### Step 5: Run `down` **Without** `--volumes`
 
 ~~~bash
 docker compose down
@@ -443,23 +443,23 @@ docker compose ps -a
 docker volume inspect down-volumes-lab_cache_data
 ~~~
 
-Kỳ vọng:
+Expected:
 
-1. Container `cache` và `writer` cùng network mặc định bị gỡ theo phạm vi Compose.
-2. `docker compose ps -a` không còn hai container service hiện tại.
-3. Lệnh inspect named volume `down-volumes-lab_cache_data` **vẫn thành công**.
-4. `host-data/keep.txt` trên host vẫn còn.
-5. Anonymous volume đã ghi tên ở bước 4 **vẫn có thể tồn tại** dù không còn container dùng nó.
+1. Containers `cache` and `writer` plus the default network are removed within Compose scope.
+2. `docker compose ps -a` no longer shows the two service containers.
+3. Inspecting named volume `down-volumes-lab_cache_data` **still succeeds**.
+4. `host-data/keep.txt` on the host still exists.
+5. The anonymous volume recorded in Step 4 **may still exist** even though no container uses it.
 
-Để xác nhận ý thứ năm, dùng:
+To confirm the fifth point, run:
 
 ~~~bash
-docker volume inspect <TEN_ANONYMOUS_VOLUME_DA_GHI>
+docker volume inspect <RECORDED_ANONYMOUS_VOLUME_NAME>
 ~~~
 
-Nếu volume vẫn tồn tại, lệnh trả metadata; nó không cho phép suy ra rằng lần `up` tiếp theo sẽ tự tìm về volume đó.
+If the volume still exists, metadata is returned; this does not mean the next `up` will automatically reconnect to it.
 
-### Bước 6: Dựng lại sau `down` để xem dữ liệu nào được gắn lại
+### Step 6: Bring Up Again After `down` to See Which Data Reattaches
 
 ~~~bash
 docker compose up -d
@@ -469,21 +469,21 @@ docker compose exec writer cat /host-data/keep.txt
 docker compose exec writer sh -c "if test -e /scratch/run.txt; then echo found-old-file; else echo new-anonymous-volume; fi"
 ~~~
 
-Kết quả dự kiến:
+Expected results:
 
-| Vị trí | Kết quả |
+| Location | Result |
 | --- | --- |
-| Redis trong named volume `cache_data` | `"named-volume-survives"` |
+| Redis in named volume `cache_data` | `"named-volume-survives"` |
 | Bind mount `host-data/keep.txt` | `bind-kept` |
-| Anonymous mount `/scratch/run.txt` | `new-anonymous-volume` — không tự gắn lại volume cũ |
+| Anonymous mount `/scratch/run.txt` | `new-anonymous-volume` — did not automatically reattach old volume |
 
-Đừng hiểu `new-anonymous-volume` là Docker vừa xóa volume cũ. Volume cũ có thể vẫn tồn tại trên host với tên ngẫu nhiên nhưng **không được tự tái gắn**.
+Do not misread `new-anonymous-volume` as Docker deleting the old volume. The old volume may still exist on the host with a random name, **simply not automatically reattached**.
 
-Đây là điểm khác nhau giữa **tồn tại vật lý** và **có được tái sử dụng tự động**. Với dữ liệu quan trọng, anonymous volume không phù hợp làm nơi lưu trữ duy nhất.
+That is the difference between **physical existence** and **automatic reuse**. For important data, anonymous volumes are unsuitable as sole storage.
 
-### Bước 7: Chuẩn bị dữ liệu để kiểm chứng `down --volumes`
+### Step 7: Prepare Data to Verify `down --volumes`
 
-Ghi thêm vào **container mới**:
+Write fresh data in the **new containers**:
 
 ~~~bash
 docker compose exec cache redis-cli SET lesson_key "will-be-removed"
@@ -492,53 +492,53 @@ docker compose exec writer sh -c "echo anonymous-second > /scratch/run.txt"
 docker compose exec writer cat /scratch/run.txt
 ~~~
 
-Kiểm tra ID `writer` mới và ghi nhận tên anonymous volume **hiện đang gắn** vào `/scratch`:
+Check the new `writer` ID and record the anonymous volume name **currently attached** at `/scratch`:
 
 ~~~bash
 docker compose ps -q writer
-docker inspect --format '{{range .Mounts}}{{println .Type .Name .Destination}}{{end}}' <WRITER_CONTAINER_ID_MOI>
+docker inspect --format '{{range .Mounts}}{{println .Type .Name .Destination}}{{end}}' <NEW_WRITER_CONTAINER_ID>
 ~~~
 
-Tên này thường **khác tên anonymous volume đã ghi trước lần `down` đầu tiên**.
+This name will normally **differ from the anonymous volume recorded before the first `down`**.
 
-### Bước 8: Thực hiện `down --volumes` — chỉ trong lab
+### Step 8: Run `down --volumes` — Strictly in the Lab
 
-Sau khi xác nhận đây là project lab và dữ liệu Redis có thể xóa:
+After confirming this is a lab project and the Redis data can be discarded:
 
 ~~~bash
 docker compose down --volumes
 ~~~
 
-Tương đương:
+Equivalent:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-**Chỉ chạy một trong hai dòng, không cần chạy cả hai để “xóa kỹ hơn”.**
+**Run only one of the two lines—never run both thinking it "cleans harder".**
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker compose ps -a
 docker volume inspect down-volumes-lab_cache_data
 ~~~
 
-Lệnh inspect named volume **dự kiến thất bại** (thường báo không tìm thấy volume). Đây là kết quả mong muốn khi đã chọn xóa dữ liệu của lab.
+Inspecting the named volume **is expected to fail** (usually reporting no such volume). That is the intended result when choosing to delete lab data.
 
-Nếu đã ghi lại tên anonymous volume **được gắn ở bước 7**, thử:
+If you recorded the anonymous volume name **attached in Step 7**, try:
 
 ~~~bash
-docker volume inspect <TEN_ANONYMOUS_VOLUME_O_BUOC_7>
+docker volume inspect <STEP_7_ANONYMOUS_VOLUME_NAME>
 ~~~
 
-Lệnh dự kiến cũng thất bại vì anonymous volume này thuộc container bị gỡ cùng `--volumes`.
+This is also expected to fail because that anonymous volume belonged to the container removed with `--volumes`.
 
-**Nhưng** anonymous volume cũ đã tách khỏi container ở bước 5 có thể **vẫn còn tồn tại**. `down --volumes` không duyệt và xóa toàn bộ volume không còn dùng trên Docker Engine.
+**However**, the older anonymous volume detached from the container back in Step 5 may **still exist**. `down --volumes` does not sweep and delete every unattached volume across Docker Engine.
 
-Cuối cùng, `host-data/keep.txt` trên host vẫn phải có nội dung `bind-kept`: bind mount **không thuộc đối tượng bị xóa** của cờ `--volumes`.
+Finally, `host-data/keep.txt` on the host should still contain `bind-kept`: bind mounts **are not deleted** by `--volumes`.
 
-### Bước 9: Dựng lại để xác nhận named volume đã bị reset
+### Step 9: Bring Up Again to Confirm the Named Volume Was Reset
 
 ~~~bash
 docker compose up -d
@@ -546,43 +546,43 @@ docker compose exec cache redis-cli GET lesson_key
 docker compose exec writer cat /host-data/keep.txt
 ~~~
 
-Kết quả dự kiến:
+Expected results:
 
-- `GET lesson_key` trả `(nil)`, vì Redis chạy với **named volume mới** không còn dữ liệu cũ.
-- File `host-data/keep.txt` vẫn là `bind-kept`.
-- `/scratch` lại là một anonymous volume mới.
+- `GET lesson_key` returns `(nil)`, because Redis starts with a **fresh named volume** free of old data.
+- `host-data/keep.txt` still contains `bind-kept`.
+- `/scratch` receives yet another fresh anonymous volume.
 
-Kết thúc lab, nếu không muốn giữ volume Redis mới tạo:
+At the end of the lab, if you do not want to keep the newly created Redis volume:
 
 ~~~bash
 docker compose down --volumes
 ~~~
 
-**Không chạy `docker volume prune` để “dọn nốt” nếu chưa đánh giá tài nguyên của các dự án khác.** Prune tác động rộng trên Docker Engine; volume anonymous cũ không còn dùng phải được nhận diện riêng nếu cần xóa có chủ đích. File `host-data/keep.txt` vẫn là file host và không bị Compose xóa.
+**Do not run `docker volume prune` to "clean up leftovers" without evaluating other projects' resources.** Pruning acts broadly across Docker Engine; leftover unused anonymous volumes must be identified individually before deliberate removal. `host-data/keep.txt` remains a host file and is not deleted by Compose.
 
-## 8. Khi nào nên dùng lệnh nào?
+## 8. When Should You Use Which Command?
 
-| Nhu cầu | Lệnh phù hợp | Vì sao |
+| Need | Suitable command | Why |
 | --- | --- | --- |
-| Tạm dừng dịch vụ, muốn `start` lại chính container đó | `docker compose stop` | Giữ container, writable layer, network và volume |
-| Tắt stack dev cuối ngày nhưng giữ Redis/PostgreSQL | `docker compose down` | Gỡ container/network; giữ named volume |
-| Áp dụng thay đổi image/config, muốn giữ dữ liệu | `docker compose up -d` với cấu hình đúng | Compose có thể tạo lại container mà giữ mount phù hợp |
-| Reset database test hoàn toàn khi được phép hủy dữ liệu | `docker compose down --volumes` | Xóa named volume trong model và anonymous volume gắn container |
-| Xóa container service đã bỏ khỏi YAML | Xem xét `--remove-orphans` sau kiểm tra | Đây là vấn đề orphan, **khác với xóa volume** |
-| Dùng external volume phục vụ nhiều stack | Không xóa qua `down -v`; quản lý riêng theo chính sách | Compose không sở hữu vòng đời external volume |
-| Muốn dọn image/cache build | Dùng công cụ image/build riêng có kiểm soát | Không liên quan trực tiếp đến dữ liệu volume |
+| Pause services to `start` the exact same containers later | `docker compose stop` | Preserves containers, writable layers, networks, and volumes |
+| Shut down dev stack at day's end while keeping Redis/PostgreSQL | `docker compose down` | Removes containers/networks; keeps named volumes |
+| Apply image/config changes while keeping data | `docker compose up -d` with accurate config | Compose can recreate containers while keeping proper mounts |
+| Completely reset a test database when data loss is acceptable | `docker compose down --volumes` | Deletes model-declared named volumes and attached anonymous volumes |
+| Remove containers for services deleted from YAML | Consider `--remove-orphans` after checking | Orphan cleanup, **distinct from deleting volumes** |
+| External volume serving multiple stacks | Never delete via `down -v`; manage via separate policy | Compose does not own external volume lifecycles |
+| Clean up images/build cache | Use controlled image/build cleanup tools | Unrelated to volume data |
 
-**CI/integration test:** `down -v` hữu ích để mỗi lượt test bắt đầu từ dữ liệu trống, nhưng chỉ khi project name riêng, không dùng volume chung và toàn bộ dữ liệu test có thể bỏ. Nếu CI chạy đồng thời nhiều job trên cùng Engine, phải đặt project name duy nhất để tránh ảnh hưởng lẫn nhau.
+**CI/integration tests:** `down -v` is useful so every test run starts with clean data, provided project names are unique, no shared volumes are used, and all test data is disposable. If CI runs concurrent jobs on one Engine, assign unique project names to prevent cross-job interference.
 
-**Dev cá nhân:** `down` là lựa chọn mặc định an toàn hơn khi giữ database, nhưng không thay thế backup. Volume vẫn có thể bị xóa bởi lệnh khác, lỗi phần cứng, sai Docker context hoặc chính ứng dụng.
+**Personal dev:** `down` is the safer default when keeping databases, though it does not replace backups. Volumes can still be lost via other commands, hardware failure, wrong Docker context, or application bugs.
 
-**Staging/production:** không chọn `down -v` như bước vận hành thường lệ. Trước mọi thao tác phá hủy, cần chủ sở hữu xác nhận, backup/restore đã kiểm tra và kế hoạch rollback phù hợp.
+**Staging/production:** never treat `down -v` as routine cleanup. Before any destructive step, require owner approval, verified backups/restores, and a rollback plan.
 
-## 9. Những điều `down -v` không tự giải quyết
+## 9. Things `down -v` Does Not Automatically Solve
 
-### 9.1. Volume được đặt tên chung giữa nhiều project
+### 9.1. Volume with a Name Shared Across Multiple Projects
 
-Giả sử hai Compose project dùng:
+Suppose two Compose projects use:
 
 ~~~yaml
 volumes:
@@ -590,11 +590,11 @@ volumes:
     name: central-database-volume
 ~~~
 
-Đây là **tên vật lý chung** trên Docker Engine, không có tiền tố project. Nếu không có `external: true`, một project chạy `down -v` có thể yêu cầu xóa volume đó theo mô hình của mình. Nếu volume đang được container khác sử dụng, Docker có thể từ chối xóa; nếu không còn container gắn, vẫn có rủi ro mất dữ liệu ngoài ý muốn.
+This is a **shared physical name** on Docker Engine without a project prefix. Without `external: true`, one project running `down -v` can request deleting that volume under its own model. If another container is actively using it, Docker may refuse deletion; if no container is currently attached, unintended data loss can still occur.
 
-Cách phòng tránh: dùng named volume có tên tự sinh theo project cho các bản sao độc lập, hoặc dùng `external: true` với quy trình sở hữu và backup riêng khi thực sự cần volume dùng chung.
+Prevention: use project-prefixed default named volumes for isolated instances, or `external: true` with dedicated ownership and backup processes when sharing is genuinely intended.
 
-### 9.2. Thay project name làm dữ liệu “biến mất”
+### 9.2. Changing the Project Name Makes Data "Disappear"
 
 ~~~bash
 docker compose -p dev_alpha up -d
@@ -602,45 +602,45 @@ docker compose -p dev_alpha down
 docker compose -p dev_beta up -d
 ~~~
 
-Project `dev_beta` thường tạo named volume **khác** với `dev_alpha`. Nếu Redis ở beta trả `(nil)`, không thể kết luận dữ liệu của alpha đã bị xóa; cần kiểm tra đúng volume `dev_alpha_cache_data`. Trước khi gọi `down -v`, hãy xác nhận **project name**.
+Project `dev_beta` typically creates a **different** named volume from `dev_alpha`. If Redis in `dev_beta` returns `(nil)`, you cannot conclude `dev_alpha`'s data was deleted; check `dev_alpha_cache_data`. Always confirm the **project name** before running `down -v`.
 
-### 9.3. Đổi tên volume hoặc đổi Compose file
+### 9.3. Renaming Volumes or Changing Compose Files
 
-Nếu trước đây volume tên `old_db`, sau đó YAML đổi thành `db_data`, một `down -v` chạy theo mô hình **mới** không nhất thiết bao quát named volume cũ không còn khai báo. Điều này có thể để lại tài nguyên cần quản lý riêng, nhưng cũng là lý do **không suy đoán tên volume để xóa hàng loạt**.
+If a volume was previously `old_db` and later YAML renames it to `db_data`, running `down -v` under the **new** model does not necessarily cover the old undeclared named volume. That can leave behind orphaned resources needing separate management, and is another reason **never to guess volume names for bulk deletion**.
 
-Khi có nhiều file Compose, profiles hoặc `-f` khác nhau, hãy kiểm tra `docker compose config` ở **đúng bộ cấu hình** trước khi dọn.
+When multiple Compose files, profiles, or `-f` flags exist, run `docker compose config` with **the exact matching configuration** before cleaning up.
 
-### 9.4. Named volume không tự bảo đảm backup hay tương thích ứng dụng
+### 9.4. Named Volumes Do Not Guarantee Backups or Application Compatibility
 
-Khi nâng phiên bản Redis/PostgreSQL hoặc đổi cấu trúc thư mục dữ liệu:
+When upgrading Redis/PostgreSQL versions or changing data directory layouts:
 
-- Volume có thể vẫn tồn tại, nhưng image mới có thể cần migration hoặc từ chối đọc dữ liệu cũ.
-- Healthcheck healthy không chứng minh toàn bộ dữ liệu đã khôi phục đúng.
-- Nếu ứng dụng sử dụng đường mount mới, có thể đang đọc **volume khác** hoặc dữ liệu mới.
-- `down -v` không phải công cụ sửa lỗi dữ liệu; nó chỉ xóa tài nguyên được chỉ định.
+- The volume may remain, yet the new image may require migration or refuse to read old data.
+- A healthy healthcheck does not prove all data restored cleanly.
+- If the app mounts a new path, it may be reading a **different volume** or blank data.
+- `down -v` is not a data-repair tool; it merely deletes targeted resources.
 
-Hãy tách **backup, migration, kiểm thử phục hồi** khỏi thao tác dọn container.
+Keep **backups, migrations, and restore testing** separate from container cleanup.
 
-### 9.5. Anonymous volume bị bỏ lại
+### 9.5. Stranded Anonymous Volumes
 
-Sau nhiều lần `down` không có `-v`, các anonymous volume không còn gắn với container có thể tích lũy. `down -v` của lần chạy sau **không tự động gom mọi volume cũ** để xóa. Việc kiểm kê và giải phóng volume không sử dụng cần được thực hiện theo chính sách riêng, có kiểm tra tên/nhãn/nguồn gốc.
+After repeated `down` calls without `-v`, unattached anonymous volumes can accumulate. A later `down -v` **does not automatically gather every old volume** to delete. Inventorying and reclaiming unused volumes should follow a dedicated policy that checks names, labels, and origins.
 
-Lệnh `docker volume prune` hoặc `docker system prune --volumes` có **phạm vi Docker Engine rộng hơn** một Compose project. Không sử dụng như cách thay thế vô điều kiện cho `docker compose down`.
+`docker volume prune` and `docker system prune --volumes` operate at **a broader Docker Engine scope** than one Compose project. Never use them as an unconditional substitute for `docker compose down`.
 
-## 10. Quy trình an toàn trước khi xóa volume
+## 10. Safety Workflow Before Deleting Volumes
 
-Khi thấy yêu cầu “reset môi trường”, hãy thực hiện theo thứ tự:
+When asked to "reset the environment", proceed in order:
 
-1. **Xác nhận Docker context**: đang kết nối đúng máy/Engine hay không?
-2. **Xác nhận project name**: có dùng `-p`, `COMPOSE_PROJECT_NAME` hoặc `name:` không?
-3. **Xác nhận Compose model**: đúng file `-f`, profile, nguồn biến nội suy và mục `volumes:`?
-4. **Xác định mọi mount liên quan**: named, anonymous, bind, external và writable layer; dữ liệu thực tế đang nằm ở đâu?
-5. **Xác nhận quyền xóa**: đây là dữ liệu test có thể tái tạo hay dữ liệu cần giữ? Có project khác cùng dùng volume không?
-6. **Backup và thử khôi phục nếu cần**: ưu tiên cơ chế của database/ứng dụng. Một bản copy ngẫu nhiên khi database đang ghi chưa chắc nhất quán.
-7. **Chọn lệnh nhỏ nhất đáp ứng nhu cầu**: `stop`, `down` hay `down --volumes`; không thêm `-v` vì thói quen.
-8. **Đọc kết quả và xác minh sau lệnh**: `docker volume inspect`, `docker volume ls` và phép thử ứng dụng phù hợp.
+1. **Confirm Docker context**: are you connected to the right machine/Engine?
+2. **Confirm project name**: are `-p`, `COMPOSE_PROJECT_NAME`, or `name:` set?
+3. **Confirm Compose model**: exact `-f` files, profiles, interpolation sources, and `volumes:` section?
+4. **Identify all relevant mounts**: named, anonymous, bind, external, and writable layer—where does real data reside?
+5. **Confirm authorization to delete**: is this disposable test data or data that must be kept? Do other projects share the volume?
+6. **Back up and restore-test if needed**: prefer native database/app mechanisms. A random file copy during live DB writes is not guaranteed consistent.
+7. **Pick the smallest command meeting the goal**: `stop`, `down`, or `down --volumes`; never append `-v` out of habit.
+8. **Inspect output and verify afterward**: `docker volume inspect`, `docker volume ls`, and appropriate application checks.
 
-Một bộ lệnh kiểm tra trước khi quyết định:
+A pre-decision inspection suite:
 
 ~~~bash
 docker context show
@@ -652,78 +652,78 @@ docker compose ps -a
 docker volume ls
 ~~~
 
-Đây **không phải dry run của `down -v`**: các lệnh chỉ giúp kiểm tra phạm vi. Docker Compose không có một chế độ dry-run phổ quát bảo đảm dự báo hết mọi hệ quả dữ liệu của việc xóa volume. Phải hiểu chính xác mô hình và tài nguyên thật.
+This is **not a dry run of `down -v`**: these commands simply reveal scope. Docker Compose has no universal dry-run mode guaranteeing prediction of every data effect of volume deletion. You must understand the exact model and live resources.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh và xử lý |
+| Symptom | Possible cause | Verification and remedy |
 | --- | --- | --- |
-| `down` rồi `up` Redis vẫn có dữ liệu | Named volume được giữ và gắn lại | Hành vi bình thường; xem `volumes:`, `docker volume inspect` |
-| `down --volumes` rồi Redis trống | Named volume bị xóa, lần `up` tạo mới | Dự kiến nếu reset lab; khôi phục backup nếu mất dữ liệu thật |
-| File ở `/scratch` mất sau `down → up` dù không dùng `-v` | Anonymous volume cũ không tự gắn lại | Kiểm tra mount/volume cũ; dùng named volume để lưu lâu dài |
-| File ở `./host-data` vẫn tồn tại sau `down -v` | Đây là bind mount, không phải volume Compose sẽ xóa | Không coi đây là lỗi; quản lý thư mục host riêng |
-| External volume vẫn còn sau `down -v` | `external: true` trao quyền sở hữu vòng đời cho bên ngoài | Quản lý bằng quy trình riêng; không tự xóa |
-| `down -v` không xóa một volume cũ có nhãn project | Volume không còn trong `volumes:` hiện tại hoặc đã bị tách khỏi container | Đối chiếu model cũ/mới, mount, nhãn và chủ sở hữu |
-| Volume không xóa được vì `volume is in use` | Container khác vẫn gắn volume | Kiểm tra container sử dụng; không ép xóa khi chưa hiểu quyền sở hữu |
-| Đổi `-p` làm app khởi động như dữ liệu trống | Named volume mới được tạo cho project mới | Kiểm tra cả project và tên volume thật trước khi kết luận mất dữ liệu |
-| `down` giữ volume nhưng database vẫn lỗi | Ứng dụng ghi sai path, thay image, migration hoặc permission | Kiểm tra logs, mount path, schema và backup |
-| `down -v` rồi file trong image vẫn còn | File gốc nằm trong image hoặc được tạo lại khi startup | Phân biệt image layer với dữ liệu đã ghi vào volume |
-| `docker volume ls` nhiều volume tên lạ | Có thể là anonymous volumes từng gắn container | Kiểm tra `docker volume inspect`; tránh dọn tràn lan |
-| Cần khôi phục dữ liệu đã xóa bởi `down -v` | Volume đã bị xóa, không có undelete đáng tin cậy | Dùng backup đã kiểm tra nếu có; tránh tiếp tục ghi đè tài nguyên ngoài ý muốn |
+| `down` then `up` Redis still has data | Named volume was kept and reattached | Normal behavior; check `volumes:`, `docker volume inspect` |
+| `down --volumes` leaves Redis empty | Named volume deleted, next `up` created a fresh one | Expected for lab resets; restore from backup if real data lost |
+| File in `/scratch` gone after `down → up` without `-v` | Old anonymous volume was not reattached | Check mounts/old volumes; use a named volume for persistence |
+| File in `./host-data` persists after `down -v` | Bind mount, not a Compose-deletable volume | Not a bug; manage host directory separately |
+| External volume remains after `down -v` | `external: true` delegates lifecycle ownership externally | Manage via external procedures; do not auto-delete |
+| `down -v` did not delete an old project-labeled volume | Volume no longer in active `volumes:` or already detached from containers | Compare old/new models, mounts, labels, and ownership |
+| Volume fails to delete with `volume is in use` | Another container still mounts the volume | Check consuming containers; never force-remove without knowing owner |
+| Changing `-p` starts app as if data is empty | New named volume created for new project | Check both project and actual volume names before claiming data loss |
+| `down` kept volume yet DB still errors | App writes wrong path, image upgrade, migration, or permissions | Check logs, mount paths, schemas, and backups |
+| After `down -v`, image files still exist | Original files live in image or are recreated on startup | Distinguish image layers from volume-written data |
+| `docker volume ls` has many odd-named volumes | Accumulated anonymous volumes from prior containers | Inspect via `docker volume inspect`; avoid reckless bulk pruning |
+| Need to recover data deleted by `down -v` | Volume was deleted; no reliable undelete exists | Use tested backups if available; stop overwriting resources |
 
-### Phân biệt “không thấy dữ liệu” và “dữ liệu đã bị xóa”
+### Distinguishing "Data Not Visible" from "Data Deleted"
 
-Để chẩn đoán chính xác, hỏi:
+To diagnose accurately, ask:
 
-- Volume còn tồn tại theo `docker volume inspect` không?
-- Container mới đang mount **đúng volume cũ** không?
-- Ứng dụng ghi vào đúng đường dẫn đó không?
-- Dữ liệu có thể đã được copy/khởi tạo lại từ image khi tạo volume trống không?
-- Có thay đổi project name, thư mục hoặc file Compose khiến mount source khác trước không?
+- Does the volume still exist according to `docker volume inspect`?
+- Is the new container mounting **the exact old volume**?
+- Does the application write to that exact path?
+- Could data have been re-copied/re-initialized from the image into a newly created empty volume?
+- Did project name, directory, or Compose files change, pointing to a different mount source?
 
-Chỉ sau khi kiểm tra các điểm này mới nên kết luận dữ liệu thực sự đã bị xóa bởi một lệnh có `--volumes`.
+Only after checking these should you conclude data was genuinely deleted by `--volumes`.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Check
 
-**Câu 1.** Sau `docker compose down`, named volume `cache_data` khai báo ở top-level `volumes:` có bị xóa theo mặc định không?  
-**Đáp án:** Không. Container/network thông thường bị gỡ, nhưng named volume vẫn tồn tại.
+**Q1.** After `docker compose down`, is a named volume `cache_data` declared in top-level `volumes:` deleted by default?  
+**Answer:** No. Standard containers and networks are removed, while named volumes remain.
 
-**Câu 2.** `docker compose down -v` khác `docker compose down --volumes` không?  
-**Đáp án:** Không. `-v` là tên rút gọn của `--volumes` cho cùng lệnh.
+**Q2.** Does `docker compose down -v` differ from `docker compose down --volumes`?  
+**Answer:** No. `-v` is the short flag for `--volumes` on the same command.
 
-**Câu 3.** Khi `down --volumes`, những loại volume nào thuộc phạm vi xóa?  
-**Đáp án:** Named volumes khai báo trong top-level `volumes:` của mô hình hiện tại và anonymous volumes gắn vào container bị gỡ. External volume không bị xóa.
+**Q3.** On `down --volumes`, which volume types are within deletion scope?  
+**Answer:** Named volumes declared in top-level `volumes:` of the active model and anonymous volumes attached to removed containers. External volumes are not deleted.
 
-**Câu 4.** Vì sao một file trong anonymous volume biến mất khỏi container mới sau `down → up` dù không dùng `--volumes`?  
-**Đáp án:** Anonymous volume cũ không tự được gắn lại. Nó có thể vẫn tồn tại trên Docker Engine nhưng container mới nhận volume khác.
+**Q4.** Why can a file in an anonymous volume vanish from the new container after `down → up` even without `--volumes`?  
+**Answer:** The old anonymous volume is not automatically reattached. It may still exist on Docker Engine, while the new container receives a fresh volume.
 
-**Câu 5.** `down -v` có xóa file trong thư mục host `./uploads` được bind vào container không?  
-**Đáp án:** Không tự xóa. Bind mount được quản lý như đường dẫn host, không nằm trong phạm vi xóa của `down -v`.
+**Q5.** Does `down -v` delete files inside a host directory `./uploads` bind-mounted into a container?  
+**Answer:** No. Bind mounts are managed as host paths and lie outside `down -v`'s deletion scope.
 
-**Câu 6.** File `/tmp/result.json` không gắn volume có còn sau `down` không?  
-**Đáp án:** Không. Container bị xóa thì lớp ghi của container cũng mất, dù không có `-v`.
+**Q6.** Will an unmounted file `/tmp/result.json` survive `down`?  
+**Answer:** No. Once the container is removed, its writable layer is lost as well, even without `-v`.
 
-**Câu 7.** Một volume có `name: shared-db` nhưng **không có** `external: true`. Nó có được bảo vệ khỏi `down -v` không?  
-**Đáp án:** Không. `name:` chỉ đặt tên thật; volume có thể vẫn thuộc phạm vi xóa của Compose.
+**Q7.** A volume specifies `name: shared-db` **without** `external: true`. Is it protected from `down -v`?  
+**Answer:** No. `name:` only sets the physical name; the volume can still fall within Compose's deletion scope.
 
-**Câu 8.** Một project chuyển từ `-p dev_a` sang `-p dev_b` và Redis trả `(nil)`. Có kết luận volume của `dev_a` đã bị xóa không?  
-**Đáp án:** Không. Thường là project mới dùng named volume khác; phải kiểm tra volume cũ.
+**Q8.** A project switches from `-p dev_a` to `-p dev_b` and Redis returns `(nil)`. Can you conclude `dev_a`'s volume was deleted?  
+**Answer:** No. Typically the new project uses a different named volume; inspect the old volume first.
 
-**Câu 9.** Muốn giữ container để `start` lại, nên dùng `stop` hay `down`?  
-**Đáp án:** `stop`, vì `down` gỡ container và network thông thường.
+**Q9.** To keep containers so you can `start` them again later, should you use `stop` or `down`?  
+**Answer:** `stop`, because `down` removes containers and standard networks.
 
-**Câu 10.** Có thể dùng `down -v` làm bước cleanup định kỳ trên production database không?  
-**Đáp án:** Không nên. Đây là thao tác có thể xóa dữ liệu; production cần quy trình backup, migration, ownership và phê duyệt rõ ràng.
+**Q10.** Can `down -v` be used as a routine cleanup step on a production database?  
+**Answer:** No. It is a data-destructive operation; production requires backups, migrations, ownership checks, and explicit approvals.
 
-**Ghi nhớ:** `down` gỡ **container + network** nhưng giữ named volumes; `down --volumes` còn yêu cầu xóa **named volumes được khai báo + anonymous volumes đang gắn**. Bind mounts và external volumes vẫn do cơ chế khác quản lý; dữ liệu trong lớp ghi container bị mất ở **cả hai** cách `down`.
+**Key Takeaway:** `down` removes **containers + networks** while keeping named volumes; `down --volumes` additionally requests deleting **declared named volumes + attached anonymous volumes**. Bind mounts and external volumes remain governed by separate mechanisms; container writable layer data is lost under **both** forms of `down`.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): phạm vi mặc định, `-v/--volumes`, `--remove-orphans`, external networks/volumes và lưu ý anonymous volumes.
-- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): tạo/tạo lại container và cơ chế giữ mounted volumes.
-- Docker Docs — [Compose file reference: Volumes](https://docs.docker.com/reference/compose-file/volumes/): named volumes, `external`, `name`, labels và chia sẻ volume.
-- Docker Docs — [Docker storage: Volumes](https://docs.docker.com/engine/storage/volumes/): named/anonymous volumes, mount và vòng đời.
-- Docker Docs — [Docker storage: Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host paths và những tác động khi container ghi file.
-- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): `--volumes` để xem tên logical volumes trong mô hình.
-- Docker Docs — [`docker volume inspect`](https://docs.docker.com/reference/cli/docker/volume/inspect/) và [`docker volume ls`](https://docs.docker.com/reference/cli/docker/volume/ls/): xác minh volumes trước/sau dọn.
-- Docker Docs — [Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/): khác biệt giữa cleanup có phạm vi project và prune ở cấp Engine.
+- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): default scope, `-v/--volumes`, `--remove-orphans`, external networks/volumes, and anonymous volume caveats.
+- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): creating/recreating containers and preserving mounted volumes.
+- Docker Docs — [Compose file reference: Volumes](https://docs.docker.com/reference/compose-file/volumes/): named volumes, `external`, `name`, labels, and volume sharing.
+- Docker Docs — [Docker storage: Volumes](https://docs.docker.com/engine/storage/volumes/): named/anonymous volumes, mounts, and lifecycles.
+- Docker Docs — [Docker storage: Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host paths and implications when containers write files.
+- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): `--volumes` to list logical volume names in the model.
+- Docker Docs — [`docker volume inspect`](https://docs.docker.com/reference/cli/docker/volume/inspect/) and [`docker volume ls`](https://docs.docker.com/reference/cli/docker/volume/ls/): verifying volumes before/after cleanup.
+- Docker Docs — [Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/): difference between project-scoped cleanup and Engine-wide pruning.

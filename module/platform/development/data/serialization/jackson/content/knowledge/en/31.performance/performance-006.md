@@ -1,19 +1,19 @@
-# Đọc hoặc ghi từng phần cho tập dữ liệu lớn
+# Reading or Writing Incrementally for Large Datasets
 
-Khi một ứng dụng phải đọc hoặc ghi hàng trăm nghìn hay hàng triệu object JSON, cách gọi readValue() cho toàn bộ danh sách hoặc writeValueAsString() cho toàn bộ kết quả có thể tiêu tốn nhiều bộ nhớ. Jackson hỗ trợ xử lý theo luồng để parser và generator làm việc tuần tự với dữ liệu. Ứng dụng có thể lấy một object, kiểm tra, xử lý rồi chuyển sang object tiếp theo; khi ghi, nó có thể phát từng object ra output stream mà không cần tạo một chuỗi JSON khổng lồ.
+When an application must read or write hundreds of thousands or millions of JSON objects, calling `readValue()` for the entire list or `writeValueAsString()` for the full result can consume large amounts of memory. Jackson supports stream-based processing so parsers and generators work through data sequentially. An application can obtain one object, inspect it, process it, and move on to the next; when writing, it can emit each object to an output stream without constructing one giant JSON string.
 
-Cần phân biệt hai khái niệm thường được gọi chung là “chia nhỏ dữ liệu”:
+Two concepts often loosely referred to as "chunking data" should be distinguished:
 
-- **Streaming ở tầng định dạng:** Jackson đọc token hoặc object từ một nguồn liên tục, và ghi token/object ra một luồng liên tục.
-- **Batching ở tầng ứng dụng:** ứng dụng gom một số object đã đọc thành một batch nhỏ để validate, lưu database hoặc gọi dịch vụ downstream.
+- **Format-level streaming:** Jackson reads tokens or objects from a continuous source and writes tokens/objects to a continuous stream.
+- **Application-level batching:** the application groups a number of read objects into a small batch to validate, persist to a database, or call downstream services.
 
-Hai kỹ thuật có thể kết hợp. Streaming kiểm soát cách dữ liệu đi qua parser/generator; batching kiểm soát kích thước công việc và transaction của ứng dụng.
+Both techniques can be combined. Streaming governs how data flows through the parser/generator; batching governs work size and application transactions.
 
-Bài học này tập trung vào Jackson Databind và Jackson Core: đọc mảng JSON lớn bằng MappingIterator hoặc JsonParser, xử lý từng phần, ghi mảng lớn bằng SequenceWriter, dùng NDJSON khi cần ranh giới record rõ ràng, quản lý lỗi và tài nguyên, đồng thời giữ bộ nhớ ở mức có thể dự đoán.
+This lesson focuses on Jackson Databind and Jackson Core: reading large JSON arrays with `MappingIterator` or `JsonParser`, processing incrementally, writing large arrays with `SequenceWriter`, using NDJSON when clear record boundaries are needed, managing errors and resources, and keeping memory predictable.
 
-## 1. Vì sao không nên materialize toàn bộ tập dữ liệu?
+## 1. Why Should You Avoid Materializing the Entire Dataset?
 
-Giả sử API trả về một mảng JSON có hàng triệu đơn hàng:
+Suppose an API returns a JSON array with millions of orders:
 
 ~~~json
 [
@@ -23,7 +23,7 @@ Giả sử API trả về một mảng JSON có hàng triệu đơn hàng:
 ]
 ~~~
 
-Cách đọc thông thường:
+The usual reading approach:
 
 ~~~java
 List<Order> orders = mapper.readValue(
@@ -36,33 +36,33 @@ for (Order order : orders) {
 }
 ~~~
 
-Cách này tiện cho tập dữ liệu nhỏ. Nhưng với file rất lớn, toàn bộ List<Order> và các object con được giữ trong heap cho đến khi xử lý xong. Bộ nhớ tăng theo số lượng object và kích thước dữ liệu.
+This is convenient for small datasets. However, with very large files, the entire `List<Order>` and child objects remain on the heap until processing finishes. Memory grows with record count and data size.
 
-Tương tự, khi ghi:
+Similarly, when writing:
 
 ~~~java
 String json = mapper.writeValueAsString(orders);
 output.write(json);
 ~~~
 
-Ứng dụng có thể đồng thời giữ danh sách object và một chuỗi JSON lớn. Với dữ liệu lớn, còn có thể phát sinh bản sao bộ nhớ trong quá trình mã hóa hoặc chuyển đổi sang byte.
+The application can hold both the object list and a huge JSON string simultaneously. With large data, additional memory copies may occur during encoding or byte conversion.
 
-Những hạn chế chính:
+Key limitations:
 
-- Heap tăng theo tổng số record.
-- Có thể gặp OutOfMemoryError khi dữ liệu vượt khả năng bộ nhớ.
-- Thời gian chờ trước khi xử lý record đầu tiên dài.
-- Khó kiểm soát áp lực lên database hoặc dịch vụ downstream.
-- Một lỗi muộn có thể khiến toàn bộ thao tác thất bại sau khi đã tốn nhiều công sức.
-- Việc tạo một chuỗi trung gian lớn làm tăng allocation và garbage collection.
+- Heap grows with total record count.
+- Risk of `OutOfMemoryError` when data exceeds available memory.
+- Long wait time before processing the first record.
+- Harder to control backpressure on databases or downstream services.
+- A late error can fail the whole operation after considerable work has already been done.
+- Creating a huge intermediate string increases allocation and garbage collection.
 
-Streaming cho phép bộ nhớ chủ yếu phụ thuộc vào parser/generator buffer, object đang xử lý và batch hiện tại thay vì toàn bộ tập dữ liệu.
+Streaming lets memory depend primarily on parser/generator buffers, the currently processed object, and the active batch rather than the entire dataset.
 
-## 2. Streaming khác với việc cắt chuỗi JSON thành nhiều đoạn
+## 2. Streaming Differs from Splitting a JSON String into Segments
 
-Không thể tùy tiện chia một JSON document thành các chuỗi byte hoặc chuỗi ký tự rồi gọi readValue() riêng cho từng đoạn.
+You cannot arbitrarily split a JSON document into byte chunks or character strings and call `readValue()` separately on each segment.
 
-Ví dụ, JSON object sau:
+For example, the following JSON object:
 
 ~~~json
 {
@@ -75,24 +75,24 @@ Ví dụ, JSON object sau:
 }
 ~~~
 
-Nếu cắt giữa "descrip" và "tion" hoặc giữa một chuỗi escape, mỗi đoạn không còn là JSON hợp lệ. Parser cần duy trì trạng thái giữa các lần đọc để xử lý token đang dang dở.
+If split between `"descrip"` and `"tion"` or inside an escape sequence, neither segment is valid JSON. The parser must maintain state across reads to handle incomplete tokens.
 
-Một InputStream vốn đã có thể trả dữ liệu thành các buffer nhỏ. Jackson parser tự quản lý buffer, token và trạng thái cú pháp khi đọc stream. Ứng dụng không cần tự chia byte theo kích thước cố định rồi parse từng mảnh độc lập.
+An `InputStream` naturally delivers data in small buffers. Jackson's parser manages buffers, tokens, and syntax state automatically while reading the stream. The application does not need to manually slice bytes at fixed sizes and parse each piece independently.
 
-**Chỉ chia theo ranh giới cấu trúc hoặc framing đã được định nghĩa.** Ví dụ:
+**Split only at defined structural or framing boundaries.** Examples:
 
-- Các phần tử trực tiếp trong một JSON array.
-- Mỗi JSON value trên một dòng theo NDJSON.
-- Mỗi message trong một message broker.
-- Các record trong một định dạng record-oriented như CSV.
+- Direct elements inside a JSON array.
+- One JSON value per line in NDJSON.
+- Individual messages in a message broker.
+- Records in a record-oriented format like CSV.
 
-Nếu cần chia một JSON document tùy ý thành các đoạn truyền qua mạng, hãy dùng parser có khả năng giữ trạng thái hoặc một protocol framing riêng; không coi mỗi đoạn byte là một JSON document.
+If an arbitrary JSON document must be transferred in chunks over a network, use a stateful parser or a dedicated framing protocol; never treat each byte chunk as an independent JSON document.
 
-## 3. Chọn cấu trúc dữ liệu phù hợp
+## 3. Choosing the Right Data Structure
 
-Có ba hình thức phổ biến khi truyền nhiều object JSON.
+There are three common forms when transferring multiple JSON objects.
 
-### 3.1. Một JSON array
+### 3.1. A Single JSON Array
 
 ~~~json
 [
@@ -102,16 +102,16 @@ Có ba hình thức phổ biến khi truyền nhiều object JSON.
 ]
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Là một JSON document chuẩn.
-- Consumer có thể hiểu rõ đây là một collection.
-- Có thể đọc tuần tự các phần tử bằng Jackson.
-- Phù hợp với REST API và file JSON trao đổi dữ liệu.
+- A standard JSON document.
+- Consumers clearly understand it is a collection.
+- Elements can be read sequentially with Jackson.
+- Well suited for REST APIs and JSON data-exchange files.
 
-Hạn chế: consumer phải xử lý phần tử bên trong array; nếu stream bị ngắt giữa chừng, toàn bộ document có thể chưa hoàn chỉnh.
+Limitation: the consumer must process elements inside the array; if the stream breaks midway, the document as a whole may be incomplete.
 
-### 3.2. Nhiều JSON root values nối tiếp
+### 3.2. Multiple Sequential JSON Root Values
 
 ~~~text
 {"id":1,"name":"Lan"}
@@ -119,7 +119,7 @@ Hạn chế: consumer phải xử lý phần tử bên trong array; nếu stream
 {"id":3,"name":"An"}
 ~~~
 
-Jackson có thể đọc một chuỗi nhiều root values bằng API đọc sequence. Tuy nhiên, nhiều JSON value nối tiếp không phải một JSON document đơn lẻ theo cú pháp JSON thông thường. Hai phía cần thống nhất framing và separator.
+Jackson can read a sequence of multiple root values via sequence-reading APIs. However, concatenated root values do not form a single standard JSON document per normal JSON syntax. Both sides must agree on framing and separators.
 
 ### 3.3. NDJSON / JSON Lines
 
@@ -129,18 +129,18 @@ Jackson có thể đọc một chuỗi nhiều root values bằng API đọc seq
 {"id":3,"name":"An"}
 ~~~
 
-NDJSON quy định mỗi dòng chứa một JSON text hoàn chỉnh. Đây là một dạng framing hữu ích cho log, event stream và file lớn:
+NDJSON specifies that each line holds one complete JSON text. This is a useful framing format for logs, event streams, and large files:
 
-- Có thể xử lý từng dòng độc lập.
-- Dễ append record.
-- Một record lỗi có thể được xác định theo số dòng.
-- Consumer có thể đọc tuần tự mà không phải chờ dấu đóng của một array rất lớn.
+- Each line can be processed independently.
+- Easy to append records.
+- A malformed record can be pinpointed by line number.
+- Consumers can read sequentially without waiting for the closing bracket of a massive array.
 
-NDJSON là một quy ước truyền dữ liệu riêng; đừng nhầm nó với một JSON array được format nhiều dòng. Hãy công bố định dạng, encoding và chính sách dòng trống cho producer/consumer.
+NDJSON is its own data-transfer convention; do not confuse it with a pretty-printed multi-line JSON array. Publish the format, encoding, and blank-line policy for producers and consumers.
 
-## 4. Chuẩn bị kiểu Java và ObjectMapper
+## 4. Preparing Java Types and ObjectMapper
 
-Ví dụ dùng DTO đơn giản:
+Example using a simple DTO:
 
 ~~~java
 import java.math.BigDecimal;
@@ -167,7 +167,7 @@ public class Order {
 }
 ~~~
 
-Tạo ObjectMapper và reader/writer một lần:
+Create `ObjectMapper` and reader/writer once:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -176,13 +176,13 @@ ObjectReader orderReader = mapper.readerFor(Order.class);
 ObjectWriter orderWriter = mapper.writerFor(Order.class);
 ~~~
 
-ObjectReader và ObjectWriter là đối tượng cấu hình bất biến, có thể tái sử dụng. Mapper nên được cấu hình hoàn chỉnh trước khi chia sẻ cho nhiều thread. Không bật/tắt feature hoặc đăng ký module trên một mapper đang được dùng đồng thời.
+`ObjectReader` and `ObjectWriter` are immutable, reusable configuration objects. The mapper should be fully configured before sharing across threads. Do not toggle features or register modules on a mapper in concurrent use.
 
-Nếu DTO cần Java Time, custom serializer hoặc module khác, hãy đăng ký chúng trên mapper dùng cho luồng đọc/ghi trước khi tạo reader/writer.
+If DTOs need Java Time, custom serializers, or other modules, register them on the mapper used for the read/write flow before creating readers/writers.
 
-## 5. Đọc JSON array lớn bằng MappingIterator
+## 5. Reading a Large JSON Array with MappingIterator
 
-MappingIterator<T> là API thuận tiện khi muốn đọc nhiều object cùng kiểu từ một nguồn. Với một JSON array, có thể dùng ObjectReader.readValues():
+`MappingIterator<T>` is a convenient API when reading multiple objects of the same type from a source. For a JSON array, you can use `ObjectReader.readValues()`:
 
 ~~~java
 ObjectReader reader = mapper.readerFor(Order.class);
@@ -195,9 +195,9 @@ try (MappingIterator<Order> orders = reader.readValues(input)) {
 }
 ~~~
 
-Khi parser gặp array ở cấp root, iterator duyệt các phần tử bên trong. Mỗi lần gọi nextValue() ánh xạ một phần tử sang Order. Ứng dụng không cần tạo List<Order> chứa toàn bộ array.
+When the parser encounters a root-level array, the iterator traverses its elements. Each `nextValue()` call maps one element to `Order`. The application does not need to build a `List<Order>` holding the entire array.
 
-Nếu đọc từ file:
+When reading from a file:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path);
@@ -209,13 +209,13 @@ try (InputStream input = Files.newInputStream(path);
 }
 ~~~
 
-MappingIterator có thể quản lý parser mà reader tạo ra. Đóng iterator là điều quan trọng để giải phóng parser và tài nguyên liên quan. Nếu nguồn stream do ứng dụng sở hữu, có thể đóng cả nguồn trong cùng try-with-resources; việc đóng lặp lại một stream chuẩn thường an toàn, nhưng ownership nên được xác định rõ trong abstraction của ứng dụng.
+`MappingIterator` can manage the parser created by the reader. Closing the iterator is important to release the parser and related resources. If the input stream is owned by the application, you can close both the source and iterator in the same try-with-resources; closing standard streams twice is usually safe, though ownership should be explicitly defined in application abstractions.
 
-Không gọi readAll() nếu mục tiêu là xử lý streaming, vì phương thức đó đọc phần còn lại vào collection.
+Do not call `readAll()` when streaming is the goal, as that method reads remaining items into a collection.
 
-## 6. Đọc mảng JSON bằng JsonParser ở cấp token
+## 6. Reading a JSON Array at Token Level with JsonParser
 
-Khi cần kiểm soát rõ cấu trúc document, có thể dùng Jackson Core trực tiếp. JsonParser đọc token lần lượt:
+When explicit control over document structure is required, use Jackson Core directly. `JsonParser` reads tokens sequentially:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
@@ -244,21 +244,21 @@ try (JsonParser parser = mapper.getFactory().createParser(input)) {
 }
 ~~~
 
-Cách này hữu ích khi:
+This is useful when:
 
-- Cần xác nhận root phải là array.
-- Cần kiểm tra token hoặc cấu trúc từng phần tử.
-- Cần bỏ qua một nhánh không cần dùng bằng skipChildren().
-- Cần đọc envelope lớn nhưng chỉ xử lý một phần.
-- Cần ghi nhận tiến độ hoặc áp dụng logic riêng khi gặp token.
+- You must verify the root is an array.
+- You need to inspect tokens or the structure of each element.
+- You need to skip an unneeded branch via `skipChildren()`.
+- You need to read a large envelope while processing only one section.
+- You want to track progress or apply custom logic on specific tokens.
 
-Khi mapper.readValue(parser, Order.class) được gọi tại START_OBJECT, Jackson đọc object hiện tại. Parser tiếp tục ở cuối object; vòng lặp gọi nextToken() để đi đến phần tử tiếp theo.
+When `mapper.readValue(parser, Order.class)` is invoked at `START_OBJECT`, Jackson reads the current object. The parser rests at the end of that object; the loop calls `nextToken()` to advance to the next element.
 
-Đừng gọi readValue() cho toàn bộ root array trong khi cũng đang tự duyệt token. Chọn một chiến lược đọc rõ ràng để tránh tiêu thụ cùng token hai lần.
+Do not call `readValue()` for the whole root array while also manually iterating tokens. Pick one clear reading strategy to avoid consuming the same tokens twice.
 
-## 7. Đọc envelope lớn và chỉ xử lý một mảng con
+## 7. Reading a Large Envelope and Processing Only One Nested Array
 
-Nhiều API không trả một array trực tiếp mà bọc dữ liệu trong metadata:
+Many APIs wrap data inside metadata instead of returning a bare array:
 
 ~~~json
 {
@@ -274,7 +274,7 @@ Nhiều API không trả một array trực tiếp mà bọc dữ liệu trong m
 }
 ~~~
 
-Nếu ánh xạ cả envelope thành một DTO có List<Order>, toàn bộ danh sách vẫn được materialize. Có thể duyệt token và chỉ bind từng phần tử của orders:
+If the whole envelope is mapped to a DTO containing `List<Order>`, the entire list is still materialized. You can traverse tokens and bind only each element of `orders`:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
@@ -301,13 +301,13 @@ try (JsonParser parser = mapper.getFactory().createParser(input)) {
 }
 ~~~
 
-Đoạn code minh họa việc chỉ đọc mảng orders; trong ứng dụng thật, cần xử lý rõ các field metadata phải giữ lại, field trùng tên, field bắt buộc và trường hợp thiếu orders. skipChildren() bỏ qua toàn bộ object/array con hiện tại mà không tạo cây object cho chúng.
+This snippet illustrates reading only the `orders` array; in a real application, handle retained metadata fields, duplicate field names, required fields, and missing `orders`. `skipChildren()` skips the entire current child object/array without constructing an object tree for it.
 
-Nếu cần đọc metadata nằm sau orders, có thể lưu giá trị nhỏ cần thiết hoặc tiếp tục duyệt parser đến cuối envelope. Không giữ cả cây JSON nếu mục tiêu là tiết kiệm bộ nhớ.
+If metadata appearing after `orders` must be read, store only the small required values or continue advancing the parser to the end of the envelope. Do not retain the whole JSON tree when memory efficiency is the goal.
 
-## 8. Xử lý theo batch nhỏ
+## 8. Processing in Small Batches
 
-Streaming lấy từng object; batching gom một số object để xử lý cùng lúc. Ví dụ, database có thể hiệu quả hơn khi ghi 500 record trong một lần:
+Streaming fetches objects one at a time; batching groups a set of objects to process together. For instance, a database may be more efficient writing 500 records at once:
 
 ~~~java
 private static final int BATCH_SIZE = 500;
@@ -332,24 +332,24 @@ try (MappingIterator<Order> orders = reader.readValues(input)) {
 }
 ~~~
 
-Bộ nhớ ứng dụng lúc này gần với kích thước batch cộng parser buffer và object đang xử lý, thay vì tổng số record. Nếu saveBatch() giữ reference hoặc xử lý bất đồng bộ, truyền snapshot như List.copyOf(batch) để tránh việc batch.clear() làm thay đổi dữ liệu mà downstream đang dùng.
+Application memory now stays close to batch size plus parser buffers and active objects, rather than total record count. If `saveBatch()` retains references or processes asynchronously, pass a snapshot like `List.copyOf(batch)` so `batch.clear()` does not mutate data downstream is using.
 
-Kích thước batch cần được đo theo:
+Batch size should be tuned based on:
 
-- Kích thước trung bình của một object.
-- Giới hạn parameter hoặc packet của database.
-- Thời gian transaction.
-- Throughput của downstream service.
-- Heap và garbage collection.
-- Mức độ chịu lỗi và khả năng retry.
+- Average size of one object.
+- Database parameter or packet limits.
+- Transaction duration.
+- Downstream service throughput.
+- Heap and garbage collection.
+- Error tolerance and retry capability.
 
-Không có một batch size đúng cho mọi ứng dụng. Hãy bắt đầu bằng giá trị vừa phải, đo latency, throughput và memory rồi điều chỉnh.
+There is no universal batch size for all applications. Start with a moderate value, measure latency, throughput, and memory, and adjust.
 
-## 9. Tạo backpressure thay vì xếp hàng vô hạn
+## 9. Create Backpressure Instead of Unbounded Queueing
 
-Một lỗi phổ biến là đọc rất nhanh rồi đẩy mọi record vào một queue hoặc danh sách future không giới hạn. Parser có streaming nhưng ứng dụng vẫn có thể hết bộ nhớ vì queue tăng mãi.
+A common mistake is reading very fast and pushing every record into an unbounded queue or list of futures. Even with a streaming parser, the application can run out of memory as the queue grows indefinitely.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 while (orders.hasNextValue()) {
@@ -361,28 +361,28 @@ while (orders.hasNextValue()) {
 }
 ~~~
 
-Nếu producer nhanh hơn consumer, số task chờ sẽ tăng theo tổng số record. Điều đó biến pipeline thành một dạng materialization gián tiếp.
+If the producer outpaces the consumer, pending tasks grow with total record count. This turns the pipeline into indirect materialization.
 
-Các cách kiểm soát:
+Ways to control this:
 
-- Xử lý đồng bộ từng record nếu throughput đủ.
-- Dùng queue có capacity giới hạn.
-- Khi queue đầy, chặn producer hoặc tạm dừng đọc.
-- Chỉ cho phép một số lượng task in-flight cố định.
-- Đợi một batch hoàn thành trước khi đọc batch tiếp theo.
-- Dùng cơ chế backpressure của framework reactive nếu toàn pipeline hỗ trợ nó.
+- Process synchronously record by record if throughput is sufficient.
+- Use a bounded-capacity queue.
+- Block the producer or pause reading when the queue is full.
+- Allow only a fixed number of in-flight tasks.
+- Wait for one batch to finish before reading the next batch.
+- Use reactive framework backpressure if the entire pipeline supports it.
 
-Một mô hình bounded queue:
+A bounded queue model:
 
 ~~~java
 BlockingQueue<Order> queue = new ArrayBlockingQueue<>(1_000);
 ~~~
 
-Khi queue đầy, put() chờ consumer lấy bớt phần tử. Nhờ đó tốc độ đọc bị giới hạn theo tốc độ xử lý. Cần có chính sách shutdown, cancellation và truyền lỗi giữa producer/consumer để tránh thread bị treo.
+When the queue is full, `put()` waits for consumers to drain elements. Reading speed is thus throttled to processing speed. Establish shutdown, cancellation, and error propagation policies between producer and consumer so threads do not hang.
 
-## 10. Đọc NDJSON từng dòng
+## 10. Reading NDJSON Line by Line
 
-Nếu format đầu vào là NDJSON, mỗi dòng chứa một JSON object độc lập. Có thể đọc từng dòng và bind từng object:
+If the input format is NDJSON, each line holds an independent JSON object. You can read line by line and bind each object:
 
 ~~~java
 try (BufferedReader lines = Files.newBufferedReader(
@@ -396,7 +396,7 @@ try (BufferedReader lines = Files.newBufferedReader(
         lineNumber++;
 
         if (line.isBlank()) {
-            continue; // Chỉ khi hợp đồng cho phép dòng trống.
+            continue; // Only if the contract allows blank lines.
         }
 
         Order order;
@@ -414,15 +414,15 @@ try (BufferedReader lines = Files.newBufferedReader(
 }
 ~~~
 
-Cách này chỉ đúng khi file thực sự tuân theo NDJSON. Không dùng readLine() để đọc một JSON array được format nhiều dòng, vì một dòng vật lý có thể chỉ là một phần của object.
+This approach is valid only when the file strictly follows NDJSON. Never use `readLine()` to read a multi-line formatted JSON array, because one physical line may only be a fragment of an object.
 
-NDJSON không cho phép JSON text của một record chứa newline vật lý chưa escape bên trong string. Newline trong nội dung string phải được biểu diễn bằng escape \\n, nhờ đó newline thực tế có thể dùng làm delimiter record.
+NDJSON forbids raw unescaped newlines inside string values within a record's JSON text. Newlines inside strings must be escaped as `\n`, allowing physical newlines to act as record delimiters.
 
-Nếu file có thể chứa dòng rất dài, cần giới hạn độ dài record. readLine() có thể tạo một chuỗi lớn tương ứng với toàn bộ dòng; streaming theo record không ngăn một record riêng lẻ chiếm nhiều bộ nhớ.
+If a file may contain extremely long lines, bound record length. `readLine()` can allocate a large string matching the whole line; per-record streaming does not stop a single huge record from consuming substantial memory.
 
-## 11. Đọc nhiều root values bằng MappingIterator
+## 11. Reading Multiple Root Values with MappingIterator
 
-Một số luồng dùng nhiều JSON root values nối tiếp thay vì array:
+Some streams use multiple sequential JSON root values instead of an array:
 
 ~~~text
 {"id":"ORD-1","amount":100.00}
@@ -430,7 +430,7 @@ Một số luồng dùng nhiều JSON root values nối tiếp thay vì array:
 {"id":"ORD-3","amount":75.00}
 ~~~
 
-Có thể dùng readValues() để đọc sequence:
+You can use `readValues()` to read the sequence:
 
 ~~~java
 try (MappingIterator<Order> orders = reader.readValues(input)) {
@@ -440,15 +440,15 @@ try (MappingIterator<Order> orders = reader.readValues(input)) {
 }
 ~~~
 
-Trong trường hợp này, mỗi root value là một JSON object riêng. Cần thống nhất với producer cách phân tách record và xử lý whitespace, lỗi giữa các record, cũng như việc một document có thể chứa nhiều root values.
+In this case, each root value is a separate JSON object. Agree with the producer on record separation, whitespace handling, mid-sequence errors, and the fact that a single stream contains multiple root values.
 
-Nếu định dạng là NDJSON, đọc theo dòng thường làm framing và báo lỗi dễ hiểu hơn. Nếu là JSON sequence theo protocol riêng, hãy dùng parser/reader phù hợp và tài liệu hóa chính xác format.
+If the format is NDJSON, line-based reading often makes framing and error reporting clearer. If it is a JSON sequence per a custom protocol, use an appropriate parser/reader and document the exact format.
 
-Không gửi nhiều root JSON values rồi gọi readValue() một lần như thể chúng là một JSON array. readValue() thông thường đọc một root value; readValues() được thiết kế cho sequence.
+Do not send multiple root JSON values and call `readValue()` once as if they were a JSON array. Standard `readValue()` reads one root value; `readValues()` is designed for sequences.
 
-## 12. Ghi JSON array lớn bằng SequenceWriter
+## 12. Writing a Large JSON Array with SequenceWriter
 
-Khi ghi một collection lớn, có thể dùng SequenceWriter để phát từng object vào một JSON array:
+When writing a large collection, use `SequenceWriter` to emit objects one by one into a JSON array:
 
 ~~~java
 ObjectWriter writer = mapper.writerFor(Order.class);
@@ -460,9 +460,9 @@ try (SequenceWriter sequence = writer.writeValuesAsArray(output)) {
 }
 ~~~
 
-writeValuesAsArray() tạo sequence writer với array wrapper. Jackson ghi dấu mở array, mỗi lần write() phát một phần tử, và khi đóng writer sẽ hoàn tất array.
+`writeValuesAsArray()` creates a sequence writer with an array wrapper. Jackson writes the opening bracket, each `write()` emits an element, and closing the writer completes the array.
 
-Nếu dữ liệu đến từ database, không cần tải tất cả vào List:
+If data comes from a database, there is no need to load everything into a `List`:
 
 ~~~java
 try (Writer output = Files.newBufferedWriter(
@@ -481,13 +481,13 @@ try (Writer output = Files.newBufferedWriter(
 }
 ~~~
 
-Stream từ repository cần được tiêu thụ trong phạm vi transaction/session còn mở. Đừng trả stream ra khỏi transaction rồi mới bắt đầu ghi file nếu cursor phụ thuộc session.
+A stream from a repository must be consumed while the transaction/session remains open. Do not return a stream outside the transaction and start writing the file afterward if the cursor depends on the session.
 
-SequenceWriter có thể được dùng cho các nguồn OutputStream, Writer hoặc JsonGenerator. Chọn overload phù hợp với encoding và quyền sở hữu stream của ứng dụng.
+`SequenceWriter` can target `OutputStream`, `Writer`, or `JsonGenerator`. Choose the overload fitting your application's encoding and stream ownership.
 
-## 13. Ghi NDJSON hoặc root sequence
+## 13. Writing NDJSON or Root Sequences
 
-Nếu consumer yêu cầu mỗi JSON object trên một dòng, hãy cấu hình root value separator là newline:
+If the consumer expects one JSON object per line, configure the root value separator as a newline:
 
 ~~~java
 ObjectWriter ndjsonWriter = mapper.writerFor(Order.class)
@@ -500,13 +500,13 @@ try (SequenceWriter sequence = ndjsonWriter.writeValues(output)) {
 }
 ~~~
 
-Đây là root sequence với separator newline. Hợp đồng NDJSON còn cần quy định encoding, xử lý dòng trống, record lỗi và newline cuối file. Hãy kiểm tra output thực tế bằng parser NDJSON ở phía consumer.
+This emits a root sequence with a newline separator. An NDJSON contract should also specify encoding, blank-line handling, malformed records, and trailing newline behavior. Verify actual output using the consumer's NDJSON parser.
 
-Dùng writeValuesAsArray() khi output phải là một JSON array; dùng writeValues() với separator phù hợp khi output là một sequence root values. Không nhầm hai định dạng vì chúng có framing khác nhau.
+Use `writeValuesAsArray()` when output must be a JSON array; use `writeValues()` with an appropriate separator when output is a sequence of root values. Do not confuse the two formats as their framing differs.
 
-## 14. Ghi theo batch và flush
+## 14. Writing by Batch and Flushing
 
-Có thể ghi một batch, flush output rồi tiếp tục lấy batch kế tiếp:
+You can write a batch, flush output, and then fetch the next batch:
 
 ~~~java
 try (SequenceWriter sequence = mapper
@@ -528,67 +528,67 @@ try (SequenceWriter sequence = mapper
 }
 ~~~
 
-Flush đẩy dữ liệu đang buffer của writer xuống stream bên dưới theo hợp đồng của các lớp liên quan. Nó không nhất thiết đồng nghĩa dữ liệu đã được ghi bền vững xuống disk hoặc đã được consumer nhận và xử lý.
+Flushing pushes buffered writer data to the underlying stream according to the contract of the involved layers. It does not necessarily mean data is durably persisted to disk or already received and processed by the consumer.
 
-Với file, flush() không thay thế việc đóng stream và kiểm tra lỗi đóng. Với HTTP response, flush có thể gửi bytes tới client; sau khi response đã bắt đầu, ứng dụng thường không thể đổi status code để báo lỗi như trước khi gửi body.
+For files, `flush()` does not replace closing the stream and checking close errors. For HTTP responses, flushing can send bytes to the client; once the response has started, the application usually cannot change the status code to report errors as it could before sending the body.
 
-Flush quá thường xuyên có thể làm giảm throughput do tăng số lần ghi hệ thống. Hãy flush theo batch hoặc theo nhu cầu latency, không nhất thiết sau mỗi object.
+Flushing too frequently can reduce throughput by increasing system write calls. Flush by batch or latency requirements, not necessarily after every single object.
 
-## 15. Đọc và ghi theo chunk không có nghĩa transaction tự động an toàn
+## 15. Incremental Reading/Writing Does Not Automatically Make Transactions Safe
 
-Streaming và batching là quyết định về dữ liệu đi qua bộ nhớ. Chúng không tự quyết định transaction của database hoặc tính atomic của file.
+Streaming and batching govern how data moves through memory. They do not automatically govern database transactions or file atomicity.
 
-Ví dụ import 1 triệu record theo batch 500:
+For example, importing 1 million records in batches of 500:
 
-- Batch 1 có thể đã commit.
-- Batch 2 có thể đã commit.
-- Record 1.234 bị lỗi.
-- Import dừng lại.
+- Batch 1 may have committed.
+- Batch 2 may have committed.
+- Record 1,234 fails.
+- The import stops.
 
-Lúc này database có thể chứa một phần dữ liệu. Cần chọn chính sách:
+The database now contains partial data. Choose a policy:
 
-- Toàn bộ file phải thành công hoặc rollback.
-- Cho phép commit từng batch và báo partial success.
-- Ghi vào staging table rồi validate toàn bộ trước khi publish.
-- Dùng job ID, checkpoint và idempotency để resume.
-- Ghi error report và cho phép người dùng sửa rồi gửi lại.
+- Entire file must succeed or roll back.
+- Allow per-batch commits and report partial success.
+- Write to a staging table and validate everything before publishing.
+- Use job IDs, checkpoints, and idempotency to resume.
+- Write an error report and let users fix and resubmit.
 
-Transaction kéo dài cho toàn file có thể giữ lock lâu, tăng undo log và gây áp lực database. Staging thường hữu ích khi cần xác nhận toàn bộ file trước khi thay đổi dữ liệu chính.
+A single long-running transaction for an entire file can hold locks long, bloat undo logs, and pressure the database. Staging is often helpful when the entire file must be validated before altering primary data.
 
-## 16. Lỗi parse giữa luồng và partial output
+## 16. Mid-Stream Parse Errors and Partial Output
 
-Khi đọc một array lớn, parser có thể thất bại giữa chừng do JSON sai cú pháp hoặc một object không map được. Các object trước đó có thể đã được xử lý.
+When reading a large array, the parser may fail midway due to malformed JSON or an unmappable object. Earlier objects may already have been processed.
 
-Khi ghi, lỗi I/O có thể xảy ra sau khi một phần JSON đã được phát ra. Nếu output là file, file đích có thể chứa JSON không hoàn chỉnh. Nếu output là HTTP response, bytes đã gửi không thể thu hồi.
+When writing, an I/O error can occur after part of the JSON has already been emitted. If output is a file, the target file may contain incomplete JSON. If output is an HTTP response, bytes already sent cannot be recalled.
 
-Các chiến lược:
+Strategies:
 
-### Với file export
+### For File Exports
 
-1. Ghi vào file tạm, ví dụ export.json.part.
-2. Đóng SequenceWriter và stream để hoàn tất JSON và phát hiện lỗi đóng.
-3. Chỉ sau khi thành công mới rename/move sang tên chính thức.
-4. Nếu lỗi, xóa file tạm theo chính sách dọn dẹp.
-5. Dùng ATOMIC_MOVE khi filesystem hỗ trợ và fallback có chủ đích khi không hỗ trợ.
+1. Write to a temporary file, e.g., `export.json.part`.
+2. Close `SequenceWriter` and stream to finalize JSON and catch close errors.
+3. Only upon success, rename/move to the official target name.
+4. On failure, delete the temporary file per cleanup policy.
+5. Use `ATOMIC_MOVE` when the filesystem supports it, with an intentional fallback when unsupported.
 
-### Với HTTP response
+### For HTTP Responses
 
-- Validate và chuẩn bị metadata trước khi gửi body.
-- Nếu cần tính atomic, có thể ghi vào file/object storage tạm rồi mới trả link.
-- Nếu stream trực tiếp, chấp nhận rằng lỗi sau khi gửi một phần body có thể làm client nhận response bị cắt.
-- Cung cấp checksum, content length nếu biết trước, hoặc protocol có trạng thái hoàn tất để client phát hiện output không đầy đủ.
+- Validate and prepare metadata before sending the body.
+- If atomicity is required, write to a temporary file/object storage first and return a link.
+- If streaming directly, accept that a mid-body error may deliver a truncated response to the client.
+- Provide a checksum, content length if known upfront, or a protocol completion status so clients detect incomplete output.
 
-### Với message/event
+### For Messages/Events
 
-- Dùng message có ranh giới record và acknowledgement rõ ràng.
-- Thiết kế consumer idempotent để retry không tạo side effect trùng.
-- Không ack message trước khi dữ liệu tương ứng được xử lý thành công theo semantics của broker.
+- Use messages with clear record boundaries and acknowledgements.
+- Design idempotent consumers so retries do not create duplicate side effects.
+- Do not ack a message before its data has been processed successfully per broker semantics.
 
-## 17. Bỏ qua nhánh không cần thiết bằng skipChildren
+## 17. Skipping Unneeded Branches with `skipChildren`
 
-Khi đọc JSON lớn, có thể chỉ cần một số field. JsonParser.skipChildren() bỏ qua toàn bộ object hoặc array con mà không tạo cây JsonNode cho nhánh đó.
+When reading large JSON, only certain fields may be needed. `JsonParser.skipChildren()` skips an entire child object or array without building a `JsonNode` tree for that branch.
 
-Ví dụ, chỉ cần orders và bỏ qua debugMetadata:
+Example needing only `orders` and skipping `debugMetadata`:
 
 ~~~java
 while (parser.nextToken() != JsonToken.END_OBJECT) {
@@ -604,43 +604,43 @@ while (parser.nextToken() != JsonToken.END_OBJECT) {
 }
 ~~~
 
-Đối với scalar, skipChildren() không cần đi sâu; với object/array, parser tiêu thụ đến token đóng tương ứng. Sau khi skip, vòng lặp có thể tiếp tục tại field tiếp theo.
+For scalars, `skipChildren()` does not need to descend; for objects/arrays, the parser consumes tokens up to the matching closing token. After skipping, the loop continues at the next field.
 
-Không dùng readTree() cho một nhánh rất lớn nếu không cần truy cập ngẫu nhiên vào toàn bộ nhánh đó. JsonNode tạo object graph và có thể làm mất lợi ích streaming.
+Do not call `readTree()` on a huge branch if random access across that entire branch is unnecessary. `JsonNode` creates an object graph and can negate streaming benefits.
 
-## 18. Chọn chunk size
+## 18. Choosing Chunk Size
 
-Chunk size quá nhỏ làm tăng số lần gọi database, RPC hoặc commit. Chunk size quá lớn làm tăng heap, latency và thời gian retry.
+Too small a chunk size increases database, RPC, or commit calls. Too large a chunk size increases heap usage, latency, and retry cost.
 
-Có thể bắt đầu với một kích thước nhỏ-vừa, ví dụ 100–1.000 record, rồi đo theo dữ liệu thực tế. Các yếu tố:
+Start with a small-to-medium size, such as 100–1,000 records, and measure on real data. Factors:
 
-| Yếu tố | Tác động khi batch tăng |
+| Factor | Impact as Batch Grows |
 |---|---|
-| Heap | Tăng theo số object trong batch |
-| Throughput DB | Có thể tăng nhờ ít round-trip |
-| Transaction duration | Thường dài hơn |
-| Latency record đầu tiên | Có thể tăng nếu phải đợi đủ batch |
-| Chi phí retry | Có thể tăng nếu batch thất bại |
-| Áp lực downstream | Tăng nếu consumer không xử lý kịp |
-| Kích thước request/message | Có thể chạm giới hạn hệ thống |
+| Heap | Increases with number of objects in batch |
+| DB throughput | May rise due to fewer round trips |
+| Transaction duration | Usually longer |
+| First-record latency | May rise if waiting to fill the batch |
+| Retry cost | May rise if a batch fails |
+| Downstream pressure | Increases if consumer cannot keep up |
+| Request/message size | May hit system limits |
 
-Có thể dùng batch cuối nhỏ hơn batch chuẩn. Không cần đệm cho đủ batch size trước khi xử lý nếu latency quan trọng hoặc file kết thúc sớm.
+The final batch may be smaller than the standard batch. Do not pad or wait to fill a full batch if latency matters or the file ends early.
 
-Nếu kích thước record thay đổi rất lớn, số record không phải thước đo bộ nhớ hoàn hảo. Có thể cần giới hạn tổng số byte hoặc tổng kích thước ước lượng của batch.
+If record sizes vary dramatically, record count is an imperfect memory metric. You may need to cap total bytes or estimated batch weight.
 
-## 19. Quản lý InputStream, JsonParser và OutputStream
+## 19. Managing InputStream, JsonParser, and OutputStream
 
-Streaming kéo dài thời gian giữ tài nguyên. Hãy dùng try-with-resources để đóng đúng lúc:
+Streaming extends resource lifetime. Use try-with-resources to close resources promptly:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path);
      JsonParser parser = mapper.getFactory().createParser(input)) {
 
-    // Parse tuần tự.
+    // Parse sequentially.
 }
 ~~~
 
-Nếu dùng MappingIterator, đóng iterator khi hoàn tất:
+When using `MappingIterator`, close the iterator when done:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path);
@@ -652,7 +652,7 @@ try (InputStream input = Files.newInputStream(path);
 }
 ~~~
 
-Khi ghi:
+When writing:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(path);
@@ -665,13 +665,13 @@ try (OutputStream output = Files.newOutputStream(path);
 }
 ~~~
 
-Cần hiểu ownership của tài nguyên: Jackson có thể đóng parser/generator hoặc target stream theo cấu hình auto-close. Đóng cả lớp wrapper và nguồn bên ngoài trong try-with-resources thường an toàn với stream chuẩn, nhưng abstraction tùy chỉnh cần quy định rõ ai sở hữu và đóng tài nguyên.
+Understand resource ownership: Jackson may close parsers/generators or target streams depending on auto-close settings. Closing both wrappers and outer sources in try-with-resources is normally safe for standard streams, though custom abstractions must clearly specify who owns and closes each resource.
 
-Không giữ parser hoặc generator mở qua nhiều request nếu chúng gắn với một stream cụ thể. Mapper/reader/writer có thể tái sử dụng; parser/generator thường thuộc về một lần xử lý.
+Never keep a parser or generator open across multiple requests when bound to a specific stream. Mappers/readers/writers are reusable; parsers/generators normally belong to a single processing run.
 
-## 20. Nén dữ liệu khi streaming
+## 20. Compressing Data While Streaming
 
-Có thể kết hợp Jackson với gzip để giảm dung lượng truyền hoặc lưu trữ:
+You can combine Jackson with gzip to reduce transfer or storage size:
 
 ~~~java
 try (OutputStream file = Files.newOutputStream(path);
@@ -685,7 +685,7 @@ try (OutputStream file = Files.newOutputStream(path);
 }
 ~~~
 
-Khi đọc:
+When reading:
 
 ~~~java
 try (InputStream file = Files.newInputStream(path);
@@ -698,13 +698,13 @@ try (InputStream file = Files.newInputStream(path);
 }
 ~~~
 
-Compression giảm bytes truyền/lưu nhưng có chi phí CPU. Cần giới hạn cả kích thước sau giải nén để tránh compressed payload nhỏ nhưng giải nén thành dữ liệu khổng lồ. Đo throughput end-to-end thay vì chỉ so sánh kích thước file.
+Compression reduces transferred/stored bytes at a CPU cost. Enforce limits on decompressed size to prevent small compressed payloads from expanding into huge data. Measure end-to-end throughput rather than just comparing file sizes.
 
-## 21. Async/non-blocking parsing khi input đến theo từng buffer
+## 21. Async/Non-Blocking Parsing When Input Arrives Buffer by Buffer
 
-Trong phần lớn ứng dụng, InputStream hoặc Reader blocking là đủ. Jackson Core cũng có parser non-blocking cho trường hợp dữ liệu đến từng buffer qua network event loop.
+In most applications, blocking `InputStream` or `Reader` is sufficient. Jackson Core also offers a non-blocking parser when bytes arrive buffer by buffer via a network event loop.
 
-Một non-blocking parser có thể trả token NOT_AVAILABLE khi chưa có đủ dữ liệu. Producer cấp thêm bytes qua feeder rồi tiếp tục parse. Luồng xử lý về khái niệm:
+A non-blocking parser can return `NOT_AVAILABLE` when insufficient data has arrived. The producer feeds more bytes via a feeder and resumes parsing. Conceptual flow:
 
 ~~~text
 Network buffer
@@ -723,33 +723,33 @@ Non-blocking JsonParser
 endOfInput()
 ~~~
 
-API cụ thể phụ thuộc phiên bản Jackson Core và loại feeder, ví dụ ByteArrayFeeder hoặc ByteBufferFeeder. Parser non-blocking không có nghĩa ứng dụng có thể bỏ qua trạng thái token dang dở; cần giữ trạng thái parser và chỉ feed vùng buffer hợp lệ.
+Exact APIs depend on Jackson Core version and feeder type, such as `ByteArrayFeeder` or `ByteBufferFeeder`. Non-blocking parsing does not mean the application can ignore partial token state; retain parser state and feed only valid buffer slices.
 
-Không nên chọn non-blocking parser chỉ vì file lớn. Streaming blocking với InputStream thường đơn giản hơn. Non-blocking hữu ích khi cần tích hợp trực tiếp với event loop hoặc network framework và phải tránh blocking thread.
+Do not pick a non-blocking parser just because a file is large. Blocking streaming with `InputStream` is usually simpler. Non-blocking is useful when integrating directly with an event loop or network framework where thread blocking must be avoided.
 
-## 22. Giới hạn kích thước và bảo vệ tài nguyên
+## 22. Size Limits and Resource Protection
 
-Streaming giảm việc giữ toàn bộ document trong heap nhưng không tự bảo vệ ứng dụng khỏi payload quá lớn hoặc cấu trúc độc hại.
+Streaming avoids holding the whole document on the heap, yet does not automatically protect against oversized payloads or malicious structures.
 
-Cần cân nhắc:
+Consider:
 
-- Giới hạn byte của request/file.
-- Giới hạn độ sâu nesting.
-- Giới hạn độ dài string/number.
-- Giới hạn số phần tử array.
-- Giới hạn thời gian xử lý.
-- Giới hạn số job đồng thời.
-- Giới hạn batch và queue.
-- Giới hạn kích thước sau giải nén.
-- Giới hạn số lỗi được ghi lại.
+- Request/file byte limit.
+- Nesting depth limit.
+- String/number length limits.
+- Array element count limit.
+- Processing time limit.
+- Concurrent job limit.
+- Batch and queue limits.
+- Decompressed size limit.
+- Limit on logged errors.
 
-Các phiên bản Jackson Core mới có StreamReadConstraints để giới hạn một số đặc tính như nesting depth, string length và number length. API và default thay đổi theo phiên bản; hãy cấu hình dựa trên dependency thực tế và vẫn áp dụng giới hạn ở tầng HTTP/file upload.
+Recent Jackson Core versions provide `StreamReadConstraints` to cap characteristics such as nesting depth, string length, and number length. APIs and defaults vary by version; configure based on your actual dependency and still enforce limits at the HTTP/file-upload layer.
 
-Không log toàn bộ payload lớn khi parse lỗi. Ghi request ID, record index, parser location và một phần metadata đã được kiểm soát. Payload có thể chứa dữ liệu cá nhân hoặc bí mật.
+Do not log entire large payloads on parse errors. Log request ID, record index, parser location, and controlled metadata. Payloads may contain personal or secret data.
 
-## 23. Kiểm thử streaming
+## 23. Testing Streaming
 
-Test đọc nhiều object trong một array:
+Test reading multiple objects in an array:
 
 ~~~java
 @Test
@@ -775,7 +775,7 @@ void readsLargeArrayIncrementally() throws Exception {
 }
 ~~~
 
-Test ghi nhiều object thành một array:
+Test writing multiple objects as an array:
 
 ~~~java
 @Test
@@ -797,130 +797,130 @@ void writesSequenceAsJsonArray() throws Exception {
 }
 ~~~
 
-Ngoài các test cơ bản, nên có test cho:
+Beyond basic tests, include tests for:
 
-- Array rỗng.
-- Root không phải array khi hợp đồng yêu cầu array.
-- JSON bị cắt giữa một object.
-- Một object không map được.
-- Một field rất dài hoặc nesting quá sâu.
-- Lỗi I/O giữa chừng.
-- Batch cuối có ít record hơn batch size.
-- Downstream chậm và queue đạt capacity.
-- Writer lỗi trước khi hoàn tất array.
-- File tạm không được công bố khi export thất bại.
-- NDJSON có dòng trống hoặc một record sai.
-- Gzip stream lỗi hoặc kích thước sau giải nén vượt giới hạn.
+- Empty arrays.
+- Non-array roots when the contract requires an array.
+- JSON truncated mid-object.
+- An unmappable object.
+- A very long field or excessive nesting.
+- Mid-stream I/O errors.
+- Final batch having fewer records than batch size.
+- Slow downstream causing the queue to reach capacity.
+- Writer failing before completing the array.
+- Temporary files not being published when export fails.
+- NDJSON with blank lines or a malformed record.
+- Broken gzip streams or decompressed size exceeding limits.
 
-Để xác nhận bộ nhớ được giới hạn, có thể chạy integration/performance test với dataset lớn và đo heap/GC. Unit test nhỏ chỉ xác nhận hành vi API; nó không chứng minh throughput hoặc mức tiêu thụ bộ nhớ ở production.
+To confirm memory stays bounded, run integration/performance tests with large datasets and measure heap/GC. Small unit tests only verify API behavior; they do not prove production throughput or memory consumption.
 
-## 24. Đo hiệu năng đúng cách
+## 24. Measuring Performance Properly
 
-Khi so sánh cách đọc toàn bộ với streaming, cần đo:
+When comparing full-document reads against streaming, measure:
 
-- Thời gian hoàn tất.
-- Thời gian tới record đầu tiên.
-- Peak heap và allocation rate.
-- Garbage collection pause.
-- Throughput record/giây.
-- Latency của batch và downstream.
-- Kích thước input/output.
-- Chi phí CPU nếu có compression.
+- Completion time.
+- Time to first record.
+- Peak heap and allocation rate.
+- Garbage collection pauses.
+- Record/second throughput.
+- Batch and downstream latency.
+- Input/output size.
+- CPU cost if compression is used.
 
-Streaming thường giảm peak memory, nhưng không đảm bảo nhanh hơn trong mọi trường hợp. Nếu downstream chậm, throughput tổng thể vẫn bị giới hạn bởi downstream. Nếu xử lý từng record gọi database riêng lẻ, batching có thể đem lại cải thiện lớn hơn bản thân parser streaming.
+Streaming typically lowers peak memory, yet is not guaranteed faster in every scenario. If downstream is slow, overall throughput remains downstream-bound. If per-record processing calls the database individually, batching may yield larger gains than parser streaming itself.
 
-Hãy benchmark với dữ liệu đại diện: kích thước field, số field, cấu trúc nested, tỷ lệ lỗi và tốc độ downstream gần với production. Tránh kết luận chỉ từ một file nhỏ nằm hoàn toàn trong cache.
+Benchmark with representative data: field sizes, field counts, nested structures, error rates, and downstream speeds close to production. Avoid drawing conclusions from a small file sitting completely in cache.
 
-## 25. Những lỗi thường gặp
+## 25. Common Mistakes
 
-### Đọc toàn bộ array vào List
+### Reading the Entire Array into a `List`
 
-Điều này giữ toàn bộ object trong heap. Dùng MappingIterator hoặc JsonParser để xử lý tuần tự.
+This keeps all objects on the heap. Use `MappingIterator` or `JsonParser` to process sequentially.
 
-### Cắt JSON theo số byte cố định
+### Slicing JSON by Fixed Byte Counts
 
-Đoạn cắt có thể nằm giữa token, string escape hoặc object. Để Jackson quản lý buffer và parser state.
+Cuts may fall mid-token, mid-escape, or mid-object. Let Jackson manage buffers and parser state.
 
-### Dùng readAll() rồi gọi đó là streaming
+### Calling `readAll()` and Calling It Streaming
 
-readAll() materialize toàn bộ phần còn lại. Duyệt iterator trực tiếp.
+`readAll()` materializes all remaining items. Iterate the iterator directly.
 
-### Dùng readLine() cho JSON array nhiều dòng
+### Using `readLine()` for Multi-Line JSON Arrays
 
-Một dòng vật lý không phải một JSON value. Chỉ dùng line framing khi input thực sự là NDJSON.
+One physical line is not one JSON value. Use line framing only when input is genuinely NDJSON.
 
-### Dùng queue hoặc future không giới hạn
+### Using Unbounded Queues or Futures
 
-Parser streaming nhưng task chờ vẫn tăng vô hạn. Dùng queue bounded và giới hạn số task in-flight.
+The parser streams, yet pending tasks grow indefinitely. Use bounded queues and cap in-flight tasks.
 
-### Ghi một chuỗi JSON lớn trước khi gửi
+### Building a Large JSON String Before Sending
 
-writeValueAsString() tạo bản sao dữ liệu lớn. Ghi trực tiếp bằng SequenceWriter hoặc JsonGenerator.
+`writeValueAsString()` allocates a large copy of the data. Write directly using `SequenceWriter` or `JsonGenerator`.
 
-### Cho rằng batch là transaction
+### Assuming a Batch Is a Transaction
 
-Batch chỉ là nhóm công việc. Cần xác định commit, rollback, partial success và idempotency riêng.
+A batch is merely a unit of work. Define commit, rollback, partial success, and idempotency separately.
 
-### Flush sau mỗi object
+### Flushing After Every Object
 
-Có thể làm giảm throughput. Flush theo batch hoặc theo yêu cầu latency.
+This can degrade throughput. Flush by batch or latency requirements.
 
-### Không xử lý output chưa hoàn chỉnh
+### Failing to Handle Incomplete Output
 
-Lỗi giữa chừng có thể để lại JSON array thiếu dấu đóng. Dùng file tạm hoặc protocol có trạng thái hoàn tất.
+Mid-stream errors can leave a JSON array without a closing bracket. Use temporary files or a protocol with completion status.
 
-### Giữ tất cả lỗi trong bộ nhớ
+### Storing All Errors in Memory
 
-Error list có thể trở thành nguồn tăng heap mới. Ghi error sink hoặc giới hạn số lỗi.
+An error list can become a new source of heap growth. Write to an error sink or cap retained error count.
 
-### Nghĩ streaming giới hạn kích thước từng object
+### Assuming Streaming Caps Individual Object Size
 
-Một record đơn lẻ vẫn có thể rất lớn. Cấu hình parser constraints và giới hạn input.
+A single record can still be huge. Configure parser constraints and input limits.
 
-### Chọn non-blocking parser quá sớm
+### Picking a Non-Blocking Parser Prematurely
 
-API phức tạp hơn và cần quản lý trạng thái buffer. Chỉ dùng khi kiến trúc network/event loop cần nó.
+The API is more complex and requires buffer-state management. Use it only when a network/event-loop architecture demands it.
 
-## 26. Quy trình thiết kế luồng đọc/ghi từng phần
+## 26. Workflow for Designing Incremental Read/Write Flows
 
-1. Xác định định dạng framing: JSON array, root sequence, NDJSON hay message riêng.
-2. Xác định dữ liệu có thể xử lý độc lập theo từng object hay không.
-3. Chọn MappingIterator cho sequence đơn giản hoặc JsonParser khi cần kiểm soát token.
-4. Không chia raw JSON thành các đoạn độc lập theo số byte.
-5. Dùng ObjectReader tái sử dụng cho kiểu record.
-6. Validate object ngay sau khi parse.
-7. Gom batch có giới hạn nếu downstream cần xử lý nhiều record cùng lúc.
-8. Tạo backpressure bằng xử lý đồng bộ, queue bounded hoặc giới hạn task in-flight.
-9. Ghi output bằng SequenceWriter hoặc JsonGenerator thay vì tạo chuỗi toàn bộ.
-10. Chọn array wrapper hoặc root separator theo hợp đồng consumer.
-11. Xác định partial failure, retry, transaction và idempotency.
-12. Đóng parser, iterator, writer và stream đúng ownership.
-13. Dùng file tạm nếu cần công bố output chỉ khi hoàn tất.
-14. Giới hạn file, field, nesting, batch, queue, concurrency và thời gian.
-15. Đo heap, throughput, latency và GC bằng dữ liệu đại diện.
+1. Identify the framing format: JSON array, root sequence, NDJSON, or discrete messages.
+2. Determine whether data can be processed independently per object.
+3. Choose `MappingIterator` for simple sequences or `JsonParser` when token control is needed.
+4. Never slice raw JSON into independent segments by byte offset.
+5. Use a reusable `ObjectReader` for the record type.
+6. Validate objects immediately after parsing.
+7. Group bounded batches if downstream benefits from bulk processing.
+8. Apply backpressure via synchronous processing, bounded queues, or in-flight task limits.
+9. Write output with `SequenceWriter` or `JsonGenerator` instead of building a full string.
+10. Pick an array wrapper or root separator matching consumer contracts.
+11. Define partial failure, retries, transactions, and idempotency.
+12. Close parsers, iterators, writers, and streams according to ownership.
+13. Use temporary files if output must only become visible upon completion.
+14. Enforce limits on file size, fields, nesting, batch, queue, concurrency, and time.
+15. Measure heap, throughput, latency, and GC using representative data.
 
-## 27. Bảng ghi nhớ
+## 27. Quick Reference Table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Đọc JSON array nhiều object | ObjectReader.readValues(...) |
-| Duyệt từng object | MappingIterator<T> |
-| Kiểm soát token và cấu trúc root | JsonParser |
-| Bỏ qua object/array con | JsonParser.skipChildren() |
-| Không materialize toàn bộ array | Không gọi readAll() |
-| Gom một số record để xử lý | Batch có kích thước giới hạn |
-| Điều tiết producer/consumer | Queue bounded hoặc backpressure |
-| Ghi một JSON array lớn | ObjectWriter.writeValuesAsArray(...) |
-| Ghi root sequence | ObjectWriter.writeValues(...) với separator rõ ràng |
-| Ghi dữ liệu từ database | Cursor/stream/page, không tải toàn bộ List |
-| Ghi file chỉ khi hoàn tất | File tạm rồi move/rename |
-| Gửi JSON theo record độc lập | NDJSON hoặc message framing |
-| Nhận dữ liệu theo buffer bất đồng bộ | Non-blocking parser và feeder |
-| Bảo vệ parser | Giới hạn byte, nesting, string, number và thời gian |
-| Kiểm chứng hiệu năng | Benchmark heap, GC, throughput và latency |
+| Reading a JSON array of many objects | `ObjectReader.readValues(...)` |
+| Iterating object by object | `MappingIterator<T>` |
+| Controlling tokens and root structure | `JsonParser` |
+| Skipping child objects/arrays | `JsonParser.skipChildren()` |
+| Avoiding materializing the full array | Do not call `readAll()` |
+| Grouping records for processing | Bounded-size batch |
+| Throttling producer/consumer | Bounded queue or backpressure |
+| Writing a large JSON array | `ObjectWriter.writeValuesAsArray(...)` |
+| Writing a root sequence | `ObjectWriter.writeValues(...)` with explicit separator |
+| Writing data from a database | Cursor/stream/page, do not load a full `List` |
+| Publishing a file only when complete | Temp file then move/rename |
+| Sending JSON as independent records | NDJSON or message framing |
+| Receiving async buffer-by-buffer data | Non-blocking parser and feeder |
+| Protecting the parser | Byte, nesting, string, number, and time limits |
+| Verifying performance | Benchmark heap, GC, throughput, and latency |
 
-## 28. Kết luận
+## 28. Conclusion
 
-Đọc hoặc ghi từng phần là cách tổ chức luồng dữ liệu để ứng dụng không phải giữ toàn bộ tập object hoặc toàn bộ chuỗi JSON trong bộ nhớ. Với Jackson, MappingIterator đọc tuần tự các giá trị, JsonParser cho phép điều khiển ở cấp token, còn SequenceWriter ghi nhiều object ra một JSON array hoặc root sequence. Batching ở tầng ứng dụng giúp giới hạn công việc mỗi lần xử lý; queue bounded và backpressure ngăn producer tạo hàng đợi vô hạn khi consumer chậm.
+Incremental reading and writing is a way to structure data flows so an application does not have to hold an entire collection of objects or an entire JSON string in memory. In Jackson, `MappingIterator` reads values sequentially, `JsonParser` provides token-level control, and `SequenceWriter` writes multiple objects into a JSON array or root sequence. Application-level batching bounds work per step; bounded queues and backpressure stop producers from building unbounded backlogs when consumers are slow.
 
-Hãy chọn framing phù hợp với consumer, để parser quản lý token thay vì tự cắt JSON theo byte, và xác định rõ cách xử lý lỗi giữa luồng, transaction, retry cùng output chưa hoàn chỉnh. Streaming giảm peak memory nhưng không thay thế giới hạn kích thước từng record, parser constraints, batch size và concurrency. Đo heap, throughput, latency và garbage collection trên dữ liệu đại diện để chọn cấu hình phù hợp với workload thực tế.
+Choose framing matching the consumer, let the parser manage tokens rather than slicing JSON by bytes, and clearly define mid-stream error handling, transactions, retries, and partial output. Streaming lowers peak memory, yet does not replace per-record size limits, parser constraints, batch sizing, and concurrency control. Measure heap, throughput, latency, and garbage collection on representative data to pick settings suited to your real workload.

@@ -1,42 +1,42 @@
-# Transport connector của Classic và acceptor, connector của Artemis
+# Classic Transport Connectors and Artemis Acceptors & Connectors
 
-> **Chương:** Giao thức kết nối  
-> **Phạm vi:** Apache ActiveMQ Classic và Apache Artemis trong hệ thống Java/JMS truyền thông điệp bất đồng bộ qua queue/topic. Trọng tâm là **endpoint mạng và chiều tạo kết nối**: Classic `transportConnector`, Artemis `acceptor` và `connector`. Bài không thay thế phần cấu hình queue, redelivery, DLQ hoặc hướng dẫn dựng môi trường tổng quát.
+> **Chapter:** Connection Protocols  
+> **Scope:** Apache ActiveMQ Classic and Apache Artemis in Java/JMS asynchronous messaging over queues/topics. Focuses on **network endpoints and connection direction**: Classic `transportConnector`, Artemis `acceptor`, and `connector`. This lesson does not replace queue, redelivery, DLQ configuration, or general environment setup guides.
 
-## 1. Phân biệt ba khái niệm trong một phút
+## 1. Distinguish Three Concepts in One Minute
 
-Từ *connector* xuất hiện ở cả hai broker nhưng **không chỉ cùng một vai trò**. Khi đọc một cấu hình, cần xác định thành phần đang **mở cổng để nhận kết nối** hay chỉ **mô tả địa chỉ cần kết nối đi**.
+The word *connector* appears in both brokers, yet **does not serve the same role**. Whenever reading a configuration, determine whether a component is **opening a port to receive connections** or simply **describing an address to connect out to**.
 
-| Thành phần | Định nghĩa ở đâu | Chiều kết nối | Việc nó thực hiện |
+| Component | Where Defined | Connection Direction | What It Does |
 |---|---|---|---|
-| **Classic `transportConnector`** | `<transportConnectors>` trong `conf/activemq.xml` | **Inbound**: socket của broker chờ client/broker khác kết nối | Bind/listen trên URI, ví dụ `tcp://0.0.0.0:61616`, nhận OpenWire hoặc giao thức khác tùy transport |
-| **Classic `networkConnector`** | `<networkConnectors>` trong cấu hình broker | **Outbound** tới broker khác | Tạo network bridge theo `static:`/discovery; đây mới là khái niệm gần với “kết nối từ broker A sang broker B” |
-| **Artemis `acceptor`** | `<acceptors>` trong `etc/broker.xml` | **Inbound**: socket của broker chờ kết nối | Bind/listen trên Netty TCP hoặc in-VM; một acceptor TCP có thể nhận nhiều wire protocol |
-| **Artemis `connector`** | `<connectors>` trong `etc/broker.xml` | **Outbound**: mô tả cách liên hệ tới endpoint khác | Là một transport endpoint được tham chiếu bởi cluster connection, bridge, HA hoặc thành phần khác |
+| **Classic `transportConnector`** | `<transportConnectors>` in `conf/activemq.xml` | **Inbound**: broker socket waiting for clients or other brokers to connect | Binds/listens on a URI, e.g., `tcp://0.0.0.0:61616`, accepting OpenWire or another transport protocol |
+| **Classic `networkConnector`** | `<networkConnectors>` in broker config | **Outbound** to another broker | Creates a network bridge via `static:`/discovery; this is the concept closest to "broker A connecting to broker B" |
+| **Artemis `acceptor`** | `<acceptors>` in `etc/broker.xml` | **Inbound**: broker socket waiting for connections | Binds/listens on Netty TCP or in-VM; one TCP acceptor can handle multiple wire protocols |
+| **Artemis `connector`** | `<connectors>` in `etc/broker.xml` | **Outbound**: describes how to reach another endpoint | A transport endpoint referenced by cluster connections, bridges, HA, or other components |
 
-Sơ đồ hai node Artemis:
+Diagram of two Artemis nodes:
 
 ```text
 Java/JMS client ──TCP(Core)──▶ [acceptor 61616] ARTEMIS A
                                            │
-                  <connector name="peer-b">│  (địa chỉ outbound)
+                  <connector name="peer-b">│  (outbound address)
                                            ▼
                                    [acceptor 61616] ARTEMIS B
 ```
 
-Trong sơ đồ, khai báo `<connector name="peer-b">` **chưa đủ để tự tạo kết nối**. Cần một cơ chế như `cluster-connection` hoặc core bridge tham chiếu tên connector. Ngược lại, `acceptor` sau khi broker khởi động thành công đã tạo listener tương ứng, dù chưa có client nào đến.
+In this diagram, declaring `<connector name="peer-b">` **is not enough to open a connection by itself**. A mechanism such as a `cluster-connection` or core bridge must reference that connector name. Conversely, an `acceptor` opens its listener right after the broker starts cleanly, even before any client arrives.
 
-### Ba tầng phải cùng đúng
+### Three Layers Must All Match
 
-1. **Transport:** TCP, TLS trên TCP, in-VM… quyết định kết nối vật lý và mã hóa.
-2. **Wire protocol:** Classic OpenWire, Artemis Core, AMQP 1.0, STOMP hoặc MQTT. Cùng TCP/61616 **không** có nghĩa cùng protocol.
-3. **JMS provider phía Java:** `org.apache.activemq.ActiveMQConnectionFactory` của Classic nói OpenWire; `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` của Artemis nói Core. Hai class có thể đều triển khai `jakarta.jms.ConnectionFactory`, nhưng không vì thế mà truyền cùng loại gói tin.
+1. **Transport:** TCP, TLS over TCP, in-VM… determines physical connectivity and encryption.
+2. **Wire protocol:** Classic OpenWire, Artemis Core, AMQP 1.0, STOMP, or MQTT. Sharing TCP/61616 **does not** imply the same protocol.
+3. **Java-side JMS provider:** Classic's `org.apache.activemq.ActiveMQConnectionFactory` speaks OpenWire; Artemis's `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` speaks Core. Both classes may implement `jakarta.jms.ConnectionFactory`, yet they do not send the same wire packets.
 
-JMS là API ứng dụng; `tcp://host:port` là địa chỉ transport; điều kiện tương thích nằm ở cả **provider** và **protocol mà listener chấp nhận**.
+JMS is an application API; `tcp://host:port` is a transport address; compatibility requires matching both the **provider** and the **protocols accepted by the listener**.
 
-## 2. Classic: khai báo `transportConnector` để mở listener
+## 2. Classic: Declaring `transportConnector` to Open a Listener
 
-Classic đọc danh sách listener từ phần `<transportConnectors>` bên trong `<broker>` của file `activemq.xml`. Ví dụ các phần tử cần **tích hợp vào file cấu hình hoàn chỉnh đang sử dụng**:
+Classic reads its listener list from `<transportConnectors>` inside `<broker>` in `activemq.xml`. Example elements to **integrate into your active complete configuration file**:
 
 ```xml
 <transportConnectors>
@@ -44,53 +44,53 @@ Classic đọc danh sách listener từ phần `<transportConnectors>` bên tron
     <transportConnector name="openwire"
                         uri="tcp://0.0.0.0:61616"/>
 
-    <!-- AMQP 1.0: ví dụ Apache Qpid JMS -->
+    <!-- AMQP 1.0: e.g. Apache Qpid JMS -->
     <transportConnector name="amqp"
                         uri="amqp://0.0.0.0:5672"/>
 
-    <!-- STOMP: ví dụ ứng dụng dùng STOMP client -->
+    <!-- STOMP: e.g. STOMP client applications -->
     <transportConnector name="stomp"
                         uri="stomp://0.0.0.0:61613"/>
 </transportConnectors>
 ```
 
-Ý nghĩa từng phần:
+Meaning of each field:
 
-- `name` định danh transport connector để quản trị và nhận diện log. Nó **không** phải tên queue/topic.
-- `uri` quyết định giao thức transport và địa chỉ mà socket **bind**. `0.0.0.0` nghĩa là nhận trên tất cả interface IPv4 của host/container; không phải địa chỉ mà client ở máy khác được phép dùng để kết nối.
-- `tcp://...` trong cấu hình Classic là listener OpenWire điển hình; AMQP, STOMP, MQTT cần transport/connector thích hợp, trừ khi sử dụng cơ chế `AUTO`.
-- Mỗi listener TCP cần một tổ hợp địa chỉ/port khả dụng. Không tạo hai listener độc lập cùng bind `0.0.0.0:61616` trên cùng host.
+- `name` identifies the transport connector for administration and logs. It is **not** a queue/topic name.
+- `uri` determines the transport protocol and socket **bind** address. `0.0.0.0` listens on all IPv4 interfaces of the host/container; it is not an address remote clients are allowed to connect to.
+- `tcp://...` in Classic config is the standard OpenWire listener; AMQP, STOMP, and MQTT need their corresponding transport/connectors unless using `AUTO`.
+- Each TCP listener needs a unique available address/port pair. Never define two independent listeners binding `0.0.0.0:61616` on the same host.
 
-Nếu chỉ cần một listener cho toàn bộ client OpenWire, hãy **bỏ bớt connector không dùng**, giảm số cổng phải mở. Đối với nhiều giao thức, có thể tách cổng riêng để quan sát/bảo vệ từng nhóm hoặc bật tự nhận diện giao thức.
+If you only need one listener for OpenWire clients, **remove unused connectors** to minimize open ports. For multiple protocols, you can separate ports for per-group observability/security or enable protocol auto-detection.
 
-### Classic `tcp`, `nio`, `ssl` và `auto`
+### Classic `tcp`, `nio`, `ssl`, and `auto`
 
-| URI ở phía Classic broker | Ý nghĩa | Điểm dễ hiểu sai |
+| Classic Broker-Side URI | Meaning | Common Misconception |
 |---|---|---|
-| `tcp://0.0.0.0:61616` | TCP listener cho OpenWire | Không mã hóa dữ liệu |
-| `nio://0.0.0.0:61616` | OpenWire listener dùng Java NIO phía broker | Client OpenWire thường vẫn sử dụng `tcp://hostname:61616`; `nio` chủ yếu là triển khai transport phía server |
-| `ssl://0.0.0.0:61617` | OpenWire qua TLS | Cần SSL context/certificate hợp lệ và URI client tương ứng |
-| `nio+ssl://0.0.0.0:61617` | Listener NIO kết hợp TLS | Là lựa chọn server-side; không suy rằng client bắt buộc dùng `nio+ssl` |
-| `auto://0.0.0.0:61616` | Tự nhận diện OpenWire, STOMP, AMQP, MQTT trên cùng cổng | Cơ chế AUTO của Classic, không phải Artemis Core |
-| `auto+ssl://0.0.0.0:61617` | AUTO trên TLS | Vẫn yêu cầu chứng chỉ, kiểm tra TLS và xác thực broker |
-| `auto+nio://0.0.0.0:61616` | AUTO dùng NIO | Xác minh phiên bản Classic; AUTO xuất hiện từ 5.13.0 |
+| `tcp://0.0.0.0:61616` | TCP listener for OpenWire | Does not encrypt traffic |
+| `nio://0.0.0.0:61616` | OpenWire listener using Java NIO on the broker | OpenWire clients still usually use `tcp://hostname:61616`; `nio` is mainly server-side transport |
+| `ssl://0.0.0.0:61617` | OpenWire over TLS | Requires a valid SSL context/certificate and matching client URI |
+| `nio+ssl://0.0.0.0:61617` | NIO listener combined with TLS | Server-side choice; do not assume clients must write `nio+ssl` |
+| `auto://0.0.0.0:61616` | Auto-detects OpenWire, STOMP, AMQP, MQTT on one port | Classic's AUTO mechanism, not Artemis Core |
+| `auto+ssl://0.0.0.0:61617` | AUTO over TLS | Still requires certificates, TLS checks, and broker authentication |
+| `auto+nio://0.0.0.0:61616` | AUTO using NIO | Check Classic version; AUTO arrived in 5.13.0 |
 
-**Ví dụ thay OpenWire-only bằng AUTO:** chỉ dùng **một trong hai** listener dưới đây ở cùng cổng:
+**Example replacing OpenWire-only with AUTO:** use only **one of the two** listeners below on the same port:
 
 ```xml
-<!-- Phương án 1: chỉ OpenWire -->
+<!-- Option 1: OpenWire only -->
 <transportConnector name="openwire" uri="tcp://0.0.0.0:61616"/>
 
-<!-- Phương án 2: thay thế listener trên bằng AUTO,
-     không đặt cả hai cùng cổng 61616 -->
+<!-- Option 2: replace the listener above with AUTO;
+     do not configure both on port 61616 -->
 <transportConnector name="multi-protocol" uri="auto://0.0.0.0:61616"/>
 ```
 
-Classic `AUTO` phát hiện một trong các wire protocol mà cơ chế đó hỗ trợ. Không nên coi nó tương đương Artemis `CORE`: một Artemis Core client không tự nhiên kết nối được với Classic AUTO listener.
+Classic `AUTO` detects one of the wire protocols supported by that mechanism. Do not treat it as equivalent to Artemis `CORE`: an Artemis Core client cannot natively connect to a Classic AUTO listener.
 
-### Các tham số URI và ký tự XML
+### URI Parameters and XML Escaping
 
-Nếu một transport URI có nhiều option tách bằng `&`, cần **escape XML thành `&amp;`**. Ví dụ dưới đây dùng hai tham số thường gặp của OpenWire:
+If a transport URI has multiple `&`-separated options, you must **XML-escape `&` as `&amp;`**. The example below shows two common OpenWire parameters:
 
 ```xml
 <transportConnector
@@ -98,14 +98,14 @@ Nếu một transport URI có nhiều option tách bằng `&`, cần **escape XM
     uri="tcp://0.0.0.0:61616?wireFormat.maxFrameSize=10485760&amp;transport.soTimeout=30000"/>
 ```
 
-`wireFormat.maxFrameSize` hạn chế kích thước frame OpenWire; giá trị có thể phải đồng bộ với client và chính sách xử lý message lớn. `transport.soTimeout` là một timeout socket, **không** thay thế các timeout xác thực, inactivity monitor hoặc chính sách tài nguyên của broker. Chỉ cấu hình option thực sự cần thiết và được tài liệu phiên bản đang chạy hỗ trợ.
+`wireFormat.maxFrameSize` caps OpenWire frame sizes; its value may need coordination with clients and large-message policies. `transport.soTimeout` is a socket timeout and **does not** replace authentication timeouts, inactivity monitors, or broker resource policies. Only configure options you truly need and verify they are supported by your running version.
 
-### `networkConnector` của Classic không phải `transportConnector`
+### Classic `networkConnector` Is Not `transportConnector`
 
-Một broker Classic A muốn tạo network bridge đi tới broker Classic B cần **cấu hình outbound riêng**, ví dụ:
+For Classic broker A to establish a network bridge to Classic broker B, it needs a **separate outbound config**, e.g.:
 
 ```xml
-<!-- Đặt trong <broker> của Classic A; không đặt ở <transportConnectors>. -->
+<!-- Place inside <broker> of Classic A; not inside <transportConnectors>. -->
 <networkConnectors>
     <networkConnector
         name="to-classic-b"
@@ -114,33 +114,33 @@ Một broker Classic A muốn tạo network bridge đi tới broker Classic B c�
 </networkConnectors>
 ```
 
-Broker B phải có `transportConnector` inbound lắng nghe ở cổng/địa chỉ đó; cấu hình network connector trên A không mở listener tại B. Network bridge có quy tắc forward message, subscriptions, TTL và reconnect riêng; **chỉ kết nối được TCP chưa chứng minh message đã đi đúng chiều**. Nếu dùng topology nhiều broker, cần kiểm thử thêm duplicate, loop và consumers qua bridge.
+Broker B must have an inbound `transportConnector` listening on that host/port; configuring a network connector on A does not open a listener on B. Network bridges have their own message forwarding, subscription, TTL, and reconnect rules; **TCP reachability alone does not prove messages flow in the right direction**. In multi-broker topologies, also test duplicates, loops, and consumers across the bridge.
 
-## 3. Artemis: `acceptor` để nhận, `connector` để đi
+## 3. Artemis: `acceptor` Receives, `connector` Reaches Out
 
-Artemis đặt cấu hình trong `etc/broker.xml`. Acceptor thường dùng Netty TCP, còn connector định nghĩa endpoint phía đích để một thành phần broker tham chiếu.
+Artemis stores configuration in `etc/broker.xml`. Acceptors usually use Netty TCP, while connectors define target endpoints for broker components to reference.
 
-### 3.1. Acceptor: bind socket và chọn protocol
+### 3.1. Acceptor: Bind Sockets and Choose Protocols
 
-Ví dụ với **một cổng đa giao thức**:
+Example with a **single multi-protocol port**:
 
 ```xml
-<!-- Các phần tử con nằm bên trong <core> của broker.xml. -->
+<!-- Child elements live inside <core> of broker.xml. -->
 <acceptors>
     <acceptor name="client-port">tcp://0.0.0.0:61616?protocols=CORE,OPENWIRE,AMQP;connectionsAllowed=500</acceptor>
 </acceptors>
 ```
 
-Listener này:
+This listener:
 
-- Bind TCP ở `0.0.0.0:61616`, nên client bên ngoài container có thể kết nối qua IP/DNS và port đã được publish/firewall cho phép.
-- Chấp nhận **Core**, **OpenWire** và **AMQP 1.0** trên cùng cổng. Broker dùng dữ liệu handshake để phân biệt handler thích hợp.
-- Giới hạn tối đa `500` connection tại acceptor qua `connectionsAllowed`. Khi đạt giới hạn, broker có thể từ chối kết nối mới; timeout/lỗi phía client tùy provider.
-- **Không** mở STOMP/MQTT trên listener này vì không có trong `protocols`.
+- Binds TCP at `0.0.0.0:61616`, so clients outside the container can connect via IP/DNS and published/firewalled ports.
+- Accepts **Core**, **OpenWire**, and **AMQP 1.0** on the same port. The broker inspects handshake data to pick the right handler.
+- Caps connections on this acceptor at `500` via `connectionsAllowed`. Once reached, the broker can reject new connections; client timeouts/errors vary by provider.
+- **Does not** enable STOMP/MQTT on this listener because they are absent from `protocols`.
 
-Trong Artemis, nếu **bỏ tham số `protocols`**, acceptor mặc định hỗ trợ các giao thức được bản broker cung cấp. Vì vậy cấu hình explicit allowlist là cách làm rõ mục đích, đặc biệt khi cổng dành riêng cho một nhóm ứng dụng.
+In Artemis, if you **omit the `protocols` parameter**, the acceptor defaults to supporting the protocols shipped with that broker build. Configuring an explicit allowlist therefore makes intent clear, especially when dedicating a port to a specific application group.
 
-**Ví dụ tách cổng theo vai trò:**
+**Example separating ports by role:**
 
 ```xml
 <acceptors>
@@ -150,23 +150,23 @@ Trong Artemis, nếu **bỏ tham số `protocols`**, acceptor mặc định hỗ
 </acceptors>
 ```
 
-Mỗi acceptor là một listener riêng. Khi đổi từ cấu hình multi-protocol sang các cổng riêng, cần đổi **URI của ứng dụng** và các rule firewall/network policy; không thể chỉ thêm `protocols=AMQP` mà mong ứng dụng tự chuyển cổng.
+Each acceptor is an independent listener. When switching from a multi-protocol config to dedicated ports, update **application URIs** and firewall/network rules too; adding `protocols=AMQP` alone will not make applications switch ports automatically.
 
-### 3.2. Connector: endpoint có thể đi tới, không tự bind cổng
+### 3.2. Connector: Reachable Outbound Endpoint, Does Not Bind Ports
 
 ```xml
 <connectors>
-    <!-- Địa chỉ có thể quảng bá của chính node A cho các thành viên khác -->
+    <!-- Advertisable address of node A itself for other cluster members -->
     <connector name="node-a">tcp://artemis-a.internal:61616</connector>
 
-    <!-- Endpoint phía node B mà node A cần liên hệ -->
+    <!-- Node B endpoint that node A needs to contact -->
     <connector name="node-b">tcp://artemis-b.internal:61616</connector>
 </connectors>
 ```
 
-Artemis dùng connector trong các tình huống như cluster connection, core bridge và một số cấu hình HA. **Chỉ khai báo hai `<connector>` chưa mở socket, chưa làm hai broker thành cluster, và chưa định tuyến bất kỳ queue nào.** Endpoint đích phải có acceptor tương ứng đang lắng nghe, DNS/đường mạng hoạt động, và security credentials phù hợp.
+Artemis uses connectors in cluster connections, core bridges, and certain HA setups. **Merely declaring two `<connector>` entries does not open sockets, form a cluster, or route any queues.** Target endpoints must have listening acceptors, working DNS/networking, and valid security credentials.
 
-**Ví dụ tham chiếu connector trong cluster connection** (chỉ là phần cấu hình tối thiểu; cần hoàn thiện cluster security và cấu hình hai phía):
+**Example referencing connectors in a cluster connection** (minimal snippet only; requires complete cluster security and configuration on both sides):
 
 ```xml
 <cluster-connections>
@@ -183,13 +183,13 @@ Artemis dùng connector trong các tình huống như cluster connection, core b
 </cluster-connections>
 ```
 
-Ở đây `node-a` là connector đại diện địa chỉ của node hiện tại để công bố trong topology; `node-b` là thành viên ban đầu cần liên hệ. Để cấu hình thực sự hoạt động, **node B phải có broker riêng, acceptor phù hợp và cluster credentials tương thích**; có thể phải cấu hình chiều ngược lại theo topology. `<address>orders.</address>` là tiền tố address mà cluster connection quan tâm, không phải nơi khai báo một queue JMS.
+Here `node-a` is the connector representing the local node's address advertised in the topology; `node-b` is the initial peer to contact. For this to actually work, **node B must have its own broker, a matching acceptor, and compatible cluster credentials**, and typically symmetrical configuration back toward node A. `<address>orders.</address>` is the address prefix tracked by the cluster connection, not a JMS queue declaration.
 
-Một connector được dùng cho **cluster Core** không phải công cụ chung để nối Artemis sang Classic chỉ vì Classic có port TCP. Hai sản phẩm chỉ liên thông khi cả hai bên sử dụng protocol/cơ chế bridge phù hợp (ví dụ OpenWire clients hoặc AMQP bridge với provider đúng), và cần kiểm chứng routing/message semantics riêng.
+A connector used for a **Core cluster** is not a generic tool to link Artemis to Classic merely because Classic has a TCP port. The two products only interoperate when both use a compatible protocol/bridge mechanism (such as OpenWire clients or an AMQP bridge with the right provider), and routing/message semantics must be tested separately.
 
-### 3.3. Không cần `<connector>` trên broker để một Java client bình thường kết nối
+### 3.3. A Normal Java Client Does Not Need a `<connector>` on the Broker
 
-Ứng dụng JMS sử dụng Artemis client có thể khai báo URI trực tiếp:
+A JMS application using the Artemis client can supply the URI directly:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -199,115 +199,115 @@ ConnectionFactory cf =
     new ActiveMQConnectionFactory("tcp://artemis-a.internal:61616");
 ```
 
-Factory phía Java tự tạo client-side connector/transport cần thiết từ URI. Không cần thêm `<connector name="java-app">` vào `broker.xml` để đăng ký từng ứng dụng producer/consumer. Đó là điểm quan trọng giúp tránh làm phình cấu hình Artemis khi thêm microservice.
+The Java factory creates the required client-side connector/transport from the URI. You do not need to add `<connector name="java-app">` to `broker.xml` for every producer/consumer application. That avoids bloating Artemis configuration as microservices grow.
 
-## 4. Ma trận chọn endpoint theo client và broker
+## 4. Endpoint Selection Matrix by Client and Broker
 
-| Client / wire protocol | Classic `tcp://...:61616` OpenWire | Classic `auto://...` | Artemis acceptor `protocols=CORE` | Artemis acceptor `protocols=CORE,OPENWIRE,AMQP` |
+| Client / Wire Protocol | Classic `tcp://...:61616` OpenWire | Classic `auto://...` | Artemis Acceptor `protocols=CORE` | Artemis Acceptor `protocols=CORE,OPENWIRE,AMQP` |
 |---|:---:|:---:|:---:|:---:|
 | Classic `ActiveMQConnectionFactory` / OpenWire | ✓ | ✓ | ✕ | ✓ |
 | Artemis `ActiveMQConnectionFactory` / Core | ✕ | ✕ | ✓ | ✓ |
-| JMS provider AMQP 1.0 / AMQP | ✕ | ✓ | ✕ | ✓ |
+| AMQP 1.0 JMS provider / AMQP | ✕ | ✓ | ✕ | ✓ |
 | STOMP client / STOMP | ✕ | ✓ | ✕ | ✕ |
 
-Ký hiệu: **✓** có đường giao thức khả thi khi broker bật protocol và cấu hình đúng; **✕** không được listener đã nêu chấp nhận. Bảng **không** tự chứng nhận authentication, TLS, transactions, durable subscription, message mapping hoặc tất cả phiên bản client. Đặc biệt, “AMQP client” phải nói **AMQP 1.0** nếu kết nối broker theo ví dụ.
+Legend: **✓** viable protocol path when the broker enables the protocol and is properly configured; **✕** rejected by the stated listener. This table **does not** automatically validate authentication, TLS, transactions, durable subscriptions, message mapping, or all client versions. In particular, an "AMQP client" must speak **AMQP 1.0** when connecting to the brokers shown.
 
-Ví dụ, một ứng dụng Java 17 dùng `jakarta.jms` vẫn có thể:
+For instance, a Java 17 app using `jakarta.jms` can:
 
-- Kết nối Classic 6.x qua **Classic OpenWire client** với URI `tcp://classic:61616`.
-- Kết nối Artemis qua **Artemis Core client** với URI `tcp://artemis:61616`.
-- Kết nối một acceptor Artemis bật `OPENWIRE` bằng **Classic OpenWire client** nếu tổ hợp phiên bản và chức năng đã được thử nghiệm.
+- Connect to Classic 6.x via the **Classic OpenWire client** using `tcp://classic:61616`.
+- Connect to Artemis via the **Artemis Core client** using `tcp://artemis:61616`.
+- Connect to an Artemis acceptor enabling `OPENWIRE` using the **Classic OpenWire client** if that version/feature combination has been tested.
 
-Thay đổi URI mà **không đổi JMS provider** chỉ đổi vị trí đích; nó không dịch Core thành OpenWire. Một lỗi “port mở mà vẫn không kết nối được” thường bắt nguồn từ chỗ này.
+Changing the URI **without changing the JMS provider** only changes the target location; it does not translate Core into OpenWire. Many "port is open yet connection fails" issues stem from this exact mistake.
 
-### Ghi nhớ protocol và port
+### Protocol and Port Quick Reference
 
-| Port ví dụ | Classic thường dùng | Artemis thường dùng | Điều cần xác minh |
+| Example Port | Common in Classic | Common in Artemis | What to Verify |
 |---|---|---|---|
-| `61616` | OpenWire qua `tcp`, hoặc AUTO nếu cấu hình | Core/multi-protocol Netty | Listener thực tế có nhận protocol của client? |
-| `61617` | Có thể là TLS hoặc connector bổ sung | Có thể là acceptor OpenWire hoặc TLS | Không suy đoán từ số port |
-| `5672` | AMQP connector | AMQP acceptor | Có mở AMQP 1.0? TLS có bật? |
-| `61613` | STOMP connector | STOMP acceptor (nếu cấu hình) | STOMP client và frame encoding đúng? |
-| `1883` | MQTT connector | MQTT acceptor (nếu cấu hình) | Không nhầm MQTT với JMS |
+| `61616` | OpenWire over `tcp`, or AUTO if configured | Core / multi-protocol Netty | Does the actual listener accept the client's protocol? |
+| `61617` | Often TLS or secondary connector | Often OpenWire or TLS acceptor | Never guess from port number alone |
+| `5672` | AMQP connector | AMQP acceptor | Is AMQP 1.0 open? Is TLS enabled? |
+| `61613` | STOMP connector | STOMP acceptor (if configured) | Are STOMP client and frame encoding right? |
+| `1883` | MQTT connector | MQTT acceptor (if configured) | Do not confuse MQTT with JMS |
 
-Các số cổng là **quy ước thường gặp**, không được JMS hay tên broker bảo đảm. Cấu hình chạy thực tế mới quyết định service đang nghe ở đâu.
+Port numbers are **common conventions**, guaranteed neither by JMS nor by product names. Actual runtime configuration determines what listens where.
 
-## 5. Bind address, địa chỉ mà client nhìn thấy và môi trường container
+## 5. Bind Addresses, Client-Visible Addresses, and Container Environments
 
-Phải phân biệt địa chỉ **bind/listen** với địa chỉ **được client hoặc broker khác sử dụng để kết nối**.
+Distinguish the **bind/listen** address from the address **used by clients or other brokers to connect**.
 
-| Chuỗi | Ý nghĩa đúng | Không nên dùng cho |
+| String | Proper Meaning | Do Not Use For |
 |---|---|---|
-| `0.0.0.0:61616` ở acceptor/transportConnector | Bind mọi IPv4 interface của container/host | URI đích trong ứng dụng chạy từ máy khác |
-| `127.0.0.1:61616` | Chỉ loopback của **network namespace hiện tại** | Kết nối từ container/host khác nếu chưa publish/forward |
-| `broker:61616` | DNS service/container trong cùng mạng Docker Compose | Client bên ngoài Docker nếu không có DNS phù hợp |
-| `broker.company.internal:61616` | DNS reachable trong mạng triển khai | Bind trong container nếu hostname không thuộc interface của container |
-| `localhost:61616` trong Java chạy ở host | Cổng host đã publish về broker | Java chạy trong một container khác vì `localhost` trỏ vào **chính container Java** |
+| `0.0.0.0:61616` on acceptor/transportConnector | Binds all IPv4 interfaces of the container/host | Target URI inside an app running on another host |
+| `127.0.0.1:61616` | Loopback of the **current network namespace** only | Connections from other containers/hosts without port publishing/forwarding |
+| `broker:61616` | Service/container DNS within the same Docker Compose network | Clients outside Docker lacking matching DNS |
+| `broker.company.internal:61616` | DNS reachable across the deployment network | Container bind address if that hostname does not belong to a container interface |
+| `localhost:61616` in Java on the host | Host port published to the broker | Java running inside another container, because `localhost` points to the **Java container itself** |
 
-Ví dụ Compose publish port chỉ lên máy phát triển:
+Example Compose publishing the port only to the development host:
 
 ```yaml
 services:
   broker:
-    # image và volumes cần cấu hình riêng
+    # image and volumes configured separately
     ports:
       - "127.0.0.1:61616:61616"
 ```
 
-Phía trong container broker vẫn phải bind listener trên interface thích hợp, thường `0.0.0.0:61616`. Java chạy trên host dùng `tcp://127.0.0.1:61616`, Java ở container khác dùng `tcp://broker:61616` qua mạng Docker. Bind host là `127.0.0.1` **chưa** có nghĩa traffic giữa container trong cùng network tự động bị chặn; phải cấu hình authentication và quyền broker.
+Inside the broker container, the listener still binds an appropriate interface, usually `0.0.0.0:61616`. Java running on the host connects to `tcp://127.0.0.1:61616`, while Java in another container connects to `tcp://broker:61616` over the Docker network. Binding `127.0.0.1` on the host **does not** automatically block traffic between containers on the same Docker network; configure broker authentication and permissions too.
 
-### Vì sao địa chỉ Artemis `connector` không nên là `0.0.0.0`?
+### Why Should an Artemis `connector` Address Not Be `0.0.0.0`?
 
-Acceptor dùng `0.0.0.0` để **lắng nghe**. Connector của node A được cluster/bridge dùng như địa chỉ **có thể đi tới**. Nếu ghi:
+Acceptors use `0.0.0.0` to **listen**. Node A's connector is used by clusters/bridges as a **reachable address**. Writing:
 
 ```xml
-<!-- KHÔNG dùng làm địa chỉ quảng bá cho node khác -->
+<!-- DO NOT use as an advertised address for other nodes -->
 <connector name="node-a">tcp://0.0.0.0:61616</connector>
 ```
 
-node B sẽ không có một địa chỉ ổn định để liên hệ với node A. Thay bằng DNS/IP mà B truy cập được như `tcp://artemis-a.internal:61616`. Đối với Kubernetes, cần xem service DNS, headless service, NAT, topology updates và pod lifecycle; không suy rằng hostname trong container tự động có thể truy cập từ mọi node.
+leaves node B without a valid address to contact node A. Replace it with a DNS name or IP reachable from B, such as `tcp://artemis-a.internal:61616`. In Kubernetes, account for Service DNS, headless Services, NAT, topology updates, and pod lifecycles; do not assume a container's internal hostname is reachable across nodes.
 
-Với Classic, `transportConnector` cũng là **địa chỉ bind**; khi dùng failover/topology updates, cần xác nhận broker công bố địa chỉ phù hợp với mạng client. Dùng cấu hình công bố/advertise do phiên bản hỗ trợ và kiểm tra từ môi trường client thực tế, đặc biệt khi có NAT hoặc reverse proxy.
+In Classic, `transportConnector` is also a **bind address**; when using failover or topology updates, ensure the broker advertises client-reachable addresses. Use the publish/advertise settings supported by your version and test from real client environments, especially across NAT or reverse proxies.
 
-## 6. Bảo mật transport: TLS và xác thực là hai việc riêng
+## 6. Transport Security: TLS and Authentication Are Two Separate Jobs
 
-Một client kết nối thành công qua TLS chưa chắc được quyền gửi message. Ngược lại, một client có username/password đúng nhưng truyền qua `tcp://` plaintext có thể làm lộ credentials và payload nếu đi qua mạng không tin cậy.
+A client connecting over TLS is not automatically authorized to send messages. Conversely, a client with valid username/password credentials connecting over plaintext `tcp://` can leak credentials and payloads on untrusted networks.
 
-| Lớp | Classic | Artemis | Cách xác minh |
+| Layer | Classic | Artemis | How to Verify |
 |---|---|---|---|
-| Mã hóa kênh | `ssl://`, `nio+ssl://` hoặc `auto+ssl://` với SSL context | `sslEnabled=true` trên acceptor Netty và client transport tương ứng | TLS handshake, certificate chain, hostname verification |
-| Xác thực client | `simpleAuthenticationPlugin`, JAAS hoặc cơ chế đã chọn | Security manager/JAAS, user/role; có thể mTLS | User đúng/sai, cert đúng/sai, log broker |
-| Phân quyền | Authorization plugin theo destination | `security-settings` theo address/queue | Producer/consumer không đủ quyền phải bị từ chối |
-| Exposure | Bind và firewall từng connector | Bind và firewall từng acceptor | Chỉ cổng cần thiết có thể truy cập |
+| Channel encryption | `ssl://`, `nio+ssl://`, or `auto+ssl://` with SSL context | `sslEnabled=true` on Netty acceptor and matching client transport | TLS handshake, certificate chain, hostname verification |
+| Client authentication | `simpleAuthenticationPlugin`, JAAS, or chosen mechanism | Security manager/JAAS, users/roles; optional mTLS | Valid/invalid user, valid/invalid cert, broker logs |
+| Authorization | Destination authorization plugin | `security-settings` per address/queue | Unauthorized producers/consumers must be rejected |
+| Exposure | Per-connector bind and firewall | Per-acceptor bind and firewall | Only required ports are reachable |
 
-**Classic TLS listener, sơ lược:**
+**Classic TLS listener, brief sketch:**
 
 ```xml
 <transportConnectors>
-    <!-- Yêu cầu <sslContext> hợp lệ ở broker, không chỉ đổi scheme -->
+    <!-- Requires a valid <sslContext> on the broker, not just changing the scheme -->
     <transportConnector name="openwire-tls"
                         uri="ssl://0.0.0.0:61617"/>
 </transportConnectors>
 ```
 
-**Artemis TLS acceptor, sơ lược:**
+**Artemis TLS acceptor, brief sketch:**
 
 ```xml
-<!-- Chỉ một phần cấu hình, không thể chạy nếu thiếu keystore và password. -->
+<!-- Partial configuration only; cannot run without keystore and password. -->
 <acceptor name="core-tls">tcp://0.0.0.0:61617?protocols=CORE;sslEnabled=true;keyStorePath=/etc/broker/tls/broker.p12;keyStoreType=PKCS12</acceptor>
 ```
 
-Ở Artemis, phải cấp password cho keystore **theo cơ chế secret/masked credential được bản triển khai hỗ trợ** và cấu hình truststore cho phía client. Nếu dùng mTLS, xem thêm `needClientAuth=true` trên acceptor và truststore tin cậy certificate client. Không đẩy private key, password hoặc certificate chứa thông tin nhạy cảm lên Git. Không đặt `trustAll=true` trên connector để “chữa” lỗi certificate của production; hãy sửa chain/hostname/truststore đúng.
+In Artemis, supply the keystore password **using a secret/masked-credential mechanism supported by your deployment** and configure a truststore on the client. For mTLS, also check `needClientAuth=true` on the acceptor and a truststore trusting client certificates. Never commit private keys, passwords, or sensitive certificates to Git. Never set `trustAll=true` on connectors to "fix" production certificate errors; fix the certificate chain, hostname, or truststore properly.
 
-**Cảnh báo về URL chứa tham số:** Trong XML của Artemis, một số ví dụ của tài liệu dùng dấu `;` để phân tách option Netty. Với URI dùng `&`, phải XML-escape thành `&amp;` như ở Classic. Đọc cú pháp hợp lệ của đúng broker/version; một ký tự sai có thể khiến broker không parse được listener khi startup.
+**Warning on URLs with parameters:** In Artemis XML, many documentation examples use `;` to separate Netty options. In URIs using `&`, XML-escape it to `&amp;` just like in Classic. Follow the valid syntax for your exact broker/version; a single invalid character can prevent the listener from parsing at startup.
 
-## 7. Java/JMS: kiểm chứng cùng một tên queue qua hai transport khác nhau
+## 7. Java/JMS: Verifying the Same Queue Name Across Two Different Transports
 
-Để kiểm tra **transport**, hãy dùng một chương trình gửi và nhận message có mã định danh ngẫu nhiên trên một queue lab, chạy với **một provider tương ứng broker mỗi lần**. Không dùng việc mở được TCP socket làm bằng chứng đủ cho handshake, authentication và JMS.
+To test **transport**, write a small program that sends and receives a message tagged with a random marker on a lab queue, running it with **one broker-matching provider at a time**. Never treat opening a TCP socket as sufficient proof of handshake, authentication, and JMS functionality.
 
-### 7.1. Maven dependency theo broker
+### 7.1. Maven Dependencies by Broker
 
-Giả sử JDK 17 và ứng dụng dùng `jakarta.jms`.
+Assuming JDK 17 and `jakarta.jms`.
 
 **Classic 6.4.x / OpenWire**:
 
@@ -319,7 +319,7 @@ Giả sử JDK 17 và ứng dụng dùng `jakarta.jms`.
 </dependency>
 ```
 
-**Artemis 2.57.x / Core** (đưa vào **project test Artemis riêng**, thay thế dependency provider Classic):
+**Artemis 2.57.x / Core** (place in a **separate Artemis test project**, replacing the Classic provider dependency):
 
 ```xml
 <dependency>
@@ -329,9 +329,9 @@ Giả sử JDK 17 và ứng dụng dùng `jakarta.jms`.
 </dependency>
 ```
 
-Nếu dùng Classic 5.x, `activemq-client` thông thường thuộc namespace `javax.jms`, và có artifact client Jakarta riêng ở các bản 5.18.1+/5.19.x. Đừng ghép `javax.jms` và `jakarta.jms` bằng cách ép kiểu. Các ví dụ phía dưới chỉ dùng hai dòng client **Jakarta** đã nêu.
+If using Classic 5.x, `activemq-client` normally belongs to the `javax.jms` namespace, with separate Jakarta client artifacts in 5.18.1+/5.19.x. Do not try to bridge `javax.jms` and `jakarta.jms` with casts. The examples below use only the two **Jakarta** client lines shown.
 
-### 7.2. Phần kiểm thử JMS dùng chung
+### 7.2. Shared JMS Probe Logic
 
 **`TransportProbe.java`:**
 
@@ -365,9 +365,9 @@ public final class TransportProbe {
 }
 ```
 
-Đoạn trên chỉ sử dụng `jakarta.jms.ConnectionFactory`, vì vậy có thể tái sử dụng giữa hai ứng dụng lab với **provider khác nhau**. Queue `lab.transport.probe` phải tồn tại hoặc broker cho phép auto-create; tài khoản phải có quyền gửi và nhận. Trong môi trường có nhiều test song song, dùng queue riêng mỗi lần chạy hoặc selector/correlation ID để không đọc message của test khác.
+This snippet depends only on `jakarta.jms.ConnectionFactory`, so it can be reused across two lab apps with **different providers**. Queue `lab.transport.probe` must exist or auto-create must be allowed, and the account must hold send and receive permissions. When running multiple concurrent tests, isolate queues per run or use selectors/correlation IDs so tests do not steal each other's messages.
 
-**Main class của ứng dụng Classic** (biên dịch cùng `activemq-client:6.4.0`):
+**Classic application main class** (compiled with `activemq-client:6.4.0`):
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -387,7 +387,7 @@ public class ProbeClassic {
 }
 ```
 
-**Main class của ứng dụng Artemis** (biên dịch cùng `artemis-jakarta-client:2.57.0`):
+**Artemis application main class** (compiled with `artemis-jakarta-client:2.57.0`):
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -411,85 +411,85 @@ public class ProbeArtemis {
 }
 ```
 
-Trong cả hai chương trình, chuỗi URI nhìn như nhau nhưng **provider phát protocol khác nhau**. Khi Artemis acceptor chỉ cho `CORE`, chương trình Artemis thành công và chương trình Classic dùng OpenWire bị từ chối ở tầng protocol. Khi thay `protocols=CORE,OPENWIRE` và cấu hình security tương thích, có thể thử cả hai provider trên Artemis; khi đó cần kiểm tra hành vi message ngoài phép thử cơ bản trước khi tuyên bố tương thích sản xuất.
+In both programs, the URI strings look identical yet the **providers emit different protocols**. When the Artemis acceptor only allows `CORE`, the Artemis program passes and the Classic OpenWire program is rejected at the protocol layer. When switching to `protocols=CORE,OPENWIRE` with compatible security settings, you can test both providers against Artemis; still, test real message behaviors beyond basic probes before claiming production compatibility.
 
-Chương trình chỉ kiểm thử **connection + send/receive + quyền cơ bản**. Nó không chứng minh transaction, XA, durable subscription, DLQ, failover, độ bền message hoặc hiệu năng. Những tính năng đó có test riêng theo mục tiêu hệ thống.
+This program only verifies **connection + basic send/receive + basic permissions**. It does not prove transactions, XA, durable subscriptions, DLQs, failover, message durability, or performance. Those features require dedicated tests aligned with system goals.
 
-### 7.3. Test theo ma trận
+### 7.3. Matrix Testing
 
-| Broker/config | Test client | Kết quả dự kiến |
+| Broker/Config | Test Client | Expected Outcome |
 |---|---|---|
-| Classic `tcp://127.0.0.1:61616` OpenWire | `ProbeClassic` | PASS khi user/queue hợp lệ |
-| Classic chỉ OpenWire | `ProbeArtemis` Core | FAIL: protocol không phù hợp |
-| Artemis `protocols=CORE` | `ProbeArtemis` | PASS khi user/queue hợp lệ |
-| Artemis `protocols=CORE` | `ProbeClassic` OpenWire | FAIL: protocol bị chặn |
-| Artemis `protocols=CORE,OPENWIRE` | Cả hai probe, chạy **tách biệt** | Có thể PASS cho mỗi provider; cần kiểm tra tương thích version |
-| Artemis `protocols=AMQP` | Artemis Core probe | FAIL: protocol bị chặn; muốn AMQP phải đổi provider |
+| Classic `tcp://127.0.0.1:61616` OpenWire | `ProbeClassic` | PASS with valid user/queue |
+| Classic OpenWire only | `ProbeArtemis` Core | FAIL: incompatible protocol |
+| Artemis `protocols=CORE` | `ProbeArtemis` | PASS with valid user/queue |
+| Artemis `protocols=CORE` | `ProbeClassic` OpenWire | FAIL: protocol blocked |
+| Artemis `protocols=CORE,OPENWIRE` | Both probes, run **separately** | Both can PASS per provider; verify version compatibility |
+| Artemis `protocols=AMQP` | Artemis Core probe | FAIL: protocol blocked; AMQP requires switching providers |
 
-Không chạy các test “FAIL theo chủ đích” trên môi trường sản xuất; dùng broker lab riêng và xem log phía server để phân biệt từ chối protocol với sai credentials.
+Do not run "intentional FAIL" tests in production; use a dedicated lab broker and inspect server logs to distinguish protocol rejection from invalid credentials.
 
-## 8. Từ “cổng mở” đến “kết nối JMS tốt”: thứ tự kiểm chứng
+## 8. From "Open Port" to "Healthy JMS Connection": Verification Order
 
-### 8.1. Kiểm tra listener và mạng
+### 8.1. Checking Listeners and Network
 
-Trên Linux chạy broker:
+On the Linux host running the broker:
 
 ```bash
-# Chỉ kiểm tra tiến trình đang LISTEN; không chứng minh JMS đã hoạt động.
+# Checks listening processes only; does not prove JMS works.
 ss -lnt | grep -E ':61616|:61617|:5672'
 
-# Kiểm tra TCP từ đúng nơi chạy client (nếu có nc).
+# Checks TCP reachability from where the client runs (if nc is installed).
 nc -vz broker.example.internal 61616
 ```
 
-Trên PowerShell/Windows:
+On Windows PowerShell:
 
 ```powershell
 Test-NetConnection broker.example.internal -Port 61616
 ```
 
-Nếu test báo không kết nối được, kiểm tra từng lớp: broker đã khởi động, listener bind đúng interface/port, container publish port nếu cần, DNS, firewall, network policy và route. Đừng sửa mật khẩu JMS khi TCP chưa thể bắt tay.
+If checks fail, inspect layer by layer: broker running, listener bound to right interface/port, container port published if needed, DNS, firewalls, network policies, and routing. Do not tweak JMS passwords before TCP can even handshake.
 
-### 8.2. Kiểm tra TLS nếu listener có mã hóa
+### 8.2. Checking TLS When Listeners Are Encrypted
 
 ```bash
-# Chỉ dùng khi cổng thực sự được cấu hình TLS.
+# Use only when the port is actually configured for TLS.
 openssl s_client -connect broker.example.internal:61617 \
   -servername broker.example.internal
 ```
 
-Đối chiếu certificate chain, ngày hết hạn, SAN/hostname và truststore của Java client. `openssl s_client` không tự chứng minh chương trình Java đã trust certificate hoặc được broker cấp quyền; vẫn phải chạy probe JMS qua URI TLS thích hợp.
+Verify the certificate chain, expiration dates, SAN/hostname, and Java client truststore. `openssl s_client` alone does not prove the Java app trusts the certificate or has broker permissions; you still must run the JMS probe over the proper TLS URI.
 
-### 8.3. Kiểm tra startup và trạng thái protocol
+### 8.3. Checking Startup and Protocol Status
 
-Tìm trong log Classic/Artemis:
+Look in Classic/Artemis logs for:
 
-- Listener nào **started** ở địa chỉ nào; có lỗi `BindException: Address already in use` hay không.
-- Acceptor Artemis có khởi động protocol manager mà bạn yêu cầu, có cảnh báo tham số không hợp lệ không.
-- Thông báo “bad magic”, “invalid wire format”, “protocol not recognized”, lỗi SSL handshake hoặc bị authentication từ chối.
-- Node Artemis có kết nối cluster/bridge tới connector đích chưa; chỉ thấy `<connector>` trong XML không bảo đảm link đã active.
+- Which listeners **started** on which addresses; any `BindException: Address already in use` errors.
+- Whether the Artemis acceptor loaded the requested protocol managers, or logged invalid parameter warnings.
+- Messages like "bad magic", "invalid wire format", "protocol not recognized", SSL handshake errors, or authentication rejections.
+- Whether an Artemis node connected its cluster/bridge to the target connector; seeing `<connector>` in XML does not guarantee an active link.
 
-Sau khi `nc`/`Test-NetConnection` thành công, chuyển sang Java probe để kiểm tra **wire protocol + xác thực + JMS**. Nếu fail, ghi cả log server và stack trace client cùng timestamp để tránh chẩn đoán bằng việc đoán port.
+Once `nc`/`Test-NetConnection` passes, run the Java probe to test **wire protocol + authentication + JMS**. On failure, capture both server logs and client stack traces with matching timestamps instead of guessing port numbers.
 
-## 9. Lỗi thực tế và cách xác định nguyên nhân
+## 9. Real-World Errors and Root Cause Isolation
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xác minh/sửa |
+| Symptom | Common Cause | How to Verify/Fix |
 |---|---|---|
-| `Connection refused` ngay lập tức | Không có listener ở host/port đích; bind vào loopback sai namespace | Xem `ss`, log startup, địa chỉ bind/published port |
-| Timeout khi connect | Firewall, route, DNS, pod/service endpoint, connection limit hoặc listener chưa ready | Kiểm tra từ vị trí client; đối chiếu `connectionsAllowed` và log |
-| TCP mở nhưng JMS connect lỗi ngay | Client nói Core vào OpenWire, OpenWire vào CORE-only acceptor, hoặc AMQP vào cổng khác | Ghi rõ client provider và `protocols`/transport URI |
-| SSL handshake failure | Client kết nối plaintext vào TLS port hoặc không trust server certificate | So URL scheme, `sslEnabled`, keystore/truststore, cert hostname |
-| Auth thành công nhưng gửi queue bị từ chối | User không có quyền send/consume trên address | Kiểm tra security/authorization, không mở rộng quyền tùy tiện |
-| `Address already in use` | Hai connector/acceptor đang bind cùng IP:port | Đối chiếu toàn bộ listener và cổng Docker |
-| Ứng dụng trong container connect `localhost` rồi fail | `localhost` là container ứng dụng, không phải broker | Dùng DNS service hoặc địa chỉ được expose |
-| Artemis cluster không lên dù có `<connectors>` | Connector chưa được tham chiếu, remote acceptor không nghe hoặc cluster credentials sai | Kiểm tra `cluster-connection`, `connector-ref`, DNS và cluster auth |
-| Artemis node khác connect tới `0.0.0.0` rồi fail | Dùng bind address làm địa chỉ advertised | Sửa connector thành DNS/IP mà remote node truy cập được |
-| Classic network bridge không forward message | Chỉ mở transportConnector hoặc networkConnector chưa có subscription phù hợp | Kiểm tra `networkConnectors`, bridge status, demand/filter/TTL |
-| Một port nhận nhiều protocol nhưng message mapping lạ | Khác JMS provider, AMQP mapping hoặc khác tính năng giữa broker | Kiểm thử header/body, selector, topic, transaction, redelivery |
+| Immediate `Connection refused` | No listener on target host/port; bound to loopback in wrong namespace | Check `ss`, startup logs, bind address / published ports |
+| Connect timeout | Firewall, routing, DNS, pod/service endpoint, connection limit, or listener not ready | Test from client location; check `connectionsAllowed` and logs |
+| TCP opens, but JMS connect fails immediately | Core client hitting OpenWire, OpenWire hitting CORE-only acceptor, or AMQP hitting wrong port | Check exact client provider and `protocols`/transport URI |
+| SSL handshake failure | Client sends plaintext to TLS port or does not trust server cert | Compare URL scheme, `sslEnabled`, keystore/truststore, cert hostname |
+| Auth succeeds, but sending to queue is denied | User lacks send/consume permissions on address | Check security/authorization without blindly loosening permissions |
+| `Address already in use` | Two connectors/acceptors binding the same IP:port | Review all listeners and Docker port mappings |
+| App inside container connects to `localhost` and fails | `localhost` refers to the app container, not the broker | Use Docker service DNS or exposed reachable address |
+| Artemis cluster does not form despite `<connectors>` | Connector unreferenced, remote acceptor not listening, or wrong cluster credentials | Inspect `cluster-connection`, `connector-ref`, DNS, and cluster auth |
+| Another Artemis node tries connecting to `0.0.0.0` and fails | Bind address used as advertised address | Change connector to a DNS/IP reachable from remote nodes |
+| Classic network bridge does not forward messages | Only `transportConnector` opened or `networkConnector` lacks matching demand/subscriptions | Inspect `networkConnectors`, bridge status, demand/filters/TTL |
+| Multi-protocol port behaves strangely on message properties | Different JMS provider, AMQP mapping, or cross-broker feature gap | Test headers/bodies, selectors, topics, transactions, redelivery |
 
-### Phân tích một ca “Classic client sang Artemis”
+### Analyzing a "Classic Client to Artemis" Case
 
-Giả sử:
+Suppose:
 
 ```text
 Client: org.apache.activemq.ActiveMQConnectionFactory
@@ -500,33 +500,33 @@ TCP test: PASS
 JMS test: FAIL
 ```
 
-Chẩn đoán: client Classic nói **OpenWire**, nhưng acceptor chỉ bật **Core**. Cách khắc phục phụ thuộc mục tiêu:
+Diagnosis: the Classic client speaks **OpenWire**, whereas the acceptor enables only **Core**. The fix depends on your goal:
 
-1. Giữ Classic client: cho phép `OPENWIRE` trên acceptor Artemis và chạy test tương thích client/provider.
-2. Chuyển sang Artemis Core: đổi **dependency/provider JMS** trong ứng dụng (không chỉ đổi URL) rồi kết nối acceptor bật `CORE`.
+1. Keep the Classic client: enable `OPENWIRE` on the Artemis acceptor and run client/provider compatibility tests.
+2. Migrate to Artemis Core: change the **JMS dependency/provider** in the application (not just the URL) and connect to the `CORE`-enabled acceptor.
 
-Đừng chữa lỗi bằng cách vô hiệu authentication hay dùng cổng management console `8161`. Cổng quản trị HTTP không phải JMS transport.
+Do not "fix" errors by disabling authentication or pointing JMS clients to management console port `8161`. The HTTP management port is not a JMS transport.
 
-## 10. Checklist cấu hình trước khi bàn giao
+## 10. Pre-Handoff Configuration Checklist
 
-| Câu hỏi | Classic | Artemis |
+| Question | Classic | Artemis |
 |---|---|---|
-| Thành phần nhận TCP có khai báo đúng? | `transportConnector` | `acceptor` |
-| Thành phần kết nối broker khác có khai báo đúng? | `networkConnector` / network bridge | `connector` được tham chiếu bởi cluster/bridge/HA |
-| Bind đúng interface và port? | `uri` của transportConnector | URL của acceptor |
-| URI client dùng địa chỉ có thể truy cập? | `tcp://dns:port`, `ssl://...`, failover nếu áp dụng | `tcp://dns:port` của Artemis client, TLS option nếu áp dụng |
-| Protocol có khớp provider? | OpenWire hoặc AUTO/AMQP/STOMP đã bật | `protocols=CORE,OPENWIRE,AMQP,...` rõ ràng |
-| TLS được cấu hình đủ? | SSL context, cert, client trust | `sslEnabled`, keystore/truststore, xác minh hostname |
-| Broker-to-broker chạy thật? | Bridge active và forward đúng message | Cluster/bridge active, connector-ref hợp lệ |
-| Đã test ở tầng nào? | Socket → protocol → JMS → nghiệp vụ | Socket → protocol → JMS → nghiệp vụ |
+| Is the TCP-receiving component declared properly? | `transportConnector` | `acceptor` |
+| Is the broker-to-broker outbound component declared properly? | `networkConnector` / network bridge | `connector` referenced by cluster/bridge/HA |
+| Bound to the right interface and port? | `uri` of transportConnector | URL of acceptor |
+| Does the client URI use a reachable address? | `tcp://dns:port`, `ssl://...`, failover if applicable | Artemis client `tcp://dns:port`, TLS options if applicable |
+| Does the protocol match the provider? | OpenWire or enabled AUTO/AMQP/STOMP | Explicit `protocols=CORE,OPENWIRE,AMQP,...` |
+| Is TLS fully configured? | SSL context, certs, client trust | `sslEnabled`, keystore/truststore, hostname verification |
+| Is broker-to-broker actually running? | Active bridge forwarding expected messages | Active cluster/bridge with valid `connector-ref` |
+| Which layers have been tested? | Socket → protocol → JMS → business | Socket → protocol → JMS → business |
 
-**Tiêu chí nghiệm thu thực hành:** tạo được một Classic transportConnector hoặc Artemis acceptor theo đúng URI; Java client đúng provider gửi/nhận một message lab; thử một trường hợp cố ý sai protocol để thấy nguyên nhân; kiểm tra connector outbound Artemis chỉ có hiệu lực khi được tham chiếu; ghi lại bind address, endpoint mà client truy cập, wire protocol, TLS và log có dấu thời gian. Không đánh dấu PASS chỉ vì `telnet` hoặc `nc` mở được socket.
+**Lab acceptance criteria:** create a Classic `transportConnector` or Artemis `acceptor` with the proper URI; have a matching Java client provider send/receive a lab message; run one intentional protocol-mismatch test to observe the failure cause; verify an outbound Artemis `connector` only takes effect when referenced; record bind address, client-reachable endpoint, wire protocol, TLS config, and timestamped logs. Never mark PASS merely because `telnet` or `nc` opened a socket.
 
-## Tài liệu chính thức đối chiếu
+## Official Reference Documentation
 
-1. [ActiveMQ Classic — Configuring Transports](https://activemq.apache.org/components/classic/documentation/configuring-transports): `transportConnector`, URI TCP/NIO/SSL và server-side options.
-2. [ActiveMQ Classic — AUTO Transport](https://activemq.apache.org/components/classic/documentation/auto): cơ chế tự phát hiện OpenWire, STOMP, AMQP, MQTT.
-3. [ActiveMQ Classic — Networks of Brokers](https://activemq.apache.org/components/classic/documentation/networks-of-brokers): `networkConnector`, `static:`, bridge và outbound routing.
-4. [Apache Artemis — Configuring the Transport](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): `acceptors`, `connectors`, Netty TCP, TLS và các tham số.
-5. [Apache Artemis — Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): multi-protocol acceptor và các tên protocol `CORE`/`OPENWIRE`/`AMQP`/`STOMP`/`MQTT`.
-6. [Apache Artemis — Clusters](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): `connector-ref`, `static-connectors`, cluster connection và topology.
+1. [ActiveMQ Classic — Configuring Transports](https://activemq.apache.org/components/classic/documentation/configuring-transports): `transportConnector`, TCP/NIO/SSL URIs, and server-side options.
+2. [ActiveMQ Classic — AUTO Transport](https://activemq.apache.org/components/classic/documentation/auto): automatic detection for OpenWire, STOMP, AMQP, and MQTT.
+3. [ActiveMQ Classic — Networks of Brokers](https://activemq.apache.org/components/classic/documentation/networks-of-brokers): `networkConnector`, `static:`, bridges, and outbound routing.
+4. [Apache Artemis — Configuring the Transport](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): `acceptors`, `connectors`, Netty TCP, TLS, and parameters.
+5. [Apache Artemis — Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): multi-protocol acceptors and protocol names `CORE`/`OPENWIRE`/`AMQP`/`STOMP`/`MQTT`.
+6. [Apache Artemis — Clusters](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): `connector-ref`, `static-connectors`, cluster connections, and topology.

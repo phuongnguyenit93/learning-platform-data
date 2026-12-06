@@ -1,20 +1,20 @@
-# Định danh sự kiện, khóa phân vùng và vị trí đọc
+# Event Identity, Partition Keys, and Read Position
 
-Trong **DATA_PROCESSING**, một pipeline không chỉ xử lý các dòng dữ liệu mà còn phải hiểu **sự kiện nào đang được xử lý**, **sự kiện được đưa tới phân vùng nào** và **consumer đã xử lý an toàn tới vị trí nào**. Ba thông tin này thường đi cùng nhau trong một bản ghi từ event stream, nhưng chúng giải quyết ba bài toán khác nhau và **không được thay thế cho nhau**.
+In **DATA_PROCESSING**, a pipeline does not just process data records; it must also know **which event is being processed**, **which partition the event is routed to**, and **how far the consumer has safely processed**. These three pieces of information often travel together in a record from an event stream, yet they solve three distinct problems and **must never be used interchangeably**.
 
-Ví dụ, một giao dịch thanh toán có thể được gửi lại sau lỗi mạng. Lần gửi lại vẫn đại diện cho **cùng một sự kiện nghiệp vụ** nhưng có thể chiếm **một vị trí log mới**. Hai sự kiện cập nhật khác nhau của cùng đơn hàng phải được coi là **hai sự kiện riêng** nhưng thường cần đi cùng phân vùng để giữ thứ tự xử lý theo đơn. Khi consumer ghi kết quả xuống database rồi gặp lỗi trước checkpoint, sự kiện có thể được đọc lại; việc nhận diện đúng sự kiện giúp ngăn double count, còn vị trí đọc giúp biết phải tiếp tục lấy dữ liệu từ đâu.
+For example, a payment transaction might be redelivered after a network failure. The retry still represents **the same business event**, even though it may occupy **a new log position**. Two different update events for the same order must be treated as **two separate events**, yet usually need to go to the same partition to preserve per-order processing order. When a consumer writes results to a database and crashes before checkpointing, the event may be re-read; proper event identification prevents double-counting, while read position indicates where to resume fetching data.
 
-Bài trong chương **Luồng sự kiện** này tập trung vào ba trụ cột:
+This lesson in the **Event Streams** chapter focuses on three pillars:
 
-1. **Định danh sự kiện** (*event identity*): xác định một sự kiện có phải bản phát lại của sự kiện đã biết hay không.
-2. **Khóa phân vùng** (*partition key*): quyết định tuyến dữ liệu, phạm vi thứ tự cục bộ và nơi đặt trạng thái xử lý theo khóa.
-3. **Vị trí đọc** (*read position/offset/cursor*): xác định tiến độ đọc, phục hồi và cơ chế checkpoint của consumer.
+1. **Event identity:** determining whether an event is a replay of an already-known event.
+2. **Partition key:** governing data routing, local ordering scope, and where keyed processing state resides.
+3. **Read position (offset/cursor):** tracking read progress, recovery, and consumer checkpointing.
 
-Các quy tắc này liên hệ trực tiếp tới chuẩn hóa, lọc, biến đổi, dedup, gom nhóm, join và tổng hợp bằng **Java Collections và Stream API**; đồng thời quyết định tính đúng của batch, streaming, micro-batch và hệ xử lý phân tán khi có trạng thái, cửa sổ thời gian, backpressure, lỗi và retry.
+These rules connect directly to normalization, filtering, transformation, deduplication, grouping, joins, and aggregation with **Java Collections and Stream API**; they also determine the correctness of batch, streaming, micro-batch, and distributed systems under state, time windows, backpressure, failures, and retries.
 
-## 1. Một bản ghi luồng sự kiện thường chứa những gì?
+## 1. What Does an Event Stream Record Usually Contain?
 
-Một ví dụ về **message envelope** (lớp thông tin bao quanh payload):
+An example of a **message envelope** (the metadata layer wrapping a payload):
 
 ~~~json
 {
@@ -39,107 +39,107 @@ Một ví dụ về **message envelope** (lớp thông tin bao quanh payload):
 }
 ~~~
 
-Đây là **mẫu mô tả**; cách đặt tên field và cách broker biểu diễn metadata phụ thuộc sản phẩm/protocol cụ thể. Phân biệt:
+This is an **illustrative format**; exact field names and how a broker represents metadata depend on the specific product/protocol. Distinguish:
 
-| Thông tin | Vai trò | Có phải định danh cùng một thứ không? |
+| Information | Role | Do they identify the same thing? |
 |---|---|---|
-| `eventId` | ID logic của **một sự kiện** | Không phải offset |
-| `source` hoặc namespace | Xác định miền duy nhất của `eventId` | Có thể cần ghép vào event key |
-| `orderId` | ID **thực thể nghiệp vụ** được sự kiện đề cập | Một order có nhiều event |
-| `tenantId` | Không gian định danh/quyền truy cập | Thường là thành phần của khóa |
-| `key` | Khóa để routing/partition, đôi khi dùng cho compacted state | Không mặc nhiên bằng eventId |
-| `topic,partition,offset` | Vị trí message trong một log partition cụ thể | Không phải ID nghiệp vụ |
-| `occurredAt` | Thời điểm sự kiện phát sinh theo nguồn | Không phải offset hay commit position |
-| `schemaVersion` | Cách diễn giải payload | Không phải định danh event |
-| `correlationId` hoặc trace ID | Liên kết các bước trong một luồng xử lý | Không luôn xác định duy nhất một event |
+| `eventId` | Logical ID of **a single event** | Not an offset |
+| `source` or namespace | Defines the uniqueness domain of `eventId` | May need to be combined into the event key |
+| `orderId` | ID of the **business entity** referenced by the event | One order has many events |
+| `tenantId` | Identity/access isolation scope | Usually part of keys |
+| `key` | Key for routing/partitioning, sometimes used for compacted state | Not inherently equal to eventId |
+| `topic,partition,offset` | Position of a message in a specific log partition | Not a business ID |
+| `occurredAt` | Timestamp when the event occurred at the source | Not an offset or commit position |
+| `schemaVersion` | How to interpret the payload | Not event identity |
+| `correlationId` or trace ID | Links steps across a processing flow | Does not uniquely identify a single event |
 
-Có thể có ba bản ghi cùng `orderId` nhưng khác `eventId` và `eventType`: tạo đơn, thanh toán, hoàn tiền. Tất cả đều hợp lệ. Ngược lại, có thể có hai message ở offset khác nhau cùng `eventId` vì retry; khi đó nghiệp vụ thường chỉ muốn **một lần áp dụng** sự kiện.
+There can be three records with the same `orderId` yet different `eventId` and `eventType`: order created, paid, refunded. All are valid. Conversely, two messages at different offsets can share the same `eventId` due to retries; in that case, business logic typically wants **a single application** of the event.
 
-**Đầu tiên hãy tách dữ liệu nghiệp vụ khỏi metadata vận chuyển.** Cùng một event có thể được sao chép sang topic khác, được replay vào môi trường thử nghiệm hoặc được ghi lại bởi một pipeline mới. Offset/partition của bản sao thay đổi, nhưng ý nghĩa định danh sự kiện không nên đổi chỉ vì chuyển môi trường.
+**First, separate business data from transport metadata.** The same event can be copied to another topic, replayed into a staging environment, or re-ingested by a new pipeline. The copy's offset/partition changes, but its event identity should not change merely from moving environments.
 
-## 2. Ba câu hỏi khác nhau cần ba loại định danh
+## 2. Three Different Questions Need Three Types of Identifiers
 
-Một hệ thống xử lý đơn hàng có thể nhận:
+An order processing system might receive:
 
-| Message | eventId | orderId | partition key | Vị trí log |
+| Message | eventId | orderId | partition key | Log position |
 |---|---|---|---|---|
-| Tạo đơn | E-100 | O-10 | `tenant-a|O-10` | `topic/P0/50` |
-| Thanh toán | E-101 | O-10 | `tenant-a|O-10` | `topic/P0/51` |
-| Phát lại thanh toán | E-101 | O-10 | `tenant-a|O-10` | `topic/P0/55` |
-| Tạo đơn khác | E-102 | O-11 | `tenant-a|O-11` | `topic/P1/20` |
+| Order created | E-100 | O-10 | `tenant-a|O-10` | `topic/P0/50` |
+| Order paid | E-101 | O-10 | `tenant-a|O-10` | `topic/P0/51` |
+| Payment replay | E-101 | O-10 | `tenant-a|O-10` | `topic/P0/55` |
+| Another order created | E-102 | O-11 | `tenant-a|O-11` | `topic/P1/20` |
 
-Giả định cả hai message cùng `E-101` chứa **cùng một sự kiện và cùng nội dung nghiệp vụ**.
+Assume both `E-101` messages contain **the same event and business content**.
 
-- `E-100` và `E-101` **không trùng sự kiện** dù cùng `orderId`.
-- Hai message `E-101` có thể là **phát lại** dù khác offset `51` và `55`.
-- `O-10` dùng làm partition key để các sự kiện cùng đơn **có khả năng được routing về cùng partition** theo chính sách phân vùng đang có hiệu lực.
-- `P0/51` và `P1/20` không so sánh được như hai vị trí trên **một** dòng thời gian toàn cục.
+- `E-100` and `E-101` are **not duplicate events** despite sharing `orderId`.
+- The two `E-101` messages may be a **replay** despite differing offsets `51` and `55`.
+- `O-10` serves as a partition key so events for the same order **are likely routed to the same partition** under the active partitioning policy.
+- `P0/51` and `P1/20` cannot be compared as two points on **one** global timeline.
 
-### Bảng lựa chọn theo nhu cầu
+### Selection Table by Need
 
-| Bài toán | Khóa/phạm vi phù hợp | Sai lầm dễ gặp |
+| Problem | Suitable Key/Scope | Common Mistake |
 |---|---|---|
-| Chống xử lý lại cùng một event | `(source,eventId)` hoặc ID toàn cục theo hợp đồng | Dùng offset làm event ID |
-| Gom lịch sử nhiều event của một đơn | `(tenantId,orderId)` | Khử trùng lặp mọi event theo orderId |
-| Join thanh toán với đơn | Khóa nghiệp vụ `(tenantId,orderId)` và điều kiện thời gian/phiên bản | Join theo ID message/offset |
-| Bảo toàn thứ tự trong một thực thể | Partition key theo thực thể/tenant được định nghĩa | Partition theo eventId ngẫu nhiên |
-| Khôi phục consumer | Topic/partition và next offset/checkpoint | Chỉ lưu last eventId |
-| Tổng hợp theo event time | `occurredAt`, window và group key | Sử dụng offset như timestamp |
-| Truy vết yêu cầu xuyên service | `correlationId/traceId` | Dùng trace ID để suy rằng chỉ có một event |
+| Prevent reprocessing the same event | `(source,eventId)` or global ID per contract | Using offset as event ID |
+| Collect history of multiple events of an order | `(tenantId,orderId)` | Deduplicating all events by orderId |
+| Join payments with orders | Business key `(tenantId,orderId)` plus time/version criteria | Joining by message ID/offset |
+| Preserve order within an entity | Partition key by defined entity/tenant | Partitioning by random eventId |
+| Consumer recovery | Topic/partition and next offset/checkpoint | Storing only last eventId |
+| Aggregate by event time | `occurredAt`, window, and group key | Using offset as a timestamp |
+| Trace requests across services | `correlationId/traceId` | Assuming trace ID implies only one event |
 
-## 3. Event ID: những tính chất tối thiểu
+## 3. Event ID: Minimum Properties
 
-Một `eventId` tốt phải có **hợp đồng nhận diện sự kiện**:
+A good `eventId` must satisfy an **event identity contract**:
 
-1. **Ổn định khi retry:** cùng một sự kiện gửi lại phải giữ ID đã cấp; không tạo UUID mới sau mỗi lần publish.
-2. **Duy nhất trong namespace:** nếu chỉ duy nhất trong từng producer/source, khóa dedup phải bao gồm source; nếu toàn cục duy nhất, phải có bảo đảm từ hệ thống.
-3. **Bất biến theo sự kiện:** khi payload được phát lại, ID không đổi. Một bản cập nhật nghiệp vụ mới phải có ID mới hoặc một giao thức revision rõ ràng.
-4. **Có thể được chuyển xuyên hệ thống:** sink, audit và downstream có thể ghi lại ID để đối chiếu.
-5. **Không phụ thuộc offset:** retry hoặc chuyển topic không làm đổi định danh logic.
-6. **Được validate:** ID thiếu, rỗng hoặc sai kiểu không được âm thầm coi là một khóa null chung.
+1. **Stable across retries:** redelivering the same event must keep its assigned ID; do not generate a new UUID on every publish attempt.
+2. **Unique within namespace:** if unique only per producer/source, the dedup key must include source; if globally unique, the system must guarantee it.
+3. **Immutable per event:** when a payload is replayed, the ID does not change. A new business update must have a new ID or an explicit revision protocol.
+4. **Portable across systems:** sinks, audits, and downstream consumers can record the ID for reconciliation.
+5. **Independent of offsets:** retries or topic migrations do not alter logical identity.
+6. **Validated:** missing, blank, or malformed IDs must never silently collapse into one shared null key.
 
-### UUID, ULID, sequence và ID từ nguồn
+### UUID, ULID, Sequences, and Source-Assigned IDs
 
-Một UUID là lựa chọn thường gặp, nhưng **định dạng ID tự nó không tạo bảo đảm exactly-once**. Nếu mỗi lần retry sinh một UUID khác, không thể nhận diện cùng event bằng ID. Một sequence tăng dần **trong một producer** chưa chắc duy nhất khi nhiều producer cùng phát hoặc khi service khởi tạo lại.
+A UUID is a common choice, yet **ID format alone does not create an exactly-once guarantee**. If each retry mints a new UUID, you cannot recognize the same event by ID. A monotonic sequence **within one producer** is not guaranteed unique across multiple producers or service restarts.
 
-Một ID kiểu ULID có thể có đặc điểm thuận tiện cho lưu trữ/sắp xếp trong một số hệ thống, nhưng không nên tự suy ra **thứ tự commit toàn cục** chỉ từ biểu diễn ID. Nếu sự kiện cần thứ tự nghiệp vụ, nên có field `entityVersion` hoặc sequence do nguồn bảo đảm với phạm vi xác định.
+A ULID-style ID may have convenient storage/sorting traits in some systems, yet you should not infer **global commit order** solely from the ID representation. If business logic requires entity ordering, provide an `entityVersion` field or a source-guaranteed sequence with a defined scope.
 
-### Dữ liệu không có event ID
+### Data Without an Event ID
 
-Có thể cân nhắc:
+Options to consider:
 
-- Yêu cầu producer bổ sung event ID ở nguồn; đây thường là cách rõ nhất.
-- Xác định khóa nghiệp vụ đủ mạnh, chẳng hạn `(source,transactionId,operationVersion)`.
-- Tạo ID **một lần** tại điểm nhập được ghi bền vững trước khi retry, rồi giữ ID đó cho các bước downstream.
-- Dùng fingerprint payload chỉ trong phạm vi được đánh giá kỹ: **hai giao dịch độc lập có thể có nội dung giống hệt nhau**, và hash có xác suất va chạm.
+- Ask the producer to add an event ID at the source; this is usually clearest.
+- Identify a sufficiently strong business key, e.g., `(source,transactionId,operationVersion)`.
+- Generate an ID **once** at a durably persisted entry point before retries, and propagate it downstream.
+- Use payload fingerprinting only after careful evaluation: **two independent transactions can have identical contents**, and hashes carry collision risk.
 
-Nếu ID không thể kiểm chứng, không được âm thầm nói đã chống trùng tuyệt đối. Với dữ liệu tài chính, bản ghi thiếu định danh thường phải đi vào nhánh lỗi/quarantine hoặc quy trình cấp ID có đối soát.
+If identity cannot be verified, never silently claim absolute deduplication. For financial data, unidentifiable records usually go to an error/quarantine branch or an audited ID-assignment workflow.
 
-## 4. Event ID, entity ID, correlation ID và idempotency key
+## 4. Event ID, Entity ID, Correlation ID, and Idempotency Key
 
-Một luồng thanh toán có thể có:
+A payment flow might involve:
 
 ~~~text
-requestId       = R-900  (một yêu cầu HTTP)
-correlationId   = C-800  (một luồng xử lý qua nhiều dịch vụ)
-orderId         = O-10   (thực thể đơn hàng)
-paymentId       = P-10   (thực thể thanh toán)
-eventId         = E-101  (sự kiện PaymentCompleted)
-idempotencyKey  = K-700  (nhận diện yêu cầu thao tác tránh làm hai lần)
+requestId       = R-900  (an HTTP request)
+correlationId   = C-800  (a processing flow spanning multiple services)
+orderId         = O-10   (order entity)
+paymentId       = P-10   (payment entity)
+eventId         = E-101  (PaymentCompleted event)
+idempotencyKey  = K-700  (identifies an operation request to prevent double execution)
 ~~~
 
-Những giá trị trên có thể liên quan nhưng **không nên mặc định giống nhau**.
+These values may be related, yet **should not be assumed identical**.
 
-- Một `correlationId` có thể được giữ xuyên hàng chục event.
-- Một `orderId` có thể có nhiều phiên bản trạng thái và nhiều event.
-- Một `idempotencyKey` có thể dùng để bảo vệ **lệnh tạo thanh toán** trước khi sự kiện được phát ra; nếu lệnh được gửi lại, producer có thể trả cùng kết quả.
-- Một `eventId` xác định **một sự kiện phát ra**. Nếu nghiệp vụ có một event đính chính hoặc đảo giao dịch, nó thường phải là **event mới** với ID riêng và liên kết tới sự kiện được sửa.
+- One `correlationId` can span dozens of events.
+- One `orderId` can have many state versions and many events.
+- An `idempotencyKey` can protect a **create-payment command** before an event is emitted; if retried, the producer can return the same result.
+- An `eventId` identifies **one emitted event**. If business logic issues a correction or reversal, it typically should be a **new event** with its own ID referencing the corrected event.
 
-Ví dụ `PaymentCompleted` và `PaymentRefunded` cùng `paymentId` không phải hai bản sao. Nếu dùng paymentId làm khóa dedup event một cách sai, sự kiện hoàn tiền bị loại và số liệu dòng tiền bị sai.
+For example, `PaymentCompleted` and `PaymentRefunded` sharing `paymentId` are not duplicates. Misusing `paymentId` as an event dedup key drops the refund event and corrupts cashflow metrics.
 
-## 5. Partition key quyết định tuyến dữ liệu, không quyết định event identity
+## 5. Partition Key Governs Routing, Not Event Identity
 
-Một event broker phân phối các bản ghi theo các partition để có thể đọc/ghi song song. Với topic gồm nhiều partition, producer có thể sử dụng **key** để chọn partition:
+An event broker distributes records across partitions for parallel reads/writes. For a multi-partition topic, producers can use a **key** to choose a partition:
 
 ~~~text
 Event E-100  key=O-10  ──┐
@@ -149,52 +149,52 @@ Event E-103  key=O-12  ─────> Partition 2
 Event E-104  key=O-10  ──┘    Partition 0
 ~~~
 
-Đây là sơ đồ minh họa; thuật toán và số partition thực tế tùy broker, producer và topic. Thông thường key được biến đổi thành bytes rồi đưa qua partitioner, có thể dùng một hàm hash và tổng số partition để chọn nơi ghi.
+This is an illustrative diagram; actual algorithms and partition counts depend on the broker, producer, and topic. Typically, keys are serialized to bytes and passed through a partitioner, which may apply a hash function modulo partition count to pick the target partition.
 
-### Khóa được lựa chọn theo phép toán downstream
+### Choosing Keys by Downstream Operation
 
-| Mục tiêu | Partition key tham khảo | Điều phải cân nhắc |
+| Goal | Reference Partition Key | Considerations |
 |---|---|---|
-| Dựng trạng thái đơn | `(tenantId,orderId)` | Các event cùng đơn cần ordering/state |
-| Tổng hợp thanh toán theo khách | `(tenantId,customerId)` | Hot customer, key skew |
-| Tính trạng thái thiết bị | `(fleetId,deviceId)` | Clock/event time, thiết bị offline |
-| Sessionization | `(tenantId,userId)` hoặc session key theo contract | Dữ liệu cần gom đúng phạm vi phiên |
-| Chống duplicate event | Event key phù hợp hoặc state store dùng event ID | Partition theo orderId chưa đảm bảo tất cả bản sao cross-partition |
-| Làm giàu bằng customer | `customerId` ở stage join | Có thể cần repartition từ orderId sang customerId |
-| Phân tích theo vùng | `region` trong stage tổng hợp | Hot region và số nhóm ít |
+| Build order state | `(tenantId,orderId)` | Same-order events need ordering/state |
+| Aggregate payments per customer | `(tenantId,customerId)` | Hot customers, key skew |
+| Compute device state | `(fleetId,deviceId)` | Clock/event time, offline devices |
+| Sessionization | `(tenantId,userId)` or contract session key | Data must gather in proper session scope |
+| Event deduplication | Proper event key or store keyed by event ID | Partitioning by orderId doesn't guarantee cross-partition copies meet |
+| Enrich with customer | `customerId` at the join stage | May require repartitioning from orderId to customerId |
+| Regional analytics | `region` at the aggregation stage | Hot regions and low cardinality |
 
-Một pipeline có thể **repartition** giữa các stage: đầu tiên key theo `orderId` để xử lý đúng state của đơn, sau đó key theo `region` để tổng hợp doanh thu. Nhưng mỗi lần repartition có thể tạo **shuffle qua mạng**, thay đổi ranh giới thứ tự và phát sinh state/checkpoint mới.
+A pipeline may **repartition** between stages: first keying by `orderId` to manage order state correctly, then keying by `region` to aggregate revenue. However, every repartition can incur a **network shuffle**, shift ordering boundaries, and introduce new state/checkpoints.
 
-**Không tồn tại một partition key duy nhất tối ưu cho tất cả bước.**
+**There is no single partition key optimal for every stage.**
 
-## 6. Khóa phân vùng thiếu, sai và không ổn định
+## 6. Missing, Malformed, and Unstable Partition Keys
 
-Các tình huống cần quyết định rõ:
+Cases requiring explicit decisions:
 
-| Vấn đề | Hậu quả | Xử lý tham khảo |
+| Problem | Consequence | Reference Handling |
 |---|---|---|
-| `orderId=null` | Không xác định phạm vi ordering/state | Validate/quarantine, không tự cho vào một hot key chung |
-| Cùng key nhưng khác chữ hoa/dấu cách | Có thể phân vào partition khác | Chuẩn hóa theo schema rõ trước serialization |
-| Khác cách biểu diễn composite key | `tenant|order` có thể va chạm nếu không escape | Dùng định dạng canonical có phân biệt thành phần |
-| Producer dùng hai partitioner khác nhau | Cùng key có thể vào hai partition | Quản lý version/serializer/partitioner |
-| Tăng số partition | Hàm `hash(key) mod P` có thể cho kết quả khác | Kế hoạch rekey/repartition và thứ tự |
-| Key thay đổi trong vòng đời entity | Sự kiện cùng entity đi nơi khác | ID routing bất biến hoặc cơ chế chuyển state |
-| Key quá thô | Một partition nhận phần lớn lưu lượng | Chọn đúng grain, xử lý hot key |
-| Key quá mịn | Các sự kiện cần ordering bị tách | Repartition theo entity hoặc thiết kế state khác |
+| `orderId=null` | Undefined ordering/state scope | Validate/quarantine; never route all into one hot key |
+| Same key differing in case/whitespace | May land in different partitions | Normalize per explicit schema before serialization |
+| Different composite key encodings | `tenant|order` can collide if unescaped | Use canonical format separating components |
+| Producers use two different partitioners | Same key can land in two partitions | Govern version/serializer/partitioner |
+| Increasing partition count | `hash(key) mod P` may map differently | Plan rekey/repartition and ordering migration |
+| Key changes during entity lifecycle | Same entity's events go elsewhere | Immutable routing ID or state transfer mechanism |
+| Key too coarse | One partition receives most traffic | Pick appropriate grain, handle hot keys |
+| Key too fine | Events needing ordering get split | Repartition by entity or redesign state |
 
-### Composite key phải được mã hóa không mơ hồ
+### Composite Keys Must Be Encoded Unambiguously
 
-`tenantId="a|b", orderId="c"` và `tenantId="a", orderId="b|c"` đều tạo chuỗi `a|b|c` nếu chỉ nối bằng `"|"`. Nếu dùng kết quả đó để partition, join hoặc dedup, các thực thể khác nhau có thể bị coi là một khóa.
+`tenantId="a|b", orderId="c"` and `tenantId="a", orderId="b|c"` both produce `"a|b|c"` under naive concatenation with `"|"`. If used for partitioning, joining, or deduplication, distinct entities can collide into one key.
 
-Cách an toàn là mã hóa có schema rõ: tuple có type/length, serializer canonical ổn định, hoặc chuỗi phân tách có escaping và version. Trong Java, `record OrderKey(String tenantId, String orderId)` giúp logic ứng dụng giữ cấu trúc; còn **bytes gửi tới broker** vẫn phải được định nghĩa độc lập.
+The safe approach is schema-driven encoding: typed/length-prefixed tuples, stable canonical serializers, or escaped, versioned delimiters. In Java, `record OrderKey(String tenantId, String orderId)` preserves structure in application logic, yet **the bytes sent to the broker** must still be defined independently.
 
-### Lưu ý bảo mật và multi-tenant
+### Security and Multi-Tenant Notes
 
-Nếu ID chỉ duy nhất **trong từng tenant**, mọi khóa dùng cho dedup/join/state cần bao gồm tenant đúng hợp đồng. Không để sự kiện của tenant A làm thay đổi state của tenant B chỉ vì có cùng `orderId`. Partition chung không tự bảo đảm phân cách truy cập; vẫn cần validation, authorization và isolation ở tầng dữ liệu.
+If IDs are unique only **within each tenant**, every key for dedup, joins, and state must include the tenant per contract. Never let tenant A's events mutate tenant B's state merely because they share an `orderId`. Shared partitions do not enforce access isolation automatically; data-layer validation, authorization, and isolation are still required.
 
-## 7. Thứ tự được bảo đảm trong phạm vi nào?
+## 7. Within What Scope Is Ordering Guaranteed?
 
-Nhiều hệ log có thứ tự rõ trong **từng partition**, không có một thứ tự tuyệt đối cho cả topic gồm nhiều partition.
+Many log systems provide clear ordering **within each partition**, without an absolute order across a multi-partition topic.
 
 ~~~text
 Partition 0: (offset=50, E-100) → (51, E-101) → (52, E-104)
@@ -202,33 +202,33 @@ Partition 1: (offset=20, E-102) → (21, E-105)
 Partition 2: (offset=70, E-103)
 ~~~
 
-Ta có thể nói `P0/50` đứng trước `P0/51` **theo vị trí log trong P0**. Không thể nói `P0/51` đứng trước hay sau `P1/20` bằng cách so số 51 và 20.
+We can state `P0/50` precedes `P0/51` **by log position in P0**. We cannot state whether `P0/51` precedes or follows `P1/20` by comparing 51 and 20.
 
-Các lớp thứ tự cần phân biệt:
+Layers of ordering to distinguish:
 
-1. **Thứ tự phát sinh nghiệp vụ:** event nào xảy ra trước theo quy tắc nguồn?
-2. **Thứ tự producer ghi vào broker:** event nào được broker chấp nhận/append trước theo từng partition?
-3. **Thứ tự consumer xử lý:** event nào được worker hoàn tất tính toán trước?
-4. **Thứ tự sink commit:** kết quả nào trở nên nhìn thấy trước ở database/warehouse?
+1. **Business occurrence order:** which event happened first per source rules?
+2. **Producer append order in broker:** which event did the broker append first per partition?
+3. **Consumer processing order:** which event did workers finish computing first?
+4. **Sink commit order:** which result became visible first in the database/warehouse?
 
-Bốn thứ tự có thể khác nhau. Event phát sinh lúc 10:00 có thể được publish lúc 10:07 do nguồn offline; event lúc 10:04 có thể đã được xử lý trước đó. Nếu nghiệp vụ cần **trạng thái thực thể theo version**, offset không thay thế `entityVersion` khi dữ liệu từ nhiều producer có thể đến không đúng trình tự nghiệp vụ.
+All four orders can differ. An event from 10:00 might be published at 10:07 due to an offline source; an event from 10:04 may already have been processed. When business logic requires **versioned entity state**, offsets do not replace `entityVersion` if multiple producers can emit out of business order.
 
-### Cùng key có luôn giữ cùng partition?
+### Does the Same Key Always Keep the Same Partition?
 
-Trong một cấu hình partitioning ổn định và producer tuân thủ quy tắc đó, các message dùng cùng key thường được routing về cùng partition. Nhưng cần xem xét:
+With a stable partitioning configuration and compliant producers, messages sharing a key are normally routed to the same partition. Still, watch out for:
 
-- số partition đã thay đổi;
-- producer đang dùng partitioner/serializer khác nhau;
-- một số message không có key;
-- producer cố tình chỉ định partition cụ thể;
-- sự kiện đi qua topic khác và được repartition;
-- thứ tự gửi từ nhiều producer khác nhau không được điều phối bằng một sequence nghiệp vụ.
+- partition count changes;
+- producers using different partitioners/serializers;
+- some messages lacking keys;
+- producers explicitly overriding partitions;
+- events traversing another topic and getting repartitioned;
+- uncoordinated multi-producer sends lacking a business sequence.
 
-Do đó, điều kiện “cùng key” **không tự bảo đảm thứ tự nghiệp vụ toàn phần xuyên thời gian, xuyên cấu hình hoặc xuyên topic**.
+Thus, "same key" **does not automatically guarantee total business ordering across time, config changes, or topics**.
 
-## 8. Java 17: một partitioner đơn giản để thấy tính chất và giới hạn
+## 8. Java 17: A Simple Partitioner to Show Properties and Limits
 
-Mẫu Java dưới đây chỉ minh họa việc ánh xạ một khóa thành số partition. Nó **không phải thuật toán partition mặc định của Kafka hoặc broker cụ thể**.
+The Java sample below only illustrates mapping a key to a partition number. It is **not the default partition algorithm of Kafka or any specific broker**.
 
 ~~~java
 import java.util.List;
@@ -251,7 +251,7 @@ public final class PartitionKeyDemo {
         if (partitionCount <= 0) {
             throw new IllegalArgumentException("Invalid partition count");
         }
-        // Hash đơn giản, chỉ phù hợp minh họa trong Java.
+        // Simple hash, suitable only for illustration in Java.
         return Math.floorMod(key.hashCode(), partitionCount);
     }
 
@@ -267,7 +267,7 @@ public final class PartitionKeyDemo {
                     key + " -> P" + choosePartition(key, 3));
         }
 
-        // Cùng key, cùng partitionCount, cùng implementation:
+        // Same key, same partitionCount, same implementation:
         System.out.println(
                 choosePartition(keys.get(0), 3)
                 == choosePartition(keys.get(1), 3)); // true
@@ -275,27 +275,27 @@ public final class PartitionKeyDemo {
 }
 ~~~
 
-Điểm cần hiểu:
+Points to understand:
 
-- `Math.floorMod` xử lý giá trị hash âm để trả số partition trong `[0,P)`.
-- `OrderKey` là record bất biến với `equals/hashCode` theo thành phần.
-- Khi đổi `partitionCount=3` sang `4`, cùng key **có thể** được ánh xạ đến partition khác.
-- `hashCode` của record/kiểu dữ liệu Java **không phải một wire protocol/partitioner chuẩn liên ngôn ngữ**. Production phải dùng chính sách hash, serialization và partitioner được xác định bởi broker/producer.
-- Hash không đảm bảo phân bố đều với mọi workload; một vài key nóng vẫn có thể chiếm phần lớn traffic.
+- `Math.floorMod` handles negative hash values to yield a partition index in `[0,P)`.
+- `OrderKey` is an immutable record with component-based `equals/hashCode`.
+- Changing `partitionCount=3` to `4` **may** map the same key to a different partition.
+- Java's `hashCode` on records/types is **not a cross-language standard wire protocol/partitioner**. Production must use the hash, serialization, and partitioner defined by the broker/producer.
+- Hashing does not guarantee uniform distribution for every workload; a few hot keys can still dominate traffic.
 
-Nếu một hệ thống có state theo `orderId`, thay số partition không chỉ là thao tác tăng throughput; phải đánh giá cách **di chuyển/khôi phục trạng thái**, replay và giữ ordering.
+If a system maintains state by `orderId`, changing partition counts is not merely scaling throughput; you must evaluate **state migration/recovery**, replay, and ordering preservation.
 
-## 9. Offset là vị trí trong log, không phải khóa sự kiện
+## 9. Offset Is a Log Position, Not an Event Key
 
-Trong log có partition, một **offset** thường biểu diễn vị trí bản ghi trong partition. Có thể dùng nó để:
+In a partitioned log, an **offset** typically represents a record's position within a partition. It can be used to:
 
-- đọc theo trình tự trong partition;
-- tiếp tục đọc sau khi worker khởi động lại;
-- xác nhận tiến độ đã được commit;
-- tính backlog/lag theo nguồn và partition;
-- tạo phạm vi batch hoặc micro-batch kiểu `[startOffset,endOffset)`.
+- read sequentially within a partition;
+- resume reading after worker restarts;
+- confirm committed progress;
+- calculate backlog/lag by source and partition;
+- define batch or micro-batch slices such as `[startOffset,endOffset)`.
 
-Ví dụ consumer đã xử lý thành công các message ở offset `0,1,2` của P0 và commit **next offset = 3**. Khi restart, nó bắt đầu từ vị trí tiếp theo phù hợp với giao thức nguồn.
+For example, a consumer successfully processes messages at offsets `0,1,2` of P0 and commits **next offset = 3**. On restart, it resumes from the next position per the source protocol.
 
 ~~~text
 Partition P0:
@@ -305,20 +305,20 @@ message  E100     E101      E101       E102
                             replay
                                      ^
                         checkpoint nextOffset=3
-                        lần đọc sau bắt đầu từ 3
+                        next read starts at 3
 ~~~
 
-**Cần ghi rõ checkpoint là gì.** Một số API/broker biểu diễn vị trí commit là **next offset to consume**; một số hệ thống khác lưu **last processed offset** hoặc cursor token. Không trộn chúng: nếu lưu `lastProcessed=2` mà restore như `next=2` sẽ đọc lại một vị trí; nếu lưu `next=3` mà restore như `last=3` rồi cộng tiếp có thể bỏ sót.
+**Specify exactly what the checkpoint means.** Some APIs/brokers record commit position as **next offset to consume**; others record **last processed offset** or a cursor token. Do not mix them: storing `lastProcessed=2` and restoring as `next=2` re-reads one record; storing `next=3` and restoring as `last=3` plus one skips one.
 
-### Offset không phải một bộ đếm sự kiện nghiệp vụ
+### Offsets Are Not a Business Event Counter
 
-Một event ID có thể xuất hiện ở **nhiều offset** vì producer retry, relay gửi lại, replay qua topic mới. Ngược lại, hai sự kiện khác nhau có thể dùng cùng `orderId` nhưng luôn có hai offset khi cùng tồn tại trong log.
+One event ID can appear at **multiple offsets** due to producer retries, relay redelivery, or replay to a new topic. Conversely, two different events can share `orderId` yet always occupy distinct offsets when coexisting in the log.
 
-Một số log có **lỗ trong dãy offset quan sát được** sau compaction, retention hoặc do chính sách isolation/record filtering. Không viết thuật toán production phụ thuộc giả định mọi offset consumer nhìn thấy đều liên tiếp `0,1,2,...`. Một bước nhảy offset không đương nhiên là mất một event nghiệp vụ; phải hiểu định dạng log và hành vi nguồn.
+Some logs exhibit **gaps in observable offsets** after compaction, retention, or isolation/filtering policies. Never write production code assuming every offset seen by a consumer increments strictly `0,1,2,...`. An offset jump does not automatically mean a lost business event; understand the log format and source behavior.
 
-## 10. Read position là vector theo partition
+## 10. Read Position Is a Per-Partition Vector
 
-Với một topic có ba partition, checkpoint có thể giống:
+For a three-partition topic, a checkpoint might look like:
 
 ~~~json
 {
@@ -333,90 +333,90 @@ Với một topic có ba partition, checkpoint có thể giống:
 }
 ~~~
 
-Đây là mẫu minh họa. Checkpoint có thể chứa thêm state theo key/window, thông tin transaction, schema/policy version, dữ liệu watermark, assignment epoch hoặc metadata cần cho engine.
+This is an illustrative example. Checkpoints can also hold keyed/window state, transaction info, schema/policy versions, watermark data, assignment epochs, or engine-specific metadata.
 
-Không thể thay toàn bộ mảng vị trí bằng **một số offset lớn nhất**:
+You cannot collapse the entire position array into **one maximum offset**:
 
 ~~~text
 P0: nextOffset = 103
 P1: nextOffset = 211
 P2: nextOffset = 75
 
-max = 211  // KHÔNG đại diện cho vị trí của P0 và P2
+max = 211  // Does NOT represent the position of P0 and P2
 ~~~
 
-Nếu lưu 211 cho cả ba partition, consumer có nguy cơ bỏ qua nhiều bản ghi chưa xử lý của P0/P2.
+Storing 211 for all three partitions risks skipping many unprocessed records in P0 and P2.
 
-**Consumer group cũng là một phạm vi trạng thái riêng.** Hai consumer group khác nhau có thể đọc cùng topic tại các vị trí độc lập; một nhóm phục vụ dashboard thời gian thực, nhóm khác làm audit. Đừng dùng chung checkpoint của hai nhóm nếu chúng có nhiệm vụ, sink hoặc quyền truy cập khác nhau.
+**A consumer group is also a distinct state scope.** Two different consumer groups can read the same topic at independent positions: one powering a real-time dashboard, another performing audits. Do not share checkpoints across groups with different roles, sinks, or access permissions.
 
-## 11. Các trạng thái vị trí: fetch, processed và committed
+## 11. Position States: Fetched, Processed, and Committed
 
-Một consumer có thể đã **nhận dữ liệu từ broker** nhưng chưa **xử lý an toàn**. Nên phân biệt:
+A consumer may have **received data from the broker** without having **safely processed it**. Distinguish:
 
-| Vị trí | Ý nghĩa | Có được dùng làm checkpoint phục hồi không? |
+| Position | Meaning | Safe as a recovery checkpoint? |
 |---|---|---|
-| **Fetched/read position** | Broker đã trả record tới client hoặc đã đưa vào buffer | Chưa chắc, vì record có thể chưa xử lý |
-| **Processed position** | Đã qua validate/transform/aggregate trong worker | Chưa chắc, vì sink/state có thể chưa commit |
-| **Committed/acknowledged position** | Tiến độ đã được lưu theo giao thức chịu lỗi | Chỉ an toàn nếu phù hợp với sink/state commit |
-| **Watermark event time** | Đánh giá tiến độ thời gian sự kiện | Không phải offset và không thay cho checkpoint |
+| **Fetched/read position** | Broker returned records to client or buffered them | Not necessarily, since records may be unprocessed |
+| **Processed position** | Passed validation/transformation/aggregation in worker | Not necessarily, since sink/state may be uncommitted |
+| **Committed/acknowledged position** | Progress persisted under a fault-tolerant protocol | Safe only if aligned with sink/state commits |
+| **Event-time watermark** | Estimates event-time progress | Not an offset and does not replace checkpoints |
 
-Ví dụ một consumer đã fetch đến offset 120, nhưng output chỉ commit an toàn đến vị trí 100. Nếu crash, phải dùng **checkpoint an toàn** chứ không nhảy thẳng tới 121.
+For instance, a consumer fetched up to offset 120, yet output committed safely only up to 100. On crash, it must use the **safe checkpoint** rather than jumping to 121.
 
-Với xử lý song song **trong cùng partition**, có thể record offset 12 hoàn tất trước offset 11. Không được commit offset 13 khi offset 11 chưa an toàn nếu điều đó khiến restore bỏ qua 11. Cần theo dõi **contiguous committed frontier** hoặc giao thức xử lý/commit bảo đảm không có lỗ trong các phần việc còn phải hoàn tất.
+With concurrent processing **within the same partition**, offset 12 may finish before offset 11. Never commit offset 13 while offset 11 is still unsafe if restoring would skip 11. Track a **contiguous committed frontier** or use a processing/commit protocol guaranteeing no holes among unfinished work.
 
-**Không nhầm concurrency với ordering:** muốn tăng tốc có thể xử lý async nhiều event, nhưng checkpoint phải tôn trọng ranh giới của phần dữ liệu đã hoàn tất; kết quả cuối theo entity có thể cần version/tie-breaker.
+**Do not confuse concurrency with ordering:** you may process events asynchronously for speed, yet checkpoints must respect boundaries of completed work; final per-entity results may need versions/tie-breakers.
 
-## 12. Lỗi crash: event ID và offset giải quyết các phần khác nhau
+## 12. Crashes: Event ID and Offset Solve Different Parts
 
-Xét một sự kiện `E-101`:
+Consider an event `E-101`:
 
 ~~~text
-offset 51: đọc E-101
+offset 51: read E-101
           |
           v
-xử lý và ghi sink thành công
+process and write sink successfully
           |
-          X  CRASH trước khi commit nextOffset=52
+          X  CRASH before committing nextOffset=52
           |
-restart ở offset 51
+restart at offset 51
           |
           v
-đọc lại E-101
+re-read E-101
 ~~~
 
-Nếu sink dùng phép `total = total + amount` mỗi lần đọc, tổng có thể bị cộng hai lần. Nếu sink có **idempotency theo event key** và một giao thức ghi phù hợp, lần đọc lại có thể trở thành no-op.
+If the sink executes `total = total + amount` on every read, the total can be double-added. If the sink has **event-key idempotency** and a proper write protocol, the re-read can become a no-op.
 
-Tình huống ngược lại:
+The opposite scenario:
 
 ~~~text
-đọc E-101
+read E-101
    |
 commit nextOffset=52
    |
-   X  CRASH trước khi ghi sink
+   X  CRASH before writing sink
    |
-restart từ offset 52 -> có thể mất output của E-101
+restart from offset 52 -> E-101 output may be lost
 ~~~
 
-Vì vậy thứ tự API **không thay thế giao thức atomicity**. Cần thiết kế checkpoint/state/sink theo mức bảo đảm:
+Therefore, API call order **does not substitute for an atomicity protocol**. Design checkpoints/state/sinks according to the guarantee level:
 
-- **At-most-once:** có thể mất event khi lỗi, thường không replay phần đã xác nhận.
-- **At-least-once:** replay khi chưa chắc commit, có thể xử lý/ghi lặp.
-- **Exactly-once effect trong phạm vi xác định:** kết quả cuối tại sink được áp dụng đúng một lần về mặt logic nhờ transaction hoặc idempotency/định danh/phiên bản và checkpoint phối hợp.
+- **At-most-once:** events can be lost on failure; acknowledged work is usually not replayed.
+- **At-least-once:** replays on uncertain commits; may process/write multiple times.
+- **Exactly-once effect within a defined scope:** final sink outcome applies logically once via coordinated transactions or idempotency/identity/versioning and checkpoints.
 
-Không nên nói “broker bảo đảm exactly once” rồi suy ra database, hệ thống email hay API bên ngoài tự có exactly-once effect. Phải xác định **ranh giới bảo đảm**: bên trong log, giữa log và một sink transactional, hay tới hành động bên ngoài không thể rollback.
+Never say "the broker guarantees exactly-once" and infer that databases, email systems, or external APIs automatically get an exactly-once effect. Identify the **guarantee boundary**: inside the log, between the log and a transactional sink, or extending to non-rollbackable external side effects.
 
-## 13. Java 17: mô phỏng Event ID, partition và checkpoint độc lập
+## 13. Java 17: Standalone Simulation of Event ID, Partitions, and Checkpoints
 
-Ví dụ dưới đây có thể đặt trong tệp `EventStreamIdentityDemo.java`, chạy với Java 17 mà **không cần thư viện broker**. Mục tiêu là minh họa:
+The example below can be saved as `EventStreamIdentityDemo.java` and run with Java 17 **without broker libraries**. Goals:
 
-- Event key dùng `(source,eventId)` để chống lặp.
-- Hai event khác nhau có thể cùng `orderId`.
-- Vị trí đọc lưu `nextOffset` **riêng theo topic/partition**.
-- Cùng event ID được gửi ở một offset mới sẽ bị coi là bản sao khi payload logic giống nhau.
-- Nếu giả lập mất checkpoint và đọc lại từ đầu, sink idempotent có thể giữ cùng trạng thái cuối.
+- Event keys use `(source,eventId)` to prevent duplication.
+- Two distinct events can share `orderId`.
+- Read positions store `nextOffset` **per topic/partition**.
+- The same event ID arriving at a new offset is treated as a duplicate when its logical payload matches.
+- If checkpoint loss is simulated and re-read from the start, an idempotent sink retains the same final state.
 
-**Giới hạn cố ý của mô phỏng:** sink chỉ là Map **trong bộ nhớ**, không chứng minh tính bền vững hay transaction. Nguồn giả lập phát record **theo thứ tự tăng offset trong từng partition**. Khi đưa vào production phải sử dụng connector/broker-native checkpoint, state store và idempotent/transactional sink phù hợp.
+**Intentional limitations:** the sink is an **in-memory** Map, proving neither durability nor transactions. The simulated source emits records **in increasing offset order per partition**. Production requires proper connector/broker-native checkpoints, state stores, and idempotent/transactional sinks.
 
 ~~~java
 import java.time.Instant;
@@ -474,22 +474,22 @@ public final class EventStreamIdentityDemo {
         }
     }
 
-    // Ví dụ minh họa sink có khóa event ổn định.
-    // Không phải kho bền vững hoặc cấu trúc thread-safe.
+    // Example demonstrating a sink with stable event keys.
+    // Neither durable storage nor a thread-safe structure.
     static final class IdempotentSink {
         private final Map<EventKey, Event> events = new HashMap<>();
 
         boolean apply(Event event) {
             Event old = events.putIfAbsent(event.key(), event);
             if (old == null) {
-                return true; // Event logic mới.
+                return true; // New logical event.
             }
             if (!old.equals(event)) {
                 throw new IllegalStateException(
                         "Same event key, conflicting payload: "
                         + event.key());
             }
-            return false; // Bản phát lại giống hệt.
+            return false; // Identical redelivery.
         }
 
         int uniqueEvents() {
@@ -508,22 +508,22 @@ public final class EventStreamIdentityDemo {
                     Objects.requireNonNull(restoredCheckpoint));
         }
 
-        // false: record ở offset đã qua hoặc event logic trùng.
+        // false: record at an already-passed offset or duplicate logical event.
         boolean process(Envelope record) {
             TopicPartition tp = record.location();
-            // Demo giả định nguồn bắt đầu từ offset 0.
+            // Demo assumes source starts at offset 0.
             long next = nextOffsets.getOrDefault(tp, 0L);
 
             if (record.offset() < next) {
-                return false; // Đã checkpoint vị trí này.
+                return false; // This position is already checkpointed.
             }
 
-            // Giả định nguồn đưa các offset mỗi partition theo thứ tự.
-            // Offset vẫn có thể có lỗ theo log; không đòi +1 mỗi lần.
+            // Assumes source delivers offsets per partition in order.
+            // Offsets may still have log gaps; does not require +1 each step.
             boolean firstLogicalEvent = sink.apply(record.event());
 
-            // Trong ví dụ sink.apply hoàn tất trước khi tiến cursor.
-            // Production cần commit an toàn giữa sink và checkpoint.
+            // In this example sink.apply finishes before advancing cursor.
+            // Production requires safe commits between sink and checkpoint.
             nextOffsets.put(tp, Math.addExact(record.offset(), 1L));
             return firstLogicalEvent;
         }
@@ -554,9 +554,9 @@ public final class EventStreamIdentityDemo {
         List<Envelope> log = List.of(
                 new Envelope(p0, 0, e100),
                 new Envelope(p1, 0, e101),
-                new Envelope(p0, 1, e100), // Phát lại cùng event ID
+                new Envelope(p0, 1, e100), // Replay same event ID
                 new Envelope(p1, 1, e103),
-                new Envelope(p0, 2, e102)  // Cập nhật O-10, event mới
+                new Envelope(p0, 2, e102)  // Update O-10, new event
         );
 
         IdempotentSink sink = new IdempotentSink();
@@ -579,10 +579,10 @@ public final class EventStreamIdentityDemo {
         System.out.println(
                 "P1 next=" + firstRun.checkpointSnapshot().get(p1));
 
-        // Giả lập checkpoint bị mất nhưng cùng sink còn dữ liệu.
+        // Simulate lost checkpoint while sink retains data.
         Consumer restarted = new Consumer(sink, Map.of());
         for (Envelope row : log) {
-            restarted.process(row);  // Phát lại không nhân unique events.
+            restarted.process(row);  // Replay does not multiply unique events.
         }
         System.out.println(
                 "afterReplay uniqueInSink=" + sink.uniqueEvents());
@@ -590,7 +590,7 @@ public final class EventStreamIdentityDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 new=4 duplicate=1 uniqueInSink=4
@@ -599,27 +599,27 @@ P1 next=2
 afterReplay uniqueInSink=4
 ~~~
 
-**Đọc kỹ ý nghĩa của kết quả:**
+**Read the meaning of the results carefully:**
 
-- `E-100` xuất hiện hai lần tại `P0/0` và `P0/1`, được tính là **một event logic**.
-- `E-100` và `E-102` cùng `orderId=O-10` nhưng khác event ID, nên được giữ thành **hai event**.
-- `P0 next=3` và `P1 next=2` là **hai tiến độ độc lập**, không lấy max rồi dùng chung.
-- Mô phỏng sử dụng Map giữ toàn bộ event, vì thế không giới hạn memory. Production cần dedup horizon, TTL hoặc store bền vững theo yêu cầu.
-- Với dòng replay tại offset mới, consumer vẫn phải ghi nhận rằng **offset đó đã được xử lý an toàn** sau khi xác định nó là duplicate, nếu không sẽ cứ đọc lại mãi.
-- Nếu `E-100` cùng event ID nhưng `amountCents` khác, `apply` phát hiện conflict thay vì bỏ qua im lặng.
-- Không được thay `Map` này bằng một Set chỉ dựa trên `orderId`: nó sẽ loại bỏ cập nhật E-102 hợp lệ.
+- `E-100` appears twice at `P0/0` and `P0/1`, counted as **one logical event**.
+- `E-100` and `E-102` share `orderId=O-10` with distinct event IDs, so both are preserved as **two events**.
+- `P0 next=3` and `P1 next=2` are **two independent progress marks**, not collapsed into a single max.
+- The simulation keeps all events in a Map, making memory unbounded. Production requires a dedup horizon, TTL, or durable store as needed.
+- On a replayed record at a new offset, the consumer must still record that **that offset has been safely processed** after recognizing it as a duplicate; otherwise it would keep re-reading it forever.
+- If `E-100` had the same event ID but a different `amountCents`, `apply` detects the conflict rather than ignoring it silently.
+- Never replace this `Map` with a Set keyed solely by `orderId`: it would drop the valid update E-102.
 
-### Vì sao không có `synchronized` trong ví dụ?
+### Why Is There No `synchronized` in the Example?
 
-Mã chạy **tuần tự** trong một tiến trình. `HashMap` không an toàn cho cập nhật đồng thời; nếu nhiều worker cùng ghi sink, cần kho chia sẻ với unique constraint/transaction/conditional upsert và cơ chế xử lý conflict. Khóa dedup và checkpoint cũng phải bền vững qua restart nếu cần bảo đảm thực tế.
+The code runs **sequentially** in one process. `HashMap` is unsafe for concurrent updates; if multiple workers write to a sink simultaneously, you need a shared store with unique constraints/transactions/conditional upserts and conflict handling. Dedup keys and checkpoints must also survive restarts for real guarantees.
 
-### Khi source đã bỏ qua một số offset?
+### When Has the Source Skipped Some Offsets?
 
-Điều kiện trong mã chỉ đòi offset nhận được **không thấp hơn next offset** cho mỗi partition; không đòi bản kế tiếp phải bằng next. Điều đó minh họa khả năng có lỗ offset quan sát được trong nguồn log. Nhưng nó cũng **giả định nguồn trả record có thứ tự và không lặng lẽ bỏ bản ghi cần xử lý**. Nếu một adapter tự ý chuyển từ offset 5 sang 10 khi 6–9 còn chưa được xử lý, việc ghi checkpoint 11 sẽ gây mất dữ liệu. Production phải dựa vào quy tắc fetch/isolation và acknowledgment của connector thay vì suy đoán từ số offset.
+The condition in the code only requires the received offset to be **not lower than next offset** per partition; it does not demand the next record equal `next`. That reflects observable offset gaps in log sources. Yet it also **assumes the source returns records in order and does not silently skip records requiring processing**. If an adapter jumps from offset 5 to 10 while 6–9 remain unprocessed, checkpointing 11 loses data. Production must rely on the connector's fetch/isolation rules and acknowledgment semantics rather than guessing from offset numbers.
 
-## 14. Dedup theo event ID không đồng nghĩa latest-state selection
+## 14. Deduplication by Event ID Is Not Latest-State Selection
 
-Một chuỗi sự kiện có thể là:
+An event sequence might be:
 
 ~~~text
 E-100: OrderCreated  order=O-10 version=1
@@ -627,145 +627,145 @@ E-102: OrderPaid     order=O-10 version=2
 E-180: OrderRefunded order=O-10 version=3
 ~~~
 
-Khử trùng lặp theo `(source,eventId)` giữ cả ba event. Dựng **trạng thái hiện tại** của đơn là một phép xử lý khác: chọn hoặc áp dụng các sự kiện theo `orderId` và `entityVersion`, với quy tắc đối với xung đột/đến muộn.
+Deduplicating by `(source,eventId)` keeps all three events. Building the **current state** of the order is a separate operation: selecting or applying events by `orderId` and `entityVersion`, with rules for conflicts and late arrivals.
 
-Nếu event là **snapshot đầy đủ**, version lớn hơn có thể thay thế phiên bản cũ trong một Map theo order. Nếu event là **delta** kiểu “cộng tiền 100”, không thể chỉ giữ delta version cuối; có thể phải áp dụng đầy đủ chuỗi thay đổi hợp lệ hoặc dùng nguồn sự thật khác.
+If events are **full snapshots**, a higher version can replace an older one in a per-order Map. If events are **deltas** like "add 100," keeping only the last delta version is wrong; you may need to apply the full valid change sequence or consult another source of truth.
 
-**Offset không luôn thay thế entityVersion.** Một event version 3 có thể được nhận trước version 2 do mạng, replay, đổi partition hoặc nhiều producer. Một phép `Map.put(orderId,event)` theo arrival order có thể khiến bản cũ ghi đè bản mới.
+**Offsets do not always replace entityVersion.** A version 3 event can arrive before version 2 due to networks, replays, partition changes, or multiple producers. A naive `Map.put(orderId,event)` by arrival order can overwrite newer state with older state.
 
-## 15. Producer retry, broker duplicate và consumer replay
+## 15. Producer Retries, Broker Duplicates, and Consumer Replays
 
-Có ít nhất ba nguyên nhân message xuất hiện hơn một lần:
+There are at least three reasons messages appear more than once:
 
-| Nguồn trùng lặp | Tình huống | Giải pháp/giới hạn |
+| Duplicate Source | Scenario | Solution / Limit |
 |---|---|---|
-| **Producer retry** | Gửi thành công nhưng không nhận ACK, gửi lại | Producer idempotence/transaction nếu broker hỗ trợ, event ID ổn định |
-| **Relay/outbox retry** | Event đã publish nhưng relay crash trước khi đánh dấu gửi | Outbox event ID + consumer dedup, không mặc định exactly-once |
-| **Consumer replay** | Sink ghi xong nhưng checkpoint chưa commit | Sink idempotent/transaction, phục hồi offset đúng |
-| **Fanout/merge nhiều nguồn** | Một event đi qua hai đường tích hợp | Namespace event ID và chính sách dedup xuyên nguồn |
-| **Reprocessing/backfill** | Đọc lại lịch sử bằng một job mới | Phạm vi kết quả, run ID và chính sách upsert/rebuild rõ |
-| **Sai dữ liệu nguồn** | Hai event độc lập dùng nhầm cùng ID | Phát hiện conflict và xử lý audit/quarantine |
+| **Producer retry** | Send succeeded yet ACK was missed; retried | Producer idempotence/transactions if broker supports them, stable event ID |
+| **Relay/outbox retry** | Event published yet relay crashed before marking sent | Outbox event ID + consumer dedup, don't assume exactly-once |
+| **Consumer replay** | Sink wrote yet checkpoint wasn't committed | Idempotent/transactional sink, proper offset recovery |
+| **Multi-source fanout/merge** | One event arrives via two integration paths | Namespaced event ID and cross-source dedup policy |
+| **Reprocessing/backfill** | New job re-reads historical data | Clear result scope, run ID, and upsert/rebuild policy |
+| **Bad source data** | Two independent events mistakenly share an ID | Conflict detection and audit/quarantine handling |
 
-Một broker có cơ chế **idempotent producer** có thể giảm bản ghi bị nhân đôi do retry ở mức log, nhưng nó không đảm bảo rằng **hai lần gọi nghiệp vụ** với hai message/ID khác nhau bị coi là một giao dịch, cũng không tự làm cho sink downstream idempotent.
+A broker's **idempotent producer** feature reduces log-level duplicates from retries, yet does not guarantee that **two business calls** with different messages/IDs collapse into one transaction, nor does it make downstream sinks idempotent on its own.
 
-### Same ID, different payload
+### Same ID, Different Payload
 
-Không được mặc định mọi bản ghi trùng event ID là bản sao hợp lệ. Hai payload khác nhau cùng `(source,eventId)` có thể phản ánh lỗi producer, corruption, ghi đè ID hoặc việc dùng ID như entity ID sai cách.
+Never assume every duplicate event ID is a harmless redelivery. Two distinct payloads with the same `(source,eventId)` may signal a producer bug, corruption, ID reuse, or misusing an entity ID as an event ID.
 
-Chính sách nên chọn một trong các hướng được công bố:
+Policy should choose one explicit path:
 
-1. Quarantine và điều tra xung đột; không ghi đè im lặng.
-2. Fail stage nếu yêu cầu toàn vẹn nghiêm ngặt.
-3. Xử lý theo version/revision **nếu nguồn thực sự định nghĩa ID như phiên bản thực thể**, không phải event ID bất biến.
-4. Ghi event đính chính với **ID mới** và tham chiếu ID cũ.
+1. Quarantine and investigate the conflict; never overwrite silently.
+2. Fail the stage if strict integrity is required.
+3. Process by version/revision **if the source truly defines the ID as an entity version**, not an immutable event ID.
+4. Emit a correction event with a **new ID** referencing the old ID.
 
-Giữ fingerprint/payload để đối chiếu tốn storage, nhưng chỉ giữ Set của ID sẽ không biết hai bản cùng khóa có nội dung khác nhau.
+Retaining fingerprints/payloads for comparison costs storage, whereas storing only a Set of IDs cannot tell when two records sharing a key carry different content.
 
-## 16. Định nghĩa dedup horizon và state TTL
+## 16. Defining Dedup Horizon and State TTL
 
-Một consumer streaming chạy vô hạn không thể mặc định giữ tất cả event ID đã từng thấy trong RAM. Nếu mỗi ngày nhận hàng triệu ID duy nhất, `HashSet` tăng theo số sự kiện.
+An unbounded streaming consumer cannot retain every ever-seen event ID in RAM by default. Receiving millions of unique IDs daily causes a `HashSet` to grow with event volume.
 
-Các lựa chọn:
+Options include:
 
-- **Within-run dedup:** chỉ loại trùng trong một batch run; replay ở run sau có thể được nhận lại.
-- **Window-scoped dedup:** giữ khóa trong một cửa sổ event time hoặc processing time có xác định.
-- **Time-bounded dedup:** nhớ ID trong 24 giờ, 7 ngày... tùy hợp đồng nguồn/retry.
-- **Durable unique index:** kiểm soát duy nhất bền vững theo event key ở sink/DB.
-- **Compacted event-state store:** giữ latest ID/state theo key, có retention và quy tắc cập nhật phù hợp.
-- **Bloom filter/sketch:** chỉ dùng khi mức false positive được chấp nhận hoặc dùng làm bước gợi ý tra cứu; **không** dùng làm bằng chứng chắc chắn để loại giao dịch quan trọng.
+- **Within-run dedup:** deduplicates only within one batch run; replays in later runs may be re-accepted.
+- **Window-scoped dedup:** keeps keys for a defined event-time or processing-time window.
+- **Time-bounded dedup:** retains IDs for 24 hours, 7 days, etc., matching source/retry contracts.
+- **Durable unique index:** durable uniqueness enforcement by event key at the sink/DB.
+- **Compacted event-state store:** retains latest ID/state per key with suitable retention and update rules.
+- **Bloom filter/sketch:** use only where false positives are acceptable or as a lookup pre-filter; **never** as definitive proof to drop critical transactions.
 
-Nếu TTL đã hết, một bản phát lại cùng ID có thể được coi là mới. Vì vậy “dedup 24 giờ” **không đồng nghĩa** “chống trùng mãi mãi”. Cần đo retry delay/replay horizon thật, thời gian offline, log retention và yêu cầu kiểm toán.
+Once TTL expires, a replayed event with the same ID may be treated as new. Thus "24-hour dedup" does **not mean** "dedup forever." Measure actual retry delays/replay horizons, offline periods, log retention, and audit requirements.
 
-### State của dedup và state của aggregate khác nhau
+### Dedup State and Aggregate State Are Different
 
-State dedup giữ `eventId` để tránh tính lại. State aggregate giữ `sum/count` theo `region/window`. Nếu consumer khôi phục aggregate từ checkpoint nhưng dedup state bị mất hoặc cũ hơn, replay có thể cộng lại sự kiện. Các state liên quan phải có quy tắc checkpoint/khôi phục nhất quán, hoặc đầu ra phải được xây dựng lại idempotent.
+Dedup state holds `eventId` to avoid recomputation. Aggregate state holds `sum/count` by `region/window`. If a consumer restores aggregates from a checkpoint while dedup state is lost or older, replays can double-add events. Related states must share consistent checkpoint/recovery rules, or outputs must be rebuildable idempotently.
 
-## 17. Event time, ingestion time, processing time và read position
+## 17. Event Time, Ingestion Time, Processing Time, and Read Position
 
-Với một sự kiện:
+For an event:
 
 ~~~text
-occurredAt:        10:00:00  (sự kiện phát sinh tại nguồn)
-broker append:     10:03:00  (nguồn offline 3 phút)
-consumer receive:  10:04:00  (broker có backlog)
-processing end:    10:04:01  (worker xử lý)
-offset:            P2/84015 (vị trí, không phải timestamp)
+occurredAt:        10:00:00  (event occurred at source)
+broker append:     10:03:00  (source was offline 3 minutes)
+consumer receive:  10:04:00  (broker had backlog)
+processing end:    10:04:01  (worker processed)
+offset:            P2/84015  (position, not timestamp)
 ~~~
 
-Đây là **bốn loại thông tin**:
+These are **four distinct pieces of information**:
 
-- **Event time:** dùng để gán cửa sổ, tính toán quan hệ thời gian nghiệp vụ và xử lý dữ liệu đến muộn.
-- **Ingestion/broker append time:** mô tả thời điểm broker nhận hoặc ghi message theo cấu hình.
-- **Processing time:** dùng để quan sát độ trễ, TTL theo giờ xử lý hoặc điều tiết hệ thống.
-- **Offset:** chỉ định vị trí trong log/partition, phục vụ tiếp tục đọc và checkpoint.
+- **Event time:** assigns windows, computes business temporal relations, and handles late data.
+- **Ingestion/broker append time:** records when the broker received or appended the message per config.
+- **Processing time:** tracks latency, processing-time TTLs, or system throttling.
+- **Offset:** identifies position within a log/partition for resuming reads and checkpointing.
 
-Không dùng `offset=84015` để suy rằng event xảy ra sau `offset=80000` của một partition khác. Ngay trong một partition, thứ tự append không nhất thiết là thứ tự event time của các thiết bị gửi trễ.
+Do not use `offset=84015` to claim an event occurred after `offset=80000` on a different partition. Even within one partition, append order need not match event-time order for delayed devices.
 
-### Watermark không phải offset checkpoint
+### Watermark Is Not an Offset Checkpoint
 
-Watermark là nhận định về **tiến độ event time** của một hoặc nhiều input. Nó giúp biết khi nào một cửa sổ có thể công bố hoặc dọn state. Checkpoint offset là tiến độ **đọc/xử lý nguồn**.
+A watermark expresses an assessment of **event-time progress** across one or more inputs. It signals when a window can emit or clean up state. An offset checkpoint tracks **source read/processing progress**.
 
-Ví dụ consumer đã đọc hết đến offset mới nhất nhưng toàn bộ message có `occurredAt` từ 30 phút trước; offset lag có thể bằng 0 trong khi event-time lag vẫn cao. Ngược lại, watermark có thể tiến nhanh nhưng sink chưa commit an toàn; không thể dùng watermark làm bằng chứng “đã xử lý hết offset”.
+For example, a consumer has read up to the latest offset yet all messages have `occurredAt` from 30 minutes ago; offset lag can be 0 while event-time lag remains high. Conversely, a watermark can advance quickly while the sink has not committed safely; watermarks cannot prove "all offsets are processed."
 
-Cần giám sát độc lập **source lag, end-to-end latency, watermark lag, checkpoint age** và tỷ lệ late events.
+Monitor independently: **source lag, end-to-end latency, watermark lag, checkpoint age**, and late-event ratio.
 
-## 18. Thứ tự theo key và xử lý sự kiện đến muộn
+## 18. Per-Key Ordering and Handling Late Events
 
-Giả sử một thiết bị gửi:
+Suppose a device sends:
 
 ~~~text
 E1: deviceId=D1, seq=10, occurredAt=10:00
 E2: deviceId=D1, seq=12, occurredAt=10:02
-E3: deviceId=D1, seq=11, occurredAt=10:01  (đến sau)
+E3: deviceId=D1, seq=11, occurredAt=10:01  (arrived later)
 ~~~
 
-Ngay cả khi cả ba cùng partition, thứ tự log có thể là `E1,E2,E3`. Nếu nghiệp vụ yêu cầu áp dụng phiên bản liên tục:
+Even if all three share a partition, log order may be `E1,E2,E3`. If business logic requires contiguous version application:
 
-- `seq` theo device giúp biết thứ tự nghiệp vụ.
-- Có thể cần giữ/buffer `seq=12` chờ `seq=11` hoặc phát hiện khoảng thiếu rồi xử lý theo timeout/hợp đồng.
-- Nếu event mang snapshot trạng thái đầy đủ, có thể dùng `max(seq)` để giữ trạng thái mới nhất và phân loại bản cũ.
-- Nếu event mang delta không giao hoán, không được áp dụng sai thứ tự rồi chỉ lấy kết quả cuối.
+- Per-device `seq` reveals business order.
+- You may need to buffer `seq=12` waiting for `seq=11`, or detect gaps and handle them per timeout/contract.
+- If events carry full state snapshots, `max(seq)` can keep the latest state and classify older ones.
+- If events carry non-commutative deltas, never apply them out of order and take only the final value.
 
-Cùng key không bảo vệ khỏi **clock skew**, data loss trước producer, transaction ordering khác nhau hoặc ID/version thiếu.
+Sharing a key does not protect against **clock skew**, pre-producer data loss, differing transaction orderings, or missing IDs/versions.
 
-### Tie-breaker và trùng version
+### Tie-Breakers and Version Collisions
 
-Nếu có hai event `D1/seq=11` với payload khác nhau, sequence bị xung đột. Không tự chọn bản đến sau. Nếu business rule dùng `occurredAt` để phân xử, hai thời điểm bằng nhau phải có khóa phụ ổn định; vẫn cần đảm bảo lựa chọn phù hợp semantics.
+If two `D1/seq=11` events have different payloads, the sequence is conflicted. Never pick the later arrival arbitrarily. If business rules break ties using `occurredAt`, equal timestamps still need a stable secondary key; verify the tie-breaker matches semantics.
 
-## 19. Consumer group, assignment và rebalance
+## 19. Consumer Groups, Assignment, and Rebalancing
 
-Một **consumer group** có thể phân chia các partition giữa nhiều consumer để đọc song song. Khi số consumer thay đổi hoặc một worker chết, partition có thể được gán lại.
+A **consumer group** divides partitions among multiple consumers for parallel reading. When consumer counts change or a worker dies, partitions can be reassigned.
 
 ~~~text
-Trước rebalance:
+Before rebalance:
   Worker A -> P0, P1
   Worker B -> P2
 
-Sau Worker A lỗi:
+After Worker A fails:
   Worker B -> P0, P1, P2
 ~~~
 
-Khi một partition chuyển owner, worker mới cần:
+When a partition changes owners, the new worker must:
 
-1. Biết **vị trí đọc đã commit** cho partition đó.
-2. Khôi phục **state theo key/window** tương ứng, nếu phép xử lý cần state.
-3. Không áp dụng output của worker cũ nếu worker đó đã mất quyền sở hữu mà vẫn tiếp tục ghi.
-4. Tiếp tục đọc với chính sách retry/idempotency phù hợp.
-5. Đồng bộ watermark/timer/late-event state nếu engine cần.
+1. Know the **committed read position** for that partition.
+2. Restore the corresponding **keyed/window state**, if processing is stateful.
+3. Prevent outputs from the old worker if it lost ownership yet kept writing.
+4. Resume reading with proper retry/idempotency policies.
+5. Synchronize watermark/timer/late-event state if required by the engine.
 
-### Zombie worker và fencing
+### Zombie Workers and Fencing
 
-Một worker cũ có thể tạm mất kết nối broker, bị coi là chết, nhưng vẫn tiếp tục chạy và ghi sink. Đồng thời worker mới đã nhận partition đó. Nếu hai worker cùng ghi, có nguy cơ double count hoặc đảo trạng thái.
+An old worker may lose broker connectivity temporarily, be declared dead, yet keep running and writing to a sink. Meanwhile, a new worker takes over the partition. If both write, double-counting or state corruption can occur.
 
-Cần cơ chế **generation/epoch, fencing, lease hoặc transaction/conditional write** theo kiến trúc để chỉ một owner hợp lệ được commit kết quả. Một consumer group assignment không tự làm cho mọi sink bên ngoài biết worker nào còn quyền.
+Architectures need **generations/epochs, fencing, leases, or transactional/conditional writes** so only one valid owner can commit results. Consumer group assignment alone does not tell external sinks which worker still holds authority.
 
-### Read position sau rebalance không phải read position của worker
+### Read Position After Rebalance Is Not Per-Worker
 
-Vị trí logic thuộc **topic/partition và consumer group/checkpoint**, không nên gắn cố định với một hostname. Khi P0 chuyển từ A sang B, `P0 nextOffset` vẫn phải được phục hồi từ checkpoint hợp lệ, không reset theo tiến độ riêng của B.
+Logical position belongs to **(topic/partition, consumer group/checkpoint)**, never bound permanently to a hostname. When P0 moves from A to B, `P0 nextOffset` must still be restored from the valid checkpoint rather than reset to B's private progress.
 
-## 20. Xử lý batch và micro-batch từ một log có partition
+## 20. Batch and Micro-Batch Processing from a Partitioned Log
 
-Không phải xử lý log chỉ có dạng đọc từng event. Một batch hữu hạn có thể chốt phạm vi:
+Log processing is not limited to event-at-a-time reading. A finite batch can pin ranges:
 
 ~~~text
 P0: offsets [100, 200)
@@ -773,9 +773,9 @@ P1: offsets [500, 650)
 P2: offsets [20, 80)
 ~~~
 
-Mỗi khoảng `[start,end)` có biên phải mở. Chốt cả **topic + partition + offset range + source/log version** giúp task biết chính xác phạm vi dữ liệu phải xử lý.
+Each `[start,end)` range is right-open. Pinning **topic + partition + offset range + source/log version** tells tasks the exact data scope to process.
 
-### Batch manifest ví dụ
+### Example Batch Manifest
 
 ~~~json
 {
@@ -791,53 +791,53 @@ Mỗi khoảng `[start,end)` có biên phải mở. Chốt cả **topic + partit
 }
 ~~~
 
-Đây là manifest minh họa, không phải một file được tạo trong nhiệm vụ. Nếu log đã retention/compaction một phần, khoảng offset không chứng minh rằng số **record thực tế còn đọc được** bằng `end-start`. Cần đối soát record thực đọc và chính sách lỗi khi vị trí không còn tồn tại.
+This is an illustrative manifest, not an actual file created by the task. If the log experienced partial retention/compaction, offset ranges do not prove the **readable record count** equals `end-start`. Reconcile actual records read and handle expired positions explicitly.
 
-### Chunk/micro-batch không phải event-time window
+### Chunks/Micro-Batches Are Not Event-Time Windows
 
-Một micro-batch gồm offset `[100,200)` có thể chứa event time thuộc nhiều cửa sổ; một cửa sổ `[10:00,10:05)` có thể nhận dữ liệu từ nhiều micro-batch. Vì vậy:
+A micro-batch covering offsets `[100,200)` can span multiple event-time windows; a window `[10:00,10:05)` can receive records from multiple micro-batches. Hence:
 
-- **Offset range** xác định công việc đọc hữu hạn.
-- **Event-time window** xác định nhóm nghiệp vụ.
-- **Checkpoint** xác định tiến độ xử lý an toàn.
-- **Watermark** xác định chính sách công bố/tính kết thúc theo thời gian sự kiện.
+- **Offset range** defines finite reading work.
+- **Event-time window** defines business grouping.
+- **Checkpoint** defines safe processing progress.
+- **Watermark** defines event-time emission/closure policy.
 
-Không ghép bốn khái niệm thành một timestamp duy nhất.
+Never merge these four concepts into a single timestamp.
 
-## 21. Tác động đến lọc, biến đổi, join và tổng hợp
+## 21. Impact on Filtering, Transformation, Joins, and Aggregation
 
-### Filter và skip
+### Filter and Skip
 
-Giả sử một event không thỏa `status=PAID` và bị lọc khỏi báo cáo. Consumer vẫn cần ghi nhận **offset đã xử lý xong theo chính sách**; nếu không, restart sẽ lặp lại event đó mãi. “Bị filter” không đồng nghĩa “chưa xử lý”.
+Suppose an event fails `status=PAID` and is filtered out of reports. The consumer must still commit **the processed offset per policy**; otherwise restarts will loop over that event forever. "Filtered out" does not mean "unprocessed."
 
-Nếu record không thể parse, phải lựa chọn:
+If a record fails to parse, choose one:
 
-- gửi tới dead-letter/quarantine có reason rồi commit theo chính sách;
-- retry nếu lỗi tạm thời;
-- hoặc fail/pause partition để không mất dữ liệu.
+- route to dead-letter/quarantine with a reason, then commit per policy;
+- retry if the error is transient;
+- or fail/pause the partition to avoid losing data.
 
-Không tự skip record sai rồi commit offset mà **không** giữ dấu vết nếu hợp đồng yêu cầu audit.
+Never silently skip malformed records and commit offsets without an audit trail if the contract requires auditing.
 
-### FlatMap và cardinality
+### FlatMap and Cardinality
 
-Một sự kiện `OrderCreated` có thể chứa 3 line items. Sau `flatMap`, 1 event nguồn tạo 3 bản ghi con. Nếu dedup theo `eventId` **sau khi tách** mà không giữ `lineId`, có thể xóa 2 dòng hàng hợp lệ. Có thể:
+One `OrderCreated` event may carry 3 line items. After `flatMap`, 1 source event yields 3 child records. Deduplicating by `eventId` **after splitting** without preserving `lineId` can drop 2 valid line items. You can:
 
-- dedup sự kiện cha trước khi tách;
-- hoặc dùng khóa con `(source,eventId,lineId)` khi dòng con cần chống replay riêng.
+- deduplicate parent events before splitting;
+- or use child key `(source,eventId,lineId)` if children need independent replay protection.
 
-Số output có thể lớn hơn input; offset không phải ID của từng dòng sau biến đổi.
+Output counts can exceed input counts; offsets do not identify individual post-transformation rows.
 
 ### Join
 
-Hai stream có thể được repartition theo `orderId` hoặc correlation key để join. Offset của stream A và stream B là hai không gian tiến độ độc lập. Một message của A đã đến không chứng minh message tương ứng của B đã đến, vì vậy temporal join cần state hai phía, event time, watermark/lateness và chính sách unmatched.
+Two streams can be repartitioned by `orderId` or correlation key for joining. Offsets in stream A and stream B are two independent progress spaces. A message arriving in A does not prove its counterpart in B has arrived, so temporal joins need two-sided state, event time, watermarks/lateness, and unmatched policies.
 
 ### Aggregation
 
-Nếu mỗi `PaymentCompleted` được tính một lần, tổng tiền theo vùng có thể được cập nhật từ event duy nhất. Nếu consumer đọc lại cùng event ID và cộng lần nữa, doanh thu bị nhân. Cần event dedup hoặc sink có khả năng ghi partial result idempotent. Nếu bản ghi là **UPSERT cập nhật amount 100 → 150**, không được cộng thêm 150 vào tổng đang có 100 mà không retract/điều chỉnh phần đóng góp cũ.
+If each `PaymentCompleted` counts once, regional totals update from unique events. If a consumer re-reads the same event ID and adds again, revenue multiplies. Event dedup or idempotent partial writes are needed. If a record is an **UPSERT changing amount 100 → 150**, never add 150 to the existing 100 without retracting/adjusting the old contribution.
 
-## 22. Partition ordering, key skew và giới hạn tài nguyên
+## 22. Partition Ordering, Key Skew, and Resource Limits
 
-Dùng `orderId` làm key có thể phân phối tương đối đều nếu có rất nhiều order khác nhau. Nhưng nếu một vài order hoặc customer nhận hàng trăm nghìn event mỗi giây, partition chứa chúng có thể thành **hot partition**:
+Using `orderId` as a key distributes load evenly when there are many distinct orders. Yet if a few orders or customers emit hundreds of thousands of events per second, their partition becomes a **hot partition**:
 
 ~~~text
 P0:  1.000 events/s
@@ -846,136 +846,136 @@ P2: 70.000 events/s  <-- hot key/partition
 P3:  1.100 events/s
 ~~~
 
-Đây là dữ liệu minh họa. Tăng số consumer lên gấp đôi **không nhất thiết** giúp P2 nếu một partition tại một thời điểm chỉ có một owner trong group và các event cùng key cần xử lý tuần tự.
+This data is illustrative. Doubling the consumer count **does not necessarily** help P2 if a partition has only one group owner at a time and same-key events must run sequentially.
 
-Các hướng thiết kế:
+Design options:
 
-| Giải pháp | Lợi ích | Điều kiện/đánh đổi |
+| Solution | Benefit | Condition / Trade-off |
 |---|---|---|
-| Chọn key đúng grain hơn | Bớt tập trung tải nếu business scope cho phép | Không làm hỏng ordering của thực thể |
-| Tăng số partition có kế hoạch | Nhiều đơn vị song song hơn | Repartition/state migration, key mapping thay đổi |
-| Local pre-aggregation | Giảm network/downstream load | Chỉ đúng với phép tổng hợp kết hợp được |
-| Tách hot key thành subkey | Tăng song song hóa | Phải merge lại và giữ semantics nếu cần ordering |
-| State store/index hiệu quả | Giảm I/O mỗi event | Tốn storage và chi phí checkpoint |
-| Backpressure và bounded queue | Giữ RAM không tăng vô hạn | Tăng latency, cần theo dõi lag |
-| Tăng sink throughput | Giảm bottleneck ghi | Không giải quyết trực tiếp hot key nếu logic xử lý tuần tự |
+| Finer-grained key | Reduces load concentration if business scope allows | Must not break entity ordering |
+| Planned partition increase | Greater parallelism | Repartition/state migration, key mapping shifts |
+| Local pre-aggregation | Cuts network/downstream load | Valid only for associative aggregations |
+| Split hot key into subkeys | Increases parallelism | Must re-merge and preserve ordering semantics if needed |
+| Efficient state store/index | Cuts per-event I/O | Storage and checkpoint overhead |
+| Backpressure and bounded queues | Keeps RAM bounded | Adds latency, requires lag monitoring |
+| Higher sink throughput | Relieves write bottleneck | Won't fix hot keys directly if processing is serial |
 
-**Không dùng event ID ngẫu nhiên làm partition key chỉ để tăng phân phối** nếu pipeline cần state/ordering theo orderId. Làm như vậy có thể khiến sự kiện cùng đơn phân tán ngẫu nhiên, phải shuffle lại hoặc phát sinh lỗi trạng thái.
+**Never use random event IDs as partition keys just to spread load** when the pipeline needs per-orderId state/ordering. Doing so scatters same-order events randomly, forcing shuffles or causing state bugs.
 
-### Retention và consumer lag
+### Retention and Consumer Lag
 
-Nếu consumer tụt lại quá lâu, broker có thể xóa dữ liệu cũ theo retention trước khi worker đọc tới. Một offset checkpoint còn tồn tại trong metadata **không chứng minh** record tại vị trí đó vẫn có thể đọc được. Cần phát hiện out-of-range/expired position, dừng hoặc resnapshot/backfill theo quy trình, **không tự reset sang latest và báo thành công**.
+If a consumer falls too far behind, the broker may delete old records per retention before the worker reads them. An offset checkpoint surviving in metadata **does not prove** records at that position remain readable. Detect out-of-range/expired positions, halt or trigger resnapshot/backfill workflows, and **never silently reset to latest and report success**.
 
-## 23. Checkpoint an toàn trong hệ phân tán
+## 23. Safe Checkpointing in Distributed Systems
 
-Một sơ đồ xử lý có trạng thái:
+A stateful processing diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Broker: topic + partition + offset] --> B[Consumer đọc và validate]
-    B -->|Sai schema| Q[Quarantine/retry theo policy]
-    B -->|Hợp lệ| C[Dedup theo event ID]
-    C -->|Trùng giống hệt| D[Acknowledge no-op]
+    A[Broker: topic + partition + offset] --> B[Consumer reads and validates]
+    B -->|Invalid schema| Q[Quarantine/retry per policy]
+    B -->|Valid| C[Dedup by event ID]
+    C -->|Identical duplicate| D[Acknowledge no-op]
     C -->|Conflict| X[Quarantine conflict]
-    C -->|Sự kiện mới| E[Transform / join / aggregate]
-    E --> F[Prepare và commit sink]
-    D --> G[Checkpoint source position và state]
+    C -->|New event| E[Transform / join / aggregate]
+    E --> F[Prepare and commit sink]
+    D --> G[Checkpoint source position and state]
     F --> G
     Q --> G
     X --> G
-    G --> H[Tiếp tục đọc offset tiếp theo]
+    G --> H[Continue reading next offset]
 ~~~
 
-Sơ đồ thể hiện logic, **không** biểu diễn một transaction tự động. Nếu quarantine hoặc conflict output bắt buộc bền vững, việc xác nhận offset cũng phải đợi nhánh đó commit an toàn. Với sink/state độc lập, cần transaction/conditional write/idempotency và phương án recovery.
+The diagram illustrates logic, **not** an automatic transaction. If quarantine or conflict outputs must be durable, offset acknowledgment must wait for those branches to commit safely as well. With independent sinks/state, use transactions/conditional writes/idempotency and recovery plans.
 
-### Thứ tự ưu tiên khi thiết kế
+### Design Priority Order
 
-1. Xác định event identity và handling trùng/xung đột.
-2. Chọn partition key đúng với state/ordering nghiệp vụ.
-3. Xác định nguồn và phạm vi vị trí đọc: topic/partition/offset, LSN, sequence hoặc cursor token.
-4. Thiết kế commit an toàn cho **state + sink + checkpoint**.
-5. Thiết kế timeout, retry, backoff, dead-letter và lỗi nguồn.
-6. Kiểm tra rebalance/zombie worker, data retention và replay.
-7. Đối soát trạng thái cuối, không chỉ quan sát “consumer lag = 0”.
+1. Define event identity and duplicate/conflict handling.
+2. Choose partition keys aligned with business state/ordering.
+3. Identify sources and read-position scope: topic/partition/offset, LSN, sequence, or cursor token.
+4. Design safe commits across **state + sink + checkpoint**.
+5. Design timeouts, retries, backoff, dead-lettering, and source failure handling.
+6. Verify rebalance/zombie workers, data retention, and replay.
+7. Reconcile final state rather than merely watching `consumer lag = 0`.
 
-## 24. Offset của log và cursor của CDC/DB không hoàn toàn giống nhau
+## 24. Log Offsets and CDC/DB Cursors Are Not Identical
 
-Không phải mọi event stream đều dùng thuật ngữ offset như log broker. Một nguồn CDC có thể dùng **log sequence number**, transaction position, binlog coordinate hoặc resume token. Một API có thể dùng cursor phân trang hoặc watermark theo source.
+Not every event stream uses log-broker offset terminology. A CDC source may use a **log sequence number**, transaction position, binlog coordinate, or resume token. An API may use pagination cursors or source watermarks.
 
-| Nguồn | Khái niệm tiến độ | Phạm vi thứ tự |
+| Source | Progress Concept | Ordering Scope |
 |---|---|---|
-| Partitioned append log | `(topic,partition,offset)` | Trong partition |
-| Database transaction log/CDC | Log position, transaction ID, LSN... | Theo cơ chế DB và connector |
-| Outbox table | Record/event ID, change position, relay checkpoint | Phải hiểu transaction/commit order |
-| API có pagination | Cursor token hoặc cặp khóa `(updatedAt,id)` | Theo hợp đồng API/snapshot |
-| File batch | File version + byte/record range | Theo snapshot bất biến |
+| Partitioned append log | `(topic,partition,offset)` | Within partition |
+| Database transaction log/CDC | Log position, transaction ID, LSN, etc. | Per DB and connector mechanics |
+| Outbox table | Record/event ID, change position, relay checkpoint | Must understand transaction/commit order |
+| Paginated API | Cursor token or `(updatedAt,id)` key pair | Per API/snapshot contract |
+| File batch | File version + byte/record range | Per immutable snapshot |
 
-Một trường `updated_at` của bản ghi đang tồn tại **không phải** một change-log position đáng tin mặc định. Nhiều bản ghi có thể trùng timestamp, transaction commit muộn với timestamp cũ và DELETE làm hàng biến mất. Nếu cần mọi INSERT/UPDATE/DELETE, có thể phải dùng CDC hoặc outbox có thiết kế commit phù hợp.
+An `updated_at` column on live rows **is not** a reliable default change-log position. Multiple rows can share timestamps, transactions can commit late with older timestamps, and DELETEs make rows disappear. If every INSERT/UPDATE/DELETE is needed, use CDC or an outbox with proper commit design.
 
-Ngược lại, đọc CDC đúng vị trí không tự quyết định **event time** của giao dịch. Vị trí commit được dùng cho tiếp tục đọc; event time vẫn được dùng cho cửa sổ và luật nghiệp vụ.
+Conversely, reading CDC at the right position does not determine a transaction's **event time**. Commit positions drive read resumption; event time still drives windows and business rules.
 
-### Đọc từ replica hoặc nguồn đã compaction
+### Reading from Replicas or Compacted Sources
 
-Nếu consumer đọc từ replica, nó phải biết replica đã phát được tới vị trí an toàn nào và xử lý lag; không checkpoint “vượt” dữ liệu mà nguồn đọc chưa hiện có. Với compacted log, một số offset cũ có thể không còn record; để dựng state hiện tại cần hiểu snapshot, tombstone, compaction horizon và cơ chế khởi tạo trạng thái.
+If a consumer reads from a replica, it must know what safe position the replica has reached and account for replication lag; never checkpoint "ahead" of data not yet present on the reader source. On compacted logs, older offsets may lack records; reconstructing current state requires understanding snapshots, tombstones, compaction horizons, and state bootstrapping.
 
-## 25. Schema evolution và thay đổi partition key
+## 25. Schema Evolution and Partition Key Changes
 
-Một schema mới có thể thêm `tenantId` vào khóa hoặc đổi kiểu `orderId` từ số sang chuỗi. Nếu producer cũ key theo `orderId` còn producer mới key theo `(tenantId,orderId)`:
+A new schema might add `tenantId` to the key or change `orderId` from integer to string. If old producers key by `orderId` while new producers key by `(tenantId,orderId)`:
 
-- sự kiện cùng thực thể có thể vào partition khác;
-- state của owner cũ có thể không được chuyển;
-- dedup có thể dùng hai dạng khóa, bỏ lọt duplicate hoặc ghép nhầm;
-- downstream join có thể xử lý thiếu tenant;
-- các checkpoint cũ có thể không tương thích với format state mới.
+- events for the same entity may route to different partitions;
+- state from old owners may fail to migrate;
+- dedup may mix two key formats, missing duplicates or mis-grouping;
+- downstream joins may miss tenant attributes;
+- old checkpoints may be incompatible with the new state format.
 
-Một kế hoạch migration cần định nghĩa:
+A migration plan must define:
 
-1. Phiên bản envelope/schema và serialization của partition key.
-2. Quy tắc chuyển dữ liệu và namespace cũ → mới.
-3. Cách build lại hoặc chuyển state, kể cả dedup và window state.
-4. Cách tránh hai version producer cùng phát dữ liệu không nhất quán.
-5. Phạm vi backfill/replay và idempotent result key.
-6. Kiểm thử cả **ordering theo entity** và **state consistency**, không chỉ parse schema thành công.
+1. Envelope/schema versions and partition-key serialization.
+2. Data conversion and old-to-new namespace rules.
+3. How to rebuild or migrate state, including dedup and window state.
+4. Preventing two producer versions from emitting inconsistent keys simultaneously.
+5. Backfill/replay scope and idempotent result keys.
+6. Testing both **per-entity ordering** and **state consistency**, not just schema parsing.
 
-Thay partition key là một thay đổi kiến trúc trong hệ streaming có state, không phải chỉ là đổi tên field.
+Changing a partition key is an architectural change in stateful streaming, not a simple field rename.
 
-## 26. Kiểm thử từng loại định danh và vị trí
+## 26. Testing Each Type of Identifier and Position
 
-| Tình huống | Đầu vào/thao tác | Kỳ vọng |
+| Scenario | Input / Operation | Expectation |
 |---|---|---|
-| Hai message cùng event ID, cùng payload | E-100 ở offset 0 và 1 | Áp dụng một lần, offset sau vẫn tiến |
-| Hai message cùng event ID, khác payload | E-100 amount 100 rồi 999 | Conflict, không bỏ im lặng |
-| Hai event khác ID, cùng entity | E-100 và E-102 cùng O-10 | Giữ cả hai event |
-| Hai source dùng cùng event ID thô | A/E-1 và B/E-1 | Tách namespace nếu ID chỉ duy nhất trong source |
-| Thiếu event ID | `eventId=null` | Quarantine/validate; không dedup mọi null thành một |
-| Sai partition key | Thiếu tenant/order | Validation hoặc routing policy rõ |
-| Composite key va chạm | `a|b` + `c` và `a` + `b|c` | Encoding canonical không va chạm |
-| Cùng key, cùng partition config | Nhiều event cùng order | Cùng partition theo partitioner đã chốt |
-| Tăng số partition | P=3 thành P=4 | Phát hiện mapping thay đổi, state migration |
-| Hai partition có cùng offset | P0/10 và P1/10 | Hai vị trí khác nhau |
-| Checkpoint vector | P0 next=10, P1 next=30 | Khôi phục độc lập, không lấy max |
-| Checkpoint next vs last | Commit last=9 hay next=10 | Restore đúng protocol, không lệch 1 |
-| Broker có offset gaps | Sau offset 3 nhận offset 7 | Không tự coi offset 4–6 là record bị mất |
-| Cùng event ID qua hai topic | Replay/backfill | Dedup scope rõ, không phụ thuộc offset |
-| Producer retry | ACK thất lạc | Event ID ổn định, idempotence theo cấu hình |
-| Consumer crash sau sink | Sink ghi xong, offset chưa commit | Replay không nhân kết quả |
-| Consumer crash trước sink | Offset bị commit sớm | Test phát hiện mất output |
-| Filtered event | Bản ghi không phù hợp nghiệp vụ | Vẫn acknowledge sau handling đúng |
-| Quarantine lỗi | Sai schema và DLQ lỗi | Không commit an toàn trước side output cần thiết |
-| Rebalance giữa hai worker | P0 chuyển owner | Restore offset/state, fencing |
-| Worker zombie | Worker cũ ghi sau mất quyền | Không có hai owner commit cùng state |
-| Offset vượt retention | Resume tại offset đã hết hạn | Báo lỗi, resnapshot/backfill theo policy |
-| Event time out-of-order | 10:05 tới trước 10:02 | Window theo event time, late handling đúng |
-| Cập nhật entity theo version | v3 tới trước v2 | Không ghi đè latest state bằng v2 |
-| Delta event có gaps | Nhận v3, thiếu v2 | Không chỉ lấy max version rồi cho hoàn tất |
-| Một event tách nhiều child | 1 event có 3 line items | Không dedup mất hai child cùng parent |
-| Hot key | Một order/customer nhiều event | Giữ correctness và đo bottleneck |
-| Sink aggregation | Replay PaymentCompleted | Không cộng tiền hai lần |
-| CDC DELETE | Event xóa có tombstone | State/sink thu hồi dữ liệu phù hợp |
+| Two messages, same event ID & payload | E-100 at offsets 0 and 1 | Applied once; later offset still advances |
+| Two messages, same event ID, differing payload | E-100 amount 100 then 999 | Conflict, never silently dropped |
+| Two distinct event IDs, same entity | E-100 and E-102 both for O-10 | Both events retained |
+| Two sources using same raw event ID | A/E-1 and B/E-1 | Namespaced if IDs are only source-unique |
+| Missing event ID | `eventId=null` | Quarantine/validate; never collapse all nulls |
+| Invalid partition key | Missing tenant/order | Explicit validation or routing policy |
+| Composite key collision | `a|b` + `c` and `a` + `b|c` | Collision-free canonical encoding |
+| Same key, same partition config | Multiple events for same order | Same partition per configured partitioner |
+| Partition count increase | P=3 to P=4 | Detect mapping change, migrate state |
+| Two partitions with equal offset | P0/10 and P1/10 | Two distinct positions |
+| Checkpoint vector | P0 next=10, P1 next=30 | Restored independently, never max |
+| Checkpoint next vs. last | Commit last=9 or next=10 | Restored per protocol, no off-by-one |
+| Broker offset gaps | After offset 3 receive offset 7 | Do not assume offsets 4–6 were lost records |
+| Same event ID across two topics | Replay/backfill | Explicit dedup scope, offset-independent |
+| Producer retry | Lost ACK | Stable event ID, configured idempotence |
+| Consumer crash after sink | Sink written, offset uncommitted | Replay does not double results |
+| Consumer crash before sink | Offset committed early | Test catches lost output |
+| Filtered event | Record outside business filter | Still acknowledged after proper handling |
+| Quarantine error | Bad schema and DLQ failure | Never commit safely before required side output |
+| Rebalance between workers | P0 moves owners | Restore offset/state, fencing |
+| Zombie worker | Old worker writes after losing ownership | Never two owners committing same state |
+| Offset past retention | Resume at expired offset | Raise error, resnapshot/backfill per policy |
+| Out-of-order event time | 10:05 arrives before 10:02 | Event-time windowing, proper late handling |
+| Versioned entity updates | v3 arrives before v2 | Do not overwrite latest state with v2 |
+| Delta events with gaps | Receive v3, missing v2 | Never take max version and declare complete |
+| Event split into multiple children | 1 event with 3 line items | Do not dedup away two siblings |
+| Hot key | One order/customer with heavy traffic | Preserve correctness and measure bottleneck |
+| Sink aggregation | Replay PaymentCompleted | Never double-add money |
+| CDC DELETE | Delete event with tombstone | State/sink retracts data properly |
 
-### Kiểm tra bất biến đầu-cuối
+### End-to-End Invariant Check
 
-Với nguồn có phạm vi đã chốt, mỗi record hợp lệ được phân loại đúng một nhánh:
+With a scoped source, each valid record maps to exactly one branch:
 
 ~~~text
 inputRecords
@@ -984,89 +984,89 @@ inputRecords
   + conflictingReplays
   + invalidRecords
 
-newlyAcceptedEvents = số event key lần đầu trong dedup horizon
+newlyAcceptedEvents = count of first-seen event keys within dedup horizon
 ~~~
 
-Nếu nguồn có retry qua nhiều run, các con số trên chỉ đúng **trong phạm vi state dedup và snapshot/retention đã định nghĩa**. Cần thống kê riêng số message được đọc và số event nghiệp vụ duy nhất.
+If a source retries across runs, these counts hold **within the defined dedup state and snapshot/retention scope**. Track physical messages read separately from unique business events.
 
-Với một consumer group và các partition đã gán, checkpoint phải mô tả **tiến độ an toàn của từng partition**, không chứa vị trí chưa commit. Sau restore/replay, kiểm chứng **trạng thái sink/aggregate cuối** tương đương kết quả tham chiếu từ một bản dữ liệu dedup đúng và cùng policy.
+For a consumer group and assigned partitions, checkpoints must reflect **each partition's safe progress**, excluding uncommitted positions. After restore/replay, verify **final sink/aggregate state** matches a reference computed from properly deduplicated data under the same policy.
 
-## 27. Metric, tracing và đối soát thực tế
+## 27. Metrics, Tracing, and Practical Reconciliation
 
-| Metric | Câu hỏi vận hành |
+| Metric | Operational Question |
 |---|---|
-| `stream_records_received_total` | Đã nhận bao nhiêu message vật lý? |
-| `stream_events_accepted_total` | Có bao nhiêu event logic mới được chấp nhận? |
-| `stream_duplicate_events_total` | Có bao nhiêu bản phát lại giống hệt? |
-| `stream_event_id_conflicts_total` | Có bao nhiêu khóa event chứa payload mâu thuẫn? |
-| `stream_invalid_event_ids_total` | ID thiếu/sai định dạng tăng hay không? |
-| `stream_invalid_partition_keys_total` | Bao nhiêu event không có routing key hợp lệ? |
-| `consumer_lag_records` | Consumer chậm bao nhiêu so với nguồn, theo partition? |
-| `consumer_commit_lag_records` | Fetch đã vượt commit an toàn bao xa? |
-| `checkpoint_age_seconds` | Lần checkpoint an toàn cuối cách đây bao lâu? |
-| `checkpoint_failures_total` | Có lỗi commit tiến độ không? |
-| `partition_records_per_second` | Partition nào nóng? |
-| `partition_state_bytes` | State theo partition lớn tới đâu? |
-| `rebalances_total` | Ownership thay đổi nhiều không? |
-| `replay_records_total` | Mức độ đọc lại sau restart/failover |
-| `watermark_lag_seconds` | Event time tiến độ có chậm không? |
-| `late_events_total` | Bao nhiêu event vượt mức trễ cho phép? |
-| `sink_idempotency_conflicts_total` | Sink phát hiện write trùng/xung đột? |
-| `source_position_expired_total` | Có checkpoint ngoài retention? |
+| `stream_records_received_total` | How many physical messages were received? |
+| `stream_events_accepted_total` | How many new logical events were accepted? |
+| `stream_duplicate_events_total` | How many identical redeliveries occurred? |
+| `stream_event_id_conflicts_total` | How many event keys had conflicting payloads? |
+| `stream_invalid_event_ids_total` | Are missing/malformed IDs rising? |
+| `stream_invalid_partition_keys_total` | How many events lacked valid routing keys? |
+| `consumer_lag_records` | How far behind the source is the consumer per partition? |
+| `consumer_commit_lag_records` | How far has fetching outpaced safe commits? |
+| `checkpoint_age_seconds` | How long since the last safe checkpoint? |
+| `checkpoint_failures_total` | Are progress commits failing? |
+| `partition_records_per_second` | Which partitions are hot? |
+| `partition_state_bytes` | How large is per-partition state? |
+| `rebalances_total` | Is ownership changing frequently? |
+| `replay_records_total` | Volume re-read after restarts/failovers |
+| `watermark_lag_seconds` | Is event-time progress stalling? |
+| `late_events_total` | How many events exceeded allowed lateness? |
+| `sink_idempotency_conflicts_total` | Is the sink catching duplicate/conflicting writes? |
+| `source_position_expired_total` | Are any checkpoints outside retention? |
 
-Cần hiểu số đo **lag** của broker có thể tính theo offset và không luôn bằng số record thực còn đọc được khi có lỗ do compaction hoặc các lớp record bị lọc. Đo lag cùng throughput và thời gian thực tế để đánh giá backlog.
+Understand that broker **lag** may be calculated by offsets and does not always equal actual remaining readable records when compaction gaps or filtered layers exist. Combine lag with throughput and age to assess backlogs.
 
-Không đặt `eventId`, `orderId`, `tenantId` giá trị cụ thể vào metric labels vì số tổ hợp quá lớn. Khi cần truy vết, log/trace có kiểm soát có thể mang `eventId`, partition, offset, source, chunk/run ID, version và reason code, đồng thời tuân thủ quy tắc bảo mật/PII.
+Never place specific `eventId`, `orderId`, or `tenantId` values into metric labels due to cardinality explosion. When tracing is needed, controlled logs/traces can record `eventId`, partition, offset, source, chunk/run ID, version, and reason codes while respecting security/PII policies.
 
-### Dữ liệu nhạy cảm và ID
+### Sensitive Data and IDs
 
-Một event ID hoặc order ID có thể được dùng để tra cứu dữ liệu khách hàng. Việc log công khai ID cũng có rủi ro; chỉ ghi thông tin tối thiểu, giới hạn quyền truy cập và retention, cân nhắc tokenization khi cần. Partition key không nên chứa trực tiếp dữ liệu bí mật chỉ để dễ phân nhóm.
+An event ID or order ID may allow looking up customer data. Publicly logging IDs carries risk; log minimal details, enforce access control and retention, and tokenize if necessary. Partition keys should not embed raw secrets merely for convenient grouping.
 
-## 28. Những sai lầm phổ biến
+## 28. Common Mistakes
 
-1. **Dùng offset làm event ID.** Retry/publish lại có offset mới nhưng vẫn là cùng sự kiện.
-2. **Dùng orderId làm event ID.** Xóa mất các cập nhật hợp lệ của cùng đơn.
-3. **Tạo UUID mới mỗi lần producer retry.** Phá khả năng nhận diện bản gửi lại.
-4. **Dùng correlationId như event key duy nhất.** Một yêu cầu có nhiều event.
-5. **Không đặt namespace cho ID chỉ duy nhất cục bộ.** Gộp sai dữ liệu từ nhiều nguồn/tenant.
-6. **Partition theo eventId khi cần state theo entity.** Sự kiện cùng đơn bị tách sang nhiều worker.
-7. **Coi partition key giống idempotency key.** Hai mục tiêu khác nhau.
-8. **Cho rằng cùng key tự bảo đảm thứ tự nghiệp vụ tuyệt đối.** Multi-producer, replay và đổi partition có thể phá giả định.
-9. **So offset giữa hai partition.** Hai số không chung một hệ tọa độ.
-10. **Lưu một offset lớn nhất cho cả topic.** Mất tiến độ riêng của partition khác.
-11. **Nhầm next offset với last processed offset.** Dễ bỏ hoặc đọc lặp một record ở biên.
-12. **Checkpoint fetched offset trước khi sink an toàn.** Gây mất dữ liệu khi crash.
-13. **Không idempotent khi đọc lại sau sink commit.** Gây double count.
-14. **Không ghi offset của message đã lọc/quarantine hợp lệ.** Consumer đọc lặp vô hạn.
-15. **Không phát hiện cùng event ID nhưng payload xung đột.** Lỗi nguồn bị che giấu.
-16. **Dùng Set trong RAM và tuyên bố exactly-once.** Crash/rebalance làm mất state.
-17. **Cho rằng offset liên tục sau log compaction.** Có thể hiểu nhầm lỗ offset là mất event.
-18. **Dùng offset làm event time.** Sai window và temporal join.
-19. **Dùng watermark thay checkpoint.** Không biết sink đã commit an toàn tới đâu.
-20. **Tăng partition không có kế hoạch chuyển state/ordering.** Key có thể chuyển owner.
-21. **Không fencing zombie worker khi rebalance.** Hai owner cùng ghi.
-22. **Đặt TTL dedup ngắn hơn replay horizon mà không công bố.** Replay cũ lọt qua như sự kiện mới.
-23. **Dùng broker idempotence để suy ra sink ngoài cũng exactly-once.** Sai phạm vi bảo đảm.
-24. **Chỉ quan sát consumer lag=0 rồi tuyên bố số liệu đúng.** Vẫn có thể sai join, dedup, checkpoint hoặc aggregate.
+1. **Using offsets as event IDs.** Retries/republishes receive new offsets yet remain the same event.
+2. **Using orderId as event ID.** Erases valid updates to the same order.
+3. **Generating a new UUID on every producer retry.** Breaks redelivery detection.
+4. **Using correlationId as a unique event key.** One request spans multiple events.
+5. **Failing to namespace locally unique IDs.** Collides data across sources/tenants.
+6. **Partitioning by eventId when per-entity state is needed.** Scatters same-order events across workers.
+7. **Treating partition keys as idempotency keys.** Different goals.
+8. **Assuming same key guarantees absolute business order.** Multi-producers, replays, and partition changes break this.
+9. **Comparing offsets across two partitions.** Two numbers without a shared coordinate system.
+10. **Saving one max offset for an entire topic.** Loses individual partition progress.
+11. **Confusing next offset with last processed offset.** Causes off-by-one skips or re-reads.
+12. **Checkpointing fetched offsets before sink durability.** Loses data on crashes.
+13. **Lacking idempotency on replay after sink commit.** Causes double-counting.
+14. **Skipping offset commits for validly filtered/quarantined messages.** Consumer loops infinitely.
+15. **Ignoring same event ID with conflicting payloads.** Masks source bugs.
+16. **Using an in-memory Set and claiming exactly-once.** Crashes/rebalances wipe state.
+17. **Assuming offsets stay contiguous after log compaction.** Mistakes compaction holes for lost events.
+18. **Using offsets as event time.** Corrupts windows and temporal joins.
+19. **Using watermarks instead of checkpoints.** Cannot tell how far the sink safely committed.
+20. **Increasing partitions without state/ordering migration plans.** Keys shift owners unexpectedly.
+21. **Not fencing zombie workers on rebalance.** Two owners write concurrently.
+22. **Setting dedup TTL shorter than replay horizon silently.** Old replays sneak in as new events.
+23. **Inferring external sink exactly-once from broker idempotence.** Wrong guarantee scope.
+24. **Watching consumer lag=0 and declaring numbers accurate.** Joins, dedup, checkpoints, or aggregates can still be wrong.
 
-## 29. Checklist thiết kế luồng sự kiện
+## 29. Event Stream Design Checklist
 
-- [ ] Đã phân biệt event ID, entity ID, correlation ID, idempotency key và partition key theo ý nghĩa nghiệp vụ.
-- [ ] Event ID ổn định qua retry, có namespace/độ duy nhất được mô tả và xử lý trường hợp ID thiếu/xung đột.
-- [ ] Khóa phân vùng chọn theo state, ordering và grain; composite key có encoding canonical, chứa tenant khi cần.
-- [ ] Đã kiểm tra producer/serializer/partitioner và kế hoạch khi số partition hoặc schema đổi.
-- [ ] Không suy từ cùng key rằng mọi event nằm đúng thứ tự nghiệp vụ; có version/sequence/tie-breaker khi cần.
-- [ ] Read position lưu theo topic/partition/group hoặc cursor scope đúng nguồn, phân biệt next offset và last processed.
-- [ ] Không so offset xuyên partition hoặc dùng offset làm timestamp.
-- [ ] Có quy trình xử lý offset gap, retention/compaction, lag và position không còn hợp lệ.
-- [ ] Phân biệt fetched, processed và committed progress; checkpoint không vượt output/state đã xử lý an toàn.
-- [ ] Khi retry, sink có khóa idempotent, transaction/commit protocol hoặc cơ chế khác phù hợp mức bảo đảm.
-- [ ] Dedup state có retention/horizon phù hợp với source replay, checkpoint và yêu cầu kiểm toán.
-- [ ] Với processing stateful, có khôi phục state/watermark/timer khi rebalance và fencing worker mất ownership.
-- [ ] Với event time, có watermark, allowed lateness, TTL, version và sửa/retraction output đúng hợp đồng.
-- [ ] Với batch/micro-batch, phạm vi offset nửa mở, snapshot/log version và checkpoint độc lập theo partition.
-- [ ] Với join/aggregate/flatMap, hiểu cardinality và không loại hoặc nhân dữ liệu vì dùng sai loại ID.
-- [ ] Có bài thử duplicate, conflict, gap, crash hai thời điểm, cross-partition, rebalance, late event và expired position.
-- [ ] Có đối soát count vật lý với số event logic, metric lag/state/sink và audit có kiểm soát.
+- [ ] Distinguished event ID, entity ID, correlation ID, idempotency key, and partition key by business meaning.
+- [ ] Event ID stable across retries, documented namespace/uniqueness, and handling for missing/conflicting IDs.
+- [ ] Partition key chosen for state, ordering, and grain; composite keys canonically encoded with tenant when needed.
+- [ ] Verified producers/serializers/partitioners and migration plans when partition counts or schemas evolve.
+- [ ] Never assumed same key implies total business order; versions/sequences/tie-breakers used as needed.
+- [ ] Read positions stored per topic/partition/group or proper source cursor scope, distinguishing next offset vs. last processed.
+- [ ] Never comparing offsets cross-partition or using offsets as timestamps.
+- [ ] Procedures for offset gaps, retention/compaction, lag, and expired positions.
+- [ ] Distinguished fetched, processed, and committed progress; checkpoints never pass safely handled state/outputs.
+- [ ] Under retries, sinks have idempotent keys, transactions/commit protocols, or equivalent mechanisms per guarantee level.
+- [ ] Dedup state retention/horizon aligns with source replay, checkpoints, and audit needs.
+- [ ] For stateful processing, state/watermark/timer recovery on rebalance and fencing for stale owners.
+- [ ] For event time, watermarks, allowed lateness, TTL, versioning, and output updates/retractions per contract.
+- [ ] For batch/micro-batch, half-open offset ranges, snapshot/log versions, and per-partition checkpoints.
+- [ ] For joins/aggregations/flatMap, cardinality understood without dropping or multiplying records via wrong IDs.
+- [ ] Tests cover duplicates, conflicts, gaps, two-point crashes, cross-partition, rebalances, late events, and expired positions.
+- [ ] Physical record counts reconciled against logical events, lag/state/sink metrics, and controlled audits.
 
-**Ghi nhớ:** **Event ID** trả lời *“đây có phải cùng một sự kiện không?”*; **partition key** trả lời *“sự kiện này thuộc luồng xử lý/state/ordering nào?”*; **read position** trả lời *“consumer đã đọc và commit an toàn tới đâu trong log?”*. Ba khái niệm liên quan nhưng **không thể thay thế nhau**. Trong **DATA_PROCESSING**, một pipeline event stream đáng tin cậy phải giữ nguyên danh tính nghiệp vụ, tuyến phân vùng nhất quán, tiến độ đọc theo từng partition, trạng thái checkpoint và cơ chế ghi idempotent để việc lọc, biến đổi, join và tổng hợp vẫn đúng qua retry, batch, streaming và xử lý phân tán.
+**Key takeaway:** **Event ID** answers *"is this the same event?"*; **partition key** answers *"which processing/state/ordering lane does this event belong to?"*; **read position** answers *"how far has the consumer read and safely committed in the log?"* These three concepts are related yet **cannot substitute for one another**. In **DATA_PROCESSING**, a reliable event-stream pipeline preserves business identity, routes partitions consistently, tracks per-partition read progress, checkpoints state, and writes idempotently so filtering, transformation, joins, and aggregation stay accurate across retries, batches, streaming, and distributed execution.

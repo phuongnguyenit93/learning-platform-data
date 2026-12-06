@@ -1,146 +1,146 @@
-# Vai trò của containerd, shim và runtime cấp thấp như runc hoặc crun
+# Roles of containerd, Shim, and Low-Level Runtimes Such as runc or crun
 
-Trong chương **Kiến trúc hệ sinh thái container và các chuẩn OCI**, module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Để hiểu một container được khởi chạy như thế nào, cần phân biệt vai trò của container engine, containerd, shim và runtime cấp thấp.
+Within the chapter **Container Ecosystem Architecture and OCI Standards**, the module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while also practicing building, distributing, and running images as well as managing networking, storage, resources, security, and deployment lifecycles. To understand how a container is launched, it is necessary to distinguish the roles of the container engine, `containerd`, the shim, and the low-level runtime.
 
-Trong một kiến trúc phổ biến trên Linux, **containerd** quản lý vòng đời container và các tài nguyên liên quan; **containerd-shim** giữ vai trò trung gian gắn với tiến trình container, giúp tiến trình tiếp tục hoạt động khi daemon containerd cần khởi động lại; còn **runc** hoặc **crun** thực hiện các bước tạo môi trường cô lập theo cấu hình OCI và yêu cầu kernel khởi chạy tiến trình. Các thành phần này phối hợp để biến image cùng cấu hình thành một tiến trình đang chạy.
+In a common architecture on Linux, **containerd** manages the container lifecycle and related resources; **containerd-shim** acts as an intermediary attached to the container process, allowing the process to keep running when the `containerd` daemon needs to restart; and **runc** or **crun** performs the steps to create the isolated environment according to OCI configuration and asks the kernel to start the process. These components work together to turn an image and configuration into a running process.
 
-## 1. Nhìn tổng thể kiến trúc thực thi container
+## 1. Overview of Container Execution Architecture
 
-Một lệnh như `docker run` hoặc một yêu cầu từ Kubernetes không trực tiếp tự tạo namespaces, mount filesystem và khởi chạy tiến trình. Yêu cầu đi qua các lớp quản lý, mỗi lớp đảm nhận một nhóm trách nhiệm. Sơ đồ dưới đây minh họa một đường đi thường gặp khi Docker Engine sử dụng containerd trên Linux:
+A command like `docker run` or a request from Kubernetes does not directly create namespaces, mount filesystems, and launch processes on its own. The request passes through management layers, each responsible for a set of tasks. The diagram below illustrates a common path when Docker Engine uses `containerd` on Linux:
 
 ```mermaid
 flowchart TD
-    A[Người vận hành / Docker CLI] --> B[Docker Engine API]
+    A[Operator / Docker CLI] --> B[Docker Engine API]
     B --> C[containerd]
     C --> D[containerd-shim]
-    D --> E[runc hoặc crun]
+    D --> E[runc or crun]
     E --> F[Linux kernel]
-    F --> G[Tiến trình ứng dụng trong container]
-    C --> H[Image store và content store]
-    C --> I[Snapshotter và root filesystem]
-    C --> J[Network / volume qua thành phần tích hợp]
+    F --> G[Application process inside container]
+    C --> H[Image store and content store]
+    C --> I[Snapshotter and root filesystem]
+    C --> J[Network / volume via integrated components]
 ```
 
-Trong sơ đồ này, containerd điều phối công việc và lưu trạng thái quản lý; shim duy trì kết nối quản lý với tiến trình container; runtime cấp thấp thiết lập môi trường ban đầu; kernel thực thi tiến trình và cung cấp các cơ chế cô lập. Chi tiết triển khai có thể khác nhau tùy container engine, runtime, phiên bản và hệ điều hành. Sơ đồ tập trung vào mô hình Linux với containerd và OCI runtime.
+In this diagram, `containerd` orchestrates work and stores management state; the shim maintains the management connection with the container process; the low-level runtime sets up the initial environment; and the kernel executes the process and provides isolation mechanisms. Implementation details vary depending on the container engine, runtime, version, and operating system. The diagram focuses on the Linux model with `containerd` and an OCI runtime.
 
-Khi sử dụng Kubernetes, đường đi thường bắt đầu từ kubelet. Kubelet gửi yêu cầu qua Container Runtime Interface (CRI) tới CRI plugin của containerd. Plugin này chuyển yêu cầu thành thao tác containerd, sau đó containerd và shim phối hợp với runtime cấp thấp để chạy workload. Như vậy, Kubernetes không cần gọi trực tiếp `runc` cho từng container; nó làm việc thông qua giao diện runtime đã cấu hình.
+When using Kubernetes, the path typically starts from `kubelet`. `kubelet` sends requests over the Container Runtime Interface (CRI) to the `containerd` CRI plugin. This plugin translates the requests into `containerd` operations, after which `containerd` and the shim coordinate with the low-level runtime to run workloads. Thus, Kubernetes does not need to invoke `runc` directly for each container; it works through the configured runtime interface.
 
 ```mermaid
 flowchart TD
     A[Kubelet] --> B[CRI: RunPodSandbox / CreateContainer / StartContainer]
     B --> C[containerd CRI plugin]
-    C --> D[containerd task và snapshot]
+    C --> D[containerd task and snapshot]
     D --> E[containerd-shim]
-    E --> F[runc hoặc crun]
+    E --> F[runc or crun]
     F --> G[Linux kernel]
     G --> H[Container process]
 ```
 
-## 2. containerd là gì và đảm nhận những việc nào?
+## 2. What Is containerd and What Does It Handle?
 
-`containerd` là một container runtime cấp cao, tập trung quản lý vòng đời container và những thành phần cần thiết để phân phối, chuẩn bị và chạy container. Nó được thiết kế như một dịch vụ nền (daemon) có API để các hệ thống khác tích hợp. Docker Engine và Kubernetes có thể sử dụng containerd làm thành phần quản lý thực thi.
+`containerd` is a high-level container runtime focused on managing the container lifecycle and the components required to distribute, prepare, and run containers. It is designed as a background service (daemon) with an API for other systems to integrate with. Docker Engine and Kubernetes can both use `containerd` as their execution management component.
 
-containerd đảm nhiệm các nhóm công việc chính sau:
+`containerd` handles the following main groups of tasks:
 
-- **Quản lý image và nội dung:** tiếp nhận image, lưu metadata, quản lý content-addressed blobs và chuẩn bị các lớp filesystem để tạo root filesystem cho container.
-- **Quản lý snapshot:** phối hợp snapshotter để tạo, mount và quản lý các snapshot filesystem. Snapshotter có thể sử dụng overlay filesystem hoặc một cơ chế lưu trữ phù hợp khác.
-- **Quản lý container và task:** lưu cấu hình, metadata và trạng thái quản lý; tạo task để đại diện cho tiến trình hoặc nhóm tiến trình đang được thực thi.
-- **Điều phối runtime:** chọn runtime handler, tạo shim và yêu cầu runtime cấp thấp thực hiện thao tác theo đặc tả OCI.
-- **Quản lý vòng đời:** cung cấp thao tác tạo, khởi chạy, tạm dừng, tiếp tục, kết thúc và xóa task/container theo khả năng của runtime và nền tảng.
-- **Tích hợp nền tảng:** cung cấp API và plugin để các hệ thống như Docker Engine hoặc CRI plugin của Kubernetes sử dụng.
+- **Image and content management:** receiving images, storing metadata, managing content-addressed blobs, and preparing filesystem layers to build the container's root filesystem.
+- **Snapshot management:** coordinating with snapshotters to create, mount, and manage filesystem snapshots. A snapshotter may use an overlay filesystem or another suitable storage mechanism.
+- **Container and task management:** storing configuration, metadata, and management state; creating tasks to represent the process or group of processes being executed.
+- **Runtime orchestration:** selecting the runtime handler, creating the shim, and instructing the low-level runtime to perform operations per the OCI specification.
+- **Lifecycle management:** providing operations to create, start, pause, resume, terminate, and delete tasks/containers according to runtime and platform capabilities.
+- **Platform integration:** exposing APIs and plugins for systems such as Docker Engine or the Kubernetes CRI plugin to consume.
 
-containerd không đồng nghĩa với toàn bộ nền tảng Docker. Docker Engine cung cấp thêm API và trải nghiệm người dùng, bao gồm lệnh `docker`, các tính năng quản lý ở cấp sản phẩm và những thành phần tích hợp khác. containerd tập trung vào quản lý vòng đời container ở lớp nền. Một hệ thống có thể dùng containerd mà không cần Docker Engine.
+`containerd` is not synonymous with the entire Docker platform. Docker Engine provides additional APIs and user experience, including the `docker` command, product-level management features, and other integrated components. `containerd` focuses on container lifecycle management at the underlying layer. A system can use `containerd` without Docker Engine.
 
-### Container record và task
+### Container Records and Tasks
 
-Trong containerd, cần phân biệt đối tượng **container** với **task**:
+In `containerd`, it is important to distinguish a **container** object from a **task**:
 
-| Khái niệm | Ý nghĩa | Ví dụ trạng thái |
+| Concept | Meaning | Example State |
 | --- | --- | --- |
-| Container | Metadata mô tả container: image, snapshot/root filesystem, cấu hình runtime và thông tin quản lý | Có thể tồn tại dù chưa có tiến trình chạy |
-| Task | Thực thể thực thi gắn với container, đại diện cho tiến trình được runtime khởi chạy | Created, Running, Paused, Stopped tùy trạng thái |
+| Container | Metadata describing the container: image, snapshot/root filesystem, runtime configuration, and management info | Can exist even before a process is running |
+| Task | Execution entity attached to a container, representing the process launched by the runtime | Created, Running, Paused, Stopped depending on state |
 
-Sự tách biệt này hữu ích vì cấu hình và filesystem của container có thể được chuẩn bị trước, trong khi task được tạo và khởi chạy ở thời điểm khác. Khi task kết thúc, metadata container có thể vẫn còn để người vận hành kiểm tra hoặc xóa theo quy trình. Vì thế, một container record còn tồn tại không nhất thiết có nghĩa là ứng dụng đang chạy.
+This separation is useful because the container's configuration and filesystem can be prepared ahead of time, while the task is created and started at a different moment. When a task finishes, the container metadata may remain so operators can inspect or remove it according to procedures. Therefore, an existing container record does not necessarily mean the application is running.
 
-### API và plugin
+### APIs and Plugins
 
-containerd cung cấp API cho client và các thành phần tích hợp. Kiến trúc plugin cho phép bổ sung hoặc lựa chọn các khả năng như snapshotter, content service, runtime và các thành phần khác. Ví dụ, một hệ thống có thể sử dụng snapshotter overlayfs để quản lý filesystem trên Linux; cấu hình khác có thể sử dụng snapshotter phù hợp với storage backend của môi trường.
+`containerd` provides APIs for clients and integrating components. Its plugin architecture allows adding or selecting capabilities such as snapshotters, content services, runtimes, and other components. For example, a system might use the `overlayfs` snapshotter to manage filesystems on Linux; another configuration might use a snapshotter suited to the environment's storage backend.
 
-Khi triển khai thực tế, lựa chọn snapshotter và runtime handler ảnh hưởng đến cách filesystem được tạo, cách workload được khởi chạy và những tính năng nền tảng có thể sử dụng. Người vận hành nên kiểm tra cấu hình containerd của chính môi trường thay vì giả định mọi máy đều có cùng plugin hoặc cùng đường dẫn socket.
+In real-world deployments, choosing a snapshotter and runtime handler affects how filesystems are created, how workloads are launched, and which platform features can be used. Operators should inspect the `containerd` configuration of their actual environment rather than assuming every host has the same plugins or socket paths.
 
-## 3. Shim là gì và vì sao cần shim?
+## 3. What Is a Shim and Why Is It Needed?
 
-**Shim** là tiến trình trung gian tồn tại giữa containerd và tiến trình container. Với kiến trúc containerd runtime v2, containerd khởi chạy một shim phù hợp với runtime handler. Shim giao tiếp với containerd qua giao thức nội bộ, thường là ttrpc, và làm việc với runtime cấp thấp để tạo hoặc quản lý tiến trình container.
+A **shim** is an intermediary process that sits between `containerd` and the container process. In the `containerd` runtime v2 architecture, `containerd` launches a shim corresponding to the runtime handler. The shim communicates with `containerd` over an internal protocol, typically `ttrpc`, and works with the low-level runtime to create or manage the container process.
 
-Shim giải quyết một vấn đề vòng đời quan trọng: daemon quản lý không nên trở thành tiến trình cha duy nhất mà sự tồn tại của nó quyết định trực tiếp việc container còn chạy hay không. Khi containerd phải khởi động lại hoặc được nâng cấp, shim có thể tiếp tục giữ vai trò quản lý tiến trình container và kết nối trạng thái thực thi trở lại khi containerd hoạt động. Nhờ đó, một lần khởi động lại daemon containerd không mặc nhiên buộc tất cả container đang chạy phải dừng.
+The shim solves a critical lifecycle problem: the managing daemon should not become the sole parent process whose survival directly determines whether containers stay alive. When `containerd` must restart or be upgraded, the shim can continue managing the container process and reconnect execution state once `containerd` comes back up. As a result, restarting the `containerd` daemon does not automatically force all running containers to stop.
 
-Shim thường đảm nhận các trách nhiệm sau:
+The shim typically handles the following responsibilities:
 
-- Duy trì tiến trình quản lý gắn với container hoặc workload theo runtime handler.
-- Giao tiếp với containerd để nhận yêu cầu và báo cáo trạng thái task.
-- Theo dõi tiến trình container, thu nhận trạng thái kết thúc và hỗ trợ thu hồi tiến trình con (reaping) khi cần.
-- Quản lý hoặc chuyển tiếp các luồng standard input, standard output và standard error theo cấu hình.
-- Gọi runtime cấp thấp để tạo, khởi chạy hoặc thực hiện các thao tác vòng đời ban đầu.
-- Duy trì khả năng quản lý tiến trình container trong thời gian daemon containerd tạm thời không hoạt động.
+- Maintaining the management process attached to the container or workload according to the runtime handler.
+- Communicating with `containerd` to receive requests and report task status.
+- Monitoring the container process, capturing exit status, and assisting with child process reaping when needed.
+- Managing or forwarding standard input, standard output, and standard error streams as configured.
+- Invoking the low-level runtime to create, start, or execute initial lifecycle operations.
+- Maintaining the ability to manage the container process while the `containerd` daemon is temporarily unavailable.
 
-Không nên hiểu shim là một container khác hay là một runtime thay thế hoàn toàn runc/crun. Shim là lớp điều phối và duy trì vòng đời; runtime cấp thấp thực hiện các bước thiết lập môi trường theo OCI. Cách tổ chức tiến trình shim có thể thay đổi theo runtime handler: mô hình runc phổ biến dùng shim cho từng container, trong khi một số runtime chuyên biệt có thể tổ chức shim theo sandbox hoặc nhóm workload.
+The shim should not be understood as another container or as a runtime that completely replaces `runc`/`crun`. The shim is a lifecycle maintenance and coordination layer; the low-level runtime executes the OCI environment setup steps. How shim processes are organized can vary by runtime handler: the common `runc` model uses one shim per container, whereas some specialized runtimes may organize shims per sandbox or workload group.
 
-### Shim khác gì với dockershim?
+### How Does Shim Differ from dockershim?
 
-Hai tên gọi dễ gây nhầm lẫn:
+Two similar-looking names are easily confused:
 
-- **containerd-shim** là thành phần của kiến trúc containerd, nằm giữa containerd và tiến trình container.
-- **dockershim** là lớp tích hợp lịch sử từng cho phép kubelet giao tiếp với Docker Engine thông qua CRI. Kubernetes đã loại bỏ dockershim tích hợp khỏi kubelet từ phiên bản 1.24; điều đó không có nghĩa containerd-shim bị loại bỏ. Đây là hai thành phần ở hai vị trí kiến trúc khác nhau.
+- **containerd-shim** is a component of the `containerd` architecture sitting between `containerd` and the container process.
+- **dockershim** was a historical integration layer that allowed `kubelet` to talk to Docker Engine via CRI. Kubernetes removed the built-in `dockershim` from `kubelet` in version 1.24; that does not mean `containerd-shim` was removed. These are two different components at different places in the architecture.
 
-Khi đọc tài liệu hoặc log, cần xác định đang nói về shim nào. Việc nhầm dockershim với containerd-shim có thể dẫn đến chẩn đoán sai đường đi của yêu cầu tạo container.
+When reading documentation or logs, identify which shim is being discussed. Confusing `dockershim` with `containerd-shim` can lead to misdiagnosing the request path of container creation.
 
-## 4. Runtime cấp thấp: runc và crun
+## 4. Low-Level Runtimes: runc and crun
 
-Runtime cấp thấp (low-level runtime) nhận cấu hình container theo đặc tả OCI Runtime Specification và thực hiện các thao tác cần thiết để tạo tiến trình trong môi trường cô lập. Trên Linux, các thao tác thường bao gồm thiết lập namespaces, cgroups, mount, root filesystem, credentials, capabilities, bộ lọc system call và cấu hình tiến trình trước khi `exec` chương trình cần chạy.
+A low-level runtime takes a container configuration conforming to the OCI Runtime Specification and performs the operations needed to create a process in an isolated environment. On Linux, these operations typically include setting up namespaces, cgroups, mounts, root filesystem, credentials, capabilities, system call filters, and process settings before calling `exec` on the target program.
 
-Hai runtime thường gặp là `runc` và `crun`.
+Two commonly encountered runtimes are `runc` and `crun`.
 
 ### runc
 
-`runc` là một triển khai runtime theo OCI Runtime Specification, được sử dụng rộng rãi trong hệ sinh thái container. Nó thực hiện các thao tác tạo, khởi chạy, kết thúc và xóa container theo cấu hình runtime. Nhiều nền tảng dựa vào runc thông qua containerd hoặc các lớp quản lý khác.
+`runc` is an implementation of the OCI Runtime Specification widely used across the container ecosystem. It performs container create, start, terminate, and delete operations according to the runtime configuration. Many platforms rely on `runc` through `containerd` or other management layers.
 
-Trong mô hình thường gặp, runc được gọi để thực hiện các thao tác vòng đời ban đầu rồi kết thúc; shim tiếp tục tồn tại để theo dõi tiến trình container và giao tiếp với containerd. Vì vậy, không nên mặc định rằng có một tiến trình `runc` thường trực cho toàn bộ thời gian container chạy.
+In the typical model, `runc` is invoked to execute initial lifecycle operations and then exits; the shim continues running to monitor the container process and communicate with `containerd`. Therefore, do not assume a persistent `runc` process exists for the entire lifetime of a running container.
 
 ### crun
 
-`crun` cũng là một triển khai OCI runtime, được viết bằng C. Nó có thể được dùng thay cho runc trong những môi trường và runtime handler hỗ trợ. crun được thiết kế gọn nhẹ và có thể có thời gian khởi chạy hoặc mức tiêu thụ bộ nhớ thấp trong một số tình huống; kết quả thực tế phụ thuộc workload, cấu hình kernel, storage và cách tích hợp.
+`crun` is also an OCI runtime implementation, written in C. It can be used in place of `runc` in supported environments and runtime handlers. `crun` is designed to be lightweight and may offer lower startup latency or memory consumption in some scenarios; actual results depend on workload, kernel configuration, storage, and integration.
 
-crun không phải một container engine. Nó không thay thế toàn bộ chức năng quản lý image, content store, snapshot và vòng đời cấp cao của containerd. Nó thực hiện vai trò runtime cấp thấp theo OCI, tương tự vị trí mà runc đảm nhiệm.
+`crun` is not a container engine. It does not replace `containerd`'s image management, content store, snapshots, or high-level lifecycle management. It fulfills the low-level OCI runtime role, similar to the position `runc` holds.
 
-### So sánh vai trò
+### Role Comparison
 
-| Thành phần | Lớp kiến trúc | Trách nhiệm chính | Vòng đời điển hình |
+| Component | Architectural Layer | Primary Responsibility | Typical Lifecycle |
 | --- | --- | --- | --- |
-| containerd | Runtime cấp cao | Quản lý image, snapshot, metadata, task và điều phối runtime | Dịch vụ nền lâu dài |
-| containerd-shim | Lớp trung gian theo runtime handler | Giữ liên kết quản lý với tiến trình container, theo dõi trạng thái và I/O | Tồn tại cùng vòng đời task/container theo thiết kế runtime |
-| runc | Runtime cấp thấp | Thực thi OCI lifecycle, thiết lập môi trường cô lập và khởi chạy tiến trình | Thường được gọi cho thao tác rồi kết thúc |
-| crun | Runtime cấp thấp | Thực thi OCI lifecycle như một lựa chọn thay thế runc | Thường được gọi cho thao tác rồi kết thúc |
+| containerd | High-level runtime | Manage images, snapshots, metadata, tasks, and orchestrate runtimes | Long-running background service |
+| containerd-shim | Intermediary layer per runtime handler | Maintain management link to container process, track state and I/O | Lives alongside the task/container lifecycle per runtime design |
+| runc | Low-level runtime | Execute OCI lifecycle, set up isolated environment, and launch process | Typically invoked for an operation and exits |
+| crun | Low-level runtime | Execute OCI lifecycle as an alternative to runc | Typically invoked for an operation and exits |
 
-## 5. OCI Runtime Specification kết nối các thành phần ra sao?
+## 5. How Does the OCI Runtime Specification Connect These Components?
 
-Open Container Initiative (OCI) công bố các đặc tả giúp những công cụ khác nhau có thể trao đổi image và thực thi container theo một hợp đồng chung. Với chủ đề này, đặc tả quan trọng là **OCI Runtime Specification**.
+The Open Container Initiative (OCI) publishes specifications enabling different tools to exchange images and execute containers under a shared contract. For this topic, the key specification is the **OCI Runtime Specification**.
 
-Một OCI runtime bundle thường gồm:
+An OCI runtime bundle typically contains:
 
-- `config.json`: mô tả cấu hình runtime, bao gồm process, root filesystem, mounts, namespaces, cgroups, hooks, Linux capabilities và các thiết lập liên quan.
-- Thư mục `rootfs`: hệ thống tệp gốc mà tiến trình container sử dụng.
+- `config.json`: describes runtime configuration, including process, root filesystem, mounts, namespaces, cgroups, hooks, Linux capabilities, and related settings.
+- `rootfs` directory: the root filesystem used by the container process.
 
-Runtime nhận bundle và thực hiện các thao tác theo vòng đời OCI. Một số thao tác thường gặp là:
+The runtime receives the bundle and performs operations following the OCI lifecycle. Common operations include:
 
-1. `create`: tạo container runtime và chuẩn bị tiến trình theo cấu hình, nhưng chưa thực thi chương trình chính.
-2. `start`: cho phép tiến trình đã tạo bắt đầu thực thi.
-3. `state`: truy vấn trạng thái container runtime.
-4. `kill`: gửi tín hiệu đến tiến trình trong container.
-5. `delete`: xóa trạng thái runtime sau khi container đã dừng theo yêu cầu.
+1. `create`: creates the runtime container and prepares the process per the configuration, without yet executing the main program.
+2. `start`: allows the created process to begin executing.
+3. `state`: queries the runtime container state.
+4. `kill`: sends a signal to the process inside the container.
+5. `delete`: removes runtime state after the container has stopped as requested.
 
-Runtime cấp thấp không cần biết người dùng đã gõ `docker run`, Kubernetes đã tạo Pod hay một hệ thống điều phối khác đã gửi yêu cầu. Nó nhận cấu hình theo hợp đồng OCI và thực hiện phần việc của mình. Lớp quản lý cấp cao chịu trách nhiệm chuẩn bị image, filesystem, cấu hình và gọi runtime đúng trình tự.
+The low-level runtime does not need to know whether a user typed `docker run`, Kubernetes created a Pod, or another orchestrator sent the request. It receives configuration following the OCI contract and performs its part. The high-level management layer is responsible for preparing the image, filesystem, and configuration, and calling the runtime in the right sequence.
 
-Ví dụ, một bundle có thể chứa cấu hình rút gọn minh họa như sau. Đây chỉ là đoạn trích để cho thấy cấu trúc; một `config.json` thực tế cần các trường bắt buộc và giá trị phù hợp với môi trường:
+For example, a bundle might contain a simplified illustrative configuration like the following. This is only an excerpt to show structure; a real `config.json` requires mandatory fields and values suited to the environment:
 
 ```json
 {
@@ -167,11 +167,11 @@ Ví dụ, một bundle có thể chứa cấu hình rút gọn minh họa như s
 }
 ```
 
-Runtime chuyển các trường cấu hình thành thao tác hệ thống. Ví dụ, `process.args` xác định chương trình và đối số sẽ chạy; `root.path` chỉ tới root filesystem; các namespace yêu cầu runtime tạo góc nhìn cô lập tương ứng. Runtime có thể thiết lập thêm user, capabilities, seccomp, cgroups và mounts theo cấu hình đầy đủ.
+The runtime translates configuration fields into system operations. For example, `process.args` specifies the program and arguments to run; `root.path` points to the root filesystem; namespaces instruct the runtime to create the corresponding isolated views. The runtime can also configure users, capabilities, seccomp, cgroups, and mounts per the full configuration.
 
-## 6. Trình tự tạo và chạy container qua containerd
+## 6. Sequence of Creating and Running a Container via containerd
 
-Một luồng thực thi tổng quát có thể chia thành các giai đoạn dưới đây. Chi tiết nội bộ thay đổi theo phiên bản và runtime handler, nhưng trách nhiệm giữa các lớp tương đối ổn định.
+A general execution flow can be broken down into the stages below. Internal details vary by version and runtime handler, while responsibilities across layers remain relatively stable.
 
 ```mermaid
 sequenceDiagram
@@ -180,153 +180,153 @@ sequenceDiagram
     participant S as containerd-shim
     participant R as runc / crun
     participant K as Linux kernel
-    Client->>C: Yêu cầu tạo container và task
-    C->>C: Chuẩn bị image, snapshot, rootfs và metadata
-    C->>S: Khởi chạy shim và gửi cấu hình task
-    S->>R: create theo OCI bundle
-    R->>K: Thiết lập namespace, mount, cgroup, credentials
-    K-->>R: Môi trường tiến trình đã được chuẩn bị
-    R-->>S: Trả kết quả create
+    Client->>C: Request container and task creation
+    C->>C: Prepare image, snapshot, rootfs, and metadata
+    C->>S: Launch shim and send task config
+    S->>R: create per OCI bundle
+    R->>K: Set up namespaces, mounts, cgroups, credentials
+    K-->>R: Process environment prepared
+    R-->>S: Return create result
     S->>R: start
-    R->>K: Cho tiến trình ứng dụng thực thi
-    K-->>S: Theo dõi tiến trình và trạng thái thoát
-    S-->>C: Báo cáo trạng thái task
-    C-->>Client: Trả kết quả thao tác
+    R->>K: Execute application process
+    K-->>S: Monitor process and exit status
+    S-->>C: Report task state
+    C-->>Client: Return operation result
 ```
 
-Có thể diễn giải từng giai đoạn như sau:
+Each stage can be explained as follows:
 
-**Tiếp nhận yêu cầu.** Docker Engine hoặc CRI plugin gửi yêu cầu tạo workload tới containerd. Yêu cầu có thể chỉ định image, command, biến môi trường, mount, giới hạn tài nguyên và runtime handler.
+**Receiving the request.** Docker Engine or the CRI plugin sends a workload creation request to `containerd`. The request may specify the image, command, environment variables, mounts, resource limits, and runtime handler.
 
-**Chuẩn bị image và filesystem.** containerd kiểm tra image đã có trong content store hay chưa; nếu cần, lớp phía trên thực hiện việc pull image. Snapshotter chuẩn bị root filesystem từ các lớp image. Cấu hình container được lưu trong metadata.
+**Preparing the image and filesystem.** `containerd` checks whether the image is already in the content store; if needed, the upper layer pulls the image. The snapshotter prepares the root filesystem from the image layers. Container configuration is stored in metadata.
 
-**Tạo shim và task.** containerd chọn runtime handler và khởi chạy shim phù hợp. Shim nhận thông tin về task, bundle và các thiết lập I/O cần thiết.
+**Creating the shim and task.** `containerd` selects the runtime handler and launches the appropriate shim. The shim receives task details, the bundle, and required I/O settings.
 
-**Thực thi runtime cấp thấp.** Shim gọi runc hoặc crun để thực hiện các thao tác OCI. Runtime thiết lập root filesystem, mount, namespaces, cgroups và thông tin bảo mật trước khi khởi chạy tiến trình ứng dụng.
+**Low-level runtime execution.** The shim invokes `runc` or `crun` to perform the OCI operations. The runtime sets up the root filesystem, mounts, namespaces, cgroups, and security attributes before launching the application process.
 
-**Theo dõi tiến trình.** Sau khi tiến trình chính bắt đầu, shim theo dõi trạng thái, nhận biết khi tiến trình kết thúc và báo cáo lại cho containerd. containerd cập nhật trạng thái quản lý và phản hồi cho client.
+**Process monitoring.** Once the main process starts, the shim monitors its state, detects when the process exits, and reports back to `containerd`. `containerd` updates management state and responds to the client.
 
-**Dừng và dọn dẹp.** Khi nhận yêu cầu dừng, lớp quản lý gửi tín hiệu thông qua shim/runtime. Sau khi tiến trình kết thúc, runtime và shim hoàn tất các thao tác dọn dẹp; metadata và snapshot được xóa theo yêu cầu và chính sách của lớp quản lý.
+**Stopping and cleanup.** When a stop request arrives, the management layer sends signals via the shim/runtime. After the process exits, the runtime and shim finish cleanup; metadata and snapshots are removed according to requests and management layer policies.
 
-## 7. Điều gì xảy ra khi containerd khởi động lại?
+## 7. What Happens When containerd Restarts?
 
-Một lợi ích quan trọng của shim là tách vòng đời tiến trình container khỏi vòng đời daemon containerd. Nếu containerd bị dừng để nâng cấp hoặc khởi động lại, shim có thể tiếp tục giữ tiến trình container hoạt động. Khi containerd chạy lại, nó có thể kết nối tới shim còn tồn tại và khôi phục thông tin trạng thái cần thiết.
+A key benefit of the shim is decoupling the container process lifecycle from the `containerd` daemon lifecycle. If `containerd` is stopped for an upgrade or restart, the shim can continue keeping the container process running. When `containerd` starts again, it can reconnect to surviving shims and recover the required state information.
 
-Điều này không có nghĩa mọi lỗi của containerd đều không ảnh hưởng đến workload. Kernel, shim, tiến trình ứng dụng, filesystem, mạng và các dịch vụ phụ thuộc vẫn có thể gặp sự cố riêng. Cơ chế shim chỉ giúp giảm sự phụ thuộc trực tiếp giữa tiến trình container và daemon quản lý.
+This does not mean every `containerd` failure leaves workloads unaffected. The kernel, shim, application process, filesystem, network, and dependent services can still fail independently. The shim mechanism only reduces the direct dependency between container processes and the managing daemon.
 
-Ví dụ, giả sử container `orders-api` đang phục vụ yêu cầu. Người vận hành khởi động lại dịch vụ containerd để áp dụng cấu hình. Trong một triển khai containerd-shim phù hợp, shim của container vẫn tồn tại và tiến trình `orders-api` tiếp tục chạy. Sau khi containerd khởi động lại, daemon có thể kết nối lại và tiếp tục quản lý task. Thời gian gián đoạn API không nhất thiết xảy ra chỉ vì daemon containerd được khởi động lại, dù các thao tác quản lý trong khoảng thời gian đó có thể tạm thời không khả dụng.
+For example, suppose container `orders-api` is serving requests. An operator restarts the `containerd` service to apply a configuration change. In a proper `containerd-shim` setup, the container's shim remains alive and the `orders-api` process keeps running. After `containerd` finishes restarting, the daemon can reconnect and resume managing the task. API downtime does not necessarily occur just because the `containerd` daemon restarted, although management operations during that interval may be temporarily unavailable.
 
-Đây là lý do khi điều tra sự cố cần phân biệt trạng thái daemon containerd với trạng thái tiến trình container. `containerd` không hoạt động không tự động chứng minh rằng tất cả tiến trình container đã dừng; cần kiểm tra trạng thái thực tế và log của các thành phần liên quan.
+This is why troubleshooting requires distinguishing the state of the `containerd` daemon from the state of container processes. An inactive `containerd` does not automatically prove all container processes have stopped; check the actual state and logs of the relevant components.
 
-## 8. Chọn runc hay crun?
+## 8. Choosing runc or crun?
 
-Với ứng dụng thông thường, người vận hành thường không cần chọn runtime cấp thấp cho từng lệnh chạy container. Lựa chọn được cấu hình ở container engine hoặc runtime handler. Việc thay đổi cần dựa trên yêu cầu tương thích và kết quả kiểm thử trong môi trường mục tiêu.
+For standard applications, operators generally do not need to pick a low-level runtime for each container run command. The choice is configured at the container engine or runtime handler level. Any change should be based on compatibility requirements and benchmark/test results in the target environment.
 
-Một số tiêu chí để cân nhắc:
+Criteria to consider:
 
-- **Tương thích:** kiểm tra phiên bản runtime, kernel, containerd, đặc tả OCI và tính năng mà workload yêu cầu.
-- **Hiệu năng:** đo thời gian tạo container, mức sử dụng CPU/bộ nhớ và hành vi khi có nhiều container khởi chạy đồng thời. Không suy ra hiệu năng chỉ từ ngôn ngữ triển khai.
-- **Tính năng Linux:** xác minh hỗ trợ namespaces, cgroups v1/v2, rootless, seccomp, SELinux, AppArmor, hooks và các yêu cầu bảo mật liên quan.
-- **Hỗ trợ của nền tảng:** bảo đảm Docker Engine, containerd, Kubernetes CRI plugin hoặc bản phân phối đang dùng có runtime handler tương ứng.
-- **Vận hành:** xem xét log, công cụ chẩn đoán, tài liệu, quy trình cập nhật và năng lực của đội ngũ.
+- **Compatibility:** check runtime version, kernel, `containerd`, OCI specification, and features required by the workload.
+- **Performance:** measure container creation time, CPU/memory usage, and behavior under concurrent container startups. Do not infer performance solely from the implementation language.
+- **Linux features:** verify support for namespaces, cgroups v1/v2, rootless mode, seccomp, SELinux, AppArmor, hooks, and related security requirements.
+- **Platform support:** ensure Docker Engine, `containerd`, the Kubernetes CRI plugin, or your distribution provides the corresponding runtime handler.
+- **Operations:** consider logging, diagnostic tools, documentation, update workflows, and team expertise.
 
-runc là lựa chọn phổ biến và được hỗ trợ rộng trong nhiều hệ sinh thái. crun có thể phù hợp khi nền tảng hỗ trợ và các phép đo cho thấy lợi ích về tài nguyên hoặc thời gian khởi chạy. Cả hai đều phải được cấu hình an toàn và cập nhật theo quy trình quản lý phần mềm của môi trường.
+`runc` is a popular choice widely supported across ecosystems. `crun` can be suitable when the platform supports it and measurements demonstrate benefits in resource usage or startup time. Both must be securely configured and kept updated according to the environment's software management policy.
 
-## 9. Quan sát và chẩn đoán từng lớp
+## 9. Layer-by-Layer Observation and Diagnosis
 
-Khi container không khởi chạy, cần xác định lỗi phát sinh ở lớp nào. Một số dấu hiệu thường gặp:
+When a container fails to start, determine which layer produced the error. Common indicators include:
 
-| Dấu hiệu | Lớp cần kiểm tra trước | Hướng kiểm tra |
+| Indicator | Layer to Check First | Investigation Direction |
 | --- | --- | --- |
-| Client không kết nối được tới daemon | Docker Engine hoặc containerd API/socket | Kiểm tra dịch vụ, socket, quyền truy cập và endpoint cấu hình |
-| Không tìm thấy image hoặc pull thất bại | Image/content store và registry | Kiểm tra tên image, tag, xác thực registry, DNS và kết nối mạng |
-| Không tạo được root filesystem | Snapshotter và storage | Kiểm tra plugin snapshotter, dung lượng, filesystem và mount |
-| Task không được tạo | containerd, shim hoặc runtime handler | Kiểm tra cấu hình runtime, log daemon và log shim |
-| Lỗi namespace, mount hoặc cgroup | Runtime cấp thấp và kernel | Kiểm tra kernel, quyền, cgroups, cấu hình mount và chính sách bảo mật |
-| Container chạy rồi thoát ngay | Tiến trình ứng dụng và cấu hình process | Xem exit code, command, entrypoint, biến môi trường và log ứng dụng |
-| Không thể truy cập dịch vụ | Network và ứng dụng | Kiểm tra network namespace, port mapping, route, DNS và trạng thái lắng nghe |
+| Client cannot connect to daemon | Docker Engine or containerd API/socket | Check service, socket, permissions, and configured endpoint |
+| Image not found or pull failed | Image/content store and registry | Check image name, tag, registry auth, DNS, and network connectivity |
+| Failed to create root filesystem | Snapshotter and storage | Check snapshotter plugin, disk space, filesystem, and mounts |
+| Task failed to create | containerd, shim, or runtime handler | Check runtime config, daemon logs, and shim logs |
+| Namespace, mount, or cgroup error | Low-level runtime and kernel | Check kernel, permissions, cgroups, mount config, and security policies |
+| Container starts then exits immediately | Application process and process config | Check exit code, command, entrypoint, environment variables, and app logs |
+| Cannot reach service | Network and application | Check network namespace, port mapping, routes, DNS, and listening state |
 
-Trên máy dùng Docker Engine, một số lệnh cơ bản giúp kiểm tra ở lớp engine:
+On a machine running Docker Engine, basic commands help inspect the engine layer:
 
 ```bash
-# Kiểm tra trạng thái Docker Engine và containerd
+# Check Docker Engine and containerd status
 docker info
 systemctl status docker
 systemctl status containerd
 
-# Liệt kê container và xem log ứng dụng
+# List containers and view application logs
 docker ps -a
 docker logs <container-name>
 docker inspect <container-name>
 ```
 
-Trên môi trường sử dụng containerd trực tiếp, `ctr` là CLI mức thấp hữu ích để chẩn đoán và kiểm tra đối tượng containerd:
+In environments using `containerd` directly, `ctr` is a useful low-level CLI for diagnosing and inspecting `containerd` objects:
 
 ```bash
-# Liệt kê plugin đã được nạp
+# List loaded plugins
 sudo ctr plugins ls
 
-# Liệt kê image, container record và task
+# List images, container records, and tasks
 sudo ctr images ls
 sudo ctr containers ls
 sudo ctr tasks ls
 ```
 
-`ctr` chủ yếu phục vụ thao tác và chẩn đoán ở mức containerd; giao diện và trải nghiệm của nó không được thiết kế như một CLI thân thiện tương đương Docker cho mọi quy trình vận hành. Trong môi trường Kubernetes, `crictl` thường phù hợp hơn để kiểm tra đối tượng theo CRI, còn `kubectl` cung cấp góc nhìn ở lớp Kubernetes.
+`ctr` primarily serves `containerd`-level operations and diagnostics; its interface and experience are not designed as a user-friendly Docker-equivalent CLI for all operational workflows. In Kubernetes environments, `crictl` is generally better suited for inspecting CRI objects, while `kubectl` provides visibility at the Kubernetes layer.
 
-Log của daemon containerd có thể được xem qua hệ thống quản lý dịch vụ, chẳng hạn:
+`containerd` daemon logs can be viewed via the service manager, for example:
 
 ```bash
 sudo journalctl -u containerd --since "15 minutes ago"
 ```
 
-Đường dẫn log, tên service và quyền truy cập thay đổi theo bản phân phối Linux. Trước khi kết luận runtime bị lỗi, hãy xác định chính xác daemon, shim, runtime handler và workload nào đang liên quan.
+Log paths, service names, and access permissions vary by Linux distribution. Before concluding a runtime is broken, identify exactly which daemon, shim, runtime handler, and workload are involved.
 
-## 10. Ví dụ: containerd chạy một container với runc
+## 10. Example: containerd Running a Container with runc
 
-Giả sử một máy Linux đã cài containerd, runc và công cụ `ctr`. Người vận hành muốn tải image Nginx, tạo container record và khởi chạy task:
+Suppose a Linux machine has `containerd`, `runc`, and the `ctr` tool installed. An operator wants to pull an Nginx image, create a container record, and launch a task:
 
 ```bash
-# Tải image vào namespace mặc định của ctr
+# Pull the image into ctr's default namespace
 sudo ctr images pull docker.io/library/nginx:alpine
 
-# Tạo container record từ image
+# Create a container record from the image
 sudo ctr containers create \
   docker.io/library/nginx:alpine \
   nginx-demo
 
-# Tạo và khởi chạy task
+# Create and start the task
 sudo ctr tasks start --detach nginx-demo
 
-# Xem task đang chạy
+# View running tasks
 sudo ctr tasks ls
 
-# Dừng task và xóa task/container record
+# Stop the task and delete task/container records
 sudo ctr tasks kill nginx-demo
 sudo ctr tasks delete nginx-demo
 sudo ctr containers delete nginx-demo
 ```
 
-Đây là ví dụ minh họa luồng containerd ở mức thấp. Nó không tự cấu hình đầy đủ việc công bố cổng, mạng ứng dụng, volume dữ liệu hoặc chính sách triển khai production. Cú pháp và yêu cầu quyền có thể thay đổi theo phiên bản containerd. Trong thực tế, Docker Engine hoặc CRI plugin thường cung cấp lớp cấu hình và trải nghiệm phù hợp hơn cho hệ thống ứng dụng.
+This example illustrates the `containerd` flow at a low level. It does not automatically configure full port publishing, application networking, data volumes, or production deployment policies. Syntax and permission requirements may vary by `containerd` version. In practice, Docker Engine or the CRI plugin usually provides a more suitable configuration layer and experience for application systems.
 
-Khi `ctr tasks start` được gọi, containerd sử dụng runtime handler mặc định hoặc handler được cấu hình, tạo shim và phối hợp runtime cấp thấp để bắt đầu tiến trình Nginx. Người vận hành nhìn thấy task qua `ctr tasks ls`; tiến trình Nginx thực tế được kernel lập lịch như một tiến trình trên máy chủ nhưng chạy trong môi trường cô lập đã cấu hình.
+When `ctr tasks start` is called, `containerd` uses the default or configured runtime handler, creates a shim, and coordinates with the low-level runtime to start the Nginx process. The operator sees the task via `ctr tasks ls`; the actual Nginx process is scheduled by the kernel like a host process, while running inside the configured isolated environment.
 
-## 11. Những ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-**“containerd là runtime cấp thấp giống runc.”** containerd là runtime cấp cao, quản lý image, snapshot, metadata và task. runc hoặc crun là runtime cấp thấp thực thi cấu hình OCI để khởi chạy tiến trình.
+**"containerd is a low-level runtime like runc."** `containerd` is a high-level runtime managing images, snapshots, metadata, and tasks. `runc` or `crun` is the low-level runtime executing OCI configuration to launch processes.
 
-**“Shim chỉ là một tiến trình phụ không quan trọng.”** Shim giúp duy trì vòng đời và trạng thái quản lý của tiến trình container, đặc biệt khi daemon containerd cần khởi động lại. Nó là một phần có chủ đích trong kiến trúc runtime.
+**"The shim is just an unimportant helper process."** The shim maintains the lifecycle and management state of the container process, especially when the `containerd` daemon needs to restart. It is an intentional part of the runtime architecture.
 
-**“runc luôn chạy suốt thời gian container hoạt động.”** Trong mô hình phổ biến, runc được gọi để thực hiện thao tác OCI rồi kết thúc; shim theo dõi tiến trình container trong thời gian chạy.
+**"runc runs continuously the entire time a container is active."** In the common model, `runc` is invoked to execute OCI operations and exits; the shim monitors the container process during runtime.
 
-**“crun là một container engine khác.”** crun là một OCI runtime cấp thấp. Nó không thay thế containerd hoặc Docker Engine trong việc quản lý image, snapshot và API cấp cao.
+**"crun is another container engine."** `crun` is a low-level OCI runtime. It does not replace `containerd` or Docker Engine for managing images, snapshots, and high-level APIs.
 
-**“Docker, containerd và Kubernetes gọi thẳng runtime theo cùng một cách.”** Các hệ thống này có lớp API và trách nhiệm khác nhau. Docker Engine có thể sử dụng containerd; kubelet giao tiếp với CRI runtime; containerd sau đó điều phối shim và runtime cấp thấp.
+**"Docker, containerd, and Kubernetes call the runtime directly in the same way."** These systems have different API layers and responsibilities. Docker Engine can use `containerd`; `kubelet` communicates with a CRI runtime; `containerd` then orchestrates the shim and low-level runtime.
 
-**“Khởi động lại containerd chắc chắn làm dừng mọi container.”** Shim có thể giữ tiến trình container tiếp tục hoạt động trong khi daemon containerd khởi động lại. Cần kiểm tra trạng thái thực tế của task và shim thay vì suy luận chỉ từ trạng thái daemon.
+**"Restarting containerd definitely stops all containers."** The shim can keep container processes running while the `containerd` daemon restarts. Check actual task and shim states instead of inferring solely from daemon state.
 
-## Kết luận
+## Conclusion
 
-containerd, shim và runtime cấp thấp giải quyết những phần việc khác nhau trong quá trình thực thi container. containerd quản lý image, snapshot, metadata và task; shim duy trì mối liên kết quản lý với tiến trình container và hỗ trợ vòng đời độc lập hơn với daemon; runc hoặc crun thực hiện cấu hình OCI để kernel tạo môi trường cô lập và chạy ứng dụng.
+`containerd`, the shim, and low-level runtimes solve different parts of container execution. `containerd` manages images, snapshots, metadata, and tasks; the shim maintains the management link to container processes and supports a lifecycle more independent of the daemon; `runc` or `crun` executes OCI configuration so the kernel creates the isolated environment and runs the application.
 
-Khi hiểu đúng các lớp này, người vận hành có thể lần theo đường đi từ Docker Engine hoặc Kubernetes tới tiến trình thực tế, chọn runtime handler phù hợp, đọc trạng thái container và chẩn đoán lỗi ở đúng thành phần. Đây là nền tảng cần thiết để xây dựng, phân phối và vận hành container ổn định trong hệ thống DevOps.
+When you properly understand these layers, you can trace the path from Docker Engine or Kubernetes down to the actual process, choose an appropriate runtime handler, read container state, and diagnose errors at the right component. This is essential groundwork for building, distributing, and operating containers reliably in DevOps systems.

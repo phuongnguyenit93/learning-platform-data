@@ -1,118 +1,118 @@
-# Lưu tiến độ sau khi kết quả tương ứng được xác nhận
+# Saving Progress Only After Corresponding Results Are Confirmed
 
-Một chương trình xử lý theo lô (*batch processing*) thường đọc dữ liệu theo từng trang hoặc chunk, kiểm tra, chuẩn hóa, lọc, biến đổi, gom nhóm, join rồi ghi kết quả. Để tránh đọc lại từ đầu sau khi bị gián đoạn, chương trình lưu **tiến độ** (*progress/checkpoint*). Tuy nhiên, nếu đánh dấu “đã xử lý đến dòng 2.000” **trước khi kết quả của các dòng ấy được ghi nhận bền vững**, lần chạy lại có thể bỏ qua dữ liệu chưa từng xuất hiện ở đầu ra. Nếu chỉ ghi đầu ra rồi mới lưu tiến độ, một lần crash giữa hai bước lại khiến dữ liệu được xử lý lại và có nguy cơ **ghi trùng tác động**.
+A *batch processing* program typically reads data page by page or chunk by chunk, validates, normalizes, filters, transforms, groups, joins, and writes outputs. To avoid rereading from the start after an interruption, it saves **progress** (*progress/checkpoint*). However, marking "processed up to row 2,000" **before those rows' outputs are durably persisted** risks skipping data on rerun that never reached the output. Conversely, writing output first and saving progress afterward creates a crash window between the two steps where data gets reprocessed and risks **duplicating side effects**.
 
-Trong chương **Xử lý theo lô** của module **DATA_PROCESSING**, bài này tập trung vào nguyên tắc **chỉ tiến checkpoint qua phần dữ liệu mà đầu ra tương ứng đã được xác nhận đúng hợp đồng**. Người học sẽ phân biệt xác nhận tạm thời và xác nhận bền vững, thiết kế nguồn có snapshot ổn định, chunk có khóa idempotency, thứ tự commit, xử lý lỗi và phục hồi; kết nối Java Collections/Stream API với batch, streaming, xử lý phân tán, trạng thái, điều tiết tải và đối soát kết quả.
+In the **Batch Processing** chapter of **DATA_PROCESSING**, this lesson focuses on the principle of **advancing checkpoints only past data whose corresponding output has been confirmed per contract**. Learners will distinguish temporary acknowledgments from durable confirmations, design sources with stable snapshots, idempotently keyed chunks, commit ordering, error handling, and recovery—bridging Java Collections/Stream API with batch, streaming, distributed execution, state, load throttling, and reconciliation.
 
-> **Bất biến quan trọng:** không được lưu tiến độ vượt qua một khoảng đầu vào nếu hệ chưa có căn cứ bền vững rằng kết quả (hoặc quyết định từ chối đã ghi nhận) của **toàn bộ khoảng ấy** đã được xử lý theo hợp đồng. Ghi kết quả trước checkpoint là **điều kiện cần**, nhưng để tránh ghi trùng khi replay còn cần idempotency, giao dịch hoặc một cơ chế kết hợp tương đương.
+> **Critical invariant:** never save progress past an input range without durable evidence that the output (or recorded rejection decisions) for the **entire range** was handled per contract. Writing outputs before checkpointing is a **necessary condition**, yet avoiding duplicate effects on replay also requires idempotency, transactions, or an equivalent combined mechanism.
 
-## 1. “Tiến độ” và “kết quả được xác nhận” là gì?
+## 1. What Are "Progress" and "Confirmed Results"?
 
-Trước hết cần phân biệt những mốc khác nhau:
+First distinguish these milestones:
 
-| Khái niệm | Ý nghĩa | Có đủ để lưu checkpoint chưa? |
+| Concept | Meaning | Sufficient to Save Checkpoint? |
 |---|---|---|
-| **Read position** | Đã đọc đến vị trí nào của nguồn | **Chưa**; còn có thể đang xử lý hoặc chưa ghi |
-| **Processed in memory** | Đã map/filter/group trong RAM | **Chưa**; crash có thể làm mất dữ liệu |
-| **Enqueued** | Đã cho đầu ra vào queue RAM hoặc buffer SDK | Thường **chưa**; queue có thể chưa được lưu bền |
-| **Submitted write** | Đã gọi API ghi nhưng chưa có kết quả cuối | **Chưa**; chưa biết ghi thành công hay thất bại |
-| **Durably acknowledged output** | Kho đích xác nhận đã commit kết quả theo mức bền được cam kết | Có thể là điều kiện để nâng checkpoint |
-| **Durably saved progress** | Mốc đầu vào an toàn đã được ghi và có thể đọc lại khi restart | Cho phép tiếp tục từ mốc mới |
+| **Read position** | How far the source has been read | **No**; may still be in processing or unwritten |
+| **Processed in memory** | Mapped/filtered/grouped in RAM | **No**; crash loses data |
+| **Enqueued** | Output pushed into RAM queue or SDK buffer | Usually **no**; queue may not be durable |
+| **Submitted write** | Write API called without final outcome yet | **No**; unknown whether write succeeded or failed |
+| **Durably acknowledged output** | Target confirmed commit per promised durability level | Can qualify as condition to advance checkpoint |
+| **Durably saved progress** | Safe input mark written and readable on restart | Allows resuming from new mark |
 
-Chẳng hạn một batch đọc các chỉ mục `[100,200)`, tức là các bản ghi có chỉ số 100 đến 199; số `200` là **vị trí đầu tiên chưa được xử lý an toàn** nếu cả chunk đã hoàn tất. Chương trình có thể dùng cursor này:
+For instance, a batch reads indexes `[100,200)`, meaning records 100 through 199; `200` is the **first index not yet safely handled** once the whole chunk completes. The program can maintain this cursor:
 
 ```text
 nextOffset = 100
 read [100, 200)
   -> validate/transform
-  -> commit output của [100, 200)
-  -> nhận durable acknowledgment
+  -> commit output of [100, 200)
+  -> receive durable acknowledgment
   -> persist nextOffset = 200
-  -> bắt đầu [200, 300)
+  -> start [200, 300)
 ```
 
-**Điểm phân biệt:** `nextOffset=200` không phải “đã đọc đến 200”, mà theo hợp đồng là “mọi chỉ mục nhỏ hơn 200 trong snapshot đã được giải quyết an toàn”. Các bản ghi bị lọc hoặc bị từ chối cũng phải được **tính vào quyết định hoàn tất**: chúng có thể không tạo hàng output, nhưng chính sách lọc hoặc nhánh rejected cần được kiểm chứng, lưu/đối soát theo yêu cầu trước khi cho checkpoint tiến qua.
+**Distinction:** `nextOffset=200` does not mean "read up to 200," but rather by contract "every index below 200 in the snapshot has been safely resolved." Filtered or rejected records must also be **accounted for in completion decisions**: they may produce no main output rows, yet filter policies or rejected branches must be verified and stored/reconciled as required before advancing the checkpoint.
 
-## 2. Thứ tự ghi sai và thứ tự ghi đúng
+## 2. Wrong Write Order vs. Right Write Order
 
-### 2.1. Sai: lưu tiến độ trước khi đầu ra được commit
+### 2.1. Wrong: Saving Progress Before Output Commits
 
 ```text
-Đọc chunk C
+Read chunk C
     |
     v
-Lưu checkpoint C là đã xong
+Save checkpoint marking C done
     |
     +--- CRASH ---
     |
     v
-Ghi kết quả C (chưa kịp thực hiện)
+Write output C (never executed)
 
-Restart -> đọc checkpoint -> bỏ qua C -> MẤT KẾT QUẢ.
+Restart -> read checkpoint -> skip C -> LOST OUTPUT.
 ```
 
-Nếu đầu ra và checkpoint thuộc hai hệ thống độc lập, việc ghi checkpoint thành công **không kéo theo** kết quả đã tồn tại ở sink. Không dùng `lastReadRow`, `lastFetchedPage`, hoặc “future đã được tạo” làm checkpoint an toàn.
+When output and checkpoint reside in independent systems, a successful checkpoint write **does not imply** the output exists in the sink. Never use `lastReadRow`, `lastFetchedPage`, or "future created" as a safe checkpoint.
 
-### 2.2. Đúng về thứ tự, nhưng vẫn cần chống trùng
+### 2.2. Right Order, Yet Still Needs Deduplication
 
 ```text
-Đọc chunk C
+Read chunk C
     |
     v
-Ghi kết quả C tới sink
+Write output C to sink
     |
     v
-Sink xác nhận durable commit
+Sink confirms durable commit
     |
-    +--- CRASH trước checkpoint ---
+    +--- CRASH before checkpoint ---
     |
     v
-Lưu checkpoint đã hoàn tất C
+Save checkpoint marking C complete
 
-Restart sau crash -> C được đọc/ghi lại.
-Sink phải nhận ra cùng C hoặc cùng event để tránh tác động lần hai.
+Restart after crash -> C is read/written again.
+Sink must recognize same C or same event to prevent a second effect.
 ```
 
-Thứ tự này bảo vệ chống **mất kết quả do checkpoint đi trước**. Tuy nhiên, khi sink đã commit còn checkpoint chưa lưu, restart đọc lại C và gửi đầu ra lần nữa. Nếu sink thực hiện `balance += amount` hoặc `INSERT` không có khóa idempotency, tổng bị nhân. Vì vậy thiết kế phải nói rõ **ít nhất một lần xử lý (*at-least-once*)** và điều kiện nào biến replay thành **một lần tác động về mặt nghiệp vụ**.
+This ordering protects against **lost outputs from premature checkpoints**. However, when the sink committed while the checkpoint was not saved, restarting rereads C and resends output. If the sink runs `balance += amount` or an unkeyed `INSERT`, totals double. Thus the design must explicitly establish **at-least-once processing** and what guarantees make replays result in **one business effect**.
 
-### Mô hình trạng thái của một chunk
+### State Model of a Chunk
 
 ```text
 NEW -> READING -> TRANSFORMED -> OUTPUT_COMMITTING
                                     |
-                             commit thành công
+                             commit succeeded
                                     v
                              OUTPUT_CONFIRMED
                                     |
-                             checkpoint durable
+                             durable checkpoint
                                     v
                              PROGRESS_CONFIRMED
 
-Lỗi ở bất kỳ điểm nào -> retry/reconcile theo khóa ổn định.
+Error at any point -> retry/reconcile under stable key.
 ```
 
-`OUTPUT_CONFIRMED` và `PROGRESS_CONFIRMED` là **hai mốc khác nhau**, không được suy diễn một mốc đã xảy ra chỉ vì mốc còn lại có tên “done” trong code.
+`OUTPUT_CONFIRMED` and `PROGRESS_CONFIRMED` are **two separate milestones**; never assume one occurred just because the other is named "done" in code.
 
-## 3. Xác định ranh giới chunk và checkpoint
+## 3. Defining Chunk and Checkpoint Boundaries
 
-### 3.1. Một checkpoint phải gắn với một phiên bản nguồn
+### 3.1. A Checkpoint Must Bind to a Source Version
 
-Giả sử đọc file CSV theo số dòng. Hôm nay dòng thứ 201 là giao dịch P201; ngày mai nguồn chèn thêm 10 dòng ở đầu file. Nếu chỉ lưu `offset=200` rồi chạy trên file đã đổi, 200 không còn chỉ cùng một ranh giới. Một checkpoint có ý nghĩa phải gắn với **snapshot bất biến** hoặc một cursor mà nguồn cam kết ổn định.
+Suppose a CSV file is read by line number. Today line 201 is transaction P201; tomorrow the source inserts 10 lines at the top. Saving just `offset=200` and running on the modified file means 200 no longer marks the same boundary. A meaningful checkpoint must bind to an **immutable snapshot** or a cursor guaranteed stable by the source.
 
-| Nguồn batch | Cursor thường dùng | Cần chốt thêm |
+| Batch Source | Typical Cursor | Must Also Pin |
 |---|---|---|
-| File bất biến | Đường dẫn/ID phiên bản + byte offset hoặc chỉ mục dòng | Hash/ETag, encoding, record boundary và manifest |
-| Danh sách file | Manifest version + file index + offset trong file | Thứ tự file, danh sách file cố định, checksum |
-| DB snapshot | Snapshot/transaction token + khóa phân trang | Thứ tự truy vấn, primary key, chính sách snapshot |
-| CDC/change log | Partition + log position/offset | Phạm vi partition, retention, commit transaction |
-| Object storage | Version ID/ETag + vị trí hoặc tập object đã chốt | Không dựa vào danh sách đang thay đổi không có manifest |
-| Tập theo `updated_at` | Cặp `(timestamp, stableId)` và cutoff/cơ chế overlap | Timestamp trùng, sửa hồi tố, DELETE và consistency |
+| Immutable file | Path/version ID + byte offset or line index | Hash/ETag, encoding, record boundaries, manifest |
+| File list | Manifest version + file index + in-file offset | File order, fixed file list, checksums |
+| DB snapshot | Snapshot/transaction token + pagination key | Query ordering, primary key, snapshot policy |
+| CDC/change log | Partition + log position/offset | Partition scope, retention, commit transactions |
+| Object storage | Version ID/ETag + position or frozen object set | Never rely on mutating listings without a manifest |
+| `updated_at` set | `(timestamp, stableId)` pair + cutoff/overlap handling | Tie timestamps, backdated edits, DELETEs, consistency |
 
-Trong ví dụ Java của bài, dữ liệu nguồn là một `List` **đã chốt**, và cursor là **chỉ mục đầu tiên chưa giải quyết**. Với nguồn thật, đổi file/snapshot phải tạo **run khác hoặc quá trình reconcile**; không tiếp tục mốc cũ một cách mù quáng.
+In this lesson's Java example, the source is a **frozen** `List`, and the cursor is the **first unresolved index**. With real sources, changing files/snapshots must create a **new run or reconciliation pass**; never blindly resume from an old mark.
 
-### 3.2. Dùng khoảng nửa mở để tránh sai biên
+### 3.2. Use Half-Open Intervals to Avoid Off-by-One Errors
 
-Khai báo chunk `[fromInclusive, toExclusive)`:
+Declare chunks as `[fromInclusive, toExclusive)`:
 
 ```text
 Chunk A: [0, 100)    -> 0..99
@@ -120,11 +120,11 @@ Chunk B: [100, 200)  -> 100..199
 Chunk C: [200, 250)  -> 200..249
 ```
 
-Các chunk liên tiếp phải **không trùng, không hở**. Với nguồn cố định và xử lý tuần tự, checkpoint `next=100` nghĩa là chunk A đã được giải quyết; chunk B bắt đầu từ 100, không phải 101. Nếu cùng input được đọc bằng chunk size khác sau khi restart, khóa idempotency tính theo `(from,to)` có thể đổi; phải cố định **chính sách phân chunk trong run** hoặc dùng ID ổn định ở từng event/sink.
+Adjacent chunks must have **no overlaps and no gaps**. With a fixed source and sequential processing, checkpoint `next=100` means chunk A is resolved; chunk B starts at 100, not 101. If the same input is read with a different chunk size after restart, idempotency keys based on `(from,to)` change; keep the **chunking policy fixed within a run** or use stable per-event/sink IDs.
 
-### 3.3. Metadata checkpoint tối thiểu
+### 3.3. Minimum Checkpoint Metadata
 
-Ví dụ tài liệu checkpoint:
+Example checkpoint document:
 
 ```json
 {
@@ -139,68 +139,68 @@ Ví dụ tài liệu checkpoint:
 }
 ```
 
-Trường `outputCommitRef` phải tham chiếu một **xác nhận thật có thể đối soát**, không phải chuỗi tự phát trước khi ghi. Metadata có thể gồm checksum, số dòng hợp lệ, số rejected và version schema để kiểm replay. Khi cần nhiều partition, cursor là **vector** theo từng partition hoặc ranh giới tương ứng, không phải một số toàn cục do tự chọn.
+`outputCommitRef` must reference a **real verifiable confirmation**, not a string generated before writing. Metadata can also hold checksums, valid/rejected counts, and schema version to validate replays. Across multiple partitions, the cursor is a **vector** per partition or corresponding boundary, never an arbitrarily picked global scalar.
 
-## 4. Thế nào là “kết quả được xác nhận” ở từng loại sink?
+## 4. What Counts as "Confirmed Results" per Sink Type?
 
-Một hàm `send()` trả về không luôn có cùng mức bảo đảm. Hợp đồng phải nêu **bền vững**, **phạm vi nguyên tử** và **khả năng kiểm lại**.
+Returning from a `send()` call does not always provide the same guarantee. The contract must specify **durability**, **atomicity scope**, and **verifiability**.
 
-| Loại sink | Điều nên coi là xác nhận | Không nên nhầm |
+| Sink Type | What Should Count as Confirmed | What Not to Confuse It With |
 |---|---|---|
-| Database có transaction | Transaction đã **commit thành công** theo bảo đảm durability đã cấu hình | Gọi `executeBatch` nhưng transaction chưa commit |
-| Object storage | Upload đã được hoàn tất thành công; object/manifest thuộc phiên bản đích đã commit theo API | Đã ghi từng part hoặc buffer upload |
-| File trên filesystem | File hoàn chỉnh được ghi/publish theo giao thức atomic và durability cần thiết | Đã ghi vào buffer của `BufferedWriter` hoặc mới `flush` |
-| Message broker | Broker xác nhận theo mức durability/acks/transaction phù hợp | Producer chỉ đưa message vào queue nội bộ |
-| HTTP API | Phản hồi thành công theo **hợp đồng idempotency và durability của API** | Mọi HTTP 200 đều có nghĩa tác động được lưu bền |
-| Kho phân tán/warehouse | Job/transaction load được commit, có ID và phạm vi xác nhận | Job đã được submit/đang chạy |
+| Transactional database | Transaction **committed** under configured durability guarantees | Calling `executeBatch` before transaction commit |
+| Object storage | Upload finalized; target version object/manifest committed per API | Writing individual parts or buffered upload |
+| Filesystem file | Complete file written/published via atomic protocol and needed durability | Writing into `BufferedWriter` buffer or just `flush` |
+| Message broker | Broker acks matching required durability/acks/transaction settings | Producer only enqueuing into internal buffer |
+| HTTP API | Success response matching the **API's idempotency and durability contract** | Assuming every HTTP 200 means durable storage |
+| Distributed store/warehouse | Load job/transaction committed with verified ID and scope | Job submitted or running |
 
-**Tùy nền tảng, “durable” có độ mạnh khác nhau.** Phản hồi từ DB có thể phụ thuộc chế độ commit log và replica; ack broker có thể phụ thuộc cấu hình số bản sao; một dịch vụ API có thể trả thành công trước khi xử lý bất đồng bộ. Không tự gắn nhãn durable nếu tài liệu/giao thức sink không cam kết.
+**"Durable" varies in strength by platform.** DB responses can depend on WAL/commit-log and replica settings; broker acks depend on replica settings; an API might return success before asynchronous processing. Never label something durable unless sink documentation/protocol guarantees it.
 
-Đối với file publish bằng đường dẫn tạm rồi rename, atomic rename chỉ có ý nghĩa trong điều kiện filesystem hỗ trợ và thường có ràng buộc cùng filesystem; nó **không tự đảm bảo durability sau mất điện** nếu chưa đồng bộ dữ liệu và metadata theo môi trường. Với object storage, cách dùng **manifest/commit marker** và quy tắc độc giả chỉ đọc phiên bản đã publish thường rõ ràng hơn việc dựa vào sự tồn tại của vài file part.
+For files published via temp path + rename, atomic rename applies only where the filesystem supports it and usually within the same filesystem; it **does not guarantee power-loss durability** without syncing data and directory metadata per environment. On object storage, using a **manifest/commit marker** where readers only read published versions is usually clearer than relying on the presence of part files.
 
-### Xác nhận cả đầu ra chính và nhánh rejected
+### Confirming Both Main Output and Rejected Branch
 
-Một chunk có thể có 100 đầu vào, 90 hợp lệ, 10 sai schema. Nếu yêu cầu “không mất dấu dữ liệu sai”, chunk chỉ an toàn để checkpoint khi:
+A chunk may have 100 inputs: 90 valid and 10 invalid schema. If the requirement is "never lose track of bad data," the chunk is safe to checkpoint only when:
 
-- 90 kết quả hợp lệ đã được commit theo hợp đồng.
-- 10 bản ghi rejected/quarantine đã được lưu bền hoặc đã được xử lý bằng chính sách được công bố.
-- Các số đếm đầu vào, accepted, rejected đã đối soát; không có bản ghi chưa được phân loại.
+- 90 valid outputs are committed per contract.
+- 10 rejected/quarantined records are durably saved or handled under a published policy.
+- Counts for input, accepted, and rejected reconcile; no record remains unclassified.
 
-Nếu rejected sink thất bại mà output chính thành công, **không** coi chunk đã hoàn tất nếu hợp đồng yêu cầu lưu cả hai. Việc phối hợp hai sink cần giao dịch chung, outbox, một manifest hoàn tất hoặc khả năng retry **idempotent** cho cả hai nhánh.
+If the rejected sink fails while main output succeeds, **do not** mark the chunk complete if the contract requires storing both. Coordinating two sinks requires shared transactions, an outbox, a completion manifest, or **idempotent** retry capability on both branches.
 
-## 5. Phân tích lỗi ở từng ranh giới
+## 5. Failure Analysis at Every Boundary
 
-Giả định một source snapshot không đổi, một chunk C và một sink có khả năng idempotent:
+Assume an unchanging source snapshot, a chunk C, and an idempotent sink:
 
-| Thời điểm dừng/lỗi | Sink C đã bền chưa? | Checkpoint đã qua C chưa? | Cách phục hồi đúng |
+| Stop / Failure Point | Is Sink C Durable? | Has Checkpoint Passed C? | Correct Recovery Action |
 |---|---|---|---|
-| Trước đọc hoặc giữa decode | Chưa | Chưa | Đọc lại C |
-| Sau transform trong RAM | Chưa | Chưa | Tính lại C với cùng version |
-| Đang ghi, chưa biết kết quả | **Không chắc** | Chưa | Query trạng thái commit hoặc retry theo khóa idempotency |
-| Sink báo lỗi trước commit nguyên tử | Chưa | Chưa | Retry/backoff hoặc fail; không tiến checkpoint |
-| Sink đã commit, crash trước checkpoint | Có | Chưa | Replay C; sink xác nhận đã commit và không áp dụng lại |
-| Checkpoint đang ghi, kết quả không rõ | Có | **Không chắc** | Đọc checkpoint bền; nếu chưa qua C thì replay idempotent |
-| Checkpoint đã commit | Có | Có | Bắt đầu từ chunk tiếp theo |
-| Chỉ một phần output C đã ghi | **Một phần** | Chưa | Hoàn tất/rollback/reconcile từng phần; không checkpoint sớm |
+| Before read or mid-decode | No | No | Reread C |
+| After in-RAM transform | No | No | Recompute C with same version |
+| Mid-write, outcome unknown | **Uncertain** | No | Query commit status or retry via idempotency key |
+| Sink fails before atomic commit | No | No | Retry/backoff or fail; do not advance checkpoint |
+| Sink committed, crash before checkpoint | Yes | No | Replay C; sink recognizes prior commit and skips second effect |
+| Checkpoint mid-write, outcome unknown | Yes | **Uncertain** | Read durable checkpoint; if not past C, idempotent replay |
+| Checkpoint committed | Yes | Yes | Start at next chunk |
+| Only part of C's output written | **Partial** | No | Complete/roll back/reconcile partial writes; never checkpoint early |
 
-“Không chắc” là trạng thái rất quan trọng của mạng và hệ phân tán. Timeout hoặc connection reset **không chứng minh** server chưa commit. Nếu gửi lại một thao tác không idempotent sau timeout, có thể ghi trùng. Vì vậy sink cần **khóa yêu cầu ổn định**, câu truy vấn kiểm commit hoặc cơ chế transaction để retry mà không gây tác động lần hai.
+"Uncertain" is a crucial state in networks and distributed systems. A timeout or connection reset **does not prove** the server failed to commit. Resending a non-idempotent operation after a timeout can write duplicates. Thus sinks need **stable request keys**, commit-check queries, or transactional mechanisms for safe retries without double effects.
 
-### At-least-once và exactly-once có nghĩa gì ở đây?
+### What Do At-Least-Once and Exactly-Once Mean Here?
 
-- **At-least-once processing:** sau crash, một chunk hoặc event có thể chạy lại; nếu nguồn được giữ và checkpoint không đi trước output, dữ liệu không bị bỏ qua vì lý do checkpoint.
-- **Idempotent effect:** gửi lại cùng thao tác với cùng khóa không thay đổi trạng thái sink lần thứ hai.
-- **Exactly-once effect trong một phạm vi đã công bố:** mỗi sự kiện nghiệp vụ hợp lệ tạo một tác động cuối cùng, thường đạt nhờ transaction/conditional write/idempotency + replay, không phải do lệnh `checkpoint.save` đơn lẻ.
-- **Exactly-once end-to-end:** cần xét **toàn chuỗi** nguồn, nhiều stage, state, sink và ranh giới transaction. Không suy luận từ mỗi bước đã được xử lý một lần trong RAM.
+- **At-least-once processing:** after a crash, a chunk or event may rerun; if the source is retained and checkpoints never precede outputs, no data is dropped due to checkpointing.
+- **Idempotent effect:** repeating the same operation with the same key leaves sink state unchanged the second time.
+- **Exactly-once effect within a published scope:** each valid business event produces one final effect, usually achieved via transactions/conditional writes/idempotency + replay, not from a standalone `checkpoint.save` call.
+- **End-to-end exactly-once:** requires examining the **entire chain** of source, stages, state, sink, and transaction boundaries. Never deduce it just because each step processed once in RAM.
 
-Nếu input có **hai sự kiện khác nhau nhưng cùng nội dung**, chúng vẫn có thể cần hai tác động. Khóa idempotency phải dựa trên **danh tính sự kiện hoặc danh tính chunk đầu ra ổn định**, không tự lấy `amount` hay payload hash làm ID nghiệp vụ.
+If input contains **two distinct events with identical payloads**, they may still require two effects. Idempotency keys must derive from **event identity or stable output chunk identity**, never blindly hashing `amount` or payload fields as a business ID.
 
-## 6. Java 17: pipeline tuần tự chỉ nâng checkpoint sau khi sink commit
+## 6. Java 17: Sequential Pipeline Advancing Checkpoint Only After Sink Commit
 
-Ví dụ này dùng một **snapshot đầu vào bất biến**, chia thành chunk liên tiếp, chuẩn hóa bằng Stream API và yêu cầu một sink có giao thức **commit nguyên tử, idempotent theo khóa chunk**. API checkpoint phải lưu bền cursor và dùng kiểm tra `expectedNextOffset` để tránh ghi đè tiến độ giữa những worker cạnh tranh.
+This example uses an **immutable input snapshot**, slices into contiguous chunks, normalizes with the Stream API, and requires a sink supporting **atomic, chunk-keyed idempotent commits**. The checkpoint API must durably store the cursor and check `expectedNextOffset` to prevent concurrent workers from overwriting progress.
 
-**Quan trọng:** các interface trong ví dụ mô tả **hợp đồng cho adapter production**. Việc đặt tên `DurableSink` hoặc trả một receipt trong Java **không tự biến triển khai thành bền vững**. Lớp minh họa trong bộ nhớ ở mục tiếp theo chỉ kiểm tra logic retry, không bảo vệ sau khi tắt tiến trình.
+**Important:** interfaces in this example describe the **contract for production adapters**. Naming an interface `DurableSink` or returning a receipt in Java **does not automatically make an implementation durable**. The in-memory classes in the next section test only retry logic and do not survive process termination.
 
-### 6.1. Mô hình nguồn, chunk, đầu ra và xác nhận
+### 6.1. Modeling Source, Chunk, Output, and Confirmation
 
 ```java
 import java.util.List;
@@ -218,18 +218,18 @@ record ChunkKey(RunId run, int fromInclusive, int toExclusive) {}
 record CommitReceipt(ChunkKey chunk, long committedRows) {}
 
 interface DurableChunkSink {
-    // Chỉ trả khi kết quả của cả chunk đã commit bền vững
-    // hoặc chunk này đã commit trước đó với đúng cùng nội dung.
-    // Phải từ chối cùng ChunkKey nhưng nội dung khác.
+    // Returns only once the entire chunk's result is durably committed
+    // or this chunk previously committed with the exact same content.
+    // Must reject the same ChunkKey with different content.
     CommitReceipt commitOnce(ChunkKey key, List<CanonicalOrder> rows);
 }
 
 interface DurableProgressStore {
-    // Trả chỉ mục đầu tiên chưa được xác nhận an toàn.
+    // Returns the first index not yet safely confirmed.
     int loadNextOffset(RunId run);
 
-    // Ghi bền vững, compare-and-set theo expectedOffset.
-    // Chỉ được gọi với receipt đã xác minh từ sink tương ứng.
+    // Durable write, compare-and-set against expectedOffset.
+    // Must only be called with a verified receipt from the matching sink.
     void advance(
         RunId run,
         int expectedOffset,
@@ -239,9 +239,9 @@ interface DurableProgressStore {
 }
 ```
 
-`RunId` gắn cursor với snapshot, version biến đổi và kích thước chunk. Nếu nguồn, quy tắc map hoặc chunking thay đổi, không reuse checkpoint như thể đó là cùng một run. Trong môi trường có nhiều tenant và sink chung, cần thêm namespace/tenant hoặc ID run thực sự duy nhất vào khóa.
+`RunId` binds the cursor to snapshot, transform version, and chunk size. If source, mapping rules, or chunking change, do not reuse the checkpoint as if it were the same run. In multi-tenant environments sharing a sink, include namespace/tenant or a globally unique run ID in the key.
 
-### 6.2. Coordinator: thứ tự commit và checkpoint
+### 6.2. Coordinator: Commit and Checkpoint Ordering
 
 ```java
 import java.util.List;
@@ -289,20 +289,20 @@ final class SequentialBatch {
         }
 
         while (from < fixedSnapshot.size()) {
-            // Không cộng int quá giới hạn; from + min(remaining, chunkSize).
+            // Avoid int overflow; from + min(remaining, chunkSize).
             int to = from + Math.min(
                 run.chunkSize(), fixedSnapshot.size() - from
             );
             ChunkKey key = new ChunkKey(run, from, to);
 
-            // Biến đổi một chunk theo thứ tự input.
+            // Transform one chunk in input order.
             List<CanonicalOrder> mapped = fixedSnapshot
                 .subList(from, to)
                 .stream()
                 .map(SequentialBatch::transform)
                 .toList();
 
-            // BƯỚC 1: commit đầu ra, đợi xác nhận bền vững.
+            // STEP 1: commit output, await durable confirmation.
             CommitReceipt receipt = sink.commitOnce(key, mapped);
             if (receipt == null
                     || !key.equals(receipt.chunk())
@@ -310,7 +310,7 @@ final class SequentialBatch {
                 throw new IllegalStateException("Invalid sink receipt");
             }
 
-            // BƯỚC 2: chỉ khi BƯỚC 1 thành công mới nâng progress.
+            // STEP 2: advance progress ONLY after STEP 1 succeeds.
             progress.advance(run, from, to, receipt);
             from = to;
         }
@@ -318,17 +318,17 @@ final class SequentialBatch {
 }
 ```
 
-Điều kiện `receipt.committedRows() == mapped.size()` chỉ là một kiểm tra **đếm**; nó **không xác minh đầy đủ tính đúng của payload**. Adapter sink phải bảo đảm commit đúng `ChunkKey`, chống viết cùng khóa với nội dung khác, và nên cung cấp checksum/commit version hoặc khả năng truy vấn để đối soát. Một receipt không đáng tin hoặc không có ý nghĩa durability không thể bảo vệ checkpoint, dù Java đã kiểm đếm.
+Checking `receipt.committedRows() == mapped.size()` is only a **count** check; it **does not fully verify payload correctness**. The sink adapter must commit the exact `ChunkKey`, block different payloads under the same key, and ideally return a checksum/commit version or queryable marker for reconciliation. An untrustworthy receipt without real durability cannot protect checkpoints even though Java verified the row count.
 
-Chương trình cố ý **không bắt rồi bỏ qua ngoại lệ** khi `transform`, `commitOnce` hoặc `advance` thất bại. Nếu một chunk chưa hoàn tất, vòng chạy dừng để kiểm tra, retry hoặc chuyển nhánh lỗi theo hợp đồng; không tăng `from` và báo như đã xử lý đầy đủ.
+The program intentionally **does not catch and swallow exceptions** when `transform`, `commitOnce`, or `advance` fails. If a chunk fails to finish, the loop halts for inspection, retry, or error routing per contract; it never increments `from` and falsely reports full completion.
 
-### Vì sao chunk cần có khóa idempotency?
+### Why Do Chunks Need Idempotency Keys?
 
-Khi output commit thành công nhưng checkpoint thất bại, `process` có thể chạy lại **cùng `ChunkKey`**. Nếu sink hỗ trợ `commitOnce` đúng nghĩa, lần thứ hai được trả về receipt của commit cũ, không ghi lại một tổng mới. Nhưng khóa **theo chunk** không tự chống trùng giữa các **run khác nhau** hoặc khi cùng sự kiện xuất hiện trong **hai chunk khác nhau**. Nếu cần đúng một tác động cho từng sự kiện trên nhiều run/backfill, sink phải có thêm khóa **event/operation** ổn định và quy tắc update/replace theo phạm vi nghiệp vụ.
+When output commits successfully yet checkpointing fails, `process` can rerun the **same `ChunkKey`**. If the sink implements `commitOnce` properly, the second call returns the prior commit receipt without writing a duplicate total. However, a **per-chunk** key does not prevent duplicates across **different runs** or when the same event appears in **two different chunks**. For exact once-per-event effects across runs/backfills, the sink needs stable **event/operation** keys and business-scoped update/replace rules.
 
-## 7. Minh họa retry với adapter trong bộ nhớ
+## 7. Illustrating Retries with In-Memory Adapters
 
-Để nhìn thấy cửa sổ lỗi giữa output và checkpoint, có thể cài đặt **mô phỏng trong RAM**. Nó không phải sink bền vững: khi tiến trình tắt, cả map output và checkpoint đều biến mất. Mục đích chỉ là kiểm thứ tự các lời gọi và retry idempotent khi một lời gọi save thất bại.
+To expose the failure window between output and checkpoint, we can implement an **in-RAM simulation**. It is not a durable sink: when the process exits, both the output map and checkpoint vanish. The goal is purely testing call order and idempotent retries when saving progress fails.
 
 ```java
 import java.util.HashMap;
@@ -393,7 +393,7 @@ final class MemoryProgress implements DurableProgressStore {
 }
 ```
 
-Chạy minh họa với hai chunk, mỗi chunk hai đơn:
+Running the demo with two chunks of two orders each:
 
 ```java
 import java.util.List;
@@ -412,8 +412,8 @@ MemoryProgress progress = new MemoryProgress(true);
 try {
     SequentialBatch.process(run, source, sink, progress);
 } catch (IllegalStateException simulated) {
-    // Chunk [0,2) đã commit vào MemorySink.
-    // Checkpoint vẫn bằng 0 vì lần save đầu tiên đã bị mô phỏng lỗi.
+    // Chunk [0,2) committed into MemorySink.
+    // Checkpoint remains 0 because first save failed as simulated.
 }
 
 if (sink.committedChunks() != 1
@@ -422,8 +422,8 @@ if (sink.committedChunks() != 1
 }
 
 SequentialBatch.process(run, source, sink, progress);
-// Chunk [0,2) được retry nhưng không thêm lần thứ hai.
-// Chunk [2,4) được xử lý tiếp.
+// Chunk [0,2) is retried without adding a second time.
+// Chunk [2,4) proceeds next.
 
 if (sink.committedChunks() != 2
         || progress.loadNextOffset(run) != 4) {
@@ -431,53 +431,53 @@ if (sink.committedChunks() != 2
 }
 ```
 
-Hai interface mang tên `Durable...` nhằm mô tả yêu cầu production, còn `MemorySink`/`MemoryProgress` **không thỏa yêu cầu bền vững**; không được dùng chúng để kết luận đã có crash recovery thật. Muốn kiểm reboot, thay chúng bằng backend lưu bền, kill/restart giữa các thao tác, rồi đối soát sink và checkpoint thực tế.
+The `Durable...` interface names express production requirements, whereas `MemorySink`/`MemoryProgress` **do not satisfy durability**; never cite them as proof of real crash recovery. To test restarts, swap in persistent backends, kill/restart mid-step, and reconcile actual sink and checkpoint state.
 
-## 8. Ghi chunk phải nguyên tử hoặc có cơ chế phục hồi phần ghi dở
+## 8. Chunk Writes Must Be Atomic or Recover Partial Writes
 
-Nếu một chunk có 100 kết quả và sink chỉ ghi thành công 73 kết quả rồi timeout, không thể lưu `nextOffset=end`. Có vài chiến lược:
+If a chunk has 100 outputs and the sink writes only 73 before timing out, you cannot advance `nextOffset=end`. Several strategies exist:
 
-| Cách ghi | Cách bảo vệ | Điều phải kiểm |
+| Write Method | Protection Mechanism | What to Verify |
 |---|---|---|
-| Transaction cả chunk trên cùng DB | Ghi 100 kết quả trong transaction, commit hoặc rollback cả chunk | Transaction thật sự bao trùm dữ liệu, receipt sau commit |
-| `UPSERT` từng event theo unique key | Retry từng event không tạo thêm tác động | Bản thiếu được ghi bù; xử lý conflict cùng ID |
-| File tạm + manifest commit | Reader chỉ thấy chunk sau khi manifest công bố đầy đủ | Kiểm checksum, version, cleanup file dở |
-| Message broker có transaction | Commit toàn bộ message theo transaction nếu broker hỗ trợ | Phạm vi transaction, ack và consumer visibility |
-| Outbox trên DB | Ghi dữ liệu + event outbox trong cùng transaction | Worker phát outbox retry idempotent, consumer chịu replay |
+| Whole-chunk transaction on same DB | Write 100 outputs in one transaction; commit or roll back whole chunk | Transaction actually covers data; receipt only post-commit |
+| Per-event `UPSERT` by unique key | Retrying individual events adds no extra effect | Missing rows get filled; handle same-ID conflicts |
+| Temp files + manifest commit | Readers see chunk only after full manifest publishes | Verify checksums, versions, clean partial files |
+| Transactional message broker | Commit whole batch per broker transaction if supported | Transaction scope, acks, consumer isolation |
+| DB Outbox | Write data + outbox event in same DB transaction | Outbox publisher retries idempotently; consumers tolerate replay |
 
-Khi không có transaction chung, cần **tách trạng thái “một phần đã ghi” khỏi “chunk hoàn tất”**. Ví dụ mỗi đầu ra có khóa `(runId,eventId)`, sink lưu idempotent, và chỉ ghi chunk commit marker sau khi mọi event được xác nhận. Nếu marker đã tồn tại, restart có thể kiểm đối chiếu số lượng/checksum rồi tiếp tục. Một marker chưa có **không chứng minh** chưa có output nào được ghi; retry vẫn phải an toàn.
+Without a shared transaction, **separate "partially written" from "chunk complete."** For example, key each output by `(runId,eventId)` with idempotent sink writes, writing a chunk commit marker only once every event confirms. If the marker exists, restarts verify counts/checksums and proceed. An absent marker **does not prove** zero rows were written; retries must still be safe.
 
-### Quy tắc cho phép làm lại
+### Rules Allowing Reprocessing
 
-Để retry cho kết quả giống nhau, cần cố định:
+For retries to yield identical results, freeze:
 
-- **Snapshot nguồn và thứ tự record**.
-- **Version chuẩn hóa/biến đổi**, timezone, locale, đơn vị và bảng tham chiếu.
-- **Khóa event và chunk** (không cấp UUID mới trong mỗi lần retry).
-- **Quy tắc làm tròn và tổng hợp**, nhất là dữ liệu tiền.
-- **Đích ghi và namespace run**: một run cũ không được vô tình append lại vào báo cáo đã publish của run mới.
+- **Source snapshot and record ordering**.
+- **Normalization/transform versions**, timezone, locale, units, and reference tables.
+- **Event and chunk keys** (never generate fresh UUIDs per retry).
+- **Rounding and aggregation rules**, especially for money.
+- **Target location and run namespace**: an old run must never accidentally append into a newer published report.
 
-Một phép `map` dựa trên `Instant.now()`, random không seed hoặc tỷ giá hiện tại sẽ tạo output khác khi replay; sink phải báo conflict nếu cùng chunk key nhưng payload khác, thay vì chọn bản mới nhất tùy ý.
+A `map` relying on `Instant.now()`, unseeded randomness, or live exchange rates produces different output on replay; sinks must signal conflict on mismatched payloads under the same chunk key rather than arbitrarily taking the latest.
 
-## 9. Cùng database: kết hợp output và checkpoint trong một transaction
+## 9. Same Database: Combining Output and Checkpoint in One Transaction
 
-Nếu cả kết quả và tiến độ đều nằm trong **một database hỗ trợ transaction**, thiết kế mạnh hơn là **cập nhật cả hai trong một giao dịch**:
+When both results and progress live in **one transactional database**, a stronger design **updates both inside one transaction**:
 
 ```text
 BEGIN TRANSACTION
-  kiểm tra version/checkpoint hiện hành
-  ghi/upsert output của chunk C
-  ghi marker đã hoàn tất C (nếu cần)
-  nâng nextOffset từ from lên to có kiểm tra điều kiện
+  verify current version/checkpoint
+  write/upsert output of chunk C
+  write completion marker for C (if needed)
+  advance nextOffset from from to to conditionally
 COMMIT
 
-COMMIT thành công -> cả output và checkpoint bền cùng nhau
-ROLLBACK/FAILED   -> không có checkpoint tiến trước output
+COMMIT succeeded -> both output and checkpoint are durable together
+ROLLBACK/FAILED  -> checkpoint never advances ahead of output
 ```
 
-Đây là **trường hợp đặc biệt** mà output và progress được xác nhận **cùng lúc tại commit**, thay vì phải có hai commit tách rời. Về mặt bất biến, checkpoint vẫn chỉ trở thành bền khi output tương ứng cũng bền. Nó tránh cửa sổ lỗi giữa hai hệ **trong phạm vi transaction được DB bảo đảm**, nhưng không bao trùm một HTTP API hoặc broker ở ngoài giao dịch đó.
+This is the **special case** where output and progress are confirmed **simultaneously at commit**, rather than via two separate commits. By invariant, checkpoints still become durable only when matching outputs do. This eliminates the failure window between two systems **within the DB transaction's scope**, though it does not cover external HTTP APIs or brokers outside that transaction.
 
-Ví dụ lược đồ SQL cho một run:
+Example SQL schema for a run:
 
 ```sql
 CREATE TABLE batch_progress (
@@ -495,7 +495,7 @@ CREATE TABLE canonical_orders (
 );
 ```
 
-Trong transaction, có thể sử dụng optimistic concurrency:
+Inside the transaction, apply optimistic concurrency:
 
 ```sql
 UPDATE batch_progress
@@ -506,53 +506,53 @@ WHERE run_id = :run_id
   AND version_no = :expected_version;
 ```
 
-Phải kiểm **số hàng được update đúng bằng 1**, nếu không transaction cần rollback/reconcile. SQL trên chỉ thể hiện phần tiến độ: thao tác ghi `canonical_orders` phải ở **cùng transaction**, với kiểm tra uniqueness và chính sách UPSERT/conflict cụ thể. Nếu một `eventId` có thể xuất hiện trong nhiều record hợp lệ, grain/primary key phải đổi cho phù hợp; không tự gộp các nghiệp vụ khác nhau theo ID quá hẹp.
+Verify **updated row count equals 1**, otherwise roll back/reconcile. The SQL above shows only the progress portion: writes to `canonical_orders` must sit in the **same transaction**, with uniqueness checks and concrete UPSERT/conflict policies. If one `eventId` can legitimately appear in multiple records, adjust the grain/primary key accordingly; never collapse distinct business events under an overly narrow ID.
 
-Nếu tiến độ được tạo mới, thao tác insert ban đầu cũng phải tránh race giữa hai worker. Với database không cung cấp transaction/conditional update phù hợp, hoặc sink khác DB, cần một giao thức khác thay vì tuyên bố hai lệnh ghi riêng lẻ là nguyên tử.
+When initializing progress, initial inserts must also prevent races between two workers. If a database lacks suitable transactions/conditional updates, or the sink is a different DB, use a different protocol instead of calling two separate writes atomic.
 
-## 10. Output và checkpoint ở hai hệ: outbox, idempotency và reconciliation
+## 10. Output and Checkpoint in Two Systems: Outbox, Idempotency, and Reconciliation
 
-Khi output vào warehouse/object store còn checkpoint ở database khác, thường **không có commit nguyên tử chung**. Thực tế cần chọn một trong những mẫu sau:
+When output goes to a warehouse/object store while checkpoints reside in another database, **no shared atomic commit exists**. Choose one of these patterns:
 
-1. **Output idempotent + checkpoint sau ack:** khi restart, replay phần chưa checkpoint; sink không ghi trùng cùng khóa. Có thể đạt một lần tác động trong phạm vi khóa và phiên bản đã công bố.
-2. **Transactional outbox:** lưu trạng thái nghiệp vụ/ý định phát kết quả và outbox trong một transaction DB; worker sau đó chuyển sang hệ khác với khóa idempotency, đánh dấu outbox đã gửi khi có ack phù hợp.
-3. **Staging + manifest publish:** ghi các part có định danh cố định, kiểm đếm/checksum, rồi công bố manifest nguyên tử theo khả năng nền tảng; chỉ khi công bố thành công mới nâng tiến độ tương ứng.
-4. **Reconciliation có thể chạy lại:** lưu metadata đủ để so input snapshot, output commit marker và checkpoint, sau đó tái ghi phần thiếu mà không nhân phần đã có.
+1. **Idempotent output + checkpoint after ack:** on restart, replay uncheckpointed work; sink avoids duplicate writes on the same key. Achieves single-effect semantics within the published key and version scope.
+2. **Transactional outbox:** persist business state/emit intent and outbox row in one DB transaction; a worker delivers downstream with an idempotency key and marks sent upon proper ack.
+3. **Staging + manifest publish:** write parts with fixed identities, verify counts/checksums, publish manifest atomically per platform capability; advance progress only after publication succeeds.
+4. **Rerunnable reconciliation:** store metadata sufficient to compare input snapshot, output commit markers, and checkpoints, rewriting gaps without doubling existing entries.
 
-Một ACK từ hệ thống đích chỉ xác nhận **những gì API ấy cam kết**. Nếu API trả “accepted for processing” rồi xử lý bất đồng bộ, checkpoint có thể cần chờ trạng thái job hoàn tất (hoặc phải chuyển trách nhiệm xử lý sang một hàng đợi bền với cam kết rõ) thay vì coi `202 Accepted` là kết quả cuối.
+An ACK from a target confirms only **what that API promises**. If an API returns "accepted for processing" asynchronously, checkpoints may need to await job completion status (or hand responsibility off to a durable queue with clear guarantees) instead of treating `202 Accepted` as final.
 
-### Điều kiện để upsert thực sự idempotent
+### Conditions for Truly Idempotent Upserts
 
-Ví dụ kết quả cuối theo `(sourceId,eventId)` là một hàng canonical đã được chuẩn hóa. `UPSERT` cùng nội dung vào cùng khóa có thể idempotent. Nhưng:
+Suppose final output keyed by `(sourceId,eventId)` is a normalized canonical row. An `UPSERT` of identical content onto the same key can be idempotent. However:
 
-- `UPDATE total = total + amount` **không** idempotent nếu chạy lại.
-- `INSERT` với khóa tự sinh mới mỗi lần retry **không** idempotent.
-- Ghi cùng khóa nhưng **nội dung khác** phải được giải quyết bằng version guard hoặc báo conflict, không âm thầm lấy lần cuối.
-- Một sự kiện được xử lý bởi hai run khác nhau có thể cần **thay thế** output của run cũ thay vì cộng hai kết quả.
-- Dedupe theo payload hash có thể xóa nhầm hai sự kiện hợp lệ có cùng tiền/nội dung.
+- `UPDATE total = total + amount` is **not** idempotent on retry.
+- `INSERT` generating a fresh surrogate key per retry is **not** idempotent.
+- Writing the same key with **differing content** must be caught via version guards or conflict errors, not silently overwritten with last-write-wins.
+- An event processed by two different runs may need to **replace** the old run's output rather than adding both results.
+- Deduplicating by payload hash can wrongly drop two legitimate events that happen to share the same amount/fields.
 
-**Idempotency là thuộc tính của một thao tác và khóa nghiệp vụ**, không chỉ là việc gọi lại một phương thức Java.
+**Idempotency is a property of an operation and its business key**, not merely calling a Java method twice.
 
-## 11. Xử lý song song: chỉ tiến checkpoint đến ranh giới liên tục đã xác nhận
+## 11. Parallel Execution: Advance Checkpoints Only to the Contiguous Confirmed Frontier
 
-Trong batch có nhiều worker, các chunk có thể hoàn tất **không theo thứ tự**:
+In multi-worker batches, chunks can finish **out of order**:
 
 ```text
 Chunk A [0,100)     -> confirmed
-Chunk B [100,200)   -> đang retry
+Chunk B [100,200)   -> retrying
 Chunk C [200,300)   -> confirmed
 
-Không được lưu nextOffset=300:
-  vì [100,200) chưa có đầu ra được xác nhận.
+Must NOT save nextOffset=300:
+  because [100,200) has no confirmed output yet.
 
-Ranh giới liên tục an toàn hiện tại: nextOffset=100.
+Current safe contiguous frontier: nextOffset=100.
 ```
 
-Đây là **contiguous confirmed frontier**: mốc xa nhất mà **mọi chunk phía trước nó đã an toàn**. Nếu checkpoint chỉ lưu một `nextOffset`, không thể nhảy qua “lỗ hổng” chưa commit, dù nhiều chunk phía sau đã xong. Các chunk C đã commit sẽ được replay sau restart nếu frontier chưa tiến qua B; do đó chúng vẫn cần idempotency hoặc một bảng marker hoàn tất chunk bền vững để bỏ qua an toàn.
+This is the **contiguous confirmed frontier**: the furthest point where **every preceding chunk is safe**. If the checkpoint stores only one scalar `nextOffset`, it cannot jump over uncommitted "gaps" even if later chunks finish. Committed chunk C will replay after restart if the frontier hasn't passed B; hence C still needs idempotency or a durable chunk-completion marker table to skip safely.
 
-### Bộ theo dõi frontier tối giản
+### Minimal Frontier Tracker
 
-Ví dụ in-memory dưới đây nhận thông báo **sau durable ack của sink**; nó chưa phải checkpoint store bền:
+The in-memory example below receives notifications **after durable sink acks**; it is not a durable checkpoint store:
 
 ```java
 import java.util.HashMap;
@@ -574,7 +574,7 @@ final class ContiguousFrontier {
             throw new IllegalArgumentException("Invalid chunk range");
         }
         if (to <= next) {
-            return; // Đã nằm trước ranh giới an toàn.
+            return; // Already behind the safe frontier.
         }
         if (from < next) {
             throw new IllegalStateException("Overlapping frontier");
@@ -594,27 +594,27 @@ final class ContiguousFrontier {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 ContiguousFrontier frontier = new ContiguousFrontier(0);
 frontier.markConfirmed(0, 100);
 frontier.markConfirmed(200, 300);
-// frontier.nextOffset() == 100, vì còn thiếu [100,200).
+// frontier.nextOffset() == 100, because [100,200) is still missing.
 
 frontier.markConfirmed(100, 200);
 // frontier.nextOffset() == 300.
 ```
 
-**Không dùng `frontier.nextOffset()` để ghi checkpoint khi chưa xác minh receipt của mọi chunk.** Với hệ nhiều worker, phải phối hợp version/CAS/fencing token khi cập nhật tiến độ bền vững; hai coordinator cạnh tranh không được ghi mốc thấp hơn đè mốc cao hơn hoặc nâng qua lỗ hổng. Nếu một run được chia thành nhiều file/partition, có thể cần vector frontier theo từng nguồn và metadata của từng chunk, không ép tất cả vào một số.
+**Do not write `frontier.nextOffset()` to the checkpoint without verifying every chunk's receipt.** Across multiple workers, coordinate via version/CAS/fencing tokens on durable progress updates; two competing coordinators must never regress a newer offset or jump over a gap. When a run splits across multiple files/partitions, maintain a frontier vector per source and per-chunk metadata rather than forcing everything into one number.
 
-### Barrier và checkpoint phân tán
+### Barriers and Distributed Checkpoints
 
-Một hệ xử lý phân tán có thể dùng **barrier** để đồng bộ dữ liệu, trạng thái và offset giữa các operator. Nhưng checkpoint “hoàn tất” theo runtime không mặc nhiên chứng minh mọi **side effect bên ngoài** đã commit bền nếu sink không tích hợp giao thức checkpoint/transaction. Cần kiểm điều kiện sink tham gia checkpoint hoặc bảo đảm retry idempotent.
+A distributed engine may use **barriers** to align data, state, and offsets across operators. Yet a runtime-level "completed" checkpoint does not automatically prove all **external side effects** committed durably unless the sink participates in the checkpoint/transaction protocol. Verify sink checkpoint integration or ensure idempotent retries.
 
-## 12. Snapshot và lịch sử thay đổi: tránh cursor không ổn định
+## 12. Snapshots and Change Histories: Avoiding Unstable Cursors
 
-Với batch quét DB theo trang:
+For paginated DB scans:
 
 ```sql
 SELECT *
@@ -624,50 +624,50 @@ ORDER BY updated_at, id
 LIMIT :page_size;
 ```
 
-Cặp `(updated_at,id)` giúp phá hòa khi nhiều dòng cùng timestamp, **nhưng chưa tự giải quyết** dữ liệu thay đổi trong lúc quét. Nếu một giao dịch được sửa hồi tố với timestamp không tăng, hoặc một dòng bị xóa trước khi đọc, cursor có thể bỏ sót. Với việc đọc snapshot cố định, cần ràng buộc transaction/cutoff hoặc cơ chế nguồn; với incremental change, cần CDC/log, watermark/overlap và reconciliation theo hợp đồng.
+The `(updated_at,id)` tuple breaks timestamp ties, **yet does not by itself solve** concurrent mutations during scanning. If a transaction is backdated with a non-increasing timestamp, or a row is deleted before being read, the cursor can skip data. For fixed snapshot reads, enforce transaction/cutoff constraints or source mechanisms; for incremental changes, use CDC/logs, watermarks/overlap windows, and reconciliation per contract.
 
-Một bài toán phổ biến là ghép danh sách file ở object storage khi file mới liên tục xuất hiện. Nếu checkpoint theo “chỉ số file thứ 10 trong danh sách hiện tại”, danh sách mới có thể đổi thứ tự và làm mất/bị lặp file. **Chốt manifest đầu vào có version, thứ tự và hash/ETag** sẽ giúp cursor có nghĩa qua restart.
+A common issue is listing files in object storage as new files continually land. Checkpointing by "10th file in current listing" breaks when new files alter list order, dropping or duplicating files. **Pinning a versioned, ordered, hash/ETag-verified input manifest** gives cursors stable meaning across restarts.
 
-### Snapshot và thay đổi code
+### Snapshots and Code Changes
 
-Không resume một checkpoint cũ bằng pipeline có quy tắc biến đổi mới mà không quyết định tương thích. Ví dụ hôm qua parse tiền bằng cent, hôm nay đổi sang đồng nhưng sink vẫn ghi chung: replay các chunk chưa checkpoint sẽ trộn đơn vị trong cùng run. Tên run/checkpoint nên chứa hoặc tham chiếu **phiên bản biến đổi** và snapshot bảng tham chiếu; khi thay đổi không tương thích, tạo run mới hoặc thực hiện migration/tái tính có kiểm chứng.
+Never resume an old checkpoint with a pipeline running incompatible transform rules without compatibility handling. For example, yesterday's code parsed money in cents while today's parses in VND into the same sink: replaying uncheckpointed chunks mixes units inside one run. Run/checkpoint keys should embed or reference **transform version** and reference snapshots; on breaking changes, start a new run or perform verified migration/recomputation.
 
-## 13. Phục hồi sau lỗi, retry và điều tiết tải
+## 13. Fault Recovery, Retries, and Backpressure
 
-Một coordinator đáng tin cần phân loại lỗi theo khả năng retry:
+A reliable coordinator classifies errors by retryability:
 
-| Lỗi | Ví dụ | Cách phản ứng |
+| Error | Example | Response |
 |---|---|---|
-| **Input invalid** | Thiếu ID, sai tiền, timestamp không parse được | Reject/quarantine và đối soát; không retry vô hạn cùng payload |
-| **Transient sink failure** | Mạng timeout, rate limit, sink đang quá tải | Retry có giới hạn và backoff; dùng idempotency key |
-| **Unknown commit outcome** | Mất kết nối ngay sau khi server xử lý | Query commit marker hoặc retry idempotent; không đoán thất bại |
-| **Permanent output conflict** | Cùng `ChunkKey` nhưng dữ liệu khác | Dừng và điều tra snapshot/version; không overwrite âm thầm |
-| **Checkpoint CAS conflict** | Worker khác đã nâng offset | Tải lại state, xác minh ownership và kết quả; không đặt mốc tùy ý |
-| **Checkpoint unavailable** | DB lưu tiến độ bị lỗi | Giữ output đã commit, retry save; không tiến sang chunk khác như đã an toàn nếu workflow yêu cầu tuần tự |
-| **Partial write** | Chỉ 73/100 kết quả được ghi | Rollback, complete idempotent hoặc reconcile; không nâng mốc |
-| **Resource exhaustion** | Queue đầy, buffer lớn, quá nhiều group | Backpressure/spill/fail an toàn; không bỏ input rồi checkpoint |
+| **Invalid input** | Missing ID, bad amount, unparseable timestamp | Reject/quarantine and reconcile; do not retry same payload forever |
+| **Transient sink failure** | Network timeout, rate limit, sink overloaded | Bounded retry with backoff; use idempotency keys |
+| **Unknown commit outcome** | Connection dropped right after server processed | Query commit marker or retry idempotently; do not guess failure |
+| **Permanent output conflict** | Same `ChunkKey` with differing payload | Halt and investigate snapshot/version; never overwrite silently |
+| **Checkpoint CAS conflict** | Another worker advanced offset | Reload state, verify ownership and results; do not force arbitrary marks |
+| **Checkpoint unavailable** | Progress DB down | Keep committed output, retry save; do not advance to next chunk as safe if sequential workflow requires it |
+| **Partial write** | Only 73/100 outputs written | Roll back, idempotently complete, or reconcile; do not advance progress |
+| **Resource exhaustion** | Queue full, large buffers, too many groups | Backpressure/spill/fail safely; never drop inputs and checkpoint |
 
-Khi sink chậm, `producer → transformer → sink` cần buffer có giới hạn và backpressure. Nếu cứ đọc trước hàng triệu chunk rồi chỉ có một sink tiêu thụ, số dữ liệu *in-flight* có thể vượt ngân sách RAM. Giới hạn số chunk đang xử lý song song, số bytes/chunk, số lần retry và tuổi tác vụ; quản lý ack/ownership để không mất dữ liệu.
+When the sink is slow, `producer → transformer → sink` needs bounded buffers and backpressure. Reading millions of chunks ahead of one slow sink drives *in-flight* memory past RAM budgets. Cap concurrent chunks, bytes/chunk, retries, and task age; manage acks/ownership to avoid data loss.
 
-### Chờ retry không có nghĩa đã tiến độ
+### Queued for Retry Does Not Mean Progressed
 
-Một chunk đang retry vẫn nằm **sau checkpoint an toàn** cho đến khi output được xác nhận. Nếu chương trình có hàng đợi retry bền, có thể chuyển trách nhiệm sang hàng đợi ấy theo giao thức rõ ràng; nhưng việc “đã enqueue vào RAM” không đủ để xóa nó khỏi nguồn. Nếu retry quá hạn SLA, fail hoặc đưa sang nhánh lỗi **được lưu bền** theo chính sách, sau đó mới quyết định checkpoint.
+A retrying chunk remains **behind the safe checkpoint** until its output confirms. If the program uses a durable retry queue, responsibility may transfer to that queue under an explicit protocol; merely "enqueuing in RAM" never justifies dropping it from the source. If retries exceed SLA, fail or route to a **durably persisted** error branch per policy before deciding checkpoint state.
 
-## 14. Đối soát đầu vào–đầu ra khi kết quả không phải luôn một-một
+## 14. Input–Output Reconciliation When Output Is Not 1:1
 
-Với pipeline gồm lọc, chuẩn hóa, join và group, số dòng output **không nhất thiết** bằng số dòng input:
+In pipelines with filtering, normalization, joins, and grouping, output row count **need not** equal input row count:
 
-- `filter` có thể loại một số bản ghi **đúng hợp đồng**.
-- `map` thường giữ số bản ghi hợp lệ nếu biến đổi 1:1.
-- `flatMap` hoặc join 1:N có thể **nhân số dòng** có chủ đích.
-- `groupingBy`/aggregate có thể gộp hàng nghìn dòng thành một số nhóm.
-- Rejected/quarantine có thể tạo **đầu ra thứ hai** cần lưu bền.
+- `filter` drops records **per contract**.
+- `map` typically preserves valid counts for 1:1 transforms.
+- `flatMap` or 1:N joins intentionally **multiply rows**.
+- `groupingBy`/aggregation collapses thousands of rows into group rows.
+- Rejected/quarantine outputs create a **second sink** needing durable persistence.
 
-Do đó “đã xác nhận kết quả tương ứng” không phải luôn là `outputRows == inputRows`. Nó có nghĩa **mọi bản ghi đầu vào của chunk đã được phân loại và tác động tương ứng đã được ghi theo hợp đồng**.
+Hence "confirming corresponding results" does not always mean `outputRows == inputRows`. It means **every input record in the chunk was classified and its corresponding effects were recorded per contract**.
 
-### Ví dụ hợp đồng chunk
+### Example Chunk Contract
 
-Giả sử 100 input gồm 92 bản ghi hợp lệ và 8 bản ghi sai. Trong 92 hợp lệ, 2 bản là cùng event được gửi lại và đã được loại theo ID:
+Suppose 100 inputs comprise 92 valid records and 8 invalid records. Among the 92 valid ones, 2 are redeliveries of existing events dropped by ID:
 
 ```text
 input_count = 100
@@ -676,44 +676,44 @@ valid_delivery_count = 92
 redelivery_count = 2
 unique_valid_events = 90
 
-100 = 8 + 2 + 90    // các nhánh rời nhau trên lượt nhận
+100 = 8 + 2 + 90    // disjoint branches per received occurrence
 ```
 
-Nếu output là **một hàng cho mỗi sự kiện hợp lệ duy nhất**, có thể có 90 output rows; nếu output là **tổng theo khách**, có thể chỉ còn 12 dòng. Cần kiểm các bất biến của phép tổng, ví dụ tổng tiền theo 90 event duy nhất bằng tổng tiền trong 12 nhóm (cùng đơn vị, không overflow, không có join fan-out). Chỉ khi output tương ứng và nhánh lỗi đã commit phù hợp mới nâng checkpoint.
+If output is **one row per unique valid event**, there can be 90 output rows; if output is **per-customer totals**, there may be only 12 rows. Verify sum invariants—e.g., sum across the 90 unique events equals sum across the 12 customer groups (same unit, no overflow, no join fan-out). Advance the checkpoint only once corresponding outputs and error branches commit properly.
 
-### Metadata đối soát nên lưu
+### Reconciliation Metadata Worth Persisting
 
-| Metadata | Vai trò |
+| Metadata | Role |
 |---|---|
-| `runId` / `snapshotId` | Xác định đúng tập đầu vào |
-| `chunkKey` / `from,to` | Truy vết ranh giới đã xác nhận |
-| `inputCount` / `acceptedCount` / `rejectedCount` | Kiểm phần dữ liệu đã giải quyết |
-| `outputCount` / `groupCount` | Đọc đúng theo grain của đầu ra |
-| `amountSumCents` / checksum | Đối soát nội dung khi thích hợp |
-| `transformVersion` / referenceSnapshot | Đảm bảo replay cùng ngữ nghĩa |
-| `sinkCommitRef` / `commitTime` | Bằng chứng đầu ra đã được commit |
-| `checkpointVersion` / `nextOffset` | Điều tra tiến độ và các lần retry |
+| `runId` / `snapshotId` | Identifies exact input dataset |
+| `chunkKey` / `from,to` | Traces confirmed boundaries |
+| `inputCount` / `acceptedCount` / `rejectedCount` | Verifies resolved data volume |
+| `outputCount` / `groupCount` | Interprets counts at output grain |
+| `amountSumCents` / checksum | Content reconciliation where appropriate |
+| `transformVersion` / `referenceSnapshot` | Guarantees semantically identical replays |
+| `sinkCommitRef` / `commitTime` | Proof that output committed |
+| `checkpointVersion` / `nextOffset` | Investigates progress and retries |
 
-Không lưu toàn bộ payload hoặc thông tin cá nhân không cần thiết vào log/metric. Metric theo `runId`/nhóm source/version có thể giúp điều tra, nhưng ID riêng lẻ số lượng lớn không thích hợp làm nhãn metric có cardinality cao.
+Avoid dumping full payloads or unnecessary PII into logs/metrics. Metrics tagged by `runId`/source group/version aid investigation, whereas high-cardinality per-record IDs do not belong in metric labels.
 
-## 15. Batch, streaming và xử lý phân tán: điểm chung và khác
+## 15. Batch, Streaming, and Distributed Processing: Similarities and Differences
 
-| Khía cạnh | Batch hữu hạn | Streaming liên tục | Distributed batch/stream |
+| Aspect | Finite Batch | Continuous Streaming | Distributed Batch/Stream |
 |---|---|---|---|
-| Ranh giới | Chunk/file/manifest, biết cutoff | Offset/partition/window và event-time | Nhiều chunk/partition, có thể hoàn tất lệch thứ tự |
-| Nguồn | Nên chốt snapshot bất biến | Log/queue có replay và retention | Ranh giới từng source partition |
-| Tiến độ | Vị trí chunk/file đã giải quyết | Offset/checkpoint trạng thái + timer/watermark | Frontier liên tục hoặc vector theo partition |
-| Tính toán | Có thể gom/lưu tạm rồi publish | Kết quả có thể cập nhật/retract | Có shuffle, checkpoint barrier, rescale |
-| Sink | Transaction, manifest, upsert | Idempotent/transactional output, changelog | Commit protocol nhất quán trên nhiều worker |
-| Lỗi | Retry chunk đã commit hoặc chưa commit | Replay bản ghi và phục hồi state | Worker crash, duplicate task, speculative execution |
+| Boundary | Chunk/file/manifest with known cutoff | Offset/partition/window and event-time | Multiple chunks/partitions, may finish out of order |
+| Source | Pin immutable snapshot | Replayable log/queue with retention | Per-source-partition boundaries |
+| Progress | Resolved chunk/file positions | Offsets/state checkpoints + timers/watermarks | Contiguous frontier or per-partition vector |
+| Computation | Can accumulate/stage then publish | Results may update/retract | Shuffles, checkpoint barriers, rescaling |
+| Sink | Transactions, manifests, upserts | Idempotent/transactional outputs, changelogs | Consistent commit protocol across workers |
+| Failure | Retry committed or uncommitted chunks | Replay records and restore state | Worker crashes, duplicate tasks, speculative execution |
 
-Trong streaming, lưu offset/source progress trước khi output và state cần thiết được checkpoint có thể tạo rủi ro bỏ dữ liệu tương tự batch. Nhưng checkpoint của một runtime streaming có thể bao gồm cả **state, timers và source positions** dưới một barrier; thứ tự chính xác phụ thuộc framework và sink integration. Không được suy diễn rằng Java `stream().map(...).toList()` có các bảo đảm đó.
+In streaming, saving source offsets before checkpointing required outputs and state carries the same data-loss risk as in batch. A streaming runtime's checkpoint may coordinate **state, timers, and source positions** under one barrier; exact ordering depends on framework and sink integration. Never assume Java's `stream().map(...).toList()` carries those guarantees.
 
-Với distributed batch, một chunk có thể bị gán lại sau khi worker timeout, dù worker cũ thực tế vẫn đang chạy (*duplicate execution*). **Fencing token**, version/CAS trên checkpoint, sink idempotency và marker commit theo task attempt giúp ngăn hai worker công bố kết quả mâu thuẫn. Một khóa output chỉ theo “ID worker” dễ thay đổi khi retry và không bảo vệ khỏi ghi trùng cùng dữ liệu nghiệp vụ.
+In distributed batches, a chunk can be reassigned after a worker timeout even while the old worker is still running (*duplicate execution*). **Fencing tokens**, checkpoint version/CAS, sink idempotency, and per-task-attempt commit markers prevent two workers from publishing conflicting results. Output keys using only "worker ID" change on retry and fail to guard against duplicate business writes.
 
-### Publish kết quả toàn job
+### Publishing Whole-Job Results
 
-Đôi khi từng chunk đã commit vào vùng staging nhưng báo cáo chỉ được xem là **đã hoàn tất** khi **mọi chunk** được xác nhận và các chỉ số đối soát đạt yêu cầu. Khi đó:
+Sometimes individual chunks commit to staging, yet the report is **complete** only when **every chunk** confirms and reconciliation passes. Then:
 
 ```text
 Chunk A confirmed +
@@ -721,7 +721,7 @@ Chunk B confirmed +
 Chunk C confirmed
       |
       v
-Final validation (count/checksum/reference versions)
+Final validation (counts/checksums/reference versions)
       |
       v
 Publish manifest / switch active version
@@ -730,55 +730,55 @@ Publish manifest / switch active version
 Report run=COMPLETED
 ```
 
-Checkpoint từng chunk và **công bố kết quả toàn job** là hai trạng thái khác nhau. Không hiển thị “đã chạy xong” chỉ vì một số chunk đầu đã lưu checkpoint; cũng không để consumer nhìn file staging chưa được publish nếu hợp đồng đòi output nguyên khối.
+Per-chunk checkpoints and **whole-job publication** are distinct states. Never show "finished" merely because initial chunks checkpointed; never let consumers read unpublished staging files if the contract requires atomic whole output.
 
-## 16. Những sai lầm phổ biến
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Nguyên tắc thay thế |
+| Mistake | Consequence | Alternative Principle |
 |---|---|---|
-| Lưu `lastReadOffset` ngay khi đọc | Crash sau checkpoint làm mất output chưa ghi | Chỉ tiến qua kết quả đã xác nhận |
-| Coi `send()` trả về là sink đã commit | Buffer/network chưa bền nhưng checkpoint đã tiến | Dựa vào contract durable ack của sink |
-| Bắt exception rồi luôn tăng cursor | Bản ghi lỗi chưa được ghi/rejected an toàn bị bỏ | Dừng, retry, quarantine và đối soát |
-| Sink append không có khóa idempotency | Crash sau sink trước checkpoint tạo bản ghi/tổng trùng | Unique key/conditional upsert/transaction |
-| Sinh UUID mới cho chunk retry | Sink không nhận ra lần ghi lại cùng chunk | Khóa xác định từ snapshot/run/range |
-| Đếm đầu ra bằng đầu vào trong mọi bài toán | Join/group/filter bị coi sai hoặc dữ liệu sai lọt qua | Kiểm theo grain và hợp đồng |
-| Chỉ lưu một offset cho nhiều worker | Nhảy qua chunk chưa xác nhận | Frontier liên tục/vector checkpoint |
-| Resume trên file/table đã thay đổi | Offset trỏ sang bản ghi khác | Snapshot/manifest/version bất biến |
-| Coi timeout là write chắc chắn thất bại | Retry một write đã commit gây trùng | Query marker hoặc retry idempotent |
-| Ghi checkpoint vào file RAM/cache không bền | Restart quay về tiến độ cũ không dự kiến | Durable progress store và idempotent output |
-| Đổi chunk size nhưng reuse chunk ID cũ | Cùng input có khóa retry khác, khó reconcile | Đóng băng chunk policy trong run |
-| Ghi cùng khóa nhưng nội dung mới âm thầm overwrite | Che nguồn/transform không xác định | Phát hiện conflict hoặc versioned replacement |
-| Finalize job trước khi mọi chunk/rejected branch xong | Báo cáo thiếu dữ liệu | Manifest publish sau đối soát toàn bộ |
+| Saving `lastReadOffset` right on read | Crash after checkpoint loses unwritten outputs | Advance only past confirmed outputs |
+| Treating `send()` return as sink commit | Buffers/network unpersisted while checkpoint advances | Rely on sink's durable ack contract |
+| Catching exceptions yet advancing cursor | Errored records never durably rejected get dropped | Halt, retry, quarantine, and reconcile |
+| Append-only sink without idempotency keys | Crash after sink before checkpoint duplicates totals | Unique keys/conditional upserts/transactions |
+| Generating new UUID per chunk retry | Sink cannot recognize rerun of same chunk | Deterministic keys from snapshot/run/range |
+| Expecting `output == input` in every pipeline | Joins/groups/filters misclassified or bad rows slip through | Check counts per grain and contract |
+| Storing one scalar offset across workers | Jumps over unconfirmed chunks | Contiguous frontier / vector checkpoints |
+| Resuming on a mutated file/table | Offset points to different records | Immutable snapshots/manifests/versions |
+| Treating timeout as definite write failure | Retrying a committed write duplicates effects | Query markers or idempotent retries |
+| Saving checkpoints in non-durable RAM/cache | Restart reverts unexpectedly | Durable progress store + idempotent outputs |
+| Changing chunk size while reusing old chunk IDs | Retry keys mismatch, hard to reconcile | Freeze chunking policy within run |
+| Silently overwriting differing content on same key | Hides non-deterministic source/transform | Detect conflicts or versioned replacements |
+| Finalizing job before all chunks/rejected branches finish | Incomplete report | Publish manifest after full reconciliation |
 
-## 17. Ma trận kiểm thử phục hồi và thứ tự commit
+## 17. Recovery and Commit-Order Test Matrix
 
-Một chương trình chạy đúng một lần trên dữ liệu bình thường chưa chứng minh xử lý restart an toàn. Cần thử lỗi **tại từng ranh giới** và so output với bản tính lại từ snapshot đã chốt.
+One happy-path pass on clean data never proves safe restart handling. Inject faults **at every boundary** and compare outputs against a clean recomputation from the frozen snapshot.
 
-| Ca kiểm thử | Tiêm lỗi/điều kiện | Kỳ vọng |
+| Test Case | Fault / Condition Injected | Expected Outcome |
 |---|---|---|
-| Bình thường | 250 input, chunk 100 | Tiến độ 0→100→200→250; output đủ, không thừa |
-| Lỗi decode | Một input giữa chunk sai schema | Chưa checkpoint qua lỗi nếu nhánh rejected chưa bền |
-| Crash trước output | Dừng sau transform | Replay chunk, không mất kết quả |
-| Sink timeout chưa biết commit | Mất kết nối sau gửi | Query/retry theo chunk key, không nhân tác động |
-| Sink commit rồi checkpoint fail | Crash đúng giữa hai bước | Replay an toàn, receipt cũ, không ghi trùng |
-| Partial sink write | Chỉ 73/100 output được ghi | Không checkpoint tới cuối; hoàn tất/reconcile |
-| Checkpoint đang commit | Save trả timeout | Đọc durable progress rồi retry idempotent nếu cần |
-| Checkpoint CAS conflict | Hai worker cạnh tranh | Không ghi đè tiến độ hoặc skip chunk |
-| Chunk cuối không đủ kích thước | 250 input, size 100 | Cuối là `[200,250)`, không đọc quá nguồn |
-| Snapshot thay đổi | Chèn/xóa dòng trong file | Chặn resume hoặc dùng snapshot/version mới |
-| Đổi transformation | Cùng chunk key nhưng nội dung khác | Báo conflict, không overwrite im lặng |
-| Chunk size đổi | Chạy lại run với size khác | Từ chối hoặc có migration hợp đồng |
-| Sự kiện trùng qua hai chunk | Một eventId xuất hiện hai lần | Chính sách event dedup riêng, không chỉ dedup chunk |
-| Nhiều output sink | Main commit, rejected sink fail | Không checkpoint trước khi cả hai nhánh được giải quyết |
-| Hoàn tất lệch thứ tự | A, C confirmed; B pending | Frontier chỉ vượt A, chưa vượt C |
-| Retry sau checkpoint | Chunk cũ được gửi lại do task duplicate | Sink/marker không tạo tác động trùng |
-| Trạng thái nguồn không ổn định | Pagination timestamp trùng / CDC delete | Không bỏ sót khi dùng cursor theo hợp đồng |
-| Output dạng aggregate | Group/join thay số dòng | Kiểm sum/count theo grain, không ép bằng input rows |
-| Restore nhiều worker | Rescale/chunk reassignment | Ownership/CAS/fencing giữ progress nhất quán |
+| Normal path | 250 inputs, chunk 100 | Progress 0→100→200→250; exact output, no extras |
+| Decode error | Mid-chunk invalid schema row | Never checkpoint past error if rejected branch isn't durable |
+| Crash before output | Stop after transform | Replay chunk, no lost results |
+| Sink timeout commit unknown | Drop connection after send | Query/retry by chunk key, single effect |
+| Sink commit then checkpoint fail | Crash right between the two steps | Safe replay, prior receipt, no duplicate write |
+| Partial sink write | Only 73/100 outputs written | Never checkpoint to end; complete/reconcile |
+| Checkpoint mid-commit | Save returns timeout | Read durable progress then idempotently replay if needed |
+| Checkpoint CAS conflict | Two competing workers | Neither overwrites progress nor skips chunk |
+| Partial final chunk | 250 inputs, size 100 | Last is `[200,250)`, never reads past source |
+| Snapshot mutated | Rows inserted/deleted in file | Block resume or switch to new snapshot/version |
+| Transform changed | Same chunk key, different payload | Signal conflict, never silently overwrite |
+| Chunk size changed | Rerun with different size | Reject or follow migration contract |
+| Cross-chunk duplicate event | Same `eventId` appears twice | Explicit event dedup policy beyond per-chunk dedup |
+| Multiple output sinks | Main commits, rejected sink fails | Never checkpoint until both branches resolve |
+| Out-of-order completion | A, C confirmed; B pending | Frontier advances past A only, not past C |
+| Retry after checkpoint | Old chunk redelivered by duplicate task | Sink/marker creates no duplicate effect |
+| Unstable source state | Tied `updated_at` timestamps / CDC deletes | No gaps with contracted cursor |
+| Aggregate output | Grouping/join alters row counts | Verify sums/counts by grain, don't force equality with input rows |
+| Multi-worker restore | Rescale/chunk reassignment | Ownership/CAS/fencing keeps progress consistent |
 
-### Kiểm tra nhanh thứ tự với Java 17
+### Quick Ordering Check with Java 17
 
-Với các lớp ở mục 6–7:
+Using the classes from Sections 6–7:
 
 ```java
 MemorySink sink = new MemorySink();
@@ -808,25 +808,25 @@ if (sink.committedChunks() != 2
 }
 ```
 
-Test này kiểm **logic mô phỏng trong RAM**. Kiểm định production cần khởi động lại tiến trình thật, dùng backend thật, ngắt kết nối đúng cửa sổ commit, đối soát checksum/IDs, và kiểm cả việc dữ liệu đã được ack có còn sau restart hay mất điện theo mức durability đã công bố.
+This test exercises **in-RAM simulated logic**. Production validation requires killing real processes, using real backends, cutting connections right inside commit windows, reconciling checksums/IDs, and verifying acknowledged data survives restarts and power loss per claimed durability guarantees.
 
-## 18. Checklist trước khi công bố batch có thể tiếp tục
+## 18. Pre-Release Checklist for Resumable Batches
 
-1. **Nguồn có snapshot hoặc cursor ổn định không?** Có `runId`, manifest/snapshot version và policy đổi dữ liệu không?
-2. **Ý nghĩa của checkpoint là gì?** `nextOffset` có thực sự là “đầu vào đầu tiên chưa được xử lý an toàn”?
-3. **Ranh giới chunk** có dùng `[from,to)`, không hở/trùng và cố định chunking trong run không?
-4. **Kết quả cần xác nhận gồm những nhánh nào?** Output chính, rejected, metrics/manifest hoặc side output bắt buộc?
-5. **Ack của sink** có thực sự biểu thị commit bền của toàn chunk theo hợp đồng, không chỉ enqueue/submit?
-6. **Khi timeout không rõ kết quả**, có commit marker, idempotency key hoặc khả năng reconcile không?
-7. **Checkpoint có được lưu sau output ack**, hoặc được commit nguyên tử cùng output trong một DB, không đi trước?
-8. **Nếu crash sau output trước checkpoint**, replay có bị nhân tác động không? Khóa event/chunk có ổn định không?
-9. **Partial write** có rollback/commit marker hoặc retry từng output an toàn không?
-10. **Checkpoint store có durable CAS/version/fencing**, tránh worker cũ ghi đè mốc mới hoặc nhảy qua lỗ hổng không?
-11. **Khi xử lý song song**, đã đo ranh giới confirmed liên tục, không lấy offset lớn nhất đã hoàn thành làm frontier chưa?
-12. **Khi normalize, group, join**, đã đối soát số liệu theo grain/đơn vị thay vì giả định số output bằng input chưa?
-13. **Khi đổi schema/transform/snapshot**, quy trình tạo run mới, migration hoặc backfill có rõ không?
-14. **Lỗi và tải cao** có được retry có giới hạn, backpressure/spill, cảnh báo và bảo toàn quyền sở hữu dữ liệu không?
-15. **Publish toàn job** có chờ đủ chunk, đủ nhánh lỗi và các kiểm tra cuối không?
-16. **Đã tiêm lỗi ở mọi ranh giới** và so kết quả sau restart với bản tính lại trên cùng snapshot chưa?
+1. **Does the source have a stable snapshot or cursor?** Are `runId`, manifest/snapshot version, and data-mutation policies defined?
+2. **What does the checkpoint mean?** Does `nextOffset` strictly denote "first input not yet safely handled"?
+3. **Do chunk bounds** use `[from,to)` with no gaps/overlaps and fixed chunking within a run?
+4. **Which output branches must confirm?** Main output, rejected records, metrics/manifests, or required side outputs?
+5. **Does sink ack** truly signify durable commit of the whole chunk per contract, not merely enqueue/submit?
+6. **On ambiguous timeouts**, are commit markers, idempotency keys, or reconciliation available?
+7. **Are checkpoints saved after output ack**, or committed atomically with output in one DB—never ahead?
+8. **If a crash hits after output and before checkpoint**, do replays double effects? Are event/chunk keys stable?
+9. **For partial writes**, do rollbacks, commit markers, or safe per-row retries exist?
+10. **Does the checkpoint store enforce durable CAS/version/fencing** to stop stale workers from regressing marks or jumping gaps?
+11. **In parallel runs**, is the contiguous confirmed frontier tracked rather than using the highest completed offset?
+12. **Across normalization, grouping, and joins**, are counts reconciled at the proper grain instead of assuming output equals input?
+13. **When schema/transform/snapshot changes**, are new runs, migrations, or backfills clearly governed?
+14. **Under faults and high load**, are bounded retries, backpressure/spilling, alerts, and data ownership enforced?
+15. **Does whole-job publish** wait for all chunks, error branches, and final checks?
+16. **Were faults injected at every boundary** and post-restart results compared against clean recomputation on the same snapshot?
 
-**Kết luận:** checkpoint của batch là **cam kết về mức độ hoàn tất dữ liệu**, không phải chỉ là dấu vị trí đã đọc. Với mỗi chunk, cần chốt nguồn và khóa idempotency, xử lý toàn bộ đầu vào theo hợp đồng, đợi đầu ra tương ứng được xác nhận bền vững, rồi mới lưu tiến độ; khi có thể, hãy commit output và checkpoint cùng một transaction. Vì crash có thể xảy ra sau output nhưng trước checkpoint, replay phải được xử lý an toàn bằng khóa ổn định, idempotent sink và đối soát. Đặt đúng ranh giới đó giúp pipeline DATA_PROCESSING tiếp tục từ sự cố mà không âm thầm bỏ qua dữ liệu hoặc nhân đôi kết quả.
+**Conclusion:** a batch checkpoint is a **commitment about data completeness**, not just a bookmark of where reading reached. For each chunk, pin the source and idempotency key, process all inputs per contract, await durable confirmation of the corresponding outputs, and only then persist progress—or better, commit output and checkpoint inside a single transaction when possible. Because crashes can strike between output commit and checkpoint save, make replays safe via stable keys, idempotent sinks, and reconciliation. Placing these boundaries right lets a DATA_PROCESSING pipeline resume from incidents without silently skipping data or doubling results.

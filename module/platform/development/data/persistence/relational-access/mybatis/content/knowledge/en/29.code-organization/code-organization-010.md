@@ -1,48 +1,48 @@
-# Tách phần sinh tự động khỏi SQL hoặc mô hình tự viết
+# Separating Generated Code from Handwritten SQL or Models
 
-Công cụ sinh mã có thể tạo Java model, Mapper interface và SQL cơ bản từ lược đồ database. Với MyBatis, điều này giảm công việc lặp như ánh xạ cột, khai báo CRUD và cập nhật kiểu dữ liệu khi cấu trúc bảng thay đổi. Tuy nhiên, mã sinh không tự biết đầy đủ quy tắc nghiệp vụ, truy vấn báo cáo, yêu cầu phân quyền hoặc ranh giới giao dịch của ứng dụng.
+Code generation tools can produce Java models, Mapper interfaces, and basic SQL from a database schema. With MyBatis, this cuts repetitive work such as column mapping, CRUD declarations, and updating data types when table structures change. However, generated code does not inherently know your application's business rules, reporting queries, authorization requirements, or transaction boundaries.
 
-Nếu chỉnh trực tiếp SQL đặc thù và mô hình nghiệp vụ trong các file generator đang sở hữu, lần sinh lại tiếp theo có thể ghi đè, trộn sai hoặc để lại mã không còn đồng bộ. Cách tổ chức đáng tin cậy là xác định rõ phần do công cụ tạo và phần do con người bảo trì, rồi liên kết chúng qua những hợp đồng có chủ ý.
+If you edit custom SQL and domain models directly inside files owned by the generator, the next regeneration can overwrite them, merge inaccurately, or leave out-of-sync code behind. A reliable organization clearly defines what tools generate and what humans maintain, linking them through intentional contracts.
 
-## 1. Phân biệt hai nguồn sự thật
+## 1. Distinguish the two sources of truth
 
-Trong một quy trình hợp lý:
+In a sound workflow:
 
 ```text
-Migration + cấu hình sinh mã + phiên bản công cụ
-    → đầu vào để tạo mã truy cập dữ liệu cơ bản.
+Migrations + generator configuration + tool version
+    → inputs for generating baseline data-access code.
 
-Yêu cầu nghiệp vụ + thiết kế truy vấn
-    → đầu vào của domain model, SQL và adapter tự viết.
+Business requirements + query design
+    → inputs for domain models, custom SQL, and handwritten adapters.
 ```
 
-Generated code là sản phẩm của bộ đầu vào đã xác định. Nếu một lỗi cần được sửa sau mỗi lần sinh, sửa đó chưa nằm ở đúng nguồn sở hữu: có thể cần chỉnh cấu hình, template/plugin generator hoặc chuyển hành vi sang một file tự viết.
+Generated code is a derived product of defined inputs. If a bug has to be patched manually after every regeneration, the fix does not live in the true source of ownership: you likely need to adjust configuration, customize generator templates/plugins, or move the behavior into a handwritten file.
 
-Không mặc định mọi dự án đều cần code generation. Một module nhỏ với ít Mapper có thể dễ quản lý hơn bằng SQL tự viết. Ngược lại, khi nhiều bảng có các thao tác cơ bản giống nhau, generator có thể giúp giảm sai sót và giữ mapping đồng đều.
+Do not assume every project needs code generation. A small module with a handful of Mappers can be easier to maintain with handwritten SQL. Conversely, when many tables share identical basic operations, a generator can reduce errors and keep mappings uniform.
 
-## 2. Công cụ và chế độ sinh quyết định sản phẩm đầu ra
+## 2. Tools and generation modes determine output artifacts
 
-MyBatis Generator có nhiều cấu hình và target runtime. Chúng không tạo đúng một loại bộ file trong mọi trường hợp.
+MyBatis Generator has multiple configurations and target runtimes. It does not produce the exact same file layout in every scenario.
 
-| Kiểu đầu ra | Đặc điểm cần lưu ý |
+| Output style | Notable characteristics |
 |---|---|
-| Model, Mapper và XML theo kiểu MyBatis cổ điển | Có thể có lớp `Example`, statement CRUD và mapper XML |
-| Mã dùng MyBatis Dynamic SQL | Có thể có lớp hỗ trợ mô tả bảng/cột và mapper theo cấu trúc khác, không giống bộ XML cổ điển |
-| Generator hoặc template nội bộ | Hành vi ghi đè, merge, đặt tên và cấu trúc phụ thuộc chính công cụ đó |
+| Classic MyBatis models, Mappers, and XML | May include `Example` classes, CRUD statements, and mapper XML |
+| MyBatis Dynamic SQL code | May include table/column support classes and mappers with a different structure from classic XML |
+| In-house generators or templates | Overwrite, merge, naming, and layout depend on that specific tool |
 
-Các ví dụ trong bài dùng cách tổ chức dễ gặp với target runtime `MyBatis3` và Java client kiểu XML mapper. Không áp nguyên danh sách file này cho một dự án dùng MyBatis Dynamic SQL hoặc một bộ generator khác.
+The examples in this guide follow layouts typical of `targetRuntime="MyBatis3"` with XML-mapper Java clients. Do not apply this exact file list verbatim to projects using MyBatis Dynamic SQL or a different generator.
 
-Trước khi xác định ranh giới, cần biết:
+Before drawing boundaries, establish:
 
-- Công cụ tạo những file nào.
-- File nào có thể được ghi đè hoặc merge.
-- File cũ nào có thể còn sót khi bảng hoặc tên model thay đổi.
-- Đầu ra được lưu trong Git hay tạo ở bước build.
-- Cấu hình nào ảnh hưởng kiểu Java, tên property và statement.
+- Which files the tool generates.
+- Which files can be overwritten or merged.
+- Which stale files can linger when tables or model names change.
+- Whether outputs are stored in Git or generated during builds.
+- Which settings affect Java types, property names, and statements.
 
-## 3. Đặt file generated và file tự viết ở hai vùng rõ ràng
+## 3. Place generated and handwritten files in two clear areas
 
-Một cấu trúc khi lưu generated code trong repository:
+A structure when storing generated code in the repository:
 
 ```text
 src/main/java/com/example/shop/
@@ -72,52 +72,52 @@ src/main/resources/
         └── OrderWriteMapper.xml
 ```
 
-Các nguyên tắc quan trọng hơn tên package cụ thể:
+Principles that matter more than specific package names:
 
-1. Generator chỉ được cấu hình xuất vào vùng đã dành cho nó.
-2. Domain model và SQL đặc thù nằm ngoài vùng đó.
-3. Người review có thể nhận biết nhanh file nào được sinh lại.
-4. Không có hai file khác nguồn cùng định nghĩa một statement ID.
-5. Các vùng cùng được đăng ký và đóng gói đúng trong build.
+1. Configure the generator to write exclusively into its designated area.
+2. Keep domain models and custom SQL outside that area.
+3. Reviewers can quickly tell which files are regenerated.
+4. No two files from different sources define the same statement ID.
+5. Both areas are properly registered and packaged in the build.
 
-Nếu muốn giữ mọi thành phần theo miền nghiệp vụ, có thể dùng:
+If you prefer keeping everything grouped by business domain, you can use:
 
 ```text
 order/persistence/mybatis/generated/
 order/persistence/mybatis/custom/
 ```
 
-Cách này vẫn giữ được ranh giới sở hữu. Không bắt buộc gom mã sinh của toàn ứng dụng vào một package toàn cục.
+This still preserves ownership boundaries. You are not forced to dump all generated code across the whole application into one global package.
 
-### Một quy ước sở hữu ngắn gọn
+### A concise ownership convention
 
-| Vùng | Nguồn thay đổi chính | Được chỉnh trực tiếp? |
+| Area | Primary source of change | Edited directly? |
 |---|---|---|
-| `generated/model` | Lược đồ, cấu hình và generator | Theo quy ước, không sửa thủ công |
-| `generated/mapper` và XML generated | Generator | Không thêm SQL nghiệp vụ trực tiếp |
-| `order/domain` | Quy tắc nghiệp vụ | Có |
-| `order/.../OrderQueryMapper` | Thiết kế truy vấn nghiệp vụ | Có |
-| Repository adapter | Hợp đồng lưu trữ và chuyển đổi mô hình | Có |
+| `generated/model` | Schema, configuration, and generator | By convention, no manual edits |
+| `generated/mapper` and generated XML | Generator | Do not add business SQL directly |
+| `order/domain` | Business rules | Yes |
+| `order/.../OrderQueryMapper` | Business query design | Yes |
+| Repository adapter | Persistence contract and model translation | Yes |
 
-Quy ước không sửa thủ công là lựa chọn thiết kế nhằm giữ khả năng tái tạo. Nếu nhóm có cơ chế tùy biến được generator hỗ trợ rõ ràng, cần ghi nhận phạm vi đó thay vì giả định mọi file luôn an toàn để chỉnh.
+The convention against manual edits is a design choice to preserve reproducibility. If a team relies on an explicitly supported generator extension mechanism, document that scope rather than assuming every file is always safe to edit.
 
-## 4. Namespace riêng bảo vệ statement tự viết
+## 4. Separate namespaces protect handwritten statements
 
-Giả sử generator tạo interface:
+Suppose the generator produces the interface:
 
 ```text
 com.example.shop.persistence.generated.mapper.OrderRecordMapper
 ```
 
-Namespace XML tương ứng:
+Corresponding XML namespace:
 
 ```xml
 <mapper namespace="com.example.shop.persistence.generated.mapper.OrderRecordMapper">
-  <!-- Các statement do generator quản lý -->
+  <!-- Generator-managed statements -->
 </mapper>
 ```
 
-SQL tìm kiếm đặc thù nên có interface và namespace khác:
+Custom search SQL should have a distinct interface and namespace:
 
 ```java
 package com.example.shop.order.persistence.mybatis;
@@ -162,38 +162,38 @@ public interface OrderQueryMapper {
 </mapper>
 ```
 
-Ví dụ dùng database hỗ trợ `LIMIT`, chẳng hạn PostgreSQL. `OrderSummaryRow` là DTO tự viết có thuộc tính và kiểu phù hợp; `itemCount` cần kiểu nhận được số đếm tương ứng. Tầng ứng dụng kiểm tra tenant, quyền truy cập và giới hạn trước khi gọi query.
+The example uses a database supporting `LIMIT`, such as PostgreSQL. `OrderSummaryRow` is a handwritten DTO with appropriate properties and types; `itemCount` needs a type able to hold the count. The application layer validates tenant, access permissions, and limits before running the query.
 
-Query trả projection có `itemCount`, không phải một hàng đơn lẻ của bảng `orders`. Vì vậy, ép kết quả này vào model generated chỉ để tái sử dụng một lớp có sẵn sẽ làm hợp đồng dữ liệu khó hiểu.
+The query returns a projection containing `itemCount`, not a single row of the `orders` table. Forcing this result into the generated model just to reuse an existing class obscures the data contract.
 
-### Đừng dùng cùng namespace rồi trông chờ hai file tự hợp tác
+### Never share one namespace hoping two files cooperate automatically
 
-MyBatis có thể nạp nhiều resource, nhưng việc chia statement của một namespace giữa file generated và file tự viết làm quyền sở hữu dễ nhập nhằng. Nếu có ID trùng, cấu hình có thể lỗi; nếu generator đổi statement hoặc fragment, SQL tự viết có thể bị ảnh hưởng.
+MyBatis can load multiple resources, yet splitting statements of a single namespace across a generated file and a handwritten file blurs ownership. Duplicate IDs can break configuration; if the generator alters statements or fragments, handwritten SQL can break too.
 
-Namespace riêng tạo một ranh giới rõ hơn. Nếu dự án cố ý chia một namespace, cần có quy tắc không trùng ID và kiểm chứng cơ chế nạp, chứ không chỉ dựa vào hai tên file khác nhau.
+Separate namespaces create a cleaner boundary. If a project intentionally splits a namespace, enforce non-overlapping ID rules and test resource loading rather than relying on distinct filenames alone.
 
-## 5. Model generated không tự trở thành domain model
+## 5. Generated models do not automatically become domain models
 
-Một model sinh từ bảng thường phản ánh:
+A table-generated model typically reflects:
 
-- Tên và kiểu cột.
-- Nullability theo cách generator diễn giải.
-- Getter/setter và các thuộc tính lưu trữ.
-- Những lựa chọn kiểu Java trong cấu hình.
+- Column names and types.
+- Nullability as interpreted by the generator.
+- Getters/setters and persistence properties.
+- Java type selections from configuration.
 
-Nó thường không phản ánh đầy đủ:
+It typically does not capture:
 
-- Trạng thái nào được phép chuyển tiếp.
-- Ai được thay đổi dữ liệu.
-- Một aggregate gồm những thành phần nào.
-- Những bất biến cần giữ khi gọi nhiều thao tác.
-- Dữ liệu nào được phép nhận từ API hoặc trả cho client.
+- Allowed state transitions.
+- Who may modify the data.
+- Which components form an aggregate.
+- Invariants that must hold across multiple operations.
+- Which data may be accepted from APIs or returned to clients.
 
-Do đó, tránh mặc định dùng một lớp generated cho cả request body, domain object, kết quả JOIN và response API.
+Therefore, avoid using a single generated class by default for request bodies, domain objects, JOIN results, and API responses.
 
-### Chuyển đổi tường minh ở adapter khi cần
+### Explicit conversion in adapters when needed
 
-Ví dụ một domain object đã được kiểm tra nghiệp vụ có thể được chuyển thành model lưu trữ:
+For example, a business-validated domain object can be mapped to a persistence model:
 
 ```java
 private OrderRecord toRecord(NewOrder order) {
@@ -207,73 +207,73 @@ private OrderRecord toRecord(NewOrder order) {
 }
 ```
 
-Ví dụ giả định generator đã tạo đúng các property và kiểu này. Nếu bảng lưu mã trạng thái khác tên enum, phải dùng quy ước chuyển đổi tương ứng; không tự chọn `.name()` khi đó không phải hợp đồng lưu trữ.
+The example assumes the generator created these exact properties and types. If the table stores status codes differing from enum names, use the matching conversion convention rather than calling `.name()` blindly when that is not the storage contract.
 
-Adapter có thể gọi mapper generated cho thao tác phù hợp, rồi chuyển kết quả hoặc generated key về mô hình ứng dụng theo hợp đồng. Key generation cần được cấu hình rõ; không mặc định gọi INSERT là object luôn được điền ID theo cùng một cách trên mọi database và mọi cấu hình generator.
+The adapter can call generated mappers for suitable operations and translate results or generated keys back into application models per contract. Key generation must be configured explicitly; never assume an `INSERT` call always populates an object's ID identically across all databases and generator setups.
 
-### Không nhất thiết phải bọc tất cả model generated
+### You do not have to wrap every generated model
 
-Một ứng dụng CRUD đơn giản có thể chấp nhận dùng model generated trong một phạm vi nội bộ rộng hơn. Quyết định cần dựa trên mức độ ổn định của hợp đồng, không chỉ trên mong muốn có thêm lớp.
+A simple CRUD app may accept broader internal use of generated models. Decisions should rest on contract stability, not merely a desire for extra classes.
 
-Điều nên tránh là để một thay đổi kỹ thuật như đổi kiểu JDBC của một cột vô tình trở thành thay đổi API công khai trên toàn hệ thống mà không được nhận biết.
+What to avoid is letting a technical change—like altering a column's JDBC type—silently turn into a system-wide public API change without anyone noticing.
 
-## 6. Kế thừa hay composition?
+## 6. Inheritance or composition?
 
-### Kế thừa model generated
+### Extending generated models
 
-Tạo `Order extends OrderRecord` có vẻ giúp thêm hành vi mà không sửa file sinh. Tuy nhiên:
+Writing `Order extends OrderRecord` may look like a way to add behavior without editing generated files. However:
 
-- Generated setter có thể cho phép bỏ qua bất biến của `Order`.
-- Cấu trúc domain phụ thuộc chặt vào cấu trúc bảng.
-- Khi generator đổi hierarchy hoặc kiểu property, domain cũng bị tác động.
-- Các phương thức hoặc mapping được sinh có thể vẫn nhận/trả `OrderRecord`, không tự trả subclass nghiệp vụ.
+- Generated setters can allow bypassing `Order`'s invariants.
+- Domain structure becomes tightly coupled to table structure.
+- When the generator changes class hierarchies or property types, the domain breaks too.
+- Generated methods and mappings may continue accepting or returning `OrderRecord` rather than the business subclass.
 
-Kế thừa không bị cấm, nhưng không nên được xem là cách tự động có domain model tốt.
+Inheritance is not forbidden, yet it should not be treated as a shortcut to a good domain model.
 
-### Kế thừa Mapper interface generated
+### Extending generated Mapper interfaces
 
-Một custom interface có thể mở rộng interface khác trong Java, nhưng việc phân giải mapped statement, namespace, đăng ký và các annotation phải được kiểm chứng đúng với cách MyBatis đang cấu hình. Không giả định mọi phương thức inherited luôn được nhân bản sang namespace mới.
+A custom Java interface can extend another interface, yet mapped-statement resolution, namespaces, registration, and annotations must be verified against your exact MyBatis setup. Never assume inherited methods are automatically cloned into the new namespace.
 
-Nếu không cần một hợp đồng kế thừa cụ thể, để adapter phối hợp hai mapper thường dễ đọc hơn:
+Without a specific inheritance contract, having an adapter coordinate two mappers is usually easier to read:
 
 ```text
 MyBatisOrderRepository
-    → OrderRecordMapper cho CRUD phù hợp
-    → OrderWriteMapper cho cập nhật có điều kiện nghiệp vụ
-    → OrderQueryMapper cho truy vấn đặc thù
+    → OrderRecordMapper for suitable CRUD
+    → OrderWriteMapper for business-conditional updates
+    → OrderQueryMapper for specialized queries
 ```
 
-Cách này làm rõ thao tác nào do generator cung cấp và thao tác nào do nhóm tự bảo trì.
+This makes clear which operations come from the generator and which are maintained by the team.
 
-## 7. SQL generated vẫn cần được đánh giá theo use case
+## 7. Generated SQL still needs evaluation against each use case
 
-### Primary key không luôn bao gồm tenant
+### Primary keys do not always include tenant
 
-Một phương thức kiểu `selectByPrimaryKey(id)` có thể chỉ lọc theo khóa chính được introspect. Nếu chính sách truy cập yêu cầu thêm `tenant_id`, không mặc định generator đã biết chính sách đó.
+A method like `selectByPrimaryKey(id)` may filter solely by the introspected primary key. If access policies require `tenant_id`, never assume the generator knows that policy.
 
-Có thể cần một truy vấn tự viết có điều kiện tenant, hoặc một cấu hình sinh mã và hợp đồng dữ liệu phù hợp. Không đưa phương thức generated trực tiếp vào use case chỉ vì tên của nó có vẻ đúng.
+You may need a handwritten query with tenant predicates, or matching generation configuration and data contracts. Never plug a generated method directly into a use case merely because its name sounds right.
 
-### Update selective không đồng nghĩa mọi ý định cập nhật
+### Selective updates do not express every update intent
 
-Trong nhiều kiểu mã sinh, thao tác “selective” bỏ qua những property có giá trị null. Điều đó khác với yêu cầu đặt một cột về SQL NULL.
+In many generated styles, "selective" operations skip null properties. That differs from intending to set a column to SQL `NULL`.
 
-Một request muốn xóa ghi chú không thể luôn được biểu diễn bằng cách truyền một model có `note = null` vào phương thức selective. Hợp đồng patch cần phân biệt “không thay đổi” và “xóa giá trị”, rồi chọn SQL phù hợp.
+A request wishing to clear a note cannot always be expressed by passing a model with `note = null` to a selective method. Patch contracts must distinguish "leave unchanged" from "clear value" and select appropriate SQL.
 
-### Điều kiện Example có thể rộng hơn mong muốn
+### Example criteria can be broader than intended
 
-Với kiểu mã có lớp `Example`, một điều kiện rỗng hoặc thiếu tenant có thể tạo truy vấn/cập nhật phạm vi lớn. Generator không tự biết đâu là điều kiện tối thiểu của từng use case.
+In styles providing `Example` classes, an empty condition or missing tenant predicate can trigger sweeping queries or updates. The generator does not inherently know each use case's minimum required conditions.
 
-Service hoặc repository cần giới hạn các thao tác được phép. Không truyền nguyên một cấu trúc điều kiện do client tùy ý điều khiển vào tầng lưu trữ.
+Services or repositories must constrain permitted operations. Never pass an arbitrary client-controlled criteria structure straight to the persistence layer.
 
-### Optimistic locking là hợp đồng riêng
+### Optimistic locking is a separate contract
 
-Nếu ứng dụng cần `WHERE version = expectedVersion` và tăng version, cần xác định SQL hoặc cấu hình generator có thực hiện đúng không. Một method `updateByPrimaryKey` thông thường không tự chứng minh rằng cạnh tranh đồng thời đã được xử lý.
+If the app needs `WHERE version = expectedVersion` plus incrementing `version`, verify whether SQL or generator config actually enforces it. A standard `updateByPrimaryKey` method does not prove concurrent contention is handled.
 
-Các thao tác chuyên biệt như giữ tồn kho có điều kiện hoặc chuyển trạng thái thường xứng đáng có SQL tự viết rõ ràng.
+Specialized operations like conditional inventory reservation or state transitions usually warrant explicit handwritten SQL.
 
-## 8. Đăng ký và đóng gói cả hai vùng
+## 8. Register and package both areas
 
-Một cấu hình quét Mapper có thể chỉ rõ hai vùng:
+A Mapper scan setup can list both areas explicitly:
 
 ```java
 @MapperScan(basePackages = {
@@ -282,147 +282,147 @@ Một cấu hình quét Mapper có thể chỉ rõ hai vùng:
 })
 ```
 
-Các package được quét cần chứa đúng các interface Mapper hoặc có tiêu chí lọc phù hợp. Đừng quét mọi interface trong domain/application chỉ để chắc chắn “không bỏ sót”.
+Scanned packages should contain only Mapper interfaces or use appropriate filter rules. Avoid scanning every interface in domain/application packages just to be sure "nothing is missed."
 
-Nếu XML đều nằm dưới `mybatis`, cấu hình resource có thể là:
+If all XML files live under `mybatis`, resource configuration can be:
 
 ```yaml
 mybatis:
   mapper-locations: classpath*:mybatis/**/*.xml
 ```
 
-Nạp interface và nạp XML là hai việc khác nhau. Cần kiểm tra generated XML có nằm trong classpath của artifact và namespace có đúng interface generated sau khi đổi cấu hình tên package.
+Loading interfaces and loading XML are separate steps. Verify generated XML resides on the artifact classpath and namespaces match generated interfaces after package renames.
 
-### Nếu sinh ở thư mục build
+### If generating into build directories
 
-Một lựa chọn khác là:
+Another option is:
 
 ```text
-build hoặc target/
+build or target/
 ├── generated-sources/mybatis/
 └── generated-resources/mybatis/
 ```
 
-Khi đó build phải:
+In that case, the build must:
 
-- Chạy generator trước bước compile cần mã đó.
-- Đăng ký Java source root sinh ra.
-- Đưa resource XML sinh ra vào runtime classpath.
-- Tạo đầu ra nhất quán trên máy phát triển và CI.
+- Run the generator before compilation tasks needing that code.
+- Register generated Java source roots.
+- Include generated XML resources on the runtime classpath.
+- Produce consistent outputs on developer machines and CI.
 
-Không vừa compile một bản generated đã lưu trong `src` vừa compile bản cùng package/class tạo trong thư mục build. Điều đó có thể gây trùng class hoặc làm IDE và CI sử dụng hai bản khác nhau.
+Never compile both a generated copy saved in `src` and another copy in the build directory under the same package/class names. That can cause duplicate classes or make IDEs and CI build different versions.
 
-## 9. Chọn lưu generated code hay tạo ở mỗi build
+## 9. Choosing between committing generated code or generating per build
 
-| Lựa chọn | Lợi ích | Yêu cầu cần giải quyết |
+| Option | Benefits | Requirements to solve |
 |---|---|---|
-| Lưu trong Git | Diff dễ review; build không cần introspect database mỗi lần | Có quy trình regenerate và kiểm tra file generated khớp nguồn |
-| Tạo trong build | Không lưu nhiều file lặp; đầu ra được tạo theo quy trình | Môi trường sinh tái lập, nguồn lược đồ ổn định, source/resource roots đúng |
+| Commit to Git | Easy diff review; builds do not need to introspect a database every time | Regeneration workflow and checks ensuring generated files match sources |
+| Generate during build | Avoids storing repetitive files; output follows build pipeline | Reproducible generation environment, stable schema source, proper source/resource roots |
 
-Không có lựa chọn mặc định đúng cho mọi nhóm. Quan trọng là có một nguồn đầu ra chính và có thể giải thích quy trình build từ checkout sạch.
+There is no single default right for every team. What matters is having one authoritative output source and a build process explainable from a clean checkout.
 
-Nếu lưu generated code, người review vẫn nên nhìn các thay đổi liên quan. Một diff “toàn bộ là generated” vẫn có thể cho thấy model đổi từ nullable sang primitive, trường bị loại bỏ, hoặc method ghi dữ liệu đổi hành vi.
+When committing generated code, reviewers should still inspect those changes. A diff that is "all generated" can still reveal models flipping from nullable to primitive, dropped fields, or changed write methods.
 
-Nếu tạo trong build, tránh introspect trực tiếp database production để quyết định mã sẽ được compile. Một database tham chiếu được xây từ migration đã kiểm soát thường là đầu vào có thể tái tạo và kiểm chứng tốt hơn.
+When generating during builds, avoid introspecting a live production database to decide what code compiles. A reference database built from controlled migrations is a far more reproducible and verifiable input.
 
-## 10. Quy trình regenerate an toàn về quyền sở hữu
+## 10. Ownership-safe regeneration workflow
 
-### Bước 1: xác định bộ đầu vào
+### Step 1: identify the input set
 
-Ghi nhận và kiểm soát:
+Record and control:
 
-- Phiên bản generator và các plugin/template.
-- Cấu hình target runtime.
-- Quy tắc đặt tên, type resolver, danh sách bảng/cột.
-- Database tham chiếu, schema/catalog và driver JDBC cần thiết.
-- Những migration tạo nên cấu trúc được introspect.
+- Generator version and plugins/templates.
+- Target runtime configuration.
+- Naming rules, type resolvers, and table/column lists.
+- Reference database, schema/catalog, and required JDBC driver.
+- Migrations defining the introspected structure.
 
-Không đặt credential nhạy cảm vào file cấu hình được commit. Cách cấp thông tin kết nối cần phù hợp môi trường build của dự án.
+Never store sensitive credentials in committed configuration files. Supply connection details in a way suited to the project's build environment.
 
-### Bước 2: sinh vào vùng chỉ thuộc generator
+### Step 2: generate into a generator-owned area
 
-Có thể sinh vào một thư mục tạm hoặc một output root chuyên dụng để kiểm tra diff trước khi đưa vào vị trí chính. Không chọn một thư mục cha chứa cả SQL tự viết làm vùng dọn sạch đầu ra.
+You can generate into a temporary directory or dedicated output root to inspect diffs before updating the main location. Never choose a parent directory containing handwritten SQL as the target cleanup zone.
 
-Quy trình cần xử lý file cũ không còn được tạo. Chỉ ghi đè file có tên trùng chưa chắc loại bỏ một model đã bị đổi tên hoặc một mapper của bảng đã bỏ.
+Your workflow must handle stale files no longer generated. Overwriting identically named files will not delete models for renamed classes or mappers for dropped tables.
 
-### Bước 3: xem diff theo tác động
+### Step 3: inspect diffs by impact
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Kiểu Java nào thay đổi và vì sao?
-- Cột nào được thêm, đổi tên hoặc mất?
-- Statement nào thay tham số hoặc mapping?
-- Có method mới làm rộng phạm vi ghi dữ liệu không?
-- Generated key, enum, JSON hoặc timestamp còn được xử lý theo quy ước không?
-- File tự viết có bị thay đổi ngoài ý muốn không?
+- Which Java types changed and why?
+- Which columns were added, renamed, or removed?
+- Which statements changed parameters or mappings?
+- Do new methods broaden data-write scope?
+- Are generated keys, enums, JSON, or timestamps still handled per convention?
+- Were any handwritten files touched unintentionally?
 
-### Bước 4: cập nhật adapter và SQL tự viết có chủ ý
+### Step 4: update adapters and handwritten SQL intentionally
 
-Generated model đổi property có thể làm adapter không compile; đây là tín hiệu hữu ích về điểm phụ thuộc. Một custom query dùng `SELECT *` hoặc tham chiếu fragment generated có thể không có tín hiệu rõ như vậy, nên vẫn cần kiểm chứng riêng.
+Property changes in generated models can break adapter compilation; that is a helpful signal of coupling points. A custom query using `SELECT *` or referencing generated fragments may not fail compile time in the same obvious way, so verify those separately.
 
-### Bước 5: compile và kiểm tra tích hợp phù hợp
+### Step 5: compile and run targeted integration checks
 
-Compile phát hiện liên kết Java sai, nhưng không chứng minh mapper XML hoặc SQL đúng. Cần kiểm tra factory nạp được statement, mapping hoạt động và các use case bị ảnh hưởng vẫn đúng.
+Compilation catches broken Java links, yet does not prove XML mappers or SQL are valid. Verify the factory loads statements, mappings run properly, and affected use cases still pass.
 
-### Bước 6: kiểm tra tính lặp lại
+### Step 6: verify repeatability
 
-Với cùng đầu vào, chạy lại quá trình sinh không nên tạo thay đổi ngoài ý muốn. Nếu timestamp, thứ tự introspection hoặc định dạng khiến diff luôn dao động, cần xem cấu hình hoặc quy trình để giảm nhiễu và làm review có ý nghĩa.
+With identical inputs, re-running generation should produce no unintended diffs. If timestamps, introspection order, or formatting make diffs fluctuate constantly, adjust config or workflow to cut noise and keep reviews meaningful.
 
-## 11. Không dựa hoàn toàn vào merge của generator
+## 11. Do not rely completely on generator merge logic
 
-Một số chế độ hoặc công cụ có thể merge XML và giữ một phần nội dung tùy biến. Điều này không phải lời bảo đảm rằng mọi chỉnh sửa thủ công đều được giữ đúng qua mọi phiên bản.
+Some modes or tools can merge XML and retain parts of custom content. That is no guarantee every manual edit survives across all versions.
 
-Hành vi có thể phụ thuộc:
+Behavior can depend on:
 
-- Loại file và cách công cụ xử lý Java/XML.
-- Comment hoặc marker nhận diện phần được sinh.
-- Cấu hình ghi đè, plugin hoặc cách gọi generator.
-- Thay đổi tên statement, namespace và cấu trúc model.
+- File type and how the tool parses Java/XML.
+- Comments or markers identifying generated blocks.
+- Overwrite settings, plugins, or how the generator is invoked.
+- Changes to statement names, namespaces, and model structures.
 
-Không xóa marker chỉ để file gọn hơn nếu công cụ dùng marker để nhận diện nội dung generated. Cũng không dựa vào một lần merge thành công để kết luận mọi lần regenerate sau đều an toàn.
+Never remove markers just to tidy files if the tool relies on them to identify generated blocks. Nor should you conclude from one successful merge that every future regeneration will be safe.
 
-Tách custom SQL sang namespace và file riêng làm ranh giới ít phụ thuộc hơn vào thuật toán merge. Các điểm mở rộng chính thức của generator có thể được dùng khi nhóm cần tạo thêm hành vi lặp trên nhiều bảng; khi đó chính plugin/template là mã cần được bảo trì và kiểm chứng.
+Moving custom SQL to separate namespaces and files makes boundaries far less dependent on merge heuristics. Official generator extension points can be used when a team needs uniform custom behavior across many tables; in that case, the plugin/template itself becomes code to maintain and test.
 
-## 12. Cẩn trọng khi chia sẻ fragment và resultMap generated
+## 12. Be cautious sharing generated fragments and resultMaps
 
-Một custom XML có thể tham chiếu fragment hoặc resultMap trong namespace generated. Việc này giảm lặp nhưng tạo dependency vào sản phẩm của generator.
+Custom XML can reference a fragment or resultMap in a generated namespace. This cuts duplication yet creates coupling to generator outputs.
 
-Rủi ro gồm:
+Risks include:
 
-- Generator đổi ID fragment hoặc danh sách cột.
-- Thêm cột làm query custom nhận dữ liệu không cần thiết.
-- Một alias hoặc cách JOIN khiến tên cột không còn phù hợp.
-- Model generated không còn tương ứng projection tự viết.
+- The generator changing fragment IDs or column lists.
+- Added columns feeding unnecessary data into custom queries.
+- Aliases or JOINs making column names collide or mismatch.
+- Generated models diverging from handwritten projections.
 
-Nếu query custom cần một hình dạng kết quả ổn định, `resultMap` riêng thường giúp hợp đồng rõ hơn. Nếu chọn tái sử dụng, hãy xem fragment/resultMap đó như một dependency có phiên bản và kiểm tra sau mỗi lần sinh lại.
+If a custom query needs a stable result shape, its own `resultMap` usually keeps the contract clearer. If choosing to reuse, treat that fragment/resultMap as a versioned dependency and re-test after every regeneration.
 
-Tách namespace cũng liên quan đến second-level cache. Đọc bằng custom mapper và ghi bằng generated mapper không tự làm mọi cache liên quan được vô hiệu hóa theo bảng. Nếu dùng cache, cần thiết kế chính sách đọc/ghi và chia sẻ cache có chủ ý; không coi việc hai mapper cùng truy cập `orders` là đủ.
+Splitting namespaces also interacts with second-level caching. Reading via a custom mapper and writing via a generated mapper does not automatically invalidate related caches by table name. If caching is enabled, design read/write policies and cache sharing intentionally; do not assume two mappers touching `orders` is enough.
 
-## 13. Kiểm chứng tập trung vào phần có ý nghĩa
+## 13. Focus verification on meaningful integration points
 
-Không cần viết test cho từng getter/setter generated chỉ để lặp lại mã công cụ đã tạo. Các kiểm chứng có giá trị hơn gồm:
+There is no need to write unit tests for every generated getter and setter just to mirror tool output. Higher-value checks include:
 
-- Checkout sạch có thể compile hoặc regenerate theo quy trình được chọn.
-- Cấu hình nạp được cả mapper generated lẫn custom mà không trùng statement.
-- Một số CRUD tiêu biểu bind và ánh xạ đúng trên database phù hợp.
-- Adapter chuyển model lưu trữ và domain model đúng.
-- Custom SQL vẫn hoạt động sau thay đổi lược đồ/generator.
-- Generated key, nullable field và `TypeHandler` quan trọng hoạt động đúng.
-- Các thao tác cần tenant, version hoặc cập nhật có điều kiện không bị bỏ điều kiện.
-- Chạy lại generator không thay đổi file tự viết.
+- A clean checkout compiles or regenerates per the chosen workflow.
+- Configuration loads both generated and custom mappers with no duplicate statement IDs.
+- Representative CRUD operations bind and map accurately on an appropriate database.
+- Adapters translate accurately between persistence models and domain models.
+- Custom SQL still runs properly after schema or generator updates.
+- Generated keys, nullable fields, and important `TypeHandler`s behave correctly.
+- Operations requiring tenant, version, or conditional checks never omit those predicates.
+- Re-running the generator leaves handwritten files untouched.
 
-Đối với migration đổi kiểu hoặc bỏ cột, kiểm tra cả đường nâng cấp dữ liệu trước khi introspect sinh mã mới. Generator phản ánh cấu trúc mà nó nhìn thấy; nó không tự xác nhận database đã được nâng cấp đúng ở mọi môi trường.
+For migrations changing column types or dropping columns, test data upgrade paths before introspecting to generate new code. The generator mirrors whatever structure it inspects; it cannot verify that every environment's database was upgraded properly.
 
-## 14. Những dấu hiệu ranh giới chưa rõ
+## 14. Signs ownership boundaries are blurry
 
-| Dấu hiệu | Cách cải thiện |
+| Symptom | How to improve |
 |---|---|
-| Mỗi lần sinh phải chép lại vài method nghiệp vụ | Chuyển chúng sang mapper/adapter tự viết hoặc điểm mở rộng generator có kiểm soát |
-| Có nhiều bản sao generated khác nhau trong source và build | Chọn một nguồn đầu ra được compile và đóng gói |
-| Domain kế thừa model chỉ để tránh mapping | Đánh giá lại bất biến và dependency; cân nhắc composition |
-| SQL custom biến mất sau regenerate | Tách output root và namespace sở hữu |
-| Service lộ model generated tới API ngoài ý muốn | Xác định projection/DTO hoặc adapter cần thiết |
-| File generated thay đổi ở mọi lần chạy dù schema không đổi | Kiểm soát phiên bản, cấu hình và yếu tố gây diff không ổn định |
-| Generated CRUD được dùng dù thiếu tenant/version | Thêm hợp đồng và SQL phù hợp với use case |
+| Business methods must be copied back after every run | Move them to handwritten mappers/adapters or controlled generator extensions |
+| Multiple generated copies exist in source and build folders | Pick a single output source to compile and package |
+| Domain extends generated model just to skip mapping | Re-evaluate invariants and coupling; consider composition |
+| Custom SQL vanishes after regeneration | Separate output roots and owning namespaces |
+| Services accidentally leak generated models to APIs | Define dedicated projections/DTOs or adapters |
+| Generated files change on every run despite static schema | Pin versions, settings, and non-deterministic diff sources |
+| Generated CRUD used despite missing tenant/version checks | Add explicit contracts and SQL suited to the use case |
 
-Generator nên giảm công việc lặp, còn SQL và mô hình tự viết thể hiện những quyết định mà lược đồ không thể tự mô tả. Khi hai phần có vùng sở hữu, namespace và quy trình kiểm chứng rõ ràng, nhóm có thể sinh lại mã mà vẫn giữ được chủ động với SQL và quy tắc nghiệp vụ của MyBatis.
+The generator should handle repetitive boilerplate, while handwritten SQL and models express decisions the schema cannot describe on its own. When both areas have clear ownership zones, namespaces, and verification workflows, teams can regenerate code safely while keeping full control over MyBatis SQL and business rules.

@@ -1,270 +1,270 @@
-# Phân biệt mức nghiêm trọng của tác động với mức ưu tiên xử lý
+# Distinguishing Impact Severity from Handling Priority
 
-Trong quản lý sự cố dịch vụ (Incident Management), nhóm trực thường phải trả lời hai câu hỏi chỉ trong vài phút: **sự cố đang gây hại lớn đến đâu?** và **chúng ta cần hành động gấp đến mức nào?** Hai câu hỏi liên quan nhưng không đồng nhất. Nhầm lẫn giữa chúng có thể khiến đội ngũ huy động quá ít người cho một nguy cơ sắp bùng phát, hoặc dành toàn bộ nguồn lực cho việc đã được khống chế trong khi một sự cố mới đang diễn tiến.
+In service incident management, the on-call team often has to answer two questions within minutes: **how much harm is the incident causing?** and **how urgently do we need to act?** These two questions are related, yet not identical. Confusing them can cause a team to mobilize too few people for an escalating threat, or commit all resources to something already contained while a new incident is unfolding.
 
-Bài học thuộc chương **Phân cấp và ưu tiên**, tập trung vào cách phân biệt **severity** (mức nghiêm trọng của tác động) với **priority** (mức ưu tiên xử lý), cách áp dụng hai nhãn trong Incident Command, cách cập nhật quyết định khi tình hình thay đổi và cách ghi nhận nhất quán để phục vụ truyền thông, xác nhận khôi phục, postmortem không đổ lỗi và cải tiến runbook.
+This lesson belongs to the **Severity and Prioritization** chapter, focusing on how to distinguish **severity** (impact severity) from **priority** (handling priority), how to apply both labels in Incident Command, how to update decisions as the situation evolves, and how to document consistently for communication, recovery verification, blameless postmortems, and runbook improvement.
 
-> **Nguyên tắc cốt lõi:** Severity diễn tả mức độ ảnh hưởng của sự cố; priority diễn tả thứ tự và tính khẩn cấp của hành động cần làm. Severity giúp cả tổ chức hiểu *điều gì đã hoặc đang xảy ra*; priority giúp đội ứng phó quyết định *làm gì trước, ngay lúc này*.
+> **Core Principle:** Severity describes the degree of impact of an incident; priority describes the order and urgency of the actions to be taken. Severity helps the entire organization understand *what has happened or is happening*; priority helps the response team decide *what to do first, right now*.
 
-Các mã `SEV1–SEV4` và `P0–P3` bên dưới là **quy ước minh họa**, không phải chuẩn chung cho mọi doanh nghiệp. Một tổ chức có thể dùng `SEV0`, `S1`, `P1` hay cách đánh số ngược lại. Khi vận hành thực tế, phải dùng định nghĩa, ngưỡng và thẩm quyền phê duyệt được ghi trong chính sách sự cố của tổ chức.
+The `SEV1–SEV4` and `P0–P3` codes below are **illustrative conventions**, not universal standards for every enterprise. An organization may use `SEV0`, `S1`, `P1`, or reverse numbering. In real operations, always use the definitions, thresholds, and approval authorities documented in your organization's incident policy.
 
-## 1. Hai đại lượng, hai quyết định
+## 1. Two Dimensions, Two Decisions
 
-| Góc nhìn | Mức nghiêm trọng của tác động — Severity | Mức ưu tiên xử lý — Priority |
+| Perspective | Impact Severity — Severity | Handling Priority — Priority |
 |---|---|---|
-| Câu hỏi chính | Người dùng, dữ liệu hoặc nghiệp vụ đang bị ảnh hưởng như thế nào và lớn đến đâu? | Hành động nào phải được thực hiện trước, với độ khẩn cấp và nguồn lực nào? |
-| Đối tượng đánh giá | **Tình trạng/tác động của sự cố** tại một thời điểm hoặc mức tác động cao nhất đã ghi nhận | **Công việc ứng phó** đang cần được thực hiện trong bối cảnh hiện tại |
-| Dữ liệu chủ đạo | Phạm vi người dùng, hành trình quan trọng, tỉ lệ lỗi, thời lượng, tính toàn vẹn dữ liệu, khả năng khắc phục bằng cách khác | Severity, tốc độ lan rộng, thời hạn xử lý, nguy cơ mất dữ liệu, chi phí trì hoãn, hiệu quả của biện pháp khống chế |
-| Cách sử dụng | Kích hoạt cấp chỉ huy, điều phối thông báo, báo cáo tác động và hậu kiểm | Quyết định xử lý ngay hay xếp hàng, tạm dừng việc khác, huy động nhân lực và chọn hành động giảm thiểu |
-| Khi nào thay đổi? | Khi bằng chứng cho thấy tác động hiện tại hoặc đánh giá mức tác động thay đổi; mức cao nhất từng ghi nhận được lưu lại | Khi mức khẩn cấp, rủi ro, thời hạn, biện pháp giảm thiểu hoặc nguồn lực thay đổi |
-| Người chịu trách nhiệm | Incident Commander (IC) hoặc vai trò được chính sách chỉ định, dựa trên đánh giá kỹ thuật và nghiệp vụ | IC/đầu mối điều phối ứng phó, phối hợp người trực, chủ hệ thống và đại diện nghiệp vụ |
-| Sai lầm thường gặp | Xếp mức nghiêm trọng theo cảm giác, theo chức danh người báo lỗi hoặc theo độ khó sửa code | Gán “khẩn cấp” chỉ vì số SEV cao, bỏ qua tiến triển thực tế và chi phí trì hoãn |
+| Primary question | How and to what extent are users, data, or business operations being affected? | Which action must be taken first, with what urgency and resources? |
+| Subject of assessment | **State/impact of the incident** at a point in time or the highest impact level recorded | **Response work** currently needed in the present context |
+| Key data | User scope, critical journeys, error rate, duration, data integrity, availability of workarounds | Severity, rate of spread, handling deadlines, risk of data loss, cost of delay, effectiveness of containment measures |
+| Usage | Activating command level, coordinating notifications, impact reporting, and post-incident review | Deciding whether to act immediately or queue, pausing other work, mobilizing personnel, and choosing mitigation actions |
+| When does it change? | When evidence shows current impact or impact assessment changes; the highest level ever recorded is preserved | When urgency, risk, deadlines, mitigation measures, or available resources change |
+| Accountable owner | Incident Commander (IC) or role designated by policy, based on technical and business assessment | IC/response coordinator, coordinating with on-call, system owners, and business representatives |
+| Common mistake | Assigning severity by gut feeling, by the reporter's title, or by how hard the code is to fix | Labeling something "urgent" solely because of a high SEV number, ignoring actual progression and cost of delay |
 
-**Ví dụ ngắn:** Một đợt triển khai canary vừa gây lỗi cho 0,3% yêu cầu trong 2 phút. Tác động hiện tại còn giới hạn, nên severity tạm thời có thể là `SEV3`. Nhưng hệ thống tự động chuẩn bị tăng lưu lượng từ 1% lên 100% trong vài phút; hành động **dừng rollout ngay** có thể được gán `P0`. Nhãn severity mô tả cái đã quan sát; nhãn priority phản ánh việc không thể trì hoãn.
+**Short example:** A canary deployment has just caused errors on 0.3% of requests over 2 minutes. Current impact is still limited, so provisional severity might be `SEV3`. However, the automated system is about to ramp traffic from 1% to 100% within a few minutes; the action **stop rollout immediately** could be assigned `P0`. The severity label describes what has been observed; the priority label reflects what cannot be delayed.
 
-Ngược lại, một sự cố từng làm ngừng thanh toán trên diện rộng có **severity đỉnh `SEV1`**. Khi đã rollback, kiểm chứng giao dịch phục hồi và hết nguy cơ tái phát tức thời, công việc viết postmortem có thể có **priority `P2`** theo hạn hoàn tất nội bộ. `SEV1` trong hồ sơ lịch sử không bị đổi thành `SEV3` chỉ vì nhóm đã xử lý xong.
+Conversely, an incident that once caused widespread payment outages has a **peak severity of `SEV1`**. Once rolled back, with transactions verified as recovered and no immediate risk of recurrence, the work of writing the postmortem might carry **priority `P2`** per internal deadlines. The historical `SEV1` record is not downgraded to `SEV3` simply because the team resolved it.
 
-Cũng cần phân biệt **priority của cảnh báo** trên công cụ paging, **priority của phản ứng sự cố**, và **priority của ticket sửa lỗi dài hạn**. Ba hệ thống có thể dùng cùng ký hiệu `P1` nhưng mang ý nghĩa khác nhau. Runbook phải giải thích rõ nhãn nào là nhãn nào và cách ánh xạ.
+It is also necessary to distinguish **alert priority** in paging tools, **incident response priority**, and **long-term bug-fix ticket priority**. Three systems may use the same `P1` symbol with different meanings. The runbook must clearly explain which label is which and how they map to one another.
 
-## 2. Đánh giá severity dựa trên tác động
+## 2. Assessing Severity Based on Impact
 
-Severity nên dựa trên **bằng chứng quan sát được và đặc tính thiệt hại**, không dựa vào số lượng tin nhắn trong phòng chat hay độ căng thẳng của người tham gia.
+Severity should be based on **observable evidence and the nature of the harm**, not on the volume of messages in a chat channel or the stress level of participants.
 
-### 2.1. Những chiều tác động cần thu thập
+### 2.1. Impact Dimensions to Collect
 
-1. **Phạm vi ảnh hưởng (blast radius):** bao nhiêu người dùng, tenant, vùng, dịch vụ phụ thuộc hoặc giao dịch bị ảnh hưởng? Mẫu số là gì? “500 lỗi” mang ý nghĩa rất khác nhau nếu tổng lưu lượng là 600 hay 5 triệu giao dịch.
-2. **Mức quan trọng của hành trình:** lỗi đăng nhập, đặt hàng, thanh toán, truy cập dữ liệu cốt lõi thường nghiêm trọng hơn trục trặc một tính năng phụ, kể cả khi có cùng tỉ lệ yêu cầu lỗi.
-3. **Loại hư hại:** mất khả dụng, giảm hiệu năng, dữ liệu sai/mất/không nhất quán, rò rỉ thông tin hoặc tác động tới an toàn. Thiệt hại khó đảo ngược cần được đánh giá theo bản chất, không chỉ theo số người dùng.
-4. **Thời gian và diễn biến:** sự cố đã kéo dài bao lâu, bắt đầu khi nào, tiếp tục tăng hay đang giảm? Cần phân biệt *thời lượng đã xảy ra* với *dự báo sẽ kéo dài*.
-5. **Khả năng thay thế/giảm thiểu:** người dùng có cách thực hiện nghiệp vụ an toàn khác không, hoặc có thể rollback/chuyển vùng nhanh không? Cách thay thế thủ công có thể khiến mức ảnh hưởng khác với mất hoàn toàn chức năng.
-6. **Tác động hợp đồng, pháp lý, tài chính và uy tín:** ví dụ vi phạm nghĩa vụ xử lý dữ liệu, sai đối soát, thất thoát thanh toán; các yếu tố này cần có ý kiến người phụ trách nghiệp vụ hoặc bảo mật khi phù hợp.
+1. **Blast radius:** How many users, tenants, regions, dependent services, or transactions are affected? What is the denominator? "500 errors" means something very different if total traffic is 600 versus 5 million transactions.
+2. **Criticality of the journey:** Failures in login, ordering, payment, or core data access are typically more severe than glitches in a secondary feature, even at the same error request rate.
+3. **Type of harm:** Unavailability, performance degradation, incorrect/lost/inconsistent data, information exposure, or safety impact. Irreversible harm must be evaluated by its nature, not merely by user count.
+4. **Duration and trajectory:** How long has the incident lasted, when did it start, and is it continuing to grow or subsiding? Distinguish *elapsed duration* from *projected duration*.
+5. **Workaround / mitigation availability:** Do users have another safe way to complete the business task, or can traffic be rolled back / failed over quickly? A manual workaround can make the impact level different from total loss of functionality.
+6. **Contractual, legal, financial, and reputational impact:** For example, breaches of data processing obligations, reconciliation errors, or payment losses; these factors require input from business or security owners where appropriate.
 
-Các chỉ số hỗ trợ có thể là `error rate`, `latency p95/p99`, tỉ lệ thanh toán thành công, số phiên không đăng nhập được, số tenant bị ảnh hưởng, lượng backlog, thời gian vượt SLO và tốc độ sử dụng error budget. **Một alert vượt ngưỡng SLO là tín hiệu để điều tra**, chưa tự động chứng minh mức SEV nếu chưa biết tác động thực tế.
+Supporting metrics may include `error rate`, `latency p95/p99`, payment success rate, number of failed login sessions, number of affected tenants, backlog volume, SLO breach duration, and error budget burn rate. **An alert crossing an SLO threshold is a signal to investigate**—it does not automatically prove a SEV level before actual impact is known.
 
-Nếu dữ liệu chưa đầy đủ, ghi rõ **ước lượng, nguồn số liệu và độ tin cậy**: “Lỗi thanh toán 18–25% trong khu vực A, ước tính từ dashboard 5 phút gần nhất; chưa xác minh kênh mobile”. Không mặc định `SEV4` chỉ vì chưa có đủ telemetry. Với dấu hiệu có khả năng gây hại lớn, thực hiện phân cấp tạm thời theo hướng thận trọng và kiểm tra lại sớm theo chính sách.
+If data is incomplete, explicitly record **the estimate, data source, and confidence level**: "18–25% payment errors in Region A, estimated from the last 5 minutes on the dashboard; mobile channel not yet verified." Do not default to `SEV4` merely because telemetry is incomplete. For signs of potentially major harm, apply provisional classification conservatively and re-evaluate promptly per policy.
 
-### 2.2. Thang severity tham khảo
+### 2.2. Reference Severity Scale
 
-| Mức minh họa | Tác động điển hình | Bằng chứng nên kiểm tra |
+| Illustrative Level | Typical Impact | Evidence to Verify |
 |---|---|---|
-| **SEV1 — Nghiêm trọng/khủng hoảng** | Nghiệp vụ trọng yếu không khả dụng trên diện rộng; thiệt hại dữ liệu hoặc an toàn ở mức đặc biệt nghiêm trọng | Lượng giao dịch cốt lõi bị gián đoạn, diện ảnh hưởng, mức độ sai/mất dữ liệu, xác nhận từ chủ dịch vụ |
-| **SEV2 — Lớn** | Một hành trình quan trọng bị gián đoạn đáng kể, hoặc một nhóm/vùng khách hàng bị ảnh hưởng nặng | Phạm vi vùng/tenant, tỉ lệ thất bại, thời gian gián đoạn và khả năng khắc phục tạm |
-| **SEV3 — Trung bình** | Tác động có giới hạn, dịch vụ còn hoạt động phần lớn; có cách thay thế hoặc phạm vi lỗi hẹp | Mẫu khách hàng bị ảnh hưởng, mức suy giảm và hiệu quả của workaround |
-| **SEV4 — Nhỏ** | Trục trặc nhỏ, chưa tạo ảnh hưởng đáng kể tới người dùng sản xuất; lỗi tại môi trường thử nghiệm thông thường | Xác nhận phạm vi, chứng cứ không lan tới production và tính ổn định của dịch vụ |
+| **SEV1 — Critical / Crisis** | Critical business functionality unavailable on a broad scale; data or safety harm of an exceptionally severe nature | Volume of disrupted core transactions, extent of impact, degree of data corruption/loss, confirmation from service owner |
+| **SEV2 — Major** | A critical user journey is significantly disrupted, or a customer segment/region is severely affected | Region/tenant scope, failure rate, outage duration, and temporary mitigation feasibility |
+| **SEV3 — Moderate** | Limited impact, service remains largely operational; workaround exists or error scope is narrow | Sample of affected customers, degree of degradation, and workaround effectiveness |
+| **SEV4 — Minor** | Minor glitch with no material impact on production users; routine non-production/test environment issues | Scope confirmation, evidence of no spill into production, and service stability |
 
-Bảng này **chỉ mô tả hướng phân loại**, cố ý không gán các ngưỡng như “trên 20% người dùng = SEV1”. Mỗi dịch vụ có SLO, lưu lượng, đối tượng và nghĩa vụ khác nhau; ngưỡng chính thức phải được định nghĩa, thử nghiệm bằng sự cố giả định và phê duyệt tại tổ chức.
+This table **only describes classification principles** and intentionally avoids assigning fixed thresholds such as "over 20% of users = SEV1". Each service has different SLOs, traffic, audiences, and obligations; official thresholds must be defined, tested via simulated incidents, and approved within the organization.
 
-Đặc biệt, **sự cố bảo mật hoặc toàn vẹn dữ liệu** có thể rất nghiêm trọng dù mới liên quan ít người dùng. Khi có khả năng lộ dữ liệu cá nhân, thao tác phá hủy dữ liệu hoặc gian lận, kích hoạt quy trình bảo mật/pháp lý theo runbook riêng; không dựa độc nhất vào tỉ lệ người dùng bị ảnh hưởng để hạ mức.
+In particular, **security or data integrity incidents** can be very severe even when only a few users are initially involved. Whenever there is potential exposure of personal data, destructive data operations, or fraud, trigger the security/legal workflow per the dedicated runbook; do not rely solely on the percentage of affected users to lower the level.
 
-### 2.3. Severity hiện tại và severity cao nhất
+### 2.3. Current Severity and Peak Severity
 
-Trong một incident dài, nên tách hai trường:
+During a prolonged incident, it is best to separate two fields:
 
-- **`severity_current`:** mức tác động được đánh giá tại thời điểm cập nhật. Khi rollback có hiệu quả, mức hiện tại có thể giảm; thay đổi cần có bằng chứng và người chịu trách nhiệm.
-- **`severity_peak`:** mức nghiêm trọng cao nhất từng xảy ra trong incident. Trường này phục vụ thống kê, truyền thông hậu kiểm và học từ sự cố, nên không bị xóa khi dịch vụ phục hồi.
+- **`severity_current`:** The impact level assessed at the time of the update. When a rollback takes effect, the current level may decrease; any change requires evidence and an accountable owner.
+- **`severity_peak`:** The highest severity level that occurred during the incident. This field supports statistics, post-incident communication, and learning from incidents, so it is never erased when the service recovers.
 
-Một số tổ chức giữ nguyên nhãn severity của incident từ lúc khai báo đến khi đóng, và ghi trạng thái khôi phục ở trường khác. Cách nào cũng chấp nhận được nếu runbook định nghĩa rõ. Điều quan trọng là **không làm biến mất lịch sử tác động** vì một nhãn đã được hạ trong quá trình xử lý.
+Some organizations keep an incident's severity label unchanged from declaration until closure and record recovery status in a separate field. Either approach is acceptable if the runbook defines it clearly. What matters is **never erasing impact history** because a label was lowered during handling.
 
-## 3. Đánh giá priority dựa trên tính khẩn cấp của hành động
+## 3. Assessing Priority Based on Action Urgency
 
-Priority trả lời: **nếu trì hoãn hành động tiếp theo 5, 15 hoặc 60 phút thì điều gì có thể xảy ra?** Người điều phối cần đánh giá cả tác động hiện tại lẫn tổn thất có thể phát sinh do chậm trễ.
+Priority answers: **if the next action is delayed by 5, 15, or 60 minutes, what could happen?** The coordinator needs to evaluate both current impact and the losses that could arise from delay.
 
-Một cách lập luận hữu ích:
+A useful reasoning checklist:
 
-- **Mức độ tổn hại đang xảy ra:** severity cao thường kéo priority lên, đặc biệt khi dịch vụ vẫn lỗi trên diện rộng.
-- **Tốc độ xấu đi:** rollout đang mở rộng, hàng đợi tăng theo cấp số nhân, dữ liệu đang bị ghi sai hoặc lỗi lan sang các dịch vụ phụ thuộc.
-- **Hạn chót thật:** thời điểm đóng sổ, kết thúc phiên giao dịch, hết thời gian khôi phục cam kết, thời gian trước khi bản phát hành kế tiếp khiến rollback khó khăn hơn.
-- **Mức mất mát không thể đảo ngược:** hành động ngăn mất dữ liệu thường khẩn cấp hơn tối ưu hóa hiệu năng dù hiện tại ít người thấy lỗi.
-- **Khả năng giảm thiểu nhanh:** dừng rollout hoặc chuyển lưu lượng có thể ưu tiên ngay vì ngăn thiệt hại lớn với chi phí thấp; điều tra nguyên nhân gốc có thể để sau khi đã ổn định.
-- **Phụ thuộc và năng lực ứng phó:** một hành động mở khóa cho nhiều đội hoặc cần chuyên gia duy nhất có thể phải được thực hiện sớm. IC phải cân bằng với các sự cố cạnh tranh nguồn lực.
+- **Degree of ongoing harm:** High severity usually drives priority up, especially when the service is still failing broadly.
+- **Rate of deterioration:** Rollout is expanding, queues are growing exponentially, data is being written incorrectly, or errors are cascading to dependent services.
+- **Hard deadlines:** Financial close, trading session cutoff, committed recovery time window, or time remaining before the next release makes rollback harder.
+- **Irreversibility of loss:** An action to prevent data loss is usually more urgent than performance optimization, even if few users currently notice errors.
+- **Availability of fast mitigation:** Halting a rollout or shifting traffic may be prioritized immediately because it prevents major damage at low cost; root cause investigation can wait until stability is restored.
+- **Dependencies and response capacity:** An action that unblocks multiple teams or requires a single specialist may need to happen early. The IC must balance this against competing incidents.
 
-### 3.1. Thang priority tham khảo
+### 3.1. Reference Priority Scale
 
-| Mức minh họa | Ý nghĩa vận hành | Ví dụ về hành động |
+| Illustrative Level | Operational Meaning | Example Actions |
 |---|---|---|
-| **P0 — Ngay lập tức** | Không thể chờ chu kỳ xử lý kế tiếp; cần ưu tiên nguồn lực đang có và cân nhắc tạm dừng việc khác | Cắt traffic tới phiên bản lỗi, vô hiệu hóa thao tác ghi gây mất dữ liệu, kích hoạt quy trình ứng cứu |
-| **P1 — Rất khẩn cấp** | Cần xử lý trong phiên ứng phó đang diễn ra; có thời hạn gần hoặc rủi ro đáng kể | Khôi phục kênh tích hợp trước hạn đối soát, tạo workaround cho nhóm khách hàng quan trọng |
-| **P2 — Ưu tiên có kế hoạch** | Quan trọng nhưng có thể lập lịch sau khi tình hình được kiểm soát; xác định owner và thời hạn rõ ràng | Sửa nguyên nhân gốc sau rollback an toàn, củng cố giám sát còn thiếu |
-| **P3 — Thông thường** | Có thể xếp vào backlog bảo trì, miễn vẫn đáp ứng các cam kết liên quan | Dọn cảnh báo ít giá trị, cải thiện thông điệp lỗi nhỏ |
+| **P0 — Immediate** | Cannot wait for the next handling cycle; requires prioritizing available resources and considering pausing other work | Cut traffic to faulty version, disable data-corrupting writes, activate emergency response procedure |
+| **P1 — Very Urgent** | Needs handling within the active response session; has a near-term deadline or significant risk | Restore integration channel before reconciliation cutoff, create workaround for critical customer group |
+| **P2 — Planned Priority** | Important, but can be scheduled once the situation is under control; assign clear owner and due date | Fix root cause after safe rollback, strengthen missing monitoring |
+| **P3 — Normal** | Can be placed in the maintenance backlog, provided relevant commitments are still met | Clean up low-value alerts, improve minor error messages |
 
-**Không suy ngược thời gian SLA từ tên `P0` hay `P1`.** Ví dụ “P1 phải xong trong 30 phút” chỉ đúng nếu tổ chức có quy định như vậy. Priority thiết lập **thứ tự và mức khẩn cấp**, còn hạn acknowledge, cập nhật trạng thái và mục tiêu khôi phục phải được định nghĩa trong quy trình riêng.
+**Do not reverse-engineer SLA durations from the names `P0` or `P1`.** Saying "P1 must be resolved in 30 minutes" is only true if the organization explicitly defines it so. Priority establishes **order and urgency**, whereas acknowledgement deadlines, status update cadences, and recovery targets must be defined in separate procedures.
 
-Một incident có thể có nhiều hành động cùng lúc, với mức ưu tiên khác nhau: `P0` cho việc chặn ghi sai dữ liệu, `P1` cho khôi phục đọc, `P2` cho phân tích nguyên nhân và `P3` cho dọn công cụ. Khi ghi “incident priority”, cần nêu rõ đó là **ưu tiên ứng phó tổng thể** hay **ưu tiên của một đầu việc**.
+A single incident can have multiple concurrent actions with different priorities: `P0` for blocking corrupt writes, `P1` for restoring reads, `P2` for root cause analysis, and `P3` for tooling cleanup. When recording "incident priority", clarify whether it refers to **overall response priority** or **the priority of a specific work item**.
 
-### 3.2. Quan hệ giữa hai thang
+### 3.2. Relationship Between the Two Scales
 
-| Severity hiện tại | Priority phản ứng thường gặp khi sự cố vẫn hoạt động | Ngoại lệ cần cân nhắc |
+| Current Severity | Typical Response Priority While Incident Is Active | Exceptions to Consider |
 |---|---|---|
-| SEV1 | P0 | Sau khi khôi phục đã được xác nhận, priority của **công việc hậu sự cố** có thể là P1/P2; mức ảnh hưởng đỉnh vẫn là SEV1 |
-| SEV2 | P0 hoặc P1 | P0 nếu lỗi đang tăng nhanh, ảnh hưởng dữ liệu hoặc không thể chờ điểm chặn tiếp theo |
-| SEV3 | P1 hoặc P2 | P0/P1 nếu một thao tác tức thời có thể ngăn sự cố lan rộng, hoặc sắp tới hạn không thể đảo ngược |
-| SEV4 | P2 hoặc P3 | P1 nếu sự cố nhỏ chặn một biện pháp khôi phục quan trọng đang cần cho production |
+| SEV1 | P0 | Once recovery is confirmed, the priority of **post-incident tasks** may be P1/P2; peak impact remains SEV1 |
+| SEV2 | P0 or P1 | P0 if errors are rising rapidly, data is impacted, or action cannot wait for the next gate |
+| SEV3 | P1 or P2 | P0/P1 if an immediate action can prevent spread, or an irreversible deadline is approaching |
+| SEV4 | P2 or P3 | P1 if a minor issue blocks a critical recovery measure needed for production |
 
-Bảng là **điểm khởi đầu để thảo luận**, không phải công thức `priority = f(severity)` cố định. Hai sự cố cùng `SEV2` có thể cạnh tranh tài nguyên nhưng có priority khác nhau vì độ lan rộng, thời hạn, dữ liệu và khả năng giảm thiểu khác nhau. Priority cao không phải lý do tự động “nâng” severity khi tác động hiện tại chưa thay đổi.
+This table is a **starting point for discussion**, not a fixed `priority = f(severity)` formula. Two incidents both rated `SEV2` may compete for resources yet carry different priorities because their rate of spread, deadlines, data risk, and mitigation feasibility differ. High priority is not an automatic reason to "upgrade" severity when current impact has not changed.
 
-## 4. Phân tích các tình huống dễ nhầm lẫn
+## 4. Analyzing Commonly Confused Scenarios
 
-### Tình huống A — Tác động lớn, cần ứng phó ngay
+### Scenario A — High Impact, Immediate Response Needed
 
-Trong 12 phút, 42% giao dịch thanh toán trên production thất bại sau triển khai mới; không có kênh thanh toán dự phòng. Dashboard lỗi và số đơn chưa hoàn tất cùng tăng.
+Over 12 minutes, 42% of production payment transactions fail following a new deployment; no fallback payment channel exists. Both the error dashboard and incomplete orders are rising.
 
-- **Severity đề xuất:** `SEV1` vì hành trình thanh toán trọng yếu đang bị ảnh hưởng trên diện rộng.
-- **Priority ứng phó:** `P0` vì mỗi phút trì hoãn tiếp tục làm mất giao dịch.
-- **Hành động:** IC tuyên bố incident, yêu cầu dừng rollout/rollback theo runbook, giao người xác nhận tỷ lệ giao dịch thành công trở lại và giao đầu mối thông báo cho các bên liên quan.
-- **Điều kiện cập nhật:** so sánh tỷ lệ lỗi, đơn hàng và luồng thanh toán trước–sau rollback; không đóng sự cố chỉ vì một pod đã xanh.
+- **Proposed severity:** `SEV1` because the critical payment journey is impacted on a broad scale.
+- **Response priority:** `P0` because every minute of delay continues to lose transactions.
+- **Actions:** IC declares the incident, orders rollout halt/rollback per runbook, assigns someone to verify transaction success rate recovery, and assigns a communications lead to notify stakeholders.
+- **Update criteria:** Compare error rates, orders, and payment flows pre- and post-rollback; do not close the incident just because a single pod turned green.
 
-**Điểm học:** hai nhãn cùng ở mức cao, nhưng lý do khác nhau: `SEV1` vì *ảnh hưởng đang xảy ra*; `P0` vì *không thể chờ để ngăn tổn thất tiếp tục*.
+**Key takeaway:** Both labels are high, yet for different reasons: `SEV1` because of *harm currently occurring*; `P0` because *we cannot wait to stop ongoing loss*.
 
-### Tình huống B — Tác động hiện tại nhỏ, nguy cơ tăng rất nhanh
+### Scenario B — Small Current Impact, Very High Risk of Rapid Growth
 
-Bản canary mới chỉ nhận 0,3% lưu lượng và gây lỗi ở nhóm nhỏ. Hệ thống phân phối sẽ tự động nâng tỷ lệ lên 100% sau 4 phút nếu không bị chặn.
+A new canary receives only 0.3% of traffic and causes errors in a small subset. The traffic distribution system will automatically ramp the percentage to 100% in 4 minutes unless stopped.
 
-- **Severity tạm thời:** `SEV3` theo phạm vi lỗi đã đo và chưa thấy lan rộng.
-- **Priority của hành động “dừng tăng rollout”:** `P0` do hạn 4 phút và khả năng sự cố nở rộng rất lớn.
-- **Hành động:** đóng băng rollout trước, xác nhận traffic thật đã ngừng tăng, sau đó thu thập log và đánh giá toàn bộ nhóm người dùng.
-- **Điều kiện cập nhật:** nếu lỗi đã xuất hiện ngoài canary, đánh giá lại severity; không giữ nhãn ban đầu chỉ để tránh báo cáo leo thang.
+- **Provisional severity:** `SEV3` based on measured error scope with no broader spread observed yet.
+- **Priority of the action "halt rollout ramp":** `P0` due to the 4-minute deadline and very high likelihood of the incident expanding dramatically.
+- **Actions:** Freeze the rollout first, confirm actual traffic has stopped increasing, then collect logs and evaluate the entire user cohort.
+- **Update criteria:** If errors already appear outside the canary, re-evaluate severity; do not keep the initial label simply to avoid escalation reporting.
 
-**Điểm học:** priority có thể vượt xa mức severity hiện tại khi một quyết định sớm ngăn được sự cố lớn.
+**Key takeaway:** Priority can far exceed current severity when an early decision prevents a major incident.
 
-### Tình huống C — Phạm vi hẹp nhưng sát hạn chót nghiệp vụ
+### Scenario C — Narrow Scope, Close to Business Deadline
 
-Khoảng 4% báo cáo đối soát của một nhóm đối tác chưa được xuất. Dịch vụ chính vẫn hoạt động và có thể chạy lại batch, nhưng chỉ còn 20 phút trước hạn tiếp nhận báo cáo của bên đối tác.
+About 4% of reconciliation reports for a partner group have failed to export. The core service remains healthy and the batch can be rerun, but only 20 minutes remain before the partner's report ingestion cutoff.
 
-- **Severity tạm thời:** `SEV3` nếu tác động được xác nhận là hẹp, chưa có sai lệch hay mất dữ liệu.
-- **Priority ứng phó:** `P1` vì chậm thêm có thể bỏ lỡ hạn đã cam kết; cần xác minh mức phạt/ảnh hưởng với chủ nghiệp vụ.
-- **Hành động:** ưu tiên retry an toàn, kiểm tra idempotency để tránh phát hành trùng, xác nhận đối tác đã nhận đủ và chuẩn bị phương án truyền thông.
-- **Điều kiện cập nhật:** nếu quá hạn dẫn đến thiệt hại đáng kể, hoặc đối soát sai trên diện rộng, phân loại severity lại theo tác động thực tế.
+- **Provisional severity:** `SEV3` if impact is confirmed narrow with no data corruption or loss.
+- **Response priority:** `P1` because further delay could miss a committed deadline; verify penalty/impact with the business owner.
+- **Actions:** Prioritize safe retry, verify idempotency to avoid duplicate issuance, confirm full receipt by the partner, and prepare a communication plan.
+- **Update criteria:** If missing the deadline causes substantial harm, or reconciliation errors are widespread, reclassify severity based on actual impact.
 
-**Điểm học:** mức khẩn cấp không nhất thiết tỷ lệ thuận với phần trăm lỗi tại một thời điểm.
+**Key takeaway:** Urgency is not necessarily proportional to the percentage of errors at a single moment.
 
-### Tình huống D — Sự cố đã khôi phục, công việc tiếp theo ít khẩn hơn
+### Scenario D — Incident Recovered, Follow-Up Work Less Urgent
 
-Sự cố đăng nhập từng làm 65% người dùng không truy cập được trong 38 phút. Sau rollback, tỷ lệ đăng nhập thành công trở về đường cơ sở, hàng đợi đã thoát và nhóm trực xác nhận ổn định qua khoảng theo dõi được runbook quy định.
+A login incident left 65% of users unable to access the system for 38 minutes. After rollback, login success rate returned to baseline, queues drained, and the on-call team verified stability across the observation window specified by the runbook.
 
-- **Severity đỉnh lưu hồ sơ:** `SEV1`.
-- **Trạng thái:** `resolved` nếu các tiêu chí khôi phục, xác nhận nghiệp vụ và truyền thông đã hoàn tất.
-- **Priority của hành động tiếp theo:** `P2` cho postmortem và sửa căn nguyên, **nếu** không còn rủi ro tái phát khẩn cấp và hạn nội bộ cho phép.
-- **Hành động:** lưu số liệu tác động, tổ chức postmortem không đổ lỗi, ưu tiên công việc ngăn lặp lại theo độ rủi ro và theo dõi người phụ trách.
+- **Historical peak severity:** `SEV1`.
+- **State:** `resolved` once recovery criteria, business confirmation, and communications are complete.
+- **Priority of follow-up actions:** `P2` for the postmortem and root cause fix, **provided** no urgent recurrence risk remains and internal timelines allow.
+- **Actions:** Record impact metrics, hold a blameless postmortem, prioritize recurrence-prevention work by risk, and track owners.
 
-**Điểm học:** kết thúc giai đoạn ứng cứu làm thay đổi *priority của công việc còn lại*; không thay đổi lịch sử tác động.
+**Key takeaway:** Ending the active response phase changes the *priority of remaining work*; it does not alter impact history.
 
-### Tình huống E — Không có nhiều người dùng bị ảnh hưởng, nhưng có nguy cơ mất dữ liệu
+### Scenario E — Few Users Affected, High Risk of Data Loss
 
-Một tenant phát hiện bản ghi bị ghi đè sai mỗi lần chạy một job theo lịch. Dù diện ảnh hưởng nhỏ, dữ liệu có thể không tái tạo được và job tiếp theo sắp chạy.
+One tenant discovers records being overwritten incorrectly each time a scheduled job runs. Although the affected surface is small, the data may be unrecoverable and the next job run is imminent.
 
-- **Severity:** cần đánh giá theo **tính toàn vẹn và khả năng phục hồi dữ liệu**, không áp bảng “ít người dùng = SEV3” một cách máy móc; có thể là SEV1/SEV2 theo chính sách.
-- **Priority của việc khóa job/ghi an toàn:** `P0` nếu có nguy cơ tiếp tục phá hủy dữ liệu.
-- **Hành động:** dừng nguồn ghi sai, bảo toàn chứng cứ, xác định bản backup/snapshot và phối hợp người phụ trách dữ liệu hoặc bảo mật.
-- **Điều kiện cập nhật:** xác minh phạm vi bản ghi, khả năng khôi phục, tính toàn vẹn sau phục hồi và nghĩa vụ thông báo.
+- **Severity:** Must be evaluated by **data integrity and recoverability**, rather than mechanically applying "few users = SEV3"; this may be SEV1/SEV2 per policy.
+- **Priority of locking the job / securing writes:** `P0` if there is risk of continued data destruction.
+- **Actions:** Stop the faulty write source, preserve evidence, identify backups/snapshots, and coordinate with data or security owners.
+- **Update criteria:** Verify affected record scope, recoverability, post-recovery integrity, and notification obligations.
 
-**Điểm học:** quy mô người dùng là một chỉ báo, không phải thước đo duy nhất của severity.
+**Key takeaway:** User volume is one indicator, not the sole measure of severity.
 
-## 5. Quy trình triage: gán hai nhãn mà không làm chậm ứng cứu
+## 5. Triage Workflow: Assigning Both Labels Without Slowing Response
 
-Khi nhận cảnh báo hoặc phản ánh, người trực có thể theo chu trình sau:
+Upon receiving an alert or user report, on-call responders can follow this cycle:
 
 ```mermaid
 flowchart TD
-    A["Nhận tín hiệu và xác minh incident"] --> B["Đo tác động hiện tại, ghi phần chưa biết"]
-    B --> C["Gán severity sơ bộ và độ tin cậy"]
-    C --> D["Xét tốc độ lan rộng, hạn chót, tổn hại nếu chậm"]
-    D --> E["Gán priority cho hành động ứng phó"]
-    E --> F["IC phân công, giảm thiểu và truyền thông"]
-    F --> G{"Tác động hoặc nguy cơ thay đổi?"}
-    G -->|"Có"| B
-    G -->|"Chưa"| H["Theo dõi, kiểm tra phục hồi, cập nhật định kỳ"]
+    A["Receive signal and verify incident"] --> B["Measure current impact, record unknowns"]
+    B --> C["Assign provisional severity and confidence"]
+    C --> D["Assess spread rate, deadlines, harm if delayed"]
+    D --> E["Assign priority to response actions"]
+    E --> F["IC delegates, mitigates, and communicates"]
+    F --> G{"Did impact or risk change?"}
+    G -->|"Yes"| B
+    G -->|"Not yet"| H["Monitor, verify recovery, send periodic updates"]
     H --> G
 ```
 
-**Bước 1 — Xác nhận tác động:** hỏi “Ai bị ảnh hưởng? Tác vụ nào thất bại? Kể từ khi nào? Chứng cứ ở đâu?”. Dùng telemetry và phản ánh thực tế; tránh kết luận chỉ từ một dòng log. Nếu chưa biết phạm vi, ghi `unknown` kèm hành động điều tra cụ thể.
+**Step 1 — Verify impact:** Ask "Who is affected? Which task is failing? Since when? Where is the evidence?" Use telemetry and real reports; avoid concluding from a single log line. If scope is not yet known, record `unknown` alongside a specific investigation action.
 
-**Bước 2 — Gán severity sơ bộ:** dùng thang của tổ chức, ghi lý do và mức tin cậy. Ví dụ: “`SEV2` tạm thời — đăng nhập lỗi tại một vùng, ước tính 22% yêu cầu; đang kiểm tra vùng khác”. Ghi người đưa ra quyết định, không đợi đầy đủ dữ liệu khi cần ứng cứu.
+**Step 2 — Assign provisional severity:** Use the organization's scale, recording rationale and confidence level. For example: "Provisional `SEV2` — login failing in one region, estimated 22% of requests; checking other regions." Record who made the decision; do not wait for complete data when response is needed.
 
-**Bước 3 — Gán priority cho hành động quan trọng nhất:** hỏi “Việc nào mất cơ hội nếu chậm thêm? Biện pháp nào giảm tác động nhanh và an toàn nhất?”. Đặt priority cho rollback, chuyển vùng, vô hiệu tính năng, giới hạn ghi hoặc điều phối hỗ trợ theo thực tế; lưu lý do nếu priority cao/thấp khác với gợi ý từ severity.
+**Step 3 — Assign priority to the most critical action:** Ask "What opportunity is lost if we delay further? Which measure reduces impact fastest and safest?" Set priority for rollback, failover, feature disablement, write throttling, or support coordination based on reality; document the reason if priority is higher or lower than severity would suggest.
 
-**Bước 4 — Thiết lập Incident Command:** khi đạt ngưỡng khai báo, IC xác nhận nhãn và vai trò; điều phối người xử lý kỹ thuật, người ghi timeline và người truyền thông theo quy trình tổ chức. Người phụ trách nghiệp vụ bổ sung thông tin ảnh hưởng khách hàng, hợp đồng và thời hạn; người kỹ thuật chịu trách nhiệm bằng chứng và biện pháp giảm thiểu.
+**Step 4 — Establish Incident Command:** Once declaration thresholds are met, the IC confirms labels and roles; coordinates technical responders, timeline scribe, and communications lead per organizational process. Business owners supply customer impact, contract, and deadline context; technical staff are responsible for evidence and mitigation.
 
-**Bước 5 — Giảm thiểu và cập nhật:** ưu tiên hành động **an toàn, có khả năng đảo ngược và làm giảm tổn thất** nếu khả thi. Xác nhận kết quả qua chỉ số nghiệp vụ và kỹ thuật, rồi đánh giá lại cả severity lẫn priority ở các mốc đáng chú ý: rollout mới, lỗi lan vùng, mitigation thành công, tái phát, hoặc gần thời hạn quan trọng.
+**Step 5 — Mitigate and update:** Favor actions that are **safe, reversible, and reduce loss** where feasible. Verify outcomes via business and technical metrics, then re-evaluate both severity and priority at key milestones: new rollout, regional spread, successful mitigation, recurrence, or approaching critical deadlines.
 
-**Bước 6 — Xác nhận khôi phục:** xác định tiêu chí `resolved` ngay trong quá trình ứng cứu, chẳng hạn tỉ lệ thanh toán thành công trở về đường cơ sở, backlog được xử lý an toàn và không còn ghi sai dữ liệu. Sau đó chuyển ưu tiên sang điều tra nguyên nhân, hậu kiểm, nâng cấp runbook và bài tập diễn tập.
+**Step 6 — Verify recovery:** Define `resolved` criteria during response—for example, payment success rate back to baseline, backlog safely drained, and no further corrupt writes. Then shift priority toward root cause investigation, postmortem, runbook upgrades, and drills.
 
-Đừng để cuộc tranh luận “đây là SEV2 hay SEV3?” cản trở một thao tác ngăn thiệt hại đang khẩn cấp. Có thể ghi **SEV tạm thời, P0 cho rollback**, cùng mốc đánh giá lại; IC ra quyết định và ghi rõ căn cứ.
+Do not let a debate over "is this SEV2 or SEV3?" delay an urgent harm-prevention action. You can record **provisional SEV, P0 for rollback**, along with a re-evaluation checkpoint; the IC makes the call and documents the basis.
 
-## 6. Cách ghi nhận và truyền thông để tránh hiểu lầm
+## 6. Documenting and Communicating to Avoid Misunderstandings
 
-Một bản cập nhật tốt ghi **tác động** và **điều đang làm** thành hai phần riêng. Ví dụ giả định:
+A good update separates **impact** and **what is being done** into two distinct parts. Hypothetical example:
 
-> **14:08 ICT — Incident đang điều tra**
+> **14:08 ICT — Incident Under Investigation**
 >
-> - **SEV hiện tại:** SEV3 (ước tính 0,3% lưu lượng canary bị lỗi; chưa thấy ảnh hưởng ngoài canary).
-> - **Ưu tiên phản ứng:** P0 — dừng tự động nâng traffic trước 14:12 ICT.
-> - **Hành động/owner:** On-call triển khai tạm dừng rollout; IC xác nhận qua dashboard lưu lượng.
-> - **Chưa chắc chắn:** tình trạng lỗi trên mobile và nhóm tenant nhỏ.
-> - **Cập nhật tiếp theo:** sau khi có xác nhận rollout đã dừng, theo nhịp truyền thông trong runbook.
+> - **Current SEV:** SEV3 (estimated 0.3% canary traffic failing; no impact observed outside canary).
+> - **Response Priority:** P0 — halt automated traffic ramp before 14:12 ICT.
+> - **Action / Owner:** On-call pausing rollout; IC confirming via traffic dashboard.
+> - **Uncertainties:** Error status on mobile and small tenant cohorts.
+> - **Next Update:** Once rollout halt is confirmed, following the runbook communication cadence.
 
-Với báo cáo khách hàng, diễn đạt mức ảnh hưởng đã xác minh và biện pháp giảm thiểu bằng ngôn ngữ dễ hiểu; không bắt khách hàng phải tự giải mã `P0`. Trong phòng ứng cứu, priority giúp người thực hiện hiểu **hành động nào làm trước**. Với quản lý và người phụ trách nghiệp vụ, severity cùng mức độ tin cậy giúp đánh giá tác động và quyết định có kích hoạt thông báo/báo cáo bổ sung hay không.
+For customer communications, express verified impact and mitigation measures in plain language; never expect customers to decode `P0`. Inside the response room, priority helps executors understand **which action goes first**. For leadership and business owners, severity alongside confidence level helps gauge impact and decide whether to trigger additional notifications/reporting.
 
-Một bản ghi sự cố có thể lưu riêng từng trường như sau; các giá trị chỉ là **ví dụ minh họa**, không phải schema bắt buộc:
+An incident record can store fields separately as follows; values are **illustrative examples**, not a mandatory schema:
 
 ```yaml
 incident_id: INC-EXAMPLE
 state: investigating
 severity_current: SEV3
 severity_peak: SEV3
-severity_evidence: "0,3% lưu lượng canary lỗi, số liệu 5 phút gần nhất"
+severity_evidence: "0.3% canary traffic failing, last 5 minutes data"
 severity_confidence: medium
 response_priority: P0
-priority_reason: "Tự động tăng traffic sau 4 phút; phải dừng rollout trước"
-next_action: "Tạm dừng rollout và kiểm tra tỷ lệ traffic thực tế"
+priority_reason: "Automated traffic ramp in 4 minutes; must halt rollout before then"
+next_action: "Pause rollout and verify actual traffic percentage"
 incident_commander: "on-call IC"
-next_update: "Sau khi xác nhận rollout đã dừng"
+next_update: "After confirming rollout has stopped"
 ```
 
-Trong timeline cần ghi **ai quyết định, lúc nào, từ bằng chứng nào**, đặc biệt với lần nâng/hạ SEV và thay đổi priority. Không xóa quyết định cũ: những thay đổi này cho biết nhận thức của đội ứng cứu đã cải thiện như thế nào. Khi họp postmortem không đổ lỗi, phân tích tại sao dữ liệu lúc đó dẫn đến quyết định, chứ không quy kết cá nhân dựa trên thông tin chỉ xuất hiện về sau.
+The timeline must record **who decided, when, and from what evidence**, especially for SEV upgrades/downgrades and priority changes. Never delete prior decisions: these changes show how the response team's awareness improved. In a blameless postmortem, analyze why the data available at the time led to that decision, rather than blaming individuals based on hindsight.
 
-## 7. Điều phối nhiều sự cố và vòng đời xử lý
+## 7. Coordinating Multiple Incidents and the Handling Lifecycle
 
-### 7.1. Khi nhiều incident cạnh tranh nguồn lực
+### 7.1. When Multiple Incidents Compete for Resources
 
-Giả sử A đang làm chậm tìm kiếm cho 20% người dùng nhưng có cache dự phòng; B mới ảnh hưởng một nhóm lưu trữ hẹp nhưng một tiến trình đang chuẩn bị ghi đè dữ liệu không thể phục hồi. IC không nên chỉ đọc số lượng người dùng rồi điều toàn bộ đội sang A. Cần xác minh mức nghiêm trọng của **tổn hại dữ liệu** tại B, đặt ưu tiên tức thời để chặn ghi, và phân công người theo dõi A để bảo đảm A không chuyển biến xấu.
+Suppose Incident A is slowing search for 20% of users but has a fallback cache; Incident B currently affects a narrow storage group, yet a process is about to overwrite unrecoverable data. The IC should not simply look at user counts and send the whole team to A. They must verify the severity of **data harm** in B, assign immediate priority to block the writes, and assign someone to monitor A to ensure it does not worsen.
 
-Khi priority bằng nhau, dùng tiêu chí bổ sung đã công bố: tổn thất do trì hoãn, khả năng rollback an toàn, phụ thuộc liên hệ thống, thời gian trước hạn chót và nguồn lực còn trống. Nếu phải tạm hoãn một sự cố, vẫn duy trì owner, kênh cập nhật, cảnh báo diễn biến và thời điểm xét lại. Không cho rằng priority thấp nghĩa là **không cần giám sát**.
+When priorities are tied, use published tie-breaking criteria: cost of delay, safe rollback feasibility, cross-system dependencies, time to deadline, and available capacity. If an incident must be temporarily deferred, retain an owner, an update channel, progression alerts, and a review timestamp. Never assume low priority means **no monitoring needed**.
 
-### 7.2. Khi incident chuyển giai đoạn
+### 7.2. As an Incident Transitions Across Phases
 
-| Giai đoạn | Severity cần thể hiện | Priority cần thể hiện |
+| Phase | Severity to Reflect | Priority to Reflect |
 |---|---|---|
-| Phát hiện và điều tra | Mức tác động hiện tại **sơ bộ**, kèm điều chưa biết | Hành động xác minh hoặc ngăn lan rộng cần làm trước |
-| Đang giảm thiểu | Cập nhật theo tác động thực tế, lưu đỉnh lịch sử | Rollback, chuyển vùng, hạn chế ghi, khôi phục nghiệp vụ |
-| Đã giảm tác động, đang theo dõi | Đánh giá tác động còn lại; ghi điều kiện khôi phục chưa đạt | Theo dõi xác nhận và xử lý phần backlog/rủi ro còn tồn tại |
-| Đã giải quyết | Lưu severity đỉnh và báo cáo tác động cuối | Priority của postmortem, sửa căn nguyên, phòng ngừa tái diễn |
-| Hậu kiểm và diễn tập | Dùng severity lịch sử để phân tích xu hướng và khoảng trống kiểm soát | Xếp hạng cải tiến theo rủi ro tái phát, chi phí và hiệu quả giảm thiểu |
+| Detection and investigation | **Provisional** current impact level, with unknowns noted | Verification or spread-prevention actions needed first |
+| Mitigating | Update per actual impact, preserving historical peak | Rollback, failover, write throttling, business restoration |
+| Impact reduced, monitoring | Assess remaining impact; list unmet recovery conditions | Verification monitoring and handling remaining backlog/risk |
+| Resolved | Preserve peak severity and final impact report | Priority of postmortem, root cause fix, recurrence prevention |
+| Postmortem and drills | Use historical severity to analyze trends and control gaps | Rank improvements by recurrence risk, cost, and mitigation effectiveness |
 
-Nếu một vấn đề tái phát trong giai đoạn theo dõi, có thể mở lại incident hoặc khai báo incident mới theo chính sách, rồi tính lại **severity hiện tại và priority ứng phó**. Không dùng priority đã hạ của ticket hậu kiểm để quyết định tốc độ ứng cứu lần tái phát.
+If an issue recurs during monitoring, reopen the incident or declare a new one per policy, then recalculate **current severity and response priority**. Never use the lowered priority of a postmortem ticket to dictate response speed for a recurrence.
 
-## 8. Những lỗi phân loại hay gặp và cách sửa
+## 8. Common Classification Mistakes and Fixes
 
-| Sai lầm | Vì sao gây hại | Cách sửa trong runbook |
+| Mistake | Why It Causes Harm | Runbook Fix |
 |---|---|---|
-| “Sếp báo nên phải SEV1” | Trộn quyền ưu tiên nghiệp vụ với tác động khách quan | Ghi mức ảnh hưởng theo dữ liệu, nêu rõ hạn chót/ưu tiên riêng nếu cần |
-| “SEV3 thì không thể P0” | Bỏ lỡ thời điểm chặn lan rộng hoặc mất dữ liệu | Cho phép ngoại lệ có giải trình: nguy cơ, thời hạn, hành động ngăn thiệt hại |
-| “Đã rollback nên xóa SEV1” | Mất lịch sử và làm sai báo cáo hậu kiểm | Giữ `severity_peak`, dùng trạng thái phục hồi và priority công việc tiếp theo |
-| “Chưa có số liệu thì chọn SEV4” | Đánh giá thấp rủi ro khi telemetry còn thiếu | Gắn nhãn tạm thời, ghi độ tin cậy, chỉ định người xác minh và mốc xét lại |
-| “Mọi việc đều P0” | Mất khả năng xếp thứ tự, đội trực kiệt sức | Định nghĩa tiêu chí P0 có bằng chứng, review các quyết định sau incident |
-| “Dịch vụ đã trả HTTP 200 nên resolved” | Có thể còn sai dữ liệu, backlog, giao dịch thất bại | Xác nhận tiêu chí khôi phục nghiệp vụ lẫn kỹ thuật trước khi đóng |
-| “Severity = SLA khôi phục” | Gộp mô tả tác động với cam kết thời gian | Ghi riêng severity, priority, thời hạn phản hồi và mục tiêu khôi phục |
-| “Hạ priority mà không thông báo” | Người tham gia mất đồng bộ, việc khẩn có thể bị bỏ quên | IC ghi lý do, thời điểm, owner và cập nhật trong kênh incident |
+| "An executive reported it so it must be SEV1" | Mixes business escalation authority with objective impact | Record impact per data; state separate deadline/priority if needed |
+| "SEV3 cannot be P0" | Misses the window to stop spread or data loss | Allow justified exceptions: risk, deadline, harm-prevention action |
+| "Rolled back, so erase SEV1" | Loses history and skews post-incident reporting | Keep `severity_peak`; use recovery state and follow-up task priority |
+| "No metrics yet, pick SEV4" | Underestimates risk when telemetry is missing | Assign provisional label, record confidence, assign verifier and review time |
+| "Everything is P0" | Loses ability to sequence work, burns out on-call | Define evidence-based P0 criteria; review decisions post-incident |
+| "Service returns HTTP 200 so it's resolved" | Corrupt data, backlog, or failed transactions may remain | Verify both business and technical recovery criteria before closing |
+| "Severity = recovery SLA" | Conflates impact description with time commitment | Record severity, priority, response deadline, and recovery target separately |
+| "Lowering priority without announcement" | Participants lose alignment; urgent tasks may be forgotten | IC logs reason, timestamp, owner, and updates the incident channel |
 
-## 9. Kiểm tra nhanh trước khi chốt quyết định
+## 9. Quick Check Before Finalizing a Decision
 
-Ở mỗi lần phân loại hoặc cập nhật lớn, người trực/IC nên tự kiểm tra:
+At every triage or major update, the on-call / IC should self-check:
 
-- **Tác động:** ai đang bị ảnh hưởng, bằng chứng nào xác nhận, phạm vi và thời lượng ra sao? Có vấn đề dữ liệu, bảo mật hoặc nghĩa vụ hợp đồng cần đánh giá đặc biệt không?
-- **Severity:** mức hiện tại và mức cao nhất từng xảy ra là gì? Nhãn tạm thời hay đã xác nhận? Khi nào đánh giá lại?
-- **Priority:** hành động cụ thể nào cần làm trước? Điều gì mất đi nếu trì hoãn? Có thể dừng lan rộng hoặc giảm thiểu an toàn ngay không?
-- **Điều phối:** ai là IC, ai thực hiện thao tác, ai kiểm tra hiệu quả, ai truyền thông và cập nhật tiếp theo khi nào?
-- **Khôi phục:** tiêu chí nào chứng minh người dùng và dữ liệu thật sự đã ổn định? Công việc sửa căn nguyên được ưu tiên thế nào sau khi incident kết thúc?
+- **Impact:** Who is affected, what evidence confirms it, what are the scope and duration? Are there data, security, or contractual obligations needing special assessment?
+- **Severity:** What are the current level and the highest level ever reached? Is the label provisional or confirmed? When will it be re-evaluated?
+- **Priority:** Which specific action must happen first? What is lost if delayed? Can spread be halted or safely mitigated right now?
+- **Coordination:** Who is the IC, who executes the action, who verifies effectiveness, who communicates, and when is the next update?
+- **Recovery:** What criteria prove users and data are truly stable? How is root cause work prioritized after the incident ends?
 
-Trong diễn tập ứng phó, có thể cố ý đưa ra một tình huống **tác động nhỏ nhưng sắp lan rộng** và một tình huống **tác động lớn nhưng đã được cô lập**. Yêu cầu người tham gia giải thích riêng lý do chọn severity và priority, thông báo thay đổi cho IC, rồi kiểm tra xem runbook đã chỉ dẫn đủ rõ hay chưa. Kết quả diễn tập giúp cải tiến ngưỡng khai báo, nhịp giao tiếp và quy trình escalation.
+In response drills, intentionally introduce one scenario with **small impact about to spread rapidly** and one with **large impact already isolated**. Ask participants to explain their severity and priority choices separately, communicate changes to the IC, and check whether the runbook gives clear enough guidance. Drill results help refine declaration thresholds, communication cadences, and escalation workflows.
 
-**Ghi nhớ để áp dụng:** đánh giá severity bằng *tác động có bằng chứng*; đánh giá priority bằng *hậu quả của việc trì hoãn hành động*. Hai nhãn có thể cùng cao, cùng thấp hoặc khác nhau. Luôn ghi lý do, theo dõi diễn biến và cập nhật quyết định qua vòng đời sự cố.
+**Key takeaway:** Assess severity by *evidenced impact*; assess priority by *the consequences of delaying action*. Both labels can be high together, low together, or different. Always document the rationale, monitor progression, and update decisions across the incident lifecycle.

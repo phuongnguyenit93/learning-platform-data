@@ -1,16 +1,16 @@
-# Sao chép artifact giữa các stage và build một target cụ thể
+# Copying Artifacts Between Stages and Building a Specific Target
 
-Trong chương **Build image, tối ưu cache và tổ chức multi-stage build**, bài học này hướng dẫn lấy artifact từ một build stage để đưa vào image runtime, đồng thời chọn đúng stage cần build bằng tùy chọn `--target`. Đây là hai thao tác thường đi cùng nhau trong Dockerfile nhiều stage: một stage tạo ra artifact, stage khác chỉ nhận những file cần thiết; các target bổ sung phục vụ kiểm thử, kiểm tra hoặc phát triển.
+In the **Image Build, Cache Optimization, and Multi-Stage Build Organization** chapter, this lesson guides you through taking artifacts from a build stage to place into a runtime image, while selecting the exact stage to build using the `--target` option. These two operations frequently go hand in hand in multi-stage Dockerfiles: one stage produces an artifact and another receives only the needed files; additional targets serve testing, inspection, or development.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Trong quy trình xây dựng và phân phối image, multi-stage build giúp tách công cụ build khỏi môi trường chạy, giảm kích thước image cuối và tổ chức các bước kiểm thử, đóng gói, phát hành thành những target có thể gọi độc lập.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. In image building and distribution workflows, multi-stage builds separate build tools from runtime environments, shrink final image sizes, and organize testing, packaging, and release steps into independently callable targets.
 
-## 1. Vì sao cần sao chép artifact giữa các stage?
+## 1. Why Copy Artifacts Between Stages?
 
-Ứng dụng thường cần nhiều công cụ trong quá trình build hơn khi chạy. Ví dụ, ứng dụng Java cần Maven và JDK để tải dependency, biên dịch và đóng gói JAR. Khi chạy, ứng dụng thường chỉ cần JRE hoặc một runtime phù hợp.
+Applications usually require more tools during build time than at runtime. For example, a Java application needs Maven and a JDK to fetch dependencies, compile, and package a JAR. At runtime, it typically needs only a JRE or compatible runtime.
 
-Nếu dùng một image duy nhất chứa cả Maven, JDK, source code, cache dependency và JAR, image runtime sẽ mang theo nhiều thành phần không cần thiết. Điều này làm image lớn hơn, tăng thời gian truyền tải và có thể mở rộng bề mặt tấn công.
+If a single image holds Maven, the JDK, source code, dependency caches, and the JAR, the runtime image carries many unnecessary components. This enlarges the image, increases transfer time, and can widen the attack surface.
 
-Multi-stage build giải quyết vấn đề bằng cách khai báo nhiều stage trong cùng Dockerfile. Stage build tạo artifact; stage runtime bắt đầu từ một image nền khác và chỉ sao chép artifact cần thiết từ stage trước.
+Multi-stage builds solve this by declaring multiple stages in the same Dockerfile. The build stage generates artifacts; the runtime stage begins from a different base image and copies only required artifacts from the earlier stage.
 
 ```mermaid
 flowchart LR
@@ -19,23 +19,23 @@ flowchart LR
     BUILD --> ART[Artifact<br/>app.jar]
     ART --> COPY[COPY --from=build]
     COPY --> RUN[Runtime stage<br/>JRE + app.jar]
-    RUN --> IMG[Image phát hành]
+    RUN --> IMG[Published image]
 ```
 
-Kết quả là image cuối chỉ cần chứa runtime, artifact, cấu hình và những file ứng dụng cần khi chạy. Các công cụ build vẫn tồn tại trong quá trình build nhưng không được đưa vào image cuối nếu không có chỉ thị sao chép chúng sang stage runtime.
+As a result, the final image needs to hold only the runtime, artifacts, configuration, and files required when running. Build tools still exist during the build process, yet are excluded from the final image unless an instruction copies them into the runtime stage.
 
-## 2. Khai báo và đặt tên stage
+## 2. Declaring and Naming Stages
 
-Mỗi chỉ thị `FROM` bắt đầu một stage mới. Có thể đặt tên cho stage bằng `AS`:
+Each `FROM` instruction begins a new stage. You can name a stage using `AS`:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 ```
 
-`build` là tên stage. Stage sau có thể tham chiếu filesystem của stage này bằng `COPY --from=build`. Tên stage giúp Dockerfile dễ đọc và ổn định hơn so với tham chiếu bằng chỉ số như `--from=0`.
+`build` is the stage name. Later stages can reference this stage's filesystem with `COPY --from=build`. Stage names make the Dockerfile easier to read and more resilient than referencing by index such as `--from=0`.
 
-Ví dụ có hai stage:
+Example with two stages:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -50,31 +50,31 @@ COPY --from=build /workspace/target/app.jar ./app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Stage `build` dùng Maven và JDK để tạo JAR. Stage `runtime` dùng JRE và nhận JAR từ đường dẫn `/workspace/target/app.jar` trong stage `build`.
+The `build` stage uses Maven and the JDK to build the JAR. The `runtime` stage uses a JRE and receives the JAR from `/workspace/target/app.jar` inside the `build` stage.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Tên stage được khai báo sau image nền bằng `AS <name>`.
-- Tên stage dùng trong `COPY --from` phải trỏ đến stage có trong Dockerfile.
-- Có thể dùng chỉ số stage, nhưng tên có ý nghĩa thường dễ bảo trì hơn.
-- Mỗi stage có filesystem và cấu hình riêng; `WORKDIR` của stage trước không tự động áp dụng cho stage sau.
-- Stage cuối là target mặc định nếu người dùng không chỉ định `--target`.
+- Stage names are declared after the base image with `AS <name>`.
+- Stage names used in `COPY --from` must point to a stage present in the Dockerfile.
+- Stage indices can be used, but meaningful names are usually easier to maintain.
+- Each stage has its own filesystem and configuration; a previous stage's `WORKDIR` does not automatically apply to the next stage.
+- The final stage is the default target if the user does not specify `--target`.
 
-## 3. Đọc cú pháp COPY --from
+## 3. Reading COPY --from Syntax
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```dockerfile
 COPY --from=<source> <source-path> <destination-path>
 ```
 
-Trong đó:
+Where:
 
-- `<source>` là tên stage, chỉ số stage hoặc tham chiếu image bên ngoài.
-- `<source-path>` là đường dẫn file/thư mục trong filesystem của nguồn.
-- `<destination-path>` là đường dẫn trong filesystem của stage hiện tại.
+- `<source>` is a stage name, stage index, or external image reference.
+- `<source-path>` is the file/directory path inside the source's filesystem.
+- `<destination-path>` is the path inside the current stage's filesystem.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -87,13 +87,13 @@ WORKDIR /app
 COPY --from=build /workspace/target/app.jar ./app.jar
 ```
 
-Đường dẫn nguồn `/workspace/target/app.jar` được tìm trong stage `build`, không phải trên máy host và cũng không phải trong stage runtime. Đích `./app.jar` được tính từ WORKDIR hiện tại của stage runtime là `/app`, nên file kết quả nằm tại `/app/app.jar`.
+The source path `/workspace/target/app.jar` is looked up inside the `build` stage—not on the host machine and not in the `runtime` stage. The destination `./app.jar` is resolved relative to the `runtime` stage's current `WORKDIR` (`/app`), so the resulting file lands at `/app/app.jar`.
 
-### 3.1. Đường dẫn nguồn và đích
+### 3.1. Source and Destination Paths
 
-Với `COPY --from`, đường dẫn nguồn được hiểu từ gốc filesystem của stage hoặc image nguồn. Nên viết đường dẫn tuyệt đối để tránh nhầm lẫn với WORKDIR của stage nguồn.
+With `COPY --from`, the source path is resolved from the root of the source stage or image filesystem. Write absolute paths to avoid confusion with the source stage's `WORKDIR`.
 
-Đường dẫn đích được diễn giải trong stage hiện tại. Nếu là đường dẫn tương đối, Docker tính từ WORKDIR của stage hiện tại; nếu là đường dẫn tuyệt đối, Docker dùng chính vị trí đó.
+The destination path is interpreted within the current stage. If it is relative, Docker resolves it from the current stage's `WORKDIR`; if absolute, Docker uses that exact location.
 
 ```dockerfile
 FROM alpine:3.21 AS prepare
@@ -104,65 +104,65 @@ WORKDIR /app
 COPY --from=prepare /out/message.txt ./message.txt
 ```
 
-File được sao chép từ `/out/message.txt` trong stage `prepare` đến `/app/message.txt` trong stage `final`.
+The file is copied from `/out/message.txt` in stage `prepare` to `/app/message.txt` in stage `final`.
 
-### 3.2. Sao chép thư mục và nhiều artifact
+### 3.2. Copying Directories and Multiple Artifacts
 
-Có thể sao chép cả thư mục:
+You can copy an entire directory:
 
 ```dockerfile
 COPY --from=build /workspace/dist/ ./public/
 ```
 
-Hoặc sao chép nhiều file trong các chỉ thị riêng:
+Or copy multiple files across separate instructions:
 
 ```dockerfile
 COPY --from=build /workspace/target/app.jar ./app.jar
 COPY --from=build /workspace/config/default.yml ./config/default.yml
 ```
 
-Tổ chức đường dẫn artifact đầu ra ổn định, chẳng hạn `/out`, giúp stage runtime không phụ thuộc quá nhiều vào cấu trúc thư mục nội bộ của công cụ build.
+Standardizing an artifact output path, such as `/out`, keeps the runtime stage from relying too heavily on internal directory layouts of build tools.
 
-### 3.3. Điều chỉnh quyền sở hữu bằng --chown
+### 3.3. Setting Ownership with --chown
 
-Khi stage runtime chạy bằng user không phải root, có thể đặt quyền sở hữu file ngay lúc sao chép:
+When the runtime stage runs as a non-root user, you can set file ownership right as files are copied:
 
 ```dockerfile
 COPY --from=build --chown=10001:10001 /out/app.jar ./app.jar
 ```
 
-`--chown` nhận user/group dạng tên hoặc UID/GID tùy nội dung image đích. Dùng UID/GID số giúp tránh phụ thuộc vào việc image đích có sẵn tên user/group tương ứng hay không. Cần bảo đảm user chạy ứng dụng có quyền đọc file và truy cập các thư mục cần thiết.
+`--chown` accepts user/group names or numeric UID/GID depending on the destination image contents. Using numeric UID/GID avoids depending on whether matching user/group names already exist in the destination image. Ensure the application user has permission to read files and access needed directories.
 
-## 4. COPY từ image bên ngoài
+## 4. COPY from an External Image
 
-`COPY --from` không chỉ lấy file từ stage được đặt tên. Nó còn có thể lấy file từ một image bên ngoài bằng cách truyền image reference:
+`COPY --from` does not only pull files from named stages. It can also pull files from an external image by passing an image reference:
 
 ```dockerfile
 FROM alpine:3.21 AS runtime
 COPY --from=nginx:alpine /etc/nginx/mime.types /usr/share/nginx/mime.types
 ```
 
-Trong ví dụ này, Docker lấy file `mime.types` từ image `nginx:alpine` và sao chép vào stage hiện tại. Image nguồn có thể được tải từ registry nếu chưa có trong cache cục bộ.
+In this example, Docker takes `mime.types` from the `nginx:alpine` image and copies it into the current stage. The source image can be pulled from a registry if not already in the local cache.
 
-Với image bên ngoài, cần lưu ý:
+When using an external image, keep in mind:
 
-- Image reference phải xác định được image nguồn và file cần sao chép phải tồn tại trong filesystem của image đó.
-- Có thể pin image bằng digest để bảo đảm nội dung nguồn ổn định giữa các lần build.
-- Image đa kiến trúc có thể cung cấp filesystem khác nhau theo platform; builder chọn platform phù hợp với cấu hình build.
-- Chỉ sao chép những file thực sự cần thiết, tránh đưa thêm công cụ hoặc nội dung không liên quan vào image cuối.
+- The image reference must resolve to a valid source image, and the file to copy must exist in that image's filesystem.
+- You can pin the image by digest to guarantee stable source contents across builds.
+- Multi-architecture images can supply different filesystems per platform; the builder picks the platform matching the build configuration.
+- Copy only files genuinely needed, avoiding bringing extra tools or unrelated content into the final image.
 
-Ví dụ pin nguồn theo digest:
+Example pinning the external source by digest:
 
 ```dockerfile
 COPY --from=nginx:alpine@sha256:<digest> \
   /etc/nginx/mime.types /usr/share/nginx/mime.types
 ```
 
-Thay `<digest>` bằng digest đã xác minh của image. Digest cố định nội dung được tham chiếu, còn tag như `alpine` có thể được cập nhật theo thời gian.
+Replace `<digest>` with a verified image digest. A digest locks the referenced content, whereas a tag like `alpine` can be updated over time.
 
-## 5. Tổ chức stage theo mục đích
+## 5. Organizing Stages by Purpose
 
-Một Dockerfile có thể có các stage dành cho dependency, kiểm thử, đóng gói, runtime và debug. Ví dụ:
+A Dockerfile can include stages for dependencies, testing, packaging, runtime, and debugging. Example:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS dependencies
@@ -189,83 +189,83 @@ RUN ls -lah /out /workspace/target
 CMD ["sh"]
 ```
 
-Vai trò các stage:
+Stage roles:
 
-| Stage | Nhiệm vụ | Nội dung chính |
+| Stage | Responsibility | Key Contents |
 |---|---|---|
-| `dependencies` | Chuẩn bị dependency | Maven, JDK, `pom.xml`, dependency cache |
-| `verify` | Kiểm thử | Source code và kết quả chạy Maven test |
-| `package` | Đóng gói artifact | JAR tại `/out/app.jar` |
-| `runtime` | Chạy ứng dụng | JRE và JAR được sao chép từ `package` |
-| `debug` | Quan sát artifact và filesystem build | Công cụ build và output để kiểm tra |
+| `dependencies` | Prepare dependencies | Maven, JDK, `pom.xml`, dependency cache |
+| `verify` | Run tests | Source code and Maven test execution output |
+| `package` | Package artifact | JAR at `/out/app.jar` |
+| `runtime` | Run application | JRE and JAR copied from `package` |
+| `debug` | Inspect artifacts and build filesystem | Build tools and output for verification |
 
-Stage `verify` là tổ tiên của `package`, vì `package` bắt đầu bằng `FROM verify`. Do đó, khi build target `runtime`, bước kiểm thử trong `verify` nằm trên đường phụ thuộc và được thực hiện trước khi tạo artifact runtime. Stage `debug` không phải tổ tiên của `runtime` và không cần thiết cho image phát hành.
+Stage `verify` is an ancestor of `package`, because `package` begins with `FROM verify`. Therefore, when building target `runtime`, the test step in `verify` lies on the dependency path and runs before creating the runtime artifact. The `debug` stage is not an ancestor of `runtime` and is unnecessary for the released image.
 
-Trong thực tế, lệnh debug cuối cùng nên phù hợp với image nền và công cụ có sẵn. Ví dụ trên dùng `sh`, vì stage `package` kế thừa image Maven có shell.
+In practice, the final debug command should suit the base image and available tools. The example above uses `sh` because the `package` stage inherits from a Maven image that includes a shell.
 
-## 6. Build một target cụ thể với --target
+## 6. Building a Specific Target with --target
 
-`--target` chọn stage cần build theo tên stage hoặc chỉ số stage:
+`--target` selects the stage to build by stage name or stage index:
 
 ```bash
 docker build --target verify -t sample-api:verify .
 ```
 
-Lệnh trên chọn stage `verify` làm kết quả build. Nó hữu ích khi cần chạy kiểm thử hoặc kiểm tra một giai đoạn trung gian mà không cần tạo image runtime cuối.
+This command selects the `verify` stage as the build output. It is useful when running tests or inspecting an intermediate phase without building the final runtime image.
 
-Build target runtime:
+Build the `runtime` target:
 
 ```bash
 docker build --target runtime -t sample-api:1.0 .
 ```
 
-Build target debug:
+Build the `debug` target:
 
 ```bash
 docker build --target debug -t sample-api:debug .
 ```
 
-Không truyền `--target` thì Docker build stage cuối cùng của Dockerfile, trong ví dụ là `debug`. Nếu muốn image runtime làm mặc định, hãy đặt stage runtime cuối cùng hoặc luôn chỉ định `--target runtime` trong pipeline.
+If `--target` is omitted, Docker builds the last stage in the Dockerfile—in this example, `debug`. If you want the `runtime` image to be the default, place the `runtime` stage last or always specify `--target runtime` in pipelines.
 
-### 6.1. --target không phải --from
+### 6.1. --target Is Not --from
 
-Hai tùy chọn có mục đích khác nhau:
+The two options serve different purposes:
 
-| Tùy chọn | Dùng ở đâu | Mục đích |
+| Option | Where Used | Purpose |
 |---|---|---|
-| `COPY --from=package` | Trong Dockerfile | Chọn stage hoặc image nguồn để sao chép file |
-| `docker build --target runtime` | Trong lệnh build | Chọn stage sẽ được build làm target kết quả |
+| `COPY --from=package` | Inside Dockerfile | Selects the source stage or image to copy files from |
+| `docker build --target runtime` | In build command | Selects the stage to build as the output target |
 
-`--from` xác định nơi lấy artifact; `--target` xác định stage mà builder cần tạo. Có thể dùng cả hai trong cùng một quy trình: build target `runtime`, trong khi chỉ thị COPY của runtime lấy artifact từ stage `package`.
+`--from` specifies where to retrieve artifacts; `--target` specifies which stage the builder should produce. Both can be used in the same workflow: building target `runtime`, while `runtime`'s `COPY` instruction fetches the artifact from stage `package`.
 
-### 6.2. BuildKit và các stage không liên quan
+### 6.2. BuildKit and Unrelated Stages
 
-Với BuildKit, builder phân tích đồ thị phụ thuộc của target. Các stage cần thiết để tạo target sẽ được build; stage không nằm trên đường phụ thuộc có thể được bỏ qua. Ví dụ, `debug` không phải dependency của `runtime`, nên khi build `--target runtime`, BuildKit không cần thực thi stage `debug`.
+With BuildKit, the builder analyzes the target's dependency graph. Stages needed to produce the target are built; stages not on the dependency path can be skipped. For example, `debug` is not a dependency of `runtime`, so when building `--target runtime`, BuildKit does not need to execute the `debug` stage.
 
-Với legacy builder cũ, các stage đứng trước target có thể được xử lý tuần tự ngay cả khi target không phụ thuộc vào chúng. Vì vậy, hành vi tối ưu stage không liên quan khác nhau giữa BuildKit và legacy builder. Docker hiện đại thường sử dụng BuildKit; có thể bật hoặc kiểm tra builder theo cấu hình môi trường.
+With the legacy builder, stages preceding the target could be processed sequentially even if the target did not depend on them. Thus, optimization behavior for unrelated stages differs between BuildKit and the legacy builder. Modern Docker typically uses BuildKit; check or enable the builder per environment configuration.
 
-## 7. Chọn target trong CI/CD
+## 7. Selecting Targets in CI/CD
 
-Có thể chia pipeline thành các bước có mục tiêu rõ ràng:
+A pipeline can be split into steps with clear targets:
 
 ```bash
-# Build target kiểm thử
+# Build verification target
 docker build --target verify -t sample-api:verify .
 
-# Sau khi bước verify thành công, build image runtime
+# Once verify succeeds, build runtime image
 docker build --target runtime -t sample-api:1.0 .
 
-# Build target debug khi cần điều tra
+# Build debug target when investigation is needed
 docker build --target debug -t sample-api:debug .
 ```
 
-Trong ví dụ Dockerfile ở phần trước, `runtime` phụ thuộc vào `package`, và `package` phụ thuộc vào `verify`. Do đó lệnh build runtime vẫn chạy các bước verify trong đồ thị phụ thuộc.
+In the earlier Dockerfile example, `runtime` depends on `package`, and `package` depends on `verify`. Hence, building `runtime` still exercises `verify` steps in the dependency graph.
 
-Một pipeline có thể dùng target riêng cho lint, test, package và runtime. Điều quan trọng là bảo đảm target phát hành phụ thuộc vào các bước kiểm tra bắt buộc. Nếu test stage là một nhánh độc lập không được runtime tham chiếu, `docker build --target runtime` có thể bỏ qua nhánh test với BuildKit. Pipeline khi đó phải chạy target test riêng và chỉ phát hành khi bước đó thành công.
+A pipeline can have separate targets for lint, test, package, and runtime. Crucially, ensure the release target depends on mandatory checks. If the test stage is an independent branch not referenced by `runtime`, `docker build --target runtime` with BuildKit can skip the test branch. In that case, the pipeline must run the test target separately and release only if that step passes.
 
-### 7.1. Dùng Buildx
+### 7.1. Using Buildx
 
-`docker buildx build` cũng hỗ trợ `--target`:
+`docker buildx build` also supports `--target`:
 
 ```bash
 docker buildx build \
@@ -275,9 +275,9 @@ docker buildx build \
   .
 ```
 
-Với một platform, `--load` nạp kết quả build vào image store cục bộ của Docker Engine. Nếu build đa nền tảng hoặc dùng builder driver không hỗ trợ load trực tiếp, cần chọn output phù hợp, chẳng hạn push lên registry bằng `--push`.
+For a single platform, `--load` loads the build output into Docker Engine's local image store. When building multi-platform or using a builder driver that does not support direct loading, select an appropriate output, such as pushing to a registry with `--push`.
 
-Build và push target runtime:
+Build and push the `runtime` target:
 
 ```bash
 docker buildx build \
@@ -288,13 +288,13 @@ docker buildx build \
   .
 ```
 
-Lệnh trên build target runtime cho hai platform và đẩy kết quả lên registry. Các stage build phải hỗ trợ kiến trúc mục tiêu hoặc được cấu hình cross-compilation phù hợp.
+This builds the `runtime` target for two platforms and pushes the result to the registry. Build stages must support the target architectures or configure cross-compilation properly.
 
-## 8. Theo dõi artifact và kiểm tra target
+## 8. Tracking Artifacts and Inspecting Targets
 
-### 8.1. Xác minh artifact đã được tạo
+### 8.1. Verifying That Artifacts Were Created
 
-Trong build stage, nên đặt artifact ở đường dẫn dễ dự đoán:
+In the build stage, place artifacts at predictable paths:
 
 ```dockerfile
 RUN mkdir -p /out \
@@ -302,11 +302,11 @@ RUN mkdir -p /out \
     && test -s /out/app.jar
 ```
 
-Lệnh `test -s` làm build thất bại nếu file không tồn tại hoặc có kích thước bằng 0. Nhờ vậy lỗi artifact được phát hiện ngay ở stage tạo file thay vì đến lúc COPY sang runtime.
+`test -s` fails the build if the file does not exist or has zero size. This catches missing artifacts right in the stage that creates them rather than when copying to runtime.
 
-### 8.2. Kiểm tra image target
+### 8.2. Inspecting the Target Image
 
-Sau khi build:
+After building:
 
 ```bash
 docker image ls sample-api
@@ -314,28 +314,28 @@ docker image inspect sample-api:1.0 \
   --format 'WorkingDir={{.Config.WorkingDir}} User={{.Config.User}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}'
 ```
 
-Có thể xem lịch sử layer:
+You can view layer history:
 
 ```bash
 docker history sample-api:1.0
 ```
 
-Nếu target `runtime` được thiết kế đúng, cấu hình image cuối chỉ nên chứa runtime và artifact cần thiết. Những file Maven cache, source hoặc công cụ build không nên xuất hiện trong image cuối trừ khi có lý do rõ ràng.
+If the `runtime` target is designed properly, the final image configuration should contain only the runtime and needed artifacts. Maven caches, source code, or build tools should not appear in the final image unless there is a clear reason.
 
-### 8.3. Kiểm tra file trong image
+### 8.3. Checking Files Inside the Image
 
-Nếu image runtime có shell, có thể tạo container tạm để kiểm tra:
+If the runtime image includes a shell, you can launch a temporary container to inspect:
 
 ```bash
 docker run --rm --entrypoint sh sample-api:1.0 \
   -c 'ls -lah /app && test -s /app/app.jar'
 ```
 
-Nếu image runtime không có shell, không nên thêm shell chỉ để debug nếu mục tiêu là image tối giản. Có thể kiểm tra artifact trong build stage hoặc tạo một debug target riêng có công cụ cần thiết.
+If the runtime image has no shell, do not add one just for debugging if your goal is a minimal image. Inspect artifacts inside the build stage or create a separate debug target with needed tools.
 
-## 9. Tối ưu cache khi sao chép artifact
+## 9. Optimizing Cache When Copying Artifacts
 
-Thứ tự các chỉ thị ảnh hưởng đến khả năng tái sử dụng cache. Với dự án Maven, nên sao chép file mô tả dependency trước, tải dependency, rồi mới sao chép source:
+Instruction ordering affects cache reuse. For Maven projects, copy dependency descriptors first, download dependencies, and then copy source:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS dependencies
@@ -350,38 +350,38 @@ RUN mvn -B package \
     && cp target/app.jar /out/app.jar
 ```
 
-Khi chỉ source thay đổi, Docker có thể tái sử dụng layer tải dependency nếu `pom.xml` và các đầu vào liên quan không đổi. Khi `pom.xml` thay đổi, bước tải dependency cần chạy lại.
+When only source changes, Docker can reuse the dependency download layer if `pom.xml` and related inputs have not changed. When `pom.xml` changes, the dependency download step must rerun.
 
-Việc sao chép artifact sang runtime cũng tạo ra một ranh giới rõ ràng: runtime nhận đúng file đầu ra thay vì toàn bộ filesystem build. Điều này giúp kiểm soát nội dung image, nhưng không tự động làm sạch artifact chứa thông tin nhạy cảm; cần kiểm tra nội dung artifact và không đưa secret vào build output.
+Copying artifacts to runtime also draws a clear boundary: runtime receives the exact output file rather than the entire build filesystem. This helps control image contents, though it does not automatically sanitize an artifact containing sensitive data; inspect artifact contents and keep secrets out of build outputs.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `COPY --from` không tìm thấy file | Sai tên stage hoặc sai đường dẫn artifact | Kiểm tra tên `AS`, đường dẫn source và lệnh tạo artifact trong stage nguồn |
-| Build target báo không tồn tại | Tên target sai hoặc stage chưa được khai báo | Kiểm tra tên sau `AS` và dùng đúng giá trị `--target` |
-| Image runtime thiếu file | Artifact chưa được tạo hoặc COPY sai destination | Thêm kiểm tra `test -s`, xác minh đường dẫn nguồn/đích và inspect image |
-| Build runtime không chạy test | Test stage là nhánh độc lập, không nằm trong đồ thị phụ thuộc runtime | Chạy target test riêng trong pipeline hoặc thiết kế runtime phụ thuộc stage verify |
-| Build target debug lại tạo image runtime | Debug không phải target cuối hoặc target được chỉ định không đúng | Dùng `--target debug` và kiểm tra tên stage |
-| Image cuối vẫn chứa Maven/JDK | Stage runtime kế thừa từ stage build hoặc sao chép quá nhiều file | Bắt đầu runtime bằng `FROM` image phù hợp và chỉ COPY artifact cần thiết |
-| External image source không có file | Đường dẫn không tồn tại trong image nguồn hoặc platform không phù hợp | Kiểm tra filesystem của image nguồn, tag/digest và platform |
-| Artifact sai quyền truy cập | File được sao chép với owner mặc định không phù hợp | Dùng `COPY --chown` và kiểm tra user runtime |
-| Cache không được tái sử dụng | COPY source sớm làm mất cache dependency hoặc đầu vào dependency thay đổi | Tách COPY manifest dependency khỏi COPY source |
+| `COPY --from` cannot find file | Wrong stage name or wrong artifact path | Check `AS` name, source path, and artifact creation command in the source stage |
+| Build target reported nonexistent | Wrong target name or undeclared stage | Check name after `AS` and pass the exact `--target` value |
+| Runtime image missing files | Artifact was not created or copied to wrong destination | Add `test -s` check, verify source/destination paths, and inspect the image |
+| Building runtime skips tests | Test stage is an independent branch outside runtime's dependency graph | Run the test target separately in CI or make runtime depend on verify |
+| Building debug target produces runtime | Debug is not the final target or wrong target was specified | Use `--target debug` and check stage names |
+| Final image still contains Maven/JDK | Runtime stage inherited from build stage or copied too many files | Start runtime with a suitable `FROM` image and copy only needed artifacts |
+| External image source lacks file | Path missing in source image or platform mismatch | Inspect source image filesystem, tag/digest, and platform |
+| Artifact has wrong access permissions | File copied with inappropriate default ownership | Use `COPY --chown` and check runtime user |
+| Cache not reused | Copying source early invalidated dependency cache or dependency inputs changed | Separate dependency manifest `COPY` from source `COPY` |
 
-## 11. Thực hành tổng hợp
+## 11. Comprehensive Practice
 
-Với Dockerfile multi-stage có các target `dependencies`, `verify`, `package`, `runtime` và `debug`, hãy thực hiện:
+Given a multi-stage Dockerfile with targets `dependencies`, `verify`, `package`, `runtime`, and `debug`, perform the following:
 
-1. Đọc các chỉ thị `FROM` và ghi lại tên, image nền và thứ tự từng stage.
-2. Xác định stage nào tạo artifact và đường dẫn artifact bên trong stage đó.
-3. Tìm `COPY --from` ở stage runtime, ghi lại source stage, source path và destination path.
-4. Kiểm tra runtime có bắt đầu từ image nền riêng hay kế thừa toàn bộ build stage.
-5. Build target `verify` để chạy kiểm thử.
-6. Build target `runtime` và inspect cấu hình image cuối.
-7. Build target `debug` khi cần quan sát artifact hoặc công cụ build.
-8. So sánh nội dung và kích thước image runtime với target build/debug; xác định vì sao runtime không cần các công cụ build.
+1. Read the `FROM` instructions and note each stage's name, base image, and order.
+2. Identify which stage creates the artifact and the artifact's path within that stage.
+3. Find `COPY --from` in the `runtime` stage and record the source stage, source path, and destination path.
+4. Check whether `runtime` starts from its own base image or inherits the entire build stage.
+5. Build the `verify` target to run tests.
+6. Build the `runtime` target and inspect the final image configuration.
+7. Build the `debug` target when you need to inspect artifacts or build tools.
+8. Compare the contents and size of the `runtime` image against `build`/`debug` targets; verify why `runtime` does not need build tools.
 
-Các lệnh chính:
+Key commands:
 
 ```bash
 docker build --target verify -t sample-api:verify .
@@ -391,8 +391,8 @@ docker image inspect sample-api:1.0
 docker history sample-api:1.0
 ```
 
-## 12. Kết luận
+## 12. Conclusion
 
-`COPY --from` lấy file từ một stage đã đặt tên, một stage theo chỉ số hoặc một image bên ngoài, rồi đưa artifact vào filesystem của stage hiện tại. Đường dẫn nguồn thuộc filesystem của nguồn; đường dẫn đích thuộc stage nhận và chịu ảnh hưởng của WORKDIR. Đặt artifact ở một đường dẫn ổn định và kiểm tra nó ngay trong stage build giúp giảm lỗi khi ghép các stage.
+`COPY --from` pulls files from a named stage, an indexed stage, or an external image, placing artifacts into the current stage's filesystem. Source paths belong to the source filesystem; destination paths belong to the receiving stage and are affected by `WORKDIR`. Placing artifacts at predictable paths and validating them inside the build stage reduces errors when wiring stages together.
 
-`--target` chọn stage mà Docker cần build làm kết quả. Nó hữu ích để gọi riêng target kiểm thử, đóng gói, runtime hoặc debug. `--target` và `COPY --from` giải quyết hai việc khác nhau: một tùy chọn chọn stage đầu ra, tùy chọn kia chọn nguồn artifact. Khi tổ chức đúng đồ thị phụ thuộc, multi-stage build giúp pipeline kiểm thử có kiểm soát, image runtime gọn và quy trình phát hành dễ tái lập.
+`--target` selects which stage Docker builds as the final output. It is useful for invoking dedicated test, package, runtime, or debug targets. `--target` and `COPY --from` solve two different tasks: one chooses the output stage, while the other chooses the artifact source. When the dependency graph is properly structured, multi-stage builds give pipelines controlled testing, lean runtime images, and reproducible release workflows.

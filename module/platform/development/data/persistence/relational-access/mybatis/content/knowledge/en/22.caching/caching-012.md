@@ -1,36 +1,36 @@
-# Khả năng tuần tự hóa và hợp đồng của giá trị cache
+# Serializability and Cache Value Contracts
 
-Một truy vấn MyBatis có thể ánh xạ đúng SQL thành đối tượng Java nhưng vẫn gặp lỗi khi kết quả được đưa vào cache cấp hai. Nguyên nhân thường nằm ở một thuộc tính con không thể tuần tự hóa hoặc ở giả định sai rằng cache luôn trả đúng đối tượng Java ban đầu.
+A MyBatis query can map SQL into Java objects cleanly yet still fail when the result is placed into the second-level cache. The cause usually lies in a non-serializable child property or a mistaken assumption that the cache always returns the exact original Java object.
 
-Khi thiết kế giá trị cache, cần xác định hai điều: toàn bộ dữ liệu được lưu có thể đi qua cơ chế lưu trữ của cache hay không, và kết quả lấy từ cache có giữ đúng ý nghĩa của kết quả truy vấn ban đầu hay không. Đây là một phần của hợp đồng dữ liệu giữa Mapper, tầng cache và mã nghiệp vụ sử dụng kết quả.
+When designing cached values, establish two things: whether all stored data can pass through the cache's storage mechanism, and whether values retrieved from cache preserve the exact semantics of the original query result. This is part of the data contract between the Mapper, the cache layer, and business code consuming the result.
 
-## 1. Khi nào MyBatis cần Serializable?
+## 1. When Does MyBatis Require Serializable?
 
-Phải phân biệt các cơ chế cache:
+Distinguish the cache mechanisms:
 
-| Cơ chế | Cách hiểu về giá trị được giữ |
+| Mechanism | How Stored Values Are Handled |
 |---|---|
-| Local cache của `SqlSession` | Thường giữ tham chiếu kết quả trong bộ nhớ của phiên; không mặc nhiên yêu cầu entity triển khai `Serializable` |
-| Cache cấp hai tích hợp, XML `readOnly="false"` | Dùng cơ chế sao chép qua Java serialization; đồ thị giá trị cache phải phù hợp |
-| Cache cấp hai tích hợp, XML `readOnly="true"` | Có thể trả cùng tham chiếu; yêu cầu chính là không sửa dữ liệu dùng chung |
-| Cache tùy chỉnh hoặc tích hợp bên ngoài | Tuân theo cơ chế lưu trữ, mã hóa và sao chép của triển khai đó |
+| Local cache of `SqlSession` | Typically keeps result references in session memory; does not inherently require entities to implement `Serializable` |
+| Built-in second-level cache, XML `readOnly="false"` | Uses Java serialization for copying; the cached value graph must be compatible |
+| Built-in second-level cache, XML `readOnly="true"` | Can return the same reference; main requirement is not mutating shared data |
+| Custom cache or external integration | Follows that implementation's storage, encoding, and copying mechanism |
 
-Với khai báo thông thường:
+With the standard declaration:
 
 ```xml
 <cache/>
 ```
 
-`readOnly` mặc định là `false`. Một tầng trang trí cache thực hiện serialization khi lưu và deserialization khi lấy để cung cấp bản sao kết quả.
+`readOnly` defaults to `false`. A cache decorator performs serialization on write and deserialization on read to provide result copies.
 
-Không nên suy luận rằng “truy vấn chạy được trong một phiên” nghĩa là “giá trị đã đáp ứng hợp đồng của cache cấp hai”. Lỗi có thể chỉ xuất hiện khi vùng thay đổi cache đang chờ được công bố ở cuối giao dịch hoặc cuối phiên.
+Do not infer that “the query works in one session” means “the value satisfies the second-level cache contract.” Errors may surface only when pending cache changes are published at the end of a transaction or session.
 
-## 2. Serializable áp dụng cho cả đồ thị đối tượng
+## 2. Serializable Applies to the Entire Object Graph
 
-Xét một model kết quả:
+Consider a result model:
 
 ```text
-Danh sách kết quả
+Result list
     |
     +-- ProductView
             +-- Long id
@@ -41,13 +41,13 @@ Danh sách kết quả
                     +-- String name
 ```
 
-Nếu `ProductView` triển khai `Serializable` nhưng `CategoryView` không triển khai, serialization vẫn có thể thất bại khi gặp một `category` khác `null`.
+If `ProductView` implements `Serializable` but `CategoryView` does not, serialization can still fail whenever a non-`null` `category` is encountered.
 
-Java serialization đi theo các trường instance không bị loại khỏi quá trình tuần tự hóa. Các phần tử trong collection, giá trị trong map và những đối tượng con tiếp tục được tham chiếu cũng là một phần của đồ thị cần kiểm tra.
+Java serialization traverses instance fields not excluded from serialization. Collection elements, map values, and nested referenced objects are all part of the graph to inspect.
 
-Các kiểu dữ liệu thông dụng như `String`, các wrapper số và `BigDecimal` hỗ trợ serialization. Tuy nhiên, một thuộc tính tự định nghĩa, một đối tượng quản lý tài nguyên hoặc một collection chứa phần tử không phù hợp vẫn có thể làm cả giá trị cache thất bại.
+Common types such as `String`, numeric wrappers, and `BigDecimal` support serialization. However, a custom property, a resource-managing object, or a collection holding an incompatible element can still cause the entire cached value to fail.
 
-### 2.1. Một model phù hợp cho ví dụ đọc dữ liệu
+### 2.1. A Suitable Model for a Data-Reading Example
 
 ```java
 package example.catalog;
@@ -126,61 +126,61 @@ public class CategoryView implements Serializable {
 }
 ```
 
-Hai lớp đều có constructor không tham số ngầm định và các accessor để dùng với cách ánh xạ JavaBean thông thường của MyBatis. `serialVersionUID` thể hiện phiên bản serialization được khai báo của mỗi lớp; nó không biến các trường con không phù hợp thành có thể tuần tự hóa.
+Both classes have implicit no-arg constructors and accessors for standard MyBatis JavaBean mapping. `serialVersionUID` states each class's declared serialization version; it does not make incompatible child fields serializable.
 
-### 2.2. Mảng, collection và map không che được lỗi ở phần tử
+### 2.2. Arrays, Collections, and Maps Do Not Hide Element Errors
 
-Ví dụ một `ArrayList` là đối tượng có thể tuần tự hóa, nhưng không bảo đảm mọi thứ nằm trong nó cũng vậy:
+For example, an `ArrayList` itself is serializable, yet that does not guarantee everything inside it is:
 
 ```java
 List<Object> values = new ArrayList<>();
-values.add("Tên sản phẩm");
-values.add(new Object()); // Đối tượng này không triển khai Serializable.
+values.add("Product name");
+values.add(new Object()); // This object does not implement Serializable.
 ```
 
-Khi serialization đi tới phần tử thứ hai, quá trình có thể ném `NotSerializableException`. Tương tự, `Map<String, Object>` cho phép đưa nhiều kiểu dữ liệu vào nhưng không cung cấp một hợp đồng serialization chặt chẽ.
+When serialization reaches the second element, it can throw `NotSerializableException`. Likewise, `Map<String, Object>` lets arbitrary types be inserted without enforcing a strict serialization contract.
 
-Với dữ liệu cache quan trọng, model có kiểu rõ ràng thường dễ kiểm soát hơn một đồ thị `Map<String, Object>` được mở rộng tùy ý.
+For important cached data, strongly typed models are generally easier to control than an arbitrarily extended `Map<String, Object>` graph.
 
-## 3. Cache thường giữ kết quả ánh xạ, không chỉ kiểu trả về bề ngoài của Mapper
+## 3. Cache Often Holds Mapped Results, Not Just the Mapper's Outer Return Type
 
-Khi phân tích một phương thức Mapper, cần xem dữ liệu thực sự được Executor đưa vào cache. Với truy vấn thông thường, đó thường là danh sách các đối tượng đã được ánh xạ, ngay cả khi API của Mapper trả một đối tượng đơn.
+When analyzing a Mapper method, inspect what the Executor actually puts into the cache. For regular queries, that is typically a list of mapped objects, even when the Mapper API returns a single object.
 
 ```java
 ProductView findById(@Param("id") long id);
 ```
 
-Việc chữ ký trả về một `ProductView` không có nghĩa chỉ cần kiểm tra tên lớp đó. Phải kiểm tra mọi giá trị trong kết quả ánh xạ và toàn bộ đối tượng con có thể được tạo bởi `resultMap`.
+Having a return signature of `ProductView` does not mean checking only that class name suffices. Inspect every value in the mapped result and all child objects that `resultMap` can create.
 
-Điều này đặc biệt quan trọng khi có `<association>`, `<collection>`, các cột dùng `TypeHandler` tùy chỉnh hoặc model có thuộc tính kiểu giao diện. Kiểu khai báo có thể trông đơn giản nhưng giá trị runtime lại là một kiểu triển khai khác.
+This is especially important when `<association>`, `<collection>`, custom `TypeHandler` columns, or interface-typed properties are involved. The declared type may look simple while the runtime value is a different implementation type.
 
-Ví dụ một `TypeHandler` trả về một đối tượng tiền tệ tự định nghĩa: ánh xạ JDBC thành công không tự bảo đảm đối tượng đó phù hợp để lưu vào cache đọc/ghi.
+For instance, a `TypeHandler` returning a custom money object: successful JDBC mapping does not guarantee that object is suitable for storage in a read/write cache.
 
-## 4. Hợp đồng mạnh hơn việc “không ném exception”
+## 4. The Contract Is Stronger Than “Not Throwing an Exception”
 
-Một giá trị cache tốt cần giữ được ý nghĩa dữ liệu sau một vòng lưu và lấy lại:
+A sound cache value must preserve data semantics across a store-and-retrieve round trip:
 
 ```text
-Kết quả Mapper
+Mapper result
     --> serialize
-    --> lưu trong cache
+    --> store in cache
     --> deserialize
-    --> kết quả sử dụng được với cùng ý nghĩa nghiệp vụ
+    --> usable result with identical business semantics
 ```
 
-Những thuộc tính nên được kiểm tra gồm:
+Properties to verify include:
 
-- Các trường dữ liệu cần cho nghiệp vụ được bảo toàn.
-- Quan hệ lồng nhau và collection vẫn có nội dung đúng.
-- Kiểu dữ liệu số, thời gian và các giá trị đặc biệt vẫn được diễn giải nhất quán.
-- Mã nghiệp vụ không dựa vào việc nhận cùng một instance Java sau mỗi lần đọc.
-- Kết quả không phụ thuộc một kết nối, phiên, request hoặc tài nguyên đã đóng.
+- Business-required data fields are preserved.
+- Nested relationships and collections still contain correct contents.
+- Numeric types, temporal types, and special values are interpreted consistently.
+- Business code does not rely on receiving the exact same Java instance on every read.
+- Results do not depend on a closed connection, session, request, or resource.
 
-Một cache hit nên mang lại dữ liệu tương đương theo hợp đồng nghiệp vụ với một cache miss trong cùng điều kiện dữ liệu. Nếu hai đường trả về những trường khác nhau chỉ vì cách serialize, ứng dụng đã có một lỗi hợp đồng dù không hề có exception.
+A cache hit should yield data equivalent under the business contract to a cache miss under identical data conditions. If the two paths return different fields purely due to how serialization works, the application already has a contract bug even without an exception.
 
-## 5. Vì sao transient không phải cách sửa mặc định?
+## 5. Why Is transient Not the Default Fix?
 
-Giả sử thêm một trường khó serialize rồi đánh dấu nó là `transient`:
+Suppose an awkward-to-serialize field is added and marked `transient`:
 
 ```java
 public class ProductView implements Serializable {
@@ -191,115 +191,115 @@ public class ProductView implements Serializable {
 }
 ```
 
-`displayLabel` không được Java serialization thông thường lưu như một phần trạng thái đối tượng. Sau khi deserialize, trường này có thể trở về giá trị mặc định thay vì nhãn đã có ở kết quả ban đầu.
+`displayLabel` is not saved by standard Java serialization as part of object state. After deserialization, that field can revert to its default value instead of keeping the label from the initial result.
 
-Nếu mã nghiệp vụ hoặc giao diện cần `displayLabel`, đường cache miss và cache hit có thể cho hành vi khác nhau. Thêm `transient` chỉ để hết lỗi không giải quyết được yêu cầu dữ liệu.
+If business logic or the UI requires `displayLabel`, cache misses and cache hits will behave differently. Adding `transient` merely to silence errors does not satisfy the data requirement.
 
-`transient` phù hợp khi trường thực sự là trạng thái phụ có thể bỏ đi và đã có quy tắc tái tạo nhất quán. Những tài nguyên như kết nối JDBC, session, stream hoặc service của Spring thường nên nằm ngoài model kết quả cache, thay vì được nhét vào entity rồi loại bỏ một phần bằng `transient`.
+`transient` fits when a field truly represents disposable auxiliary state with a consistent reconstruction rule. Resources such as JDBC connections, sessions, streams, or Spring services belong outside cached result models rather than being stuffed into entities and partially stripped with `transient`.
 
-Trường `static` cũng không phải trạng thái của từng đối tượng được lưu theo cách thông thường. Không dùng nó để mang dữ liệu truy vấn cần đi cùng từng kết quả.
+`static` fields are also not per-object state saved in the normal way. Do not use them to carry query data meant to accompany individual results.
 
-## 6. readOnly và readWrite là hai hợp đồng sử dụng khác nhau
+## 6. readOnly and readWrite Are Two Different Usage Contracts
 
-### 6.1. XML `readOnly="false"`: sao chép ở cache cấp hai
+### 6.1. XML `readOnly="false"`: Copying in Second-Level Cache
 
 ```xml
 <cache readOnly="false"/>
 ```
 
-Với cache tích hợp, cơ chế serialization giúp các lần lấy từ cache cấp hai không đơn giản chia sẻ một đối tượng mutable duy nhất. Hai phiên khác nhau có thể nhận hai đối tượng Java khác nhau nhưng có cùng nội dung.
+With the built-in cache, serialization keeps second-level cache retrievals from simply sharing a single mutable object. Two different sessions can receive two different Java objects with identical contents.
 
-Không nên dùng phép so sánh `==` để kiểm tra dữ liệu cache có đúng hay không. Hãy so sánh những thuộc tính có ý nghĩa hoặc dùng hợp đồng `equals` phù hợp của model.
+Do not use `==` to verify whether cached data is correct. Compare meaningful properties or use a proper `equals` contract on the model.
 
-Cũng không nên suy ra rằng mọi lần gọi Mapper đều nhận một bản sao độc lập. Local cache vẫn có thể trả cùng tham chiếu trong một `SqlSession`, và lần truy vấn đầu tiên có thể trả kết quả gốc trước khi nó được công bố vào cache cấp hai.
+Nor should you assume every Mapper call receives an independent copy. The local cache can still return the same reference within a `SqlSession`, and the initial query can return the original result before it is published to the second-level cache.
 
-### 6.2. XML `readOnly="true"`: ứng dụng phải giữ dữ liệu bất biến
+### 6.2. XML `readOnly="true"`: Application Must Keep Data Immutable
 
 ```xml
 <cache readOnly="true"/>
 ```
 
-Chế độ này có thể trả cùng tham chiếu cho nhiều người đọc. Lợi ích là tránh chi phí sao chép qua serialization trong cơ chế mặc định, nhưng trách nhiệm giữ nguyên dữ liệu thuộc về mã ứng dụng.
+This mode can return the same reference to multiple readers. The benefit is avoiding default serialization copying overhead, while the responsibility to keep data unchanged rests on application code.
 
 ```java
 ProductView product = mapper.findById(10L);
-product.setName("Tên tạm để hiển thị");
+product.setName("Temporary display name");
 ```
 
-Nếu đối tượng này đến từ vùng cache chỉ đọc dùng chung, việc sửa nó có thể ảnh hưởng những người đọc khác mà không có SQL `UPDATE` nào.
+If this object comes from a shared read-only cache region, mutating it can affect other readers without any SQL `UPDATE`.
 
-Bất biến cần xét sâu đến các đối tượng con. Một model không có setter nhưng trả trực tiếp `List` có thể sửa vẫn chưa tạo ra hợp đồng bất biến đầy đủ. Một danh sách không sửa được ở lớp ngoài cũng không làm các phần tử mutable bên trong trở thành bất biến.
+Immutability must extend deep into child objects. A model with no setters that directly returns a mutable `List` still does not create a complete immutability contract. An unmodifiable list at the outer layer also does not make mutable elements inside immutable.
 
-### 6.3. Tên thuộc tính của annotation có chiều ngược lại
+### 6.3. Annotation Attribute Name Has Opposite Polarity
 
-Khi dùng annotation:
+When using annotations:
 
 ```java
 @CacheNamespace(readWrite = true)
 public interface ProductMapper {
-    // Các mapped statement.
+    // Mapped statements.
 }
 ```
 
-`readWrite=true` thể hiện chế độ đọc/ghi; trong XML, ý định tương ứng là `readOnly=false`. Cần đọc đúng tên thuộc tính thay vì sao chép cùng một giá trị boolean giữa hai hình thức cấu hình.
+`readWrite=true` expresses read/write mode; in XML, the matching intent is `readOnly=false`. Read the exact attribute name rather than copying the same boolean value between the two configuration styles.
 
-Không chuyển sang cache chỉ đọc chỉ để tránh `NotSerializableException` nếu chưa kiểm soát việc sửa kết quả ở toàn bộ mã gọi.
+Do not switch to a read-only cache solely to avoid `NotSerializableException` unless result mutation has been controlled across all caller code.
 
-## 7. Giá trị có thể thay đổi trước khi được công bố
+## 7. Values Can Change Before Publication
 
-Cache cấp hai được phối hợp với vòng đời giao dịch. Một kết quả vừa đọc có thể được giữ ở vùng chờ trước khi được lưu vào cache dùng chung.
+The second-level cache is coordinated with the transaction lifecycle. A newly read result can be held in a pending area before being stored into the shared cache.
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
     ProductMapper mapper = session.getMapper(ProductMapper.class);
 
     ProductView product = mapper.findById(10L);
-    product.setName("Nhãn cho riêng màn hình này");
+    product.setName("Label only for this screen");
 
     session.commit();
 }
 ```
 
-Đoạn mã không có câu lệnh cập nhật tên trong cơ sở dữ liệu. Tuy nhiên, nếu đối tượng kết quả đang được giữ để công bố cache bị sửa trước thời điểm đó, giá trị được đưa vào cache có thể chứa dữ liệu đã bị biến đổi trong Java.
+The snippet has no statement updating the name in the database. Yet if the result object held for cache publication is mutated before that point, the value placed into cache can contain data mutated in Java.
 
-Serialization không tự kiểm tra xem từng trường còn đúng với SQL đã chạy hay không. Một model hoàn toàn `Serializable` vẫn có thể chứa dữ liệu sai về nghiệp vụ.
+Serialization does not verify whether each field still matches the SQL that ran. A completely `Serializable` model can still hold business-incorrect data.
 
-Nên tách DTO phục vụ hiển thị hoặc tính toán khỏi kết quả Mapper khi cần thêm nhãn, dịch tên, che dữ liệu hoặc sửa giá trị theo từng người dùng. Dữ liệu dùng chung trong cache cần có ngữ nghĩa rõ ràng và ổn định.
+Separate display or calculation DTOs from Mapper results whenever adding labels, translating names, masking data, or adjusting values per user. Shared cached data should have clear, stable semantics.
 
-## 8. Lazy loading, proxy và đồ thị đối tượng
+## 8. Lazy Loading, Proxies, and Object Graphs
 
-Một kết quả có lazy loading có thể mang proxy hoặc trạng thái tải dữ liệu do MyBatis quản lý. Không nên mặc định rằng mọi proxy đều không serialize được, cũng không nên mặc định rằng serialize thành công nghĩa là mọi truy cập thuộc tính sau đó đều hoạt động như trước.
+A result using lazy loading may carry proxies or loading state managed by MyBatis. Do not assume every proxy is non-serializable, and do not assume successful serialization means all subsequent property accesses behave identically.
 
-Cần kiểm chứng những tình huống thực tế:
+Verify realistic scenarios:
 
-- Đối tượng được cache trước hay sau khi thuộc tính lazy được tải.
-- Kết quả được lấy lại trong một phiên khác hoặc sau khi phiên ban đầu đã đóng.
-- Truy cập thuộc tính có phát sinh SQL bổ sung hay yêu cầu cấu hình khôi phục phù hợp không.
-- Những lớp proxy và giá trị con thực sự có trong đồ thị runtime.
+- Whether the object is cached before or after lazy properties are loaded.
+- Whether the result is retrieved in another session or after the initial session closed.
+- Whether accessing properties triggers extra SQL or requires appropriate restoration settings.
+- Which proxy classes and child values actually exist in the runtime graph.
 
-Khi mục tiêu là cache dữ liệu tra cứu ổn định, một DTO đã tải đủ những trường cần thiết thường tạo hợp đồng dễ hiểu hơn một đồ thị có khả năng phát sinh truy vấn về sau.
+When the goal is caching stable lookup data, a DTO eagerly loaded with all required fields usually creates a clearer contract than a graph capable of firing queries later.
 
-Không vì muốn cache mà tải toàn bộ quan hệ của một mô hình lớn. Cần xác định tập dữ liệu đủ dùng rồi thiết kế SQL và `resultMap` tương ứng.
+Do not load every relationship of a huge model just to cache it. Determine the sufficient dataset and design the SQL and `resultMap` accordingly.
 
-## 9. serialVersionUID và thay đổi model
+## 9. serialVersionUID and Model Evolution
 
-Khai báo:
+Declaring:
 
 ```java
 private static final long serialVersionUID = 1L;
 ```
 
-giúp thể hiện rõ phiên bản serialization của lớp. Nếu không khai báo, Java có thể tính UID từ đặc điểm của lớp; một số thay đổi mã có thể làm việc đọc dữ liệu đã serialize trước đó không còn tương thích.
+explicitly states the class's serialization version. Without it, Java computes a UID from class characteristics; certain code changes can render previously serialized data unreadable.
 
-Tuy nhiên, giữ UID bằng 1 không bảo đảm mọi thay đổi model đều an toàn. Thêm hoặc bỏ trường, đổi kiểu dữ liệu và đổi ý nghĩa nghiệp vụ có thể khiến dữ liệu cũ không còn phù hợp, ngay cả khi quá trình đọc không báo lỗi.
+However, keeping UID at 1 does not guarantee every model change is safe. Adding or removing fields, changing data types, and altering business meaning can make old data invalid even if reading does not throw an error.
 
-Với cache mặc định nằm trong bộ nhớ tiến trình, dữ liệu thường không tồn tại qua lần khởi động lại tiến trình đó. Nhưng nếu dùng cache bên ngoài hoặc cơ chế lưu trữ lâu hơn một lần triển khai, cần xét cả tương thích dữ liệu giữa các phiên bản ứng dụng.
+With the default in-memory cache, data normally does not survive process restarts. Yet when using external caches or storage outliving a single deployment, also consider data compatibility across application versions.
 
-Một chiến lược triển khai có thể cần làm sạch vùng cache hoặc đổi phiên bản vùng/key khi hợp đồng giá trị thay đổi. Không coi `serialVersionUID` là một cơ chế di trú dữ liệu cache hoàn chỉnh.
+A deployment strategy may need to flush cache regions or version regions/keys when value contracts change. Do not treat `serialVersionUID` as a complete cache-data migration mechanism.
 
-## 10. Kiểm tra round-trip trước khi kiểm tra MyBatis
+## 10. Round-Trip Testing Before Testing MyBatis
 
-Có thể kiểm tra một đồ thị mẫu bằng Java serialization thuần để tìm lỗi ở model trước:
+You can probe a sample graph with plain Java serialization to catch model errors early:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -331,23 +331,23 @@ public final class SerializationProbe {
 }
 ```
 
-Chuẩn bị một `ProductView` có đủ `category`, các trường tùy chọn và collection thực tế rồi đưa cả danh sách kết quả mẫu qua `roundTrip`. Sau đó kiểm tra nội dung bản đọc lại, không chỉ việc phương thức có ném exception hay không.
+Prepare a `ProductView` with a populated `category`, optional fields, and realistic collections, then pass the entire sample result list through `roundTrip`. Inspect the read-back contents, not merely whether the method threw an exception.
 
-Một mẫu dữ liệu có mọi thuộc tính con bằng `null` có thể bỏ sót lỗi. Nên có dữ liệu đại diện cho các nhánh ánh xạ, phần tử collection, giá trị từ `TypeHandler` và trường có thể bị loại bằng `transient`.
+A data sample where all child properties are `null` can miss bugs. Include data covering mapping branches, collection elements, `TypeHandler` values, and fields potentially excluded via `transient`.
 
-Thử nghiệm thuần Java này chỉ kiểm tra cơ chế serialization của đồ thị mẫu. Nó chưa chứng minh Mapper, cấu hình cache và vòng đời giao dịch MyBatis đã đúng.
+This plain Java test only checks serialization mechanics of the sample graph. It does not yet prove the Mapper, cache config, and MyBatis transaction lifecycle are right.
 
-## 11. Kiểm chứng cache hit bằng phiên mới
+## 11. Verifying Cache Hits with a New Session
 
-Sau khi kiểm tra model, cần một thử nghiệm tích hợp với Mapper thật:
+After checking the model, run an integration test with the real Mapper:
 
-1. Dùng namespace có `<cache readOnly="false"/>`, cấu hình cache được bật và statement cho phép cache cấp hai.
-2. Đọc một kết quả đầy đủ trong phiên A, sau đó hoàn tất thành công để công bố entry đang chờ.
-3. Mở phiên B độc lập và đọc cùng statement, SQL, tham số tương đương.
-4. Xác nhận B có thể nhận từ cache cấp hai bằng quan sát thực thi SQL.
-5. Kiểm tra các trường cần thiết, quan hệ con và collection của kết quả B.
+1. Use a namespace with `<cache readOnly="false"/>`, cache setting enabled, and statement allowing second-level caching.
+2. Read a complete result in session A, then complete successfully to publish the pending entry.
+3. Open an independent session B and read the same statement, SQL, and equivalent parameters.
+4. Confirm B can hit the second-level cache by observing SQL execution.
+5. Verify required fields, child relationships, and collections on B's result.
 
-Ví dụ ranh giới phiên khi dùng MyBatis trực tiếp:
+Session boundary example using MyBatis directly:
 
 ```java
 try (SqlSession sessionA = sqlSessionFactory.openSession()) {
@@ -365,26 +365,26 @@ try (SqlSession sessionB = sqlSessionFactory.openSession()) {
 }
 ```
 
-Ví dụ giả định sản phẩm có `category` khác `null`. Trong Spring Boot, tạo các ranh giới giao dịch tương đương để tránh thử nghiệm vô tình chỉ dùng cùng local cache của một phiên.
+The example assumes the product has a non-`null` `category`. In Spring Boot, create equivalent transaction boundaries so tests do not accidentally share the same session's local cache.
 
-Cũng nên kiểm tra rằng thay đổi trên kết quả nhận từ một lần đọc cấp hai không làm thay đổi kết quả của phiên đọc khác khi dùng chế độ đọc/ghi tích hợp. Phép thử này cần các phiên thực sự độc lập; hai lần gọi trong cùng phiên vẫn có thể dùng cùng tham chiếu cấp một.
+Also verify that mutating the result received from one second-level read does not alter another session's read result when using built-in read/write mode. This test requires genuinely independent sessions; two calls in the same session can still share a first-level reference.
 
-## 12. Chẩn đoán các lỗi và dấu hiệu thường gặp
+## 12. Diagnosing Common Errors and Symptoms
 
-| Dấu hiệu | Điểm cần kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| `NotSerializableException` khi hoàn tất giao dịch | Lớp được nhắc trong nguyên nhân gốc, các phần tử và đối tượng con trong đồ thị kết quả |
-| Chỉ một số bản ghi gây lỗi | Những quan hệ hoặc thuộc tính runtime chỉ xuất hiện ở các bản ghi đó |
-| Cache hit thiếu một trường mà cache miss có | Trường `transient`, cơ chế serialize tùy chỉnh hoặc trạng thái bị tái tạo khác nhau |
-| Đọc từ hai phiên có cùng nội dung nhưng `==` là `false` | Có thể là hành vi sao chép bình thường của cache đọc/ghi |
-| Một người đọc sửa kết quả và người khác thấy thay đổi | Cache chỉ đọc dùng chung tham chiếu hoặc mã đang giữ chung đối tượng ở tầng khác |
-| Sau triển khai, dữ liệu cache cũ không đọc được | Tương thích lớp, UID, classloader và thời gian sống của cache bên ngoài |
-| Lỗi chỉ xuất hiện khi truy cập thuộc tính con | Lazy loading, proxy hoặc giá trị con chưa được kiểm tra trong round-trip |
+| `NotSerializableException` on transaction completion | Class named in root cause, elements and child objects in the result graph |
+| Only certain records fail | Relationships or runtime property types present only on those records |
+| Cache hit lacks a field present on cache miss | `transient` fields, custom serialization, or differently reconstructed state |
+| Reads from two sessions have identical content yet `==` is `false` | Likely normal copying behavior of read/write cache |
+| One reader mutates result and another sees changes | Read-only cache sharing references or code sharing objects in another layer |
+| After deployment, old cached data cannot be read | Class compatibility, UID, classloader, and external cache lifetime |
+| Errors appear only when accessing child properties | Lazy loading, proxies, or child values not tested in round-trip |
 
-MyBatis có thể bọc lỗi serialization bên trong một exception của cache hoặc luồng hoàn tất phiên. Cần đọc chuỗi nguyên nhân đến lớp gây lỗi thực sự, thay vì chỉ sửa phương thức Mapper xuất hiện ở đầu stack trace.
+MyBatis may wrap serialization errors inside a cache or session-completion exception. Read down the cause chain to the actual offending class, rather than only fixing the Mapper method appearing at the top of the stack trace.
 
-## 13. Một hợp đồng giá trị cache dễ duy trì
+## 13. A Maintainable Cache Value Contract
 
-Một model cache dễ duy trì là model chỉ chứa dữ liệu cần cho truy vấn, có kiểu rõ ràng, không phụ thuộc tài nguyên sống và có quy tắc sử dụng nhất quán. Nếu dùng cache đọc/ghi, toàn bộ đồ thị cần hỗ trợ cơ chế sao chép thực tế; nếu dùng cache chỉ đọc, mã phải giữ tính bất biến sâu của dữ liệu dùng chung.
+A maintainable cached model contains only data needed for the query, is strongly typed, has no dependency on live resources, and follows consistent usage rules. When using read/write caching, the entire graph must support the active copying mechanism; when using read-only caching, code must uphold deep immutability of shared data.
 
-Khi model hoặc `resultMap` thay đổi, hãy xem lại dữ liệu nào đi vào cache và so sánh hành vi cache miss với cache hit. Kiểm chứng cả tính tuần tự hóa lẫn ý nghĩa nghiệp vụ của kết quả giúp tránh tình trạng truy vấn đúng nhưng dữ liệu lấy lại từ cache lại thiếu, khác hoặc bị biến đổi ngoài ý muốn.
+Whenever a model or `resultMap` changes, revisit what data enters the cache and compare cache-miss vs. cache-hit behavior. Verifying both serializability and business semantics avoids situations where queries are right yet cached values come back missing, altered, or unexpectedly mutated.

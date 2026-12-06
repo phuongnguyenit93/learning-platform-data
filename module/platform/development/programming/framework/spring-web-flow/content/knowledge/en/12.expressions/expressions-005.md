@@ -1,16 +1,16 @@
-# Đọc thuộc tính, collection và giá trị lồng nhau trong biểu thức Spring Web Flow
+# Reading Properties, Collections, and Nested Values in Spring Web Flow Expressions
 
-Trong một flow đặt hàng, dữ liệu thường không nằm trong một biến đơn. Bản nháp có khách hàng, địa chỉ, danh sách sản phẩm, tùy chọn giao hàng và metadata. Một biểu thức điều hướng có thể cần đọc thành phố của khách hàng; một action có thể tính tổng số lượng sản phẩm; một view có thể hiển thị tên mặt hàng đầu tiên. Nếu không hiểu cách truy cập **thuộc tính lồng nhau**, **collection** và **giá trị trong map**, biểu thức trong flow dễ gặp lỗi null, sai chỉ số hoặc vô tình gọi những phép xử lý tốn kém.
+In an order checkout flow, data rarely lives in a single variable. A draft has a customer, an address, a list of items, shipping options, and metadata. A routing expression may need to read the customer's city; an action may calculate total item quantity; a view may display the first item's name. Without understanding how to access **nested properties**, **collections**, and **map values**, flow expressions easily run into null errors, wrong indices, or accidentally trigger expensive operations.
 
-Spring Web Flow (SWF) dùng expression language để đọc và cập nhật dữ liệu trong ngữ cảnh flow. Các ví dụ trong bài sử dụng cú pháp **Spring Expression Language (SpEL)** phổ biến với cấu hình SWF tương ứng. Cú pháp cụ thể phụ thuộc expression parser được khai báo trong `flow-builder-services`; nếu ứng dụng chọn Unified EL hoặc parser khác, cần đối chiếu cú pháp của parser đang dùng.
+Spring Web Flow (SWF) uses an expression language to read and update data in the flow context. Examples in this article use common **Spring Expression Language (SpEL)** syntax with the corresponding SWF configuration. Exact syntax depends on the expression parser declared in `flow-builder-services`; if an application chooses Unified EL or another parser, cross-check against the active parser's syntax.
 
-Bài thuộc chương **Biểu thức** của module `SPRING_WEB_FLOW`. Nội dung đi từ JavaBean property path, object lồng nhau, list/array/map, collection selection/projection, xử lý null và chỉ số, đến cách đưa expression vào flow XML, kiểm thử, bảo mật và tối ưu hiệu năng.
+This article is part of the **Expressions** chapter of the `SPRING_WEB_FLOW` module. Content progresses from JavaBean property paths, nested objects, lists/arrays/maps, collection selection/projection, null and index handling, to placing expressions in flow XML, testing, security, and performance optimization.
 
-## 1. Ngữ cảnh expression và các scope
+## 1. Expression Context and Scopes
 
-Một biểu thức trong flow không chạy trong khoảng trống. SWF cung cấp evaluation context với những đối tượng đặc biệt như `flowScope`, `viewScope`, `requestScope`, `conversationScope`, `flashScope`, `requestParameters` và thông tin event hiện tại. Chúng cho phép biểu thức truy cập dữ liệu theo đúng phạm vi của flow.
+A flow expression does not run in a vacuum. SWF supplies an evaluation context with special objects such as `flowScope`, `viewScope`, `requestScope`, `conversationScope`, `flashScope`, `requestParameters`, and current event details. These let expressions access data according to the appropriate flow scope.
 
-Ví dụ, nếu flow đã khởi tạo `orderDraft`:
+For example, if the flow has initialized `orderDraft`:
 
 ~~~xml
 <var name="orderDraft" class="com.example.checkout.OrderDraft" />
@@ -22,7 +22,7 @@ Ví dụ, nếu flow đã khởi tạo `orderDraft`:
 </decision-state>
 ~~~
 
-`flowScope.orderDraft` là đối tượng bản nháp được giữ trong flow session. Từ đó, SpEL có thể đi sâu vào các thuộc tính của object:
+`flowScope.orderDraft` is the draft object kept in the flow session. From there, SpEL can traverse deeper into the object's properties:
 
 ~~~xml
 <if test="flowScope.orderDraft.customer.email != null"
@@ -30,25 +30,25 @@ Ví dụ, nếu flow đã khởi tạo `orderDraft`:
     else="enterContact" />
 ~~~
 
-Đọc theo chuỗi: lấy `orderDraft` trong `flowScope`, lấy thuộc tính `customer`, rồi đọc `email` của customer. Mỗi dấu chấm biểu thị một lần truy cập thuộc tính trên object trước đó.
+Reading along the chain: retrieve `orderDraft` from `flowScope`, retrieve property `customer`, then read `email` on the customer. Each dot represents one property access on the preceding object.
 
-| Nguồn expression | Mục đích | Ví dụ |
+| Expression Source | Purpose | Example |
 |---|---|---|
-| `flowScope` | Dữ liệu cần giữ qua nhiều state của flow session | `flowScope.orderDraft` |
-| `viewScope` | Dữ liệu thuộc view-state hiện tại | `viewScope.searchFilter` |
-| `requestScope` | Dữ liệu tạm của request đang xử lý | `requestScope.notice` |
-| `conversationScope` | Dữ liệu chia sẻ có chủ đích trong conversation | `conversationScope.locale` |
-| `flashScope` | Thông báo ngắn hạn qua bước render tiếp theo | `flashScope.message` |
-| `requestParameters` | Giá trị request do client gửi | `requestParameters.page` |
-| `currentEvent` | Event đang được xử lý trong context thích hợp | `currentEvent.id` |
+| `flowScope` | Data needed across multiple states of a flow session | `flowScope.orderDraft` |
+| `viewScope` | Data belonging to the current view-state | `viewScope.searchFilter` |
+| `requestScope` | Temporary data for the request being processed | `requestScope.notice` |
+| `conversationScope` | Data intentionally shared across a conversation | `conversationScope.locale` |
+| `flashScope` | Short-lived notice across the next render step | `flashScope.message` |
+| `requestParameters` | Request values sent by the client | `requestParameters.page` |
+| `currentEvent` | Event currently being processed in the appropriate context | `currentEvent.id` |
 
-Không phải expression nào cũng cần truy cập scope. Khi dùng scope, nên ghi rõ tiền tố để người đọc hiểu dữ liệu đến từ đâu và tồn tại trong bao lâu. Đặc biệt, `requestParameters` là dữ liệu đầu vào không đáng tin cậy; không dùng trực tiếp để cấp quyền, tính giá hoặc xác nhận trạng thái thanh toán.
+Not every expression needs to access a scope. When using a scope, include the explicit prefix so readers know where the data comes from and how long it lives. In particular, `requestParameters` is untrusted input; never use it directly to grant permissions, calculate prices, or confirm payment status.
 
-## 2. Đọc thuộc tính JavaBean bằng dấu chấm
+## 2. Reading JavaBean Properties with Dot Notation
 
-SpEL hỗ trợ truy cập thuộc tính theo **property path**. Với JavaBean thông thường, property `email` được đọc qua getter `getEmail()`; property boolean có thể dùng getter `isActive()` theo quy ước JavaBean.
+SpEL supports property access via **property paths**. For a standard JavaBean, property `email` is read through getter `getEmail()`; boolean properties can use getter `isActive()` per JavaBean conventions.
 
-Giả sử có mô hình:
+Suppose we have this model:
 
 ~~~java
 package com.example.checkout;
@@ -135,40 +135,40 @@ class Product {
 }
 ~~~
 
-Các class lồng trong ví dụ được viết rút gọn để làm rõ property; trong dự án thực, mỗi kiểu có thể nằm ở file riêng và cần constructor, validation, visibility phù hợp.
+Nested classes in the example are kept concise to highlight properties; in a real project, each type may live in its own file with appropriate constructors, validation, and visibility.
 
-Một số expression đọc object graph:
+Some expressions reading the object graph:
 
 ~~~xml
-<!-- Đọc email khách hàng -->
+<!-- Read customer email -->
 <evaluate expression="flowScope.orderDraft.customer.email"
           result="flowScope.customerEmail" />
 
-<!-- Đọc thành phố giao hàng -->
+<!-- Read shipping city -->
 <if test="flowScope.orderDraft.customer.address.city == 'Ho Chi Minh City'"
     then="localDelivery"
     else="standardDelivery" />
 
-<!-- Đọc phí giao hàng -->
+<!-- Read shipping fee -->
 <evaluate expression="flowScope.orderDraft.shippingFee"
           result="flowScope.currentShippingFee" />
 ~~~
 
-`result` trong ví dụ lưu giá trị expression vào một scope khác. Phải bảo đảm các object trung gian (`orderDraft`, `customer`, `address`) đã được khởi tạo trước khi truy cập sâu.
+`result` in the example stores the expression's value in another scope. Ensure intermediate objects (`orderDraft`, `customer`, `address`) are initialized before deep access.
 
-### 2.1. Property path không phải tên field tùy ý
+### 2.1. Property Paths Are Not Arbitrary Field Names
 
-Expression property access thông thường đi qua cơ chế property accessor của parser, thường dựa trên JavaBean getter/setter. Vì vậy:
+Standard property access expressions go through the parser's property accessor mechanism, typically based on JavaBean getters/setters. Thus:
 
-- `customer.email` thường tương ứng với `getCustomer().getEmail()`.
-- `items` tương ứng với `getItems()`.
-- `active` có thể tương ứng với `isActive()`.
+- `customer.email` typically corresponds to `getCustomer().getEmail()`.
+- `items` corresponds to `getItems()`.
+- `active` may correspond to `isActive()`.
 
-Nếu tên property sai, getter không tồn tại hoặc accessor không hỗ trợ kiểu object, expression có thể phát sinh lỗi khi được đánh giá. Không nên đoán tên property từ tên cột database; hãy đối chiếu với API model thực tế.
+If a property name is wrong, no getter exists, or the accessor does not support the object type, evaluating the expression may throw an error. Do not guess property names from database column names; verify against the actual model API.
 
-### 2.2. Đọc property lồng nhiều cấp
+### 2.2. Reading Multi-Level Nested Properties
 
-Ví dụ:
+Example:
 
 ~~~xml
 <if test="flowScope.orderDraft.customer.address.postalCode != null"
@@ -176,36 +176,36 @@ Ví dụ:
     else="completeAddress" />
 ~~~
 
-Expression có thể đọc sâu qua nhiều object, nhưng mỗi cấp là một điểm có thể null. Nếu `customer` hoặc `address` chưa tồn tại, việc truy cập tiếp có thể lỗi. Cách viết sâu gọn không làm mất yêu cầu kiểm tra tiền điều kiện.
+An expression can traverse deep through multiple objects, but each level is a potential null point. If `customer` or `address` does not exist yet, further access can fail. Concise deep chaining does not eliminate the need to verify preconditions.
 
-## 3. Truy cập phần tử của list, array và map
+## 3. Accessing Elements of Lists, Arrays, and Maps
 
-SpEL dùng **indexer** trong dấu ngoặc vuông. Ý nghĩa của index phụ thuộc kiểu collection.
+SpEL uses an **indexer** inside square brackets. The meaning of the index depends on the collection type.
 
-### 3.1. List và array
+### 3.1. Lists and Arrays
 
-Với `List`, chỉ số bắt đầu từ `0`. Ví dụ:
+For a `List`, indexing starts at `0`. Example:
 
 ~~~xml
-<!-- Số lượng của phần tử đầu tiên -->
+<!-- Quantity of the first item -->
 <evaluate expression="flowScope.orderDraft.items[0].quantity"
           result="flowScope.firstItemQuantity" />
 
-<!-- Tên sản phẩm đầu tiên -->
+<!-- Name of the first product -->
 <evaluate expression="flowScope.orderDraft.items[0].product.name"
           result="flowScope.firstProductName" />
 ~~~
 
-Với array, cú pháp index tương tự:
+For arrays, the index syntax is similar:
 
 ~~~text
 flowScope.orderDraft.tags[0]
 flowScope.orderDraft.tags[1]
 ~~~
 
-Trước khi truy cập `items[0]`, cần chắc chắn danh sách không null và có ít nhất một phần tử. Nếu danh sách rỗng, expression có thể phát sinh lỗi index; nếu phần tử đầu tiên null, việc đọc `.quantity` tiếp theo cũng có thể lỗi.
+Before accessing `items[0]`, ensure the list is non-null and has at least one element. If the list is empty, the expression can raise an index error; if the first element is null, reading `.quantity` afterward can also fail.
 
-Một guard rõ ràng:
+An explicit guard:
 
 ~~~xml
 <decision-state id="checkItems">
@@ -216,93 +216,93 @@ Một guard rõ ràng:
 </decision-state>
 ~~~
 
-`and` trong SpEL đánh giá ngắn mạch, nên vế `isEmpty()` chỉ được gọi khi `items` khác null. Sau khi vào `reviewFirstItem`, flow có thể đọc phần tử `[0]` theo tiền điều kiện vừa kiểm tra; nếu có action khác có thể sửa danh sách giữa hai bước, vẫn phải kiểm tra lại ở nơi sử dụng.
+`and` in SpEL short-circuits, so `isEmpty()` is only called when `items` is non-null. After entering `reviewFirstItem`, the flow can read `[0]` based on the precondition just verified; if another action could modify the list between steps, check again where it is used.
 
-### 3.2. Map
+### 3.2. Maps
 
-Với `Map`, biểu thức trong ngoặc vuông là **key**:
+For a `Map`, the expression inside square brackets is a **key**:
 
 ~~~xml
-<!-- Map attributes có key channel -->
+<!-- Map attributes has key channel -->
 <if test="flowScope.orderDraft.attributes['channel'] == 'WEB'"
     then="webCheckout"
     else="otherCheckout" />
 
-<!-- Đọc mã chiến dịch -->
+<!-- Read campaign code -->
 <evaluate expression="flowScope.orderDraft.attributes['campaign-code']"
           result="flowScope.campaignCode" />
 ~~~
 
-Cách dùng bracket notation đặc biệt hữu ích khi key chứa dấu gạch ngang, khoảng trắng hoặc ký tự không phù hợp với property path dạng dấu chấm. Với key thông thường, `attributes.channel` có thể được parser hiểu như property access của map tùy accessor; `attributes['channel']` diễn đạt rõ rằng đây là key.
+Bracket notation is especially useful when keys contain hyphens, spaces, or characters unsuitable for dot-style property paths. For ordinary keys, `attributes.channel` may be interpreted by the parser as map property access depending on the accessor; `attributes['channel']` explicitly states that it is a key.
 
-Nếu key không tồn tại, giá trị trả về thường là null. Khi dùng kết quả, hãy kiểm tra null trước khi gọi method hoặc đọc property tiếp theo.
+If the key does not exist, the returned value is typically null. When using the result, check for null before calling methods or reading nested properties.
 
-### 3.3. So sánh ba kiểu truy cập
+### 3.3. Comparing the Three Access Styles
 
-| Cấu trúc Java | Cú pháp SpEL | Ý nghĩa |
+| Java Construct | SpEL Syntax | Meaning |
 |---|---|---|
-| `customer.getEmail()` | `customer.email` | Đọc property |
-| `items.get(0)` | `items[0]` | Đọc phần tử đầu list |
-| `tags[1]` (array) | `tags[1]` | Đọc phần tử thứ hai |
-| `attributes.get("channel")` | `attributes['channel']` | Đọc value theo map key |
+| `customer.getEmail()` | `customer.email` | Read property |
+| `items.get(0)` | `items[0]` | Read first list element |
+| `tags[1]` (array) | `tags[1]` | Read second element |
+| `attributes.get("channel")` | `attributes['channel']` | Read value by map key |
 
-Với `Set`, không nên dùng index như thể thứ tự phần tử ổn định. Nếu cần lấy phần tử theo vị trí, dùng `List` hoặc chuyển dữ liệu sang một cấu trúc có thứ tự rõ ràng.
+For a `Set`, avoid indexing as if element order were guaranteed. If positional access is needed, use a `List` or convert the data into an explicitly ordered structure.
 
-## 4. Lọc và biến đổi collection bằng SpEL
+## 4. Filtering and Transforming Collections with SpEL
 
-Khi expression parser dùng SpEL và phiên bản hỗ trợ collection operators, có thể **selection** (lọc phần tử) và **projection** (biến đổi mỗi phần tử).
+When the expression parser uses SpEL and the version supports collection operators, you can perform **selection** (filtering elements) and **projection** (transforming each element).
 
-Giả sử `orderDraft.items` là list các `OrderLine`.
+Assume `orderDraft.items` is a list of `OrderLine` instances.
 
-### 4.1. Selection: lấy những phần tử thỏa điều kiện
+### 4.1. Selection: Retrieving Elements Matching a Condition
 
-Toán tử `.?[ ... ]` lọc collection theo predicate:
+The `.?[ ... ]` operator filters a collection using a predicate:
 
 ~~~xml
-<!-- Các dòng có số lượng dương -->
+<!-- Lines with positive quantity -->
 <evaluate expression="flowScope.orderDraft.items.?[quantity gt 0]"
           result="flowScope.validItems" />
 
-<!-- Các dòng có giá trị đơn vị lớn hơn 500000 -->
+<!-- Lines with unit price greater than 500000 -->
 <evaluate expression="flowScope.orderDraft.items.?[unitPrice gt 500000]"
           result="flowScope.highValueItems" />
 ~~~
 
-Trong predicate, property như `quantity` hoặc `unitPrice` được đánh giá trên từng phần tử hiện tại. Có thể viết tường minh bằng `#this`:
+Inside the predicate, properties like `quantity` or `unitPrice` are evaluated against each current element. You can write `#this` explicitly:
 
 ~~~text
 flowScope.orderDraft.items.?[#this.quantity gt 0]
 ~~~
 
-`#this` đại diện cho phần tử đang được xét. Selection trên một collection thường tạo collection kết quả chứa các phần tử thỏa điều kiện; không sửa collection nguồn.
+`#this` represents the element currently under evaluation. Selection over a collection normally creates a new result collection containing matching elements; it does not mutate the source collection.
 
-### 4.2. Projection: lấy một thuộc tính từ từng phần tử
+### 4.2. Projection: Extracting a Property from Each Element
 
-Toán tử `.![ ... ]` (cú pháp thực tế viết liền, không có khoảng trắng: `.![expression]`) tạo collection mới từ kết quả biểu thức trên từng phần tử:
+The `.![ ... ]` operator (written without spaces in practice: `.![expression]`) creates a new collection from the expression result on each element:
 
 ~~~xml
 <evaluate expression="flowScope.orderDraft.items.![product.name]"
           result="flowScope.productNames" />
 ~~~
 
-Nếu list có ba dòng hàng, `productNames` là list tên sản phẩm tương ứng. Projection hữu ích khi view chỉ cần một thuộc tính đơn giản, không cần toàn bộ object.
+If the list has three order lines, `productNames` is a list of the three corresponding product names. Projection is useful when a view only needs one simple property rather than the entire object.
 
-### 4.3. Lấy phần tử đầu hoặc cuối khớp điều kiện
+### 4.3. Selecting the First or Last Matching Element
 
-SpEL còn có selection operators:
+SpEL also has selection operators:
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 |---|---|---|
-| `.?[predicate]` | Tất cả phần tử thỏa điều kiện | `items.?[quantity gt 0]` |
-| `.^[predicate]` | Phần tử đầu tiên thỏa điều kiện | `items.^[quantity gt 0]` |
-| `.$[predicate]` | Phần tử cuối cùng thỏa điều kiện | `items.$[quantity gt 0]` |
-| `.![expression]` | Projection; tạo giá trị từ mỗi phần tử | `items.![product.name]` |
+| `.?[predicate]` | All elements matching condition | `items.?[quantity gt 0]` |
+| `.^[predicate]` | First element matching condition | `items.^[quantity gt 0]` |
+| `.$[predicate]` | Last element matching condition | `items.$[quantity gt 0]` |
+| `.![expression]` | Projection; computes a value from each element | `items.![product.name]` |
 
-Các toán tử selection/projection là tính năng của SpEL, không phải cú pháp chung của mọi expression language. Nếu dự án dùng Unified EL hoặc parser tùy chỉnh, không giả định những toán tử này tồn tại. Với collection rất lớn, cũng không nên lọc toàn bộ trong expression khi truy vấn database có thể thực hiện hiệu quả hơn.
+Selection/projection operators are SpEL features, not universal syntax across all expression languages. If a project uses Unified EL or a custom parser, do not assume these operators exist. Also, for very large collections, avoid filtering everything in an expression when a database query can do so more efficiently.
 
-### 4.4. Kết hợp collection với điều kiện trong flow
+### 4.4. Combining Collections with Flow Conditions
 
-Ví dụ chỉ cho phép review khi có ít nhất một dòng hàng hợp lệ:
+Example allowing review only when at least one valid order line exists:
 
 ~~~xml
 <decision-state id="checkCart">
@@ -313,7 +313,7 @@ Ví dụ chỉ cho phép review khi có ít nhất một dòng hàng hợp lệ:
 </decision-state>
 ~~~
 
-Trong một flow quan trọng, biểu thức dài như trên có thể khó đọc và phụ thuộc vào kiểu collection trả về. Một cách rõ hơn là dùng method chỉ đọc hoặc action Java để tính flag:
+In a critical flow, long expressions like this can be hard to read and depend on the returned collection type. A cleaner approach is using a read-only method or Java action to compute a flag:
 
 ~~~xml
 <decision-state id="routeCart">
@@ -323,11 +323,11 @@ Trong một flow quan trọng, biểu thức dài như trên có thể khó đ�
 </decision-state>
 ~~~
 
-`cartPolicy.hasPurchasableItems(...)` nên là phép kiểm tra nhanh, không có side effect. Nếu cần gọi database hoặc tính toán phức tạp, đặt nó trong action/service phù hợp thay vì khiến expression bị đánh giá lặp ngoài ý muốn.
+`cartPolicy.hasPurchasableItems(...)` should be a fast, side-effect-free check. If database queries or complex calculations are needed, place them in an appropriate action/service instead of letting an expression evaluate repeatedly unexpectedly.
 
-## 5. Truy cập an toàn khi có giá trị null
+## 5. Safe Access When Null Values Exist
 
-Dữ liệu lồng nhau thường chưa đầy đủ. Một `OrderDraft` có thể tồn tại nhưng `customer` chưa được nhập; `customer` có thể có nhưng `address` chưa được tạo. Expression sau có thể lỗi:
+Nested data is often incomplete. An `OrderDraft` may exist while `customer` has not been entered yet; `customer` may exist while `address` has not been created yet. The following expression can fail:
 
 ~~~xml
 <if test="flowScope.orderDraft.customer.address.city == 'Da Nang'"
@@ -335,9 +335,9 @@ Dữ liệu lồng nhau thường chưa đầy đủ. Một `OrderDraft` có th�
     else="standardDelivery" />
 ~~~
 
-### 5.1. Guard bằng điều kiện ngắn mạch
+### 5.1. Guarding with Short-Circuit Conditions
 
-Cách tương thích rộng và dễ đọc là kiểm tra từng cấp trước:
+A broadly compatible and readable way is checking each level upfront:
 
 ~~~xml
 <if test="flowScope.orderDraft != null and
@@ -348,56 +348,56 @@ Cách tương thích rộng và dễ đọc là kiểm tra từng cấp trước
     else="completeAddress" />
 ~~~
 
-Vì `and` đánh giá ngắn mạch, các vế sau chỉ được kiểm tra khi các vế trước đúng. Tuy nhiên, nếu `city` có thể null thì so sánh bằng chuỗi vẫn cho kết quả false; nếu cần phân biệt thiếu thành phố với thành phố khác, tạo nhánh kiểm tra riêng.
+Because `and` short-circuits, later clauses are only evaluated when earlier clauses are true. However, if `city` can be null, comparing it to a string still yields false; if you need to distinguish a missing city from another city, create a separate check branch.
 
-### 5.2. Safe navigation trong SpEL
+### 5.2. Safe Navigation in SpEL
 
-SpEL hỗ trợ toán tử safe navigation `?.` trong các phiên bản Spring phù hợp:
+SpEL supports the safe navigation operator `?.` in compatible Spring versions:
 
 ~~~text
 flowScope.orderDraft.customer?.address?.city
 ~~~
 
-Khi object ở ngay trước `?.` là null, biểu thức trả null thay vì ném lỗi tại bước truy cập đó. Nên đặt `?.` ở **mỗi mắt xích có thể null**. Ví dụ `customer?.address?.city` bảo vệ cả customer lẫn address; `customer.address?.city` vẫn có thể lỗi nếu customer null.
+When the object immediately before `?.` is null, the expression returns null instead of throwing an error at that access step. Place `?.` at **every link that may be null**. For instance, `customer?.address?.city` protects both `customer` and `address`; `customer.address?.city` can still fail if `customer` is null.
 
-Safe navigation không biến một dữ liệu thiếu thành giá trị hợp lệ. Nếu biểu thức trả null, cần quyết định null có ý nghĩa gì ở nhánh tiếp theo. Với flow chạy trên phiên bản parser cũ hoặc parser không phải SpEL, kiểm tra cú pháp được hỗ trợ; nếu chưa chắc, dùng guard tường minh.
+Safe navigation does not turn missing data into valid data. If the expression returns null, decide what null means for the next branch. For flows running on older parsers or non-SpEL parsers, check supported syntax; when unsure, use explicit guards.
 
-### 5.3. Null khác collection rỗng
+### 5.3. Null Differs from Empty Collection
 
-| Giá trị | Ý nghĩa | Kiểm tra phù hợp |
+| Value | Meaning | Appropriate Check |
 |---|---|---|
-| `items == null` | Chưa khởi tạo hoặc không có nguồn dữ liệu | `items != null` |
-| `items.isEmpty()` | Collection tồn tại nhưng không có phần tử | `!items.isEmpty()` |
-| `items[0] == null` | Có phần tử đầu nhưng giá trị phần tử là null | Kiểm tra phần tử trước khi đọc property |
-| `attributes['channel'] == null` | Key không tồn tại hoặc value null | Kiểm tra key/value theo hợp đồng dữ liệu |
+| `items == null` | Uninitialized or no data source | `items != null` |
+| `items.isEmpty()` | Collection exists but has zero elements | `!items.isEmpty()` |
+| `items[0] == null` | First element exists but element value is null | Check element before reading properties |
+| `attributes['channel'] == null` | Key missing or mapped value is null | Check key/value per data contract |
 
-Đừng dùng một biểu thức duy nhất để gộp tất cả tình huống nếu hành vi nghiệp vụ khác nhau. Ví dụ giỏ hàng chưa tải dữ liệu có thể cần hiển thị lỗi hệ thống; giỏ hàng rỗng có thể hiển thị lời mời thêm sản phẩm.
+Do not collapse all situations into a single expression if business behavior differs. For instance, an unloaded cart may need to display a system error, while an empty cart may invite the user to add products.
 
-## 6. Gán giá trị lồng nhau và chuyển đổi kiểu
+## 6. Assigning Nested Values and Type Conversion
 
-Expression không chỉ đọc dữ liệu. SWF có thể dùng `<set>` hoặc thuộc tính `result` của `<evaluate>` để ghi giá trị vào scope:
+Expressions do not just read data. SWF can use `<set>` or `<evaluate>`'s `result` attribute to write values into scope:
 
 ~~~xml
-<!-- Ghi metadata vào map của bản nháp -->
+<!-- Write metadata into the draft's map -->
 <set name="flowScope.orderDraft.attributes['source']"
      value="'web-flow'" />
 
-<!-- Tính số dòng hàng và lưu kết quả -->
+<!-- Count order lines and save result -->
 <evaluate expression="flowScope.orderDraft.items.size()"
           result="flowScope.itemCount" />
 ~~~
 
-`<set>` cần được đặt trong vị trí hợp lệ của flow definition (ví dụ action hook hoặc transition theo schema). Value `'web-flow'` là literal string trong SpEL; dấu nháy đơn bên trong attribute XML giúp phân biệt literal với property reference.
+`<set>` must be placed in a valid flow definition position (such as an action hook or transition per schema). The value `'web-flow'` is a SpEL string literal; single quotes inside the XML attribute distinguish a literal from a property reference.
 
-Khi ghi vào property lồng nhau, các object trung gian phải tồn tại và property cần có setter hoặc cơ chế ghi mà parser hỗ trợ. Ví dụ gán `orderDraft.customer.address.city` sẽ không tự tạo `customer` và `address` nếu chúng đang null. Hãy khởi tạo model ở đầu flow hoặc dùng service/action tạo cấu trúc trước.
+When writing to a nested property, intermediate objects must exist and the property must have a setter or write mechanism supported by the parser. For example, assigning `orderDraft.customer.address.city` will not automatically instantiate `customer` and `address` if they are null. Initialize the model at the start of the flow or use a service/action to build the structure beforehand.
 
-### 6.1. Chuyển đổi kiểu không thay thế validation
+### 6.1. Type Conversion Does Not Replace Validation
 
-Khi binding request vào model, Spring Web Flow/Spring binding infrastructure có thể chuyển chuỗi thành kiểu đích (ví dụ `String` sang `Integer`, `LocalDate` hoặc `BigDecimal`) tùy conversion service/property editor đã cấu hình.
+When binding a request into a model, Spring Web Flow/Spring binding infrastructure can convert strings into target types (e.g., `String` to `Integer`, `LocalDate`, or `BigDecimal`) depending on configured conversion services or property editors.
 
-Expression đọc property thường nhận **giá trị đã có kiểu**. Không nên dựa vào implicit conversion để hợp thức hóa dữ liệu đầu vào. Với số tiền, ngày tháng và số lượng, hãy dùng kiểu phù hợp, cấu hình conversion rõ ràng, rồi validate miền giá trị.
+Property-reading expressions typically receive **already typed values**. Do not rely on implicit conversion to validate input. For amounts, dates, and quantities, use appropriate types, configure conversion explicitly, and validate value ranges.
 
-Ví dụ kiểm tra số lượng:
+Example quantity check:
 
 ~~~xml
 <if test="flowScope.orderDraft.items[0].quantity gt 0"
@@ -405,11 +405,11 @@ Ví dụ kiểm tra số lượng:
     else="correctQuantity" />
 ~~~
 
-Điều kiện này giả định `items` tồn tại, có phần tử đầu và quantity đã được chuyển đổi thành kiểu số. Nếu request gửi chuỗi không thể chuyển đổi, đó là lỗi binding/conversion trước hoặc trong quá trình cập nhật model; không nên xem nó như điều kiện Boolean false.
+This condition assumes `items` exists, has a first element, and `quantity` was already converted to a numeric type. If the request submits an unconvertible string, that is a binding/conversion error before or during model update; do not treat it as a Boolean false condition.
 
-## 7. Đặt expression trong flow XML một cách dễ đọc
+## 7. Writing Readable Expressions in Flow XML
 
-Một flow definition tốt giúp người đọc thấy rõ dữ liệu nào được lấy, điều kiện nào được kiểm tra và kết quả được lưu ở đâu.
+A well-written flow definition lets readers clearly see which data is retrieved, which condition is checked, and where results are stored.
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -447,21 +447,21 @@ Một flow definition tốt giúp người đọc thấy rõ dữ liệu nào đ
 </flow>
 ~~~
 
-Ví dụ trên minh họa các property path và guard trong một flow; để chạy hoàn chỉnh, cần bổ sung event/transition cho các view-state và khởi tạo các object phù hợp trước khi đi vào decision-state.
+The example above illustrates property paths and guards in a flow; to run end-to-end, add events/transitions for the view-states and initialize the relevant objects before entering the decision-states.
 
-### 7.1. XML escaping trong thuộc tính expression
+### 7.1. XML Escaping Inside Expression Attributes
 
-Vì expression nằm trong XML attribute, phải tuân theo cú pháp XML:
+Because expressions sit inside XML attributes, they must obey XML syntax:
 
-| Ý định | Cách viết trong XML |
+| Intent | How to Write in XML |
 |---|---|
-| So sánh nhỏ hơn | `&lt;` |
-| So sánh nhỏ hơn hoặc bằng | `&lt;=` |
-| Kết hợp AND | Dùng `and` hoặc escape `&&` thành `&amp;&amp;` |
-| Literal string | Dùng dấu nháy đơn bên trong attribute nháy kép |
-| Key map có dấu gạch ngang | `attributes['campaign-code']` |
+| Less-than comparison | `&lt;` |
+| Less-than-or-equal comparison | `&lt;=` |
+| Logical AND | Use `and` or escape `&&` as `&amp;&amp;` |
+| String literal | Use single quotes inside double-quoted attributes |
+| Map key with hyphen | `attributes['campaign-code']` |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <if test="flowScope.orderDraft.items.size() &lt; 1"
@@ -469,52 +469,52 @@ Ví dụ:
     else="reviewOrder" />
 ~~~
 
-`>` thường có thể xuất hiện trực tiếp trong XML attribute, nhưng dùng toán tử SpEL dạng từ như `gt`/`ge` hoặc escape ký tự khi cần giúp biểu thức dễ đọc và tránh lỗi cú pháp.
+`>` can usually appear directly inside an XML attribute, though using word-form SpEL operators like `gt`/`ge` or escaping characters when needed makes expressions easier to read and prevents syntax errors.
 
-### 7.2. Đừng đặt một biểu thức quá dài trong flow
+### 7.2. Do Not Put Overly Long Expressions in Flows
 
-Nếu một điều kiện vừa kiểm tra nhiều property, gọi ba service, lọc collection và tính toán tổng tiền, nó khó kiểm thử và khó biết lỗi đến từ đâu. Hãy tách thành:
+If a single condition checks multiple properties, calls three services, filters a collection, and computes a total price, it becomes hard to test and hard to diagnose when failing. Split it into:
 
-- một Java method chỉ đọc, có tên diễn đạt nghiệp vụ;
-- một action-state để thực hiện tính toán và lưu kết quả;
-- một hoặc nhiều decision-state ngắn để điều hướng.
+- a read-only Java method with a domain-meaningful name;
+- an `action-state` to perform computations and store results;
+- one or more short `decision-state` elements for routing.
 
-Expression nên mô tả **điều kiện hoặc phép truy xuất nhỏ**, không thay thế service layer.
+Expressions should describe **small conditions or lookups**, not replace the service layer.
 
-## 8. Lỗi thường gặp khi đọc object graph và collection
+## 8. Common Errors When Reading Object Graphs and Collections
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Lỗi property không tồn tại | Sai tên property, getter/accessor không có | Đối chiếu JavaBean và expression parser |
-| Null pointer/property access exception | Một object trung gian null | Guard từng cấp hoặc dùng safe navigation nếu parser hỗ trợ |
-| Index out of bounds | List/array rỗng hoặc index vượt kích thước | Kiểm tra size trước khi index |
-| Kết quả map là null | Key không tồn tại hoặc value null | Kiểm tra key và hợp đồng dữ liệu |
-| Không lọc được collection | Dùng selection syntax với parser không hỗ trợ SpEL | Xác nhận expression parser và phiên bản |
-| `quantity gt 0` không chạy | Phần tử collection không có property hoặc kiểu không so sánh được | Kiểm tra model và dữ liệu |
-| Projection trả danh sách null | Property được project có thể null | Kiểm tra từng phần tử và xử lý giá trị thiếu |
-| Gán nested property thất bại | Object trung gian null hoặc không có setter | Khởi tạo object trước và kiểm tra property write access |
-| Expression gọi database quá nhiều | Getter/service kích hoạt truy vấn hoặc lazy loading | Đưa dữ liệu cần thiết vào DTO, tính một lần trong action |
-| Biểu thức XML không parse | Quên escape `<` hoặc `&` | Dùng `&lt;`, `&amp;` hoặc toán tử SpEL dạng từ |
-| Kết quả khác dự kiến giữa môi trường | Parser/version khác nhau | Kiểm tra `flow-builder-services` và dependencies |
+| Property-not-found error | Wrong property name, missing getter/accessor | Check JavaBean and expression parser |
+| Null pointer/property access exception | An intermediate object is null | Guard each level or use safe navigation if supported by parser |
+| Index out of bounds | Empty list/array or index exceeds size | Check size before indexing |
+| Map result is null | Key does not exist or mapped value is null | Verify key and data contract |
+| Cannot filter collection | Using selection syntax with a parser that does not support SpEL | Confirm expression parser and version |
+| `quantity gt 0` fails | Collection element lacks property or has incomparable type | Inspect model and runtime data |
+| Projection returns list of nulls | Projected property can be null | Check individual elements and handle missing values |
+| Assigning nested property fails | Intermediate object is null or lacks setter | Initialize objects beforehand and verify write access |
+| Expression hits database too often | Getter/service triggers queries or lazy loading | Put needed data into DTOs, compute once in an action |
+| XML expression fails to parse | Forgot to escape `<` or `&` | Use `&lt;`, `&amp;`, or word-form SpEL operators |
+| Results differ across environments | Different parser/version | Check `flow-builder-services` and dependencies |
 
-### 8.1. Lazy loading và biểu thức có chi phí ẩn
+### 8.1. Lazy Loading and Hidden-Cost Expressions
 
-Đọc `flowScope.orderDraft.customer.address.city` có vẻ đơn giản, nhưng nếu `orderDraft` là JPA entity chứa quan hệ lazy, getter có thể kích hoạt truy vấn. Đọc một collection rồi projection từng phần tử cũng có thể gây nhiều query hoặc `LazyInitializationException` nếu persistence context đã đóng.
+Reading `flowScope.orderDraft.customer.address.city` looks simple, yet if `orderDraft` is a JPA entity with lazy associations, the getter can trigger queries. Reading a collection and projecting each element can likewise cause N+1 queries or `LazyInitializationException` if the persistence context has already closed.
 
-Trong flow nhiều request, nên đưa dữ liệu cần render/điều hướng vào DTO gọn và tải theo service ở thời điểm phù hợp. Tránh lưu managed entity hoặc proxy trong scope dài hạn; tránh gọi method có side effect trong `test` vì engine có thể đánh giá expression ở những thời điểm không phù hợp để ghi dữ liệu.
+In multi-request flows, copy data needed for rendering/routing into compact DTOs and load them via services at appropriate points. Avoid holding managed entities or proxies in long-lived scopes; avoid calling side-effecting methods in `test`, as the engine may evaluate expressions at times unsuitable for writing data.
 
-## 9. Bảo mật khi expression truy cập giá trị lồng nhau
+## 9. Security When Expressions Access Nested Values
 
-Expression được đánh giá ở server, nhưng nhiều giá trị trong model có nguồn gốc từ request. Đọc được một property không có nghĩa là người dùng có quyền thay đổi nó.
+Expressions are evaluated server-side, but many model values originate from requests. Being able to read a property does not mean the user is authorized to modify it.
 
-- Chỉ binding những property mà view hiện tại cho phép người dùng chỉnh.
-- Không dùng `requestParameters.ownerId`, `requestParameters.role` hoặc field hidden làm căn cứ phân quyền.
-- Không để biểu thức quyết định quyền sở hữu chỉ dựa trên ID trong flowScope; service phải đối chiếu principal hiện tại với bản ghi tin cậy.
-- Không gọi method ghi dữ liệu trong `<if test="...">`; decision-state nên dùng điều kiện chỉ đọc.
-- Tránh đưa token, mật khẩu hoặc thông tin thanh toán nhạy cảm vào object graph chỉ để view đọc.
-- Escape dữ liệu khi render HTML; expression đọc đúng giá trị không bảo đảm đầu ra HTML an toàn.
+- Only bind properties that the current view allows users to edit.
+- Do not use `requestParameters.ownerId`, `requestParameters.role`, or hidden fields as authorization evidence.
+- Do not let an expression decide ownership solely based on an ID in `flowScope`; the service must verify the current principal against trusted records.
+- Do not invoke data-modifying methods in `<if test="...">`; decision-states should use read-only conditions.
+- Avoid putting tokens, passwords, or sensitive payment info into an object graph just for view rendering.
+- Escape data when rendering HTML; an expression reading a value accurately does not ensure safe HTML output.
 
-Ví dụ điều kiện sau chỉ phù hợp cho **định tuyến giao diện**, không thay thế authorization:
+The following condition is suitable only for **UI routing**, not as a replacement for authorization:
 
 ~~~xml
 <if test="flowScope.orderDraft.customer.email != null"
@@ -522,65 +522,65 @@ Ví dụ điều kiện sau chỉ phù hợp cho **định tuyến giao diện**
     else="enterContact" />
 ~~~
 
-Khi action xác nhận đơn, service phải tự kiểm tra người dùng hiện tại có quyền với order đó, giá và trạng thái còn hợp lệ, và thao tác có an toàn khi gửi lại hay không.
+When the order confirmation action executes, the service itself must verify that the current user owns or has access to the order, that prices and state remain valid, and that resubmission is safe.
 
-## 10. Kiểm thử expression với dữ liệu đại diện
+## 10. Testing Expressions with Representative Data
 
-Nên tạo fixture gồm object đầy đủ, object thiếu dữ liệu, collection rỗng, map thiếu key và phần tử null. Sau đó chạy flow qua event để kiểm tra kết quả expression.
+Create fixtures covering complete objects, objects with missing fields, empty collections, maps missing keys, and null elements. Then drive the flow through events to verify expression results.
 
-| Ca kiểm thử | Dữ liệu | Điều cần xác minh |
+| Test Case | Data | What to Verify |
 |---|---|---|
-| Nested property đầy đủ | `customer.address.city = 'Hanoi'` | Đọc đúng city và chọn nhánh tương ứng |
-| Customer null | `customer = null` | Guard/safe navigation xử lý theo thiết kế |
-| Address null | Customer có nhưng chưa có address | Không phát sinh lỗi property access ngoài dự kiến |
-| List có phần tử | `items[0]` tồn tại | Đọc đúng quantity/product |
-| List rỗng | `items = []` | Không truy cập `[0]` trước khi guard |
-| Map có key | `attributes['channel'] = 'WEB'` | Đọc đúng value |
-| Map thiếu key | Không có `channel` | Xử lý null theo hợp đồng |
-| Selection | Một số line quantity bằng 0 | Chỉ giữ phần tử thỏa predicate |
-| Projection | Nhiều product khác nhau | Trả list tên theo thứ tự nguồn |
-| Property sai | `customer.mail` nhưng model chỉ có `email` | Test phát hiện lỗi expression khi flow được build/run |
-| Collection chứa null | Một phần tử null | Không gọi property trên phần tử null |
-| XML có toán tử `<` | Biểu thức được escape `&lt;` | Flow XML parse thành công |
+| Full nested properties | `customer.address.city = 'Hanoi'` | Reads city accurately and picks the matching branch |
+| Null customer | `customer = null` | Guard/safe navigation handles it as designed |
+| Null address | Customer exists, address missing | No unexpected property access error |
+| Non-empty list | `items[0]` exists | Reads quantity/product properly |
+| Empty list | `items = []` | Does not access `[0]` before guard |
+| Map with key | `attributes['channel'] = 'WEB'` | Reads exact value |
+| Map missing key | `channel` absent | Null handled per contract |
+| Selection | Some lines have quantity 0 | Keeps only elements matching predicate |
+| Projection | Multiple distinct products | Returns list of names in source order |
+| Wrong property | `customer.mail` when model only has `email` | Test catches expression error when building/running flow |
+| Collection containing null | One element is null | Does not access properties on null element |
+| XML with `<` operator | Expression escaped with `&lt;` | Flow XML parses successfully |
 
-### 10.1. Kiểm thử selection và projection riêng
+### 10.1. Testing Selection and Projection Separately
 
-Với list mẫu gồm ba dòng hàng có số lượng `2`, `0`, `5`, kỳ vọng:
+With a sample list of three order lines having quantities `2`, `0`, and `5`, expect:
 
-- `items.?[quantity gt 0]` trả hai dòng hàng.
-- `items.![product.name]` trả ba tên theo thứ tự ban đầu.
-- `items.^[quantity gt 0]` trả dòng đầu tiên có số lượng dương.
-- `items.$[quantity gt 0]` trả dòng cuối cùng có số lượng dương.
+- `items.?[quantity gt 0]` returns two order lines.
+- `items.![product.name]` returns three names in original order.
+- `items.^[quantity gt 0]` returns the first line with positive quantity.
+- `items.$[quantity gt 0]` returns the last line with positive quantity.
 
-Nếu một phần tử có `product == null`, projection `product.name` có thể lỗi; fixture nên có test riêng hoặc dữ liệu được validate trước khi expression chạy.
+If an element has `product == null`, the projection `product.name` can fail; fixtures should test this case separately or validate data before the expression runs.
 
-### 10.2. Kiểm thử flow expression thay vì chỉ kiểm tra chuỗi
+### 10.2. Testing Flow Expressions Rather Than String Comparisons
 
-Một unit test so sánh chuỗi expression với expected string không chứng minh parser hiểu nó. Nên nạp flow definition bằng parser thực tế, khởi tạo scope với fixture, phát event dẫn đến state cần kiểm tra và assert state/outcome hoặc giá trị đã ghi vào scope.
+A unit test comparing an expression string against an expected string does not prove the parser understands it. Load the flow definition using the actual parser, populate scopes with fixtures, fire the event leading to the state under test, and assert on the resulting state/outcome or scope values.
 
-Có thể dùng test support của Spring Web Flow (chẳng hạn `AbstractXmlFlowExecutionTests` ở phiên bản cung cấp API đó) để kiểm thử flow XML. Với expression có selection/projection hoặc safe navigation, phải chạy bằng **đúng parser và phiên bản** mà ứng dụng sử dụng. Kiểm thử Spring MVC riêng nếu cần xác minh URL execution, form binding, validation, session và view rendering.
+You can use Spring Web Flow's test support (such as `AbstractXmlFlowExecutionTests` in versions providing that API) to test flow XML. For expressions using selection/projection or safe navigation, run against the **exact parser and version** used by the application. Test Spring MVC separately if you need to verify execution URLs, form binding, validation, sessions, and view rendering.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Xây dựng flow xem lại đơn hàng với DTO `OrderDraft` có:
+Build an order review flow using an `OrderDraft` DTO containing:
 
-- `customer`: chứa `email` và `address.city`;
-- `items`: danh sách `OrderLine`, mỗi dòng có `product.name`, `quantity`, `unitPrice`;
-- `attributes`: map lưu `channel` và `campaign-code`.
+- `customer`: holds `email` and `address.city`;
+- `items`: list of `OrderLine`, each having `product.name`, `quantity`, `unitPrice`;
+- `attributes`: map storing `channel` and `campaign-code`.
 
-Yêu cầu:
+Requirements:
 
-1. Dùng property path để đọc email và thành phố giao hàng.
-2. Dùng indexer để đọc dòng hàng đầu tiên sau khi kiểm tra danh sách không null/rỗng.
-3. Dùng map key notation để phân biệt đơn từ `WEB` và kênh khác.
-4. Dùng selection để lọc các dòng có `quantity gt 0`.
-5. Dùng projection để tạo danh sách tên sản phẩm cho view review.
-6. Kiểm tra nested object null và map key không tồn tại bằng nhánh có chủ đích.
-7. Viết một action chỉ đọc tính số dòng hợp lệ, lưu kết quả vào `flowScope`, rồi dùng decision-state ngắn để định tuyến.
-8. Viết test cho list rỗng, phần tử null, map thiếu key, city null và parser không hỗ trợ cú pháp SpEL nâng cao.
+1. Use property paths to read the email and delivery city.
+2. Use an indexer to read the first order line after checking the list is non-null/non-empty.
+3. Use map key notation to distinguish `WEB` orders from other channels.
+4. Use selection to filter lines where `quantity gt 0`.
+5. Use projection to build a list of product names for the review view.
+6. Handle null nested objects and missing map keys with intentional branches.
+7. Write a read-only action counting valid lines, store the result in `flowScope`, then use a short `decision-state` for routing.
+8. Write tests for empty lists, null elements, missing map keys, null city, and a parser that does not support advanced SpEL syntax.
 
-**Tiêu chí hoàn thành:** người học giải thích được dấu chấm đọc property nào, bracket notation đang dùng index hay map key, selection khác projection ra sao, tại sao null và index cần guard, và vì sao expression nên ngắn, chỉ đọc, không thay thế service layer. Khi hiểu rõ các cấu trúc này, flow definition có thể diễn tả dữ liệu lồng nhau một cách rõ ràng mà vẫn dễ kiểm thử và bảo trì.
+**Completion criteria:** learners can explain which property dot notation accesses, whether bracket notation denotes an index or a map key, how selection differs from projection, why nulls and indices require guards, and why expressions should stay short, read-only, and never replace the service layer. With these structures mastered, flow definitions can express nested data cleanly while remaining easy to test and maintain.
 
-## Ghi chú tương thích
+## Compatibility Notes
 
-Các ví dụ collection selection/projection, safe navigation và toán tử so sánh sử dụng cú pháp SpEL. Cần xác nhận expression parser và phiên bản Spring được cấu hình trong ứng dụng. Nếu dùng Unified EL hoặc parser khác, chuyển biểu thức theo cú pháp tương ứng; không trộn cú pháp giữa các parser trong cùng flow mà không có cấu hình hỗ trợ.
+Collection selection/projection, safe navigation, and comparison operator examples use SpEL syntax. Verify the expression parser and Spring version configured in your application. If using Unified EL or another parser, translate expressions to the corresponding syntax; do not mix syntax from different parsers within the same flow without supporting configuration.

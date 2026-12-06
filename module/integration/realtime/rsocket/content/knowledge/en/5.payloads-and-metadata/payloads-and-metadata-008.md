@@ -1,48 +1,48 @@
-# Phân biệt metadata của kết nối với metadata từng yêu cầu
+# Distinguishing Connection Metadata from Per-Request Metadata
 
-Trong RSocket, metadata là phần thông tin đi kèm payload để mô tả cách một thông điệp hoặc một phiên kết nối cần được xử lý. Metadata có thể chứa route, danh tính client, tenant, quyền truy cập, trace ID, locale hoặc phiên bản hợp đồng. Data thường chứa nội dung nghiệp vụ như đối tượng đơn hàng, câu hỏi tra cứu hoặc sự kiện telemetry.
+In RSocket, metadata is the accompanying information in a payload that describes how a message or a connection session should be processed. Metadata can contain a route, client identity, tenant, access permissions, trace ID, locale, or contract version. Data typically contains business content such as an order object, a lookup query, or a telemetry event.
 
-Một kết nối RSocket có thể phục vụ nhiều request và nhiều stream cùng lúc. Vì vậy, cần xác định metadata thuộc phạm vi nào. Metadata trong frame `SETUP` mô tả ngữ cảnh ban đầu của kết nối. Frame `METADATA_PUSH` cho phép cập nhật metadata ở cấp kết nối sau khi phiên đã thiết lập. Metadata trong request frame mô tả một request hoặc stream cụ thể; metadata trong các frame `PAYLOAD` tiếp theo có thể mô tả từng thông điệp trong stream. Các phạm vi này có vòng đời và mục đích khác nhau.
+An RSocket connection can serve many requests and many streams simultaneously. Therefore, you must determine which scope metadata belongs to. Metadata in the `SETUP` frame describes the initial context of the connection. The `METADATA_PUSH` frame allows updating connection-level metadata after the session is established. Metadata in a request frame describes a specific request or stream; metadata in subsequent `PAYLOAD` frames can describe individual messages within a stream. These scopes have different lifecycles and purposes.
 
-Phân biệt đúng phạm vi giúp tránh gửi lặp dữ liệu phiên trên mọi request, tránh dùng nhầm thông tin tenant của kết nối cho request có ngữ cảnh khác, đồng thời làm rõ nơi kiểm tra quyền, định tuyến và truy vết trong hệ thống Java/Spring Boot realtime.
+Distinguishing scopes properly avoids repeating session data on every request, avoids accidentally applying connection-level tenant info to a request with a different context, and clarifies where to enforce permission checks, routing, and tracing in realtime Java/Spring Boot systems.
 
-## 1. Data và metadata trong một payload
+## 1. Data and Metadata in a Payload
 
-Một RSocket `Payload` có hai phần độc lập:
+An RSocket `Payload` has two independent parts:
 
-- **Data:** bytes chứa nội dung chính của thông điệp. Ví dụ: `OrderQuery`, `ChatMessage`, `Telemetry` hoặc dữ liệu nhị phân.
-- **Metadata:** bytes chứa thông tin bổ sung để định tuyến, xác thực, phân loại hoặc cung cấp ngữ cảnh xử lý.
+- **Data:** bytes containing the main content of the message. Examples: `OrderQuery`, `ChatMessage`, `Telemetry`, or binary data.
+- **Metadata:** bytes containing additional information for routing, authentication, classification, or providing processing context.
 
-Hai phần này được mã hóa riêng. Ứng dụng có thể thay đổi metadata mà không cần nhúng các trường điều khiển vào cấu trúc data nghiệp vụ. Ngược lại, metadata không nên trở thành nơi chứa toàn bộ nội dung nghiệp vụ lớn.
+These two parts are encoded separately. Applications can evolve metadata without embedding control fields into business data structures. Conversely, metadata should not become a place to hold large business content.
 
-Ví dụ một request tìm đơn hàng:
+Example order-lookup request:
 
-| Phần | Nội dung minh họa | Mục đích |
+| Part | Illustrative Content | Purpose |
 |---|---|---|
-| Data | `{ "orderId": "ORD-1008" }` | Dữ liệu đầu vào để tìm đơn hàng |
-| Metadata route | `orders.find` | Chọn handler xử lý |
-| Metadata tenant | `tenant-42` | Xác định phạm vi dữ liệu được phép truy cập |
-| Metadata trace | `trace-abc123` | Liên kết log và trace giữa các dịch vụ |
+| Data | `{ "orderId": "ORD-1008" }` | Input data for finding the order |
+| Metadata route | `orders.find` | Select the processing handler |
+| Metadata tenant | `tenant-42` | Identify permitted data scope |
+| Metadata trace | `trace-abc123` | Link logs and traces across services |
 
-Data trả lời câu hỏi *nghiệp vụ cần xử lý dữ liệu gì?* Metadata trả lời câu hỏi *thông điệp này cần được định tuyến và xử lý trong ngữ cảnh nào?*
+Data answers the question *what data does the business logic need to process?* Metadata answers the question *in what context should this message be routed and processed?*
 
-Metadata không tự có ý nghĩa nghiệp vụ. Client và server phải thống nhất MIME type, định dạng, tên trường và quy tắc diễn giải. Nếu server không biết MIME type của một metadata entry, server cần xử lý theo chính sách tương thích đã thiết kế, chẳng hạn bỏ qua entry không bắt buộc hoặc từ chối request nếu entry đó cần thiết cho an toàn.
+Metadata does not carry intrinsic business meaning by itself. Client and server must agree on MIME types, formats, field names, and interpretation rules. If the server does not recognize the MIME type of a metadata entry, it must follow the designed compatibility policy, such as ignoring an optional entry or rejecting the request if that entry is required for safety.
 
-## 2. Metadata ở cấp kết nối: SETUP
+## 2. Connection-Level Metadata: SETUP
 
-Khi tạo phiên RSocket, peer khởi tạo gửi frame `SETUP`. Frame này có stream ID bằng `0`, mang các tham số giao thức và setup payload. Setup payload có thể gồm cả data lẫn metadata.
+When creating an RSocket session, the initiating peer sends a `SETUP` frame. This frame has stream ID `0` and carries protocol parameters plus an optional setup payload. The setup payload can include both data and metadata.
 
-Metadata trong `SETUP` thường dùng cho thông tin gắn với phiên hoặc client trong suốt vòng đời kết nối, ví dụ:
+Metadata in `SETUP` is typically used for information tied to the session or client throughout the connection's lifetime, such as:
 
-- Thông tin nhận diện client hoặc ứng dụng đang kết nối.
-- Thông tin xác thực ban đầu để server xác định principal.
-- Phiên bản client, khả năng hỗ trợ hoặc cấu hình giao tiếp.
-- Locale hoặc ngữ cảnh phiên nếu các request sau dùng chung.
-- Metadata định tuyến cho một handler khởi tạo nếu ứng dụng có quy ước như vậy.
+- Identification of the connecting client or application.
+- Initial authentication credentials for the server to establish a principal.
+- Client version, supported capabilities, or communication configuration.
+- Session locale or context if shared by subsequent requests.
+- Routing metadata for an initialization handler if the application follows that convention.
 
-`SETUP` cũng khai báo data MIME type và metadata MIME type. Nếu ứng dụng dùng Composite Metadata để đóng gói nhiều loại metadata trong cùng một payload, metadata MIME type của phiên thường được đặt thành `message/x.rsocket.composite-metadata.v0`. Mỗi entry trong composite metadata mang thông tin MIME type riêng để bên nhận giải mã đúng định dạng.
+`SETUP` also declares the data MIME type and metadata MIME type. When using Composite Metadata to wrap multiple metadata types in a single payload, the session's metadata MIME type is usually set to `message/x.rsocket.composite-metadata.v0`. Each entry inside composite metadata carries its own MIME type so the receiver decodes the right format.
 
-Luồng khởi tạo tổng quát:
+General initialization flow:
 
 ```mermaid
 sequenceDiagram
@@ -51,12 +51,12 @@ sequenceDiagram
     C->>S: TCP / WebSocket connect
     C->>S: SETUP (streamId=0)
     Note over C,S: Setup data + connection metadata + MIME types
-    S->>S: Xác thực và tạo ngữ cảnh phiên
-    S-->>C: Chấp nhận phiên
-    C->>S: Các request frame trên stream riêng
+    S->>S: Authenticate and create session context
+    S-->>C: Accept session
+    C->>S: Request frames on separate streams
 ```
 
-Ví dụ client gửi thông tin ứng dụng và thông tin xác thực lúc kết nối bằng Spring `RSocketRequester`:
+Example of a client sending application info and authentication credentials at connection time using Spring `RSocketRequester`:
 
 ```java
 MimeType AUTH_MIME = MimeType.valueOf(
@@ -70,45 +70,45 @@ Mono<RSocketRequester> connection = RSocketRequester.builder()
     .connectTcp("rsocket.example.internal", 7000);
 ```
 
-Đây là ví dụ cấu hình ở thời điểm mở kết nối; `ClientInfo` và `ClientAuth` là kiểu dữ liệu ứng dụng. Với Spring Boot, cần cấu hình codec và MIME type tương ứng trong `RSocketStrategies`. Không nên coi ví dụ trên là nơi lưu một access token vĩnh viễn: token có thể hết hạn, bị thu hồi hoặc thay đổi trong khi kết nối vẫn còn sống.
+This is a configuration example at connection-open time; `ClientInfo` and `ClientAuth` are application data types. With Spring Boot, matching codecs and MIME types must be configured in `RSocketStrategies`. Do not treat the snippet above as a place to store a permanent access token: tokens can expire, be revoked, or change while the connection stays alive.
 
-Ở phía server, Spring có `@ConnectMapping` để xử lý sự kiện kết nối và setup payload. Đây là vị trí phù hợp để kiểm tra thông tin khởi tạo, xác lập principal hoặc tạo session context. Nếu cần đọc metadata thành các tham số Java, metadata extractor phải được cấu hình để ánh xạ MIME type và kiểu dữ liệu sang tên header mà handler sử dụng.
+On the server side, Spring provides `@ConnectMapping` to handle connection events and setup payloads. This is the right place to inspect initialization info, establish the principal, or create a session context. If metadata needs to be read as Java parameters, a metadata extractor must be configured to map MIME types and data types to the header names used by handlers.
 
-## 3. Metadata cập nhật ở cấp kết nối: METADATA_PUSH
+## 3. Connection-Level Metadata Updates: METADATA_PUSH
 
-Sau khi phiên đã thiết lập, RSocket định nghĩa frame `METADATA_PUSH` để requester gửi metadata cho responder mà không mở một request stream mới. Frame này dùng stream ID `0`, chỉ mang metadata và không mang data nghiệp vụ. Nó là thao tác một chiều; không có response payload tương ứng.
+After a session is established, RSocket defines the `METADATA_PUSH` frame so a requester can send metadata to a responder without opening a new request stream. This frame uses stream ID `0`, carries only metadata, and carries no business data. It is a one-way operation; there is no corresponding response payload.
 
-Metadata push hữu ích khi thông tin gắn với kết nối thay đổi trong lúc phiên vẫn được giữ mở, ví dụ:
+Metadata push is useful when connection-bound information changes while the session remains open, for example:
 
-- Cập nhật ngữ cảnh phiên hoặc thông tin client.
-- Thay đổi trạng thái subscription chung của kết nối.
-- Thông báo thông tin xác thực mới hoặc trạng thái xác thực cần được cập nhật.
-- Cập nhật thông tin theo dõi hoặc ngữ cảnh vận hành gắn với phiên.
+- Updating session context or client information.
+- Changing shared connection subscription state.
+- Notifying of new authentication credentials or an authentication state requiring update.
+- Updating tracking information or operational context tied to the session.
 
-Ở tầng RSocket Java, API `metadataPush(Payload)` biểu diễn thao tác này. Payload gửi đi cần chứa metadata theo định dạng mà hai phía đã thống nhất; ứng dụng không gửi một request route chỉ để giả lập metadata push.
+At the RSocket Java layer, the `metadataPush(Payload)` API represents this operation. The payload sent must contain metadata in the format agreed upon by both sides; applications should not send a routed request merely to simulate metadata push.
 
 ```java
-// metadataPayload là Payload có metadata đã được mã hóa theo MIME type
-// mà phiên RSocket đang sử dụng.
+// metadataPayload is a Payload containing metadata encoded according
+// to the MIME type used by the RSocket session.
 Mono<Void> updateSession = rsocket.metadataPush(metadataPayload);
 ```
 
-`METADATA_PUSH` không tạo stream mới, không trả lời bằng response nghiệp vụ và không tự động chép metadata mới vào mọi request tiếp theo. Server cần có cơ chế nhận và cập nhật connection context tương ứng. Nếu ứng dụng muốn dùng giá trị vừa cập nhật trong request sau, logic phía server phải đọc context đã cập nhật một cách an toàn.
+`METADATA_PUSH` does not create a new stream, does not reply with a business response, and does not automatically copy new metadata onto every subsequent request. The server needs a mechanism to receive and update the corresponding connection context. If the application intends to use the updated value on subsequent requests, server-side logic must read the updated context safely.
 
-Metadata push có phạm vi kết nối. Nó không phù hợp để truyền tenant, quyền hoặc trace ID riêng cho một request nếu các request khác trên cùng kết nối có thể có ngữ cảnh khác nhau. Với các dữ liệu đó, hãy gửi metadata ở cấp request.
+Metadata push is connection-scoped. It is not suitable for passing tenant, permissions, or trace IDs specific to a single request if other requests on the same connection may have different contexts. For such data, send metadata at the request level.
 
-## 4. Metadata của từng request và stream
+## 4. Per-Request and Per-Stream Metadata
 
-Khi client mở một tương tác, metadata được đưa vào payload của request frame tương ứng:
+When a client opens an interaction, metadata is placed in the payload of the corresponding request frame:
 
-- `REQUEST_RESPONSE` mang payload đầu vào cho request-response.
-- `REQUEST_FNF` mang payload đầu vào cho fire-and-forget.
-- `REQUEST_STREAM` mang payload đầu vào để mở một response stream.
-- `REQUEST_CHANNEL` mang payload đầu tiên của chiều client gửi và mở một channel hai chiều.
+- `REQUEST_RESPONSE` carries the input payload for request-response.
+- `REQUEST_FNF` carries the input payload for fire-and-forget.
+- `REQUEST_STREAM` carries the input payload to open a response stream.
+- `REQUEST_CHANNEL` carries the first payload of the client-sent direction and opens a bidirectional channel.
 
-Metadata ở đây mô tả request hoặc stream đó. Ví dụ, một request tìm đơn hàng có thể mang tenant ID, trace ID và quyền hoặc scope cần thiết. Một request stream telemetry có thể mang device ID, bộ lọc, khoảng thời gian và định dạng mong muốn.
+Metadata here describes that request or stream. For example, an order-lookup request can carry tenant ID, trace ID, and required permissions or scopes. A telemetry stream request can carry device ID, filters, time range, and desired format.
 
-Ví dụ gửi metadata riêng cho từng request bằng Spring `RSocketRequester`:
+Example sending per-request metadata with Spring `RSocketRequester`:
 
 ```java
 MimeType TENANT_MIME = MimeType.valueOf(
@@ -126,9 +126,9 @@ Mono<Order> order = requester
     .retrieveMono(Order.class);
 ```
 
-Các MIME type `message/vnd.example...` trong ví dụ là loại riêng của ứng dụng. Client và server phải cùng hiểu cấu trúc dữ liệu và cách mã hóa. Khi dùng nhiều loại metadata, Composite Metadata cho phép gói nhiều entry trong metadata section của cùng một payload.
+The `message/vnd.example...` MIME types in this example are application-specific. Client and server must share the same understanding of data structure and encoding. When using multiple metadata types, Composite Metadata wraps multiple entries inside the metadata section of a single payload.
 
-Ở phía server, có thể ánh xạ các entry thành header để handler nhận được bằng `@Header`. Ví dụ cấu hình metadata extractor:
+On the server side, entries can be mapped to headers so handlers receive them with `@Header`. Example metadata extractor configuration:
 
 ```java
 @Bean
@@ -144,7 +144,7 @@ RSocketStrategies rsocketStrategies() {
 }
 ```
 
-Handler có thể nhận data và metadata đã được trích xuất:
+The handler can receive both data and extracted metadata:
 
 ```java
 @MessageMapping("orders.find")
@@ -157,13 +157,13 @@ Mono<Order> findOrder(
 }
 ```
 
-Đoạn mã là khung minh họa cho Spring Messaging; các codec cho `TenantMetadata` và `TraceMetadata`, MIME type và `RSocketStrategies` phải được cấu hình tương ứng ở cả client lẫn server. Không nên giả định Spring tự hiểu một MIME type tùy chỉnh nếu chưa đăng ký cách giải mã.
+This snippet is an illustrative Spring Messaging skeleton; codecs for `TenantMetadata` and `TraceMetadata`, MIME types, and `RSocketStrategies` must be configured consistently on both client and server. Never assume Spring automatically understands a custom MIME type unless decoding has been registered.
 
-## 5. Metadata trong các PAYLOAD tiếp theo của stream
+## 5. Metadata in Subsequent PAYLOAD Frames of a Stream
 
-Metadata không chỉ xuất hiện ở frame mở request. Trong request-stream hoặc request-channel, các frame `PAYLOAD` tiếp theo có thể mang metadata cùng data. Nhờ đó, mỗi phần tử trong stream có thể mang thông tin riêng mà không cần tạo một kết nối mới.
+Metadata does not appear only on the frame that opens a request. In request-stream or request-channel, subsequent `PAYLOAD` frames can carry metadata alongside data. This allows each element in a stream to carry its own information without creating a new connection.
 
-Ví dụ một stream telemetry có thể sử dụng metadata ban đầu để mô tả truy vấn, sau đó mỗi payload mang timestamp, sequence hoặc chất lượng đo riêng. Với request-channel, client và server có thể gửi payload ở cả hai chiều; metadata đi kèm mỗi payload được diễn giải theo quy ước của ứng dụng và chiều truyền.
+For example, a telemetry stream can use initial metadata to describe the query, and then each payload carries its own timestamp, sequence, or measurement quality. With request-channel, client and server can send payloads in both directions; metadata accompanying each payload is interpreted according to application conventions and transmission direction.
 
 ```mermaid
 sequenceDiagram
@@ -173,113 +173,113 @@ sequenceDiagram
     S-->>C: PAYLOAD (metadata: timestamp, data: reading 1)
     S-->>C: PAYLOAD (metadata: timestamp, data: reading 2)
     S-->>C: PAYLOAD (metadata: timestamp, data: reading 3)
-    Note over C,S: Mỗi payload có thể mang metadata riêng
+    Note over C,S: Each payload can carry its own metadata
 ```
 
-Metadata trong request frame thường xác lập ngữ cảnh cho tương tác được mở. Metadata trong payload tiếp theo gắn với phần tử hoặc thông điệp cụ thể. Nếu ứng dụng cần một giá trị duy trì xuyên suốt stream, có thể đặt nó trong request metadata ban đầu hoặc lưu trong stream context. Nếu giá trị thay đổi theo từng phần tử, hãy đưa nó vào metadata của từng payload. Cần quy định rõ ưu tiên khi cả stream context và message metadata cùng có một trường.
+Metadata in the request frame typically establishes context for the opened interaction. Metadata in subsequent payloads belongs to a specific item or message. If the application needs a value persisted across the stream, it can be placed in the initial request metadata or stored in stream context. If a value changes per element, place it in each payload's metadata. Define clear precedence when both stream context and message metadata contain the same field.
 
-## 6. So sánh các phạm vi metadata
+## 6. Comparing Metadata Scopes
 
-| Tiêu chí | SETUP metadata | METADATA_PUSH | Request metadata | PAYLOAD metadata |
+| Criterion | SETUP metadata | METADATA_PUSH | Request metadata | PAYLOAD metadata |
 |---|---|---|---|---|
-| Phạm vi | Phiên kết nối lúc khởi tạo | Phiên kết nối đang hoạt động | Một request hoặc stream | Một thông điệp trong stream |
+| Scope | Connection session at initialization | Active connection session | One request or stream | One message within a stream |
 | Frame | `SETUP` | `METADATA_PUSH` | `REQUEST_*` | `PAYLOAD` |
-| Stream ID | `0` | `0` | Stream ID mới | Stream ID đang chạy |
-| Có data nghiệp vụ cùng frame? | Có thể có setup data | Không | Có thể có | Có thể có |
-| Tạo request stream? | Không | Không | Có, tùy interaction model | Không tạo stream mới |
-| Ví dụ | Client identity, setup auth | Cập nhật session context | Tenant, route, trace của request | Timestamp hoặc sequence của item |
+| Stream ID | `0` | `0` | New Stream ID | Active Stream ID |
+| Business data in same frame? | May have setup data | No | May have | May have |
+| Creates request stream? | No | No | Yes, per interaction model | Does not create a new stream |
+| Examples | Client identity, setup auth | Update session context | Request tenant, route, trace | Item timestamp or sequence |
 
-Một quy tắc thực tế là đặt thông tin ở phạm vi hẹp nhất đủ đáp ứng yêu cầu. Thông tin thực sự cố định theo kết nối có thể đặt trong setup hoặc connection context. Thông tin thay đổi theo request nên nằm trong request metadata. Thông tin thay đổi theo từng item nên nằm trong payload metadata. Cách này giúp nhiều request chạy đồng thời trên một kết nối mà không vô tình dùng chung ngữ cảnh của nhau.
+A practical rule is to place information in the narrowest scope that satisfies the requirement. Information truly fixed for the connection can go in setup or connection context. Information that varies per request should go in request metadata. Information that varies per item should go in payload metadata. This lets multiple requests run concurrently on one connection without accidentally sharing each other's context.
 
-## 7. Composite Metadata và MIME type
+## 7. Composite Metadata and MIME Types
 
-Một payload có một metadata section. Khi cần gửi nhiều loại metadata khác nhau, RSocket dùng Composite Metadata. Mỗi entry trong composite metadata chứa định danh MIME type (well-known ID hoặc MIME type đầy đủ) và nội dung metadata tương ứng.
+A payload has one metadata section. When needing to send multiple different metadata types, RSocket uses Composite Metadata. Each entry in composite metadata contains a MIME type identifier (a well-known ID or full MIME type) and the corresponding metadata content.
 
-Ví dụ một metadata section có thể chứa:
+For example, a metadata section might contain:
 
-| Entry | MIME type minh họa | Nội dung |
+| Entry | Illustrative MIME Type | Content |
 |---|---|---|
 | Routing | `message/x.rsocket.routing.v0` | Route `orders.find` |
-| Authentication | `message/x.rsocket.authentication.v0` | Thông tin xác thực theo định dạng chuẩn |
+| Authentication | `message/x.rsocket.authentication.v0` | Authentication credentials in standard format |
 | Tenant | `message/vnd.example.tenant.v1` | Tenant ID |
-| Tracing | `message/vnd.example.trace.v1` | Trace ID và span context |
+| Tracing | `message/vnd.example.trace.v1` | Trace ID and span context |
 
-Composite Metadata không có nghĩa mọi metadata đều được tự động giải mã. Bên nhận cần nhận diện MIME type, chọn decoder phù hợp và quyết định entry nào được sử dụng. Một số metadata chuẩn có well-known MIME ID; metadata tùy chỉnh thường dùng MIME type đầy đủ do ứng dụng quản lý.
+Composite Metadata does not mean all metadata is decoded automatically. The receiver must recognize MIME types, choose matching decoders, and decide which entries are used. Some standard metadata types have well-known MIME IDs; custom metadata typically uses full application-managed MIME types.
 
-Trong Spring, `RSocketStrategies` tập hợp encoder, decoder, metadata extractor và các thành phần chuyển đổi. Khi thêm metadata tùy chỉnh, cần đăng ký codec/extractor phù hợp. Cần bảo đảm MIME type trong `setupMetadata` và metadata của request phù hợp với metadata MIME type được thương lượng trong phiên. Với Composite Metadata, các entry bên trong mới chỉ ra MIME type cụ thể cho từng loại metadata.
+In Spring, `RSocketStrategies` groups encoders, decoders, metadata extractors, and converters. When adding custom metadata, register matching codecs/extractors. Ensure MIME types in `setupMetadata` and request metadata match the metadata MIME type negotiated for the session. With Composite Metadata, the inner entries specify the exact MIME type for each metadata category.
 
-Không nên tự ghép chuỗi metadata bằng dấu phân cách tùy ý rồi giả định peer sẽ hiểu. Hãy dùng định dạng Composite Metadata của RSocket hoặc một metadata MIME type đơn đã thống nhất và được mã hóa đúng chuẩn.
+Do not manually join metadata strings with arbitrary delimiters and expect the peer to understand. Use RSocket's Composite Metadata format or an agreed single metadata MIME type properly encoded to standard.
 
-## 8. Chọn phạm vi metadata theo tình huống
+## 8. Choosing Metadata Scope by Scenario
 
-### Danh tính client và thông tin phiên
+### Client Identity and Session Info
 
-Client có thể gửi thông tin nhận diện ứng dụng và thông tin xác thực ban đầu trong setup. Server xác thực, tạo principal hoặc session context cho kết nối. Nếu danh tính hoặc trạng thái phiên thay đổi, ứng dụng có thể cập nhật connection context bằng cơ chế metadata push và quy tắc xác thực lại phù hợp.
+The client can send application identity and initial authentication credentials in setup. The server authenticates and creates a principal or session context for the connection. If identity or session state changes, the application can update connection context using the metadata push mechanism and appropriate re-authentication rules.
 
-### Tenant và phân quyền
+### Tenant and Authorization
 
-Nếu mỗi kết nối chỉ phục vụ một tenant đã được xác thực và không thể chuyển tenant, server có thể lưu tenant trong session context. Nếu cùng một kết nối có thể gửi request cho nhiều tenant hoặc nhiều principal, tenant phải được gửi và kiểm tra ở cấp request. Server tuyệt đối không được tin tenant ID do client gửi chỉ vì metadata có trường đó; phải đối chiếu với danh tính và quyền đã xác thực.
+If each connection serves only a single authenticated tenant and cannot switch tenants, the server may store the tenant in session context. If the same connection can send requests for multiple tenants or multiple principals, tenant must be sent and verified at the request level. The server must never trust a client-sent tenant ID merely because metadata includes that field; it must cross-check against the authenticated identity and permissions.
 
 ### Routing
 
-Route thường được gửi trong metadata của request để chọn handler. Trong Spring, `.route("orders.find")` tạo routing metadata theo cơ chế của framework. Route không nên được xem là quyền truy cập: client biết route không đồng nghĩa client được phép gọi route đó.
+Routes are typically sent in request metadata to select a handler. In Spring, `.route("orders.find")` creates routing metadata via the framework's mechanism. A route must never be treated as access permission: knowing a route does not mean the client is allowed to invoke that route.
 
-### Tracing và correlation
+### Tracing and Correlation
 
-Trace ID thường khác nhau giữa các request, kể cả khi chúng dùng chung một kết nối. Vì vậy, request metadata là vị trí phù hợp để truyền trace context. Với stream dài hạn, có thể giữ trace context ở cấp stream hoặc cập nhật metadata cho từng message nếu mỗi item thuộc một trace riêng. Tránh đặt một trace ID cố định trong connection setup rồi dùng nó cho mọi request về sau.
+Trace IDs usually differ between requests, even when sharing a single connection. Therefore, request metadata is the appropriate place to propagate trace context. For long-lived streams, trace context can be kept at the stream level or updated per message if each item belongs to a separate trace. Avoid setting a fixed trace ID during connection setup and reusing it for all future requests.
 
-### Locale và tùy chọn biểu diễn
+### Locale and Display Preferences
 
-Nếu locale là thuộc tính cố định của client trong cả phiên, setup metadata có thể phù hợp. Nếu người dùng có thể thay đổi locale hoặc một request cần định dạng khác, hãy gửi locale ở cấp request. Server cần có giá trị mặc định rõ ràng khi metadata không tồn tại.
+If locale is a fixed property of the client for the entire session, setup metadata may be appropriate. If the user can change locale or a specific request requires a different format, send locale at the request level. The server needs an explicit default when metadata is absent.
 
-## 9. Bảo mật và tính nhất quán của ngữ cảnh
+## 9. Security and Context Consistency
 
-Metadata là dữ liệu do peer gửi qua mạng. Nó không tự được tin cậy, không tự mã hóa và không tự bảo đảm tính toàn vẹn ở tầng ứng dụng. Một số nguyên tắc cần tuân thủ:
+Metadata is data sent by a peer over the network. It is not inherently trusted, not inherently encrypted, and does not inherently guarantee integrity at the application layer. Principles to follow:
 
-- **Xác thực nguồn gửi:** kiểm tra credential theo cơ chế xác thực đã chọn; không xem tenant ID, role hoặc user ID trong metadata là bằng chứng xác thực.
-- **Ủy quyền theo request:** kiểm tra quyền tại handler hoặc service cho từng thao tác. Xác thực lúc setup không có nghĩa mọi request trong tương lai luôn được phép.
-- **Dùng TLS:** sử dụng TCP+TLS hoặc WebSocket Secure khi cần bảo vệ metadata và data trên đường truyền. Metadata có thể chứa thông tin nhạy cảm nên không gửi qua kênh không được bảo vệ.
-- **Không ghi bí mật vào log:** che access token, password, session key và dữ liệu định danh nhạy cảm trong log hoặc packet capture.
-- **Giới hạn kích thước:** giới hạn metadata section, số entry và độ dài trường để tránh tiêu thụ bộ nhớ hoặc CPU quá mức.
-- **Kiểm tra MIME type:** chỉ giải mã các MIME type được hỗ trợ; từ chối dữ liệu sai định dạng hoặc không hợp lệ theo chính sách rõ ràng.
-- **Cô lập tenant:** không dùng một biến context dùng chung có thể bị ghi đè giữa các stream đồng thời. Context phải gắn đúng connection, stream hoặc message.
+- **Authenticate the sender:** validate credentials using the chosen authentication mechanism; do not treat tenant ID, role, or user ID in metadata as proof of authentication.
+- **Authorize per request:** check permissions in the handler or service for each operation. Setup authentication does not mean every future request is permanently authorized.
+- **Use TLS:** use TCP+TLS or WebSocket Secure when metadata and data require protection in transit. Metadata can carry sensitive info, so never send it over unprotected channels.
+- **Do not log secrets:** mask access tokens, passwords, session keys, and sensitive identifiers in logs or packet captures.
+- **Enforce size limits:** bound metadata section size, entry count, and field lengths to prevent excessive memory or CPU usage.
+- **Validate MIME types:** only decode supported MIME types; reject malformed or invalid data according to explicit policy.
+- **Isolate tenants:** do not use a shared context variable that can be overwritten across concurrent streams. Context must be bound properly to the connection, stream, or message.
 
-Nếu dùng `METADATA_PUSH` để cập nhật credential, cần xác định rõ thời điểm credential mới có hiệu lực, cách xử lý request đang chạy và hành vi khi cập nhật thất bại. Không được để metadata cũ tiếp tục cấp quyền sau khi credential đã bị thu hồi. Với dữ liệu có thể thay đổi quyền truy cập, server cần kiểm tra trạng thái hiện tại theo chính sách bảo mật.
+When using `METADATA_PUSH` to update credentials, define precisely when new credentials take effect, how in-flight requests are handled, and what happens if the update fails. Never allow stale metadata to continue granting permissions after credentials have been revoked. For data whose access rights may change, the server must check current state according to security policy.
 
-## 10. Lỗi thường gặp khi thiết kế metadata
+## 10. Common Mistakes in Metadata Design
 
-1. **Đưa mọi thứ vào setup:** thông tin tenant hoặc trace thay đổi theo request sẽ bị dùng chung sai giữa các stream.
-2. **Lặp connection metadata trên mọi request:** tăng kích thước frame và tạo nhiều nguồn dữ liệu có thể mâu thuẫn.
-3. **Giả định metadata push tự cập nhật request:** frame push chỉ truyền metadata ở cấp kết nối; ứng dụng phải xử lý và cập nhật context phía nhận.
-4. **Không thống nhất MIME type:** peer nhận không biết decoder nào cần dùng hoặc giải mã sai dữ liệu.
-5. **Dùng metadata thay cho data:** làm cấu trúc thông điệp khó hiểu và khó kiểm soát kích thước.
-6. **Tin giá trị tenant/role do client gửi:** có thể tạo lỗ hổng truy cập chéo tenant hoặc leo thang quyền.
-7. **Dùng trace ID cấp kết nối cho mọi request:** làm sai liên kết trace khi nhiều request đồng thời.
-8. **Bỏ qua metadata trong payload tiếp theo:** ứng dụng streaming có thể mất timestamp, sequence hoặc ngữ cảnh riêng của từng item.
+1. **Putting everything in setup:** per-request varying tenant or trace info gets improperly shared across streams.
+2. **Repeating connection metadata on every request:** inflates frame size and creates multiple potentially conflicting sources of truth.
+3. **Assuming metadata push automatically updates requests:** push frames only transmit connection-level metadata; the application must process and update receiver-side context.
+4. **Mismatched MIME types:** the receiving peer does not know which decoder to use or decodes data incorrectly.
+5. **Using metadata instead of data:** makes message structure hard to read and size hard to control.
+6. **Trusting client-sent tenant/role values:** risks cross-tenant access vulnerabilities or privilege escalation.
+7. **Using a connection-level trace ID for all requests:** corrupts trace correlation across concurrent requests.
+8. **Ignoring metadata on subsequent stream payloads:** streaming applications may lose per-item timestamps, sequence numbers, or individual item context.
 
-## 11. Kiểm thử và quan sát
+## 11. Testing and Observability
 
-Nên kiểm thử metadata theo đúng phạm vi của nó:
+Test metadata within its exact intended scope:
 
-- **Setup metadata:** server nhận đúng thông tin khởi tạo; từ chối setup khi credential hoặc định dạng không hợp lệ.
-- **Metadata push:** context kết nối được cập nhật sau push; request tiếp theo sử dụng giá trị mới theo chính sách; thao tác push không tạo response stream.
-- **Request metadata:** hai request đồng thời trên cùng kết nối vẫn nhận đúng tenant, trace và route riêng.
-- **Payload metadata:** từng item của stream giữ đúng timestamp, sequence hoặc context của nó.
-- **Composite Metadata:** nhiều MIME type được giải mã đúng; entry tùy chỉnh không hợp lệ được xử lý có kiểm soát.
-- **Security:** metadata giả mạo không thể vượt qua xác thực/ủy quyền; tenant của request này không ảnh hưởng request khác.
-- **Kích thước:** metadata quá lớn hoặc có quá nhiều entry bị giới hạn theo chính sách.
+- **Setup metadata:** server receives proper initialization info; rejects setup on invalid credentials or format.
+- **Metadata push:** connection context updates after push; subsequent requests use the new value per policy; push creates no response stream.
+- **Request metadata:** two concurrent requests on the same connection still receive their own distinct tenant, trace, and route.
+- **Payload metadata:** each stream item preserves its own timestamp, sequence, or context.
+- **Composite Metadata:** multiple MIME types decode properly; invalid custom entries are handled cleanly.
+- **Security:** forged metadata cannot bypass authentication/authorization; one request's tenant never leaks into another request.
+- **Size:** oversized metadata or too many entries are bounded per policy.
 
-Trong kiểm thử reactive, `StepVerifier` có thể xác minh dữ liệu và vòng đời `Mono`/`Flux`; kiểm thử tích hợp RSocket cần xác minh metadata thực sự được chuyển qua frame và được trích xuất ở server. Nên ghi metric về số metadata decode lỗi, MIME type không hỗ trợ, setup bị từ chối, metadata push thất bại và request bị từ chối do thiếu quyền. Khi log, chỉ ghi các trường an toàn như tên MIME type, route đã chuẩn hóa hoặc trace ID đã được phép; tránh ghi toàn bộ metadata thô.
+In reactive tests, `StepVerifier` can verify data and `Mono`/`Flux` lifecycles; RSocket integration tests must confirm metadata actually travels across frames and is extracted on the server. Record metrics on metadata decode errors, unsupported MIME types, rejected setups, failed metadata pushes, and permission-denied requests. When logging, record only safe fields such as MIME type name, normalized route, or approved trace ID; avoid logging raw metadata.
 
-## 12. Quy tắc thiết kế
+## 12. Design Rules
 
-1. Đặt metadata vào phạm vi nhỏ nhất phù hợp: kết nối, request/stream hoặc từng payload.
-2. Dùng `SETUP` cho thông tin khởi tạo và `METADATA_PUSH` cho cập nhật context cấp kết nối.
-3. Dùng request metadata cho route, tenant, trace và quyền riêng của từng tương tác.
-4. Dùng payload metadata cho thông tin gắn với từng phần tử của stream.
-5. Dùng Composite Metadata khi một payload cần nhiều loại metadata; khai báo MIME type rõ ràng và cấu hình codec ở hai phía.
-6. Xác thực và ủy quyền ở server; không tin metadata chỉ vì nó đến từ một kết nối đã thiết lập.
-7. Bảo vệ transport bằng TLS khi metadata hoặc data có thể nhạy cảm.
-8. Kiểm thử nhiều request đồng thời trên cùng kết nối để phát hiện rò rỉ context giữa các stream.
+1. Place metadata in the narrowest appropriate scope: connection, request/stream, or individual payload.
+2. Use `SETUP` for initialization info and `METADATA_PUSH` for connection-level context updates.
+3. Use request metadata for route, tenant, trace, and permissions specific to an interaction.
+4. Use payload metadata for information tied to individual stream elements.
+5. Use Composite Metadata when a payload requires multiple metadata types; declare MIME types clearly and configure codecs on both sides.
+6. Authenticate and authorize on the server; never trust metadata merely because it arrives on an established connection.
+7. Protect transport with TLS whenever metadata or data may be sensitive.
+8. Test multiple concurrent requests on the same connection to catch context leakage across streams.
 
-RSocket tách metadata khỏi data và cho phép metadata tồn tại ở nhiều phạm vi. `SETUP` cung cấp ngữ cảnh ban đầu, `METADATA_PUSH` cập nhật ngữ cảnh kết nối, request metadata mô tả một tương tác, còn payload metadata mô tả từng thông điệp trong stream. Khi chọn đúng phạm vi và xác thực dữ liệu ở phía server, ứng dụng có thể tận dụng một kết nối cho nhiều request realtime mà vẫn giữ được routing, bảo mật và tracing chính xác.
+RSocket separates metadata from data and allows metadata to exist across multiple scopes. `SETUP` provides initial context, `METADATA_PUSH` updates connection context, request metadata describes an interaction, and payload metadata describes individual messages in a stream. By picking the right scope and validating data on the server, an application can multiplex many realtime requests over one connection while preserving accurate routing, security, and tracing.

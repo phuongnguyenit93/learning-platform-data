@@ -1,14 +1,14 @@
-# Chế độ readOnly và sao chép giá trị trong cache cho phép thay đổi
+# readOnly Mode and Value Copying in Mutable Caches
 
-Khi bật cache cấp hai cho mapper MyBatis, một câu hỏi quan trọng là: các bên đọc có nhận cùng một đối tượng Java hay mỗi bên nhận một bản sao? Thuộc tính `readOnly` của `<cache>` quyết định chính sách này đối với cơ chế cache mặc định.
+When enabling the second-level cache for a MyBatis mapper, an important question arises: do readers receive the exact same Java object, or does each receive a copy? The `readOnly` attribute of `<cache>` determines this policy for the default cache mechanism.
 
-`readOnly="true"` yêu cầu ứng dụng coi kết quả là dữ liệu chỉ đọc và cho phép cache chia sẻ đối tượng. `readOnly="false"`, cũng là giá trị mặc định, dùng cơ chế sao chép bằng Java serialization để hạn chế việc một bên sửa đối tượng đã lấy từ cache rồi làm thay đổi dữ liệu mà bên khác nhận được.
+`readOnly="true"` requires the application to treat results as read-only data and allows the cache to share objects. `readOnly="false"`, which is also the default value, uses copying via Java serialization to prevent one consumer from mutating an object fetched from cache and thereby altering the data received by another consumer.
 
-Tên gọi dễ gây hiểu nhầm: `readOnly=true` không làm đối tượng Java tự trở nên bất biến; `readOnly=false` cũng không làm MyBatis tự ghi những thay đổi trên đối tượng xuống cơ sở dữ liệu. Bài học tập trung vào quyền sở hữu đối tượng, thời điểm sao chép và cách lựa chọn cấu hình phù hợp.
+The naming can be misleading: `readOnly=true` does not automatically make Java objects immutable; nor does `readOnly=false` make MyBatis automatically persist object mutations to the database. This lesson focuses on object ownership, copy timing, and how to choose the appropriate configuration.
 
-## 1. Phạm vi của `readOnly`
+## 1. Scope of `readOnly`
 
-Cấu hình XML:
+XML configuration:
 
 ```xml
 <mapper namespace="com.example.persistence.ProductMapper">
@@ -22,63 +22,63 @@ Cấu hình XML:
 </mapper>
 ```
 
-Thuộc tính này thuộc **cache cấp hai** của mapper namespace. Nó không điều khiển:
+This attribute belongs to the mapper namespace's **second-level cache**. It does not control:
 
-- Local cache của một `SqlSession`.
-- Chế độ read-only của JDBC connection.
-- Quyền ghi của tài khoản cơ sở dữ liệu.
-- `@Transactional(readOnly = true)` của Spring.
-- Khả năng gọi setter trên đối tượng Java.
+- The local cache of a `SqlSession`.
+- Read-only mode of the JDBC connection.
+- Write privileges of the database user account.
+- Spring's `@Transactional(readOnly = true)`.
+- Whether setters can be invoked on Java objects.
 
-Nếu namespace không có cache cấp hai, việc bàn đến chế độ sao chép của cache namespace chưa tạo ra thay đổi cho các truy vấn của nó. Các statement cũng phải được phép dùng cache và đáp ứng điều kiện sử dụng tương ứng.
+If the namespace has no second-level cache, discussing the namespace cache's copying mode changes nothing for its queries. Statements must also be allowed to use the cache and meet the corresponding usage conditions.
 
-Các giải thích dưới đây giả định triển khai cache chuẩn do MyBatis lắp ghép. Với `type` cache tùy chỉnh hoặc hệ thống cache ngoài, cần kiểm tra cơ chế lưu trữ và decorator thực tế; không mặc nhiên coi mọi triển khai đều có cùng chính sách serialization.
+The explanations below assume the standard cache assembled by MyBatis. With a custom cache `type` or external caching system, inspect the actual storage mechanism and decorators; do not assume every implementation follows the same serialization policy.
 
-## 2. Hai chế độ có ý nghĩa gì?
+## 2. What Do the Two Modes Mean?
 
-| Cấu hình XML | Hành vi với cache chuẩn | Hệ quả cho ứng dụng |
+| XML Configuration | Behavior with Standard Cache | Consequence for Application |
 |---|---|---|
-| `readOnly="true"` | Không dùng lớp sao chép bằng serialization cho giá trị cache | Có thể chia sẻ cùng object graph giữa các bên đọc; ứng dụng phải giữ dữ liệu chỉ đọc |
-| `readOnly="false"` | Dùng cơ chế read/write cache với serialization | Giá trị đọc từ cache được tái tạo từ dữ liệu đã tuần tự hóa; object graph cần tuần tự hóa được |
+| `readOnly="true"` | Does not use a serialization-copying wrapper for cached values | Can share the same object graph across readers; application must keep data read-only |
+| `readOnly="false"` | Uses a read/write cache mechanism with serialization | Values read from cache are reconstructed from serialized data; the object graph must be serializable |
 
-Trong tài liệu và mã MyBatis, có thể gặp tên **read/write cache** cho chế độ `readOnly=false`. Tên này nói về khả năng bên gọi thay đổi bản sao của giá trị cache mà không trực tiếp sửa bản được lưu chung. Nó không biến cache thành kho lưu thay đổi nghiệp vụ.
+In MyBatis documentation and code, you may encounter the name **read/write cache** for `readOnly=false`. This name refers to the caller's ability to mutate its copy of a cached value without directly altering the shared stored copy. It does not turn the cache into a store for business mutations.
 
-Với chế độ mặc định:
+With the default configuration:
 
 ```xml
 <cache/>
 ```
 
-có thể hiểu phần chính sách sao chép tương đương:
+the copying policy can be understood as equivalent to:
 
 ```xml
 <cache readOnly="false"/>
 ```
 
-## 3. `readOnly=true`: chia sẻ nhanh nhưng cần dữ liệu bất biến
+## 3. `readOnly=true`: Fast Sharing, Yet Requires Immutable Data
 
-Ví dụ một cache lưu kết quả đọc sản phẩm:
+Example cache storing product read results:
 
 ```xml
 <cache readOnly="true"/>
 ```
 
-Khi nhiều session đọc trúng cùng mục cache cấp hai, kết quả có thể tham chiếu đến cùng các đối tượng Java được giữ trong cache. Cache không cần tuần tự hóa rồi dựng lại một bản riêng cho từng lần đọc.
+When multiple sessions hit the same second-level cache entry, results can reference the exact same Java objects held in the cache. The cache does not need to serialize and reconstruct a separate copy for each read.
 
 ```mermaid
 flowchart LR
-    Cache[Một object graph trong cache] --> A[Session A đọc]
-    Cache --> B[Session B đọc]
-    Cache --> C[Session C đọc]
-    B --> M[Sửa một đối tượng dùng chung]
+    Cache[One object graph in cache] --> A[Session A reads]
+    Cache --> B[Session B reads]
+    Cache --> C[Session C reads]
+    B --> M[Mutates a shared object]
     M --> Cache
 ```
 
-Nếu kết quả thật sự bất biến, chia sẻ tham chiếu là một lựa chọn hợp lý. Nếu kết quả có setter hoặc chứa collection có thể thay đổi, nó có thể tạo lỗi lây nhiễm giữa các request.
+If results are truly immutable, sharing references is a sensible choice. If results have setters or contain mutable collections, it can cause cross-request data corruption bugs.
 
-### 3.1. Ví dụ dữ liệu bị sửa trong bộ nhớ cache
+### 3.1. Example of Data Being Mutated in Cache Memory
 
-Giả sử cache đã được làm nóng bằng một lần đọc và hoàn tất session/giao dịch phù hợp:
+Suppose the cache has been warmed with a read and appropriate session/transaction completion:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -89,7 +89,7 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Session B đọc từ cache rồi sửa đối tượng để hiển thị:
+Session B reads from cache and mutates the object for display:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -97,14 +97,14 @@ try (org.apache.ibatis.session.SqlSession session =
     ProductMapper mapper = session.getMapper(ProductMapper.class);
 
     Product product = mapper.findById(10L);
-    product.setName("Tên tạm cho màn hình B");
+    product.setName("Temporary name for screen B");
 
-    // Không chạy UPDATE.
+    // Does not run UPDATE.
     session.commit();
 }
 ```
 
-Session C sau đó có thể nhận tên đã sửa trong bộ nhớ:
+Session C afterwards may receive the name modified in memory:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -115,68 +115,68 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Điều này có thể xảy ra dù tên trong cơ sở dữ liệu không thay đổi. Các session dùng chung một tham chiếu từ cache cấp hai đã bị application code sửa.
+This can happen even though the name in the database never changed. The sessions shared a reference from the second-level cache that was mutated by application code.
 
-Commit ở ví dụ không làm MyBatis tự phát hiện setter rồi sinh SQL. Nó chỉ biểu diễn vòng đời giao dịch/session rõ ràng; nguyên nhân thay đổi cache là đối tượng dùng chung đã bị sửa trực tiếp.
+Calling commit in the example does not make MyBatis detect setters and generate SQL. It merely represents an explicit transaction/session lifecycle; the cause of the cache change is that the shared object was mutated directly.
 
-### 3.2. Đóng session không thu hồi đối tượng đã trả về
+### 3.2. Closing the Session Does Not Reclaim Returned Objects
 
-Nếu application code còn giữ một tham chiếu đến đối tượng được chia sẻ, đóng session không làm tham chiếu đó mất hiệu lực. Một lớp giao diện, tác vụ nền hoặc đoạn mã gọi sau này vẫn có thể sửa đối tượng và làm thay đổi giá trị cache khi đối tượng đó còn được cache giữ.
+If application code still holds a reference to the shared object, closing the session does not invalidate that reference. A UI layer, background task, or later code path can still mutate the object and alter the cached value as long as that object remains in the cache.
 
-Vì vậy, chỉ quy ước “không sửa trong DAO” chưa đủ. Toàn bộ đường đi của kết quả cần tuân thủ hợp đồng chỉ đọc, hoặc lớp trả dữ liệu phải tạo bản sao trước khi giao cho bên được phép thay đổi.
+Therefore, merely agreeing “do not mutate inside the DAO” is insufficient. The entire path of the result must honor the read-only contract, or the returning layer must create a copy before handing it to code allowed to mutate it.
 
-## 4. `readOnly=false`: sao chép qua Java serialization
+## 4. `readOnly=false`: Copying via Java Serialization
 
-Với cache chuẩn:
+With the standard cache:
 
 ```xml
 <cache readOnly="false"/>
 ```
 
-MyBatis dùng decorator sao chép, thường được biết đến qua `SerializedCache`. Cách hoạt động chính:
+MyBatis uses a copying decorator, commonly known via `SerializedCache`. Primary operation:
 
-1. Khi công bố một giá trị vào cache, giá trị được tuần tự hóa thành dữ liệu nhị phân.
-2. Cache phía dưới giữ biểu diễn tuần tự hóa đó.
-3. Khi đọc trúng cache, MyBatis giải tuần tự hóa để tạo object graph trả về.
+1. When publishing a value to the cache, the value is serialized into binary data.
+2. The underlying cache holds that serialized representation.
+3. On a cache hit, MyBatis deserializes it to construct a returned object graph.
 
 ```mermaid
 flowchart LR
-    Q[Kết quả Java cần cache] --> S[Serialization]
-    S --> Bytes[Dữ liệu nhị phân trong cache]
-    Bytes --> D1[Deserialization cho lần đọc A]
-    Bytes --> D2[Deserialization cho lần đọc B]
+    Q[Java result to cache] --> S[Serialization]
+    S --> Bytes[Binary data in cache]
+    Bytes --> D1[Deserialization for read A]
+    Bytes --> D2[Deserialization for read B]
     D1 --> A[Object graph A]
     D2 --> B[Object graph B]
 ```
 
-Nếu bên A sửa một thuộc tính trên đối tượng được dựng lại từ cache, biểu diễn nhị phân mà cache đang giữ không tự đổi theo setter đó. Bên B có thể nhận một object graph khác, tái tạo từ giá trị đã lưu.
+If consumer A mutates a property on the object reconstructed from cache, the binary representation held by the cache does not change along with that setter. Consumer B can receive a different object graph, reconstructed from the stored value.
 
-### 4.1. Ví dụ sửa bản sao không làm đổi giá trị cache chung
+### 4.1. Example Where Modifying a Copy Does Not Alter Shared Cache Value
 
-Sau khi làm nóng cache với tên `Bàn phím`:
+After warming the cache with the name `Bàn phím`:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
          sqlSessionFactory.openSession(false)) {
     Product product = session.getMapper(ProductMapper.class).findById(10L);
-    product.setName("Tên tạm chỉ dùng ở B");
+    product.setName("Temporary name used only in B");
     session.commit();
 }
 ```
 
-Một session mới đọc trúng cùng mục cache thường vẫn nhận tên `Bàn phím`, vì lần sửa trên đối tượng đã giải tuần tự hóa không sửa mảng byte được lưu trong cache.
+A new session hitting the same cache entry will typically still receive the name `Bàn phím`, because modifying the deserialized object does not alter the byte array stored in cache.
 
-Đây là sự cô lập đối tượng ở tầng cache, không phải cơ chế rollback tự động cho mọi biến Java và cũng không phải một lần cập nhật dữ liệu nghiệp vụ.
+This is object isolation at the cache layer, not an automatic rollback mechanism for all Java variables and not a business data update.
 
-### 4.2. Không phải gọi `clone()` trên entity
+### 4.2. Does Not Call `clone()` on Entities
 
-Cơ chế mặc định không yêu cầu lớp domain triển khai `Cloneable`, không dựa vào một phương thức `clone()` do ứng dụng viết và không chỉ sao chép vài trường trực tiếp.
+The default mechanism does not require domain classes to implement `Cloneable`, does not rely on an application-written `clone()` method, and does not just copy a few fields directly.
 
-Java serialization đi qua các đối tượng có thể tuần tự hóa trong object graph. Hành vi chính xác còn chịu ảnh hưởng bởi `transient`, các phương thức serialization tùy chỉnh và những quy tắc của Java serialization. Vì vậy, nên hiểu nó là bản sao theo hợp đồng serialization, không phải lời hứa sao chép mọi trạng thái runtime của một đối tượng bất kỳ.
+Java serialization traverses serializable objects in the object graph. Exact behavior is also governed by `transient`, custom serialization methods, and Java serialization rules. Therefore, understand it as a copy under the serialization contract, not a promise to copy arbitrary runtime state of any object.
 
-## 5. `Serializable` phải đúng cho cả object graph
+## 5. `Serializable` Must Hold for the Entire Object Graph
 
-Ví dụ đối tượng kết quả:
+Result object example:
 
 ```java
 package com.example.domain;
@@ -200,38 +200,38 @@ public class Product implements Serializable {
 }
 ```
 
-`Long`, `String` và `BigDecimal` đáp ứng việc tuần tự hóa thông thường, nên ví dụ phù hợp với cache read/write mặc định.
+`Long`, `String`, and `BigDecimal` support standard serialization, so the example fits the default read/write cache.
 
-Nhưng chỉ thêm `implements Serializable` ở lớp gốc chưa chắc đủ:
+Yet simply adding `implements Serializable` to the root class may not be enough:
 
 ```java
 public class ProductDetail implements java.io.Serializable {
     private static final long serialVersionUID = 1L;
 
     private Category category;
-    // Nếu Category không tuần tự hóa được, object graph vẫn có thể lỗi.
+    // If Category is not serializable, the object graph can still fail.
 }
 ```
 
-Các đối tượng con mà serialization đi tới cũng phải có cơ chế tuần tự hóa thích hợp. Cần xem xét:
+Child objects reached by serialization must also support serialization properly. Inspect:
 
-- Entity hoặc DTO lồng nhau.
-- Các phần tử bên trong `List`, `Set`, `Map`.
-- Lớp collection cụ thể được giữ trong đối tượng.
-- Proxy, lazy loader hoặc trường phụ trợ được framework thêm vào.
-- Trường tham chiếu đến tài nguyên như connection, stream hoặc service.
+- Nested entities or DTOs.
+- Elements inside `List`, `Set`, `Map`.
+- Concrete collection classes held inside the object.
+- Proxies, lazy loaders, or auxiliary fields added by frameworks.
+- Fields referencing resources such as connections, streams, or services.
 
-Không nên đưa tài nguyên runtime vào DTO được cache. Một DTO dữ liệu độc lập, có phạm vi rõ ràng, thường dễ kiểm soát hơn một object graph lớn gắn với hạ tầng.
+Do not place runtime resources into cached DTOs. An independent, clearly scoped data DTO is usually much easier to control than a large graph tied to infrastructure.
 
-### 5.1. `transient` không phải cách sửa mọi lỗi serialization
+### 5.1. `transient` Is Not the Fix for Every Serialization Error
 
-Có thể đánh dấu một trường là `transient` để không lưu nó theo cơ chế mặc định. Sau deserialization, trường đó thường không còn giá trị như trước nếu không có logic tái tạo riêng.
+You can mark a field `transient` to exclude it from default serialization. After deserialization, that field typically loses its previous value unless custom reconstruction logic exists.
 
-Nếu trường là dữ liệu nghiệp vụ cần trả về, đánh dấu `transient` chỉ để hết exception sẽ làm thay đổi nội dung kết quả lấy từ cache. Cần quyết định dựa trên ý nghĩa của dữ liệu, không chỉ dựa trên việc quá trình serialization có chạy qua hay không.
+If the field holds business data that must be returned, marking it `transient` just to silence exceptions will alter the content retrieved from cache. Decide based on data semantics, not merely whether serialization runs without crashing.
 
-### 5.2. Record vẫn cần hợp đồng serialization khi dùng cơ chế này
+### 5.2. Records Still Need the Serialization Contract When Using This Mechanism
 
-Một record dùng làm DTO không tự động tuần tự hóa được chỉ vì nó là record. Khi cache read/write cần Java serialization, phải khai báo và bảo đảm các thành phần phù hợp:
+A record used as a DTO is not automatically serializable merely because it is a record. When the read/write cache needs Java serialization, declare and ensure compatible components:
 
 ```java
 public record ProductSnapshot(
@@ -242,87 +242,87 @@ public record ProductSnapshot(
 }
 ```
 
-Ví dụ record giả định phiên bản Java hỗ trợ record. Việc chọn record chủ yếu giúp thể hiện dữ liệu bất biến ở mức thuộc tính; nó không thay thế yêu cầu của cache được sử dụng.
+The record example assumes a Java version supporting records. Choosing a record primarily expresses property-level immutability; it does not replace the requirements of the cache being used.
 
-## 6. Thời điểm sao chép: lưu ý kết quả cache miss trước commit
+## 6. Copy Timing: Watch Out for Cache-Miss Results Before Commit
 
-`readOnly=false` không bảo đảm rằng kết quả được chụp thành bản sao ngay tại thời điểm câu SELECT trả về.
+`readOnly=false` does not guarantee that a result is snapshotted into a copy the instant a SELECT statement returns.
 
-MyBatis quản lý cache cấp hai qua cơ chế cache có tính giao dịch. Một kết quả đọc mới có thể được giữ chờ để công bố vào cache khi session/giao dịch hoàn tất. Với cơ chế chuẩn, serialization xảy ra khi giá trị được đưa vào cache bên dưới.
+MyBatis manages the second-level cache via a transactional cache mechanism. A newly read result can be held pending publication into the cache until the session/transaction completes. With the standard mechanism, serialization happens when the value is put into the underlying cache.
 
-Xét một lần cache miss:
+Consider a cache miss:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
          sqlSessionFactory.openSession(false)) {
     ProductMapper mapper = session.getMapper(ProductMapper.class);
 
-    Product product = mapper.findById(10L); // Cache miss, đọc DB.
-    product.setName("Tên đã sửa trước khi công bố cache");
+    Product product = mapper.findById(10L); // Cache miss, reads DB.
+    product.setName("Name modified before cache publication");
 
     session.commit();
 }
 ```
 
-Nếu kết quả đang chờ công bố giữ cùng tham chiếu với đối tượng vừa bị sửa, giá trị được tuần tự hóa ở bước công bố có thể đã chứa tên mới trong bộ nhớ. Lần đọc sau có thể nhận giá trị đó dù chưa từng có UPDATE thay tên trong cơ sở dữ liệu.
+If the pending-publication result holds the same reference as the object just mutated, the value serialized during publication may already contain the new in-memory name. Later reads can receive that value even though no UPDATE ever changed the name in the database.
 
-Như vậy, sự bảo vệ do `readOnly=false` thể hiện rõ với **giá trị đã được lưu vào cache và được đọc lại thành bản sao**. Nó không cho phép application code tùy ý sửa mọi kết quả cache miss trước thời điểm công bố mà không ảnh hưởng nội dung sẽ được cache.
+Thus, the protection provided by `readOnly=false` applies clearly to **values already stored in cache and read back as copies**. It does not allow application code to freely mutate cache-miss results before publication time without affecting what gets cached.
 
-Cách thiết kế an toàn là coi dữ liệu mapper trả về như dữ liệu đọc, rồi tạo một DTO hoặc bản sao riêng trước khi sửa để trình bày, tính toán hoặc chuẩn bị command cập nhật.
+A safe design is treating data returned by mappers as read data, then creating a dedicated DTO or copy before mutating for display, computation, or preparing update commands.
 
-## 7. Local cache không được sao chép chỉ vì `readOnly=false`
+## 7. Local Cache Is Not Copied Merely Because `readOnly=false`
 
-Cấu hình `<cache readOnly="false"/>` không thay đổi chính sách giữ tham chiếu của local cache trong một `SqlSession`.
+Configuring `<cache readOnly="false"/>` does not change the reference-retaining policy of the local cache within a `SqlSession`.
 
-Giả sử truy vấn đi xuống local executor và kết quả được giữ ở đó:
+Suppose a query goes down to the local executor and the result is held there:
 
 ```java
 Product first = mapper.findById(10L);
-first.setName("Tên chỉ sửa trong session");
+first.setName("Name modified only in session");
 Product second = mapper.findById(10L);
 ```
 
-Nếu lần thứ hai lấy từ local cache, `second` có thể quan sát thay đổi trên cùng đối tượng. Không thể suy ra rằng mỗi lần gọi mapper trong cùng session luôn nhận bản sao chỉ vì cache cấp hai dùng read/write.
+If the second call reads from the local cache, `second` can observe changes on the same object. You cannot deduce that every mapper call in the same session always receives an independent copy just because the second-level cache uses read/write mode.
 
-Đường thực thi thực tế còn tùy lần gọi có hit cache cấp hai hay đi xuống local cache. Cách diễn đạt chính xác là: `readOnly` điều khiển cơ chế lưu và lấy của cache cấp hai chuẩn; nó không tạo cam kết “mọi kết quả mapper đều độc lập”.
+The actual execution path depends on whether the call hits the second-level cache or goes down to the local cache. The accurate phrasing is: `readOnly` controls the storage and retrieval mechanism of the standard second-level cache; it does not promise “every mapper result is isolated.”
 
-| Nguồn kết quả | `readOnly=false` của cache cấp hai có bảo đảm sao chép ở đây không? |
+| Result Source | Does Second-Level Cache `readOnly=false` Guarantee Copying Here? |
 |---|---|
-| Cache cấp hai chuẩn đã có dữ liệu | Có cơ chế serialization/deserialization theo cấu hình |
-| Local cache của session | Không áp đặt chính sách sao chép cho local cache |
-| Kết quả mới vừa đọc từ JDBC | Không phải mặc định chụp bản sao ngay trước khi trả về |
-| Cache tùy chỉnh | Phải xem cơ chế thực tế |
+| Standard second-level cache already populated | Has serialization/deserialization mechanism per configuration |
+| Session local cache | Does not impose a copying policy on the local cache |
+| Newly read result straight from JDBC | Does not snapshot a copy by default before returning |
+| Custom cache | Must inspect actual implementation mechanism |
 
-Nếu ứng dụng cần tránh giữ local cache qua nhiều lần gọi độc lập, có thể cân nhắc `localCacheScope=STATEMENT`. Đây là một quyết định khác với `readOnly` và vẫn không biến đối tượng kết quả thành bất biến.
+If the application needs to avoid keeping local cache across independent calls, consider `localCacheScope=STATEMENT`. That is a separate decision from `readOnly` and still does not make result objects immutable.
 
-## 8. Read-only cache và thread safety
+## 8. Read-Only Cache and Thread Safety
 
-Cache chuẩn có thể dùng các wrapper để đồng bộ hoạt động đọc/ghi map nội bộ. Điều đó không làm mọi đối tượng được cache tự trở nên thread-safe.
+The standard cache can use wrappers to synchronize internal map reads/writes. That does not automatically make all cached objects thread-safe.
 
-Với `readOnly=true`, hai luồng có thể cùng giữ một `Product` có setter. Nếu một luồng sửa tên và luồng khác sửa giá, ứng dụng có thể gặp trạng thái không nhất quán, mất cập nhật trong bộ nhớ hoặc quan sát dữ liệu ở thời điểm không mong muốn.
+With `readOnly=true`, two threads can simultaneously hold a `Product` with setters. If one thread modifies the name and another modifies the price, the application can encounter inconsistent state, lost in-memory updates, or observe data at unintended moments.
 
-Khóa bảo vệ thao tác lấy giá trị từ cache thường không được giữ trong suốt quá trình application code sử dụng đối tượng. Vì thế, không thể dựa vào việc cache “có synchronized” để cho phép sửa dữ liệu dùng chung tùy ý.
+The lock protecting cache map retrieval is normally not held throughout the entire time application code uses the object. Therefore, you cannot rely on the cache “being synchronized” to freely mutate shared data.
 
-Với dữ liệu chỉ đọc thật sự, chia sẻ object graph bất biến giúp giảm đáng kể loại vấn đề này. Nhưng tính bất biến phải bao trùm toàn bộ phần trạng thái có thể truy cập, không chỉ các trường trực tiếp của lớp gốc.
+With genuinely read-only data, sharing immutable object graphs greatly reduces this class of bugs. Yet immutability must cover all reachable state, not only direct fields of the root class.
 
-## 9. Bất biến nông và bất biến sâu
+## 9. Shallow Immutability vs. Deep Immutability
 
-Một record chứa collection chưa chắc bất biến sâu:
+A record containing a collection is not necessarily deeply immutable:
 
 ```java
 public record CategoryView(Long id, java.util.List<String> labels) {
 }
 ```
 
-Bên gọi vẫn có thể làm:
+Callers can still do:
 
 ```java
-category.labels().add("Nhãn mới");
+category.labels().add("New label");
 ```
 
-nếu `labels` là list có thể thay đổi. Khi dùng `readOnly=true`, thay đổi đó có thể tác động đến mọi bên đang chia sẻ cùng graph.
+if `labels` is a mutable list. When using `readOnly=true`, that mutation can affect everyone sharing the same graph.
 
-Một phương án chặt chẽ hơn là tạo bản sao không thể thay đổi khi xây dựng DTO:
+A stricter option is creating an unmodifiable copy when constructing the DTO:
 
 ```java
 public record CategoryView(Long id, java.util.List<String> labels) {
@@ -332,43 +332,43 @@ public record CategoryView(Long id, java.util.List<String> labels) {
 }
 ```
 
-Trong ví dụ, phần tử là `String`, vốn bất biến. Nếu list chứa đối tượng con có setter, chỉ `List.copyOf` vẫn chưa tạo bất biến sâu cho các phần tử.
+In this example, elements are `String`, which is inherently immutable. If the list contains mutable child objects with setters, `List.copyOf` alone still does not provide deep immutability for the elements.
 
-Tương tự, `Collections.unmodifiableList` là một view không cho sửa qua chính view đó; nếu một nơi khác còn giữ list nền có thể thay đổi, dữ liệu vẫn có thể biến đổi. Cần kiểm soát quyền sở hữu collection và phần tử khi chọn chia sẻ tham chiếu.
+Similarly, `Collections.unmodifiableList` is a view disallowing mutation through that view itself; if another place still holds a mutable backing list, data can still change. Control ownership of both collections and elements when choosing reference sharing.
 
-MyBatis còn có thể cache cả collection kết quả ở tầng nội bộ. Không chỉ entity, việc sửa danh sách kết quả cũng cần tuân theo hợp đồng sở hữu của đường truy vấn và cache đang dùng.
+MyBatis can also cache entire result collections internally. Not just entities—mutating returned lists must also respect the ownership contract of the active query and cache path.
 
-## 10. Cấu hình annotation dùng tên ngược với XML
+## 10. Annotation Configuration Uses Opposite Naming from XML
 
-Trong XML:
+In XML:
 
 ```xml
 <cache readOnly="true"/>
 ```
 
-Trong annotation, thuộc tính tương ứng của `@CacheNamespace` là **`readWrite`**:
+In annotations, the corresponding attribute of `@CacheNamespace` is **`readWrite`**:
 
 ```java
 @org.apache.ibatis.annotations.CacheNamespace(readWrite = false)
 public interface CategoryMapper {
-    // Các statement đọc danh mục bất biến.
+    // Statements reading immutable categories.
 }
 ```
 
-Bảng đối chiếu:
+Comparison table:
 
-| XML | Annotation | Ý nghĩa |
+| XML | Annotation | Meaning |
 |---|---|---|
-| `readOnly="true"` | `readWrite = false` | Cho phép chia sẻ giá trị, không dùng sao chép read/write mặc định |
-| `readOnly="false"` | `readWrite = true` | Dùng chính sách sao chép read/write mặc định |
+| `readOnly="true"` | `readWrite = false` | Allows value sharing; disables default read/write copying |
+| `readOnly="false"` | `readWrite = true` | Uses default read/write copying policy |
 
-Đây là một khác biệt tên gọi dễ gây đảo ngược cấu hình. Không đặt `readWrite=false` với suy nghĩ rằng nó sẽ tăng mức bảo vệ đối tượng có thể thay đổi; ở cơ chế chuẩn, nó bỏ lớp sao chép đó.
+This naming difference easily causes inverted configuration. Do not set `readWrite=false` thinking it increases protection for mutable objects; in the standard mechanism, it removes that copying layer.
 
-Nếu namespace dùng `cache-ref` hoặc annotation tham chiếu cache của namespace khác, chính sách sao chép thuộc cache thực sự được tham chiếu. Cần xem định nghĩa cache đích thay vì chỉ nhìn file mapper đang thực hiện SELECT.
+If a namespace uses `cache-ref` or an annotation referencing another namespace's cache, the copying policy belongs to the cache actually referenced. Inspect the target cache definition rather than only looking at the mapper file executing the SELECT.
 
-## 11. Không nhầm với Spring `@Transactional(readOnly=true)`
+## 11. Do Not Confuse with Spring `@Transactional(readOnly=true)`
 
-Hai cấu hình sau không thay thế được nhau:
+These two configurations are not interchangeable:
 
 ```xml
 <cache readOnly="true"/>
@@ -381,82 +381,82 @@ public Product getProduct(long id) {
 }
 ```
 
-Annotation của Spring mô tả thuộc tính giao dịch và có thể được transaction manager, driver hoặc cơ sở dữ liệu sử dụng theo cách phù hợp. Nó không tạo immutable DTO, không cấm setter trên kết quả và không cấu hình `SerializedCache`.
+Spring's annotation describes transaction attributes and may be used by the transaction manager, driver, or database as appropriate. It does not create immutable DTOs, forbid setters on results, or configure `SerializedCache`.
 
-Ngược lại, `readOnly=true` trên cache không cấm chạy mapper update và không biến connection thành read-only. DML vẫn có quy tắc giao dịch và vô hiệu hóa cache riêng.
+Conversely, `readOnly=true` on a cache does not forbid running mapper updates and does not turn the connection read-only. DML still has its own transaction and cache invalidation rules.
 
-Trong ứng dụng Spring, không gọi `commit()` hoặc `close()` trên `SqlSessionTemplate` để điều khiển việc sao chép. Hãy để MyBatis-Spring cùng transaction manager quản lý vòng đời session; thiết kế quyền sở hữu đối tượng tại ranh giới service/API.
+In Spring applications, do not call `commit()` or `close()` on `SqlSessionTemplate` to control copying. Let MyBatis-Spring and the transaction manager handle session lifecycle; design object ownership at service/API boundaries.
 
-## 12. Chi phí của sao chép và cách đánh giá
+## 12. Copying Cost and How to Evaluate It
 
-Serialization không miễn phí. Một kết quả cache lớn có thể cần:
+Serialization is not free. A large cached result can require:
 
-- CPU để chuyển object graph thành dữ liệu nhị phân.
-- Bộ nhớ cho biểu diễn đã tuần tự hóa.
-- CPU và cấp phát đối tượng khi giải tuần tự hóa.
-- Garbage collection cho các bản sao ngắn hạn được tạo khi đọc nhiều.
+- CPU to convert the object graph to binary data.
+- Memory for the serialized representation.
+- CPU and object allocations during deserialization.
+- Garbage collection for short-lived copies created under heavy reads.
 
-Chi phí thường tăng theo kích thước và độ phức tạp của graph. Không nên mặc định rằng “cache hit” luôn rẻ hơn một truy vấn rất nhỏ với mọi kiểu kết quả.
+Cost generally scales with graph size and complexity. Do not assume a “cache hit” is always cheaper than a very small query for every result shape.
 
-Mặt khác, bỏ sao chép để đổi sang `readOnly=true` có thể làm phát sinh lỗi chia sẻ trạng thái khó tái hiện. Chỉ đổi cấu hình sau khi xác định được dữ liệu bất biến hoặc có ranh giới sao chép do ứng dụng kiểm soát.
+On the other hand, removing copying to switch to `readOnly=true` can introduce hard-to-reproduce shared-state bugs. Only switch after verifying data immutability or establishing application-controlled copy boundaries.
 
-Những cách cải thiện thường dễ kiểm soát:
+Manageable improvements include:
 
-1. Cache DTO gọn, chỉ chứa dữ liệu mà ca sử dụng cần.
-2. Tránh graph quá sâu và collection không giới hạn.
-3. Chọn những truy vấn thực sự có khả năng tái sử dụng cao.
-4. Đo thời gian cache hit, serialization và lượng cấp phát với dữ liệu gần thực tế.
-5. Xem xét dữ liệu bất biến trước khi chọn chia sẻ tham chiếu.
+1. Caching compact DTOs containing only data needed by the use case.
+2. Avoiding overly deep graphs and unbounded collections.
+3. Selecting queries that genuinely have high reuse likelihood.
+4. Measuring cache hit latency, serialization time, and allocation rates with realistic data.
+5. Reviewing immutability before opting for reference sharing.
 
-Số mục cache không đồng nghĩa trực tiếp với số đối tượng hoặc dung lượng cố định. Một mục có thể là một danh sách gồm nhiều bản ghi và nhiều đối tượng liên quan.
+Entry count does not translate directly into a fixed object count or memory footprint. One entry can be a list containing many records and many related objects.
 
-## 13. Các lựa chọn thiết kế điển hình
+## 13. Typical Design Choices
 
-| Trường hợp | Lựa chọn cần xem xét |
+| Case | Option to Consider |
 |---|---|
-| Danh mục nhỏ, kết quả bất biến sâu, đọc rất nhiều | `readOnly=true` có thể phù hợp sau khi kiểm tra toàn bộ đường sử dụng |
-| DTO có setter, các bên đọc thường tạo biến thể để hiển thị | Giữ `readOnly=false`, đồng thời tạo bản sao trước khi sửa kết quả mới đọc |
-| Kết quả có proxy hoặc trường không tuần tự hóa được | Thiết kế DTO độc lập hoặc không cache cấp hai cho truy vấn này |
-| Graph lớn, chi phí sao chép cao | Thu gọn kết quả, đo tải thực tế, đánh giá lại phạm vi cache |
-| Dữ liệu thay đổi liên tục hoặc có nhiều đường ghi ngoài MyBatis | Đánh giá tính nhất quán và chính sách invalidation trước khi bật cache |
-| Cache tùy chỉnh hoặc cache phân tán | Kiểm tra cơ chế serialization, sao chép và chia sẻ đối tượng của triển khai thực tế |
+| Small catalog, deeply immutable results, very heavy reads | `readOnly=true` can fit after auditing all usage paths |
+| DTO with setters, readers often create variants for display | Keep `readOnly=false`, and copy before mutating newly read results |
+| Results with proxies or non-serializable fields | Design an independent DTO or skip second-level cache for this query |
+| Large graph, high copying overhead | Trim results, measure real load, re-evaluate cache scope |
+| Continuously changing data or many external write paths | Evaluate consistency and invalidation policy before enabling cache |
+| Custom or distributed cache | Inspect the actual implementation's serialization, copying, and object-sharing mechanism |
 
-Không phải mọi truy vấn đều cần cache cấp hai. Khi chi phí quản lý tính nhất quán và sao chép lớn hơn lợi ích, giữ truy vấn không tham gia cache cấp hai có thể là lựa chọn hợp lý.
+Not every query needs second-level caching. When consistency management and copying overhead outweigh the benefit, keeping the query out of the second-level cache can be the sound choice.
 
-## 14. Kiểm thử sự cô lập đối tượng bằng nhiều session
+## 14. Testing Object Isolation Across Multiple Sessions
 
-Muốn kiểm tra `readOnly`, phải phân biệt hit cache cấp hai với hit local cache. Một cấu trúc test có ý nghĩa gồm:
+To test `readOnly`, distinguish second-level cache hits from local cache hits. A meaningful test structure includes:
 
-1. Chuẩn bị bản ghi có tên xác định trong cơ sở dữ liệu.
-2. Xóa hoặc cô lập cache đang kiểm tra.
-3. Session A đọc và commit rõ ràng để làm nóng cache cấp hai.
-4. Đóng A, mở session B và xác nhận truy vấn đọc từ cache cấp hai.
-5. B sửa thuộc tính đối tượng nhưng không gọi mapper DML.
-6. Mở session C để đọc lại.
-7. Truy vấn trực tiếp cơ sở dữ liệu hoặc dùng đường bỏ cache để đối chiếu.
+1. Prepare a record with a known name in the database.
+2. Clear or isolate the cache under test.
+3. Session A reads and commits explicitly to warm the second-level cache.
+4. Close A, open session B, and confirm the query reads from the second-level cache.
+5. B mutates an object property without calling mapper DML.
+6. Open session C to read again.
+7. Query the database directly or via a cache-bypassing path to cross-check.
 
-Kỳ vọng cần phân biệt:
+Expectations to distinguish:
 
-| Chế độ | Kết quả có thể quan sát khi B sửa đối tượng đã lấy từ cache |
+| Mode | Observable Outcome When B Mutates a Cached Object |
 |---|---|
-| `readOnly=true` với đối tượng có thể thay đổi | C có thể thấy thay đổi trong bộ nhớ dùng chung, trong khi DB vẫn giữ giá trị gốc |
-| `readOnly=false` với graph tuần tự hóa đúng | C nhận dữ liệu từ bản lưu trong cache, không tự thấy setter trên bản sao của B |
+| `readOnly=true` with mutable object | C may see the change in shared memory, while DB retains original value |
+| `readOnly=false` with properly serializable graph | C receives data from the cached copy, not automatically seeing B's copy setter |
 
-Cần thêm một test riêng cho trường hợp **cache miss rồi sửa trước commit**. Trường hợp đó giúp xác nhận rằng read/write cache không thay thế việc kiểm soát quyền sở hữu kết quả ngay từ khi mapper trả về.
+Add a separate test for **cache miss then mutate before commit**. That case confirms read/write cache does not replace controlling result ownership right when the mapper returns it.
 
-Các test khác hữu ích:
+Other helpful tests:
 
-- DTO chứa đối tượng con không `Serializable` để phát hiện lỗi graph.
-- Trường `transient` có ý nghĩa nghiệp vụ, để kiểm tra dữ liệu sau khi đọc từ cache.
-- Hai lời gọi trong cùng session để phân biệt local cache.
-- Collection chứa phần tử có thể thay đổi, để kiểm tra tính bất biến sâu.
+- DTO containing a non-`Serializable` child object to catch graph errors.
+- `transient` field with business significance, to verify data after reading from cache.
+- Two calls in the same session to distinguish local cache.
+- Collection containing mutable elements, to verify deep immutability.
 
-Không chỉ dùng `equals()` để kiểm tra việc sao chép: hai bản sao đúng có thể bằng nhau về dữ liệu. Nên quan sát tác động của một thay đổi có kiểm soát, đồng thời xác minh cache hit và trạng thái cơ sở dữ liệu.
+Do not rely solely on `equals()` to verify copying: two valid copies can be equal in data. Observe the effect of a controlled mutation while also verifying cache hits and database state.
 
-Nếu test chạy trong giao dịch Spring tự rollback, cache có thể chưa được công bố ở thời điểm mong đợi. Hãy chủ động tạo ranh giới giao dịch rõ ràng hoặc kiểm tra qua các lời gọi service đã hoàn tất.
+If a test runs inside an auto-rolling-back Spring transaction, the cache may not be published at the expected time. Actively create explicit transaction boundaries or verify through completed service calls.
 
-## 15. Các nguyên tắc áp dụng
+## 15. Practical Principles
 
-Chọn `readOnly` dựa trên quyền thay đổi object graph, không chỉ dựa trên tên gọi hoặc mong muốn giảm độ trễ. Với cache chuẩn, `readOnly=false` cho cơ chế sao chép qua serialization và đòi hỏi graph tuần tự hóa được; `readOnly=true` giảm sao chép bằng cách cho phép chia sẻ giá trị, nên cần dữ liệu được sử dụng như bất biến.
+Choose `readOnly` based on object graph mutability permissions, not just the name or a desire to cut latency. With the standard cache, `readOnly=false` provides serialization-based copying and requires a serializable graph; `readOnly=true` avoids copying by allowing value sharing, so data must be used as immutable.
 
-Ở cả hai chế độ, MyBatis không tự lưu setter xuống cơ sở dữ liệu, local cache vẫn có hành vi riêng và kết quả mới đọc có thể được công bố vào cache sau đó. Một thiết kế dễ kiểm soát sẽ giữ dữ liệu mapper trả về ở vai trò dữ liệu đọc, tạo đối tượng riêng khi cần biến đổi, rồi dùng SQL tường minh cho các thay đổi nghiệp vụ.
+In both modes, MyBatis does not persist setters to the database automatically, the local cache still behaves independently, and newly read results may be published to cache afterward. An easily maintainable design keeps mapper-returned data in a read-only role, constructs separate objects when transformations are needed, and uses explicit SQL for business changes.

@@ -1,171 +1,171 @@
-# Nhận diện tài nguyên từ khái niệm nghiệp vụ
+# Identifying Resources from Business Concepts
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Mô hình tài nguyên** của module **INTEGRATION_API_REST**, bài học này hướng dẫn cách đi từ yêu cầu nghiệp vụ đến một mô hình resource có ý nghĩa đối với người sử dụng API.
+In the **Resource Modeling** chapter of the **INTEGRATION_API_REST** module, this lesson walks through how to move from business requirements to a resource model that is meaningful to API consumers.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-- Tìm được các ứng viên tài nguyên từ những tình huống sử dụng cụ thể.
-- Phân biệt tài nguyên với bảng dữ liệu, thuộc tính, quan hệ và thao tác.
-- Xác định định danh, vòng đời, quyền truy cập và ranh giới của một tài nguyên.
-- Chọn cách biểu diễn dữ liệu mà không làm client phụ thuộc vào cấu trúc lưu trữ.
-- Ánh xạ mô hình ban đầu sang URI và tương tác HTTP ở mức đủ để kiểm chứng thiết kế.
-- Nhận ra phần nghiệp vụ vẫn phải được bảo vệ ở server khi triển khai bằng Java/Spring hoặc công nghệ tương đương.
+- Identify candidate resources from concrete usage scenarios.
+- Distinguish resources from database tables, attributes, relationships, and operations.
+- Define the identity, lifecycle, access permissions, and boundaries of a resource.
+- Choose data representations without coupling clients to storage structures.
+- Map the initial model to URIs and HTTP interactions sufficiently to validate the design.
+- Recognize the business logic that must still be protected on the server when implementing with Java/Spring or equivalent technologies.
 
-Ví dụ xuyên suốt là một hệ thống bán hàng có sản phẩm, giỏ hàng, đơn hàng và thanh toán. Mục tiêu không phải thiết kế toàn bộ hệ thống thương mại điện tử, mà là thực hành cách đưa ra và giải thích quyết định về tài nguyên.
+The running example is a sales system with products, shopping carts, orders, and payments. The goal is not to design a complete e-commerce platform, but to practice making and explaining resource modeling decisions.
 
-## 1. Tài nguyên bắt đầu từ ý nghĩa, không bắt đầu từ đường dẫn
+## 1. Resources Start from Meaning, Not from Paths
 
-Trong REST, **resource** là một khái niệm được nhận diện và có thể được tương tác thông qua representation. Nó có thể là một đối tượng nghiệp vụ, một tập hợp, một kết quả tính toán hoặc một công việc cần theo dõi.
+In REST, a **resource** is an identifiable concept that can be interacted with through representations. It can be a business object, a collection, a computed result, or a job that needs to be tracked.
 
-Ví dụ:
+Examples:
 
-- Một sản phẩm cụ thể.
-- Một đơn hàng cụ thể.
-- Tập đơn hàng mà một người dùng được phép xem.
-- Tình trạng còn hàng của một sản phẩm tại một kho.
-- Một công việc xuất báo cáo đang xử lý.
+- A specific product.
+- A specific order.
+- The collection of orders a user is permitted to view.
+- The stock availability of a product at a warehouse.
+- An in-progress report export job.
 
-Resource không bắt buộc phải là vật thể có thật, cũng không bắt buộc tương ứng với một dòng trong cơ sở dữ liệu.
+A resource does not have to be a physical object, nor does it have to correspond to a single row in a database.
 
-Với một đơn hàng:
+For an order:
 
 ~~~text
-Khái niệm nghiệp vụ: đơn hàng đã được hệ thống ghi nhận
-Định danh công khai: ord_204
-URI minh họa: /orders/ord_204
-Representation: dữ liệu mà API cho phép người gọi xem
-Lưu trữ: có thể gồm nhiều bảng hoặc nhiều cấu trúc nội bộ
+Business concept: an order recorded by the system
+Public identifier: ord_204
+Illustrative URI: /orders/ord_204
+Representation: data the API allows callers to view
+Storage: may span multiple tables or internal structures
 ~~~
 
-Không nên bắt đầu bằng câu hỏi “đặt URL này là gì?”. Hãy làm rõ đối tượng nào tồn tại trong nghiệp vụ, người dùng cần làm gì với nó và những quy tắc nào phải giữ đúng.
+Do not start by asking "what should this URL be?". First clarify what objects exist in the domain, what users need to do with them, and what rules must hold true.
 
-### 2.1. Phân biệt identity, state và representation
+### 2.1. Distinguishing Identity, State, and Representation
 
-| Khái niệm | Câu hỏi | Ví dụ với đơn hàng |
+| Concept | Question | Order example |
 |---|---|---|
-| Identity | Đây là đối tượng nào, có phải đối tượng đã được nói đến trước đó không? | Đơn hàng `ord_204` |
-| State | Hiện tại đối tượng đang có những giá trị và điều kiện nào? | Chờ thanh toán, tổng tiền 250.000 VND |
-| Representation | Người gọi được trao đổi dữ liệu mô tả đối tượng dưới dạng nào? | JSON chứa ID, trạng thái, các dòng hàng và tổng tiền |
+| Identity | Which object is this, and is it the same object referred to earlier? | Order `ord_204` |
+| State | What values and conditions does the object currently hold? | Pending payment, total 250,000 VND |
+| Representation | In what form is the caller allowed to exchange data describing the object? | JSON containing ID, status, line items, and total |
 
-Đơn hàng vẫn là đơn hàng đó khi chuyển từ chờ thanh toán sang đã xác nhận. Không cần cấp một định danh mới chỉ vì trạng thái thay đổi.
+An order remains the same order when transitioning from pending payment to confirmed. There is no need to issue a new identifier simply because its state changes.
 
-Ngược lại, hai đơn hàng có cùng sản phẩm và cùng tổng tiền vẫn có thể là hai đối tượng khác nhau.
+Conversely, two orders with the same products and the same total can still be two distinct objects.
 
-Một resource cũng có thể có nhiều representation: bản tóm tắt cho danh sách, bản chi tiết cho người mua hoặc một biểu diễn theo media type khác. Representation không phải bản sao bắt buộc của mọi dữ liệu lưu ở server.
+A resource can also have multiple representations: a summary for a list, a detailed view for the buyer, or a representation in a different media type. A representation is not a mandatory copy of all data stored on the server.
 
-## 3. Bắt đầu từ tình huống sử dụng
+## 3. Starting from Usage Scenarios
 
-Giả sử yêu cầu ban đầu là:
+Suppose the initial requirement is:
 
-> Người mua xem sản phẩm, thêm hàng vào giỏ, thay đổi số lượng và đặt hàng. Khi đặt hàng, hệ thống xác lập giá tại thời điểm đặt, ghi nhận thông tin giao hàng và tổng tiền. Người mua có thể theo dõi đơn của mình. Hệ thống theo dõi từng lần thanh toán và chỉ cho phép hủy đơn khi thỏa điều kiện nghiệp vụ.
+> Buyers browse products, add items to a cart, change quantities, and place an order. When placing an order, the system locks in the price at checkout time, records shipping details, and calculates the total amount. Buyers can track their orders. The system tracks each payment attempt and only allows order cancellation when business conditions are met.
 
-Đừng lập tức tạo endpoint cho từng động từ. Trước tiên, hãy tách yêu cầu thành các tình huống và câu hỏi.
+Do not immediately create an endpoint for every verb. First, break the requirement down into scenarios and questions.
 
-| Tình huống | Điều cần hiểu |
+| Scenario | What needs to be understood |
 |---|---|
-| Xem sản phẩm | Client cần mô tả sản phẩm, giá hay tình trạng tồn kho nào? |
-| Thêm vào giỏ | Giỏ có định danh và tồn tại qua nhiều request không? |
-| Thay đổi số lượng | Dòng giỏ hàng được nhận diện ra sao, số lượng hợp lệ thế nào? |
-| Đặt hàng | Khi nào đơn được coi là đã tồn tại, dữ liệu nào được chốt? |
-| Theo dõi đơn | Người gọi có quyền xem đơn nào, trạng thái nào cần công bố? |
-| Thanh toán | Có thể có nhiều lần thử cho một đơn không, cần tra cứu từng lần không? |
-| Hủy đơn | Đây là chuyển trạng thái đơn hay một yêu cầu có quy trình và lịch sử riêng? |
+| Browse products | Which product descriptions, prices, or stock status do clients need? |
+| Add to cart | Does a cart have an identity and persist across multiple requests? |
+| Change quantity | How is a cart line item identified, and what quantities are valid? |
+| Place order | When is an order considered to exist, and which data is finalized? |
+| Track order | Which orders can the caller view, and which statuses must be exposed? |
+| Pay | Can there be multiple attempts for one order, and does each attempt need lookup? |
+| Cancel order | Is this an order state transition or a request with its own workflow and history? |
 
-Những câu trả lời có thể làm thay đổi mô hình. Ví dụ, nếu hệ thống cần đối soát nhiều lần thanh toán cho cùng một đơn, “thanh toán” khó được biểu diễn đầy đủ bằng một trường boolean `paid`.
+The answers can change the model. For instance, if the system must reconcile multiple payment attempts for the same order, "payment" can hardly be represented adequately by a single `paid` boolean field.
 
-### 3.1. Danh từ là ứng viên, không phải kết luận
+### 3.1. Nouns Are Candidates, Not Conclusions
 
-Từ yêu cầu có thể tìm được các danh từ:
+From the requirement, we can extract candidate nouns:
 
 ~~~text
-người mua
-sản phẩm
-giỏ hàng
-dòng giỏ hàng
-số lượng
-đơn hàng
-giá
-địa chỉ
-tổng tiền
-thanh toán
-yêu cầu hủy
+buyer
+product
+cart
+cart line item
+quantity
+order
+price
+address
+total amount
+payment
+cancellation request
 ~~~
 
-Không phải mỗi danh từ phải trở thành một endpoint riêng.
+Not every noun has to become a separate endpoint.
 
-- Số lượng thường là thuộc tính của dòng hàng.
-- Tổng tiền thường là giá trị được tính theo hợp đồng.
-- Địa chỉ có thể là giá trị được chụp lại trong đơn.
-- Thanh toán có thể là resource riêng nếu có định danh và vòng đời cần theo dõi.
+- Quantity is typically an attribute of a line item.
+- Total amount is typically a value computed according to the contract.
+- Address may be a snapshot value stored inside the order.
+- Payment may be a separate resource if it has an identity and lifecycle that need tracking.
 
-Danh sách này là đầu vào cho phân tích, không phải danh sách controller phải tạo.
+This list is an input for analysis, not a list of controllers to build.
 
-### 3.2. Động từ giúp tìm ra trách nhiệm và chuyển trạng thái
+### 3.2. Verbs Help Uncover Responsibilities and State Transitions
 
-Các động từ như “đặt”, “xác nhận”, “thanh toán”, “hủy” giúp bạn hỏi:
+Verbs such as "place", "confirm", "pay", and "cancel" prompt you to ask:
 
-- Đối tượng nào thay đổi?
-- Kết quả nào cần được nhận diện?
-- Có điều kiện trước khi thực hiện không?
-- Có tác động phụ sang hệ thống khác không?
-- Client có cần theo dõi tiến trình hoặc lịch sử không?
+- Which object changes?
+- Which result needs to be identified?
+- Are there preconditions before execution?
+- Are there side effects on other systems?
+- Does the client need to track progress or history?
 
-Ví dụ, “đặt hàng” có thể tạo một resource đơn hàng. “Xuất báo cáo” có thể tạo một công việc xuất nếu cần theo dõi kết quả về sau.
+For example, "place order" may create an order resource. "Export report" may create an export job if the result needs to be tracked later.
 
-Đổi tên `cancelOrder` thành danh từ `cancellation` mà chưa làm rõ những câu hỏi trên chưa phải là mô hình hóa đầy đủ.
+Simply renaming `cancelOrder` to the noun `cancellation` without answering the questions above does not constitute complete modeling.
 
-## 4. Bộ câu hỏi để đánh giá một ứng viên tài nguyên
+## 4. Question Checklist for Evaluating a Resource Candidate
 
-Với mỗi ứng viên, hãy hỏi:
+For each candidate, ask:
 
-1. **Ý nghĩa:** người dùng hoặc hệ thống đang nói đến điều gì?
-2. **Định danh:** có cần phân biệt nó với những đối tượng cùng loại không?
-3. **Vòng đời:** nó được tạo, thay đổi và kết thúc như thế nào?
-4. **Tương tác:** có nhu cầu đọc, tạo hoặc tác động tới nó không?
-5. **Quyền:** ai có thể xem hoặc thực hiện từng thao tác?
-6. **Quan hệ:** nó liên hệ với đối tượng nào và phụ thuộc vào ai?
-7. **Bất biến nghiệp vụ:** điều gì phải luôn đúng?
-8. **Biểu diễn:** client cần nhận và gửi những dữ liệu nào?
+1. **Meaning:** What are the user or the system talking about?
+2. **Identity:** Does it need to be distinguished from other objects of the same kind?
+3. **Lifecycle:** How is it created, changed, and ended?
+4. **Interactions:** Is there a need to read, create, or act upon it?
+5. **Permissions:** Who can view or perform each operation?
+6. **Relationships:** Which objects does it relate to, and whom does it depend on?
+7. **Business invariants:** What must always remain true?
+8. **Representation:** What data does the client need to receive and send?
 
-Đây không phải bài chấm điểm bắt buộc một ứng viên phải đạt đủ tám ô mới được gọi là resource. Chẳng hạn, một tập kết quả tính toán có thể không có vòng đời được lưu như một đơn hàng.
+This is not a scoring rubric where a candidate must check all eight boxes to qualify as a resource. For example, a computed result set might not have a persisted lifecycle like an order.
 
-Bộ câu hỏi giúp phát hiện những quyết định còn thiếu.
+The checklist helps uncover missing decisions.
 
-### Ví dụ: đơn hàng
+### Example: Order
 
 ~~~text
-Ý nghĩa:
-  Cam kết mua hàng mà hệ thống đã ghi nhận.
+Meaning:
+  A purchase commitment recorded by the system.
 
-Định danh:
-  Một ID công khai ổn định, ví dụ ord_204.
+Identity:
+  A stable public ID, e.g., ord_204.
 
-Vòng đời minh họa:
+Illustrative lifecycle:
   PENDING_PAYMENT → CONFIRMED → COMPLETED
   PENDING_PAYMENT → CANCELLED
 
-Tương tác:
-  Tạo từ giỏ hàng; đọc chi tiết; yêu cầu hủy khi được phép.
+Interactions:
+  Create from cart; read details; request cancellation when allowed.
 
-Quyền:
-  Người mua được xem đơn thuộc phạm vi của mình.
-  Nhân viên được thực hiện những thao tác theo quyền được cấp.
+Permissions:
+  Buyers can view orders within their scope.
+  Staff can perform operations granted by their permissions.
 
-Bất biến:
-  Số lượng dòng hàng phải dương.
-  Tổng tiền được tính theo quy tắc của hệ thống.
-  Không xác nhận đơn bằng cách nhận tùy ý một chuỗi status từ client.
+Invariants:
+  Line item quantities must be positive.
+  Total amount is computed according to system rules.
+  Do not confirm an order by accepting an arbitrary status string from the client.
 ~~~
 
-Vòng đời trên chỉ là hợp đồng giả định cho ví dụ. Một sản phẩm thực tế có thể cần thêm trạng thái hoặc điều kiện khác.
+The lifecycle above is only an assumed contract for the example. A real product may require additional states or different conditions.
 
-## 5. Phân biệt tài nguyên, giá trị, quan hệ và thao tác
+## 5. Distinguishing Resources, Values, Relationships, and Operations
 
-### 5.1. Giá trị không nhất thiết có định danh riêng
+### 5.1. Values Do Not Necessarily Need Separate Identities
 
-Một số tiền có thể được biểu diễn:
+A monetary amount can be represented as:
 
 ~~~json
 {
@@ -174,40 +174,40 @@ Một số tiền có thể được biểu diễn:
 }
 ~~~
 
-Trong ví dụ, hợp đồng quy định `amount` là số tiền nguyên theo đơn vị VND. Những loại tiền, phép tính và cách làm tròn khác cần được định nghĩa riêng.
+In the example, the contract specifies `amount` as an integer amount in VND. Other currencies, calculations, and rounding rules must be defined separately.
 
-Nếu client chỉ cần biết tổng tiền của đơn, không có lý do mặc định phải tạo:
+If the client only needs to know the order total, there is no default reason to create:
 
 ~~~text
 /money-values/887
 ~~~
 
-Số tiền ở đây là một giá trị của đơn hàng, không phải một đối tượng có vòng đời độc lập cần công bố.
+Here, the monetary amount is a value belonging to the order, not an object with an independent lifecycle that needs to be exposed.
 
-Tương tự, tên hiển thị, số lượng và một địa chỉ snapshot có thể là các giá trị trong representation.
+Similarly, display names, quantities, and a snapshot address can be values within a representation.
 
-### 5.2. Cùng một khái niệm có thể được mô hình khác nhau theo nhu cầu
+### 5.2. The Same Concept Can Be Modeled Differently Based on Needs
 
-Địa chỉ giao hàng trong sổ địa chỉ của người mua có thể là một resource có ID để cập nhật và lựa chọn.
+A shipping address in a buyer's address book can be a resource with an ID for updating and selecting.
 
-Địa chỉ đã ghi vào đơn hàng thường cần giữ lại ý nghĩa lịch sử tại thời điểm đặt. Nếu người mua sửa sổ địa chỉ, đơn cũ không nên tự chuyển sang địa chỉ mới trừ khi nghiệp vụ chủ đích cho phép.
+An address recorded on an order typically needs to preserve its historical meaning at checkout time. If the buyer edits their address book, old orders should not automatically switch to the new address unless the domain intentionally allows it.
 
-Có thể tồn tại đồng thời:
+Both can exist simultaneously:
 
-- Resource địa chỉ trong sổ địa chỉ.
-- Giá trị snapshot địa chỉ trong đơn hàng.
+- An address resource in the address book.
+- An address snapshot value inside the order.
 
-Tương tự:
+Similarly:
 
-- Giá hiện tại của sản phẩm có thể là thuộc tính.
-- Một bảng giá có hiệu lực theo thời gian có thể là resource.
-- Một báo giá có mã, thời hạn và bước chấp nhận có thể là resource riêng.
+- A product's current price can be an attribute.
+- A time-bound price list can be a resource.
+- A price quote with a code, expiration, and acceptance step can be a separate resource.
 
-Quyết định đến từ nhu cầu nhận diện và tương tác, không phải từ tên gọi của dữ liệu.
+The decision comes from identification and interaction needs, not from the name of the data.
 
-### 5.3. Quan hệ không tự động là một resource mới
+### 5.3. A Relationship Is Not Automatically a New Resource
 
-Ví dụ, một đơn hàng liên quan đến người mua:
+For example, an order relates to a buyer:
 
 ~~~json
 {
@@ -216,85 +216,85 @@ Ví dụ, một đơn hàng liên quan đến người mua:
 }
 ~~~
 
-API có thể biểu diễn quan hệ bằng ID, link hoặc dữ liệu nhúng theo hợp đồng.
+The API can represent relationships via IDs, links, or embedded data according to the contract.
 
-Không nhất thiết tạo một endpoint riêng cho mọi khóa ngoại. Nhưng nếu quan hệ có thuộc tính và vòng đời riêng, nó có thể đáng được mô hình hóa rõ hơn.
+It is not necessary to create a separate endpoint for every foreign key. However, if a relationship has its own attributes and lifecycle, it may warrant explicit modeling.
 
-Chẳng hạn, “thành viên của một nhóm” có thể mang vai trò, ngày tham gia và trạng thái. Khi cần quản lý những thông tin đó, membership có thể là resource thay vì chỉ là một cặp ID.
+For instance, "group membership" can carry a role, join date, and status. When that information needs to be managed, membership can be a resource rather than just a pair of IDs.
 
-### 5.4. Thao tác nghiệp vụ không bắt buộc tạo một dòng dữ liệu mới
+### 5.4. Business Operations Do Not Mandatory Create a New Data Row
 
-REST không bắt buộc biến mọi động từ thành một bảng hoặc lưu vĩnh viễn mọi yêu cầu.
+REST does not require turning every verb into a table or permanently storing every request.
 
-Nếu yêu cầu hủy chỉ là một chuyển trạng thái đơn, thiết kế có thể thực hiện nó theo một hợp đồng phù hợp với resource đơn.
+If a cancellation request is simply an order state transition, the design can implement it under a contract suited to the order resource.
 
-Nếu yêu cầu hủy cần lý do, xét duyệt, người xử lý và trạng thái riêng, một resource cancellation có thể biểu đạt bài toán tốt hơn.
+If a cancellation request needs a reason, approval, handler, and its own status, a cancellation resource can express the problem better.
 
-Điều quan trọng là server có một cách xử lý rõ ràng và giữ đúng ngữ nghĩa HTTP, chứ không phải số lượng danh từ trong URL.
+What matters is that the server has a clear way to handle it and preserves HTTP semantics, not the number of nouns in the URL.
 
-## 6. Từ ứng viên đến mô hình ban đầu
+## 6. From Candidates to an Initial Model
 
-Với phạm vi bán hàng đã nêu, một lựa chọn ban đầu có thể là:
+Within the sales scope outlined above, an initial choice might be:
 
-| Khái niệm | Quyết định mô hình | Lý do |
+| Concept | Modeling decision | Reason |
 |---|---|---|
-| Sản phẩm | Resource | Có định danh và thông tin để tra cứu độc lập |
-| Giỏ hàng | Resource | Cần giữ nội dung qua nhiều request và có vòng đời |
-| Dòng giỏ hàng | Thành phần có thể có URI con | Cần nhận diện dòng cụ thể để thay đổi số lượng hoặc bỏ khỏi giỏ |
-| Số lượng | Thuộc tính | Là giá trị của dòng hàng, không cần vòng đời độc lập |
-| Đơn hàng | Resource | Có định danh, trạng thái, quyền và lịch sử nghiệp vụ |
-| Dòng đơn hàng | Thành phần của đơn trong thiết kế ban đầu | Cần giữ snapshot; chưa có nhu cầu thao tác độc lập |
-| Tổng tiền | Giá trị được tính | Không nhận tùy ý từ client làm kết quả cuối cùng |
-| Thanh toán | Resource riêng | Có thể có nhiều lần thử, trạng thái và nhu cầu đối soát |
-| Yêu cầu hủy | Chưa tách mặc định | Chỉ tách khi có nhu cầu theo dõi và quản lý riêng |
-| Tồn kho | Khái niệm cần phân tích theo phạm vi | Không đồng nhất với sản phẩm; có thể phụ thuộc kho và biến thể |
+| Product | Resource | Has identity and information for independent lookup |
+| Cart | Resource | Needs to hold contents across multiple requests and has a lifecycle |
+| Cart line item | Component that can have a sub-URI | Needs specific line identification to change quantity or remove from cart |
+| Quantity | Attribute | A value on a line item; does not need an independent lifecycle |
+| Order | Resource | Has identity, state, permissions, and business history |
+| Order line item | Component of order in initial design | Needs to hold snapshot; no need for independent manipulation yet |
+| Total amount | Computed value | Not accepted arbitrarily from the client as the final result |
+| Payment | Separate resource | Can have multiple attempts, states, and reconciliation needs |
+| Cancellation request | Not separated by default | Only separated when independent tracking and management are needed |
+| Inventory | Concept requiring scoped analysis | Not identical to product; may depend on warehouse and variants |
 
-Đây là mô hình có chủ đích cho ví dụ, không phải công thức bắt buộc cho mọi hệ thống.
+This is an intentional model for the example, not a mandatory formula for every system.
 
-### 6.1. Sản phẩm và tồn kho không phải cùng một thứ
+### 6.1. Product and Inventory Are Not the Same Thing
 
-Một sản phẩm có thể vẫn tồn tại trong catalog dù hiện không còn hàng.
+A product can still exist in the catalog even when currently out of stock.
 
-Cùng một sản phẩm có thể có:
+The same product can have:
 
-- Nhiều biến thể.
-- Số lượng khác nhau theo kho.
-- Phần tồn đã được giữ cho các đơn đang xử lý.
-- Chính sách đặt trước hoặc giới hạn bán.
+- Multiple variants.
+- Different quantities across warehouses.
+- Stock already reserved for orders being processed.
+- Pre-order policies or purchase limits.
 
-Nếu gộp mọi điều này vào một boolean `available` mà không định nghĩa, client khó hiểu `true` thực sự cam kết điều gì.
+Collapsing all of this into a single `available` boolean without definition makes it hard for clients to understand what `true` actually guarantees.
 
-Bạn có thể cung cấp một biểu diễn availability phù hợp cho người mua, đồng thời giữ mô hình tồn kho chi tiết cho phạm vi quản trị. Không bắt buộc công khai mọi resource nội bộ ra API bên ngoài.
+You can provide an availability representation suited for buyers while keeping the detailed inventory model for administrative scope. Not every internal resource needs to be exposed in the external API.
 
-### 6.2. Giỏ hàng và đơn hàng có vòng đời khác nhau
+### 6.2. Cart and Order Have Different Lifecycles
 
-Giỏ hàng phản ánh ý định đang thay đổi. Giá hoặc khả năng cung cấp có thể được kiểm tra lại trước khi đặt.
+A cart reflects changing intent. Prices or availability may be rechecked before placing an order.
 
-Đơn hàng phản ánh những thông tin được hệ thống xác lập tại một thời điểm theo hợp đồng. Nó thường cần lưu giá, tên hàng và thông tin giao hàng phục vụ lịch sử.
+An order reflects information finalized by the system at a point in time according to the contract. It typically needs to store the price, item name, and shipping details for historical purposes.
 
-Nếu chỉ đổi tên “giỏ hàng đã mua” thành đơn nhưng vẫn tham chiếu toàn bộ dữ liệu hiện tại, việc sửa catalog có thể vô tình làm thay đổi lịch sử đơn.
+If you merely rename a "purchased cart" to an order while still referencing all live data, editing the catalog could inadvertently alter order history.
 
-Mô hình tài nguyên cần chỉ ra điểm chuyển từ dữ liệu đang lựa chọn sang dữ liệu đã được ghi nhận.
+The resource model must indicate the transition point from mutable selection data to committed data.
 
-## 7. Định danh ổn định và phạm vi nhận diện
+## 7. Stable Identifiers and Identification Scope
 
-### 7.1. Phân biệt ID công khai với vị trí lưu trữ
+### 7.1. Distinguishing Public IDs from Storage Locations
 
-Một ID công khai có thể là số, UUID hoặc chuỗi theo quy ước. Không có yêu cầu rằng nó phải trùng khóa chính cơ sở dữ liệu.
+A public ID can be a number, UUID, or formatted string. There is no requirement that it match the database primary key.
 
-Điều cần xác định:
+Things to determine:
 
-- ID có ổn định trong vòng đời resource không?
-- Có duy nhất trong phạm vi cần thiết không?
-- Có thể dùng để tham chiếu lâu dài theo hợp đồng không?
-- Client có được phép suy luận cấu trúc bên trong ID không?
-- Khi resource hết hạn hoặc bị xóa, request sẽ được xử lý thế nào?
+- Is the ID stable throughout the resource's lifecycle?
+- Is it unique within the required scope?
+- Can it be used for long-term references according to the contract?
+- Are clients allowed to infer internal structure from the ID?
+- When the resource expires or is deleted, how will requests be handled?
 
-Không cần tạo một cơ chế ID phức tạp chỉ để che cách lưu trữ. Nhưng cũng không nên vô tình biến chi tiết có thể thay đổi thành hợp đồng vĩnh viễn.
+There is no need to invent a complex ID scheme solely to obscure storage details. However, you should also avoid accidentally turning an implementation detail that can change into a permanent contract.
 
-### 7.2. Tên, slug và mã hiển thị có thể có vai trò khác
+### 7.2. Names, Slugs, and Display Codes May Serve Different Roles
 
-Ví dụ một sản phẩm:
+Example of a product:
 
 ~~~json
 {
@@ -304,94 +304,94 @@ Ví dụ một sản phẩm:
 }
 ~~~
 
-Tên hoặc slug có thể thay đổi khi nội dung được cập nhật. Nếu chúng được dùng làm định danh trong URI, API cần chính sách tương ứng về đổi tên và tham chiếu cũ.
+A name or slug can change when content is updated. If they are used as identifiers in URIs, the API needs a corresponding policy for renaming and old references.
 
-Một đơn hàng cũng có thể có ID kỹ thuật công khai và mã hiển thị cho nhân viên. Không nên mặc định hai giá trị này luôn là cùng một thứ.
+An order can also have a public technical ID and a display code for staff. Do not assume these two values are always the same thing.
 
-### 7.3. Tài nguyên con có thể có định danh trong phạm vi cha
+### 7.3. Sub-resources Can Have Parent-Scoped Identifiers
 
-Một dòng giỏ hàng có thể được nhận diện bằng:
+A cart line item can be identified by:
 
 ~~~text
 /carts/cart_91/items/line_1
 ~~~
 
-`line_1` có thể chỉ duy nhất trong giỏ `cart_91`. Không nhất thiết cấp một ID toàn cục nếu nghiệp vụ không cần.
+`line_1` can be unique only within cart `cart_91`. There is no need to issue a globally unique ID if the domain does not require it.
 
-Khi truy cập, server vẫn phải xác nhận dòng thực sự thuộc giỏ được chỉ định và người gọi có quyền trên giỏ đó.
+When accessed, the server must still verify that the line actually belongs to the specified cart and that the caller has permission on that cart.
 
-### 7.4. ID không thay thế phân quyền
+### 7.4. IDs Do Not Replace Authorization
 
-Biết một URI không có nghĩa người gọi được phép đọc resource.
+Knowing a URI does not mean the caller is permitted to read the resource.
 
-ID khó đoán có thể giảm khả năng dò tìm, nhưng không thay thế việc kiểm tra quyền sở hữu, phạm vi tổ chức hoặc quyền nghiệp vụ.
+Unpredictable IDs can reduce guessability, but they do not replace checking ownership, organizational scope, or business permissions.
 
-Tương tự, không nhận `customerId` do client gửi rồi mặc định tạo đơn cho bất kỳ khách hàng nào. Phải xác định actor và kiểm tra quyền của actor trong tình huống tương ứng.
+Similarly, do not accept a client-sent `customerId` and blindly create orders for any customer. You must identify the actor and verify the actor's permissions in that scenario.
 
-## 8. Ranh giới tài nguyên và quan hệ sở hữu
+## 8. Resource Boundaries and Ownership Relationships
 
-Một câu hỏi quan trọng là: thành phần nào có thể được quản lý độc lập và thành phần nào phải được giữ nhất quán cùng đối tượng cha?
+An important question is: which components can be managed independently, and which must be kept consistent alongside the parent object?
 
-Ví dụ:
-
-~~~text
-Giỏ hàng
-  └── Các dòng giỏ hàng
-
-Đơn hàng
-  ├── Các dòng hàng snapshot
-  ├── Thông tin giao hàng snapshot
-  └── Tổng tiền được xác lập
-
-Thanh toán
-  └── Tham chiếu đơn hàng
-~~~
-
-Trong mô hình này:
-
-- Dòng giỏ hàng phụ thuộc giỏ.
-- Dòng đơn hàng không cần được sửa tùy ý sau khi đơn đã xác lập.
-- Thanh toán có thể cần được tra cứu và đối soát riêng.
-- Đơn có thể liên quan nhiều lần thanh toán, không chỉ một cờ `paid`.
-
-### 8.1. Ranh giới biểu diễn khác với ranh giới transaction
-
-Một response có thể nhúng thông tin từ nhiều nguồn để client dùng thuận tiện. Điều đó không tự tạo một transaction nguyên tử trên tất cả nguồn.
-
-Ngược lại, một thao tác tạo đơn có thể cần ghi nhiều bảng trong một transaction dù API chỉ tạo một resource công khai.
-
-Không nên suy rằng:
+Example:
 
 ~~~text
-1 resource = 1 bảng = 1 entity Java = 1 transaction = 1 service
+Cart
+  └── Cart line items
+
+Order
+  ├── Snapshot line items
+  ├── Snapshot shipping details
+  └── Finalized total amount
+
+Payment
+  └── Order reference
 ~~~
 
-Những ranh giới này phục vụ các mục tiêu khác nhau và cần được thiết kế riêng.
+In this model:
 
-### 8.2. Tránh nesting chỉ để phản ánh mọi quan hệ
+- Cart line items depend on the cart.
+- Order line items should not be arbitrarily edited once the order is finalized.
+- Payments may need to be looked up and reconciled separately.
+- An order may relate to multiple payment attempts, not just a single `paid` flag.
 
-Một đường dẫn rất sâu như:
+### 8.1. Representation Boundaries Differ from Transaction Boundaries
+
+A response may embed information from multiple sources for client convenience. That does not automatically create an atomic transaction across all sources.
+
+Conversely, an order-creation operation may need to write to multiple tables in a single transaction even though the API exposes only one public resource creation.
+
+Do not assume:
+
+~~~text
+1 resource = 1 table = 1 Java entity = 1 transaction = 1 service
+~~~
+
+These boundaries serve different purposes and must be designed separately.
+
+### 8.2. Avoid Nesting Just to Mirror Every Relationship
+
+A very deep path such as:
 
 ~~~text
 /customers/cus_15/carts/cart_91/orders/ord_204/payments/pay_81
 ~~~
 
-có thể làm client phụ thuộc vào một chuỗi quan hệ không cần thiết.
+can couple clients to an unnecessary chain of relationships.
 
-Nếu đơn hàng và thanh toán có định danh phù hợp để truy cập độc lập, có thể cân nhắc:
+If orders and payments have identifiers suitable for independent access, consider:
 
 ~~~text
 /orders/ord_204
 /payments/pay_81
 ~~~
 
-Quan hệ vẫn được thể hiện trong representation hoặc các điểm truy cập tập hợp có liên quan.
+Relationships are still expressed in representations or related collection endpoints.
 
-Ngược lại, URI con như `/carts/cart_91/items/line_1` có thể làm rõ phạm vi của một thành phần phụ thuộc. Không có một quy tắc rằng mọi URI con đều sai hoặc mọi resource đều phải nằm ở gốc.
+Conversely, a sub-URI like `/carts/cart_91/items/line_1` can clarify the scope of a dependent component. There is no rule that all sub-URIs are wrong or that every resource must live at the root.
 
-## 9. Chọn representation theo hợp đồng, không theo entity lưu trữ
+## 9. Choosing Representations by Contract, Not by Storage Entity
 
-Giả sử client tạo đơn từ một giỏ có sẵn:
+Suppose the client creates an order from an existing cart:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -404,9 +404,9 @@ Accept: application/json
 }
 ~~~
 
-Server lấy thông tin người gọi từ cơ chế xác thực phù hợp, kiểm tra quyền đối với giỏ, kiểm tra dữ liệu và tính toán theo nghiệp vụ.
+The server obtains caller information from the appropriate authentication mechanism, checks permissions on the cart, validates data, and computes values according to business rules.
 
-Response có thể là:
+The response might be:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -434,21 +434,21 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ bỏ qua thuế, phí và giảm giá để tập trung vào mô hình.
+The example omits taxes, fees, and discounts to focus on the model.
 
-Các quyết định quan trọng:
+Key decisions:
 
-- Client gửi ý định tạo từ giỏ, không tự xác lập tổng tiền cuối cùng.
-- Trạng thái ban đầu do server quyết định theo hợp đồng.
-- Dòng đơn giữ tên và giá đã được xác lập, đồng thời có thể tham chiếu sản phẩm gốc.
-- Body request không phải bản sao của body response.
-- Những trường nội bộ không cần cho client được giữ ngoài hợp đồng.
+- The client sends the intent to create from a cart, rather than setting the final total itself.
+- The initial status is determined by the server per the contract.
+- Order line items preserve the finalized name and price while still being able to reference the original product.
+- The request body is not a copy of the response body.
+- Internal fields not needed by the client are kept out of the contract.
 
-### 9.1. Không để client sửa mọi field nhìn thấy
+### 9.1. Do Not Let Clients Edit Every Visible Field
 
-Một field xuất hiện trong response không có nghĩa client được phép ghi field đó.
+Just because a field appears in a response does not mean the client is allowed to write to that field.
 
-Ví dụ, cho phép:
+For example, allowing:
 
 ~~~json
 {
@@ -460,98 +460,98 @@ Ví dụ, cho phép:
 }
 ~~~
 
-đi thẳng vào entity đơn hàng sẽ bỏ qua những điều kiện quan trọng nếu server không kiểm soát.
+to pass straight into the order entity bypasses critical checks if the server does not control it.
 
-Cần phân biệt:
+You must distinguish:
 
-- Dữ liệu đầu vào mà client được quyền yêu cầu.
-- Giá trị do server tính.
-- Trạng thái được dẫn xuất hoặc chỉ chuyển qua thao tác có kiểm tra.
-- Trường chỉ dành cho người có quyền đặc biệt.
+- Input data the client is authorized to request.
+- Server-computed values.
+- Derived states or states that only transition via validated operations.
+- Fields reserved for users with special permissions.
 
-### 9.2. Hợp đồng cần rõ hơn tên field
+### 9.2. A Contract Needs More Than Field Names
 
-Với mỗi trường, xác định kiểu, tính bắt buộc, miền giá trị, đơn vị và ý nghĩa của việc thiếu/null.
+For each field, define its type, requiredness, value domain, units, and the meaning of absence/null.
 
-Với thao tác, xác định điều kiện trước, kết quả, lỗi và tác động được phép.
+For operations, define preconditions, outcomes, errors, and permitted side effects.
 
-OpenAPI có thể mô tả nhiều phần của hợp đồng HTTP và schema. Nhưng việc mô hình hóa đúng tài nguyên còn cần quyết định nghiệp vụ; chỉ sinh schema từ entity không tự đưa ra những quyết định đó.
+OpenAPI can describe many parts of the HTTP contract and schemas. However, modeling resources accurately still requires business decisions; merely generating schemas from entities does not make those decisions for you.
 
-## 10. Ánh xạ ban đầu sang tương tác HTTP
+## 10. Initial Mapping to HTTP Interactions
 
-Sau khi đã hiểu resource, có thể phác thảo:
+Once resources are understood, you can sketch:
 
-| Nhu cầu | Tương tác minh họa | Ý nghĩa |
+| Need | Illustrative interaction | Meaning |
 |---|---|---|
-| Xem danh sách sản phẩm | `GET /products` | Đọc một tập resource theo quyền và bộ lọc |
-| Xem một sản phẩm | `GET /products/prd_7` | Đọc representation của sản phẩm |
-| Xem giỏ | `GET /carts/cart_91` | Đọc trạng thái giỏ hiện tại |
-| Thêm dòng vào giỏ | `POST /carts/cart_91/items` | Yêu cầu tập dòng hàng xử lý dữ liệu thêm |
-| Đặt số lượng của một dòng | `PATCH /carts/cart_91/items/line_1` | Sửa theo một định dạng và quy tắc patch được công bố |
-| Bỏ dòng khỏi giỏ | `DELETE /carts/cart_91/items/line_1` | Xóa thành phần theo hợp đồng |
-| Tạo đơn từ giỏ | `POST /orders` | Tạo một resource đơn hàng |
-| Theo dõi đơn | `GET /orders/ord_204` | Đọc trạng thái và thông tin được phép |
-| Theo dõi lần thanh toán | `GET /payments/pay_81` | Đọc một lần thanh toán cụ thể |
+| View product list | `GET /products` | Read a resource collection subject to permissions and filters |
+| View a product | `GET /products/prd_7` | Read the product's representation |
+| View cart | `GET /carts/cart_91` | Read the current cart state |
+| Add line to cart | `POST /carts/cart_91/items` | Ask the line collection to process new item data |
+| Set line quantity | `PATCH /carts/cart_91/items/line_1` | Modify according to a published patch format and rules |
+| Remove line from cart | `DELETE /carts/cart_91/items/line_1` | Delete the component per the contract |
+| Create order from cart | `POST /orders` | Create an order resource |
+| Track order | `GET /orders/ord_204` | Read allowed status and information |
+| Track payment attempt | `GET /payments/pay_81` | Read a specific payment attempt |
 
-Bảng này không xác định toàn bộ API. Chẳng hạn, thêm một sản phẩm đã có trong giỏ là gộp số lượng hay tạo dòng mới phải được định nghĩa riêng.
+This table does not define the entire API. For example, whether adding a product already in the cart merges quantities or creates a new line must be defined separately.
 
-Tương tự, ghi “PATCH” chưa đủ để biết request body có ý nghĩa gì. API phải công bố hợp đồng thay đổi và xử lý các giá trị không hợp lệ.
+Likewise, writing "PATCH" is not enough to know what the request body means. The API must publish the change contract and how invalid values are handled.
 
-### 10.1. Method và mã trạng thái giúp kiểm tra mô hình
+### 10.1. Methods and Status Codes Help Validate the Model
 
-Nếu một thao tác đọc bằng `GET` lại tạo đơn hàng, có dấu hiệu đang trộn ý định đọc với tác động ghi.
+If a read operation using `GET` creates an order, that is a sign read intent is being mixed with write side effects.
 
-Nếu resource vừa tạo không thể được tham chiếu hoặc theo dõi dù nghiệp vụ yêu cầu, cần xem lại định danh và representation.
+If a newly created resource cannot be referenced or tracked even though the business requires it, revisit its identity and representation.
 
-Một vài kết quả minh họa:
+Some illustrative outcomes:
 
-- Tạo đơn thành công: `201 Created`.
-- Đọc đơn thành công: `200 OK`.
-- Không tìm thấy resource theo chính sách công bố: `404 Not Found`.
-- Giỏ không còn ở trạng thái có thể đặt: có thể dùng `409 Conflict` theo hợp đồng.
-- Dữ liệu request không hợp lệ: chọn mã lỗi phù hợp và cấu trúc lỗi nhất quán.
+- Order created successfully: `201 Created`.
+- Order read successfully: `200 OK`.
+- Resource not found per published policy: `404 Not Found`.
+- Cart is no longer in a placeable state: `409 Conflict` can be used per the contract.
+- Invalid request data: choose appropriate error codes and a consistent error structure.
 
-Không nên dùng bảng status thay cho phân tích nghiệp vụ. Cần biết nguyên nhân cụ thể trước khi chọn mã.
+Do not use a status code table as a substitute for business analysis. Understand the specific cause before choosing a code.
 
-### 10.2. Mô hình không tự bảo đảm retry và concurrency
+### 10.2. Models Do Not Automatically Guarantee Retry and Concurrency Safety
 
-Hai request tạo đơn từ cùng một giỏ có thể đến gần nhau. Client cũng có thể gửi lại sau timeout.
+Two requests to create an order from the same cart may arrive closely together. A client may also retry after a timeout.
 
-Cần quyết định:
+You must decide:
 
-- Một giỏ được dùng tạo tối đa bao nhiêu đơn trong tình huống này?
-- Việc tạo trùng bị ngăn bằng quy tắc nào?
-- Có cơ chế idempotency cho lần thử tạo đơn không?
-- Giá và tồn kho được kiểm tra ở thời điểm nào?
-- Nếu giỏ bị sửa đồng thời, request nào được chấp nhận?
+- How many orders can be created from one cart in this scenario?
+- What rule prevents duplicate creation?
+- Is there an idempotency mechanism for order-creation attempts?
+- At what point are prices and inventory checked?
+- If the cart is modified concurrently, which request is accepted?
 
-Đó là những phần phải được triển khai ở server. Việc chọn đúng danh từ `orders` không tự giải quyết các vấn đề này.
+These must be implemented on the server. Picking the right noun `orders` does not solve these issues by itself.
 
-## 11. Tài nguyên không nhất thiết được lưu lâu dài
+## 11. Resources Do Not Have to Be Long-Lived Stored Records
 
-Ngoài đối tượng nghiệp vụ có lịch sử, API còn có thể biểu diễn:
+Beyond business objects with history, an API can also represent:
 
-- Kết quả tìm kiếm được xác định bằng URI và tham số.
-- Tình trạng khả dụng được tính từ dữ liệu hiện tại.
-- Một bản tổng hợp để phục vụ màn hình.
-- Một công việc xuất báo cáo có thời hạn lưu kết quả.
+- Search results identified by a URI and parameters.
+- Availability computed from current data.
+- An aggregation tailored for a UI screen.
+- A report export job with a result retention period.
 
-Ví dụ, nếu xuất lịch sử đơn mất nhiều thời gian và client cần theo dõi:
+For example, if exporting order history takes a long time and clients need to track it:
 
 ~~~text
 POST /order-export-jobs
 GET  /order-export-jobs/job_81
 ~~~
 
-Resource công việc có thể có trạng thái `QUEUED`, `RUNNING`, `SUCCEEDED` hoặc `FAILED` theo hợp đồng.
+The job resource might have states `QUEUED`, `RUNNING`, `SUCCEEDED`, or `FAILED` according to the contract.
 
-Không cần giả định mọi job được giữ vĩnh viễn. Nhưng cần công bố thời hạn, cách lấy kết quả và hành vi khi resource đã hết hạn.
+There is no need to assume every job is kept forever. However, you must publish its retention period, how to retrieve the result, and behavior once the resource has expired.
 
-Ngược lại, nếu một phép tính đơn giản được trả ngay và không cần theo dõi, không nhất thiết tạo một job chỉ để có thêm resource.
+Conversely, if a simple calculation returns immediately and needs no tracking, do not create a job just to have another resource.
 
-## 12. Liên hệ với Java/Spring: DTO thể hiện quyết định công khai
+## 12. Relating to Java/Spring: DTOs Express Public Decisions
 
-Một tập DTO minh họa bằng Java có hỗ trợ `record`:
+An illustrative set of DTOs in Java with `record` support:
 
 ~~~java
 import java.util.List;
@@ -585,93 +585,93 @@ public final class OrderContracts {
 }
 ~~~
 
-Tập DTO này cho thấy request tạo đơn chỉ chứa dữ liệu cần cho ý định tạo, trong khi response có những thông tin được server xác lập.
+This set of DTOs shows that the create-order request contains only the data needed to express creation intent, while the response carries information determined by the server.
 
-DTO chưa triển khai validation, tính tiền, phân quyền, transaction hoặc idempotency. Những phần đó vẫn cần nằm trong các thành phần phù hợp.
+DTOs do not implement validation, pricing calculation, authorization, transactions, or idempotency. Those responsibilities still belong in the appropriate components.
 
-Trong một ứng dụng Spring:
+In a Spring application:
 
-- Controller nhận request và ánh xạ tương tác HTTP.
-- Tầng nghiệp vụ thực hiện quy tắc tạo và thay đổi resource.
-- Tầng lưu trữ giữ dữ liệu theo cấu trúc phù hợp.
-- Thành phần ánh xạ tạo representation công khai.
-- Cấu hình và kiểm thử xác nhận response khớp hợp đồng.
+- Controllers receive requests and map HTTP interactions.
+- The business layer enforces rules for creating and modifying resources.
+- The persistence layer stores data in an appropriate structure.
+- Mapping components build public representations.
+- Configuration and tests verify that responses match the contract.
 
-Không nên trả trực tiếp entity lưu trữ chỉ vì entity đã có đủ getter. Điều đó có thể làm lộ trường nội bộ, quan hệ không cần thiết hoặc khiến thay đổi database ảnh hưởng trực tiếp tới client.
+Do not return persistence entities directly just because they already have getters. Doing so can expose internal fields, unnecessary relationships, or cause database changes to break clients directly.
 
-Ngược lại, cũng không cần tạo một lớp cho mọi danh từ chỉ để mô hình trông đầy đủ. Số lượng class không phải thước đo chất lượng của mô hình resource.
+Conversely, do not create a class for every noun just to make the model look complete. Class count is not a measure of resource model quality.
 
-## 13. Bài thực hành: ghi lại quyết định thay vì chỉ vẽ endpoint
+## 13. Exercise: Document Decisions Instead of Just Drawing Endpoints
 
-Với yêu cầu bán hàng ở đầu bài, hãy lập một bảng thiết kế cho ba đối tượng: giỏ hàng, đơn hàng và thanh toán.
+For the sales requirements at the beginning of the lesson, build a design table for three objects: cart, order, and payment.
 
-| Nội dung cần ghi | Câu hỏi hướng dẫn |
+| What to document | Guiding questions |
 |---|---|
-| Ý nghĩa nghiệp vụ | Đối tượng đại diện điều gì và ai cần dùng? |
-| Định danh | Dùng giá trị nào, ổn định trong phạm vi nào? |
-| Vòng đời | Có những trạng thái và điều kiện chuyển nào? |
-| Thành phần | Phần nào nhúng, phần nào có định danh hoặc truy cập riêng? |
-| Quan hệ | Liên hệ với những resource nào? |
-| Quyền | Ai được đọc, tạo và thực hiện từng thao tác? |
-| Request/response | Client gửi gì, server quyết định gì? |
-| Bất biến | Những điều nào phải được bảo vệ khi có request đồng thời? |
+| Business meaning | What does the object represent and who uses it? |
+| Identity | Which value is used, and within what scope is it stable? |
+| Lifecycle | What states and transition conditions exist? |
+| Components | Which parts are embedded, and which have separate identity or access? |
+| Relationships | Which other resources does it relate to? |
+| Permissions | Who can read, create, and perform each operation? |
+| Request/response | What does the client send, and what does the server decide? |
+| Invariants | What must be protected under concurrent requests? |
 
-Sau đó kiểm tra mô hình bằng các tình huống:
+Then validate the model against these scenarios:
 
-1. Sản phẩm đổi tên sau khi đơn đã được tạo.
-2. Người mua sửa địa chỉ trong sổ địa chỉ.
-3. Cùng một giỏ được gửi yêu cầu đặt hai lần.
-4. Thanh toán lần đầu thất bại rồi người mua thử lại.
-5. Người khác biết được ID của đơn hàng.
-6. Một nhân viên muốn sửa tổng tiền bằng request trực tiếp.
-7. Một báo cáo xuất chậm và cần được theo dõi.
+1. A product changes its name after an order has been created.
+2. The buyer edits an address in their address book.
+3. A checkout request is submitted twice for the same cart.
+4. The first payment attempt fails and the buyer retries.
+5. Another person learns the order ID.
+6. A staff member tries to modify the total amount via a direct request.
+7. A report exports slowly and needs tracking.
 
-Một mô hình tốt cần giải thích được dữ liệu nào thay đổi, dữ liệu nào được giữ lại, resource nào được tạo và quyền nào phải được kiểm tra trong từng tình huống.
+A good model should explain which data changes, which data is preserved, which resources are created, and which permissions must be checked in each scenario.
 
-Không cần thiết kế hết mọi endpoint trước khi trả lời. Những câu hỏi này có thể cho thấy mô hình ban đầu cần được điều chỉnh.
+You do not need to design every endpoint before answering. These questions may reveal that the initial model needs adjustment.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả |
+| Mistake | Consequence |
 |---|---|
-| Mỗi bảng có một endpoint và trả nguyên các cột | Hợp đồng công khai phụ thuộc cấu trúc lưu trữ |
-| Mỗi danh từ thành một resource độc lập | API quá vụn, client cần nhiều tương tác không cần thiết |
-| Mỗi động từ thành một URL mà không tìm đối tượng chịu tác động | Giao diện khó thống nhất và khó thấy vòng đời |
-| Mọi field response đều cho ghi ngược vào entity | Client có thể can thiệp trạng thái hoặc giá trị phải do server quyết định |
-| Dùng dữ liệu hiện tại thay cho mọi snapshot lịch sử | Đơn cũ thay đổi ý nghĩa khi catalog hoặc hồ sơ thay đổi |
-| Dùng ID khó đoán thay cho phân quyền | Người biết ID có thể truy cập trái phép |
-| Coi một response tổng hợp là transaction xuyên nhiều nguồn | Đưa ra cam kết nhất quán mà hệ thống chưa bảo đảm |
-| Ép mọi thao tác thành CRUD | Bỏ sót quy tắc và chuyển trạng thái nghiệp vụ |
-| Chỉ đặt URI rồi coi mô hình đã xong | Thiếu quyền, hợp đồng, lỗi, retry và điều kiện đồng thời |
+| One endpoint per table returning raw columns | Public contract depends on storage structure |
+| Every noun becomes an independent resource | Overly fragmented API; clients need unnecessary round trips |
+| Every verb becomes a URL without finding the affected object | Inconsistent interface and obscured lifecycle |
+| Every response field can be written back to the entity | Clients can tamper with state or server-determined values |
+| Using live data instead of historical snapshots | Old orders change meaning when catalog or profile changes |
+| Using hard-to-guess IDs instead of authorization | Anyone knowing the ID can gain unauthorized access |
+| Treating a composite response as a multi-source transaction | Making consistency promises the system does not guarantee |
+| Forcing every operation into CRUD | Missing business rules and state transitions |
+| Naming URIs and considering the model finished | Missing permissions, contracts, errors, retries, and concurrency conditions |
 
-Các lựa chọn hợp lý có thể khác nhau giữa hai hệ thống có tên miền nghiệp vụ giống nhau. Điều cần duy trì là sự rõ ràng của ý nghĩa, trách nhiệm và hợp đồng.
+Valid choices can differ between two systems in the same business domain. What must be maintained is clarity of meaning, responsibility, and contract.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Resource có bắt buộc tương ứng một bảng hoặc một entity Java không?
-2. Vì sao “tổng tiền” thường là giá trị của đơn thay vì resource có ID riêng?
-3. Khi nào địa chỉ hoặc báo giá đáng được nhận diện như một resource riêng?
-4. Tại sao nên phân biệt giỏ hàng với đơn hàng dù cả hai đều chứa dòng sản phẩm?
-5. Đổi giá sản phẩm có nên tự thay giá trong một đơn đã được xác lập không?
-6. Một dòng giỏ hàng có bắt buộc có ID duy nhất trên toàn hệ thống không?
-7. Thấy trường `status` trong response có nghĩa client được tự PATCH mọi giá trị vào đó không?
-8. URI của đơn đã khó đoán thì có thể bỏ kiểm tra quyền không?
-9. Một lần thanh toán thất bại rồi thử lại có luôn chỉ cần một boolean `paid` không?
-10. Mô hình resource đúng có tự ngăn tạo đơn trùng khi retry không?
+1. Must a resource correspond to one table or one Java entity?
+2. Why is "total amount" usually an order value rather than a resource with its own ID?
+3. When is an address or price quote worth identifying as a separate resource?
+4. Why distinguish a cart from an order even though both contain product line items?
+5. Should changing a product's price automatically change the price in a finalized order?
+6. Must a cart line item have a globally unique ID across the entire system?
+7. Does seeing a `status` field in a response mean the client can PATCH any value into it?
+8. If an order URI is hard to guess, can permission checks be skipped?
+9. Does a failed payment attempt followed by a retry always only need a `paid` boolean?
+10. Does a proper resource model automatically prevent duplicate orders on retry?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Không. Resource là khái niệm công khai để tương tác; cấu trúc lưu trữ và class là những quyết định triển khai riêng.
-2. Vì trong tình huống này nó là kết quả tính theo quy tắc của đơn, chưa có nhu cầu nhận diện và quản lý vòng đời độc lập.
-3. Khi cần định danh, tra cứu, cập nhật, lựa chọn hoặc theo dõi vòng đời riêng; đồng thời vẫn có thể dùng một snapshot giá trị trong resource khác.
-4. Vì giỏ phản ánh ý định thay đổi, còn đơn phản ánh những thông tin đã được hệ thống ghi nhận theo một hợp đồng và vòng đời khác.
-5. Trong mô hình minh họa, không. Giá trong đơn giữ ý nghĩa tại thời điểm được xác lập; thay đổi lịch sử phải có quy tắc riêng nếu được cho phép.
-6. Không. Có thể chỉ duy nhất trong phạm vi giỏ, miễn là URI và kiểm tra quan hệ xác định đúng dòng.
-7. Không. Field đọc và field ghi có quyền, quy tắc và điều kiện khác nhau.
-8. Không. ID không thay thế xác thực hoặc phân quyền trên resource.
-9. Không. Nếu cần theo dõi và đối soát từng lần thử, nên mô hình hóa thông tin chi tiết phù hợp thay vì chỉ giữ một cờ.
-10. Không. Cần quy tắc nghiệp vụ, kiểm soát đồng thời và cơ chế idempotency phù hợp.
+1. No. A resource is a public concept for interaction; storage structures and classes are separate implementation decisions.
+2. Because in this scenario it is a value computed by order rules, with no need for independent identification and lifecycle management.
+3. When it requires its own identity, lookup, update, selection, or lifecycle tracking; meanwhile, a snapshot value can still be used inside another resource.
+4. Because a cart reflects mutable intent, while an order reflects information recorded by the system under a different contract and lifecycle.
+5. In the illustrative model, no. Prices in an order preserve their meaning at finalization time; changing historical data must follow separate rules if permitted.
+6. No. It can be unique only within the cart's scope, provided the URI and relationship checks identify the right line.
+7. No. Readable fields and writable fields have different permissions, rules, and conditions.
+8. No. IDs do not replace authentication or authorization on a resource.
+9. No. If each attempt needs tracking and reconciliation, appropriate detailed information should be modeled instead of keeping only a flag.
+10. No. Proper business rules, concurrency control, and idempotency mechanisms are required.
 
-Trước khi chốt một tập URI, hãy có khả năng giải thích **resource đại diện điều gì, được nhận diện thế nào, thay đổi theo vòng đời nào và ai được tương tác với nó**. Những quyết định đó tạo nền tảng cho thiết kế HTTP và hợp đồng dữ liệu rõ ràng ở các bài tiếp theo.
+Before finalizing a set of URIs, be able to explain **what the resource represents, how it is identified, what lifecycle it follows, and who can interact with it**. Those decisions form the foundation for clear HTTP design and data contracts in subsequent lessons.

@@ -1,39 +1,39 @@
-# Truy cập từ Java bằng AWS SDK và lựa chọn ánh xạ có kiểu
+# Accessing DynamoDB from Java with the AWS SDK and Typed Mapping Choices
 
-## 1. Tại sao cùng một bảng DynamoDB có nhiều cách truy cập từ Java?
+## 1. Why Are There Multiple Ways to Access the Same DynamoDB Table from Java?
 
-Một dịch vụ Java lưu tóm tắt đơn hàng vào Amazon DynamoDB. Bản ghi có khóa `PK = TENANT#T-01#ORDER#O-1024`, `SK = META`, trạng thái `PAID` và số phiên bản của nguồn. Khi gọi API, một nhóm lập trình viên muốn điều khiển từng biểu thức `ConditionExpression`, một nhóm muốn đọc ra `OrderItem` có getter/setter và một nhóm muốn dùng class bất biến.
+A Java service stores order summaries in Amazon DynamoDB. Each record has key `PK = TENANT#T-01#ORDER#O-1024`, `SK = META`, status `PAID`, and a source version number. When calling the API, one group of developers wants direct control over every `ConditionExpression`, another wants an `OrderItem` with getters/setters, and another prefers immutable classes.
 
-**Cả ba nhu cầu đều có lời giải trong AWS SDK for Java 2.x**, nhưng không nên chọn cách ánh xạ chỉ vì ít dòng code. Cách chọn ảnh hưởng đến **hợp đồng kiểu dữ liệu, xử lý null, schema evolution, optimistic locking, truy vấn theo khóa, kiểm thử và khả năng phục hồi**.
+**All three styles are supported in AWS SDK for Java 2.x**, yet mapping choices should not rely solely on writing fewer lines of code. The choice affects **data type contracts, null handling, schema evolution, optimistic locking, key-based queries, testing, and resilience**.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, chúng ta khảo sát Java truy cập các mô hình lưu trữ NoSQL: MongoDB dạng document, Redis dạng key–value, Cassandra dạng wide-column và Neo4j dạng graph, đồng thời đánh giá chỉ mục, consistency, giao dịch, mở rộng và xử lý lỗi. DynamoDB cũng là một hệ NoSQL theo khóa, nhưng **API AWS, mô hình partition/sort key và đặc tính quản lý của nó** khác với bốn kho trên. Bài này thuộc chương **DynamoDB** và tập trung vào **AWS SDK Java cùng lựa chọn ánh xạ có kiểu**.
+In module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, we explore Java accessing NoSQL storage models: document-based MongoDB, key–value Redis, wide-column Cassandra, and graph-based Neo4j, evaluating indexing, consistency, transactions, scaling, and error handling. DynamoDB is also a key-based NoSQL system, though **its AWS APIs, partition/sort key model, and managed characteristics** differ from those four stores. This lesson belongs to the **DynamoDB** chapter and focuses on **the Java AWS SDK and typed mapping choices**.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Phân biệt `DynamoDbClient`, `DynamoDbAsyncClient`, `DynamoDbEnhancedClient` và `DynamoDbEnhancedAsyncClient`.
-- Hiểu DynamoDB `AttributeValue`, item, partition key, sort key và GSI trước khi viết mapper.
-- Chọn đúng `@DynamoDbBean`, `@DynamoDbImmutable`, `TableSchema` tĩnh hoặc `EnhancedDocument` theo mức ổn định của schema.
-- Viết Java đọc, ghi, query và pagination mà không vô tình quét toàn bảng hoặc xóa thuộc tính không mong muốn.
-- Sử dụng conditional writes, optimistic locking, idempotency và transaction đúng phạm vi.
-- Xử lý `ConditionalCheckFailedException`, throttling, timeout và unknown outcome; thiết kế giới hạn truy cập và kiểm thử.
+- Distinguish `DynamoDbClient`, `DynamoDbAsyncClient`, `DynamoDbEnhancedClient`, and `DynamoDbEnhancedAsyncClient`.
+- Understand DynamoDB `AttributeValue`, items, partition keys, sort keys, and GSIs before writing mappers.
+- Choose appropriately among `@DynamoDbBean`, `@DynamoDbImmutable`, static `TableSchema`, or `EnhancedDocument` based on schema stability.
+- Write Java to read, write, query, and paginate without accidentally scanning whole tables or erasing unintended attributes.
+- Apply conditional writes, optimistic locking, idempotency, and transactions within proper boundaries.
+- Handle `ConditionalCheckFailedException`, throttling, timeouts, and unknown outcomes; design access limits and tests.
 
-## 2. Những khái niệm DynamoDB cần nắm trước khi chọn mapper
+## 2. DynamoDB Concepts to Master Before Picking a Mapper
 
-| Khái niệm | Ý nghĩa | Lưu ý khi viết Java |
+| Concept | Meaning | Java Coding Notes |
 |---|---|---|
-| **Table** | Tập items; định nghĩa primary key, các index và capacity mode | Không tương đương SQL table có arbitrary WHERE |
-| **Item** | Một bản ghi gồm các attributes | Mỗi item được định danh bằng full primary key |
-| **Partition key** | Thành phần khóa dùng phân phối và truy vấn | Cần biết chính xác giá trị cho GetItem/Query |
-| **Sort key** | Thành phần khóa tùy chọn, cho thứ tự/range bên trong cùng partition key | `begins_with`/range chỉ áp dụng trên sort key trong query phù hợp |
-| **GSI** | Global secondary index, khóa phân vùng/sắp xếp khác base table | Bất đồng bộ; chỉ hỗ trợ eventual-consistent reads |
-| **LSI** | Local secondary index với partition key như base table | Có ràng buộc tạo/lưu trữ riêng; có thể đọc strong |
-| **AttributeValue** | Kiểu dữ liệu DynamoDB ở low-level SDK | Ví dụ `S`, `N`, `BOOL`, `M`, `L`, `NULL` |
-| **RCU/WCU** | Đơn vị đo read/write capacity theo kích thước và consistency | Scan/filter sai có thể làm tăng chi phí |
-| **Conditional write** | Ghi chỉ khi biểu thức điều kiện đúng | Cần dùng cho create-if-absent, CAS và bảo vệ invariant |
+| **Table** | Collection of items; defines primary key, indexes, and capacity mode | Not equivalent to a SQL table with arbitrary WHERE |
+| **Item** | A record of attributes | Each item is identified by its full primary key |
+| **Partition key** | Key component used for distribution and lookup | Exact value needed for GetItem/Query |
+| **Sort key** | Optional key component enabling order/ranges within a partition key | `begins_with`/ranges apply only on sort keys in valid queries |
+| **GSI** | Global secondary index, partition/sort keys independent of base table | Asynchronous; supports eventually consistent reads only |
+| **LSI** | Local secondary index sharing base table partition key | Has dedicated creation/storage constraints; supports strong reads |
+| **AttributeValue** | Low-level SDK DynamoDB data type | Examples: `S`, `N`, `BOOL`, `M`, `L`, `NULL` |
+| **RCU/WCU** | Read/write capacity units billed by size and consistency | Bad scans/filters inflate cost |
+| **Conditional write** | Write executes only if condition expression holds | Essential for create-if-absent, CAS, and invariants |
 
 ~~~mermaid
 flowchart LR
-    A["Java Service"] --> B{"Chọn SDK API"}
+    A["Java Service"] --> B{"Choose SDK API"}
     B --> C["DynamoDbClient / AsyncClient"]
     B --> D["DynamoDbEnhancedClient / EnhancedAsyncClient"]
     C --> E["Map String → AttributeValue, expressions"]
@@ -42,24 +42,24 @@ flowchart LR
     F --> G
 ~~~
 
-DynamoDB không tự hiểu các Java class, generic types hoặc annotation của ứng dụng. **Base table và index phải có schema/key thực tế trong AWS**, còn `TableSchema` là **mô tả ánh xạ ở phía Java**. Gọi `enhancedClient.table("Orders", TableSchema.fromBean(...))` **không tự tạo AWS table**.
+DynamoDB has no built-in knowledge of your Java classes, generic types, or annotations. **The base table and indexes must physically exist with matching schemas/keys in AWS**, while `TableSchema` is **Java's client-side mapping descriptor**. Calling `enhancedClient.table("Orders", TableSchema.fromBean(...))` **does not create an AWS table automatically**.
 
-## 3. Tổng quan bốn loại client của AWS SDK for Java 2.x
+## 3. Overview of the Four Client Types in AWS SDK for Java 2.x
 
-| Client | Đồng bộ? | Dữ liệu Java | Dùng khi |
+| Client | Synchronous? | Java Data Model | When to Use |
 |---|---|---|---|
-| `DynamoDbClient` | Có | `Map<String,AttributeValue>` và các request/response cấp thấp | Cần kiểm soát chi tiết conditions, projection, metadata, dynamic attributes |
-| `DynamoDbAsyncClient` | Không chặn chờ network theo API async | Cùng mô hình `AttributeValue` nhưng trả `CompletableFuture`/publisher | I/O nhiều request, cần throughput tốt với ít blocked threads |
-| `DynamoDbEnhancedClient` | Có | POJO/schema/typed table, `EnhancedDocument` | Domain/read model có cấu trúc rõ, giảm boilerplate |
-| `DynamoDbEnhancedAsyncClient` | Không chặn chờ network theo API async | Typed table; single-item future, query/scan publisher | Typed operations trong stack async |
+| `DynamoDbClient` | Yes | `Map<String,AttributeValue>` and low-level request/response objects | Need fine-grained control over conditions, projections, metadata, dynamic attributes |
+| `DynamoDbAsyncClient` | Non-blocking network I/O via async API | Same `AttributeValue` model returning `CompletableFuture`/publishers | High-concurrency I/O needing throughput with fewer blocked threads |
+| `DynamoDbEnhancedClient` | Yes | POJOs/schemas/typed tables, `EnhancedDocument` | Well-structured domain/read models reducing boilerplate |
+| `DynamoDbEnhancedAsyncClient` | Non-blocking network I/O via async API | Typed tables; single-item futures, query/scan publishers | Typed operations in an async stack |
 
-**Không có quy tắc “Enhanced luôn tốt hơn low-level”.** Enhanced Client là một lớp mapping trên client SDK tiêu chuẩn, thuận tiện cho các CRUD/query theo kiểu đã định nghĩa; low-level rất hữu ích khi dữ liệu thay đổi linh hoạt hoặc cần các request/response không nằm gọn trong domain object. Một service hoàn toàn có thể dùng cả hai qua adapter có ranh giới rõ.
+**There is no rule that "Enhanced is always better than low-level."** Enhanced Client is a mapping layer atop the standard SDK client, convenient for well-typed CRUD/queries; low-level excels when shapes vary dynamically or when operations don't fit neatly into a domain object. A single service can cleanly use both behind well-defined adapter boundaries.
 
-`DynamoDBMapper` của AWS SDK for Java **v1** là thư viện **di sản**, không phải `DynamoDbEnhancedClient` của v2. AWS đã kết thúc hỗ trợ SDK Java 1.x vào cuối năm 2025; dự án mới nên dùng SDK 2.x, còn migration cần kiểm tra annotation, versioning, null/update và retry semantics vì **không tương đương 1:1**.
+AWS SDK for Java **v1's** `DynamoDBMapper` is a **legacy** library, not v2's `DynamoDbEnhancedClient`. AWS ended support for Java SDK 1.x at the end of 2025; new projects should use SDK 2.x, and migrations must check annotations, versioning, null/update behavior, and retry semantics because **they are not 1:1 equivalents**.
 
-## 4. Thêm dependency và quản lý phiên bản SDK
+## 4. Adding Dependencies and Managing SDK Versions
 
-Ví dụ Gradle cho SDK 2.x:
+Gradle example for SDK 2.x:
 
 ~~~kotlin
 dependencies {
@@ -69,9 +69,9 @@ dependencies {
 }
 ~~~
 
-`<sdk-version>` là placeholder: chọn **một phiên bản 2.x được hỗ trợ** và khóa qua BOM/dependency management, không để nhiều module AWS SDK lệch phiên bản. Nếu dùng async client, chọn HTTP client dependency phù hợp với ứng dụng và cấu hình. Với Spring Boot, xác nhận BOM/auto-configuration không làm chồng chéo phiên bản.
+`<sdk-version>` is a placeholder: pick **a supported 2.x release** and align modules via the BOM/dependency management so AWS SDK artifacts never drift in version. For async clients, include and configure the appropriate HTTP client dependency. With Spring Boot, verify BOM/auto-configuration does not introduce conflicting versions.
 
-### 4.1. Khởi tạo một lần, không tạo client mỗi request
+### 4.1. Initialize Once, Never Create a Client per Request
 
 ~~~java
 import software.amazon.awssdk.regions.Region;
@@ -106,19 +106,19 @@ public final class DynamoDbClients implements AutoCloseable {
 }
 ~~~
 
-Ví dụ dùng cấu hình **Region từ caller**, còn credential được lấy từ default provider chain (profile/role/workload identity theo môi trường). Trong production, ưu tiên **IAM role/temporary credentials** và least privilege; không lưu access key trong source hoặc `application.yml` công khai. Một AWS service client thường được **tái sử dụng theo vòng đời application**, còn `DynamoDbTable<T>` là façade có schema và cũng có thể dùng chung.
+This configures **Region from the caller**, obtaining credentials from the default provider chain (profile/role/workload identity per environment). In production, prefer **IAM roles/temporary credentials** with least privilege; never store access keys in source code or public `application.yml` files. One AWS service client is normally **reused across the application lifecycle**, and `DynamoDbTable<T>` is a lightweight schema façade that can also be shared.
 
-**Region là một phần của identity hạ tầng:** tên table giống nhau ở hai Regions không mặc nhiên chỉ cùng dữ liệu. Với Global Tables, replication/consistency có lựa chọn mode riêng; không suy mọi thao tác chỉ vì “cùng tên table” là tuyến tới một bản duy nhất.
+**Region is part of infrastructure identity:** identical table names in two Regions do not point to the same data by default. With Global Tables, replication and consistency depend on explicit mode configuration; never assume "same table name" routes to a single shared instance.
 
-## 5. Ví dụ kiến trúc dữ liệu: Orders read model
+## 5. Sample Data Architecture: Orders Read Model
 
-Giả sử API thường thực hiện:
+Suppose an API routinely performs:
 
-1. `GetItem` theo `tenantId + orderId`.
-2. Liệt kê 20 đơn **mới nhất của một customer**, theo thời điểm tạo.
-3. Ghi trạng thái chỉ khi command mới hơn hoặc optimistic version phù hợp.
+1. `GetItem` by `tenantId + orderId`.
+2. Listing the 20 **newest orders of a customer** by creation time.
+3. Writing status updates only when the command is newer or matches an optimistic version.
 
-Ta thiết kế **một item tóm tắt trên mỗi order**:
+We model **one summary item per order**:
 
 ~~~text
 Base table: OrdersRead
@@ -127,25 +127,25 @@ SK = META
 status = PAID
 customerId = C-71
 sourceVersion = 8
-recordVersion = 3              (bản revision riêng cho DynamoDB adapter)
+recordVersion = 3              (internal revision for DynamoDB adapter)
 createdAt = 2026-11-29T09:00:00Z
 GSI1PK = TENANT#T-01#CUSTOMER#C-71
 GSI1SK = CREATED#2026-11-29T09:00:00Z#ORDER#O-1024
 ~~~
 
-Với GSI tên `gsi1` sử dụng `GSI1PK` (partition key) và `GSI1SK` (sort key), truy vấn “đơn mới nhất của customer” có đường đọc theo key, không cần scan cả table. Dữ liệu của GSI là **bản chiếu được cập nhật bất đồng bộ**; API đòi đọc mới ngay sau ghi có thể cần đọc base item hoặc contract eventual consistency.
+With GSI `gsi1` using `GSI1PK` (partition key) and `GSI1SK` (sort key), querying "newest orders of customer" has a key-based read path without scanning the table. GSI data is an **asynchronously updated projection**; APIs needing immediate read-your-write must read the base item or adopt an eventual-consistency contract.
 
-### 5.1. Vì sao không dùng customerId làm base partition key cho mọi thứ?
+### 5.1. Why Not Use `customerId` as Base Partition Key for Everything?
 
-Nếu API chủ đạo tra cứu theo orderId, base key nên hỗ trợ truy vấn đó. Thay base partition key bằng customerId có thể khiến `GetItem(tenant,orderId)` không còn khả thi nếu không biết customer, và một customer cực nóng có thể bị tập trung tải. **Thiết kế từ các query shapes**, rồi dùng index/denormalized items phù hợp; không chọn mapper trước khi biết key.
+If the primary API looks up by orderId, the base key should serve that lookup. Replacing the base partition key with customerId makes `GetItem(tenant,orderId)` impossible without knowing the customer, and concentrates traffic for hot customers. **Design from query shapes first**, adding indexes or denormalized items as needed—never pick a mapper before locking down keys.
 
-### 5.2. Không nhầm sort key với global sort
+### 5.2. Do Not Confuse Sort Key with Global Sort
 
-`SK` và GSI sort key giúp tổ chức kết quả **trong một partition key cụ thể**, không tự làm câu `ORDER BY createdAt DESC` toàn bảng hiệu quả. Muốn top-N toàn tenant, cần bảng/index/bucket được thiết kế riêng hoặc một tầng tổng hợp; không dùng `Scan` toàn bảng cho mỗi HTTP request.
+`SK` and GSI sort keys order results **within a single partition key**, not an efficient table-wide `ORDER BY createdAt DESC`. For tenant-wide top-N queries, design a dedicated table/index/bucket or aggregation tier instead of scanning the table per HTTP request.
 
-## 6. Low-level SDK: ánh xạ AttributeValue tường minh
+## 6. Low-Level SDK: Explicit `AttributeValue` Mapping
 
-`DynamoDbClient` nhận các giá trị được biểu diễn bằng `AttributeValue`: String là `S`, số là **chuỗi thập phân trong `N`**, boolean là `BOOL`, map là `M`, list là `L`.
+`DynamoDbClient` accepts typed `AttributeValue` wrappers: String is `S`, numbers are **decimal strings in `N`**, boolean is `BOOL`, maps are `M`, lists are `L`.
 
 ~~~java
 import java.util.Map;
@@ -180,14 +180,14 @@ final class RawOrderWriter {
 }
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `putItem` ghi **cả item**, nên nếu gọi trên item đã có mà không condition/version, nó có thể **thay item cũ** và bỏ những attributes chưa được gửi lại.
-- `attribute_not_exists(PK)` ở `PutItem` chặn ghi đè item có full key đã tồn tại trong trường hợp tạo mới này. Đây là **server-side condition** được đánh giá nguyên tử với lệnh ghi, không phải `getItem` rồi tự kiểm tra bằng Java.
-- `sourceVersion` lưu dưới dạng DynamoDB Number qua `.n("1")`, không phải String `.s("1")`.
-- Sự kiện cùng order nhưng status mới cần **update theo điều kiện**, không gọi lại create vô điều kiện.
+- `putItem` writes **the entire item**, so calling it on an existing key without a condition/version **replaces the old item** and discards omitted attributes.
+- `attribute_not_exists(PK)` on `PutItem` prevents overwriting an item whose full key already exists in this create case. This is a **server-side condition** evaluated atomically with the write, not a Java `getItem` check beforehand.
+- `sourceVersion` is stored as a DynamoDB Number via `.n("1")`, not a String `.s("1")`.
+- Subsequent events for the same order with updated status require **conditional updates**, not unconditional creates.
 
-### 6.1. Low-level GetItem
+### 6.1. Low-Level `GetItem`
 
 ~~~java
 import java.util.Map;
@@ -216,20 +216,20 @@ final class RawOrderReader {
 }
 ~~~
 
-Đối với **base table**, `consistentRead(true)` yêu cầu strongly consistent read ở phạm vi API hỗ trợ; đó là lựa chọn có chi phí và latency riêng, không phải default cần dùng mọi nơi. Kiểm tra `response.hasItem()`/`response.item()` theo contract trước khi đọc fields. Một phản hồi không có item từ đúng key/region/table khác với lỗi network/permission; đừng bắt mọi exception rồi trả “không tồn tại”.
+On a **base table**, `consistentRead(true)` requests strongly consistent reads within API limits; it carries its own cost/latency trade-off rather than being a mandatory default everywhere. Inspect `response.hasItem()`/`response.item()` per contract before reading fields. An empty item response from the right key/region/table differs from network/permission errors; never catch all exceptions and report "not found".
 
-### 6.2. Khi low-level là lựa chọn tốt
+### 6.2. When Is Low-Level the Better Choice?
 
-- Muốn `UpdateExpression` như `SET #s=:new, #v=:newVersion`, `ConditionExpression` phức tạp.
-- Một request xử lý các field động, chưa có Java model ổn định.
-- Muốn kiểm soát `ReturnValues`, consumed capacity, request id/metadata hoặc các tính năng service API chi tiết.
-- Viết migration/diagnostic adapter có quyền giới hạn, không áp toàn bộ reflection-based bean mapping.
+- You need `UpdateExpression` like `SET #s=:new, #v=:newVersion` or complex `ConditionExpression` logic.
+- Requests handle dynamic attributes lacking a fixed Java model.
+- You want explicit control over `ReturnValues`, consumed capacity, request IDs/metadata, or fine-grained service API options.
+- Writing narrow migration/diagnostic adapters without pulling in full reflection-based bean mapping.
 
-**Đánh đổi:** nhiều boilerplate và dễ map sai kiểu, null, decimal, set, binary. Với domain/read model ổn định, một typed mapper giúp giảm lỗi chuyển đổi lặp.
+**Trade-off:** more boilerplate and higher risk of type, null, decimal, set, or binary mapping mistakes. For stable domain/read models, a typed mapper cuts repetitive conversion bugs.
 
-## 7. Enhanced Client: ánh xạ JavaBean với @DynamoDbBean
+## 7. Enhanced Client: JavaBean Mapping with `@DynamoDbBean`
 
-Để chuyển một item thành object có kiểu, AWS SDK 2.x cung cấp `DynamoDbEnhancedClient` và `TableSchema<T>`. Cách dùng phổ biến nhất là **mutable JavaBean**, class có no-args constructor, getters/setters được tìm theo quy ước JavaBean và annotation trên getters.
+To map items to typed objects, AWS SDK 2.x offers `DynamoDbEnhancedClient` and `TableSchema<T>`. The most common approach uses a **mutable JavaBean** with a no-args constructor, standard JavaBean getters/setters, and annotations on getters.
 
 ~~~java
 import java.time.Instant;
@@ -291,16 +291,16 @@ public class OrderItem {
 }
 ~~~
 
-**Đặt class `public OrderItem` trong file Java tương ứng** khi đưa vào dự án. Một số điểm thiết kế:
+**Place `public class OrderItem` in its own matching Java file** in a real project. Design points:
 
-1. `getPk`/`getSk` mang annotation primary key; tên attributes thực là `PK`/`SK` nhờ `@DynamoDbAttribute`.
-2. `getGsi1pk`/`getGsi1sk` được đánh dấu cho GSI tên `gsi1`. AWS table **phải có GSI khớp tên và key**; annotation không tự tạo index.
-3. `createdAt` được map bằng converter có sẵn cho `Instant`. Format lưu trữ phải được kiểm chứng và thống nhất; nếu ứng dụng tự xây `GSI1SK` theo ISO timestamp, quy tắc sort key do **ứng dụng** quyết định.
-4. `sourceVersion` là phiên bản nghiệp vụ từ nguồn khác, không phải số phiên bản tự quản lý của SDK.
-5. `recordVersion` dùng `@DynamoDbVersionAttribute` cho **VersionedRecordExtension** (optimistic locking) ở Enhanced Client. Nó không tự bảo vệ mọi low-level/raw writer.
-6. Dùng **`Long` thay cho `long`** để biểu diễn thuộc tính có thể thiếu; Java primitive khiến việc phân biệt absent/null/default khó hơn.
+1. `getPk`/`getSk` carry primary key annotations; actual DynamoDB attribute names are `PK`/`SK` via `@DynamoDbAttribute`.
+2. `getGsi1pk`/`getGsi1sk` map to GSI named `gsi1`. The AWS table **must physically define a matching GSI name and keys**; annotations never create indexes.
+3. `createdAt` uses the built-in converter for `Instant`. Verify and standardize the stored format; if the app constructs `GSI1SK` using ISO timestamps, the **application** enforces sort-key formatting rules.
+4. `sourceVersion` is the business version from the upstream source, distinct from the SDK-managed revision number.
+5. `recordVersion` uses `@DynamoDbVersionAttribute` for Enhanced Client's **VersionedRecordExtension** (optimistic locking). It does not protect raw/low-level writers automatically.
+6. Use **`Long` instead of `long`** for attributes that may be absent; Java primitives blur the line between missing, null, and default 0.
 
-### 7.1. Gắn table schema và tái sử dụng
+### 7.1. Binding and Reusing `TableSchema`
 
 ~~~java
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
@@ -319,9 +319,9 @@ final class OrderTableFactory {
 }
 ~~~
 
-`TableSchema.fromBean` diễn giải annotation theo quy ước JavaBean. **Reflection/mapping được chuẩn bị phía client**, vì vậy nên tạo table adapter một lần thay vì dựng schema cho mỗi HTTP request. Schema in-memory phải tương thích key types, attribute names và GSI của table đã triển khai.
+`TableSchema.fromBean` inspects annotations via JavaBean conventions. **Reflection/mapping setup happens client-side**, so create table adapters once instead of rebuilding schemas per HTTP request. The in-memory schema must match key types, attribute names, and GSIs on the deployed table.
 
-### 7.2. Sơ đồ chuyển đổi
+### 7.2. Conversion Flow
 
 ~~~mermaid
 flowchart LR
@@ -329,14 +329,14 @@ flowchart LR
     S --> M["PK/SK/GSI1PK/GSI1SK converters"]
     M --> D[("DynamoDB OrdersRead")]
     D --> M
-    M --> B["OrderItem được hydrate"]
+    M --> B["Hydrated OrderItem"]
 ~~~
 
-Mapping tự động giúp giảm boilerplate nhưng **không định nghĩa đúng business invariant thay bạn**. Nếu một attribute ban đầu là String rồi service khác ghi Number, SDK có thể báo lỗi chuyển đổi. Khi schema tiến hóa, version và migration phải được quản lý độc lập với annotation.
+Automatic mapping cuts boilerplate yet **never enforces business invariants for you**. If an attribute was originally String and another service writes Number, the SDK can fail conversion. As schemas evolve, manage versions and migrations independently of annotations.
 
-## 8. CRUD có kiểu bằng DynamoDbTable<OrderItem>
+## 8. Typed CRUD via `DynamoDbTable<OrderItem>`
 
-### 8.1. PutItem: ghi toàn item
+### 8.1. `PutItem`: Writing the Whole Item
 
 ~~~java
 import java.time.Instant;
@@ -366,9 +366,9 @@ final class OrderWriteRepository {
 }
 ~~~
 
-Ví dụ này mang tính demo: với `@DynamoDbVersionAttribute`, Enhanced Client thêm logic version theo extension. **Không dùng `putItem` vô điều kiện như một create command tổng quát** khi ứng dụng có thể gọi lại từ dữ liệu stale; xây hợp đồng rõ giữa **create-if-absent**, **replace**, **update** và **idempotent replay**. Những writer dùng low-level không đi qua extension có thể phá version contract.
+This is a demo: with `@DynamoDbVersionAttribute`, Enhanced Client applies version extension rules. **Never use unconditional `putItem` as a general create command** when callers can replay stale data; define explicit contracts for **create-if-absent**, **replace**, **update**, and **idempotent replay**. Low-level writers bypassing the extension can break the version contract.
 
-### 8.2. GetItem: đọc đúng full primary key
+### 8.2. `GetItem`: Reading with Full Primary Key
 
 ~~~java
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -390,9 +390,9 @@ final class OrderReadRepository {
 }
 ~~~
 
-Khi không tìm được item, `getItem` có thể trả `null`. Không trả **404** nếu mới đọc từ một projection có eventual consistency mà nguồn dữ liệu còn phải được kiểm tra theo hợp đồng. Trong API multi-tenant, kiểm tra authorization riêng; **ghép đúng tenant vào key không phải một kiểm tra quyền đầy đủ**.
+When absent, `getItem` returns `null`. Never return **404** when reading from an eventually consistent projection if the authoritative source must still be checked per contract. In multi-tenant APIs, enforce authorization separately; **embedding tenant in the key is not a complete permission check**.
 
-### 8.3. UpdateItem: khác với replace toàn item
+### 8.3. `UpdateItem`: Distinct from Full-Item Replacement
 
 ~~~java
 OrderItem current = table.getItem(Key.builder()
@@ -407,13 +407,13 @@ current.setStatus("SHIPPED");
 table.updateItem(current);
 ~~~
 
-Mẫu `read → change → update` có thể phù hợp nếu dùng `@DynamoDbVersionAttribute` và mọi writer đều tuân theo optimistic locking. Nhưng có **race condition** nếu ứng dụng bỏ version guard hoặc dùng raw update chỉ theo key. Cũng cần biết semantics của **null attributes** trên `updateItem`, được giải thích ở phần sau.
+This `read → change → update` flow works when `@DynamoDbVersionAttribute` is active and all writers obey optimistic locking. Without a version guard or if raw writers update by key alone, a **race condition** remains. You must also understand **null attribute** semantics on `updateItem`, covered later.
 
-## 9. Query theo khóa và sort key: không phải Scan
+## 9. Key and Sort-Key Queries: Not Scans
 
-### 9.1. Query base table trên một partition key
+### 9.1. Querying the Base Table on One Partition Key
 
-Giả sử base table chứa nhiều items có cùng PK nhưng SK khác nhau. Một query có khóa sẽ đọc những items thuộc partition key đó:
+Suppose a base table holds multiple items sharing PK with different SKs. A key-based query reads items in that partition key:
 
 ~~~java
 import java.util.ArrayList;
@@ -443,11 +443,11 @@ final class OrderPartitionReader {
 }
 ~~~
 
-**`limit(20)` ở DynamoDB Query là số items được đánh giá trong một request/page, không nhất thiết là 20 items sau FilterExpression hoặc giới hạn tổng của toàn bộ pages**. Mẫu ở trên **cố ý chỉ lấy trang đầu**; nếu API cần trang kế, phải trả cursor/`LastEvaluatedKey` phù hợp. Đừng đổi thành `pages.items().stream().toList()` nếu không muốn tải **toàn bộ kết quả**.
+**`limit(20)` in DynamoDB Query caps evaluated items per request/page, not necessarily 20 post-filter items or a total cap across all pages.** The snippet **intentionally fetches only the first page**; if the API supports subsequent pages, return a suitable cursor/`LastEvaluatedKey`. Never switch to `pages.items().stream().toList()` unless you want to load **every matching page**.
 
-### 9.2. Sort key range và begins_with
+### 9.2. Sort Key Ranges and `begins_with`
 
-Nếu table được thiết kế theo `PK=TENANT#...#ORDER#...` và SK đại diện timeline như `EVENT#2026-11-29T...`, có thể query các items theo prefix:
+If a table uses `PK=TENANT#...#ORDER#...` with timeline SKs like `EVENT#2026-11-29T...`, you can query by prefix:
 
 ~~~java
 var condition = QueryConditional.sortBeginsWith(k -> k
@@ -460,23 +460,23 @@ var pages = table.query(r -> r
     .limit(20));
 ~~~
 
-Ví dụ này thuộc **query shape có nhiều items với cùng PK**, không phải bảng `OrdersRead` chỉ có `SK=META`. Nếu thực tế table chỉ lưu item META, `EVENT#...` sẽ không có dữ liệu. **Mapper không tự sinh các sort-key records**; table design phải tương ứng với những truy vấn cần phục vụ.
+This fits a **multi-item-per-PK query shape**, not the `OrdersRead` table where every item has `SK=META`. If the table actually holds only META items, `EVENT#...` returns nothing. **Mappers do not generate sort-key records automatically**; physical table design must match your queries.
 
-### 9.3. Query hay Scan?
+### 9.3. Query vs Scan
 
 | Query | Scan |
 |---|---|
-| Cần partition key (trừ các khả năng index/biểu thức đặc thù) | Đọc/duyệt qua nhiều items trên bảng/index |
-| Có thể dùng sort-key equality/range | FilterExpression không làm Scan thành lookup theo key |
-| Thường hiệu quả cho request nghiệp vụ nếu key thiết kế đúng | Phù hợp hơn cho backfill, diagnostics, export có ngân sách |
-| Có pages/`LastEvaluatedKey` | Cũng có pages/`LastEvaluatedKey` |
-| Truy vấn một customer qua GSI phù hợp | Quét mọi đơn rồi lọc customer là anti-pattern nóng |
+| Requires partition key (outside specialized index/expression capabilities) | Traverses many items across the table/index |
+| Supports sort-key equality/ranges | FilterExpression does not turn Scan into a key lookup |
+| Efficient for online requests when keys are designed properly | Better suited for budgeted backfills, diagnostics, or exports |
+| Paginates with `LastEvaluatedKey` | Also paginates with `LastEvaluatedKey` |
+| Querying one customer via a matching GSI | Scanning all orders and filtering customer is a hot anti-pattern |
 
-**FilterExpression được áp dụng sau khi DynamoDB đã đọc/evaluate items**, không giảm RCU tương ứng với một key lookup tốt. Nếu query thường xuyên lọc theo field ngoài khóa, cân nhắc thêm GSI hoặc mô hình hóa item khác.
+**FilterExpression runs after DynamoDB reads/evaluates items**, so it does not cut RCUs down to a key lookup. When queries routinely filter by non-key attributes, add a GSI or remodel items.
 
-## 10. GSI với Enhanced Client: mapper và physical index phải khớp
+## 10. GSIs with Enhanced Client: Mapper and Physical Index Must Match
 
-Với `OrderItem` đã khai báo annotations `@DynamoDbSecondaryPartitionKey(indexNames="gsi1")` và `@DynamoDbSecondarySortKey`, đọc đơn theo customer:
+With `OrderItem` annotated with `@DynamoDbSecondaryPartitionKey(indexNames="gsi1")` and `@DynamoDbSecondarySortKey`, read a customer's orders:
 
 ~~~java
 import java.util.List;
@@ -510,21 +510,21 @@ final class OrdersByCustomer {
 }
 ~~~
 
-**Điều kiện vận hành:**
+**Operational prerequisites:**
 
-- AWS table phải có physical GSI tên `gsi1`, partition key `GSI1PK` và sort key `GSI1SK` đúng kiểu String.
-- GSI chỉ chứa attributes được **project** vào index; nếu Java bean mong đọc các thuộc tính chưa được project, chúng có thể thiếu trong kết quả hoặc cần đọc lại base item. Projection type `ALL`/`INCLUDE`/`KEYS_ONLY` phải là quyết định có chủ đích.
-- **GSI đọc eventual consistency**, không có tùy chọn strong read tương đương base table. Không gọi `consistentRead(true)` trên GSI để ép mới nhất; DynamoDB sẽ từ chối.
-- `scanIndexForward(false)` đảo thứ tự trong **một GSI partition**; không tạo global order across customers.
-- `limit(20)` là items evaluated cho **một page**, không đảm bảo đúng 20 kết quả sau filtering.
+- The AWS table must have a physical GSI named `gsi1`, with String partition key `GSI1PK` and String sort key `GSI1SK`.
+- GSIs contain only **projected** attributes; if the Java bean expects unprojected fields, they will arrive missing/null or require reading the base item. Choose `ALL`/`INCLUDE`/`KEYS_ONLY` deliberately.
+- **GSIs provide eventual consistency**, lacking the base table's strong-read option. Never pass `consistentRead(true)` on a GSI expecting latest writes; DynamoDB rejects it.
+- `scanIndexForward(false)` reverses order within **one GSI partition**; it does not impose global order across customers.
+- `limit(20)` caps evaluated items for **one page**, not guaranteeing 20 post-filter results.
 
-### 10.1. Sparse GSI là một lựa chọn thiết kế
+### 10.1. Sparse GSIs Are an Intentional Design Option
 
-Nếu một item không có `GSI1PK` hoặc `GSI1SK` cần thiết, nó có thể không xuất hiện trong index tương ứng. Điều này có ích cho sparse index (chỉ index các items cần query) nhưng cũng gây **mất bản ghi** nếu mapper/producer vô tình bỏ khóa GSI. Đưa việc kiểm tra các attributes bắt buộc của index vào validation và integration tests.
+If an item lacks `GSI1PK` or `GSI1SK`, it is omitted from the index. That enables sparse indexes (indexing only relevant subsets), yet also causes **missing records** if mappers/producers accidentally omit GSI keys. Validate mandatory index attributes and cover them in integration tests.
 
-## 11. Ánh xạ class bất biến: @DynamoDbImmutable
+## 11. Mapping Immutable Classes: `@DynamoDbImmutable`
 
-Mutable bean đơn giản cho SDK nhưng domain code có thể muốn **object bất biến** để tránh bị sửa giữa các luồng. AWS Enhanced Client hỗ trợ `@DynamoDbImmutable(builder=...)` và `TableSchema.fromImmutableClass(...)`.
+Mutable beans are straightforward for the SDK, whereas domain code often prefers **immutable objects** to prevent cross-thread mutation. AWS Enhanced Client supports `@DynamoDbImmutable(builder=...)` with `TableSchema.fromImmutableClass(...)`.
 
 ~~~java
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbImmutable;
@@ -583,21 +583,21 @@ OrderSnapshot snapshot = OrderSnapshot.builder()
 immutableTable.putItem(snapshot);
 ~~~
 
-**Đây là một lớp `OrderSnapshot` và table demo riêng**; nó không dùng schema `OrderItem` đã có GSI/recordVersion. Trong một dự án thực cần chọn **một schema mapping nhất quán theo table/query**, không đổi class rồi âm thầm bỏ GSI/version attributes.
+**This is a separate demo `OrderSnapshot` class and table**; it omits `OrderItem`'s GSI and recordVersion. In real projects, maintain **one consistent schema mapping per table/query**—never swap classes and silently drop GSI/version attributes.
 
-### 11.1. Các điều kiện của @DynamoDbImmutable
+### 11.1. Rules for `@DynamoDbImmutable`
 
-- Class có getters cho các thuộc tính cần map; builder có methods tương ứng **đúng tên và kiểu**.
-- Builder có `build()` trả về immutable class và cách tạo builder được SDK tìm thấy (`public static builder()` hoặc public no-arg constructor của builder).
-- Một method public không phải getter của DynamoDB và không thuộc `Object` nên được đánh dấu `@DynamoDbIgnore` khi cần; nếu không, schema scanner có thể diễn giải sai.
-- Dùng `TableSchema.fromImmutableClass`, không dùng `fromBean` cho class không có setters.
-- Với Lombok, annotation phải được đặt **trên getters được sinh ra**, không chỉ trên field theo thói quen JPA.
+- The class exposes getters for mapped attributes; the builder provides matching methods with **identical names and types**.
+- The builder exposes `build()` returning the immutable class, and SDK-discoverable builder creation (`public static builder()` or public no-arg builder constructor).
+- Public methods that are not DynamoDB getters and not from `Object` should carry `@DynamoDbIgnore` when needed; otherwise schema scanning can misinterpret them.
+- Use `TableSchema.fromImmutableClass`, not `fromBean`, for setterless classes.
+- With Lombok, annotations must target **generated getters**, not merely fields as in JPA habits.
 
-**Java `record` không tự động được hỗ trợ y hệt `@DynamoDbImmutable` nếu không có builder/map schema tương thích**. Nếu thích record cho domain, có thể tạo persistence bean/immutable DTO riêng và ánh xạ rõ giữa hai tầng, hoặc dùng `TableSchema` tĩnh/extension phù hợp.
+**Java `record` types are not automatically supported identically to `@DynamoDbImmutable` without compatible builder/mapping schemas.** If you want records in the domain, keep separate persistence beans/immutable DTOs and map explicitly between layers, or use `StaticTableSchema`/compatible extensions.
 
-## 12. StaticTableSchema: khai báo rõ không cần annotation/reflection
+## 12. `StaticTableSchema`: Explicit Mapping Without Annotations or Reflection
 
-Khi dự án yêu cầu mapping thật tường minh, có thể định nghĩa schema bằng builder:
+When a project demands fully explicit mapping, define the schema via builder:
 
 ~~~java
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
@@ -626,32 +626,32 @@ final class StaticOrderSchemas {
 }
 ~~~
 
-**Schema `SIMPLE` ở đây cố ý chỉ có PK/SK/status để dạy builder API**; **không dùng nó thay `fromBean(OrderItem.class)` cho OrdersRead production** vì nó không map GSI, sourceVersion và recordVersion. Nếu dùng static schema thật, phải khai báo **đầy đủ** attributes cần lưu và index tags; version extension cần attribute tag phù hợp.
+**Here `SIMPLE` intentionally includes only PK/SK/status to teach the builder API**; **never substitute it for `fromBean(OrderItem.class)` on production `OrdersRead`** because it omits GSI, sourceVersion, and recordVersion. Real static schemas must declare **all** persisted attributes, index tags, and version extension tags.
 
-**Khi nào nên dùng static schema?** Khi muốn tránh suy đoán reflection/JavaBean conventions, muốn mapping giữa domain class và DynamoDB attributes rõ ràng, hoặc khi legacy class không thể sửa annotations. Đánh đổi là code dài và phải giữ schema builder đồng bộ với domain/schema migration.
+**When to use static schemas?** When avoiding reflection/JavaBean guessing, keeping domain-to-DynamoDB attribute mappings explicit, or adapting legacy classes that cannot be annotated. Trade-off: verbose code that must stay synchronized with domain and schema migrations.
 
-## 13. AttributeConverter: khi Java type không có mapping phù hợp
+## 13. `AttributeConverter`: When Java Types Need Custom Serialization
 
-DynamoDB lưu một tập attribute types giới hạn, còn Java có `UUID`, `Instant`, `BigDecimal`, `Money`, `EmailAddress`, `Enum`, `List<T>`... SDK có nhiều converters mặc định nhưng **không mọi domain value object đều được hiểu theo format bạn muốn**.
+DynamoDB stores a limited set of attribute types, while Java uses `UUID`, `Instant`, `BigDecimal`, `Money`, `EmailAddress`, `Enum`, `List<T>`, etc. The SDK ships many built-in converters, though **not every domain value object serializes in your desired format automatically**.
 
-### 13.1. Dùng converter mặc định trước
+### 13.1. Prefer Built-In Converters First
 
-| Kiểu dữ liệu Java | Cách xử lý thông dụng | Cảnh báo |
+| Java Type | Typical Handling | Caution |
 |---|---|---|
-| `String` | DynamoDB `S` | Sort key string sắp theo byte/lexicographic, không tự theo số |
-| `Long`/`Integer` | DynamoDB `N` | DynamoDB number không lưu như Java binary integer |
-| `BigDecimal` | DynamoDB `N` theo converter phù hợp | Kiểm tra precision, scale, range |
-| `Boolean` | DynamoDB `BOOL` | Phân biệt missing, false và DynamoDB NULL |
-| `Instant` | Converter tương thích SDK | Format cần thống nhất, không tự suy sort theo thời gian |
-| `List<T>`/`Map<K,V>` | DynamoDB `L`/`M` nếu converter hỗ trợ | Nested data lớn dễ vượt giới hạn item |
-| `byte[]`/binary | DynamoDB `B` | Không nhúng blob lớn không giới hạn |
-| `Enum`/value object | Converter mặc định hoặc custom | Tên enum/schema evolution cần versioning |
+| `String` | DynamoDB `S` | String sort keys order lexically by bytes, not numerically |
+| `Long`/`Integer` | DynamoDB `N` | DynamoDB numbers are not stored as Java binary integers |
+| `BigDecimal` | DynamoDB `N` via compatible converter | Verify precision, scale, and range |
+| `Boolean` | DynamoDB `BOOL` | Distinguish missing, false, and DynamoDB NULL |
+| `Instant` | SDK-compatible converter | Format must be uniform; don't assume automatic time sorting |
+| `List<T>`/`Map<K,V>` | DynamoDB `L`/`M` if converters exist | Large nested structures risk item size limits |
+| `byte[]`/binary | DynamoDB `B` | Never embed unbounded blobs |
+| `Enum`/value object | Default or custom converter | Enum renaming/schema evolution needs versioning |
 
-Dùng **wrapper types** cho properties tùy chọn. Với ``long`` primitive, một field thiếu có thể trở thành 0 khi hydrate theo logic model của Java, gây nhầm với giá trị thật.
+Use **wrapper types** for optional properties. A primitive `long` can hydrate missing values to 0 in Java logic, confusing absence with zero.
 
-### 13.2. Custom converter cho một domain type
+### 13.2. Custom Converter for a Domain Type
 
-Ví dụ domain có `OrderState`, muốn lưu như String chuẩn:
+Suppose domain `OrderState` should persist as a standard String:
 
 ~~~java
 enum OrderState { PENDING, PAID, CANCELLED }
@@ -688,36 +688,36 @@ public final class OrderStateConverter
 }
 ~~~
 
-Gắn vào getter của model có property `OrderState state`:
+Attach to the model's `OrderState state` getter:
 
 ~~~java
 @DynamoDbConvertedBy(OrderStateConverter.class)
 public OrderState getState() { return state; }
 ~~~
 
-**Đoạn annotation là fragment**, cần import `software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbConvertedBy` và một JavaBean đầy đủ. Trong production, hãy định nghĩa behavior khi DynamoDB chứa trạng thái không biết (ví dụ enum mới từ phiên bản service khác), sai kiểu `N` thay vì `S`, null hoặc field missing; nếu không, `valueOf` sẽ ném exception và làm cả read path thất bại.
+**The annotation snippet is a fragment** requiring `software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbConvertedBy` inside a full JavaBean. In production, define behavior when DynamoDB holds an unknown state (e.g., a new enum value from another service version), wrong type `N` instead of `S`, null, or missing field; otherwise `valueOf` throws and breaks the entire read path.
 
-### 13.3. Đừng lưu secrets hoặc tùy ý deserialize object
+### 13.3. Never Store Secrets or Deserialize Arbitrary Objects
 
-AttributeConverter không tự mã hóa dữ liệu nhạy cảm, không xác thực JSON và không giải quyết authorization. Nếu dữ liệu cần encryption, IAM/KMS/crypto-at-rest/in-transit và chính sách tokenization phải thiết kế ở tầng phù hợp. Custom converter chỉ kiểm soát **biểu diễn kiểu**, không phải toàn bộ security.
+`AttributeConverter` does not encrypt sensitive data, validate arbitrary JSON, or enforce authorization. Encryption requires IAM/KMS/encryption-at-rest/in-transit and tokenization policies at the proper layer. Custom converters control **type representation**, not full security.
 
-## 14. Null, absent và partial update: nơi dễ làm mất dữ liệu
+## 14. Null, Absent, and Partial Updates: Where Data Gets Lost Easily
 
-Một JavaBean có property `null` không mặc nhiên có nghĩa “giữ nguyên field trong DynamoDB”. AWS Enhanced Client có **semantics khác nhau** giữa `putItem`, `updateItem` và các chế độ `IgnoreNullsMode`.
+A `null` property on a JavaBean does not automatically mean "leave the DynamoDB attribute untouched". AWS Enhanced Client exhibits **different semantics** across `putItem`, `updateItem`, and `IgnoreNullsMode` settings.
 
-Giả sử item đang có `status=PAID`, `sourceVersion=8`, `createdAt` và `customerNote`. Một developer tạo object mới chỉ có `PK`, `SK`, `status=SHIPPED` rồi gọi `table.updateItem(patch)`. Với hành vi **DEFAULT**, những mapped attributes trong object có `null` có thể tạo thao tác **REMOVE**, làm mất `customerNote` hoặc `createdAt` nếu chúng thuộc schema mapping. **Không thử partial update bằng object rỗng mà chưa xác nhận null behavior.**
+Suppose an item currently has `status=PAID`, `sourceVersion=8`, `createdAt`, and `customerNote`. A developer constructs a new bean setting only `PK`, `SK`, and `status=SHIPPED`, then calls `table.updateItem(patch)`. Under **DEFAULT** behavior, mapped attributes holding `null` on the bean can generate **REMOVE** operations, wiping `customerNote` or `createdAt` if mapped in the schema. **Never attempt partial updates with sparse beans before confirming null behavior.**
 
-### 14.1. Các chế độ update
+### 14.1. Update Modes
 
-| Chế độ | Null-valued top-level fields | Nested bean/map | Dùng khi |
+| Mode | Null-Valued Top-Level Fields | Nested Bean/Map | When to Use |
 |---|---|---|---|
-| `IgnoreNullsMode.DEFAULT` | Null có thể thành REMOVE | Null nested cũng có thể remove | Cập nhật theo desired state đầy đủ |
-| `IgnoreNullsMode.SCALAR_ONLY` | Bỏ qua null; update scalar non-null | Partial nested scalar khi map cha đã tồn tại | Patch một vài fields |
-| `IgnoreNullsMode.MAPS_ONLY` | Bỏ qua null top-level | Có thể tạo/thay toàn bộ bean/map được cung cấp | Tạo/thay nested map |
+| `IgnoreNullsMode.DEFAULT` | Nulls can generate REMOVE | Nested nulls can also remove | Full desired-state updates |
+| `IgnoreNullsMode.SCALAR_ONLY` | Ignores nulls; updates non-null scalars | Partial nested scalars when parent map exists | Patching a few fields |
+| `IgnoreNullsMode.MAPS_ONLY` | Ignores top-level nulls | Can create/replace provided nested bean/map | Creating/replacing nested maps |
 
-Với nested path chưa tồn tại, `SCALAR_ONLY` có thể trả validation error do thiếu map cha; chọn mode theo **hợp đồng dữ liệu**. `IgnoreNullsMode` không tự thay thế conditional write, kiểm tra quyền hoặc source-version guard.
+When a nested path does not exist yet, `SCALAR_ONLY` can fail validation due to the missing parent map; pick modes based on **data contracts**. `IgnoreNullsMode` never replaces conditional writes, permission checks, or source-version guards.
 
-### 14.2. Ví dụ partial update có giới hạn
+### 14.2. Bounded Partial Update Example
 
 ~~~java
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -746,17 +746,17 @@ final class OrderStatusPatcher {
 }
 ~~~
 
-Ví dụ giả định `recordVersion` đã được đọc/xác nhận theo extension của SDK và item **đang tồn tại**. Nó minh họa partial update tránh xóa null scalar và optimistic version, **chưa kiểm tra business transition**, `sourceVersion` hay tenant authorization. Nếu update phải mang version nguồn, dùng một condition so sánh trong lệnh ghi nguyên tử.
+This assumes `recordVersion` was previously read/verified per the SDK extension and the item **already exists**. It shows partial updates preserving null scalars with optimistic versioning, while **not yet checking business transitions**, `sourceVersion`, or tenant authorization. When updates must verify source version, include a comparison condition atomically on the write.
 
-### 14.3. Missing khác DynamoDB NULL
+### 14.3. Missing Differs from DynamoDB `NULL`
 
-Ở low-level, DynamoDB `NULL` là một **attribute value type**; attribute **không tồn tại** là trường hợp khác. `attribute_exists(field)` kiểm tra hiện diện, không hỏi “giá trị Java có khác null”. Mapper đọc missing và explicit NULL đều có thể tạo `null` trong Java, khiến một phần semantics bị mất.
+At the low level, DynamoDB `NULL` is an **explicit attribute value type**; an **absent** attribute is distinct. `attribute_exists(field)` tests presence, not "is Java value non-null". Mappers reading both missing attributes and explicit NULLs may hydrate Java `null`, losing part of the distinction.
 
-Nếu hợp đồng yêu cầu phân biệt **absent/null/empty string/empty collection**, dùng DTO/presence flag hoặc low-level `AttributeValue`/Enhanced Document API. Với optional numeric, dùng `Long` thay vì `long` để tránh nhầm missing với zero.
+When contracts must distinguish **absent/null/empty string/empty collection**, use DTO presence flags or the low-level `AttributeValue`/Enhanced Document API. For optional numbers, use `Long` instead of `long` to avoid confusing missing with zero.
 
-## 15. Conditional writes: kiểm tra và ghi trên server
+## 15. Conditional Writes: Server-Side Check-and-Write
 
-Một lost-update race:
+A lost-update race:
 
 ~~~text
 Client A: GetItem -> sourceVersion=7
@@ -765,9 +765,9 @@ Client A: UpdateItem status=PAID, sourceVersion=8
 Client B: UpdateItem status=CANCELLED, sourceVersion=8
 ~~~
 
-Nếu B ghi chỉ dựa trên key, trạng thái A có thể bị **ghi đè**. Cần điều kiện **được DynamoDB đánh giá cùng lệnh ghi**, không phải chỉ chạy `if (old.version == expected)` trong Java trước đó.
+If B writes solely by key, A's state gets **overwritten**. You need a condition **evaluated by DynamoDB atomically with the write**, not merely `if (old.version == expected)` in Java beforehand.
 
-### 15.1. Low-level UpdateItem với sourceVersion guard
+### 15.1. Low-Level `UpdateItem` with `sourceVersion` Guard
 
 ~~~java
 import java.util.Map;
@@ -820,11 +820,11 @@ final class GuardedOrderProjectionWriter {
 }
 ~~~
 
-**Ngữ nghĩa:** `attribute_exists(PK)` yêu cầu item đã có. Event mới chỉ được áp dụng nếu `sourceVersion` chưa tồn tại hoặc nhỏ hơn `incoming`; `status` và version được ghi **trong cùng một item update**. Khi v7 đến **sau v8**, condition từ chối; đó có thể là **STALE_EVENT**, không nhất thiết là lỗi hạ tầng. Hai writers cùng gửi v8 vào item đang v7 cũng không thể cùng áp dụng.
+**Semantics:** `attribute_exists(PK)` requires the item to exist. A new event applies only if `sourceVersion` is absent or strictly less than `incoming`; `status` and version update in **the same item write**. When v7 arrives **after v8**, the condition rejects it—that is a **STALE_EVENT**, not necessarily an infrastructure failure. Two writers both sending v8 against v7 also cannot both apply.
 
-Nếu sourceVersion thiếu vì legacy data, cần migration/validation và chiến lược phân biệt record mới với record lỗi. Trường hợp caller nhận timeout, **không thể kết luận lệnh đã bị từ chối** nếu chưa có phản hồi.
+If `sourceVersion` can be absent on legacy rows, establish a migration/validation policy distinguishing new vs malformed records. If the caller hits a timeout, **never assume the command was rejected** without a response.
 
-### 15.2. ConditionalCheckFailedException có nghĩa gì?
+### 15.2. What Does `ConditionalCheckFailedException` Mean?
 
 ~~~java
 import software.amazon.awssdk.services.dynamodb.model
@@ -833,19 +833,19 @@ import software.amazon.awssdk.services.dynamodb.model
 try {
     writer.applyIfNewer(pk, "PAID", 8L);
 } catch (ConditionalCheckFailedException conflict) {
-    // Đọc lại/đối soát: event đã áp dụng?
-    // Đã có version mới hơn? Item bị xóa?
+    // Re-read/reconcile: was the event already applied?
+    // Does a newer version exist? Was the item deleted?
 }
 ~~~
 
-`ConditionalCheckFailedException` là phản hồi **condition không thỏa**, không phải “thất bại mạng”. Với conditional create, nó có thể nghĩa item đã có; với source-version guard, có thể nghĩa version hiện tại mới hơn, bằng hoặc item thiếu. **Không retry y hệt vô hạn**, và không gộp tất cả tình huống vào 404.
+`ConditionalCheckFailedException` means **the condition failed**, not "network failure". On conditional create, it may mean the item already exists; on a source-version guard, it may mean the current version is newer, equal, or the item is missing. **Never retry infinitely unchanged**, and never collapse all outcomes into 404.
 
-## 16. @DynamoDbVersionAttribute: optimistic locking có kiểu
+## 16. `@DynamoDbVersionAttribute`: Typed Optimistic Locking
 
-`@DynamoDbVersionAttribute` dùng **VersionedRecordExtension** của Enhanced Client theo dõi revision của item và tạo điều kiện ghi theo version:
+`@DynamoDbVersionAttribute` uses Enhanced Client's **VersionedRecordExtension** to track item revisions and attach version conditions to writes:
 
 ~~~java
-// Fragment trong @DynamoDbBean, annotation import từ
+// Fragment inside @DynamoDbBean, annotation imported from
 // software.amazon.awssdk.enhanced.dynamodb.extensions.annotations.
 private Long recordVersion;
 
@@ -854,18 +854,18 @@ public Long getRecordVersion() { return recordVersion; }
 public void setRecordVersion(Long version) { recordVersion = version; }
 ~~~
 
-Hai request cùng đọc `recordVersion`; khi request A ghi và version tăng, request B mang snapshot cũ bị từ chối bởi version check. Giá trị khởi tạo/tăng có thể cấu hình `startAt`/`incrementBy`; **xác nhận chính xác trên SDK version đang dùng** trước khi hardcode kỳ vọng “version đầu luôn 0” hoặc “luôn 1”.
+Two requests read the same `recordVersion`; once A writes and increments the version, B holding the old snapshot is rejected by the version check. Initial and step values can be configured via `startAt`/`incrementBy`; **verify exact behavior on your SDK version** before hardcoding assumptions like "initial version is always 0" or "always 1".
 
-### 16.1. Hai loại version không thay thế nhau
+### 16.1. Two Version Types Do Not Replace Each Other
 
-- `recordVersion`: CAS của **DynamoDB item**, khi dùng đường ghi có extension.
-- `sourceVersion`: thứ tự/độ mới của **event nghiệp vụ** từ nguồn có thẩm quyền.
+- `recordVersion`: CAS for the **DynamoDB item**, when using writes routed through the extension.
+- `sourceVersion`: sequence/freshness of the **business event** from the authoritative source.
 
-Một consumer đọc item v8 với `recordVersion` mới nhất vẫn có thể ghi **status của event v7** nếu chỉ kiểm tra recordVersion và bỏ qua sourceVersion. Vì thế **optimistic locking của SDK không thay được sourceVersion guard**.
+A consumer reading a v8 item with its latest `recordVersion` could still overwrite **with stale event v7's status** if it checks only recordVersion and ignores sourceVersion. Therefore **SDK optimistic locking does not replace a sourceVersion guard**.
 
-### 16.2. Delete không tự an toàn vì có annotation
+### 16.2. Delete Is Not Automatically Protected by the Annotation
 
-Ở SDK Java v2 Enhanced Client, version annotation **không tự thêm condition khi `deleteItem`**. Nếu chỉ cho xóa khi revision khớp, dùng `DeleteItemEnhancedRequest` có `conditionExpression`:
+In AWS SDK Java v2 Enhanced Client, the version annotation **does not automatically add a condition to `deleteItem`**. To delete only when revision matches, use `DeleteItemEnhancedRequest` with `conditionExpression`:
 
 ~~~java
 import software.amazon.awssdk.enhanced.dynamodb.Expression;
@@ -895,15 +895,15 @@ final class GuardedOrderDelete {
 }
 ~~~
 
-Nếu item thiếu hoặc version khác, condition không thỏa; caller phải phân biệt theo domain. Xóa còn cần authorization, audit/retention. Một call `deleteItem(key)` đơn thuần **không** tự bảo vệ revision dù bean có annotation.
+If the item is missing or version differs, the condition fails; callers must handle domain distinctions. Deletions also require authorization and audit/retention checks. Calling bare `deleteItem(key)` **does not** check revisions even when the bean carries `@DynamoDbVersionAttribute`.
 
-### 16.3. Custom extensions có thể vô hiệu hóa version handling
+### 16.3. Custom Extensions Can Disable Default Version Handling
 
-Khi cấu hình extensions tường minh cho Enhanced Client, các extensions mặc định có thể **không còn tự được nạp**. Nếu muốn dùng `VersionedRecordExtension` cùng custom extension, phải đưa nó vào danh sách theo tài liệu SDK. Mỗi lần đổi client configuration, hãy kiểm tra optimistic conflict bằng integration test.
+When configuring explicit extensions on Enhanced Client, default extensions may **no longer load automatically**. To keep `VersionedRecordExtension` alongside custom extensions, explicitly include it in the extension list per SDK docs. Whenever client extensions change, verify optimistic conflicts with an integration test.
 
-## 17. DynamoDB transactions và ranh giới nhiều kho
+## 17. DynamoDB Transactions and Multi-Store Boundaries
 
-Khi một use case cần cập nhật nhiều **items DynamoDB** theo kiểu all-or-nothing, dùng `TransactWriteItems` hoặc Enhanced `transactWriteItems` thay vì gửi nhiều `putItem` không liên quan rồi gọi đó là transaction.
+When a use case must update multiple **DynamoDB items** all-or-nothing, use `TransactWriteItems` or Enhanced `transactWriteItems` instead of firing unrelated `putItem` calls and pretending they are transactional.
 
 ~~~mermaid
 flowchart LR
@@ -917,9 +917,9 @@ flowchart LR
     P --> N[("Neo4j graph")]
 ~~~
 
-**DynamoDB transactions chỉ atomic trong phạm vi DynamoDB**. Theo giới hạn API hiện hành, một transaction ghi có thể gồm tối đa **100 actions trên các items khác nhau** với tổng kích thước tối đa **4 MiB**, trong **cùng AWS account và Region**. Không đặt hai actions khác nhau trong cùng transaction nhằm cập nhật **cùng một item**; không có atomic commit xuyên Redis/MongoDB/Cassandra/Neo4j.
+**DynamoDB transactions are atomic only within DynamoDB.** Per current API limits, a write transaction supports up to **100 actions across distinct items** with total size up to **4 MiB**, within **the same AWS account and Region**. Never target **the same item** with two actions in one transaction; there is no atomic commit spanning Redis/MongoDB/Cassandra/Neo4j.
 
-### 17.1. Ví dụ ghi hai items khác key trong một transaction
+### 17.1. Writing Two Distinct-Key Items in One Transaction
 
 ~~~java
 import java.util.List;
@@ -978,17 +978,17 @@ final class OrderTransactionExample {
 }
 ~~~
 
-`commandId` phải thỏa giới hạn định dạng/độ dài của **`ClientRequestToken`** (ví dụ UUID string) và **không đổi** khi retry cùng payload. DynamoDB TransactWriteItems hỗ trợ idempotency cho token trong **cửa sổ giới hạn** (theo tài liệu hiện hành: 10 phút), không phải deduplication vĩnh viễn. `OUTBOX#commandId` có unique key và condition giúp đối soát khi window kết thúc, nhưng cần một relay/reconciliation protocol để phát event bền và đúng thứ tự.
+`commandId` must comply with **`ClientRequestToken`** format/length rules (e.g., UUID string) and remain **unchanged** when retrying the same payload. DynamoDB `TransactWriteItems` provides token idempotency within a **bounded window** (per current docs: 10 minutes), not eternal deduplication. `OUTBOX#commandId` with a unique key and condition helps reconciliation once the window expires, though an outbox relay/reconciliation protocol is still needed for durable ordered publishing.
 
-Đoạn code chưa cung cấp event lifecycle, authorization, sourceVersion hoặc tất cả key của production model; nó chứng minh **hai items khác key cùng commit trong DynamoDB**. Nếu owner đơn hàng là **MongoDB**, outbox phải nằm trong **transaction nguồn MongoDB**, không chuyển sang DynamoDB chỉ vì SDK có TransactWriteItems.
+This snippet omits event lifecycles, authorization, sourceVersion, and full production keys; it demonstrates **two distinct-key items committing together in DynamoDB**. If **MongoDB** owns orders, the outbox belongs in **MongoDB's source transaction**, rather than shifting ownership to DynamoDB just because the SDK has `TransactWriteItems`.
 
-### 17.2. BatchWriteItem không phải transaction
+### 17.2. `BatchWriteItem` Is Not a Transaction
 
-`BatchWriteItem` gom nhiều puts/deletes và có thể trả `UnprocessedItems` cần retry. Nó **không** cung cấp atomic all-or-nothing như TransactWriteItems và không phải primitive CAS có điều kiện cho mọi item. Ghi bulk nhiều items không thay thế workflow/transaction có invariant nghiệp vụ.
+`BatchWriteItem` bundles puts/deletes and can return `UnprocessedItems` requiring retries. It **does not** provide all-or-nothing atomicity like `TransactWriteItems`, nor per-item conditional CAS primitives. Bulk writes never replace transactions or workflows protecting business invariants.
 
-## 18. Async Enhanced Client: Future cho item, Publisher cho pages
+## 18. Async Enhanced Client: Futures for Items, Publishers for Pages
 
-Nếu một API Java có nhiều I/O đồng thời và không muốn chiếm blocking threads, dùng `DynamoDbAsyncClient` cùng `DynamoDbEnhancedAsyncClient`.
+When a Java API handles high concurrent I/O without tying up blocking threads, use `DynamoDbAsyncClient` with `DynamoDbEnhancedAsyncClient`.
 
 ~~~java
 import software.amazon.awssdk.regions.Region;
@@ -1023,7 +1023,7 @@ final class AsyncOrderTables implements AutoCloseable {
 }
 ~~~
 
-### 18.1. GetItem async trả CompletableFuture
+### 18.1. Async `GetItem` Returns `CompletableFuture`
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -1050,9 +1050,9 @@ final class AsyncOrderReader {
 }
 ~~~
 
-Lỗi được đưa vào **future completed exceptionally**. Không gọi `join()` ngay trong event loop rồi coi lời gọi vẫn non-blocking; dùng `thenApply`, `thenCompose` hoặc cầu nối reactive có backpressure. Với request/response cần mức đọc strong, kiểm tra request builder dành cho `getItem` chứ không tự suy async mặc định strong.
+Errors complete the **future exceptionally**. Never call `join()` on an event-loop thread expecting non-blocking behavior; compose with `thenApply`, `thenCompose`, or reactive bridges with backpressure. When strong consistency is needed, configure the `getItem` request explicitly rather than assuming async implies strong.
 
-### 18.2. Query async trả PagePublisher
+### 18.2. Async `Query` Returns `PagePublisher`
 
 ~~~java
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbAsyncTable;
@@ -1075,15 +1075,15 @@ final class AsyncOrderPages {
 }
 ~~~
 
-`PagePublisher<T>` là **publisher của các pages**, không phải `CompletableFuture<List<T>>`. Subscriber có thể nhận từng page theo demand, nhưng việc đọc pages không tạo snapshot bất biến của table và **không có giới hạn tổng row** chỉ từ việc set request `limit`. Phải đặt limit/page budget, deadline, memory và concurrency ở adapter.
+`PagePublisher<T>` is a **publisher of pages**, not `CompletableFuture<List<T>>`. Subscribers receive pages by demand, yet iterating pages still does not create an immutable table snapshot and **does not cap total rows** solely from request `limit`. Enforce page/row budgets, deadlines, memory bounds, and concurrency at the adapter.
 
-### 18.3. Async không tự giảm chi phí DynamoDB
+### 18.3. Async Does Not Lower DynamoDB Cost
 
-Một client async có thể phát hàng nghìn requests dù có ít threads. Đặt giới hạn in-flight, quota theo tenant/use case, SDK retry budget, HTTP/client timeouts, metrics. Query/Scan đọc tới 1 MiB một page trên hàng trăm partitions vẫn tốn capacity dù không block Java thread.
+An async client can fire thousands of requests using very few threads. Enforce in-flight limits, per-tenant/use-case quotas, SDK retry budgets, HTTP/client timeouts, and metrics. Queries/Scans reading up to 1 MiB per page across hundreds of partitions still consume full capacity even when no Java thread blocks.
 
-## 19. Phân trang: LastEvaluatedKey là cursor, không phải offset
+## 19. Pagination: `LastEvaluatedKey` Is a Cursor, Not an Offset
 
-Mỗi DynamoDB `Query`/`Scan` xử lý tối đa **1 MiB dữ liệu** trong một page service response trước filtering, và có thể kết thúc sớm vì `Limit`. Khi còn dữ liệu, response có `LastEvaluatedKey` để request tiếp dùng `ExclusiveStartKey`.
+Each DynamoDB `Query`/`Scan` processes up to **1 MiB of data** in a single service page before filtering, or stops earlier at `Limit`. If more data remains, the response returns `LastEvaluatedKey` to pass as `ExclusiveStartKey` on the next request.
 
 ~~~mermaid
 sequenceDiagram
@@ -1097,11 +1097,11 @@ sequenceDiagram
     DDB-->>API: Page 3, no next key
 ~~~
 
-### 19.1. Vì sao Limit 20 không bảo đảm 20 kết quả?
+### 19.1. Why Does Limit 20 Not Guarantee 20 Results?
 
-Nếu `FilterExpression` chỉ giữ 2/20 items, response có thể có **2 items** và vẫn chứa `LastEvaluatedKey`. Ngay cả **0 items** cũng không chứng minh đã hết dữ liệu nếu còn next key. Ngược lại, nếu API không có filter và item nhỏ, limit thường tương ứng số item tối đa đánh giá, nhưng một page vẫn có thể kết thúc sớm vì kích thước response.
+If `FilterExpression` keeps only 2 out of 20 items, the response returns **2 items** while still carrying `LastEvaluatedKey`. Even **0 items** does not prove traversal ended if a next key remains. Conversely, without filters and with small items, limit usually bounds evaluated items, though a page can still cut off early on response size.
 
-### 19.2. Dùng cursor với Enhanced Client
+### 19.2. Using Cursors with Enhanced Client
 
 ~~~java
 import java.util.Map;
@@ -1151,61 +1151,61 @@ final class OrderPageReader {
 }
 ~~~
 
-**Đoạn code chỉ lấy một page** bằng cách return ngay từ iterator, không vô tình auto-fetch mọi trang. Với HTTP API, không gửi thẳng Map AttributeValue/raw cursor cho người dùng chưa tin cậy; dùng **signed/opaque continuation token** ràng buộc table/index/query/tenant/permission và có hạn dùng. Request trang kế phải giữ **cùng query shape**; đừng dùng `LastEvaluatedKey` của GSI A để đọc base table hoặc tenant B.
+**This snippet fetches exactly one page** by returning immediately on the first iterator element instead of auto-fetching all pages. In HTTP APIs, never expose raw `AttributeValue` maps/cursors to untrusted callers; issue **signed/opaque continuation tokens** bound to table/index/query/tenant/permissions with expiration. Next-page requests must keep **the exact query shape**; never pass GSI A's `LastEvaluatedKey` to the base table or tenant B.
 
-### 19.3. Pagination không phải snapshot cố định
+### 19.3. Pagination Is Not a Fixed Snapshot
 
-Giữa các pages, items có thể được thêm/sửa/xóa; một cursor không tự khóa tập kết quả. Nếu nghiệp vụ cần snapshot báo cáo chính xác theo thời điểm, phải thiết kế watermark/snapshot key hoặc export pipeline riêng, không suy page 1 và 2 thuộc cùng một transaction read.
+Between pages, items can be added, updated, or deleted; a cursor never freezes the result set. When business reports need point-in-time snapshots, build dedicated watermark/snapshot keys or export pipelines instead of assuming pages 1 and 2 belong to one transactional read.
 
-## 20. Strong reads, GSI, Global Tables và cách hiểu freshness
+## 20. Strong Reads, GSIs, Global Tables, and Freshness
 
-| Phạm vi | Consistency có thể chọn | Cảnh báo |
+| Scope | Selectable Consistency | Warning |
 |---|---|---|
-| Base table `GetItem`/`Query`/`Scan` | Eventual mặc định; tùy chọn strong | Strong có chi phí, không phải transaction xuyên item |
-| LSI | Có thể eventual hoặc strong | Index/local capacity có giới hạn riêng |
-| GSI | **Eventual only** | Không cố đặt `consistentRead(true)` trên GSI |
-| DynamoDB Streams | Eventual | Không phải API read-after-write giao dịch của client |
-| Global Tables MREC | Replication giữa Regions **eventual**, conflict theo last-writer-wins | Optimistic locking local không tự là global CAS |
-| Global Tables MRSC khi triển khai hỗ trợ | Có cơ chế strong consistency liên vùng với giới hạn/topology riêng | Không suy mọi global table đều dùng MRSC |
+| Base table `GetItem`/`Query`/`Scan` | Eventual default; optional strong | Strong costs more, not a cross-item transaction |
+| LSI | Eventual or strong | Shares index/local capacity constraints |
+| GSI | **Eventual only** | Never set `consistentRead(true)` on a GSI |
+| DynamoDB Streams | Eventual | Not a client transactional read-after-write API |
+| Global Tables MREC | Cross-Region replication **eventual**, last-writer-wins conflicts | Local optimistic locking is not global CAS |
+| Global Tables MRSC where supported | Offers cross-Region strong consistency with dedicated limits/topologies | Never assume all global tables use MRSC |
 
-**Quan trọng:** tài liệu DynamoDB mới phân biệt **MREC** và **MRSC** cho Global Tables. Không dùng câu khẳng định đơn giản “mọi global table luôn eventual” hoặc “mọi region đều đọc strong” mà không kiểm tra mode/Region/config triển khai.
+**Important:** modern DynamoDB docs distinguish **MREC** and **MRSC** for Global Tables. Never blanket-state "all global tables are eventual" or "every region reads strongly" without checking the deployed mode, Regions, and configuration.
 
-### 20.1. GSI query trả empty có phải customer chưa có đơn?
+### 20.1. Does an Empty GSI Query Mean the Customer Has No Orders?
 
-Không nhất thiết: item vừa được ghi vào base table có thể chưa được phản ánh trong GSI. API đọc một customer “ngay sau order create” cần policy: đọc base item nếu biết orderId, trả pending khi index chưa bắt kịp, hoặc chấp nhận eventual consistency. `@DynamoDbBean` không thể thay đổi bản chất replication/index freshness.
+Not necessarily: an item just written to the base table may not appear in the GSI yet. An API reading customer state "immediately after order creation" needs a clear policy: read the base item if orderId is known, display pending while the index catches up, or document eventual consistency. `@DynamoDbBean` cannot alter replication or index freshness.
 
-## 21. TTL, item size và dữ liệu lồng nhau
+## 21. TTL, Item Size, and Nested Data
 
-DynamoDB có TTL dựa trên **một number attribute chứa Unix epoch seconds**, được cấu hình ở phía table. Việc item “đã hết hạn” **không có nghĩa bị xóa ngay tức thì**; quá trình xóa TTL là bất đồng bộ. API cần kiểm tra thời hạn ngay trong Java/domain nếu bắt buộc ngăn đọc/cung cấp dữ liệu đã hết hiệu lực.
+DynamoDB supports TTL based on a **table-configured Number attribute holding Unix epoch seconds**. Marking an item "expired" **does not delete it at that exact instant**; TTL deletion runs asynchronously. APIs must check expiration directly in Java/domain code when expired data must be rejected immediately.
 
 ~~~java
 import java.time.Instant;
 
 long expireAt = Instant.now().plusSeconds(3600).getEpochSecond();
-// Truyền expireAt vào mapped attribute TTL kiểu Long.
+// Pass expireAt into the Long-typed TTL mapped attribute.
 ~~~
 
-Không lưu epoch **milliseconds** vào TTL seconds field. Nếu muốn dọn cache summary theo TTL, cần hiểu cache role, ứng xử với item còn tồn tại sau hạn và eventual deletion của GSI/Streams.
+Never store epoch **milliseconds** in a TTL seconds field. When expiring cache summaries with TTL, account for cache role, lingering pre-deletion items, and eventual deletion across GSIs/Streams.
 
-DynamoDB có giới hạn **400 KiB mỗi item**, nên không nhúng toàn bộ binary/document/timeline không giới hạn vào một item. Một POJO có `List<LineItem>` tăng theo thời gian vẫn có thể vượt giới hạn này dù mapper encode được. Với payload lớn, cân nhắc S3 reference hoặc chia entities/read models theo access pattern, có bảo mật và consistency phù hợp.
+DynamoDB enforces a **400 KiB limit per item**, so never embed unbounded binaries, documents, or timelines inside one item. A POJO holding a growing `List<LineItem>` can still exceed 400 KiB even if the mapper serializes it. For large payloads, store blobs in S3 with references or split entities/read models by access pattern with matching security and consistency.
 
-## 22. Xử lý lỗi AWS SDK: phân biệt condition, throttle và unknown outcome
+## 22. AWS SDK Error Handling: Separating Conditions, Throttling, and Unknown Outcomes
 
-AWS SDK 2.x có nhóm **service exceptions** và **client-side exceptions**. Khi mapper, network hoặc database báo lỗi, tuyệt đối không bắt tất cả `RuntimeException` rồi trả `null` như thể item không tồn tại.
+AWS SDK 2.x distinguishes **service exceptions** and **client-side exceptions**. When mappers, network, or DynamoDB fail, never catch all `RuntimeException`s and return `null` as though the item did not exist.
 
-| Tình huống | Tín hiệu thường gặp | Cách hiểu |
+| Scenario | Typical Signal | Interpretation |
 |---|---|---|
-| `GetItem` đúng key, không có item | `null` (Enhanced) hoặc response thiếu item (low-level) | Có thể thực sự không có tại read path/consistency được chọn |
-| Conditional write không thỏa | `ConditionalCheckFailedException` | Conflict/stale/missing phụ thuộc condition; không tự retry y hệt |
-| Request bị throttled | `ProvisionedThroughputExceededException`/`ThrottlingException` hay service error tương ứng | Capacity/quota/hot partition; bounded backoff |
-| Table/index không tồn tại hoặc sai Region | `ResourceNotFoundException` | Configuration/rollout error, không phải “order 404” |
-| Validation sai key/expression/type/item size | `ValidationException` hoặc DynamoDB service exception | Lỗi lập trình/schema/dữ liệu |
-| Transaction bị hủy | `TransactionCanceledException`, cancellation reasons khi có | Phân loại conflict/capacity/validation |
-| DNS, TLS, connect timeout, client shutdown | `SdkClientException` và nguyên nhân liên quan | Lỗi client/network; write có thể unknown outcome |
-| Future hoàn thành lỗi | `CompletionException` / `ExecutionException` wrapper | Xem `getCause()` trước khi map |
-| Item đọc được nhưng converter báo lỗi | Mapping/codec exception | Schema evolution/invalid stored data, không phải cache miss |
+| `GetItem` with valid key, no item | `null` (Enhanced) or empty item (low-level) | Truly absent on chosen read path/consistency |
+| Conditional write unmet | `ConditionalCheckFailedException` | Conflict/stale/missing depending on condition; do not retry identically |
+| Request throttled | `ProvisionedThroughputExceededException`/`ThrottlingException` or matching service error | Capacity/quota/hot partition; bounded backoff |
+| Missing table/index or wrong Region | `ResourceNotFoundException` | Config/rollout bug, not "order 404" |
+| Invalid key/expression/type/size | `ValidationException` or DynamoDB service error | Programming/schema/data bug |
+| Transaction canceled | `TransactionCanceledException`, cancellation reasons when available | Classify conflict/capacity/validation |
+| DNS, TLS, connect timeout, closed client | `SdkClientException` and cause | Client/network failure; writes may have unknown outcome |
+| Future completed exceptionally | `CompletionException` / `ExecutionException` wrapper | Unwrap `getCause()` before mapping |
+| Item read but converter failed | Mapping/codec exception | Schema drift/invalid stored data, not a cache miss |
 
-### 22.1. Một lớp phân loại tối thiểu
+### 22.1. Minimal Classifier Layer
 
 ~~~java
 import software.amazon.awssdk.core.exception.SdkClientException;
@@ -1233,86 +1233,86 @@ final class DynamoErrors {
         if (failure instanceof SdkClientException) {
             return Kind.UNKNOWN_OUTCOME_OR_CLIENT_FAILURE;
         }
-        throw failure; // Lỗi mapping/validation khác, không mask.
+        throw failure; // Other mapping/validation bugs, never mask.
     }
 }
 ~~~
 
-Mẫu chỉ để minh họa **nhóm lỗi**, chưa thay cho error taxonomy hoàn chỉnh. Trong code thật, riêng `SdkClientException` có thể phát sinh **trước khi gửi** hoặc **sau khi request đã gửi**: không phải mọi client failure đều là unknown commit, nhưng **không có bằng chứng chưa gửi** thì đối với write có thể phải xử lý như unknown outcome. Với async, unwrap `CompletionException` trước khi gọi classifier và giữ request/trace metadata có kiểm soát.
+This sample illustrates **error categories** only, not a complete production error taxonomy. In real code, `SdkClientException` can occur **before sending** or **after the request was sent**: not every client error is an unknown commit, yet **without proof it was never sent**, writes may have to be treated as unknown outcome. In async code, unwrap `CompletionException` before classifying and keep sanitized request/trace metadata.
 
-### 22.2. Đừng biến ConditionFailed thành một mã duy nhất
+### 22.2. Never Collapse ConditionFailed into One Fixed Code
 
-Giả sử event mới `v8` đã cập nhật item, nhưng response của call đầu bị mất. Retry v8 có thể nhận `ConditionalCheckFailedException` vì item **đã là v8**. Đó không nhất thiết là thất bại nghiệp vụ. Adapter cần tra cứu **sourceVersion + eventId/commandId + payload contract** để xác nhận lệnh của chính mình đã thực hiện, hoặc có writer khác thắng.
+Suppose new event `v8` updated the item, while the first call's response dropped. Retrying v8 can receive `ConditionalCheckFailedException` because the item **is already at v8**. That is not necessarily a business failure. Adapters should inspect **sourceVersion + eventId/commandId + payload contract** to confirm whether our own command applied or another writer won.
 
-## 23. Retry, idempotency và timeout sau write
+## 23. Retries, Idempotency, and Post-Write Timeouts
 
 ~~~mermaid
 sequenceDiagram
     participant A as Java caller
     participant D as DynamoDB
-    A->>D: UpdateItem nếu sourceVersion < 8
+    A->>D: UpdateItem if sourceVersion < 8
     D->>D: Commit status=PAID, sourceVersion=8
     D--xA: ACK lost / timeout
     Note over A: UNKNOWN_OUTCOME
-    A->>D: Retry cùng v8
+    A->>D: Retry same v8
     D-->>A: ConditionalCheckFailed
-    Note over A: Phải tra cứu/đối soát, không kết luận writer khác thắng
+    Note over A: Must read/reconcile, do not assume another writer won
 ~~~
 
-Một số lệnh có **idempotent effect** khi gửi lặp (ví dụ đặt cùng key cùng value, với caveats về TTL/version/concurrency); các lệnh khác như cộng counter, tạo event ID mới, thanh toán hoặc ghi side effect khác **không idempotent**.
+Some commands have **idempotent effects** when repeated (such as setting the same value at the same key, with TTL/version/concurrency caveats); others like incrementing counters, minting new event IDs, charging payments, or emitting external side effects are **not idempotent**.
 
-### 23.1. Ma trận retry
+### 23.1. Retry Matrix
 
-| Operation | Có thể retry mù không? | Nguyên nhân |
+| Operation | Safe to Retry Blindly? | Reason |
 |---|---|---|
-| `GetItem` / query theo key | Có thể retry bounded với lỗi tạm thời | Không có side effect ghi, nhưng tốn deadline/capacity |
-| `PutItem` create-if-absent với key ổn định | Có thể đối soát/retry có điều kiện | Lần đầu có thể đã tạo và lần sau trả condition failure |
-| `UpdateItem` cùng expected sourceVersion | Không retry vô hạn | Lần trước có thể áp dụng thành công và giờ condition false |
-| `ADD counter` | Không khi cần đếm đúng | Lặp có thể tăng hai lần |
-| `TransactWriteItems` cùng `ClientRequestToken`/payload | SDK hỗ trợ idempotency trong cửa sổ xác định | Sau window cần receipt/bảo vệ domain khác |
-| Batch write unprocessed items | Retry **chỉ UnprocessedItems** với backoff | Không coi toàn batch là all-or-nothing |
-| DynamoDB Streams projection consumer | Cần eventId/record key và dedup | Event có thể giao lại hoặc tới trễ |
+| `GetItem` / key query | Bounded retry on transient errors | No write side effects, though costs deadline/capacity |
+| `PutItem` create-if-absent with stable key | Reconcile or conditionally retry | First attempt may have succeeded so retry gets condition failed |
+| `UpdateItem` with expected sourceVersion | Never retry indefinitely | Prior attempt may have applied, making condition false now |
+| `ADD counter` | No when exact count matters | Retries can double-increment |
+| `TransactWriteItems` with `ClientRequestToken`/payload | SDK/service supports idempotency within window | Beyond window needs receipt/domain protection |
+| Batch write unprocessed items | Retry **only `UnprocessedItems`** with backoff | Batch is not all-or-nothing |
+| DynamoDB Streams projection consumer | Needs eventId/record key and dedup | Events can redeliver or arrive late |
 
-### 23.2. Quy tắc một command nghiệp vụ
+### 23.2. Rules for One Business Command
 
-1. Tạo **commandId/eventId** trước lần gọi đầu, giữ nguyên khi retry.
-2. Chọn business identity và item key **không đổi** khi gửi lại.
-3. Dùng server-side conditions/receipt/transaction bảo vệ side effect.
-4. Khi không biết outcome, tra cứu nguồn/receipt trước khi tự quyết định tạo lại.
-5. Retry có **deadline, max attempts, exponential backoff + jitter** và không đánh sập downstream khi bị throttle.
-6. Bất kỳ policy 5xx/connection timeout nào cũng phải phân biệt **đọc** với **ghi**.
+1. Generate **commandId/eventId** prior to the first call and keep it constant across retries.
+2. Keep business identity and item keys **immutable** across retries.
+3. Protect side effects using server-side conditions, receipts, or transactions.
+4. When outcome is unknown, check the source/receipt before deciding to recreate.
+5. Enforce **deadlines, max attempts, exponential backoff + jitter**, avoiding overloading throttled downstreams.
+6. Any 5xx/connection-timeout retry policy must distinguish **reads** from **writes**.
 
-SDK có retry strategy/standard/adaptive modes và có thể tự thử lại một số lỗi. Ứng dụng cần biết **driver đã retry bao nhiêu lần** trước khi thêm một vòng retry ở tầng service; nhiều lớp retry chồng nhau tạo retry storm và tăng WCU/RCU.
+The SDK has built-in standard/adaptive retry strategies that automatically retry eligible errors. Applications must check **how many times the driver already retries** before wrapping another retry loop at the service layer; stacked retry layers trigger retry storms and spike WCU/RCU.
 
-## 24. Chọn API ánh xạ theo loại dữ liệu và change workflow
+## 24. Choosing Mapping APIs by Data Shape and Change Workflow
 
-| Tình huống | Ánh xạ đề xuất | Không nên mặc định |
+| Scenario | Recommended Mapping | Avoid as Default |
 |---|---|---|
-| Read model Order có schema khá ổn định | `@DynamoDbBean` + `DynamoDbTable<OrderItem>` | `Map<String,Object>` và tự cast ở mọi endpoint |
-| Domain cần immutable snapshot | `@DynamoDbImmutable` hoặc domain record + persistence mapper | Để mutable bean dùng chung qua threads |
-| Legacy model không thể thêm annotations | `StaticTableSchema` | Sửa domain cho phù hợp reflection bằng mọi giá |
-| Field linh hoạt hoặc JSON documents | `EnhancedDocument`/`DocumentTableSchema` hoặc low-level | JavaBean với hàng chục field không rõ type |
-| Điều kiện ghi/update phức tạp | Low-level `DynamoDbClient.updateItem` hoặc enhanced request có condition | Read-then-write thiếu server-side CAS |
-| Event ingestion async | `DynamoDbEnhancedAsyncClient` và bounded concurrency | `join()` trong WebFlux event loop |
-| Tích hợp service đa ngôn ngữ | Tên attributes/converter/version/schema công khai | Java serialization riêng không có hợp đồng |
-| Cần truy vấn theo customer và thời gian | GSI hoặc denormalized key pattern phù hợp | Scan toàn table rồi filter |
-| Nhiều attributes tùy chọn/nested | Schema có presence strategy và `IgnoreNullsMode` cụ thể | `updateItem(new SparseBean)` mặc định |
-| Viết nhiều items atomic trong DynamoDB | `TransactWriteItems`/enhanced transaction | `BatchWriteItem` như một transaction |
+| Stable Order read model schema | `@DynamoDbBean` + `DynamoDbTable<OrderItem>` | `Map<String,Object>` with manual casts everywhere |
+| Domain requiring immutable snapshots | `@DynamoDbImmutable` or domain record + persistence mapper | Sharing mutable beans across threads |
+| Legacy models disallowing annotations | `StaticTableSchema` | Forcing domain rewrites just for reflection |
+| Flexible fields or JSON documents | `EnhancedDocument`/`DocumentTableSchema` or low-level | JavaBean with dozens of untyped fields |
+| Complex write/update conditions | Low-level `DynamoDbClient.updateItem` or conditional enhanced request | Read-then-write lacking server-side CAS |
+| Async event ingestion | `DynamoDbEnhancedAsyncClient` with bounded concurrency | `join()` on WebFlux event loops |
+| Polyglot service integration | Public attribute names, converters, versions, and schemas | Private Java serialization lacking cross-language contract |
+| Queries by customer and time | Proper GSI or denormalized key pattern | Full-table Scan with filters |
+| Many optional/nested attributes | Schema with presence strategy and explicit `IgnoreNullsMode` | Default `updateItem(new SparseBean)` |
+| Multi-item atomic writes in DynamoDB | `TransactWriteItems`/enhanced transactions | `BatchWriteItem` pretending to be transactional |
 
-### 24.1. EnhancedDocument cho schema linh hoạt
+### 24.1. `EnhancedDocument` for Flexible Schemas
 
-`EnhancedDocument` cùng `DocumentTableSchema` cho phép thao tác items có attributes **không phải một JavaBean cố định** trong Enhanced API. Nó hữu ích khi mỗi item chứa payload với tập fields thay đổi hoặc khi cần đọc/ghi JSON-like document. Tuy nhiên:
+`EnhancedDocument` paired with `DocumentTableSchema` lets the Enhanced API work with items whose attributes **do not fit a fixed JavaBean**. It suits variable payloads or JSON-like documents. Still:
 
-- Phải định nghĩa **primary/index key schema** tường minh.
-- Vẫn có giới hạn item 400 KiB, partition hot spots và chi phí index.
-- Không tự xác thực business schema, PII, enum hay payload hợp lệ.
-- Query constraints giống DynamoDB thông thường, không trở thành MongoDB aggregation engine.
+- You must explicitly define the **primary/index key schema**.
+- 400 KiB item limits, partition hotspots, and index costs still apply.
+- It does not automatically validate business schemas, PII, enums, or payloads.
+- Query rules remain standard DynamoDB rules—it does not become MongoDB's aggregation engine.
 
-Nếu domain thực tế ổn định, typed bean/immutable mapping giúp phát hiện lỗi sớm hơn trong Java và có đường migration rõ.
+When domain shapes are actually stable, typed beans or immutable mappings catch errors earlier in Java and clarify migrations.
 
-### 24.2. Đừng để DynamoDB schema rò vào domain model
+### 24.2. Keep DynamoDB Schemas Out of Domain Models
 
-Một `OrderCommandPort` ở application có thể trả:
+An application-layer `OrderCommandPort` or read port can return:
 
 ~~~java
 record OrderSummary(
@@ -1328,19 +1328,19 @@ interface OrderReadPort {
 }
 ~~~
 
-Infrastructure adapter dùng `DynamoDbTable<OrderItem>`, map `PK`/`SK`/GSI projection sang `OrderSummary`; domain/application không cần biết `AttributeValue`, `QueryConditional` hay `ConditionalCheckFailedException`. Một port riêng cho write có thể biểu diễn `APPLIED`, `CONFLICT`, `STALE_EVENT`, `UNKNOWN_OUTCOME` với error mapping rõ.
+Infrastructure adapters use `DynamoDbTable<OrderItem>`, mapping `PK`/`SK`/GSI projections into `OrderSummary`; domain/application code stays decoupled from `AttributeValue`, `QueryConditional`, and `ConditionalCheckFailedException`. A separate write port can expose `APPLIED`, `CONFLICT`, `STALE_EVENT`, and `UNKNOWN_OUTCOME` with clear error mapping.
 
-## 25. IAM, Regions, local testing và secrets
+## 25. IAM, Regions, Local Testing, and Secrets
 
-### 25.1. IAM least privilege cho đúng tables/indexes
+### 25.1. Least-Privilege IAM Scoped to Exact Tables/Indexes
 
-Chỉ cấp những actions thực sự cần, ví dụ `dynamodb:GetItem`/`Query` cho reader, `PutItem`/`UpdateItem` cho writer, và các permissions cần thiết cho GSI hoặc transaction. **Không cấp `dynamodb:*` trên mọi table** chỉ để demo chạy được. Dùng IAM policy conditions/leading keys và thiết kế multi-tenant isolation khi phù hợp, bên cạnh authorization ở Java.
+Grant only required actions, such as `dynamodb:GetItem`/`Query` for readers, `PutItem`/`UpdateItem` for writers, and needed GSI or transaction permissions. **Never grant `dynamodb:*` across all tables** just to get a demo running. Use IAM policy conditions/leading keys alongside Java-layer multi-tenant authorization where appropriate.
 
-Credentials trong production nên đến từ **IAM roles/temporary credentials** (ECS/EKS/EC2/Lambda theo môi trường) chứ không hardcode. SDK dùng HTTPS/TLS tới AWS; không tắt chứng chỉ. Đừng log request body đầy đủ nếu chứa customer data, access keys, token hoặc PII.
+Production credentials should come from **IAM roles/temporary credentials** (ECS/EKS/EC2/Lambda per runtime) rather than hardcoded keys. The SDK uses HTTPS/TLS to AWS; never disable certificate validation. Never log full request bodies holding customer data, access keys, tokens, or PII.
 
-### 25.2. DynamoDB Local cho integration tests
+### 25.2. DynamoDB Local for Integration Tests
 
-Khi dùng **DynamoDB Local** hoặc một test endpoint tương thích, có thể chỉ định endpoint:
+When using **DynamoDB Local** or a compatible test endpoint, override the endpoint:
 
 ~~~java
 import java.net.URI;
@@ -1349,37 +1349,37 @@ import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
-// Chỉ trong integration test/sandbox local:
+// Strictly for local integration tests/sandboxes:
 try (DynamoDbClient local = DynamoDbClient.builder()
     .endpointOverride(URI.create("http://localhost:8000"))
     .region(Region.US_EAST_1)
     .credentialsProvider(StaticCredentialsProvider.create(
         AwsBasicCredentials.create("dummy", "dummy")))
     .build()) {
-    // Tạo bảng test và kiểm tra CRUD/mapping tại đây.
+    // Create test tables and verify CRUD/mapping here.
 }
 ~~~
 
-**Không đưa dummy credentials, HTTP local endpoint hoặc `endpointOverride` test vào production configuration**. DynamoDB Local hỗ trợ nhiều luồng kiểm thử functional nhanh, nhưng **không thay thế hoàn toàn kiểm thử AWS thật** cho IAM, throttling thực, billing/capacity, Global Tables, GSI propagation timings, Streams và infrastructure permissions.
+**Never put dummy credentials, local HTTP endpoints, or test `endpointOverride` settings into production configs.** DynamoDB Local speeds up functional checks, yet **never replaces real AWS testing** for IAM, real throttling, billing/capacity, Global Tables, GSI propagation timings, Streams, and infrastructure permissions.
 
-### 25.3. Deployment phải tạo physical table/index trước
+### 25.3. Deploy Physical Tables and Indexes Before Code
 
-`TableSchema.fromBean` chỉ biết cấu trúc **mapping Java**, không đảm bảo table đã có. Dùng IaC (CloudFormation/CDK/Terraform theo quy trình) tạo base keys, GSI, TTL, capacity mode, encryption, alarms và backup/restore. Một pipeline deploy đổi annotation GSI mà chưa tạo/index ACTIVE có thể làm query thất bại hoặc đọc thiếu.
+`TableSchema.fromBean` knows only the **Java mapping structure**, not whether the table exists. Use IaC (CloudFormation/CDK/Terraform per workflow) to provision base keys, GSIs, TTL, capacity modes, encryption, alarms, and backups/restores. Deploying code with a new GSI annotation before the physical index exists and becomes ACTIVE breaks queries or misses data.
 
-## 26. Capacity, hot partition và chi phí của typed mapping
+## 26. Capacity, Hot Partitions, and Cost of Typed Mappings
 
-Ánh xạ có kiểu **không thay đổi các quy luật throughput/partitioning** của DynamoDB. Một API dùng `DynamoDbEnhancedClient` với JavaBean tốt vẫn có thể gây chi phí lớn nếu Query thiếu sort-key bound, filter nhiều, Scan hoặc truy cập một partition key quá nóng.
+Typed mapping **does not alter DynamoDB throughput or partitioning laws**. An API using `DynamoDbEnhancedClient` with clean JavaBeans can still incur huge bills if Queries lack sort-key bounds, over-filter, Scan, or hammer one hot partition key.
 
-### 26.1. Các nguồn chi phí
+### 26.1. Cost Drivers
 
-- **Đọc:** RCU theo kích thước đọc, consistency và các điều kiện của service; filter sau đọc không tự làm rẻ như key lookup.
-- **Ghi:** WCU theo item size, loại transaction và các index/streams cần cập nhật.
-- **GSI:** lưu bản chiếu thêm dữ liệu, có write amplification và capacity/độ trễ riêng.
-- **TTL/Streams:** vòng đời và xử lý downstream không miễn phí về vận hành.
-- **Async concurrency:** giảm blocked threads nhưng có thể **tăng số requests** và gây throttling nếu không admission control.
-- **Large payload:** ảnh hưởng latency, item limit và network bytes.
+- **Reads:** RCU by item size read, consistency, and service rules; post-read filters never become cheap like key lookups.
+- **Writes:** WCU by item size, transaction mode, and updated indexes/streams.
+- **GSIs:** store projected data copies, adding write amplification, capacity, and independent lag.
+- **TTL/Streams:** lifecycle and downstream processing carry operational cost.
+- **Async concurrency:** reduces blocked threads, yet can **spike request rates** and trigger throttling without admission control.
+- **Large payloads:** hurt latency, item limits, and network bytes.
 
-### 26.2. Một query budget gợi ý
+### 26.2. Suggested Query Budget
 
 ~~~text
 Endpoint: GET /customers/{customerId}/orders?limit=20
@@ -1394,17 +1394,17 @@ No Scan in hot path
 Metrics: consumed capacity, p95/p99, throttling, next-key rate
 ~~~
 
-Đây là **số liệu cần cấu hình và đo**, không phải benchmark đã chạy. Nếu customer có hàng trăm nghìn đơn, `Query` theo GSI1PK vẫn cần pagination và item size budget; không tải toàn bộ bằng `stream().flatMap(...).toList()` trong mỗi request.
+These are **targets to configure and measure**, not pre-run benchmark results. If a customer has hundreds of thousands of orders, `Query` on `GSI1PK` still needs pagination and item-size budgets; never materialize all pages with `stream().flatMap(...).toList()` on every request.
 
-### 26.3. Hot key và GSI hot spots
+### 26.3. Hot Keys and GSI Hotspots
 
-Một customer rất nóng, một tenant có workload lệch hoặc một GSI partition key duy nhất cho tất cả events của ngày có thể gây **hot partition**. Cân nhắc key bucketing/sharding có kiểm soát nếu workload đòi hỏi và chấp nhận fan-out khi đọc. Đo p95/p99 theo query shape, throttled requests, consumed capacity, GSI lag và shard distribution thay vì chỉ tăng HTTP thread count.
+An extremely active customer, skewed tenant workload, or a single GSI partition key collecting all daily events can trigger a **hot partition**. Consider controlled key bucketing/sharding if workload demands it and accept read fan-out. Measure p95/p99 per query shape, throttled requests, consumed capacity, GSI lag, and shard skew instead of merely adding HTTP worker threads.
 
-## 27. Kiểm thử mapping và lỗi thật, không chỉ mock Java
+## 27. Testing Real Mappings and Failures, Not Just Java Mocks
 
-Mock `DynamoDbTable<OrderItem>` có thể chứng minh Java gọi `getItem`, nhưng **không kiểm chứng** converter, annotation key, condition expression hoặc GSI thật. Cần integration tests trên DynamoDB Local/test endpoint cho functional flows, và test AWS sandbox có kiểm soát cho hành vi cloud-specific.
+Mocking `DynamoDbTable<OrderItem>` verifies Java calls `getItem`, yet **never verifies** converters, key annotations, condition expressions, or real GSIs. Pair integration tests on DynamoDB Local/test endpoints for functional flows with controlled AWS sandbox tests for cloud-specific behavior.
 
-### 27.1. Ví dụ JUnit với optimistic locking
+### 27.1. JUnit Example with Optimistic Locking
 
 ~~~java
 import java.util.UUID;
@@ -1417,7 +1417,7 @@ import software.amazon.awssdk.services.dynamodb.model
 import static org.junit.jupiter.api.Assertions.*;
 
 class DynamoOrderOptimisticLockingIT {
-    private DynamoDbTable<OrderItem> table; // Inject từ fixture.
+    private DynamoDbTable<OrderItem> table; // Injected from fixture.
 
     @Test
     void staleBeanCannotOverwriteNewerUpdate() {
@@ -1455,79 +1455,79 @@ class DynamoOrderOptimisticLockingIT {
 }
 ~~~
 
-**Đây là test skeleton chưa chạy**: phải tạo table có composite PK, mapper và VersionedRecordExtension đúng phiên bản; chọn test item/Region độc lập, teardown và fixture. Test cho thấy **một snapshot stale bị từ chối**, không chứng minh service tự chống được event v7 đến sau v8. Test version nguồn và race của conditional UpdateItem phải có ca riêng.
+**This is an unexecuted test skeleton**: you must provision a composite-PK table, mapper, and compatible `VersionedRecordExtension`, plus isolated test items/Regions, teardown, and fixtures. This test shows **a stale snapshot getting rejected**, yet does not prove the service rejects event v7 arriving after v8. Source-version checks and conditional `UpdateItem` races need dedicated tests.
 
-Lưu ý `table.deleteItem(key)` trong `finally` chỉ là cleanup fixture, **không phải cách xóa theo revision được khuyến nghị trong production**.
+Note `table.deleteItem(key)` in `finally` is solely fixture cleanup, **not the recommended revision-guarded deletion pattern for production**.
 
-### 27.2. Test thuộc tính null và nested update
+### 27.2. Testing Null Attributes and Nested Updates
 
-Để tránh sự cố xóa dữ liệu:
+To prevent accidental data loss:
 
-1. Insert item đầy đủ gồm `status`, `createdAt` và `customerNote`.
-2. Tạo sparse bean chỉ có `PK`, `SK`, `status`.
-3. Thử `updateItem` mặc định trong sandbox và xác minh các thuộc tính null được xử lý theo semantics thực tế.
-4. Tạo lại dữ liệu, thử `ignoreNullsMode(SCALAR_ONLY)` và kiểm tra những thuộc tính không gửi vẫn còn.
-5. Với nested map chưa tồn tại, thử `SCALAR_ONLY` để thấy failure, sau đó tạo map bằng `MAPS_ONLY` khi phù hợp.
-6. Thử attribute có `NULL` explicit và missing; ghi nhận mapper có giữ được khác biệt không.
+1. Insert a complete item with `status`, `createdAt`, and `customerNote`.
+2. Build a sparse bean containing only `PK`, `SK`, and `status`.
+3. Run default `updateItem` in a sandbox and observe how null attributes behave under actual semantics.
+4. Recreate data, test `ignoreNullsMode(SCALAR_ONLY)`, and verify omitted attributes stay intact.
+5. On a non-existent nested map, test `SCALAR_ONLY` to observe the failure, then initialize the map with `MAPS_ONLY` where appropriate.
+6. Test explicit `NULL` vs missing attributes; verify whether the mapper preserves the difference.
 
-**Không thực hiện test mang tính phá hủy trên production.** Mọi thay đổi `IgnoreNullsMode` đều có thể tác động lớn đến dữ liệu hiện có.
+**Never run destructive tests on production.** Any change to `IgnoreNullsMode` can dramatically alter existing records.
 
-### 27.3. Ma trận kiểm thử tối thiểu
+### 27.3. Minimum Test Matrix
 
-| Bài test | Điều cần chứng minh |
+| Test Case | What Must Be Proven |
 |---|---|
-| `TableSchema.fromBean` với OrderItem | PK/SK là đúng `PK`/`SK`, không phải `pk`/`sk` |
-| GSI annotations | Đúng `GSI1PK`/`GSI1SK` và tên index `gsi1` |
-| Immutable mapping | Builder hydrate lại dữ liệu đúng kiểu |
-| Static schema | Phân biệt schema demo thiếu fields với schema đầy đủ |
-| `Instant`/`BigDecimal` converters | Round-trip và format không đổi theo JVM timezone |
-| Custom enum converter | Enum mới/giá trị không biết được phân loại rõ |
-| Low-level `N` vs `S` | Không lẫn Number và String |
-| `GetItem` item missing | Không bị coi thành lỗi network |
-| Create-if-absent lần hai | Nhận `ConditionalCheckFailedException` |
-| 2 snapshots cùng recordVersion | Snapshot stale không ghi đè |
-| Raw update bỏ qua recordVersion | Chứng minh nguy cơ phá cơ chế mapper version |
-| Event v8 rồi v7 | Conditional sourceVersion guard ngăn ghi lùi |
-| Delete không condition | Chứng minh không được bảo vệ bởi version annotation |
-| Delete có condition | Từ chối stale revision |
-| Sparse bean DEFAULT vs SCALAR_ONLY | Không vô tình mất thông tin |
-| Nested map mới với SCALAR_ONLY | Phân loại lỗi document path |
-| Query base key vs Scan | Query đúng partition; Scan có chi phí khác |
-| GSI query ngay sau base write | Không mặc định strong read / có thể lag |
-| Pagination có filter trả 0 item + next key | Không coi đó là kết thúc |
-| Async `getItem` và `query` | Future khác PagePublisher |
-| Transaction hai items | All-or-nothing, condition conflict có rollback |
-| Transaction cùng ClientRequestToken | Retry trong cửa sổ idempotency không nhân hiệu ứng |
-| Timeout sau write có thể commit | Cơ chế reconciliation đúng |
-| DynamoDB Local vs AWS sandbox | Biết giới hạn test local và AWS-specific behavior |
+| `TableSchema.fromBean` with OrderItem | PK/SK map to `PK`/`SK`, not `pk`/`sk` |
+| GSI annotations | Match `GSI1PK`/`GSI1SK` and index name `gsi1` |
+| Immutable mapping | Builder hydrates fields with accurate types |
+| Static schema | Distinguishes incomplete demo schema from full production schema |
+| `Instant`/`BigDecimal` converters | Round-trip cleanly regardless of JVM timezone |
+| Custom enum converter | Unknown/newer enum values classify cleanly |
+| Low-level `N` vs `S` | No mixing Number and String |
+| `GetItem` missing item | Not mistaken for network failure |
+| Second create-if-absent | Throws `ConditionalCheckFailedException` |
+| 2 snapshots sharing recordVersion | Stale snapshot cannot overwrite |
+| Raw update bypassing recordVersion | Demonstrates risk of breaking mapper version contract |
+| Event v8 then v7 | Conditional sourceVersion guard prevents regression |
+| Unconditional delete | Confirms version annotation does not guard deletes |
+| Conditional delete | Rejects stale revision |
+| Sparse bean DEFAULT vs SCALAR_ONLY | No accidental data loss |
+| New nested map with SCALAR_ONLY | Classifies document path error |
+| Query base key vs Scan | Queries target partition; Scan carries different cost |
+| GSI query right after base write | Does not assume strong reads / handles lag |
+| Filtered pagination yielding 0 items + next key | Does not treat empty page as end |
+| Async `getItem` and `query` | Future vs PagePublisher semantics |
+| Two-item transaction | All-or-nothing, condition conflicts roll back |
+| Transaction with same ClientRequestToken | Retries inside idempotency window avoid double effect |
+| Timeout after possible commit | Reconciliation handles outcome cleanly |
+| DynamoDB Local vs AWS sandbox | Local limits vs cloud-specific behavior understood |
 
-### 27.4. Test tải và chi phí cần dữ liệu đại diện
+### 27.4. Load and Cost Tests Require Representative Data
 
-Không test chỉ 10 items rồi kết luận hot partition hoặc GSI luôn nhanh. Chuẩn bị mix truy vấn, item size, tenant distribution và pagination đại diện; quan sát:
+Never test 10 items and conclude hot partitions are harmless or GSIs are always fast. Build representative query mixes, item sizes, tenant skew, and pagination depths; monitor:
 
 - `SuccessfulRequestLatency`, end-to-end HTTP p95/p99.
-- `ConsumedReadCapacityUnits` / `ConsumedWriteCapacityUnits` hay số đo tương đương.
+- `ConsumedReadCapacityUnits` / `ConsumedWriteCapacityUnits` or equivalents.
 - `ThrottledRequests`, system errors, SDK retry attempts.
-- GSI read latency và độ trễ/thiếu kết quả khi vừa ghi base table.
-- Số pages/item bytes được xử lý theo request.
-- Connection pool wait, JVM heap, in-flight async operations.
+- GSI read latency and post-write lag/missing visibility.
+- Pages/item bytes processed per request.
+- Connection pool waits, JVM heap, and in-flight async operations.
 
-Tên chỉ số cụ thể tùy CloudWatch/SDK metrics và cấu hình exporter. Không đưa raw orderId/customerId/PII làm metric labels; log có correlation ID và redaction.
+Exact metric names depend on CloudWatch/SDK metrics and exporter configs. Never put raw orderId/customerId/PII in metric labels; use correlation IDs and redaction in logs.
 
-## 28. Bài tập thực hành: chọn mapper cho Order Service
+## 28. Hands-on Exercise: Choosing a Mapper for Order Service
 
-**Bối cảnh:** dịch vụ Java quản lý đơn trong MongoDB, Redis là cache ngắn hạn, Cassandra lưu timeline và Neo4j lưu quan hệ. Một nhóm tính năng mới dùng DynamoDB để lưu read model tìm đơn theo khách; nó nhận sự kiện qua outbox và cần chịu **at-least-once delivery**. Một số API cần đọc theo orderId; số khác liệt kê 20 đơn mới nhất của customer.
+**Context:** A Java service manages orders in MongoDB, uses Redis as a short-lived cache, Cassandra for timelines, and Neo4j for graphs. A new feature stores a customer-facing order read model in DynamoDB; it consumes outbox events and must tolerate **at-least-once delivery**. Some APIs read by orderId; others list a customer's 20 newest orders.
 
-### Bài A — Chọn SDK và dependency
+### Task A — Choosing SDK and Dependencies
 
-1. Nêu khác nhau giữa `DynamoDbClient`, `DynamoDbAsyncClient` và hai Enhanced clients.
-2. Viết Gradle dependencies sử dụng AWS SDK BOM; giải thích vì sao không nên trộn SDK v1 `DynamoDBMapper` với v2 một cách vô thức.
-3. Thiết kế client singleton có Region và default credentials provider chain; không hardcode access key.
-4. Khi nào một tính năng raw migration thích hợp dùng `AttributeValue` hơn một JavaBean cố định?
+1. Explain differences among `DynamoDbClient`, `DynamoDbAsyncClient`, and the two Enhanced clients.
+2. Write Gradle dependencies using the AWS SDK BOM; explain why SDK v1 `DynamoDBMapper` must not be blindly mixed with v2.
+3. Design a singleton client using Region and default credentials provider chain; never hardcode access keys.
+4. When does a raw migration tool suit `AttributeValue` better than a fixed JavaBean?
 
-### Bài B — Mapping OrderItem
+### Task B — Mapping `OrderItem`
 
-Cho:
+Given:
 
 ~~~json
 {
@@ -1540,110 +1540,110 @@ Cho:
 }
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-- Viết `@DynamoDbBean` với đúng primary key/GSI annotations.
-- Viết `TableSchema.fromBean` và `DynamoDbTable<OrderItem>`.
-- Tạo `@DynamoDbImmutable` có builder cho một snapshot đơn giản; nêu vì sao không thể dùng `fromBean` y hệt.
-- Chỉ ra cách `sourceVersion` và `recordVersion` có ý nghĩa khác nhau.
+- Write `@DynamoDbBean` with accurate primary key and GSI annotations.
+- Write `TableSchema.fromBean` and `DynamoDbTable<OrderItem>`.
+- Build a `@DynamoDbImmutable` class with a builder for a simple snapshot; explain why `fromBean` cannot be used identically.
+- Explain how `sourceVersion` and `recordVersion` differ in meaning.
 
-### Bài C — Query và GSI
+### Task C — Query and GSI
 
-1. Viết `GetItem` theo `PK+SK`.
-2. Viết `Query` trên `gsi1` cho customer C-71, `scanIndexForward(false)`, `limit(20)`.
-3. Khi GSI trả 0 hàng ngay sau khi có order mới ở base table, có được trả 404 chắc chắn không?
-4. Vì sao `FilterExpression customerId=?` trên `Scan` không thay thế GSI?
-5. Thiết kế continuation token khi trả nhiều pages; token phải gắn với quyền/tenant/query như thế nào?
+1. Write `GetItem` by `PK+SK`.
+2. Write `Query` on `gsi1` for customer C-71 with `scanIndexForward(false)` and `limit(20)`.
+3. When the GSI returns 0 rows right after a new order lands on the base table, can you return a definitive 404?
+4. Why does `FilterExpression customerId=?` on `Scan` not replace a GSI?
+5. Design a continuation token across pages; how must it bind permissions, tenant, and query shape?
 
-### Bài D — Null và kiểu dữ liệu
+### Task D — Nulls and Data Types
 
-Một item đang có `customerNote`; PATCH chỉ gửi status. Khi mapping một bean mới không set `customerNote`, `updateItem` sẽ làm gì theo chế độ mặc định? Hãy lựa chọn `IgnoreNullsMode.SCALAR_ONLY` hoặc `MAPS_ONLY` và giải thích trường hợp nested map chưa tồn tại.
+An item holds `customerNote`; PATCH sends only status. When mapping a fresh bean without setting `customerNote`, what does `updateItem` do under default mode? Pick `IgnoreNullsMode.SCALAR_ONLY` or `MAPS_ONLY` and explain missing nested parent maps.
 
-Với enum `OrderState`, viết `AttributeConverter` lưu DynamoDB `S`. Nếu server chứa giá trị `RETURNED` nhưng Java enum chưa biết, adapter phải làm gì để không tự diễn giải nó thành PENDING?
+For enum `OrderState`, write an `AttributeConverter` storing DynamoDB `S`. If the server returns `RETURNED` unknown to the Java enum, what must the adapter do instead of defaulting to PENDING?
 
-### Bài E — Concurrency và replay
+### Task E — Concurrency and Replay
 
-Hai consumers nhận event `OrderPaid v8` cùng lúc. Một consumer gửi lệnh, DynamoDB commit nhưng ACK mất. Consumer còn lại thử ghi v8; sau đó event v7 đến trễ.
+Two consumers receive `OrderPaid v8` concurrently. One sends the write; DynamoDB commits, yet the ACK drops. The other tries to write v8; later, stale event v7 arrives late.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết `UpdateItem` có `attribute_exists(PK)` và `sourceVersion < :incoming`.
-2. Phân biệt `ConditionalCheckFailedException` với request timeout.
-3. Nêu cách dùng eventId/receipt để phân biệt “đã apply chính event này” với “event cũ bị superseded”.
-4. Giải thích tại sao chỉ dùng `@DynamoDbVersionAttribute` không ngăn event v7 đến sau v8 khi writer đã tải phiên bản mới.
+1. Write `UpdateItem` with `attribute_exists(PK)` and `sourceVersion < :incoming`.
+2. Distinguish `ConditionalCheckFailedException` from a request timeout.
+3. Describe using eventId/receipts to distinguish "already applied this exact event" from "stale event superseded".
+4. Explain why `@DynamoDbVersionAttribute` alone does not stop v7 from overwriting v8 once a writer loads the latest revision.
 
-### Bài F — Transaction, async và monitoring
+### Task F — Transactions, Async, and Monitoring
 
-- Viết `TransactWriteItems` tạo hai items khác khóa: order và outbox receipt.
-- Giải thích ClientRequestToken và giới hạn idempotency time window.
-- So sánh `BatchWriteItem` với transaction.
-- Viết async `getItem` trả `CompletableFuture<OrderItem>` và async query trả `PagePublisher<OrderItem>`.
-- Đề xuất concurrency budget, p99/RCU/WCU/GSI lag metrics và cách xử lý throttling không gây retry storm.
+- Write `TransactWriteItems` inserting two distinct-key items: order and outbox receipt.
+- Explain `ClientRequestToken` and its bounded idempotency time window.
+- Compare `BatchWriteItem` with transactions.
+- Write async `getItem` returning `CompletableFuture<OrderItem>` and async query returning `PagePublisher<OrderItem>`.
+- Propose concurrency budgets, p99/RCU/WCU/GSI lag metrics, and throttling handling avoiding retry storms.
 
-### Bài G — Chọn mapper theo chính sách domain
+### Task G — Selecting Mapper by Domain Policy
 
-Chọn một trong **mutable bean**, **immutable class**, **static schema**, **EnhancedDocument** hoặc **low-level** cho:
+Choose one of **mutable bean**, **immutable class**, **static schema**, **EnhancedDocument**, or **low-level** for:
 
-- Profile có nhiều field tùy chọn và schema thường xuyên đổi.
-- Ledger event cần ID và payload typed, bất biến.
-- Read model đơn có PK/SK/GSI và nhiều API Java đọc.
-- Một công cụ migrate attribute types `String→Number`.
-- Một endpoint UPDATE cần condition expression, partial fields và sourceVersion guard.
+- A profile with many optional fields and frequently evolving schema.
+- A ledger event needing typed, immutable ID and payload.
+- A simple read model with PK/SK/GSI read by multiple Java APIs.
+- A migration tool converting `String→Number` attribute types.
+- An UPDATE endpoint requiring condition expressions, partial fields, and a sourceVersion guard.
 
-Giải thích ưu/nhược **theo operation**, không chọn một công cụ duy nhất cho mọi trường hợp.
+Explain pros/cons **per operation** instead of picking one tool for every case.
 
-### Hướng giải tham khảo
+### Reference Solutions
 
-- **A:** SDK v2 + BOM, client dùng chung, role/credentials chain; Enhanced cho schema rõ, low-level cho dynamic/control.
-- **B:** `PK/SK` là attributes thật, mapping getter phải khớp; GSI annotations không tự tạo index; version nguồn khác version internal.
-- **C:** Query key/GSI thay Scan; `LastEvaluatedKey` để phân trang; GSI eventual-only, không trả 404 từ stale result khi cần freshness mạnh.
-- **D:** Update mặc định có thể remove null mapped fields; `SCALAR_ONLY` bỏ qua scalar null; nested map mới có caveat. Unknown enum phải fail/đi theo migration policy, không tự quy về PENDING.
-- **E:** Server-side conditional write và event receipt; condition fail sau timeout có thể do chính lần đầu đã thành công; không lùi sourceVersion.
-- **F:** DynamoDB transaction atomic trong cùng account/Region; `BatchWriteItem` không atomic toàn bộ; async có publisher và cần concurrency limit.
-- **G:** Mỗi loại ánh xạ có phạm vi đúng, được chọn dựa trên schema stability, kiểm soát update, hiệu năng và khả năng test.
+- **A:** SDK v2 + BOM, shared client, role/credentials chain; Enhanced for clear schemas, low-level for dynamic payloads and tight control.
+- **B:** `PK/SK` are physical attributes so getter mappings must match; GSI annotations do not create indexes; source version differs from internal record version.
+- **C:** Key/GSI Query over Scan; `LastEvaluatedKey` for pagination; GSIs are eventual-only so never treat stale empty results as 404 when strong freshness is needed.
+- **D:** Default update can remove null mapped attributes; `SCALAR_ONLY` ignores null scalars; new nested maps have caveats. Unknown enums must fail/follow migration policy rather than falling back to PENDING.
+- **E:** Server-side conditional writes and event receipts; post-timeout condition failures can reflect the first attempt succeeding; never regress sourceVersion.
+- **F:** DynamoDB transactions are atomic within the same account/Region; `BatchWriteItem` is not whole-batch atomic; async uses publishers and needs concurrency limits.
+- **G:** Each mapping style fits specific scopes chosen by schema stability, update control, performance, and testability.
 
-## 29. Checklist trước khi đưa adapter DynamoDB lên production
+## 29. Pre-Production Checklist for DynamoDB Java Adapters
 
-1. **Ownership:** DynamoDB là nguồn có thẩm quyền hay projection từ MongoDB/service khác?
-2. **SDK:** dùng AWS SDK for Java 2.x, BOM thống nhất, không nhầm `DynamoDBMapper` v1?
-3. **Client lifecycle:** `DynamoDbClient`/`DynamoDbAsyncClient` được tạo dùng chung và close đúng lúc?
-4. **Region/credentials:** dùng region đúng, default provider chain/IAM roles, không hardcode secret?
-5. **Access patterns:** đã có danh sách GetItem/Query/Scan/GSI và tần suất thực tế?
-6. **Keys:** base PK/SK và GSI attributes có format ổn định, tenant scope và chống hot partition?
-7. **Infrastructure:** AWS table, index, TTL, capacity mode được tạo/triển khai trước mapper?
-8. **Mapping:** biết tại sao chọn bean, immutable, static schema, document hoặc low-level?
-9. **Bean conventions:** annotations nằm trên getter và có no-arg constructor/setters?
-10. **Immutable conventions:** builder/getter matching và `TableSchema.fromImmutableClass` đúng?
-11. **Static schema:** có khai báo đầy đủ attributes, GSI tags và version tags, không vô tình bỏ field?
-12. **Converter:** `Instant`, `BigDecimal`, enum/domain values có round-trip đúng, xử lý unknown value?
-13. **Null semantics:** partial updates có `IgnoreNullsMode`/presence strategy được test?
-14. **Put semantics:** create/replace/upsert được phân biệt rõ, không ghi đè item từ snapshot stale?
-15. **Conditional write:** server-side CAS/source-version guard có được dùng cho invariant?
-16. **Version:** `recordVersion` không bị nhầm với `sourceVersion`; raw writers cùng tuân thủ contract?
-17. **Delete:** có condition khi caller cần expectedVersion; không dựa vào annotation tự bảo vệ delete?
-18. **Transactions:** dùng TransactWriteItems cho atomic multi-item trong DynamoDB, không gọi batch là transaction?
-19. **Idempotency:** commandId/eventId ổn định qua retry, receipt sau cửa sổ token?
-20. **Consistency:** hiểu base strong option, GSI eventual, Global Tables MREC/MRSC mode thật?
-21. **Pagination:** `LastEvaluatedKey`, Limit/items-evaluated, signed cursor, max pages/bytes?
-22. **Async:** biết Future khác PagePublisher, không `join` trong event loop, có bounded concurrency?
-23. **Capacity:** đo RCU/WCU, item size, GSI projection/write amplification và hot keys?
-24. **TTL:** lưu epoch seconds, biết deletion async, logic có check expiredAt khi cần?
-25. **Errors:** phân biệt NOT_FOUND, condition-failed, validation, throttle, network timeout và UNKNOWN_OUTCOME?
-26. **Retries:** bounded backoff/jitter/deadline, không retry side effect không idempotent?
-27. **IAM/security:** least privilege, PII/log redaction, encryption/TLS và tenant authorization?
-28. **Tests:** đã kiểm thử DynamoDB Local và AWS sandbox cho behaviors khác nhau?
-29. **Observability:** p95/p99, SDK retries, throttling, consumed capacity, GSI lag và error taxonomy?
-30. **Deployment:** có schema/index rollout, migration, backfill, reconciliation và rollback plan?
+1. **Ownership:** Is DynamoDB authoritative or a projection from MongoDB/another service?
+2. **SDK:** Using AWS SDK for Java 2.x with aligned BOM, not legacy v1 `DynamoDBMapper`?
+3. **Client lifecycle:** Are `DynamoDbClient`/`DynamoDbAsyncClient` shared singletons closed cleanly on shutdown?
+4. **Region/credentials:** Explicit Region, default provider chain/IAM roles, no hardcoded secrets?
+5. **Access patterns:** Documented list of GetItem/Query/Scan/GSI calls and real traffic rates?
+6. **Keys:** Stable base PK/SK and GSI attributes with tenant scope and hot-partition defenses?
+7. **Infrastructure:** Physical AWS tables, indexes, TTL, and capacity modes provisioned before deploying mappers?
+8. **Mapping:** Clear rationale for choosing bean, immutable, static schema, document, or low-level?
+9. **Bean conventions:** Annotations on getters, no-arg constructor and setters present?
+10. **Immutable conventions:** Matching builder/getters and `TableSchema.fromImmutableClass` verified?
+11. **Static schema:** All attributes, GSI tags, and version tags explicitly declared without accidental omissions?
+12. **Converters:** `Instant`, `BigDecimal`, and enum/domain converters round-trip cleanly and handle unknown values?
+13. **Null semantics:** Partial updates tested with explicit `IgnoreNullsMode`/presence strategies?
+14. **Put semantics:** Create/replace/upsert separated explicitly so stale snapshots never overwrite?
+15. **Conditional writes:** Server-side CAS/source-version guards protecting invariants?
+16. **Versions:** `recordVersion` never confused with `sourceVersion`; raw writers honor the same contract?
+17. **Deletes:** Explicit condition applied when expectedVersion is required; never relying on version annotations for deletes?
+18. **Transactions:** `TransactWriteItems` used for atomic multi-item DynamoDB writes, never calling batches transactional?
+19. **Idempotency:** `commandId`/`eventId` immutable across retries, with durable receipts past token windows?
+20. **Consistency:** Base strong option, GSI eventual, and real Global Tables MREC/MRSC mode understood?
+21. **Pagination:** `LastEvaluatedKey`, pre-filter Limit, signed cursors, and max pages/bytes enforced?
+22. **Async:** `CompletableFuture` vs `PagePublisher` understood, no `join()` in event loops, bounded concurrency?
+23. **Capacity:** Measured RCU/WCU, item sizes, GSI projection/write amplification, and hot keys?
+24. **TTL:** Stored as epoch seconds, deletion known to be async, business logic checks `expiredAt` when mandatory?
+25. **Errors:** `NOT_FOUND`, condition-failed, validation, throttle, network timeout, and `UNKNOWN_OUTCOME` separated?
+26. **Retries:** Bounded backoff/jitter/deadlines; never retrying non-idempotent side effects?
+27. **IAM/security:** Least privilege, PII/log redaction, TLS, and tenant authorization?
+28. **Testing:** Verified on both DynamoDB Local and AWS sandboxes for differing behaviors?
+29. **Observability:** Tracking p95/p99, SDK retries, throttling, consumed capacity, GSI lag, and error taxonomy?
+30. **Deployment:** Plans in place for schema/index rollout, migrations, backfills, reconciliation, and rollbacks?
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-**AWS SDK for Java 2.x cung cấp hai tầng truy cập DynamoDB:** low-level `DynamoDbClient`/`DynamoDbAsyncClient` làm việc với `AttributeValue` và DynamoDB expressions; **Enhanced Client** ánh xạ kiểu Java qua `TableSchema` và `DynamoDbTable<T>`, có bản đồng bộ lẫn bất đồng bộ. **Không có một mapper phù hợp mọi tình huống**: chọn theo schema stability, control cần thiết và hợp đồng dữ liệu.
+**AWS SDK for Java 2.x offers two access tiers for DynamoDB:** low-level `DynamoDbClient`/`DynamoDbAsyncClient` operating on `AttributeValue` and expressions; and **Enhanced Client** mapping Java types via `TableSchema` and `DynamoDbTable<T>`, in both synchronous and asynchronous variants. **No single mapper fits all scenarios**: pick based on schema stability, required control, and data contracts.
 
-Với dữ liệu có cấu trúc, dùng **`@DynamoDbBean`**, **`@DynamoDbImmutable`** hoặc **`StaticTableSchema`** nhất quán với PK/SK/GSI thật. Với dynamic document, chọn `EnhancedDocument` hoặc low-level. Luôn kiểm soát **null/update semantics**, converter, optimistic version, và điều kiện **kiểm tra cùng lệnh ghi trên server** để tránh lost update hoặc event đến sai thứ tự.
+For structured data, use **`@DynamoDbBean`**, **`@DynamoDbImmutable`**, or **`StaticTableSchema`** aligned with physical PK/SK/GSI definitions. For dynamic documents, pick `EnhancedDocument` or low-level. Always govern **null/update semantics**, converters, optimistic versions, and **server-side write conditions** to prevent lost updates or out-of-order events.
 
-**Mapping có kiểu không sửa được data model hoặc consistency sai.** DynamoDB Query chỉ hiệu quả khi truy cập đúng key/index; GSI có thể trễ, pagination không tự là snapshot, transaction có phạm vi DynamoDB và timeout sau ghi không chứng minh lệnh chưa được áp dụng. Trong hệ nhiều kho, đặt business invariant ở đúng nguồn, truyền eventId/sourceVersion qua outbox và thiết kế projection idempotent có đối soát.
+**Typed mapping cannot fix a broken data model or wrong consistency assumptions.** DynamoDB Queries perform efficiently only when targeting proper keys/indexes; GSIs can lag, pagination is not a snapshot, transactions stop at DynamoDB's boundary, and post-write timeouts never prove writes did not apply. In polyglot architectures, keep business invariants at the authoritative source, emit eventIds/sourceVersions via an outbox, and build idempotent, reconciled projections.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [AWS SDK for Java 2.x — Working with DynamoDB / choose client](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/examples-dynamodb.html)
 - [AWS SDK for Java 2.x — DynamoDB Enhanced Client](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/dynamodb-enhanced-client.html)

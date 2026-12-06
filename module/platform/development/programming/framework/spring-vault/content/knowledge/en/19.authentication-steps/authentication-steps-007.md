@@ -1,52 +1,52 @@
-# Lấy thông tin xác thực mới qua supplier khi đăng nhập lại
+# Fetching Fresh Credentials via Supplier on Re-login
 
-## 1. Bài toán trong Authentication Steps
+## 1. The Problem in Authentication Steps
 
-Một ứng dụng Java dùng **Spring Vault** để gọi HashiCorp Vault qua `VaultTemplate` thường không giữ Vault token vĩnh viễn. Ứng dụng đăng nhập bằng danh tính workload (AppRole, Kubernetes JWT, chứng thư, hoặc phương thức khác), nhận token có thời hạn, rồi dùng token đó để đọc KV secrets, gọi Transit encryption hay yêu cầu chứng thư PKI theo ACL.
+A Java application using **Spring Vault** to call HashiCorp Vault via `VaultTemplate` typically does not hold a Vault token forever. The application logs in using a workload identity (AppRole, Kubernetes JWT, certificate, or another method), receives a time-limited token, and uses that token to read KV secrets, call Transit encryption, or request PKI certificates under ACLs.
 
-Giả sử `order-service` dùng AppRole. Lúc khởi động, ứng dụng có `role_id=A` và `secret_id=A1`. Vài giờ sau, hệ thống phân phối credential thay SecretID thành `A2`. Khi Vault token cũ không còn dùng được và Spring Vault cần **đăng nhập lại**, request phải mang **SecretID mới**, không phải giá trị `A1` đã bị giữ trong bộ nhớ từ lúc dựng bean.
+Suppose `order-service` uses AppRole. At startup, the application has `role_id=A` and `secret_id=A1`. Hours later, the credential distribution system rotates the SecretID to `A2`. When the old Vault token is no longer usable and Spring Vault needs to **re-log in**, the request must carry the **new SecretID**, not the `A1` value retained in memory since bean construction.
 
-Đó là mục tiêu của **`AuthenticationSteps.fromSupplier(...)`**: mô tả nguồn sinh dữ liệu đầu vào để mỗi lần *thực thi lại luồng login*, Spring Vault có thể lấy trạng thái xác thực hiện hành.
+That is the purpose of **`AuthenticationSteps.fromSupplier(...)`**: describing an input-producing source so that every time the *login flow is re-executed*, Spring Vault can fetch the current authentication state.
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Phân biệt **đọc credential một lần lúc startup**, **đọc mới qua `Supplier` lúc login**, **gia hạn token** và **đăng nhập lại**.
-- Sử dụng `AuthenticationSteps`, `AuthenticationStepsExecutor`, `ClientAuthentication` và `SessionManager` đúng vai trò.
-- Cài đặt supplier lấy **đồng bộ một cặp** `role_id`/`secret_id`, phù hợp với rotation của workload.
-- Thiết kế AppRole login có quyền tối thiểu, kiểm thử login A → rotation → login B và các lỗi có thể xảy ra.
-- Quan sát quá trình re-login mà không log SecretID, token hoặc dữ liệu KV.
+- Distinguish **reading credentials once at startup**, **reading fresh credentials via a `Supplier` at login time**, **renewing a token**, and **re-logging in**.
+- Use `AuthenticationSteps`, `AuthenticationStepsExecutor`, `ClientAuthentication`, and `SessionManager` in their proper roles.
+- Implement a supplier fetching a **consistent pair** of `role_id`/`secret_id` suited to workload rotation.
+- Design a least-privilege AppRole login, test login A → rotation → login B, and handle potential failures.
+- Observe the re-login process without logging SecretIDs, tokens, or KV data.
 
-**Phạm vi mã Java:** ví dụ dùng các API của **Spring Vault 4.1.x**, đặc biệt `AuthenticationSteps.Node.loginAt(...)` và `AuthenticationStepsExecutor(..., VaultClient, RestClient)`. Với phiên bản cũ hơn, cần đối chiếu chữ ký API; ví dụ `.login("auth/{mount}/login", "approle")` có thể thay `.loginAt("approle")` trong phiên bản chưa có phương thức mới.
+**Java Code Scope:** examples use **Spring Vault 4.1.x** APIs, specifically `AuthenticationSteps.Node.loginAt(...)` and `AuthenticationStepsExecutor(..., VaultClient, RestClient)`. On older versions, verify API signatures; for example, `.login("auth/{mount}/login", "approle")` can replace `.loginAt("approle")` where the newer method does not exist.
 
-## 2. Phân biệt bốn thời điểm trong vòng đời xác thực
+## 2. Distinguishing Four Points in the Authentication Lifecycle
 
-| Sự kiện | Spring Vault làm gì? | Supplier credential có được gọi? |
+| Event | What Does Spring Vault Do? | Is the Credential Supplier Called? |
 |---|---|---|
-| **Dựng bean** | Tạo cấu hình, `AuthenticationSteps`, executor và session | Không nhất thiết. Chỉ tạo đối tượng `Supplier` chưa buộc đọc credential |
-| **Login lần đầu** | `ClientAuthentication.login()` thực thi luồng, gửi dữ liệu đến Vault, nhận token | **Có**, khi luồng `fromSupplier` được executor chạy |
-| **Renew token** | Session cố gia hạn chính token hiện tại nếu token còn khả năng renew | **Không**, vì không tạo login mới |
-| **Re-login** | Session hoặc tác vụ vận hành yêu cầu một lần `login()` mới để nhận token khác | **Có**, supplier được đánh giá lại trong lần chạy luồng mới |
+| **Bean construction** | Creates configuration, `AuthenticationSteps`, executor, and session | Not necessarily. Merely creating the `Supplier` object does not force reading credentials |
+| **Initial login** | `ClientAuthentication.login()` executes the flow, sends data to Vault, receives token | **Yes**, when the `fromSupplier` flow is run by the executor |
+| **Token renewal** | Session attempts to extend the current token itself if renewable | **No**, because no new login is performed |
+| **Re-login** | Session or operational flow requests a fresh `login()` to obtain another token | **Yes**, the supplier is re-evaluated in the new flow execution |
 
-Từ đây có ba kết luận quan trọng.
+Three important conclusions follow from this.
 
-Thứ nhất, **đổi nội dung file hoặc secret provider không tự kích hoạt re-login**. Nếu token cũ vẫn hợp lệ, `VaultTemplate` có thể tiếp tục dùng token đó. Thứ hai, supplier cho phép đọc mới **khi có login mới**, chứ không mặc định đọc credential trên từng request KV/Transit/PKI. Thứ ba, **renewal** và **re-login** có khác biệt: renewal tiếp tục dùng token cũ, trong khi re-login phát hành token khác theo quyền của danh tính hiện hành.
+First, **changing a file's contents or secret provider does not automatically trigger a re-login**. If the old token is still valid, `VaultTemplate` can continue using it. Second, a supplier allows fresh reads **when a new login occurs**, not on every KV/Transit/PKI request by default. Third, **renewal** and **re-login** differ: renewal keeps using the old token, whereas re-login issues a new token reflecting the current identity's permissions.
 
-Nếu chương trình khởi tạo bằng:
+If a program initializes with:
 
 ```java
-String secretId = credentialProvider.readSecretId(); // Chỉ đọc một lần.
-Supplier<String> frozen = () -> secretId;            // Vẫn trả giá trị cũ.
+String secretId = credentialProvider.readSecretId(); // Read only once.
+Supplier<String> frozen = () -> secretId;            // Still returns the old value.
 ```
 
-thì việc dùng `Supplier` không giải quyết rotation. Cần đọc nguồn **bên trong lời gọi supplier**:
+then using a `Supplier` does not solve rotation. You must read the source **inside the supplier invocation**:
 
 ```java
 Supplier<String> dynamic = credentialProvider::readSecretId;
 ```
 
-Tuy nhiên với AppRole, tốt nhất supplier lấy **cả RoleID và SecretID như một snapshot nhất quán**; không đọc hai file/nguồn độc lập trong những thời điểm có thể khác nhau.
+However, for AppRole, the supplier should ideally read **both RoleID and SecretID as a consistent snapshot**; do not read two independent files/sources at potentially different moments.
 
-## 3. Authentication Steps, executor và session liên kết thế nào?
+## 3. How Authentication Steps, Executor, and Session Connect
 
 ```mermaid
 sequenceDiagram
@@ -55,44 +55,44 @@ sequenceDiagram
     participant M as SessionManager
     participant V as Vault auth/approle/login
     participant T as VaultTemplate
-    Note over M,V: Lần đầu cần token
+    Note over M,V: First time a token is needed
     T->>M: getSessionToken()
     M->>A: ClientAuthentication.login()
     A->>C: Supplier.get() -> A1
     C-->>A: role_id A / secret_id A1
-    A->>V: POST login bằng A1
+    A->>V: POST login with A1
     V-->>A: Vault token T1
     A-->>M: T1
     M-->>T: T1
-    Note over C,V: Credential provider xoay A1 -> A2
-    Note over M,V: T1 còn hạn / đang được renew: chưa login lại
-    T->>M: Cần token mới khi phiên được thay
+    Note over C,V: Credential provider rotates A1 -> A2
+    Note over M,V: T1 still valid / being renewed: no re-login yet
+    T->>M: Need new token when session rolls over
     M->>A: ClientAuthentication.login()
     A->>C: Supplier.get() -> A2
     C-->>A: role_id A / secret_id A2
-    A->>V: POST login bằng A2
+    A->>V: POST login with A2
     V-->>A: Vault token T2
     A-->>M: T2
 ```
 
-**`AuthenticationSteps`** mô tả các bước tạo dữ liệu đầu vào, biến đổi dữ liệu và thực hiện đăng nhập. **`AuthenticationStepsExecutor`** thực thi chúng theo mô hình đồng bộ và là một `ClientAuthentication`. **`SessionManager`** quyết định lúc nào gọi `login()`, cache token, có gia hạn hoặc tái xác thực hay không. **`VaultTemplate`** lấy token từ session rồi thực hiện API dữ liệu.
+**`AuthenticationSteps`** describes the steps to gather inputs, transform data, and perform login. **`AuthenticationStepsExecutor`** executes them synchronously and acts as a `ClientAuthentication`. **`SessionManager`** decides when to call `login()`, caches the token, and handles renewal or re-authentication. **`VaultTemplate`** retrieves the token from the session and performs data API calls.
 
-Trong Spring Vault, `LifecycleAwareSessionManager` có cơ chế theo dõi TTL, gia hạn token thích hợp và đăng nhập lại khi cần; `SimpleSessionManager` là lựa chọn đơn giản, không quản lý đầy đủ vòng đời renewal/revocation. Luồng kết hợp của dự án cần dùng **đúng một session manager** sở hữu token đang được `VaultTemplate` sử dụng.
+In Spring Vault, `LifecycleAwareSessionManager` tracks TTL, renews eligible tokens, and re-logs in when needed; `SimpleSessionManager` is a simpler option that does not manage full renewal/revocation lifecycles. Your project's wiring should use **one consistent session manager** owning the token used by `VaultTemplate`.
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 |---|---|
-| `Supplier<AppRoleCredentials>` | Lấy cặp credential mới từ đâu? Có trả snapshot cùng phiên bản không? |
-| `AuthenticationSteps.fromSupplier` | Khi thực thi lần login này, lấy gì làm body? |
-| `.loginAt("approle")` | Gửi body đến endpoint `auth/approle/login` nào? |
-| `AuthenticationStepsExecutor` | Ai thực thi luồng và trả Vault token? |
-| `LifecycleAwareSessionManager` | Khi nào dùng, renew, bỏ và xin token mới? |
-| `VaultTemplate` | Token đang dùng có policy cho thao tác KV/Transit/PKI nào? |
+| `Supplier<AppRoleCredentials>` | Where does the fresh credential pair come from? Does it return a same-version snapshot? |
+| `AuthenticationSteps.fromSupplier` | When running this login, what becomes the body? |
+| `.loginAt("approle")` | Which `auth/approle/login` endpoint receives the body? |
+| `AuthenticationStepsExecutor` | Who executes the flow and returns the Vault token? |
+| `LifecycleAwareSessionManager` | When is a token used, renewed, discarded, and replaced? |
+| `VaultTemplate` | Which KV/Transit/PKI policies does the active token carry? |
 
-## 4. Thiết kế credential supplier an toàn
+## 4. Designing a Safe Credential Supplier
 
-### 4.1. Đọc cặp credential như một snapshot
+### 4.1. Reading the Credential Pair as a Snapshot
 
-Một nguồn credential có thể là secret volume được cập nhật nguyên tử, bộ phân phối credential của nền tảng hoặc service nội bộ đủ tin cậy. Dữ liệu đầu ra phải được kiểm tra trước khi gửi lên Vault.
+A credential source may be an atomically updated secret volume, a platform credential distributor, or a sufficiently trusted internal service. Output values must be validated before sending to Vault.
 
 ```java
 public record AppRoleCredentials(String roleId, String secretId) {
@@ -108,7 +108,7 @@ public record AppRoleCredentials(String roleId, String secretId) {
 }
 ```
 
-Ví dụ kho credential thay thế snapshot nguyên khối bằng `AtomicReference`, thích hợp để **kiểm thử rotation** và minh họa tính nhất quán:
+Example store swapping snapshots atomically via `AtomicReference`, suitable for **testing rotation** and illustrating consistency:
 
 ```java
 import java.util.Objects;
@@ -125,7 +125,7 @@ public final class RotatingCredentials implements Supplier<AppRoleCredentials> {
 
     @Override
     public AppRoleCredentials get() {
-        // Mỗi lần login lấy một snapshot của cả role_id/secret_id.
+        // Each login fetches a snapshot of both role_id/secret_id.
         return active.get();
     }
 
@@ -135,19 +135,19 @@ public final class RotatingCredentials implements Supplier<AppRoleCredentials> {
 }
 ```
 
-Trong hệ thống thực, **bộ phận phân phối** credential chịu trách nhiệm gọi `replace(...)` sau khi xác minh cặp mới đã sẵn sàng. Nếu muốn đọc trực tiếp từ mounted secret, nhà cung cấp phải bảo đảm hai giá trị cùng một phiên bản. Chỉ dùng hai `Supplier<String>` độc lập có thể khiến một lần login nhận `role_id` mới với `secret_id` cũ trong thời điểm luân chuyển.
+In a real system, the **credential distribution component** is responsible for calling `replace(...)` after verifying the new pair is ready. If reading directly from a mounted secret, the provider must guarantee both values come from the same version. Using two independent `Supplier<String>` instances risks a login pairing a new `role_id` with an old `secret_id` mid-rotation.
 
-**Bảo mật:** `role_id` không phải mật khẩu, nhưng vẫn là dữ liệu định danh nhạy cảm theo chính sách tổ chức. `secret_id` là credential bí mật; không in cả record bằng `toString()`, không cho xuất hiện trong exception, trace, HTTP log hoặc dump cấu hình. Với production, nên dùng một kiểu credential không lộ dữ liệu qua `toString()`; record ở đây chỉ để làm rõ bài học.
+**Security:** `role_id` is not a password, yet it may still be sensitive identifying metadata under organizational policy. `secret_id` is a confidential credential; never print the record with `toString()`, and never expose it in exceptions, traces, HTTP logs, or config dumps. In production, use a credential type that does not leak data via `toString()`; a record is used here only for clarity in the lesson.
 
-### 4.2. Tránh vòng phụ thuộc khởi tạo
+### 4.2. Avoiding Initialization Circular Dependencies
 
-Nếu supplier cần đọc credential mới từ **một secret engine khác trong Vault**, mà lại dùng **chính `VaultTemplate` đang chờ token** để đọc, ứng dụng có thể tạo vòng lặp: cần token để lấy SecretID, nhưng cần SecretID để lấy token. Có thể giải quyết bằng một kênh phân phối độc lập, cơ chế secure introduction (response wrapping, token khởi tạo riêng, Kubernetes identity) hoặc auth method phù hợp workload.
+If the supplier needs to read new credentials from **another secret engine in Vault** while using **the very `VaultTemplate` waiting for a token** to read it, the application can create a circular dependency: needing a token to fetch the SecretID, yet needing the SecretID to get a token. Solve this via an independent distribution channel, a secure introduction mechanism (response wrapping, a dedicated bootstrap token, Kubernetes identity), or a workload-appropriate auth method.
 
-Không tự động truy xuất SecretID bằng quyền quản trị Vault từ một app bình thường. Role phụ trách phát hành SecretID cần được phân quyền và giám sát riêng.
+Do not automatically pull SecretIDs with Vault administrative privileges from a normal application. The role responsible for issuing SecretIDs must be separately scoped and monitored.
 
-## 5. Xây dựng `AuthenticationSteps.fromSupplier` cho AppRole
+## 5. Building `AuthenticationSteps.fromSupplier` for AppRole
 
-Ví dụ dưới đây sử dụng endpoint AppRole mount mặc định `approle`. Nếu hệ thống mount AppRole tại tên khác, thay cả cấu hình mount và policy cho đúng.
+The example below uses the default AppRole mount endpoint `approle`. If your system mounts AppRole under another name, update both the mount configuration and policies accordingly.
 
 ```java
 import java.util.Map;
@@ -180,7 +180,7 @@ public final class SupplierAppRoleAuth {
                             Objects.requireNonNull(credentials.get(),
                                     "AppRole credential snapshot unavailable");
 
-                    // Trả về một body nhất quán cho mỗi lần login.
+                    // Return a consistent body for each login.
                     return Map.of(
                             "role_id", latest.roleId(),
                             "secret_id", latest.secretId());
@@ -193,30 +193,30 @@ public final class SupplierAppRoleAuth {
 }
 ```
 
-`VaultClient` và `RestClient` ở đây là **các client đã được cấu hình** với đúng Vault endpoint, TLS trust, timeout và yêu cầu bảo mật. Đặc biệt `RestClient` dùng cho các bước HTTP khác trong flow cần được cấu hình URL gốc phù hợp; không tạo một `RestClient` mặc định rồi mong nó tự biết địa chỉ Vault. Cấu hình client phụ thuộc phiên bản và cách triển khai Spring Vault của ứng dụng.
+`VaultClient` and `RestClient` here are **clients already configured** with the right Vault endpoint, TLS trust, timeouts, and security settings. In particular, a `RestClient` used for other HTTP steps in the flow needs an appropriate base URL; do not create a bare default `RestClient` and expect it to know the Vault address. Client configuration depends on your Spring Vault version and application setup.
 
-Khi executor chạy, nó đánh giá `fromSupplier(...)`, gửi body như sau lên `POST /v1/auth/approle/login`, nhận token và trả cho session manager:
+When the executor runs, it evaluates `fromSupplier(...)`, sends a body like the following to `POST /v1/auth/approle/login`, receives the token, and hands it to the session manager:
 
 ```json
 {
-  "role_id": "<ROLE_ID_HIEN_HANH>",
-  "secret_id": "<SECRET_ID_HIEN_HANH>"
+  "role_id": "<CURRENT_ROLE_ID>",
+  "secret_id": "<CURRENT_SECRET_ID>"
 }
 ```
 
-Body này **được tạo lúc login**. Không tạo trước body dưới dạng một `Map` bất biến lưu trong bean nếu cần rotation. Ngoài ra, `AuthenticationSteps.fromValue(Map.of(...))` dùng một giá trị đã có sẵn, nên không thay thế được ý định “lấy mới ở mỗi lần login”.
+This body is **built at login time**. Do not pre-build the body as an immutable `Map` stored inside a bean if rotation is required. Likewise, `AuthenticationSteps.fromValue(Map.of(...))` uses a pre-existing value, so it cannot fulfill the intent of "fetching fresh values on each login."
 
-### 5.1. Khác biệt giữa `fromSupplier` và `fromValue`
+### 5.1. Difference Between `fromSupplier` and `fromValue`
 
 ```java
-// Snapshot được tạo lúc khởi tạo luồng: không tự cập nhật sau rotation.
+// Snapshot created at flow initialization: does not update after rotation.
 AuthenticationSteps oldSteps =
         AuthenticationSteps.fromValue(
                 Map.of("role_id", "example-old-role",
                        "secret_id", "example-old-secret"))
                 .loginAt("approle");
 
-// Supplier sẽ được gọi khi executor chạy luồng login.
+// Supplier will be called when the executor runs the login flow.
 AuthenticationSteps newSteps =
         AuthenticationSteps.fromSupplier(() -> {
                     AppRoleCredentials current = rotatingCredentials.get();
@@ -227,28 +227,28 @@ AuthenticationSteps newSteps =
                 .loginAt("approle");
 ```
 
-Các giá trị `example-old-*` chỉ là **placeholder** để thấy khác biệt; không đưa credential thật vào source. Trong đoạn `newSteps`, biến `rotatingCredentials` được khởi tạo bằng lớp ở mục 4. Bản thân `fromSupplier` không tự chạy nền, theo dõi file, lắng nghe event hay tạo token mới.
+The `example-old-*` values are only **placeholders** to show the difference; never put real credentials in source code. In `newSteps`, `rotatingCredentials` is an instance of the class from section 4. `fromSupplier` itself does not run in the background, watch files, listen for events, or mint new tokens automatically.
 
-### 5.2. Một lần login để chứng minh supplier lấy dữ liệu mới
+### 5.2. Logging In Twice to Prove the Supplier Fetches New Data
 
-Trong **môi trường kiểm thử cô lập**, có thể gọi trực tiếp cùng đối tượng `ClientAuthentication` hai lần (mỗi lần gọi `login()` là một lần xác thực riêng):
+In an **isolated test environment**, you can invoke the same `ClientAuthentication` object directly twice (each `login()` call is a separate authentication):
 
 ```java
-// Các client được cấu hình sẵn cho Vault test.
+// Clients pre-configured for the test Vault.
 RotatingCredentials rotating = new RotatingCredentials(credentialsA);
 ClientAuthentication authentication =
         SupplierAppRoleAuth.create(rotating, vaultClient, restClient);
 
-authentication.login(); // Dùng role_id/secret_id từ credentialsA.
+authentication.login(); // Uses role_id/secret_id from credentialsA.
 rotating.replace(credentialsB);
-authentication.login(); // Dùng role_id/secret_id từ credentialsB.
+authentication.login(); // Uses role_id/secret_id from credentialsB.
 ```
 
-Đây là cách **kiểm tra hành vi của supplier và auth executor**. Hai lệnh `login()` có thể tạo hai token khác nhau; ví dụ không in chúng ra. Trong ứng dụng đang chạy, không tự tạo thêm login ngoài `SessionManager` rồi kỳ vọng `VaultTemplate` tự chuyển sang token mới đó. Phải để session quản lý việc lấy token hoặc thay session một cách chủ động, an toàn.
+This is a way to **verify the behavior of the supplier and auth executor**. The two `login()` calls may produce two different tokens; the example does not print them. In a running application, do not invoke extra logins outside `SessionManager` and expect `VaultTemplate` to switch automatically to that new token. Let the session manage token acquisition or swap the session deliberately and safely.
 
-## 6. Cấu hình Vault thử nghiệm với AppRole và KV v2
+## 6. Configuring a Test Vault with AppRole and KV v2
 
-Để kiểm thử, cần một Vault **dev/test riêng**, có auth method `approle`, KV v2 `kv-e2e` và policy cho đúng một secret. Chỉ chạy lệnh bật mount **nếu mount chưa tồn tại**.
+To test, you need an **isolated dev/test** Vault with the `approle` auth method, KV v2 `kv-e2e`, and a policy for a single secret. Only run mount enable commands **if the mount does not already exist**.
 
 ```bash
 vault auth enable approle
@@ -257,7 +257,7 @@ vault secrets enable -path=kv-e2e -version=2 kv
 vault kv put -mount=kv-e2e app/config feature=on
 ```
 
-Nội dung policy `e2e-kv-read.hcl`:
+Contents of policy `e2e-kv-read.hcl`:
 
 ```hcl
 path "kv-e2e/data/app/config" {
@@ -269,7 +269,7 @@ path "kv-e2e/data/app/config" {
 vault policy write e2e-kv-read e2e-kv-read.hcl
 ```
 
-Tạo role chỉ dùng trong lab với token service có TTL hữu hạn:
+Create a lab-only role issuing service tokens with a finite TTL:
 
 ```bash
 vault write auth/approle/role/e2e-supplier \
@@ -282,163 +282,163 @@ vault write auth/approle/role/e2e-supplier \
   token_max_ttl=10m
 ```
 
-Lấy RoleID và cấp **hai SecretID khác nhau** cho hai lượt login kiểm thử (đầu ra phải được bảo vệ):
+Fetch the RoleID and issue **two distinct SecretIDs** for two test login runs (output must be protected):
 
 ```bash
 vault read -field=role_id auth/approle/role/e2e-supplier/role-id
 
-# Chạy lệnh cấp SecretID hai lần; phân phối kết quả riêng cho A và B.
+# Run the SecretID issuance command twice; distribute results separately for A and B.
 vault write -f -field=secret_id auth/approle/role/e2e-supplier/secret-id
 vault write -f -field=secret_id auth/approle/role/e2e-supplier/secret-id
 ```
 
-Với `secret_id_num_uses=1`, mỗi SecretID chỉ được dùng cho **một login thành công**. Nếu ứng dụng tiếp tục login bằng A sau khi A đã dùng hết, Vault có thể trả lỗi xác thực. Đây là một phép thử hữu ích chứng minh B thật sự được cấp cho lần login thứ hai.
+With `secret_id_num_uses=1`, each SecretID can be used for only **one successful login**. If the application attempts to log in again with A after A has been spent, Vault will return an authentication error. This is a useful check proving B was genuinely supplied for the second login.
 
-Đường dẫn `kv-e2e/data/app/config` thuộc API KV v2. Token được cấp phải có `read` trên đường dẫn này; xác thực thành công **không tự động cấp** quyền Transit, PKI hoặc đọc tất cả KV.
+The path `kv-e2e/data/app/config` belongs to the KV v2 API. The issued token must have `read` on this path; successful authentication **does not automatically grant** Transit, PKI, or blanket KV read permissions.
 
-**Tách trách nhiệm:** automation quản trị lab được phép tạo role/cấp SecretID; workload Java chỉ nhận đúng credential đã phát hành. Không cấp quyền `auth/approle/role/*/secret-id` cho workload theo cách mặc định.
+**Separation of responsibilities:** lab admin automation may create roles and issue SecretIDs; the Java workload receives only the issued credentials. Do not grant `auth/approle/role/*/secret-id` access to workloads by default.
 
-## 7. Token renewal, session và thời điểm re-login thật sự
+## 7. Token Renewal, Sessions, and When Re-login Actually Happens
 
-`LifecycleAwareSessionManager` của Spring Vault theo dõi trạng thái token và có thể tự gia hạn service token khi `renewable=true` và còn trong giới hạn. Khi token không còn dùng được hoặc không thể tiếp tục renewal, một lần xác thực mới có thể xảy ra; lúc đó executor chạy supplier.
+Spring Vault's `LifecycleAwareSessionManager` monitors token status and can automatically renew service tokens when `renewable=true` and within limits. When a token is no longer usable or cannot be renewed further, a fresh authentication occurs; at that moment, the executor runs the supplier.
 
-Ví dụ thời gian minh họa:
+Illustrative timeline:
 
-| Thời điểm | Credential source | Vault token hiện tại | Hành vi |
+| Time | Credential Source | Current Vault Token | Behavior |
 |---|---|---|---|
-| 09:00 | SecretID A | Chưa có | `login()` đọc A, phát token T1 |
-| 09:05 | SecretID A | T1 còn hạn | Request KV dùng T1, không cần đọc A lần nữa |
-| 09:10 | SecretID B | T1 còn hạn | Token có thể vẫn được dùng/renew; B chưa chắc đã được đọc |
-| 09:20 | SecretID B | T1 hết khả năng tiếp tục dùng | Re-login đọc B và lấy token T2 |
-| 09:21 | SecretID B | T2 hợp lệ | Request KV theo policy của T2 |
+| 09:00 | SecretID A | None | `login()` reads A, issues token T1 |
+| 09:05 | SecretID A | T1 still valid | KV requests use T1; no need to read A again |
+| 09:10 | SecretID B | T1 still valid | Token may still be used/renewed; B may not have been read yet |
+| 09:20 | SecretID B | T1 no longer usable | Re-login reads B and obtains token T2 |
+| 09:21 | SecretID B | T2 valid | KV requests proceed under T2's policies |
 
-Mốc giờ chỉ nhằm diễn giải, không khẳng định scheduler của Spring Vault thực hiện ở đúng phút cụ thể. Quyết định login lại phụ thuộc cấu hình phiên, trạng thái token và xử lý lỗi của `SessionManager`.
+These timestamps are only illustrative and do not assert that Spring Vault's scheduler runs at exact minutes. Re-login timing depends on session configuration, token state, and `SessionManager` error handling.
 
-### 7.1. Nếu cần chuyển sang credential mới ngay
+### 7.1. If You Need to Switch to New Credentials Immediately
 
-Có hai hướng triển khai cần định nghĩa rõ:
+There are two implementation strategies to define clearly:
 
-1. **Để session tự re-login khi cần:** phù hợp với rotation có **giai đoạn chồng lấp** A/B; nguồn credential B sẵn sàng trước khi token hiện tại hết hạn. Kiểm thử TTL, renewal và thời điểm login theo cấu hình thực.
-2. **Thay phiên có kiểm soát:** dựng authentication/session mới từ provider hiện hành, xác minh phiên mới truy cập KV được, rồi chuyển các request mới sang client mới; hủy/thu hồi phiên cũ theo chính sách. Phải đồng bộ thay thế client và tránh huỷ token khi còn request đang dùng.
+1. **Let the session re-login naturally when needed:** fits rotation with an **overlap window** between A and B; credential source B is ready before the current token expires. Test TTL, renewal, and login timing against actual config.
+2. **Controlled session swap:** construct a new authentication/session from the current provider, verify the new session can access KV, then route new requests to the new client; discard/revoke the old session per policy. Client replacement must be synchronized so tokens are not revoked while in-flight requests still need them.
 
-Không dùng thao tác **xóa token hoặc ép revoke bừa bãi** trên Vault production chỉ để kiểm tra supplier. Khi cần test forced re-login, sử dụng token và role cô lập trong Vault test.
+Never **delete tokens or force indiscriminate revocations** in production Vault just to test a supplier. When testing forced re-login, use isolated tokens and roles in a test Vault.
 
-### 7.2. Batch token và token tĩnh có tác động khác
+### 7.2. Batch Tokens and Static Tokens Behave Differently
 
-Batch token không gia hạn được; session cần cơ chế lấy token mới trước/sau hết hạn. `TokenAuthentication` chỉ cung cấp token có sẵn, **không phải luồng login lấy AppRole credential mới**. Nếu ứng dụng chỉ giữ một token tĩnh mà không có auth method cấp lại, việc thêm supplier AppRole vào lớp không được session sử dụng sẽ không giúp khôi phục xác thực.
+Batch tokens cannot be renewed; the session needs a way to acquire a fresh token before/after expiration. `TokenAuthentication` only provides an existing token, **not a login flow fetching new AppRole credentials**. If an application only holds a static token without a re-issuing auth method, adding an AppRole supplier to a layer unused by the session will not restore authentication.
 
-Nếu workload dùng Kubernetes JWT hoặc cert auth, nguyên tắc vẫn giống nhau: nguồn credential phải đọc được giá trị hiện hành **khi có login mới**, và transport/auth method tương ứng phải nạp đúng credential mới. Với TLS client certificate, thay file keystore còn cần tái cấu hình SSL context/client nếu HTTP client đang giữ chứng thư cũ.
+If a workload uses a Kubernetes JWT or cert auth, the same principle applies: the credential source must read the current value **when a fresh login happens**, and the corresponding transport/auth method must load the updated credentials. For TLS client certificates, swapping a keystore file may also require rebuilding the SSL context and HTTP client if the client caches the old certificate.
 
-## 8. Xử lý lỗi ở supplier và luồng login
+## 8. Handling Errors in the Supplier and Login Flow
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Causes | Resolution |
 |---|---|---|
-| Supplier trả `null`, RoleID/SecretID rỗng | Provider chưa cập nhật, đọc file lỗi hoặc bị xóa | Từ chối login sớm bằng lỗi đã lọc bí mật; kiểm tra phân phối credential |
-| RoleID mới đi cùng SecretID cũ | Đọc nhiều nguồn không nhất quán khi rotate | Dùng một snapshot nguyên tử hoặc một phiên bản credential duy nhất |
-| Login đầu thành công, login sau trả 403 | SecretID hết TTL/uses, đã revoke hoặc không thuộc role | Kiểm tra vòng đời SecretID và thời điểm `get()`; cấp mới trong test |
-| Đổi SecretID nhưng chỉ thấy renew T1 | Chưa có re-login; token cũ vẫn renewable | Kiểm tra sự kiện login mới, không suy từ request KV |
-| Login bằng B thành công nhưng KV trả 403 | B thuộc role/policy không có `read` cho key | Kiểm tra ACL `kv-e2e/data/app/config` và namespace/mount |
-| Supplier cần Vault token mà session đang xin | Vòng phụ thuộc khởi tạo credential | Thiết kế kênh secure introduction độc lập |
-| Provider bị 5xx, timeout, TLS sai | Sự cố phân phối credential | Retry/backoff có giới hạn; giữ lỗi rõ ràng, không log secret |
-| Login đồng thời nhiều thread | Nhiều request xin token đúng thời điểm expiry | Để session đồng bộ login; nhà cung cấp phải thread-safe |
-| SecretID `num_uses=1` tiêu thụ nhưng response login mất | Login lại cùng SecretID có thể thất bại | Quy trình cấp SecretID mới sau sự cố; không retry vô hạn với giá trị cũ |
+| Supplier returns `null`, empty RoleID/SecretID | Provider not updated yet, file read error, or deleted file | Fail login early with redacted error; check credential distribution |
+| New RoleID paired with old SecretID | Inconsistent reads across multiple sources during rotation | Use an atomic snapshot or single credential version |
+| First login succeeds, subsequent login returns 403 | SecretID exceeded TTL/uses, revoked, or mismatched role | Check SecretID lifecycle and `get()` timing; issue fresh one in test |
+| Swapped SecretID, but only seeing T1 renewals | No re-login yet; old token is still renewable | Check fresh login events rather than inferring from KV requests |
+| Login with B succeeds, but KV returns 403 | B belongs to a role/policy lacking `read` for the key | Check ACL `kv-e2e/data/app/config` and namespace/mount |
+| Supplier needs a Vault token while session is requesting one | Credential initialization circular dependency | Design an independent secure introduction channel |
+| Provider returns 5xx, timeout, TLS error | Credential distribution outage | Bounded retry/backoff; keep error clear without logging secrets |
+| Concurrent logins across threads | Multiple requests need a token right at expiry | Let session synchronize logins; provider must be thread-safe |
+| Single-use SecretID (`num_uses=1`) spent, but login response lost | Retrying login with same SecretID may fail | Process to issue a new SecretID after failure; never retry infinitely with old value |
 
-Supplier không nên nuốt lỗi rồi **fallback vô thời hạn về SecretID cũ**. Nếu nguồn hiện hành không khả dụng, cần phân loại lỗi tạm thời/không thể khôi phục và có chính sách giới hạn retry phù hợp. Nếu áp dụng cache credential để tăng độ sẵn sàng, phải có TTL, nguồn gốc và cơ chế hết hiệu lực rõ ràng.
+Suppliers must never swallow errors and **indefinitely fall back to an old SecretID**. If the current source is unavailable, classify transient vs. unrecoverable failures and apply a bounded retry policy. If caching credentials for availability, define explicit TTL, provenance, and invalidation rules.
 
-### 8.1. Không log dữ liệu nhạy cảm
+### 8.1. Never Log Sensitive Data
 
-Một `record` Java mặc định có `toString()` in các field; vì thế **không log cả `AppRoleCredentials`**, `Map` login hay exception mang request body. `role_id` và nhất là `secret_id` phải được truyền qua kênh bảo mật, với quyền đọc file/token hạn chế. Vault token từ `auth/approle/login` cũng là bearer secret.
+A Java `record` has a default `toString()` that prints all fields; therefore **never log `AppRoleCredentials`**, the login `Map`, or exceptions carrying the request body. `role_id` and especially `secret_id` must travel over secure channels with restricted file/token read permissions. The Vault token from `auth/approle/login` is also a bearer secret.
 
-Quan sát nên ghi `login_attempt`, `login_success`, thời lượng, loại lỗi, tên auth method, phiên bản rollout **không nhạy cảm** của nguồn credential và trạng thái token ở mức tổng quát. Không ghi giá trị SecretID, RoleID, token, accessor hay payload KV vào log/metric/tracing.
+Observability should record `login_attempt`, `login_success`, duration, error category, auth method name, **non-sensitive** rollout version of the credential source, and high-level token status. Never record SecretID values, RoleIDs, tokens, accessors, or KV payloads in logs, metrics, or traces.
 
-## 9. Kiểm thử tích hợp: chứng minh supplier thực sự lấy B
+## 9. Integration Testing: Proving the Supplier Actually Picks Up B
 
-Thiết kế test trên Vault test với hai SecretID A/B được phát hành riêng và policy đọc KV v2. Để giảm nhiễu, nên tách kiểm thử supplier **trực tiếp qua executor** khỏi kiểm thử **vòng đời session**.
+Design tests against a test Vault with two separately issued SecretIDs A and B and a KV v2 read policy. To reduce noise, separate testing the supplier **directly via the executor** from testing **session lifecycle**.
 
-### 9.1. Kiểm thử executor có hai lần login
+### 9.1. Testing the Executor Across Two Logins
 
-1. Cấp RoleID và SecretID A, SecretID B (mỗi SecretID một lần sử dụng); đặt snapshot A vào `RotatingCredentials`.
-2. Tạo `AuthenticationSteps` với `fromSupplier(rotating::get)` và executor chỉ **một lần**.
-3. Gọi `authentication.login()` lần một; xác nhận Vault cấp token và token này đọc được `kv-e2e/data/app/config`.
-4. Thay snapshot A bằng B, giữ **nguyên executor/AuthenticationSteps**.
-5. Gọi `authentication.login()` lần hai; xác nhận Vault cấp token khác hợp lệ và có quyền đọc KV. Không in token.
-6. Với fixture riêng, thử login lại bằng A đã dùng hết; Vault phải từ chối. Kết quả này giúp phát hiện supplier vẫn giữ A.
-7. Kiểm tra audit event của Vault test (đã lọc thông tin) hoặc bộ đếm gọi provider để xác nhận **mỗi lần login** có một lần lấy credential hiện hành.
+1. Provision RoleID and SecretID A, SecretID B (each single-use); store snapshot A in `RotatingCredentials`.
+2. Build `AuthenticationSteps` with `fromSupplier(rotating::get)` and the executor **only once**.
+3. Call `authentication.login()` the first time; verify Vault issues a token and that token can read `kv-e2e/data/app/config`.
+4. Replace snapshot A with B while keeping **the exact same executor/AuthenticationSteps**.
+5. Call `authentication.login()` the second time; verify Vault issues a different valid token with KV read access. Do not print tokens.
+6. In a separate fixture, attempt to log in again with the already spent A; Vault must reject it. This proves the supplier did not stay stuck on A.
+7. Inspect test Vault audit events (sanitized) or provider invocation counters to verify **each login** fetched the current credential once.
 
-Không tạo một executor mới từ B để thay cho bước 4–5 nếu mục tiêu là chứng minh **chính supplier của executor cũ** đã đọc giá trị mới; tạo mới executor sẽ không phân biệt được supplier động với giá trị được đóng băng lúc khởi tạo.
+Do not create a new executor from B in place of steps 4–5 if your goal is to prove **the existing executor's supplier** read the new value; creating a new executor cannot distinguish a dynamic supplier from a value frozen at initialization.
 
-### 9.2. Kiểm thử `VaultTemplate` và session
+### 9.2. Testing `VaultTemplate` and Sessions
 
-Với một phiên có `LifecycleAwareSessionManager`, xác minh thêm:
+With a session backed by `LifecycleAwareSessionManager`, additionally verify:
 
-- Sau login đầu, nhiều request `VaultTemplate.read(...)` có thể dùng cùng token T1: supplier **không nhất thiết được gọi mỗi request**.
-- Nếu T1 được renew, supplier không cần đọc lại SecretID; điều này là hành vi đúng.
-- Khi session thực sự tạo token mới, phải có sự kiện login mới; supplier trả SecretID mới và token T2 đọc được KV.
-- Nếu SecretID B bị thu hồi/hết hạn, login mới thất bại; ứng dụng phân loại lỗi xác thực thay vì trả dữ liệu cũ như thể request thành công.
-- Nếu ACL của role B bị thu hẹp, login vẫn có thể thành công nhưng `VaultTemplate.read` bị từ chối; lỗi xác thực khác lỗi phân quyền.
-- Khi Vault mất kết nối, session không được quay vòng login vô hạn và không tiết lộ credential trong retry logs.
+- After initial login, multiple `VaultTemplate.read(...)` calls can reuse token T1: the supplier **need not be called on every request**.
+- If T1 is renewed, the supplier does not need to re-read SecretID; this is expected behavior.
+- When the session actually creates a new token, a new login event must occur; the supplier returns the new SecretID and token T2 reads KV.
+- If SecretID B is revoked/expired, the new login fails; the application classifies the auth error instead of returning stale data as if the request succeeded.
+- If role B's ACLs are narrowed, login may still succeed while `VaultTemplate.read` is denied; auth failure differs from authorization failure.
+- When Vault loses connectivity, the session must not spin in an infinite login loop or expose credentials in retry logs.
 
-### 9.3. Ma trận kiểm thử cô đọng
+### 9.3. Concise Test Matrix
 
-| Case | Trạng thái | Kỳ vọng |
+| Case | State | Expectation |
 |---|---|---|
-| S1 | Supplier A, login lần đầu | Token T1 dùng KV thành công |
-| S2 | Supplier B, thực thi **cùng executor** lần nữa | Token T2 dùng KV thành công, B đã được đọc |
-| S3 | Supplier vẫn A đã tiêu thụ `num_uses=1` | Login mới thất bại |
-| S4 | Supplier trả snapshot rỗng | Fail trước khi gọi login endpoint |
-| S5 | Token T1 còn hạn dù provider đã có B | Request dùng T1 thành công nhưng **chưa chứng minh** re-login |
-| S6 | T1 được renew | Không có yêu cầu đọc credential mới |
-| S7 | Session thật sự re-login sau rotate | Supplier cung cấp B; token mới được dùng |
-| S8 | B hợp lệ nhưng policy thiếu KV read | Login thành công, KV 403 |
-| S9 | Supplier/ Vault timeout | Có retry/backoff giới hạn, không log bí mật |
+| S1 | Supplier A, first login | Token T1 accesses KV successfully |
+| S2 | Supplier B, run **same executor** again | Token T2 accesses KV successfully; B was read |
+| S3 | Supplier still holds A after `num_uses=1` spent | New login fails |
+| S4 | Supplier returns empty snapshot | Fails before calling login endpoint |
+| S5 | Token T1 still valid even though provider has B | Requests with T1 succeed, **not yet proving** re-login |
+| S6 | T1 is renewed | No fresh credential read requested |
+| S7 | Session actually re-logs in after rotation | Supplier provides B; new token is used |
+| S8 | B is valid, but policy lacks KV read | Login succeeds, KV returns 403 |
+| S9 | Supplier/Vault timeout | Bounded retry/backoff, no secrets logged |
 
-Không viết test cần `sleep` rất lâu chỉ để chờ TTL nếu test harness có thể chủ động tạo session mới trên môi trường cô lập. Trường hợp nghiệm thu **lifecycle thực tế** vẫn cần một bài test riêng với TTL ngắn và các điều kiện scheduler được xác minh.
+Do not write tests requiring huge `sleep` calls just to wait out a TTL if the test harness can cleanly initiate a new session in an isolated environment. True **lifecycle acceptance** should still have a dedicated test with a short TTL and verified scheduler conditions.
 
-## 10. Thiết kế vận hành khi credential xoay vòng
+## 10. Operational Design for Rotating Credentials
 
-Một quy trình rotation ổn định có thể đi theo trình tự:
+A stable rotation workflow can follow this sequence:
 
-1. **Phát hành credential mới B** từ nguồn có thẩm quyền và kiểm tra B dùng được ở môi trường/role phù hợp.
-2. **Phân phối B nguyên tử** đến workload hoặc đưa B vào kho credential có version; chỉ công bố version mới sau khi cả RoleID và SecretID đã sẵn sàng.
-3. **Đảm bảo executor đọc mới ở lần login sau**: supplier trỏ vào provider hiện hành, không đóng băng bản A tại startup.
-4. **Cho phép giai đoạn chồng lấp** B và A đủ lâu để request đang dùng token T1 hoàn tất; chọn thời điểm chuyển session theo yêu cầu nghiệp vụ.
-5. **Quan sát login bằng B** và request kiểm thử quyền tối thiểu; kiểm tra cả Vault auth event và hành vi KV.
-6. **Thu hồi SecretID A khi phù hợp**; hiểu rằng việc thu hồi SecretID không nhất thiết thu hồi những Vault token đã được cấp trước đó. Token cũ có vòng đời revoke/TTL riêng.
-7. **Dọn dữ liệu tạm** và kiểm tra logs/metrics không chứa SecretID/token. Cập nhật runbook xử lý trường hợp credential mới không hợp lệ.
+1. **Issue new credential B** from an authorized source and verify B works in the intended environment/role.
+2. **Distribute B atomically** to the workload or publish B to a versioned credential store; only publish the new version once both RoleID and SecretID are ready.
+3. **Ensure the executor reads fresh data on the next login**: supplier points to the live provider rather than freezing A at startup.
+4. **Allow an overlap window** between B and A long enough for requests using token T1 to finish; time session rollover per business requirements.
+5. **Observe login with B** and run a least-privilege check request; inspect both Vault auth events and KV behavior.
+6. **Revoke SecretID A when appropriate**; understand that revoking a SecretID does not necessarily revoke Vault tokens already issued earlier. Old tokens follow their own revocation/TTL lifecycle.
+7. **Clean up temporary data** and confirm logs/metrics contain no SecretIDs or tokens. Update runbooks for handling invalid new credentials.
 
-Với Kubernetes JWT, chứng thư hoặc IAM credentials, nhà cung cấp credential có thể là kênh khác với AppRole; nguyên lý **read-current-at-login** vẫn áp dụng nhưng bước tạo payload và API đăng nhập phải theo đúng auth method. Chỉ chọn supplier dạng AppRole khi workload thực sự dùng AppRole.
+For Kubernetes JWTs, certificates, or IAM credentials, the credential provider channel differs from AppRole; the **read-current-at-login** principle still holds, though payload construction and login APIs must match the specific auth method. Only choose an AppRole-style supplier when the workload actually uses AppRole.
 
-**Khi nào không nên tự viết Authentication Steps?** Nếu cấu hình push/pull/wrapped của `AppRoleAuthentication` sẵn có đáp ứng quy trình cấp phát và rotation, hãy dùng triển khai đó. `AuthenticationSteps.fromSupplier` hữu ích khi bạn cần một luồng **tùy biến rõ ràng** để lấy dữ liệu hiện hành, kết hợp nhiều nguồn, hoặc muốn kiểm thử chính xác thời điểm đọc credential.
+**When should you NOT hand-write Authentication Steps?** If built-in `AppRoleAuthentication` push/pull/wrapped configurations already satisfy your provisioning and rotation workflow, use that implementation. `AuthenticationSteps.fromSupplier` is valuable when you need an **explicitly customized flow** to fetch current data, combine multiple sources, or test the exact timing of credential reads.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Một bean giữ `String secretId` lấy lúc startup. Code đổi thành `Supplier<String> supplier = () -> secretId`. Có đọc được SecretID mới khi re-login không?
+**Q1.** A bean captures `String secretId` at startup. The code changes to `Supplier<String> supplier = () -> secretId`. Will it read the new SecretID on re-login?
 
-**Trả lời:** Không. Lambda vẫn trả giá trị `secretId` đã lấy trước đó. Cần gọi lại credential provider bên trong supplier, hoặc supplier đọc một snapshot cập nhật nguyên tử.
+**Answer:** No. The lambda still returns the previously captured `secretId`. You must re-invoke the credential provider inside the supplier, or have the supplier read an atomically updated snapshot.
 
-**Câu 2.** SecretID B đã thay A trong provider nhưng `VaultTemplate.read` vẫn dùng T1. Đó có phải bug của `fromSupplier`?
+**Q2.** SecretID B has replaced A in the provider, yet `VaultTemplate.read` still uses T1. Is that a bug in `fromSupplier`?
 
-**Trả lời:** Chưa chắc. Session có thể giữ/renew T1 vì chưa cần login mới. `fromSupplier` chỉ chạy khi executor thực hiện lại luồng login.
+**Answer:** Not necessarily. The session may be keeping/renewing T1 because a new login is not needed yet. `fromSupplier` only runs when the executor re-executes the login flow.
 
-**Câu 3.** Tại sao nên lấy `role_id` và `secret_id` dưới dạng cùng một record/snapshot?
+**Q3.** Why fetch `role_id` and `secret_id` together as a single record/snapshot?
 
-**Trả lời:** Tránh đọc một giá trị trước rotation và giá trị còn lại sau rotation, dẫn tới cặp credential không khớp nhau.
+**Answer:** To avoid reading one value before rotation and the other after rotation, producing a mismatched credential pair.
 
-**Câu 4.** Nếu lần login thứ hai bằng B thành công nhưng đọc KV trả 403, cần điều tra ở đâu?
+**Q4.** If the second login with B succeeds, but reading KV returns 403, where should you investigate?
 
-**Trả lời:** Kiểm tra Vault token policy và ACL path KV v2 `kv-e2e/data/app/config`. Login AppRole đúng không đồng nghĩa đủ quyền đọc secret.
+**Answer:** Inspect the Vault token policy and the KV v2 ACL path `kv-e2e/data/app/config`. A valid AppRole login does not imply permission to read the secret.
 
-**Câu 5.** Có thể dùng `fromSupplier` để tự gia hạn token hay tự làm mới chứng thư TLS đã được HTTP client cache không?
+**Q5.** Can `fromSupplier` be used to automatically renew a token or refresh a TLS certificate already cached by the HTTP client?
 
-**Trả lời:** Không. Token renewal do session/token lifecycle quản lý; thay TLS certificate có thể cần xây lại SSL context và client. Supplier chỉ đóng vai trò cung cấp dữ liệu đầu vào khi bước của luồng xác thực được thực thi.
+**Answer:** No. Token renewal is handled by session/token lifecycle management; changing a TLS certificate may require rebuilding the SSL context and HTTP client. The supplier only supplies input data when the authentication flow step executes.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring Vault Reference – Authentication Methods và Authentication Steps](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
+- [Spring Vault Reference – Authentication Methods and Authentication Steps](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault API – AuthenticationSteps](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationSteps.html)
 - [Spring Vault API – AuthenticationSteps.Node](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationSteps.Node.html)
 - [Spring Vault API – AuthenticationStepsExecutor](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationStepsExecutor.html)
 - [Spring Vault API – LifecycleAwareSessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html)
 - [HashiCorp Vault – AppRole auth method](https://developer.hashicorp.com/vault/docs/auth/approle)
 
-**Ghi nhớ:** `AuthenticationSteps.fromSupplier` cho phép **lấy credential hiện hành tại thời điểm thực thi một lần login**. Nó không tự quyết định **khi nào** login lại. Muốn rotation có hiệu lực an toàn trong Spring Vault, phải phối hợp supplier lấy snapshot mới, executor tạo Vault token, session quản lý vòng đời token và kiểm thử request thật bằng `VaultTemplate`.
+**Remember:** `AuthenticationSteps.fromSupplier` lets you **fetch current credentials at the time a login executes**. It does not decide **when** to re-login. For rotation to work safely in Spring Vault, coordinate a supplier reading fresh snapshots, an executor minting Vault tokens, a session managing token lifecycle, and real request tests via `VaultTemplate`.

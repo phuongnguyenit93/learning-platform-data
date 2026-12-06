@@ -1,61 +1,61 @@
-# Thiết lập tối thiểu chủ sở hữu, lịch trực, phân cấp và kênh phối hợp
+# Minimum Setup for Ownership, On-Call Schedules, Severity, and Coordination Channels
 
-> **Chương:** Lộ trình áp dụng  
+> **Chapter:** Adoption Roadmap  
 > **Module:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Mục tiêu:** Xây dựng năng lực quản lý sự cố ở mức tối thiểu có thể vận hành: mỗi dịch vụ có owner và backup rõ ràng; có lịch trực và đường escalation; có severity model để phân cấp tác động; có kênh phối hợp, bridge và incident record được thống nhất. Bài thực hành hướng dẫn tổ chức triển khai từng bước, chạy pilot, đo kết quả và mở rộng mà không tạo một quy trình nặng hơn khả năng duy trì.
+> **Goal:** Build a minimum viable incident management capability: every service has a clear owner and backup; on-call schedules and escalation paths exist; a severity model classifies impact; and coordination channels, bridges, and incident records are standardized. This hands-on lesson guides organizations to roll out incrementally, run pilots, measure results, and scale without creating processes heavier than teams can sustain.
 
-Bài tập dùng tổ chức giả định **Northstar Tickets** với các dịch vụ Booking API, Payment Adapter, Identity và Notification. Mọi role, thời gian, threshold và dữ liệu là ví dụ. Khi áp dụng thật, thay bằng service catalog, business impact, SLO, on-call policy, security requirements và authority matrix đã được tổ chức phê duyệt.
+The exercises use the hypothetical organization **Northstar Tickets** with the services Booking API, Payment Adapter, Identity, and Notification. All roles, timeframes, thresholds, and data are illustrative examples. In real implementations, replace them with the organization's approved service catalog, business impact, SLOs, on-call policy, security requirements, and authority matrix.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this hands-on lesson, you will be able to:
 
-1. Lập inventory dịch vụ và chỉ định service owner, technical owner, primary/backup contact.
-2. Xác định criticality, customer journey, dependency và support window của từng dịch vụ.
-3. Thiết kế lịch trực có primary, secondary, escalation và coverage gap handling.
-4. Định nghĩa severity levels dựa trên impact, urgency, scope và data/security risk.
-5. Thiết lập quy tắc declare, reassess, downgrade và close incident.
-6. Xác định Incident Commander pool, interim command và domain decision authority.
-7. Chuẩn hóa incident channel, bridge, canonical record và status update.
-8. Xây service-specific runbook và escalation path tối thiểu.
-9. Triển khai adoption theo giai đoạn với owner, deliverable và exit criteria.
-10. Chạy pilot tabletop và on-call exercise trước khi mở rộng.
-11. Đo coverage, response, ownership và chất lượng handoff.
-12. Duy trì governance để lịch trực, service ownership và policy luôn cập nhật.
+1. Build a service inventory and assign service owners, technical owners, and primary/backup contacts.
+2. Identify criticality, customer journeys, dependencies, and support windows for each service.
+3. Design an on-call schedule with primary, secondary, escalation, and coverage gap handling.
+4. Define severity levels based on impact, urgency, scope, and data/security risk.
+5. Establish rules to declare, reassess, downgrade, and close incidents.
+6. Define the Incident Commander pool, interim command, and domain decision authority.
+7. Standardize incident channels, bridges, canonical records, and status updates.
+8. Build minimal service-specific runbooks and escalation paths.
+9. Execute phased adoption with owners, deliverables, and exit criteria.
+10. Run pilot tabletops and on-call exercises before scaling.
+11. Measure coverage, response, ownership, and handoff quality.
+12. Maintain governance so on-call schedules, service ownership, and policies stay current.
 
-## 2. Tối thiểu có thể vận hành là gì?
+## 2. What Is Minimum Viable Operability?
 
-Một chương trình incident management tối thiểu không cần bắt đầu bằng một nền tảng phức tạp. Nó cần bảo đảm rằng khi incident xảy ra, responder biết:
+A minimal incident management program does not need to start with a complex platform. It must ensure that when an incident happens, responders know:
 
-- Dịch vụ nào đang bị ảnh hưởng?
-- Ai chịu trách nhiệm cho service?
-- Ai đang trực và ai là backup?
-- Khi nào cần declare incident và severity nào phù hợp?
-- Ai giữ vai trò điều phối?
-- Kênh nào dùng để phối hợp và đâu là nguồn thông tin chuẩn?
-- Ai có quyền quyết định mitigation hoặc rollback?
-- Khi người trực không phản hồi thì gọi ai tiếp?
-- Điều kiện nào xác nhận phục hồi và ai được phép close?
+- Which service is affected?
+- Who is accountable for the service?
+- Who is on-call and who is the backup?
+- When to declare an incident and what severity applies?
+- Who holds the coordination role?
+- Which channel is used to coordinate and where is the canonical source of truth?
+- Who has authority to decide mitigation or rollback?
+- When the on-call responder does not respond, who is called next?
+- What criteria confirm recovery and who is permitted to close?
 
-Nếu một câu hỏi không có câu trả lời có thể tìm thấy nhanh, đó là adoption gap cần xử lý.
+If any question lacks an answer that can be found quickly, that is an adoption gap to address.
 
-### 2.1. Các capability bắt buộc
+### 2.1. Required Capabilities
 
-| Capability | Mức tối thiểu cần có | Bằng chứng |
+| Capability | Minimum Requirement | Evidence |
 | --- | --- | --- |
-| Service ownership | Mỗi critical service có owner và backup | Service catalog |
-| On-call coverage | Primary, secondary hoặc documented fallback | Published rota và test evidence |
-| Severity | Định nghĩa impact và escalation | Severity matrix |
-| Command | IC pool và interim authority | Role roster và policy |
-| Coordination | Chat/channel, bridge và incident record | Workspace template |
-| Decision authority | Ai được approve hành động nào | Authority matrix |
-| Runbook | Triage, escalation, stop và recovery gates | Service runbook |
-| Communications | Update cadence và audience | Message template |
-| Learning | Review và action ownership | Post-incident review process |
+| Service ownership | Every critical service has an owner and backup | Service catalog |
+| On-call coverage | Primary, secondary, or documented fallback | Published rota and test evidence |
+| Severity | Impact definitions and escalation | Severity matrix |
+| Command | IC pool and interim authority | Role roster and policy |
+| Coordination | Chat/channel, bridge, and incident record | Workspace template |
+| Decision authority | Who may approve which actions | Authority matrix |
+| Runbook | Triage, escalation, stop, and recovery gates | Service runbook |
+| Communications | Update cadence and audience | Message template |
+| Learning | Review and action ownership | Post-incident review process |
 
-## 3. Lộ trình áp dụng theo giai đoạn
+## 3. Phased Adoption Roadmap
 
-Đề xuất lộ trình tham khảo 90 ngày. Tổ chức nhỏ có thể gộp giai đoạn; tổ chức lớn cần pilot theo service group. Mốc thời gian không phải SLA cố định.
+A reference 90-day roadmap is proposed. Small organizations can merge phases; large organizations should pilot by service group. Timeframes are not fixed SLAs.
 
 ```mermaid
 flowchart TD
@@ -69,52 +69,52 @@ flowchart TD
     G --> H[Quarterly governance and improvement]
 ```
 
-| Giai đoạn | Trọng tâm | Đầu ra |
+| Phase | Focus | Output |
 | --- | --- | --- |
-| Ngày 0–15 | Khám phá service, criticality, owner | Service inventory và ownership map |
-| Ngày 16–30 | On-call, severity, escalation, channels | Incident operating model v1 |
-| Ngày 31–45 | Runbook, role training, templates | Responder-ready service pack |
-| Ngày 46–60 | Pilot, tabletop, đo gap | Pilot report và action register |
-| Ngày 61–90 | Mở rộng theo tier và cải tiến | Rollout plan, dashboard và governance cadence |
+| Days 0–15 | Discover services, criticality, owners | Service inventory and ownership map |
+| Days 16–30 | On-call, severity, escalation, channels | Incident operating model v1 |
+| Days 31–45 | Runbooks, role training, templates | Responder-ready service pack |
+| Days 46–60 | Pilot, tabletop, measure gaps | Pilot report and action register |
+| Days 61–90 | Expand by tier and improve | Rollout plan, dashboard, and governance cadence |
 
-## 4. Bước 1 — Lập service inventory
+## 4. Step 1 — Build a Service Inventory
 
-Bắt đầu từ business journey thay vì chỉ lấy danh sách repository hoặc deployment. Một journey có thể đi qua nhiều service; inventory cần chỉ ra service nào hỗ trợ journey và dependency nào quan trọng.
+Start from business journeys rather than merely pulling a list of repositories or deployments. A journey may span multiple services; the inventory must show which services support the journey and which dependencies are critical.
 
-### 4.1. Field tối thiểu
+### 4.1. Minimum Fields
 
-| Field | Nội dung |
+| Field | Content |
 | --- | --- |
-| Service ID/name | Tên ổn định dùng trong alert, record và catalog |
-| Business capability | Journey/capability được phục vụ |
-| Criticality/tier | Mức critical theo business impact |
-| Service owner | Role chịu trách nhiệm về service |
-| Technical owner | Role/team hiểu vận hành và thay đổi kỹ thuật |
+| Service ID/name | Stable name used in alerts, records, and catalog |
+| Business capability | Supported journey/capability |
+| Criticality/tier | Criticality level by business impact |
+| Service owner | Accountable role for the service |
+| Technical owner | Role/team knowledgeable about operations and technical changes |
 | Primary/secondary rota | On-call schedule reference |
-| Support hours | 24x7, extended hours hoặc business hours |
-| Dependencies | Upstream/downstream và vendor |
-| SLO/SLI | Chỉ số sức khỏe và user outcome |
-| Runbook | Link và version |
+| Support hours | 24x7, extended hours, or business hours |
+| Dependencies | Upstream/downstream and vendors |
+| SLO/SLI | Health and user outcome indicators |
+| Runbook | Link and version |
 | Escalation path | Backup, IC pool, duty manager |
-| Data/security notes | Domain owner và access restrictions |
-| Last reviewed | Ngày xác minh ownership và nội dung |
+| Data/security notes | Domain owners and access restrictions |
+| Last reviewed | Date ownership and content were verified |
 
-Không lưu thông tin liên hệ cá nhân trong tài liệu mở. Dùng role alias và link tới directory được bảo vệ.
+Do not store personal contact information in open documents. Use role aliases and link to a protected directory.
 
-### 4.2. Service tier gợi ý
+### 4.2. Suggested Service Tiers
 
-| Tier | Đặc điểm | Kỳ vọng vận hành |
+| Tier | Characteristics | Operational Expectation |
 | --- | --- | --- |
-| **Tier 0 / Critical** | Gián đoạn gây rủi ro nghiêm trọng tới core business, safety, financial/data integrity hoặc nghĩa vụ pháp lý | 24x7 coverage, primary+secondary, escalation đã test |
-| **Tier 1 / High** | Journey quan trọng, ảnh hưởng doanh thu hoặc phần lớn khách hàng | 24x7 hoặc coverage theo business risk đã phê duyệt |
-| **Tier 2 / Standard** | Có workaround, impact giới hạn hoặc support theo giờ | Published support window và backup/escalation |
-| **Tier 3 / Supporting** | Nội bộ/ít critical, dependency gián tiếp | Business-hours ownership, escalation tới platform owner |
+| **Tier 0 / Critical** | Disruption causes severe risk to core business, safety, financial/data integrity, or legal obligations | 24x7 coverage, primary+secondary, tested escalation |
+| **Tier 1 / High** | Important journey, impacts revenue or large customer share | 24x7 or coverage approved per business risk |
+| **Tier 2 / Standard** | Workaround available, limited impact, or hours-based support | Published support window and backup/escalation |
+| **Tier 3 / Supporting** | Internal/low criticality, indirect dependency | Business-hours ownership, escalation to platform owner |
 
-Tier không tự động quyết định severity. Incident ở Tier 0 có thể SEV-3 nếu không có user impact; service Tier 2 có thể gây SEV-1 nếu làm lộ dữ liệu hoặc ảnh hưởng nhiều dịch vụ.
+Tier does not automatically dictate severity. An incident on Tier 0 can be SEV-3 if there is no user impact; a Tier 2 service can cause SEV-1 if it exposes data or impacts multiple services.
 
-## 5. Bài tập inventory cho Northstar Tickets
+## 5. Inventory Exercise for Northstar Tickets
 
-| Service | Business journey | Tier mẫu | Owner role | Dependency chính |
+| Service | Business journey | Sample tier | Owner role | Key dependencies |
 | --- | --- | --- | --- | --- |
 | Booking API | Hold/confirm booking | Tier 0 | booking-service-owner | Identity, Payment Adapter, database |
 | Payment Adapter | Authorize/capture payment | Tier 0 | payment-service-owner | External provider, secrets, network |
@@ -122,42 +122,42 @@ Tier không tự động quyết định severity. Incident ở Tier 0 có thể
 | Notification | Email/SMS confirmation | Tier 2 | notification-service-owner | Queue, vendor delivery |
 | Incident Orchestration | Alert, paging, incident record | Tier 0 support capability | orchestration-platform-owner | IdP, paging vendor, chat, database |
 
-Trong bài nộp, learner phải xác định owner và backup role cho mỗi service; ghi rõ nếu chưa có người trực hoặc dependency chưa có escalation path.
+In the submission, learners must identify owner and backup roles for each service, explicitly noting if on-call staff are missing or dependencies lack escalation paths.
 
-## 6. Bước 2 — Chỉ định ownership rõ ràng
+## 6. Step 2 — Assign Clear Ownership
 
-Service owner không nhất thiết là người trực mỗi ca. Owner chịu trách nhiệm bảo đảm service có vận hành, SLO, runbook, capacity, dependency và rota phù hợp. On-call responder xử lý alert trong ca trực.
+The service owner is not necessarily the person on-call every shift. The owner is accountable for ensuring the service has appropriate operations, SLOs, runbooks, capacity, dependencies, and rotas. On-call responders handle alerts during shifts.
 
-### 6.1. Vai trò tối thiểu
+### 6.1. Minimum Roles
 
-| Role | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Service Owner** | Accountable cho health, SLO, support model, runbook và owner coverage |
-| **Technical Lead** | Kiến trúc, failure modes, mitigation và technical recovery |
-| **Primary On-call** | Nhận alert đầu tiên, triage và engage |
-| **Secondary On-call** | Backup khi primary không ACK/UNABLE hoặc cần hỗ trợ |
-| **Incident Commander pool** | Điều phối incident khi declare/threshold đạt |
-| **Duty Manager** | Xử lý coverage/authority gap và escalation cấp cao |
-| **Scribe** | Timeline, decisions, actions và handoff |
-| **Communications Lead** | Audience, cadence và approved updates |
-| **Domain Owner** | Quyết định chuyên môn về payment, data, security, identity hoặc vendor |
+| **Service Owner** | Accountable for health, SLOs, support model, runbooks, and owner coverage |
+| **Technical Lead** | Architecture, failure modes, mitigation, and technical recovery |
+| **Primary On-call** | Receives initial alert, triages, and engages |
+| **Secondary On-call** | Backup when primary does not ACK/is UNABLE or needs assistance |
+| **Incident Commander pool** | Coordinates incidents when declared/thresholds are reached |
+| **Duty Manager** | Resolves coverage/authority gaps and senior escalation |
+| **Scribe** | Timeline, decisions, actions, and handoff |
+| **Communications Lead** | Audience, cadence, and approved updates |
+| **Domain Owner** | Specialist decisions on payment, data, security, identity, or vendor |
 
-Một người có thể kiêm nhiều role trong tổ chức nhỏ, nhưng phải xác định khi nào cần tách vai trò do workload hoặc risk.
+One person may cover multiple roles in a small organization, but you must define when roles must be split due to workload or risk.
 
-### 6.2. Ownership không mơ hồ
+### 6.2. Unambiguous Ownership
 
-Tránh field chung chung như “Platform team”. Ghi:
+Avoid generic fields like "Platform team." Record:
 
 - Accountable role/team.
 - Primary delegate.
 - Backup delegate.
 - Authority boundary.
-- Escalation nếu owner không phản hồi.
+- Escalation if the owner does not respond.
 - Review date.
 
-Nếu nhiều team cùng đóng góp, chỉ định một accountable owner và liệt kê contributors. Không tạo hai service owner ngang quyền mà không có cơ chế phân xử.
+If multiple teams contribute, designate one accountable owner and list contributors. Never create two co-equal service owners without a tie-breaking mechanism.
 
-## 7. Ownership matrix mẫu
+## 7. Sample Ownership Matrix
 
 ```yaml
 services:
@@ -181,37 +181,37 @@ services:
     last_reviewed: "2026-12-01"
 ```
 
-Đây là mẫu minh họa. Trong môi trường thật, schedule reference phải trỏ tới hệ thống on-call được bảo vệ; không hard-code cá nhân hoặc số điện thoại.
+This is an illustrative sample. In real environments, schedule references must point to a protected on-call system; never hard-code individuals or phone numbers.
 
-## 8. Bước 3 — Thiết kế lịch trực có thể duy trì
+## 8. Step 3 — Design Sustainable On-Call Schedules
 
-Lịch trực là một cam kết vận hành. Không công bố rota nếu chưa có người backup, escalation và cách xử lý absence.
+An on-call schedule is an operational commitment. Never publish a rota without backups, escalation, and absence handling.
 
-### 8.1. Thành phần lịch trực
+### 8.1. Schedule Components
 
-- Primary: nhận alert đầu tiên trong phạm vi service.
-- Secondary: nhận escalation khi primary không ACK, UNABLE hoặc cần thêm năng lực.
-- Service owner/technical lead: escalation chuyên môn.
-- IC pool: điều phối incident khi threshold đạt.
-- Duty manager: xử lý coverage gap và authority issue.
-- Domain specialist: payment/data/security/identity/vendor theo trigger.
+- Primary: receives initial alerts within service scope.
+- Secondary: receives escalations when primary does not ACK, is UNABLE, or needs additional capacity.
+- Service owner/technical lead: specialist escalation.
+- IC pool: coordinates incidents when thresholds are met.
+- Duty manager: handles coverage gaps and authority issues.
+- Domain specialist: payment/data/security/identity/vendor per triggers.
 
-### 8.2. Nguyên tắc thiết kế
+### 8.2. Design Principles
 
-1. Coverage theo criticality và business risk, không chỉ theo số lượng service.
-2. Có primary và secondary cho service critical.
-3. Có backup cho nghỉ phép, sick leave, timezone và concurrent incident.
-4. Xác định response/ACK window theo policy và luật lao động áp dụng.
-5. Định nghĩa UNABLE và no-ACK branch.
-6. Test schedule boundary, timezone, holiday và daylight-saving nếu liên quan.
-7. Không để một người đồng thời primary cho quá nhiều critical services.
-8. Xem xét fatigue, workload, compensation và consent theo chính sách nhân sự.
-9. Có quy trình đổi ca và xác nhận handoff.
-10. Rà soát rota sau mọi incident có coverage gap.
+1. Match coverage to criticality and business risk, not just service count.
+2. Require primary and secondary for critical services.
+3. Provide backup for vacation, sick leave, time zones, and concurrent incidents.
+4. Set response/ACK windows per policy and applicable labor laws.
+5. Define UNABLE and no-ACK branches.
+6. Test schedule boundaries, time zones, holidays, and daylight saving time where applicable.
+7. Never make one person primary simultaneously for too many critical services.
+8. Account for fatigue, workload, compensation, and consent under HR policy.
+9. Establish shift-swap and handoff confirmation procedures.
+10. Review the rota after every incident involving a coverage gap.
 
-Không đặt ACK target phi thực tế hoặc yêu cầu trực 24x7 mà không có staffing, compensation và policy phù hợp.
+Do not set unrealistic ACK targets or require 24x7 coverage without adequate staffing, compensation, and policy.
 
-## 9. Mẫu rota theo role
+## 9. Sample Role-Based Rota
 
 | Service/role | Coverage | Backup | Escalation |
 | --- | --- | --- | --- |
@@ -221,135 +221,135 @@ Không đặt ACK target phi thực tế hoặc yêu cầu trực 24x7 mà khôn
 | Notification primary | Business hours | Platform on-call | Service owner |
 | Orchestration primary | 24x7 schedule | Platform secondary | Duty manager |
 
-Bảng chỉ nêu role/schedule alias. Chi tiết contact được resolve qua protected on-call directory.
+The table lists only role/schedule aliases. Contact details are resolved through the protected on-call directory.
 
-### 9.1. No-ACK và UNABLE
+### 9.1. No-ACK and UNABLE
 
-- **No-ACK:** hết response window mà không có xác nhận.
-- **UNABLE:** responder xác nhận đã nhận nhưng không thể nhận ownership.
-- **ACK:** xác nhận đã nhận page.
-- **ENGAGED:** đã bắt đầu triage/first action.
-- **OWNED:** nhận trách nhiệm rõ ràng.
+- **No-ACK:** response window expires without acknowledgement.
+- **UNABLE:** responder acknowledges receipt but cannot take ownership.
+- **ACK:** confirms receipt of the page.
+- **ENGAGED:** has started triage/first actions.
+- **OWNED:** has explicitly accepted accountability.
 
-Khi primary no-ACK hoặc UNABLE, hệ thống/điều phối gọi secondary theo policy. Nếu secondary cũng không phản hồi, gọi duty manager/next escalation tier. Không coi delivery receipt là ACK hoặc ACK là engaged.
+When primary is no-ACK or UNABLE, the system/coordinator pages secondary per policy. If secondary also fails to respond, page the duty manager/next escalation tier. Never treat a delivery receipt as ACK or ACK as engaged.
 
-## 10. Bước 4 — Thiết lập severity model
+## 10. Step 4 — Establish the Severity Model
 
-Severity phải phản ánh tác động thực tế và rủi ro, không chỉ alert name hoặc service tier.
+Severity must reflect actual impact and risk, not merely alert names or service tiers.
 
-### 10.1. Các chiều đánh giá
+### 10.1. Evaluation Dimensions
 
-- **Customer impact:** số lượng, tỷ lệ, cohort, journey và khả năng workaround.
-- **Business impact:** doanh thu, booking, operational continuity và contractual obligation.
-- **Duration/urgency:** tác động đang tăng hay ổn định; thời gian còn lại trước khi hậu quả tăng.
-- **Scope/blast radius:** một instance, service, region, nhiều service hoặc toàn platform.
-- **Data/financial integrity:** transaction unknown, duplicate, data corruption hoặc loss.
-- **Security/privacy:** suspected compromise, unauthorized access hoặc exposure.
-- **Recovery options:** workaround, failover, rollback và dependency availability.
+- **Customer impact:** count, percentage, cohort, journey, and workaround availability.
+- **Business impact:** revenue, bookings, operational continuity, and contractual obligations.
+- **Duration/urgency:** whether impact is growing or stable; time remaining before consequences escalate.
+- **Scope/blast radius:** single instance, service, region, multiple services, or entire platform.
+- **Data/financial integrity:** unknown transactions, duplicates, data corruption, or loss.
+- **Security/privacy:** suspected compromise, unauthorized access, or exposure.
+- **Recovery options:** workarounds, failover, rollback, and dependency availability.
 
-### 10.2. Severity matrix minh họa
+### 10.2. Illustrative Severity Matrix
 
-| Severity | Mô tả impact | Response model |
+| Severity | Impact Description | Response Model |
 | --- | --- | --- |
-| **SEV-1 Critical** | Core journey unavailable rộng; data/financial integrity nghiêm trọng; security/privacy event nghiêm trọng; nhiều service/region bị ảnh hưởng | Declare ngay, IC active, bridge và cross-functional response |
-| **SEV-2 High** | Journey quan trọng degraded đáng kể; cohort lớn hoặc nhiều dependency; workaround hạn chế; rủi ro tăng nhanh | IC theo policy, primary/secondary, update cadence ngắn |
-| **SEV-3 Moderate** | Impact giới hạn, workaround khả dụng, một service/cohort nhỏ | Service owner điều phối; escalate nếu impact tăng |
-| **SEV-4 Low** | Impact nhỏ hoặc nội bộ, không ảnh hưởng critical journey | Ticket/service workflow và theo dõi owner |
+| **SEV-1 Critical** | Core journey widely unavailable; severe data/financial integrity issue; severe security/privacy event; multiple services/regions affected | Declare immediately, active IC, bridge, and cross-functional response |
+| **SEV-2 High** | Key journey significantly degraded; large cohort or multiple dependencies; limited workaround; rapidly increasing risk | IC per policy, primary/secondary, frequent update cadence |
+| **SEV-3 Moderate** | Limited impact, workaround available, single service/small cohort | Service owner coordinates; escalate if impact grows |
+| **SEV-4 Low** | Minor or internal impact, no critical journey affected | Ticket/service workflow and owner tracking |
 
-Severity definitions cần được hiệu chỉnh bằng business impact analysis. Không dùng tỷ lệ phần trăm mẫu trong tài liệu này như threshold production.
+Severity definitions must be calibrated via business impact analysis. Never use sample percentages in this document as production thresholds.
 
-### 10.3. Severity override
+### 10.3. Severity Overrides
 
-Một incident có thể cần severity cao hơn dù user count nhỏ nếu:
+An incident may require a higher severity even with a small user count if:
 
-- Có dấu hiệu unauthorized access.
-- Payment/financial outcome không xác định ở quy mô có rủi ro.
-- Data integrity bị phá vỡ.
-- Nghĩa vụ pháp lý hoặc safety bị ảnh hưởng.
-- Một critical tenant/customer bị outage theo policy.
-- Không có phương án phục hồi an toàn.
+- There are signs of unauthorized access.
+- Payment/financial outcomes are unknown at risky scale.
+- Data integrity is compromised.
+- Legal obligations or safety are affected.
+- A critical tenant/customer suffers an outage per policy.
+- No safe recovery path exists.
 
-Ghi rationale cho override và role phê duyệt.
+Document the override rationale and approving role.
 
-## 11. Severity declaration và reassessment
+## 11. Severity Declaration and Reassessment
 
-Initial severity có thể là provisional khi evidence còn thiếu. Quy trình:
+Initial severity may be provisional when evidence is still incomplete. Process:
 
-1. Responder ghi facts, source, cohort, time window và unknowns.
-2. Chọn initial severity theo impact matrix.
-3. Declare/escalate khi threshold đạt; không chờ root cause.
-4. IC/service owner reassess khi có impact mới.
-5. Ghi severity cũ/mới, timestamp, rationale và approver.
-6. Downgrade chỉ khi impact giảm bền vững và recovery evidence đủ.
-7. Close theo closure criteria, không chỉ vì alert resolved.
+1. Responder records facts, sources, cohorts, time window, and unknowns.
+2. Select initial severity per the impact matrix.
+3. Declare/escalate when thresholds are met; do not wait for root cause.
+4. IC/service owner reassesses as new impact emerges.
+5. Record old/new severity, timestamp, rationale, and approver.
+6. Downgrade only when impact drops sustainably and recovery evidence suffices.
+7. Close per closure criteria, not merely because alerts resolved.
 
-### 11.1. Ví dụ reassessment
+### 11.1. Reassessment Example
 
-- 09:00: checkout degraded ở region-a, severity provisional SEV-2.
-- 09:05: region-b cũng bị ảnh hưởng, IC reassess.
-- 09:08: payment outcome unknown, Payment/Data Owner mở workstream.
-- 09:20: traffic được giới hạn, user impact giảm nhưng reconciliation còn mở.
-- 09:40: service SLI ổn định; incident chuyển monitoring theo policy.
-- Sau đó: data/security residuals có owner và closure review.
+- 09:00: checkout degraded in region-a, provisional severity SEV-2.
+- 09:05: region-b also affected, IC reassesses.
+- 09:08: payment outcome unknown, Payment/Data Owner opens workstream.
+- 09:20: traffic is throttled, user impact drops, but reconciliation remains open.
+- 09:40: service SLI stabilizes; incident moves to monitoring per policy.
+- Later: data/security residuals have owners and closure review.
 
-## 12. Bước 5 — Định nghĩa escalation policy
+## 12. Step 5 — Define Escalation Policy
 
-Escalation cần có trigger, recipient role, response window, fallback và evidence.
+Escalations require triggers, recipient roles, response windows, fallbacks, and evidence.
 
-| Trigger | Recipient | Expected outcome |
+| Trigger | Recipient | Expected Outcome |
 | --- | --- | --- |
-| Primary no-ACK | Secondary on-call | Secondary ACK và engage |
+| Primary no-ACK | Secondary on-call | Secondary ACKs and engages |
 | Primary UNABLE | Secondary on-call | Ownership transfer |
-| Secondary no-ACK | Duty manager/next tier | Coverage được chỉ định |
-| Impact đạt SEV-1/SEV-2 threshold | IC pool | IC nhận command và mở coordination |
+| Secondary no-ACK | Duty manager/next tier | Coverage assigned |
+| Impact hits SEV-1/SEV-2 threshold | IC pool | IC assumes command and opens coordination |
 | Payment outcome unknown | Payment + Data Owner | Reconciliation path |
-| Security signal | Security Incident Lead | Security workstream và evidence handling |
+| Security signal | Security Incident Lead | Security workstream and evidence handling |
 | Cross-service/region impact | IC + affected service owners | Workstream coordination |
-| Vendor dependency failure | Dependency/Vendor Owner | Partner escalation và status |
-| Tooling/paging failure | Orchestration Platform Owner | Manual fallback và tooling incident |
+| Vendor dependency failure | Dependency/Vendor Owner | Partner escalation and status |
+| Tooling/paging failure | Orchestration Platform Owner | Manual fallback and tooling incident |
 
-Escalation không phải broadcast mọi nơi. Chỉ gọi role có nhiệm vụ, giữ thông tin theo audience và access.
+Escalation is not broadcasting everywhere. Page only roles with duties, keeping information scoped to audience and access rules.
 
-## 13. Interim command và command continuity
+## 13. Interim Command and Command Continuity
 
-Nếu IC chính không ACK hoặc chưa có mặt:
+If the primary IC does not ACK or is not yet present:
 
-- Dùng interim authority được policy xác định.
-- Chỉ định interim lead và scribe.
-- Ghi giới hạn authority và thời gian bắt đầu.
-- Gọi IC pool/duty manager.
-- Duy trì bounded coordination.
-- Không tự phê duyệt payment, security, data hoặc destructive action ngoài quyền.
-- Handoff có readback khi IC chính tham gia.
+- Apply interim authority defined by policy.
+- Designate an interim lead and scribe.
+- Record authority boundaries and start time.
+- Page the IC pool/duty manager.
+- Maintain bounded coordination.
+- Do not self-approve payment, security, data, or destructive actions beyond authority.
+- Conduct a read-back handoff when the primary IC joins.
 
-Nếu tổ chức chưa có interim authority, đây là policy gap cần duty manager/leadership xử lý; không tự suy đoán quyền từ thâm niên.
+If the organization lacks interim authority, that is a policy gap for the duty manager/leadership to resolve; do not infer authority from seniority.
 
-## 14. Bước 6 — Thiết lập kênh phối hợp chuẩn
+## 14. Step 6 — Establish Standard Coordination Channels
 
-Tối thiểu cần:
+Minimum required:
 
-| Kênh | Dùng cho | Nguồn chuẩn? |
+| Channel | Used For | Canonical Source? |
 | --- | --- | --- |
-| Incident chat channel | Điều phối nhanh, alert, câu hỏi, owner/ETA, link | Không phải nơi lưu quyết định duy nhất |
-| Incident bridge | Role call, situation brief, quyết định và readback | Không phải record dài hạn duy nhất |
-| Canonical incident record | Severity, impact, facts, timeline, decisions, actions, handoff, closure | Có |
-| Approved stakeholder channel | Status cho business/support/customer-facing roles | Theo communications approval |
-| Restricted security/data channel | Nội dung nhạy cảm, evidence access hạn chế | Theo domain policy |
+| Incident chat channel | Fast coordination, alerts, questions, owner/ETA, links | Not the sole decision store |
+| Incident bridge | Roll call, situation brief, decisions, and read-backs | Not the sole long-term record |
+| Canonical incident record | Severity, impact, facts, timeline, decisions, actions, handoff, closure | Yes |
+| Approved stakeholder channel | Status for business/support/customer-facing roles | Per communications approval |
+| Restricted security/data channel | Sensitive content, restricted evidence access | Per domain policy |
 
-Mọi kênh dùng cùng incident ID. Chat và bridge trỏ tới canonical record.
+Every channel uses the same incident ID. Chat and bridge point to the canonical record.
 
-### 14.1. Naming convention
+### 14.1. Naming Convention
 
-Ví dụ:
+Example:
 
 - Incident ID: INC-2026-041
 - Chat: inc-2026-041-checkout
 - Bridge: INC-2026-041 — Checkout degradation
 - Record: INC-2026-041 — Incident record
 
-Không đưa PII, customer name, secret hoặc sensitive threat indicator vào tên channel.
+Never include PII, customer names, secrets, or sensitive threat indicators in channel names.
 
-### 14.2. Status update tối thiểu
+### 14.2. Minimum Status Update
 
 ```text
 [INC-2026-041] 09:20 UTC
@@ -364,97 +364,97 @@ Next update: 09:30 UTC
 Record: incident-record/INC-2026-041
 ```
 
-## 15. Bước 7 — Incident record và runbook tối thiểu
+## 15. Step 7 — Minimum Incident Record and Runbook
 
-Incident record cần có:
+An incident record requires:
 
-- Incident ID, service, environment, severity và state.
-- IC/interim lead, scribe và workstream owners.
-- Impact, facts, hypotheses và unknowns.
-- Timeline và evidence references.
-- Decision log và action register.
-- Communications và next update.
-- Handoff, residual risk và closure.
+- Incident ID, service, environment, severity, and state.
+- IC/interim lead, scribe, and workstream owners.
+- Impact, facts, hypotheses, and unknowns.
+- Timeline and evidence references.
+- Decision log and action register.
+- Communications and next update.
+- Handoff, residual risk, and closure.
 
-Service runbook tối thiểu cần có:
+A minimal service runbook requires:
 
-1. Service purpose/criticality và dependency.
+1. Service purpose/criticality and dependencies.
 2. Dashboard/alert links.
-3. Triage checks và source validity.
+3. Triage checks and source validity.
 4. PASS/FAIL/UNKNOWN/STALE handling.
-5. Severity/escalation trigger.
-6. Safe mitigation và authority.
-7. Stop conditions và rollback.
+5. Severity/escalation triggers.
+6. Safe mitigations and authority.
+7. Stop conditions and rollback.
 8. Recovery gates.
-9. Domain contacts qua role directory.
+9. Domain contacts via the role directory.
 10. Last reviewed/version/owner.
 
-## 16. Bước 8 — Phân định trách nhiệm bằng RACI
+## 16. Step 8 — Clarify Responsibilities With RACI
 
-Ví dụ RACI tối thiểu:
+Minimal RACI example:
 
-| Hoạt động | Service Owner | On-call | IC | Domain Owner | Scribe/Comms |
+| Activity | Service Owner | On-call | IC | Domain Owner | Scribe/Comms |
 | --- | --- | --- | --- | --- | --- |
-| Duy trì service catalog | A/R | I | I | C | I |
+| Maintain service catalog | A/R | I | I | C | I |
 | Triage alert | C | R | I | C | I |
 | Declare/reassess incident | C | R (initial) | A/R | C | I |
-| Điều phối bridge/workstreams | I | C | A/R | C | C |
+| Coordinate bridge/workstreams | I | C | A/R | C | C |
 | Domain mitigation | C | R/C | C | A/R | I |
 | Timeline/decision record | I | C | A | C | R |
 | Stakeholder update | C | I | A | C | R |
 | Recovery verification | A/R | R | C | R/C | I |
 | Incident closure | C | I | A/R | C | R |
 
-A = Accountable, R = Responsible, C = Consulted, I = Informed. Điều chỉnh theo quy mô và policy; mỗi activity chỉ có một accountable role.
+A = Accountable, R = Responsible, C = Consulted, I = Informed. Tailor to size and policy; each activity has only one accountable role.
 
-## 17. Bước 9 — Tổ chức pilot
+## 17. Step 9 — Run a Pilot
 
-Không mở rộng toàn tổ chức trước khi chứng minh mô hình hoạt động ở một nhóm dịch vụ đại diện.
+Do not scale org-wide before proving the model works on a representative group of services.
 
-Chọn pilot có:
+Select a pilot with:
 
-- Một critical service và ít nhất một dependency.
-- Owner và primary/secondary rota có thật.
-- Dashboard/SLO có thể đo.
-- Runbook có escalation và recovery gates.
-- Một IC pool/duty manager đã xác nhận.
-- Một chat/bridge/record template.
-- Người quan sát và thời gian debrief.
+- One critical service and at least one dependency.
+- Real owners and primary/secondary rotas.
+- Measurable dashboards/SLOs.
+- Runbooks containing escalation and recovery gates.
+- A confirmed IC pool/duty manager.
+- Standardized chat/bridge/record templates.
+- Observers and dedicated debrief time.
 
-### 17.1. Pilot exit criteria
+### 17.1. Pilot Exit Criteria
 
-- [ ] Service owner và backup được xác minh.
-- [ ] Primary/secondary schedule được test.
-- [ ] No-ACK và UNABLE escalation hoạt động.
-- [ ] Severity matrix được responder hiểu và áp dụng nhất quán.
-- [ ] IC/interim command được chỉ định đúng.
-- [ ] Chat, bridge và record dùng cùng incident ID.
-- [ ] Có decision/action owner và next update.
-- [ ] Runbook có stop condition và recovery gate.
-- [ ] Tabletop hoàn thành mà không vi phạm safety.
-- [ ] Gaps có owner và due date.
-- [ ] Pilot team đồng ý operating model có thể duy trì.
+- [ ] Service owner and backup verified.
+- [ ] Primary/secondary schedule tested.
+- [ ] No-ACK and UNABLE escalations work.
+- [ ] Severity matrix understood and consistently applied by responders.
+- [ ] IC/interim command properly assigned.
+- [ ] Chat, bridge, and record share the same incident ID.
+- [ ] Decision/action owners and next updates exist.
+- [ ] Runbooks include stop conditions and recovery gates.
+- [ ] Tabletop completed without safety violations.
+- [ ] Gaps have owners and due dates.
+- [ ] Pilot team agrees the operating model is sustainable.
 
-Nếu một critical criterion fail, sửa và chạy lại pilot trước khi mở rộng tier tương tự.
+If a critical criterion fails, fix it and re-run the pilot before scaling to a similar tier.
 
-## 18. Lộ trình chi tiết ngày 0–15: Discover và assign
+## 18. Detailed Roadmap Days 0–15: Discover and Assign
 
-### Mục tiêu
+### Objectives
 
-Biết dịch vụ nào cần response capability trước, ai chịu trách nhiệm và khoảng trống ownership nằm ở đâu.
+Know which services need response capability first, who is accountable, and where ownership gaps lie.
 
-### Công việc
+### Tasks
 
-1. Chọn business journey critical.
-2. Lập inventory service và dependency.
-3. Xác định tier theo business impact.
-4. Chỉ định service owner và technical lead.
+1. Select critical business journeys.
+2. Inventory services and dependencies.
+3. Assign tiers by business impact.
+4. Assign service owners and technical leads.
 5. Resolve primary/secondary role references.
-6. Ghi support window và coverage gap.
-7. Xác định data/security/domain owner.
-8. Ghi runbook/dashboard hiện có.
-9. Xác định service chưa có owner hoặc backup.
-10. Báo cáo gap cho engineering/operations leadership.
+6. Record support windows and coverage gaps.
+7. Identify data/security/domain owners.
+8. Record existing runbooks/dashboards.
+9. Flag services lacking owners or backups.
+10. Report gaps to engineering/operations leadership.
 
 ### Deliverables
 
@@ -464,28 +464,28 @@ Biết dịch vụ nào cần response capability trước, ai chịu trách nhi
 - Coverage gap list.
 - Critical service shortlist.
 
-### Exit criteria
+### Exit Criteria
 
-Không còn critical service nào không có accountable owner hoặc escalation contact được chỉ định; gap không thể khắc phục ngay có owner và due date.
+No critical service remains without an assigned accountable owner or escalation contact; gaps that cannot be fixed immediately have owners and due dates.
 
-## 19. Lộ trình chi tiết ngày 16–30: Operating model v1
+## 19. Detailed Roadmap Days 16–30: Operating Model v1
 
-### Mục tiêu
+### Objectives
 
-Chuẩn hóa cách declare, phân cấp, gọi trực và phối hợp.
+Standardize how incidents are declared, classified, paged, and coordinated.
 
-### Công việc
+### Tasks
 
-- Phê duyệt severity matrix và override.
-- Chốt primary/secondary/IC/duty rota.
-- Viết no-ACK, UNABLE và no-owner escalation.
-- Chỉ định interim command authority.
-- Chọn canonical incident record.
-- Tạo chat/bridge naming và template.
-- Định nghĩa update cadence theo severity.
-- Phân định domain authority và approval.
-- Tạo closure/recovery criteria.
-- Review policy với security/privacy/legal/people operations khi cần.
+- Approve severity matrix and overrides.
+- Finalize primary/secondary/IC/duty rotas.
+- Document no-ACK, UNABLE, and no-owner escalations.
+- Designate interim command authority.
+- Select canonical incident record.
+- Create chat/bridge naming and templates.
+- Define update cadence by severity.
+- Clarify domain authority and approvals.
+- Define closure/recovery criteria.
+- Review policy with security/privacy/legal/people operations as needed.
 
 ### Deliverables
 
@@ -495,156 +495,156 @@ Chuẩn hóa cách declare, phân cấp, gọi trực và phối hợp.
 - Authority/RACI matrix.
 - Channel/record templates.
 
-### Exit criteria
+### Exit Criteria
 
-Responder có thể trả lời ai gọi ai, khi nào declare, ai chỉ huy, ghi ở đâu và ai phê duyệt mitigation.
+Responders can answer who pages whom, when to declare, who commands, where to log, and who approves mitigations.
 
-## 20. Lộ trình chi tiết ngày 31–45: Runbook và readiness
+## 20. Detailed Roadmap Days 31–45: Runbooks and Readiness
 
-### Mục tiêu
+### Objectives
 
-Giúp responder thực hiện triage, escalation và recovery mà không phải tìm hiểu hệ thống từ đầu trong incident.
+Enable responders to execute triage, escalation, and recovery without figuring out the system from scratch during an incident.
 
-### Công việc
+### Tasks
 
-1. Viết service-specific runbook cho critical services.
-2. Gắn alert với runbook và owner.
-3. Bổ sung source freshness và unknown handling.
-4. Ghi stop conditions và rollback readiness.
-5. Định nghĩa recovery gates theo user journey.
-6. Tạo templates cho incident record, update và handoff.
-7. Huấn luyện primary/secondary, IC, scribe và communications.
-8. Kiểm tra contact directory và access.
-9. Test paging sandbox/no-ACK route.
-10. Chuẩn bị tabletop scenario.
+1. Write service-specific runbooks for critical services.
+2. Link alerts to runbooks and owners.
+3. Add source freshness and unknown handling.
+4. Document stop conditions and rollback readiness.
+5. Define recovery gates by user journey.
+6. Create templates for incident records, updates, and handoffs.
+7. Train primary/secondary responders, ICs, scribes, and communications leads.
+8. Verify contact directories and access.
+9. Test paging sandbox/no-ACK routes.
+10. Prepare tabletop scenarios.
 
 ### Deliverables
 
-- Runbook v1 theo service.
+- Runbook v1 per service.
 - Responder quick reference.
 - Incident record template.
 - Training attendance/role readiness.
 - Test evidence.
 
-### Exit criteria
+### Exit Criteria
 
-Người trực có thể đi từ alert tới owner/IC, chọn severity và mở đúng runbook trong drill.
+On-call staff can navigate from an alert to the owner/IC, choose severity, and open the right runbook during a drill.
 
-## 21. Lộ trình chi tiết ngày 46–60: Pilot và đo
+## 21. Detailed Roadmap Days 46–60: Pilot and Measure
 
-### Mục tiêu
+### Objectives
 
-Kiểm chứng mô hình trong một nhóm dịch vụ và sửa điểm nghẽn trước rollout.
+Validate the model on a subset of services and fix bottlenecks before rollout.
 
-### Pilot drills
+### Pilot Drills
 
 - Primary ACK/engage.
 - Primary no-ACK → secondary.
 - Primary UNABLE → secondary.
 - IC unavailable → interim lead/duty manager.
 - Cross-service ownership dispute.
-- Severity increase và domain escalation.
+- Severity increase and domain escalation.
 - Chat/bridge/record coordination.
 - Recovery/handoff/closure.
 
-### Đo
+### Measurements
 
-- Route accuracy và page delivery.
-- ACK và time-to-engage.
+- Route accuracy and page delivery.
+- ACK and time-to-engage.
 - No-owner duration.
 - Time to IC engagement.
 - Severity agreement.
 - Handoff completeness.
 - Runbook usability.
 - Safety/authority violations.
-- Action closure và effectiveness.
+- Action closure and effectiveness.
 
 ### Deliverables
 
 - Pilot scorecard.
-- Findings và risk register.
+- Findings and risk register.
 - Prioritized action plan.
 - Go/no-go recommendation.
 
-## 22. Lộ trình chi tiết ngày 61–90: Rollout và ổn định
+## 22. Detailed Roadmap Days 61–90: Rollout and Stabilization
 
-Mở rộng theo service tier và dependency group:
+Expand by service tier and dependency group:
 
-1. Tier 0 services trước.
-2. Các dependency critical đi cùng rollout.
-3. Tier 1 sau khi Tier 0 exit criteria đạt.
-4. Tier 2/3 dùng support model phù hợp risk.
-5. Mỗi wave có owner, training, rota, runbook và drill.
-6. Không đánh dấu service adopted chỉ vì đã có policy link.
-7. Chỉ xác nhận adopted khi owner, coverage, severity, channels và exercise evidence tồn tại.
+1. Tier 0 services first.
+2. Critical dependencies alongside the rollout.
+3. Tier 1 after Tier 0 exit criteria pass.
+4. Tier 2/3 using risk-appropriate support models.
+5. Each wave has owners, training, rotas, runbooks, and drills.
+6. Never mark a service adopted merely because a policy link exists.
+7. Confirm adoption only when owner, coverage, severity, channels, and exercise evidence exist.
 
-### 22.1. Rollout wave
+### 22.1. Rollout Waves
 
-| Wave | Phạm vi | Gate trước wave kế tiếp |
+| Wave | Scope | Gate Before Next Wave |
 | --- | --- | --- |
-| Wave 0 | Platform, Incident Command, shared tooling | Rota/record/channel hoạt động |
-| Wave 1 | Tier 0 business services | No-ACK, IC và domain escalation drill đạt |
-| Wave 2 | Tier 1 services/dependencies | Ownership và recovery gates đạt |
-| Wave 3 | Tier 2/3 services | Support hours và escalation rõ |
-| Wave 4 | Vendor/shared services | Contract escalation và fallback được test |
+| Wave 0 | Platform, Incident Command, shared tooling | Rota/record/channels operational |
+| Wave 1 | Tier 0 business services | No-ACK, IC, and domain escalation drills pass |
+| Wave 2 | Tier 1 services/dependencies | Ownership and recovery gates pass |
+| Wave 3 | Tier 2/3 services | Support hours and escalation clear |
+| Wave 4 | Vendor/shared services | Contract escalation and fallback tested |
 
-## 23. Governance và ownership sau rollout
+## 23. Post-Rollout Governance and Ownership
 
-Incident management là operating capability, không phải dự án triển khai một lần.
+Incident management is an ongoing operating capability, not a one-off deployment project.
 
-### 23.1. Governance cadence gợi ý
+### 23.1. Suggested Governance Cadence
 
-| Chu kỳ | Review |
+| Cadence | Review |
 | --- | --- |
-| Hàng tuần | Coverage gaps, overdue actions và open critical incidents |
-| Hàng tháng | On-call schedule, alert quality, service ownership changes |
-| Hàng quý | Severity calibration, IC readiness, tabletop và runbook review |
-| Sau incident nghiêm trọng | Learning review và action effectiveness |
-| Sau thay đổi lớn | Service/dependency/authority/rota update |
+| Weekly | Coverage gaps, overdue actions, and open critical incidents |
+| Monthly | On-call schedules, alert quality, service ownership changes |
+| Quarterly | Severity calibration, IC readiness, tabletops, and runbook reviews |
+| After severe incidents | Learning reviews and action effectiveness |
+| After major changes | Service/dependency/authority/rota updates |
 
-### 23.2. Accountable governance roles
+### 23.2. Accountable Governance Roles
 
-- Incident Program Owner: policy, maturity và cross-team adoption.
-- Service Owners: service catalog, runbook, SLO và rota.
-- Operations Manager: schedule, fatigue, coverage và escalation.
-- IC Program Lead: IC pool, training và command readiness.
-- Tooling Owner: paging, chat-ops, record và canary.
+- Incident Program Owner: policy, maturity, and cross-team adoption.
+- Service Owners: service catalog, runbooks, SLOs, and rotas.
+- Operations Manager: schedules, fatigue, coverage, and escalation.
+- IC Program Lead: IC pool, training, and command readiness.
+- Tooling Owner: paging, chat-ops, records, and canaries.
 - Security/Privacy/Legal: domain-specific requirements.
-- People/HR/Legal: on-call policy, compensation và labor requirements theo jurisdiction.
+- People/HR/Legal: on-call policies, compensation, and labor requirements by jurisdiction.
 
-## 24. Adoption scorecard
+## 24. Adoption Scorecard
 
-| Capability | Not started | Partial | Operational | Verified |
+| Capability | Not Started | Partial | Operational | Verified |
 | --- | --- | --- | --- | --- |
-| Service ownership | Không có owner | Owner nhưng thiếu backup | Owner/backup và dependency map | Đã review và test escalation |
-| On-call | Không có rota | Có primary, thiếu secondary | Primary/secondary/no-ACK | Sandbox drill chứng minh coverage |
-| Severity | Không có matrix | Có matrix nhưng không nhất quán | Responder áp dụng được | Calibration/tabletop đạt |
-| Command | Không có IC pool | Có pool nhưng thiếu interim policy | IC/interim/duty path | Drill command handoff đạt |
-| Channels | Kênh rời rạc | Có chat nhưng thiếu record | Chat/bridge/record chuẩn | Tabletop sync/handoff đạt |
-| Runbook | Không có | Có nhưng cũ | Có owner, stop/recovery gates | Responder mới sử dụng thành công |
-| Learning | Không review | Review không có action | Finding/action owner | Effectiveness được xác minh |
+| Service ownership | No owner | Owner but no backup | Owner/backup and dependency map | Reviewed and escalation tested |
+| On-call | No rota | Primary only, missing secondary | Primary/secondary/no-ACK | Sandbox drill proves coverage |
+| Severity | No matrix | Matrix exists but inconsistent | Responders apply consistently | Calibration/tabletop passed |
+| Command | No IC pool | Pool exists but lacks interim policy | IC/interim/duty path | Command handoff drill passed |
+| Channels | Fragmented channels | Chat exists without record | Standard chat/bridge/record | Tabletop sync/handoff passed |
+| Runbooks | None | Exists but outdated | Owner, stop/recovery gates present | New responders execute successfully |
+| Learning | No reviews | Reviews lack actions | Findings/action owners | Effectiveness verified |
 
-Không dùng scorecard để xếp hạng team một cách máy móc. Dùng nó để quyết định hỗ trợ, ưu tiên đầu tư và xác định adoption gap.
+Do not use the scorecard to rank teams mechanically. Use it to decide support allocation, prioritize investments, and pinpoint adoption gaps.
 
-## 25. Metrics theo dõi adoption
+## 25. Metrics to Track Adoption
 
-| Metric | Định nghĩa | Dùng để |
+| Metric | Definition | Purpose |
 | --- | --- | --- |
-| Critical service ownership coverage | Critical services có owner+backup / tổng critical services | Tìm service vô chủ |
-| On-call coverage completeness | Scheduled windows có primary+fallback / tổng windows | Phát hiện coverage gap |
-| Schedule validation rate | Rota được test trong kỳ / rota cần test | Xác nhận schedule |
-| No-ACK escalation success | No-ACK test chuyển cấp đúng / tổng test | Độ tin cậy escalation |
-| Time to IC engagement | Declare/threshold tới IC engaged | Command readiness |
-| Severity calibration agreement | Người đánh giá chọn cùng mức theo case | Rõ ràng severity |
-| Handoff completeness | Handoff có facts/unknowns/decisions/actions/ACK | Continuity |
-| Runbook usability | Người chưa viết runbook hoàn thành drill | Tính sử dụng |
-| Incident record completeness | Required fields có đủ / tổng required fields | Chất lượng record |
-| Action effectiveness | Action đạt acceptance và giảm gap | Cải tiến thực tế |
-| Repeat ownership gap | Incident có cùng ownership failure lặp lại | Hiệu quả governance |
+| Critical service ownership coverage | Critical services with owner+backup / total critical services | Find unowned services |
+| On-call coverage completeness | Scheduled windows with primary+fallback / total windows | Detect coverage gaps |
+| Schedule validation rate | Rotas tested in period / rotas requiring test | Validate schedules |
+| No-ACK escalation success | No-ACK tests escalating properly / total tests | Escalation reliability |
+| Time to IC engagement | Declaration/threshold to IC engaged | Command readiness |
+| Severity calibration agreement | Evaluators choosing the same level per case | Severity clarity |
+| Handoff completeness | Handoffs with facts/unknowns/decisions/actions/ACK | Continuity |
+| Runbook usability | Non-author completes drill successfully | Usability |
+| Incident record completeness | Required fields populated / total required fields | Record quality |
+| Action effectiveness | Actions meeting acceptance criteria and reducing gaps | Real improvement |
+| Repeat ownership gap | Incidents repeating the same ownership failure | Governance effectiveness |
 
-Đo theo service tier và thời gian. Không dùng MTTR hoặc ACK latency đơn lẻ làm thước đo toàn bộ chất lượng incident management.
+Measure by service tier and over time. Never use MTTR or ACK latency alone to gauge overall incident management quality.
 
-## 26. Mẫu incident operating model tối thiểu
+## 26. Sample Minimum Incident Operating Model
 
 ```yaml
 incident_operating_model:
@@ -677,126 +677,126 @@ incident_operating_model:
     tabletop: "quarterly"
 ```
 
-## 27. Risk register cho adoption
+## 27. Adoption Risk Register
 
-| Risk | Dấu hiệu | Mitigation |
+| Risk | Indicator | Mitigation |
 | --- | --- | --- |
-| Service không có owner | Alert không biết route tới ai | Giao portfolio owner và deadline |
-| On-call không bền vững | Fatigue, nhiều ca trống, no-ACK lặp | Review staffing, compensation và workload |
-| Severity không nhất quán | Cùng impact nhưng declare khác nhau | Calibration với case thực tế |
-| IC pool quá nhỏ | Một vài người liên tục giữ command | Mở rộng pool, train và backup |
-| Authority mơ hồ | Responder chờ approval hoặc vượt quyền | RACI/authority matrix và drill |
-| Channel fragmentation | Nhiều chat/record không canonical | Workspace template và incident ID |
-| Runbook không dùng được | Responder phải hỏi tác giả | Usability test và owner review |
-| Domain owner không sẵn sàng | Payment/security/data decision trễ | Specialist rota và escalation |
-| Adoption hình thức | Policy tồn tại nhưng chưa test | Exit criteria dựa trên evidence |
-| Metric tạo hành vi sai | Tối ưu ACK/MTTR bằng cách bỏ quality | Balanced scorecard và learning review |
+| Unowned service | Alerts have nowhere to route | Assign portfolio owner and deadline |
+| Unsustainable on-call | Fatigue, unstaffed shifts, repeat no-ACK | Review staffing, compensation, and workload |
+| Inconsistent severity | Same impact declared differently | Calibrate with business owners and cases |
+| IC pool too small | Same few people constantly commanding | Expand pool, train, and add backups |
+| Ambiguous authority | Responders wait for approvals or exceed authority | RACI/authority matrix and drills |
+| Channel fragmentation | Multiple chats/records without canonical source | Workspace templates and incident IDs |
+| Unusable runbooks | Responders must ask authors | Usability tests and owner reviews |
+| Domain owners unavailable | Delayed payment/security/data decisions | Specialist rotas and escalation |
+| Checkbox adoption | Policies exist but remain untested | Evidence-based exit criteria |
+| Metrics drive wrong behavior | Optimizing ACK/MTTR by sacrificing quality | Balanced scorecard and learning reviews |
 
-## 28. Bài thực hành A — Tạo minimum service ownership map
+## 28. Practice Exercise A — Create a Minimum Service Ownership Map
 
-Chọn ít nhất ba service trong một business journey.
+Select at least three services in one business journey.
 
-Với mỗi service:
+For each service:
 
-1. Xác định business capability và criticality.
-2. Ghi service owner và technical lead role.
-3. Chỉ định primary/secondary rota.
-4. Ghi support hours.
-5. Liệt kê dependency và domain owner.
-6. Gắn runbook, SLO và escalation path.
-7. Đánh dấu gap và accountable owner xử lý.
+1. Identify the business capability and criticality.
+2. Record service owner and technical lead roles.
+3. Assign primary/secondary rotas.
+4. Record support hours.
+5. List dependencies and domain owners.
+6. Attach runbook, SLO, and escalation path.
+7. Flag gaps and the accountable owner to resolve them.
 
-Đầu ra: service inventory, ownership matrix và dependency map.
+Outputs: service inventory, ownership matrix, and dependency map.
 
-## 29. Bài thực hành B — Thiết kế rota và severity
+## 29. Practice Exercise B — Design Rota and Severity
 
-1. Xác định Tier 0/Tier 1 services.
-2. Thiết kế primary/secondary và duty escalation.
-3. Kiểm tra coverage boundary, absence và concurrent incident.
-4. Viết no-ACK/UNABLE branch.
-5. Xây severity matrix theo impact.
-6. Thêm security/data/financial override.
-7. Chạy calibration trên ba case giả định.
-8. Ghi những điểm bất đồng và policy cần làm rõ.
+1. Identify Tier 0/Tier 1 services.
+2. Design primary/secondary and duty escalation.
+3. Check coverage boundaries, absences, and concurrent incidents.
+4. Document no-ACK/UNABLE branches.
+5. Build an impact-based severity matrix.
+6. Add security/data/financial overrides.
+7. Run calibration on three hypothetical cases.
+8. Record disagreements and policies needing clarification.
 
-Đầu ra: rota model, severity matrix và escalation tree.
+Outputs: rota model, severity matrix, and escalation tree.
 
-## 30. Bài thực hành C — Chạy pilot 60 phút
+## 30. Practice Exercise C — Run a 60-Minute Pilot
 
-Kịch bản:
+Scenario:
 
 - T+0: Booking API SEV-2 alert.
-- T+3: Primary ACK.
-- T+5: Primary UNABLE.
-- T+7: Secondary nhận ownership.
+- T+3: Primary ACKs.
+- T+5: Primary is UNABLE.
+- T+7: Secondary takes ownership.
 - T+10: Payment outcome unknown.
-- T+15: IC được page và nhận command.
-- T+20: Impact lan region-b.
-- T+30: Payment/Data workstream có owner.
-- T+40: Service recovery nhưng reconciliation còn mở.
-- T+50: Handoff và closure criteria review.
+- T+15: IC is paged and assumes command.
+- T+20: Impact spreads to region-b.
+- T+30: Payment/Data workstream gets an owner.
+- T+40: Service recovers, but reconciliation remains open.
+- T+50: Handoff and closure criteria review.
 
-Người quan sát kiểm tra service ownership, rota, severity, channels, command, domain authority, record và handoff.
+Observers verify service ownership, rota, severity, channels, command, domain authority, records, and handoffs.
 
-Đầu ra: scorecard, findings, action register và go/no-go.
+Outputs: scorecard, findings, action register, and go/no-go decision.
 
-## 31. Bài thực hành D — Xây adoption backlog
+## 31. Practice Exercise D — Build an Adoption Backlog
 
-Tạo backlog theo ba mức:
+Create a three-tier backlog:
 
-- **Must have before pilot:** owner, rota, severity, IC/duty path, record/channel, critical runbook.
-- **Must have before rollout:** domain escalation, tested no-ACK, handoff, recovery gates, training.
-- **Improve continuously:** automation, dashboard, advanced metrics, cross-region drills, post-incident analytics.
+- **Must have before pilot:** owners, rotas, severity, IC/duty paths, records/channels, critical runbooks.
+- **Must have before rollout:** domain escalation, tested no-ACK, handoffs, recovery gates, training.
+- **Improve continuously:** automation, dashboards, advanced metrics, cross-region drills, post-incident analytics.
 
-Mỗi item cần problem, target capability, owner, due date, dependency, acceptance và evidence.
+Each item needs a problem, target capability, owner, due date, dependencies, acceptance criteria, and evidence.
 
-## 32. Bài nộp và rubric
+## 32. Deliverables and Rubric
 
-### 32.1. Artifact cần nộp
+### 32.1. Required Artifacts
 
-1. Service inventory và criticality.
+1. Service inventory and criticality.
 2. Ownership matrix.
 3. Primary/secondary/on-call rota model.
-4. Severity matrix và override.
+4. Severity matrix and overrides.
 5. Escalation/authority matrix.
 6. IC/interim command roster reference.
 7. Channel/bridge/incident record standard.
 8. Runbook readiness checklist.
 9. 90-day adoption roadmap.
-10. Pilot charter, inject và scorecard.
+10. Pilot charter, injects, and scorecard.
 11. Adoption dashboard/metrics.
-12. Risk register và backlog.
+12. Risk register and backlog.
 
 ### 32.2. Rubric
 
-| Năng lực | Trọng số | Đạt khi |
+| Capability | Weight | Passing Standard |
 | --- | ---: | --- |
-| Service ownership | 20% | Critical service có owner, backup và dependency |
-| On-call coverage | 20% | Primary/secondary/no-ACK/UNABLE path rõ |
-| Severity/escalation | 20% | Impact-based severity và override áp dụng được |
-| Coordination/authority | 15% | IC, interim command, channels và record rõ |
-| Rollout/pilot | 15% | Có phase, exit criteria và evidence |
-| Governance/metrics | 10% | Có owner, cadence và effectiveness review |
+| Service ownership | 20% | Critical services have owners, backups, and dependencies |
+| On-call coverage | 20% | Primary/secondary/no-ACK/UNABLE paths are clear |
+| Severity/escalation | 20% | Impact-based severity and overrides are applicable |
+| Coordination/authority | 15% | IC, interim command, channels, and records are clear |
+| Rollout/pilot | 15% | Phases, exit criteria, and evidence exist |
+| Governance/metrics | 10% | Owners, cadence, and effectiveness reviews exist |
 
-Điều kiện bắt buộc: không coi service đã adopted chỉ vì có tài liệu; phải có owner, rota, escalation, channel và drill evidence. Không công bố rota không có backup/coverage approval.
+Mandatory condition: do not consider a service adopted solely because documentation exists; ownership, rotas, escalation, channels, and drill evidence must exist. Never publish a rota lacking backup/coverage approval.
 
 ## 33. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| Không ai biết service owner | Catalog thiếu hoặc stale | Portfolio owner chỉ định và cập nhật |
-| Primary không ACK, không có secondary | Rota chưa hoàn chỉnh | Không rollout critical service; sửa coverage |
-| Severity tranh cãi kéo dài | Impact definition mơ hồ | Calibration với business owner và case |
-| IC không được gọi | Trigger/escalation không rõ | Bổ sung threshold và test |
-| Nhiều kênh cho nhiều trạng thái | Không có canonical record | Chuẩn hóa incident ID và record |
-| Team từ chối ownership | Boundary/dependency không rõ | Tách incident owner và domain owner |
-| Rota gây fatigue | Staffing/rotation không bền vững | Review workload và policy |
-| Runbook chưa có recovery gates | Chỉ hướng dẫn triage | Bổ sung business/data/security verification |
-| Pilot thành công nhưng rollout thất bại | Service khác chưa đạt readiness | Rollout theo tier và exit criteria |
-| Metric đẹp nhưng responder chưa sẵn sàng | Đo tooling thay vì capability | Thêm tabletop/usability evidence |
-| Action quá hạn | Không có accountable owner | Giao owner và escalate dependency |
-| Adoption không duy trì | Không có governance cadence | Gắn review vào operating rhythm |
+| Nobody knows the service owner | Catalog missing or stale | Portfolio owner assigns and updates |
+| Primary does not ACK, no secondary | Rota incomplete | Do not roll out critical service; fix coverage |
+| Prolonged severity debates | Vague impact definitions | Calibrate with business owners and real cases |
+| IC is not paged | Unclear triggers/escalation | Add thresholds and test |
+| Multiple channels showing different statuses | No canonical record | Standardize incident IDs and records |
+| Teams refuse ownership | Unclear boundaries/dependencies | Separate incident owner and domain owner |
+| Rota causes fatigue | Unsustainable staffing/rotation | Review workload and policy |
+| Runbooks lack recovery gates | Cover triage only | Add business/data/security verification |
+| Pilot succeeds but rollout fails | Other services lack readiness | Roll out by tier and exit criteria |
+| Nice metrics yet responders unready | Measuring tooling instead of capability | Add tabletop/usability evidence |
+| Overdue actions | No accountable owner | Assign owners and escalate dependencies |
+| Adoption fades | No governance cadence | Embed reviews into operating rhythm |
 
-## 34. Ghi nhớ
+## 34. Key Takeaways
 
-Năng lực incident management bắt đầu từ những điều cơ bản nhưng phải có người chịu trách nhiệm: mỗi critical service có owner và backup; mỗi ca trực có primary, secondary và đường escalation; severity phản ánh customer, business, data và security impact; incident có IC hoặc interim authority; mọi người biết dùng chat, bridge và canonical record. Triển khai theo từng giai đoạn: inventory và ownership, operating model, runbook/training, pilot, rồi rollout theo service tier. Chỉ mở rộng khi exit criteria được chứng minh bằng drill và evidence. Duy trì rota, service catalog, authority, channels và runbook qua governance cadence. Adoption không được xác nhận bằng số tài liệu đã viết, mà bằng việc responder thực sự tìm đúng người, chọn đúng mức độ, phối hợp đúng kênh và chuyển giao trách nhiệm liên tục khi incident xảy ra.
+Incident management capability starts with fundamentals that have clear accountability: every critical service has an owner and backup; every shift has a primary, secondary, and escalation path; severity reflects customer, business, data, and security impact; incidents have an IC or interim authority; and everyone knows how to use chat, bridges, and the canonical record. Roll out in phases: inventory and ownership, operating model, runbooks/training, pilot, and then tier-based rollout. Expand only once exit criteria are proven through drills and evidence. Sustain rotas, the service catalog, authority, channels, and runbooks through a governance cadence. Adoption is confirmed not by how many documents are written, but by responders reliably finding the right people, selecting the right severity, coordinating in the right channels, and transferring accountability seamlessly when incidents occur.

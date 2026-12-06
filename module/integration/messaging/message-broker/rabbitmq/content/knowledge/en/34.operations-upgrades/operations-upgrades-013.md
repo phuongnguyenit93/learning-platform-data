@@ -1,46 +1,46 @@
-# Diễn tập phục hồi, luân phiên secret và rà soát quyền định kỳ trong RabbitMQ
+# Recovery Drills, Secret Rotation, and Periodic Access Reviews in RabbitMQ
 
-## 1. Tình huống mở đầu: một thay đổi nhỏ có thể trở thành sự cố lớn
+## 1. Opening scenario: one small change can trigger a major incident
 
-Bài thuộc chương **Vận hành và nâng cấp** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. Mục tiêu chung của module là xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, nắm exchange, queue, binding, routing và cơ chế gửi/nhận qua Java hoặc Spring AMQP; thực hành publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cluster.
+This lesson belongs to the **Operations and Upgrades** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. The module covers building asynchronous messaging systems with RabbitMQ—mastering exchanges, queues, bindings, routing, and Java/Spring AMQP messaging—while practicing publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-Giả sử hệ thống đơn hàng chạy trên ba RabbitMQ nodes:
+Suppose an order-processing system runs on three RabbitMQ nodes:
 
-- Producer `orders-api` gửi sự kiện vào exchange `shop.orders.events`.
-- Quorum queue `shop.orders.work` có ba members A/B/C; consumer Spring Boot ack sau DB commit.
-- Một DLQ `shop.orders.dlq` giữ các events cần phân tích.
-- Một ứng dụng ngoài cụm dùng Dynamic Shovel để gửi audit events đến broker ở khu vực khác.
-- Cluster dùng AMQPS/TLS, service users riêng, passwords lưu trong secret manager/Kubernetes Secrets.
-- Ngày diễn tập DR, đội vận hành phát hiện bản `definitions.json` đã lưu nhưng không có dữ liệu messages.
-- Cùng ngày, chứng chỉ broker sắp hết hạn; một tài khoản cũ có `configure=.*` trên toàn vhost và client vẫn còn kết nối lâu dài.
+- Producer `orders-api` publishes events to exchange `shop.orders.events`.
+- Quorum queue `shop.orders.work` has three members A/B/C; a Spring Boot consumer ACKs after DB commits.
+- DLQ `shop.orders.dlq` retains events needing triage.
+- An external integration uses Dynamic Shovel to forward audit events to a broker in another region.
+- The cluster uses AMQPS/TLS, dedicated service accounts, and passwords stored in a secret manager/Kubernetes Secrets.
+- On DR drill day, ops discovers the saved `definitions.json` holds zero message payloads.
+- That same day, broker certificates near expiration; a legacy service user holds `configure=.*` across the entire vhost while apps retain long-lived connections.
 
-Ba việc tưởng tách biệt — **diễn tập phục hồi**, **luân phiên secret** và **rà soát quyền** — thực chất nằm trên cùng đường kiểm soát rủi ro:
+Three seemingly separate activities—**recovery drills**, **secret rotation**, and **access reviews**—actually sit on the exact same risk-control pipeline:
 
-1. Quy trình phục hồi cần quyền admin/backup và credentials đủ để tái dựng service.
-2. Luân phiên credentials có thể đóng connections, làm publish confirms trở thành `UNKNOWN` và gây consumer redelivery.
-3. Thu hồi quyền có thể làm producer/consumer không hoạt động ngay khi failover nếu ứng dụng chưa được cấp đúng ACL.
-4. Nếu chỉ xác minh Pod Ready hoặc import definitions thành công, có thể bỏ sót event chưa được phục hồi, DLQ tồn đọng và quyền quá rộng.
+1. Recovery requires admin/backup privileges and valid credentials to rebuild services.
+2. Credential rotation closes connections, leaves publisher confirms `UNKNOWN`, and triggers consumer redeliveries.
+3. Permission revocation immediately breaks producers or consumers on failover if ACLs were never properly scoped.
+4. Checking only Pod Ready or definitions import success misses unrecovered events, stranded DLQ items, and overly broad privileges.
 
-**Mục tiêu vận hành** là chứng minh được **khả năng phục hồi nghiệp vụ**, có thể **thay bí mật không gây mất dữ liệu**, và biết **ai có quyền làm gì trên từng vhost** tại mọi thời điểm.
+**Operational goal:** prove **business-level recoverability**, **rotate secrets without losing data**, and know **who has access to what on every vhost** at all times.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt HA/failover, definitions-only restore, cold data backup, outbox replay và DR toàn cluster.
-2. Thiết kế diễn tập có giả thuyết, phạm vi, điểm dừng, bằng chứng, owner, RPO/RTO và postmortem.
-3. Xác minh metadata Khepri, quorum queue/stream majority, classic queue data placement và bản backup đúng node identity.
-4. Lập quy trình luân phiên **RabbitMQ internal user password**, service-account blue-green, token OAuth/LDAP, TLS server/client certificate và CA.
-5. Hiểu vì sao thay password hoặc permission chưa chắc ngắt được AMQP connection đã tồn tại; biết cách chủ động đóng/revoke theo runbook.
-6. Biết `ssl:clear_pem_cache()` và điểm khác nhau giữa certificate reload, CA trust rollover và Erlang cookie.
-7. Xác định quyền `configure/write/read` là regex theo **vhost**, phân biệt topic permissions và management tags.
-8. Lập baseline/diff bằng CLI/definitions export không phơi credential hashes hoặc Shovel/Federation connection URIs.
-9. Bảo vệ Spring Boot/Java publisher confirms và consumer ACK/idempotency trong suốt rotation và DR.
-10. Viết ma trận kiểm thử, dashboard và checklist audit theo chu kỳ.
+1. Distinguish HA failover, definitions-only restore, cold data backups, outbox replay, and full cluster DR.
+2. Design drills with explicit hypotheses, scope, stop conditions, evidence, owners, RPO/RTO, and postmortems.
+3. Verify Khepri metadata, quorum/stream majorities, classic queue placement, and node-identity-matched backups.
+4. Build rotation plans for **RabbitMQ internal user passwords**, blue-green service accounts, OAuth/LDAP tokens, TLS server/client certificates, and CAs.
+5. Understand why changing passwords or permissions may not immediately cut open AMQP connections, and revoke/close sessions safely per runbook.
+6. Apply `ssl:clear_pem_cache()` and differentiate certificate reloads, CA trust rollovers, and Erlang cookie rotation.
+7. Interpret per-**vhost** `configure/write/read` regexes, topic permissions, and management user tags.
+8. Generate baseline/diff audits via CLI/definitions exports without exposing password hashes or Shovel/Federation URIs.
+9. Protect Spring Boot/Java publisher confirms and consumer ACKs/idempotency throughout rotations and DR.
+10. Maintain test matrices, dashboards, and periodic audit checklists.
 
-> **Phạm vi phiên bản:** Căn cứ các hướng dẫn RabbitMQ **4.3+/4.4** và Spring AMQP/Boot cho **AMQP 0-9-1**. Từ RabbitMQ 4.3, Khepri là metadata store duy nhất; nội dung Erlang cookie, Operator/Kubernetes và OAuth/LDAP phải được áp dụng theo đúng release và phương án triển khai. Không dùng lệnh reset/xóa PVC để “diễn tập” trên production.
+> **Version scope:** Based on RabbitMQ **4.3+/4.4** and Spring AMQP/Boot for **AMQP 0-9-1**. Since RabbitMQ 4.3, Khepri is the sole metadata store; handle Erlang cookies, Kubernetes Operator, and OAuth/LDAP per your exact release and deployment method. Never run `reset` or delete PVCs to "practice" in production.
 
-## 2. Ba vòng lặp vận hành và điểm giao nhau
+## 2. Three operational loops and where they intersect
 
 ```mermaid
 flowchart LR
@@ -50,126 +50,126 @@ flowchart LR
     D --> G["Release / incident readiness"]
     E --> G
     F --> G
-    G --> H["Tạo action items, audit logs, cải tiến runbook"]
+    G --> H["Action items, audit logs, runbook improvements"]
     H --> A
     H --> B
     H --> C
 ```
 
-Ba vòng lặp có **cùng tiêu chí dữ liệu**: không mất event đã cần giữ, không double-apply side effect, không mở rộng quyền hơn mức cần thiết, và có thể truy vết chính xác hành động thay đổi.
+All three loops share **identical data criteria**: zero unintended loss of required events, zero double-applied side effects, least privilege enforced, and full change traceability.
 
-| Vòng lặp | Thời điểm thường dùng | Hành động | Bằng chứng đầu ra |
+| Loop | Typical cadence | Action | Required output evidence |
 | --- | --- | --- | --- |
-| Recovery drill | Theo lịch + sau topology/upgrade lớn | Khôi phục node/cluster, replay | RPA/RTA, event IDs, queue health |
-| Routine secret rotation | Theo policy và trước expiry | Chuyển credential/cert mới, ngắt cũ | New connections success, old identities revoked |
-| Emergency rotation | Ngay sau nghi lộ secret | Cô lập, revoke, rotate, điều tra | Incident timeline, no unauthorized access |
-| Access review | Định kỳ và khi owner/job thay đổi | Inventory, approval, giảm/thu hồi quyền | ACL diff, approvals, negative tests |
-| Restore-after-change | Sau rotate/ACL updates | Test backup restore với secrets mới | Restore vẫn thành công, không dùng bí mật đã thu hồi |
+| Recovery drill | Scheduled + post-major topology/upgrade | Recover node/cluster, replay | RPA/RTA, event IDs, queue health |
+| Routine secret rotation | Policy schedule + pre-expiry | Cut over new credentials/certs, drop old | New connections succeed, old identities revoked |
+| Emergency rotation | Immediate upon suspected leak | Isolate, revoke, rotate, investigate | Incident timeline, zero unauthorized access |
+| Access review | Periodic + owner/role changes | Inventory, sign-off, narrow/revoke rights | ACL diffs, approvals, negative tests |
+| Restore-after-change | After secret/ACL updates | Test backup restore with updated secrets | Restore passes without relying on revoked secrets |
 
-**Tần suất:** Ví dụ công ty chọn DR canary hằng tháng, full restore drill mỗi quý và audit quyền mỗi quý; đó là **chính sách nội bộ minh họa**, không phải RabbitMQ quy định mọi tổ chức phải theo chu kỳ này. Emergency rotations kích hoạt khi có dấu hiệu compromise, không chờ lịch.
+**Cadence note:** Example internal schedules like monthly canary drills, quarterly full restore drills, and quarterly ACL audits are **illustrative governance policies**, not fixed RabbitMQ rules. Emergency rotations trigger immediately upon suspected compromise regardless of calendar.
 
-## 3. Bốn loại sự cố phải phân biệt trước khi “khôi phục”
+## 3. Four failure classes to separate before attempting recovery
 
-### 3.1. Không phải cứ broker không nhận traffic là mất dữ liệu
+### 3.1. Traffic interruption does not automatically equal data loss
 
-| Failure | Điều còn có thể đúng | Hướng phục hồi |
+| Failure | What remains intact | Recovery path |
 | --- | --- | --- |
-| Một RabbitMQ node crash, quorum còn 2/3 | Quorum queue vẫn có majority; publishers reconnect | Failover/rejoin node; giữ PVC/nodename |
-| Quorum queue mất 2/3 members | Khepri cluster có thể còn healthy nhưng queue unavailable | Phục hồi đúng queue members |
-| Classic queue owner mất ổ đĩa | Cluster biết queue definition, message copy có thể mất | DR/backup/event replay |
-| Sai TLS/AMQP credential | Queue/cluster vẫn tồn tại | Sửa client trust/identity, không restart broker |
-| Disk/memory alarms | Broker chủ động backpressure | Sửa capacity, backlog, ingress |
-| Đã xóa queue hoặc purge nhầm | Replicas có thể cùng phản ánh logical deletion | Backup độc lập + journal/replay |
-| Toàn cluster/storage site mất | Chỉ còn offsite backup/standby/journal | Full DR, RPO/RTO thật |
-| Consumer DB down | Ready/Unacked tăng, broker còn chạy | Sửa DB/backoff/prefetch, không khôi phục broker vô ích |
-| Secret cũ bị lộ | App vẫn chạy nhưng truy cập trái phép có thể tiếp tục | Revoke identity/close sessions + điều tra |
+| One node crashes; quorum still 2/3 | Quorum queues retain majority; producers reconnect | Failover/rejoin preserving PVC/nodename |
+| Quorum queue loses 2/3 members | Khepri cluster may stay healthy while queue goes unavailable | Recover original queue members |
+| Classic queue owner loses disk | Cluster retains queue definition; payloads may be lost | DR/backup/event replay |
+| Invalid TLS/AMQP credential | Queues and cluster data intact | Fix client trust/identity; avoid broker restarts |
+| Disk/memory alarms | Broker applies intentional backpressure | Address disk/backlog/ingress capacity |
+| Accidental queue delete or purge | Replicas propagate logical deletion | Independent backup + journal replay |
+| Total cluster/site loss | Only offsite backup/standby/journal remains | Full DR with measured RPO/RTO |
+| Consumer DB outage | Ready/Unacked climbs while broker runs | Fix DB/backoff/prefetch; never wipe broker |
+| Legacy secret leaked | Apps stay online while unauthorized access persists | Revoke identity/close sessions + forensics |
 
-Không lấy `readinessProbe` hoặc `rabbitmq-diagnostics ping` làm bằng chứng mọi queue/event có thể xử lý: các health checks chỉ bao phủ một lớp.
+Never treat `readinessProbe` or `rabbitmq-diagnostics ping` as proof that queues and business flows work—health probes cover only one narrow layer.
 
-### 3.2. RabbitMQ có metadata và message data riêng
+### 3.2. RabbitMQ separates metadata from message data
 
-- **Definitions JSON** chứa vhosts, users (nếu internal auth), permissions, exchanges, queues, bindings, policies, runtime parameters; **không chứa payload/backlog/stream records**.
-- RabbitMQ data directories có `msg_stores` cho classic queue messages, `quorum` cho quorum queues và `stream` cho stream log records.
-- RabbitMQ **4.3+ Khepri** lưu cluster metadata với Raft, **không** mang toàn bộ queue messages.
-- Quorum queues/streams có replication và leader riêng; mỗi queue/stream group có majority riêng, **không đồng nhất** với cluster metadata majority.
-- Sao lưu RabbitMQ message storage theo hướng dẫn chính thức cần dừng node; trong cluster replicated, nên phối hợp dừng toàn cụm để có checkpoint phù hợp; raw disk restore yêu cầu **đúng node name** cũ.
-- Import definitions vào cluster rỗng tạo queues/exchanges/policies, **không phục hồi messages cũ**.
+- **Definitions JSON** holds vhosts, users (under internal auth), permissions, exchanges, queues, bindings, policies, and runtime parameters—**not payloads, backlog, or stream logs**.
+- RabbitMQ data directories organize `msg_stores` (classic), `quorum` (quorum queues), and `stream` (append-only stream logs).
+- RabbitMQ **4.3+ Khepri** replicates cluster metadata over Raft, **not** all queue payloads.
+- Quorum queues/streams maintain independent replica groups and leaders; metadata majority **does not guarantee** every queue/stream has majority.
+- Official cold message backups require stopping nodes (or coordinated cluster stops for replicated queues), and raw disk restores require the **exact same node name**.
+- Importing definitions into an empty cluster recreates empty queues/exchanges/policies **without historical messages**.
 
-### 3.3. Các chỉ tiêu phải đưa vào diễn tập
+### 3.3. Metrics every drill must capture
 
-- **RPO:** lượng business events tối đa có thể mất hoặc cần tái tạo theo thời gian/sequence.
-- **RTO:** thời gian chấp nhận từ incident đến khi messaging nghiệp vụ đạt mức phục vụ đã cam kết.
-- **RPA/RTA:** recovery point/time thực đạt trong lần diễn tập.
-- **Publish outcome:** confirmed, nacked, returned/unroutable hay UNKNOWN sau disconnect.
+- **RPO:** maximum acceptable business event loss/gap or replay window.
+- **RTO:** elapsed time from incident onset until business messaging SLO recovers.
+- **RPA/RTA:** actual recovery point and time measured during the drill.
+- **Publish outcome:** confirmed, nacked, returned/unroutable, or UNKNOWN across disconnects.
 - **Consumer outcome:** delivered, ACKed, redelivered, idempotently skipped, dead-lettered.
-- **Data reconciliation:** sự khác nhau giữa source event journal, RabbitMQ message state, consumer inbox và business DB commit.
+- **Data reconciliation:** variance across source event journal, broker queue state, consumer inbox, and DB commits.
 
-Đừng chấp nhận báo cáo “khôi phục xong vì tất cả pods Ready”: chưa có bằng chứng các events đã được xử lý hoặc replay.
+Never accept "recovery done because all Pods are Ready" without verified event processing/replay evidence.
 
-## 4. Asset inventory: phải biết mình đang bảo vệ gì
+## 4. Asset inventory: know what you are protecting
 
-### 4.1. Bảng kiểm kê tham khảo
+### 4.1. Reference asset table
 
-| Asset | Ví dụ | Owner / nơi quản lý | Khi DR/rotation cần biết |
+| Asset | Example | Owner / store | Needed for DR/rotation |
 | --- | --- | --- | --- |
-| RabbitMQ cluster | `rabbitmq-orders-prod` | Platform SRE | Nodes, versions, AZs, disk/PVC mapping |
-| Metadata | Khepri, vhosts, policies | Platform/IaC | Import/export, majority |
+| RabbitMQ cluster | `rabbitmq-orders-prod` | Platform SRE | Nodes, versions, AZs, disk/PVC mappings |
+| Metadata | Khepri, vhosts, policies | Platform/IaC | Export/import, quorum majority |
 | Quorum queue | `orders.work` | Order team | Members, majority, delivery-limit/DLX |
-| Classic queue | `emails.fast` | Notification team | Node data owner, HA tradeoff |
+| Classic queue | `emails.fast` | Notification team | Owner node, non-replicated trade-offs |
 | Stream | `audit.events` | Audit team | Retention, offsets, replica topology |
-| Producer identity | `orders-publisher-v1` | Order API | Write permission, secret location |
-| Consumer identity | `orders-consumer-v1` | Order worker | Read permission, ACK/idempotency |
-| Admin identity | `platform-rabbit-admin` | SRE IAM | Approval, MFA where backed by IdP |
-| Monitoring identity | `rabbit-observer` | Observability | Monitoring UI/API tag, read-only needs |
-| Shovel/Federation link | `region-b-mirror` | Integration | Source/destination URI secrets, TLS trust |
-| Broker TLS certificate | SANs cho broker hosts | PKI/Operator | Expiry, CA trust, reload |
-| Client mTLS certificate | CN/SAN mapping | App owner/PKI | `EXTERNAL` auth, validity, trust |
-| Erlang cookie | Cluster distribution secret | Platform | Same cookie on all nodes, access to disk |
-| Kubernetes Secret | `orders-amqp-credentials` | Secret Manager/Operator | Key mapping, projected volume vs env var |
-| Backup set | Definitions + cold data/journal | Backup team | Encryption, checksum, same nodenames |
-| App DB/outbox/inbox | Order SQL DB | Application team | Event IDs, transaction state, replay |
+| Producer identity | `orders-publisher-v1` | Order API | Write ACL, secret location |
+| Consumer identity | `orders-consumer-v1` | Order worker | Read ACL, ACK/idempotency |
+| Admin identity | `platform-rabbit-admin` | SRE IAM | Approval workflow, IdP MFA |
+| Monitoring identity | `rabbit-observer` | Observability | Monitoring UI/API tag, read-only scope |
+| Shovel/Federation link | `region-b-mirror` | Integration | Source/dest URI secrets, TLS trust |
+| Broker TLS cert | SANs for broker hosts | PKI/Operator | Expiry, CA trust, reload path |
+| Client mTLS cert | CN/SAN mapping | App owner/PKI | `EXTERNAL` auth, validity, trust |
+| Erlang cookie | Cluster distribution secret | Platform | Uniform across all nodes, disk RBAC |
+| Kubernetes Secret | `orders-amqp-credentials` | Secret Manager/Operator | Key mapping, mounted volume vs. env var |
+| Backup set | Definitions + cold data/journal | Backup team | Encryption, checksums, exact nodenames |
+| App DB/outbox/inbox | Order SQL DB | App team | Event IDs, transaction state, replay |
 
-**Tài sản không nằm trong RabbitMQ** như secrets ở external IdP, database backup, DNS, CAs và clients phải có owner riêng. Nếu chúng mất, khôi phục broker thành công vẫn chưa khôi phục nghiệp vụ.
+**Assets external to RabbitMQ** (IdP secrets, DB backups, DNS, CAs, client truststores) require dedicated owners. Restoring the broker alone does not restore business workflows if external dependencies fail.
 
-### 4.2. Phân nhóm secrets và độ nguy hiểm
+### 4.2. Secret classes and blast radius
 
-| Secret | Mục đích | Có thể đổi một mình? | Hậu quả nếu xử lý sai |
+| Secret | Purpose | Rotatable independently? | Impact if mishandled |
 | --- | --- | --- | --- |
-| RabbitMQ internal user password | AMQP/Management login | Có, nhưng clients phải chuyển đồng bộ | Connection failures, confirm UNKNOWN |
-| OAuth access token | Login qua OAuth 2 / backend | Theo IdP/token issuer | Token invalid, 401/403 |
-| LDAP password/bind credentials | External auth service | Theo IAM backend | Authentication mất |
-| Broker server cert/key | TLS server identity | Có thể reload PEM cache | New TLS handshakes fail |
-| Client certificate/key | mTLS / `EXTERNAL` identity | Phải phối hợp broker trust + client | Auth fail hoặc sai username mapping |
-| CA trust bundle | Chứng minh chain/issuer | Cần overlap trong chuyển CA | Toàn bộ TLS peers có thể mất trust |
-| Erlang cookie | Erlang distribution/CLI inter-node authentication | **Không** như app password | Cluster/CLI mất kết nối nếu cookie lệch |
-| Shovel/Federation URI credentials | Cross-system AMQP | Có source và destination | Integration link mất, duplicate/missing |
-| TLS private key password | Giải mã key file | Phụ thuộc deploy/reload | Broker không mở TLS listener |
-| Definitions JSON backup | Có thể chứa user password hashes, URI secrets | Rotation không tự scrub file cũ | Backup leak vẫn chứa dữ liệu nhạy cảm |
+| Internal RabbitMQ password | AMQP/Management login | Yes, yet clients must sync updates | Auth errors, confirm UNKNOWNs |
+| OAuth access token | OAuth 2 / external auth login | Driven by IdP/issuer | 401/403 token rejections |
+| LDAP bind credentials | External auth backend | Driven by IAM backend | Authentication outage |
+| Broker server cert/key | TLS server identity | Reloadable via PEM cache | Fresh TLS handshakes fail |
+| Client cert/key | mTLS / `EXTERNAL` identity | Coordinate broker trust + clients | Rejected handshakes or wrong usernames |
+| CA trust bundle | Chain/issuer trust | Needs overlap window | Mutual TLS trust breaks across peers |
+| Erlang cookie | Inter-node/CLI Erlang auth | **Never** treat like an app password | Cluster/CLI disconnects on mismatch |
+| Shovel/Federation URI creds | Cross-broker links | Coordinate source and destination | Broken bridges, duplicates/gaps |
+| TLS private key passphrase | Decrypts key file | Depends on reload/restart path | Broker fails opening TLS listener |
+| Definitions JSON backups | May contain password hashes & URIs | Live rotation does not scrub old backups | Leaked older files still expose secrets |
 
-**Phân biệt:** Thay một user password không liên quan trực tiếp đến Erlang cookie. Không được dùng một “rotate all” script thiếu phân loại làm thay đổi cả hai.
+**Keep separate:** changing an application password never touches the Erlang cookie. Never run a naive "rotate everything" script that mutates both.
 
-## 5. Lập lịch GameDay có kiểm soát
+## 5. Scheduling controlled GameDays
 
-### 5.1. Một kế hoạch diễn tập có thể kiểm toán
+### 5.1. An auditable GameDay ticket
 
-Một ticket GameDay tối thiểu cần:
+Minimum sections:
 
-1. **Mục tiêu có thể kiểm chứng:** ví dụ khôi phục một quorum queue sau mất một node mà không mất event đã confirm.
-2. **Giả thuyết:** cluster 3-node có majority 2/3 và consumer idempotent tiếp tục xử lý được.
-3. **Mức độ phá vỡ:** node/pod, disk/PVC, full cluster, credentials, TLS hay routing.
-4. **Environment:** cluster test tách biệt production; không dùng message chứa PII.
-5. **Owner:** incident commander, RabbitMQ operator, application owner, security/IAM, observer.
-6. **Change window & approvals:** rõ ai được dừng node, thay ACL/secret hoặc import definitions.
-7. **Baseline:** phiên bản, nodes, replica members, queues, connections, Ready/Unacked, confirm/ACK rates, DLQ, disk alarms.
-8. **Preconditions:** majority healthy, backups hợp lệ, app outbox/inbox được bật, eventId tracking.
-9. **Fault injection và stop conditions:** không vượt blast radius; có cách dừng test.
-10. **Recovery procedure:** runbook gắn version, không tự ứng biến reset cluster state.
-11. **Evidence:** log timestamps, metrics, tập event IDs, kết quả positive/negative auth tests.
-12. **Pass/Fail:** RPA/RTA, business SLO, duplicate prevention, secret revoke evidence.
-13. **Cleanup:** thu hồi identities/permissions test, xóa only lab resources theo owner.
-14. **Postmortem/action items:** owner, deadline, regression test và ngày diễn tập lại.
+1. **Testable objective:** e.g., survive losing one node on a quorum queue with zero loss of confirmed events.
+2. **Hypothesis:** three-node 2/3 majority plus idempotent consumers maintain business throughput.
+3. **Fault level:** node/Pod, disk/PVC, full cluster, credentials, TLS, or routing.
+4. **Environment:** isolated test cluster; never use PII payloads.
+5. **Owners:** incident commander, RabbitMQ operator, app owner, security/IAM, observer.
+6. **Change window & approvals:** explicit authority to stop nodes, alter ACLs/secrets, or import definitions.
+7. **Baseline:** releases, node list, replica members, queues, connections, Ready/Unacked, confirm/ACK rates, DLQ, alarms.
+8. **Preconditions:** healthy majority, valid backups, outbox/inbox active, `eventId` tracing.
+9. **Fault injection & stop conditions:** strict blast-radius cap and abort triggers.
+10. **Recovery procedure:** release-matched runbook; no ad-hoc resets.
+11. **Evidence:** timestamped logs, metrics, `eventId` reconciliations, positive/negative auth tests.
+12. **Pass/Fail:** RPA/RTA, business SLO, duplicate prevention, credential revocation proof.
+13. **Cleanup:** remove temporary test accounts/ACLs and clean lab-only resources.
+14. **Postmortem/actions:** owners, due dates, regression tests, next drill date.
 
-### 5.2. Các tầng cần đo trong một GameDay
+### 5.2. Layers to measure in every GameDay
 
 ```mermaid
 flowchart LR
@@ -184,134 +184,134 @@ flowchart LR
    H -.-> F
 ```
 
-Nếu bạn chỉ thấy một publish confirm được trả về, vẫn chưa chứng minh consumer DB commit. Nếu chỉ có consumer ACK, vẫn chưa biết outbox có event pending hay publisher `NO_ROUTE`. Nếu chỉ xem TLS handshake success, chưa biết user có write/read permissions đúng.
+Confirm ACKs do not prove consumer DB commits. Consumer ACKs do not reveal stuck outboxes or `NO_ROUTE` returns. Successful TLS handshakes do not guarantee proper `write`/`read` permissions.
 
-### 5.3. Stop conditions không được vi phạm
+### 5.3. Unbreakable stop conditions
 
-- Có nguy cơ làm mất majority của quorum queue hoặc Khepri metadata.
-- Lab bắt đầu tác động shared production endpoint/production credentials.
-- Disk pressure, memory alarms, connection storms vượt ngân sách đã duyệt.
-- Publisher nacks/confirm UNKNOWN tăng và không còn nguồn event replay.
-- Test tạo side effects thật như charge tiền/gửi email/ghi DB production.
-- Không thể đối soát event IDs hoặc mất logs/traces cần cho evidence.
-- Không có owner có quyền khôi phục nếu environment không trở lại bình thường.
+- Risk of losing quorum queue or Khepri metadata majority.
+- Lab actions touching production endpoints or production credentials.
+- Disk pressure, memory alarms, or connection storms exceeding approved budgets.
+- Spiking publisher nacks/UNKNOWNs without an intact replay source.
+- Risk of triggering real external side effects (charging cards, emailing customers, mutating prod DBs).
+- Loss of `eventId` traceability, logs, or audit evidence.
+- Unavailability of an owner empowered to restore the lab cleanly.
 
-**Cấm diễn tập bằng `rabbitmqctl reset`, xóa PVC, purge queue production hoặc kill hai members của quorum group 3 node đồng thời** chỉ vì muốn tái hiện lỗi.
+**Strictly forbidden:** practicing via `rabbitmqctl reset`, deleting PVCs, purging production queues, or simultaneously killing two members of a three-node quorum queue merely to see what happens.
 
-## 6. Bốn mức diễn tập phục hồi: cần làm từ nhẹ đến khó
+## 6. Four drill tiers: progress from light to full DR
 
-| Mức | Bài test | Bài học | Dữ liệu bắt buộc |
+| Tier | Exercise | Key takeaway | Mandatory evidence |
 | --- | --- | --- | --- |
-| 1 — Client reconnect | Chặn mạng AMQP, rotate identity trên test | Recovery, confirms UNKNOWN, redelivery | Publisher/consumer evidence |
-| 2 — Node failover | Dừng một node trong quorum 3 members | Majority/leader re-election, N-1 capacity | Raft status, event IDs |
-| 3 — Topology rebuild | Restore definitions lên cluster rỗng | Schema backup khác message backup | Queue counts=0, replay source |
-| 4 — Full DR | Mất cả cụm test, cold data restore hoặc journal replay | RPO/RTO và true business recovery | Point-in-time, outbox/inbox reconciliation |
+| 1 — Client reconnect | Drop AMQP network, rotate test identity | Recovery behavior, confirm UNKNOWNs, redeliveries | Publisher/consumer telemetry |
+| 2 — Node failover | Stop one node of a three-member quorum | Leader election, N-1 capacity headroom | Raft status, event IDs |
+| 3 — Topology rebuild | Import definitions onto an empty cluster | Schema backup differs from message backup | Queue counts=0, replay source |
+| 4 — Full DR | Lose entire test cluster; cold restore or replay | Real RPO/RTO and business reconciliation | Point-in-time proof, outbox/inbox audit |
 
-**Cần kiểm tra cả con đường “không thể phục hồi”:** nếu source journal hết retention hoặc backup là JSON-only, nêu rõ data gap thay vì giả vờ zero RPO.
+**Also test "irrecoverable gap" paths:** when outbox retention expires or only JSON exists, document the gap honestly instead of pretending RPO=0.
 
-## 7. Runbook GameDay A — Mất một RabbitMQ node khi đang có traffic
+## 7. Runbook GameDay A — Losing one RabbitMQ node under traffic
 
-### 7.1. Baseline và preflight
+### 7.1. Baseline and preflight
 
 ```bash
-# Chỉ đọc: CLI chạy với quyền platform và đúng cluster test.
+# Read-only: run with platform permissions against the test cluster.
 rabbitmq-diagnostics cluster_status
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 
-# Kiểm tra đúng queue/stream trong scope:
+# Inspect specific in-scope queues/streams:
 rabbitmq-queues quorum_status -p /shop orders.work
 rabbitmq-streams stream_status -p /shop audit.events
 
-# Đếm Ready/Unacked theo queue:
+# Count Ready/Unacked per queue:
 rabbitmqctl list_queues -p /shop \
   name type messages_ready messages_unacknowledged consumers
 ```
 
-Ghi số node members đang hoạt động, queue leader location, publisher confirm p95 và queue backlog. Với cluster 3 members, nếu đã mất một node thì **không dừng node thứ hai**.
+Record active members, queue leader placement, confirm p95, and queue depth. On a three-member group, if one node is down, **never stop a second node**.
 
-### 7.2. Thực hiện tại cluster test
+### 7.2. Execution in test cluster
 
-1. Dùng producer có persistent messages và publisher confirms, phát một tập eventId không trùng.
-2. Bắt consumer ACK **sau DB transaction**, inbox dedupe với unique eventId.
-3. Dừng có kiểm soát một node test (không phải production) đã vượt qua quorum preflight.
-4. Quan sát quorum queue bầu leader mới, client reconnect và timeouts.
-5. Ghi publisher confirm outcomes: ACK, NACK, returned hay UNKNOWN.
-6. Ghi consumer redeliveries/duplicates; xác minh DB side effect không bị nhân đôi.
-7. Khởi động lại node với **đúng data volume/nodename**, đợi follower catch-up.
-8. Xác minh tất cả critical queues/streams, Khepri metadata, alarms và N-1 headroom.
-9. Tính RTA/RPA theo event journal, không chỉ theo Pod Ready.
-10. Dừng kịch bản nếu thiếu majority; dùng recovery runbook thay vì tiếp tục inject faults.
+1. Start a persistent producer with publisher confirms emitting distinct `eventId` values.
+2. Run a consumer ACKing **after DB commit** with unique `eventId` inbox deduplication.
+3. Cleanly stop one preflight-approved test node (never production).
+4. Observe quorum leader re-election, client reconnects, and latency spikes.
+5. Classify publisher confirms: ACK, NACK, returned, and UNKNOWN.
+6. Log consumer redeliveries/duplicates and confirm zero double DB side effects.
+7. Restart the node with its **exact original volume and nodename** and await follower catch-up.
+8. Verify all critical queues/streams, Khepri metadata, alarms, and N-1 capacity.
+9. Measure RTA/RPA against the event journal rather than Pod Ready alone.
+10. Abort fault injection and switch to recovery if majority ever breaks.
 
-### 7.3. Sự khác biệt giữa queue types
+### 7.3. Queue-type behavior differences
 
-- **Quorum queue:** replication giúp tiếp tục khi còn majority; ack/reconfirm/duplicate handling vẫn là trách nhiệm ứng dụng.
-- **Classic queue:** message data thường nằm trên một node; mất node owner có thể làm queue unavailable, không tự có copy ở peers.
-- **Stream:** các stream/partition groups có replica/leader riêng, offset tracking và retention; cần kiểm tra clients topology-aware và replay trong retention.
+- **Quorum queues:** Raft replication preserves availability with majority; confirms, retries, and dedup remain application responsibilities.
+- **Classic queues:** payloads live on a single owner node; losing that node makes the queue unavailable with no peer replicas.
+- **Streams:** segment/partition groups manage independent leaders, offset tracking, and retention; test topology-aware clients and replay windows.
 
-## 8. Runbook GameDay B — Chỉ còn definitions và event journal
+## 8. Runbook GameDay B — Only definitions and event journal survive
 
-### 8.1. Điều muốn chứng minh
+### 8.1. What this proves
 
-Một file definitions có thể giúp **dựng lại topology**, không có hàng nghìn messages Ready, Unacked, DLQ hay stream records. Nếu không có cold data backup, phải có nguồn event IDs để replay.
+Definitions rebuild **topology**, not thousands of Ready, Unacked, DLQ, or stream messages. Without cold disk backups, replay requires a durable event source.
 
-### 8.2. Trình tự lab
+### 8.2. Lab sequence
 
 ```bash
-# Source cluster TEST:
+# TEST source cluster:
 rabbitmqctl export_definitions /secure/lab/source-definitions.json
 
-# Target cluster TEST mới, không có message data:
+# Fresh TEST target cluster with zero message data:
 rabbitmqctl import_definitions /secure/lab/source-definitions.json
 
-# Chỉ đọc state target:
+# Read-only target check:
 rabbitmqctl list_queues -p /shop \
   name type messages_ready messages_unacknowledged consumers
 ```
 
-1. Publish E-01…E-100 và giữ source event journal.
-2. Export definitions, lấy checksum, review users/URI parameters và redact khi sang target.
-3. Tạo target cluster độc lập có plugins/CA/service identities thích hợp.
-4. Import definitions, xác minh queue/exchange/binding/policy.
-5. Kiểm tra target queue **không có E-01…E-100** dù queue names giống nhau.
-6. Replay chọn lọc theo eventId/journal và consumer inbox checkpoint.
-7. Đảm bảo producer có publisher confirms + mandatory returns, không đánh dấu delivered khi kết quả UNKNOWN.
-8. Dedupe ở consumer/DB; ACK sau commit.
-9. Báo cáo RPA/RTA, số events replay, DLQ, duplicates skipped và data gaps.
-10. Không gọi `definitions.json` là “complete RabbitMQ message backup”.
+1. Publish E-01…E-100 while preserving the source event journal.
+2. Export definitions, record checksum, review/scrub users and runtime URI credentials.
+3. Stand up an isolated target cluster with matching plugins, CA trust, and separate service accounts.
+4. Import definitions and inspect queues, exchanges, bindings, and policies.
+5. Verify target queues hold **none of E-01…E-100** despite identical queue names.
+6. Replay selectively by `eventId`/journal and consumer inbox checkpoints.
+7. Confirm producers track confirms and `mandatory` returns without marking UNKNOWN as delivered.
+8. Deduplicate in consumer/DB and ACK post-commit.
+9. Record RPA/RTA, replay counts, DLQ counts, skipped duplicates, and any data gaps.
+10. Never label `definitions.json` a "complete RabbitMQ message backup."
 
-## 9. Runbook GameDay C — Cold data restore và giới hạn node identity
+## 9. Runbook GameDay C — Cold data restore and node identity limits
 
-### 9.1. Khi nào cần?
+### 9.1. When needed
 
-Khi muốn khôi phục raw RabbitMQ messages/stream data từ filesystem thay vì replay từ business journal. RabbitMQ yêu cầu node được **dừng trước khi backup messages**, và đối với replicated queues nên có coordinated cluster stop để có điểm chụp nhất quán.
+Used when recovering raw broker messages or stream segments directly from storage rather than replaying a business journal. RabbitMQ requires **stopping nodes before backing up message stores** (with coordinated cluster stops for replicated queues) and requires **exact nodenames** on disk restore.
 
-### 9.2. Kế hoạch
+### 9.2. Steps
 
-1. Dùng cluster test độc lập, xác nhận RabbitMQ/Erlang versions.
-2. Ghi **đúng nodenames** và node data directory/PVC mapping của từng node.
-3. Tạm dừng producer/consumer traffic, ghi event IDs + DB checkpoint.
-4. Dừng broker nodes theo supported stop/backup procedure; xác nhận đã ngừng ghi.
-5. Sao chép full data directory của từng node vào immutable backup set, hash/checksum.
-6. Restore trên environment có **cùng nodenames** và supported versions; không tự đổi queue Raft identities.
-7. Khởi động phối hợp đủ nodes để Khepri metadata majority và quorum queue/stream majority phục hồi.
-8. Kiểm tra classic queue owners, quorum members/leader, stream records/offsets.
-9. Đối soát event IDs với business journal/DB: snapshot có thể làm event đã commit tái xuất hiện.
-10. Chỉ sau khi reconciliation và business SLO đạt, báo `DR_RESTORED`.
+1. Use an isolated test cluster matching RabbitMQ and Erlang versions.
+2. Record **exact nodenames** and data-directory/PVC mappings per node.
+3. Quiesce producer/consumer traffic and record event IDs and DB checkpoints.
+4. Stop nodes via supported stop/backup procedures and confirm disk writes cease.
+5. Copy full node data directories into an immutable backup set with checksums.
+6. Restore onto an environment bearing the **exact same nodenames** and compatible versions without altering Raft identities.
+7. Start enough nodes in coordination for Khepri majority and queue/stream majorities to recover.
+8. Check classic queue owners, quorum leaders/members, and stream logs/offsets.
+9. Reconcile event IDs against the business journal/DB—restored snapshots can resurface previously committed events.
+10. Declare `DR_RESTORED` only after reconciliation and business SLOs pass.
 
-**Không** chụp live PVC snapshots rồi tự coi đó là RabbitMQ application-consistent backup. Một lệnh `tar`/`rsync` thành công không chứng minh restored queue logs đúng Raft checkpoint.
+**Never** grab live PVC snapshots and call them RabbitMQ application-consistent backups; a zero exit code from `tar`/`rsync` does not prove consistent Raft checkpoints.
 
-## 10. Runbook GameDay D — Truy cập sai quyền và chứng chỉ hết hạn
+## 10. Runbook GameDay D — Mismatched permissions and expired certificates
 
-### 10.1. Kịch bản kết hợp
+### 10.1. Combined fault scenario
 
-- Producer cũ vẫn dùng password cũ trên connection đã mở;
-- Producer mới dùng secret được rotate nhưng thiếu `write` permission trên exchange;
-- Broker TLS certificate được thay nhưng chưa clear PEM cache;
-- Consumer có TLS truststore cũ, chưa trust CA mới;
-- Pod health check TCP vẫn pass;
-- Queue Ready tăng dù broker Node/Service có vẻ khỏe.
+- Legacy producer keeps publishing with an old password over an already-open TCP connection;
+- Rotated producer authenticates with the new secret yet lacks `write` permission on the target exchange;
+- Broker TLS certificate rotates on disk without clearing the PEM cache;
+- Consumers keep an older truststore missing the new CA;
+- TCP Pod readiness still reports green;
+- Queue Ready grows while cluster health dashboards look calm.
 
-### 10.2. Dấu hiệu cần kiểm tra
+### 10.2. Signals to check
 
 ```text
 TLS:
@@ -332,95 +332,95 @@ Application:
   business success counter stalls
 ```
 
-### 10.3. Quy trình test
+### 10.3. Test sequence
 
-1. Xác minh baseline TLS valid, app có authN/authZ đúng.
-2. Tạo user/secret phiên bản mới, cấp quyền **hữu hạn** theo vhost.
-3. Canary producer/consumer dùng identity mới, kiểm tra cả positive/negative tests.
-4. Thay broker cert/key hoặc CA trong lab, áp dụng reload đúng tất cả nodes.
-5. Buộc clients reconnect an toàn để kiểm tra new TLS handshakes.
-6. Thu hồi old user/cert theo runbook, xác minh old connections không còn và old secret không thể login.
-7. Ghi confirms/returns, redeliveries, outbox pending và business DB idempotency.
-8. Tạo báo cáo lessons learned về blast radius và thứ tự rotate.
+1. Confirm baseline valid TLS and working authN/authZ.
+2. Create a versioned user/secret with **narrow** vhost permissions.
+3. Canary one producer/consumer on the new identity using both positive and negative tests.
+4. Replace broker cert/key or CA in the lab and trigger proper reloads on every node.
+5. Force safe client reconnects to test fresh TLS handshakes.
+6. Revoke old user/certs per runbook and prove old sessions close and old credentials fail login.
+7. Capture confirms/returns, redeliveries, outbox backlog, and DB idempotency metrics.
+8. Summarize blast radius and rotation sequencing lessons learned.
 
-### 10.4. Tiêu chí đạt
+### 10.4. Pass criteria
 
-- Target server certificate được trình bày và xác thực đúng CA/SAN.
-- New client identity xác thực thành công nhưng chỉ được quyền cần thiết.
-- Old identity **không** mở được connection mới hoặc duy trì connection trái phép.
-- Message IDs không bị mất hoặc double-apply trong giai đoạn cutover.
-- Có owner/incident rollback mà không rollback sang credential đã lộ.
+- Clients validate target server certificate CA and SANs cleanly.
+- New client identities authenticate yet stay restricted to scoped resources.
+- Old identities **cannot** open new connections or keep stale sessions alive.
+- Zero lost or double-applied event IDs across cutover.
+- Documented rollback path that never reverts to compromised secrets.
 
-## 11. Phân loại rotation: không có một lệnh chung cho mọi secret
+## 11. Classifying rotations: no single command rotates every secret
 
-### 11.1. Bốn lớp secret chính
+### 11.1. Four secret classes
 
-| Lớp | Ví dụ | Điều kiện để rotation thành công |
+| Class | Examples | Requirements for clean rotation |
 | --- | --- | --- |
-| **Application credential** | Internal user password, external OAuth token | New credentials hợp lệ, client reconnect đúng, old session bị revoke |
-| **Transport identity** | TLS server cert, client mTLS cert/private key | New CA/SAN/EKU pass; trust overlap; PEM cache được nạp lại |
-| **Cluster control-plane** | Erlang cookie, peer identity | Toàn bộ nodes và CLI có shared secret đồng nhất, không mất Khepri quorum |
-| **Integration secret** | Dynamic Shovel/Federation URI, external broker auth | Cả source/destination services và links chuyển đồng bộ, tránh duplicate/loss |
+| **Application credential** | Internal user password, external OAuth token | Valid new credentials, clean client reconnect, old sessions revoked |
+| **Transport identity** | TLS server cert, client mTLS cert/private key | Valid CA/SAN/EKU, trust overlap, PEM cache refreshed |
+| **Cluster control-plane** | Erlang cookie, peer identity | Uniform shared secret across all nodes and CLIs; Khepri quorum preserved |
+| **Integration secret** | Dynamic Shovel/Federation URI, remote broker auth | Both source/dest links and services synced without duplicates or drops |
 
-**Đừng** chạy một script ghi Kubernetes Secret mới và coi tất cả consumers, publishers, RabbitMQ nodes và Shovel links đã nhận secret mới. Có thành phần đọc env vars **chỉ khi process start**, thành phần đọc file mount có trễ cập nhật, và có thành phần cache TLS PEM trong Erlang runtime.
+**Never** update a Kubernetes Secret alone and assume producers, consumers, RabbitMQ nodes, and Shovel bridges picked it up immediately. Some components read env vars **only at process boot**, mounted volumes lag propagation, and Erlang caches TLS PEM files in memory.
 
-### 11.2. Rotation phải có trước, trong và sau
+### 11.2. Before, during, and after rotation
 
-**Trước:**
+**Before:**
 
-1. Inventory owner/identity/vhost/scope, nơi lưu và thời hạn secret;
-2. Xác minh cluster/quorum/queue/stream health, Ready/Unacked và producer confirms;
-3. Lấy backup/definitions có kiểm soát, lưu securely;
-4. Kiểm tra client dependency map: Spring apps, monitoring, CLI, Shovel, Federation, plugins;
-5. Xác định credential/new CA/role version **có được chấp nhận đồng thời** với bản cũ trong giai đoạn overlap hay không;
-6. Xác định rollback credential có thể dùng được, trừ khi cũ đã compromise;
-7. Đảm bảo metrics/event-ID reconciliation và người trực xử lý.
+1. Inventory owner, identity, vhost, scope, storage location, and expiry.
+2. Verify cluster/quorum/queue/stream health, Ready/Unacked, and publisher confirms.
+3. Capture protected definitions/backup snapshots.
+4. Map every dependent client: Spring apps, monitoring, CLI hosts, Shovel, Federation, plugins.
+5. Verify whether old and new credentials/CAs/roles can **coexist during overlap**.
+6. Define safe rollback credentials (unless compromised).
+7. Confirm metrics/event-ID reconciliation and on-call coverage.
 
-**Trong:**
+**During:**
 
-8. Provision secret/cert mới theo policy, không ghi plaintext vào Git/CI logs;
-9. Canary một consumer/producer hoặc một broker listener/node tương ứng;
-10. Chuyển ứng dụng theo batches, theo dõi auth errors, reconnect, confirms UNKNOWN và redelivery;
-11. Chỉ sau khi xác minh new connections, revoke old identity/credential/trust anchor;
-12. Kiểm tra existing connections và stale Kubernetes pods/sidecars/long-lived Java clients.
+8. Provision new secret/cert per policy without logging plaintext in Git or CI.
+9. Canary one consumer/producer or one broker listener/node.
+10. Roll out across apps in batches while watching auth failures, reconnects, confirm UNKNOWNs, and redeliveries.
+11. Revoke old identities/credentials/CAs only after verifying active new connections.
+12. Hunt down lingering sessions, stale pods, sidecars, and long-lived Java pools.
 
-**Sau:**
+**After:**
 
-13. Negative test: old credential không còn đăng nhập được hoặc còn connection.
-14. Positive test: new credential chỉ được phép publish/consume đúng scope.
-15. Verify message IDs/DB commits, DLQ/outbox, alert baseline.
-16. Update secret inventory, next rotation date, backup escrow và incident notes.
-17. Thu hồi temp privileged user/permissions đã cấp cho change window.
+13. Negative test: confirm old credential fails login and holds zero open sessions.
+14. Positive test: confirm new credential operates strictly within authorized scope.
+15. Verify event IDs, DB commits, DLQ/outbox state, and baseline alerts.
+16. Update secret inventory, next rotation date, backup escrow, and incident notes.
+17. Revoke temporary elevated accounts granted for the change window.
 
-### 11.3. Phân biệt “rotate completed” với “stored Secret updated”
+### 11.3. Distinguish "secret stored" from "rotation complete"
 
 ```mermaid
 flowchart LR
     A["Generate new secret"] --> B["Secret manager / Kubernetes update"]
-    B --> C["Runtime nhận secret mới"]
-    C --> D["Client tạo AMQP/TLS connection MỚI"]
+    B --> C["Runtime picks up new secret"]
+    C --> D["Client opens NEW AMQP/TLS connection"]
     D --> E["AuthN + AuthZ pass / broker accepts"]
-    E --> F["Old sessions/credential revoked"]
-    F --> G["Publish confirms + consumer ACK + business SLO pass"]
+    E --> F["Old sessions/credentials revoked"]
+    F --> G["Publish confirms + consumer ACKs + business SLO pass"]
 ```
 
-Nếu chỉ có A/B, chưa thể tuyên bố rotation hoàn thành. Nếu D/E pass mà F fail, secret cũ có thể vẫn được sử dụng trên sessions lâu dài. Nếu F pass mà G fail, rotation đã tác động reliability của pipeline.
+Stopping at A/B does not finish rotation. Passing D/E while failing F leaves old leaked sessions open. Passing F while breaking G means rotation disrupted business delivery.
 
-## 12. Rotation nội bộ: đổi mật khẩu của cùng một RabbitMQ user
+## 12. In-place internal rotation: changing the password of an existing RabbitMQ user
 
-### 12.1. Khi nào chọn thay password tại chỗ?
+### 12.1. When to rotate password in place?
 
-Đội muốn giữ nguyên username `orders.publisher`, không cần đổi ACL hoặc owner. RabbitMQ internal authentication backend lưu user/password hash trong metadata store.
+When keeping the username `orders.publisher` unchanged without altering ACLs or ownership. RabbitMQ's internal auth backend stores users and password hashes in its metadata store.
 
-RabbitMQ tài liệu hướng dẫn:
+RabbitMQ documentation outlines:
 
-- Đổi password bằng `rabbitmqctl change_password` hoặc HTTP `PUT /api/users/{user}`;
-- Chủ động đóng existing connections (ví dụ user-scoped connections) để buộc chúng xác thực lại;
-- Đảm bảo applications discover credentials mới và reconnect/restart phù hợp.
+- Change passwords via `rabbitmqctl change_password` or HTTP `PUT /api/users/{user}`;
+- Close existing connections (e.g., user-scoped connections) to force re-authentication;
+- Ensure applications reload new credentials and reconnect cleanly.
 
-**Quan trọng:** đổi password **không tự đóng** các kết nối AMQP đã được authenticated từ trước. Vì vậy, một connection cũ có thể tiếp tục publish/consume cho đến khi đóng, tùy thời gian sống và quyền đã cache. Cần phối hợp toàn bộ app fleet.
+**Crucial detail:** changing a password **does not disconnect** already-authenticated AMQP connections. Legacy connections keep publishing/consuming until closed or reconnected, depending on lifetime and cached grants—coordinate updates across the entire client fleet.
 
-### 12.2. Mẫu runbook tại chỗ
+### 12.2. In-place runbook template
 
 **Preflight** (read-only):
 
@@ -428,66 +428,66 @@ RabbitMQ tài liệu hướng dẫn:
 rabbitmqctl list_users
 rabbitmqctl list_user_permissions orders.publisher
 
-# Xem các connections theo authenticated user:
+# Inspect open connections per authenticated user:
 rabbitmqctl list_connections name user state vhost
 ```
 
-**Kế hoạch:**
+**Steps:**
 
-1. Tạo mật khẩu mới bằng secret manager, đảm bảo độ dài/entropy theo policy.
-2. Chuẩn bị new credential trong secret store; không log plaintext hoặc truyền qua ticket.
-3. Lập change window để publisher/consumer có thể reconnect có kiểm soát.
-4. Cập nhật internal user password bằng approved admin API/CLI, dùng cơ chế tránh secrets trong shell history/process arguments.
-5. Bật/config new credentials trong apps và thực hiện rolling reconnect/restart theo cách từng app hỗ trợ.
-6. Kiểm tra auth success của **new connections**, confirm/return callbacks và consumer reconnect.
-7. Chủ động đóng những existing connections còn dùng identity/secret cũ sau khi new fleet đã sẵn.
-8. Negative test old password; xác minh không còn client instance giữ old secret.
-9. Ghi auth errors, reconnect duration, publish UNKNOWN, redelivery, DLQ và business counts.
+1. Generate a compliant password via your secret manager.
+2. Store it in the secret backend without printing plaintext into logs or tickets.
+3. Schedule a controlled reconnect window for publishers and consumers.
+4. Update the internal user password via approved admin API/CLI using mechanisms that avoid shell history and `argv` exposure.
+5. Propagate credentials to apps and roll/reconnect safely per app contract.
+6. Verify authentication on **new connections**, confirm/return callbacks, and consumer recovery.
+7. Close lingering sessions running on old credentials once new instances are ready.
+8. Negative test the old password and verify zero instances retain it.
+9. Log auth metrics, reconnect duration, confirm UNKNOWNs, redeliveries, DLQs, and DB counts.
 
-**Cú pháp tham khảo, KHÔNG ghi secret thật trong script/log:**
+**Reference syntax — NEVER embed real secrets in scripts or logs:**
 
 ```text
 rabbitmqctl change_password <username> <new_password>
-HTTP PUT /api/users/{username}  # tài liệu HTTP API
+HTTP PUT /api/users/{username}  # HTTP API documentation
 
-# Chú ý: CLI password argument có nguy cơ lộ qua shell history,
-# logs hoặc process list. Dùng secret manager/API được kiểm soát.
+# Caution: CLI password arguments can leak into shell history,
+# logs, or process lists. Prefer secure secret managers/APIs.
 ```
 
-Nếu change password và clients chưa kịp dùng secret mới, new connections sẽ fail. Nếu đồng thời đóng existing connections trước khi apps sẵn, có thể tạo outage. Vì vậy phương án tại chỗ phải có kế hoạch **chuyển client đồng bộ** hoặc chọn chiến lược blue-green dưới đây.
+Changing the password before clients receive it breaks new logins; closing sessions before clients receive it causes outages. Either synchronize the swap tightly or use blue-green service accounts below.
 
-### 12.3. Đóng kết nối theo user, không đóng cả cluster
+### 12.3. Close connections per user, never cluster-wide
 
-Theo RabbitMQ Management HTTP API, có thể đóng mọi kết nối AMQP đang authenticated bằng **một username**, ví dụ:
+The RabbitMQ Management HTTP API supports closing all AMQP connections authenticated as a **single user**:
 
 ```bash
-# Chỉ trong change window và sau khi xác minh đúng user.
-# rabbitmqadmin v2 cần config HTTPS/admin credentials an toàn:
+# Run only in an approved change window after verifying the exact username.
+# rabbitmqadmin v2 requires configured HTTPS and secure admin credentials:
 rabbitmqadmin close user_connections --username "orders.publisher.old"
 
-# Tương đương group khác của rabbitmqadmin v2:
+# Equivalent rabbitmqadmin v2 command group:
 rabbitmqadmin connections close_of_user --username "orders.publisher.old"
 ```
 
-Ở trường hợp **đổi mật khẩu cùng username**, closing all connections của username đó sẽ tác động cả new sessions đang chạy; cần tránh bằng cách thay đổi có thứ tự hoặc sử dụng new username để dễ phân biệt. Đừng chạy `rabbitmqctl close_all_connections --global` để rotate một account.
+When rotating **the same username in place**, closing all connections for that user hits active sessions using the new password too—preventing disruption requires careful sequencing or adopting separate usernames. Never run `rabbitmqctl close_all_connections --global` just to rotate one account.
 
-Nếu Management API không có mặt, có thể điều phối app restart/reconnect và dùng `rabbitmqctl close_connection` cho từng connection PID sau khi đã kiểm tra mapping user. Một số tài liệu có nhắc `rabbitmqctl close_all_user_connections` nhưng danh sách CLI commands hỗ trợ có thể khác theo release; **ưu tiên kiểm tra CLI version thực tế** và dùng user-scoped Management API khi được hỗ trợ.
+Without the Management API, coordinate rolling app restarts and close specific connection PIDs via `rabbitmqctl close_connection` after confirming ownership. Verify exact CLI command availability against your running RabbitMQ release (e.g., `close_all_user_connections` availability varies by version) and prefer user-scoped Management endpoints where supported.
 
-### 12.4. Tại sao kiểm tra “password cũ login fail” vẫn chưa đủ?
+### 12.4. Why "old password login failed" is not enough
 
-- Một Java connection đã mở có thể không login lại khi password thay đổi;
-- AuthZ checks có thể được cache per connection/channel;
-- Một pod cũ dùng stale env var chỉ lỗi khi reconnect, chưa bị lộ ra ngay;
-- RabbitMQ Management UI session/HTTP client có thể có token/cookie riêng theo backend;
-- Shovel/Federation connections cũng có thể tồn tại với old credentials.
+- Existing Java connections do not re-authenticate when passwords change.
+- Authorization checks may be cached per connection/channel.
+- Stale Pods holding old env vars fail only on their next reconnect, hiding risk temporarily.
+- Management UI/HTTP clients may retain separate session cookies/tokens.
+- Shovel/Federation bridges can also hold long-lived sessions with old credentials.
 
-**Bằng chứng đúng:** old new-login fails **và** old connections đã bị đóng hoặc được phê duyệt kết thúc; app connections mới đang dùng version được cho phép và business traffic vẫn đúng.
+**True verification:** new logins with old credentials fail **AND** all old sessions are closed or explicitly terminated, while live connections run approved credentials and preserve business traffic.
 
-## 13. Blue-green service accounts: giảm downtime và dễ thu hồi
+## 13. Blue-green service accounts: cut downtime and simplify revocation
 
-### 13.1. Ý tưởng
+### 13.1. Concept
 
-Thay vì sửa password của `orders.publisher.v1` đang dùng trên hàng trăm pods, tạo `orders.publisher.v2` có permission giống hoặc **hẹp hơn**.
+Instead of editing the password of `orders.publisher.v1` used across hundreds of Pods, create `orders.publisher.v2` with equivalent or **narrower** permissions.
 
 ```mermaid
 sequenceDiagram
@@ -496,23 +496,23 @@ sequenceDiagram
     participant APP as Publisher fleet
     SEC->>MQ: Create orders.publisher.v2 + least-privilege ACL
     SEC-->>APP: Provision credential v2 (canary)
-    APP->>MQ: New connection v2, publish E-1
+    APP->>MQ: Open v2 connection, publish E-1
     MQ-->>APP: Publisher confirm / return info
-    Note over APP: Rollout thêm pods sang v2
-    SEC->>MQ: Close v1 sessions sau verify cutover
+    Note over APP: Roll out remaining Pods to v2
+    SEC->>MQ: Close v1 sessions after cutover checks
     SEC->>MQ: Delete v1 user / revoke v1 rights
     Note over APP,MQ: Negative test old identity fails; business stable
 ```
 
-Ưu điểm: dễ phân biệt old vs new connections theo username, có thời gian test ACL, giảm blast radius. Nhược điểm: có thời gian **hai identities cùng tồn tại**, cần giới hạn overlap và kiểm toán chính xác.
+Pros: cleanly distinguishes old vs. new connections by username, lets you test ACLs beforehand, and shrinks blast radius. Cons: **two identities temporarily coexist**, requiring strict overlap deadlines and auditing.
 
-### 13.2. Ví dụ cấp quyền publisher hẹp
+### 13.2. Narrow publisher permissions example
 
-Giả sử platform đã provision exchange `shop.orders.events` và queue/bindings. Publisher chỉ cần publish tới exchange ấy.
+Suppose platform IaC pre-provisioned `shop.orders.events` and its queues/bindings, so the publisher only needs to write to that exchange.
 
 ```bash
-# CHỈ LAB/được phê duyệt. Password được cấp qua kênh an toàn,
-# không ghi vào ví dụ hay shell history.
+# LAB / APPROVED CHANGE ONLY. Deliver password securely;
+# never record plaintext passwords in docs or shell history.
 # rabbitmqctl add_user orders.publisher.v2 <secure-password>
 
 rabbitmqctl set_permissions -p /shop orders.publisher.v2 \
@@ -521,133 +521,133 @@ rabbitmqctl set_permissions -p /shop orders.publisher.v2 \
 rabbitmqctl list_user_permissions orders.publisher.v2
 ```
 
-Ba regex theo thứ tự `configure write read`:
+Three regexes in order (`configure`, `write`, `read`):
 
-- `configure=^$`: không tự declare/delete queues/exchanges;
-- `write=^shop\.orders\.events$`: được publish tới đúng exchange;
-- `read=^$`: không subscribe queues.
+- `configure=^$`: cannot declare or delete queues/exchanges;
+- `write=^shop\.orders\.events$`: allowed to publish solely to that exchange;
+- `read=^$`: cannot consume from queues.
 
-Phần này có điều kiện: nếu publisher còn **dynamic topology declaration** hoặc sử dụng default exchange `amq.default`, permission requirements có thể khác. Nên provision topology trước bằng admin/IaC để runtime publisher không cần `configure=.*`.
+Conditional note: if the publisher uses **dynamic topology declarations** or the default exchange `amq.default`, permissions differ. Best practice provisions topology via admin/IaC so runtime publishers do not need `configure=.*`.
 
-### 13.3. Ví dụ cấp quyền consumer hẹp
+### 13.3. Narrow consumer permissions example
 
 ```bash
-# Consumer dùng pre-provisioned queue shop.orders.work.
+# Consumer reads pre-provisioned queue shop.orders.work.
 rabbitmqctl set_permissions -p /shop orders.consumer.v2 \
   '^$' '^$' '^shop\.orders\.work$'
 
 rabbitmqctl list_user_permissions orders.consumer.v2
 ```
 
-Consumer chỉ `read` queue đã tồn tại; nếu app tự declare queue/binding, `configure` hoặc `write` bổ sung có thể cần cho chính operation đó. Ưu tiên **tách quyền provisioning** sang Job/IaC account, tránh cấp `.*` cho runtime worker.
+The consumer only `read`s the existing queue; if it auto-declares queues/bindings, specific `configure` or `write` grants would be required for those operations. Prefer **separating provisioning permissions** into deployment jobs/IaC rather than handing `.*` to runtime workers.
 
-### 13.4. Thứ tự blue-green thực tế
+### 13.4. Practical blue-green sequence
 
-1. Inventory quyền cũ và security owner; không copy `.*` thiếu suy nghĩ.
-2. Tạo new user, password/secret và permissions theo vhost.
-3. Chạy canary publisher/consumer có both positive và negative access tests.
-4. Rolling update apps, đảm bảo confirmations/ACK/retry/DLQ bình thường.
-5. Kiểm tra user-specific connections v1 giảm dần.
-6. Sau expiration/cutover deadline, đóng toàn bộ user v1 connections.
-7. Xóa user v1; RabbitMQ docs nêu **deleting user** cũng đóng connections thuộc user.
-8. Kiểm tra v1 không thể login, v2 không thể truy cập trái phép vhosts/queues khác.
-9. Thu hồi old secrets từ vault/Kubernetes/CI, revoke temp tokens.
-10. Ghi audit, next rotation và regression test.
+1. Inventory existing permissions and security owners; never copy `.*` blindly.
+2. Create the new user, secret, and vhost-scoped permissions.
+3. Canary one publisher/consumer with positive and negative access tests.
+4. Roll apps forward while watching confirms, ACKs, retries, and DLQs.
+5. Watch v1 connection counts drop toward zero.
+6. Past the overlap deadline, force-close remaining v1 user connections.
+7. Delete user v1; RabbitMQ docs note **deleting a user** closes its open connections.
+8. Verify v1 cannot log in and v2 cannot access out-of-scope vhosts/queues.
+9. Purge old secrets from vaults, Kubernetes Secrets, and CI artifacts; revoke temp tokens.
+10. Document audit evidence, next rotation date, and regression checks.
 
-**Nếu đang xử lý suspected compromise**, không giữ overlap dài để tiện triển khai. Ưu tiên cô lập/revoke user lộ và chấp nhận controlled interruption khi cần.
+**During suspected compromises**, skip convenient long overlaps—revoke/isolate the exposed identity immediately even if brief client interruptions occur.
 
-### 13.5. Chiến lược rollback
+### 13.5. Rollback plan
 
-- **Routine rotation:** Nếu v2 canary lỗi vì permissions quá hẹp, tạm dừng rollout và sửa ACL v2 theo approved requirements; v1 có thể được giữ trong overlap ngắn khi chưa bị compromise.
-- **Emergency leak:** Tuyệt đối **không rollback sang v1 đã lộ**. Cần cấp v3 mới, harden IAM, điều tra sessions.
-- **Message safety:** Publisher confirm UNKNOWN cần outbox retry; consumer ACK loss có thể redeliver. Không hứa exactly-once chỉ từ username swap.
+- **Routine rotation:** if v2 canary hits overly strict ACLs, pause rollout and fix v2 ACLs per approved requirements; v1 may stay active briefly if uncompromised.
+- **Emergency leak:** **never roll back to a compromised v1 credential**. Issue v3, harden IAM, and audit sessions.
+- **Message safety:** handle confirm UNKNOWN via outbox retries and lost ACKs via consumer dedup—swapping usernames never guarantees exactly-once delivery.
 
-## 14. Emergency rotation khi nghi lộ credential
+## 14. Emergency rotation upon suspected credential exposure
 
-### 14.1. Khác routine rotation ở đâu?
+### 14.1. How emergency rotation differs from routine rotation
 
-Routine rotation tối ưu tính liên tục. Emergency rotation tối ưu **ngăn sử dụng trái phép** và bảo toàn bằng chứng incident. Trình tự tùy threat model, nhưng phải có owner Security và khả năng đóng/revoke ngay.
+Routine rotation optimizes continuity. Emergency rotation optimizes **cutting off unauthorized access** and preserving forensic evidence under Security leadership.
 
-**Mẫu phản ứng:**
+**Response pattern:**
 
-1. Xác định phạm vi lộ: internal RabbitMQ user, Management API admin, Shovel URI, cert private key hay Erlang cookie?
-2. Thu thập audit logs, connection metadata (peer host, user, client properties, TLS details) nhưng tránh in secret value.
-3. Với **user internal bị lộ**, tạo identity thay thế qua quy trình khẩn cấp hoặc revoke/deleting compromised user ngay, lưu rõ ảnh hưởng đến apps.
-4. RabbitMQ docs: **delete_user** đóng các existing connections của user đó; `clear_permissions` không bảo đảm lập tức cắt sessions vì authZ cache.
-5. Nếu identity có quyền admin, kiểm tra definitions drift, users mới, policies, exchanges, bindings, dynamic Shovel/Federation parameters và queue deletions.
-6. Rotate mọi linked secret đã nằm trong definitions export/log/CI artifact bị lộ.
-7. Khôi phục services theo outbox/consumer idempotency, điều tra unauthorized publish/consume/exfiltration.
-8. Negative test compromised identity và thu hồi API tokens, credentials, certificates trong trust chain nếu bị lộ.
-9. Ghi incident timeline, actions, owner, evidence và root cause.
-10. Không public full definitions file/connection URLs/logs có credentials để nhờ debug.
+1. Scope the leak: internal RabbitMQ user, Management admin, Shovel URI, cert private key, or Erlang cookie?
+2. Capture audit logs and connection metadata (peer host, user, client properties, TLS stats) without logging secret values.
+3. For a **compromised internal user**, create a replacement identity urgently or revoke/delete the compromised user immediately while tracking app impact.
+4. Per RabbitMQ docs, **`delete_user`** closes the user's open connections, whereas `clear_permissions` may not kill active cached sessions instantly.
+5. If an admin account leaked, inspect definitions drift, rogue users, policies, exchanges, bindings, dynamic Shovel/Federation parameters, and deleted queues.
+6. Rotate any downstream secrets embedded in exposed definitions exports, logs, or CI artifacts.
+7. Recover apps via outbox/consumer idempotency and audit unauthorized publishes, reads, or exfiltration.
+8. Negative test the compromised identity and revoke related API tokens, credentials, or certificates up the trust chain if impacted.
+9. Record incident timeline, actions, owners, evidence, and root cause.
+10. Never share full definitions exports, raw connection URIs, or credentialed logs publicly for debugging.
 
-### 14.2. Các trường hợp cần phân biệt
+### 14.2. Targeted additional actions by leaked secret
 
-| Secret bị lộ | Biện pháp bổ sung |
+| Leaked secret | Additional containment |
 | --- | --- |
-| Producer password | Revoke user/close sessions, scan logs unauthorized publishes |
-| Consumer password | Revoke sessions, audit unauthorized reads/data exposure |
-| Management admin | Review toàn cluster definitions/users/tags/permissions, revoke privilege |
-| TLS **server private key** | Issue new keypair, rotate cert, xét revoke previous cert |
-| TLS **client key** | Revoke/deny client cert; theo dõi mTLS auth username mapping |
-| CA **private key** | Chuyển trust root, revoke certificates issued bởi CA bị lộ |
-| Erlang cookie | Coi là cluster control-plane compromise; dùng coordinated cluster security incident plan |
-| Shovel/Federation URI | Rotate ở cả source/destination identities, scrub exported parameters |
+| Producer password | Delete/revoke user, close sessions, scan for unauthorized publishes |
+| Consumer password | Close sessions, investigate unauthorized queue reads/data exfiltration |
+| Management admin | Audit entire cluster definitions/users/tags/permissions, revoke excess grants |
+| TLS **server private key** | Generate new keypair, rotate certs, consider revoking compromised cert |
+| TLS **client key** | Revoke/deny client cert; check mTLS username mapping |
+| CA **private key** | Roll trust root and revoke all certificates issued under compromised CA |
+| Erlang cookie | Treat as control-plane compromise; execute coordinated cluster security recovery |
+| Shovel/Federation URI | Rotate credentials at both source and destination; scrub exported parameters |
 
-Không xóa toàn bộ RabbitMQ metadata/queues để “reset quyền” khi đang xử lý leaked admin account. Điều này có thể phá hủy messages mà không khắc phục nguyên nhân token/phishing/secret distribution.
+Never wipe cluster metadata or delete queues just to "clear permissions" after an admin leak—you risk destroying business payloads without fixing secret leakage.
 
-## 15. TLS server certificate/key rotation không nhất thiết restart
+## 15. Rotating TLS server certificates/keys without full restarts
 
 ### 15.1. RabbitMQ TLS PEM cache
 
-RabbitMQ documentation hướng dẫn:
+Per RabbitMQ documentation:
 
-1. **Thay certificate, private key và CA bundle files trên disk** bằng nội dung mới hợp lệ;
-2. **Xóa TLS certificate/private key PEM cache trên từng node**.
+1. **Replace certificate, private key, and CA bundle files on disk** with valid new contents;
+2. **Clear the TLS PEM cache on every node**.
 
-Nếu không clear, TLS runtime có thể dùng key/cert cũ cho tới khi internal cache hết hạn. Lệnh official:
+Otherwise, the TLS runtime keeps serving cached key/cert bytes until cache expiration. Official command:
 
 ```bash
-# CHANGE: đúng node đã cập nhật cert/key và có quyền CLI quản trị.
+# CHANGE: run against each node after updated cert/key files land on disk.
 rabbitmqctl eval -n rabbit@node-a 'ssl:clear_pem_cache().'
 rabbitmqctl eval -n rabbit@node-b 'ssl:clear_pem_cache().'
 rabbitmqctl eval -n rabbit@node-c 'ssl:clear_pem_cache().'
 ```
 
-Lệnh ở trên là cơ chế **nạp lại PEM cache**, không phải thay nội dung file cho bạn. Cần đảm bảo files được cập nhật tại đường dẫn broker đang dùng và PEM/cert-key pair hợp lệ. **Không chạy lệnh thay vì kiểm tra CA, SAN, file permissions và secret mounts.**
+This **refreshes the PEM cache**; it does not distribute files for you. Ensure updated PEM files exist at the exact paths configured on disk with proper key/cert pairing. **Never substitute this command for validating CAs, SANs, file permissions, and secret mounts.**
 
-### 15.2. Kiểm tra certificate trước và sau
+### 15.2. Inspecting certificates before and after
 
 ```bash
-# Kiểm tra file X.509 public certificate không cần in private key:
+# Inspect public X.509 metadata without printing private keys:
 openssl x509 -in /secure/certs/server.crt -noout \
   -subject -issuer -dates -ext subjectAltName
 
-# Kiểm tra broker đang phục vụ certificate nào ở SNI/host:
+# Check which certificate the broker serves for SNI/host:
 openssl s_client -connect rabbit-a.internal:5671 \
   -servername rabbit-a.internal \
   -showcerts
 ```
 
-`s_client` chỉ giúp xem handshake/cert; để xác minh **đầy đủ trust**, cần client configured trusted CA, peer hostname/SAN validation, EKU và AMQP authentication. Không tắt `verify_peer` hoặc bỏ hostname verification để “qua canary”.
+`s_client` inspects handshakes; full verification requires clients validating trusted CA chains, peer hostname/SAN checks, EKU, and AMQP login. Never disable `verify_peer` or hostname verification just to make canaries pass.
 
-**Đường đi chuẩn:** CA chain được trust → SAN chứa hostname client kết nối → server private key khớp certificate → time validity/EKU → AMQP login và vhost ACL đúng.
+**Valid path:** CA chain trusted → SAN includes client target hostname → private key matches cert → validity window/EKU intact → AMQP login and vhost ACL succeed.
 
-### 15.3. Existing connections có thay certificate ngay không?
+### 15.3. Do existing connections swap certificates immediately?
 
-Không. TLS server cert mới thường được dùng cho **handshakes mới** sau khi PEM cache được refresh; các existing TLS sessions đã established không thương lượng lại certificate tức thì.
+No. New TLS server certs take effect for **fresh TLS handshakes** after clearing the PEM cache; established TLS connections do not silently renegotiate certificates.
 
-Do vậy cần:
+Therefore:
 
-- Canary **new connection** trên từng broker node;
-- Rolling client reconnect khi policy yêu cầu toàn bộ sessions dùng identity mới;
-- Theo dõi certificate fingerprint/issuer/expiry từ live handshakes;
-- Không restart brokers toàn cụm chỉ để thử certificate nếu docs hỗ trợ reload;
-- Nếu **old certificate private key compromised**, cần plan revoke/cut sessions, không chỉ update file.
+- Canary a **new connection** against every broker node;
+- Roll/reconnect clients cleanly when policy mandates all open sessions switch to the new identity;
+- Track served certificate fingerprints/issuers/expiry via live handshakes;
+- Avoid cluster-wide broker restarts when live PEM reload applies cleanly;
+- If the **old private key leaked**, explicitly sever/revoke active sessions rather than only updating files.
 
-### 15.4. RabbitMQ Cluster Operator TLS Secret
+### 15.4. RabbitMQ Cluster Operator TLS Secrets
 
-Với Operator, broker TLS config có thể dùng:
+Under the Operator, broker TLS configuration looks like:
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -661,21 +661,21 @@ spec:
     disableNonTLSListeners: true
 ```
 
-Đây chỉ là phần CR minh họa, cần thêm resources/storage/security settings đúng môi trường.
+This is a CR fragment; add production resource, storage, and security fields accordingly.
 
-RabbitMQ Cluster Operator docs: cập nhật TLS Secret chứa `tls.crt`/`tls.key`, mounted files sẽ được pod nhận sau một khoảng trễ; có thể gọi `ssl:clear_pem_cache()` trên **mọi node** để thúc đẩy refresh. Kết quả phụ thuộc cách mount secret, Operator version và node caching; phải kiểm tra end-to-end handshakes.
+Per Operator docs, after updating `tls.crt`/`tls.key` inside the Secret, mounted files propagate to Pods after a brief sync delay, and running `ssl:clear_pem_cache()` on **each node** refreshes in-memory certs. Test end-to-end handshakes per Operator release and secret-mount setup.
 
-**Kubernetes Secret được dùng qua environment variables không tự cập nhật trong process đang chạy.** Nếu app dùng env var cho trust/password thì cần rolling restart/reinitialization thích hợp.
+**Kubernetes Secrets injected as environment variables never auto-update inside running processes.** Applications reading secrets or truststores from env vars require rolling restarts or explicit reloaders.
 
-## 16. CA rollover và mTLS client certificate: hai chiều phải phối hợp
+## 16. CA rollovers and mTLS client certificates: coordinate both sides
 
-### 16.1. Vì sao đổi CA đột ngột gây outage?
+### 16.1. Why abrupt CA switches cause outages
 
-Broker đổi certificate server được ký bởi CA-new, nhưng Java client chỉ trust CA-old ⇒ TLS hostname/cert chain verification fail, dù TCP readiness pass.
+If brokers deploy a cert signed by CA-new while Java clients only trust CA-old, TLS chain verification fails even while TCP readiness passes.
 
-Ngược lại, nếu broker mTLS yêu cầu client cert do CA-old ký mà bạn thay broker trust bundle sang **chỉ** CA-new trước khi clients rotate ⇒ các client mTLS cũ bị từ chối.
+Conversely, if mTLS brokers switch their trust bundle exclusively to CA-new before clients renew certs signed by CA-old, legacy mTLS clients get rejected immediately.
 
-### 16.2. Chiến lược CA overlap thường dùng
+### 16.2. Standard CA overlap sequence
 
 ```mermaid
 flowchart LR
@@ -685,20 +685,20 @@ flowchart LR
    D --> E["Phase 4: Revoke CA-old / remove old trust"]
 ```
 
-1. Kiểm tra CA-private-key security, expiration và chain path.
-2. Mở rộng trust bundles ở cả broker (nếu verify client certs) và clients (nếu verify server certs) để **tin cả hai CA** trong overlap.
-3. Chỉ sau khi trust updates đã đến các nodes/pods cần thiết mới thay server/client certificates.
-4. Clear PEM cache từng RabbitMQ node hoặc refresh mount theo supported mechanism.
-5. Test server SAN, EKU, chain; test client cert identity extraction theo `EXTERNAL` nếu dùng.
-6. Reconnect các clients có truststore/certificate snapshot cũ; xác minh per-node handshakes.
-7. Sau khi không còn old certs được sử dụng, **loại bỏ CA-old** khỏi trust bundles theo change window.
-8. Nếu CA-old đã compromise, không kéo dài overlap tiện lợi; follow incident PKI revocation plan.
+1. Verify CA private key security, expiry, and chain.
+2. Expand trust bundles on both brokers (if validating client certs) and clients (if validating server certs) to **trust both CAs** during overlap.
+3. Rotate server/client leaf certificates only after dual-CA trust propagates everywhere.
+4. Clear PEM caches per RabbitMQ node or refresh mounts cleanly.
+5. Verify SANs, EKUs, chains, and `EXTERNAL` identity extraction where used.
+6. Reconnect clients holding stale in-memory truststores/certs and test per-node handshakes.
+7. Once zero clients use old certs, **remove CA-old** from trust bundles in a scheduled window.
+8. If CA-old was compromised, skip convenient overlap delays and follow incident PKI revocation immediately.
 
-**Rủi ro:** `ssl:clear_pem_cache()` reload server certificate/key/CA files phù hợp, nhưng không cập nhật **Java truststore đã nạp trong một JVM connection factory** hay secret từ env var. Client phải tự reload/restart tùy thư viện.
+**Gotcha:** `ssl:clear_pem_cache()` updates broker-side PEM caches, not **in-memory Java truststores** inside JVM connection factories or env vars. Clients must reload or restart per framework capabilities.
 
-### 16.3. RabbitMQ mTLS `EXTERNAL` là authN, không phải tự động authZ
+### 16.3. RabbitMQ mTLS `EXTERNAL` provides authN, NOT automatic authZ
 
-Ví dụ broker TLS + mTLS:
+Example TLS + mTLS config:
 
 ```ini
 listeners.ssl.default = 5671
@@ -708,58 +708,58 @@ ssl_options.keyfile = /etc/rabbitmq/certs/server-key.pem
 ssl_options.verify = verify_peer
 ssl_options.fail_if_no_peer_cert = true
 
-# Khi plugin rabbitmq_auth_mechanism_ssl đã enable:
+# Requires plugin rabbitmq_auth_mechanism_ssl enabled:
 auth_mechanisms.1 = EXTERNAL
 
-# Subject DN mapping mặc định; review yêu cầu client identity.
+# Default Subject DN login extraction; check client identity rules.
 ssl_cert_login_from = distinguished_name
 ```
 
-Cần enable đúng plugin **`rabbitmq_auth_mechanism_ssl`** cho `EXTERNAL`. Client cert được verify và identity mapping phải khớp RabbitMQ user/authorization backend tương ứng. **Thấy client cert hợp lệ không có nghĩa được publish tới mọi exchange**; vhost permissions/topic permissions vẫn phải đúng.
+Enable **`rabbitmq_auth_mechanism_ssl`** for `EXTERNAL`. Validated client certificates extract a username that must still match your RabbitMQ user/authorization store. **Presenting a trusted client certificate never grants blanket publish rights**; vhost and topic permissions still enforce access control.
 
-### 16.4. Negative tests cho mTLS
+### 16.4. mTLS negative tests
 
-- No client cert khi `fail_if_no_peer_cert=true` ⇒ handshake reject.
-- Cert issuer không được trust ⇒ reject.
-- Cert expired/not-yet-valid ⇒ reject.
-- Cert có SAN/EKU không phù hợp ⇒ fail theo verification policy.
-- Client `EXTERNAL` username mapping sai ⇒ AMQP auth fails.
-- Auth succeeds nhưng queue read permission bị chặn ⇒ consume fails.
-- Cert v1 revoked nhưng TLS sessions v1 còn tồn tại ⇒ đánh giá session close/cache behavior.
+- Missing client cert with `fail_if_no_peer_cert=true` ⇒ handshake rejected.
+- Untrusted issuer ⇒ rejected.
+- Expired/not-yet-valid cert ⇒ rejected.
+- Mismatched SAN/EKU ⇒ rejected per verification policy.
+- Broken `EXTERNAL` username mapping ⇒ AMQP auth failure.
+- Valid authN yet missing queue `read` grant ⇒ consume fails.
+- Revoked v1 cert with cached TLS sessions ⇒ verify session cache/invalidation behavior.
 
-RabbitMQ trust store plugin có whitelist refresh riêng; TLS session caching có thể cho phép session resume mà bỏ qua kiểm tra whitelist mới. Với yêu cầu revoke immediate, phải xem `ssl_options.reuse_sessions=false` hoặc các biện pháp được docs khuyến nghị.
+The trust store plugin manages its own whitelist refresh intervals, and TLS session resumption can bypass whitelist checks for resumed sessions. Where immediate revocation matters, review `ssl_options.reuse_sessions=false` and official TLS guidance.
 
-## 17. Erlang cookie: không luân phiên như user password
+## 17. Erlang cookie: never rotate it like an application password
 
-### 17.1. Cookie dùng để làm gì?
+### 17.1. What is the Erlang cookie for?
 
-Erlang cookie là shared secret cho **Erlang distribution**, giúp RabbitMQ nodes và CLI tools xác thực để kết nối inter-node. Nó **không** phải AMQP password của `orders-api`.
+The Erlang cookie authenticates **Erlang distribution** across RabbitMQ cluster peers and CLI tools—it is **not** an AMQP client password for `orders-api`.
 
-RabbitMQ yêu cầu cluster nodes dùng **cùng cookie**. Cookie thường nằm trong file `.erlang.cookie` có owner-only permissions (ví dụ `0600` trên Unix), hoặc được cung cấp qua phương án Operator/secrets tương ứng.
+Every cluster node must hold the **exact same cookie**, typically in `.erlang.cookie` with owner-only permissions (e.g., `0600` on Unix) or managed by Operator Secrets.
 
-Nếu node A dùng cookie-new còn B/C dùng cookie-old, chúng có thể không xác thực được Erlang distribution; CLI checks cũng có thể fail khi cookie không khớp. Khi Khepri và queue groups yêu cầu majority, một thay đổi sai có thể khiến cả cluster kẹt.
+If node A runs cookie-new while B and C hold cookie-old, inter-node distribution and CLI calls fail authentication. With Khepri and quorum groups requiring majority, mismatch errors can stall the cluster.
 
-### 17.2. Runbook có kiểm soát cho cookie
+### 17.2. Controlled cookie rotation runbook
 
-**Không áp dụng “đổi cookie từng Pod như đổi TLS cert”.** Kịch bản này có blast radius cao:
+**Never apply "swap cookies Pod-by-Pod like TLS certs."** Blast radius is cluster-wide:
 
-1. Định nghĩa lý do (routine vs suspected compromise) và kế hoạch security incident.
-2. Kiểm kê toàn bộ cluster nodes, CLI hosts, backup scripts, Kubernetes Secrets và peer discovery config.
-3. Xác nhận queue/stream majority, full cluster backup/inventory, khả năng replay và downtime window được phê duyệt.
-4. Chuẩn bị shared cookie mới trong secret manager, bảo đảm cùng value được cấp cho **tất cả nodes và CLI runtime**.
-5. Dùng **release-specific documented maintenance/restart sequence** (có thể cần coordinated stop) để tránh mixed cookies và mất cluster majority.
-6. Test trong cluster cô lập trước; không tự sửa file cookie trên một node đang chạy rồi tin rằng cluster an toàn.
-7. Sau restart, kiểm tra cluster membership, Khepri majority, quorum/stream leaders, publisher confirms và consumer ACK.
-8. Thu hồi old cookie material khỏi secret stores, backup access paths, diagnostics artifacts theo policy.
-9. Nếu cookie đã compromise, điều tra nguy cơ node/CLI access và privilege escalation, không chỉ tạo chuỗi mới.
+1. Document justification (routine policy vs. suspected compromise) and security plan.
+2. Inventory every node, CLI host, backup script, Kubernetes Secret, and peer discovery config.
+3. Verify queue/stream majorities, full cluster backup/inventory, replay safety, and approved downtime window.
+4. Stage the identical new cookie in your secret manager for **all nodes and CLI runtimes simultaneously**.
+5. Follow the **exact release-documented maintenance/restart sequence** (often requiring coordinated cluster stop) to avoid split cookies and majority loss.
+6. Test in an isolated lab first; never edit `.erlang.cookie` on a running node casually.
+7. Post-restart, check cluster membership, Khepri majority, quorum/stream leaders, publisher confirms, and consumer ACKs.
+8. Purge old cookie material from secret stores, backups, and diagnostic artifacts per policy.
+9. On suspected cookie compromise, investigate host/CLI access and privilege escalation—don't merely generate a new string.
 
-**Không đưa một “one-liner thay Erlang cookie không downtime”** khi không có bảo đảm tương thích cho RabbitMQ/Erlang/Operator release cụ thể. Trong bài này yêu cầu dừng tại change approval và runbook đúng nền tảng.
+**Never rely on an "instant zero-downtime Erlang cookie one-liner"** without release-verified compatibility for your exact RabbitMQ/Erlang/Operator stack. Stop for change approval and platform-specific runbooks.
 
-## 18. Kubernetes Secrets và Spring Boot: cập nhật secret chưa đủ
+## 18. Kubernetes Secrets and Spring Boot: updating the Secret isn't enough
 
-### 18.1. Secret injection thường gặp
+### 18.1. Common credential injection
 
-Một Spring Boot AMQP 0-9-1 app có thể nhận credentials qua environment variables:
+A Spring Boot AMQP 0-9-1 app receiving credentials via environment variables:
 
 ```yaml
 apiVersion: apps/v1
@@ -792,16 +792,16 @@ spec:
                   key: password
 ```
 
-YAML là fragment chỉ minh họa AMQP env binding; production phải thêm readiness, resources, volumes, Pod Security, TLS truststore, Secret RBAC và image digest.
+This YAML fragment illustrates AMQP env bindings; production manifests also require readiness probes, resource limits, volumes, Pod Security settings, TLS truststores, Secret RBAC, and pinned image digests.
 
-**Quan trọng:**
+**Key points:**
 
-- Kubernetes Secret ở **env vars** được snapshot khi container start. Thay Secret **không sửa các env vars** trong container đang chạy.
-- Projected secret volume có cơ chế cập nhật file eventually, nhưng app/Java SSLContext/RabbitMQ connection factory có thể **không tự reload**.
-- Spring `CachingConnectionFactory` giữ AMQP connections; đổi Kubernetes Secret không tự buộc AMQP reauthenticate.
-- Thực hiện rolling restart/reconfiguration theo app contract, không làm toàn fleet disconnect cùng lúc.
+- Kubernetes Secrets mapped into **env vars** are frozen at container startup; updating the Secret **does not refresh env vars** in running containers.
+- Projected Secret volumes eventually refresh mounted files, yet Java `SSLContext` and RabbitMQ connection factories generally **do not reload them automatically**.
+- Spring `CachingConnectionFactory` pools long-lived AMQP connections and never re-authenticates solely because a Secret updated.
+- Execute rolling restarts or framework-supported reloads smoothly so the entire fleet does not disconnect at once.
 
-### 18.2. Spring Boot kết nối RabbitMQ an toàn
+### 18.2. Secure Spring Boot RabbitMQ configuration
 
 ```yaml
 spring:
@@ -821,128 +821,128 @@ spring:
         concurrency: 2
 ```
 
-Credentials từ `SPRING_RABBITMQ_USERNAME`/`SPRING_RABBITMQ_PASSWORD` ở runtime. Đây là cấu hình Spring Rabbit AMQP 0-9-1; với **Spring Boot 4.x** phải dùng starter AMQP 0-9-1 phù hợp (`spring-boot-starter-rabbitmq`), tránh nhầm generic AMQP 1.0.
+Credentials enter via runtime `SPRING_RABBITMQ_USERNAME` / `SPRING_RABBITMQ_PASSWORD`. This configures Spring AMQP 0-9-1; under **Spring Boot 4.x**, choose the AMQP 0-9-1 starter (`spring-boot-starter-rabbitmq`) rather than mistaking it for generic AMQP 1.0.
 
-**Sau rotation, test:**
+**Verify post-rotation:**
 
-1. New pod tạo TLS/AMQP connection thành công với secret mới.
-2. Publisher confirms OK, mandatory return xử lý unroutable.
-3. Consumer nhận và ACK sau DB commit; idempotency skip khi redeliver.
-4. Old pod đã drain/shutdown và old AMQP connections không còn.
-5. Metrics Ready/Unacked, DLQ/outbox age không vượt baseline.
-6. Auth failures và TLS failures quay về mức expected.
+1. New Pods establish TLS/AMQP connections cleanly using new secrets.
+2. Publisher confirms succeed and mandatory returns catch unroutable messages.
+3. Consumers commit DB transactions before ACK; idempotency skips redeliveries safely.
+4. Old Pods drained/terminated cleanly with zero remaining old AMQP connections.
+5. Ready/Unacked, DLQ, and outbox age metrics stay at baseline.
+6. Auth and TLS error rates settle back to expected levels.
 
-### 18.3. Operator và secret ownership
+### 18.3. Operator secret ownership
 
-RabbitMQ Cluster Operator có cơ chế riêng để mount TLS Secret, tạo/manage credentials và reconcile resources. **Không chỉnh thủ công StatefulSet do Operator quản lý** để rotate; thông số cần đi qua `RabbitmqCluster` CR và cơ chế Secret/Operator docs đã xác minh.
+The RabbitMQ Cluster Operator manages TLS Secret mounts, credential generation, and resource reconciliation. **Never manually patch Operator-managed StatefulSets** for rotations; drive changes through the `RabbitmqCluster` CR and documented Operator Secrets.
 
-- `spec.tls.secretName` và `spec.tls.caSecretName` là các Secret khác nhau về mục đích.
-- Mặc định bật TLS có thể **không tắt plaintext listener**; dùng `spec.tls.disableNonTLSListeners=true` nếu policy yêu cầu.
-- Server TLS Secret thay đổi có thể được pods pick up rồi clear PEM cache, nhưng cần test trên mỗi node.
-- Nếu dùng cert-manager/CSI cho inter-node mTLS, rotation có lifecycle khác RabbitMQ client certificate.
-- Nếu authN dựa external OAuth/LDAP, việc rotate không nằm hoàn toàn trong internal RabbitMQ user store.
+- `spec.tls.secretName` and `spec.tls.caSecretName` serve distinct trust roles.
+- Enabling TLS may **leave plaintext listeners active** unless `spec.tls.disableNonTLSListeners=true` is configured.
+- Updating server TLS Secrets lets Pods pick up mounted files followed by `ssl:clear_pem_cache()`, yet verify behavior per node.
+- External cert-manager/CSI inter-node mTLS certs follow a separate rotation lifecycle from client certs.
+- External OAuth/LDAP setups shift credential rotation out of RabbitMQ's internal store.
 
-## 19. Luân phiên secrets trong Shovel, Federation và quản lý definitions
+## 19. Rotating secrets in Shovel, Federation, and definitions management
 
-### 19.1. Dynamic Shovel/Federation là client AMQP thực sự
+### 19.1. Dynamic Shovel/Federation run real AMQP clients
 
-RabbitMQ Shovel và Federation có thể tạo **outgoing AMQP connections** từ broker tới broker khác. Chúng không chỉ là metadata vô hại.
+Shovel and Federation open **outbound AMQP connections** across brokers—they are active clients, not passive metadata.
 
-- Dynamic Shovel runtime parameter có thể chứa `src-uri` và `dest-uri` với username/password.
-- Federation upstream parameters có thể chứa `uri` và nhiều endpoints.
-- TLS CA/SAN trust phải đúng ở **cả link source và destination**.
-- Khi rotate một side, link còn giữ connection cũ có thể tiếp tục chạy cho đến reconnect.
-- Việc thay runtime parameter có thể làm connection restart, publish outcomes/ACK timing ảnh hưởng duplicates.
-- `ack-mode=on-confirm` giúp source ACK sau destination confirm theo plugin semantics, nhưng không tạo exactly-once across brokers.
+- Dynamic Shovel parameters can embed `src-uri` and `dest-uri` containing usernames/passwords.
+- Federation upstream parameters store `uri` values across endpoints.
+- TLS CA/SAN trust must pass on **both source and destination hops**.
+- Rotating credentials on one broker leaves existing bridge connections running until reconnect.
+- Editing runtime parameters restarts links, making confirm/ACK timing sensitive to duplicates.
+- `ack-mode=on-confirm` delays source ACK until destination confirmation, yet does not provide cross-broker exactly-once delivery.
 
-### 19.2. Runbook integration identity
+### 19.2. Integration identity runbook
 
-1. Inventory link owner, vhost, source/destination URLs, protocol, TLS mode, queue/exchange permissions.
-2. Không export unredacted definitions sang ticket; `parameters` có thể lộ URI secrets.
-3. Tạo service identities mới ở **mỗi cluster đích** theo least privilege.
-4. Positive test new identity source `read`/destination `write` phù hợp; negative test unauthorized queues.
-5. Prepare runtime parameter/secret value mới; không để plaintext URI xuất hiện trong CLI history.
-6. Chuyển một link canary với bounded traffic, giám sát `ack-mode`, link health, source Unacked, destination Ready và confirms.
-7. Khi link mới ổn định, đóng/thu hồi sessions liên quan identity cũ ở từng cluster.
-8. Xóa/revoke old users, old URI parameter values, Secret revisions không còn hợp lệ.
-9. Theo dõi DLQ, returns, duplicate event IDs và business state sau cutover.
-10. Lưu audit artifact **đã scrub**, không giữ full URI chứa password trong bài lab report.
+1. Inventory link owner, vhost, source/destination URLs, protocol, TLS setup, and queue/exchange permissions.
+2. Never paste unredacted definitions into tickets (`parameters` expose URI credentials).
+3. Create new least-privilege service identities on **each endpoint cluster**.
+4. Test positive source `read`/dest `write` access and negative unauthorized access.
+5. Apply updated runtime parameters/secrets without exposing plaintext URIs in CLI history.
+6. Canary one link under bounded volume while monitoring `ack-mode`, link health, source Unacked, dest Ready, and confirms.
+7. Close/revoke old identity sessions on both clusters once the new link stabilizes.
+8. Delete old users, obsolete URI parameters, and stale Secret revisions.
+9. Monitor DLQ, returns, duplicate event IDs, and business state post-cutover.
+10. Store **scrubbed** audit records without plaintext passwords in URIs.
 
-### 19.3. Không dùng import definitions để “đổi secret hàng loạt”
+### 19.3. Never abuse definitions import for bulk secret rotation
 
-RabbitMQ definitions export chứa schema (users, queues, exchanges, policies, dynamic parameters) và có thể chứa password hashes. Khi import full definitions sang môi trường khác:
+Definitions exports bundle schema (users, queues, exchanges, policies, dynamic parameters) and password hashes. Importing a raw full export across environments risks:
 
-- Không có message bodies được copy;
-- Federation/Shovel link có thể được kích hoạt với **endpoint production cũ**, tạo dữ liệu chảy sai nơi;
-- User hashes/cũ permissions có thể được mang theo ngoài ý muốn;
-- Không thay Java secret truststores/CA files/Operator Secrets ở target.
+- Zero messages copied;
+- Auto-starting Shovel/Federation links aimed back at **production endpoints**;
+- Accidentally resurrecting old password hashes and broad permissions;
+- Leaving Java truststores, CA files, and Operator Secrets unchanged on target.
 
-Khi dựng DR target, dùng **scrubbed definitions** và secret manager độc lập. Rabbitmqadmin v2 hỗ trợ:
+For DR builds, export **scrubbed definitions** and inject environment-specific credentials via your secret manager. `rabbitmqadmin` v2 supports:
 
 ```bash
-# Chỉ export trên môi trường được phép và vào vùng file bảo vệ.
+# Run only in authorized environments targeting protected output paths.
 rabbitmqadmin definitions export \
   --file /secure/review/topology-scrubbed.json \
   --transformations exclude_users,exclude_permissions,exclude_runtime_parameters
 ```
 
-Transformation giúp giảm exposure, nhưng vẫn phải rà soát queue names, policies, hostnames, plugin metadata và thông tin nhạy cảm nằm ngoài các sections đó.
+Treat transformations as a starting filter—still audit queue names, policies, hostnames, and plugin metadata outside those keys.
 
-## 20. Access review: ba quyền `configure`, `write`, `read`
+## 20. Access review: `configure`, `write`, and `read` permissions
 
-### 20.1. RabbitMQ permissions được gắn theo từng virtual host
+### 20.1. RabbitMQ permissions are scoped per virtual host
 
-RabbitMQ internal authorization sử dụng **ba regex** cho từng user trong **một vhost**:
+Internal authorization evaluates **three regexes** per user within **one vhost**:
 
-| Permission | Thao tác tiêu biểu | Rủi ro nếu `.*` quá rộng |
+| Permission | Typical operations | Risk if left as broad `.*` |
 | --- | --- | --- |
-| `configure` | Declare/delete queue/exchange và resource config | App có thể tạo/xóa objects hoặc làm topology drift |
-| `write` | Publish vào exchange, một số binding/queue operations | Gửi messages sang resource ngoài scope |
-| `read` | Basic.consume/basic.get từ queue, một số binding/exchange operations | Đọc dữ liệu queues trái phép |
+| `configure` | Declare/delete queues/exchanges and configure resources | Apps create/wipe arbitrary objects or drift topology |
+| `write` | Publish to exchanges; certain binding/queue calls | Injection of messages into unrelated resources |
+| `read` | `basic.consume`/`basic.get` from queues; certain binding/exchange calls | Unauthorized data reads across queues |
 
-**Không nhầm `configure` với permission của filesystem hay Kubernetes.** Nó là quyền RabbitMQ đối với **tên resources trong vhost**.
+**Do not confuse `configure` with OS filesystem or Kubernetes permissions.** It specifically governs **RabbitMQ resource names inside a vhost**.
 
-`rabbitmqctl set_permissions -p /shop orders.publisher '^$' '^shop\.orders\.events$' '^$'` nghĩa là:
+`rabbitmqctl set_permissions -p /shop orders.publisher '^$' '^shop\.orders\.events$' '^$'` grants:
 
-- Không được configure resources;
-- Chỉ write vào exchange có tên khớp chính xác;
-- Không được read bất kỳ queue resource nào.
+- Zero permission to configure resources;
+- Write access strictly to the exact exchange name;
+- Zero permission to read any queue.
 
-### 20.2. Permission regex là regex, không phải glob
+### 20.2. Permissions are regexes, NOT globs
 
 ```text
-Sai:
-  shop.orders.*        # dấu "." khớp bất kỳ ký tự, "*" lặp kí tự trước
+WRONG:
+  shop.orders.*        # "." matches any character, "*" repeats the last char
 
-Đúng hơn để khớp một resource chính xác:
+BETTER for one exact resource:
   ^shop\.orders\.events$
 
-Đúng hơn để giới hạn một namespace đã được duyệt:
+BETTER to scope an approved namespace:
   ^shop\.orders\.[a-z0-9_-]+$
 
-Không cấp quyền:
-  .*                   # mọi resource trong vhost
-trừ khi role được phê duyệt rõ ràng và audit định kỳ.
+DO NOT grant:
+  .*                   # every resource in the vhost
+unless explicitly approved for an audited administrative role.
 ```
 
-Ví dụ `^$` không khớp tên resources thông thường; RabbitMQ docs dùng nó để **chặn** quyền trên các resources. Cần xét riêng default exchange `amq.default`, server-generated queues `amq.gen...` và protocol/plugin semantics khi app sử dụng RPC/reply-to.
+`^$` matches no standard resource names and is RabbitMQ's idiom to **deny** a permission class. Account explicitly for `amq.default`, server-generated `amq.gen...` names, and RPC reply patterns where applications rely on them.
 
-### 20.3. Vhost isolation và giới hạn
+### 20.3. Vhost isolation and boundaries
 
-Vhost là namespace logic và ranh giới permission cho AMQP resources. Nhưng:
+Vhosts partition logical AMQP namespaces and ACLs, yet:
 
-- Không phải CPU/disk quota isolation tuyệt đối; nhiều vhosts có thể cùng share cluster capacity.
-- User có thể được cấp quyền ở **nhiều vhosts**; phải audit theo cả user→vhosts.
-- Management administrator có quyền quản trị ngoài phạm vi AMQP resource regex, cần review riêng.
-- Dynamic Shovel/Federation có liên kết nhiều vhosts/clusters, không chỉ quyền local.
-- Nếu app bật default topology auto-declare, cần provisioning permission phù hợp; không “cho tạm `.*` mãi mãi”.
+- They do not provide hard CPU/disk quotas; multiple vhosts still share cluster capacity.
+- A user can hold grants across **multiple vhosts**; audit both `vhost → users` and `user → vhosts`.
+- Management `administrator` tags convey UI/API controls beyond AMQP resource regexes and require separate review.
+- Dynamic Shovel/Federation bridges can span vhosts and clusters.
+- If apps enable auto-declaration, grant narrow deployment/provisioning rights instead of permanent `.*`.
 
-### 20.4. Topic permissions thêm một lớp xét routing key
+### 20.4. Topic permissions add routing-key filtering
 
-Với **topic exchanges**, RabbitMQ có topic authorisation dựa trên routing keys, cấu hình theo vhost/user/exchange bằng `set_topic_permissions`.
+For **topic exchanges**, RabbitMQ supports per-routing-key topic authorization configured by vhost, user, and exchange via `set_topic_permissions`:
 
 ```bash
-# LAB: producer chỉ được publish routing keys orders.created.*.
+# LAB: restrict producer to routing keys matching orders.created.*.
 rabbitmqctl set_topic_permissions -p /shop orders.publisher.v2 \
   shop.orders.events '^orders\.created\..+$' '^$'
 
@@ -950,40 +950,40 @@ rabbitmqctl list_topic_permissions -p /shop
 rabbitmqctl list_user_topic_permissions orders.publisher.v2
 ```
 
-Hai regex cuối lần lượt điều khiển topic **write/read** theo routing key. Topic authorization là lớp **bổ sung** khi được cấu hình, không thay vhost resource permission. Với các protocol khác (MQTT, STOMP) semantics có khác biệt; đọc docs đúng plugin khi audit.
+The trailing two regexes constrain topic **write** and **read** routing keys. Topic permissions add an **extra** layer when defined rather than replacing vhost resource ACLs; verify plugin docs for MQTT/STOMP differences during audits.
 
-**Kiểm thử cả hai chiều:**
+**Test both allowed and denied paths:**
 
-- Publish `orders.created.eu` ⇒ allowed khi resource write + topic write đều pass.
-- Publish `payments.refunded` ⇒ denied khi key không khớp.
-- Publish vào exchange khác ⇒ denied theo resource permission.
-- Consume queue khác ⇒ denied theo resource read permission.
+- Publish `orders.created.eu` ⇒ allowed when both resource write and topic write pass.
+- Publish `payments.refunded` ⇒ denied on routing-key mismatch.
+- Publish to another exchange ⇒ denied on resource permission.
+- Consume another queue ⇒ denied on resource read permission.
 
-### 20.5. User tags khác vhost permissions
+### 20.5. User tags differ from vhost permissions
 
-RabbitMQ user tags như `administrator`, `monitoring`, `management` quyết định khả năng truy cập/những thao tác trong **Management UI/HTTP API**, không tự cấp resource `read/write/configure` trên AMQP vhost.
+Tags such as `administrator`, `monitoring`, and `management` govern **Management UI/HTTP API access**, never implicitly granting AMQP `read/write/configure` rights inside a vhost.
 
-- Service producer/consumer thường **không cần management tags**.
-- Monitoring users nên chỉ có tag/permissions cần để quan sát theo policy.
-- Admin tags phải được quản lý như privileged identities, có approval/break-glass.
-- Không coi user có tag `management` là được tự động publish mọi exchange, cũng không coi user không có tags là không thể publish.
-- External authN/authZ plugins có thể map roles khác; audit theo backend thực.
+- Service producers and consumers typically need **zero management tags**.
+- Monitoring accounts need only minimal read-only tags/scopes per policy.
+- Admin tags represent privileged accounts needing approval and break-glass controls.
+- Never assume a `management`-tagged user can publish everywhere, nor assume tagless users cannot publish.
+- External OAuth/LDAP plugins map tags/roles per backend rules—audit against the real auth backend.
 
-Ví dụ xóa Management tags thừa (mutation chỉ trong lab/change được phê duyệt):
+Removing unnecessary Management tags (run only in lab/approved changes):
 
 ```bash
 rabbitmqctl list_users
 
-# Set zero tags cho service user:
+# Clear tags on a runtime service user:
 rabbitmqctl set_user_tags orders.publisher.v2
 ```
 
-## 21. Kiểm toán định kỳ bằng CLI và definitions diff
+## 21. Periodic audits using CLI and definitions diffs
 
-### 21.1. Thu thập baseline read-only
+### 21.1. Collect read-only baseline
 
 ```bash
-# Inventory cluster/user/vhosts:
+# Cluster/user/vhost inventory:
 rabbitmq-diagnostics cluster_status
 rabbitmqctl list_users
 rabbitmqctl list_vhosts
@@ -994,637 +994,629 @@ rabbitmqctl list_permissions -p /shop
 # Topic grants:
 rabbitmqctl list_topic_permissions -p /shop
 
-# Per-user grants trên các vhosts:
+# Per-user grants across vhosts:
 rabbitmqctl list_user_permissions orders.publisher.v2
 rabbitmqctl list_user_topic_permissions orders.publisher.v2
 
-# Dựa vào connection metadata để biết account còn được sử dụng:
+# Connection metadata to trace active account usage:
 rabbitmqctl list_connections name user vhost state peer_host
 ```
 
-Các lệnh trên cần quyền CLI tương ứng. Output có thể chứa usernames/hostnames nên **không phát tán nguyên file** ra kênh không được cấp quyền. `list_connections` chỉ thể hiện sessions hiện tại; không chứng minh account không có scheduled client trong giờ khác.
+These commands require appropriate CLI privileges. Output exposes usernames and hosts, so **never share raw dumps outside authorized channels**. `list_connections` shows active connections only—it does not prove an idle account isn't used by scheduled batch jobs.
 
-### 21.2. Snapshot definitions và diff có kiểm soát
+### 21.2. Controlled definitions snapshots and diffs
 
 ```bash
-# File full definitions có thể chứa password hashes và URI credentials:
+# Full definitions may hold password hashes and URI credentials:
 rabbitmqctl export_definitions /secure/audit/definitions-full.json
 
-# Không được in toàn file ra terminal/ticket.
-# Sau xử lý bằng tool được phê duyệt:
+# Never print full contents to terminals or tickets.
+# Scrub via approved flags for topology-only review:
 rabbitmqadmin definitions export \
   --file /secure/audit/definitions-scrubbed.json \
   --transformations exclude_users,exclude_permissions,exclude_runtime_parameters
 ```
 
-**Hai loại snapshot phục vụ mục tiêu khác nhau:**
+**Separate snapshot roles:**
 
-1. Full encrypted definitions dùng cho DR/security evidence, giới hạn người có quyền truy cập.
-2. Sanitized topology diff dùng để review public-ish IaC (nhưng vẫn cần rà soát metadata nội bộ).
+1. Full encrypted definitions serve DR and restricted security audits.
+2. Scrubbed topology diffs serve IaC drift review (still verify hostnames/policies first).
 
-Nếu mục tiêu là **audit users/permissions**, đừng xóa hai sections này khỏi **bản kiểm toán nội bộ** rồi kết luận không có privilege drift. Có thể xuất một bản ACL report riêng đã che username nhạy cảm, nhưng phải giữ đủ mapping identity/permissions cho người phê duyệt.
+When **auditing users and permissions**, never scrub those two sections out of your **internal audit dataset** and mistakenly conclude "zero privilege drift." Mask sensitive hashes if needed while retaining identity-to-permission mappings for reviewers.
 
-### 21.3. Những câu hỏi audit phải trả lời
+### 21.3. Questions every access audit must answer
 
-| Câu hỏi | Evidence | Finding mẫu |
+| Question | Evidence | Sample finding |
 | --- | --- | --- |
-| Ai có `administrator` tag? | `list_users` + owner register | Service account không nên có admin tag |
-| Ai có `configure=.*`? | `list_permissions` | Runtime worker được phép xóa queue |
-| Ai có `read=.*` ngoài scope? | User/vhost matrix | Data exfiltration risk |
-| Ai có wildcard `write=.*`? | Grant regex | Producer publish vào exchange bất kỳ |
-| Có service user dùng chung nhiều apps? | Inventory + connection metadata | Không xác định blame/owner |
-| Có account mồ côi? | Owner mapping, deployment configs, login events | Offboarding chưa xong |
-| Có topic permissions bị bỏ qua? | `list_topic_permissions` | Topic exchange cho keys rộng |
-| Có access tới vhost ngoài nghiệp vụ? | `list_user_permissions` | Cross-tenant risk |
-| Có old credentials còn active sessions? | Connections theo user + rotation records | Rotation chưa kết thúc |
-| Secrets có expiry/rotation date? | Secret manager metadata | Không có lịch rotate |
-| App chứng thực qua LDAP/OAuth? | External backend config/IdP | Không thể audit chỉ từ RabbitMQ internal users |
-| Shovel/Federation link nào dùng admin account? | Parameter inventory (scrubbed) | Excess privilege remote |
-| Có lộ password hashes trong CI? | Backup artifact access logs | Backup secret leakage |
-| TLS CA/cert sắp hết hạn? | PKI monitoring/handshake checks | Cert expiry outage risk |
-| Erlang cookie được lưu ở đâu? | Platform secret inventory | Cookie lộ/readable rộng |
-| Break-glass account còn được dùng sau incident? | Approved access records | Privileged session chưa revoke |
+| Who holds `administrator` tag? | `list_users` + owner registry | Runtime service user holds admin tag |
+| Who holds `configure=.*`? | `list_permissions` | Worker account allowed to delete queues |
+| Who holds broad `read=.*`? | User/vhost matrix | Data exfiltration exposure |
+| Who holds wildcard `write=.*`? | Grant regex | Producer permitted to write any exchange |
+| Do multiple apps share one user? | Inventory + connection metadata | Missing per-service accountability |
+| Are any accounts orphaned? | Owner catalog, deploy configs, login logs | Incomplete offboarding |
+| Are topic permissions overlooked? | `list_topic_permissions` | Topic exchange permits arbitrary routing keys |
+| Any unintended cross-vhost access? | `list_user_permissions` | Cross-tenant blast radius |
+| Any active sessions on rotated credentials? | Connections by user + rotation logs | Incomplete rotation |
+| Do secrets have expiry/rotation dates? | Secret manager metadata | Missing rotation schedule |
+| Which apps use LDAP/OAuth? | External backend config / IdP | Internal user lists alone miss external users |
+| Do Shovel/Federation links use admin users? | Scrubbed parameter inventory | Excessive remote link privileges |
+| Are password hashes exposed in CI? | Artifact access logs | Credential leakage in backups |
+| Are any TLS CAs/certs expiring soon? | PKI monitoring / handshake scans | Imminent cert expiry outage |
+| Where is the Erlang cookie stored? | Platform secret inventory | Overly broad file/Secret permissions |
+| Did break-glass accounts close post-incident? | Access logs | Unrevoked emergency session |
 
-### 21.4. Cách so diff không gây false alarm
+### 21.4. Diffing without noisy false alarms
 
-- Normalize JSON khi diff; order của arrays/maps có thể khác mà semantics không đổi.
-- So sánh theo `(vhost,user,configure,write,read)` và `(vhost,user,exchange,topic_read,topic_write)`.
-- Tách **expected changes** có change request khỏi unapproved drift.
-- Policy change có thể làm TTL/DLX/delivery limit thay đổi mà user regex không đổi.
-- Phân biệt LDAP/OAuth external access với internal RabbitMQ users.
-- Đừng xóa account chỉ vì không thấy connection tại thời điểm chạy lệnh: có thể là scheduled batch/DR account.
-- Mọi quyền thừa cần owner xác nhận, hạn chót revoke, có negative test và audit trail.
+- Canonicalize/sort JSON keys and arrays before diffing.
+- Compare tuples of `(vhost, user, configure, write, read)` and `(vhost, user, exchange, topic_read, topic_write)`.
+- Separate approved change-ticket diffs from unapproved drift.
+- Remember policy changes alter TTL/DLX/delivery limits without altering user regexes.
+- Distinguish external LDAP/OAuth users from internal RabbitMQ users.
+- Never delete an account solely because zero connections appeared at snapshot time—check cron/DR usage.
+- Attach owners, remediation deadlines, negative retests, and audit trails to every finding.
 
-## 22. Phân chia identities theo nguyên tắc least privilege
+## 22. Designing least-privilege identities
 
-### 22.1. Một ma trận vai trò minh họa
+### 22.1. Illustrative role matrix
 
-| Identity | Configure | Write | Read | Management tag | Ghi chú |
+| Identity | Configure | Write | Read | Management tag | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `orders.publisher` | `^$` | `^shop\.orders\.events$` | `^$` | Không | Chỉ publish |
-| `orders.consumer` | `^$` | `^$` | `^shop\.orders\.work$` | Không | Chỉ consume pre-provisioned queue |
-| `orders.dlq.triage` | `^$` | Theo nhu cầu replay, có review | `^shop\.orders\.dlq$` | Không nếu API không cần | Không xoá/purge tùy tiện |
-| `topology.provisioner` | Đúng tên patterns | Theo binding ops | Theo binding ops | Có thể cần privileged automation scope | Chạy IaC, ngắn hạn |
-| `rabbit.observer` | `^$` | `^$` | `^$` | `monitoring` theo policy | Dashboard/metrics |
-| `platform.admin` | Do policy quản trị | Do policy | Do policy | `administrator` | Break-glass/approval |
-| `federation.source` | `^$` | Theo link direction | Theo queue/exchange | Không | Chỉ scope link |
-| `shovel.destination` | `^$` | Destination exchange | `^$` | Không | Chỉ publish remote |
+| `orders.publisher` | `^$` | `^shop\.orders\.events$` | `^$` | None | Publish only |
+| `orders.consumer` | `^$` | `^$` | `^shop\.orders\.work$` | None | Consume pre-provisioned queue only |
+| `orders.dlq.triage` | `^$` | Scoped if replaying, reviewed | `^shop\.orders\.dlq$` | None unless API needed | No arbitrary delete/purge |
+| `topology.provisioner` | Approved name patterns | Per binding ops | Per binding ops | Elevated automation scope if needed | IaC/provisioning job, short-lived |
+| `rabbit.observer` | `^$` | `^$` | `^$` | `monitoring` per policy | Dashboards/metrics |
+| `platform.admin` | Per governance | Per governance | Per governance | `administrator` | Break-glass/approved changes |
+| `federation.source` | `^$` | Per link direction | Per queue/exchange | None | Scoped solely to link |
+| `shovel.destination` | `^$` | Destination exchange | `^$` | None | Remote publish only |
 
-Lưu ý các binding-related operations đôi khi đòi cả `read` và `write` trên các resources; không áp dụng máy móc bảng trên cho một provisioning client tự tạo binding/exchange. Tách runtime identities khỏi topology owner giúp ít exceptions.
+Note that certain binding calls require both `read` and `write` permissions on target resources; never apply the table blindly to self-declaring provisioning jobs. Separating runtime accounts from topology provisioners minimizes exceptions.
 
-### 22.2. Tại sao không dùng một admin account cho mọi service?
+### 22.2. Why never share one admin user across apps?
 
-Nếu 50 apps dùng chung `rabbit.admin`:
+If 50 services share `rabbit.admin`:
 
-- Không biết app nào gửi message sai hoặc đọc queue trái phép;
-- Rotate một password làm gián đoạn 50 services cùng lúc;
-- Mất credential đồng nghĩa mất quyền toàn cluster;
-- Không giới hạn được blast radius theo vhost;
-- Không hỗ trợ audit owner/lifecycle rõ ràng;
-- Federation/Shovel links có thể tái sử dụng admin trên broker khác.
+- You cannot tell which app misrouted messages or read sensitive queues;
+- Rotating one password disrupts all 50 services simultaneously;
+- Leaking one secret compromises the entire cluster;
+- You cannot isolate blast radius by vhost;
+- Owner/lifecycle tracking collapses;
+- Shovel/Federation links may propagate admin exposure onto peer clusters.
 
-**Nên:** một service identity cho một trust boundary/workload, có owner, vhost/regex hẹp, expiry policy và observable connection metadata.
+**Standard:** one dedicated service identity per workload/trust boundary with an owner, narrow vhost/regex scope, rotation policy, and clear connection naming.
 
-### 22.3. Vhost permissions vẫn cần network/TLS controls
+### 22.3. Pair vhost permissions with network and TLS controls
 
-Least privilege hiệu quả khi có nhiều lớp:
+Defense in depth requires multiple layers:
 
-1. AMQPS/TLS peer verification, không chấp nhận `verify_none` trong production.
-2. Network segmentation/firewall/Kubernetes NetworkPolicy.
-3. Identity mạnh, secrets trong manager, không hardcode `amqp://user:password@host` vào code/repo.
-4. Vhost isolation + resource regex + topic permissions khi phù hợp.
-5. Management tags tối thiểu, HTTP API/TLS được bảo vệ.
-6. RabbitMQ operator policies/guardrails về queue capacity/backpressure theo yêu cầu vận hành.
-7. Logs/audit và metrics để phát hiện bất thường.
-8. Backup encryption/retention/offsite access.
-9. Business idempotency và DR source of truth.
+1. AMQPS/TLS with strict peer verification—never allow `verify_none` in production.
+2. Network segmentation, firewalls, and Kubernetes NetworkPolicies.
+3. Strong identities stored in secret managers—never hardcode `amqp://user:pass@host`.
+4. Vhost isolation plus resource regexes and topic permissions.
+5. Minimal Management tags and network-restricted HTTPS Management APIs.
+6. Operator policies guarding queue capacity and backpressure.
+7. Audit logging and anomaly alerting.
+8. Encrypted backups with offsite/restricted access.
+9. Business idempotency and durable DR replay sources.
 
-### 22.4. Không test quyền bằng cách “thử xóa queue production”
+### 22.4. Never test negative permissions by trying to delete a production queue
 
-Negative test phải **an toàn**:
+Keep negative access tests **completely safe**:
 
-- Dùng app test user cố publish tới canary exchange ngoài scope ⇒ bị từ chối;
-- Dùng test user cố basic.consume canary queue ngoài scope ⇒ bị từ chối;
-- Dùng test user cố declare một canary queue ngoài pattern ⇒ bị từ chối;
-- Dùng test account kiểm tra không thể truy cập Management admin endpoint;
-- Không dùng prod business message/body, không delete real queues hoặc purge dữ liệu.
+- Use test identities trying to publish to an out-of-scope canary exchange ⇒ rejected;
+- Try `basic.consume` on an out-of-scope canary queue ⇒ rejected;
+- Try declaring a canary queue outside allowed patterns ⇒ rejected;
+- Probe a restricted Management API admin endpoint with a service account ⇒ rejected;
+- Never touch live business messages, delete production queues, or purge data.
 
-## 23. Chu kỳ kiểm toán và quy trình phê duyệt
+## 23. Audit cadence and sign-off workflow
 
-### 23.1. Một lịch minh họa
+### 23.1. Sample governance schedule
 
-| Chu kỳ | Hoạt động | Owner |
+| Cadence | Activity | Owner |
 | --- | --- | --- |
-| Hàng ngày | Alert auth failures, TLS expiry, pending outbox/DLQ, disk alarms | On-call |
-| Hàng tuần | Kiểm tra accounts mới, failed logins, privileged sessions | Security/Platform |
-| Hàng tháng | Canary recovery + test new/old credential reconnect, drift report | SRE + App |
-| Hàng quý | Full ACL recertification theo vhost/user/topic, rotate routine secrets | IAM + System owner |
-| Hàng quý/6 tháng | Full DR rehearsal trong cluster test, measure RPA/RTA | Platform/DR team |
-| Sau upgrade | Re-run backup/restore, TLS/ACL regression tests | Release owner |
-| Ngay sau compromise | Emergency revoke/rotate + investigation | Incident commander |
+| Daily | Alert on auth spikes, TLS expiry, outbox/DLQ backlog, disk alarms | On-call |
+| Weekly | Inspect new accounts, failed logins, privileged sessions | Security/Platform |
+| Monthly | Canary recovery + credential reconnect checks, drift report | SRE + App |
+| Quarterly | Full ACL recertification per vhost/user/topic + routine secret rotation | IAM + System owner |
+| Quarterly / semi-annual | Full DR rehearsal in isolated test cluster; measure RPA/RTA | Platform/DR team |
+| Post-upgrade | Re-run backup/restore, TLS, and ACL regression suites | Release owner |
+| On compromise | Immediate emergency revoke/rotate + forensics | Incident commander |
 
-Các chu kỳ này chỉ là **ví dụ governance**. Chọn theo risk classification, compliance, service criticality, change frequency và incident history.
+Treat these intervals as **governance templates** tuned to business criticality, compliance, change velocity, and incident history.
 
-### 23.2. Bằng chứng audit có tính truy vết
+### 23.2. Traceable audit records
 
-Mỗi finding nên có:
+Record per finding:
 
-- Mã finding và mức độ rủi ro (Critical/High/Medium/Low);
-- Identity/role/vhost/resource regex bị ảnh hưởng (không lưu secret value);
-- Thực trạng, expected policy, owner, reviewer;
-- Link change request, approver, ngày hết hạn exception;
-- Lệnh/automation thay đổi (đã che passwords) và timestamp;
-- Trạng thái rollout từng app fleet;
-- Positive/negative access tests;
-- Bằng chứng old connections đóng và credential revoked;
-- Result end-to-end business canary/DR checkpoint;
-- Ngày audit lại và security sign-off.
+- Finding ID and severity (Critical/High/Medium/Low);
+- Affected identity/role/vhost/resource regex (never store secret values);
+- Observed vs. expected policy, owner, reviewer;
+- Change ticket, approver, and any exception expiry date;
+- Redacted commands/automation runs and timestamps;
+- Rollout status across every app fleet;
+- Positive and negative access test results;
+- Proof old sessions closed and old secrets revoked;
+- End-to-end business canary/DR checkpoint results;
+- Retest date and security sign-off.
 
-### 23.3. Review không được chỉ dựa trên regex string
+### 23.3. Never review regex strings in isolation
 
-Một quyền `^foo.*` có thể phù hợp trong vhost chuyên biệt cho team foo nhưng quá rộng trong multi-tenant vhost. Phải đối chiếu:
+`^foo.*` may be acceptable inside team foo's dedicated vhost yet dangerously broad in a shared multi-tenant vhost. Cross-check:
 
-- Resource inventory thực tế và names sắp được tạo;
-- Exchange types, routing keys, policies/alternate exchanges;
-- App topology declaration flows (Spring `RabbitAdmin` có quyền cần khi auto-declare);
-- Default exchange và RPC reply patterns;
-- Producer/consumer dead-letter/retry handling;
-- Federation/Shovel cross-vhost links;
-- Dynamic test queues `amq.gen...` và service account lifecycle.
+- Live resource inventories and upcoming resource names;
+- Exchange types, routing keys, policies, and alternate exchanges;
+- App auto-declaration behavior (what `RabbitAdmin` expects vs. dedicated provisioning);
+- Default exchange and RPC reply conventions;
+- Dead-letter and retry flows;
+- Cross-vhost Shovel/Federation bridges;
+- Dynamic `amq.gen...` queues and identity lifecycles.
 
-Không giảm quyền trước change window mà thiếu test, làm toàn bộ consumers ngừng ACK rồi tiếp tục retry liên tục.
+Never tighten permissions directly in production without canary testing first, or consumers may stop ACKing and spin in retry storms.
 
-## 24. Metrics, logs và evidence: chứng minh thay đổi không làm mất message
+## 24. Metrics, logs, and evidence: prove zero message loss
 
-### 24.1. Những dữ liệu nên thu trước và sau mỗi change
+### 24.1. Pre/post-change telemetry to capture
 
-| Nhóm | Chỉ số/sự kiện |
+| Group | Signals / events |
 | --- | --- |
-| Cluster | Running nodes, Khepri majority, queue/stream leader/member health |
-| Broker resource | Disk/memory alarms, CPU, network, disk IO, connection count |
-| AMQP authentication | Login success/failure by user (mức log cho phép), TLS errors |
-| AMQP authorization | Denied publish/consume/configure/HTTP operations |
-| Client sessions | Connections by old/new usernames, reconnects, heartbeats |
-| Publisher | Confirm ack/nack/UNKNOWN, returns (NO_ROUTE), outbox pending |
-| Consumer | Deliveries, Unacked, redeliveries, ACKs, listener failures, DLQ |
-| Business | Unique event IDs committed, duplicate skips, SLO event age |
-| PKI | Certificate expiry, actual issuer/SAN, rejected client cert |
-| ACL audit | New/deleted users, tag changes, per-vhost permission diffs |
-| DR | Restore duration, source journal point, RPA/RTA, replay count |
+| Cluster | Running nodes, Khepri majority, queue/stream leaders and members |
+| Broker resources | Disk/memory alarms, CPU, network, disk IO, connection counts |
+| AMQP authN | Login successes/failures per user (policy-compliant logging), TLS errors |
+| AMQP authZ | Denied publish/consume/configure/HTTP attempts |
+| Client sessions | Connections split by old vs. new usernames, reconnects, heartbeats |
+| Publisher | Confirm ack/nack/UNKNOWN, returns (`NO_ROUTE`), outbox backlog |
+| Consumer | Deliveries, Unacked, redeliveries, ACKs, listener errors, DLQ |
+| Business | Unique committed `eventId`s, duplicate skips, end-to-end SLO age |
+| PKI | Cert expiry, active issuer/SAN, rejected client certs |
+| ACL audit | Created/deleted users, tag diffs, per-vhost permission diffs |
+| DR | Restore duration, source journal checkpoint, RPA/RTA, replay count |
 
-### 24.2. Đừng biến metrics thành kênh lộ secret
+### 24.2. Never turn metrics into a secret leak channel
 
-Không gắn vào Prometheus labels:
+Never place into Prometheus labels:
 
-- AMQP password, certificate private-key content hoặc full connection URI;
-- Message/event ID động với cardinality cao;
-- Raw payload, personal data/tenant credentials;
-- Raw exception messages chứa secrets;
-- Erlang cookie hoặc Kubernetes Secret value.
+- AMQP passwords, TLS private keys, or full credentialed URIs;
+- High-cardinality dynamic message/event IDs;
+- Raw payloads, PII, or tenant credentials;
+- Unredacted exception messages carrying secrets;
+- Erlang cookies or Kubernetes Secret values.
 
-**Nên** gắn labels ổn định như `application`, `environment`, `vhost` (khi có governance), `listenerId`, outcome category. Với log/audit chứa username, host hoặc certificate fingerprint, áp dụng retention/RBAC/privacy policy.
+**Do** use bounded labels such as `application`, `environment`, `vhost` (where governed), `listenerId`, and outcome classes. Protect logs containing usernames, IPs, or certificate fingerprints via strict retention, RBAC, and privacy rules.
 
-### 24.3. Cảnh báo phải có hành động tiếp theo
+### 24.3. Actionable alerting
 
-| Cảnh báo | Chẩn đoán trước khi hành động |
+| Alert | Diagnose before acting |
 | --- | --- |
-| TLS certificate hết hạn trong N ngày | PKI owner, SAN/CA chain, reload/rollback window |
-| New auth failures spike | Secrets stale? wrong vhost? LDAP/OAuth outage? |
-| Old user còn connections sau rotation | Chưa rolled out app? zombie client? cần user-scoped close |
-| Unauthorized resource access | Permission regex drift, stolen credential |
-| Queue Ready/Unacked tăng sau rotation | Consumer disconnected, DB slow, redelivery |
-| Publisher confirms UNKNOWN spike | Reconnect, cert rotation, broker alarms |
-| DLQ tăng sau ACL change | Retry/recoverer không còn write/read permission? |
-| Khepri metadata unavailable | Majority/nodes/network, không restart tùy tiện |
-| Restore drill RTO fail | Replay quá chậm, backup incomplete, missing secrets |
-| Privileged `administrator` tag xuất hiện không approval | Review account creation, revoke nếu không hợp lệ |
+| TLS cert expires in N days | PKI owner, SAN/CA chain, reload/overlap window |
+| Auth failure spike | Stale Secrets? Wrong vhost? LDAP/OAuth outage? |
+| Old user still connected post-rotation | Unrolled pods? Zombie clients? User-scoped close needed |
+| Unauthorized resource probe | Permission regex drift or stolen credential |
+| Ready/Unacked rises post-rotation | Disconnected consumers, slow DB, redelivery loop |
+| Publisher confirm UNKNOWN spike | Forced disconnects, cert swap, broker alarms |
+| DLQ jumps after ACL tightening | Missing write/read grant on retry/recoverer path |
+| Khepri metadata unavailable | Check majority/nodes/network; avoid blind restarts |
+| Restore drill misses RTO | Slow replay, incomplete backup, missing secrets |
+| Unapproved `administrator` tag appears | Audit creator and revoke unauthorized privilege |
 
-**Không gắn trực tiếp liveness probe vào failure của TLS client, disk alarm, queue backlog hoặc authZ errors.** Những điều đó cần alert/runbook, không tự kill RabbitMQ broker.
+**Never wire broker liveness probes directly to client TLS errors, disk alarms, backlog, or authZ rejections**—those call for alerts and runbooks rather than killing broker Pods.
 
-## 25. Ma trận kiểm thử toàn diện: recovery, rotation và access review
+## 25. Comprehensive test matrix: recovery, rotation, and access review
 
-### 25.1. Phần A — Recovery drills
+### 25.1. Part A — Recovery drills
 
-| ID | Failure injection / thao tác | Điều phải chứng minh |
+| ID | Fault injection / action | Required proof |
 | --- | --- | --- |
-| REC-01 | One node fail trong quorum queue 3 members | Còn 2/3 majority, event IDs vẫn xử lý được |
-| REC-02 | One node fail, clients reconnect | Publisher confirm UNKNOWN xử lý bằng outbox, không mất event |
-| REC-03 | Consumer ACK thất lạc sau DB commit | Message có thể redeliver; idempotency không double-apply |
-| REC-04 | Quorum queue mất 2/3 members | Queue unavailable; không restart peers khỏe để “sửa” |
-| REC-05 | Classic queue owner mất PV | Không có message replica trên cluster peers |
-| REC-06 | Export/import definitions lên cluster rỗng | Metadata có; queue Ready=0 và DLQ payload không có |
-| REC-07 | Stream definition import | Stream history/offsets không tự có |
-| REC-08 | Full cold restore cùng node names | Backups được đọc lại đúng với Khepri/quorum/stream health |
-| REC-09 | Thử restore raw data vào node renamed | Unsupported; test phải chặn trước thao tác |
-| REC-10 | Live PV snapshot không được phối hợp | Không tự gọi app-consistent backup |
-| REC-11 | Replay từ retained outbox | Business event IDs đầy đủ sau DR |
-| REC-12 | Outbox đã hết retention | Báo data gap và RPA/RTO trung thực |
-| REC-13 | DLQ chứa poison message | Recover/replay không tạo hot retry loop |
-| REC-14 | Full cluster startup Khepri thiếu majority | Khôi phục peers/state, không force_reset |
-| REC-15 | N-1 capacity sau node loss | Consumer/publisher SLO vẫn trong budget |
-| REC-16 | Restore data T0, DB vẫn ở T1 | Inbox tránh duplicate business transactions |
+| REC-01 | Lose one node in 3-member quorum queue | 2/3 majority holds; event IDs process cleanly |
+| REC-02 | Node loss triggers client reconnect | Confirm UNKNOWN handled by outbox without losing events |
+| REC-03 | Consumer ACK lost after DB commit | Redelivery occurs; idempotency avoids double-apply |
+| REC-04 | Quorum queue loses 2/3 members | Queue goes unavailable; healthy peers not blindly restarted |
+| REC-05 | Classic queue owner loses PV | No message replicas exist on peer nodes |
+| REC-06 | Export/import definitions onto blank cluster | Metadata created; Ready=0 and DLQ payloads absent |
+| REC-07 | Stream definition imported | Historical stream records and offsets do not transfer |
+| REC-08 | Full cold restore preserving nodenames | Backups mount cleanly with healthy Khepri/quorum/streams |
+| REC-09 | Attempt raw restore onto renamed node | Flagged unsupported and blocked pre-execution |
+| REC-10 | Uncoordinated live PV snapshot | Rejected as inconsistent backup |
+| REC-11 | Replay from retained outbox | All business `eventId`s accounted for post-DR |
+| REC-12 | Outbox retention expired | Honest data-gap report and measured RPA/RTO |
+| REC-13 | DLQ holds poison messages | Recovery/replay avoids infinite hot retry loops |
+| REC-14 | Full cluster startup lacking Khepri majority | Recover peers/state without `force_reset` |
+| REC-15 | N-1 capacity with one node down | Producer/consumer SLOs stay within budget |
+| REC-16 | Broker restored to T0 while DB sits at T1 | Inbox prevents duplicate business commits |
 
-### 25.2. Phần B — User credential và TLS rotation
+### 25.2. Part B — Credential and TLS rotation
 
-| ID | Kịch bản | Điều phải chứng minh |
+| ID | Scenario | Required proof |
 | --- | --- | --- |
-| SEC-01 | Đổi password internal user nhưng existing TCP vẫn mở | Phân biệt new-login invalid với session active |
-| SEC-02 | New username v2 canary publish | Permission hẹp cho đúng exchange, confirms/returns pass |
-| SEC-03 | New consumer v2 chỉ read một queue | Unauthorized queue consume denied |
-| SEC-04 | Old user connections đóng | Old identity không còn sessions sau revoke |
-| SEC-05 | Old password login sau rotation | Authentication fails |
-| SEC-06 | Close all user connections v1 | Không đóng v2 sessions do username tách biệt |
-| SEC-07 | Một app pod giữ env var secret cũ | Phát hiện stale creds khi reconnect, rolling restart |
-| SEC-08 | Spring publisher bị disconnect giữa publish/confirm | Outbox ghi outcome UNKNOWN và retry an toàn |
-| SEC-09 | Consumer disconnect giữa DB commit/ACK | Redelivery, idempotency pass |
-| SEC-10 | Broker server cert/key mới nhưng PEM cache chưa clear | New handshake có thể còn thấy cert cũ |
-| SEC-11 | PEM cache clear từng node | New handshake thấy cert mới trên tất cả nodes |
-| SEC-12 | Server SAN không khớp SNI | Java client hostname verification fails |
-| SEC-13 | CA-new chưa nằm trong client truststore | TLS fails; overlap trust giải quyết |
-| SEC-14 | Broker mTLS bắt buộc, client không gửi cert | Reject handshake |
-| SEC-15 | Client cert valid nhưng EXTERNAL username mapping sai | AMQP login fails |
-| SEC-16 | Client cert valid, ACL không cho queue | AuthN pass, authZ denied |
-| SEC-17 | Client old certificate bị revoke nhưng TLS session cached | Đánh giá session close/cache/whitelist |
-| SEC-18 | Erlang cookie sai trên một node | Inter-node/CLI auth fails; không coi là app password |
-| SEC-19 | Rotation OAuth/LDAP external user | Thay đổi tại IdP/backend, không chỉ internal RabbitMQ |
-| SEC-20 | Shovel dest secret sai | Link lỗi; source/destination state + redelivery đo đúng |
-| SEC-21 | Federation URI còn credential cũ trong definitions | Security scan phát hiện leak |
-| SEC-22 | Emergency delete compromised user | Existing connections đóng và không thể đăng nhập lại |
-| SEC-23 | Full definitions bị leak | Rotate liên quan user/URI creds, audit privileged actions |
-| SEC-24 | CA cũ bị lộ private key | Incident revocation/CA rollover, không kéo dài trust vô hạn |
+| SEC-01 | Rotate internal user password with TCP open | Distinguish failed new logins from lingering active session |
+| SEC-02 | Canary new username v2 publish | Scoped write ACL passes; confirms/returns healthy |
+| SEC-03 | New consumer v2 reads single queue | Unauthorized queue consume denied |
+| SEC-04 | Close old user connections | Zero sessions survive post-revocation |
+| SEC-05 | Old password login post-rotation | Authentication fails |
+| SEC-06 | Close all v1 user connections | Distinct v2 connections remain untouched |
+| SEC-07 | Pod stuck on stale env var secret | Detected on reconnect; rolling restart resolves |
+| SEC-08 | Spring publisher disconnects mid-confirm | Outbox marks UNKNOWN and retries safely |
+| SEC-09 | Consumer disconnects between DB commit and ACK | Redelivery deduplicated cleanly |
+| SEC-10 | New server cert/key on disk without clearing PEM cache | New handshakes still see stale cached cert |
+| SEC-11 | PEM cache cleared node-by-node | Fresh handshakes receive new cert across all nodes |
+| SEC-12 | Server SAN mismatches SNI | Java client hostname verification fails |
+| SEC-13 | CA-new missing from client truststore | TLS fails until trust overlap rolls out |
+| SEC-14 | Broker requires mTLS; client sends no cert | Handshake rejected |
+| SEC-15 | Valid client cert yet wrong `EXTERNAL` mapping | AMQP auth fails |
+| SEC-16 | Valid client cert yet missing queue ACL | AuthN passes; authZ denied |
+| SEC-17 | Revoked client cert with cached TLS session | Evaluate session reuse/invalidation and trust store refresh |
+| SEC-18 | Mismatched Erlang cookie on one node | Inter-node/CLI auth fails; never confuse with app password |
+| SEC-19 | External OAuth/LDAP user rotation | Driven at IdP/backend rather than RabbitMQ internal store |
+| SEC-20 | Wrong Shovel destination secret | Bridge errors visibly; backlog and redelivery bounded |
+| SEC-21 | Old Federation URI credential inside definitions | Security scanner catches leaked parameter |
+| SEC-22 | Emergency deletion of compromised user | Active sessions close immediately; logins fail |
+| SEC-23 | Full definitions leak | Related user/URI secrets rotated; admin actions audited |
+| SEC-24 | Compromised CA private key | Immediate revocation/CA rollover without indefinite overlap |
 
-### 25.3. Phần C — Phân quyền và audit
+### 25.3. Part C — Authorization and audits
 
-| ID | Kịch bản | Điều phải chứng minh |
+| ID | Scenario | Required proof |
 | --- | --- | --- |
-| ACL-01 | Publisher có `configure=^$` | Không tự declare/delete queue |
-| ACL-02 | Publisher chỉ write `shop.orders.events` | Publish tới exchange khác bị denied |
-| ACL-03 | Consumer chỉ read `shop.orders.work` | Consume queue khác bị denied |
-| ACL-04 | User có `administrator` tag nhưng vhost resource perms hẹp | Phân biệt management role và AMQP ACL |
-| ACL-05 | Runtime service có `administrator` tag không cần thiết | Audit phát hiện và xóa qua approval |
-| ACL-06 | Topic permission giới hạn `orders.created.*` | Routing key ngoài scope bị từ chối |
-| ACL-07 | Permission `.*` trong shared vhost | Phát hiện excessive wildcard |
-| ACL-08 | Quyền bị clear nhưng connection đang mở | AuthZ cache có thể giữ access cho tới reconnect |
-| ACL-09 | User có access sang vhost khác | `list_user_permissions` phát hiện |
-| ACL-10 | Account không có owner hiện tại | Finding/offboarding, chưa tự xóa chưa điều tra |
-| ACL-11 | Break-glass admin session sau incident | Close/revoke account/temporary grants |
-| ACL-12 | Audit JSON đã scrub all users | Không dùng file đó để kết luận zero privileged users |
-| ACL-13 | Shovel/Federation remote account có wildcard rights | Reduce source read/destination write |
-| ACL-14 | Management endpoint public nhưng AMQP ACL hẹp | Security failure vẫn tồn tại, cần network/TLS |
-| ACL-15 | K8s secret có quyền đọc quá rộng | Review RBAC/service account/mount scope |
-| ACL-16 | Negative test dùng production queue | Test phải bị chặn bởi safety gate |
+| ACL-01 | Publisher has `configure=^$` | Cannot declare or delete queues |
+| ACL-02 | Publisher limited to `write=shop.orders.events` | Publishing to other exchanges denied |
+| ACL-03 | Consumer limited to `read=shop.orders.work` | Consuming other queues denied |
+| ACL-04 | `administrator` tag with narrow vhost ACL | Management role distinct from AMQP resource ACL |
+| ACL-05 | Runtime service holds unnecessary `administrator` tag | Audit flags and removes under approval |
+| ACL-06 | Topic permission restricts `orders.created.*` | Out-of-scope routing keys rejected |
+| ACL-07 | `.*` grant inside shared vhost | Caught as excessive wildcard |
+| ACL-08 | Permissions cleared while connection stays open | AuthZ cache behavior verified through forced reconnect |
+| ACL-09 | User holds access on unexpected vhost | `list_user_permissions` exposes cross-vhost grant |
+| ACL-10 | Orphaned user lacking owner | Flagged for offboarding/triage rather than blind deletion |
+| ACL-11 | Break-glass admin session post-incident | Closed and temporary grants revoked |
+| ACL-12 | JSON audit scrubbed all users | Never used alone to claim "zero privileged users" |
+| ACL-13 | Remote Shovel/Federation user holds wildcard rights | Tightened to minimum source read / dest write |
+| ACL-14 | Public Management endpoint despite tight AMQP ACL | Flagged as exposed control plane needing network/TLS |
+| ACL-15 | Overly permissive K8s Secret RBAC | Tightened RBAC/ServiceAccount mount scope |
+| ACL-16 | Negative test aimed at production queue | Blocked by environment safety guard |
 
-### 25.4. Tiêu chí dừng thử nghiệm
+### 25.4. Drill stop criteria
 
-Nếu một test bắt đầu tác động production dữ liệu thật, mất quorum, tạo outbox replay storm hoặc xuất hiện unauthorized access không kiểm soát được, **dừng fault injection và chuyển incident procedure**. Không vượt blast radius chỉ để có một pass/fail đẹp.
+If any exercise begins affecting production data, breaking quorum, sparking outbox replay storms, or creating uncontrolled unauthorized access, **stop fault injection immediately and switch to incident response**. Never exceed blast radius just to finish a test case.
 
-## 26. Bảy bài lab tự thực hành
+## 26. Seven hands-on self-practice labs
 
-### 26.1. Lab 1 — Inventory RabbitMQ và vẽ quyền theo workload
+### 26.1. Lab 1 — Inventory RabbitMQ and map permissions by workload
 
-**Chuẩn bị:** cluster test và hai user `lab.publisher`/`lab.consumer`, vhost `/lab`, exchange `lab.events` và queue `lab.orders` đã provision.
+**Setup:** test cluster with users `lab.publisher` and `lab.consumer`, vhost `/lab`, exchange `lab.events`, and queue `lab.orders`.
 
-**Các bước:**
+**Steps:**
 
-1. Dùng `rabbitmqctl list_users`, `list_vhosts`, `list_permissions -p /lab`.
-2. Với từng user, chạy `list_user_permissions` và nếu có topic exchange chạy `list_user_topic_permissions`.
-3. Ghi current vs required patterns, owner, Management tags và identity age.
-4. Tạo bảng publisher vs consumer vs topology admin responsibilities.
-5. Thử publish bằng client canary, consume và verify ACK.
-6. Thử một thao tác publish/consume ngoài scope và ghi authZ error.
-7. Xác minh không có business event bị mất trong quá trình test.
+1. Run `rabbitmqctl list_users`, `list_vhosts`, `list_permissions -p /lab`.
+2. For each user, run `list_user_permissions` (and `list_user_topic_permissions` if topic exchanges exist).
+3. Record actual vs. required regexes, owners, Management tags, and account age.
+4. Separate publisher, consumer, and topology-admin duties in a table.
+5. Run canary publish, consume, and ACK verification.
+6. Attempt an out-of-scope publish/consume and log the authZ error.
+7. Confirm zero lost business events across the run.
 
-**Đạt:** audit report giải thích được từng quyền theo resource name và vhost.
+**Pass:** audit table justifies every grant by resource name and vhost.
 
-### 26.2. Lab 2 — Blue-green password rotation không lộ password
+### 26.2. Lab 2 — Blue-green password rotation without leaking secrets
 
-1. Tạo `lab.publisher.v1` và `lab.publisher.v2` với passwords do secret manager phát.
-2. Chỉ cấp `write` tới `lab.events`; không cấp `read/configure`.
-3. Publisher A dùng v1, publisher B canary dùng v2.
-4. Gửi events E-01…E-20 có publisher confirms/mandatory returns.
-5. Chuyển A sang v2, đảm bảo new connections sử dụng v2.
-6. Dùng user-scoped Management API đóng v1 connections.
-7. Xóa v1 sau cutover, negative-test old login.
-8. Đối chiếu E-01…E-20 qua outbox/consumer inbox.
-9. Ghi app reconnect count, confirm UNKNOWN, auth errors và audit trail.
+1. Create `lab.publisher.v1` and `lab.publisher.v2` using secret-manager-generated passwords.
+2. Grant `write` solely to `lab.events` with zero `read`/`configure`.
+3. Run publisher A on v1 and canary B on v2.
+4. Send E-01…E-20 with confirms and mandatory returns.
+5. Roll A to v2 and confirm active v2 connections.
+6. Close v1 connections via user-scoped Management API calls.
+7. Delete v1 post-cutover and negative-test old logins.
+8. Reconcile E-01…E-20 across outbox and consumer inbox.
+9. Log reconnect counts, confirm UNKNOWNs, auth failures, and audit trail.
 
-**Đạt:** v2 hoạt động đúng ACL, v1 không login/connection còn tồn tại, không double business side effect.
+**Pass:** v2 enforces least privilege, v1 holds zero logins or sessions, zero duplicate side effects.
 
-### 26.3. Lab 3 — TLS server certificate và CA overlap
+### 26.3. Lab 3 — TLS server certificates and CA overlap
 
-1. Tạo test CA-old, CA-new và broker server certificates hợp lệ, có SAN đúng hostnames.
-2. Xác minh handshake vào AMQPS 5671 với CA-old.
-3. Cập nhật client truststore để trust cả CA-old và CA-new.
-4. Thay server cert/key bằng cert ký CA-new ở broker lab.
-5. Clear PEM cache trên **từng node**, không dùng full cluster restart.
-6. Tạo new TLS handshakes qua mỗi node, kiểm tra issuer/SAN/expiry.
-7. Xóa CA-old khỏi truststore ở client test khi tất cả endpoints đã dùng CA-new.
-8. Negative-test client chỉ trust CA-old không còn connect.
-9. Nếu dùng mTLS, thêm chiều broker trust client cert và `EXTERNAL` username mapping.
+1. Generate test CA-old, CA-new, and SAN-matched broker certificates.
+2. Verify AMQPS 5671 handshakes trusting CA-old.
+3. Update client truststore to trust both CA-old and CA-new.
+4. Swap broker cert/key on disk to CA-new-signed credentials.
+5. Clear PEM caches **per node** without restarting the whole cluster.
+6. Open fresh TLS handshakes across every node and verify issuer/SAN/expiry.
+7. Remove CA-old from the test client truststore once all endpoints serve CA-new.
+8. Negative-test a client trusting only CA-old and confirm rejection.
+9. If testing mTLS, validate broker client-cert verification and `EXTERNAL` username mapping.
 
-**Đạt:** new cert được server trình bày, trust chain an toàn, không còn old certificate acceptance ngoài policy.
+**Pass:** nodes serve updated certs cleanly, trust chains hold, expired/untrusted CAs rejected.
 
-### 26.4. Lab 4 — Mô phỏng lộ credential của một service user
+### 26.4. Lab 4 — Simulating service-user credential compromise
 
-1. Dùng **một identity lab duy nhất**, không làm leak secret thật.
-2. Cho v1 user có một connection đang mở và ACL giới hạn.
-3. Xác minh khi đổi password, old existing session có thể vẫn hoạt động cho tới khi đóng.
-4. Trong môi trường lab, execute user deletion/revocation theo documented workflow.
-5. Quan sát old connection bị đóng và không thể login lại.
-6. Tạo identity mới và restart/reconnect producer với outbox.
-7. Đối chiếu confirms/consumer ACK và event IDs.
-8. Ghi rõ authN vs authZ changes và độ trễ thu hồi.
+1. Use a **dedicated lab identity**, never real secrets.
+2. Keep v1 connected over an open session with scoped ACLs.
+3. Verify that updating its password leaves the existing open session functional temporarily.
+4. Run documented user revocation/deletion in the lab.
+5. Observe immediate connection closure and failed re-login.
+6. Switch producer to a new identity using the outbox.
+7. Reconcile confirms, consumer ACKs, and event IDs.
+8. Document authN vs. authZ caching delays.
 
-**Đạt:** biết khi nào chỉ clear permission là chưa đủ cho emergency revoke.
+**Pass:** demonstrate why `clear_permissions` alone is insufficient for emergency containment.
 
-### 26.5. Lab 5 — Phục hồi node/quorum và đối soát event IDs
+### 26.5. Lab 5 — Node/quorum recovery and event-ID reconciliation
 
-1. Cluster test ba nodes, quorum queue 3 members, persistent events có unique event IDs.
-2. Ghi preflight `check_if_node_is_quorum_critical`, `quorum_status`, DB/outbox checkpoint.
-3. Chỉ dừng **một** node ở môi trường test khi còn majority.
-4. Quan sát new leader, publisher confirm errors/UNKNOWN, consumer redelivery.
-5. Khôi phục node cùng PVC/nodename và chờ follower catch-up.
-6. Đối chiếu journal/outbox với consumer inbox/DB.
-7. Ghi RPA/RTA, business SLO và duplicate skips.
-8. Không dừng node thứ hai trước khi leader/followers healthy.
+1. Three-node test cluster, three-member quorum queue, persistent unique-ID events.
+2. Capture preflight `check_if_node_is_quorum_critical`, `quorum_status`, and DB/outbox checkpoint.
+3. Stop **one** lab node while retaining majority.
+4. Observe leader failover, confirm UNKNOWN/errors, and consumer redeliveries.
+5. Start the node back with its original PVC and nodename and await catch-up.
+6. Reconcile outbox/journal against consumer inbox/DB.
+7. Record RPA/RTA, business SLOs, and skipped duplicates.
+8. Never stop a second node before followers finish catching up.
 
-**Đạt:** chứng minh failover là khả năng duy trì xử lý, không chỉ Pod Ready.
+**Pass:** prove failover sustains business processing rather than merely Pod Ready.
 
-### 26.6. Lab 6 — Definitions-only DR và replay
+### 26.6. Lab 6 — Definitions-only DR and journal replay
 
-1. Trên source test tạo exchange, binding, quorum queue, DLQ và một stream.
-2. Publish E-01…E-100 (có confirm); giữ ít nhất một phần Ready và một phần DLQ.
-3. Export definitions và import sang target test rỗng.
-4. Xác minh topology tồn tại nhưng queue/DLQ messages và stream records không theo sang.
-5. Dùng outbox/test journal replay những events cần deliver.
-6. Consumer xử lý idempotently, ACK sau commit, tránh duplicate.
-7. Ghi RPO/RTO thực đạt và dữ liệu nào không thể replay nếu source journal hết retention.
-8. Lưu evidence dưới dạng event IDs giả, không chứa PII.
+1. Provision source exchange, binding, quorum queue, DLQ, and stream.
+2. Publish E-01…E-100 with confirms; leave some Ready and move a few to DLQ.
+3. Export definitions and import into an empty test target.
+4. Verify topology matches yet Ready/DLQ/stream data did not transfer.
+5. Replay pending events selectively from outbox/test journal.
+6. Consumers deduplicate and ACK post-commit.
+7. Record measured RPO/RTO and any events outside retention.
+8. Save sanitized synthetic event-ID evidence without PII.
 
-**Đạt:** biết ranh giới definitions backup, data backup và business recovery.
+**Pass:** prove boundaries between definitions backups, data backups, and business replay.
 
-### 26.7. Lab 7 — Audit topic permissions và Management tags
+### 26.7. Lab 7 — Auditing topic permissions and Management tags
 
-1. Tạo vhost `/lab` với topic exchange `lab.topic` và hai canary queues.
-2. Tạo publisher chỉ có write exchange `lab.topic`.
-3. Gắn topic permission cho routing keys `orders.created.*`.
-4. Positive test `orders.created.eu`; negative test `billing.refund.eu`.
-5. Tạo consumer chỉ read `lab.orders`; negative test `lab.other`.
-6. Gỡ `administrator` tag khỏi service user (nếu test user được cấp tag sai).
-7. Thử truy cập Management admin action bằng service user, kỳ vọng denied.
-8. Đọc lại `list_users`, `list_permissions`, `list_topic_permissions`.
-9. Ghi finding trước/sau, approver và retest evidence.
+1. Provision `/lab` with topic exchange `lab.topic` and two canary queues.
+2. Configure a publisher permitted solely to write to `lab.topic`.
+3. Add topic permissions matching `orders.created.*`.
+4. Positive-test `orders.created.eu`; negative-test `billing.refund.eu`.
+5. Grant a consumer `read` strictly on `lab.orders`; negative-test `lab.other`.
+6. Strip a mistakenly granted `administrator` tag from the service user.
+7. Attempt a Management admin call with the service user and verify rejection.
+8. Re-run `list_users`, `list_permissions`, `list_topic_permissions`.
+9. Log before/after findings, approver, and verification proof.
 
-**Đạt:** chứng minh ACL theo vhost/resource và topic authorization theo routing key là hai lớp bổ sung; management tags không phải AMQP resource rights.
+**Pass:** prove vhost resource ACLs and topic routing-key ACLs stack together while Management tags remain separate from AMQP rights.
 
-## 27. Decision tree khi recovery và rotation cùng xảy ra
+## 27. Decision tree when recovery and rotation collide
 
-### 27.1. Thứ tự ưu tiên khi đang có incident
+### 27.1. Incident priority flow
 
 ```mermaid
 flowchart TD
-    S["Có sự cố RabbitMQ/secret/permission"] --> U{"Có dấu hiệu secret bị lộ hoặc truy cập trái phép?"}
-    U -- Có --> SEC["Security containment: revoke user/old sessions, preserve evidence"]
-    U -- Không --> B{"Business events đang được bảo vệ bởi outbox/journal?"}
+    S["RabbitMQ / secret / permission incident"] --> U{"Suspected secret leak or unauthorized access?"}
+    U -- Yes --> SEC["Security containment: revoke user/old sessions, preserve evidence"]
+    U -- No --> B{"Are business events protected by an outbox/journal?"}
     SEC --> B
-    B -- Không rõ --> FREEZE["Giảm/đóng ingress có kiểm soát; bảo toàn journal/DB evidence"]
-    B -- Có --> Q{"Khepri và queue/stream quorums còn majority?"}
+    B -- Unclear --> FREEZE["Throttle/halt ingress safely; preserve journal/DB evidence"]
+    B -- Yes --> Q{"Do Khepri and queue/stream quorums retain majority?"}
     FREEZE --> Q
-    Q -- Không --> RESTORE["Phục hồi đúng replica members/network/identity, giữ PVC"]
-    Q -- Có --> AUTH{"Chỉ lỗi TLS/AuthN/AuthZ?"}
-    AUTH -- Có --> CREDS["Khôi phục trust/identity/ACL, kiểm tra client reconnect"]
-    AUTH -- Không --> APP["Kiểm tra topology/routing, DB, prefetch, DLQ/consumer"]
+    Q -- No --> RESTORE["Recover original replica members/network/identity, keep PVC"]
+    Q -- Yes --> AUTH{"Purely TLS/AuthN/AuthZ fault?"}
+    AUTH -- Yes --> CREDS["Restore trust/identity/ACLs, validate client reconnects"]
+    AUTH -- No --> APP["Inspect topology/routing, DB, prefetch, DLQ/consumers"]
     RESTORE --> REPLAY["Reconcile outbox, confirmed IDs, consumer inbox"]
     CREDS --> REPLAY
     APP --> REPLAY
     REPLAY --> DONE["Business SLO + negative access tests + audit evidence"]
 ```
 
-**Ưu tiên:** giữ event source, chặn hành động trái phép, giữ quorum/data identity, rồi khôi phục clients/routing/business. Restart toàn cluster không phải bước mặc định.
+**Priority:** protect event sources, stop unauthorized access, preserve quorum/node identity, then restore clients/routing/business flows. Full cluster restarts are never the default first move.
 
-### 27.2. Trường hợp một TLS server certificate gần hết hạn nhưng broker khỏe
+### 27.2. Broker healthy yet TLS server cert nears expiration
 
-- Không reset/restart node vì một alarm certificate expiry.
-- Chuẩn bị cert/key mới đúng SAN/chain và CA overlap.
-- Thay files/Secret theo Operator/deployment support.
-- Clear PEM cache từng node, canary new handshake qua từng endpoint.
-- Reconnect clients nào còn truststore cũ, theo dõi confirms/ACK.
-- Chỉ loại bỏ old CA sau khi tất cả clients được xác minh chuyển; nếu old CA compromised, dùng emergency procedure.
+- Never reset or restart nodes just for a certificate expiry alarm.
+- Prepare matching new cert/key SAN/chain files with CA overlap.
+- Update files/Secrets per Operator or platform process.
+- Clear PEM caches per node and canary fresh handshakes on every endpoint.
+- Reconnect any clients retaining old truststores while monitoring confirms/ACKs.
+- Remove the old CA only after every client cuts over (unless compromised, triggering emergency revocation).
 
-### 27.3. Trường hợp consumer không nhận message sau giảm quyền
+### 27.3. Consumer stops receiving messages after permission tightening
 
-- Kiểm tra đúng user/vhost và expected queue name.
-- Xem `rabbitmqctl list_user_permissions`; xác minh `read` regex, không suy từ `management` tag.
-- Nếu Spring `RabbitAdmin` tự declare queues/bindings, kiểm tra thực tế `configure`/`write` permissions cần thiết, ưu tiên tách provisioning.
-- Xem login vs authZ errors: cả hai có thể biểu hiện `ACCESS_REFUSED` nhưng cần fix khác nhau.
-- Kiểm tra Ready/Unacked/consumer registrations và retry/DLQ, không restart broker nếu app có thiếu quyền.
-- Sau sửa ACL, buộc new connection/canary để kiểm chứng authorization cache không che trạng thái.
+- Verify username, vhost, and target queue name.
+- Check `rabbitmqctl list_user_permissions` for `read` regex coverage—never infer from `management` tags.
+- Check whether Spring `RabbitAdmin` needs `configure`/`write` or should separate provisioning.
+- Separate login vs. authZ `ACCESS_REFUSED` causes.
+- Inspect Ready/Unacked, registered consumers, and retry/DLQ flows instead of restarting brokers.
+- Open a fresh canary connection post-fix so cached authZ state doesn't hide fixes.
 
-### 27.4. Trường hợp admin secret bị leak ngay trước DR
+### 27.4. Admin credential leaked right before DR
 
-1. Cô lập/rotate admin identity và đóng old sessions trước khi tạo rộng thêm accounts.
-2. Đối chiếu definitions/current topology với snapshot baseline để phát hiện policies/bindings/remote link bị thay đổi trái phép.
-3. Xác minh secrets trong backup set có bị lộ cùng incident không; rotate linked source/destination URIs.
-4. Nếu DR target import definitions, dùng version đã review/scrub và secret manager cho identity mới.
-5. Không khôi phục admin password cũ từ bản backup đã compromise.
-6. Reconcile events từ trusted journal/outbox, không coi message payloads là đáng tin nếu source producer bị chiếm quyền.
-7. Ghi security/root-cause evidence và approval cho khôi phục dịch vụ.
+1. Revoke/rotate the compromised admin identity and close old sessions before provisioning new accounts.
+2. Diff live definitions/topology against a known clean baseline to spot rogue policies, bindings, or bridges.
+3. Verify whether backup sets exposed linked secrets and rotate source/destination URIs.
+4. Import scrubbed definitions onto the DR target and inject fresh credentials via secret manager.
+5. Never restore the compromised admin password from the old backup.
+6. Reconcile events against trusted DB/outbox journals rather than trusting payloads emitted while an attacker controlled producers.
+7. Record security/root-cause evidence and sign-off before reopening service.
 
-## 28. Troubleshooting: triệu chứng, nguyên nhân và cách sửa
+## 28. Troubleshooting: symptoms, causes, and fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước xác minh và xử lý |
+| Symptom | Common cause | Verification & fix |
 | --- | --- | --- |
-| Secret trong Vault đã đổi nhưng app vẫn login bằng password cũ | Env vars/connection pool chưa reload | Rolling restart/new connection, kiểm tra runtime version |
-| Password cũ không login được nhưng user vẫn publish | Existing AMQP connection đã authenticated | User-specific connection listing và close/revoke |
-| New password đúng nhưng AMQP connection bị reject | Vhost permission thiếu, backend khác, wrong Secret key | Kiểm tra authN/backend, vhost và logs |
-| RabbitMQ user bị xóa nhưng app reconnect liên tục | Retry client giữ stale credentials | Stop/rollout app với new secret, giảm reconnect storm |
-| New blue-green user có login nhưng không publish | `write` regex không khớp exchange | `list_user_permissions`, test routing canary |
-| Consumer v2 login nhưng không consume | `read` regex sai hoặc queue khác | Kiểm tra queue names, consumer permissions |
-| Spring app fail khi startup sau permission giảm | `RabbitAdmin` auto declare topology | Tách provisioning job hoặc cấp scope hẹp đúng operation |
-| Topic routing key mới bị denied | Topic permission regex | Kiểm tra `set_topic_permissions`/`list_topic_permissions` |
-| Admin UI không hiện queues | User Management tag khác quyền | Audit tags và UI role riêng với AMQP ACL |
-| Old user connections vẫn còn sau rotation | Chưa user-scoped close, pods chưa rollout | Đóng v1 sessions và audit pod inventory |
-| New TLS cert trên disk nhưng handshake vẫn trình cert cũ | PEM cache chưa refresh | `ssl:clear_pem_cache()` mỗi node, inspect new handshakes |
-| TLS handshake fail sau CA switch | Clients chưa trust CA-new | Trust overlap, refresh Java SSLContext/truststore |
-| TLS hostname mismatch | Server cert SAN không chứa host/SNI | Issue cert đúng SAN, không tắt verification |
-| mTLS cert hợp lệ nhưng AMQP login fail | `EXTERNAL` plugin/username mapping sai | Review cert subject mapping + user existence |
-| mTLS không yêu cầu client cert dù policy bắt buộc | `fail_if_no_peer_cert=false` hoặc listener config khác | Review broker TLS options, negative test |
-| Client cert bị revoke nhưng resumed session còn chạy | Session cache/old open connections | Disable reuse_sessions nếu cần, close sessions, trust store refresh |
-| CLI không kết nối sau đổi Erlang cookie | Cookie giữa CLI/nodes khác nhau | Kiểm tra secret/ownership và coordinated recovery |
-| Một node không join cluster sau cookie rotate | Mixed cookies hoặc nodename/DNS | Khôi phục đồng nhất, đừng reset PVC |
-| Shovel link ngừng hoạt động sau rotate | Source/destination credentials/URI/trust lỗi | Kiểm tra cả hai sides và link state |
-| Federation link xuất hiện trên DR target nhưng không đúng nơi | Runtime params được import từ production | Disable/remap, rotate URIs, scrub definitions |
-| Queue backlog tăng sau rotation | Consumers disconnect/DB hoặc retry storm | Ready/Unacked/consumer counts, app logs |
-| Confirm UNKNOWN tăng mạnh | Connections bị đóng đúng lúc publish | Outbox retry, dedupe ở consumer |
-| DR chỉ restore definitions, queues rỗng | Metadata không chứa message bodies | Replay từ journal hoặc cold data backup |
-| Full data restore fail | Nodename/version/PVC mismatch | Giữ backup nguyên, match exact identity/upgrade path |
-| Queue quorum mất majority | Mất replica members/network, không phải thiếu ACL | Phục hồi đúng members, check Khepri vs queue groups |
-| Khepri majority mất sau full stop | Startup peers/OrderedReady/DNS | Đưa đủ nodes online, parallel startup theo runbook |
-| RPO target fail dù queue Ready=0 | Events missing trước consumer commit, source hết retention | Đối chiếu event IDs/outbox/inbox |
-| Privileged service user được tìm thấy trong audit | IAM drift/role inheritance | Owner review, remove privilege với canary negative tests |
-| Audit nói “không có users” | Export đã `exclude_users` | Thu đúng internal ACL report, xem external IdP |
-| TLS expiry metric báo OK nhưng client trust fail | Cert còn hạn nhưng CA/SAN không hợp lệ | Full chain/hostname check thay vì chỉ NotAfter |
-| Pod Ready nhưng messaging end-to-end fail | TCP readiness chỉ đo listener, không đo business | Synthetic publish/consume + DB SLO |
+| Vault updated yet app still logs in with old password | Env vars / connection pool not reloaded | Rolling restart / new connections; check runtime config |
+| Old password fails login yet user keeps publishing | Open AMQP connection already authenticated | List user connections and close/revoke |
+| Valid new password rejected | Missing vhost ACL, wrong backend, wrong Secret key | Check authN/backend, vhost, and broker logs |
+| Deleted user causes app reconnect storm | Clients retrying with stale credentials | Roll out new secret cleanly to quiet reconnect storms |
+| New blue-green user connects yet fails publish | `write` regex misses target exchange | `list_user_permissions` + canary route test |
+| V2 consumer connects yet cannot consume | Wrong `read` regex or queue name | Check queue name and consumer ACLs |
+| Spring boot fails after tightening ACLs | `RabbitAdmin` auto-declaring topology | Separate provisioning job or scope narrow grants |
+| New routing key rejected | Topic permission regex | Inspect `set_topic_permissions` / `list_topic_permissions` |
+| UI hides queues | Management tag vs. AMQP ACL mismatch | Audit tags independently from AMQP permissions |
+| Old user sessions linger post-rotation | Missing user-scoped close or unrolled Pods | Close v1 sessions and audit Pod inventory |
+| New TLS cert on disk yet handshakes serve old cert | Stale PEM cache | `ssl:clear_pem_cache()` per node + test new handshake |
+| Handshakes fail post-CA switch | Clients miss CA-new in truststore | Use CA overlap; refresh Java `SSLContext`/truststore |
+| TLS hostname mismatch | Server cert SAN omits host/SNI | Reissue cert with proper SAN; keep verification enabled |
+| Valid mTLS cert fails AMQP login | Broken `EXTERNAL` plugin or DN mapping | Check cert DN/SAN mapping + user entry |
+| mTLS accepts clients without certs | `fail_if_no_peer_cert=false` or listener config | Review TLS listener options + negative tests |
+| Revoked client cert resumes cached TLS session | TLS session cache / open sockets | Review `reuse_sessions`, close sessions, refresh truststore |
+| CLI refuses connection after cookie swap | Cookie mismatch across CLI/nodes | Sync secret/permissions via coordinated procedure |
+| Node fails rejoin after cookie swap | Mixed cookies or DNS/nodename drift | Sync cookie cleanly; never reset PVCs |
+| Shovel bridge stops post-rotation | Broken source/dest URI creds or TLS trust | Check both ends and bridge status |
+| Federation link pops up in DR pointing at prod | Unscrubbed production `parameters` imported | Sever/disable links, rotate leaked URIs, scrub exports |
+| Queue depth grows after rotation | Consumers stalled on DB, auth errors, or retries | Check Ready/Unacked, consumers, app logs |
+| Confirm UNKNOWNs spike | Connections closed mid-publish | Outbox retries + consumer deduplication |
+| DR imported definitions yet queues stay empty | Metadata carries no message payloads | Replay outbox/journal or restore cold data |
+| Full disk restore fails | Nodename, version, or PVC mismatch | Keep backup immutable; match identity and upgrade path |
+| Quorum queue lacks majority | Lost replica members/network, not ACLs | Recover members; separate Khepri vs. queue groups |
+| Khepri lacks majority after cluster stop | Peer discovery, OrderedReady, or DNS | Bring sufficient peers online cleanly per runbook |
+| RPO fails even with Ready=0 | Missing events before DB commit or expired journal | Reconcile event IDs across outbox and inbox |
+| Audit spots over-privileged service user | IAM drift or inherited wildcard roles | Owner review, tighten ACLs, run negative tests |
+| Audit claims "zero users" | Ran export with `exclude_users` | Pull internal ACL report + inspect external IdP |
+| Expiry monitor shows green yet TLS fails | Valid `NotAfter` yet broken CA/SAN | Monitor full chain & hostname checks, not dates alone |
+| Pods Ready yet end-to-end messaging fails | TCP check tests listener only, not business path | Run synthetic canary publish/consume + DB checks |
 
-### 28.1. Những điều không nên làm khi xử lý nhanh
+### 28.1. Anti-patterns during urgent fixes
 
-- Không phát tán `definitions.json` full chứa password hashes hoặc Federation/Shovel URIs.
-- Không dùng `.*` permissions tạm mà không expiry/owner.
-- Không tắt TLS certificate verification/hostname checking để bypass lỗi rollout.
-- Không xóa users ngẫu nhiên trong production trước khi inventory owner/app dependencies.
-- Không rotate Erlang cookie bằng thay file từng Pod thiếu runbook cluster/quorum.
-- Không dùng `rabbitmqctl close_all_connections --global` chỉ vì một service password đã đổi.
-- Không xóa PVC, reset cluster hoặc purge DLQ khi DR chưa xác định nguồn dữ liệu.
-- Không coi absence của lỗi auth trong 5 phút là bằng chứng mọi account cũ đã được thu hồi.
-- Không đo business recovery chỉ bằng số connections hoặc Pod Ready.
+- Never share full `definitions.json` containing password hashes or Shovel/Federation URIs.
+- Never apply `.*` grants "temporarily" without owner and expiry.
+- Never disable TLS cert/hostname checks to push a rollout through.
+- Never delete users randomly in production without checking owners and dependencies.
+- Never swap `.erlang.cookie` Pod-by-Pod without cluster/quorum procedures.
+- Never run `rabbitmqctl close_all_connections --global` for a single app password change.
+- Never wipe PVCs, reset clusters, or purge DLQs before securing recovery sources.
+- Never cite "5 minutes of quiet logs" as proof all old accounts were revoked.
+- Never measure business recovery purely by connection count or Pod Ready.
 
-## 29. Checklist nghiệm thu theo ba chủ đề
+## 29. Acceptance checklists across all three themes
 
-### 29.1. Recovery và tính toàn vẹn
+### 29.1. Recovery and data integrity
 
-- [ ] Có asset inventory đầy đủ (queue types, replica groups, owners, stream retention).
-- [ ] RPO/RTO được định nghĩa theo business events và có dữ liệu đo RPA/RTA.
-- [ ] Definitions export và backups có checksum, encryption, owner, retention.
-- [ ] Phân biệt definitions-only với message data + app DB/outbox.
-- [ ] Đã test node failover N-1 và majority check trước maintenance.
-- [ ] Đã test cold restore hoặc journal replay trong môi trường cô lập.
-- [ ] Raw data restore giữ đúng nodename/version/PVC mapping.
-- [ ] Đã xác minh Khepri cluster majority và từng quorum/stream group majority.
-- [ ] Classic queue owners/data directories có kế hoạch DR.
-- [ ] Publisher có confirms/mandatory returns, xử lý UNKNOWN.
-- [ ] Consumers ACK sau business DB commit và có idempotency.
-- [ ] DLQ/retention/backlog không bị bỏ sót khi DR.
-- [ ] Không có test nào phá dữ liệu production.
-- [ ] Sau restore có synthetic canary và đối chiếu event IDs/business SLO.
-- [ ] Có action items và ngày diễn tập lại.
+- [ ] Complete asset inventory covering queue types, replica groups, owners, and stream retention.
+- [ ] Business-event RPO/RTO defined and backed by measured RPA/RTA drills.
+- [ ] Definitions exports and backups checksummed, encrypted, owned, and retention-managed.
+- [ ] Team clearly separates definitions-only from broker message stores and app DB/outbox.
+- [ ] N-1 node failover and majority checks verified prior to maintenance.
+- [ ] Cold restores or journal replays tested in isolated environments.
+- [ ] Raw disk restores preserve exact nodenames, versions, and PVC mappings.
+- [ ] Khepri cluster majority and individual quorum/stream majorities verified separately.
+- [ ] Classic queue data-owning nodes mapped with explicit DR plans.
+- [ ] Publishers use confirms and mandatory returns and recover UNKNOWN states.
+- [ ] Consumers ACK after DB commit with idempotent deduplication.
+- [ ] DLQ, retention, and backlog accounted for during DR.
+- [ ] Drills never corrupt or mutate production data.
+- [ ] Post-restore validation runs synthetic canaries and reconciles event IDs/business SLOs.
+- [ ] Postmortem action items and next drill dates scheduled.
 
-### 29.2. Rotation và secrets
+### 29.2. Secret rotation
 
-- [ ] Mỗi secret có owner, scope, expiry/rotation policy và cách revoke.
-- [ ] Passwords/certs/CA/OAuth/Erlang cookie/Shovel URIs được phân loại riêng.
-- [ ] Không có plaintext credentials trong Git, CI logs, terminal history, tickets.
-- [ ] New user/cert được canary test trước khi cutover (trừ emergency containment).
-- [ ] App có cơ chế nhận credentials mới: restart/reconfigure/reconnect.
-- [ ] Existing old AMQP sessions được kiểm kê và đóng/revoke theo deadline.
-- [ ] Negative test old user/password/old client cert sau revocation.
-- [ ] TLS server cert/key nạp lại đúng nodes, new handshake thấy SAN/issuer mới.
-- [ ] CA rollover có overlap và removal plan; không bỏ TLS peer verification.
-- [ ] mTLS `EXTERNAL` identity mapping và vhost ACL pass.
-- [ ] Erlang cookie không bị rotate độc lập thiếu quorum-safe procedure.
-- [ ] Kubernetes Secret mount/env behavior đã kiểm chứng.
-- [ ] Shovel/Federation source/destination identities được cập nhật và secrets đã scrub.
-- [ ] Publisher/consumer outbox/retry/ACK không mất business event trong cutover.
-- [ ] Backup secret material đã cũ được xử lý theo retention/security policy.
-- [ ] Emergency rotation có evidence/security sign-off.
+- [ ] Every secret has an owner, scope, expiry/rotation policy, and revocation runbook.
+- [ ] Passwords, TLS certs, CAs, OAuth/LDAP creds, Erlang cookies, and Shovel URIs classified separately.
+- [ ] Zero plaintext secrets in Git, CI logs, shell history, or tickets.
+- [ ] New credentials/certs canary-tested prior to full cutover (except emergency leaks).
+- [ ] Apps implement clean reload/reconfigure/reconnect paths.
+- [ ] Existing AMQP sessions using old secrets inventoried and terminated by deadline.
+- [ ] Negative tests confirm revoked users/passwords/client certs fail post-rotation.
+- [ ] Broker TLS certs/keys reloaded cleanly across all nodes with verified SAN/issuer handshakes.
+- [ ] CA rollovers use safe trust overlap and planned removal without skipping peer checks.
+- [ ] mTLS `EXTERNAL` identity mapping and vhost ACLs verified.
+- [ ] Erlang cookie never rotated casually without quorum-safe procedures.
+- [ ] Kubernetes env vs. projected-mount reload behavior tested end-to-end.
+- [ ] Shovel/Federation source/dest identities rotated with exports scrubbed.
+- [ ] Outbox/retry/ACK pipelines prevent event loss throughout cutover.
+- [ ] Retired secret material purged from old backups/stores per security policy.
+- [ ] Emergency rotations capture forensic evidence and security sign-off.
 
-### 29.3. Rà soát quyền
+### 29.3. Access reviews
 
-- [ ] Có registry user→owner→service→vhosts→permissions→expiry.
-- [ ] Không có service identity dùng admin tag không có lý do.
-- [ ] Runtime publisher không có `configure` nếu topology được provision trước.
-- [ ] Runtime consumer chỉ có `read` resource scope cần thiết.
-- [ ] Topic permissions được review nơi topic exchange/protocol phù hợp.
-- [ ] Regex anchors và escape được kiểm tra; không có `.*` wildcard ngoài approval.
-- [ ] Dùng vhosts riêng cho trust boundaries hợp lý.
-- [ ] External authN/authZ (LDAP/OAuth) được review ở nguồn thực.
-- [ ] User permissions thay đổi có connection cache/reconnect plan.
-- [ ] Old service accounts, abandoned privileges và break-glass sessions được revoke.
-- [ ] Management HTTP API, TLS listeners và Prometheus endpoints có network access control.
-- [ ] Kubernetes Secret RBAC không cho mọi pods/users đọc credential.
-- [ ] Dynamic Shovel/Federation remote accounts không dùng cluster-wide admin.
-- [ ] Positive và negative tests chứng minh new ACL đúng.
-- [ ] Audit reports không chứa full passwords, private keys hoặc URI secrets.
-- [ ] Findings có owner/approval/deadline và retest pass.
-- [ ] Audit/DR regressions được chạy lại sau mỗi major upgrade.
+- [ ] Registry links `user → owner → service → vhosts → permissions → expiry`.
+- [ ] Zero runtime service users hold unwarranted `administrator` tags.
+- [ ] Runtime publishers omit `configure` when topology is pre-provisioned.
+- [ ] Runtime consumers hold `read` strictly for required queues.
+- [ ] Topic permissions reviewed wherever topic exchanges/protocols apply.
+- [ ] Regex anchors and escapes verified; zero unapproved `.*` wildcards.
+- [ ] Distinct vhosts isolate separate trust boundaries appropriately.
+- [ ] External authN/authZ (LDAP/OAuth) audited against upstream IdPs.
+- [ ] Permission changes include session cache/reconnect execution plans.
+- [ ] Orphaned accounts, stale grants, and break-glass sessions revoked.
+- [ ] Management API, TLS listeners, and Prometheus ports protected at network layers.
+- [ ] Kubernetes Secret RBAC blocks unauthorized Pod/user reads.
+- [ ] Shovel/Federation accounts omit cluster-wide admin privileges.
+- [ ] Positive and negative access tests validate updated ACLs.
+- [ ] Audit artifacts omit passwords, private keys, and credentialed URIs.
+- [ ] Findings carry owners, approvals, due dates, and passing retests.
+- [ ] Audit and DR regressions re-run after every major upgrade.
 
-## 30. Câu hỏi tự đánh giá có đáp án
+## 30. Self-assessment questions and answers
 
-1. **Definitions JSON có chứa messages Ready/Unacked không?** — Không; nó lưu schema/topology, không chứa queue payloads.
-2. **Khepri lưu messages của quorum queues không?** — Không; Khepri lưu metadata, queue messages nằm ở storage/Raft groups riêng.
-3. **Tại sao quorum replication chưa phải backup?** — Logical deletions/expiry và disaster toàn cluster có thể ảnh hưởng mọi replicas.
-4. **Cold backup raw message data cần gì?** — Stop node/cluster phối hợp, same nodename, consistency/restore drill.
-5. **RTO đo khi nào kết thúc?** — Khi business messaging SLO được khôi phục, không chỉ Pod Ready.
-6. **RPO theo definitions export mỗi giờ có bảo vệ message không?** — Không; message RPO cần nguồn data/replay riêng.
-7. **Publisher confirm UNKNOWN có nghĩa chắc chắn chưa được lưu không?** — Không, có thể confirm bị mất; outbox + idempotency.
-8. **ACK consumer bị mất sau DB commit có thể redeliver không?** — Có, consumer cần dedupe.
-9. **Đổi password có tự ngắt existing AMQP sessions không?** — Không; cần đóng/reconnect có kiểm soát.
-10. **Lệnh/hành động đóng toàn bộ connections của một user qua rabbitmqadmin v2?** — `rabbitmqadmin close user_connections --username <user>`.
-11. **Vì sao blue-green username dễ thu hồi hơn in-place?** — Tách old/new connections theo identity, cho phép canary và revoke riêng.
-12. **Credential leak có nên giữ old password làm rollback lâu dài?** — Không; revoke/rotate ngay theo incident policy.
-13. **Bản definitions full có thể chứa secrets gì?** — Password hashes và URI credentials trong runtime parameters.
-14. **RabbitMQ server TLS cert thay mới có cần restart mọi node không?** — Không mặc định; có thể thay PEM files rồi clear cache theo docs.
-15. **Lệnh refresh TLS PEM cache?** — `rabbitmqctl eval 'ssl:clear_pem_cache().'` trên từng node.
-16. **Refresh broker PEM cache có tự update Java client truststore trong JVM không?** — Không.
-17. **CA rollover cần giai đoạn overlap khi nào?** — Khi không có compromise, trước khi cả server/clients chuyển sang CA mới.
-18. **TLS peer verification nên tắt để nhanh hết lỗi rollover không?** — Không.
-19. **mTLS client certificate hợp lệ có tự cấp write permission mọi exchange không?** — Không; vẫn cần vhost ACL/topic authZ.
-20. **`EXTERNAL` sử dụng gì để nhận diện client?** — X.509/client certificate mapping theo plugin/config.
-21. **Erlang cookie khác password AMQP thế nào?** — Cookie xác thực Erlang node/CLI distribution, không phải app user login.
-22. **Erlang cookie có thể đổi từng node độc lập an toàn không?** — Không, phải theo coordinated cluster procedure.
-23. **Kubernetes Secret update có tự sửa env vars container đang chạy không?** — Không.
-24. **Spring `CachingConnectionFactory` có tự reauth khi password đổi trong vault không?** — Không mặc định; cần runtime reconfigure/reconnect.
-25. **Thứ tự của `set_permissions`?** — `configure`, `write`, `read` regex.
-26. **Phân quyền theo vhost có ngăn CPU load từ các vhost khác không?** — Không; vhost là logical auth/resource namespace, không isolation tuyệt đối tài nguyên.
-27. **`^$` trong resource permission nghĩa gì?** — Thực tế không khớp resource thông thường, dùng để chặn quyền.
-28. **Topic permissions kiểm soát theo gì?** — Routing key trên topic exchange theo user/vhost/exchange.
-29. **Management `administrator` tag tự cho phép basic.consume mọi queue không?** — Không, AMQP resource permissions cần riêng.
-30. **Vì sao audit không chỉ dựa vào `list_users`?** — Cần per-vhost grants, topic permissions, external IdP và owner mapping.
-31. **Tại sao clear_permissions không đủ khi cần revoke khẩn?** — Existing connections và authZ caches có thể vẫn giữ quyền tạm thời.
-32. **Xóa user internal có ảnh hưởng connections của user không?** — RabbitMQ docs cho biết deletion sẽ đóng chúng.
-33. **Shovel `on-confirm` có tạo immutable backup không?** — Không; nó di chuyển message, cần replay/idempotency.
-34. **Sao phải test invalid permissions?** — Để chứng minh new service identity không truy cập tài nguyên ngoài scope.
-35. **Một bài GameDay kết thúc chỉ nhờ queue depth=0 có đủ không?** — Không; cần event IDs, DB commit, DLQ và SLO.
-36. **Sau certificate rotation còn old connections thì sao?** — Chúng có thể giữ TLS sessions cũ; tùy policy cần reconnect/close.
-37. **Số lượng events trong restored queue bằng source có chứng minh đúng data không?** — Không; có thể thiếu/trùng IDs.
-38. **Làm sao bảo vệ backup `definitions.json`?** — Encrypt, RBAC, retention, audit và không đưa secrets vào Git.
-39. **Khi nào dùng external monitoring thay broker liveness?** — Với business synthetic checks, alarms, quorum/queue SLO.
-40. **Một audit/rotation “pass” phải có gì?** — New credentials hoạt động đúng scope, old access revoked, message integrity và audit evidence.
+1. **Do Definitions JSON files contain Ready/Unacked messages?** — No; they capture schema/topology, not queue payloads.
+2. **Does Khepri store quorum queue messages?** — No; Khepri stores metadata while queue messages live in separate Raft/storage directories.
+3. **Why doesn't quorum replication replace backups?** — Logical deletions, TTL expiry, and cluster-wide disasters impact replicas alike.
+4. **What does a cold raw message backup require?** — Coordinated node/cluster stop, exact nodenames, consistency checks, and restore drills.
+5. **When does the RTO clock stop?** — When business messaging SLOs recover, not merely when Pods report Ready.
+6. **Does hourly definitions export guarantee a 1-hour message RPO?** — No; message RPO requires data backups or replay journals.
+7. **Does publisher confirm UNKNOWN prove the broker rejected the message?** — No; the broker may have persisted it before the confirm dropped—rely on outbox + idempotency.
+8. **Can a consumer ACK lost after DB commit trigger redelivery?** — Yes; consumers must deduplicate idempotently.
+9. **Does changing a password kill open AMQP sessions automatically?** — No; close or reconnect sessions explicitly.
+10. **How do you close all connections for one user via `rabbitmqadmin` v2?** — `rabbitmqadmin close user_connections --username <user>`.
+11. **Why are blue-green usernames easier to revoke than in-place password edits?** — They isolate old vs. new traffic by identity, enabling canarying and targeted session closure.
+12. **On credential compromise, should you keep the old password as a fallback?** — Never; revoke/rotate immediately per incident policy.
+13. **Which secrets can appear inside full definitions exports?** — User password hashes and runtime parameter URIs containing credentials.
+14. **Must every broker node restart when rotating TLS server certificates?** — Not necessarily; replace PEM files on disk and clear caches per docs.
+15. **What command clears the TLS PEM cache?** — `rabbitmqctl eval 'ssl:clear_pem_cache().'` on each node.
+16. **Does clearing broker PEM caches update in-memory Java client truststores?** — No.
+17. **When is a CA overlap phase appropriate?** — During routine non-compromise rollovers before switching servers and clients to CA-new.
+18. **Should you disable TLS peer verification temporarily to get past rollover errors?** — No.
+19. **Does a valid mTLS client cert automatically permit publishing to any exchange?** — No; vhost ACLs and topic authZ still govern access.
+20. **What does `EXTERNAL` authentication inspect?** — Client X.509 certificates mapped per plugin/broker configuration.
+21. **How does the Erlang cookie differ from AMQP passwords?** — The cookie authenticates Erlang nodes and CLIs for distribution, not application logins.
+22. **Can Erlang cookies be rotated node-by-node casually on a live cluster?** — No; follow coordinated cluster procedures.
+23. **Does updating a Kubernetes Secret automatically refresh env vars in running containers?** — No.
+24. **Does Spring `CachingConnectionFactory` re-authenticate automatically when a vault secret rotates?** — Not out of the box; trigger controlled reconnects or reloads.
+25. **What is the order of arguments in `set_permissions`?** — `configure`, `write`, `read` regexes.
+26. **Do vhosts isolate CPU load across tenants?** — No; vhosts isolate logical namespaces and ACLs rather than hard hardware quotas.
+27. **What does `^$` mean in RabbitMQ permission regexes?** — Matches no normal resource name, effectively blocking that permission class.
+28. **What do topic permissions filter?** — Routing keys on topic exchanges per user, vhost, and exchange.
+29. **Does the Management `administrator` tag automatically allow `basic.consume` on every queue?** — No; AMQP resource permissions apply separately.
+30. **Why isn't `list_users` alone sufficient for access audits?** — You must inspect per-vhost grants, topic permissions, external IdPs, and owner mappings.
+31. **Why is `clear_permissions` insufficient during urgent revocations?** — Open connections and authZ caches may retain access temporarily.
+32. **What happens to open connections when deleting an internal RabbitMQ user?** — RabbitMQ documentation notes deleting the user closes its connections.
+33. **Does Shovel `on-confirm` create an immutable backup?** — No; it moves messages and still requires replay/idempotency planning.
+34. **Why run negative permission tests?** — To verify new identities genuinely fail out-of-scope operations.
+35. **Is `queue depth = 0` enough to pass a GameDay?** — No; verify event IDs, DB commits, DLQs, and business SLOs.
+36. **Why watch lingering old connections after TLS cert rotation?** — They may continue using older TLS sessions until closed/reconnected per policy.
+37. **If a restored queue matches the source message count, is data integrity proven?** — No; individual event IDs could still be missing or duplicated.
+38. **How should `definitions.json` backups be protected?** — Encryption, RBAC, retention, auditing, and never committing secrets to Git.
+39. **When should you rely on external checks instead of broker liveness probes?** — For synthetic end-to-end messaging checks, alarms, and quorum/queue SLOs.
+40. **What defines a passing rotation and access review?** — New credentials work strictly within scope, old sessions/credentials are revoked, zero events dropped, and complete audit evidence exists.
 
-## 31. Tổng kết và nguyên tắc hành động
+## 31. Summary and guiding principles
 
-Trong vận hành RabbitMQ production, **phục hồi**, **luân phiên bí mật** và **rà soát quyền** không nên là ba danh sách công việc tách biệt.
+In production RabbitMQ operations, **recovery drills**, **secret rotation**, and **access reviews** should never run as isolated silos:
 
-- Diễn tập phục hồi phải chứng minh được data/event recovery với **RPO/RTO thật**, không chỉ cluster có quorum hoặc definitions import thành công.
-- Secret rotation phải đi hết đường từ secret manager đến **new authenticated connections**, đóng old sessions, kiểm tra publisher confirms/returns và consumer ACK/idempotency.
-- TLS/certificate rotation cần xử lý **broker PEM cache, SAN/CA trust, Java client truststores và existing sessions**; Erlang cookie là control-plane secret đặc biệt.
-- Least privilege là ma trận **user × vhost × configure/write/read × topic keys**, tách **Management tags** khỏi AMQP ACL, kiểm toán cả external IdP và integration links.
-- Mọi thay đổi đều cần **positive + negative access tests**, monitoring không lộ secrets, backup/replay path và owner chịu trách nhiệm.
-- Một thay đổi an toàn phải vừa **chặn quyền không cần thiết**, vừa giữ khả năng xử lý những event đã được broker xác nhận hoặc đã commit trong source journal.
+- Recovery drills must prove event/data recovery with **real RPO/RTO metrics**, never just healthy quorum or definitions imports.
+- Secret rotations must cover the full lifecycle from secret manager to **freshly authenticated connections**, closing legacy sessions while verifying confirms/returns and consumer ACKs/idempotency.
+- TLS rollovers require managing **broker PEM caches, SAN/CA trust, Java truststores, and lingering sessions**; Erlang cookies require dedicated cluster control-plane care.
+- Least privilege spans **user × vhost × configure/write/read × topic keys**, keeps **Management tags** separate from AMQP ACLs, and covers external IdPs and Shovel/Federation links.
+- Every change needs **positive + negative access tests**, secret-safe telemetry, verified backup/replay paths, and accountable owners.
+- Safe operations both **strip unnecessary privileges** and **protect every confirmed or journaled business event**.
 
-**Thước đo cuối cùng:** sau một lần diễn tập hoặc luân phiên, hệ thống vẫn xử lý đúng event IDs, không double-apply business side effects, không có user/certificate cũ còn truy cập trái phép, và đội vận hành có đủ bằng chứng để kiểm toán cũng như phục hồi lại trong một sự cố thật.
+**Ultimate measure:** after every drill or rotation, your pipeline still processes exact event IDs with zero double side effects, zero legacy users or certificates retain unauthorized access, and your team holds complete audit and recovery proof ready for real incidents.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): definitions vs message data; cold backup, node identity, raw disk restore.
+- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): definitions vs. message data; cold backup, node identity, raw disk restore.
 - [RabbitMQ — Schema Definition Export and Import](https://www.rabbitmq.com/docs/definitions): full exports, transformations, sensitive hashes/runtime parameters.
-- [RabbitMQ — Metadata Store / Khepri](https://www.rabbitmq.com/docs/metadata-store): Khepri metadata vs queue/stream data.
-- [RabbitMQ — Khepri Clustering](https://www.rabbitmq.com/docs/metadata-store/clustering): cluster metadata majority và startup/recovery.
+- [RabbitMQ — Metadata Store / Khepri](https://www.rabbitmq.com/docs/metadata-store): Khepri metadata vs. queue/stream data.
+- [RabbitMQ — Khepri Clustering](https://www.rabbitmq.com/docs/metadata-store/clustering): cluster metadata majority and startup/recovery.
 - [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): quorum membership, leader recovery, replicated queue durability.
 - [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): retention, replay, stream members.
 - [RabbitMQ — Authentication and Access Control](https://www.rabbitmq.com/docs/access-control): internal users, permissions, topic authorization, revoking users, credential rotation.
-- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_users`, `list_permissions`, `set_permissions`, `set_topic_permissions` và connections.
+- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_users`, `list_permissions`, `set_permissions`, `set_topic_permissions`, and connections.
 - [RabbitMQ — rabbitmqadmin v2](https://www.rabbitmq.com/docs/management-cli): user-scoped close connections, CLI and HTTP API actions.
 - [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): `/api/users/{user}`, `/api/connections/username/{username}`.
 - [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): certificate/CA/mTLS, `EXTERNAL`, TLS PEM cache rotation, trust store.
 - [RabbitMQ — Troubleshooting TLS](https://www.rabbitmq.com/docs/troubleshooting-ssl): certificate chain, SAN, PEM files/permissions.
 - [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): Erlang cookie, node name, network distribution.
-- [RabbitMQ — Kubernetes Cluster Operator](https://www.rabbitmq.com/kubernetes/operator/using-operator): TLS Secret, reload cert, inter-node mTLS và Operator reconciliation.
+- [RabbitMQ — Kubernetes Cluster Operator](https://www.rabbitmq.com/kubernetes/operator/using-operator): TLS Secret, reload cert, inter-node mTLS, and Operator reconciliation.
 - [RabbitMQ — Upgrading](https://www.rabbitmq.com/docs/upgrade): quorum-critical checks, graceful drain, maintenance/rolling changes.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): node health checks vs application/business monitoring.
-- [RabbitMQ — Prometheus Monitoring](https://www.rabbitmq.com/docs/prometheus): broker metrics, queue backlog/Unacked/alarms và alerts.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): node health checks vs. application/business monitoring.
+- [RabbitMQ — Prometheus Monitoring](https://www.rabbitmq.com/docs/prometheus): broker metrics, queue backlog/Unacked/alarms, and alerts.
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publish/ACK semantics and redelivery.
 - [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): reconnection, duplicates, idempotency/outcome uncertainty.
 - [RabbitMQ — Shovel](https://www.rabbitmq.com/docs/shovel): cross-broker message movement and acknowledgements.
-- [RabbitMQ — Federation](https://www.rabbitmq.com/docs/federation): upstream links, remote identity và data movement.
+- [RabbitMQ — Federation](https://www.rabbitmq.com/docs/federation): upstream links, remote identity, and data movement.
 - [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): RabbitTemplate confirms/returns, listener ACKs/reconnection.
 - [Spring Boot — AMQP 0-9-1 Integration](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): Spring RabbitMQ connection configuration.
-- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): env vs mounted secret behavior và access controls.
+- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): env vs. mounted secret behavior and access controls.
 - [Kubernetes — Good Practices for Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/): RBAC, encryption, least privilege.
-
-
-
-
-
-
-
-

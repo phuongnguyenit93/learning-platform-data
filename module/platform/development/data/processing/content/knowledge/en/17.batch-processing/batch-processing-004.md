@@ -1,67 +1,67 @@
-# Đọc, biến đổi và ghi theo khối
+# Reading, Transforming, and Writing in Chunks
 
-> **Chương:** Xử lý theo lô  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Batch Processing  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joins, and aggregation, combining Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while handling state, time windows, load throttling, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một job batch nên **đọc – biến đổi – ghi theo khối (chunk)** thay vì giữ toàn bộ tập nguồn trong bộ nhớ.
-2. Phân biệt **batch nghiệp vụ**, **chunk trong bộ nhớ**, **micro-batch theo thời gian** và **transaction/commit batch**; biết vì sao chúng không mặc nhiên trùng ranh giới.
-3. Thiết kế pipeline theo luồng: đọc tuần tự, validate/normalize, filter/map trên một khối có giới hạn, ghi tăng dần, giải phóng tham chiếu.
-4. Viết chương trình **Java 17** với `BufferedReader`, `BufferedWriter`, `record`, `Stream API` và `Math.addExact` để xử lý tệp lớn mà không gọi `readAllLines` trên toàn nguồn.
-5. Kiểm soát **chunk size**, kích thước bản ghi, số khối đồng thời, buffer, heap/RSS và throughput.
-6. Phân biệt việc **ghi được một khối** với việc **đã công bố đầu ra hoàn chỉnh**; xử lý staging, lỗi giữa chừng, replay và idempotency.
-7. Nhận diện giới hạn của xử lý theo khối đối với **group-by, sort, distinct, join, dedup, window và incremental update**.
-8. Đối soát số dòng, số bản bị lọc, tổng tiền, phiên bản nguồn/đích và kết quả khi đổi kích thước chunk hoặc thứ tự thực thi.
+1. Explain why a batch job should **read – transform – write in chunks** instead of holding the entire source dataset in memory.
+2. Distinguish **business batch**, **in-memory chunk**, **time-based micro-batch**, and **transaction/commit batch**; understand why their boundaries do not automatically coincide.
+3. Design a streaming-style pipeline: sequential reading, validation/normalization, filtering/mapping on a bounded chunk, incremental writing, and releasing references.
+4. Write a **Java 17** program with `BufferedReader`, `BufferedWriter`, `record`, `Stream API`, and `Math.addExact` to process large files without calling `readAllLines` on the whole source.
+5. Control **chunk size**, record size, concurrent chunk count, buffers, heap/RSS, and throughput.
+6. Distinguish **writing one chunk** from **publishing the complete output**; handle staging, mid-run errors, replay, and idempotency.
+7. Identify limitations of chunked processing for **group-by, sort, distinct, join, dedup, window, and incremental updates**.
+8. Reconcile row counts, filtered counts, monetary totals, source/target versions, and outputs when changing chunk size or execution order.
 
-## 2. Bài toán: xử lý file lớn hơn heap
+## 2. Problem: Processing a File Larger Than the Heap
 
-Một hệ thống DATA_PROCESSING nhận tệp CSV chứa sự kiện thanh toán. Job phải:
+A DATA_PROCESSING system receives a CSV file containing payment events. The job must:
 
-- Chỉ giữ sự kiện `CAPTURED` hợp lệ bằng **VND**.
-- Chuẩn hóa `occurredAt` có offset về **phút UTC**.
-- Ghi các sự kiện được giữ vào tệp CSV mới.
-- Báo số bản ghi đọc, số bản bị lọc, số bản ghi và tổng tiền đã thu.
-- Không nạp toàn bộ file vào heap và không công bố output dở dang khi lỗi.
+- Keep only valid `CAPTURED` events in **VND**.
+- Normalize offset-aware `occurredAt` timestamps to **UTC minutes**.
+- Write retained events into a new CSV file.
+- Report records read, records filtered, records written, and total captured amount.
+- Never load the whole file into the heap and never publish partial output on error.
 
-Giả sử tệp sản xuất là **40 GiB**, trong khi Java heap chỉ **512 MiB**. Một cách làm không phù hợp:
+Suppose the production file is **40 GiB**, while the Java heap is only **512 MiB**. An unsuitable approach:
 
 ~~~java
-// Ví dụ phản diện: giữ mọi dòng nguồn trong RAM.
+// Anti-pattern: holds every source line in RAM.
 List<String> lines = Files.readAllLines(inputPath);
 
-// Tiếp tục giữ thêm các object đã phân tích.
+// Retains all parsed objects as well.
 List<Payment> payments = lines.stream()
     .skip(1)
     .map(MyCsvParser::parse)
     .toList();
 ~~~
 
-Ở đoạn minh họa này, `MyCsvParser` là thành phần ứng dụng giả định. Vấn đề không phải parser cụ thể mà là `readAllLines` và `toList` đang giữ tất cả dòng và object trong RAM. Bộ nhớ thực còn có chuỗi, object header, mảng, tham chiếu và buffer; kích thước file trên đĩa **không phải** kích thước heap cần dùng.
+In this snippet, `MyCsvParser` is a hypothetical application component. The problem is not the specific parser, but that `readAllLines` and `toList` keep all lines and objects in RAM. Actual memory also includes strings, object headers, arrays, references, and buffers; file size on disk is **not** the heap required.
 
-Hướng thay thế:
+Alternative approach:
 
 ~~~text
-Mở reader cho nguồn
-Mở writer cho tệp staging
-Lặp:
-    đọc tối đa C dòng hợp lệ vào một chunk
-    validate, filter, transform trong chunk
-    ghi từng kết quả của chunk xuống writer
-    xóa tham chiếu đến dữ liệu chunk
-Khi hoàn thành:
-    đóng writer/reader
-    kiểm tra kết quả và trạng thái
-    publish staging file thành output hoàn chỉnh
+Open reader for source
+Open writer for staging file
+Loop:
+    read up to C valid lines into a chunk
+    validate, filter, transform within chunk
+    write each result in chunk to writer
+    clear references to chunk data
+When finished:
+    close writer/reader
+    verify counts and status
+    publish staging file as complete output
 ~~~
 
-Nếu `C` là số bản ghi tối đa trong mỗi chunk và độ dài mỗi bản ghi được giới hạn, lượng dữ liệu đầu vào sống cùng lúc sẽ tỷ lệ với `C`, **không tỷ lệ với tổng số dòng N**. Nhưng nếu còn một `HashMap`, queue hoặc list toàn cục giữ kết quả của mọi chunk thì bộ nhớ vẫn có thể tăng theo N.
+If `C` is the maximum records per chunk and each record's length is bounded, live input data scales with `C`, **not with total rows N**. However, if a global `HashMap`, queue, or list still retains results from all chunks, memory can still grow with N.
 
-### 2.1. Bộ dữ liệu dùng xuyên suốt
+### 2.1. Running Dataset
 
-Đầu vào `payments.csv` gồm bảy bản ghi (hai sự kiện `FAILED`):
+Input `payments.csv` has seven records (two `FAILED` events):
 
 ~~~csv
 eventId,accountId,eventType,occurredAt,amountVnd,currency
@@ -74,7 +74,7 @@ EVT-06,A,FAILED,2026-11-29T10:01:30Z,0,VND
 EVT-07,A,CAPTURED,2026-11-29T10:02:10Z,20000,VND
 ~~~
 
-Đầu ra mong muốn:
+Desired output:
 
 ~~~csv
 eventId,accountId,minuteStartUtc,amountVnd
@@ -85,169 +85,169 @@ EVT-05,B,2026-11-29T10:01:00Z,40000
 EVT-07,A,2026-11-29T10:02:00Z,20000
 ~~~
 
-Các số đối soát phải đúng:
+Reconciliation numbers must hold:
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 | --- | ---: |
-| Dòng dữ liệu đã đọc, không tính header | 7 |
-| Dòng `FAILED` hợp lệ bị lọc | 2 |
-| Dòng `CAPTURED` đã ghi | 5 |
-| Tổng `amountVnd` của các dòng ghi | **280000 VND** |
-| Số chunk với `chunkSize = 3` | **3**: [3, 3, 1] |
+| Data rows read, excluding header | 7 |
+| Valid `FAILED` rows filtered out | 2 |
+| `CAPTURED` rows written | 5 |
+| Total `amountVnd` of written rows | **280000 VND** |
+| Chunk count with `chunkSize = 3` | **3**: [3, 3, 1] |
 
-**Giới hạn nghiệp vụ:** ví dụ coi `CAPTURED` là sự kiện thu đã được nguồn xác nhận. Nó không tự xử lý hoàn tiền, chargeback, CDC cập nhật/xóa, nhiều tiền tệ, trùng `eventId` hoặc báo cáo kế toán; các yêu cầu đó cần contract và bước xử lý riêng.
+**Business limitation:** the example treats `CAPTURED` as a source-confirmed capture event. It does not handle refunds, chargebacks, CDC updates/deletes, multiple currencies, duplicate `eventId`s, or accounting reports; those require dedicated contracts and processing steps.
 
-## 3. Phân biệt bốn loại “lô”
+## 3. Distinguishing Four Types of "Batches"
 
-### 3.1. Batch nghiệp vụ
+### 3.1. Business Batch
 
-Batch nghiệp vụ là **tập dữ liệu trong phạm vi đã chốt**: ví dụ mọi giao dịch đã xác nhận trong ngày 29/11 theo một snapshot nguồn. Nó có danh tính (run ID, source snapshot, ngày/cửa sổ, version) và điều kiện hoàn tất.
+A business batch is the **dataset within a frozen scope**: for instance, all confirmed transactions on Nov 29 per a source snapshot. It has an identity (run ID, source snapshot, date/window, version) and completion criteria.
 
-Batch có thể chứa hàng tỷ dòng nên **không phải** một `List` trong heap.
+A batch can contain billions of rows, so it is **not** a `List` on the heap.
 
-### 3.2. Chunk trong bộ nhớ
+### 3.2. In-Memory Chunk
 
-Chunk là một **đơn vị xử lý kỹ thuật có kích thước giới hạn**, ví dụ tối đa 3.000 bản ghi. Chọn kích thước chunk để quản lý cấp phát, overhead đọc/ghi và throughput.
+A chunk is a **bounded technical unit of processing**, e.g., up to 3,000 records. Chunk size is chosen to manage allocations, read/write overhead, and throughput.
 
-Một batch nghiệp vụ có thể gồm nhiều nghìn chunk. Ranh giới giữa chunk 1 và chunk 2 thường **không có ý nghĩa nghiệp vụ**.
+One business batch may consist of thousands of chunks. The boundary between chunk 1 and chunk 2 usually carries **no business meaning**.
 
-### 3.3. Micro-batch
+### 3.3. Micro-Batch
 
-Micro-batch là một lô dữ liệu được thu thập/xử lý **theo nhịp thời gian hoặc nguồn vào liên tục**, ví dụ cứ 5 giây lấy một tập sự kiện mới rồi cập nhật state. Một micro-batch có thể tiếp tục được chia thành nhiều chunk trong RAM.
+A micro-batch is a batch of data collected/processed **at a time cadence or from a continuous source**, e.g., polling new events every 5 seconds and updating state. A micro-batch may itself be split into multiple in-RAM chunks.
 
-Nếu cùng khóa tổng hợp xuất hiện ở hai micro-batch, cần duy trì hoặc hợp nhất **trạng thái xuyên lô**. Không được xem kết quả từng micro-batch là tổng cuối toàn kỳ khi không có cơ chế merge.
+If the same aggregation key appears in two micro-batches, you must maintain or merge **cross-batch state**. Do not treat a single micro-batch's output as the final period total without a merge mechanism.
 
-### 3.4. Transaction/commit batch
+### 3.4. Transaction/Commit Batch
 
-Transaction batch là một nhóm thay đổi được **commit nguyên tử** (nếu hệ thống đích hỗ trợ) hoặc được quản lý bằng một **idempotency/commit protocol**.
+A transaction batch is a group of changes **committed atomically** (if the target supports it) or managed via an **idempotency/commit protocol**.
 
-Đây **không tự động** là chunk đang nằm trong RAM. Với file ở mục 2, ta có thể ghi ba chunk vào staging file, nhưng **chỉ công bố cả file sau khi mọi chunk hoàn thành**. Không có nghĩa mỗi chunk đã là một output cuối được commit độc lập.
+This is **not automatically** the chunk sitting in RAM. For the file in Section 2, we can write three chunks to a staging file, yet **publish the whole file only after all chunks complete**. That does not mean each chunk is an independently committed final output.
 
-| Đơn vị | Phạm vi | Mục đích | Có mặc nhiên atomic? |
+| Unit | Scope | Purpose | Automatically Atomic? |
 | --- | --- | --- | --- |
-| Batch nghiệp vụ | Toàn run/snapshot/kỳ | Định nghĩa dữ liệu cần xử lý | Không |
-| Chunk | Tối đa C record trong RAM | Giới hạn bộ nhớ, tối ưu throughput | Không |
-| Micro-batch | Tập sự kiện theo lần/nhịp | Xử lý liên tục có trạng thái | Không |
-| Transaction batch | Các thay đổi đích cùng commit | Tính nhất quán, retry | Tùy sink/transaction |
+| Business batch | Whole run/snapshot/period | Define data to be processed | No |
+| Chunk | Up to C records in RAM | Bound memory, optimize throughput | No |
+| Micro-batch | Events per wave/cadence | Continuous stateful processing | No |
+| Transaction batch | Target changes committed together | Consistency, retries | Depends on sink/transaction |
 
-## 4. Hợp đồng dữ liệu trước khi chia khối
+## 4. Data Contract Before Chunking
 
-Một pipeline chunked vẫn cần định nghĩa **hạt dữ liệu (grain)**, kiểu và điều kiện đầu vào.
+A chunked pipeline still requires defining **data grain**, types, and input constraints.
 
-### 4.1. Schema đầu vào
+### 4.1. Input Schema
 
-| Trường | Kiểu sau parse | Yêu cầu của ví dụ |
+| Field | Parsed Type | Example Requirement |
 | --- | --- | --- |
-| `eventId` | `String` | Không rỗng, chỉ chữ/số/gạch nối/gạch dưới |
-| `accountId` | `String` | Không rỗng, cùng quy ước mã |
-| `eventType` | Enum | Chỉ `CAPTURED` hoặc `FAILED` |
-| `occurredAt` | `Instant` | Chuỗi ISO-8601 có offset hợp lệ |
-| `amountVnd` | `long` | Không âm; `CAPTURED` phải dương |
-| `currency` | String | Chính xác `VND` trong phạm vi ví dụ |
+| `eventId` | `String` | Non-blank, alphanumeric/hyphen/underscore only |
+| `accountId` | `String` | Non-blank, same ID convention |
+| `eventType` | Enum | Only `CAPTURED` or `FAILED` |
+| `occurredAt` | `Instant` | Valid ISO-8601 string with offset |
+| `amountVnd` | `long` | Non-negative; `CAPTURED` must be positive |
+| `currency` | String | Exactly `VND` within example scope |
 
-Quy tắc chuẩn hóa thời gian:
+Time normalization rule:
 
 \[
 minuteStartUtc = \operatorname{truncateToMinute}
 (\operatorname{toInstant}(occurredAt)).
 \]
 
-Hai biểu diễn `2026-11-29T10:00:05Z` và `2026-11-29T17:00:05+07:00` phải cho cùng mốc phút UTC. Không dùng timezone mặc định của máy hoặc thời điểm đọc bản ghi để suy event time.
+Both `2026-11-29T10:00:05Z` and `2026-11-29T17:00:05+07:00` must yield the same UTC minute. Never use the machine's default timezone or read time to infer event time.
 
-### 4.2. Validate trước hay sau filter?
+### 4.2. Validate Before or After Filtering?
 
-Có hai chính sách khác nhau:
+Two policies exist:
 
-- **Validate toàn bộ bản ghi rồi filter:** mọi dòng nguồn, kể cả `FAILED`, phải parse được schema, thời gian, currency và amount theo hợp đồng.
-- **Filter sớm theo một số trường:** có thể bỏ qua việc parse những cột không cần cho `FAILED`, nhưng phải ghi rõ trường nào vẫn bắt buộc và cách phát hiện dữ liệu hỏng.
+- **Validate whole record then filter:** every source row, including `FAILED`, must pass schema, timestamp, currency, and amount parsing per contract.
+- **Early filter on select fields:** may skip parsing unused columns for `FAILED`, but must explicitly specify required fields and how corrupted data is detected.
 
-Bài này chọn **validate trước, filter sau**. Nếu một dòng `FAILED` sai timestamp, job vẫn báo lỗi thay vì im lặng bỏ qua. Đây là **chính sách minh họa**, không phải quy tắc bắt buộc cho mọi pipeline.
+This lesson chooses **validate first, filter later**. If a `FAILED` row has an invalid timestamp, the job raises an error instead of silently skipping it. This is an **illustrative policy**, not mandatory for every pipeline.
 
-### 4.3. Chọn cách xử lý lỗi
+### 4.3. Choosing Error Handling
 
-| Trường hợp | Chính sách minh họa | Phương án production có thể cân nhắc |
+| Case | Illustrative Policy | Production Options to Consider |
 | --- | --- | --- |
-| Header khác schema | Fail run | Hỗ trợ schema version/mapping đã phê duyệt |
-| Dòng có 7 cột thay vì 6 | Fail run | Parser CSV đúng chuẩn + quarantine |
-| Timestamp sai | Fail run | Quarantine kèm line number và lý do |
-| Currency không phải VND | Fail run | Route sang pipeline cho tiền tệ khác |
-| `FAILED` hợp lệ | Filter, tăng bộ đếm | Phân nhánh sang monitoring nếu cần |
-| Số tiền tràn `long` | Fail run | Dùng kiểu số chính xác hơn |
-| Sink hết dung lượng | Fail, không publish staging | Retry có giới hạn/điều phối lại |
-| Replay cùng event | Không được demo tự dedup | Dùng upstream dedup hoặc state store bền vững |
+| Header differs from schema | Fail run | Support approved schema versions/mappings |
+| Row has 7 columns instead of 6 | Fail run | RFC-compliant CSV parser + quarantine |
+| Bad timestamp | Fail run | Quarantine with line number and reason |
+| Non-VND currency | Fail run | Route to pipeline for other currencies |
+| Valid `FAILED` | Filter, increment counter | Branch to monitoring if needed |
+| Amount overflows `long` | Fail run | Use higher-precision numeric type |
+| Sink out of disk space | Fail, do not publish staging | Bounded retries/re-orchestration |
+| Replay of same event | Not auto-deduped in demo | Upstream dedup or durable state store |
 
-**Đừng dùng kích thước chunk để “che” bản ghi sai:** chunk nhỏ chỉ giúp sớm phát hiện lỗi hoặc giảm lượng công việc phải làm lại, không tự làm dữ liệu hợp lệ.
+**Do not use chunk size to "hide" bad records:** smaller chunks only catch errors earlier or reduce rework, they do not make invalid data valid.
 
-## 5. Thiết kế pipeline theo các ranh giới rõ ràng
+## 5. Pipeline Design Across Clear Boundaries
 
 ~~~mermaid
 flowchart LR
     S["Source snapshot / CSV"] --> R["BufferedReader"]
-    R --> C["Chunk tối đa C dòng"]
+    R --> C["Chunk of up to C lines"]
     C --> V["Validate + parse"]
     V --> F["Filter CAPTURED"]
     F --> M["Normalize + map"]
-    M --> W["BufferedWriter tới staging"]
-    W --> Q["Kiểm tra read/filter/write/sum"]
-    Q --> P["Publish phiên bản hoàn chỉnh"]
-    V -. "Lỗi -> không publish" .-> E["Fail/quarantine theo contract"]
+    M --> W["BufferedWriter to staging"]
+    W --> Q["Verify read/filter/write/sum"]
+    Q --> P["Publish complete version"]
+    V -. "Error -> no publish" .-> E["Fail/quarantine per contract"]
 ~~~
 
-### 5.1. Nguồn
+### 5.1. Source
 
-Nguồn cần **đủ và có thể đọc nhất quán**: file bất biến, snapshot object storage, transaction snapshot hoặc danh sách file từ manifest. Nếu nguồn bị ghi thêm/sửa giữa lúc quét, kết quả có thể thay đổi ngay trong một run.
+The source must be **complete and consistently readable**: immutable file, object storage snapshot, transaction snapshot, or manifested file list. If the source receives appends/edits mid-scan, results can shift within a single run.
 
-Nên pin thông tin **source snapshot/URI, kích thước, checksum/ETag hoặc commit version** theo khả năng hạ tầng. Không ghi đè nguồn trong lúc chạy nếu mục tiêu là tái lập.
+Pin **source snapshot/URI, size, checksum/ETag, or commit version** as supported by infrastructure. Do not overwrite the source mid-run if reproducibility is a goal.
 
-### 5.2. Bộ đọc
+### 5.2. Reader
 
-`BufferedReader` giúp giảm số lần gọi I/O so với đọc từng byte không buffer. Mỗi lần xử lý chỉ giữ **tối đa chunkSize bản ghi**. Nếu record có thể cực dài, cần giới hạn **độ dài dòng/byte**, vì `readLine()` có thể phải cấp phát một chuỗi dài bất thường.
+`BufferedReader` reduces I/O syscalls compared to unbuffered byte reads. Each iteration holds **at most chunkSize records**. If records can be arbitrarily long, bound **line/byte length**, because `readLine()` can allocate an unusually huge string.
 
-### 5.3. Bộ biến đổi
+### 5.3. Transformer
 
-Những bước chỉ dùng bản ghi hiện tại — parse, validate, normalize, filter, projection — có thể chạy **từng dòng hoặc trong chunk** mà không phải giữ trạng thái nghiệp vụ toàn tập.
+Steps depending only on the current record—parse, validate, normalize, filter, projection—can run **per line or per chunk** without keeping whole-dataset business state.
 
-`Stream API` có thể xử lý một `List` **chỉ chứa một chunk**, khác với gọi `toList` trên cả file. Nếu `chunkSize=C`, list kết quả tạm chứa nhiều nhất `C` bản ghi (trước khi tính thêm fan-out).
+`Stream API` can process a `List` **holding a single chunk**, unlike calling `toList` on the entire file. With `chunkSize=C`, the temporary output list holds at most `C` records (before any fan-out).
 
-### 5.4. Bộ ghi
+### 5.4. Writer
 
-`BufferedWriter` ghi từng dòng sau biến đổi. Việc gọi `write` thành công **không đồng nghĩa dữ liệu đã được công bố bền vững**; buffer, filesystem cache và cơ chế commit là các tầng khác nhau.
+`BufferedWriter` writes transformed lines incrementally. A successful `write` call **does not mean data is durably published**; buffers, OS filesystem caches, and commit protocols are separate layers.
 
-Chương trình minh họa ghi tới **tệp tạm cùng thư mục output**, đóng reader/writer, sau đó dùng thao tác rename/move nguyên tử **nếu filesystem hỗ trợ**. Không tự fallback sang copy một phần rồi công bố.
+The sample program writes to a **temporary file in the output directory**, closes reader/writer, then uses an atomic rename/move **if supported by the filesystem**. Never silently fall back to partial copy and publish.
 
-### 5.5. Đối soát trước công bố
+### 5.5. Reconciliation Before Publish
 
-Với chính sách validate toàn bộ rồi filter:
+Under the validate-all-then-filter policy:
 
 \[
 rowsRead = rowsFiltered + rowsWritten.
 \]
 
-Trong tập ví dụ: \(7 = 2+5\). Với các dòng được ghi:
+In the sample dataset: \(7 = 2+5\). For written rows:
 
 \[
 sumWritten = 100000+70000+50000+40000+20000
 =280000\ \text{VND}.
 \]
 
-Tổng chỉ tính **các sự kiện CAPTURED đã giữ**, không cộng hai dòng FAILED. Nếu có bước `flatMap` làm một input thành nhiều output, phương trình hàng phải được điều chỉnh bằng số output thực tế và quy tắc fan-out.
+The sum includes only **retained CAPTURED events**, not the two FAILED rows. If a `flatMap` expands one input into multiple outputs, the row equation must account for actual output count and fan-out rules.
 
-## 6. Java 17: đọc, biến đổi và ghi theo khối
+## 6. Java 17: Reading, Transforming, and Writing in Chunks
 
-### 6.1. Quyết định của ví dụ
+### 6.1. Decisions in the Example
 
-Chương trình sau có những giới hạn **công khai**:
+The following program states its limitations **explicitly**:
 
-1. Chạy trong **một JVM**, xử lý **một file nguồn**, không chạy đa luồng.
-2. `chunkSize` từ 1 đến 10.000; demo dùng **3**.
-3. Để giữ cận bộ nhớ khi đọc, **mỗi dòng tối đa 4.096 ký tự UTF-16**, kiểm tra *trước khi* xây chuỗi dòng hoàn chỉnh. Đây là giới hạn **ký tự**, không phải quota byte chính xác.
-4. CSV đơn giản đúng **6 cột**, không có dấu phẩy/nháy trong giá trị. Production có quoted fields, newline trong ô hoặc encoding phức tạp phải dùng parser CSV streaming có giới hạn byte/record và schema phù hợp.
-5. Kiểu `InputPayment` đại diện một sự kiện đã được định danh; **không có dedup xuyên chunk**. Nguồn cần đã dedup hoặc phải thêm một bước có trạng thái đúng.
-6. Đầu ra là **các dòng sau filter/map**, **không phải kết quả group-by**. Do đó ranh giới chunk không làm mất đóng góp vào một nhóm nghiệp vụ.
-7. Lưu và in bộ đếm `rowsRead`, `rowsFiltered`, `rowsWritten`, `chunks` và `totalVnd`; tổng có kiểm tra tràn số.
-8. Tệp output chỉ được công bố **sau toàn bộ run**, không sau mỗi chunk. Nếu rename nguyên tử không được hỗ trợ thì fail.
+1. Runs in a **single JVM**, processing **one source file**, single-threaded.
+2. `chunkSize` from 1 to 10,000; demo uses **3**.
+3. To keep read memory bounded, **each line is capped at 4,096 UTF-16 chars**, checked *before* constructing the full line string. This is a **character** limit, not an exact byte quota.
+4. Simple CSV with exactly **6 columns**, no embedded commas or quotes inside values. Production data with quoted fields, embedded newlines, or complex encodings must use a streaming CSV parser with byte/record limits and proper schema.
+5. `InputPayment` represents an identified event; **no cross-chunk dedup**. The source must be pre-deduped or a proper stateful step added.
+6. Output consists of **filtered/mapped rows**, **not group-by results**. Therefore chunk boundaries do not drop contributions to a business group.
+7. Tracks and prints counters `rowsRead`, `rowsFiltered`, `rowsWritten`, `chunks`, and `totalVnd`; totals check for integer overflow.
+8. The output file is published **only after the entire run**, not per chunk. Fails if atomic rename is unsupported.
 
-### 6.2. Chương trình đầy đủ
+### 6.2. Complete Program
 
 ~~~java
 import java.io.BufferedReader;
@@ -306,8 +306,8 @@ public class ChunkedBatchPipeline {
         long totalVnd;
     }
 
-    // Không giữ chuỗi quá MAX_LINE_CHARS ký tự cùng lúc.
-    // Hỗ trợ LF và CRLF, không hỗ trợ newline bên trong field.
+    // Never hold strings exceeding MAX_LINE_CHARS characters at once.
+    // Supports LF and CRLF, does not support embedded newlines in fields.
     static String readBoundedLine(
         BufferedReader reader
     ) throws IOException {
@@ -395,7 +395,7 @@ public class ChunkedBatchPipeline {
         BufferedWriter writer,
         Metrics metrics
     ) throws IOException {
-        // Đầu vào của stream chỉ là một chunk, KHÔNG phải file.
+        // Stream input is only one chunk, NOT the whole file.
         List<OutputPayment> output = chunk.stream()
             .filter(row -> row.type() == EventType.CAPTURED)
             .map(ChunkedBatchPipeline::transform)
@@ -454,7 +454,7 @@ public class ChunkedBatchPipeline {
             while ((line = readBoundedLine(reader)) != null) {
                 lineNumber = Math.addExact(lineNumber, 1L);
 
-                // Validate mọi dòng, kể cả FAILED.
+                // Validate every line, including FAILED.
                 InputPayment row = parse(line, lineNumber);
                 chunk.add(row);
                 metrics.rowsRead = Math.addExact(
@@ -467,7 +467,7 @@ public class ChunkedBatchPipeline {
                 }
             }
 
-            // Ghi nốt chunk cuối có ít hơn chunkSize dòng.
+            // Flush final chunk with fewer than chunkSize rows.
             if (!chunk.isEmpty()) {
                 writeChunk(chunk, writer, metrics);
                 chunk.clear();
@@ -528,7 +528,7 @@ public class ChunkedBatchPipeline {
                 );
             }
 
-            // Fail nếu filesystem không hỗ trợ atomic move.
+            // Fail if filesystem does not support atomic move.
             Files.move(
                 staging, output,
                 StandardCopyOption.ATOMIC_MOVE,
@@ -555,83 +555,83 @@ public class ChunkedBatchPipeline {
 }
 ~~~
 
-### 6.3. Chạy chương trình
+### 6.3. Running the Program
 
-Lưu code thành `ChunkedBatchPipeline.java`, lưu dữ liệu mục 2.1 thành `payments.csv`, sau đó:
+Save the code as `ChunkedBatchPipeline.java`, save the Section 2.1 dataset as `payments.csv`, then run:
 
 ~~~text
 javac ChunkedBatchPipeline.java
 java ChunkedBatchPipeline payments.csv processed.csv 3
 ~~~
 
-Đầu ra console mong đợi:
+Expected console output:
 
 ~~~text
 rowsRead=7, rowsFiltered=2, rowsWritten=5
 chunks=3, totalVnd=280000
 ~~~
 
-Tệp `processed.csv` chứa **5 dòng CAPTURED** đúng như mục 2.1. Chunk 1 có 3 dòng và giữ EVT-01, EVT-03; chunk 2 có 3 dòng và giữ EVT-04, EVT-05; chunk 3 có EVT-07. Không có chunk nào **bị coi là một cửa sổ thời gian** hoặc **một lần commit riêng**.
+`processed.csv` contains the **5 CAPTURED rows** matching Section 2.1. Chunk 1 has 3 rows and retains EVT-01, EVT-03; chunk 2 has 3 rows and retains EVT-04, EVT-05; chunk 3 has EVT-07. No chunk is **treated as a time window** or **an independent commit**.
 
-### 6.4. Vì sao ví dụ không giữ toàn bộ input?
+### 6.4. Why Does the Example Not Hold All Input?
 
-- `readBoundedLine` giới hạn số ký tự dòng trước khi tạo cả bản ghi, giảm rủi ro một dòng cực dài gây cấp phát không kiểm soát. Giới hạn này **không thay** quota số byte hoặc parser CSV hoàn chỉnh ở production.
-- `chunk` chứa tối đa `chunkSize` object `InputPayment`.
-- `output` của `writeChunk` chứa tối đa `chunkSize` object `OutputPayment`; hai list có thể tồn tại đồng thời trong lúc ghi.
-- Sau khi ghi thành công, `chunk.clear()` giải phóng các tham chiếu đến bản ghi đã xử lý; JVM có thể giữ **dung lượng mảng bên trong** để tái sử dụng, điều này không đồng nghĩa rò rỉ.
-- `BufferedWriter` ghi kết quả vào staging thay vì tích lũy một `List` toàn bộ output.
-- Bộ đếm metric có kích thước cố định. Không có một `Map` giữ mọi account hay `Set` giữ toàn bộ ID.
-- Nếu parse, cộng số, ghi file hoặc publish thất bại, staging không được đổi thành tên output cuối.
+- `readBoundedLine` bounds line character count before constructing the whole record, reducing the risk of a single huge line causing unbounded allocation. This limit **does not replace** byte quotas or a full production CSV parser.
+- `chunk` holds at most `chunkSize` `InputPayment` objects.
+- `output` inside `writeChunk` holds at most `chunkSize` `OutputPayment` objects; both lists coexist during writing.
+- After writing completes, `chunk.clear()` drops references to processed records; the JVM may retain **internal array capacity** for reuse, which is not a memory leak.
+- `BufferedWriter` streams results to staging instead of accumulating a `List` of the whole output.
+- Metric counters are fixed size. There is no `Map` holding all accounts or `Set` holding all IDs.
+- If parsing, summing, writing, or publishing fails, staging is never promoted to the final output name.
 
-Với `C=chunkSize` và giới hạn kích thước bản ghi, mức bộ nhớ cho chunk là **\(O(C)\) bản ghi**, không phải \(O(N)\) cho N dòng nguồn. Thực tế còn có reader/writer buffer, object trung gian, JVM runtime và output state; không nên suy ra một số byte cố định chỉ từ ký hiệu \(O(C)\).
+With `C=chunkSize` and bounded record sizes, chunk working memory is **\(O(C)\) records**, not \(O(N)\) for N source rows. In practice there are also reader/writer buffers, temporary objects, JVM runtime, and output state; do not infer a fixed byte number from \(O(C)\) notation alone.
 
-### 6.5. Giới hạn về bảo đảm công bố
+### 6.5. Publication Guarantee Limitations
 
-`ATOMIC_MOVE` chỉ khả dụng trên một số filesystem và cấu hình đích. Bài học minh họa **không fallback** sang copy rồi xóa source vì có thể công bố file ghi dở. Trong môi trường thật cần chú ý:
+`ATOMIC_MOVE` is only available on certain filesystems and target configurations. The lesson explicitly **does not fall back** to copy-and-delete because that could expose partially written files. In production environments, note:
 
-- Atomic rename không thay thế **fsync/durability** khi máy hoặc filesystem gặp sự cố.
-- Không đảm bảo **giao dịch nguyên tử của nhiều output file** hay cập nhật database cùng file.
-- Nếu nhiều run ghi **cùng đường dẫn output**, cần khóa, versioned path hoặc cơ chế phát hành manifest.
-- Trên một số nền tảng, atomic replace với đích đã tồn tại có hành vi riêng; nên ưu tiên **tên output có version và con trỏ/manifest công bố** khi yêu cầu nghiêm ngặt.
-- Tệp staging phải có quyền truy cập và thời gian lưu phù hợp dữ liệu nhạy cảm; khi lỗi có thể cần giữ log lỗi nhưng không công bố dữ liệu chưa kiểm chứng.
+- Atomic rename does not replace **fsync/durability** against machine or filesystem crashes.
+- It does not guarantee **atomic transactions across multiple output files** or updating a database alongside a file.
+- If multiple runs write to the **same output path**, locks, versioned paths, or manifest publication mechanisms are required.
+- On some platforms, atomic replace over an existing target has specific behaviors; prefer **versioned output names and a published pointer/manifest** when strictness is required.
+- Staging files must have access permissions and retention suited to sensitive data; on error, keep error logs without exposing unverified data.
 
-## 7. Chọn kích thước chunk bằng đo đạc
+## 7. Choosing Chunk Size by Measurement
 
-### 7.1. Chunk quá nhỏ
+### 7.1. Chunks Too Small
 
-Khi `chunkSize=1`:
+When `chunkSize=1`:
 
-- Số lần tạo/flush chunk tăng.
-- Overhead thao tác cho từng chunk cao hơn.
-- Có ít cơ hội amortize chi phí map/filter/ghi, đặc biệt với database/network sink.
-- Nhưng bộ nhớ giữ record trong chunk thấp và thời gian phát hiện lỗi theo chunk ngắn.
+- Chunk creation/flush count rises.
+- Per-chunk operational overhead is higher.
+- Fewer opportunities to amortize map/filter/write costs, especially for database/network sinks.
+- However, in-chunk record memory is low and per-chunk error detection latency is short.
 
-`chunkSize=1` vẫn có thể phù hợp cho phép biến đổi rất đơn giản hoặc dữ liệu record lớn; không phải mặc định là tệ.
+`chunkSize=1` can still fit very simple transforms or huge records; it is not inherently bad.
 
-### 7.2. Chunk quá lớn
+### 7.2. Chunks Too Large
 
-Khi chunk có hàng trăm nghìn bản ghi:
+When a chunk holds hundreds of thousands of records:
 
-- List input và list output cùng sống trong heap.
-- Record dài và object metadata khiến peak heap tăng.
-- Nếu writer/codec còn batch buffer, có thể tạo **nhiều bản sao của dữ liệu**.
-- GC pause và thời gian chờ trước khi ghi chunk có thể tăng.
-- Khi lỗi, lượng xử lý lại của một đơn vị commit có thể lớn, tùy cách giao dịch.
+- Input list and output list live concurrently in heap.
+- Long records and object metadata push up peak heap.
+- If writers/codecs also maintain batch buffers, **multiple copies of data** may exist.
+- GC pauses and wait time before flushing a chunk can climb.
+- On failure, the amount of rework per commit unit can be large, depending on transaction boundaries.
 
-Không chọn chunk chỉ theo tổng số hàng. Một triệu dòng ngắn và một triệu JSON lồng nhau có **nhu cầu bộ nhớ rất khác**.
+Never size chunks by row count alone. A million short lines and a million nested JSON objects have **vastly different memory footprints**.
 
-### 7.3. Mô hình ước lượng
+### 7.3. Estimation Model
 
-Gọi:
+Let:
 
-- \(C\): số bản ghi tối đa trong chunk;
-- \(s_\text{in}\): bộ nhớ trung bình cho object input và chuỗi;
-- \(s_\text{out}\): bộ nhớ trung bình cho object output;
-- \(p\): tỷ lệ bản ghi được giữ;
-- \(Q\): số chunk/record đang chờ ở queue;
-- \(B\): tổng buffer của reader, writer, codec và runtime.
+- \(C\): maximum records per chunk;
+- \(s_\text{in}\): average memory per input object and its strings;
+- \(s_\text{out}\): average memory per output object;
+- \(p\): fraction of records retained;
+- \(Q\): number of chunks/records buffered in queues;
+- \(B\): total buffers across reader, writer, codec, and runtime.
 
-Một ước lượng khái niệm:
+A conceptual estimate:
 
 \[
 M_\text{working} \approx
@@ -639,33 +639,33 @@ C\,s_\text{in}+pC\,s_\text{out}
 +M_\text{queue}(Q)+B+M_\text{other state}.
 \]
 
-Đây không phải phép đo byte chính xác. Với parser/transform làm fan-out, output có thể **lớn hơn C**; cần cận trên cho số phần tử do một input sinh ra hoặc chuyển sang ghi tuần tự.
+This is not an exact byte measurement. For parsers/transforms with fan-out, output can **exceed C**; set an upper bound on items produced per input or switch to streaming writes.
 
-### 7.4. Quy trình benchmark
+### 7.4. Benchmarking Procedure
 
-Thử một số cấu hình như `C=100`, `C=1000`, `C=5000` trên tập dữ liệu đại diện:
+Test configurations such as `C=100`, `C=1000`, `C=5000` on representative data:
 
-| Đo lường | Cần ghi gì? |
+| Measurement | What to Record |
 | --- | --- |
 | Throughput | Records/s, bytes/s |
-| Latency | Thời gian xử lý chunk, p95/p99 nếu có |
-| Bộ nhớ | Peak heap, RSS, direct/off-heap |
-| GC | Số lần, tổng pause, allocation rate |
+| Latency | Chunk processing time, p95/p99 if applicable |
+| Memory | Peak heap, RSS, direct/off-heap |
+| GC | Collection count, total pause, allocation rate |
 | I/O | Read/write throughput, fsync, file descriptors |
-| Đích | Batch/API latency, retry, throttling |
-| Chính xác | Input/filter/output count và sum |
-| Khôi phục | Thời gian chạy lại khi lỗi gần cuối |
+| Sink | Batch/API latency, retries, throttling |
+| Accuracy | Input/filter/output counts and sums |
+| Recovery | Rerun duration on failure near the end |
 
-Giữ **cùng snapshot, rule version và tài nguyên** khi so sánh. Chọn giá trị có **headroom** cho dữ liệu biến thiên, checkpoint và lỗi hạ tầng, thay vì tối đa throughput trong một test nhỏ.
+Keep the **same snapshot, rule version, and resources** across comparisons. Pick a setting with **headroom** for data variance, checkpoints, and infrastructure faults rather than chasing peak throughput in one tiny test.
 
-## 8. Ghi theo khối vào database hoặc API
+## 8. Writing in Chunks to Databases or APIs
 
-### 8.1. Batch insert/upsert
+### 8.1. Batch Insert/Upsert
 
-Khi sink là database, ta có thể xây **một nhóm tối đa C thao tác** rồi dùng JDBC batching:
+When the sink is a database, build **a group of up to C operations** and use JDBC batching:
 
 ~~~java
-// Minh họa trong phạm vi đã có connection và chunk.
+// Illustrated within a scope that already has connection and chunk.
 try (var statement = connection.prepareStatement(
         "INSERT INTO normalized_payments"
         + " (event_id, account_id, minute_start_utc, amount_vnd)"
@@ -682,178 +682,178 @@ try (var statement = connection.prepareStatement(
 }
 ~~~
 
-Đoạn này là **ví dụ riêng**, trong phạm vi đã có `connection` và `OutputPayment`; cần kiểm tra JDBC driver hỗ trợ kiểu thời gian, auto-commit, transaction và giới hạn batch. `executeBatch` **không tự đảm bảo** toàn bộ batch được commit atomic trên mọi driver/configuration.
+This snippet is an **isolated example**, assuming an existing `connection` and `OutputPayment`; check JDBC driver support for temporal types, auto-commit, transactions, and batch limits. `executeBatch` **does not automatically guarantee** the whole batch commits atomically across all drivers/configurations.
 
-### 8.2. Retry không được nhân bản bản ghi
+### 8.2. Retries Must Not Duplicate Records
 
-Giả sử DB đã ghi thành công chunk 1, ứng dụng mất kết nối trước khi biết kết quả. Nếu retry cùng chunk bằng `INSERT` không có khóa duy nhất, có thể ghi hai lần.
+Suppose the DB successfully commits chunk 1, and the application loses connection before receiving the response. Retrying the same chunk with `INSERT` without a unique key can write records twice.
 
-Thiết kế thường cần:
+Designs typically require:
 
-- **Khóa nghiệp vụ/đầu ra ổn định**, ví dụ `eventId` nếu thực sự định danh duy nhất một event trong phạm vi.
-- **Unique constraint**, idempotent upsert hoặc một cơ chế transaction/batch ledger.
-- **Batch ID/source position** để xác định phạm vi đã áp dụng.
-- Phân biệt **retry cùng payload** với **UPDATE revision hợp lệ**.
-- Cơ chế xử lý kết quả batch không xác định do timeout — không coi timeout chắc chắn là thất bại hoặc chắc chắn thành công.
+- **Stable business/output key**, e.g., `eventId` if it truly identifies an event uniquely within scope.
+- **Unique constraint**, idempotent upsert, or a transaction/batch ledger mechanism.
+- **Batch ID/source position** to determine which scope was applied.
+- Distinguishing **same-payload retries** from **valid UPDATE revisions**.
+- Handling ambiguous batch outcomes after timeouts—never assume a timeout guarantees failure or guarantees success.
 
-Đối với một chunk có nhiều thao tác, nếu sink cho phép **partial success**, retry phải xét từng bản ghi hoặc dùng giao dịch/chuẩn idempotency thích hợp, không giả định tất cả hoặc không có gì.
+For a multi-operation chunk, if the sink allows **partial success**, retries must handle individual records or use transactions/proper idempotency instead of assuming all-or-nothing.
 
-### 8.3. Không đồng nhất chunk với transaction
+### 8.3. Do Not Equate a Chunk with a Transaction
 
-Có thể chọn `commit` mỗi chunk nếu sink hỗ trợ transaction và hợp đồng cho phép, nhưng khi đó:
+You may choose to `commit` every chunk if the sink supports transactions and the contract permits, yet in that case:
 
-- Chunk 1 commit thành công còn chunk 2 fail: output có thể bị **một phần**.
-- Consumer phải biết kết quả đang ở trạng thái **IN_PROGRESS** thay vì xem là báo cáo hoàn chỉnh.
-- Có thể ghi vào **bảng staging theo runId**, xác minh tất cả chunk rồi **publish marker/version**.
-- Nếu dữ liệu ở nhiều sink, cần giao thức công bố nhất quán; một DB transaction không bảo vệ file/object storage hoặc API khác nếu chúng không tham gia cùng giao thức.
+- Chunk 1 commits while chunk 2 fails: output can be **partial**.
+- Consumers must recognize the result as **IN_PROGRESS** rather than a complete report.
+- You can write into a **staging table keyed by runId**, verify all chunks, and then **publish a marker/version**.
+- Across multiple sinks, use a consistent publication protocol; a DB transaction does not protect files/object storage or external APIs outside that protocol.
 
-## 9. Trạng thái và phép biến đổi vượt qua ranh giới chunk
+## 9. State and Transformations Crossing Chunk Boundaries
 
-### 9.1. Group-by: nhóm có thể nằm trong nhiều chunk
+### 9.1. Group-By: Groups Can Span Multiple Chunks
 
-Ví dụ dữ liệu theo thứ tự nguồn:
+Suppose source order is:
 
 ~~~text
 Chunk 1: A@10:00 100000; B@10:00 70000
 Chunk 2: A@10:00 50000; A@10:01 30000
 ~~~
 
-Nếu tính `groupingBy` riêng từng chunk rồi **công bố luôn như tổng cuối**, sẽ có hai dòng tổng cho `A@10:00`.
+Running `groupingBy` separately per chunk and **publishing immediately as final totals** yields two total rows for `A@10:00`.
 
-Các phương án đúng:
+Correct options:
 
-1. **Giữ state xuyên chunk:** `Map<GroupKey,Accumulator>`, rồi flush khi đủ điều kiện; bộ nhớ tăng theo số khóa.
-2. **Input đã sort theo khóa:** giữ một nhóm hiện tại, flush khi khóa đổi; bộ nhớ nghiệp vụ gần `O(1)` ngoài buffer.
-3. **External sort/partition + merge:** xử lý input chưa sort lớn hơn RAM.
-4. **Partial aggregate → merge:** ghi tổng bộ phận của từng chunk rồi có bước tổng hợp thứ hai theo cùng khóa.
+1. **Maintain cross-chunk state:** `Map<GroupKey,Accumulator>`, flushing once complete; memory grows with distinct keys.
+2. **Pre-sorted input by key:** track one current group, flush on key change; business memory is nearly `O(1)` besides buffers.
+3. **External sort/partition + merge:** handle unsorted inputs larger than RAM.
+4. **Partial aggregate → merge:** write per-chunk partial totals followed by a second aggregation pass over the same keys.
 
-**Không được ngầm cho rằng ranh giới chunk là ranh giới group hoặc time window.**
+**Never implicitly assume a chunk boundary is a group or time-window boundary.**
 
-### 9.2. Dedup qua chunk
+### 9.2. Cross-Chunk Deduplication
 
-Nếu `EVT-01` xuất hiện ở chunk 1 và chunk 3, dedup chỉ bằng một `HashSet` **tạo mới cho từng chunk** sẽ không phát hiện bản lặp xuyên chunk.
+If `EVT-01` appears in chunk 1 and chunk 3, deduplicating with a `HashSet` **recreated per chunk** misses cross-chunk duplicates.
 
-Cần xác định grain/ID, phạm vi thời gian và cơ chế:
+Define grain/ID, time horizon, and mechanism:
 
-- Dedup từ **snapshot nguồn đã chốt** trước khi vào bài toán.
-- Dedup chính xác toàn tập bằng **external sort theo ID, partition hoặc state store**.
-- Dedup xuyên chunk với một set toàn run khi cardinality đủ nhỏ.
-- Idempotency ở sink nếu phù hợp loại dữ liệu; không dùng sink làm “máy sửa dữ liệu” thiếu hợp đồng.
+- Dedup at the **frozen source snapshot** before this step.
+- Exact full-dataset dedup via **external sort by ID, partitioning, or state store**.
+- Cross-chunk dedup using a run-wide set when cardinality is small enough.
+- Sink-side idempotency when suitable for the data; do not treat the sink as a contractless "data cleaner."
 
-Bloom filter có false positive; không nên dùng để bỏ sự kiện thanh toán cần chính xác tuyệt đối nếu chưa được nghiệp vụ chấp nhận.
+Bloom filters have false positives; do not use them to drop payment events requiring exactness unless explicitly approved by the business.
 
-### 9.3. Sorting và Top-K
+### 9.3. Sorting and Top-K
 
-`sorted` trên một chunk chỉ tạo **thứ tự trong chunk**, không biến toàn bộ output thành sorted toàn cục. Để sort toàn tập, có thể tạo các **sorted runs** rồi merge theo khóa.
+`sorted` on a single chunk yields **in-chunk order only**, not globally sorted output. To sort the whole set, generate **sorted runs** and merge by key.
 
-Top-K đúng K phần tử theo thứ tự toàn phần có thể duy trì **min-heap kích thước K** xuyên các chunk. Nếu yêu cầu **bao gồm toàn bộ người đồng điểm tại vị trí K**, số dòng kết quả có thể lớn hơn K; cần chính sách giữ/đọc lại ứng viên và nguồn có thể replay.
+Exact Top-K under a total order can maintain a **min-heap of size K** across chunks. If required to **include all ties at rank K**, result row count can exceed K; you need a policy to retain/reread candidates and a replayable source.
 
-### 9.4. Join và dữ liệu tham chiếu
+### 9.4. Joins and Reference Data
 
-Enrichment bằng dimension nhỏ có thể dùng `Map` tham chiếu được **pin phiên bản** rồi quét fact theo chunk. Nhưng:
+Enrichment against small dimensions can use a **version-pinned** reference `Map` while streaming fact chunks. However:
 
-- Bộ nhớ phải tính thêm kích thước dimension map.
-- Khóa dimension phải duy nhất theo phạm vi/version để không nhân fact.
-- Nếu dimension đổi trong lúc job chạy, mỗi chunk có thể dùng phiên bản khác nhau; cần **pinned snapshot** hoặc temporal join theo contract.
-- Nếu cả hai phía lớn, dùng partitioned hash/sort-merge join hoặc lookup được kiểm soát; không nạp cả hai tập vào `List`.
+- Memory budget must include the dimension map size.
+- Dimension keys must be unique within scope/version to avoid multiplying facts.
+- If dimensions change while the job runs, chunks could see different versions; use a **pinned snapshot** or temporal join per contract.
+- If both sides are large, use partitioned hash/sort-merge joins or controlled lookups; never load both datasets into `List`s.
 
 ### 9.5. Incremental UPDATE/DELETE
 
-Nếu đầu vào là **CDC change log**, một `UPDATE` có thể mang before/after, còn `DELETE` cần rút đóng góp cũ. Không thể chỉ áp dụng `sum += newAmount` lên summary của mỗi chunk.
+If the input is a **CDC change log**, an `UPDATE` may carry before/after images, while a `DELETE` must retract the prior contribution. You cannot merely run `sum += newAmount` on each chunk's summary.
 
-Ví dụ P2 sửa 50000 thành 80000:
+For instance, P2 updates from 50000 to 80000:
 
 \[
 newSum = oldSum-50000+80000.
 \]
 
-Để sửa đúng nhóm khi thay account hoặc event time, phải rút khỏi **khóa cũ** rồi cộng vào **khóa mới**. Cần state/ledger theo business key và version, bất kể chunk size.
+To fix groups when account or event time changes, retract from the **old key** and add to the **new key**. You need state/ledgers by business key and version, regardless of chunk size.
 
-## 10. Song song, thứ tự và backpressure
+## 10. Parallelism, Ordering, and Backpressure
 
-### 10.1. Pipeline nhiều công đoạn
+### 10.1. Multi-Stage Pipelines
 
-Một triển khai nâng cao có thể có ba nhóm worker:
+An advanced deployment may use three worker pools:
 
 ~~~text
 Reader -> bounded queue -> Transform workers
        -> bounded queue -> Writer
 ~~~
 
-Các queue **có giới hạn** là điều kiện cần để producer không đẩy vô hạn bản ghi vào RAM khi writer chậm. Nếu có P chunk cùng xử lý, tổng dữ liệu in-flight có thể tỷ lệ khoảng `P × chunkSize`, chưa tính mỗi worker có input/output riêng.
+**Bounded** queues are required so producers do not push unbounded records into RAM when writers slow down. With P chunks processing concurrently, total in-flight data scales roughly as `P × chunkSize`, excluding each worker's local inputs/outputs.
 
-### 10.2. Thứ tự kết quả
+### 10.2. Output Ordering
 
-Chương trình mục 6 là **tuần tự** nên bảo toàn thứ tự các dòng CAPTURED theo nguồn. Nếu transform song song:
+The program in Section 6 is **sequential**, preserving source order of CAPTURED lines. With parallel transforms:
 
-- Chunk 2 có thể xử lý nhanh hơn chunk 1.
-- Writer có thể nhận chunk hoàn thành không theo thứ tự.
-- Nếu consumer yêu cầu thứ tự nguồn, phải gắn `chunkSequence` hoặc `sourceOffset` và có bộ sắp xếp kết quả **có giới hạn**.
-- Nếu không yêu cầu thứ tự, có thể ghi theo partition nhưng vẫn cần idempotency và đối soát.
+- Chunk 2 may finish faster than chunk 1.
+- The writer may receive completed chunks out of order.
+- If consumers require source order, tag `chunkSequence` or `sourceOffset` and use a **bounded** resequencing buffer.
+- If ordering is not required, write partitioned outputs while preserving idempotency and reconciliation.
 
-Không suy ra `parallelStream` luôn nhanh hơn: cùng lúc có thể nhân đôi buffer/GC, và side effect lên map hoặc writer dùng chung có thể gây race.
+Do not assume `parallelStream` is always faster: it can multiply buffers/GC simultaneously, and side effects on shared maps or writers introduce races.
 
-### 10.3. Bài toán producer nhanh hơn consumer
+### 10.3. Producer Faster Than Consumer
 
-Giả sử nguồn cung cấp 15.000 dòng/giây nhưng sink chỉ ghi 10.000 dòng/giây. Backlog tăng:
+Suppose the source produces 15,000 rows/sec while the sink writes 10,000 rows/sec. Backlog grows at:
 
 \[
-15000-10000=5000\ \text{dòng/giây}.
+15000-10000=5000\ \text{rows/second}.
 \]
 
-Sau 60 giây, lượng chờ tăng 300.000 dòng nếu không điều tiết. Việc chia nhỏ chunk **không tự làm biến mất backlog**.
+After 60 seconds, pending volume grows by 300,000 rows without throttling. Splitting into smaller chunks **does not make backlog disappear**.
 
-Giải pháp:
+Solutions:
 
-- Bounded queues và cơ chế pause/pull từ nguồn.
-- Hạn chế số chunk đang bay, batch/API calls và số connection.
-- Durable broker/spooling nếu nguồn không thể tạm ngừng.
-- Đo queue depth, input/output throughput, lag, heap/RSS, GC và sink latency.
-- Khi chạm giới hạn, không âm thầm bỏ bản ghi nghiệp vụ hợp lệ để giảm RAM.
+- Bounded queues and reader pause/pull mechanisms.
+- Limit in-flight chunks, batch/API calls, and connection counts.
+- Durable brokers/spooling when the source cannot pause.
+- Monitor queue depth, input/output throughput, lag, heap/RSS, GC, and sink latency.
+- When hitting limits, never silently drop valid business records to save RAM.
 
-Một queue giới hạn **số phần tử** nhưng không giới hạn byte nếu mỗi record có kích thước khác nhau; cần giới hạn **kích thước bản ghi** và buffer theo byte khi có yêu cầu cứng.
+A queue bounded by **item count** does not bound bytes if record sizes vary; bound **record size** and buffer by bytes when strict limits apply.
 
-## 11. Khả năng phục hồi và công bố an toàn
+## 11. Resilience and Safe Publication
 
-### 11.1. Ba loại lỗi khác nhau
+### 11.1. Three Distinct Failure Categories
 
-| Lỗi | Ví dụ | Tác động và hướng xử lý |
+| Error | Examples | Impact and Handling |
 | --- | --- | --- |
-| **Dữ liệu** | Header khác, timestamp sai | Fail/quarantine theo hợp đồng, không publish bản dở |
-| **Tài nguyên** | OOM, disk full, too many open files | Giảm concurrent/chunk size, spill, retry có kiểm soát |
-| **Hạ tầng** | DB timeout, worker crash | Restore/replay theo checkpoint và idempotent sink |
-| **Ngữ nghĩa** | Chunk group riêng không merge | Sửa thiết kế state, không chỉ retry |
-| **Tham chiếu** | Dimension snapshot đổi giữa run | Pin version hoặc temporal join |
-| **Công bố** | Rename/manifest thất bại | Giữ output cũ, không báo hoàn tất |
+| **Data** | Wrong header, invalid timestamp | Fail/quarantine per contract, do not publish partial output |
+| **Resource** | OOM, disk full, too many open files | Lower concurrency/chunk size, spill, controlled retry |
+| **Infrastructure** | DB timeout, worker crash | Restore/replay per checkpoint and idempotent sink |
+| **Semantic** | Per-chunk grouping without merge | Fix state design, do not just retry |
+| **Reference** | Dimension snapshot changed mid-run | Pin version or temporal join |
+| **Publication** | Rename/manifest failed | Keep old output, do not report completion |
 
-### 11.2. Chạy lại từ đầu
+### 11.2. Rerunning from Scratch
 
-Với batch hữu hạn và nguồn bất biến, phương án đơn giản là:
+For finite batches and immutable sources, a simple strategy is:
 
-1. Mỗi run dùng một **snapshot ID/manifest** và một output version.
-2. Ghi vào staging.
-3. Nếu lỗi, hủy staging, **chạy lại toàn bộ snapshot**.
-4. Chỉ publish sau khi đối soát và hoàn thành.
-5. Consumer chỉ thấy output có **trạng thái PUBLISHED**.
+1. Each run uses a **snapshot ID/manifest** and an output version.
+2. Write to staging.
+3. On error, discard staging and **rerun the entire snapshot**.
+4. Publish only after reconciliation and completion.
+5. Consumers see only outputs with **PUBLISHED status**.
 
-Ưu điểm là không cần checkpoint chi tiết theo từng chunk. Nhược điểm là nếu lỗi gần cuối file rất lớn, phải xử lý lại nhiều dữ liệu.
+The upside is no per-chunk checkpoint complexity. The downside is heavy rework if a failure happens near the end of a huge file.
 
-### 11.3. Resume theo chunk/offset
+### 11.3. Resuming by Chunk/Offset
 
-Để tiếp tục giữa chừng cần lưu đồng bộ:
+To resume mid-way, persist synchronously:
 
-- Danh tính nguồn bất biến: file checksum/version, snapshot ID.
-- **Byte offset hoặc record position** có cách xác minh sau khi giải mã; với UTF-8/compressed stream không được tùy tiện dùng `lineNumber` như byte offset.
-- Thứ tự/chunk ID đã xử lý và bộ biến đổi/rule version.
-- State nghiệp vụ xuyên chunk nếu có, ví dụ tổng theo nhóm.
-- Phạm vi output đã ghi, cơ chế truncate/rollback hoặc output có khóa idempotent.
-- Commit/checkpoint chỉ đánh dấu **chunk đã ghi an toàn**, không chỉ đã đọc khỏi nguồn.
+- Immutable source identity: file checksum/version, snapshot ID.
+- **Byte offset or record position** verifiable after decoding; for UTF-8/compressed streams, never carelessly treat `lineNumber` as a byte offset.
+- Processed chunk order/ID and transform/rule version.
+- Cross-chunk business state if any, e.g., per-group totals.
+- Written output range, truncate/rollback mechanism, or idempotently keyed output.
+- Commit/checkpoint marks **chunks safely written**, not merely read from the source.
 
-Một checkpoint ghi “đã đọc xong chunk 3” nhưng writer chưa commit chunk 3 có thể làm mất dữ liệu. Ngược lại, writer commit xong nhưng checkpoint chưa tăng có thể làm **ghi trùng** khi replay.
+A checkpoint recording "finished reading chunk 3" before the writer commits chunk 3 can lose data. Conversely, a writer committing before the checkpoint advances can **double-write** on replay.
 
-### 11.4. File output nhiều shard
+### 11.4. Multi-Shard Output Files
 
-Khi dữ liệu quá lớn, có thể ghi **một file đầu ra cho mỗi partition/chunk** với tên bất biến (gắn runId + partition/chunk ID), rồi publish **manifest cuối**:
+For huge datasets, write **one output file per partition/chunk** with an immutable name (including runId + partition/chunk ID), then publish a **final manifest**:
 
 ~~~text
 staging/run-123/part-0001.csv
@@ -861,98 +861,98 @@ staging/run-123/part-0002.csv
 staging/run-123/part-0003.csv
 staging/run-123/manifest.json
 
-Sau khi kiểm chứng:
+After verification:
   published/run-123/manifest.json
-  trỏ tới đúng ba phần đã chốt
+  points to the exact three frozen parts
 ~~~
 
-Cần bảo đảm manifest tham chiếu đúng nội dung (checksum, row count), không công bố khi thiếu part và không cho consumer coi mọi file staging đã tồn tại là kết quả cuối. Cơ chế đổi trạng thái/manifest phụ thuộc filesystem, object store hoặc database, không tự đồng nhất với atomic rename một file.
+Ensure the manifest references exact content (checksum, row count), never publish with missing parts, and prevent consumers from treating existing staging files as final results. State/manifest transitions depend on the filesystem, object store, or database, and do not automatically equate to single-file atomic rename.
 
-## 12. Quan sát và tối ưu quy trình batch
+## 12. Observing and Tuning Chunked Batch Pipelines
 
-### 12.1. Metric nên ghi
+### 12.1. Metrics to Track
 
-| Nhóm | Metric |
+| Group | Metrics |
 | --- | --- |
-| Nguồn | Input files, bytes, `sourceSnapshotId`, `rowsRead` |
-| Lọc/chuyển đổi | `rowsValidated`, `rowsFiltered`, `rowsWritten`, count theo lỗi |
-| Đúng đắn | Input/output count, sum, duplicate key, unmatched, checksum |
-| Chunk | `chunkSize`, `chunks`, thời gian/chunk, p95, max record length |
-| Bộ nhớ | Heap live/peak, RSS, allocation rate, GC pause |
+| Source | Input files, bytes, `sourceSnapshotId`, `rowsRead` |
+| Filter/transform | `rowsValidated`, `rowsFiltered`, `rowsWritten`, error counts |
+| Correctness | Input/output counts, sums, duplicate keys, unmatched, checksums |
+| Chunk | `chunkSize`, `chunks`, time/chunk, p95, max record length |
+| Memory | Live/peak heap, RSS, allocation rate, GC pause |
 | I/O | Read/write MiB/s, disk free, retry count |
-| Sink | Batch latency, success/partial failure, upsert conflict |
-| Song song | In-flight chunks, queue depth, worker lag |
-| Công bố | Staging/final path, run ID, rule version, publish status |
+| Sink | Batch latency, success/partial failure, upsert conflicts |
+| Concurrency | In-flight chunks, queue depth, worker lag |
+| Publication | Staging/final path, run ID, rule version, publish status |
 
-Nếu dữ liệu chứa thông tin cá nhân/tài chính, log nên ghi **ID được bảo vệ, mã lỗi, số dòng và thông tin phiên bản**, không mặc định sao chép cả payload nhạy cảm.
+If data contains personal/financial info, logs should record **protected IDs, error codes, line numbers, and version info**, never dumping raw sensitive payloads by default.
 
-### 12.2. Phân tích nghẽn hiệu năng
+### 12.2. Diagnosing Bottlenecks
 
-- **CPU cao, I/O nhàn:** parser, transform hoặc encode có thể là nút thắt; profile trước khi tăng threads.
-- **Đọc nhanh, ghi chậm:** sink là bottleneck; tăng chunk size có thể giảm overhead nhưng không khắc phục quota/IOPS.
-- **GC nhiều, RSS cao:** chunk/queue quá lớn, nhiều worker hoặc state lưu quá nhiều object.
-- **Tốc độ không đều:** hot key, file nén, lock contention, disk throttling, checkpoint hoặc network.
-- **Thời gian publish dài:** có thể còn thao tác checksum, validate, fsync hoặc nhiều file part.
-- **RowsRead đúng nhưng tổng sai:** xem filter, currency, trùng ID, schema, overflow và join fan-out; không kết luận là lỗi buffer.
+- **High CPU, idle I/O:** parser, transform, or encoder is likely the bottleneck; profile before adding threads.
+- **Fast reads, slow writes:** sink is the bottleneck; larger chunks can lower overhead but will not fix quotas/IOPS.
+- **Heavy GC, high RSS:** chunks/queues too big, too many workers, or state retaining too many objects.
+- **Uneven speed:** hot keys, compressed files, lock contention, disk throttling, checkpoints, or network.
+- **Long publish time:** may include checksums, validation, fsync, or many part files.
+- **`rowsRead` right but sums wrong:** check filters, currency, duplicate IDs, schema, overflow, and join fan-out; do not blame buffers.
 
-Thay đổi chunk size chỉ là một đòn bẩy. Đôi khi cần **sửa thuật toán** (streaming group scan, external sort), **sửa hợp đồng** hoặc **sửa sink** thay vì tăng RAM.
+Changing chunk size is only one lever. Sometimes you must **fix the algorithm** (streaming group scan, external sort), **fix the contract**, or **fix the sink** instead of adding RAM.
 
-## 13. Kiểm thử và đối soát
+## 13. Testing and Reconciliation
 
-### 13.1. Bất biến cốt lõi
+### 13.1. Core Invariants
 
-**Bất biến 1 — Không mất/nhân bản khi chia chunk.** Với cùng nguồn, rule version, thứ tự xử lý như ví dụ, đổi `chunkSize` từ 1 sang 3 hoặc 100 phải cho **cùng các dòng output**.
+**Invariant 1 — No loss or duplication from chunking.** With the same source, rule version, and processing order as the example, changing `chunkSize` from 1 to 3 or 100 must yield the **exact same output rows**.
 
-**Bất biến 2 — Bảo toàn số dòng qua filter.** Khi mọi dòng đều parse được và mỗi input tạo tối đa một output:
+**Invariant 2 — Row conservation across filter.** When all rows parse and each input yields at most one output:
 
 \[
 rowsRead = rowsFiltered + rowsWritten.
 \]
 
-**Bất biến 3 — Tổng tiền đúng phạm vi.** Tổng `amountVnd` đầu ra bằng tổng số tiền của **những bản ghi CAPTURED đã được giữ**, không phải tổng tất cả dòng nguồn.
+**Invariant 3 — Scoped monetary total.** Output `amountVnd` sum equals the sum of **retained CAPTURED records**, not the sum of all source rows.
 
-**Bất biến 4 — Chuẩn hóa thời gian thống nhất.** Hai timestamp khác offset nhưng cùng instant cho cùng phút UTC; chunk boundary không ảnh hưởng quy tắc thời gian.
+**Invariant 4 — Consistent time normalization.** Two timestamps with different offsets representing the same instant map to the same UTC minute; chunk boundaries do not affect time rules.
 
-**Bất biến 5 — Không công bố file dở.** Fail ở parse, write hoặc trước publish không được làm người đọc thấy output nửa chừng qua tên đã công bố.
+**Invariant 5 — No partial file publication.** Failures during parse, write, or before publish must never expose half-written output under the published name.
 
-**Bất biến 6 — Giới hạn bộ nhớ theo chunk.** Với output 1:1 và record size có giới hạn, peak memory của input/output chunk không tăng tuyến tính với tổng N. Nếu global map/state/queue còn tăng theo N thì phải tính riêng.
+**Invariant 6 — Chunk-bounded memory.** With 1:1 output and bounded record size, peak memory of input/output chunks does not scale linearly with total N. Any global map/state/queue growing with N must be accounted for separately.
 
-**Bất biến 7 — Replay có ngữ nghĩa rõ.** Khi sink dùng transaction/idempotency, cùng run/chunk được phát lại không được tạo kết quả nghiệp vụ trùng; bài mẫu file chọn chiến lược staging + publish nguyên run.
+**Invariant 7 — Clear replay semantics.** When the sink uses transactions/idempotency, replaying the same run/chunk must not produce duplicate business results; the file demo uses whole-run staging + atomic publish.
 
-### 13.2. Ma trận kiểm thử
+### 13.2. Test Matrix
 
-| Tình huống | Kỳ vọng | Lỗi cần phát hiện |
+| Case | Expected Behavior | Bug Caught |
 | --- | --- | --- |
-| Tập 7 record, chunk=3 | 3 chunk, giữ 5, lọc 2, sum 280000 | Sai số đếm/tổng |
-| Cùng input, chunk=1 | 7 chunk, output nghiệp vụ không đổi | Kết quả phụ thuộc ranh giới chunk |
-| Cùng input, chunk=100 | 1 chunk, output nghiệp vụ không đổi | Quên flush chunk cuối |
-| Input chỉ có header | Output chỉ có header, chunks=0 | Ghi nhóm/chunk rỗng sai |
-| Input có đúng 6 record, chunk=3 | Hai chunk, không tạo chunk rỗng cuối | Sai điều kiện EOF |
-| Input có 4 record, chunk=3 | Chunk thứ hai 1 record vẫn được ghi | Quên flush phần dư |
-| Timestamp `+07:00` và `Z` cùng instant | Cùng phút UTC | Dùng giờ local máy |
-| Dòng `FAILED` có schema hợp lệ | Được lọc và đếm, không cộng tiền | Cộng cả FAILED |
-| Dòng `FAILED` có timestamp sai | Fail theo policy validate trước filter | Bỏ qua lỗi dữ liệu |
-| ID có dấu phẩy/quote | Parser demo báo lỗi | Tách sai cột |
-| Dòng dài >4096 ký tự | Reader báo lỗi trước khi giữ cả dòng | `readLine` không hạn mức |
-| Chunk size 0 hoặc >10000 | Bị từ chối | Khởi tạo buffer sai/áp lực RAM |
-| Amount âm hoặc CAPTURED=0 | Bị từ chối theo contract | Tiền âm/0 đi vào KPI |
-| Tổng vượt `Long.MAX_VALUE` | Phát hiện tràn, không publish | Tổng số nguyên sai |
-| Đích trùng file nguồn | Từ chối, không ghi đè input | Phá hủy dữ liệu |
-| Input parse lỗi ở chunk cuối | Không thay final output cũ | Công bố staging dở |
-| Filesystem không hỗ trợ atomic move | Báo lỗi, không fallback âm thầm | Consumer thấy file dở |
-| Duplicate ID nằm ở hai chunk | Cần upstream dedup/state store | Tưởng chunk filter tự dedup |
-| Cùng group nằm ở hai chunk | Phải có state/merge nếu aggregate | Hai tổng cuối cho một khóa |
-| Writer/API timeout sau batch | Retry idempotent/transaction phù hợp | Ghi trùng hoặc mất |
-| Tăng parallelism | Correctness không đổi, peak memory được đo | Race và nhiều buffer đồng thời |
-| Dataset lớn hơn heap | Không giữ toàn input, RSS trong budget | `readAllLines`/`toList` toàn tập |
+| 7-record dataset, chunk=3 | 3 chunks, keep 5, filter 2, sum 280000 | Wrong counts/totals |
+| Same input, chunk=1 | 7 chunks, business output unchanged | Result depends on chunk boundaries |
+| Same input, chunk=100 | 1 chunk, business output unchanged | Forgot to flush final chunk |
+| Header-only input | Header-only output, chunks=0 | Mishandling empty batch/chunk |
+| Exactly 6 records, chunk=3 | Two chunks, no trailing empty chunk | Bad EOF condition |
+| 4 records, chunk=3 | Second chunk with 1 record still written | Forgot remainder flush |
+| `+07:00` and `Z` same instant | Same UTC minute | Using local machine timezone |
+| Valid `FAILED` row | Filtered and counted, amount not added | Adding FAILED into revenue |
+| `FAILED` row with bad timestamp | Fails per validate-before-filter policy | Skipping data errors |
+| ID with comma/quote | Demo parser rejects | Misaligned column splitting |
+| Line >4096 chars | Reader fails before buffering whole line | Unbounded `readLine` |
+| Chunk size 0 or >10000 | Rejected | Bad buffer allocation/RAM spike |
+| Negative amount or CAPTURED=0 | Rejected per contract | Negative/0 amounts polluting KPIs |
+| Sum exceeds `Long.MAX_VALUE` | Overflow detected, not published | Silent integer wraparound |
+| Output path equals input path | Rejected, source not overwritten | Destroying input data |
+| Parse error in final chunk | Previous final output untouched | Publishing broken staging |
+| Filesystem lacks atomic move | Fails cleanly, no silent fallback | Consumer seeing partial file |
+| Duplicate ID across two chunks | Needs upstream dedup/state store | Thinking chunk filter deduplicates |
+| Same group across two chunks | Needs state/merge when aggregating | Two final totals for one key |
+| Writer/API timeout after batch | Proper idempotent/transactional retry | Double-writing or losing data |
+| Increased parallelism | Correctness unchanged, peak memory measured | Races and multiplied buffers |
+| Dataset larger than heap | Does not load whole input, RSS within budget | Full-dataset `readAllLines`/`toList` |
 
-### 13.3. Đối soát dữ liệu mẫu
+### 13.3. Sample Data Reconciliation
 
 ~~~text
 Input:
-    7 dòng dữ liệu, 1 dòng header
+    7 data rows, 1 header row
 
-Chunk khi C=3:
+Chunks when C=3:
     chunk-1: EVT-01, EVT-02, EVT-03
        kept: EVT-01, EVT-03
        filtered: EVT-02
@@ -965,85 +965,85 @@ Chunk khi C=3:
        kept: EVT-07
        filtered: none
 
-Kết quả:
+Result:
     rowsRead     = 7
     rowsFiltered = 2
     rowsWritten  = 5
     chunks       = 3
 
-Tổng tiền CAPTURED:
+Total CAPTURED amount:
     100000 + 70000 + 50000 + 40000 + 20000
     = 280000 VND
 
-Kiểm chứng:
+Check:
     7 = 2 + 5
 ~~~
 
-### 13.4. Kiểm thử lỗi giữa các bước
+### 13.4. Testing Mid-Pipeline Failures
 
-Một test có giá trị hơn việc chỉ cho dữ liệu đẹp:
+A test worth more than happy-path data:
 
-1. Tạo một output cuối phiên bản `v1` hợp lệ.
-2. Chạy lại với input `v2` chứa một dòng sai ở **chunk cuối**.
-3. Xác minh chương trình fail, staging bị dọn theo policy và output `v1` vẫn còn nguyên.
-4. Sửa dữ liệu `v2` rồi chạy lại với cùng snapshot mới.
-5. Đối chiếu output v2 với phép tính đối chứng độc lập; sau đó thử chunk size khác.
-6. Mô phỏng filesystem không hỗ trợ atomic move và xác minh không có fallback publish một phần.
-7. Với database sink, thử timeout **sau khi commit** rồi retry: cùng ID không được sinh hai lần.
-8. Thử record độ dài cực đại, số lượng chunk lớn và writer chậm để đo heap/RSS/queue.
+1. Produce a valid final output version `v1`.
+2. Rerun with input `v2` containing an invalid row in the **last chunk**.
+3. Verify the program fails, staging is cleaned up per policy, and output `v1` remains intact.
+4. Fix `v2` data and rerun with the same new snapshot.
+5. Cross-check `v2` output against an independent calculation; then test different chunk sizes.
+6. Simulate a filesystem without atomic move and verify no partial-publish fallback occurs.
+7. For a database sink, simulate timeout **after commit** and retry: the same ID must not appear twice.
+8. Test maximum-length records, high chunk counts, and a slow writer to measure heap/RSS/queues.
 
-Đối với bài toán tài chính, test nên có **dữ liệu âm, sai currency, trùng event, revision/update/delete** và kiểm tra chính sách của từng loại, ngay cả khi ví dụ chỉ minh họa pipeline CAPTURED đơn giản.
+For financial workloads, tests should cover **negative amounts, wrong currencies, duplicate events, revisions/updates/deletes**, and verify each policy, even if the simple demo only covers CAPTURED events.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài 1 — Chọn chunk size.** Một file có 23 bản ghi, `chunkSize=10`. Có bao nhiêu chunk?
+**Exercise 1 — Choosing chunk count.** A file has 23 records, `chunkSize=10`. How many chunks?
 
-**Đáp án:** Ba chunk với kích thước `[10,10,3]`. Chunk cuối phải được flush dù chưa đủ 10 dòng.
+**Answer:** Three chunks of sizes `[10,10,3]`. The final chunk must be flushed even though it has fewer than 10 rows.
 
-**Bài 2 — Chunk không phải window.** Sự kiện của cùng tài khoản và phút xuất hiện ở chunk 1 và chunk 4. Có thể tính tổng cuối độc lập từng chunk không?
+**Exercise 2 — Chunks are not windows.** Events for the same account and minute appear in chunk 1 and chunk 4. Can each chunk compute final totals independently?
 
-**Đáp án:** Không. Phải giữ state xuyên chunk hoặc merge các partial aggregates theo khóa; chunk không phải ranh giới nghiệp vụ.
+**Answer:** No. You must retain cross-chunk state or merge partial aggregates by key; chunks are not business boundaries.
 
-**Bài 3 — Đếm và lọc.** Trong 12 dòng hợp lệ có 8 CAPTURED và 4 FAILED. Nếu mỗi CAPTURED tạo đúng một output, phương trình đếm nào cần đúng?
+**Exercise 3 — Counting and filtering.** Out of 12 valid rows, 8 are CAPTURED and 4 are FAILED. If each CAPTURED produces one output, which count equation must hold?
 
-**Đáp án:** `rowsRead=12`, `rowsFiltered=4`, `rowsWritten=8` và `12=4+8`.
+**Answer:** `rowsRead=12`, `rowsFiltered=4`, `rowsWritten=8`, and `12=4+8`.
 
-**Bài 4 — Bộ nhớ.** Đổi từ `readAllLines` sang `Files.lines(...).toList()` có giải quyết yêu cầu không giữ toàn input không?
+**Exercise 4 — Memory.** Does switching from `readAllLines` to `Files.lines(...).toList()` satisfy the requirement not to retain the whole input?
 
-**Đáp án:** Không. `Files.lines` là nguồn lazy, nhưng `toList()` lại giữ mọi dòng. Cần terminal xử lý tuần tự hoặc giới hạn số record trong mỗi chunk.
+**Answer:** No. `Files.lines` streams lazily, yet `toList()` still retains every line. You need sequential terminal processing or bounded chunks.
 
-**Bài 5 — CSV lớn bất thường.** Đã giới hạn chunk ở 500 dòng nhưng mỗi dòng có thể dài tới 100 MiB. Đã có cận bộ nhớ đáng tin chưa?
+**Exercise 5 — Unusually large CSV lines.** You cap chunks at 500 lines, but each line can be up to 100 MiB. Is memory reliably bounded?
 
-**Đáp án:** Chưa. Cần giới hạn kích thước **mỗi record/field**, số worker, số chunk đồng thời và cả buffer; chunk size chỉ giới hạn số dòng.
+**Answer:** No. You must bound the size of **each record/field**, worker count, concurrent chunks, and buffers; chunk size only caps row count.
 
-**Bài 6 — Ghi tệp dở.** Tại sao không ghi thẳng vào tên output được consumer đọc rồi chờ xử lý xong?
+**Exercise 6 — Half-written files.** Why not write straight to the consumer-facing output path and wait until finished?
 
-**Đáp án:** Nếu lỗi giữa chừng, consumer có thể thấy dữ liệu chưa đầy đủ. Ghi staging, kiểm tra và publish atomically/manifest giúp phân biệt kết quả hoàn tất với dữ liệu đang xây dựng.
+**Answer:** If an error occurs midway, consumers see incomplete data. Writing to staging, validating, and publishing atomically/via manifest separates finished results from work in progress.
 
-**Bài 7 — Database retry.** Chunk 1 đã commit nhưng producer nhận timeout. Retry có thể gây gì?
+**Exercise 7 — Database retry.** Chunk 1 committed, yet the producer received a timeout. What can a retry cause?
 
-**Đáp án:** Có thể nhân bản bản ghi nếu không có unique key/upsert hoặc batch ledger. Timeout không chứng minh commit thất bại; phải thiết kế idempotency.
+**Answer:** It can duplicate records if there is no unique key/upsert or batch ledger. Timeout does not prove commit failed; idempotency is mandatory.
 
-**Bài 8 — Nhóm và phân trang.** Bạn `GROUP BY` riêng từng chunk rồi xuất các hàng tổng ngay. Vì sao có thể báo sai số tổng một nhóm?
+**Exercise 8 — Grouping and paging.** You run `GROUP BY` per chunk and emit summary rows right away. Why can a group's total be wrong?
 
-**Đáp án:** Cùng khóa có thể xuất hiện ở nhiều chunk. Phải giữ trạng thái chung, sắp trước rồi quét nhóm hoặc merge tổng bộ phận ở pha thứ hai.
+**Answer:** The same key can span multiple chunks. You must keep shared state, pre-sort and scan groups, or merge partial totals in a second phase.
 
-**Bài 9 — Đồng thời.** Mỗi chunk có 5.000 record, hệ thống cho 20 chunk xử lý đồng thời. Chỉ tính 5.000 record cho memory budget có đúng không?
+**Exercise 9 — Concurrency.** Each chunk has 5,000 records, and the system allows 20 chunks in parallel. Is budgeting RAM for 5,000 records enough?
 
-**Đáp án:** Không. Có thể có tới 100.000 record input in-flight, chưa tính output, queue và per-worker buffer. Phải tính theo concurrency và giới hạn byte.
+**Answer:** No. Up to 100,000 input records are in flight, plus outputs, queues, and per-worker buffers. Budget by concurrency and byte limits.
 
-**Bài 10 — Event time.** `2026-11-29T17:00:05+07:00` và `2026-11-29T10:00:05Z` có khác nhóm phút UTC không?
+**Exercise 10 — Event time.** Do `2026-11-29T17:00:05+07:00` and `2026-11-29T10:00:05Z` fall into different UTC minute groups?
 
-**Đáp án:** Không. Chúng là cùng instant, cùng minuteStartUtc 10:00 UTC. Cần parse offset, không nhóm theo chuỗi gốc.
+**Answer:** No. They are the exact same instant, sharing `minuteStartUtc` 10:00 UTC. Parse the offset instead of grouping on raw strings.
 
-**Bài 11 — Output trong micro-batch.** Hai micro-batch gửi cùng `eventId` do retry. Việc mỗi micro-batch xử lý theo chunk có tự loại trùng không?
+**Exercise 11 — Micro-batch outputs.** Two micro-batches deliver the same `eventId` due to retry. Does processing each micro-batch in chunks deduplicate them?
 
-**Đáp án:** Không. Cần dedup theo ID và horizon/offset hoặc idempotent sink, giữ state xuyên các micro-batch phù hợp với replay policy.
+**Answer:** No. You need ID-based dedup across horizon/offsets or an idempotent sink, retaining state across micro-batches per the replay policy.
 
-**Bài 12 — Tối ưu sai chỗ.** Worker CPU và heap nhàn nhưng database sink thường xuyên chặn ghi. Nên tăng chunk/threads vô hạn không?
+**Exercise 12 — Misplaced optimization.** Worker CPU and heap are idle while the DB sink frequently blocks writes. Should you increase chunks/threads indefinitely?
 
-**Đáp án:** Không. Cần đo giới hạn/latency của sink, cấu hình batch và retry phù hợp, dùng backpressure để giới hạn backlog; tăng concurrency có thể làm áp lực bộ nhớ và quota tăng.
+**Answer:** No. Measure sink limits/latency, tune batching and retries properly, and apply backpressure to cap backlog; raising concurrency inflates memory pressure and quota contention.
 
 ---
 
-**Ghi nhớ:** **Đọc, biến đổi và ghi theo khối** không chỉ là vòng lặp lấy C dòng rồi xử lý; đó là cách **giới hạn dữ liệu đang sống trong RAM, chuẩn hóa đầu vào, ghi tăng dần và công bố kết quả an toàn**. Chọn chunk size theo đo đạc, giới hạn độ lớn record và số chunk đồng thời. Với group-by, distinct, join, sort, window hoặc CDC, vẫn phải quản lý **trạng thái xuyên chunk** hoặc dùng external sort/partition/merge. Quan trọng nhất, **chunk boundary không phải ranh giới nghiệp vụ hay commit**, và một run chỉ hoàn thành khi dữ liệu đích đã được đối soát và công bố theo hợp đồng.
+**Remember:** **Reading, transforming, and writing in chunks** is more than a loop taking C rows at a time; it is how you **bound live RAM, normalize inputs, write incrementally, and publish results safely**. Size chunks by measurement, cap record size and in-flight chunks. For group-by, distinct, joins, sorting, windows, or CDC, you must still manage **cross-chunk state** or use external sort/partition/merge. Above all, **a chunk boundary is neither a business boundary nor a commit boundary**, and a run is complete only once target data is reconciled and published per contract.

@@ -1,59 +1,59 @@
-# Xác nhận sau triển khai và ghi lại phiên bản hoặc commit cấu hình
+# Post-Deployment Verification and Recording Release Version or Config Commit
 
-Một playbook Ansible trả về **PLAY RECAP** với các task thành công chưa chứng minh rằng ứng dụng đã sẵn sàng phục vụ người dùng. Dịch vụ có thể đang chạy nhưng không mở cổng, HTTP trả 503, ứng dụng vẫn chạy bản cũ, hoặc cấu hình trên máy bị ghi đè ngoài quy trình. Vì vậy, mỗi lần triển khai cần hai hoạt động đi cùng nhau:
+An Ansible playbook returning **PLAY RECAP** with successful tasks does not prove the application is ready to serve users. A service may be running without listening on its port, HTTP may return 503, the app may still run the previous build, or on-host configuration may have drifted outside process. Every deployment therefore needs two paired activities:
 
-1. **Xác nhận sau triển khai (post-deployment verification):** kiểm tra trạng thái thực của ứng dụng, kết nối, chức năng quan trọng, phiên bản và các ràng buộc cấu hình.
-2. **Ghi lại dấu vết triển khai:** xác định bản ứng dụng đã đưa lên, commit hoặc phiên bản cấu hình được dùng, host nhận thay đổi và bằng chứng kiểm tra, để có thể truy vết hoặc rollback.
+1. **Post-deployment verification:** checking the application's actual runtime state, connectivity, critical behavior, running version, and configuration constraints.
+2. **Recording deployment provenance:** capturing which application release shipped, which config commit or version was used, which hosts received the change, and verification evidence for auditing or rollback.
 
-Bài thuộc chương **Triển khai ứng dụng** trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. Các bước sử dụng inventory, kết nối Ansible, playbook, module, biến Jinja2, role, Vault và kiểm tra trước khi chạy để vận hành nhiều máy nhất quán.
+This lesson belongs to the **Application Deployment** chapter in the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE** module. The steps apply inventories, Ansible connections, playbooks, modules, Jinja2 variables, roles, Vault, and pre-run checks to operate multiple machines consistently.
 
-## 1. Phân biệt “chạy xong” với “triển khai thành công”
+## 1. Distinguishing "Finished Running" from "Deployed Successfully"
 
-Một lượt chạy Ansible thường xác nhận rằng module đã cố đưa tài nguyên về trạng thái mong muốn và các task được thực thi không báo lỗi. Điều đó là cần thiết nhưng chưa đủ.
+An Ansible run generally confirms modules attempted to bring resources into their desired state and executed tasks reported no errors. That is necessary, yet insufficient.
 
-| Lớp xác nhận | Câu hỏi | Công cụ hoặc bằng chứng |
+| Verification Layer | Question | Tool or Evidence |
 | --- | --- | --- |
-| Playbook | Task cài đặt/cấu hình có hoàn thành? | Exit code, recap, lỗi module |
-| Tiến trình/dịch vụ | Dịch vụ có đang hoạt động? | systemd service facts, trạng thái tiến trình |
-| Kết nối | Cổng và endpoint có phản hồi? | wait_for, uri, kiểm tra mạng |
-| Ứng dụng | Health/readiness hoặc chức năng tối thiểu có đạt? | HTTP status, JSON health response, smoke test |
-| Phiên bản | Bản đang chạy có đúng bản được yêu cầu? | Endpoint version, binary version, digest |
-| Cấu hình | Cấu hình thực tế có đúng cấu hình mong muốn? | Checksum SHA-256, kiểm tra schema, kiểm thử chức năng |
-| Truy vết | Có thể trả lời “đã chạy bản nào, từ commit nào, lên host nào”? | Manifest, log CI/CD, Git commit, artifact digest |
-| An toàn vận hành | Có lỗi mới, độ trễ hoặc mức lỗi vượt ngưỡng? | Monitoring, metric, canary, kiểm tra sau deploy |
+| Playbook | Did install/config tasks finish? | Exit code, recap, module errors |
+| Process/service | Is the service running? | systemd service facts, process state |
+| Connectivity | Are ports and endpoints responding? | `wait_for`, `uri`, network checks |
+| Application | Do health/readiness or core functions pass? | HTTP status, JSON health response, smoke tests |
+| Version | Is the running build the requested release? | Version endpoint, binary version, digest |
+| Configuration | Does live config match expected config? | SHA-256 checksum, schema check, functional tests |
+| Traceability | Can we answer "what version, from which commit, on which host"? | Manifest, CI/CD logs, Git commit, artifact digest |
+| Operational safety | Are new errors, latency, or failure rates within thresholds? | Monitoring, metrics, canary, post-deploy checks |
 
-**Post-deployment verification** là một cổng quyết định. Nếu các điều kiện quan trọng chưa đạt, hệ thống không nên tự báo đợt triển khai thành công hoặc tiếp tục mở rộng sang các máy khác.
+**Post-deployment verification** is a decision gate. If key criteria fail, automation must neither declare the rollout successful nor advance to additional machines.
 
-### Tại sao exit code 0 chưa đủ?
+### Why Is Exit Code 0 Not Enough?
 
-Ví dụ role triển khai một file cấu hình rồi khởi động lại service. Task **ansible.builtin.service** có thể thành công khi service được khởi động, nhưng ứng dụng chỉ bắt đầu kết nối database sau đó vài giây. Service vẫn có thể báo đang chạy trong lúc HTTP health chưa sẵn sàng. Ngược lại, một endpoint trả 200 cũng chưa đủ nếu nó được trả từ bản release cũ hoặc proxy trỏ sai backend.
+Suppose a role deploys a config file and restarts a service. The **ansible.builtin.service** task can succeed as soon as the service starts, while the application takes several seconds longer to connect to its database. The service reports running while HTTP health is still failing. Conversely, an endpoint returning 200 is insufficient if answered by the old release or a proxy pointing at a different backend.
 
-Cần xác định **điều kiện sẵn sàng đo được** thay vì dùng một dấu hiệu duy nhất.
+Define **measurable readiness criteria** rather than relying on a single signal.
 
-## 2. Ba loại dấu vết phiên bản không nên nhầm lẫn
+## 2. Three Types of Version Provenance Not to Confuse
 
-Một lần triển khai có thể mang nhiều version:
+One deployment carries multiple identifiers:
 
-| Thuộc tính | Ví dụ minh họa | Thông tin nó chứng minh |
+| Attribute | Illustrative Example | What It Proves |
 | --- | --- | --- |
-| **app_release** | 1.8.3 | Phiên bản ứng dụng được chọn để triển khai |
-| **app_artifact_digest** | sha256 của package/image | Đúng nội dung artifact bất biến nào đã phân phối |
-| **config_commit** | Git commit của repository cấu hình | Nguồn code/playbook/inventory ở revision nào |
-| **config_file_sha256** | Checksum của file sau render trên host | Nội dung cấu hình thực tế tại thời điểm đo |
-| **inventory_revision** | Commit của repo inventory riêng | Danh sách host và các nguồn inventory tại revision nào |
-| **deployment_id** | ID pipeline hoặc release job | Lần triển khai cụ thể đã tạo ra trạng thái |
-| **host/environment** | app-prod-01 / prod | Đích kiểm tra và áp dụng |
+| **app_release** | 1.8.3 | Which application version was selected for deployment |
+| **app_artifact_digest** | SHA-256 of package/image | Exactly which immutable artifact was distributed |
+| **config_commit** | Git commit of configuration repo | Which revision of code/playbooks/inventory was used |
+| **config_file_sha256** | Checksum of rendered file on host | Actual configuration bytes on disk at measurement time |
+| **inventory_revision** | Commit of separate inventory repo | Host list and inventory sources at that revision |
+| **deployment_id** | Pipeline or release job ID | Which specific deployment run produced the state |
+| **host/environment** | app-prod-01 / prod | Target of verification and execution |
 
-**Commit Git của cấu hình không giống checksum file cấu hình trên host.** Một commit có thể tạo ra nhiều file khác nhau do **group_vars**, **host_vars**, facts, Vault và template Jinja2. Ngược lại, checksum file đích thể hiện đúng bytes trên host nhưng không cho biết vì sao file có nội dung đó nếu thiếu commit và các đầu vào triển khai.
+**The configuration Git commit is not the same as the config file checksum on the host.** A single commit can render different files across hosts due to **group_vars**, **host_vars**, facts, Vault, and Jinja2 templates. Conversely, a target file checksum proves exact bytes on the host without explaining why those bytes were produced unless paired with the commit and deployment inputs.
 
-Một tên phiên bản do pipeline truyền vào cũng chưa chứng minh bản đó thực sự chạy. Hãy đối chiếu với nguồn độc lập trên host hoặc ứng dụng, ví dụ health endpoint xuất ra version, checksum binary, package version hoặc image digest.
+A version label passed into the pipeline does not prove that version is actually running either. Cross-check against an independent source on the host or application, such as a health endpoint reporting version, binary version output, package version, or container image digest.
 
-## 3. Xác định hợp đồng kiểm tra trước khi triển khai
+## 3. Defining the Verification Contract Before Deployment
 
-Giả sử nhóm vận hành có ứng dụng **example-app** chạy trên Ubuntu với **systemd**, phục vụ HTTP cổng **8080** và cung cấp hai endpoint:
+Suppose an operations team runs **example-app** on Ubuntu with **systemd**, serving HTTP on port **8080** and exposing two endpoints:
 
-- **GET /health** trả JSON có trạng thái và version, ví dụ body bên dưới.
-- **GET /ready** chỉ trả thành công khi ứng dụng đã đủ khả năng phục vụ lưu lượng, kể cả các dependency thiết yếu.
+- **GET /health** returning JSON with status and version, as shown below.
+- **GET /ready** returning success only when the app can serve traffic, including critical dependencies.
 
 ~~~json
 {
@@ -62,26 +62,26 @@ Giả sử nhóm vận hành có ứng dụng **example-app** chạy trên Ubunt
 }
 ~~~
 
-Các endpoint, service name và giá trị trong bài là **giả định của hệ thống minh họa**. Khi áp dụng thực tế, phải kiểm tra API và SLA của ứng dụng trước khi đưa vào playbook.
+The endpoints, service name, and values here are **illustrative system assumptions**. In practice, inspect the application's actual API and SLAs before encoding checks in a playbook.
 
-Ma trận điều kiện chấp nhận ví dụ:
+Example acceptance criteria matrix:
 
-| Kiểm tra | Điều kiện PASS | Xử lý khi FAIL |
+| Check | PASS Condition | Action on FAIL |
 | --- | --- | --- |
-| systemd | **example-app.service** tồn tại và state là **running** | Dừng rollout, điều tra log dịch vụ |
-| Local TCP | Cổng 8080 mở trong thời hạn cho phép | Không chuyển sang bước tiếp theo |
-| HTTP health | Status 200, JSON **status=ok** | Retry có giới hạn, sau đó báo lỗi |
-| Version | JSON **version** khớp **app_release** đã duyệt | Không ghi nhận thành công, kiểm tra artifact |
-| Cấu hình | File tồn tại, là file thường và có checksum SHA-256 | Ghi lỗi, kiểm tra template và đường dẫn |
-| Config checksum (nếu có baseline) | SHA-256 khớp checksum đã duyệt cho host | Dừng rollout, xác định drift |
-| Readiness | /ready đạt nếu đó là điều kiện phục vụ traffic | Chưa đưa máy vào cân bằng tải |
-| Ghi nhận | Manifest chứa release, config commit, checksum, host | Chỉ ghi trạng thái đã xác minh sau các check |
+| systemd | **example-app.service** exists and state is **running** | Halt rollout, inspect service logs |
+| Local TCP | Port 8080 opens within allowed timeout | Do not advance to next step |
+| HTTP health | Status 200, JSON **status=ok** | Bounded retries, then fail |
+| Version | JSON **version** matches approved **app_release** | Do not record success; inspect artifact |
+| Config | File exists, is a regular file, and has SHA-256 checksum | Record failure; check template and path |
+| Config checksum (if baseline exists) | SHA-256 matches approved per-host checksum | Halt rollout, identify drift |
+| Readiness | `/ready` passes if required to serve traffic | Keep host out of load balancer |
+| Record | Manifest records release, config commit, checksum, host | Write verified status only after all checks pass |
 
-Không phải ứng dụng nào cũng có endpoint version hoặc readiness. Nếu không có, phải chọn **bằng chứng tương đương đáng tin cậy**, và tài liệu hóa giới hạn của phép đo. Không nên tự đổi “health trả 200” thành “mọi chức năng đều hoạt động” khi chưa có smoke test phù hợp.
+Not every application exposes a version or readiness endpoint. Where missing, choose **equivalent reliable evidence** and document measurement limits. Never equate "health returns 200" with "every feature works" without suitable smoke tests.
 
-## 4. Chuẩn bị inventory và metadata của lần triển khai
+## 4. Preparing Inventory and Deployment Metadata
 
-Ví dụ cấu trúc một project Ansible:
+Example Ansible project layout:
 
 ~~~text
 ansible-project/
@@ -95,7 +95,7 @@ ansible-project/
 └── verify-and-record.yml
 ~~~
 
-Inventory production:
+Production inventory:
 
 ~~~yaml
 # inventories/prod/hosts.yml
@@ -112,7 +112,7 @@ all:
           ansible_user: deploy
 ~~~
 
-Biến môi trường chung:
+Shared environment variables:
 
 ~~~yaml
 # inventories/prod/group_vars/app.yml
@@ -124,47 +124,47 @@ app_config_path: /etc/example-app/app.conf
 app_manifest_path: /var/lib/example-app/deployment.json
 ~~~
 
-Dải IP **192.0.2.0/24** dành cho ví dụ tài liệu. Hãy thay bằng host thật, phương thức kết nối và quyền **become** phù hợp.
+The **192.0.2.0/24** range is for documentation examples. Substitute real hosts, connection methods, and **become** privileges.
 
-Metadata của bản phát hành:
+Release metadata:
 
 ~~~yaml
-# release-metadata.yml — ví dụ dữ liệu công khai, không chứa secrets
+# release-metadata.yml — public example data, contains no secrets
 ---
 app_release: "1.8.3"
 config_commit: "0123456789abcdef0123456789abcdef01234567"
 deployment_id: "pipeline-1042"
 ~~~
 
-Hash 40 ký tự trong ví dụ là **placeholder**, không đại diện cho commit Git đã được xác thực. Trong pipeline thực tế, các trường phải được lấy từ nguồn build/release đã được tin cậy. **Đặc biệt không tự đặt config_commit dựa vào tên môi trường hay mã thời gian.**
+The 40-character hash above is a **placeholder**, not a verified Git commit. In real pipelines, populate these fields from trusted build/release sources. **Never fabricate `config_commit` from environment names or timestamps.**
 
-### Thu thập commit cấu hình đúng cách
+### Collecting the Configuration Commit Properly
 
-Tại **repository cấu hình trên control node hoặc trong CI**:
+Inside the **configuration repository on the control node or in CI**:
 
 ~~~bash
-# Xác minh đang ở repository được dùng để triển khai
+# Confirm you are inside the repository used for deployment
 git rev-parse --show-toplevel
 
-# In chính xác commit checkout hiện tại
+# Print exact commit of current checkout
 git rev-parse --verify HEAD
 
-# Xem các thay đổi chưa được commit
+# Check for uncommitted modifications
 git status --porcelain
 ~~~
 
-Lệnh **git rev-parse --verify HEAD** trả commit của checkout hiện tại, nhưng **không bao gồm các thay đổi chưa commit**. Nếu pipeline chấp nhận working tree có chỉnh sửa, chỉ ghi HEAD sẽ làm sai dấu vết nguồn. Nên yêu cầu trạng thái sạch hoặc ghi thêm định danh/bằng chứng của phần thay đổi ngoài commit được phép.
+`git rev-parse --verify HEAD` returns the checked-out commit, **excluding uncommitted local edits**. If a pipeline permits a dirty working tree, recording only `HEAD` misrepresents the actual source. Enforce a clean working tree or explicitly record identifiers/diffs for permitted out-of-commit changes.
 
-Cũng cần phân biệt repository: **config_commit** phải đến từ repository thực sự cung cấp playbook/template/inventory. Nếu ứng dụng, cấu hình và inventory nằm ở ba repo độc lập, cần ghi các commit riêng; không dùng một SHA để đại diện cho mọi nguồn.
+Also distinguish repositories: **config_commit** must come from the repo supplying playbooks/templates/inventories. If application code, configuration, and inventory live in three separate repositories, record each commit independently rather than letting one SHA represent all sources.
 
-## 5. Playbook kiểm tra sau triển khai và ghi manifest
+## 5. Post-Deployment Verification and Manifest Recording Playbook
 
-Ví dụ sau giả định **deploy.yml đã triển khai example-app trước đó**. Nó chỉ thực hiện xác nhận, sau đó ghi manifest lên managed node; **không tự cài hoặc phát hành ứng dụng**. Người dùng cần thay đường dẫn, service và quy ước health theo hệ thống thật.
+The example below assumes **`deploy.yml` has already deployed `example-app`**. It performs verification and writes a manifest to the managed node; **it does not install or release the application itself**. Adapt paths, service names, and health conventions to match your real system.
 
 ~~~yaml
 # verify-and-record.yml
 ---
-- name: Xác nhận và lưu dấu vết triển khai
+- name: Verify deployment and record deployment provenance
   hosts: app
   become: true
   gather_facts: false
@@ -172,7 +172,7 @@ Ví dụ sau giả định **deploy.yml đã triển khai example-app trước �
   any_errors_fatal: true
 
   tasks:
-    - name: Kiểm tra đầu vào của release
+    - name: Validate release inputs
       ansible.builtin.assert:
         that:
           - app_release is defined
@@ -183,26 +183,26 @@ Ví dụ sau giả định **deploy.yml đã triển khai example-app trước �
           - config_commit is match('^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$')
           - deployment_id is defined
           - deployment_id | length > 0
-        fail_msg: Thiếu metadata release hoặc config_commit không hợp lệ.
+        fail_msg: Missing release metadata or invalid config_commit.
 
-    - name: Thu thập trạng thái service
+    - name: Gather service facts
       ansible.builtin.service_facts:
 
-    - name: Xác nhận systemd service đang chạy
+    - name: Confirm systemd service is running
       ansible.builtin.assert:
         that:
           - "'example-app.service' in ansible_facts.services"
           - "ansible_facts.services['example-app.service'].state == 'running'"
-        fail_msg: example-app.service chưa ở trạng thái running.
+        fail_msg: example-app.service is not running.
 
-    - name: Chờ cổng ứng dụng sẵn sàng trên chính host
+    - name: Wait for application port to listen on host
       ansible.builtin.wait_for:
         host: 127.0.0.1
         port: "{{ app_port }}"
         state: started
         timeout: 30
 
-    - name: Kiểm tra HTTP health có giới hạn retry
+    - name: Check HTTP health with bounded retries
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ app_port }}{{ app_health_path }}"
         method: GET
@@ -215,37 +215,37 @@ Ví dụ sau giả định **deploy.yml đã triển khai example-app trước �
       delay: 3
       changed_when: false
 
-    - name: Xác nhận nội dung health và đúng release
+    - name: Verify health payload and exact release version
       ansible.builtin.assert:
         that:
           - app_health.json is defined
           - app_health.json.status | default('') == 'ok'
           - app_health.json.version | default('') == app_release
-        fail_msg: Ứng dụng chưa healthy hoặc đang chạy sai version.
+        fail_msg: Application unhealthy or running wrong version.
 
-    - name: Lấy checksum của cấu hình đã triển khai
+    - name: Compute checksum of deployed configuration
       ansible.builtin.stat:
         path: "{{ app_config_path }}"
         checksum_algorithm: sha256
         get_checksum: true
       register: app_config_stat
 
-    - name: Xác nhận file cấu hình tồn tại và có checksum
+    - name: Confirm config file exists with checksum
       ansible.builtin.assert:
         that:
           - app_config_stat.stat.exists
           - app_config_stat.stat.isreg
           - app_config_stat.stat.checksum is defined
-        fail_msg: Không tìm thấy file cấu hình được quản lý.
+        fail_msg: Managed configuration file not found.
 
-    - name: Đối chiếu checksum kỳ vọng khi được cung cấp
+    - name: Compare against expected checksum when supplied
       ansible.builtin.assert:
         that:
           - app_config_stat.stat.checksum == expected_config_sha256
-        fail_msg: File cấu hình trên host khác checksum đã duyệt.
+        fail_msg: Config file on host differs from approved checksum.
       when: expected_config_sha256 is defined
 
-    - name: Bảo đảm thư mục ghi manifest tồn tại
+    - name: Ensure manifest directory exists
       ansible.builtin.file:
         path: /var/lib/example-app
         state: directory
@@ -253,7 +253,7 @@ Ví dụ sau giả định **deploy.yml đã triển khai example-app trước �
         group: root
         mode: '0750'
 
-    - name: Ghi manifest của bản đã được xác minh
+    - name: Write manifest of verified deployment
       ansible.builtin.copy:
         dest: "{{ app_manifest_path }}"
         owner: root
@@ -271,7 +271,7 @@ Ví dụ sau giả định **deploy.yml đã triển khai example-app trước �
           config_file_sha256: "{{ app_config_stat.stat.checksum }}"
           verification: passed
 
-    - name: In tóm tắt không chứa secret
+    - name: Print secret-free deployment summary
       ansible.builtin.debug:
         msg:
           host: "{{ inventory_hostname }}"
@@ -282,25 +282,25 @@ Ví dụ sau giả định **deploy.yml đã triển khai example-app trước �
           verification: passed
 ~~~
 
-### Vì sao các bước được sắp xếp như vậy?
+### Why Are Steps Ordered This Way?
 
-- **Assert đầu vào trước:** không tiếp tục khi thiếu release hoặc commit hợp lệ về mặt định dạng. Một SHA đúng định dạng **chưa chứng minh** commit tồn tại; pipeline phải lấy nó từ Git checkout xác thực.
-- **service_facts:** kiểm tra state thay vì gọi module service với **state: started** làm dịch vụ tự khởi động và che mất lỗi đang xảy ra. Ví dụ giả định dùng systemd; cách kiểm tra có thể khác trên Windows, container hoặc init system khác.
-- **wait_for:** chờ local TCP mở, có timeout rõ ràng. Cổng mở là tín hiệu ban đầu, không thay thế HTTP health.
-- **uri:** kiểm tra HTTP theo chính sách và retry có giới hạn. Endpoint dùng localhost trên managed node. Nếu cần xác nhận từ phía cân bằng tải hoặc từ mạng bên ngoài, phải kiểm tra thêm ở vị trí đó.
-- **assert version:** ứng dụng phải báo đúng **app_release**; nếu cổng đã mở nhưng release cũ vẫn phục vụ, bài kiểm tra sẽ FAIL.
-- **stat:** đo checksum SHA-256 của file được triển khai. Khi có checksum được duyệt theo host, so sánh trực tiếp thay vì chỉ lưu con số.
-- **copy manifest:** đặt **sau toàn bộ điều kiện PASS**. Một health check thất bại sẽ khiến play dừng trước khi ghi trạng thái **verification: passed**.
+- **Assert inputs first:** do not proceed without validly formatted release and commit metadata. A well-formed SHA **does not prove** the commit exists; the pipeline must obtain it from an authentic Git checkout.
+- **service_facts:** inspects state instead of calling the `service` module with **state: started**, which would start a crashed service and mask a real failure. This example assumes systemd; verification differs on Windows, containers, or other init systems.
+- **wait_for:** waits for local TCP availability with an explicit timeout. An open port is an initial signal, not a substitute for HTTP health.
+- **uri:** checks HTTP per policy with bounded retries. It probes localhost on the managed node. To verify reachability from a load balancer or external network, add checks from those vantage points.
+- **assert version:** the app must report the right **app_release**; if the port opened yet the old release is still answering, the check FAILS.
+- **stat:** computes the SHA-256 of the deployed config file. When an approved per-host checksum is available, compare directly instead of merely storing the hash.
+- **copy manifest:** runs **after all PASS conditions**. A failed health check halts the play before writing **verification: passed**.
 
-Manifest được tạo từ các đầu vào ổn định nên một lần chạy lại với cùng release và nội dung cấu hình không bắt buộc thay đổi tệp. Không tạo timestamp động trong nội dung file ở mỗi lần chạy nếu muốn giữ tính **idempotent**. Thời điểm thực thi có thể được ghi ở pipeline/log riêng hoặc dùng một timestamp được chốt duy nhất cho mỗi deployment.
+Because the manifest is built from deterministic inputs, re-running with the same release and config contents does not force file changes. Avoid injecting dynamic timestamps into the manifest file on every run if you want **idempotency**. Execution timestamps can be logged separately by the pipeline or fixed once per deployment ID.
 
-### Ví dụ manifest thực tế sẽ có dạng gì?
+### What Does an Actual Manifest Look Like?
 
 ~~~json
 {
   "app_release": "1.8.3",
   "config_commit": "0123456789abcdef0123456789abcdef01234567",
-  "config_file_sha256": "<sha256-thuc-te-tren-host>",
+  "config_file_sha256": "<actual-sha256-on-host>",
   "deployment_id": "pipeline-1042",
   "environment": "prod",
   "host": "app-prod-01",
@@ -309,38 +309,38 @@ Manifest được tạo từ các đầu vào ổn định nên một lần ch�
 }
 ~~~
 
-Dòng checksum ở trên là **placeholder để giải thích cấu trúc**; Ansible sẽ ghi giá trị hex được module **stat** tính trên managed node. Manifest chỉ nên chứa thông tin cần truy vết; không bao giờ ghi credential, token, biến Vault giải mã hoặc kết quả debug chứa secret.
+The checksum line above is a **placeholder illustrating the structure**; Ansible writes the hex value computed by **stat** on the managed node. Manifests should contain only traceability metadata; never store credentials, tokens, decrypted Vault variables, or debug dumps containing secrets.
 
-## 6. Chạy đúng trình tự: kiểm tra, deploy, verify, rồi mở rộng
+## 6. Running in the Right Sequence: Check, Deploy, Verify, Then Expand
 
-Giả sử **deploy.yml** là playbook triển khai thực của project và **release-metadata.yml** đã được pipeline tạo từ bản phát hành được phê duyệt.
+Assume **deploy.yml** is the project's deployment playbook and **release-metadata.yml** was generated by the pipeline from an approved release.
 
 ~~~bash
-# Kiểm tra phạm vi trước khi thay đổi hệ thống
+# Check scope before modifying systems
 ansible-playbook -i inventories/prod/hosts.yml \
   deploy.yml --limit app-prod-01 --list-hosts
 
-# Kiểm tra cú pháp
+# Syntax check
 ansible-playbook -i inventories/prod/hosts.yml \
   deploy.yml --syntax-check
 
-# Xem trước thay đổi trên canary (trong phạm vi module hỗ trợ)
+# Preview changes on canary (where supported by modules)
 ansible-playbook -i inventories/prod/hosts.yml \
   deploy.yml --limit app-prod-01 --check --diff \
   --extra-vars @release-metadata.yml
 
-# Triển khai thật lên host canary
+# Perform actual deployment on canary host
 ansible-playbook -i inventories/prod/hosts.yml \
   deploy.yml --limit app-prod-01 \
   --extra-vars @release-metadata.yml
 
-# Xác minh và ghi manifest cho chính host vừa triển khai
+# Verify and record manifest for that newly deployed host
 ansible-playbook -i inventories/prod/hosts.yml \
   verify-and-record.yml --limit app-prod-01 \
   --extra-vars @release-metadata.yml
 ~~~
 
-Chỉ sau khi canary đạt các điều kiện chấp nhận, tiếp tục triển khai host còn lại hoặc nhóm tiếp theo:
+Only after the canary satisfies acceptance criteria, continue to remaining hosts or batches:
 
 ~~~bash
 ansible-playbook -i inventories/prod/hosts.yml \
@@ -352,20 +352,20 @@ ansible-playbook -i inventories/prod/hosts.yml \
   --extra-vars @release-metadata.yml
 ~~~
 
-**Lưu ý:** các lệnh ví dụ này không cung cấp nội dung của **deploy.yml**; nó phải tồn tại và có logic cài đặt/triển khai ứng dụng phù hợp. Không chạy trên hệ thống thật nếu chưa chuẩn bị dependency, network, quyền truy cập, kế hoạch rollback và điều kiện chấp nhận.
+**Note:** these example commands do not define **deploy.yml**; it must exist with suitable installation and deployment logic. Never run against live systems without dependencies, networking, permissions, a rollback plan, and acceptance gates prepared.
 
-Ở các hệ thống lớn, có thể tích hợp check vào **post_tasks** của playbook triển khai và dùng **serial** để xử lý từng đợt. Khi tổ chức như vậy, cần bảo đảm verify chỉ được thực thi sau khi role triển khai và các handlers cần thiết đã chạy; có thể dùng **meta: flush_handlers** ở điểm phù hợp nếu health phụ thuộc vào handler reload/restart. Trong nhiều playbook, handlers mặc định chạy ở các điểm flush của play, nên việc đặt health check quá sớm có thể kiểm tra cấu hình cũ.
+In larger setups, checks can be placed in **post_tasks** of the deployment playbook alongside **serial** to process batches. When structured that way, ensure verification runs only after deployment roles and required handlers finish; use **meta: flush_handlers** where appropriate if health depends on a reload/restart handler. By default handlers execute at play flush points, so placing health checks too early may probe stale configuration.
 
-Sử dụng **--check/--diff** trước deploy vẫn cần thiết, nhưng check mode chỉ mô phỏng khi module hỗ trợ, và diff có thể lộ thông tin nhạy cảm trong cấu hình. Với tài nguyên chứa mật khẩu, áp dụng **no_log** và kiểm soát output tương ứng.
+Running **--check/--diff** before deploying remains valuable, though check mode only simulates supported modules and diff can expose sensitive config values. For resources handling passwords, apply **no_log** and control outputs accordingly.
 
-## 7. Kiểm tra cả readiness và đường đi của người dùng
+## 7. Checking Both Readiness and User Traffic Paths
 
-Health local hữu ích để xác định mỗi host hoạt động, nhưng một dịch vụ có thể khỏe trên localhost mà không thể truy cập qua load balancer, firewall hoặc TLS ở lớp ngoài.
+Local health checks confirm each host operates, yet a service can be healthy on localhost while unreachable through a load balancer, firewall, or external TLS termination.
 
-Với ứng dụng có endpoint riêng cho readiness, có thể bổ sung:
+When an application exposes a dedicated readiness endpoint, add:
 
 ~~~yaml
-- name: Xác nhận endpoint readiness trên host
+- name: Confirm readiness endpoint on host
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ app_port }}/ready"
     method: GET
@@ -378,12 +378,12 @@ Với ứng dụng có endpoint riêng cho readiness, có thể bổ sung:
   changed_when: false
 ~~~
 
-Điều kiện **readiness** có thể bao gồm database, cache, hàng đợi hoặc các dependency. Tuy nhiên, không nên bắt endpoint health luôn kiểm thử tất cả dịch vụ phụ thuộc nếu điều đó làm hàng loạt container bị đánh dấu lỗi chỉ vì một dependency bên ngoài; cần thống nhất ý nghĩa liveness và readiness với nhóm ứng dụng.
+**Readiness** conditions may cover databases, caches, queues, or dependencies. However, avoid making a liveness/health endpoint fail across an entire fleet because of a single external dependency unless intended; align liveness and readiness semantics with the application team.
 
-Để kiểm thử từ một nơi đại diện cho luồng người dùng, có thể chạy **ansible.builtin.uri** trên control node bằng **delegate_to: localhost** và kiểm tra endpoint công khai hoặc endpoint canary:
+To test from a vantage point representing user traffic, run **ansible.builtin.uri** on the control node with **delegate_to: localhost** against the public or canary endpoint:
 
 ~~~yaml
-- name: Kiểm tra luồng truy cập từ control node
+- name: Check access path from control node
   ansible.builtin.uri:
     url: "https://app.example.invalid/ready"
     method: GET
@@ -395,157 +395,157 @@ Với ứng dụng có endpoint riêng cho readiness, có thể bổ sung:
   changed_when: false
 ~~~
 
-Miền **example.invalid** là placeholder nên lệnh phải được thay bằng endpoint thật. Trước khi coi check này là bằng chứng trên từng host, cần biết load balancer đang định tuyến đến đâu: truy cập qua URL chung có thể trả 200 từ một host khác và che lỗi trên canary.
+`example.invalid` is a placeholder and must be replaced with a real endpoint. Before treating this check as per-host proof, understand where the load balancer routes requests: hitting a shared URL can return 200 from another backend and hide a broken canary.
 
-Smoke test có thể xác minh hành vi API quan trọng, khả năng đọc dữ liệu hoặc xử lý một request thử nghiệm không phá hủy trạng thái. Khi cần dữ liệu test, phải chuẩn bị cơ chế cleanup hoặc dataset phù hợp và tránh ghi secrets ra log.
+Smoke tests can verify critical API behavior, read operations, or a non-destructive synthetic request. When test data is needed, provide cleanup or isolated test datasets and avoid logging secrets.
 
-## 8. Gắn dấu vết với commit, artifact và kết quả thực tế
+## 8. Tying Provenance to Commits, Artifacts, and Observed Results
 
-Một bản ghi đủ hữu ích cho điều tra nên trả lời:
+An investigation-ready record should answer:
 
-1. **Ai/cái gì yêu cầu triển khai?** ID pipeline, change request, người phê duyệt hoặc automation.
-2. **Triển khai ở đâu?** Environment, inventory source, host và nhóm.
-3. **Triển khai cái gì?** App release, artifact digest, commit nguồn ứng dụng nếu phù hợp.
-4. **Cấu hình từ đâu?** Config repository commit, inventory revision, role/collection version và bộ biến đã được phê duyệt.
-5. **Đã đo thấy gì?** Version runtime, trạng thái health/readiness, checksum file, kết quả smoke test.
-6. **Khi nào và với bằng chứng nào?** Timestamp của pipeline, job URL, log/report đã lọc bí mật.
+1. **Who/what initiated the deployment?** Pipeline ID, change request, approver, or automation trigger.
+2. **Where was it deployed?** Environment, inventory source, hosts, and groups.
+3. **What was deployed?** App release, artifact digest, and source commit if applicable.
+4. **Where did the configuration come from?** Config repository commit, inventory revision, role/collection versions, and approved variable set.
+5. **What was observed?** Runtime version, health/readiness status, file checksums, smoke test results.
+6. **When and with what evidence?** Pipeline timestamp, job URL, and secret-scrubbed logs/reports.
 
-Nếu ứng dụng được đóng gói thành container, dùng digest image bất biến sẽ chắc chắn hơn tag có thể bị thay đổi. Nếu phát hành bằng package, lưu version và checksum của package. Một Git commit có thể trỏ đến source code nhưng không chứng minh binary trên host được build từ commit đó; cần một chuỗi cung ứng artifact đáng tin cậy.
+For containerized apps, immutable image digests are far more reliable than mutable tags. For package releases, store package versions and checksums. A Git commit points to source code yet does not prove the binary on disk came from that commit; maintain a trusted artifact supply chain.
 
-### Thu thập manifest làm bằng chứng pipeline
+### Collecting Manifests as Pipeline Evidence
 
-Sau khi ghi manifest trên máy đích, có thể thu thập bản sao vào thư mục artifact trên control node:
+After writing the manifest on target hosts, fetch copies into an artifact directory on the control node:
 
 ~~~yaml
-- name: Thu thập manifest triển khai của từng host
+- name: Collect deployment manifest from each host
   ansible.builtin.fetch:
     src: /var/lib/example-app/deployment.json
     dest: ./artifacts/
     flat: false
 ~~~
 
-**fetch** với **flat: false** tổ chức kết quả có tên host và đường dẫn nguồn, giúp tránh các host ghi đè file của nhau. Cần chạy task này khi host đã có manifest và kiểm soát nơi lưu artifact. Nếu một bước deploy thất bại, không được gán nhãn bản ghi **passed** chỉ vì còn manifest từ lần triển khai trước.
+**fetch** with **flat: false** organizes collected files by hostname and source path so hosts never overwrite each other. Run this only after the host has written its manifest and store artifacts securely. If a deployment fails, never label a record **passed** based on a leftover manifest from an earlier run.
 
-Manifest trên host cho biết trạng thái của lần xác minh đã ghi, **không phải chứng cứ vĩnh viễn rằng host vẫn không đổi**. Drift có thể xảy ra sau đó do sửa file thủ công, automation khác hoặc thay đổi runtime. Cần kiểm tra lại checksum và runtime khi audit hoặc trước lần triển khai kế tiếp.
+A manifest on a host records state at verification time, **not permanent proof the host remained unchanged**. Drift can occur later via manual edits, other automation, or runtime changes. Re-verify checksums and runtime versions during audits or before the next rollout.
 
-### Kiểm soát thay đổi ngoài Git
+### Controlling Changes Outside Git
 
-Hai tình huống gây nhầm lẫn thường gặp:
+Two common sources of confusion:
 
-- **Working tree chưa sạch:** **config_commit** chỉ cho biết HEAD, chưa bao gồm thay đổi chưa commit. CI nên chỉ triển khai từ revision đã chốt và kiểm tra trạng thái repository.
-- **Cấu hình sinh từ biến ngoài repository:** Vault, secret manager, dynamic inventory hoặc lookup có thể thay đổi mà commit vẫn giống nhau. Bản ghi nên gồm version/ID nguồn cấu hình ngoài, hoặc checksum đã duyệt của dữ liệu đầu ra, nhưng không đưa plaintext secret vào manifest.
+- **Dirty working tree:** **config_commit** reflects only `HEAD`, omitting uncommitted changes. CI should deploy solely from locked revisions and verify repository cleanliness.
+- **Configs derived from external inputs:** Vault, secret managers, dynamic inventories, or lookups can change values while the Git commit stays identical. Records should capture external source versions/IDs or approved output checksums, without placing plaintext secrets in manifests.
 
-Nếu cần biết một tệp nhạy cảm có đúng nội dung mà không lộ thông tin, hãy chỉ báo kết quả PASS/FAIL của phép so sánh hoặc dùng cơ chế băm/định danh được thiết kế phù hợp với chính sách bảo mật; ngay cả hash công khai của secret có entropy thấp cũng có thể tạo rủi ro dò đoán ngoại tuyến.
+If you need to confirm a sensitive file has exact expected contents without exposing it, report only PASS/FAIL from a verified comparison or use hashing/identifiers designed under security policy; even exposing a raw hash of a low-entropy secret creates offline guessing risks.
 
-## 9. Cơ chế fail, retry và rollback
+## 9. Failure Handling, Bounded Retries, and Rollback
 
-### Retry có giới hạn
+### Bounded Retries
 
-Ứng dụng thường cần vài giây để khởi động, nên dùng **until**, **retries** và **delay** trong health check. Nhưng không nên retry vô hạn:
+Applications often take a few seconds to initialize, making **until**, **retries**, and **delay** essential in health checks. However, never retry indefinitely:
 
-- Retry quá ít dễ báo lỗi giả khi ứng dụng đang warm-up.
-- Retry quá nhiều giữ rollout bị treo hoặc che lỗi thực.
-- Retry status 200 mà không kiểm tra version có thể chấp nhận bản release cũ.
-- Một endpoint trả 500 liên tục cần thông báo rõ lỗi và liên kết tới log ứng dụng.
+- Too few retries cause false failures while the app warms up.
+- Too many retries stall rollouts or mask real errors.
+- Retrying solely on status 200 without verifying version can accept the old release.
+- Repeated HTTP 500 responses should surface clear errors pointing to application logs.
 
-Nếu tiêu chí không đạt sau số lần cho phép, task phải **FAIL** để pipeline dừng.
+If criteria still fail after the retry budget, the task must **FAIL** so the pipeline halts.
 
-### Thất bại không được tạo bằng chứng thành công giả
+### Failures Must Never Produce Fake Success Records
 
-Không ghi bản ghi **verification: passed** trước khi health/version/config check hoàn thành. Một task **rescue** có thể dùng để thu thập log đã che dữ liệu hoặc tạo bản ghi thất bại riêng, nhưng không nên vô tình chuyển trạng thái triển khai thành thành công.
+Never write **verification: passed** before health, version, and config checks finish. A **rescue** block can gather redacted logs or write a separate failure record, never accidentally mark a failed deployment as successful.
 
-Ví dụ cách ghi báo cáo lỗi bằng cấu trúc block/rescue:
+Example failure reporting using `block`/`rescue`:
 
 ~~~yaml
-- name: Kiểm tra có xử lý thất bại
+- name: Verify with failure handling
   block:
-    - name: Xác nhận một điều kiện quan trọng
+    - name: Confirm a critical condition
       ansible.builtin.assert:
         that:
           - deployment_verified | default(false) | bool
-        fail_msg: Điều kiện triển khai chưa đạt.
+        fail_msg: Deployment criteria not met.
 
   rescue:
-    - name: Ghi nhận sự cố vào log kiểm soát
+    - name: Record failure in controlled log
       ansible.builtin.debug:
-        msg: "Deployment verification FAILED trên {{ inventory_hostname }}"
+        msg: "Deployment verification FAILED on {{ inventory_hostname }}"
 
-    - name: Giữ trạng thái playbook là thất bại
+    - name: Keep playbook status as failed
       ansible.builtin.fail:
-        msg: Dừng rollout để điều tra hoặc rollback.
+        msg: Halting rollout for investigation or rollback.
 ~~~
 
-Đoạn này chỉ minh họa xử lý lỗi, chưa phải cơ chế rollback. **Không** giả định rằng Ansible tự khôi phục bản cũ sau khi một task thất bại.
+This snippet illustrates error handling only, not rollback logic. **Never** assume Ansible automatically reverts to an old release when a task fails.
 
-### Rollback cần dữ liệu gì?
+### What Data Does Rollback Require?
 
-Để rollback có kiểm soát, cần lưu đủ metadata của lần triển khai **đang hoạt động tốt trước đó**:
+Controlled rollbacks require retaining metadata from the **previous known-good deployment**:
 
-| Dữ liệu | Lý do |
+| Data | Reason |
 | --- | --- |
-| Previous app release/artifact digest | Có đúng binary/package/image để đưa về |
-| Previous config commit và inventory revision | Tái tạo được cấu hình đã duyệt |
-| Previous rendered config hoặc backup có kiểm soát | Phục hồi file khi cần và có quyền thực hiện |
-| Database schema/migration state | Đánh giá xem mã ứng dụng cũ còn đọc được dữ liệu hay không |
-| Deployment ID và kết quả kiểm tra trước | Xác định mốc rollback tin cậy |
-| Phương án chuyển traffic | Tránh đưa host lỗi trở lại phục vụ |
+| Previous app release / artifact digest | Ensures the exact binary/package/image to restore |
+| Previous config commit and inventory revision | Reproduces the approved configuration |
+| Previous rendered config or controlled backup | Restores files when needed and authorized |
+| Database schema / migration state | Assesses whether old app code can still read current data |
+| Deployment ID and prior verification results | Identifies a trustworthy rollback target |
+| Traffic-shifting plan | Prevents routing traffic to unhealthy hosts |
 
-Cấu hình rollback chỉ an toàn khi tương thích với trạng thái dữ liệu hiện có. Không phải migration database nào cũng đảo ngược được. Sau rollback vẫn phải chạy **cùng loại health/version/config verification** và ghi manifest của trạng thái được khôi phục.
+Rolling back configuration is safe only when compatible with current data state. Not every database migration is reversible. After rolling back, run **the same health, version, and config verification** and record a manifest for the restored state.
 
-## 10. Kiểm soát secrets và độ tin cậy của bằng chứng
+## 10. Controlling Secrets and Evidence Trustworthiness
 
-Trong hạ tầng thực tế, template ứng dụng có thể cần secrets mã hóa bằng **Ansible Vault**. Những biến đó chỉ được giải mã khi Ansible nhận đúng khóa; release manifest và thông báo debug không được chứa giá trị giải mã.
+In real infrastructure, application templates may consume secrets encrypted with **Ansible Vault**. Those variables decrypt only when Ansible receives the right key; release manifests and debug messages must never include decrypted values.
 
-Các nguyên tắc:
+Core rules:
 
-- Đặt **no_log: true** cho các task xử lý credential hoặc output nhạy cảm. Không in toàn bộ **hostvars** hoặc template chứa password.
-- Bảo vệ file cấu hình đích bằng **owner/group/mode**, giới hạn quyền CI và log pipeline.
-- Không đưa Vault password, token hoặc SSH private key vào **release-metadata.yml** được commit. Tệp này chỉ chứa ID phiên bản và metadata không nhạy cảm.
-- Không coi **--check --diff** là bảo đảm an toàn tuyệt đối: một số task không mô phỏng được, và diff có thể làm lộ nội dung.
-- Nếu endpoint xác minh cần Authorization header, lấy token từ secret manager/Vault và dùng **no_log** ở task gọi API, không ghi header vào log.
-- Không tạo bản dump đầy đủ kết quả kiểm tra khi API health trả cả thông tin riêng tư hoặc dữ liệu khách hàng.
+- Set **no_log: true** on tasks handling credentials or sensitive outputs. Never dump full **hostvars** or templates containing passwords.
+- Protect target config files via **owner/group/mode**, CI permissions, and pipeline log access controls.
+- Never place Vault passwords, tokens, or SSH private keys in committed **release-metadata.yml**. Keep only version IDs and non-sensitive metadata there.
+- Never treat **--check --diff** as an absolute safety guarantee: some tasks cannot be simulated, and diffs can expose sensitive contents.
+- If a verification endpoint requires an `Authorization` header, fetch the token from a secret manager/Vault, apply **no_log** on the API task, and keep headers out of logs.
+- Never dump full check responses if health APIs return private metadata or customer data.
 
-Độ tin cậy của manifest phụ thuộc vào **quyền ghi file**, nguồn metadata và quy trình đối chiếu. Nếu một tài khoản có thể tùy ý sửa file manifest trên host, file đó không phải bằng chứng chống giả mạo. Với yêu cầu kiểm toán cao, nên lưu bằng chứng ở CI/CD hoặc hệ thống audit có quyền và chính sách lưu giữ riêng, kèm job ID và dấu vết cấp phát artifact.
+A manifest's trustworthiness depends on **write permissions**, metadata origin, and cross-checking processes. If arbitrary accounts can edit the manifest on the host, it is not tamper-evident proof. For strict audit requirements, store verification evidence in CI/CD or an isolated audit store with proper permissions and retention, linked to job IDs and artifact provenance.
 
-## 11. Lỗi vận hành thường gặp
+## 11. Common Operational Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Playbook thành công nhưng HTTP 503 | Service khởi động nhưng dependency chưa sẵn sàng | Thêm readiness check và retry có giới hạn |
-| Health 200 nhưng version vẫn cũ | Load balancer trỏ host khác, artifact chưa đổi hoặc cache | Kiểm tra version trực tiếp trên canary/host và đường đi traffic |
-| Version đúng nhưng cấu hình không đúng | Host vars, template, Vault hoặc thao tác thủ công gây drift | Kiểm tra file checksum và baseline theo host |
-| Commit đúng nhưng file trên host khác nhau | Cấu hình được render từ biến hoặc facts riêng | Ghi checksum per-host, không đồng nhất commit với file hash |
-| Mỗi lượt verify làm Ansible báo changed | Manifest dùng timestamp động hoặc ghi file không idempotent | Chốt metadata theo deployment, chỉ ghi lại khi nội dung đổi |
-| Hệ thống báo passed dù health thất bại | Ghi manifest quá sớm hoặc rescue nuốt lỗi | Xác nhận trước rồi ghi; giữ exit code lỗi |
-| Bằng chứng chứa password | Debug, diff hoặc log API lộ secret | no_log và kiểm soát dữ liệu đưa vào artifact |
-| Deploy xong mới phát hiện sai inventory | Thiếu --list-hosts và kiểm tra ma trận | Xác minh inventory, limit, biến trước khi apply |
-| Canary PASS nhưng các host còn lại FAIL | Host khác cấu hình/mạng/quyền | Verify trên từng host và dừng theo đợt |
-| Rollback về binary cũ nhưng ứng dụng vẫn lỗi | Database/schema hoặc cấu hình không tương thích | Kiểm tra kế hoạch rollback toàn hệ thống và xác nhận lại |
-| Bản ghi đã cũ nhưng bị hiểu là trạng thái hiện tại | Manifest không cập nhật khi có drift | Kiểm tra runtime/checksum lại khi cần, lưu thời điểm xác minh |
+| Playbook passes yet HTTP returns 503 | Service started while dependencies are unready | Add readiness checks with bounded retries |
+| Health returns 200 yet version stays old | Load balancer hit another host, artifact unchanged, or cache | Check version directly on canary/host and verify routing |
+| Right version yet wrong config | Host vars, templates, Vault, or manual edits caused drift | Check per-host file checksums and baseline |
+| Same commit yet hosts have different files | Config rendered from host-specific vars or facts | Record per-host checksums; do not equate commit with file hash |
+| Every verify run reports `changed` | Manifest includes dynamic timestamps or non-idempotent writes | Pin metadata per deployment; write only when contents change |
+| System reports passed despite failed health | Manifest written too early or `rescue` swallowed failure | Verify first then record; preserve non-zero failure exit |
+| Evidence contains passwords | Debug, diff, or API logs exposed secrets | Apply `no_log` and filter data written to artifacts |
+| Wrong inventory discovered after deploy | Skipped `--list-hosts` and matrix check | Verify inventory, limit, and variables before applying |
+| Canary PASSES while other hosts FAIL | Hosts differ in config, networking, or permissions | Verify on every host and halt per batch |
+| Rolled back binary yet app still fails | Database/schema or config incompatible | Review full-system rollback plan and re-verify |
+| Stale record mistaken for live state | Manifest not updated after later drift | Re-verify runtime/checksums when needed and record timestamp |
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-**Bài 1 – Thiết kế điều kiện chấp nhận.** Một dịch vụ API mở cổng 8080, nhưng cần database trước khi xử lý request. Hãy đề xuất bốn phép xác minh: systemd, kết nối TCP, readiness và version. Giải thích mỗi phép đo phát hiện được vấn đề gì.
+**Exercise 1 — Design acceptance criteria.** An API service opens port 8080, yet requires a database before handling requests. Propose four verification checks: systemd, TCP connectivity, readiness, and version. Explain what failure each check catches.
 
-**Bài 2 – Phát hiện release sai.** Pipeline yêu cầu app_release **1.8.3**, nhưng endpoint trả JSON version **1.8.2** cùng status **ok**. Dự đoán điều gì xảy ra trong **verify-and-record.yml** và vì sao không được ghi manifest trạng thái passed.
+**Exercise 2 — Catch a wrong release.** The pipeline requests `app_release` **1.8.3**, yet the endpoint returns JSON version **1.8.2** with status **ok**. Predict what happens in **verify-and-record.yml** and why a `passed` manifest must not be written.
 
-**Bài 3 – Truy vết cấu hình.** Hai host chạy cùng app_release và config_commit, nhưng checksum file app.conf khác nhau. Nêu ít nhất ba nguyên nhân khả dĩ và cách xác định sự khác biệt có chủ đích hay không.
+**Exercise 3 — Trace configuration differences.** Two hosts run the same `app_release` and `config_commit`, yet their `app.conf` checksums differ. Name at least three possible causes and how to determine whether the difference is intentional.
 
-**Bài 4 – Kiểm tra idempotency.** Chạy lại playbook verify-and-record với cùng release và file cấu hình chưa đổi. Xác định task nào nên báo **ok**, task nào có thể báo **changed** lần đầu và lý do không nên tạo timestamp mới mỗi lần ghi manifest.
+**Exercise 4 — Test idempotency.** Re-run `verify-and-record.yml` with the same release and unchanged config file. Identify which tasks should report **ok**, which may report **changed** on the first run, and why a fresh timestamp should not be generated on every manifest write.
 
-**Bài 5 – Tích hợp canary.** Với 10 host sau load balancer, thiết kế các đợt triển khai, kiểm tra readiness, xác nhận phiên bản và điều kiện dừng. Giải thích vì sao một HTTP 200 từ URL chung chưa chứng minh mọi host đã lên bản mới.
+**Exercise 5 — Canary integration.** With 10 hosts behind a load balancer, design rollout batches, readiness checks, version verification, and stop conditions. Explain why an HTTP 200 from the shared URL does not prove all 10 hosts run the new version.
 
-**Bài 6 – Lập kế hoạch rollback.** Một bản cập nhật ứng dụng kèm migration database. Hãy liệt kê các thông tin cần ghi trong manifest, các bước kiểm tra tương thích ngược và cách xác nhận sau khi rollback.
+**Exercise 6 — Rollback planning.** An application update includes a database migration. List the metadata to store in the manifest, backward-compatibility checks, and post-rollback verification steps.
 
-**Bài 7 – Kiểm toán secrets.** Trong file cấu hình có mật khẩu database. Đề xuất cách kiểm tra checksum, lưu dấu vết và gửi báo cáo CI mà không xuất plaintext hoặc hash dễ dò đoán của bí mật ra nơi công khai.
+**Exercise 7 — Secrets audit.** A configuration file holds a database password. Propose how to verify checksums, store provenance, and report CI results without exposing plaintext or guessable hashes of the secret publicly.
 
-## 13. Nguyên tắc ghi nhớ
+## 13. Principles to Remember
 
-- **PLAY RECAP là điểm khởi đầu:** cần xác nhận cả dịch vụ, HTTP readiness, phiên bản runtime và trạng thái cấu hình thực tế.
-- **Commit cấu hình cho biết nguồn**, **checksum file cho biết nội dung trên host**, còn **release/artifact digest cho biết ứng dụng đã phát hành**; những bằng chứng này bổ sung cho nhau.
-- **Chỉ ghi manifest passed sau khi kiểm tra đạt.** Nếu không đạt, dừng rollout và giữ bằng chứng lỗi thay vì công bố thành công.
-- **Dùng cùng inventory, biến, role, collection và release metadata** trong các bước deploy và verify; kiểm tra theo canary trước khi mở rộng.
-- **Không lưu bí mật trong log hoặc manifest.** Kết hợp Vault, quyền truy cập, no_log và CI artifact có kiểm soát.
-- **Rollback cũng là một lần triển khai cần xác nhận.** Phải giữ được release/config đã biết tốt và đánh giá trạng thái database cùng các dependency.
+- **PLAY RECAP is only the starting point:** verify the service, HTTP readiness, runtime version, and live configuration state.
+- **Config commits identify the source**, **file checksums identify bytes on the host**, and **release/artifact digests identify the shipped build**; these pieces of evidence complement one another.
+- **Write a `passed` manifest only after all checks succeed.** On failure, halt the rollout and retain failure evidence instead of claiming success.
+- **Share the exact same inventories, variables, roles, collections, and release metadata** across deploy and verify phases; test on canary before expanding.
+- **Never store secrets in logs or manifests.** Combine Vault, permissions, `no_log`, and controlled CI artifacts.
+- **Rollback is itself a deployment requiring verification.** Keep known-good releases/configs and assess database and dependency compatibility.
 
-Khi các bước trên được đưa vào playbook hoặc pipeline, Ansible không chỉ tự động thay đổi cấu hình mà còn giúp chứng minh **đã triển khai đúng bản nào, từ nguồn nào, trên host nào, và đã kiểm tra thành công bằng điều kiện gì**.
+When these checks are built into playbooks or pipelines, Ansible does more than automate configuration changes—it helps prove **which release shipped, from which source, onto which hosts, and against which verified acceptance checks**.

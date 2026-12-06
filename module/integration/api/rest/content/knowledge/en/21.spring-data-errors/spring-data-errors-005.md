@@ -1,27 +1,27 @@
-# Ràng buộc tùy chỉnh và kiểm tra nhiều trường
+# Custom Constraints and Cross-Field Validation
 
-> **Chương:** Dữ liệu và lỗi Spring  
-> **Module:** `INTEGRATION_API_REST` — thiết kế REST API theo resource, URI, phương thức và trạng thái HTTP, với hợp đồng dữ liệu rõ ràng; thực hành OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** Spring Data and Errors  
+> **Module:** `INTEGRATION_API_REST` — designing REST APIs around resources, URIs, HTTP methods and statuses, with clear data contracts; practicing OpenAPI, authentication, authorization, error handling, and testing using Java/Spring or equivalent technologies.
 
-Trong Spring MVC, `@NotNull`, `@Size` hay `@Email` xử lý tốt các điều kiện của **một trường**. Nhưng có những quy tắc chỉ đúng khi xét **nhiều trường cùng lúc**: nếu chọn giao hàng theo lịch thì phải có cả thời điểm bắt đầu/kết thúc; kết thúc phải sau bắt đầu; người nhận phải có ít nhất một kênh liên hệ hợp lệ. Gắn từng annotation riêng lẻ không đủ biểu diễn mọi quan hệ này.
+In Spring MVC, `@NotNull`, `@Size`, and `@Email` handle **single-field** conditions well. However, some rules only hold when examining **multiple fields together**: if scheduled delivery is selected, both start and end timestamps must be present; end must follow start; the recipient must have at least one valid contact channel. Attaching individual annotations cannot express all of these relationships.
 
-Bài học hướng dẫn xây dựng **custom constraint ở cấp đối tượng** bằng Jakarta Bean Validation, kết nối với `@Valid @RequestBody` trong Spring, đưa lỗi về đúng field và thiết kế HTTP error contract. Đồng thời, bài phân định rạch ròi giữa **kiểm tra tính nhất quán của DTO** với **quy tắc nghiệp vụ, phân quyền và tính đúng đắn đồng thời tại database**. Việc viết một `ConstraintValidator` không được biến thành một bước truy vấn DB hoặc một cửa hậu phân quyền.
+This lesson walks through building **object-level custom constraints** with Jakarta Bean Validation, wiring them to `@Valid @RequestBody` in Spring, routing errors to the right fields, and designing the HTTP error contract. At the same time, it draws a crisp line between **checking DTO consistency** and **business rules, authorization, and database concurrency correctness**. Writing a `ConstraintValidator` must never turn into a DB query step or an authorization backdoor.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn `@NotNull`/`@Size`, `@AssertTrue` hoặc class-level custom constraint theo loại quy tắc.
-2. Tạo annotation `@Constraint` và `ConstraintValidator` có logic phụ thuộc nhiều trường, không phụ thuộc trạng thái mutable dùng chung.
-3. Gắn lỗi class-level với đúng thuộc tính nhờ `ConstraintValidatorContext` thay vì chỉ có lỗi chung khó hiển thị.
-4. Kích hoạt validation đúng chỗ bằng `@Valid`/`@Validated` trong Spring MVC, kể cả nested DTO.
-5. Chuẩn hóa `400`/`422` và Problem Details, phân biệt JSON parse error, field validation và domain conflict `409`.
-6. Tránh rò rỉ PII, mass assignment, bypass quyền và race condition khi kiểm tra ràng buộc.
-7. Kiểm thử validator độc lập, MockMvc/controller, authorization và database invariants; thực hành một bài toán khác.
+1. Choose between `@NotNull`/`@Size`, `@AssertTrue`, or a class-level custom constraint based on the rule type.
+2. Create a `@Constraint` annotation and `ConstraintValidator` with multi-field logic and no shared mutable state.
+3. Attach class-level errors to the right properties via `ConstraintValidatorContext` instead of producing only hard-to-display global errors.
+4. Trigger validation in the right places with `@Valid`/`@Validated` in Spring MVC, including nested DTOs.
+5. Standardize `400`/`422` and Problem Details, distinguishing JSON parse errors, field validation, and `409` domain conflicts.
+6. Avoid PII leaks, mass assignment, authorization bypasses, and race conditions during constraint checks.
+7. Test standalone validators, MockMvc/controllers, authorization, and database invariants; practice on a separate problem.
 
-## 1. Khi nào phải kiểm tra nhiều trường?
+## 1. When Must Multiple Fields Be Validated Together?
 
-Xét `POST /api/shipments` với body:
+Consider `POST /api/shipments` with body:
 
 ```json
 {
@@ -33,52 +33,52 @@ Xét `POST /api/shipments` với body:
 }
 ```
 
-Hợp đồng ví dụ: `orderId` dương; `mode` là `STANDARD` hoặc `SCHEDULED`. `SCHEDULED` yêu cầu hai mốc và `windowEnd > windowStart`; `STANDARD` không cho gửi mốc thời gian. Ít nhất một trong email/phone phải có nội dung. Người gọi cũng phải có quyền với order, và hệ thống không được tạo hai shipment active cho một đơn.
+Example contract: `orderId` is positive; `mode` is `STANDARD` or `SCHEDULED`. `SCHEDULED` requires both timestamps and `windowEnd > windowStart`; `STANDARD` disallows sending timestamps. At least one of email or phone must have content. The caller must also be authorized for the order, and the system must not create two active shipments for one order.
 
-| Điều kiện | Lớp kiểm tra |
+| Condition | Validation Layer |
 | --- | --- |
-| ID dương, email đúng format, phone không quá dài | Field constraints: `@Positive`, `@Email`, `@Size`. |
-| Thời gian tùy mode, ít nhất một contact | **Class-level custom constraint** (nhiều field). |
-| Quyền với order, trạng thái `SHIPPED/CANCELLED` | **Service + security**, dựa trên trạng thái thật. |
-| Chỉ một shipment active mỗi order | **Transaction/unique index**, chống request đồng thời. |
+| Positive ID, valid email format, phone not too long | Field constraints: `@Positive`, `@Email`, `@Size`. |
+| Time window depending on mode, at least one contact | **Class-level custom constraint** (multiple fields). |
+| Order permission, `SHIPPED/CANCELLED` state | **Service + security**, based on authoritative state. |
+| Only one active shipment per order | **Transaction/unique index**, guarding against concurrent requests. |
 
-Validation DTO chỉ kiểm tra tính nhất quán của dữ liệu đầu vào; nó **không** thay thế phân quyền hoặc điều kiện tại thời điểm commit.
+DTO validation only checks input data consistency; it **does not** replace authorization or commit-time conditions.
 
-## 2. Pipeline và HTTP status cần phân biệt
+## 2. Pipeline and HTTP Statuses to Distinguish
 
 ```mermaid
 flowchart TD
     A["POST JSON"] --> B["Security filters / MVC"]
     B --> C["Jackson + HttpMessageConverter"]
-    C --> D{"Bind được DTO?"}
-    D -- "Không" --> E["400: body không đọc được"]
-    D -- "Có" --> F["@Valid / Bean Validation"]
-    F --> G{"Constraints đạt?"}
-    G -- "Không" --> H["400 mặc định hoặc 422 theo contract"]
-    G -- "Có" --> I["Service: quyền, trạng thái, DB transaction"]
-    I --> J["201 hoặc lỗi domain"]
+    C --> D{"Bindable to DTO?"}
+    D -- "No" --> E["400: unreadable body"]
+    D -- "Yes" --> F["@Valid / Bean Validation"]
+    F --> G{"Constraints pass?"}
+    G -- "No" --> H["Default 400 or 422 per contract"]
+    G -- "Yes" --> I["Service: permissions, state, DB transaction"]
+    I --> J["201 or domain error"]
 ```
 
-| Tình huống | Status phù hợp |
+| Situation | Appropriate Status |
 | --- | --- |
-| JSON sai cú pháp/kiểu không bind được | **400**, thường `HttpMessageNotReadableException`. |
-| DTO hợp lệ về JSON nhưng vi phạm field/cross-field rule | **400** mặc định của Spring MVC; có thể **422** nếu hợp đồng quy định. |
-| `Content-Type` không hỗ trợ | **415**. |
-| Không xác thực hoặc không được phép | **401/403**, hoặc **404** theo chính sách che giấu. |
-| Order hiện không còn cho phép tạo shipment | **409 Conflict** theo state machine. |
-| Hai request tranh nhau tạo shipment | **409** theo lỗi uniqueness cụ thể, không phải toàn bộ lỗi DB. |
+| Malformed JSON/unconvertible types | **400**, typically `HttpMessageNotReadableException`. |
+| Valid JSON DTO violating field/cross-field rules | **400** default in Spring MVC; may be **422** if defined by contract. |
+| Unsupported `Content-Type` | **415**. |
+| Unauthenticated or unauthorized | **401/403**, or **404** per hiding policy. |
+| Order state no longer permits creating a shipment | **409 Conflict** per state machine. |
+| Two requests race to create a shipment | **409** for specific uniqueness error, not all DB errors. |
 
-Với `@Valid @RequestBody`, Spring thường chạy converter trước validation. Security có thể từ chối trước converter; method validation ở một số phiên bản có exception khác. Không coi mọi `4xx` là “field validation”.
+With `@Valid @RequestBody`, Spring typically runs the converter before validation. Security may reject before the converter; method validation in some versions throws a different exception. Do not treat every `4xx` as “field validation.”
 
-## 3. Built-in constraint, @AssertTrue hay custom annotation?
+## 3. Built-In Constraints, @AssertTrue, or Custom Annotation?
 
-Dùng `@NotNull`, `@Positive`, `@Size`, `@Email` cho một field. `@AssertTrue` trên property phù hợp với điều kiện rất nhỏ nhưng khó tái sử dụng và lỗi thường gắn vào property tổng hợp, không phải field thực tế. **Class-level custom constraint** phù hợp hơn khi cần phối hợp nhiều field, tạo violation có property path và tái sử dụng giữa DTO.
+Use `@NotNull`, `@Positive`, `@Size`, and `@Email` for a single field. `@AssertTrue` on a property suits tiny conditions but is hard to reuse and usually attaches errors to the synthetic property rather than the real field. A **class-level custom constraint** fits better when coordinating multiple fields, producing violations with property paths, and reusing across DTOs.
 
-Các rule cần I/O, principal, trạng thái DB hoặc tính nguyên tử **không thuộc `ConstraintValidator`**. Chúng phải được thực thi ở service/repository với transaction thích hợp.
+Rules requiring I/O, principal identity, DB state, or atomicity **do not belong in `ConstraintValidator`**. They must be enforced in the service/repository with proper transactions.
 
-## 4. DTO và field-level constraints trước tiên
+## 4. DTO and Field-Level Constraints First
 
-Dùng Java records trong Spring Boot 3:
+Using Java records in Spring Boot 3:
 
 ```java
 import jakarta.validation.constraints.*;
@@ -99,19 +99,19 @@ record ShipmentRequest(
 ) {}
 ```
 
-Những chi tiết dễ nhầm:
+Details easily missed:
 
-- `@NotNull` cần thiết vì `@Positive`, `@Email`, `@Size` và nhiều constraint thông dụng **chấp nhận null** (để có thể kết hợp constraints).
-- `@Email` chỉ đánh giá **định dạng email**, không xác minh địa chỉ có thật hay người dùng sở hữu nó. Trường có thể vắng nếu đã có phone.
-- `contactPhone` cần kiểm tra format hợp đồng (ví dụ mã quốc gia theo E.164) nếu ứng dụng yêu cầu; `@Size(max=30)` chỉ giới hạn độ dài, chưa xác minh số hợp lệ.
-- `Instant` biểu diễn mốc thời gian tuyệt đối. Client cần gửi dạng có offset như `2026-11-20T08:00:00Z`. Khi thiết kế hệ thống giao hàng theo múi giờ địa phương, còn cần zone/giờ địa phương rõ; không suy ra trực tiếp từ `Instant`.
-- Hai field `windowStart/windowEnd` không được đánh dấu `@NotNull` riêng, vì chúng **chỉ bắt buộc khi mode là SCHEDULED**.
+- `@NotNull` is necessary because `@Positive`, `@Email`, `@Size`, and many common constraints **accept null** (so constraints can be composed).
+- `@Email` only checks **email format**, not whether the address is real or owned by the user. The field may be absent if a phone is provided.
+- `contactPhone` needs contract format validation (e.g., E.164 country codes) if required by the app; `@Size(max=30)` only caps length without verifying a valid number.
+- `Instant` represents an absolute point in time. Clients must send an offset format like `2026-11-20T08:00:00Z`. When designing delivery systems around local time zones, you also need explicit zone/local time; do not infer it directly from `Instant`.
+- `windowStart/windowEnd` are not marked `@NotNull` individually because they are **only required when mode is SCHEDULED**.
 
-Nếu có các item lồng nhau, ví dụ `List<@Valid ShipmentItemRequest> items` cùng `@NotEmpty`, cần cascade `@Valid`. Class-level constraint ở parent không tự kích hoạt validation của mọi nested element nếu thiếu cascade.
+If there are nested items, e.g., `List<@Valid ShipmentItemRequest> items` with `@NotEmpty`, cascade with `@Valid`. A class-level constraint on the parent does not trigger validation of nested elements if cascading is omitted.
 
-## 5. Tạo annotation @ValidShipmentRequest
+## 5. Creating the @ValidShipmentRequest Annotation
 
-Annotation khai báo đối tượng áp dụng, validator thực thi và message mặc định:
+The annotation declares target applicability, the implementing validator, and a default message:
 
 ```java
 import jakarta.validation.Constraint;
@@ -129,20 +129,20 @@ public @interface ValidShipmentRequest {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@Constraint(validatedBy=...)` nối annotation với lớp validator.
-- `@Target(TYPE)` cho phép đặt constraint trên DTO/record thay vì từng property.
-- `@Retention(RUNTIME)` để provider đọc metadata khi chạy.
-- `message` là thông báo mặc định; có thể dùng bundle message keys nếu hệ thống cần i18n.
-- `groups` và `payload` là thành phần chuẩn của constraint annotation; giữ signature chuẩn để provider hỗ trợ.
-- Khi muốn đặt annotation nhiều lần với cấu hình khác nhau, phải thiết kế repeatability tương ứng; ví dụ này chỉ đặt một lần.
+- `@Constraint(validatedBy=...)` links the annotation to the validator class.
+- `@Target(TYPE)` allows placing the constraint on a DTO/record rather than individual properties.
+- `@Retention(RUNTIME)` lets the provider read metadata at runtime.
+- `message` is the default message; bundle message keys can be used if the system needs i18n.
+- `groups` and `payload` are standard constraint annotation members; keep the standard signature so the provider supports it.
+- To apply an annotation multiple times with different configurations, design repeatability accordingly; this example is applied once.
 
-Class `ShipmentRequestValidator` kiểm tra **một DTO sau khi đã deserialize**. Annotation không tự đăng ký endpoint Spring và không tự kiểm tra quyền request.
+`ShipmentRequestValidator` checks **a DTO after deserialization**. Annotations do not register Spring endpoints or check request authorization.
 
-## 6. ConstraintValidator: kiểm tra liên trường và gắn lỗi vào field
+## 6. ConstraintValidator: Cross-Field Checks and Attaching Errors to Fields
 
-Triển khai tương thích Java/Jakarta Validation:
+Java/Jakarta Validation-compatible implementation:
 
 ```java
 import jakarta.validation.ConstraintValidator;
@@ -157,8 +157,8 @@ public final class ShipmentRequestValidator
             ShipmentRequest request,
             ConstraintValidatorContext context) {
 
-        // Dùng @NotNull trên argument/field nếu body không được vắng.
-        // Tránh tạo lỗi trùng với các constraints khác.
+        // Use @NotNull on the argument/field if the body must not be absent.
+        // Avoid producing duplicate errors with other constraints.
         if (request == null) {
             return true;
         }
@@ -190,7 +190,7 @@ public final class ShipmentRequestValidator
                     "windowEnd is required for SCHEDULED");
                 valid = false;
             }
-            // Chỉ so sánh khi cả hai có mặt: không NullPointerException.
+            // Compare only when both are present: prevents NullPointerException.
             if (start != null && end != null && !end.isAfter(start)) {
                 violation(context, "windowEnd",
                     "windowEnd must be after windowStart");
@@ -208,7 +208,7 @@ public final class ShipmentRequestValidator
                 valid = false;
             }
         }
-        // mode == null: @NotNull trên field báo lỗi riêng.
+        // mode == null: @NotNull on the field reports a separate error.
 
         return valid;
     }
@@ -227,34 +227,34 @@ public final class ShipmentRequestValidator
 }
 ```
 
-### Vì sao cần addPropertyNode?
+### Why Is addPropertyNode Needed?
 
-Constraint đặt ở cấp **TYPE**; nếu chỉ `return false` với message mặc định, Spring có thể ghi lỗi vào `ObjectError`, không có field để UI highlight. `addPropertyNode("windowEnd")` giúp provider phát `ConstraintViolation` với property path thích hợp để Spring thường biểu diễn dưới dạng **FieldError** cho trường `windowEnd`.
+The constraint sits at the **TYPE** level; simply returning `false` with the default message causes Spring to record an `ObjectError` without a field for UI highlighting. Calling `addPropertyNode("windowEnd")` makes the provider emit a `ConstraintViolation` with the appropriate property path so Spring typically represents it as a **`FieldError`** for `windowEnd`.
 
-Nếu bài toán thực sự không có trường đại diện, có thể để lỗi cấp object. Không ép tất cả lỗi lên một field giả; client nên hỗ trợ **cả field errors và global errors**.
+If a rule genuinely has no representative field, leaving it as an object-level error is fine. Do not force every error onto a fake field; clients should support **both field errors and global errors**.
 
-### Ba quy tắc triển khai quan trọng
+### Three Critical Implementation Rules
 
-1. **Không tích lũy state trong validator.** Provider có thể cache/tái sử dụng instance; không lưu `currentRequest`, `errors` hoặc principal trong biến instance. `isValid` dùng biến local; thread safety là bắt buộc.
-2. **Không tự kiểm tra định dạng đã có constraint khác.** Ở đây custom constraint kiểm tra ít nhất một contact có chữ; `@Email` kiểm tra email syntax; một validator riêng có thể kiểm tra phone format. Tách nhiệm vụ giúp thông báo rõ.
-3. **Không gọi DB/external service trong `isValid`.** Không biết dữ liệu đã thay đổi lúc commit, không có transaction boundary rõ và tăng latency của mọi request. Truy vấn trạng thái đơn, quyền, unique shipment phải ở service/repository.
+1. **Do not accumulate state in the validator.** Providers may cache/reuse instances; never store `currentRequest`, `errors`, or principal in instance fields. `isValid` uses local variables; thread safety is mandatory.
+2. **Do not re-check formats already handled by other constraints.** Here the custom constraint checks that at least one contact has text; `@Email` checks email syntax; a separate validator can check phone format. Separating duties keeps messages clear.
+3. **Do not call DB/external services in `isValid`.** You do not know whether data changed by commit time, there is no clear transaction boundary, and every request suffers added latency. Querying order state, authorization, and shipment uniqueness belongs in the service/repository.
 
-Lưu ý: `disableDefaultConstraintViolation()` nghĩa là **nếu trả false thì phải thêm ít nhất một violation tùy chỉnh**. Code trên chỉ trả false sau khi thêm node nên tránh tình trạng validator không tạo được thông báo lỗi.
+Note: `disableDefaultConstraintViolation()` means **if returning false you must add at least one custom violation**. The code above only returns false after adding a node, avoiding a validator that emits no error information.
 
-## 7. Conditional fields, null và những trường hợp biên
+## 7. Conditional Fields, Nulls, and Edge Cases
 
-| Mode | Mốc thời gian | Contact | Kỳ vọng |
+| Mode | Time Window | Contact | Expected Outcome |
 | --- | --- | --- | --- |
-| `SCHEDULED` | Start 08:00, end 10:00 | Email hợp lệ | PASS. |
-| `SCHEDULED` | Thiếu start hoặc end | Phone có nội dung | Lỗi `windowStart`/`windowEnd`. |
-| `SCHEDULED` | End bằng/trước start | Email hợp lệ | Lỗi `windowEnd`. |
-| `STANDARD` | Không gửi mốc nào | Phone có nội dung | PASS. |
-| `STANDARD` | Có bất cứ mốc nào | Email hợp lệ | Lỗi field tương ứng. |
-| `STANDARD` | Không có mốc | Email và phone blank | Lỗi contact. |
+| `SCHEDULED` | Start 08:00, end 10:00 | Valid email | PASS. |
+| `SCHEDULED` | Missing start or end | Non-blank phone | Error on `windowStart`/`windowEnd`. |
+| `SCHEDULED` | End equal to/before start | Valid email | Error on `windowEnd`. |
+| `STANDARD` | No timestamps sent | Non-blank phone | PASS. |
+| `STANDARD` | Either timestamp present | Valid email | Error on corresponding field. |
+| `STANDARD` | No timestamps | Email and phone blank | Contact error. |
 
-`mode=null` được `@NotNull` xử lý; validator không tự suy mode. `"mode":"UNKNOWN"` thường gây lỗi Jackson enum binding **trước** custom validation. `@Email` có thể cho null, nên cần kiểm tra riêng “ít nhất một contact có chữ”.
+`mode=null` is handled by `@NotNull`; the validator does not guess a mode. `"mode":"UNKNOWN"` typically causes a Jackson enum binding error **before** custom validation. `@Email` can allow null, which is why a separate check for “at least one contact has text” is required.
 
-## 8. @Valid, @Validated, nested DTO và groups
+## 8. @Valid, @Validated, Nested DTOs, and Groups
 
 ```java
 @PostMapping(path="/api/shipments", consumes="application/json")
@@ -263,9 +263,9 @@ ResponseEntity<?> create(@Valid @RequestBody ShipmentRequest input) {
 }
 ```
 
-`@Valid` chạy cả field constraints lẫn `@ValidShipmentRequest` sau khi Jackson bind DTO. Ứng dụng cần provider Jakarta Bean Validation (thường `spring-boot-starter-validation`). Thiếu `@Valid` hoặc provider là lỗi cấu hình dễ bị bỏ sót nếu chỉ unit-test validator.
+`@Valid` runs both field constraints and `@ValidShipmentRequest` after Jackson binds the DTO. The app needs a Jakarta Bean Validation provider (usually `spring-boot-starter-validation`). Omitting `@Valid` or the provider is a configuration bug easily missed if you only unit-test the validator.
 
-Nested DTO phải cascade:
+Nested DTOs must cascade:
 
 ```java
 record LineRequest(
@@ -275,9 +275,9 @@ record LineRequest(
 record BatchRequest(@NotEmpty java.util.List<@Valid LineRequest> lines) {}
 ```
 
-`@Validated(CreateChecks.class)` có thể chọn groups, nhưng khiến contract khó theo dõi nếu một constraint nằm ngoài group được kích hoạt. Đối với create/update/PATCH có semantics khác, **DTO riêng** thường rõ hơn groups. Một số Spring MVC method-validation paths có thể ném `HandlerMethodValidationException` thay vì `MethodArgumentNotValidException`; kiểm thử đúng phiên bản/cấu hình.
+`@Validated(CreateChecks.class)` can select groups, but makes contracts harder to follow if constraints fall outside the activated group. For create/update/PATCH with differing semantics, **separate DTOs** are usually clearer than groups. Some Spring MVC method-validation paths can throw `HandlerMethodValidationException` instead of `MethodArgumentNotValidException`; test on your exact version/configuration.
 
-## 9. Controller Spring: input hợp lệ không có nghĩa được phép ghi
+## 9. Spring Controller: Valid Input Does Not Mean Authorized to Write
 
 ```java
 import jakarta.validation.Valid;
@@ -310,13 +310,13 @@ class ShipmentController {
 }
 ```
 
-Đây là skeleton; Spring Security phải xác thực `Principal` và service phải kiểm tra owner/tenant, trạng thái đơn và transaction. DB cần bảo vệ uniqueness/concurrency; không tin `tenantId` hoặc `ownerId` do client tự gửi. `201 + Location` chỉ được trả sau khi tạo resource thành công.
+This is a skeleton; Spring Security must authenticate `Principal`, and the service must check owner/tenant, order state, and transactions. The DB must guard uniqueness/concurrency; never trust `tenantId` or `ownerId` sent by the client. `201 + Location` may only be returned after resource creation succeeds.
 
-## 10. FieldError, ObjectError và Problem Details
+## 10. FieldError, ObjectError, and Problem Details
 
-`@Valid @RequestBody` thường thất bại bằng `MethodArgumentNotValidException`. `BindingResult` có **FieldError** (như `windowEnd` nhờ `addPropertyNode`) và **ObjectError** (khi validation áp cho toàn object không có field đại diện).
+`@Valid @RequestBody` typically fails with `MethodArgumentNotValidException`. `BindingResult` contains **FieldError** (such as `windowEnd` via `addPropertyNode`) and **ObjectError** (when validation applies to the whole object without a representative field).
 
-Hợp đồng ví dụ chọn `400 Bad Request` với Problem Details và extension `errors[]`:
+The example contract selects `400 Bad Request` with Problem Details and an `errors[]` extension:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -335,7 +335,7 @@ Cache-Control: no-store
 }
 ```
 
-`code`/`errors` là extension fields của RFC 9457, cần contract ổn định. Ví dụ Spring Boot 3:
+`code`/`errors` are RFC 9457 extension fields requiring a stable contract. Spring Boot 3 example:
 
 ```java
 import java.net.URI;
@@ -385,23 +385,23 @@ class ApiValidationAdvice {
 }
 ```
 
-Trong sản phẩm thật, tách các mã như `CONTACT_REQUIRED`, `WINDOW_START_REQUIRED`, `WINDOW_INVALID_ORDER` để client xử lý riêng; không parse message người dùng. **Không trả raw `rejectedValue`** chứa PII, token hoặc nội dung JSON bí mật. Handler cho `HttpMessageNotReadableException` (400), `HttpMediaTypeNotSupportedException` (415), lỗi quyền (401/403) và lỗi domain (409) là các nhánh **riêng**, không bắt toàn bộ exception rồi dán `VALIDATION_FAILED`.
+In real products, split codes like `CONTACT_REQUIRED`, `WINDOW_START_REQUIRED`, and `WINDOW_INVALID_ORDER` so clients can handle them individually; never parse user-facing messages. **Do not return raw `rejectedValue`** containing PII, tokens, or sensitive JSON content. Handlers for `HttpMessageNotReadableException` (400), `HttpMediaTypeNotSupportedException` (415), permission errors (401/403), and domain errors (409) are **separate** branches—do not catch every exception and slap `VALIDATION_FAILED` on it.
 
-## 11. Bảo mật: DTO validation không phải authorization
+## 11. Security: DTO Validation Is Not Authorization
 
-Ngay cả request `orderId=999` với mọi field hợp lệ vẫn phải bị từ chối nếu order thuộc tenant khác. **Lấy principal/tenant từ security context**, kiểm tra ACL tại service/repository; không dùng body để quyết định quyền.
+Even a request with `orderId=999` and every field valid must still be rejected if the order belongs to another tenant. **Obtain principal/tenant from the security context**, enforce ACLs in the service/repository, and never use the request body to decide permissions.
 
-- Deserialize vào DTO allowlist, **không bind JPA entity** có `role`, `ownerId`, `status`, `paid`.
-- Custom validator không truy vấn DB/tìm order tồn tại, tránh race và existence oracle.
-- Problem Details không chứa raw phone/email, access token, query SQL hay stack trace.
-- Giới hạn JSON body size/depth, số item và số lần validation để giảm rủi ro DoS.
-- Batch/events/admin update cũng phải giữ domain invariants; không chỉ tin REST DTO constraint.
+- Deserialize into an allowlist DTO; **never bind a JPA entity** with `role`, `ownerId`, `status`, or `paid`.
+- Custom validators do not query the DB or check order existence, avoiding races and existence oracles.
+- Problem Details must not contain raw phone/email, access tokens, SQL queries, or stack traces.
+- Limit JSON body size/depth, item counts, and validation iterations to mitigate DoS risk.
+- Batch/event/admin updates must also preserve domain invariants; do not rely solely on REST DTO constraints.
 
-Khi thêm `DeliveryMode` mới, cần cập nhật class validator; nhánh không biết mode không được ngầm cho phép cấu hình không an toàn.
+When adding a new `DeliveryMode`, update the class validator; unknown mode branches must never silently allow unsafe configurations.
 
-## 12. Concurrent writes cần ràng buộc ở database
+## 12. Concurrent Writes Need Database Constraints
 
-Hai request đều qua `@Valid` và cùng đọc “chưa có shipment” vẫn có thể tạo **hai hàng** nếu chỉ kiểm tra `existsByOrderId()` rồi `save()`. Bảo vệ ở DB, ví dụ PostgreSQL:
+Two requests that both pass `@Valid` and both read “no shipment yet” can still insert **two rows** if you only call `existsByOrderId()` before `save()`. Protect at the DB level, e.g., PostgreSQL:
 
 ```sql
 CREATE UNIQUE INDEX uq_active_shipment_per_order
@@ -409,13 +409,13 @@ CREATE UNIQUE INDEX uq_active_shipment_per_order
   WHERE state IN ('CREATED', 'PREPARING', 'IN_TRANSIT');
 ```
 
-Service thực hiện transaction, xử lý unique violation đúng loại thành **409 SHIPMENT_ALREADY_EXISTS** và rollback; không biến mọi `DataIntegrityViolationException` thành 409 vì lỗi DB khác có thể là 5xx. Nếu invariant trải nhiều hàng/bảng, cần transaction isolation, locking hoặc CAS thích hợp.
+The service runs inside a transaction, translates the right kind of unique violation into **409 SHIPMENT_ALREADY_EXISTS**, and rolls back; do not turn every `DataIntegrityViolationException` into 409 because other DB errors can be 5xx. If an invariant spans multiple rows/tables, use appropriate transaction isolation, locking, or CAS.
 
-`If-Match` cũ trên conditional update dẫn tới `412 Precondition Failed`; thiếu precondition bắt buộc có thể `428`. Đừng nhầm các HTTP preconditions này với DTO validation hoặc unique index.
+A stale `If-Match` on a conditional update yields `412 Precondition Failed`; missing a required precondition can yield `428`. Do not confuse these HTTP preconditions with DTO validation or unique indexes.
 
-## 13. Kiểm thử validator, MVC và database
+## 13. Testing Validators, MVC, and Database
 
-### Unit test của custom constraint
+### Unit Testing the Custom Constraint
 
 ```java
 import jakarta.validation.*;
@@ -442,27 +442,27 @@ class ShipmentRequestValidatorTest {
 }
 ```
 
-Cần provider Jakarta Validation trong test classpath; lifecycle test nên đóng `ValidatorFactory` hoặc inject `Validator` từ Spring context.
+A Jakarta Validation provider is required on the test classpath; test lifecycles should close `ValidatorFactory` or inject `Validator` from the Spring context.
 
-| Test | Input | Kỳ vọng |
+| Test | Input | Expected Outcome |
 | --- | --- | --- |
 | T01 | `SCHEDULED`, start < end | PASS. |
-| T02/T03 | Thiếu start hoặc end | Đúng `windowStart`/`windowEnd`. |
-| T04 | End bằng/trước start | Lỗi `windowEnd`, không NPE. |
-| T05 | `STANDARD` có mốc thời gian | Lỗi field đó. |
-| T06 | Email/phone null hoặc blank | `CONTACT_REQUIRED`. |
-| T07 | Email có chữ nhưng sai format | Lỗi `@Email`. |
-| T08 | `mode=null` hoặc unknown enum | Field `@NotNull` hoặc JSON binding 400. |
-| T09 | JSON hỏng hoặc sai format `Instant` | 400 parse/binding; service không chạy. |
-| T10 | `Content-Type: text/plain` | 415 nếu chỉ JSON. |
-| T11 | Caller thuộc tenant khác | 403/404, không rò dữ liệu. |
-| T12 | Hai request cùng order | DB chỉ tạo một shipment active. |
-| T13 | Có nested item `quantity=0` | Cascade path tới item. |
+| T02/T03 | Missing start or end | Exact `windowStart`/`windowEnd` error. |
+| T04 | End equal to/before start | `windowEnd` error, no NPE. |
+| T05 | `STANDARD` with timestamps | Error on that field. |
+| T06 | Email/phone null or blank | `CONTACT_REQUIRED`. |
+| T07 | Non-empty email with invalid format | `@Email` error. |
+| T08 | `mode=null` or unknown enum | `@NotNull` field error or 400 JSON binding error. |
+| T09 | Broken JSON or invalid `Instant` format | 400 parse/binding; service does not run. |
+| T10 | `Content-Type: text/plain` | 415 if JSON-only. |
+| T11 | Caller from another tenant | 403/404, no data leaked. |
+| T12 | Two requests for the same order | DB creates at most one active shipment. |
+| T13 | Nested item `quantity=0` | Cascade path to item. |
 
-### MockMvc: validation qua HTTP thật
+### MockMvc: Validation Over Real HTTP
 
 ```java
-// Skeleton: MockMvc, Mockito, Spring Security Test được cấu hình.
+// Skeleton: MockMvc, Mockito, Spring Security Test configured.
 @Test
 void invalidDeliveryWindowIsBadRequest() throws Exception {
     mvc.perform(post("/api/shipments")
@@ -482,26 +482,26 @@ void invalidDeliveryWindowIsBadRequest() throws Exception {
 }
 ```
 
-**Không cố định `errors[0]`:** thứ tự các violations không được đảm bảo. MockMvc xác minh converter/`@Valid`/advice; integration test với DB, auth thật cần chứng minh `201 + Location` khi hợp lệ, không có side effects khi bị từ chối và unique constraint thắng cuộc đua.
+**Do not pin `errors[0]`:** violation ordering is not guaranteed. MockMvc verifies converter/`@Valid`/advice; integration tests with real DB and auth must prove `201 + Location` when valid, no side effects on rejection, and that the unique constraint wins races.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai | Đúng |
+| Wrong | Right |
 | --- | --- |
-| `@NotNull` cho mốc ở mọi mode | Class-level rule phụ thuộc `mode`. |
-| Class validator chỉ `return false` | Dùng `addPropertyNode` hoặc chủ động global error. |
-| Thiếu `@Valid` trên request/nested DTO | Test qua MVC để chắc validation chạy. |
-| `@Email` được hiểu là email bắt buộc | Thêm conditional contact requirement. |
-| Validator gọi DB/ACL hoặc giữ mutable state | Validator thuần, stateless; I/O và quyền ở service. |
-| Không xử lý null `mode` | Để `@NotNull` xử lý và tránh NPE. |
-| Mọi lỗi body trả 409 hoặc 422 | Phân biệt parse 400, validation 400/422, state 409. |
-| Problem Details chứa rejected PII | Field path, mã lỗi an toàn, không raw values. |
-| Chỉ test controller mock service | Test unique constraint và auth trong integration DB. |
-| Groups thay đổi mà không test | Bảo đảm các constraints quan trọng được kích hoạt. |
+| `@NotNull` on timestamps for all modes | Class-level rule conditioned on `mode`. |
+| Class validator just returns `false` | Use `addPropertyNode` or intentional global error. |
+| Missing `@Valid` on request/nested DTO | Test via MVC to confirm validation runs. |
+| Treating `@Email` as making email required | Add conditional contact requirement. |
+| Validator calling DB/ACL or holding mutable state | Pure, stateless validator; I/O and permissions in service. |
+| Failing to handle null `mode` | Let `@NotNull` handle it and avoid NPE. |
+| Returning 409 or 422 for every body error | Distinguish 400 parse, 400/422 validation, 409 state. |
+| Problem Details containing rejected PII | Safe field path and error code, no raw values. |
+| Testing only controller with mocked service | Test unique constraints and auth in DB integration tests. |
+| Changing groups without testing | Verify critical constraints still trigger. |
 
-## 15. Bài tập: mã giảm giá trong checkout
+## 15. Exercise: Discount Coupons in Checkout
 
-Thiết kế `POST /api/checkout`:
+Design `POST /api/checkout`:
 
 ```json
 {"customerId":101,"items":[{"productId":15,"quantity":2}],
@@ -509,21 +509,21 @@ Thiết kế `POST /api/checkout`:
  "couponCode":"WELCOME","contactEmail":"buyer@example.test"}
 ```
 
-**Quy tắc minh họa:** `items` không rỗng, item có `quantity` 1–50. `discountType` là `NONE`/`PERCENT`/`FIXED`: `NONE` không cho coupon/giá trị khác 0; `PERCENT` cần giá trị 1–100 và `couponCode` theo chính sách; `FIXED` cần giá trị dương. Tổng đơn hàng và lượt sử dụng coupon **không đáng tin nếu chỉ tính từ request**, nên phải kiểm tra ở service/transaction.
+**Illustrative rules:** `items` non-empty, each item has `quantity` 1–50. `discountType` is `NONE`/`PERCENT`/`FIXED`: `NONE` forbids coupons/non-zero discount values; `PERCENT` requires value 1–100 and `couponCode` per policy; `FIXED` requires positive value. Order totals and coupon remaining uses **cannot be trusted from the request**, so they must be verified in service/transaction.
 
-**Nhiệm vụ:** tạo DTO với `List<@Valid ItemRequest>`; viết `@ValidCheckoutRequest` và `ConstraintValidator`, gắn lỗi `discountValue/couponCode`. Thiết kế Problem Details với các mã `VALIDATION_FAILED`, `COUPON_EXHAUSTED`; phân biệt input 400/422 với state conflict 409. Viết sáu unit tests, hai MockMvc tests (kể cả enum JSON sai), một concurrency test khi coupon chỉ còn một lượt.
+**Tasks:** build DTOs with `List<@Valid ItemRequest>`; write `@ValidCheckoutRequest` and `ConstraintValidator`, binding errors to `discountValue/couponCode`. Design Problem Details with codes `VALIDATION_FAILED` and `COUPON_EXHAUSTED`; distinguish 400/422 inputs from 409 state conflicts. Write six unit tests, two MockMvc tests (including invalid JSON enum), and one concurrency test when a coupon has one use left.
 
-**Tiêu chí đạt:** validator không gọi repository và không tin `finalAmount` client gửi; service kiểm tra catalog, owner và coupon, DB enforce số lượt bằng điều kiện nguyên tử. Kết quả lỗi không để lộ thông tin của người mua khác.
+**Acceptance criteria:** validator does not call repositories and ignores client-supplied `finalAmount`; service checks catalog, owner, and coupon; DB enforces usage count via an atomic condition. Errors must not disclose information about other buyers.
 
-## 16. Checklist cuối bài
+## 16. End-of-Lesson Checklist
 
-- [ ] Quy tắc một field, liên field và quy tắc cần DB được phân loại đúng.
-- [ ] Annotation `@Constraint` và validator stateless, có xử lý null.
-- [ ] Violation gắn đúng property path hoặc global error có chủ đích.
-- [ ] `@Valid`/nested cascade/groups hoạt động thật qua MVC.
-- [ ] Lỗi 400/422, 409, 401/403, 412/428 không bị trộn lẫn.
-- [ ] Problem Details dùng safe field/code, không rò PII.
-- [ ] Service kiểm tra quyền, DB bảo vệ uniqueness/concurrency.
-- [ ] Unit tests + MockMvc + DB integration tests + cross-tenant tests đầy đủ.
+- [ ] Single-field, cross-field, and DB-dependent rules are properly categorized.
+- [ ] `@Constraint` annotation and validator are stateless and handle nulls safely.
+- [ ] Violations attach to the right property paths or intentional global errors.
+- [ ] `@Valid`/nested cascade/groups genuinely work through MVC.
+- [ ] 400/422, 409, 401/403, and 412/428 errors are never mixed up.
+- [ ] Problem Details uses safe fields/codes without leaking PII.
+- [ ] Service checks authorization; DB enforces uniqueness/concurrency.
+- [ ] Unit tests + MockMvc + DB integration tests + cross-tenant tests are complete.
 
-**Kết luận:** custom constraint bảo đảm **quan hệ giữa các trường của request**; `@Valid` kích hoạt nó trong Spring MVC. Tính đúng đắn end-to-end còn cần **HTTP error contract**, kiểm tra quyền và cập nhật nguyên tử ở database.
+**Conclusion:** custom constraints enforce **relationships across request fields**; `@Valid` activates them in Spring MVC. End-to-end correctness also requires an **HTTP error contract**, authorization checks, and atomic database updates.

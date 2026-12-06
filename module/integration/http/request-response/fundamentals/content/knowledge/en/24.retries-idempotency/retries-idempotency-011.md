@@ -1,99 +1,99 @@
-# Nội dung chỉ đọc được một lần và điều kiện gửi lại dữ liệu
+# Read-Once Content and Conditions for Resending Data
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi học bài này, bạn có thể:
+After completing this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **request body có thể phát lại** (*replayable body*) và **nguồn dữ liệu chỉ đọc được một lần** (*one-shot source*).
-2. Nhận biết vì sao `InputStream`, stream mạng, publisher nóng, tệp có thể thay đổi hoặc bộ tạo multipart có thể khiến HTTP client **không thể gửi lại cùng dữ liệu**.
-3. Phân biệt **khả năng gửi lại byte** với **tính an toàn của việc lặp tác dụng nghiệp vụ**: có thể replay không đồng nghĩa được phép retry.
-4. Phân tích tác động của connect timeout, write timeout, read timeout, `408`, `502`, `503`, `504`, redirect và xác thực lại đến request body.
-5. Chọn cách giữ một **nguồn dữ liệu bất biến**, tái mở stream, buffer có giới hạn, spool ra đĩa, hoặc dùng **giao thức upload có thể tiếp tục** (*resumable upload*).
-6. Viết ví dụ Java `HttpClient` với `BodyPublishers.ofString`, `ofByteArray`, `ofFile` và `ofInputStream`; chỉ rõ cách dùng supplier tạo stream mới mỗi lần phát.
-7. Thiết kế điều kiện retry cho `PUT` và `POST` theo method, precondition, `Idempotency-Key`, fingerprint, deadline, backoff và kết quả nghiệp vụ chưa xác định.
-8. Kiểm thử rằng mọi retry dùng **nội dung đúng** và không gây **tác dụng nghiệp vụ trùng**, kể cả khi response đầu bị mất sau commit.
+1. Explain the difference between a **replayable request body** and a **one-shot data source**.
+2. Recognize why an `InputStream`, network stream, hot publisher, mutable file, or multipart generator can prevent an HTTP client from **resending identical data**.
+3. Distinguish **byte replayability** from **safety of repeating business effects**: being replayable does not mean retrying is permitted.
+4. Analyze the impact of connect timeouts, write timeouts, read timeouts, `408`, `502`, `503`, `504`, redirects, and re-authentication on request bodies.
+5. Choose between preserving an **immutable data source**, reopening streams, bounded buffering, disk spooling, or using a **resumable upload protocol**.
+6. Write Java `HttpClient` examples using `BodyPublishers.ofString`, `ofByteArray`, `ofFile`, and `ofInputStream`; show how to supply a fresh stream on every transmission.
+7. Design retry conditions for `PUT` and `POST` around methods, preconditions, `Idempotency-Key`, fingerprints, deadlines, backoff, and uncertain business outcomes.
+8. Verify that every retry sends **exact data** and causes no **duplicate business effects**, even when the initial response is lost after commit.
 
-Bài thuộc chương **Thử lại và lũy đẳng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Module hướng tới hiểu toàn bộ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức, kết nối; đồng thời phân tích cache, redirect, content negotiation và lỗi truyền tải. Ở bài này, chúng ta tập trung vào **điều kiện tiên quyết để một client có thể truyền lại dữ liệu request mà không làm sai nội dung hoặc nghiệp vụ**.
+This lesson belongs to the **Retries and Idempotency** chapter in the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module aims to explain the entire HTTP request–response lifecycle across URLs, methods, status codes, headers, bodies, protocol versions, and connections, while analyzing caching, redirects, content negotiation, and transport errors. In this lesson, we focus on **the prerequisite for a client to retransmit request data without corrupting content or business outcomes**.
 
-> **Nguyên tắc trung tâm:** Để retry một request có body, cần hai câu trả lời **độc lập**: (1) *Tôi có tái tạo được request body tương đương với lần đầu không?* và (2) *Gửi lại request ấy có an toàn theo HTTP và hợp đồng nghiệp vụ không?* Nếu một trong hai là **không** hoặc **chưa biết**, client không được tự động retry.
+> **Central principle:** Retrying a request with a body requires two **independent** yes answers: (1) *Can I reconstruct a request body equivalent to the first attempt?* and (2) *Is resending that request safe under HTTP and the business contract?* If either is **no** or **unknown**, the client must not retry automatically.
 
 ---
 
-## 1. Tình huống mở đầu: lần đầu đọc được tệp, lần sau lại gửi body rỗng
+## 1. Opening Scenario: First Attempt Reads the File, Next Sends an Empty Body
 
-Một ứng dụng Java nhận được stream từ một nguồn chỉ cho đọc một lần và dùng nó làm dữ liệu upload:
+A Java application receives a stream from a read-once source and uses it as upload data:
 
 ```text
-User chọn một tài liệu
+User selects a document
     |
     v
-Nguồn InputStream S
+InputStream source S
     |
     v
 PUT /documents/42
     |
-    +-- Attempt 1 đọc gần hết S, kết nối bị reset
+    +-- Attempt 1 reads nearly all of S, connection resets
     |
-    +-- Attempt 2 dùng lại S
+    +-- Attempt 2 reuses S
              |
-             +-- S đã ở cuối hoặc đã bị đóng
-             +-- Không còn dữ liệu để gửi như ban đầu
+             +-- S is already at EOF or closed
+             +-- No data remains to send as initially intended
 ```
 
-Bản thân `PUT` có ngữ nghĩa lũy đẳng của HTTP, nhưng **attempt thứ hai không còn giống attempt thứ nhất**. Nếu thư viện không báo lỗi rõ ràng, server có thể nhận một body thiếu byte, sai `Content-Length` hoặc hoàn toàn rỗng.
+`PUT` itself carries HTTP idempotent semantics, yet **attempt 2 is no longer identical to attempt 1**. Unless the library raises a clear error, the server may receive a truncated body, mismatched `Content-Length`, or completely empty payload.
 
-### Sai lầm quan trọng
+### Major Mistake
 
 ```java
 InputStream original = openSourceOnce();
 
-// Đây là ý tưởng SAI nếu supplier luôn trả lại
-// cùng InputStream đã bị tiêu thụ.
+// WRONG idea if the supplier always returns
+// the same already-consumed InputStream.
 var body = HttpRequest.BodyPublishers.ofInputStream(
     () -> original
 );
 ```
 
-`BodyPublishers.ofInputStream` mong được cung cấp **một stream mới** khi cần truyền nội dung. Trả lại cùng đối tượng `original` không biến nó thành nguồn có thể đọc lại.
+`BodyPublishers.ofInputStream` expects **a fresh stream** whenever content needs to be transmitted. Returning the same `original` object does not make it re-readable.
 
-### Chỉ cần đổi supplier chưa chắc đã đủ
+### Swapping the Supplier Alone May Not Be Enough
 
-Nếu nguồn ban đầu là:
+If the underlying source is:
 
-- Socket đang nhận dữ liệu thời gian thực.
-- Camera/microphone stream.
-- Một HTTP response body chỉ đọc một lần.
-- Một generator sinh dữ liệu khác mỗi lượt.
-- Tệp tạm đã bị xóa hoặc bị ứng dụng khác ghi đè.
+- A socket receiving real-time data.
+- A camera/microphone stream.
+- A read-once HTTP response body.
+- A generator producing different output each run.
+- A temporary file already deleted or overwritten by another app.
 
-thì việc gọi lại một hàm `open()` **không bảo đảm** nội dung được tái tạo chính xác. Ta cần xác định **cách tạo lại cùng dữ liệu**, không chỉ tạo lại một đối tượng stream.
+calling `open()` again **does not guarantee** the data is faithfully reproduced. You must define **how to reproduce identical data**, not just create a new stream object.
 
-## 2. Ba lớp cần phân biệt: nguồn, biểu diễn và byte trên đường truyền
+## 2. Three Layers to Separate: Source, Representation, and Bytes on the Wire
 
-Trong một HTTP request, có ít nhất ba lớp:
+An HTTP request involves at least three layers:
 
-| Lớp | Ví dụ | Rủi ro khi retry |
+| Layer | Examples | Retry risk |
 | --- | --- | --- |
-| **Nguồn dữ liệu** | `InputStream`, tệp, `byte[]`, database cursor, reactive publisher | Có thể bị tiêu thụ hoặc thay đổi |
-| **Biểu diễn request** | JSON, ảnh, multipart form, dữ liệu nén | Serialize lại có thể khác byte hoặc khác nghĩa |
-| **Byte được truyền** | Body octets thực sự gửi qua HTTP, có thể được mã hóa content coding | Lần hai có thể thiếu, dư hoặc khác byte |
-| **Ý định nghiệp vụ** | Cập nhật tài liệu, tạo đơn, thu tiền | Có thể bị nhân tác dụng dù byte giống hệt |
+| **Data source** | `InputStream`, file, `byte[]`, database cursor, reactive publisher | May be consumed or mutated |
+| **Request representation** | JSON, image, multipart form, compressed data | Re-serializing may alter bytes or meaning |
+| **Bytes on the wire** | Body octets actually sent over HTTP, possibly content-coded | Second attempt may be truncated, padded, or different bytes |
+| **Business intent** | Update document, place order, charge payment | Effects can duplicate even with identical bytes |
 
-Ví dụ cùng một đối tượng Java có thể được serialize thành JSON khác thứ tự field:
+For example, the same Java object may serialize to JSON with different field order:
 
 ```json
 {"sku":"BOOK-42","quantity":1}
 ```
 
-và:
+and:
 
 ```json
 {"quantity":1,"sku":"BOOK-42"}
 ```
 
-Về mặt dữ liệu JSON, hai đối tượng có thể tương đương. Nhưng **byte khác nhau**. Nếu server chống trùng bằng fingerprint raw bytes, chúng có thể bị coi là **hai payload khác nhau**.
+As JSON data, both can represent the same object. Yet their **bytes differ**. If the server deduplicates via raw-byte fingerprinting, they may be flagged as **two different payloads**.
 
-Ngược lại, hai `POST` có byte **giống hệt** vẫn có thể là **hai ý định tạo đơn hàng độc lập**. Vì vậy:
+Conversely, two `POST`s with **identical bytes** can still be **two independent order intents**. Therefore:
 
 ```text
 Byte replayability      != Business idempotency
@@ -101,84 +101,84 @@ Request fingerprint     != Operation identity
 Same content            != Same intended operation
 ```
 
-## 3. “Đọc được một lần” nghĩa chính xác là gì?
+## 3. What Exactly Does "Read-Once" Mean?
 
-Một nguồn dữ liệu *one-shot* chỉ cho phép tiêu thụ nội dung của nó **một lượt**, hoặc không có cách đáng tin cậy để quay lại điểm bắt đầu.
+A *one-shot* data source allows its contents to be consumed **only once**, or lacks a reliable way to rewind to byte zero.
 
-Ví dụ:
+Examples:
 
-- `InputStream` từ socket: byte đã đọc không tự xuất hiện lại.
-- `ServletInputStream` của một HTTP request: thường chỉ có một lượt nhận body.
-- Dữ liệu lấy trực tiếp từ `System.in`.
-- Generator có trạng thái tiến lên, không lưu lại đầu ra.
-- Một reactive **hot publisher** không replay lịch sử cho subscriber mới.
-- Tệp hoặc pipe được tạo và xóa ngay sau lần đọc đầu.
+- `InputStream` from a socket: already-read bytes do not reappear on their own.
+- `ServletInputStream` of an HTTP request: usually one pass over the body.
+- Data read directly from `System.in`.
+- A stateful generator that advances without buffering output.
+- A reactive **hot publisher** that does not replay history to new subscribers.
+- A file or pipe created and deleted immediately after the first read.
 
-### Đọc lại không chỉ là gọi `read()` lần hai
+### Re-Reading Is Not Calling `read()` Twice
 
 ```java
-int first = stream.read();  // tiêu thụ một byte
-int second = stream.read(); // đọc byte kế tiếp, không phải byte đầu
+int first = stream.read();  // consumes one byte
+int second = stream.read(); // reads next byte, not the first byte
 ```
 
-Sau khi stream đi tới cuối, `read()` trả `-1` theo hợp đồng `InputStream`. Một stream đã đóng có thể ném `IOException`.
+Once a stream reaches the end, `read()` returns `-1` per `InputStream` contract. A closed stream may throw `IOException`.
 
-### `mark/reset` không phải giải pháp phổ quát
+### `mark/reset` Is Not a Universal Fix
 
-Một số `InputStream` có `markSupported() == true`, nhưng:
+Some `InputStream`s report `markSupported() == true`, yet:
 
-- Không phải stream nào cũng hỗ trợ.
-- `reset()` chỉ có hiệu lực theo quy tắc `readlimit`/implementation.
-- Request có thể lớn hơn vùng buffer để reset.
-- Stream có thể đã bị đóng trước khi retry.
-- Source bên ngoài có thể thay đổi dù object cho phép đọc lại.
+- Not every stream supports it.
+- `reset()` works only within `readlimit`/implementation rules.
+- The request may exceed the reset buffer size.
+- The stream may have been closed before retrying.
+- External sources can mutate even if the object permits re-reading.
 
-**Không mặc định dùng `mark/reset` để bảo đảm retry một upload lớn.**
+**Do not rely on `mark/reset` by default to guarantee retrying large uploads.**
 
-## 4. Bảng phân loại nguồn dữ liệu theo khả năng phát lại
+## 4. Classifying Data Sources by Replayability
 
-| Nguồn request body | Có thể phát lại? | Điều kiện bắt buộc |
+| Request body source | Replayable? | Mandatory conditions |
 | --- | --- | --- |
-| Chuỗi `String` bất biến | Thường có | Encoding/serialization ổn định |
-| `byte[]` được giữ nguyên | Có thể | Không sửa mảng, đủ bộ nhớ |
-| Tệp trên đĩa | Có điều kiện | Mở lại được và nội dung không thay đổi |
-| Tệp tạm chỉ tồn tại trong attempt đầu | Không mặc định | Cần giữ lại tệp/snapshot |
-| `InputStream` đã đọc một phần | Thường không | Phải có nguồn mới tái tạo đầy đủ dữ liệu |
-| `ByteArrayInputStream` từ mảng bất biến | Có thể tạo mới | Mở **instance mới** hoặc reset hợp lệ |
-| Socket/pipe đang đọc dữ liệu trực tiếp | Thường không | Cần lưu bản sao/buffer trước |
-| Reactive cold publisher | Có thể | Mỗi subscription tái tạo cùng dữ liệu |
-| Reactive hot publisher | Thường không | Cần replay/buffering theo contract |
-| Generator dữ liệu ngẫu nhiên | Không ổn định | Seed/state/snapshot cố định |
-| Multipart từ các file ổn định | Có điều kiện | Tất cả part mở lại được, metadata và semantics ổn định |
-| Multipart chứa camera stream | Không mặc định | Cần thu mẫu thành snapshot hoặc resumable protocol |
-| Gzip tạo lại từ nguồn | Có điều kiện | Nội dung và chính sách fingerprint/encoding thống nhất |
+| Immutable `String` | Usually yes | Stable encoding/serialization |
+| Preserved `byte[]` | Possibly | Array not mutated; fits in memory |
+| File on disk | Conditional | Re-openable and content unchanged |
+| Temp file existing only during attempt 1 | Not by default | Must retain file/snapshot |
+| Partially read `InputStream` | Usually no | Must have a fresh source reproducing full data |
+| `ByteArrayInputStream` over immutable array | Can recreate | Open a **new instance** or valid reset |
+| Live socket/pipe | Usually no | Must buffer/copy beforehand |
+| Reactive cold publisher | Possibly | Each subscription produces identical data |
+| Reactive hot publisher | Usually no | Requires replay/buffering per contract |
+| Random data generator | Unstable | Fixed seed/state/snapshot |
+| Multipart from stable files | Conditional | All parts re-openable; metadata and semantics stable |
+| Multipart with camera stream | Not by default | Capture to snapshot or use resumable protocol |
+| Dynamically re-gzipped content | Conditional | Consistent content and fingerprint/encoding policy |
 
-### “Có thể” không đồng nghĩa “luôn đúng”
+### "Possibly" Does Not Mean "Always True"
 
-Một `byte[]` hoàn toàn có thể bị code khác chỉnh sửa giữa attempt thứ nhất và attempt thứ hai. Một tệp có thể bị người dùng ghi lại. Một cold publisher có thể đọc **bản ghi database mới hơn** ở mỗi subscription.
+A `byte[]` can easily be mutated by other code between attempt 1 and attempt 2. A file can be overwritten by the user. A cold publisher might query **newer database rows** on each subscription.
 
-Replayability không chỉ là thuộc tính của **kiểu dữ liệu**; đó còn là bảo đảm về **vòng đời và tính bất biến của nguồn**.
+Replayability is not solely a property of a **data type**; it is also a guarantee about **source lifecycle and immutability**.
 
-## 5. Tính phát lại và tính lũy đẳng là hai trục độc lập
+## 5. Replayability and Idempotency Are Two Independent Axes
 
-Xét ma trận:
+Consider the matrix:
 
-| Request body có phát lại được? | Thao tác an toàn khi lặp? | Hướng xử lý |
+| Request body replayable? | Safe to repeat operation? | Action |
 | --- | --- | --- |
-| Có | Có | Có thể retry nếu lỗi transient và còn budget |
-| Có | **Không** | **Không tự retry**; cần idempotency theo ứng dụng/đối soát |
-| **Không** | Có | **Không tự retry**; cần tạo lại body hoặc resume |
-| **Không** | **Không** | Dừng, lưu trạng thái chưa rõ và xây quy trình phục hồi |
+| Yes | Yes | Can retry if transient error and budget remains |
+| Yes | **No** | **Do not auto-retry**; requires app-level idempotency/reconciliation |
+| **No** | Yes | **Do not auto-retry**; must recreate body or resume |
+| **No** | **No** | Stop, preserve uncertain state, build recovery workflow |
 
-Ví dụ cụ thể:
+Concrete examples:
 
-- `GET` không body: thường dễ retry khi service tạm lỗi.
-- `PUT /documents/42` với body trong mảng bất biến: có thể gửi lại đúng nội dung, method idempotent.
-- `PUT /documents/42` dùng socket stream chỉ đọc một lần: method idempotent, **body không replayable**.
-- `POST /payments` dùng body JSON có thể đọc lại: body replayable, **nghiệp vụ không mặc định idempotent**.
-- `POST /payments` dùng stream thay đổi: thiếu **cả hai bảo đảm**.
+- Bodyless `GET`: usually easy to retry on temporary errors.
+- `PUT /documents/42` with immutable byte array: exact content can be resent, method idempotent.
+- `PUT /documents/42` with one-shot socket stream: method idempotent, **body non-replayable**.
+- `POST /payments` with re-readable JSON body: body replayable, **business operation not idempotent by default**.
+- `POST /payments` with mutating stream: lacks **both guarantees**.
 
-### Điểm kiểm tra trước khi retry
+### Pre-Retry Gate
 
 ```text
 MayRetry(operation, observation)
@@ -192,22 +192,22 @@ MayRetry(operation, observation)
       AND NotCancelled
 ```
 
-Đây là biểu thức **khái niệm**. Một SDK có thể có các bước xác thực/redirect/connection retry riêng, nhưng **không được bỏ qua các điều kiện nghiệp vụ** chỉ vì có thể tái tạo byte.
+This is a **conceptual** expression. An SDK may perform separate auth/redirect/connection retries, yet **must never skip business conditions** simply because bytes can be replayed.
 
-## 6. Ngữ nghĩa HTTP method khi request có body
+## 6. HTTP Method Semantics When Requests Carry Bodies
 
-| Method | Idempotent theo HTTP? | Body và rủi ro retry |
+| Method | Idempotent per HTTP? | Body and retry risk |
 | --- | --- | --- |
-| `GET` | Có | Thông thường truy vấn; không dựa vào body của GET để định nghĩa semantics liên thông |
-| `HEAD` | Có | Tương tự GET cho metadata |
-| `PUT` | Có | Đặt trạng thái tài nguyên đích; **phải phát lại cùng trạng thái mong muốn** |
-| `DELETE` | Có | Xóa liên kết tài nguyên đích; status retry có thể khác |
-| `POST` | **Không mặc định** | Có thể tạo nhiều tài nguyên/tác dụng cho cùng body |
-| `PATCH` | **Không mặc định** | Patch tăng số đếm khác patch đặt giá trị tuyệt đối |
-| `OPTIONS` | Có | Thường truy vấn khả năng giao tiếp |
-| `TRACE` | Có theo HTTP | Thường bị chặn vì lý do bảo mật |
+| `GET` | Yes | Typically query; do not rely on GET bodies for interoperable semantics |
+| `HEAD` | Yes | Like GET for metadata |
+| `PUT` | Yes | Sets target resource state; **must replay exact desired state** |
+| `DELETE` | Yes | Removes target resource binding; retry status may differ |
+| `POST` | **Not by default** | Can create multiple resources/effects for same body |
+| `PATCH` | **Not by default** | Counter-increment patch differs from absolute-set patch |
+| `OPTIONS` | Yes | Typically queries capabilities |
+| `TRACE` | Yes per HTTP | Typically blocked for security |
 
-### Ví dụ `PUT`
+### `PUT` Example
 
 ```http
 PUT /documents/42 HTTP/1.1
@@ -218,9 +218,9 @@ Content-Length: 2048
 ...2048 bytes...
 ```
 
-Nếu server tuân ngữ nghĩa `PUT`, nhiều request **giống nhau** với cùng tài nguyên đích có tác dụng đặt trạng thái tương đương một lần. Nhưng nếu attempt thứ hai chỉ gửi **1024 byte** vì nguồn stream bị tiêu thụ, đây **không phải request giống nhau**.
+If the server honors `PUT` semantics, multiple **identical** requests to the same target resource set state equivalently to one call. Yet if attempt 2 sends only **1024 bytes** because the stream was consumed, that is **no longer an identical request**.
 
-### Ví dụ `POST`
+### `POST` Example
 
 ```http
 POST /orders HTTP/1.1
@@ -230,11 +230,11 @@ Content-Type: application/json
 {"sku":"BOOK-42","quantity":1}
 ```
 
-Nếu gửi giống hệt hai lần, server có thể tạo hai đơn. **Giữ byte nguyên vẹn là điều kiện kỹ thuật cần thiết cho retry, không đủ cho chống trùng nghiệp vụ.**
+Sending identically twice can create two orders. **Preserving intact bytes is a technical prerequisite for retries, insufficient for business deduplication.**
 
-## 7. Một read timeout không chứng minh server chưa đọc hết body
+## 7. A Read Timeout Does Not Prove the Server Didn't Read the Full Body
 
-Có nhiều thời điểm lỗi xảy ra:
+Failures occur at various points:
 
 ```mermaid
 sequenceDiagram
@@ -243,60 +243,60 @@ sequenceDiagram
     participant S as Server
     participant D as Database
     C->>G: PUT /documents/42 (body stream)
-    G->>S: Chuyển body theo phần/chunk
-    Note over C,G: Client mất kết nối
-    G->>S: Gateway có thể đã buffer/gửi đủ body
-    S->>D: Ghi document 42
+    G->>S: Forward body in parts/chunks
+    Note over C,G: Client loses connection
+    G->>S: Gateway may have buffered/sent full body
+    S->>D: Write document 42
     D-->>S: COMMIT
-    S--xC: Response không tới client
-    Note over C: Outcome chưa xác định
+    S--xC: Response never reaches client
+    Note over C: Outcome uncertain
 ```
 
-**Lỗi gửi body và lỗi nhận response là hai chuyện khác nhau**, nhưng từ góc nhìn client đều có thể thiếu thông tin.
+**Body-send errors and response-receive errors are distinct**, yet from the client's perspective both leave missing visibility.
 
-| Điểm gặp lỗi | Có biết server đã xử lý? | Kết luận đúng |
+| Failure point | Know whether server processed? | Accurate conclusion |
 | --- | --- | --- |
-| Chưa tạo được kết nối, chưa có attempt nào gửi | Có thể suy không gửi trên kết nối đó | Còn phải xét retry ngầm/attempt khác |
-| Đã gửi một phần request body | Không chắc | Gateway có thể buffer, server có thể ghi từng phần |
-| Đã gửi đủ body, chưa nhận headers response | Không chắc | Server có thể đang xử lý hoặc đã commit |
-| Đã nhận response headers, body response lỗi giữa chừng | Tùy status/contract | Có thể thiếu dữ liệu phản hồi nhưng tác dụng đã xong |
-| Sau commit, response thất lạc | Server đã có tác dụng | Retry thiếu bảo vệ có thể tạo duplicate |
+| Failed to connect, no attempt sent | Can infer not sent on that connection | Still check silent retries/other attempts |
+| Sent part of request body | Uncertain | Gateway may buffer; server may write incrementally |
+| Sent full body, no response headers yet | Uncertain | Server may be processing or committed |
+| Received response headers, body cut off mid-stream | Depends on status/contract | Response data may be incomplete while effect finished |
+| Post-commit, response lost | Server applied effect | Unprotected retry can create duplicates |
 
-### Không dùng TCP ACK làm xác nhận nghiệp vụ
+### Never Use TCP ACK as Business Confirmation
 
-TCP ACK xác nhận dữ liệu ở tầng truyền tải được nhận theo protocol. Nó **không xác nhận**:
+TCP ACK confirms transport delivery per protocol. It **does not confirm**:
 
-- HTTP handler đã xử lý xong.
-- Database transaction đã commit.
-- Payment provider đã thu tiền.
-- Email/webhook chỉ được gửi một lần.
+- HTTP handler finished processing.
+- Database transaction committed.
+- Payment provider captured funds.
+- Email/webhook fired strictly once.
 
-Với thao tác ghi, muốn xác nhận phải có **response hợp lệ, operation status hoặc bằng chứng nghiệp vụ**.
+For writes, confirmation requires a **valid response, operation status, or business evidence**.
 
-## 8. Byte đã gửi một phần không phải “byte còn thiếu để gửi tiếp”
+## 8. Partially Sent Bytes Are Not "Remaining Bytes to Append"
 
-Giả sử đang gửi tệp 10 MiB thì kết nối đứt ở thời điểm client đã viết 7 MiB vào socket.
+Suppose sending a 10 MiB file drops when the client has written 7 MiB to the socket.
 
-Client **không thể mặc định**:
+The client **cannot assume**:
 
 ```text
-Còn 3 MiB -> mở kết nối mới -> chỉ gửi 3 MiB cuối.
+3 MiB left -> open new connection -> send only final 3 MiB.
 ```
 
-Vì:
+Because:
 
-1. Số byte được client ghi không đồng nghĩa số byte server đã lưu bền vững.
-2. Gateway có thể nhận và buffer một lượng khác.
-3. Server có thể không hỗ trợ thao tác nối thêm dữ liệu.
-4. Byte còn lại cần được gắn đúng upload session, offset và checksum.
-5. Một request mới có thể bị hiểu là **tài nguyên hoàn toàn mới**.
-6. HTTP truyền tải chunked không tự định nghĩa cơ chế upload resume.
+1. Bytes written by the client do not equal bytes durably stored by the server.
+2. A gateway may have received and buffered a different amount.
+3. The server may not support appending data.
+4. Remaining bytes must bind to an upload session, offset, and checksum.
+5. A fresh request may be interpreted as a **brand-new resource**.
+6. HTTP chunked transfer does not define upload resumption.
 
-**Chỉ gửi phần còn lại khi API có giao thức resume/chunk upload với offset, định danh phiên và quy tắc đối soát chính thức.**
+**Send only remaining bytes when the API explicitly specifies a resume/chunked upload protocol with offsets, session IDs, and verification rules.**
 
-## 9. `Transfer-Encoding: chunked` không biến upload thành resumable
+## 9. `Transfer-Encoding: chunked` Does Not Make Uploads Resumable
 
-Trong HTTP/1.1, một request có thể truyền body theo chunked transfer coding:
+In HTTP/1.1, a request can stream body bytes via chunked transfer coding:
 
 ```http
 POST /uploads HTTP/1.1
@@ -312,19 +312,19 @@ EFG
 
 ```
 
-Các con số ở ví dụ chỉ framing minh họa cho các chunk ở **một kết nối**. Khi kết nối hỏng, client **không thể tự động** mở kết nối mới gửi tiếp từ chunk trước đó mà không có protocol ứng dụng hỗ trợ.
+The numbers illustrate framing for chunks over **a single connection**. Once the connection breaks, the client **cannot automatically** open a new connection and resume from the last chunk without application-protocol support.
 
-HTTP/2 và HTTP/3 có cách framing stream khác; chúng **không dùng `Transfer-Encoding: chunked`** như HTTP/1.1. Tuy vậy, **khả năng phát lại nội dung request và tính lũy đẳng nghiệp vụ vẫn là vấn đề tương tự**.
+HTTP/2 and HTTP/3 frame streams differently; they **do not use `Transfer-Encoding: chunked`** like HTTP/1.1. Nevertheless, **body replayability and business idempotency remain the same challenges**.
 
-### `Content-Length` cũng không giải quyết replayability
+### `Content-Length` Does Not Solve Replayability Either
 
-`Content-Length` mô tả độ dài nội dung theo ngữ nghĩa framing phù hợp, không buộc client lưu bản sao body.
+`Content-Length` declares content length for framing; it does not force the client to retain a copy of the body.
 
-Nếu body thực tế ít hơn độ dài khai báo do stream cạn, server/proxy có thể xem message không hoàn chỉnh hoặc lỗi kết nối. Không phải vì khai báo `Content-Length: 10485760` mà client tự có lại được 10 MiB ban đầu.
+If the actual body falls short of the declared length because a stream ran dry, the server/proxy will see an incomplete message or connection error. Declaring `Content-Length: 10485760` does not magically restore the original 10 MiB on the client.
 
-## 10. Java `InputStream`: nhìn thấy việc tiêu thụ nguồn
+## 10. Java `InputStream`: Observing Source Consumption
 
-Một ví dụ tối giản:
+A minimal example:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -341,9 +341,9 @@ public class OneShotStreamDemo {
         // "ABCDEF"
 
         System.out.println(stream.readAllBytes().length);
-        // 0: đã ở EOF, không tự quay lại từ đầu.
+        // 0: already at EOF, does not rewind automatically.
 
-        // Để đọc lại, có thể tạo instance mới từ byte[] gốc.
+        // To re-read, create a new instance from original byte[].
         try (InputStream fresh = new ByteArrayInputStream(bytes)) {
             System.out.println(new String(
                 fresh.readAllBytes(), StandardCharsets.UTF_8));
@@ -355,41 +355,41 @@ public class OneShotStreamDemo {
 }
 ```
 
-**Nhận xét:**
+**Observations:**
 
-- `readAllBytes()` tiêu thụ những byte chưa đọc.
-- Một số loại stream có hỗ trợ `reset()`, nhưng không thể dùng nó làm bảo đảm chung cho mọi source.
-- `ByteArrayInputStream` mở lại từ `byte[]` là ví dụ đơn giản vì dữ liệu đã có trong RAM.
-- Một stream từ camera/socket không có sẵn bản sao ấy.
+- `readAllBytes()` consumes unread bytes.
+- Some streams support `reset()`, yet it cannot serve as a general guarantee across all sources.
+- `ByteArrayInputStream` reopened from `byte[]` is simple because data sits in RAM.
+- A camera/socket stream has no such built-in copy.
 
-### “Một lần đọc” có thể do chính code tạo ra
+### "One-Shot" Can Be Self-Inflicted by Code
 
-Nếu code vô tình đọc body để log rồi đưa **cùng stream** cho HTTP client, lần gửi đầu tiên có thể đã rỗng:
+If code accidentally reads the body to log it and hands the **same stream** to the HTTP client, even the first send goes out empty:
 
 ```java
-byte[] debug = stream.readAllBytes(); // Tiêu thụ stream!
-sendRequest(stream);                  // Không còn dữ liệu
+byte[] debug = stream.readAllBytes(); // Consumes stream!
+sendRequest(stream);                  // Nothing left
 ```
 
-Nếu cần debug nội dung, dùng bản snapshot có giới hạn, redact dữ liệu nhạy cảm và cung cấp **stream mới** cho bước gửi. Không log raw body thanh toán/tài khoản trong môi trường thật.
+To inspect content, use a bounded snapshot, redact sensitive data, and hand a **fresh stream** to the sender. Never log raw payment/account bodies in production.
 
-## 11. Java `HttpClient`: những kiểu `BodyPublisher` cần biết
+## 11. Java `HttpClient`: `BodyPublisher` Types to Know
 
-Java 11+ cung cấp `java.net.http.HttpRequest.BodyPublishers`:
+Java 11+ provides `java.net.http.HttpRequest.BodyPublishers`:
 
-| Publisher | Nguồn dữ liệu | Cần chú ý |
+| Publisher | Data source | Watch out for |
 | --- | --- | --- |
-| `noBody()` | Không có body | Không có dữ liệu cần replay |
-| `ofString(String)` | Chuỗi đã có | Giữ chuỗi và charset/payload ổn định |
-| `ofByteArray(byte[])` | Mảng byte | Không sửa nội dung giữa attempts |
-| `ofFile(Path)` | Tệp | Tệp phải còn, mở lại được và nội dung ổn định |
-| `ofInputStream(Supplier<InputStream>)` | Hàm tạo stream | Supplier phải cung cấp stream **mới, đầy đủ** cho mỗi lần cần gửi |
-| `fromPublisher(Flow.Publisher)` | Publisher do ứng dụng cung cấp | Phải hiểu publisher có hỗ trợ subscription/replay không |
-| `concat(...)` | Ghép các body publisher | **Mọi thành phần** đều phải có thể tái cung cấp dữ liệu |
+| `noBody()` | No body | No data to replay |
+| `ofString(String)` | Existing string | Keep string and charset/payload stable |
+| `ofByteArray(byte[])` | Byte array | Do not mutate array across attempts |
+| `ofFile(Path)` | File | File must remain present, readable, and unchanged |
+| `ofInputStream(Supplier<InputStream>)` | Stream factory | Supplier must return a **new, complete** stream each send |
+| `fromPublisher(Flow.Publisher)` | App-provided publisher | Verify whether publisher supports multiple/replayed subscriptions |
+| `concat(...)` | Concatenated publishers | **Every part** must be re-suppliable |
 
-Không có bảo đảm rằng chỉ cần lưu **đối tượng `HttpRequest`** là mọi nguồn phía dưới tự biến thành replayable. Khả năng đó còn phụ thuộc publisher, file, supplier và trạng thái dữ liệu.
+Merely holding an **`HttpRequest` object** does not make all underlying sources replayable. Replayability depends on the publisher, files, suppliers, and data state.
 
-### `ofString` thường đơn giản
+### `ofString` Is Usually Straightforward
 
 ```java
 String json = "{\"sku\":\"BOOK-42\",\"quantity\":1}";
@@ -399,25 +399,25 @@ HttpRequest.BodyPublisher publisher =
         json, java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-String trong Java bất biến. Nếu dùng cùng `json` và charset, ta có một nguồn có thể tạo lại byte ổn định.
+Java `String`s are immutable. Using the same `json` and charset provides a stable byte-reproducible source.
 
-Nhưng nếu tạo `json` từ **giá hiện tại, timestamp hoặc dữ liệu database thay đổi**, cần freeze giá trị **trước attempt đầu**, không serialize lại từ state khác ở mỗi retry.
+However, if `json` is built from **current prices, timestamps, or mutable database state**, freeze values **before attempt 1** rather than re-serializing from changing state on each retry.
 
-## 12. Sai và đúng với `BodyPublishers.ofInputStream`
+## 12. Wrong vs. Right with `BodyPublishers.ofInputStream`
 
-### Sai: supplier luôn trả về stream đã bị dùng
+### Wrong: Supplier Always Returns the Same Consumed Stream
 
 ```java
 InputStream once = Files.newInputStream(path);
 
-// Sai: cùng object được trả mỗi lần.
-// Khi đã đọc hết/đóng, nó không tái tạo dữ liệu.
+// Wrong: returns the same object every time.
+// Once read/closed, it cannot reproduce data.
 HttpRequest.BodyPublisher wrong =
     HttpRequest.BodyPublishers.ofInputStream(
         () -> once);
 ```
 
-### Đúng về kỹ thuật: mỗi lần cung cấp stream mới
+### Technically Right: Provide a Fresh Stream Each Call
 
 ```java
 import java.io.IOException;
@@ -430,7 +430,7 @@ public class FreshStreamPublisher {
     public static HttpRequest.BodyPublisher fromFile(Path path) {
         return HttpRequest.BodyPublishers.ofInputStream(() -> {
             try {
-                return Files.newInputStream(path); // MỞ MỚI
+                return Files.newInputStream(path); // OPEN FRESH
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
             }
@@ -439,29 +439,29 @@ public class FreshStreamPublisher {
 }
 ```
 
-Khi HTTP client cần gửi body, supplier có thể được gọi để lấy stream. Khi việc phát nội dung cần **lặp lại** (ví dụ một attempt mới hoặc các hành vi client được cho phép), supplier phải trả stream đọc từ **đầu nguồn**.
+Whenever the HTTP client transmits the body, it invokes the supplier to obtain a stream. When transmission repeats (e.g., a new attempt or permitted client actions), the supplier must return a stream reading from **byte zero**.
 
-### Bốn điều vẫn phải kiểm tra
+### Four Things You Still Must Check
 
-1. **Tệp có còn tồn tại?** Nếu bị xóa sau lần đầu, supplier sẽ không thể mở lại.
-2. **Tệp có bị thay đổi?** Mở lại cùng path nhưng byte có thể khác.
-3. **Quyền đọc còn không?** File permission/lock có thể thay đổi.
-4. **Tác dụng nghiệp vụ có an toàn khi lặp?** Tạo được stream mới không đồng nghĩa được phép retry `POST`.
+1. **Does the file still exist?** If deleted after attempt 1, the supplier fails to reopen.
+2. **Was the file modified?** Reopening the same path could yield different bytes.
+3. **Are read permissions intact?** File permissions/locks may change.
+4. **Is the business effect safe to repeat?** Returning a fresh stream does not authorize retrying `POST`.
 
-Một stream supplier đúng chỉ giải quyết **khả năng cung cấp dữ liệu**, không giải quyết **chống trùng server-side**.
+A proper stream supplier solves **data availability**, not **server-side deduplication**.
 
-## 13. Ví dụ Java đầy đủ: gửi lại `PUT` với tệp bất biến
+## 13. Full Java Example: Retrying `PUT` with an Immutable File
 
-Ví dụ sau gửi `PUT` tới **một URI tài nguyên cố định**. `PUT` idempotent theo ngữ nghĩa HTTP nếu endpoint thực hiện đúng việc đặt trạng thái tài nguyên đích.
+The following sends `PUT` to a **fixed resource URI**. `PUT` is HTTP-idempotent if the endpoint properly sets target resource state.
 
-Giả định:
+Assumptions:
 
-- API thử nghiệm nhận `PUT /documents/doc-1001`.
-- Tệp nguồn là **snapshot bất biến** được giữ trong suốt thao tác.
-- Client chỉ retry **timeout hoặc `502`/`503`/`504`**.
-- Không có một precondition cũ cần hòa giải riêng.
-- Tối đa ba attempts, có deadline và backoff.
-- Những exception không được phân loại sẽ được truyền ra.
+- Test API accepts `PUT /documents/doc-1001`.
+- Source file is an **immutable snapshot** preserved throughout the operation.
+- Client retries only **timeouts or `502`/`503`/`504`**.
+- No stale precondition requires separate reconciliation.
+- Up to three attempts, with deadline and backoff.
+- Unclassified exceptions propagate out.
 
 ```java
 import java.io.IOException;
@@ -498,12 +498,12 @@ public class ReplayablePutFile {
                 - (System.nanoTime() - started);
 
             if (remaining <= Duration.ofMillis(100).toNanos()) {
-                System.out.println("Dừng: hết deadline");
+                System.out.println("Stop: deadline expired");
                 return;
             }
 
-            // ofFile mở nội dung từ path khi publisher cần phát.
-            // Phải giữ file này bất biến giữa các attempt.
+            // ofFile reads from path when publisher transmits.
+            // Keep this file immutable across attempts.
             HttpRequest request = HttpRequest.newBuilder(uri)
                 .header("Content-Type", "application/pdf")
                 .timeout(Duration.ofNanos(Math.min(
@@ -521,17 +521,17 @@ public class ReplayablePutFile {
                 System.out.println("Attempt " + attempt + ": " + status);
 
                 if (!transientStatus(status)) {
-                    // 200/201/204 là thành công thường gặp.
-                    // 400/409/412/... cần xử lý theo API contract.
+                    // 200/201/204 are typical successes.
+                    // 400/409/412/... require handling per API contract.
                     return;
                 }
             } catch (HttpTimeoutException ex) {
                 System.out.println(
-                    "Attempt " + attempt + " timeout.");
+                    "Attempt " + attempt + " timed out.");
             }
 
             if (attempt == MAX_ATTEMPTS) {
-                System.out.println("Dừng: hết attempts");
+                System.out.println("Stop: attempts exhausted");
                 return;
             }
 
@@ -541,7 +541,7 @@ public class ReplayablePutFile {
 
             if (availableNs <= Duration.ofMillis(
                     waitMs + 100L).toNanos()) {
-                System.out.println("Dừng: không đủ thời gian retry");
+                System.out.println("Stop: insufficient time to retry");
                 return;
             }
 
@@ -551,23 +551,23 @@ public class ReplayablePutFile {
 }
 ```
 
-### Giới hạn của ví dụ
+### Example Limitations
 
-- `ofFile` không tự tạo **immutable snapshot**. Nếu tệp thay đổi giữa attempt, byte thay đổi. Tên `document-snapshot.pdf` chỉ là quy ước; ứng dụng phải **thực sự giữ bản snapshot ổn định**.
-- Ví dụ không parse `Retry-After`; production phải tôn trọng nó nếu áp dụng, không retry `503` sớm hơn chỉ dẫn.
-- `Thread.sleep` chặn thread; hệ thống async nên dùng scheduler có cancellation.
-- Không có retry budget toàn service, circuit breaker hoặc distributed deadline.
-- `HttpRequest.timeout` không phải hard wall-clock guarantee cho mọi bước bên ngoài semantics thư viện.
-- Với `PUT` có `If-Match`, retry sau khi request đầu thành công có thể nhận `412`; cần `GET`/đối soát, không tự coi là thất bại.
-- Chỉ minh họa một **API test tuân ngữ nghĩa PUT**. Không dùng lại thuật toán này cho `POST /payments` chưa có bảo đảm chống trùng.
+- `ofFile` does not create an **immutable snapshot** automatically. If the file changes between attempts, bytes change. The name `document-snapshot.pdf` is merely a convention; the app must **genuinely keep the snapshot stable**.
+- Example does not parse `Retry-After`; production must respect it when applicable instead of retrying `503` early.
+- `Thread.sleep` blocks the thread; async systems should use cancellable schedulers.
+- Lacks service-wide retry budgets, circuit breakers, or distributed deadlines.
+- `HttpRequest.timeout` is not an absolute hard wall-clock guarantee for steps outside library semantics.
+- For `PUT` with `If-Match`, retrying after an initial success can return `412`; run `GET`/reconcile rather than treating it as failure.
+- Illustrates only a **PUT-compliant test API**. Never reuse this algorithm on undeduplicated `POST /payments`.
 
-### Vì sao tạo publisher mới ở từng attempt?
+### Why Build a Fresh Publisher per Attempt?
 
-Cách này làm rõ ý định mở lại nguồn tệp. Việc một `BodyPublisher` của JDK có thể hỗ trợ nhiều subscription không thay thế yêu cầu **file ổn định** và **server hiểu cùng request như cùng trạng thái đích**.
+This clarifies intent to reopen the file source. Even if a JDK `BodyPublisher` supports multiple subscriptions, that does not remove the need for a **stable file** and a **server interpreting identical requests as the same target state**.
 
-## 14. `BodyPublishers.ofByteArray`: buffer được nhưng có giới hạn
+## 14. `BodyPublishers.ofByteArray`: Bufferable Within Limits
 
-Khi body nhỏ và biết rõ giới hạn, có thể đọc một lần thành mảng byte rồi giữ nguyên mảng để phát lại:
+When bodies are small and tightly bounded, you can read once into a byte array and keep it unchanged for replay:
 
 ```java
 import java.net.http.HttpRequest;
@@ -576,77 +576,77 @@ import java.nio.charset.StandardCharsets;
 byte[] snapshot = "{\"value\":42}"
     .getBytes(StandardCharsets.UTF_8);
 
-// Không sửa snapshot trong thời gian operation còn có thể retry.
+// Never mutate snapshot while the operation may still retry.
 HttpRequest.BodyPublisher body =
     HttpRequest.BodyPublishers.ofByteArray(snapshot);
 ```
 
-### Ưu điểm
+### Pros
 
-- Không phụ thuộc nguồn stream ban đầu còn mở.
-- Có thể kiểm tra checksum hoặc so byte giữa attempts.
-- Dễ dùng lại với retry/redirect có kiểm soát.
-- Phù hợp body JSON nhỏ hoặc dữ liệu metadata.
+- Independent of whether the original stream stays open.
+- Easy to compute checksums or compare bytes across attempts.
+- Easy to reuse across controlled retries/redirects.
+- Fits small JSON payloads or metadata.
 
-### Nhược điểm
+### Cons
 
-- Body lớn chiếm RAM.
-- Hàng nghìn request đồng thời buffer nhiều MiB có thể gây áp lực heap.
-- Mảng byte có thể bị sửa; cần bảo đảm ownership/immutability.
-- Dữ liệu nhạy cảm tồn tại trong bộ nhớ và phải được xử lý theo chính sách bảo mật.
-- **Buffer đủ byte không tự chống duplicate business effect**.
+- Large bodies consume RAM.
+- Thousands of concurrent requests buffering megabytes pressure the heap.
+- Byte arrays are mutable; enforce ownership/immutability.
+- Sensitive data sits in memory and must follow security policies.
+- **Buffering bytes does not prevent duplicate business effects.**
 
-### Đừng dùng `readAllBytes()` cho nguồn không giới hạn
+### Never Use `readAllBytes()` on Unbounded Sources
 
-Một response/input stream lớn hoặc dữ liệu do người dùng tải lên có thể làm hết bộ nhớ nếu đọc toàn bộ vào `byte[]` mà không giới hạn.
+A large stream or user upload can exhaust memory if read completely into `byte[]` without size limits.
 
-Với file lớn, chọn **streaming từ snapshot ổn định** hoặc **spool ra đĩa có quota**, không mặc định dồn mọi thứ vào heap.
+For large files, prefer **streaming from a stable snapshot** or **bounded disk spooling**, rather than piling everything into heap.
 
-## 15. Spool ra đĩa để biến one-shot source thành replayable source
+## 15. Disk Spooling to Turn a One-Shot Source into a Replayable Source
 
-Khi nguồn ban đầu chỉ đọc một lần nhưng cần retry kỹ thuật, có thể:
+When an initial source is read-once yet technical retries are needed:
 
-1. Đọc stream ban đầu **một lần**.
-2. Ghi nội dung vào tệp tạm hoặc object storage có kiểm soát.
-3. Kiểm tra **kích thước và checksum**.
-4. Giữ bản snapshot ổn định cho đến khi thao tác kết thúc hoặc hết thời gian đối soát.
-5. Mỗi attempt mở một input stream **mới** từ snapshot đó.
-6. Xóa snapshot theo chính sách sau khi thật sự không còn cần retry/đối soát.
+1. Read the initial stream **once**.
+2. Write contents to a controlled temp file or object storage.
+3. Verify **size and checksum**.
+4. Keep the snapshot stable until the operation ends or reconciliation closes.
+5. Open a **fresh** input stream from that snapshot for each attempt.
+6. Delete the snapshot per policy once retries/reconciliation are truly finished.
 
 ```mermaid
 flowchart TD
-    A[One-shot input stream] --> B[Spool dữ liệu trong giới hạn]
-    B --> C{Ghi đủ dữ liệu và checksum hợp lệ?}
-    C -- Không --> D[Dừng, không phát body thiếu]
-    C -- Có --> E[Snapshot bất biến]
-    E --> F[Attempt 1: mở stream mới]
-    F --> G{Cần retry và an toàn khi lặp?}
-    G -- Có --> H[Attempt 2: mở stream mới từ cùng snapshot]
-    G -- Không --> I[Kết thúc hoặc đối soát]
+    A[One-shot input stream] --> B[Spool data within limits]
+    B --> C{Full data written and checksum valid?}
+    C -- No --> D[Stop, never send truncated body]
+    C -- Yes --> E[Immutable snapshot]
+    E --> F[Attempt 1: open fresh stream]
+    F --> G{Retry needed and safe to repeat?}
+    G -- Yes --> H[Attempt 2: open fresh stream from same snapshot]
+    G -- No --> I[Finish or reconcile]
     H --> I
-    I --> J[Dọn snapshot theo retention policy]
+    I --> J[Clean up snapshot per retention policy]
 ```
 
-### Các yếu tố vận hành cần thiết
+### Required Operational Considerations
 
-| Yếu tố | Vì sao quan trọng |
+| Consideration | Why it matters |
 | --- | --- |
-| Giới hạn kích thước | Tránh nguồn vô hạn làm đầy đĩa |
-| Quota theo user/tenant | Tránh một khách hàng chiếm toàn bộ storage |
-| Checksum | Phát hiện snapshot bị thiếu/thay đổi |
-| Quyền truy cập file | Tránh lộ nội dung upload |
-| Mã hóa nếu cần | Bảo vệ dữ liệu nhạy cảm khi lưu tạm |
-| Dọn dẹp khi crash | Không để file tạm tồn tại vô hạn |
-| Retention | Giữ đủ lâu cho retry, không giữ quá cần thiết |
-| Disk-space handling | Không tiếp tục gửi snapshot chưa hoàn tất |
-| Atomic finalize | Chỉ đánh dấu snapshot hoàn chỉnh khi ghi đủ |
-| Cancellation | Nếu caller hủy, dọn an toàn; chưa chắc server đã rollback |
+| Size cap | Prevents unbounded sources from filling disk |
+| Per-user/tenant quota | Prevents one client from exhausting storage |
+| Checksum | Detects truncated/altered snapshots |
+| File permissions | Prevents leaking upload contents |
+| Encryption if needed | Protects sensitive data at rest temporarily |
+| Crash cleanup | Prevents temp files from accumulating forever |
+| Retention | Keeps long enough for retries, no longer |
+| Disk-space handling | Never transmits incomplete snapshots |
+| Atomic finalize | Marks snapshot complete only after full write |
+| Cancellation | Clean up safely on caller cancel; server rollback not guaranteed |
 
-**Spooling chỉ cải thiện khả năng replay body; nó không giải quyết chính sách retry của `POST` hoặc unknown outcome sau commit.**
+**Spooling improves body replayability only; it solves neither `POST` retry policies nor post-commit unknown outcomes.**
 
-## 16. Multipart/form-data: retry còn phải kiểm tra từng part
+## 16. `multipart/form-data`: Retries Must Check Every Part
 
-Ví dụ upload qua multipart:
+Multipart upload example:
 
 ```http
 POST /attachments HTTP/1.1
@@ -657,7 +657,7 @@ Content-Type: multipart/form-data; boundary=BOUNDARY-42
 Content-Disposition: form-data; name="document"; filename="report.pdf"
 Content-Type: application/pdf
 
-...bytes của PDF...
+...PDF bytes...
 --BOUNDARY-42
 Content-Disposition: form-data; name="note"
 
@@ -665,34 +665,34 @@ Quarterly report
 --BOUNDARY-42--
 ```
 
-Body bao gồm **boundary, header của từng part, metadata và nội dung part**.
+The body contains the **boundary, per-part headers, metadata, and part payloads**.
 
-### Những rủi ro
+### Risks
 
-- Tệp PDF nguồn đã đóng hoặc thay đổi.
-- Một part lấy từ stream mạng chỉ đọc một lần.
-- Field `note` được lấy từ state mới giữa attempts.
-- Bộ tạo multipart tạo **boundary mới**, làm raw bytes khác.
-- Thứ tự part thay đổi.
-- `Content-Type`/encoding của một part không được giữ nguyên.
-- Server dùng fingerprint trên raw bytes nhưng client lại serialize lại khác byte.
-- `POST /attachments` mỗi lần có thể tạo một attachment mới.
+- Source PDF file was closed or mutated.
+- A part came from a read-once network stream.
+- The `note` field re-reads evolving state between attempts.
+- Multipart builder picks a **new boundary**, altering raw bytes.
+- Part ordering shifts.
+- A part's `Content-Type`/encoding is not preserved.
+- Server fingerprints raw bytes while client re-serializes differently.
+- `POST /attachments` creates a new attachment every call.
 
-### Hai chính sách fingerprint khác nhau
+### Two Different Fingerprint Policies
 
-**Raw-byte fingerprint:** Server yêu cầu **exact body bytes**. Client phải giữ cả boundary và cách serialize ổn định hoặc snapshot toàn bộ multipart body.
+**Raw-byte fingerprint:** Server requires **exact body bytes**. Client must freeze the boundary and deterministic serialization or snapshot the entire multipart message body.
 
-**Semantic fingerprint:** Server so theo **tên field, giá trị và hash nội dung part** sau parse; hai multipart message khác boundary vẫn có thể tương đương theo hợp đồng.
+**Semantic fingerprint:** Server compares parsed **field names, values, and part content hashes**; two multipart messages with different boundaries can still be equivalent per contract.
 
-Không mặc định mọi API hỗ trợ semantic fingerprint; với `Idempotency-Key`, phải đọc đúng chính sách server.
+Never assume every API supports semantic fingerprints; with `Idempotency-Key`, check the server's exact policy.
 
-### Không chỉ lưu tên tệp
+### Do Not Store Only the Filename
 
-`filename="report.pdf"` không chứng minh nội dung part giống nhau. File có thể bị ghi đè bằng dữ liệu mới trong khi vẫn giữ tên. Dùng byte snapshot hoặc checksum nếu cần xác minh.
+`filename="report.pdf"` does not prove part contents are unchanged. The file may be overwritten with new content under the same name. Use byte snapshots or checksums to verify.
 
-## 17. Content coding, nén và checksum
+## 17. Content Coding, Compression, and Checksums
 
-Một request có thể mang:
+A request may carry:
 
 ```http
 PUT /documents/42 HTTP/1.1
@@ -703,37 +703,37 @@ Content-Encoding: gzip
 ...gzip-compressed JSON bytes...
 ```
 
-Phân biệt:
+Distinguish:
 
-- `Content-Type` mô tả media type của nội dung, ví dụ JSON.
-- `Content-Encoding` mô tả **content coding** đã áp dụng, ví dụ gzip.
-- `Accept` mô tả dạng response client chấp nhận, **không làm request body replayable**.
-- `Content-Length` (nếu có và hợp lệ với framing) mô tả độ dài byte content được gửi theo context.
-- Header checksum tự định nghĩa chỉ có ý nghĩa nếu **API công bố cách tính/kiểm**.
+- `Content-Type` describes the content's media type, e.g., JSON.
+- `Content-Encoding` describes the applied **content coding**, e.g., gzip.
+- `Accept` describes response formats the client accepts—**it does not make request bodies replayable**.
+- `Content-Length` (when present and valid per framing) states the transmitted content byte length in context.
+- Custom checksum headers are meaningful only when the **API publishes calculation/verification rules**.
 
-### Cùng JSON nhưng gzip bytes có thể khác
+### Same JSON Can Yield Different Gzip Bytes
 
-Hai lần nén cùng JSON có thể tạo byte khác nhau nếu compressor thêm metadata hoặc khác cách cấu hình nén. Nếu API fingerprint **raw encoded body bytes**, khác biệt đó có thể khiến cùng key bị từ chối.
+Compressing the same JSON twice can yield different bytes if the compressor embeds metadata or settings differ. If the API fingerprints **raw encoded body bytes**, that discrepancy can reject the same key.
 
-Lựa chọn:
+Options:
 
-1. **Snapshot byte đã nén** rồi gửi lại chính byte đó.
-2. Server fingerprint dữ liệu **sau giải mã** theo quy tắc đã công bố.
-3. Chuẩn hóa cách nén để tạo byte ổn định, nếu có yêu cầu cụ thể.
+1. **Snapshot compressed bytes** and resend those exact bytes.
+2. Server fingerprints **post-decoding** data per published rules.
+3. Normalize compression deterministically if specifically required.
 
-Không đoán server hash dữ liệu **trước hay sau** content decoding. Và không dùng checksum để thay thế việc xác thực/quyền truy cập.
+Never guess whether the server hashes **before or after** content decoding. And never substitute checksums for authentication/authorization.
 
-### Checksum không bảo đảm không tạo duplicate
+### Checksums Do Not Prevent Duplicate Operations
 
-Một checksum giúp kiểm tra dữ liệu giống nhau hoặc truyền đầy đủ, nhưng hai `POST` có cùng checksum vẫn có thể là **hai thao tác độc lập hợp lệ**. Cần **operation identity** để chống lặp tác dụng.
+Checksums verify data equality or intact delivery, yet two `POST`s with identical checksums can still be **two valid independent operations**. You need **operation identity** to prevent duplicate effects.
 
-## 18. Phân biệt replayability với redirect và authentication challenge
+## 18. Distinguishing Replayability from Redirects and Authentication Challenges
 
-Một request có thể phải **gửi body thêm lần nữa** ngay cả khi ứng dụng không chủ động viết vòng retry.
+A request may need to **resend its body** even when your application never explicitly wrote a retry loop.
 
-### `307` và `308` giữ method và body
+### `307` and `308` Preserve Method and Body
 
-Ví dụ:
+Example:
 
 ```http
 POST /old-upload HTTP/1.1
@@ -743,48 +743,48 @@ Content-Type: application/octet-stream
 ...stream data...
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 307 Temporary Redirect
 Location: /new-upload
 ```
 
-Theo ngữ nghĩa `307`, client khi tự động theo redirect **không được đổi method**; nó phải chuẩn bị gửi lại `POST` và body đến target mới. Với one-shot body, HTTP client có thể **không làm được**.
+Per `307` semantics, a client following the redirect automatically **must not change the method**; it must prepare to resend `POST` and the body to the new target. With a one-shot body, the HTTP client may **fail to do so**.
 
-`308 Permanent Redirect` cũng giữ method theo quy tắc tương ứng.
+`308 Permanent Redirect` likewise preserves method under its corresponding rules.
 
-**Không bật auto-follow redirect mà bỏ qua khả năng replay body và chính sách gửi credential đến target mới.**
+**Never enable auto-follow redirects while ignoring body replayability and credential-forwarding policies across targets.**
 
-### `301`, `302` và `303` khác
+### `301`, `302`, and `303` Differ
 
-- Với `301`/`302`, lịch sử triển khai có thể đổi `POST` thành `GET` trong một số trường hợp theo ngữ nghĩa được cho phép.
-- `303 See Other` thường hướng client truy cập tài nguyên khác bằng `GET` hoặc `HEAD`.
+- Historically, `301`/`302` implementations can rewrite `POST` to `GET` in permitted cases.
+- `303 See Other` typically directs clients to fetch another resource via `GET` or `HEAD`.
 
-Do đó không thể xử lý mọi redirect bằng cách “gửi lại y nguyên body”.
+Hence, not every redirect means "resend the exact same body."
 
-### `401`/`407` và yêu cầu xác thực lại
+### `401`/`407` and Re-Authentication
 
-Một HTTP client có thể cần gửi lại request sau challenge xác thực:
+An HTTP client may need to resend a request after an auth challenge:
 
-- `401 Unauthorized` từ server.
-- `407 Proxy Authentication Required` từ proxy.
+- `401 Unauthorized` from the server.
+- `407 Proxy Authentication Required` from a proxy.
 
-Ngay cả khi ứng dụng chỉ gọi `send()` một lần, việc auth negotiation có thể làm client phải replay body, tùy thư viện và cách kết nối. Nếu body là one-shot stream, lần phát tiếp có thể lỗi.
+Even if the app calls `send()` once, auth negotiation can force the client to replay the body depending on library and connection behavior. If the body is a one-shot stream, the follow-up send can fail.
 
-### Kiểm tra thiết kế trước khi gửi file lớn
+### Design Checklist Before Sending Large Files
 
-- Có thể gửi authorization từ đầu theo cơ chế an toàn được API cho phép không?
-- Endpoint có redirect không?
-- Redirect có chuyển sang host khác không? Credential có được chuyển tiếp đúng chính sách không?
-- Body publisher có thể cung cấp stream mới khi thư viện cần không?
-- Nếu không thể replay, có cho phép tắt redirect tự động và giải quyết thủ công không?
+- Can authorization be sent upfront via a safe API-supported mechanism?
+- Does the endpoint issue redirects?
+- Do redirects cross to a different host? Are credentials forwarded securely per policy?
+- Can the body publisher supply a fresh stream whenever the library needs one?
+- If unable to replay, is auto-redirect disabled so it can be handled explicitly?
 
-**Không vô hiệu hóa TLS hoặc gửi token sang host lạ chỉ để làm retry/redirect dễ hơn.**
+**Never disable TLS or leak tokens to foreign hosts just to make retries/redirects easier.**
 
-## 19. `Expect: 100-continue` giảm rủi ro gửi thừa, không tạo replayability
+## 19. `Expect: 100-continue` Reduces Wasted Sends, Not Replayability
 
-Với một số request lớn, client có thể dùng cơ chế `Expect: 100-continue` của HTTP/1.1 để **chờ tín hiệu tạm thời** trước khi gửi body.
+For large requests, clients can use HTTP/1.1's `Expect: 100-continue` to **wait for an interim signal** before sending the body.
 
 ```http
 POST /uploads HTTP/1.1
@@ -794,7 +794,7 @@ Content-Type: application/octet-stream
 Content-Length: 10485760
 ```
 
-Một luồng lý tưởng:
+An ideal flow:
 
 ```mermaid
 sequenceDiagram
@@ -803,36 +803,36 @@ sequenceDiagram
     C->>S: Headers, Expect: 100-continue
     S-->>C: 100 Continue
     C->>S: Body 10 MiB
-    S-->>C: 201 Created hoặc status cuối theo API
+    S-->>C: 201 Created or final status per API
 ```
 
-### Điều `100 Continue` thực sự nói
+### What `100 Continue` Actually Means
 
-Nó là **interim response**, không phải xác nhận nghiệp vụ đã hoàn tất. Nó **không**:
+It is an **interim response**, not business completion confirmation. It does **not**:
 
-- Bảo đảm body được gửi và lưu đủ.
-- Bảo đảm request không bị xử lý hai lần.
-- Thay thế response cuối `2xx`.
-- Làm một stream chỉ đọc một lần có thể mở lại.
-- Cho phép retry `POST` sau timeout mà không có idempotency.
+- Guarantee the full body was sent and saved.
+- Guarantee the request won't execute twice.
+- Replace a final `2xx` response.
+- Make a read-once stream re-openable.
+- Permit retrying `POST` after a timeout without idempotency.
 
-HTTP client/server còn có thể áp timeout và cách xử lý `100-continue` khác nhau. Không phụ thuộc vào cơ chế này để bảo vệ giao dịch tài chính.
+HTTP clients/servers also handle `100-continue` timeouts and edge cases differently. Never rely on this mechanism to safeguard financial transactions.
 
-## 20. Upload có thể tiếp tục: cần protocol ở tầng ứng dụng
+## 20. Resumable Uploads Require an Application-Layer Protocol
 
-Nếu upload lớn và kết nối không ổn định, giải pháp đôi khi tốt hơn “gửi lại toàn file” là **resumable upload**.
+For large uploads over unstable networks, a better solution than "resend the whole file" is often **resumable upload**.
 
-Một protocol ứng dụng minh họa:
+Illustrative application protocol:
 
-1. Client tạo upload session `U` và lưu ID.
-2. Server công bố tổng kích thước, offset đã nhận và cách kiểm tra checksum.
-3. Client gửi từng phần với **định danh part/offset**.
-4. Khi timeout, client **truy vấn trạng thái của U**.
-5. Client gửi lại đúng phần chưa được xác minh hoặc tiếp tục từ offset tin cậy.
-6. Server xác minh đủ byte/checksum trước khi công bố resource hoàn chỉnh.
-7. Client hoàn tất/commit bằng một operation có idempotency contract.
+1. Client creates upload session `U` and persists the ID.
+2. Server reports total size, committed offsets, and checksum verification rules.
+3. Client uploads parts with **part/offset identifiers**.
+4. On timeout, client **queries U's status**.
+5. Client resends only unverified parts or resumes from a confirmed offset.
+6. Server verifies full bytes/checksums before publishing the complete resource.
+7. Client finalizes/commits using an operation with an idempotency contract.
 
-### Ví dụ protocol tùy biến, không phải HTTP mặc định
+### Custom Protocol Example, Not Default HTTP
 
 ```http
 POST /upload-sessions HTTP/1.1
@@ -843,7 +843,7 @@ Idempotency-Key: upload-op-1001
 {"filename":"report.pdf","size":10485760}
 ```
 
-Server giả định trả:
+Hypothetical server returns:
 
 ```http
 HTTP/1.1 201 Created
@@ -853,7 +853,7 @@ Content-Type: application/json
 {"uploadId":"U1001","receivedBytes":0}
 ```
 
-Client gửi một part bằng URI ổn định:
+Client uploads a part via a stable URI:
 
 ```http
 PUT /upload-sessions/U1001/parts/0 HTTP/1.1
@@ -865,92 +865,92 @@ Content-Length: 1048576
 ...1 MiB bytes...
 ```
 
-`X-Part-SHA256` là **header tùy biến của API minh họa**, không phải một header bắt buộc được HTTP tự kiểm tra.
+`X-Part-SHA256` is a **custom header in this illustrative API**, not a standard header automatically enforced by HTTP.
 
-Server có thể:
+The server can:
 
-- Khóa part ID `0` với checksum và byte cố định.
-- Gửi lại part `0` với cùng nội dung: không nhân tác dụng.
-- Từ chối cùng part ID nhưng checksum khác.
-- Trả danh sách/offset các part đã commit.
-- Chỉ hoàn tất upload khi đủ part và checksum toàn file khớp.
+- Lock part ID `0` to its fixed checksum and bytes.
+- Resending part `0` with identical content: produces no duplicate effect.
+- Reject the same part ID with a mismatched checksum.
+- Return the list/offsets of committed parts.
+- Finalize the upload only when all parts arrive and the full-file checksum matches.
 
-### Tại sao cần tra cứu offset/part?
+### Why Query Offsets/Parts?
 
-Nếu response của `PUT /parts/0` bị mất, client không biết part đã commit chưa. Nó có thể:
+If the `PUT /parts/0` response is lost, the client doesn't know whether the part committed. It can:
 
-- Truy vấn `GET /upload-sessions/U1001` theo API.
-- Dùng `PUT` cùng URI part và nội dung nếu endpoint thực hiện idempotent.
-- Không tùy tiện dùng `POST /parts` tạo part mới cho cùng dữ liệu.
+- Query `GET /upload-sessions/U1001` per API.
+- Reuse `PUT` with the same part URI and payload if the endpoint is idempotent.
+- Never blindly call `POST /parts` creating a new part for the same bytes.
 
-**Các URI, header và body ở ví dụ này là hợp đồng tự thiết kế, không phải tính năng upload resume tự có của HTTP.**
+**These URIs, headers, and bodies form a custom contract, not built-in HTTP upload resumption.**
 
-## 21. Đừng lạm dụng `Content-Range` trên `PUT` như một chuẩn upload resume phổ quát
+## 21. Do Not Abuse `Content-Range` on `PUT` as a Universal Upload Resume Standard
 
-Có thể bạn thấy `Content-Range` trong response `206 Partial Content` khi tải **một phần** tài nguyên bằng HTTP range request. Điều đó **không có nghĩa** mọi server sẽ chấp nhận `PUT` với `Content-Range` để ghi nối các phần của file.
+You may see `Content-Range` in `206 Partial Content` responses when downloading **part** of a resource via HTTP range requests. That **does not mean** every server accepts `PUT` with `Content-Range` to append file chunks.
 
-HTTP chuẩn quy định server **không nên diễn giải `PUT` có `Content-Range` thành cập nhật từng phần một cách tùy tiện**; `PUT` có semantics thay thế trạng thái của target resource, còn partial update cần cơ chế chuyên biệt.
+Standard HTTP specifies that servers **must not arbitrarily treat `PUT` with `Content-Range` as partial updates**; `PUT` has full-target-state replacement semantics, while partial updates require dedicated mechanisms.
 
-Các lựa chọn thực tế:
+Practical alternatives:
 
-- API upload-session với part URI/ID cố định.
-- `PATCH` với media type và offset semantics **được endpoint công bố**.
-- Protocol resumable upload như **tus** nếu hệ thống chọn triển khai (đây là protocol riêng trên HTTP).
-- Giao thức upload nhiều phần của một object storage, với upload ID và part number.
+- Upload-session APIs with fixed part URIs/IDs.
+- `PATCH` with media types and offset semantics **explicitly published by the endpoint**.
+- Dedicated resumable protocols like **tus** if adopted by the system (a separate protocol layered on HTTP).
+- Object-storage multipart upload protocols with upload IDs and part numbers.
 
-### Phân biệt download range và upload resume
+### Distinguishing Range Downloads from Upload Resumption
 
-| Hoạt động | HTTP mechanism | Điều cần thêm |
+| Activity | HTTP mechanism | Additional requirements |
 | --- | --- | --- |
-| Tải một phần file | `Range`/`206 Partial Content` khi server hỗ trợ | Ghép byte và validator phù hợp |
-| Upload lại toàn file | `PUT` hoặc `POST` theo API | Body replayable và idempotency |
-| Upload tiếp từ offset | Protocol upload riêng | Upload ID, offset, checksum và đồng bộ trạng thái |
-| Gửi lại một part | URI/part ID cố định hoặc mechanism riêng | Dedup và checksum của part |
-| Hoàn tất upload | Operation commit | Tránh commit hai lần; tham chiếu bền vững |
+| Partial file download | `Range`/`206 Partial Content` when supported | Byte assembly and matching validators |
+| Full file re-upload | `PUT` or `POST` per API | Replayable body and idempotency |
+| Resume from offset | Dedicated upload protocol | Upload ID, offset, checksums, and state sync |
+| Re-send one part | Fixed part URI/ID or dedicated mechanism | Part dedup and checksum |
+| Finalize upload | Commit operation | Prevent double commit; durable references |
 
-**Không được tự chuyển một request upload thường thành request upload tiếp tục khi server không có hợp đồng hỗ trợ.**
+**Never convert a standard upload request into a resume request unless the server publishes support for it.**
 
-## 22. Server có thể xử lý streaming và gây tác dụng từng phần
+## 22. Servers Can Process Streams Incrementally and Cause Partial Effects
 
-Một server không nhất thiết phải đợi nhận **toàn bộ body** mới bắt đầu xử lý.
+A server does not necessarily wait for the **entire body** before starting work.
 
-Ví dụ handler stream:
+Streaming handler example:
 
 ```text
-Đọc part 1 -> ghi file tạm
-Đọc part 2 -> ghi file tạm
-Đọc part 3 -> ghi database metadata
-Client mất kết nối trước part cuối
+Read part 1 -> write temp file
+Read part 2 -> write temp file
+Read part 3 -> write metadata to DB
+Client loses connection before final part
 ```
 
-Khi đó server có thể để lại:
+The server might leave behind:
 
-- File tạm chưa hoàn chỉnh.
-- Record upload ở trạng thái `IN_PROGRESS`.
-- Một số part đã lưu.
-- Log/event đã phát.
-- Tài nguyên được commit sớm do lỗi thiết kế.
+- Incomplete temp files.
+- Upload records stuck in `IN_PROGRESS`.
+- Some persisted parts.
+- Emitted logs/events.
+- Prematurely committed resources due to design flaws.
 
-### Thiết kế server an toàn hơn
+### Safer Server Design
 
-1. Phân biệt **RECEIVING**, **VALIDATING**, **COMMITTING**, **COMPLETED**, **FAILED/EXPIRED**.
-2. Giới hạn kích thước body, thời gian đọc và số part.
-3. Kiểm tra checksum/số byte trước khi công bố tài nguyên hoàn chỉnh.
-4. Dùng file tạm và thao tác finalize có kiểm soát.
-5. Gắn upload với operation ID/tenant.
-6. Dọn bản ghi/file tạm theo retention có bảo mật.
-7. Chống đồng thời hai writer vào cùng upload session khi không cho phép.
-8. Lưu trạng thái để sau timeout client có thể query và tiếp tục an toàn.
+1. Separate **RECEIVING**, **VALIDATING**, **COMMITTING**, **COMPLETED**, and **FAILED/EXPIRED**.
+2. Bound body size, read duration, and part counts.
+3. Verify checksum/byte counts before publishing the complete resource.
+4. Use temp files and controlled finalization.
+5. Bind uploads to operation IDs/tenants.
+6. Purge temp records/files securely per retention policy.
+7. Prevent concurrent writers on the same upload session when forbidden.
+8. Persist state so clients can query and resume safely after timeouts.
 
-Không đánh đồng “đã nhận 70% byte” với “tài nguyên đã hoàn tất”. Trạng thái nghiệp vụ cuối cần rõ ràng.
+Never equate "70% of bytes received" with "resource completed." Final business states must remain unambiguous.
 
-### Vì sao server-side cleanup quan trọng?
+### Why Does Server-Side Cleanup Matter?
 
-Nếu một upload bị lỗi ở 90% và client không thể retry, file tạm có thể tồn tại lâu, chiếm đĩa hoặc lộ dữ liệu. Cần cleanup định kỳ, quota và bảo vệ truy cập; việc client đóng connection **không bảo đảm server tự dọn hoàn toàn**.
+If an upload fails at 90% and the client cannot retry, temp files can linger, consume disk, or leak data. Schedule periodic cleanup, enforce quotas, and lock down access; a client closing its connection **does not guarantee the server cleaned everything up**.
 
-## 23. `POST` có `Idempotency-Key` vẫn cần body phát lại được
+## 23. `POST` with `Idempotency-Key` Still Needs a Replayable Body
 
-Giả sử server hỗ trợ:
+Suppose the server supports:
 
 ```http
 POST /orders HTTP/1.1
@@ -961,81 +961,81 @@ Idempotency-Key: op-order-5001
 {"sku":"BOOK-42","quantity":1}
 ```
 
-Server có thể lưu:
+The server can store:
 
 ```text
 scope = tenant-A + POST /orders
 key = op-order-5001
-fingerprint = hash(request payload theo contract)
+fingerprint = hash(request payload per contract)
 state = COMPLETED
 resource = /orders/101
 ```
 
-Nếu response mất, client chỉ có thể gửi retry đúng nghĩa khi:
+If the response is lost, the client can perform a genuine retry only when:
 
-- Giữ cùng key.
-- Giữ payload/fingerprint **tương đương**.
-- Giữ scope/account đúng.
-- Không vượt TTL và chính sách retry.
-- Có nguồn body gửi lại được.
-- Server thật sự dedup và trả kết quả đã lưu hoặc reference.
+- Keeping the same key.
+- Keeping an **equivalent** payload/fingerprint.
+- Keeping the same scope/account.
+- Staying within TTL and retry policies.
+- Having a re-readable body source.
+- Server actually deduplicating and returning stored results or references.
 
-### Khi stream đầu đã mất, key không tái tạo byte
+### When the First Stream Is Gone, a Key Cannot Recreate Lost Bytes
 
-Giả sử `POST` gửi dữ liệu từ camera stream trực tiếp rồi bị timeout. Dù có key, client có thể **không tạo lại cùng video segment**. Server thấy cùng key nhưng body khác sẽ cần từ chối mismatch, không tự coi đó là retry hợp lệ.
+Suppose a `POST` streams live camera footage and times out. Even with a key, the client may **be unable to reproduce the same video segment**. Seeing the same key with a different body, the server must reject the mismatch rather than treating it as a valid retry.
 
-**Idempotency key giúp server nhận diện operation, không tạo ra bản sao dữ liệu đã mất.**
+**An idempotency key lets the server recognize the operation; it does not recreate lost data.**
 
-### Ngược lại: body replayable nhưng key thay đổi
+### Conversely: Replayable Body with Changing Keys
 
-Nếu client có byte snapshot hoàn chỉnh nhưng sinh key mới mỗi retry, server có thể tạo nhiều order. Hai điều kiện bảo vệ phải đi cùng nhau.
+If the client holds a complete byte snapshot yet generates a new key per retry, the server may create multiple orders. Both safeguards must work together.
 
-## 24. Tệp thay đổi giữa hai attempt: lỗi khó phát hiện
+## 24. File Mutated Between Attempts: A Hard-to-Catch Bug
 
-Một API upload hồ sơ:
+Profile upload example:
 
 ```text
-t=0s: người dùng chọn report.pdf, 1 MiB
-t=1s: attempt đầu bắt đầu gửi report.pdf
-t=2s: ứng dụng khác ghi đè report.pdf với nội dung mới
-t=3s: attempt đầu timeout
-t=4s: retry mở lại cùng path report.pdf
+t=0s: user selects report.pdf, 1 MiB
+t=1s: attempt 1 begins sending report.pdf
+t=2s: another app overwrites report.pdf with new content
+t=3s: attempt 1 times out
+t=4s: retry reopens the same path report.pdf
 ```
 
-Mặc dù path giống nhau, **byte khác**.
+Though the path matches, **the bytes differ**.
 
-### Những cách bảo vệ
+### Protections
 
-- Tạo snapshot bất biến trước attempt đầu.
-- Khóa quyền ghi/sở hữu tệp trong lúc upload nếu môi trường cho phép.
-- Tính hash trước và sau gửi; nếu hash khác thì **không coi là retry cùng payload**.
-- Sử dụng content-addressed temporary storage nếu kiến trúc cho phép.
-- Gắn version/ETag của nguồn khi dữ liệu đến từ object storage.
-- Với file có thể thay đổi trong lúc đọc, dùng snapshot/copy-on-write hoặc phương án đủ mạnh để tránh TOCTOU.
+- Take an immutable snapshot before attempt 1.
+- Lock write access/file ownership during upload if the environment allows.
+- Compute hashes before and after sending; if hashes differ, **do not treat it as a same-payload retry**.
+- Use content-addressed temp storage if architecture permits.
+- Pin source version/ETag when sourcing from object storage.
+- For files mutable during reads, use snapshots/copy-on-write or strong TOCTOU mitigations.
 
-### Hash trước và sau chưa chắc đã giải quyết TOCTOU hoàn toàn
+### Pre- and Post-Send Hashing Does Not Completely Solve TOCTOU
 
-Một file có thể thay đổi **trong khi** đang được đọc, rồi trở lại trạng thái cũ trước lúc kiểm tra. Với giao dịch quan trọng cần một nguồn dữ liệu thật sự bất biến hoặc cơ chế snapshot hệ thống file/object storage, không chỉ dựa vào hai lần kiểm tra kích thước/mtime.
+A file can mutate **while** being read and revert before the second check. Critical transactions need truly immutable sources or filesystem/object-store snapshots, not merely size/mtime checks.
 
-## 25. Request đã nén, ký số hoặc gắn timestamp
+## 25. Compressed, Signed, or Timestamped Requests
 
-Một request có thể phụ thuộc vào:
+A request can depend on:
 
-- Chữ ký HMAC của **byte body**.
-- Timestamp/nonce trong header.
+- An HMAC signature over **body bytes**.
+- Timestamps/nonces in headers.
 - `Content-Encoding: gzip`.
-- Checksum riêng của API.
-- Một token hết hạn giữa retry.
-- Multipart boundary được tạo ngẫu nhiên.
+- Custom API checksums.
+- Tokens expiring mid-retry.
+- Randomly generated multipart boundaries.
 
-Khi retry, có hai lớp cần giữ đúng:
+On retry, two layers must remain right:
 
-1. **Ý định nghiệp vụ và payload** có cùng nghĩa theo hợp đồng.
-2. **Thông điệp truyền đi** được ký/mã hóa hợp lệ tại thời điểm gửi.
+1. **Business intent and payload** keep identical meaning per contract.
+2. **Transmitted message** is validly signed/encoded at send time.
 
-### Re-sign có thể được phép, đổi ý định thì không
+### Re-Signing May Be Allowed; Changing Intent Is Not
 
-Một API có thể cho client tạo lại chữ ký/timestamp cho retry, trong khi vẫn giữ:
+An API may permit clients to recompute signatures/timestamps on retry while keeping:
 
 ```text
 operationId = K
@@ -1043,73 +1043,73 @@ business payload = P
 fingerprint(P) = F
 ```
 
-Nhưng nếu server fingerprint toàn bộ raw request gồm cả timestamp, retry sẽ bị mismatch trừ khi contract có cách loại metadata không liên quan.
+Yet if the server fingerprints the entire raw request including timestamps, retries will mismatch unless the contract excludes irrelevant metadata.
 
-Phải phân biệt **header kỹ thuật thay đổi có chủ đích** (chữ ký, trace ID) với **dữ liệu nghiệp vụ cần giữ nguyên** (số tiền, recipient, order quantity).
+Separate **deliberately changing technical headers** (signatures, trace IDs) from **immutable business data** (amounts, recipients, order quantities).
 
-### Không dùng lại chữ ký đã hết hạn
+### Never Reuse Expired Signatures
 
-Nếu chữ ký gắn thời điểm hết hạn, giữ lại raw bytes cùng chữ ký cũ có thể khiến attempt thứ hai bị `401`/`403`. Cần cơ chế ký lại **đúng hợp đồng**, không bỏ xác thực hoặc tự đổi payload.
+If a signature binds to an expiration time, resending raw bytes with the stale signature can trigger `401`/`403` on attempt 2. Re-sign **per contract** without stripping authentication or mutating payloads.
 
-## 26. Điều kiện retry sau status HTTP và lỗi kết nối
+## 26. Retry Conditions After HTTP Statuses and Connection Errors
 
-| Status/sự kiện | Có thể thử lại? | Điều kiện liên quan đến body |
+| Status/event | Retryable? | Body-related condition |
 | --- | --- | --- |
-| `200`/`201`/`204` thành công | Thường dừng | Không gửi thêm |
-| `202 Accepted` | Không gửi lại thao tác submit chỉ vì job chưa xong | Poll trạng thái theo contract |
-| `400`/`415`/`422` | Thường dừng | Sửa cú pháp/media type/schema |
-| `401`/`407` | Tùy auth contract | Body có thể cần phát lại sau challenge |
-| `409` | Không retry mù | Có thể là operation đang chạy/ xung đột |
-| `412` | Không retry y nguyên | Precondition cũ; cần đối soát |
-| `408 Request Timeout` | Có điều kiện | Cần hiểu request đã gửi tới đâu |
-| `413 Content Too Large` | Thường dừng | Cần giảm/chia body theo API |
-| `429 Too Many Requests` | Có điều kiện | Tôn trọng `Retry-After` và rate-limit scope |
-| `500 Internal Server Error` | Chỉ khi có cơ sở | Có thể xảy ra sau commit |
-| `502 Bad Gateway` | Có điều kiện | Không suy upstream chưa xử lý |
-| `503 Service Unavailable` | Có điều kiện | Backoff, `Retry-After` nếu có |
-| `504 Gateway Timeout` | Có điều kiện | Outcome có thể chưa xác định |
-| Connect timeout | Có thể | Xét previous attempts/retry ngầm |
-| Write timeout giữa body | **Không mặc định** | Server có thể nhận một phần/đủ |
-| Read timeout sau body | **Không mặc định** | Server có thể đã commit |
-| `307`/`308` redirect | Không phải retry lỗi | Giữ method/body; cần replayable publisher |
+| `200`/`201`/`204` success | Usually stop | Send no more |
+| `202 Accepted` | Do not resend submit just because job isn't done | Poll status per contract |
+| `400`/`415`/`422` | Usually stop | Fix syntax/media type/schema |
+| `401`/`407` | Per auth contract | Body may need replaying after challenge |
+| `409` | Do not retry blindly | May be in-progress operation or conflict |
+| `412` | Do not retry verbatim | Stale precondition; reconcile |
+| `408 Request Timeout` | Conditional | Understand how much request was transmitted |
+| `413 Content Too Large` | Usually stop | Shrink/chunk body per API |
+| `429 Too Many Requests` | Conditional | Respect `Retry-After` and rate-limit scope |
+| `500 Internal Server Error` | Only with justification | May occur after commit |
+| `502 Bad Gateway` | Conditional | Never assume upstream did not process |
+| `503 Service Unavailable` | Conditional | Backoff, `Retry-After` if present |
+| `504 Gateway Timeout` | Conditional | Outcome may be uncertain |
+| Connect timeout | Possibly | Check prior attempts/silent retries |
+| Write timeout mid-body | **Not by default** | Server/gateway may have received part or all |
+| Read timeout post-body | **Not by default** | Server may have committed |
+| `307`/`308` redirect | Not an error retry | Preserves method/body; requires replayable publisher |
 
-**Lỗi transient chỉ là một điều kiện cần.** Với `POST` có side effect, luôn kiểm tra idempotency và business result trước khi tự gửi lại.
+**Transient errors are only a necessary condition.** For side-effecting `POST`s, always check idempotency and business outcomes before auto-resending.
 
-## 27. Deadline, `Retry-After` và giới hạn số lần thử
+## 27. Deadlines, `Retry-After`, and Attempt Limits
 
-Giả sử:
+Suppose:
 
 ```text
 maxAttempts = 3
-overallDeadline = 8 giây
-perAttemptTimeout = 2 giây
+overallDeadline = 8 seconds
+perAttemptTimeout = 2 seconds
 baseBackoff = 200 ms
-maxBackoff = 2 giây
+maxBackoff = 2 seconds
 ```
 
-Một retry hợp lệ cần:
+A valid retry requires:
 
 ```text
-1. Đã gặp lỗi có thể hồi phục.
-2. Cùng operation và an toàn khi lặp.
-3. Body phát lại được, không thiếu dữ liệu.
-4. Còn attempts.
-5. Còn overall deadline.
-6. Chưa bị caller hủy.
-7. Retry budget/circuit breaker cho phép.
-8. Chờ đủ theo backoff + jitter + Retry-After.
+1. Encountered a recoverable error.
+2. Same operation and safe to repeat.
+3. Replayable body with no missing bytes.
+4. Attempts remaining.
+5. Overall deadline remaining.
+6. Not cancelled by caller.
+7. Permitted by retry budget/circuit breaker.
+8. Waited per backoff + jitter + Retry-After.
 ```
 
-### `Retry-After` không bảo đảm body có thể phát lại
+### `Retry-After` Does Not Guarantee Body Replayability
 
 ```http
 HTTP/1.1 503 Service Unavailable
 Retry-After: 5
 ```
 
-Chờ 5 giây chỉ giải quyết **thời điểm**. Nếu stream đã mất hoặc thao tác không lũy đẳng, client vẫn **không được retry**.
+Waiting 5 seconds addresses **timing only**. If the stream was lost or the operation is non-idempotent, the client still **must not retry**.
 
-### Cách tính chờ
+### Computing Wait Time
 
 ```text
 localDelay = cappedExponentialBackoffWithJitter(retryNumber)
@@ -1126,33 +1126,33 @@ else:
     retry()
 ```
 
-Nếu `Retry-After` dài hơn deadline, không cắt nó xuống để thử lại sớm. Dừng hoặc bàn giao cho workflow nền có thiết kế riêng.
+If `Retry-After` exceeds the deadline, never trim it down to retry early. Stop or hand off to a purpose-built background workflow.
 
-## 28. Khi không replay được body, còn những lựa chọn nào?
+## 28. When a Body Cannot Be Replayed, What Options Remain?
 
-| Tình huống | Phương án khả thi | Điều kiện |
+| Scenario | Viable option | Condition |
 | --- | --- | --- |
-| JSON nhỏ đã được tạo từ state | Lưu byte snapshot trước attempt đầu | Bộ nhớ đủ, bảo vệ dữ liệu |
-| File lớn ổn định | Mở file mới cho mỗi attempt | File không đổi, kiểm tra toàn vẹn |
-| Stream chỉ đọc một lần | Spool ra đĩa trước khi gửi | Quota, encryption, cleanup |
-| Dữ liệu sự kiện live | Chia thành segment có ID/checksum | Protocol hỗ trợ segment |
-| Upload lớn qua mạng không ổn định | Resumable/multipart upload có session ID | Server hỗ trợ offset/part state |
-| POST thanh toán với outcome unknown | Tra cứu transaction reference | Nguồn trạng thái đáng tin |
-| Không biết server đã tạo tài nguyên chưa | GET/query theo business reference | Endpoint có bảo đảm phù hợp |
-| File đã thay đổi | Tạo operation mới sau khi xác nhận trạng thái cũ | Không tráo payload dưới key cũ |
-| Không thể tái tạo dữ liệu ban đầu | Dừng và báo trạng thái rõ | Không giả lập request bằng body khác |
+| Small JSON built from state | Snapshot bytes before attempt 1 | Sufficient memory, data protection |
+| Large stable file | Open fresh stream per attempt | File immutable, integrity checked |
+| Read-once stream | Spool to disk before sending | Quotas, encryption, cleanup |
+| Live event data | Split into identified/checksummed segments | Protocol supports segments |
+| Large upload over flaky network | Resumable/multipart upload with session ID | Server tracks offsets/part states |
+| Payment POST with unknown outcome | Query transaction reference | Reliable state source |
+| Uncertain if server created resource | GET/query by business reference | Endpoint provides sufficient guarantees |
+| File mutated | Start new operation after verifying old state | Never swap payloads under old key |
+| Cannot reconstruct initial data | Stop and report clear status | Never fake request with different body |
 
-### Chọn đúng thông điệp cho người dùng
+### Choosing the Right User Message
 
-Nếu upload thất bại và **không có bản sao body**, client nên nói **“không thể tiếp tục truyền dữ liệu từ nguồn cũ; hãy chọn lại tệp”** theo UX thích hợp, thay vì âm thầm gửi body rỗng.
+If an upload fails and **no body copy exists**, inform the user appropriately—e.g. **"unable to resume from the previous source; please reselect the file"**—instead of silently sending an empty body.
 
-Nếu giao dịch thanh toán timeout nhưng **kết quả chưa biết**, cần thể hiện **“đang kiểm tra trạng thái giao dịch”** hoặc tình trạng tương đương, không vội báo thất bại chắc chắn hay yêu cầu người dùng thanh toán lại.
+If a payment times out with an **unknown outcome**, show **"checking transaction status"** or equivalent rather than immediately claiming definitive failure or prompting a duplicate payment.
 
-## 29. Thực hành với `curl`: file và dữ liệu phát lại
+## 29. Practicing with `curl`: Files and Replayable Data
 
-Các lệnh giả định bạn có **API thử nghiệm** tại `http://127.0.0.1:8080`. Chúng không khẳng định server đang tồn tại hoặc hỗ trợ dedup/resume.
+Commands assume a **test API** at `http://127.0.0.1:8080`. They do not assert a live server exists or supports dedup/resume.
 
-### 29.1. `PUT` toàn file từ nguồn trên đĩa
+### 29.1. `PUT` Full File from Disk
 
 ```bash
 curl -i \
@@ -1162,11 +1162,11 @@ curl -i \
   http://127.0.0.1:8080/documents/doc-1001
 ```
 
-`--data-binary @file` gửi dữ liệu đọc từ file; khác với các dạng `--data` có thể biến đổi line ending/định dạng khi đọc file. Với HTTP, cần kiểm tra phiên bản và cách curl dựng request.
+`--data-binary @file` transmits exact file bytes, unlike `--data` variants that can strip/alter line endings. Check your curl version and request construction.
 
-**Điều kiện retry:** file còn, byte không đổi; server tuân ngữ nghĩa PUT; lỗi tạm thời và còn ngân sách.
+**Retry conditions:** file exists, bytes unchanged; server honors PUT semantics; error transient; budget remaining.
 
-### 29.2. `--upload-file` thường dùng PUT
+### 29.2. `--upload-file` Typically Uses PUT
 
 ```bash
 curl -i \
@@ -1174,9 +1174,9 @@ curl -i \
   http://127.0.0.1:8080/documents/doc-1001
 ```
 
-Lệnh này cũng dựa vào tệp có thể đọc lại. Nếu dùng nguồn từ stdin hoặc pipe chỉ đọc một lần, khả năng phát lại **khác** và phải kiểm tra.
+This also relies on a re-readable file. Using stdin or a read-once pipe changes replayability and must be verified.
 
-### 29.3. Dùng `POST` với idempotency key nếu API thật sự hỗ trợ
+### 29.3. `POST` with Idempotency Key When Supported by API
 
 ```bash
 curl -i \
@@ -1186,14 +1186,14 @@ curl -i \
   http://127.0.0.1:8080/orders
 ```
 
-Nếu API cam kết dedup:
+If the API commits to deduplication:
 
-- Lưu key `order-op-5001` cho **một thao tác logic**.
-- Retry phải giữ cùng key và payload.
-- Server phải kiểm tra fingerprint/scope/TTL.
-- Không mặc định mọi HTTP server hiểu `Idempotency-Key`.
+- Keep key `order-op-5001` for **one logical operation**.
+- Retries must keep the same key and payload.
+- Server must verify fingerprint/scope/TTL.
+- Never assume every HTTP server understands `Idempotency-Key`.
 
-### 29.4. Tránh retry rộng cho upload POST không có chống trùng
+### 29.4. Avoid Broad Retries on Undeduplicated Upload POSTs
 
 ```bash
 curl -i \
@@ -1201,11 +1201,11 @@ curl -i \
   http://127.0.0.1:8080/attachments
 ```
 
-`curl` có các cờ retry như `--retry`, `--retry-all-errors` và giới hạn thời gian, nhưng **không bật retry quá rộng** cho một `POST` có side effect nếu server không chống trùng.
+`curl` provides retry flags like `--retry` and `--retry-all-errors`, yet **never enable overly broad retries** on side-effecting `POST`s lacking deduplication.
 
-Với multipart form, mỗi lần tạo form có thể dùng **boundary khác**; nếu API yêu cầu fingerprint raw bytes, cần xem hợp đồng hoặc snapshot chính message body.
+With multipart forms, each invocation can pick a **different boundary**; if the API requires raw-byte fingerprints, check the contract or snapshot the raw message body.
 
-### 29.5. stdin/pipe là nguồn cần cân nhắc đặc biệt
+### 29.5. `stdin`/Pipes Require Special Caution
 
 ```bash
 cat document-snapshot.bin | curl -i \
@@ -1213,60 +1213,60 @@ cat document-snapshot.bin | curl -i \
   http://127.0.0.1:8080/attachments
 ```
 
-Dữ liệu từ `stdin` được cung cấp thông qua pipe; không mặc định nó còn nguyên để đọc lại sau khi một attempt đã tiêu thụ. Một số tool có thể buffer một phần/toàn bộ input trước khi gửi, nhưng **không được suy một cơ chế retry an toàn chung chỉ từ cách dùng stdin**.
+Data from `stdin` arrives via a pipe; never assume it stays available to re-read after one attempt consumes it. Some tools may buffer part or all input before sending, yet **never infer a general safe retry guarantee from stdin usage**.
 
-Hãy tự tạo file snapshot nếu cần bảo đảm phát lại và kiểm soát kích thước.
+Create an explicit snapshot file if guaranteed replay and size control are required.
 
-### 29.6. Kiểm tra checksum giữa các attempt
+### 29.6. Checking Checksums Across Attempts
 
 ```bash
 sha256sum document-snapshot.bin
 ```
 
-Lệnh trên là ví dụ trong môi trường có `sha256sum`. Trên hệ điều hành khác, dùng công cụ hash tương ứng. Nếu checksum đổi giữa attempts, **không coi đó là retry cùng payload**.
+This command applies where `sha256sum` is installed; use your OS's equivalent hash tool otherwise. If the checksum changes across attempts, **do not treat it as a same-payload retry**.
 
-Check hash trước/sau chỉ hữu ích ở mức chẩn đoán; cần nguồn immutable để tránh file thay đổi ngay trong lúc đọc.
+Pre/post hashing is only diagnostic; truly immutable sources are required to prevent mid-read mutations.
 
-## 30. Ma trận 32 tình huống kiểm thử
+## 30. 32-Scenario Test Matrix
 
-| Ca | Tình huống | Điều cần xác minh |
+| Case | Scenario | What to verify |
 | --- | --- | --- |
-| T1 | `BodyPublishers.ofString`, chuỗi cố định | Nội dung byte cùng charset giữa attempts |
-| T2 | `ofByteArray`, mảng không thay đổi | Body hai attempt giống byte |
-| T3 | `ofByteArray`, mảng bị sửa | Test phát hiện thay đổi hoặc ngăn retry |
-| T4 | `ofFile`, file bất biến | Mở lại được, checksum đúng |
-| T5 | `ofFile`, file bị xóa | Dừng với lỗi nguồn, không gửi body rỗng |
-| T6 | `ofFile`, file bị thay đổi | Không coi là retry cùng payload |
-| T7 | `ofInputStream` trả cùng object | Attempt sau fail/EOF, không nhận diện là replay hợp lệ |
-| T8 | `ofInputStream` mở stream mới | Đọc lại đủ byte từ đầu |
-| T9 | Stream mạng chỉ đọc một lần | Không tự retry nếu không có snapshot |
-| T10 | Reactive hot publisher | Không giả định subscriber sau nhận lịch sử |
-| T11 | Reactive cold publisher đọc data live | Kiểm tra dữ liệu có thực sự bất biến |
-| T12 | Multipart có file part thay đổi | Phát hiện mismatch theo fingerprint |
-| T13 | Multipart tạo boundary mới | Tuân raw-byte hoặc semantic fingerprint contract |
-| T14 | Body gzip khác bytes nhưng cùng JSON | Kiểm tra chính sách canonicalization |
-| T15 | Upload bị ngắt sau 70% | Không tự gửi tiếp 30% nếu API không hỗ trợ |
-| T16 | HTTP/1.1 chunked transfer bị ngắt | Không nhầm với resumable upload |
-| T17 | `100 Continue` rồi timeout | Không suy đã commit hoặc đã có replay |
-| T18 | `307` redirect với one-shot body | Không tự follow khi không thể gửi lại body |
-| T19 | `401` challenge và body stream | Không replay nguồn đã tiêu thụ |
-| T20 | `PUT` thành công response mất | Nếu body replayable, retry vẫn giữ cùng trạng thái đích |
-| T21 | `PUT` với `If-Match` retry nhận `412` | Đối soát; không lặp vô hạn |
-| T22 | `POST` cùng body, không key | Không tự cho phép retry sau read timeout |
-| T23 | `POST` có key nhưng body thay đổi | Server từ chối fingerprint mismatch |
-| T24 | `POST` có key, body và scope ổn định | Không tạo tác dụng nghiệp vụ thứ hai |
-| T25 | `POST` có key hết TTL | Cần tra cứu/đối soát trước retry muộn |
-| T26 | `503 Retry-After: 10`, body non-replayable | Không retry dù đã chờ 10 giây |
-| T27 | `429` có retry delay dài hơn deadline | Dừng attempt mới |
-| T28 | Caller hủy trong khi đang backoff | Không mở stream hay gửi attempt tiếp |
-| T29 | Gateway buffer đủ body trước timeout | Không suy server chưa xử lý |
-| T30 | Upload part ID trùng, checksum khớp | Không ghi part hai lần nếu contract idempotent |
-| T31 | Upload part ID trùng, checksum khác | Từ chối mismatch, không ghi đè âm thầm |
-| T32 | Concurrent retry trên hai instance | Single owner/transaction, không nhân side effects |
+| T1 | `BodyPublishers.ofString`, fixed string | Identical bytes and charset across attempts |
+| T2 | `ofByteArray`, unmutated array | Identical body bytes across attempts |
+| T3 | `ofByteArray`, mutated array | Test detects change or blocks retry |
+| T4 | `ofFile`, immutable file | Re-openable, checksum matches |
+| T5 | `ofFile`, deleted file | Fails with source error; never sends empty body |
+| T6 | `ofFile`, modified file | Never treated as same-payload retry |
+| T7 | `ofInputStream` returning same object | Subsequent attempt fails/EOF; not treated as valid replay |
+| T8 | `ofInputStream` opening fresh stream | Reads full bytes from start |
+| T9 | Read-once network stream | Does not auto-retry without snapshot |
+| T10 | Reactive hot publisher | Never assumes late subscribers receive history |
+| T11 | Reactive cold publisher querying live data | Verifies whether data is actually immutable |
+| T12 | Multipart with mutated file part | Detects mismatch via fingerprint |
+| T13 | Multipart generating new boundary | Complies with raw-byte or semantic fingerprint contract |
+| T14 | Gzip body with different bytes, same JSON | Matches published canonicalization policy |
+| T15 | Upload cut off at 70% | Does not blindly send remaining 30% without API support |
+| T16 | HTTP/1.1 chunked transfer interrupted | Not mistaken for resumable upload |
+| T17 | `100 Continue` followed by timeout | Does not assume commit or replayability |
+| T18 | `307` redirect with one-shot body | Does not auto-follow when body cannot be replayed |
+| T19 | `401` challenge with body stream | Does not replay an already-consumed source |
+| T20 | `PUT` succeeds, response lost | With replayable body, retry keeps same target state |
+| T21 | `PUT` with `If-Match`, retry gets `412` | Reconciles; never loops endlessly |
+| T22 | `POST` same body, no key | Does not auto-permit retry after read timeout |
+| T23 | `POST` with key, mutated body | Server rejects fingerprint mismatch |
+| T24 | `POST` with key, stable body and scope | Does not create second business effect |
+| T25 | `POST` with expired-TTL key | Queries/reconciles before late retry |
+| T26 | `503 Retry-After: 10`, non-replayable body | Does not retry even after waiting 10 seconds |
+| T27 | `429` with retry delay exceeding deadline | Stops new attempts |
+| T28 | Caller cancels during backoff | Does not open stream or send next attempt |
+| T29 | Gateway buffers full body before timeout | Does not assume server didn't process |
+| T30 | Duplicate upload part ID, matching checksum | Does not write part twice if contract is idempotent |
+| T31 | Duplicate upload part ID, mismatched checksum | Rejects mismatch; never overwrites silently |
+| T32 | Concurrent retries across two instances | Single owner/transaction; zero duplicate side effects |
 
-### Kiểm tra nhiều lớp, không chỉ status code
+### Multi-Layer Verification, Not Just Status Codes
 
-Một test đáng tin cần assert:
+A reliable test asserts:
 
 ```text
 sameLogicalOperationAcrossAttempts()
@@ -1279,130 +1279,130 @@ unknownOutcomeIsNotReportedAsCertainFailure()
 noRetryWhenBodyCannotBeRecreated()
 ```
 
-Đây là **giả mã mô tả hành vi**, không phải test framework có sẵn.
+This is **behavioral pseudocode**, not a prebuilt test framework API.
 
-### Fault injection nên dùng
+### Fault Injections to Run
 
-- Cắt kết nối sau khi client gửi một phần body.
-- Cắt response sau khi server đã commit.
-- Kill worker sau khi lưu file tạm nhưng trước finalize.
-- Gửi hai retries đồng thời cùng operation key.
-- Xóa/thay đổi file nguồn giữa hai attempts trong môi trường test.
-- Đổi multipart boundary giữa attempts.
-- Cho proxy trả `307` khi body là one-shot stream.
-- Giả lập `401` challenge làm client cần phát lại body.
-- Giả lập hết deadline hoặc cancel khi body đang truyền.
-- Giả lập `429`/`503` cùng `Retry-After` vượt thời gian còn lại.
+- Sever connection mid-body transmission.
+- Drop response after server commit.
+- Kill worker after saving temp file before finalization.
+- Send two concurrent retries with the same operation key.
+- Delete/modify the source file between attempts in test environments.
+- Rotate multipart boundaries between attempts.
+- Have proxy return `307` on a one-shot stream body.
+- Simulate `401` challenges forcing body replay.
+- Trigger deadline expiry or cancellation mid-body transmission.
+- Simulate `429`/`503` with `Retry-After` exceeding remaining time.
 
-**Không tạo duplicate payment/order hoặc cắt response trên production thật.**
+**Never inject duplicate payments/orders or drop responses on real production.**
 
-## 31. Các lỗi thiết kế phổ biến
+## 31. Common Design Mistakes
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “`PUT` idempotent nên retry được dù stream đã hết.” | Phải gửi lại cùng trạng thái và body đầy đủ |
-| “Chỉ cần giữ `HttpRequest` là giữ được mọi body.” | Publisher/source bên dưới có thể one-shot |
-| “`InputStream` có `reset()` nên luôn retry được.” | Không phải stream nào cũng hỗ trợ và không phải luôn hợp lệ |
-| “Supplier trả cùng stream là mở lại dữ liệu.” | Supplier phải tạo stream mới đọc từ đầu |
-| “Mở cùng file path sẽ luôn có cùng byte.” | File có thể thay đổi hoặc bị xóa |
-| “Đọc hết stream để log rồi gửi vẫn ổn.” | Stream đã bị tiêu thụ trước khi gửi |
-| “Body có checksum nên `POST` tự chống lặp.” | Checksum chỉ kiểm tra dữ liệu, không nhận diện ý định |
-| “Hai POST cùng JSON là cùng một giao dịch.” | Có thể là hai ý định độc lập |
-| “Có `Idempotency-Key` thì server tự nhớ body.” | Server phải triển khai dedup/fingerprint; client vẫn cần replayable body |
-| “Chunked transfer nghĩa có thể nối upload.” | Chunking chỉ là framing, không phải resume protocol |
-| “Đã gửi 7 MiB thì server chắc chắn lưu đúng 7 MiB.” | Gateway, buffering và server commit có thể khác |
-| “Gửi 3 MiB còn lại là retry hợp lệ.” | Cần upload session/offset protocol |
-| “`100 Continue` xác nhận tài nguyên đã được tạo.” | Chỉ là interim response |
-| “`307` redirect có thể theo với mọi one-shot stream.” | Redirect giữ method/body nên cần khả năng phát lại |
-| “`401` rồi refresh token không cần gửi lại body.” | Nhiều flow auth cần truyền lại request |
-| “Multipart boundary có thể đổi mà raw fingerprint vẫn khớp.” | Raw bytes có thể khác |
-| “`Content-Encoding: gzip` luôn tạo cùng byte.” | Tùy compressor/metadata; phải xác minh |
-| “`Content-Range` trên PUT là chuẩn upload resume chung.” | Cần protocol partial-upload được server hỗ trợ |
-| “`503` chắc server chưa xử lý gì.” | Có thể đã commit, response bị mất |
-| “Backoff/jitter sửa được body không replayable.” | Chúng chỉ quyết định thời điểm retry |
-| “Hết deadline nghĩa server đã rollback.” | Deadline client không tự hủy side effects |
-| “Buffer mọi upload vào RAM là cách tốt nhất.” | Có rủi ro OOM và bảo mật; cần quota/snapshot |
-| “Response giống nhau chứng minh chỉ có một side effect.” | Cần kiểm tra business reference và downstream |
-| “File path là định danh bất biến của nội dung.” | Muốn bất biến cần snapshot/version/hash contract |
-| “Một file upload thành công nghĩa email/webhook chỉ gửi một lần.” | Downstream event cũng cần chống lặp |
-| “Retry luôn xảy ra do code vòng lặp của mình.” | Client có thể replay vì auth/redirect hoặc gateway retry ngầm |
+| "`PUT` is idempotent so retry even when the stream is exhausted." | Must resend identical state and complete body |
+| "Holding `HttpRequest` keeps every body replayable." | Underlying publishers/sources may be one-shot |
+| "`InputStream` has `reset()` so it is always retryable." | Not every stream supports it and it isn't always valid |
+| "Returning the same stream from a supplier reopens data." | Supplier must open a fresh stream from byte zero |
+| "Opening the same file path always gives identical bytes." | File may have changed or been deleted |
+| "Reading the whole stream to log then sending is fine." | Stream was consumed before sending |
+| "Body has a checksum so `POST` auto-deduplicates." | Checksums verify integrity, not intent identity |
+| "Two POSTs with identical JSON are the same transaction." | Can be two independent intents |
+| "With `Idempotency-Key`, the server remembers the body for retries." | Server enforces dedup/fingerprint; client still needs replayable body |
+| "Chunked transfer means uploads can resume." | Chunking is framing, not a resume protocol |
+| "Having sent 7 MiB means the server definitely saved 7 MiB." | Gateway buffering and server commits differ |
+| "Sending the remaining 3 MiB is a valid retry." | Requires an upload session/offset protocol |
+| "`100 Continue` confirms the resource was created." | Only an interim response |
+| "`307` redirects work with any one-shot stream." | Redirects keep method/body and thus require replayability |
+| "`401` token refresh doesn't need to resend the body." | Many auth flows require re-transmitting the request |
+| "Multipart boundary can change and raw fingerprints still match." | Raw bytes may differ |
+| "`Content-Encoding: gzip` always yields identical bytes." | Depends on compressor/metadata; verify |
+| "`Content-Range` on PUT is a universal upload resume standard." | Requires a server-supported partial-upload protocol |
+| "`503` guarantees the server processed nothing." | May have committed while response was lost |
+| "Backoff/jitter fix non-replayable bodies." | They only govern retry timing |
+| "Deadline expiry means the server rolled back." | Client deadlines do not cancel server side effects |
+| "Buffering every upload in RAM is always best." | Risks OOM and security exposure; use quotas/snapshots |
+| "Identical responses prove one side effect." | Check business references and downstream effects |
+| "A file path is an immutable content identifier." | Immutability requires snapshots/versions/hash contracts |
+| "A successful file upload means email/webhook ran once." | Downstream events need deduplication too |
+| "Retries happen only because of my own loop." | Clients may replay via auth/redirects or silent gateway retries |
 
-## 32. Câu hỏi và bài tập tự kiểm tra
+## 32. Self-Check Questions and Exercises
 
-**Câu 1.** Vì sao `PUT` idempotent theo HTTP nhưng một upload `PUT` từ `InputStream` đã bị tiêu thụ vẫn không nên retry?
+**Q1.** Why is `PUT` HTTP-idempotent yet a `PUT` upload from an already-consumed `InputStream` must not be retried?
 
-**Câu 2.** `BodyPublishers.ofInputStream(() -> sameStream)` sai ở đâu?
+**Q2.** What is wrong with `BodyPublishers.ofInputStream(() -> sameStream)`?
 
-**Câu 3.** Khi nào `BodyPublishers.ofFile(path)` có thể hỗ trợ retry? Chỉ path giống nhau đã đủ chưa?
+**Q3.** When can `BodyPublishers.ofFile(path)` support retries? Is matching file path alone sufficient?
 
-**Câu 4.** Hai `POST /orders` có byte JSON giống hệt, tại sao server vẫn có thể tạo hai đơn hợp lệ?
+**Q4.** Two `POST /orders` requests carry identical JSON bytes; why can the server validly create two orders?
 
-**Câu 5.** Ngược lại, cùng `Idempotency-Key` nhưng body đổi số lượng sản phẩm cần xử lý thế nào?
+**Q5.** Conversely, how should the same `Idempotency-Key` with a modified product quantity in the body be handled?
 
-**Câu 6.** Thế nào là *hot publisher* và vì sao subscriber thứ hai có thể không nhận lại dữ liệu đầu?
+**Q6.** What is a *hot publisher*, and why might a second subscriber miss initial data?
 
-**Câu 7.** Một client đã ghi 7/10 MiB vào socket rồi mất kết nối. Có được gửi tiếp 3 MiB cuối qua một request mới không?
+**Q7.** A client wrote 7/10 MiB to a socket before disconnecting. May it send just the final 3 MiB in a new request?
 
-**Câu 8.** `Transfer-Encoding: chunked` khác resumable upload như thế nào?
+**Q8.** How does `Transfer-Encoding: chunked` differ from resumable upload?
 
-**Câu 9.** Vì sao `100 Continue` không chứng minh server đã commit tài nguyên?
+**Q9.** Why does `100 Continue` not prove the server committed the resource?
 
-**Câu 10.** Một API trả `307 Temporary Redirect` cho `POST` có one-shot body. Điều kiện nào client phải kiểm tra?
+**Q10.** An API returns `307 Temporary Redirect` for a `POST` with a one-shot body. What conditions must the client check?
 
-**Câu 11.** Request dùng multipart/form-data và boundary thay đổi giữa attempts. Khi nào fingerprint vẫn có thể khớp?
+**Q11.** A request uses `multipart/form-data` and the boundary changes between attempts. When can fingerprints still match?
 
-**Câu 12.** Vì sao dữ liệu gzip tạo lại có thể khác byte dù JSON gốc không đổi?
+**Q12.** Why can re-gzipped data differ byte-for-byte even if the original JSON is unchanged?
 
-**Câu 13.** Spool một nguồn stream ra đĩa giải quyết vấn đề gì? Nó không giải quyết được vấn đề gì?
+**Q13.** What problem does disk spooling solve? What problems does it fail to solve?
 
-**Câu 14.** `PUT` có `If-Match: "v7"` bị timeout, retry nhận `412`. Có thể suy kết luận nào?
+**Q14.** A `PUT` with `If-Match: "v7"` times out, and the retry returns `412`. What conclusions can you draw?
 
-**Câu 15.** Server có thể làm gì khi chỉ nhận một phần body upload mà vẫn giữ trạng thái phục hồi an toàn?
+**Q15.** What can a server do when receiving only a partial upload body while keeping recovery safe?
 
-**Câu 16.** Một `POST /payments` nhận `503 Retry-After: 5`. Sau 5 giây, body đã có thể replay. Đã đủ an toàn để gửi lại chưa?
+**Q16.** A `POST /payments` gets `503 Retry-After: 5`. After 5 seconds, the body is replayable. Is it safe to resend yet?
 
-**Câu 17.** Một tệp bị sửa giữa attempts. Chọn hai cách giảm rủi ro và giải thích giới hạn của chỉ so mtime.
+**Q17.** A file mutates between attempts. Pick two mitigations and explain the limitation of checking `mtime` alone.
 
-**Câu 18.** Vì sao không nên dùng `readAllBytes()` không giới hạn với upload lớn?
+**Q18.** Why should unbounded `readAllBytes()` be avoided for large uploads?
 
-**Câu 19.** Nêu ít nhất sáu điều kiện phải qua trước một retry request có body.
+**Q19.** Name at least six checks a request with a body must pass before retrying.
 
-**Câu 20.** Nêu sáu ca test quan trọng cho một API upload có retry/resume.
+**Q20.** Name six critical test cases for an upload API supporting retry/resume.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Method idempotent giả định request giống nhau; stream đã hết không tái cung cấp body, nên attempt thứ hai có thể khác/không hợp lệ.
-2. Nó trả cùng object đã bị đọc hoặc đóng. Supplier cần tạo một stream **mới, đầy đủ** cho mỗi lần truyền.
-3. Khi file còn và bất biến, có quyền đọc, body được phát lại đúng; cùng path chưa đủ vì nội dung có thể đổi.
-4. Hai request có thể là hai **ý định nghiệp vụ** khác nhau; POST không mặc định chống trùng.
-5. So fingerprint, từ chối mismatch theo hợp đồng; không âm thầm dùng kết quả cũ hoặc coi là retry hợp lệ.
-6. Publisher phát theo dòng sự kiện đang chạy, thường không lưu lịch sử; subscriber mới có thể chỉ thấy dữ liệu tương lai.
-7. Không tự động. Phải tra cứu offset/part đã commit và dùng upload protocol có session ID/offset/checksum.
-8. Chunked là framing byte trên một kết nối HTTP/1.1; resume là hợp đồng ứng dụng về trạng thái đã nhận.
-9. `100` là interim response cho quá trình gửi body, không phải final result.
-10. Phải phát lại được body và bảo vệ credential/authorization khi theo Location, vì `307` giữ method.
-11. Khi server so nội dung theo quy tắc **semantic fingerprint** đã công bố, không phải raw bytes.
-12. Compressor/cách mã hóa/metadata có thể khiến encoded bytes khác; cần snapshot hoặc semantic fingerprint theo contract.
-13. Spool tạo nguồn có thể mở lại; **không** tự làm POST idempotent hay xác minh server chưa commit.
-14. Có thể attempt đầu thành công làm ETag đổi, hoặc actor khác cập nhật. Cần GET/đối soát thay vì suy chắc thành công/thất bại.
-15. Lưu trạng thái upload session và checksum/offset, dùng finalize riêng, ngăn người đọc thấy file chưa hoàn tất, dọn file tạm.
-16. Chưa. Cần bảo đảm idempotency server-side hoặc bằng chứng request trước chưa thực hiện; `Retry-After` chỉ là lịch.
-17. Tạo immutable snapshot; dùng content hash/version hoặc khóa nguồn. mtime có thể không đổi hoặc bị cập nhật không đồng bộ/không đủ độ phân giải.
-18. Nó có thể tiêu thụ toàn bộ RAM và gây OOM; cần quota, stream snapshot hoặc spool có giới hạn.
-19. Lỗi transient, method/business safe, nguồn body replayable, cùng operation/key/payload, còn max attempts, còn deadline, retry budget, không cancel, tôn trọng Retry-After.
-20. Ví dụ: mất kết nối giữa body, mất response sau commit, cùng part ID bị gửi lại, part ID với checksum khác, thay đổi file giữa retries, hai request đồng thời, hết TTL, gateway 307, auth challenge, cleanup sau crash.
+1. Method idempotency assumes identical requests; an exhausted stream cannot re-supply the body, making attempt 2 truncated or invalid.
+2. It returns the exact already-read or closed object. The supplier must return a **fresh, complete** stream per transmission.
+3. When the file remains present, immutable, readable, and faithfully replayable; matching path alone is insufficient because content can change.
+4. Both requests can represent two distinct **business intents**; POST does not deduplicate by default.
+5. Compare fingerprints and reject the mismatch per contract; never silently return the old result or treat it as a valid retry.
+6. A publisher emitting live events without replaying history; new subscribers may see only future items.
+7. Not automatically. Query committed offsets/parts and use an upload protocol with session IDs, offsets, and checksums.
+8. Chunked is byte framing over a single HTTP/1.1 connection; resume is an application contract tracking received state.
+9. `100` is an interim response during body transmission, not a final result.
+10. Must be able to replay the body and protect credentials/auth when following `Location`, since `307` preserves the method.
+11. When the server compares parsed contents using published **semantic fingerprint** rules rather than raw bytes.
+12. Compressor settings/metadata can alter encoded bytes; use snapshots or semantic fingerprints per contract.
+13. Spooling creates a re-openable source; it does **not** make POST idempotent or confirm the server did not commit.
+14. Attempt 1 may have succeeded and changed the ETag, or another actor updated it. Use GET/reconcile instead of assuming success or failure.
+15. Persist upload session state and checksums/offsets, use separate finalization, hide incomplete files from readers, and clean up temp files.
+16. Not yet. Requires server-side idempotency guarantees or proof the prior attempt never ran; `Retry-After` only sets timing.
+17. Take an immutable snapshot; use content hashes/versions or lock the source. `mtime` may stay unchanged, update asynchronously, or lack resolution.
+18. It can exhaust all RAM and cause OOM; use quotas, immutable-file streaming, or bounded disk spooling.
+19. Transient error, method/business safety, replayable body source, same operation/key/payload, attempts remaining, deadline remaining, retry budget, not cancelled, honoring `Retry-After`.
+20. Examples: mid-body disconnect, post-commit response loss, duplicate part ID retry, part ID with mismatched checksum, file mutated between retries, two concurrent requests, TTL expiry, gateway `307`, auth challenges, post-crash cleanup.
 
-## Ghi nhớ
+## Remember
 
-- **One-shot source không thể tự quay về đầu.** Giữ một đối tượng `InputStream` hay `HttpRequest` không bảo đảm phát lại body.
-- **Body replayability và business idempotency là hai điều kiện khác nhau.** Muốn retry an toàn cần **cả hai**, cộng giới hạn attempts/deadline.
-- **`BodyPublishers.ofInputStream` cần supplier cung cấp stream mới; `ofFile` cần file bất biến; `ofByteArray` cần mảng byte ổn định.**
-- **Gửi một phần body không cho biết server đã commit bao nhiêu.** Gateway có thể buffer, server có thể xử lý dần hoặc commit trước khi response được nhận.
-- **HTTP chunked transfer không phải resumable upload.** Muốn resume phải có upload session/offset/part ID/checksum và API contract rõ.
-- **`307`/`308`, auth challenge và retry ngầm cũng có thể cần phát lại request body**, ngay cả khi code ứng dụng không chủ động gọi `send()` lần hai.
-- **`POST` với key chống trùng vẫn cần payload tương đương**; key không khôi phục dữ liệu đã mất.
-- **Spool/snapshot giúp phát lại**, nhưng có chi phí bộ nhớ, storage, bảo mật và dọn dẹp.
-- **Backoff, jitter và `Retry-After` chỉ định khi nào thử lại**, không giải quyết nguồn đã cạn hoặc giao dịch chưa rõ kết quả.
-- **Khi không thể replay hoặc không chắc an toàn, dừng và đối soát**; không gửi body rỗng hay tạo operation mới để “sửa” timeout.
+- **One-shot sources cannot rewind on their own.** Retaining an `InputStream` or `HttpRequest` object does not guarantee body replayability.
+- **Body replayability and business idempotency are separate conditions.** Safe retries require **both**, plus attempt/deadline bounds.
+- **`BodyPublishers.ofInputStream` needs a supplier returning fresh streams; `ofFile` needs an immutable file; `ofByteArray` needs an unmutated array.**
+- **Sending partial body bytes does not tell you how much the server committed.** Gateways may buffer, and servers may stream incrementally or commit before response delivery.
+- **HTTP chunked transfer is not resumable upload.** Resumption needs upload sessions, offsets, part IDs, checksums, and an explicit API contract.
+- **`307`/`308`, auth challenges, and silent retries can also require replaying the request body**, even without an explicit application `send()` loop.
+- **`POST` with deduplication keys still needs an equivalent payload**; keys do not restore lost input data.
+- **Spooling/snapshots enable replay**, yet carry memory, storage, security, and cleanup costs.
+- **Backoff, jitter, and `Retry-After` govern retry timing only**; they fix neither exhausted streams nor indeterminate transactions.
+- **When unable to replay or unsure of safety, stop and reconcile**; never send empty bodies or mint new operations to "work around" timeouts.
 
-Khi một HTTP request có body cần được gửi lại, hãy kiểm tra theo chuỗi **nguồn dữ liệu → bản snapshot/representation → byte thực sự có thể phát lại → method và idempotency → trạng thái server chưa chắc chắn → deadline/budget → retry hoặc đối soát**. Chỉ khi các mắt xích này đều được bảo đảm, retry mới vừa đúng dữ liệu vừa đúng ngữ nghĩa nghiệp vụ.
+Whenever an HTTP request with a body needs resending, verify the chain: **data source → snapshot/representation → faithfully replayable bytes → method and idempotency → uncertain server state → deadline/budget → retry or reconcile**. Only when every link holds is a retry both data-accurate and business-safe.

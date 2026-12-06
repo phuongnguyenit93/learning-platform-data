@@ -1,14 +1,14 @@
-# Khai báo sources và phân biệt với trường source
+# Declaring sources and Distinguishing Them from the source Field
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể chuyển cách khai báo một nguồn sang danh sách nguồn, đọc vai trò và revision của từng source, đồng thời kiểm tra tập manifest được tổng hợp. Bạn cũng sẽ phân biệt nguồn sinh tài nguyên với nguồn chỉ cung cấp Helm values và nhận diện tài nguyên bị khai báo trùng.
+After this lesson, you will be able to convert a single-source declaration to a list of sources, read the role and revision of each source, and inspect the combined manifest set. You will also distinguish resource-generating sources from sources that only provide Helm values and identify resources declared in duplicate.
 
-Bài thuộc chương **Nhiều nguồn** của module `DEVOPS_ARGO_CD`. Multiple sources phục vụ việc kết hợp các đầu vào liên quan để hình thành một Application, không tự tạo nhiều Application hoặc nhiều destination riêng.
+This lesson belongs to the **Multiple Sources** chapter of the `DEVOPS_ARGO_CD` module. Multiple sources serve to combine related inputs to form a single Application; they do not automatically create multiple Applications or separate destinations.
 
-## 1. source là một đối tượng, sources là danh sách các đối tượng
+## 1. source is an object; sources is a list of objects
 
-Dạng đơn nguồn:
+Single-source form:
 
 ```yaml
 spec:
@@ -18,7 +18,7 @@ spec:
     path: manifests
 ```
 
-Dạng danh sách nguồn:
+Source-list form:
 
 ```yaml
 spec:
@@ -31,48 +31,48 @@ spec:
       path: environments/lab
 ```
 
-Dấu `-` tạo một phần tử trong danh sách YAML. repoURL, targetRevision, path và cấu hình công cụ nằm bên trong phần tử tương ứng.
+The `-` creates an element in the YAML list. `repoURL`, `targetRevision`, `path`, and tool configurations live inside their respective element.
 
-Khi Application sử dụng sources, Argo CD bỏ qua source số ít. Không coi source là nguồn bổ sung ngầm đứng trước danh sách. Để cấu hình dễ review, chỉ giữ dạng đang dùng thay vì khai báo cả hai và dựa vào một phần bị bỏ qua. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+When an Application uses `sources`, Argo CD ignores the singular `source` field. Do not treat `source` as an implicit additional source preceding the list. To keep configurations easy to review, keep only the active form rather than declaring both and relying on one part being ignored. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Các URL trong bài là minh họa. Cần thay bằng nguồn thật có nội dung và quyền truy cập phù hợp trước khi thực hành.
+The URLs in this lesson are illustrative. Replace them with real sources that have appropriate content and access permissions before practicing.
 
-## 2. Những field chung vẫn thuộc Application
+## 2. Shared fields still belong to the Application
 
-| Field | Phạm vi |
+| Field | Scope |
 | --- | --- |
-| metadata.name | Tên một Application |
-| spec.project | Project của Application |
-| spec.sources | Danh sách đầu vào nguồn |
-| spec.destination | Destination chung của Application |
-| spec.syncPolicy | Policy đồng bộ của Application |
-| sources từng phần tử | URL/revision/path/công cụ cho nguồn đó |
+| metadata.name | Name of one Application |
+| spec.project | Project of the Application |
+| spec.sources | List of source inputs |
+| spec.destination | Shared destination of the Application |
+| spec.syncPolicy | Sync policy of the Application |
+| Each element in sources | URL/revision/path/tool settings for that source |
 
-Không đặt một destination dưới mỗi source để kỳ vọng một Application phân phối cùng lúc tới nhiều cluster. Các tài nguyên sinh ra vẫn cần được kiểm tra namespace cụ thể, nhưng nguồn không trở thành một Application con có policy riêng. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+Do not put a `destination` under each source expecting one Application to distribute simultaneously to multiple clusters. Generated resources still need to be checked for specific namespaces, but a source does not become a child Application with its own policy. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Nếu mục tiêu thực tế là nhiều ứng dụng có vòng đời/quyền/đích riêng, nên đánh giá cấu trúc Application hoặc ApplicationSet phù hợp. Không dùng một danh sách nguồn dài để che đi những ranh giới vận hành khác nhau.
+If the actual goal is multiple applications with separate lifecycles, permissions, or targets, evaluate the appropriate Application or ApplicationSet structure. Do not use a long list of sources to mask distinct operational boundaries.
 
-## 3. Argo CD render từng nguồn rồi kết hợp manifest
+## 3. Argo CD renders each source and then combines manifests
 
 ```mermaid
 flowchart TD
-    S1[Source 1: cấu hình lõi] --> R1[Render nguồn 1]
-    S2[Source 2: cấu hình môi trường] --> R2[Render nguồn 2]
-    R1 --> M[Manifest tổng hợp của Application]
+    S1[Source 1: core config] --> R1[Render source 1]
+    S2[Source 2: environment config] --> R2[Render source 2]
+    R1 --> M[Combined Application manifests]
     R2 --> M
-    M --> D[So sánh với live]
-    D --> Y[Sync theo policy]
+    M --> D[Compare with live]
+    D --> Y[Sync per policy]
 ```
 
-Đây là kết hợp **kết quả manifest**. Không mặc định hai repository được nối thành một filesystem chung hoặc file cùng tên tự được merge theo key.
+This combines **manifest outputs**. Do not assume two repositories are joined into a shared filesystem or that files with the same name are automatically merged key-by-key.
 
-Ví dụ source 1 có Kustomization, source 2 có một patch YAML độc lập. Việc đặt cả hai vào sources không tự làm patch của source 2 được Kustomize áp dụng lên source 1. Mỗi source cần được cấu hình sinh đầu ra hợp lệ theo cơ chế hỗ trợ.
+For example, source 1 has a Kustomization and source 2 has an independent YAML patch. Putting both into `sources` does not automatically cause source 2's patch to be applied by Kustomize onto source 1. Each source must be configured to produce valid output via a supported mechanism.
 
-Một ngoại lệ có thiết kế riêng là Helm source tham chiếu value files từ Git source qua ref. Đó là khả năng cụ thể, không phải quyền truy cập tùy ý mọi file của mọi source trong mọi công cụ.
+A purpose-built exception is a Helm source referencing value files from a Git source via `ref`. That is a specific capability, not arbitrary access to any file of any source across all tools.
 
-## 4. Mỗi phần tử cần xác định nguồn của chính nó
+## 4. Each element must specify its own source
 
-Ví dụ hai nguồn Git:
+Example with two Git sources:
 
 ```yaml
 sources:
@@ -86,20 +86,20 @@ sources:
     path: environments/lab
 ```
 
-Các điểm cần đọc:
+Points to read carefully:
 
-- Cùng chữ main nhưng là hai reference ở hai repository khác nhau.
-- Path được tính trong repository của từng phần tử.
-- Cấu hình công cụ của nguồn này không tự kế thừa từ nguồn kia.
-- name giúp nhận diện source trong những chức năng/CLI có hỗ trợ; nó không phải tên tài nguyên Kubernetes được sinh.
+- Both say `main`, but they are two references in two different repositories.
+- `path` is resolved inside each element's own repository.
+- Tool configuration from one source is not automatically inherited by another.
+- `name` helps identify the source in features/CLI commands that support it; it is not the name of the generated Kubernetes resource.
 
-Không bỏ repoURL của nguồn thứ hai vì cho rằng nó sẽ dùng URL của nguồn thứ nhất. Cũng không đặt một targetRevision chung ngoài danh sách rồi mong áp dụng cho tất cả.
+Do not omit `repoURL` on the second source assuming it will reuse the first source's URL. Likewise, do not place a shared `targetRevision` outside the list expecting it to apply to all entries.
 
-Khả năng field và thao tác UI/CLI cần khớp phiên bản Argo CD đang chạy. Khi làm trên hệ thống cũ, kiểm tra CRD/schema và command reference đúng phiên bản trước khi dùng tùy chọn mới.
+Field support and UI/CLI operations must match the running Argo CD version. When working on older systems, check the CRD/schema and command reference for the exact version before using newer options.
 
-## 5. Một Application hai nguồn đầy đủ
+## 5. A complete two-source Application
 
-Bài lab dùng hai ConfigMap liên quan đến cùng ứng dụng, tách ở hai repository để thấy rõ cách kết hợp.
+This lab uses two ConfigMaps related to the same application, separated into two repositories so the combination behavior is clear.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -125,21 +125,21 @@ spec:
     namespace: catalog-lab
 ```
 
-Giả định cần chuẩn bị:
+Prerequisites to prepare:
 
-1. Argo CD đang hoạt động và hỗ trợ cấu hình nhiều nguồn.
-2. Hai repository thật tồn tại, chứa đúng path và được Argo CD đọc được.
-3. AppProject platform-lab cho phép cả nguồn, destination và loại tài nguyên cần dùng.
-4. Namespace catalog-lab đã được chuẩn bị.
-5. Không có Application khác quản lý hai ConfigMap cùng định danh.
+1. Argo CD is running and supports multi-source configuration.
+2. Both real repositories exist, contain the expected paths, and are readable by Argo CD.
+3. AppProject `platform-lab` permits the required sources, destination, and resource kinds.
+4. Namespace `catalog-lab` has been prepared.
+5. No other Application manages the two ConfigMaps with the same identities.
 
-Ví dụ dùng Directory rõ ràng vì các file lab là manifest thuần. Nếu nguồn thực tế là Kustomize hoặc Helm, chọn cấu hình công cụ tương ứng thay vì giữ block Directory theo thói quen.
+The example explicitly specifies `directory` because the lab files are plain manifests. If an actual source is Kustomize or Helm, select the corresponding tool configuration instead of keeping a `directory` block out of habit.
 
-Không bật automated sync trong ví dụ để người học có thể đọc manifest và diff trước khi đồng bộ.
+Automated sync is disabled in the example so learners can inspect manifests and diffs before syncing.
 
-## 6. Chuẩn bị tài nguyên riêng cho từng nguồn
+## 6. Prepare dedicated resources for each source
 
-Trong repository catalog-core, file `manifests/core-config.yaml`:
+In repository `catalog-core`, file `manifests/core-config.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -152,7 +152,7 @@ data:
   configSchema: "1"
 ```
 
-Trong repository catalog-settings, file `environments/lab/environment-config.yaml`:
+In repository `catalog-settings`, file `environments/lab/environment-config.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -165,23 +165,23 @@ data:
   featureMode: passive
 ```
 
-Hai đối tượng có tên khác nhau nên dự kiến cùng xuất hiện trong tập manifest tổng hợp. Bài chưa có workload đọc chúng; mục tiêu là kiểm tra cách Application kết hợp đầu ra, không chứng minh một ứng dụng nghiệp vụ đã hoạt động.
+The two objects have different names, so both are expected to appear in the combined manifest set. This exercise does not yet include a workload reading them; the goal is to verify how the Application combines outputs, not to prove a business application is running.
 
-Đưa file vào đúng revision mà Application theo dõi theo quy trình Git đang dùng. File chỉ có trên laptop không tự trở thành đầu vào của repo-server.
+Put the files into the exact revision tracked by the Application following your Git workflow. Files residing only on a laptop do not automatically become inputs to the repo-server.
 
-Nếu tự tạo các nguồn thử nghiệm, giữ phạm vi lab riêng. Không dùng nhiều nguồn mới để vô tình nhận quản lý tài nguyên đã được một Application production sở hữu.
+If creating your own test sources, keep the scope isolated to the lab. Do not use a new multi-source setup to accidentally take over management of resources already owned by a production Application.
 
-## 7. Tạo Application từ manifest đầy đủ rồi quan sát
+## 7. Create the Application from a full manifest and observe
 
-Có thể đưa Application vào nguồn quản lý khai báo của hệ thống. Nếu lab sử dụng CLI trực tiếp, tài liệu hỗ trợ tạo từ file đầy đủ:
+You can place the Application under your system's declarative management source. If the lab uses the CLI directly, the documentation supports creating from a full file:
 
 ```bash
 argocd app create catalog-multi-lab --file catalog-multi-lab.yaml
 ```
 
-Các flag đơn nguồn như repo/path không diễn đạt đầy đủ một cấu hình nhiều nguồn; file Application là kết quả cụ thể để review. [Tạo multi-source Application bằng CLI](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/#creating-with-the-cli).
+Single-source flags such as `repo` and `path` cannot fully express a multi-source configuration; the Application file is a concrete artifact to review. [Creating multi-source Applications with the CLI](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/#creating-with-the-cli).
 
-Chỉ chạy lệnh khi file đã thay bằng URL/project/đích thật của lab và cấu hình được phép. Sau đó đọc:
+Run the command only after replacing the file with real lab URLs/project/destination and confirming the configuration is allowed. Then inspect:
 
 ```bash
 argocd app get catalog-multi-lab --refresh
@@ -190,19 +190,19 @@ argocd app manifests catalog-multi-lab
 argocd app diff catalog-multi-lab
 ```
 
-Tìm hai ConfigMap, kiểm tra namespace/data và xem có warning hay lỗi generation không. Lệnh manifests cho đầu ra của Application; diff so target với live theo cơ chế của Argo CD.
+Locate the two ConfigMaps, verify their namespace/data, and check for warnings or generation errors. The `manifests` command prints the Application's rendered output; `diff` compares target against live according to Argo CD's mechanism.
 
-Khi manifest/diff đã được chấp thuận trong lab, sync theo quy trình đang dùng rồi đọc tài nguyên tại đúng kubeconfig context:
+Once the manifests/diff are approved in the lab, sync per your workflow and then read the resources in the correct kubeconfig context:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get configmap catalog-core-config catalog-env-config
 ```
 
-Thay context thật. Kết nối được hai repository chưa thay cho bằng chứng render/sync và tài nguyên tồn tại đúng đích.
+Substitute your real context. Connecting to both repositories is not a substitute for evidence of rendering/syncing and confirming the resources exist at the target.
 
-## 8. Nguồn chỉ cung cấp values khác nguồn sinh manifest
+## 8. A values-only source differs from a manifest-generating source
 
-Một trường hợp phổ biến là chart bên ngoài và values trong Git:
+A common case is an external chart and values in Git:
 
 ```yaml
 sources:
@@ -217,140 +217,140 @@ sources:
     ref: values
 ```
 
-`ref: values` tạo reference `$values` cho value file. Khi Git source đó không có path, nó chỉ cung cấp values theo cơ chế này, không tự sinh một tập Kubernetes resources từ root repository.
+`ref: values` creates the `$values` reference for value files. When that Git source has no `path`, it only supplies values through this mechanism and does not generate a set of Kubernetes resources from the repository root.
 
-Nếu thêm path vào nguồn ref, Argo CD sẽ cố sinh tài nguyên từ path ấy. `$values` vẫn bắt đầu từ root repository được tham chiếu, không tự chuyển gốc sang path vừa đặt. Reference chỉ được dùng theo quy tắc hỗ trợ, gồm vị trí đầu đường dẫn value file. [Helm values từ Git source](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/#helm-value-files-from-external-git-repository).
+If you add `path` to the `ref` source, Argo CD will also try to generate resources from that path. `$values` still starts from the root of the referenced repository and does not shift its root to the added `path`. References may only be used according to supported rules, including placement at the beginning of a value file path. [Helm value files from external Git repository](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/#helm-value-files-from-external-git-repository).
 
-Phân biệt name và ref: name nhận diện source, còn ref phục vụ khả năng tham chiếu như ví dụ. Không đổi name thành values rồi mong `$values` tự hoạt động nếu chưa có ref tương ứng.
+Distinguish `name` from `ref`: `name` identifies the source, while `ref` enables referencing as shown. Do not rename `name` to `values` and expect `$values` to work without the corresponding `ref`.
 
-Chart/version/key values là minh họa; phải dùng chart thật và values đúng schema của nó. Source có ref không đồng thời được dùng như một chart source khác để làm kho value file.
+Chart/version/value keys here are illustrative; you must use a real chart and values matching its schema. A source with `ref` cannot simultaneously be used as another chart source acting as a value-file store.
 
-## 9. Các revision là một tổ hợp, không phải một mốc duy nhất
+## 9. Revisions are a combination, not a single point
 
-Với hai nguồn Git, trạng thái mong muốn có thể là:
+With two Git sources, the desired state might be:
 
 ```text
 Core:        commit A
 Environment: commit B
 ```
 
-Sau đó chỉ nguồn environment tiến tới C:
+Later, only the environment source advances to C:
 
 ```text
 Core:        commit A
 Environment: commit C
 ```
 
-Application có thể thay desired dù core không đổi. Với chart và values, phải ghi nhận cả chart version lẫn commit values tương ứng.
+The Application's desired state can change even if core does not change. With a chart and values, you must record both the chart version and the corresponding values commit.
 
-Hai repository được merge ở hai thời điểm không tạo ra một commit Git nguyên tử chung. Nếu cần quảng bá một tổ hợp được kiểm tra, quy trình cần chỉ rõ các revision được chọn cùng nhau và review manifest của tổ hợp đó.
+Two repositories merged at two different times do not produce a single atomic Git commit. If a tested combination needs to be promoted, the workflow must specify the revisions selected together and review the manifests of that combination.
 
-Có thể pin từng nguồn bằng định danh phù hợp hoặc quản lý ref theo quy trình phát hành. Không điền SHA giả; revision phải resolve được trong nguồn thật. Cũng không mặc định cùng tên tag ở hai repository có cùng nội dung hoặc cùng mức chấp thuận.
+You can pin each source with an appropriate identifier or manage refs through a release workflow. Do not enter fake SHAs; revisions must resolve in the real source. Likewise, do not assume identical tag names across two repositories share the same content or approval status.
 
-Khi điều tra deployment, ghi lại các revision thực tế được resolve/đồng bộ, không chỉ một nhánh hiển thị thuận tiện trên UI.
+When investigating a deployment, record the actual resolved/synced revisions, not merely a convenient branch name displayed in the UI.
 
-## 10. Đọc và chọn source qua CLI cẩn thận
+## 10. Read and select sources via the CLI carefully
 
-Để xem tham số nguồn cụ thể theo vị trí:
+To inspect parameters of a specific source by position:
 
 ```bash
 argocd app get catalog-multi-lab --show-params --source-position 1
 argocd app get catalog-multi-lab --show-params --source-position 2
 ```
 
-Vị trí được tính từ 1 theo command reference. Nếu danh sách đổi thứ tự, vị trí thay đổi ý nghĩa; không để automation giả định nguồn 2 mãi là values mà không kiểm tra cấu hình. [app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+Positions are 1-indexed according to the command reference. If the list is reordered, the positions change meaning; do not let automation assume source 2 is always values without checking the configuration. [app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-Lệnh manifests hỗ trợ các cặp revision với source position hoặc source name để quan sát tổ hợp cụ thể. Cần dùng revision thật, khớp nguồn được chọn và khả năng của phiên bản CLI/server. [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
+The `manifests` command supports revision pairs with source position or source name to observe a specific combination. Use real revisions matching the selected source and the capabilities of your CLI/server version. [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
 
-Xem manifest tại revision cụ thể là thao tác quan sát, không đồng nghĩa Application spec đã đổi hoặc revision đó đã được sync. Phân biệt cấu hình yêu cầu, kết quả so sánh hiện tại và lịch sử triển khai thành công.
+Viewing manifests at a specific revision is an observation action; it does not mean the Application spec changed or that revision has been synced. Distinguish requested configuration, current comparison result, and successful deployment history.
 
-Với thao tác làm thay đổi nguồn/revision, review cả mapping nguồn, không chỉ giá trị revision. Một version chart hợp lệ đặt nhầm vào Git source vẫn là cấu hình sai.
+For operations that change sources/revisions, review the source mapping as well, not only the revision value. A valid chart version placed on the Git source by mistake is still a misconfiguration.
 
-## 11. Tài nguyên trùng nhau có quy tắc riêng
+## 11. Duplicate resources have specific rules
 
-Nếu nhiều source sinh cùng tài nguyên theo group, kind, name và namespace, nguồn xuất hiện sau có ưu tiên. Argo CD đưa ra RepeatedResourceWarning nhưng vẫn có thể sync tập tài nguyên đó. [Quy tắc nguồn trùng tài nguyên](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+If multiple sources generate the same resource by group, kind, name, and namespace, the source appearing later takes precedence. Argo CD raises `RepeatedResourceWarning` but can still sync that resource set. [Repeated resource rules](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Ví dụ hai nguồn cùng sinh ConfigMap `catalog-shared` ở catalog-lab. Không được mặc định data của hai ConfigMap tự merge như patch; cần đọc resource cuối cùng để biết nó thực sự chứa gì.
+For example, two sources both generate ConfigMap `catalog-shared` in `catalog-lab`. Do not assume the data of the two ConfigMaps automatically merges like a patch; read the final resource to know what it actually contains.
 
 ```text
-Nguồn 1: catalog-shared với key A và B
-Nguồn 2: catalog-shared với key B mới
-→ Không giả định key A chắc chắn còn trong resource cuối
+Source 1: catalog-shared with keys A and B
+Source 2: catalog-shared with new key B
+→ Do not assume key A definitely remains in the final resource
 ```
 
-Cơ chế này có thể được dùng có chủ đích để override một tài nguyên, nhưng phải có kiểm soát: biết nguồn nào thắng, vì sao cần override và những field nào phải được cung cấp.
+This mechanism can be used intentionally to override a resource, but it must be controlled: know which source wins, why an override is needed, and which fields must be provided.
 
-Trong bài lab ban đầu, dùng hai tên ConfigMap khác nhau để không phụ thuộc quy tắc này. Nếu thử trùng tên, ưu tiên quan sát manifest/warning trong phạm vi lab trước khi sync.
+In the initial lab, use two differently named ConfigMaps so you do not depend on this rule. If testing duplicate names, prioritize inspecting manifests/warnings within the lab scope before syncing.
 
-## 12. Thứ tự sources không phải thứ tự triển khai
+## 12. Source order is not deployment order
 
-Danh sách nguồn giúp mô tả các đầu vào và có ý nghĩa khi giải quyết resource trùng. Nó không tự diễn đạt rằng “triển khai xong toàn bộ nguồn 1 rồi mới triển khai nguồn 2”.
+The source list describes inputs and matters when resolving duplicate resources. It does not express "finish deploying all of source 1 before deploying source 2."
 
-Sau khi kết hợp, Argo CD làm việc với tập tài nguyên của Application và các quy tắc sync hỗ trợ. Nếu cần trình tự giữa tài nguyên, đánh giá cơ chế phase/wave/hook phù hợp; không dùng thứ tự repository như một dependency graph ngầm.
+After combining, Argo CD works with the Application's resource set and supported sync rules. If ordering between resources is needed, evaluate appropriate phase/wave/hook mechanisms; do not use repository order as an implicit dependency graph.
 
-Tương tự, một Application nhiều nguồn không tạo một giao dịch nguyên tử cho mọi thay đổi trên cluster. Một thao tác sync có thể gặp lỗi ở một số resource, và migration/dữ liệu có giới hạn khôi phục riêng.
+Similarly, a multi-source Application does not create an atomic transaction for all cluster changes. A sync operation can fail on some resources, and migrations/data have their own recovery boundaries.
 
-Thiết kế đầu vào liên quan, kiểm tra manifest và tiêu chí quan sát giúp tránh việc số lượng nguồn che đi tính phụ thuộc thực tế của ứng dụng.
+Designing related inputs, checking manifests, and setting observation criteria prevent the number of sources from hiding the application's actual dependencies.
 
-## 13. Quyền và lỗi generation phải được kiểm tra cho từng nguồn
+## 13. Permissions and generation errors must be checked per source
 
-Một Application có hai nguồn cần cả hai nguồn được truy cập và được project cho phép. Project kiểm soát source/destination và loại tài nguyên; credential trả lời một câu hỏi khác về truy cập thực tế. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+An Application with two sources requires both sources to be accessible and allowed by the project. The project controls allowed sources/destinations and resource kinds; credentials answer a separate question about actual access. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Checklist chuẩn bị cụ thể:
+Concrete preparation checklist:
 
-- Repository/registry từng source có tồn tại và đúng URL không?
-- Revision/path/chart của nguồn đó có đúng loại và còn khả dụng không?
-- Credential, DNS, mạng và TLS của repo-server có đáp ứng không?
-- AppProject cho phép tất cả source cần thiết chưa?
-- Công cụ của từng source có được hỗ trợ và cấu hình đúng không?
-- Tập manifest tổng hợp có đúng phạm vi tài nguyên không?
+- Do the repository/registry and exact URL exist for each source?
+- Are the revision/path/chart of that source of the right type and still available?
+- Are credentials, DNS, network, and TLS on the repo-server satisfied?
+- Does the AppProject allow all required sources?
+- Is the tool for each source supported and properly configured?
+- Is the combined manifest set within the expected resource scope?
 
-Không lấy việc nguồn 1 kết nối thành công làm bằng chứng nguồn 2 hoạt động. Khi một nguồn build lỗi, phải đọc lỗi ở nguồn tương ứng trước khi có thể tin rằng desired tổng hợp mới đã sẵn sàng.
+Do not treat source 1 connecting successfully as proof that source 2 works. When one source fails to build, read the error on that specific source before trusting that the new combined desired state is ready.
 
-Refresh không cấp thêm quyền hoặc tạo một file chưa tồn tại. Không mở toàn bộ sourceRepos chỉ để che một cấu hình nguồn sai.
+Refreshing does not grant extra permissions or create a missing file. Do not open up all `sourceRepos` merely to mask a misconfigured source.
 
-## 14. Chuyển từ source sang sources có thể review từng bước
+## 14. Migrating from source to sources can be reviewed step by step
 
-Một cách chuẩn bị thay đổi:
+One way to prepare the change:
 
-1. Ghi lại source cũ, revision, manifest và policy đang có.
-2. Chuyển đối tượng source cũ thành phần tử đầu của sources, giữ nguyên field liên quan.
-3. Bỏ field source cũ khỏi cấu hình khai báo để tránh hiểu nhầm.
-4. Kiểm tra desired tương đương khi danh sách mới chỉ có nguồn ban đầu.
-5. Thêm nguồn cần kết hợp và chuẩn bị quyền/path/revision của nó.
-6. Review manifest thêm/bớt, warning trùng tài nguyên và tác động prune.
-7. Đưa thay đổi vào nguồn sở hữu theo quy trình đồng bộ của môi trường.
+1. Record the old source, revision, manifests, and current policy.
+2. Move the old `source` object into the first element of `sources`, preserving relevant fields.
+3. Remove the old `source` field from the declarative configuration to avoid confusion.
+4. Verify an equivalent desired state when the new list contains only the initial source.
+5. Add the source to be combined and prepare its permissions/path/revision.
+6. Review added/removed manifests, duplicate resource warnings, and prune impact.
+7. Apply the change to the owning source following the environment's sync workflow.
 
-Không thực hiện thử các bước trên trực tiếp ở production có automated sync trước khi chuẩn bị review phù hợp. Có thể chuẩn bị manifest/preview trong nhánh hoặc môi trường kiểm tra để đánh giá tác động trước khi đổi desired đang vận hành.
+Do not test these steps directly on a production Application with automated sync before proper review. You can prepare manifests/previews in a branch or test environment to assess impact before changing the running desired state.
 
-Nếu Application do ApplicationSet sinh hoặc do một Application khác quản lý từ Git, sửa ở template/dữ liệu hoặc nguồn sở hữu đúng. Một thay đổi trực tiếp ở Application con có thể bị ghi lại.
+If the Application is generated by an ApplicationSet or managed by another Application from Git, edit the template/data or the true owning source. Direct edits on a child Application can be overwritten.
 
-## 15. Khi nào cần tách thành nhiều Application?
+## 15. When to split into multiple Applications
 
-Multiple sources phù hợp khi các đầu vào cùng tạo nên một ứng dụng có mục tiêu quản lý chung, chẳng hạn chart và values hoặc manifest lõi cùng cấu hình môi trường liên quan.
+Multiple sources fit when inputs together build an application with a shared management goal, such as a chart and values or core manifests with related environment config.
 
-Nên đánh giá tách Application khi xuất hiện:
+Evaluate splitting Applications when you see:
 
-| Dấu hiệu | Câu hỏi thiết kế |
+| Signal | Design question |
 | --- | --- |
-| Nhiều workload không liên quan | Vì sao phải chung vòng đời và quyền? |
-| Destination/policy cần độc lập | Có đang cần nhiều Application thay vì nhiều source không? |
-| Danh sách nguồn tăng dài | Ranh giới ứng dụng có còn rõ không? |
-| Override resource trùng nhiều tầng | Có thể chuyển về cấu hình/overlay dễ review hơn không? |
-| Không biết revision nào tạo tài nguyên nào | Có cần giảm ghép nối và ghi nhận nguồn rõ hơn không? |
+| Multiple unrelated workloads | Why should they share a lifecycle and permissions? |
+| Destination/policy needs independence | Are multiple Applications needed instead of multiple sources? |
+| Source list grows long | Is the application boundary still clear? |
+| Multi-layer duplicate resource overrides | Can this move to cleaner configuration/overlays for review? |
+| Unclear which revision produced which resource | Should coupling be reduced and provenance recorded more clearly? |
 
-Tài liệu Argo CD khuyến nghị không dùng tính năng này như cách gom tùy ý những ứng dụng khác nhau. Quyết định cần dựa vào vòng đời, quyền và khả năng vận hành, không chỉ vì YAML ít file hơn.
+Argo CD documentation advises against using this feature to arbitrarily bundle different applications. Decisions should be grounded in lifecycles, permissions, and operability, not merely having fewer YAML files.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-Một Application giữ source cũ, thêm sources gồm một chart và một repository values có ref nhưng không có path. Người vận hành cho rằng có ba nguồn sinh resource, nguồn đứng đầu sẽ sync trước và hai resource trùng tên sẽ merge data.
+An Application keeps the old `source` field and adds `sources` containing a chart and a values repository with `ref` but no `path`. An operator assumes there are three resource-generating sources, the first source will sync first, and two identically named resources will merge their data.
 
-Hãy sửa từng suy luận:
+Correct each assumption:
 
-1. Field source cũ có tham gia khi sources được dùng không?
-2. Git source có ref nhưng không path đang đóng vai trò gì?
-3. Vì sao thứ tự danh sách không thay cho thứ tự sync?
-4. Nếu hai source sinh cùng định danh, cần đọc warning và resource cuối thế nào?
-5. Cần ghi nhận những revision nào để tái hiện desired?
+1. Does the old `source` field participate when `sources` is used?
+2. What role does a Git source with `ref` and no `path` play?
+3. Why does list order not substitute for sync order?
+4. If two sources emit the same identity, how should you read the warning and final resource?
+5. Which revisions must be recorded to reproduce the desired state?
 
-Hoàn thành bài khi bạn đọc được **mỗi nguồn cung cấp gì, render hay chỉ cung cấp dữ liệu, revision nào được chọn và tập tài nguyên cuối được hình thành thế nào**. Danh sách sources khi đó là một khai báo có thể kiểm chứng cho một Application, thay vì một tập URL chưa rõ vai trò.
+You complete this lesson when you can read **what each source provides, whether it renders or only supplies data, which revision is selected, and how the final resource set is formed**. The `sources` list then becomes a verifiable declaration for an Application rather than an unexplained list of URLs.

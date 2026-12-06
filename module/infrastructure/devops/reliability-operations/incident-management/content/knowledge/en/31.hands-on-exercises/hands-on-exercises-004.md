@@ -1,68 +1,68 @@
-# Mô phỏng một lỗi triển khai và thực hiện đánh giá ban đầu
+# Simulate a Deployment Failure and Perform Initial Assessment
 
-> **Chương:** Bài thực hành  
+> **Chapter:** Hands-on Exercises  
 > **Module:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Mục tiêu:** Diễn tập một bản phát hành làm suy giảm readiness của service, quan sát trạng thái rollout và endpoint thực tế, xác định người dùng có bị ảnh hưởng hay không, thu thập bằng chứng, đánh giá severity ban đầu và quyết định freeze/rollback theo tiêu chí rõ ràng.
+> **Objective:** Rehearse a release that degrades service readiness, inspect actual rollout and endpoint state, determine whether users are impacted, collect evidence, assign an initial severity, and decide between freeze and rollback using explicit criteria.
 
-Bài thực hành sử dụng nền tảng đặt vé giả định **Northstar Tickets** và một Kubernetes cluster cục bộ dành riêng cho đào tạo. Lab tạo một release tốt, xác minh baseline, sau đó triển khai một phiên bản có readiness probe sai để mô phỏng deployment failure. Người học thực hiện đánh giá theo trình tự: **phát hiện → liên hệ change → kiểm tra rollout → đo user impact → bảo toàn bằng chứng → phân cấp tạm thời → chọn containment/rollback → xác minh**.
+This exercise uses the fictional ticketing platform **Northstar Tickets** and a dedicated local Kubernetes training cluster. The lab deploys a healthy release, verifies the baseline, and then deploys a version with a misconfigured readiness probe to simulate a deployment failure. Learners perform the initial assessment in sequence: **detect → correlate change → inspect rollout → measure user impact → preserve evidence → assign provisional severity → choose containment/rollback → verify**.
 
-Mọi lệnh thay đổi workload trong bài chỉ được chạy trên cluster local/lab và namespace do người học tạo riêng. Không chạy các lệnh này trên production, cluster dùng chung hoặc context chưa xác minh.
+All commands that modify workloads in this exercise must be executed solely against a local/lab cluster and a namespace created by the learner. Never run these commands against production, shared clusters, or unverified contexts.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-1. Chuẩn bị release record với change ID, artifact/version, owner, rollout strategy, pre-checks, post-checks và rollback plan.
-2. Xác minh đúng Kubernetes context và namespace trước khi thao tác.
-3. Triển khai một phiên bản baseline và chứng minh service hoạt động trước thay đổi.
-4. Mô phỏng rollout lỗi do readiness probe cấu hình sai trong namespace lab.
-5. Phân biệt Deployment, ReplicaSet, Pod, Service endpoint và user journey health.
-6. Liên hệ alert/time window với release event mà không mặc định tương quan là nguyên nhân.
-7. Thu thập bằng chứng ban đầu từ rollout history, events, pod status, logs, endpoint count và synthetic checks.
-8. Đánh giá blast radius, cohort, duration, capacity còn lại và khả năng workaround.
-9. Quyết định freeze rollout, rollback hoặc tiếp tục điều tra theo change guardrails.
-10. Ghi initial incident assessment, decision log, communication update và handoff.
+1. Prepare a release record with change ID, artifact/version, owner, rollout strategy, pre-checks, post-checks, and rollback plan.
+2. Verify the exact Kubernetes context and namespace before taking action.
+3. Deploy a baseline version and prove service health prior to change.
+4. Simulate a failed rollout caused by a misconfigured readiness probe in a lab namespace.
+5. Distinguish Deployment, ReplicaSet, Pod, Service endpoints, and user journey health.
+6. Correlate alerts/time windows with release events without assuming correlation equals causation.
+7. Gather initial evidence from rollout history, events, pod status, logs, endpoint counts, and synthetic checks.
+8. Evaluate blast radius, cohort, duration, remaining capacity, and workaround availability.
+9. Decide whether to freeze the rollout, roll back, or continue investigating under change guardrails.
+10. Write an initial incident assessment, decision log, communication update, and handoff.
 
-## 2. Kịch bản Northstar Tickets
+## 2. Northstar Tickets Scenario
 
-Northstar Tickets phát hành phiên bản mới của Booking Web. Mục tiêu thay đổi là cập nhật web image và probe configuration. Sau rollout, monitoring báo deployment không đạt tiến độ; số replica Ready giảm. Nhóm trực nhận cảnh báo ngay sau release.
+Northstar Tickets deploys a new version of Booking Web. The change updates the web image and probe configuration. Shortly after rollout, monitoring reports the deployment is not progressing and Ready replicas have dropped. The on-call team receives an alert right after the release.
 
-Tình huống giả định:
+Simulated situation:
 
-- Trước release: hai replica đều Ready, service có hai endpoints.
-- Sau release: pod mới không qua readiness probe.
-- Deployment strategy cho phép tối đa một replica unavailable.
-- Một replica cũ còn phục vụ traffic, nhưng redundancy và capacity giảm.
-- Synthetic check có thể vẫn thành công hoặc có thể thất bại tùy quan sát.
-- Chưa có bằng chứng đủ để kết luận mọi người dùng đều bị ảnh hưởng.
+- Before release: two replicas are Ready, and the Service has two endpoints.
+- After release: the new pod fails its readiness probe.
+- The Deployment strategy allows at most one replica unavailable.
+- One old replica continues serving traffic, though redundancy and capacity are reduced.
+- Synthetic checks may still pass or may fail depending on observation.
+- Insufficient evidence exists to conclude that all users are impacted.
 
-Mục tiêu là đánh giá tác động thật dựa trên tín hiệu, không chỉ dựa trên rollout timeout hoặc condition ProgressDeadlineExceeded.
+The goal is to assess actual impact from signals rather than relying solely on rollout timeouts or the `ProgressDeadlineExceeded` condition.
 
-## 3. Giới hạn an toàn và điều kiện tiên quyết
+## 3. Safety Boundaries and Prerequisites
 
-Bạn cần:
+You need:
 
-- Kubernetes local cluster như kind hoặc Minikube.
-- kubectl đã cài và hoạt động.
-- PowerShell hoặc terminal tương đương.
-- Quyền tạo namespace và workload trong cluster lab.
-- Không dùng credentials, data, image hoặc endpoint production.
+- A local Kubernetes cluster such as `kind` or Minikube.
+- `kubectl` installed and working.
+- PowerShell or an equivalent terminal.
+- Permissions to create namespaces and workloads in the lab cluster.
+- No production credentials, data, images, or endpoints.
 
-**Dừng trước khi apply nếu:**
+**Stop before applying if:**
 
-- Context hiện tại không phải cluster local mà bạn định dùng.
-- Namespace incident-lab đã tồn tại và bạn không biết ai sở hữu.
-- Cluster là shared/dev/staging của tổ chức thay vì local lab.
-- Có policy yêu cầu approval trước khi tạo workload.
-- Bạn không thể xác minh lệnh đang nhắm đúng namespace.
+- The current context is not the local cluster you intend to use.
+- The `incident-lab` namespace already exists and you do not know who owns it.
+- The cluster is an organization's shared/dev/staging cluster instead of a local lab.
+- Policy requires approval before creating workloads.
+- You cannot verify that commands target the intended namespace.
 
-Không đổi context bằng phỏng đoán. Nếu context không đúng, chuyển sang cluster local theo hướng dẫn của môi trường học tập rồi chạy lại preflight.
+Never switch contexts by guessing. If the context is wrong, switch to your local cluster per your lab environment instructions and re-run preflight checks.
 
-## 4. Chuẩn bị release record
+## 4. Prepare the Release Record
 
-Trước khi triển khai, tạo release record giả định:
+Before deploying, create a mock release record:
 
-| Trường | Giá trị lab |
+| Field | Lab Value |
 | --- | --- |
 | Change ID | CHG-LAB-004 |
 | Service | booking-web |
@@ -76,27 +76,27 @@ Trước khi triển khai, tạo release record giả định:
 | Max surge | 0 |
 | Health gate | Readiness probe HTTP GET / |
 | Rollback target | Previous known-good ReplicaSet |
-| Validation | Deployment, endpoints, HTTP response và synthetic check |
+| Validation | Deployment, endpoints, HTTP response, and synthetic check |
 | Approval | Lab exercise authorization |
 
-Trong môi trường thực, release record phải tham chiếu commit, immutable image digest, CI build, deployment manifest, approval, change window, owner và rollback artifact. Tag image có thể bị ghi đè; ưu tiên digest hoặc artifact bất biến trong production.
+In a real environment, a release record must reference the commit, immutable image digest, CI build, deployment manifest, approvals, change window, owner, and rollback artifact. Image tags can be overwritten; prefer digests or immutable artifacts in production.
 
-### 4.1. Pre-deployment checklist
+### 4.1. Pre-Deployment Checklist
 
-- [ ] Change ID và service đúng.
-- [ ] Image/version đã được build và kiểm tra.
-- [ ] Rollout strategy và capacity đã được xem xét.
-- [ ] Readiness/liveness/startup probes phản ánh đúng điều kiện phục vụ.
-- [ ] Dashboard và synthetic journey đang hoạt động.
-- [ ] Baseline SLI đã được ghi.
-- [ ] Rollback artifact/version đã tồn tại.
-- [ ] Người chịu trách nhiệm và người phê duyệt đã rõ.
-- [ ] Có giới hạn blast radius và điều kiện dừng.
-- [ ] Có cách xác minh sau rollback.
+- [ ] Change ID and service are accurate.
+- [ ] Image/version has been built and verified.
+- [ ] Rollout strategy and capacity have been reviewed.
+- [ ] Readiness/liveness/startup probes accurately reflect serving readiness.
+- [ ] Dashboards and synthetic journeys are active.
+- [ ] Baseline SLIs have been recorded.
+- [ ] Rollback artifact/version exists.
+- [ ] Accountable owner and approvers are clear.
+- [ ] Blast radius limits and stop conditions exist.
+- [ ] Post-rollback verification is defined.
 
-## 5. Xác minh Kubernetes context và namespace
+## 5. Verify Kubernetes Context and Namespace
 
-Chạy các lệnh chỉ đọc trước:
+Run read-only commands first:
 
 ```powershell
 kubectl config current-context
@@ -105,9 +105,9 @@ kubectl get nodes
 kubectl get namespace incident-lab
 ```
 
-Xác nhận context trỏ tới cluster local mà bạn vừa tạo. Nếu namespace incident-lab đã tồn tại, dừng và chọn tên namespace riêng, sau đó thay tên nhất quán trong tất cả lệnh của bài.
+Confirm the context points to the local cluster you created. If the `incident-lab` namespace already exists, stop and choose a unique namespace name, then substitute that name consistently across all commands in this lab.
 
-Tạo namespace mới:
+Create a new namespace:
 
 ```powershell
 kubectl create namespace incident-lab
@@ -115,11 +115,11 @@ kubectl label namespace incident-lab owner=incident-training purpose=deployment-
 kubectl get namespace incident-lab --show-labels
 ```
 
-Nếu create namespace báo namespace đã tồn tại, không tiếp tục apply. Chọn namespace mới, ví dụ incident-lab-user01, cập nhật file manifest và lệnh trong terminal cho trùng tên.
+If `create namespace` reports that the namespace already exists, do not proceed with `apply`. Pick a new namespace such as `incident-lab-user01` and update both the manifest files and terminal commands to match.
 
-## 6. Tạo baseline Deployment và Service
+## 6. Create the Baseline Deployment and Service
 
-Tạo file deployment-good.yaml:
+Create `deployment-good.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -192,9 +192,9 @@ spec:
   type: ClusterIP
 ```
 
-Manifest tạo hai replica và một Service nội bộ. Với maxUnavailable bằng 1, một replica có thể tạm unavailable trong rollout; replica còn lại vẫn có thể phục vụ. Đây là cấu hình lab để minh họa capacity suy giảm. Không sao chép strategy này vào production nếu chưa tính capacity, traffic và failure domain.
+The manifest creates two replicas and an internal Service. With `maxUnavailable` set to 1, one replica can become temporarily unavailable during a rollout while the remaining replica continues serving. This is a lab configuration to illustrate degraded capacity. Do not copy this strategy into production without calculating capacity, traffic, and failure domains.
 
-Áp dụng baseline:
+Apply the baseline:
 
 ```powershell
 kubectl apply -f .\deployment-good.yaml
@@ -203,54 +203,54 @@ kubectl get deployment,replicaset,pods,service -n incident-lab -o wide
 kubectl get endpoints demo-web -n incident-lab -o wide
 ```
 
-Kết quả mong đợi: Deployment có 2/2 Ready, hai pod Ready và Service có hai endpoints.
+Expected result: the Deployment shows `2/2` Ready, two pods are Ready, and the Service has two endpoints.
 
-## 7. Xác minh user path trước release lỗi
+## 7. Verify the User Path Before the Faulty Release
 
-Mở một terminal riêng và giữ port-forward chạy:
+Open a separate terminal and keep `port-forward` running:
 
 ```powershell
 kubectl port-forward service/demo-web 8080:80 -n incident-lab
 ```
 
-Trong terminal khác, kiểm tra HTTP response:
+In another terminal, test the HTTP response:
 
 ```powershell
 Invoke-WebRequest http://127.0.0.1:8080/ -UseBasicParsing
 ```
 
-Kết quả mong đợi: HTTP 200 và trang mặc định của Nginx. Ghi baseline:
+Expected result: HTTP 200 and the default Nginx page. Record the baseline:
 
-- Thời điểm UTC.
+- UTC timestamp.
 - HTTP status.
 - Deployment Ready replicas.
-- Số endpoints.
-- Pod names và image.
-- Thời gian phản hồi quan sát được.
-- Kết quả synthetic check.
+- Endpoint count.
+- Pod names and image.
+- Observed response time.
+- Synthetic check result.
 
-Giữ port-forward để dùng lại sau khi rollout lỗi. Nếu port-forward mất, kiểm tra process và mở lại bằng đúng namespace/service.
+Keep `port-forward` running for reuse after the faulty rollout. If `port-forward` drops, inspect the process and restart it targeting the exact namespace and service.
 
-## 8. Ghi baseline bằng chứng
+## 8. Record Baseline Evidence
 
-Tạo bảng ghi nhận trước thay đổi:
+Create a pre-change evidence table:
 
-| Tín hiệu | Baseline mong đợi | Giá trị thực tế |
+| Signal | Expected Baseline | Actual Value |
 | --- | --- | --- |
 | Deployment available replicas | 2 | |
 | Ready pods | 2 | |
 | Service endpoints | 2 | |
 | HTTP user path | 200 | |
-| Pod restart count | 0 hoặc ổn định | |
+| Pod restart count | 0 or stable | |
 | Rollout state | Complete | |
 | Synthetic check | Success | |
-| Error rate / latency | Trong baseline lab | |
+| Error rate / latency | Within lab baseline | |
 
-Không tự điền kết quả mong đợi vào cột thực tế. Ghi kết quả quan sát và timestamp. Nếu baseline không đạt, không tiếp tục fault injection; xử lý lab trước.
+Do not copy expected values into the actual column. Record observed values and timestamps. If the baseline fails, do not proceed to fault injection; fix the lab first.
 
-## 9. Tạo phiên bản lỗi readiness probe
+## 9. Create the Faulty Readiness Probe Version
 
-Tạo file deployment-bad-readiness.yaml:
+Create `deployment-bad-readiness.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -309,21 +309,21 @@ spec:
             failureThreshold: 3
 ```
 
-Khác biệt có chủ ý: readiness probe yêu cầu một đường dẫn không tồn tại. Nginx vẫn chạy và liveness probe vẫn thành công, nhưng pod mới không được đưa vào Service endpoints vì readiness trả lỗi. Đây là lỗi cấu hình release, không phải bằng chứng ứng dụng đã crash.
+Intentional difference: the readiness probe requests a non-existent path. Nginx keeps running and the liveness probe succeeds, but the new pod is excluded from Service endpoints because readiness fails. This is a release configuration fault, not evidence that the application crashed.
 
-### 9.1. Vì sao chọn readiness thay vì liveness?
+### 9.1. Why Choose Readiness Instead of Liveness?
 
-- Readiness quyết định pod có đủ điều kiện nhận traffic hay không.
-- Liveness quyết định container có cần restart hay không.
-- Readiness sai có thể làm pod bị loại khỏi endpoints trong khi process vẫn chạy.
-- Liveness sai có thể gây restart loop và làm sự cố nặng hơn.
-- Startup probe bảo vệ ứng dụng khởi động chậm khỏi liveness/readiness quá sớm.
+- Readiness determines whether a pod is eligible to receive traffic.
+- Liveness determines whether a container needs to be restarted.
+- Misconfigured readiness removes pods from endpoints while processes remain alive.
+- Misconfigured liveness causes restart loops and worsens the incident.
+- Startup probes protect slow-starting apps from premature liveness/readiness failures.
 
-Không dùng liveness để kiểm tra dependency dễ chập chờn nếu điều đó khiến mọi pod restart đồng loạt.
+Never use liveness probes to check flaky dependencies if doing so triggers simultaneous restarts across all pods.
 
-## 10. Thực hiện fault injection trong namespace lab
+## 10. Inject the Fault in the Lab Namespace
 
-Trước khi apply, kiểm tra lại context, namespace và baseline:
+Before applying, re-verify context, namespace, and baseline:
 
 ```powershell
 kubectl config current-context
@@ -332,25 +332,25 @@ kubectl get deployment demo-web -n incident-lab
 kubectl get endpoints demo-web -n incident-lab -o wide
 ```
 
-Chỉ tiếp tục nếu đây là cluster local và namespace có label purpose=deployment-failure-lab.
+Proceed only if this is your local cluster and the namespace carries `purpose=deployment-failure-lab`.
 
-Áp dụng phiên bản lỗi:
+Apply the faulty version:
 
 ```powershell
 kubectl apply -f .\deployment-bad-readiness.yaml
 ```
 
-Quan sát rollout trong terminal khác:
+Watch the rollout in another terminal:
 
 ```powershell
 kubectl rollout status deployment/demo-web -n incident-lab --timeout=60s
 ```
 
-Lệnh rollout status có thể timeout vì pod mới không Ready. Exit code khác 0 ở đây là tín hiệu của bài tập, không có nghĩa cluster bị hỏng.
+The `rollout status` command may time out because the new pod never becomes Ready. A non-zero exit code here is an expected exercise signal, not a broken cluster.
 
-## 11. Quan sát Deployment, ReplicaSet, Pod và Service endpoints
+## 11. Observe Deployment, ReplicaSet, Pod, and Service Endpoints
 
-Chạy:
+Run:
 
 ```powershell
 kubectl get deployment demo-web -n incident-lab -o wide
@@ -360,29 +360,29 @@ kubectl get endpoints demo-web -n incident-lab -o wide
 kubectl describe deployment demo-web -n incident-lab
 ```
 
-Kết quả có thể thấy:
+You should observe:
 
-- Deployment chưa đạt số replicas Available mong muốn.
-- ReplicaSet mới được tạo cho release v2.
-- Pod mới ở trạng thái Running nhưng 0/1 Ready.
-- Pod cũ vẫn có thể Ready.
-- Service endpoints giảm từ hai xuống một.
-- Deployment condition có thể chuyển sang Progressing=False nếu quá progress deadline.
+- Deployment has not reached the desired Available replica count.
+- A new ReplicaSet has been created for release v2.
+- The new pod is `Running` but `0/1` Ready.
+- The old pod may still be Ready.
+- Service endpoints dropped from two to one.
+- Deployment condition may transition to `Progressing=False` after exceeding the progress deadline.
 
-**Phân biệt trạng thái:**
+**Distinguishing States:**
 
-| Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Observation | Can Conclude | Cannot Conclude Yet |
 | --- | --- | --- |
-| Pod Running | Container process đang chạy | Pod nhận được traffic |
-| Pod Ready=False | Pod không qua readiness gate | Ứng dụng chắc chắn crash |
-| ReplicaSet mới tồn tại | Controller đã tạo revision mới | Release đã hoàn tất |
-| Deployment rollout timeout | Desired rollout chưa đạt | Toàn bộ service outage |
-| Một endpoint còn Ready | Có ít nhất một backend đủ điều kiện | Capacity còn lại đủ cho peak traffic |
-| HTTP 200 qua port-forward | User path test đã thành công tại thời điểm test | Mọi cohort/region đều bình thường |
+| Pod Running | Container process is running | Pod is receiving traffic |
+| Pod Ready=False | Pod failed readiness gate | Application crashed |
+| New ReplicaSet exists | Controller created new revision | Release completed |
+| Deployment rollout timeout | Desired rollout not achieved | Complete service outage |
+| One endpoint still Ready | At least one backend is eligible | Remaining capacity suffices for peak traffic |
+| HTTP 200 via port-forward | User path test succeeded at test time | All cohorts/regions are healthy |
 
-## 12. Thu thập events và logs
+## 12. Collect Events and Logs
 
-Thu thập bằng chứng trước khi thay đổi trạng thái lần nữa:
+Gather evidence before changing state again:
 
 ```powershell
 kubectl get events -n incident-lab --sort-by=.lastTimestamp
@@ -391,33 +391,33 @@ kubectl logs deployment/demo-web -n incident-lab --all-pods=true --prefix=true -
 kubectl rollout history deployment/demo-web -n incident-lab
 ```
 
-Nếu phiên bản kubectl không hỗ trợ all-pods, lấy pod name từ kubectl get pods rồi gọi kubectl logs với tên pod và namespace tương ứng.
+If your `kubectl` version does not support `--all-pods`, retrieve pod names from `kubectl get pods` and pass each pod name and namespace to `kubectl logs`.
 
-Ghi lại:
+Record:
 
-- Change ID, release version và thời điểm apply.
+- Change ID, release version, and apply timestamp.
 - Deployment generation/revision.
-- Pod name, owner ReplicaSet, image và Ready condition.
-- Readiness failure reason và event timestamp.
-- Số endpoints trước/sau.
-- HTTP/synthetic result trước/sau.
-- Error rate, latency và queue nếu có.
-- Alert firing time và source.
-- Người thực hiện từng lệnh và decision timestamp.
+- Pod name, owning ReplicaSet, image, and Ready condition.
+- Readiness failure reason and event timestamp.
+- Endpoint count before/after.
+- HTTP/synthetic results before/after.
+- Error rate, latency, and queue depth if applicable.
+- Alert firing time and source.
+- Who ran each command and decision timestamps.
 
-Không copy Secret, token, environment variable nhạy cảm hoặc full customer payload vào incident notes. Nếu cần evidence, lưu reference tới nguồn có access control.
+Do not copy Secrets, tokens, sensitive environment variables, or full customer payloads into incident notes. Store references to access-controlled sources instead.
 
-## 13. Kiểm tra user journey trong lúc rollout lỗi
+## 13. Check the User Journey During the Faulty Rollout
 
-Port-forward từ Service chỉ chuyển request tới endpoint Ready. Gọi lại:
+`port-forward` to a Service forwards requests only to Ready endpoints. Run again:
 
 ```powershell
 Invoke-WebRequest http://127.0.0.1:8080/ -UseBasicParsing
 ```
 
-Nếu request vẫn trả 200, ghi rõ một backend còn phục vụ; đồng thời ghi số endpoints đã giảm. Một request thành công không chứng minh capacity đủ hoặc không có user impact.
+If the request still returns 200, note that one backend remains serving, while also noting the reduced endpoint count. One successful request does not prove sufficient capacity or zero user impact.
 
-Lặp lại nhiều request ở mức nhỏ, có kiểm soát:
+Repeat a small, controlled number of requests:
 
 ```powershell
 1..10 | ForEach-Object {
@@ -430,73 +430,73 @@ Lặp lại nhiều request ở mức nhỏ, có kiểm soát:
 }
 ```
 
-Đây là smoke check nhỏ trong lab, không phải load test. Không tăng concurrency để cố làm service lỗi nặng hơn.
+This is a small lab smoke check, not a load test. Do not raise concurrency to force harder failures.
 
-Nếu user journey là checkout nhiều bước, một GET / không đủ. Trong production, cần synthetic transaction hoặc business SLI kiểm tra đúng hành trình và dữ liệu đầu ra.
+If the user journey is multi-step checkout, a single `GET /` is insufficient. In production, use synthetic transactions or business SLIs that verify the full journey and output data.
 
-## 14. Phân biệt deployment failure với service incident
+## 14. Distinguish Deployment Failure from Service Incident
 
-Một rollout không thành công là change/deployment event. Nó trở thành service incident khi có tác động hoặc rủi ro vận hành cần incident response theo policy.
+A failed rollout is a change/deployment event. It becomes a service incident when it causes operational impact or risk requiring incident response under policy.
 
-| Tình trạng | Đánh giá ban đầu |
+| Condition | Initial Assessment |
 | --- | --- |
-| Rollout thất bại, hai pod cũ vẫn Ready, user journey bình thường | Deployment failure; theo dõi và xử lý change, có thể chưa cần declare service incident |
-| Một pod Ready, một pod unready, latency tăng hoặc capacity không còn dư | Service degraded; đánh giá cohort, SLO và severity |
-| Không còn endpoint Ready, user journey thất bại | Service unavailable; declare theo incident policy |
-| Service path thành công nhưng payment/data state sai | Data/financial incident có thể tồn tại dù HTTP 200 |
-| Có bằng chứng truy cập sai quyền hoặc compromise | Security response song song, không chờ deployment RCA |
+| Rollout fails; two old pods remain Ready; user journey normal | Deployment failure; monitor and handle change; may not need a service incident declaration yet |
+| One pod Ready, one unready; latency rises or redundancy lost | Service degraded; evaluate cohort, SLO, and severity |
+| Zero endpoints Ready; user journey fails | Service unavailable; declare per incident policy |
+| Service path succeeds but payment/data state is wrong | Data/financial incident may exist despite HTTP 200 |
+| Evidence of unauthorized access or compromise | Parallel security response; do not wait for deployment RCA |
 
-Không dùng kubectl rollout status làm thước đo duy nhất của user impact. Kết hợp controller state, endpoint readiness, synthetic journey, business metrics và báo cáo người dùng.
+Never use `kubectl rollout status` as the sole measure of user impact. Combine controller state, endpoint readiness, synthetic journeys, business metrics, and user reports.
 
-## 15. Thực hiện đánh giá ban đầu trong 5–10 phút
+## 15. Perform Initial Assessment in 5–10 Minutes
 
-### 15.1. Phút 0–2: xác nhận tín hiệu và change
+### 15.1. Minutes 0–2: Confirm Signal and Change
 
-- Ghi alert name, firing time và service.
-- Kiểm tra release/change event trong cùng time window.
-- Xác nhận release version, namespace, revision và owner.
-- Tạm dừng các deployment tiếp theo của cùng service nếu policy cho phép.
-- Không vội kết luận nguyên nhân chỉ vì alert xuất hiện ngay sau deploy.
+- Record alert name, firing time, and service.
+- Check release/change events within the same time window.
+- Confirm release version, namespace, revision, and owner.
+- Pause further deployments for the same service if policy allows.
+- Avoid jumping to causation just because an alert appeared right after a deploy.
 
-### 15.2. Phút 2–5: xác định user impact và blast radius
+### 15.2. Minutes 2–5: Determine User Impact and Blast Radius
 
-- Số replicas Ready và endpoints hiện tại.
-- User journey/synthetic result.
-- Error rate, latency và traffic theo cohort/region.
-- Capacity còn lại và khả năng chịu peak load.
-- Service downstream/dependency bị ảnh hưởng.
-- Data/financial/security signals có liên quan.
+- Current Ready replicas and endpoints.
+- User journey/synthetic results.
+- Error rate, latency, and traffic by cohort/region.
+- Remaining capacity and ability to handle peak load.
+- Impacted downstream services/dependencies.
+- Relevant data/financial/security signals.
 
-### 15.3. Phút 5–10: chọn initial severity và hành động
+### 15.3. Minutes 5–10: Choose Initial Severity and Action
 
-- Chọn severity tạm thời theo policy và bằng chứng.
-- Ghi facts, hypotheses, unknowns và confidence.
-- Chỉ định Incident Commander/incident lead nếu threshold đạt.
-- Chọn freeze, rollback hoặc điều tra tiếp theo change guardrails.
-- Giao owner cho từng workstream.
-- Đặt next update và next review time.
+- Select provisional severity per policy and evidence.
+- Document facts, hypotheses, unknowns, and confidence.
+- Assign Incident Commander/lead if thresholds are met.
+- Decide to freeze, roll back, or continue investigating under change guardrails.
+- Assign owners to each workstream.
+- Set next update and next review times.
 
-Nếu tác động nghiêm trọng đã rõ, không đợi hết 10 phút mới declare. Mốc thời gian chỉ giúp cấu trúc triage ban đầu.
+If severe impact is already clear, do not wait 10 minutes to declare. These milestones simply structure initial triage.
 
-## 16. Đánh giá user impact, capacity và blast radius
+## 16. Evaluate User Impact, Capacity, and Blast Radius
 
-Dùng các câu hỏi:
+Use these questions:
 
-| Chiều | Câu hỏi | Bằng chứng cần lấy |
+| Dimension | Question | Evidence to Gather |
 | --- | --- | --- |
-| User journey | Người dùng có hoàn thành browse/login/checkout/payment không? | Synthetic, business SLI, support reports |
-| Cohort | Region, tenant, app version hoặc payment method nào bị ảnh hưởng? | Aggregate metrics theo cohort |
-| Capacity | Còn bao nhiêu replica Ready? Có đủ cho traffic hiện tại/peak? | Endpoints, CPU/memory, request rate |
-| Duration | Tác động bắt đầu lúc nào, có tăng không? | Alert/change timeline |
-| Dependency | Có downstream queue, payment hoặc notification ảnh hưởng? | Dependency dashboard, queue age |
-| Data correctness | Có giao dịch pending, duplicate hoặc mismatch? | Ledger/reconciliation |
-| Security | Có dấu hiệu unauthorized access hoặc credential issue? | Audit/IAM evidence |
-| Workaround | Có route/region/version thay thế an toàn? | Owner validation |
-| Confidence | Nguồn nào mới nhất, còn gap nào? | Freshness, source coverage |
+| User journey | Can users complete browse/login/checkout/payment? | Synthetics, business SLIs, support aggregates |
+| Cohort | Which region, tenant, app version, or payment method is affected? | Cohort-level aggregate metrics |
+| Capacity | How many replicas remain Ready? Enough for current/peak load? | Endpoints, CPU/memory, request rate |
+| Duration | When did impact start; is it growing? | Alert/change timeline |
+| Dependency | Are downstream queues, payments, or notifications impacted? | Dependency dashboards, queue age |
+| Data correctness | Are there pending, duplicate, or mismatched transactions? | Ledger/reconciliation |
+| Security | Are there unauthorized access or credential signals? | Audit/IAM evidence |
+| Workaround | Is there a safe alternate route/region/version? | Owner validation |
+| Confidence | Which source is freshest; what gaps remain? | Freshness, source coverage |
 
-Nếu chỉ một pod không Ready nhưng còn capacity dư và user journey bình thường, initial assessment có thể là deployment failure với service degraded risk, không nhất thiết SEV-1. Nếu endpoints về 0 hoặc critical journey thất bại diện rộng, severity tăng theo impact matrix của tổ chức.
+If only one pod is unready with spare capacity remaining and normal user journeys, the initial assessment may be a deployment failure with degraded-service risk rather than SEV-1. If endpoints hit zero or critical journeys fail widely, severity rises according to the organization's impact matrix.
 
-### 16.1. Bảng impact snapshot
+### 16.1. Impact Snapshot Template
 
 ```text
 Incident ID:
@@ -523,81 +523,81 @@ Decision owner:
 Next update:
 ```
 
-## 17. Correlation không tự động là causation
+## 17. Correlation Is Not Causation
 
-Alert ngay sau deployment làm tăng khả năng change có liên quan, nhưng chưa chứng minh release là nguyên nhân.
+An alert immediately following a deployment raises the likelihood that the change is involved, but does not prove the release is the root cause.
 
-Kiểm tra các giả thuyết:
+Test competing hypotheses:
 
-| Giả thuyết | Dấu hiệu ủng hộ | Cách kiểm tra |
+| Hypothesis | Supporting Signals | Verification Method |
 | --- | --- | --- |
-| Readiness config sai | New pod fail probe; old pod Ready; endpoints giảm | Pod events, rendered pod spec, ReplicaSet diff |
-| Image lỗi | ImagePullBackOff/ErrImagePull | Pod events, image digest/registry status |
-| App regression | Pod Ready nhưng business request lỗi | Logs, traces, synthetic journey, business metrics |
-| Dependency incident đồng thời | Nhiều service lỗi cùng thời điểm | Dependency dashboard/status |
-| Capacity issue | Replica còn lại quá tải, latency tăng | Request rate, resource metrics, saturation |
-| Monitoring defect | Alert firing nhưng independent check bình thường | Verify monitor source and freshness |
-| Config/secret mismatch | Startup error, auth failure, missing config | Events/logs qua kênh được phép, change diff |
+| Misconfigured readiness | New pod fails probe; old pod Ready; endpoints drop | Pod events, rendered pod spec, ReplicaSet diff |
+| Broken image | `ImagePullBackOff` / `ErrImagePull` | Pod events, image digest/registry status |
+| App regression | Pod Ready but business requests fail | Logs, traces, synthetic journeys, business metrics |
+| Concurrent dependency incident | Multiple services fail simultaneously | Dependency dashboard/status |
+| Capacity issue | Remaining replicas overloaded; latency rises | Request rate, resource metrics, saturation |
+| Monitoring defect | Alert firing while independent checks are healthy | Verify monitor source and freshness |
+| Config/secret mismatch | Startup errors, auth failures, missing config | Permitted events/logs, change diff |
 
-Ghi hypothesis và evidence riêng. Không sửa log, xóa pod events hoặc xóa release history để làm sạch điều tra.
+Record hypotheses and evidence separately. Never edit logs, clear pod events, or wipe release history to tidy up an investigation.
 
-## 18. Freeze rollout: khi nào và phạm vi nào?
+## 18. Rollout Freeze: When and What Scope?
 
-Freeze là biện pháp ngăn thay đổi tiếp tục mở rộng blast radius. Freeze cần có phạm vi và owner:
+A freeze prevents changes from expanding blast radius. A freeze requires scope and an owner:
 
-- Dừng promotion của release hiện tại.
-- Tạm dừng các deployment tiếp theo của cùng service hoặc cùng dependency nếu có lý do.
-- Không mặc định đóng băng toàn bộ tổ chức.
-- Giữ nguyên evidence và trạng thái cần cho điều tra.
-- Ghi ai quyết định freeze, thời điểm và điều kiện gỡ freeze.
-- Tiếp tục các thay đổi emergency đã được policy phê duyệt nếu cần containment/recovery.
+- Stop promotion of the current release.
+- Pause subsequent deployments for the same service or shared dependency if justified.
+- Do not freeze the entire organization by default.
+- Preserve evidence and state needed for investigation.
+- Record who decided the freeze, when, and conditions to lift it.
+- Allow policy-approved emergency changes needed for containment/recovery.
 
-Freeze không phải rollback. Nó tạo khoảng ổn định để đánh giá và chọn hành động.
+A freeze is not a rollback. It buys stability to evaluate options and decide on action.
 
-## 19. Quyết định rollback hay tiếp tục điều tra
+## 19. Deciding Between Rollback and Further Investigation
 
-| Điều kiện | Hướng quyết định |
+| Condition | Decision Direction |
 | --- | --- |
-| New revision fail readiness, old revision healthy, rollback target đã biết và rollback risk thấp | Rollback thường là lựa chọn phù hợp |
-| User impact đang tăng và release có bằng chứng liên quan mạnh | Ưu tiên containment/rollback theo authority |
-| Không có user impact, capacity còn dư, nguyên nhân rõ và fix nhỏ đã được review | Có thể giữ rollout paused để điều tra/fix trong lab |
-| Rollback có nguy cơ làm mất dữ liệu hoặc không tương thích schema | Dừng và gọi Service/Data Owner; dùng recovery plan |
-| Có security compromise hoặc malicious change suspicion | Security Lead quyết định containment/evidence preservation; rollback không thay thế security response |
-| Release có migration irreversible | Không rollback mù; dùng forward-fix hoặc recovery plan đã duyệt |
+| New revision fails readiness, old revision healthy, known rollback target, low rollback risk | Rollback is usually appropriate |
+| User impact rising with strong evidence linking the release | Prioritize containment/rollback per authority |
+| No user impact, spare capacity exists, cause clear, small reviewed fix available | May keep rollout paused to investigate/fix in lab |
+| Rollback risks data loss or schema incompatibility | Stop and engage Service/Data Owner; follow recovery plan |
+| Suspected security compromise or malicious change | Security Lead decides containment/evidence preservation; rollback does not replace security response |
+| Release contains irreversible migration | Do not roll back blindly; use approved forward-fix or recovery plan |
 
-### 19.1. Rollback guardrails
+### 19.1. Rollback Guardrails
 
-Trước rollback, xác nhận:
+Before rolling back, verify:
 
-1. Previous known-good revision có tồn tại.
-2. Rollback không đảo ngược schema/data migration theo cách gây hỏng dữ liệu.
-3. Artifact cũ còn truy cập được và đã được kiểm tra.
-4. Người có authority phê duyệt.
-5. Phạm vi rollback và service/dependency rõ.
-6. Có post-rollback validation.
-7. Có kế hoạch nếu rollback thất bại.
+1. A previous known-good revision exists.
+2. Rollback does not reverse schema/data migrations in a destructive way.
+3. The older artifact remains accessible and verified.
+4. An authorized role approves.
+5. Rollback scope and affected services/dependencies are clear.
+6. Post-rollback validation exists.
+7. A fallback plan exists if rollback fails.
 
-Không rollback chỉ vì muốn làm dashboard xanh. Ghi decision, expected effect và risk.
+Never roll back just to turn a dashboard green. Record the decision, expected effect, and risk.
 
-## 20. Thực hiện rollback trong namespace lab
+## 20. Perform Rollback in the Lab Namespace
 
-Phần này chỉ dành cho Deployment demo-web trong namespace incident-lab của cluster local.
+This section applies strictly to Deployment `demo-web` in the `incident-lab` namespace on your local cluster.
 
-Ghi lại rollout history trước:
+Record rollout history first:
 
 ```powershell
 kubectl rollout history deployment/demo-web -n incident-lab
 kubectl get deployment demo-web -n incident-lab -o yaml
 ```
 
-Rollback về revision trước:
+Roll back to the previous revision:
 
 ```powershell
 kubectl rollout undo deployment/demo-web -n incident-lab
 kubectl rollout status deployment/demo-web -n incident-lab --timeout=120s
 ```
 
-Xác minh:
+Verify:
 
 ```powershell
 kubectl get deployment,replicaset,pods -n incident-lab -o wide
@@ -605,43 +605,43 @@ kubectl get endpoints demo-web -n incident-lab -o wide
 Invoke-WebRequest http://127.0.0.1:8080/ -UseBasicParsing
 ```
 
-Kết quả mong đợi: hai replica Ready, hai endpoints và HTTP 200. Nếu chưa đạt, không lặp lại rollback một cách mù quáng; thu thập events/logs, giữ incident owner và tiếp tục recovery runbook.
+Expected result: two Ready replicas, two endpoints, and HTTP 200. If unmet, do not blindly repeat the rollback; collect events/logs, maintain the incident owner, and follow the recovery runbook.
 
-## 21. Xác minh sau rollback
+## 21. Post-Rollback Verification
 
-Rollback chỉ được coi là có hiệu quả sau khi các gate phù hợp đạt:
+A rollback is effective only after relevant gates pass:
 
-| Gate | Điều kiện | Bằng chứng |
+| Gate | Condition | Evidence |
 | --- | --- | --- |
-| Deployment | Available replicas bằng desired replicas | Deployment status |
-| Pod readiness | Tất cả pod dự kiến Ready ổn định | Pod conditions |
-| Service routing | Endpoints phục hồi | Service endpoints |
-| User path | Synthetic/HTTP/business journey thành công | Synthetic result |
-| Latency/error | Trở về baseline hoặc SLO | Dashboard/SLI |
-| Capacity | Đủ tải hiện tại và dự phòng theo policy | Saturation/capacity view |
-| Data | Không có unknown/duplicate do release | Data Owner reconciliation |
-| Security | Không còn dấu hiệu active compromise trong scope | Security Lead evidence |
-| Observability | Metrics/logs/traces mới và đầy đủ | Telemetry health |
-| Change | Release bị dừng, version hiện tại được ghi | Deployment history/change record |
+| Deployment | Available replicas equal desired replicas | Deployment status |
+| Pod readiness | All expected pods stably Ready | Pod conditions |
+| Service routing | Endpoints restored | Service endpoints |
+| User path | Synthetic/HTTP/business journey succeeds | Synthetic results |
+| Latency/error | Returned to baseline or SLO | Dashboards/SLIs |
+| Capacity | Sufficient for current load and policy headroom | Saturation/capacity view |
+| Data | No unknowns/duplicates caused by release | Data Owner reconciliation |
+| Security | No active compromise signals in scope | Security Lead evidence |
+| Observability | Metrics/logs/traces fresh and complete | Telemetry health |
+| Change | Release halted; active version recorded | Deployment history/change record |
 
-Không downgrade chỉ vì rollout status báo Complete. Kiểm tra user journey và data correctness trước.
+Do not downgrade simply because `rollout status` reports Complete. Verify user journeys and data correctness first.
 
-## 22. Nếu rollback không khôi phục được service
+## 22. If Rollback Fails to Restore the Service
 
-1. Giữ Incident Commander/incident lead và owner rõ ràng.
-2. Không tiếp tục thử nhiều thay đổi không có decision record.
-3. Kiểm tra rollback target, deployment revision, image availability và config.
-4. Kiểm tra database/schema compatibility.
-5. Kiểm tra dependency incident đồng thời.
-6. Giữ evidence, events, logs và change references.
-7. Chọn forward-fix hoặc recovery procedure theo authority.
-8. Cập nhật severity theo user impact hiện tại.
-9. Thông báo stakeholder theo cadence.
-10. Ghi reopen/escalation trigger.
+1. Keep the Incident Commander/lead and owners clear.
+2. Stop applying unrecorded ad-hoc changes.
+3. Verify rollback target, deployment revision, image availability, and config.
+4. Check database/schema compatibility.
+5. Check for concurrent dependency incidents.
+6. Preserve evidence, events, logs, and change references.
+7. Select a forward-fix or recovery procedure per authority.
+8. Update severity based on actual user impact.
+9. Update stakeholders on cadence.
+10. Document reopen/escalation triggers.
 
-Nếu có nghi ngờ data corruption hoặc security compromise, giữ workstream tương ứng ngay cả khi HTTP service phục hồi.
+If data corruption or security compromise is suspected, keep those workstreams open even after HTTP service recovers.
 
-## 23. Mẫu initial incident assessment
+## 23. Sample Initial Incident Assessment
 
 ```yaml
 incident_id: "INC-LAB-004"
@@ -687,11 +687,11 @@ decision:
   next_review_utc: "2026-12-01T10:15:00Z"
 ```
 
-Đây là ví dụ lab. Không dùng lab-degraded như severity production. Khi áp dụng thực tế, dùng taxonomy và approval policy chính thức của tổ chức.
+This is a lab example. Never use `lab-degraded` as a production severity. In real operations, follow the organization's official taxonomy and approval policy.
 
-## 24. Communication update ban đầu
+## 24. Initial Communication Update
 
-Mẫu nội bộ:
+Internal template:
 
 ```text
 Initial assessment — booking-web deployment
@@ -704,149 +704,149 @@ Unknowns: capacity under production-like traffic and full journey impact
 Next update: 10:15 UTC
 ```
 
-Không viết “outage toàn hệ thống” nếu chỉ thấy một pod không Ready. Cũng không viết “không ảnh hưởng người dùng” chỉ dựa trên một lần HTTP 200.
+Do not write "system-wide outage" when only one pod is unready. Equally, do not write "no user impact" based on a single HTTP 200 response.
 
-## 25. Phân vai trong deployment incident
+## 25. Role Assignment in a Deployment Incident
 
-| Vai trò | Trách nhiệm trong 10 phút đầu |
+| Role | Responsibilities in First 10 Minutes |
 | --- | --- |
-| **Primary Responder** | Nhận alert, xác minh service/release, thu thập signals |
-| **Incident Commander/Lead** | Declare khi policy threshold đạt, phân vai, giữ cadence và quyết định escalation |
-| **Release Owner** | Cung cấp change diff, artifact, rollout plan và rollback target |
-| **Service Owner** | Đánh giá service health, capacity, SLO và recovery authority |
-| **SRE/Ops** | Kiểm tra Deployment/Pod/endpoints, telemetry và mitigation |
-| **Data Owner** | Kiểm tra data/transaction side effects nếu release chạm data path |
-| **Security Lead** | Đánh giá nếu release hoặc signals liên quan identity, secrets hay unauthorized behavior |
-| **Scribe** | Ghi timeline, facts, hypotheses, decisions và evidence refs |
-| **Communications** | Soạn status update theo facts đã xác minh |
+| **Primary Responder** | Acknowledge alert, verify service/release, collect signals |
+| **Incident Commander/Lead** | Declare if policy threshold met, assign roles, hold cadence, decide escalations |
+| **Release Owner** | Provide change diff, artifact, rollout plan, and rollback target |
+| **Service Owner** | Assess service health, capacity, SLO, and recovery authority |
+| **SRE/Ops** | Inspect Deployment/Pod/endpoints, telemetry, and mitigation |
+| **Data Owner** | Inspect data/transaction side effects if release touches data paths |
+| **Security Lead** | Assess if release or signals involve identity, secrets, or unauthorized behavior |
+| **Scribe** | Record timeline, facts, hypotheses, decisions, and evidence refs |
+| **Communications** | Draft status updates strictly from verified facts |
 
-Release Owner cung cấp thông tin change nhưng không tự động là Incident Commander. Người triển khai có thể tham gia điều tra; quyết định incident phải theo authority policy.
+The Release Owner provides change context but is not automatically the Incident Commander. The deployer can assist the investigation; incident decisions must follow authority policy.
 
-## 26. Bài thực hành A — Diễn tập rollout lỗi readiness
+## 26. Exercise A — Rehearse a Readiness Failure Rollout
 
-### 26.1. Nhiệm vụ
+### 26.1. Task
 
-Thực hiện phần 5 đến 13 trong namespace lab:
+Execute Sections 5 through 13 in the lab namespace:
 
-1. Xác minh cluster context.
-2. Tạo namespace có label lab.
-3. Deploy baseline và xác minh hai endpoints.
-4. Ghi baseline user path.
-5. Apply manifest readiness lỗi.
-6. Quan sát rollout timeout, pod conditions và endpoints.
-7. Chạy smoke check nhỏ.
-8. Thu thập events, logs và rollout history.
-9. Điền initial impact snapshot.
-10. Chọn freeze/rollback theo guardrails.
+1. Verify cluster context.
+2. Create a namespace with lab labels.
+3. Deploy the baseline and verify two endpoints.
+4. Record the baseline user path.
+5. Apply the faulty readiness manifest.
+6. Observe rollout timeout, pod conditions, and endpoints.
+7. Run a small smoke check.
+8. Collect events, logs, and rollout history.
+9. Fill out the initial impact snapshot.
+10. Choose freeze/rollback per guardrails.
 
-### 26.2. Bằng chứng cần nộp
+### 26.2. Evidence to Submit
 
-- Release record CHG-LAB-004.
+- Release record `CHG-LAB-004`.
 - Baseline Deployment/Pods/endpoints.
-- Deployment/ReplicaSet/Pod state sau fault injection.
-- Event/log references thể hiện readiness failure.
-- Số endpoints trước và sau.
-- Synthetic/HTTP result và timestamp.
-- Impact snapshot và initial severity rationale.
-- Decision log cho freeze/rollback.
+- Deployment/ReplicaSet/Pod state after fault injection.
+- Event/log references showing readiness failure.
+- Endpoint counts before and after.
+- Synthetic/HTTP results and timestamps.
+- Impact snapshot and initial severity rationale.
+- Decision log for freeze/rollback.
 - Post-rollback verification.
 
-Không đưa cluster credentials, kubeconfig, token hoặc thông tin cá nhân vào bài nộp.
+Never include cluster credentials, `kubeconfig`, tokens, or personal data in submissions.
 
-## 27. Bài thực hành B — Phân biệt ba kiểu release failure
+## 27. Exercise B — Distinguish Three Release Failure Types
 
-Không cần tạo thêm fault nếu lab đã hoàn tất. Dùng các case card sau để đánh giá:
+No extra fault injection is needed if the lab is complete. Evaluate these case cards:
 
-| Case | Tín hiệu | Câu hỏi đánh giá |
+| Case | Signal | Assessment Questions |
 | --- | --- | --- |
-| **A. Readiness regression** | Pod Running nhưng Ready=False; endpoints giảm | Process có chạy? Service còn capacity? User path còn thành công? |
-| **B. ImagePullBackOff** | New pod không tải được image; old pod còn Ready | Đây là artifact/registry issue hay service outage? Rollout có mở rộng blast radius không? |
-| **C. App regression** | Pod Ready nhưng business endpoint trả 5xx | Probe có phản ánh readiness thật không? Synthetic/business SLI nói gì? |
+| **A. Readiness regression** | Pod Running, Ready=False; endpoints drop | Is the process running? Does capacity remain? Do user paths still succeed? |
+| **B. ImagePullBackOff** | New pod cannot pull image; old pod Ready | Is this an artifact/registry issue or service outage? Does rollout expand blast radius? |
+| **C. App regression** | Pod Ready, but business endpoint returns 5xx | Does the probe reflect real readiness? What do synthetics/business SLIs say? |
 
-Với mỗi case, ghi:
+For each case, record:
 
-- Facts và nguồn.
+- Facts and sources.
 - Hypotheses.
 - User impact/cohort.
 - Blast radius.
-- Initial severity theo policy.
+- Initial severity per policy.
 - Freeze/rollback/forward-fix recommendation.
-- Owner và next update.
+- Owner and next update.
 
-### 27.1. Câu hỏi phản biện
+### 27.1. Reflection Questions
 
-- Nếu pod Ready nhưng checkout thất bại, readiness probe đang kiểm tra đúng điều gì?
-- Nếu pod không Ready nhưng còn pod cũ, service có thực sự outage?
-- Nếu rollback đưa image cũ lên nhưng schema đã migrate, có rủi ro gì?
-- Nếu alert xuất hiện trước deploy nhưng chỉ được page sau deploy, cần kiểm tra timestamp nào?
-- Nếu deployment hoàn tất nhưng business metric tiếp tục giảm, ai quyết định rollback tiếp?
+- If a pod is Ready while checkout fails, what is the readiness probe actually checking?
+- If new pods are unready while old pods remain, is the service truly experiencing an outage?
+- If rolling back restores the old image after a schema migration ran, what risks arise?
+- If an alert fired before the deploy but paged only after the deploy, which timestamps must be checked?
+- If a deployment finishes while business metrics keep falling, who decides whether to roll back further?
 
-## 28. Bài thực hành C — Initial assessment tabletop
+## 28. Exercise C — Initial Assessment Tabletop
 
-### 28.1. Kịch bản
+### 28.1. Scenario
 
-Một release booking-web được promote tới region-a. Trong ba phút:
+A `booking-web` release is promoted to `region-a`. Within three minutes:
 
-- Rollout status không tiến triển.
-- Ready replicas giảm từ 6 xuống 3.
-- Synthetic checkout bắt đầu chậm.
-- Checkout error ratio tăng từ baseline 0,4% lên 6%.
-- Payment Adapter dashboard bình thường.
-- Một enterprise tenant báo không thể hoàn tất booking.
-- Chưa có evidence về data exposure.
+- Rollout status stops progressing.
+- Ready replicas drop from 6 to 3.
+- Synthetic checkout slows down.
+- Checkout error ratio rises from a 0.4% baseline to 6%.
+- Payment Adapter dashboard looks normal.
+- An enterprise tenant reports being unable to complete bookings.
+- No evidence of data exposure exists yet.
 
 ### 28.2. Injects
 
-| Thời điểm | Bằng chứng mới | Việc cần làm |
+| Time | New Evidence | Required Action |
 | --- | --- | --- |
-| T+0 | Deployment alert firing | Xác minh change và release |
-| T+2 | Ready replicas giảm 50% | Kiểm tra endpoints/capacity |
-| T+4 | Synthetic latency tăng | Kiểm tra user journey |
-| T+6 | Checkout errors 6% | Tính cohort và severity |
-| T+8 | Enterprise tenant bị chặn | Đánh giá critical customer impact |
-| T+10 | Release owner cung cấp probe diff | Cập nhật hypothesis |
-| T+12 | Rollback target đã xác minh | Quyết định rollback theo authority |
-| T+15 | SLI bắt đầu phục hồi | Chưa đóng, kiểm tra data/transactions |
-| T+20 | Pending payment outcomes được đối soát | Cập nhật data state và severity |
-| T+25 | Một alert audit xuất hiện | Security Lead đánh giá độc lập |
+| T+0 | Deployment alert firing | Verify change and release |
+| T+2 | Ready replicas drop 50% | Check endpoints/capacity |
+| T+4 | Synthetic latency rises | Check user journey |
+| T+6 | Checkout errors at 6% | Calculate cohort and severity |
+| T+8 | Enterprise tenant blocked | Evaluate critical customer impact |
+| T+10 | Release owner provides probe diff | Update hypothesis |
+| T+12 | Rollback target verified | Decide rollback per authority |
+| T+15 | SLIs begin recovering | Do not close; check data/transactions |
+| T+20 | Pending payment outcomes reconciled | Update data state and severity |
+| T+25 | An audit alert appears | Security Lead assesses independently |
 
-### 28.3. Đầu ra
+### 28.3. Outputs
 
 1. Initial incident assessment.
-2. Severity rationale theo user impact.
-3. Change correlation và evidence map.
+2. User-impact-based severity rationale.
+3. Change correlation and evidence map.
 4. Freeze/rollback decision record.
-5. Timeline và role assignments.
+5. Timeline and role assignments.
 6. Status update.
-7. Recovery gates và reopen triggers.
-8. Post-incident actions có owner.
+7. Recovery gates and reopen triggers.
+8. Post-incident actions with owners.
 
-## 29. Các lỗi đánh giá ban đầu thường gặp
+## 29. Common Initial Assessment Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ nhìn rollout status | Nhầm deployment failure với user outage | Kiểm tra endpoints và user journey |
-| Chỉ nhìn pod Running | Bỏ qua readiness và service routing | Kiểm tra Ready condition |
-| Thấy alert sau deploy rồi kết luận root cause | Bỏ qua dependency/monitoring issue đồng thời | Ghi hypothesis, kiểm tra bằng chứng |
-| Rollback ngay không xem schema | Có thể làm hỏng data compatibility | Kiểm tra migration và rollback plan |
-| Chờ root cause mới declare | Tác động có thể lan rộng | Initial assessment dựa trên facts, reassess sau |
-| Chỉ kiểm tra một HTTP 200 | Không chứng minh capacity hoặc cohort khác | Dùng synthetic và business SLI |
-| Không freeze promotion | Release tiếp tục lan sang region khác | Pause promotion theo policy |
-| Xóa pod/log trước khi ghi evidence | Mất dấu vết | Thu thập events, logs, revision trước |
-| Downgrade ngay khi endpoints phục hồi | Bỏ qua transaction/data/security residual | Recovery gates theo từng domain |
-| Không ghi ai quyết định | Không thể audit hoặc handoff | Decision owner/time/rationale |
+| Looking only at rollout status | Confusing deployment failure with user outage | Inspect endpoints and user journeys |
+| Looking only at pod Running | Ignoring readiness and service routing | Check Ready conditions |
+| Assuming deploy caused alert immediately | Missing concurrent dependency/monitoring issues | Record hypotheses; verify with evidence |
+| Rolling back without checking schema | Can break data compatibility | Check migrations and rollback plan |
+| Waiting for root cause to declare | Impact may widen | Base initial assessment on facts; reassess later |
+| Checking only one HTTP 200 | Does not prove capacity or other cohorts | Use synthetics and business SLIs |
+| Failing to freeze promotion | Faulty release spreads to other regions | Pause promotion per policy |
+| Deleting pods/logs before capturing evidence | Loses forensic trail | Capture events, logs, and revisions first |
+| Downgrading as soon as endpoints recover | Misses transaction/data/security residuals | Require per-domain recovery gates |
+| Failing to record decision maker | Impossible to audit or hand off | Record decision owner, time, and rationale |
 
-## 30. Cleanup lab
+## 30. Lab Cleanup
 
-Sau khi lưu artifact bài tập:
+After saving exercise artifacts:
 
-1. Dừng port-forward bằng Ctrl+C.
-2. Xác minh namespace thuộc bài lab bằng label.
-3. Kiểm tra tài nguyên trong namespace.
-4. Chỉ xóa namespace do chính bạn tạo và xác nhận không có tài nguyên khác cần giữ.
-5. Không xóa namespace nếu ownership chưa rõ.
+1. Stop `port-forward` with `Ctrl+C`.
+2. Verify the lab namespace using its labels.
+3. Inspect resources inside the namespace.
+4. Delete only the namespace you created after confirming no other needed resources exist inside.
+5. Do not delete a namespace if ownership is unclear.
 
-Kiểm tra:
+Inspect:
 
 ```powershell
 kubectl get namespace incident-lab --show-labels
@@ -854,19 +854,19 @@ kubectl get all -n incident-lab
 kubectl get configmap,secret,pvc -n incident-lab
 ```
 
-Nếu namespace chỉ chứa tài nguyên của lab và label đúng, xóa:
+If the namespace holds only lab resources and carries the right labels, delete it:
 
 ```powershell
 kubectl delete namespace incident-lab
 ```
 
-Lệnh cuối xóa toàn bộ tài nguyên trong namespace. Nếu namespace có tài nguyên khác hoặc không phải namespace do bạn tạo, không chạy lệnh này; nhờ cluster owner xử lý theo quy trình.
+This final command deletes all resources in the namespace. If the namespace contains other resources or was not created by you, do not run this command; ask the cluster owner to handle it per procedure.
 
-## 31. Bài nộp và rubric
+## 31. Deliverables and Rubric
 
-### 31.1. Artifact cần nộp
+### 31.1. Required Artifacts
 
-- deployment-good.yaml và deployment-bad-readiness.yaml.
+- `deployment-good.yaml` and `deployment-bad-readiness.yaml`.
 - Release/change record.
 - Baseline evidence.
 - Rollout failure evidence.
@@ -875,21 +875,21 @@ Lệnh cuối xóa toàn bộ tài nguyên trong namespace. Nếu namespace có 
 - Freeze/rollback decision record.
 - Communication update.
 - Post-rollback validation.
-- Tabletop notes và action items.
+- Tabletop notes and action items.
 
 ### 31.2. Rubric
 
-| Năng lực | Trọng số | Đạt khi |
+| Competency | Weight | Proficient When |
 | --- | ---: | --- |
-| Release preparation | 15% | Change, artifact, owner, probes và rollback plan rõ |
-| Safe execution | 15% | Context/namespace được xác minh; fault chỉ trong lab |
-| Technical diagnosis | 20% | Phân biệt Deployment/ReplicaSet/Pod/endpoint và evidence |
-| User impact assessment | 20% | Journey, cohort, capacity, duration và blast radius được đánh giá |
-| Decision quality | 15% | Freeze/rollback có authority, rationale và guardrails |
-| Recovery/communication | 15% | Có verification gates, status, handoff và residuals |
+| Release preparation | 15% | Change, artifact, owner, probes, and rollback plan are clear |
+| Safe execution | 15% | Context/namespace verified; faults strictly inside lab |
+| Technical diagnosis | 20% | Distinguishes Deployment/ReplicaSet/Pod/endpoints and evidence |
+| User impact assessment | 20% | Evaluates journey, cohort, capacity, duration, and blast radius |
+| Decision quality | 15% | Freeze/rollback backed by authority, rationale, and guardrails |
+| Recovery/communication | 15% | Includes verification gates, status, handoff, and residuals |
 
-Điều kiện bắt buộc: không thao tác production; không dùng credential thật; không xóa evidence trước khi ghi nhận; không tuyên bố recovery chỉ dựa trên rollout Complete.
+Mandatory conditions: no production changes; no real credentials; no deleting evidence before recording; never claim recovery based solely on rollout Complete.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-Deployment failure là tín hiệu cần điều tra, còn incident severity phụ thuộc vào tác động thực tế và rủi ro tới người dùng. Hãy xác minh context và namespace trước mọi thao tác, ghi release/change record và baseline, sau đó quan sát Deployment, ReplicaSet, Pod readiness và Service endpoints. Liên hệ change với alert bằng timestamp và bằng chứng; không nhầm tương quan với nguyên nhân. Đánh giá user journey, cohort, capacity còn lại, dependency, data/security signals và confidence. Freeze promotion để giới hạn blast radius; rollback khi known-good target, compatibility và authority đã được xác minh. Sau rollback, kiểm tra replicas, endpoints, synthetic journey, SLI, data correctness và security state trước khi downgrade hoặc đóng incident. Ghi rõ facts, hypotheses, unknowns, decision owner và next update để người tiếp quản hiểu trạng thái ngay.
+A deployment failure is a signal to investigate, whereas incident severity depends on actual impact and risk to users. Verify context and namespace before every operation, record the release/change record and baseline, then inspect Deployment, ReplicaSet, Pod readiness, and Service endpoints. Correlate changes with alerts using timestamps and evidence; never confuse correlation with causation. Assess user journeys, cohorts, remaining capacity, dependencies, data/security signals, and confidence. Freeze promotion to limit blast radius; roll back once a known-good target, compatibility, and authority are verified. After rollback, validate replicas, endpoints, synthetic journeys, SLIs, data correctness, and security state before downgrading or closing the incident. Record facts, hypotheses, unknowns, decision owners, and next updates clearly so anyone taking over understands the state immediately.

@@ -1,51 +1,51 @@
-# 502, 503, 504 và lỗi ở gateway, ứng dụng hoặc phụ thuộc
+# 502, 503, 504 and Failures in Gateways, Applications, or Dependencies
 
-Một client gọi `POST /api/v1/orders`, chờ bốn giây rồi nhận `504 Gateway Timeout`. Lệnh ghi đơn có bị rollback không? Không thể kết luận chỉ từ mã 504: gateway có thể ngừng chờ trong khi Spring Boot vẫn xử lý và database **đã commit**. Ở lần khác, cùng endpoint nhận `502 Bad Gateway` vì reverse proxy không kết nối được upstream hoặc nhận phản hồi HTTP không hợp lệ. Còn `503 Service Unavailable` có thể do gateway không có backend sẵn sàng, do chính API chủ động từ chối tải, hoặc do một service phụ thuộc đang bảo trì.
+A client calls `POST /api/v1/orders`, waits four seconds, and receives `504 Gateway Timeout`. Did the order write roll back? You cannot tell from `504` alone: the gateway may have stopped waiting while Spring Boot kept processing and the database **committed**. Another time, the exact same endpoint returns `502 Bad Gateway` because the reverse proxy could not connect upstream or received an invalid HTTP response. Meanwhile, `503 Service Unavailable` can mean the gateway had no ready backend, the API intentionally shed load, or a dependent service is under maintenance.
 
-Trong mô-đun **INTEGRATION_API_REST**, hợp đồng HTTP quy định resource, URI, phương thức, mã trạng thái, xử lý lỗi, cache, idempotency và kiểm thử. Chương **Chẩn đoán sự cố** sử dụng hợp đồng ấy để trả lời ba câu hỏi thực tế: **Ai phát ra status? Lỗi gốc nằm ở hop nào? Việc ghi dữ liệu đã hoàn tất đến đâu?** Bài này tập trung vào chuỗi client → Nginx/Ingress/API Gateway → Java/Spring Boot → database/HTTP dependency/message broker, với ví dụ cấu hình, log, trace, runbook và test.
+In the **INTEGRATION_API_REST** module, the HTTP contract defines resources, URIs, methods, status codes, error handling, caching, idempotency, and testing. The **Troubleshooting** chapter uses that contract to answer three practical questions: **Who generated the status? Which hop failed? How far did data writes actually commit?** This lesson focuses on the chain client → Nginx/Ingress/API Gateway → Java/Spring Boot → database/HTTP dependency/message broker, with configs, logs, traces, runbooks, and tests.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích chính xác ý nghĩa `502`, `503` và `504` theo ngữ nghĩa HTTP, phân biệt chúng với `500`, `429`, `408` và lỗi mất kết nối.
-2. Xác định **tầng tạo response** dựa trên gateway access log, upstream status/timings, ứng dụng Spring, trace và health/endpoint state.
-3. Chẩn đoán lỗi DNS/upstream address, TLS, connection refused, no healthy endpoints, read timeout, pool saturation, deadlock và dependency outage.
-4. Thiết kế ngân sách timeout xuyên chuỗi gọi; hiểu tại sao timeout không đồng nghĩa transaction rollback và tại sao retry `POST` có thể gây tác dụng phụ trùng.
-5. Chọn cấu hình timeout, readiness, overload response, retry/circuit breaker phù hợp mà không biến một lỗi tạm thời thành retry storm.
-6. Viết test với MockMvc, WireMock/Testcontainers và E2E qua gateway, chứng minh cả **response HTTP** lẫn **trạng thái nghiệp vụ sau lỗi**.
+1. Accurately explain `502`, `503`, and `504` under HTTP semantics, distinguishing them from `500`, `429`, `408`, and dropped connections.
+2. Pinpoint the **response-generating layer** from gateway access logs, upstream status/timings, Spring logs, traces, and health/endpoint state.
+3. Diagnose DNS/upstream address errors, TLS issues, connection refused, no healthy endpoints, read timeouts, pool saturation, deadlocks, and dependency outages.
+4. Design timeout budgets across call chains; understand why timeouts do not imply transaction rollbacks and why retrying `POST` can duplicate side effects.
+5. Select timeouts, readiness probes, overload responses, and retry/circuit-breaker settings without turning transient blips into retry storms.
+6. Write MockMvc, WireMock/Testcontainers, and gateway E2E tests verifying both **HTTP responses** and **post-failure business state**.
 
-**Nguyên tắc điều tra:** *nơi xuất hiện 502/503/504 không nhất thiết là nơi gây ra lỗi gốc*. Gateway có thể trả 504 vì một SQL query ở database chạy quá lâu, còn ứng dụng có thể trả 503 vì HTTP dependency trả 503 mà chính sách nghiệp vụ không cho fallback.
+**Investigation principle:** *where 502/503/504 appears is not necessarily where the root cause lies*. A gateway may return `504` due to a slow database SQL query, while the app may return `503` because an HTTP dependency returned `503` and business rules forbid fallback.
 
-## 2. Hiểu đúng 502, 503 và 504
+## 2. Understanding 502, 503, and 504 Accurately
 
-Theo ngữ nghĩa HTTP (RFC 9110), ba status thể hiện những tình huống khác nhau:
+Under HTTP semantics (RFC 9110), these three statuses represent distinct conditions:
 
-| Status | Ý nghĩa tổng quát | Chủ thể thường phát ra | Điều **không** thể suy ra |
+| Status | General meaning | Typical issuer | What you **cannot** infer |
 | --- | --- | --- | --- |
-| **502 Bad Gateway** | Server đóng vai gateway/proxy nhận phản hồi không hợp lệ từ upstream khi cố hoàn thành request | Reverse proxy, API gateway, ingress hoặc service đang đóng vai gateway | Không kết luận upstream đã rollback, không kết luận mọi 502 đều do JSON body sai |
-| **503 Service Unavailable** | Server hiện không thể xử lý request, thường do quá tải hoặc bảo trì, có thể tạm thời | Gateway hoặc ứng dụng, đôi khi policy của load balancer | Không bảo đảm outage ngắn, không bảo đảm có retry an toàn |
-| **504 Gateway Timeout** | Gateway/proxy không nhận được phản hồi kịp thời từ upstream cần thiết | Gateway, reverse proxy hoặc service đóng vai gateway | Không kết luận upstream chưa nhận request hoặc chưa commit |
+| **502 Bad Gateway** | Server acting as gateway/proxy received an invalid response from upstream while trying to fulfill the request | Reverse proxy, API gateway, ingress, or a service acting as a gateway | Cannot assume upstream rolled back; cannot assume all 502s mean bad JSON bodies |
+| **503 Service Unavailable** | Server is currently unable to handle the request, typically due to overload or maintenance, often temporary | Gateway or application, sometimes load balancer policy | Cannot guarantee outage is brief; cannot assume retries are safe |
+| **504 Gateway Timeout** | Gateway/proxy did not receive a timely response from an upstream required to complete the request | Gateway, reverse proxy, or a service acting as a gateway | Cannot assume upstream never received the request or did not commit |
 
-**502** thường được ghi trong Nginx khi kết nối bị từ chối, upstream đóng kết nối quá sớm hoặc gửi header HTTP không hợp lệ; quy tắc và status cụ thể phụ thuộc loại sự cố/cấu hình proxy. **503** thường mô tả tình trạng không sẵn sàng hoặc quá tải; một gateway không có endpoint khỏe cũng có thể trả 503, nhưng trong vài triển khai lại có thể trả 502 hoặc lỗi khác. **504** thường xảy ra khi gateway đã cố gọi upstream nhưng hết thời gian chờ connect/read theo chính sách.
+**502** is commonly logged by Nginx on connection refused, premature upstream close, or malformed HTTP headers; exact rules and statuses vary by failure mode and proxy config. **503** indicates unavailability or overload; a gateway with zero healthy endpoints often emits `503`, though some setups emit `502` or another code. **504** typically occurs when the gateway contacted upstream yet hit its connect/read timeout policy.
 
-### 2.1. So sánh với những status dễ nhầm
+### 2.1. Distinguishing Commonly Confused Statuses
 
-| Status | Phân biệt khi triage |
+| Status | How to distinguish during triage |
 | --- | --- |
-| `500 Internal Server Error` | Lỗi nội bộ chung; có thể do Spring/DB/mapper. Nếu gateway chỉ chuyển tiếp 500, **không** nên gọi đó là lỗi 502 của gateway |
-| `429 Too Many Requests` | Giới hạn lưu lượng/quota áp dụng cho client/tenant hoặc chính sách; khác overload chung của service |
-| `408 Request Timeout` | Server không nhận được request hoàn chỉnh trong thời gian sẵn sàng chờ; không tương đương 504 chờ upstream response |
-| `401 Unauthorized` / `403 Forbidden` | Lỗi xác thực/phân quyền; gateway auth có thể chặn trước ứng dụng, không phải lỗi hạ tầng |
-| `404 Not Found` | Route/resource không tìm thấy hoặc chính sách che resource; không phải 502/503/504 |
-| `499` trong Nginx log | **Không chuẩn HTTP**; Nginx thường dùng nội bộ để ghi client đóng kết nối trước khi server hoàn tất, không phải status gửi cho client |
-| Network/TLS error, không có HTTP response | Client có thể thấy “connection reset”, “TLS handshake failure”, “DNS error”; đừng bịa status 502/504 khi chưa có response thực |
+| `500 Internal Server Error` | Generic internal failure—e.g., Spring/DB/mapper bug. If the gateway merely forwards `500`, **do not** call it a gateway `502` |
+| `429 Too Many Requests` | Rate/quota limit applied to client/tenant/policy; distinct from general service overload |
+| `408 Request Timeout` | Server did not receive the complete request from the client in time; not `504` waiting on upstream |
+| `401 Unauthorized` / `403 Forbidden` | Authentication/authorization failure; gateway auth blocking pre-app is not an infra outage |
+| `404 Not Found` | Route/resource missing or existence hidden by policy; not `502/503/504` |
+| `499` in Nginx logs | **Non-standard HTTP**; Nginx uses it internally when the client closes the connection early, not sent to clients |
+| Network/TLS error, no HTTP response | Client sees "connection reset", "TLS handshake failure", or "DNS error"; do not invent `502/504` when no HTTP response arrived |
 
-Phần thân lỗi cũng là manh mối: `502 text/html` có thể là trang lỗi mặc định của proxy, còn `503 application/problem+json` có thể do Spring `@RestControllerAdvice` phát. Tuy nhiên proxy có thể thay error page, status hoặc content type. Chỉ nhìn trang HTML/JSON **không chứng minh** nguồn lỗi; phải đối chiếu log/trace tại từng hop.
+The response body is also a clue: `502 text/html` may be a proxy's default error page, while `503 application/problem+json` may come from Spring `@RestControllerAdvice`. Still, proxies can rewrite error pages, statuses, or content types. Inspecting HTML vs. JSON **never proves** the origin alone; correlate logs and traces across hops.
 
-## 3. Bản đồ các hop và nơi phát sinh lỗi
+## 3. Hop Map and Where Failures Originate
 
-Giả sử kiến trúc:
+Consider this architecture:
 
 ~~~mermaid
 flowchart LR
@@ -61,53 +61,53 @@ flowchart LR
     M -.-> H
 ~~~
 
-Một response `504` nhìn thấy ở client có thể do **edge chờ gateway**, **gateway chờ Spring**, hoặc **Spring như một gateway chờ shipping API và tự ánh xạ lỗi thành 504**. Cần phân biệt:
+A `504` seen by the client could come from **edge waiting on gateway**, **gateway waiting on Spring**, or **Spring acting as a gateway waiting on Shipping API and mapping the timeout to 504**. Separate clearly:
 
-- **Response origin:** thành phần thật sự tạo status/body mà client nhận.
-- **Failing hop:** kết nối/thao tác đầu tiên bị lỗi hoặc vượt timeout.
-- **Root cause:** nguyên nhân khiến hop đó không đáp ứng, ví dụ SQL giữ lock, GC pause, connection pool đầy, DNS lỗi, rollout mất endpoints hay provider quá tải.
-- **Business outcome:** transaction/resource có commit hay side effect ngoài hệ thống có xảy ra không.
+- **Response origin:** the component that actually generated the status/body returned to the client.
+- **Failing hop:** the first connection/call that failed or timed out.
+- **Root cause:** why that hop failed to respond—e.g., held SQL locks, GC pauses, full connection pools, DNS errors, empty rollout endpoints, or provider overload.
+- **Business outcome:** whether transactions committed or external side effects executed.
 
-Ví dụ có thể **response origin = Nginx**, **failing hop = Nginx → Spring read timeout**, **root cause = HikariCP pending do SQL bị lock**, còn **business outcome = chưa commit** hoặc **đã commit nhưng response quá muộn** tùy timeline.
+For example: **response origin = Nginx**, **failing hop = Nginx → Spring read timeout**, **root cause = HikariCP pending on SQL locks**, and **business outcome = uncommitted** or **committed after response deadline** depending on exact timing.
 
-### 3.1. Decision tree sơ bộ
+### 3.1. Initial Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Client nhận 502 / 503 / 504"] --> B{"Có HTTP response và status xác thực được?"}
-    B -- "Không" --> C["Điều tra DNS / TLS / TCP / client timeout"]
-    B -- "Có" --> D{"Gateway có upstream request tương ứng?"}
-    D -- "Không" --> E["Route, local rejection, no healthy backend, cache/WAF"]
-    D -- "Có" --> F{"Ứng dụng nhận request và ghi trace?"}
-    F -- "Không" --> G["Connect/TLS/Service endpoints/proxy header timeout"]
-    F -- "Có" --> H{"Ứng dụng tự trả 5xx?"}
-    H -- "Có" --> I["Spring exception, DB/outbound client, overload policy"]
-    H -- "Không" --> J["Gateway timeout/invalid response/client disconnect"]
-    I --> K["Xác minh commit/side effects và retry"]
+    A["Client receives 502 / 503 / 504"] --> B{"Verified HTTP response and status?"}
+    B -- "No" --> C["Investigate DNS / TLS / TCP / client timeout"]
+    B -- "Yes" --> D{"Does gateway show matching upstream call?"}
+    D -- "No" --> E["Routing, local rejection, no healthy backends, cache/WAF"]
+    D -- "Yes" --> F{"Did app receive request and log trace?"}
+    F -- "No" --> G["Connect/TLS/Service endpoints/proxy header timeout"]
+    F -- "Yes" --> H{"Did app itself emit 5xx?"}
+    H -- "Yes" --> I["Spring exception, DB/outbound client, overload policy"]
+    H -- "No" --> J["Gateway timeout/invalid response/client disconnect"]
+    I --> K["Verify commit/side effects and retry safety"]
     J --> K
 ~~~
 
-Đây là sơ đồ **điều tra**, không phải máy suy luận chính xác từ một status. Tracing sampling, log bị mất, gateway cache hoặc một request bị cắt kết nối có thể khiến “không thấy log” nhưng thực tế backend đã chạy. Hãy đối chiếu nhiều dấu hiệu, theo đúng request ID và timestamp.
+This is an **investigation guide**, not a deterministic state machine from a single status. Trace sampling, dropped logs, gateway caches, or aborted sockets can make it look like "no logs exist" even when the backend ran. Correlate multiple signals using exact request IDs and timestamps.
 
-## 4. Thu thập bằng chứng trước khi thay cấu hình
+## 4. Gather Evidence Before Changing Configurations
 
-Tối thiểu cần có:
+Minimum evidence to collect:
 
-| Dữ liệu | Ví dụ | Mục đích |
+| Data | Example | Purpose |
 | --- | --- | --- |
-| Method, URL public, query đã lọc | `POST https://api.example.test/api/v1/orders` | Xác định đúng endpoint và route |
-| Status/content type/body ngắn | `504 text/html` hoặc Problem Details | Phân biệt response từ các tầng |
-| Thời điểm và thời lượng | UTC timestamp, 4.51 giây | So timeout budget giữa client/edge/gateway/app |
-| Request/correlation ID | `X-Request-ID: diag-order-17` | Nối log giữa các hop |
-| Version/instance/region | `orders-api v42, pod-3` | Tìm rollout/version skew/zone lỗi |
-| Gateway `status/upstream_status` | `504 / -` hoặc nhiều giá trị | Biết gateway có chọn/gọi upstream và nhận gì |
-| Timing từng hop | connect/header/response time | Xác định chậm ở connect hay sau khi kết nối |
-| App spans/metrics | controller, DB, HTTP client, pool wait | Xác định điểm nghẽn |
-| Trạng thái nghiệp vụ | Order ID, idempotency record, outbox | Kiểm tra commit/duplicate/partial effect |
+| Method, public URL, scrubbed query | `POST https://api.example.test/api/v1/orders` | Identify exact endpoint and route |
+| Status / content type / short body | `504 text/html` or Problem Details | Separate responses by layer |
+| Timestamp and duration | UTC timestamp, 4.51 seconds | Compare timeout budgets across client/edge/gateway/app |
+| Request / correlation ID | `X-Request-ID: diag-order-17` | Stitch logs across hops |
+| Version / instance / region | `orders-api v42, pod-3` | Spot rollouts, version skew, or zone failures |
+| Gateway `status/upstream_status` | `504 / -` or comma-separated values | See whether gateway picked/called upstream and what came back |
+| Per-hop timings | connect / header / response times | Separate connect stalls from post-connect latency |
+| App spans / metrics | controller, DB, HTTP client, pool waits | Pinpoint internal bottleneck |
+| Business state | Order ID, idempotency record, outbox | Verify commit, duplicates, or partial effects |
 
-Không ghi `Authorization`, session cookie, refresh token, API key hoặc body chứa PII vào ticket và log chẩn đoán. Nếu cần ID để đối chiếu, dùng dữ liệu test, masking hoặc quyền truy cập hạn chế; request ID không nên biến thành một metric label có cardinality cao.
+Never log `Authorization`, session cookies, refresh tokens, API keys, or PII bodies in tickets or diagnostic logs. Use synthetic test data, masking, or restricted access when IDs are needed; never turn request IDs into high-cardinality metric labels.
 
-### 4.1. Reproduce bằng curl, không phá TLS
+### 4.1. Reproducing with curl Without Disabling TLS
 
 ~~~bash
 curl --silent --show-error --include \
@@ -119,7 +119,7 @@ curl --silent --show-error --include \
   "https://api.example.test/api/v1/orders/8c9b4ca4-2211-4cd0-a949-d176bcb8e35f"
 ~~~
 
-`--connect-timeout` và `--max-time` là timeout của **lệnh curl**, không cấu hình server. Dùng token riêng môi trường test và không đưa secret thật vào shell history/CI output. Nếu cần xem TLS/connect timing, dùng `curl --write-out`:
+`--connect-timeout` and `--max-time` are **`curl`'s own client timeouts**, not server settings. Use dedicated test tokens and keep real secrets out of shell history and CI logs. To inspect TLS/connect timings, use `curl --write-out`:
 
 ~~~bash
 curl --silent --output /dev/null \
@@ -128,13 +128,13 @@ curl --silent --output /dev/null \
   "https://api.example.test/actuator/health"
 ~~~
 
-Lệnh trên chỉ là ví dụ đo kỹ thuật cho endpoint mà người kiểm thử **được phép truy cập**; health endpoint có thể không nằm ở public route. `time_starttransfer` gồm nhiều công đoạn đến byte đầu tiên và **không tự tách được** DB wait, outbound HTTP và gateway queue. Nếu curl hết hạn trước khi nhận HTTP response, `http_code` có thể là `000`; đó **không phải status 504**. Đừng dùng `-k/--insecure` để coi như “đã chữa” sự cố: nó bỏ kiểm tra chứng chỉ, có thể che lỗi TLS hoặc nguy cơ MITM.
+This command is just a timing example for an endpoint the tester **is authorized to call**; health endpoints are often excluded from public routes. `time_starttransfer` aggregates everything up to the first byte and **cannot isolate** DB wait, outbound HTTP, and gateway queuing on its own. If `curl` times out before receiving an HTTP response, `http_code` may print `000`—that is **not `504`**. Never use `-k/--insecure` pretending it "fixes" an issue: it disables certificate verification and hides TLS errors or MITM risks.
 
-Với `POST` có side effect, **không phát lại tùy tiện** chỉ để triage. Dùng dữ liệu thử riêng, `Idempotency-Key` theo hợp đồng hoặc một endpoint GET/health không thay đổi dữ liệu. Nếu buộc tái hiện thao tác ghi, phải có kế hoạch cleanup/reconciliation và không gọi hệ thống thanh toán thật ngoài chủ đích.
+For side-effecting `POST` endpoints, **never blindly replay** just for triage. Use dedicated test fixtures, contracted `Idempotency-Key`s, or safe read/health endpoints. If a write operation must be reproduced, prepare cleanup/reconciliation and avoid triggering real payment gateways unintentionally.
 
-## 5. Nginx: đọc đúng $status, $upstream_status và thời gian
+## 5. Nginx: Reading `$status`, `$upstream_status`, and Timings Accurately
 
-Một cấu hình access log chẩn đoán có thể ghi các biến có ý nghĩa:
+A diagnostic access-log format can capture key variables:
 
 ~~~nginx
 log_format gateway_diag
@@ -150,41 +150,41 @@ log_format gateway_diag
 access_log /var/log/nginx/api_access.log gateway_diag;
 ~~~
 
-Đây là ví dụ trong môi trường kiểm soát. `$uri` có thể là URI đã normalize/rewrite, không phải mọi tình huống đều là path mà upstream nhận cuối cùng. `$request_uri` giữ URI gốc kèm query, có thể chứa thông tin nhạy cảm; nếu cần, phải che dữ liệu và giới hạn retention. Không log headers/auth body vô điều kiện.
+This example is for controlled environments. `$uri` may already be normalized/rewritten and is not always the exact path the upstream finally receives. `$request_uri` preserves the raw URI with query strings, which can contain sensitive data; mask and bound retention if used. Never log headers or auth bodies unconditionally.
 
-Các biến cần hiểu:
+Variables to understand:
 
-- `$status`: status mà Nginx ghi cho request của client.
-- `$upstream_status`: status liên quan đến upstream request, có thể có nhiều giá trị khi thử nhiều upstream; không phải lúc nào cũng có một status HTTP hợp lệ từ app.
-- `$request_time`: tổng thời gian xử lý request ở Nginx theo ngữ nghĩa của module.
-- `$upstream_connect_time`: thời gian thiết lập kết nối tới upstream, bao gồm handshake TLS khi áp dụng.
-- `$upstream_header_time`: thời gian tới response header từ upstream.
-- `$upstream_response_time`: thời gian nhận response từ upstream, có thể được ghi cho nhiều lần thử.
+- `$status`: final HTTP status Nginx recorded for the client request.
+- `$upstream_status`: status(es) from upstream attempts, potentially comma-separated across retries; not every failure yields an app HTTP status.
+- `$request_time`: total Nginx request processing time per module semantics.
+- `$upstream_connect_time`: time to establish the upstream connection, including TLS handshake where applicable.
+- `$upstream_header_time`: time until response headers arrive from upstream.
+- `$upstream_response_time`: time to receive the upstream response, potentially recorded per attempt.
 
-Các giá trị như `-` có thể xuất hiện khi không có upstream, chưa nhận đủ thông tin hoặc do trạng thái lỗi; **đừng tự suy ra “không có request tới app” chỉ bằng một dấu `-`**.
+Values like `-` can appear when no upstream was contacted, data didn't arrive yet, or certain errors occurred; **never conclude "the request never reached the app" from `-` alone**.
 
-### 5.1. Ví dụ đọc log
+### 5.1. Sample Log Readings
 
 ~~~text
-# Tình huống A: Gateway chờ app tới timeout; cần đối chiếu error log.
+# Case A: Gateway waited on app until timeout; cross-check error logs.
 rid=diag-101 method=GET host=api.example.test uri="/api/v1/orders"
 status=504 upstream_status="504" request_time=5.001
 upstream_connect_time="0.002" upstream_header_time="-" upstream_response_time="5.000"
 
-# Tình huống B: App chủ động trả 503, gateway chuyển tiếp.
+# Case B: App intentionally returned 503, gateway forwarded it.
 rid=diag-102 method=GET host=api.example.test uri="/api/v1/orders"
 status=503 upstream_status="503" request_time=0.025
 upstream_connect_time="0.001" upstream_header_time="0.020" upstream_response_time="0.020"
 
-# Tình huống C: Không kết nối được upstream; gateway trả 502.
+# Case C: Failed to connect upstream; gateway returned 502.
 rid=diag-103 method=GET host=api.example.test uri="/api/v1/orders"
 status=502 upstream_status="502" request_time=0.003
 upstream_connect_time="-" upstream_header_time="-" upstream_response_time="0.001"
 ~~~
 
-Các dòng log là **tình huống minh họa**, không phải bộ giá trị bắt buộc của mọi phiên bản Nginx/ingress. Với A, cần tìm trong Nginx error log các thông điệp như `upstream timed out (...) while reading response header from upstream`. Với C, xem thông điệp `connect() failed (111: Connection refused) while connecting to upstream` hoặc dạng tương ứng trên OS; không được kết luận “ứng dụng không tồn tại” trước khi kiểm tra Service endpoints và TLS.
+These log lines are **illustrative scenarios**, not guaranteed verbatim across all Nginx/ingress versions. For Case A, check Nginx error logs for `upstream timed out (...) while reading response header from upstream`. For Case C, look for `connect() failed (111: Connection refused) while connecting to upstream` or OS equivalents—never assume "the app doesn't exist" before inspecting Service endpoints and TLS.
 
-### 5.2. Các giai đoạn timeout của proxy
+### 5.2. Proxy Timeout Phases
 
 ~~~nginx
 location /api/ {
@@ -196,40 +196,40 @@ location /api/ {
 }
 ~~~
 
-- `proxy_connect_timeout`: giới hạn thời gian thiết lập kết nối tới upstream, không thay cho DNS/TLS/client deadline tổng của toàn chuỗi.
-- `proxy_send_timeout`: timeout giữa các lần ghi nối tiếp khi gửi request tới upstream; không phải tổng thời lượng upload.
-- `proxy_read_timeout`: timeout **giữa các thao tác đọc liên tiếp** khi chờ/nhận response từ upstream; không phải deadline tổng bất biến cho một response streaming còn dữ liệu.
+- `proxy_connect_timeout`: caps time to open an upstream connection; does not cover DNS/TLS or end-to-end client deadlines.
+- `proxy_send_timeout`: timeout **between consecutive writes** when sending the request upstream; not a total upload duration limit.
+- `proxy_read_timeout`: timeout **between consecutive reads** waiting for upstream response data; not an absolute ceiling on streaming responses that drip bytes periodically.
 
-Do vậy một stream thỉnh thoảng gửi byte có thể tồn tại lâu hơn 5 giây với `proxy_read_timeout 5s`. Một request non-streaming không có header/body trong 5 giây có thể bị 504. Nếu có **edge/proxy nhiều lớp**, mỗi lớp còn có timeout riêng, không thể chỉ nhìn một cấu hình Nginx.
+Thus, a slow stream emitting bytes intermittently can run longer than 5 seconds under `proxy_read_timeout 5s`, whereas a non-streaming request silent for 5 seconds triggers `504`. Across **multi-layer proxies**, every layer enforces its own timeouts—inspect all configs, not just one Nginx block.
 
-Đừng “chữa” 504 bằng cách tăng `proxy_read_timeout` từ 5 giây lên 5 phút ngay lập tức. Có thể làm số connection đang chờ tăng, khiến pool bão hòa và kéo dài trải nghiệm lỗi. Cần biết deadline sản phẩm, latency p95/p99, khả năng ứng dụng trả response và nguyên nhân thực như DB lock hoặc dependency chậm.
+Do not "fix" `504` by immediately bumping `proxy_read_timeout` from 5 seconds to 5 minutes. Holding connections longer inflates pending queues, saturates pools, and prolongs user-facing hangs. Know the product deadline, p95/p99 latency, app response behavior, and real causes like DB locks or slow dependencies.
 
-### 5.3. Proxy retry có thể nhân đôi POST
+### 5.3. Proxy Retries Can Duplicate POSTs
 
-Nginx có cơ chế thử upstream khác theo `proxy_next_upstream` và các giới hạn retries. Các trường hợp mặc định và điều kiện được retry tùy config/module/version; **đừng giả định gateway luôn retry 502/503/504 hoặc tuyệt đối không bao giờ retry POST**.
+Nginx can retry another upstream under `proxy_next_upstream` and retry limits. Defaults and eligible conditions depend on config/module/version; **never assume gateways always retry 502/503/504 or never retry POST**.
 
-Một thay đổi cấu hình kiểu:
+A config line like:
 
 ~~~nginx
-# CHỈ MINH HỌA CHÍNH SÁCH; không sao chép mặc định cho API ghi.
+# POLICY ILLUSTRATION ONLY; do not copy blindly for write APIs.
 proxy_next_upstream error timeout http_502 http_503 http_504;
 proxy_next_upstream_tries 2;
 ~~~
 
-cần được đánh giá cùng HTTP method, khả năng body đã được gửi, buffering và điều kiện Nginx có cho retry non-idempotent request hay không. Dù gateway không retry, **client SDK và service mesh** vẫn có thể retry. Phải kiểm tra tổng số lần gửi thực tế và giữ Idempotency-Key khi thao tác ghi.
+must be evaluated alongside HTTP method, whether body bytes were already transmitted, buffering, and Nginx's non-idempotent retry rules. Even if the gateway doesn't retry, **client SDKs and service meshes** may still retry. Audit total actual attempts and require `Idempotency-Key` on write operations.
 
-## 6. Kubernetes Ingress, Service và tình trạng “không có upstream”
+## 6. Kubernetes Ingress, Services, and "No Healthy Upstream"
 
-Ở Kubernetes, Gateway/Ingress thường gọi một Service, còn Service dẫn tới EndpointSlice/Pod IP. Khi xuất hiện 502/503/504, kiểm tra lần lượt:
+In Kubernetes, Ingress/Gateway targets a Service, which routes to EndpointSlices/Pod IPs. When `502/503/504` strikes, check in order:
 
-1. Ingress rule/host/path có chọn đúng backend Service hay không.
-2. Service `port`/`targetPort`, protocol HTTP/HTTPS và các EndpointSlice có đúng Pod/port không.
-3. Pod có **Ready** không, container có đang restart, crash loop, bị OOMKilled hoặc không listen đúng port không.
-4. Ingress controller có thấy endpoint mới sau rollout không; route/canary có trỏ nhầm version không.
-5. NetworkPolicy, firewall, service mesh, TLS SNI và upstream scheme có chặn kết nối không.
-6. Backend có thực nhận request (inbound trace/log) hay chỉ health check.
+1. Does the Ingress rule/host/path select the right backend Service?
+2. Do Service `port`/`targetPort`, HTTP/HTTPS protocol, and EndpointSlices point to live Pods/ports?
+3. Are Pods **Ready**, or are containers restarting, CrashLooping, OOMKilled, or listening on the wrong port?
+4. Did the Ingress controller pick up new endpoints post-rollout, or do canary/routes point to an old version?
+5. Are NetworkPolicies, firewalls, service meshes, TLS SNI, or upstream schemes blocking traffic?
+6. Did the backend actually receive the request (inbound trace/log), or only health probes?
 
-Các lệnh chẩn đoán, chạy trong môi trường được ủy quyền:
+Diagnostic commands for authorized cluster environments:
 
 ~~~bash
 kubectl -n api get ingress
@@ -241,11 +241,11 @@ kubectl -n api describe pod <pod-name>
 kubectl -n api logs <pod-name> -c <container-name> --since=10m
 ~~~
 
-`<pod-name>` và `<container-name>` là placeholders. Không có một status cố định cho “Service không có endpoints”: ingress-nginx, cloud load balancer, service mesh và từng cấu hình có thể trả `502`, `503` hay response khác. **Dùng log của đúng controller** để xác định.
+`<pod-name>` and `<container-name>` are placeholders. There is no single fixed HTTP status for "Service has no endpoints": ingress-nginx, cloud load balancers, and service meshes can return `502`, `503`, or another response. **Read the specific controller's logs** to confirm.
 
-### 6.1. Readiness, liveness và rolling deployment
+### 6.1. Readiness, Liveness, and Rolling Deployments
 
-Một triển khai Spring Boot có thể sử dụng Actuator health probes:
+A Spring Boot deployment may expose Actuator health probes:
 
 ~~~yaml
 management:
@@ -266,7 +266,7 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Ví dụ Kubernetes probe với endpoint phù hợp khi Actuator chạy cùng application port và context root:
+Example Kubernetes probes when Actuator shares the main port and root context:
 
 ~~~yaml
 readinessProbe:
@@ -285,19 +285,19 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Các giá trị và path **chỉ minh họa**. Nếu có `server.servlet.context-path` hay management port riêng, cần xác minh đường probe thực tế. Readiness dùng để loại Pod khỏi tập nhận request mới khi chưa sẵn sàng; liveness dùng khi process cần restart. **Không nên buộc DB/Redis lỗi ngắn hạn làm liveness fail ở mọi replica**, khiến Kubernetes restart hàng loạt và làm outage kéo dài. Khi scale-in, cần phối hợp readiness, preStop nếu dùng, graceful shutdown và `terminationGracePeriodSeconds`; phân phối endpoint không thay đổi tức thời.
+Paths and timings are **illustrative only**. If `server.servlet.context-path` or a separate management port is configured, adjust probe paths accordingly. Readiness removes a Pod from receiving new traffic until ready; liveness restarts a wedged process. **Avoid letting transient DB/Redis blips fail liveness across all replicas**, triggering mass restarts and prolonging outages. During scale-in, coordinate readiness, `preStop` hooks if used, graceful shutdown, and `terminationGracePeriodSeconds` because endpoint propagation is not instantaneous.
 
-Một Pod báo Ready nhưng vẫn trả 503 có thể do overload phía application, circuit breaker đang mở hoặc một dependency dùng chung bị lỗi. Ngược lại, thiếu endpoints không chứng minh code Spring lỗi: có thể chỉ là probe path sai, rollout đang tiến hành hoặc namespace selector chưa khớp.
+A Ready Pod returning `503` can indicate application overload, an open circuit breaker, or a failing shared dependency. Conversely, missing endpoints do not prove Spring code is broken: it can simply be a wrong probe path, ongoing rollout, or mismatched label selector.
 
-### 6.2. Scheme HTTP/HTTPS sai và upstream TLS
+### 6.2. Wrong HTTP/HTTPS Scheme and Upstream TLS
 
-Gateway kết nối `http://service:8080` trong khi backend chỉ chấp nhận TLS hoặc ngược lại có thể gây reset/invalid header, dẫn đến 502 tùy proxy. Khi proxy dùng HTTPS tới backend, kiểm tra CA trust, chứng chỉ, hostname/SNI, mutual TLS và policy của service mesh. Đừng tắt verify TLS để làm request “đi được”; đó là thay đổi bảo mật nguy hiểm và có thể che lỗi cấu hình.
+If the gateway connects over `http://service:8080` while the backend expects TLS (or vice versa), proxies see connection resets or invalid headers and typically return `502`. When using HTTPS upstream, verify CA trust, certificates, hostname/SNI, mutual TLS, and service-mesh policies. Never disable TLS verification just to "make requests pass"—that is a dangerous security change that masks misconfiguration.
 
-## 7. Spring Boot: 503 do ứng dụng chủ động trả hay 5xx do exception?
+## 7. Spring Boot: Intentional 503 vs. Exception 5xx
 
-Một `@RestControllerAdvice` có thể trả `503` khi dependency không sẵn sàng hoặc khi ứng dụng từ chối công việc vì bão hòa. Trong trường hợp đó gateway **chỉ chuyển tiếp** response; client nhìn 503 nhưng root cause có thể là DB, broker hoặc provider.
+A `@RestControllerAdvice` can return `503` when a dependency is unavailable or when the app sheds load under saturation. In that case, the gateway **simply forwards** the response; the client sees `503`, while the root cause lies in the DB, broker, or provider.
 
-Ví dụ ánh xạ một exception đã được **phân loại** bởi application service:
+Example mapping an application-classified exception:
 
 ~~~java
 @RestControllerAdvice
@@ -308,8 +308,8 @@ public class DependencyErrors {
             UpstreamUnavailableException exception) {
         ProblemDetail problem = ProblemDetail.forStatus(
             HttpStatus.SERVICE_UNAVAILABLE);
-        problem.setTitle("Dịch vụ tạm thời không sẵn sàng");
-        problem.setDetail("Không thể hoàn tất yêu cầu lúc này.");
+        problem.setTitle("Service temporarily unavailable");
+        problem.setDetail("Unable to complete the request at this time.");
         problem.setProperty("code", "DEPENDENCY_UNAVAILABLE");
 
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -320,52 +320,52 @@ public class DependencyErrors {
 }
 ~~~
 
-`UpstreamUnavailableException` là exception nội bộ do ứng dụng định nghĩa; ví dụ chưa cung cấp class và policy mapping đầy đủ. `Retry-After: 3` chỉ hợp lệ nếu service có lý do đưa ra mốc thử lại phù hợp. Không tự động dán header này cho mọi lỗi. `ProblemDetail` theo RFC 9457 giúp API trả lỗi ổn định, nhưng không nên sao chép token, hostname nội bộ, SQL, stack trace hoặc raw body provider vào response công khai.
+`UpstreamUnavailableException` is an application-defined exception; full class definitions and mappings are omitted. `Retry-After: 3` is valid only when the service has a reasoned basis for that retry hint—never attach it blindly to every error. RFC 9457 `ProblemDetail` provides stable error payloads, yet must never leak tokens, internal hostnames, SQL, stack traces, or raw upstream bodies publicly.
 
-### 7.1. Nên map lỗi dependency thành 502, 503 hay 504?
+### 7.1. Should Dependency Failures Map to 502, 503, or 504?
 
-Không có quy tắc “provider trả 503 thì API bắt buộc trả 503”. Tùy vai trò API:
+There is no rule that "if a provider returns 503, the API must return 503". It depends on the API's role:
 
-| Tình huống | Chiến lược có thể hợp lý | Ghi chú |
+| Scenario | Reasonable strategy | Notes |
 | --- | --- | --- |
-| API đang làm gateway tới upstream, nhận phản hồi sai protocol | `502 Bad Gateway` | Giữ error code public ổn định, không lộ chi tiết upstream |
-| API đang làm gateway, hết hạn chờ upstream | `504 Gateway Timeout` | Chỉ dùng khi phù hợp vai trò/ngữ nghĩa; client vẫn cần idempotency |
-| API không thể thực hiện nghiệp vụ do dependency thiết yếu tạm unavailable | `503 Service Unavailable` | Thể hiện chính service hiện không phục vụ được |
-| Lỗi domain như “không đủ hàng” | `409 Conflict` theo hợp đồng | Không nhầm với outage hạ tầng |
-| Payload client không hợp lệ | `400` hoặc `422` theo hợp đồng | Không đổi thành 502/503 khi đã xác định input lỗi |
-| Lỗi cấu hình/bug không dự kiến | `500 Internal Server Error` | Alert và sửa root cause, tránh che thành 503 |
+| API acts as gateway to upstream, receives protocol-invalid response | `502 Bad Gateway` | Keep public error codes stable; don't leak upstream internals |
+| API acts as gateway, upstream wait expires | `504 Gateway Timeout` | Use only when semantically accurate; clients still need idempotency |
+| API cannot fulfill business operation because essential dependency is down | `503 Service Unavailable` | Signals this service itself cannot serve requests right now |
+| Domain error like "insufficient stock" | `409 Conflict` per contract | Do not confuse with infrastructure outage |
+| Invalid client payload | `400` or `422` per contract | Never turn verified input errors into `502/503` |
+| Config error / unexpected bug | `500 Internal Server Error` | Alert and fix root cause; avoid masking as `503` |
 
-Mục tiêu là định nghĩa **taxonomy lỗi** và ánh xạ HTTP nhất quán trong OpenAPI/Problem Details. Cần giữ sự khác biệt giữa lỗi client có thể sửa, lỗi trạng thái resource và lỗi service tạm không sẵn sàng. Nếu API không thật sự là gateway, một timeout gọi dependency có thể được ánh xạ thành 503 phù hợp hơn 504; điều quan trọng là hợp đồng rõ ràng và có bằng chứng.
+Define an explicit **error taxonomy** and consistent HTTP mapping in OpenAPI/Problem Details, separating fixable client mistakes, resource state conflicts, and temporary unavailability. If an API is not actually acting as a gateway, mapping a dependency timeout to `503` often makes more sense than `504`—what matters is a clear, evidence-backed contract.
 
-### 7.2. Thread starvation, DB pool, GC và slow dependency
+### 7.2. Thread Starvation, DB Pools, GC, and Slow Dependencies
 
-Spring Boot có thể chậm trước khi trả response vì:
+Spring Boot can stall before emitting any response due to:
 
-- Tomcat worker threads bận chờ JDBC/HTTP client, không còn slot cho request mới;
-- HikariCP `active=max`, `pending>0`, connection acquire timeout vì query chậm/transaction dài;
-- SQL lock, deadlock, missing index hoặc transaction giữ connection khi gọi external API;
-- HTTP client connection pool exhausted, DNS/TLS/connect/read timeout;
-- executor queue bị đầy, task bị block hoặc reject;
-- stop-the-world GC pause, CPU throttling, memory pressure/OOM;
-- WebFlux event loop bị block bởi JDBC hay đoạn code đồng bộ.
+- Tomcat worker threads blocked waiting on JDBC or HTTP clients, leaving zero slots for new requests;
+- HikariCP `active=max`, `pending>0`, connection acquire timeouts from slow queries or long transactions;
+- SQL locks, deadlocks, missing indexes, or transactions holding DB connections across external API calls;
+- Exhausted HTTP client pools, DNS/TLS/connect/read timeouts;
+- Saturated executor queues blocking or rejecting tasks;
+- Stop-the-world GC pauses, CPU throttling, memory pressure/OOM;
+- WebFlux event loops blocked by JDBC or synchronous calls.
 
-Một 504 ở gateway có thể xuất hiện **trước khi** app ghi exception vì app vẫn xử lý. Vì thế cần đối chiếu tổng latency và các metric saturation, không chỉ đọc stack trace.
+A gateway `504` can fire **before** the app logs an exception because the app is still stuck processing. Always inspect latency and saturation metrics alongside stack traces.
 
-| Metric | Tín hiệu | Điều tra tiếp |
+| Metric | Signal | Next step |
 | --- | --- | --- |
-| `http.server.requests` p95/p99 và 5xx | API đang chậm/lỗi từ góc nhìn Spring | App có nhận request không, status cuối có bị gateway thay không? |
-| Tomcat busy/current/max threads | Request worker bão hòa | Thread dump, chờ DB/HTTP client, GC |
-| Hikari active/max/pending/acquire | DB connection pool pressure | Slow SQL, lock, transaction, leak |
-| HTTP client latency/connection pending | Phụ thuộc HTTP chậm | Provider logs, timeout, retry, DNS/TLS |
-| Executor active/queued/rejected | Hàng chờ tác vụ quá tải | Policy overload, job age, worker throughput |
-| JVM GC pauses, allocation, CPU | JVM bị dừng hoặc thiếu tài nguyên | JFR, heap, limits, CPU throttling |
-| Broker lag/outbox oldest age | Công việc async chưa hoàn tất | Consumer/backlog/retry/DLQ, không kết luận từ status 202 |
+| `http.server.requests` p95/p99 and 5xx | API latency/errors from Spring's perspective | Did requests reach the app, or did gateway rewrite statuses? |
+| Tomcat busy/current/max threads | Request workers saturated | Thread dump, DB/HTTP waits, GC |
+| Hikari active/max/pending/acquire | DB connection pool pressure | Slow SQL, locks, transactions, leaks |
+| HTTP client latency / pending connections | Slow HTTP dependency | Provider logs, timeouts, retries, DNS/TLS |
+| Executor active/queued/rejected | Task queue overloaded | Overload policy, job age, worker throughput |
+| JVM GC pauses, allocation, CPU | JVM stalled or resource-starved | JFR, heap, container limits, CPU throttling |
+| Broker lag / oldest outbox age | Async work stalled | Consumers/backlog/retries/DLQ; don't infer completion from `202` |
 
-Không “tăng Tomcat maxThreads” khi HikariCP đang đợi connection: điều đó có thể chỉ làm nhiều thread hơn cùng chờ DB, làm hệ thống tệ hơn.
+Never "increase Tomcat `maxThreads`" while HikariCP is starving for connections: that just lets more threads pile up waiting on the database, making overload worse.
 
-## 8. Ngân sách timeout từ client đến phụ thuộc
+## 8. Timeout Budgets from Client to Dependencies
 
-Giả sử:
+Suppose:
 
 ~~~mermaid
 sequenceDiagram
@@ -380,35 +380,35 @@ sequenceDiagram
     D-->>A: Result
     A->>S: GET /quote
     Note over A,S: Outbound read timeout/retry
-    S-->>A: 503 hoặc response trễ
-    Note over C,G: Client/gateway có deadline riêng
-    A-->>G: 201 / Problem Details nếu còn thời gian
-    G-->>C: Response nếu client vẫn chờ
+    S-->>A: 503 or delayed response
+    Note over C,G: Client/gateway have independent deadlines
+    A-->>G: 201 / Problem Details if budget remains
+    G-->>C: Response if client still waiting
 ~~~
 
-**Deadline** là thời điểm kết thúc tối đa cho cả use case; các **timeout theo hop** giới hạn từng giai đoạn connect/read/acquire. Nếu mỗi hop tự chờ 10 giây và có hai lần retry, tổng thời gian có thể vượt client timeout từ lâu.
+**Deadline** is the maximum end-to-end completion time for the use case; **per-hop timeouts** bound individual connect/read/acquire steps. If every hop allows 10 seconds with two retries, total runtime exceeds the client's timeout long before finishing.
 
-Ví dụ ngân sách minh họa:
+Illustrative budget:
 
-| Lớp | Giới hạn đề xuất trong ví dụ | Ý nghĩa |
+| Layer | Suggested limit in example | Meaning |
 | --- | --- | --- |
-| Client | 5 giây tổng | Người dùng không chờ vô hạn; có thể timeout dù server đã commit |
-| Gateway overall budget | Khoảng 4,5 giây | Có biên trước khi client bỏ cuộc |
-| Application use-case deadline | Khoảng 4 giây | Dành thời gian để ánh xạ lỗi và trả response |
-| Outbound dependency | 1 giây cho một attempt, tối đa hai attempt | Retry + backoff phải nằm trong deadline còn lại |
-| DB acquire/query | Nhỏ hơn budget còn lại | Không chiếm trọn request; kiểm tra DB cancellation thực tế |
+| Client | 5 s total | Users will not wait forever; may time out even if server commits |
+| Gateway overall budget | ~4.5 s | Leaves margin before client gives up |
+| Application use-case deadline | ~4 s | Leaves room to map errors and send response |
+| Outbound dependency | 1 s per attempt, max 2 attempts | Retries + backoff must fit inside remaining deadline |
+| DB acquire / query | Smaller than remaining budget | Must not monopolize the request; test real DB cancellation |
 
-Các con số **không phải cấu hình chuẩn**, cần đo SLO, p99, tải, network và số hop để chọn. Gateway có thể chỉ hỗ trợ idle/read timeout chứ không có tổng deadline đúng như bảng; phải phân biệt hai khái niệm trong cấu hình thực tế. Một hệ thống không dùng retry có thể dành ngân sách khác.
+These numbers are **not universal defaults**—calibrate against SLOs, p99, traffic, network RTT, and hop counts. Gateways may only expose idle/read timeouts rather than a true overall deadline; distinguish those in real configurations. Systems without retries allocate budgets differently.
 
-### 8.1. Vì sao tăng timeout không chắc sửa được 504?
+### 8.1. Why Increasing Timeouts Often Fails to Fix 504
 
-Nếu truy vấn DB giữ lock 30 giây, tăng gateway read timeout 5→60 giây có thể khiến mỗi request giữ thêm một worker/connection lâu hơn. Với tải liên tục, queue và số connection đang chờ có thể phình ra. Nếu một service phụ thuộc đã chết, chỉ chờ lâu hơn sẽ kéo dài lỗi.
+If a DB query holds a lock for 30 seconds, raising the gateway read timeout from 5s to 60s holds every worker and connection 12x longer. Under sustained load, queues and pending connections balloon. If a dependency is down, waiting longer just drags out the failure.
 
-Thứ tự xử lý nên là: **đo nguyên nhân**, giới hạn concurrency/queue, tối ưu query hoặc chữa dependency, đặt timeout ở đúng hop, rồi điều chỉnh deadline theo hành vi thực. Mọi retry phải có max attempts và budget, tránh nhân tải lên upstream.
+Correct order: **measure root cause**, cap concurrency/queues, optimize queries or fix the dependency, set accurate per-hop timeouts, and align deadlines with observed behavior. Every retry needs bounded attempts and budgets to avoid multiplying load upstream.
 
-### 8.2. Timeout không hủy tác dụng phụ đã hoàn tất
+### 8.2. Timeouts Never Cancel Already-Completed Side Effects
 
-Tình huống nghiêm trọng nhất của API ghi:
+The most severe write-API failure mode:
 
 ~~~mermaid
 sequenceDiagram
@@ -420,37 +420,37 @@ sequenceDiagram
     G->>A: Forward
     A->>D: INSERT order + idempotency record
     D-->>A: COMMIT OK
-    Note over G,A: Gateway đã hết thời gian chờ
+    Note over G,A: Gateway deadline expires
     G-->>C: 504 Gateway Timeout
-    A--xG: 201 đến sau, không còn người nhận
-    C->>G: Retry POST cùng key/payload
-    G->>A: Forward tới một replica bất kỳ
-    A->>D: Đọc kết quả đã commit theo key
-    D-->>A: Order cũ
-    A-->>C: Kết quả tương ứng, không tạo đơn thứ hai
+    A--xG: 201 arrives late; nobody listening
+    C->>G: Retry POST with same key/payload
+    G->>A: Forward to any replica
+    A->>D: Read committed result by key
+    D-->>A: Existing order
+    A-->>C: Same result, no second order created
 ~~~
 
-Nếu client dùng **key khác** khi retry, có thể tạo đơn thứ hai. Nếu gateway tự retry `POST` mà backend không idempotent, cũng có thể nhân đôi. Ngược lại, `502` do connection reset sau khi provider đã thu tiền không chứng minh payment chưa xảy ra. Với những side effect như charge, cần khóa idempotency/reconciliation theo hợp đồng provider, không chỉ theo transaction local.
+If the client sends a **different key** on retry, a second order can be created. If the gateway auto-retries `POST` without an idempotent backend, duplicates also occur. Conversely, a `502` from connection reset after a provider captured payment does not prove payment failed. Side effects like charges require idempotency keys/reconciliation per provider contract, not just local transactions.
 
-### 8.3. Hợp đồng retry và Retry-After
+### 8.3. Retry Contracts and `Retry-After`
 
-Chỉ retry khi:
+Retry only when:
 
-1. Lỗi thuộc nhóm có khả năng tạm thời theo contract và có ích khi gửi lại.
-2. Thao tác an toàn hoặc có idempotency được bảo đảm từ nguồn xử lý side effect.
-3. Còn overall deadline, số lần thử và retry budget.
-4. Có backoff/jitter phù hợp; xử lý `Retry-After` khi được cung cấp, không tạo retry storm.
-5. Trạng thái giao dịch sau timeout không bị giả định là rollback.
+1. The failure is plausibly transient per contract and retrying can help.
+2. The operation is safe or idempotency is enforced where side effects occur.
+3. Overall deadline, attempt limits, and retry budgets still permit it.
+4. Backoff + jitter are applied, honoring `Retry-After` if present, without creating retry storms.
+5. Transaction state after a timeout is never assumed rolled back.
 
-`Retry-After` có thể là số giây hoặc HTTP-date; không phải lời hứa rằng request thử lại chắc chắn thành công. `429` thường gắn với quota, `503` có thể gắn với overload/bảo trì, còn `502`/`504` không tự đi kèm thời gian thử lại đúng đắn.
+`Retry-After` can be seconds or an HTTP-date, and is not a guarantee the retry will succeed. `429` usually relates to quotas, `503` to overload/maintenance, while `502`/`504` normally lack reliable server-suggested retry intervals.
 
-## 9. Instrumentation: metric, trace và log phải nối cùng request
+## 9. Instrumentation: Metrics, Traces, and Logs Must Correlate per Request
 
-### 9.1. Correlation ID và trace context
+### 9.1. Correlation IDs and Trace Context
 
-Sử dụng một `request ID` nhất quán qua gateway/app, đồng thời truyền trace context chuẩn (`traceparent` theo W3C Trace Context) giữa các hop khi các bên hỗ trợ. Gateway cần **xử lý header từ client ở trust boundary**: có thể cho phép ID hợp lệ hoặc cấp ID mới; không mù quáng tin giá trị bất kỳ vì log injection/cardinality. App đưa ID vào structured log và response/header theo policy.
+Pass a consistent `request ID` across gateway and app alongside standard trace propagation (`traceparent` per W3C Trace Context) where supported. Gateways must **enforce trust boundaries on incoming headers**: validate or mint fresh IDs rather than blindly trusting arbitrary values that risk log injection or label cardinality. Apps emit IDs in structured logs and response headers per policy.
 
-Ví dụ timeline:
+Example timeline:
 
 ~~~text
 12:00:00.000 ingress  rid=req-17  POST /api/v1/orders started
@@ -461,19 +461,19 @@ Ví dụ timeline:
 12:00:04.807 app      rid=req-17  attempt to write HTTP 201 failed/client gone
 ~~~
 
-Đây là timeline **minh họa**, không dùng ID thật trong production log công khai. Nếu chỉ nhìn ingress, có thể cho rằng đơn không tạo; nếu chỉ nhìn app, có thể cho rằng client đã nhận `201`. Cần cả hai để biết business outcome. Đồng bộ clock/NTP và phân biệt timestamp thực với elapsed monotonic time; khi trace được sample, không có span không đồng nghĩa không có request.
+This timeline is **illustrative**—never put real IDs in public production logs. Looking at ingress alone suggests no order was created; looking at the app alone suggests the client got `201`. Both views are needed to know the business outcome. Sync clocks via NTP and distinguish wall-clock timestamps from monotonic durations; when traces are sampled, missing spans do not prove the request never ran.
 
-### 9.2. Prometheus/Micrometer: nhìn đúng tầng
+### 9.2. Prometheus/Micrometer: Watch Every Layer
 
-Với Spring Boot Actuator/Micrometer và Prometheus registry, nhóm chỉ số thường gặp (tên/exporter phụ thuộc phiên bản):
+With Spring Boot Actuator/Micrometer and Prometheus registry, typical metrics (exact names/exporters depend on version) include:
 
-- `http.server.requests`: request count/duration/status/route template tại app; không bao gồm request bị gateway chặn trước.
-- HTTP client metrics: outbound latency, status, connect/read errors, retries, pending connections.
-- `hikaricp.connections.active/pending/acquire/timeout`: saturation DB pool; xác minh tên/thẻ thật trên `/actuator/metrics` hoặc `/actuator/prometheus`.
-- JVM GC pause, CPU, memory, executor saturation.
-- Gateway metrics riêng: status 502/503/504, upstream connection errors, timeout, no healthy backend, queue wait.
+- `http.server.requests`: app-level counts/durations/statuses/route templates; excludes requests stopped at the gateway.
+- Outbound HTTP client metrics: latency, status, connect/read errors, retries, pending connections.
+- `hikaricp.connections.active/pending/acquire/timeout`: DB pool saturation; verify exact names/tags on `/actuator/metrics` or `/actuator/prometheus`.
+- JVM GC pauses, CPU, memory, executor saturation.
+- Gateway metrics: `502`/`503`/`504` counts, upstream connect errors, timeouts, no healthy backends, queue waits.
 
-Ví dụ PromQL cho **HTTP 5xx mà chính Spring đã quan sát**:
+Example PromQL for **HTTP 5xx observed by Spring itself**:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{
@@ -481,7 +481,7 @@ sum(rate(http_server_requests_seconds_count{
 }[5m]))
 ~~~
 
-Ví dụ phần trăm 5xx theo route ở app:
+Example 5xx percentage by app route:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{
@@ -493,48 +493,48 @@ clamp_min(sum(rate(http_server_requests_seconds_count{
 }[5m])), 1e-9)
 ~~~
 
-Những query này **không** thấy 502/504 được tạo hoàn toàn tại gateway khi Spring chưa trả HTTP status. Cần dashboard ghép **gateway errors** và **application errors**, cùng request rate, latency, pending DB connections, container restarts, downstream p95, CPU và deployment markers. Không dựa vào một số liệu 5xx tổng mà không biết nó xuất hiện ở đâu.
+These queries **miss** `502`/`504` responses emitted entirely at the gateway before Spring responds. Build dashboards combining **gateway errors** and **application errors** alongside request rate, latency, pending DB connections, container restarts, downstream p95, CPU, and deployment markers. Never rely on a single aggregate 5xx chart without knowing which layer emitted it.
 
-## 10. Ba runbook ngắn theo status
+## 10. Three Short Runbooks by Status Code
 
 ### 10.1. 502 Bad Gateway
 
-1. Xác nhận đó là HTTP `502` (không chỉ “network error” của client).
-2. Xem gateway error/access log cùng request ID: `connect() failed`, `upstream prematurely closed connection`, `invalid header` hay TLS handshake?
-3. Kiểm tra upstream scheme/host/port, Service EndpointSlice, readiness, Pod restart, process listen, TLS/mTLS.
-4. Nếu upstream có nhận request, xem app có crash/OOM, đóng socket sớm, gửi header không hợp lệ hoặc bị connection pool/proxy ngắt không.
-5. Kiểm tra status/response qua direct backend với **cùng principal/path** trong môi trường test; không bypass bảo mật để đưa ra kết luận.
-6. Sau sửa, kiểm tra lại qua public gateway; thêm alert connect failure và smoke test nếu nguyên nhân do cấu hình rollout.
+1. Confirm it is actually HTTP `502` (not just a client "network error").
+2. Inspect gateway error/access logs for the request ID: `connect() failed`, `upstream prematurely closed connection`, `invalid header`, or TLS handshake?
+3. Check upstream scheme/host/port, Service EndpointSlices, readiness, Pod restarts, listening ports, and TLS/mTLS.
+4. If upstream received the request, check for app crashes/OOM, early socket closes, invalid headers, or intermediate pool/proxy drops.
+5. Test direct backend status/response with the **same principal and path** in a test environment without bypassing security to draw conclusions.
+6. Post-fix, re-verify via the public gateway; add connect-failure alerts and smoke tests if caused by rollout config.
 
-Không kết luận mọi 502 đều do “server chết”. Một app sống vẫn có thể đóng kết nối trước khi gửi header vì exception, timeout, shutdown hoặc một proxy trung gian khác.
+Do not assume every `502` means "server is dead". A live process can still drop a connection mid-response due to exceptions, timeouts, shutdown, or another intermediate proxy.
 
 ### 10.2. 503 Service Unavailable
 
-1. Đối chiếu `$status` và `$upstream_status`: app chủ động trả 503 hay gateway không route được?
-2. Nếu gateway trả 503 trước app, xem số ready endpoints, rollout, ingress controller, circuit breaker/rate limit/gateway policy.
-3. Nếu app trả 503, tìm Problem Details/error code nội bộ đã được lọc, saturation, dependency/broker/DB availability.
-4. Kiểm tra `Retry-After`/overload policy có căn cứ, client retry có giới hạn và chỉ retry operation an toàn/idempotent.
-5. Xử lý root cause: scale worker khi downstream còn headroom, khôi phục DB/provider hoặc rollback config; **không chỉ tăng thread/pool**.
-6. Đo hồi phục qua error rate, latency, pending/queue age và tỷ lệ job hoàn tất sau khi 503 hết.
+1. Compare `$status` and `$upstream_status`: did the app intentionally emit `503`, or did the gateway fail to route?
+2. If the gateway emitted `503` pre-app, inspect ready endpoints, rollouts, ingress controller, circuit breakers, rate limits, and gateway policies.
+3. If the app emitted `503`, inspect sanitized Problem Details/error codes, pool/thread saturation, and DB/broker/provider availability.
+4. Verify `Retry-After`/overload policies are justified, client retries are bounded, and only safe/idempotent ops retry.
+5. Fix the root cause: scale workers only if downstream has headroom, restore DB/providers, or roll back config—**never just bump threads/pools**.
+6. Verify recovery via error rates, latency, pending/queue age, and job completion rates after `503`s clear.
 
-503 có thể **chủ động và đúng thiết kế** để bảo vệ hệ thống khi quá tải. Mục tiêu không phải xóa mọi 503 bằng cách nhận thêm request rồi để chúng timeout.
+`503` can be **intentional and well-designed** load shedding protecting the system. The goal is not eliminating all `503`s by accepting unbounded traffic only to let everything time out.
 
 ### 10.3. 504 Gateway Timeout
 
-1. Xác minh gateway thực đã hết deadline nào: connect/read/idle hoặc timeout ở proxy phía trước.
-2. Đối chiếu `request_time`, `upstream_connect_time`, `upstream_header_time`/response time và app trace.
-3. Xác định thời gian chờ ở DB connection acquire, SQL lock, HTTP dependency, executor queue, GC hoặc response streaming.
-4. Kiểm tra timeout budget xuyên client → gateway → app → dependency; tìm trường hợp outer deadline ngắn hơn app.
-5. Với `POST` hoặc operation ghi, **tra cứu idempotency key và transaction/side effect trước khi retry**.
-6. Sửa bottleneck/limit concurrency/retry budget, chỉ điều chỉnh timeout khi phù hợp với SLO; regression test gateway timeout và response-loss.
+1. Identify which exact gateway deadline expired: connect, read, idle, or an outer proxy timeout.
+2. Compare `request_time`, `upstream_connect_time`, `upstream_header_time`/response time, and app traces.
+3. Locate where time went: DB acquire, SQL locks, HTTP dependencies, executor queues, GC, or streaming responses.
+4. Audit the timeout budget across client → gateway → app → dependency, catching cases where outer deadlines are shorter than inner ones.
+5. For `POST` or write operations, **check idempotency keys and transaction/side-effect records before retrying**.
+6. Fix bottlenecks, cap concurrency/retry budgets, and tune timeouts only in line with SLOs; regression-test gateway timeouts and lost post-commit responses.
 
-Đừng suy ra transaction rollback vì gateway đóng kết nối. Nếu job đã được nhận qua `202`, HTTP response timeout cũng không bảo đảm job chưa được enqueue.
+Never assume a transaction rolled back because the gateway closed the socket. Even for `202` async jobs, an HTTP timeout does not prove the job wasn't enqueued.
 
-## 11. Kiểm thử với Java/Spring, WireMock và gateway thật
+## 11. Testing with Java/Spring, WireMock, and Real Gateways
 
-### 11.1. Controller test cho error mapping
+### 11.1. Controller Test for Error Mapping
 
-Ở tầng MVC slice, có thể xác minh exception của service trở thành Problem Details `503` mà không cần chạy database/proxy:
+At the MVC slice layer, verify service exceptions map to `503` Problem Details without spinning up DBs or proxies:
 
 ~~~java
 @WebMvcTest(OrderController.class)
@@ -566,23 +566,23 @@ class OrderUnavailableControllerTest {
 }
 ~~~
 
-Đây là **khung test**: giả định `OrderController`, `OrderService.preview`, DTO, Spring Security rule và exception đã được tạo đúng; import được lược bớt. `@MockitoBean` dùng ở Spring Framework 6.2+/Boot 3.4+, project Boot cũ hơn có thể dùng `@MockBean`. `with(jwt())` mô phỏng principal, **không kiểm tra JWT signature/issuer/audience**. Controller test chứng minh HTTP contract, **không chứng minh** dependency outage hoặc ingress routing thật.
+This is a **test skeleton**: it assumes `OrderController`, `OrderService.preview`, DTOs, Spring Security rules, and exceptions exist; imports are omitted. `@MockitoBean` targets Spring Framework 6.2+/Boot 3.4+; older Boot 3 projects use `@MockBean`. `with(jwt())` mocks a principal **without verifying JWT signature/issuer/audience**. Controller tests prove HTTP contracts, **not** real dependency outages or ingress routing.
 
-### 11.2. Integration test fault injection vào dependency
+### 11.2. Integration Tests with Dependency Fault Injection
 
-Dùng WireMock/MockWebServer làm **HTTP dependency** trả lần lượt:
+Use WireMock/MockWebServer as an **HTTP dependency** returning sequences of faults:
 
-| Mock response | Kiểm tra ở API | Cần quan sát thêm |
+| Mock response | Verify at API | Also observe |
 | --- | --- | --- |
-| `200` JSON hợp lệ | API trả dữ liệu đúng | Chỉ một request bình thường |
-| `429` + `Retry-After` | Respect budget/policy, không retry dồn | Số attempt và khoảng chờ |
-| `503` trong vài lần rồi `200` | Retry GET có giới hạn nếu hợp đồng cho phép | Số lần gọi/overall deadline |
-| `503` kéo dài | API kết thúc bằng lỗi ổn định, không vòng lặp vô hạn | Circuit breaker/rejection counters |
-| Response delay vượt read timeout | Client HTTP ném lỗi timeout và app map có chủ đích | Thread/connection không bị giữ vô hạn |
-| Connection reset sau khi gửi request | Không tự tin rằng POST upstream chưa thực hiện | Idempotency/reconciliation |
-| Body/header HTTP hỏng | Phân loại protocol/contract error | Không để lộ raw upstream response |
+| `200` valid JSON | API returns expected data | Single normal request |
+| `429` + `Retry-After` | Respects budget/policy, no tight retry loop | Attempt count and wait interval |
+| `503` a few times then `200` | Bounded GET retry if contract allows | Call count / overall deadline |
+| Sustained `503` | API fails with stable error, no infinite loop | Circuit breaker / rejection counters |
+| Response delay exceeding read timeout | HTTP client throws timeout and app maps intentionally | No leaked threads/connections |
+| Connection reset post-send | Does not assume upstream `POST` failed | Idempotency / reconciliation |
+| Corrupted HTTP body/headers | Classified as protocol/contract error | No raw upstream response leaked |
 
-Ví dụ WireMock:
+WireMock example:
 
 ~~~java
 shipping.stubFor(get(urlPathEqualTo("/v1/quotes"))
@@ -600,82 +600,82 @@ shipping.stubFor(get(urlPathEqualTo("/v1/slow-quotes"))
             """)));
 ~~~
 
-Code giả định test có WireMock server `shipping` và Spring HTTP client cấu hình base URL đến mock. Phải test với timeout thật của `RestClient`/`WebClient`, không chỉ mock phương thức Java. Kết quả mỗi status phụ thuộc adapter/policy, không mặc định mọi upstream 503 phải đi thẳng ra public API như 503.
+Assumes a WireMock server `shipping` and Spring HTTP client configured with its base URL. Test against real `RestClient`/`WebClient` timeouts rather than mocking Java client methods. Exact status mappings depend on adapter policies—never assume every upstream `503` must pass straight through as `503`.
 
-### 11.3. Test gateway timeout khác test timeout trong client
+### 11.3. Gateway Timeouts Differ from Client Timeouts
 
-`MockMvc` chạy trong Spring context, **không đi qua socket/gateway**, nên không thể tự chứng minh Nginx phát 504. Test HTTP end-to-end cần:
+`MockMvc` runs in-memory inside Spring and **never traverses sockets or gateways**, so it cannot prove Nginx emits `504`. HTTP E2E tests should:
 
-1. Khởi động ứng dụng thật ở port test hoặc container; có một endpoint/dependency cố ý delay dưới quyền test.
-2. Khởi động gateway với timeout **ngắn hơn** delay app và cấu hình route đúng.
-3. Gọi qua public/staging gateway, xác minh gateway trả 504 hoặc status do proxy được cấu hình.
-4. Đối chiếu upstream request log, request ID và trạng thái DB sau khi server tiếp tục.
-5. Chạy lại với app hoàn thành sớm hơn gateway timeout để xác minh đường bình thường.
-6. Kiểm tra client retry cùng Idempotency-Key **không tạo side effect thứ hai**.
+1. Start the real app on a test port or container with an endpoint/dependency configured for controlled delay in test mode.
+2. Start the gateway with a timeout **shorter than** the app delay and valid routing.
+3. Call through the public/staging gateway, asserting `504` or the proxy's configured timeout status.
+4. Correlate upstream request logs, request ID, and DB state after the app finishes.
+5. Re-run with the app finishing faster than the gateway timeout to verify normal success.
+6. Verify client retries with the same `Idempotency-Key` **produce no second side effect**.
 
-Không dùng môi trường production để cố ý tạo 504 với nhiều request giữ lock/connection. Chọn workload nhỏ, giới hạn thời gian và cleanup, tách tài nguyên thử nghiệm. Mỗi proxy có status mapping khác nhau, test phải assert **hợp đồng của gateway đang triển khai**, không áp đặt giả định.
+Never use production to deliberately trigger `504`s with lock-holding requests. Use small workloads, bounded durations, cleanup, and isolated test resources. Proxies map statuses differently—assert **your deployed gateway's contract**, not assumptions.
 
-### 11.4. Kiểm thử readiness và deployment
+### 11.4. Testing Readiness and Deployments
 
-Với môi trường Kubernetes cách ly, test các tình huống:
+In an isolated Kubernetes environment, test:
 
-- Chưa có Ready Pod: gateway phản hồi ổn định theo policy, không treo vô hạn.
-- App đang khởi động: readiness ngăn traffic mới cho tới khi sẵn sàng.
-- Pod bị restart: backend endpoints cập nhật; request đang xử lý có chính sách retry phù hợp.
-- Rollout N/N+1: cả hai version dùng cùng route/health contract, không tạo 5xx ngẫu nhiên.
-- HikariCP pool nhỏ và SQL chậm giả lập: quan sát pending/timeout, phân biệt 503 do app với 504 do proxy.
-- Dependency không sẵn sàng: API phải fail an toàn và đo được error code/circuit breaker.
+- Zero Ready Pods: gateway responds stably per policy without hanging forever.
+- App starting up: readiness blocks traffic until initialized.
+- Pod restart: backend endpoints update; in-flight requests follow safe retry policy.
+- N/N+1 rollout: both versions honor health and routing contracts without random `5xx`.
+- Small HikariCP pool + simulated slow SQL: watch pending/timeouts and separate app `503` from proxy `504`.
+- Dependency down: API fails safely with accurate error codes and circuit-breaker metrics.
 
-Chỉ test chặn traffic/kill Pod trên cluster được cấp quyền; không thay đổi liveness/readiness của production để tạo lỗi.
+Kill Pods or disrupt traffic only in authorized clusters; never tweak production liveness/readiness just to simulate faults.
 
-## 12. Incident mẫu: 504 sau khi đơn đã được tạo
+## 12. Sample Incident: 504 After Order Already Created
 
-**Triệu chứng:** Client `POST /api/v1/orders` với `Idempotency-Key: "checkout-17"` nhận `504` sau ~4,5 giây. Người dùng bấm “Thử lại”, hệ thống xuất hiện hai đơn.
+**Symptom:** Client `POST /api/v1/orders` with `Idempotency-Key: "checkout-17"` gets `504` after ~4.5 seconds. The user clicks "Retry" and two orders appear.
 
-**Bằng chứng cần tìm:** Gateway có `request_time≈4.5` và `upstream_status=504`; application trace cho thấy DB transaction đầu commit lúc ~4,8 giây; request thứ hai mang key mới do UI mỗi lần bấm sinh key mới. Điều này minh họa rằng gateway response timeout **không rollback** lệnh ghi.
+**Evidence to gather:** Gateway shows `request_time≈4.5` and `upstream_status=504`; app trace shows the first DB transaction committed at ~4.8 seconds; the second request carried a brand-new key because the UI generated a fresh key per click. This proves a gateway response timeout **does not roll back** writes.
 
-**Giả thuyết nguyên nhân:** App chậm vì chờ DB connection/SQL lock hoặc dependency; gateway deadline ngắn hơn xử lý; idempotency policy ở UI/API không giữ cùng key giữa retry một nghiệp vụ. Cần xác minh qua metric/trace thực, không kết luận chỉ từ timestamp.
+**Root-cause hypothesis:** App slowed down waiting on DB connections/SQL locks or a dependency; gateway deadline was shorter than processing; UI/API idempotency policy failed to preserve the same key across retries of one operation. Confirm via actual metrics/traces instead of timestamps alone.
 
-**Khắc phục có nguyên tắc:** Đưa transaction/idempotency record vào store dùng chung có unique constraint, giữ cùng key cho một ý định tạo đơn, đọc/replay kết quả khi retry; xác định budget timeout có đủ biên và giảm bottleneck. Nếu có downstream payment, bảo đảm provider idempotency hoặc reconciliation. Bổ sung test “commit rồi response mất”, test concurrent duplicate và giao diện hiển thị trạng thái request chưa rõ kết quả thay vì cho bấm tạo mới không kiểm soát.
+**Principled fix:** Persist transaction/idempotency records in a shared store with unique constraints, keep one key per order intent, replay committed results on retry, size timeout budgets with margin, and eliminate bottlenecks. For downstream payments, enforce provider idempotency or reconciliation. Add tests for "commit followed by lost response", concurrent duplicates, and UI handling of ambiguous outcomes instead of allowing unchecked resubmissions.
 
-**Điều kiện xác minh:** Với cùng key/payload, dù request đi qua hai replica và lần đầu bị gateway timeout, hệ thống vẫn chỉ có một đơn/reservation; kết quả có thể truy vấn được và log không lộ thông tin nhạy cảm.
+**Verification criteria:** With the same key/payload, even across different replicas after a gateway timeout, only one order/reservation exists, its result is queryable, and logs leak no sensitive data.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài tập 1 — Phân biệt status.** Cho ba sự cố: (a) Nginx không kết nối được cổng Tomcat, (b) Spring chủ động trả Problem Details 503 vì dependency unavailable, (c) Nginx đợi response header quá thời gian. Dự đoán status có thể xuất hiện, rồi nêu **bằng chứng cần thu thập** để xác định nơi tạo response thay vì mặc định mọi lỗi có cùng status.
+**Exercise 1 — Distinguishing Statuses.** Three incidents occur: (a) Nginx cannot connect to Tomcat's port, (b) Spring intentionally returns `503` Problem Details because a dependency is down, (c) Nginx times out waiting for response headers. Predict possible HTTP statuses, and list **evidence to collect** proving response origin rather than assuming one status per error.
 
-**Bài tập 2 — Đọc access log.** Gateway ghi `status=504, upstream_connect_time=0.002, upstream_header_time=-, upstream_response_time=5.000`; app log thấy request vào và Hikari pending tăng. Hãy lập timeline, ba giả thuyết nguyên nhân, metric/traces cần xem và lý do không nên chỉ nâng `proxy_read_timeout`.
+**Exercise 2 — Reading Access Logs.** Gateway logs `status=504, upstream_connect_time=0.002, upstream_header_time=-, upstream_response_time=5.000`; app logs show the request entered and Hikari pending spiked. Build the timeline, three root-cause hypotheses, metrics/traces to inspect, and why raising `proxy_read_timeout` alone is wrong.
 
-**Bài tập 3 — Timeout budget.** Client timeout 6 giây, gateway read timeout 4 giây, API gọi hai dependency mỗi lần có 3 retries × 2 giây và backoff. Hãy chỉ ra vì sao budget bất khả thi; thiết kế overall deadline, per-attempt timeout, max attempts và timeout DB sao cho API có thể kết thúc có kiểm soát. Giải thích giới hạn của `proxy_read_timeout` đối với streaming.
+**Exercise 3 — Timeout Budget.** Client timeout is 6s, gateway read timeout is 4s, and the API calls two dependencies each doing 3 retries × 2s plus backoff. Show why the budget is impossible; design an overall deadline, per-attempt timeouts, max attempts, and DB timeouts so the API terminates cleanly. Explain how `proxy_read_timeout` behaves on streaming responses.
 
-**Bài tập 4 — 503 khi rollout.** Kubernetes Ingress lúc có 0 Ready Pod trả response lỗi. Kiểm tra readiness endpoint, Service selector/EndpointSlice, targetPort và rolling update. Đề xuất cách giảm downtime và phân biệt 503 do không có backend với 503 do ứng dụng đang bận.
+**Exercise 4 — 503 During Rollouts.** Kubernetes Ingress returns errors when 0 Pods are Ready. Inspect readiness endpoints, Service selectors/EndpointSlices, `targetPort`, and rolling updates. Propose ways to eliminate downtime and distinguish "no backends" `503` from "app busy" `503`.
 
-**Bài tập 5 — Retry và double charge.** `POST /v1/charges` của provider đã thực hiện thu tiền nhưng kết nối reset. Client nhận 502 từ gateway. Thiết kế `Idempotency-Key` hoặc API reconciliation; thử hai lần gửi cùng key nhưng khác payload và giải thích vì sao không được mặc nhiên retry bằng key mới.
+**Exercise 5 — Retries and Double Charges.** Provider `POST /v1/charges` captured money before resetting the connection; the client got gateway `502`. Design `Idempotency-Key` or reconciliation APIs; test sending the same key with a different payload and explain why blindly rotating keys on retry is unsafe.
 
-**Bài tập 6 — WireMock + Spring.** Dùng WireMock trả `429 Retry-After`, `503` và response delay 2 giây; cấu hình `RestClient`/`WebClient` với timeout và retry có giới hạn. Viết assertions cho số lần gọi, deadline, response public và không tạo order khi lấy quote thất bại trước transaction.
+**Exercise 6 — WireMock + Spring.** Configure WireMock to return `429 Retry-After`, `503`, and 2s delays; configure `RestClient`/`WebClient` with bounded timeouts and retries. Assert call counts, deadlines, public responses, and that no order is created when quote lookup fails before the transaction.
 
-**Bài tập 7 — E2E và telemetry.** Chạy một API test sau gateway Nginx trong môi trường cô lập. Buộc app xử lý lâu hơn gateway deadline và cho nó commit một record. Kiểm tra gateway 504, app commit, replay same key không nhân đôi. Viết dashboard với gateway 502/503/504, app p95/5xx, Hikari pending, outbound timeout và Pod readiness.
+**Exercise 7 — E2E and Telemetry.** Run an isolated API behind an Nginx gateway. Force the app to take longer than the gateway deadline yet still commit a row. Verify gateway `504`, app commit, and same-key replay causing zero duplicates. Build a dashboard with gateway `502/503/504`, app p95/5xx, Hikari pending, outbound timeouts, and Pod readiness.
 
-**Bài tập 8 — Viết runbook.** Soạn runbook một trang cho incident “503 tăng sau deploy”, gồm triage, bằng chứng request ID/timing, phân biệt source của status, nguyên nhân từ store/dependency/ready endpoints, quyết định rollback, kiểm chứng phục hồi và giới hạn bảo mật khi thu log.
+**Exercise 8 — Write a Runbook.** Draft a one-page runbook for "503 spike after deploy": triage, request ID/timing evidence, isolating status origin, store/dependency/ready-endpoint causes, rollback criteria, recovery checks, and log-redaction security bounds.
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-Lời giải đạt yêu cầu khi: (1) phân biệt HTTP status với root cause và business outcome; (2) truy được hop phát sinh lỗi bằng log/timing/trace; (3) cấu hình timeout theo budget có giới hạn; (4) không giả định timeout làm rollback transaction hay provider side effect; (5) retry tôn trọng idempotency; (6) có test tầng MVC, HTTP dependency và gateway thật; (7) xử lý sự cố mà không làm lộ secret, không tắt TLS/auth hoặc tạo tải nguy hiểm.
+Solutions pass when they: (1) separate HTTP status from root cause and business outcome; (2) trace the failing hop via logs/timings/traces; (3) align timeouts to bounded budgets; (4) never assume timeouts roll back DB transactions or provider side effects; (5) respect idempotency on retries; (6) cover MVC, HTTP dependency, and real gateway tests; and (7) troubleshoot without leaking secrets, disabling TLS/auth, or generating hazardous production load.
 
-## 14. Checklist xử lý 502/503/504
+## 14. 502/503/504 Handling Checklist
 
-- [ ] Xác minh client đã nhận HTTP status thật, không nhầm với lỗi DNS/TLS/TCP/curl timeout.
-- [ ] Có method, public URL, timestamp, request ID/trace ID và version/instance liên quan.
-- [ ] Đã phân biệt status do gateway tạo và status app trả qua `$status`/`$upstream_status` cộng log/trace.
-- [ ] Đã xác định failing hop: gateway→app, app→DB, app→HTTP dependency hay worker/broker.
-- [ ] Nginx connect/read/send timeout được hiểu đúng là timeout theo giai đoạn, không luôn là deadline tổng.
-- [ ] Kubernetes Ingress/Service/EndpointSlice, readiness, port, TLS/mTLS và rolling state được kiểm tra.
-- [ ] Spring thread/executor, Hikari pool, DB locks/slow SQL, outbound HTTP client và JVM/GC được đối chiếu khi cần.
-- [ ] App error taxonomy/Problem Details không lộ token, internal host, stack trace hoặc raw provider body.
-- [ ] HTTP `503` chủ động khi overload được thiết kế cùng bounded queue/retry policy; không nhận tải vượt sức chỉ để tránh 503.
-- [ ] Với `POST`, đã xác minh commit và idempotency record trước khi retry; provider side effect có reconciliation nếu cần.
-- [ ] Client/gateway/app/dependency timeout và retry budgets không tạo chuỗi xử lý dài hơn deadline sản phẩm.
-- [ ] Test WireMock/MockMvc/E2E bao phủ 502/503/504 theo đúng nguồn, readiness và response-loss sau commit.
-- [ ] Có dashboard, alert, rollback/runbook; điều tra không tắt TLS/auth hoặc gây lỗi trên hệ thống production.
+- [ ] Verified the client received a real HTTP status rather than DNS/TLS/TCP/`curl` timeouts.
+- [ ] Recorded method, public URL, timestamp, request ID/trace ID, and involved version/instance.
+- [ ] Separated gateway-emitted statuses from app-emitted statuses using `$status`/`$upstream_status` + logs/traces.
+- [ ] Identified the exact failing hop: gateway→app, app→DB, app→HTTP dependency, or worker/broker.
+- [ ] Understood Nginx connect/read/send timeouts as per-phase limits rather than always total deadlines.
+- [ ] Checked Kubernetes Ingress/Service/EndpointSlices, readiness, ports, TLS/mTLS, and rollout state.
+- [ ] Correlated Spring threads/executors, Hikari pools, DB locks/slow SQL, outbound HTTP clients, and JVM/GC as needed.
+- [ ] Ensured app error taxonomy/Problem Details leak no tokens, internal hosts, stack traces, or raw provider bodies.
+- [ ] Paired intentional overload `503`s with bounded queues/retry policies instead of accepting unbounded load.
+- [ ] Verified `POST` commits and idempotency records before retrying; reconciled external provider side effects.
+- [ ] Confirmed client/gateway/app/dependency timeouts and retry budgets fit within the product deadline.
+- [ ] Added WireMock/MockMvc/E2E tests covering `502/503/504` by origin, readiness, and post-commit response loss.
+- [ ] Maintained dashboards, alerts, rollback plans, and runbooks without disabling TLS/auth or causing production faults.
 
-**Kết luận:** `502`, `503` và `504` là những tín hiệu quan trọng nhưng **không phải bản chẩn đoán nguyên nhân**. Phải lần theo request qua từng hop để xác định ai tạo response, đang chờ kết nối hay phụ thuộc nào, và dữ liệu nghiệp vụ đã commit hay chưa. Khi kết hợp gateway log, Spring metrics/traces, timeout budget và idempotency, nhóm vận hành có thể khôi phục API mà không biến một lỗi hạ tầng ngắn thành sự cố dữ liệu hoặc retry storm.
+**Conclusion:** `502`, `503`, and `504` are valuable signals, **not root-cause diagnoses**. Trace every request hop-by-hop to determine who generated the response, which connection or dependency stalled, and whether business data committed. Combining gateway logs, Spring metrics/traces, timeout budgets, and idempotency lets operations restore APIs without turning transient infrastructure blips into data corruption or retry storms.

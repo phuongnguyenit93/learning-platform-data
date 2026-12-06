@@ -1,51 +1,51 @@
-# Đánh giá mã module, provider và script bên ngoài trước khi thực thi
+# Evaluating Module Code, Providers, and External Scripts Before Execution
 
-Terraform dùng HCL để mô tả hạ tầng, nhưng cấu hình còn phụ thuộc vào module, provider và các chương trình bên ngoài. Khi khởi tạo dự án, Terraform tải module và cài provider từ những nguồn được khai báo. Trong quá trình plan, provider được khởi chạy để đọc API; data source có thể truy vấn dịch vụ bên ngoài; external data source có thể chạy chương trình cục bộ. Khi apply, provisioner như local-exec hoặc remote-exec có thể thực thi lệnh trên runner hoặc máy đích.
+Terraform uses HCL to describe infrastructure, yet configurations also rely on modules, providers, and external programs. When initializing a project, Terraform downloads modules and installs providers from declared sources. During plan, providers are launched to call APIs; data sources can query external services; and external data sources can run local programs. During apply, provisioners such as `local-exec` or `remote-exec` can execute commands on the runner or target machines.
 
-Trước khi sử dụng dependency bên ngoài, nhóm cần xác minh nguồn gốc, phiên bản, dependency bắc cầu, nội dung mã và quyền mà thành phần đó có thể sử dụng. Một module có vẻ nhỏ vẫn có thể kéo theo module con, provider hoặc script khác. Một pipeline plan có thể đã khởi chạy provider và truy vấn API dù chưa tạo tài nguyên nào.
+Before using any external dependency, teams must verify its origin, version, transitive dependencies, code contents, and the permissions that component can exercise. Even a small module can pull in nested modules, providers, or scripts. A plan pipeline may already launch providers and query APIs before creating any resources.
 
-Bài này hướng dẫn cách xác minh module/provider, khóa phiên bản, kiểm tra dependency, nhận diện điểm thực thi mã, review script, bảo vệ credential và chạy Terraform trong môi trường cô lập. Mục tiêu là đưa mã hạ tầng và công cụ bên ngoài vào quy trình triển khai có thể kiểm chứng.
+This lesson explains how to verify modules/providers, pin versions, inspect dependencies, locate code-execution points, review scripts, protect credentials, and run Terraform in isolated environments. The goal is to bring infrastructure code and external tools into a verifiable delivery workflow.
 
-## 1. Xác định bề mặt rủi ro của dự án Terraform
+## 1. Mapping the Attack Surface of a Terraform Project
 
-Trước khi review, hãy lập danh sách những thành phần có thể được tải, khởi chạy hoặc cấp quyền truy cập:
+Before reviewing, list all components that can be downloaded, launched, or granted access:
 
-| Thành phần | Thời điểm có thể hoạt động | Rủi ro cần xem xét |
+| Component | When It Can Activate | Risks to Examine |
 | --- | --- | --- |
-| Terraform module | Khi init tải source; nội dung được phân tích và dùng trong plan/apply | Source không rõ nguồn, module lồng nhau, data source và resource ngoài dự kiến |
-| Provider plugin | Được Terraform khởi chạy trong plan/apply và thao tác cần provider | Binary độc hại, quyền API rộng, truy cập file hoặc mạng của runner |
-| Data source | Thường được đọc trong plan/refresh khi dữ liệu đã sẵn sàng | Gọi API, truy cập dữ liệu nhạy cảm hoặc chạy chương trình bên ngoài |
-| External data source | Chương trình được chỉ định chạy khi Terraform đọc data source | Thực thi chương trình cục bộ ngay trong quá trình plan |
-| Provisioner | Thường chạy khi apply tạo hoặc hủy resource tùy loại provisioner | Thực thi shell trên runner hoặc máy đích |
-| Script do module gọi | Theo thời điểm và cách gọi của provisioner/data source | Shell injection, tải mã động, lộ secret, xóa hoặc sửa file |
-| Backend và credential | Khi Terraform kết nối state/backend và provider | Lộ state, token hoặc quyền truy cập vượt phạm vi |
+| Terraform module | Source downloaded at init; contents parsed and used in plan/apply | Unverified sources, nested modules, unexpected data sources and resources |
+| Provider plugin | Launched by Terraform during plan/apply and provider operations | Malicious binaries, broad API permissions, access to runner files or network |
+| Data source | Typically read during plan/refresh once inputs are known | Calling APIs, reading sensitive data, or running external programs |
+| External data source | Specified program runs when Terraform reads the data source | Executes a local program right during plan |
+| Provisioner | Typically runs when apply creates or destroys a resource depending on provisioner type | Executes shell commands on runner or target machine |
+| Module-invoked script | According to provisioner/data source timing and invocation | Shell injection, dynamic code downloads, secret leaks, deleting or altering files |
+| Backend and credentials | When Terraform connects to state/backend and providers | Exposing state, tokens, or out-of-scope access |
 
-HCL có tính khai báo, nhưng provider là chương trình thực thi và một số cấu hình có thể gọi công cụ ngoài. Không nên đánh đồng việc đọc file .tf với việc chạy shell; hãy xác định chính xác thành phần nào được khởi chạy và ở bước nào.
+HCL is declarative, but providers are executable binaries and certain configurations can invoke external tools. Do not equate reading `.tf` files with avoiding shell execution; identify precisely which components run and at which step.
 
-## 2. Hiểu ranh giới giữa init, plan và apply
+## 2. Understanding the Boundaries Between Init, Plan, and Apply
 
-Các lệnh Terraform có tác động khác nhau:
+Terraform commands have distinct impacts:
 
-- `terraform init` tải module và cài provider theo cấu hình. Đây là bước tiếp nhận dependency từ bên ngoài; cần xác minh source và phiên bản trước khi dùng trong môi trường có credential.
-- `terraform plan` khởi chạy provider để refresh resource, đọc data source và tính toán kế hoạch. External data source có thể chạy chương trình bên ngoài ở bước này.
-- `terraform apply` thực hiện hành động tạo, cập nhật hoặc xóa tài nguyên từ xa. Provisioner có thể chạy lệnh trong quá trình này.
-- `terraform validate` kiểm tra cấu trúc và tính hợp lệ của cấu hình sau khi khởi tạo phù hợp; quá trình này có thể cần nạp schema từ provider plugin. Nó không chứng minh dependency đáng tin cậy hoặc script an toàn.
-- `terraform fmt` chuẩn hóa định dạng HCL; nó không phải công cụ đánh giá bảo mật.
+- `terraform init` downloads modules and installs providers per configuration. This is the external-dependency ingestion step; verify sources and versions before running in an environment with credentials.
+- `terraform plan` launches providers to refresh resources, read data sources, and compute a plan. External data sources can run external programs during this step.
+- `terraform apply` performs remote resource create, update, or delete actions. Provisioners may execute commands during this process.
+- `terraform validate` checks configuration structure and validity after appropriate initialization; this may require loading schemas from provider plugins. It does not prove dependencies are trustworthy or scripts are safe.
+- `terraform fmt` standardizes HCL formatting; it is not a security evaluation tool.
 
-Một plan không đồng nghĩa với thao tác chỉ đọc hoàn toàn. Provider và data source có thể truy cập API, đọc metadata hoặc thực thi chương trình bên ngoài. Hãy chạy plan của mã chưa được tin cậy trong runner cô lập với credential hạn chế.
+A plan is not synonymous with a purely read-only operation. Providers and data sources can access APIs, read metadata, or execute external programs. Run plans on untrusted code inside an isolated runner with restricted credentials.
 
-## 3. Xác minh nguồn module
+## 3. Verifying Module Sources
 
-Module có thể đến từ Terraform Registry, private registry, Git repository hoặc đường dẫn cục bộ. Mỗi nguồn cần cách xác minh phù hợp:
+Modules can originate from the Terraform Registry, private registries, Git repositories, or local paths. Each source requires appropriate verification:
 
-- Registry công khai: kiểm tra namespace, tên module, publisher, tài liệu, lịch sử phiên bản và source repository được công bố.
-- Private registry: xác nhận hostname, tổ chức sở hữu, quyền publish và quy trình review nội bộ.
-- Git: kiểm tra tổ chức/repository, quyền truy cập, lịch sử commit, tag và nội dung tại revision được tham chiếu.
-- Local path: kiểm tra thư mục thực tế, các file được include và thay đổi trong cùng repository.
+- Public registry: inspect namespace, module name, publisher, documentation, version history, and linked source repository.
+- Private registry: confirm hostname, owning organization, publish permissions, and internal review process.
+- Git: verify organization/repository, access controls, commit history, tags, and contents at the referenced revision.
+- Local path: inspect the physical directory, included files, and changes within the same repository.
 
-Không chỉ tin tên module giống với một dự án phổ biến. Tên gần giống, namespace tương tự hoặc repository fork có thể dẫn đến mã khác. Đối chiếu source address với danh sách dependency được phê duyệt của tổ chức.
+Do not trust a module merely because its name resembles a popular project. Typosquatting names, similar namespaces, or forked repositories can point to different code. Cross-check source addresses against your organization's approved dependency list.
 
-Ví dụ module Registry:
+Registry module example:
 
 ```hcl
 module "network" {
@@ -54,13 +54,13 @@ module "network" {
 }
 ```
 
-Version constraint chính xác giúp xác định phiên bản module mong muốn. Trước khi dùng, vẫn cần review source và dependency mà phiên bản đó yêu cầu.
+Exact version constraints pin the intended module version. Before using it, still inspect the source and dependencies that version pulls in.
 
-## 4. Pin module vào phiên bản hoặc revision bất biến
+## 4. Pinning Modules to Immutable Versions or Revisions
 
-Module Registry có thể dùng thuộc tính `version`. Với môi trường triển khai quan trọng, pin một phiên bản cụ thể giúp tránh tự động nhận thay đổi mới chỉ vì nhà phát hành phát hành version tiếp theo.
+Registry modules can use the `version` attribute. For critical deployment environments, pinning an exact version avoids automatically pulling new changes just because the publisher releases a newer version.
 
-Module lấy từ Git có thể tham chiếu một commit SHA đầy đủ:
+Git-sourced modules can reference a full commit SHA:
 
 ```hcl
 module "compute" {
@@ -68,13 +68,13 @@ module "compute" {
 }
 ```
 
-SHA chỉ minh họa định dạng; dự án phải thay bằng commit đã được xác minh. Tham chiếu branch như `main` hoặc tag có thể bị di chuyển theo chính sách repository. Commit SHA bất biến giúp reviewer xác định chính xác nội dung module đã được lấy.
+This SHA only illustrates the format; projects must substitute a verified commit. Branch references like `main` or tags can be moved depending on repository policy. An immutable commit SHA lets reviewers verify the exact module contents retrieved.
 
-Không giả định `.terraform.lock.hcl` khóa phiên bản module. Dependency lock file của Terraform theo dõi provider package; module Registry/Git cần được quản lý bằng version constraint hoặc revision trong source.
+Do not assume `.terraform.lock.hcl` locks module versions. Terraform's dependency lock file tracks provider packages; Registry/Git modules must be managed via version constraints or revisions in `source`.
 
-## 5. Kiểm tra module lồng nhau và dependency bắc cầu
+## 5. Inspecting Nested Modules and Transitive Dependencies
 
-Một module có thể gọi module khác. Vì vậy, review riêng thư mục module cấp cao chưa đủ. Cần theo dõi cây dependency:
+One module can call another module. Therefore, reviewing only the top-level module directory is insufficient. Trace the full dependency tree:
 
 ```hcl
 module "application" {
@@ -83,22 +83,22 @@ module "application" {
 }
 ```
 
-Trong module application có thể tồn tại các module call khác, provider requirements, data source hoặc provisioner. Hãy kiểm tra:
+Inside the application module, there may be further module calls, provider requirements, data sources, or provisioners. Inspect:
 
-- Tất cả module source được khai báo trực tiếp và gián tiếp.
-- Phiên bản hoặc revision của từng module.
-- Provider source và version constraint mà các module yêu cầu.
-- Script, template và file được tham chiếu qua `path.module`.
-- Module có quyền tạo IAM role, policy, key, network rule hoặc resource công khai.
-- Thay đổi hành vi giữa phiên bản hiện tại và phiên bản sắp nâng cấp.
+- Every direct and indirect module source declared.
+- Versions or revisions of each module.
+- Provider sources and version constraints required by those modules.
+- Scripts, templates, and files referenced via `path.module`.
+- Whether modules create IAM roles, policies, keys, network rules, or public resources.
+- Behavioral changes between the current version and the target upgrade version.
 
-Không chỉ đọc README hoặc ví dụ. Hãy kiểm tra mã thực tế mà Terraform sẽ tải và dùng. Một module có thể thay đổi hành vi trong phiên bản mới dù giao diện input/output gần như giữ nguyên.
+Do not rely solely on READMEs or examples. Inspect the actual code Terraform will download and execute. A module can change behavior in a new version while keeping its input/output interface nearly identical.
 
-## 6. Xác minh provider source và publisher
+## 6. Verifying Provider Sources and Publishers
 
-Provider là plugin thực thi, thường chạy như một tiến trình riêng do Terraform khởi chạy. Provider có thể sử dụng credential mà runner cung cấp để gọi API của cloud hoặc hệ thống bên ngoài.
+Providers are executable plugins, typically launched as separate processes by Terraform. A provider can use runner-supplied credentials to call cloud or external system APIs.
 
-Khai báo source rõ ràng:
+Explicitly declare the source:
 
 ```hcl
 terraform {
@@ -111,22 +111,22 @@ terraform {
 }
 ```
 
-Khi review provider:
+When reviewing a provider:
 
-- Xác nhận source address đầy đủ, ví dụ `registry.terraform.io/hashicorp/aws`.
-- Kiểm tra namespace/publisher và kênh phân phối.
-- Đọc tài liệu, release notes và các thay đổi có ảnh hưởng tới quyền hoặc hành vi.
-- Xác nhận provider version tương thích với các module trong cây dependency.
-- Ưu tiên registry hoặc mirror nội bộ đã được tổ chức phê duyệt.
-- Kiểm tra thông tin chữ ký/provenance nếu nguồn phân phối cung cấp.
+- Confirm the full source address, e.g., `registry.terraform.io/hashicorp/aws`.
+- Check the namespace/publisher and distribution channel.
+- Read documentation, release notes, and changes impacting permissions or behavior.
+- Confirm the provider version is compatible with modules across the dependency tree.
+- Prefer organization-approved registries or internal mirrors.
+- Verify signature/provenance details when supplied by the distribution source.
 
-Không dùng provider chỉ vì tên local trong HCL trông quen thuộc. Source address mới là thông tin xác định plugin được tải.
+Never trust a provider merely because its local name in HCL looks familiar. The source address determines which plugin is downloaded.
 
-## 7. Pin provider và review dependency lock file
+## 7. Pinning Providers and Reviewing the Dependency Lock File
 
-Version constraint giới hạn các phiên bản được phép; `.terraform.lock.hcl` ghi nhận phiên bản provider cụ thể đã được chọn và checksum để xác minh package.
+Version constraints bound allowed versions; `.terraform.lock.hcl` records the exact selected provider version and checksums for package verification.
 
-Ví dụ constraint chính xác:
+Exact constraint example:
 
 ```hcl
 terraform {
@@ -139,33 +139,33 @@ terraform {
 }
 ```
 
-Với dự án cho phép một khoảng version, lock file vẫn cần được commit để các máy và pipeline dùng cùng lựa chọn provider. Khi nâng cấp, dùng quy trình có chủ đích, review diff version/hash và chạy kiểm tra phù hợp.
+Even for projects allowing a version range, the lock file must be committed so machines and pipelines use identical provider selections. When upgrading, follow an intentional process, review version/hash diffs, and run appropriate checks.
 
-Checksum trong lock file giúp phát hiện package không khớp với package đã ghi nhận. Nó không chứng minh provider có hành vi an toàn; độ tin cậy ban đầu còn phụ thuộc publisher, registry, chữ ký và quy trình review.
+Checksums in the lock file detect packages that fail to match recorded packages. They do not prove the provider behaves safely; initial trust still depends on publisher, registry, signatures, and review workflows.
 
-Không sửa checksum thủ công để vượt qua lỗi cài đặt. Nếu checksum khác dự kiến, xác minh source và package trước khi cập nhật lock file.
+Never manually edit checksums to bypass installation errors. If a checksum differs from expectations, verify the source and package before updating the lock file.
 
-## 8. Nhận diện các điểm thực thi trong HCL
+## 8. Identifying Execution Points in HCL
 
-Khi review cấu hình, tìm các khối và thuộc tính có thể gọi chương trình hoặc tạo quyền truy cập:
+When reviewing configurations, look for blocks and attributes that can invoke programs or create access:
 
-| Cấu trúc | Điều cần xem xét |
+| Construct | What to Examine |
 | --- | --- |
-| `provisioner "local-exec"` | Shell command chạy trên máy thực thi Terraform |
-| `provisioner "remote-exec"` | Command chạy trên máy từ xa qua kết nối được cấu hình |
-| `provisioner "file"` | File được sao chép tới máy đích; xem nguồn và nội dung file |
-| `data "external"` | Chương trình cục bộ được chạy để cung cấp dữ liệu cho Terraform |
-| `data` của provider bên thứ ba | Provider có thể gọi API hoặc dịch vụ khác |
-| `provider` configuration | Credential, endpoint, assume role, proxy và quyền |
-| `null_resource` hoặc `terraform_data` kết hợp provisioner | Tác vụ phụ thuộc lifecycle có thể chạy shell |
+| `provisioner "local-exec"` | Shell command running on the machine executing Terraform |
+| `provisioner "remote-exec"` | Commands running on a remote machine over the configured connection |
+| `provisioner "file"` | Files copied to the target machine; inspect file source and contents |
+| `data "external"` | Local program executed to feed data to Terraform |
+| Third-party provider `data` | Provider may call external APIs or services |
+| `provider` configuration | Credentials, endpoints, assume role, proxies, and permissions |
+| `null_resource` or `terraform_data` with provisioner | Lifecycle-bound tasks that can execute shell commands |
 
-Một data source thông thường không mặc định chạy shell, nhưng provider của nó vẫn là plugin có thể gọi API. External data source là trường hợp đặc biệt vì cấu hình chỉ định một chương trình để chạy.
+A regular data source does not execute shell commands by default, yet its provider remains a plugin capable of calling APIs. External data sources are a special case because the configuration explicitly specifies a program to run.
 
-## 9. Đánh giá local-exec provisioner
+## 9. Evaluating the `local-exec` Provisioner
 
-`local-exec` chạy command trên máy đang thực thi Terraform, thường là workstation hoặc CI runner. Lệnh có thể truy cập file, biến môi trường, credential và mạng mà tiến trình Terraform được cấp.
+`local-exec` runs commands on the machine executing Terraform, usually a workstation or CI runner. Commands can access files, environment variables, credentials, and networks granted to the Terraform process.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "terraform_data" "bootstrap" {
@@ -181,34 +181,34 @@ resource "terraform_data" "bootstrap" {
 }
 ```
 
-Khi review, xác định script thực tế được gọi, nội dung script, interpreter, working directory, quyền file và dependency bên trong script. Không dừng ở dòng command vì hành vi thực tế nằm trong file được gọi.
+During review, identify the actual script invoked, script contents, interpreter, working directory, file permissions, and dependencies inside the script. Do not stop at the `command` line since the actual behavior lives inside the called file.
 
-Tránh ghép input không tin cậy trực tiếp vào chuỗi shell. Đặc biệt chú ý giá trị từ variable, output, tag hoặc dữ liệu API có thể chứa ký tự điều khiển shell. Nếu có thể, dùng provider/resource chuyên dụng thay provisioner. HashiCorp khuyến nghị xem provisioner là giải pháp cuối cùng vì Terraform không thể mô hình hóa đầy đủ hành vi và kết quả của lệnh tùy ý.
+Avoid interpolating untrusted inputs directly into shell strings. Pay close attention to values from variables, outputs, tags, or API data that could contain shell control characters. Whenever possible, use dedicated providers/resources instead of provisioners. HashiCorp recommends treating provisioners as a last resort because Terraform cannot fully model the behavior and outcomes of arbitrary commands.
 
-Ví dụ dùng `terraform_data` cần Terraform 1.4.0 trở lên. Provisioner gắn với resource chỉ chạy theo lifecycle của resource; ví dụ này minh họa điểm thực thi khi resource được tạo.
+The `terraform_data` example requires Terraform 1.4.0 or later. Provisioners attached to a resource run only according to the resource's lifecycle; this example illustrates an execution point during resource creation.
 
-## 10. Đánh giá remote-exec và file provisioner
+## 10. Evaluating `remote-exec` and `file` Provisioners
 
-`remote-exec` chạy lệnh trên máy từ xa, thường qua SSH hoặc WinRM; `file` sao chép file từ máy chạy Terraform sang máy đích. Các provisioner này có thể tác động trực tiếp lên hệ điều hành và ứng dụng.
+`remote-exec` runs commands on a remote machine, typically over SSH or WinRM; `file` copies files from the Terraform runner to the target machine. These provisioners directly affect the operating system and applications.
 
-Trước khi chấp thuận, kiểm tra:
+Before approving, verify:
 
-- Máy đích có đúng hostname/IP và môi trường không.
-- Credential SSH/WinRM có quyền tối thiểu và thời hạn phù hợp không.
-- Script có tải mã mới từ Internet hoặc nguồn không được pin không.
-- Lệnh có sửa firewall, user, service, package hoặc file hệ thống không.
-- Có bước backup, rollback và kiểm tra kết quả không.
-- File được sao chép có chứa secret hoặc private key không.
+- Whether the target machine matches the intended hostname/IP and environment.
+- Whether SSH/WinRM credentials carry least privilege and appropriate lifetimes.
+- Whether scripts download fresh code from the Internet or unpinned sources.
+- Whether commands modify firewalls, users, services, packages, or system files.
+- Whether backup, rollback, and output verification steps exist.
+- Whether copied files contain secrets or private keys.
 
-Không để private key hoặc password trong HCL, source repository, command argument hay plan output. Dùng secret manager hoặc cơ chế xác thực ngắn hạn được tổ chức phê duyệt.
+Never put private keys or passwords in HCL, source repositories, command arguments, or plan output. Use a secret manager or organization-approved short-lived authentication mechanism.
 
-## 11. Đánh giá external data source
+## 11. Evaluating External Data Sources
 
-External provider cho phép gọi một chương trình bên ngoài để truy vấn dữ liệu. Chương trình được khai báo trong `program` và có thể chạy khi Terraform đọc data source, thường trong plan/refresh nếu các input đã biết.
+The `external` provider invokes an external program to query data. The program is declared in `program` and can run whenever Terraform reads the data source, typically during plan/refresh if inputs are known.
 
-Ví dụ:
+Example:
 
-Khai báo provider external trong root module:
+Declare the `external` provider in the root module:
 
 ```hcl
 terraform {
@@ -234,177 +234,177 @@ data "external" "image_metadata" {
 }
 ```
 
-Review cả executable và script được chỉ định. Khai báo provider external trong required_providers và pin phiên bản của nó; dùng đường dẫn dựa trên path.module để xác định script ổn định dù runner có working directory khác. Kiểm tra script có đọc file credential, gọi metadata service, gửi dữ liệu ra ngoài, ghi file hoặc chạy lệnh tiếp theo hay không. Cũng cần xem dữ liệu trả về có được dùng trong resource quan trọng không.
+Review both the executable and the specified script. Declare the `external` provider in `required_providers` and pin its version; use paths anchored to `path.module` to locate scripts reliably regardless of the runner's working directory. Check whether the script reads credential files, calls metadata services, exfiltrates data, writes files, or spawns further commands. Also inspect whether returned data feeds into critical resources.
 
-External data source nên là chương trình truy vấn nhỏ, có đầu vào/đầu ra xác định, không tạo side effect. Nếu script sửa hạ tầng hoặc triển khai phần mềm, hãy dùng cơ chế triển khai chuyên dụng có trạng thái và lifecycle rõ ràng.
+An external data source should be a small query program with deterministic inputs/outputs and no side effects. If a script modifies infrastructure or deploys software, use a dedicated deployment mechanism with clear state and lifecycle.
 
-## 12. Review script shell trước khi thực thi
+## 12. Reviewing Shell Scripts Before Execution
 
-Đọc toàn bộ script được gọi trực tiếp hoặc gián tiếp. Với shell script, kiểm tra:
+Read every script invoked directly or indirectly. For shell scripts, check:
 
-- Shebang và interpreter thực tế.
-- Cách xử lý tham số, khoảng trắng, ký tự đặc biệt và giá trị rỗng.
-- Lệnh tải file, giải nén, cài package hoặc chạy executable.
-- Nguồn URL, phiên bản và checksum của artifact được tải.
-- Quyền `sudo`, thay đổi user/group và quyền file.
-- Lệnh xóa, ghi đè, di chuyển hoặc thay đổi thư mục.
-- Lệnh sửa firewall, route, DNS, service hoặc user account.
-- Xử lý lỗi, exit code, retry, timeout và cleanup.
-- Log có vô tình in secret hoặc token không.
+- Shebang and actual interpreter.
+- Handling of arguments, whitespace, special characters, and empty values.
+- Commands downloading files, extracting archives, installing packages, or running executables.
+- Source URLs, versions, and checksums of downloaded artifacts.
+- `sudo` usage, user/group changes, and file permissions.
+- Commands deleting, overwriting, moving, or altering directories.
+- Commands modifying firewalls, routes, DNS, services, or user accounts.
+- Error handling, exit codes, retries, timeouts, and cleanup.
+- Whether logs accidentally print secrets or tokens.
 
-Các mẫu như `curl ... | sh`, `wget ... -O- | bash`, `eval`, `Invoke-Expression`, `base64 -d | sh`, `sudo`, `rm -rf` hoặc shell command được ghép từ input động cần được xem xét kỹ. Chúng không tự động chứng minh mã độc, nhưng có thể che giấu hành vi tải và chạy mã, thực thi chuỗi không an toàn hoặc xóa dữ liệu.
+Patterns such as `curl ... | sh`, `wget ... -O- | bash`, `eval`, `Invoke-Expression`, `base64 -d | sh`, `sudo`, `rm -rf`, or shell commands assembled from dynamic inputs demand close scrutiny. They do not automatically prove malicious intent, but they can conceal downloading and running code, executing unsafe strings, or deleting data.
 
-Với script PowerShell, chú ý `Invoke-Expression`, tải script từ URL thay đổi, thay đổi execution policy và lệnh xóa đệ quy. Với Python/Node, kiểm tra package cài thêm, subprocess, truy cập file và kết nối mạng.
+For PowerShell scripts, watch for `Invoke-Expression`, downloading scripts from mutable URLs, altering execution policies, and recursive deletions. For Python/Node, check installed packages, subprocesses, file access, and network connections.
 
-## 13. Xác minh artifact và dependency của script
+## 13. Verifying Script Artifacts and Dependencies
 
-Script có thể gọi thêm executable, package manager, container image hoặc binary tải về lúc chạy. Đây là dependency bắc cầu cần review như module/provider.
+Scripts may invoke additional executables, package managers, container images, or binaries downloaded at runtime. These are transitive dependencies requiring review just like modules and providers.
 
-Nên:
+You should:
 
-- Pin package vào phiên bản xác định.
-- Dùng lock file của package manager nếu hệ sinh thái hỗ trợ.
-- Pin container image bằng digest thay vì tag có thể thay đổi.
-- Tải artifact từ registry hoặc repository được phê duyệt.
-- Xác minh checksum/chữ ký theo nguồn tin cậy.
-- Tránh tải script từ branch mặc định hoặc URL không có revision cố định.
-- Ghi nhận phiên bản công cụ cần thiết để tái lập kết quả.
+- Pin packages to exact versions.
+- Use package manager lock files when supported by the ecosystem.
+- Pin container images by digest rather than mutable tags.
+- Download artifacts from approved registries or repositories.
+- Verify checksums/signatures against trusted sources.
+- Avoid downloading scripts from default branches or URLs lacking fixed revisions.
+- Record tool versions required to reproduce results.
 
-Không coi việc một script chạy thành công là bằng chứng source đáng tin cậy. Mã có thể hoạt động đúng trong một lần chạy nhưng thay đổi nội dung ở lần tải sau.
+Never treat a script running successfully as proof of a trustworthy source. Code can work properly on one run yet serve altered contents on the next download.
 
-## 14. Tìm dấu hiệu truy cập credential và dữ liệu nhạy cảm
+## 14. Looking for Signs of Credential and Sensitive Data Access
 
-Khi đọc module và script, chú ý các đường dẫn và biến môi trường có thể chứa credential:
+When reading modules and scripts, watch for paths and environment variables that can hold credentials:
 
-- `~/.aws/credentials`, `~/.config/gcloud` và file cấu hình CLI tương tự.
-- Biến môi trường có tên chứa `TOKEN`, `SECRET`, `PASSWORD`, `PRIVATE_KEY`.
-- File SSH key, certificate, kubeconfig và credential helper.
-- Terraform state, plan file và thư mục làm việc.
-- Metadata endpoint của cloud instance và workload identity.
-- Biến CI chứa access token hoặc deployment key.
+- `~/.aws/credentials`, `~/.config/gcloud`, and similar CLI config files.
+- Environment variables named with `TOKEN`, `SECRET`, `PASSWORD`, or `PRIVATE_KEY`.
+- SSH keys, certificates, kubeconfigs, and credential helpers.
+- Terraform state, plan files, and working directories.
+- Cloud instance metadata endpoints and workload identities.
+- CI variables containing access tokens or deployment keys.
 
-Đánh giá script có đọc, sao chép, encode, upload hoặc in những dữ liệu này hay không. Việc encode Base64 không làm secret trở nên an toàn. Cũng không nên cho rằng giá trị đánh dấu `sensitive = true` sẽ bị loại khỏi Terraform state; sensitive chủ yếu kiểm soát cách hiển thị, còn giá trị vẫn có thể được lưu trong state.
+Assess whether the script reads, copies, encodes, uploads, or prints this data. Base64 encoding does not make a secret safe. Nor should you assume values marked `sensitive = true` stay out of Terraform state; `sensitive` primarily controls display while values can still persist in state.
 
-## 15. Kiểm tra truy cập mạng và metadata service
+## 15. Inspecting Network Access and Metadata Services
 
-Provider và script có thể kết nối tới Internet, API nội bộ hoặc metadata service. Review các URL, hostname, IP, proxy và endpoint được truyền qua biến.
+Providers and scripts can connect to the Internet, internal APIs, or metadata services. Review URLs, hostnames, IPs, proxies, and endpoints passed via variables.
 
-Đặc biệt chú ý:
+Pay special attention to:
 
-- Kết nối tới địa chỉ metadata của cloud như `169.254.169.254`.
-- Tải executable hoặc script từ domain không thuộc danh sách tin cậy.
-- Upload state, plan, log hoặc file cấu hình ra dịch vụ bên ngoài.
-- Kết nối tới endpoint nội bộ mà runner có thể truy cập nhờ VPN/VPC.
-- Thay đổi DNS, proxy hoặc certificate trust store.
+- Connections to cloud metadata addresses such as `169.254.169.254`.
+- Downloading executables or scripts from untrusted domains.
+- Uploading state, plans, logs, or configuration files to external services.
+- Connections to internal endpoints reachable by the runner over VPN/VPC.
+- Modifications to DNS, proxies, or certificate trust stores.
 
-Metadata service có thể cấp credential của instance/workload. Nếu script không cần quyền đó, runner nên được cấu hình để không thể truy cập hoặc chỉ nhận identity giới hạn. Network egress allowlist giúp giảm khả năng mã tải thêm payload hoặc gửi dữ liệu ra ngoài.
+Metadata services can issue instance/workload credentials. If a script does not need those permissions, runners should be configured to block access or issue only a restricted identity. Network egress allowlists help limit the ability of code to pull extra payloads or exfiltrate data.
 
-## 16. Kiểm tra hành vi IAM và quyền cloud
+## 16. Checking IAM Behavior and Cloud Permissions
 
-Một module có thể tạo role/policy hoặc gán quyền cho principal. Provider cũng dùng credential đang có để gọi API. Review cần xác định cả quyền của người chạy Terraform và quyền mà hạ tầng mới sẽ cấp.
+A module can create roles/policies or assign permissions to principals. Providers also use active credentials to call APIs. Reviews must examine both the permissions of the entity running Terraform and the permissions granted to new infrastructure.
 
-Kiểm tra:
+Check:
 
-- IAM policy có wildcard resource/action không.
-- Trust policy có cho phép principal ngoài phạm vi dự kiến assume role không.
-- Có quyền tạo access key dài hạn hoặc thay đổi policy quản trị không.
-- Có quyền đọc secret, snapshot, database hoặc bucket ngoài phạm vi không.
-- Provider có assume role sang account khác không.
-- Script có dùng credential của runner để gọi cloud CLI không.
+- Whether IAM policies use wildcard resources/actions.
+- Whether trust policies allow unintended principals to assume roles.
+- Whether permissions allow creating long-lived access keys or altering admin policies.
+- Whether permissions allow reading out-of-scope secrets, snapshots, databases, or buckets.
+- Whether the provider assumes roles into other accounts.
+- Whether scripts reuse runner credentials to invoke cloud CLIs.
 
-Ưu tiên role ngắn hạn, quyền tối thiểu và phân tách identity cho plan với apply. Không cấp quyền production rộng cho job review pull request chỉ để Terraform đọc được toàn bộ tài nguyên.
+Prefer short-lived roles, least privilege, and separated identities for plan and apply. Do not grant broad production rights to pull request review jobs just so Terraform can read every resource.
 
-## 17. Nhận diện các mẫu mã đáng ngờ
+## 17. Recognizing Suspicious Code Patterns
 
-Một số dấu hiệu nên đưa vào review:
+Indicators worth flagging in reviews:
 
-| Dấu hiệu | Rủi ro có thể có | Cách xác minh |
+| Indicator | Potential Risk | How to Verify |
 | --- | --- | --- |
-| Tải script rồi pipe trực tiếp vào shell | Chạy mã chưa review | Tải artifact cố định, kiểm tra nội dung và checksum |
-| Shell command ghép từ variable | Injection hoặc thực thi lệnh ngoài ý muốn | Kiểm tra quoting, validate input và thay bằng API/provider nếu có |
-| Đọc file credential ngoài phạm vi | Thu thập secret | Xác định lý do, quyền và luồng dữ liệu |
-| Gửi request tới domain lạ | Exfiltration hoặc tải payload | Xác minh domain, owner, TLS và mục đích |
-| Mã hóa rồi in/đẩy dữ liệu | Che giấu secret hoặc payload | Theo dõi nguồn dữ liệu và đích gửi |
-| Tạo user/key hoặc mở quyền quản trị | Persistence hoặc privilege escalation | Review policy, trust relationship và approval |
-| Xóa thư mục hoặc state | Mất dữ liệu, phá môi trường | Xác minh đường dẫn, điều kiện và rollback |
-| Chạy lệnh trong data source | Thực thi ngay khi plan/refresh | Review executable và cô lập runner |
+| Download script and pipe directly to shell | Running unreviewed code | Download pinned artifact, inspect contents and checksum |
+| Shell command assembled from variables | Injection or unintended command execution | Check quoting, validate inputs, and replace with API/provider if available |
+| Reading out-of-scope credential files | Secret harvesting | Determine reason, permissions, and data flow |
+| Sending requests to unfamiliar domains | Exfiltration or payload download | Verify domain, owner, TLS, and purpose |
+| Encoding then printing/pushing data | Obfuscating secrets or payloads | Trace data source and destination |
+| Creating users/keys or elevating admin rights | Persistence or privilege escalation | Review policies, trust relationships, and approvals |
+| Deleting directories or state | Data loss, environment disruption | Verify paths, conditions, and rollback |
+| Running commands in a data source | Executes right during plan/refresh | Review executable and isolate runner |
 
-Không kết luận mã độc chỉ từ một từ khóa. Một lệnh curl có thể tải artifact hợp lệ; một lệnh sudo có thể cần cho cấu hình hệ điều hành. Cần lần theo dữ liệu đầu vào, quyền, đích mạng, artifact và tác động thực tế.
+Do not conclude code is malicious from a single keyword. A `curl` command might fetch a valid artifact; `sudo` might be required for OS configuration. Trace inputs, permissions, network destinations, artifacts, and actual impact.
 
-## 18. Dùng công cụ kiểm tra tĩnh
+## 18. Using Static Analysis Tools
 
-Công cụ static analysis có thể giúp phát hiện cấu hình rủi ro trước khi plan/apply:
+Static analysis tools help detect risky configurations before plan/apply:
 
-- `terraform validate` kiểm tra cấu trúc và tính hợp lệ của cấu hình.
-- `TFLint` kiểm tra lỗi phổ biến và quy ước Terraform/provider.
-- `Checkov`, `Trivy config` hoặc `Terrascan` tìm cấu hình cloud có rủi ro.
-- `Semgrep` có thể tìm pattern trong HCL, shell, Python hoặc script khác.
-- `Gitleaks` hoặc công cụ tương đương tìm secret vô tình commit.
-- `ShellCheck` kiểm tra lỗi và mẫu nguy hiểm trong shell script.
+- `terraform validate` checks configuration structure and validity.
+- `TFLint` checks common errors and Terraform/provider conventions.
+- `Checkov`, `Trivy config`, or `Terrascan` scan for risky cloud configurations.
+- `Semgrep` matches patterns in HCL, shell, Python, or other scripts.
+- `Gitleaks` or equivalent tools find accidentally committed secrets.
+- `ShellCheck` detects bugs and dangerous patterns in shell scripts.
 
-Các công cụ này hỗ trợ review, không chứng minh module/provider an toàn tuyệt đối. Cần cập nhật rule, kiểm tra false positive và đọc kết quả theo ngữ cảnh. Không chạy script chỉ để xác nhận scanner không báo lỗi.
+These tools assist reviews; they do not prove a module/provider is completely safe. Keep rules updated, inspect false positives, and interpret findings in context. Never execute a script solely because a scanner reported no errors.
 
-## 19. Review thay đổi giữa hai phiên bản module/provider
+## 19. Reviewing Changes Between Two Module/Provider Versions
 
-Nâng cấp dependency cần được xem như thay đổi mã nguồn:
+Treat dependency upgrades like source code changes:
 
-1. Xác định version/revision đang dùng và version/revision mục tiêu.
-2. Đọc release notes, migration guide và security advisory.
-3. So sánh source hoặc changelog giữa hai revision.
-4. Kiểm tra module con, provider mới và script mới được thêm.
-5. Tìm thay đổi về quyền IAM, network, encryption, secret và provisioner.
-6. Cập nhật constraint/lock file có chủ đích.
-7. Chạy static checks trong môi trường phù hợp.
-8. Tạo plan với credential hạn chế và review diff.
-9. Chỉ apply sau khi dependency và kế hoạch được phê duyệt.
+1. Identify the current version/revision and the target version/revision.
+2. Read release notes, migration guides, and security advisories.
+3. Diff source or changelogs between both revisions.
+4. Check for newly added submodules, providers, and scripts.
+5. Look for changes to IAM permissions, networking, encryption, secrets, and provisioners.
+6. Intentionally update constraints/lock file.
+7. Run static checks in an appropriate environment.
+8. Generate a plan with restricted credentials and review the diff.
+9. Apply only after both the dependency and plan are approved.
 
-Không gộp một đợt nâng cấp nhiều module/provider không liên quan vào cùng một thay đổi lớn nếu làm mất khả năng xác định nguyên nhân khi có sự cố.
+Avoid bundling unrelated module/provider upgrades into one large change if doing so obscures root cause analysis when something breaks.
 
-## 20. Cô lập môi trường chạy Terraform
+## 20. Isolating the Terraform Execution Environment
 
-Mã chưa được tin cậy cần được kiểm tra trong runner tạm thời hoặc sandbox:
+Untrusted code must be tested inside temporary runners or sandboxes:
 
-- Dùng runner ephemeral, tạo mới cho mỗi job và hủy sau khi hoàn tất.
-- Không mount thư mục cá nhân, SSH key hoặc credential không liên quan.
-- Giới hạn network egress; chỉ cho phép registry và API cần thiết.
-- Dùng filesystem workspace riêng, tránh quyền truy cập vào host.
-- Không cấp Docker socket hoặc quyền administrator nếu không cần.
-- Tách môi trường review khỏi tài khoản production.
-- Thu thập log có kiểm soát và không ghi secret.
-- Xóa artifact nhạy cảm theo retention policy.
+- Use ephemeral runners provisioned fresh per job and destroyed afterward.
+- Never mount personal directories, SSH keys, or unrelated credentials.
+- Restrict network egress; permit only required registries and APIs.
+- Use isolated workspace filesystems avoiding host access.
+- Do not grant the Docker socket or administrator rights unless required.
+- Separate review environments from production accounts.
+- Collect logs under access control and avoid recording secrets.
+- Expire sensitive artifacts per retention policy.
 
-Container không tự động là sandbox an toàn nếu được mount host filesystem, Docker socket hoặc credential rộng. Cần đánh giá quyền thực tế mà tiến trình có thể sử dụng.
+A container is not automatically a safe sandbox if mounted with the host filesystem, Docker socket, or broad credentials. Evaluate the actual privileges the process can exercise.
 
-## 21. Phân tách quyền plan và apply
+## 21. Separating Plan and Apply Permissions
 
-Plan thường cần đọc tài nguyên và gọi data source; apply cần quyền tạo, cập nhật và xóa. Tách identity giúp giảm hậu quả nếu mã trong pull request không đáng tin cậy.
+Plan typically needs to read resources and call data sources; apply needs create, update, and delete permissions. Separating identities reduces blast radius if pull request code is untrusted.
 
-Một mô hình có thể dùng:
+A reference model:
 
-| Giai đoạn | Quyền đề xuất | Mục tiêu |
+| Stage | Recommended Permissions | Goal |
 | --- | --- | --- |
-| Static review | Không có cloud credential | Đọc và phân tích source |
-| Init/validate | Chỉ truy cập registry/mirror cần thiết; không cấp cloud credential nếu không cần | Tải dependency đã pin, nạp schema provider và kiểm tra cấu hình trong runner cô lập |
-| Plan | Read-only API hoặc quyền đọc tối thiểu | Refresh và tính toán thay đổi |
-| Apply | Role triển khai theo môi trường, có phê duyệt | Thực hiện thay đổi đã duyệt |
+| Static review | No cloud credentials | Read and analyze source |
+| Init/validate | Access only to required registry/mirror; no cloud credentials unless needed | Download pinned dependencies, load provider schemas, and validate config in isolated runner |
+| Plan | Read-only APIs or minimal read rights | Refresh and compute changes |
+| Apply | Environment-scoped deploy role with approval | Execute approved changes |
 
-Một số data source hoặc provider có thể yêu cầu quyền đọc rộng hơn dự kiến; cần xem xét từng API thực tế. Không cho job từ fork hoặc pull request chưa tin cậy truy cập secret production. Chỉ cấp quyền apply sau khi xác định commit, plan artifact và người phê duyệt.
+Some data sources or providers may require broader read rights than expected; examine each actual API. Never let jobs from forks or untrusted pull requests access production secrets. Grant apply permissions only after verifying the commit, plan artifact, and approver.
 
-## 22. Bảo vệ secret trong cấu hình, script và state
+## 22. Protecting Secrets in Configuration, Scripts, and State
 
-Không hard-code access key, password, token hoặc private key trong HCL, script, variable default, command argument hay repository.
+Never hardcode access keys, passwords, tokens, or private keys in HCL, scripts, variable defaults, command arguments, or repositories.
 
-Ưu tiên:
+Prefer:
 
-- Workload identity hoặc role ngắn hạn thay cho access key dài hạn.
-- Secret manager được tổ chức phê duyệt.
-- Truyền secret qua cơ chế CI secret có phạm vi và thời hạn phù hợp.
-- Không bật shell tracing như `set -x` khi xử lý secret.
-- Không dùng `echo` để debug credential.
-- Không đưa secret vào command line vì process list và log có thể làm lộ.
-- Bảo vệ backend state, plan file và log vì chúng có thể chứa giá trị nhạy cảm.
+- Workload identities or short-lived roles over long-lived access keys.
+- Organization-approved secret managers.
+- Passing secrets via appropriately scoped and time-limited CI secrets.
+- Disabling shell tracing like `set -x` when handling secrets.
+- Never using `echo` to debug credentials.
+- Avoiding secrets on the command line where process lists and logs can expose them.
+- Protecting backend state, plan files, and logs because they can contain sensitive values.
 
-Ví dụ đánh dấu output nhạy cảm:
+Example marking a sensitive output:
 
 ```hcl
 output "database_password" {
@@ -413,84 +413,84 @@ output "database_password" {
 }
 ```
 
-Thuộc tính `sensitive` giúp Terraform che giá trị trong một số đầu ra hiển thị. Nó không mã hóa giá trị trong state và không thay thế kiểm soát truy cập backend.
+The `sensitive` attribute instructs Terraform to mask values in certain display outputs. It does not encrypt values in state and does not replace backend access controls.
 
-## 23. Quy trình review pull request có dependency bên ngoài
+## 23. Pull Request Review Process with External Dependencies
 
-Một pull request thêm module, provider hoặc script mới có thể được review theo các bước:
+A pull request adding a new module, provider, or script can be reviewed as follows:
 
-1. Xác định thành phần mới và lý do cần dùng.
-2. Kiểm tra nguồn, publisher, version/revision và provenance.
-3. Đọc toàn bộ mã được gọi trực tiếp và dependency bắc cầu.
-4. Tìm provisioner, external data source, shell command, network call và credential access.
-5. Kiểm tra IAM, endpoint, encryption, secret và dữ liệu được đọc/ghi.
-6. Chạy scanner tĩnh trong môi trường không có credential production.
-7. Init/validate/plan trong runner cô lập theo quyền tối thiểu.
-8. Review warning, log và plan artifact.
-9. Yêu cầu phê duyệt bảo mật khi có quyền mới hoặc điểm thực thi mới.
-10. Chỉ cho phép apply sau khi commit và plan đã được duyệt.
+1. Identify the new component and the rationale for using it.
+2. Check source, publisher, version/revision, and provenance.
+3. Read all directly invoked code and transitive dependencies.
+4. Search for provisioners, external data sources, shell commands, network calls, and credential access.
+5. Inspect IAM, endpoints, encryption, secrets, and read/written data.
+6. Run static scanners in an environment with no production credentials.
+7. Run init/validate/plan in an isolated runner under least privilege.
+8. Review warnings, logs, and plan artifacts.
+9. Require security approval when new permissions or execution points are introduced.
+10. Allow apply only after both the commit and plan are approved.
 
-Nếu không thể xác minh nguồn hoặc hành vi của dependency, chưa đưa nó vào pipeline có quyền triển khai. Có thể thay bằng provider/module đã được tổ chức phê duyệt hoặc tự quản lý mã trong repository nội bộ sau khi review.
+If a dependency's source or behavior cannot be verified, do not admit it into a pipeline with deployment privileges. Substitute an organization-approved provider/module or vendor reviewed code into an internal repository.
 
-## 24. Ví dụ review một module có provisioner
+## 24. Example Review of a Module with a Provisioner
 
-Giả sử module mới khai báo:
+Suppose a new module declares:
 
 ```hcl
 resource "terraform_data" "setup" {
   provisioner "local-exec" {
-    command = "bash scripts/setup.sh"
+    command     = "bash scripts/setup.sh"
     working_dir = path.module
   }
 }
 ```
 
-Reviewer cần mở file `scripts/setup.sh` và kiểm tra:
+Reviewers must open `scripts/setup.sh` and check whether it:
 
-- Có tải thêm script hoặc binary không.
-- Có dùng URL cố định và xác minh checksum không.
-- Có đọc credential từ home directory hoặc environment không.
-- Có gửi dữ liệu ra ngoài không.
-- Có sửa cấu hình hệ điều hành hoặc tạo user không.
-- Có xóa file, thư mục hoặc state không.
-- Có xử lý lỗi và rollback không.
+- Downloads additional scripts or binaries.
+- Uses pinned URLs and verifies checksums.
+- Reads credentials from home directories or the environment.
+- Sends data externally.
+- Modifies OS configurations or creates users.
+- Deletes files, directories, or state.
+- Handles errors and rollback.
 
-Nếu script tải một installer từ URL thay đổi rồi chạy trực tiếp, hãy yêu cầu pin artifact và xác minh nội dung trước khi dùng. Nếu tác vụ có thể thực hiện bằng resource/provider chuyên dụng, ưu tiên mô hình hóa bằng Terraform thay vì command tùy ý.
+If the script fetches an installer from a mutable URL and runs it directly, require pinning the artifact and verifying its contents beforehand. If the task can be performed using dedicated resources/providers, prefer modeling it in Terraform over arbitrary commands.
 
-Không chạy thử script trong workstation có credential production. Dùng runner tạm thời với dữ liệu giả, quyền tối thiểu và network giới hạn để xác minh hành vi đã review.
+Never test scripts on a workstation holding production credentials. Use a temporary runner with dummy data, least privilege, and restricted networking to verify reviewed behavior.
 
-## 25. Checklist đánh giá trước khi thực thi
+## 25. Pre-Execution Evaluation Checklist
 
-- [ ] Đã xác minh module source, publisher và repository.
-- [ ] Module Registry dùng version rõ ràng; Git source dùng revision bất biến.
-- [ ] Đã kiểm tra module lồng nhau và dependency bắc cầu.
-- [ ] Provider source address và publisher đã được xác minh.
-- [ ] Provider version được kiểm soát bằng constraint và lock file.
-- [ ] Checksum/chữ ký package được xác minh theo nguồn đáng tin cậy.
-- [ ] Đã tìm provisioner, external data source và chương trình được gọi.
-- [ ] Đã đọc toàn bộ script và dependency của script.
-- [ ] Đã kiểm tra shell injection, lệnh tải mã, xóa file và truy cập credential.
-- [ ] Đã kiểm tra URL, metadata endpoint và network egress.
-- [ ] IAM policy và quyền provider tuân theo least privilege.
-- [ ] Secret không bị hard-code hoặc ghi vào log/command line.
-- [ ] Static scanner đã chạy trong môi trường phù hợp và kết quả được review.
-- [ ] Runner được cô lập, không có credential production không cần thiết.
-- [ ] Plan artifact, state và log được bảo vệ.
-- [ ] Apply chỉ dùng commit/plan đã được phê duyệt.
+- [ ] Verified module source, publisher, and repository.
+- [ ] Registry modules use explicit versions; Git sources use immutable revisions.
+- [ ] Inspected nested modules and transitive dependencies.
+- [ ] Verified provider source address and publisher.
+- [ ] Provider versions controlled via constraints and lock file.
+- [ ] Package checksums/signatures verified against trusted sources.
+- [ ] Identified provisioners, external data sources, and invoked programs.
+- [ ] Read all scripts and their dependencies.
+- [ ] Checked for shell injection, code download commands, file deletions, and credential access.
+- [ ] Checked URLs, metadata endpoints, and network egress.
+- [ ] IAM policies and provider permissions follow least privilege.
+- [ ] Secrets are not hardcoded or logged/passed on command lines.
+- [ ] Static scanners ran in an appropriate environment and findings were reviewed.
+- [ ] Runners are isolated without unnecessary production credentials.
+- [ ] Plan artifacts, state, and logs are protected.
+- [ ] Apply uses only approved commits/plans.
 
-## 26. Tự kiểm tra mức độ hiểu bài
+## 26. Self-Check Questions
 
-1. Vì sao HCL khai báo không đồng nghĩa mọi hoạt động Terraform đều không thực thi mã?
-2. Module Registry version và Git commit SHA giúp kiểm soát source như thế nào?
-3. `.terraform.lock.hcl` khóa provider hay module?
-4. Provider plugin có thể hoạt động trong những giai đoạn nào?
-5. Vì sao external data source có thể thực thi chương trình trong lúc plan?
-6. local-exec và remote-exec chạy lệnh ở đâu?
-7. Những rủi ro nào xuất hiện khi ghép input động vào shell command?
-8. Vì sao sensitive = true không bảo đảm secret biến mất khỏi state?
-9. Static scanner có thể phát hiện gì và không thể chứng minh điều gì?
-10. Vì sao cần tách quyền plan và apply, đồng thời cô lập runner?
-11. Những bằng chứng nào cần kiểm tra trước khi tin một module/provider mới?
-12. Khi nào nên thay provisioner bằng resource/provider chuyên dụng?
+1. Why does declarative HCL not mean all Terraform operations avoid executing code?
+2. How do Registry module versions and Git commit SHAs help control sources?
+3. Does `.terraform.lock.hcl` lock providers or modules?
+4. During which phases can provider plugins execute?
+5. Why can an external data source execute a program during `plan`?
+6. Where do `local-exec` and `remote-exec` run their commands?
+7. What risks arise when interpolating dynamic inputs into shell commands?
+8. Why does `sensitive = true` not guarantee a secret stays out of state?
+9. What can static scanners detect, and what can they not prove?
+10. Why is it important to separate plan and apply permissions while isolating runners?
+11. What evidence should be verified before trusting a new module/provider?
+12. When should provisioners be replaced by dedicated resources/providers?
 
-Khi trả lời được các câu hỏi này, người học có thể lần theo nguồn gốc và dependency của module/provider, nhận diện nơi Terraform có thể khởi chạy mã, review script và quyền truy cập, rồi đưa dependency vào pipeline với kiểm soát phiên bản, credential và môi trường thực thi phù hợp.
+By answering these questions, learners can trace the origin and dependencies of modules/providers, identify where Terraform can launch code, review scripts and permissions, and onboard dependencies into pipelines with proper version, credential, and execution environment controls.

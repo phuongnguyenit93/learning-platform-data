@@ -1,70 +1,70 @@
-# 413, 414, 416 cho giới hạn kích thước và phạm vi dữ liệu
+# 413, 414, 416 for Size Limits and Data Ranges
 
-## 1. Bài toán: ba kiểu giới hạn khác nhau của REST API
+## 1. Problem: Three Distinct Kinds of Limits in a REST API
 
-Giả sử một hệ thống quản lý tài liệu cung cấp ba tính năng:
+Suppose a document management system offers three features:
 
-1. **Tải tệp lên:** người dùng gửi một tệp 50 MiB, trong khi API chỉ chấp nhận tối đa 20 MiB cho mỗi tệp.
-2. **Tra cứu tài liệu:** ứng dụng ghép hàng nghìn mã tài liệu vào một URL GET khiến request target vượt giới hạn của gateway.
-3. **Tải tiếp tệp bị gián đoạn:** trình tải xuống yêu cầu phần byte bắt đầu từ vị trí 10.000, nhưng tệp hiện tại chỉ có 8.000 byte.
+1. **File upload:** a user submits a 50 MiB file, while the API accepts at most 20 MiB per file.
+2. **Document lookup:** an application concatenates thousands of document IDs into a GET URL, causing the request target to exceed the gateway's limit.
+3. **Resuming an interrupted download:** a downloader requests bytes starting at position 10,000, yet the current file is only 8,000 bytes long.
 
-Ba lỗi có vẻ cùng liên quan đến “kích thước”, nhưng nằm ở **ba phần khác nhau của thông điệp HTTP**. Phản hồi đúng lần lượt là những ứng viên điển hình cho **413 Content Too Large**, **414 URI Too Long** và **416 Range Not Satisfiable**.
+All three failures appear related to "size," yet occur in **three different parts of the HTTP message**. The right responses are classic candidates for **413 Content Too Large**, **414 URI Too Long**, and **416 Range Not Satisfiable**, respectively.
 
-Trong module **INTEGRATION_API_REST**, đây là những mã cần nắm khi thiết kế URI, phương thức HTTP, hợp đồng dữ liệu, phân trang, tải tệp, cache/validator, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương. Chọn sai mã có thể khiến HTTP client thử lại vô ích, hiển thị sai hướng dẫn, hoặc làm hỏng quá trình tải dữ liệu.
+In the **INTEGRATION_API_REST** module, these codes matter when designing URIs, HTTP methods, data contracts, pagination, file transfers, caches/validators, error handling, and tests in Java/Spring or equivalent stacks. Picking the wrong code can trigger futile HTTP client retries, misleading user instructions, or corrupted downloads.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chính xác 413, 414 và 416 theo **thành phần request gây lỗi** và ngữ nghĩa HTTP.
-- Biết khi nào nên dùng **413** cho request content vượt giới hạn, cùng chính sách giới hạn upload nhiều lớp.
-- Thiết kế URI, query parameters, phân trang và cơ chế tìm kiếm để tránh **414**.
-- Xử lý **Range**, **Content-Range**, **206 Partial Content**, **200 OK** và **416** đúng khi tải từng phần.
-- Giải thích vai trò của **ETag/If-Range** khi tệp thay đổi giữa các lần tải.
-- Triển khai phản hồi lỗi, cấu hình kích thước và kiểm thử HTTP trên Java/Spring.
-- Thiết kế thông báo lỗi, hành vi client và giám sát để bảo vệ hệ thống trước request quá lớn hoặc range bất thường.
+- Accurately distinguish 413, 414, and 416 by **offending request component** and HTTP semantics.
+- Know when to use **413** for oversized request content alongside multi-layer upload limits.
+- Design URIs, query parameters, pagination, and search mechanisms to avoid **414**.
+- Properly handle **Range**, **Content-Range**, **206 Partial Content**, **200 OK**, and **416** in partial downloads.
+- Explain the role of **ETag/If-Range** when a file changes between resume attempts.
+- Implement error responses, size limits, and HTTP tests in Java/Spring.
+- Design error messages, client behavior, and monitoring to protect systems from oversized requests or abusive ranges.
 
-## 2. Bản đồ nhanh: mã nào dành cho vấn đề nào?
+## 2. Quick Map: Which Code Belongs to Which Problem?
 
-| Mã | Tên theo HTTP Semantics | Điều đang vượt giới hạn hoặc không thỏa | Ví dụ |
+| Code | HTTP Semantics Name | What Exceeded Limits or Failed | Example |
 |---|---|---|---|
-| **413** | **Content Too Large** (tên cũ thường gặp: Payload Too Large) | **Nội dung request** lớn hơn mức server sẵn sàng hoặc có thể xử lý | POST upload body 50 MiB vượt mức 20 MiB |
-| **414** | **URI Too Long** | **Target URI** dài hơn mức server sẵn sàng diễn giải | GET với hàng nghìn ID nối trong query string |
-| **416** | **Range Not Satisfiable** | **Tập byte range yêu cầu** không thỏa được trên biểu diễn đã chọn, hoặc bị từ chối vì quá nhiều range nhỏ/chồng lấn | GET Range: bytes=10000- khi tệp chỉ dài 8000 byte |
+| **413** | **Content Too Large** (older common name: Payload Too Large) | **Request content** is larger than the server is willing or able to process | POST upload body of 50 MiB exceeding 20 MiB limit |
+| **414** | **URI Too Long** | **Target URI** is longer than the server is willing to interpret | GET with thousands of IDs concatenated in query string |
+| **416** | **Range Not Satisfiable** | **Requested byte range set** is unsatisfiable on the selected representation, or rejected due to excessive small/overlapping ranges | GET Range: bytes=10000- when file is 8000 bytes |
 
-Sơ đồ quyết định ở mức logic:
+Logical decision flow:
 
 ~~~mermaid
 flowchart TD
-    R[Nhận HTTP request] --> U{Target URI quá dài?}
-    U -->|Có| E414[414 URI Too Long]
-    U -->|Không| B{Request content quá lớn?}
-    B -->|Có| E413[413 Content Too Large]
-    B -->|Không| G{GET có Range cần xử lý?}
-    G -->|Không| N[Xử lý request bình thường]
-    G -->|Có| V{Range phù hợp và có thể phục vụ?}
-    V -->|Có| P206[206 Partial Content]
-    V -->|Không có byte khả dụng hoặc Range bị từ chối| E416[416 Range Not Satisfiable]
-    V -->|Bỏ qua Range theo HTTP| P200[200 OK với toàn bộ biểu diễn]
+    R[Receive HTTP request] --> U{Target URI too long?}
+    U -->|Yes| E414[414 URI Too Long]
+    U -->|No| B{Request content too large?}
+    B -->|Yes| E413[413 Content Too Large]
+    B -->|No| G{GET has Range to process?}
+    G -->|No| N[Process request normally]
+    G -->|Yes| V{Range valid and satisfiable?}
+    V -->|Yes| P206[206 Partial Content]
+    V -->|No bytes available or Range rejected| E416[416 Range Not Satisfiable]
+    V -->|Ignore Range per HTTP| P200[200 OK with full representation]
 ~~~
 
-Sơ đồ là **cách phân biệt nguyên nhân**, không bắt buộc server đánh giá mọi điều kiện theo thứ tự này. Proxy có thể chặn 414 hoặc 413 trước khi request đến ứng dụng; server có thể bỏ qua Range và trả 200 trong các trường hợp HTTP cho phép. Một request không hợp lệ còn có thể cần mã khác như 400, 401, 403, 404, 415, 422 hoặc 431 tùy nguyên nhân thực.
+This flowchart is a **way to separate root causes**, not a mandate that servers evaluate checks in this exact order. Proxies may reject 414 or 413 before requests reach the app; servers may ignore Range and return 200 where HTTP allows. Invalid requests may also need codes like 400, 401, 403, 404, 415, 422, or 431 depending on actual cause.
 
-## 3. Mã 413 Content Too Large
+## 3. Code 413 Content Too Large
 
-### 3.1. Ngữ nghĩa và tình huống sử dụng
+### 3.1. Semantics and Usage Scenarios
 
-Theo **RFC 9110**, 413 cho biết server từ chối xử lý request vì **request content** lớn hơn giới hạn server sẵn sàng hoặc có thể xử lý. Tên **Content Too Large** thay thế cách gọi **Payload Too Large** trong các tài liệu/thư viện cũ; cùng là mã số **413**.
+Per **RFC 9110**, 413 indicates the server refuses to process a request because the **request content** is larger than the server is willing or able to process. **Content Too Large** replaces **Payload Too Large** in older specs/libraries; both refer to status code **413**.
 
-Các tình huống thực tế:
+Real-world scenarios:
 
-- POST multipart upload vượt giới hạn mỗi file hoặc tổng multipart request.
-- PUT gửi toàn bộ biểu diễn tài nguyên quá lớn.
-- PATCH chứa tài liệu cập nhật khổng lồ, ví dụ hàng trăm nghìn thao tác.
-- POST gửi JSON, XML, CSV hoặc request body nén mà server không thể xử lý an toàn theo chính sách.
-- Gateway/WAF loại bỏ request vượt giới hạn nội dung trước khi chuyển đến service.
+- POST multipart upload exceeding per-file or total multipart request limits.
+- PUT sending an oversized full resource representation.
+- PATCH containing a massive update document, e.g., hundreds of thousands of operations.
+- POST sending JSON, XML, CSV, or compressed request bodies the server cannot safely process under policy.
+- Gateway/WAF rejecting requests exceeding content limits before forwarding to services.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /documents HTTP/1.1
@@ -73,10 +73,10 @@ Content-Type: application/octet-stream
 Content-Length: 52428800
 Authorization: Bearer <access-token>
 
-... 50 MiB dữ liệu ...
+... 50 MiB of data ...
 ~~~
 
-Khi giới hạn cho endpoint là 20 MiB:
+When the endpoint limit is 20 MiB:
 
 ~~~http
 HTTP/1.1 413 Content Too Large
@@ -86,62 +86,62 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/request-too-large",
   "title": "Content Too Large",
   "status": 413,
-  "detail": "Tệp vượt giới hạn 20 MiB cho mỗi lần tải lên.",
+  "detail": "File exceeds the 20 MiB per-upload limit.",
   "limitBytes": 20971520
 }
 ~~~
 
-Đây là một ví dụ dùng **Problem Details** (RFC 9457). Thuộc tính mở rộng **limitBytes** là quy ước của API ví dụ, không phải trường bắt buộc của HTTP. Chỉ công bố giới hạn mà client có thể sử dụng hợp lệ; không đưa đường dẫn máy chủ, stack trace hoặc cấu hình nội bộ nhạy cảm vào thông báo.
+This example uses **Problem Details** (RFC 9457). The extension property **limitBytes** is a convention of this sample API, not a mandatory HTTP field. Only advertise limits clients can legitimately act on; omit server paths, stack traces, or sensitive internal config from messages.
 
-### 3.2. Vì sao không chỉ kiểm tra Content-Length?
+### 3.2. Why Not Check Content-Length Alone?
 
-**Content-Length**, nếu có, giúp server/gateway phát hiện sớm request lớn hơn giới hạn. Tuy nhiên, không phải mọi request đều có độ dài biết trước; dữ liệu có thể được truyền bằng streaming hoặc theo framing khác tùy phiên bản HTTP.
+**Content-Length**, when present, lets servers/gateways reject oversized requests early. However, not every request has a known upfront length; data can be streamed or framed differently across HTTP versions.
 
-Do đó server cần:
+Therefore, servers must:
 
-1. Từ chối sớm nếu metadata đủ tin cậy cho thấy request vượt giới hạn.
-2. **Đếm byte thực nhận** khi body được stream, chặn khi vượt mức cho phép.
-3. Kiểm soát cả **kích thước sau giải nén/giải mã**, số phần tử, độ sâu JSON và mức tiêu thụ CPU/bộ nhớ khi xử lý nội dung.
-4. Xóa phần dữ liệu tạm và giải phóng tài nguyên nếu từ chối giữa chừng.
+1. Reject early when reliable metadata shows the request exceeds limits.
+2. **Count actual received bytes** as the body streams, aborting once the threshold is crossed.
+3. Control **post-decompression/decoded size**, element counts, JSON nesting depth, and CPU/memory usage during parsing.
+4. Clean up temporary data and release resources when rejecting mid-stream.
 
-Ví dụ, một file nén nhỏ có thể giải nén thành lượng dữ liệu lớn. Giới hạn 20 MiB trên đường truyền không ngăn được tình huống giải nén vượt bộ nhớ. API phải phân biệt **giới hạn byte request** với **quota dữ liệu sau xử lý** và **giới hạn tài nguyên tính toán**.
+For instance, a tiny compressed file can decompress into massive data. A 20 MiB wire limit does not stop decompression from exhausting memory. APIs must distinguish **request byte limits** from **post-processing data quotas** and **compute resource limits**.
 
-### 3.3. 413 có thể đi kèm Retry-After
+### 3.3. 413 May Include Retry-After
 
-Nếu tình trạng vượt ngưỡng có tính **tạm thời**, server **có thể** gửi **Retry-After** để nói khi nào client có thể thử lại. Chẳng hạn chính sách tạm giảm khả năng nhận tệp trong một khoảng thời gian:
+If the limit condition is **temporary**, the server **may** send **Retry-After** to advise when the client can retry—for instance, a temporary policy lowering upload capacity for a window:
 
 ~~~http
 HTTP/1.1 413 Content Too Large
 Retry-After: 120
 Content-Type: application/problem+json
 
-{"title":"Content Too Large","status":413,"detail":"Tạm thời không nhận nội dung ở kích thước này."}
+{"title":"Content Too Large","status":413,"detail":"Temporarily unable to accept content of this size."}
 ~~~
 
-**Không thêm Retry-After cho giới hạn cố định chỉ để client gửi lại nguyên request.** Nếu file 50 MiB nhưng API chỉ hỗ trợ tối đa 20 MiB, đợi hai phút không làm tệp nhỏ đi. Client nên thông báo giới hạn, nén/chia nhỏ theo hợp đồng hoặc chọn quy trình upload thích hợp.
+**Never add Retry-After on a fixed limit just to have the client resend the exact same request.** If a file is 50 MiB and the API supports at most 20 MiB, waiting two minutes will not shrink the file. Clients should report the limit, compress/split per contract, or use an appropriate upload workflow.
 
-Server có thể **đóng kết nối** hoặc từ chối trước khi đọc xong toàn bộ body nhằm tránh tiêu tốn tài nguyên; do đó client có thể không nhận được JSON lỗi trong mọi trường hợp. Cần kiểm thử hành vi tại gateway, reverse proxy, server và thư viện HTTP.
+Servers may **close the connection** or reject before reading the entire body to save resources; thus clients might not receive JSON error bodies in every scenario. Test behavior across gateways, reverse proxies, servers, and HTTP libraries.
 
-### 3.4. Phân biệt 413 với các mã dễ nhầm
+### 3.4. Distinguishing 413 from Easily Confused Codes
 
-| Tình huống | Mã thường phù hợp | Lý do |
+| Scenario | Usually Appropriate Code | Reason |
 |---|---|---|
-| Body hoặc file vượt giới hạn nhận | **413** | Kích thước request content |
-| Body có cú pháp JSON sai | **400** | Cấu trúc request sai |
-| Media type không được hỗ trợ | **415** | Content-Type không phù hợp |
-| Dữ liệu hợp lệ về cú pháp nhưng vi phạm quy tắc nghiệp vụ | **422** hoặc mã được hợp đồng quy định | Sai ngữ nghĩa dữ liệu, không phải vượt giới hạn content |
-| Tenant đã hết **quota lưu trữ** theo gói | **403, 409, 422** hoặc mã theo hợp đồng/quy tắc hệ thống | Đây là quota nghiệp vụ; không tự đồng nhất với request body quá lớn |
-| Gửi quá nhiều request trong một khoảng thời gian | **429** | Rate limit, không phải độ lớn body |
-| Server không còn dung lượng lưu trữ để hoàn tất yêu cầu | **507 Insufficient Storage** trong ngữ cảnh phù hợp | Không giống việc server chủ động đặt giới hạn body |
-| Header Cookie hoặc Authorization quá lớn | **431 Request Header Fields Too Large** khi được hỗ trợ | Vấn đề nằm ở header, không phải body |
+| Body or file exceeds accepted size limit | **413** | Request content size |
+| Body has malformed JSON syntax | **400** | Invalid request structure |
+| Unsupported media type | **415** | Unacceptable Content-Type |
+| Syntactically valid data violating business rules | **422** or contract-specified code | Data semantics error, not content limit |
+| Tenant exhausted plan **storage quota** | **403, 409, 422**, or contract/system-rule code | Business quota; do not automatically equate with oversized request body |
+| Too many requests in a time window | **429** | Rate limit, not body size |
+| Server out of disk space to complete request | **507 Insufficient Storage** in applicable contexts | Not a server-enforced body limit |
+| Oversized Cookie or Authorization header | **431 Request Header Fields Too Large** when supported | Issue is in headers, not body |
 
-Độ lớn file và **quota người dùng** có thể cùng làm request bị từ chối, nhưng nên trả mã và error code đúng với điều kiện bị vi phạm để client biết cần giảm kích thước hay nâng quyền/gói.
+File size and **user quota** can both cause rejections, yet return the code and error code matching the violated condition so clients know whether to shrink the file or upgrade their plan/permissions.
 
-## 4. Thiết kế giới hạn upload ở nhiều lớp
+## 4. Designing Multi-Layer Upload Limits
 
-### 4.1. Chặn sớm, bảo vệ sâu và tránh giới hạn mâu thuẫn
+### 4.1. Reject Early, Defend in Depth, Avoid Conflicting Limits
 
-Một request thường đi qua nhiều thành phần:
+A request typically traverses multiple components:
 
 ~~~mermaid
 flowchart LR
@@ -152,20 +152,20 @@ flowchart LR
     T --> S[Object Storage]
 ~~~
 
-| Lớp | Việc cần kiểm soát | Rủi ro nếu bỏ qua |
+| Layer | What to Control | Risk If Omitted |
 |---|---|---|
-| CDN/WAF/Gateway | Body limit, thời gian upload, request rate | Request quá lớn tiêu thụ băng thông và connection |
-| Reverse proxy | Buffering/streaming, body limit, timeout | Gateway chấp nhận nhưng proxy từ chối; upload lỗi không nhất quán |
-| Spring/Servlet | Multipart file size, total request size, validation | File quá lớn được tải vào bộ nhớ hoặc đĩa tạm |
-| Parser | Kích thước sau giải nén, độ sâu JSON, số phần | Request nhỏ gây quá tải CPU/memory |
-| Application domain | Giới hạn từng loại tài liệu, quyền, số bản ghi, quota | Lưu được dữ liệu trái hợp đồng |
-| Storage | Kích thước object, virus scan nếu áp dụng, lifetime file tạm | Tệp không hợp lệ hoặc file tạm bị bỏ quên |
+| CDN/WAF/Gateway | Body limit, upload timeout, request rate | Oversized requests consume bandwidth and connections |
+| Reverse proxy | Buffering/streaming, body limit, timeouts | Gateway accepts while proxy rejects; inconsistent upload errors |
+| Spring/Servlet | Multipart file size, total request size, validation | Huge files buffered into RAM or temp disk |
+| Parser | Decompressed size, JSON depth, part counts | Small payloads trigger CPU/memory exhaustion |
+| Application domain | Per-document-type limits, permissions, record counts, quotas | Stores data violating contract |
+| Storage | Object size, virus scanning if applicable, temp file TTL | Invalid files or orphaned temp files |
 
-Nếu gateway chặn 10 MiB mà tài liệu OpenAPI nói endpoint cho phép 20 MiB, client sẽ không bao giờ đạt được hợp đồng đã công bố. Hãy kiểm thử **đường đi thực tế** từ Internet, qua các proxy, đến API; cấu hình logic và tổng giới hạn nên có mối quan hệ rõ ràng.
+If the gateway blocks at 10 MiB while OpenAPI claims the endpoint permits 20 MiB, clients can never reach the advertised contract. Test the **real network path** from the internet through proxies to the API; logical limits and total limits should align clearly.
 
-### 4.2. Cấu hình Spring Boot cho multipart
+### 4.2. Spring Boot Configuration for Multipart
 
-Ví dụ Spring Boot sử dụng Servlet stack:
+Spring Boot Servlet-stack example:
 
 ~~~yaml
 spring:
@@ -175,14 +175,14 @@ spring:
       max-request-size: 24MB
 ~~~
 
-- **max-file-size:** giới hạn một file riêng lẻ.
-- **max-request-size:** giới hạn toàn multipart request, gồm nhiều file và các phần form.
+- **max-file-size:** limit for a single file.
+- **max-request-size:** limit for the entire multipart request, covering multiple files and form parts.
 
-Đơn vị cấu hình **MB** tuân theo cách Spring Boot diễn giải DataSize; khi trao đổi với client, nên công bố giá trị byte hoặc đơn vị rõ ràng, ví dụ 20 MiB = 20 × 1.048.576 = 20.971.520 byte. Hai thuộc tính trên **không phải giới hạn chung cho mọi JSON body** và không thay thế cấu hình gateway hay parser. Với WebFlux hoặc một server khác, cơ chế cấu hình có thể khác.
+The **MB** suffix follows Spring Boot's DataSize parsing; when communicating with clients, publish exact byte counts or clear units, e.g., 20 MiB = 20 × 1,048,576 = 20,971,520 bytes. These two properties **are not global limits for all JSON bodies** nor replacements for gateway or parser limits. With WebFlux or other servers, configuration mechanisms differ.
 
-### 4.3. Trả 413 có cấu trúc từ Spring MVC
+### 4.3. Returning Structured 413 from Spring MVC
 
-Trong Spring Framework 6, có thể dùng **ProblemDetail**:
+In Spring Framework 6, **ProblemDetail** can be used:
 
 ~~~java
 import org.springframework.http.HttpStatusCode;
@@ -199,7 +199,7 @@ class UploadErrorHandler {
     ResponseEntity<ProblemDetail> handle(MaxUploadSizeExceededException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatusCode.valueOf(413),
-            "Tệp hoặc tổng request vượt giới hạn upload cho phép."
+            "The file or total request exceeds the allowed upload limit."
         );
         problem.setTitle("Content Too Large");
         return ResponseEntity.status(413).body(problem);
@@ -207,39 +207,39 @@ class UploadErrorHandler {
 }
 ~~~
 
-Đây là ví dụ cho lỗi **multipart** được đưa vào tầng MVC. Một request bị **WAF/proxy/container từ chối trước khi vào Spring Controller** sẽ không đi qua handler này; cần cấu hình phản hồi 413 và quan sát tại lớp đó. Với upload dạng raw stream hoặc JSON, phải áp dụng giới hạn riêng phù hợp.
+This covers **multipart** errors reaching the MVC layer. Requests **rejected by WAF/proxy/container before reaching the Spring controller** never hit this handler; configure 413 responses and observability at those layers too. For raw stream or JSON uploads, apply dedicated limits as appropriate.
 
-### 4.4. Khi file lớn là một nghiệp vụ hợp lệ
+### 4.4. When Large Files Are a Valid Business Need
 
-Nếu khách hàng cần upload video hoặc bản sao dữ liệu lớn, tăng body limit của mọi REST endpoint không nhất thiết là lựa chọn tốt. Một thiết kế khác:
+If users must upload videos or large data backups, raising body limits on every REST endpoint is not necessarily wise. An alternative design:
 
-1. POST tạo **upload session** có xác thực, quota, loại nội dung, kích thước dự kiến và thời gian hết hạn.
-2. API cấp quyền upload trực tiếp vào object storage theo phạm vi hẹp, hoặc hỗ trợ từng chunk đã giới hạn.
-3. Client gửi từng phần theo cơ chế được hệ thống/storage hỗ trợ, có checksum và khả năng tiếp tục khi mất kết nối.
-4. API xác minh các phần, số byte thực tế, quyền, trạng thái quét và quota trước khi hoàn tất tài nguyên.
-5. Tác vụ lỗi/hết hạn được dọn dẹp; một upload session không được hoàn tất hoặc tính phí nhiều lần do retry.
+1. POST creates an **upload session** capturing auth, quota, content type, expected size, and expiration.
+2. The API grants narrow-scoped permission to upload directly to object storage, or supports bounded chunks.
+3. The client uploads parts via a system/storage-supported mechanism, with checksums and disconnect resume support.
+4. The API verifies parts, actual byte count, permissions, scan status, and quota before finalizing the resource.
+5. Failed/expired sessions are cleaned up; one upload session must not finalize or bill multiple times on retries.
 
-**Upload nhiều phần** giải quyết vấn đề truyền file lớn, nhưng không loại bỏ yêu cầu chống lạm dụng, tính toàn vẹn, quota và quyền. Cũng không được mặc định cách ghép nhiều request PATCH/PUT thành một upload session là tính năng có sẵn trong HTTP; mỗi API phải định nghĩa hợp đồng riêng.
+**Multipart/chunked uploads** solve large file transfers, yet do not eliminate abuse controls, integrity checks, quotas, and authorization. Nor can you assume stitching multiple PATCH/PUT requests into one upload session is a built-in HTTP feature; each API must define its own contract.
 
-## 5. Mã 414 URI Too Long
+## 5. Code 414 URI Too Long
 
-### 5.1. URI quá dài là gì?
+### 5.1. What Is an Overly Long URI?
 
-**414 URI Too Long** cho biết server không muốn diễn giải **target URI** vì nó dài hơn mức server sẵn sàng xử lý. Tình huống hay gặp:
+**414 URI Too Long** indicates the server refuses to service the request because the **target URI** is longer than the server is willing to interpret. Common scenarios:
 
-- Client đưa danh sách rất nhiều ID vào query string của GET.
-- Hệ thống encode một tài liệu JSON lớn vào URL thay vì dùng request content khi phù hợp.
-- Redirect hoặc rewrite sai khiến URL liên tục nối thêm tham số.
-- Client sinh URL bất thường, có thể do lỗi hoặc hành vi cố ý gây quá tải.
+- Client stuffs a huge list of IDs into a GET query string.
+- System encodes a large JSON document into the URL instead of using request content when appropriate.
+- Misconfigured redirects or rewrites keep appending parameters onto the URL.
+- Client generates abnormal URLs due to bugs or deliberate overload attempts.
 
-Ví dụ:
+Example:
 
 ~~~http
-GET /orders?ids=1001,1002,1003,...(hàng chục nghìn ID)... HTTP/1.1
+GET /orders?ids=1001,1002,1003,...(tens of thousands of IDs)... HTTP/1.1
 Host: api.example.test
 ~~~
 
-Phản hồi:
+Response:
 
 ~~~http
 HTTP/1.1 414 URI Too Long
@@ -248,24 +248,24 @@ Content-Type: application/problem+json
 {
   "title": "URI Too Long",
   "status": 414,
-  "detail": "Bộ lọc truy vấn đã vượt độ dài URI cho phép. Hãy thu hẹp điều kiện lọc."
+  "detail": "Query filter exceeded allowed URI length. Narrow your filter criteria."
 }
 ~~~
 
-**HTTP không áp đặt một giới hạn URI duy nhất cho mọi server.** Giới hạn thực tế phụ thuộc browser, client library, proxy, gateway, web server, phiên bản HTTP và cách đếm byte/ký tự. Do đó không nên viết “URI luôn tối đa 2.048 ký tự” như một quy tắc HTTP. Hãy đo giới hạn thấp nhất trên tuyến thật và thiết kế URL có kích thước hợp lý.
+**HTTP imposes no single universal URI length limit across all servers.** Practical limits depend on browsers, client libraries, proxies, gateways, web servers, HTTP versions, and byte/character counting. Therefore never state "URLs are always max 2,048 characters" as an HTTP rule. Measure the tightest limit along your real path and design reasonably sized URLs.
 
-### 5.2. Cách thiết kế REST API tránh 414
+### 5.2. Designing REST APIs to Avoid 414
 
-| Vấn đề | Phương án thiết kế |
+| Problem | Design Approach |
 |---|---|
-| GET danh sách hàng nghìn ID | Chia batch có giới hạn hoặc cung cấp thao tác batch thích hợp |
-| GET một tập rất lớn | Dùng **pagination/cursor** với trang vừa đủ thay vì mã hóa mọi ID trên URL |
-| Bộ lọc rất phức tạp | Rút gọn filter; nếu thực sự cần body lớn, thiết kế **POST /searches** hoặc **POST /reports** với hợp đồng rõ |
-| URL chứa trạng thái UI dài | Chỉ đưa bộ lọc/tùy chọn cần thiết hoặc dùng saved search ID |
-| Redirect loop làm URL tăng dần | Sửa logic redirect/rewrite; không chỉ tăng giới hạn server |
-| GET dựa trên dữ liệu nhạy cảm trong query | Đánh giá việc URI bị lưu trong logs/history; thiết kế cơ chế an toàn hơn |
+| GET list of thousands of IDs | Split into bounded batches or provide an appropriate batch operation |
+| GET a very large set | Use **pagination/cursors** with reasonable page sizes instead of encoding every ID in URLs |
+| Very complex filters | Simplify filters; if a large body is truly required, design **POST /searches** or **POST /reports** with a clear contract |
+| URL carrying huge UI state | Pass only necessary filters/options or use a saved search ID |
+| Redirect loop growing the URL | Fix redirect/rewrite logic rather than merely raising server limits |
+| GET carrying sensitive data in query | Evaluate URI exposure in logs/history; design a safer mechanism |
 
-Ví dụ tạo một báo cáo tìm kiếm phức tạp:
+Example creating a complex search report:
 
 ~~~http
 POST /report-jobs HTTP/1.1
@@ -281,23 +281,23 @@ Content-Type: application/json
 }
 ~~~
 
-Server có thể tạo resource đại diện tác vụ báo cáo và trả **201 Created** cùng Location, hoặc chấp nhận xử lý bất đồng bộ và trả **202 Accepted** theo hợp đồng. Đây là **thay đổi mô hình API có chủ đích**, không phải chuyển mọi GET thành POST chỉ để vượt lỗi 414. GET vẫn phù hợp cho truy vấn an toàn, có URL ngắn, hỗ trợ cache và chia sẻ đường dẫn.
+The server can create a report-job resource and return **201 Created** with Location, or accept async processing and return **202 Accepted** per contract. This is an **intentional API modeling change**, not blindly turning every GET into POST just to dodge 414. GET remains ideal for safe queries with short URLs, caching, and link sharing.
 
-### 5.3. 414 khác 413 và 431
+### 5.3. 414 Differs from 413 and 431
 
-Đưa bộ lọc lớn từ URI sang **request body** có thể tránh 414 nhưng lại gặp **413** nếu body vượt giới hạn. Đồng thời:
+Moving big filters from the URI into a **request body** avoids 414, yet can hit **413** if the body exceeds limits. In addition:
 
-- **414:** vấn đề là target URI, thường gồm path và query.
-- **431:** vấn đề là kích thước một hoặc nhiều **request header fields**, ví dụ Cookie hoặc Authorization quá dài.
-- **413:** vấn đề là **request content**, không phải header hay URI.
+- **414:** issue is the target URI, usually path and query.
+- **431:** issue is the size of one or more **request header fields**, e.g., huge Cookie or Authorization headers.
+- **413:** issue is **request content**, not headers or URI.
 
-Với HTTP/2 hoặc HTTP/3, biểu diễn wire-level của request target khác HTTP/1.1; máy chủ hoặc gateway vẫn áp dụng giới hạn URI theo chính sách. Mã lỗi thực tế của từng tầng có thể khác nhau khi request vượt ngưỡng nội bộ, nên cần kiểm chứng end-to-end.
+In HTTP/2 or HTTP/3, wire-level framing of the request target differs from HTTP/1.1; servers and gateways still enforce URI limits by policy. Actual emitted codes per layer may vary when hitting internal thresholds, requiring end-to-end verification.
 
-## 6. Mã 416 Range Not Satisfiable
+## 6. Code 416 Range Not Satisfiable
 
-### 6.1. Range là gì và vì sao có 416?
+### 6.1. What Is Range and Why Does 416 Happen?
 
-Khi tải một file hoặc một biểu diễn tài nguyên lớn, client có thể yêu cầu **một phần byte** bằng header **Range**:
+When downloading a file or large resource representation, a client can request **a byte slice** using the **Range** header:
 
 ~~~http
 GET /files/file-123 HTTP/1.1
@@ -305,7 +305,7 @@ Host: api.example.test
 Range: bytes=0-99
 ~~~
 
-Nếu resource dài 1.000 byte, server hỗ trợ range và chấp nhận yêu cầu, phản hồi điển hình:
+If the resource is 1,000 bytes long and the server supports and accepts ranges, a typical response is:
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -314,24 +314,24 @@ Accept-Ranges: bytes
 Content-Range: bytes 0-99/1000
 Content-Length: 100
 
-... 100 byte đầu của tệp ...
+... first 100 bytes of file ...
 ~~~
 
-Các số có nghĩa:
+Meaning of the numbers:
 
-- **bytes**: đơn vị phạm vi là byte.
-- **0-99**: chỉ số byte bắt đầu và kết thúc, **đánh số từ 0 và gồm cả hai đầu**.
-- **/1000**: tổng chiều dài của biểu diễn đang được phục vụ là 1.000 byte.
-- **Content-Length: 100**: số byte thực truyền trong response 206 này.
+- **bytes**: the range unit is bytes.
+- **0-99**: start and end byte offsets, **zero-based and inclusive at both ends**.
+- **/1000**: total length of the selected representation being served is 1,000 bytes.
+- **Content-Length: 100**: actual bytes transferred in this 206 response.
 
-Nếu client yêu cầu:
+If the client requests:
 
 ~~~http
 GET /files/file-123 HTTP/1.1
 Range: bytes=1000-
 ~~~
 
-Với tổng chiều dài 1.000 byte, chỉ số cuối cùng hợp lệ là **999**; từ 1000 trở đi không có byte để trả. Server có thể phản hồi:
+With a total length of 1,000 bytes, the last valid index is **999**; from 1000 onward there are no bytes to serve. The server can respond:
 
 ~~~http
 HTTP/1.1 416 Range Not Satisfiable
@@ -341,56 +341,56 @@ Content-Type: application/problem+json
 {
   "title": "Range Not Satisfiable",
   "status": 416,
-  "detail": "Phạm vi yêu cầu nằm ngoài độ dài biểu diễn hiện tại."
+  "detail": "Requested range falls outside the current representation length."
 }
 ~~~
 
-Đối với **416**, **Content-Range: bytes */1000** cho biết **chiều dài biểu diễn được chọn**, không phải chiều dài JSON Problem Details trong response. Khi biết chiều dài, server **nên** gửi Content-Range dạng này để client nhận biết trạng thái file hiện tại.
+On **416**, **Content-Range: bytes */1000** reports the **complete length of the selected representation**, not the length of the Problem Details JSON in the response. When the length is known, the server **should** send this Content-Range so the client knows the current file size.
 
-### 6.2. Cách xác định byte range thỏa được
+### 6.2. Determining Satisfiable Byte Ranges
 
-Giả sử biểu diễn hiện tại có **1.000 byte**, các vị trí hợp lệ là 0 đến 999:
+Suppose the current representation is **1,000 bytes**, valid offsets 0 through 999:
 
-| Range request | Độ dài/ý nghĩa | Phản hồi thường gặp khi server hỗ trợ Range |
+| Range Request | Meaning / Length | Typical Response When Server Supports Range |
 |---|---|---|
-| **bytes=0-99** | 100 byte đầu | 206, Content-Range: bytes 0-99/1000 |
-| **bytes=900-** | Byte 900 đến cuối | 206, bytes 900-999/1000 |
-| **bytes=-100** | 100 byte cuối | 206, bytes 900-999/1000 |
-| **bytes=0-2000** | Bắt đầu ở 0 và đi quá cuối | **206**, trả byte 0-999; không tự động là 416 |
-| **bytes=-2000** | Yêu cầu tối đa 2.000 byte cuối | **206**, trả toàn bộ 1.000 byte |
-| **bytes=999-** | Chỉ còn một byte cuối | 206, bytes 999-999/1000 |
-| **bytes=1000-** | Không có byte bắt đầu 1000 | **416** nếu server từ chối range không thỏa |
-| **bytes=1200-1400** | Toàn bộ nằm ngoài biểu diễn | **416** nếu không có range khác thỏa |
+| **bytes=0-99** | First 100 bytes | 206, Content-Range: bytes 0-99/1000 |
+| **bytes=900-** | Byte 900 to end | 206, bytes 900-999/1000 |
+| **bytes=-100** | Last 100 bytes | 206, bytes 900-999/1000 |
+| **bytes=0-2000** | Starts at 0 and goes past end | **206**, returns bytes 0-999; not automatically 416 |
+| **bytes=-2000** | Up to last 2,000 bytes | **206**, returns all 1,000 bytes |
+| **bytes=999-** | Only the final byte | 206, bytes 999-999/1000 |
+| **bytes=1000-** | No byte starting at 1000 | **416** if server rejects unsatisfiable range |
+| **bytes=1200-1400** | Entirely outside representation | **416** if no other range is satisfiable |
 
-Một hiểu nhầm phổ biến: **end lớn hơn kích thước tài nguyên không nhất thiết gây 416**. Nếu **start còn hợp lệ**, server có thể thu hẹp end về byte cuối. Với tài nguyên **0 byte**, không có byte để trả theo byte range có ý nghĩa, nên yêu cầu như **bytes=0-0** không thỏa.
+A common misconception: **an end offset past the resource size does not necessarily trigger 416**. As long as **start is valid**, the server can clamp end to the final byte. For a **0-byte** resource, no bytes exist to serve any meaningful byte range, so requests like **bytes=0-0** are unsatisfiable.
 
-### 6.3. Các điểm đặc biệt của Range
+### 6.3. Special Details of Range
 
-- **Range** được định nghĩa để thay đổi ngữ nghĩa của **GET**; server phải bỏ qua Range đối với phương thức không phải GET.
-- Khi không hỗ trợ hoặc quyết định bỏ qua Range, server có thể trả **200 OK với toàn bộ biểu diễn** thay vì 206/416.
-- Nếu request hỏi nhiều range hợp lệ, server có thể trả **206** dạng **multipart/byteranges**, từng phần có Content-Range riêng. Client phải xử lý ranh giới và thứ tự từng phần đúng.
-- Server có thể từ chối tập range quá nhiều đoạn nhỏ hoặc chồng lấn bất thường như một biện pháp chống lạm dụng; **416** là một phản hồi có thể phù hợp trong trường hợp này.
-- Nếu Range có đơn vị không hiểu được hoặc cú pháp không được hỗ trợ, server có thể bỏ qua Range; **không mặc định trả 416 cho mọi Range sai cú pháp**.
+- **Range** is defined to modify **GET** semantics; servers must ignore Range on methods other than GET.
+- When unsupported or deciding to ignore Range, servers can return **200 OK with the full representation** instead of 206/416.
+- If a request asks for multiple valid ranges, the server can return **206** as **multipart/byteranges**, each part carrying its own Content-Range. Clients must parse part boundaries and order properly.
+- Servers may reject range sets with too many tiny or abnormally overlapping ranges as an anti-abuse measure; **416** can be an appropriate response in that case.
+- If Range uses an unrecognized unit or unsupported syntax, servers can ignore Range; **do not blindly return 416 for every syntactically odd Range**.
 
-Ví dụ Header **Accept-Ranges: bytes** cho biết server quảng bá hỗ trợ byte range. **Accept-Ranges: none** thể hiện không hỗ trợ, nhưng việc header vắng mặt không nhất thiết chứng minh server không hỗ trợ. Quan trọng nhất là client phải xử lý cả **200**, **206** và **416**.
+Header **Accept-Ranges: bytes** advertises byte-range support. **Accept-Ranges: none** signals lack of support, though omitting the header does not prove lack of support. Most importantly, clients must handle **200**, **206**, and **416**.
 
-### 6.4. Byte range áp dụng cho biểu diễn đã được chọn
+### 6.4. Byte Ranges Apply to the Selected Representation
 
-Byte offsets là các byte của **selected representation**. Nếu server dùng content coding như gzip, byte range có thể áp dụng cho biểu diễn sau mã hóa thay vì chuỗi byte file gốc, tùy representation được chọn. Khi xây dựng resume download:
+Byte offsets refer to bytes of the **selected representation**. If a server applies content coding like gzip, byte ranges apply to the encoded representation rather than the raw uncompressed file bytes, depending on the selected representation. When building resumable downloads:
 
-- Dùng validator và content negotiation nhất quán.
-- Tránh ghép byte từ hai representation khác nhau do thay đổi Content-Encoding, phiên bản hoặc chuyển đổi nội dung.
-- Đo Content-Length, Content-Range và ETag trên đúng representation đang truyền.
+- Use consistent validators and content negotiation.
+- Avoid stitching bytes from two different representations due to changing Content-Encoding, versions, or content transforms.
+- Compute Content-Length, Content-Range, and ETag over the exact representation being transferred.
 
-Nếu server hỗ trợ range không chính xác hoặc thay đổi encoding giữa các lần tải, file nối lại có thể bị hỏng dù mọi response có mã 2xx.
+If a server implements ranges inaccurately or switches encoding mid-transfer, resumed files can corrupt even when every response is 2xx.
 
-## 7. Tệp thay đổi khi tải tiếp: ETag và If-Range
+## 7. File Changes Mid-Resume: ETag and If-Range
 
-Một client tải 400 byte đầu của file phiên bản **v1**, rồi mất kết nối. Trong lúc đó file được thay bằng **v2**. Nếu client tải tiếp bằng **Range: bytes=400-** mà không kiểm tra phiên bản, nó có thể ghép 400 byte đầu của v1 với phần còn lại của v2.
+A client downloads the first 400 bytes of file version **v1**, then disconnects. Meanwhile the file is replaced with **v2**. If the client resumes with **Range: bytes=400-** without checking version, it could stitch v1's first 400 bytes to v2's remainder.
 
-### 7.1. If-Range giúp tải tiếp đúng phiên bản
+### 7.1. If-Range Ensures Resuming the Right Version
 
-Client lưu **strong ETag** trong response gốc:
+Client saves the **strong ETag** from the initial response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -399,7 +399,7 @@ Accept-Ranges: bytes
 Content-Length: 1000
 ~~~
 
-Khi tải tiếp, client gửi:
+When resuming, the client sends:
 
 ~~~http
 GET /files/file-123 HTTP/1.1
@@ -407,57 +407,57 @@ Range: bytes=400-
 If-Range: "file-v1"
 ~~~
 
-- Nếu validator vẫn khớp và Range thỏa, server có thể trả **206 Partial Content** với byte 400 đến cuối.
-- Nếu file đã đổi thành v2 và **If-Range không khớp**, server **bỏ qua Range**, trả **200 OK** với toàn bộ representation mới. Client cần bỏ phần tải dở của v1 và bắt đầu lại theo v2.
-- Nếu validator khớp nhưng range đã không thỏa, server có thể trả **416** với Content-Range phù hợp để client đối chiếu độ dài.
+- If the validator still matches and the Range is satisfiable, the server can return **206 Partial Content** from byte 400 to end.
+- If the file changed to v2 and **If-Range mismatches**, the server **ignores Range** and returns **200 OK** with the full new representation. The client must discard the partial v1 download and restart with v2.
+- If the validator matches yet the range is unsatisfiable, the server can return **416** with the corresponding Content-Range so the client checks the length.
 
-**If-Range không giống If-Match**: If-Match thường bảo vệ cập nhật có điều kiện, còn If-Range nói “chỉ gửi một phần nếu phiên bản vẫn như tôi có; nếu khác, gửi toàn bộ”. Client không dùng **weak ETag** làm validator của If-Range.
+**If-Range is not If-Match**: If-Match guards conditional updates, whereas If-Range says "send only a slice if it's still the version I have; otherwise send the whole thing." Clients must not use a **weak ETag** as an If-Range validator.
 
-### 7.2. Quy trình resume download an toàn
+### 7.2. Safe Resume Download Workflow
 
 ~~~mermaid
 flowchart TD
-    S[Tải file và lưu ETag] --> I[Gián đoạn sau N byte]
-    I --> REQ[GET với Range bytes=N- và If-Range]
+    S[Download file and store ETag] --> I[Interrupted after N bytes]
+    I --> REQ[GET with Range bytes=N- and If-Range]
     REQ --> CODE{HTTP status?}
-    CODE -->|206| VERIFY[Kiểm tra Content-Range, validator, byte count]
-    VERIFY --> APPEND[Ghép phần tiếp theo vào file tạm]
-    CODE -->|200| RESTART[Bỏ phần cũ, tải lại representation mới]
-    CODE -->|416| CHECK[Đọc Content-Range */length; kiểm tra file hiện tại]
-    CHECK --> RESYNC[HEAD/GET lại hoặc xác minh checksum rồi quyết định]
+    CODE -->|206| VERIFY[Verify Content-Range, validator, byte count]
+    VERIFY --> APPEND[Append next chunk to temp file]
+    CODE -->|200| RESTART[Discard old partial file, download new representation]
+    CODE -->|416| CHECK[Read Content-Range */length; inspect local file]
+    CHECK --> RESYNC[Re-HEAD/GET or verify checksum then decide]
 ~~~
 
-Không xem **416** là tín hiệu “download hoàn tất” một cách tự động. File cục bộ có thể đã hoàn tất, nhưng cũng có thể chứa dữ liệu phiên bản cũ, sai offset, bị rút ngắn hoặc bị hỏng. Cần kiểm tra ETag, tổng chiều dài, checksum nếu có và trạng thái thực tế trước khi đánh dấu thành công.
+Never treat **416** automatically as "download complete." The local file could be complete, yet it could also hold an older version, wrong offsets, truncation, or corruption. Verify ETag, total length, checksums if available, and actual state before marking complete.
 
-## 8. Ranh giới của 416: không dùng để báo lỗi phân trang thông thường
+## 8. Boundaries of 416: Never Use for Ordinary Pagination Errors
 
-REST API thường có nhiều cách đọc “một phần dữ liệu”. Cần phân biệt:
+REST APIs often support multiple ways to read "partial data." Distinguish:
 
-| Cơ chế | Ví dụ | Kết quả mong đợi |
+| Mechanism | Example | Expected Outcome |
 |---|---|---|
-| HTTP Range cho byte của một representation | GET /files/x với Range: bytes=1000- | 206 nếu thỏa; 416 nếu phạm vi bị từ chối vì không thỏa hoặc lạm dụng |
-| Phân trang query parameter | GET /orders?page=200&pageSize=20 | Thường 200 với danh sách trống và metadata, hoặc lỗi theo contract; **không tự gán 416** |
-| Cursor pagination | GET /orders?cursor=abc | Cursor hết hạn/không hợp lệ được xử lý theo hợp đồng API, thường là lỗi client phù hợp |
-| Tìm kiếm có lọc | GET /orders?status=paid | 200 với kết quả tìm được, kể cả danh sách trống |
-| Download một đoạn bằng endpoint riêng | GET /files/x/chunks/10 | Mã lỗi phụ thuộc hợp đồng resource; không tự suy 416 nếu không dùng ngữ nghĩa HTTP Range |
+| HTTP Range for bytes of a representation | GET /files/x with Range: bytes=1000- | 206 if satisfiable; 416 if range rejected as unsatisfiable or abusive |
+| Query parameter pagination | GET /orders?page=200&pageSize=20 | Usually 200 with empty list and metadata, or contract error; **do not arbitrarily emit 416** |
+| Cursor pagination | GET /orders?cursor=abc | Expired/invalid cursor handled per API contract, usually appropriate client error |
+| Filtered search | GET /orders?status=paid | 200 with matched results, including empty list |
+| Chunk download via custom endpoint | GET /files/x/chunks/10 | Error code depends on resource contract; do not infer 416 if not using HTTP Range semantics |
 
-**416 gắn với header Range và hệ thống range units của HTTP**, không phải một mã chung cho “page không tồn tại” hoặc “index ngoài mảng” trong mọi API. Nếu API dùng custom range unit thay vì bytes, phải định nghĩa và quảng bá cơ chế đó nhất quán; không tự dùng cú pháp Content-Range: bytes khi đơn vị thực sự là bản ghi hay trang.
+**416 is bound to the Range header and HTTP range units**, not a generic code for "page does not exist" or "array index out of bounds" across APIs. If an API defines a custom range unit instead of bytes, define and advertise that mechanism consistently; never use `Content-Range: bytes` syntax when the unit is actually records or pages.
 
-## 9. Triển khai download từng phần trong Java/Spring
+## 9. Implementing Partial Downloads in Java/Spring
 
-Ví dụ sau dùng Spring MVC và **StreamingResponseBody** để trình bày những bước cốt lõi của một endpoint download. Nó chủ động chỉ **hỗ trợ một byte range có dạng bytes=start-end hoặc bytes=start-**; khi client gửi dạng range khác như suffix range, nhiều range hoặc đơn vị khác, ví dụ **bỏ qua Range và trả 200**. Một dịch vụ production có thể hỗ trợ thêm suffix/multi-range theo nhu cầu.
+The example below uses Spring MVC and **StreamingResponseBody** to show core steps of a download endpoint. It intentionally **supports only single byte ranges of form bytes=start-end or bytes=start-**; when clients send other forms such as suffix ranges, multi-ranges, or other units, the example **ignores Range and returns 200**. Production services can add suffix/multi-range support as needed.
 
-### 9.1. Luồng quyết định ở server
+### 9.1. Server Decision Flow
 
-1. Xác thực client và phân quyền đọc file.
-2. Lấy một **snapshot/version bất biến** của biểu diễn, cùng chiều dài và strong ETag.
-3. Nếu không có Range hoặc If-Range không khớp, gửi **200** với toàn bộ representation.
-4. Nếu Range được hỗ trợ, tính start và end; giới hạn end ở byte cuối hợp lệ.
-5. Nếu start ngoài biểu diễn, gửi **416** và Content-Range dạng bytes */length.
-6. Nếu còn byte hợp lệ, gửi **206** với Content-Range và đúng Content-Length.
-7. Stream đúng đoạn byte từ **cùng một phiên bản file**; không để một lần ghi thay thế file trong lúc stream tạo response lệch với ETag.
+1. Authenticate client and authorize file read access.
+2. Acquire an **immutable snapshot/version** of the representation, along with its length and strong ETag.
+3. If no Range or If-Range mismatches, send **200** with the full representation.
+4. If Range is supported, compute start and end; clamp end to the last valid byte.
+5. If start is outside the representation, send **416** with `Content-Range: bytes */length`.
+6. If valid bytes remain, send **206** with `Content-Range` and exact `Content-Length`.
+7. Stream the byte slice from the **same file version**; never let a concurrent write replace the file mid-stream and mismatch the ETag.
 
-### 9.2. Ví dụ controller minh họa
+### 9.2. Illustrative Controller Example
 
 ~~~java
 import java.io.IOException;
@@ -490,11 +490,11 @@ class FileDownloadController {
             @RequestHeader(name = "Range", required = false) String rangeHeader,
             @RequestHeader(name = "If-Range", required = false) String ifRange
     ) throws IOException {
-        // Hàm này phải xác thực và phân quyền theo principal/tenant hiện tại.
-        // Snapshot chứa size, strong ETag và versionId bất biến.
+        // Must authenticate and authorize for current principal/tenant.
+        // Snapshot holds immutable size, strong ETag, and versionId.
         FileSnapshot file = fileStore.openAuthorizedSnapshot(id);
         long total = file.size();
-        String etag = file.strongEtag(); // Ví dụ: "\"file-v7\""
+        String etag = file.strongEtag(); // Example: "\"file-v7\""
 
         if (rangeHeader == null
                 || (ifRange != null && !ifRange.equals(etag))) {
@@ -503,7 +503,7 @@ class FileDownloadController {
 
         Matcher matcher = SINGLE_RANGE.matcher(rangeHeader.trim());
 
-        // Range không hỗ trợ: server bỏ qua và gửi toàn bộ representation.
+        // Unsupported range: server ignores and sends full representation.
         if (!matcher.matches()) {
             return full(file, total, etag);
         }
@@ -559,67 +559,67 @@ class FileDownloadController {
     }
 }
 
-// FileStore và FileSnapshot là abstraction giả định của ứng dụng.
-// FileSnapshot phải tham chiếu một version nội dung bất biến.
-// FileStore.copyRange(snapshot, start, count, output) ghi đúng count byte.
+// FileStore and FileSnapshot are assumed application abstractions.
+// FileSnapshot must reference an immutable content version.
+// FileStore.copyRange(snapshot, start, count, output) writes exact count bytes.
 ~~~
 
-**Giới hạn cố ý của ví dụ:**
+**Intentional limitations of the example:**
 
-- Chỉ nhận single byte range bắt đầu bằng vị trí số. **bytes=-100** là một range hợp lệ theo HTTP, nhưng ví dụ chọn trả **200** thay vì cố xử lý nó như byte-range không thỏa.
-- Client có thể gửi If-Range bằng HTTP-date; ví dụ chỉ chấp nhận khi giá trị bằng strong ETag đã phát hành. Các dạng khác không khớp và được xử lý như tải lại toàn bộ.
-- Ví dụ dùng cách xử lý đơn giản với range không hỗ trợ; production cần giới hạn độ dài/số phần tử Range và kiểm thử đầy đủ để tránh lạm dụng tài nguyên.
-- Ví dụ chưa thể hiện các cơ chế range multipart, Content-Disposition, caching, authentication, conditional GET như If-None-Match, và error mapping nếu tệp biến mất. Những hành vi đó phải bổ sung theo hợp đồng.
-- **FileStore** cần mở đúng version được gắn ETag và có hỗ trợ stream/bounded read; không nạp toàn bộ file lớn vào bộ nhớ và cắt mảng nếu workload lớn.
-- Mọi thao tác xác thực, kiểm tra quyền, authorization theo tenant, hạn mức tải và audit phải được thực hiện trước khi trả stream.
+- Accepts only single byte ranges starting at a numeric offset. **bytes=-100** is valid under HTTP, yet the example returns **200** rather than treating it as an unsatisfiable byte range.
+- Clients can send If-Range as an HTTP-date; the example accepts only exact equality with the issued strong ETag. Other forms mismatch and fall back to full download.
+- The example handles unsupported ranges simply; production needs limits on Range length/part counts and thorough testing to prevent resource abuse.
+- The example omits multipart ranges, Content-Disposition, caching, authentication, conditional GET like If-None-Match, and error mapping if the file vanishes. Add those per contract.
+- **FileStore** must open the exact version matching the ETag and support streaming/bounded reads; never load huge files into memory and slice arrays under heavy workloads.
+- All authentication, permission checks, tenant authorization, download quotas, and auditing must run before returning the stream.
 
-Điều quan trọng nhất không nằm ở cú pháp Java mà ở **tính nhất quán giữa header và byte thực truyền**. Trả Content-Range: bytes 0-99/1000 nhưng thực tế gửi 101 byte là lỗi giao thức và có thể làm hỏng file phía client.
+The most important thing is not Java syntax, but **consistency between headers and actual transmitted bytes**. Returning `Content-Range: bytes 0-99/1000` while actually sending 101 bytes is a protocol violation and can corrupt client files.
 
-### 9.3. Không nên phát sinh 416 từ business exception chung
+### 9.3. Never Emit 416 from a Generic Business Exception
 
-Ví dụ, controller tải tệp không nên dùng cùng một handler cho “không có file”, “không có quyền” và “range không thỏa” rồi trả 416 cho tất cả:
+For instance, a file download controller must never use one handler for "file missing," "unauthorized," and "range unsatisfiable" and return 416 for all of them:
 
-- Không có file theo URI có thể cần **404**, tùy chính sách che giấu tài nguyên.
-- Người dùng không được xem file có thể cần **403** hoặc 404 để tránh lộ tồn tại tài nguyên theo chính sách.
-- File tồn tại, client được phép đọc nhưng byte range không thỏa mới là tình huống **416** tương ứng.
+- Missing file at URI may need **404**, depending on resource-hiding policy.
+- User disallowed from viewing file may need **403**, or 404 to avoid disclosing existence per policy.
+- Only when the file exists, the client has read permission, and the byte range is unsatisfiable does **416** apply.
 
-Tương tự, một controller nhận upload không nên chuyển mọi lỗi dung lượng lưu trữ thành 413; phải xét lỗi đang nằm ở giới hạn body, quota hay sự cố storage.
+Similarly, an upload controller must not map every storage capacity error to 413; check whether the failure stems from body limits, user quota, or storage outages.
 
-## 10. Thiết kế hợp đồng API và Problem Details
+## 10. API Contract Design and Problem Details
 
-### 10.1. Hợp đồng cần nói rõ điều gì?
+### 10.1. What Must the Contract Specify?
 
-Đối với endpoint upload:
+For upload endpoints:
 
-- Loại request body và media type được hỗ trợ.
-- Giới hạn **mỗi file**, **tổng request**, kích thước sau giải nén và quota nghiệp vụ nếu có.
-- 413 sẽ được trả ở gateway hay application; có giới hạn khác theo gói/tenant không.
-- Có hỗ trợ chunked/multipart/resumable upload hay không, và cách client phục hồi khi mất kết nối.
+- Supported request body types and media types.
+- Limits **per file**, **total request**, post-decompression size, and business quotas if any.
+- Whether 413 comes from gateway or application; whether limits vary by tier/tenant.
+- Whether chunked/multipart/resumable uploads are supported and how clients recover from disconnects.
 
-Đối với endpoint tìm kiếm:
+For search endpoints:
 
-- URI và query parameter, độ dài/batch size tối đa được hợp đồng chấp nhận.
-- Chiến lược phân trang/cursor và endpoint cho filter phức tạp.
-- Cách trả **414**, kèm thông báo hành động để client thu nhỏ request.
+- URIs and query parameters, max lengths/batch sizes accepted by the contract.
+- Pagination/cursor strategy and dedicated endpoint for complex filters.
+- How **414** is returned, with actionable guidance to shrink the request.
 
-Đối với endpoint download:
+For download endpoints:
 
-- Có hỗ trợ **Range: bytes** hay không, dạng nào được hỗ trợ, có multi-range không.
-- Khi nào trả **200**, **206**, **416**; các header **Accept-Ranges, Content-Range, ETag, If-Range**.
-- Định nghĩa resource version hoặc checksum để resume an toàn.
+- Whether **Range: bytes** is supported, which forms are supported, and whether multi-range is supported.
+- When **200**, **206**, and **416** are returned; headers **Accept-Ranges, Content-Range, ETag, If-Range**.
+- Resource versioning or checksums for safe resumption.
 
-### 10.2. Mẫu mô tả OpenAPI rút gọn
+### 10.2. Condensed OpenAPI Sample
 
-Ví dụ OpenAPI 3.x:
+OpenAPI 3.x example:
 
 ~~~yaml
 paths:
   /documents:
     post:
-      summary: Tải lên một tài liệu
+      summary: Upload a document
       description: >
-        Giới hạn mỗi file 20 MiB; tổng request 24 MiB.
-        File lớn hơn phải dùng quy trình upload session.
+        Per-file limit 20 MiB; total request 24 MiB.
+        Larger files must use the upload session workflow.
       requestBody:
         required: true
         content:
@@ -633,9 +633,9 @@ paths:
               required: [file]
       responses:
         "201":
-          description: Đã tạo tài liệu
+          description: Document created
         "413":
-          description: Request content vượt giới hạn cho phép
+          description: Request content exceeds allowed limit
           content:
             application/problem+json:
               schema:
@@ -647,7 +647,7 @@ paths:
 
   /documents/{id}/content:
     get:
-      summary: Tải file, có thể tải từng byte range
+      summary: Download file, supporting byte ranges
       parameters:
         - name: id
           in: path
@@ -656,53 +656,53 @@ paths:
         - name: Range
           in: header
           required: false
-          description: "Ví dụ: bytes=0-1023"
+          description: "Example: bytes=0-1023"
           schema: {type: string}
         - name: If-Range
           in: header
           required: false
-          description: Strong ETag của representation đã tải một phần
+          description: Strong ETag of partially downloaded representation
           schema: {type: string}
       responses:
         "200":
-          description: Toàn bộ representation
+          description: Full representation
         "206":
-          description: Một phần byte hợp lệ
+          description: Valid byte slice
           headers:
             Content-Range:
               schema: {type: string}
-              description: "Ví dụ: bytes 0-1023/10000"
+              description: "Example: bytes 0-1023/10000"
         "416":
-          description: Byte range không thỏa hoặc bị từ chối
+          description: Byte range unsatisfiable or rejected
           headers:
             Content-Range:
               schema: {type: string}
-              description: "Ví dụ: bytes */10000"
+              description: "Example: bytes */10000"
 ~~~
 
-Đoạn mẫu tập trung vào phạm vi nội dung bài học; trong tài liệu production cần khai báo thêm **security schemes, schemas, media types đầy đủ, response bodies, error codes, example và chính sách cache**. OpenAPI có thể mô tả giới hạn, nhưng **không tự cấu hình** gateway hay Spring để thực thi.
+This snippet focuses on the lesson's scope; production docs also need **security schemes, complete schemas, media types, response bodies, error codes, examples, and caching policies**. OpenAPI describes limits, yet **does not automatically configure** gateways or Spring to enforce them.
 
-### 10.3. Lỗi nào có thể trả Problem Details?
+### 10.3. Which Errors Can Return Problem Details?
 
-413 và 414 thường có thể trả **application/problem+json** rõ ràng khi request đã đi tới lớp tạo response. Đối với 416, body Problem Details cũng có thể hữu ích, nhưng client download thường cần **Content-Range** để đối chiếu dữ liệu đang có. Vì vậy không nên chỉ nhìn JSON body rồi bỏ qua header.
+413 and 414 can usually return a clear **application/problem+json** body when the request reaches the response-building layer. For 416, a Problem Details body can also help, though download clients mainly need **Content-Range** to reconcile local data. Never inspect only the JSON body and ignore headers.
 
-Một lỗi API nên có **mã ứng dụng ổn định** bên cạnh HTTP status nếu cần định danh lý do cụ thể, ví dụ **UPLOAD_FILE_TOO_LARGE**, **URI_FILTER_TOO_LONG**, **DOWNLOAD_RANGE_UNSATISFIABLE**. Tên mã này là hợp đồng ứng dụng, không phải status HTTP mới. Tránh ghi thông tin nhạy cảm trong detail và cấu hình lỗi.
+API errors should carry **stable application codes** alongside the HTTP status when identifying specific reasons, such as **UPLOAD_FILE_TOO_LARGE**, **URI_FILTER_TOO_LONG**, or **DOWNLOAD_RANGE_UNSATISFIABLE**. These code names are application contract fields, not new HTTP statuses. Avoid leaking sensitive details or internal config in `detail`.
 
-## 11. Chiến lược của client khi nhận 413, 414 hoặc 416
+## 11. Client Strategy When Receiving 413, 414, or 416
 
-Ba mã này không nên được xử lý bằng cùng một vòng retry:
+These three codes must never be handled by the same retry loop:
 
-| Mã nhận được | Hành vi client phù hợp | Điều không nên làm |
+| Received Code | Appropriate Client Behavior | What Not to Do |
 |---|---|---|
-| **413** | Hiển thị giới hạn; giảm kích thước, chọn file khác, nén/chunk nếu API hỗ trợ; chỉ đợi khi server chỉ ra đây là giới hạn tạm thời | Retry vô hạn nguyên request quá lớn |
-| **414** | Thu gọn filter/ID list, phân trang/batch, sửa redirect loop, dùng endpoint search/job khi contract cho phép | Chỉ tăng timeout hoặc retry cùng URL |
-| **416** | Kiểm tra Content-Range, ETag, offset; tải lại metadata, resume đúng phiên bản hoặc tải lại từ đầu | Coi 416 đương nhiên là file đã tải xong |
+| **413** | Display limit; reduce size, pick another file, compress/chunk if API supports; wait only when server indicates a temporary limit | Infinitely retry the same oversized request |
+| **414** | Shrink filter/ID list, paginate/batch, fix redirect loop, use search/job endpoint if contract allows | Merely raise timeouts or retry the same URL |
+| **416** | Inspect Content-Range, ETag, offset; re-fetch metadata, resume matching version or restart from byte 0 | Assume 416 automatically means download finished |
 
-### 11.1. Ví dụ client resume download
+### 11.1. Client Resume Download Example
 
 ~~~text
-downloadedBytes = kích thước file tạm đang lưu
-savedEtag = strong ETag của representation ban đầu
+downloadedBytes = size of stored temporary file
+savedEtag = strong ETag of initial representation
 
 GET /files/file-123
 Range: bytes=<downloadedBytes>-
@@ -710,99 +710,99 @@ If-Range: <savedEtag>
 
 switch response.status:
   206:
-    xác minh Content-Range.start == downloadedBytes
-    xác minh version/ETag và tổng kích thước phù hợp
-    append đúng byte; cập nhật offset
+    verify Content-Range.start == downloadedBytes
+    verify matching version/ETag and total size
+    append exact bytes; update offset
   200:
-    thay file tạm bằng nội dung representation mới
-    lưu ETag mới, kiểm tra checksum nếu có
+    replace temporary file with new representation content
+    save new ETag, verify checksum if present
   416:
-    lấy chiều dài hiện tại từ Content-Range nếu có
-    so sánh offset, strong ETag, checksum
-    GET/HEAD lại hoặc restart có kiểm soát
-  khác:
-    áp dụng chính sách xử lý lỗi theo HTTP status
+    read current length from Content-Range if present
+    compare offset, strong ETag, checksum
+    re-GET/HEAD or restart in a controlled manner
+  other:
+    apply error handling policy per HTTP status
 ~~~
 
-Đây là giả mã. Trong ứng dụng thật, client còn phải xử lý mất kết nối giữa chừng, partial write vào disk, response Content-Encoding, ETag thiếu, nội dung trả về khác với nội dung kỳ vọng và khả năng dữ liệu bị thay đổi trong lúc tải.
+This is pseudocode. Real applications must also handle mid-transfer disconnects, partial disk writes, response Content-Encoding, missing ETags, unexpected content mismatches, and data changing mid-download.
 
-### 11.2. Retry/backoff không sửa được request sai
+### 11.2. Retry/Backoff Cannot Fix Invalid Requests
 
-Exponential backoff và jitter hữu ích cho lỗi **tạm thời** hoặc **rate limiting**, nhưng thường không giải quyết được:
+Exponential backoff and jitter help with **transient** errors or **rate limiting**, yet normally cannot resolve:
 
-- 413 do giới hạn body cố định.
-- 414 do URI dài hơn giới hạn cố định.
-- 416 do offset không khớp kích thước file hiện tại.
+- 413 due to a fixed body limit.
+- 414 due to a URI exceeding fixed limits.
+- 416 due to an offset mismatching current file size.
 
-Client cần **thay đổi request hoặc trạng thái local** theo ý nghĩa mã lỗi. Không retry đồng thời hàng trăm file không thể tải lên; điều này vừa không thành công vừa làm tăng áp lực gateway.
+Clients must **modify the request or local state** according to the error code's semantics. Never concurrently retry hundreds of un-uploadable files; that wastes bandwidth and adds gateway pressure.
 
-## 12. Bảo mật, hiệu năng và quan sát vận hành
+## 12. Security, Performance, and Operational Observability
 
-### 12.1. Request lớn là rủi ro tài nguyên
+### 12.1. Large Requests Are a Resource Risk
 
-Các giới hạn kích thước không chỉ là yêu cầu UX; chúng bảo vệ CPU, memory, disk, băng thông, connection slots và chi phí:
+Size limits are not merely UX rules; they protect CPU, memory, disk, bandwidth, connection slots, and cost:
 
-- Upload quá lớn có thể chiếm connection, file tạm, memory buffer và storage.
-- JSON/XML quá sâu hoặc nhiều phần tử có thể làm parser tiêu thụ tài nguyên bất thường.
-- URI rất dài có thể gây áp lực lên parser, logging, router và hệ thống lưu dấu vết.
-- Range nhiều đoạn nhỏ/chồng lấn có thể làm server đọc đĩa nhiều lần hoặc tạo response multipart tốn kém.
+- Huge uploads can tie up connections, temp files, memory buffers, and storage.
+- Deeply nested or massive JSON/XML can make parsers consume abnormal resources.
+- Very long URIs can strain parsers, logging, routers, and tracing systems.
+- Ranges with many small/overlapping segments can force repeated disk reads or costly multipart responses.
 
-Biện pháp thích hợp gồm **byte limit, streaming, timeout, quota, rate limit, request complexity limit, queue admission control, WAF rules phù hợp, giới hạn concurrency và cô lập tài nguyên**. Các kiểm soát không loại trừ nhau.
+Appropriate defenses include **byte limits, streaming, timeouts, quotas, rate limits, request complexity limits, queue admission control, proper WAF rules, concurrency caps, and resource isolation**. Controls complement one another.
 
-### 12.2. Bảo mật dữ liệu khi báo lỗi
+### 12.2. Data Security When Reporting Errors
 
-Để tránh rò thông tin:
+To avoid leaks:
 
-- Không ghi raw Authorization, Cookie, signed URL, token hoặc toàn bộ query nhạy cảm vào log chỉ vì request có lỗi 414.
-- Không trả đường dẫn filesystem, tên bucket nội bộ, stack trace hoặc chi tiết reverse proxy không cần thiết trong Problem Details.
-- Xác thực và phân quyền download trước khi cung cấp nội dung hoặc thông tin nhạy cảm về file.
-- Áp dụng giới hạn theo tenant/account/client để tránh một bên tiêu thụ tài nguyên của bên khác.
-- Kiểm tra nội dung upload bằng quy trình an toàn phù hợp với nghiệp vụ, kể cả khi kích thước nằm dưới giới hạn.
+- Never log raw Authorization, Cookie, signed URLs, tokens, or full sensitive queries merely because a request triggered 414.
+- Never return filesystem paths, internal bucket names, stack traces, or unnecessary reverse-proxy details in Problem Details.
+- Authenticate and authorize downloads before revealing file content or sensitive metadata.
+- Enforce limits per tenant/account/client so one caller cannot starve others.
+- Scan uploaded content with business-appropriate security pipelines even when size falls below limits.
 
-### 12.3. Metric và log nên thu thập
+### 12.3. Metrics and Logs to Collect
 
-| Tín hiệu | Phân tích |
+| Signal | Analysis |
 |---|---|
-| Số 413 theo route, gateway, tenant/gói | Giới hạn cấu hình quá thấp hay client upload sai? |
-| Số 414 theo route và client version | Query quá dài do app, UI hoặc redirect loop? |
-| Số 416 theo resource type, client version | Resume offset sai, cache validator lỗi hay tệp thay đổi thường xuyên? |
-| Request body bytes, file bytes, decode size | Có sự chênh lệch giữa wire size và processed size? |
-| Target URI length (không lưu query nhạy cảm) | URL gần ngưỡng trước khi lỗi? |
-| Số byte range và response bytes | Range requests có tạo thêm I/O hoặc bị lạm dụng? |
-| Upload duration, failure stage, temporary file bytes | Lỗi xảy ra ở gateway, parser hay storage? |
-| Resume success rate, checksum mismatch | Client ghép file đúng phiên bản hay không? |
+| 413 count by route, gateway, tenant/tier | Configured limit too low or client uploading invalid sizes? |
+| 414 count by route and client version | Query too long due to app, UI, or redirect loop? |
+| 416 count by resource type, client version | Bad resume offset, stale cache validator, or frequently changing files? |
+| Request body bytes, file bytes, decoded size | Discrepancy between wire size and processed size? |
+| Target URI length (without storing sensitive queries) | URLs approaching threshold before failing? |
+| Byte range counts and response bytes | Range requests causing excessive I/O or abuse? |
+| Upload duration, failure stage, temp file bytes | Failure occurring at gateway, parser, or storage? |
+| Resume success rate, checksum mismatches | Are clients stitching matching file versions? |
 
-Một dashboard chỉ hiển thị tổng HTTP 4xx chưa đủ. Cần phân biệt **lỗi do hợp đồng client** và **lỗi do giới hạn gateway/ứng dụng không nhất quán**. Chỉ số cần đi kèm route, tầng phát lỗi, release của client và trace/correlation ID khi phù hợp; tránh nhãn metric có cardinality quá lớn.
+A dashboard showing only total HTTP 4xx is insufficient. Separate **client contract errors** from **inconsistent gateway/app limits**. Tag metrics with route, failing layer, client release, and trace/correlation IDs where appropriate while avoiding high-cardinality labels.
 
-## 13. Ma trận kiểm thử tích hợp cho ba mã trạng thái
+## 13. Integration Test Matrix for the Three Status Codes
 
-Một REST API có thể trả status đúng trong unit test nhưng lỗi khi chạy qua gateway hoặc CDN. Vì vậy cần kiểm tra **cả tầng ứng dụng lẫn luồng thực tế từ client**.
+A REST API may return the right status in unit tests yet fail behind a gateway or CDN. Test **both the application layer and real client traffic paths**.
 
-| Test case | Đầu vào | Kết quả cần xác nhận |
+| Test Case | Input | What to Assert |
 |---|---|---|
-| Upload dưới giới hạn | Tệp nhỏ hơn max-file-size | Thành công theo contract, lưu đúng byte và metadata |
-| Upload đúng ngưỡng | Tệp bằng kích thước tối đa đã công bố | Xử lý đúng biên byte; không từ chối vì nhầm đơn vị |
-| Upload vượt ngưỡng một file | Tệp lớn hơn max-file-size | 413 ở tầng phù hợp, không lưu dữ liệu dở dang |
-| Tổng multipart vượt ngưỡng | Nhiều tệp hợp lệ riêng nhưng tổng body quá lớn | 413 theo max-request-size |
-| Upload stream không có chiều dài biết trước | Body tăng dần vượt giới hạn | Chặn trong lúc nhận, giải phóng tài nguyên |
-| Dữ liệu nén bất thường | Body nhỏ nhưng giải nén lớn | Parser/storage được bảo vệ bằng giới hạn phù hợp |
-| URI gần ngưỡng | GET query có độ dài tiệm cận giới hạn | Hợp đồng được đáp ứng, không lỗi do config lệch |
-| URI vượt ngưỡng | Query rất dài | 414 tại lớp được cấu hình; không bị hiểu thành 413 |
-| Header riêng quá lớn | Cookie/Authorization quá dài | Kiểm tra hành vi 431/giới hạn của stack; không nhầm 414 |
-| Range hợp lệ | bytes=0-99 với file 1.000 byte | 206, 100 byte, Content-Range đúng |
-| Range end vượt cuối | bytes=0-2000 với file 1.000 byte | 206 trả 0-999, không tự động 416 |
-| Range start bằng chiều dài | bytes=1000- với file 1.000 byte | 416, Content-Range bytes */1000 nếu có chiều dài |
-| Range suffix hợp lệ | bytes=-100 | 206 khi hỗ trợ suffix hoặc 200 nếu server chủ động bỏ qua Range |
-| File rỗng | bytes=0-0 với file 0 byte | 416 nếu xử lý Range và không có byte thỏa |
-| Range không hỗ trợ | Đơn vị Range khác hoặc nhiều range khi API chỉ hỗ trợ đơn range | Hành vi ignore/response được tài liệu hóa; client xử lý 200 |
-| Tệp thay đổi | If-Range chứa ETag cũ | 200 với bản mới thay vì ghép sai file |
-| Resume thành công | If-Range khớp, start hợp lệ | 206, byte nối tiếp đúng, checksum cuối đúng |
-| Range lạm dụng | Nhiều đoạn nhỏ/chồng lấn bất thường | Giới hạn tài nguyên, không gây quá tải hoặc lộ dữ liệu |
-| 413 do proxy | Body bị từ chối trước Spring MVC | Quan sát được 413 và lý do tại proxy; tài liệu không mâu thuẫn |
+| Upload under limit | File smaller than max-file-size | Succeeds per contract, exact bytes and metadata saved |
+| Upload right at boundary | File equal to published max size | Handled cleanly at byte boundary; not rejected due to unit confusion |
+| Single file over limit | File larger than max-file-size | 413 at appropriate layer, no partial data persisted |
+| Total multipart over limit | Individually valid files whose sum is too large | 413 per max-request-size |
+| Streaming upload without known length | Body grows past limit | Aborted mid-stream, resources freed |
+| Pathological compressed data | Tiny body decompressing huge | Parser/storage protected by proper limits |
+| URI near threshold | GET query approaching limit | Contract honored, no config mismatch failure |
+| URI over threshold | Very long query | 414 at configured layer; not misclassified as 413 |
+| Oversized individual header | Huge Cookie/Authorization | Verify 431/stack limits; not confused with 414 |
+| Valid Range | bytes=0-99 on 1,000-byte file | 206, 100 bytes, exact Content-Range |
+| Range end past end of file | bytes=0-2000 on 1,000-byte file | 206 returns 0-999, not blindly 416 |
+| Range start equals file length | bytes=1000- on 1,000-byte file | 416, Content-Range bytes */1000 when length known |
+| Valid suffix Range | bytes=-100 | 206 if suffix supported, or 200 if server deliberately ignores Range |
+| Empty file | bytes=0-0 on 0-byte file | 416 if evaluating Range with zero satisfiable bytes |
+| Unsupported Range | Another Range unit or multi-range on single-range API | Documented ignore/response behavior; client handles 200 |
+| File changed | If-Range carries old ETag | 200 with new file instead of corrupting merge |
+| Successful resume | Matching If-Range, valid start | 206, contiguous bytes appended, final checksum passes |
+| Abusive Range | Many tiny/overlapping segments | Resource limits protect server, no overload or data leak |
+| Proxy-emitted 413 | Body rejected before Spring MVC | 413 and reason observable at proxy; docs stay consistent |
 
-### 13.1. Ví dụ kiểm tra MockMvc
+### 13.1. MockMvc Testing Examples
 
-Với controller download hỗ trợ Range, một số kiểm tra có thể viết:
+For a download controller supporting Range, sample checks include:
 
 ~~~java
 mockMvc.perform(get("/files/{id}/content", "file-123")
@@ -830,9 +830,9 @@ mockMvc.perform(get("/files/{id}/content", "file-123")
     ));
 ~~~
 
-Ví dụ giả định **file-123** có đúng 1.000 byte và test fixture cung cấp principal đủ quyền. Với StreamingResponseBody, cần **kiểm tra cả phần async dispatch và byte thực nhận** theo cách cấu hình Spring MVC/MockMvc của dự án; chỉ assert header/status chưa chứng minh rằng body stream được ghi đúng.
+Examples assume **file-123** is exactly 1,000 bytes and fixtures supply an authorized principal. With `StreamingResponseBody`, **verify async dispatch and actual written bytes** per the project's Spring MVC/MockMvc setup; asserting headers/status alone does not prove the body stream wrote properly.
 
-Ví dụ test 413 multipart:
+Example 413 multipart test:
 
 ~~~java
 MockMultipartFile largeFile = new MockMultipartFile(
@@ -847,52 +847,52 @@ mockMvc.perform(multipart("/documents")
     .andExpect(status().isPayloadTooLarge());
 ~~~
 
-**Lưu ý:** Một test MockMvc thuần túy có thể không đi qua cùng **multipart resolver/container/gateway size limit** như request HTTP thực. Vì vậy kết quả của đoạn test là minh họa cho hợp đồng endpoint; hãy bổ sung **integration test chạy với embedded server và cấu hình thực tế**, đặc biệt ở biên 20 MiB/24 MiB. Tên helper kiểm tra status có thể khác theo phiên bản Spring; nếu không có helper phù hợp, dùng **status().is(413)**.
+**Note:** A pure MockMvc test may bypass the same **multipart resolver/container/gateway size limits** enforced on real HTTP requests. Thus this snippet illustrates endpoint contracts; add **integration tests against an embedded server and real configuration**, especially around 20 MiB/24 MiB boundaries. Status helper method names vary across Spring versions; if a helper is absent, use **status().is(413)**.
 
-Với 414, gửi URI thực sự qua gateway/web server đang dùng để kiểm tra ngưỡng; gọi controller trực tiếp hoặc MockMvc có thể không kích hoạt lớp giới hạn URI thật.
+For 414, send real URIs through your gateway/web server to verify thresholds; calling controllers directly or using MockMvc may bypass actual URI length enforcement.
 
-## 14. Case study: API lưu trữ và chia sẻ tài liệu
+## 14. Case Study: Document Storage and Sharing API
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một nền tảng nội bộ tên **DocFlow** có ba endpoint:
+An internal platform named **DocFlow** has three endpoints:
 
-- **POST /documents:** tải file dưới dạng multipart, giới hạn mỗi file 20 MiB, tổng request 24 MiB.
-- **GET /documents:** tìm kiếm tài liệu theo trạng thái, người tạo, nhãn và phân trang.
-- **GET /documents/{id}/content:** tải file, hỗ trợ single byte range và strong ETag.
+- **POST /documents:** multipart upload, 20 MiB per-file limit, 24 MiB total request limit.
+- **GET /documents:** search documents by status, creator, tags, and pagination.
+- **GET /documents/{id}/content:** download file, supporting single byte ranges and strong ETags.
 
-Giả sử user có quyền truy cập tất cả tài liệu trong các ví dụ dưới đây. Backend là Spring Boot, đặt sau API gateway. Đối với file lớn, hệ thống có thêm quy trình upload session vào object storage.
+Assume users have permission to access all documents in the examples below. Backend is Spring Boot behind an API gateway. For large files, the system provides an upload session workflow to object storage.
 
-### 14.2. Tình huống A: tải file 80 MiB lên endpoint thường
+### 14.2. Scenario A: Uploading an 80 MiB File to the Standard Endpoint
 
-**Request:** user upload file 80 MiB bằng POST /documents.
+**Request:** user uploads an 80 MiB file via POST /documents.
 
-**Phân tích:** nội dung request vượt max-file-size và max-request-size đã công bố. Gateway hoặc ứng dụng có thể từ chối. Mã phù hợp là **413**; không dùng 414 vì URI không hề quá dài và không dùng 416 vì đây không phải Range download.
+**Analysis:** request content exceeds published max-file-size and max-request-size. Either gateway or application can reject it. The right code is **413**; do not use 414 because the URI is not long, and do not use 416 because this is not a Range download.
 
-**Hành động hợp lý:**
+**Reasonable actions:**
 
-1. Trả thông báo file vượt 20 MiB, ưu tiên thông tin công bố trong hợp đồng.
-2. Gợi ý client dùng upload session/từng phần nếu có quyền và API hỗ trợ.
-3. Đảm bảo file tạm bị dọn và không tạo document resource ở trạng thái “thành công nửa chừng”.
-4. Theo dõi xem lỗi 413 phát sinh ở gateway hay ứng dụng để tránh giới hạn không thống nhất.
+1. Return a message stating the file exceeds 20 MiB, prioritizing published contract limits.
+2. Guide the client to use an upload session/chunked upload if permitted and supported.
+3. Ensure temp files are cleaned up and no "half-created" document resource persists.
+4. Track whether 413 comes from gateway or application to avoid mismatched limits.
 
-### 14.3. Tình huống B: URL GET chứa 12.000 ID
+### 14.3. Scenario B: GET URL Containing 12,000 IDs
 
-**Request:** ứng dụng web nối 12.000 ID vào query của GET /documents, tạo URL dài.
+**Request:** web app appends 12,000 IDs into the query of GET /documents, creating a huge URL.
 
-**Phân tích:** vấn đề chính nằm ở **target URI**. Nếu vượt giới hạn mà gateway sẵn sàng diễn giải, có thể nhận **414**. Việc tăng timeout hay số lần retry không làm URL ngắn hơn.
+**Analysis:** the core issue is the **target URI**. If it exceeds what the gateway is willing to parse, it may return **414**. Raising timeouts or retrying will not shorten the URL.
 
-**Hành động hợp lý:**
+**Reasonable actions:**
 
-1. Xác định vì sao UI muốn truy xuất 12.000 ID một lần: hiển thị danh sách, export hay cập nhật hàng loạt.
-2. Với màn hình danh sách, chuyển sang **pagination** và bộ lọc đủ chọn lọc.
-3. Với export dữ liệu lớn, cân nhắc tạo **report/export job** bằng POST rồi tải kết quả khi hoàn tất.
-4. Nếu thực sự cần đọc theo danh sách ID, quy định batch size hoặc endpoint phù hợp; không mặc định nhồi dữ liệu vào URL.
-5. Không log toàn bộ URL chứa token hoặc dữ liệu nhạy cảm chỉ để điều tra 414.
+1. Identify why the UI wants 12,000 IDs at once: list display, export, or bulk update.
+2. For list views, switch to **pagination** and selective filters.
+3. For large exports, consider creating a **report/export job** via POST and downloading once ready.
+4. If reading by ID list is genuinely needed, cap batch size or provide a dedicated endpoint; never stuff huge lists into URLs by default.
+5. Never log entire URLs containing tokens or sensitive data just to debug 414.
 
-### 14.4. Tình huống C: tải tiếp với offset cũ
+### 14.4. Scenario C: Resuming with a Stale Offset
 
-Một file ban đầu dài 10.000 byte. Client tải được 8.000 byte và lưu ETag v2. Sau đó người sở hữu thay file bằng bản dài 6.000 byte với ETag v3. Client gửi:
+A file originally had 10,000 bytes. The client downloaded 8,000 bytes and saved ETag v2. Later, the owner replaced the file with a 6,000-byte version with ETag v3. The client sends:
 
 ~~~http
 GET /documents/d-100/content HTTP/1.1
@@ -900,9 +900,9 @@ Range: bytes=8000-
 If-Range: "v2"
 ~~~
 
-**Nhận định quan trọng:** Vì **If-Range không khớp** phiên bản v3, server đúng chuẩn nên **bỏ qua Range và trả 200 với toàn bộ bản mới**. Không nên trả 416 chỉ vì start=8000 vượt file mới: điều kiện If-Range đã yêu cầu tải toàn bộ representation khi phiên bản thay đổi.
+**Key insight:** Because **If-Range mismatches** v3, a compliant server should **ignore Range and return 200 with the entire new copy**. Do not return 416 merely because start=8000 exceeds the new file: If-Range explicitly asked for the full representation when the version changed.
 
-Nếu client **không gửi If-Range** và server xử lý Range trên bản dài 6.000 byte, yêu cầu bytes=8000- **không thỏa**; server có thể trả:
+If the client **omits If-Range** and the server evaluates Range against the 6,000-byte version, `bytes=8000-` is **unsatisfiable**; the server can return:
 
 ~~~http
 HTTP/1.1 416 Range Not Satisfiable
@@ -910,52 +910,52 @@ Content-Range: bytes */6000
 ETag: "v3"
 ~~~
 
-Lúc đó client nên kiểm tra phiên bản và tải lại từ đầu thay vì ghép 6.000 byte mới với 8.000 byte đã tải ở v2.
+The client should then inspect the version and restart from the beginning rather than stitching the new 6,000 bytes onto the 8,000 bytes from v2.
 
-### 14.5. Bảng quyết định của DocFlow
+### 14.5. DocFlow Decision Table
 
-| Request | Nguyên nhân thực | Kết quả / hướng khắc phục |
+| Request | Root Cause | Outcome / Remediation |
 |---|---|---|
-| POST 80 MiB, giới hạn 20 MiB | Request content quá lớn | 413; chọn upload session hoặc giảm file |
-| GET chứa 12.000 ID, URI vượt ngưỡng | Target URI quá dài | 414; dùng batch, pagination hoặc export job |
-| GET Range bytes=8000- cho file 6.000 byte, không có If-Range | Byte range không thỏa | 416, Content-Range bytes */6000 |
-| GET Range bytes=8000- và If-Range v2, file đã sang v3 | Validator không khớp | 200 với toàn bộ bản v3 |
-| GET Range bytes=0-9999 cho file 6.000 byte | Start hợp lệ, end vượt cuối | 206 với byte 0-5999 nếu server hỗ trợ range |
-| GET /documents?page=99999, không có dữ liệu | Trang kết quả trống | Theo contract phân trang, thường 200 với items rỗng; không tự dùng 416 |
+| POST 80 MiB, limit 20 MiB | Request content too large | 413; switch to upload session or shrink file |
+| GET with 12,000 IDs, URI over limit | Target URI too long | 414; use batching, pagination, or export job |
+| GET Range bytes=8000- on 6,000-byte file, no If-Range | Byte range unsatisfiable | 416, Content-Range bytes */6000 |
+| GET Range bytes=8000- and If-Range v2, file now v3 | Validator mismatch | 200 with full v3 copy |
+| GET Range bytes=0-9999 on 6,000-byte file | Valid start, end past EOF | 206 with bytes 0-5999 if server supports range |
+| GET /documents?page=99999, no rows | Empty result page | Per pagination contract, usually 200 with empty items; never auto-return 416 |
 
-## 15. Bài thực hành và câu hỏi tự kiểm tra
+## 15. Practice Exercises and Self-Check Questions
 
-### Bài 1: Gán status phù hợp
+### Exercise 1: Assign Appropriate Statuses
 
-Một API có các tình huống:
+An API encounters these situations:
 
-1. Body JSON 15 MiB trong khi gateway chỉ chấp nhận 5 MiB.
-2. Query URL chứa 50.000 phần tử và vượt độ dài URI cho phép.
-3. GET Range: bytes=300-400 cho file hiện tại dài 200 byte.
-4. GET Range: bytes=150-300 cho file dài 200 byte.
-5. GET Range: bytes=0-0 cho file rỗng.
-6. Người dùng đã gửi 2.000 request trong một phút, vượt rate limit nhưng request body chỉ 1 KiB.
-7. Header Cookie vượt giới hạn header của gateway.
-8. GET /orders?page=100 trong danh sách chỉ có 3 trang.
+1. 15 MiB JSON body while gateway accepts at most 5 MiB.
+2. Query URL contains 50,000 elements and exceeds allowed URI length.
+3. GET Range: bytes=300-400 on a file currently 200 bytes long.
+4. GET Range: bytes=150-300 on a 200-byte file.
+5. GET Range: bytes=0-0 on an empty file.
+6. User sent 2,000 requests in one minute, exceeding rate limit, with a 1 KiB body.
+7. Cookie header exceeds gateway header limit.
+8. GET /orders?page=100 in a list with only 3 pages.
 
-**Yêu cầu:** Với mỗi tình huống, nêu mã thích hợp hoặc các khả năng chuẩn HTTP cho phép, và giải thích vì sao.
+**Task:** For each situation, state the appropriate code or standard HTTP possibilities, and explain why.
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-| Tình huống | Kết quả hợp lý |
+| Situation | Reasonable Outcome |
 |---|---|
-| 1 | **413** vì request content quá lớn |
-| 2 | **414** vì target URI quá dài |
-| 3 | **416** khi server xử lý Range; Content-Range bytes */200 |
-| 4 | **206** với Content-Range bytes 150-199/200 nếu server hỗ trợ range; điểm cuối được cắt về 199 |
-| 5 | **416** nếu xử lý byte range, vì file không có byte nào |
-| 6 | **429**, lỗi tốc độ chứ không phải kích thước |
-| 7 | **431** nếu stack hỗ trợ và dùng mã này; không phải 413/414 chỉ vì header dài |
-| 8 | Không tự dùng 416; thường **200** với danh sách trống hoặc hành vi khác được contract phân trang quy định |
+| 1 | **413** because request content is too large |
+| 2 | **414** because target URI is too long |
+| 3 | **416** when server evaluates Range; Content-Range bytes */200 |
+| 4 | **206** with Content-Range bytes 150-199/200 if range supported; end clamped to 199 |
+| 5 | **416** if evaluating byte ranges, since file has zero bytes |
+| 6 | **429**, rate error rather than size error |
+| 7 | **431** if stack supports and uses it; not 413/414 just because headers are long |
+| 8 | Do not auto-use 416; usually **200** with empty list or other behavior defined by pagination contract |
 
-### Bài 2: Sửa lỗi tải xuống
+### Exercise 2: Debugging a Download Failure
 
-Một mobile client thực hiện:
+A mobile client executes:
 
 ~~~text
 GET /files/archive.zip
@@ -965,73 +965,73 @@ Response: 416
 Content-Range: bytes */524288
 ~~~
 
-Client hiện đang có file tạm 1.048.576 byte. Hãy trả lời:
+The client currently holds a 1,048,576-byte temp file. Answer:
 
-1. Số byte của file trên server hiện tại là bao nhiêu?
-2. Vì sao range start không thỏa?
-3. Có được tự động coi file tạm là bản hoàn tất không?
-4. Client phải lưu và gửi thông tin gì để tránh ghép byte của hai phiên bản?
+1. How many bytes long is the file on the server right now?
+2. Why is the range start unsatisfiable?
+3. May the client automatically treat its temp file as complete?
+4. What information must the client store and send to avoid stitching bytes from two versions?
 
-**Gợi ý:** Server báo biểu diễn hiện tại dài 524.288 byte, nên byte 1.048.576 nằm ngoài phạm vi. Không thể coi file local đã hoàn tất; nó có thể thuộc phiên bản cũ. Client nên xác minh strong ETag/If-Range, tổng chiều dài, checksum nếu có và tải lại đúng phiên bản.
+**Hint:** The server reports the current representation is 524,288 bytes long, so byte 1,048,576 lies out of range. The local file cannot be assumed complete; it may belong to an older version. The client should verify strong ETag/If-Range, total length, and checksums if present, and re-download the matching version.
 
-### Bài 3: Thiết kế giới hạn upload
+### Exercise 3: Designing Upload Limits
 
-Yêu cầu nghiệp vụ của một API:
+Business requirements for an API:
 
-- File ảnh tối đa 8 MiB.
-- File PDF tối đa 20 MiB.
-- Một request multipart có thể gửi nhiều file, tổng tối đa 24 MiB.
-- Người dùng Enterprise có thể upload tài liệu lớn qua một upload session riêng.
+- Images max 8 MiB.
+- PDFs max 20 MiB.
+- A multipart request may carry multiple files, up to 24 MiB total.
+- Enterprise users can upload large documents through a separate upload session.
 
-Hãy đề xuất:
+Propose:
 
-1. Giới hạn chung ở gateway và giới hạn riêng theo loại file ở application.
-2. Cách trả 413 nhất quán, có mô tả giới hạn theo endpoint/loại file.
-3. Cách đảm bảo không lưu file tạm khi upload bị từ chối.
-4. Quy trình upload session và cách xác minh byte/kiểm tra dữ liệu khi finalize.
-5. Test đúng ngưỡng, vượt ngưỡng 1 byte, request nhiều file, upload streaming và body nén.
+1. Overall gateway limit and per-file-type application limits.
+2. Consistent 413 responses describing limits by endpoint/file type.
+3. How to ensure temp files are not kept when uploads are rejected.
+4. Upload session flow and how to verify bytes/inspect data on finalization.
+5. Tests at exact boundary, 1 byte over boundary, multi-file requests, streaming uploads, and compressed bodies.
 
-**Gợi ý:** Có thể đặt giới hạn tổng request 24 MiB hoặc nhỉnh hơn nếu cần overhead multipart, sau đó kiểm tra giới hạn từng file theo loại tại application. Giá trị gateway phải phản ánh **byte thực** và overhead của request. Upload session phải kiểm tra lại kích thước thực, quyền, quota và tính toàn vẹn ở bước hoàn tất. Không dựa vào Content-Length hoặc phần mở rộng tên file như chứng cứ duy nhất về nội dung.
+**Hint:** Set total request limit to 24 MiB or slightly higher for multipart overhead, then enforce per-type file limits in the application. Gateway values must account for **actual wire bytes** and request overhead. Upload sessions must re-verify actual size, permissions, quotas, and integrity upon completion. Never rely on Content-Length or filename extensions as sole proof of content.
 
-### Bài 4: Tự kiểm tra khái niệm
+### Exercise 4: Concept Self-Check
 
-Trả lời đúng/sai và giải thích:
+Answer true/false and explain:
 
-1. “HTTP quy định mọi URL tối đa 2.048 ký tự”.
-2. “Range: bytes=0-2000 cho file 1.000 byte chắc chắn trả 416”.
-3. “Một 416 luôn có nghĩa server không hỗ trợ Range”.
-4. “413 có thể được phát ra trước khi request đến controller”.
-5. “416 có thể giúp phát hiện offset tải tiếp đã lỗi thời”.
-6. “Thêm Retry-After vào 413 luôn giúp client upload thành công sau khi đợi”.
+1. "HTTP limits all URLs to a maximum of 2,048 characters."
+2. "Range: bytes=0-2000 on a 1,000-byte file definitely returns 416."
+3. "A 416 always means the server does not support Range."
+4. "413 can be emitted before a request reaches the controller."
+5. "416 can help detect that a resume offset is stale."
+6. "Adding Retry-After to 413 always lets the client upload succeed after waiting."
 
-**Đáp án:** 1 Sai (không có một giới hạn chung như vậy); 2 Sai (có thể trả 206 cho byte 0-999); 3 Sai (server có thể hỗ trợ Range nhưng range cụ thể không thỏa); 4 Đúng (gateway/proxy/container có thể chặn sớm); 5 Đúng (cần kiểm tra lại validator và chiều dài); 6 Sai (chỉ có ích trong tình huống giới hạn tạm thời, không giúp file vượt giới hạn cố định).
+**Answers:** 1 False (no universal limit exists); 2 False (can return 206 for bytes 0-999); 3 False (server may support Range while the specific range is unsatisfiable); 4 True (gateway/proxy/container can reject early); 5 True (triggers checking validator and length); 6 False (only useful for temporary limits, cannot shrink a file past a fixed limit).
 
-## 16. Sai lầm thường gặp và quy tắc ghi nhớ
+## 16. Common Mistakes and Rules to Remember
 
-| Sai lầm | Cách sửa |
+| Mistake | Fix |
 |---|---|
-| Thấy “too large” thì trả 413 cho mọi thứ | Xác định thứ quá lớn: **request content → 413**, **target URI → 414**, **header → có thể 431** |
-| Thấy “vượt phạm vi” thì trả 416 cho page/cursor | **416** thuộc cơ chế HTTP **Range**, không phải lỗi phân trang tổng quát |
-| End byte vượt cuối file thì luôn 416 | Nếu start hợp lệ, có thể cắt end về byte cuối và trả **206** |
-| Client chỉ hỗ trợ 206 khi gửi Range | Server có thể bỏ qua Range và trả **200** |
-| 416 nghĩa là tải file đã hoàn tất | Phải đối chiếu ETag, kích thước, checksum và phiên bản |
-| Cấu hình multipart của Spring bảo vệ mọi request | JSON/raw body, proxy và parser có giới hạn khác |
-| Dùng GET với URL cực dài thay cho mô hình query hợp lý | Thiết kế phân trang/batch hoặc endpoint search/job theo ngữ nghĩa |
-| Retry mọi 413/414/416 với exponential backoff | Thay đổi kích thước, URI hoặc offset/validator trước khi retry |
-| Trả 413 từ handler Spring là đủ | Proxy/gateway có thể chặn request trước khi tới ứng dụng |
-| Tắt mọi giới hạn để khách hàng gửi file lớn | Dùng streaming/upload session và kiểm soát quota, chi phí, an toàn dữ liệu |
+| Seeing "too large" and returning 413 for everything | Identify what is too large: **request content -> 413**, **target URI -> 414**, **headers -> possibly 431** |
+| Seeing "out of range" and returning 416 for page/cursor | **416** belongs to HTTP **Range**, not general pagination errors |
+| End byte past EOF always returns 416 | When start is valid, clamp end to last byte and return **206** |
+| Client only handles 206 when sending Range | Server may ignore Range and return **200** |
+| Treating 416 as download complete | Reconcile ETag, length, checksum, and version |
+| Relying on Spring multipart config to guard all requests | JSON/raw bodies, proxies, and parsers have separate limits |
+| Using GET with massive URLs instead of sensible query models | Design pagination/batching or semantic search/job endpoints |
+| Retrying all 413/414/416 with exponential backoff | Change size, URI, or offset/validator before retrying |
+| Returning 413 from a Spring handler is enough | Proxies/gateways may reject requests before hitting the app |
+| Disabling all limits so customers can upload big files | Use streaming/upload sessions and enforce quotas, cost, and data safety |
 
-**Quy tắc ba câu hỏi:**
+**Three-question rule:**
 
-1. **Client gửi nội dung quá lớn?** Nghĩ đến **413**.
-2. **Client yêu cầu bằng một URI quá dài?** Nghĩ đến **414**.
-3. **Client yêu cầu byte range mà representation không đáp ứng?** Nghĩ đến **416**, đồng thời kiểm tra **200/206, Content-Range, ETag và If-Range**.
+1. **Did the client send oversized content?** Think **413**.
+2. **Did the client request an overly long URI?** Think **414**.
+3. **Did the client request a byte range the representation cannot satisfy?** Think **416**, and check **200/206, Content-Range, ETag, and If-Range**.
 
-### Tài liệu chuẩn để đối chiếu
+### Standards Reference
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): định nghĩa 413, 414, 416, Range Requests, Content-Range và các validator.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache behavior và các cân nhắc về representation.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): cấu trúc body lỗi application/problem+json.
-- [Spring Boot — Multipart Support](https://docs.spring.io/spring-boot/reference/web/servlet.html#web.servlet.spring-mvc.multipart): các giới hạn multipart trên Servlet stack.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): defines 413, 414, 416, Range Requests, Content-Range, and validators.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache behavior and representation considerations.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `application/problem+json` error body structure.
+- [Spring Boot — Multipart Support](https://docs.spring.io/spring-boot/reference/web/servlet.html#web.servlet.spring-mvc.multipart): multipart limits on the Servlet stack.
 
-Việc chọn đúng 413, 414 hay 416 giúp API thể hiện **nguyên nhân lỗi có thể hành động được**: giảm hoặc chia nội dung, thiết kế lại URI, hay đồng bộ lại byte range và phiên bản tài nguyên. Kết hợp mã HTTP chuẩn với hợp đồng REST rõ, kiểm soát tài nguyên nhiều lớp và kiểm thử qua tuyến mạng thật sẽ giúp ứng dụng Java/Spring vận hành đáng tin cậy khi làm việc với dữ liệu lớn.
+Choosing accurately between 413, 414, and 416 lets APIs express **actionable error causes**: shrink or split content, redesign URIs, or resynchronize byte ranges and resource versions. Combining standard HTTP codes with clear REST contracts, multi-layer resource controls, and testing over real network paths helps Java/Spring applications operate reliably with large data.

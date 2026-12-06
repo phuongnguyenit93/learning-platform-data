@@ -1,149 +1,149 @@
-# Phân biệt cấu hình lúc build với cấu hình lúc khởi động theo cách đóng gói Backstage
+# Distinguishing Build-Time and Startup Configuration by Backstage Packaging Mode
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **build-time configuration** (cấu hình được đưa vào artifact khi build) với **startup/runtime configuration** (cấu hình được nạp khi ứng dụng khởi động).
-2. Giải thích vì sao cùng một file `app-config.yaml` có thể chứa cấu hình dùng cho frontend và backend, nhưng không phải mọi giá trị đều được gửi xuống trình duyệt.
-3. Mô tả khác biệt giữa cách đóng gói Backstage mặc định, trong đó backend phục vụ frontend, và cách tách frontend thành static bundle.
-4. Chọn đúng nơi cung cấp URL, endpoint, thông tin tích hợp và secret theo từng môi trường.
-5. Thiết kế Docker/CI/CD để tái sử dụng artifact an toàn, kiểm tra cấu hình và tránh đưa bí mật vào bundle frontend.
-6. Chẩn đoán các lỗi thường gặp khi chuyển cấu hình giữa local, staging và production.
+1. Distinguish **build-time configuration** (configuration baked into artifacts during build) from **startup/runtime configuration** (configuration loaded when the application starts).
+2. Explain why the same `app-config.yaml` file can contain configuration for both frontend and backend, yet not every value is sent down to the browser.
+3. Describe the difference between Backstage's default packaging mode, where the backend serves the frontend, and separating the frontend into a static bundle.
+4. Choose the right place to supply URLs, endpoints, integration details, and secrets per environment.
+5. Design Docker/CI/CD workflows to safely reuse artifacts, validate configuration, and avoid baking secrets into frontend bundles.
+6. Diagnose common issues when moving configuration across local, staging, and production.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Portal tích hợp Software Catalog, metadata sở hữu, Software Templates, TechDocs, plugin DevOps, danh tính và các hệ thống vận hành. Các năng lực này phụ thuộc vào URL, nguồn dữ liệu, credential, chính sách và địa chỉ API. Nếu không xác định cấu hình được nạp ở thời điểm nào, portal có thể hoạt động ở local nhưng lỗi sau khi đóng gói hoặc triển khai sang môi trường khác.
+> **DEVOPS_BACKSTAGE Context:** The portal integrates the Software Catalog, ownership metadata, Software Templates, TechDocs, DevOps plugins, identity, and operational systems. These capabilities depend on URLs, data sources, credentials, policies, and API addresses. Without identifying when configuration is loaded, the portal may work locally yet fail after packaging or deploying to another environment.
 
-## 1. Ba thời điểm cần phân biệt
+## 1. Three Stages to Distinguish
 
-Trong một ứng dụng Backstage, từ “runtime config” đôi khi được dùng để chỉ cấu hình khi chạy ứng dụng, nhưng cần tách rõ ba thời điểm:
+In a Backstage application, the term "runtime config" is sometimes used loosely for configuration while running the app, but three stages must be clearly separated:
 
-| Thời điểm | Điều xảy ra | Ví dụ |
+| Stage | What Happens | Examples |
 | --- | --- | --- |
-| **Build time** | CI biên dịch mã nguồn, bundle frontend, đóng gói backend hoặc tạo Docker image | Tạo JavaScript/CSS tĩnh, bundle backend, ghi các giá trị cấu hình frontend vào bundle nếu chế độ build yêu cầu |
-| **Startup time** | Tiến trình backend hoặc web container khởi động, đọc file cấu hình và environment variables | Nạp `app-config.yaml`, `app-config.production.yaml`, kết nối database, đọc token từ secret |
-| **Request/runtime** | Ứng dụng đang phục vụ yêu cầu | Backend gọi API Git/CI, frontend nhận cấu hình được backend inject, plugin truy vấn Catalog |
+| **Build time** | CI compiles source code, bundles the frontend, packages the backend, or builds a Docker image | Generating static JavaScript/CSS, bundling the backend, writing frontend config values into the bundle if required by build mode |
+| **Startup time** | The backend process or web container starts, reads config files and environment variables | Loading `app-config.yaml`, `app-config.production.yaml`, connecting to the database, reading tokens from secrets |
+| **Request/runtime** | The application is serving live requests | Backend calls Git/CI APIs, frontend receives backend-injected config, plugins query the Catalog |
 
-**Build-time config** trở thành một phần của artifact hoặc static frontend bundle. Muốn thay giá trị đã được đóng vào bundle, thông thường phải build lại bundle đó.
+**Build-time config** becomes part of the artifact or static frontend bundle. Changing values already baked into a bundle typically requires rebuilding that bundle.
 
-**Startup config** được cung cấp cho tiến trình khi container hoặc process khởi động. Nếu cùng một Docker image được triển khai ở staging và production, mỗi môi trường có thể cung cấp file cấu hình hoặc environment variables riêng mà không cần build lại image, miễn là mọi giá trị cần thay đổi đều được đọc ở startup.
+**Startup config** is provided to the process when the container or process starts. If the same Docker image is deployed to staging and production, each environment can supply its own config files or environment variables without rebuilding the image, provided all varying values are read at startup.
 
-Trong Backstage, lựa chọn thời điểm cung cấp cấu hình frontend còn phụ thuộc cách đóng gói và phục vụ frontend. Đây là điểm quan trọng nhất của bài học.
+In Backstage, choosing when to provide frontend configuration also depends on how the frontend is packaged and served. This is the core takeaway of this lesson.
 
-## 2. Hai cách đóng gói frontend làm thay đổi thời điểm nạp cấu hình
+## 2. How Two Frontend Packaging Modes Change Config Loading Time
 
-### 2.1. Cách mặc định: backend phục vụ frontend
+### 2.1. Default Mode: Backend Serves Frontend
 
-Một ứng dụng Backstage thông thường đăng ký `@backstage/plugin-app-backend` trong backend. Backend vừa cung cấp API/plugin, vừa phục vụ các static assets của frontend. Theo cơ chế mặc định, **app backend inject cấu hình frontend-visible vào frontend lúc runtime**.
+A typical Backstage application registers `@backstage/plugin-app-backend` in its backend. The backend both provides APIs/plugins and serves the frontend's static assets. Under the default mechanism, **the app backend injects frontend-visible configuration into the frontend at runtime**.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    CI[CI build mã nguồn] --> ART[Backend bundle / Docker image]
-    ART --> START[Backend container khởi động]
+    CI[CI builds source code] --> ART[Backend bundle / Docker image]
+    ART --> START[Backend container starts]
     CFG[app-config.yaml + app-config.production.yaml] --> LOAD[Backstage config loader]
     ENV[Environment variables / secrets] --> LOAD
     LOAD --> START
     START --> APPBE[plugin-app-backend]
-    APPBE -->|Phục vụ static assets| BROWSER[Trình duyệt]
-    APPBE -->|Inject frontend-visible config| BROWSER
+    APPBE -->|Serves static assets| BROWSER[Browser]
+    APPBE -->|Injects frontend-visible config| BROWSER
     START --> PLUGINS[Backend plugins]
     PLUGINS --> DB[(Database)]
     PLUGINS --> SCM[Git / CI / DevOps APIs]
 ```
 
-Trong cách này:
+In this mode:
 
-- Frontend bundle được tạo trong giai đoạn build.
-- Backend nạp cấu hình của môi trường khi khởi động.
-- Những cấu hình được schema cho phép hiển thị ở frontend có thể được app backend cung cấp cho trình duyệt.
-- Các giá trị chỉ dành cho backend vẫn ở phía máy chủ.
-- Có thể triển khai cùng một image ở nhiều môi trường và thay đổi cấu hình theo môi trường bằng file hoặc environment variables.
+- The frontend bundle is built during the build stage.
+- The backend loads the environment's configuration on startup.
+- Settings permitted by schemas to appear on the frontend can be supplied to the browser by the app backend.
+- Backend-only values remain server-side.
+- The same image can be deployed across multiple environments, changing per-environment settings via files or environment variables.
 
-Ví dụ, image `devops-backstage:2026.11.30` có thể được triển khai ở staging với URL staging và database staging, rồi triển khai cùng image đó ở production với URL production và database production. Điều này chỉ đúng khi các giá trị khác nhau được nạp ở startup và frontend đang dùng cơ chế runtime injection.
+For example, the image `devops-backstage:2026.11.30` can be deployed to staging with staging URLs and a staging database, and that same image can then be deployed to production with production URLs and a production database. This holds true only when differing values are loaded at startup and the frontend uses runtime injection.
 
-### 2.2. Cách tách frontend: static hosting hoặc CDN
+### 2.2. Separated Frontend Mode: Static Hosting or CDN
 
-Một số tổ chức muốn frontend chạy ở container riêng hoặc static hosting/CDN để phân phối tài nguyên tĩnh. Khi đó, frontend không còn được app backend phục vụ và **không còn nhận cấu hình runtime injection từ `plugin-app-backend`**.
+Some organizations run the frontend in a separate container or on static hosting/CDN for static asset distribution. In that case, the frontend is no longer served by the app backend and **no longer receives runtime config injection from `plugin-app-backend`**.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
     FC[Frontend build] --> STATIC[Static bundle]
     STATIC --> CDN[NGINX / CDN / Static host]
     BC[Backend build] --> BE[Backend image]
-    CFG[Frontend config được cung cấp khi build] --> FC
-    ENV[Backend config và secrets khi deploy] --> BE
-    USER[Trình duyệt] --> CDN
+    CFG[Frontend config supplied at build time] --> FC
+    ENV[Backend config and secrets at deploy] --> BE
+    USER[Browser] --> CDN
     USER -->|API requests| BE
     BE --> DB[(Database)]
     BE --> SCM[Git / CI / DevOps APIs]
 ```
 
-Khi phục vụ frontend tách riêng, cần cung cấp đúng frontend configuration tại build time cho static bundle, hoặc dùng cơ chế thay thế được triển khai cụ thể hỗ trợ. Tài liệu Backstage có ví dụ NGINX container với entrypoint hỗ trợ inject environment variables cho frontend ở bước khởi động container. Đây là cơ chế của cách đóng gói đó; static hosting bất kỳ không tự có khả năng này.
+When serving the frontend separately, supply the right frontend configuration at build time for the static bundle, or use an alternative mechanism supported by that specific deployment. Backstage docs show an NGINX container example with an entrypoint that injects environment variables for the frontend at container startup. That is a capability of that specific packaging setup; arbitrary static hosts do not automatically have it.
 
-Nếu bundle đã chứa `app.baseUrl` hoặc `backend.baseUrl` của staging, đưa bundle ấy lên production có thể làm trình duyệt tiếp tục gọi nhầm staging. Nếu muốn dùng cùng một bundle cho nhiều môi trường, cần có cơ chế runtime injection do frontend hosting hỗ trợ và phải kiểm tra cách hoạt động của nó.
+If a bundle already contains staging `app.baseUrl` or `backend.baseUrl`, pushing that bundle to production can cause browsers to keep calling staging by mistake. To reuse one bundle across environments, you need a runtime injection mechanism supported by your frontend hosting and must test how it works.
 
-### 2.3. Tắt runtime config injection
+### 2.3. Disabling Runtime Config Injection
 
-Cấu hình `app.disableConfigInjection: true` yêu cầu frontend dùng cấu hình đã được nhúng ở build time thay vì nhận cấu hình được app backend inject lúc runtime.
+Setting `app.disableConfigInjection: true` instructs the frontend to use configuration embedded at build time instead of receiving configuration injected by the app backend at runtime.
 
-Đây là lựa chọn ảnh hưởng trực tiếp đến khả năng tái sử dụng artifact. Khi đã tắt injection:
+This choice directly affects artifact reusability. Once injection is disabled:
 
-- Giá trị frontend phải được cung cấp đúng ở thời điểm build.
-- Thay đổi các giá trị frontend trong config của backend khi khởi động không tự thay đổi giá trị đã nhúng trong frontend bundle.
-- Không dùng đồng thời `app.publicConfig` để lọc cấu hình public entry point, vì cơ chế lọc này cần runtime injection.
+- Frontend values must be supplied accurately at build time.
+- Changing frontend values in the backend's startup config will not automatically change values baked into the frontend bundle.
+- Do not simultaneously use `app.publicConfig` to filter public entry point configuration, since that filtering relies on runtime injection.
 
-Tài liệu hiện hành cũng lưu ý rằng `app.publicConfig` được hỗ trợ với Rspack build mặc định; legacy webpack build có thể nhúng frontend configuration trực tiếp vào JavaScript bundle và không áp dụng allowlist theo cùng cách. Khi dự án dùng build cũ hoặc đang nâng cấp, hãy xác minh cấu hình build thực tế trước khi dựa vào cơ chế lọc.
+Current documentation also notes that `app.publicConfig` is supported with the default Rspack build; legacy webpack builds may embed frontend configuration directly into the JavaScript bundle and not apply the allowlist in the same way. If a project uses an older build or is upgrading, verify the actual build setup before relying on filtering.
 
-### 2.4. Bảng so sánh theo cách đóng gói
+### 2.4. Comparison Table by Packaging Mode
 
-| Tiêu chí | Backend phục vụ frontend (mặc định) | Frontend tách riêng |
+| Criterion | Backend Serves Frontend (Default) | Separated Frontend |
 | --- | --- | --- |
-| Nơi phục vụ HTML/JS/CSS | `plugin-app-backend` trong backend | NGINX, CDN hoặc static host |
-| Nơi nạp cấu hình backend | Backend khi khởi động | Backend khi khởi động |
-| Cách frontend nhận config | Thông thường được app backend inject lúc runtime | Thường phải cung cấp lúc build; có thể dùng cơ chế runtime của static host nếu đã cấu hình |
-| Dùng chung image/bundle giữa staging và production | Có thể dùng chung image, thay cấu hình lúc deploy | Bundle có config đã nhúng thường phải build theo môi trường |
-| Secret backend | Đọc ở backend runtime | Đọc ở backend runtime |
-| Rủi ro nổi bật | Vô tình đưa config nhạy cảm vào nhóm frontend-visible | Đóng nhầm URL/config môi trường vào static bundle |
-| Khi phù hợp | Portal tiêu chuẩn, vận hành đơn giản | Cần CDN, phân phối static riêng hoặc tách tải frontend/backend |
+| Where HTML/JS/CSS are served | `plugin-app-backend` inside backend | NGINX, CDN, or static host |
+| Where backend config is loaded | Backend at startup | Backend at startup |
+| How frontend receives config | Normally injected by app backend at runtime | Usually supplied at build time; may use static host runtime mechanism if configured |
+| Sharing image/bundle across staging and production | Same image can be shared, swapping config at deploy | Bundles with embedded config usually must be built per environment |
+| Backend secrets | Read at backend runtime | Read at backend runtime |
+| Key risk | Accidentally marking sensitive config as frontend-visible | Baking wrong environment URLs/config into static bundle |
+| When suitable | Standard portal, simpler operations | Need CDN, separate static distribution, or decoupling frontend/backend load |
 
-## 3. `app-config.yaml` dùng chung, nhưng config có phạm vi hiển thị
+## 3. Shared `app-config.yaml`, Scoped Visibility
 
-Tài liệu Backstage định nghĩa cấu hình trong YAML và cho phép dùng chung giữa frontend/backend. Tuy nhiên, **phạm vi mà frontend được đọc được xác định theo schema của từng cấu hình**. Cấu hình mặc định thuộc phạm vi backend; package/plugin có thể đánh dấu các trường được phép hiển thị ở frontend.
+Backstage documentation defines configuration in YAML and permits sharing across frontend/backend. However, **the scope readable by the frontend is determined by each setting's schema**. Configuration defaults to backend scope; packages/plugins can mark specific fields allowed to be visible on the frontend.
 
-Điều này có nghĩa:
+This means:
 
-- File cấu hình có thể chứa cả `app.title`, `backend.baseUrl`, `catalog`, `integrations.github` và cấu hình plugin.
-- Frontend chỉ nhận những giá trị được khai báo là frontend-visible.
-- Token Git, private key, mật khẩu database và credential của hệ thống DevOps phải thuộc phạm vi backend-only.
-- Việc một key nằm trong cùng file YAML với `app.title` không khiến nó tự động trở thành dữ liệu public.
+- A configuration file can hold `app.title`, `backend.baseUrl`, `catalog`, `integrations.github`, and plugin settings together.
+- The frontend receives only values declared as frontend-visible.
+- Git tokens, private keys, database passwords, and DevOps system credentials must remain backend-only.
+- Placing a key in the same YAML file as `app.title` does not automatically make it public data.
 
-### 3.1. Phân loại cấu hình thường gặp
+### 3.1. Common Configuration Classification
 
-| Nhóm | Ví dụ | Nơi sử dụng | Cần đưa xuống browser? |
+| Group | Examples | Where Used | Needs to Reach Browser? |
 | --- | --- | --- | --- |
-| Thông tin portal | `app.title`, `app.baseUrl` | Frontend và một số thành phần backend | Thường có |
-| Địa chỉ API backend | `backend.baseUrl` | Frontend để gọi API | Có thể frontend-visible theo schema |
-| Địa chỉ lắng nghe | `backend.listen.port`, host | Backend | Không |
-| Database | `backend.database.*` | Backend | Không |
-| SCM credential | `integrations.github.token` | Backend plugin/integration | Không |
-| OAuth client secret | `auth.providers.*.clientSecret` | Backend auth flow | Không |
-| OAuth client ID hoặc provider metadata | Một số trường `auth.providers.*` | Có thể được frontend và backend dùng | Chỉ theo schema và cấu hình được công bố |
-| Plugin config | `catalog.*`, `scaffolder.*`, `techdocs.*` | Tùy plugin | Kiểm tra schema từng trường |
+| Portal info | `app.title`, `app.baseUrl` | Frontend and some backend components | Usually yes |
+| Backend API address | `backend.baseUrl` | Frontend to call APIs | Can be frontend-visible per schema |
+| Listen address | `backend.listen.port`, host | Backend | No |
+| Database | `backend.database.*` | Backend | No |
+| SCM credentials | `integrations.github.token` | Backend plugins/integrations | No |
+| OAuth client secret | `auth.providers.*.clientSecret` | Backend auth flow | No |
+| OAuth client ID or provider metadata | Some `auth.providers.*` fields | May be used by frontend and backend | Only per schema and published config |
+| Plugin config | `catalog.*`, `scaffolder.*`, `techdocs.*` | Depends on plugin | Inspect schema for each field |
 
-Không phân loại chỉ dựa trên tên key. Dùng lệnh sau tại root của Backstage app để sinh tài liệu cấu hình của đúng tập package/plugin đang cài:
+Do not classify solely from key names. Run the following command at the Backstage app root to generate config documentation for your exact set of installed packages/plugins:
 
 ```bash
 yarn backstage-cli config:docs
 ```
 
-Tài liệu được sinh ra giúp biết key nào tồn tại, kiểu dữ liệu, bắt buộc hay tùy chọn, và có cần cho frontend hay không.
+The generated docs show which keys exist, their data types, whether they are required or optional, and whether they are needed on the frontend.
 
-### 3.2. Ví dụ cấu hình chung và cấu hình máy chủ
+### 3.2. Example Shared and Server Configuration
 
-File `app-config.yaml` minh họa:
+Illustrative `app-config.yaml`:
 
 ```yaml
 app:
@@ -168,42 +168,42 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Đây là ví dụ để minh họa cách phân chia cấu hình, không phải bộ config production hoàn chỉnh. Cấu hình database, Git integration và các key cần thiết phụ thuộc plugin và schema của phiên bản dự án.
+This is an example illustrating configuration separation, not a complete production config set. Database settings, Git integration, and required keys depend on your project version's plugins and schemas.
 
-- `app.title` và `app.baseUrl` là thông tin portal có thể cần ở frontend.
-- `backend.baseUrl` thường được frontend sử dụng để định vị API; cần xác minh visibility trong schema của bản cài.
-- `backend.listen` và database connection phục vụ tiến trình backend.
-- `POSTGRES_PASSWORD` và `GITHUB_TOKEN` là dữ liệu nhạy cảm, chỉ được backend xử lý.
-- Cú pháp thay thế biến môi trường dùng ký hiệu `$` cùng tên biến trong dấu ngoặc nhọn; `$env` đọc nội dung một biến môi trường qua cơ chế include của Backstage.
+- `app.title` and `app.baseUrl` are portal details that may be needed on the frontend.
+- `backend.baseUrl` is commonly used by the frontend to locate APIs; verify visibility in your installed version's schema.
+- `backend.listen` and database connections serve the backend process.
+- `POSTGRES_PASSWORD` and `GITHUB_TOKEN` are sensitive data, processed only by the backend.
+- Environment variable substitution uses `$` with the variable name in braces; `$env` reads an environment variable's contents via Backstage's include mechanism.
 
-**Không đặt credential thật vào file được commit.** Ví dụ trên chỉ nêu tên biến; secret thực tế cần được cấp từ secret manager, Kubernetes Secret hoặc hệ thống quản lý bí mật tương ứng.
+**Never put real credentials into committed files.** The example above lists only variable names; actual secrets must be supplied from a secret manager, Kubernetes Secret, or appropriate secret management system.
 
-## 4. Nguồn cấu hình và thứ tự ưu tiên
+## 4. Configuration Sources and Precedence Order
 
-Backstage có thể hợp nhất nhiều file cấu hình. Nắm đúng thứ tự ưu tiên giúp tránh trường hợp local chạy đúng nhưng staging hoặc production đọc nhầm giá trị.
+Backstage can merge multiple configuration files. Knowing the exact precedence order prevents situations where local works yet staging or production reads the wrong values.
 
-### 4.1. Các file cấu hình thường gặp
+### 4.1. Common Configuration Files
 
-| File | Mục đích |
+| File | Purpose |
 | --- | --- |
-| `app-config.yaml` | Cấu hình mặc định/chung |
-| `app-config.local.yaml` | Override local, thường được `.gitignore` trong scaffold |
-| `app-config.development.yaml` | Cấu hình môi trường development nếu dự án dùng |
-| `app-config.staging.yaml` | Cấu hình môi trường staging |
-| `app-config.production.yaml` | Cấu hình môi trường production |
-| `app-config.production.local.yaml` | Override local cho production context nếu quy trình cho phép |
+| `app-config.yaml` | Default/shared configuration |
+| `app-config.local.yaml` | Local overrides, usually in `.gitignore` in scaffolds |
+| `app-config.development.yaml` | Development environment config if used by the project |
+| `app-config.staging.yaml` | Staging environment config |
+| `app-config.production.yaml` | Production environment config |
+| `app-config.production.local.yaml` | Local overrides for a production context if process permits |
 
-Không bắt buộc phải tạo tất cả các file. Chỉ thêm môi trường mà quy trình triển khai thực sự sử dụng và giữ quy ước tên nhất quán.
+Creating all of these files is not mandatory. Add only environments your deployment workflow actually uses and keep naming conventions consistent.
 
-### 4.2. Chọn file bằng BACKSTAGE_ENV
+### 4.2. Selecting Files with BACKSTAGE_ENV
 
-Tài liệu Static Configuration mô tả biến `BACKSTAGE_ENV` để xếp chồng các file theo môi trường. Ví dụ:
+Static Configuration docs describe the `BACKSTAGE_ENV` variable for layering environment files. Example:
 
 ```bash
 BACKSTAGE_ENV=e2e-test,production
 ```
 
-Theo thứ tự mô tả, hệ thống tìm các file:
+In the documented order, the system looks for:
 
 1. `app-config.yaml`
 2. `app-config.e2e-test.yaml`
@@ -212,11 +212,11 @@ Theo thứ tự mô tả, hệ thống tìm các file:
 5. `app-config.e2e-test.local.yaml`
 6. `app-config.production.local.yaml`
 
-Các file môi trường được nạp trước file local; các file local có mức ưu tiên cao hơn. Với môi trường production, cần bảo đảm không vô tình nạp override local không được kiểm soát.
+Environment files are loaded before local files; local files have higher precedence. For production environments, ensure uncontrolled local overrides are never accidentally loaded.
 
-### 4.3. Chọn file bằng --config
+### 4.3. Selecting Files with --config
 
-Có thể chỉ định nhiều file bằng tham số `--config`:
+Multiple files can be specified via `--config` flags:
 
 ```bash
 yarn start \
@@ -224,49 +224,49 @@ yarn start \
   --config app-config.staging.yaml
 ```
 
-Lưu ý quan trọng: **khi truyền bất kỳ `--config` nào, các file mặc định không tự động được nạp**. Vì vậy, nếu cần cấu hình chung, phải đưa `app-config.yaml` vào danh sách một cách tường minh.
+Important note: **when any `--config` flag is passed, default files are not loaded automatically**. Therefore, if shared configuration is needed, explicitly include `app-config.yaml` in the list.
 
-Các file được hợp nhất theo thứ tự ưu tiên: file truyền sau có mức ưu tiên cao hơn file truyền trước. Object được hợp nhất sâu; primitive và array được thay thế toàn bộ; `null` biểu thị giá trị không có cấu hình thay vì quay về giá trị cũ.
+Files are merged in precedence order: a file passed later takes higher precedence than one passed earlier. Objects deep-merge; primitives and arrays are replaced in full; `null` signifies no configured value rather than falling back to an older value.
 
-### 4.4. Override bằng APP_CONFIG_
+### 4.4. Overriding with APP_CONFIG_
 
-Một key có thể được ghi đè bằng biến môi trường có tiền tố `APP_CONFIG_`. Ví dụ:
+A key can be overridden using an environment variable prefixed with `APP_CONFIG_`. Example:
 
 ```bash
 APP_CONFIG_app_baseUrl=https://backstage.staging.example.com
 ```
 
-Tên key phía sau tiền tố dùng `_` thay cho dấu chấm phân cấp. Giá trị được parse như JSON; nếu không parse được thì được xem là chuỗi. Nếu cần truyền chuỗi `"false"` thay vì boolean `false`, phải đặt dấu nháy phù hợp để giá trị được parse đúng.
+The key path after the prefix uses `_` in place of hierarchy dots. Values are parsed as JSON; if unparseable as JSON, they are treated as strings. If you need to pass the string `"false"` instead of boolean `false`, add appropriate quotes so the value parses accurately.
 
-Thứ tự ưu tiên tổng quát:
+General precedence order:
 
-1. Biến môi trường `APP_CONFIG_` có mức ưu tiên cao nhất.
-2. Các file được chỉ định qua `--config`, file đứng sau ghi đè file đứng trước.
-3. Nếu không truyền `--config`, `app-config.local.yaml` ưu tiên cao hơn `app-config.yaml`.
+1. `APP_CONFIG_` environment variables have the highest precedence.
+2. Files specified via `--config`, where later files override earlier files.
+3. If `--config` is omitted, `app-config.local.yaml` takes precedence over `app-config.yaml`.
 
-Nên dùng file cấu hình cho nhóm giá trị lớn, dùng environment variable để đưa cấu hình theo môi trường hoặc giá trị nhạy cảm vào deployment. Không tạo hàng trăm biến `APP_CONFIG_` nếu một file cấu hình có cấu trúc sẽ dễ kiểm soát hơn.
+Use configuration files for large groups of settings, and use environment variables to inject per-environment settings or sensitive values into deployments. Do not create hundreds of `APP_CONFIG_` variables when a structured config file would be easier to manage.
 
-## 5. Đọc secret và dữ liệu động lúc khởi động
+## 5. Reading Secrets and Dynamic Data at Startup
 
-Backstage hỗ trợ một số cách nạp dữ liệu từ environment variable hoặc file thông qua include key bắt đầu bằng `$`.
+Backstage supports several ways to load data from environment variables or files via include keys starting with `$`.
 
-### 5.1. Environment variable substitution
+### 5.1. Environment Variable Substitution
 
 ```yaml
 backend:
   baseUrl: ${BACKEND_BASE_URL}
 ```
 
-Có thể cung cấp giá trị mặc định:
+Default values can be provided:
 
 ```yaml
 app:
   baseUrl: ${APP_BASE_URL:-http://localhost:3000}
 ```
 
-Nếu không có giá trị mặc định và biến môi trường bắt buộc chưa tồn tại, giá trị cấu hình có thể trở thành `undefined`, khiến ứng dụng không khởi động được hoặc lỗi khi plugin đọc key.
+If no default is supplied and a required environment variable does not exist, the config value may become `undefined`, preventing the app from starting or causing errors when plugins read the key.
 
-### 5.2. Env include
+### 5.2. Env Include
 
 ```yaml
 integrations:
@@ -276,11 +276,11 @@ integrations:
         $env: GITHUB_TOKEN
 ```
 
-Cách này đọc giá trị biến môi trường vào config. Với cấu hình GitHub thực tế, hãy đối chiếu kiểu dữ liệu theo schema tích hợp được cài; ví dụ trên chỉ minh họa cú pháp include.
+This reads an environment variable's value into config. For actual GitHub configuration, verify data types against the installed integration's schema; the example above only illustrates include syntax.
 
-### 5.3. File include và include file cấu hình
+### 5.3. File Includes and Including Configuration Files
 
-Có thể đọc nội dung một file:
+You can read the contents of a file:
 
 ```yaml
 backend:
@@ -289,7 +289,7 @@ backend:
       $file: ./secrets/plugin-private-key.pem
 ```
 
-Hoặc nạp một file YAML/JSON khác:
+Or load another YAML/JSON file:
 
 ```yaml
 integrations:
@@ -299,31 +299,31 @@ integrations:
         - $include: ./secrets/github-app.yaml
 ```
 
-Đường dẫn file được tính tương đối với file cấu hình nguồn. File secret phải được mount hoặc cấp bởi secret manager vào container khi deploy, có quyền đọc tối thiểu và không nằm trong artifact public.
+File paths are resolved relative to the source configuration file. Secret files must be mounted or supplied by a secret manager into the container at deploy time, with least-privilege read permissions and excluded from public artifacts.
 
-### 5.4. Cấu hình được resolve khi nào?
+### 5.4. When Is Configuration Resolved?
 
-Các include như `$env` và `$file` được resolve **khi cấu hình được nạp lúc khởi động**. Nếu thay đổi environment variable hoặc file secret khi process đang chạy, Backstage không tự đọc lại các giá trị include đó.
+Includes such as `$env` and `$file` are resolved **when configuration is loaded at startup**. Modifying environment variables or secret files while the process is running does not make Backstage automatically re-read those include values.
 
-Vì vậy:
+Therefore:
 
-- Cập nhật secret trong secret manager thường cần rollout/restart process để ứng dụng nạp giá trị mới.
-- Không giả định plugin tự nhận giá trị mới chỉ vì Kubernetes Secret đã đổi.
-- Nếu muốn thay đổi config mà không restart, phải có cơ chế runtime/config service cụ thể và được thiết kế riêng; đừng nhầm điều đó với config loader mặc định.
+- Updating a secret in a secret manager generally requires a rollout/restart so the application loads the new value.
+- Do not assume a plugin picks up new values merely because a Kubernetes Secret changed.
+- Changing config without restarting requires a dedicated, purpose-built runtime/config service mechanism; do not confuse that with the default config loader.
 
-## 6. Cấu hình theo cách đóng gói
+## 6. Configuration by Packaging Approach
 
-### 6.1. Một image backend phục vụ cả frontend và backend
+### 6.1. A Single Backend Image Serving Both Frontend and Backend
 
-Đây là cách triển khai phổ biến. Pipeline tạo backend bundle rồi đóng gói cùng các file `app-config*.yaml` cần dùng trong container. Khi container khởi động, lệnh có thể chỉ định rõ file cấu hình:
+This is the common deployment pattern. Pipelines build the backend bundle and package it together with the required `app-config*.yaml` files inside the container. At container startup, the command can explicitly specify config files:
 
 ```dockerfile
 CMD ["node", "packages/backend", "--config", "app-config.yaml", "--config", "app-config.production.yaml"]
 ```
 
-Đường dẫn trên được tính từ working directory của container. Tên file và cấu trúc thực tế cần khớp với Dockerfile và thư mục làm việc của image.
+Paths above are relative to the container's working directory. Actual filenames and structure must match the Dockerfile and image working directory.
 
-Ví dụ cách cấp override khi deploy:
+Example supplying overrides at deploy time:
 
 ```yaml
 env:
@@ -341,49 +341,49 @@ env:
         key: token
 ```
 
-Trong ví dụ Kubernetes:
+In this Kubernetes example:
 
-- `APP_CONFIG_app_baseUrl` ghi đè URL portal.
-- `POSTGRES_PASSWORD` và `GITHUB_TOKEN` lấy từ Secret.
-- Secret được đọc bởi backend khi nạp cấu hình.
-- Frontend được app backend phục vụ và nhận frontend-visible config theo cơ chế runtime injection.
+- `APP_CONFIG_app_baseUrl` overrides the portal URL.
+- `POSTGRES_PASSWORD` and `GITHUB_TOKEN` come from Secrets.
+- Secrets are read by the backend when loading configuration.
+- The frontend is served by the app backend and receives frontend-visible config via runtime injection.
 
-Nếu cùng một image được dùng ở nhiều môi trường, giữ image digest giống nhau và thay đổi config/secret theo deployment. Đây là cách giúp bản build được kiểm thử trước khi promotion sang production.
+When the same image is used across environments, keep the image digest identical and vary configuration/secrets per deployment. This allows a build to be tested before promotion to production.
 
-### 6.2. Frontend bundle tách riêng
+### 6.2. Separated Frontend Bundle
 
-Với frontend được phục vụ bằng static hosting:
+For a frontend served via static hosting:
 
-1. Chọn config frontend đúng cho môi trường cần build.
-2. Build `packages/app` thành static assets.
-3. Đóng gói thư mục output vào NGINX hoặc static host.
-4. Triển khai backend riêng, nạp cấu hình backend và secret ở startup.
-5. Kiểm tra URL API mà bundle frontend sử dụng trỏ đúng backend của môi trường.
+1. Select the proper frontend config for the environment being built.
+2. Build `packages/app` into static assets.
+3. Package the output directory into NGINX or a static host.
+4. Deploy the backend separately, loading backend config and secrets at startup.
+5. Verify the API URL used by the frontend bundle points to the environment's backend.
 
-Nếu quy trình dùng NGINX image/entrypoint hỗ trợ inject config qua environment variables, kiểm thử đúng entrypoint và format config của image. Nếu upload static bundle lên CDN thuần, không có entrypoint, phải build với config đúng hoặc tự xây dựng một cơ chế runtime config có kiểm soát.
+If using an NGINX image/entrypoint that supports injecting config via environment variables, test that exact entrypoint and image config format. If uploading a static bundle to a pure CDN with no entrypoint, build with the right config or implement a controlled runtime config mechanism.
 
-**Đừng đưa secret backend vào biến build frontend.** Giá trị nhúng trong JavaScript hoặc HTML có thể được người dùng tải xuống và đọc. Frontend chỉ nhận các thông tin công khai cần cho UI và địa chỉ API; backend mới giữ token tích hợp, private key, mật khẩu và thông tin truy cập.
+**Never pass backend secrets into frontend build variables.** Values embedded in JavaScript or HTML can be downloaded and read by users. The frontend receives only public UI info and API addresses; the backend retains integration tokens, private keys, passwords, and access credentials.
 
-### 6.3. Bảng quyết định nơi cấp giá trị
+### 6.3. Decision Table for Where to Supply Values
 
-| Giá trị | Backend-served frontend | Static frontend tách riêng |
+| Value | Backend-Served Frontend | Separated Static Frontend |
 | --- | --- | --- |
-| `app.title` | Config backend startup, app backend inject cho frontend | Cung cấp cho frontend lúc build hoặc cơ chế injection của hosting |
-| `app.baseUrl` | Config backend startup được frontend sử dụng | Phải đúng với URL portal ở bundle/runtime host |
-| `backend.baseUrl` | Config được inject để frontend biết địa chỉ API | Phải đúng với URL backend trong bundle/runtime host |
+| `app.title` | Backend startup config, injected for frontend by app backend | Supplied to frontend at build time or via hosting injection |
+| `app.baseUrl` | Backend startup config used by frontend | Must match portal URL in bundle/runtime host |
+| `backend.baseUrl` | Config injected so frontend knows API address | Must match backend URL in bundle/runtime host |
 | Database host/password | Backend startup | Backend startup |
-| GitHub/SCM token | Backend startup từ secret | Backend startup từ secret |
+| GitHub/SCM token | Backend startup from secret | Backend startup from secret |
 | OAuth client secret | Backend/auth startup | Backend/auth startup |
-| Feature flags chỉ dành cho UI | Config frontend-visible theo schema | Build-time hoặc runtime config của static host |
-| Plugin backend endpoint/credential | Backend startup | Backend startup |
+| UI-only feature flags | Frontend-visible config per schema | Build-time or static host runtime config |
+| Plugin backend endpoint/credentials | Backend startup | Backend startup |
 
-## 7. Build pipeline và deployment pipeline
+## 7. Build Pipelines and Deployment Pipelines
 
-Cần phân biệt **pipeline tạo artifact** với **pipeline triển khai artifact**. Nếu cấu hình runtime được quản lý đúng, pipeline build không cần biết secret production.
+Distinguish the **artifact-building pipeline** from the **artifact-deploying pipeline**. When runtime configuration is managed cleanly, the build pipeline does not need production secrets.
 
-### 7.1. Pipeline build
+### 7.1. Build Pipeline
 
-Các bước thường gặp:
+Typical steps:
 
 ```mermaid
 flowchart LR
@@ -395,7 +395,7 @@ flowchart LR
     IMAGE --> REG[Publish image by tag and digest]
 ```
 
-Các lệnh thường được dùng trong CI, tùy scripts và phiên bản repository:
+Commands commonly used in CI, depending on repository scripts and version:
 
 ```bash
 yarn install --immutable
@@ -405,11 +405,11 @@ yarn backstage-cli repo test
 yarn build:all
 ```
 
-Không phải dự án nào cũng có chính xác các scripts trên; hãy xem `package.json` và CI hiện có trước khi dùng.
+Not every project has these exact scripts; inspect `package.json` and existing CI before using them.
 
-### 7.2. Kiểm tra cấu hình
+### 7.2. Configuration Validation
 
-Có thể xác thực schema cấu hình bằng:
+Validate config schemas with:
 
 ```bash
 yarn backstage-cli config:check --lax --strict \
@@ -417,84 +417,84 @@ yarn backstage-cli config:check --lax --strict \
   --config app-config.production.yaml
 ```
 
-- `--strict` yêu cầu cấu trúc khớp schema của các package/plugin.
-- `--lax` cho phép environment variable chưa được resolve trong môi trường CI, hữu ích khi CI không có secret production.
-- Truyền từng file muốn kiểm tra; lệnh trên không mặc định tự nạp mọi file cấu hình khác.
+- `--strict` requires structure to match schemas of packages/plugins.
+- `--lax` permits unresolved environment variables in CI, useful when CI lacks production secrets.
+- Pass every file you want validated; the command does not automatically include other config files by default.
 
-Cần kiểm tra config của từng môi trường, nhưng tránh in giá trị secret ra log. Kiểm tra schema không chứng minh endpoint bên ngoài đang truy cập được hoặc credential còn hiệu lực; những việc đó cần kiểm thử tích hợp phù hợp.
+Validate configs for each environment while keeping secrets out of logs. Schema validation does not prove external endpoints are reachable or credentials are valid; those require proper integration tests.
 
-### 7.3. Pipeline deploy
+### 7.3. Deploy Pipeline
 
-Với cách backend phục vụ frontend, luồng triển khai có thể là:
+With the backend serving the frontend, the deployment flow can be:
 
 ```mermaid
 flowchart TD
-    IMAGE[Image đã kiểm thử] --> STAGE[Deploy staging]
-    STAGE --> STCFG[Config + Secret staging]
+    IMAGE[Tested image] --> STAGE[Deploy staging]
+    STAGE --> STCFG[Staging Config + Secrets]
     STCFG --> SMOKE[Smoke test: URL, DB, auth, Catalog]
     SMOKE --> APPROVE[Promotion]
-    APPROVE --> PROD[Deploy cùng image digest lên production]
-    PROD --> PCFG[Config + Secret production]
-    PCFG --> VERIFY[Verify health và plugin integrations]
+    APPROVE --> PROD[Deploy same image digest to production]
+    PROD --> PCFG[Production Config + Secrets]
+    PCFG --> VERIFY[Verify health and plugin integrations]
 ```
 
-Điểm cần giữ:
+Key practices:
 
-- Dùng cùng image digest giữa staging và production nếu không có lý do phải build khác.
-- Config và secret được cấp bởi deployment environment.
-- Thay đổi config phải có review, lịch sử và khả năng rollback.
-- Health check cần xác nhận cả backend lẫn những phụ thuộc trọng yếu.
-- Khi secret thay đổi, rollout/restart process để config loader nạp lại.
+- Use the exact same image digest between staging and production unless there is a reason to rebuild.
+- Configuration and secrets are supplied by the deployment environment.
+- Configuration changes must have reviews, history, and rollback capability.
+- Health checks should verify both the backend and critical dependencies.
+- When secrets change, rollout/restart processes so the config loader reloads them.
 
-Với static frontend bundle chứa config build-time, promotion cần đi kèm đúng bundle của môi trường hoặc cơ chế runtime injection đã được kiểm thử. Không đưa bundle staging lên production chỉ vì backend image đã được promotion thành công.
+With static frontend bundles containing build-time config, promotions must ship the environment's matching bundle or a tested runtime injection mechanism. Never promote a staging bundle to production merely because the backend image promoted cleanly.
 
-## 8. Tác động tới các năng lực trong DEVOPS_BACKSTAGE
+## 8. Impact on DEVOPS_BACKSTAGE Capabilities
 
-Cấu hình của portal ảnh hưởng trực tiếp đến các use case chính:
+Portal configuration directly affects core use cases:
 
-| Năng lực | Cấu hình thường liên quan | Thời điểm cần có |
+| Capability | Typically Related Config | When Required |
 | --- | --- | --- |
-| Software Catalog | `catalog.locations`, processor/provider, database, URL backend | Backend startup; một số địa chỉ API cần frontend-visible |
-| Metadata sở hữu | Nguồn entity, identity provider, group mapping, catalog rules | Backend startup và đồng bộ dữ liệu |
-| Software Templates | `scaffolder`, action, tích hợp Git, credential, quyền | Backend startup; template metadata được nạp theo cơ chế của plugin |
-| TechDocs | `techdocs`, builder/publisher, storage, docs source | Backend startup; frontend nhận địa chỉ/route cần thiết |
-| Plugin CI/CD | API base URL, credential, timeout, mapping Component→pipeline | Backend startup; UI nhận API route công khai |
-| SSO/Identity | Provider ID, callback URL, client ID/secret, session config | Backend startup và frontend-visible provider metadata theo schema |
-| Deployment portal | `app.baseUrl`, `backend.baseUrl`, CORS, listen, database | Startup của backend; frontend theo cơ chế đóng gói |
+| Software Catalog | `catalog.locations`, processors/providers, database, backend URL | Backend startup; some API addresses must be frontend-visible |
+| Ownership metadata | Entity sources, identity providers, group mappings, catalog rules | Backend startup and data sync |
+| Software Templates | `scaffolder`, actions, Git integrations, credentials, permissions | Backend startup; template metadata loaded per plugin mechanism |
+| TechDocs | `techdocs`, builder/publisher, storage, docs sources | Backend startup; frontend receives needed addresses/routes |
+| CI/CD plugins | API base URL, credentials, timeouts, Component→pipeline mappings | Backend startup; UI receives public API routes |
+| SSO/Identity | Provider IDs, callback URLs, client ID/secret, session config | Backend startup and frontend-visible provider metadata per schema |
+| Portal deployment | `app.baseUrl`, `backend.baseUrl`, CORS, listen, database | Backend startup; frontend per packaging mode |
 
-### 8.1. Ví dụ: tích hợp GitHub cho Catalog và Scaffolder
+### 8.1. Example: GitHub Integration for Catalog and Scaffolder
 
-Giả sử portal cần đọc metadata từ GitHub và cho phép người dùng tạo repository qua Software Templates.
+Suppose the portal needs to read metadata from GitHub and let users create repositories via Software Templates.
 
-- URL portal và URL backend phải khớp với ingress/DNS thực tế.
-- GitHub integration token hoặc GitHub App private key phải nằm trong cấu hình backend.
-- Nếu dùng GitHub App, App ID, client ID, client secret, private key và webhook secret cần được cấp theo yêu cầu từng plugin.
-- Callback URL của OAuth phải trỏ đúng hostname môi trường và được khai báo trong cấu hình provider.
-- Scaffolder action chỉ được phép tạo repository trong organization/project đã duyệt.
-- Không expose token trong frontend config, HTML, source map hoặc log.
+- Portal URL and backend URL must match actual ingress/DNS.
+- GitHub integration tokens or GitHub App private keys must stay in backend config.
+- If using a GitHub App, App ID, client ID, client secret, private key, and webhook secret must be supplied per each plugin's requirements.
+- OAuth callback URLs must point to the environment's hostname and be declared in provider config.
+- Scaffolder actions must only be allowed to create repositories within approved organizations/projects.
+- Never expose tokens in frontend config, HTML, source maps, or logs.
 
-Nếu staging hoạt động nhưng production không import được entity, cần kiểm tra secret, host integration, quyền GitHub App, cấu hình Catalog location và network egress của backend. Build lại frontend thường không sửa được lỗi credential backend.
+If staging works yet production fails to import entities, check secrets, host integrations, GitHub App permissions, Catalog location settings, and backend network egress. Rebuilding the frontend usually will not fix a backend credential issue.
 
-### 8.2. Ví dụ: TechDocs
+### 8.2. Example: TechDocs
 
-Với TechDocs, cấu hình builder/publisher và storage là mối quan tâm của backend. Frontend cần hiển thị đường dẫn và gọi API phục vụ tài liệu theo cấu hình. Khi đổi môi trường lưu trữ, hãy xác định phần nào thuộc backend runtime và phần nào là frontend-visible; không nhúng credential storage vào bundle.
+For TechDocs, builder/publisher and storage settings are backend concerns. The frontend needs to display paths and call documentation-serving APIs per config. When changing storage environments, distinguish what belongs to backend runtime versus frontend-visible config; never bake storage credentials into bundles.
 
-## 9. Bảo mật khi quản lý build config và runtime config
+## 9. Security When Managing Build Config and Runtime Config
 
-### 9.1. Không biến frontend config thành secret store
+### 9.1. Do Not Turn Frontend Config into a Secret Store
 
-Mọi giá trị đưa vào browser có thể được người dùng xem thông qua network panel, JavaScript bundle, HTML hoặc runtime payload. Do đó:
+Any value sent to the browser can be inspected via the network panel, JavaScript bundle, HTML, or runtime payload. Therefore:
 
-- Không đặt GitHub token, database password, private key hoặc OAuth client secret vào trường frontend-visible.
-- Không dùng `REACT_APP_*`, `VITE_*` hay biến build tương tự để đưa secret vào frontend bundle.
-- Không coi minify/obfuscate JavaScript là biện pháp bảo mật.
-- Kiểm tra source map, log build và artifact để bảo đảm không có credential.
+- Never put GitHub tokens, database passwords, private keys, or OAuth client secrets into frontend-visible fields.
+- Never use `REACT_APP_*`, `VITE_*`, or similar build variables to embed secrets into frontend bundles.
+- Never treat JavaScript minification/obfuscation as a security measure.
+- Inspect source maps, build logs, and artifacts to confirm no credentials are present.
 
-### 9.2. Giới hạn frontend-visible configuration
+### 9.2. Restricting Frontend-Visible Configuration
 
-Backstage sử dụng config schema để quyết định key nào có thể được dùng ở frontend. Nếu app có public entry point cho người chưa đăng nhập, có thể dùng `app.publicConfig.allowedConfig` và `allowedExtensions` để giới hạn nội dung được inject vào public entry point theo cơ chế được hỗ trợ.
+Backstage uses config schemas to decide which keys may be used on the frontend. If the app has a public entry point for unauthenticated users, `app.publicConfig.allowedConfig` and `allowedExtensions` can restrict what gets injected into the public entry point where supported.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```yaml
 app:
@@ -508,54 +508,54 @@ app:
       - sign-in-page:app
 ```
 
-Allowlist này điều chỉnh config/extension được gửi ở public entry point; nó không thay thế phân quyền backend và không biến một config nhạy cảm thành an toàn. Cần rà soát các extension/template có render giá trị cấu hình ra HTML.
+This allowlist governs config/extensions sent on the public entry point; it does not replace backend authorization and does not make sensitive configuration safe. Review extensions/templates that render configuration values into HTML.
 
-Không kết hợp `app.publicConfig` với `app.disableConfigInjection: true`; hai cơ chế có mục đích khác nhau.
+Do not combine `app.publicConfig` with `app.disableConfigInjection: true`; the two mechanisms serve different purposes.
 
-### 9.3. Secret manager và quyền tối thiểu
+### 9.3. Secret Managers and Least Privilege
 
-Đối với production:
+For production:
 
-- Lưu secret trong Kubernetes Secret, Vault hoặc secret manager do tổ chức phê duyệt.
-- Cấp quyền đọc secret theo service account và namespace cần thiết.
-- Phân tách credential theo môi trường; không dùng chung token staging và production nếu không có chủ đích được duyệt.
-- Thiết lập quy trình luân chuyển, thu hồi và kiểm tra credential.
-- Giới hạn log để không ghi request header, token, private key hay chuỗi kết nối có mật khẩu.
-- Không mount toàn bộ thư mục secret cho mọi plugin nếu chỉ một plugin cần một phần trong đó.
+- Store secrets in Kubernetes Secrets, Vault, or an organization-approved secret manager.
+- Grant secret read access per required service account and namespace.
+- Separate credentials by environment; never share staging and production tokens unless intentionally approved.
+- Establish rotation, revocation, and credential audit procedures.
+- Restrict logs so request headers, tokens, private keys, or connection strings with passwords are never written.
+- Do not mount an entire secret directory to every plugin if only one plugin needs a subset.
 
-## 10. Chẩn đoán lỗi liên quan đến thời điểm cấu hình
+## 10. Diagnosing Issues Related to Configuration Timing
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| Backend không khởi động sau deploy | Thiếu env var, file config không được copy, key sai schema | Kiểm tra command `--config`, mounted files, env names và `config:check` |
-| Backend đọc giá trị cũ sau khi đổi Secret | Config include được resolve khi startup | Xác nhận Secret đã cập nhật và rollout/restart đúng process |
-| Frontend gọi nhầm staging API khi chạy production | Static bundle đã nhúng `backend.baseUrl` của staging | Kiểm tra config được dùng lúc build hoặc cơ chế injection của hosting |
-| Local đúng, Docker sai | Working directory khác, file không được copy, env chưa truyền vào container | Kiểm tra Dockerfile, `CMD`, đường dẫn config và container env |
-| Thêm `--config` rồi mất cấu hình chung | Các file mặc định không tự nạp khi có flag | Liệt kê đầy đủ `app-config.yaml` và các file override |
-| Giá trị không bị override như mong muốn | Thứ tự file/biến môi trường không đúng | Kiểm tra `APP_CONFIG_` và thứ tự các file được nạp |
-| Frontend không thấy key config | Schema đánh dấu backend-only hoặc key chưa được khai báo frontend-visible | Chạy `config:docs`, kiểm tra schema plugin và app config |
-| Secret xuất hiện trong bundle hoặc browser | Secret đặt nhầm ở config frontend-visible/build-time | Loại bỏ khỏi frontend, chuyển sang backend secret config, rotate secret đã lộ |
-| `app.publicConfig` không lọc như mong đợi | Legacy webpack build hoặc đã tắt runtime injection | Xác minh build system, `app.disableConfigInjection` và cơ chế app backend |
-| Thay đổi `app-config.production.yaml` không có hiệu lực | Container chạy command không nạp file đó hoặc file không được copy | Kiểm tra `CMD`, đường dẫn tương đối và file trong image |
+| Backend fails to start after deploy | Missing env var, config file not copied, schema mismatch | Check `--config` command, mounted files, env names, and `config:check` |
+| Backend reads old value after Secret update | Config includes are resolved at startup | Confirm Secret updated and rollout/restart the right process |
+| Frontend calls staging API in production | Static bundle embedded staging `backend.baseUrl` | Check config used at build time or hosting injection mechanism |
+| Works locally, fails in Docker | Different working directory, file not copied, env not passed to container | Check Dockerfile, `CMD`, config paths, and container env |
+| Adding `--config` loses shared config | Default files do not auto-load when flag is present | Explicitly list `app-config.yaml` and all override files |
+| Values do not override as expected | Wrong file/env variable order | Check `APP_CONFIG_` and loaded file order |
+| Frontend misses config key | Schema marks it backend-only or key not declared frontend-visible | Run `config:docs`, check plugin schema and app config |
+| Secret appears in bundle or browser | Secret mistakenly put in frontend-visible/build-time config | Remove from frontend, move to backend secret config, rotate exposed secret |
+| `app.publicConfig` does not filter as expected | Legacy webpack build or runtime injection disabled | Verify build system, `app.disableConfigInjection`, and app backend setup |
+| Changes to `app-config.production.yaml` have no effect | Container command does not load that file or file wasn't copied | Check `CMD`, relative paths, and files inside image |
 
-Khi điều tra, hãy xác định theo thứ tự: **artifact nào đang chạy → cách frontend được phục vụ → config file nào được nạp → environment variable nào được cấp → key có frontend-visible không → process đã restart chưa**.
+When investigating, trace in order: **which artifact is running → how the frontend is served → which config files are loaded → which environment variables are supplied → whether keys are frontend-visible → whether the process restarted**.
 
-## 11. Bài thực hành: một artifact, hai môi trường
+## 11. Hands-On Exercise: One Artifact, Two Environments
 
-**Bối cảnh:** Nhóm nền tảng đã build Backstage portal, có Software Catalog, TechDocs, Software Templates và plugin trạng thái CI. Nhóm muốn triển khai staging và production. Backend kết nối PostgreSQL, GitHub App và hệ thống CI nội bộ.
+**Scenario:** The platform team has built a Backstage portal with Software Catalog, TechDocs, Software Templates, and a CI status plugin. The team wants to deploy to staging and production. The backend connects to PostgreSQL, a GitHub App, and an internal CI system.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ sơ đồ packaging hiện tại: backend phục vụ frontend hay frontend được host riêng? Chỉ ra `plugin-app-backend` có được đăng ký hay không.
-2. Phân loại các giá trị sau theo frontend-visible, backend-only hoặc cần kiểm tra schema: `app.title`, `app.baseUrl`, `backend.baseUrl`, PostgreSQL password, GitHub token, OAuth client ID, OAuth client secret, CI API token.
-3. Thiết kế `app-config.yaml` chứa giá trị chung và `app-config.production.yaml` chứa override production; dùng placeholder environment variable cho secret.
-4. Chỉ ra biến nào nên cấp qua deployment environment và biến nào có thể nằm trong config file được quản lý bằng Git.
-5. Viết command khởi động backend có chỉ định file config; giải thích thứ tự ưu tiên khi dùng nhiều `--config`.
-6. Mô tả pipeline CI kiểm tra config schema mà không cần secret production; đề xuất smoke test sau deploy để xác nhận Catalog, TechDocs, Template và plugin CI.
-7. Giả sử frontend được tách ra CDN: xác định các giá trị cần có lúc build và cách tránh đóng nhầm URL staging vào production.
-8. Giải thích điều gì xảy ra khi secret GitHub được xoay vòng trong lúc backend đang chạy và cách bảo đảm process nạp secret mới.
+1. Draw the current packaging diagram: does the backend serve the frontend, or is the frontend hosted separately? Indicate whether `plugin-app-backend` is registered.
+2. Classify the following values as frontend-visible, backend-only, or requiring schema verification: `app.title`, `app.baseUrl`, `backend.baseUrl`, PostgreSQL password, GitHub token, OAuth client ID, OAuth client secret, CI API token.
+3. Design `app-config.yaml` with shared values and `app-config.production.yaml` with production overrides; use environment variable placeholders for secrets.
+4. Indicate which variables should come from the deployment environment and which can live in Git-managed config files.
+5. Write the backend startup command specifying config files; explain precedence when passing multiple `--config` flags.
+6. Describe a CI pipeline that validates config schemas without production secrets; propose post-deploy smoke tests verifying Catalog, TechDocs, Templates, and the CI plugin.
+7. Suppose the frontend is split onto a CDN: identify values needed at build time and how to prevent baking staging URLs into production.
+8. Explain what happens when a GitHub secret is rotated while the backend is running and how to ensure the process loads the new secret.
 
-Mẫu ghi chép:
+Documentation template:
 
 ```markdown
 # Configuration and packaging decision
@@ -589,28 +589,28 @@ Validation:
 - Frontend bundle inspected for secrets: ...
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-- Giải thích được vì sao backend-served frontend có thể dùng runtime injection, trong khi static frontend tách riêng cần config tại build time hoặc cơ chế hosting thay thế.
-- Phân biệt backend-only config với frontend-visible config bằng schema.
-- Hiểu đúng thứ tự nạp file và ưu tiên environment variable.
-- Chỉ ra cách restart/rollout để nhận giá trị secret mới.
-- Có thể promotion cùng một image qua staging và production mà không đóng secret vào artifact.
-- Có cách kiểm tra config và smoke test sau deploy.
+- Can explain why a backend-served frontend can use runtime injection, whereas a separated static frontend needs build-time config or an alternative hosting mechanism.
+- Can distinguish backend-only config from frontend-visible config using schemas.
+- Understands file load order and environment variable precedence.
+- Can explain how restarts/rollouts pick up new secret values.
+- Can promote the same image across staging and production without baking secrets into artifacts.
+- Has a post-deploy config check and smoke test plan.
 
-## 12. Kết nối với các chủ đề tiếp theo
+## 12. Connecting to Next Topics
 
-Khi đã hiểu thời điểm cấu hình, bạn có thể thiết kế an toàn các tích hợp của **DEVOPS_BACKSTAGE**. Software Catalog cần nguồn entity và database phù hợp; metadata sở hữu phụ thuộc identity/group mapping; Software Templates cần quyền và credential để tạo tài nguyên; TechDocs cần builder/publisher/storage; plugin DevOps cần endpoint và secret của hệ thống nguồn.
+Once you understand configuration timing, you can safely design **DEVOPS_BACKSTAGE** integrations. Software Catalog needs proper entity sources and databases; ownership metadata depends on identity/group mapping; Software Templates require permissions and credentials to provision resources; TechDocs needs builders/publishers/storage; DevOps plugins need endpoints and secrets for target systems.
 
-Mỗi key cấu hình nên có chủ sở hữu, schema, phạm vi hiển thị, nguồn cấp, môi trường áp dụng và cách kiểm tra. Khi các thuộc tính này rõ ràng, nhóm nền tảng có thể thay đổi môi trường triển khai mà không làm rò rỉ bí mật hoặc vô tình kết nối nhầm hệ thống.
+Every configuration key should have an owner, schema, visibility scope, provisioning source, target environments, and validation method. When these properties are clear, platform teams can change deployment environments without leaking secrets or accidentally connecting to the wrong system.
 
-## Tài liệu tham khảo
+## References
 
-Các đường dẫn chính thức sau mô tả cấu hình và đóng gói Backstage. Cần đối chiếu với phiên bản CLI, frontend build system và template deployment của repository thực tế:
+The official links below describe Backstage configuration and packaging. Verify against your repository's actual CLI version, frontend build system, and deployment templates:
 
-- [Static Configuration in Backstage](https://backstage.io/docs/conf/): file cấu hình mặc định, `BACKSTAGE_ENV`, config schema và cách đọc cấu hình.
-- [Writing Backstage Configuration Files](https://backstage.io/docs/conf/writing/): `APP_CONFIG_`, thứ tự merge, `--config`, `$env`, `$file`, `$include`, frontend-visible config và public config.
-- [Building a Docker Image](https://backstage.io/docs/deployment/docker/): build backend bundle, Docker image, runtime command và tùy chọn tách frontend.
-- [Scaling your deployment](https://backstage.io/docs/next/golden-path/deployment/scaling/): mặc định backend phục vụ frontend và yêu cầu cấu hình khi frontend tách riêng.
-- [Setting up CI](https://backstage.io/docs/getting-started/ci/): kiểm tra build, test và `backstage-cli config:check`.
-- [Build System](https://backstage.io/docs/tooling/cli/build-system/): vai trò package và quy trình build frontend/backend.
+- [Static Configuration in Backstage](https://backstage.io/docs/conf/): default config files, `BACKSTAGE_ENV`, config schemas, and reading config.
+- [Writing Backstage Configuration Files](https://backstage.io/docs/conf/writing/): `APP_CONFIG_`, merge order, `--config`, `$env`, `$file`, `$include`, frontend-visible config, and public config.
+- [Building a Docker Image](https://backstage.io/docs/deployment/docker/): building backend bundles, Docker images, runtime commands, and separated frontend options.
+- [Scaling your deployment](https://backstage.io/docs/next/golden-path/deployment/scaling/): default backend-served frontend and config requirements when separating the frontend.
+- [Setting up CI](https://backstage.io/docs/getting-started/ci/): build checks, tests, and `backstage-cli config:check`.
+- [Build System](https://backstage.io/docs/tooling/cli/build-system/): package roles and frontend/backend build workflows.

@@ -1,25 +1,25 @@
-# Tạo Maven hosted dành cho release trong Sonatype Nexus Repository
+# Creating a Maven Hosted Repository for Releases in Sonatype Nexus Repository
 
-> **Chương:** Kho Maven  
+> **Chapter:** Maven Repositories  
 > **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`  
-> **Phạm vi:** Tạo và vận hành repository Maven 2 loại **hosted** dành riêng cho bản phát hành ổn định trên Sonatype Nexus Repository 3; liên hệ với Maven/Gradle, hosted/proxy/group, phân quyền CI/CD, lưu giữ artifact, sao lưu và xử lý sự cố.  
-> **Ngữ cảnh thực hành:** Host `nexus.example.internal` và tên repository trong ví dụ là giả định. Mốc tham khảo: 30/11/2026; luôn kiểm tra phiên bản, edition và API của Nexus đang dùng.
+> **Scope:** Creating and operating a **hosted** Maven 2 repository dedicated to stable releases on Sonatype Nexus Repository 3; connecting with Maven/Gradle, hosted/proxy/group architecture, CI/CD access control, artifact retention, backups, and troubleshooting.  
+> **Practice context:** The host `nexus.example.internal` and repository names in examples are hypothetical. Reference date: 2026-11-30; always verify the exact Nexus version, edition, and API in use.
 
-## 1. Mục tiêu và kết quả mong đợi
+## 1. Objectives and Expected Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích tại sao **release artifact** phải được lưu trong Maven **hosted** với cấu hình chống ghi đè.
-2. Kiểm tra repository mặc định có thể sử dụng lại và xác định khi nào cần một hosted repo mới.
-3. Tạo repo qua Nexus One UI hoặc Classic UI, chọn đúng **Format, Type, Blob Store, Version Policy, Layout Policy và Deployment Policy**.
-4. Tạo role publisher/reader theo nguyên tắc quyền tối thiểu, tích hợp Maven/Gradle và kiểm chứng luồng publish → resolve/download.
-5. Tính đến dung lượng, chính sách lưu giữ, backup/restore và giải quyết các lỗi HTTP, quyền, version collision thường gặp.
+1. Explain why **release artifacts** must be stored in a Maven **hosted** repository configured to prevent overwrites.
+2. Check whether default repositories can be reused and decide when a new hosted repo is required.
+3. Create a repository via Nexus One UI or Classic UI, selecting the right **Format, Type, Blob Store, Version Policy, Layout Policy, and Deployment Policy**.
+4. Create least-privilege publisher/reader roles, integrate Maven/Gradle, and verify the publish → resolve/download flow.
+5. Account for storage capacity, retention policies, backup/restore, and resolve common HTTP, permission, and version collision errors.
 
-**Kết quả thực hành:** một repository Maven hosted cấu hình **Release + Strict + Disable redeploy**, URL publish đã xác minh, publisher CI chỉ có quyền cần thiết và artifact test có thể tải lại bằng tài khoản đọc.
+**Practical outcome:** a Maven hosted repository configured with **Release + Strict + Disable redeploy**, verified publish URL, a CI publisher with only required permissions, and a test artifact that can be downloaded back using a read-only account.
 
-## 2. Maven release hosted nằm ở đâu trong kiến trúc?
+## 2. Where Does a Maven Release Hosted Repository Fit in the Architecture?
 
-Sonatype Nexus Repository quản lý artifact trong chuỗi build và phát hành. Với hệ Java, các sản phẩm build có thể là JAR, WAR, POM, ZIP; mỗi release được nhận diện theo tọa độ **GAV**:
+Sonatype Nexus Repository manages artifacts across the build and release pipeline. For Java ecosystems, build outputs may be JAR, WAR, POM, or ZIP files; each release is identified by **GAV** coordinates:
 
 ```text
 groupId    = com.acme.billing
@@ -28,7 +28,7 @@ version    = 1.4.2
 packaging  = jar
 ```
 
-Maven chuyển tọa độ thành đường dẫn trong repository:
+Maven translates coordinates into repository paths:
 
 ```text
 com/acme/billing/billing-client/
@@ -36,20 +36,20 @@ com/acme/billing/billing-client/
 └── 1.4.2/
     ├── billing-client-1.4.2.jar
     ├── billing-client-1.4.2.pom
-    ├── billing-client-1.4.2-sources.jar   (nếu tạo source JAR)
-    └── ... checksum, signature và asset khác nếu có
+    ├── billing-client-1.4.2-sources.jar   (if source JAR is generated)
+    └── ... checksums, signatures, and other assets if any
 ```
 
-**Một Maven component** gắn với tọa độ GAV/version, có thể bao gồm nhiều asset/file. Dung lượng dự trù nên dựa trên **tổng bytes các asset** và retention, không lấy số component nhân kích thước một JAR.
+**One Maven component** is tied to a GAV/version coordinate and can contain multiple assets/files. Capacity planning should be based on **total asset bytes** and retention rather than multiplying the component count by the size of a single JAR.
 
-### 2.1. Phân vai hosted, proxy và group
+### 2.1. Roles of hosted, proxy, and group
 
-| Type | Ví dụ | Làm gì? | Maven deploy tới đây? |
+| Type | Example | Purpose | Does Maven deploy here? |
 |---|---|---|---|
-| **Hosted (Release)** | `maven-releases-team` | Lưu release nội bộ do CI phát hành | **Có**, khi version/role hợp lệ |
-| **Hosted (Snapshot)** | `maven-snapshots` | Lưu version phát triển có hậu tố `-SNAPSHOT` | Không dành cho release |
-| **Proxy** | `maven-central` | Cache Maven Central/upstream | **Không** |
-| **Group** | `maven-public` | Cung cấp URL đọc hợp nhất từ hosted và proxy | **Không**; Maven group không phải publish target |
+| **Hosted (Release)** | `maven-releases-team` | Stores internal releases published by CI | **Yes**, when version/role are valid |
+| **Hosted (Snapshot)** | `maven-snapshots` | Stores development versions with `-SNAPSHOT` suffix | Not for releases |
+| **Proxy** | `maven-central` | Caches Maven Central/upstream | **No** |
+| **Group** | `maven-public` | Provides a unified read URL combining hosted and proxy repos | **No**; a Maven group is not a publish target |
 
 ```mermaid
 flowchart LR
@@ -61,132 +61,132 @@ flowchart LR
   P --> C["Maven Central"]
 ```
 
-**Dấu hiệu chọn đúng:** client **publish vào hosted**, còn client **resolve qua group** nếu hosted được bổ sung vào group. Group không tạo bản sao thứ hai của tất cả artifact member, nhưng thứ tự member có thể ảnh hưởng kết quả khi một tọa độ trùng nhau ở nhiều nguồn.
+**How to verify the right target:** clients **publish to hosted**, and clients **resolve via group** once the hosted repo is added to the group. A group does not create a second copy of every member artifact, though member ordering can influence results if the same coordinates exist across multiple sources.
 
-### 2.2. Khi nào không cần tạo repo mới?
+### 2.2. When is a new repository unnecessary?
 
-Một cài đặt Nexus một node thông thường có sẵn `maven-releases` (hosted, Release) và `maven-snapshots` (hosted, Snapshot). Nếu repo release hiện hữu có blob store, permission, retention và owner phù hợp, nên **sử dụng lại**. Tạo `maven-releases-team` mới khi cần phân tách namespace, quyền publish, thời hạn lưu giữ, dữ liệu backup hoặc nhóm vận hành.
+A typical single-node Nexus installation comes with `maven-releases` (hosted, Release) and `maven-snapshots` (hosted, Snapshot). If the existing release repo already has an appropriate blob store, permissions, retention, and owner, **reuse it**. Create a new `maven-releases-team` repository when you need to isolate namespaces, publish permissions, retention windows, backup data, or operational owners.
 
-Với triển khai HA khởi tạo mới, repository và blob store mặc định có thể không được tạo tự động. Do đó phải xem **danh sách thực tế trên instance** thay vì dựa vào tên mặc định trong tài liệu.
+In freshly initialized HA deployments, default repositories and blob stores may not be created automatically. Always check the **actual list on your instance** rather than relying on default names in documentation.
 
-## 3. Chuẩn bị trước khi tạo
+## 3. Preparation Before Creation
 
-| Đầu vào | Điều phải xác minh |
+| Input | What must be verified |
 |---|---|
-| Nexus URL | Hostname/HTTPS, certificate, reverse proxy và môi trường đúng (dev/staging/prod) |
-| Edition/version | Nexus Repository 3; giao diện và định dạng API phù hợp phiên bản |
-| Admin role | Quyền tạo repository, thường là `nx-repository-admin-*-*-add`, và quyền đọc thông tin |
-| Tên mới | `maven-releases-team` chưa tồn tại, mô tả rõ owner |
-| Blob store | Đã tồn tại, đủ capacity/IOPS, backup và phục hồi có kiểm thử |
-| GAV namespace | Ví dụ `com.acme.billing.*`; quy định version release |
-| Publisher | Service account CI có secret và role riêng, không sử dụng `admin` |
-| Consumer | Dev/CI/CD có role đọc tại group hoặc hosted phù hợp |
-| Retention | Xác nhận release đang chạy, rollback, yêu cầu kiểm toán và cleanup |
-| Kịch bản thử | Project/version test không trùng; không dùng release production để kiểm tra ghi đè |
+| Nexus URL | Hostname/HTTPS, certificate, reverse proxy, and correct environment (dev/staging/prod) |
+| Edition/version | Nexus Repository 3; UI and API formats matching the version |
+| Admin role | Repository creation privilege, typically `nx-repository-admin-*-*-add`, and read privileges |
+| New name | `maven-releases-team` does not exist yet and clearly identifies the owner |
+| Blob store | Already exists, has enough capacity/IOPS, with tested backup and restore |
+| GAV namespace | E.g., `com.acme.billing.*`; release versioning conventions |
+| Publisher | CI service account with dedicated secrets and role, never using `admin` |
+| Consumer | Dev/CI/CD with read role on the appropriate group or hosted repo |
+| Retention | Confirmed active releases, rollback needs, audit requirements, and cleanup |
+| Test scenario | Non-conflicting test project/version; never use production releases to test overwrites |
 
-Tên repository trở thành một phần URL; khi chọn `maven-releases-team`, URL Maven HTTP thường là:
+The repository name becomes part of the URL; choosing `maven-releases-team` normally gives the Maven HTTP URL:
 
 ```text
 https://nexus.example.internal/repository/maven-releases-team/
 ```
 
-**Tên repo và groupId là hai thứ độc lập:** `com.acme.billing` không tự tạo quyền từ tên `maven-releases-team`. Nếu nhiều đội dùng chung repo, cần thiết kế phân quyền theo team và namespace/content selector.
+**Repository name and groupId are independent:** `com.acme.billing` does not automatically grant permissions from the name `maven-releases-team`. If multiple teams share a repository, design access control by team and namespace/content selector.
 
-## 4. Cấu hình chuẩn cho Maven hosted release
+## 4. Standard Configuration for a Maven Hosted Release Repository
 
-| Cấu hình | Giá trị khuyến nghị | Ý nghĩa |
+| Setting | Recommended value | Meaning |
 |---|---|---|
-| **Format / Type** | `maven2` / `hosted` | Đúng Maven repository được Nexus quản lý |
-| **Name** | `maven-releases-team` | Duy nhất trong instance |
-| **Online** | Enabled | Cho phép client kết nối theo quyền |
-| **Storage → Blob Store** | Blob store đã duyệt, ví dụ `default` trong lab | Lưu các binary; phải có kế hoạch capacity/backup |
-| **Strict Content Type Validation** | Enabled nếu bộ artifact phù hợp | Kiểm tra MIME theo format, không phải malware scanning |
-| **Version Policy** | **Release** | Nhận version release; chặn `-SNAPSHOT` |
-| **Layout Policy** | **Strict** | Buộc tên/path đúng cấu trúc Maven chuẩn |
-| **Deployment Policy** | **Disable redeploy** | Không cho triển khai lại component/asset đã tồn tại |
-| **Content Disposition** | `Inline` hoặc theo quy tắc tổ chức | Cách trình duyệt xử lý nội dung tải về |
-| **Cleanup Policies** | Chưa gắn cho repo mới nếu chưa có retention được duyệt | Tránh xóa nhầm release phục vụ rollback |
+| **Format / Type** | `maven2` / `hosted` | Proper Maven repository managed by Nexus |
+| **Name** | `maven-releases-team` | Unique within the instance |
+| **Online** | Enabled | Allows clients to connect according to permissions |
+| **Storage → Blob Store** | Approved blob store, e.g., `default` in a lab | Stores binaries; requires a capacity/backup plan |
+| **Strict Content Type Validation** | Enabled if compatible with artifact set | Validates MIME types by format; not malware scanning |
+| **Version Policy** | **Release** | Accepts release versions; blocks `-SNAPSHOT` |
+| **Layout Policy** | **Strict** | Enforces standard Maven path/naming structure |
+| **Deployment Policy** | **Disable redeploy** | Disallows redeploying existing components/assets |
+| **Content Disposition** | `Inline` or per org policy | How browsers handle downloaded content |
+| **Cleanup Policies** | Unassigned on new repos until retention is approved | Prevents accidentally deleting releases needed for rollback |
 
-**Release không đồng nghĩa bất biến nếu chỉ chọn Version Policy.** Hai thiết lập có vai trò riêng:
+**Release does not guarantee immutability if you only set Version Policy.** Two settings serve distinct purposes:
 
-- **Version Policy = Release:** kiểm soát loại version. `1.4.2` phù hợp; `1.5.0-SNAPSHOT` thuộc hosted snapshot.
-- **Deployment Policy = Disable redeploy:** kiểm soát overwrite. Một release cùng version không được ghi lại bằng dữ liệu khác.
+- **Version Policy = Release:** controls version type. `1.4.2` is accepted; `1.5.0-SNAPSHOT` belongs in a snapshot hosted repo.
+- **Deployment Policy = Disable redeploy:** controls overwrites. A release with the same version cannot be overwritten with different data.
 
-Sonatype nêu **Disable redeploy** là giá trị deployment policy mặc định. Các tùy chọn khác là **Allow redeploy** (cho phép overwrite) và **Read-only** (không nhận deploy). Trong quy trình phát hành, **Disable redeploy** phù hợp nguyên tắc artifact không thay đổi sau publish. Dù vậy, admin vẫn có thể thay đổi policy hoặc xóa component nếu có quyền; cần kết hợp audit, quyền tối thiểu và backup.
+Sonatype documents **Disable redeploy** as the default deployment policy. Other options are **Allow redeploy** (permits overwrites) and **Read-only** (accepts no deployments). In release workflows, **Disable redeploy** aligns with artifact immutability after publishing. Even so, an admin can still alter the policy or delete components if permitted; combine it with auditing, least-privilege permissions, and backups.
 
-**Layout Policy = Strict** liên quan **quy ước đường dẫn/tên Maven**, khác **Strict Content Type Validation** kiểm MIME file. Không tắt cả hai chỉ vì một artifact bị từ chối; phải kiểm tra nguyên nhân ở plugin/package.
+**Layout Policy = Strict** governs **Maven path/naming conventions**, which is distinct from **Strict Content Type Validation** checking file MIME types. Do not disable both just because one artifact is rejected; investigate the root cause in the plugin/packaging configuration.
 
-## 5. Các bước tạo qua giao diện Nexus Repository
+## 5. Creation Steps via the Nexus Repository UI
 
-Giao diện Sonatype có thể khác giữa **Nexus One UI** và **Classic UI**; phần thiết lập tương ứng đều mô tả ở [Creating Repositories](https://help.sonatype.com/en/creating-repositories.html).
+Sonatype's interface may differ between **Nexus One UI** and **Classic UI**; corresponding settings are described in [Creating Repositories](https://help.sonatype.com/en/creating-repositories.html).
 
 ### 5.1. Nexus One UI
 
-1. Đăng nhập bằng tài khoản quản trị repo, mở **Settings → Repositories**.
-2. Chọn **Create Repository**.
-3. Chọn **Format: Maven** (API dùng tên `maven2`) và **Type: Hosted**.
-4. Nhập **Name: maven-releases-team**, bật **Online**.
-5. Chọn Blob Store đã được chuẩn bị.
-6. Chọn **Version Policy: Release** và **Layout Policy: Strict**.
-7. Đặt **Deployment Policy: Disable redeploy**; xác nhận Strict Content Type Validation và Content Disposition theo chính sách.
-8. Kiểm tra phần Cleanup Policy, Repository Health Check nếu có; không gắn policy xóa tự động khi chưa xác nhận.
-9. Chọn **Create Repository**, sau đó mở lại repository mới để kiểm tra tên, type, URL, blob store và các field đã lưu.
+1. Sign in with a repository admin account and open **Settings → Repositories**.
+2. Click **Create Repository**.
+3. Select **Format: Maven** (the API uses `maven2`) and **Type: Hosted**.
+4. Enter **Name: maven-releases-team** and enable **Online**.
+5. Select the prepared Blob Store.
+6. Choose **Version Policy: Release** and **Layout Policy: Strict**.
+7. Set **Deployment Policy: Disable redeploy**; confirm Strict Content Type Validation and Content Disposition per policy.
+8. Check Cleanup Policy and Repository Health Check if available; do not attach an automatic deletion policy before retention is confirmed.
+9. Click **Create Repository**, then reopen the new repository to verify its name, type, URL, blob store, and saved fields.
 
 ### 5.2. Classic UI
 
-1. Mở biểu tượng bánh răng **Settings → Repository → Repositories**.
-2. Chọn **Create repository**.
-3. Chọn recipe **maven2 (hosted)** (không chọn proxy/group).
-4. Thiết lập các trường theo bảng mục 4.
-5. Nhấn **Create repository**.
-6. Mở chi tiết repository mới, ghi lại URL và chính sách. Browse có thể đang rỗng vì chưa có artifact nào được deploy.
+1. Open the gear icon **Settings → Repository → Repositories**.
+2. Click **Create repository**.
+3. Choose the **maven2 (hosted)** recipe (do not select proxy/group).
+4. Configure fields according to the table in Section 4.
+5. Click **Create repository**.
+6. Open the new repository details and record its URL and policies. Browse will appear empty because no artifacts have been deployed yet.
 
-**Bẫy nhận diện type:** form **hosted** không yêu cầu **Remote Storage URL**. Nếu được yêu cầu nhập upstream Maven Central, bạn đang tạo **proxy**, cần kiểm tra lại recipe.
+**Type selection trap:** the **hosted** form does not ask for a **Remote Storage URL**. If you are prompted to enter an upstream Maven Central URL, you are creating a **proxy** and need to re-select the recipe.
 
-### 5.3. Kiểm tra sau khi tạo
+### 5.3. Post-creation verification
 
 ```text
 Name:                    maven-releases-team
 Format / type:           maven2 / hosted
 Online:                  true
 URL:                     https://nexus.example.internal/repository/maven-releases-team/
-Blob Store:              <tên được phê duyệt>
+Blob Store:              <approved name>
 Version Policy:          RELEASE
 Layout Policy:           STRICT
 Deployment Policy:       Disable redeploy / ALLOW_ONCE
-Strict MIME Validation:  đúng chính sách
-Cleanup Policies:        none hoặc retention đã duyệt
-Owner / publisher role:  rõ ràng
+Strict MIME Validation:  per policy
+Cleanup Policies:        none or approved retention
+Owner / publisher role:  explicitly assigned
 ```
 
-Repo được tạo trong UI chưa chứng minh đã sẵn sàng cho CI. Các bước phân quyền, publish thử và đọc lại vẫn cần thực hiện.
+Creating the repository in the UI does not prove it is ready for CI. Access control, test publishing, and readback verification are still required.
 
-## 6. Tạo bằng REST API để cấu hình có thể lặp lại
+## 6. Creating via REST API for Repeatable Configuration
 
-Nexus cung cấp endpoint:
+Nexus provides the endpoint:
 
 ```http
 POST /service/rest/v1/repositories/maven/hosted
 Content-Type: application/json
 ```
 
-**Phân biệt:** tên package format trong cấu hình/privilege là `maven2` nhưng đường API cho repository Maven hosted là `/repositories/maven/hosted`. Kiểm tra Swagger/API Reference của đúng version để xác minh field.
+**Distinction:** the package format name in configurations/privileges is `maven2`, whereas the API path for a Maven hosted repository is `/repositories/maven/hosted`. Check the Swagger/API Reference of your exact version to verify fields.
 
-### 6.1. Preflight GET để tránh tạo trùng
+### 6.1. Preflight GET to avoid duplicates
 
 ```bash
-# Các biến được cấp từ cấu hình/secret store của môi trường.
-# NEXUS_URL=https://nexus.example.internal, không có dấu / cuối.
-# NEXUS_NETRC là file .netrc với quyền truy cập hạn chế.
+# Variables are supplied from the environment's config/secret store.
+# NEXUS_URL=https://nexus.example.internal, without a trailing slash.
+# NEXUS_NETRC is a .netrc file with restricted permissions.
 curl --fail --silent --show-error \
   --netrc-file "$NEXUS_NETRC" \
   "$NEXUS_URL/service/rest/v1/repositories" |
 jq -r '.[] | select(.name == "maven-releases-team") | [.name, .format, .type, .url] | @tsv'
 ```
 
-Kết quả không có repository **chưa đủ để khẳng định** tên chưa tồn tại: danh sách có thể phụ thuộc quyền browse/read. Xác nhận bằng tài khoản có quyền quản trị. Nếu có repo cùng tên, hãy kiểm tra hiện trạng trước, không POST lại hoặc ghi đè bất ngờ.
+An empty result **is not enough to confirm** the name does not exist: the list may depend on browse/read permissions. Verify with an administrative account. If a repo with that name already exists, inspect its current state first rather than re-POSTing or unexpectedly overwriting.
 
-### 6.2. JSON cấu hình minh họa
+### 6.2. Illustrative configuration JSON
 
 ```json
 {
@@ -205,14 +205,14 @@ Kết quả không có repository **chưa đủ để khẳng định** tên ch�
 }
 ```
 
-Đây là payload giáo dục; các field mở rộng có thể thay đổi theo Nexus version/schema. `blobStoreName` phải là blob store thực đã tồn tại. `ALLOW_ONCE` biểu diễn **Disable redeploy**; `RELEASE` và `STRICT` phải được xem lại sau tạo.
+This is an educational payload; extended fields may vary by Nexus version/schema. `blobStoreName` must reference an existing blob store. `ALLOW_ONCE` represents **Disable redeploy**; `RELEASE` and `STRICT` should be verified after creation.
 
-### 6.3. Lệnh tạo, chỉ chạy trên môi trường được phép
+### 6.3. Create command, run only in authorized environments
 
-Giả định bạn lưu JSON vào file `repo-release.json` và có credential quản trị an toàn:
+Assuming you save the JSON to `repo-release.json` and have secure admin credentials:
 
 ```bash
-# Lệnh có tác động thay đổi cấu hình, không thực hiện trên production khi chưa được duyệt.
+# This command mutates configuration; do not run on production without approval.
 curl --fail --silent --show-error \
   --netrc-file "$NEXUS_NETRC" \
   -X POST \
@@ -221,9 +221,9 @@ curl --fail --silent --show-error \
   "$NEXUS_URL/service/rest/v1/repositories/maven/hosted"
 ```
 
-Lệnh mẫu không được bài học thực thi. Khi áp dụng thực tế, đối chiếu Swagger và quy trình change management. Không copy các giá trị placeholder như `"policyNames": ["string"]` trong ví dụ của tài liệu Sonatype thành policy thật.
+This sample command is not executed by the lesson. When applying in practice, check Swagger and change management procedures. Do not copy placeholder values such as `"policyNames": ["string"]` from Sonatype documentation examples as real policies.
 
-Đọc lại bằng GET:
+Read back with GET:
 
 ```bash
 curl --fail --silent --show-error \
@@ -232,27 +232,27 @@ curl --fail --silent --show-error \
 jq '{name, online, storage, maven, cleanup}'
 ```
 
-Giá trị cần thấy: `storage.writePolicy` tương ứng `ALLOW_ONCE`, `maven.versionPolicy` là `RELEASE`, `maven.layoutPolicy` là `STRICT`. Nếu API không trả một field, đối chiếu schema và UI trước khi đánh giá sai cấu hình.
+Expected values: `storage.writePolicy` equals `ALLOW_ONCE`, `maven.versionPolicy` is `RELEASE`, and `maven.layoutPolicy` is `STRICT`. If the API omits a field, check the schema and UI before assuming misconfiguration.
 
-## 7. Phân quyền đọc/ghi và bảo vệ credential
+## 7. Read/Write Access Control and Credential Protection
 
-Để không cấp quyền rộng cho CI/CD, tách ít nhất hai danh tính:
+To avoid granting overly broad permissions to CI/CD, separate at least two identities:
 
-| Danh tính | Quyền thường cần | Không cần |
+| Identity | Typically required permissions | Not needed |
 |---|---|---|
-| **CI publisher** | Quyền `add` lên hosted release; `read/browse` nếu cần verify | `delete`, admin; `edit` trừ khi có tác vụ được phê duyệt |
-| **Build/CD reader** | `read` và có thể `browse` qua group được chỉ định hoặc direct hosted | `add/edit/delete` |
-| **Repository administrator** | `repository-admin` cho cấu hình, cấp quyền quản trị theo phạm vi | Dùng làm token CI hàng ngày |
+| **CI publisher** | `add` privilege on hosted release; `read/browse` if verification is needed | `delete`, admin; `edit` unless required by an approved task |
+| **Build/CD reader** | `read` and optionally `browse` via designated group or direct hosted | `add/edit/delete` |
+| **Repository administrator** | `repository-admin` for configuration and scoped admin delegation | Used as a daily CI token |
 
-Ví dụ pattern quyền Nexus: `nx-repository-view-maven2-maven-releases-team-add` cho publisher; `nx-repository-view-maven2-maven-releases-team-read` cho reader. Kiểm tra chính xác privilege và role trong **Security → Roles/Privileges**, vì tổ chức có thể dùng content selector.
+Example Nexus privilege patterns: `nx-repository-view-maven2-maven-releases-team-add` for publishers; `nx-repository-view-maven2-maven-releases-team-read` for readers. Check exact privileges and roles in **Security → Roles/Privileges**, as organizations may also use content selectors.
 
-**Lưu ý:** cấp `read` trên Maven group như `maven-public` có thể cho phép đọc các member **thông qua URL group**; đọc trực tiếp URL hosted vẫn cần quyền riêng phù hợp. Với release nội bộ, cân nhắc tắt anonymous hoặc giới hạn rõ repo có thể đọc. Không cấp `nx-admin` để khắc phục lỗi upload 403.
+**Note:** granting `read` on a Maven group like `maven-public` may allow reading members **through the group URL**; reading the hosted URL directly still requires appropriate repository permissions. For internal releases, consider disabling anonymous access or explicitly restricting readable repositories. Never grant `nx-admin` just to fix a 403 upload error.
 
-Maven tra credential trong `settings.xml`; file này phải được CI cấp từ secret store. Không đưa token/password vào source code, POM, command arguments bị log hoặc artifact build. Chứng chỉ HTTPS của Nexus cần hợp lệ trên runner, tránh giải pháp tắt xác thực TLS.
+Maven looks up credentials in `settings.xml`; CI must supply this file from a secret store. Never place tokens or passwords in source code, POMs, logged command arguments, or build artifacts. Nexus HTTPS certificates must be trusted by runners—avoid disabling TLS verification.
 
-## 8. Kết nối Maven với hosted release
+## 8. Connecting Maven to the Hosted Release Repository
 
-### 8.1. Khai báo đích release trong `pom.xml`
+### 8.1. Declaring the release destination in `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -274,11 +274,11 @@ Maven tra credential trong `settings.xml`; file này phải được CI cấp t�
 </project>
 ```
 
-`distributionManagement/repository` là **địa chỉ publish release** của Maven Deploy Plugin. Project cũng xuất bản snapshot thì định nghĩa thêm `snapshotRepository` trỏ hosted snapshot riêng, không dùng hosted release để chứa `-SNAPSHOT`.
+`distributionManagement/repository` is the **release publish target** for the Maven Deploy Plugin. If a project also publishes snapshots, define `snapshotRepository` pointing to a separate snapshot hosted repo—never use a hosted release repo for `-SNAPSHOT`.
 
-### 8.2. Đặt credentials trong `settings.xml`
+### 8.2. Placing credentials in `settings.xml`
 
-Ví dụ file settings CI được render từ secret và environment variables:
+Example CI settings file rendered from secrets and environment variables:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -305,26 +305,26 @@ Ví dụ file settings CI được render từ secret và environment variables:
 </settings>
 ```
 
-`server.id = nexus-release-publish` phải khớp `distributionManagement.repository.id`, trong khi `nexus-read` khớp ID mirror. `mirrorOf=*` chuyển tải dependency qua group khi group chứa mọi nguồn được chấp thuận. **Mirror không thay đích upload** của `distributionManagement`.
+`server.id = nexus-release-publish` must match `distributionManagement.repository.id`, while `nexus-read` matches the mirror ID. `mirrorOf=*` routes dependency downloads through the group when the group contains all approved sources. **A mirror does not override the upload target** of `distributionManagement`.
 
-### 8.3. Cách deploy từ CI
+### 8.3. How to deploy from CI
 
 ```bash
-# Khi Maven project đã cấu hình POM và CI đã cấp secret.
+# When the Maven project has configured POM and CI supplies secrets.
 mvn -B -ntp -s ci-settings.xml clean verify
 mvn -B -ntp -s ci-settings.xml deploy
 ```
 
-Phần `deploy` sẽ chạy Maven lifecycle cần thiết trước khi upload; với pipeline đã chạy `verify`, cần cân nhắc tránh chạy build/test hai lần tùy cache/chính sách, nhưng không được bỏ kiểm thử release tùy tiện.
+`deploy` executes the required Maven lifecycle phases before uploading; in pipelines that already ran `verify`, weigh avoiding running build/test twice depending on caching/policy, without arbitrarily skipping release tests.
 
-**Không dùng group làm nơi triển khai Maven.** Nếu `mvn dependency:tree` đọc được nhưng `mvn deploy` thất bại, hãy kiểm tra `distributionManagement`, server ID/credential, privilege `add` và deployment policy. Đó là hai luồng có URL và role khác nhau.
+**Do not use a group as a Maven deploy target.** If `mvn dependency:tree` works while `mvn deploy` fails, check `distributionManagement`, server ID/credentials, the `add` privilege, and deployment policy. Those are two separate flows with different URLs and roles.
 
-### 8.4. Deploy file đã build sẵn trong lab
+### 8.4. Deploying a pre-built file in a lab
 
-Khi cần smoke test đơn lẻ một JAR đã có, Maven Deploy Plugin hỗ trợ `deploy-file`:
+When smoke-testing a single existing JAR, the Maven Deploy Plugin supports `deploy-file`:
 
 ```bash
-# CHỈ chạy khi file JAR có thật và version test chưa tồn tại trên repo lab.
+# ONLY run when the JAR file exists and the test version does not yet exist on the lab repo.
 mvn -B -ntp -s ci-settings.xml \
   org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
   -Dfile=target/billing-client-0.0.1.jar \
@@ -337,11 +337,11 @@ mvn -B -ntp -s ci-settings.xml \
   -Durl=https://nexus.example.internal/repository/maven-releases-team/
 ```
 
-Lệnh mẫu **tạo dữ liệu** và chỉ dành cho repo test/namespace được cho phép. `-DgeneratePom=true` chỉ tạo POM đơn giản, không thay được POM thực của project có transitive dependencies, classifiers và metadata; release chính thức nên publish từ build thật. Với production, không phát hành một GAV chỉ để kiểm tra endpoint.
+This sample command **creates data** and is intended only for test repos/authorized namespaces. `-DgeneratePom=true` generates a minimal POM and cannot replace the real project POM containing transitive dependencies, classifiers, and metadata; official releases should be published from real builds. In production, never publish a GAV solely to test an endpoint.
 
-## 9. Kết nối Gradle Maven Publish
+## 9. Connecting Gradle Maven Publish
 
-Gradle có thể publish JAR/POM lên Maven hosted tương tự Maven:
+Gradle can publish JAR/POM files to Maven hosted similarly to Maven:
 
 ```kotlin
 plugins {
@@ -372,39 +372,39 @@ publishing {
 }
 ```
 
-Gradle `repositories` để tải dependencies có thể dùng group `maven-public`, còn `publishing.repositories` phải trỏ hosted. Sau khi build/test và định nghĩa đúng publication, có thể chạy `./gradlew publish` trên môi trường được phép. Gradle không tự sửa version hoặc chọn repo snapshot chỉ vì Nexus báo policy; cần tự định tuyến theo release process.
+Gradle's `repositories` block for downloading dependencies can point to the `maven-public` group, whereas `publishing.repositories` must point to hosted. After building/testing and defining the publication properly, run `./gradlew publish` in an authorized environment. Gradle does not automatically rewrite versions or pick a snapshot repository just because Nexus enforces a policy; route versions according to your release process.
 
-## 10. Smoke test xác nhận release publish → consume
+## 10. Smoke Testing Release Publish → Consume
 
-Một repository được tạo thành công về mặt cấu hình chưa đủ để phục vụ CI/CD. Thử nghiệm trên **lab/staging** hoặc repo test được cấp quyền, sử dụng version không trùng bất kỳ release nào.
+Creating a repository configuration successfully is not enough to serve CI/CD. Test on **lab/staging** or an authorized test repo using a version that does not collide with any real release.
 
-### Bước A — xác minh cấu hình, chưa ghi dữ liệu
+### Step A — Verify configuration before writing data
 
-- Đọc Name, Online, Format/Type, Blob Store, Version Policy, Layout Policy, Deployment Policy trong UI.
-- Gọi GET API mục 6; ghi thời điểm/phiên bản/edition/hostname.
-- Xác nhận account publisher chỉ có quyền cần thiết và reader không có quyền ghi.
-- Kiểm tra dung lượng blob store và trạng thái writable của instance.
+- Check Name, Online, Format/Type, Blob Store, Version Policy, Layout Policy, and Deployment Policy in the UI.
+- Call the GET API from Section 6; record timestamp/version/edition/hostname.
+- Confirm the publisher account only has required permissions and the reader has no write permissions.
+- Check blob store free space and instance writable status.
 
-### Bước B — publish GAV thử nghiệm
+### Step B — Publish a test GAV
 
-Tạo một Maven project đơn giản, hoặc artifact JAR thử nghiệm hợp lệ theo quy trình, với GAV `com.acme.billing:billing-client:0.0.1` trên **repo lab**. Chạy Maven deploy/Gradle publish.
+Create a simple Maven project—or a valid test JAR artifact per process—with GAV `com.acme.billing:billing-client:0.0.1` on the **lab repo**. Run Maven deploy or Gradle publish.
 
-Kỳ vọng:
+Expected outcomes:
 
-- CI báo publish thành công; account publisher không cần quyền admin.
-- Browse repository thấy component có đúng **GAV** và các asset POM/JAR.
-- Không thấy hậu tố `-SNAPSHOT`.
-- Thời gian build, checksum, commit và người/tài khoản phát hành được lưu trong báo cáo.
+- CI reports publish success; the publisher account needs no admin permissions.
+- Browsing the repository shows the component with the exact **GAV** and POM/JAR assets.
+- No `-SNAPSHOT` suffix appears.
+- Build time, checksum, commit, and publisher account/identity are captured in the report.
 
-### Bước C — đọc lại bằng tài khoản read-only
+### Step C — Read back using a read-only account
 
-Nếu đã publish version `0.0.1`, URL file POM theo Maven path:
+Once version `0.0.1` is published, the POM file URL under the Maven path is:
 
 ```text
 https://nexus.example.internal/repository/maven-releases-team/com/acme/billing/billing-client/0.0.1/billing-client-0.0.1.pom
 ```
 
-Có thể kiểm tra bằng GET:
+Test with GET:
 
 ```bash
 curl --fail --silent --show-error \
@@ -414,116 +414,116 @@ curl --fail --silent --show-error \
   "$NEXUS_URL/repository/maven-releases-team/com/acme/billing/billing-client/0.0.1/billing-client-0.0.1.pom"
 ```
 
-Với URL hợp lệ và component đã publish, mong đợi HTTP 200 và bytes tải > 0. Nếu repo rỗng hoặc version khác, HTTP 404 là kết quả bình thường. GET kiểm chứng được nội dung trả về hơn HEAD (chỉ headers).
+With a valid URL and published component, expect HTTP 200 and bytes downloaded > 0. If the repo is empty or the version differs, HTTP 404 is normal. GET verifies actual response content better than HEAD (headers only).
 
-### Bước D — đưa release vào đường đọc group
+### Step D — Add the release repo to the group read path
 
-Nếu nhóm phát triển cần consume từ `maven-public`, xem xét thêm `maven-releases-team` vào danh sách member group:
+If development teams need to consume from `maven-public`, consider adding `maven-releases-team` to the group member list:
 
 ```text
 maven-public (group)
   ├── maven-releases-team (hosted)
-  ├── maven-releases      (hosted, nếu còn dùng)
+  ├── maven-releases      (hosted, if still in use)
   ├── maven-snapshots     (hosted)
   └── maven-central       (proxy)
 ```
 
-Đây là sơ đồ **minh họa**, không phải thứ tự bắt buộc trên mọi instance. Khi điều chỉnh member list, kiểm tra trùng tọa độ GAV và ưu tiên hosted/proxy, vì thay thứ tự có thể ảnh hưởng dependency mà build nhận được.
+This diagram is **illustrative**, not a mandatory order on every instance. When adjusting the member list, check for duplicate GAV coordinates and hosted/proxy precedence, since changing the order can change which dependency a build receives.
 
-Sau khi group chứa hosted mới, lặp GET với path:
+Once the group includes the new hosted repo, repeat the GET with path:
 
 ```text
 https://nexus.example.internal/repository/maven-public/com/acme/billing/billing-client/0.0.1/billing-client-0.0.1.pom
 ```
 
-CI/CD reader nên dùng group theo chính sách. Nếu direct hosted GET thành công mà group GET lỗi, tập trung kiểm tra member list, quyền qua group, version/path và proxy/cache, không kết luận hosted bị lỗi.
+CI/CD readers should use the group per policy. If direct hosted GET succeeds while group GET fails, focus on the member list, permissions through the group, version/path, and proxy/cache rather than blaming the hosted repo.
 
-### Bước E — kiểm tra chống redeploy trong lab
+### Step E — Test anti-redeploy protection in the lab
 
-Lặp lại deploy cùng GAV/asset **chỉ trên repo test được cho phép**, quan sát Nexus từ chối overwrite khi `Disable redeploy` hoạt động. Đó là kết quả đạt đối với phép thử chính sách bất biến.
+Repeat deploying the same GAV/asset **only on an authorized test repo**, and observe Nexus rejecting the overwrite when `Disable redeploy` is active. That is a passing result for the immutability policy check.
 
-Tuyệt đối không kiểm tra bằng cách cố ghi đè một release production đang phục vụ hệ thống. Nếu pipeline trùng version, hướng xử lý là xác minh artifact đã tồn tại/đã phát hành hay chưa, sửa cách sinh version hoặc áp dụng idempotent release process; không đổi policy thành Allow redeploy chỉ để cho build chạy tiếp.
+Never test by attempting to overwrite a live production release. If a pipeline collides on a version, the proper fix is checking whether the artifact already exists/was already released, fixing version generation, or adopting an idempotent release process—never switching the policy to Allow redeploy just to let a build pass.
 
-## 11. Release bất biến, retention và backup
+## 11. Immutable Releases, Retention, and Backups
 
-### 11.1. Vì sao cần chống redeploy?
+### 11.1. Why prevent redeploys?
 
-Giả sử production chạy `billing-client:1.4.2`. Nếu cùng GAV bị ghi lại bằng binary mới, hai pipeline cùng tọa độ có thể tải hai checksum khác nhau ở hai thời điểm, khiến rollback, SBOM, audit và tái lập build không đáng tin cậy.
+Suppose production runs `billing-client:1.4.2`. If the same GAV is overwritten with a new binary, two pipelines using the same coordinates could download two different checksums at different times, making rollbacks, SBOMs, audits, and reproducible builds unreliable.
 
-Bộ ba **Release + Strict + Disable redeploy** hỗ trợ phát hành nhất quán, nhưng phải kết hợp:
+The **Release + Strict + Disable redeploy** trio supports consistent publishing, but must be paired with:
 
-- Quy trình version mới khi thay đổi artifact.
-- Tách quyền admin và CI publish; không cấp delete/edit không cần thiết.
-- Ghi commit, pipeline/build ID, checksum/signature/provenance theo yêu cầu.
-- Phân tách snapshot và release.
-- Backup dữ liệu metadata và blob store nhất quán.
-- Giám sát lỗi publish, dung lượng, tốc độ tăng asset và task cleanup.
+- A workflow generating a new version whenever artifact contents change.
+- Separating admin privileges from CI publish; avoiding unnecessary delete/edit permissions.
+- Recording commit, pipeline/build ID, and checksum/signature/provenance as required.
+- Separating snapshots and releases.
+- Consistent backups of metadata and blob stores.
+- Monitoring publish failures, capacity, asset growth rate, and cleanup tasks.
 
-### 11.2. Không gắn cleanup vội vàng
+### 11.2. Do not attach cleanup policies hastily
 
-Maven release thường phải giữ để chạy production hoặc rollback. Một policy “xóa phiên bản ít download” có thể loại bỏ artifact hiếm dùng nhưng vẫn cần khi xử lý sự cố. Trước khi đặt cleanup:
+Maven releases often must be kept for production runtime or rollbacks. A policy that "deletes infrequently downloaded versions" can wipe out an artifact that is rarely fetched yet critical during an incident. Before configuring cleanup:
 
-1. Xác nhận version đang chạy ở dev/stage/prod và rollback windows.
-2. Xác định release phải giữ do kiểm toán/hợp đồng.
-3. Ước lượng component/assets/bytes theo tốc độ phát hành, dung lượng dự phòng.
-4. Xác nhận đã có backup và thử restore.
-5. Thử cleanup trên lab, kiểm tra tác động đến Maven group và retention.
+1. Identify versions running in dev/stage/prod and rollback windows.
+2. Identify releases that must be retained for audit/contractual obligations.
+3. Estimate components/assets/bytes based on release cadence and buffer capacity.
+4. Confirm backups exist and test restoring them.
+5. Test cleanup in a lab and verify impacts on Maven groups and retention.
 
-Xóa component không phải lúc nào cũng thu hồi ngay dung lượng vật lý cho tới bước compact blob store; không xóa thủ công file trong filesystem blob vì có nguy cơ lệch metadata.
+Deleting a component does not always reclaim physical disk space immediately until a blob store compaction task runs; never manually delete files on the blob filesystem because doing so risks metadata corruption.
 
-## 12. Chẩn đoán sự cố thường gặp
+## 12. Diagnosing Common Issues
 
-| Hiện tượng | Nguyên nhân khả dĩ | Kiểm tra theo thứ tự |
+| Symptom | Possible cause | Check in order |
 |---|---|---|
-| Không thấy Maven hosted khi Create | Chọn sai UI/thiếu quyền/admin, recipe không hiện | Quyền tạo repo và format/type |
-| Báo tên repository tồn tại | Đã có repo cùng tên | GET inventory và so policy, không tạo trùng |
-| Tạo repo thất bại vì blob store | Blob store không tồn tại/không hợp lệ | Storage → Blob Stores, volume, edition |
-| Upload version `-SNAPSHOT` bị từ chối | Version Policy = Release | Sửa version release hoặc dùng hosted snapshot |
-| Maven deploy vào group/proxy lỗi | `distributionManagement` sai URL | Chuyển đích upload tới hosted |
-| HTTP 401 | Credential/token sai, Maven server ID không khớp | `settings.xml`, authentication logs |
-| HTTP 403 | Thiếu `add`, content selector hoặc policy | Role/publisher privileges cho đúng repo |
-| HTTP 400/409 khi deploy lại | GAV/path đã tồn tại, Disable redeploy chặn | Chọn version mới; không bật Allow redeploy tùy tiện |
-| HTTP 404 khi đọc POM/JAR | Sai URL/path/GAV hoặc artifact chưa được publish | Browse, tọa độ GAV, tên repo/group members |
-| HTTP 405/400 khi upload | Sai method, plugin hoặc repo type | Xác minh Maven hosted URL, plugin và log |
-| Publish 5xx/timeout | Nexus/backend/database/blob store lỗi, disk đầy, proxy timeout | Logs, status, free space, storage latency |
-| Direct hosted đọc được, group không đọc được | Group thiếu hosted, quyền read không phù hợp, trùng GAV | Member list, thứ tự, quyền qua group |
-| Publish từ file JAR nhưng dependency transitively thiếu | POM tối thiểu do `generatePom=true` | Publish POM đầy đủ từ project |
-| Release bị cleanup ngoài dự kiến | Policy và retention không phù hợp | Audit task, backup, khôi phục có kiểm soát |
+| Maven hosted missing when creating repo | Wrong UI/missing admin rights, recipe hidden | Repo creation privileges and format/type |
+| Error that repository name already exists | A repo with that name already exists | GET inventory and compare policies; don't duplicate |
+| Repo creation fails on blob store | Blob store missing or invalid | Storage → Blob Stores, volumes, edition |
+| Uploading `-SNAPSHOT` version rejected | Version Policy = Release | Fix release version or use hosted snapshot repo |
+| Maven deploy to group/proxy fails | Wrong `distributionManagement` URL | Change upload target to hosted |
+| HTTP 401 | Wrong credentials/token, Maven server ID mismatch | `settings.xml`, authentication logs |
+| HTTP 403 | Missing `add`, content selector, or policy restriction | Publisher roles/privileges on the exact repo |
+| HTTP 400/409 on redeploy | GAV/path already exists, blocked by Disable redeploy | Bump to a new version; don't blindly enable Allow redeploy |
+| HTTP 404 when reading POM/JAR | Wrong URL/path/GAV or artifact not published yet | Browse, GAV coordinates, repo name/group members |
+| HTTP 405/400 on upload | Wrong HTTP method, plugin, or repo type | Verify Maven hosted URL, plugin, and logs |
+| Publish 5xx/timeout | Nexus/backend/database/blob store error, disk full, proxy timeout | Logs, status, free space, storage latency |
+| Direct hosted readable, group fails | Group missing hosted member, improper read permission, duplicate GAV | Member list, ordering, group permissions |
+| Publishing from JAR file loses transitive dependencies | Minimal POM created by `generatePom=true` | Publish full POM from the project build |
+| Release unexpectedly removed by cleanup | Misaligned cleanup policy and retention | Audit tasks, backups, controlled restore |
 
-HTTP status chỉ giúp phân nhóm nguyên nhân. HTTP 401/403 thường liên quan xác thực/quyền, 400/409 có thể là policy/duplicate, 404 có thể do path/member/absence, 5xx cần kiểm tra server/backend. Luôn đọc response body và Nexus logs trước khi thay đổi production.
+HTTP status codes only group likely causes. HTTP 401/403 usually relates to auth/permissions, 400/409 often points to policy/duplicates, 404 points to path/member/absence, and 5xx requires checking the server/backend. Always read the response body and Nexus logs before modifying production.
 
-### 12.1. Luồng kiểm tra nhanh khi `mvn deploy` lỗi
+### 12.1. Quick troubleshooting flow when `mvn deploy` fails
 
 ```mermaid
 flowchart TD
-  A["mvn deploy lỗi"] --> B{"Đúng Maven hosted URL?"}
-  B -->|Không| C["Sửa distributionManagement"]
-  B -->|Có| D{"Đúng settings.xml server.id và credential?"}
-  D -->|Không| E["Sửa ID, token, TLS/auth"]
-  D -->|Có| F{"GAV release mới, phù hợp Version/Write Policy?"}
-  F -->|Không| G["Sửa version hoặc policy workflow, kiểm tra collision"]
-  F -->|Có| H["Kiểm tra status, blob store, logs, DB, network"]
-  H --> I["Thử lại trên môi trường được phép"]
+  A["mvn deploy fails"] --> B{"Valid Maven hosted URL?"}
+  B -->|No| C["Fix distributionManagement"]
+  B -->|Yes| D{"Matching settings.xml server.id and credentials?"}
+  D -->|No| E["Fix ID, token, TLS/auth"]
+  D -->|Yes| F{"New release GAV, matching Version/Write Policy?"}
+  F -->|No| G["Fix version or policy workflow, check collision"]
+  F -->|Yes| H["Check status, blob store, logs, DB, network"]
+  H --> I["Retry in an authorized environment"]
 ```
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercise
 
-**Đội Billing** có tám Java services, một thư viện `billing-client` và một pipeline release mỗi sprint. Hệ thống đã dùng `maven-public` để resolve dependencies. Bản production phải giữ ít nhất 90 ngày để rollback; đội chỉ được publish artifact thuộc namespace `com.acme.billing`.
+**The Billing Team** operates eight Java services, a `billing-client` library, and one release pipeline per sprint. The system already uses `maven-public` to resolve dependencies. Production builds must be retained for at least 90 days for rollbacks; the team is only permitted to publish artifacts under the `com.acme.billing` namespace.
 
-Thực hiện trên môi trường lab:
+Execute in a lab environment:
 
-1. Kiểm kê `maven-releases` hiện hữu; quyết định tái sử dụng hay tạo `maven-releases-billing` dựa trên owner, quyền và retention.
-2. Tạo hosted mới nếu cần: format Maven 2, Online, Blob Store hợp lệ, Version Policy Release, Layout Policy Strict, Deployment Policy Disable redeploy.
-3. Tạo publisher role giới hạn repo/namespace và reader role; tách secret CI khỏi account quản trị.
-4. Tạo Maven project với release version mới; điền `distributionManagement`, `settings.xml` và kiểm tra ID trùng.
-5. Publish artifact vào hosted test, xem tọa độ/asset trong Browse, tải lại POM bằng reader.
-6. Nếu cần dùng group, thêm hosted vào `maven-public` sau khi kiểm tra trùng GAV và member order; xác nhận đọc được qua group.
-7. Kiểm thử cơ chế ngăn redeploy chỉ trên dữ liệu test, lưu thông báo lỗi dự kiến.
-8. Đề xuất retention, backup/restore, cảnh báo dung lượng, audit và owner thực hiện release.
+1. Inventory existing `maven-releases`; decide whether to reuse it or create `maven-releases-billing` based on owner, permissions, and retention.
+2. Create a new hosted repo if needed: format Maven 2, Online, valid Blob Store, Version Policy Release, Layout Policy Strict, Deployment Policy Disable redeploy.
+3. Create a publisher role scoped to the repo/namespace and a reader role; keep CI secrets separate from admin accounts.
+4. Create a Maven project with a new release version; populate `distributionManagement`, `settings.xml`, and verify matching IDs.
+5. Publish the artifact to the test hosted repo, verify coordinates/assets in Browse, and download the POM back with the reader account.
+6. If group access is needed, add the hosted repo to `maven-public` after checking for GAV collisions and member order; confirm reads through the group.
+7. Test redeploy prevention strictly on test data and record the expected error message.
+8. Propose retention, backup/restore, capacity alerting, auditing, and release ownership plans.
 
-**Tiêu chí đánh giá:** repo được tạo và đọc lại config đúng; bản release test được publish vào hosted rồi tải lại; account reader không có quyền ghi; overwrite bị từ chối; có tài liệu vận hành và kế hoạch bảo toàn release.
+**Evaluation criteria:** repo is created and its config reads back accurately; test release is published to hosted and read back; reader account lacks write access; overwrites are rejected; operational documentation and release preservation plan are complete.
 
-### Biên bản bàn giao mẫu
+### Sample handoff record
 
 ```text
 Environment / URL: ________________________________________
@@ -535,45 +535,45 @@ Online / Blob Store: _______________________________________
 Version Policy / Layout Policy: RELEASE / STRICT
 Deployment Policy: Disable redeploy (ALLOW_ONCE)
 MIME validation / cleanup: _________________________________
-Group đọc + member order: __________________________________
+Read group + member order: _________________________________
 Publisher account/role: ____________________________________
 Reader account/role: _______________________________________
 POM distributionManagement.id / settings server.id: ________
-Test GAV (chỉ lab) + build/commit ID: _______________________
+Test GAV (lab only) + build/commit ID: _____________________
 GET POM/JAR readback: ______________________________________
 Redeploy protection test: __________________________________
 Backup/restore owner / retention: __________________________
-Ngày kiểm tra / người phụ trách: ____________________________
+Test date / owner: _________________________________________
 ```
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Khi nào nên tạo Maven release hosted mới thay vì dùng `maven-releases` mặc định?
-2. Version Policy = Release khác Deployment Policy = Disable redeploy ở điểm nào?
-3. Nếu chọn `Allow redeploy` cho release, rủi ro tái lập build và rollback là gì?
-4. Vì sao `Layout Policy = Strict` khác `Strict Content Type Validation`?
-5. Tại sao `maven-public` là nơi lý tưởng để đọc dependency nhưng không phải nơi `mvn deploy`?
-6. Maven dùng yếu tố nào để tìm credential của `distributionManagement` trong `settings.xml`?
-7. Artifact `1.5.0-SNAPSHOT` được deploy tới Maven hosted Release thì điều gì xảy ra?
-8. Một Maven component có cả POM, JAR và sources JAR; vì sao không nên đếm ba component?
-9. Publish bằng `deploy-file -DgeneratePom=true` có thể làm mất metadata dependency theo cách nào?
-10. Hosted GET thành công, group GET lỗi: cần kiểm tra những gì?
-11. Vì sao không được gắn cleanup cho release khi chưa xác định retention/rollback?
-12. Account CI có `nx-admin` dù repo đã chọn Disable redeploy: rủi ro gì vẫn tồn tại?
+1. When should you create a new Maven release hosted repository instead of using the default `maven-releases`?
+2. How does Version Policy = Release differ from Deployment Policy = Disable redeploy?
+3. If `Allow redeploy` is chosen for releases, what are the risks to build reproducibility and rollbacks?
+4. Why is `Layout Policy = Strict` different from `Strict Content Type Validation`?
+5. Why is `maven-public` ideal for reading dependencies yet wrong as a target for `mvn deploy`?
+6. What element does Maven use to look up `distributionManagement` credentials in `settings.xml`?
+7. What happens if an artifact `1.5.0-SNAPSHOT` is deployed to a Maven hosted Release repository?
+8. A Maven component has a POM, JAR, and sources JAR; why shouldn't that be counted as three components?
+9. How can publishing via `deploy-file -DgeneratePom=true` lose dependency metadata?
+10. Hosted GET succeeds, group GET fails: what should you inspect?
+11. Why must cleanup never be enabled for releases before retention/rollback windows are defined?
+12. If a CI account has `nx-admin` even though the repo sets Disable redeploy, what risks remain?
 
-## 15. Tài liệu chính thức để đối chiếu
+## 15. Official References
 
-1. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — Maven hosted/proxy/group, Release/Snapshot policy, layout và cấu hình Maven client.
-2. [Sonatype — Creating Repositories](https://help.sonatype.com/en/creating-repositories.html) — cách tạo qua Nexus One UI và Classic UI, quyền quản trị.
+1. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — Maven hosted/proxy/group, Release/Snapshot policy, layout, and Maven client config.
+2. [Sonatype — Creating Repositories](https://help.sonatype.com/en/creating-repositories.html) — creating via Nexus One UI and Classic UI, admin permissions.
 3. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — Online, Blob Store, Strict Content Type Validation, Deployment Policy.
-4. [Sonatype — Repositories API](https://help.sonatype.com/en/repositories-api.html) — endpoint tạo, GET và payload Maven hosted.
-5. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) — Swagger và schema theo phiên bản.
-6. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html) — repo Maven mặc định và sự khác biệt hosted/proxy/group.
-7. [Sonatype — Repository Management](https://help.sonatype.com/en/repository-management.html) — danh sách repo, cấu hình và quyền.
-8. [Sonatype — Access Control](https://help.sonatype.com/en/access-control.html) — role/privilege cho publisher và reader.
-9. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) và [Storage Guide](https://help.sonatype.com/en/storage-guide.html) — retention, backup, quản lý blob.
-10. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) và [Settings Reference](https://maven.apache.org/settings.html) — `distributionManagement`, Maven credential/mirror.
-11. [Apache Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html) — sử dụng `deploy-file` cho asset có sẵn.
-12. [Gradle Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html) — publish Maven artifact từ Gradle.
+4. [Sonatype — Repositories API](https://help.sonatype.com/en/repositories-api.html) — create, GET endpoints, and Maven hosted payloads.
+5. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) — version-specific Swagger and schemas.
+6. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html) — default Maven repos and differences between hosted/proxy/group.
+7. [Sonatype — Repository Management](https://help.sonatype.com/en/repository-management.html) — repository listing, configuration, and permissions.
+8. [Sonatype — Access Control](https://help.sonatype.com/en/access-control.html) — roles/privileges for publishers and readers.
+9. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) and [Storage Guide](https://help.sonatype.com/en/storage-guide.html) — retention, backups, blob management.
+10. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) and [Settings Reference](https://maven.apache.org/settings.html) — `distributionManagement`, Maven credentials/mirrors.
+11. [Apache Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html) — using `deploy-file` for pre-built assets.
+12. [Gradle Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html) — publishing Maven artifacts from Gradle.
 
-> **Tiêu chí hoàn thành:** Maven hosted có **Release + Strict + Disable redeploy**, blob store/retention đã được xem xét, publisher có quyền ghi tối thiểu, Maven/Gradle deploy đúng hosted và consumer tải lại release qua endpoint đọc đã thống nhất.
+> **Completion criteria:** Maven hosted has **Release + Strict + Disable redeploy**, blob store/retention have been evaluated, publisher has least-privilege write access, Maven/Gradle deploys to the correct hosted repo, and consumers download releases back via the agreed read endpoint.

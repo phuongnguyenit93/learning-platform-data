@@ -1,187 +1,187 @@
-# Kiểm tra tập Application dự kiến trước khi áp dụng thay đổi
+# Previewing the Expected Application Set Before Applying Changes
 
-## Mục tiêu và tình huống mở đầu
+## Objectives and Opening Scenario
 
-Một pull request chỉ đổi đường dẫn generator hoặc một trường trong template ApplicationSet. Diff của file parent có thể rất ngắn, nhưng đầu ra có thể khác hàng chục Application: ứng dụng mới được tạo, ứng dụng cũ không còn thuộc tập, revision thay đổi hoặc destination chuyển sang cluster khác.
+A pull request only changes a generator path or a single field in an ApplicationSet template. The diff of the parent file may be very short, yet the output can differ across dozens of Applications: new applications created, old applications dropped from the set, revisions changed, or destinations moved to another cluster.
 
-Ngay cả khi số lượng trước và sau bằng nhau, thay đổi vẫn có thể có tác động lớn. Hai Application cũ bị thay bằng hai tên mới không tương đương với cập nhật tại chỗ. Một tên mới cũng có thể trùng với Application đang được một chủ thể khác quản lý.
+Even when before and after counts are equal, the change can still have major impact. Two old Applications replaced by two new names are not equivalent to in-place updates. A new name can also collide with an Application currently managed by another actor.
 
-Bài học thuộc phạm vi DEVOPS_ARGO_CD: Git làm nguồn trạng thái mong muốn, ApplicationSet sinh Application và Argo CD đối soát workload với Kubernetes. Mục tiêu là biến một thay đổi parent thành **tập tác động cụ thể có thể review trước khi áp dụng**.
+This lesson belongs to the DEVOPS_ARGO_CD scope: Git as the source of desired state, ApplicationSet generating Applications, and Argo CD reconciling workloads with Kubernetes. The goal is to turn a parent change into **a concrete impact set that can be reviewed before applying**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Sinh tập Application dự kiến bằng công cụ phù hợp với phiên bản.
-- Phân biệt generate, ApplicationSet dry-run, Kubernetes dry-run và workload diff.
-- So sánh đầu ra cũ, đầu ra đề xuất và trạng thái live.
-- Phân loại tạo mới, cập nhật, không còn được sinh và xung đột ownership.
-- Kiểm tra destination, source, policy và vòng đời ngoài việc đếm tên.
-- Ghi lại nguồn dữ liệu động và thời điểm preview.
-- Đưa ra quyết định triển khai dựa trên bằng chứng, không chỉ dòng “lệnh thành công”.
+- Generate the expected Application set using a tool appropriate for their version.
+- Distinguish `generate`, ApplicationSet dry-run, Kubernetes dry-run, and workload diff.
+- Compare the old output, proposed output, and live state.
+- Classify new creations, updates, no-longer-generated members, and ownership conflicts.
+- Inspect destination, source, policy, and lifecycle beyond counting names.
+- Record dynamic data sources and preview timestamps.
+- Make deployment decisions based on evidence, not just a "command succeeded" line.
 
-Các ca lab là kỳ vọng cần kiểm chứng trên môi trường của người học. Bài không khẳng định đã thực thi các lệnh trên cluster cụ thể.
+Lab cases are expectations to be verified in the learner's environment. This lesson does not claim to have executed commands on a specific cluster.
 
-## 1. Xác định thứ cần kiểm tra
+## 1. Define What Needs to Be Checked
 
-### 1.1. Có ba trạng thái khác nhau
+### 1.1. Three Distinct States Exist
 
-Gọi:
+Let:
 
 ~~~text
-G0 = tập Application được sinh từ khai báo cũ.
-G1 = tập Application được sinh từ khai báo đề xuất.
-L  = các Application live hiện do parent quản lý.
+G0 = set of Applications generated from the old declaration.
+G1 = set of Applications generated from the proposed declaration.
+L  = live Applications currently managed by the parent.
 ~~~
 
-Ba phép so sánh phục vụ ba câu hỏi:
+Three comparisons answer three questions:
 
-| So sánh | Câu hỏi |
+| Comparison | Question |
 |---|---|
-| `G0 → G1` | Thay đổi khai báo dự kiến làm gì? |
-| `G0 ↔ L` | Live có drift, ngoại lệ hoặc chưa theo kịp khai báo cũ không? |
-| `G1 ↔ L` | Khi reconcile theo đề xuất, những gì có thể thay đổi trên live? |
+| `G0 → G1` | What is the declaration change expected to do? |
+| `G0 ↔ L` | Does live have drift, exceptions, or lag behind the old declaration? |
+| `G1 ↔ L` | When reconciling the proposal, what may change on live? |
 
-Nếu chỉ so G0 với G1, có thể bỏ sót child live đang có revision ngoại lệ. Nếu chỉ so G1 với live, có thể nhầm drift cũ là thay đổi do pull request mới.
+Comparing only `G0` with `G1` can miss a live child holding an exception revision. Comparing only `G1` with live can mistake old drift for a change introduced by the new pull request.
 
-Khi parent chưa tồn tại, G0 và L có thể rỗng cho mục tiêu tạo mới. Tuy nhiên, vẫn phải kiểm tra Application khác trong namespace để phát hiện trùng tên.
+When the parent does not exist yet, `G0` and `L` can be empty for creation purposes. However, other Applications in the namespace must still be checked to detect name collisions.
 
-### 1.2. Định danh Application
+### 1.2. Application Identity
 
-Ở Kubernetes, cần dùng namespace chứa Application CR cùng tên của nó làm định danh:
+In Kubernetes, use the namespace containing the Application CR together with its name as the identity:
 
 ~~~text
 <application-namespace>/<application-name>
 ~~~
 
-Đừng nhầm namespace này với `spec.destination.namespace` của workload.
+Do not confuse this namespace with the workload's `spec.destination.namespace`.
 
-Trong mô hình lab đặt CR ở `argocd`, hai định danh có thể là:
+In the lab model placing CRs in `argocd`, two identities could be:
 
 ~~~text
 argocd/catalog-dev
 argocd/catalog-test
 ~~~
 
-Nếu hệ thống hỗ trợ ApplicationSet/Application ở namespace khác, phải giữ namespace trong toàn bộ phép so sánh. Chỉ so tên có thể ghép nhầm hai tài nguyên khác nhau.
+If the system supports ApplicationSets/Applications in other namespaces, keep the namespace across all comparisons. Comparing names alone can conflate two different resources.
 
-### 1.3. Tập tên không phải toàn bộ cấu hình
+### 1.3. Name Set Is Not the Full Configuration
 
-Một Application giữ nguyên tên nhưng đổi project, source hoặc destination là một cập nhật đáng review.
+An Application keeping the same name while changing project, source, or destination is an update worth reviewing.
 
-Vì vậy, kiểm tra gồm hai phần:
+Therefore, inspection has two parts:
 
-- **Thành viên:** tên nào mới, tên nào không còn, có trùng không.
-- **Nội dung:** spec và metadata quan trọng của từng định danh thay đổi thế nào.
+- **Membership:** which names are new, which are gone, are there duplicates.
+- **Content:** how specs and important metadata of each identity change.
 
-Không coi “không có Application mới” là “không có tác động triển khai”.
+Do not treat "no new Applications" as "no deployment impact".
 
-## 2. Các lớp preview không thay thế nhau
+## 2. Preview Layers Do Not Replace Each Other
 
-| Công cụ hoặc phép kiểm tra | Kiểm tra chính | Chưa chứng minh |
+| Tool or check | Primary check | Not yet proven |
 |---|---|---|
-| Parse/lint YAML | File có cấu trúc đọc được | Generator sinh đúng tập |
-| Kubernetes server dry-run của ApplicationSet | API server nhận CR theo schema/admission tại thời điểm đó | Controller đã render toàn bộ child đúng ý định |
-| `argocd appset generate` | Template/generator tạo các Application đầu ra | Workload sẽ triển khai thành công |
-| `argocd appset create --dry-run` | Preview ApplicationSet qua đường API hỗ trợ | Mọi thao tác live/cleanup chắc chắn giống preview |
-| Diff G0/G1/L | Tập thành viên và cấu hình có gì khác | Những thay đổi đều được phép về nghiệp vụ |
-| Workload render/diff | Manifest mà Application sẽ triển khai | Rollout hay dữ liệu sẽ thành công |
-| Lab hoặc phạm vi nhỏ | Hành vi thực tế của cơ chế triển khai | Toàn bộ production chắc chắn giống lab |
+| YAML parse/lint | File has readable structure | Generator produces the right set |
+| Kubernetes server dry-run of ApplicationSet | API server accepts CR per schema/admission at that moment | Controller rendered all children as intended |
+| `argocd appset generate` | Template/generator produces output Applications | Workloads will deploy successfully |
+| `argocd appset create --dry-run` | Previews ApplicationSet through supported API path | All live/cleanup actions will match preview |
+| G0/G1/L diff | How membership and configs differ | Changes are all business-approved |
+| Workload render/diff | Manifests the Application will deploy | Rollout or data migration will succeed |
+| Lab or small scope | Actual behavior of deployment mechanism | All of production will behave identically to lab |
 
-### 2.1. Generate trả Application đầu ra
+### 2.1. Generate Returns Output Applications
 
-Ví dụ:
+Example:
 
 ~~~bash
 argocd appset generate candidate-appset.yaml --argocd-context lab -o yaml
 ~~~
 
-Lệnh sử dụng khả năng của CLI/server tương ứng. Nó có thể cần kết nối, credential và quyền phía Argo CD, không phải một renderer offline thuần túy. [Tham chiếu appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+The command uses the capabilities of the corresponding CLI/server. It may require Argo CD connectivity, credentials, and permissions, rather than being a purely offline renderer. [appset generate reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-Lỗi authentication hoặc timeout khác với generator trả tập rỗng. Không thay mọi lỗi bằng output rỗng rồi tiếp tục so sánh.
+Authentication or timeout errors differ from a generator returning an empty set. Do not replace errors with an empty output and continue comparing.
 
-### 2.2. Dry-run của create là một chế độ riêng
+### 2.2. Create Dry-Run Is a Distinct Mode
 
-Ví dụ theo tài liệu:
+Documented example:
 
 ~~~bash
 argocd appset create --dry-run candidate-appset.yaml --argocd-context lab -o json
 ~~~
 
-Đường này preview ApplicationSet qua API; status trả về có thể liệt kê các Application sẽ được quản lý. Trong phiên bản hỗ trợ định dạng được tài liệu mô tả:
+This path previews the ApplicationSet via the API; the returned status can list the Applications to be managed. On versions supporting the documented format:
 
 ~~~bash
 argocd appset create --dry-run candidate-appset.yaml --argocd-context lab -o json | jq -r '.status.resources[].name'
 ~~~
 
-Danh sách tên hữu ích để nhìn nhanh, nhưng không đủ để review source, destination hay vòng đời. Kiểm tra `--help` và hành vi với parent đã tồn tại; nếu cần lựa chọn upsert cho đúng phiên bản, giữ dry-run và xác nhận ý nghĩa trước khi dùng.
+A name list helps for a quick glance, but is not enough to review sources, destinations, or lifecycle. Check `--help` and behavior with an existing parent; if an upsert option is needed for your version, keep `--dry-run` and verify its meaning before using.
 
-Đừng bỏ `--dry-run` chỉ để lệnh “chạy được”. [Tham chiếu appset create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/).
+Do not drop `--dry-run` just to make the command "succeed". [appset create reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/).
 
-### 2.3. Kubernetes dry-run không chạy toàn bộ controller
+### 2.3. Kubernetes Dry-Run Does Not Run the Full Controller
 
 ~~~bash
 kubectl --context platform-lab apply --dry-run=server -f candidate-appset.yaml
 ~~~
 
-Lệnh này gửi yêu cầu dry-run tới Kubernetes API. Nó không lưu một parent rồi chờ ApplicationSet controller reconcile như một triển khai thật. Vì vậy, một CR vượt qua dry-run không tự chứng minh mọi Application đầu ra hợp lệ. [Kubernetes apply và dry-run](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/).
+This command sends a dry-run request to the Kubernetes API. It does not persist a parent and wait for the ApplicationSet controller to reconcile as in a real deployment. Thus, a CR passing dry-run does not prove every output Application is valid. [Kubernetes apply and dry-run](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/).
 
-Tương tự, `kubectl diff` của parent chủ yếu cho thấy thay đổi CR parent; nó không tự mở rộng diff thành toàn bộ child và workload.
+Similarly, `kubectl diff` on the parent mainly shows changes to the parent CR; it does not automatically expand the diff to all children and workloads.
 
-## 3. Chốt đầu vào để kết quả có thể tái hiện
+## 3. Pin Inputs So Results Are Reproducible
 
-### 3.1. Lưu revision và cấu hình môi trường
+### 3.1. Record Revisions and Environment Configuration
 
-Trước preview, ghi lại:
-
-~~~text
-Argo CD client/server version:
-Namespace và tên ApplicationSet:
-Revision khai báo cũ:
-Revision đề xuất:
-Nguồn generator và revision của từng nguồn:
-Cluster/SCM inventory liên quan:
-Project và policy controller hiệu lực:
-Thời điểm preview:
-Danh tính dùng để preview:
-~~~
-
-Nếu parent được render bởi Helm hoặc Kustomize, đầu vào generate phải là manifest ApplicationSet sau tầng render đó. Review chart input mà không xem parent output có thể bỏ sót giá trị thực sự được sử dụng.
-
-### 3.2. Nguồn generator và nguồn workload khác nhau
-
-Ví dụ Git generator đọc một repository inventory, còn template Application trỏ tới repository chart hoặc workload khác.
-
-Preview tập Application cần truy cập dữ liệu generator; nó không nhất thiết xác minh đầy đủ mọi repository workload, mọi chart dependency hoặc nội dung revision sẽ triển khai.
-
-Cần ghi rõ:
+Before previewing, record:
 
 ~~~text
-Nguồn quyết định Application nào tồn tại:
-Nguồn workload của từng Application:
-Revision được dùng ở mỗi tầng:
+Argo CD client/server versions:
+ApplicationSet namespace and name:
+Old declaration revision:
+Proposed revision:
+Generator sources and revision of each source:
+Relevant cluster/SCM inventory:
+Effective project and controller policy:
+Preview timestamp:
+Identity used for preview:
 ~~~
 
-Không lấy revision parent làm đại diện cho tất cả source workload nếu chúng theo dõi các ref riêng.
+If the parent is rendered by Helm or Kustomize, the input to `generate` must be the ApplicationSet manifest after that rendering layer. Reviewing chart inputs without inspecting the parent output can miss values actually used.
 
-### 3.3. Nguồn động có thể đổi sau preview
+### 3.2. Generator Source and Workload Source Differ
 
-Cluster generator phụ thuộc tập cluster/label hiện tại. Git generator phụ thuộc revision được đọc. PR/SCM generator phụ thuộc trạng thái dịch vụ bên ngoài và dữ liệu mà credential nhìn thấy.
+For example, a Git generator reads an inventory repository, while the Application template points to another chart or workload repository.
 
-Một lần preview tại T0 có thể khác lần reconcile tại T1 nếu đầu vào thay đổi. Đó là lý do cần:
+Previewing the Application set requires accessing generator data; it does not necessarily fully verify every workload repository, every chart dependency, or the revision contents to be deployed.
 
-- Pin revision phù hợp khi thiết kế cho phép.
-- Ghi lại inventory hoặc tập tham số cần thiết.
-- Chạy lại preview sát thời điểm triển khai khi nguồn biến động.
-- Kiểm tra live sau áp dụng và có tiêu chí dừng rõ ràng.
+Record explicitly:
 
-Không gọi output động là bản kế hoạch bất biến chỉ vì đã lưu thành file JSON.
+~~~text
+Source deciding which Applications exist:
+Workload source of each Application:
+Revision used at each layer:
+~~~
 
-## 4. Thu thập live đúng ownership
+Do not take the parent revision as representative of all workload sources if they track separate refs.
 
-### 4.1. Nhãn là tiện ích, owner UID là bằng chứng quan trọng
+### 3.3. Dynamic Sources Can Change After Preview
 
-Một label như `app.kubernetes.io/part-of` giúp tìm nhanh nhưng có thể thiếu, bị sửa hoặc được dùng lại. Không dùng nó làm tiêu chí duy nhất để xác định child của parent.
+The Cluster generator depends on the current cluster/label set. The Git generator depends on the revision being read. PR/SCM generators depend on external service state and whatever data credentials can see.
 
-Lấy parent UID và các Application trong namespace:
+A preview at `T0` can differ from reconciliation at `T1` if inputs change. That is why you need to:
+
+- Pin revisions appropriately when the design permits.
+- Record the inventory or parameter sets as needed.
+- Re-run preview close to deployment time when sources fluctuate.
+- Verify live state after applying and maintain clear stop criteria.
+
+Do not call dynamic output an immutable plan just because it was saved to a JSON file.
+
+## 4. Collect Live State with Proper Ownership
+
+### 4.1. Labels Are a Convenience; Owner UID Is Key Evidence
+
+A label like `app.kubernetes.io/part-of` helps quick lookups, yet can be missing, edited, or reused. Do not use it as the sole criterion to identify a parent's children.
+
+Fetch the parent UID and Applications in the namespace:
 
 ~~~bash
 kubectl --context platform-lab -n argocd get applicationset catalog-fleet -o json
@@ -189,13 +189,13 @@ kubectl --context platform-lab -n argocd get applicationset catalog-fleet -o jso
 kubectl --context platform-lab -n argocd get applications -o json
 ~~~
 
-Đối chiếu `metadata.ownerReferences` của Application với UID parent. Cùng tên parent nhưng khác UID sau khi xóa/tạo lại là một quan hệ cần điều tra riêng.
+Match each Application's `metadata.ownerReferences` against the parent UID. The same parent name with a different UID after deletion/recreation is a relationship needing separate investigation.
 
-Owner reference không phải toàn bộ quyền quản trị, nhưng là đầu vào quan trọng để biết controller đang sở hữu tài nguyên nào và vòng đời có thể tác động ra sao.
+Owner references are not the whole of governance, yet they are key input for seeing which resources a controller owns and how lifecycle may affect them.
 
-### 4.2. Ví dụ chụp snapshot bằng Bash và jq
+### 4.2. Snapshot Example with Bash and jq
 
-Các lệnh phía dưới tạo file bằng chứng trên máy người học, không áp dụng thay đổi lên cluster. Dùng thư mục lab riêng, không ghi đè báo cáo cũ.
+The commands below create evidence files on the learner's machine without applying changes to the cluster. Use a dedicated lab directory and avoid overwriting old reports.
 
 ~~~bash
 kubectl --context platform-lab -n argocd get applicationset catalog-fleet -o json > parent-live.json
@@ -205,9 +205,9 @@ kubectl --context platform-lab -n argocd get applications -o json > applications
 APPSET_UID=$(jq -er '.metadata.uid | select(type == "string" and length > 0)' parent-live.json)
 ~~~
 
-Chỉ tiếp tục khi các lệnh đọc thành công và UID hợp lệ. Trong script thực tế, phải xử lý exit code và tránh dùng file cũ còn sót khi lệnh mới lỗi.
+Proceed only when read commands succeed and the UID is valid. In real scripts, handle exit codes and avoid using stale leftover files when a new command fails.
 
-Lọc child:
+Filter children:
 
 ~~~bash
 jq --arg uid "$APPSET_UID" '
@@ -221,38 +221,38 @@ jq --arg uid "$APPSET_UID" '
 ' applications-all-live.json > applications-owned-live.json
 ~~~
 
-Giữ cả snapshot all-live để kiểm tra xung đột tên với Application không thuộc parent. Nếu chỉ giữ child đã lọc, sẽ bỏ sót Application độc lập đang chiếm một tên mà G1 muốn tạo.
+Keep the `all-live` snapshot as well to check name conflicts with Applications outside the parent. Keeping only filtered children would miss standalone Applications occupying a name `G1` wants to create.
 
-### 4.3. Phân biệt mất ownership và không còn thành viên
+### 4.3. Distinguish Lost Ownership from No-Longer-Member
 
-Một Application không có trong snapshot owned có thể:
+An Application absent from the owned snapshot may be:
 
-- Chưa được tạo.
-- Đã bị xóa.
-- Thuộc parent khác.
-- Đã bị orphan.
-- Có owner reference không còn khớp UID parent hiện tại.
+- Not created yet.
+- Deleted.
+- Owned by a different parent.
+- Orphaned.
+- Carrying an owner reference no longer matching the current parent UID.
 
-Không tự “nhận lại” bằng cách sửa owner reference chỉ vì tên giống output. Cần quy trình chuyển ownership và kiểm tra cấu hình live.
+Do not "reclaim" it by editing owner references just because its name matches output. Use an ownership transfer procedure and inspect live configuration.
 
-## 5. Chuẩn hóa output mà không xóa mất ý nghĩa
+## 5. Normalize Output Without Stripping Meaning
 
-### 5.1. Vì sao cần chuẩn hóa?
+### 5.1. Why Normalize?
 
-JSON/YAML live có status, resourceVersion, managedFields và metadata thay đổi theo thời gian. So toàn bộ file thô thường tạo nhiều nhiễu.
+Live JSON/YAML contains `status`, `resourceVersion`, `managedFields`, and metadata that change over time. Diffing raw files usually produces a lot of noise.
 
-Tuy nhiên, xóa cả metadata hoặc syncPolicy để diff ngắn lại có thể che thay đổi quan trọng. Nên dùng hai báo cáo:
+However, stripping all metadata or `syncPolicy` to shorten diffs can hide important changes. Use two reports:
 
-- Bản chiếu phục vụ so sánh khai báo: định danh, metadata được quản lý và spec.
-- Bản kiểm tra vòng đời/ownership: owner reference, finalizer, deletionTimestamp, UID và policy liên quan.
+- Declarative comparison projection: identity, managed metadata, and spec.
+- Lifecycle/ownership check: owner references, finalizers, `deletionTimestamp`, UID, and relevant policies.
 
-Giữ bản snapshot gốc làm bằng chứng; bản chuẩn hóa không thay thế nó.
+Keep the original snapshot as evidence; the normalized view does not replace it.
 
-### 5.2. Chuẩn hóa định dạng trước khi tự động hóa
+### 5.2. Normalize Format Before Automating
 
-Tùy CLI/phiên bản, JSON có thể là một danh sách, List object hoặc một luồng các object. Kiểm tra output thực tế và lỗi trước khi chọn bộ lọc.
+Depending on CLI/version, JSON may be an array, a List object, or a stream of objects. Inspect actual output and errors before picking a filter.
 
-Một bộ lọc jq minh họa hỗ trợ các dạng thông dụng, lưu thành `normalize-applications.jq`:
+An illustrative `jq` filter supporting common shapes, saved as `normalize-applications.jq`:
 
 ~~~jq
 def applications:
@@ -287,49 +287,49 @@ def applications:
 | sort_by(.namespace, .name)
 ~~~
 
-Bộ lọc dùng `jq -s` để đọc đầu vào thành một mảng tài liệu rồi chuyển về mảng Application chuẩn hóa.
+The filter uses `jq -s` to read inputs into an array of documents and then turns it into a normalized array of Applications.
 
-Giá trị fallback namespace chỉ được dùng khi đã xác nhận output bỏ namespace và môi trường lab sẽ tạo Application tại namespace đã khai báo. Không dùng fallback để đoán trong hệ thống nhiều namespace.
+The fallback namespace value should only be used once you have confirmed the output omits namespace and the lab creates Applications in the declared namespace. Do not use fallback to guess in multi-namespace systems.
 
-Bộ lọc là ví dụ kỹ thuật, không phải validator đầy đủ của mọi phiên bản. Cần kiểm tra name/spec, số lượng và định dạng trước khi dùng làm gate triển khai.
+This filter is a technical example, not a full validator across all versions. Check names/specs, counts, and format before using it as a deployment gate.
 
-### 5.3. Không tự xóa khác biệt default nếu chưa hiểu
+### 5.3. Do Not Strip Default Differences Without Understanding Them
 
-Một số field vắng mặt và field có giá trị mặc định có thể mang ý nghĩa tương đương hoặc khác nhau theo phiên bản. Trước khi thêm quy tắc normalize, cần chứng minh sự tương đương đó.
+Some absent fields and fields with default values can have equivalent or differing meanings by version. Before adding normalization rules, prove that equivalence.
 
-Không bỏ qua `automated.enabled`, `prune` hoặc toàn bộ `sources` chỉ vì chúng làm diff nhiều dòng. Đây có thể là chính những field cần review.
+Do not ignore `automated.enabled`, `prune`, or all of `sources` just because they create multi-line diffs. Those may be the exact fields needing review.
 
-Thứ tự map key có thể được ổn định bằng `jq -S`. Đừng tùy tiện sắp xếp mọi list: thứ tự source, patch hoặc cấu hình có thể có ý nghĩa.
+Map key ordering can be stabilized with `jq -S`. Do not arbitrarily sort every list: the order of sources, patches, or configs can be significant.
 
-## 6. So sánh tạo mới, không còn được sinh và cập nhật
+## 6. Comparing Created, No-Longer-Generated, and Updated
 
-### 6.1. Phép toán tập theo định danh
+### 6.1. Set Operations by Identity
 
-Gọi K0, K1 là các định danh trong G0, G1:
-
-~~~text
-Tạo mới về mặt khai báo = K1 - K0
-Không còn được sinh    = K0 - K1
-Giữ nguyên định danh   = giao của K0 và K1
-~~~
-
-“Không còn được sinh” chưa đồng nghĩa “chắc chắn bị xóa ngay”. Policy ApplicationSet, owner reference và trạng thái live quyết định hành vi thực tế.
-
-Trong nhóm giữ định danh, so spec và metadata để phát hiện cập nhật. Một destination mới cần review dù tên không đổi.
-
-### 6.2. Tên trùng phải được phát hiện trước khi dùng set
-
-Nếu chuyển ngay mảng tên thành set, các bản trùng sẽ bị mất trong phép so sánh.
-
-Trước đó cần kiểm tra:
+Let `K0`, `K1` be the identities in `G0`, `G1`:
 
 ~~~text
-Số Application đầu ra.
-Số định danh namespace/name duy nhất.
-Các nhóm định danh có nhiều hơn một bản.
+Declaratively newly created = K1 - K0
+No longer generated         = K0 - K1
+Retained identity           = intersection of K0 and K1
 ~~~
 
-Với mảng chuẩn hóa:
+"No longer generated" does not automatically mean "definitely deleted immediately". ApplicationSet policy, owner references, and live state determine actual behavior.
+
+In the retained-identity group, compare spec and metadata to detect updates. A new destination needs review even if the name did not change.
+
+### 6.2. Duplicate Names Must Be Detected Before Using Set Operations
+
+If you immediately convert a name array into a set, duplicates will disappear in the comparison.
+
+Before that, check:
+
+~~~text
+Total output Application count.
+Unique namespace/name identity count.
+Identity groups with more than one entry.
+~~~
+
+With the normalized array:
 
 ~~~bash
 jq '
@@ -341,40 +341,40 @@ jq '
 ' candidate.normalized.json
 ~~~
 
-Kết quả phải được xem xét ngay cả khi controller có cơ chế báo lỗi duplicate. Đừng đợi apply rồi mới tìm nguyên nhân thiếu Application.
+The result must be inspected even if the controller has duplicate error reporting. Do not wait until `apply` to hunt down why an Application is missing.
 
-### 6.3. Kiểm tra collision với live ngoài parent
+### 6.3. Check Collisions Against Live Apps Outside the Parent
 
-Mỗi định danh tạo mới trong G1 cần được đối chiếu với all-live. Nếu tên đã tồn tại nhưng không thuộc parent UID hiện tại, đó là xung đột ownership cần dừng để điều tra.
+Every newly created identity in `G1` must be checked against `all-live`. If the name already exists yet does not belong to the current parent UID, that is an ownership conflict requiring a stop to investigate.
 
-Không tự gọi tài nguyên đó là child cũ chỉ vì label giống. Đừng tự patch owner hoặc overwrite spec để “giải quyết collision”.
+Do not call that resource an old child just because a label matches. Do not manually patch owners or overwrite specs to "resolve collisions".
 
-### 6.4. Báo cáo nội dung thay đổi
+### 6.4. Reporting Content Changes
 
-Các field cần xem:
+Fields to inspect:
 
-| Nhóm field | Câu hỏi review |
+| Field group | Review question |
 |---|---|
-| Tên và namespace CR | Có đổi định danh hoặc tạo collision không? |
-| Project | Có chuyển ranh giới quyền không? |
-| Source/sources | Repo, revision, chart, path, ref, values có đổi không? |
-| Destination | Có đổi cluster hoặc namespace workload không? |
-| Sync policy | Auto-sync, prune, self-heal, retry hoặc sync option có đổi không? |
-| Ignore/preserved | Có tạo hoặc đóng ngoại lệ không? |
-| Metadata | Nhãn/annotation có ảnh hưởng selector, vận hành hoặc vòng đời không? |
-| Finalizer/ownership | Nếu loại bỏ thành viên thì tài nguyên nào có thể bị dọn? |
+| CR name and namespace | Did identity change or create a collision? |
+| Project | Did permission boundaries shift? |
+| Source/sources | Did repo, revision, chart, path, ref, or values change? |
+| Destination | Did target cluster or workload namespace change? |
+| Sync policy | Did auto-sync, prune, self-heal, retry, or sync options change? |
+| Ignore/preserved | Were exceptions created or closed? |
+| Metadata | Do labels/annotations affect selectors, ops, or lifecycle? |
+| Finalizer/ownership | If removing a member, which resources might be cleaned up? |
 
-Một report chỉ có tên create/delete chưa đủ để quyết định thay đổi source hoặc destination là an toàn.
+A report listing only created/deleted names is insufficient to decide whether a source or destination change is safe.
 
-## 7. Lab preview: số lượng không đổi nhưng tập khác
+## 7. Preview Lab: Unchanged Count, Different Set
 
-### 7.1. Phạm vi và dữ liệu
+### 7.1. Scope and Data
 
-Bài lab có thể thực hiện ở bước preview, chưa cần áp dụng parent. Dùng Argo CD context `lab` đúng server và CLI hỗ trợ generate.
+This lab can be done at the preview step without applying the parent. Use Argo CD context `lab` pointing to the right server and a CLI supporting `generate`.
 
-URL repository trong ví dụ là placeholder. Thay bằng nguồn phù hợp khi cần kiểm tra sâu hơn; generate của List không phải bằng chứng source workload đọc được hay project đã sẵn sàng.
+The repository URL in the example is a placeholder. Replace with an appropriate source when deeper checks are needed; List `generate` is not proof that workload sources are readable or projects are ready.
 
-Lưu `before-appset.yaml`:
+Save `before-appset.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -413,11 +413,11 @@ spec:
         namespace: '{{.namespace}}'
 ~~~
 
-Chưa có child auto-sync. Tùy môi trường, quyền preview và validation có thể yêu cầu cấu hình project/namespace tương ứng; xử lý lỗi đúng lớp, không mở project rộng để bỏ qua.
+There is no child auto-sync. Depending on the environment, preview permissions and validation may require matching project/namespace setup; handle errors at the right layer rather than opening a broad project to bypass them.
 
-### 7.2. Tạo đề xuất
+### 7.2. Create the Proposal
 
-Sao chép thành `candidate-appset.yaml` rồi chỉ thay dữ liệu List thành:
+Copy to `candidate-appset.yaml` and change only the List data to:
 
 ~~~yaml
 elements:
@@ -429,17 +429,17 @@ elements:
     revision: main
 ~~~
 
-Số phần tử vẫn là hai, nhưng kết quả kỳ vọng:
+The element count is still two, yet the expected result is:
 
-| Nhóm | Application | Thay đổi |
+| Group | Application | Change |
 |---|---|---|
-| Giữ định danh và cập nhật | `argocd/catalog-dev` | Revision main → release-lab |
-| Không còn được sinh | `argocd/catalog-test` | Thành viên test bị bỏ |
-| Tạo mới về mặt khai báo | `argocd/catalog-stage` | Destination catalog-stage |
+| Retained identity and updated | `argocd/catalog-dev` | Revision `main` → `release-lab` |
+| No longer generated | `argocd/catalog-test` | Member `test` removed |
+| Declaratively newly created | `argocd/catalog-stage` | Destination `catalog-stage` |
 
-Đừng gọi test → stage là rename tại chỗ. Tên tài nguyên Kubernetes khác nhau tạo ra các định danh khác nhau.
+Do not call `test` → `stage` an in-place rename. Different Kubernetes resource names create different identities.
 
-### 7.3. Sinh output và kiểm tra lỗi
+### 7.3. Generate Output and Check for Errors
 
 ~~~bash
 argocd appset generate before-appset.yaml --argocd-context lab -o json > before.generated.json
@@ -447,13 +447,13 @@ argocd appset generate before-appset.yaml --argocd-context lab -o json > before.
 argocd appset generate candidate-appset.yaml --argocd-context lab -o json > candidate.generated.json
 ~~~
 
-Chỉ tiếp tục khi cả hai lệnh thành công và file output có cấu trúc đúng. Trong tự động hóa, phải xử lý exit code; redirect có thể tạo file rỗng ngay cả khi lệnh phía sau thất bại.
+Proceed only when both commands succeed and output files have valid structure. In automation, handle exit codes; redirection can create empty files even when the command fails.
 
-Giữ stderr để điều tra nhưng không trộn thông báo lỗi vào JSON. Kiểm tra context/server để tránh so hai output từ hai môi trường khác nhau.
+Keep `stderr` for investigation without mixing error messages into JSON. Check context/server to avoid comparing two outputs from two different environments.
 
-### 7.4. Chuẩn hóa và đọc diff
+### 7.4. Normalize and Read Diff
 
-Với bộ lọc minh họa ở trên và namespace lab đã xác nhận:
+With the illustrative filter above and confirmed lab namespace:
 
 ~~~bash
 jq -s -S --arg app_namespace argocd -f normalize-applications.jq before.generated.json > before.normalized.json
@@ -463,11 +463,11 @@ jq -s -S --arg app_namespace argocd -f normalize-applications.jq candidate.gener
 diff -u before.normalized.json candidate.normalized.json
 ~~~
 
-`diff` có thể trả mã 1 khi có khác biệt; đó không tự là lỗi công cụ. Phải phân biệt khác biệt dự kiến với không đọc được file hoặc lỗi parse.
+`diff` can return exit code `1` when differences exist; that is not automatically a tool error. Distinguish expected diffs from unreadable files or parse errors.
 
-Đọc cả tập tên và revision. Do mảng được sắp theo định danh, diff dễ nhìn hơn nhưng không tự phân loại đúng mọi tác động nghiệp vụ.
+Read both the name set and revisions. Because the array is sorted by identity, the diff is easier to read, though it does not automatically classify every business impact properly.
 
-### 7.5. Tóm tắt tập tên bằng jq
+### 7.5. Summarize the Name Set with jq
 
 ~~~bash
 jq -n \
@@ -483,120 +483,120 @@ jq -n \
 '
 ~~~
 
-Kỳ vọng có catalog-stage ở added và catalog-test ở no_longer_generated. Nhóm retained_identity gồm catalog-dev, nhưng phải đọc diff nội dung để thấy revision thay đổi.
+Expect `catalog-stage` in `added` and `catalog-test` in `no_longer_generated`. `retained_identity` includes `catalog-dev`, yet you must read the content diff to see that `revision` changed.
 
-Không dùng báo cáo này thay bước duplicate: phép toán mảng/tập trên tên không phải kiểm tra duy nhất.
+Do not use this report to replace the duplicate check: array/set operations on names are not uniqueness checks.
 
-### 7.6. Các ca âm
+### 7.6. Negative Cases
 
-Thử trên bản sao đề xuất, không áp dụng live:
+Test on copies of the proposal without applying live:
 
-| Thay đổi | Điều cần phát hiện |
+| Change | What to catch |
 |---|---|
-| Bỏ namespace của một phần tử | Lỗi missing key khi template truy cập |
-| Hai phần tử cùng env tạo cùng tên | Duplicate identity |
-| Namespace đổi sang argocd | Destination quản trị ngoài phạm vi |
-| Tất cả phần tử bị bỏ | Tập rỗng cần điều tra/approval theo quy trình |
-| Tên template đổi tiền tố | Toàn bộ tập định danh có thể bị thay |
-| Template bật auto-sync/prune | Phạm vi tác động workload tăng |
-| Thêm phần tử tới cluster khác | Ranh giới cluster và credential cần review |
-| Tên mới trùng Application ngoài parent | Collision ownership |
+| Remove `namespace` from one element | Missing key error when template accesses it |
+| Two elements share `env`, producing same name | Duplicate identity |
+| Namespace changed to `argocd` | Out-of-scope administrative destination |
+| All elements removed | Empty set requiring investigation/approval per workflow |
+| Template name prefix changed | Entire identity set may be replaced |
+| Template enables auto-sync/prune | Workload blast radius increases |
+| Element added targeting another cluster | Cluster boundaries and credentials need review |
+| New name collides with Application outside parent | Ownership collision |
 
-`missingkey=error` không tự chặn chuỗi namespace quản trị hợp lệ về cú pháp. Cần kiểm tra policy và AppProject riêng. [Go Template và missing key](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+`missingkey=error` does not block syntactically valid administrative namespace strings. Policy and AppProject checks are still required separately. [Go Template and missing key](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-Nếu chỉ chạy generate, không có parent/child live được tạo bởi bước preview để dọn. Không cần xóa tài nguyên cluster để kết thúc lab này.
+If you only ran `generate`, no live parent/children were created by the preview step to clean up. No cluster resources need deleting to end this lab.
 
-## 8. Đối chiếu với live và policy hiệu lực
+## 8. Reconciling Against Live State and Effective Policy
 
-### 8.1. Không đồng nhất no-longer-generated với delete
+### 8.1. Do Not Equate no-longer-generated with delete
 
-Policy ApplicationSet có thể cho phép hoặc hạn chế create/update/delete. Ví dụ create-update cho phép cập nhật nhưng chặn xóa child do tập đầu ra thay đổi theo cơ chế tương ứng.
+ApplicationSet policy can permit or restrict create/update/delete. For example, `create-update` allows updates while blocking deleting children due to generated-set changes under that mechanism.
 
-Khi đó G1 không còn test nhưng L vẫn có test có thể là kết quả policy, không phải generator sai. Báo cáo nên nêu:
+When `G1` drops `test` yet `L` still contains `test`, that can be the result of policy, not a broken generator. The report should state:
 
 ~~~text
-Không còn trong G1:
+No longer in G1:
   catalog-test
 
-Policy hiệu lực:
-  Không cho ApplicationSet xóa child do thay đổi tập.
+Effective policy:
+  Does not permit ApplicationSet to delete children on set changes.
 
-Hệ quả cần quản lý:
-  Child có thể còn live và tiếp tục hoạt động theo cấu hình riêng.
+Consequence to manage:
+  Child may remain live and continue operating under its own config.
 ~~~
 
-Policy này không tự bảo vệ khỏi mọi đường xóa khi parent bị xóa qua owner reference. [Policy quản lý Application](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+This policy does not automatically protect against all deletion paths when the parent is deleted via owner references. [Application management policy](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-### 8.2. Ignore có thể làm live khác template có chủ đích
+### 8.2. Ignore Rules Can Intentionally Diverge Live from Template
 
-Nếu một child đang có ignore revision, candidate template có main chưa chắc sẽ đưa live về main. Ngược lại, đóng ignore có thể làm một thay đổi mà người review không thấy nếu chỉ nhìn generator.
+If a child currently ignores revision, a candidate template with `main` will not necessarily pull live back to `main`. Conversely, closing an ignore rule can cause a change reviewers will not see if they only inspect the generator.
 
-Đọc `ignoreApplicationDifferences`, `preservedFields` và policy toàn cục liên quan. Với sources list, cần xét giới hạn MergePatch và nguy cơ một cập nhật list làm field ngoại lệ bị thay.
+Inspect `ignoreApplicationDifferences`, `preservedFields`, and related global policies. With a `sources` list, consider MergePatch limits and the risk that a list update resets an excepted field.
 
-### 8.3. Finalizer quyết định tác động xóa workload
+### 8.3. Finalizers Determine Workload Deletion Impact
 
-Một Application không còn được sinh có thể bị controller xóa nếu policy cho phép. Tác động tiếp theo lên workload phụ thuộc finalizer và cấu hình vòng đời.
+An Application no longer generated can be deleted by the controller if policy allows. Downstream impact on workloads depends on finalizers and lifecycle settings.
 
-`preserveResourcesOnDeletion` không phải nút tắt mọi đường xóa; cần kiểm tra child live và nguồn cấu hình. Đổi field trên parent không phải bằng chứng mọi finalizer cũ đã được gỡ. [ApplicationSet deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+`preserveResourcesOnDeletion` is not a kill switch for every deletion path; inspect live children and config sources. Changing that field on the parent is not proof all old finalizers were removed. [ApplicationSet deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-Với ứng dụng có dữ liệu, cần review namespace, PVC, PV và chính sách lưu trữ riêng. Preview Application không chứng minh dữ liệu có thể khôi phục.
+For stateful applications, review namespaces, PVCs, PVs, and storage policies separately. Application preview does not prove data is recoverable.
 
-### 8.4. Destination và project là kiểm tra bắt buộc
+### 8.4. Destination and Project Are Mandatory Checks
 
-Đối chiếu project tồn tại và cho phép nguồn, cluster, namespace, loại tài nguyên theo cấu hình hiệu lực. Không chỉ đọc tên project rồi mặc định mọi thành viên đều hợp lệ. [AppProject](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+Verify the project exists and permits the source, cluster, namespace, and resource kinds per effective configuration. Do not just read a project name and assume every member is valid. [AppProject](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Một candidate chuyển ứng dụng sang cluster quản trị cần được review như thay đổi quyền và môi trường. Không coi nó là trường string vô hại trong diff.
+A candidate moving an application to an administrative cluster must be reviewed as a permission and environment change. Do not treat it as a harmless string field in a diff.
 
-## 9. Generator động làm tăng yêu cầu kiểm tra
+## 9. Dynamic Generators Raise Verification Requirements
 
-### 9.1. Git directory hoặc file
+### 9.1. Git Directory or File
 
-Đổi glob, exclude, revision hoặc cấu trúc thư mục có thể làm tập thành viên tăng/giảm. Cần xem đầu ra generator sau thay đổi, không chỉ so nội dung template.
+Changing globs, excludes, revisions, or directory structure can grow or shrink the member set. Inspect generator output after changes, not just template diffs.
 
-Git generator cũng có polling/cache/refresh tùy cấu hình. Ghi lại revision và thời điểm được đọc; không dùng dữ liệu cũ mà không biết. [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
+The Git generator also has polling/caching/refresh behavior depending on configuration. Record the revision and time read; do not unknowingly rely on stale data. [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
 
-### 9.2. Cluster và selector
+### 9.2. Cluster and Selectors
 
-Đổi label selector có thể chọn thêm cluster production. Thêm label cho một cluster cũng có thể thay đổi tập dù manifest ApplicationSet không đổi.
+Changing a label selector can pull in production clusters. Adding a label to a cluster can also alter the set even when the ApplicationSet manifest did not change.
 
-Do đó, quyền sửa metadata cluster là một phần của quyền điều khiển đầu vào. Preview cần ghi danh sách cluster/label thực sự được chọn và đối chiếu destination được phép.
+Therefore, permission to edit cluster metadata is part of controlling generator inputs. Preview should record the actual selected clusters/labels and verify permitted destinations.
 
-### 9.3. Matrix và tổ hợp
+### 9.3. Matrix and Combinations
 
-Nếu một chiều có N phần tử và chiều khác M phần tử độc lập, số tổ hợp có thể tăng theo N × M. Các điều kiện phụ thuộc hoặc lọc có thể làm số thực tế khác; luôn đếm đầu ra thực tế.
+If one dimension has `N` elements and another has `M` independent elements, combinations can scale as `N × M`. Dependent conditions or filters can alter the actual count; always count actual output.
 
-Một chiều tăng từ 5 lên 50 có thể nhân số Application của cả hệ thống. Cần có ngưỡng số lượng theo nhóm/môi trường cùng review tập đích, không chỉ ngưỡng tổng. [Matrix generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/).
+One dimension growing from 5 to 50 can multiply Applications across the whole system. Establish per-team/environment count thresholds alongside destination reviews, not just global caps. [Matrix generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/).
 
-### 9.4. PR và SCM
+### 9.4. PR and SCM
 
-Một PR mới hoặc thay đổi metadata từ bên ngoài có thể làm preview thay đổi giữa hai thời điểm. Cần xác định credential nhìn thấy repository/PR nào, nguồn nào được tin cậy và ai có thể tác động dữ liệu.
+A new PR or external metadata change can change preview output between two points in time. Determine which repositories/PRs credentials can see, which sources are trusted, and who can influence the data.
 
-Tài liệu bảo mật ApplicationSet yêu cầu kiểm soát nguồn quyết định đầu ra, đặc biệt khi project được template. Preview đúng tại một thời điểm không thay quyền kiểm soát nguồn đó. [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+ApplicationSet security docs require controlling sources that decide output, especially when `project` is templated. A clean preview at one moment does not replace controlling those sources. [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-## 10. Review workload sau khi tập Application đã rõ
+## 10. Reviewing Workloads After the Application Set Is Clear
 
-Generate trả Application CR, không phải toàn bộ Deployment/Service đã render từ từng source.
+Generate returns Application CRs, not the full Deployments/Services rendered from each source.
 
-Với mỗi nhóm Application có cấu hình khác nhau, cần kiểm tra tiếp:
+For each group of Applications with distinct configs, check further:
 
 ~~~text
-Source workload có truy cập được không?
-Revision/chart/path có tồn tại không?
-Helm values hoặc Kustomize overlay có đúng không?
-Manifest cuối cùng thuộc namespace và loại tài nguyên được phép không?
-Có hook, prune, replace/force hoặc migration không?
-Ứng dụng có dữ liệu cần kế hoạch chuyển đổi không?
+Is the workload source accessible?
+Do the revision/chart/path exist?
+Are Helm values or Kustomize overlays right?
+Do final manifests belong to allowed namespaces and resource kinds?
+Are there hooks, prunes, replace/force, or migrations?
+Do stateful apps require transition plans?
 ~~~
 
-Không apply trực tiếp các Application output để “thử trước” nếu ApplicationSet là chủ thể sẽ quản lý chúng. Làm vậy có thể tạo ownership và thao tác triển khai ngoài kế hoạch.
+Do not directly apply output Applications to "pre-test" if ApplicationSet will be the actor managing them. Doing so can create unplanned ownership and deployment actions.
 
-Nếu cần lab live, áp dụng parent trong phạm vi đã chuẩn bị, tắt auto-sync khi mục tiêu chỉ là kiểm tra child, rồi kiểm chứng workload riêng theo bước được duyệt.
+If a live lab check is needed, apply the parent in a prepared scope, keep auto-sync off when the goal is only checking children, and then verify workloads in an approved step.
 
-## 11. Đưa kết quả preview vào quy trình triển khai
+## 11. Integrating Preview Results into the Deployment Workflow
 
-### 11.1. Gắn bằng chứng với commit
+### 11.1. Tie Evidence to the Commit
 
-Bản report nên ghi:
+A report should record:
 
 ~~~text
 Candidate commit:
@@ -604,7 +604,7 @@ Baseline commit:
 Generator source revisions:
 Preview timestamp:
 Client/server versions:
-Parent namespace/name/UID nếu đã tồn tại:
+Parent namespace/name/UID if already existing:
 
 Application counts:
 Added identities:
@@ -618,88 +618,88 @@ Workload validation still required:
 Reviewer conclusion:
 ~~~
 
-Một approval cho commit A không tự chứng minh commit B thêm sau đó đã được review. Nếu generator dùng nguồn động, phải ghi cả phần không được khóa bởi commit parent.
+Approval for commit A does not automatically prove commit B added later was reviewed. If the generator uses dynamic sources, record everything not pinned by the parent commit too.
 
-### 11.2. Gate tự động cần tránh “xanh giả”
+### 11.2. Automated Gates Must Avoid "False Greens"
 
-Các điều kiện cần phân biệt:
+Conditions to distinguish:
 
-- Lệnh preview lỗi.
-- Output không parse được.
-- Output hợp lệ nhưng rỗng.
-- Output không rỗng và có thay đổi dự kiến.
-- Output có field/destination ngoài phạm vi.
-- Chưa lấy được live đầy đủ do thiếu quyền.
+- Preview command errored.
+- Output failed to parse.
+- Output is valid yet empty.
+- Output is non-empty and has expected changes.
+- Output contains out-of-scope fields/destinations.
+- Failed to fetch full live state due to missing permissions.
 
-Không biến các tình huống đầu thành mảng rỗng rồi báo “không có thay đổi”. Khi thiếu dữ liệu cần thiết, report phải nói chưa đủ bằng chứng.
+Do not turn the first cases into empty arrays and report "no changes". When required data is missing, the report must state there is insufficient evidence.
 
-Gate nên kiểm tra cả số lượng, định danh, nội dung và policy. Một thay đổi giữ nguyên count nhưng chuyển toàn bộ destination vẫn phải bị phát hiện.
+Gates should check counts, identities, contents, and policies. A change keeping the count constant while shifting every destination must still be flagged.
 
-### 11.3. Tránh thay đổi nguồn trong lúc đo
+### 11.3. Avoid Changing Sources Mid-Measurement
 
-Nếu baseline file, candidate file hoặc inventory thay đổi giữa các bước, cần chạy lại phần liên quan. Hash hoặc commit giúp xác định chính xác artifact đã preview.
+If baseline files, candidate files, or inventory change between steps, re-run the affected checks. Hashes or commits pinpoint the exact artifact previewed.
 
-Đối với nguồn động, có thể cần một cửa sổ triển khai ngắn và lần kiểm tra ngay trước áp dụng. Không hứa tính nguyên tử khi hệ thống không cung cấp cơ chế đó.
+For dynamic sources, a short deployment window and an immediate pre-apply check may be needed. Do not promise atomicity when the system provides no such mechanism.
 
-## 12. Sau khi áp dụng vẫn cần đối soát lại
+## 12. Re-Verify Live State After Applying
 
-Preview giảm bất ngờ, nhưng không thay việc kiểm tra live:
+Preview reduces surprises, but does not replace live checks:
 
-1. Xác nhận parent live đúng revision/spec đã review.
-2. Kiểm tra conditions/events của ApplicationSet.
-3. Lấy lại child theo owner UID.
-4. So tên và spec với G1 cùng các ngoại lệ hợp lệ.
-5. Xác định Application không còn được sinh đã được xử lý theo policy.
-6. Kiểm tra sync/health/workload của từng nhóm ứng dụng.
-7. Đánh giá những thay đổi do nguồn động xuất hiện sau preview.
+1. Confirm live parent matches the reviewed revision/spec.
+2. Inspect ApplicationSet conditions/events.
+3. Re-fetch children by owner UID.
+4. Compare names and specs against `G1` plus valid exceptions.
+5. Verify no-longer-generated Applications were handled per policy.
+6. Inspect sync/health/workloads for each application group.
+7. Assess any changes from dynamic sources that appeared after preview.
 
-Một parent đã lưu thành công không chứng minh mọi child cập nhật thành công. Một child đúng spec chưa chứng minh rollout thành công.
+A successfully saved parent does not prove all children updated successfully. A child with the right spec does not prove the rollout succeeded.
 
-Nếu kết quả lệch, cần phân loại: input thay đổi, policy ngăn update/delete, ignore, conflict ownership, lỗi generator hay lỗi workload. Không lập tức xóa child hoặc tăng quyền để ép đạt count.
+If results diverge, classify the cause: input changed, policy blocked update/delete, ignore active, ownership conflict, generator error, or workload error. Do not immediately delete children or widen permissions to force the count to match.
 
-## 13. Chẩn đoán các kết quả khó hiểu
+## 13. Diagnosing Confusing Results
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Count đúng nhưng ứng dụng khác | Định danh trước/sau và thuật toán tên |
-| Preview rỗng | Nguồn thực sự rỗng hay lỗi đọc bị che? Selector/revision có đúng không? |
-| Có Application thiếu trong live | Policy, errors, collision, namespace và quyền controller |
-| No-longer-generated vẫn còn | Delete policy, reconcile, ownership |
-| Tên mới đã tồn tại | Owner UID, nguồn quản lý khác, Application orphan |
-| Generate thành công nhưng source lỗi | Preview chưa kiểm chứng đầy đủ workload source |
-| Spec diff nhiều nhiễu | Normalization, defaulting, metadata; đừng xóa field nhạy cảm |
-| Live revision không theo G1 | Ignore, policy update, override hoặc writer khác |
-| Lần preview sau khác lần trước | Nguồn động/cache/ref thay đổi hoặc server khác |
-| Child bị xóa kéo workload đi | Finalizer và vòng đời chưa được review |
-| Kubectl dry-run pass nhưng generate fail | Hai bước kiểm tra khác nhau |
-| CLI lỗi quyền | Danh tính preview chưa đủ; không diễn giải thành tập rỗng |
+| Count matches yet apps differ | Before/after identities and naming algorithm |
+| Empty preview | Is source genuinely empty or was a read error masked? Are selector/revision right? |
+| Application missing in live | Policy, errors, collisions, namespace, and controller permissions |
+| No-longer-generated still exists | Delete policy, reconciliation, ownership |
+| New name already exists | Owner UID, other management source, orphaned Application |
+| Generate succeeds yet source fails | Preview did not fully verify workload source |
+| Spec diff is noisy | Normalization, defaulting, metadata; do not strip sensitive fields |
+| Live revision doesn't match G1 | Ignore, update policy, override, or another writer |
+| Second preview differs from first | Dynamic source/cache/ref changed or different server |
+| Deleting child takes workload with it | Unreviewed finalizer and lifecycle |
+| `kubectl` dry-run passes yet `generate` fails | Two different check steps |
+| CLI permission error | Preview identity insufficient; do not interpret as empty set |
 
-Khi cần log, bảo vệ thông tin source, credential và metadata nhạy cảm. Không đính kèm toàn bộ Secret để chứng minh lỗi repository.
+When logs are needed, protect source details, credentials, and sensitive metadata. Do not attach entire Secrets to prove a repository error.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao cần ba trạng thái G0, G1 và L thay vì chỉ so candidate với live?
-2. Hai tập cùng số lượng có thể khác tác động như thế nào?
-3. Vì sao namespace của Application phải có trong định danh?
-4. Nhãn có đủ xác định ownership không? UID giúp giải quyết tình huống nào?
-5. Tại sao cần kiểm tra duplicate trước khi dùng phép toán tập?
-6. No-longer-generated có luôn đồng nghĩa bị xóa ngay không?
-7. Kubernetes dry-run của parent có kiểm chứng đầy đủ generator không?
-8. Generate có chứng minh chart hoặc path workload triển khai thành công không?
-9. Vì sao phải lưu revision và thời điểm khi nguồn generator động?
-10. Ngoại lệ ignore hoặc create-only làm phép so với live thay đổi ra sao?
-11. Một tên mới trùng Application độc lập nên được xử lý thế nào?
-12. Bằng chứng nào cần có để reviewer chấp thuận tác động lên destination hoặc vòng đời?
+1. Why are three states `G0`, `G1`, and `L` needed instead of comparing only candidate against live?
+2. How can two sets with the same count have different impacts?
+3. Why must an Application's namespace be included in its identity?
+4. Are labels enough to prove ownership? Which situation does UID resolve?
+5. Why must duplicates be checked before running set operations?
+6. Does "no longer generated" always mean deleted immediately?
+7. Does a Kubernetes dry-run of the parent fully verify the generator?
+8. Does `generate` prove a workload chart or path deploys successfully?
+9. Why record revisions and timestamps when generator sources are dynamic?
+10. How do ignore exceptions or `create-only` affect comparisons against live?
+11. How should a new name colliding with a standalone Application be handled?
+12. What evidence does a reviewer need to approve destination or lifecycle impacts?
 
-Bài thực hành đạt mục tiêu khi người học đưa ra được danh sách tạo, cập nhật, không còn được sinh và xung đột; giải thích tác động theo policy live; đồng thời nêu rõ những gì preview chưa kiểm chứng.
+The hands-on lab achieves its goal when the learner produces lists of created, updated, no-longer-generated, and colliding Applications; explains impacts under live policies; and states clearly what preview has not yet verified.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-Đối chiếu đúng phiên bản CLI, server và CRD đang dùng. Các liên kết stable có thể cập nhật; định dạng output và tính năng preview cần được xác nhận trước khi tự động hóa.
+Verify against your exact CLI, server, and CRD versions. `stable` links can update; output formats and preview features should be confirmed before automating.
 
-- [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/) và [appset create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/)
+- [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/) and [appset create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/)
 - [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/)
 - [ApplicationSet deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/)
-- [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/) và [Matrix generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/)
-- [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/) và [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/)
-- [AppProject](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/) và [Kubernetes apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/)
+- [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/) and [Matrix generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/)
+- [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/) and [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/)
+- [AppProject](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/) and [Kubernetes apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/)

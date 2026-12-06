@@ -1,60 +1,60 @@
-# Phân biệt thời gian do client cung cấp với thời gian do server ghi nhận
+# Distinguishing Client-Supplied Time from Server-Recorded Time
 
-## 1. Một sự kiện có thể có nhiều mốc thời gian đúng
+## 1. An Event Can Have Multiple Valid Timestamps
 
-Một nhân viên giao hàng dùng ứng dụng di động để xác nhận đã giao kiện hàng. Lúc 15:20, thiết bị không có mạng nên lưu sự kiện cục bộ. Đến 15:32, ứng dụng kết nối trở lại và gửi request. Server nhận lúc 15:32:03, xử lý xong lúc 15:32:06.
+A delivery courier uses a mobile app to confirm package delivery. At 15:20, the device has no network, so it stores the event locally. At 15:32, the app reconnects and sends the request. The server receives it at 15:32:03 and finishes processing at 15:32:06.
 
-Hỏi: **Thời điểm giao hàng là 15:20 hay 15:32?** Cả hai đều có thể quan trọng, nhưng mô tả **những sự việc khác nhau**:
+Question: **Was the delivery time 15:20 or 15:32?** Both can be important, yet they describe **different facts**:
 
-- **15:20**: thời điểm thiết bị hoặc người dùng *khai báo* sự kiện giao hàng đã xảy ra.
-- **15:32:03**: thời điểm server nhận được thông tin về sự kiện.
-- **15:32:06**: thời điểm quá trình xử lý của server hoàn tất.
+- **15:20**: the time the device or user *reported* that the delivery event occurred.
+- **15:32:03**: the time the server received information about the event.
+- **15:32:06**: the time server processing completed.
 
-Nếu hệ thống dùng một trường `timestamp` chung cho cả ba, báo cáo nghiệp vụ, kiểm toán, SLA và xử lý dữ liệu đến trễ rất dễ sai. Nếu thay thời điểm client cung cấp bằng thời điểm server nhận, ta đánh mất thông tin về hoạt động ngoài đời thực. Nếu coi thời điểm client gửi là sự thật chắc chắn, ta lại tin một đồng hồ hoặc một dữ liệu mà server không kiểm soát.
+If a system uses a single generic `timestamp` field for all three, business reports, audits, SLAs, and late-arriving data handling easily go wrong. Replacing client-supplied time with server-received time loses real-world activity context. Treating client-supplied time as absolute truth means trusting a clock or payload the server does not control.
 
-Trong chương **Ngữ nghĩa của trường dữ liệu và các trường hợp biên** của module `INTEGRATION_API_FUNDAMENTALS`, bài học này giúp xác định **ai ghi nhận từng timestamp, timestamp đại diện cho sự kiện nào, có đáng tin đến mức nào và được sử dụng cho quyết định gì**. Đây là một phần của hợp đồng API về dữ liệu, HTTP, bảo mật, độ tin cậy và khả năng tương thích.
+In the **Data Field Semantics and Edge Cases** chapter of module `INTEGRATION_API_FUNDAMENTALS`, this lesson helps determine **who records each timestamp, which event it represents, how trustworthy it is, and which decisions may rely on it**. This is part of the API contract covering data, HTTP, security, reliability, and compatibility.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng / Thiết bị
+    participant U as User / Device
     participant C as Mobile Client
     participant API as Ingestion API
     participant DB as Database
     participant W as Worker
-    U->>C: Giao hàng lúc 15:20 (giờ thiết bị)
-    Note over C: Offline: lưu occurredAt do client cung cấp
-    C->>API: POST sự kiện lúc 15:32
-    Note over API: Ghi nhận receivedAt tại điểm tiếp nhận được chọn
-    API->>DB: Lưu sự kiện và acceptedAt
+    U->>C: Delivered at 15:20 (device clock)
+    Note over C: Offline: store client-supplied occurredAt
+    C->>API: POST event at 15:32
+    Note over API: Record receivedAt at chosen intake boundary
+    API->>DB: Save event and acceptedAt
     API-->>C: 202 + eventId + timestamps
-    DB->>W: Công việc chờ xử lý
-    W->>DB: Xử lý và ghi processedAt
+    DB->>W: Pending job
+    W->>DB: Process and record processedAt
 ```
 
-Sơ đồ là ví dụ khái niệm. Thời điểm thực của `receivedAt`, `acceptedAt` và `processedAt` phụ thuộc **điểm đo và quy tắc ghi dữ liệu được hệ thống định nghĩa**; tên field không tự tạo ra bảo đảm chính xác hay tính nguyên tử.
+This diagram is a conceptual example. The exact times of `receivedAt`, `acceptedAt`, and `processedAt` depend on the **measurement points and persistence rules defined by the system**; field names alone do not guarantee accuracy or atomicity.
 
-## 2. Phân loại timestamp theo nguồn gốc và ý nghĩa
+## 2. Classifying Timestamps by Origin and Meaning
 
-Không có một bộ tên timestamp bắt buộc cho mọi API. Bảng dưới là các **quy ước đặt tên đề xuất** để phân biệt những mốc dễ bị lẫn.
+There is no mandatory set of timestamp names across all APIs. The table below lists **recommended naming conventions** to distinguish commonly confused timestamps.
 
-| Trường minh họa | Ai xác định? | Sự kiện được mô tả | Có thể dùng để làm gì? |
+| Illustrative Field | Who Determines It? | Event Described | What Can It Be Used For? |
 | --- | --- | --- | --- |
-| `clientOccurredAt` hoặc `occurredAt` | Client/thiết bị/người nhập, trừ khi hợp đồng nói khác | Thời điểm phía nguồn cho rằng sự kiện thực tế xảy ra | Dòng thời gian nghiệp vụ, trải nghiệm offline, điều tra sự kiện |
-| `clientSentAt` | Client | Thời điểm client bắt đầu gửi request theo đồng hồ của nó | Chẩn đoán trễ gửi, **không** phải chứng cứ server nhận |
-| `serverReceivedAt` | Server hoặc gateway đã được chỉ rõ | Thời điểm một thành phần server quan sát request/message đi vào | Theo dõi ingestion delay, đối chiếu vận hành |
-| `acceptedAt` | Server quản lý việc tiếp nhận | Thời điểm request được chấp nhận theo cam kết API | Bắt đầu đo thời gian xử lý sau tiếp nhận |
-| `createdAt` | Thường server/nguồn dữ liệu sở hữu resource | Thời điểm resource được tạo theo quy tắc công bố | Lịch sử vòng đời, sắp xếp tài nguyên |
-| `updatedAt` | Thường server/nguồn dữ liệu sở hữu resource | Thời điểm cập nhật gần nhất được hệ thống công nhận | Đồng bộ, audit bổ trợ, thông tin hiển thị |
-| `processedAt` | Worker/server xử lý | Thời điểm xử lý hoàn tất theo một định nghĩa cụ thể | Độ trễ xử lý, vận hành, SLA |
-| `publishedAt` | Producer hoặc relay sự kiện | Thời điểm một sự kiện được công bố vào kênh truyền | Đo độ trễ publish/relay |
-| `effectiveAt` | Nghiệp vụ hoặc hệ thống có thẩm quyền | Thời điểm một quy tắc, giá, hợp đồng hay trạng thái **có hiệu lực** | Tính hiệu lực pháp lý/nghiệp vụ theo chính sách |
-| `expiresAt` | Hệ thống/cơ chế chính sách | Thời điểm điều kiện hoặc quyền không còn hiệu lực | TTL, hạn token/đơn giá, thời hạn sử dụng |
+| `clientOccurredAt` or `occurredAt` | Client/device/submitter, unless contract states otherwise | When the source claims the event actually happened | Business timelines, offline UX, event investigation |
+| `clientSentAt` | Client | When the client began sending the request per its own clock | Diagnosing send delay, **not** proof of server receipt |
+| `serverReceivedAt` | Specified server or gateway | When a server component observed the incoming request/message | Tracking ingestion delay, operational reconciliation |
+| `acceptedAt` | Intake-managing server | When the request was accepted under API guarantees | Starting post-acceptance processing latency measurement |
+| `createdAt` | Usually resource-owning server/data source | When the resource was created per published rules | Lifecycle history, resource ordering |
+| `updatedAt` | Usually resource-owning server/data source | Most recent update recognized by the system | Syncing, supplementary audit, display info |
+| `processedAt` | Processing worker/server | When processing completed under a specific definition | Processing latency, operations, SLA |
+| `publishedAt` | Event producer or relay | When an event was published to a transport channel | Measuring publish/relay lag |
+| `effectiveAt` | Business logic or authoritative system | When a rule, price, contract, or state **takes effect** | Legal/business validity per policy |
+| `expiresAt` | System/policy mechanism | When a condition or entitlement stops being valid | TTL, token/quote expiry, usage deadline |
 
-**Lưu ý:** `occurredAt` trong sự kiện do một hệ thống nội bộ phát cũng có thể là **timestamp do server có thẩm quyền ghi nhận**, không phải luôn do client nhập. Điều quan trọng là **nguồn gốc được tài liệu hóa**, không phải chỉ đoán qua tên.
+**Note:** `occurredAt` in an event emitted by an internal system can also be a **server-recorded authoritative timestamp**, not always client-entered. What matters is **documented origin**, not guessing from the field name.
 
-### 2.1. Đừng đồng nhất thời điểm resource được tạo với thời điểm sự kiện xảy ra
+### 2.1. Do Not Equate Resource Creation Time with Event Occurrence Time
 
-Một đơn giao hàng được tạo trong hệ thống lúc 10:00 ngày 27/11, giao thật lúc 15:20 và biên bản giao được đồng bộ lúc 15:32. Ba mốc có thể là:
+A delivery order is created in the system at 10:00 on Nov 27, actually delivered at 15:20, and the delivery confirmation syncs at 15:32. Three timestamps could be:
 
 ```json
 {
@@ -65,37 +65,37 @@ Một đơn giao hàng được tạo trong hệ thống lúc 10:00 ngày 27/11,
 }
 ```
 
-`createdAt` thuộc **vòng đời tài nguyên**, `clientOccurredAt` thuộc **hoạt động thực tế theo lời khai từ nguồn**, và `serverReceivedAt` thuộc **quá trình nhận dữ liệu**. Nếu một báo cáo dùng `createdAt` để tính giờ giao hàng, sai sót không đến từ định dạng ISO 8601 mà đến từ **sai ngữ nghĩa của field**.
+`createdAt` belongs to the **resource lifecycle**, `clientOccurredAt` belongs to **real-world activity as reported by the source**, and `serverReceivedAt` belongs to **data ingestion**. If a report uses `createdAt` to calculate delivery time, the bug stems not from ISO 8601 formatting but from **wrong field semantics**.
 
-### 2.2. Một mốc thời gian có thể không tồn tại
+### 2.2. A Timestamp May Not Exist
 
-Thiết bị cũ không lưu thời gian sự kiện; một batch nhập dữ liệu lịch sử không có bằng chứng về thời điểm gốc. Trong trường hợp đó:
+An older device may not record event time; a historical batch import may lack evidence of original occurrence time. In such cases:
 
-- `clientOccurredAt` có thể được công bố là **không bắt buộc** và vắng mặt, nếu nghiệp vụ cho phép.
-- Server **không nên âm thầm điền `serverReceivedAt` vào `clientOccurredAt`** như thể hai mốc tương đương.
-- Nếu cần suy ra gần đúng, dùng field và metadata riêng như `estimatedOccurredAt`, `timeSource: "estimated"` hoặc `timeConfidence` theo hợp đồng.
+- `clientOccurredAt` can be published as **optional** and omitted, if business rules permit.
+- The server **must not silently populate `serverReceivedAt` into `clientOccurredAt`** as if both were equivalent.
+- If an approximation is required, use separate fields and metadata such as `estimatedOccurredAt`, `timeSource: "estimated"`, or `timeConfidence` per contract.
 
-Thiếu thông tin là một trạng thái dữ liệu thực tế; nó không tự động biến thành thời điểm hiện tại.
+Missing information is an actual data state; it does not automatically become the current time.
 
-## 3. Tách biệt thời gian sự kiện, thời gian nhận và thời gian xử lý
+## 3. Separating Event Time, Receive Time, and Processing Time
 
-Trong một pipeline tích hợp:
+In an integration pipeline:
 
 ```text
-Sự kiện xảy ra ---> Client ghi nhận ---> Client gửi request
-     |                                       |
-     |                                  Server nhận
-     |                                       |
-     |                                  Lưu/accepted
-     |                                       |
-     |                                  Queue / Retry
-     |                                       |
-     |                                  Worker xử lý xong
-     v                                       v
-event time                              processing time
+Event occurs ---> Client records ---> Client sends request
+     |                                    |
+     |                               Server receives
+     |                                    |
+     |                               Persist / accepted
+     |                                    |
+     |                               Queue / Retry
+     |                                    |
+     |                               Worker finishes
+     v                                    v
+event time                          processing time
 ```
 
-Với dữ liệu mẫu:
+Sample data:
 
 ```json
 {
@@ -108,56 +108,56 @@ Với dữ liệu mẫu:
 }
 ```
 
-Cùng biểu diễn về UTC (giả sử đồng hồ chính xác):
+Expressed in UTC (assuming accurate clocks):
 
-- `clientOccurredAt` = 08:20:00Z;
-- `clientSentAt` = 08:31:58Z;
-- `serverReceivedAt` = 08:32:03Z;
-- `acceptedAt` = 08:32:04Z;
-- `processedAt` = 08:32:06Z.
+- `clientOccurredAt` = `08:20:00Z`;
+- `clientSentAt` = `08:31:58Z`;
+- `serverReceivedAt` = `08:32:03Z`;
+- `acceptedAt` = `08:32:04Z`;
+- `processedAt` = `08:32:06Z`.
 
-Từ đó có thể ước tính **độ trễ từ lúc client cho rằng sự kiện xảy ra đến lúc server nhận** là 12 phút 3 giây. Tuy nhiên, đây là độ trễ **ước tính**, vì timestamp phía client có thể sai lệch. Khoảng giữa `serverReceivedAt` và `processedAt` là 3 giây trong ví dụ, nhưng còn phụ thuộc các mốc được đo trên **những đồng hồ server khác nhau có đồng bộ đủ tốt hay không**.
+From this we can estimate the **delay from when the client believes the event occurred to when the server received it** as 12 minutes and 3 seconds. However, this is an **estimated** delay, as the client timestamp may be skewed. The interval between `serverReceivedAt` and `processedAt` is 3 seconds in the example, yet depends on **whether the different server clocks measuring them are sufficiently synchronized**.
 
-### 3.1. Đừng suy ra thời gian mạng chỉ bằng phép trừ hai đồng hồ
+### 3.1. Do Not Infer Network Time by Subtracting Two Clocks
 
-Nếu client gửi `clientSentAt=08:31:58Z` và server ghi `receivedAt=08:32:03Z`, phép trừ ra 5 giây **không nhất thiết là network latency**. Khoảng này có thể gồm thời gian nằm trong hàng đợi client, DNS/TCP/TLS, gateway, proxy và **clock skew**. Khi so sánh hai đồng hồ độc lập, sai lệch đồng hồ có thể lớn hơn chính thời gian truyền.
+If a client sends `clientSentAt=08:31:58Z` and the server records `receivedAt=08:32:03Z`, subtracting to get 5 seconds **is not necessarily network latency**. That span can include client queue wait, DNS/TCP/TLS, gateway, proxies, and **clock skew**. Comparing two independent clocks can yield clock skew larger than actual transit time.
 
-Để đo thời gian thực thi trong **một process**, nên dùng đồng hồ đo khoảng thời gian monotonic/performance timer của nền tảng, không lấy `Date.now()` trừ rồi giả định không có bước điều chỉnh đồng hồ. Khi đo giữa nhiều máy, cần tracing/timestamp có nguồn rõ và mức sai số được chấp nhận.
+To measure execution time within **one process**, use the platform's monotonic/performance timer rather than subtracting `Date.now()` and assuming no clock adjustments occur. When measuring across multiple machines, use tracing/timestamps with clear origins and acceptable error margins.
 
-## 4. Đồng hồ của client và server không tuyệt đối giống nhau
+## 4. Client and Server Clocks Are Never Guaranteed Identical
 
-Client có thể là trình duyệt, điện thoại, máy POS, bộ cảm biến, một server đối tác hoặc một batch job. Mỗi nguồn có **đồng hồ riêng**, có thể bị chỉnh tay, lệch múi giờ, mất đồng bộ hoặc sai cấu hình.
+Clients may be browsers, phones, POS terminals, sensors, partner servers, or batch jobs. Each source has **its own clock**, which may be manually altered, in the wrong timezone, unsynchronized, or misconfigured.
 
-| Nguồn lệch | Ví dụ | Rủi ro |
+| Skew Source | Example | Risk |
 | --- | --- | --- |
-| Đồng hồ thiết bị bị chỉnh tay | Người dùng đặt điện thoại sớm 15 phút. | Event từ “tương lai” so với server. |
-| NTP hoặc dịch vụ đồng bộ gặp sự cố | Server A nhanh hơn server B 2 giây. | Nhầm thứ tự event; duration âm giữa hai node. |
-| Ứng dụng offline nhiều giờ | Event xảy ra 09:00 nhưng gửi 14:00. | Server nhận muộn; thống kê theo ngày giờ nhận bị lệch. |
-| Chuyển vùng hoặc đổi múi giờ | Một đơn được tạo ở Hà Nội, xử lý ở London. | Lọc/sắp xếp sai nếu lưu giờ địa phương không kèm offset. |
-| DST ở nơi có giờ mùa hè | Một mốc `02:30` có thể không tồn tại hoặc lặp hai lần. | Lịch hẹn và hạn nghiệp vụ bị lệch. |
-| Thư viện serialize khác nhau | Client gửi epoch giây, backend hiểu epoch mili-giây. | Lệch hàng chục nghìn năm. |
-| Độ chính xác khác nhau | App gửi tới giây, DB lưu tới microsecond. | So sánh equality, update version hoặc pagination sai. |
+| Manually adjusted device clock | User sets phone 15 minutes fast. | Events appear from the “future” relative to server. |
+| NTP or time sync failure | Server A runs 2 seconds ahead of server B. | Misordered events; negative durations between nodes. |
+| App offline for hours | Event occurred at 09:00 but sent at 14:00. | Server receives late; reports grouped by receive date skew. |
+| Roaming or timezone switch | Order created in Hanoi, processed in London. | Filtering/sorting errors if local time is stored without offset. |
+| DST in regions with summer time | `02:30` may not exist or may repeat twice. | Appointments and business deadlines shift. |
+| Differing serialization libraries | Client sends epoch seconds; backend reads epoch milliseconds. | Off by tens of thousands of years. |
+| Differing precisions | App sends seconds; DB stores microseconds. | Equality checks, version updates, or pagination break. |
 
-NTP và dịch vụ đồng bộ thời gian giúp hạn chế sai lệch, nhưng **không biến mọi timestamp thành một trật tự toàn cục tuyệt đối**. Khi hệ thống phân tán cần thứ tự nghiệp vụ mạnh, hãy bổ sung **version, sequence, causal ID hoặc transaction order** thay vì chỉ dựa vào `createdAt`.
+NTP and time synchronization services limit drift, yet **do not turn every timestamp into an absolute global total order**. When a distributed system requires strict business ordering, add **versions, sequences, causal IDs, or transaction ordering** instead of relying solely on `createdAt`.
 
-### 4.1. Server timestamp cũng cần định nghĩa điểm ghi
+### 4.1. Server Timestamps Also Need a Defined Recording Point
 
-“Do server ghi nhận” không có nghĩa mọi hệ thống đều đặt field ở cùng thời điểm:
+“Server-recorded” does not mean every system assigns the field at the exact same moment:
 
-- Gateway nhận request lúc 08:32:03, nhưng API worker thấy request lúc 08:32:04.
-- Ứng dụng tạo object `createdAt` trước khi ghi database; transaction commit lúc 08:32:05.
-- Trong một số database, hàm thời gian có thể được đánh giá theo **đầu transaction**, theo statement hoặc theo đồng hồ thực tùy hệ quản trị và hàm sử dụng.
-- Một event được ghi vào outbox tại commit, nhưng relay công bố lên broker sau đó hàng chục giây.
+- Gateway receives the request at 08:32:03, while the API worker sees it at 08:32:04.
+- The app constructs an object's `createdAt` before database write; transaction commits at 08:32:05.
+- In some databases, time functions evaluate at **transaction start**, per statement, or per wall clock depending on DBMS and function.
+- An event is written to the outbox on commit, yet the relay publishes it to the broker tens of seconds later.
 
-Vì vậy, nếu hợp đồng nói `acceptedAt` là thời điểm **server đã ghi nhận yêu cầu bền vững**, code không được chỉ gán thời điểm lúc request vừa tới rồi trả `202` trước khi lưu bất kỳ dữ liệu nào. Nếu hợp đồng chỉ nói `receivedAt` là **thời điểm gateway quan sát request**, nó không thể được diễn giải thành thời điểm database đã commit.
+Thus, if the contract states `acceptedAt` is when **the server durably persisted the request**, code must not assign it upon request arrival and return `202` before saving anything. If the contract defines `receivedAt` as **when the gateway observed the request**, it cannot be interpreted as database commit time.
 
-## 5. Biểu diễn thời gian: RFC 3339, offset, UTC và múi giờ
+## 5. Time Representations: RFC 3339, Offsets, UTC, and Time Zones
 
-Định dạng chỉ trả lời câu hỏi **viết thời gian như thế nào**. Ngữ nghĩa field vẫn phải được giải thích riêng.
+Formatting only answers **how to write the time**. Field semantics must still be explained separately.
 
-### 5.1. Timestamp có offset
+### 5.1. Timestamps with Offsets
 
-Đối với một mốc thời gian cụ thể (*instant*), API JSON thường dùng chuỗi tương thích **RFC 3339**, ví dụ:
+For a specific point in time (*instant*), JSON APIs commonly use **RFC 3339**-compatible strings, e.g.:
 
 ```json
 {
@@ -166,24 +166,24 @@ Vì vậy, nếu hợp đồng nói `acceptedAt` là thời điểm **server đ�
 }
 ```
 
-Ở đây:
+Here:
 
-- `T` phân cách ngày và giờ;
-- `+07:00` là độ lệch thời gian so với UTC trong chuỗi;
-- `Z` biểu thị UTC offset 0;
-- `2026-11-27T15:20:00+07:00` tương ứng `2026-11-27T08:20:00Z`.
+- `T` separates date and time;
+- `+07:00` is the time offset from UTC in the string;
+- `Z` denotes UTC offset 0;
+- `2026-11-27T15:20:00+07:00` equals `2026-11-27T08:20:00Z`.
 
-**Lưu ý:** `+07:00` là **offset**, không phải định danh múi giờ IANA như `Asia/Ho_Chi_Minh`. Với sự kiện lịch trong tương lai, một offset hiện tại không tự mô tả quy tắc thay đổi giờ theo mùa tại mọi địa điểm.
+**Note:** `+07:00` is an **offset**, not an IANA timezone identifier like `Asia/Ho_Chi_Minh`. For future scheduled events, a current offset does not describe seasonal DST changes in every region.
 
-### 5.2. Timestamp không offset dễ gây nhập nhằng
+### 5.2. Offsetless Timestamps Cause Ambiguity
 
 ```json
 {"occurredAt":"2026-11-27T15:20:00"}
 ```
 
-Đây có thể là giờ địa phương của thiết bị, giờ server hoặc một giá trị “naive”. Nếu API cần biểu diễn một **instant toàn cục**, không nên chấp nhận chuỗi thiếu thông tin timezone/offset mà không có quy tắc quy đổi tường minh. Không tự suy giờ của client từ IP, ngôn ngữ trình duyệt hay vị trí server.
+This could be device local time, server time, or a “naive” value. If an API needs to represent a **global instant**, it should not accept strings lacking timezone/offset information without explicit conversion rules. Never guess client timezone from IP, browser locale, or server location.
 
-Khi nghiệp vụ là “mở cửa 09:00 mỗi ngày ở Hà Nội”, nó là **thời gian lịch theo vùng**, không đơn thuần là một instant bất biến. Mô hình thích hợp có thể lưu:
+When the business rule is “opens at 09:00 daily in Hanoi”, that is **zoned calendar time**, not simply an immutable instant. An appropriate model may store:
 
 ```json
 {
@@ -192,11 +192,11 @@ Khi nghiệp vụ là “mở cửa 09:00 mỗi ngày ở Hà Nội”, nó là 
 }
 ```
 
-Với các vùng có DST, cần lưu vùng IANA và chính sách xử lý thời điểm **không tồn tại/trùng lặp** khi tính lịch trong tương lai. Không nên chuyển mọi lịch lặp thành một UTC timestamp duy nhất rồi xem đó là toàn bộ quy tắc lịch.
+For DST-observing regions, store the IANA zone and policies for **nonexistent/ambiguous** times when computing future schedules. Do not convert every recurring schedule into a single UTC timestamp and treat that as the entire schedule rule.
 
-### 5.3. Epoch giây và mili-giây
+### 5.3. Epoch Seconds and Milliseconds
 
-Một số API dùng số nguyên Unix timestamp:
+Some APIs use integer Unix timestamps:
 
 ```json
 {
@@ -205,11 +205,11 @@ Một số API dùng số nguyên Unix timestamp:
 }
 ```
 
-Hai giá trị ở đây minh họa **cùng một mốc tính theo đơn vị khác nhau**. Chúng không có timezone đi kèm vì epoch định nghĩa gốc thời gian; client phải biết rõ đơn vị. Không dùng tên `timestamp` mà thiếu quy định seconds, milliseconds hay microseconds.
+Both values here illustrate the **same instant in different units**. They carry no timezone because the epoch defines the origin; clients must know the exact unit. Do not name a field `timestamp` without specifying seconds, milliseconds, or microseconds.
 
-Đối với JSON/JavaScript, chú ý giới hạn độ chính xác của Number khi xử lý số nguyên rất lớn, đặc biệt nếu dữ liệu sử dụng microseconds hoặc nanoseconds kể từ epoch. Với độ chính xác cao, API có thể chọn chuỗi RFC 3339 có phần thập phân hoặc kiểu biểu diễn khác được đặc tả rõ.
+For JSON/JavaScript, watch out for `Number` precision limits when handling very large integers, especially if data uses microseconds or nanoseconds since epoch. For high precision, the API may choose RFC 3339 strings with fractional seconds or another explicitly specified representation.
 
-### 5.4. Precision và so sánh
+### 5.4. Precision and Comparison
 
 ```text
 2026-11-27T08:32:03Z
@@ -217,11 +217,11 @@ Hai giá trị ở đây minh họa **cùng một mốc tính theo đơn vị kh
 2026-11-27T08:32:03.123456Z
 ```
 
-Độ chính xác của **chuỗi hiển thị**, **đồng hồ đo**, **hệ quản trị lưu trữ** và **business event** có thể khác nhau. Nếu consumer so sánh bằng chuỗi, hai biểu diễn cùng instant nhưng khác offset hoặc chữ số lẻ có thể không bằng nhau. Hãy parse thành kiểu instant phù hợp rồi so sánh theo mốc thời gian; khi cần pagination ổn định, bổ sung ID hoặc sequence để giải quyết timestamp trùng nhau.
+Precision of **display strings**, **measuring clocks**, **storage engines**, and **business events** can differ. If consumers compare strings directly, two representations of the same instant with different offsets or fractional digits will compare unequal. Parse into an appropriate instant type and compare chronologically; for stable pagination, add an ID or sequence tie-breaker to resolve identical timestamps.
 
-## 6. API contract: tiếp nhận sự kiện từ client offline
+## 6. API Contract: Ingesting Events from Offline Clients
 
-Giả sử một ứng dụng giao hàng cần gửi sự kiện “giao hàng hoàn tất”. **Client được phép khai báo thời điểm quan sát, nhưng không có quyền tự chọn thời điểm server nhận hoặc ghi vào audit trail**.
+Suppose a delivery app needs to send a “delivery completed” event. **The client is permitted to declare the observed time, but has no authority to choose server receive or audit trail timestamps**.
 
 ### 6.1. Request
 
@@ -242,9 +242,9 @@ Idempotency-Key: device-17-event-57
 }
 ```
 
-`clientOccurredAt` là một **lời khai có nguồn**. `eventId` có thể giúp phát hiện cùng một sự kiện gửi lại; `Idempotency-Key` có phạm vi và TTL theo contract để chống lặp thao tác HTTP. Hai định danh có thể tương quan nhưng không mặc nhiên đồng nghĩa. `deviceId` từ payload cần được **ràng buộc với danh tính đã xác thực**, không tự coi là bằng chứng thiết bị thật.
+`clientOccurredAt` is a **source-attributed declaration**. `eventId` can help detect the same event resent; `Idempotency-Key` has scope and TTL per contract to deduplicate HTTP retries. These two identifiers may correlate but are not automatically synonymous. `deviceId` from the payload must be **bound to an authenticated identity**, not blindly trusted as proof of a genuine device.
 
-### 6.2. Response sau khi server đã tiếp nhận theo cam kết
+### 6.2. Response After Server Accepts Under Its Guarantees
 
 ```http
 HTTP/1.1 202 Accepted
@@ -261,9 +261,9 @@ Content-Type: application/json
 }
 ```
 
-Đây là **mẫu thiết kế**, không phải định dạng bắt buộc của HTTP. `202 Accepted` có nghĩa request được tiếp nhận để xử lý nhưng công việc có thể còn thất bại sau đó. Nếu API cam kết sự kiện đã được lưu bền vững trước `202`, cần triển khai phù hợp (ví dụ lưu job record/outbox an toàn). `Location` ở đây là quy ước trỏ tới resource theo dõi, không phải một dấu hiệu HTTP tự động xác nhận xử lý xong.
+This is a **design pattern**, not a mandatory HTTP format. `202 Accepted` means the request was accepted for processing, though the job may still fail later. If the API guarantees the event is durably persisted before returning `202`, implement appropriately (e.g., saving a job record/outbox safely). `Location` here is a convention pointing to a tracking resource, not an automatic HTTP guarantee that processing is finished.
 
-### 6.3. Tài nguyên sau khi xử lý
+### 6.3. Resource After Processing
 
 ```http
 GET /v1/delivery-events/EV-873 HTTP/1.1
@@ -286,25 +286,25 @@ Content-Type: application/json
 }
 ```
 
-HTTP `200` ở GET chỉ nói **việc đọc resource thành công**; field `status` nói về xử lý nghiệp vụ. Khi job `failed`, API vẫn có thể trả `200` cùng `"status":"failed"` trong tài nguyên job để client biết kết quả cuối.
+HTTP `200` on GET only indicates **reading the resource succeeded**; the `status` field describes business processing. Even when a job is `failed`, the API may still return `200` with `"status":"failed"` in the job resource so the client learns the final outcome.
 
-## 7. Ai có quyền ghi từng timestamp?
+## 7. Who Has Authority to Write Each Timestamp?
 
-Một API có thể cần các field do client gửi, nhưng **không nên cho client cập nhật những field server quản lý** nếu hợp đồng không định nghĩa một thao tác sửa có kiểm toán.
+An API may need client-supplied fields, yet **must not let clients update server-managed fields** unless the contract defines an audited edit operation.
 
-| Field | Ai có quyền cung cấp | Ghi chú |
+| Field | Who Is Authorized to Supply It | Notes |
 | --- | --- | --- |
-| `clientOccurredAt` | Client được ủy quyền gửi event | Validate cú pháp, phạm vi thời gian; đánh dấu nguồn và mức tin cậy. |
-| `clientSentAt` | Client | Metadata chẩn đoán, không coi là một server timestamp. |
-| `serverReceivedAt` | Server tại boundary được định nghĩa | Không lấy từ request body và cho phép client override. |
-| `acceptedAt` | Hệ thống tiếp nhận | Tương ứng điểm chấp nhận đã cam kết, có thể sau bước lưu bền vững. |
-| `createdAt`/`updatedAt` | Chủ sở hữu resource hoặc hệ thống dữ liệu | Cần định nghĩa lúc cấp giá trị và quyền sửa. |
-| `processedAt` | Thành phần xử lý | Chỉ có khi trạng thái xử lý tương ứng được ghi nhận. |
-| `effectiveAt` | Chính sách nghiệp vụ hoặc bên có thẩm quyền | Có thể cho nhập có kiểm soát, không tự động tin đồng hồ client. |
+| `clientOccurredAt` | Client authorized to submit events | Validate syntax and time bounds; tag source and confidence level. |
+| `clientSentAt` | Client | Diagnostic metadata; never treat as a server timestamp. |
+| `serverReceivedAt` | Server at defined boundary | Never take from request body or allow client override. |
+| `acceptedAt` | Intake system | Corresponds to committed acceptance point, potentially after durable persistence. |
+| `createdAt`/`updatedAt` | Resource owner or data system | Define assignment moment and edit permissions. |
+| `processedAt` | Processing component | Present only once corresponding processing state is recorded. |
+| `effectiveAt` | Business policy or authoritative party | May allow controlled input; do not blindly trust client clocks. |
 
-### 7.1. Tránh mass assignment
+### 7.1. Prevent Mass Assignment
 
-Ví dụ payload không nên cho client tự ý gửi:
+Example payload clients must never be allowed to dictate:
 
 ```json
 {
@@ -315,11 +315,11 @@ Ví dụ payload không nên cho client tự ý gửi:
 }
 ```
 
-Nếu DTO ORM/map trực tiếp mọi field vào database, client có thể giả mạo lịch sử xử lý hoặc vượt kiểm soát. Phải **tách request DTO và resource/audit model**, gán các trường server-owned tại nơi đáng tin cậy và từ chối hoặc bỏ qua field không thuộc contract theo chính sách rõ ràng. Nếu yêu cầu độ an toàn cao, **từ chối field bị cấm** thường giúp phát hiện client sai hợp đồng thay vì âm thầm bỏ qua.
+If a DTO/ORM maps every field straight to the database, clients can forge processing history or bypass controls. **Separate request DTOs from resource/audit models**, assign server-owned fields at trusted boundaries, and reject or ignore out-of-contract fields under an explicit policy. Where high assurance is needed, **rejecting forbidden fields** helps detect non-compliant clients rather than silently ignoring them.
 
-### 7.2. Clock của server không bảo đảm nguồn sự thật nghiệp vụ
+### 7.2. Server Clock Does Not Guarantee Business Source of Truth
 
-Đối với giao dịch thanh toán, thời điểm cổng thanh toán xác nhận capture có thể là **nguồn có thẩm quyền về sự kiện tài chính**. Server cửa hàng chỉ biết lúc nhận webhook; hai giá trị cần lưu riêng:
+For payment transactions, the time the payment gateway confirms capture can be the **authoritative source for the financial event**. The store server only learns of it upon receiving the webhook; both values must be stored separately:
 
 ```json
 {
@@ -330,37 +330,37 @@ Nếu DTO ORM/map trực tiếp mọi field vào database, client có thể gi�
 }
 ```
 
-`providerCapturedAt` do **hệ thống thanh toán có thẩm quyền khai báo**, không đơn thuần từ thiết bị người dùng; server vẫn phải xác minh tính xác thực/chữ ký webhook và đối soát. Tên “client” và “server” chỉ vai trò trong từng request; một server đối tác có thể là client HTTP nhưng vẫn là **nguồn dữ liệu nghiệp vụ đáng tin hơn** cho loại sự kiện mình sở hữu.
+`providerCapturedAt` is **declared by the authoritative payment system**, not merely a user device; the server must still verify webhook authenticity/signatures and reconcile. “Client” and “server” only describe roles in a single HTTP request; a partner server can act as the HTTP client while still being the **more authoritative business source** for events it owns.
 
-## 8. Validation: timestamp hợp lệ cú pháp chưa chắc hợp lệ nghiệp vụ
+## 8. Validation: Syntactically Valid Does Not Mean Business Valid
 
-Chấp nhận chuỗi parse được thành thời gian chỉ là bước đầu. API phải cân nhắc **lệch đồng hồ, sự kiện trễ, sự kiện tương lai, quy tắc nghiệp vụ và rủi ro giả mạo**.
+Accepting a string that parses as a time is only the first step. APIs must consider **clock skew, late events, future events, business rules, and spoofing risks**.
 
-### 8.1. Những bước kiểm tra nên cân nhắc
+### 8.1. Checks to Consider
 
-1. **Schema/format**: có phải chuỗi thời gian theo RFC 3339 hay định dạng được công bố không? Có offset/UTC nếu trường là instant không?
-2. **Khoảng giá trị**: hệ thống có xử lý được ngày quá xa trong quá khứ hoặc tương lai không? Giới hạn không nên chỉ dựa trên khả năng parser.
-3. **Future skew allowance**: cho phép sai lệch đồng hồ trong phạm vi nghiệp vụ. Nếu tương lai quá xa, từ chối, cảnh báo hoặc đưa vào kiểm tra thủ công theo policy.
-4. **Late arrival**: sự kiện đến muộn có hợp lệ không? Ứng dụng offline thường cần chấp nhận event cũ trong một khoảng hoặc xử lý riêng.
-5. **Ngữ cảnh thời gian**: event xảy ra trước khi đơn được tạo, sau khi đã hủy, hay ngoài ca làm việc? Có ngoại lệ hợp pháp cần ghi nhận không?
-6. **Quyền và nguồn**: ai được ghi timestamp, có chứng cứ nguồn phát hay chỉ là tự khai? Đồng hồ client không thể tự thay chứng cứ nghiệp vụ.
-7. **Idempotency và thứ tự**: event đã từng đến chưa, là bản đính chính hay một sự kiện mới? Chỉ timestamp không đủ xác định trùng.
+1. **Schema/format**: is it an RFC 3339 string or published format? Does it include offset/UTC if the field is an instant?
+2. **Value range**: can the system handle dates far in the past or future? Limits should not rely solely on parser capability.
+3. **Future skew allowance**: permit clock skew within business bounds. If too far in the future, reject, flag, or route to manual review per policy.
+4. **Late arrival**: are late-arriving events valid? Offline apps often need to accept older events within a window or route them to dedicated handling.
+5. **Temporal context**: did the event occur before order creation, after cancellation, or outside work shifts? Are there legitimate exceptions to record?
+6. **Authority and source**: who is allowed to supply the timestamp; is there source evidence or only self-reporting? A client clock cannot replace business evidence.
+7. **Idempotency and ordering**: has the event already arrived, is it an amendment, or is it a new event? Timestamps alone cannot determine duplicates.
 
-Ví dụ policy **chỉ để minh họa**:
+**Illustrative policy only**:
 
 ```text
-Nếu clientOccurredAt > serverReceivedAt + 10 phút:
-  -> đánh dấu clock_skew_suspected hoặc từ chối theo loại nghiệp vụ
+If clientOccurredAt > serverReceivedAt + 10 minutes:
+  -> flag clock_skew_suspected or reject depending on business type
 
-Nếu serverReceivedAt - clientOccurredAt > 7 ngày:
-  -> đưa vào quy trình late_event_review hoặc xử lý theo chính sách offline
+If serverReceivedAt - clientOccurredAt > 7 days:
+  -> route to late_event_review workflow or handle per offline policy
 ```
 
-Ngưỡng **10 phút và 7 ngày không phải chuẩn HTTP hay khuyến nghị phổ quát**; phải xuất phát từ yêu cầu nghiệp vụ, đặc tính thiết bị, mức tin cậy nguồn và quy định lưu trữ. Với dữ liệu y tế, giao dịch tài chính, pháp lý hoặc kiểm toán, cách xử lý có thể nghiêm ngặt hơn.
+Thresholds of **10 minutes and 7 days are neither HTTP standards nor universal recommendations**; they must derive from business requirements, device characteristics, source trust, and retention policies. For healthcare, financial, legal, or audit data, handling may be stricter.
 
-### 8.2. Đừng tự sửa mọi timestamp “bất hợp lý” thành now
+### 8.2. Do Not Silently Rewrite “Unreasonable” Timestamps to Now
 
-Nếu thấy `clientOccurredAt` chậm 3 ngày, tự gán bằng `serverReceivedAt` sẽ mất thông tin gốc và khiến dữ liệu trông như đúng. Một phương án an toàn hơn khi policy cho phép:
+If `clientOccurredAt` is 3 days behind, overwriting it with `serverReceivedAt` destroys original information and makes the data look timely. A safer option when policy allows:
 
 ```json
 {
@@ -371,19 +371,19 @@ Nếu thấy `clientOccurredAt` chậm 3 ngày, tự gán bằng `serverReceived
 }
 ```
 
-Giữ nguyên dữ liệu nguồn và **ghi rõ cảnh báo** có lợi cho đối soát và điều tra. Với nguồn không được phép sửa lịch sử, server nên từ chối yêu cầu hoặc yêu cầu thao tác chỉnh sửa riêng thay vì sửa một cách vô hình.
+Preserving source data and **explicitly recording warnings** aids reconciliation and investigation. For sources unauthorized to alter history, the server should reject the request or require a separate amendment operation rather than invisibly rewriting values.
 
-## 9. Offline, gửi lại và thời gian của từng lần thử
+## 9. Offline Behavior, Retries, and Per-Attempt Timestamps
 
-Một sự kiện có thể được gửi nhiều lần do mất mạng. Nên phân biệt:
+An event may be sent multiple times due to network drops. Distinguish:
 
-- **`clientOccurredAt`**: thời điểm sự kiện được khai báo; nên ổn định qua các lần retry của **cùng sự kiện**.
-- **`clientSentAt`**: mỗi lần thử gửi có thể khác nhau; nếu dùng cho telemetry nên có `attemptId` để nhận diện lần thử.
-- **`serverReceivedAt`**: nếu muốn mô tả mỗi request mạng thực sự đến, mỗi lần nhận có thể có một mốc mới.
-- **`acceptedAt`** của **business event/resource duy nhất**: có thể giữ mốc của lần đầu được chấp nhận thành công, nếu hợp đồng định nghĩa vậy.
-- **`processedAt`**: khi xử lý nghiệp vụ hoàn tất; cần định nghĩa có được ghi đè khi replay hoặc reprocess không.
+- **`clientOccurredAt`**: when the event was reported to have happened; should remain stable across retries of the **same event**.
+- **`clientSentAt`**: can differ per send attempt; if used for telemetry, pair with an `attemptId` to identify each attempt.
+- **`serverReceivedAt`**: if describing each arriving network request, each receipt can carry a new timestamp.
+- **`acceptedAt`** of the **unique business event/resource**: can retain the timestamp of first successful acceptance, if defined so by the contract.
+- **`processedAt`**: when business processing completed; define whether replay or reprocessing overwrites it.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -391,25 +391,25 @@ sequenceDiagram
     participant API as API
     participant DB as Store
     C->>API: POST eventId=E-57, occurredAt=T0, key=K
-    API->>DB: Ghi sự kiện E-57 + acceptedAt=T1
+    API->>DB: Save event E-57 + acceptedAt=T1
     DB-->>API: Commit
-    API--xC: Response bị mất
-    Note over C: Thử lại cùng eventId/key
+    API--xC: Response lost
+    Note over C: Retry with same eventId/key
     C->>API: POST eventId=E-57, occurredAt=T0, key=K
-    API->>DB: Tra E-57 / K
-    DB-->>API: Event đã được ghi nhận
-    API-->>C: Trả resource và acceptedAt=T1 theo contract
+    API->>DB: Look up E-57 / K
+    DB-->>API: Event already recorded
+    API-->>C: Return resource with acceptedAt=T1 per contract
 ```
 
-Nếu thiết kế để `createdAt` hoặc `acceptedAt` tự thay đổi mỗi lần retry, consumer có thể tưởng event mới đã xảy ra và làm sai báo cáo. Tuy nhiên cũng không nên gán `serverReceivedAt` của **request retry** thành thời điểm nhận đầu tiên nếu field được định nghĩa là thời gian mỗi HTTP attempt. Có thể lưu riêng **`firstReceivedAt`**, **`lastReceivedAt`** và `attemptCount` cho mục đích vận hành.
+If designed so `createdAt` or `acceptedAt` changes on every retry, consumers may assume a new event happened and corrupt reports. Conversely, do not overwrite `serverReceivedAt` of a **retry request** with the first receipt time if the field is defined per HTTP attempt. You can store **`firstReceivedAt`**, **`lastReceivedAt`**, and `attemptCount` separately for operations.
 
-### 9.1. ID, timestamp và uniqueness là ba vấn đề khác nhau
+### 9.1. IDs, Timestamps, and Uniqueness Are Three Separate Concerns
 
-Hai sự kiện có thể xảy ra cùng mili-giây; một sự kiện có thể gửi lại sau nhiều giờ. Vì vậy, **không dùng timestamp đơn lẻ như unique identifier**. Sử dụng `eventId`, `businessOperationId`, idempotency key hoặc composite key có phạm vi được định nghĩa và ràng buộc trong lưu trữ.
+Two events can happen in the same millisecond; one event can be resent hours later. Therefore, **never use a bare timestamp as a unique identifier**. Use `eventId`, `businessOperationId`, an idempotency key, or a composite key with defined scope and storage constraints.
 
-## 10. Sự kiện đến trễ, sai thứ tự và đồng bộ dữ liệu
+## 10. Late-Arriving, Out-of-Order Events, and Data Synchronization
 
-Hệ thống nhận các thay đổi tồn kho hoặc trạng thái đơn từ nhiều nguồn:
+A system receives inventory or order status updates from multiple sources:
 
 ```text
 08:10Z  OrderCreated(orderId=O-1, version=1)
@@ -417,37 +417,37 @@ Hệ thống nhận các thay đổi tồn kho hoặc trạng thái đơn từ n
 08:12Z  OrderCancelled(orderId=O-1, version=3)
 ```
 
-Do mạng, queue hoặc retry, consumer có thể nhận **version 3 trước version 2**. Nếu chỉ dùng thời điểm nhận để cập nhật trạng thái, đơn có thể bị chuyển ngược sang `paid` sau khi đã bị hủy. Nếu chỉ dùng `clientOccurredAt`, đồng hồ nguồn sai cũng có thể dẫn đến thứ tự sai.
+Due to network delays, queues, or retries, a consumer might receive **version 3 before version 2**. Updating state purely by receive time could revert an order back to `paid` after cancellation. Relying solely on `clientOccurredAt` when source clocks are skewed can likewise yield wrong ordering.
 
-Các giải pháp phụ thuộc yêu cầu:
+Solutions depend on requirements:
 
-- **Aggregate version/sequence:** mỗi sự kiện mang số phiên bản của cùng một thực thể, dùng để chặn event cũ hoặc phát hiện khoảng trống.
-- **Ordering key/partition theo resource ID:** tận dụng bảo đảm thứ tự trong phạm vi mà broker thực sự hỗ trợ.
-- **Deduplication theo event ID:** xử lý message được giao lặp mà không nhân đôi side effect.
-- **Reconciliation/snapshot:** truy vấn trạng thái có thẩm quyền khi event đến trễ, thiếu hoặc sai thứ tự.
-- **Quy tắc conflict:** chỉ dùng “last write wins” theo timestamp khi độ tin cậy và ý nghĩa của clock cho phép; thường không phù hợp với chuyển trạng thái nghiệp vụ quan trọng.
+- **Aggregate version/sequence:** each event carries an entity version number to ignore stale events or detect gaps.
+- **Ordering key/partition by resource ID:** leverage ordering guarantees only within the scope the broker actually provides.
+- **Deduplication by event ID:** process redelivered messages without duplicating side effects.
+- **Reconciliation/snapshot:** query authoritative state when events arrive late, missing, or out of order.
+- **Conflict rules:** use timestamp-based “last write wins” only when clock reliability and semantics permit; it is generally unsuitable for critical business state transitions.
 
-### 10.1. Event time khác processing time trong analytics
+### 10.1. Event Time Differs from Processing Time in Analytics
 
-Trong stream processing, *event time* là thời điểm sự kiện được cho là đã xảy ra ở nguồn, còn *processing time* là thời gian hệ thống xử lý record. Báo cáo “số đơn phát sinh từ 15:00 đến 16:00” có thể:
+In stream processing, *event time* is when an event was reported to occur at the source, while *processing time* is when the system processes the record. A report of “orders between 15:00 and 16:00” can:
 
-- Dùng `clientOccurredAt` để gắn sự kiện vào khung giờ **thực tế được khai báo**.
-- Dùng `serverReceivedAt` để đo **lưu lượng được nhận** và lag.
-- Dùng `processedAt` để đo **thời gian xử lý**.
+- Use `clientOccurredAt` to bucket events into the **reported occurrence** window.
+- Use `serverReceivedAt` to measure **received volume** and lag.
+- Use `processedAt` to measure **processing duration**.
 
-Với sự kiện offline, số liệu theo event time có thể được **bổ sung sau khi cửa sổ thời gian đã qua**. Khái niệm *watermark* hoặc *allowed lateness* có thể hỗ trợ hệ thống stream xác định cách xử lý dữ liệu đến muộn. Các khái niệm này phụ thuộc công nghệ/phần mềm phân tích, không phải một tính năng có sẵn của mọi HTTP API.
+With offline events, event-time metrics can be **backfilled after a time window closes**. Concepts like *watermarks* or *allowed lateness* help stream processors decide how to handle late data. These concepts depend on analytics software/architecture, not built-in features of every HTTP API.
 
-### 10.2. “Đến sau” không đồng nghĩa “xảy ra sau”
+### 10.2. “Arriving Later” Does Not Mean “Happening Later”
 
-Một nguyên tắc quan trọng:
+A key principle:
 
-> **Receive order, event occurrence order và business authorization order là ba thứ có thể khác nhau.**
+> **Receive order, event occurrence order, and business authorization order are three things that can differ.**
 
-Nếu không có bộ đếm sequence, version hoặc quy tắc nghiệp vụ bổ sung, timestamp từ các máy khác nhau thường không đủ để khôi phục thứ tự nhân quả một cách chắc chắn.
+Without sequence counters, versions, or additional business rules, timestamps from different machines are usually insufficient to reliably reconstruct causal order.
 
-## 11. `createdAt`, `updatedAt` và lịch sử thay đổi
+## 11. `createdAt`, `updatedAt`, and Change History
 
-Một resource có thể có:
+A resource might have:
 
 ```json
 {
@@ -458,35 +458,35 @@ Một resource có thể có:
 }
 ```
 
-Hãy công bố:
+Publish explicitly:
 
-- `createdAt` là thời điểm **tạo resource** hay **thời điểm transaction tạo commit**? Nếu là thời điểm nhận request, tên cần thể hiện điều đó.
-- `updatedAt` được đổi với mọi lần ghi database, chỉ khi thay đổi nghiệp vụ, hay khi một số field được sửa?
-- Một retry idempotent không thay đổi resource có được cập nhật `updatedAt` không?
-- Một background job sửa tài nguyên có tăng version và `updatedAt` không?
-- Có lưu lịch sử các lần đổi trạng thái riêng thay vì chỉ giữ mốc cập nhật mới nhất không?
+- Is `createdAt` **resource creation time** or **creation transaction commit time**? If it is request receipt time, the name should reflect that.
+- Does `updatedAt` change on every database write, only on business changes, or only when specific fields change?
+- Does an idempotent retry that makes no change update `updatedAt`?
+- Does a background job modifying the resource increment `version` and `updatedAt`?
+- Is state transition history stored separately instead of keeping only the latest update timestamp?
 
-### 11.1. Lý do không chỉ dựa vào `updatedAt` để đồng bộ
+### 11.1. Why Syncing Solely by `updatedAt` Fails
 
-Giả sử nhiều bản ghi có cùng `updatedAt` đến mili-giây. Client dùng `GET /orders?updatedAfter=08:20:00Z` với so sánh **lớn hơn nghiêm ngặt** có thể bỏ sót record thứ hai có đúng timestamp bằng checkpoint. Nếu dùng **lớn hơn hoặc bằng**, có thể đọc lặp.
+Suppose multiple records share the exact same `updatedAt` to the millisecond. A client polling `GET /orders?updatedAfter=08:20:00Z` with a **strict greater-than** comparison can miss a second record sharing the exact checkpoint timestamp. Using **greater-than-or-equal** can cause duplicate reads.
 
-Giải pháp:
+Solutions:
 
-1. Dùng **cursor ổn định** (hoặc tuple `(updatedAt, id)` có thứ tự xác định) và cơ chế pagination phù hợp.
-2. Xác định rõ so sánh `>` hay `>=`, precision và timestamp timezone.
-3. Xử lý event/record lặp theo ID.
-4. Cân nhắc change feed, sequence hoặc version thay cho việc quét `updatedAt` nếu yêu cầu không bỏ sót thay đổi nghiêm ngặt.
+1. Use a **stable cursor** (or a deterministically ordered `(updatedAt, id)` tuple) and proper pagination.
+2. Specify `>` vs `>=`, precision, and timestamp timezone.
+3. Deduplicate repeated events/records by ID.
+4. Consider change feeds, sequences, or versions instead of scanning `updatedAt` when strict zero-loss change capture is required.
 
-Tương tự, `updatedAt` không phải chứng cứ đủ cho lịch sử audit: nó chỉ thể hiện **mốc cuối**. Với giao dịch quan trọng, có thể cần audit log append-only chứa ai thay đổi, trước/sau, lý do và dấu thời gian ghi nhận bởi nguồn đáng tin cậy.
+Similarly, `updatedAt` is insufficient evidence for audit history: it shows only the **latest timestamp**. Critical transactions may require an append-only audit log recording who changed what, before/after values, reason, and a timestamp recorded by a trusted source.
 
-## 12. Thời gian hiệu lực và thời gian ghi nhận là hai trục khác nhau
+## 12. Effective Time and Recorded Time Are Two Separate Axes
 
-Trong nghiệp vụ tài chính, giá và hợp đồng, có thể cần phân biệt:
+In finance, pricing, and contracts, we may need to distinguish:
 
-- **Valid/effective time:** khi sự kiện, mức giá hoặc quy tắc **có hiệu lực theo nghiệp vụ**.
-- **Transaction/recorded time:** khi hệ thống **ghi nhận biết về thông tin đó**.
+- **Valid/effective time:** when an event, price, or rule **takes effect in business terms**.
+- **Transaction/recorded time:** when the system **recorded knowledge of that information**.
 
-Ví dụ: ngày 27/11, nhân viên nhập một quyết định điều chỉnh giá **có hiệu lực từ 25/11**:
+Example: on Nov 27, staff enter a pricing decision **effective from Nov 25**:
 
 ```json
 {
@@ -499,57 +499,57 @@ Ví dụ: ngày 27/11, nhân viên nhập một quyết định điều chỉnh 
 }
 ```
 
-Không thể thay `recordedAt` bằng `effectiveAt`: hệ thống chỉ nhận được quyết định vào 27/11 dù quy tắc có hiệu lực từ 25/11. Trong mô hình bitemporal, hai trục này hỗ trợ câu hỏi:
+`recordedAt` cannot be replaced with `effectiveAt`: the system only learned of the decision on Nov 27 even though the rule took effect on Nov 25. In a bitemporal model, these two axes answer:
 
-- “Theo thông tin **hiện biết**, mức giá có hiệu lực lúc 26/11 là bao nhiêu?”
-- “Vào ngày 26/11, hệ thống **đã biết** mức giá nào?”
+- “Based on **currently known** information, what price was effective on Nov 26?”
+- “On Nov 26, what price did the system **already know**?”
 
-Thiết kế này phức tạp hơn bảng có một cột `timestamp`, nhưng cần thiết khi chỉnh sửa hồi tố, đối soát hoặc kiểm toán. Các yêu cầu hồi tố phải có **quyền và log bất biến**; không được cho client tùy ý đặt `effectiveAt` trong quá khứ để vượt quy tắc nghiệp vụ.
+This design is more complex than a single `timestamp` table column, yet essential for retroactive adjustments, reconciliation, or auditing. Retroactive requests require **authorization and immutable logs**; clients must never arbitrarily backdate `effectiveAt` to bypass business rules.
 
-## 13. Bảo mật và bằng chứng: timestamp không tự chứng minh sự thật
+## 13. Security and Evidence: A Timestamp Alone Proves Nothing
 
-Một chuỗi thời gian gửi qua JSON không phải bằng chứng đã xảy ra đúng mốc đó. Client có thể:
+A time string sent in JSON is not proof that something happened at that moment. A client can:
 
-- Chỉnh đồng hồ hoặc ứng dụng để khai báo một giờ khác.
-- Gửi lại request cũ hoặc thay payload.
-- Sửa `clientOccurredAt` để né hạn chót, quy tắc hoàn tiền hay quota.
-- Giả mạo thiết bị nếu server tin `deviceId` trong body mà không kiểm chứng.
+- Alter its clock or app to claim a different time.
+- Replay an old request or alter its payload.
+- Modify `clientOccurredAt` to evade deadlines, refund windows, or quotas.
+- Spoof a device if the server trusts `deviceId` in the body without verification.
 
-Vì vậy:
+Therefore:
 
-1. **Xác thực nguồn:** API kiểm tra token/chữ ký/mTLS theo chính sách; không tin danh tính chỉ vì chuỗi trong payload.
-2. **Phân quyền nghiệp vụ:** người dùng có được khai báo/sửa thời điểm giao hàng, chấm công, thanh toán hoặc ngày hiệu lực không?
-3. **Bảo vệ tính toàn vẹn:** nếu dùng chữ ký payload, bảo đảm timestamp nằm trong nội dung được ký khi cần; chữ ký xác nhận **ai ký dữ liệu**, không xác nhận đồng hồ của người ký luôn đúng.
-4. **Chống replay:** token/nonce/event ID hoặc idempotency theo scope và TTL phù hợp; chữ ký hợp lệ không có nghĩa message chưa từng được xử lý.
-5. **Audit trail:** giữ mốc server ghi nhận và lịch sử chỉnh sửa, không ghi đè im lặng dữ liệu gốc.
-6. **Riêng tư:** timestamp chính xác kết hợp vị trí, device ID và lịch hoạt động có thể tiết lộ hành vi cá nhân; giới hạn thu thập, retention và quyền đọc.
+1. **Authenticate the source:** verify tokens, signatures, or mTLS per policy; never trust identity solely from payload strings.
+2. **Enforce business authorization:** is the user allowed to declare/edit delivery times, timecards, payments, or effective dates?
+3. **Protect integrity:** if signing payloads, include timestamps in the signed content when needed; a signature verifies **who signed the data**, not that the signer's clock is accurate.
+4. **Prevent replay:** use tokens, nonces, event IDs, or scoped idempotency with appropriate TTL; a valid signature does not mean a message wasn't already processed.
+5. **Maintain audit trails:** retain server-recorded timestamps and edit history rather than silently overwriting original data.
+6. **Protect privacy:** precise timestamps combined with location, device ID, and activity logs can reveal personal behavior; limit collection, retention, and read access.
 
-### 13.1. Timestamp trong chữ ký webhook và thời hạn token
+### 13.1. Timestamps in Webhook Signatures and Token Lifetimes
 
-Một hệ thống webhook có thể ký body kèm timestamp và yêu cầu receiver kiểm tra chênh lệch không quá một ngưỡng. Timestamps ở đây phục vụ **giảm rủi ro replay**, không phải thời điểm nghiệp vụ chắc chắn đã xảy ra. Receiver cần phân biệt **timestamp dùng để xác minh request vừa được gửi** với `event.occurredAt` nằm trong payload.
+A webhook system may sign the body alongside a timestamp and require the receiver to check that drift stays within a threshold. Timestamps here serve **replay mitigation**, not guaranteed business occurrence time. Receivers must distinguish the **signature verification timestamp** from `event.occurredAt` inside the payload.
 
-Nếu server và client quá lệch giờ, request có thể bị từ chối dù nội dung đúng. Chính sách cần có clock synchronization, tolerance hợp lý và quy trình vận hành, **không** giải quyết bằng việc vô hiệu toàn bộ kiểm tra thời gian.
+If server and client clocks drift too far apart, valid requests may be rejected. Policies need clock synchronization, reasonable tolerance, and operational procedures—**not** disabling timestamp checks altogether.
 
-## 14. Hiệu năng, SLA và quan sát theo đúng timestamp
+## 14. Performance, SLAs, and Observability Using the Right Timestamp
 
-Hãy lựa chọn timestamp **đúng mục đích của chỉ số**:
+Choose timestamps **aligned with what each metric measures**:
 
-| Chỉ số | Mốc thường cần | Cảnh báo diễn giải |
+| Metric | Typical Timestamps Needed | Interpretation Caveat |
 | --- | --- | --- |
-| Độ trễ từ lúc event được khai báo đến khi server nhận | `serverReceivedAt - clientOccurredAt` | Chịu ảnh hưởng đồng hồ client và offline; không phải network RTT. |
-| Thời gian xử lý sau tiếp nhận | `processedAt - acceptedAt` | Cần biết hai timestamp đo theo clock nào và mức skew. |
-| Thời gian nằm trong queue | `dequeuedAt - enqueuedAt` | Queue có thể replay/retry; định nghĩa có tính các lần thử không? |
-| Thời điểm sự kiện trong báo cáo nghiệp vụ | `clientOccurredAt` hoặc thời gian có thẩm quyền khác | Có thể là tự khai, cần chất lượng dữ liệu. |
-| Độ mới dữ liệu được công bố | Mốc cập nhật có thẩm quyền so với thời điểm đọc | Không thể chỉ dựa vào việc response HTTP vừa được gửi. |
-| SLA xử lý request | Mốc bắt đầu/hoàn tất **theo hợp đồng SLA** | Không dùng timestamp client nếu SLA bắt đầu khi server chấp nhận. |
+| Delay from declared event to server receipt | `serverReceivedAt - clientOccurredAt` | Affected by client clocks and offline time; not network RTT. |
+| Post-acceptance processing duration | `processedAt - acceptedAt` | Know which clocks recorded each timestamp and their skew. |
+| Time spent in queue | `dequeuedAt - enqueuedAt` | Queues may replay/retry; does definition include retry attempts? |
+| Event time in business reports | `clientOccurredAt` or another authoritative time | May be self-reported; requires data-quality tracking. |
+| Published data freshness | Authoritative update timestamp vs read time | Cannot rely solely on when the HTTP response was sent. |
+| Request processing SLA | Start/completion milestones **per SLA contract** | Do not use client timestamps if SLA starts at server acceptance. |
 
-Trong tracing phân tán, mỗi span có thời gian tại node tạo span; nhiều node lệch clock có thể làm khoảng thời gian nhìn thấy khó hiểu. Sử dụng correlation ID, đồng bộ đồng hồ, đo duration bằng monotonic clock trong process và theo dõi skew/queue lag giúp chẩn đoán tốt hơn.
+In distributed tracing, each span records timestamps from its host node; clock skew across nodes can make durations look confusing. Correlation IDs, synchronized clocks, in-process monotonic duration timers, and tracking skew/queue lag improve diagnostics.
 
-**Thực hành vận hành:** đặt cảnh báo cho trường hợp `clientOccurredAt` vượt xa `serverReceivedAt` (future skew), ingestion delay tăng mạnh, event quá trễ, hoặc `processedAt` xuất hiện trước `acceptedAt` ngoài mức sai số đã chấp nhận. Điều tra nguồn trước khi kết luận event giả mạo hoặc hệ thống bị lỗi.
+**Operational practice:** alert when `clientOccurredAt` significantly leads `serverReceivedAt` (future skew), when ingestion delay spikes, when events arrive excessively late, or when `processedAt` precedes `acceptedAt` beyond acceptable skew. Investigate the source before assuming spoofing or system failure.
 
-## 15. Mô tả contract thời gian bằng OpenAPI 3.1
+## 15. Describing Temporal Contracts in OpenAPI 3.1
 
-OpenAPI có thể mô tả field timestamp bằng schema, nhưng **mô tả kiểu dữ liệu không thay thế mô tả nguồn gốc và ý nghĩa**.
+OpenAPI can describe timestamp fields with schemas, yet **data-type descriptions do not replace origin and semantic documentation**.
 
 ```yaml
 openapi: 3.1.0
@@ -561,12 +561,12 @@ servers:
 paths:
   /delivery-events:
     post:
-      summary: Tiếp nhận sự kiện giao hàng
+      summary: Ingest delivery event
       description: >
-        clientOccurredAt là thời điểm client khai báo sự kiện xảy ra.
-        Server tự ghi nhận serverReceivedAt và acceptedAt.
-        Cùng một eventId không tạo thêm event mới khi retry
-        trong phạm vi hợp đồng chống trùng đã công bố.
+        clientOccurredAt is the time the client declares the event occurred.
+        Server records serverReceivedAt and acceptedAt independently.
+        The same eventId does not create a duplicate event on retry
+        within the published deduplication contract.
       requestBody:
         required: true
         content:
@@ -575,15 +575,15 @@ paths:
               $ref: "#/components/schemas/DeliveryEventInput"
       responses:
         "202":
-          description: Đã tiếp nhận sự kiện để xử lý; chưa bảo đảm hoàn tất
+          description: Event accepted for processing; completion not yet guaranteed
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/DeliveryEventReceipt"
         "400":
-          description: Sai định dạng thời gian hoặc dữ liệu không hợp lệ
+          description: Invalid timestamp format or invalid request data
         "409":
-          description: Xung đột eventId hoặc trạng thái nghiệp vụ
+          description: Conflicting eventId or business state
 components:
   schemas:
     DeliveryEventInput:
@@ -602,8 +602,8 @@ components:
           type: string
           format: date-time
           description: >
-            RFC 3339 timestamp có offset; do client/nguồn gửi cung cấp.
-            Có thể đến trễ; không phải thời điểm server nhận request.
+            RFC 3339 timestamp with offset; supplied by client/sender.
+            May arrive late; not the server request receipt time.
     DeliveryEventReceipt:
       type: object
       required: [id, eventId, clientOccurredAt, serverReceivedAt, acceptedAt, status]
@@ -628,9 +628,9 @@ components:
           enum: [queued, processing, completed, failed]
 ```
 
-`format: date-time` mô tả chuỗi thời gian theo quy ước RFC 3339 trong hệ sinh thái JSON Schema/OpenAPI. Các ràng buộc như “không tương lai quá 10 phút”, “được offline đến 7 ngày”, “mốc nào là commit” **không được tự kiểm tra đầy đủ chỉ bởi `format`**: phải nêu rõ trong `description`, nghiệp vụ và kiểm thử server. `readOnly: true` giúp mô tả server-owned fields trong schema và tooling, nhưng API vẫn phải thực thi **không chấp nhận client override**.
+`format: date-time` describes an RFC 3339 date-time string in the JSON Schema/OpenAPI ecosystem. Rules such as “not more than 10 minutes in the future”, “offline permitted up to 7 days”, and “which milestone marks commit” **are not fully enforced by `format` alone**: state them in `description`, business logic, and server tests. `readOnly: true` documents server-owned fields in schemas and tooling, yet the API must still enforce **rejecting client overrides**.
 
-### 15.1. Ví dụ phản hồi lỗi thời gian
+### 15.1. Example Temporal Validation Error Response
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -638,23 +638,23 @@ Content-Type: application/problem+json
 
 {
   "type": "https://deliveries.example.org/problems/invalid-event-time",
-  "title": "Thời điểm sự kiện không được chấp nhận",
+  "title": "Event time not accepted",
   "status": 422,
   "code": "EVENT_TIME_OUT_OF_RANGE",
-  "detail": "Thời điểm sự kiện vượt giới hạn nghiệp vụ đã công bố."
+  "detail": "Event time exceeds the published business limits."
 }
 ```
 
-`code` là trường mở rộng riêng của API; HTTP status, problem `type` và policy thời gian cần nhất quán. Không tiết lộ đồng hồ máy chủ chính xác đến mức không cần thiết nếu điều đó ảnh hưởng chính sách bảo mật của ứng dụng.
+`code` is an API-specific extension field; HTTP status, problem `type`, and time policy must be consistent. Avoid exposing overly precise server clock details if doing so undermines application security policies.
 
-## 16. Thực hành trên client và server: tránh chuyển đổi sai
+## 16. Client and Server Practices: Avoiding Incorrect Conversions
 
-### 16.1. Client gửi instant kèm offset hoặc UTC
+### 16.1. Clients Sending Instants with Offset or UTC
 
-Trong JavaScript, `Date.prototype.toISOString()` trả chuỗi UTC với `Z`:
+In JavaScript, `Date.prototype.toISOString()` returns a UTC string with `Z`:
 
 ```javascript
-const occurredAt = new Date(); // Chỉ phản ánh đồng hồ thiết bị
+const occurredAt = new Date(); // Reflects device clock only
 const event = {
   eventId: "evt-mobile-57",
   deliveryId: "DEL-1042",
@@ -663,23 +663,23 @@ const event = {
 };
 ```
 
-Ví dụ dùng cho một sự kiện do **thiết bị vừa quan sát**. Nếu client offline, hãy **lưu `occurredAt` ngay khi sự kiện xảy ra**, không khởi tạo `new Date()` một lần nữa lúc gửi lại vì sẽ làm mất event time. Nếu thời gian xuất phát từ người dùng nhập, validate rõ ngữ nghĩa và timezone của input trước khi chuyển thành instant.
+This example fits an event **just observed by the device**. If the client is offline, **capture `occurredAt` immediately when the event occurs**, rather than calling `new Date()` again when resending, which would overwrite the event time. If the time came from user input, validate its semantics and timezone before converting to an instant.
 
-### 16.2. Server không lấy thời gian do client khai làm createdAt
+### 16.2. Server Never Uses Client-Supplied Time as `createdAt`
 
-Pseudo-code ở tầng API:
+API-layer pseudocode:
 
 ```typescript
 async function acceptDeliveryEvent(input: DeliveryEventInput, auth: AuthContext) {
   authorizeDelivery(auth, input.deliveryId);
 
   const occurred = parseRfc3339Instant(input.clientOccurredAt);
-  validateBusinessTime(occurred, /* policy của sự kiện */);
+  validateBusinessTime(occurred, /* event policy */);
 
   return database.transaction(async (tx) => {
-    // Bảo đảm dedup theo (tenant, eventId), có unique constraint.
+    // Ensure dedup by (tenant, eventId), backed by a unique constraint.
     const existing = await tx.findByTenantAndEventId(auth.tenantId, input.eventId);
-    if (existing) return existing; // Không đổi acceptedAt của sự kiện gốc.
+    if (existing) return existing; // Do not alter acceptedAt of the original event.
 
     const receivedAt = trustedServerClock.instant();
     const entity = await tx.insertDeliveryEvent({
@@ -688,7 +688,7 @@ async function acceptDeliveryEvent(input: DeliveryEventInput, auth: AuthContext)
       deliveryId: input.deliveryId,
       clientOccurredAt: occurred,
       serverReceivedAt: receivedAt,
-      acceptedAt: receivedAt, // Chỉ minh họa; chọn điểm đo theo contract thật.
+      acceptedAt: receivedAt, // Illustrative only; pick capture point per actual contract.
       status: "queued"
     });
     await tx.insertOutboxEvent(entity.id);
@@ -697,21 +697,21 @@ async function acceptDeliveryEvent(input: DeliveryEventInput, auth: AuthContext)
 }
 ```
 
-**Đây là pseudo-code giải thích, không phải triển khai production.** Có rủi ro race nếu hai transaction đều `find` chưa thấy sự kiện: cần **unique constraint + xử lý xung đột atomically**. Đặt `receivedAt` bên trong transaction như ví dụ cũng chỉ phản ánh thời điểm xử lý trong transaction, **không nhất thiết là lúc HTTP request vào gateway**; nếu contract định nghĩa khác, cần capture mốc ở đúng boundary rồi truyền có kiểm soát. Thêm outbox giúp giảm nguy cơ commit dữ liệu nhưng mất thông báo đến worker, nhưng relay/consumer vẫn có thể gặp duplicate và cần idempotency.
+**This is explanatory pseudocode, not production implementation.** A race condition exists if two transactions both run `find` before either commits: a **unique constraint + atomic conflict handling** is required. Assigning `receivedAt` inside the transaction as shown reflects transaction-processing time, **not necessarily when the HTTP request entered the gateway**; if the contract defines it otherwise, capture the timestamp at the exact boundary and pass it in a controlled manner. Adding an outbox reduces the risk of committing data without notifying workers, though relays/consumers can still encounter duplicates and need idempotency.
 
-### 16.3. Kiểu dữ liệu thời gian trong database
+### 16.3. Temporal Data Types in Databases
 
-- Chọn kiểu biểu diễn **instant/timezone-aware** phù hợp DB, tránh trộn timestamp không có timezone vào giá trị UTC mà không có quy tắc.
-- Một số database lưu instant đã chuẩn hóa nhưng **không lưu lại tên múi giờ nguồn**; nếu cần tái hiện giờ địa phương, lưu riêng zone ID/offset gốc.
-- Định nghĩa precision và độ tròn/cắt số lẻ; không giả định mọi hệ quản trị và driver bảo toàn nanosecond.
-- Với lịch lặp, lưu **local date/time + IANA time zone + quy tắc DST**, không chỉ một `createdAt` UTC.
-- Migration từ chuỗi/số thời gian cũ phải xác định nguồn đang là giây, mili-giây, UTC hay giờ địa phương trước khi convert.
+- Choose **instant/timezone-aware** database types appropriately; avoid mixing timezone-naive timestamps into UTC values without explicit rules.
+- Some databases store normalized instants **without retaining the source timezone name**; if you need to reconstruct local wall-clock time, store the zone ID/offset separately.
+- Define fractional precision and rounding/truncation; do not assume every DBMS and driver preserves nanoseconds.
+- For recurring schedules, store **local date/time + IANA time zone + DST policy**, not just a UTC `createdAt`.
+- Migrations from legacy time strings/numbers must identify whether the source is seconds, milliseconds, UTC, or local time before converting.
 
-## 17. Case study: số liệu giao hàng bị lệch theo ngày
+## 17. Case Study: Daily Delivery Metrics Shifted by Date
 
-### 17.1. Sự cố
+### 17.1. Incident
 
-Hệ thống tổng hợp mỗi ngày dùng:
+A daily aggregation job runs:
 
 ```sql
 SELECT date(server_received_at), count(*)
@@ -719,91 +719,91 @@ FROM delivery_events
 GROUP BY date(server_received_at);
 ```
 
-Một lượng lớn tài xế làm việc offline cuối ngày, sáng hôm sau mới đồng bộ. Báo cáo “số kiện **giao trong ngày**” ghi các kiện này vào ngày hôm sau, trong khi báo cáo “số sự kiện **nhận vào server trong ngày**” có thể vẫn đúng theo định nghĩa của nó.
+Many couriers work offline late in the day and sync the next morning. The report for “packages **delivered today**” attributes these packages to the following day, while the report for “events **received by server today**” may still be accurate by its own definition.
 
-### 17.2. Phân tích
+### 17.2. Analysis
 
-Lỗi nằm ở **cách đặt câu hỏi và chọn timestamp**, không nhất thiết ở storage hay HTTP. Một tập dữ liệu cần hai loại thống kê:
+The error lies in **which question is asked and which timestamp is chosen**, not necessarily in storage or HTTP. One dataset requires two distinct metrics:
 
-1. **Số kiện được khai báo giao trong ngày địa phương**: dựa vào `clientOccurredAt`, chuyển sang lịch ngày theo timezone nghiệp vụ được xác định và xử lý event đến muộn.
-2. **Số sự kiện hệ thống nhận trong ngày**: dựa vào `serverReceivedAt` và timezone báo cáo tương ứng.
+1. **Packages reported delivered on local business date**: based on `clientOccurredAt`, converted to the calendar date in the defined business timezone, accounting for late-arriving events.
+2. **Events received by the system on date**: based on `serverReceivedAt` and the corresponding reporting timezone.
 
-Với số liệu có giá trị pháp lý/tài chính, cần thêm nguồn bằng chứng và kiểm tra độ tin cậy timestamp client; không thể coi thời điểm thiết bị tự khai là sự thật không cần đối soát.
+For legally or financially binding figures, add corroborating evidence and client-timestamp trust checks; device-reported times cannot be treated as unverified truth.
 
-### 17.3. Thiết kế lại
+### 17.3. Redesign
 
-- Lưu cả `clientOccurredAt` và `serverReceivedAt`, không ghi đè.
-- Gắn timezone báo cáo và mô tả rõ “ngày” là ngày ở vùng nào.
-- Cho phép cập nhật số liệu event-time theo dữ liệu đến trễ (hoặc đánh dấu số liệu tạm).
-- Đo ingestion delay, tỷ lệ client clock skew và số event bị đánh dấu nghi ngờ.
-- Giữ event ID, thiết bị/nguồn đã xác thực, và lịch sử chỉnh sửa để đối soát.
-- Phân biệt chỉ số vận hành của API với chỉ số nghiệp vụ trong dashboard.
+- Store both `clientOccurredAt` and `serverReceivedAt` without overwriting either.
+- Attach reporting timezones and clearly document which region defines “day”.
+- Support updating event-time metrics as late data arrives (or mark metrics as provisional).
+- Monitor ingestion delay, client clock skew rate, and flagged suspicious events.
+- Retain event IDs, authenticated device/source identity, and edit history for reconciliation.
+- Separate API operational metrics from business metrics on dashboards.
 
-**Kết quả mong muốn:** báo cáo không còn lẫn “được giao trong ngày” với “được đồng bộ trong ngày”, đồng thời vẫn minh bạch về chất lượng timestamp phía client.
+**Expected outcome:** reports no longer conflate “delivered today” with “synced today”, while keeping client timestamp quality transparent.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — Hai timestamp.** Client ghi `clientOccurredAt=2026-11-27T15:20:00+07:00`; server nhận lúc `2026-11-27T08:32:03Z`. Hai mốc có cùng thời điểm không? Khoảng cách theo dữ liệu hiện có là bao nhiêu?
+**Exercise 1 — Two timestamps.** Client records `clientOccurredAt=2026-11-27T15:20:00+07:00`; server receives at `2026-11-27T08:32:03Z`. Are both the same instant? What is the gap based on available data?
 
-**Bài 2 — Không có mạng.** Nhân viên kiểm kho quét hàng lúc 09:00 nhưng upload lúc 13:00. Nếu báo cáo cần số lượt quét theo giờ làm việc, nên chọn timestamp nào? Có cần lưu thời điểm server nhận không?
+**Exercise 2 — Offline operation.** Warehouse staff scan items at 09:00 and upload at 13:00. If a report needs scans by working hour, which timestamp should it use? Should server receive time also be stored?
 
-**Bài 3 — Gian lận deadline.** Một app gửi request hoàn tiền kèm `requestedAt` do thiết bị tự đặt trước thời hạn, trong khi server nhận sau hạn. Có nên tin `requestedAt` để cho phép hoàn tiền không? Đề xuất quy tắc.
+**Exercise 3 — Deadline manipulation.** An app sends a refund request with a device-set `requestedAt` before the deadline, while the server receives it after the deadline. Should `requestedAt` be trusted to grant the refund? Propose a rule.
 
-**Bài 4 — Chênh lệch giờ.** `clientOccurredAt=2026-11-27T09:00:00Z` nhưng `serverReceivedAt=2026-11-27T08:55:00Z`. Các khả năng giải thích? Nên xử lý thế nào?
+**Exercise 4 — Clock discrepancy.** `clientOccurredAt=2026-11-27T09:00:00Z` while `serverReceivedAt=2026-11-27T08:55:00Z`. What are possible explanations? How should it be handled?
 
-**Bài 5 — Duplicate event.** Một event được gửi hai lần do response `202` bị mất. Có nên cập nhật `acceptedAt` sang thời điểm nhận request thứ hai không? Làm sao biết đó là event cũ?
+**Exercise 5 — Duplicate event.** An event is sent twice because the `202` response was lost. Should `acceptedAt` update to the second request's receipt time? How do you know it is an old event?
 
-**Bài 6 — Thứ tự event.** Consumer nhận `OrderCancelled(version=3)` trước `OrderPaid(version=2)`. Dựa vào thời điểm nhận để update trạng thái có an toàn không? Cần thêm trường gì?
+**Exercise 6 — Event ordering.** Consumer receives `OrderCancelled(version=3)` before `OrderPaid(version=2)`. Is it safe to update state by receive time? What additional fields are needed?
 
-**Bài 7 — Sai định dạng.** Một service gửi `"2026-11-27T15:20:00"` và một service khác gửi `1795767600000`, cùng đặt tên field là `timestamp`. Những rủi ro gì xảy ra? Định nghĩa hợp đồng sửa thế nào?
+**Exercise 7 — Format mismatch.** One service sends `"2026-11-27T15:20:00"` and another sends `1795767600000`, both named `timestamp`. What risks arise? How should the contract fix this?
 
-**Bài 8 — Trường chỉ server ghi.** API nhận payload `{"clientOccurredAt":"...","serverReceivedAt":"2020-01-01T00:00:00Z"}`. Provider nên làm gì với field `serverReceivedAt` không thuộc request schema?
+**Exercise 8 — Server-only fields.** An API receives `{"clientOccurredAt":"...","serverReceivedAt":"2020-01-01T00:00:00Z"}`. What should the provider do with `serverReceivedAt`, which is not part of the request schema?
 
-**Bài 9 — `updatedAt` để đồng bộ.** Hai bản ghi thay đổi trong cùng một mili-giây, client chỉ lấy các bản ghi có `updatedAt > lastCheckpoint`. Có nguy cơ bỏ sót không? Cách tránh?
+**Exercise 9 — `updatedAt` for syncing.** Two records change in the same millisecond, and a client fetches records with `updatedAt > lastCheckpoint`. Is there a risk of skipping records? How to avoid it?
 
-**Bài 10 — Mô hình bitemporal.** Một mức giá được nhập ngày 27/11 nhưng được áp dụng từ 25/11. Hai timestamp cần lưu là gì? Chúng trả lời hai câu hỏi khác nhau ra sao?
+**Exercise 10 — Bitemporal model.** A price is entered on Nov 27 effective from Nov 25. What are the two timestamps to store? How do they answer two different questions?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answers</summary>
 
-1. Không. 15:20+07 tương đương 08:20Z. Server nhận lúc 08:32:03Z, chênh lệch theo dữ liệu là 12 phút 3 giây; không mặc định đây là độ trễ mạng vì đồng hồ client có thể lệch và client có thể offline.
-2. Dùng thời điểm quét do thiết bị ghi nhận để phân nhóm nghiệp vụ, kèm kiểm tra nguồn/clock và khả năng dữ liệu đến muộn. Vẫn lưu server received time cho ingestion SLA và đối soát.
-3. Không tin tự động. Deadline nên dựa trên thời điểm ghi nhận bởi hệ thống có thẩm quyền hoặc quy tắc bằng chứng cụ thể; client time chỉ là khai báo, có thể xem xét có kiểm soát theo chính sách.
-4. Có thể do clock client nhanh, server chậm, data future-dated có chủ đích hoặc nguồn sai. Validate với tolerance đã công bố; giữ timestamp gốc, đánh dấu nghi ngờ hoặc từ chối nếu vượt policy.
-5. `acceptedAt` của event duy nhất nên ổn định theo hợp đồng lần đầu chấp nhận; mỗi HTTP attempt có thể có `receivedAt` riêng. Dedup theo `eventId`/idempotency key với scope, unique constraint và xử lý race.
-6. Không. Cần aggregate version/sequence, xử lý khoảng trống, dedup và logic trạng thái nghiệp vụ; timestamp nhận không bảo đảm thứ tự xảy ra.
-7. Chuỗi đầu thiếu offset; số nguyên không nêu đơn vị, dễ lệch timezone và giây/mili-giây. Dùng tên field có ngữ nghĩa, chuẩn RFC 3339 với offset/UTC hoặc epoch có đơn vị được công bố; validate schema.
-8. Server không cho client override server-owned fields; nên từ chối field bị cấm nếu contract chọn strict validation hoặc bỏ qua theo policy minh bạch, sau đó tự gán thời điểm tại boundary tin cậy.
-9. Có. Nếu checkpoint dùng điều kiện `>` theo timestamp có precision hữu hạn, record trùng timestamp có thể bị bỏ sót. Dùng cursor ổn định, tuple `(updatedAt,id)`, version hoặc change feed phù hợp, và dedup theo ID.
-10. `effectiveAt`/valid time là lúc giá được quy định có hiệu lực (25/11); `recordedAt`/transaction time là lúc hệ thống ghi nhận quyết định (27/11). Nhờ đó phân biệt “giá có hiệu lực ngày 26/11 theo hiểu biết hiện tại” với “hệ thống đã biết giá nào vào 26/11”.
+1. No. `15:20+07` equals `08:20Z`. Server received at `08:32:03Z`, so the observed gap is 12 minutes 3 seconds; do not assume this is network latency because client clocks can skew and the client may have been offline.
+2. Use the device-recorded scan time for business bucketing, paired with source/clock validation and late-data handling. Still store server receive time for ingestion SLAs and reconciliation.
+3. Do not trust automatically. Deadlines should rely on an authoritative system's recorded time or specific evidence rules; client time is only a claim and may be reviewed under controlled policy.
+4. Possible causes: fast client clock, slow server clock, intentionally future-dated data, or wrong source. Validate against published tolerance; keep the original timestamp, flag as suspicious, or reject if policy is violated.
+5. `acceptedAt` of a unique event should remain stable per contract from first acceptance; each HTTP attempt can have its own `receivedAt`. Deduplicate by `eventId`/idempotency key with scope, unique constraint, and race handling.
+6. No. Require aggregate version/sequence, gap handling, deduplication, and business state logic; receive timestamps do not guarantee occurrence order.
+7. The first string lacks an offset; the integer lacks a unit, causing timezone and seconds/milliseconds errors. Use semantically named fields, RFC 3339 with offset/UTC or epoch with published unit; validate against schema.
+8. Server must never let clients override server-owned fields; reject forbidden fields under strict validation or ignore under a transparent policy, then assign server timestamps at trusted boundaries.
+9. Yes. If a checkpoint uses `>` on finite-precision timestamps, records sharing the same timestamp can be missed. Use stable cursors, `(updatedAt, id)` tuples, versions, or change feeds, and deduplicate by ID.
+10. `effectiveAt`/valid time is when the price takes effect (Nov 25); `recordedAt`/transaction time is when the system recorded the decision (Nov 27). This distinguishes “what price was effective on Nov 26 given current knowledge” from “what price the system knew on Nov 26”.
 
 </details>
 
-## 19. Checklist thiết kế field thời gian
+## 19. Temporal Field Design Checklist
 
-1. **Tên và nghĩa:** field biểu thị sự kiện xảy ra, request được gửi, server nhận, transaction ghi, xử lý hoàn tất, hay thời gian có hiệu lực?
-2. **Nguồn gốc:** client, thiết bị, server, gateway, database hay hệ thống đối tác có thẩm quyền cấp timestamp?
-3. **Tin cậy:** timestamp này tự khai, có chữ ký, có chứng cứ độc lập hay là một server-recorded observation?
-4. **Format:** dùng RFC 3339 với offset/UTC cho instant, hay date/local time + timezone cho lịch; có ghi đơn vị nếu dùng epoch không?
-5. **Precision:** seconds, milliseconds, microseconds; serialize, database và driver có bảo toàn độ chính xác không?
-6. **Thiếu dữ liệu:** field vắng mặt, `null`, estimated time hoặc thời điểm không rõ được biểu diễn ra sao?
-7. **Validation:** giới hạn tương lai/quá khứ, clock skew, late arrival, DST, quyền sửa và policy lỗi được công bố?
-8. **Retry:** timestamp sự kiện nào phải ổn định qua các lần gửi lại, timestamp attempt nào thay đổi; dedup theo key gì?
-9. **Ordering:** có cần event version, sequence, causal ID, watermark hoặc reconciliation không?
-10. **Audit và bảo mật:** server-owned fields có được bảo vệ khỏi mass assignment, ghi đè hoặc backdate trái phép không?
-11. **Tích hợp:** event time và processing time có được dùng đúng cho báo cáo, SLA, cache và kiểm toán không?
-12. **Tương thích:** đổi timezone, field name, precision, nullability hoặc quy tắc timestamp có ảnh hưởng client cũ không?
+1. **Name and meaning:** does the field mean event occurred, request sent, server received, transaction committed, processing finished, or effective time?
+2. **Origin:** did client, device, server, gateway, database, or an authoritative partner system issue the timestamp?
+3. **Trustworthiness:** is this timestamp self-reported, signed, independently evidenced, or a server-recorded observation?
+4. **Format:** use RFC 3339 with offset/UTC for instants, or date/local time + timezone for calendars; state units if using epochs?
+5. **Precision:** seconds, milliseconds, microseconds; do serialization, database, and drivers preserve that precision?
+6. **Missing data:** how are omitted fields, `null`, estimated times, or unknown times represented?
+7. **Validation:** are future/past bounds, clock skew, late arrival, DST, edit permissions, and error policies documented?
+8. **Retries:** which event timestamps stay stable across retries, which attempt timestamps change, and what key deduplicates?
+9. **Ordering:** are event versions, sequences, causal IDs, watermarks, or reconciliation needed?
+10. **Audit and security:** are server-owned fields protected from mass assignment, overwriting, or unauthorized backdating?
+11. **Integration:** are event time and processing time used appropriately for reports, SLAs, caching, and auditing?
+12. **Compatibility:** will changing timezone, field name, precision, nullability, or timestamp rules break old clients?
 
-Một **breaking change về ngữ nghĩa** có thể xảy ra dù schema vẫn là `type: string`, ví dụ đổi `occurredAt` từ “thời điểm client khai báo” sang “thời điểm server nhận”. Vì thế phải version hoặc có kế hoạch chuyển đổi khi ý nghĩa field thay đổi.
+A **semantic breaking change** can occur even when the schema remains `type: string`—for example, changing `occurredAt` from “client-reported time” to “server receive time”. Therefore, version or plan transitions whenever field meaning changes.
 
-## 20. Tài liệu tham khảo và kết luận
+## 20. References and Conclusion
 
-- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): cách biểu diễn thời gian có offset/UTC dùng phổ biến trong giao tiếp mạng.
-- [ISO 8601 — Date and time representations](https://www.iso.org/iso-8601-date-and-time-format.html): họ tiêu chuẩn biểu diễn ngày giờ; RFC 3339 là một profile thường dùng trong API.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa HTTP, status và metadata, bao gồm header `Date` với ý nghĩa riêng so với timestamp nghiệp vụ.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): định dạng lỗi khi timestamp request vi phạm contract.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): mô tả `format: date-time`, quyền đọc/ghi của field và các ràng buộc schema.
-- [IANA Time Zone Database](https://www.iana.org/time-zones): nguồn dữ liệu về quy tắc múi giờ theo vùng và các thay đổi liên quan.
-- [Martin Fowler — Bitemporal History](https://martinfowler.com/articles/bitemporal-history.html): phân biệt thời gian hiệu lực với thời gian hệ thống ghi nhận dữ liệu.
+- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): offset/UTC timestamp representation widely used in network communication.
+- [ISO 8601 — Date and time representations](https://www.iso.org/iso-8601-date-and-time-format.html): standard family for date/time representations; RFC 3339 is a commonly used API profile.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP semantics, statuses, and metadata, including the `Date` header with distinct semantics from business timestamps.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): error format when request timestamps violate the contract.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): describing `format: date-time`, field read/write access, and schema constraints.
+- [IANA Time Zone Database](https://www.iana.org/time-zones): authoritative source for regional time zone rules and related changes.
+- [Martin Fowler — Bitemporal History](https://martinfowler.com/articles/bitemporal-history.html): distinguishing valid/effective time from system recorded time.
 
-**Điểm ghi nhớ:** **Client-supplied time** mô tả điều phía nguồn *khai báo* đã xảy ra; **server-recorded time** mô tả điều hệ thống *đã quan sát hoặc ghi nhận* tại một ranh giới xác định. Hai mốc đều có giá trị nhưng không thể thay thế nhau. Hãy ghi rõ **nguồn, ngữ nghĩa, định dạng, mức tin cậy và quy tắc sử dụng** của mỗi timestamp để xử lý đúng các trường hợp offline, gửi lặp, dữ liệu đến trễ, sai thứ tự và yêu cầu kiểm toán.
+**Key takeaway:** **Client-supplied time** describes what the source *claims* happened; **server-recorded time** describes what the system *observed or persisted* at a defined boundary. Both are valuable yet non-interchangeable. Document the **origin, semantics, format, trust level, and usage rules** of every timestamp to handle offline work, retries, late arrivals, out-of-order events, and auditing reliably.

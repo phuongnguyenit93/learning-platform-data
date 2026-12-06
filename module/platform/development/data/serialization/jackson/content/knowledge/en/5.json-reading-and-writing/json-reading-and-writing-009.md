@@ -1,25 +1,25 @@
-# Xác định chủ sở hữu tài nguyên và chính sách đóng luồng
+# Determining Resource Ownership and Stream Closing Policies
 
-Khi dùng Jackson để đọc hoặc ghi JSON, cần xác định rõ ai chịu trách nhiệm đóng tài nguyên như InputStream, OutputStream, Reader, Writer, JsonParser và JsonGenerator. Việc parse thành công chưa có nghĩa tài nguyên đã được giải phóng; ngược lại, một phương thức tiện ích có thể đóng luồng mà caller vẫn muốn sử dụng cho bước tiếp theo.
+When using Jackson to read or write JSON, you must clearly determine who is responsible for closing resources such as `InputStream`, `OutputStream`, `Reader`, `Writer`, `JsonParser`, and `JsonGenerator`. Successful parsing does not guarantee that the resource has been released; conversely, a convenience method may close a stream that the caller still wants to use for a subsequent step.
 
-Trong Jackson 2.x, các overload nhận trực tiếp InputStream/OutputStream thường tự tạo và đóng parser/generator. Theo mặc định, parser và generator cũng có thể đóng nguồn hoặc đích bên dưới khi chính chúng được đóng. Vì vậy, quy tắc quan trọng là: **biết overload nào đang được gọi, biết ai sở hữu parser/generator, và chọn chính sách đóng source/target phù hợp với vòng đời của luồng.**
+In Jackson 2.x, overloads that accept `InputStream`/`OutputStream` directly usually create and close the parser/generator automatically. By default, parsers and generators can also close the underlying source or target when they themselves are closed. Therefore, the important rule is: **know which overload is being called, know who owns the parser/generator, and choose a source/target closing policy appropriate to the stream's lifecycle.**
 
-## 1. Những tài nguyên tham gia vào quá trình JSON
+## 1. Resources involved in the JSON process
 
-Jackson làm việc với nhiều lớp tài nguyên khác nhau:
+Jackson works with multiple layers of resources:
 
-| Tài nguyên | Vai trò | Ví dụ |
+| Resource | Role | Example |
 |---|---|---|
-| InputStream | Đọc byte từ nguồn | File, HTTP body, socket, ZIP entry |
-| Reader | Đọc ký tự từ nguồn | File text, StringReader |
-| OutputStream | Ghi byte ra đích | File, HTTP response, socket |
-| Writer | Ghi ký tự ra đích | File text, StringWriter |
-| JsonParser | Đọc token JSON tuần tự | Đọc object, array, field và value |
-| JsonGenerator | Ghi token JSON tuần tự | Ghi object, array, field và value |
-| ObjectMapper | Điều phối serialization/deserialization | Chuyển JSON thành DTO và ngược lại |
-| JsonFactory | Tạo parser và generator | Factory dùng chung cho mapper |
+| `InputStream` | Reads bytes from a source | File, HTTP body, socket, ZIP entry |
+| `Reader` | Reads characters from a source | Text file, `StringReader` |
+| `OutputStream` | Writes bytes to a target | File, HTTP response, socket |
+| `Writer` | Writes characters to a target | Text file, `StringWriter` |
+| `JsonParser` | Reads JSON tokens sequentially | Reading objects, arrays, fields, and values |
+| `JsonGenerator` | Writes JSON tokens sequentially | Writing objects, arrays, fields, and values |
+| `ObjectMapper` | Orchestrates serialization/deserialization | Converting JSON to DTOs and vice versa |
+| `JsonFactory` | Creates parsers and generators | Factory shared by the mapper |
 
-Cần phân biệt tài nguyên bên ngoài với đối tượng xử lý của Jackson:
+External resources must be distinguished from Jackson's processing objects:
 
 ~~~text
 InputStream / Reader
@@ -46,53 +46,53 @@ JsonGenerator
 OutputStream / Writer
 ~~~
 
-Đóng parser không giống đóng ObjectMapper. Parser là đối tượng xử lý một luồng đọc cụ thể; generator là đối tượng xử lý một luồng ghi cụ thể. ObjectMapper thường được cấu hình một lần và tái sử dụng trong ứng dụng, không đóng sau mỗi lần đọc/ghi.
+Closing a parser is not the same as closing `ObjectMapper`. A parser is an object handling one specific read stream; a generator is an object handling one specific write stream. `ObjectMapper` is typically configured once and reused across the application, not closed after each read/write.
 
-## 2. Nguyên tắc xác định chủ sở hữu
+## 2. Principles for determining ownership
 
-Một tài nguyên cần có một chủ sở hữu chịu trách nhiệm kết thúc vòng đời của nó. Chủ sở hữu thường là thành phần mở tài nguyên hoặc thành phần mà hợp đồng API chuyển giao trách nhiệm đóng tài nguyên.
+Every resource needs an owner responsible for ending its lifecycle. The owner is typically the component that opens the resource or the component to which the API contract transfers responsibility for closing the resource.
 
-Ví dụ:
+For example:
 
-- Service mở file bằng Files.newInputStream thì service sở hữu stream và phải đóng nó.
-- Một parser được tạo để đọc stream cần được đóng để giải phóng buffer và tài nguyên liên quan.
-- Nếu parser được cấu hình tự đóng source, việc đóng parser cũng đóng InputStream bên dưới.
-- Nếu Jackson tự tạo parser từ InputStream trong overload readValue(InputStream, ...), mapper quản lý vòng đời parser và parser mặc định đóng source.
-- Nếu caller truyền JsonParser đã tạo sẵn vào readValue(JsonParser, ...), caller vẫn quản lý parser và phải đóng nó.
-- Nếu framework tạo HTTP body stream, framework hoặc message converter thường là bên quản lý vòng đời; controller không nên tùy tiện đóng stream đó.
+- A service opening a file with `Files.newInputStream` owns the stream and must close it.
+- A parser created to read a stream must be closed to release buffers and associated resources.
+- If the parser is configured to auto-close its source, closing the parser also closes the underlying `InputStream`.
+- If Jackson creates a parser internally from an `InputStream` in the `readValue(InputStream, ...)` overload, the mapper manages the parser's lifecycle and the parser closes the source by default.
+- If the caller passes an already-created `JsonParser` into `readValue(JsonParser, ...)`, the caller still manages the parser and must close it.
+- If a framework creates an HTTP body stream, the framework or message converter usually manages its lifecycle; controllers should not arbitrarily close that stream.
 
-Không nên suy luận rằng "tôi truyền stream vào phương thức thì tôi vẫn luôn sở hữu stream". Một số API có hành vi đóng tài nguyên được truyền vào theo mặc định. Hãy đọc hợp đồng của overload cụ thể.
+You should not assume that "I passed the stream into the method, so I always retain ownership of the stream." Some APIs close passed-in resources by default. Read the contract of the specific overload.
 
-## 3. Chính sách tự đóng source và target của Jackson
+## 3. Jackson's auto-close source and target policies
 
-Jackson 2.x có hai feature quan trọng:
+Jackson 2.x has two important features:
 
-| Feature | Đối tượng | Ý nghĩa | Mặc định |
+| Feature | Target object | Meaning | Default |
 |---|---|---|---|
-| AUTO_CLOSE_SOURCE | JsonParser | Khi parser đóng, có đóng InputStream/Reader bên dưới hay không | Bật |
-| AUTO_CLOSE_TARGET | JsonGenerator | Khi generator đóng, có đóng OutputStream/Writer bên dưới hay không | Bật |
+| `AUTO_CLOSE_SOURCE` | `JsonParser` | Whether closing the parser closes the underlying `InputStream`/`Reader` | Enabled |
+| `AUTO_CLOSE_TARGET` | `JsonGenerator` | Whether closing the generator closes the underlying `OutputStream`/`Writer` | Enabled |
 
-Tên feature có thể được dùng qua JsonParser.Feature và JsonGenerator.Feature. Trong các phiên bản Jackson 2 mới hơn, có các enum StreamReadFeature.AUTO_CLOSE_SOURCE và StreamWriteFeature.AUTO_CLOSE_TARGET tương ứng ở cấp cấu hình factory.
+Feature names can be accessed through `JsonParser.Feature` and `JsonGenerator.Feature`. In newer Jackson 2 versions, corresponding factory-level configuration enums `StreamReadFeature.AUTO_CLOSE_SOURCE` and `StreamWriteFeature.AUTO_CLOSE_TARGET` exist.
 
 ### 3.1. AUTO_CLOSE_SOURCE
 
-Khi AUTO_CLOSE_SOURCE bật, đóng JsonParser sẽ đóng InputStream hoặc Reader mà parser đang đọc.
+When `AUTO_CLOSE_SOURCE` is enabled, closing `JsonParser` closes the `InputStream` or `Reader` the parser is reading from.
 
-Ví dụ:
+Example:
 
 ~~~java
 JsonFactory factory = new JsonFactory();
 
 try (JsonParser parser = factory.createParser(inputStream)) {
-    // Đọc token hoặc deserialize dữ liệu.
+    // Read tokens or deserialize data.
 }
 ~~~
 
-Khi khối try kết thúc, parser được đóng. Theo cấu hình mặc định, inputStream bên dưới cũng được đóng.
+When the try block finishes, the parser is closed. Under the default configuration, the underlying `inputStream` is closed as well.
 
-Điều này phù hợp nếu parser được tạo để đọc một nguồn độc lập và parser chịu trách nhiệm kết thúc việc đọc nguồn đó.
+This is appropriate if the parser was created to read a standalone source and the parser is responsible for finishing reading that source.
 
-Tuy nhiên, nếu InputStream thuộc về một thành phần khác hoặc cần tiếp tục được sử dụng, không nên để parser tự đóng source. Có thể tắt feature trên parser:
+However, if the `InputStream` belongs to another component or needs continued use, do not let the parser auto-close the source. You can disable the feature on the parser:
 
 ~~~java
 JsonParser parser = mapper.getFactory().createParser(inputStream);
@@ -103,13 +103,13 @@ try (parser) {
 }
 ~~~
 
-Trong ví dụ này, parser được đóng và giải phóng tài nguyên nội bộ, nhưng inputStream vẫn mở. Chủ sở hữu bên ngoài phải đóng inputStream khi hoàn tất.
+In this example, the parser is closed and releases its internal resources, while `inputStream` remains open. The external owner must close `inputStream` when finished.
 
 ### 3.2. AUTO_CLOSE_TARGET
 
-Khi AUTO_CLOSE_TARGET bật, đóng JsonGenerator sẽ đóng OutputStream hoặc Writer bên dưới.
+When `AUTO_CLOSE_TARGET` is enabled, closing `JsonGenerator` closes the underlying `OutputStream` or `Writer`.
 
-Ví dụ:
+Example:
 
 ~~~java
 JsonFactory factory = new JsonFactory();
@@ -121,9 +121,9 @@ try (JsonGenerator generator = factory.createGenerator(outputStream)) {
 }
 ~~~
 
-Khi generator đóng, outputStream cũng được đóng theo mặc định.
+When the generator closes, `outputStream` is also closed by default.
 
-Nếu outputStream thuộc về caller và cần tiếp tục sử dụng, hãy tắt AUTO_CLOSE_TARGET trên generator:
+If `outputStream` belongs to the caller and needs continued use, disable `AUTO_CLOSE_TARGET` on the generator:
 
 ~~~java
 JsonGenerator generator =
@@ -136,48 +136,48 @@ try (generator) {
 }
 ~~~
 
-Generator vẫn được đóng để hoàn tất thao tác ghi và giải phóng buffer; outputStream không bị đóng. Caller chịu trách nhiệm đóng outputStream.
+The generator is still closed to complete the write operation and release its buffers; `outputStream` is not closed. The caller remains responsible for closing `outputStream`.
 
-### 3.3. Đừng nhầm đóng target với đóng cấu trúc JSON
+### 3.3. Do not confuse closing the target with closing JSON structures
 
-JsonGenerator còn có feature AUTO_CLOSE_JSON_CONTENT. Feature này liên quan đến cấu trúc JSON đang mở, chẳng hạn object hoặc array chưa ghi token kết thúc. Khi generator đóng, Jackson có thể tự ghi token đóng tương ứng để hoàn tất cấu trúc.
+`JsonGenerator` also has the `AUTO_CLOSE_JSON_CONTENT` feature. This feature relates to open JSON structures, such as an object or array whose closing token has not yet been written. When the generator closes, Jackson can automatically write the corresponding closing tokens to finish the structure.
 
-Đây là hành vi khác với AUTO_CLOSE_TARGET:
+This is different behavior from `AUTO_CLOSE_TARGET`:
 
-- AUTO_CLOSE_TARGET quyết định có đóng OutputStream/Writer bên dưới hay không.
-- AUTO_CLOSE_JSON_CONTENT quyết định cách xử lý cấu trúc JSON chưa hoàn tất khi generator đóng.
+- `AUTO_CLOSE_TARGET` decides whether to close the underlying `OutputStream`/`Writer`.
+- `AUTO_CLOSE_JSON_CONTENT` decides how to handle incomplete JSON structures when the generator closes.
 
-Việc tự ghi dấu đóng giúp generator kết thúc cấu trúc, nhưng không chứng minh dữ liệu nghiệp vụ đã được ghi đầy đủ. Nếu quá trình ghi lỗi giữa chừng, file có thể chứa một JSON có cú pháp hợp lệ nhưng chỉ có một phần dữ liệu mong muốn. Với file quan trọng, nên ghi ra file tạm và chỉ thay thế file đích sau khi toàn bộ quá trình thành công.
+Automatically writing closing tokens helps the generator finish the structure, yet does not prove business data was written completely. If writing fails partway through, the file may contain syntactically valid JSON with only part of the intended data. For critical files, write to a temporary file and replace the target file only after the entire operation succeeds.
 
-## 4. Hành vi của các overload ObjectMapper
+## 4. Behavior of ObjectMapper overloads
 
-Đây là điểm dễ nhầm nhất khi quản lý resource. Hai overload cùng làm một việc nhưng có thể có trách nhiệm đóng khác nhau.
+This is the easiest point to confuse when managing resources. Two overloads doing the same job can have different closing responsibilities.
 
-| Cách gọi | Ai tạo parser/generator? | Ai đóng parser/generator? | Source/target mặc định |
+| Method call | Who creates parser/generator? | Who closes parser/generator? | Default source/target behavior |
 |---|---|---|---|
-| readValue(InputStream, Type) | ObjectMapper/JsonFactory | ObjectMapper | Parser đóng InputStream |
-| readValue(Reader, Type) | ObjectMapper/JsonFactory | ObjectMapper | Parser đóng Reader |
-| readValue(JsonParser, Type) | Caller | Caller | Parser đóng source nếu AUTO_CLOSE_SOURCE bật |
-| readValue(File, Type) | ObjectMapper/JsonFactory | ObjectMapper | File stream được đóng |
-| writeValue(OutputStream, value) | ObjectMapper/JsonFactory | ObjectMapper | Generator đóng OutputStream |
-| writeValue(Writer, value) | ObjectMapper/JsonFactory | ObjectMapper | Generator đóng Writer |
-| writeValue(JsonGenerator, value) | Caller | Caller | Generator đóng target nếu AUTO_CLOSE_TARGET bật |
-| writeValue(File, value) | ObjectMapper/JsonFactory | ObjectMapper | File stream được đóng |
-| readValue(String, Type) | ObjectMapper tạo parser nội bộ | ObjectMapper | Không có stream bên ngoài cần caller đóng |
-| writeValueAsString(value) | ObjectMapper tạo generator nội bộ | ObjectMapper | Không có stream bên ngoài cần caller đóng |
+| `readValue(InputStream, Type)` | `ObjectMapper`/`JsonFactory` | `ObjectMapper` | Parser closes `InputStream` |
+| `readValue(Reader, Type)` | `ObjectMapper`/`JsonFactory` | `ObjectMapper` | Parser closes `Reader` |
+| `readValue(JsonParser, Type)` | Caller | Caller | Parser closes source if `AUTO_CLOSE_SOURCE` is enabled |
+| `readValue(File, Type)` | `ObjectMapper`/`JsonFactory` | `ObjectMapper` | File stream is closed |
+| `writeValue(OutputStream, value)` | `ObjectMapper`/`JsonFactory` | `ObjectMapper` | Generator closes `OutputStream` |
+| `writeValue(Writer, value)` | `ObjectMapper`/`JsonFactory` | `ObjectMapper` | Generator closes `Writer` |
+| `writeValue(JsonGenerator, value)` | Caller | Caller | Generator closes target if `AUTO_CLOSE_TARGET` is enabled |
+| `writeValue(File, value)` | `ObjectMapper`/`JsonFactory` | `ObjectMapper` | File stream is closed |
+| `readValue(String, Type)` | `ObjectMapper` creates internal parser | `ObjectMapper` | No external stream for caller to close |
+| `writeValueAsString(value)` | `ObjectMapper` creates internal generator | `ObjectMapper` | No external stream for caller to close |
 
-Hai quy tắc cần nhớ:
+Two rules to remember:
 
-1. readValue(InputStream, ...) và writeValue(OutputStream, ...) là các overload tiện ích. Jackson tạo và đóng parser/generator cho thao tác đó; chính sách mặc định của parser/generator đóng source/target bên dưới.
-2. readValue(JsonParser, ...) và writeValue(JsonGenerator, ...) nhận đối tượng do caller cung cấp. Caller chịu trách nhiệm đóng parser/generator sau khi dùng.
+1. `readValue(InputStream, ...)` and `writeValue(OutputStream, ...)` are convenience overloads. Jackson creates and closes the parser/generator for that operation; the parser/generator's default policy closes the underlying source/target.
+2. `readValue(JsonParser, ...)` and `writeValue(JsonGenerator, ...)` accept an object supplied by the caller. The caller is responsible for closing the parser/generator after use.
 
-Nếu caller cung cấp parser/generator, mapper không nên bị xem là chủ sở hữu của đối tượng đó. Caller có thể tiếp tục đọc/ghi sau một lần gọi mapper nếu giao thức cho phép.
+If the caller supplies the parser/generator, the mapper should not be treated as the owner of that object. The caller can continue reading/writing after one mapper call if the protocol permits.
 
-## 5. Trường hợp Jackson sở hữu tài nguyên
+## 5. Cases where Jackson owns the resource
 
-Nếu một thao tác đọc/ghi là toàn bộ vòng đời của file, overload nhận File thường gọn và rõ ràng.
+If a read/write operation spans the entire lifecycle of a file, the overload taking `File` is usually concise and clear.
 
-### 5.1. Đọc một file JSON
+### 5.1. Reading a JSON file
 
 ~~~java
 Path path = Path.of("data/order.json");
@@ -185,9 +185,9 @@ Path path = Path.of("data/order.json");
 Order order = mapper.readValue(path.toFile(), Order.class);
 ~~~
 
-Mapper tạo parser để đọc file và đóng parser sau khi deserialize. File stream do Jackson mở được đóng theo vòng đời parser.
+The mapper creates a parser to read the file and closes the parser after deserialization. The file stream opened by Jackson is closed along with the parser's lifecycle.
 
-### 5.2. Ghi một file JSON
+### 5.2. Writing a JSON file
 
 ~~~java
 Path path = Path.of("data/order.json");
@@ -195,13 +195,13 @@ Path path = Path.of("data/order.json");
 mapper.writeValue(path.toFile(), order);
 ~~~
 
-Mapper tạo generator để ghi file và đóng generator sau khi ghi. Output stream do Jackson mở được đóng theo vòng đời generator.
+The mapper creates a generator to write the file and closes the generator after writing. The output stream opened by Jackson is closed along with the generator's lifecycle.
 
-Không cần tự tạo thêm FileInputStream/FileOutputStream nếu không có lý do cần kiểm soát encoding, buffering hoặc vòng đời riêng.
+There is no need to manually create a `FileInputStream`/`FileOutputStream` unless there is a reason to control encoding, buffering, or lifecycle separately.
 
-### 5.3. Đọc/ghi bằng InputStream hoặc OutputStream được chuyển giao
+### 5.3. Reading/writing with a transferred InputStream or OutputStream
 
-Nếu caller chấp nhận chuyển giao quyền đóng cho thao tác Jackson, có thể dùng trực tiếp:
+If the caller agrees to transfer closing responsibility to the Jackson operation, you can call directly:
 
 ~~~java
 Order order = mapper.readValue(inputStream, Order.class);
@@ -209,15 +209,15 @@ Order order = mapper.readValue(inputStream, Order.class);
 mapper.writeValue(outputStream, order);
 ~~~
 
-Theo mặc định Jackson sẽ đóng stream bên dưới sau khi hoàn tất. Hãy ghi rõ điều này trong hợp đồng của method để caller không tiếp tục dùng stream sau lời gọi.
+By default Jackson will close the underlying stream upon completion. Document this clearly in the method contract so the caller does not continue using the stream after the call.
 
-Nếu caller cần giữ stream mở, chuyển sang mô hình parser/generator do caller quản lý ở phần tiếp theo.
+If the caller needs to keep the stream open, switch to the caller-managed parser/generator pattern in the next section.
 
-## 6. Trường hợp caller sở hữu stream
+## 6. Cases where the caller owns the stream
 
-Một stream có thể được dùng cho nhiều bước. Ví dụ một ZIP archive có nhiều entry; một OutputStream có thể chứa nhiều phần dữ liệu; một HTTP response stream được framework quản lý. Trong các trường hợp này, không nên để thao tác JSON vô tình đóng stream.
+A stream may be used across multiple steps. For instance, a ZIP archive has multiple entries; an `OutputStream` can contain multiple data parts; an HTTP response stream is managed by a framework. In such cases, do not let the JSON operation accidentally close the stream.
 
-### 6.1. Đọc JSON nhưng giữ InputStream mở
+### 6.1. Reading JSON while keeping InputStream open
 
 ~~~java
 public static <T> T readWithoutClosingSource(
@@ -233,7 +233,7 @@ public static <T> T readWithoutClosingSource(
 }
 ~~~
 
-Caller giữ quyền sở hữu InputStream:
+The caller retains ownership of `InputStream`:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -243,15 +243,15 @@ try (InputStream input = Files.newInputStream(path)) {
         Order.class
     );
 
-    // Có thể tiếp tục sử dụng input nếu định dạng nguồn cho phép.
+    // Can continue using input if the source format allows.
 }
 ~~~
 
-Parser được đóng trong helper, nhưng source vẫn mở. Cuối cùng, khối try bên ngoài đóng InputStream.
+The parser is closed inside the helper, while the source remains open. Finally, the outer `try` block closes `InputStream`.
 
-Lưu ý: sau khi parser đã đọc một phần hoặc toàn bộ stream, việc tiếp tục sử dụng stream phụ thuộc vào vị trí đọc hiện tại và cấu trúc nguồn. Tắt AUTO_CLOSE_SOURCE chỉ giữ tài nguyên mở; nó không đưa con trỏ đọc trở lại vị trí ban đầu.
+Note: after the parser has read part or all of a stream, continuing to use the stream depends on the current read position and source structure. Disabling `AUTO_CLOSE_SOURCE` only keeps the resource open; it does not reset the read cursor back to the initial position.
 
-### 6.2. Ghi JSON nhưng giữ OutputStream mở
+### 6.2. Writing JSON while keeping OutputStream open
 
 ~~~java
 public static void writeWithoutClosingTarget(
@@ -269,38 +269,38 @@ public static void writeWithoutClosingTarget(
 }
 ~~~
 
-Caller có thể tiếp tục ghi vào output sau khi helper hoàn tất:
+The caller can continue writing to `output` after the helper finishes:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(path)) {
     writeWithoutClosingTarget(mapper, order, output);
 
-    // Các bước ghi tiếp theo nếu định dạng file cho phép.
+    // Subsequent write steps if the file format allows.
 }
 ~~~
 
-Generator được đóng để hoàn tất phần JSON và giải phóng buffer. OutputStream vẫn mở do AUTO_CLOSE_TARGET đã tắt. Khối try bên ngoài là nơi đóng stream.
+The generator is closed to finish the JSON segment and release buffers. `OutputStream` stays open because `AUTO_CLOSE_TARGET` was disabled. The outer `try` block is where the stream is closed.
 
-Không nên tự gọi output.close() trong helper nếu hợp đồng nói rằng caller sở hữu stream.
+Do not call `output.close()` inside the helper if the contract states the caller owns the stream.
 
-### 6.3. Vì sao vẫn phải đóng parser/generator?
+### 6.3. Why must the parser/generator still be closed?
 
-Tắt AUTO_CLOSE_SOURCE hoặc AUTO_CLOSE_TARGET không có nghĩa là bỏ qua việc đóng parser/generator.
+Disabling `AUTO_CLOSE_SOURCE` or `AUTO_CLOSE_TARGET` does not mean skipping closing the parser/generator.
 
-Parser và generator quản lý buffer, symbol table hoặc trạng thái xử lý riêng. Nếu không đóng, tài nguyên nội bộ có thể không được giải phóng đúng lúc và dữ liệu ghi có thể chưa được flush hoàn tất.
+Parsers and generators manage buffers, symbol tables, or dedicated processing state. Failing to close them may prevent internal resources from being released promptly and written data from being completely flushed.
 
-Quy tắc là:
+The rule is:
 
-- Caller sở hữu stream: caller đóng stream.
-- Parser/generator được tạo cho một thao tác: thành phần tạo nó phải đóng parser/generator.
-- Nếu parser/generator được cấu hình không đóng source/target, việc đóng đối tượng Jackson vẫn cần thực hiện.
-- Không bỏ đóng parser/generator chỉ vì stream bên dưới sẽ được framework đóng sau đó.
+- Caller owns the stream: caller closes the stream.
+- Parser/generator created for an operation: the component that creates it must close the parser/generator.
+- If the parser/generator is configured not to close the source/target, closing the Jackson object itself must still be performed.
+- Do not skip closing the parser/generator simply because the underlying stream will be closed by a framework later.
 
-## 7. Chính sách đóng khi làm việc với Reader và Writer
+## 7. Closing policy when working with Reader and Writer
 
-Các nguyên tắc tương tự áp dụng cho Reader và Writer.
+The same principles apply to `Reader` and `Writer`.
 
-Ví dụ đọc từ Reader và giữ Reader mở:
+Example reading from `Reader` while keeping `Reader` open:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(reader)) {
@@ -309,7 +309,7 @@ try (JsonParser parser = mapper.getFactory().createParser(reader)) {
 }
 ~~~
 
-Ví dụ ghi ra Writer và giữ Writer mở:
+Example writing to `Writer` while keeping `Writer` open:
 
 ~~~java
 try (JsonGenerator generator = mapper.getFactory().createGenerator(writer)) {
@@ -318,36 +318,36 @@ try (JsonGenerator generator = mapper.getFactory().createGenerator(writer)) {
 }
 ~~~
 
-Nếu dùng mapper.readValue(reader, Type.class) hoặc mapper.writeValue(writer, value), mapper tạo parser/generator và đóng chúng. Với feature mặc định, Reader/Writer bên dưới cũng được đóng.
+If using `mapper.readValue(reader, Type.class)` or `mapper.writeValue(writer, value)`, the mapper creates the parser/generator and closes it. With default features, the underlying `Reader`/`Writer` is closed as well.
 
-Không nên dựa vào việc một implementation Reader/Writer cụ thể có cho phép gọi close nhiều lần hay không. Hãy thiết kế một chủ sở hữu rõ ràng và tránh đóng lặp qua nhiều lớp.
+Do not rely on whether a particular `Reader`/`Writer` implementation allows calling `close` multiple times. Design one clear owner and avoid duplicate closes across layers.
 
-## 8. Flush và close khác nhau như thế nào?
+## 8. How do flush and close differ?
 
-flush() và close() không thay thế cho nhau.
+`flush()` and `close()` do not substitute for one another.
 
-| Hành động | Tác dụng | Có kết thúc vòng đời không? |
+| Action | Effect | Ends lifecycle? |
 |---|---|---|
-| flush | Đẩy dữ liệu đang buffer xuống stream bên dưới | Không |
-| close | Kết thúc parser/generator, giải phóng buffer và áp dụng chính sách đóng source/target | Có |
-| AUTO_CLOSE_SOURCE | Quyết định parser close có đóng source hay không | Không tự đóng parser |
-| AUTO_CLOSE_TARGET | Quyết định generator close có đóng target hay không | Không tự đóng generator |
+| `flush` | Pushes buffered data down to the underlying stream | No |
+| `close` | Finalizes parser/generator, releases buffers, and applies source/target closing policy | Yes |
+| `AUTO_CLOSE_SOURCE` | Determines whether parser close closes the source | Does not close parser by itself |
+| `AUTO_CLOSE_TARGET` | Determines whether generator close closes the target | Does not close generator by itself |
 
-Ví dụ, sau khi gọi generator.flush(), caller có thể nhìn thấy dữ liệu đã được đẩy xuống stream, nhưng generator vẫn đang hoạt động và cần được đóng khi hoàn tất.
+For example, after calling `generator.flush()`, the caller can see data pushed down to the stream, yet the generator remains active and must be closed when finished.
 
-Trong Jackson, generator thường flush target theo chính sách mặc định khi flush. Feature FLUSH_PASSED_TO_STREAM có thể điều khiển việc flush của generator có truyền xuống stream bên dưới hay không. Tắt feature này không đồng nghĩa với việc target không bị đóng; đó là hai chính sách khác nhau.
+In Jackson, a generator typically flushes the target under default policy when flushed. The `FLUSH_PASSED_TO_STREAM` feature controls whether generator flush propagates to the underlying stream. Disabling this feature is not synonymous with keeping the target open; those are two distinct policies.
 
-Không nên gọi flush sau mỗi field hoặc mỗi token nếu không có yêu cầu về streaming/latency. Flush quá thường xuyên có thể làm giảm hiệu năng do tăng số lần ghi xuống thiết bị hoặc mạng.
+Do not call flush after every field or token unless there is a streaming/latency requirement. Flushing too often can hurt performance by increasing writes to the device or network.
 
-## 9. Đọc/ghi luồng trong ứng dụng Spring
+## 9. Reading/writing streams in Spring applications
 
-Khi dùng Spring MVC hoặc Spring WebFlux, phần lớn ứng dụng không cần tự tạo parser/generator cho HTTP body.
+When using Spring MVC or Spring WebFlux, most applications do not need to manually create parsers/generators for HTTP bodies.
 
 ### 9.1. Spring MVC
 
-Spring MVC dùng HttpMessageConverter để đọc request body và ghi response body. Với JSON, converter tích hợp Jackson sẽ quản lý quá trình chuyển đổi và vòng đời parser/generator.
+Spring MVC uses `HttpMessageConverter` to read request bodies and write response bodies. For JSON, the Jackson-integrated converter manages conversion and parser/generator lifecycles.
 
-Controller thông thường nên nhận/trả DTO:
+A typical controller should accept/return DTOs:
 
 ~~~java
 @PostMapping("/orders")
@@ -356,19 +356,19 @@ public OrderResponse create(@RequestBody CreateOrderRequest request) {
 }
 ~~~
 
-Không nên tự đóng HttpServletRequest.getInputStream() hoặc HttpServletResponse.getOutputStream() trong controller. Đây là tài nguyên thuộc vòng đời HTTP request/response do Servlet container và Spring quản lý.
+Do not manually close `HttpServletRequest.getInputStream()` or `HttpServletResponse.getOutputStream()` in a controller. These resources belong to the HTTP request/response lifecycle managed by the Servlet container and Spring.
 
-Nếu một filter hoặc adapter bắt buộc phải đọc/ghi trực tiếp body, cần tuân theo hợp đồng của Servlet API và wrapper được sử dụng. Khi truyền stream container-managed vào overload ObjectMapper, cần chú ý rằng các overload tiện ích có thể đóng stream theo mặc định. Với thao tác thủ công, có thể tạo parser/generator và tắt AUTO_CLOSE_SOURCE/AUTO_CLOSE_TARGET để Jackson không kết thúc tài nguyên do container sở hữu.
+If a filter or adapter must read/write the body directly, follow the Servlet API contract and the wrapper in use. When passing a container-managed stream to an `ObjectMapper` overload, be aware that convenience overloads may close the stream by default. For manual operations, create a parser/generator and disable `AUTO_CLOSE_SOURCE`/`AUTO_CLOSE_TARGET` so Jackson does not terminate container-owned resources.
 
 ### 9.2. Spring WebFlux
 
-WebFlux xử lý body theo cơ chế reactive thông qua DataBuffer và codec. Jackson encoder/decoder được framework sử dụng trong pipeline. Ứng dụng nên để codec quản lý việc chuyển đổi và giải phóng buffer theo đúng cơ chế reactive.
+WebFlux processes bodies reactively via `DataBuffer` and codecs. The Jackson encoder/decoder is used by the framework in the pipeline. Applications should let the codec manage conversion and buffer release following reactive mechanics.
 
-Không chuyển DataBuffer thành InputStream tùy tiện rồi tự đóng buffer hoặc stream khi pipeline vẫn còn sử dụng. Nếu phải viết custom codec, cần tuân thủ ownership và release contract của DataBuffer, kể cả khi có lỗi hoặc cancellation.
+Do not arbitrarily convert `DataBuffer` into an `InputStream` and close the buffer or stream while the pipeline still uses it. If you must write a custom codec, follow the ownership and release contract of `DataBuffer`, including on errors or cancellation.
 
 ### 9.3. WebClient
 
-Khi dùng WebClient, hãy để codec đọc response body thành DTO:
+When using `WebClient`, let the codec read the response body into a DTO:
 
 ~~~java
 Mono<PartnerResponse> response =
@@ -378,15 +378,15 @@ Mono<PartnerResponse> response =
         .bodyToMono(PartnerResponse.class);
 ~~~
 
-Không cần tự mở/đóng InputStream cho JSON response trong luồng sử dụng thông thường. Nếu dùng exchangeToMono hoặc truy cập raw body, phải tiêu thụ hoặc release body theo hợp đồng của WebClient để tránh giữ connection hoặc buffer.
+There is no need to manually open/close an `InputStream` for a JSON response in normal usage. If using `exchangeToMono` or accessing the raw body, consume or release the body according to `WebClient`'s contract to avoid leaking connections or buffers.
 
-## 10. Stream dùng chung, nhiều JSON value và giới hạn của một lần parse
+## 10. Shared streams, multiple JSON values, and limits of a single parse
 
-Một số luồng không chỉ chứa một JSON document. Ví dụ, ứng dụng đọc nhiều JSON object nối tiếp từ một stream hoặc ghi nhiều event vào một output theo giao thức riêng.
+Some streams do not contain just one JSON document. For example, an application reads multiple consecutive JSON objects from a stream or writes multiple events to one output using a custom protocol.
 
-Trong trường hợp đó, không nên gọi readValue(InputStream, ...) lặp lại trên cùng stream nếu mỗi lần gọi tạo parser mới và đóng source. Hãy tạo một parser do caller quản lý, sau đó đọc các value theo đúng giao thức.
+In that case, do not call `readValue(InputStream, ...)` repeatedly on the same stream if each call creates a new parser and closes the source. Create one caller-managed parser, then read values according to the protocol.
 
-Ví dụ khung cho nhiều root value liên tiếp:
+Skeleton example for consecutive root values:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
@@ -399,15 +399,15 @@ try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
 }
 ~~~
 
-Đoạn code chỉ là khung minh họa; định dạng đầu vào phải thực sự cho phép nhiều root value liên tiếp và vòng lặp cần được kiểm tra với cách parser kết thúc mỗi value. Nếu giao thức dùng JSON array, hãy đọc array token và từng phần tử theo cấu trúc đó. Nếu dùng JSON Lines, mỗi dòng là một JSON document riêng và cần reader theo dòng hoặc parser phù hợp.
+This snippet is only an illustrative skeleton; the input format must actually allow consecutive root values, and the loop must be verified against how the parser finishes each value. If the protocol uses a JSON array, read the array tokens and each element according to that structure. If using JSON Lines, each line is a separate JSON document and requires a line-oriented reader or appropriate parser.
 
-Khi ghi nhiều JSON value, hãy chọn một giao thức có framing rõ ràng: JSON array, JSON Lines hoặc một định dạng streaming có quy ước phân tách. Nhiều object JSON nối liền không có dấu phân cách có thể gây khó khăn cho consumer và không phải một JSON document đơn lẻ.
+When writing multiple JSON values, choose a protocol with clear framing: a JSON array, JSON Lines, or a streaming format with an agreed delimiter. Adjacent JSON objects with no separator can be difficult for consumers and do not constitute a single JSON document.
 
-## 11. Ghi file an toàn khi có lỗi giữa chừng
+## 11. Safe file writing when errors occur mid-operation
 
-Ghi JSON trực tiếp vào file đích có thể để lại dữ liệu dở dang nếu serialization thất bại, ổ đĩa đầy hoặc ứng dụng bị dừng giữa chừng.
+Writing JSON directly to the destination file can leave incomplete data if serialization fails, the disk fills up, or the application is terminated mid-write.
 
-Đối với file cấu hình, snapshot hoặc dữ liệu quan trọng, nên ghi ra file tạm trước:
+For configuration files, snapshots, or critical data, write to a temporary file first:
 
 ~~~java
 Path target = Path.of("data/order.json");
@@ -431,15 +431,15 @@ try {
 }
 ~~~
 
-Ví dụ này cần import java.nio.file.* và xử lý IOException theo tầng gọi. Atomic move chỉ được bảo đảm khi filesystem hỗ trợ; nhánh fallback thay thế file nhưng không có cùng bảo đảm nguyên tử.
+This example requires importing `java.nio.file.*` and handling `IOException` at the calling layer. Atomic move is only guaranteed when supported by the filesystem; the fallback branch replaces the file without the same atomicity guarantee.
 
-Lợi ích của cách ghi tạm là file đích cũ vẫn còn nguyên nếu serialize thất bại trước bước thay thế. Cần có chính sách dọn file tạm còn sót lại sau crash hoặc lỗi.
+The benefit of writing to a temp file is that the old target file remains intact if serialization fails before the replacement step. A policy is needed to clean up leftover temp files after crashes or errors.
 
-Với HTTP response, không thể áp dụng move file. Một khi response body đã được ghi và commit, ứng dụng không thể quay lại để thay toàn bộ body bằng JSON lỗi khác. Vì vậy, hãy validate và chuẩn bị dữ liệu trước khi bắt đầu ghi response; để framework quản lý body stream.
+For HTTP responses, file-move cannot be applied. Once a response body has been written and committed, the application cannot rewind and replace the entire body with another error JSON. Therefore, validate and prepare data before starting to write the response; let the framework manage the body stream.
 
-## 12. Xử lý exception và đóng tài nguyên
+## 12. Exception handling and closing resources
 
-Try-with-resources là lựa chọn mặc định cho parser, generator và stream do code hiện tại sở hữu.
+Try-with-resources is the default choice for parsers, generators, and streams owned by the current code.
 
 ~~~java
 try (InputStream input = Files.newInputStream(path);
@@ -453,43 +453,43 @@ try (InputStream input = Files.newInputStream(path);
 }
 ~~~
 
-Java đóng tài nguyên theo thứ tự ngược với thứ tự khai báo: parser được đóng trước, sau đó input stream được đóng. Nếu parser đã tắt AUTO_CLOSE_SOURCE, hai trách nhiệm được tách biệt rõ.
+Java closes resources in reverse declaration order: the parser is closed first, then the input stream is closed. Because the parser disabled `AUTO_CLOSE_SOURCE`, the two responsibilities are cleanly separated.
 
-Nếu không tắt AUTO_CLOSE_SOURCE, parser sẽ đóng stream khi parser đóng; khối try bên ngoài sau đó lại gọi close trên stream. Nhiều stream triển khai close theo cách idempotent, nhưng không nên dựa vào điều đó để thiết kế ownership. Một số wrapper hoặc stream đặc biệt có thể có hành vi riêng khi close nhiều lần.
+If `AUTO_CLOSE_SOURCE` is not disabled, the parser closes the stream when the parser closes; the outer `try` block then calls `close` on the stream again. Many streams implement `close` idempotently, yet you should not rely on that when designing ownership. Some wrappers or specialized streams may behave differently when closed multiple times.
 
-Try-with-resources cũng giữ exception gốc. Nếu thao tác đọc lỗi và việc đóng tài nguyên cũng lỗi, exception khi đóng được lưu dưới dạng suppressed exception. Không nên nuốt exception đóng tài nguyên một cách im lặng.
+Try-with-resources also preserves the original exception. If the read operation fails and closing the resource also fails, the close exception is recorded as a suppressed exception. Do not silently swallow exceptions thrown while closing resources.
 
-### 12.1. Không đóng ObjectMapper sau mỗi thao tác
+### 12.1. Do not close ObjectMapper after each operation
 
-ObjectMapper là đối tượng cấu hình và serializer cache dùng chung. Không cần gọi close sau mỗi lần serialize hoặc deserialize. Tạo mapper mới liên tục có thể làm mất lợi ích cache và khiến cấu hình bị phân tán.
+`ObjectMapper` is a shared configuration and serializer-cache object. There is no need to call close after each serialization or deserialization. Repeatedly creating new mappers loses caching benefits and fragments configuration.
 
-Thông thường, mapper được tạo lúc khởi động ứng dụng và tái sử dụng. Các parser/generator được tạo cho từng thao tác mới là đối tượng cần được đóng đúng vòng đời.
+Typically, the mapper is created at application startup and reused. The parsers/generators created for individual operations are the objects that must be closed with proper lifecycles.
 
-### 12.2. Không giữ parser/generator trong field dùng chung
+### 12.2. Do not keep parsers/generators in shared fields
 
-Parser và generator gắn với một luồng và trạng thái đọc/ghi cụ thể. Không đặt chúng vào static field hoặc singleton để nhiều request dùng chung.
+Parsers and generators are bound to a specific stream and read/write state. Do not place them in static fields or singletons shared across multiple requests.
 
-Mỗi thao tác nên có parser/generator riêng. Mapper và factory đã cấu hình có thể dùng chung; parser/generator thì không nên dùng đồng thời cho nhiều request.
+Each operation should have its own parser/generator. Configured mappers and factories can be shared; parsers/generators should not be used concurrently by multiple requests.
 
-## 13. Checklist xác định ownership
+## 13. Ownership checklist
 
-Trước khi viết code đọc/ghi JSON, hãy xác nhận:
+Before writing JSON read/write code, confirm:
 
-- [ ] Ai mở InputStream/Reader hoặc OutputStream/Writer?
-- [ ] Stream được chuyển giao cho Jackson hay caller vẫn giữ quyền sở hữu?
-- [ ] Dùng overload nhận stream hay overload nhận parser/generator?
-- [ ] Parser/generator được tạo ở đâu và ai đóng nó?
-- [ ] AUTO_CLOSE_SOURCE/AUTO_CLOSE_TARGET có phù hợp với ownership không?
-- [ ] Có cần giữ stream mở để xử lý thêm dữ liệu hoặc nhiều JSON value không?
-- [ ] Đây có phải stream do Servlet/WebFlux/WebClient quản lý không?
-- [ ] Nếu serialize lỗi giữa chừng, dữ liệu đích có bị để lại một phần không?
-- [ ] Exception trong quá trình close có được giữ lại và báo cáo không?
-- [ ] Có test xác nhận stream vẫn mở hoặc đã đóng đúng như hợp đồng không?
+- [ ] Who opens the `InputStream`/`Reader` or `OutputStream`/`Writer`?
+- [ ] Is the stream handed over to Jackson, or does the caller retain ownership?
+- [ ] Are you using a stream overload or a parser/generator overload?
+- [ ] Where is the parser/generator created, and who closes it?
+- [ ] Do `AUTO_CLOSE_SOURCE`/`AUTO_CLOSE_TARGET` align with ownership?
+- [ ] Does the stream need to remain open to process more data or multiple JSON values?
+- [ ] Is this a stream managed by Servlet/WebFlux/WebClient?
+- [ ] If serialization fails partway through, could partial data be left at the destination?
+- [ ] Are exceptions during close preserved and reported?
+- [ ] Is there a test verifying the stream stays open or is closed according to contract?
 
-## 14. Kết luận
+## 14. Conclusion
 
-Quản lý tài nguyên trong Jackson không chỉ là nhớ gọi close(). Cần hiểu parser/generator được tạo bởi ai, mapper có tự đóng parser/generator hay không, và feature AUTO_CLOSE_SOURCE/AUTO_CLOSE_TARGET quyết định điều gì với stream bên dưới.
+Resource management in Jackson is not just remembering to call `close()`. You need to understand who creates the parser/generator, whether the mapper auto-closes the parser/generator, and what `AUTO_CLOSE_SOURCE`/`AUTO_CLOSE_TARGET` decide regarding the underlying stream.
 
-Hãy dùng overload File hoặc các overload tiện ích khi muốn Jackson sở hữu toàn bộ vòng đời thao tác. Khi caller hoặc framework sở hữu stream, hãy tạo parser/generator rõ ràng, tắt auto-close source/target nếu cần, nhưng vẫn luôn đóng parser/generator sau khi dùng. Với Spring MVC/WebFlux, ưu tiên để message converter và codec quản lý HTTP body. Với file quan trọng, ghi tạm rồi thay thế sau khi serialize thành công.
+Use `File` overloads or convenience overloads when you want Jackson to own the entire operation lifecycle. When the caller or framework owns the stream, explicitly create a parser/generator, disable auto-close source/target if needed, and still always close the parser/generator after use. With Spring MVC/WebFlux, prefer letting message converters and codecs manage HTTP bodies. For critical files, write to a temporary file and replace after serialization succeeds.
 
-Một quy tắc ownership rõ ràng giúp tránh đóng nhầm stream, rò rỉ buffer, response bị kết thúc sớm và dữ liệu file bị ghi dở.
+A clear ownership rule prevents accidentally closing streams, leaking buffers, prematurely terminating responses, and leaving half-written files.

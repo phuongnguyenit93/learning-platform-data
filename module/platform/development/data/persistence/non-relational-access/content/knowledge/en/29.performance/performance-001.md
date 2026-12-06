@@ -1,21 +1,21 @@
-# Đo độ trễ, thông lượng, tỷ lệ lỗi và dung lượng theo mẫu tải thực tế
+# Measuring Latency, Throughput, Error Rate, and Capacity Under Realistic Load Patterns
 
-Trong ứng dụng Java truy cập NoSQL, một truy vấn nhanh khi chạy thủ công chưa chứng minh rằng hệ thống chịu được tải của người dùng thật. Khi số yêu cầu đồng thời tăng, hàng đợi connection pool có thể dài ra, cache bị cạnh tranh, phân vùng dữ liệu trở nên nóng, hoặc việc ghi và đồng bộ dữ liệu khiến độ trễ tăng đột ngột. Để đánh giá hiệu năng có căn cứ, cần đo **độ trễ (latency), thông lượng (throughput), tỷ lệ lỗi (error rate) và khả năng đáp ứng tải (capacity)** trên một mẫu công việc đại diện cho sản xuất.
+In a Java application accessing NoSQL, a fast query run manually does not prove that the system can withstand real user load. As concurrent requests increase, connection pool queues can lengthen, caches can experience contention, data partitions can become hot, or data writes and synchronization can cause latency to spike. To evaluate performance with evidence, you need to measure **latency, throughput, error rate, and capacity** on a workload representative of production.
 
-Bài này áp dụng cho module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, với các trường hợp truy cập MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph) từ ứng dụng Java. Mục tiêu là thiết kế phép đo tái lập được, đọc đúng ý nghĩa số liệu và tìm ra giới hạn tải trước khi người dùng chịu ảnh hưởng.
+This lesson applies to the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, covering cases where Java applications access MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). The goal is to design reproducible measurements, interpret metrics accurately, and find load limits before users are impacted.
 
-## 1. Xác định ranh giới của phép đo
+## 1. Define the Measurement Boundaries
 
-Hãy mô tả rõ một yêu cầu nghiệp vụ thực hiện những thao tác nào trước khi chọn công cụ benchmark. Ví dụ, thao tác “xem chi tiết sản phẩm” có thể tra Redis trước, đọc MongoDB khi cache miss rồi trả JSON qua HTTP. Một request HTTP không nhất thiết tương ứng với một operation tại cơ sở dữ liệu.
+Clearly describe what operations a business request performs before choosing a benchmark tool. For example, a "view product details" operation might check Redis first, read MongoDB on a cache miss, and then return JSON over HTTP. One HTTP request does not necessarily correspond to one database operation.
 
 ~~~text
 Load generator
     │ request /products/{id}
     ▼
-Java API ── chờ thread/queue ──► connection pool
+Java API ── wait thread/queue ──► connection pool
     │                                │
-    ├─ Redis GET (cache hit)          ├─ chờ lấy kết nối
-    └─ cache miss ──► MongoDB find   └─ gửi lệnh qua mạng
+    ├─ Redis GET (cache hit)         ├─ wait to acquire connection
+    └─ cache miss ──► MongoDB find   └─ send command over network
                                      │
                                      ▼
                            Database server
@@ -23,106 +23,106 @@ Java API ── chờ thread/queue ──► connection pool
                          cache, replication...)
 ~~~
 
-Nên phân biệt ba tầng quan sát:
+Three observation layers should be distinguished:
 
-| Tầng | Thời gian / số lần được đo | Câu hỏi trả lời |
+| Layer | Time / count measured | Question answered |
 | --- | --- | --- |
-| **Nghiệp vụ / API** | Từ lúc client gửi yêu cầu đến lúc nhận kết quả, bao gồm xử lý, retry và chờ đợi | Người dùng đang trải nghiệm gì? |
-| **Client / driver NoSQL** | Một lần gọi driver, có thể gồm chờ connection pool, tuần tự hóa và network | Ứng dụng có bị nghẽn khi truy cập dữ liệu không? |
-| **Máy chủ cơ sở dữ liệu** | Thời gian thực thi lệnh, tài nguyên, hàng đợi và công việc nền phía server | Bản thân engine đang tốn thời gian ở đâu? |
+| **Business / API** | From when the client sends a request to when it receives the result, including processing, retries, and waiting | What are users experiencing? |
+| **NoSQL client / driver** | A single driver call, which may include connection pool wait, serialization, and network | Is the application hitting bottlenecks when accessing data? |
+| **Database server** | Command execution time, resources, queues, and server-side background work | Where is the engine itself spending time? |
 
-Không cộng trực tiếp các percentile của từng tầng để suy ra percentile tổng. Phải đo độc lập trên cùng giai đoạn tải và dùng tracing để liên kết khi cần. Phân biệt **logical operation** (ý định nghiệp vụ) với **attempt** (mỗi lần gọi lại driver): một operation được retry ba lần chỉ tạo một kết quả nghiệp vụ nhưng có thể tạo ba thao tác đến database.
+Do not directly add percentiles from individual layers to infer the total percentile. Measure independently over the same load period and use tracing to correlate when needed. Distinguish a **logical operation** (business intent) from an **attempt** (each driver invocation): an operation retried three times produces only one business outcome but can generate three database operations.
 
-## 2. Bốn chỉ số cốt lõi và cách tính
+## 2. Four Core Metrics and How to Calculate Them
 
-| Chỉ số | Cách đo | Ý nghĩa và lưu ý |
+| Metric | How to measure | Meaning and caveats |
 | --- | --- | --- |
-| **Độ trễ** | Thời gian từ thời điểm bắt đầu đến lúc hoàn tất/timeout; báo p50, p95, p99 theo loại operation | p95 = 95% mẫu có độ trễ không vượt quá giá trị này. Trung bình thấp vẫn có thể che giấu phần đuôi rất chậm. |
-| **Thông lượng** | Số operation hoàn tất mỗi giây, tách thành công/thất bại; đơn vị ops/s hoặc requests/s | Phải phân biệt tải **được gửi vào** với kết quả **xử lý xong**. Tốc độ gửi cao không đảm bảo throughput cao. |
-| **Tỷ lệ lỗi** | Số operation thất bại chia cho tổng số operation có kết quả trong cùng cửa sổ đo | Nhóm riêng timeout, pool exhaustion, throttling, network, lỗi server và lỗi nghiệp vụ dự kiến. |
-| **Dung lượng phục vụ tải (capacity)** | Mức tải cao nhất có thể duy trì khi toàn bộ SLO và điều kiện tài nguyên còn đạt | Giới hạn phụ thuộc dữ liệu, cấu hình, mix đọc/ghi, consistency, tài nguyên và độ dài phép thử. |
+| **Latency** | Time from start to completion/timeout; report p50, p95, p99 by operation type | p95 = 95% of samples have latency not exceeding this value. A low average can still hide a very slow tail. |
+| **Throughput** | Number of completed operations per second, split by success/failure; units ops/s or requests/s | Must distinguish **offered** load from **completed** results. A high send rate does not guarantee high throughput. |
+| **Error rate** | Failed operations divided by total operations with an outcome in the same measurement window | Group timeout, pool exhaustion, throttling, network, server errors, and expected business errors separately. |
+| **Capacity** | Highest load level sustainable while all SLOs and resource conditions remain met | Limit depends on data, configuration, read/write mix, consistency, resources, and test duration. |
 
-Các công thức thực hành:
+Practical formulas:
 
 ~~~text
-throughput_hoàn_tất = số_operation_hoàn_tất / thời_gian_đo (giây)
-throughput_thành_công = số_operation_thành_công / thời_gian_đo (giây)
-error_rate (%)      = 100 × số_operation_thất_bại / số_operation_hoàn_tất
-headroom (%)        = 100 × (capacity_đã_kiểm_chứng - tải_dự_báo) /
-                            capacity_đã_kiểm_chứng
+completed_throughput  = completed_operations / measurement_duration (seconds)
+successful_throughput = successful_operations / measurement_duration (seconds)
+error_rate (%)        = 100 × failed_operations / completed_operations
+headroom (%)          = 100 × (verified_capacity - forecasted_load) /
+                              verified_capacity
 ~~~
 
-**Mẫu số phải nhất quán:** tính timeout là một kết quả thất bại; sau khi ngừng phát tải, cho phép các request còn chạy hoàn thành hoặc đánh dấu chúng bị hủy. Ngoài tỷ lệ lỗi, ghi riêng số yêu cầu chưa nhận kết quả ở cuối phép thử. Các lần retry không được làm sai mẫu số của tỷ lệ lỗi nghiệp vụ.
+**The denominator must be consistent:** count timeouts as failed outcomes; after stopping load generation, allow in-flight requests to complete or mark them as canceled. In addition to error rate, record separately the number of requests that have not received an outcome at the end of the test. Retries must not distort the denominator of the business error rate.
 
-Đối với độ trễ, phân nhóm ít nhất theo **engine, loại operation, kết quả thành công/thất bại**; nếu cần, tách cache hit và miss, kích cỡ trang kết quả hoặc mức nhất quán. Tính p95/p99 từ histogram hoặc mẫu latency gốc. **Không lấy trung bình các giá trị p95** từ các máy hoặc các khoảng thời gian để tạo p95 chung; phải gộp histogram cùng cấu hình bucket, rồi mới tính lại.
+For latency, group at least by **engine, operation type, and success/failure outcome**; if needed, separate cache hit and miss, result page size, or consistency level. Compute p95/p99 from histograms or raw latency samples. **Do not average p95 values** across machines or time intervals to produce an overall p95; merge histograms with matching bucket configurations, then recompute.
 
-Trong trạng thái ổn định, định luật Little đưa ra kiểm tra chéo: **số công việc đang xử lý trung bình ≈ throughput × latency trung bình** (với đơn vị nhất quán). Ví dụ throughput 1.000 ops/s và thời gian tồn tại trong hệ thống trung bình 0,05 s tương ứng khoảng 50 operation đang chờ hoặc thực thi. Khi hàng đợi tăng liên tục mà throughput không tăng, hệ thống đang bị quá tải.
+In steady state, Little's Law provides a cross-check: **average work in progress ≈ throughput × average latency** (with consistent units). For example, throughput of 1,000 ops/s and average time in system of 0.05 s corresponds to roughly 50 operations waiting or executing. When queues grow continuously without throughput increasing, the system is overloaded.
 
-### “Dung lượng” còn là bộ nhớ và lưu trữ
+### "Capacity" Also Includes Memory and Storage
 
-Ngoài capacity theo ops/s, cần đo **working set**, kích thước dữ liệu và index, dung lượng đĩa, tốc độ tăng dữ liệu, cache hit ratio, số kết nối, heap Java, CPU, RAM, băng thông mạng và IOPS. Chẳng hạn, một tải đọc đạt SLO khi dữ liệu vừa RAM có thể giảm mạnh khi working set vượt cache. Với Cassandra, phải dự trù thêm không gian cho compaction; với Redis, bộ nhớ, eviction và chính sách persistence có thể quyết định giới hạn thực tế. Không định nghĩa capacity chỉ bằng mức CPU 100%.
+Beyond capacity in ops/s, measure **working set**, data and index size, disk space, data growth rate, cache hit ratio, connection count, Java heap, CPU, RAM, network bandwidth, and IOPS. For instance, a read workload meeting its SLO when data fits in RAM can degrade sharply once the working set exceeds cache. For Cassandra, reserve extra space for compaction; for Redis, memory, eviction, and persistence policies can determine the practical limit. Do not define capacity solely as 100% CPU.
 
-## 3. Dựng mẫu tải giống hành vi sản xuất
+## 3. Build a Load Pattern That Matches Production Behavior
 
-Trước khi thử tải, lấy số liệu quan sát được từ log/tracing/metric của ứng dụng hiện tại (hoặc đưa ra giả định có ghi rõ khi chưa có production data). Một mẫu tải cần trả lời:
+Before load testing, extract observed metrics from logs/tracing/metrics of the current application (or state explicit assumptions when production data is not yet available). A load pattern should answer:
 
-1. **Ai và khi nào?** Số session hoạt động, nhịp cao điểm, burst, chu kỳ ngày/tuần, thời gian nghỉ giữa các thao tác.
-2. **Làm gì?** Tỷ trọng đọc/ghi/xóa, query theo key, tìm kiếm theo index, phân trang, batch, transaction và traversal.
-3. **Dữ liệu như thế nào?** Số bản ghi, kích cỡ document/value/row, số label/edge, độ chọn lọc, working set, TTL, phân bố key nóng/lạnh.
-4. **Yêu cầu tính đúng ra sao?** Read/write concern, mức consistency, idempotency, durability và khả năng retry.
-5. **Hệ thống thực thi ở đâu?** Số node, replica, topology mạng, pool connection, timeout, JVM/GC, cache và các tác vụ nền.
+1. **Who and when?** Active session count, peak cadence, bursts, daily/weekly cycles, and think time between operations.
+2. **Doing what?** Read/write/delete mix, key lookups, index searches, pagination, batches, transactions, and traversals.
+3. **What does the data look like?** Record count, document/value/row sizes, label/edge counts, selectivity, working set, TTL, and hot/cold key distribution.
+4. **What are the correctness requirements?** Read/write concern, consistency level, idempotency, durability, and retryability.
+5. **Where does the system execute?** Node count, replicas, network topology, connection pools, timeouts, JVM/GC, caches, and background jobs.
 
-Ví dụ chiều workload cần kiểm tra riêng cho từng loại kho NoSQL:
+Example workload dimensions to examine separately for each NoSQL store type:
 
-| Engine | Các thao tác đại diện | Tác nhân làm kết quả lệch mạnh |
+| Engine | Representative operations | Factors that strongly skew results |
 | --- | --- | --- |
-| **MongoDB** | find theo khóa hoặc index, aggregate, insert, update; đo cache hit/miss | Chỉ mục và độ chọn lọc, kích cỡ document, read/write concern, trạng thái replica |
-| **Redis** | GET, SET/EX, MGET, pipeline, Lua/script nếu đang dùng | Hit ratio, hot key, TTL/eviction, độ dài value, số lệnh mỗi pipeline, persistence |
-| **Cassandra** | SELECT theo partition key, INSERT/UPDATE, truy vấn nhiều partition nếu ứng dụng thực sự dùng | Phân bố partition, kích cỡ partition, consistency level, tombstone, compaction và repair |
-| **Neo4j** | Tra node bằng index, match cạnh, traversal 1–n hop, ghi cạnh | Độ phân nhánh, mật độ graph, kế hoạch truy vấn, page cache và transaction |
+| **MongoDB** | find by key or index, aggregate, insert, update; measure cache hit/miss | Indexes and selectivity, document size, read/write concern, replica state |
+| **Redis** | GET, SET/EX, MGET, pipeline, Lua/scripts if used | Hit ratio, hot keys, TTL/eviction, value length, commands per pipeline, persistence |
+| **Cassandra** | SELECT by partition key, INSERT/UPDATE, multi-partition queries if actually used by the app | Partition distribution, partition size, consistency level, tombstones, compaction, and repair |
+| **Neo4j** | Node lookup by index, edge match, 1–n hop traversal, edge writes | Branching factor, graph density, query plan, page cache, and transactions |
 
-**Không dùng mặc định toàn bộ key ngẫu nhiên đồng đều.** Tải thật thường lệch: một nhóm nhỏ key được truy cập thường xuyên; có khoảng thời gian bùng nổ đọc cùng một đối tượng; nhiều thao tác ghi tập trung vào vài partition. Hãy dựng phân bố key từ mẫu request đã ẩn danh, hoặc mô tả giả định “hot set / cold set” để lần chạy sau có thể tái hiện.
+**Do not default to uniformly random keys.** Real load is usually skewed: a small group of keys is accessed frequently; there are read bursts on the same object; many writes concentrate on a few partitions. Construct key distributions from anonymized request samples, or document a "hot set / cold set" assumption so subsequent runs can reproduce it.
 
-Đồng thời phân biệt **dữ liệu thử nghiệm** và **dữ liệu thực tế**: dữ liệu thử nên có schema, kích cỡ, độ phân bố và cardinality gần với môi trường đích, nhưng dùng dữ liệu tổng hợp/ẩn danh. Seed đủ dữ liệu trước khi đo; bảo đảm mỗi lượt chạy bắt đầu cùng trạng thái hoặc chỉ rõ việc dữ liệu tăng theo thời gian. Không để một lượt test ghi làm méo các lượt test sau.
+Also distinguish **test data** from **real data**: test data should match the target environment's schema, sizes, distributions, and cardinality, while using synthetic/anonymized values. Seed sufficient data before measuring; ensure each run starts from the same state or explicitly accounts for data growth over time. Do not let one write test skew subsequent tests.
 
-### Ví dụ định nghĩa workload
+### Example Workload Definition
 
-Giả sử một API danh mục sản phẩm dùng MongoDB và Redis. Tải dự kiến ở giờ cao điểm là 2.200 request/s, gồm 80% xem chi tiết, 15% tìm kiếm và 5% cập nhật. Trong thao tác xem chi tiết, khoảng 70% đọc được từ Redis, 30% còn lại đi đến MongoDB. Đây chỉ là **giả định minh họa**; phải thay bằng tỷ trọng đo từ ứng dụng thật.
+Suppose a product catalog API uses MongoDB and Redis. Expected peak load is 2,200 requests/s, consisting of 80% detail views, 15% searches, and 5% updates. Within detail views, roughly 70% are served from Redis, while the remaining 30% go to MongoDB. These are **illustrative assumptions** only; replace them with ratios measured from the actual application.
 
-Từ đây, nhóm kiểm thử cần đo riêng request/s ở API, lệnh/s tại Redis và MongoDB, tỷ lệ cache miss, độ trễ của từng đường đi và tổng thời gian phản hồi. Nếu chỉ chạy 2.200 truy vấn MongoDB mỗi giây, phép thử đã thay đổi mix thực tế của ứng dụng.
+From this, the test team must separately measure requests/s at the API, commands/s at Redis and MongoDB, cache miss rate, latency of each path, and total response time. Running 2,200 MongoDB queries per second alone already changes the application's actual mix.
 
-## 4. Xây môi trường và điều kiện đo tái lập được
+## 4. Build a Reproducible Test Environment and Measurement Conditions
 
-Giữ cấu hình test càng gần môi trường cần dự báo càng tốt. Ghi lại cấu hình **Java/JDK, thư viện driver, JVM heap/GC, CPU/RAM, topology database, replication, chỉ mục, consistency, cache, pool, timeout, cấu hình network, dataset và phiên bản công cụ tạo tải**. Dùng cùng cách xác định SLA/SLO giữa các lần chạy.
+Keep the test configuration as close as possible to the environment you need to forecast. Record **Java/JDK, driver library, JVM heap/GC, CPU/RAM, database topology, replication, indexes, consistency, cache, pools, timeouts, network setup, dataset, and load-generator tool version**. Use the same SLA/SLO definitions across runs.
 
-- **Làm nóng có kiểm soát:** khởi động JVM/JIT, tạo pool, mở kết nối, nạp cache ở mức phù hợp. Sau warm-up, đánh dấu cửa sổ đo chính; đồng thời chạy một lượt cold-cache riêng nếu khởi động lạnh là tình huống quan trọng.
-- **Tách máy phát tải:** theo dõi CPU, RAM, network và lỗi của load generator. Nếu bản thân máy tạo tải nghẽn, kết quả không đo đúng sức chịu đựng của ứng dụng.
-- **Giữ điều kiện nền rõ ràng:** ghi lúc index build, Redis snapshot/AOF rewrite, MongoDB checkpoint, Cassandra compaction, Neo4j backup/GC hoặc các tác vụ tương tự xảy ra. Nếu chúng thường có trong production, cần một bài soak test bao gồm chúng.
-- **Không benchmark đồng thời trên môi trường dùng chung** khi tải từ nhóm khác không thể đo hoặc kiểm soát; nếu bắt buộc, ghi tải nền và mức dao động.
-- **Dùng định danh chạy:** một mã run gắn với thời điểm, cấu hình, seed dữ liệu, commit phiên bản ứng dụng, file kịch bản tải và dashboard để truy nguyên kết quả.
+- **Controlled warm-up:** warm up the JVM/JIT, create pools, open connections, and populate caches to an appropriate level. After warm-up, mark the main measurement window; also run a separate cold-cache pass if cold start is an important scenario.
+- **Isolate load-generating machines:** monitor CPU, RAM, network, and errors on the load generator. If the generator itself bottlenecks, the results do not measure the application's actual endurance.
+- **Keep background conditions explicit:** record when index builds, Redis snapshot/AOF rewrites, MongoDB checkpoints, Cassandra compactions, Neo4j backups/GC, or similar tasks occur. If they normally occur in production, run a soak test that includes them.
+- **Do not benchmark concurrently on a shared environment** when load from other teams cannot be measured or controlled; if unavoidable, record background load and variance.
+- **Use run identifiers:** a run ID tied to timestamp, configuration, data seed, application version commit, load script file, and dashboard for result traceability.
 
-Hai cơ chế phát tải phổ biến có ý nghĩa khác nhau. **Closed-loop** giữ số client đồng thời; request sau thường chờ request trước xong nên tốc độ phát có thể tự giảm khi server chậm. **Open-loop / arrival-rate** cố phát request theo tốc độ mục tiêu, phù hợp hơn khi lưu lượng đến từ bên ngoài không tự giảm ngay khi dịch vụ nghẽn. Với arrival-rate, phải báo số request bị bỏ qua, queue đợi trong generator và giới hạn VU/thread; nếu bỏ sót, số đo có thể bị đánh lạc hướng (*coordinated omission*).
+Two common load generation models have different meanings. **Closed-loop** maintains a fixed number of concurrent clients; subsequent requests typically wait for previous ones to finish, so the send rate can drop automatically when the server slows down. **Open-loop / arrival-rate** attempts to send requests at a target rate, better suited when external traffic does not slow down immediately when a service bottlenecks. With arrival-rate, report dropped requests, queues inside the generator, and VU/thread limits; omitting these can distort measurements (*coordinated omission*).
 
-## 5. Chạy các pha tải theo mục tiêu
+## 5. Run Targeted Load Phases
 
-Một phép thử có ý nghĩa hơn khi tăng tải từng nấc và giữ đủ lâu để nhìn thấy cơ chế nền của database:
+A test is more meaningful when load is stepped up and held long enough to observe database background mechanisms:
 
-| Pha | Ví dụ minh họa | Cần quan sát |
+| Phase | Illustrative example | What to observe |
 | --- | --- | --- |
-| **Warm-up** | 5 phút ở mức tải thấp | Pool/JIT/cache ổn định, không dùng số liệu làm SLO chính |
-| **Baseline** | 10 phút ở 1.200 ops/s | Đường chuẩn latency, error rate và tài nguyên |
-| **Step-load** | 10–15 phút mỗi nấc 2.400, 3.000, 3.600 ops/s | Điểm bắt đầu suy giảm p95/p99, hàng đợi và throughput |
-| **Burst / spike** | 2 phút tăng lên 150% tải cao điểm | Khả năng hút tải, backpressure, timeout và thời gian hồi phục |
-| **Soak** | 60–120 phút ở mức cao nhưng đạt SLO | Rò rỉ bộ nhớ/kết nối, GC, compaction, tích lũy tombstone, độ trễ nền |
-| **Recovery** | Hạ về baseline và giữ thêm 10 phút | Queue có xả hết không, latency có về mức ban đầu không |
+| **Warm-up** | 5 minutes at low load | Pool/JIT/cache stabilization; do not use metrics as main SLO |
+| **Baseline** | 10 minutes at 1,200 ops/s | Baseline latency, error rate, and resources |
+| **Step-load** | 10–15 minutes per step at 2,400, 3,000, 3,600 ops/s | Inflection point where p95/p99, queues, and throughput degrade |
+| **Burst / spike** | 2 minutes jumping to 150% of peak load | Burst absorption, backpressure, timeouts, and recovery time |
+| **Soak** | 60–120 minutes at a high level still meeting SLO | Memory/connection leaks, GC, compaction, tombstone accumulation, background latency |
+| **Recovery** | Drop back to baseline and hold for another 10 minutes | Whether queues drain completely and latency returns to initial levels |
 
-Các mức 1.200–3.600 ops/s và thời lượng trên chỉ là **ví dụ**, không phải thông số chuẩn cho mọi hệ thống. Nếu workload có phân phối đỉnh theo phút, phải đưa các burst ấy vào kịch bản, không chỉ lấy trung bình cả ngày. Nên chạy ít nhất vài lượt độc lập với cùng điều kiện để biết sự dao động; ghi lại cả trường hợp tốt và xấu, không chọn duy nhất lượt “đẹp”.
+The 1,200–3,600 ops/s levels and durations above are **examples**, not standard parameters for every system. If a workload has minute-level peak distributions, include those bursts in the scenario rather than using only a daily average. Run at least several independent iterations under the same conditions to understand variance; record both good and bad cases rather than cherry-picking only a "clean" run.
 
-Với mọi pha tải, thu cùng bộ dữ liệu: **offered rate, achieved rate, successful rate, p50/p95/p99, timeout/error theo loại, concurrent requests, queue/pool wait, CPU, heap/GC, memory/cache, network, disk I/O và chỉ số engine**. Dùng dashboard theo thời gian thay vì chỉ số tổng kết cuối lượt: một khoảng 30 giây lỗi nặng có thể bị mức trung bình 15 phút che khuất.
+For every load phase, collect the same dataset: **offered rate, achieved rate, successful rate, p50/p95/p99, timeouts/errors by type, concurrent requests, queue/pool wait, CPU, heap/GC, memory/cache, network, disk I/O, and engine metrics**. Use time-series dashboards rather than end-of-run summaries alone: a 30-second burst of severe errors can be hidden by a 15-minute average.
 
-## 6. Đo trong ứng dụng Java
+## 6. Measuring Inside the Java Application
 
-Ở phía Java, có thể dùng Micrometer để đo quanh một lần gọi driver. Ví dụ wrapper tối giản dưới đây ghi thời gian cho cả thao tác thành công và thao tác ném exception; tag chỉ nhận giá trị có tập hữu hạn để tránh bùng nổ số chuỗi metric:
+On the Java side, Micrometer can be used to time around a driver call. The minimal wrapper below records duration for both successful and exception-throwing operations; tags accept only finite value sets to avoid metric series explosion:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -144,7 +144,7 @@ public final class NoSqlProbe {
             return action.get();
         } catch (RuntimeException ex) {
             outcome = "failure";
-            throw ex; // Bảo toàn xử lý lỗi của ứng dụng.
+            throw ex; // Preserve application error handling.
         } finally {
             sample.stop(registry.timer(
                 "nosql.client.duration",
@@ -157,7 +157,7 @@ public final class NoSqlProbe {
 }
 ~~~
 
-Ví dụ áp dụng tại repository MongoDB:
+Example usage in a MongoDB repository:
 
 ~~~java
 Document product = probe.measure(
@@ -167,9 +167,9 @@ Document product = probe.measure(
 );
 ~~~
 
-Đoạn code đo thời gian toàn bộ lời gọi đồng bộ đã bọc, bao gồm thời gian chờ bên client (nếu có). Với driver reactive/asynchronous, kết thúc phép đo khi completion signal/future hoàn thành, **không** dừng timer ngay sau khi trả về publisher. Timer ở đây không tự phân loại timeout: ngoài outcome tổng quát, nên gắn phân loại lỗi ổn định ở lớp xử lý lỗi; đồng thời đo riêng thời gian chờ pool và số retry nếu driver hỗ trợ metric tương ứng.
+This code measures the duration of the entire wrapped synchronous call, including client-side wait time (if any). With reactive/asynchronous drivers, stop the measurement when the completion signal/future finishes, **not** immediately after returning the publisher. The timer here does not classify timeouts automatically: beyond the general outcome, attach a stable error classification in the error-handling layer; also measure pool wait time and retry counts separately if the driver exposes corresponding metrics.
 
-Để hệ thống giám sát có thể tính percentile **tổng hợp qua nhiều instance**, cấu hình phân phối histogram cho metric này. Ví dụ với Spring Boot + Micrometer:
+So that the monitoring system can compute **aggregated percentiles across multiple instances**, configure histogram distribution for this metric. Example with Spring Boot + Micrometer:
 
 ~~~yaml
 management:
@@ -181,10 +181,10 @@ management:
         nosql.client.duration: 20ms,50ms,100ms,250ms,1s
 ~~~
 
-Tùy backend giám sát và phiên bản thư viện, cách đặt tên metric xuất ra có thể khác. Với Prometheus exporter chuẩn của Micrometer, một số truy vấn tham khảo:
+Depending on the monitoring backend and library version, exported metric names may differ. With Micrometer's standard Prometheus exporter, some reference queries are:
 
 ~~~promql
-# p95 độ trễ client theo engine và operation, gộp các instance.
+# p95 client latency by engine and operation, aggregated across instances.
 histogram_quantile(
   0.95,
   sum by (le, engine, operation) (
@@ -192,12 +192,12 @@ histogram_quantile(
   )
 )
 
-# Thông lượng operation thành công trên giây.
+# Successful operation throughput per second.
 sum by (engine, operation) (
   rate(nosql_client_duration_seconds_count{outcome="success"}[5m])
 )
 
-# Tỷ lệ thất bại, tính dưới dạng số từ 0 đến 1.
+# Failure rate, expressed as a number from 0 to 1.
 sum by (engine, operation) (
   rate(nosql_client_duration_seconds_count{outcome="failure"}[5m])
 )
@@ -207,11 +207,11 @@ sum by (engine, operation) (
 )
 ~~~
 
-Gắn tag **engine / operation / outcome** bằng tập giá trị đã quy định; không gắn product ID, user ID, câu query tùy ý, request ID hay key vào metric vì sẽ gây cardinality rất lớn. Dùng trace/log có kiểm soát để tìm các request cụ thể.
+Tag **engine / operation / outcome** using a predefined set of values; do not put product IDs, user IDs, arbitrary queries, request IDs, or keys into metrics because they cause very high cardinality. Use controlled traces/logs to locate specific requests.
 
-### Ví dụ tạo tải HTTP ở tốc độ đến xác định
+### Example Generating HTTP Load at a Fixed Arrival Rate
 
-Kịch bản k6 sau kiểm tra đường đi từ API đến kho dữ liệu, với 80% đọc và 20% cập nhật. Chuẩn bị trước 100.000 item trong môi trường kiểm thử, cấu hình biến môi trường BASE_URL, và sửa cách chọn key cho đúng phân bố nóng/lạnh của hệ thống thật.
+The following k6 script tests the path from the API to the data store, with 80% reads and 20% updates. Pre-populate 100,000 items in the test environment, configure the `BASE_URL` environment variable, and adjust key selection to match the real system's hot/cold distribution.
 
 ~~~javascript
 import http from "k6/http";
@@ -234,8 +234,8 @@ export const options = {
     },
   },
   thresholds: {
-    http_req_duration: ["p(95)<250"], // SLO HTTP minh họa: 250 ms.
-    http_req_failed: ["rate<0.005"],  // < 0,5% request thất bại.
+    http_req_duration: ["p(95)<250"], // Illustrative HTTP SLO: 250 ms.
+    http_req_failed: ["rate<0.005"],  // < 0.5% failed requests.
   },
 };
 
@@ -255,74 +255,74 @@ export default function () {
 }
 ~~~
 
-Trong hệ thống thật, cần thêm xác thực, payload đa dạng, logic xác nhận dữ liệu và cách định nghĩa HTTP status mong đợi; 404 có thể là kết quả nghiệp vụ hợp lệ trong một loại truy vấn nhưng là lỗi trong loại khác. **Metric HTTP của k6 khác metric lời gọi NoSQL của Java**: phải giữ cả hai để phân biệt thời gian HTTP, logic ứng dụng và database. Theo dõi k6 dropped iterations; nếu vượt giới hạn VU hoặc máy tạo tải, kết quả không còn thể hiện đúng arrival rate đặt ra.
+In a real system, add authentication, varied payloads, data validation logic, and expected HTTP status definitions; a 404 may be a valid business result for one query type but an error for another. **k6 HTTP metrics differ from Java NoSQL call metrics**: keep both to distinguish HTTP time, application logic, and database time. Watch k6 dropped iterations; if VU or generator machine limits are exceeded, the results no longer reflect the target arrival rate.
 
-## 7. Đọc kết quả để xác định capacity
+## 7. Reading Results to Determine Capacity
 
-Giả sử nhóm đặt SLO mẫu cho một thao tác quan trọng: **p95 ≤ 100 ms, p99 ≤ 250 ms, error rate < 0,5%**. Đo ở cùng dataset, tỷ trọng operation và cấu hình như sau:
+Suppose the team sets a sample SLO for a critical operation: **p95 ≤ 100 ms, p99 ≤ 250 ms, error rate < 0.5%**. Measurements with the same dataset, operation mix, and configuration are as follows:
 
-| Tải đến (ops/s) | Thông lượng hoàn tất (ops/s) | p95 | p99 | Lỗi | CPU DB | Nhận xét |
+| Offered load (ops/s) | Completed throughput (ops/s) | p95 | p99 | Errors | DB CPU | Assessment |
 | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 1.200 | 1.200 | 24 ms | 85 ms | 0,03% | 48% | Đạt |
-| 2.400 | 2.400 | 36 ms | 115 ms | 0,05% | 65% | Đạt |
-| 3.000 | 3.000 | 72 ms | 210 ms | 0,10% | 78% | Đạt |
-| 3.600 | 3.420 | 145 ms | 460 ms | 0,90% | 92% | Không đạt |
+| 1,200 | 1,200 | 24 ms | 85 ms | 0.03% | 48% | Pass |
+| 2,400 | 2,400 | 36 ms | 115 ms | 0.05% | 65% | Pass |
+| 3,000 | 3,000 | 72 ms | 210 ms | 0.10% | 78% | Pass |
+| 3,600 | 3,420 | 145 ms | 460 ms | 0.90% | 92% | Fail |
 
-Các con số trên **chỉ minh họa cách đọc bảng**, không phải benchmark của MongoDB, Redis, Cassandra hay Neo4j. Trong điều kiện thử nghiệm đã nêu, **3.000 ops/s là mức cao nhất đã được chứng minh duy trì đủ SLO**; điểm giới hạn thực có thể nằm giữa 3.000 và 3.600 ops/s, cần đo thêm nếu muốn xác định sát hơn. Ở 3.600, thông lượng hoàn tất thấp hơn tải đến, lỗi và tail latency tăng: hệ thống có dấu hiệu bão hòa.
+These numbers **only illustrate how to read the table**, not a benchmark of MongoDB, Redis, Cassandra, or Neo4j. Under the stated test conditions, **3,000 ops/s is the highest level proven to maintain all SLOs**; the actual limit may lie between 3,000 and 3,600 ops/s and requires finer measurements if you want to pinpoint it more closely. At 3,600, completed throughput is lower than offered load, and errors and tail latency rise: the system shows signs of saturation.
 
-Nếu dự báo giờ cao điểm là 2.200 ops/s, headroom theo capacity đã kiểm chứng là:
+If peak forecast is 2,200 ops/s, headroom based on verified capacity is:
 
 ~~~text
-(3.000 - 2.200) / 3.000 × 100% ≈ 26,7%
+(3,000 - 2,200) / 3,000 × 100% ≈ 26.7%
 ~~~
 
-Đây là **dự phòng theo khả năng xử lý workload**, không đồng nghĩa còn 26,7% RAM hay đĩa. Khi nhu cầu tăng, chỉ mục thay đổi hoặc tỷ trọng truy vấn phức tạp hơn, phải đo lại. Capacity của một API phụ thuộc cả upstream/downstream, số operation trên mỗi request và khả năng mở rộng của từng bottleneck.
+This is **headroom for processing the workload**, not 26.7% remaining RAM or disk. When demand grows, indexes change, or the query mix becomes more complex, you must re-measure. An API's capacity also depends on upstream/downstream dependencies, operations per request, and the scalability of each bottleneck.
 
-## 8. Liên hệ triệu chứng với nguyên nhân
+## 8. Correlating Symptoms with Root Causes
 
-| Triệu chứng | Hướng điều tra đầu tiên | Ví dụ hành động phù hợp |
+| Symptom | First direction to investigate | Example appropriate action |
 | --- | --- | --- |
-| p95 tăng, pool wait dài nhưng CPU DB còn thấp | Pool quá nhỏ, kết nối không trả lại, thread bị chặn, network | Kiểm tra thời gian chờ và active/idle pool; đối chiếu concurrency thực |
-| p99 tăng theo chu kỳ, p50 gần như không đổi | GC, checkpoint, compaction, snapshot, background I/O, hot partition | Chồng biểu đồ p99 với GC/I/O và tác vụ nền |
-| Throughput không tăng khi tăng offered rate | Bão hòa CPU/IOPS/network, lock, queue, giới hạn connection | Tìm tài nguyên cạn trước; áp dụng backpressure phù hợp |
-| Lỗi timeout và retry tăng cùng lúc | Quá tải kéo dài, retry khuếch đại tải, timeout không hợp lý | Đặt retry budget, exponential backoff với jitter; đo attempts và logical errors riêng |
-| Cache hit giảm, latency DB tăng | Working set thay đổi, TTL/eviction, hot key mất cân bằng | Đo hit/miss theo workload, eviction, phân bố key |
-| Cassandra chậm ở một số partition | Partition nóng, tombstone, compaction, consistency | Xem partition size/key, tombstone và latency theo coordinator |
-| Neo4j traversal chậm khi graph lớn hơn | Fan-out lớn, index thiếu, query plan thay đổi | So sánh execution plan, số node/relationship được duyệt |
+| p95 rises, pool wait is long, but DB CPU is still low | Pool too small, connections not returned, blocked threads, network | Check wait time and active/idle pool; compare against actual concurrency |
+| p99 spikes periodically, p50 stays nearly flat | GC, checkpoint, compaction, snapshot, background I/O, hot partition | Overlay p99 chart with GC/I/O and background tasks |
+| Throughput stops rising as offered rate increases | Saturated CPU/IOPS/network, locks, queues, connection limits | Find the resource exhausting first; apply appropriate backpressure |
+| Timeouts and retries rise together | Sustained overload, retry load amplification, poorly tuned timeouts | Set retry budgets, exponential backoff with jitter; measure attempts and logical errors separately |
+| Cache hit drops, DB latency rises | Working set changed, TTL/eviction, unbalanced hot keys | Measure hit/miss by workload, eviction, and key distribution |
+| Cassandra slow on certain partitions | Hot partition, tombstones, compaction, consistency | Inspect partition size/key, tombstones, and per-coordinator latency |
+| Neo4j traversal slows as graph grows | Large fan-out, missing index, query plan changed | Compare execution plans, number of nodes/relationships traversed |
 
-Ví dụ: nếu MongoDB báo thời gian thực thi lệnh thấp nhưng thời gian Java chờ connection pool cao, tối ưu index có thể không giải quyết phần chậm chủ đạo. Ngược lại, nếu driver không phải chờ pool nhưng DB read I/O tăng mạnh sau khi working set vượt RAM, tăng thread Java thường khiến tình hình xấu hơn. Luôn dùng số liệu theo cùng mốc thời gian để kiểm tra giả thuyết.
+For example, if MongoDB reports low command execution time while Java connection pool wait time is high, index optimization may not solve the dominant slowdown. Conversely, if the driver has no pool wait but DB read I/O spikes after the working set exceeds RAM, adding Java threads usually makes things worse. Always use metrics aligned on the same timeline to test hypotheses.
 
-## 9. Những lỗi đo lường thường gặp
+## 9. Common Measurement Mistakes
 
-- **Chỉ xem average latency:** bỏ sót p95/p99, trong khi timeout và tail latency gây ra phần lớn trải nghiệm xấu ở giờ cao điểm.
-- **Báo mỗi throughput đã hoàn tất:** bỏ qua offered rate, pending requests và dropped iterations khiến tưởng hệ thống “ổn” dù đang từ chối tải.
-- **Benchmark key có sẵn trong cache:** đo nhầm hiệu năng “hot cache” thành năng lực với working set thật.
-- **Lấy một query làm đại diện:** bỏ qua mix đọc/ghi, batch size, traversal depth, write concern và query phức tạp.
-- **Đếm attempt như request thành công:** một retry có thể làm số operations/s của DB tăng, trong khi số giao dịch người dùng thành công không tăng.
-- **Đo khi không ổn định:** warm-up, dữ liệu tăng không kiểm soát, autoscale, compaction hoặc các tác vụ nền làm lệch kết quả mà không được ghi nhận.
-- **So sánh percentile sai cách:** trung bình p95 nhiều instance, so sánh các phép đo khác thời gian/cấu hình hoặc bỏ latency của request timeout.
-- **Tối ưu chỉ dựa vào CPU:** capacity có thể bị giới hạn bởi latency SLO, p99, IOPS, số kết nối, memory eviction hoặc replication lag trước khi CPU đầy.
+- **Looking only at average latency:** misses p95/p99, whereas timeouts and tail latency cause most poor experiences during peak hours.
+- **Reporting only completed throughput:** omitting offered rate, pending requests, and dropped iterations makes a system look "healthy" even while shedding load.
+- **Benchmarking keys already in cache:** mistaking "hot cache" performance for capacity under a real working set.
+- **Using a single query as representative:** ignoring read/write mix, batch size, traversal depth, write concern, and complex queries.
+- **Counting attempts as successful requests:** a retry can raise DB operations/s while successful user transactions do not increase.
+- **Measuring during instability:** warm-up, uncontrolled data growth, autoscaling, compaction, or background tasks skew results when left unrecorded.
+- **Comparing percentiles improperly:** averaging p95 across multiple instances, comparing runs from different times/configs, or dropping timed-out request latencies.
+- **Optimizing based on CPU alone:** capacity may be bounded by latency SLOs, p99, IOPS, connection count, memory eviction, or replication lag before CPU fills up.
 
-## 10. Bài thực hành có thể kiểm chứng
+## 10. Verifiable Practical Exercise
 
-**Bối cảnh:** một dịch vụ Java dùng Redis làm cache và MongoDB lưu dữ liệu chính. Hãy xây phép thử có 80% yêu cầu đọc, 20% yêu cầu cập nhật, tối thiểu hai nhóm key nóng/lạnh và hai trạng thái cache warm/cold. Dùng k6 hoặc công cụ tương đương tạo tải; dùng Micrometer hoặc tracing để đo operation phía Java; thu metric server từ Redis và MongoDB.
+**Context:** a Java service uses Redis as a cache and MongoDB as the primary data store. Build a test with 80% read requests, 20% update requests, at least two key groups (hot/cold), and two cache states (warm/cold). Use k6 or an equivalent tool to generate load; use Micrometer or tracing to measure Java-side operations; collect server metrics from Redis and MongoDB.
 
-**Các bước thực hiện:**
+**Steps:**
 
-1. Viết định nghĩa operation (API request, Redis GET, MongoDB find/update) và SLO minh họa cho từng loại; xác định timeout, retry và mã lỗi được tính vào error rate.
-2. Tạo dataset lặp lại được; ghi kích thước document, số bản ghi, index và mức cache hit. Cố định cấu hình pool/connection, consistency và phiên bản ứng dụng.
-3. Chạy warm-up, baseline, ít nhất ba nấc tăng tải, giữ ổn định mỗi nấc và một lần recovery. Ghi offered/completed/successful rate, p50/p95/p99, lỗi và metric tài nguyên theo từng phút.
-4. Xác định **nấc cao nhất đạt mọi SLO**, tính headroom so với tải dự báo. Chỉ ra bottleneck có bằng chứng (pool wait, CPU, I/O, cache miss, replication hay retry).
-5. Thay một tham số có lý do rõ ràng, chẳng hạn index, pool size hoặc cache TTL; chạy lại đúng workload để so sánh trước/sau. Ghi cả tác dụng phụ lên ghi dữ liệu, bộ nhớ và tail latency.
+1. Write operation definitions (API request, Redis GET, MongoDB find/update) and illustrative SLOs for each; specify timeouts, retries, and error codes counted in the error rate.
+2. Create a reproducible dataset; record document size, record count, indexes, and cache hit level. Fix pool/connection settings, consistency, and application version.
+3. Run warm-up, baseline, at least three step-load levels holding each level steady, and a recovery phase. Record offered/completed/successful rate, p50/p95/p99, errors, and resource metrics per minute.
+4. Identify the **highest step meeting all SLOs**, and compute headroom against forecasted load. Pinpoint the bottleneck with evidence (pool wait, CPU, I/O, cache miss, replication, or retries).
+5. Change one parameter with clear justification—such as an index, pool size, or cache TTL—and rerun the exact same workload for a before/after comparison. Record side effects on writes, memory, and tail latency as well.
 
-**Đầu ra mong đợi:** một bảng kết quả cho mỗi nấc tải, biểu đồ thời gian gồm arrival rate–throughput–p95/p99–error rate–tài nguyên, một kết luận capacity kèm điều kiện đo, và một nhận định nguyên nhân được kiểm tra bằng metric. Nếu máy phát tải bão hòa hoặc dữ liệu thử quá nhỏ, phải đánh dấu kết luận là chưa đủ chứng cứ.
+**Expected deliverables:** a results table for each load step, a time-series chart showing arrival rate–throughput–p95/p99–error rate–resources, a capacity conclusion with measurement conditions, and a root-cause assessment verified by metrics. If the load generator saturates or the test dataset is too small, mark the conclusion as having insufficient evidence.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao cùng 2.000 HTTP request/s nhưng số lệnh Redis và MongoDB mỗi giây có thể rất khác nhau?
-2. Vì sao hệ thống có average latency 20 ms nhưng vẫn không đạt SLO p99 200 ms?
-3. Khi offered rate tăng còn completed rate dừng tăng, cần thu thêm những chỉ số nào để phân biệt nghẽn ở load generator, Java pool và database?
-4. Vì sao retry tự động có thể làm tăng tổng số lệnh/s đồng thời làm giảm throughput thành công?
-5. Những điều kiện nào phải giữ nguyên để kết luận một thay đổi index giúp tăng capacity?
+1. Why can the same 2,000 HTTP requests/s produce very different Redis and MongoDB commands per second?
+2. Why can a system have an average latency of 20 ms and still fail a 200 ms p99 SLO?
+3. When offered rate rises while completed rate stops increasing, what additional metrics are needed to distinguish bottlenecks in the load generator, Java pool, and database?
+4. Why can automatic retries increase total commands/s while simultaneously reducing successful throughput?
+5. What conditions must remain unchanged to conclude that an index change increases capacity?
 
-Khi báo cáo hiệu năng truy cập NoSQL, hãy luôn gắn con số với **loại thao tác, dataset, mẫu tải, cấu hình, cửa sổ thời gian và SLO**. Chỉ như vậy, phép đo mới hỗ trợ lựa chọn driver, thiết kế đọc/ghi, tối ưu chỉ mục và kế hoạch mở rộng trên cơ sở kiểm chứng được.
+When reporting NoSQL access performance, always tie numbers to the **operation type, dataset, load pattern, configuration, time window, and SLO**. Only then can measurements guide driver choices, read/write design, index optimization, and scaling plans on a verifiable basis.

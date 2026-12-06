@@ -1,81 +1,81 @@
-# Vòng đời kết nối, trạng thái sẵn sàng và đóng kết nối
+# Connection Lifecycle, Readiness State, and Closing Connections
 
-RSocket duy trì một phiên giao tiếp hai chiều trên một kết nối transport. Trên cùng phiên đó, client và server có thể mở nhiều stream độc lập, trao đổi request-response, request-stream, request-channel hoặc fire-and-forget. Vì vậy, quản lý kết nối RSocket cần phân biệt ba vòng đời: kết nối mạng, phiên RSocket và từng stream ứng dụng.
+RSocket maintains a bidirectional communication session over a transport connection. On that same session, client and server can open multiple independent streams, exchanging request-response, request-stream, request-channel, or fire-and-forget. Therefore, RSocket connection management must distinguish three lifecycles: the network connection, the RSocket session, and each application stream.
 
-Kết nối TCP hoặc WebSocket thành công mới chỉ cho biết hai đầu đã thiết lập được đường truyền. Ứng dụng chỉ nên xem phiên RSocket là sẵn sàng sau khi quá trình thiết lập giao thức hoàn tất. Khi phiên bị đóng, mọi stream còn phụ thuộc vào phiên đó có thể bị kết thúc hoặc báo lỗi. Nắm được các mốc này giúp ứng dụng khởi động đúng thời điểm, theo dõi sức khỏe phiên và phục hồi sau sự cố mạng.
+A successful TCP or WebSocket connection only indicates that both ends have established a transport path. The application should consider the RSocket session ready only after the protocol setup process completes. When the session closes, all streams still depending on it may terminate or report errors. Understanding these milestones helps the application start up at the right time, monitor session health, and recover after network incidents.
 
-## 1. Phân biệt transport, connection, session và stream
+## 1. Distinguishing Transport, Connection, Session, and Stream
 
-Các khái niệm sau có liên quan nhưng không đồng nghĩa:
+The following concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Phạm vi vòng đời |
+| Concept | Meaning | Lifecycle Scope |
 | --- | --- | --- |
-| Transport | Đường truyền mang frame RSocket, ví dụ TCP hoặc WebSocket. | Từ lúc mở kết nối mạng đến khi transport đóng hoặc mất. |
-| RSocket connection/session | Phiên giao thức được thiết lập trên transport, có trạng thái và các tham số giao tiếp chung. | Từ khi hoàn tất SETUP đến khi phiên bị đóng hoặc mất hiệu lực. |
-| Stream | Một tương tác RSocket cụ thể, có stream ID và tín hiệu riêng. | Có thể kết thúc trong khi connection vẫn tiếp tục hoạt động. |
-| Payload | Dữ liệu và metadata được gửi trong frame của một tương tác. | Gắn với frame hoặc stream mang payload đó. |
+| Transport | Path carrying RSocket frames, such as TCP or WebSocket. | From opening the network connection until the transport closes or drops. |
+| RSocket connection/session | Protocol session established over the transport, carrying state and shared communication parameters. | From completing SETUP until the session is closed or invalidated. |
+| Stream | A specific RSocket interaction with its own stream ID and signals. | Can end while the connection continues operating. |
+| Payload | Data and metadata sent in a frame of an interaction. | Tied to the frame or stream carrying that payload. |
 
-Ví dụ, một ứng dụng có thể mở một kết nối TCP từ client tới server rồi gửi hàng trăm request trên nhiều stream. Một request-response hoàn tất không làm đóng TCP connection. Tương tự, client hủy một request-stream chỉ tác động tới stream tương ứng; các stream khác vẫn có thể tiếp tục.
+For instance, an application can open a TCP connection from client to server and then send hundreds of requests across many streams. Completing a request-response does not close the TCP connection. Similarly, cancelling a request-stream affects only that corresponding stream; other streams can continue.
 
-TCP và WebSocket chỉ khác nhau ở cách vận chuyển frame. Sau khi RSocket session được thiết lập, mô hình stream và các interaction model của RSocket vẫn giữ nguyên. Với WebSocket, quá trình mở đường truyền có thêm HTTP Upgrade; với TCP, hai bên thiết lập kết nối TCP trực tiếp.
+TCP and WebSocket differ only in how frames are transported. Once the RSocket session is established, the stream model and RSocket interaction models remain unchanged. With WebSocket, opening the path includes an HTTP Upgrade; with TCP, both sides establish a direct TCP connection.
 
-## 2. Các giai đoạn trong vòng đời kết nối
+## 2. Stages in the Connection Lifecycle
 
-Ở góc nhìn ứng dụng, có thể mô hình hóa vòng đời bằng các trạng thái sau:
+From an application perspective, the lifecycle can be modeled with the following states:
 
 ~~~text
 DISCONNECTED
      |
      v
- CONNECTING       Mở TCP hoặc WebSocket transport
+ CONNECTING       Open TCP or WebSocket transport
      |
      v
-  SETTING_UP      Trao đổi frame SETUP và kiểm tra phiên
+  SETTING_UP      Exchange SETUP frame and validate session
      |
      v
-    READY         Có thể gửi các interaction RSocket
+    READY         Can send RSocket interactions
      |
      v
-   CLOSING        Ứng dụng chủ động đóng hoặc đang dừng
+   CLOSING        Application actively closing or shutting down
      |
      v
     CLOSED
 
 CONNECTING / SETTING_UP / READY
      |
-     +---- lỗi không thể phục hồi ----> FAILED
+     +---- unrecoverable error ----> FAILED
 ~~~
 
-Đây là state machine ở tầng ứng dụng để tổ chức xử lý, không phải một enum trạng thái bắt buộc được mọi thư viện RSocket cung cấp. Một ứng dụng có thể gộp FAILED vào CLOSED hoặc thêm trạng thái RETRYING tùy nhu cầu.
+This is an application-layer state machine to organize handling, not a mandatory state enum provided by every RSocket library. An application can merge FAILED into CLOSED or add a RETRYING state depending on its needs.
 
-**Giai đoạn 1 — DISCONNECTED.** Chưa có transport và chưa có phiên RSocket. Ứng dụng chưa thể gửi request qua connection đó.
+**Stage 1 — DISCONNECTED.** Neither a transport nor an RSocket session exists yet. The application cannot send requests over that connection.
 
-**Giai đoạn 2 — CONNECTING.** Client yêu cầu transport mở kết nối tới địa chỉ server. Với TCP, quá trình này thiết lập socket TCP; với WebSocket, client thực hiện bắt tay HTTP Upgrade tới endpoint WebSocket. Ở giai đoạn này, đường truyền có thể thất bại do DNS, từ chối kết nối, timeout, TLS hoặc endpoint không khả dụng.
+**Stage 2 — CONNECTING.** The client asks the transport to open a connection to the server address. With TCP, this establishes a TCP socket; with WebSocket, the client performs an HTTP Upgrade handshake to the WebSocket endpoint. At this stage, the transport can fail due to DNS, connection refusal, timeout, TLS, or an unavailable endpoint.
 
-**Giai đoạn 3 — SETTING_UP.** Sau khi transport mở, client gửi frame SETUP đầu tiên để bắt đầu một phiên RSocket mới. Frame này mang thông tin thiết lập như phiên bản giao thức, tham số keepalive, MIME type cho metadata và data, cùng metadata hoặc payload thiết lập nếu ứng dụng sử dụng. Server kiểm tra yêu cầu và khởi tạo phía RSocket tương ứng. Nếu server từ chối thiết lập, nó có thể trả về lỗi ở cấp connection và đóng phiên.
+**Stage 3 — SETTING_UP.** After the transport opens, the client sends the first SETUP frame to start a new RSocket session. This frame carries setup details such as protocol version, keepalive parameters, MIME types for metadata and data, plus setup metadata or payload if used by the application. The server validates the request and initializes its RSocket side. If the server rejects setup, it can return a connection-level error and close the session.
 
-**Giai đoạn 4 — READY.** Khi thiết lập RSocket thành công, client có thể sử dụng RSocket để gửi request và nhận phản hồi. Phía server cũng có thể gửi dữ liệu chủ động trên các tương tác được tạo từ phiên. Đây là thời điểm thích hợp để đánh dấu client là sẵn sàng nhận công việc phụ thuộc vào RSocket.
+**Stage 4 — READY.** Once RSocket setup succeeds, the client can use the RSocket to send requests and receive responses. The server side can also proactively send data on interactions created from the session. This is the appropriate time to mark the client ready to accept work that depends on RSocket.
 
-**Giai đoạn 5 — CLOSING.** Ứng dụng bắt đầu dừng phiên, ví dụ khi service shutdown, thay đổi endpoint hoặc chủ động thay thế connection. Ứng dụng nên ngừng nhận công việc mới và quyết định cách xử lý các stream đang chạy.
+**Stage 5 — CLOSING.** The application starts shutting down the session, for example during service shutdown, endpoint changes, or proactive connection replacement. The application should stop accepting new work and decide how to handle running streams.
 
-**Giai đoạn 6 — CLOSED hoặc FAILED.** Transport đã đóng hoặc phiên không thể tiếp tục. Connection cũ không còn được dùng cho request mới; muốn giao tiếp lại, client cần thiết lập một phiên khác hoặc thực hiện cơ chế resume nếu đã cấu hình và còn đủ điều kiện.
+**Stage 6 — CLOSED or FAILED.** The transport has closed or the session can no longer continue. The old connection can no longer be used for new requests; to communicate again, the client must establish a new session or invoke the resume mechanism if configured and still eligible.
 
-## 3. Khi nào connection thực sự READY?
+## 3. When Is a Connection Truly READY?
 
-Không nên đánh dấu RSocket là READY chỉ vì socket TCP đã kết nối hoặc WebSocket đã hoàn tất HTTP Upgrade. Những bước đó xác nhận transport, chưa xác nhận rằng hai đầu đã hoàn tất thỏa thuận ở tầng RSocket.
+Do not mark RSocket as READY merely because the TCP socket connected or WebSocket completed its HTTP Upgrade. Those steps confirm the transport, not that both sides have completed agreement at the RSocket layer.
 
-Một phiên có thể được xem là sẵn sàng khi:
+A session can be considered ready when:
 
-1. Transport đã được thiết lập thành công.
-2. Frame SETUP được gửi và chấp nhận.
-3. Thư viện đã tạo RSocket session và trả quyền sử dụng session cho ứng dụng.
-4. Các cấu hình cần thiết của ứng dụng, chẳng hạn xác thực hoặc khởi tạo dữ liệu phiên ở tầng ứng dụng, đã hoàn tất nếu hệ thống yêu cầu chúng trước khi nhận traffic.
+1. The transport has been established successfully.
+2. The SETUP frame has been sent and accepted.
+3. The library has created the RSocket session and handed session control to the application.
+4. Any required application setups, such as authentication or application-level session initialization, have completed if the system requires them before accepting traffic.
 
-Điều kiện thứ tư là chính sách của ứng dụng. RSocket SETUP thành công không tự chứng minh rằng mọi quyền truy cập nghiệp vụ đã hợp lệ, mọi dependency downstream đang khỏe hoặc mọi route đều sẵn sàng.
+The fourth condition is an application policy. A successful RSocket SETUP does not automatically prove that all business permissions are valid, all downstream dependencies are healthy, or all routes are ready.
 
-Trong RSocket Java, thao tác kết nối thường trả về một Publisher chỉ phát ra RSocket sau khi quá trình kết nối và thiết lập phiên thành công. Với Reactor, kết quả đó thường có kiểu <code>Mono&lt;RSocket&gt;</code>. Nếu Publisher kết thúc bằng lỗi, ứng dụng không được đưa connection vào trạng thái READY.
+In RSocket Java, the connect operation typically returns a Publisher that emits an RSocket only after connecting and session setup succeed. With Reactor, that result usually has type <code>Mono&lt;RSocket&gt;</code>. If the Publisher terminates with an error, the application must not transition the connection into the READY state.
 
-Ví dụ tạo client dùng TCP:
+Example creating a client using TCP:
 
 ~~~java
 Mono<RSocket> connection = RSocketConnector.create()
@@ -88,16 +88,16 @@ connection.subscribe(
 
         rsocket.onClose()
             .doFinally(signal ->
-                log.info("RSocket session đã đóng: {}", signal))
+                log.info("RSocket session closed: {}", signal))
             .subscribe();
     },
-    error -> log.error("Không thể thiết lập RSocket session", error)
+    error -> log.error("Cannot establish RSocket session", error)
 );
 ~~~
 
-Khi callback nhận được đối tượng <code>RSocket</code>, thao tác connect đã hoàn tất và ứng dụng có thể sử dụng session. <code>onClose()</code> cung cấp một tín hiệu để theo dõi thời điểm phiên đóng. Trong ứng dụng Spring, nên quản lý việc subscribe và lưu giữ đối tượng connection ở một thành phần có vòng đời rõ ràng, chẳng hạn bean quản lý kết nối; tránh tạo connection rời rạc trong từng request nghiệp vụ.
+When the callback receives the <code>RSocket</code> object, the connect operation has finished and the application can use the session. <code>onClose()</code> provides a signal to monitor when the session closes. In a Spring application, manage subscribing and holding the connection object in a component with a clear lifecycle, such as a connection manager bean; avoid creating ad-hoc connections per business request.
 
-Nếu dùng Spring Boot với RSocket server qua TCP, cấu hình cơ bản có thể là:
+If using Spring Boot with an RSocket server over TCP, a basic configuration can be:
 
 ~~~yaml
 spring:
@@ -107,24 +107,24 @@ spring:
       port: 7000
 ~~~
 
-Với WebSocket, server cần được cấu hình transport và mapping path tương ứng. Client phải kết nối tới đúng endpoint WebSocket mà server công bố. Việc transport mở thành công vẫn cần theo sau bởi quá trình SETUP trước khi ứng dụng coi RSocket session là READY.
+With WebSocket, the server must be configured with the corresponding transport and mapping path. The client must connect to the exact WebSocket endpoint exposed by the server. Successful transport opening must still be followed by the SETUP process before the application considers the RSocket session READY.
 
-## 4. Theo dõi trạng thái sẵn sàng trong ứng dụng
+## 4. Tracking Readiness State in the Application
 
-Một client thường cần biết connection hiện tại có dùng được hay không để điều phối request. Có thể xây dựng một thành phần quản lý connection với các trách nhiệm:
+A client often needs to know whether the current connection is usable to dispatch requests. A connection manager component can be built with these responsibilities:
 
-- Lưu session hiện tại sau khi kết nối và SETUP thành công.
-- Chuyển trạng thái sang READY khi nhận được session hợp lệ.
-- Theo dõi <code>onClose()</code> để biết phiên đã kết thúc.
-- Chuyển sang FAILED hoặc DISCONNECTED khi kết nối thất bại hay bị đóng.
-- Chỉ cho phép thành phần nghiệp vụ gửi request khi session đang READY.
-- Khởi tạo lại connection theo chính sách retry khi được phép.
+- Store the current session after connect and SETUP succeed.
+- Transition to READY upon receiving a valid session.
+- Observe <code>onClose()</code> to know when the session has ended.
+- Transition to FAILED or DISCONNECTED when the connection fails or closes.
+- Allow business components to send requests only when the session is READY.
+- Re-initiate connections according to a retry policy when permitted.
 
-Trạng thái READY nên được xem là một thông tin tại một thời điểm. Ngay sau khi kiểm tra READY, mạng vẫn có thể đứt trước khi request được gửi hoặc hoàn tất. Vì thế, mỗi thao tác gửi vẫn phải xử lý lỗi bất đồng bộ; kiểm tra trạng thái không thay thế cho xử lý lỗi.
+The READY state should be treated as point-in-time information. Immediately after checking READY, the network can still drop before a request is sent or completed. Thus, every send operation must still handle errors asynchronously; state checks do not replace error handling.
 
-Không nên dùng một biến boolean đơn lẻ nếu ứng dụng có nhiều lần reconnect đồng thời. Một connection cũ có thể phát tín hiệu đóng sau khi connection mới đã READY. Nếu callback cũ ghi đè trạng thái chung thành DISCONNECTED, ứng dụng sẽ hiểu nhầm rằng connection mới cũng đã đóng. Có thể gắn generation ID hoặc định danh session vào callback để chỉ cập nhật trạng thái nếu callback thuộc connection hiện tại.
+Do not rely on a single boolean variable if the application can perform multiple overlapping reconnects. An old connection can emit a close signal after a new connection is already READY. If the old callback overwrites the shared state to DISCONNECTED, the application will mistakenly believe the new connection also closed. A generation ID or session identifier can be attached to callbacks so state is updated only if the callback belongs to the current connection.
 
-Ví dụ logic quản lý trạng thái ở mức khái niệm:
+Conceptual state-management logic example:
 
 ~~~java
 void onConnected(long generation, RSocket session) {
@@ -142,15 +142,15 @@ void onConnected(long generation, RSocket session) {
 }
 ~~~
 
-Đây là phác thảo để minh họa việc bảo vệ trạng thái trước callback đến muộn. Hàm <code>markClosedIfCurrent</code> cần kiểm tra generation ID trước khi cập nhật trạng thái, đồng thời có thể dùng <code>SignalType</code> để phân biệt phiên hoàn tất, lỗi hoặc bị hủy. Khi triển khai thật, cần dùng cơ chế đồng bộ phù hợp và đóng session cũ đúng cách. Một cách đơn giản hơn là đóng gói toàn bộ thao tác cập nhật vào một state manager có kiểm soát thứ tự sự kiện.
+This is a sketch illustrating how to guard state against late callbacks. The <code>markClosedIfCurrent</code> method must verify the generation ID before updating state, and can use <code>SignalType</code> to distinguish normal completion, error, or cancellation. In a real implementation, use proper synchronization and dispose of old sessions cleanly. A simpler approach is encapsulating all state updates inside a state manager that serializes events.
 
-## 5. Keepalive và phát hiện connection không còn hoạt động
+## 5. Keepalive and Detecting Dead Connections
 
-Một kết nối TCP có thể còn tồn tại ở cấp hệ điều hành trong khi ứng dụng bên kia đã dừng hoặc đường truyền trung gian không còn chuyển tiếp dữ liệu. RSocket có cơ chế KEEPALIVE ở tầng giao thức để hai peer kiểm tra sự sống của phiên.
+A TCP connection can still exist at the OS level while the remote application has stopped or an intermediary link has stopped forwarding data. RSocket includes a protocol-layer KEEPALIVE mechanism for both peers to verify session liveness.
 
-Khi thiết lập session, hai bên trao đổi các tham số keepalive, gồm khoảng thời gian gửi keepalive và thời gian tối đa chấp nhận không nhận được frame từ peer. Peer có thể yêu cầu bên kia phản hồi keepalive. Nếu vượt quá thời gian sống đã thỏa thuận mà không nhận được traffic phù hợp, thư viện có thể xem connection là mất và kết thúc session.
+During session setup, both sides exchange keepalive parameters, consisting of the keepalive send interval and the maximum accepted time without receiving frames from the peer. A peer can request the other side to respond to keepalives. If the agreed lifetime elapses without receiving appropriate traffic, the library can consider the connection lost and terminate the session.
 
-Ví dụ cấu hình trong RSocket Java:
+Configuration example in RSocket Java:
 
 ~~~java
 RSocketConnector connector = RSocketConnector.create()
@@ -160,46 +160,46 @@ RSocketConnector connector = RSocketConnector.create()
     );
 ~~~
 
-Trong ví dụ, client gửi keepalive theo chu kỳ 20 giây và cấu hình thời gian tối đa 90 giây không nhận được dữ liệu từ peer trước khi xem connection là không còn khỏe. Giá trị thực tế cần dựa vào độ trễ mạng, proxy/load balancer, thời gian idle của hạ tầng và yêu cầu phát hiện sự cố của ứng dụng. Cấu hình quá ngắn có thể tạo reconnect giả khi mạng chập chờn; cấu hình quá dài làm ứng dụng phát hiện sự cố chậm.
+In this example, the client sends keepalives every 20 seconds and configures a maximum duration of 90 seconds without receiving data from the peer before treating the connection as unhealthy. Actual values should account for network latency, proxies/load balancers, infrastructure idle timeouts, and the application's failure-detection requirements. Values set too short can cause false reconnects on jittery networks; values set too long delay failure detection.
 
-Cần phân biệt ba cơ chế:
+Distinguish three mechanisms:
 
-| Cơ chế | Phạm vi | Mục đích |
+| Mechanism | Scope | Purpose |
 | --- | --- | --- |
-| RSocket KEEPALIVE | Phiên RSocket | Phát hiện peer hoặc đường truyền không còn trao đổi frame trong thời gian cho phép. |
-| TCP keepalive | Socket TCP và hệ điều hành | Kiểm tra kết nối TCP ở tầng transport theo cấu hình hệ điều hành. |
-| Application heartbeat | Logic nghiệp vụ | Xác nhận một thành phần ứng dụng hoặc một chức năng cụ thể vẫn xử lý được yêu cầu. |
+| RSocket KEEPALIVE | RSocket session | Detects when the peer or path stops exchanging frames within the allowed window. |
+| TCP keepalive | TCP socket and operating system | Checks TCP connection at the transport layer per OS settings. |
+| Application heartbeat | Business logic | Confirms a specific application component or feature can still process requests. |
 
-RSocket KEEPALIVE không phải là kiểm tra sức khỏe nghiệp vụ. Peer có thể trả lời keepalive trong khi cơ sở dữ liệu hoặc service downstream của nó đang lỗi. Nếu cần biết một chức năng nghiệp vụ có hoạt động hay không, hãy xây dựng health check hoặc heartbeat ở tầng ứng dụng.
+RSocket KEEPALIVE is not a business health check. A peer can reply to keepalives even while its database or downstream service is failing. If you need to know whether a business capability is functioning, build an application-level health check or heartbeat.
 
-## 6. Đóng một stream và đóng toàn bộ connection
+## 6. Closing a Stream vs. Closing the Entire Connection
 
-Đóng stream và đóng connection có phạm vi ảnh hưởng khác nhau:
+Closing a stream and closing a connection have different impact scopes:
 
-| Thao tác | Phạm vi ảnh hưởng | Hệ quả |
+| Action | Impact Scope | Consequence |
 | --- | --- | --- |
-| <code>CANCEL</code> | Một stream | Bên nhận dừng xử lý hoặc gửi dữ liệu trên stream tương ứng theo quy tắc giao thức. |
-| <code>COMPLETE</code> | Một stream | Báo phía gửi đã hoàn tất chiều dữ liệu của tương tác tương ứng. |
-| <code>ERROR</code> ở cấp stream | Một stream | Kết thúc tương tác do lỗi; connection có thể tiếp tục phục vụ stream khác. |
-| Đóng RSocket connection | Toàn bộ phiên | Các stream còn hoạt động trên phiên đó bị ảnh hưởng và không thể tiếp tục qua connection cũ. |
+| <code>CANCEL</code> | One stream | Receiver stops processing or sending data on that corresponding stream per protocol rules. |
+| <code>COMPLETE</code> | One stream | Indicates the sender has finished its data direction for that corresponding interaction. |
+| Stream-level <code>ERROR</code> | One stream | Ends the interaction due to error; the connection can keep serving other streams. |
+| Closing the RSocket connection | Entire session | Active streams on that session are impacted and cannot continue over the old connection. |
 
-Ví dụ, client đang theo dõi giá của ba mã cổ phiếu trên ba request-stream. Khi client hủy stream của một mã, hai stream còn lại vẫn có thể nhận dữ liệu. Nếu client đóng toàn bộ RSocket session, cả ba stream đều mất connection và cần được xử lý theo chính sách của ứng dụng.
+For example, a client is watching prices of three stock symbols on three request-streams. When the client cancels one symbol's stream, the remaining two streams can still receive data. If the client closes the entire RSocket session, all three streams lose their connection and must be handled per application policy.
 
-Điểm này rất quan trọng khi thiết kế service realtime: không nên đóng connection dùng chung chỉ vì một stream gặp lỗi hoặc một người dùng ngừng theo dõi một chủ đề. Hãy hủy đúng subscription hoặc stream tương ứng.
+This point is critical when designing realtime services: do not close a shared connection just because one stream failed or a user unsubscribed from one topic. Cancel only the corresponding subscription or stream.
 
-## 7. Đóng connection có chủ đích
+## 7. Graceful Connection Closure
 
-Khi ứng dụng cần dừng connection, nên thực hiện theo thứ tự để hạn chế mất dữ liệu:
+When an application needs to stop a connection, follow an ordered sequence to minimize data loss:
 
-1. Chuyển connection manager sang trạng thái CLOSING để chặn request mới.
-2. Nếu nghiệp vụ cho phép, chờ các request đang xử lý hoàn tất trong một khoảng thời gian giới hạn.
-3. Hủy các stream dài hạn hoặc tác vụ nền theo chính sách shutdown.
-4. Đóng RSocket session và transport.
-5. Ghi nhận thời điểm đóng, nguyên nhân và số stream còn hoạt động để phục vụ quan sát.
+1. Transition the connection manager to CLOSING to reject new requests.
+2. If business rules allow, wait for in-flight requests to finish within a bounded timeout.
+3. Cancel long-lived streams or background tasks per shutdown policy.
+4. Close the RSocket session and transport.
+5. Record the closure timestamp, reason, and active stream count for observability.
 
-Trong RSocket Java, <code>RSocket.dispose()</code> cho phép ứng dụng chủ động đóng session ở phía đang quản lý đối tượng đó. <code>onClose()</code> là tín hiệu để quan sát việc đóng. Ở tầng giao thức, một peer có thể thông báo đóng connection bằng frame ERROR mang mã CONNECTION_CLOSE; transport sau đó được đóng. Nếu tiến trình bị kill hoặc mạng bị ngắt đột ngột, peer còn lại có thể chỉ phát hiện sự cố sau timeout hoặc khi thao tác I/O thất bại.
+In RSocket Java, <code>RSocket.dispose()</code> lets the application proactively close the session on the side managing that object. <code>onClose()</code> provides the signal to observe closure. At the protocol layer, a peer can signal connection closure with an ERROR frame carrying the CONNECTION_CLOSE code; the transport is then closed. If a process is killed or the network drops abruptly, the other peer may only detect the failure after a timeout or when an I/O operation fails.
 
-Ví dụ đóng session khi thành phần quản lý kết nối dừng:
+Example closing a session when a connection manager stops:
 
 ~~~java
 public final class RSocketSessionManager {
@@ -216,87 +216,87 @@ public final class RSocketSessionManager {
 }
 ~~~
 
-Đây là ví dụ tối giản. Trong hệ thống thật, nên phối hợp <code>close()</code> với state manager để chặn request mới trước khi lấy session, xử lý race condition giữa reconnect và shutdown, đồng thời đặt timeout cho giai đoạn chờ stream hoàn tất. Nếu dùng Spring, hãy gắn việc đóng session vào vòng đời bean hoặc hook shutdown của ứng dụng.
+This is a minimal example. In real systems, coordinate <code>close()</code> with the state manager to block new requests before acquiring a session, handle race conditions between reconnect and shutdown, and set a timeout for waiting on completing streams. When using Spring, tie session closure to the bean lifecycle or application shutdown hook.
 
-Đóng một connection không đảm bảo mọi request đang chạy đều hoàn tất. Nếu cần bảo toàn một thao tác quan trọng, ứng dụng phải có timeout, xác nhận nghiệp vụ, idempotency hoặc cơ chế lưu trạng thái độc lập với vòng đời socket.
+Closing a connection does not guarantee all running requests finish. If an important operation must be preserved, the application needs timeouts, business acknowledgments, idempotency, or state persistence independent of socket lifecycle.
 
-## 8. Mất kết nối và reconnect
+## 8. Disconnections and Reconnecting
 
-Connection có thể mất do server restart, client restart, network partition, proxy đóng idle connection, lỗi TLS hoặc timeout keepalive. Khi điều đó xảy ra, request đang chạy có thể nhận lỗi; stream dài hạn không còn tiếp tục trên session cũ.
+Connections can drop due to server restarts, client restarts, network partitions, proxy idle closures, TLS errors, or keepalive timeouts. When this occurs, in-flight requests may fail with errors; long-lived streams can no longer continue on the old session.
 
-Reconnect là quá trình tạo một transport và RSocket session mới. Một chiến lược thông dụng gồm:
+Reconnecting is the process of creating a new transport and a new RSocket session. A typical strategy includes:
 
-- Phát hiện lỗi qua kết quả connect, lỗi request hoặc tín hiệu <code>onClose()</code>.
-- Đưa connection manager về trạng thái DISCONNECTED hoặc FAILED.
-- Chờ theo exponential backoff, thêm jitter để nhiều client không đồng loạt kết nối lại.
-- Thử thiết lập transport và SETUP mới.
-- Chỉ chuyển sang READY khi session mới thực sự được tạo thành công.
-- Khôi phục các subscription hoặc stream nghiệp vụ cần thiết.
+- Detecting failure via connect results, request errors, or the <code>onClose()</code> signal.
+- Transitioning the connection manager to DISCONNECTED or FAILED.
+- Waiting using exponential backoff, adding jitter so multiple clients do not reconnect simultaneously.
+- Attempting to establish a new transport and SETUP.
+- Transitioning to READY only when the new session is successfully created.
+- Restoring necessary subscriptions or business streams.
 
-Không nên retry vô hạn với chu kỳ cố định rất ngắn. Điều đó có thể làm server quá tải đúng lúc đang phục hồi. Cần giới hạn thời gian retry, phân loại lỗi có thể thử lại và có cách đưa hệ thống về trạng thái cần can thiệp khi endpoint hoặc thông tin xác thực sai kéo dài.
+Do not retry infinitely with a very short fixed interval. That can overload the server right as it recovers. Bound retry duration, classify retryable errors, and provide a way to move the system into an alert/intervention state when endpoints or credentials remain invalid over time.
 
-Đặc biệt, không nên mặc định rằng một request bị ngắt giữa chừng chắc chắn chưa được server xử lý. Server có thể đã thực hiện side effect nhưng phản hồi chưa tới client. Nếu client gửi lại request tạo đơn hàng hoặc trừ tiền, thao tác có thể bị thực hiện hai lần. Các lệnh có side effect cần idempotency key, mã giao dịch hoặc cơ chế deduplication ở tầng nghiệp vụ.
+In particular, never assume an interrupted in-flight request was definitely not processed by the server. The server may have executed the side effect while the response never reached the client. If the client resends an order-creation or debit request, the operation could execute twice. Side-effecting commands require idempotency keys, transaction IDs, or business-layer deduplication.
 
-## 9. Resume và giới hạn phục hồi phiên
+## 9. Resume and Session Recovery Limits
 
-RSocket có extension Resume để hỗ trợ tiếp tục một phiên sau khi transport bị gián đoạn tạm thời. Khi hai bên cấu hình và hỗ trợ Resume, client có thể kết nối lại và cung cấp thông tin phiên để peer xác định có thể tiếp tục từ vị trí frame đã xác nhận hay không.
+RSocket has a Resume extension to support continuing a session after a temporary transport interruption. When both sides configure and support Resume, the client can reconnect and provide session information so the peer can determine whether it can continue from the last acknowledged frame position.
 
-Resume có các điều kiện và giới hạn:
+Resume has conditions and limitations:
 
-- Phải được bật và cấu hình ở cả hai phía theo cách tương thích.
-- Hai phía cần giữ trạng thái phiên và dữ liệu frame cần thiết trong giới hạn buffer.
-- Khoảng gián đoạn phải nằm trong khả năng lưu giữ trạng thái của phiên.
-- Nếu trạng thái hoặc frame cần thiết đã bị loại bỏ, phiên không thể resume và ứng dụng phải tạo session mới.
+- It must be enabled and configured compatibly on both sides.
+- Both sides must retain session state and required frame data within buffer limits.
+- The outage duration must fall within the session's state retention window.
+- If state or required frames have been evicted, the session cannot resume and the application must create a new session.
 
-Resume không đồng nghĩa với việc mọi thao tác nghiệp vụ được thực thi chính xác một lần. Nó phục hồi việc truyền frame trong phạm vi giao thức; tính đúng đắn của side effect, transaction và trạng thái nghiệp vụ vẫn cần được bảo vệ ở tầng ứng dụng. Với nhiều hệ thống, reconnect rồi đăng ký lại stream có thể đơn giản và phù hợp hơn resume.
+Resume does not mean every business operation executes exactly once. It recovers frame transmission within protocol bounds; correctness of side effects, transactions, and business state must still be protected at the application layer. For many systems, reconnecting and re-subscribing to streams can be simpler and more suitable than resume.
 
-## 10. Quan sát và kiểm thử vòng đời kết nối
+## 10. Observing and Testing Connection Lifecycle
 
-Một connection manager nên ghi nhận các mốc có ý nghĩa:
+A connection manager should record meaningful milestones:
 
-| Sự kiện | Thông tin nên quan sát |
+| Event | Information to Observe |
 | --- | --- |
-| Bắt đầu connect | Địa chỉ đích, transport, thời điểm bắt đầu, generation ID. |
-| Transport mở | Thời gian mở transport, loại endpoint, TLS nếu có. |
-| SETUP thành công | Thời gian thiết lập session, phiên bản và cấu hình giao thức phù hợp để chẩn đoán. |
-| READY | Số connection sẵn sàng, thời điểm sẵn sàng, thời gian từ lúc bắt đầu connect. |
-| Keepalive timeout | Thời gian không nhận frame, peer và nguyên nhân kết thúc nếu biết. |
-| Connection đóng | Đóng chủ động hay do lỗi, thời gian sống của session, số stream đang hoạt động. |
-| Reconnect | Số lần thử, thời gian backoff, kết quả và thời gian phục hồi. |
+| Connect start | Target address, transport, start time, generation ID. |
+| Transport open | Transport open duration, endpoint type, TLS if present. |
+| SETUP success | Session setup time, protocol version and config suitable for diagnostics. |
+| READY | Ready connection count, ready timestamp, elapsed time from connect start. |
+| Keepalive timeout | Time without frames, peer, and termination reason if known. |
+| Connection closed | Graceful or error closure, session lifetime, active stream count. |
+| Reconnect | Attempt count, backoff duration, outcome, and recovery time. |
 
-Không ghi payload nhạy cảm hoặc metadata xác thực vào log. Có thể dùng connection ID hoặc generation ID để liên kết log của cùng một phiên mà không làm lộ thông tin bảo mật.
+Do not log sensitive payloads or authentication metadata. A connection ID or generation ID can correlate logs belonging to the same session without exposing security information.
 
-Các tình huống kiểm thử nên bao gồm:
+Test scenarios should include:
 
-1. Server đang chạy: client connect thành công, SETUP hoàn tất và chuyển sang READY.
-2. Server không lắng nghe: connect thất bại và client không đánh dấu READY.
-3. Server từ chối SETUP: phiên không được đưa vào sử dụng.
-4. Đang có nhiều stream: hủy một stream nhưng các stream còn lại vẫn hoạt động.
-5. Đóng session có chủ đích: request mới bị chặn và callback đóng được quan sát.
-6. Ngắt mạng đột ngột: client phát hiện lỗi hoặc timeout, sau đó reconnect theo chính sách.
-7. Callback đóng của session cũ đến sau khi session mới READY: trạng thái session mới vẫn được giữ chính xác.
-8. Resume được bật: kiểm thử cả trường hợp có thể resume và trường hợp phải tạo session mới.
+1. Server running: client connects successfully, SETUP completes, and transitions to READY.
+2. Server not listening: connect fails and client does not mark READY.
+3. Server rejects SETUP: session is not put into use.
+4. Multiple streams active: cancel one stream while remaining streams continue operating.
+5. Graceful session close: new requests are blocked and close callback is observed.
+6. Abrupt network drop: client detects error or timeout, then reconnects per policy.
+7. Close callback from old session arrives after new session is READY: new session state stays accurate.
+8. Resume enabled: test both successful resume and fallback to creating a new session.
 
-Nên kiểm thử với cả TCP và WebSocket nếu ứng dụng hỗ trợ hai transport, bởi quá trình thiết lập đường truyền và các lỗi hạ tầng có thể khác nhau dù tầng RSocket giữ cùng mô hình tương tác.
+Test with both TCP and WebSocket if the application supports both transports, as path establishment and infrastructure errors can differ even though the RSocket layer maintains the same interaction models.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đánh dấu READY ngay sau khi TCP connect | Request có thể được gửi trước khi SETUP hoàn tất. | Chỉ đánh dấu READY khi Publisher connect phát ra RSocket session. |
-| Xem một stream hoàn tất là connection đã đóng | Ứng dụng đóng nhầm phiên dùng chung. | Theo dõi tín hiệu stream và connection riêng biệt. |
-| Không theo dõi <code>onClose()</code> | Ứng dụng giữ tham chiếu tới session đã mất. | Gắn listener đóng vào connection manager. |
-| Retry mọi lỗi ngay lập tức | Tạo vòng lặp reconnect và tăng tải lên server. | Dùng backoff, jitter, giới hạn retry và phân loại lỗi. |
-| Gửi lại command không idempotent | Side effect có thể bị thực hiện hai lần. | Dùng idempotency key hoặc deduplication. |
-| Dùng keepalive như health check nghiệp vụ | Connection có thể khỏe trong khi dependency ứng dụng lỗi. | Bổ sung health check hoặc heartbeat nghiệp vụ riêng. |
-| Không bảo vệ callback của session cũ | Callback muộn ghi đè trạng thái connection mới. | Dùng generation ID hoặc đồng bộ trạng thái theo session. |
+| Marking READY right after TCP connect | Requests can be sent before SETUP completes. | Mark READY only when the connect Publisher emits the RSocket session. |
+| Treating a completed stream as a closed connection | Application mistakenly closes a shared session. | Track stream signals and connection signals separately. |
+| Not observing <code>onClose()</code> | Application retains a reference to a dead session. | Attach a close listener in the connection manager. |
+| Retrying every error immediately | Creates reconnect loops and increases load on the server. | Use backoff, jitter, retry limits, and error classification. |
+| Resending non-idempotent commands | Side effects may be executed twice. | Use idempotency keys or deduplication. |
+| Using keepalive as a business health check | Connection can appear healthy while app dependencies fail. | Add separate business health checks or heartbeats. |
+| Not guarding callbacks from old sessions | Late callbacks overwrite the new connection's state. | Use generation IDs or synchronize state per session. |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Transport mở thành công chưa có nghĩa RSocket session đã READY; cần hoàn tất SETUP.
-- Một RSocket connection có thể mang nhiều stream độc lập; kết thúc một stream không đóng connection.
-- <code>onClose()</code> giúp quan sát thời điểm session kết thúc; <code>dispose()</code> cho phép ứng dụng chủ động đóng session.
-- KEEPALIVE phát hiện peer hoặc đường truyền im lặng quá thời gian cho phép, nhưng không xác nhận sức khỏe nghiệp vụ.
-- Reconnect tạo session mới; các stream cần thiết phải được khôi phục theo chính sách của ứng dụng.
-- Resume là extension cần cấu hình và có giới hạn lưu giữ trạng thái; không thay thế idempotency hay đảm bảo thực thi nghiệp vụ đúng một lần.
-- Quản lý trạng thái READY, CLOSING và CLOSED ở một connection manager giúp ứng dụng xử lý shutdown, lỗi mạng và reconnect nhất quán.
+- Successful transport opening does not mean the RSocket session is READY; SETUP must complete.
+- One RSocket connection can carry multiple independent streams; ending one stream does not close the connection.
+- <code>onClose()</code> lets you observe when a session terminates; <code>dispose()</code> lets the application proactively close a session.
+- KEEPALIVE detects a silent peer or path past the allowed duration, but does not confirm business health.
+- Reconnect creates a new session; required streams must be restored according to application policy.
+- Resume is an extension requiring configuration and having state retention limits; it does not replace idempotency or guarantee exactly-once business execution.
+- Managing READY, CLOSING, and CLOSED states in a connection manager helps applications handle shutdowns, network errors, and reconnects consistently.

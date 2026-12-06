@@ -1,65 +1,65 @@
-# Vai trò của inventory trong xác định phạm vi quản lý bằng Ansible
+# The Role of Inventory in Defining Management Scope with Ansible
 
-Một hệ thống có thể gồm hàng chục máy web, database, cache và máy thử nghiệm. Khi dùng Ansible để cập nhật cấu hình, câu hỏi đầu tiên cần trả lời là: **tác vụ sẽ nhắm tới những máy nào?** Inventory là cơ sở để trả lời câu hỏi đó một cách tường minh và kiểm chứng được.
+A system may consist of dozens of web, database, cache, and testing servers. When using Ansible to update configurations, the first question to answer is: **which machines will the tasks target?** The inventory is the foundation for answering that question explicitly and verifiably.
 
-Trong Ansible, **inventory** mô tả tập máy hoặc thiết bị được quản lý (*managed nodes*), tên nhận diện của chúng, cách tổ chức thành nhóm và các biến liên quan đến từng máy hoặc nhóm. Ansible kết hợp inventory với mẫu chọn máy (*host pattern*) trong playbook hoặc lệnh ad hoc, cùng các bộ lọc bổ sung như `--limit`, để xác định danh sách host sẽ được xử lý.
+In Ansible, an **inventory** describes the set of managed machines or devices (*managed nodes*), their identifying names, how they are organized into groups, and the variables associated with each machine or group. Ansible combines the inventory with a *host pattern* in a playbook or ad hoc command, along with additional filters such as `--limit`, to determine the list of hosts to process.
 
-Hiểu inventory là bước nền để sử dụng kết nối SSH, playbook, roles và collections đúng phạm vi. Nó đặc biệt quan trọng khi vận hành nhiều máy nhất quán, vì một playbook viết đúng chức năng vẫn có thể gây sự cố nếu chọn nhầm môi trường hoặc nhóm máy.
+Understanding inventory is the foundational step to using SSH connections, playbooks, roles, and collections within the right scope. It is especially important when operating many machines consistently, because a functionally well-written playbook can still cause an incident if it selects the wrong environment or machine group.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích inventory lưu những thông tin gì và vai trò của nó khi chọn host mục tiêu.
-- Phân biệt **tên host trong inventory**, **địa chỉ kết nối** và **nhóm host**.
-- Tạo một inventory tĩnh bằng INI hoặc YAML, phân nhóm theo chức năng và môi trường.
-- Hiểu cách `hosts:`, host pattern và `--limit` phối hợp thu hẹp phạm vi thực thi.
-- Kiểm tra danh sách host trước khi chạy bằng `ansible-inventory`, `ansible --list-hosts` và `ansible-playbook --list-hosts`.
-- Nhận biết giới hạn của inventory: xác định phạm vi lựa chọn, nhưng không thay thế kiểm soát quyền truy cập hay bảo đảm mọi tác vụ chỉ ảnh hưởng các máy đó.
+- Explain what information an inventory stores and its role in selecting target hosts.
+- Distinguish between **inventory host name**, **connection address**, and **host group**.
+- Create a static inventory using INI or YAML, grouping by function and environment.
+- Understand how `hosts:`, host patterns, and `--limit` work together to narrow execution scope.
+- Inspect the host list before running using `ansible-inventory`, `ansible --list-hosts`, and `ansible-playbook --list-hosts`.
+- Recognize the limitations of inventory: it defines selection scope, but does not replace access control or guarantee that every task affects only those machines.
 
-## 1. Inventory nằm ở đâu trong luồng chạy Ansible?
+## 1. Where Does Inventory Fit in the Ansible Execution Flow?
 
-Để chạy một playbook, Ansible cần biết tập host nào đang tồn tại trong nguồn inventory, cách chọn các host đó và cách kết nối tới chúng.
+To run a playbook, Ansible needs to know which hosts exist in the inventory source, how to select those hosts, and how to connect to them.
 
 ```text
-                  Nguồn inventory
-        (INI / YAML / plugin động / nhiều nguồn)
+                  Inventory source
+        (INI / YAML / dynamic plugin / multiple sources)
                           |
                           v
-             Host + nhóm + biến inventory
+             Hosts + groups + inventory vars
                           |
        hosts: web         |         --limit production
                  \        |        /
                   \       v       /
-                   Tập host được chọn
+                   Selected host set
                           |
                           v
-           Ansible kết nối và chạy tác vụ
-                 trên các host mục tiêu
+           Ansible connects and runs tasks
+                  on the target hosts
 ```
 
-Hãy phân biệt ba việc:
+Distinguish three responsibilities:
 
-1. **Khai báo host**: inventory cho Ansible biết các máy có thể được chọn.
-2. **Chọn phạm vi**: `hosts:`, host pattern và `--limit` quyết định máy nào được xử lý trong lần chạy cụ thể.
-3. **Thực thi**: plugin kết nối, tài khoản SSH/WinRM, `become` và module quyết định cách Ansible tương tác với máy đã chọn.
+1. **Host declaration**: the inventory tells Ansible which machines can be selected.
+2. **Scope selection**: `hosts:`, host patterns, and `--limit` decide which machines are processed in a specific run.
+3. **Execution**: connection plugins, SSH/WinRM accounts, `become`, and modules determine how Ansible interacts with the selected machines.
 
-Vì thế, có tên trong inventory **không có nghĩa một host sẽ luôn được kết nối hoặc thay đổi**. Host cần được mẫu chọn máy khớp và thuộc phạm vi cho phép của lần chạy. Ngược lại, một host được chọn vẫn có thể thất bại khi kết nối hoặc thiếu quyền thực thi.
+Therefore, having a name in the inventory **does not mean a host will always be connected to or modified**. A host must match the host pattern and fall within the allowed scope of the run. Conversely, a selected host can still fail due to connection issues or lack of execution permissions.
 
-## 2. Các thành phần cơ bản trong inventory
+## 2. Basic Components in an Inventory
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| Host | Tên định danh logic duy nhất của một máy trong inventory. | `web-prod-01` |
-| `ansible_host` | Địa chỉ hoặc tên DNS thực tế dùng khi kết nối, nếu khác tên inventory. | `192.0.2.11` |
-| Group | Tập hợp host theo vai trò, môi trường hoặc đặc điểm quản lý. | `web`, `db`, `production` |
-| Group membership | Một host có thể thuộc nhiều nhóm cùng lúc. | `web-prod-01` thuộc `web` và `production` |
-| Host/group vars | Biến gắn với máy hoặc nhóm, phục vụ kết nối và cấu hình. | `ansible_user=automation` |
-| Inventory source | Nguồn khai báo host và group. | File INI, YAML hoặc plugin truy vấn cloud |
+| Host | Unique logical identifier name of a machine in the inventory. | `web-prod-01` |
+| `ansible_host` | Actual address or DNS name used when connecting, if different from the inventory name. | `192.0.2.11` |
+| Group | Collection of hosts by role, environment, or management characteristics. | `web`, `db`, `production` |
+| Group membership | A host can belong to multiple groups simultaneously. | `web-prod-01` belongs to `web` and `production` |
+| Host/group vars | Variables attached to a machine or group for connection and configuration. | `ansible_user=automation` |
+| Inventory source | Source declaring hosts and groups. | INI/YAML file or cloud-querying plugin |
 
-### 2.1. Inventory tĩnh bằng INI
+### 2.1. Static Inventory in INI
 
-Giả sử đội vận hành có hai máy web (một production, một staging) và một máy database production. Tạo file `inventory/hosts.ini`:
+Suppose the operations team has two web servers (one production, one staging) and one production database server. Create the file `inventory/hosts.ini`:
 
 ```ini
 [web]
@@ -80,21 +80,21 @@ web-stage-01
 ansible_user=automation
 ```
 
-Các địa chỉ thuộc dải `192.0.2.0/24` chỉ dành cho ví dụ tài liệu, không đại diện cho máy đang hoạt động. Thay chúng bằng IP hoặc DNS thật trong phòng lab.
+Addresses in the `192.0.2.0/24` range are reserved for documentation examples only and do not represent live machines. Replace them with real IPs or DNS names in your lab environment.
 
-**Cách đọc inventory này:**
+**How to read this inventory:**
 
-- `web-prod-01`, `web-stage-01`, `db-prod-01` là **ba host khác nhau**.
-- `web-prod-01` có mặt trong cả nhóm `web` và `production`. Đây vẫn là **một host**, không phải hai máy.
-- Nhóm `web` mô tả vai trò; nhóm `production` và `staging` mô tả môi trường. Hai chiều phân loại này có thể giao nhau.
-- `ansible_host=192.0.2.11` chỉ định địa chỉ kết nối của host `web-prod-01`. Trong playbook, `inventory_hostname` vẫn là `web-prod-01`.
-- `ansible_user=automation` là ví dụ biến chọn tài khoản kết nối; nó không có nghĩa tài khoản đó tự động có quyền quản trị.
+- `web-prod-01`, `web-stage-01`, and `db-prod-01` are **three distinct hosts**.
+- `web-prod-01` appears in both the `web` and `production` groups. This is still **one host**, not two machines.
+- The `web` group describes role; the `production` and `staging` groups describe environment. These two classification dimensions can overlap.
+- `ansible_host=192.0.2.11` specifies the connection address for host `web-prod-01`. Inside a playbook, `inventory_hostname` remains `web-prod-01`.
+- `ansible_user=automation` is an example variable selecting the connection account; it does not mean that account automatically has administrative privileges.
 
-Ansible tự có nhóm đặc biệt `all` cho toàn bộ host trong inventory và nhóm `ungrouped` cho các host không nằm trong nhóm thông thường nào. Do đó không cần liệt kê lặp lại mọi máy dưới `[all]`. Cú pháp `[all:vars]` đặt biến cho nhóm `all`; ví dụ trên áp dụng `ansible_user` cho tất cả host được chọn.
+Ansible automatically has the special group `all` for every host in the inventory and the group `ungrouped` for hosts not in any regular group. Therefore, you do not need to list every machine again under `[all]`. The `[all:vars]` syntax sets variables for the `all` group; the example above applies `ansible_user` to all selected hosts.
 
-### 2.2. Cùng dữ liệu dưới dạng YAML
+### 2.2. Same Data in YAML Format
 
-Nếu nhóm phát triển muốn dùng YAML, có thể biểu diễn cùng ba host và bốn nhóm:
+If the development team prefers YAML, the same three hosts and four groups can be expressed as:
 
 ```yaml
 # inventory/hosts.yml
@@ -121,129 +121,129 @@ all:
         web-stage-01: {}
 ```
 
-Đây là **phương án thay thế** cho file INI, không cần nạp đồng thời cả hai phiên bản nếu chúng cùng mô tả một môi trường. Trong YAML inventory, `hosts`, `vars` và `children` là những khóa có ý nghĩa cấu trúc. Việc một host xuất hiện trong hai group khai báo quan hệ thành viên, không tạo thêm bản sao của host.
+This is an **alternative** to the INI file; you do not need to load both versions simultaneously if they describe the same environment. In a YAML inventory, `hosts`, `vars`, and `children` are keys with structural meaning. A host appearing in two groups declares membership relationships, not duplicate copies of the host.
 
-### 2.3. Tên inventory và địa chỉ máy không nhất thiết giống nhau
+### 2.3. Inventory Name and Machine Address Do Not Have to Match
 
 ```ini
 [web]
 frontend-a ansible_host=web01.example.internal
 ```
 
-Ở đây:
+Here:
 
-- `frontend-a`: tên inventory để dùng trong playbook, output và biểu thức `inventory_hostname`.
-- `web01.example.internal`: địa chỉ DNS Ansible sẽ dùng để kết nối khi sử dụng biến `ansible_host`.
+- `frontend-a`: the inventory name used in playbooks, output, and the `inventory_hostname` expression.
+- `web01.example.internal`: the DNS address Ansible will use to connect via the `ansible_host` variable.
 
-Nhiều bí danh trỏ đến cùng một IP vẫn có thể được Ansible coi là **nhiều host inventory khác nhau**. Vì vậy, tránh tạo nhiều tên inventory cho cùng máy vật lý nếu không có lý do rõ ràng; nếu không, một máy có thể bị thực thi tác vụ nhiều lần trong cùng play.
+Multiple aliases pointing to the same IP can still be treated by Ansible as **multiple distinct inventory hosts**. Therefore, avoid creating multiple inventory names for the same physical machine without a clear reason; otherwise, a single machine may have tasks executed on it multiple times in the same play.
 
-## 3. Inventory quyết định tập host có thể chọn; playbook chọn tập sẽ chạy
+## 3. Inventory Determines the Selectable Host Set; Playbooks Select What Runs
 
-Inventory đưa ra **tập ứng viên**. Playbook thường dùng từ khóa `hosts:` để chỉ định tập mục tiêu của từng play:
+The inventory provides the **candidate set**. Playbooks typically use the `hosts:` keyword to specify the target set for each play:
 
 ```yaml
 # playbooks/show-scope.yml
-- name: Xem pham vi may web
+- name: Inspect web host scope
   hosts: web
   gather_facts: false
   tasks:
-    - name: In ten host inventory
+    - name: Print inventory host name
       ansible.builtin.debug:
-        msg: "Host duoc chon: {{ inventory_hostname }}"
+        msg: "Selected host: {{ inventory_hostname }}"
 ```
 
-Với inventory ví dụ, `hosts: web` chọn:
+With the example inventory, `hosts: web` selects:
 
 ```text
 web-prod-01
 web-stage-01
 ```
 
-**Chú ý:** `hosts: web` không có nghĩa chỉ triển khai production. Nhóm `web` chứa cả production và staging. Khi quản lý nhiều môi trường, cần phối hợp thêm tiêu chí chọn máy hoặc dùng group phân cấp đủ rõ ràng để không đưa máy staging vào bản triển khai production.
+**Note:** `hosts: web` does not mean deploying only to production. The `web` group contains both production and staging. When managing multiple environments, you need to combine additional host selection criteria or use a sufficiently clear group hierarchy so staging machines are not included in a production deployment.
 
-Mỗi play có thể có `hosts:` riêng; một playbook chứa nhiều play có thể chọn các tập host khác nhau. Ví dụ play đầu dành cho `web`, play sau dành cho `db`.
+Each play can have its own `hosts:`; a playbook containing multiple plays can target different host sets. For example, the first play targets `web`, and the next play targets `db`.
 
-### 3.1. Host pattern: chọn nhóm, giao và loại trừ
+### 3.1. Host Patterns: Selecting, Intersecting, and Excluding Groups
 
-Ansible dùng *host pattern* để biểu diễn các host phù hợp. Một số cách viết phổ biến:
+Ansible uses a *host pattern* to express matching hosts. Some common forms:
 
-| Pattern | Cách hiểu với inventory ví dụ | Các host khớp |
+| Pattern | Meaning with the example inventory | Matching hosts |
 | --- | --- | --- |
-| `all` | Mọi host trong inventory | `web-prod-01`, `web-stage-01`, `db-prod-01` |
-| `web` | Toàn bộ thành viên nhóm `web` | `web-prod-01`, `web-stage-01` |
-| `production` | Mọi máy production, bất kể vai trò | `web-prod-01`, `db-prod-01` |
-| `web-prod-01` | Một host theo tên inventory | `web-prod-01` |
-| `web:db` | Hợp các nhóm `web` **hoặc** `db` | Cả ba host |
-| `web:&production` | Giao các nhóm `web` **và** `production` | `web-prod-01` |
-| `web:!staging` | Nhóm `web` loại trừ `staging` | `web-prod-01` |
+| `all` | All hosts in the inventory | `web-prod-01`, `web-stage-01`, `db-prod-01` |
+| `web` | All members of group `web` | `web-prod-01`, `web-stage-01` |
+| `production` | All production machines, regardless of role | `web-prod-01`, `db-prod-01` |
+| `web-prod-01` | A single host by inventory name | `web-prod-01` |
+| `web:db` | Union of groups `web` **or** `db` | All three hosts |
+| `web:&production` | Intersection of groups `web` **and** `production` | `web-prod-01` |
+| `web:!staging` | Group `web` excluding `staging` | `web-prod-01` |
 
-Trong các pattern theo cú pháp này, dấu `:` kết hợp nhiều nhóm theo phép hợp, `:&` lấy phần giao và `:!` loại trừ. Có thể sử dụng ký tự `,` thay `:` làm dấu phân tách trong một số mẫu. Khi chạy trong shell, nên **đặt toàn bộ biểu thức có ký tự đặc biệt trong nháy đơn**:
+In patterns using this syntax, `:` combines multiple groups as a union, `:&` takes the intersection, and `:!` excludes. A comma `,` can be used instead of `:` as a separator in some patterns. When running in a shell, you should **enclose the entire expression containing special characters in single quotes**:
 
 ```bash
 ansible -i inventory/hosts.ini 'web:&production' --list-hosts
 ansible -i inventory/hosts.ini 'web:!staging' --list-hosts
 ```
 
-Nhờ host pattern, cùng một inventory có thể phục vụ các quy trình chạy theo vai trò, môi trường hoặc tổ hợp hai chiều mà không cần sao chép thông tin host cho từng lần triển khai.
+Thanks to host patterns, the same inventory can serve workflows running by role, environment, or two-dimensional combinations without duplicating host entries for each deployment.
 
-### 3.2. `--limit` thu hẹp phạm vi của lệnh hoặc playbook
+### 3.2. `--limit` Narrows the Scope of a Command or Playbook
 
-Giả sử playbook đã khai báo `hosts: web`. Khi chạy:
+Suppose a playbook already declares `hosts: web`. When running:
 
 ```bash
 ansible-playbook -i inventory/hosts.ini playbooks/show-scope.yml --limit production
 ```
 
-Ansible chỉ chọn những host vừa thuộc nhóm `web` do playbook yêu cầu, vừa nằm trong `production` do `--limit` yêu cầu. Với dữ liệu ví dụ, chỉ có `web-prod-01`.
+Ansible selects only hosts that are both in the `web` group required by the playbook and in `production` required by `--limit`. With the example data, only `web-prod-01` matches.
 
-Có thể biểu diễn bằng phép giao:
+This can be expressed as a set intersection:
 
 ```text
-Tập host inventory        = {web-prod-01, web-stage-01, db-prod-01}
-Tập khớp với hosts: web    = {web-prod-01, web-stage-01}
-Tập khớp --limit production= {web-prod-01, db-prod-01}
-Tập chạy thực tế           = {web-prod-01}
+Inventory host set          = {web-prod-01, web-stage-01, db-prod-01}
+Set matching hosts: web     = {web-prod-01, web-stage-01}
+Set matching --limit production = {web-prod-01, db-prod-01}
+Actual execution set        = {web-prod-01}
 ```
 
-`--limit` có tác dụng **thu hẹp**, không bổ sung host ngoài tập do `hosts:` của từng play đã chọn. Nếu một play chỉ có `hosts: web`, chạy với `--limit db` sẽ không làm play đó chuyển sang quản lý database; kết quả là không có host phù hợp cho play ấy.
+`--limit` acts to **narrow** the scope; it does not add hosts outside the set selected by each play's `hosts:`. If a play only has `hosts: web`, running with `--limit db` will not switch that play to managing databases; the result is no matching hosts for that play.
 
-Với playbook nhiều play, bộ lọc `--limit` áp dụng cho từng play. Tập thực thi của mỗi play vẫn phụ thuộc vào `hosts:` riêng của play đó.
+For a multi-play playbook, the `--limit` filter applies to each play individually. Each play's execution set still depends on its own `hosts:`.
 
-## 4. Kiểm tra phạm vi trước khi chạy tác vụ
+## 4. Verifying Scope Before Running Tasks
 
-Trong quản lý hạ tầng thực tế, nên kiểm tra inventory và host pattern **trước khi chạy lệnh có khả năng thay đổi cấu hình**. Ansible cung cấp các lệnh chỉ đọc để xem kết quả lựa chọn.
+In real-world infrastructure management, you should check the inventory and host pattern **before running commands that can change configuration**. Ansible provides read-only commands to inspect selection results.
 
-### 4.1. Kiểm tra inventory được nạp
+### 4.1. Inspecting the Loaded Inventory
 
 ```bash
-# Xem cây nhóm và host.
+# View the group and host tree.
 ansible-inventory -i inventory/hosts.ini --graph
 
-# Xem dữ liệu inventory sau khi phân tích, ở dạng JSON.
+# View parsed inventory data in JSON format.
 ansible-inventory -i inventory/hosts.ini --list
 
-# Xem các biến inventory đã hợp nhất cho một host.
+# View merged inventory variables for a single host.
 ansible-inventory -i inventory/hosts.ini --host web-prod-01
 ```
 
-`--graph` giúp phát hiện host thiếu nhóm hoặc bị xếp nhầm môi trường. `--list` và `--host` giúp kiểm tra tên host, địa chỉ `ansible_host` và các biến đã hợp nhất. Đầu ra các lệnh này có thể chứa biến nhạy cảm từ inventory; cần kiểm tra và che thông tin trước khi đăng log hoặc chia sẻ.
+`--graph` helps spot hosts missing a group or placed in the wrong environment. `--list` and `--host` help verify host names, `ansible_host` addresses, and merged variables. Output from these commands can contain sensitive variables from the inventory; inspect and redact information before posting logs or sharing.
 
-### 4.2. Xem host khớp mà không thực thi module
+### 4.2. Previewing Matching Hosts Without Executing Modules
 
 ```bash
-# Toàn bộ host Ansible có thể thấy từ nguồn inventory đã chỉ định.
+# All hosts Ansible can see from the specified inventory source.
 ansible -i inventory/hosts.ini all --list-hosts
 
-# Chỉ máy web thuộc production.
+# Only web machines belonging to production.
 ansible -i inventory/hosts.ini 'web:&production' --list-hosts
 
-# Chỉ máy web và loại trừ staging.
+# Only web machines, excluding staging.
 ansible -i inventory/hosts.ini 'web:!staging' --list-hosts
 ```
 
-`--list-hosts` chỉ liệt kê những host được chọn; lệnh không cần kết nối SSH để chạy module trên máy đích. Đây là phép kiểm tra **phạm vi logic**, không chứng minh máy đang hoạt động hay thông tin đăng nhập là đúng.
+`--list-hosts` only lists the selected hosts; the command does not need an SSH connection to run modules on target machines. This is a **logical scope** check; it does not prove the machines are online or that credentials are valid.
 
-Với playbook, lệnh sau hiển thị host được chọn cho từng play mà chưa chạy tác vụ:
+For a playbook, the following commands display selected hosts for each play without running tasks:
 
 ```bash
 ansible-playbook -i inventory/hosts.ini playbooks/show-scope.yml --list-hosts
@@ -251,108 +251,108 @@ ansible-playbook -i inventory/hosts.ini playbooks/show-scope.yml --limit product
 ansible-playbook -i inventory/hosts.ini playbooks/show-scope.yml --limit staging --list-hosts
 ```
 
-Kết quả mong đợi với `hosts: web`:
+Expected results with `hosts: web`:
 
-| Cách gọi playbook | Tập host được liệt kê |
+| Playbook invocation | Listed host set |
 | --- | --- |
-| Không có `--limit` | `web-prod-01`, `web-stage-01` |
+| Without `--limit` | `web-prod-01`, `web-stage-01` |
 | `--limit production` | `web-prod-01` |
 | `--limit staging` | `web-stage-01` |
-| `--limit db` | Không có host khớp với play này |
+| `--limit db` | No hosts matched for this play |
 
-Nếu lệnh trả về **không có host**, kiểm tra lại tên nhóm, nguồn inventory, các biểu thức `hosts:` và `--limit` trước khi chẩn đoán mạng hoặc SSH.
+If the command returns **no hosts**, check the group names, inventory source, `hosts:` expressions, and `--limit` before diagnosing network or SSH issues.
 
-**Giới hạn của phép xem trước:** `--list-hosts` phản ánh host được chọn cho các play theo thông tin hiện có khi phân tích. Những thao tác như `delegate_to` có thể chạy tác vụ ở máy được ủy quyền khác; các bước thay đổi inventory trong khi chạy (ví dụ `add_host`) hoặc việc playbook tương tác với API bên ngoài cũng có thể tạo tác động khác với danh sách đã xem. Vì vậy, với thay đổi quan trọng, vẫn cần xem nội dung playbook, quyền kết nối và phương án kiểm thử phù hợp.
+**Limitations of previewing:** `--list-hosts` reflects the hosts selected for plays based on information available at parse time. Operations such as `delegate_to` can run tasks on another delegated machine; runtime inventory modifications (such as `add_host`) or playbook interactions with external APIs can also produce effects beyond the previewed list. Therefore, for critical changes, you still need to review the playbook content, connection permissions, and an appropriate testing plan.
 
-## 5. Inventory tĩnh, inventory động và nhiều nguồn
+## 5. Static Inventory, Dynamic Inventory, and Multiple Sources
 
-### Inventory tĩnh
+### Static Inventory
 
-Inventory tĩnh là file được quản lý bằng tay hoặc bằng quy trình cấu hình, thường ở định dạng INI/YAML. Nó phù hợp khi danh sách máy khá ổn định và cần review thay đổi qua Git.
+A static inventory is a file managed manually or via a configuration workflow, typically in INI/YAML format. It fits well when the machine list is fairly stable and changes need to be reviewed through Git.
 
-Các ví dụ ở trên dùng:
+The examples above use:
 
 ```bash
 ansible -i inventory/hosts.ini all --list-hosts
 ```
 
-Nếu không truyền `-i`, Ansible dựa vào cấu hình inventory mặc định (ví dụ giá trị `inventory` trong `ansible.cfg`, biến môi trường tương ứng hoặc vị trí mặc định của hệ thống). Khi chạy trong CI/CD, chỉ định nguồn inventory rõ ràng thường giúp việc kiểm tra phạm vi dễ tái lập hơn.
+If `-i` is omitted, Ansible relies on the default inventory configuration (for example, the `inventory` setting in `ansible.cfg`, the corresponding environment variable, or the system default location). When running in CI/CD, specifying the inventory source explicitly usually makes scope verification more reproducible.
 
-### Inventory động
+### Dynamic Inventory
 
-Với hạ tầng cloud hoặc máy ảo thay đổi liên tục, các **inventory plugin** có thể truy vấn nền tảng hạ tầng để lấy host, địa chỉ và group dựa trên metadata hoặc tags. Danh sách máy lúc chạy có thể khác với hôm trước khi hệ thống tự mở rộng hoặc thu hẹp.
+For cloud infrastructure or virtual machines that change continuously, **inventory plugins** can query the infrastructure platform to fetch hosts, addresses, and groups based on metadata or tags. The machine list at runtime may differ from the previous day as the system scales out or in.
 
-Luồng chung:
+General flow:
 
 ```text
-Cloud / nền tảng ảo hóa / nguồn dữ liệu
+Cloud / virtualization platform / data source
                     |
                     v
             Inventory plugin
                     |
                     v
-         Host và group được tạo động
+      Dynamically generated hosts and groups
                     |
                     v
        hosts: ... + --limit ... + tasks
 ```
 
-**Điểm cần lưu ý:** Inventory động vẫn tuân theo mô hình host, group và pattern. Người vận hành cần xác minh điều kiện lọc/nhãn (ví dụ `environment=production`) và kiểm tra danh sách máy được truy vấn ở đúng thời điểm chạy. Đừng giả định nhãn của mọi máy luôn đầy đủ, đúng chính tả và không thay đổi.
+**Points to watch:** Dynamic inventory still follows the host, group, and pattern model. Operators must verify filter/tag conditions (for example, `environment=production`) and inspect the queried machine list at the actual time of execution. Do not assume tags on every machine are always complete, spelled correctly, and unchanging.
 
-### Kết hợp nhiều nguồn
+### Combining Multiple Sources
 
-Ansible cho phép truyền nhiều nguồn inventory bằng nhiều tùy chọn `-i`:
+Ansible allows passing multiple inventory sources using multiple `-i` options:
 
 ```bash
 ansible-inventory -i inventory/site-a.ini -i inventory/site-b.ini --graph
 ```
 
-Cách này có thể hữu ích khi chia theo vùng hoặc đội phụ trách. Tuy nhiên, **host có cùng tên inventory sẽ được hợp nhất** theo quy tắc nạp và ưu tiên biến; một tên giống nhau ở hai nguồn không nhất thiết tạo thành hai host riêng. Nếu hai nguồn dùng bí danh khác nhau cho cùng máy vật lý, Ansible lại có thể xem là hai host khác nhau. Cần quy ước đặt tên nhất quán và kiểm tra dữ liệu sau khi hợp nhất.
+This can be useful when splitting by region or owning team. However, **hosts with the same inventory name will be merged** according to loading and variable precedence rules; an identical name across two sources does not necessarily create two separate hosts. If two sources use different aliases for the same physical machine, Ansible may treat them as two distinct hosts. Consistent naming conventions and inspecting the merged data are required.
 
-## 6. Thiết kế nhóm để kiểm soát phạm vi rõ ràng
+## 6. Designing Groups for Clear Scope Control
 
-Một inventory tốt phải giúp người đọc dự đoán chính xác các host sẽ được chọn. Có thể tổ chức nhóm theo nhiều chiều:
+A good inventory should let readers accurately predict which hosts will be selected. Groups can be organized along multiple dimensions:
 
-| Chiều phân loại | Nhóm ví dụ | Câu hỏi trả lời |
+| Classification dimension | Example groups | Question answered |
 | --- | --- | --- |
-| Chức năng | `web`, `db`, `cache` | Máy đang đảm nhiệm vai trò gì? |
-| Môi trường | `production`, `staging`, `development` | Máy thuộc môi trường nào? |
-| Vị trí | `region_hcm`, `region_hn` | Máy đặt tại đâu? |
-| Quy trình quản lý | `canary`, `batch_a` | Máy thuộc đợt triển khai nào? |
+| Function | `web`, `db`, `cache` | What role does the machine perform? |
+| Environment | `production`, `staging`, `development` | Which environment does the machine belong to? |
+| Location | `region_hcm`, `region_hn` | Where is the machine located? |
+| Management workflow | `canary`, `batch_a` | Which deployment wave does the machine belong to? |
 
-Khi cần triển khai web lên production, có thể chọn giao giữa `web` và `production`; khi cần xem toàn bộ production, chọn nhóm `production` bất kể chức năng. Không nhất thiết tạo một nhóm riêng cho **mọi tổ hợp** nếu các pattern đã diễn đạt rõ phạm vi.
+When deploying web to production, you can select the intersection of `web` and `production`; when inspecting all of production, select the `production` group regardless of function. You do not necessarily need a separate group for **every combination** if patterns already express the scope clearly.
 
-### Phân biệt biến inventory với phạm vi chọn host
+### Distinguishing Inventory Variables from Host Selection Scope
 
-Inventory còn là nơi chứa biến. Chẳng hạn:
+The inventory is also a place to store variables. For example:
 
 ```yaml
-# group_vars/production.yml (ví dụ cấu trúc, không cần tạo khi làm bài đọc)
+# group_vars/production.yml (structure example, no need to create during reading)
 app_log_level: warn
 app_replicas: 3
 ```
 
-Các biến này mô tả cấu hình áp dụng cho host thuộc `production`, nhưng **không tự động giới hạn `hosts: web` thành production**. Một playbook với `hosts: web` vẫn chọn cả web staging nếu inventory chứa chúng.
+These variables describe configuration applied to hosts in `production`, but they **do not automatically restrict `hosts: web` to production**. A playbook with `hosts: web` still selects staging web servers if the inventory contains them.
 
-Cũng cần phân biệt **nhóm host** với **phân quyền thao tác**. Việc nhóm một máy vào `production` không tự tạo quyền SSH, sudo hay chính sách phê duyệt. Inventory hỗ trợ xác định phạm vi quản lý, trong khi xác thực, cấp quyền và quy trình vận hành quyết định ai có thể thực hiện thay đổi và thay đổi nào được phép.
+You also need to distinguish **host groups** from **operational authorization**. Placing a machine in `production` does not automatically grant SSH access, sudo privileges, or approval policies. Inventory supports defining management scope, whereas authentication, authorization, and operational procedures decide who can execute changes and which changes are permitted.
 
-### Các sai sót phạm vi dễ gặp
+### Common Scope Mistakes
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Playbook chạy lên cả staging | `hosts: web` bao gồm web production lẫn staging. | Chạy `--list-hosts`, thêm `--limit production` hoặc sửa pattern có giao nhóm. |
-| Không thấy một máy trong `--list-hosts` | Máy chưa được khai báo, thuộc group khác, nguồn inventory sai hoặc bị `--limit` lọc bỏ. | Dùng `ansible-inventory --graph` và so sánh pattern. |
-| Thấy tên host đúng nhưng kết nối sai IP | Bí danh inventory và `ansible_host` chưa khớp. | Dùng `ansible-inventory --host <ten-host>`. |
-| Cùng máy bị thao tác hai lần | Hai bí danh khác nhau trỏ về cùng endpoint. | So sánh `ansible_host` trong dữ liệu inventory, chuẩn hóa cách đặt tên. |
-| Nguồn cloud không trả về host mong đợi | Plugin hoặc bộ lọc tag/region sai, thiếu quyền truy vấn, hoặc tài nguyên thay đổi. | Kiểm tra kết quả plugin, `--list`/`--graph` và điều kiện lọc. |
-| Chạy playbook không chỉ định `-i` nhưng thấy máy lạ | Đang dùng inventory mặc định từ cấu hình khác dự kiến. | Kiểm tra `ansible --version`, cấu hình inventory và dùng `-i` tường minh. |
-| Một host có giá trị biến khác mong đợi | Biến từ nhiều nhóm/nguồn inventory cùng được hợp nhất; có biến ưu tiên cao hơn. | Kiểm tra `ansible-inventory --host` và nguồn khai báo. |
+| Playbook runs on staging too | `hosts: web` includes both production and staging web servers. | Run `--list-hosts`, add `--limit production`, or update the pattern with a group intersection. |
+| A machine is missing from `--list-hosts` | Machine is not declared, belongs to a different group, wrong inventory source, or filtered out by `--limit`. | Use `ansible-inventory --graph` and compare the pattern. |
+| Host name is right but connects to wrong IP | Inventory alias and `ansible_host` do not match. | Use `ansible-inventory --host <host-name>`. |
+| Same machine is operated on twice | Two different aliases point to the same endpoint. | Compare `ansible_host` in inventory data and standardize naming. |
+| Cloud source does not return expected hosts | Wrong plugin or tag/region filter, missing query permissions, or changed resources. | Check plugin output, `--list`/`--graph`, and filter criteria. |
+| Running playbook without `-i` shows unexpected machines | Using default inventory from an unexpected configuration. | Check `ansible --version`, inventory config, and pass `-i` explicitly. |
+| A host has an unexpected variable value | Variables from multiple inventory groups/sources are merged; another variable has higher precedence. | Check `ansible-inventory --host` and declaration sources. |
 
-## 7. Thực hành: dự đoán và kiểm chứng phạm vi chạy
+## 7. Hands-On: Predicting and Verifying Execution Scope
 
-Thực hành này **không yêu cầu máy đích đang hoạt động**. Chỉ cần cài `ansible-core` trên máy điều khiển và thực hiện trong shell có thể gọi `ansible`/ `ansible-playbook`. Tất cả câu lệnh kiểm tra bên dưới đều có thể thực hiện mà không kết nối SSH tới các IP minh họa.
+This hands-on exercise **does not require live target machines**. You only need `ansible-core` installed on the control node and a shell capable of running `ansible` / `ansible-playbook`. All inspection commands below can be run without SSHing to the illustrative IPs.
 
-**Bước 1 — Tạo cấu trúc thực hành.**
+**Step 1 — Create the practice directory structure.**
 
 ```bash
 mkdir -p ~/ansible-inventory-lab/inventory ~/ansible-inventory-lab/playbooks
@@ -375,32 +375,32 @@ web-stage-01
 EOF
 ```
 
-**Bước 2 — Tạo playbook kiểm tra với một tác vụ `debug`.**
+**Step 2 — Create a test playbook with one `debug` task.**
 
 ```bash
 cat > playbooks/show-scope.yml <<'EOF'
-- name: Kiem tra tap host web
+- name: Check web host set
   hosts: web
   gather_facts: false
   tasks:
-    - name: Hien thi ten host duoc chon
+    - name: Display selected inventory host name
       ansible.builtin.debug:
         msg: "Host: {{ inventory_hostname }}"
 EOF
 ```
 
-Đối với bài thực hành xác định phạm vi, **chỉ dùng `--list-hosts`**; không cần thực thi playbook lên những địa chỉ `192.0.2.*` minh họa.
+For this scope-verification lab, **use `--list-hosts` only**; do not execute the playbook against the illustrative `192.0.2.*` addresses.
 
-**Bước 3 — Quan sát cấu trúc và số lượng host.**
+**Step 3 — Observe the structure and host count.**
 
 ```bash
 ansible-inventory -i inventory/hosts.ini --graph
 ansible -i inventory/hosts.ini all --list-hosts
 ```
 
-Kiểm tra có đúng ba tên host; `web-prod-01` xuất hiện dưới cả nhóm `web` và `production`, nhưng vẫn chỉ là một host khi chọn `all`.
+Verify there are exactly three host names; `web-prod-01` appears under both `web` and `production`, yet remains a single host when selecting `all`.
 
-**Bước 4 — So sánh danh sách host khi thay đổi điều kiện lọc.**
+**Step 4 — Compare the host list when changing filter criteria.**
 
 ```bash
 ansible-playbook -i inventory/hosts.ini playbooks/show-scope.yml --list-hosts
@@ -409,23 +409,23 @@ ansible-playbook -i inventory/hosts.ini playbooks/show-scope.yml --limit staging
 ansible-playbook -i inventory/hosts.ini playbooks/show-scope.yml --limit db --list-hosts
 ```
 
-Hãy đối chiếu kết quả với bảng ở mục 4.2. Trường hợp `--limit db` không có host khớp là kết quả đúng vì playbook chỉ chọn `web`.
+Compare the output with the table in section 4.2. The `--limit db` case returning no matching hosts is the expected result because the playbook only targets `web`.
 
-**Bước 5 — Mở rộng inventory và dự đoán phạm vi.** Thêm `cache-prod-01` với IP tài liệu `192.0.2.31` vào một nhóm `cache` và nhóm `production`. Trước khi chạy lệnh, dự đoán kết quả của `all`, `production`, `web` và `web:&production`; sau đó dùng `--list-hosts` để kiểm chứng. Host cache mới sẽ thuộc `all` và `production`, nhưng không thuộc `web` nếu không thêm vào nhóm `web`.
+**Step 5 — Expand the inventory and predict scope.** Add `cache-prod-01` with documentation IP `192.0.2.31` to a `cache` group and the `production` group. Before running commands, predict the results of `all`, `production`, `web`, and `web:&production`; then use `--list-hosts` to verify. The new cache host will belong to `all` and `production`, but not to `web` unless added to the `web` group.
 
-## 8. Tự kiểm tra kiến thức
+## 8. Self-Check Questions
 
-1. Inventory có thể khai báo 100 máy, nhưng playbook `hosts: db` chỉ chọn 8 máy. Tập host thực thi được hình thành như thế nào?
-2. Vì sao một host có mặt trong hai nhóm `web` và `production` không tạo thành hai host riêng?
-3. Với inventory ví dụ, khác biệt giữa `web:db` và `web:&production` là gì?
-4. Nếu playbook có `hosts: web`, `--limit production` có thể khiến Ansible chạy trên `db-prod-01` hay không?
-5. Dùng lệnh nào để kiểm tra các host được chọn mà chưa kết nối SSH?
-6. Vì sao inventory động cần được kiểm tra lại trước mỗi đợt triển khai quan trọng?
-7. Tại sao việc khai báo host vào nhóm `production` không được xem là biện pháp phân quyền?
+1. An inventory may declare 100 machines, yet a playbook with `hosts: db` selects only 8. How is the execution host set formed?
+2. Why does a host appearing in both `web` and `production` not create two separate hosts?
+3. With the example inventory, what is the difference between `web:db` and `web:&production`?
+4. If a playbook has `hosts: web`, can `--limit production` cause Ansible to run on `db-prod-01`?
+5. Which commands check the selected hosts without making an SSH connection?
+6. Why must a dynamic inventory be re-verified before each critical deployment?
+7. Why is declaring a host in the `production` group not considered an access-control measure?
 
-**Gợi ý trả lời:** (1) Lọc tập host inventory bằng pattern của play và `--limit` nếu có; (2) thành viên nhóm là quan hệ, host được nhận diện bằng cùng tên inventory; (3) phép hợp và phép giao; (4) không, vì `--limit` chỉ thu hẹp; (5) `ansible --list-hosts` hoặc `ansible-playbook --list-hosts`, kết hợp `ansible-inventory --graph` để xem nhóm; (6) danh sách máy và nhãn có thể thay đổi; (7) nhóm mô tả phạm vi logic, còn quyền truy cập và nâng quyền do cơ chế khác kiểm soát.
+**Suggested answers:** (1) Filtering the inventory host set by the play's pattern and `--limit` if present; (2) group membership is a relationship, and the host is identified by the same inventory name; (3) union vs. intersection; (4) no, because `--limit` only narrows; (5) `ansible --list-hosts` or `ansible-playbook --list-hosts`, combined with `ansible-inventory --graph` to view groups; (6) the machine list and tags can change; (7) groups describe logical scope, whereas access and privilege escalation are controlled by separate mechanisms.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html)
 - [Ansible — Patterns: targeting hosts and groups](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_patterns.html)

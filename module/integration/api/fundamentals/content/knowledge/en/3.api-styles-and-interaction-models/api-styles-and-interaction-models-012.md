@@ -1,130 +1,130 @@
-# Phân biệt thông báo sự kiện với yêu cầu thực hiện lệnh
+# Distinguishing Event Notifications from Command Requests
 
-> **Chương:** Các kiểu API và mô hình tương tác  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** API Styles and Interaction Models  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong tích hợp giữa các hệ thống, hai thông điệp có thể cùng được gửi qua HTTP, hàng đợi hoặc một nền tảng message broker nhưng mang ý nghĩa hoàn toàn khác nhau: **“Đơn hàng đã được đóng gói”** và **“Hãy tạo vận đơn cho đơn hàng này”**. Thông điệp thứ nhất công bố một sự kiện đã xảy ra; thông điệp thứ hai yêu cầu một bên thực hiện hành động mới. Nhầm lẫn hai ý nghĩa có thể dẫn tới trách nhiệm không rõ, gửi lại thao tác gây trùng, xác nhận thành công quá sớm hoặc thiết kế lỗi không có đường phục hồi.
+In system integration, two messages may travel over the exact same HTTP connection, queue, or message broker yet carry completely different meanings: **"Order has been packed"** vs. **"Create a shipment for this order."** The first announces a fact that already happened; the second asks another party to perform a new action. Confusing the two leads to blurred ownership, duplicate actions on retry, premature success confirmations, or error flows with no recovery path.
 
-API trong học phần này được xem là **hợp đồng giao tiếp giữa các hệ thống**. Vì vậy, ngoài mô hình request–response, dữ liệu và HTTP, người thiết kế phải diễn đạt được mục đích của thông điệp, quyền ra lệnh, nguồn phát sự kiện, thời điểm kết quả có hiệu lực, xử lý lỗi, độ tin cậy và khả năng tương thích.
+In this module, an API is viewed as a **communication contract between systems**. Beyond request–response shapes, data schemas, and HTTP details, designers must express message intent, command authority, event provenance, when outcomes take effect, error handling, reliability, and compatibility.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác biệt giữa **command** (yêu cầu thực hiện hành động) và **event notification** (thông báo sự kiện đã xảy ra).
-2. Nhận diện thông điệp bằng **ngữ nghĩa và trách nhiệm**, thay vì dựa vào giao thức, tên topic, HTTP method hoặc định dạng JSON.
-3. Thiết kế luồng phối hợp command → kết quả → event, kể cả trường hợp xử lý bất đồng bộ.
-4. Nêu những cam kết cần có cho xác thực, idempotency, nhận/trả kết quả, lỗi, retry, thứ tự và phát lại sự kiện.
-5. Chọn mô hình tương tác và viết tiêu chí chấp nhận bám sát ca sử dụng tích hợp.
+1. Explain the difference between a **command** (a request to perform an action) and an **event notification** (an announcement that an event occurred).
+2. Classify messages by **semantics and ownership** rather than transport protocol, topic name, HTTP method, or JSON format.
+3. Design flows combining command → outcome → event, including asynchronous execution.
+4. State required contract commitments for authentication, idempotency, result delivery, errors, retries, ordering, and event replay.
+5. Select interaction models and write acceptance criteria tailored to real integration use cases.
 
-## 1. Câu hỏi đầu tiên: “Đã xảy ra” hay “Hãy thực hiện”?
+## 1. The First Question: "Already Happened" or "Please Execute"?
 
-Giả sử hệ thống kho xác nhận một đơn hàng đã đóng gói và hệ thống quản lý đơn hàng cần hãng vận chuyển cấp mã vận đơn. Có ba thông điệp khác nhau:
+Suppose the warehouse confirms an order is packed, and the order management system needs the carrier to issue a shipping label. Three distinct messages arise:
 
-| Thông điệp | Loại | Ý nghĩa |
+| Message | Kind | Meaning |
 | --- | --- | --- |
-| `OrderPacked` – “Đơn đã đóng gói” | **Event** | Hệ thống kho công bố một sự thật đã được ghi nhận trong phạm vi trách nhiệm của nó. |
-| `CreateShipment` – “Tạo vận đơn” | **Command** | Dịch vụ điều phối giao nhận yêu cầu hệ thống có thẩm quyền tạo một vận đơn; kết quả chưa được đảm bảo tại thời điểm gửi. |
-| `ShipmentCreated` – “Vận đơn đã được tạo” | **Event** | Hệ thống vận chuyển công bố kết quả nghiệp vụ đã xảy ra sau khi xử lý thành công. |
+| `OrderPacked` – "Order packed" | **Event** | The warehouse publishes a fact already recorded within its own domain responsibility. |
+| `CreateShipment` – "Create shipment" | **Command** | Fulfillment orchestration asks the authoritative shipping system to create a shipment; success is not guaranteed at send time. |
+| `ShipmentCreated` – "Shipment created" | **Event** | The shipping system publishes the business outcome after completing creation successfully. |
 
-Sự khác nhau cơ bản nằm ở **ý định và hợp đồng**:
+The fundamental distinction lies in **intent and contract**:
 
-- **Command** diễn đạt *một điều mà bên gửi muốn bên nhận làm*. Nó có bên chịu trách nhiệm xử lý được xác định, điều kiện cho phép và kết quả thành công/thất bại cần được hiểu rõ.
-- **Event** diễn đạt *một điều mà bên phát biết đã xảy ra*. Bên phát không cần biết hoặc điều khiển tất cả bên quan tâm tới thông tin đó; mỗi consumer quyết định phản ứng phù hợp trong phạm vi nghiệp vụ của mình.
+- A **command** expresses *something the sender wants the receiver to do*. It targets a specific responsible owner, obeys preconditions, and produces a success/failure result that must be communicated clearly.
+- An **event** expresses *something the publisher knows has occurred*. The publisher does not need to know or control every interested party; each consumer decides how to react within its own business boundaries.
 
-Một event có thể **kích hoạt** command: khi `OrderPacked` xảy ra, dịch vụ điều phối quyết định gửi `CreateShipment`. Điều đó không biến `OrderPacked` thành command. Ngược lại, kết quả một command có thể sinh ra một hoặc nhiều event. Đó là cách phối hợp thường gặp giữa các hệ thống.
+An event can **trigger** a command: when `OrderPacked` happens, fulfillment decides to send `CreateShipment`. That does not turn `OrderPacked` into a command. Conversely, executing a command can produce one or more events. That interplay is standard across integrated systems.
 
-### 1.1. Phân biệt với truy vấn
+### 1.1. Distinguishing from Queries
 
-Còn một loại tương tác quan trọng là **query**: yêu cầu đọc thông tin mà không chủ định tạo ra thay đổi nghiệp vụ.
+A third essential interaction type is a **query**: requesting to read data without intending any business state change.
 
-| Câu nói | Loại | Kết quả mong muốn |
+| Statement | Kind | Expected Outcome |
 | --- | --- | --- |
-| “Vận đơn của đơn 1001 hiện ở đâu?” | Query | Trả dữ liệu có độ mới và quyền truy cập theo hợp đồng. |
-| “Hãy tạo vận đơn cho đơn 1001.” | Command | Hệ thống có thẩm quyền chấp nhận hoặc từ chối việc tạo. |
-| “Vận đơn 1001 đã được tạo lúc 09:30.” | Event | Các hệ thống khác được thông báo về thay đổi đã hoàn tất. |
+| "Where is the shipment for order 1001 right now?" | Query | Returns data subject to contract freshness and permissions. |
+| "Create a shipment for order 1001." | Command | Authoritative system accepts or rejects creation. |
+| "Shipment 1001 was created at 09:30." | Event | Other systems are notified of the completed state change. |
 
-Một lần `GET` có thể phục vụ query; một lần `POST` có thể phục vụ command **hoặc** nhận event qua webhook. Chính **ngữ nghĩa** mới quyết định loại tương tác, không phải chỉ nhìn vào HTTP method.
+A `GET` often serves a query; a `POST` can carry a command **or** deliver an event via webhook. **Semantics**—not the HTTP method—determine the interaction type.
 
-## 2. Đối chiếu command và event trên hợp đồng giao tiếp
+## 2. Comparing Commands and Events Across the Communication Contract
 
-| Tiêu chí | Command – yêu cầu thực hiện lệnh | Event – thông báo sự kiện |
+| Criterion | Command – Action Request | Event – Event Notification |
 | --- | --- | --- |
-| **Thông điệp nói về điều gì?** | Điều **cần được thực hiện**. | Điều **đã xảy ra/đã được ghi nhận**. |
-| **Người gửi** | Bên có nhu cầu và quyền yêu cầu thao tác. | Bên có thẩm quyền công bố sự kiện trong phạm vi dữ liệu/nghiệp vụ của mình. |
-| **Bên nhận** | Thường có một bên xử lý logic chịu trách nhiệm rõ; hạ tầng có thể có nhiều bản sao worker. | Có thể không có, có một hoặc nhiều consumer độc lập. |
-| **Tên dễ hiểu** | Động từ mệnh lệnh: `ReserveStock`, `CreateShipment`, `CancelBooking`. | Sự kiện ở thì đã xảy ra: `StockReserved`, `ShipmentCreated`, `BookingCancelled`. |
-| **Kết quả** | Có thể được chấp nhận, hoàn tất, từ chối hoặc thất bại; bên yêu cầu thường cần biết kết quả. | Không phải yêu cầu hành động của subscriber; mỗi subscriber tự có kết quả xử lý riêng. |
-| **Thời điểm hiệu lực** | Sau khi bên nhận xử lý và xác nhận theo hợp đồng, có thể bất đồng bộ. | Sự kiện mô tả sự thật đã được nguồn ghi nhận trước khi công bố. |
-| **Quyền hạn** | Cần kiểm tra bên yêu cầu có quyền ra lệnh đối với tài nguyên đó. | Cần xác minh nguồn phát, phạm vi sự kiện và quyền subscriber được nhận dữ liệu. |
-| **Gửi trùng** | Có thể tạo tác dụng phụ trùng; cần idempotency hoặc cách nhận biết cùng ý định. | Có thể làm consumer áp dụng phản ứng trùng; cần deduplication và handler an toàn. |
-| **Lỗi** | Lỗi nghiệp vụ cần trả hoặc công bố kết quả phù hợp cho requester. | Lỗi xử lý của một subscriber không làm thay đổi sự thật đã phát tại nguồn. |
-| **Phát lại** | Phát lại command có thể yêu cầu thực hiện lại thao tác; phải kiểm tra tính an toàn. | Phát lại event giúp xây lại bản sao hoặc phục hồi consumer, nếu handler chịu được trùng/sai thứ tự. |
-| **Phát triển hợp đồng** | Giữ ổn định đầu vào, điều kiện, kết quả và lỗi của thao tác. | Giữ ổn định ngữ nghĩa sự kiện, cấu trúc payload, phiên bản và khả năng consumer hiểu sự kiện cũ/mới. |
+| **What does the message represent?** | Something **to be done**. | Something that **already happened / was recorded**. |
+| **Sender** | A party with need and authority to request the action. | The authoritative owner publishing facts from its domain/data. |
+| **Receiver** | Typically one logically responsible handler; infrastructure may scale worker replicas. | Zero, one, or many independent consumers. |
+| **Clear naming** | Imperative verb phrases: `ReserveStock`, `CreateShipment`, `CancelBooking`. | Past-tense facts: `StockReserved`, `ShipmentCreated`, `BookingCancelled`. |
+| **Outcome** | Can be accepted, completed, rejected, or failed; requester usually needs the outcome. | Does not mandate subscriber action; each subscriber manages its own handling outcome. |
+| **When it takes effect** | After the receiver processes and confirms per contract, possibly asynchronously. | Describes a fact already committed by the source before publication. |
+| **Permissions** | Verify the requester has authority to command that resource. | Verify source authenticity, event scope, and subscriber read permissions. |
+| **Duplicate delivery** | Can trigger duplicate side effects; requires idempotency or intent deduplication. | Can trigger duplicate consumer reactions; requires deduplication and safe handlers. |
+| **Errors** | Business errors must be returned or exposed clearly to the requester. | A subscriber failure never alters the truth already published at the source. |
+| **Replay** | Replaying a command asks to re-run an action; must verify safety. | Replaying events rebuilds projections or recovers consumers if handlers tolerate duplicates/reordering. |
+| **Contract evolution** | Keep inputs, preconditions, outcomes, and errors stable. | Keep event semantics, payload layout, versions, and reader compatibility stable. |
 
-**Lưu ý về fan-out:** Có thể truyền một command tới hàng đợi với nhiều worker cùng cạnh tranh xử lý, nhưng **trách nhiệm logic** vẫn là một thao tác được giao cho một hệ thống. Event lại thường cho phép nhiều hệ thống phản ứng **độc lập** với cùng sự thật. Vì vậy, số lượng instance nhận message không đủ để phân biệt command và event.
+**Note on fan-out:** A command may enter a queue with multiple competing workers, yet **logical ownership** remains one action assigned to one system. Conversely, events allow multiple systems to react **independently** to the same fact. Hence the number of receiving instances alone does not distinguish commands from events.
 
-### 2.1. Câu hỏi xác định loại thông điệp
+### 2.1. Questions to Classify Any Message
 
-Khi nhìn vào một message, hãy hỏi:
+When examining a message, ask:
 
-1. **Ai chịu trách nhiệm quyết định nghiệp vụ?** Bên gửi yêu cầu một hệ thống khác thực hiện, hay bên phát công bố điều chính nó đã xác nhận?
-2. **Thông điệp có thể bị từ chối theo quy tắc nghiệp vụ không?** Nếu “hết hàng, không được giữ”, đó là dấu hiệu của command.
-3. **Bên gửi cần biết một kết quả cụ thể để tiếp tục không?** Nếu có, cần thiết kế hợp đồng phản hồi/trạng thái của command.
-4. **Có nhiều subscriber độc lập cùng quan tâm một sự thật không?** Đây là mô hình tự nhiên cho event.
-5. **Nếu một consumer không hoạt động, sự kiện nguồn có còn đúng không?** Sự thật nghiệp vụ đã xảy ra không được coi là chưa xảy ra chỉ vì consumer chậm.
+1. **Who owns the business decision?** Is the sender asking another system to act, or announcing something it already confirmed?
+2. **Can the message be rejected by business rules?** "Out of stock, cannot reserve" is a hallmark of a command.
+3. **Does the sender need a specific outcome to proceed?** If yes, design a command response/status contract.
+4. **Do multiple independent subscribers care about the same fact?** That naturally fits an event.
+5. **If one consumer is down, is the source fact still true?** A real business event does not become "un-happened" just because a consumer lags.
 
-## 3. Một hành trình tích hợp kết hợp cả hai
+## 3. An Integration Journey Combining Both
 
-Trong ví dụ sau, hệ thống kho là nguồn có thẩm quyền về việc đóng gói; dịch vụ điều phối giao nhận quyết định bắt đầu gửi hàng; hệ thống vận chuyển là bên có thẩm quyền tạo vận đơn. Giả sử luồng nhận/gửi qua HTTP và sự kiện đều được hai bên hỗ trợ.
+In the following example, the warehouse is authoritative for packing; fulfillment decides when to initiate shipping; the shipping service is authoritative for creating shipments. Assume both HTTP and event channels are supported.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant W as Hệ thống kho
+    participant W as Warehouse system
     participant B as Broker / webhook
-    participant F as Điều phối giao nhận
-    participant S as API vận chuyển
-    participant O as Hệ thống đơn hàng
-    W->>W: Ghi nhận đơn order-1001 đã PACKED
+    participant F as Fulfillment coordinator
+    participant S as Shipping API
+    participant O as Order system
+    W->>W: Record order-1001 as PACKED
     W-->>B: Event OrderPacked (v5)
-    B-->>F: Chuyển event OrderPacked
-    F->>F: Kiểm tra đơn đủ điều kiện giao
+    B-->>F: Deliver OrderPacked event
+    F->>F: Verify order is eligible to ship
     F->>S: Command CreateShipment (idempotency key)
     S-->>F: 202 Accepted + operationId
-    Note over F,S: 202 chỉ xác nhận tiếp nhận, chưa tạo xong
-    S->>S: Xử lý, tạo vận đơn ship-501
+    Note over F,S: 202 only confirms receipt, not completion
+    S->>S: Process and create shipment ship-501
     S-->>B: Event ShipmentCreated
-    B-->>F: Chuyển event ShipmentCreated
-    B-->>O: Chuyển event ShipmentCreated
-    F->>F: Đánh dấu luồng giao đã hoàn tất
-    O->>O: Gắn mã vận đơn vào bản sao đơn hàng
+    B-->>F: Deliver ShipmentCreated event
+    B-->>O: Deliver ShipmentCreated event
+    F->>F: Mark shipping step completed
+    O->>O: Attach shipment ID to order copy
 ```
 
-Diễn giải theo **ranh giới trách nhiệm**:
+Interpreted by **ownership boundaries**:
 
-1. **Kho phát `OrderPacked`** sau khi ghi nhận sự kiện đúng quy tắc của kho. Đây là sự thật đã xảy ra, không phải “yêu cầu ai đó đóng gói”.
-2. **Điều phối nhận sự kiện** và tự quyết định có cần tạo vận đơn không. Nó có thể kiểm tra địa chỉ, quyền hoặc trạng thái đơn trước khi yêu cầu.
-3. **Điều phối gửi `CreateShipment`**. Đây là command nhắm tới hệ thống vận chuyển. Hệ thống vận chuyển có quyền từ chối nếu dữ liệu không hợp lệ hoặc không được phép.
-4. **Hệ thống vận chuyển chấp nhận xử lý** nhưng `202 Accepted` chưa chứng minh vận đơn đã được tạo.
-5. **Khi vận đơn thực sự được tạo, nguồn phát `ShipmentCreated`**. Nhiều consumer có thể cập nhật bản sao, thông báo hoặc kích hoạt các bước tiếp theo.
+1. **Warehouse emits `OrderPacked`** after durably recording packing per its rules. That is an accomplished fact, not "asking someone to pack."
+2. **Fulfillment receives the event** and decides whether to request shipment—checking address, permissions, or order status first.
+3. **Fulfillment sends `CreateShipment`**. This command targets the shipping system, which may reject it if data is invalid or unauthorized.
+4. **Shipping accepts the task**, though `202 Accepted` does not prove the shipment already exists.
+5. **Once the shipment truly exists, the source emits `ShipmentCreated`**. Multiple consumers can update projections, send notifications, or trigger subsequent steps.
 
-Luồng này có thể dùng hàng đợi để gửi command thay vì HTTP. **Đổi transport không làm thay đổi bản chất của command**. Tương tự, một webhook là HTTP POST nhưng payload thông báo `ShipmentCreated` vẫn là event.
+This flow could send the command via a queue instead of HTTP. **Changing transport does not change the nature of a command.** Likewise, a webhook arrives over HTTP POST, yet a payload announcing `ShipmentCreated` remains an event.
 
-### 3.1. Hành trình thất bại cần được thể hiện
+### 3.1. Failure Paths Must Be Modeled Explicitly
 
-Giả sử địa chỉ nhận hàng không hợp lệ. Hệ thống vận chuyển có thể từ chối command ngay nếu xác thực đồng bộ, hoặc chấp nhận xử lý rồi phát kết quả thất bại ở giai đoạn sau. Hai khả năng phải được thiết kế rõ:
+Suppose the shipping address is invalid. The shipping service can reject the command immediately during synchronous validation, or accept it for async processing and fail later. Both paths must be designed cleanly:
 
-- **Từ chối khi nhận command:** trả mã HTTP lỗi và cấu trúc lỗi có thể hành động, hoặc gửi thông báo từ chối command theo giao thức hàng đợi.
-- **Chấp nhận rồi thất bại khi xử lý:** cập nhật `operationId` sang `FAILED`, có mã lý do; nếu dùng sự kiện kết quả, có thể phát `ShipmentCreationFailed` theo quy ước đã công bố.
+- **Rejected on command receipt:** return an error HTTP status with actionable error details, or send a command-rejection reply on the queue protocol.
+- **Accepted then failed during execution:** transition `operationId` to `FAILED` with a reason code; if using result events, emit `ShipmentCreationFailed` per published convention.
 
-Tên `ShipmentCreationFailed` ở đây mô tả **sự thật rằng một lần xử lý yêu cầu đã thất bại**. Nó không đồng nghĩa vận đơn bị “xóa” hoặc đơn hàng đã bị hủy. Consumer cần hiểu rõ đối tượng và lần xử lý nào được đề cập.
+The name `ShipmentCreationFailed` here states **the fact that one processing attempt failed**. It does not mean an existing shipment was "deleted" or the order was cancelled. Consumers must know exactly which entity and attempt is referenced.
 
-## 4. Thiết kế payload: thông điệp giống JSON nhưng khác ý nghĩa
+## 4. Payload Design: Similar-Looking JSON, Different Meanings
 
-Một **command envelope** nên đủ thông tin để bên nhận biết **ai yêu cầu gì, đối tượng nào, ý định duy nhất nào, cần xử lý trong phạm vi nào**.
+A **command envelope** should tell the receiver **who asks for what, on which entity, under which unique intent, and within what scope**.
 
-Ví dụ command bất đồng bộ dưới dạng JSON:
+Illustrative asynchronous command in JSON:
 
 ```json
 {
@@ -144,7 +144,7 @@ Ví dụ command bất đồng bộ dưới dạng JSON:
 }
 ```
 
-Ví dụ **event** chỉ nên được phát sau khi nguồn đã xác nhận việc tạo vận đơn:
+Illustrative **event**, emitted only after the source confirms shipment creation:
 
 ```json
 {
@@ -166,63 +166,63 @@ Ví dụ **event** chỉ nên được phát sau khi nguồn đã xác nhận vi
 }
 ```
 
-Các trường và định dạng ở đây **chỉ là hợp đồng minh họa**, không phải schema bắt buộc cho tất cả message broker hoặc nhà cung cấp. Quan trọng là ngữ nghĩa rõ:
+These field names and formats are **contract examples**, not mandatory schemas across all message brokers or vendors. Clear semantics are what count:
 
-| Trường | Dùng để làm gì? | Lưu ý |
+| Field | Purpose | Caveats |
 | --- | --- | --- |
-| `messageId` | Nhận diện một message ở lớp truyền tải. | Retry có thể tạo message mới cùng ý định nghiệp vụ; đừng dùng làm khóa nghiệp vụ duy nhất nếu hợp đồng không quy định. |
-| `commandId` hoặc `shipmentRequestId` | Liên kết những lần gửi lại của **cùng một ý định**. | Quy tắc idempotency cần định nghĩa phạm vi, thời hạn và trường hợp cùng khóa nhưng payload khác. |
-| `eventId` | Nhận diện một sự kiện đã được công bố; hỗ trợ dedup/replay. | Một sự kiện có thể được giao nhiều lần. |
-| `eventType` / `messageType` | Cho biết ý nghĩa nghiệp vụ và schema cần hiểu. | Tên không thay cho hợp đồng về điều kiện phát hoặc nhận. |
-| `source` | Hệ thống có thẩm quyền công bố event. | Bên nhận phải xác thực nguồn bằng cơ chế truyền tải phù hợp, không chỉ tin chuỗi trong JSON. |
-| `subject` và `subjectVersion` | Xác định tài nguyên và phiên bản có thể so sánh trong phạm vi nguồn. | Không suy ra thứ tự toàn cục từ version của hai đối tượng khác nhau. |
-| `correlationId` | Ghép các tương tác thuộc cùng một hành trình. | Phục vụ truy vết; không tự tạo idempotency. |
-| `causationId` | Liên kết event với thao tác/sự kiện có liên quan gây ra nó. | Dùng để điều tra nguyên nhân; không bắt buộc với mọi event. |
-| `requestedAt` / `occurredAt` | Mốc yêu cầu được tạo / sự kiện nghiệp vụ đã xảy ra. | Đồng hồ các hệ thống có thể lệch; không mặc định timestamp là thứ tự tuyệt đối. |
-| `schemaVersion` | Consumer biết cách giải mã cấu trúc. | Version schema khác với version trạng thái của tài nguyên. |
+| `messageId` | Identifies a message at the transport level. | Retries can generate a new message for the same intent; do not use as a business uniqueness key unless contracted. |
+| `commandId` or `shipmentRequestId` | Links retries of the **same business intent**. | Idempotency rules must define scope, retention, and same-key/different-payload conflicts. |
+| `eventId` | Identifies a published event; supports dedup/replay. | One event can be delivered multiple times. |
+| `eventType` / `messageType` | Declares business meaning and expected schema. | Names never replace documented emit/receive preconditions. |
+| `source` | Authoritative system emitting the event. | Receivers must authenticate origin via transport security, not trust a raw JSON string. |
+| `subject` and `subjectVersion` | Identifies target resource and comparable version within source scope. | Never infer global ordering by comparing versions across different objects. |
+| `correlationId` | Ties interactions belonging to one end-to-end flow. | Used for tracing; does not provide idempotency. |
+| `causationId` | Links an event to the command/event that caused it. | Useful for root-cause analysis; optional per design. |
+| `requestedAt` / `occurredAt` | Timestamp when requested / when business event occurred. | Clocks skew across systems; never treat timestamps as strict ordering. |
+| `schemaVersion` | Tells consumers how to decode payload layout. | Schema version differs from resource state version. |
 
-### 4.1. Command cần điều kiện trước và mục tiêu cụ thể
+### 4.1. Commands Need Clear Preconditions and Targets
 
-Một command hiệu quả không nên là “`DoSomething`” hoặc “`RunProcess`” quá chung. Hãy đặt tên theo nghiệp vụ và làm rõ:
+Effective commands avoid generic names like `DoSomething` or `RunProcess`. Name them after business actions and clarify:
 
-- **Đối tượng:** tạo vận đơn cho `order-1001` hay cho một lần giao riêng của đơn hàng?
-- **Điều kiện trước:** đơn đã đóng gói, chưa có vận đơn hoạt động cho cùng lần giao, bên gửi có quyền.
-- **Quy tắc nghiệp vụ:** có được tạo trùng? Khi địa chỉ sai có cho sửa và gửi lại?
-- **Kết quả:** mã vận đơn, trạng thái `SUCCEEDED/FAILED`, cách tra cứu và thời hạn giữ kết quả.
-- **Hạn xử lý:** thời điểm cần phản hồi/kết quả, timeout, hết hạn lệnh nếu hệ thống hỗ trợ.
+- **Target:** create a shipment for `order-1001` or for one specific delivery attempt?
+- **Preconditions:** order is packed, no active shipment exists for this attempt, sender is authorized.
+- **Business rules:** are duplicates allowed; if address is wrong, can it be corrected and resubmitted?
+- **Outcome:** shipment ID, `SUCCEEDED/FAILED` status, lookup path, and result retention duration.
+- **Expiration:** response/completion deadline, timeout, and command expiration if supported.
 
-Một command hợp lệ về cú pháp vẫn có thể **bị từ chối đúng nghiệp vụ**. API phải phân biệt việc từ chối theo quy tắc với lỗi kỹ thuật tạm thời.
+A syntactically valid command can still be **legitimately rejected by business rules**. APIs must distinguish rule rejections from transient technical failures.
 
-### 4.2. Event cần xác định sự thật đã được công bố là gì
+### 4.2. Events Must Define Exactly What Fact Was Published
 
-Event `ShipmentCreated` phải được phát khi điều kiện “vận đơn đã được tạo” **thực sự đúng theo nguồn**. Nếu provider chỉ mới đưa yêu cầu vào hàng đợi, tên đúng hơn cho một sự kiện công bố ở mốc ấy có thể là `ShipmentRequestAccepted`, nếu việc tiếp nhận là một trạng thái nghiệp vụ mà consumer cần biết. Hai sự kiện này **không thể dùng thay nhau**.
+Emit `ShipmentCreated` only when "the shipment has been created" **is genuinely true at the source**. If the provider only queued the request, an accurate event name at that milestone would be `ShipmentRequestAccepted`, if acceptance itself is a business state consumers care about. Those two events are **not interchangeable**.
 
-Mô hình event cần làm rõ:
+Event design must clarify:
 
-- Sự thật nào thuộc nguồn dữ liệu nào, được xác nhận ở bước nào?
-- Event chứa **chỉ định danh** hay **ảnh chụp một phần dữ liệu** để giảm truy vấn ngược?
-- Consumer có được dùng event để cập nhật read model hay cần truy vấn lại API nguồn?
-- Event là **notification** về một thay đổi, hay **event-carried state transfer** (mang đủ phần trạng thái cần đồng bộ)?
-- Có thể sửa/hủy kết quả sau đó không; nếu có, event tiếp theo biểu đạt sự thay đổi đó thế nào?
+- Which truth belongs to which source, confirmed at which milestone?
+- Does the event carry **only identifiers** or a **partial state snapshot** to reduce callbacks?
+- May consumers update read models directly from the event or must they query the source API?
+- Is the event a pure change **notification** or **event-carried state transfer**?
+- Can results later be amended or cancelled; if so, which follow-up events express that change?
 
-Một event chứa đủ trạng thái cho subscriber có thể giảm số lượt API đọc, nhưng tăng trách nhiệm quản trị schema và dữ liệu nhạy cảm. Chọn payload theo nhu cầu consumer, không tự đưa toàn bộ đối tượng nội bộ lên bus sự kiện.
+Fat events containing full state reduce read-API calls while increasing schema-governance and sensitive-data obligations. Size payloads for consumer needs rather than dumping internal domain objects onto the event bus.
 
-## 5. Không phân loại thông điệp theo HTTP, Kafka hay queue
+## 5. Do Not Classify Messages by HTTP, Kafka, or Queue
 
-Một số hình thức truyền tải minh họa:
+Illustrative transport mappings:
 
-| Giao thức/cơ chế | Command có thể truyền thế nào? | Event có thể truyền thế nào? |
+| Protocol / Mechanism | How Can a Command Travel? | How Can an Event Travel? |
 | --- | --- | --- |
-| **HTTP** | Client `POST` yêu cầu tạo vận đơn. | Provider `POST` webhook `ShipmentCreated` đến consumer. |
-| **gRPC/RPC** | Gọi phương thức `CreateShipment` với request và response định kiểu. | Stream sự kiện hoặc subscription theo hợp đồng phù hợp. |
-| **Message broker** | Gửi `CreateShipment` đến điểm nhận có một bên chịu trách nhiệm xử lý logic. | Publish `ShipmentCreated` cho nhiều subscription quan tâm. |
-| **Hàng đợi tác vụ** | Worker nhận command, thực hiện rồi công bố kết quả. | Có thể chuyển sự kiện cho một consumer qua queue riêng của subscription. |
+| **HTTP** | Client sends `POST` requesting shipment creation. | Provider sends `POST` webhook `ShipmentCreated` to consumer. |
+| **gRPC/RPC** | Invokes `CreateShipment` method with typed request and response. | Streams events or subscriptions per contract. |
+| **Message broker** | Sends `CreateShipment` to a destination with one logical owner. | Publishes `ShipmentCreated` to any number of interested subscriptions. |
+| **Task queue** | Worker pulls command, executes, and records/publishes outcome. | Can deliver events to one consumer via its own subscription queue. |
 
-**HTTP POST không mặc định là command**; webhook gửi event cũng dùng POST. Ngược lại, message trong Kafka không mặc định là event; một topic có thể vận chuyển command nếu các bên định nghĩa nó như vậy. Cần nhìn vào **ý định, quyền ra lệnh, phản hồi và vòng đời**.
+**HTTP POST is not automatically a command**; event webhooks also use POST. Conversely, a Kafka record is not automatically an event; a topic can carry commands if designed that way. Look at **intent, authority, feedback expectations, and lifecycle**.
 
-### 5.1. Ví dụ HTTP command: yêu cầu tạo vận đơn
+### 5.1. HTTP Command Example: Requesting Shipment Creation
 
-Giả sử provider xử lý tạo vận đơn bất đồng bộ:
+Suppose the provider creates shipments asynchronously:
 
 ```http
 POST /v1/shipment-requests HTTP/1.1
@@ -249,11 +249,11 @@ Location: /v1/shipment-requests/shipreq-order-1001
 }
 ```
 
-`202 Accepted` có nghĩa yêu cầu đã được chấp nhận để xử lý theo hợp đồng, **chưa có nghĩa vận đơn đã tồn tại**. Consumer cần tra cứu theo `requestId` hoặc nhận kết quả cuối qua cơ chế đã thỏa thuận. Khi xử lý hoàn tất đồng bộ và trả tài nguyên đã tạo, provider có thể chọn `201 Created` theo ngữ nghĩa phù hợp.
+`202 Accepted` means the request was accepted for processing per contract, **not that the shipment already exists**. The consumer must poll `requestId` or receive the final outcome via an agreed channel. When executed synchronously and returning the newly created entity, the provider can return `201 Created` where appropriate.
 
-### 5.2. Ví dụ HTTP event: nhận webhook tạo vận đơn
+### 5.2. HTTP Event Example: Receiving a Shipment-Created Webhook
 
-Provider vận chuyển gửi:
+The shipping provider sends:
 
 ```http
 POST /webhooks/shipping-events HTTP/1.1
@@ -276,13 +276,13 @@ X-Signature: <example-signature>
 }
 ```
 
-Nếu phía nhận đã **xác thực webhook và ghi nhận bền vững để xử lý tiếp**, một hợp đồng có thể quy định trả `202 Accepted`. Nếu chỉ trả `200 OK`/`204 No Content` sau khi đã xử lý xong, cũng có thể phù hợp với hợp đồng khác. **HTTP 2xx là mức xác nhận giao nhận mà hai bên quy định**, không tự chứng minh mọi consumer đã đồng bộ hoặc nghiệp vụ phía nhận đã hoàn tất.
+Once the receiver **authenticates the webhook and durably persists it for further handling**, a contract might specify returning `202 Accepted`. Another contract might return `200 OK` or `204 No Content` after processing finishes. **HTTP 2xx represents the delivery acknowledgment agreed by both parties**—not proof that all downstream consumers synced or finished business work.
 
-Khi có chữ ký hoặc cơ chế xác thực webhook, phải quy định chính xác dữ liệu được ký, cách xác minh, thời hạn chống replay và cách xoay khóa. Chuỗi `X-Signature` trên chỉ là placeholder, **không phải một thuật toán xác thực đủ dùng**.
+When using signatures or webhook auth, document exact signed bytes, verification steps, replay windows, and key rotation. The `X-Signature` placeholder above is **not a complete authentication scheme**.
 
-### 5.3. Cùng một dữ liệu, khác hướng trách nhiệm
+### 5.3. Same Fields, Opposite Direction of Responsibility
 
-So sánh:
+Compare:
 
 ```json
 { "type": "CancelShipment", "shipmentId": "ship-501", "reason": "ORDER_CANCELLED" }
@@ -292,225 +292,225 @@ So sánh:
 { "type": "ShipmentCancelled", "shipmentId": "ship-501", "reason": "ORDER_CANCELLED" }
 ```
 
-`CancelShipment`: bên gửi **muốn hủy**; bên nhận có thể từ chối nếu kiện hàng đã bàn giao hoặc không có quyền hủy. `ShipmentCancelled`: bên phát **xác nhận đã hủy** theo quy tắc nguồn; các consumer cập nhật trạng thái phù hợp. Chỉ khác vài chữ trong `type` nhưng hoàn toàn khác về thời điểm sự thật có hiệu lực, cách xử lý lỗi và trách nhiệm.
+`CancelShipment`: the sender **wants to cancel**; the receiver can reject if the parcel already shipped or caller lacks permission. `ShipmentCancelled`: the publisher **confirms it was cancelled** under source rules; consumers update their state accordingly. Changing just a few letters in `type` completely alters when truth takes effect, error handling, and ownership.
 
-## 6. Vòng đời command: “đã nhận” không phải “đã làm xong”
+## 6. Command Lifecycle: "Received" Is Not "Done"
 
-Với command có thời gian xử lý dài, cần mô hình vòng đời rõ. Đây là một phương án minh họa:
+For long-running commands, define an explicit lifecycle. Here is an illustrative state model:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> RECEIVED: Nhận yêu cầu hợp lệ ở lớp giao tiếp
-    RECEIVED --> REJECTED: Từ chối theo điều kiện đầu vào/quyền
-    RECEIVED --> PENDING: Chấp nhận để xử lý
-    PENDING --> PROCESSING: Worker bắt đầu
-    PROCESSING --> SUCCEEDED: Hoàn tất tác động nghiệp vụ
-    PROCESSING --> FAILED: Lỗi nghiệp vụ hoặc không thể hoàn tất
-    PENDING --> FAILED: Quá hạn/chấm dứt theo chính sách
+    [*] --> RECEIVED: Valid request received at transport layer
+    RECEIVED --> REJECTED: Rejected on input/permission checks
+    RECEIVED --> PENDING: Accepted for processing
+    PENDING --> PROCESSING: Worker starts
+    PROCESSING --> SUCCEEDED: Business effect completed
+    PROCESSING --> FAILED: Business error or unrecoverable failure
+    PENDING --> FAILED: Expired / terminated per policy
     REJECTED --> [*]
     SUCCEEDED --> [*]
     FAILED --> [*]
 ```
 
-Không phải hệ thống nào cũng phải công bố tất cả trạng thái này. Tuy nhiên, hợp đồng cần trả lời: **đã nhận ở mức nào**, có được retry không, khi nào consumer được coi thao tác hoàn tất, làm sao lấy mã lỗi cuối và ai xử lý các yêu cầu bị kẹt.
+Not every system needs to expose all these states. Still, the contract must answer: **at what level was it accepted**, is retrying safe, when may consumers treat the operation as complete, how are terminal error codes retrieved, and who resolves stuck requests.
 
-| Thông tin | Command đồng bộ | Command bất đồng bộ |
+| Aspect | Synchronous Command | Asynchronous Command |
 | --- | --- | --- |
-| Kết quả tại lần gọi đầu | Có thể trả kết quả hoàn tất hoặc lỗi ngay. | Thường chỉ nhận thông tin tiếp nhận/ID theo dõi. |
-| Cách biết kết quả cuối | Đọc response theo hợp đồng. | Poll status, nhận event kết quả hoặc callback đã thống nhất. |
-| Timeout | Có thể không biết provider đã xử lý chưa. | Có thể không biết command đã được tiếp nhận chưa; còn cần theo dõi tiến trình sau đó. |
-| Retry an toàn | Phụ thuộc tính idempotent của thao tác hoặc khóa idempotency. | Vẫn cần cùng một quy tắc; cộng thêm xử lý message trùng. |
-| Trạng thái hiển thị | Có thể báo thành công ngay nếu response chứng minh nghiệp vụ xong. | Phải phân biệt `PENDING/PROCESSING` với `SUCCEEDED`. |
+| Initial call outcome | Returns final result or error immediately. | Usually returns acceptance and tracking ID. |
+| Learning final outcome | Read response per contract. | Poll status, receive result event, or receive agreed callback. |
+| Timeout | Unsure whether provider executed the action. | Unsure whether command was accepted; must still track progress afterward. |
+| Safe retry | Depends on operation idempotency or idempotency keys. | Requires the same rules plus duplicate-message protection. |
+| Displayed status | Can show completion immediately if response confirms it. | Must distinguish `PENDING/PROCESSING` from `SUCCEEDED`. |
 
-### 6.1. Đừng dùng event làm phản hồi chỉ vì có “eventual” trong tên kiến trúc
+### 6.1. Do Not Rely Solely on Events as Command Feedback Just Because "Eventual" Is in the Name
 
-Kết quả cuối của command có thể được **trả qua response**, **truy vấn theo ID**, **gửi callback** hoặc **công bố sự kiện nghiệp vụ**. Cần chọn theo thời gian xử lý, số lượng consumer, khả năng mạng và nhu cầu truy vết.
+Final command results can be **returned in the response**, **queried by ID**, **delivered via callback**, or **published as business events**. Pick based on duration, consumer count, network constraints, and audit needs.
 
-Ví dụ, `ShipmentCreated` có thể vừa là thông tin nhiều bên cần biết vừa là tín hiệu giúp requester xác định command hoàn tất. Nhưng requester vẫn cần đường phục hồi khi event bị mất: `GET /v1/shipment-requests/{requestId}` hoặc một cơ chế đối soát được hỗ trợ. **Không nhận event không chứng minh command chưa được thực hiện**.
+For instance, `ShipmentCreated` can both inform interested systems and signal completion to the requester. Even then, the requester still needs a fallback path when events go missing: `GET /v1/shipment-requests/{requestId}` or a supported reconciliation API. **Missing an event does not prove the command failed to run.**
 
-## 7. Idempotency và xử lý trùng: hai phía đều có trách nhiệm
+## 7. Idempotency and Deduplication: Both Sides Share Responsibility
 
-Mạng có thể đứt giữa lúc provider thực hiện command và gửi phản hồi. Broker có thể giao lại event khi chưa nhận acknowledgement. Vì vậy một hệ thống thường phải chấp nhận **khả năng nhận trùng**, kể cả khi bình thường mỗi message chỉ được gửi một lần.
+Networks can drop between command execution and response transmission. Brokers can redeliver events when acknowledgments are lost. Systems must therefore anticipate **duplicate deliveries**, even when messages normally arrive once.
 
-### 7.1. Command bị gửi lại: tránh tác dụng phụ lặp
+### 7.1. Re-Sent Commands: Preventing Duplicate Side Effects
 
-Ví dụ hai request:
+Two requests:
 
 ```text
-Lần 1: CreateShipment(commandId=cmd-1001, requestId=shipreq-1001)
-        → provider đã tạo ship-501; response bị mất
-Lần 2: CreateShipment(commandId=cmd-1001, requestId=shipreq-1001)
-        → provider nhận lại cùng ý định, trả kết quả đã có
+Attempt 1: CreateShipment(commandId=cmd-1001, requestId=shipreq-1001)
+           -> provider creates ship-501; response drops
+Attempt 2: CreateShipment(commandId=cmd-1001, requestId=shipreq-1001)
+           -> provider recognizes the same intent and returns the existing result
 ```
 
-Yêu cầu nghiệp vụ có thể là “một lần giao chỉ tạo **một vận đơn hoạt động**”. Để thực hiện, provider cần chốt phạm vi khóa chống trùng, thời hạn ghi nhớ, chính sách so sánh payload và hành vi khi cùng khóa nhưng dữ liệu khác. Consumer cũng phải **giữ nguyên khóa cho cùng ý định**, thay vì tạo khóa mới cho mỗi lần retry.
+A business invariant might be "one delivery attempt creates **at most one active shipment**." To uphold it, the provider must define key scope, retention duration, payload comparison rules, and behavior when the same key arrives with different data. Consumers must also **keep the same key across retries of the same intent** instead of generating fresh keys on every retry.
 
-Idempotency không có nghĩa hệ thống không bao giờ có hai vận đơn cho một đơn hàng: nghiệp vụ có thể cho phép nhiều **lần giao** hoặc tạo lại sau hủy. Khóa phải phản ánh đúng đối tượng nghiệp vụ, ví dụ `shipmentAttemptId`, không mù quáng coi mọi `orderId` là duy nhất mãi mãi.
+Idempotency does not mean an order can never have two shipments across its entire lifetime: business rules may permit multiple **delivery attempts** or recreating after cancellation. Keys must match the true business unit—such as `shipmentAttemptId`—rather than blindly locking `orderId` forever.
 
-### 7.2. Event được giao lại: tránh áp dụng cùng tác động hai lần
+### 7.2. Redelivered Events: Preventing Duplicate Reactions
 
-Ví dụ `ShipmentCreated(eventId=evt-501)` được giao hai lần; consumer không được gửi hai email giống nhau hoặc ghi hai bản vận đơn ngoài ý muốn. Một cách thực hiện là consumer lưu `eventId` đã xử lý trong phạm vi dữ liệu và nghiệp vụ phù hợp, và bảo đảm thay đổi trạng thái cùng thao tác ghi nhận xử lý an toàn khi cạnh tranh.
+If `ShipmentCreated(eventId=evt-501)` arrives twice, a consumer must not send two duplicate emails or create two duplicate shipment records. One approach is persisting processed `eventId`s within the appropriate data scope and ensuring state changes plus deduplication writes execute safely under concurrency.
 
-Khi handler có tác dụng phụ ra hệ thống thứ ba (gửi email, thanh toán, ghi ngoài DB), chỉ ghi “đã xử lý” trong DB cục bộ **không tự bảo đảm** tác dụng phụ diễn ra đúng một lần. Cần thiết kế idempotency ở đích hoặc cơ chế gửi/đối soát phù hợp.
+When a handler produces external side effects (sending email, charging cards, calling third-party APIs), merely recording "processed" in a local DB **does not guarantee** the external effect happens once. Pair with target-side idempotency or reconciliation workflows.
 
-### 7.3. Giao lại, thứ tự và mất message
+### 7.3. Redelivery, Ordering, and Lost Messages
 
-| Vấn đề | Ảnh hưởng đến command | Ảnh hưởng đến event |
+| Issue | Impact on Commands | Impact on Events |
 | --- | --- | --- |
-| **Giao trùng** | Có thể thực hiện hành động hai lần. | Consumer có thể cập nhật hoặc gửi thông báo hai lần. |
-| **Mất response/ack** | Bên gửi không biết command đã tới/đã thực hiện chưa. | Nguồn không biết subscriber đã nhận bền vững chưa và có thể gửi lại. |
-| **Đến sai thứ tự** | Hai command phụ thuộc nhau có thể bị xử lý sai điều kiện. | Trạng thái cũ có thể ghi đè mới khi consumer cập nhật bản sao. |
-| **Chậm rất lâu** | Command có thể không còn hợp lệ theo trạng thái hiện tại. | Event có thể vẫn có giá trị lịch sử nhưng phải áp dụng theo phiên bản/quy tắc nguồn. |
-| **Không thể xử lý** | Cần ghi trạng thái FAILED/reject, báo requester và đường phục hồi. | Cần retry có kiểm soát, cách cô lập message lỗi và đối soát dữ liệu. |
+| **Duplicate delivery** | May execute the action twice. | Consumer may update or notify twice. |
+| **Lost response/ack** | Sender does not know if command arrived/ran. | Source does not know if subscriber persisted event and may resend. |
+| **Out-of-order arrival** | Dependent commands may execute out of precondition order. | Older state can overwrite newer state in consumer projections. |
+| **Severe delay** | Command may no longer be valid against current state. | Event remains historically true yet must be applied by version/source rules. |
+| **Unprocessable** | Record `FAILED`/reject, notify requester, provide recovery path. | Bounded retries, isolate poison messages, and reconcile data. |
 
-Với event có `subjectVersion`, consumer có thể bỏ qua phiên bản đã áp dụng hoặc cũ hơn, **nếu** nguồn bảo đảm phiên bản tăng theo một đối tượng và định nghĩa cách xử lý khoảng trống. Không tự coi timestamp là thứ tự tuyệt đối vì đồng hồ có thể lệch hoặc sự kiện đến muộn.
+For events carrying `subjectVersion`, consumers can ignore already-applied or older versions **provided** the source guarantees monotonic per-entity versions and defines gap-handling rules. Never treat timestamps as total order because clocks skew and events arrive late.
 
-### 7.4. “Exactly once” cần hiểu theo phạm vi
+### 7.4. Scope "Exactly Once" Carefully
 
-Một nền tảng nhắn tin có thể quảng bá một số bảo đảm xử lý một lần trong **phạm vi cụ thể** của broker và transaction. Điều đó không mặc nhiên bảo đảm mọi tác dụng phụ qua HTTP, cơ sở dữ liệu, email và nhiều đối tác đều đúng một lần. Trong hợp đồng tích hợp, nên diễn đạt **bất biến nghiệp vụ quan sát được** (ví dụ không tạo thêm vận đơn cho cùng ý định) và xác định cơ chế idempotency/đối soát để chứng minh nó.
+Messaging platforms may advertise single-processing guarantees within the **specific boundary** of their broker and internal transactions. That never automatically spans HTTP calls, external databases, emails, and external partners. In integration contracts, express **observable business invariants** (e.g., never create two shipments for the same attempt) and specify the idempotency/reconciliation mechanisms enforcing them.
 
-## 8. Trách nhiệm khi lỗi: command có thể thất bại, event đã xảy ra vẫn đúng
+## 8. Ownership on Failure: Commands Can Fail; Published Events Stay True
 
-Một command không phải sự thật hoàn tất cho đến khi bên có thẩm quyền quyết định và xác nhận kết quả. Một event được công bố phải biểu đạt một sự thật mà nguồn có trách nhiệm duy trì hoặc sửa bằng sự kiện bổ sung theo quy tắc.
+A command is not an accomplished fact until the authoritative owner decides and confirms it. A published event asserts a fact the source owns—and corrects only by emitting compensating/corrective events per rules.
 
-| Tình huống | Cách hiểu và xử lý phù hợp |
+| Scenario | Appropriate Interpretation and Handling |
 | --- | --- |
-| Lệnh `CreateShipment` bị từ chối vì địa chỉ sai | Provider công bố lỗi validation có thể hành động; requester sửa rồi gửi ý định thích hợp. |
-| Lệnh được tiếp nhận nhưng provider chưa cấp mã | Requester giữ trạng thái đang xử lý, truy vấn hoặc chờ kết quả cuối; không tự báo vận đơn đã tạo. |
-| `ShipmentCreated` được phát nhưng consumer email đang lỗi | Vận đơn **vẫn đã tạo**; consumer email retry hoặc xử lý lại phản ứng của mình. |
-| Event `ShipmentCreated` bị gửi trùng | Consumer áp dụng an toàn, không tạo thông báo hay cập nhật trùng ngoài ý muốn. |
-| Nguồn phát nhầm `ShipmentCreated` do lỗi nghiệp vụ | Nguồn cần cơ chế sửa và công bố điều chỉnh/hủy phù hợp; không yêu cầu consumer lén “xóa sự thật” bằng giả định. |
-| Lệnh hủy giao đến sau khi kiện đã giao | Provider từ chối hoặc chuyển sang quy trình bù trừ/hoàn hàng theo nghiệp vụ; không coi lệnh hủy là sự kiện `ShipmentCancelled`. |
+| `CreateShipment` rejected due to bad address | Provider returns actionable validation error; requester fixes data and sends appropriate intent. |
+| Command accepted, no tracking number yet | Requester keeps processing status, polls or awaits final result; never reports shipment created prematurely. |
+| `ShipmentCreated` emitted, email consumer failing | Shipment **still exists**; email consumer retries or replays its reaction. |
+| `ShipmentCreated` delivered twice | Consumer applies safely without duplicate alerts or writes. |
+| Source mistakenly emitted `ShipmentCreated` due to bug | Source issues corrective adjustments/cancellations per rules; never ask consumers to silently "pretend it didn't happen." |
+| Cancel command arrives after parcel is delivered | Provider rejects or shifts to return/compensation workflow; never treat the cancel command as a `ShipmentCancelled` event. |
 
-### 8.1. Choreography và orchestration
+### 8.1. Choreography vs. Orchestration
 
-Hai cách phối hợp phổ biến:
+Two common coordination styles:
 
-- **Orchestration (điều phối):** một thành phần theo dõi tiến trình, quyết định lúc nào gửi `CreateShipment`, nhận kết quả và xử lý lỗi. Trách nhiệm luồng tổng thể tập trung rõ ràng, nhưng cần theo dõi trạng thái điều phối.
-- **Choreography (phối hợp bằng sự kiện):** các thành phần phản ứng với event mà chúng quan tâm, ví dụ `OrderPacked` kích hoạt một consumer tiến hành giao hàng. Việc liên kết phụ thuộc và đường lỗi giữa nhiều consumer cần được thiết kế cẩn thận để tránh luồng nghiệp vụ khó quan sát.
+- **Orchestration:** a coordinator tracks progress, decides when to send `CreateShipment`, handles responses, and manages failures. Flow ownership is centralized and visible, while coordinator reliability must be protected.
+- **Choreography:** components react to events they subscribe to—e.g., `OrderPacked` triggers shipping directly. Dependencies and failure paths across multiple consumers need careful design so overall workflows stay observable.
 
-Không phải orchestration chỉ có command hoặc choreography chỉ có event. Trong một hành trình thực tế, cả hai có thể phối hợp. Điều quan trọng là **ai quyết định và chịu trách nhiệm cho hành động**, ai chỉ công bố sự thật, ai khôi phục khi có bước thất bại.
+Orchestration does not mean commands only, nor does choreography mean events only. Real journeys combine both. What matters is **who decides and owns each action**, who publishes facts, and who recovers failed steps.
 
-### 8.2. Hành động bù trừ không đảo ngược lịch sử
+### 8.2. Compensating Actions Do Not Erase History
 
-Giả sử tạo vận đơn xong rồi đơn hàng bị hủy. Không nên xóa bỏ bằng chứng `ShipmentCreated` đã từng xảy ra. Nếu điều kiện cho phép, hệ thống điều phối có thể gửi command `CancelShipment`; khi provider thực sự hủy, nó phát event `ShipmentCancelled`. Việc bù trừ tạo **thay đổi mới có thể kiểm toán**, không làm sự kiện quá khứ trở nên chưa từng xảy ra.
+Suppose a shipment is created and then the order cancels. Do not erase evidence that `ShipmentCreated` happened. When rules allow, the orchestrator sends a `CancelShipment` command; once the provider actually cancels it, it emits `ShipmentCancelled`. Compensation creates **new auditable facts** rather than pretending past events never happened.
 
-## 9. Độ tin cậy khi xuất bản sự kiện và nhận lệnh
+## 9. Reliability When Publishing Events and Receiving Commands
 
-Khi nguồn thay đổi dữ liệu và cần phát event, phải tránh tình huống “ghi DB đã xong nhưng message không bao giờ được công bố”. Một phương án là **transactional outbox**: trong một giao dịch cục bộ, ghi trạng thái nghiệp vụ và bản ghi sự kiện chờ phát, sau đó tiến trình riêng công bố từ outbox. Nó giảm khoảng trống giữa ghi nguồn và tạo event, nhưng bên nhận vẫn cần chịu được **gửi trùng**.
+When a source mutates state and must emit an event, prevent "DB committed yet event never published." A **transactional outbox** writes business state and an outbox event record inside one local database transaction, while a separate relay publishes from the outbox. This closes the source-to-broker gap, though receivers must still tolerate **duplicates**.
 
-Ở phía nhận, có thể dùng **inbox/deduplication** hoặc lưu event vào queue bền vững trước khi acknowledgement. Tuy nhiên, mức bảo đảm phải được định nghĩa theo hệ thống cụ thể; tránh khẳng định chỉ cần queue là không bao giờ mất dữ liệu.
+On the receiving side, use an **inbox/deduplication** record or persist events to durable storage before acknowledging. Define guarantees per actual stack rather than claiming "having a queue prevents all data loss."
 
 ```mermaid
 flowchart LR
     C[Command CreateShipment] --> H[Command handler]
-    H --> V{Điều kiện hợp lệ?}
-    V -- Không --> F[Trả lỗi / ghi FAILED]
-    V -- Có --> T[Transaction ghi vận đơn và outbox]
-    T --> R[Trả SUCCEEDED hoặc trạng thái theo hợp đồng]
-    T --> P[Publisher đọc outbox]
+    H --> V{Preconditions valid?}
+    V -- No --> F[Return error / record FAILED]
+    V -- Yes --> T[Transaction writes shipment and outbox]
+    T --> R[Return SUCCEEDED or contracted status]
+    T --> P[Publisher reads outbox]
     P --> B[Broker: ShipmentCreated]
-    B --> S1[Consumer đơn hàng]
-    B --> S2[Consumer thông báo]
-    S1 --> D1[Dedup + cập nhật bản sao]
-    S2 --> D2[Dedup + gửi thông báo]
+    B --> S1[Order consumer]
+    B --> S2[Notification consumer]
+    S1 --> D1[Dedup + update projection]
+    S2 --> D2[Dedup + send notification]
 ```
 
-Sơ đồ chỉ minh họa một lựa chọn triển khai. Với hệ thống vận chuyển thật, việc cấp vận đơn có thể gồm các bước ngoài transaction DB; khi đó cần định nghĩa rõ **điểm xác nhận nghiệp vụ** và cách phục hồi từng bước.
+This diagram illustrates one implementation choice. In real shipping integrations, obtaining a carrier label may involve external calls outside a DB transaction; in that case, clearly define the **business confirmation point** and per-step recovery.
 
-### 9.1. Retry phải có giới hạn và đường thoát
+### 9.1. Retries Must Have Bounds and Exit Paths
 
-Thiết kế nên đề cập:
+Design must address:
 
-1. Lỗi nào có thể retry (mạng tạm thời, quá tải) và lỗi nào cần sửa dữ liệu/quyền trước.
-2. Giới hạn số lần, khoảng chờ tăng dần và jitter phù hợp để tránh khuếch đại quá tải.
-3. Hạn xử lý command, điều kiện command không còn hợp lệ, quy tắc bỏ qua command cũ.
-4. Nơi lưu message không xử lý được hoặc hồ sơ yêu cầu thất bại, cách phân loại và hỗ trợ.
-5. Đường truy vấn/đối soát để requester biết kết quả cuối khi acknowledgement hoặc event kết quả bị mất.
+1. Which errors are retryable (transient network, overload) vs. requiring data/permission fixes first.
+2. Max attempts, exponential backoff, and jitter to prevent overload amplification.
+3. Command expiration deadlines and rules for discarding stale commands.
+4. Where unprocessable messages or failed request records go, plus triage and support workflows.
+5. Lookup/reconciliation APIs so requesters discover final outcomes when acks or result events drop.
 
-Một thông điệp bị đưa vào dead-letter queue **chưa phải đã được xử lý nghiệp vụ**. Hệ thống cần trách nhiệm vận hành để kiểm tra, sửa hoặc phát lại có kiểm soát.
+A message sitting in a dead-letter queue **has not been resolved at the business level**. Operational ownership is needed to inspect, fix, or safely replay it.
 
-## 10. Bảo mật, quyền ra lệnh và quyền nhận thông báo
+## 10. Security: Authority to Command vs. Permission to Receive Events
 
-Command và event đều cần bảo mật, nhưng ranh giới quyền hạn khác nhau:
+Both commands and events require security, with distinct permission boundaries:
 
-| Chủ đề | Command | Event |
+| Topic | Command | Event |
 | --- | --- | --- |
-| **Xác thực** | Xác định bên gửi lệnh, danh tính dịch vụ/người dùng đại diện. | Xác minh provider thực sự là nguồn phát (chữ ký, mTLS, xác thực broker theo thỏa thuận). |
-| **Phân quyền** | Bên gửi có quyền yêu cầu thao tác đối với đối tượng và tenant đó không? | Subscriber có quyền biết sự kiện/dữ liệu của đối tượng và tenant đó không? |
-| **Chống phát lại** | Idempotency, giới hạn thời gian, kiểm soát yêu cầu cũ và credential hợp lệ. | Chữ ký, timestamp/nonce phù hợp, eventId và cơ chế dedup; chống tái phát độc hại. |
-| **Dữ liệu nhạy cảm** | Chỉ gửi dữ liệu cần thiết để thực hiện hành động. | Chỉ công bố dữ liệu cần thiết cho các subscriber có quyền; hạn chế fan-out PII. |
-| **Ghi vết** | `commandId`, người yêu cầu, kết quả, lý do từ chối. | `eventId`, nguồn, đối tượng, phiên bản, consumer áp dụng/thất bại. |
+| **Authentication** | Identify command sender and represented service/user. | Verify provider is genuinely the source (signatures, mTLS, agreed broker auth). |
+| **Authorization** | Is sender permitted to request this action on that entity and tenant? | Is subscriber permitted to receive events/data for that entity and tenant? |
+| **Replay protection** | Idempotency, expiration windows, stale-request checks, valid credentials. | Signatures, timestamps/nonces, eventId dedup; block malicious replays. |
+| **Sensitive data** | Send only fields needed to execute the action. | Publish only fields authorized subscribers need; limit PII fan-out. |
+| **Audit trail** | `commandId`, requester, outcome, rejection reason. | `eventId`, source, subject, version, consumer apply/failure logs. |
 
-**Không tin một trường JSON như `requestedBy` hoặc `source` chỉ vì nó có mặt trong payload.** Danh tính và quyền phải đến từ cơ chế xác thực/kết nối đã kiểm chứng và được đối chiếu với dữ liệu thông điệp.
+**Never trust a JSON field like `requestedBy` or `source` solely because it appears in the payload.** Identity and permissions must come from verified transport/authentication mechanisms cross-checked against payload targets.
 
-Ví dụ một hệ thống bán hàng có thể được phép yêu cầu tạo vận đơn cho đơn hàng thuộc tenant của nó, nhưng không có quyền hủy vận đơn của tenant khác. Tương tự, một consumer phân tích có thể nhận các sự kiện đã được lược bỏ địa chỉ/người nhận, trong khi dịch vụ vận hành được cấp quyền nhận thông tin chi tiết cần thiết.
+For instance, a sales system may request shipments for orders in its own tenant, yet never cancel shipments belonging to another tenant. Similarly, an analytics consumer may receive stripped events without street addresses, while fulfillment receives full delivery details.
 
-## 11. Hiệu năng, độ mới dữ liệu và tương thích
+## 11. Performance, Freshness, and Compatibility
 
-Chọn command hay event **không trực tiếp quyết định** đồng bộ/bất đồng bộ, nhanh/chậm hoặc mạnh/yếu về nhất quán. Những thuộc tính ấy phụ thuộc giao thức và cách triển khai được chốt trong hợp đồng.
+Choosing command vs. event **does not directly dictate** sync/async, fast/slow, or strong/eventual consistency. Those properties stem from protocols and implementations specified in the contract.
 
-| Ràng buộc | Điều cần làm rõ |
+| Constraint | What to Clarify |
 | --- | --- |
-| **Thời gian cần kết quả** | Requester cần biết kết quả ngay để tiếp tục hay có thể chờ với trạng thái `PENDING`? |
-| **Số lượng bên quan tâm** | Một bên ra lệnh cho một owner, hay nhiều consumer cần biết một sự thật đã xảy ra? |
-| **Khả năng chịu chậm/mất kết nối** | Có queue, retry, deadline và cơ chế đối soát phù hợp không? |
-| **Mức cập nhật** | Event tới subscriber muộn bao lâu được chấp nhận? Kênh đọc phản ánh nguồn khi nào? |
-| **Tải và giới hạn** | Lưu lượng command cao điểm, tốc độ phát event, khả năng consumer bị backlog? |
-| **Tương thích** | Nếu thêm trường, đổi enum, đổi thời điểm phát event hay quy tắc hoàn tất command, consumer cũ có xử lý đúng không? |
+| **Result timing** | Does the requester need the outcome immediately to proceed, or can it wait on `PENDING`? |
+| **Interested parties** | Is one caller directing one owner, or must multiple consumers react to one fact? |
+| **Slowness/disconnect tolerance** | Are queues, retries, deadlines, and reconciliation in place? |
+| **Freshness** | How much lag before events reach subscribers is acceptable? When do read channels reflect the source? |
+| **Load and limits** | Peak command rates, event emit rates, consumer backlog risk? |
+| **Compatibility** | If fields are added, enums expand, or emit milestones/command completion rules change, do old consumers still behave correctly? |
 
-Versioning cần xét **ngữ nghĩa**:
+Versioning must guard **semantics**:
 
-- Đổi `ShipmentCreated` từ “đã cấp mã” thành “đã tiếp nhận yêu cầu tạo mã” sẽ **phá vỡ ý nghĩa**, ngay cả khi JSON không đổi.
-- Thêm giá trị `status` mới có thể khiến consumer dùng switch/case xử lý sai nếu không có chiến lược tương thích.
-- Bổ sung trường tùy chọn thường dễ tương thích hơn nếu consumer được yêu cầu bỏ qua trường không biết; nhưng cần kiểm chứng thực tế.
-- Thay đổi yêu cầu bắt buộc hoặc quyền ra lệnh có thể làm command của consumer cũ bị từ chối; phải có chính sách chuyển đổi.
+- Redefining `ShipmentCreated` from "tracking number issued" to "request queued" **breaks semantics** even when JSON stays identical.
+- Adding a new `status` enum value can break consumers using rigid switch/case logic without compatibility rules.
+- Adding optional fields is usually safer if consumers ignore unknown fields—verify with real consumers.
+- Tightening required inputs or command permissions can reject older consumers; provide migration plans.
 
-Có thể tài liệu hóa HTTP API bằng **OpenAPI** và giao tiếp message/event bằng **AsyncAPI** khi phù hợp. Công cụ đặc tả giúp mô tả cấu trúc và điểm kết nối, còn **quy tắc nghiệp vụ, trạng thái cuối, lỗi và điều kiện phát sự kiện** vẫn phải được diễn đạt đủ rõ để kiểm thử.
+HTTP APIs can be documented with **OpenAPI** and message/event contracts with **AsyncAPI**. Specification formats capture shapes and endpoints, while **business rules, terminal states, errors, and emission conditions** must still be written clearly enough to test.
 
-## 12. Cách chọn command, event hay query cho một nhu cầu
+## 12. Choosing Command, Event, or Query for a Need
 
-| Nhu cầu thực tế | Nên bắt đầu với | Lý do |
+| Practical Need | Start With | Rationale |
 | --- | --- | --- |
-| Người dùng muốn xem trạng thái vận đơn | **Query** | Cần đọc sự thật hiện tại theo độ mới/nguồn được cam kết. |
-| Hệ thống kho muốn hãng vận chuyển tạo vận đơn | **Command** | Yêu cầu tác động mới từ bên có quyền quyết định. |
-| Hãng vận chuyển muốn báo đã tạo vận đơn | **Event** | Công bố sự thật đã xảy ra, có thể có nhiều bên quan tâm. |
-| Thanh toán cần thu tiền cho một ý định giao dịch | **Command** | Có tác dụng phụ nhạy cảm, cần idempotency và kết quả cuối. |
-| Thanh toán ghi nhận tiền đã thu thành công | **Event** | Sự thật nghiệp vụ có thể kích hoạt kế toán, giao hàng, thông báo. |
-| Kho nhận yêu cầu giữ hàng | **Command** | Phải kiểm tra tồn và quyết định chấp nhận/từ chối. |
-| Kho công bố hàng đã được giữ | **Event** | Các bên dùng trạng thái mới để tiếp tục quy trình. |
-| Nền tảng cần các dịch vụ đồng bộ thay đổi hồ sơ | **Event**, có thể kèm query | Các consumer tự cập nhật bản sao; query giúp phục hồi khi mất sự kiện. |
-| Quản trị viên yêu cầu hủy đơn | **Command** | Không thể coi “đã hủy” cho đến khi hệ thống có thẩm quyền xử lý. |
+| User wants to see current shipment status | **Query** | Reads current truth under contracted freshness and permissions. |
+| Warehouse wants carrier to create a shipment | **Command** | Requests a new action from an authoritative decision-maker. |
+| Carrier wants to announce shipment was created | **Event** | Broadcasts an accomplished fact to any interested listeners. |
+| Payment needs to capture funds for a transaction intent | **Command** | Sensitive side effect requiring idempotency and explicit terminal result. |
+| Payment records funds captured successfully | **Event** | Business fact triggering accounting, shipping, and notifications. |
+| Checkout asks inventory to reserve stock | **Command** | Must verify availability and accept or reject atomically. |
+| Inventory announces stock was reserved | **Event** | Downstream systems act on the confirmed state to proceed. |
+| Platform needs services to sync profile updates | **Event**, optionally paired with **query** | Consumers update local copies; queries recover missed events. |
+| Admin requests order cancellation | **Command** | Cannot treat as "cancelled" until the authoritative system processes it. |
 
-### 12.1. Cây quyết định nhanh
+### 12.1. Quick Decision Tree
 
 ```mermaid
 flowchart TD
-    A[Hệ thống cần giao tiếp vì mục đích gì?] --> B{Chỉ cần lấy thông tin?}
-    B -- Có --> Q[Query: xác định nguồn, quyền và độ mới]
-    B -- Không --> C{Muốn hệ thống khác thực hiện hành động?}
-    C -- Có --> CMD[Command: xác định owner, quyền, kết quả và retry]
-    C -- Không --> D{Công bố một sự thật đã ghi nhận?}
-    D -- Có --> EVT[Event: xác định nguồn, thời điểm phát, subscriber và replay]
-    D -- Không --> R[Làm rõ lại yêu cầu và trách nhiệm]
+    A[Why do the systems need to communicate?] --> B{Only need to read data?}
+    B -- Yes --> Q[Query: define source, permissions, and freshness]
+    B -- No --> C{Want another system to perform an action?}
+    C -- Yes --> CMD[Command: define owner, permissions, result, and retries]
+    C -- No --> D{Announcing a recorded fact?}
+    D -- Yes --> EVT[Event: define source, emit timing, subscribers, and replay]
+    D -- No --> R[Clarify requirements and ownership]
 ```
 
-Đây là công cụ định hướng, **không phải bộ phân loại mọi tình huống phức tạp**. Một luồng có thể bắt đầu bằng query, sau đó gửi command, rồi được thông báo qua event. Đầu ra của bài toán là **hợp đồng của từng tương tác**, không phải chỉ một nhãn kiến trúc.
+This is a guide, **not an exhaustive classifier**. One workflow may start with a query, send a command, and observe outcomes via events. The deliverable is a **clear contract for each interaction**, not merely an architectural label.
 
-## 13. Ví dụ bổ sung: giảm trừ tồn kho và cảnh báo hết hàng
+## 13. Additional Example: Stock Reservation and Low-Stock Alerts
 
-Giả sử cửa hàng có yêu cầu:
+Suppose an online store has two rules:
 
-- “Khi người mua checkout, phải giữ đủ sản phẩm hoặc từ chối.”
-- “Khi số lượng khả dụng giảm xuống dưới ngưỡng, nhóm mua hàng cần được thông báo.”
+- "When a buyer checks out, reserve the required quantity or reject the order."
+- "When available stock drops below threshold, notify the purchasing team."
 
-Hai yêu cầu dẫn đến hai kiểu khác nhau:
+These two requirements call for two distinct patterns:
 
-**Command `ReserveStock`** phải đến hệ thống quản lý tồn kho có thẩm quyền. Provider kiểm tra số lượng khả dụng, xử lý cạnh tranh đồng thời và bảo đảm không giữ vượt tồn. Trả kết quả giữ thành công hoặc lỗi thiếu hàng. Retry phải giữ nguyên ý định và không giữ hai lần.
+**Command `ReserveStock`** goes to the authoritative inventory system. The provider checks available quantity, handles concurrency, and prevents overselling, returning reservation success or an insufficient-stock error. Retries must preserve intent and avoid reserving twice.
 
-**Event `StockBelowThreshold`** được hệ thống kho phát **sau khi** phát hiện và ghi nhận điều kiện ngưỡng theo quy tắc. Dịch vụ mua hàng có thể mở đề nghị nhập hàng; dịch vụ cảnh báo có thể gửi tin nhắn; hệ thống thống kê có thể ghi nhận. Không consumer nào được tự coi một notification này là lệnh bắt buộc phải mua hàng.
+**Event `StockBelowThreshold`** is emitted by inventory **after** detecting and recording the threshold crossing per its rules. Purchasing may open a restock proposal; alerting may send a message; analytics may record the event. No consumer should treat that notification itself as a mandatory purchase order.
 
-Khi nhóm mua hàng quyết định đặt bổ sung hàng, đó lại là một **command** `CreatePurchaseOrder` tới hệ thống mua hàng; khi đơn mua được tạo thành công, hệ thống đó có thể phát **event** `PurchaseOrderCreated`.
+When purchasing decides to reorder stock, that becomes a new **command** `CreatePurchaseOrder` sent to procurement; once created, procurement can emit the **event** `PurchaseOrderCreated`.
 
 ```mermaid
 flowchart LR
@@ -522,122 +522,122 @@ flowchart LR
     PO -->|Event PurchaseOrderCreated| E[Reporting]
 ```
 
-**Bài học về quyền ra quyết định:** event “tồn thấp” cung cấp dữ kiện; quy tắc có nên nhập hàng hay không nằm ở chủ thể chịu trách nhiệm quyết định. Thiết kế không nên để một event mang ý nghĩa “đề nghị” bị hiểu thành “cam kết đã mua hàng”.
+**Lesson on decision ownership:** the "low stock" event supplies a fact; whether to reorder belongs to the system holding procurement authority. Never confuse an event meaning "threshold crossed" with a committed purchase.
 
-## 14. Tiêu chí chấp nhận: kiểm tra đúng ngữ nghĩa
+## 14. Acceptance Criteria: Testing True Semantics
 
-Các ví dụ dưới đây dùng cú pháp Given–When–Then để kiểm thử **hành vi có thể quan sát**, không áp đặt công nghệ lưu trữ hay broker.
+The examples below use Given–When–Then syntax to test **observable behavior** without prescribing specific storage or brokers.
 
-### AC-01 — Lệnh chỉ được coi hoàn tất khi có kết quả nghiệp vụ
-
-```gherkin
-Given đơn order-1001 đã đóng gói và chưa có vận đơn cho lần giao này
-When dịch vụ điều phối gửi command CreateShipment
-And API trả 202 Accepted và trạng thái PENDING
-Then dịch vụ điều phối không đánh dấu vận đơn đã tạo xong
-And chỉ chuyển sang hoàn tất khi nhận hoặc tra cứu kết quả SUCCEEDED
-And có cách xử lý kết quả FAILED hoặc quá hạn
-```
-
-### AC-02 — Gửi lại cùng command không tạo tác động trùng
+### AC-01 — Command Counts as Complete Only Upon Business Outcome
 
 ```gherkin
-Given provider đã tạo vận đơn cho commandId cmd-create-ship-order-1001
-And response lần đầu bị mất do lỗi mạng
-When requester gửi lại cùng ý định với khóa idempotency theo hợp đồng
-Then provider không tạo vận đơn thứ hai cho cùng lần giao
-And requester có thể xác định kết quả hoặc mã vận đơn đã tạo
+Given order-1001 is packed and has no shipment for this delivery attempt
+When fulfillment sends command CreateShipment
+And the API returns 202 Accepted with status PENDING
+Then fulfillment does not mark the shipment as created
+And transitions to complete only after receiving or querying SUCCEEDED
+And handles FAILED or timeout outcomes appropriately
 ```
 
-### AC-03 — Event đã phát không phụ thuộc một consumer
+### AC-02 — Retrying the Same Command Creates No Duplicate Side Effects
 
 ```gherkin
-Given nguồn đã tạo vận đơn ship-501 và phát event ShipmentCreated
-And consumer thông báo đang tạm thời không hoạt động
-When hệ thống đơn hàng nhận và áp dụng event
-Then hệ thống đơn hàng vẫn ghi nhận vận đơn đã tạo
-And consumer thông báo có thể phục hồi theo cơ chế giao lại hoặc đối soát
-And lỗi của consumer thông báo không làm đảo ngược sự thật ShipmentCreated tại nguồn
+Given the provider already created a shipment for commandId cmd-create-ship-order-1001
+And the first response was lost due to a network error
+When the requester resends the same intent using the contracted idempotency key
+Then the provider does not create a second shipment for the same attempt
+And the requester can retrieve the outcome or created shipment ID
 ```
 
-### AC-04 — Event trùng và cũ không làm trạng thái bị lùi
+### AC-03 — Published Events Do Not Depend on Any Single Consumer
 
 ```gherkin
-Given consumer đã áp dụng eventId evt-501 và trạng thái nguồn phiên bản 8
-When eventId evt-501 được gửi lại
-And một event phiên bản 7 đến sau phiên bản 8
-Then consumer không tạo tác động nghiệp vụ lặp từ evt-501
-And không ghi đè trạng thái phiên bản 8 bằng phiên bản 7
-And hệ thống ghi nhận việc bỏ qua/đối soát theo hợp đồng
+Given the source created shipment ship-501 and emitted event ShipmentCreated
+And the notification consumer is temporarily down
+When the order system receives and applies the event
+Then the order system records the created shipment
+And the notification consumer can recover via redelivery or reconciliation
+And the notification consumer failure does not reverse ShipmentCreated at the source
 ```
 
-### AC-05 — Quyền và lỗi của command được kiểm tra
+### AC-04 — Duplicate and Stale Events Do Not Regress State
 
 ```gherkin
-Given consumer A không có quyền tạo vận đơn cho đơn thuộc tenant B
-When consumer A gửi command CreateShipment cho đơn đó
-Then provider từ chối theo chính sách phân quyền
-And không tạo vận đơn hay phát ShipmentCreated cho yêu cầu bị từ chối
-And response không làm lộ thông tin nhạy cảm của tenant B
+Given a consumer already applied eventId evt-501 and source state version 8
+When eventId evt-501 is redelivered
+And an event with version 7 arrives after version 8
+Then the consumer triggers no duplicate business effect from evt-501
+And does not overwrite version 8 state with version 7
+And the system logs the skip/reconciliation per contract
 ```
 
-## 15. Sai lầm thường gặp khi chọn mô hình tương tác
+### AC-05 — Command Permissions and Errors Are Enforced
 
-| Sai lầm | Hậu quả | Cách sửa |
+```gherkin
+Given consumer A lacks permission to create shipments for tenant B's orders
+When consumer A sends command CreateShipment for such an order
+Then the provider rejects it per authorization policy
+And neither creates a shipment nor emits ShipmentCreated for the rejected request
+And the response leaks no sensitive details about tenant B
+```
+
+## 15. Common Pitfalls When Choosing Interaction Models
+
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Đặt tên mọi message là `SomethingEvent` dù thực chất yêu cầu hành động | Trách nhiệm xử lý/khả năng từ chối bị che khuất. | Xác định bên có thẩm quyền và đặt tên command/event theo ý nghĩa. |
-| Coi mọi `POST` là command | Phân loại sai webhook thông báo sự kiện. | Xét ý định và ngữ nghĩa, không suy từ giao thức. |
-| Coi message trong broker luôn là event | Không thiết kế kết quả cho command bất đồng bộ. | Nêu rõ target, commandId, trạng thái và cách truy vấn kết quả. |
-| Phát `ShipmentCreated` ngay khi nhận yêu cầu | Consumer tưởng nghiệp vụ đã hoàn tất và hiển thị sai. | Chỉ phát sự kiện khi điều kiện nghiệp vụ đã đúng; dùng trạng thái tiếp nhận riêng. |
-| Retry command với ID mới mỗi lần | Tạo nhiều tác động cho một ý định. | Giữ khóa idempotency ổn định và quy định xung đột payload. |
-| Coi HTTP 2xx của webhook là mọi subscriber đã hoàn tất | Mất khả năng phát hiện xử lý chậm/sai. | Xác định rõ mức ack, giám sát và đối soát. |
-| Chỉ dedup event, không xử lý sai thứ tự | Bản sao có thể quay lại trạng thái cũ. | Có version/sequence phù hợp và quy tắc chuyển trạng thái. |
-| Không có đường tra cứu khi mất event kết quả | Requester chờ mãi dù command đã hoàn tất. | API trạng thái, replay hoặc đối soát bằng định danh ổn định. |
-| Publish event trước khi thay đổi nguồn bền vững | Consumer quan sát điều chưa xảy ra hoặc bị rollback. | Chốt mốc phát và cơ chế công bố đáng tin cậy. |
-| Broadcast thông tin cá nhân qua event bus | Consumer nhận dữ liệu vượt nhu cầu hoặc quyền. | Phân quyền subscriber, giảm dữ liệu, kiểm soát retention và audit. |
-| Đổi ý nghĩa event nhưng giữ nguyên tên/schema | Consumer cũ xử lý sai trạng thái nghiệp vụ. | Quản lý version ngữ nghĩa và kế hoạch tương thích. |
+| Naming every message `SomethingEvent` even when requesting an action | Blurs execution ownership and rejection paths. | Identify the authoritative owner and name commands/events by intent. |
+| Treating every `POST` as a command | Misclassifies event-notification webhooks. | Classify by intent and semantics, not transport method. |
+| Treating every broker message as an event | Omits outcome design for async commands. | Document target, commandId, statuses, and result lookup. |
+| Emitting `ShipmentCreated` immediately upon receiving a request | Consumers believe work is done and display false state. | Emit only once business conditions are committed; use separate accepted states. |
+| Generating a fresh ID on every command retry | Executes multiple side effects for one intent. | Preserve stable idempotency keys and define payload-conflict rules. |
+| Treating webhook HTTP 2xx as completion across all subscribers | Hides slow or failed downstream handling. | Define ack level, monitoring, and reconciliation clearly. |
+| Deduplicating events without handling out-of-order delivery | Projections can regress to stale states. | Include version/sequence rules and transition guards. |
+| Providing no lookup path when result events drop | Requesters hang forever even after commands succeed. | Expose status APIs, replay, or reconciliation via stable IDs. |
+| Publishing events before durable source commits | Consumers observe phantom changes that later roll back. | Align emit boundaries with commits using reliable publishing (e.g., outbox). |
+| Broadcasting PII onto an event bus | Consumers receive data beyond need or authorization. | Authorize subscribers, minimize payloads, and enforce retention and audits. |
+| Changing event semantics while keeping the same name/schema | Older consumers misinterpret business state. | Govern semantic versions alongside compatibility plans. |
 
-## 16. Bài thực hành: cấp chứng chỉ sau khi hoàn thành khóa học
+## 16. Practice Lab: Issuing Certificates Upon Course Completion
 
-**Bối cảnh:** Nền tảng học tập ghi nhận học viên đạt điều kiện hoàn thành khóa. Dịch vụ chứng chỉ riêng có quyền cấp số chứng chỉ và sinh tệp PDF. Việc sinh PDF có thể mất thời gian; đôi khi cùng sự kiện hoàn thành được chuyển lại, và một số học viên được phép học lại để có chứng chỉ mới. Học viên cần thấy trạng thái “đang cấp” trước khi có liên kết tải.
+**Context:** A learning platform records when a learner meets course completion criteria. A separate certificate service owns issuing certificate numbers and generating PDF files. PDF generation can take time; completion events are occasionally redelivered; and learners may retake a course to earn a new certificate. Learners must see an "issuing" status before a download link appears.
 
-Thực hiện các yêu cầu:
+Complete these tasks:
 
-1. Viết tên **hai event** và **một command** phù hợp trong hành trình; nêu hệ thống có thẩm quyền phát hoặc xử lý từng thông điệp.
-2. Vẽ trình tự từ “hoàn thành khóa” đến “học viên tải chứng chỉ”, gồm trạng thái trung gian và một nhánh thất bại.
-3. Thiết kế ví dụ JSON cho một event và một command với trường nhận diện nguồn, subject, mã yêu cầu, correlation và version thích hợp.
-4. Giải thích cách tránh cấp trùng khi nhận cùng sự kiện hai lần nhưng vẫn hỗ trợ *học lại hợp lệ*. Nêu khóa nghiệp vụ đề xuất và câu hỏi cần chủ nghiệp vụ xác nhận.
-5. Quy định rõ `202 Accepted` của lệnh cấp chứng chỉ, event `CertificateIssued` và phản hồi trên API tra cứu có ý nghĩa khác nhau thế nào.
-6. Viết ít nhất ba tiêu chí Given–When–Then: command lặp, event trùng, và dịch vụ cấp chứng chỉ thất bại sau khi tiếp nhận.
+1. Name **two events** and **one command** for this journey; identify the authoritative source or handler for each.
+2. Sketch the sequence from "course completed" to "learner downloads certificate," including an intermediate state and one failure branch.
+3. Design JSON examples for one event and one command containing source, subject, request ID, correlation, and version fields.
+4. Explain how to avoid issuing duplicates when the same completion event arrives twice while still permitting legitimate *retakes*. Propose a business key and note what to confirm with business stakeholders.
+5. Distinguish the meanings of `202 Accepted` on the issuance command, the `CertificateIssued` event, and the status-lookup API response.
+6. Write at least three Given–When–Then criteria covering repeated commands, duplicate events, and certificate service failure after acceptance.
 
-### Gợi ý đối chiếu
+### Reference Guide
 
-| Thành phần | Phương án có thể xem xét |
+| Element | Option to Consider |
 | --- | --- |
-| Event đầu vào | `CourseCompleted` do hệ thống học phát **sau khi** xác nhận hoàn thành theo quy tắc. |
-| Command | `IssueCertificate` do hệ thống điều phối gửi tới dịch vụ chứng chỉ có thẩm quyền; cần `completionAttemptId` hoặc định danh ý định ổn định. |
-| Event kết quả thành công | `CertificateIssued` do dịch vụ chứng chỉ phát khi chứng chỉ đã có hiệu lực và sẵn sàng theo hợp đồng. |
-| Event kết quả lỗi | `CertificateIssuanceFailed` nếu kiến trúc chọn công bố thất bại như một sự kiện nghiệp vụ của lần cấp. |
-| Trạng thái hiển thị | `PENDING` / `PROCESSING` / `ISSUED` / `FAILED` theo hợp đồng; nút tải chỉ xuất hiện khi bản PDF thực sự sẵn sàng và người dùng có quyền. |
-| Phân biệt học lại | Có thể dùng `(learnerId, courseId, completionAttemptId)`, **nếu** chủ nghiệp vụ xác nhận quy tắc một chứng chỉ cho mỗi lần hoàn thành. |
-| Đường phục hồi | Tra cứu theo `issuanceRequestId`, idempotency ở dịch vụ chứng chỉ, đối soát nếu event kết quả mất. |
+| Input event | `CourseCompleted` emitted by the learning platform **after** confirming completion per rules. |
+| Command | `IssueCertificate` sent by orchestration to the authoritative certificate service; requires `completionAttemptId` or stable intent ID. |
+| Success event | `CertificateIssued` emitted by the certificate service once the certificate is valid and ready per contract. |
+| Failure event | `CertificateIssuanceFailed` if architecture models failures as domain events for that issuance attempt. |
+| Displayed states | `PENDING` / `PROCESSING` / `ISSUED` / `FAILED` per contract; show download button only once the PDF is ready and user is authorized. |
+| Handling retakes | Key on `(learnerId, courseId, completionAttemptId)`, **provided** business owners confirm one certificate per completion attempt. |
+| Recovery path | Query by `issuanceRequestId`, idempotency in certificate service, and reconciliation if result events drop. |
 
-Một hệ thống được coi đúng không phải vì dùng Kafka hay HTTP, mà vì **lời hứa của command được thực hiện có thể kiểm chứng và sự thật được event công bố đúng mốc**, với quyền truy cập, xử lý lỗi và khả năng phục hồi đã được xác định.
+A system is sound not because it uses Kafka or HTTP, but because **command promises are verifiably fulfilled and events report truth at accurate milestones**, with authorization, error handling, and recovery firmly defined.
 
-## 17. Checklist trước khi chốt hợp đồng
+## 17. Pre-Contract Sign-Off Checklist
 
-- [ ] Mỗi tương tác được xác định là query, command hoặc event theo **mục đích nghiệp vụ**.
-- [ ] Command có bên xử lý có thẩm quyền, điều kiện trước, quyền yêu cầu, kết quả và cách trả lỗi.
-- [ ] Event có nguồn công bố, điều kiện sự thật đã xảy ra, đối tượng/phiên bản và ý nghĩa thời điểm phát.
-- [ ] Phân biệt ack tiếp nhận với kết quả nghiệp vụ hoàn tất, nhất là với `202 Accepted`.
-- [ ] Requester có thể xác định kết quả cuối khi response hoặc event bị mất.
-- [ ] Khóa idempotency cho command cùng ý định và mã event để dedup đã được thống nhất.
-- [ ] Có cách xử lý message trùng, cũ, sai thứ tự và không thể xử lý.
-- [ ] Đã xác định trách nhiệm phát event tin cậy, độ trễ, backlog, replay và đối soát.
-- [ ] Không dùng việc một consumer xử lý thất bại để phủ nhận sự kiện đã được nguồn xác nhận.
-- [ ] Quyền ra command và quyền nhận event được phân biệt; thông tin nhạy cảm được giảm thiểu.
-- [ ] Đã xem xét lựa chọn HTTP/RPC/broker dựa trên thời gian cần kết quả, tải, tính sẵn sàng và nhu cầu fan-out.
-- [ ] Version schema và **ý nghĩa nghiệp vụ** được quản lý cùng chính sách tương thích.
-- [ ] Mỗi message quan trọng có tiêu chí chấp nhận kiểm thử cả thành công, bị từ chối và lỗi mạng.
+- [ ] Every interaction is classified as query, command, or event by **business purpose**.
+- [ ] Commands specify authoritative owner, preconditions, caller permissions, outcomes, and error formats.
+- [ ] Events specify publisher source, truth conditions, subject/version, and emit timing.
+- [ ] Receipt acknowledgment is clearly separated from business completion, especially with `202 Accepted`.
+- [ ] Requesters can determine final outcomes when responses or events are lost.
+- [ ] Idempotency keys for identical command intents and event IDs for deduplication are agreed upon.
+- [ ] Handling exists for duplicate, stale, out-of-order, and unprocessable messages.
+- [ ] Reliable event publishing, latency, backlog, replay, and reconciliation ownership are assigned.
+- [ ] A consumer failure never invalidates a fact already confirmed at the source.
+- [ ] Authority to issue commands and permission to subscribe to events are enforced separately; sensitive data is minimized.
+- [ ] HTTP/RPC/broker choices align with latency needs, load, availability, and fan-out requirements.
+- [ ] Schema versions and **business semantics** are governed together under compatibility rules.
+- [ ] Critical messages have acceptance criteria testing success, rejection, and network failure paths.
 
-**Ghi nhớ:** **command là lời đề nghị thực hiện một thay đổi**, còn **event là thông báo về một sự thật đã xảy ra**. Command có thể bị từ chối hoặc thất bại; event cần có nguồn và mốc phát đáng tin cậy. Một hệ thống tích hợp tốt thường dùng cả hai, kết hợp query khi cần xác định kết quả, và biến sự khác biệt về ý nghĩa thành hợp đồng rõ ràng về request–response, dữ liệu, HTTP, lỗi, phiên bản, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích.
+**Takeaway:** **a command is a request to enact a change**, whereas **an event is a notice of a fact that already happened**. Commands can be rejected or fail; events require trustworthy sources and emit milestones. Well-designed integrations combine both alongside queries where needed, turning semantic differences into explicit contracts covering request–response, data, HTTP, errors, versioning, security, reliability, performance, and compatibility.

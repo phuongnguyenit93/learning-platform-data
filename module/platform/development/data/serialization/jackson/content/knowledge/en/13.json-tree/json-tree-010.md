@@ -1,21 +1,21 @@
-# Sao chép cây và quản lý việc chia sẻ node có thể thay đổi
+# Copying Trees and Managing Sharing of Mutable Nodes
 
-Trong Jackson tree model, JsonNode là kiểu nền tảng để biểu diễn một giá trị JSON. ObjectNode và ArrayNode là các container có thể thay đổi: ứng dụng có thể thêm, thay thế hoặc xóa node con sau khi parse. Vì vậy, khi gắn một node vào nhiều cây hoặc truyền cây cho nhiều thành phần, cần hiểu rõ sự khác nhau giữa **chia sẻ tham chiếu**, **sao chép nông** và **sao chép sâu**.
+In Jackson's tree model, JsonNode is the foundational type representing a JSON value. ObjectNode and ArrayNode are mutable containers: applications can add, replace, or remove child nodes after parsing. Therefore, when attaching a node to multiple trees or passing a tree across multiple components, you need to understand the difference between **reference sharing**, **shallow copy**, and **deep copy**.
 
-Một biến Java không chứa bản sao của object mà thường chứa tham chiếu đến object đó. Nếu hai biến cùng trỏ đến một ObjectNode, thay đổi qua biến này sẽ được nhìn thấy qua biến kia. Tương tự, nếu cùng một node con được gắn vào hai object cha, cả hai cây có thể cùng quan sát thay đổi bên trong node con đó.
+A Java variable does not hold a copy of an object; it typically holds a reference to that object. If two variables point to the same ObjectNode, changes through one variable are visible through the other. Similarly, if the same child node is attached to two parent objects, both trees can observe changes inside that child node.
 
-Jackson cung cấp deepCopy() để sao chép đệ quy một cây node. Dùng đúng cách giúp tạo snapshot độc lập, tránh side effect giữa các bước xử lý và giảm rủi ro khi chia sẻ dữ liệu giữa nhiều thành phần.
+Jackson provides deepCopy() to recursively copy a node tree. Using it properly helps create independent snapshots, avoid side effects between processing steps, and reduce risks when sharing data across components.
 
-## 1. Node container có thể thay đổi
+## 1. Mutable container nodes
 
-Trong Jackson tree model, các kiểu node có vai trò khác nhau:
+In Jackson's tree model, different node types serve different roles:
 
-- JsonNode là kiểu cơ sở để tham chiếu đến mọi loại giá trị JSON.
-- ObjectNode biểu diễn JSON object và cho phép thêm, sửa, xóa thuộc tính.
-- ArrayNode biểu diễn JSON array và cho phép thêm, thay thế, xóa phần tử.
-- Các node giá trị như TextNode, IntNode, BooleanNode và NullNode biểu diễn giá trị đơn.
+- JsonNode is the base type for referencing any kind of JSON value.
+- ObjectNode represents a JSON object and allows adding, modifying, and removing properties.
+- ArrayNode represents a JSON array and allows adding, replacing, and removing elements.
+- Value nodes such as TextNode, IntNode, BooleanNode, and NullNode represent scalar values.
 
-Ví dụ:
+For example:
 
 ~~~java
 ObjectNode profile = mapper.createObjectNode();
@@ -30,7 +30,7 @@ tags.add("java");
 tags.add("jackson");
 ~~~
 
-Cây profile có thể tiếp tục được chỉnh sửa:
+The profile tree can continue to be edited:
 
 ~~~java
 profile.put("active", false);
@@ -38,13 +38,13 @@ preferences.put("theme", "dark");
 tags.add("serialization");
 ~~~
 
-ObjectNode và ArrayNode giữ trạng thái có thể thay đổi trong bộ nhớ. Khi nhiều biến cùng tham chiếu đến một container, chúng cùng nhìn thấy trạng thái hiện tại của container đó.
+ObjectNode and ArrayNode hold mutable state in memory. When multiple variables reference the same container, they all observe the current state of that container.
 
-Các node scalar tiêu chuẩn như TextNode, IntNode, BooleanNode và NullNode được thiết kế bất biến. Việc chia sẻ các node giá trị này thường an toàn. Mối quan tâm chính là container node và những wrapper có thể chứa object Java mutable.
+Standard scalar nodes such as TextNode, IntNode, BooleanNode, and NullNode are designed to be immutable. Sharing these value nodes is generally safe. The primary concern is container nodes and wrappers that might hold mutable Java objects.
 
-## 2. Tham chiếu trong Java: hai biến có thể cùng trỏ đến một node
+## 2. References in Java: two variables can point to the same node
 
-Xét ví dụ:
+Consider an example:
 
 ~~~java
 ObjectNode original = mapper.createObjectNode();
@@ -54,7 +54,7 @@ ObjectNode alias = original;
 alias.put("status", "changed");
 ~~~
 
-Lệnh gán alias = original không tạo object mới. Cả hai biến đều trỏ đến cùng một ObjectNode.
+The assignment `alias = original` does not create a new object. Both variables point to the same ObjectNode.
 
 ~~~text
 original ─────┐
@@ -62,9 +62,9 @@ original ─────┐
 alias ────────┘
 ~~~
 
-Vì vậy, khi gọi alias.put(), dữ liệu được thay đổi trực tiếp trong object mà original cũng tham chiếu đến.
+Therefore, when calling `alias.put()`, the data is modified directly in the object that `original` also references.
 
-Có thể xác nhận bằng:
+You can verify with:
 
 ~~~java
 System.out.println(original.path("status").asText()); // changed
@@ -72,15 +72,15 @@ System.out.println(alias.path("status").asText());    // changed
 System.out.println(original == alias);                // true
 ~~~
 
-Đây là aliasing: nhiều tham chiếu cùng truy cập một object. Aliasing không phải lúc nào cũng xấu. Nó giúp tránh sao chép dữ liệu không cần thiết và cho phép nhiều thành phần cùng đọc một cấu trúc. Vấn đề xuất hiện khi một bên sửa node mà bên khác tưởng rằng dữ liệu của mình độc lập.
+This is aliasing: multiple references accessing the same object. Aliasing is not always bad. It avoids unnecessary data copying and allows multiple components to read the same structure. Problems arise when one side modifies a node while another side assumes its data is independent.
 
-Nếu cần một bản dữ liệu độc lập, phải tạo bản sao thay vì chỉ gán biến.
+If you need an independent copy of the data, create a copy rather than simply assigning a variable.
 
-## 3. Gắn node con vào nhiều object cũng tạo chia sẻ tham chiếu
+## 3. Attaching a child node to multiple objects also creates reference sharing
 
-Không chỉ việc gán hai biến mới tạo alias. Các API gắn node của Jackson như ObjectNode.set() cũng lưu node được truyền vào trong cây đích.
+Assigning two variables is not the only way to create aliases. Jackson node-attaching APIs such as ObjectNode.set() also store the passed node directly in the target tree.
 
-Ví dụ:
+For example:
 
 ~~~java
 ObjectNode sharedSettings = mapper.createObjectNode();
@@ -93,7 +93,7 @@ ObjectNode adminView = mapper.createObjectNode();
 adminView.set("settings", sharedSettings);
 ~~~
 
-Cả userView và adminView đều tham chiếu đến cùng sharedSettings:
+Both userView and adminView reference the same sharedSettings:
 
 ~~~text
 userView ── settings ──┐
@@ -101,22 +101,22 @@ userView ── settings ──┐
 adminView ─ settings ──┘
 ~~~
 
-Nếu sửa node con qua một nhánh:
+If the child node is modified through one branch:
 
 ~~~java
 ((ObjectNode) userView.path("settings")).put("theme", "dark");
 ~~~
 
-thì đọc qua nhánh còn lại cũng thấy giá trị dark:
+then reading through the other branch also sees the value dark:
 
 ~~~java
 String theme = adminView.path("settings").path("theme").asText();
 // dark
 ~~~
 
-Điều này xảy ra vì set() không tự động deep copy node con. Nó gắn tham chiếu node vào object cha.
+This happens because `set()` does not automatically deep copy the child node. It attaches the node reference to the parent object.
 
-Tương tự, khi thêm một node vào ArrayNode:
+Similarly, when adding a node to an ArrayNode:
 
 ~~~java
 ObjectNode item = mapper.createObjectNode();
@@ -129,22 +129,22 @@ ArrayNode secondList = mapper.createArrayNode();
 secondList.add(item);
 ~~~
 
-Hai array đang chứa cùng một ObjectNode. Sửa item qua một array sẽ được nhìn thấy qua array còn lại.
+Both arrays contain the same ObjectNode. Modifying `item` through one array will be visible through the other array.
 
-Nếu muốn hai nhánh độc lập, hãy deep copy node con trước khi gắn:
+If you want two independent branches, deep copy the child node before attaching:
 
 ~~~java
 userView.set("settings", sharedSettings.deepCopy());
 adminView.set("settings", sharedSettings.deepCopy());
 ~~~
 
-Hoặc tạo hai bản sao từ node nguồn tại thời điểm sử dụng. Cần lựa chọn dựa trên việc các nhánh có thực sự cần chia sẻ cập nhật hay không.
+Or create two copies from the source node at the time of use. The choice depends on whether the branches are actually supposed to share updates.
 
-## 4. Sao chép nông và sao chép sâu khác nhau thế nào?
+## 4. How do shallow copy and deep copy differ?
 
-Sao chép nông (shallow copy) tạo container mới nhưng các node con vẫn có thể được chia sẻ. Sao chép sâu (deep copy) tạo bản sao đệ quy cho các container con, để thay đổi cấu trúc ở một cây không ảnh hưởng cây còn lại.
+A shallow copy creates a new container, but child nodes can still be shared. A deep copy recursively copies child containers so structural changes in one tree do not affect the other.
 
-Giả sử cây nguồn:
+Suppose the source tree is:
 
 ~~~json
 {
@@ -158,7 +158,7 @@ Giả sử cây nguồn:
 }
 ~~~
 
-Một shallow copy ở cấp root có thể tạo ObjectNode mới nhưng dùng lại node settings và notifications:
+A shallow copy at the root level can create a new ObjectNode while reusing the `settings` and `notifications` nodes:
 
 ~~~text
 source ObjectNode
@@ -171,9 +171,9 @@ source ObjectNode
 shallow ObjectNode
 ~~~
 
-Hai root khác nhau, nhưng node settings bên trong vẫn là một object được chia sẻ.
+The two roots are different, but the `settings` node inside is still one shared object.
 
-Với deep copy:
+With a deep copy:
 
 ~~~text
 source ObjectNode
@@ -185,25 +185,25 @@ deep copy ObjectNode
   +-- settings: ObjectNode ── notifications: ObjectNode
 ~~~
 
-Mỗi container có thể thay đổi được sao chép riêng. Các giá trị scalar tiêu chuẩn bất biến có thể được tái sử dụng.
+Each mutable container is copied separately. Immutable standard scalar values can be reused.
 
-Bảng so sánh:
+Comparison table:
 
-| Đặc điểm | Shallow copy | Deep copy |
+| Characteristic | Shallow copy | Deep copy |
 |---|---|---|
-| Root container | Mới | Mới |
-| Container node lồng bên trong | Có thể dùng chung tham chiếu | Được sao chép đệ quy |
-| Thay đổi node con | Có thể ảnh hưởng cây nguồn | Không ảnh hưởng container tương ứng ở cây nguồn |
-| Chi phí bộ nhớ/thời gian | Thấp hơn | Cao hơn, tỷ lệ với kích thước cây |
-| Mục đích | Tạo view hoặc container mới nhưng cố ý chia sẻ nội dung | Tạo snapshot độc lập để chỉnh sửa riêng |
+| Root container | New | New |
+| Nested container nodes | May share references | Copied recursively |
+| Mutating child node | May affect source tree | Does not affect corresponding container in source tree |
+| Memory/time cost | Lower | Higher, proportional to tree size |
+| Purpose | Create a new view or container while intentionally sharing contents | Create an independent snapshot for separate editing |
 
-Shallow copy không nhất thiết là lỗi. Nó phù hợp khi chỉ muốn tạo một container mới nhưng vẫn muốn dùng chung một số node con. Tuy nhiên, nếu mục tiêu là độc lập hoàn toàn, shallow copy không đáp ứng yêu cầu.
+Shallow copy is not necessarily a bug. It is suitable when you only want a new container while still sharing certain child nodes. However, if the goal is complete independence, shallow copy does not satisfy the requirement.
 
-## 5. Dùng JsonNode.deepCopy() để sao chép sâu
+## 5. Using JsonNode.deepCopy() for deep copying
 
-JsonNode cung cấp phương thức deepCopy() để tạo bản sao của node và các container con có thể thay đổi.
+JsonNode provides the `deepCopy()` method to create a copy of the node and its mutable child containers.
 
-Ví dụ:
+For example:
 
 ~~~java
 ObjectNode original = mapper.createObjectNode();
@@ -217,7 +217,7 @@ notifications.put("email", true);
 ObjectNode copy = original.deepCopy();
 ~~~
 
-Sau đó thay đổi bản sao:
+Then modify the copy:
 
 ~~~java
 ((ObjectNode) copy.path("settings")).put("theme", "dark");
@@ -226,7 +226,7 @@ Sau đó thay đổi bản sao:
     .put("email", false);
 ~~~
 
-Cây nguồn vẫn giữ dữ liệu ban đầu:
+The source tree still retains its original data:
 
 ~~~java
 String originalTheme =
@@ -239,27 +239,27 @@ boolean originalEmail =
 // originalEmail = true
 ~~~
 
-Có thể dùng deepCopy() với biến kiểu JsonNode:
+You can use `deepCopy()` with a `JsonNode`-typed variable:
 
 ~~~java
 JsonNode source = mapper.readTree(json);
 JsonNode snapshot = source.deepCopy();
 ~~~
 
-Nếu biết root là ObjectNode hoặc ArrayNode, có thể giữ kiểu cụ thể:
+If you know the root is an ObjectNode or ArrayNode, you can preserve the specific type:
 
 ~~~java
 ObjectNode objectCopy = sourceObject.deepCopy();
 ArrayNode arrayCopy = sourceArray.deepCopy();
 ~~~
 
-Phương thức trả về kiểu node tương ứng nhờ generic type của API. Khi biến nguồn chỉ có kiểu JsonNode, dùng JsonNode cho bản sao sẽ rõ ràng và tránh ép kiểu không cần thiết.
+The method returns the matching node type thanks to the API's generic return type. When the source variable only has type JsonNode, using JsonNode for the copy is clean and avoids unnecessary casts.
 
-deepCopy() là cách chuẩn để sao chép cây Jackson. Không cần tự duyệt đệ quy mọi object và array nếu chỉ muốn tạo một bản sao độc lập.
+`deepCopy()` is the standard way to copy a Jackson tree. There is no need to recursively traverse every object and array yourself just to create an independent copy.
 
-## 6. Minh họa sự khác biệt bằng shallow copy và deep copy
+## 6. Demonstrating the difference between shallow copy and deep copy
 
-Có thể tự tạo shallow copy của ObjectNode bằng cách tạo object mới rồi gắn lại các node con:
+You can build a shallow copy of an ObjectNode manually by creating a new object and reattaching child nodes:
 
 ~~~java
 ObjectNode shallowCopy(ObjectNode source, ObjectMapper mapper) {
@@ -273,15 +273,15 @@ ObjectNode shallowCopy(ObjectNode source, ObjectMapper mapper) {
 }
 ~~~
 
-Trong ví dụ này, root mới được tạo nhưng entry.getValue() là tham chiếu node con từ source. Các container con vì vậy vẫn có thể được chia sẻ.
+In this example, a new root is created, but `entry.getValue()` is a child node reference from `source`. Nested containers can therefore still be shared.
 
-So sánh với deep copy:
+Compare with deep copy:
 
 ~~~java
 ObjectNode deep = source.deepCopy();
 ~~~
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ~~~java
 ObjectNode source = mapper.createObjectNode();
@@ -302,13 +302,13 @@ String deepTheme =
 // deepTheme = "light"
 ~~~
 
-Kết quả cho thấy shallow copy có root riêng nhưng node settings được dùng chung. deep copy giữ cấu trúc con độc lập.
+The result shows that the shallow copy has its own root, while the `settings` node is shared. Deep copy keeps the child structure independent.
 
-Một lưu ý: sao chép nông ở đây là ví dụ tự tạo bằng cách gắn lại các node con. Không nên mặc định rằng mọi API copy hoặc collection operation đều có cùng ngữ nghĩa. Hãy kiểm tra hợp đồng của phương thức cụ thể; với Jackson tree model, deepCopy() là lựa chọn rõ ràng khi cần sao chép đệ quy.
+Note: shallow copy here is a custom example built by reattaching child nodes. Do not assume all copy APIs or collection operations share the same semantics. Check the contract of each specific method; for Jackson's tree model, `deepCopy()` is the explicit choice when recursive copying is needed.
 
-## 7. Sao chép ArrayNode và các phần tử lồng nhau
+## 7. Copying ArrayNode and nested elements
 
-ArrayNode cũng có thể chứa ObjectNode, ArrayNode hoặc node giá trị. Chỉ tạo array mới rồi thêm lại các phần tử hiện có vẫn có thể tạo chia sẻ tham chiếu:
+An ArrayNode can also contain ObjectNodes, ArrayNodes, or value nodes. Creating a new array and re-adding existing elements still creates reference sharing:
 
 ~~~java
 ArrayNode source = mapper.createArrayNode();
@@ -324,42 +324,42 @@ for (JsonNode element : source) {
 }
 ~~~
 
-Root array shallow là object mới, nhưng phần tử first được dùng lại.
+The root array `shallow` is a new object, but element `first` is reused.
 
-Sửa phần tử qua shallow:
+Mutating the element through `shallow`:
 
 ~~~java
 ((ObjectNode) shallow.get(0)).put("quantity", 9);
 ~~~
 
-sẽ làm source nhìn thấy quantity bằng 9.
+causes `source` to see quantity equal to 9.
 
-Để tạo bản sao sâu:
+To create a deep copy:
 
 ~~~java
 ArrayNode deep = source.deepCopy();
 ~~~
 
-Hoặc nếu chỉ cần sao chép một phần tử:
+Or if you only need to copy a single element:
 
 ~~~java
 JsonNode copiedItem = source.get(0).deepCopy();
 ~~~
 
-Khi thêm phần tử vào một array khác:
+When adding an element to another array:
 
 ~~~java
 ArrayNode independent = mapper.createArrayNode();
 independent.add(source.get(0).deepCopy());
 ~~~
 
-Cách này giữ cấu trúc con độc lập.
+This keeps the child structure independent.
 
-Với array gồm các node scalar bất biến, chia sẻ phần tử giá trị thường không tạo side effect vì các node đó không bị sửa. Nhưng nếu array có object hoặc array con, cần sao chép sâu khi muốn tách biệt.
+For arrays containing immutable scalar nodes, sharing value elements normally produces no side effects because those nodes are not mutated. However, if the array contains child objects or arrays, deep copying is needed when isolation is required.
 
-## 8. setAll() không phải là deep copy
+## 8. setAll() is not a deep copy
 
-ObjectNode có các phương thức setAll() để đưa thuộc tính từ object khác vào object đích:
+ObjectNode provides `setAll()` methods to copy properties from another object into the target object:
 
 ~~~java
 ObjectNode source = mapper.createObjectNode();
@@ -369,17 +369,17 @@ ObjectNode target = mapper.createObjectNode();
 target.setAll(source);
 ~~~
 
-setAll() hữu ích khi muốn gộp các thuộc tính vào object khác. Tuy nhiên, nó không nên được hiểu là thao tác deep copy. Các node con được gắn vào target vẫn có thể là cùng tham chiếu với node con trong source.
+`setAll()` is useful when you want to merge properties into another object. However, it should not be treated as a deep copy operation. Child nodes attached to `target` may still be the same references as child nodes in `source`.
 
-Tương tự, khi tự thêm lại từng phần tử của ArrayNode bằng add(node), node được truyền vào vẫn là node hiện có.
+Similarly, manually re-adding each element of an ArrayNode with `add(node)` passes the existing node references.
 
-Nếu muốn tạo object độc lập, dùng:
+If you want to create an independent object, use:
 
 ~~~java
 ObjectNode target = source.deepCopy();
 ~~~
 
-Nếu muốn gộp các thuộc tính nhưng tách biệt subtree, có thể deep copy trước:
+If you want to merge properties while keeping subtrees isolated, you can deep copy first:
 
 ~~~java
 ObjectNode target = mapper.createObjectNode();
@@ -388,33 +388,33 @@ ObjectNode copiedFields = source.deepCopy();
 target.setAll(copiedFields);
 ~~~
 
-Hoặc sao chép từng node con khi gắn. Mục tiêu là đảm bảo mọi container có thể thay đổi ở cây đích không còn dùng chung với cây nguồn.
+Or copy each child node when attaching. The goal is to ensure no mutable container in the target tree is shared with the source tree.
 
-## 9. deepCopy() và node giá trị bất biến
+## 9. deepCopy() and immutable value nodes
 
-Một cây JSON có cả container và node giá trị. Khi deep copy:
+A JSON tree contains both containers and value nodes. During deep copy:
 
-- ObjectNode được tạo thành object mới.
-- ArrayNode được tạo thành array mới.
-- Các container con được sao chép đệ quy.
-- Các node giá trị bất biến tiêu chuẩn như TextNode, IntNode, BooleanNode và NullNode có thể được tái sử dụng.
+- ObjectNode is created as a new object.
+- ArrayNode is created as a new array.
+- Child containers are copied recursively.
+- Standard immutable value nodes such as TextNode, IntNode, BooleanNode, and NullNode may be reused.
 
-Việc tái sử dụng node scalar là an toàn vì không thể thay đổi nội dung của chúng thông qua API thông thường.
+Reusing scalar nodes is safe because their content cannot be modified through standard APIs.
 
-Tuy nhiên, tree model có thể chứa node đặc biệt như POJONode, node tùy biến hoặc wrapper giữ một object Java. Nếu object được bọc là mutable, deepCopy() của cây Jackson không đồng nghĩa với việc clone sâu mọi object Java tùy ý được bọc bên trong.
+However, a tree model can contain special nodes such as POJONode, custom nodes, or wrappers holding a Java object. If the wrapped object is mutable, `deepCopy()` on the Jackson tree should not be assumed to deep-clone arbitrary Java objects wrapped inside.
 
-Ví dụ, nếu một POJONode giữ một ArrayList, việc sao chép cây không nên được xem là cơ chế clone ArrayList đó. Hãy tự xác định chiến lược sao chép cho object Java được bọc hoặc tránh đưa object mutable vào tree nếu cần snapshot độc lập.
+For example, if a POJONode holds an ArrayList, copying the tree should not be viewed as a mechanism for cloning that ArrayList. Define an explicit copying strategy for wrapped Java objects or avoid putting mutable objects into the tree if independent snapshots are needed.
 
-Nói cách khác, deepCopy() bảo đảm sao chép cấu trúc node theo hợp đồng của node Jackson. Nó không thay thế một thư viện deep clone tổng quát cho mọi object Java nằm ngoài tree model.
+In other words, `deepCopy()` guarantees copying the node structure according to Jackson's node contract. It does not replace a general-purpose deep-cloning library for arbitrary Java objects living outside the tree model.
 
-## 10. equals() và == khi kiểm tra bản sao
+## 10. equals() and == when verifying copies
 
-Sau khi sao chép, hai cây có thể có nội dung giống nhau nhưng là hai object khác nhau.
+After copying, two trees may have identical content while being two distinct objects.
 
-- == kiểm tra hai biến có tham chiếu đến cùng object hay không.
-- equals() trên các node Jackson tiêu chuẩn so sánh cấu trúc và giá trị JSON.
+- `==` checks whether two variables reference the same object.
+- `equals()` on standard Jackson nodes compares JSON structure and values.
 
-Ví dụ:
+For example:
 
 ~~~java
 ObjectNode original = mapper.createObjectNode();
@@ -429,35 +429,35 @@ boolean sameContent = original.equals(copy);
 // sameContent = true
 ~~~
 
-Sau khi thay đổi bản sao:
+After modifying the copy:
 
 ~~~java
-copy.path("settings"); // node này vẫn thuộc bản sao
+copy.path("settings"); // this node still belongs to the copy
 ((ObjectNode) copy.path("settings")).put("theme", "dark");
 
 boolean stillEqual = original.equals(copy); // false
 ~~~
 
-Trong test, nên kiểm tra cả nội dung và sự độc lập:
+In tests, verify both content and independence:
 
 ~~~java
-assertEquals(original, copy);       // Nội dung ban đầu bằng nhau.
-assertNotSame(original, copy);       // Root không cùng tham chiếu.
+assertEquals(original, copy);       // Initial content is equal.
+assertNotSame(original, copy);       // Roots do not share the same reference.
 assertNotSame(
     original.get("settings"),
     copy.get("settings")
-);                                  // Container con độc lập.
+);                                  // Child containers are independent.
 ~~~
 
-Không nên dùng == để kiểm tra hai JSON tree có cùng dữ liệu. Ngược lại, chỉ dùng equals() cũng không chứng minh chúng độc lập về tham chiếu. Mỗi phép kiểm tra trả lời một câu hỏi khác nhau.
+Do not use `==` to check whether two JSON trees have the same data. Conversely, using `equals()` alone does not prove they are reference-independent. Each check answers a different question.
 
-Với node scalar bất biến, hai bản sao có thể dùng chung một instance. Do đó, không nên yêu cầu mọi node con, kể cả TextNode hoặc IntNode, đều phải khác tham chiếu sau deepCopy(). Hãy tập trung kiểm tra container mutable khi cần chứng minh khả năng chỉnh sửa độc lập.
+For immutable scalar nodes, two copies may share the same instance. Therefore, do not require every child node, including TextNode or IntNode, to have a distinct reference after `deepCopy()`. Focus checks on mutable containers when proving independent mutability.
 
-## 11. Dùng deep copy để tạo snapshot trước khi biến đổi
+## 11. Using deep copy to create snapshots before transforming
 
-Một trường hợp phổ biến là nhận JSON gốc, sau đó tạo nhiều phiên bản đầu ra khác nhau.
+A common scenario is receiving an original JSON document and then producing multiple different output versions.
 
-Ví dụ, hệ thống cần một payload nội bộ giữ đầy đủ dữ liệu và một payload công khai đã loại bỏ thông tin riêng tư:
+For example, a system needs an internal payload retaining all data and a public payload with private information stripped:
 
 ~~~java
 ObjectNode original = (ObjectNode) mapper.readTree(json);
@@ -469,9 +469,9 @@ publicPayload.remove("internalNote");
 publicPayload.remove("accessToken");
 ~~~
 
-Hai payload có thể được biến đổi độc lập. Nếu không deep copy, thao tác remove() trên một nhánh có thể làm thay đổi object gốc hoặc nhánh khác nếu cùng dùng một root.
+The two payloads can be transformed independently. Without deep copy, calling `remove()` on one branch could mutate the original object or the other branch if they shared a root.
 
-Một ví dụ khác là thêm metadata xử lý mà không sửa dữ liệu nguồn:
+Another example is adding processing metadata without modifying source data:
 
 ~~~java
 ObjectNode outgoing = incoming.deepCopy();
@@ -480,37 +480,37 @@ outgoing.put("processed", true);
 outgoing.put("processedAt", Instant.now().toString());
 ~~~
 
-incoming vẫn giữ nguyên, còn outgoing chứa thông tin bổ sung.
+`incoming` remains unchanged, while `outgoing` contains the added information.
 
-Snapshot hữu ích khi:
+Snapshots are useful when:
 
-- Một payload cần được gửi đến nhiều hệ thống với cấu trúc khác nhau.
-- Cần giữ bản gốc để audit hoặc so sánh.
-- Một pipeline có nhiều bước biến đổi độc lập.
-- Cần rollback hoặc đối chiếu trước/sau.
-- Test cần dữ liệu nền không bị thay đổi giữa các case.
+- One payload must be sent to multiple systems with different structures.
+- The original must be kept for auditing or comparison.
+- A pipeline has multiple independent transformation steps.
+- Rollback or before/after comparison is needed.
+- Tests require baseline data not to be altered across cases.
 
-Nếu không cần thay đổi cây, chỉ cần đọc chung một node có thể là đủ. Deep copy nên được tạo khi cần ranh giới sở hữu hoặc biến đổi độc lập, tránh sao chép mọi thứ theo thói quen.
+If no tree modification is needed, sharing a single node for reading may suffice. Deep copies should be created when ownership boundaries or independent mutations are needed, avoiding copying everything out of habit.
 
-## 12. Sao chép tại ranh giới giữa các thành phần
+## 12. Copying at boundaries between components
 
-Khi truyền JsonNode qua nhiều service, hãy xác định ai sở hữu quyền sửa node.
+When passing a JsonNode across multiple services, establish who owns the right to mutate the node.
 
-Một số mô hình phổ biến:
+Common patterns:
 
-**Một chủ sở hữu, các bên khác chỉ đọc.** Thành phần tạo cây giữ quyền sửa; các thành phần khác nhận tham chiếu chỉ để đọc theo quy ước. Đây là cách tiết kiệm bộ nhớ, nhưng quy ước phải được tuân thủ.
+**Single owner, others read-only.** The component creating the tree retains write ownership; other components receive references for reading only by convention. This saves memory, though the convention must be respected.
 
-**Mỗi thành phần có bản riêng.** Thành phần nhận dữ liệu tạo deep copy trước khi sửa. Cách này rõ ràng về quyền sở hữu và giảm side effect, đổi lại tốn thêm bộ nhớ và thời gian.
+**Each component has its own copy.** A component receiving data makes a deep copy before modifying. This makes ownership clear and reduces side effects, at the cost of extra memory and time.
 
-**Chuyển giao quyền sở hữu.** Một thành phần tạo cây rồi chuyển nó cho thành phần tiếp theo; thành phần trước không tiếp tục sử dụng hoặc sửa cây. Đây là quy ước kiến trúc, Java không tự cưỡng chế việc chuyển giao.
+**Ownership transfer.** One component builds a tree and passes it to the next component; the previous component stops using or mutating the tree. This is an architectural convention; Java does not enforce ownership transfer automatically.
 
-Có thể mô tả ranh giới:
+Boundaries can be illustrated as:
 
 ~~~text
 HTTP payload
     |
     v
-Parser tạo source tree
+Parser creates source tree
     |
     +---------------------+
     |                     |
@@ -524,15 +524,15 @@ Transformer A         Validator B
 Output tree
 ~~~
 
-Nếu Validator B chỉ đọc, không cần bản sao riêng. Nếu Validator B có thể sửa node hoặc gọi code không kiểm soát được, hãy xem xét sao chép trước khi chuyển giao.
+If Validator B only reads, it does not need its own copy. If Validator B might mutate nodes or call uncontrolled code, consider copying before handing over.
 
-Một API nhận JsonNode nên ghi rõ node có được phép thay đổi hay không. Vì Java không có kiểu read-only JsonNode chuyên biệt, đây thường là quy ước ở cấp interface, tài liệu và test.
+An API accepting JsonNode should document whether the node is allowed to be mutated. Because Java has no dedicated read-only JsonNode type, this is usually a convention at the interface, documentation, and test levels.
 
-## 13. Chia sẻ JsonNode giữa nhiều luồng
+## 13. Sharing JsonNode across multiple threads
 
-ObjectMapper có thể được chia sẻ giữa nhiều luồng sau khi cấu hình hoàn tất. Điều đó không có nghĩa mọi ObjectNode hoặc ArrayNode cũng an toàn khi nhiều luồng cùng sửa.
+ObjectMapper can be shared across multiple threads once configuration is complete. That does not mean any ObjectNode or ArrayNode is safe when multiple threads mutate it concurrently.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 ObjectNode shared = mapper.createObjectNode();
@@ -542,9 +542,9 @@ executor.submit(() -> shared.put("status", "worker-a"));
 executor.submit(() -> shared.put("status", "worker-b"));
 ~~~
 
-Hai luồng cùng ghi vào một container mutable. Kết quả phụ thuộc thứ tự thực thi và không thể xem là một quy trình cập nhật được đồng bộ.
+Two threads write concurrently to a mutable container. The outcome depends on execution order and cannot be considered a synchronized update workflow.
 
-Nếu mỗi luồng cần một bản dữ liệu để biến đổi, tạo deep copy trước khi gửi công việc:
+If each thread needs a data copy to transform, create a deep copy before submitting work:
 
 ~~~java
 ObjectNode taskAInput = shared.deepCopy();
@@ -554,28 +554,28 @@ executor.submit(() -> process(taskAInput));
 executor.submit(() -> process(taskBInput));
 ~~~
 
-Mỗi tác vụ có cây riêng. Những thay đổi trong taskAInput không ảnh hưởng taskBInput hoặc shared.
+Each task has its own tree. Modifications in `taskAInput` do not affect `taskBInput` or `shared`.
 
-Nếu nhiều luồng chỉ đọc cùng một cây và không có luồng nào sửa nó, việc chia sẻ thường đơn giản hơn. Hãy bảo đảm cây đã được xây dựng hoàn chỉnh trước khi công bố cho các luồng khác và không có mutation diễn ra trong thời gian đọc.
+If multiple threads only read the same tree and no thread mutates it, sharing is usually simpler. Ensure the tree is completely constructed before publishing to other threads and no mutation occurs during reads.
 
-Nếu cần cache JSON tree, có thể lưu một snapshot không bị sửa đổi theo quy ước. Khi một request cần biến đổi dữ liệu cache, tạo deep copy từ snapshot rồi sửa bản riêng. Không để request này thay đổi dữ liệu mà request khác đang đọc.
+If a JSON tree must be cached, you can store a snapshot that is never mutated by convention. When a request needs to transform cached data, create a deep copy from the snapshot and edit the private copy. Never let one request mutate data that another request is reading.
 
-## 14. Chi phí của deep copy và cách sử dụng hợp lý
+## 14. Cost of deep copy and reasonable usage
 
-Deep copy phải duyệt cấu trúc cây và tạo container mới cho các node có thể thay đổi. Vì vậy, thời gian và bộ nhớ tăng theo kích thước cây và số lượng container.
+Deep copy traverses the tree structure and allocates new containers for mutable nodes. Therefore, time and memory grow with tree size and container count.
 
-Nếu cây có nhiều cấp lồng nhau hoặc hàng trăm nghìn phần tử, sao chép liên tục trong mỗi bước có thể tạo áp lực bộ nhớ và garbage collection.
+If a tree has deep nesting or hundreds of thousands of elements, copying repeatedly at every step can create memory and garbage collection pressure.
 
-Một số cách giảm chi phí:
+Ways to reduce cost:
 
-- Chỉ deep copy khi cần thay đổi độc lập.
-- Nếu chỉ cần đọc, truyền node theo quy ước read-only.
-- Nếu chỉ cần thay đổi một phần nhỏ, cân nhắc tạo một object mới chứa phần cần thiết thay vì clone toàn bộ tài liệu.
-- Nếu payload rất lớn và cần xử lý tuần tự, xem xét Streaming API thay cho việc giữ toàn bộ tree.
-- Tránh deep copy lặp lại cùng một subtree trong một pipeline nếu một bản sao đã đủ cho toàn bộ nhánh xử lý.
-- Tạo snapshot ở ranh giới sở hữu rõ ràng, không copy tùy tiện trong mọi helper method.
+- Only deep copy when independent mutation is required.
+- If only reading is required, pass the node under a read-only convention.
+- If only a small portion changes, consider creating a new object containing just the needed portion instead of cloning the entire document.
+- If the payload is very large and needs sequential processing, consider the Streaming API instead of holding the full tree.
+- Avoid repeatedly deep copying the same subtree within a pipeline when a single copy suffices for the entire processing branch.
+- Create snapshots at clear ownership boundaries rather than copying arbitrarily in every helper method.
 
-Ví dụ chỉ cần giữ một phần metadata:
+Example keeping only a portion of metadata:
 
 ~~~java
 ObjectNode result = mapper.createObjectNode();
@@ -588,29 +588,29 @@ if (metadata != null) {
 }
 ~~~
 
-Ở đây, ứng dụng tạo một output mới và chỉ sao chép subtree metadata. Các trường khác không được giữ lại vì chúng không thuộc output cần thiết.
+Here, the application builds a new output and copies only the `metadata` subtree. Other fields are omitted because they do not belong to the required output.
 
-Nếu cần giữ toàn bộ cây rồi sửa nhiều chỗ, deepCopy() ở root thường đơn giản và ít sai sót hơn việc tự sao chép từng nhánh.
+If you need to keep the entire tree and modify multiple places, `deepCopy()` at the root is usually simpler and less error-prone than manually copying individual branches.
 
-## 15. Những giới hạn cần nhớ khi dùng deepCopy()
+## 15. Limitations to keep in mind when using deepCopy()
 
-deepCopy() giải quyết việc tách cấu trúc node, nhưng không làm thay các trách nhiệm khác:
+`deepCopy()` solves structural node separation, but does not take over other responsibilities:
 
-- Không xác thực JSON theo schema.
-- Không kiểm tra giá trị nghiệp vụ.
-- Không loại bỏ dữ liệu nhạy cảm.
-- Không đảm bảo object Java tùy ý nằm trong POJONode được clone.
-- Không biến cây thành immutable.
-- Không tự đồng bộ truy cập giữa nhiều luồng.
-- Không tạo bản sao của mọi tài nguyên bên ngoài mà node tùy biến có thể tham chiếu.
+- Does not validate JSON against a schema.
+- Does not check business values.
+- Does not strip sensitive data.
+- Does not guarantee arbitrary Java objects inside a POJONode are cloned.
+- Does not make the tree immutable.
+- Does not automatically synchronize access across threads.
+- Does not copy external resources that a custom node might reference.
 
-Sau khi deep copy, bản sao vẫn là ObjectNode hoặc ArrayNode có thể thay đổi. Nếu đưa bản sao cho nhiều thành phần cùng sửa, aliasing có thể xuất hiện trở lại bên trong chính bản sao đó.
+After deep copying, the copy is still a mutable ObjectNode or ArrayNode. If the copy is handed to multiple components that mutate it, aliasing can reappear inside the copy itself.
 
-Vì vậy, deep copy là công cụ để tạo một ranh giới sở hữu mới tại một thời điểm. Nó không phải cơ chế tự động bảo vệ cây khỏi mọi mutation về sau.
+Therefore, deep copy is a tool for establishing a new ownership boundary at a point in time. It is not an automatic mechanism protecting a tree from all future mutations.
 
-## 16. Kiểm tra tính độc lập bằng JUnit
+## 16. Testing independence with JUnit
 
-Một test nên chứng minh root và container con được sao chép, rồi xác nhận mutation không lan ngược về nguồn.
+A test should prove that the root and child containers are copied, and then confirm that mutations do not propagate back to the source.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -665,36 +665,35 @@ class JsonNodeCopyTest {
 }
 ~~~
 
-Test đầu tiên kiểm tra hai cây ban đầu có nội dung bằng nhau nhưng root và container con không cùng tham chiếu. Sau mutation, giá trị ở hai cây khác nhau.
+The first test checks that the two trees initially have equal content while their roots and child containers do not share references. After mutation, the values in the two trees differ.
 
-Test thứ hai xác nhận hành vi chia sẻ tham chiếu khi cùng một node con được gắn vào hai object cha. Đây là kiểm tra quan trọng để tránh hiểu nhầm rằng set() tự tạo bản sao.
+The second test confirms reference-sharing behavior when the same child node is attached to two parent objects. This is an important check to prevent mistakenly assuming `set()` automatically creates a copy.
 
-Có thể bổ sung test tương tự cho ArrayNode, nested array và snapshot trước khi chạy các transformer khác nhau. Với POJONode hoặc custom node, cần test riêng chiến lược sao chép của object Java được bọc.
+Similar tests can be added for ArrayNode, nested arrays, and snapshots before running different transformers. For POJONode or custom nodes, test the copying strategy for the wrapped Java object separately.
 
-## 17. Quy tắc thực hành khi làm việc với cây JSON
+## 17. Practical rules when working with JSON trees
 
-Khi nhận một JsonNode, hãy tự xác định:
+When receiving a JsonNode, determine:
 
-1. Thành phần nào sở hữu node và có quyền sửa nó?
-2. Những thành phần khác chỉ đọc hay cũng có thể sửa?
-3. Node có được gắn vào nhiều object hoặc array không?
-4. Có cần giữ snapshot của dữ liệu gốc không?
-5. Có object Java mutable được bọc trong node đặc biệt không?
-6. Cây có đủ nhỏ để deep copy toàn bộ hay chỉ cần copy một subtree?
+1. Which component owns the node and has permission to modify it?
+2. Are other components read-only, or can they also mutate?
+3. Is the node attached to multiple objects or arrays?
+4. Do we need to preserve a snapshot of the original data?
+5. Are there mutable Java objects wrapped in special nodes?
+6. Is the tree small enough to deep copy in full, or should only a subtree be copied?
 
-Một số quy tắc dễ áp dụng:
+Easy-to-apply rules:
 
-- Dùng phép gán biến khi muốn chia sẻ cùng một object và chấp nhận mutation chung.
-- Dùng set(), add() hoặc setAll() khi muốn gắn node hiện có và chấp nhận chia sẻ tham chiếu.
-- Dùng deepCopy() khi cần một cây độc lập để chỉnh sửa.
-- Dùng equals() để so sánh nội dung và == hoặc assertNotSame để kiểm tra identity.
-- Không sửa một cây đang được các luồng khác đọc.
-- Tạo snapshot trước khi truyền node cho code có thể thay đổi dữ liệu.
-- Không xem deepCopy() là cơ chế clone sâu cho object Java tùy ý được bọc trong tree.
+- Use variable assignment when you intend to share the same object and accept shared mutations.
+- Use `set()`, `add()`, or `setAll()` when attaching existing nodes and accepting shared references.
+- Use `deepCopy()` when you need an independent tree for editing.
+- Use `equals()` to compare content and `==` or `assertNotSame` to check identity.
+- Do not mutate a tree while other threads are reading it.
+- Create a snapshot before passing a node to code that might modify data.
+- Do not treat `deepCopy()` as a deep-cloning mechanism for arbitrary Java objects wrapped in the tree.
 
-## Kết luận
+## Conclusion
 
-ObjectNode và ArrayNode là các container mutable. Việc gán biến, gọi set(), add() hoặc gộp thuộc tính có thể khiến nhiều cây cùng tham chiếu đến một node con. Khi một nhánh sửa node đó, các nhánh còn lại có thể nhìn thấy thay đổi.
+ObjectNode and ArrayNode are mutable containers. Assigning variables, calling `set()`, `add()`, or merging properties can cause multiple trees to reference the same child node. When one branch mutates that node, other branches can observe the change.
 
-Dùng JsonNode.deepCopy() để tạo bản sao đệ quy của cây khi cần snapshot hoặc biến đổi độc lập. Hiểu rằng shallow copy chỉ tạo container mới còn subtree có thể được chia sẻ; các node scalar tiêu chuẩn bất biến có thể được tái sử dụng, nhưng wrapper chứa object Java mutable cần chiến lược riêng. Xác định rõ quyền sở hữu, tránh mutation đồng thời và kiểm tra cả nội dung lẫn identity sẽ giúp quản lý tree model an toàn và dễ dự đoán.
-
+Use `JsonNode.deepCopy()` to create a recursive copy of a tree when a snapshot or independent transformation is needed. Understand that shallow copy only creates a new container while subtrees may be shared; standard immutable scalar nodes can be reused, whereas wrappers holding mutable Java objects require their own strategy. Clearly defining ownership, avoiding concurrent mutations, and testing both content and identity will keep tree model management safe and predictable.

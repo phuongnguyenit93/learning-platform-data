@@ -1,19 +1,19 @@
-# Phân biệt thay đổi hàng loạt và thay đổi từng entity được quản lý
+# Distinguishing Bulk Modifications from Per-Entity Managed Modifications
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Nhóm kiến thức:** Truy vấn thay đổi
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Knowledge Group:** Bulk Queries
 
-Khi cần đổi trạng thái cho 50.000 đơn hàng đã quá hạn, ứng dụng JPA có ít nhất hai hướng triển khai:
+When you need to change the status of 50,000 overdue orders, a JPA application has at least two implementation paths:
 
-1. **Tải từng entity thành managed, gọi phương thức nghiệp vụ rồi để JPA dirty checking ghi thay đổi.**
-2. **Gửi một truy vấn bulk UPDATE trực tiếp tới cơ sở dữ liệu** bằng JPQL, CriteriaUpdate hoặc một API repository tương ứng.
+1. **Load each entity as managed, invoke a business method, and let JPA dirty checking persist changes.**
+2. **Send a bulk UPDATE query directly to the database** using JPQL, `CriteriaUpdate`, or a corresponding repository API.
 
-Hai hướng có thể tạo ra dữ liệu cuối cùng giống nhau trong trường hợp rất đơn giản, nhưng **khác nhau căn bản ở vòng đời entity, đồng bộ persistence context, optimistic locking, cascade, callbacks, transaction và chi phí thực thi**.
+Both paths may produce the same final data in a very simple case, yet **they differ fundamentally in entity lifecycle, persistence context synchronization, optimistic locking, cascades, callbacks, transactions, and execution cost**.
 
-Ví dụ đầu tiên:
+First example:
 
 ~~~java
-// Thay đổi từng managed entity.
+// Modifying each managed entity.
 List<SalesOrder> orders = em.createQuery(
     """
     select o
@@ -29,13 +29,13 @@ List<SalesOrder> orders = em.createQuery(
 for (SalesOrder order : orders) {
     order.expire(now);
 }
-// Dirty checking đưa thay đổi vào SQL tại flush/commit.
+// Dirty checking translates changes into SQL on flush/commit.
 ~~~
 
-Ví dụ thứ hai:
+Second example:
 
 ~~~java
-// Thay đổi hàng loạt, không load SalesOrder entities.
+// Bulk modification without loading SalesOrder entities.
 int affected = em.createQuery(
     """
     update SalesOrder o
@@ -51,28 +51,28 @@ int affected = em.createQuery(
 .executeUpdate();
 ~~~
 
-**Bulk UPDATE không gọi phương thức expire(now) cho từng SalesOrder**, cũng không tự làm cho các SalesOrder đã managed trong RAM nhận trạng thái mới. Đổi lại, nó có thể xử lý nhiều hàng qua một câu SQL tương ứng mà không cần tạo hàng nghìn Java entities.
+**Bulk UPDATE does not call `expire(now)` on each `SalesOrder`**, nor does it automatically update already-managed `SalesOrder` instances in RAM with the new status. In return, it can process many rows via a single corresponding SQL statement without instantiating thousands of Java entities.
 
-Bài học này xây dựng tư duy chọn đúng kỹ thuật cho từng mục tiêu, minh họa bằng **Jakarta Persistence (JPA)**, JPQL bulk DML, Criteria API và Spring Data JPA. Các ví dụ chủ yếu dùng entity SalesOrder để giữ nhất quán về nghiệp vụ.
+This lesson builds the mental model for choosing the right technique for each goal, illustrated with **Jakarta Persistence (JPA)**, JPQL bulk DML, Criteria API, and Spring Data JPA. The examples mainly use the `SalesOrder` entity to maintain business consistency.
 
-## 1. Bản đồ tư duy: hai con đường thay đổi dữ liệu
+## 1. Mental Map: Two Paths for Modifying Data
 
 ~~~text
-Yêu cầu: thay đổi các đơn hàng quá hạn
+Requirement: modify overdue orders
                     |
         +-----------+-----------+
         |                       |
         v                       v
-   Từng entity             Bulk DML query
+   Per entity              Bulk DML query
         |                       |
  SELECT / find           JPQL UPDATE/DELETE
         |                 CriteriaUpdate/Delete
         v                       |
  Managed SalesOrder             |
         |                       |
- domain method                 |
+ domain method                  |
         |                       |
- dirty checking                |
+ dirty checking                 |
         |                       |
         +-------> SQL <---------+
                    |
@@ -82,35 +82,35 @@ Yêu cầu: thay đổi các đơn hàng quá hạn
             commit / rollback
 ~~~
 
-Ở phía **managed entity**, JPA quản lý Java instances và chuyển những thay đổi state thành SQL. Ở phía **bulk DML**, query mô tả trực tiếp những database rows sẽ được cập nhật/xóa. Cả hai vẫn có thể chạy trong một transaction, nhưng bulk DML **bỏ qua phần lớn cơ chế vòng đời của từng managed entity**.
+On the **managed entity** side, JPA tracks Java instances and translates state changes into SQL. On the **bulk DML** side, the query directly specifies which database rows will be updated/deleted. Both can still run inside a transaction, yet bulk DML **skips most of the per-entity lifecycle mechanisms of managed entities**.
 
-### 1.1. Bảng so sánh nhanh
+### 1.1. Quick Comparison Table
 
-| Khía cạnh | Thay đổi từng managed entity | Bulk UPDATE/DELETE |
+| Aspect | Per-Entity Managed Modification | Bulk UPDATE/DELETE |
 |---|---|---|
-| Đọc entity vào Java | Thường có | Không bắt buộc |
-| Dirty checking | Có, với managed entity | Không áp cho các rows bulk xử lý |
-| Gọi domain method | Có thể thực hiện từng entity | Không tự gọi |
-| @PreUpdate / @PreRemove | Theo lifecycle callback tương ứng | Không gọi trên từng entity bởi bulk DML |
-| Entity listeners/auditing | Theo lifecycle JPA | Không tự chạy từng entity |
-| @Version | Provider thường kiểm tra khi update/remove entity versioned | Không tự áp optimistic locking cho từng row |
-| CascadeType.REMOVE | Có thể áp qua em.remove theo mapping | Không chạy ORM cascade như em.remove |
-| orphanRemoval | Theo thay đổi managed associations | Không tự chạy collection lifecycle |
-| Persistence context sau thay đổi | Tracking managed state | Có thể chứa entity stale |
-| Số SQL statements | Có thể nhiều UPDATE/DELETE, batching tùy provider | Thường một SQL DML tương ứng một bulk query |
-| Số hàng bị ảnh hưởng | Theo số entities được xử lý/ghi | executeUpdate() trả số lượng được báo theo JPA |
-| Validation/domain invariant | Có thể áp trong method/entity lifecycle | Phải biểu đạt/kiểm soát riêng |
-| DB constraints/triggers | Vẫn áp dụng | Vẫn áp dụng |
-| Transaction commit/rollback | Có | Có |
-| Phù hợp | Logic từng entity, aggregates, lifecycle | Thay đổi set-based đơn giản, số lượng lớn |
+| Loading entities into Java | Usually yes | Not required |
+| Dirty checking | Yes, for managed entities | Does not apply to bulk-processed rows |
+| Invoking domain methods | Can be executed per entity | Not automatically invoked |
+| `@PreUpdate` / `@PreRemove` | Per corresponding lifecycle callback | Not invoked per entity by bulk DML |
+| Entity listeners/auditing | Per JPA lifecycle | Not automatically run per entity |
+| `@Version` | Provider checks on update/remove of versioned entities | Does not automatically enforce row-level optimistic locking |
+| `CascadeType.REMOVE` | Can apply via `em.remove` per mapping | Does not run ORM cascade like `em.remove` |
+| `orphanRemoval` | Per changes to managed associations | Does not automatically run collection lifecycle |
+| Persistence context after change | Tracks managed state | May hold stale entities |
+| Number of SQL statements | Potentially many UPDATE/DELETEs, batching per provider | Usually one SQL DML per bulk query |
+| Affected row count | Per number of entities processed/written | `executeUpdate()` returns count reported by JPA |
+| Validation/domain invariants | Can be enforced in methods/entity lifecycle | Must be expressed/controlled separately |
+| DB constraints/triggers | Still enforced | Still enforced |
+| Transaction commit/rollback | Yes | Yes |
+| Suitable for | Per-entity logic, aggregates, lifecycle | Simple set-based changes, high volume |
 
-**Không nên coi bulk là phiên bản nhanh hơn nhưng tương đương 100% với vòng lặp em.remove hoặc dirty checking.** Nó có hợp đồng hành vi khác, nên quyết định phải bắt đầu từ tính đúng đắn nghiệp vụ.
+**Do not treat bulk as a faster but 100% equivalent version of an `em.remove` loop or dirty checking.** It has a different behavioral contract, so the decision must start from business correctness.
 
-## 2. Mô hình dữ liệu xuyên suốt bài học
+## 2. Data Model Used Throughout the Lesson
 
-Ta dùng đơn hàng **SalesOrder**. Một đơn hàng ở trạng thái CREATED có thời hạn xác nhận; khi thời hạn đã qua, hệ thống có thể chuyển nó thành EXPIRED.
+We use **`SalesOrder`**. An order in `CREATED` status has a confirmation deadline; once past that deadline, the system can transition it to `EXPIRED`.
 
-### 2.1. Enum OrderStatus
+### 2.1. `OrderStatus` Enum
 
 ~~~java
 package com.example.order;
@@ -123,7 +123,7 @@ public enum OrderStatus {
 }
 ~~~
 
-### 2.2. Entity SalesOrder
+### 2.2. `SalesOrder` Entity
 
 ~~~java
 package com.example.order;
@@ -200,11 +200,11 @@ public class SalesOrder {
 
         if (status != OrderStatus.CREATED) {
             throw new IllegalStateException(
-                "Chỉ đơn CREATED mới có thể hết hạn");
+                "Only CREATED orders can expire");
         }
         if (expiresAt == null || !expiresAt.isBefore(now)) {
             throw new IllegalStateException(
-                "Chưa đến thời điểm hết hạn");
+                "Expiration time has not passed yet");
         }
 
         status = OrderStatus.EXPIRED;
@@ -217,7 +217,7 @@ public class SalesOrder {
         if (status != OrderStatus.CANCELLED
                 && status != OrderStatus.EXPIRED) {
             throw new IllegalStateException(
-                "Chỉ đơn đã kết thúc mới được lưu trữ");
+                "Only terminal orders can be archived");
         }
 
         archivedAt = now;
@@ -225,9 +225,9 @@ public class SalesOrder {
 }
 ~~~
 
-Phương thức **expire** đại diện cho một quy tắc nghiệp vụ. Nó không đơn thuần set status: nó kiểm tra trạng thái hiện tại và thời hạn, rồi ghi closedAt.
+The **`expire`** method represents a business rule. It does not merely set `status`: it checks the current status and deadline, then records `closedAt`.
 
-### 2.3. Entity SalesOrderLine
+### 2.3. `SalesOrderLine` Entity
 
 ~~~java
 package com.example.order;
@@ -273,9 +273,9 @@ public class SalesOrderLine {
 }
 ~~~
 
-Ví dụ chỉ cần mô tả quan hệ line–order; khi xây aggregate thật, nên có helper trên SalesOrder để thêm/xóa line và đồng bộ cả hai phía của quan hệ.
+This example only needs to illustrate the line–order relationship; when building a real aggregate, add helpers on `SalesOrder` to add/remove lines and synchronize both sides of the relationship.
 
-### 2.4. Schema minh họa bằng PostgreSQL
+### 2.4. Illustrative PostgreSQL Schema
 
 ~~~sql
 CREATE TABLE sales_orders (
@@ -303,37 +303,37 @@ CREATE TABLE sales_order_lines (
 );
 ~~~
 
-Đây là SQL minh họa; cú pháp IDENTITY, kiểu timestamp và index phụ thuộc database. Cột **version** được dùng để giải thích optimistic locking. Với Hibernate và schema do migration quản lý, cần chắc chắn cơ chế khởi tạo và cập nhật version tương thích với mapping @Version.
+This is illustrative SQL; `IDENTITY` syntax, timestamp types, and indexes depend on the database. The **`version`** column is used to explain optimistic locking. With Hibernate and migration-managed schemas, ensure version initialization and updates match the `@Version` mapping.
 
-### 2.5. Tập dữ liệu ví dụ
+### 2.5. Sample Dataset
 
-| ID | Tenant | Status | expiresAt so với now | archivedAt |
+| ID | Tenant | Status | expiresAt vs. now | archivedAt |
 |---:|---:|---|---|---|
-| 1 | 10 | CREATED | Đã qua | NULL |
-| 2 | 10 | CREATED | Tương lai | NULL |
-| 3 | 10 | CONFIRMED | Đã qua | NULL |
-| 4 | 10 | CREATED | Đã qua | NULL |
-| 5 | 20 | CREATED | Đã qua | NULL |
-| 6 | 10 | CANCELLED | Đã qua | NULL |
+| 1 | 10 | CREATED | Past | NULL |
+| 2 | 10 | CREATED | Future | NULL |
+| 3 | 10 | CONFIRMED | Past | NULL |
+| 4 | 10 | CREATED | Past | NULL |
+| 5 | 20 | CREATED | Past | NULL |
+| 6 | 10 | CANCELLED | Past | NULL |
 | 7 | 10 | CREATED | NULL | NULL |
-| 8 | 10 | CREATED | Đã qua | Có timestamp |
+| 8 | 10 | CREATED | Past | Has timestamp |
 
-Nếu nghiệp vụ chỉ xử lý **tenant 10, status CREATED, expiresAt trước now và chưa archived**, tập đơn cần chuyển là **ID 1 và 4**. Query chỉ lọc status + expiresAt nhưng quên tenant/archivedAt có thể sửa dữ liệu ngoài phạm vi yêu cầu.
+If the business logic only processes **tenant 10, status CREATED, expiresAt before now, and not yet archived**, the orders to transition are **ID 1 and 4**. A query filtering only `status` + `expiresAt` while forgetting `tenant`/`archivedAt` can modify out-of-scope data.
 
-## 3. Thay đổi từng entity được quản lý: dirty checking
+## 3. Modifying Individual Managed Entities: Dirty Checking
 
-Khi JPA tải SalesOrder trong một persistence context đang hoạt động, entity trở thành **managed**. Provider theo dõi những thay đổi persistent state và đồng bộ chúng khi flush/commit.
+When JPA loads a `SalesOrder` inside an active persistence context, the entity becomes **managed**. The provider tracks changes to persistent state and synchronizes them at flush/commit.
 
 ~~~java
 SalesOrder order = em.find(SalesOrder.class, id);
 
 order.expire(now);
 
-// Không cần gọi em.merge(order) nếu order vẫn managed.
-// Flush/commit sẽ xử lý thay đổi theo cơ chế JPA.
+// No need to call em.merge(order) if order is still managed.
+// Flush/commit handles the changes via JPA mechanics.
 ~~~
 
-Một SQL update điển hình cho entity versioned có thể tương tự:
+A typical SQL update for a versioned entity might resemble:
 
 ~~~sql
 UPDATE sales_orders
@@ -344,9 +344,9 @@ WHERE id = ?
   AND version = ?;
 ~~~
 
-SQL thực tế phụ thuộc provider, chiến lược cập nhật và những column đang dirty. Điểm cần nhớ là JPA có thể sử dụng version gốc trong WHERE để phát hiện xung đột.
+Actual SQL depends on the provider, update strategy, and which columns are dirty. The key point is that JPA can use the original version in `WHERE` to detect conflicts.
 
-### 3.1. Ví dụ service Spring @Transactional
+### 3.1. Spring `@Transactional` Service Example
 
 ~~~java
 @Service
@@ -365,7 +365,7 @@ public class OrderLifecycleService {
         if (order == null
                 || !order.getTenantId().equals(tenantId)) {
             throw new IllegalArgumentException(
-                "Đơn hàng không tồn tại trong tenant");
+                "Order does not exist in tenant");
         }
 
         order.expire(now);
@@ -373,16 +373,16 @@ public class OrderLifecycleService {
 }
 ~~~
 
-Logic xác thực **tenantId** nằm trong service trước khi áp dụng domain method. Trong ứng dụng thật, tenantId phải bắt nguồn từ context xác thực/ủy quyền của server, không tin hoàn toàn vào ID do client tự gửi.
+Validation of **`tenantId`** happens inside the service before applying the domain method. In real applications, `tenantId` must originate from server-side authentication/authorization context rather than trusting a client-submitted ID unconditionally.
 
-Lợi ích:
-- Gọi quy tắc expire trên từng order;
-- @Version có thể phát hiện stale write;
-- Entity lifecycle callback tương ứng có thể được gọi;
-- Có thể đồng bộ domain events/audit ở service theo cơ chế phù hợp;
-- Các quan hệ/aggregate rules có thể được xử lý rõ.
+Benefits:
+- Invokes `expire` rules per order;
+- `@Version` can detect stale writes;
+- Applicable entity lifecycle callbacks can execute;
+- Domain events/auditing can be coordinated in the service properly;
+- Relationship/aggregate rules can be handled explicitly.
 
-### 3.2. Từng entity vẫn có thể xử lý một danh sách
+### 3.2. Entity-by-Entity Can Still Process a List
 
 ~~~java
 @Transactional
@@ -407,35 +407,35 @@ public int expireSelected(
 }
 ~~~
 
-Đây là **nhiều thay đổi entity theo từng instance**, không phải một truy vấn bulk UPDATE. Dù framework/driver có thể batch các SQL UPDATE khi flush, cơ chế dirty checking và lifecycle vẫn áp dụng cho từng managed entity.
+This performs **multiple per-instance entity modifications**, not a single bulk UPDATE query. Even if the framework/driver batches the SQL UPDATE statements on flush, dirty checking and lifecycle semantics still apply to each managed entity.
 
-### 3.3. SELECT trước khi sửa có chi phí
+### 3.3. Selecting Before Modifying Has Overhead
 
-Để gọi domain method, code thường phải load entity và đôi khi associations. Với 100.000 đơn, có thể phát:
-- Nhiều SELECT;
-- Nhiều Java entity allocations;
-- Managed snapshots và persistence context lớn;
-- Nhiều UPDATE statements;
-- N+1 nếu domain method đọc lazy relationships.
+To invoke domain methods, code usually loads entities and sometimes associations. For 100,000 orders, this can cause:
+- Many SELECTs;
+- Many Java entity allocations;
+- Large managed snapshots and persistence contexts;
+- Many UPDATE statements;
+- N+1 queries if domain methods read lazy relationships.
 
-Có thể cải thiện bằng pagination, fetch plan phù hợp, JDBC statement batching và flush/clear theo chunk, nhưng vẫn khác bản chất với bulk JPQL.
+This can be improved with pagination, proper fetch plans, JDBC statement batching, and chunked flush/clear, yet it remains fundamentally different from bulk JPQL.
 
-### 3.4. Managed entity không cần save mỗi lần
+### 3.4. Managed Entities Do Not Need `save` Every Time
 
 ~~~java
 SalesOrder managed = em.find(SalesOrder.class, id);
 managed.expire(now);
 ~~~
 
-Không cần gọi **repository.save(managed)** chỉ để JPA phát hiện thay đổi. Spring Data JPA save có semantics persist/merge tùy trạng thái entity; với managed entity đang nằm trong transaction, dirty checking đã đảm nhiệm việc ghi.
+There is no need to call **`repository.save(managed)`** just for JPA to detect changes. Spring Data JPA `save` has persist/merge semantics depending on entity state; for a managed entity inside a transaction, dirty checking already takes care of persistence.
 
-### 3.5. Không mọi setter đều tạo UPDATE
+### 3.5. Not Every Setter Generates an UPDATE
 
-Nếu một managed entity được gán lại đúng giá trị cũ, provider có thể nhận thấy không có persistent state thay đổi và không tạo SQL UPDATE. Vì thế không khẳng định “một entity duyệt qua vòng lặp luôn tạo một SQL UPDATE” hay callback PreUpdate nhất định chạy nếu không có thực tế cập nhật.
+If a managed entity is reassigned the exact same existing value, the provider may detect no persistent state changed and emit no SQL UPDATE. Thus never claim "iterating over an entity always generates a SQL UPDATE" or that `@PreUpdate` is guaranteed to run if no actual update occurs.
 
-## 4. Bulk JPQL UPDATE: thay đổi tập hàng không cần tải entity
+## 4. Bulk JPQL UPDATE: Modifying Rows Without Loading Entities
 
-JPA hỗ trợ **bulk update statement** bằng JPQL:
+JPA supports **bulk update statements** using JPQL:
 
 ~~~java
 int affected = em.createQuery(
@@ -456,11 +456,11 @@ int affected = em.createQuery(
 .executeUpdate();
 ~~~
 
-Với dataset, về mặt điều kiện logic **ID 1 và ID 4** khớp. Giá trị **affected** do executeUpdate trả về là số entity được báo là đã cập nhật theo API, không phải List<SalesOrder> và không phải số entity đã trở thành managed.
+With the dataset, logically **ID 1 and ID 4** match. The **`affected`** value returned by `executeUpdate` is the number of entities reported updated per the API, not `List<SalesOrder>` and not a count of entities that became managed.
 
-### 4.1. Cú pháp UPDATE JPQL
+### 4.1. JPQL UPDATE Syntax
 
-Dạng khái niệm:
+Conceptual form:
 
 ~~~text
 UPDATE EntityName alias
@@ -469,15 +469,15 @@ SET alias.property = expression,
 WHERE predicate
 ~~~
 
-Đặc điểm:
-- Dùng **entity name** SalesOrder, không dùng bảng sales_orders trực tiếp.
-- Dùng **persistent property** status, closedAt, tenantId.
-- Không có SELECT root.
-- Dữ liệu input dùng named parameters.
-- Gọi **Query.executeUpdate()**, không gọi getResultList().
-- Các giá trị được chuyển tới database mà không phải dựng managed entity cho từng row.
+Characteristics:
+- Uses **entity name** `SalesOrder`, not the table `sales_orders` directly.
+- Uses **persistent properties** `status`, `closedAt`, `tenantId`.
+- Has no `SELECT` root.
+- Input data uses named parameters.
+- Calls **`Query.executeUpdate()`**, not `getResultList()`.
+- Values are sent to the database without constructing managed entities per row.
 
-### 4.2. Có thể cập nhật nhiều thuộc tính trong một câu
+### 4.2. Multiple Attributes Can Be Updated in One Statement
 
 ~~~java
 em.createQuery(
@@ -494,11 +494,11 @@ em.createQuery(
 .executeUpdate();
 ~~~
 
-Ngay cả khi WHERE chỉ nhắm tới một ID, **đây vẫn là bulk UPDATE theo semantics JPA**, không phải entity update. Việc chỉ sửa một row không làm JPA tự chạy @PreUpdate hoặc optimistic version check.
+Even when `WHERE` targets a single ID, **this is still a bulk UPDATE under JPA semantics**, not an entity update. Modifying only one row does not make JPA automatically run `@PreUpdate` or optimistic version checks.
 
-### 4.3. Bulk UPDATE có thể dùng biểu thức
+### 4.3. Bulk UPDATE Can Use Expressions
 
-Giả sử entity có trường **retryCount Integer**, có thể tăng trực tiếp tại DB:
+Suppose an entity has an `Integer retryCount` field; it can be incremented directly in the DB:
 
 ~~~java
 update JobTask t
@@ -506,31 +506,31 @@ set t.retryCount = t.retryCount + 1
 where t.status = :waiting
 ~~~
 
-Ví dụ giả định có entity JobTask với các fields tương ứng. Đây là cách set-based atomic increment, không cần đọc retryCount về Java rồi cộng 1, nhưng vẫn phải hiểu NULL, overflow, concurrency và các rule của nghiệp vụ.
+This example assumes a `JobTask` entity with corresponding fields. It is a set-based atomic increment, avoiding reading `retryCount` into Java and adding 1, though you must still understand NULLs, overflow, concurrency, and business rules.
 
-### 4.4. Phép so sánh với NULL vẫn theo SQL
+### 4.4. Comparisons with NULL Follow SQL Semantics
 
-Điều kiện:
+The condition:
 
 ~~~java
 where o.expiresAt < :now
 ~~~
 
-không chọn orders có expiresAt NULL vì kết quả so sánh là UNKNOWN. Nếu nghiệp vụ xem expiresAt NULL là “không bao giờ hết hạn”, đây là điều đúng. Nếu có semantics khác, cần predicate rõ ràng chứ không xem NULL là một ngày rất xa hoặc rất sớm.
+does not select orders whose `expiresAt` is NULL because the comparison evaluates to UNKNOWN. If business logic treats a NULL `expiresAt` as "never expires", this is right. If different semantics are intended, write an explicit predicate rather than treating NULL as a very distant or very early date.
 
-### 4.5. Không tự gọi domain method
+### 4.5. Does Not Automatically Call Domain Methods
 
-Bulk UPDATE ở phần đầu tương đương phép chuyển dữ liệu **status = EXPIRED, closedAt = now** đối với rows khớp. Nó **không chạy**:
+The bulk UPDATE at the start corresponds to the data transformation **status = EXPIRED, closedAt = now** for matching rows. It **does not run**:
 
 ~~~java
 order.expire(now);
 ~~~
 
-nên mọi validation, audit, calculation, domain event hoặc side effect chỉ tồn tại trong expire() sẽ không được gọi. Nếu điều kiện chuyển trạng thái chỉ được biểu diễn bằng Java code mà không được chuyển thành WHERE/SET logic, bulk update có nguy cơ phá vỡ invariant.
+so any validation, auditing, calculation, domain event, or side effect existing only in `expire()` will not be invoked. If transition conditions are expressed only in Java code without being translated into `WHERE`/`SET` logic, bulk update risks breaking invariants.
 
-## 5. Bulk JPQL DELETE khác EntityManager.remove
+## 5. Bulk JPQL DELETE vs. `EntityManager.remove`
 
-Để xóa tất cả các đơn đã archived trước một thời điểm:
+To delete all orders archived before a cutoff timestamp:
 
 ~~~java
 int deleted = em.createQuery(
@@ -545,9 +545,9 @@ int deleted = em.createQuery(
 .executeUpdate();
 ~~~
 
-**Bulk DELETE tác động trực tiếp lên rows phù hợp trong database**, không gọi em.remove cho từng managed SalesOrder.
+**Bulk DELETE operates directly on matching rows in the database**, without calling `em.remove` for each managed `SalesOrder`.
 
-### 5.1. Xóa từng entity
+### 5.1. Deleting Individual Entities
 
 ~~~java
 SalesOrder order = em.find(SalesOrder.class, id);
@@ -557,16 +557,16 @@ if (order != null) {
 }
 ~~~
 
-Với em.remove(managed):
-- SalesOrder chuyển sang trạng thái removed theo JPA;
-- CascadeType.REMOVE hoặc CascadeType.ALL có thể lan tới children theo mapping;
-- @PreRemove/@PostRemove và entity listeners tương ứng có thể chạy;
-- ORM quản lý những thao tác xóa liên quan và thứ tự SQL;
-- Version check có thể áp dụng với versioned entity.
+With `em.remove(managed)`:
+- `SalesOrder` transitions to the removed state in JPA;
+- `CascadeType.REMOVE` or `CascadeType.ALL` can propagate to children per mapping;
+- `@PreRemove`/`@PostRemove` and entity listeners can run;
+- The ORM manages related deletions and SQL ordering;
+- Version checks can apply to versioned entities.
 
-### 5.2. Bulk DELETE không thực thi ORM cascade
+### 5.2. Bulk DELETE Does Not Execute ORM Cascades
 
-Trong ví dụ, SalesOrder có:
+In the example, `SalesOrder` has:
 
 ~~~java
 @OneToMany(
@@ -577,19 +577,19 @@ Trong ví dụ, SalesOrder có:
 private List<SalesOrderLine> lines;
 ~~~
 
-Nếu xóa bằng em.remove(order), CascadeType.REMOVE từ ALL có thể xóa lines qua lifecycle JPA.
+When deleting via `em.remove(order)`, `CascadeType.REMOVE` (included in `ALL`) deletes lines through the JPA lifecycle.
 
-Nhưng:
+However:
 
 ~~~java
 delete from SalesOrder o where o.id = :id
 ~~~
 
-**không kích hoạt** CascadeType.REMOVE hoặc orphanRemoval trên từng SalesOrderLine. Nếu bảng sales_order_lines còn FK tham chiếu order và DB không có ON DELETE CASCADE, câu DELETE có thể thất bại vì foreign key constraint.
+**does not trigger** `CascadeType.REMOVE` or `orphanRemoval` on individual `SalesOrderLine`s. If `sales_order_lines` still has an FK referencing the order and the DB lacks `ON DELETE CASCADE`, the DELETE statement may fail on the foreign key constraint.
 
-### 5.3. Database cascade khác JPA cascade
+### 5.3. Database Cascade Differs from JPA Cascade
 
-Nếu FK được định nghĩa:
+If the FK is defined as:
 
 ~~~sql
 FOREIGN KEY (order_id)
@@ -597,13 +597,13 @@ REFERENCES sales_orders(id)
 ON DELETE CASCADE
 ~~~
 
-database có thể tự xóa child rows khi DELETE parent. Nhưng đó là **DB constraint cascade**, không phải JPA lifecycle cascade; @PreRemove trên child không tự chạy theo các DELETE do database thực hiện.
+the database can automatically delete child rows when deleting the parent. However, that is a **DB constraint cascade**, not a JPA lifecycle cascade; `@PreRemove` on children does not run automatically for database-executed DELETEs.
 
-Không chuyển một ứng dụng dùng JPA cascade sang bulk DELETE chỉ vì “có cascade rồi” mà chưa xác định cascade thuộc tầng nào.
+Do not migrate an application relying on JPA cascades to bulk DELETE merely assuming "cascades are configured" without checking which layer owns the cascade.
 
-### 5.4. Soft delete là UPDATE, không phải DELETE
+### 5.4. Soft Delete Is an UPDATE, Not a DELETE
 
-Đánh dấu:
+Marking:
 
 ~~~java
 update SalesOrder o
@@ -613,9 +613,9 @@ where o.tenantId = :tenantId
   and o.archivedAt is null
 ~~~
 
-là một bulk UPDATE lưu trữ mềm, **không xóa row**. Điều kiện về các trạng thái kết thúc phải được xác định bởi business rules.
+is a soft-archiving bulk UPDATE, **not deleting the row**. Eligible terminal statuses must be defined by business rules.
 
-Trong ví dụ:
+In the example:
 
 ~~~java
 List<OrderStatus> terminalStatuses = List.of(
@@ -624,23 +624,23 @@ List<OrderStatus> terminalStatuses = List.of(
 );
 ~~~
 
-Dù có tên archivedAt, ứng dụng phải nhất quán trong tất cả query đọc để không hiển thị hàng đã lưu trữ nếu đó là policy. Bulk soft delete không tự động bổ sung WHERE archivedAt IS NULL vào mọi JPQL sau này.
+Even with `archivedAt`, the application must consistently filter out archived rows in all read queries if that is the policy. Bulk soft delete does not automatically append `WHERE archivedAt IS NULL` to every future JPQL query.
 
-### 5.5. Xóa có thể liên quan nhiều bảng
+### 5.5. Deletion Can Involve Multiple Tables
 
-Nếu cần xóa một Order aggregate gồm Lines, Payments, Audit logs và foreign keys, nên chọn một trong các chiến lược có chủ đích:
-- Từng entity em.remove với JPA cascade và callbacks;
-- DB ON DELETE CASCADE đã được thiết kế và kiểm thử;
-- Xóa theo thứ tự phụ thuộc bằng nhiều DML queries trong một transaction;
-- Archival/partitioning hoặc batch cleanup riêng.
+If an Order aggregate consisting of Lines, Payments, Audit logs, and foreign keys must be deleted, choose one intentional strategy:
+- Per-entity `em.remove` with JPA cascades and callbacks;
+- Designed and tested DB `ON DELETE CASCADE`;
+- Dependency-ordered deletion using multiple DML queries in one transaction;
+- Dedicated archival/partitioning or batch cleanup.
 
-Không dùng bulk DELETE parent rồi bỏ qua lỗi FK bằng cách tắt constraints.
+Never run bulk DELETE on a parent and bypass FK errors by disabling constraints.
 
-## 6. Khác biệt lớn nhất: persistence context không được tự đồng bộ
+## 6. Biggest Difference: The Persistence Context Is Not Synchronized Automatically
 
-Trong một persistence context, JPA duy trì **identity map**: một database entity identity tương ứng một managed instance.
+Within a persistence context, JPA maintains an **identity map**: one database entity identity corresponds to one managed instance.
 
-Giả sử:
+Suppose:
 
 ~~~java
 SalesOrder order = em.find(SalesOrder.class, orderId);
@@ -648,7 +648,7 @@ SalesOrder order = em.find(SalesOrder.class, orderId);
 System.out.println(order.getStatus()); // CREATED
 ~~~
 
-Sau đó bulk update database:
+Then bulk-update the database:
 
 ~~~java
 em.createQuery(
@@ -665,20 +665,20 @@ em.createQuery(
 .executeUpdate();
 ~~~
 
-Object **order** đang managed có thể vẫn chứa:
+The managed **`order`** object may still hold:
 
 ~~~java
 order.getStatus() == OrderStatus.CREATED
 ~~~
 
-dù database đã được UPDATE trong transaction.
+even though the database was updated inside the transaction.
 
-### 6.1. Vì sao vậy?
+### 6.1. Why?
 
-Bulk DML **không duyệt từng managed SalesOrder trong Java để gọi setters**. Provider gửi một DML statement tới DB và nhận số lượng rows; nó không có nghĩa vụ cập nhật mọi object Java tương ứng trong persistence context.
+Bulk DML **does not iterate through every managed `SalesOrder` in Java to invoke setters**. The provider sends a DML statement to the DB and receives a row count; it is not obligated to update all corresponding Java objects in the persistence context.
 
 ~~~text
-Persistence context trước bulk:
+Persistence context before bulk:
 SalesOrder#42 { status = CREATED }  [managed]
 
              bulk JPQL UPDATE
@@ -686,42 +686,42 @@ SalesOrder#42 { status = CREATED }  [managed]
                       v
 Database row #42 { status = EXPIRED }
 
-Persistence context ngay sau bulk:
-SalesOrder#42 { status = CREATED }  [vẫn managed, stale]
+Persistence context right after bulk:
+SalesOrder#42 { status = CREATED }  [still managed, stale]
 ~~~
 
-### 6.2. Find lại cùng ID chưa chắc giúp
+### 6.2. Calling `find` Again for the Same ID May Not Help
 
 ~~~java
 SalesOrder same = em.find(SalesOrder.class, orderId);
 ~~~
 
-Nếu context đang giữ SalesOrder#42, **em.find** có thể trả chính managed instance cũ từ identity map:
+If the context already holds `SalesOrder#42`, **`em.find`** may return the exact same old managed instance from the identity map:
 
 ~~~java
-same == order // true trong cùng persistence context.
+same == order // true within the same persistence context.
 ~~~
 
-Vì vậy gọi find lại mà không refresh/clear không bảo đảm đọc state mới của bulk update.
+Hence calling `find` again without refreshing or clearing does not guarantee reading the new state produced by a bulk update.
 
-### 6.3. Cách 1: refresh một managed entity
+### 6.3. Approach 1: Refresh a Managed Entity
 
 ~~~java
 em.refresh(order);
 
-System.out.println(order.getStatus()); // EXPIRED nếu DB đã ghi.
+System.out.println(order.getStatus()); // EXPIRED if DB wrote it.
 ~~~
 
-**em.refresh** nạp lại state của một managed entity từ database. Dùng khi bạn phải tiếp tục làm việc với chính reference đó và biết procedure/bulk update đã thay đổi row.
+**`em.refresh`** reloads a managed entity's state from the database. Use it when you must continue working with that exact reference and know a procedure/bulk update altered the row.
 
-Lưu ý:
-- refresh chỉ hợp lệ với managed entity;
-- có thể ghi đè những thay đổi Java chưa flush;
-- có thể phát SELECT;
-- không phải cách tốt để refresh 100.000 managed entities;
-- nếu bulk DELETE đã xóa row, refresh có thể báo lỗi khi entity không còn tồn tại.
+Notes:
+- `refresh` is valid only for managed entities;
+- It can overwrite unflushed Java changes;
+- It issues a `SELECT`;
+- It is not suitable for refreshing 100,000 managed entities;
+- If bulk DELETE removed the row, `refresh` may raise an error because the entity no longer exists.
 
-### 6.4. Cách 2: clear toàn persistence context
+### 6.4. Approach 2: Clear the Entire Persistence Context
 
 ~~~java
 em.clear();
@@ -730,32 +730,32 @@ SalesOrder reloaded =
     em.find(SalesOrder.class, orderId);
 ~~~
 
-Sau clear, old **order** trở thành detached và reloaded là một managed instance mới (nếu row còn tồn tại). **clear ảnh hưởng toàn context**, không chỉ orders bị bulk update. Những references ngoài vòng lặp vẫn còn là Java objects nhưng không còn được dirty checking.
+After `clear`, the old **`order`** becomes detached and `reloaded` is a fresh managed instance (if the row still exists). **`clear` affects the entire context**, not just the bulk-updated orders. References held outside remain Java objects, though no longer tracked by dirty checking.
 
-### 6.5. Cách 3: tách transaction/persistence context
+### 6.5. Approach 3: Separate Transactions/Persistence Contexts
 
-Một service được thiết kế thành các unit of work tách biệt có thể:
-1. Hoàn tất transaction đọc/sửa trước;
-2. Thực thi bulk DML trong transaction riêng;
-3. Dùng persistence context mới cho các truy vấn sau.
+A service designed around separate units of work can:
+1. Complete read/modify transactions first;
+2. Execute bulk DML in a dedicated transaction;
+3. Use a fresh persistence context for subsequent queries.
 
-Lựa chọn này có thể giảm nguy cơ dùng stale entities, nhưng phải xét atomicity và concurrency. Không chia transaction chỉ để tránh clear nếu nghiệp vụ đòi tất cả thao tác phải cùng rollback.
+This reduces the risk of using stale entities, though atomicity and concurrency must be evaluated. Do not split transactions solely to avoid `clear` if business rules require everything to roll back together.
 
-### 6.6. Stale state không chỉ ảnh hưởng getter
+### 6.6. Stale State Affects More Than Getters
 
-Nguy cơ lớn hơn việc hiển thị giá trị cũ: code có thể tiếp tục sửa object **order** đang stale:
+A bigger risk than displaying old values is continuing to mutate the stale **`order`** object:
 
 ~~~java
 order.archive(now);
 ~~~
 
-Nếu provider phát một UPDATE từ snapshot cũ mà không kiểm soát version, dữ liệu có thể bị ghi đè hoặc lỗi concurrency tùy mapping/provider. Với @Version mà bulk DML không tăng version, khả năng phát hiện xung đột cũng có thể suy yếu.
+If the provider issues an UPDATE from the old snapshot without version protection, data can be overwritten or fail concurrency checks depending on mapping/provider. If `@Version` exists and bulk DML did not increment it, conflict detection can also be weakened.
 
-**Không tiếp tục dùng managed entity stale sau bulk DML** nếu nó nằm trong phạm vi bulk thay đổi; làm mới context hoặc thiết kế transaction boundary rõ.
+**Do not continue using a stale managed entity after bulk DML** if it lies within the bulk modification scope; refresh the context or define clean transaction boundaries.
 
-## 7. Thứ tự an toàn: flush trước bulk, clear sau bulk
+## 7. Safe Sequence: Flush Before Bulk, Clear After Bulk
 
-Một trình tự thông dụng:
+A common pattern:
 
 ~~~java
 em.flush();
@@ -779,81 +779,81 @@ int affected = em.createQuery(
 em.clear();
 ~~~
 
-### 7.1. Vì sao flush trước?
+### 7.1. Why Flush Before?
 
-Nếu context có pending changes, mà bulk DML cũng đụng cùng bảng/rows, **thứ tự SQL** có thể ảnh hưởng kết quả. Flush trước bulk giúp DB thấy những thay đổi pending mà ứng dụng muốn được thực hiện trước câu bulk.
+If the context holds pending changes and bulk DML touches the same table/rows, **SQL ordering** can affect the outcome. Flushing before bulk ensures the DB sees pending changes the application intends to apply prior to the bulk statement.
 
-Ví dụ:
+Example:
 
 ~~~java
 SalesOrder managed = em.find(SalesOrder.class, id);
-// Một domain method đã đổi status nhưng chưa flush.
+// A domain method changed status, not yet flushed.
 
 em.flush();
 bulkUpdate(...);
 ~~~
 
-Tất nhiên, **flush không commit**: cả hai loại thay đổi vẫn có thể rollback cùng transaction.
+Of course, **flush does not commit**: both sets of changes can still roll back with the transaction.
 
-### 7.2. Vì sao không clear trước flush?
+### 7.2. Why Not Clear Before Flushing?
 
 ~~~java
 em.clear();
 em.flush();
 ~~~
 
-Clear tách các managed entities khỏi context; những thay đổi pending chưa được đồng bộ có thể bị mất khỏi luồng ghi. Nếu cần giữ chúng, phải flush trước clear.
+`clear` detaches managed entities from the context; unsynchronized pending changes can be lost from the write stream. To preserve them, flush before clearing.
 
-### 7.3. Vì sao clear sau bulk?
+### 7.3. Why Clear After Bulk?
 
-Sau bulk, các managed objects có thể không khớp database. Clear làm chúng detached, buộc code đọc lại bằng một context sạch nếu cần.
+After bulk, managed objects may no longer match the database. Clearing detaches them, forcing code to re-read via a clean context if needed.
 
-Nhưng clear cũng tách **các entity không liên quan**, ví dụ một Customer vừa được service tải để xử lý tiếp. Vì thế không nên gọi clear trong một helper ngầm mà không nói rõ side effect.
+However, `clear` also detaches **unrelated entities**, such as a `Customer` the service loaded for further work. Therefore, do not call `clear` inside a hidden helper without documenting the side effect.
 
-### 7.4. Flush mode AUTO không thay thế thiết kế rõ ràng
+### 7.4. Flush Mode AUTO Does Not Replace Explicit Design
 
-Tùy flush mode và provider, JPA có thể auto-flush trước một query. Tuy nhiên khi correctness phụ thuộc thứ tự UPDATE của managed entities và bulk DML, **explicit flush** thường làm flow dễ hiểu hơn. Không dùng FlushModeType.COMMIT với hy vọng mọi pending state luôn được bỏ qua một cách an toàn.
+Depending on flush mode and provider, JPA may auto-flush before a query. Still, when correctness depends on the order between managed entity UPDATEs and bulk DML, an **explicit flush** makes the flow easier to understand. Do not use `FlushModeType.COMMIT` hoping all pending state can safely be ignored.
 
-### 7.5. Flush sau bulk có giải quyết stale state không?
+### 7.5. Does Flushing After Bulk Fix Stale State?
 
-Không. **em.flush() sau bulk không tự cập nhật Java instances** tương ứng. Nó chủ yếu đồng bộ các dirty managed state đang có, thậm chí có nguy cơ ghi đè dữ liệu nếu chúng stale.
+No. **`em.flush()` after bulk does not automatically update Java instances**. It primarily synchronizes existing dirty managed state, even risking overwriting data if they are stale.
 
-Để xử lý stale state, dùng refresh/clear hoặc persistence context mới. Flush là chiều **Java managed → DB**, còn refresh là chiều **DB → managed Java** cho một entity.
+To fix stale state, use `refresh`/`clear` or a fresh persistence context. Flush pushes **Java managed → DB**, whereas `refresh` pulls **DB → managed Java** for an entity.
 
-### 7.6. Nếu service có nhiều bước liên quan
+### 7.6. When a Service Has Multiple Related Steps
 
 ~~~text
-A. Sửa managed Customer
+A. Modify managed Customer
 B. Bulk expire SalesOrders
-C. Tiếp tục sửa Customer
+C. Continue modifying Customer
 D. Commit
 ~~~
 
-Nếu gọi clear ở B, Customer từ A cũng detached; bước C sẽ không được dirty checking trừ khi nạp lại. Tùy nghiệp vụ:
-- Flush trước B, clear sau B, rồi find lại Customer;
-- Hoặc tổ chức B ở một boundary/context khác phù hợp;
-- Hoặc dùng refresh có mục tiêu thay vì clear toàn context, khi số entity bị ảnh hưởng nhỏ và biết rõ phạm vi.
+If `clear` is called at B, `Customer` from A is also detached; changes at C will not be dirty-checked unless reloaded. Depending on business logic:
+- Flush before B, clear after B, then re-find `Customer`;
+- Or isolate B in another appropriate boundary/context;
+- Or use targeted `refresh` instead of clearing the whole context when affected entities are few and scope is well-known.
 
-## 8. @Version: optimistic locking khác nhau ra sao?
+## 8. `@Version`: How Does Optimistic Locking Differ?
 
-Với managed entity versioned:
+For a versioned managed entity:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-JPA có thể sử dụng version trong UPDATE để phát hiện người khác đã sửa entity kể từ lúc load.
+JPA can use `version` in UPDATE statements to detect if someone else modified the entity since it was loaded.
 
-### 8.1. Managed update thường có version check
+### 8.1. Managed Updates Typically Check Version
 
-Giả sử:
-- Transaction A tải SalesOrder#42 version=5.
-- Transaction B tải SalesOrder#42 version=5.
-- B cập nhật/commit, version lên 6.
-- A cố ghi lại bản version=5.
+Suppose:
+- Transaction A loads `SalesOrder#42` at `version=5`.
+- Transaction B loads `SalesOrder#42` at `version=5`.
+- B updates/commits, advancing `version` to `6`.
+- A attempts to save its `version=5` copy.
 
-JPA thường tạo SQL về mặt logic:
+JPA logically generates SQL like:
 
 ~~~sql
 UPDATE sales_orders
@@ -862,9 +862,9 @@ SET status = 'EXPIRED',
 WHERE id = 42 AND version = 5;
 ~~~
 
-Nếu không còn row version=5, provider phát hiện stale write và báo **OptimisticLockException** ở flush/commit hoặc điểm phù hợp. Transaction lỗi cần rollback; không tiếp tục ghi như không có gì xảy ra.
+If no row has `version=5`, the provider detects the stale write and raises **`OptimisticLockException`** at flush/commit or the appropriate point. The failed transaction must roll back; do not continue writing as if nothing happened.
 
-### 8.2. Bulk UPDATE không tự áp @Version
+### 8.2. Bulk UPDATE Does Not Automatically Apply `@Version`
 
 ~~~java
 update SalesOrder o
@@ -872,17 +872,17 @@ set o.status = :expired
 where o.id = :id
 ~~~
 
-Câu này **không tự thêm** điều kiện:
+This query **does not automatically append**:
 
 ~~~sql
 AND version = :expectedVersion
 ~~~
 
-và không tự tăng version theo cơ chế managed entity optimistic locking. Việc entity class có @Version **không biến bulk JPQL UPDATE thành từng versioned entity update**.
+and does not auto-increment version using managed-entity optimistic locking mechanics. Having `@Version` on the entity class **does not turn bulk JPQL UPDATE into versioned per-entity updates**.
 
-### 8.3. Có thể tăng version thủ công trong bulk
+### 8.3. Manual Version Increment in Bulk
 
-Với version là Long, khi thiết kế cho phép:
+With a `Long` version, when design permits:
 
 ~~~java
 int changed = em.createQuery(
@@ -903,11 +903,11 @@ int changed = em.createQuery(
 .executeUpdate();
 ~~~
 
-Cách này làm các managed snapshots đã load version cũ có thể gặp conflict nếu cố UPDATE tiếp. Nhưng đây là **tăng version thủ công**, không đồng nghĩa JPA tự kiểm tra version của từng row được bulk update.
+This causes managed snapshots holding the old version to hit conflicts if they try to update afterward. However, this is a **manual version increment**—it does not mean JPA automatically checks the version of every bulk-updated row.
 
-### 8.4. Version predicate cho cập nhật có điều kiện một row
+### 8.4. Version Predicate for Conditional Single-Row Update
 
-Nếu API muốn cập nhật SalesOrder#42 chỉ khi version vẫn là 5:
+If an API should update `SalesOrder#42` only while version is still 5:
 
 ~~~java
 int changed = em.createQuery(
@@ -931,31 +931,31 @@ int changed = em.createQuery(
 .executeUpdate();
 
 if (changed != 1) {
-    // Không có row khớp version/trạng thái/tenant,
-    // không khẳng định ngay là chỉ do version conflict.
+    // No row matched version/status/tenant;
+    // do not assert immediately that it was only a version conflict.
     throw new IllegalStateException(
-        "Đơn không tồn tại, không đúng trạng thái hoặc đã đổi");
+        "Order does not exist, has wrong status, or has changed");
 }
 ~~~
 
-Đây là mô hình **compare-and-set** ở database, hữu ích cho conditional transitions. Nhưng cần xác định:
-- Có đúng một row theo ID;
-- Kết quả 0 có thể do tenant, status hoặc version;
-- @PreUpdate/domain method vẫn bị bypass;
-- Context phải được làm mới sau bulk;
-- Dùng transaction và DB constraints phù hợp.
+This is the database **compare-and-set** pattern, useful for conditional transitions. Still, ensure:
+- There is at most one row per ID;
+- A result of `0` may be due to tenant, status, or version;
+- `@PreUpdate`/domain methods are still bypassed;
+- The context is refreshed after bulk;
+- Proper transactions and DB constraints are used.
 
-### 8.5. Tăng version không tự bảo vệ invariant nhiều hàng
+### 8.5. Incrementing Version Does Not Protect Multi-Row Invariants
 
-Một business rule như “không được oversell hàng tồn kho qua nhiều đơn” liên quan nhiều rows. Tăng SalesOrder.version không đảm bảo tồn kho Product được bảo vệ. Cần thiết kế transactional locking, atomic conditional UPDATE, constraint hoặc phương pháp concurrency riêng cho dữ liệu liên quan.
+A business rule like "do not oversell inventory across multiple orders" spans multiple rows. Incrementing `SalesOrder.version` does not protect `Product` stock. Design transactional locking, atomic conditional UPDATEs, constraints, or dedicated concurrency mechanisms for related data.
 
-### 8.6. Khi version không phải số nguyên
+### 8.6. When Version Is Not an Integer
 
-Các provider/JPA có thể hỗ trợ version kiểu khác, như timestamp. Không dùng phép cộng **version + 1** nếu version không phải numeric phù hợp. Chọn cơ chế tương thích provider và schema.
+Providers/JPA can support other version types, such as timestamps. Do not use **`version + 1`** if version is not a compatible numeric type. Choose a strategy compatible with your provider and schema.
 
-## 9. Entity callbacks, Bean Validation và auditing
+## 9. Entity Callbacks, Bean Validation, and Auditing
 
-Thay đổi managed entity có thể đi qua JPA lifecycle events:
+Modifying managed entities can go through JPA lifecycle events:
 
 ~~~java
 @EntityListeners(OrderAuditListener.class)
@@ -965,26 +965,26 @@ public class SalesOrder {
 }
 ~~~
 
-Listener ví dụ:
+Example listener:
 
 ~~~java
 public class OrderAuditListener {
 
     @PreUpdate
     public void beforeUpdate(SalesOrder order) {
-        // Chỉ là ví dụ lifecycle callback.
+        // Illustrative lifecycle callback only.
     }
 
     @PreRemove
     public void beforeRemove(SalesOrder order) {
-        // Chỉ là ví dụ lifecycle callback.
+        // Illustrative lifecycle callback only.
     }
 }
 ~~~
 
-Khi JPA cập nhật managed entity bằng dirty checking, callback tương ứng có thể chạy. Khi em.remove, remove callbacks có thể chạy.
+When JPA updates a managed entity via dirty checking, the corresponding callback can run. On `em.remove`, remove callbacks can run.
 
-### 9.1. Bulk DML không gọi callback từng entity
+### 9.1. Bulk DML Does Not Invoke Per-Entity Callbacks
 
 ~~~java
 update SalesOrder o
@@ -992,40 +992,40 @@ set o.status = :expired
 where ...
 ~~~
 
-không load mỗi SalesOrder rồi gọi @PreUpdate hoặc @PostUpdate trên từng Java instance. Tương tự, bulk DELETE không gọi @PreRemove/@PostRemove theo từng entity.
+does not load each `SalesOrder` to invoke `@PreUpdate` or `@PostUpdate` on each Java instance. Likewise, bulk DELETE does not invoke `@PreRemove`/`@PostRemove` per entity.
 
-Hệ quả:
-- Audit fields đặt qua listener có thể không được cập nhật;
-- Logic tính toán phụ thuộc callback không chạy;
-- Các kiểm tra gắn với entity method/listener bị bỏ qua;
-- Entity-level validation tích hợp vào lifecycle không được thực hiện cho từng row theo cách managed update.
+Consequences:
+- Audit fields set via listeners will not be updated;
+- Computation logic inside callbacks will not run;
+- Checks tied to entity methods/listeners are bypassed;
+- Lifecycle-integrated entity-level validation is not performed per row as in managed updates.
 
-### 9.2. Database constraints vẫn chạy
+### 9.2. Database Constraints Still Run
 
-Nếu table có:
+If the table has:
 
 ~~~sql
 CHECK (total_amount >= 0)
 ~~~
 
-thì bulk UPDATE đặt total_amount âm có thể bị DB từ chối giống các đường ghi khác. Database FK, UNIQUE, CHECK, NOT NULL và triggers là lớp bảo vệ chung cho tất cả SQL statements.
+a bulk UPDATE setting a negative `total_amount` will be rejected by the DB just like any other write path. Database FK, `UNIQUE`, `CHECK`, `NOT NULL`, and triggers form a shared safeguard across all SQL statements.
 
-Tuy nhiên **DB constraint không tự thay thế mọi business invariant**, đặc biệt những logic liên quan trạng thái, role, hoạt động bên ngoài DB hoặc nhiều bảng.
+However, **DB constraints do not replace all business invariants**, especially logic involving state machines, roles, off-DB actions, or multiple tables.
 
-### 9.3. DB trigger khác JPA callback
+### 9.3. DB Triggers Differ from JPA Callbacks
 
-Một database trigger có thể chạy khi bulk SQL UPDATE tác động rows, nhưng đó là **trigger của database**. Nó không tương đương một @PreUpdate Java method:
-- Chạy ở môi trường khác;
-- Có quyền và lỗi khác;
-- Thời điểm/chi tiết ghi log khác;
-- Không tự truy cập Java domain service;
-- Có thể áp dụng với mọi đường ghi SQL.
+A database trigger can fire when a bulk SQL UPDATE modifies rows, but it is a **database trigger**. It is not equivalent to a Java `@PreUpdate` method:
+- Runs in a different environment;
+- Has different permissions and error handling;
+- Has different logging timing/granularity;
+- Cannot directly access Java domain services;
+- Applies across all SQL write paths.
 
-Nếu audit bắt buộc với cả ORM, SQL thủ công và procedure, cần kiến trúc audit chung có chủ đích: DB triggers, outbox, application service hoặc tổ hợp phù hợp.
+If auditing is mandatory across ORM, manual SQL, and stored procedures, design a deliberate unified audit architecture: DB triggers, outbox, application services, or an appropriate combination.
 
-### 9.4. Spring Data auditing không tự cập nhật mọi bulk DML
+### 9.4. Spring Data Auditing Does Not Automatically Update on Bulk DML
 
-Các annotation như **@LastModifiedDate** thường dựa vào auditing listener/lifecycle callback. Một bulk update không tự đi qua callback đó. Nếu yêu cầu changedAt, updatedAt hoặc modifiedBy, có thể cần set trực tiếp trong bulk statement:
+Annotations like **`@LastModifiedDate`** typically rely on auditing listeners/lifecycle callbacks. A bulk update does not automatically pass through those callbacks. When `changedAt`, `updatedAt`, or `modifiedBy` is required, assign it explicitly in the bulk statement:
 
 ~~~java
 update SalesOrder o
@@ -1035,25 +1035,25 @@ set o.status = :expired,
 where ...
 ~~~
 
-Ví dụ giả định entity có persistent field updatedAt. Nếu chưa mapping trường ấy thì không đưa nó vào query đang chạy.
+This example assumes the entity has a persistent field `updatedAt`. If that field is not mapped, do not include it in the running query.
 
-### 9.5. Domain events cũng không tự phát
+### 9.5. Domain Events Are Not Emitted Automatically Either
 
-Nếu method **expire(now)** ghi domain event hoặc application service gửi event theo mỗi order, bulk UPDATE sẽ không gọi method đó. Đừng tự gửi N sự kiện sau bulk chỉ từ affected count nếu không biết IDs thực tế.
+If **`expire(now)`** records a domain event or an application service emits an event per order, bulk UPDATE does not call that method. Never emit N events after a bulk operation solely from the affected count without knowing the actual IDs.
 
-Khi cần publish events bảo đảm sau commit, cân nhắc:
-- Lấy tập IDs đã chọn trong transaction thích hợp rồi ghi outbox;
-- Dùng database transactional outbox phù hợp;
-- Thiết kế transition table/batch event;
-- Tách bulk job và event generation có thể retry/idempotent.
+When reliable post-commit event publishing is required, consider:
+- Selecting target IDs in an appropriate transaction and writing an outbox;
+- Using an appropriate database transactional outbox;
+- Designing a transition/batch event table;
+- Separating the bulk job and idempotent/retryable event generation.
 
-Không gửi email/webhook dựa trên việc executeUpdate trả số dương **trước khi transaction commit thành công**.
+Do not send emails/webhooks based on `executeUpdate` returning a positive number **before the transaction commits successfully**.
 
-## 10. Cascade, orphanRemoval và aggregate invariants
+## 10. Cascade, `orphanRemoval`, and Aggregate Invariants
 
-Với SalesOrder có SalesOrderLines, thay đổi từng entity cho phép JPA áp mapping lifecycle theo aggregate.
+With `SalesOrder` owning `SalesOrderLine`s, per-entity modifications let JPA apply aggregate lifecycle mappings.
 
-### 10.1. em.remove và cascade
+### 10.1. `em.remove` and Cascade
 
 ~~~java
 SalesOrder order = em.find(SalesOrder.class, id);
@@ -1063,7 +1063,7 @@ if (order != null) {
 }
 ~~~
 
-Khi mapping cascade=ALL, provider có thể xử lý remove cho children được mapping. Những callbacks của children tương ứng có thể chạy theo lifecycle.
+With `cascade=ALL`, the provider handles removal of mapped children. Corresponding child callbacks can execute per lifecycle.
 
 Bulk:
 
@@ -1072,37 +1072,37 @@ delete from SalesOrder o
 where o.id = :id
 ~~~
 
-không chạy ORM cascade. Vì vậy nếu FK trong sales_order_lines tham chiếu order, câu delete có thể thất bại.
+does not run ORM cascades. Thus if an FK in `sales_order_lines` references `order`, the delete statement may fail.
 
-### 10.2. orphanRemoval là lifecycle cho managed relationship
+### 10.2. `orphanRemoval` Is a Managed Relationship Lifecycle
 
-Nếu một line bị bỏ khỏi collection trong managed SalesOrder, orphanRemoval=true có thể dẫn đến DELETE child ở flush theo semantics mapping. Bulk UPDATE trạng thái SalesOrder **không duyệt collection để tìm orphan**.
+If a line is removed from a managed `SalesOrder`'s collection, `orphanRemoval=true` can delete the child on flush per mapping semantics. Bulk-updating `SalesOrder` status **does not inspect collections for orphans**.
 
-Ngược lại, gọi bulk DELETE parent không tự làm orphanRemoval trên children. Không nhầm orphanRemoval với DB ON DELETE CASCADE.
+Conversely, calling bulk DELETE on the parent does not automatically perform `orphanRemoval` on children. Do not confuse `orphanRemoval` with DB `ON DELETE CASCADE`.
 
-### 10.3. Không nạp toàn bộ aggregate chỉ để đổi một cờ nếu không cần
+### 10.3. Do Not Load an Entire Aggregate Just to Flip a Flag Unnecessarily
 
-Một đơn có 10.000 lines. Nếu nghiệp vụ chỉ cần set archivedAt khi trạng thái đã kết thúc và không có callback/cascade đặc biệt, việc fetch cả OrderLines để cập nhật một field có thể rất tốn RAM/SQL.
+An order has 10,000 lines. If business logic only needs to set `archivedAt` once terminal status is reached and no special callbacks/cascades apply, fetching all `OrderLine`s to update one field can waste significant RAM and SQL.
 
-Nhưng nếu archive là transition cần:
-- Kết chuyển số dư;
-- Tạo credit note;
-- Kiểm tra từng line;
-- Phát một audit event cho mỗi child;
+However, if archiving is a transition that must:
+- Reconcile balances;
+- Generate credit notes;
+- Validate each line;
+- Emit an audit event per child;
 
-thì bulk update đơn giản có thể không đủ. **Chọn theo aggregate invariant**, không theo mong muốn “ít query nhất”.
+then a simple bulk update is insufficient. **Choose based on aggregate invariants**, not the desire for "fewest queries".
 
-### 10.4. Xóa mềm và dữ liệu phụ thuộc
+### 10.4. Soft Delete and Dependent Data
 
-Nếu giữ SalesOrder row và các lines, bulk UPDATE archivedAt có thể thích hợp. Nếu xóa vật lý, cần bảo vệ tính toàn vẹn FK và retention/audit policy. Một hệ thống tài chính có thể không được phép xóa cứng orders ngay cả khi SQL cho phép.
+If `SalesOrder` rows and lines are retained, bulk-updating `archivedAt` may be suitable. For physical deletion, protect FK integrity and retention/audit policies. A financial system may forbid hard-deleting orders even if SQL allows it.
 
-### 10.5. Entity callbacks cũng không thay authorization
+### 10.5. Entity Callbacks Do Not Replace Authorization Either
 
-Dù dùng managed entity hay bulk DML, service phải xác định người dùng được phép thao tác các order nào. Bulk UPDATE có thể tác động nhiều tenant hơn dự kiến chỉ vì quên WHERE tenantId. Không dựa vào việc domain method có check quyền nếu bulk không gọi method ấy.
+Whether using managed entities or bulk DML, the service must verify which orders the user is authorized to modify. A bulk UPDATE can affect more tenants than intended simply by omitting `WHERE tenantId`. Do not rely on authorization checks inside a domain method if bulk execution skips that method.
 
-## 11. Bulk DML cần transaction và kết quả thực thi được hiểu đúng
+## 11. Bulk DML Requires Transactions and Proper Interpretation of Execution Results
 
-### 11.1. executeUpdate chỉ dùng cho mutation query
+### 11.1. `executeUpdate` Is Only for Mutating Queries
 
 ~~~java
 int affected = em.createQuery(
@@ -1117,13 +1117,13 @@ int affected = em.createQuery(
 .executeUpdate();
 ~~~
 
-**affected** là số entity được cập nhật hoặc xóa theo hợp đồng của JPA Query.executeUpdate. Với inheritance/table-per-class hoặc nhiều bảng vật lý, số SQL statements và số database rows vật lý có thể không bằng số entity logic được báo.
+**`affected`** is the number of entities updated or deleted per the `Query.executeUpdate` contract. With inheritance/table-per-class or multiple physical tables, the count of SQL statements and physical database rows may differ from the logical entity count reported.
 
-Không dùng executeUpdate trên một SELECT rồi mong nhận row count của query. SELECT dùng getResultList/getSingleResult.
+Do not call `executeUpdate` on a `SELECT` expecting the query's row count. `SELECT` uses `getResultList`/`getSingleResult`.
 
-### 11.2. Mutation query cần transaction
+### 11.2. Mutating Queries Require a Transaction
 
-JPQL bulk UPDATE/DELETE thực thi khi có transaction thích hợp. Nếu không có transaction, JPA có thể ném **TransactionRequiredException**. Trong Spring service, nên gọi trong method @Transactional thực sự được advice.
+JPQL bulk UPDATE/DELETE executes within an appropriate transaction. Without a transaction, JPA may throw **`TransactionRequiredException`**. In a Spring service, call it inside an actually advised `@Transactional` method.
 
 ~~~java
 @Transactional
@@ -1134,45 +1134,45 @@ public int expireBulk(...) {
 }
 ~~~
 
-Đoạn trên chỉ là khung; câu query và parameter cần được hoàn thiện theo các ví dụ trước.
+This snippet is only a skeleton; the query and parameters should follow the earlier examples.
 
-### 11.3. executeUpdate không phải commit
+### 11.3. `executeUpdate` Is Not `commit`
 
 ~~~text
 begin transaction
     |
     +-- executeUpdate() => affected = 500
     |
-    +-- một thao tác khác gặp lỗi
+    +-- another operation fails
     |
     +-- rollback transaction
 ~~~
 
-Sau rollback, **500 rows trong transaction đó không được commit**, dù executeUpdate từng trả affected=500.
+After rollback, **those 500 rows in the transaction are not committed**, even though `executeUpdate` returned `affected=500`.
 
-Không trả thông báo “500 đơn đã hoàn tất vĩnh viễn” dựa trên affected trước khi transaction kết thúc thành công, nhất là nếu còn các bước có thể lỗi sau bulk.
+Never report "500 orders permanently completed" based on `affected` before the transaction finishes successfully, especially if subsequent steps can fail.
 
-### 11.4. Rollback không làm Java objects tự hồi phục
+### 11.4. Rollback Does Not Automatically Restore Java Objects
 
-Sau rollback, những managed/detached references mà ứng dụng còn giữ có thể chứa state cũ hoặc state mới trong RAM; không coi chúng là bản sao chính xác của DB. Với workflow lỗi transaction, tải lại trong persistence context/transaction mới.
+After rollback, managed/detached references held by the application may still hold old or mutated values in RAM; do not treat them as an accurate mirror of the DB. In a failed transaction workflow, reload inside a fresh persistence context/transaction.
 
-### 11.5. Không nuốt database exceptions
+### 11.5. Do Not Swallow Database Exceptions
 
-Một bulk DELETE vi phạm FK có thể làm transaction rollback-only hoặc lỗi. Đừng bắt lỗi rồi tiếp tục thực thi nhiều query trên transaction đã hỏng. Cần rollback, phân loại exception và dùng transaction mới cho retry nếu nghiệp vụ cho phép.
+A bulk DELETE violating an FK can mark the transaction rollback-only or fail. Never catch the error and continue executing further queries on a broken transaction. Roll back, classify the exception, and use a new transaction for retries if business rules allow.
 
-### 11.6. Query timeout và lock timeout
+### 11.6. Query Timeout and Lock Timeout
 
-Với bảng lớn, bulk UPDATE có thể giữ locks, ảnh hưởng giao dịch khác hoặc chờ lâu. Tùy JPA provider/DB, query timeout hint và database lock timeout có thể hữu ích:
+On large tables, bulk UPDATE can hold locks, block other transactions, or wait long. Depending on JPA provider/DB, query timeout hints and database lock timeouts can help:
 
 ~~~java
 query.setHint("jakarta.persistence.query.timeout", 5000);
 ~~~
 
-Con số milliseconds theo JPA hint, nhưng hỗ trợ và hành vi cancel/rollback phụ thuộc provider/driver/DB. Không giả định timeout đồng nghĩa statement chưa từng tác động database; cần kiểm tra trạng thái transaction và commit.
+This specifies milliseconds via the JPA hint, though enforcement and cancel/rollback behavior depend on provider/driver/DB. Never assume a timeout guarantees the statement never touched the database; inspect transaction and commit state.
 
-## 12. Spring Data JPA: @Modifying và @Query
+## 12. Spring Data JPA: `@Modifying` and `@Query`
 
-Spring Data JPA cung cấp các repository methods cho bulk JPQL:
+Spring Data JPA provides repository methods for bulk JPQL:
 
 ~~~java
 public interface SalesOrderRepository
@@ -1197,18 +1197,18 @@ public interface SalesOrderRepository
 }
 ~~~
 
-Các imports chính:
-- **org.springframework.data.jpa.repository.JpaRepository**;
-- **org.springframework.data.jpa.repository.Modifying**;
-- **org.springframework.data.jpa.repository.Query**;
-- **org.springframework.data.repository.query.Param**;
-- **java.time.Instant**.
+Key imports:
+- **`org.springframework.data.jpa.repository.JpaRepository`**;
+- **`org.springframework.data.jpa.repository.Modifying`**;
+- **`org.springframework.data.jpa.repository.Query`**;
+- **`org.springframework.data.repository.query.Param`**;
+- **`java.time.Instant`**.
 
-### 12.1. @Modifying nói cho Spring Data biết đây là mutation
+### 12.1. `@Modifying` Tells Spring Data This Is a Mutation
 
-Với @Query chứa UPDATE/DELETE, **@Modifying** chỉ định rằng method thực thi DML thay vì đọc List/entity result. Return type có thể là int/Integer để nhận số affected, hoặc void nếu caller không cần.
+For `@Query` containing UPDATE/DELETE, **`@Modifying`** indicates that the method executes DML rather than reading a `List`/entity result. Return type can be `int`/`Integer` to receive the affected count, or `void` if the caller does not need it.
 
-### 12.2. Chạy từ service transaction
+### 12.2. Running from a Service Transaction
 
 ~~~java
 @Service
@@ -1232,34 +1232,11 @@ public class OrderMaintenanceService {
 }
 ~~~
 
-**authorizedTenantId** phải đến từ quyền/identity do server xác minh. Service transaction là ranh giới để rollback khi có lỗi.
+**`authorizedTenantId`** must come from server-verified permissions/identity. The service transaction provides the rollback boundary on errors.
 
-### 12.3. clearAutomatically và flushAutomatically
+### 12.3. `clearAutomatically` and `flushAutomatically`
 
-Spring Data @Modifying có hai thuộc tính:
-
-~~~java
-@Modifying(
-    flushAutomatically = true,
-    clearAutomatically = true
-)
-~~~
-
-Ý nghĩa:
-- **flushAutomatically=true**: yêu cầu flush persistence context trước khi chạy modifying query;
-- **clearAutomatically=true**: clear persistence context sau khi thực thi query.
-
-Trong các phiên bản Spring Data JPA phổ biến, mặc định hai tùy chọn này là false. Không coi @Modifying mặc định luôn tự flush/clear theo đúng mong muốn.
-
-### 12.4. Clear tự động có tác động rộng
-
-Giả sử một service đã load Customer managed, sau đó gọi repository bulk method có **clearAutomatically=true**, thì Customer cũng trở thành detached trong cùng EntityManager.
-
-Không bật clearAutomatically vô điều kiện trên một repository method được gọi giữa workflow phức tạp nếu caller còn cần dirty checking các entities đã load.
-
-### 12.5. @Modifying không khôi phục lifecycle
-
-Ngay cả khi:
+Spring Data `@Modifying` has two attributes:
 
 ~~~java
 @Modifying(
@@ -1268,17 +1245,40 @@ Ngay cả khi:
 )
 ~~~
 
-bulk UPDATE vẫn:
-- Không gọi domain method từng entity;
-- Không kích hoạt @PreUpdate cho từng row;
-- Không tự áp @Version check;
-- Không chạy CascadeType.REMOVE cho bulk DELETE.
+Meaning:
+- **`flushAutomatically=true`**: triggers a persistence context flush before running the modifying query;
+- **`clearAutomatically=true`**: clears the persistence context after executing the query.
 
-Hai thuộc tính chỉ quản lý persistence context quanh query, **không biến bulk thành entity-by-entity update**.
+In common Spring Data JPA versions, both options default to `false`. Do not assume `@Modifying` by default automatically flushes/clears as desired.
 
-### 12.6. Derived delete method và bulk @Query không giống nhau
+### 12.4. Auto-Clear Has a Broad Impact
 
-Spring Data có những derived delete methods có thể thực hiện **load entities rồi delete từng cái** để áp lifecycle/callbacks theo implementation. Trong khi đó:
+Suppose a service loaded a managed `Customer`, then calls a repository bulk method with **`clearAutomatically=true`**—that `Customer` also becomes detached in the same `EntityManager`.
+
+Do not enable `clearAutomatically` unconditionally on a repository method called mid-workflow if callers still rely on dirty checking for previously loaded entities.
+
+### 12.5. `@Modifying` Does Not Restore Lifecycle Semantics
+
+Even with:
+
+~~~java
+@Modifying(
+    flushAutomatically = true,
+    clearAutomatically = true
+)
+~~~
+
+bulk UPDATE still:
+- Does not call per-entity domain methods;
+- Does not trigger `@PreUpdate` per row;
+- Does not automatically apply `@Version` checks;
+- Does not execute `CascadeType.REMOVE` for bulk DELETE.
+
+These two attributes only manage the persistence context around the query; **they do not turn bulk into an entity-by-entity update**.
+
+### 12.6. Derived Delete Methods and Bulk `@Query` Are Not Identical
+
+Spring Data has derived delete methods that may **load entities and delete them one by one** to apply lifecycle/callbacks depending on implementation. Meanwhile:
 
 ~~~java
 @Modifying
@@ -1286,36 +1286,36 @@ Spring Data có những derived delete methods có thể thực hiện **load en
 int deleteArchived(@Param("cutoff") Instant cutoff);
 ~~~
 
-là JPQL bulk DELETE với semantics bypass lifecycle.
+is a JPQL bulk DELETE with lifecycle-bypassing semantics.
 
-**Không suy từ chữ delete trong tên method** rằng repository sẽ dùng cùng một đường xóa. Phải xem đó là derived delete, standard repository delete/deleteAll, hay @Query bulk DML, và xác minh phiên bản Spring Data đang dùng.
+**Do not infer from the word `delete` in a method name** that the repository takes the same deletion path. Distinguish derived delete, standard repository `delete`/`deleteAll`, and `@Query` bulk DML, and verify your Spring Data version.
 
-### 12.7. deleteAllInBatch cũng khác deleteAll
+### 12.7. `deleteAllInBatch` Also Differs from `deleteAll`
 
-Các API batch delete của JpaRepository được thiết kế để phát bulk-like deletes và có thể bỏ qua cascade/lifecycle như đã phân tích; **deleteAll** có thể xóa theo từng entity. Hãy đọc contract của API tương ứng trước khi chọn nó cho dữ liệu có FK/callbacks.
+`JpaRepository` batch delete APIs are designed to issue bulk-like deletes and may skip cascades/lifecycle as analyzed; **`deleteAll`** may delete entity by entity. Read the contract of the corresponding API before choosing it for data with FKs or callbacks.
 
-### 12.8. saveAll không phải một JPQL bulk UPDATE
+### 12.8. `saveAll` Is Not a JPQL Bulk UPDATE
 
 ~~~java
 repository.saveAll(orders);
 ~~~
 
-thường thực hiện persist/merge theo từng entity qua repository implementation, rồi ORM phát SQL tại flush/commit. Với Hibernate JDBC batching bật, nhiều statement tương tự có thể được gộp ở driver level.
+typically performs per-entity persist/merge in the repository implementation, with the ORM emitting SQL at flush/commit. With Hibernate JDBC batching enabled, multiple similar statements may be grouped at the driver level.
 
-Đây vẫn là **entity-oriented persistence**, không tương đương:
+This remains **entity-oriented persistence**, not equivalent to:
 
 ~~~java
 @Modifying
 @Query("update SalesOrder o set o.status = :status where ...")
 ~~~
 
-về callbacks/version/context/performance.
+with respect to callbacks, versions, context, or performance.
 
-## 13. CriteriaUpdate và CriteriaDelete: bulk DML bằng Java API
+## 13. `CriteriaUpdate` and `CriteriaDelete`: Bulk DML via Java API
 
-JPA còn có **CriteriaUpdate<T>** và **CriteriaDelete<T>** để diễn đạt bulk mutation mà không ghép chuỗi JPQL.
+JPA also offers **`CriteriaUpdate<T>`** and **`CriteriaDelete<T>`** to express bulk mutations without concatenating JPQL strings.
 
-### 13.1. CriteriaUpdate
+### 13.1. `CriteriaUpdate`
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1337,9 +1337,9 @@ update.set("status", OrderStatus.EXPIRED)
 int changed = em.createQuery(update).executeUpdate();
 ~~~
 
-Điều này tương ứng với JPQL bulk UPDATE ở phần 4. **CriteriaUpdate cũng bypass managed-entity lifecycle**, không phải vì viết bằng Criteria thì dirty checking tự được áp.
+This corresponds to the JPQL bulk UPDATE in Section 4. **`CriteriaUpdate` also bypasses the managed-entity lifecycle**; writing it with Criteria does not automatically enable dirty checking.
 
-### 13.2. CriteriaUpdate chỉ định entity target
+### 13.2. `CriteriaUpdate` Specifies the Target Entity
 
 ~~~java
 CriteriaUpdate<SalesOrder> update =
@@ -1348,9 +1348,9 @@ CriteriaUpdate<SalesOrder> update =
 Root<SalesOrder> root = update.from(SalesOrder.class);
 ~~~
 
-Root mô tả entity được update. Khi đặt SET, đường dẫn/thuộc tính phải thuộc mapping phù hợp. CriteriaUpdate không trở thành CriteriaQuery SELECT và không có multiselect/result DTO.
+`Root` describes the entity being updated. When calling `SET`, paths/attributes must match the entity mapping. `CriteriaUpdate` does not become a `CriteriaQuery` SELECT and has no `multiselect`/DTO projection.
 
-### 13.3. CriteriaDelete
+### 13.3. `CriteriaDelete`
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1368,11 +1368,11 @@ delete.where(
 int deleted = em.createQuery(delete).executeUpdate();
 ~~~
 
-Nếu archivedAt=NULL, so sánh **archivedAt < cutoff** là UNKNOWN nên row không được chọn.
+If `archivedAt=NULL`, comparing **`archivedAt < cutoff`** yields UNKNOWN, so the row is not selected.
 
-### 13.4. CriteriaUpdate/CriteriaDelete không tự có optimistic locking
+### 13.4. `CriteriaUpdate`/`CriteriaDelete` Have No Automatic Optimistic Locking
 
-Giống JPQL bulk DML, Criteria mutation không tự dùng version để kiểm tra từng managed entity. Nếu muốn điều kiện version, phải khai báo rõ:
+Like JPQL bulk DML, Criteria mutations do not automatically check versions on managed entities. If a version condition is wanted, declare it explicitly:
 
 ~~~java
 update.where(
@@ -1381,40 +1381,40 @@ update.where(
 );
 ~~~
 
-và nếu muốn tăng numeric version, cần set expression tương ứng trong cùng update theo mapping.
+and to increment a numeric version, set the corresponding expression in the same update per the mapping.
 
-### 13.5. Dùng Criteria khi bộ lọc thay đổi động
+### 13.5. Using Criteria When Filters Vary Dynamically
 
-Ví dụ:
-- Chỉ archive một tenant;
-- Chỉ một tập statuses;
-- Chỉ những orders trước cutoff;
-- Có tùy chọn loại những orders đang bị giữ pháp lý.
+For example:
+- Archive only one tenant;
+- Only a set of statuses;
+- Only orders before a cutoff;
+- Optionally exclude orders under legal hold.
 
-CriteriaBuilder giúp tạo tập Predicate theo những điều kiện đã validate mà không ghép string. Tuy nhiên business invariants và authorization vẫn phải được lập trình riêng.
+`CriteriaBuilder` helps compose `Predicate` sets for validated conditions without string concatenation. Business invariants and authorization must still be coded explicitly.
 
-### 13.6. Hạn chế cú pháp bulk DML
+### 13.6. Bulk DML Syntax Limitations
 
-JPQL bulk UPDATE/DELETE có giới hạn so với SQL dialect-specific:
-- Mutation target là một entity abstract schema type;
-- Không có mô hình JOIN UPDATE tự do như SELECT JOIN portable;
-- Subquery ở WHERE có thể hỗ trợ những trường hợp lọc liên quan;
-- ORDER BY/LIMIT cho bulk UPDATE/DELETE không phải cú pháp JPQL portable;
-- Những kiểu UPDATE ... FROM, DELETE ... USING hoặc RETURNING là SQL/database/provider-specific.
+JPQL bulk UPDATE/DELETE has limits compared to dialect-specific SQL:
+- Mutation target is a single entity abstract schema type;
+- No arbitrary portable `JOIN UPDATE` syntax like `SELECT JOIN`;
+- Subqueries in `WHERE` can support related-entity filtering;
+- `ORDER BY`/`LIMIT` on bulk UPDATE/DELETE is not portable JPQL syntax;
+- Forms like `UPDATE ... FROM`, `DELETE ... USING`, or `RETURNING` are SQL/database/provider-specific.
 
-Nếu cần các cú pháp mở rộng, có thể dùng native SQL với một adapter rõ ràng và kiểm thử dialect, thay vì cho rằng mọi cú pháp SQL đều viết được trong JPQL.
+When extended syntax is needed, use native SQL inside a clear adapter with dialect tests, rather than assuming all SQL syntax works in JPQL.
 
-## 14. Batch entity updates và JDBC batching khác bulk JPQL
+## 14. Batch Entity Updates and JDBC Batching Differ from Bulk JPQL
 
-Một nhầm lẫn thường gặp là coi mọi thao tác “hàng loạt” như nhau.
+A common mistake is treating every "batch/bulk" technique as identical.
 
-### 14.1. Có ba mức khác nhau
+### 14.1. Three Distinct Levels
 
-| Kỹ thuật | Hành vi chính | Lifecycle entity? |
+| Technique | Core Behavior | Entity Lifecycle? |
 |---|---|---|
-| Vòng lặp managed entities | Load/mutate từng entity, dirty checking | Có |
-| JDBC batching các UPDATE | Driver gộp nhiều statements do ORM sinh | Vẫn có nếu nguồn là managed entities |
-| JPQL/Criteria bulk UPDATE | Một set-based mutation query | Không gọi lifecycle từng entity |
+| Loop over managed entities | Load/mutate each entity, dirty checking | Yes |
+| JDBC batching of UPDATEs | Driver groups multiple ORM-generated statements | Still yes if sourced from managed entities |
+| JPQL/Criteria bulk UPDATE | One set-based mutation query | Does not invoke per-entity lifecycle |
 
 ~~~text
 Managed entities:
@@ -1422,32 +1422,32 @@ Managed entities:
   UPDATE id=2
   UPDATE id=3
        |
-       +-- JDBC batching có thể gom gửi xuống driver
+       +-- JDBC batching can group and send to driver
 
 JPQL bulk:
   UPDATE sales_orders
   SET status='EXPIRED'
   WHERE status='CREATED' AND expires_at < ...
        |
-       +-- database xử lý các rows khớp WHERE
+       +-- database processes rows matching WHERE
 ~~~
 
-### 14.2. Hibernate JDBC batching
+### 14.2. Hibernate JDBC Batching
 
-Ví dụ Spring Boot dùng Hibernate:
+Spring Boot example with Hibernate:
 
 ~~~properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
 spring.jpa.properties.hibernate.order_updates=true
 ~~~
 
-Đây là cấu hình Hibernate-specific, không phải chuẩn JPA. Nó có thể cải thiện round trips với nhiều UPDATE tương tự, nhưng không biến Java entity operations thành một JPQL bulk statement.
+This is Hibernate-specific configuration, not standard JPA. It can reduce round trips across many similar UPDATEs, but does not turn Java entity operations into a single JPQL bulk statement.
 
-### 14.3. Batching vẫn giữ optimistic locking và callbacks
+### 14.3. Batching Preserves Optimistic Locking and Callbacks
 
-Khi Hibernate batch những UPDATE phát sinh từ managed entities, lifecycle và optimistic locking của từng entity vẫn là một phần của đường ORM. Ngược lại, bulk UPDATE dù chỉ có một statement vẫn bypass các cơ chế đó trừ khi ứng dụng biểu đạt thay thế rõ ràng.
+When Hibernate batches UPDATEs generated from managed entities, per-entity lifecycle and optimistic locking remain part of the ORM path. Conversely, bulk UPDATE—even as a single statement—bypasses those mechanisms unless the application expresses explicit replacements.
 
-### 14.4. Flush/clear theo chunk khi xử lý nhiều managed entities
+### 14.4. Chunked Flush/Clear When Processing Many Managed Entities
 
 ~~~java
 int processed = 0;
@@ -1472,34 +1472,34 @@ if (processed % 100 != 0) {
 }
 ~~~
 
-Code minh họa xử lý danh sách IDs. Khi số IDs lớn, list IDs cũng nên được phân trang/stream phù hợp. Nếu một order không hợp lệ và expire ném exception, cần rollback transaction/chunk theo policy, không tiếp tục sử dụng context đã lỗi.
+This code illustrates processing a list of IDs. When the ID count is large, paginate/stream the IDs appropriately. If one order is invalid and `expire` throws an exception, roll back the transaction/chunk per policy rather than continuing to use a broken context.
 
-**Clear detaches tất cả managed entities**, không chỉ 100 orders vừa xử lý. Nếu trước vòng lặp đã load List<SalesOrder> toàn bộ, sau clear đầu tiên những phần tử chưa xử lý cũng có thể detached, khiến các bước sửa tiếp không được tracking.
+**`clear` detaches all managed entities**, not just the last 100 processed orders. If a full `List<SalesOrder>` was loaded before the loop, after the first `clear` the remaining unprocessed elements also become detached, so subsequent edits are not tracked.
 
-### 14.5. Flush mỗi 100 không phải commit mỗi 100
+### 14.5. Flushing Every 100 Is Not Committing Every 100
 
-Một transaction chứa 100 lần flush/clear vẫn có thể rollback toàn bộ. Nếu muốn commit per chunk, phải tổ chức transaction boundary per chunk, checkpoint/idempotency, và chấp nhận partial success nếu phù hợp nghiệp vụ.
+A single transaction containing 100 flush/clear cycles can still roll back completely. To commit per chunk, establish transaction boundaries per chunk, checkpoints/idempotency, and accept partial success if business rules allow.
 
-### 14.6. Vì sao bulk thường nhanh hơn khi chỉ sửa cờ?
+### 14.6. Why Is Bulk Usually Faster When Only Flipping Flags?
 
-Bulk UPDATE có thể:
-- Tránh SELECT từng entity;
-- Tránh khởi tạo managed entities;
-- Giảm memory pressure;
-- Giảm số SQL round trips;
-- Đẩy filter và update set-based xuống DB.
+Bulk UPDATE can:
+- Skip `SELECT`ing each entity;
+- Skip instantiating managed entities;
+- Reduce memory pressure;
+- Reduce SQL round trips;
+- Push set-based filtering and updating to the DB.
 
-Nhưng nếu bảng rất lớn, bulk cũng có thể tốn thời gian, giữ locks, tạo WAL/redo log và ảnh hưởng replication. Không mặc định nó luôn nhanh hơn trong mọi workload.
+However, on very large tables, bulk can still take time, hold locks, generate WAL/redo logs, and impact replication. Never assume it is always faster across every workload.
 
-## 15. Business invariants: điều kiện nào có thể chuyển vào WHERE?
+## 15. Business Invariants: Which Conditions Can Move into `WHERE`?
 
-Mục tiêu: chuyển CREATED → EXPIRED chỉ nếu:
-- Cùng tenant;
-- Chưa archived;
-- expiresAt khác NULL và trước now;
-- Status còn CREATED.
+Goal: transition `CREATED → EXPIRED` only if:
+- Same tenant;
+- Not yet archived;
+- `expiresAt` is not NULL and before `now`;
+- Status is still `CREATED`.
 
-Một bulk statement có thể bảo vệ điều kiện cơ bản:
+A bulk statement can guard the basic conditions:
 
 ~~~java
 update SalesOrder o
@@ -1511,59 +1511,59 @@ where o.tenantId = :tenantId
   and o.archivedAt is null
 ~~~
 
-Từng phần tương ứng với một business predicate.
+Each clause corresponds to a business predicate.
 
-### 15.1. Điều kiện đơn hàng thay đổi giữa SELECT và UPDATE
+### 15.1. Order Changes Between SELECT and UPDATE
 
-Nếu code làm:
-1. SELECT tất cả IDs CREATED đã quá hạn;
-2. Client khác CONFIRM một order;
-3. UPDATE order đó thành EXPIRED theo ID mà không kiểm tra status;
+If code does:
+1. SELECT all overdue `CREATED` IDs;
+2. Another client CONFIRMs an order;
+3. UPDATE that order to `EXPIRED` by ID without checking status;
 
-thì có thể ghi đè trạng thái CONFIRMED.
+it can overwrite the `CONFIRMED` status.
 
-Câu bulk có WHERE **status=CREATED** được database đánh giá trong chính câu UPDATE, nên giảm rủi ro ghi nhầm row đã đổi trạng thái. Dù vậy còn phải xét isolation và business concurrency policy.
+A bulk statement with `WHERE status=CREATED` is evaluated by the database inside the UPDATE statement itself, reducing the risk of overwriting a row whose status changed. Still, isolation and business concurrency policies must be evaluated.
 
-### 15.2. Điều kiện đơn giản thích hợp cho bulk
+### 15.2. Simple Conditions Suitable for Bulk
 
-Thường gồm:
-- Đổi status theo điều kiện hiện hữu của row;
-- Đặt timestamp;
-- Tăng một counter bằng biểu thức SQL;
-- Đánh dấu archived;
-- Chuẩn hóa một cột theo công thức xác định;
-- Xóa rows theo retention policy khi không cần lifecycle cascade.
+Typically include:
+- Changing status based on current row conditions;
+- Setting timestamps;
+- Incrementing a counter via SQL expression;
+- Marking archived;
+- Normalizing a column via a deterministic formula;
+- Deleting rows per retention policy when lifecycle cascades are unnecessary.
 
-### 15.3. Điều kiện khó chuyển sang bulk
+### 15.3. Conditions Hard to Move to Bulk
 
-Ví dụ:
-- Kiểm tra quyền theo một cấu trúc object/domain phức tạp;
-- Tính tiền dựa trên nhiều line với quy tắc thay đổi liên tục;
-- Gửi một domain event khác nhau cho mỗi order;
-- Gọi external API cho từng entity;
-- Thực hiện validation phụ thuộc nhiều aggregate;
-- Cập nhật các liên kết JPA với orphanRemoval;
-- Cần xử lý optimistic conflict theo từng entity và thông báo khác nhau.
+Examples:
+- Permission checks over complex object/domain structures;
+- Pricing calculations across many lines with rapidly changing rules;
+- Emitting a distinct domain event per order;
+- Calling an external API for each entity;
+- Validations spanning multiple aggregates;
+- Updating JPA associations with `orphanRemoval`;
+- Handling per-entity optimistic conflicts with distinct error messages.
 
-Những trường hợp này có thể phù hợp với per-entity processing hoặc một quy trình DB set-based được thiết kế kỹ hơn, chứ không phải một lệnh UPDATE status đơn giản.
+These cases may fit per-entity processing or a carefully engineered set-based DB workflow, rather than a simple status-UPDATE statement.
 
-### 15.4. Dùng hai pha khi cần cả tốc độ và nghiệp vụ
+### 15.4. Using Two Phases When Both Speed and Logic Are Needed
 
-Một phương án:
-1. Chọn IDs theo các điều kiện cụ thể;
-2. Tính toán domain logic cần thiết ở Java theo chunk;
-3. Ghi một bảng trạng thái/outbox trong transaction phù hợp;
-4. Thực thi bulk DML điều kiện theo IDs và version/status;
-5. Kiểm tra số rows affected;
-6. Commit và xử lý events sau commit.
+One option:
+1. Select IDs matching initial criteria;
+2. Compute needed domain logic in Java in chunks;
+3. Write a status/outbox table in an appropriate transaction;
+4. Execute conditional bulk DML by IDs and version/status;
+5. Inspect affected row counts;
+6. Commit and process post-commit events.
 
-Nhưng phải tránh race giữa pha đọc và pha ghi, giữ transaction/lock/version phù hợp, và không kỳ vọng số IDs ban đầu luôn bằng số rows bulk updated sau concurrent writes.
+However, guard against races between read and write phases, maintain proper transactions/locks/versions, and do not expect the initial ID count to always equal the bulk-updated row count under concurrent writes.
 
-## 16. Bulk update trong hệ thống đa tenant và soft delete
+## 16. Bulk Updates in Multi-Tenant and Soft-Delete Systems
 
-Một câu bulk DML có khả năng tác động hàng nghìn rows. Quên một điều kiện có thể nghiêm trọng hơn rất nhiều so với một update từng entity.
+A single bulk DML statement can affect thousands of rows. Omitting one predicate can be far more severe than in a per-entity update.
 
-### 16.1. Luôn áp row-level scope
+### 16.1. Always Apply Row-Level Scope
 
 ~~~java
 update SalesOrder o
@@ -1575,18 +1575,18 @@ where o.tenantId = :authorizedTenantId
   and o.expiresAt < :now
 ~~~
 
-**authorizedTenantId** phải được lấy từ security context/server authorization. Không cho phép client quyết định tenantId muốn bulk-update nếu không có quyền quản trị phù hợp.
+**`authorizedTenantId`** must come from security context/server authorization. Do not allow clients to pass arbitrary `tenantId` values for bulk updates without proper administrative privileges.
 
-### 16.2. Soft delete không tự bật cho bulk query
+### 16.2. Soft Delete Is Not Automatically Enabled for Bulk Queries
 
-Khi dùng archivedAt như soft delete flag, code phải áp:
-- archivedAt IS NULL trong truy vấn active;
-- archivedAt IS NOT NULL hoặc cutoff rõ trong cleanup;
-- Constraint/retention policy phù hợp.
+When using `archivedAt` as a soft-delete flag, code must apply:
+- `archivedAt IS NULL` in active queries;
+- `archivedAt IS NOT NULL` or clear cutoffs in cleanup;
+- Matching constraints and retention policies.
 
-Các Hibernate-specific filters hoặc @SQLDelete có thể có hành vi riêng với bulk DML. **Không mặc định provider-specific entity filter/delete behavior sẽ tự áp vào mọi JPQL bulk update/delete**; cần xem tài liệu và kiểm thử SQL thực tế.
+Hibernate-specific filters or `@SQLDelete` may behave specially with bulk DML. **Do not assume provider-specific entity filters/delete behaviors automatically apply to every JPQL bulk update/delete**; check documentation and test actual SQL.
 
-### 16.3. Quên WHERE là lỗi nguy hiểm
+### 16.3. Forgetting `WHERE` Is a Dangerous Mistake
 
 ~~~java
 em.createQuery(
@@ -1595,25 +1595,25 @@ em.createQuery(
  .executeUpdate();
 ~~~
 
-Query này nhắm tới mọi SalesOrder thuộc entity scope, không tự thêm giới hạn tenant, trạng thái hay thời hạn từ ý định người lập trình.
+This query targets every `SalesOrder` in entity scope; it does not infer tenant, status, or time boundaries from the programmer's intent.
 
-Nên đóng gói bulk mutations trong service methods có tên nghiệp vụ, nhận những tham số đã kiểm tra và tránh cho caller truyền các JPQL fragments tùy ý.
+Encapsulate bulk mutations in business-named service methods accepting validated parameters, and prevent callers from passing arbitrary JPQL fragments.
 
-### 16.4. Read-only transaction không phù hợp cho mutation
+### 16.4. Read-Only Transactions Are Unsuitable for Mutations
 
-Spring @Transactional(readOnly = true) có thể ảnh hưởng flush mode/connection optimization tùy provider và database. Không dùng nó cho service có bulk UPDATE/DELETE. Bảo đảm write transaction được cấu hình đúng và được áp dụng qua Spring proxy.
+Spring `@Transactional(readOnly = true)` can affect flush mode/connection optimizations depending on provider and database. Do not use it on services executing bulk UPDATE/DELETE. Ensure write transactions are properly configured and applied via Spring proxies.
 
-## 17. Sự khác biệt về locking và concurrency
+## 17. Differences in Locking and Concurrency
 
-Bulk UPDATE vẫn là một SQL UPDATE tại database, nên có thể lấy locks và chịu transaction isolation như các câu UPDATE khác. Nhưng **cách JPA quản lý concurrency** khác per-entity update.
+Bulk UPDATE is still a SQL UPDATE at the database, so it acquires locks and is subject to transaction isolation like other UPDATE statements. However, **how JPA manages concurrency** differs from per-entity updates.
 
-### 17.1. Per-entity optimistic locking
+### 17.1. Per-Entity Optimistic Locking
 
-JPA dựa vào @Version của từng SalesOrder. Nếu update với old version không còn khớp, có thể ném OptimisticLockException.
+JPA relies on `@Version` on each `SalesOrder`. If an update's old version no longer matches, it can throw `OptimisticLockException`.
 
-### 17.2. Bulk update theo điều kiện hiện tại
+### 17.2. Conditional Bulk Update on Current State
 
-Câu:
+The statement:
 
 ~~~sql
 UPDATE sales_orders
@@ -1622,86 +1622,86 @@ WHERE status='CREATED'
   AND expires_at < :now;
 ~~~
 
-được DB đánh giá trực tiếp theo những hàng phù hợp tại thời điểm thực thi/isolation. Nó có thể là một chuyển trạng thái atomic theo điều kiện, nhưng không có callback hay version checking mặc định của JPA.
+is evaluated directly by the DB against matching rows at execution/isolation time. It can act as an atomic conditional state transition, yet lacks JPA's default callbacks or version checks.
 
-### 17.3. Bulk update có thể khóa nhiều rows
+### 17.3. Bulk Update Can Lock Many Rows
 
-Một bulk UPDATE 500.000 rows có thể:
-- Giữ locks lâu tới commit;
-- Tăng transaction log/WAL;
-- Chờ các transaction khác;
-- Gây deadlock nếu nhiều job update theo những đường không nhất quán;
-- Làm chậm queries hoặc replication tùy DB.
+A 500,000-row bulk UPDATE can:
+- Hold locks for a long time until commit;
+- Grow transaction logs/WAL;
+- Wait behind other transactions;
+- Cause deadlocks if multiple jobs update rows in inconsistent orders;
+- Slow down queries or replication depending on the DB.
 
-Khi bảng lớn, cần lên lịch/chunk và đo trên database mục tiêu; không coi “chỉ một SQL statement” là không tốn tài nguyên.
+For large tables, schedule/chunk work and measure on the target database; never treat "just one SQL statement" as resource-free.
 
-### 17.4. Chia chunk theo ID khi cần
+### 17.4. Chunking by ID When Needed
 
-Một số database hỗ trợ UPDATE LIMIT hoặc RETURNING, nhưng **JPQL bulk UPDATE portable không có LIMIT/ORDER BY**. Có thể:
-1. Query một trang IDs theo keyset;
-2. Bulk update với WHERE id IN :ids và các điều kiện business;
-3. Commit/clear theo boundary được định nghĩa;
-4. Chuyển sang trang IDs tiếp theo.
+Some databases support `UPDATE LIMIT` or `RETURNING`, but **portable JPQL bulk UPDATE has no `LIMIT`/`ORDER BY`**. You can:
+1. Query a page of IDs using keyset pagination;
+2. Bulk update with `WHERE id IN :ids` and business conditions;
+3. Commit/clear at defined boundaries;
+4. Advance to the next page of IDs.
 
-Phải cẩn thận khi update chính thuộc tính dùng để lọc các trang: OFFSET pagination có thể bỏ sót rows khi result set co lại. Keyset theo ID bất biến thường dễ kiểm soát hơn.
+Be careful when updating the exact attribute used for paging filters: `OFFSET` pagination can skip rows as the result set shrinks. Keyset pagination on immutable IDs is usually easier to control.
 
-### 17.5. Chunk commits không còn all-or-nothing
+### 17.5. Chunked Commits Are No Longer All-or-Nothing
 
-Nếu mỗi chunk commit riêng:
-- Chunk 1 thành công;
-- Chunk 2 thành công;
-- Chunk 3 thất bại;
+If each chunk commits separately:
+- Chunk 1 succeeds;
+- Chunk 2 succeeds;
+- Chunk 3 fails;
 
-hai chunks đầu vẫn được lưu. Cần checkpoint và idempotency. Nếu yêu cầu toàn bộ batch phải atomic, dùng một transaction phù hợp, chấp nhận những trade-offs về locking/log/time.
+the first two chunks remain persisted. You need checkpoints and idempotency. If business rules require the whole batch to be atomic, use a single appropriate transaction and accept the locking/log/duration trade-offs.
 
-### 17.6. Retry phải có điều kiện
+### 17.6. Retries Must Be Conditional
 
-Câu UPDATE dạng:
+An UPDATE like:
 
 ~~~java
 set status = :expired
 where status = :created
 ~~~
 
-có thể trở thành idempotent ở mức status transition sau commit: chạy lại sẽ không match những rows đã chuyển EXPIRED. Nhưng nếu câu lệnh tăng counter:
+can be idempotent at the status-transition level after commit: re-running it will not match rows already moved to `EXPIRED`. However, if the statement increments a counter:
 
 ~~~java
 set retryCount = retryCount + 1
 ~~~
 
-chạy lại sẽ tăng thêm lần nữa. Khi có timeout không biết commit đã thành công hay chưa, cần idempotency key/checkpoint hoặc điều kiện trạng thái thích hợp, không retry mù quáng.
+re-running it increments again. On timeouts where commit status is unknown, use an idempotency key/checkpoint or proper state guard rather than retrying blindly.
 
-## 18. Xử lý nhiều bảng, liên kết và cập nhật liên quan
+## 18. Handling Multiple Tables, Associations, and Related Updates
 
-JPQL bulk UPDATE thường nhắm tới một entity type. Nhưng nghiệp vụ có thể yêu cầu thay đổi nhiều bảng đồng thời.
+JPQL bulk UPDATE typically targets one entity type. Business rules, however, may require modifying multiple tables together.
 
-### 18.1. Trường hợp chỉ cập nhật parent status
+### 18.1. Case Where Only Parent Status Changes
 
-Nếu SalesOrder chỉ đổi từ CREATED sang EXPIRED và các lines không cần thay đổi, bulk UPDATE SalesOrder có thể phù hợp.
+If `SalesOrder` merely transitions from `CREATED` to `EXPIRED` and lines need no changes, bulk UPDATE on `SalesOrder` may suffice.
 
-### 18.2. Trường hợp cần xử lý cả child rows
+### 18.2. Case Where Child Rows Must Also Be Handled
 
-Nếu khi expire phải:
-- Đặt reservedQuantity=0 trên từng line;
-- Trả hàng vào Product.stock;
-- Ghi ledger;
-- Tạo notification;
+If expiring an order must:
+- Set `reservedQuantity=0` on each line;
+- Return stock to `Product.stock`;
+- Write ledger entries;
+- Create notifications;
 
-thì một câu bulk UPDATE parent không đủ. Cần một transaction workflow gồm nhiều DML operations hoặc xử lý aggregate với domain methods, bảo đảm invariant toàn bộ.
+then a single bulk UPDATE on the parent is insufficient. You need a transactional workflow with multiple DML operations or aggregate processing via domain methods to uphold all invariants.
 
-### 18.3. Những SQL cập nhật liên quan cần thứ tự
+### 18.3. Related SQL Updates Require Ordering
 
-Nếu dùng nhiều bulk statements:
+When using multiple bulk statements:
 1. Update child state;
 2. Update parent;
 3. Insert audit/outbox;
 4. Commit;
 
-thứ tự phụ thuộc FK constraints và nghiệp vụ. Có thể cần kiểm tra affected row counts để phát hiện dữ liệu thiếu/đã đổi. Không dựa vào cascade ORM vì bulk bypass lifecycle.
+ordering depends on FK constraints and business rules. You may need to check affected row counts to detect missing or changed data. Do not rely on ORM cascades because bulk bypasses lifecycle.
 
-### 18.4. Không dùng mệnh đề JOIN UPDATE tùy tiện trong JPQL
+### 18.4. Do Not Write Arbitrary `JOIN UPDATE` Clauses in JPQL
 
-Một số DB hỗ trợ cú pháp **UPDATE ... FROM ... JOIN**, nhưng JPQL bulk update có grammar hạn chế. Có thể dùng subqueries trong WHERE khi được hỗ trợ:
+Some DBs support **`UPDATE ... FROM ... JOIN`**, yet JPQL bulk update has restricted grammar. Subqueries in `WHERE` can be used where supported:
 
 ~~~java
 update SalesOrder o
@@ -1714,40 +1714,40 @@ where o.id in (
 )
 ~~~
 
-Ví dụ chỉ minh họa subquery, không cần thiết hơn predicate trực tiếp trong trường hợp này. Với update-from-join phức tạp, dùng native SQL nếu đáng và ghi rõ phụ thuộc dialect.
+This example only illustrates subqueries and is unnecessary compared to direct predicates in this particular case. For complex update-from-join logic, use native SQL when justified and document the dialect dependency.
 
-### 18.5. Tránh tổng hợp thông qua join to-many rồi UPDATE sai
+### 18.5. Avoid Aggregating Across a To-Many Join and Updating Incorrectly
 
-Một Order có 3 Lines có thể tạo 3 rows khi JOIN. Một phép tính tổng dựa JOIN mà không group đúng có thể nhân dữ liệu. Nếu bulk DML dựa aggregate, hãy kiểm chứng subquery, join cardinality và constraints để không cập nhật ngoài ý muốn.
+An Order with 3 Lines can produce 3 rows in a `JOIN`. A sum based on a `JOIN` without proper grouping can multiply values. If bulk DML relies on aggregates, verify subqueries, join cardinality, and constraints to prevent unintended updates.
 
-## 19. Caches và dữ liệu stale
+## 19. Caches and Stale Data
 
-### 19.1. First-level cache
+### 19.1. First-Level Cache
 
-Persistence context là first-level cache của EntityManager. Bulk DML **không tự đồng bộ các managed instances** tương ứng.
+The persistence context is the `EntityManager`'s first-level cache. Bulk DML **does not automatically synchronize corresponding managed instances**.
 
-Dùng:
-- refresh cho một vài entities;
-- clear để detach toàn context;
-- transaction-scoped EntityManager mới cho workflow sau bulk.
+Use:
+- `refresh` for a few entities;
+- `clear` to detach the entire context;
+- A new transaction-scoped `EntityManager` for post-bulk workflows.
 
-### 19.2. Second-level cache
+### 19.2. Second-Level Cache
 
-Nếu provider bật second-level cache, bulk mutations có thể cần cache invalidation/eviction. Các provider hiện đại có thể tự làm một số bước invalidation cho những DML họ phát, nhưng **không mặc định mọi đường native SQL, procedure hoặc bulk DML sẽ đồng bộ cache theo một cách hoàn toàn portable**.
+If the provider enables a second-level cache, bulk mutations may require cache invalidation/eviction. Modern providers perform some automatic invalidation for DML they generate, yet **do not assume every native SQL path, stored procedure, or bulk DML synchronizes caches in a completely portable way**.
 
-Cần kiểm tra provider/version và cache configuration. Không coi em.clear() là lệnh xóa L2 cache: clear chỉ ảnh hưởng persistence context.
+Check your provider/version and cache configuration. Do not treat `em.clear()` as an L2 cache clear command: `clear` affects only the persistence context.
 
-### 19.3. Query cache
+### 19.3. Query Cache
 
-Nếu bật query cache, bulk DML có thể khiến những cached results trước đó stale nếu invalidation không đúng. Trong Hibernate, việc đồng bộ query cache thường liên quan tables/query spaces và provider mechanisms. Với native SQL hoặc thủ tục, cần chú ý khai báo/evict theo cách provider hỗ trợ.
+If query caching is enabled, bulk DML can leave cached results stale if invalidation is mishandled. In Hibernate, query-cache synchronization typically involves table/query spaces and provider mechanisms. For native SQL or procedures, declare/evict explicitly as supported by your provider.
 
-### 19.4. Khi nào không cần bật cache?
+### 19.4. When Should Caching Not Be Enabled?
 
-Với các bảng trạng thái thay đổi thường xuyên, L2/query cache có thể không đem lại lợi ích như mong đợi. Nên đo hit ratio và invalidation cost, thay vì chỉ thêm eviction mỗi lần bulk update.
+For tables with frequently changing status, L2/query caching may not yield expected benefits. Measure hit ratios and invalidation costs rather than simply adding evictions after every bulk update.
 
-## 20. So sánh chi tiết bằng hai service
+## 20. Detailed Comparison Through Two Services
 
-### 20.1. Service A: per-entity transition
+### 20.1. Service A: Per-Entity Transition
 
 ~~~java
 @Service
@@ -1787,19 +1787,19 @@ public class OrderExpirationEntityService {
 }
 ~~~
 
-Ưu điểm:
-- Mọi order đi qua expire(now);
-- JPA quản lý @Version;
-- Có thể sử dụng lifecycle callbacks;
-- Có thể thêm logic theo từng Order.
+Pros:
+- Every order passes through `expire(now)`;
+- JPA manages `@Version`;
+- Lifecycle callbacks can be used;
+- Per-Order logic can be added.
 
-Nhược điểm:
-- Load entities;
-- UPDATE nhiều rows theo đường ORM;
-- Cần tổ chức paging/flush/clear khi chạy trên tập rất lớn;
-- @Transactional chỉ bao một page ở ví dụ, không tự xử lý toàn bộ các page.
+Cons:
+- Loads entities;
+- Updates many rows along the ORM path;
+- Requires paging/flush/clear orchestration on very large sets;
+- `@Transactional` wraps only one page in the example, not all pages automatically.
 
-### 20.2. Service B: bulk transition
+### 20.2. Service B: Bulk Transition
 
 ~~~java
 @Service
@@ -1838,90 +1838,90 @@ public class OrderExpirationBulkService {
 }
 ~~~
 
-Ưu điểm:
-- Không load mỗi SalesOrder;
-- Ít Java allocations;
-- Một set-based statement có thể xử lý nhiều rows;
-- Tăng version thủ công theo policy được mô tả.
+Pros:
+- Does not load every `SalesOrder`;
+- Fewer Java allocations;
+- One set-based statement handles many rows;
+- Manually increments version per documented policy.
 
-Nhược điểm:
-- Không gọi expire(now);
-- Không chạy entity callbacks;
-- Không áp ORM cascade/orphanRemoval;
-- Clear ảnh hưởng toàn persistence context;
-- Có thể tạo lock/transaction log lớn;
-- Vẫn phải bảo đảm business predicates đúng.
+Cons:
+- Does not call `expire(now)`;
+- Does not run entity callbacks;
+- Does not apply ORM cascade/`orphanRemoval`;
+- `clear` affects the entire persistence context;
+- Can create large locks/transaction logs;
+- Still requires ensuring accurate business predicates.
 
-### 20.3. Hai service không hoàn toàn tương đương
+### 20.3. The Two Services Are Not Fully Equivalent
 
-Dù cùng cho trạng thái EXPIRED và closedAt, EntityService có thể thực thi thêm validations trong expire(now) hoặc listener. BulkService chỉ làm các điều kiện và SET được ghi rõ trong JPQL.
+Even though both set status to `EXPIRED` and populate `closedAt`, `EntityService` can enforce extra validations in `expire(now)` or listeners. `BulkService` executes only the conditions and `SET` clauses explicitly written in JPQL.
 
-Nếu nghiệp vụ thay đổi (ví dụ phải kiểm tra có payment chưa hoàn tất), cả hai đường ghi phải được cập nhật nhất quán hoặc giới hạn việc gọi bulk trong các trường hợp nghiệp vụ cho phép.
+If business rules change (for instance, checking for incomplete payments), both write paths must be kept consistent, or bulk execution must be restricted to allowed business scenarios.
 
-### 20.4. Không phân tích hiệu năng chỉ từ số dòng Java
+### 20.4. Do Not Analyze Performance Just by Counting Lines of Java
 
-Một method 10 dòng có thể tạo một SQL rất nặng. Một method 50 dòng có thể thực thi 100 SQL trong một JDBC batch hiệu quả. Hãy đo:
-- DB execution plan;
-- Số SQL statements và JDBC round trips;
-- Row count;
+A 10-line method can produce a very heavy SQL query. A 50-line method can execute 100 SQL statements efficiently in a JDBC batch. Measure:
+- DB execution plans;
+- SQL statement count and JDBC round trips;
+- Row counts;
 - Heap/GC;
-- Locks và transaction duration;
-- Tỷ lệ optimistic conflicts;
-- Correctness của dữ liệu/audit.
+- Locks and transaction duration;
+- Optimistic conflict rates;
+- Data/audit correctness.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Bulk xong entity vẫn status cũ | Persistence context không được đồng bộ | refresh/clear hoặc context mới |
-| find lại vẫn nhận object cũ | Identity map giữ managed instance | clear hoặc refresh trước |
-| Sau clear sửa Customer không lưu | Clear detach mọi managed entities | find lại managed Customer |
-| Clear trước flush làm mất thay đổi | Pending changes bị detach | flush trước clear |
-| em.flush sau bulk không làm object mới | Flush không phải refresh | refresh/clear |
-| @PreUpdate không chạy | Bulk bypass JPA callbacks | Chọn per-entity hoặc audit riêng |
-| @LastModifiedDate không đổi | Entity listener không được gọi | Set timestamp trong bulk hoặc DB trigger |
-| @Version không tăng | Bulk không tự optimistic lock | Tăng version/WHERE version thủ công nếu phù hợp |
-| Concurrent update ghi đè | Không có version/status predicate | Dùng conditional UPDATE, version policy |
-| Bulk DELETE lỗi FK | Không chạy ORM cascade | Xóa child có chủ đích/DB cascade/per-entity |
-| Child @PreRemove không chạy | DB hoặc bulk delete bypass callbacks | Dùng lifecycle hoặc cơ chế audit riêng |
-| Query sửa ngoài tenant | WHERE thiếu tenantId | Mandatory security predicate |
-| Không loại archived | Thiếu archivedAt IS NULL | Áp policy thống nhất |
-| Dùng executeUpdate ngoài transaction | Không có active transaction | @Transactional/transaction boundary |
-| executeUpdate trả 500 nhưng rollback | Nhầm affected với committed | Chờ transaction commit |
-| getResultList trên UPDATE | Sai API cho mutation | executeUpdate |
-| saveAll chậm hơn bulk | saveAll làm persist/merge từng entity | Chọn đúng technique/JDBC batching |
-| @Modifying không tự clear | clearAutomatically mặc định false | Bật có chủ đích hoặc quản lý context |
-| @Modifying clear làm mất managed work | Clear toàn context | flush trước, thiết kế boundary |
-| Derived delete và bulk delete khác nhau | Khác implementation path | Kiểm tra repository method contract |
-| JOIN làm COUNT/SUM sai | Nhân rows qua to-many | Đếm đúng entity/grain |
-| Bulk không ghi domain event | Không gọi business method | Outbox/audit/flow riêng |
-| Retry tăng counter hai lần | DML không idempotent | Status/unique/idempotency key |
-| Transaction giữ lock lâu | Bulk quá lớn | Chia chunk nếu nghiệp vụ cho phép |
-| OFFSET pagination bỏ sót | Update làm thay đổi bộ lọc | Keyset theo ID |
-| DB cache trả dữ liệu cũ | Provider cache invalidation chưa đủ | Kiểm tra L2/query cache |
-| Version conflict sau bulk | Entity managed giữ version cũ | refresh/clear, xử lý conflict |
-| Soft delete bị thành hard delete | Nhầm UPDATE archivedAt với DELETE | Chọn policy rõ |
-| DB constraint thất bại | DML vi phạm FK/CHECK/UNIQUE | Sửa logic/transaction, không tắt constraint |
+| Entity still has old status after bulk | Persistence context not synchronized | `refresh`/`clear` or fresh context |
+| Re-running `find` returns old object | Identity map retains managed instance | `clear` or `refresh` first |
+| Edits to `Customer` not saved after `clear` | `clear` detaches all managed entities | Re-find managed `Customer` |
+| `clear` before `flush` loses changes | Pending changes detached | `flush` before `clear` |
+| `em.flush` after bulk does not update object | Flush is not refresh | `refresh`/`clear` |
+| `@PreUpdate` does not run | Bulk bypasses JPA callbacks | Use per-entity or explicit audit |
+| `@LastModifiedDate` unchanged | Entity listener not invoked | Set timestamp in bulk or DB trigger |
+| `@Version` not incremented | Bulk does not auto-optimistic-lock | Manual version increment/`WHERE` version if appropriate |
+| Concurrent update overwrites | Missing version/status predicate | Conditional UPDATE, version policy |
+| Bulk DELETE fails with FK error | ORM cascade does not run | Delete children intentionally/DB cascade/per-entity |
+| Child `@PreRemove` does not run | DB or bulk delete bypasses callbacks | Use lifecycle or separate audit mechanism |
+| Query modifies wrong tenant | `WHERE` missing `tenantId` | Mandatory security predicate |
+| Fails to exclude archived | Missing `archivedAt IS NULL` | Apply consistent policy |
+| Calling `executeUpdate` without transaction | No active transaction | `@Transactional`/transaction boundary |
+| `executeUpdate` returns 500 then rolls back | Confused `affected` with `committed` | Wait for transaction commit |
+| `getResultList` on UPDATE | Wrong API for mutation | `executeUpdate` |
+| `saveAll` slower than bulk | `saveAll` persists/merges per entity | Pick right technique/JDBC batching |
+| `@Modifying` does not auto-clear | `clearAutomatically` defaults to false | Enable deliberately or manage context |
+| `@Modifying` clear loses managed work | Clears entire context | Flush first, design boundaries |
+| Derived delete differs from bulk delete | Different implementation paths | Verify repository method contract |
+| JOIN produces wrong COUNT/SUM | Row multiplication across to-many | Count at right entity/grain |
+| Bulk fails to record domain events | Business method not called | Outbox/audit/separate flow |
+| Retry increments counter twice | Non-idempotent DML | Status/unique/idempotency key |
+| Transaction holds locks too long | Bulk too large | Chunk if business rules allow |
+| `OFFSET` pagination skips rows | Update alters filter predicate | Keyset pagination by ID |
+| DB cache returns stale data | Insufficient provider cache invalidation | Check L2/query cache |
+| Version conflict after bulk | Managed entity holds old version | `refresh`/`clear`, handle conflicts |
+| Soft delete becomes hard delete | Confused `archivedAt` UPDATE with DELETE | Define explicit policy |
+| DB constraint failure | DML violates FK/CHECK/UNIQUE | Fix logic/transaction, never drop constraints |
 
-## 22. Kiểm thử tích hợp: phân biệt hai cơ chế
+## 22. Integration Testing: Distinguishing the Two Mechanisms
 
-Unit test chỉ xem chuỗi JPQL được tạo ra không thể chứng minh lifecycle callback, @Version và database state thực tế. Nên có integration test dùng provider/database gần production.
+Unit tests merely inspecting generated JPQL strings cannot prove lifecycle callbacks, `@Version`, and real database state. Write integration tests using a production-like provider and database.
 
-### 22.1. Test managed update đi qua lifecycle
+### 22.1. Testing Managed Update Through Lifecycle
 
-Ví dụ có listener ghi nhận @PreUpdate hoặc audit field đã mapping:
-1. Persist SalesOrder CREATED.
+For example, with a listener tracking `@PreUpdate` or mapped audit fields:
+1. Persist a `CREATED` `SalesOrder`.
 2. Flush/clear.
-3. Load managed SalesOrder.
-4. Gọi expire(now).
+3. Load managed `SalesOrder`.
+4. Call `expire(now)`.
 5. Flush.
-6. Assert status EXPIRED và version thay đổi.
-7. Assert callback/audit theo thiết kế.
-8. Rollback hoặc dọn fixture.
+6. Assert status is `EXPIRED` and version changed.
+7. Assert callbacks/auditing per design.
+8. Roll back or clean up fixture.
 
-Không khẳng định callback bắt buộc chạy nếu không có UPDATE thực sự; bảo đảm dữ liệu test tạo ra state transition.
+Do not assert a callback must run if no actual UPDATE occurred; ensure test data produces a state transition.
 
-### 22.2. Test bulk cập nhật DB nhưng không cập nhật Java instance
+### 22.2. Testing Bulk Updates DB Without Updating Java Instance
 
 ~~~java
 @Test
@@ -1944,7 +1944,7 @@ void bulkUpdateLeavesManagedOrderStaleUntilRefresh() {
 
     assertEquals(1, changed);
 
-    // Bulk DML không tự gọi setter trên managed instance.
+    // Bulk DML does not automatically call setters on managed instance.
     assertEquals(OrderStatus.CREATED, managed.getStatus());
 
     em.refresh(managed);
@@ -1953,9 +1953,9 @@ void bulkUpdateLeavesManagedOrderStaleUntilRefresh() {
 }
 ~~~
 
-Ví dụ giả định JUnit 5, EntityManager trong transaction và fixture testOrderId có status CREATED. Test cho thấy sự tách biệt **DB state** và **managed Java state**.
+Example assumes JUnit 5, an `EntityManager` inside a transaction, and a fixture `testOrderId` in `CREATED` status. The test shows the separation between **DB state** and **managed Java state**.
 
-### 22.3. Test clear sau bulk
+### 22.3. Testing Clear After Bulk
 
 ~~~java
 @Test
@@ -1982,78 +1982,78 @@ void clearAfterBulkDetachesOldReference() {
 }
 ~~~
 
-### 22.4. Test @Version khác biệt
+### 22.4. Testing `@Version` Differences
 
-Tạo SalesOrder version V:
-- Update qua managed entity, flush; assert version tăng;
-- Reset fixture, bulk UPDATE chỉ status; assert version không tự tăng do bulk;
-- Reset fixture, bulk UPDATE với version = version + 1; assert tăng;
-- Test một writer giữ snapshot version cũ, cố update sau bulk tăng version; kỳ vọng optimistic conflict theo provider.
+Create a `SalesOrder` with version V:
+- Update via managed entity, flush; assert version increments;
+- Reset fixture, bulk UPDATE only status; assert version does not auto-increment;
+- Reset fixture, bulk UPDATE with `version = version + 1`; assert increment;
+- Test a writer holding an old version snapshot trying to update after bulk incremented version; expect optimistic conflict per provider.
 
-Để test concurrency thật, sử dụng hai EntityManagers/transactions độc lập; cùng một persistence context không mô phỏng đúng stale snapshot.
+To test real concurrency, use two independent `EntityManager`s/transactions; the same persistence context does not properly simulate stale snapshots.
 
-### 22.5. Test entity callback không được gọi bởi bulk
+### 22.5. Testing That Entity Callbacks Are Not Called by Bulk
 
-Tạo listener/counter hoặc audit field phù hợp cho test, không dựa vào global mutable state không thread-safe. So sánh:
-- Managed update kích hoạt callback;
-- Bulk UPDATE không kích hoạt JPA entity callback;
-- Database trigger có thể vẫn chạy nếu DB schema có trigger.
+Create a test-appropriate listener/counter or audit field, avoiding thread-unsafe global mutable state. Compare:
+- Managed update triggers callback;
+- Bulk UPDATE does not trigger JPA entity callback;
+- Database triggers may still run if defined in the DB schema.
 
-### 22.6. Test em.remove cascade và bulk DELETE
+### 22.6. Testing `em.remove` Cascade vs. Bulk DELETE
 
-Tạo SalesOrder có hai SalesOrderLines:
-1. Test em.remove(order) với cascade=ALL, flush; assert parent/children bị xóa theo mapping.
-2. Tạo fixture lại; thử bulk DELETE parent khi FK restrict; kỳ vọng DB constraint từ chối, hoặc nếu FK ON DELETE CASCADE thì DB xóa children.
-3. Assert child @PreRemove không được gọi bởi DB cascade/bulk DELETE.
+Create a `SalesOrder` with two `SalesOrderLine`s:
+1. Test `em.remove(order)` with `cascade=ALL`, flush; assert parent/children removed per mapping.
+2. Recreate fixture; attempt bulk DELETE on parent when FK restricts; expect DB constraint rejection, or if FK has `ON DELETE CASCADE`, DB deletes children.
+3. Assert child `@PreRemove` was not invoked by DB cascade/bulk DELETE.
 
-Không chạy test bulk DELETE trên database có FK đã bị tắt vì sẽ che lỗi mà production cần ngăn.
+Do not run bulk DELETE tests on a database with FKs disabled, as that hides errors production must prevent.
 
-### 22.7. Test rollback
+### 22.7. Testing Rollback
 
-Trong một transaction:
-1. Bulk UPDATE một tập orders.
-2. Nhận affected count.
-3. Cố ý rollback.
-4. Mở transaction/context mới.
-5. Query DB xác minh rows không giữ thay đổi chưa commit.
+Inside a transaction:
+1. Bulk UPDATE a set of orders.
+2. Receive affected count.
+3. Intentionally roll back.
+4. Open a new transaction/context.
+5. Query the DB to verify rows retain no uncommitted changes.
 
-Không lấy object managed trước rollback làm nguồn sự thật.
+Do not use managed objects from before rollback as the source of truth.
 
-### 22.8. Test tenant isolation và status predicates
+### 22.8. Testing Tenant Isolation and Status Predicates
 
-Fixture gồm:
-- Tenant 10 có CREATED quá hạn;
-- Tenant 20 có CREATED quá hạn;
-- Tenant 10 có CONFIRMED quá hạn;
-- Tenant 10 có CREATED chưa quá hạn;
-- Tenant 10 có CREATED archived.
+Fixture includes:
+- Tenant 10 overdue `CREATED`;
+- Tenant 20 overdue `CREATED`;
+- Tenant 10 overdue `CONFIRMED`;
+- Tenant 10 non-overdue `CREATED`;
+- Tenant 10 archived `CREATED`.
 
-Call bulk cho tenant 10 và assert chỉ những rows đúng tenant/status/time/archived được cập nhật. Đây là test quan trọng hơn việc chỉ assert affected > 0.
+Run bulk for tenant 10 and assert only rows matching tenant/status/time/archived were updated. This test is more important than merely asserting `affected > 0`.
 
-### 22.9. Test Spring Data @Modifying
+### 22.9. Testing Spring Data `@Modifying`
 
-Khi dùng @Modifying(clearAutomatically=true, flushAutomatically=true):
-- Tải entity managed trước;
-- Có pending change khác;
-- Gọi modifying query;
-- Xác minh flush trước và clear sau theo policy;
-- Đảm bảo caller không tiếp tục sửa detached instance;
-- Test transaction rollback khi query lỗi.
+When using `@Modifying(clearAutomatically=true, flushAutomatically=true)`:
+- Load a managed entity beforehand;
+- Have another pending change;
+- Invoke the modifying query;
+- Verify flush before and clear after per policy;
+- Ensure callers do not continue mutating detached instances;
+- Test transaction rollback on query failure.
 
-### 22.10. Test hiệu năng có kiểm soát
+### 22.10. Controlled Performance Testing
 
-Chuẩn bị dataset đủ lớn và đo per-entity + JDBC batching so với bulk update:
-- Cùng điều kiện nghiệp vụ và constraints;
-- Số rows tương đương;
-- Cache/transaction setup được ghi nhận;
-- Đo SQL count, execution time, DB load, heap;
-- Không lấy một lần chạy nhỏ để khẳng định bulk luôn tốt hơn.
+Prepare a sufficiently large dataset and compare per-entity + JDBC batching against bulk update:
+- Same business conditions and constraints;
+- Equivalent row count;
+- Documented cache/transaction setup;
+- Measure SQL count, execution time, DB load, and heap;
+- Do not extrapolate from one tiny run to claim bulk is always better.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài 1. Nhận diện hai cơ chế
+### Exercise 1. Identifying the Two Mechanisms
 
-Cho:
+Given:
 
 ~~~java
 List<SalesOrder> orders = em.createQuery(
@@ -2065,7 +2065,7 @@ List<SalesOrder> orders = em.createQuery(
 orders.forEach(o -> o.expire(now));
 ~~~
 
-và:
+and:
 
 ~~~java
 em.createQuery(
@@ -2074,201 +2074,200 @@ em.createQuery(
  .executeUpdate();
 ~~~
 
-Giải thích khác nhau về số entities được load, dirty checking, @PreUpdate, @Version và business method.
+Explain differences in loaded entity count, dirty checking, `@PreUpdate`, `@Version`, and business methods.
 
-### Bài 2. Viết bulk UPDATE đầy đủ điều kiện
+### Exercise 2. Writing a Fully Scoped Bulk UPDATE
 
-Từ dataset, chỉ expire orders của tenant 10, CREATED, expiresAt trước now, archivedAt NULL. Viết JPQL và setParameters. Dự đoán ID nào được cập nhật.
+From the dataset, expire only orders of tenant 10, `CREATED`, `expiresAt` before `now`, and `archivedAt` NULL. Write the JPQL and `setParameter` calls. Predict which IDs are updated.
 
-### Bài 3. Lỗi quên tenant
+### Exercise 3. Missing Tenant Mistake
 
-Một câu bulk UPDATE thiếu **o.tenantId = :tenantId**. Trong dataset, row nào của tenant khác có thể bị sửa? Đề xuất cách buộc service luôn áp scope xác thực.
+A bulk UPDATE lacks **`o.tenantId = :tenantId`**. In the dataset, which rows of another tenant could be modified? Propose how to enforce an authenticated scope in the service.
 
-### Bài 4. WHERE với NULL
+### Exercise 4. `WHERE` with NULL
 
-Một SalesOrder có expiresAt NULL. Điều kiện **expiresAt < :now** có chọn không? Nếu NULL nghĩa “không bao giờ hết hạn”, logic hiện tại đúng chưa? Giải thích ba giá trị TRUE/FALSE/UNKNOWN.
+A `SalesOrder` has `expiresAt` NULL. Does **`expiresAt < :now`** select it? If NULL means "never expires", is the current logic right? Explain three-valued logic (`TRUE`/`FALSE`/`UNKNOWN`).
 
-### Bài 5. Flush trước bulk
+### Exercise 5. Flush Before Bulk
 
-Service sửa một managed SalesOrder nhưng chưa flush, sau đó bulk UPDATE cùng bảng. Tại sao thứ tự SQL có thể ảnh hưởng kết quả? Viết flow flush → bulk → clear.
+A service modifies a managed `SalesOrder` without flushing, then runs a bulk UPDATE on the same table. Why can SQL order affect the outcome? Write the `flush → bulk → clear` flow.
 
-### Bài 6. Clear ảnh hưởng entity ngoài batch
+### Exercise 6. Clear Affecting Entities Outside the Batch
 
-Một Customer managed đã được tải trước bulk Orders. Repository @Modifying(clearAutomatically=true) chạy rồi service tiếp tục sửa Customer. Vì sao thay đổi sau clear có thể không được lưu? Đề xuất cách find lại managed Customer.
+A managed `Customer` was loaded before bulk-updating Orders. A repository `@Modifying(clearAutomatically=true)` runs and then the service continues modifying `Customer`. Why might post-clear edits not be saved? Propose how to re-find the managed `Customer`.
 
-### Bài 7. Refresh sau bulk
+### Exercise 7. Refresh After Bulk
 
-Một SalesOrder managed có status CREATED. Bulk UPDATE đặt status EXPIRED ở DB. Vì sao em.find cùng ID có thể trả status CREATED? Dùng em.refresh rồi giải thích khác biệt refresh và clear.
+A managed `SalesOrder` has status `CREATED`. A bulk UPDATE sets status `EXPIRED` in the DB. Why might `em.find` with the same ID still return `CREATED`? Use `em.refresh` and explain the difference between `refresh` and `clear`.
 
-### Bài 8. @Version không tự tăng
+### Exercise 8. `@Version` Does Not Auto-Increment
 
-Với version=5, chạy bulk UPDATE chỉ đổi status. Phiên bản ở DB sẽ thế nào nếu query không set version? So sánh với managed update. Viết một phiên bản bulk có **version = version + 1**.
+With `version=5`, run a bulk UPDATE changing only `status`. What happens to `version` in the DB if the query does not set `version`? Compare with managed updates. Write a bulk version containing **`version = version + 1`**.
 
-### Bài 9. Optimistic compare-and-set
+### Exercise 9. Optimistic Compare-and-Set
 
-Viết bulk UPDATE cho một ID với điều kiện version=:expectedVersion và status=CREATED. Nếu executeUpdate trả 0, có thể do những nguyên nhân nào ngoài version conflict?
+Write a bulk UPDATE for one ID with `version=:expectedVersion` and `status=CREATED`. If `executeUpdate` returns `0`, what causes besides version conflict could apply?
 
-### Bài 10. Callbacks và auditing
+### Exercise 10. Callbacks and Auditing
 
-Một listener @PreUpdate đặt updatedAt. Tại sao bulk UPDATE không làm updatedAt tự đổi theo listener? Hãy viết bulk SET updatedAt=:now và nói rõ nó không thay thế mọi domain audit logic.
+A `@PreUpdate` listener sets `updatedAt`. Why does bulk UPDATE not update `updatedAt` via the listener? Write a bulk `SET updatedAt=:now` and explain why it does not replace all domain audit logic.
 
-### Bài 11. Cascade REMOVE
+### Exercise 11. Cascade REMOVE
 
-Một SalesOrder có 3 Lines và cascade=ALL. So sánh em.remove(order) với JPQL delete from SalesOrder. Khi FK restrict, trường hợp nào có thể lỗi? Nếu DB ON DELETE CASCADE, child @PreRemove có chạy không?
+A `SalesOrder` has 3 Lines and `cascade=ALL`. Compare `em.remove(order)` with JPQL `delete from SalesOrder`. With FK restrict, which case fails? With DB `ON DELETE CASCADE`, does child `@PreRemove` run?
 
-### Bài 12. Soft delete
+### Exercise 12. Soft Delete
 
-Viết bulk UPDATE đặt archivedAt cho các order ở trạng thái CANCELLED/EXPIRED. Vì sao khác bulk DELETE? Những SELECT sau đó cần filter thế nào để không hiển thị order archived?
+Write a bulk UPDATE setting `archivedAt` for `CANCELLED`/`EXPIRED` orders. How does this differ from bulk DELETE? How must subsequent `SELECT` queries filter so archived orders stay hidden?
 
-### Bài 13. CriteriaUpdate
+### Exercise 13. `CriteriaUpdate`
 
-Dùng CriteriaBuilder.createCriteriaUpdate(SalesOrder.class) đặt status EXPIRED và closedAt=now với tenant/status/expiresAt/archivedAt predicates. Gọi executeUpdate. Nó có dùng dirty checking không?
+Use `CriteriaBuilder.createCriteriaUpdate(SalesOrder.class)` to set status `EXPIRED` and `closedAt=now` with tenant/status/expiresAt/archivedAt predicates. Call `executeUpdate`. Does it use dirty checking?
 
-### Bài 14. CriteriaDelete
+### Exercise 14. `CriteriaDelete`
 
-Tạo CriteriaDelete<SalesOrder> xóa rows archived trước cutoff. Viết criteria WHERE có tenant. Giải thích vì sao vẫn cần xét FK/cascade.
+Create a `CriteriaDelete<SalesOrder>` deleting rows archived before a cutoff. Write criteria `WHERE` including tenant. Explain why FK/cascades must still be considered.
 
-### Bài 15. Spring Data @Modifying
+### Exercise 15. Spring Data `@Modifying`
 
-Khai báo repository method @Query bulk update và @Modifying(flushAutomatically=true, clearAutomatically=true), trả int. Gọi từ @Transactional service. Hai thuộc tính Modifying giải quyết điều gì và **không** giải quyết điều gì?
+Declare a repository `@Query` bulk update method with `@Modifying(flushAutomatically=true, clearAutomatically=true)` returning `int`. Call from a `@Transactional` service. What do the two `@Modifying` attributes solve, and what do they **not** solve?
 
-### Bài 16. saveAll và bulk UPDATE
+### Exercise 16. `saveAll` vs. Bulk UPDATE
 
-Vì sao repository.saveAll(List<SalesOrder>) không tương đương một câu JPQL UPDATE? Nếu Hibernate jdbc.batch_size=50, callbacks và version semantics có còn khác bulk không?
+Why is `repository.saveAll(List<SalesOrder>)` not equivalent to a JPQL UPDATE statement? With `hibernate.jdbc.batch_size=50`, do callback and version semantics still differ from bulk?
 
-### Bài 17. Cập nhật 100.000 rows
+### Exercise 17. Updating 100,000 Rows
 
-So sánh:
-1. Load entities, gọi domain methods, flush/clear mỗi 100;
-2. Một bulk UPDATE;
-3. Các bulk UPDATE theo chunk ID trong nhiều transactions.
+Compare:
+1. Loading entities, calling domain methods, flush/clear every 100;
+2. One bulk UPDATE;
+3. Chunked bulk UPDATEs by ID across multiple transactions.
 
-Trình bày memory, DB locks, rollback scope, idempotency, validation và tính đúng đắn.
+Discuss memory, DB locks, rollback scope, idempotency, validation, and correctness.
 
-### Bài 18. OFFSET pagination bỏ sót
+### Exercise 18. `OFFSET` Pagination Skipping Rows
 
-Một query lấy trang CREATED orders với OFFSET, sau mỗi trang đổi status thành EXPIRED. Vì sao trang kế có thể bỏ sót? Đề xuất keyset pagination theo ID ổn định.
+A query pages `CREATED` orders with `OFFSET`, changing status to `EXPIRED` after each page. Why can subsequent pages skip rows? Propose keyset pagination by stable ID.
 
-### Bài 19. Business event
+### Exercise 19. Business Events
 
-Domain method expire() phát domain event; bulk UPDATE không gọi method. Làm sao bảo đảm mỗi transition có event chính xác một lần sau commit? Phác thảo transactional outbox hoặc cơ chế batch event có idempotency.
+Domain method `expire()` emits a domain event; bulk UPDATE does not invoke that method. How do you ensure each transition emits an event exactly once after commit? Outline a transactional outbox or idempotent batch event mechanism.
 
-### Bài 20. Affected count và rollback
+### Exercise 20. Affected Count and Rollback
 
-Bulk UPDATE trả affected=500 nhưng transaction sau đó rollback. Có bao nhiêu orders được commit? Thiết kế thông báo tiến độ phân biệt matched/affected/flushed/committed.
+Bulk UPDATE returns `affected=500`, then the transaction rolls back. How many orders were committed? Design progress reporting that distinguishes matched/affected/flushed/committed.
 
-### Bài 21. Bulk trên nhiều bảng
+### Exercise 21. Bulk Across Multiple Tables
 
-Hết hạn SalesOrder phải trả reserved stock, đổi status lines và ghi audit. Một bulk UPDATE parent có đủ không? Đề xuất transaction workflow và cách bảo vệ concurrency/constraints.
+Expiring a `SalesOrder` must release reserved stock, update line statuses, and write an audit entry. Is a single bulk UPDATE on the parent sufficient? Propose a transactional workflow and how to protect concurrency/constraints.
 
-### Bài 22. To-many JOIN làm sai số liệu
+### Exercise 22. To-Many JOIN Distorting Numbers
 
-Một Order có 3 Lines và 4 Tags. Query aggregate join cả hai collections rồi tính tổng giá trị order. Vì sao kết quả có thể bị nhân 12 lần? Vì sao SUM(DISTINCT amount) không phải lời giải tổng quát?
+An Order has 3 Lines and 4 Tags. An aggregate query joins both collections and sums order totals. Why can the result be multiplied 12-fold? Why is `SUM(DISTINCT amount)` not a general solution?
 
-### Bài 23. Cache consistency
+### Exercise 23. Cache Consistency
 
-Bulk UPDATE trong EntityManager đang giữ SalesOrder managed; second-level cache đang bật. Hãy phân biệt tác dụng của em.clear, em.refresh, L2 eviction và provider-specific cache invalidation.
+Bulk UPDATE inside an `EntityManager` already holding a managed `SalesOrder`, with second-level cache enabled. Distinguish the effects of `em.clear`, `em.refresh`, L2 eviction, and provider-specific cache invalidation.
 
-### Bài 24. Lựa chọn theo nghiệp vụ
+### Exercise 24. Choosing by Business Need
 
-Chọn giải pháp cho:
-- Đánh dấu archived cho một triệu logs đã hết retention;
-- Chuyển tiền giữa tài khoản với rule phức tạp;
-- Xóa Order có Lines cần @PreRemove audit;
-- Expire hàng nghìn Orders theo điều kiện status/time;
-- Cập nhật một SalesOrder qua HTTP PATCH với version client;
-- Tăng một counter atomically.
+Choose an approach for:
+- Marking one million retention-expired logs as archived;
+- Transferring funds between accounts with complex rules;
+- Deleting an Order with Lines requiring `@PreRemove` auditing;
+- Expiring thousands of Orders by status/time conditions;
+- Updating one `SalesOrder` via HTTP PATCH with client version;
+- Incrementing a counter atomically.
 
-Giải thích trade-offs, không chỉ chọn phương án ít dòng code nhất.
+Explain trade-offs rather than merely picking the approach with the fewest lines of code.
 
-### Bài 25. Tự viết integration test
+### Exercise 25. Writing Your Own Integration Tests
 
-Tạo fixture Orders nhiều tenant/status, một entity managed trước bulk, callback audit và @Version. Thiết kế tests cho:
-- Per-entity update và optimistic locking;
+Create a multi-tenant/status `Orders` fixture with one pre-loaded managed entity, an audit callback, and `@Version`. Design tests for:
+- Per-entity update and optimistic locking;
 - Bulk update affected count;
 - Stale managed entity;
 - Flush/clear;
-- Bulk không chạy callback;
+- Bulk skipping callbacks;
 - Manual version increment;
-- FK restrict trên bulk DELETE;
-- Rollback không commit;
+- FK restrict on bulk DELETE;
+- Rollback not committing;
 - Tenant isolation.
 
-## 24. Bảng chọn kỹ thuật theo mục tiêu
+## 24. Technique Selection Table by Goal
 
-| Mục tiêu | Kỹ thuật ưu tiên cân nhắc | Lý do |
+| Goal | Preferred Technique to Consider | Reason |
 |---|---|---|
-| Sửa một entity theo business method | Load managed + mutate | Domain rules/dirty checking/version |
-| Thay đổi nhiều entities nhưng mỗi cái có rule khác | Per-entity theo chunk | Áp invariants/callbacks riêng |
-| Chỉ đổi cùng một status trên nhiều rows | JPQL bulk UPDATE | Set-based, tránh load entities |
-| Xóa parent có ORM cascades và callbacks | em.remove từng aggregate | Lifecycle đúng mapping |
-| Xóa log độc lập rất lớn | Bulk DELETE/chunk SQL | Hiệu quả, không cần managed graph |
-| Đánh dấu soft delete | Bulk UPDATE archivedAt hoặc per-entity method | Tùy callbacks/domain policy |
-| Một row conditional update theo expectedVersion | Bulk compare-and-set hoặc managed entity | Có version/status predicate rõ |
-| Tăng counter theo atomic DB expression | Conditional bulk UPDATE | Tránh read-modify-write race nếu thiết kế đúng |
-| Batch SQL với callbacks/@Version | Managed entities + JDBC batching | Tối ưu round trip, giữ lifecycle |
-| Có nhiều FK/child rules | Per-entity hoặc DB workflow đã thiết kế | Không dựa vào ORM cascade trong bulk |
-| Bulk update động nhiều filter | CriteriaUpdate | Dynamic predicates, vẫn bulk semantics |
-| Repository @Query UPDATE/DELETE | @Modifying + @Transactional | Mutation via Spring Data |
-| Import/cleanup hàng triệu rows với checkpoint | Chunk transactions + idempotency | Kiểm soát long transactions |
-| Cần domain events sau commit | Per-entity/outbox workflow | Bulk không tự phát từng event |
-| Dữ liệu có tenant/soft-delete policy | Mandatory WHERE predicates | Tránh sửa ngoài phạm vi |
+| Modify one entity via business method | Load managed + mutate | Domain rules/dirty checking/version |
+| Modify many entities with per-entity rules | Per-entity in chunks | Enforces individual invariants/callbacks |
+| Flip same status across many rows | JPQL bulk UPDATE | Set-based, avoids loading entities |
+| Delete parent with ORM cascades and callbacks | `em.remove` per aggregate | Lifecycle matches mapping |
+| Delete huge independent logs | Bulk DELETE/chunked SQL | Efficient, no managed graph needed |
+| Mark soft delete | Bulk `archivedAt` UPDATE or per-entity method | Depends on callbacks/domain policy |
+| Single-row conditional update by `expectedVersion` | Bulk compare-and-set or managed entity | Clear version/status predicates |
+| Increment counter via atomic DB expression | Conditional bulk UPDATE | Avoids read-modify-write race if designed properly |
+| Batch SQL with callbacks/`@Version` | Managed entities + JDBC batching | Optimizes round trips, preserves lifecycle |
+| Complex FK/child rules | Per-entity or designed DB workflow | Do not rely on ORM cascades in bulk |
+| Dynamic bulk update with varied filters | `CriteriaUpdate` | Dynamic predicates, still bulk semantics |
+| Repository `@Query` UPDATE/DELETE | `@Modifying` + `@Transactional` | Mutation via Spring Data |
+| Import/cleanup millions of rows with checkpoints | Chunked transactions + idempotency | Controls long transactions |
+| Need post-commit domain events | Per-entity/outbox workflow | Bulk does not emit per-row events |
+| Data with tenant/soft-delete policies | Mandatory `WHERE` predicates | Prevents out-of-scope mutations |
 
-## 25. Checklist trước khi chạy bulk UPDATE/DELETE
+## 25. Pre-Execution Checklist for Bulk UPDATE/DELETE
 
-1. **Có thực sự cần bulk không?** Nếu chỉ sửa một entity có domain rule phức tạp, managed update có thể đúng hơn.
-2. **Câu DML có WHERE đủ chặt chưa?** Tenant, status, thời gian, archivedAt, quyền truy cập.
-3. **NULL semantics đã rõ chưa?** expiresAt NULL không tự nhỏ hơn now.
-4. **Có bỏ qua domain method không?** Nếu có invariant nằm trong Java, đã chuyển vào DML hoặc workflow khác chưa?
-5. **Có callback/auditing cần chạy không?** Bulk không tự gọi từng entity.
-6. **Có quan hệ/cascade/orphanRemoval không?** Bulk DELETE không thay em.remove.
-7. **DB FK/CHECK/UNIQUE còn bảo vệ dữ liệu không?** Không tắt constraints để bulk chạy qua.
-8. **@Version có được xử lý đúng không?** Bulk không tự optimistic lock.
-9. **Có điều kiện expectedVersion/status cần kiểm tra không?** Dùng conditional WHERE và affected count.
-10. **Có entities managed trước bulk không?** Nếu có thể stale, chuẩn bị refresh/clear.
-11. **Có pending changes trước bulk không?** Flush trước khi clear hoặc khi thứ tự SQL quan trọng.
-12. **Clear có làm detach entity ngoài phạm vi không?** Đánh giá side effect toàn context.
-13. **Transaction có thực sự active không?** Không chạy executeUpdate ngoài transaction.
-14. **Số affected được hiểu đúng không?** Affected chưa phải committed.
-15. **Có side effects bên ngoài DB không?** Email/events nên sau commit hoặc outbox.
-16. **Có thể rollback đúng không?** Không bắt lỗi rồi tiếp tục transaction invalid.
-17. **Có concurrency với những writers khác không?** Version, WHERE predicates, locks, isolation.
-18. **Có cần cập nhật cache không?** JPA context, L2, query cache tùy provider.
-19. **Có yêu cầu retention/audit không?** Không dùng hard DELETE tùy tiện.
-20. **Có bảng rất lớn không?** Locks, WAL/redo, replication, chunking, timeout.
-21. **Có dùng Spring Data @Modifying không?** Hiểu flushAutomatically/clearAutomatically.
-22. **Có nhầm saveAll/JDBC batching với bulk JPQL không?** Phân biệt lifecycle và SQL shape.
-23. **Có dùng CriteriaUpdate/CriteriaDelete đúng giới hạn JPQL không?** Native SQL khi cần dialect-specific.
-24. **Có test actual DB state sau bulk không?** Refresh/clear/transaction mới để tránh identity map.
-25. **Có test negative cases không?** Wrong tenant, wrong status, NULL, FK, rollback, conflicts.
-26. **Có đo hiệu năng trên DB mục tiêu không?** Không tối ưu chỉ từ dự đoán.
+1. **Is bulk truly necessary?** When modifying a single entity with complex domain rules, managed updates may be better.
+2. **Does the DML statement have a tight enough `WHERE` clause?** Tenant, status, time, `archivedAt`, access permissions.
+3. **Are NULL semantics clear?** `expiresAt` NULL is not automatically less than `now`.
+4. **Are domain methods being bypassed?** If invariants live in Java, have they been translated into DML or another workflow?
+5. **Are callbacks/auditing required?** Bulk does not invoke them per entity.
+6. **Are relationships/cascades/`orphanRemoval` involved?** Bulk DELETE does not replace `em.remove`.
+7. **Do DB FK/CHECK/UNIQUE constraints still protect data?** Never disable constraints to let bulk run.
+8. **Is `@Version` handled properly?** Bulk does not automatically optimistic-lock.
+9. **Do `expectedVersion`/status conditions need checking?** Use conditional `WHERE` and affected count.
+10. **Are there pre-existing managed entities before bulk?** If they can go stale, prepare `refresh`/`clear`.
+11. **Are there pending changes before bulk?** Flush before `clear` or when SQL order matters.
+12. **Will `clear` detach out-of-scope entities?** Assess context-wide side effects.
+13. **Is a transaction actually active?** Never run `executeUpdate` outside a transaction.
+14. **Is the `affected` count interpreted properly?** Affected does not mean committed.
+15. **Are there side effects outside the DB?** Emails/events belong post-commit or in an outbox.
+16. **Can it roll back cleanly?** Never catch errors and continue using an invalid transaction.
+17. **Is there concurrency with other writers?** Versions, `WHERE` predicates, locks, isolation.
+18. **Do caches need updating?** JPA context, L2, query cache per provider.
+19. **Are there retention/audit requirements?** Do not run arbitrary hard DELETEs.
+20. **Is the table very large?** Locks, WAL/redo, replication, chunking, timeouts.
+21. **Using Spring Data `@Modifying`?** Understand `flushAutomatically`/`clearAutomatically`.
+22. **Confusing `saveAll`/JDBC batching with bulk JPQL?** Distinguish lifecycle and SQL shape.
+23. **Using `CriteriaUpdate`/`CriteriaDelete` within JPQL limits?** Use native SQL when dialect-specific features are needed.
+24. **Testing actual DB state after bulk?** `refresh`/`clear`/new transaction to avoid identity map traps.
+25. **Testing negative cases?** Wrong tenant, wrong status, NULL, FK, rollback, conflicts.
+26. **Measuring performance on the target DB?** Never optimize purely by guesswork.
 
-## 26. Tổng kết
+## 26. Summary
 
-**Thay đổi từng entity được quản lý** và **thay đổi hàng loạt bằng truy vấn DML** đều có thể ghi UPDATE/DELETE vào cơ sở dữ liệu, nhưng **không có cùng hợp đồng JPA**.
+**Modifying individual managed entities** and **bulk modifications via DML queries** can both write UPDATE/DELETE to the database, yet **they do not share the same JPA contract**.
 
 ~~~text
-Thay đổi từng entity:
+Per-entity modification:
     find/query entity
       → managed instance
       → domain method / setter
       → dirty checking
-      → JPA callbacks/cascades/version handling phù hợp
+      → appropriate JPA callbacks/cascades/version handling
       → flush
       → transaction commit
 
-Thay đổi hàng loạt:
-    JPQL UPDATE/DELETE hoặc CriteriaUpdate/CriteriaDelete
+Bulk modification:
+    JPQL UPDATE/DELETE or CriteriaUpdate/CriteriaDelete
       → executeUpdate()
-      → database xử lý tập rows theo WHERE
-      → không đồng bộ managed Java entities
-      → không gọi entity callback/cascade từng row
-      → không tự áp @Version như managed updates
-      → refresh/clear khi cần
+      → database processes rows matching WHERE
+      → does not synchronize managed Java entities
+      → does not invoke per-row entity callbacks/cascades
+      → does not automatically apply @Version like managed updates
+      → refresh/clear when needed
       → transaction commit
 ~~~
 
-**Quy tắc chọn lựa:** nếu cần xử lý lifecycle, validation, callbacks, aggregate rules và optimistic locking tự động của JPA, hãy ưu tiên thay đổi managed entities. Nếu thay đổi có thể biểu diễn chính xác dưới dạng một phép set-based trên nhiều rows, không cần logic từng entity, bulk DML thường hiệu quả và rõ ràng hơn.
+**Selection rule:** if you need JPA's automatic lifecycle, validation, callbacks, aggregate rules, and optimistic locking, prefer modifying managed entities. If the modification can be accurately expressed as a set-based operation over many rows without per-entity logic, bulk DML is usually cleaner and more efficient.
 
-Với bulk DML, ghi nhớ đặc biệt **flush trước khi cần bảo toàn pending changes, refresh hoặc clear sau khi các managed entities có thể stale**; đồng thời kiểm soát **@Version, transaction, foreign keys, tenant/soft-delete predicates và affected count**. Chỉ khi những khác biệt này được xử lý có chủ đích, bulk mutation mới là một công cụ tối ưu an toàn thay vì nguồn gây lỗi dữ liệu âm thầm.
-
+With bulk DML, specifically remember to **flush before when pending changes must be preserved, and refresh or clear after when managed entities may be stale**; while also controlling **`@Version`, transactions, foreign keys, tenant/soft-delete predicates, and affected counts**. Only when these differences are handled intentionally does bulk mutation serve as a safe optimization tool rather than a silent source of data bugs.

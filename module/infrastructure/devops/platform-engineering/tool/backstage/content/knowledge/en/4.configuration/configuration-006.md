@@ -1,48 +1,48 @@
-# Khai báo config schema cho plugin hoặc module riêng
+# Defining Config Schemas for Custom Plugins or Modules
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một plugin hoặc module Backstage cần công bố **configuration schema** cho các giá trị mà nó sử dụng.
-- Khai báo schema bằng TypeScript declaration (`config.d.ts`) hoặc JSON Schema theo chuẩn mở rộng của Backstage.
-- Đăng ký schema trong `package.json` để Backstage CLI và ứng dụng có thể thu thập, hợp nhất và kiểm tra cấu hình.
-- Phân biệt cấu hình chỉ dành cho backend, cấu hình có thể hiển thị ở frontend và dữ liệu nhạy cảm bằng `visibility`/`deepVisibility`.
-- Kiểm tra cấu hình bằng `backstage-cli`, đọc giá trị theo kiểu dữ liệu và tổ chức hợp đồng cấu hình giữa plugin, module, nhóm nền tảng và người quản trị.
+- Explain why a Backstage plugin or module needs to publish a **configuration schema** for the values it uses.
+- Declare schemas using TypeScript declarations (`config.d.ts`) or JSON Schema following Backstage's extension conventions.
+- Register schemas in `package.json` so Backstage CLI and applications can collect, merge, and validate configuration.
+- Distinguish backend-only configuration, frontend-visible configuration, and sensitive data using `visibility`/`deepVisibility`.
+- Validate configuration with `backstage-cli`, read values with typed getters, and establish a configuration contract across plugins, modules, platform teams, and administrators.
 
-## 1. Vì sao plugin cần khai báo config schema?
+## 1. Why Do Plugins Need to Declare a Config Schema?
 
-Trong **DEVOPS_BACKSTAGE**, portal kết nối Software Catalog, Software Templates, TechDocs, hệ thống quản lý mã nguồn, CI/CD, monitoring và các dịch vụ nội bộ. Mỗi tích hợp thường có các tham số thay đổi theo môi trường hoặc theo tổ chức, chẳng hạn URL API, thời gian timeout, tên project mặc định, danh sách endpoint hoặc credential để gọi hệ thống ngoài.
+In **DEVOPS_BACKSTAGE**, the portal connects the Software Catalog, Software Templates, TechDocs, source control systems, CI/CD, monitoring, and internal services. Each integration typically has parameters that vary by environment or organization, such as API URLs, timeouts, default project names, endpoint lists, or credentials for calling external systems.
 
-Backstage lưu các giá trị cấu hình tĩnh trong các tệp YAML như `app-config.yaml`. Tuy nhiên, chỉ viết một khóa trong YAML chưa đủ để người vận hành biết plugin chấp nhận những trường nào, kiểu dữ liệu là gì, trường nào bắt buộc và giá trị nào được phép xuất hiện trong frontend. **Configuration schema** mô tả hợp đồng đó.
+Backstage stores static configuration values in YAML files like `app-config.yaml`. However, simply writing a key in YAML does not tell operators which fields a plugin accepts, what their data types are, which fields are required, or which values are permitted to appear in the frontend. The **configuration schema** defines that contract.
 
-Ví dụ, nhóm nền tảng phát triển plugin nội bộ `inventory` để tra cứu hệ thống tài sản kỹ thuật. Plugin cần URL dịch vụ, timeout và token truy cập. Nếu không có schema, một người vận hành có thể viết `requestTimeoutSeconds: "15"` thay vì số `15`, đặt sai tên khóa hoặc vô tình khai báo token ở vùng có thể gửi tới trình duyệt. Schema giúp phát hiện những lỗi cấu trúc này sớm.
+For example, suppose the platform team builds an internal `inventory` plugin to look up engineering asset systems. The plugin needs a service URL, a timeout, and an access token. Without a schema, an operator might write `requestTimeoutSeconds: "15"` instead of the number `15`, misspell a key name, or accidentally declare the token in an area sent to the browser. Schemas catch these structural errors early.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `app-config.yaml` và các tệp cấu hình liên quan | Chứa giá trị cụ thể cho từng lần triển khai. |
-| Configuration schema | Mô tả cấu trúc, kiểu dữ liệu, tính bắt buộc, mô tả và phạm vi hiển thị của giá trị. |
-| Mã plugin/module | Đọc và sử dụng cấu hình trong lúc chạy, áp dụng mặc định cho trường tùy chọn và xử lý nghiệp vụ. |
-| Backstage config loader và CLI | Thu thập schema từ các package, hợp nhất, nạp cấu hình và kiểm tra dữ liệu. |
+| `app-config.yaml` and related config files | Hold concrete values for each deployment. |
+| Configuration schema | Describes structure, data types, required status, descriptions, and visibility scope of values. |
+| Plugin/module code | Reads and uses configuration at runtime, applies defaults for optional fields, and handles business logic. |
+| Backstage config loader and CLI | Collect schemas from packages, merge them, load configuration, and validate data. |
 
-Schema không thay thế tệp cấu hình và cũng không thay thế logic của plugin. Nó là hợp đồng để ứng dụng, người cài đặt và công cụ kiểm tra hiểu cùng một cấu trúc.
+A schema does not replace configuration files, nor does it replace plugin logic. It is the contract so the application, installers, and validation tools understand the exact same structure.
 
 ```mermaid
 flowchart TD
-    P[Package plugin hoặc module] --> M[package.json: configSchema]
-    M --> S[config.d.ts hoặc schema JSON]
+    P[Plugin or module package] --> M[package.json: configSchema]
+    M --> S[config.d.ts or JSON schema]
     S --> L[Backstage config loader]
-    A[app-config.yaml và config theo môi trường] --> L
-    L --> V[Hợp nhất schema và kiểm tra cấu hình]
-    V --> R[Plugin / module đọc config khi chạy]
-    V --> F[Frontend config đã lọc theo visibility]
+    A[app-config.yaml and environment configs] --> L
+    L --> V[Merge schemas and validate config]
+    V --> R[Plugin / module reads config at runtime]
+    V --> F[Visibility-filtered frontend config]
 ```
 
-## 2. Schema được đặt ở đâu và Backstage tìm như thế nào?
+## 2. Where Are Schemas Placed and How Does Backstage Find Them?
 
-Mỗi package trong hệ sinh thái Backstage có thể đóng góp một phần schema. Package công bố điểm vào schema qua trường cấp cao nhất **`configSchema`** trong `package.json`. Trường này có thể chứa schema JSON trực tiếp hoặc đường dẫn tương đối tới một tệp schema. Các định dạng tệp được hỗ trợ gồm `.json` và `.d.ts`.
+Every package in the Backstage ecosystem can contribute a schema fragment. A package publishes its schema entry point through the top-level **`configSchema`** field in `package.json`. This field can contain an inline JSON schema or a relative path to a schema file. Supported file formats include `.json` and `.d.ts`.
 
-Với plugin backend, frontend plugin hoặc backend module được đóng gói thành package riêng, cách tổ chức thông dụng là đặt tệp `config.d.ts` ở thư mục gốc của package và khai báo:
+For backend plugins, frontend plugins, or backend modules packaged separately, the standard convention is to place `config.d.ts` at the package root and declare:
 
 ```json
 {
@@ -55,21 +55,21 @@ Với plugin backend, frontend plugin hoặc backend module được đóng gói
 }
 ```
 
-`configSchema` trỏ tới tệp cần đọc; mục `files` bảo đảm `config.d.ts` được đưa vào package khi đóng gói/phát hành. Nếu bỏ quên mục này, schema có thể hoạt động trong workspace nhưng không có mặt trong package đã publish, khiến ứng dụng tiêu thụ package không nhận được hợp đồng cấu hình.
+`configSchema` points to the file to read; the `files` field ensures `config.d.ts` is included when the package is packed/published. If you forget `files`, the schema may work inside the workspace yet be missing from the published package, leaving consuming applications without the configuration contract.
 
-Backstage thu thập schema từ các package thuộc hệ sinh thái trong repository và các dependency liên quan, bao gồm package gốc và dependency bắc cầu. Sau đó, các phần schema được ghép thành một schema tổng để kiểm tra cấu hình của ứng dụng. Một package có thể được nhận diện qua dependency thuộc namespace `@backstage` hoặc thông qua việc công bố `configSchema`; chi tiết nhận diện có thể thay đổi theo phiên bản.
+Backstage collects schemas from ecosystem packages in the repository and relevant dependencies, including root packages and transitive dependencies. Schema fragments are then merged into a combined schema to validate the application's configuration. A package may be discovered via dependencies under the `@backstage` namespace or by declaring `configSchema`; discovery details may vary by version.
 
-### 2.1. Schema thuộc về package sử dụng cấu hình
+### 2.1. Schemas Belong to the Package Consuming the Config
 
-Nguyên tắc quan trọng là package nào yêu cầu một giá trị cấu hình thì package đó nên mô tả hợp đồng của giá trị ấy. Ví dụ:
+An important principle is that whichever package requires a configuration value should describe that value's contract. For example:
 
-- Backend plugin `inventory` khai báo URL API, timeout và token mà backend cần.
-- Frontend plugin khai báo các tùy chọn giao diện cần được cung cấp cho trình duyệt, với `visibility: frontend` cho đúng trường được phép công khai.
-- Backend module mở rộng một plugin có thể đóng góp schema cho nhánh cấu hình mà module đọc. Nhóm phát triển cần thống nhất namespace và hợp đồng với plugin chủ quản để người vận hành có một cấu trúc dễ hiểu.
+- The `inventory` backend plugin declares the API URL, timeout, and token needed by the backend.
+- The frontend plugin declares UI options that need to be provided to the browser, with `visibility: frontend` for only the fields permitted to be public.
+- A backend module extending a plugin can contribute schema entries for the configuration branch the module reads. Developers should align namespaces and contracts with the host plugin so operators have a clear, unified structure.
 
-Một module không nên tự tạo nhiều khóa cấp cao nhất chỉ vì nó nằm trong package riêng. Nếu module là phần mở rộng của plugin `inventory`, hãy xác định rõ các trường module sử dụng nằm trong namespace nào của plugin và bảo đảm schema, ví dụ cấu hình và mã đọc thống nhất với nhau.
+A module should not invent multiple top-level keys just because it lives in its own package. If a module extends the `inventory` plugin, clearly define which branch of the plugin's namespace the module's fields belong to, ensuring the schema, configuration examples, and reading code match.
 
-Ví dụ, package backend module `sync` mở rộng plugin `inventory` có thể khai báo metadata Backstage cùng schema như sau:
+For example, a `sync` backend module package extending `inventory` can declare Backstage metadata alongside its schema:
 
 ```json
 {
@@ -84,56 +84,56 @@ Ví dụ, package backend module `sync` mở rộng plugin `inventory` có thể
 }
 ```
 
-`pluginId` xác định plugin mà module mở rộng; `pluginPackage` chỉ ra package plugin đích theo quy ước metadata. Các trường metadata này mô tả quan hệ package/module, còn `configSchema` vẫn là điểm khai báo schema của package module. Module chỉ mở rộng plugin mà nó được thiết kế để gắn vào; khi chia sẻ namespace cấu hình, cần thống nhất đường dẫn với plugin chủ quản.
+`pluginId` identifies the plugin the module extends; `pluginPackage` specifies the target plugin package per metadata conventions. These metadata fields describe the package/module relationship, while `configSchema` remains the module package's schema entry point. A module only extends the plugin it is designed to attach to; when sharing a configuration namespace, align paths with the host plugin.
 
-### 2.2. Chọn tên khóa có quy ước
+### 2.2. Following Key Naming Conventions
 
-Backstage khuyến nghị tên khóa theo `camelCase`, ví dụ `baseUrl`, `requestTimeoutSeconds`, `defaultOwner`. Tránh tạo thêm khóa cấp cao nhất nếu có thể đặt cấu hình trong nhánh đã có hoặc dùng một namespace gọn theo tên sản phẩm/tích hợp, chẳng hạn `acmeInventory`.
+Backstage recommends `camelCase` key names, such as `baseUrl`, `requestTimeoutSeconds`, and `defaultOwner`. Avoid adding new top-level keys if settings can fit inside an existing branch or use a concise namespace named after the product/integration, such as `acmeInventory`.
 
-Nên ưu tiên object thay vì array cho các tập cấu hình cần ghi đè từng phần. Các object có thể được merge theo nhánh, còn array thường được thay thế như một giá trị hoàn chỉnh khi hợp nhất cấu hình. Ví dụ, bản staging có thể chỉ thay `endpoints.catalog` mà vẫn giữ các endpoint khác nếu cấu trúc được thiết kế thành object.
+Prefer objects over arrays for configuration sets that need partial overrides. Objects can be merged by branch, whereas arrays are typically replaced as a whole value during configuration merging. For instance, staging can override just `endpoints.catalog` while preserving other endpoints if the structure is designed as an object.
 
-## 3. Khai báo schema bằng TypeScript `config.d.ts`
+## 3. Declaring Schemas with TypeScript `config.d.ts`
 
-Định dạng TypeScript là cách thuận tiện để mô tả cấu hình bằng interface, đồng thời viết mô tả và visibility ngay cạnh thuộc tính. Tệp `.d.ts` phải export một kiểu/interface có tên **`Config`** để công cụ Backstage trích xuất schema.
+TypeScript format is a convenient way to describe configuration using interfaces while writing descriptions and visibility right alongside each property. The `.d.ts` file must export a type/interface named **`Config`** so Backstage tooling can extract the schema.
 
-Giả sử plugin nội bộ `inventory` cần cấu hình như sau:
+Suppose the internal `inventory` plugin needs the following configuration:
 
 ```text
 acmeInventory
-├── baseUrl                    string, bắt buộc nếu bật cấu hình plugin
-├── requestTimeoutSeconds      number, tùy chọn
-├── defaultOwner               string, tùy chọn
-├── uiTitle                    string, chỉ dùng ở frontend
-└── apiToken                   string, secret chỉ dùng ở backend
+├── baseUrl                    string, required if plugin config is enabled
+├── requestTimeoutSeconds      number, optional
+├── defaultOwner               string, optional
+├── uiTitle                    string, frontend-visible
+└── apiToken                   string, backend-only secret
 ```
 
-Tạo `config.d.ts` tại thư mục gốc package:
+Create `config.d.ts` at the package root:
 
 ```ts
 export interface Config {
   acmeInventory?: {
     /**
-     * Base URL của dịch vụ Inventory.
-     * Ví dụ: https://inventory.example.internal/api
+     * Base URL of the Inventory service.
+     * Example: https://inventory.example.internal/api
      */
     baseUrl: string;
 
     /**
-     * Thời gian chờ request tính bằng giây; cần là số dương.
+     * Request timeout in seconds; must be a positive number.
      */
     requestTimeoutSeconds?: number;
 
-    /** Nhóm sở hữu mặc định cho entity do tích hợp tạo ra. */
+    /** Default owner group for entities created by this integration. */
     defaultOwner?: string;
 
     /**
-     * Tiêu đề hiển thị trên trang Inventory.
+     * Title displayed on the Inventory page.
      * @visibility frontend
      */
     uiTitle?: string;
 
     /**
-     * Token backend sử dụng để gọi dịch vụ Inventory.
+     * Backend token used to call the Inventory service.
      * @visibility secret
      */
     apiToken: string;
@@ -141,19 +141,19 @@ export interface Config {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `acmeInventory?` cho biết toàn bộ tích hợp là tùy chọn. Một ứng dụng chưa cài plugin hoặc chưa bật tích hợp có thể không khai báo nhánh này.
-- Khi nhánh `acmeInventory` xuất hiện, `baseUrl` và `apiToken` là thuộc tính bắt buộc vì chúng không có dấu `?`.
-- `requestTimeoutSeconds` và `defaultOwner` là tùy chọn; code đọc cấu hình cần có giá trị mặc định phù hợp nếu không có giá trị trong YAML.
-- `@visibility frontend` cho phép `uiTitle` xuất hiện trong cấu hình frontend.
-- `@visibility secret` đánh dấu `apiToken` là dữ liệu nhạy cảm, chỉ dành cho backend và được xử lý thận trọng hơn ở một số ngữ cảnh như log/hiển thị cấu hình.
+- `acmeInventory?` indicates the entire integration is optional. An app without the plugin installed or without the integration enabled can omit this branch.
+- When `acmeInventory` is present, `baseUrl` and `apiToken` are required properties because they have no `?`.
+- `requestTimeoutSeconds` and `defaultOwner` are optional; config-reading code should provide suitable defaults if omitted in YAML.
+- `@visibility frontend` allows `uiTitle` to appear in frontend configuration.
+- `@visibility secret` marks `apiToken` as sensitive data, restricted to the backend and handled more carefully in contexts such as logging/config printing.
 
-Các JSDoc tag như `@visibility` và `@deepVisibility` là annotation để công cụ chuyển interface thành schema. Các ràng buộc số nâng cao có thể được mô tả trực tiếp bằng JSON Schema. Annotation không thay thế kiểu TypeScript và không tự thực thi logic nghiệp vụ trong plugin.
+JSDoc tags such as `@visibility` and `@deepVisibility` are annotations for tooling that converts the interface into a schema. Advanced numeric constraints can be described directly with JSON Schema. Annotations do not replace TypeScript types and do not automatically enforce business logic inside the plugin.
 
-### 3.1. Đăng ký schema trong package metadata
+### 3.1. Registering the Schema in Package Metadata
 
-Sau khi tạo `config.d.ts`, cập nhật `package.json` của đúng package:
+After creating `config.d.ts`, update `package.json` of that exact package:
 
 ```json
 {
@@ -166,28 +166,28 @@ Sau khi tạo `config.d.ts`, cập nhật `package.json` của đúng package:
 }
 ```
 
-Nếu package đã có `name`, `files`, scripts, dependencies hoặc metadata khác, chỉ bổ sung `config.d.ts` vào danh sách `files` và thêm trường `configSchema`. Không thay toàn bộ `package.json` bằng đoạn minh họa.
+If the package already has `name`, `files`, scripts, dependencies, or other metadata, simply add `config.d.ts` to the `files` array and add the `configSchema` field. Do not replace the entire `package.json` with the illustrative snippet.
 
-Sau khi đóng gói, kiểm tra package thực sự chứa tệp schema. Khi phát triển trong monorepo, hãy kiểm tra cả cấu hình package build/pack và nội dung package phát hành, bởi một schema chỉ tồn tại trong thư mục làm việc nhưng bị loại khỏi package sẽ không giúp ứng dụng cài plugin.
+After packaging, verify the package actually contains the schema file. When developing in a monorepo, check both package build/pack settings and the published package contents, because a schema that exists in the working directory yet is excluded from the packaged archive will not help consuming apps.
 
-### 3.2. Ràng buộc và giá trị mặc định
+### 3.2. Constraints and Default Values
 
-Schema có thể mô tả kiểu và các ràng buộc dữ liệu phù hợp với JSON Schema, ví dụ `minimum`, `maximum`, `minLength`, `pattern` hoặc `enum` tùy dạng khai báo. Dùng chúng cho điều kiện cấu trúc có thể kiểm tra tĩnh.
+Schemas can describe types and data constraints supported by JSON Schema, such as `minimum`, `maximum`, `minLength`, `pattern`, or `enum` depending on the declaration format. Use them for structural conditions that can be statically checked.
 
-Không nên coi schema là nơi thực thi mọi quy tắc nghiệp vụ. Chẳng hạn schema có thể yêu cầu `requestTimeoutSeconds` là số dương, nhưng việc endpoint có truy cập được hay người dùng có quyền gọi API phải được kiểm tra ở runtime và hệ thống đích.
+Do not treat the schema as the place to enforce every business rule. For instance, a schema can require `requestTimeoutSeconds` to be positive, but whether an endpoint is reachable or a user has API permissions must be verified at runtime and by the target system.
 
-Tương tự, schema không tự điền giá trị mặc định vào ứng dụng. Với trường tùy chọn, code nên xác định default một cách rõ ràng:
+Similarly, schemas do not automatically populate default values into the application. For optional fields, code should explicitly define defaults:
 
 ```ts
 const timeoutSeconds =
   config.getOptionalNumber('acmeInventory.requestTimeoutSeconds') ?? 15;
 ```
 
-Giá trị `15` trong ví dụ là quyết định của plugin. Nếu tổ chức muốn thay đổi theo môi trường, có thể khai báo nó trong `app-config.yaml` thay vì buộc người dùng phải sửa mã nguồn.
+The value `15` in the example is a plugin decision. If an organization wants it configurable per environment, it can declare it in `app-config.yaml` instead of forcing users to modify source code.
 
-## 4. Khai báo schema bằng JSON Schema
+## 4. Declaring Schemas with JSON Schema
 
-Nếu nhóm muốn làm việc trực tiếp với JSON Schema hoặc tự động sinh schema từ một nguồn khác, có thể đặt tệp `config.schema.json` tại thư mục gốc package và trỏ `configSchema` tới tệp đó. Tệp JSON nên khai báo meta-schema của Backstage:
+If a team prefers working directly with JSON Schema or auto-generating schemas from another source, you can place a `config.schema.json` file at the package root and point `configSchema` to it. The JSON file should declare Backstage's meta-schema:
 
 ```json
 {
@@ -196,25 +196,25 @@ Nếu nhóm muốn làm việc trực tiếp với JSON Schema hoặc tự độ
   "properties": {
     "acmeInventory": {
       "type": "object",
-      "description": "Cấu hình tích hợp Inventory của Acme",
+      "description": "Configuration for Acme Inventory integration",
       "properties": {
         "baseUrl": {
           "type": "string",
-          "description": "Base URL của dịch vụ Inventory"
+          "description": "Base URL of the Inventory service"
         },
         "requestTimeoutSeconds": {
           "type": "integer",
           "minimum": 1,
-          "description": "Timeout request tính bằng giây"
+          "description": "Request timeout in seconds"
         },
         "uiTitle": {
           "type": "string",
-          "description": "Tiêu đề hiển thị trên giao diện",
+          "description": "Title displayed in the UI",
           "visibility": "frontend"
         },
         "apiToken": {
           "type": "string",
-          "description": "Token gọi API từ backend",
+          "description": "Token for calling the API from the backend",
           "visibility": "secret"
         }
       },
@@ -224,7 +224,7 @@ Nếu nhóm muốn làm việc trực tiếp với JSON Schema hoặc tự độ
 }
 ```
 
-Trong `package.json`, thay đường dẫn schema tương ứng:
+In `package.json`, update the schema path accordingly:
 
 ```json
 {
@@ -233,23 +233,23 @@ Trong `package.json`, thay đường dẫn schema tương ứng:
 }
 ```
 
-Schema JSON sử dụng JSON Schema Draft-07 cùng các từ khóa mở rộng của Backstage như `visibility` và `deepVisibility`. Trường `required` liệt kê thuộc tính bắt buộc trong object; `minimum` giới hạn giá trị số; `description` cung cấp mô tả cho công cụ và tài liệu cấu hình.
+JSON schemas use JSON Schema Draft-07 along with Backstage extension keywords like `visibility` and `deepVisibility`. The `required` field lists required properties on the object; `minimum` restricts numeric values; `description` provides documentation for tooling and configuration references.
 
-**Chỉ chọn một nguồn schema cho mỗi package.** Nếu đã khai báo `configSchema: "config.d.ts"`, không cần đồng thời tạo một schema JSON khác cho cùng package rồi khai báo chồng chéo. TypeScript phù hợp với nhóm muốn duy trì interface/JSDoc; JSON Schema phù hợp với quy trình quản lý schema thuần JSON hoặc sinh tự động.
+**Choose only one schema source per package.** If you already declared `configSchema: "config.d.ts"`, do not also create another JSON schema for the same package with overlapping declarations. TypeScript suits teams maintaining interfaces/JSDoc; JSON Schema suits pure-JSON schema workflows or code generation.
 
-## 5. Visibility: cấu hình nào được phép tới frontend?
+## 5. Visibility: Which Config Is Permitted to Reach the Frontend?
 
-Schema Backstage có ba mức `visibility` chính:
+Backstage schemas have three primary `visibility` levels:
 
-| Giá trị | Phạm vi | Trường hợp sử dụng |
+| Value | Scope | Use Case |
 | --- | --- | --- |
-| `backend` | Chỉ backend; đây là mặc định nếu không khai báo. | URL nội bộ, timeout, tham số kết nối và tùy chọn chỉ server cần. |
-| `frontend` | Có thể được cung cấp cho cả frontend và backend. | Tiêu đề, nhãn, URL công khai hoặc tùy chọn giao diện không nhạy cảm. |
-| `secret` | Chỉ backend và có thể được loại khỏi một số ngữ cảnh ghi log/hiển thị cấu hình. | Token, mật khẩu, client secret hoặc credential cần bảo vệ. |
+| `backend` | Backend only; this is the default if undeclared. | Internal URLs, timeouts, connection parameters, and server-only options. |
+| `frontend` | May be provided to both frontend and backend. | Titles, labels, public URLs, or non-sensitive UI options. |
+| `secret` | Backend only and may be excluded from certain logging/config-printing contexts. | Tokens, passwords, client secrets, or credentials requiring protection. |
 
-### 5.1. `@visibility` áp dụng cho thuộc tính được đánh dấu
+### 5.1. `@visibility` Applies to the Annotated Property
 
-Trong TypeScript, annotation được đặt trong JSDoc của thuộc tính:
+In TypeScript, annotations are placed in the property's JSDoc:
 
 ```ts
 export interface Config {
@@ -259,23 +259,23 @@ export interface Config {
   };
 
   inventoryBackend: {
-    /** Mặc định backend-only */
+    /** Defaults to backend-only */
     apiBaseUrl: string;
   };
 }
 ```
 
-`title` được đưa vào cấu hình frontend; `apiBaseUrl` chỉ dành cho backend. Nếu đánh dấu `@visibility frontend` trên một thuộc tính có kiểu object, annotation thông thường chỉ áp dụng cho chính thuộc tính đó. Những thuộc tính con không được đánh dấu có thể không được đưa vào frontend như người viết mong đợi; vì vậy cần hiểu rõ phạm vi trước khi đánh dấu một object phức tạp.
+`title` is included in frontend config; `apiBaseUrl` is backend-only. If you place `@visibility frontend` on an object-typed property, the annotation normally applies only to that property itself. Unmarked child properties might not be exposed to the frontend as expected; understand the exact scope before annotating a complex object.
 
-### 5.2. `@deepVisibility` áp dụng đệ quy
+### 5.2. `@deepVisibility` Applies Recursively
 
-Khi một object có nhiều trường con cần cùng phạm vi, sử dụng `@deepVisibility`:
+When an object has multiple child fields needing the same scope, use `@deepVisibility`:
 
 ```ts
 export interface Config {
   backend: {
     /**
-     * Tất cả trường con của credentials đều là secret.
+     * All child fields of credentials are secrets.
      * @deepVisibility secret
      */
     credentials: {
@@ -287,39 +287,39 @@ export interface Config {
 }
 ```
 
-`@deepVisibility secret` áp dụng từ thuộc tính `credentials` xuống các trường con. Điều này tránh việc một trường mới được thêm vào object credential vô tình mang visibility mặc định. Với object cần hiển thị frontend, chỉ dùng `deepVisibility frontend` khi **mọi trường con** đều thực sự an toàn để công khai.
+`@deepVisibility secret` applies from `credentials` down through its child fields. This prevents a newly added field in the credentials object from accidentally receiving the default visibility. For objects intended for the frontend, only use `deepVisibility frontend` when **every child field** is genuinely safe to expose publicly.
 
-### 5.3. Visibility không phải cơ chế mã hóa secret
+### 5.3. Visibility Is Not Secret Encryption
 
-Đánh dấu `secret` giúp Backstage biết phạm vi và cách xử lý nhạy cảm của trường cấu hình. Nó **không mã hóa giá trị trong YAML**, không tự tạo secret store và không thay thế phân quyền ở hệ thống ngoài. Secret vẫn phải được cấp từ môi trường hoặc hệ thống quản lý secret, giới hạn người có quyền đọc, tránh đưa vào log và luân chuyển theo chính sách.
+Marking `secret` tells Backstage the scope and sensitivity handling for a configuration field. It **does not encrypt the value in YAML**, does not create a secret store, and does not replace authorization in external systems. Secrets must still be supplied from the environment or a secret management system, access-restricted, kept out of logs, and rotated per policy.
 
-Ví dụ, không ghi token thật trực tiếp vào `app-config.yaml`:
+For example, never write real tokens directly into `app-config.yaml`:
 
 ```yaml
 acmeInventory:
   baseUrl: https://inventory.example.internal/api
   requestTimeoutSeconds: 15
   defaultOwner: group:default/platform
-  uiTitle: Inventory của tổ chức
+  uiTitle: Organization Inventory
   apiToken:
     $env: ACME_INVENTORY_TOKEN
 ```
 
-Ở đây `$env` yêu cầu config loader lấy nội dung từ biến môi trường `ACME_INVENTORY_TOKEN`. Schema vẫn mô tả `apiToken` là chuỗi; cơ chế include chỉ cung cấp giá trị lúc nạp cấu hình. Máy chạy backend và pipeline triển khai phải được cấp biến môi trường này thông qua cơ chế secret phù hợp.
+Here `$env` instructs the config loader to read contents from the `ACME_INVENTORY_TOKEN` environment variable. The schema still describes `apiToken` as a string; the include mechanism simply supplies the value at config-load time. The backend runtime and deployment pipeline must supply this environment variable via a proper secret mechanism.
 
-Một cách tổ chức thường gặp là để giá trị không nhạy cảm trong `app-config.yaml`, còn giá trị local/secret trong `app-config.local.yaml` hoặc nguồn cấu hình bảo mật của môi trường. Tệp local cần được loại khỏi version control theo chính sách repository. Khi triển khai, không giả định biến môi trường có sẵn chỉ vì máy phát triển đã cấu hình nó.
+A common organization pattern is keeping non-sensitive values in `app-config.yaml`, while keeping local/secret values in `app-config.local.yaml` or secure environment sources. Local files must be excluded from version control per repository policy. At deployment time, never assume an environment variable is present just because a developer configured it locally.
 
-### 5.4. Xung đột visibility khi nhiều package đóng góp schema
+### 5.4. Visibility Conflicts When Multiple Packages Contribute Schemas
 
-Schema được hợp nhất từ nhiều package. Nếu hai package cùng mô tả một đường dẫn cấu hình nhưng khai báo visibility mâu thuẫn, chẳng hạn package này coi trường là `frontend` còn package khác coi cùng trường là `secret`, quá trình hợp nhất có thể báo lỗi. Đây là xung đột hợp đồng cần được giải quyết ở thiết kế package, không nên cố vượt qua bằng cách đổi cấu hình YAML.
+Schemas are merged across multiple packages. If two packages describe the same configuration path with conflicting visibilities—such as one treating a field as `frontend` while another treats the same field as `secret`—the merge process may throw an error. This is a contract conflict that must be resolved in package design, not bypassed by altering YAML configuration.
 
-## 6. Plugin và module đọc cấu hình như thế nào?
+## 6. How Do Plugins and Modules Read Configuration?
 
-Schema xác định hợp đồng và giúp kiểm tra cấu hình. Mã chạy vẫn cần đọc các giá trị thông qua Config API, vốn có kiểm tra kiểu và tạo thông báo lỗi khi trường bắt buộc bị thiếu hoặc có kiểu không đúng.
+Schemas define contracts and help validate configuration. Runtime code still needs to read values via the Config API, which performs type checking and produces error messages when required fields are missing or mistyped.
 
-### 6.1. Backend plugin sử dụng `rootConfig`
+### 6.1. Backend Plugins Using `rootConfig`
 
-Với backend system hiện đại, plugin có thể khai báo dependency `coreServices.rootConfig` trong `registerInit`:
+In the modern backend system, plugins declare a dependency on `coreServices.rootConfig` inside `registerInit`:
 
 ```ts
 import {
@@ -340,8 +340,8 @@ export const inventoryPlugin = createBackendPlugin({
         const timeoutSeconds =
           config.getOptionalNumber('acmeInventory.requestTimeoutSeconds') ?? 15;
 
-        // Khởi tạo client Inventory bằng các giá trị đã đọc.
-        // Không ghi apiToken vào log.
+        // Initialize the Inventory client using the read values.
+        // Do not log apiToken.
         void baseUrl;
         void apiToken;
         void timeoutSeconds;
@@ -351,13 +351,13 @@ export const inventoryPlugin = createBackendPlugin({
 });
 ```
 
-Ví dụ này giả định nhánh `acmeInventory` đã được cung cấp khi plugin khởi tạo. `getString()` yêu cầu giá trị phải tồn tại và là chuỗi; `getOptionalNumber()` trả về `undefined` nếu không có giá trị nhưng vẫn kiểm tra kiểu khi giá trị xuất hiện. Toán tử `?? 15` áp dụng mặc định trong code.
+This example assumes the `acmeInventory` branch is provided when the plugin initializes. `getString()` requires the value to exist and be a string; `getOptionalNumber()` returns `undefined` if absent while still validating the type when present. The `?? 15` operator applies the default in code.
 
-Trong backend module, module cũng có thể nhận `coreServices.rootConfig` làm dependency khi đăng ký khởi tạo. Nếu module mở rộng plugin hiện có, hãy đọc nhánh cấu hình mà plugin và module đã thống nhất. Không tạo thêm một Config API riêng chỉ để đọc YAML.
+In a backend module, the module can likewise receive `coreServices.rootConfig` as a dependency when registering initialization. If the module extends an existing plugin, read the configuration branch agreed upon by the plugin and module. Do not build a separate custom Config API just to read YAML.
 
-### 6.2. Frontend plugin chỉ đọc trường có visibility phù hợp
+### 6.2. Frontend Plugins Read Only Appropriately Scoped Fields
 
-Frontend plugin sử dụng `configApiRef` từ `@backstage/core-plugin-api`:
+Frontend plugins use `configApiRef` from `@backstage/core-plugin-api`:
 
 ```tsx
 import { configApiRef, useApi } from '@backstage/core-plugin-api';
@@ -371,42 +371,42 @@ export const InventoryHeader = () => {
 };
 ```
 
-`uiTitle` cần được đánh dấu `@visibility frontend` trong schema của package đóng góp trường đó. Nếu quên annotation, mặc định là backend-only và frontend không nhận được giá trị này. **Không đọc `apiToken` ở frontend**; credential phải ở backend, nơi thực hiện request tới hệ thống ngoài.
+`uiTitle` must be annotated with `@visibility frontend` in the schema of the package contributing that field. If the annotation is forgotten, it defaults to backend-only and the frontend will not receive the value. **Never read `apiToken` on the frontend**; credentials must stay on the backend, which makes requests to external systems.
 
-### 6.3. Required và optional phải thống nhất giữa schema và code
+### 6.3. Required and Optional Must Match Between Schema and Code
 
-| Schema | Cách đọc thường dùng | Hành vi |
+| Schema | Common Read Pattern | Behavior |
 | --- | --- | --- |
-| Thuộc tính bắt buộc, ví dụ `baseUrl: string` | `getString('...')` | Lỗi nếu thiếu hoặc sai kiểu. |
-| Thuộc tính tùy chọn, ví dụ `requestTimeoutSeconds?: number` | `getOptionalNumber('...') ?? 15` | Dùng mặc định nếu thiếu; lỗi nếu có nhưng sai kiểu. |
-| Thuộc tính secret bắt buộc | `getString('...')` ở backend | Yêu cầu secret đã được nạp; không log giá trị. |
-| Thuộc tính frontend tùy chọn | `getOptionalString('...')` qua Config API frontend | Chỉ đọc được khi schema cho phép visibility frontend. |
+| Required property, e.g., `baseUrl: string` | `getString('...')` | Errors if missing or wrong type. |
+| Optional property, e.g., `requestTimeoutSeconds?: number` | `getOptionalNumber('...') ?? 15` | Uses default if missing; errors if present with wrong type. |
+| Required secret property | `getString('...')` on backend | Requires secret to be loaded; never log value. |
+| Optional frontend property | `getOptionalString('...')` via frontend Config API | Readable only when schema permits frontend visibility. |
 
-Nếu schema cho phép bỏ trống nhưng code luôn gọi getter bắt buộc, ứng dụng vẫn có thể dừng khi khởi động. Ngược lại, nếu schema yêu cầu trường nhưng ví dụ cấu hình không cung cấp nó, `config:check` sẽ phát hiện trước khi triển khai. Hãy thiết kế schema, tệp cấu hình mẫu và code đọc cùng một hợp đồng.
+If the schema allows omitting a field yet code always calls a required getter, the app can still crash on startup. Conversely, if the schema requires a field yet example configs omit it, `config:check` will catch it before deployment. Design the schema, sample configs, and reading code around one shared contract.
 
-## 7. Kiểm tra schema và cấu hình bằng Backstage CLI
+## 7. Validating Schemas and Configuration with Backstage CLI
 
-Sau khi thêm schema, hãy chạy kiểm tra từ thư mục gốc Backstage app, nơi có `package.json` và cấu hình ứng dụng.
+After adding a schema, run checks from the Backstage app root directory, where `package.json` and app configuration live.
 
-### 7.1. Kiểm tra toàn bộ cấu hình
+### 7.1. Checking All Configuration
 
 ```bash
 yarn backstage-cli config:check
 ```
 
-Lệnh này nạp cấu hình mặc định và kiểm tra các giá trị với schema được thu thập từ package trong repository. Để yêu cầu kiểm tra nghiêm ngặt, bao gồm cả khóa không được schema nhận diện:
+This command loads the default configuration and checks values against schemas collected from packages in the repository. To enforce strict checks, including keys unrecognized by schemas:
 
 ```bash
 yarn backstage-cli config:check --strict
 ```
 
-Khi cần kiểm tra một package cụ thể, có thể dùng `--package` với tên package:
+When checking a specific package, use `--package` with the package name:
 
 ```bash
 yarn backstage-cli config:check --strict --package @acme/backstage-plugin-inventory-backend
 ```
 
-Nếu muốn kiểm tra nhiều tệp cấu hình ngoài mặc định, truyền rõ từng tệp bằng `--config`:
+To check configuration files beyond the defaults, pass each file explicitly with `--config`:
 
 ```bash
 yarn backstage-cli config:check --strict \
@@ -414,87 +414,87 @@ yarn backstage-cli config:check --strict \
   --config app-config.staging.yaml
 ```
 
-Khi đã truyền `--config`, cần liệt kê cả tệp cơ sở mà bạn muốn nạp. Không giả định rằng `app-config.yaml` tự động được ghép thêm nếu đã chỉ định một danh sách cấu hình riêng.
+Once `--config` is passed, list the base file you intend to load as well. Do not assume `app-config.yaml` is automatically included when a custom file list is specified.
 
-### 7.2. Xem cấu hình frontend được phép nhận
+### 7.2. Inspecting Permitted Frontend Configuration
 
 ```bash
 yarn backstage-cli config:print --frontend
 ```
 
-Lệnh này giúp kiểm tra phần cấu hình đã được lọc cho frontend. Nếu trường `uiTitle` không xuất hiện, hãy kiểm tra schema có `@visibility frontend` hay chưa, package có được thu thập schema hay không và các tệp cấu hình có cung cấp giá trị không.
+This command inspects the configuration filtered for the frontend. If `uiTitle` does not appear, check whether the schema has `@visibility frontend`, whether the package's schema is being collected, and whether config files supply a value.
 
-Khi in cấu hình trong CI hoặc chia sẻ log, không dùng tùy chọn hiển thị secret trừ khi có quy trình kiểm soát chặt chẽ. Kết quả lệnh có thể chứa thông tin nội bộ; hãy coi log cấu hình là dữ liệu cần bảo vệ.
+When printing configuration in CI or shared logs, do not enable secret-printing flags unless under strictly controlled processes. Command output may contain internal details; treat configuration logs as protected data.
 
-### 7.3. Xuất schema đã hợp nhất
+### 7.3. Exporting the Merged Schema
 
 ```bash
 yarn --silent backstage-cli config:schema --format=json
 ```
 
-Lệnh này xuất schema tổng hợp từ các package được phát hiện. `--silent` giúp loại thông báo phụ của Yarn khi muốn pipe kết quả JSON sang công cụ khác. Có thể giới hạn theo package bằng `--package` nếu cần điều tra phần schema của một package.
+This exports the combined schema from discovered packages. `--silent` suppresses extra Yarn messages when piping JSON output to another tool. You can scope to a package with `--package` when investigating a single package's schema.
 
-### 7.4. Mở tài liệu cấu hình tại chỗ
+### 7.4. Opening Local Configuration Documentation
 
 ```bash
 yarn backstage-cli config:docs
 ```
 
-Lệnh này mở tài liệu tham chiếu schema của ứng dụng local, giúp người tích hợp xem khóa nào được hỗ trợ, mô tả và phạm vi sử dụng. Đây là cách hữu ích để rà soát cấu hình trước khi bàn giao portal cho nhóm ứng dụng hoặc người quản trị.
+This opens schema reference documentation for the local application, letting integrators see supported keys, descriptions, and usage scope. It is a helpful way to review configuration before handing the portal off to app teams or administrators.
 
-### 7.5. Đưa kiểm tra vào quy trình review
+### 7.5. Integrating Checks into Review Workflows
 
-Trong CI, nên chạy `config:check --strict` cùng các bước build/lint phù hợp. Review cần xác nhận:
+In CI, run `config:check --strict` alongside appropriate build/lint steps. Reviews should confirm:
 
-- Schema mới nằm trong package đúng và được đưa vào gói phát hành.
-- Cấu hình mẫu và cấu hình theo môi trường tuân theo schema.
-- Các trường secret được đánh dấu đúng và không lộ ra frontend/log.
-- Code đọc required/optional khớp với schema.
-- Không có xung đột khi hợp nhất schema từ plugin và module.
+- New schemas reside in the right package and are included in the published package.
+- Sample configurations and environment-specific configurations comply with schemas.
+- Secret fields are properly marked and never leak to frontend/logs.
+- Required/optional reads in code match schemas.
+- No conflicts arise when merging schemas across plugins and modules.
 
-Lệnh kiểm tra schema không chứng minh API bên ngoài đang hoạt động, token còn hiệu lực hay người dùng có quyền truy cập. Những điều đó cần kiểm thử tích hợp và kiểm soát ở runtime.
+Schema validation commands do not prove external APIs are healthy, tokens are valid, or users have access. Those require integration tests and runtime checks.
 
-## 8. Các lỗi thường gặp khi khai báo config schema
+## 8. Common Errors When Declaring Config Schemas
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `config:check` báo khóa không được nhận diện khi dùng `--strict` | Package chưa được phát hiện, thiếu `configSchema`, sai đường dẫn hoặc tên khóa không khớp. | Kiểm tra `package.json`, vị trí `config.d.ts`/JSON và tên nhánh YAML. |
-| Schema hoạt động trong workspace nhưng mất khi cài package đã publish | Tệp schema chưa được khai báo trong `package.json.files` hoặc package phát hành không chứa tệp. | Kiểm tra gói đã pack/publish và thêm tệp schema vào danh sách `files`. |
-| Trình tạo schema không nhận `Config` | `.d.ts` không export một interface/type tên `Config`, hoặc cú pháp/annotation không được hỗ trợ. | Kiểm tra tên export, định dạng TypeScript declaration và JSDoc theo tài liệu Backstage. |
-| `Expected number` nhưng YAML đang ghi `"15"` | Giá trị số được đặt trong dấu nháy nên trở thành chuỗi. | Đổi thành `15` nếu schema yêu cầu number/integer; không dựa vào ép kiểu ngầm. |
-| Thiếu trường bắt buộc khi khởi động | Schema/code yêu cầu trường nhưng config môi trường chưa cấp giá trị. | Bổ sung giá trị qua nguồn cấu hình hoặc thay đổi thiết kế thành optional kèm default rõ ràng. |
-| Frontend không đọc được một trường | Thuộc tính mặc định là `backend`, chưa có `@visibility frontend`, hoặc schema package chưa được thu thập. | Kiểm tra annotation, schema tổng và kết quả `config:print --frontend`. |
-| Frontend không nhận các trường con của object | Đánh dấu `@visibility frontend` ở object cha nhưng chưa xác định visibility cho các thuộc tính con. | Đánh dấu đúng leaf field hoặc dùng `@deepVisibility frontend` khi toàn bộ object an toàn. |
-| Cảnh báo/xung đột visibility giữa các package | Nhiều schema khai báo cùng đường dẫn với phạm vi mâu thuẫn, đặc biệt `frontend` và `secret`. | Thống nhất chủ sở hữu hợp đồng và sửa schema tại package chịu trách nhiệm. |
-| Code gọi `getString()` nhưng cấu hình thiếu | Code đang coi một trường tùy chọn là bắt buộc. | Chuyển sang `getOptionalString()` và default hợp lý, hoặc khai báo trường bắt buộc và cấp giá trị ở mọi môi trường. |
-| Secret xuất hiện trong cấu hình hoặc log | Thiếu `visibility: secret`, in toàn bộ config hoặc đưa credential vào YAML đã commit. | Đánh dấu secret, nạp từ secret store/environment, giới hạn log và rà soát quyền truy cập. |
+| `config:check` reports unrecognized key with `--strict` | Package not discovered, missing `configSchema`, wrong path, or mismatched key name. | Check `package.json`, `config.d.ts`/JSON location, and YAML branch names. |
+| Schema works in workspace but is missing in published package | Schema file not listed in `package.json.files` or published package omits file. | Inspect packed/published archive and add schema file to `files`. |
+| Schema generator does not recognize `Config` | `.d.ts` does not export an interface/type named `Config`, or syntax/annotation is unsupported. | Check export name, TypeScript declaration syntax, and JSDoc per Backstage docs. |
+| `Expected number` while YAML has `"15"` | Numeric value wrapped in quotes, turning it into a string. | Change to `15` if schema requires number/integer; do not rely on implicit coercion. |
+| Missing required field at startup | Schema/code requires field but environment config omitted value. | Supply value via config source or change design to optional with clear default. |
+| Frontend cannot read a field | Property defaults to `backend`, lacks `@visibility frontend`, or package schema not collected. | Check annotation, merged schema, and `config:print --frontend` output. |
+| Frontend misses child fields of an object | `@visibility frontend` placed on parent object without specifying visibility for child properties. | Annotate leaf fields properly or use `@deepVisibility frontend` when the whole object is safe. |
+| Visibility warnings/conflicts between packages | Multiple schemas declare the same path with conflicting scopes, especially `frontend` vs `secret`. | Agree on contract owner and fix schema in responsible package. |
+| Code calls `getString()` yet config omits key | Code treats an optional field as required. | Switch to `getOptionalString()` with sensible default, or mark required and supply across all environments. |
+| Secret appears in configuration or logs | Missing `visibility: secret`, printing entire config, or putting credentials in committed YAML. | Mark secret, load from secret store/environment, restrict logs, and review access permissions. |
 
-### 8.1. Cách khoanh vùng lỗi theo lớp
+### 8.1. Isolating Errors by Layer
 
-Khi `config:check` thất bại, phân biệt bốn lớp để tìm nguyên nhân:
+When `config:check` fails, distinguish four layers to locate the cause:
 
-1. **Phát hiện package:** Backstage có nhìn thấy package chứa schema không? Kiểm tra dependency, package metadata và vị trí làm việc.
-2. **Đọc schema:** `configSchema` có trỏ đúng tệp, tệp có cú pháp hợp lệ và export đúng `Config` không?
-3. **Hợp nhất schema:** Có nhiều package khai báo cùng đường dẫn với kiểu hoặc visibility không tương thích không?
-4. **Kiểm tra giá trị:** YAML có đúng tên khóa, kiểu dữ liệu, trường bắt buộc và nguồn biến môi trường không?
+1. **Package discovery:** does Backstage see the package containing the schema? Check dependencies, package metadata, and working location.
+2. **Schema reading:** does `configSchema` point to the right file, is syntax valid, and does it export `Config` properly?
+3. **Schema merging:** do multiple packages declare the same path with incompatible types or visibilities?
+4. **Value validation:** does YAML match key names, data types, required fields, and environment variable sources?
 
-Nếu `config:check` thành công nhưng plugin lỗi khi chạy, kiểm tra tiếp lớp đọc config và kết nối hệ thống ngoài. Schema chỉ xác nhận hình dạng dữ liệu; nó không xác minh endpoint, DNS, TLS, token hoặc quyền API.
+If `config:check` succeeds yet the plugin fails at runtime, inspect the config-reading layer and external system connectivity next. Schemas validate data shape only; they do not verify endpoints, DNS, TLS, tokens, or API permissions.
 
-## 9. Nguyên tắc thiết kế schema bền vững
+## 9. Principles for Sustainable Schema Design
 
-### 9.1. Chỉ đưa vào config những gì thực sự cần thay đổi theo môi trường
+### 9.1. Put Only Environment-Varying Values into Config
 
-Không biến mọi hằng số của plugin thành cấu hình. Nếu một lựa chọn là chi tiết triển khai cố định, không cần cho người vận hành tùy chỉnh và không thay đổi theo môi trường, có thể phù hợp hơn khi giữ trong API hoặc code. Static config nên dành cho những giá trị mà tổ chức cần thay đổi giữa local, staging và production mà không sửa mã.
+Do not turn every plugin constant into configuration. If an option is a fixed implementation detail that operators should not customize and does not vary across environments, keeping it in APIs or code may be better. Static config should be reserved for values organizations need to vary across local, staging, and production without code edits.
 
-### 9.2. Tổ chức namespace và ownership rõ ràng
+### 9.2. Maintain Clear Namespaces and Ownership
 
-Sử dụng một namespace gọn, có ý nghĩa cho tích hợp. Tránh tạo các khóa cấp cao nhất chung chung như `token`, `url` hoặc `settings` vì dễ xung đột khi ứng dụng cài thêm plugin. Ví dụ `acmeInventory.baseUrl` cho biết rõ nhánh nào thuộc tích hợp Inventory.
+Use a concise, meaningful namespace for an integration. Avoid generic top-level keys like `token`, `url`, or `settings`, which collide easily as more plugins are installed. For instance, `acmeInventory.baseUrl` clearly identifies which branch belongs to the Inventory integration.
 
-Với backend module mở rộng plugin khác, thống nhất với nhóm sở hữu plugin về nhánh cấu hình và tài liệu. Schema có thể đến từ nhiều package nhưng người vận hành cần một hợp đồng nhất quán, không phải đoán module nào đọc khóa nào.
+For backend modules extending other plugins, align with the plugin-owning team on configuration branches and documentation. Schemas may originate from multiple packages, yet operators need one cohesive contract rather than guessing which module reads which key.
 
-### 9.3. Ưu tiên object cho cấu hình có thể ghi đè
+### 9.3. Prefer Objects for Overridable Configuration
 
-Ví dụ:
+Example:
 
 ```yaml
 acmeInventory:
@@ -507,38 +507,38 @@ acmeInventory:
       timeoutSeconds: 30
 ```
 
-Cấu trúc object giúp tệp staging chỉ cần ghi đè nhánh `endpoints.build.timeoutSeconds` nếu cơ chế merge cho phép, trong khi giữ các giá trị còn lại. Với array, khi hợp nhất cấu hình, toàn bộ array có thể bị thay thế; do đó hãy chọn cấu trúc dựa trên nhu cầu override, không chỉ dựa trên cách dữ liệu được hiển thị.
+Object structure lets a staging file override only `endpoints.build.timeoutSeconds` if merge rules allow, preserving remaining values. With arrays, merging replaces the entire array; choose structures based on override needs rather than solely on how data is displayed.
 
-### 9.4. Mô tả trường cho người vận hành
+### 9.4. Document Fields for Operators
 
-Một schema tốt giải thích ý nghĩa, đơn vị và điều kiện của trường. Ví dụ `requestTimeoutSeconds` rõ hơn `timeout`; mô tả nên cho biết đây là số giây, có giá trị tối thiểu nào và ảnh hưởng tới request nào. Dùng `enum` khi chỉ có tập lựa chọn hợp lệ; dùng `minimum`/`maximum` khi giới hạn số có ý nghĩa. Tránh mô tả chỉ lặp lại tên thuộc tính.
+A good schema explains a field's meaning, units, and constraints. For example, `requestTimeoutSeconds` is clearer than `timeout`; descriptions should state it is in seconds, any minimum values, and which requests it affects. Use `enum` when only a fixed set of choices is valid; use `minimum`/`maximum` when numeric bounds matter. Avoid descriptions that merely repeat the property name.
 
-### 9.5. Thiết kế secret theo nguyên tắc đặc quyền tối thiểu
+### 9.5. Design Secrets Under Least Privilege
 
-- Đặt credential ở backend, đánh dấu `secret` hoặc `deepVisibility secret` phù hợp.
-- Lấy giá trị từ secret manager, environment hoặc nguồn được tổ chức phê duyệt.
-- Không đưa token vào entity Catalog, TechDocs, template output công khai hoặc log lỗi.
-- Cấp token với scope tối thiểu mà plugin cần; có quy trình rotate và revoke.
-- Rà soát các trang/plugin hiển thị cấu hình để bảo đảm secret không bị đưa ra người dùng không có thẩm quyền.
+- Keep credentials on the backend, marked `secret` or `deepVisibility secret` appropriately.
+- Retrieve values from a secret manager, environment, or organization-approved source.
+- Never put tokens into Catalog entities, TechDocs, public template outputs, or error logs.
+- Issue tokens with the minimum scopes the plugin requires; maintain rotation and revocation processes.
+- Audit pages/plugins displaying configuration to ensure secrets are never exposed to unauthorized users.
 
-### 9.6. Duy trì tương thích khi thay đổi schema
+### 9.6. Maintain Compatibility When Evolving Schemas
 
-Schema là hợp đồng giữa plugin và người triển khai. Khi đổi tên khóa hoặc chuyển kiểu dữ liệu, hãy xem đó là thay đổi có thể ảnh hưởng người dùng:
+A schema is a contract between the plugin and deployers. When renaming keys or changing data types, treat it as a potentially breaking change:
 
-- Ưu tiên bổ sung trường optional trước, triển khai code hỗ trợ cả cấu hình cũ và mới trong giai đoạn chuyển đổi.
-- Nếu bỏ trường cũ, thông báo rõ, cập nhật ví dụ cấu hình và hướng dẫn migration.
-- Không âm thầm đổi `string` thành `number` hoặc chuyển visibility từ `backend` sang `frontend` mà không đánh giá tác động.
-- Thêm kiểm tra `config:check --strict` vào CI để phát hiện cấu hình cũ không còn hợp lệ.
+- Prefer adding optional fields first, implementing code supporting both old and new configs during transition.
+- When removing old keys, announce clearly, update config examples, and provide migration notes.
+- Never silently change `string` to `number` or shift visibility from `backend` to `frontend` without impact analysis.
+- Add `config:check --strict` in CI to detect obsolete configuration that is no longer valid.
 
-## 10. Bài thực hành: khai báo schema cho plugin Inventory
+## 10. Hands-On Exercise: Defining a Schema for the Inventory Plugin
 
-### Đề bài
+### Prompt
 
-Bạn là thành viên nhóm nền tảng của **DEVOPS_BACKSTAGE**. Nhóm đang xây dựng backend plugin `inventory` để lấy thông tin tài sản kỹ thuật từ một API nội bộ. Hãy khai báo schema cho các trường `baseUrl`, `requestTimeoutSeconds`, `defaultOwner`, `uiTitle` và `apiToken`, đăng ký schema trong `package.json`, rồi kiểm tra cấu hình bằng Backstage CLI.
+You are on the **DEVOPS_BACKSTAGE** platform team. The team is building the `inventory` backend plugin to fetch technical asset info from an internal API. Declare a schema for `baseUrl`, `requestTimeoutSeconds`, `defaultOwner`, `uiTitle`, and `apiToken`, register the schema in `package.json`, and validate configuration using Backstage CLI.
 
-Không sử dụng token thật trong bài tập. Dùng biến môi trường minh họa và giá trị URL giả định.
+Do not use real tokens in this exercise. Use illustrative environment variables and fictional URL values.
 
-### Bước 1. Tạo `config.d.ts`
+### Step 1. Create `config.d.ts`
 
 ```ts
 export interface Config {
@@ -556,11 +556,11 @@ export interface Config {
 }
 ```
 
-Đảm bảo tệp nằm ở thư mục gốc package backend plugin.
+Ensure the file sits at the root of the backend plugin package.
 
-### Bước 2. Đăng ký schema
+### Step 2. Register the Schema
 
-Thêm vào `package.json` hiện tại:
+Add to the existing `package.json`:
 
 ```json
 {
@@ -569,11 +569,11 @@ Thêm vào `package.json` hiện tại:
 }
 ```
 
-Nếu `files` đã có các mục khác, giữ nguyên chúng và chỉ bổ sung `config.d.ts`.
+If `files` already has other entries, keep them intact and simply add `config.d.ts`.
 
-### Bước 3. Cung cấp cấu hình mẫu
+### Step 3. Provide Sample Configuration
 
-Trong `app-config.local.yaml` hoặc tệp local phù hợp:
+In `app-config.local.yaml` or an appropriate local file:
 
 ```yaml
 acmeInventory:
@@ -585,11 +585,11 @@ acmeInventory:
     $env: ACME_INVENTORY_TOKEN
 ```
 
-Đảm bảo môi trường local có biến `ACME_INVENTORY_TOKEN` với giá trị giả lập an toàn. Không commit token hoặc tệp chứa secret.
+Ensure the local environment defines `ACME_INVENTORY_TOKEN` with a safe dummy value. Never commit tokens or files containing secrets.
 
-### Bước 4. Kiểm tra schema và cấu hình
+### Step 4. Validate Schema and Configuration
 
-Từ thư mục gốc Backstage app, chạy:
+From the Backstage app root directory, run:
 
 ```bash
 yarn backstage-cli config:check --strict
@@ -597,55 +597,55 @@ yarn backstage-cli config:print --frontend
 yarn --silent backstage-cli config:schema --format=json
 ```
 
-Xác nhận `acmeInventory.uiTitle` được hiển thị trong phần frontend, trong khi `apiToken` không xuất hiện ở đó. Nếu plugin package chưa được cài vào app hoặc chưa được nhận diện trong workspace, cần kiểm tra dependency/package discovery trước khi kết luận schema sai.
+Verify `acmeInventory.uiTitle` appears in the frontend output, while `apiToken` does not appear there. If the plugin package is not yet installed in the app or not discovered in the workspace, check dependencies/package discovery before concluding the schema is wrong.
 
-### Bước 5. Đọc giá trị trong backend
+### Step 5. Read Values on the Backend
 
-Trong backend plugin hoặc module, đọc `baseUrl`, `apiToken` bằng getter bắt buộc và timeout bằng getter tùy chọn kèm default. Không ghi token vào log. Đối chiếu các đường dẫn trong code với YAML và schema.
+In the backend plugin or module, read `baseUrl` and `apiToken` with required getters and timeout with an optional getter plus a default. Never log the token. Cross-check paths in code against YAML and the schema.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Package có `config.d.ts` export interface `Config`.
-- [ ] `package.json` khai báo `configSchema` và đóng gói tệp schema.
-- [ ] Schema thể hiện đúng required/optional và kiểu dữ liệu.
-- [ ] `uiTitle` có visibility frontend; `apiToken` có visibility secret.
-- [ ] Cấu hình mẫu dùng `$env` để nạp token, không chứa token thật.
-- [ ] `config:check --strict` hoàn tất thành công.
-- [ ] `config:print --frontend` chỉ hiển thị trường được phép công khai.
-- [ ] Backend code đọc cấu hình theo đúng kiểu và không ghi secret vào log.
+- [ ] Package has `config.d.ts` exporting interface `Config`.
+- [ ] `package.json` declares `configSchema` and packages the schema file.
+- [ ] Schema accurately expresses required/optional status and data types.
+- [ ] `uiTitle` has frontend visibility; `apiToken` has secret visibility.
+- [ ] Sample config uses `$env` to load the token and contains no real tokens.
+- [ ] `config:check --strict` completes successfully.
+- [ ] `config:print --frontend` displays only fields permitted to be public.
+- [ ] Backend code reads configuration with matching types and does not log secrets.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao phải khai báo `configSchema` trong `package.json`?**
+**1. Why must `configSchema` be declared in `package.json`?**
 
-Đây là điểm vào để Backstage tìm schema của package. Nếu không có khai báo này, schema trong tệp có thể không được thu thập để hợp nhất và kiểm tra cấu hình.
+It is the entry point Backstage uses to locate a package's schema. Without this declaration, schemas inside files may not be collected for merging and config validation.
 
-**2. Vì sao `config.d.ts` cần nằm trong `files`?**
+**2. Why must `config.d.ts` be included in `files`?**
 
-Vì package đã phát hành cần mang theo tệp schema để ứng dụng tiêu thụ plugin có thể thu thập nó. Chỉ có tệp trong workspace không bảo đảm tệp sẽ được đóng gói.
+Because published packages must ship the schema file so apps consuming the plugin can collect it. Having the file only in the workspace does not guarantee it gets packaged.
 
-**3. `visibility: secret` có mã hóa token trong YAML không?**
+**3. Does `visibility: secret` encrypt the token inside YAML?**
 
-Không. Visibility xác định phạm vi sử dụng và cách xử lý cấu hình trong Backstage. Token vẫn cần được nạp từ secret store/environment và bảo vệ bằng quyền truy cập phù hợp.
+No. Visibility defines usage scope and handling within Backstage. Tokens still must be loaded from a secret store/environment and protected with proper access controls.
 
-**4. Vì sao frontend không đọc được `apiToken`?**
+**4. Why can't the frontend read `apiToken`?**
 
-Đó là hành vi đúng: token được đánh dấu secret nên chỉ backend được phép sử dụng. Frontend chỉ nhận những trường có visibility frontend.
+That is the intended behavior: the token is marked secret so only the backend may use it. The frontend receives only fields with frontend visibility.
 
-**5. `config:check` thành công có chứng minh API Inventory hoạt động không?**
+**5. Does a passing `config:check` prove the Inventory API works?**
 
-Không. Lệnh chỉ kiểm tra cấu hình với schema. Cần kiểm tra kết nối, TLS, token và quyền ở bước kiểm thử tích hợp/runtime.
+No. The command only checks configuration against the schema. Connectivity, TLS, tokens, and permissions must be verified in integration/runtime testing.
 
-## Tài liệu tham khảo
+## References
 
-- [Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/): khai báo schema TypeScript/JSON, `configSchema`, visibility và kiểm tra.
-- [Static Configuration in Backstage](https://backstage.io/docs/conf/): cách cấu hình được thu thập và sử dụng giữa frontend/backend.
-- [Reading Backstage Configuration](https://backstage.io/docs/conf/reading/): Config API, getter bắt buộc/tùy chọn và cách truy cập trong frontend/backend plugin.
-- [Writing Backstage Configuration Files](https://backstage.io/docs/conf/writing/): cách tổ chức file, merge config và nạp giá trị qua `$env`/`$file`.
-- [Config Module](https://backstage.io/docs/tooling/cli/module-config/): các lệnh `config:check`, `config:print`, `config:schema` và `config:docs`.
-- [Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/index/): sử dụng `coreServices.rootConfig` trong backend plugin/module.
-- [Package Metadata](https://backstage.io/docs/tooling/package-metadata/): vai trò package, `pluginId`, `pluginPackage` và `configSchema`.
+- [Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/): TypeScript/JSON schema declarations, `configSchema`, visibility, and validation.
+- [Static Configuration in Backstage](https://backstage.io/docs/conf/): how configuration is collected and shared between frontend/backend.
+- [Reading Backstage Configuration](https://backstage.io/docs/conf/reading/): Config API, required/optional getters, and accessing config in frontend/backend plugins.
+- [Writing Backstage Configuration Files](https://backstage.io/docs/conf/writing/): file organization, config merging, and loading values via `$env`/`$file`.
+- [Config Module](https://backstage.io/docs/tooling/cli/module-config/): `config:check`, `config:print`, `config:schema`, and `config:docs` commands.
+- [Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/index/): using `coreServices.rootConfig` in backend plugins/modules.
+- [Package Metadata](https://backstage.io/docs/tooling/package-metadata/): package roles, `pluginId`, `pluginPackage`, and `configSchema`.
 
-## Kết luận
+## Conclusion
 
-Khai báo config schema là bước biến các khóa YAML thành một hợp đồng rõ ràng giữa plugin/module và người vận hành Backstage. Package công bố schema qua `configSchema`; schema mô tả kiểu, trường bắt buộc, nội dung và visibility; config loader hợp nhất schema từ các package; CLI kiểm tra giá trị trước khi chạy; plugin/module đọc cấu hình qua Config API. Với portal DEVOPS_BACKSTAGE, quy trình này giúp tích hợp Catalog, Templates, TechDocs và công cụ DevOps có thể cấu hình theo môi trường, dễ review và hạn chế rò rỉ credential.
+Declaring a config schema turns YAML keys into a clear contract between a plugin/module and Backstage operators. Packages publish schemas via `configSchema`; schemas describe types, required fields, descriptions, and visibility; the config loader merges schemas across packages; the CLI validates values before runtime; and plugins/modules read config through the Config API. For the DEVOPS_BACKSTAGE portal, this workflow keeps integrations for Catalog, Templates, TechDocs, and DevOps tools configurable per environment, easy to review, and resistant to credential leaks.

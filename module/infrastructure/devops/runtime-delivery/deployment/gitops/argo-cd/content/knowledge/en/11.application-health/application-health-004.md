@@ -1,64 +1,64 @@
-# Đánh giá sức khỏe Deployment, StatefulSet, Job và tài nguyên phổ biến
+# Evaluating Health of Deployments, StatefulSets, Jobs, and Common Resources
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể đọc health theo từng loại resource, kết nối kết quả Argo CD với spec/status/conditions và chọn bước điều tra phù hợp. Bạn cũng sẽ phân biệt rollout workload, hoàn tất tác vụ, cấp phát lưu trữ và cung cấp đường truy cập ứng dụng.
+After this lesson, you will be able to read health per resource kind, connect Argo CD outcomes to spec/status/conditions, and choose appropriate investigation steps. You will also distinguish workload rollouts, task completion, storage provisioning, and providing application access paths.
 
-Bài thuộc chương **Sức khỏe ứng dụng** của module `DEVOPS_ARGO_CD`. Các quy tắc cụ thể bên dưới có đối chiếu implementation Argo CD v3.6.3 làm mốc minh họa; hệ thống có phiên bản hoặc custom health check khác cần kiểm tra logic thực tế trước khi áp dụng kết luận.
+This lesson belongs to the **Application Health** chapter of module `DEVOPS_ARGO_CD`. Specific rules below reference the Argo CD v3.6.3 implementation as an illustrative baseline; systems running different versions or custom health checks require verifying actual logic before applying conclusions.
 
-## 1. Cùng một chữ Healthy nhưng tiêu chí khác theo kind
+## 1. The same Healthy label uses different criteria by kind
 
-Một Deployment, Job và PVC không thể được đánh giá bằng cùng một câu hỏi “đã chạy chưa?”.
+A Deployment, Job, and PVC cannot be evaluated with the same question "is it running yet?"
 
-| Resource | Câu hỏi quan sát chính |
+| Resource | Primary observation question |
 | --- | --- |
-| Deployment | Rollout theo yêu cầu hiện tại đã đạt tiêu chí chưa? |
-| StatefulSet | Pod và revision có đáp ứng chiến lược cập nhật đang chọn không? |
-| Job | Tác vụ đã hoàn thành, thất bại hay tạm dừng? |
-| DaemonSet | Các node cần chạy đã có bản phù hợp và trạng thái theo chiến lược chưa? |
-| Pod | Trạng thái container, readiness và mục đích vòng đời là gì? |
-| PVC | Claim đã bind tới storage chưa? |
-| Service/Ingress | Điều kiện cấu hình và status mà check sử dụng đã đạt chưa? |
+| Deployment | Has the rollout for the current request met criteria? |
+| StatefulSet | Do Pods and revisions satisfy the chosen update strategy? |
+| Job | Has the task completed, failed, or been suspended? |
+| DaemonSet | Do target nodes have matching Pods and state per strategy? |
+| Pod | What are container state, readiness, and lifecycle intent? |
+| PVC | Has the claim bound to storage? |
+| Service/Ingress | Have configuration and status conditions used by the check been met? |
 
-Health check diễn giải dữ liệu của chính resource. Nó không mặc định chạy request người dùng, kiểm tra database transaction hoặc xác nhận mọi đường mạng từ bên ngoài.
+Health checks interpret data on the resource itself. They do not by default send user requests, verify database transactions, or validate every external network path.
 
-Tài liệu Argo CD cung cấp built-in/custom health assessment cho những loại tài nguyên phù hợp. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
+Argo CD documentation provides built-in/custom health assessments for applicable resource types. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
 
-## 2. Dùng quy trình spec → status → message → nguyên nhân
+## 2. Following the workflow: spec → status → message → root cause
 
 ```mermaid
 flowchart TD
-    S[Spec đang yêu cầu điều gì?] --> G[Controller đã quan sát generation hiện tại chưa?]
-    G --> T[Status và conditions đang nói gì?]
-    T --> H[Health check diễn giải thành trạng thái/message]
-    H --> C[Tài nguyên con, events và log để tìm nguyên nhân]
-    C --> V[Kiểm chứng hành vi cần thiết sau xử lý]
+    S[What is spec requesting?] --> G[Has the controller observed current generation?]
+    G --> T[What are status and conditions saying?]
+    T --> H[Health check interprets into status/message]
+    H --> C[Child resources, events, and logs for root cause]
+    C --> V[Verify required behavior after remediation]
 ```
 
-metadata.generation thường phản ánh thế hệ của yêu cầu; status.observedGeneration ở những API hỗ trợ cho biết controller đã quan sát tới đâu. Đọc chúng giúp tránh kết luận từ một status chưa phản ánh spec vừa đổi.
+`metadata.generation` typically reflects the generation of the request; `status.observedGeneration` on supported APIs indicates how far the controller has observed. Reading them prevents drawing conclusions from status that has not yet reflected a recently changed spec.
 
-Không phải mọi API có cùng schema hoặc luôn có observedGeneration. Với CR, xem hợp đồng controller; với built-in resource, đọc field được loại đó hỗ trợ.
+Not all APIs share the same schema or always include `observedGeneration`. For CRs, inspect the controller contract; for built-in resources, read fields supported by that kind.
 
-Khi ghi nhận một sự cố, lưu cùng thời điểm/revision và định danh resource. Không ghép spec mới với status của ảnh chụp trước rồi suy ra controller làm sai.
+When documenting an incident, capture the timestamp/revision alongside resource identity. Do not pair a new spec with status from an earlier snapshot and conclude the controller misbehaved.
 
-## 3. Deployment: phân biệt chờ quan sát, chờ cập nhật và thiếu available
+## 3. Deployment: distinguishing awaiting observation, awaiting update, and missing availability
 
-Ở mốc implementation minh họa, check Deployment xét các tình huống như:
+At the illustrative implementation baseline, the Deployment check evaluates cases such as:
 
-- Deployment paused được phân loại Suspended.
-- Controller chưa quan sát generation mới thì tiếp tục Progressing.
-- Condition có reason ProgressDeadlineExceeded được nhận diện Degraded.
-- Còn thiếu updated replica, replica cũ chưa kết thúc hoặc replica mới chưa available thì tiếp tục Progressing.
+- A paused Deployment is classified as Suspended.
+- If the controller has not observed the new generation yet, it remains Progressing.
+- A condition with reason `ProgressDeadlineExceeded` is recognized as Degraded.
+- Missing updated replicas, old replicas still terminating, or new replicas not yet available keep it Progressing.
 
-Khi các điều kiện được kiểm tra đã thỏa, check trả Healthy. [Deployment health implementation v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_deployment.go).
+Once inspected criteria are satisfied, the check returns Healthy. [Deployment health implementation v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_deployment.go).
 
-Đọc message để biết loại chờ trước khi hành động. “Chưa cập nhật đủ replica” không đồng nghĩa “image pull lỗi”; cần đọc ReplicaSet/Pod để xác định nguyên nhân thật.
+Read the message to identify the wait type before acting. "Insufficient updated replicas" is not synonymous with "image pull failed"; inspect ReplicaSets/Pods to pinpoint the real cause.
 
-Một Deployment paused có thể là thao tác có chủ đích, không phải lỗi template. Một deadline đã vượt là tín hiệu rollout cần xử lý, không tự ra lệnh rollback hoặc xóa Pod.
+A paused Deployment may be an intentional action, not a template error. An exceeded deadline is a rollout signal requiring investigation, not an automatic command to roll back or delete Pods.
 
-## 4. Deployment: lấy bằng chứng ở cả controller và Pod mới
+## 4. Deployment: gathering evidence from both controller and new Pods
 
-Với resource lab có thật, thay context/namespace/name phù hợp:
+For real lab resources, substitute the appropriate context/namespace/name:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get deployment catalog -o yaml
@@ -67,41 +67,41 @@ kubectl --context lab-cluster -n catalog-lab rollout status deployment/catalog -
 kubectl --context lab-cluster -n catalog-lab get replicasets,pods -l app=catalog
 ```
 
-Selector app=catalog là ví dụ; dùng nhãn thật và đối chiếu owner/revision để không lấy nhầm Pod cũ hoặc workload khác.
+The selector `app=catalog` is an example; use actual labels and cross-check owner/revision to avoid picking old Pods or a different workload.
 
-Một thứ tự điều tra hữu ích:
+A helpful investigation sequence:
 
-| Dữ kiện | Hướng kiểm tra |
+| Observation | Direction to inspect |
 | --- | --- |
-| Controller chưa quan sát spec | Điều kiện/controller và độ mới quan sát |
-| Pod chưa được schedule | Requests, quota, affinity, taint và events liên quan |
-| Container chưa start | Image reference/pull credential, volume và init container |
-| Container chạy nhưng chưa Ready | Readiness, cấu hình ứng dụng và phụ thuộc |
-| Pod mới available nhưng bản cũ còn chờ | Chiến lược rollout, termination và điều kiện thực tế |
+| Controller has not observed spec | Controller health/conditions and observation freshness |
+| Pod not scheduled | Requests, quota, affinity, taints, and related events |
+| Container not started | Image reference/pull credentials, volumes, and init containers |
+| Container running but not Ready | Readiness, app configuration, and dependencies |
+| New Pods available while old Pods wait | Rollout strategy, termination, and actual conditions |
 
-Timeout của lệnh quan sát chỉ tạo điểm dừng để đọc bằng chứng. Nó không tự đặt một SLA cho ứng dụng hoặc chứng minh workload hỏng ngay khi hết 60 giây.
+The observation command's timeout only sets a stopping point to read evidence. It does not impose an SLA on the app or prove the workload is broken the moment 60 seconds elapse.
 
-## 5. StatefulSet: health phải được đọc cùng chiến lược cập nhật
+## 5. StatefulSet: health must be read alongside the update strategy
 
-StatefulSet thường có định danh Pod ổn định và cách cập nhật liên quan tới ordinal/revision. Khi điều tra, đọc:
+StatefulSets typically have stable Pod identities and update mechanics tied to ordinals/revisions. When investigating, read:
 
 ```text
 metadata.generation / status.observedGeneration
 spec.replicas / status.readyReplicas
 spec.updateStrategy
-rollingUpdate.partition nếu có
+rollingUpdate.partition if present
 status.currentRevision / status.updateRevision / status.updatedReplicas
 ```
 
-Implementation minh họa chờ controller quan sát spec, chờ đủ Pod Ready, rồi xét kiểu chiến lược. Với RollingUpdate có partition, tiêu chí cập nhật liên quan số Pod cần đổi theo partition. Với OnDelete, những điều kiện đã quan sát/Ready có thể đủ cho check Healthy dù không có một lần tự động thay mọi Pod bằng template mới. [StatefulSet health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_statefulset.go).
+The illustrative implementation waits for the controller to observe spec, waits for enough Ready Pods, and then inspects the strategy type. For RollingUpdate with `partition`, update criteria relate to the number of Pods expected to change under the partition. For OnDelete, observation/Ready criteria may suffice for Healthy even without automatically replacing every Pod with the new template. [StatefulSet health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_statefulset.go).
 
-Vì vậy, không kết luận “mọi Pod đã nhận image mới” chỉ từ Healthy của StatefulSet. So image/revision từng Pod với kế hoạch cập nhật, đặc biệt khi dùng OnDelete hoặc rollout phân vùng.
+Therefore, do not conclude "all Pods have received the new image" solely from a StatefulSet being Healthy. Compare each Pod's image/revision against the update plan, especially when using OnDelete or partitioned rollouts.
 
-Các trường hợp này là ý nghĩa của chiến lược đang chọn, không phải lý do tự động ép xóa tất cả Pod để làm chúng giống nhau.
+These behaviors reflect the semantics of the chosen strategy, not a reason to automatically force-delete all Pods just to make them uniform.
 
-## 6. StatefulSet: đọc Pod theo ordinal và kiểm tra storage trước tác động
+## 6. StatefulSet: inspecting Pods by ordinal and checking storage before acting
 
-Các lệnh đọc minh họa:
+Illustrative read commands:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get statefulset catalog-db -o yaml
@@ -109,36 +109,36 @@ kubectl --context lab-cluster -n catalog-lab describe statefulset catalog-db
 kubectl --context lab-cluster -n catalog-lab get pods,pvc
 ```
 
-Đối chiếu Pod thuộc đúng StatefulSet bằng owner/nhãn thực tế. Một Pod ordinal chưa Ready có thể làm lượt cập nhật chờ theo thiết kế, trong khi những Pod khác vẫn phục vụ.
+Match Pods belonging to the right StatefulSet via actual owner/labels. One unready ordinal Pod can pause the rollout by design while other Pods continue serving.
 
-Khi Pod cần volume, đọc PVC, sự kiện attach/mount và readiness của ứng dụng. Không xóa PVC để chữa một trạng thái Progressing chưa rõ nguyên nhân.
+When Pods require volumes, read PVCs, attach/mount events, and application readiness. Never delete a PVC to "fix" a Progressing state whose cause is not yet understood.
 
-Kubernetes mô tả riêng RollingUpdate, partition và OnDelete của StatefulSet; đây là dữ kiện cần dùng khi so điều đã xảy ra với điều người vận hành dự kiến. [StatefulSet update strategies](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#update-strategies).
+Kubernetes separately documents StatefulSet RollingUpdate, partition, and OnDelete; use these details when comparing what occurred against what operators expected. [StatefulSet update strategies](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#update-strategies).
 
-Với database/cluster có quorum, kế hoạch thay Pod và tương thích dữ liệu cần theo hướng dẫn ứng dụng/operator. Một health check resource không thay cho yêu cầu an toàn dữ liệu và kiểm tra dịch vụ.
+For quorum-based databases/clusters, Pod replacement plans and data compatibility must follow application/operator guidance. A resource health check does not replace data-safety requirements or service validation.
 
-## 7. Job: đang chạy thường là chưa hoàn tất
+## 7. Job: still running usually means incomplete
 
-Job được thiết kế cho tác vụ hữu hạn. Một Pod Job đang Running không tự mang ý nghĩa “Job đã Healthy vì process đang sống”.
+Jobs are designed for finite tasks. A Running Job Pod does not automatically mean "the Job is Healthy because its process is alive."
 
-Ở implementation minh họa, Job health dựa vào conditions hoàn tất/thất bại/tạm dừng. Chưa có kết quả hoàn tất phù hợp thì Progressing, thất bại thì Degraded, suspend có hiệu lực thì Suspended và hoàn tất thành công thì Healthy. [Job health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_job.go).
+In the illustrative implementation, Job health relies on completion/failure/suspension conditions. Without an appropriate completion outcome it is Progressing; on failure it is Degraded; when suspension is effective it is Suspended; and upon successful completion it is Healthy. [Job health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_job.go).
 
-Đọc các thông tin:
+Read these details:
 
 ```text
-spec.suspend, completions, parallelism và các giới hạn áp dụng
+spec.suspend, completions, parallelism, and applicable limits
 status.conditions, active, succeeded, failed
-Pod của lần chạy và termination/exit code
-reason/message của condition
+Run Pods and termination/exit codes
+Condition reason/message
 ```
 
-Job có nhiều lần thử chưa chắc đã thất bại cuối cùng ngay từ Pod đầu tiên lỗi. Ngược lại, một Pod còn thấy trong namespace không chứng minh tác vụ đã đạt mục tiêu.
+A Job configured with retries has not necessarily suffered final failure on the first failing Pod. Conversely, a Pod still visible in the namespace does not prove the task achieved its goal.
 
-Không đổi health thành Healthy cho một migration chưa hoàn tất chỉ để sync tiếp tục. Cần hiểu tác dụng phụ, tính lặp lại và điều kiện thực hiện của tác vụ đó.
+Do not force an incomplete migration Job to Healthy just to let sync proceed. You must understand the side effects, idempotency, and execution conditions of that task.
 
-## 8. Job và CronJob cần thêm ngữ cảnh vòng đời
+## 8. Job and CronJob require additional lifecycle context
 
-Ví dụ quan sát một Job đang có trong lab:
+Example inspecting an existing lab Job:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get job catalog-check -o yaml
@@ -147,100 +147,100 @@ kubectl --context lab-cluster -n catalog-lab get pods -l batch.kubernetes.io/job
 kubectl --context lab-cluster -n catalog-lab logs job/catalog-check
 ```
 
-Kiểm tra nhãn Pod thực tế nếu phiên bản/công cụ dùng key khác. Khi đọc log, giữ giới hạn truy cập và dữ liệu nhạy cảm phù hợp.
+Check actual Pod labels if your version/tooling uses a different key. When reading logs, maintain proper access controls and sensitive-data hygiene.
 
-Job retries, deadline, completion policy và cleanup có thể tác động điều bạn đang quan sát. Một Job bị TTL controller dọn cũng khác với một Job vẫn còn nhưng chưa hoàn thành; đọc vòng đời và cách nó được khai báo trong Application. [Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
+Job retries, deadlines, completion policies, and cleanup can affect what you observe. A Job cleaned up by the TTL controller differs from a Job still present yet incomplete; inspect its lifecycle and how it is declared in the Application. [Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
 
-CronJob còn có lịch, suspend, những Job đã tạo và chính sách liên quan. Không áp nguyên quy tắc “một Job hoàn tất” cho cả CronJob; kiểm tra health check được phiên bản/customization đang dùng hỗ trợ và những lần chạy liên quan.
+CronJobs additionally involve schedules, suspend settings, spawned Jobs, and history policies. Do not apply a single "one completed Job" rule directly to a whole CronJob; verify the health check supported by your version/customization and inspect relevant runs.
 
-Hook Job cũng cần đọc operation/phase và cleanup policy. Không chỉ lấy tình trạng resource cuối cùng sau cleanup để suy toàn bộ kết quả operation.
+Hook Jobs also require reading operation/phase and cleanup policies. Do not rely solely on final resource state after cleanup to infer the entire operation outcome.
 
-## 9. DaemonSet: so với số node cần chạy theo spec
+## 9. DaemonSet: comparing against scheduled node targets per spec
 
-DaemonSet không được đánh giá bằng số replica cố định giống Deployment. Cần xem desiredNumberScheduled, updatedNumberScheduled, numberAvailable và generation, cùng chiến lược update.
+DaemonSets are not evaluated by a fixed replica count like Deployments. Inspect `desiredNumberScheduled`, `updatedNumberScheduled`, `numberAvailable`, and generation, along with the update strategy.
 
-Implementation minh họa chờ quan sát generation và, trong chiến lược cập nhật tương ứng, chờ đủ Pod updated/available theo số cần schedule. OnDelete có cách kết luận riêng, nên Healthy không tự chứng minh mọi Pod trên node đã được thay theo template mới. [DaemonSet health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_daemonset.go).
+The illustrative implementation waits for generation observation and, under the applicable update strategy, waits for enough updated/available Pods relative to desired scheduled nodes. OnDelete has its own evaluation rules, so Healthy does not automatically prove every Pod on every node has been replaced with the new template. [DaemonSet health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_daemonset.go).
 
-Khi thiếu một node, đọc Pod/node thực tế để xác định node có nằm trong tập cần chạy không. Node selector, taint/toleration hoặc điều kiện scheduling có thể làm kỳ vọng “mỗi node đều có một Pod” không đúng với spec đang khai báo.
+When a node appears missing, check actual Pods/nodes to confirm whether that node falls in the eligible set. Node selectors, taints/tolerations, or scheduling constraints can make an expectation of "one Pod per node" mismatch the declared spec.
 
-Không ép xóa Pod agent trên mọi node chỉ vì một con số chưa khớp. Thu hẹp tới node và nguyên nhân bị chờ trước khi chọn bước xử lý.
+Do not force-delete agent Pods across all nodes just because one count differs. Narrow down to the specific node and wait reason before choosing a remediation step.
 
-## 10. Pod: Running, Ready và thành công tác vụ là những điều khác
+## 10. Pod: Running, Ready, and task completion are separate things
 
-Đọc ít nhất phase, conditions, containerStatuses và initContainerStatuses. Với process dài hạn, readiness có ý nghĩa khác việc container đã được tạo. Với tác vụ hữu hạn, Succeeded mới là một kết quả hoàn tất theo vòng đời phù hợp.
+Inspect at least phase, conditions, `containerStatuses`, and `initContainerStatuses`. For long-running processes, readiness differs from whether containers were created. For finite tasks, `Succeeded` is the proper lifecycle completion outcome.
 
-Check Pod trong mốc minh họa xét restartPolicy cùng trạng thái container/phase; Pod restartPolicy Always có lỗi như backoff có thể Degraded, còn Pod hữu hạn đang chạy có thể Progressing. [Pod health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_pod.go).
+The Pod check at the illustrative baseline examines `restartPolicy` alongside container/phase states; a Pod with `restartPolicy: Always` hitting errors like backoff can be Degraded, whereas a finite Pod currently running can be Progressing. [Pod health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_pod.go).
 
-Ví dụ những câu hỏi nguyên nhân:
+Sample root-cause questions:
 
-| Quan sát | Câu hỏi tiếp theo |
+| Observation | Next question |
 | --- | --- |
-| Pending | Đã schedule chưa, đang chờ tài nguyên/volume gì? |
-| ImagePullBackOff | Image, credential và kết nối registry nào đang lỗi? |
-| CrashLoopBackOff | Process/command/config/resource gây thoát thế nào? |
-| Running nhưng chưa Ready | Probe/condition hoặc ứng dụng đang chờ gì? |
-| Succeeded | Đây có đúng tác vụ hữu hạn và kết quả nghiệp vụ mong đợi không? |
+| Pending | Is it scheduled yet, and what resources/volumes is it waiting on? |
+| ImagePullBackOff | Which image, credential, or registry connection is failing? |
+| CrashLoopBackOff | How are process/command/config/resources causing exit? |
+| Running but not Ready | What probe/condition or application check is waiting? |
+| Succeeded | Is this indeed a finite task with the expected business result? |
 
-Pod của Deployment không tự trở thành đầu vào trực tiếp của Application health chỉ vì có node trong cây. Hãy xem cả trạng thái workload cha và vai trò Pod trong revision hiện tại.
+A Deployment's Pod does not automatically become a direct input to Application health simply because it appears in the tree. Inspect both parent workload status and the Pod's role in the current revision.
 
-## 11. PVC: Bound là điều kiện bind, không phải kiểm tra dữ liệu
+## 11. PVC: Bound is a binding condition, not a data check
 
-Implementation minh họa ánh xạ PVC Pending thành Progressing, Bound thành Healthy và Lost thành Degraded; phase không được nhận diện có thể Unknown. [PVC health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_pvc.go).
+The illustrative implementation maps PVC `Pending` to Progressing, `Bound` to Healthy, and `Lost` to Degraded; unrecognized phases may become Unknown. [PVC health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_pvc.go).
 
-Khi PVC còn chờ:
+When a PVC is still waiting:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get pvc catalog-data -o yaml
 kubectl --context lab-cluster -n catalog-lab describe pvc catalog-data
 ```
 
-Đọc storageClass, access mode, yêu cầu dung lượng và events từ provisioner/scheduler. Một số cách cấp phát đợi consumer/scheduling phù hợp; không gọi mọi Pending là lỗi cần thay StorageClass ngay.
+Inspect `storageClass`, access modes, capacity requests, and events from the provisioner/scheduler. Some provisioning modes intentionally wait for a consumer/scheduling match; do not treat every Pending PVC as an error requiring an immediate StorageClass change.
 
-Bound xác nhận quan hệ bind theo API, chưa chứng minh mount thành công ở Pod, ứng dụng đọc/ghi đúng, dữ liệu chưa hỏng hoặc backup đủ để khôi phục. Cơ chế reclaim/retention của lưu trữ cũng cần được hiểu riêng trước xóa. [Persistent Volumes và Claims](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
+Bound confirms API-level binding, not that a Pod successfully mounted it, that the app reads/writes properly, that data is uncorrupted, or that backups suffice for recovery. Reclaim/retention policies of storage must also be understood before deleting claims. [Persistent Volumes and Claims](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
 
-Đừng dùng trạng thái Healthy của PVC để bỏ qua lỗi volume hoặc database được workload báo.
+Do not use a PVC's Healthy status to dismiss volume or database errors reported by the workload.
 
-## 12. Service và Ingress: cung cấp địa chỉ chưa chứng minh request thành công
+## 12. Service and Ingress: an assigned address does not prove requests succeed
 
-Với Service LoadBalancer, implementation minh họa chờ status.loadBalancer.ingress có thông tin theo điều kiện check. Các Service khác có thể được đánh giá Healthy mà check không thử gọi backend hoặc thực hiện request người dùng. [Service health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_service.go).
+For a LoadBalancer Service, the illustrative implementation waits for `status.loadBalancer.ingress` to hold information per check criteria. Other Service types may evaluate as Healthy without the check calling backends or executing user requests. [Service health v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/health/health_service.go).
 
-Do đó, khi Service Healthy mà không truy cập được, kiểm tra selector, Pod readiness, EndpointSlice, port/targetPort và đường mạng thực tế. Cơ chế Service kết nối tới backend cần được đánh giá độc lập với nhãn health. [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+Therefore, when a Service is Healthy yet unreachable, check selectors, Pod readiness, EndpointSlices, port/targetPort, and the actual network path. How a Service connects to backends must be evaluated independently of its health label. [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-Ingress còn phụ thuộc controller và cách nó phản ánh status. Healthy theo check có địa chỉ không tự chứng minh DNS, TLS, host/path, auth và upstream đều đúng. Nếu controller không cập nhật status theo kỳ vọng, cần xem hợp đồng và customization, không sửa workload theo phỏng đoán.
+Ingress also depends on the controller and how it updates status. Healthy based on having an address does not prove DNS, TLS, host/path, auth, and upstreams are all correct. If a controller does not update status as expected, inspect the contract and customizations rather than guessing fixes on the workload.
 
-Một request chức năng đạt từ vị trí phù hợp là bằng chứng thêm về đường đi ứng dụng; nó cũng cần chọn endpoint không có tác dụng phụ ngoài ý định thử nghiệm.
+A successful functional request from an appropriate vantage point provides additional proof of the application path; it should target an endpoint with no unintended side effects.
 
-## 13. ConfigMap, Secret và custom resource có giới hạn đánh giá riêng
+## 13. ConfigMap, Secret, and custom resources have distinct evaluation limits
 
-Không có health check riêng cho một resource hiện hữu không tự đồng nghĩa nó Unknown hoặc hoàn toàn hợp lệ về nghiệp vụ. ConfigMap có đủ YAML hợp lệ vẫn có thể chứa endpoint sai; Secret tồn tại vẫn có thể hết hạn hoặc thiếu key ứng dụng cần.
+Having no dedicated health check on an existing resource does not mean it is Unknown or business-valid. A ConfigMap with valid YAML syntax can still hold the wrong endpoint; an existing Secret can still be expired or missing a key the app needs.
 
-Với custom resource, xác định built-in/bundled/custom check áp dụng cho kind đó. Đọc conditions, reason/message và observedGeneration nếu API dùng đúng; không bịa một quy tắc Ready chung cho mọi operator.
+For custom resources, identify the built-in/bundled/custom check applying to that kind. Read conditions, reason/message, and `observedGeneration` if the API uses it properly; do not invent a generic Ready rule across all operators.
 
-Custom health check có thể thay cách diễn giải built-in resource. Nếu health khác kết quả bạn tính từ implementation minh họa, kiểm tra cấu hình đang vận hành trước khi kết luận lỗi controller.
+Custom health checks can override how built-in resources are evaluated. If health differs from what you compute from the illustrative implementation, inspect the active running configuration before blaming a controller bug.
 
-Cũng phân biệt thay status check với thay trạng thái thật. Viết check luôn trả Healthy sẽ làm tín hiệu xanh hơn nhưng không sửa resource hoặc dịch vụ.
+Also distinguish changing check status from changing real state. Writing a check that always returns Healthy makes the UI greener without fixing the resource or service.
 
-## 14. Thực hành đọc các snapshot, rồi đối chiếu trên lab thật
+## 14. Practice reading snapshots, then cross-check on a real lab
 
-Các dữ kiện dưới đây là snapshot rút gọn để học suy luận, không phải manifest đem apply:
+The facts below are abbreviated snapshots for reasoning practice, not manifests to apply:
 
-| Tình huống | Dữ kiện | Nhận định cần kiểm chứng |
+| Scenario | Facts | Assessment to verify |
 | --- | --- | --- |
-| Deployment A | generation 12, observedGeneration 11 | Status chưa phản ánh spec mới; đọc message/controller |
-| Deployment B | Còn thiếu available của bản updated | Rollout chưa đạt điều kiện; điều tra Pod mới |
-| StatefulSet C | OnDelete, Pod Ready nhưng image cũ | Healthy có thể phù hợp check; kế hoạch đổi Pod chưa tự hoàn tất |
-| Job D | Có Complete thành công phù hợp | Tác vụ đạt kết quả theo check; xem xác nhận nghiệp vụ cần thiết |
-| Job E | Failed với reason/message | Degraded; đọc Pod/log và policy retry |
-| PVC F | Bound | Bind đạt; vẫn cần kiểm tra workload sử dụng |
-| Service G | ClusterIP hiện Healthy | Chưa có bằng chứng backend hoặc request hoạt động |
+| Deployment A | generation 12, observedGeneration 11 | Status does not reflect new spec yet; read messages/controller |
+| Deployment B | Updated version still missing available replicas | Rollout has not met criteria; investigate new Pods |
+| StatefulSet C | OnDelete, Pods Ready but old image | Healthy may fit the check; Pod replacement plan is not auto-completed |
+| Job D | Has matching successful Complete condition | Task achieved check result; check needed business confirmation |
+| Job E | Failed with reason/message | Degraded; inspect Pods/logs and retry policy |
+| PVC F | Bound | Binding succeeded; still need to check consuming workload |
+| Service G | ClusterIP shows Healthy | No proof yet that backends or requests work |
 
-Chọn những resource tương ứng có thật ở môi trường thử nghiệm được phép quan sát; không cần tạo đủ mọi kind hoặc chủ động gây lỗi storage/database.
+Select matching real resources in a test environment you are allowed to observe; there is no need to create every kind or deliberately break storage/databases.
 
-Lập bảng gồm resource, spec đang yêu cầu, status/condition, message health, nguyên nhân đã có bằng chứng và kiểm tra còn thiếu. Nếu không có một resource trong lab, giữ tình huống đó ở mức bài tập snapshot thay vì tự triển khai hệ thống mới ngoài phạm vi.
+Create a table capturing resource, desired spec, status/conditions, health message, evidenced root cause, and missing checks. If a resource is absent from your lab, keep that case as a snapshot exercise instead of deploying extra out-of-scope systems.
 
-## 15. Nối kết quả với Application và kiểm chứng hoàn tất
+## 15. Connecting results to the Application and verifying completion
 
-Bắt đầu từ Application thật:
+Start from the actual Application:
 
 ```bash
 argocd app get catalog-health-lab --refresh
@@ -248,30 +248,30 @@ argocd app get catalog-health-lab -o tree=detailed
 argocd app get catalog-health-lab --show-operation
 ```
 
-Xác định resource trực tiếp đủ điều kiện đang đóng góp trạng thái tổng thể. Một node con lỗi trong cây là đầu mối điều tra, nhưng không thay quy tắc tổng hợp hoặc check của resource cha.
+Identify eligible direct resources contributing to overall status. A failing child node in the tree is an investigation lead, though it does not replace parent aggregation rules or checks.
 
-Sau một lượt triển khai lab đã được review/cho phép, có thể quan sát điều kiện với timeout rõ:
+After an approved/reviewed lab deployment, you can observe conditions with an explicit timeout:
 
 ```bash
 argocd app wait catalog-health-lab --sync --health --timeout 60
 ```
 
-Nếu hết hạn, quay về kind/message cụ thể thay vì chỉ tăng thời gian hoặc bỏ check. Lệnh quan sát không tự khôi phục ứng dụng.
+If it expires, return to the specific kind/message rather than merely increasing the timeout or disabling checks. Observation commands do not auto-recover applications.
 
-Một kết luận hoàn tất nên nói rõ revision, operation, resource/check đạt điều kiện và kiểm tra chức năng/dữ liệu liên quan. Ví dụ “Deployment rollout đạt điều kiện, Service có backend phù hợp và request đọc đã thành công” cụ thể hơn “mọi thứ xanh”.
+A completion statement should specify revision, operation, passing resources/checks, and relevant functional/data checks. For example, "Deployment rollout met criteria, Service has matching backends, and read requests succeeded" is more concrete than "everything is green."
 
-Không dùng Sync/Healthy để thay cho xác nhận migration hoặc backup trong một nâng cấp có tác động dữ liệu.
+Do not use Sync/Healthy as a substitute for migration or backup verification in a data-impacting upgrade.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-Một Application có Deployment, StatefulSet OnDelete, Job migration, PVC và Service ClusterIP. Deployment Synced nhưng Progressing, StatefulSet Healthy với một số Pod còn image cũ, Job vẫn Running, PVC Bound và Service Healthy nhưng request lỗi.
+An Application contains a Deployment, an OnDelete StatefulSet, a migration Job, a PVC, and a ClusterIP Service. The Deployment is Synced yet Progressing, the StatefulSet is Healthy with some Pods still on the old image, the Job is still Running, the PVC is Bound, and the Service is Healthy while requests fail.
 
-Hãy giải thích:
+Explain:
 
-1. Vì sao không có một tiêu chí chung “Pod đang chạy là khỏe” cho cả tập này?
-2. Deployment đang chờ generation, updated hay available cần được phân biệt thế nào?
-3. StatefulSet Healthy có chứng minh rollout image mới theo OnDelete đã hoàn tất không?
-4. Job Running và PVC Bound còn thiếu bằng chứng gì cho mục tiêu ứng dụng?
-5. Service Healthy cần kiểm tra backend và đường request nào để xác nhận chức năng?
+1. Why is there no universal criterion "a running Pod is healthy" across this entire set?
+2. How should a Deployment waiting on generation, updated replicas, or available replicas be distinguished?
+3. Does StatefulSet Healthy prove the new image rollout under OnDelete is complete?
+4. What evidence are Job Running and PVC Bound still missing for the application's goal?
+5. With the Service Healthy, which backends and request paths must be checked to confirm functionality?
 
-Hoàn thành bài khi bạn đọc được **tiêu chí health của từng kind, status/message hỗ trợ nó và giới hạn của kết luận Healthy**. Từ đó, việc xử lý sự cố bắt đầu ở đúng controller/resource và có bằng chứng để xác nhận kết quả.
+You complete this lesson when you can read **each kind's health criteria, the status/messages supporting it, and the limits of a Healthy conclusion**. From there, troubleshooting starts at the right controller/resource with verifiable evidence.

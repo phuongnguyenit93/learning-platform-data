@@ -1,36 +1,36 @@
-# Tải xuống bằng định danh chính xác và xác minh checksum
+# Downloading by Exact Identifier and Verifying Checksums
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Objectives and Principles
 
-Trong chuỗi build/phát hành, một lệnh tải artifact thành công chỉ cho biết client đã nhận được dữ liệu từ endpoint. Nó chưa chứng minh artifact đó đúng sản phẩm, đúng phiên bản, đúng biến thể hoặc đúng nội dung đã được phê duyệt.
+In a build/release pipeline, a successful artifact download command only indicates that the client received bytes from an endpoint. It does not prove the artifact is the right product, right version, right variant, or approved content.
 
-Workflow đáng tin cậy cần hai bước độc lập:
+A trustworthy workflow requires two independent steps:
 
-1. **Chọn đúng artifact bằng định danh chính xác:** package coordinates, package ID/version, image digest hoặc đường dẫn versioned đã xác định.
-2. **Xác minh nội dung sau khi tải:** tính checksum của byte nhận được rồi so với giá trị kỳ vọng lấy từ một nguồn tin cậy độc lập.
+1. **Select the right artifact by exact identifier:** package coordinates, package ID/version, image digest, or an established versioned path.
+2. **Verify content after downloading:** compute the checksum of received bytes and compare against an expected value from an independent trusted source.
 
-Bài này hướng dẫn tải từ Sonatype Nexus Repository bằng client hoặc HTTP/API phù hợp, xác định asset không mơ hồ, xác minh checksum và đưa quy trình vào CI/CD. Nội dung bao phủ Maven, npm, NuGet, Docker/OCI và Raw repository.
+This lesson covers downloading from Sonatype Nexus Repository using the appropriate client or HTTP/API call, identifying assets unambiguously, verifying checksums, and integrating the workflow into CI/CD. Coverage includes Maven, npm, NuGet, Docker/OCI, and Raw repositories.
 
-Nexus là nơi lưu trữ/phân phối artifact. Package manager hoặc HTTP client thực hiện download; checksum tool tính hash; pipeline quyết định có chấp nhận artifact hay dừng. Không giả định Nexus tự kiểm chứng mọi file tải về hoặc mọi repository format cung cấp cùng một API.
+Nexus is the artifact storage/distribution system. The package manager or HTTP client performs the download; the checksum tool computes the hash; the pipeline decides whether to accept the artifact or stop. Do not assume Nexus automatically verifies every downloaded file or that every repository format exposes the same API.
 
-**Phạm vi:** Ví dụ dùng Nexus Repository 3 và client phổ biến. Endpoint, REST API, metadata và checksum behavior tùy version/edition/format. URL và version minh họa là giả định; thay bằng repository endpoint và phiên bản đã được tổ chức phê duyệt.
+**Scope:** Examples use Nexus Repository 3 and common clients. Endpoints, REST APIs, metadata, and checksum behavior depend on version/edition/format. Illustrative URLs and versions are fictional; substitute your organization's approved repository endpoints and versions.
 
-## 2. Vì sao phải dùng định danh chính xác?
+## 2. Why Use Exact Identifiers?
 
-Tên ngắn như latest, stable hoặc package name chưa đủ xác định duy nhất byte cần tải. Cùng một tên có thể có nhiều version, classifier, platform, architecture hoặc asset.
+Short labels like `latest`, `stable`, or a bare package name are not enough to uniquely identify the bytes to download. A single name can have many versions, classifiers, platforms, architectures, or assets.
 
-| Định dạng | Định danh cần xác định | Rủi ro nếu thiếu thành phần |
+| Format | Identifiers to Specify | Risk If Components Are Missing |
 | --- | --- | --- |
-| Maven | groupId, artifactId, version, classifier, extension, repository | Tải nhầm version hoặc JAR/POM/source/Javadoc |
-| npm | package name, exact version, registry | Version range hoặc tag chọn bản khác |
-| NuGet | Package ID, exact version, feed/source | Version floating hoặc nguồn ngoài dự kiến |
-| Docker/OCI | Registry, repository, manifest digest | Tag mutable hoặc platform manifest khác |
-| Raw | Repository và full versioned path | Path alias bị ghi đè hoặc nhầm platform |
-| REST asset search | Repository, format, path/name và asset identity | Search trả nhiều kết quả hoặc trang đầu chưa đầy đủ |
+| Maven | `groupId`, `artifactId`, `version`, `classifier`, `extension`, `repository` | Downloading the wrong version or JAR/POM/sources/Javadoc |
+| npm | package name, exact version, registry | Version range or tag selects a different build |
+| NuGet | Package ID, exact version, feed/source | Floating version or unexpected source |
+| Docker/OCI | Registry, repository, manifest digest | Mutable tag or different platform manifest |
+| Raw | Repository and full versioned path | Overwritten alias path or wrong platform |
+| REST asset search | Repository, format, path/name, and asset identity | Search returns multiple results or incomplete first page |
 
-### 2.1. Version range và alias
+### 2.1. Version Ranges and Aliases
 
-Các dạng latest, stable, 2.x hoặc version range hữu ích cho phát triển nhưng có thể resolve thành version khác ở các thời điểm khác nhau. Release pipeline nên pin version cụ thể và ghi lại version đã resolve.
+Forms such as `latest`, `stable`, `2.x`, or version ranges are convenient for development but may resolve to different versions at different times. Release pipelines should pin concrete versions and record the resolved version.
 
 ```text
 Maven: com.acme.payments:payment-api:2.7.1:jar
@@ -40,13 +40,13 @@ OCI:   registry.example.org/team/payments-api@sha256:...
 Raw:   raw-releases/payments-api/2.7.1/linux-amd64/payments-api.tar.gz
 ```
 
-Với Maven cần classifier nếu có nhiều biến thể cùng version; OCI cần digest thay tag nếu muốn định danh bất biến. Raw cần path đầy đủ, gồm version và platform khi có nhiều bản build.
+Maven requires `classifier` when multiple variants exist for the same version; OCI requires a digest rather than a tag for immutable identification. Raw requires the full path, including version and platform when multiple builds exist.
 
-## 3. Xác định đúng repository endpoint trong Nexus
+## 3. Identifying the Exact Repository Endpoint in Nexus
 
-Trước khi download, xác nhận repository name/format, endpoint public, loại hosted/proxy/group, môi trường dev/release/approved, read permission, TLS trust và redirect hostname.
+Before downloading, confirm the repository name/format, public endpoint, hosted/proxy/group type, dev/release/approved environment, read permissions, TLS trust, and redirect hostnames.
 
-Endpoint giả định:
+Illustrative endpoints:
 
 ```text
 https://nexus.example.org/repository/maven-releases/
@@ -56,19 +56,19 @@ https://nexus.example.org/repository/raw-releases/
 https://registry.example.org/
 ```
 
-Docker connector có thể dùng hostname/port riêng; không mặc định dùng URL /repository/name như Maven hoặc Raw. Lấy endpoint từ cấu hình Nexus và tài liệu đúng version.
+Docker connectors may use a separate hostname/port; do not assume `/repository/name` URLs like Maven or Raw. Obtain the endpoint from Nexus configuration and documentation for your exact version.
 
-Nếu policy yêu cầu mọi dependency qua Nexus, cấu hình client dùng endpoint được duyệt và kiểm tra không có nguồn ngoài. Download thành công từ laptop có thể đến từ local cache, public registry hoặc mirror khác.
+If policy requires all dependencies to flow through Nexus, configure clients to use approved endpoints and verify no external sources exist. A successful download from a laptop may come from a local cache, public registry, or another mirror.
 
-## 4. Định danh và tải Maven artifact
+## 4. Identifying and Downloading Maven Artifacts
 
-Maven artifact được định danh bằng:
+Maven artifacts are identified by:
 
 ```text
 groupId:artifactId:version:packaging:classifier
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 com.acme.payments:payment-api:2.7.1:jar
@@ -76,16 +76,16 @@ com.acme.payments:payment-api:2.7.1:pom
 com.acme.payments:payment-api:2.7.1:jar:sources
 ```
 
-Maven repository path chuyển groupId thành thư mục:
+Maven repository paths convert `groupId` into directories:
 
 ```text
 com/acme/payments/payment-api/2.7.1/payment-api-2.7.1.jar
 com/acme/payments/payment-api/2.7.1/payment-api-2.7.1.pom
 ```
 
-Tên file thay đổi theo classifier/extension. Khi tải trực tiếp, phải xác định đúng path.
+Filenames change based on classifier/extension. When downloading directly, determine the exact path.
 
-### 4.1. Dùng Maven dependency:get
+### 4.1. Using Maven `dependency:get`
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
@@ -93,9 +93,9 @@ mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
   -DremoteRepositories=nexus::default::https://nexus.example.org/repository/maven-releases/
 ```
 
-Pin plugin version theo toolchain. Nếu dependency đã có trong local repository, Maven có thể không request download mới; dùng local repository riêng khi cần test Nexus từ đầu.
+Pin plugin versions to your toolchain. If a dependency already exists in the local repository, Maven may skip requesting a new download; use a clean local repository when testing Nexus from scratch.
 
-### 4.2. Tải trực tiếp bằng HTTP
+### 4.2. Direct HTTP Download
 
 ```bash
 curl --fail --show-error --location \
@@ -103,23 +103,23 @@ curl --fail --show-error --location \
   "https://nexus.example.org/repository/maven-releases/com/acme/payments/payment-api/2.7.1/payment-api-2.7.1.jar"
 ```
 
-Validate groupId/artifactId/version/classifier trước khi ghép URL và encode path khi cần. Tải POM riêng nếu pipeline cần kiểm metadata; POM không thay thế nội dung JAR.
+Validate `groupId`/`artifactId`/`version`/`classifier` before building URLs and encode paths as needed. Download the POM separately if the pipeline checks metadata; a POM does not substitute for JAR contents.
 
-### 4.3. Snapshot và metadata
+### 4.3. Snapshots and Metadata
 
-Maven SNAPSHOT có thể được ánh xạ thành timestamped snapshot qua metadata. Tọa độ 1.0-SNAPSHOT không nhất thiết trỏ cùng byte ở hai lần tải. Với release reproducible, ưu tiên release version bất biến; nếu bắt buộc dùng snapshot, ghi resolved timestamped version và checksum.
+Maven `SNAPSHOT`s can map to timestamped snapshots via metadata. A `1.0-SNAPSHOT` coordinate does not necessarily resolve to identical bytes across two downloads. For reproducible releases, prefer immutable release versions; if a snapshot must be used, record the resolved timestamped version and checksum.
 
-## 5. Định danh và tải npm package
+## 5. Identifying and Downloading npm Packages
 
-npm package cần package name, exact version và registry. Với scoped package, scope là một phần định danh:
+npm packages require package name, exact version, and registry. For scoped packages, the scope is part of the identifier:
 
 ```text
 @acme/payments-client@4.3.2
 ```
 
-Không dùng range hoặc tag mutable trong bước release khi yêu cầu là lấy đúng byte đã duyệt.
+Do not use ranges or mutable tags in release steps when the requirement is fetching exact approved bytes.
 
-### 5.1. Xác nhận registry và metadata
+### 5.1. Verifying Registry and Metadata
 
 ```bash
 npm config get registry
@@ -127,38 +127,38 @@ npm view @acme/payments-client@4.3.2 version dist.tarball dist.integrity \
   --registry=https://nexus.example.org/repository/npm-all/
 ```
 
-Lệnh view trả metadata của version cụ thể, gồm tarball URL và integrity nếu registry cung cấp. Kiểm tra tarball URL thuộc host/path được duyệt.
+The `view` command returns metadata for the exact version, including the tarball URL and integrity if provided by the registry. Verify the tarball URL belongs to an approved host/path.
 
-### 5.2. Tải tarball
+### 5.2. Downloading the Tarball
 
 ```bash
 npm pack @acme/payments-client@4.3.2 \
   --registry=https://nexus.example.org/repository/npm-all/
 ```
 
-npm pack tạo tarball ở working directory. Ghi filename thực tế được tạo; không suy đoán tên khi package có scope.
+`npm pack` saves a tarball in the working directory. Record the actual generated filename; do not guess filenames for scoped packages.
 
-### 5.3. dist.integrity và lockfile
+### 5.3. `dist.integrity` and Lockfiles
 
-Metadata npm thường dùng Subresource Integrity (SRI), phổ biến là SHA-512, trong trường dist.integrity. Giá trị có dạng:
+npm metadata typically uses Subresource Integrity (SRI), commonly SHA-512, in the `dist.integrity` field. The value takes the form:
 
 ```text
 sha512-BASE64_ENCODED_DIGEST
 ```
 
-Trong kiểm tra độc lập, tính SHA-512 trên byte tarball rồi Base64-encode digest và so sánh đúng định dạng. Không so chuỗi hex với SRI Base64.
+In independent verification, compute SHA-512 over the tarball bytes, Base64-encode the digest, and compare in the exact format. Never compare a hex string against Base64 SRI.
 
-Lockfile npm có thể ghi resolved URL và integrity. Dùng lockfile đã review và npm ci; vẫn kiểm URL và registry được phép.
+npm lockfiles record resolved URLs and integrity hashes. Use reviewed lockfiles and `npm ci`; still verify allowed URLs and registries.
 
-## 6. Định danh và tải NuGet package
+## 6. Identifying and Downloading NuGet Packages
 
-NuGet package được định danh bằng Package ID và exact version:
+NuGet packages are identified by Package ID and exact version:
 
 ```text
 Acme.Payments.Client 4.3.2
 ```
 
-Ví dụ thêm package vào project:
+Example adding a package to a project:
 
 ```bash
 dotnet add package Acme.Payments.Client \
@@ -166,45 +166,45 @@ dotnet add package Acme.Payments.Client \
   --source https://nexus.example.org/repository/nuget-all/v3/index.json
 ```
 
-Đây là ví dụ PackageReference, không phải cách phù hợp cho mọi download độc lập. Với project hiện có, dùng NuGet.Config, lock file và dotnet restore theo toolchain.
+This is a `PackageReference` example, not suitable for every standalone download. For existing projects, use `NuGet.Config`, lock files, and `dotnet restore` per your toolchain.
 
-### 6.1. Tải nupkg cụ thể
+### 6.1. Downloading a Specific `.nupkg`
 
-Có thể dùng NuGet CLI hoặc feed resource được service index công bố. Không tự đoán flat-container URL nếu Nexus endpoint/feed version không cung cấp resource tương ứng. Kiểm service index, resource URL, Package ID/version và source.
+Use the NuGet CLI or feed resources advertised by the service index. Do not guess flat-container URLs if your Nexus endpoint/feed version does not expose that resource. Check the service index, resource URLs, Package ID/version, and source.
 
-### 6.2. Package hash
+### 6.2. Package Hashes
 
-NuGet có metadata/content hash trong lock file và package cache ở một số workflow. Dùng locked restore khi repository có packages.lock.json phù hợp. Hash phải so với giá trị tin cậy trong lock/release record hoặc metadata feed được xác thực; không lấy hash từ file vừa tải rồi dùng chính nó làm expected value.
+NuGet maintains metadata/content hashes in lock files and package caches in certain workflows. Use locked restores when repositories maintain `packages.lock.json`. Hashes must be compared against trusted values in locks/release records or authenticated feed metadata; never take a hash from a freshly downloaded file and treat it as the expected value.
 
-## 7. Định danh Docker/OCI bằng digest
+## 7. Identifying Docker/OCI Images by Digest
 
-Tag Docker như 2.7.1, stable hoặc latest là nhãn có thể thay đổi. Định danh mạnh hơn cho image content là manifest hoặc image index digest.
+Docker tags like `2.7.1`, `stable`, or `latest` are mutable labels. A stronger identifier for image content is the manifest or image index digest.
 
 ```text
 registry.example.org/team/payments-api@sha256:0123456789abcdef...
 ```
 
-Tải image theo digest:
+Pull an image by digest:
 
 ```bash
 docker pull registry.example.org/team/payments-api@sha256:REPLACE_WITH_APPROVED_DIGEST
 ```
 
-Thay placeholder bằng digest đầy đủ đã được release record xác nhận. Không dùng digest rút gọn hoặc tag làm expected digest.
+Replace the placeholder with the full digest confirmed by the release record. Never use truncated digests or tags as expected digests.
 
-### 7.1. Manifest digest và platform
+### 7.1. Manifest Digest and Platform
 
-Multi-platform image có thể gồm image index trỏ tới nhiều manifest theo OS/architecture. Digest của index có thể khác digest của manifest linux/amd64 hoặc linux/arm64. Ghi rõ loại digest được phê duyệt và platform được deploy.
+Multi-platform images may consist of an image index pointing to multiple OS/architecture manifests. The index digest can differ from the `linux/amd64` or `linux/arm64` manifest digest. Explicitly record which digest type was approved and which platform is deployed.
 
-Dùng công cụ registry/image inspection đã duyệt để đọc manifest digest. Không coi image ID nội bộ hoặc config digest là manifest digest.
+Use approved registry/image inspection tools to read manifest digests. Do not treat internal image IDs or config digests as manifest digests.
 
-### 7.2. Tag để tìm, digest để pin
+### 7.2. Tag to Locate, Digest to Pin
 
-Tag versioned hữu ích cho tra cứu; deployment reproducible nên lưu digest. Nếu tag bị retag sau release, digest đã lưu vẫn chỉ nội dung ban đầu.
+Versioned tags are helpful for discovery; reproducible deployments should record digests. If a tag is retagged after release, the recorded digest still points to the original content.
 
-## 8. Định danh Raw artifact bằng full path
+## 8. Identifying Raw Artifacts by Full Path
 
-Raw repository không có package resolver riêng. Định danh là repository và path đầy đủ:
+Raw repositories lack a dedicated package resolver. The identifier is the repository and full path:
 
 ```text
 raw-releases/
@@ -215,7 +215,7 @@ raw-releases/
         SHA256SUMS
 ```
 
-Tải từ URL versioned:
+Download from the versioned URL:
 
 ```bash
 curl --fail --show-error --location \
@@ -223,23 +223,23 @@ curl --fail --show-error --location \
   "https://nexus.example.org/repository/raw-releases/payments-api/2.7.1/linux-amd64/payments-api.tar.gz"
 ```
 
-Không dùng latest/ hoặc stable/ cho consumer cần tái lập, trừ khi alias được promotion có audit và manifest ghi URL/version bất biến.
+Never use `latest/` or `stable/` for consumers requiring reproducibility, unless aliases are promoted with auditing and manifests record immutable URLs/versions.
 
-## 9. Xác minh checksum đúng cách
+## 9. Verifying Checksums Properly
 
-Checksum là hash tính trên byte artifact. Quy trình cần có **expected checksum đáng tin cậy** trước khi chấp nhận file.
+A checksum is a hash computed over artifact bytes. The workflow needs a **trusted expected checksum** before accepting a file.
 
-Expected value có thể đến từ release manifest đã ký, lockfile được review, metadata integrity từ registry/feed được xác thực, release record của build có kiểm soát hoặc chữ ký/attestation đã verify.
+Expected values can come from a signed release manifest, reviewed lockfile, integrity metadata from an authenticated registry/feed, controlled build release records, or verified signatures/attestations.
 
-Không dùng hash vừa tính từ file download làm expected value. Cũng không coi checksum sidecar tải cùng artifact là độc lập nếu cả hai đến từ cùng nguồn không tin cậy.
+Never use a hash just computed from the downloaded file as the expected value. Likewise, do not treat a sidecar checksum downloaded alongside an artifact as independent if both originate from the same untrusted source.
 
-### 9.1. SHA-256 trên Linux
+### 9.1. SHA-256 on Linux
 
 ```bash
 sha256sum payments-api.tar.gz
 ```
 
-So sánh tự động:
+Automated comparison:
 
 ```bash
 EXPECTED_SHA256="REPLACE_WITH_APPROVED_SHA256"
@@ -247,9 +247,9 @@ ACTUAL_SHA256="$(sha256sum payments-api.tar.gz | awk '{print $1}')"
 test "$ACTUAL_SHA256" = "$EXPECTED_SHA256"
 ```
 
-Nếu test thất bại, job phải kết thúc với lỗi. Script thực tế cần kiểm expected value không rỗng và có đúng 64 ký tự hex.
+If the test fails, the job must exit with an error. Production scripts should also check that the expected value is non-empty and exactly 64 hex characters.
 
-### 9.2. SHA-256 trên PowerShell
+### 9.2. SHA-256 in PowerShell
 
 ```powershell
 $Expected = "REPLACE_WITH_APPROVED_SHA256"
@@ -259,11 +259,11 @@ if ($Actual -ne $Expected) {
 }
 ```
 
-Expected phải lấy từ release record/lockfile đã xác thực, không chép hash từ output lần tải hiện tại.
+`$Expected` must come from a verified release record/lockfile—never copy the hash from the current download's output.
 
-### 9.3. SHA-512 và SRI cho npm
+### 9.3. SHA-512 and SRI for npm
 
-SRI sha512 chứa digest Base64. PowerShell/.NET runtime tương thích có thể tính:
+SRI `sha512` contains a Base64 digest. A compatible PowerShell/.NET runtime can compute:
 
 ```powershell
 $Path = ".\acme-payments-client-4.3.2.tgz"
@@ -276,56 +276,56 @@ if ($ActualIntegrity -ne $ExpectedIntegrity) {
 }
 ```
 
-HashData yêu cầu .NET runtime tương thích. Với runner cũ, dùng SHA512 provider và ComputeHash. Expected integrity phải lấy từ lockfile hoặc metadata registry được tin cậy.
+`HashData` requires a compatible .NET runtime. On older runners, use an `SHA512` provider and `ComputeHash`. `$ExpectedIntegrity` must come from a lockfile or trusted registry metadata.
 
-### 9.4. Hash không thay chữ ký
+### 9.4. Hashes Do Not Replace Signatures
 
-SHA-256 phát hiện byte khác expected value, nhưng không chứng minh ai tạo artifact. Kẻ tấn công có thể thay file và checksum nếu kiểm soát cùng nguồn. Khi cần xác thực nguồn phát hành:
-- Verify chữ ký bằng public key/certificate được quản lý.
-- Verify provenance/attestation và builder identity.
-- Kiểm subject digest trong attestation khớp artifact tải về.
-- Quản lý trust root và key rotation.
-- Lưu kết quả verify vào release/deployment record.
+SHA-256 detects bytes differing from an expected value, but does not prove who built the artifact. An attacker controlling the same source can replace both the file and checksum. When publisher provenance verification is required:
+- Verify signatures using managed public keys/certificates.
+- Verify provenance/attestations and builder identity.
+- Check that the subject digest in the attestation matches the downloaded artifact.
+- Manage trust roots and key rotation.
+- Store verification results in release/deployment records.
 
-## 10. Tìm asset qua Nexus REST API
+## 10. Finding Assets via the Nexus REST API
 
-Khi chưa biết URL, Nexus REST API có thể giúp tìm component/asset nếu API version hỗ trợ. Sau khi tìm, consumer vẫn cần chọn đúng asset và tải qua URL/content endpoint phù hợp.
+When a URL is unknown upfront, the Nexus REST API can locate components/assets if supported by your API version. After locating the item, the consumer still selects the exact asset and downloads it via the appropriate URL/content endpoint.
 
-### 10.1. Search components/assets
+### 10.1. Searching Components/Assets
 
-Nexus Repository 3 có REST API search theo version. Search có thể hỗ trợ filter repository, format, group, name, version hoặc checksum tùy API. Ví dụ đường dẫn minh họa:
+Nexus Repository 3 provides version-dependent search REST APIs. Search may support filters for `repository`, `format`, `group`, `name`, `version`, or checksum depending on the API. Illustrative path example:
 
 ```text
 /service/rest/v1/search/assets?repository=maven-releases&maven.groupId=com.acme.payments&maven.artifactId=payment-api&maven.baseVersion=2.7.1
 ```
 
-Tham số và filter cần xác minh trong API documentation của instance. Không dùng endpoint/tham số cũ từ blog nếu không có trong version đang chạy.
+Verify parameters and filters against your instance's API documentation. Do not use old endpoints/parameters from blog posts if absent in your running version.
 
-### 10.2. Pagination và kết quả mơ hồ
+### 10.2. Pagination and Ambiguous Results
 
-Search API có thể trả continuation token. Khi có token, gọi trang kế tiếp cho tới khi hết kết quả. Không giả định response đầu chứa toàn bộ asset.
+The Search API can return a continuation token. When present, request subsequent pages until exhausted. Never assume the first response holds all assets.
 
-Nếu nhiều kết quả cùng version, kiểm repository, component coordinates, classifier/extension hoặc path, checksum và platform. Không lấy phần tử đầu JSON một cách mù quáng. Script phải xác nhận đúng một asset match policy; zero hoặc nhiều hơn một kết quả cần dừng hoặc xử lý rõ.
+If multiple results match the same version, check repository, component coordinates, classifier/extension or path, checksum, and platform. Never blindly pick the first JSON element. Scripts should enforce exactly one policy-matching asset; zero or more than one result should fail or be handled explicitly.
 
-### 10.3. Download URL
+### 10.3. Download URLs
 
-API response có thể cung cấp download URL hoặc asset path tùy version/format. Kiểm URL thuộc Nexus public endpoint được duyệt và áp dụng auth/redirect policy. Nếu API chỉ trả metadata, dùng documented format-specific path thay vì nối chuỗi tùy tiện.
+API responses may include a download URL or asset path depending on version/format. Verify the URL belongs to an approved Nexus public endpoint and enforce auth/redirect policies. If the API returns only metadata, use documented format-specific paths rather than arbitrary string concatenation.
 
-## 11. Tự động hóa download fail-closed trong CI
+## 11. Fail-Closed Download Automation in CI
 
-Một job download an toàn nên:
-1. Nhận identifier cụ thể từ release manifest/pipeline input đã review.
-2. Xác minh identifier không rỗng và đúng format.
-3. Chỉ truy cập repository/registry được allowlist.
-4. Dùng credential read-only từ secret store.
-5. Tải vào file tạm.
-6. Kiểm HTTP status và kích thước.
-7. Tính checksum và so expected value đã xác thực.
-8. Nếu cần, verify signature/attestation.
-9. Chỉ sau khi verify pass mới đổi tên/di chuyển vào thư mục sử dụng.
-10. Lưu URL, identifier, hash, thời điểm và build ID; không lưu credential.
+A secure download job should:
+1. Receive explicit identifiers from a reviewed release manifest/pipeline input.
+2. Validate identifiers are non-empty and well-formed.
+3. Allowlist target repositories/registries only.
+4. Use read-only credentials from a secret store.
+5. Download into a temporary file.
+6. Verify HTTP status and file size.
+7. Compute checksum and compare against a verified expected value.
+8. Verify signature/attestation if required.
+9. Rename/move into the destination directory only after all checks pass.
+10. Log URL, identifier, hash, timestamp, and build ID; never log credentials.
 
-Ví dụ shell cho Raw/Maven file:
+Shell example for a Raw/Maven file:
 
 ```bash
 set -euo pipefail
@@ -353,110 +353,109 @@ fi
 mv "$TMP" "$FINAL"
 ```
 
-Trong pipeline thật, expected hash phải đến từ manifest/release record đã xác thực. Nếu mismatch, không promote/execute file; lưu bằng chứng theo incident policy rồi dừng.
+In real pipelines, the expected hash must come from a verified manifest/release record. On mismatch, do not promote or execute the file; retain evidence per incident policy and abort.
 
-### 11.1. Cache không thay thế xác minh
+### 11.1. Caching Does Not Replace Verification
 
-Maven local repository, npm cache, NuGet global packages, Docker image cache hoặc Nexus proxy cache có thể làm request không tải lại byte qua mạng. Khi cần test endpoint, dùng cache directory mới hoặc runner ephemeral. Dù dùng cache hay tải mới, production vẫn cần identifier và integrity policy.
+Maven local repositories, npm caches, NuGet global packages, Docker image caches, or Nexus proxy caches can prevent a request from re-downloading bytes over the network. When testing endpoints, use a fresh cache directory or ephemeral runner. Whether cached or freshly downloaded, production still requires exact identifier and integrity policies.
 
-## 12. Authentication, TLS và redirect
+## 12. Authentication, TLS, and Redirects
 
-- Dùng HTTPS và CA trust hợp lệ từ runner.
-- Dùng read-only service account cho download.
-- Không nhúng password/token vào URL, source code, process output hoặc build artifact.
-- Dùng credential helper/secret injection đúng client.
-- Không tắt TLS verify hoặc dùng insecure registry trong production.
-- Kiểm tra redirect Location; xác minh hostname đích trước khi gửi credential.
-- Nếu proxy/registry token realm khác host Nexus, allowlist/trust realm theo hướng dẫn.
-- Redact Authorization, cookie, token và query có secret khỏi log.
+- Use HTTPS with valid CA trust from the runner.
+- Use read-only service accounts for downloads.
+- Never embed passwords/tokens in URLs, source code, process output, or build artifacts.
+- Use client-appropriate credential helpers/secret injection.
+- Never disable TLS verification or use insecure registries in production.
+- Inspect redirect `Location` headers; verify target hostnames before sending credentials.
+- If a proxy/registry token realm uses a different host from Nexus, allowlist/trust the realm per guidance.
+- Redact `Authorization`, cookies, tokens, and secret-bearing queries from logs.
 
-HTTP 200 không đủ nếu body là trang đăng nhập/HTML lỗi thay vì archive. Kiểm content type/kích thước phù hợp và checksum; không thực thi file trước khi verify.
+HTTP `200` is insufficient if the body is a login page or HTML error rather than an archive. Verify content type, reasonable size, and checksum; never execute a file before verification.
 
-## 13. Chẩn đoán sự cố
+## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | Investigation Method |
 | --- | --- | --- |
-| Download 404 | Sai repository/path/version/classifier | Kiểm identifier và asset list |
-| Download 401/403 | Credential/read privilege sai | Account, token scope, repository role |
-| Tải nhầm version | Dùng range/tag/metadata không pin | Exact version và resolved metadata |
-| Maven tải sources thay JAR | Classifier/extension sai | Full coordinates và path |
-| npm tải version khác | Tag/range hoặc registry config | Exact version, lockfile, registry |
-| NuGet restore khác máy | Source/config/cache khác | NuGet.Config, lock file, SDK |
-| Docker image khác dù tag giống | Tag mutable/platform khác | Manifest digest/index/platform |
-| Hash mismatch | Artifact bị thay, lỗi truyền hoặc expected sai | Dừng consume, kiểm manifest/source/log |
-| Checksum file cũng bị thay | Expected và artifact cùng nguồn không tin cậy | Release record/signature độc lập |
-| REST search nhiều kết quả | Thiếu classifier/platform/repository filter | Thêm tiêu chí, fail on ambiguity |
-| REST search thiếu kết quả | Pagination/token chưa theo hết hoặc filter sai | Continuation token và API docs |
-| Curl 200 nhưng file sai | Body là HTML hoặc redirect sai | Content type, size, final URL, hash |
-| Download từ cache cũ | Client/local cache | Runner mới/cache riêng và log |
-| TLS/x509 error | CA/hostname/expiry | Trust store và certificate chain |
-| Checksum mismatch trên một node | Proxy/CDN/storage inconsistency | Endpoint, request ID, server logs |
+| Download `404` | Wrong repository/path/version/classifier | Check identifiers and asset list |
+| Download `401`/`403` | Wrong credentials/read privilege | Account, token scope, repository role |
+| Wrong version downloaded | Unpinned range/tag/metadata | Exact version and resolved metadata |
+| Maven downloads sources instead of JAR | Wrong classifier/extension | Full coordinates and path |
+| npm downloads different version | Tag/range or registry config | Exact version, lockfile, registry |
+| NuGet restore differs across machines | Different source/config/cache | `NuGet.Config`, lock file, SDK |
+| Docker image differs despite same tag | Mutable tag/different platform | Manifest digest/index/platform |
+| Hash mismatch | Altered artifact, transfer error, or wrong expected value | Stop consumption, check manifest/source/logs |
+| Checksum file also altered | Expected and artifact share untrusted source | Independent release record/signature |
+| REST search returns multiple results | Missing classifier/platform/repository filter | Add criteria, fail on ambiguity |
+| REST search misses results | Incomplete pagination/token or wrong filter | Continuation token and API docs |
+| Curl `200` but invalid file | HTML body or wrong redirect | Content type, size, final URL, hash |
+| Downloaded from stale cache | Client/local cache | Fresh runner/isolated cache and logs |
+| TLS/x509 error | CA/hostname/expiry | Trust store and certificate chain |
+| Checksum mismatch on one node | Proxy/CDN/storage inconsistency | Endpoint, request ID, server logs |
 
-### 13.1. Runbook checksum mismatch
+### 13.1. Checksum Mismatch Runbook
 
-1. Dừng pipeline và ngăn artifact được promote/deploy.
-2. Giữ identifier, URL, timestamp, request ID và log đã redaction.
-3. Không ghi đè expected file hoặc cập nhật checksum chỉ để job xanh.
-4. Tính lại hash trên file trong thư mục tạm.
-5. Xác minh expected hash từ release record/manifest đã ký hoặc nguồn độc lập.
-6. Tìm asset trong repository và kiểm repository/path/version/digest.
-7. Kiểm redirect, proxy cache, upload history và publisher identity.
-8. So với artifact từ nguồn/build độc lập nếu policy cho phép.
-9. Nếu có dấu hiệu tampering, mở security incident và bảo toàn evidence.
-10. Chỉ tiếp tục sau khi owner phê duyệt kết luận và artifact hợp lệ.
+1. Stop the pipeline and block promotion/deployment of the artifact.
+2. Preserve identifier, URL, timestamp, request ID, and redacted logs.
+3. Never overwrite the expected file or update checksums merely to turn a job green.
+4. Recompute the hash on the file in the temporary directory.
+5. Verify the expected hash from a signed release record/manifest or independent source.
+6. Search the asset in the repository and check repository/path/version/digest.
+7. Inspect redirects, proxy caches, upload history, and publisher identity.
+8. Compare against an artifact from an independent source/build if permitted by policy.
+9. If tampering is suspected, open a security incident and preserve evidence.
+10. Resume only after the owner approves the findings and a valid artifact.
 
-## 14. Tình huống thực hành
+## 14. Practice Scenarios
 
-**Tình huống A.** CI tải Maven JAR version 2.7.1 nhưng build cần classifier sources.
+**Scenario A.** CI downloads Maven JAR version 2.7.1, but the build needs the `sources` classifier.
 
-**Đáp án:** Identifier chưa đủ classifier/extension. Xác định groupId, artifactId, version, classifier và packaging; chọn đúng asset rồi kiểm hash.
+**Answer:** The identifier lacks classifier/extension. Specify `groupId`, `artifactId`, `version`, `classifier`, and `packaging`; select the exact asset and verify its hash.
 
-**Tình huống B.** npm dùng tag latest và hôm nay tải package khác hôm qua.
+**Scenario B.** npm uses the `latest` tag and today downloads a different package than yesterday.
 
-**Đáp án:** Tag là alias mutable. Pin exact version, commit lockfile, dùng npm ci và kiểm resolved URL cùng dist.integrity.
+**Answer:** Tags are mutable aliases. Pin the exact version, commit the lockfile, use `npm ci`, and verify resolved URL plus `dist.integrity`.
 
-**Tình huống C.** Docker tag 2.7.1 không đổi nhưng image content đổi.
+**Scenario C.** Docker tag `2.7.1` did not change, yet the image content changed.
 
-**Đáp án:** Tag có thể retag. Ghi/pull manifest digest và chỉ rõ index hay platform manifest.
+**Answer:** Tags can be retagged. Record and pull by manifest digest and specify whether it is an index or platform manifest.
 
-**Tình huống D.** Raw artifact và SHA256SUMS cùng tải từ một path nhưng hash khác release record.
+**Scenario D.** A Raw artifact and `SHA256SUMS` downloaded from the same path match each other, yet differ from the release record.
 
-**Đáp án:** Dừng sử dụng file. Sidecar checksum cùng nguồn không thay baseline độc lập. Kiểm publisher, overwrite, upload log và manifest đã xác thực.
+**Answer:** Stop using the file. A sidecar checksum from the same source does not replace an independent baseline. Check publisher, overwrites, upload logs, and the verified manifest.
 
-**Tình huống E.** REST search trả hai JAR cùng version.
+**Scenario E.** REST search returns two JARs for the same version.
 
-**Đáp án:** Có thể khác classifier, repository hoặc asset. Không lấy kết quả đầu tiên; lọc repository, coordinates, classifier/extension và yêu cầu đúng một match.
+**Answer:** They may differ by classifier, repository, or asset. Never take the first result; filter by repository, coordinates, classifier/extension, and require exactly one match.
 
-**Tình huống F.** File HTTP 200 nhưng checksum mismatch sau redirect.
+**Scenario F.** File returns HTTP `200`, but checksum mismatches after a redirect.
 
-**Đáp án:** Quan sát từng redirect hop và final host. Kiểm response body, host trust, cache và URL download; không bỏ qua TLS hoặc checksum.
+**Answer:** Inspect every redirect hop and the final host. Check the response body, host trust, caches, and download URL; never skip TLS or checksum checks.
 
-**Tình huống G.** Hash hiện tại khác expected trong lockfile.
+**Scenario G.** Current hash differs from the expected hash in the lockfile.
 
-**Đáp án:** Không tự cập nhật lockfile. Xác minh source, release change, lockfile review và supply-chain event; chỉ thay expected qua change/release approval.
+**Answer:** Do not blindly update the lockfile. Verify source, release changes, lockfile reviews, and supply-chain events; update expected values only through change/release approval.
 
-## 15. Checklist nghiệm thu
+## 15. Acceptance Checklist
 
-- [ ] Identifier có đủ repository, format, package/version và biến thể.
-- [ ] Không dùng latest/range/floating version cho release cần tái lập.
-- [ ] Maven có groupId, artifactId, version, classifier và extension phù hợp.
-- [ ] npm dùng exact version, registry được duyệt và integrity/lockfile.
-- [ ] NuGet dùng exact Package ID/version và source/lockfile rõ.
-- [ ] Docker/OCI pin digest, ghi rõ index hay platform manifest.
-- [ ] Raw dùng full versioned path, không phụ thuộc alias mutable.
-- [ ] REST search có filter cụ thể, pagination và fail khi ambiguous.
-- [ ] Download dùng HTTPS, read-only credential và redirect policy an toàn.
-- [ ] Expected checksum lấy từ release record/lockfile/metadata tin cậy.
-- [ ] Hash algorithm/encoding được so đúng định dạng (hex hay SRI Base64).
-- [ ] Checksum mismatch làm job fail; file không được promote/execute.
-- [ ] Có signature/provenance verification nếu policy yêu cầu.
-- [ ] Cache behavior được hiểu và không làm sai kết luận nguồn tải.
-- [ ] Log ghi identifier, URL, hash, build ID nhưng không lộ secret.
-- [ ] Có runbook xử lý hash mismatch và asset ambiguity.
+- [ ] Identifier specifies repository, format, package/version, and variant.
+- [ ] No `latest`/ranges/floating versions used for reproducible releases.
+- [ ] Maven specifies `groupId`, `artifactId`, `version`, `classifier`, and proper extension.
+- [ ] npm uses exact version, approved registry, and integrity/lockfile.
+- [ ] NuGet uses exact Package ID/version and clear source/lockfile.
+- [ ] Docker/OCI pins digest, noting index vs. platform manifest.
+- [ ] Raw uses full versioned path, without relying on mutable aliases.
+- [ ] REST search uses specific filters, pagination, and fails on ambiguity.
+- [ ] Downloads use HTTPS, read-only credentials, and safe redirect policies.
+- [ ] Expected checksums originate from trusted release records/lockfiles/metadata.
+- [ ] Hash algorithms/encodings are compared in matching format (hex vs. Base64 SRI).
+- [ ] Checksum mismatch fails the job; files are not promoted or executed.
+- [ ] Signature/provenance verification enabled where required by policy.
+- [ ] Cache behavior understood so it does not skew source conclusions.
+- [ ] Logs record identifier, URL, hash, and build ID without leaking secrets.
+- [ ] Runbook exists for handling hash mismatches and asset ambiguity.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Tải artifact an toàn cần xác định chính xác repository và nội dung cần lấy, sau đó xác minh byte nhận được với checksum kỳ vọng đáng tin cậy. Maven cần coordinates/classifier/extension đầy đủ; npm và NuGet cần package ID cùng exact version; Docker/OCI nên pin manifest digest; Raw cần repository và path versioned. REST search phải xử lý pagination và dừng khi có nhiều asset chưa phân biệt được.
+Safe artifact downloads require identifying the exact repository and target content, then verifying received bytes against a trusted expected checksum. Maven needs full coordinates/classifier/extension; npm and NuGet need Package ID and exact version; Docker/OCI should pin manifest digests; Raw needs repository and versioned paths. REST search must follow pagination and stop when multiple indistinguishable assets match.
 
-Checksum không chứng minh nguồn gốc nếu expected value đến từ cùng nguồn không tin cậy. Kết hợp lockfile/release manifest được review, hash độc lập, chữ ký/provenance khi cần, credential read-only và TLS hợp lệ. Chỉ chuyển artifact vào bước sử dụng sau khi identifier, HTTP response, kích thước và integrity đều đạt; cách làm này giúp download trong CI/CD có thể tái lập, kiểm toán và phát hiện sai lệch sớm.
-
+Checksums do not prove origin if expected values come from the same untrusted source. Combine reviewed lockfiles/release manifests, independent hashes, signatures/provenance where needed, read-only credentials, and valid TLS. Promote artifacts into use only after identifier, HTTP response, size, and integrity all pass; this makes CI/CD downloads reproducible, auditable, and quick to catch discrepancies.

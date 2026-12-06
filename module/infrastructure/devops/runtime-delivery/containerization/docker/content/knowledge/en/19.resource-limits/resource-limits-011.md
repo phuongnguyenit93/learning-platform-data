@@ -1,118 +1,118 @@
-# Kiểm tra hành vi ứng dụng khi bị giới hạn thay vì chỉ đo lúc nhàn rỗi
+# Testing Application Behavior Under Limits Instead of Measuring Only at Idle
 
-## 1. Vấn đề: container “nhàn rỗi, ít RAM” chưa chắc vận hành tốt
+## 1. The Problem: An "Idle, Low-RAM" Container May Still Fail in Production
 
-Một API chạy trong Docker thường hiển thị vài chục MiB RAM, gần 0% CPU khi không có request. Người vận hành nhìn `docker stats`, thấy các chỉ số thấp rồi kết luận “container có thể chạy ổn với giới hạn 128 MiB và 0,25 CPU”. Nhưng vào giờ cao điểm, API xử lý nhiều request cùng lúc, gom rác (GC), ghi log, mã hóa TLS và sử dụng connection pool. Khi đó, ứng dụng có thể:
+An API running in Docker often uses just a few dozen MiB of RAM and nearly 0% CPU when no requests arrive. An operator glances at `docker stats`, sees low numbers, and concludes: "This container can run fine with 128 MiB and 0.25 CPU." Yet during peak traffic, the API handles concurrent requests, runs garbage collection (GC), writes logs, performs TLS encryption, and uses connection pools. Under load, the application can:
 
-- Đáp ứng p50 tốt nhưng **p95/p99 latency tăng mạnh** vì tranh chấp CPU.
-- Có tốc độ xử lý giảm do **CPU throttling**; hàng đợi request dài thêm dù CPU của toàn host vẫn chưa quá tải.
-- Bị **OOM kill** khi lượng memory vượt giới hạn cgroup; container khởi động lại, request đang xử lý thất bại.
-- Thất bại khi tạo process/thread mới vì **PIDs limit** hoặc đạt giới hạn file descriptors/sockets.
-- Chậm hoặc lỗi khi ghi file vì giới hạn I/O, hết dung lượng, quota hoặc các dịch vụ ngoài không đáp ứng.
-- Không vượt qua startup probe/healthcheck do ứng dụng khởi động chậm hơn khi tài nguyên bị siết.
-- Phục hồi kém sau khi vượt ngưỡng tải, khiến rollout và autoscaling không kịp.
+- Maintain good p50 yet suffer **sharp p95/p99 latency spikes** from CPU contention.
+- Lose throughput due to **CPU throttling**; request queues grow even while host-wide CPU is far from saturated.
+- Hit **OOM kill** when memory exceeds the cgroup limit; the container restarts and in-flight requests fail.
+- Fail to spawn processes/threads due to a **PIDs limit** or hit file-descriptor/socket caps.
+- Slow down or fail disk writes from I/O limits, disk exhaustion, quotas, or unresponsive external dependencies.
+- Fail startup probes/healthchecks because startup slows down when resources are tightly constrained.
+- Recover poorly after load spikes, leaving rollouts and autoscaling unable to catch up.
 
-**Cốt lõi:** Resource limits là một điều kiện vận hành tác động đến *hành vi theo thời gian*, không phải chỉ một con số trên trang cấu hình. Đo một container khi không có workload không chứng minh được ứng dụng đạt **service-level objectives (SLO)** ở tải mục tiêu.
+**Core principle:** Resource limits are an operational constraint shaping *behavior over time*, not merely numbers in a config file. Measuring an idle container never proves an application meets its **service-level objectives (SLOs)** under target load.
 
-Bài thuộc chương **Giới hạn tài nguyên** trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Nó áp dụng kiến thức Docker Engine, container runtime, Linux cgroups, Dockerfile/Compose, theo dõi vận hành và kiểm soát bảo mật/tài nguyên để tạo **bằng chứng kiểm thử có thể lặp lại** trước khi đưa một cấu hình limits vào môi trường thật.
+This lesson belongs to the **Resource Limits** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. It applies Docker Engine, container runtime, Linux cgroups, Dockerfile/Compose, operational observability, and resource/security controls to build **reproducible test evidence** before rolling out limits to live environments.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao phải kiểm thử dưới **giới hạn CPU, memory, PIDs và tài nguyên liên quan**, thay vì chỉ đo ở trạng thái nhàn rỗi.
-2. Phân biệt **giới hạn cứng**, **mức ưu tiên tương đối**, **reservation** và **mức dùng thực tế**.
-3. Thiết kế kịch bản baseline, tải ổn định, tải đỉnh, startup, degradation và recovery.
-4. Thu thập latency p50/p95/p99, throughput, error rate, CPU throttling, memory events, OOM, số process và thời gian phục hồi.
-5. Kiểm tra cấu hình bằng `docker inspect`, theo dõi bằng `docker stats`, log và số liệu cgroup phù hợp phiên bản.
-6. Dùng `docker run` hoặc Docker Compose đặt giới hạn, rồi tạo tải **có kiểm soát** và so sánh cùng một workload.
-7. Nhận diện lỗi CPU bị siết, OOM, process spawn thất bại, timeout và tình trạng healthcheck lặp.
-8. Đưa ra quyết định về limits dựa trên SLO, độ an toàn host và quan sát hệ thống thực tế.
+1. Explain why testing under **CPU, memory, PIDs, and related limits** is essential rather than measuring at idle.
+2. Distinguish **hard limits**, **relative priorities**, **reservations**, and **actual usage**.
+3. Design scenarios covering baseline, steady-state load, peak bursts, startup, degradation, and recovery.
+4. Collect p50/p95/p99 latency, throughput, error rate, CPU throttling, memory events, OOMs, process counts, and recovery times.
+5. Inspect applied config via `docker inspect` and monitor with `docker stats`, logs, and version-appropriate cgroup metrics.
+6. Apply limits with `docker run` or Docker Compose, generate **controlled** load, and compare the exact same workload.
+7. Recognize CPU throttling, OOMs, task-spawn failures, timeouts, and flapping healthchecks.
+8. Select resource limits grounded in SLOs, host safety, and real system observations.
 
-> **An toàn:** Chỉ thực hành trên Docker Engine/lab được phép, không sử dụng production host, không chạy vòng lặp tạo tải vô hạn, không dùng `--privileged` hoặc tắt OOM protection để “qua bài”. Các lab CPU/PIDs bên dưới giới hạn thời gian và số lượng công việc; lab OOM có chủ ý có thể làm container bị kill và **chỉ nên chạy trên host còn đủ tài nguyên**. Không có lệnh nào được thực thi trên host trong nội dung bài học này.
+> **Safety:** Practice only on authorized Docker Engines/labs—never on production hosts, never run infinite load loops, and never use `--privileged` or disable OOM protection to "make tests pass." The CPU/PIDs labs below bound both duration and work count; the intentional OOM lab kills a container and **must only run on a host with spare capacity**. No commands were executed on a live host while authoring this lesson.
 
-## 2. Tư duy đúng: workload, limits và chất lượng dịch vụ là ba lớp
+## 2. The Right Mental Model: Workload, Limits, and Service Quality Are Three Layers
 
 ```mermaid
 flowchart TD
-    W["Workload\nrequest rate, concurrency,\npayload, background jobs"] --> R["Ứng dụng và runtime\nthreads, GC, queues, I/O"]
+    W["Workload\nrequest rate, concurrency,\npayload, background jobs"] --> R["Application & runtime\nthreads, GC, queues, I/O"]
     L["Docker/cgroup limits\nCPU, memory, PIDs, I/O"] --> R
-    R --> O["Quan sát\nlatency, throughput, errors,\nCPU throttle, OOM, restarts"]
-    O --> D{"Đạt SLO tại tải mục tiêu?"}
-    D -->|Không| A["Tìm bottleneck,\nđiều chỉnh app/limits"]
-    D -->|Có| V["Kiểm tra spike/recovery\nvà lưu bằng chứng"]
+    R --> O["Observations\nlatency, throughput, errors,\nCPU throttle, OOM, restarts"]
+    O --> D{"Meets SLO at target load?"}
+    D -->|No| A["Find bottleneck,\ntune app/limits"]
+    D -->|Yes| V["Test spikes/recovery\nand record evidence"]
 ```
 
-Một kết quả kiểm thử chỉ có ý nghĩa khi biết **tải đầu vào** và **giới hạn đang được áp dụng**. Ví dụ `docker stats` hiển thị 100 MiB RAM không đủ đánh giá nếu không biết giới hạn container là 128 MiB hay 2 GiB, tốc độ request bao nhiêu và ứng dụng có đang trả lỗi hay không.
+A test result is meaningless unless you record both **input load** and **active limits**. For example, `docker stats` showing 100 MiB RAM tells you little unless you know whether the container limit is 128 MiB or 2 GiB, what request rate ran, and whether the app returned errors.
 
-### 2.1. Đặt câu hỏi đúng trước khi cấp tài nguyên
+### 2.1. Ask the Right Questions Before Sizing Resources
 
-| Câu hỏi | Ví dụ thông tin cần biết |
+| Question | Example Information Needed |
 | --- | --- |
-| Ứng dụng phải phục vụ bao nhiêu tải? | 100 requests/s, 20 concurrent clients, payload 16 KiB |
-| Yêu cầu chất lượng là gì? | p95 latency dưới 300 ms; error rate dưới 1% |
-| Ngưỡng tài nguyên là gì? | 0,5 CPU, 256 MiB memory, 64 PIDs |
-| Giới hạn có được thực thi không? | `docker inspect`, cgroup files, logs, events |
-| Điều gì xảy ra khi quá tải? | Backpressure, HTTP 429/503, timeout, crash, OOM |
-| Phục hồi ra sao khi tải giảm? | Queue rút ngắn, latency ổn định, không phải restart thủ công |
-| Có ảnh hưởng tới hệ thống khác không? | CPU host contention, memory pressure, IO saturation |
-| Kết quả có thể tái lập không? | Image digest, config, workload, host/kernel/daemon version |
+| How much load must the app serve? | 100 requests/s, 20 concurrent clients, 16 KiB payload |
+| What are the quality targets? | p95 latency under 300 ms; error rate under 1% |
+| What are the resource thresholds? | 0.5 CPU, 256 MiB memory, 64 PIDs |
+| Are limits actually enforced? | `docker inspect`, cgroup files, logs, events |
+| What happens during overload? | Backpressure, HTTP 429/503, timeouts, crashes, OOM |
+| How does it recover when load drops? | Queue drains, latency stabilizes, no manual restart needed |
+| Does it affect other systems? | Host CPU contention, memory pressure, I/O saturation |
+| Are results reproducible? | Image digest, config, workload, host/kernel/daemon versions |
 
-Không đánh đồng “đã thiết lập limit” với “đã xác nhận ứng dụng **chịu được** limit”.
+Never equate "limits were configured" with "the app is proven to **survive** those limits."
 
-### 2.2. Nhàn rỗi, tải bình thường, tải đỉnh và vượt công suất
+### 2.2. Idle, Expected Load, Peak, and Overload
 
-Có ít nhất bốn chế độ đáng đo:
+At least four regimes deserve measurement:
 
-1. **Idle/baseline:** Không có request hoặc ít background jobs; chỉ xác định chi phí nền.
-2. **Expected load:** Mô phỏng tải điển hình; đây là điểm chính để so với SLO.
-3. **Peak/burst:** Request tăng tạm thời, concurrent work và độ dao động tăng; kiểm tra headroom.
-4. **Overload/recovery:** Tải vượt năng lực rồi giảm; ứng dụng có fail gracefully, timeout có giới hạn và phục hồi không?
+1. **Idle/baseline:** zero requests or minimal background tasks; measures baseline footprint only.
+2. **Expected load:** simulates typical traffic; primary checkpoint against SLOs.
+3. **Peak/burst:** temporary traffic spikes, higher concurrency, and variance; tests headroom.
+4. **Overload/recovery:** load exceeds capacity and then subsides; does the app fail gracefully, enforce bounded timeouts, and recover?
 
-Một service có thể ổn ở expected load nhưng p99 tăng đột ngột khi peak. Một service khác có thể giữ latency của request đã nhận nhưng từ chối request mới bằng 429/503 khi quá tải; tùy chính sách sản phẩm, đó có thể là cơ chế **bảo vệ có kiểm soát**, không nhất thiết xấu hơn việc để tất cả request timeout.
+A service may run cleanly at expected load yet suffer sharp p99 spikes at peak. Another service may preserve latency on accepted requests while rejecting excess traffic with 429/503 under overload; depending on product requirements, that **controlled protection** is often healthier than letting every request time out.
 
-## 3. Hiểu giới hạn CPU và ý nghĩa CPU throttling
+## 3. Understanding CPU Limits and CPU Throttling
 
-Trên Linux Docker Engine, những giới hạn runtime thường được thực thi qua **cgroups** của kernel. Chi tiết giao diện khác giữa cgroup v1/v2 và cấu hình Docker, nhưng mục đích chung là phân bổ/kiểm soát tài nguyên của nhóm process trong container.
+On Linux Docker Engine, runtime limits are normally enforced by kernel **cgroups**. Interface details differ across cgroup v1/v2 and Docker configurations, yet the shared goal is allocating and constraining a container process group's resources.
 
-### 3.1. `--cpus`: giới hạn CPU time trung bình
+### 3.1. `--cpus`: Limiting Average CPU Time
 
 ```bash
-# Ví dụ cú pháp cho một container Linux.
+# Syntax example for a Linux container.
 docker run --rm --cpus=0.50 alpine:3.21 true
 ```
 
-`--cpus=0.50` thường tương ứng một quota CFS tương đương **0,5 CPU time trên mỗi kỳ phân bổ**. Nó không có nghĩa container được “chạy trên đúng nửa một core vật lý” hoặc một tiến trình luôn có mức sử dụng CPU phẳng 50%. Khi ứng dụng đòi CPU vượt quota, kernel có thể **throttle** các tiến trình cho tới kỳ tiếp theo.
+`--cpus=0.50` typically maps to a CFS quota equal to **0.5 CPU time per allocation period**. It does not mean the container "runs on half of a physical core" or holds CPU steady at a flat 50%. Whenever the app demands CPU beyond its quota, the kernel can **throttle** processes until the next period.
 
-Mục đích cần kiểm thử là tác động lên **thời gian xử lý request, độ trễ xếp hàng và throughput**, không chỉ tỷ lệ CPU đang dùng.
+What you must test is the impact on **request processing time, queuing delay, and throughput**, not CPU utilization alone.
 
-### 3.2. So sánh quota, weight và CPU affinity
+### 3.2. Comparing Quota, Weight, and CPU Affinity
 
-| Tùy chọn Docker | Vai trò | Điều dễ hiểu sai |
+| Docker Option | Role | Common Misconception |
 | --- | --- | --- |
-| `--cpus=0.5` | Giới hạn khoảng CPU time được dùng | Không bảo đảm latency tốt hay phân phối core cố định |
-| `--cpu-quota` / `--cpu-period` | Điều khiển quota/period ở mức thấp hơn | Không nên tùy tiện trộn với `--cpus` nếu không rõ tương tác |
-| `--cpu-shares` | Trọng số ưu tiên CPU **tương đối** khi có cạnh tranh | Không phải hard cap CPU tuyệt đối |
-| `--cpuset-cpus="0,1"` | Chỉ định tập CPU logic được phép chạy | Không tương đương 2 CPU quota và không bảo đảm CPU luôn rảnh |
-| `--cpu-rt-runtime` / real-time options | Cấu hình scheduling chuyên biệt trên hệ thống hỗ trợ | Không phù hợp để “sửa” CPU throttling tùy tiện |
+| `--cpus=0.5` | Caps allowable CPU time | Does not guarantee good latency or fixed core placement |
+| `--cpu-quota` / `--cpu-period` | Lower-level quota/period control | Avoid mixing arbitrarily with `--cpus` without understanding precedence |
+| `--cpu-shares` | **Relative** CPU priority weight under contention | Not an absolute hard CPU cap |
+| `--cpuset-cpus="0,1"` | Selects allowed logical CPU set | Not equivalent to a 2-CPU quota and does not guarantee idle CPUs |
+| `--cpu-rt-runtime` / real-time options | Specialized scheduling on supporting systems | Not a casual fix for CPU throttling |
 
-Ví dụ một container có `--cpu-shares=256` vẫn có thể dùng gần một CPU hoặc hơn khi host còn rảnh, tùy workload và cấu hình. Nếu cần giới hạn chi phí CPU có thể kiểm chứng, `--cpus`/quota thường phù hợp hơn weight.
+For example, a container with `--cpu-shares=256` can still consume one full CPU or more when the host is idle, depending on workload and setup. If you need verifiable CPU cost bounds, `--cpus`/quota is generally better suited than weights.
 
-### 3.3. Vì sao CPU% không đủ?
+### 3.3. Why Is `CPU%` Insufficient?
 
-Giả sử container bị giới hạn 0,5 CPU nhưng luôn muốn dùng nhiều CPU. Một số công cụ biểu diễn CPU% theo quy ước **100% ≈ một CPU logic**, nên số 50% trong `docker stats` có thể tương ứng container đang dùng hết quota 0,5 CPU. Trong khi đó, toàn host vẫn có nhiều core rảnh.
+Suppose a container has a 0.5-CPU limit and continuously wants more CPU. Tools reporting CPU% using **100% ≈ one logical CPU** show 50% in `docker stats`, meaning the container is maxing out its 0.5-CPU quota—even while the rest of the host has plenty of idle cores.
 
-Nếu chỉ thấy 50% rồi kết luận “CPU mới dùng một nửa, cần tối ưu chỗ khác”, bạn sẽ bỏ sót **throttling**. Cần xem `cpu.stat` (khi khả dụng) và quan sát latency/throughput tại cùng mức tải.
+Seeing 50% and concluding "CPU is only half used, look elsewhere" makes you miss **throttling**. Inspect `cpu.stat` (when available) alongside latency and throughput at that same load.
 
-### 3.4. Cgroup v2: các counter hữu ích
+### 3.4. Cgroup v2: Helpful Counters
 
-Trên một số Linux Docker Engines dùng cgroup v2, từ container/nhóm cgroup có thể đọc:
+On Linux Docker Engines using cgroup v2, inside the container/cgroup you can read:
 
 ```bash
-# Ví dụ đọc cgroup trong container Linux hỗ trợ giao diện này.
+# Example reading cgroups inside a Linux container supporting this interface.
 cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/cpu.stat
 ```
 
-`cpu.max` thể hiện quota/period (có thể là `max` khi không giới hạn). `cpu.stat` có thể chứa các trường như:
+`cpu.max` shows quota and period (`max` when uncapped). `cpu.stat` typically contains fields like:
 
 ```text
 usage_usec ...
@@ -123,51 +123,51 @@ nr_throttled ...
 throttled_usec ...
 ```
 
-`nr_throttled` và `throttled_usec` hỗ trợ nhận biết thời gian/chỉ số bị quota CPU siết. Hãy so **hiệu số counter trước và sau bài tải**, không lấy một snapshot tích lũy rồi gán nguyên nhân cho request gần nhất.
+`nr_throttled` and `throttled_usec` reveal how often and how long the CPU quota constrained execution. Always take **the delta before and after the load test**, rather than attributing a cumulative counter from earlier runs to the latest request.
 
-Trong cgroup v1, các file/counter và đơn vị có thể khác, ví dụ `cpu.stat` thường có `throttled_time` theo nanoseconds. Rootless Docker, Windows containers và cgroup namespace cũng có khác biệt; nếu file không tồn tại, không khẳng định “Docker không enforce limit” mà phải kiểm tra host/kernel/driver.
+In cgroup v1, file names and units differ—for example, `cpu.stat` reports `throttled_time` in nanoseconds. Rootless Docker, Windows containers, and cgroup namespaces also differ; if a file is missing, never claim "Docker isn't enforcing limits" without inspecting host/kernel/driver state.
 
-## 4. Giới hạn bộ nhớ: OOM không phải chỉ là “RAM đã dùng cao”
+## 4. Memory Limits: OOM Is Not Merely "High Used RAM"
 
-### 4.1. `--memory`, reservation và swap
+### 4.1. `--memory`, Reservation, and Swap
 
-| Tùy chọn | Mục đích | Cần lưu ý |
+| Option | Purpose | Important Caveat |
 | --- | --- | --- |
-| `--memory=256m` | Giới hạn cứng lượng memory do cgroup kiểm soát | Vượt giới hạn trong điều kiện thích hợp có thể gây OOM |
-| `--memory-reservation=192m` | Ngưỡng/đặt trước theo cơ chế mềm, có tác dụng khi có áp lực bộ nhớ | Không phải giới hạn cứng như `--memory` |
-| `--memory-swap=256m` cùng `--memory=256m` | Giới hạn tổng memory+swap bằng memory limit (khi có hỗ trợ) | Thường có tác dụng không cho container dùng thêm swap |
-| `--memory-swap=-1` | Cho phép swap theo cơ chế host/daemon khi có hỗ trợ | Cần hiểu rủi ro latency và khả năng hệ thống |
-| `--memory-swappiness` | Điều chỉnh mức ưu tiên swap trên hệ thống hỗ trợ | Không phải cách thay thế sửa leak/thiếu RAM |
-| `--oom-kill-disable` | Can thiệp hành vi OOM kill | **Không nên tắt** khi chưa có kiểm soát memory/cgroup kỹ; có thể gây ảnh hưởng host |
+| `--memory=256m` | Hard limit on cgroup-accounted memory | Exceeding it under pressure can trigger OOM |
+| `--memory-reservation=192m` | Soft threshold/guidance active under memory pressure | Not a hard limit like `--memory` |
+| `--memory-swap=256m` with `--memory=256m` | Sets combined memory+swap equal to memory limit (where supported) | Typically prevents additional swap usage |
+| `--memory-swap=-1` | Permits swap per host/daemon policy where supported | Understand latency risks and host capacity |
+| `--memory-swappiness` | Tunes swap preference where supported | Not a replacement for fixing leaks or insufficient RAM |
+| `--oom-kill-disable` | Alters OOM killer behavior | **Do not disable** without strict memory/cgroup safeguards; risks host instability |
 
-Ví dụ:
+Example:
 
 ```bash
-# Ví dụ cấu hình: 256 MiB memory và không có headroom swap thêm.
+# Example config: 256 MiB memory with no extra swap headroom.
 docker run --rm \
   --memory=256m \
   --memory-swap=256m \
   alpine:3.21 true
 ```
 
-Mỗi lựa chọn cần xác minh trên Docker Engine và cgroup version đang sử dụng. `--memory-swap` không có nghĩa “được thêm 256 MiB swap” khi nó **bằng** memory limit; thông thường giá trị này là **tổng memory + swap**. Nếu host không bật swap hoặc kernel/rootless có giới hạn, hành vi cụ thể khác.
+Verify each flag on your active Docker Engine and cgroup version. `--memory-swap` does not mean "256 MiB of extra swap" when **equal** to the memory limit; it typically specifies **combined memory + swap**. If the host has swap disabled or kernel/rootless restrictions, behavior differs.
 
-### 4.2. Memory của ứng dụng không chỉ là heap được báo trong runtime
+### 4.2. Application Memory Is More Than Runtime Heap
 
-Khi phân tích container, cần xem:
+When analyzing a container, account for:
 
-- Heap của JVM/Node.js/Python và các vùng memory do runtime quản lý.
-- Native allocations, TLS buffers, JIT/code cache, thread stacks, memory-mapped files.
-- Filesystem page cache và các loại kernel memory được cgroup tính vào accounting tùy kernel.
-- Số request đồng thời, size request/response, queues, caches và connection pools.
-- Child processes/background workers.
-- Memory spikes khi startup, biên dịch, migration, compaction hoặc GC.
+- JVM/Node.js/Python heaps and runtime-managed memory.
+- Native allocations, TLS buffers, JIT/code caches, thread stacks, memory-mapped files.
+- Filesystem page cache and kernel memory charged to the cgroup depending on kernel version.
+- Concurrent requests, request/response payload sizes, queues, caches, and connection pools.
+- Child processes and background workers.
+- Memory spikes during startup, compilation, migrations, compaction, or GC.
 
-Ví dụ JVM đặt `-Xmx256m` **không chứng minh** một container giới hạn 256 MiB sẽ an toàn: JVM còn dùng metaspace, thread stacks, direct buffers và native memory ngoài Java heap. Tương tự, việc Python app có RSS thấp khi idle không chứng minh request payload lớn không kích hoạt OOM.
+For example, setting JVM `-Xmx256m` **does not prove** a 256 MiB container is safe: the JVM also consumes metaspace, thread stacks, direct buffers, and native memory outside the Java heap. Likewise, low Python RSS at idle does not guarantee large request payloads won't trigger OOM.
 
-### 4.3. OOMKilled, exit code và chứng cứ
+### 4.3. `OOMKilled`, Exit Codes, and Evidence
 
-Khi kernel cgroup memory OOM killer chấm dứt một tiến trình quan trọng của container, container có thể thoát; trường `State.OOMKilled` đôi khi được Docker đánh dấu `true`. Exit code `137` thường là 128 + SIGKILL(9), nhưng **exit 137 không đủ chứng minh OOM** vì có thể bị `docker kill` hoặc một nguyên nhân SIGKILL khác.
+When the kernel's memory cgroup OOM killer terminates a key container process, the container may exit and Docker often sets `State.OOMKilled` to `true`. Exit code `137` typically equals `128 + SIGKILL (9)`, yet **exit 137 alone does not prove OOM** because `docker kill` or another `SIGKILL` source produces the same code.
 
 ```bash
 docker inspect --format \
@@ -175,11 +175,11 @@ docker inspect --format \
   TEN_CONTAINER
 ```
 
-Chỉ thay `TEN_CONTAINER` bằng một container được phép kiểm tra. Kết hợp logs, events, kernel/cgroup memory events và thời điểm request để xác định nguyên nhân. Nếu container được chạy với `--rm` và đã thoát, có thể không còn đối tượng để inspect; trong lab OOM có chủ đích, **không dùng `--rm`** trước khi đọc kết quả.
+Replace `TEN_CONTAINER` only with an authorized container. Correlate logs, events, kernel/cgroup memory events, and request timestamps to pinpoint the cause. If started with `--rm`, the exited container disappears and can no longer be inspected; in intentional OOM labs, **omit `--rm`** until after inspecting results.
 
-### 4.4. Cgroup memory counters
+### 4.4. Cgroup Memory Counters
 
-Trên cgroup v2 Linux, có thể thấy:
+On cgroup v2 Linux, you may see:
 
 ```bash
 cat /sys/fs/cgroup/memory.max
@@ -187,164 +187,164 @@ cat /sys/fs/cgroup/memory.current
 cat /sys/fs/cgroup/memory.events
 ```
 
-`memory.events` có thể chứa `high`, `max`, `oom`, `oom_kill`. Các bộ đếm phản ánh **tích lũy của cgroup trong vòng đời được quan sát**, vì vậy cần đo sự thay đổi sau khi tạo tải. Không suy rằng mọi memory spike đều dẫn đến OOM hoặc mọi lần OOM đều thoát cả container: kernel có thể kill một tiến trình con trong khi PID 1 còn sống.
+`memory.events` can list `high`, `max`, `oom`, and `oom_kill`. Counters are **cumulative across the observed cgroup lifecycle**, so measure changes across the load test. Do not assume every memory spike causes OOM or that every OOM kills the whole container: the kernel can kill a child process while PID 1 survives.
 
-`docker stats` cho góc nhìn nhanh, nhưng cách hiển thị memory usage/cache có khác biệt giữa Docker CLI và kernel/cgroup version. Đừng dùng một số trên `docker stats` làm phép chứng minh trực tiếp rằng **memory.max chắc chắn không bị chạm**.
+`docker stats` gives a quick overview, yet CLI memory/cache display differs from raw kernel/cgroup counters. Never treat a single number in `docker stats` as direct proof that **`memory.max` was never approached**.
 
-## 5. Những tài nguyên khác có thể phá SLO dù CPU/RAM bình thường
+## 5. Other Resources That Can Break SLOs Even When CPU/RAM Look Normal
 
-### 5.1. Giới hạn PID/process/thread
+### 5.1. PID/Process/Thread Limits
 
-`--pids-limit` kiểm soát số **tasks/processes/threads** mà cgroup có thể sử dụng theo semantics kernel, không phải “số microservices được chạy”. Một ứng dụng tạo thread pool quá lớn có thể gặp lỗi không tạo được thread/process ngay cả khi memory và CPU còn đủ.
+`--pids-limit` bounds how many **tasks/processes/threads** a cgroup can create per kernel semantics—not "how many microservices may run." An app creating an oversized thread pool can fail to spawn threads/processes even with abundant spare CPU and RAM.
 
 ```bash
-# Giới hạn dành cho một process ngắn hạn.
+# Limit for a short-lived process.
 docker run --rm --pids-limit=64 alpine:3.21 true
 ```
 
-Khi đạt giới hạn, ứng dụng có thể thấy `Resource temporarily unavailable`, `fork failed` hoặc thông báo runtime “unable to create native thread”. Cần kiểm tra thread pools, worker count, concurrency và cgroup `pids.current`/`pids.max` khi có hỗ trợ.
+Upon hitting the cap, apps can see `Resource temporarily unavailable`, `fork failed`, or runtime messages like "unable to create native thread." Inspect thread pools, worker counts, concurrency, and cgroup `pids.current`/`pids.max` where supported.
 
-### 5.2. File descriptors, sockets và `ulimit`
+### 5.2. File Descriptors, Sockets, and `ulimit`
 
-Một web server mở connection, log file, pipes và sockets sử dụng file descriptors (FDs). Khi đạt giới hạn `nofile`, có thể gặp `Too many open files` dù RAM còn trống.
+A web server opening connections, log files, pipes, and sockets consumes file descriptors (FDs). Hitting `nofile` yields `Too many open files` even with free RAM.
 
 ```bash
-# Ví dụ giới hạn 1024 file descriptors, cho tiến trình ngắn hạn.
+# Example limiting 1024 file descriptors for a short-lived process.
 docker run --rm \
   --ulimit nofile=1024:1024 \
   alpine:3.21 true
 ```
 
-Giới hạn FD khác với PIDs limit. Không sửa lỗi bằng cách tăng vô hạn `nofile`: trước tiên kiểm tra connection leaks, giới hạn pool và hành vi đóng sockets khi timeout.
+FD limits differ from PIDs limits. Never "fix" errors by raising `nofile` infinitely: check for connection leaks, cap pools, and enforce socket timeouts first.
 
-### 5.3. Block I/O, filesystem và dependency ngoài
+### 5.3. Block I/O, Filesystems, and External Dependencies
 
-Một database có thể chậm khi storage bị contention, IOPS/throughput giới hạn hoặc filesystem gần đầy. Docker có các tùy chọn `--blkio-weight`, `--device-read-bps`, `--device-write-bps` trong các môi trường và driver hỗ trợ, nhưng chúng phụ thuộc **block device thật** và không tương đương giới hạn tốc độ của mọi kiểu filesystem/remote volume.
+A database slows down under storage contention, IOPS/throughput caps, or near-full filesystems. Docker offers `--blkio-weight`, `--device-read-bps`, and `--device-write-bps` on supporting environments/drivers, yet they depend on **real block devices** and do not cap all filesystem types or remote volumes uniformly.
 
-Lưu ý các giới hạn tài nguyên I/O cũng có thể đến từ orchestrator, cloud volume, storage class, network filesystem hoặc database server bên ngoài Docker. Không kết luận “cần thêm CPU” chỉ vì request chậm khi bottleneck thực tế là disk/network I/O.
+I/O constraints can also come from orchestrators, cloud volumes, storage classes, network filesystems, or remote database servers outside Docker. Never assume "we need more CPU" when slow requests actually stall on disk or network I/O.
 
-### 5.4. Process limits và thời điểm startup
+### 5.4. Startup Impact of Resource Limits
 
-Giới hạn tài nguyên áp dụng từ khi container khởi chạy có thể khiến:
+Limits take effect as soon as the container starts, which can cause:
 
-- Startup dài hơn, service bị healthcheck đánh fail dù sau đó có thể ổn.
-- Image init script không fork được process phụ do PIDs limit.
-- Runtime JIT/GC trong JVM chậm hoặc thất bại khi cấp phát.
-- Tác vụ migration/compaction chạm memory đỉnh trước khi service sẵn sàng.
-- Sidecar hoặc agent cạnh tranh cùng host, khiến latency biến động.
+- Slower startup causing healthchecks to fail even though steady state would be fine.
+- Image init scripts failing to fork helper processes under a tight PIDs limit.
+- Slow JIT/GC or allocation failures in JVM startup.
+- Migrations or compaction hitting peak memory before the service becomes ready.
+- Sidecars or agents competing on the same host, introducing startup jitter.
 
-Do đó, **startup và recovery** phải là một phần của bài thử limits, không chỉ steady-state load.
+Therefore, **startup and recovery** must be part of limit testing, not just steady-state traffic.
 
-## 6. Thiết kế bài kiểm thử giới hạn có bằng chứng
+## 6. Designing Evidence-Backed Limit Tests
 
-Kiểm thử resource limits không nên chỉ là “chạy ứng dụng, thấy `docker stats` không báo đỏ”. Để so sánh có ý nghĩa, **mỗi lần thử** cần ghi đủ workload, cấu hình runtime, môi trường và kết quả ứng dụng.
+Testing resource limits should never mean "start the app, see no red in `docker stats`." For meaningful comparisons, **every test run** must record workload parameters, runtime limits, environment details, and application outcomes.
 
-### 6.1. Xác định một SLO minh họa
+### 6.1. Define an Illustrative SLO
 
-Giả sử một HTTP API có yêu cầu tại tải mục tiêu:
+Suppose an HTTP API has target requirements at expected load:
 
-| Chỉ số | Ngưỡng ví dụ (không phải tiêu chuẩn chung) |
+| Metric | Example Threshold (Not a Universal Standard) |
 | --- | --- |
-| Throughput phục vụ | Ít nhất 60 requests/s với dữ liệu kiểm thử chuẩn |
-| p95 latency | Không vượt 300 ms |
-| p99 latency | Không vượt 750 ms |
-| Error rate | Dưới 1%, tính cả timeout và HTTP 5xx ngoài kỳ vọng |
-| Memory OOM | 0 lần trong thời gian tải chuẩn |
-| Recovery | Quay về p95 dưới 300 ms trong vòng 30 giây sau khi giảm tải |
-| Readiness | Trở thành ready trong 20 giây sau khi start/recreate |
+| Served throughput | At least 60 requests/s on standard test payload |
+| p95 latency | At most 300 ms |
+| p99 latency | At most 750 ms |
+| Error rate | Under 1%, including timeouts and unexpected HTTP 5xx |
+| Memory OOM | Zero occurrences during standard load |
+| Recovery | Return to p95 under 300 ms within 30 seconds after load subsides |
+| Readiness | Become ready within 20 seconds of start/recreate |
 
-Các ngưỡng **chỉ minh họa** để học cách thiết kế phép thử. Ứng dụng thật phải có SLO dựa vào người dùng, loại workload, chi phí hạ tầng và dữ liệu vận hành. Nếu chỉ đo 10 requests, p99 gần như vô nghĩa; chọn lượng mẫu/thời gian đủ cho tail latency.
+These thresholds **are strictly illustrative** for learning test design. Real applications set SLOs from user expectations, workload patterns, infrastructure budgets, and operational history. Measuring only 10 requests makes p99 meaningless; collect enough samples/duration for tail latency.
 
-### 6.2. Phân biệt offered load và achieved throughput
+### 6.2. Distinguish Offered Load From Achieved Throughput
 
-Một load generator gửi **80 requests/s** nhưng ứng dụng chỉ trả lời thành công **55 requests/s** không có nghĩa “55 req/s là ổn” nếu 25 req/s còn lại đang timeout, rơi hàng đợi hoặc chưa kết thúc.
+A load generator attempting **80 requests/s** while the app succeeds on only **55 requests/s** does not mean "55 req/s is fine" if the remaining 25 req/s are timing out, queuing, or dropping.
 
-Cần ghi:
+Record:
 
-- **Offered load:** số request mà test client đã cố gửi trên giây.
-- **Successful throughput:** số request hoàn tất thành công trên giây.
-- **Concurrent in-flight requests:** số request đang xử lý/chờ.
-- **Latency distribution:** p50/p95/p99 theo cùng tập request với cách tính minh bạch.
-- **Failures:** HTTP error codes, client timeout, connection error, retry; tránh chỉ đếm 200.
-- **Backpressure:** thời gian chờ hàng đợi, HTTP 429/503, giới hạn connection pool.
+- **Offered load:** request rate the client tried to send per second.
+- **Successful throughput:** requests completed successfully per second.
+- **Concurrent in-flight requests:** requests currently executing or queued.
+- **Latency distribution:** p50/p95/p99 over consistent samples with transparent calculation.
+- **Failures:** HTTP error codes, client timeouts, connection errors, retries; never count only 200s.
+- **Backpressure:** queue wait duration, HTTP 429/503 responses, connection-pool saturation.
 
-Khi load generator **closed-loop** (mỗi worker chờ xong request trước khi gửi request mới), tốc độ phát sinh request tự giảm khi server chậm. Điều này có thể che phần quá tải so với một hệ thống tiếp nhận **open-loop arrivals** cố định. Phép thử closed-loop vẫn hữu ích, nhưng phải ghi rõ loại load model và không nhầm throughput đạt được với tốc độ yêu cầu đã định.
+In a **closed-loop** load generator (each worker waits for a response before sending the next request), sending rate drops automatically as the server slows down. That can mask overload compared to fixed **open-loop arrivals**. Closed-loop tests remain useful, provided you document the load model and do not confuse achieved throughput with fixed arrival demand.
 
-### 6.3. Ma trận so sánh các mức giới hạn
+### 6.3. Matrix for Comparing Limit Tiers
 
-Một bộ test có thể gồm:
+A test suite might include:
 
-| Kịch bản | CPU limit | Memory limit | Concurrency | Điều cần quan sát |
+| Scenario | CPU Limit | Memory Limit | Concurrency | What to Observe |
 | --- | --- | --- | --- | --- |
-| A — Reference | 1 CPU | 512 MiB | 4 | Hành vi tải chuẩn với headroom tương đối |
-| B — CPU chặt | 0,5 CPU | 512 MiB | 4 | Throttling, p95, throughput |
-| C — Memory chặt | 1 CPU | 256 MiB | 4 | Peak RSS/cgroup memory, GC, errors |
-| D — Đồng thời siết | 0,5 CPU | 256 MiB | 8 | Queue, tail latency, retries |
-| E — Tải đỉnh | 0,5 CPU | 256 MiB | 16 trong 20 giây | Cách từ chối/chờ và thời gian phục hồi |
+| A — Reference | 1 CPU | 512 MiB | 4 | Baseline load behavior with comfortable headroom |
+| B — Tight CPU | 0.5 CPU | 512 MiB | 4 | Throttling, p95, throughput |
+| C — Tight Memory | 1 CPU | 256 MiB | 4 | Peak RSS/cgroup memory, GC, errors |
+| D — Combined Tight | 0.5 CPU | 256 MiB | 8 | Queuing, tail latency, retries |
+| E — Peak Burst | 0.5 CPU | 256 MiB | 16 for 20s | Rejection/queuing behavior and recovery time |
 
-Đây là **khung thiết kế**, không có nghĩa mọi ứng dụng đủ điều kiện chạy ở những mức memory trên. Nếu ứng dụng có yêu cầu khởi động tối thiểu 1 GiB hoặc nhiều threads, phải chọn giới hạn khả thi và có khoảng an toàn. Không chạy bài test tới mức gây OOM trên Docker host dùng chung.
+This is a **design template**, not a claim every app fits in those memory figures. If an app needs 1 GiB minimum just to boot or spawns many threads, pick feasible bounds with safety margins. Never run tests designed to trigger OOM on a shared Docker host.
 
-### 6.4. Giữ các biến khác ổn định
+### 6.4. Hold Other Variables Constant
 
-Để quy kết tác động cho limits:
+To attribute differences accurately to limits:
 
-1. Pin **image digest** hoặc cùng một build artifact cho mọi kịch bản.
-2. Dùng cùng source commit, Dockerfile, environment, data volume snapshot và cấu hình app.
-3. Giữ host/kernel/Docker Engine/cgroup version, số instance và external dependencies ổn định khi có thể.
-4. Warm up application/JIT/cache theo cách có chủ đích; đo riêng cold start.
-5. Dùng cùng client workload, concurrency, duration và payload.
-6. Chạy lại nhiều lần, ghi median/range và tránh kết luận từ một lần nhiễu.
-7. Tránh cạnh tranh từ container khác; nếu không cô lập được host, **ghi nhận host load**.
-8. Theo dõi quá trình sau khi dừng tải để phát hiện memory không được giải phóng, backlog và failures kéo dài.
+1. Pin the **image digest** or exact build artifact across all scenarios.
+2. Keep the same source commit, Dockerfile, environment variables, data snapshot, and app config.
+3. Keep host, kernel, Docker Engine/cgroup version, instance count, and external dependencies steady where possible.
+4. Warm up app/JIT/caches deliberately; measure cold start separately.
+5. Use identical client workload, concurrency, duration, and payloads.
+6. Repeat runs, record median/range, and avoid trusting a single noisy run.
+7. Avoid contention from sibling containers; if the host cannot be fully isolated, **record background host load**.
+8. Observe after stopping load to spot unreleased memory, lingering queues, or persistent failures.
 
-Nếu tăng concurrency và giảm CPU trong cùng một lần mà không có kịch bản tách biệt, khó biết biến nào gây regression. Có thể dùng thiết kế factorial nhiều yếu tố sau khi baseline đơn biến đã rõ.
+If you raise concurrency and cut CPU in the same run without isolating them, you cannot tell which caused the regression. Multi-factor tests can come later once single-variable baselines are clear.
 
-### 6.5. Các pha workload cần đo
+### 6.5. Workload Phases to Measure
 
 ```mermaid
 flowchart LR
-    Start["Start/recreate\ncold start"] --> Warm["Warm-up\ncache/JIT/connection"]
-    Warm --> Normal["Tải mục tiêu\nsteady state"]
+    Start["Start/recreate\ncold start"] --> Warm["Warm-up\ncache/JIT/connections"]
+    Warm --> Normal["Target load\nsteady state"]
     Normal --> Peak["Burst/peak\nhigher concurrency"]
-    Peak --> Down["Giảm tải\nrecovery"]
-    Down --> Verify["SLO + health + logs\nso sánh trước/sau"]
+    Peak --> Down["Load drops\nrecovery"]
+    Down --> Verify["SLOs + health + logs\nbefore/after comparison"]
 ```
 
-Một bài thực nghiệm điển hình:
+A typical lab run:
 
-- 10–30 giây warm-up (không tính vào số đo SLO chính, nhưng ghi thành thước đo startup riêng).
-- 30–120 giây steady state ở tải mục tiêu.
-- 10–30 giây burst tải đỉnh (không cần vượt công suất host).
-- 30–60 giây recovery để xem latency và errors có quay lại trạng thái bình thường.
-- Lặp lại với giới hạn khác, **không thay workload**.
+- 10–30 seconds warm-up (excluded from steady-state SLO numbers, tracked separately as startup behavior).
+- 30–120 seconds steady state at target load.
+- 10–30 seconds peak burst (without exceeding host capacity).
+- 30–60 seconds recovery to verify latency and errors return to baseline.
+- Repeat with adjusted limits **without changing the workload**.
 
-Thời lượng trên là gợi ý học tập, không phải chuẩn test hiệu năng production. Kiểm thử soak/leak cần thời gian dài hơn và môi trường cô lập hơn.
+These durations fit educational labs, not production performance certification. Soak/leak tests require far longer runs and stricter isolation.
 
-## 7. Quan sát đúng dữ liệu: `docker stats`, inspect, logs và cgroups
+## 7. Observing the Right Data: `docker stats`, Inspect, Logs, and Cgroups
 
-### 7.1. `docker stats` theo dõi thời gian thực
+### 7.1. Real-Time Monitoring With `docker stats`
 
 ```bash
 docker stats TEN_CONTAINER
 
-# Chỉ lấy một snapshot:
+# Capture a single snapshot:
 docker stats --no-stream TEN_CONTAINER
 ```
 
-Đổi `TEN_CONTAINER` thành tên/ID của container lab. Các trường thường có:
+Replace `TEN_CONTAINER` with your lab container name/ID. Typical columns:
 
-| Cột | Cách dùng khi phân tích |
+| Column | Role During Analysis |
 | --- | --- |
-| `CPU %` | Nhìn mức CPU tương đối và sự thay đổi khi tăng tải |
-| `MEM USAGE / LIMIT` | Theo dõi usage và giới hạn cgroup theo cách Docker CLI trình bày |
-| `MEM %` | Cảnh báo headroom đang nhỏ; không thay memory.events |
-| `NET I/O` | Gợi ý traffic mạng, không thay latency/end-to-end requests |
-| `BLOCK I/O` | Gợi ý hoạt động đọc/ghi thiết bị, không phải độ trễ storage |
-| `PIDs` | Số tasks/threads theo Docker stats, giúp phát hiện tăng bất thường |
+| `CPU %` | Shows relative CPU consumption and shifts under load |
+| `MEM USAGE / LIMIT` | Tracks usage and cgroup limit as displayed by Docker CLI |
+| `MEM %` | Warns when headroom shrinks; does not replace `memory.events` |
+| `NET I/O` | Indicates network volume, not end-to-end request latency |
+| `BLOCK I/O` | Indicates device read/write bytes, not storage latency |
+| `PIDs` | Task/thread count per `docker stats`, helping catch abnormal growth |
 
-Một **snapshot** lúc container đang nghỉ chỉ mô tả thời điểm đó. Trong tải đỉnh, nên lấy **chuỗi số liệu qua thời gian** và gắn timestamp với load generator/logs. `docker stats` không cung cấp trực tiếp p95 API, GC pause, OOM events hoặc thời gian CPU throttling.
+A **snapshot** at idle describes only that instant. During peak tests, collect a **time-series** aligned by timestamp with load-generator metrics and logs. `docker stats` does not directly report API p95, GC pauses, OOM events, or CPU throttling duration.
 
-### 7.2. Xem limits đã được Docker Engine ghi nhận
+### 7.2. Checking Limits Recorded by Docker Engine
 
 ```bash
 docker inspect --format \
@@ -352,22 +352,22 @@ docker inspect --format \
   TEN_CONTAINER
 ```
 
-Một số cấu hình còn dùng `CpuQuota`/`CpuPeriod`, `CpusetCpus` hoặc `Ulimits`. Giá trị memory thường được API lưu bằng **bytes**, `NanoCpus` là biểu diễn mức CPU quota ở đơn vị nanocpus trên những phiên bản/hình thức áp dụng tương ứng.
+Some configurations instead populate `CpuQuota`/`CpuPeriod`, `CpusetCpus`, or `Ulimits`. Memory values are normally stored in **bytes**, and `NanoCpus` expresses CPU quota in billionths of a CPU where applicable.
 
-Phân biệt ba tầng:
+Distinguish three layers:
 
-1. **Requested config:** Lệnh `docker run`/Compose bạn đã khai báo.
-2. **Observed HostConfig:** Docker Engine lưu những field giới hạn nào.
-3. **Effective enforcement:** Cgroup/kernel hiện có thật sự thực thi giới hạn không; xác minh thông qua counters và hành vi khi có tải.
+1. **Requested config:** the `docker run`/Compose settings you declared.
+2. **Observed `HostConfig`:** which limit fields Docker Engine stored.
+3. **Effective enforcement:** whether cgroups/kernel actually enforce them, verified via counters and load behavior.
 
-Không tuyên bố “đã enforce” chỉ vì `compose.yaml` có chữ `limits` nhưng không kiểm tra container đang chạy.
+Never claim "enforced" just because `compose.yaml` contains the word `limits` without inspecting the running container.
 
-### 7.3. Đọc counters CPU/PIDs/memory theo cgroup version
+### 7.3. Reading CPU/PIDs/Memory Counters by Cgroup Version
 
-Trong lab Linux dùng cgroup v2:
+In a Linux lab using cgroup v2:
 
 ```bash
-# Khi container còn đang chạy, và /sys/fs/cgroup được mount phù hợp:
+# While the container is running and /sys/fs/cgroup is mounted as expected:
 docker exec TEN_CONTAINER sh -c '
   cat /sys/fs/cgroup/cpu.stat
   cat /sys/fs/cgroup/memory.events
@@ -376,9 +376,9 @@ docker exec TEN_CONTAINER sh -c '
 '
 ```
 
-Nếu thiếu file, hãy kiểm tra cgroup v1/v2, rootless mode, systemd/cgroup namespace hoặc container OS. Đừng thêm `--privileged` để ép truy cập cgroup counters trong bài thực hành. Với sản xuất, dùng telemetry của host/orchestrator đã được phê duyệt, thay vì trao nhiều quyền debug cho app container.
+If files are absent, check cgroup v1/v2, rootless mode, systemd/cgroup namespaces, or container OS. Never add `--privileged` just to read cgroup counters in practice labs. In production, use approved host/orchestrator telemetry rather than granting broad debug privileges to app containers.
 
-### 7.4. Logs, trạng thái container, events
+### 7.4. Logs, Container State, and Events
 
 ```bash
 docker logs --tail 100 TEN_CONTAINER
@@ -388,32 +388,32 @@ docker inspect --format \
   TEN_CONTAINER
 ```
 
-Một số lỗi PIDs/FD không làm container thoát: ứng dụng vẫn chạy nhưng từ chối request hoặc ghi log lỗi tạo thread/socket. Ngược lại, OOM kill có thể chấm dứt một process trong container trước khi PID 1 thoát. Cần xem **tổng hợp** trạng thái, logs, cgroup events và chỉ số ứng dụng.
+Some PIDs/FD failures do not stop the container: it remains `running` while refusing requests or logging thread/socket errors. Conversely, an OOM kill can terminate a worker process inside the container before PID 1 exits. Always inspect **state, logs, cgroup events, and application metrics together**.
 
-`docker events` cũng hỗ trợ quan sát các sự kiện Docker trong khoảng thời gian thử, nhưng không phải mọi lần kernel throttle hay mọi memory allocation đều xuất hiện như một Docker event. Muốn audit chính xác, lưu timestamps và log/metrics ở hệ thống quan sát phù hợp.
+`docker events` helps observe Docker lifecycle events during tests, though kernel throttling and ordinary allocations do not emit Docker events. For rigorous auditing, store timestamped logs and metrics in a proper observability system.
 
-### 7.5. Các metric ứng dụng cần có
+### 7.5. Essential Application Metrics
 
 ```text
-request_duration_seconds_bucket{...}   # Histogram cho latency
-http_requests_total{status="200",...}   # Số request theo status
-in_flight_requests{...}                # Request đang xử lý
+request_duration_seconds_bucket{...}   # Latency histogram
+http_requests_total{status="200",...}   # Request count by status
+in_flight_requests{...}                # Active requests
 queue_depth{...}                       # Backlog
-process_resident_memory_bytes{...}     # RSS ở mức process nếu có
-runtime_gc_pause_seconds{...}          # GC pause nếu runtime hỗ trợ
+process_resident_memory_bytes{...}     # Process-level RSS if available
+runtime_gc_pause_seconds{...}          # GC pauses if runtime exposes them
 ```
 
-Tên metric trên chỉ là **minh họa kiểu telemetry**, không phải tên bắt buộc của Docker hay mọi framework. Nên dùng OpenTelemetry/Prometheus hoặc hệ thống quan sát được tổ chức chọn, kết hợp Docker/cgroup metrics với data client gửi request. Không để biểu đồ CPU là nguồn dữ liệu duy nhất.
+These metric names are **illustrative telemetry conventions**, not mandatory names across Docker or every framework. Use OpenTelemetry/Prometheus or your organization's monitoring stack, correlating Docker/cgroup metrics with client load data. Never rely on a CPU chart alone.
 
-## 8. Lab CPU: tạo tải hữu hạn và quan sát quota
+## 8. CPU Lab: Running Bounded Load and Observing Quota
 
-Lab này dùng image Python công khai, không cần sửa source trong repository và không tạo traffic mạng tới người khác. Mục đích là chứng minh **CPU workload bị giới hạn 0,5 CPU có thể bị throttling** và cần đo thời gian hoàn tất/tốc độ công việc.
+This lab uses an official Python image, requires no edits to repository sources, and sends zero external network traffic. It demonstrates that **a CPU workload capped at 0.5 CPU can be throttled** and requires measuring completion duration/work rate.
 
-> **Điều kiện:** Docker Engine Linux hỗ trợ CPU quota; host lab có CPU còn rảnh; container image `python:3.12-alpine` được phép pull. Không chạy song song với benchmark quan trọng khác. Bài test chỉ chạy khoảng 20 giây mỗi lần và sử dụng một Python process chính.
+> **Prerequisites:** Linux Docker Engine supporting CPU quotas; spare lab CPU capacity; permission to pull `python:3.12-alpine`. Avoid running alongside other critical benchmarks. Each run lasts roughly 20 seconds using a single main Python process.
 
-### 8.1. Chạy công việc CPU-bound với quota 0,5 CPU
+### 8.1. Run a CPU-Bound Job With a 0.5-CPU Quota
 
-Trên shell POSIX:
+In a POSIX shell:
 
 ```bash
 docker run -d \
@@ -433,23 +433,23 @@ print("iterations=", count, "wall_seconds=", time.monotonic() - start)
 '
 ```
 
-Đây là workload **CPU-bound tổng hợp**, không đo hiệu năng của API thật. Nó kết thúc theo đồng hồ monotonic, không dùng vòng chạy vô hạn. Bộ đếm iteration của Python không đại diện cho số request/s của ứng dụng khác.
+This is a **synthetic CPU-bound** loop, not a measure of real API performance. It exits based on a monotonic clock rather than running forever. Python iteration counts do not translate to real application requests/s.
 
-### 8.2. Quan sát khi container còn chạy
+### 8.2. Observe While Running
 
-Ngay sau lệnh start, ở một terminal khác hoặc cùng terminal:
+Immediately after starting, in the same or another terminal:
 
 ```bash
 docker stats --no-stream rl-cpu-demo
 
-# Trên cgroup v2 Linux, nếu file khả dụng:
+# On cgroup v2 Linux, if files are exposed:
 docker exec rl-cpu-demo \
   sh -c 'cat /sys/fs/cgroup/cpu.max; cat /sys/fs/cgroup/cpu.stat'
 ```
 
-Để so sánh counter, đọc `cpu.stat` đầu và cuối bài test khi container còn chạy. Nếu lệnh `docker exec` báo container đã thoát (sau khoảng 20 giây), đó là vấn đề **thời điểm lấy mẫu**, không chứng minh CPU throttling không tồn tại.
+To compute deltas, read `cpu.stat` near the start and end while the container is still active. If `docker exec` reports the container already exited (after ~20 seconds), that is simply **sampling timing**, not proof CPU throttling does not happen.
 
-### 8.3. Xem kết quả và so với quota khác
+### 8.3. Check Results and Compare With Another Quota
 
 ```bash
 docker wait rl-cpu-demo
@@ -460,26 +460,26 @@ docker inspect --format \
   rl-cpu-demo
 ```
 
-Bạn có thể lặp lại với một container **khác** dùng `--cpus=1.0` và cùng chương trình/duration để so sánh iterations, nhưng phải đảm bảo host load và điều kiện thử tương đương. Con số không tỉ lệ hoàn hảo 2:1 vì runtime overhead, CPU frequency, scheduler, JIT/interpreter, cache và môi trường ảo hóa.
+You can repeat with a **separate** container using `--cpus=1.0` and the same code/duration to compare iterations, keeping host load and conditions comparable. The ratio will not be an exact 2:1 due to runtime overhead, CPU frequency scaling, scheduler behavior, interpreter overhead, caches, and virtualization.
 
-Dọn container lab:
+Clean up the lab container:
 
 ```bash
 docker rm rl-cpu-demo
 ```
 
-### 8.4. Kết luận đúng từ bài thử
+### 8.4. Accurate Takeaways From This Test
 
-- Thấy CPU quanh 50% với quota 0,5 CPU có thể là **đã dùng hết quota** theo cách hiển thị của Docker.
-- `nr_throttled` tăng cho thấy giới hạn CPU đã tác động đến các kỳ lập lịch theo cơ chế đó.
-- Điều quan trọng với ứng dụng thật là **latency/throughput/errors** khi chịu tải; không tự kết luận dựa trên vòng lặp Python.
-- Nếu production có nhiều cores, 0,5 CPU quota vẫn có thể làm một service nhạy tail latency bị chậm vì các khoảng bị throttle.
+- Seeing CPU hover around 50% with a 0.5-CPU quota typically means **the quota is saturated** per Docker's display convention.
+- Rising `nr_throttled` confirms the CPU limit actively intervened across scheduling periods.
+- For real services, what matters is **latency, throughput, and errors** under load—not a Python loop count.
+- Even on a multi-core production host, a 0.5-CPU quota can hurt a tail-latency-sensitive service due to throttling pauses.
 
-## 9. Lab memory: minh họa OOM trong container có giới hạn
+## 9. Memory Lab: Demonstrating OOM in a Bounded Container
 
-Lab này **cố ý cấp phát vượt giới hạn** để hiểu cách đọc trạng thái OOM. Chỉ chạy trên Docker host/lab được phép, còn dư RAM và không phục vụ dữ liệu quan trọng. Không thử trên production, CI runner dùng chung hoặc máy đang thiếu bộ nhớ.
+This lab **intentionally allocates beyond the limit** to teach inspecting OOM state. Run only on an authorized test host/lab with spare RAM and no critical data. Never run in production, on shared CI runners, or on memory-starved machines.
 
-### 9.1. Tạo một container có hard memory limit
+### 9.1. Start a Container With a Hard Memory Limit
 
 ```bash
 docker run \
@@ -490,11 +490,11 @@ docker run \
   python -c 'x = bytearray(128 * 1024 * 1024); print(len(x))'
 ```
 
-Python thử cấp phát một `bytearray` khoảng 128 MiB trong container bị giới hạn 64 MiB. Trên Linux cgroup hỗ trợ, kernel có thể kill Python do memory cgroup OOM. Tình huống thực tế còn phụ thuộc bộ cấp phát, kernel/cgroup, memory accounting và host swap configuration.
+Python attempts to allocate a ~128 MiB `bytearray` inside a container capped at 64 MiB. On supporting Linux cgroups, the kernel may kill Python via memory cgroup OOM. Exact behavior depends on allocator, kernel/cgroups, memory accounting, and host swap setup.
 
-**Không dùng `--rm`** ở đây: cần giữ đối tượng container đã dừng để inspect nguyên nhân. Đừng tắt OOM killer hoặc nới giới hạn host chỉ để đảm bảo lệnh thành công; **thất bại là điều cần quan sát**.
+**Omit `--rm` here**: we need the exited container object to inspect why it died. Never disable the OOM killer or expand host limits just to make this command succeed; **failure is what we want to observe**.
 
-### 9.2. Kiểm tra sau khi bị chấm dứt
+### 9.2. Inspect After Termination
 
 ```bash
 docker ps -a --filter name=rl-mem-oom
@@ -506,33 +506,33 @@ docker inspect --format \
 docker logs rl-mem-oom
 ```
 
-Trong nhiều trường hợp, `OOMKilled=true` và `ExitCode=137` được ghi nhận. Nhưng **không áp một kết quả duy nhất cho mọi Docker host**. Một số cấu hình có thể báo exception cấp phát thay vì OOM kill, và exit 137 cũng có thể do tín hiệu SIGKILL khác. Muốn xác định, cần so metadata với cgroup memory events/logs của kernel và thời điểm thử.
+In many environments, `OOMKilled=true` and `ExitCode=137` appear. However, **do not expect identical output on every Docker host**. Some setups raise an allocation exception instead of an OOM kill, and exit 137 can also come from another `SIGKILL`. Always correlate metadata with cgroup memory events/kernel logs and timestamps.
 
-### 9.3. Suy luận từ sự cố OOM
+### 9.3. Operational Lessons From OOM Failures
 
-Một memory limit quá thấp có thể gây:
+An undersized memory limit can trigger:
 
-- Restart loop nếu có `--restart=always`/Compose restart policy.
-- Mất request đang xử lý, retry storm, tăng tải sang instance khác.
-- Mất trạng thái **trong RAM**, trong khi volume bền vững có vòng đời khác.
-- Tăng latency trước khi kill do reclaim/GC, làm mất headroom cho peak.
-- Readiness/liveness không ổn định nếu PID 1 hoặc process khác bị kill.
+- Restart loops under `--restart=always` or Compose restart policies.
+- Dropped in-flight requests, retry storms, and cascading load onto peer instances.
+- Loss of **in-memory** state, while persistent volumes follow their own lifecycle.
+- Elevated latency prior to termination due to reclaim/GC as headroom vanishes.
+- Unstable readiness/liveness if PID 1 or worker processes get killed.
 
-Không nên chọn memory limit chỉ bằng số RAM idle. Hãy đo **mức đỉnh và phân phối memory khi có tải**, bao gồm native buffers/GC/overheads, rồi chừa headroom theo chính sách.
+Never size memory limits solely from idle RAM. Measure **peak usage and distribution under load**, including native buffers, GC, and overhead, then add policy-backed headroom.
 
-### 9.4. Dọn đối tượng lab
+### 9.4. Clean Up the Lab Object
 
 ```bash
 docker rm rl-mem-oom
 ```
 
-Chỉ xóa container tên `rl-mem-oom` do bài thực hành vừa tạo. Nếu container đang chạy ngoài dự kiến, kiểm tra trước; không dùng `docker system prune -a`.
+Remove only `rl-mem-oom` created by this exercise. If unexpectedly running, check first; never run `docker system prune -a`.
 
-## 10. Lab PIDs: tạo tối đa một số process có kiểm soát
+## 10. PIDs Lab: Spawning a Bounded Number of Processes Safely
 
-Bài này minh họa failure khi tạo worker/process vượt `--pids-limit` mà **không** dùng fork bomb hay sinh vô hạn tiến trình.
+This exercise demonstrates worker/process spawn failure when exceeding `--pids-limit` **without** fork bombs or infinite process creation.
 
-### 10.1. Spawn giới hạn tối đa 16 child processes
+### 10.1. Spawn at Most 16 Child Processes
 
 ```bash
 docker run --rm \
@@ -559,38 +559,38 @@ finally:
 '
 ```
 
-Tối đa 16 children, mỗi child chỉ chạy `sleep 3` và được đợi/thu hồi; số task thực tế bị cgroup cap 8 (còn tính cả process chính và các threads liên quan). Việc tạo process mới có thể thất bại với lỗi tương tự `Resource temporarily unavailable`.
+At most 16 children are attempted, each running `sleep 3` and cleaned up cleanly; the cgroup cap is 8 tasks (which also includes the main Python process and any runtime threads). Subsequent spawns can fail with errors like `Resource temporarily unavailable`.
 
-Nếu bài lab diễn ra trên Docker host không hỗ trợ `pids.max` hoặc đã bị chính sách runtime khác siết, kết quả có thể khác. Không tìm cách tăng số lượng vô hạn để “thấy lỗi rõ hơn”.
+If your Docker host lacks `pids.max` support or enforces different runtime rules, results may vary. Never escalate spawn counts infinitely trying to "force the error harder."
 
-### 10.2. Mối liên hệ với ứng dụng thật
+### 10.2. Relevance to Real Applications
 
-Các framework web server có thể dùng thread pool, subprocess workers, shell scripts hoặc child processes để xử lý request. Nếu đạt PIDs limit:
+Web server frameworks use thread pools, subprocess workers, shell scripts, or child processes per request. Upon hitting the PIDs limit:
 
-- Container vẫn báo `running`, nhưng request mới không được phục vụ.
-- App ghi log lỗi tạo thread/process hoặc cạn connection worker.
-- Latency tăng vì hàng đợi công việc không có worker mới.
-- Có thể deadlock/startup fail nếu runtime cần thêm thread để GC, logging, DNS hoặc xử lý tín hiệu.
+- The container stays `running`, yet new requests stop being served.
+- Logs report thread/process-creation errors or exhausted connection workers.
+- Latency climbs as queued jobs wait without new workers.
+- Deadlocks or startup failures occur if the runtime needs threads for GC, logging, DNS, or signal handling.
 
-Trong ứng dụng thật, theo dõi `pids.current`, `pids.events` (nếu có), số threads, mức concurrency và lỗi ứng dụng. Không nhầm `PIDs` trong `docker stats` với số **service instances** hoặc số HTTP requests.
+In real apps, monitor `pids.current`, `pids.events` (if available), thread counts, concurrency, and app errors. Never confuse `PIDs` in `docker stats` with **service instance count** or HTTP request count.
 
-## 11. Lab ứng dụng HTTP: đo độ trễ dưới giới hạn thay vì chỉ đọc CPU%
+## 11. HTTP Application Lab: Measuring Latency Under Limits Instead of Just `CPU%`
 
-Ba lab trước cho thấy **cgroup hoạt động**. Bài này đi thêm một bước: đo **ứng dụng thật có nhận request**, áp đặt quota và so sánh latency/throughput/error rate.
+The previous three labs showed **cgroups work**. This lab goes further: measure a **real request-serving app**, enforce quotas, and compare latency, throughput, and error rates.
 
-Lab gồm:
+The lab consists of:
 
-- Một HTTP server Python chạy trên **port 8000 trong container**, xử lý một công việc CPU có thời lượng hữu hạn.
-- Host binding `127.0.0.1:18083:8000`; chỉ dùng trên Docker host/desktop được phép.
-- `--cpus`, `--memory`, `--pids-limit` để giới hạn tài nguyên.
-- Một load generator Python standard library với **4 clients**, **20 giây**, timeout từng request.
-- Kết quả gồm số request thành công/thất bại, achieved throughput, p50/p95/p99 và Docker metrics.
+- A Python HTTP server on **container port 8000**, running a fixed-iteration CPU task.
+- Host binding `127.0.0.1:18083:8000`; use only on authorized Docker hosts/desktops.
+- `--cpus`, `--memory`, and `--pids-limit` constraining resources.
+- A standard-library Python load generator with **4 clients**, **20 seconds**, and per-request timeouts.
+- Output covering successful/failed request counts, achieved throughput, p50/p95/p99, and Docker metrics.
 
-**Đây là công cụ học tập, không phải benchmark chuẩn hóa**: web server Python mẫu, host/VM khác nhau và client chạy cùng host có thể làm nhiễu kết quả. Không dùng số đo từ lab để suy ra năng lực của Java/Spring, Go, Node.js hoặc database production.
+**This is an educational tool, not a standardized benchmark**: the sample Python server, differing hosts/VMs, and co-located client can skew numbers. Never extrapolate measurements from this lab to Java/Spring, Go, Node.js, or production databases.
 
-### 11.1. Tạo thư mục lab và file `app.py`
+### 11.1. Create a Lab Directory and `app.py`
 
-Tạo một thư mục độc lập trên máy học (không tạo tệp này trong workspace module của worker), rồi tạo `app.py`:
+Create a standalone directory on your learning machine (outside any worker module workspace), then add `app.py`:
 
 ```python
 import hashlib
@@ -621,18 +621,18 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-Đặc điểm thiết kế:
+Design notes:
 
-- `/health` chỉ xác nhận HTTP process đang phản hồi ở endpoint đơn giản.
-- `/work` thực hiện thao tác băm có số vòng lặp **cố định**, để tạo công việc CPU-bound vừa phải.
-- `ThreadingHTTPServer` tạo worker thread theo request, vì vậy vẫn cần **giới hạn concurrency ở client** và PIDs limit của container.
-- Không đọc/ghi database, không gửi traffic đến Internet, không tự cấp phát RAM không giới hạn.
-- `0.0.0.0:8000` là listener **bên trong container**; port host vẫn bind loopback ở bước run.
-- Không coi endpoint `/health` thành kiểm chứng end-to-end về công việc `/work`: health có thể tốt khi tải công việc chính đang chậm.
+- `/health` only confirms the HTTP process responds on a trivial endpoint.
+- `/work` performs a **fixed-iteration** hash to simulate moderate CPU-bound work.
+- `ThreadingHTTPServer` spawns worker threads per request, so **bounding client concurrency** and container PIDs remains important.
+- Performs no DB reads/writes, sends no external traffic, and makes no unbounded allocations.
+- `0.0.0.0:8000` is the **in-container** listener; host publishing binds strictly to loopback at `docker run`.
+- Never treat `/health` passing as end-to-end proof for `/work`: health can stay green while real work queues behind tight quotas.
 
-### 11.2. Dockerfile tối giản
+### 11.2. Minimal Dockerfile
 
-Tạo `Dockerfile` cùng thư mục:
+Create `Dockerfile` in the same directory:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -645,9 +645,9 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-`EXPOSE 8000` chỉ mô tả cổng ứng dụng; host port được cung cấp qua `-p` lúc tạo container.
+`EXPOSE 8000` only documents the app port; the host binding is set via `-p` at container creation.
 
-### 11.3. Build và chạy với mức giới hạn đầu tiên
+### 11.3. Build and Run With the First Limit Tier
 
 ```bash
 docker build -t rl-http-lab:1.0 .
@@ -666,18 +666,18 @@ docker inspect --format \
   rl-http-api
 ```
 
-Đọc readiness trên Docker host tương ứng:
+Verify readiness on the matching Docker host:
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:18083/health
 curl --fail --silent --show-error http://127.0.0.1:18083/work
 ```
 
-Nếu Docker daemon là **remote host**, 127.0.0.1 của laptop không truy cập được loopback remote theo cách này. Hãy chạy client từ đúng Docker host, cấu hình một kênh kiểm thử được phê duyệt hoặc dùng Docker Desktop host forwarding tương ứng. Không mở `-p 0.0.0.0` cho cả mạng chỉ để đơn giản hóa lab.
+If the Docker daemon runs on a **remote host**, `127.0.0.1` on your laptop will not reach that remote host's loopback. Run the client directly on the Docker host, through an approved test tunnel, or via Docker Desktop host forwarding. Never publish `-p 0.0.0.0` to the whole network just to simplify a lab.
 
-### 11.4. Tạo load generator có thời lượng và concurrency giới hạn
+### 11.4. Create a Load Generator With Bounded Duration and Concurrency
 
-Tạo `load.py` trong cùng thư mục lab. Chạy nó bằng Python 3 **trên Docker host hoặc môi trường client được phép truy cập host binding**:
+Create `load.py` in the same lab directory. Run it with Python 3 **on the Docker host or an authorized client able to reach the host binding**:
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -736,41 +736,41 @@ for p in (0.50, 0.95, 0.99):
     print(f"p{int(p*100)}_success_ms={percentile(latencies, p)*1000:.1f}")
 ```
 
-Trình chạy:
+Runner characteristics:
 
-- Tối đa **4 luồng client**, chỉ thực hiện request trên endpoint lab.
-- Mỗi request có timeout 3 giây.
-- Vòng tạo tải chạy ~20 giây, nhưng tổng thời gian có thể kéo dài hơn một chút nếu request cuối đang chờ timeout.
-- Thống kê p50/p95/p99 **chỉ cho requests thành công**; lỗi timeout/HTTP failure được đếm riêng. Vì vậy phải **đọc cả error rate** thay vì chỉ xem latency của các request “sống sót”.
-- Đây là **closed-loop** workload; khi server chậm, client gửi request mới chậm hơn. Nếu cần kiểm chứng chính xác offered RPS/SLO arrival-rate, dùng load generator có cơ chế open-loop được phê duyệt.
-- Nếu môi trường không có Python 3 ở host, có thể dùng công cụ test HTTP khác nhưng phải giữ duration/concurrency/workload tương đương. Không yêu cầu cài thêm công cụ chỉ để hiểu nguyên lý.
+- At most **4 client threads**, targeting only the lab endpoint.
+- Each request has a 3-second timeout.
+- Loop runs for ~20 seconds, though total elapsed time may be slightly longer if a final request waits on timeout.
+- p50/p95/p99 percentiles cover **successful requests only**; timeouts and HTTP failures are counted separately. Always **report the error rate** rather than showing latency only for "surviving" requests.
+- This is a **closed-loop** workload; when the server slows down, clients issue fewer new requests. To test fixed arrival-rate SLOs accurately, use an approved open-loop load generator.
+- If the host lacks Python 3, use another HTTP testing tool while keeping duration, concurrency, and payload equivalent. Never install extra tools unnecessarily just to grasp the concept.
 
-### 11.5. Chạy baseline dưới tải và ghi kết quả
+### 11.5. Run the Baseline Load Test and Record Results
 
 ```bash
-# Chạy tại nơi có Python 3 và có thể truy cập 127.0.0.1:18083.
+# Run where Python 3 is installed and 127.0.0.1:18083 is reachable.
 python3 load.py
 
-# Trong terminal khác, theo dõi khi load.py còn chạy:
+# In another terminal, monitor while load.py runs:
 docker stats --no-stream rl-http-api
 docker logs --tail 20 rl-http-api
 ```
 
-Ghi:
+Record:
 
-| Dữ liệu | Nguồn | Cần ghi nhận |
+| Data | Source | What to Capture |
 | --- | --- | --- |
-| Giới hạn CPU/memory/PIDs | `docker inspect` | 1 CPU, 256 MiB, 64 PIDs |
-| Container CPU/memory/PIDs trong bài tải | `docker stats` | Nhiều mẫu theo thời gian, không chỉ một mẫu |
-| Successful throughput | `load.py` | Requests/giây thành công |
-| p50/p95/p99 thành công | `load.py` | Latency phân phối, có bao nhiêu mẫu |
-| Failures/timeout | `load.py` + app logs | Tỷ lệ, loại lỗi và thời điểm |
-| CPU throttling | Cgroup `cpu.stat` nếu có | Counter delta trong thời gian tải |
-| Restarts/OOM | `docker inspect` | Exit code, OOMKilled, restart count |
+| CPU/memory/PIDs limits | `docker inspect` | 1 CPU, 256 MiB, 64 PIDs |
+| Container CPU/memory/PIDs under load | `docker stats` | Multiple samples over time, not just one |
+| Successful throughput | `load.py` | Successful requests/second |
+| Successful p50/p95/p99 | `load.py` | Latency distribution and sample count |
+| Failures/timeouts | `load.py` + app logs | Rate, error types, and timestamps |
+| CPU throttling | Cgroup `cpu.stat` if available | Counter delta across the load window |
+| Restarts/OOM | `docker inspect` | Exit code, `OOMKilled`, restart count |
 
-### 11.6. Thử cùng workload với CPU limit chặt hơn
+### 11.6. Re-Test the Same Workload With a Tighter CPU Limit
 
-Chỉ thao tác trên container lab bạn tạo:
+Operate only on the lab container you created:
 
 ```bash
 docker stop rl-http-api
@@ -789,11 +789,11 @@ curl --fail --silent --show-error http://127.0.0.1:18083/health
 python3 load.py
 ```
 
-Hai lần chạy có **cùng image, cùng client script, cùng concurrency, cùng port**, nhưng mức CPU từ 1,0 giảm còn 0,5. So sánh bảng kết quả, không chỉ nhìn một screenshot `docker stats`.
+Both runs share **the exact same image, client script, concurrency, and port**, changing only CPU from 1.0 to 0.5. Compare result tables rather than glancing at a single `docker stats` screenshot.
 
-**Cần tránh kết luận máy móc:** Nếu p95 tăng và throughput giảm, CPU quota có thể đang là bottleneck; kiểm chứng thêm throttling counter và host load. Nếu kết quả hầu như không đổi, workload có thể chưa đòi CPU đủ cao, CPU không phải bottleneck hoặc các yếu tố khác chi phối. Không tự nâng giới hạn “cho chắc” khi chưa xác định tải mục tiêu.
+**Avoid mechanical conclusions:** if p95 climbs and throughput drops, the CPU quota may be the bottleneck—confirm with throttling counters and host load. If results barely change, the workload may not saturate CPU yet, CPU may not be the bottleneck, or other factors dominate. Never raise limits "just to be safe" before identifying target demand.
 
-### 11.7. Dọn đối tượng của lab
+### 11.7. Clean Up Lab Objects
 
 ```bash
 docker stop rl-http-api
@@ -801,15 +801,15 @@ docker rm rl-http-api
 docker image rm rl-http-lab:1.0
 ```
 
-Các lệnh chỉ nên áp dụng nếu tên/image đúng là đối tượng do bạn tạo và không có container khác đang dùng. Source `app.py`, `load.py` và `Dockerfile` trong thư mục học vẫn tồn tại; dọn chúng theo quy trình quản lý file riêng nếu không cần nữa.
+Run these only after confirming those names/images belong strictly to your lab and no other container references them. Source files `app.py`, `load.py`, and `Dockerfile` remain in your directory; remove them separately if no longer needed.
 
-## 12. Đặt limits bằng Compose và kiểm tra hiệu lực thực tế
+## 12. Setting Limits via Compose and Verifying Real Enforcement
 
-Với ứng dụng nhiều service, Docker Compose giúp lưu giới hạn thành cấu hình được review/version-control. Một số thuộc tính áp dụng theo phiên bản Compose/Engine/cgroup; **không nên giả định chỉ cần viết YAML là limit đã enforce**.
+For multi-service apps, Docker Compose keeps limits under version control and code review. Enforcement of individual attributes varies across Compose/Engine/cgroup versions; **never assume writing YAML guarantees runtime enforcement**.
 
-### 12.1. Dùng service-level runtime limits trong Compose
+### 12.1. Using Service-Level Runtime Limits in Compose
 
-Với hai file `app.py` và `Dockerfile` của mục 11, tạo `compose.yaml`:
+Reusing `app.py` and `Dockerfile` from section 11, create `compose.yaml`:
 
 ```yaml
 services:
@@ -839,21 +839,21 @@ services:
       start_period: 10s
 ```
 
-**Đây là project lab**, không phải Compose stack cho production: chưa có logging/monitoring policy, secrets, network isolation, restart strategy, deployment topology và vulnerability scanning phù hợp.
+**This is a lab project**, not a production Compose stack: it lacks logging/monitoring policies, secrets, network isolation, restart strategies, deployment topology, and vulnerability scanning.
 
-Ý nghĩa:
+Meaning:
 
-- `cpus: 0.5`: mục tiêu quota tương đương 0,5 CPU trên Engine hỗ trợ.
+- `cpus: 0.5`: target quota equal to 0.5 CPU on supporting Engines.
 - `mem_limit: 256m`: memory hard limit.
-- `mem_reservation: 192m`: mức mềm/reservation, không thay hard cap.
-- `pids_limit: 64`: giới hạn PIDs/tasks.
-- `ulimits.nofile`: ràng buộc file descriptors theo process.
-- `healthcheck`: thực thi request nội bộ tới `/health`, nhưng **không** thay việc load test `/work`.
-- `ports`: chỉ publish trên IPv4 loopback của Docker host.
+- `mem_reservation: 192m`: soft threshold/reservation; does not replace the hard cap.
+- `pids_limit: 64`: PIDs/tasks cap.
+- `ulimits.nofile`: per-process file descriptor limits.
+- `healthcheck`: runs an internal request to `/health`, yet **does not** replace load testing `/work`.
+- `ports`: publishes strictly on the Docker host's IPv4 loopback.
 
-Nếu Compose/Engine phiên bản hiện tại không hỗ trợ một thuộc tính được dùng, hãy xem `docker compose version` và `docker compose config`; không tự sửa YAML rồi tuyên bố cấu hình đã có hiệu lực.
+If your Compose/Engine version rejects or ignores an attribute, check `docker compose version` and `docker compose config`; never tweak YAML blindly and claim the config is active.
 
-### 12.2. Build, chạy và xác minh HostConfig
+### 12.2. Build, Run, and Verify `HostConfig`
 
 ```bash
 docker compose version
@@ -862,13 +862,13 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Lấy container ID của service `api` trên shell POSIX:
+Fetch the `api` service's container ID in a POSIX shell:
 
 ```bash
 docker compose ps -q api
 ```
 
-Sau đó dùng ID thực tế:
+Then inspect using that real ID:
 
 ```bash
 docker inspect --format \
@@ -876,24 +876,24 @@ docker inspect --format \
   TEN_CONTAINER_ID
 ```
 
-`TEN_CONTAINER_ID` phải thay bằng ID được `docker compose ps -q api` trả về. Kiểm tra trạng thái health:
+Replace `TEN_CONTAINER_ID` with the ID returned by `docker compose ps -q api`. Check health status:
 
 ```bash
 docker compose ps
 docker compose logs --tail 100 api
 ```
 
-Để chạy lại bài tải:
+Re-run the load test:
 
 ```bash
 python3 load.py
 ```
 
-Phải thực hiện ở client có thể truy cập host binding. Khi thay cấu hình `cpus`/`mem_limit` trong Compose, áp dụng bằng workflow `docker compose up -d` để Compose cập nhật/tạo lại container khi cần; sau đó **inspect lại** chứ không coi `docker compose restart` luôn áp dụng cấu hình mới.
+Run from a client able to reach the host binding. Whenever changing `cpus`/`mem_limit` in Compose, apply via `docker compose up -d` so Compose updates/recreates the container as needed; then **re-inspect** rather than assuming `docker compose restart` applies new limits.
 
-### 12.3. `deploy.resources`: lưu ý Compose standalone và Swarm
+### 12.3. `deploy.resources`: Notes on Standalone Compose vs. Swarm
 
-Bạn có thể thấy dạng khai báo:
+You may encounter:
 
 ```yaml
 services:
@@ -909,248 +909,247 @@ services:
           memory: 128M
 ```
 
-Cấu trúc `deploy.resources` thuộc Compose Deploy Specification và cũng xuất hiện trong workflow Swarm. **Mức độ áp dụng và ý nghĩa của limits/reservations có thể khác giữa Docker Compose phiên bản mới, Docker Engine standalone, Swarm và những implementation khác.** Không tuyên bố mọi môi trường `docker compose up` luôn áp dụng mọi trường `deploy` giống nhau; thực tế phải kiểm tra `docker compose config`, `docker inspect` và cgroup effective limits.
+`deploy.resources` belongs to the Compose Deploy Specification and also appears in Swarm workflows. **Whether and how limits/reservations apply varies across newer Docker Compose versions, standalone Docker Engine, Swarm, and other implementations.** Never claim every `docker compose up` setup enforces `deploy` fields identically; always verify with `docker compose config`, `docker inspect`, and effective cgroup limits.
 
-Đặc biệt, “reservation” trong scheduler/orchestrator có thể mang ý nghĩa đặt chỗ tài nguyên khác so với `--memory-reservation` mềm của Docker Engine. Không trộn hai semantics mà không xác minh runtime cụ thể.
+In particular, "reservation" in a scheduler/orchestrator carries placement-scheduling semantics distinct from Docker Engine's soft `--memory-reservation`. Never conflate the two without verifying your exact runtime.
 
-### 12.4. Một service healthy chưa chắc đạt SLO khi CPU bị siết
+### 12.4. A Healthy Service May Still Miss SLOs When CPU Is Tight
 
-Healthcheck thường chạy **trong cùng môi trường tài nguyên** với container. Khi CPU quota chặt:
+Healthchecks typically execute **inside the same resource limits** as the container. Under a tight CPU quota:
 
-- Healthcheck có thể chậm hoặc timeout dù công việc ngắn.
-- Probe nhẹ `/health` có thể pass trong khi request `/work` bị queue lâu.
-- Liveness policy quá nhạy có thể restart service liên tục, khiến tình trạng quá tải nặng thêm.
-- Startup cần `start_period`/timeout phù hợp với thực tế runtime dưới giới hạn.
+- Healthchecks can slow down or time out despite doing trivial work.
+- A lightweight `/health` probe may pass while `/work` requests pile up in queues.
+- Overly aggressive liveness policies can restart services continuously, worsening overload.
+- Startup needs `start_period`/timeouts aligned with real runtime startup under limits.
 
-Cần phân biệt **liveness** (“process còn khả năng tiếp tục?”), **readiness** (“instance đã có thể nhận workload?”) và **performance SLO** (“request đúng hạn/đủ số lượng?”). Docker Compose healthcheck không tự thay thế load testing hay một hệ thống readiness routing đầy đủ.
+Distinguish **liveness** ("can the process still make progress?"), **readiness** ("is this instance ready to accept traffic?"), and **performance SLOs** ("are requests fast and reliable enough?"). A Docker Compose healthcheck does not replace load testing or proper readiness routing.
 
-### 12.5. Dọn đúng project học
+### 12.5. Clean Up the Exact Learning Project
 
 ```bash
 docker compose down
 ```
 
-Chỉ chạy từ đúng thư mục/project lab, không thêm `-v` nếu không chủ ý xóa named volumes. Nếu trước đó đã tạo container tên `rl-http-api` bằng `docker run`, dừng/xóa riêng nó trước khi dùng Compose vì **port 18083 có thể xung đột**.
+Run from inside the lab project directory, omitting `-v` unless intentionally deleting named volumes. If an earlier `rl-http-api` container from `docker run` still exists, stop/remove it first because **port 18083 will conflict**.
 
-## 13. Xử lý lỗi: ứng dụng chậm hoặc chết dưới giới hạn
+## 13. Troubleshooting: Application Slow or Dying Under Limits
 
-Cần tách **thất bại ở container/runtime** khỏi **thất bại ở ứng dụng** và **phụ thuộc bên ngoài**. CPU usage thấp không tự loại trừ quota, I/O hoặc lock contention; ngược lại memory cao không tự chứng minh memory leak.
+Separate **container/runtime failures** from **application failures** and **external dependencies**. Low CPU usage does not rule out quotas, I/O, or lock contention; high memory usage does not automatically prove a memory leak.
 
-### 13.1. Bảng triệu chứng và nguyên nhân khả dĩ
+### 13.1. Symptoms and Probable Causes Table
 
-| Triệu chứng | Nghi vấn | Bằng chứng và hướng xử lý |
+| Symptom | Suspect | Evidence & Remediation |
 | --- | --- | --- |
-| `CPU%` khoảng 50%, p95 tăng khi `--cpus=0.5` | Container dùng gần hết quota, bị CPU throttling | So `cpu.stat` delta, queue, throughput ở cùng workload |
-| Host còn nhiều core rảnh nhưng container chậm | Quota/cpuset riêng vẫn giới hạn container | `HostConfig.NanoCpus`, `cpu.max`, `cpu.stat` |
-| CPU% thấp mà request timeout | I/O wait, network/database, lock, GC hoặc CPU sampling gây hiểu sai | Distributed tracing, dependency timing, runtime metrics |
-| RAM idle thấp, OOM ở burst | Memory tăng do concurrency, native buffers, cache, GC | `memory.events`, `OOMKilled`, peak usage, logs |
-| Exit 137 | SIGKILL, có thể do OOM nhưng không chắc | `.State.OOMKilled`, kernel/cgroup events, Docker events |
-| Container vẫn running nhưng không nhận thêm request | PIDs/FD exhausted, worker pool/queue đầy | `pids.current`, thread count, `ulimit`, application errors |
-| `Too many open files` | File descriptor limit hoặc connection leak | FD count, active connections, nofile, lifecycle |
-| Memory usage tăng dù heap ổn | Native memory, mmap, page cache, thread stacks | Runtime native memory/`memory.stat` |
-| Readiness/healthcheck fail khi tải cao | CPU starvation, timeout quá ngắn, app quá tải | Probe durations, logs, throttling, startup timing |
-| Swap tăng nhưng không OOM | Memory pressure/reclaim gây latency | Host swap telemetry, cgroup memory stats |
-| I/O chậm trong khi CPU/RAM bình thường | Storage bottleneck hoặc external dependency | I/O latency, disk fullness, distributed traces |
-| Compose YAML có limits nhưng inspect khác | Chưa recreate, phiên bản/runtime không hỗ trợ hoặc sai thuộc tính | `docker compose config`, Docker version, HostConfig, cgroup |
-| p95 “đẹp” nhưng error rate cao | Chỉ thống kê các request thành công | Báo failed/timeout requests và sample count |
-| Kết quả benchmark biến động giữa các lần chạy | Host noise, cache/JIT, thay payload, GC | Warm-up, pin image, lặp lại trong điều kiện tương đương |
-| Peak qua được nhưng phục hồi chậm | Backlog/GC/connection pool không hạ tải kịp | Đo p95, in-flight, queue depth sau khi tải giảm |
+| `CPU%` ~50%, p95 spikes under `--cpus=0.5` | Container saturating quota and throttling | Check `cpu.stat` delta, queues, throughput under identical load |
+| Host has idle cores yet container is slow | Container's own quota/cpuset still constrains it | `HostConfig.NanoCpus`, `cpu.max`, `cpu.stat` |
+| Low `CPU%` yet requests time out | I/O wait, network/DB, locks, GC, or misleading CPU sampling | Distributed tracing, dependency timing, runtime metrics |
+| Low idle RAM, OOM during bursts | Memory spikes from concurrency, native buffers, caches, GC | `memory.events`, `OOMKilled`, peak usage, logs |
+| Exit 137 | `SIGKILL`, possibly OOM but not guaranteed | `.State.OOMKilled`, kernel/cgroup events, Docker events |
+| Container `running` yet stops accepting requests | PIDs/FD exhaustion, worker pool/queue full | `pids.current`, thread count, `ulimit`, app errors |
+| `Too many open files` | FD limit or connection leak | FD count, active connections, `nofile`, lifecycle |
+| Memory rises while heap stays flat | Native memory, `mmap`, page cache, thread stacks | Runtime native memory / `memory.stat` |
+| Readiness/healthcheck fails under load | CPU starvation, short timeout, app overload | Probe durations, logs, throttling, startup timing |
+| Swap climbs without OOM | Memory pressure/reclaim inducing latency | Host swap telemetry, cgroup memory stats |
+| Slow I/O while CPU/RAM look normal | Storage bottleneck or external dependency | I/O latency, disk fullness, distributed traces |
+| Compose YAML lists limits yet inspect differs | Not recreated, unsupported version/runtime, or wrong property | `docker compose config`, Docker version, `HostConfig`, cgroups |
+| "Great" p95 alongside high error rate | Percentiles excluded failed requests | Report failed/timed-out requests and sample count |
+| Benchmark numbers swing wildly across runs | Host noise, cache/JIT, payload shift, GC | Warm-up, pinned image, repeat under matched conditions |
+| Survives peak yet recovers slowly | Backlog/GC/connection pools not draining fast enough | Track p95, in-flight count, queue depth post-load |
 
-### 13.2. Quy trình chẩn đoán theo lớp
+### 13.2. Layered Diagnostic Workflow
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng lỗi dưới tải"] --> K{"Có process/container bị kill?"}
-    K -->|Có| M["Kiểm tra OOMKilled, exit code,\nmemory.events, logs"]
-    K -->|Không| C{"CPU throttle tăng?"}
-    C -->|Có| T["Đối chiếu quota, p95,\nthroughput, queue"]
-    C -->|Không| P{"PIDs/FD sát giới hạn?"}
-    P -->|Có| F["Kiểm tra worker/thread pools,\nfile descriptors"]
-    P -->|Không| I["Kiểm tra GC, locks,\nI/O, upstream, network"]
-    M --> S["So với SLO + workload"]
+    A["App fails under load"] --> K{"Was a process/container killed?"}
+    K -->|Yes| M["Check OOMKilled, exit code,\nmemory.events, logs"]
+    K -->|No| C{"Is CPU throttling rising?"}
+    C -->|Yes| T["Compare quota, p95,\nthroughput, queues"]
+    C -->|No| P{"Are PIDs/FDs near limits?"}
+    P -->|Yes| F["Inspect worker/thread pools,\nfile descriptors"]
+    P -->|No| I["Inspect GC, locks,\nI/O, upstreams, network"]
+    M --> S["Compare against SLOs + workload"]
     T --> S
     F --> S
     I --> S
-    S --> R["Thay một biến, chạy lại test"]
+    S --> R["Change one variable, re-run test"]
 ```
 
-**Bước 1:** Xác minh image, container, Docker daemon, limits được yêu cầu và cấu hình thật bằng `docker inspect`. **Bước 2:** So thời điểm load với latency/errors và trạng thái container, tránh dùng snapshot không liên quan. **Bước 3:** Kiểm tra cgroup counters để tìm throttling/OOM/PIDs. **Bước 4:** Đọc logs/traces và dependency telemetry. **Bước 5:** Thay **một biến** (quota, concurrency, queue size...) rồi lặp lại.
+**Step 1:** Verify image, container, Docker daemon, requested limits, and actual config via `docker inspect`. **Step 2:** Align load timestamps with latency/errors and container state instead of reading unrelated snapshots. **Step 3:** Inspect cgroup counters for throttling/OOM/PIDs. **Step 4:** Read logs, traces, and dependency telemetry. **Step 5:** Adjust **one variable** (quota, concurrency, queue size, etc.) and re-test.
 
-Một lỗi có thể do **nhiều giới hạn tương tác**: CPU thấp → requests chờ lâu → in-flight nhiều → memory tăng → GC tăng → CPU thêm căng. Không ép mọi triệu chứng vào một nguyên nhân duy nhất.
+A failure often stems from **multiple interacting limits**: low CPU → requests queue longer → more in-flight requests → memory climbs → GC runs harder → CPU tightens further. Never force every symptom into a single root cause.
 
-### 13.3. Những biện pháp “chữa nhanh” nên tránh
+### 13.3. "Quick Fixes" to Avoid
 
-- Không tắt OOM killer với `--oom-kill-disable` trên host dùng chung hoặc chưa được cấu hình bảo vệ.
-- Không chạy `--privileged` để xem counters nếu chưa có quyền/phương thức quan sát phù hợp.
-- Không tăng memory/CPU vô hạn hoặc chạy stress test không giới hạn trên production.
-- Không dùng restart loop để che OOM hoặc startup failure.
-- Không chỉ tăng probe timeout để che SLO bị vi phạm.
-- Không xóa volumes, Docker cache hoặc dữ liệu runtime nếu chưa chứng minh liên quan.
-- Không bỏ qua failed requests khi công bố percentiles; p95 thành công thấp nhưng 15% timeout vẫn là kết quả kém.
-- Không suy cgroup v1/v2/rootless hoạt động giống nhau chỉ từ một câu lệnh.
+- Never disable the OOM killer with `--oom-kill-disable` on shared hosts or without strict safeguards.
+- Never run `--privileged` just to view counters when authorized observability paths should be used.
+- Never set infinite memory/CPU or run unbounded stress tests in production.
+- Never rely on restart loops to hide OOMs or startup failures.
+- Never merely lengthen probe timeouts to mask broken SLOs.
+- Never delete volumes, Docker caches, or runtime data without proving they caused the issue.
+- Never omit failed requests when publishing percentiles; a low successful p95 alongside 15% timeouts is still a bad result.
+- Never assume cgroup v1, v2, and rootless behave identically from a single command.
 
-## 14. Chọn cấu hình và đưa bằng chứng vào release
+## 14. Selecting Configuration and Including Evidence in Releases
 
-### 14.1. Hồ sơ của một lần test
+### 14.1. Test Run Record
 
-Để đánh giá có thể review và tái lập, ghi nhận:
+To make evaluations reviewable and reproducible, record:
 
-| Nhóm | Trường thông tin |
+| Category | Fields to Record |
 | --- | --- |
-| Artifact | Image digest, source commit, Dockerfile và phiên bản ứng dụng |
+| Artifact | Image digest, source commit, Dockerfile, and application version |
 | Runtime | Docker Engine/Compose version, kernel, cgroup v1/v2, rootless/rootful |
-| Host | CPU/RAM, host load, VM/container density và storage |
-| Limits | CPU quota/weight/cpuset, memory/swap/reservation, PIDs, nofile và I/O |
-| Workload | Client location, rate/concurrency, payload, duration, warm-up và số lần lặp |
-| Kết quả | Achieved throughput, p50/p95/p99, failures, timeout, queue depth |
-| Runtime signals | Throttling, peak memory, OOM, FD/PIDs, GC, block I/O |
+| Host | CPU/RAM, host load, VM/container density, and storage |
+| Limits | CPU quota/weight/cpuset, memory/swap/reservation, PIDs, `nofile`, and I/O |
+| Workload | Client location, rate/concurrency, payload, duration, warm-up, and repetition count |
+| Outcomes | Achieved throughput, p50/p95/p99, failures, timeouts, queue depth |
+| Runtime signals | Throttling, peak memory, OOMs, FD/PIDs, GC, block I/O |
 | Lifecycle | Startup/time-to-ready, peak, recovery, restarts |
-| Kết luận | Pass/fail theo SLO, phạm vi áp dụng, điều kiện/giới hạn chưa test |
+| Conclusion | Pass/fail vs. SLOs, applicability scope, untested bounds/conditions |
 
-Một release có thể có **cùng image digest** nhưng hiệu năng khác khi chạy trên host với giới hạn khác, external dependencies khác hoặc runtime version khác. Báo cáo phải giữ điều kiện test, không chỉ con số kết quả.
+A release with **the exact same image digest** can perform differently on a host with different limits, external dependencies, or runtime versions. Reports must retain test conditions, not just headline numbers.
 
-### 14.2. Bảng kết quả giả định và cách diễn giải
+### 14.2. Illustrative Results Table and Interpretation
 
-Dữ liệu sau **hoàn toàn minh họa**, không phải số đo từ Docker host:
+The data below is **purely illustrative**, not measured from a Docker host:
 
-| Kịch bản | CPU / memory | RPS thành công | p95 | Error rate | OOM | SLO ví dụ |
+| Scenario | CPU / Memory | Successful RPS | p95 | Error Rate | OOM | Example SLO |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| A | 1 CPU / 512 MiB | 76 | 180 ms | 0% | Không | Đạt |
-| B | 0,5 CPU / 512 MiB | 61 | 290 ms | 0,3% | Không | Sát ngưỡng, cần test peak |
-| C | 0,25 CPU / 512 MiB | 38 | 620 ms | 3% | Không | Không đạt |
-| D | 1 CPU / 128 MiB | 49 | 450 ms | 7% | Có | Không đạt |
+| A | 1 CPU / 512 MiB | 76 | 180 ms | 0% | No | Pass |
+| B | 0.5 CPU / 512 MiB | 61 | 290 ms | 0.3% | No | Borderline; needs peak test |
+| C | 0.25 CPU / 512 MiB | 38 | 620 ms | 3% | No | Fail |
+| D | 1 CPU / 128 MiB | 49 | 450 ms | 7% | Yes | Fail |
 
-Nếu SLO ví dụ ở mục 6 yêu cầu ít nhất 60 RPS và p95 dưới 300 ms, cấu hình C/D **không đạt**. B gần ngưỡng: không nên phê duyệt ngay nếu chưa chứng minh được headroom, burst/recovery và safety margin. Chọn mức limits là cân bằng giữa bảo vệ host, chi phí và trải nghiệm người dùng, không phải cuộc thi giảm RAM thấp nhất.
+If the illustrative SLO from section 6 requires at least 60 RPS and p95 under 300 ms, configurations C and D **fail**. B sits right on the edge: do not approve it without verifying headroom, bursts/recovery, and safety margins. Choosing limits balances host protection, infrastructure cost, and user experience—it is not a contest to see how low you can squeeze RAM.
 
-### 14.3. Ứng dụng cần degrade có kiểm soát
+### 14.3. Applications Must Degrade Gracefully
 
-Ở tải vượt công suất, nên thiết kế:
+When load exceeds capacity, design for:
 
-1. Queue và request concurrency **có giới hạn**, không giữ backlog vô hạn trong RAM.
-2. Timeout/cancellation; tránh request treo giữ thread và connection.
-3. Retry có giới hạn, backoff/jitter, tránh retry storm.
-4. Trả tín hiệu backpressure/HTTP 429/503 khi phù hợp, thay vì để mọi request timeout.
-5. Graceful shutdown và readiness đúng khi rollout.
-6. Memory headroom cho GC, native buffers, cache, logging và background work.
-7. Monitoring/alerting cho p95/p99, error rate, CPU throttling, OOM, restarts.
-8. Autoscaling nếu có, nhưng không giả định scale-up tức thì hoặc thay thế per-instance headroom.
+1. **Bounded** queues and request concurrency—never buffer infinite backlogs in RAM.
+2. Timeouts and cancellation so hung requests do not pin threads and connections.
+3. Bounded retries with backoff and jitter to avoid retry storms.
+4. Explicit backpressure signals such as HTTP 429/503 where appropriate, rather than letting all requests time out.
+5. Graceful shutdown and accurate readiness during rollouts.
+6. Memory headroom for GC, native buffers, caches, logging, and background tasks.
+7. Monitoring and alerting on p95/p99, error rate, CPU throttling, OOMs, and restarts.
+8. Autoscaling if available, without assuming instant scale-up or replacing per-instance headroom.
 
-Không có quy tắc bắt buộc phải trả 429/503 cho mọi overload; chọn chính sách phù hợp workload, idempotency và client contracts.
+There is no mandatory rule to return 429/503 for every overload; match policies to workload semantics, idempotency, and client contracts.
 
-### 14.4. Host capacity và quy mô nhiều container
+### 14.4. Host Capacity and Multi-Container Scale
 
-Tổng các cấu hình `--cpus=2` của bốn containers trên host 4 vCPU **không tạo ra 8 vCPU thật**. Khi tất cả cùng bận, chúng cạnh tranh CPU dù từng container có giới hạn riêng. Tương tự, memory limits cộng lại lớn hơn RAM host có thể gây host pressure nếu các container đồng thời đạt peak.
+Setting `--cpus=2` across four containers on a 4-vCPU host **does not create 8 real vCPUs**. When all four get busy together, they contend for CPU despite per-container limits. Likewise, summed memory limits exceeding host RAM can cause host memory pressure if containers peak simultaneously.
 
-Cần dành headroom cho Docker Engine, kernel, filesystem cache, monitoring, networking, sidecars và batch jobs. Resource limits giảm rủi ro một workload sử dụng quá nhiều tài nguyên **được kiểm soát**, nhưng không tự bảo đảm tuyệt đối mọi tài nguyên khác của host an toàn.
+Reserve headroom for Docker Engine, the kernel, filesystem cache, monitoring, networking, sidecars, and batch jobs. Resource limits curb the risk of one workload exhausting **bounded** resources, yet do not automatically guarantee overall host safety.
 
-### 14.5. Quy trình phê duyệt cấu hình limits
+### 14.5. Approval Workflow for Limit Configurations
 
 ```mermaid
 flowchart LR
-    Build["Image đã pin digest"] --> Test["Load test với limits đề xuất"]
-    Test --> Gate{"SLO + an toàn tài nguyên đạt?"}
-    Gate -->|Không| Fix["Tối ưu ứng dụng\nhoặc điều chỉnh limit"]
+    Build["Digest-pinned image"] --> Test["Load test with proposed limits"]
+    Test --> Gate{"SLOs + resource safety met?"}
+    Gate -->|No| Fix["Optimize app\nor adjust limits"]
     Fix --> Test
-    Gate -->|Có| Peak["Test burst, startup, recovery"]
-    Peak --> Record["Ghi metrics/evidence\nvà phê duyệt"]
-    Record --> Deploy["Deploy có kiểm soát"]
-    Deploy --> Watch["Giám sát p95, errors,\nthrottling/OOM"]
-    Watch --> Rollback["Rollback nếu regression"]
+    Gate -->|Yes| Peak["Test bursts, startup, recovery"]
+    Peak --> Record["Record metrics/evidence\nand approve"]
+    Record --> Deploy["Controlled deploy"]
+    Deploy --> Watch["Monitor p95, errors,\nthrottling/OOM"]
+    Watch --> Rollback["Roll back on regression"]
 ```
 
-Với thay đổi lớn về image, runtime, infrastructure hoặc workload, cần xác minh lại các giả định kiểm thử. Không dùng một benchmark ở laptop làm bảo chứng vô thời hạn cho production.
+Whenever making major changes to images, runtimes, infrastructure, or workloads, re-validate test assumptions. Never treat one laptop benchmark as an eternal production guarantee.
 
-### 14.6. Phạm vi bảo mật của bài kiểm thử
+### 14.6. Security Scope of Load Testing
 
-Tạo tải không kiểm soát tới public endpoint hoặc production có thể làm gián đoạn dịch vụ. Chỉ chạy trên môi trường được cấp phép, đặt duration/concurrency/request timeout hữu hạn, có cơ chế dừng và không chạy song song trên cùng host dùng chung nếu chưa phối hợp. Không dùng `--network host` hoặc mở rộng host port chỉ để load generator “dễ kết nối hơn”.
+Sending uncontrolled load at public endpoints or production can cause an outage. Test only against authorized environments with finite duration, concurrency, and request timeouts, a stop mechanism, and coordination if sharing a host. Never enable `--network host` or open wide host ports just to make load-generator connectivity "easier."
 
-## 15. Tình huống vận dụng, câu hỏi và checklist
+## 15. Applied Scenarios, Questions, and Checklist
 
-### 15.1. Tình huống A — CPU 50%, p95 rất xấu
+### 15.1. Scenario A — 50% CPU, Very Poor p95
 
-Container dùng `--cpus=0.5`, `docker stats` hiển thị CPU ~50%, p95 tăng từ 120 ms lên 800 ms và `nr_throttled` tăng nhanh.
+A container uses `--cpus=0.5`, `docker stats` reports ~50% CPU, p95 jumps from 120 ms to 800 ms, and `nr_throttled` climbs rapidly.
 
-**Câu hỏi:** Tại sao “còn 50% CPU” là kết luận sai? Làm sao so cùng workload với `--cpus=1.0`, thu thập counter delta và kiểm tra throughput/queue để xác nhận bottleneck?
+**Question:** Why is "still has 50% CPU left" the wrong conclusion? How would you re-test the same workload with `--cpus=1.0`, capture counter deltas, and inspect throughput/queues to confirm the bottleneck?
 
-### 15.2. Tình huống B — RAM idle thấp nhưng OOM ở peak
+### 15.2. Scenario B — Low Idle RAM, OOM at Peak
 
-Java API dùng 90 MiB RAM khi idle, được đặt `--memory=128m`. Khi concurrency tăng, container exit 137 với `OOMKilled=true`.
+A Java API uses 90 MiB RAM at idle and gets `--memory=128m`. As concurrency rises, the container exits 137 with `OOMKilled=true`.
 
-**Câu hỏi:** Heap, direct buffers, thread stacks, native memory và GC ảnh hưởng thế nào? Bạn sẽ chọn memory limit/headroom dựa trên workload peak ra sao, thay vì đơn giản nhìn idle RSS?
+**Question:** How do heap, direct buffers, thread stacks, native memory, and GC contribute? How would you pick a memory limit and headroom from peak workload metrics instead of idle RSS?
 
-### 15.3. Tình huống C — Container vẫn running nhưng không tạo thêm threads
+### 15.3. Scenario C — Container Still Running Yet Cannot Spawn Threads
 
-Log báo `Resource temporarily unavailable`. RAM/CPU còn dư, nhưng `pids.current` gần `pids.max`.
+Logs print `Resource temporarily unavailable`. RAM and CPU remain available, yet `pids.current` approaches `pids.max`.
 
-**Câu hỏi:** Giới hạn nào có thể gây lỗi? Nên kiểm tra process/thread pool và concurrency thế nào? Tăng memory có giải quyết trực tiếp không?
+**Question:** Which limit is likely triggering the failure? How should you inspect process/thread pools and concurrency? Would adding memory directly fix it?
 
-### 15.4. Tình huống D — p95 thấp nhưng error rate 15%
+### 15.4. Scenario D — Low p95 Yet 15% Error Rate
 
-Load test báo p95 latency thành công 180 ms, song 15% requests bị timeout.
+A load test reports successful p95 latency of 180 ms, yet 15% of requests timed out.
 
-**Câu hỏi:** Có thể khẳng định SLO đạt chưa? Phân biệt successful throughput, offered load, latency samples và failures. Khi nào cần phép thử open-loop thay vì closed-loop?
+**Question:** Can you declare the SLO passed? Distinguish successful throughput, offered load, latency samples, and failures. When is an open-loop test needed instead of closed-loop?
 
-### 15.5. Tình huống E — Compose YAML có limits nhưng cgroup khác
+### 15.5. Scenario E — Compose YAML Lists Limits Yet Cgroups Differ
 
-Một service có `deploy.resources.limits.memory`. Sau `docker compose up`, số liệu `docker inspect` không giống kỳ vọng.
+A service sets `deploy.resources.limits.memory`. After `docker compose up`, `docker inspect` does not match expectations.
 
-**Câu hỏi:** Cần kiểm tra Compose version, standalone/Swarm semantics, container đã được recreate và effective cgroup như thế nào? Vì sao chỉ đọc YAML chưa chứng minh limits được enforce?
+**Question:** What should you check regarding Compose version, standalone vs. Swarm semantics, container recreation, and effective cgroups? Why doesn't reading YAML alone prove limits are enforced?
 
-### 15.6. Tình huống F — CPU limit làm startup healthcheck lỗi
+### 15.6. Scenario F — CPU Limit Breaks Startup Healthcheck
 
-App bị giới hạn `--cpus=0.25`, cần 45 giây startup. Healthcheck timeout ở giây thứ 10 và service bị restart liên tục.
+An app capped at `--cpus=0.25` takes 45 seconds to start. Its healthcheck times out at 10 seconds, trapping the service in a restart loop.
 
-**Câu hỏi:** Cách đo time-to-ready, `start_period`, timeout và giới hạn CPU nào phù hợp? Vì sao tăng timeout có thể cần nhưng không thay thế performance test khi đã ready?
+**Question:** How do you measure time-to-ready and choose `start_period`, timeouts, and a suitable CPU limit? Why is raising the timeout helpful for startup yet not a substitute for steady-state performance testing?
 
-### 15.7. Tình huống G — CPU/RAM thấp nhưng I/O chậm
+### 15.7. Scenario G — Low CPU/RAM Yet Slow I/O
 
-App ghi vào network volume, truy cập database từ xa; p99 tăng mà Docker CPU/RAM gần như bình thường.
+An app writes to a network volume and queries a remote database; p99 climbs while Docker CPU/RAM look normal.
 
-**Câu hỏi:** Hãy liệt kê các metric I/O, tracing, dependency latency, connection pool, timeout và cách tách bottleneck host container khỏi dịch vụ ngoài.
+**Question:** List the I/O metrics, tracing, dependency latency, connection pools, timeouts, and steps to separate container-host bottlenecks from external services.
 
-### 15.8. Câu hỏi tự kiểm tra
+### 15.8. Self-Check Questions
 
-1. Vì sao idle metrics không đủ để đặt CPU/memory limits?
-2. `--cpus` và `--cpu-shares` khác nhau như thế nào?
-3. CPU throttling có thể làm p95 tăng ngay cả khi host còn core rảnh không?
-4. `nr_throttled`/`throttled_usec` dùng để kiểm tra điều gì?
-5. Vì sao cần lấy hiệu số counter trước/sau tải?
-6. `--memory` và `--memory-reservation` khác nhau ở điểm nào?
-7. Khi `--memory-swap` bằng `--memory` thường có ý nghĩa gì?
-8. `ExitCode=137` có đủ kết luận OOM không? Cần kiểm tra gì thêm?
-9. Vì sao `OOMKilled=false` không loại trừ mọi memory-related failures?
-10. PIDs limit có áp dụng với threads hay chỉ số container instances?
-11. Lỗi `Too many open files` liên quan tới tài nguyên nào?
-12. Offered load và achieved throughput khác nhau ra sao?
-13. Vì sao phải báo cả error rate khi p95 chỉ tính successful requests?
-14. Closed-loop load generator có thể che overload ở arrival-rate cố định như thế nào?
-15. Vì sao cần warm-up, startup, peak và recovery?
-16. Docker `stats`, `inspect` và cgroup counters có ba vai trò nào?
-17. Healthcheck `/health` pass có chứng minh `/work` đạt SLO không?
-18. Vì sao Compose `deploy.resources` không nên được giả định có semantics giống nhau ở mọi implementation?
-19. Có nên chỉ tăng `--restart` để xử lý OOM loop không?
-20. Làm sao chọn limits đủ bảo vệ host mà vẫn đạt SLO?
-21. Khi nào nên giới hạn queue, retry và concurrency trước khi tăng thêm tài nguyên?
-22. Vì sao phải kiểm tra giới hạn cả ở cold start và các đợt traffic burst?
+1. Why aren't idle metrics sufficient for setting CPU/memory limits?
+2. How do `--cpus` and `--cpu-shares` differ?
+3. Can CPU throttling raise p95 even when the host has idle cores?
+4. What do `nr_throttled`/`throttled_usec` help verify?
+5. Why take counter deltas before and after the load window?
+6. How do `--memory` and `--memory-reservation` differ?
+7. What does setting `--memory-swap` equal to `--memory` typically mean?
+8. Is `ExitCode=137` enough to conclude OOM? What else must you check?
+9. Why doesn't `OOMKilled=false` rule out all memory-related failures?
+10. Does a PIDs limit apply to threads or only container instances?
+11. Which resource does `Too many open files` relate to?
+12. How do offered load and achieved throughput differ?
+13. Why must you report error rate when p95 covers only successful requests?
+14. How can a closed-loop load generator mask overload under fixed arrival rates?
+15. Why test warm-up, startup, peak, and recovery?
+16. What three distinct roles do `docker stats`, `inspect`, and cgroup counters play?
+17. Does a passing `/health` check prove `/work` meets its SLO?
+18. Why shouldn't Compose `deploy.resources` be assumed to share identical semantics across all implementations?
+19. Should you raise `--restart` alone to handle an OOM loop?
+20. How do you choose limits that protect the host while still meeting SLOs?
+21. When should you bound queues, retries, and concurrency before adding more resources?
+22. Why must limits be tested during both cold start and traffic bursts?
 
-### 15.9. Checklist kiểm thử ứng dụng dưới giới hạn
+### 15.9. Checklist for Testing Applications Under Limits
 
-- [ ] Image digest, source commit, Dockerfile và runtime config được xác nhận.
-- [ ] Docker context, host CPU/RAM, Engine/kernel/cgroup version được ghi lại.
-- [ ] CPU, memory/swap, PIDs, FD và I/O limits được khai báo hoặc nêu lý do loại trừ.
-- [ ] Đã kiểm tra effective limits bằng `docker inspect`/cgroup phù hợp.
-- [ ] Có số đo idle làm tham chiếu, nhưng không dùng idle làm kết luận cuối.
-- [ ] Load generator có duration/concurrency/timeout hữu hạn, môi trường được cấp phép.
-- [ ] Có tải mục tiêu, burst, cold startup và recovery.
-- [ ] Có successful throughput, p50/p95/p99, errors và timeouts.
-- [ ] Không loại failed requests khỏi đánh giá SLO mà không công bố rõ.
-- [ ] Có CPU throttle counters và memory/OOM signals theo thời gian.
-- [ ] Kiểm tra PIDs/FD/worker count khi ứng dụng có nhiều concurrency.
-- [ ] Có I/O và dependency tracing khi CPU/RAM không giải thích được độ trễ.
-- [ ] Có readiness/healthcheck và phép thử sau khi giảm tải.
-- [ ] Các cấu hình được so ở cùng workload và lặp lại để ước lượng biến thiên.
-- [ ] Báo cáo pass/fail theo SLO, host headroom và lý do chọn limit.
-- [ ] Có monitoring, alert, rollback và chính sách kiểm thử lại khi workload thay đổi.
+- [ ] Image digest, source commit, Dockerfile, and runtime config confirmed.
+- [ ] Docker context, host CPU/RAM, and Engine/kernel/cgroup versions recorded.
+- [ ] CPU, memory/swap, PIDs, FD, and I/O limits declared or explicitly justified if omitted.
+- [ ] Effective limits verified via `docker inspect` and matching cgroups.
+- [ ] Idle measurements captured as baseline, never used as final proof.
+- [ ] Load generator uses bounded duration/concurrency/timeouts in an authorized environment.
+- [ ] Steady-state target load, peak bursts, cold startup, and recovery all tested.
+- [ ] Successful throughput, p50/p95/p99, errors, and timeouts captured.
+- [ ] Failed requests never silently excluded from SLO reporting.
+- [ ] CPU throttle counters and memory/OOM signals tracked over time.
+- [ ] PIDs/FD/worker counts checked under high concurrency.
+- [ ] I/O and dependency tracing included whenever CPU/RAM cannot explain latency.
+- [ ] Readiness/healthchecks and post-burst recovery verified.
+- [ ] Configurations compared on identical workloads and repeated to gauge variance.
+- [ ] Pass/fail report covers SLOs, host headroom, and limit rationale.
+- [ ] Monitoring, alerts, rollback, and re-testing triggers established for workload changes.
 
-**Ghi nhớ:** Container sử dụng ít CPU/RAM khi **nhàn rỗi** không chứng minh nó sẽ đáp ứng tốt dưới **CPU quota, memory cap, PIDs/FD limits hoặc áp lực I/O**. Muốn chọn giới hạn an toàn, cần tạo tải **có kiểm soát**, theo dõi **p95/p99 latency, throughput, lỗi, CPU throttling, OOM, readiness và recovery**, rồi so với SLO. `docker stats`/`docker inspect`/cgroup cho biết **tài nguyên và giới hạn**, còn ứng dụng có **phục vụ đúng khi chịu tải** hay không phải được kiểm chứng bằng kết quả workload thực tế.
-
+**Key Takeaway:** A container using little CPU/RAM while **idle** proves nothing about how it will behave under **CPU quotas, memory caps, PIDs/FD limits, or I/O pressure**. To pick safe limits, generate **controlled load**, measure **p95/p99 latency, throughput, errors, CPU throttling, OOMs, readiness, and recovery**, and compare against SLOs. `docker stats`, `docker inspect`, and cgroups tell you **what resources and limits exist**, while actual workload tests prove whether the application **serves users reliably under load**.

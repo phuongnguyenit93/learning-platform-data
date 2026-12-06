@@ -1,172 +1,172 @@
-# Vai trò của `DataSource`, bộ kết nối và JDBC driver trong kiến trúc Hibernate
+# Role of `DataSource`, Connection Pool, and JDBC Driver in Hibernate Architecture
 
-Hibernate là một framework ORM (*Object–Relational Mapping*) giúp ứng dụng Java thao tác với dữ liệu quan hệ thông qua các đối tượng, thay vì phải tự viết toàn bộ mã JDBC cho từng thao tác. Tuy nhiên, cuối cùng Hibernate vẫn cần gửi câu lệnh SQL đến hệ quản trị cơ sở dữ liệu (DBMS). Ba thành phần có vai trò đặc biệt quan trọng trên đường đi đó là **`DataSource`**, **bộ quản lý kết nối (connection pool)** và **JDBC driver**.
+Hibernate is an ORM (*Object–Relational Mapping*) framework that helps Java applications work with relational data through objects rather than writing raw JDBC code for every operation. Ultimately, however, Hibernate still has to send SQL statements to a database management system (DBMS). Three components playing crucial roles along that path are **`DataSource`**, the **connection pool**, and the **JDBC driver**.
 
-Hiểu ranh giới trách nhiệm giữa ba thành phần giúp cấu hình Hibernate đúng cách, quản lý giao dịch an toàn, tối ưu hiệu năng và tìm nguyên nhân khi ứng dụng gặp lỗi kết nối.
+Understanding the boundaries of responsibility among these three components helps configure Hibernate properly, manage transactions safely, optimize performance, and diagnose causes when the application encounters connection errors.
 
-## 1. Vị trí của các thành phần trong kiến trúc Hibernate
+## 1. Position of the Components in Hibernate Architecture
 
-Một ứng dụng sử dụng Hibernate thường có luồng xử lý như sau:
+An application using Hibernate typically follows this processing flow:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Java / tầng Service] --> B[Hibernate: Session hoặc EntityManager]
+    A[Java Application / Service Layer] --> B[Hibernate: Session or EntityManager]
     B --> C[Hibernate ConnectionProvider]
     C --> D[DataSource]
-    D --> E[Bộ kết nối / connection pool]
-    E --> F[JDBC Connection và JDBC driver]
-    F <--> G[(Cơ sở dữ liệu quan hệ)]
+    D --> E[Connection pool]
+    E --> F[JDBC Connection and JDBC driver]
+    F <--> G[(Relational Database)]
 ```
 
-Sơ đồ biểu diễn cách triển khai phổ biến khi `DataSource` được hỗ trợ bởi một connection pool. Trong thực tế, **pool thường nằm ngay bên trong một lớp triển khai `DataSource`** (ví dụ `HikariDataSource`), nên hai ô `DataSource` và pool không nhất thiết là hai đối tượng tách biệt. Cũng có cấu hình Hibernate lấy kết nối trực tiếp mà không dùng `DataSource` hoặc pool.
+The diagram shows the common deployment where `DataSource` is backed by a connection pool. In practice, **the pool often sits directly inside a `DataSource` implementation** (for example, `HikariDataSource`), so the `DataSource` and pool boxes are not necessarily two separate objects. Hibernate can also be configured to acquire connections directly without using `DataSource` or a pool.
 
-Một cách phân biệt ngắn gọn:
+A concise breakdown:
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary responsibility | Example |
 |---|---|---|
-| Hibernate (`Session`, `EntityManager`) | Theo dõi entity, chuyển thao tác trên đối tượng thành SQL, phối hợp giao dịch | `session.persist(customer)` |
-| `ConnectionProvider` của Hibernate | Cấp và thu hồi `java.sql.Connection` cho Hibernate thông qua cơ chế kết nối đã cấu hình | Một provider sử dụng `DataSource` |
-| `DataSource` | Cung cấp kết nối đến cơ sở dữ liệu qua `getConnection()` | `HikariDataSource`, `PGSimpleDataSource` |
-| Connection pool | Duy trì và tái sử dụng các kết nối vật lý, giới hạn số kết nối đang sử dụng | HikariCP, Apache DBCP, Agroal |
-| JDBC driver | Hiện thực JDBC API và giao tiếp theo giao thức của hệ quản trị CSDL | `org.postgresql.Driver`, `com.mysql.cj.jdbc.Driver` |
-| DBMS | Thực thi SQL, kiểm soát dữ liệu, khóa, chỉ mục và giao dịch | PostgreSQL, MySQL, Oracle |
+| Hibernate (`Session`, `EntityManager`) | Tracks entities, translates object operations into SQL, coordinates transactions | `session.persist(customer)` |
+| Hibernate `ConnectionProvider` | Supplies and releases `java.sql.Connection` for Hibernate through the configured connection mechanism | A provider backed by `DataSource` |
+| `DataSource` | Provides database connections via `getConnection()` | `HikariDataSource`, `PGSimpleDataSource` |
+| Connection pool | Maintains and reuses physical connections, caps active connection count | HikariCP, Apache DBCP, Agroal |
+| JDBC driver | Implements the JDBC API and communicates over the DBMS protocol | `org.postgresql.Driver`, `com.mysql.cj.jdbc.Driver` |
+| DBMS | Executes SQL, enforces data rules, locks, indexes, and transactions | PostgreSQL, MySQL, Oracle |
 
-`ConnectionProvider` là lớp tích hợp thuộc cơ chế dịch vụ của Hibernate; mã nghiệp vụ thông thường không cần gọi trực tiếp nó. Khi làm việc với JPA, lập trình viên thường dùng `EntityManager`; với API gốc của Hibernate, thường dùng `Session`.
+`ConnectionProvider` is an integration layer belonging to Hibernate's service mechanism; ordinary business code does not need to call it directly. When working with JPA, developers normally use `EntityManager`; with Hibernate's native API, they normally use `Session`.
 
-## 2. `DataSource`: điểm cung cấp kết nối cho ứng dụng
+## 2. `DataSource`: Connection Entry Point for the Application
 
-### 2.1. `DataSource` là gì?
+### 2.1. What Is `DataSource`?
 
-`javax.sql.DataSource` là một interface chuẩn của Java để lấy kết nối JDBC. Phương thức được sử dụng nhiều nhất là:
+`javax.sql.DataSource` is a standard Java interface for obtaining JDBC connections. Its most commonly used method is:
 
 ```java
 Connection connection = dataSource.getConnection();
 ```
 
-Một `DataSource` có thể được cấu hình với URL, tên người dùng, mật khẩu và các thuộc tính kết nối. Nó có thể cấp kết nối bằng cách tạo kết nối vật lý mới hoặc mượn một kết nối sẵn có từ pool, tùy lớp triển khai.
+A `DataSource` can be configured with a URL, username, password, and connection properties. It can supply connections by opening a new physical connection or borrowing an existing one from a pool, depending on the implementation class.
 
-`DataSource` **không phải là Hibernate** và cũng **không phải JDBC driver**. Đây là một cách chuẩn để các framework như Hibernate, Spring và các thành phần truy cập dữ liệu cùng lấy kết nối mà không phụ thuộc vào chi tiết tạo kết nối.
+`DataSource` **is not Hibernate** and **is not a JDBC driver**. It is a standard way for frameworks like Hibernate, Spring, and data access components to obtain connections without depending on how connections are created.
 
-### 2.2. Vì sao Hibernate nên dùng `DataSource`?
+### 2.2. Why Should Hibernate Use `DataSource`?
 
-Sử dụng `DataSource` mang lại một số lợi ích:
+Using `DataSource` brings several benefits:
 
-- **Tách cấu hình khỏi logic ORM:** Hibernate không cần quản lý trực tiếp chuỗi kết nối, thông tin đăng nhập hoặc cách tạo kết nối vật lý.
-- **Tích hợp với môi trường chạy:** Framework hoặc application server có thể tạo và quản lý `DataSource`, rồi cung cấp nó cho Hibernate.
-- **Hỗ trợ pool:** Một `DataSource` triển khai bởi pool có thể cấp kết nối nhanh bằng cách tái sử dụng kết nối đã mở.
-- **Thuận tiện đổi môi trường:** Có thể đổi cơ sở dữ liệu hoặc thông tin kết nối qua cấu hình mà ít ảnh hưởng đến mã xử lý entity.
-- **Hỗ trợ giám sát và chính sách kết nối:** Tùy triển khai, có thể theo dõi số kết nối đang dùng, thời gian chờ và trạng thái kết nối.
+- **Decouples configuration from ORM logic:** Hibernate does not have to directly manage connection strings, credentials, or how physical connections are opened.
+- **Runtime environment integration:** A framework or application server can create and manage the `DataSource`, then pass it to Hibernate.
+- **Pooling support:** A pool-backed `DataSource` can supply connections quickly by reusing open connections.
+- **Easier environment switching:** Databases or credentials can be changed via configuration with minimal impact on entity-handling code.
+- **Monitoring and connection policy support:** Depending on the implementation, active connection counts, wait times, and connection health can be tracked.
 
-Ví dụ: cùng một đoạn gọi `entityManager.find(Customer.class, id)` có thể hoạt động với các cấu hình `DataSource` khác nhau cho môi trường phát triển, kiểm thử và triển khai thực tế.
+For example, the exact same `entityManager.find(Customer.class, id)` call can run against different `DataSource` configurations for development, testing, and production.
 
-### 2.3. Phân biệt `DataSource` và `DriverManager`
+### 2.3. Distinguishing `DataSource` and `DriverManager`
 
-JDBC cung cấp cả hai cách lấy kết nối phổ biến:
+JDBC provides both common ways to obtain connections:
 
 ```java
-// Tạo kết nối thông qua DriverManager
+// Creating a connection through DriverManager
 Connection c1 = DriverManager.getConnection(
         "jdbc:postgresql://localhost:5432/shop",
         username,
         password
 );
 
-// Lấy kết nối thông qua DataSource đã được cấu hình
+// Obtaining a connection through a configured DataSource
 Connection c2 = dataSource.getConnection();
 ```
 
-`DriverManager` chọn JDBC driver thích hợp để mở kết nối theo JDBC URL. `DataSource` ẩn cách tạo hoặc mượn kết nối sau một interface, có thể tích hợp pooling và cấu hình từ môi trường. Một `DataSource` không có pool vẫn hoàn toàn hợp lệ; việc gọi `getConnection()` **không tự động đồng nghĩa** với có tái sử dụng kết nối.
+`DriverManager` selects the right JDBC driver to open a connection from a JDBC URL. `DataSource` hides how connections are created or borrowed behind an interface, and can integrate pooling and environment configuration. A `DataSource` without a pool is still completely valid; calling `getConnection()` **does not automatically imply** connection reuse.
 
-Trong các ứng dụng Hibernate chạy lâu dài và có nhiều yêu cầu đồng thời, `DataSource` kết hợp connection pool là lựa chọn phổ biến.
+In long-running Hibernate applications serving concurrent requests, a `DataSource` paired with a connection pool is the standard choice.
 
-## 3. Connection pool: quản lý vòng đời và tái sử dụng kết nối
+## 3. Connection Pool: Managing Lifecycle and Connection Reuse
 
-### 3.1. Vì sao không tạo kết nối mới cho mỗi truy vấn?
+### 3.1. Why Not Open a New Connection for Every Query?
 
-Mở một kết nối vật lý đến DBMS có thể cần thiết lập socket, bắt tay theo giao thức, xác thực và khởi tạo trạng thái phiên. Nếu mỗi lần thực hiện SQL đều tạo rồi đóng kết nối vật lý, ứng dụng sẽ chịu thêm độ trễ và tạo áp lực lên DBMS.
+Opening a physical connection to a DBMS can require socket setup, protocol handshakes, authentication, and session state initialization. Creating and closing a physical connection for every SQL execution adds latency and puts heavy load on the DBMS.
 
-**Connection pool** duy trì một nhóm kết nối vật lý có thể dùng lại. Khi Hibernate cần làm việc với DBMS:
+A **connection pool** maintains a group of reusable physical connections. When Hibernate needs to interact with the DBMS:
 
-1. Hibernate yêu cầu một `Connection` từ cơ chế cung cấp kết nối.
-2. Pool giao cho Hibernate một kết nối khả dụng hoặc cho yêu cầu chờ nếu các kết nối đang bận.
-3. Hibernate sử dụng kết nối này để thực hiện SQL trong phạm vi cần thiết.
-4. Khi Hibernate giải phóng kết nối, lời gọi `close()` trên kết nối do pool cấp thường **trả kết nối về pool**, thay vì đóng ngay socket vật lý.
-5. Pool tiếp tục giữ, kiểm tra hoặc thay thế kết nối theo cấu hình và trạng thái thực tế.
+1. Hibernate requests a `Connection` from the connection-providing mechanism.
+2. The pool hands Hibernate an available connection or makes the request wait if all connections are busy.
+3. Hibernate uses that connection to run SQL for the required scope.
+4. When Hibernate releases the connection, calling `close()` on a pool-managed connection normally **returns the connection to the pool**, rather than closing the underlying physical socket immediately.
+5. The pool keeps, validates, or replaces the connection based on configuration and actual health.
 
 ```text
                   Connection pool
               ┌─────────────────────┐
-Yêu cầu A ────>│ Connection #1: bận  │
-Yêu cầu B ────>│ Connection #2: bận  │───> PostgreSQL / MySQL / ...
-              │ Connection #3: rỗi  │
+Request A ────>│ Connection #1: busy │
+Request B ────>│ Connection #2: busy │───> PostgreSQL / MySQL / ...
+              │ Connection #3: idle │
               └─────────────────────┘
                   ↑          │
-                  └─ trả / mượn ─┘
+                  └─ return / borrow ─┘
 ```
 
-Ở đây, “kết nối” mà mã Java nhận được có thể là một đối tượng bao (*wrapper/proxy*) do pool quản lý. Về mặt khái niệm cần phân biệt **kết nối logic đang được mượn** với **kết nối vật lý tới DBMS**.
+Here, the “connection” Java code receives may be a wrapper/proxy managed by the pool. Conceptually, distinguish the **borrowed logical connection** from the **physical connection to the DBMS**.
 
-### 3.2. Một số tham số quan trọng
+### 3.2. Key Parameters
 
-| Tham số (tên minh họa theo HikariCP) | Ý nghĩa | Ảnh hưởng khi cấu hình chưa phù hợp |
+| Parameter (illustrative HikariCP names) | Meaning | Impact when misconfigured |
 |---|---|---|
-| `maximumPoolSize` | Giới hạn số kết nối của pool | Quá thấp có thể gây chờ; quá cao có thể gây quá tải DBMS |
-| `minimumIdle` | Số kết nối rỗi tối thiểu mà pool cố duy trì | Tăng mức sẵn sàng nhưng có thể giữ thêm tài nguyên |
-| `connectionTimeout` | Thời gian tối đa chờ mượn kết nối | Hết thời gian sẽ phát sinh lỗi timeout khi không có kết nối khả dụng |
-| `idleTimeout` | Thời gian trước khi kết nối rỗi có thể được thu hồi, tùy điều kiện của pool | Tác động đến mức sử dụng tài nguyên khi tải thấp |
-| `maxLifetime` | Thời gian sống tối đa của kết nối vật lý trong pool | Hỗ trợ thay kết nối định kỳ, cần phối hợp với chính sách phía DBMS và hạ tầng |
+| `maximumPoolSize` | Caps the pool's connection count | Too low causes waiting; too high can overload the DBMS |
+| `minimumIdle` | Minimum idle connections the pool tries to maintain | Improves readiness at the cost of holding extra resources |
+| `connectionTimeout` | Maximum wait time to borrow a connection | Throws a timeout error when no connection becomes available in time |
+| `idleTimeout` | Time before an idle connection may be retired, per pool conditions | Affects resource consumption under low traffic |
+| `maxLifetime` | Maximum lifetime of a physical connection in the pool | Supports periodic connection rotation; must align with DBMS and infrastructure policies |
 
-Không có một `maximumPoolSize` thích hợp cho mọi hệ thống. Giá trị cần dựa trên số phiên DBMS cho phép, số instance ứng dụng, độ dài giao dịch và tải thực tế. Ví dụ, nếu có 4 instance ứng dụng, mỗi instance cho phép 20 kết nối thì tổng khả năng sử dụng có thể lên đến 80 kết nối, chưa kể ứng dụng hoặc dịch vụ khác.
+There is no single `maximumPoolSize` fitting every system. Sizing must consider the DBMS session limit, application instance count, transaction duration, and actual workload. For example, 4 application instances allowing 20 connections each can total up to 80 connections, before counting other apps or services.
 
-### 3.3. Pool liên quan thế nào đến transaction?
+### 3.3. How Does the Pool Relate to Transactions?
 
-Một transaction có thể cần giữ cùng một JDBC `Connection` để các thao tác SQL thuộc cùng ngữ cảnh giao dịch. Hibernate điều phối việc lấy và giải phóng kết nối dựa trên cấu hình quản lý kết nối và giao dịch; thời điểm mượn cụ thể có thể là khi bắt đầu transaction hoặc khi cần thực thi SQL lần đầu.
+A transaction may need to hold the same JDBC `Connection` so SQL operations share one transactional context. Hibernate coordinates acquiring and releasing connections based on connection-management and transaction configuration; acquisition can happen at transaction start or upon first SQL execution.
 
-**Transaction dài** khiến kết nối bị giữ lâu hơn, làm giảm số kết nối còn khả dụng cho các yêu cầu khác. Vì vậy, nên giới hạn phần xử lý cần thiết bên trong transaction và tránh đặt các tác vụ chờ mạng hoặc xử lý lâu không liên quan đến cơ sở dữ liệu trong cùng transaction.
+**Long transactions** hold connections longer, shrinking the connections available to other requests. Keep only necessary database work inside transactions and avoid placing network waits or unrelated long computations inside the same transaction.
 
-Không nên tự gọi `close()` trên `Connection` do Hibernate đang quản lý trong một transaction. Việc đóng `Session`/`EntityManager` và kết thúc transaction nên tuân theo cơ chế quản lý của Hibernate hoặc framework tích hợp.
+Do not manually call `close()` on a `Connection` managed by Hibernate during a transaction. Closing `Session`/`EntityManager` and ending transactions should follow Hibernate's or the integrating framework's management mechanism.
 
-## 4. JDBC driver: cầu nối từ JDBC API đến DBMS
+## 4. JDBC Driver: Bridge from the JDBC API to the DBMS
 
-JDBC (*Java Database Connectivity*) là bộ API cho phép mã Java tương tác với cơ sở dữ liệu quan hệ. **JDBC driver** là phần triển khai cụ thể của API đó cho từng hệ quản trị cơ sở dữ liệu hoặc giao thức tương ứng.
+JDBC (*Java Database Connectivity*) is the API enabling Java code to talk to relational databases. A **JDBC driver** is the concrete implementation of that API for a given DBMS or protocol.
 
-Ví dụ:
+Examples:
 
-| Hệ quản trị | JDBC URL thường gặp | Lớp driver thường gặp |
+| DBMS | Typical JDBC URL | Typical driver class |
 |---|---|---|
 | PostgreSQL | `jdbc:postgresql://localhost:5432/shop` | `org.postgresql.Driver` |
 | MySQL | `jdbc:mysql://localhost:3306/shop` | `com.mysql.cj.jdbc.Driver` |
 | Microsoft SQL Server | `jdbc:sqlserver://localhost:1433;databaseName=shop` | `com.microsoft.sqlserver.jdbc.SQLServerDriver` |
 
-JDBC driver đảm nhận các việc như:
+The JDBC driver handles tasks such as:
 
-- Thiết lập giao tiếp với DBMS theo giao thức mà nó hỗ trợ.
-- Thực hiện lời gọi JDBC từ `Connection`, `PreparedStatement` hoặc `ResultSet` bằng các thao tác tương ứng với DBMS.
-- Truyền tham số SQL và nhận dữ liệu trả về, ánh xạ giữa kiểu JDBC và các kiểu dữ liệu hỗ trợ.
-- Chuyển những lỗi do DBMS hoặc mạng phát sinh thành các ngoại lệ JDBC thích hợp, thường thuộc họ `SQLException`.
+- Communicating with the DBMS over its supported protocol.
+- Implementing JDBC calls on `Connection`, `PreparedStatement`, or `ResultSet` using DBMS operations.
+- Passing SQL parameters and reading returned data, mapping between JDBC types and supported database types.
+- Translating DBMS or network errors into appropriate JDBC exceptions, typically in the `SQLException` hierarchy.
 
-Ví dụ, khi Hibernate tạo câu SQL có tham số:
+For example, when Hibernate generates a parameterized SQL statement:
 
 ```sql
 select id, name from customer where id = ?
 ```
 
-Hibernate có thể dùng JDBC `PreparedStatement`, đặt giá trị tham số và thực thi. JDBC driver chịu trách nhiệm chuyển các lời gọi đó thành giao tiếp phù hợp với PostgreSQL, MySQL hoặc hệ quản trị đích. Sau khi có kết quả, Hibernate đọc dữ liệu JDBC và dựng hoặc cập nhật entity tương ứng.
+Hibernate can use a JDBC `PreparedStatement`, bind the parameter value, and execute it. The JDBC driver converts those calls into protocol messages for PostgreSQL, MySQL, or the target DBMS. Once results arrive, Hibernate reads the JDBC data and constructs or updates the corresponding entity.
 
-**JDBC driver không quản lý entity hay ánh xạ ORM.** Nó cũng không mặc nhiên tạo connection pool. Ngược lại, Hibernate không thay thế driver và vẫn cần driver tương thích ở thời điểm chạy để giao tiếp với DBMS.
+**A JDBC driver does not manage entities or ORM mappings.** Nor does it inherently create a connection pool. Conversely, Hibernate does not replace the driver and still needs a compatible driver at runtime to communicate with the DBMS.
 
-### JDBC driver khác Hibernate Dialect như thế nào?
+### How Does a JDBC Driver Differ from a Hibernate Dialect?
 
-Đây là hai khái niệm dễ nhầm lẫn:
+These two concepts are frequently confused:
 
-- **Hibernate Dialect** mô tả đặc trưng SQL của DBMS: cú pháp phân trang, kiểu dữ liệu, hàm hoặc các khả năng SQL mà Hibernate cần tính đến khi sinh lệnh.
-- **JDBC driver** thực hiện việc giao tiếp thực tế với DBMS thông qua JDBC.
+- **Hibernate Dialect** describes the SQL characteristics of a DBMS: pagination syntax, data types, functions, or SQL capabilities Hibernate must account for when generating statements.
+- **JDBC driver** performs the actual communication with the DBMS over JDBC.
 
-Ví dụ, Dialect giúp Hibernate tạo cú pháp SQL phù hợp với PostgreSQL; driver PostgreSQL nhận lời gọi JDBC và trao đổi dữ liệu với PostgreSQL. Trong các phiên bản Hibernate hiện đại, Dialect thường được xác định tự động từ metadata JDBC, dù vẫn có trường hợp cần cấu hình thủ công.
+For example, Dialect helps Hibernate produce PostgreSQL-compatible SQL syntax; the PostgreSQL driver accepts JDBC calls and exchanges data with PostgreSQL. In modern Hibernate versions, Dialect is usually auto-detected from JDBC metadata, though manual configuration is still needed in some scenarios.
 
-## 5. Luồng xử lý một thao tác Hibernate
+## 5. Execution Flow of a Hibernate Operation
 
-Giả sử tầng nghiệp vụ cần lưu một đối tượng `Customer`. Với API gốc Hibernate, mã xử lý có thể trông như sau (giả định `sessionFactory` đã được cấu hình và entity `Customer` đã có mapping hợp lệ):
+Suppose the business layer needs to save a `Customer` object. Using Hibernate's native API, the code might look like this (assuming `sessionFactory` is configured and `Customer` has valid mappings):
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -185,23 +185,23 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Diễn biến ở mức kiến trúc:
+Architectural sequence:
 
-1. **Ứng dụng mở `Session` và bắt đầu transaction.** Hibernate tạo ngữ cảnh làm việc cho entity; thao tác này không bắt buộc phải mở ngay một kết nối vật lý mới.
-2. **Ứng dụng gọi `persist`.** Hibernate đưa entity vào ngữ cảnh lưu trữ. Câu `INSERT` có thể được gửi khi `flush`/`commit` hoặc sớm hơn tùy chiến lược sinh khóa và tình huống cụ thể.
-3. **Hibernate cần thực thi SQL.** Hệ thống quản lý kết nối của Hibernate yêu cầu một JDBC `Connection` từ `ConnectionProvider`.
-4. **`DataSource`/pool cấp kết nối.** Nếu có kết nối rỗi hợp lệ, pool cho mượn; nếu không, pool có thể tạo thêm kết nối trong giới hạn cấu hình hoặc cho yêu cầu chờ.
-5. **Hibernate dùng JDBC.** Hibernate tạo `PreparedStatement`, gán tham số và yêu cầu driver thực thi SQL trên DBMS.
-6. **DBMS xử lý và phản hồi.** Driver chuyển kết quả hoặc lỗi về JDBC, Hibernate đồng bộ trạng thái entity phù hợp.
-7. **Transaction kết thúc và kết nối được giải phóng.** Khi commit/rollback và thời điểm giải phóng kết nối đến, Hibernate trả kết nối theo cơ chế đã cấu hình; đối với pool, kết nối thường quay lại nhóm sẵn dùng.
+1. **Application opens `Session` and starts a transaction.** Hibernate sets up a working context for entities; this does not necessarily open a new physical connection immediately.
+2. **Application calls `persist`.** Hibernate registers the entity in the persistence context. The `INSERT` statement may be sent at `flush`/`commit` or earlier depending on key generation strategy and context.
+3. **Hibernate needs to execute SQL.** Hibernate's connection management requests a JDBC `Connection` from `ConnectionProvider`.
+4. **`DataSource`/pool supplies a connection.** If an eligible idle connection exists, the pool lends it; otherwise the pool may open a new one within configured limits or block the caller.
+5. **Hibernate uses JDBC.** Hibernate creates a `PreparedStatement`, binds parameters, and asks the driver to execute SQL on the DBMS.
+6. **DBMS processes and responds.** The driver passes results or errors back through JDBC, and Hibernate updates entity state accordingly.
+7. **Transaction ends and connection is released.** At commit/rollback and release time, Hibernate returns the connection per configuration; with a pool, the connection normally returns to the available pool.
 
-Điểm cần nhớ: **`Session` không đồng nghĩa với một kết nối vật lý riêng**, và số `Session` đã tạo không đồng nghĩa với số kết nối mạng đang mở. Hibernate quản lý ngữ cảnh entity, còn pool quản lý tài nguyên kết nối vật lý.
+Key point: **`Session` is not synonymous with a dedicated physical connection**, and the count of created `Session`s does not equal open network connections. Hibernate manages entity context, while the pool manages physical connection resources.
 
-## 6. Ví dụ cấu hình Hibernate với Spring Boot và PostgreSQL
+## 6. Example Hibernate Configuration with Spring Boot and PostgreSQL
 
-Trong một ứng dụng Spring Boot sử dụng Spring Data JPA, cách triển khai thông dụng là để Spring Boot tạo `DataSource`, dùng HikariCP nếu có thành phần phù hợp trên classpath, rồi cung cấp `DataSource` cho tầng JPA/Hibernate.
+In a Spring Boot application using Spring Data JPA, the typical setup lets Spring Boot create a `DataSource`, use HikariCP when present on the classpath, and supply that `DataSource` to the JPA/Hibernate layer.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -219,69 +219,69 @@ spring:
       ddl-auto: validate
 ```
 
-Để cấu hình này hoạt động, ứng dụng cần có các dependency tương ứng cho JPA/Hibernate và **PostgreSQL JDBC driver**. Trong các dự án Spring Boot dùng starter JPA, HikariCP thường được đưa vào qua dependency của starter. Các giá trị kích thước pool phía trên chỉ để minh họa, không phải khuyến nghị cố định cho production.
+For this configuration to work, the application needs the JPA/Hibernate dependencies and the **PostgreSQL JDBC driver**. In Spring Boot projects using the JPA starter, HikariCP is typically included via the starter dependencies. The pool size numbers above are illustrative only, not fixed production recommendations.
 
-Các phần cấu hình đảm nhận những việc khác nhau:
+Different sections configure different layers:
 
-| Cấu hình | Bên sử dụng | Ý nghĩa |
+| Setting | Consumer | Meaning |
 |---|---|---|
-| `spring.datasource.url` | Cơ chế tạo `DataSource` / JDBC driver | Chỉ ra DBMS, máy chủ, cổng và tên database |
-| `spring.datasource.username`, `password` | Cơ chế kết nối | Thông tin xác thực; ví dụ lấy từ biến môi trường |
-| `spring.datasource.hikari.*` | HikariCP | Quy tắc quản lý pool và chờ kết nối |
-| `spring.jpa.hibernate.ddl-auto` | Tầng JPA/Hibernate | Trong ví dụ, kiểm tra mapping với schema hiện có; không quyết định cách pool hoạt động |
+| `spring.datasource.url` | `DataSource` builder / JDBC driver | Identifies the DBMS, host, port, and database name |
+| `spring.datasource.username`, `password` | Connection setup | Credentials; e.g. sourced from environment variables |
+| `spring.datasource.hikari.*` | HikariCP | Pool management and connection wait rules |
+| `spring.jpa.hibernate.ddl-auto` | JPA/Hibernate layer | In this example, validates mappings against the existing schema; does not govern how the pool works |
 
-Với JDBC driver hiện đại hỗ trợ cơ chế tự phát hiện của JDBC, Spring Boot thường có thể suy ra driver từ URL và classpath. Khi cần cấu hình tường minh, có thể thêm `spring.datasource.driver-class-name: org.postgresql.Driver`.
+With modern JDBC drivers supporting JDBC auto-discovery, Spring Boot can usually infer the driver from the URL and classpath. When explicit configuration is needed, you can add `spring.datasource.driver-class-name: org.postgresql.Driver`.
 
-Sau khi khởi tạo thành công, một lệnh JPA như sau sẽ sử dụng chuỗi thành phần đã phân tích:
+Once initialized, a JPA call like this uses the whole component chain:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
 ```
 
-Ứng dụng không phải tự gọi `dataSource.getConnection()` trong đoạn mã JPA đó; Hibernate sử dụng kết nối thông qua các dịch vụ tích hợp.
+The application does not call `dataSource.getConnection()` directly in that JPA code; Hibernate acquires connections through its integrated services.
 
-### Khi không sử dụng Spring Boot
+### When Not Using Spring Boot
 
-Hibernate có thể được cấu hình với `DataSource` do ứng dụng hoặc application server quản lý, chẳng hạn bằng thuộc tính `hibernate.connection.datasource` phù hợp với cách khởi tạo `SessionFactory`. Trong một số cấu hình standalone, Hibernate cũng có thể nhận URL, tên người dùng và driver trực tiếp để tạo kết nối. Tuy nhiên, **cơ chế lấy kết nối** và **việc có dùng connection pool hay không** là hai quyết định khác nhau; ứng dụng production nên dùng giải pháp pool chuyên dụng và quản lý vòng đời rõ ràng.
+Hibernate can be configured with an application- or application-server-managed `DataSource`, such as via the `hibernate.connection.datasource` property when bootstrapping `SessionFactory`. In some standalone setups, Hibernate can also accept a URL, username, and driver directly to open connections. However, **how connections are acquired** and **whether a connection pool is used** are two distinct choices; production applications should use a dedicated pooling solution with clear lifecycle management.
 
-## 7. Những điểm thường gây nhầm lẫn
+## 7. Common Points of Confusion
 
-### `SessionFactory` có giữ một JDBC `Connection` cho tất cả truy vấn không?
+### Does `SessionFactory` Hold One JDBC `Connection` for All Queries?
 
-Không. `SessionFactory` là đối tượng tương đối nặng, thường được khởi tạo một lần cho một cấu hình và có thể chia sẻ giữa các luồng. Nó cung cấp các `Session`; từng `Session` sử dụng dịch vụ kết nối khi cần. `Session` và `EntityManager` bản thân không được thiết kế để chia sẻ đồng thời giữa các luồng.
+No. `SessionFactory` is a relatively heavy object, normally initialized once per configuration and safe to share across threads. It provides `Session` instances; each `Session` uses connection services when needed. `Session` and `EntityManager` themselves are not designed to be shared concurrently across threads.
 
-### Mỗi thao tác `save`/`find` có mở một kết nối mạng mới không?
+### Does Every `save`/`find` Open a New Network Connection?
 
-Không nhất thiết. Khi dùng pool, phần lớn thao tác mượn và trả lại các kết nối vật lý đã tồn tại. Thời điểm lấy và giải phóng còn phụ thuộc vào transaction, cấu hình Hibernate và framework quản lý giao dịch.
+Not necessarily. When using a pool, most operations borrow and return existing physical connections. Exact acquisition and release timing also depends on transactions, Hibernate settings, and transaction-management frameworks.
 
-### Gọi `Connection.close()` có luôn ngắt kết nối với DBMS không?
+### Does Calling `Connection.close()` Always Disconnect from the DBMS?
 
-Không. Với kết nối trực tiếp, `close()` thường đóng kết nối vật lý. Với đối tượng kết nối do pool cung cấp, `close()` thường trả kết nối về pool để dùng lại. Ứng dụng vẫn phải đóng tài nguyên đúng cách vì không trả kết nối sẽ dẫn đến rò rỉ pool.
+No. On a direct connection, `close()` normally closes the physical connection. On a pool-supplied connection handle, `close()` normally returns the connection to the pool for reuse. Applications must still close resources properly because failing to return connections causes pool leaks.
 
-### Có `DataSource` thì chắc chắn có connection pool không?
+### Does Having a `DataSource` Guarantee a Connection Pool?
 
-Không. Một `DataSource` có thể chỉ tạo kết nối mới khi được yêu cầu. Connection pool là chức năng của một triển khai hoặc thành phần bao quanh `DataSource`.
+No. A `DataSource` might simply open a brand-new connection on each request. Connection pooling is a feature of a pooling implementation or a wrapper around `DataSource`.
 
-### Driver đúng nhưng vẫn không kết nối được thì sao?
+### What If the Driver Is Right Yet Connection Still Fails?
 
-Driver chỉ là một mắt xích. URL, DNS, cổng mạng, chứng chỉ TLS, tài khoản, quyền truy cập, trạng thái DBMS hoặc giới hạn kết nối đều có thể gây lỗi. Cần xác định lỗi phát sinh ở khâu nào trước khi điều chỉnh cấu hình ORM.
+The driver is only one link in the chain. URL, DNS, network port, TLS certificates, credentials, permissions, DBMS status, or connection limits can all fail. Identify which layer failed before tweaking ORM configuration.
 
-## 8. Chẩn đoán lỗi theo tầng kiến trúc
+## 8. Diagnosing Errors by Architectural Layer
 
-| Triệu chứng | Tầng cần kiểm tra trước | Hướng tìm nguyên nhân |
+| Symptom | Layer to check first | Direction to investigate |
 |---|---|---|
-| `No suitable driver` hoặc không tìm thấy lớp driver | JDBC driver / dependency | Có đúng driver tại runtime không; JDBC URL có đúng dạng không |
-| `Connection refused`, lỗi DNS hoặc timeout khi mở socket | Kết nối mạng / DBMS | Host, port, firewall, service DBMS và đường mạng |
-| Lỗi xác thực hoặc từ chối truy cập | `DataSource` / DBMS | Username, password, database, quyền và chính sách xác thực |
-| `Connection is not available`, timeout chờ pool | Connection pool / tải ứng dụng | Số kết nối đang bận, giao dịch quá dài, giới hạn pool và giới hạn DBMS |
-| Lỗi SQL syntax hoặc kiểu dữ liệu | Hibernate SQL / Dialect / schema | Mapping entity, SQL được sinh, phiên bản DBMS và schema |
-| Đã đóng `Session` nhưng vẫn giữ nhiều kết nối bận | Quản lý giao dịch / vòng đời tài nguyên | Transaction chưa kết thúc, tài nguyên chưa trả hoặc mã JDBC tự quản lý không đóng đúng cách |
+| `No suitable driver` or driver class not found | JDBC driver / dependencies | Is the right driver on runtime classpath; is the JDBC URL formatted correctly |
+| `Connection refused`, DNS errors, or socket open timeout | Network / DBMS | Host, port, firewall, DBMS service, and network path |
+| Authentication or access denied errors | `DataSource` / DBMS | Username, password, database, grants, and authentication policy |
+| `Connection is not available`, pool wait timeout | Connection pool / application load | Busy connections count, overly long transactions, pool limits, and DBMS limits |
+| SQL syntax or data type errors | Hibernate SQL / Dialect / schema | Entity mappings, generated SQL, DBMS version, and schema |
+| `Session` closed yet many connections stay busy | Transaction management / resource lifecycle | Unfinished transactions, unreleased resources, or manually opened JDBC handles not closed properly |
 
-Khi điều tra, có thể kết hợp log ở các tầng phù hợp: log SQL và tham số của Hibernate (bảo vệ dữ liệu nhạy cảm), số liệu pool như active/idle/pending, log lỗi của JDBC driver và thông tin phiên kết nối phía DBMS. Chỉ tăng `maximumPoolSize` có thể che giấu việc giữ kết nối quá lâu và còn làm quá tải database.
+During investigation, correlate logs across appropriate layers: Hibernate SQL and parameter logs (protecting sensitive data), pool metrics such as active/idle/pending counts, JDBC driver error logs, and DBMS session views. Merely increasing `maximumPoolSize` can mask connection leaks or long transactions and overload the database.
 
-## 9. Ví dụ đối chiếu: JDBC thuần và Hibernate
+## 9. Comparison Example: Plain JDBC vs. Hibernate
 
-Với JDBC thuần, ứng dụng tự nhận và trả kết nối, tạo câu lệnh, đặt tham số và đọc kết quả:
+With plain JDBC, the application acquires and returns the connection, creates statements, binds parameters, and reads results itself:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -299,22 +299,22 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Với Hibernate, sau khi đã cấu hình mapping và hạ tầng kết nối, thao tác tương ứng có thể gọn hơn:
+With Hibernate, once mappings and connection infrastructure are configured, the corresponding operation can be much shorter:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
 String name = customer != null ? customer.getName() : null;
 ```
 
-Ở ví dụ JDBC thuần, mã ứng dụng chịu trách nhiệm đóng `ResultSet`, `PreparedStatement` và `Connection`. Ở ví dụ Hibernate/JPA, framework quản lý việc sử dụng JDBC thông qua transaction và vòng đời `EntityManager` được cấu hình. **Cả hai con đường vẫn sử dụng `DataSource`/pool và JDBC driver ở tầng bên dưới.**
+In the plain JDBC example, application code is responsible for closing `ResultSet`, `PreparedStatement`, and `Connection`. In the Hibernate/JPA example, the framework manages JDBC usage through the configured transaction and `EntityManager` lifecycle. **Both paths still rely on `DataSource`/pool and the JDBC driver underneath.**
 
-## 10. Tổng kết mối quan hệ
+## 10. Summary of Relationships
 
-- **Hibernate** quyết định thao tác nào cần SQL và ánh xạ giữa hàng dữ liệu với đối tượng Java.
-- **`ConnectionProvider`** là cầu nối trong Hibernate để nhận và giải phóng JDBC `Connection`.
-- **`DataSource`** là giao diện chuẩn cấp kết nối; nó có thể được hỗ trợ bởi pool.
-- **Connection pool** tái sử dụng và giới hạn kết nối vật lý để giảm chi phí mở kết nối và kiểm soát tài nguyên.
-- **JDBC driver** hiện thực giao thức giao tiếp với DBMS và truyền nhận kết quả SQL.
-- **DBMS** thực thi SQL và đảm bảo các quy tắc lưu trữ, khóa và giao dịch ở phía cơ sở dữ liệu.
+- **Hibernate** decides which operations need SQL and maps between table rows and Java objects.
+- **`ConnectionProvider`** is Hibernate's bridge for acquiring and releasing JDBC `Connection`s.
+- **`DataSource`** is the standard interface supplying connections; it may be backed by a pool.
+- **Connection pool** reuses and limits physical connections to cut connection-creation cost and control resource usage.
+- **JDBC driver** implements the DBMS communication protocol and exchanges SQL results.
+- **DBMS** executes SQL and enforces storage rules, locking, and transactions on the database side.
 
-Khi thiết kế một ứng dụng Hibernate, hãy hình dung có **hai trách nhiệm bổ sung cho nhau**: Hibernate quản lý *mô hình dữ liệu và thao tác ORM*, còn `DataSource`/pool/driver quản lý *con đường thực tế để SQL đến được cơ sở dữ liệu*. Tách bạch các vai trò này là nền tảng để cấu hình, mở rộng và xử lý sự cố truy cập dữ liệu hiệu quả.
+When designing a Hibernate application, picture **two complementary responsibilities**: Hibernate manages the *data model and ORM operations*, while `DataSource`/pool/driver manage the *physical path for SQL to reach the database*. Separating these roles clearly is the foundation for configuring, scaling, and troubleshooting data access effectively.

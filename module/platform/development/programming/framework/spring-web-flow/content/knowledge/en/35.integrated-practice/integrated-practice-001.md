@@ -1,49 +1,49 @@
-# Biểu mẫu đăng ký nhiều bước có kiểm tra theo màn hình
+# Multi-Step Registration Form with Per-Screen Validation
 
-Một biểu mẫu đăng ký nhiều bước (*wizard*) không chỉ gồm các trang có nút “Tiếp tục” và “Quay lại”. Ứng dụng cần biết dữ liệu nào được nhập ở mỗi bước, khi nào được phép chuyển màn, phải giữ lại dữ liệu nào và khi nào mới được ghi kết quả nghiệp vụ. **Spring Web Flow** biểu diễn hành trình này bằng các **state**, **event** và **transition**, đồng thời cung cấp cơ chế binding, validation và scope cho từng lần thực thi.
+A multi-step registration form (*wizard*) is more than just pages with "Next" and "Back" buttons. The application needs to know what data is entered at each step, when a screen transition is allowed, which data must be retained, and when the business outcome should be persisted. **Spring Web Flow** models this journey using **states**, **events**, and **transitions**, while providing mechanisms for binding, validation, and scope per execution.
 
-Trong chương **Thực hành tổng hợp**, bài này xây dựng flow đăng ký workshop gồm ba màn hình:
+In the **Integrated Practice** chapter, this guide builds a workshop registration flow consisting of three screens:
 
-1. **Thông tin liên hệ:** nhập họ tên và email, kiểm tra riêng hai trường này.
-2. **Chọn workshop:** chọn workshop và số lượng chỗ, kiểm tra riêng hai trường ở bước thứ hai.
-3. **Xem lại và xác nhận:** hiển thị toàn bộ bản nháp, cho sửa thông tin và chỉ gọi service lưu sau khi người dùng xác nhận.
+1. **Contact details:** enter full name and email, validating only these two fields.
+2. **Workshop selection:** choose a workshop and number of seats, validating only these two fields in the second step.
+3. **Review and confirm:** display the entire draft, allow editing information, and invoke the persistence service only after the user confirms.
 
-Bài thực hành kết nối những kiến thức của module **SPRING_WEB_FLOW**: thiết kế state/event/transition, form binding, validation theo màn, flow scope, tích hợp Spring MVC và phục hồi khi lỗi. Ví dụ minh họa XML flow definition, JavaBean, validator và JSP. Các class/service và view của ứng dụng phải được đăng ký, đồng thời kiểm tra tương thích với phiên bản Spring MVC/Spring Web Flow đang sử dụng.
+This exercise ties together the concepts from the **SPRING_WEB_FLOW** module: state/event/transition design, form binding, per-screen validation, flow scope, Spring MVC integration, and error recovery. Examples illustrate an XML flow definition, JavaBeans, a validator, and JSPs. Application classes/services and views must be registered, and compatibility with the Spring MVC/Spring Web Flow version in use must be verified.
 
-## 1. Xác định tiêu chí nghiệp vụ
+## 1. Defining Business Criteria
 
-Flow nhận các trường `fullName`, `email`, `workshopId` và `seats`. Chúng được thu thập ở các thời điểm khác nhau:
+The flow accepts the fields `fullName`, `email`, `workshopId`, and `seats`. They are collected at different points in time:
 
-| Màn hình | Dữ liệu được nhập | Điều kiện để đi tiếp |
+| Screen | Data Entered | Condition to Proceed |
 | --- | --- | --- |
-| Thông tin liên hệ (`contactDetails`) | Họ tên, email | Họ tên không trống, giới hạn độ dài; email hợp lệ |
-| Chọn workshop (`workshopSelection`) | Mã workshop, số chỗ | Có workshop hợp lệ; số chỗ từ 1 đến 5 |
-| Xem lại (`review`) | Không nhập lại bản nháp | Chỉ hiển thị, sửa hoặc xác nhận |
-| Xác nhận (`submitRegistration`) | Không có form trực tiếp | Service kiểm tra lại quyền, điều kiện nghiệp vụ, tính toàn vẹn và ghi dữ liệu |
+| Contact details (`contactDetails`) | Full name, email | Full name non-empty within length limit; valid email |
+| Workshop selection (`workshopSelection`) | Workshop ID, seats | Valid workshop; seats from 1 to 5 |
+| Review (`review`) | Draft is not re-entered | Display, edit, or confirm only |
+| Confirm (`submitRegistration`) | No direct form | Service re-validates permissions, business rules, integrity, and persists data |
 
-Quy tắc quan trọng là **chỉ kiểm tra những trường người dùng có thể nhập tại màn hình hiện tại**. Ở bước liên hệ, trường `workshopId` còn trống là hoàn toàn bình thường. Nếu validator buộc trường này hợp lệ ngay tại bước đầu, người dùng sẽ bị chặn trước khi có cơ hội chọn workshop.
+The key rule is **to validate only the fields the user can enter on the current screen**. At the contact step, it is completely normal for `workshopId` to still be empty. If the validator forces this field to be valid at the first step, the user will be blocked before having a chance to select a workshop.
 
-Các tình huống cần thiết kế từ đầu: người dùng quay lại sửa, hủy khi form đang sai, workshop hết chỗ trong thời gian xem lại, lỗi lưu tạm thời và gửi xác nhận lặp vì mất phản hồi.
+Scenarios to design for from the start: the user going back to edit, cancelling while the form is invalid, the workshop selling out while on the review screen, temporary save failures, and duplicate confirmation submissions due to lost responses.
 
-## 2. Thiết kế sơ đồ state và event
+## 2. Designing the State and Event Diagram
 
-| State | Loại | Trách nhiệm |
+| State | Type | Responsibility |
 | --- | --- | --- |
-| `contactDetails` | `view-state` | Bind/validate họ tên và email |
-| `workshopSelection` | `view-state` | Bind/validate workshop và số chỗ |
-| `review` | `view-state` | Hiển thị bản nháp đã nhập |
-| `submitRegistration` | `action-state` | Gọi service tạo đăng ký |
-| `soldOut` | `view-state` | Cho thay đổi lựa chọn nếu đã hết chỗ |
-| `temporaryFailure` | `view-state` | Hướng dẫn phục hồi khi gặp lỗi tạm thời |
-| `completed` | `end-state` | Kết thúc thành công |
-| `cancelled` | `end-state` | Kết thúc do hủy |
+| `contactDetails` | `view-state` | Bind/validate full name and email |
+| `workshopSelection` | `view-state` | Bind/validate workshop and seats |
+| `review` | `view-state` | Display the entered draft |
+| `submitRegistration` | `action-state` | Invoke the service to create the registration |
+| `soldOut` | `view-state` | Allow changing selection if sold out |
+| `temporaryFailure` | `view-state` | Guide recovery on temporary failures |
+| `completed` | `end-state` | End successfully |
+| `cancelled` | `end-state` | End due to cancellation |
 
 ```mermaid
 stateDiagram-v2
     [*] --> contactDetails
-    contactDetails --> workshopSelection: next [validation liên hệ hợp lệ]
+    contactDetails --> workshopSelection: next [contact validation passed]
     contactDetails --> cancelled: cancel
-    workshopSelection --> review: next [validation workshop hợp lệ]
+    workshopSelection --> review: next [workshop validation passed]
     workshopSelection --> contactDetails: back
     workshopSelection --> cancelled: cancel
     review --> contactDetails: editContact
@@ -61,13 +61,13 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Nút `next` có thể xuất hiện ở hai màn, nhưng **state hiện tại** quyết định bộ validation nào chạy và state đích tương ứng. Khi binding hoặc validation lỗi, Web Flow giữ nguyên view-state để hiển thị lỗi. Đây không phải một event `error` mà lập trình viên cần tự bịa ra cho mọi lần nhập sai.
+The `next` button can appear on two screens, but **the current state** determines which validation suite runs and what the target state is. When binding or validation fails, Web Flow stays on the view-state to display errors. This is not an `error` event that developers have to invent for every invalid input.
 
-`review` chỉ đọc dữ liệu; lệnh lưu thuộc `submitRegistration`. Khi người dùng đang ở `contactDetails`, cố gửi `confirm` không thể hợp lệ nếu state đó không có transition tương ứng. Tuy nhiên kiểm soát transition không thay cho kiểm tra quyền và dữ liệu tại service.
+`review` only reads data; the save command belongs to `submitRegistration`. When a user is on `contactDetails`, trying to send `confirm` cannot succeed if that state has no matching transition. However, transition control does not replace permission and data checks in the service.
 
-## 3. Tổ chức mã nguồn mẫu
+## 3. Sample Source Code Organization
 
-Một bố cục dự án sử dụng JSP có thể là:
+A project layout using JSPs can look like:
 
 ```text
 src/main/java/com/example/registration/
@@ -88,13 +88,13 @@ src/main/webapp/WEB-INF/
   views/registration/cancelled.jsp
 ```
 
-Vị trí file chỉ là một lựa chọn tổ chức; **FlowDefinitionRegistry** xác định nơi nạp định nghĩa flow, còn Spring MVC `ViewResolver` ánh xạ tên view tới JSP. Spring Web Flow sử dụng `FlowExecutor` để tạo/tiếp tục execution và `FlowHandlerMapping` cùng `FlowHandlerAdapter` để tích hợp xử lý request.
+File placement is only an organizational choice; **FlowDefinitionRegistry** determines where flow definitions are loaded from, while the Spring MVC `ViewResolver` maps view names to JSPs. Spring Web Flow uses `FlowExecutor` to create/resume executions and `FlowHandlerMapping` along with `FlowHandlerAdapter` to integrate request handling.
 
-Cần phân biệt flow definition `registration` với flow execution của từng người dùng. Hai người có thể cùng chạy một định nghĩa, nhưng bản nháp của họ phải được quản lý riêng.
+Distinguish between the `registration` flow definition and each user's flow execution. Two users can run the same definition concurrently, while their drafts must be managed separately.
 
-## 4. Model mang dữ liệu qua các màn hình
+## 4. Model Carrying Data Across Screens
 
-Tạo JavaBean có getter/setter để Spring binding cập nhật các trường form. `requestId` được tạo trên server, dùng để bảo vệ thao tác xác nhận khi bị gửi lặp.
+Create a JavaBean with getters/setters so Spring binding updates form fields. `requestId` is generated on the server and used to protect the confirm operation against duplicate submissions.
 
 ```java
 package com.example.registration;
@@ -134,26 +134,26 @@ public class RegistrationDraft implements Serializable {
 }
 ```
 
-Trong XML flow sẽ khai báo:
+In the flow XML, declare:
 
 ```xml
 <var name="registration" class="com.example.registration.RegistrationDraft"/>
 ```
 
-Biến `registration` tồn tại trong **flow scope** của execution. Khi `contactDetails` chuyển sang `workshopSelection`, họ tên/email vẫn còn. Tương tự, khi quay từ `review` về màn chọn workshop, người dùng vẫn thấy các lựa chọn trước đó.
+The `registration` variable lives in the execution's **flow scope**. When `contactDetails` transitions to `workshopSelection`, full name and email remain intact. Similarly, when returning from `review` to the workshop selection screen, the user still sees their previous choices.
 
-Đừng đưa bản nháp của một execution vào session attribute có tên cố định dùng chung cho mọi tab. Nếu quy trình cần tồn tại sau khi flow hết hạn, có thể lưu bản nháp ở cơ sở dữ liệu rồi để flow giữ một khóa tham chiếu, nhưng phải kiểm tra lại quyền và tính hợp lệ khi khôi phục.
+Do not store an execution's draft in a fixed-name session attribute shared across all tabs. If the process needs to survive after the flow expires, you can persist the draft in a database and let the flow hold a reference key, while re-checking permissions and validity upon restoration.
 
-**Không bind `requestId` từ form:** người dùng không nên tự gửi khóa định danh nghiệp vụ của yêu cầu. Trong ví dụ, field này chỉ có getter và không xuất hiện trong `<binder>`.
+**Do not bind `requestId` from the form:** users should not submit the business request identifier themselves. In the example, this field only has a getter and does not appear in `<binder>`.
 
-## 5. Validation theo từng view-state
+## 5. Per-View-State Validation
 
-Spring Web Flow có cơ chế gọi validator tương ứng với model và view-state. Với model tên `registration`, có thể đăng ký bean `registrationValidator` và cung cấp các phương thức:
+Spring Web Flow has a mechanism to invoke a validator corresponding to the model and view-state. With a model named `registration`, you can register a `registrationValidator` bean and provide the methods:
 
-- `validateContactDetails(RegistrationDraft, ValidationContext)` cho bước liên hệ.
-- `validateWorkshopSelection(RegistrationDraft, ValidationContext)` cho bước chọn workshop.
+- `validateContactDetails(RegistrationDraft, ValidationContext)` for the contact step.
+- `validateWorkshopSelection(RegistrationDraft, ValidationContext)` for the workshop selection step.
 
-Các ví dụ dưới đây dùng `ValidationContext` và `MessageBuilder` của Spring Binding. Cần bảo đảm quy ước bean và việc kích hoạt validation đúng với phiên bản Spring Web Flow đã cấu hình.
+The examples below use Spring Binding's `ValidationContext` and `MessageBuilder`. Make sure the bean naming conventions and validation activation match the configured Spring Web Flow version.
 
 ```java
 package com.example.registration;
@@ -175,16 +175,16 @@ public class RegistrationValidator {
         MessageContext messages = context.getMessageContext();
 
         if (!StringUtils.hasText(draft.getFullName())) {
-            error(messages, "fullName", "Họ tên không được để trống.");
+            error(messages, "fullName", "Full name must not be blank.");
         } else if (draft.getFullName().trim().length() > 100) {
-            error(messages, "fullName", "Họ tên tối đa 100 ký tự.");
+            error(messages, "fullName", "Full name must be at most 100 characters.");
         }
 
         String email = draft.getEmail();
         if (!StringUtils.hasText(email)) {
-            error(messages, "email", "Cần nhập email.");
+            error(messages, "email", "Email is required.");
         } else if (!looksLikeEmail(email)) {
-            error(messages, "email", "Email chưa đúng định dạng.");
+            error(messages, "email", "Email format is invalid.");
         }
     }
 
@@ -193,13 +193,13 @@ public class RegistrationValidator {
         MessageContext messages = context.getMessageContext();
 
         if (!StringUtils.hasText(draft.getWorkshopId())) {
-            error(messages, "workshopId", "Hãy chọn workshop.");
+            error(messages, "workshopId", "Please select a workshop.");
         } else if (!WORKSHOP_IDS.contains(draft.getWorkshopId())) {
-            error(messages, "workshopId", "Workshop không hợp lệ.");
+            error(messages, "workshopId", "Invalid workshop.");
         }
 
         if (draft.getSeats() < 1 || draft.getSeats() > 5) {
-            error(messages, "seats", "Số chỗ phải từ 1 đến 5.");
+            error(messages, "seats", "Number of seats must be between 1 and 5.");
         }
     }
 
@@ -217,21 +217,21 @@ public class RegistrationValidator {
 }
 ```
 
-Hàm `looksLikeEmail` chỉ minh họa vị trí kiểm tra, chưa phải bộ xác thực email đầy đủ. Trong ứng dụng thật, nên dùng Bean Validation `@Email` hoặc thư viện validation phù hợp. Danh sách workshop cũng phải lấy từ nguồn dữ liệu được phép sử dụng; service lưu cần kiểm tra lại thay vì tin vào lựa chọn của form.
+The `looksLikeEmail` helper only illustrates where the check lives and is not a full email validator. In a real application, use Bean Validation `@Email` or a suitable validation library. The list of workshops should also come from an authorized data source; the persistence service needs to re-verify instead of trusting the form selection.
 
-### Cẩn thận khi kết hợp Bean Validation và validator theo state
+### Be Careful When Combining Bean Validation with State-Based Validators
 
-Nếu dùng `@NotBlank` cho **mọi** field của `RegistrationDraft` và hệ thống chạy Bean Validation nhóm Default khi chuyển **mọi** màn hình, `workshopId` còn trống có thể chặn người dùng ngay ở bước liên hệ. Hướng xử lý là sử dụng **validation groups/hints theo màn**, hoặc chọn phương thức `validate<StateId>` theo đúng cơ chế của dự án và tránh vòng validation toàn model gây xung đột.
+If you put `@NotBlank` on **every** field of `RegistrationDraft` and the system runs Bean Validation's Default group on **every** screen transition, an empty `workshopId` can block the user right at the contact step. The solution is to use **per-screen validation groups/hints**, or rely on `validate<StateId>` methods according to your project's setup and avoid whole-model validation loops that cause conflicts.
 
-Ví dụ trên chủ động không đặt annotation bắt buộc lên các field để tập trung vào validator theo state. Với dự án dùng nhiều cơ chế, cần kiểm tra chính xác cái nào được gọi ở mỗi transition.
+The example above intentionally omits required annotations on fields to focus on the state-based validator. For projects using multiple mechanisms, verify exactly which one is invoked on each transition.
 
-### Binding khác validation
+### Binding vs. Validation
 
-Khi người dùng gửi `seats=abc`, Spring không thể chuyển chuỗi đó sang `int`. Đây là **lỗi binding/conversion**. Khi người dùng gửi `seats=8`, conversion thành công nhưng vi phạm quy tắc 1–5; đây là **lỗi validation**. Cả hai nên được hiển thị tại màn `workshopSelection`, cạnh trường `seats`.
+When a user submits `seats=abc`, Spring cannot convert that string to `int`. This is a **binding/conversion error**. When a user submits `seats=8`, conversion succeeds but violates the 1–5 rule; this is a **validation error**. Both should be displayed on the `workshopSelection` screen next to the `seats` field.
 
-## 6. Định nghĩa flow XML hoàn chỉnh
+## 6. Complete Flow XML Definition
 
-Dưới đây là flow mẫu. Nó giả định các bean `registrationAction`, `registrationValidator` và các view đã được cấu hình. Các class và tên event là do ứng dụng tự định nghĩa.
+Below is the sample flow. It assumes the `registrationAction`, `registrationValidator` beans and the views are configured. Class and event names are application-defined.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -245,7 +245,7 @@ Dưới đây là flow mẫu. Nó giả định các bean `registrationAction`, 
     <var name="registration"
          class="com.example.registration.RegistrationDraft"/>
 
-    <!-- Màn 1: chỉ cho phép bind fullName, email -->
+    <!-- Screen 1: only allow binding fullName, email -->
     <view-state id="contactDetails"
                 view="registration/contact"
                 model="registration">
@@ -260,7 +260,7 @@ Dưới đây là flow mẫu. Nó giả định các bean `registrationAction`, 
                     bind="false" validate="false"/>
     </view-state>
 
-    <!-- Màn 2: chỉ cho phép bind workshopId, seats -->
+    <!-- Screen 2: only allow binding workshopId, seats -->
     <view-state id="workshopSelection"
                 view="registration/workshop"
                 model="registration">
@@ -277,7 +277,7 @@ Dưới đây là flow mẫu. Nó giả định các bean `registrationAction`, 
                     bind="false" validate="false"/>
     </view-state>
 
-    <!-- Màn review chỉ đọc bản nháp -->
+    <!-- Review screen only reads the draft -->
     <view-state id="review" view="registration/review">
         <transition on="editContact" to="contactDetails"/>
         <transition on="editWorkshop" to="workshopSelection"/>
@@ -285,7 +285,7 @@ Dưới đây là flow mẫu. Nó giả định các bean `registrationAction`, 
         <transition on="cancel" to="cancelled"/>
     </view-state>
 
-    <!-- Chỉ action này gọi service lưu đăng ký -->
+    <!-- Only this action calls the registration persistence service -->
     <action-state id="submitRegistration">
         <evaluate expression="registrationAction.submit(registration)"/>
         <transition on="success" to="completed"/>
@@ -308,33 +308,33 @@ Dưới đây là flow mẫu. Nó giả định các bean `registrationAction`, 
 </flow>
 ```
 
-Đọc những phần cốt lõi:
+Key takeaways to read:
 
-1. `<var>` tạo model tồn tại qua các màn của một flow execution.
-2. Hai `view-state` cùng sử dụng `model="registration"`, nhưng mỗi `<binder>` chỉ liệt kê các property mà màn đó được phép sửa.
-3. `next` có `bind="true" validate="true"` để cập nhật và kiểm tra trước khi chuyển.
-4. `back` và `cancel` trên màn workshop có `bind="false" validate="false"` để có thể rời màn ngay cả khi đang có dữ liệu nhập dở.
-5. `review` không bind lại toàn bộ dữ liệu từ trình duyệt.
-6. `submitRegistration` trả về các event đã phân loại từ action; không cho form tự phát `success`.
-7. `completed` và `cancelled` kết thúc flow với kết quả khác nhau.
+1. `<var>` creates a model that persists across screens of a flow execution.
+2. Both `view-state`s use `model="registration"`, yet each `<binder>` lists only the properties that screen is permitted to modify.
+3. `next` sets `bind="true" validate="true"` to update and check before transitioning.
+4. `back` and `cancel` on the workshop screen set `bind="false" validate="false"` so the user can leave the screen even with partially entered data.
+5. `review` does not re-bind all data from the browser.
+6. `submitRegistration` returns categorized events from the action; do not let the form emit `success` directly.
+7. `completed` and `cancelled` end the flow with different outcomes.
 
-**Hệ quả của `bind="false"` ở nút Back:** nếu người dùng đã sửa lựa chọn trên màn workshop nhưng chưa nhấn “Xem lại”, các giá trị mới ở form **không được lưu vào bản nháp** khi bấm “Quay lại”. Nếu yêu cầu sản phẩm cần giữ cả dữ liệu chưa hợp lệ đang nhập, hãy thiết kế riêng hành vi binding khi quay lại và cách giải quyết lỗi chuyển đổi kiểu.
+**Consequence of `bind="false"` on the Back button:** if the user modified selections on the workshop screen without clicking "Review", the new form values **are not saved into the draft** when clicking "Back". If product requirements demand keeping even invalid in-progress input when going back, design separate back-navigation binding behavior and decide how type-conversion errors are resolved.
 
-## 7. Tạo JSP nhập thông tin liên hệ
+## 7. Creating the Contact Details JSP
 
-Trong `contact.jsp`, dùng Spring Form Tags để bind và hiển thị lỗi của từng field:
+In `contact.jsp`, use Spring Form Tags to bind and display errors for each field:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h1>Thông tin liên hệ</h1>
+<h1>Contact Details</h1>
 
 <form:form modelAttribute="registration"
            action="${flowExecutionUrl}"
            method="post">
 
     <div>
-        <label for="fullName">Họ và tên</label>
+        <label for="fullName">Full Name</label>
         <form:input path="fullName" id="fullName"/>
         <form:errors path="fullName" cssClass="field-error"/>
     </div>
@@ -346,26 +346,26 @@ Trong `contact.jsp`, dùng Spring Form Tags để bind và hiển thị lỗi c�
     </div>
 
     <button type="submit" name="_eventId_next">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_cancel">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-`flowExecutionUrl` là URL gắn với execution hiện tại do Web Flow cung cấp. Tham số/nút tên `_eventId_next` phát event `next`, `_eventId_cancel` phát event `cancel`. Hãy thống nhất tên trong JSP và XML.
+`flowExecutionUrl` is the URL tied to the current execution provided by Web Flow. A parameter/button named `_eventId_next` fires the `next` event, and `_eventId_cancel` fires `cancel`. Keep names consistent between JSP and XML.
 
-`<form:errors>` thể hiện lỗi của đúng property khi validation context đã được gắn với form model trong view. HTML `type="email"` chỉ hỗ trợ trình duyệt; server vẫn phải kiểm tra vì HTTP client có thể bỏ qua validation của trình duyệt.
+`<form:errors>` renders errors for the exact property when the validation context is attached to the form model in the view. HTML `type="email"` only assists the browser; the server must still validate because an HTTP client can bypass browser validation.
 
-## 8. Tạo JSP chọn workshop và xem lại
+## 8. Creating the Workshop Selection and Review JSPs
 
-Trong `workshop.jsp`:
+In `workshop.jsp`:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h1>Chọn workshop và số chỗ</h1>
+<h1>Select Workshop and Seats</h1>
 
 <form:form modelAttribute="registration"
            action="${flowExecutionUrl}"
@@ -374,45 +374,45 @@ Trong `workshop.jsp`:
     <div>
         <label for="workshopId">Workshop</label>
         <form:select path="workshopId" id="workshopId">
-            <form:option value="" label="-- Chọn workshop --"/>
+            <form:option value="" label="-- Select workshop --"/>
             <form:option value="SPRING-INTRO"
-                         label="Spring Web Flow cơ bản"/>
+                         label="Spring Web Flow Basics"/>
             <form:option value="SPRING-ADVANCED"
-                         label="Spring Web Flow nâng cao"/>
+                         label="Spring Web Flow Advanced"/>
         </form:select>
         <form:errors path="workshopId" cssClass="field-error"/>
     </div>
 
     <div>
-        <label for="seats">Số chỗ (1–5)</label>
+        <label for="seats">Seats (1–5)</label>
         <form:input path="seats" id="seats"
                     type="number" min="1" max="5"/>
         <form:errors path="seats" cssClass="field-error"/>
     </div>
 
     <button type="submit" name="_eventId_next">
-        Xem lại
+        Review
     </button>
     <button type="submit" name="_eventId_back">
-        Quay lại
+        Back
     </button>
     <button type="submit" name="_eventId_cancel">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-Nếu người dùng nhập `seats=8` và bấm “Xem lại”, `validateWorkshopSelection` phát lỗi `seats`. Flow giữ `workshopSelection`; thông điệp xuất hiện cạnh ô số chỗ. Nếu bấm “Quay lại”, transition `back` bỏ qua validation để về `contactDetails`.
+If the user enters `seats=8` and clicks "Review", `validateWorkshopSelection` raises an error on `seats`. The flow remains in `workshopSelection`; the message appears next to the seats input. If they click "Back", the `back` transition skips validation to return to `contactDetails`.
 
-Trong `review.jsp`, hiển thị dữ liệu bằng JSTL thay vì gửi các hidden field chứa toàn bộ bản nháp:
+In `review.jsp`, render data with JSTL instead of submitting hidden fields containing the entire draft:
 
 ```jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 
-<h1>Xem lại đăng ký</h1>
+<h1>Review Registration</h1>
 
 <dl>
-    <dt>Họ tên</dt>
+    <dt>Full Name</dt>
     <dd><c:out value="${registration.fullName}"/></dd>
 
     <dt>Email</dt>
@@ -421,7 +421,7 @@ Trong `review.jsp`, hiển thị dữ liệu bằng JSTL thay vì gửi các hid
     <dt>Workshop</dt>
     <dd><c:out value="${registration.workshopId}"/></dd>
 
-    <dt>Số chỗ</dt>
+    <dt>Seats</dt>
     <dd><c:out value="${registration.seats}"/></dd>
 </dl>
 
@@ -433,29 +433,29 @@ Trong `review.jsp`, hiển thị dữ liệu bằng JSTL thay vì gửi các hid
     </c:if>
 
     <button type="submit" name="_eventId_editContact">
-        Sửa thông tin
+        Edit Contact
     </button>
     <button type="submit" name="_eventId_editWorkshop">
-        Sửa workshop
+        Edit Workshop
     </button>
     <button type="submit" name="_eventId_confirm">
-        Xác nhận đăng ký
+        Confirm Registration
     </button>
     <button type="submit" name="_eventId_cancel">
-        Hủy
+        Cancel
     </button>
 </form>
 ```
 
-`<c:out>` escape nội dung động để giảm nguy cơ XSS. Khi sử dụng Spring Security CSRF protection, form POST cần token hợp lệ; mẫu dùng `_csrf` khi Security cung cấp thuộc tính này. `form:form` có thể tự tích hợp cơ chế chèn token khi cấu hình RequestDataValueProcessor thích hợp.
+`<c:out>` escapes dynamic content to reduce XSS risk. When using Spring Security CSRF protection, a POST form requires a valid token; the template uses `_csrf` when Security provides that attribute. `form:form` can automatically integrate token injection when an appropriate `RequestDataValueProcessor` is configured.
 
-### Vì sao không dùng hidden field cho toàn bộ dữ liệu review?
+### Why Not Use Hidden Fields for All Review Data?
 
-Nếu gửi lại `email`, `workshopId` và `seats` từ hidden input rồi coi đó là dữ liệu đáng tin, người dùng có thể sửa request thủ công. Ở màn review, flow đã có `registration` trong flow scope; chỉ cần gửi event xác nhận. Dù vậy, service vẫn kiểm tra dữ liệu khi thực hiện nghiệp vụ.
+If you resubmit `email`, `workshopId`, and `seats` from hidden inputs and treat them as trusted data, a user can manually tamper with the request. On the review screen, the flow already holds `registration` in flow scope; it only needs to send the confirmation event. Even so, the service still re-validates data when executing the business operation.
 
-## 9. Kết quả nghiệp vụ và lỗi kỹ thuật tại bước xác nhận
+## 9. Business Outcomes and Technical Failures at Confirmation
 
-Ví dụ một service contract với hai kết quả nghiệp vụ:
+Example of a service contract with two business outcomes:
 
 ```java
 package com.example.registration;
@@ -480,7 +480,7 @@ public interface RegistrationService {
 }
 ```
 
-`RegistrationAction` chuyển kết quả của service thành event mà `action-state` có thể dùng:
+`RegistrationAction` translates the service outcome into an event that `action-state` can consume:
 
 ```java
 package com.example.registration;
@@ -515,90 +515,90 @@ public class RegistrationAction {
             throw new IllegalStateException("Unexpected outcome");
 
         } catch (TemporaryRegistrationException ex) {
-            // Chỉ bắt loại lỗi mà ứng dụng đã phân loại là phục hồi được.
+            // Only catch failure types that the application classifies as recoverable.
             return new Event(this, "retryableFailure");
         }
     }
 }
 ```
 
-`TemporaryRegistrationException` là exception do ứng dụng định nghĩa; để biên dịch ví dụ cần có class này và implementation của service. Những event như `soldOut` hay `retryableFailure` là tên **do ứng dụng đặt**, Spring Web Flow không tự biết cách phân loại lỗi SQL hoặc timeout thành các event đó.
+`TemporaryRegistrationException` is an application-defined exception; compiling the example requires this class and a service implementation. Events such as `soldOut` or `retryableFailure` are **application-defined** names; Spring Web Flow does not automatically classify SQL errors or timeouts into those events.
 
-Service thật phải thực hiện:
+A real service must perform the following:
 
-- Xác thực quyền tham gia và kiểm tra lại toàn bộ dữ liệu trước khi ghi.
-- Kiểm tra workshop còn mở và số chỗ còn đủ ở ranh giới transaction, giải quyết trường hợp nhiều người đăng ký cùng lúc.
-- Áp dụng khóa idempotency `requestId` để hai lần confirm/retry của một yêu cầu logic không tạo hai bản ghi.
-- Phân biệt **kết quả nghiệp vụ `SOLD_OUT`** với **lỗi kỹ thuật**; timeout chưa thể kết luận là hết chỗ.
-- Khi commit có thể đã thành công nhưng phản hồi bị mất, tra cứu kết quả theo khóa yêu cầu trước khi cho retry.
+- Verify participation permissions and re-validate all data before writing.
+- Check that the workshop is still open and enough seats remain at the transaction boundary, handling concurrent registrations.
+- Apply the idempotency key `requestId` so two confirm/retry attempts for the same logical request do not create two records.
+- Distinguish the **`SOLD_OUT` business outcome** from **technical failures**; a timeout does not mean the workshop is sold out.
+- When a commit may have succeeded while the response was lost, look up the outcome by request key before allowing a retry.
 
-Bài dùng `temporaryFailure` cho lỗi kỹ thuật đã được phân loại và có chính sách phục hồi. Các lỗi lập trình, lỗi cấu hình hoặc exception chưa nhận diện không tự biến thành event `retryableFailure`; chúng cần đi qua cơ chế exception handling của ứng dụng. Nút “Hủy” ở màn retry chỉ dừng flow, không thể khẳng định giao dịch chưa xảy ra nếu kết quả commit chưa rõ.
+This example uses `temporaryFailure` for classified technical failures with a recovery policy. Programming bugs, configuration errors, or unrecognized exceptions do not automatically become a `retryableFailure` event; they must go through the application's exception-handling mechanism. Clicking "Cancel" on the retry screen only stops the flow and cannot guarantee that the transaction did not occur if the commit outcome is unknown.
 
-## 10. Hiểu thứ tự xử lý một event “Tiếp tục”
+## 10. Understanding the Processing Order of a "Continue" Event
 
 ```mermaid
 flowchart TD
-    A["POST tới flowExecutionUrl"] --> B["Xác định flow execution và state"]
-    B --> C["Đọc event next"]
-    C --> D["Bind các field được state cho phép"]
-    D --> E{"Binding thành công?"}
-    E -->|Không| F["Ở lại view và hiển thị lỗi"]
-    E -->|Có| G["Validation riêng cho state"]
-    G --> H{"Có lỗi?"}
-    H -->|Có| F
-    H -->|Không| I["Transition tới state tiếp theo"]
+    A["POST to flowExecutionUrl"] --> B["Resolve flow execution and state"]
+    B --> C["Read event next"]
+    C --> D["Bind fields allowed by the state"]
+    D --> E{"Binding succeeded?"}
+    E -->|No| F["Stay on view and display errors"]
+    E -->|Yes| G["State-specific validation"]
+    G --> H{"Any errors?"}
+    H -->|Yes| F
+    H -->|No| I["Transition to next state"]
 ```
 
-Ví dụ:
+Examples:
 
-1. `email=abc` tại `contactDetails` có thể bind thành String, nhưng validator trả lỗi định dạng.
-2. `seats=abc` tại `workshopSelection` gây lỗi conversion khi bind sang `int`.
-3. `seats=9` bind thành công, nhưng validator báo vượt giới hạn.
-4. `back` và `cancel` bỏ qua binding/validation do cấu hình transition.
-5. `confirm` từ `review` gọi action, còn `next` ở màn nhập không trực tiếp ghi dữ liệu.
+1. `email=abc` at `contactDetails` binds as a String, but the validator returns a format error.
+2. `seats=abc` at `workshopSelection` causes a conversion error when binding to `int`.
+3. `seats=9` binds successfully, but the validator reports an out-of-range error.
+4. `back` and `cancel` skip binding/validation due to transition configuration.
+5. `confirm` from `review` invokes the action, while `next` on input screens does not write data directly.
 
-**Mọi ràng buộc kinh doanh quan trọng cần được kiểm tra lại trong service.** Trạng thái workshop còn chỗ có thể thay đổi sau khi người dùng mở màn review; validation ở form không bảo đảm tính nhất quán transaction.
+**Every critical business constraint must be re-checked in the service.** Whether a workshop still has seats available can change after the user opens the review screen; form validation does not guarantee transactional consistency.
 
-## 11. Scope, điều hướng ngược và hết phiên
+## 11. Scopes, Back Navigation, and Session Expiration
 
-| Scope hoặc nơi lưu | Ví dụ dữ liệu | Vòng đời |
+| Scope or Storage | Example Data | Lifecycle |
 | --- | --- | --- |
-| `requestScope` | Giá trị trung gian của một request | Một lần xử lý |
-| `viewScope` | Trạng thái hiển thị phụ của một màn | Một view-state |
-| `flashScope` | Thông báo dùng ngắn hạn khi chuyển bước | Vài lần xử lý ngắn hạn theo Web Flow |
-| `flowScope` | Bản nháp `registration` và requestId | Suốt một flow execution |
-| Database | Đăng ký đã commit hoặc bản nháp dài hạn | Độc lập với flow |
+| `requestScope` | Intermediate values of a single request | One request processing cycle |
+| `viewScope` | Auxiliary display state of one screen | One view-state |
+| `flashScope` | Short-lived messages across transitions | Short-lived across Web Flow steps |
+| `flowScope` | `registration` draft and `requestId` | Entire flow execution |
+| Database | Committed registration or long-lived draft | Independent of the flow |
 
-Nút “Quay lại” trong form là **event Web Flow**, khác nút Back của trình duyệt. Trình duyệt có thể hiển thị trang HTML đã cache hoặc gửi lại URL chứa execution key cũ; cơ chế snapshot/history phụ thuộc cấu hình repository của Web Flow.
+A form "Back" button is a **Web Flow event**, distinct from the browser's Back button. The browser may display a cached HTML page or resubmit a URL containing an old execution key; snapshot/history behavior depends on Web Flow's repository configuration.
 
-Khi execution hết hạn hoặc đã kết thúc, ứng dụng nên có trang thông báo và đường bắt đầu lại rõ ràng. Nếu muốn khôi phục dữ liệu, nạp một bản nháp bền vững theo quyền truy cập; không tự dùng event từ execution cũ để thực hiện giao dịch mới.
+When an execution expires or has already ended, the application should present a clear notice page and a way to restart. If data recovery is desired, load a durable draft subject to access permissions; never reuse events from an expired execution to perform a new transaction.
 
-## 12. Kịch bản kiểm thử tích hợp hành trình
+## 12. Integration Test Scenarios for the Journey
 
-Kiểm thử cần quan sát **state đang đứng, lỗi theo field, dữ liệu trong scope và số lần service được gọi**.
+Tests should observe **the current state, per-field errors, data in scope, and the number of service invocations**.
 
-| Kịch bản | Hành động | Kỳ vọng |
+| Scenario | Action | Expected Result |
 | --- | --- | --- |
-| Khởi động flow | Start `registration` | State `contactDetails` |
-| Thiếu họ tên | `next` với họ tên trống | Giữ `contactDetails`, lỗi `fullName` |
-| Sai email | `next` với email sai | Giữ `contactDetails`, lỗi `email` |
-| Bước 1 hợp lệ | Điền đúng liên hệ → `next` | Sang `workshopSelection` dù workshop chưa chọn |
-| Không chọn workshop | `next` | Giữ `workshopSelection`, lỗi `workshopId` |
-| Nhập số chỗ sai kiểu | `seats=abc` → `next` | Lỗi binding tại `workshopSelection` |
-| Nhập quá số chỗ | `seats=9` → `next` | Lỗi validation tại `workshopSelection` |
-| Hủy khi form sai | `cancel` | `cancelled`, service chưa được gọi |
-| Quay về | `back` | `contactDetails`, giữ họ tên/email đã lưu |
-| Màn review | Workshop hợp lệ → `next` | `review`, chưa có thao tác ghi |
-| Sửa liên hệ | `editContact` từ `review` | `contactDetails`, giữ workshop và số chỗ |
-| Sửa workshop | `editWorkshop` | `workshopSelection`, giữ thông tin liên hệ |
-| Xác nhận | `confirm`, trả `CONFIRMED` | `completed`, ghi đúng một yêu cầu |
-| Hết chỗ | `confirm`, trả `SOLD_OUT` | `soldOut`, cho lựa chọn khác |
-| Lỗi tạm thời | Service ném exception đã phân loại | `temporaryFailure`, chưa khẳng định commit |
-| Retry | `retry` cùng requestId | Kết quả nhất quán, không ghi trùng |
-| Event sai state | Gửi `confirm` từ `contactDetails` | Không được vượt qua màn nhập |
-| Execution hết hạn | Gửi execution key cũ | Xử lý hết phiên, không tạo giao dịch mới |
+| Start flow | Start `registration` | State `contactDetails` |
+| Missing full name | `next` with blank full name | Stay in `contactDetails`, error on `fullName` |
+| Invalid email | `next` with invalid email | Stay in `contactDetails`, error on `email` |
+| Step 1 valid | Enter valid contact → `next` | Move to `workshopSelection` even though workshop is unselected |
+| No workshop selected | `next` | Stay in `workshopSelection`, error on `workshopId` |
+| Invalid seat type | `seats=abc` → `next` | Binding error at `workshopSelection` |
+| Too many seats | `seats=9` → `next` | Validation error at `workshopSelection` |
+| Cancel while invalid | `cancel` | `cancelled`, service not called |
+| Go back | `back` | `contactDetails`, preserves saved full name/email |
+| Review screen | Valid workshop → `next` | `review`, no write operation yet |
+| Edit contact | `editContact` from `review` | `contactDetails`, preserves workshop and seats |
+| Edit workshop | `editWorkshop` | `workshopSelection`, preserves contact details |
+| Confirm | `confirm`, returns `CONFIRMED` | `completed`, writes exactly one request |
+| Sold out | `confirm`, returns `SOLD_OUT` | `soldOut`, offers another choice |
+| Temporary failure | Service throws classified exception | `temporaryFailure`, commit not assumed |
+| Retry | `retry` with same `requestId` | Consistent result, no duplicate write |
+| Wrong-state event | Send `confirm` from `contactDetails` | Cannot bypass input screens |
+| Expired execution | Submit old execution key | Handled as expired session, no new transaction created |
 
-Mã giả một đường thành công có quay lại:
+Pseudocode for a success path with back-editing:
 
 ```text
 startFlow("registration")
@@ -625,46 +625,46 @@ submit("confirm")
   -> service.callCount == 1
 ```
 
-Đoạn trên là **pseudocode**, không phải API test chạy trực tiếp. Khi triển khai có thể dùng công cụ kiểm thử flow của Spring Web Flow kết hợp mock service. Riêng việc bảo đảm idempotency/concurrency cần test tích hợp với storage và transaction thật hoặc môi trường tương đương.
+The snippet above is **pseudocode**, not a runnable test API. In practice, you can use Spring Web Flow's flow testing utilities combined with a mock service. Specifically, verifying idempotency/concurrency requires integration tests against real storage and transactions or an equivalent environment.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-**Validator chạy toàn model ở bước đầu.** Người dùng chưa chọn workshop mà bị báo lỗi workshop ngay tại màn liên hệ. Kiểm tra cấu hình Bean Validation và sử dụng validation theo state/group đúng thời điểm.
+**Validator runs on the entire model at the first step.** The user hasn't picked a workshop yet, but gets a workshop error on the contact screen. Check Bean Validation configuration and apply per-state/per-group validation at the right step.
 
-**Quên `<binder>` ở mỗi màn.** Request có thể tác động tới property không thuộc bước hiện tại. Hạn chế whitelist field và kiểm tra quyền tại service.
+**Forgetting `<binder>` on each screen.** A request might mutate properties outside the current step. Restrict fields with a whitelist and verify permissions in the service.
 
-**Nút Hủy bị chặn.** Nếu transition hủy vẫn bind/validate form, dữ liệu sai có thể ngăn người dùng rời flow. Dùng `bind="false" validate="false"` cho nút cần rời màn không điều kiện.
+**Cancel button getting blocked.** If the cancel transition still binds/validates the form, invalid input can trap the user inside the flow. Use `bind="false" validate="false"` for buttons that must leave a screen unconditionally.
 
-**Bản nháp mất khi quay lại.** Kiểm tra việc giữ model trong flow scope; tránh tự khởi tạo object mới ở mỗi màn hay dùng session key chung.
+**Draft lost on back navigation.** Ensure the model stays in flow scope; avoid instantiating a fresh object on each screen or using a shared session key.
 
-**Trang review tự lưu dữ liệu.** Refresh/re-render có thể tạo side effect. Chỉ lưu trong action-state được gọi sau event xác nhận và có idempotency ở service.
+**Review page saving data on its own.** Refreshes or re-renders can trigger side effects. Persist only inside the action-state reached after the confirmation event, backed by idempotency in the service.
 
-**Tin rằng đã validate là chắc chắn còn chỗ.** Số chỗ có thể thay đổi sau khi kiểm tra form; service phải kiểm tra lại trong giao dịch.
+**Assuming validation guarantees seat availability.** Remaining seats can change after form validation; the service must re-check inside the transaction.
 
-**Lẫn lộn kết quả hết chỗ với timeout.** Service cần trả outcome nghiệp vụ rõ ràng hoặc lỗi kỹ thuật được phân loại; timeout có thể xảy ra sau commit.
+**Confusing sold-out outcomes with timeouts.** The service must return a clear business outcome or a classified technical error; a timeout may have happened after commit.
 
-**Tên state và view không khớp.** `view="registration/workshop"` là tên template, `id="workshopSelection"` mới là state ID. Transition `to` tham chiếu state ID, không phải đường dẫn JSP.
+**Mismatching state IDs and view names.** `view="registration/workshop"` is the template name, whereas `id="workshopSelection"` is the state ID. Transition `to` targets reference state IDs, not JSP paths.
 
-## 14. Bài thực hành mở rộng và tiêu chí hoàn thành
+## 14. Extended Practice and Completion Checklist
 
-Sau khi xây dựng flow trên, hãy thử bổ sung:
+After building the flow above, try adding:
 
-1. Màn `paymentMethod` trước `review`, có validation chỉ cho phương thức thanh toán ở màn đó.
-2. Một điều kiện phụ thuộc hai màn: workshop nâng cao yêu cầu email thuộc miền cho phép. Chọn nơi kiểm tra phù hợp và kiểm tra lại ở service.
-3. Màn `coupon` tùy chọn; mã giảm giá sai phải hiển thị lỗi mà không làm mất bản nháp.
-4. Một `subflow-state` xác minh email, định nghĩa rõ input, outcome, output và dữ liệu thuộc flow cha.
+1. A `paymentMethod` screen before `review`, with validation strictly for payment methods on that screen.
+2. A cross-screen condition: the advanced workshop requires an email from an allowed domain. Choose the appropriate place to validate and re-verify in the service.
+3. An optional `coupon` screen; an invalid discount code must display an error without losing the draft.
+4. A `subflow-state` for email verification, clearly defining input, outcomes, output, and data belonging to the parent flow.
 
-Để đánh giá bài làm, xác nhận đủ các tiêu chí:
+To evaluate your solution, verify all of these criteria:
 
-- [ ] Mỗi màn chỉ bind và validate field được thiết kế cho màn đó.
-- [ ] Lỗi chuyển đổi kiểu và lỗi quy tắc được gắn đúng field.
-- [ ] `next` chỉ đi tiếp khi bước hiện tại hợp lệ.
-- [ ] `back` và `cancel` không bị chặn bởi form sai.
-- [ ] Bản nháp được giữ khi xem lại và quay về sửa.
-- [ ] Màn review chỉ đọc dữ liệu phía server.
-- [ ] Chỉ event xác nhận mới đi tới action ghi.
-- [ ] Service xác thực quyền, kiểm tra lại điều kiện và bảo vệ transaction.
-- [ ] Retry giữ nguyên requestId, không tạo đăng ký trùng.
-- [ ] Có kiểm thử đường thành công, lỗi từng bước, lỗi kỹ thuật và hết phiên.
+- [ ] Each screen binds and validates only the fields designed for that screen.
+- [ ] Type-conversion errors and rule errors are attached to the right fields.
+- [ ] `next` advances only when the current step is valid.
+- [ ] `back` and `cancel` are not blocked by an invalid form.
+- [ ] The draft is preserved when reviewing and going back to edit.
+- [ ] The review screen only reads server-side data.
+- [ ] Only the confirmation event leads to the persistence action.
+- [ ] The service checks permissions, re-validates conditions, and guards the transaction.
+- [ ] Retries keep the same `requestId` and do not create duplicate registrations.
+- [ ] Tests cover the happy path, per-step errors, technical failures, and session expiration.
 
-Một biểu mẫu nhiều bước được thiết kế tốt phải bảo đảm cả **tính nhất quán của điều hướng** lẫn **tính nhất quán của dữ liệu**. Spring Web Flow giúp đặt state, event và transition vào một đặc tả rõ ràng; trách nhiệm của người phát triển là quy định chính xác binding, validation theo màn, phạm vi bản nháp và xử lý nghiệp vụ khi xác nhận.
+A well-designed multi-step form must guarantee both **navigation consistency** and **data consistency**. Spring Web Flow captures states, events, and transitions in a clear specification; the developer's responsibility is to define binding, per-screen validation, draft scope, and business handling upon confirmation accurately.

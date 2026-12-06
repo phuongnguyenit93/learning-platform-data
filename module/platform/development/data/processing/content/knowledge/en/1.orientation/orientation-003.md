@@ -1,45 +1,45 @@
-# Các thuật ngữ: bản ghi, tập dữ liệu, sự kiện, công đoạn và luồng xử lý
+# Terminology: record, dataset, event, stage, and pipeline
 
-> **Chương:** Định hướng  
+> **Chapter:** Orientation  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Gọi đúng tên từng thành phần của một hệ thống xử lý dữ liệu trước khi thiết kế pipeline.
+> **Focus:** Name every component of a data processing system accurately before designing a pipeline.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa và phân biệt **bản ghi (record)**, **tập dữ liệu (dataset)**, **sự kiện (event)**, **công đoạn xử lý (processing stage)** và **luồng xử lý (processing pipeline)**.
-2. Mô tả quan hệ giữa sự kiện, bản ghi, tập dữ liệu và các phép biến đổi trong pipeline.
-3. Đọc một sơ đồ pipeline, xác định nguồn, nơi nhận kết quả, khóa xử lý và các nhánh dữ liệu lỗi.
-4. Biểu diễn một pipeline nhỏ bằng Java Collections và Stream API.
-5. Nhận ra vấn đề về trạng thái, thời gian, tải và lỗi khi chuyển từ batch sang streaming hoặc xử lý phân tán.
+1. Define and distinguish **record**, **dataset**, **event**, **processing stage**, and **processing pipeline**.
+2. Describe the relationship among events, records, datasets, and transformations in a pipeline.
+3. Read a pipeline diagram, identifying sources, sinks, processing keys, and error branches.
+4. Represent a small pipeline using Java Collections and the Stream API.
+5. Recognize state, time, load, and error issues when moving from batch to streaming or distributed processing.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Giả sử tòa nhà có nhiều cảm biến gửi nhiệt độ về hệ thống. Ban quản lý muốn biết **nhiệt độ trung bình theo phòng** để theo dõi điều hòa.
+Suppose a building has multiple sensors sending temperature readings to a system. Facility management wants to know the **average temperature per room** to monitor air conditioning.
 
-Khi cảm biến gửi thông tin **“S-01 đo được 30,0°C lúc 09:01”**, hệ thống ghi nhận **một sự kiện** dưới dạng **một bản ghi** gồm các trường như mã sự kiện, mã cảm biến, thời điểm đo và nhiệt độ. Nhiều bản ghi tạo thành **tập dữ liệu**. Hệ thống thực hiện các **công đoạn** chuẩn hóa mã, kiểm tra giá trị, loại trùng, ghép thông tin phòng rồi tổng hợp. Các công đoạn kết nối với nhau thành **luồng xử lý**.
+When a sensor sends **"S-01 measured 30.0°C at 09:01"**, the system captures **an event** as **a record** containing fields such as event ID, sensor ID, measurement timestamp, and temperature. Multiple records form a **dataset**. The system runs **stages** to normalize IDs, validate values, deduplicate, join room info, and aggregate. These connected stages form a **processing pipeline**.
 
 ~~~mermaid
 flowchart LR
-    A["Sự kiện đo nhiệt độ"] --> B["Bản ghi đầu vào"]
-    B --> C["Nguồn dữ liệu"]
-    C --> D["Chuẩn hóa và kiểm tra"]
-    D --> E["Loại trùng"]
-    E --> F["Join với danh mục cảm biến"]
-    F --> G["Gom nhóm và tổng hợp"]
-    G --> H["Nhiệt độ trung bình theo phòng"]
-    D -->|Không hợp lệ| X["Ghi nhận / cách ly lỗi"]
-    F -->|Không tìm thấy mã| X
+    A["Temperature measurement event"] --> B["Input record"]
+    B --> C["Data source"]
+    C --> D["Normalize and validate"]
+    D --> E["Deduplicate"]
+    E --> F["Join with sensor catalog"]
+    F --> G["Group and aggregate"]
+    G --> H["Average temperature per room"]
+    D -->|Invalid| X["Log / quarantine errors"]
+    F -->|ID not found| X
 ~~~
 
-Sơ đồ là một pipeline cụ thể. Để đọc, triển khai hoặc kiểm thử nó, ta cần hiểu đúng vai trò của từng thuật ngữ.
+The diagram depicts a concrete pipeline. To read, implement, or test it, we must understand the exact role of each term.
 
-## 2. Bản ghi (record): một đơn vị dữ liệu có cấu trúc
+## 2. Record: a structured unit of data
 
-**Bản ghi (record)** là một đơn vị dữ liệu mô tả đối tượng, trạng thái hoặc thông tin cụ thể thông qua các **trường (field)**. Mỗi trường có tên, kiểu dữ liệu và ý nghĩa.
+A **record** is a unit of data describing an entity, state, or piece of information through **fields**. Each field has a name, a data type, and a meaning.
 
-Ví dụ bản ghi đo nhiệt độ:
+Example temperature measurement record:
 
 ~~~json
 {
@@ -50,151 +50,151 @@ Ví dụ bản ghi đo nhiệt độ:
 }
 ~~~
 
-| Trường | Kiểu dữ liệu | Ý nghĩa |
+| Field | Data type | Meaning |
 | --- | --- | --- |
-| `eventId` | Chuỗi | Mã định danh một sự kiện đo |
-| `sensorId` | Chuỗi | Mã cảm biến phát sinh phép đo |
-| `eventTime` | Thời điểm | Khi phép đo thực sự xảy ra |
-| `temperatureC` | Số | Nhiệt độ theo độ C |
+| `eventId` | String | Unique identifier of a measurement event |
+| `sensorId` | String | ID of the sensor producing the measurement |
+| `eventTime` | Timestamp | When the measurement actually occurred |
+| `temperatureC` | Number | Temperature in degrees Celsius |
 
-**Lược đồ (schema)** mô tả các trường, kiểu và ràng buộc của bản ghi. Trong ví dụ này, hệ thống có thể yêu cầu `eventId` không rỗng, `eventTime` hợp lệ và nhiệt độ ở khoảng phù hợp với loại cảm biến.
+A **schema** describes a record's fields, types, and constraints. In this example, the system may require `eventId` to be non-empty, `eventTime` to be valid, and temperature to fall within a range appropriate for the sensor type.
 
-Bản ghi có thể là một hàng trong bảng SQL, một đối tượng JSON, một dòng CSV đã được phân tích hoặc một đối tượng Java. **Bản ghi không nhất thiết là sự kiện:** hàng danh mục *“S-01 thuộc PHONG_A”* mô tả thông tin tham chiếu, chứ không khẳng định một sự kiện vừa xảy ra.
+A record can be a row in a SQL table, a JSON object, a parsed CSV line, or a Java object. **A record is not necessarily an event:** a catalog row *"S-01 belongs to PHONG_A"* describes reference information, rather than asserting that an event just happened.
 
-### Phân biệt các khóa
+### Distinguishing Keys
 
-- `eventId` nhận diện **một sự kiện đo**; hai bản ghi có cùng `eventId` có thể là việc gửi lại cùng sự kiện.
-- `sensorId` nhận diện **một cảm biến**; một cảm biến có thể phát sinh hàng triệu sự kiện.
-- `roomId` (được bổ sung sau bước join) là **khóa gom nhóm** khi tính nhiệt độ trung bình theo phòng.
+- `eventId` identifies **a measurement event**; two records with the same `eventId` may be a retransmission of the same event.
+- `sensorId` identifies **a sensor**; one sensor can generate millions of events.
+- `roomId` (added after the join step) is the **grouping key** when computing average temperature per room.
 
-Ba khóa có ba mục đích khác nhau. Nếu nhầm `sensorId` thành khóa loại trùng, pipeline sẽ bỏ gần hết các lần đo của từng cảm biến.
+Three keys serve three different purposes. If you mistake `sensorId` for the deduplication key, the pipeline will drop almost all measurements from each sensor.
 
-## 3. Tập dữ liệu (dataset): tập hợp dữ liệu trong một phạm vi
+## 3. Dataset: a collection of data within a scope
 
-**Tập dữ liệu (dataset)** là tập hợp các đơn vị dữ liệu liên quan, được tổ chức để lưu trữ, trao đổi hoặc xử lý. Dataset có thể ở dạng bảng, tệp, dữ liệu trong bộ nhớ hoặc kết quả một truy vấn. Phạm vi và thời điểm quan sát dữ liệu cần được xác định rõ.
+A **dataset** is a collection of related data units organized for storage, exchange, or processing. A dataset can take the form of a table, a file, in-memory data, or a query result. Its scope and observation point in time must be clearly defined.
 
-Ví dụ: ta lấy năm bản ghi cảm biến làm **dataset đầu vào** của một lần xử lý:
+For example, we take five sensor records as the **input dataset** for one processing run:
 
-| `eventId` | `sensorId` | `eventTime` (UTC) | `temperatureC` | Ghi chú |
+| `eventId` | `sensorId` | `eventTime` (UTC) | `temperatureC` | Notes |
 | --- | --- | --- | ---: | --- |
-| EV-001 | ` S-01 ` | 09:01 | 30.0 | Mã có khoảng trắng cần chuẩn hóa |
-| EV-002 | S-02 | 09:02 | 24.0 | Hợp lệ |
-| EV-003 | S-01 | 09:03 | 32.0 | Hợp lệ |
-| EV-004 | S-99 | 09:04 | 29.0 | Không có trong danh mục cảm biến |
-| EV-002 | S-02 | 09:02 | 24.0 | Bản ghi gửi lại của EV-002 |
+| EV-001 | ` S-01 ` | 09:01 | 30.0 | ID has whitespace needing normalization |
+| EV-002 | S-02 | 09:02 | 24.0 | Valid |
+| EV-003 | S-01 | 09:03 | 32.0 | Valid |
+| EV-004 | S-99 | 09:04 | 29.0 | Missing from sensor catalog |
+| EV-002 | S-02 | 09:02 | 24.0 | Resent record for EV-002 |
 
-Sau mỗi công đoạn, một **dataset trung gian** có thể được tạo ra: tập bản ghi đã chuẩn hóa, tập bản ghi hợp lệ hoặc tập bản ghi đã gắn mã phòng.
+After each stage, an **intermediate dataset** may be produced: the normalized record set, the valid record set, or the record set enriched with room IDs.
 
-| Thuộc tính dataset | Câu hỏi cần trả lời |
+| Dataset property | Questions to answer |
 | --- | --- |
-| **Schema** | Có những trường nào, kiểu gì, trường nào có thể thiếu? |
-| **Phạm vi** | Dữ liệu thuộc ngày nào, phòng nào hoặc phiên bản nào? |
-| **Khóa** | Trường nào định danh, nối nguồn hay gom nhóm? |
-| **Chất lượng** | Có bản ghi trùng, null, sai định dạng hoặc thiếu tham chiếu không? |
-| **Nguồn gốc** | Dữ liệu từ đâu, nhận và cập nhật khi nào? |
-| **Đơn vị** | Nhiệt độ là °C hay °F, số tiền là VND hay USD? |
+| **Schema** | Which fields exist, what are their types, which fields can be missing? |
+| **Scope** | Which date, room, or version does the data belong to? |
+| **Keys** | Which fields identify records, join sources, or group data? |
+| **Quality** | Are there duplicates, nulls, malformed values, or missing references? |
+| **Lineage** | Where did the data come from, when was it received and updated? |
+| **Units** | Is temperature in °C or °F, is money in VND or USD? |
 
-Trong Java, `List<Reading>` có thể biểu diễn một dataset hữu hạn; `Map<String, String>` có thể biểu diễn một dataset tra cứu. Dataset không nhất thiết là một tệp vật lý hay một bảng SQL duy nhất.
+In Java, `List<Reading>` can represent a finite dataset; `Map<String, String>` can represent a lookup dataset. A dataset is not necessarily a physical file or a single SQL table.
 
-**Dataset và luồng sự kiện không đồng nghĩa.** Dataset thường được xem là tập dữ liệu theo một phạm vi hoặc thời điểm; một nguồn streaming có thể tiếp tục phát sinh bản ghi **chưa biết trước điểm kết thúc**. Ta vẫn có thể tạo các dataset hữu hạn từ những khoảng thời gian hoặc cửa sổ của luồng sự kiện đó.
+**Dataset and event stream are not synonymous.** A dataset is usually viewed as a collection within a scope or point in time; a streaming source can continue emitting records **with no predetermined endpoint**. You can still form finite datasets from time intervals or windows of that event stream.
 
-## 4. Sự kiện (event): thông tin về điều đã xảy ra
+## 4. Event: information about something that happened
 
-**Sự kiện (event)** biểu thị một điều đã xảy ra, thường gắn với thời điểm và đối tượng phát sinh. Ví dụ:
+An **event** represents something that happened, usually associated with a timestamp and an originating entity. For example:
 
-- Cảm biến S-01 đo nhiệt độ 30°C lúc 09:01.
-- Đơn hàng O-100 được tạo lúc 10:15.
-- Người dùng nhấn nút thanh toán lúc 10:16.
-- Yêu cầu hủy đơn được tiếp nhận lúc 10:17.
+- Sensor S-01 measured temperature 30°C at 09:01.
+- Order O-100 was created at 10:15.
+- A user clicked the pay button at 10:16.
+- An order cancellation request was received at 10:17.
 
-Sự kiện thường được **biểu diễn thành bản ghi sự kiện**. Tuy nhiên:
+Events are typically **represented as event records**. However:
 
-> **Sự kiện** nói về điều đã xảy ra; **bản ghi** là cách hệ thống biểu diễn và lưu trữ thông tin về điều đó.
+> An **event** refers to what happened; a **record** is how the system represents and stores information about it.
 
-Một sự kiện có thể được gửi qua mạng nhiều lần và tạo thành nhiều bản ghi đầu vào. Ngược lại, bản ghi tổng hợp *“nhiệt độ trung bình PHONG_A = 31°C”* là kết quả tính toán, không nhất thiết là một sự kiện đo từ cảm biến.
+One event can be transmitted over the network multiple times and result in multiple input records. Conversely, an aggregated record *"average temperature PHONG_A = 31°C"* is a computed result, not necessarily a measurement event from a sensor.
 
-### Ba loại thời điểm thường gặp
+### Three Common Types of Timestamps
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Event time** | Thời điểm sự kiện thực sự xảy ra | Cảm biến đo lúc 09:01 |
-| **Ingestion time** | Thời điểm hệ thống nhận sự kiện | Máy chủ nhận lúc 09:01:03 |
-| **Processing time** | Thời điểm chương trình xử lý sự kiện | Pipeline xử lý lúc 09:01:05 |
+| **Event time** | When the event actually occurred | Sensor measured at 09:01 |
+| **Ingestion time** | When the system received the event | Server received at 09:01:03 |
+| **Processing time** | When the program processes the event | Pipeline processed at 09:01:05 |
 
-Chúng **không nhất thiết trùng nhau**. Khi mạng mất kết nối, phép đo lúc 09:01 có thể chỉ được nhận lúc 09:08. Nếu tính báo cáo theo thời gian đo, pipeline phải có quy tắc đối với **sự kiện đến muộn**.
+They **do not necessarily coincide**. When a network connection drops, a measurement taken at 09:01 might only be received at 09:08. If reports are computed by measurement time, the pipeline must have rules for **late-arriving events**.
 
-### Phân biệt sự kiện, lệnh và trạng thái
+### Distinguishing Events, Commands, and State
 
-- **Lệnh (command)** diễn đạt yêu cầu hành động: *“Hãy bật điều hòa phòng A.”*
-- **Sự kiện (event)** ghi nhận điều đã xảy ra: *“Điều hòa phòng A đã bật.”*
-- **Trạng thái (state)** mô tả hoặc lưu tình hình hiện tại: *“Điều hòa phòng A đang bật.”*
+- A **command** expresses a request for action: *"Turn on the AC in room A."*
+- An **event** records what happened: *"The AC in room A turned on."*
+- **State** describes or stores the current situation: *"The AC in room A is currently on."*
 
-Lệnh có thể thất bại và không tạo sự kiện thành công. Trạng thái có thể được cập nhật từ nhiều sự kiện; ba khái niệm có quan hệ nhưng không thay thế nhau.
+A command can fail and produce no success event. State can be updated from multiple events; the three concepts are related but not interchangeable.
 
-## 5. Công đoạn xử lý (processing stage): một bước có trách nhiệm riêng
+## 5. Processing Stage: a step with a distinct responsibility
 
-**Công đoạn xử lý (processing stage)** là một bước nhận dữ liệu đầu vào, thực hiện một nhiệm vụ đã định rồi chuyển dữ liệu hoặc kết quả đến công đoạn tiếp theo. Một công đoạn có thể có nhiều đầu vào và nhiều đầu ra.
+A **processing stage** is a step that receives input data, performs a defined task, and passes data or results to the next stage. A stage can have multiple inputs and multiple outputs.
 
-| Công đoạn | Đầu vào | Nhiệm vụ | Đầu ra |
+| Stage | Input | Task | Output |
 | --- | --- | --- | --- |
-| **Chuẩn hóa** | Bản ghi gốc | Cắt khoảng trắng, chuẩn mã cảm biến | Bản ghi đồng nhất |
-| **Kiểm tra / lọc** | Bản ghi chuẩn hóa | Kiểm tra khóa, giá trị và điều kiện | Bản ghi hợp lệ; bản ghi lỗi |
-| **Loại trùng** | Bản ghi hợp lệ | Chỉ tính một lần mỗi `eventId` | Sự kiện duy nhất |
-| **Join** | Sự kiện + danh mục cảm biến | Bổ sung `roomId` theo `sensorId` | Bản ghi đã biết phòng |
-| **Gom nhóm** | Bản ghi có `roomId` | Tập hợp các phép đo cùng phòng | Nhóm theo phòng |
-| **Tổng hợp** | Các nhóm | Đếm và tính trung bình | Chỉ số theo phòng |
-| **Ghi kết quả** | Chỉ số theo phòng | Lưu hoặc xuất kết quả | Bảng chỉ số / dashboard |
+| **Normalize** | Raw records | Trim whitespace, standardize sensor IDs | Uniform records |
+| **Validate / Filter** | Normalized records | Check keys, values, and conditions | Valid records; error records |
+| **Deduplicate** | Valid records | Count each `eventId` only once | Unique events |
+| **Join** | Events + sensor catalog | Add `roomId` via `sensorId` | Records enriched with room |
+| **Group** | Records with `roomId` | Collect measurements for the same room | Groups by room |
+| **Aggregate** | Groups | Count and compute average | Metrics per room |
+| **Write output** | Metrics per room | Store or emit results | Metrics table / dashboard |
 
-Một phép `map` hoặc `filter` trong Java có thể hiện thực một phần việc của stage. Nhưng **stage ở mức thiết kế không bắt buộc tương ứng một dòng mã, một hàm hay một máy chủ**. Một stage có thể gộp nhiều phép toán, chạy song song hoặc tách nhiều nhánh.
+A `map` or `filter` operation in Java can implement part of a stage's work. However, **a stage at the design level does not have to map 1-to-1 to a line of code, a function, or a server**. A stage can combine multiple operations, run in parallel, or split into multiple branches.
 
-### Stateless và stateful
+### Stateless and Stateful
 
-- **Stateless (không trạng thái):** xử lý từng bản ghi dựa trên dữ liệu của chính nó cùng quy tắc cố định, ví dụ xóa khoảng trắng trong `sensorId`.
-- **Stateful (có trạng thái):** phải nhớ thông tin từ bản ghi trước hoặc dữ liệu bên ngoài, ví dụ loại trùng theo `eventId`, đếm số lần đo theo phòng hay tính trung bình trong cửa sổ thời gian.
+- **Stateless:** processes each record based solely on its own data and fixed rules, e.g., trimming whitespace in `sensorId`.
+- **Stateful:** must remember information from previous records or external data, e.g., deduplicating by `eventId`, counting measurements per room, or computing averages over a time window.
 
-Join với một `Map` danh mục cố định có thể được triển khai như tra cứu cho từng bản ghi. Khi danh mục thay đổi theo thời gian, phải quy định sử dụng phiên bản danh mục nào, để kết quả có thể kiểm chứng và tái lập.
+Joining against a fixed catalog `Map` can be implemented as a per-record lookup. When the catalog changes over time, you must specify which catalog version is used so results are verifiable and reproducible.
 
-## 6. Luồng xử lý (processing pipeline): đường đi từ nguồn đến kết quả
+## 6. Processing Pipeline: the path from source to result
 
-**Luồng xử lý (processing pipeline)** là tập hợp các công đoạn kết nối với nhau theo đường đi dữ liệu, từ **nguồn (source)** đến **đích nhận kết quả (sink)**, nhằm giải quyết một mục tiêu xử lý xác định.
+A **processing pipeline** is a set of stages connected along a data path, from **source** to **sink**, to fulfill a specific processing goal.
 
-Một pipeline cần trả lời những câu hỏi:
+A pipeline must answer these questions:
 
-1. **Nguồn vào là gì?** Tệp, bảng dữ liệu, API, hàng đợi thông điệp hay luồng sự kiện?
-2. **Mỗi công đoạn làm gì?** Chuẩn hóa, lọc, biến đổi, join, nhóm, tổng hợp?
-3. **Dữ liệu đi đâu?** Bản ghi hợp lệ, bản ghi lỗi, trường hợp thiếu tham chiếu?
-4. **Kết quả ghi ở đâu?** Bảng số liệu, tệp, dịch vụ API hay hệ thống cảnh báo?
-5. **Kiểm chứng ra sao?** Schema, số lượng, trùng lặp, công thức, độ trễ?
+1. **What are the input sources?** Files, database tables, APIs, message queues, or event streams?
+2. **What does each stage do?** Normalize, filter, transform, join, group, aggregate?
+3. **Where does the data go?** Valid records, error records, missing-reference cases?
+4. **Where are results written?** Metrics tables, files, API services, or alerting systems?
+5. **How is it verified?** Schema, counts, duplicates, formulas, latency?
 
-Pipeline thường được vẽ thành một chuỗi bước, nhưng cũng có thể **rẽ nhánh, hợp nhánh hoặc có nhiều nguồn**. Join là ví dụ về công đoạn cần hai nguồn:
+A pipeline is often drawn as a linear sequence of steps, but it can also **branch, merge, or have multiple sources**. A join is an example of a stage requiring two sources:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn sự kiện cảm biến"] --> B["Chuẩn hóa"]
-    B --> C{"Dữ liệu hợp lệ?"}
-    C -->|Không| X["Bản ghi lỗi / quarantine"]
-    C -->|Có| D["Loại trùng theo eventId"]
-    E["Dataset danh mục cảm biến"] --> F["Join theo sensorId"]
+    A["Sensor event source"] --> B["Normalize"]
+    B --> C{"Valid data?"}
+    C -->|No| X["Error records / quarantine"]
+    C -->|Yes| D["Deduplicate by eventId"]
+    E["Sensor catalog dataset"] --> F["Join by sensorId"]
     D --> F
-    F --> G["Gom nhóm theo roomId"]
-    G --> H["Tính số đo và trung bình"]
-    H --> I["Sink: bảng chỉ số theo phòng"]
+    F --> G["Group by roomId"]
+    G --> H["Compute count and average"]
+    H --> I["Sink: room metrics table"]
 ~~~
 
-**Pipeline** là toàn bộ tổ chức các công đoạn; **stage** là một bước có nhiệm vụ riêng. **Data flow** mô tả đường dữ liệu di chuyển giữa chúng. **Event stream** là nguồn sự kiện có thể đến liên tục. Các nghĩa của từ “luồng” có liên hệ nhưng không đồng nhất.
+**Pipeline** is the overall organization of stages; **stage** is a step with a distinct responsibility. **Data flow** describes the path data travels between them. **Event stream** is an event source that may arrive continuously. These terms are related but not identical.
 
-## 7. Java 17: liên kết năm thuật ngữ trong một ví dụ
+## 7. Java 17: Connecting All Five Terms in One Example
 
-Đoạn mã sau mô phỏng **batch hữu hạn** gồm năm bản ghi sự kiện cảm biến. Stage lọc chỉ chấp nhận nhiệt độ từ -40°C đến 100°C (giả định của bài) và mã cảm biến đã có trong danh mục. Sự kiện có `eventId` lặp lại chỉ được tính một lần; sau đó join mã phòng và tính trung bình.
+The following code simulates a **finite batch** of five sensor event records. The filter stage accepts only temperatures between -40°C and 100°C (the lesson's assumption) and sensor IDs present in the catalog. Events with repeated `eventId` are counted only once; then room IDs are joined and averages computed.
 
-**Danh mục cảm biến:**
+**Sensor catalog:**
 
 | `sensorId` | `roomId` |
 | --- | --- |
 | S-01 | PHONG_A |
 | S-02 | PHONG_B |
 
-Lưu mã thành tệp **ProcessingTermsDemo.java**:
+Save the code as **ProcessingTermsDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -203,19 +203,19 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public class ProcessingTermsDemo {
-    // Record: cau truc mot ban ghi su kien do nhiet do.
+    // Record: structure of a temperature measurement event record.
     record Reading(String eventId, String sensorId,
                    Instant eventTime, double temperatureC) {}
 
     public static void main(String[] args) {
-        // Dataset tra cuu: sensorId -> roomId.
+        // Lookup dataset: sensorId -> roomId.
         Map<String, String> roomBySensor = Map.of(
             "S-01", "PHONG_A",
             "S-02", "PHONG_B"
         );
 
-        // Dataset dau vao: 5 ban ghi, gom mot ban ghi thieu tham chieu
-        // va mot ban ghi gui lai cua su kien EV-002.
+        // Input dataset: 5 records, including one missing reference
+        // and one retransmission of event EV-002.
         List<Reading> input = List.of(
             new Reading("EV-001", " S-01 ",
                 Instant.parse("2026-11-01T09:01:00Z"), 30.0),
@@ -229,7 +229,7 @@ public class ProcessingTermsDemo {
                 Instant.parse("2026-11-01T09:02:00Z"), 24.0)
         );
 
-        // Stage 1, 2: chuan hoa va loc ban ghi.
+        // Stage 1, 2: normalize and filter records.
         List<Reading> valid = input.stream()
             .map(e -> new Reading(
                 e.eventId().trim().toUpperCase(Locale.ROOT),
@@ -245,7 +245,7 @@ public class ProcessingTermsDemo {
                 && roomBySensor.containsKey(e.sensorId()))
             .toList();
 
-        // Stage 3: loai trung theo eventId.
+        // Stage 3: deduplicate by eventId.
         Map<String, Reading> unique = valid.stream()
             .collect(Collectors.toMap(
                 Reading::eventId,
@@ -254,7 +254,7 @@ public class ProcessingTermsDemo {
                 LinkedHashMap::new
             ));
 
-        // Stage 4-6: join roomId, group va aggregate (trung binh).
+        // Stage 4-6: join roomId, group, and aggregate (average).
         Map<String, Double> avgByRoom = unique.values().stream()
             .collect(Collectors.groupingBy(
                 e -> roomBySensor.get(e.sensorId()),
@@ -262,7 +262,7 @@ public class ProcessingTermsDemo {
                 Collectors.averagingDouble(Reading::temperatureC)
             ));
 
-        // Sink minh hoa: in ket qua.
+        // Illustrative sink: print results.
         avgByRoom.forEach((room, avg) ->
             System.out.printf(Locale.ROOT, "%s: %.1f C%n", room, avg)
         );
@@ -271,14 +271,14 @@ public class ProcessingTermsDemo {
 }
 ~~~
 
-Chạy ví dụ:
+Run the example:
 
 ~~~bash
 javac ProcessingTermsDemo.java
 java ProcessingTermsDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PHONG_A: 31.0 C
@@ -286,77 +286,77 @@ PHONG_B: 24.0 C
 Unique valid events: 3
 ~~~
 
-**Liên hệ thuật ngữ với mã nguồn:**
+**Mapping terms to source code:**
 
-| Thuật ngữ | Biểu hiện trong chương trình |
+| Term | Representation in the program |
 | --- | --- |
-| **Record** | Mỗi đối tượng `Reading` có bốn trường |
-| **Dataset** | `input`, `valid`, `unique.values()` và `roomBySensor` |
-| **Event** | Mỗi lần cảm biến thực sự đo; EV-002 bị gửi lại nhưng vẫn là cùng một sự kiện |
-| **Stage** | Chuẩn hóa/lọc; loại trùng; join/gom nhóm/tổng hợp |
-| **Pipeline** | Đường dữ liệu từ `input` qua các công đoạn tới kết quả in ra |
+| **Record** | Each `Reading` object with four fields |
+| **Dataset** | `input`, `valid`, `unique.values()`, and `roomBySensor` |
+| **Event** | Each actual sensor measurement; EV-002 is resent but remains the same event |
+| **Stage** | Normalization/filtering; deduplication; join/grouping/aggregation |
+| **Pipeline** | Data path from `input` through the stages to the printed output |
 
-Ở đây, `input.stream()` là **Java Stream API** để duyệt và biến đổi dữ liệu của một `List` trong một lượt chạy. Nó **không tự biến chương trình thành hệ thống streaming liên tục**, cũng không tự cung cấp lưu trạng thái bền vững, checkpoint, chạy phân tán hay backpressure.
+Here, `input.stream()` is the **Java Stream API** used to iterate over and transform a `List`'s data in a single pass. It **does not automatically make the program a continuous streaming system**, nor does it provide durable state storage, checkpointing, distributed execution, or backpressure.
 
-**Giới hạn của ví dụ:** Các chuỗi đầu vào được giả định không null; hệ thống thực cần kiểm tra null trước `trim()`. Hai bản ghi trùng `eventId` nhưng có nội dung khác nhau phải được phát hiện và giải quyết theo quy tắc. Cần lưu bản ghi bị loại kèm lý do thay vì bỏ qua im lặng. Việc giữ `unique` trong bộ nhớ chỉ loại trùng trong một lần chạy, không bảo đảm không tính lại dữ liệu khi chương trình khởi động lại.
+**Limitations of the example:** Input strings are assumed non-null; real systems must check for null before calling `trim()`. Two records sharing an `eventId` with different payloads must be detected and resolved by rule. Rejected records should be persisted with reasons rather than silently dropped. Keeping `unique` in memory only deduplicates within a single run and does not prevent recounting data after a program restart.
 
-## 8. Khi xử lý theo batch, streaming và phân tán
+## 8. When Processing in Batch, Streaming, and Distributed Mode
 
-Các thuật ngữ nền tảng vẫn giữ nguyên; khác biệt nằm ở cách các nguồn, stage và trạng thái được triển khai:
+The foundational terms stay the same; the differences lie in how sources, stages, and state are implemented:
 
-| Khía cạnh | Batch trên tập hữu hạn | Streaming liên tục | Xử lý phân tán |
+| Aspect | Batch on finite sets | Continuous streaming | Distributed processing |
 | --- | --- | --- | --- |
-| **Bản ghi / sự kiện** | Đọc nhiều bản ghi theo một đợt | Nhận bản ghi sự kiện theo thời gian | Bản ghi phân tới nhiều tiến trình hoặc máy |
-| **Dataset** | Tập dữ liệu của một kỳ/lần chạy | Có thể là một cửa sổ hoặc trạng thái cập nhật liên tục | Dataset có thể được phân vùng |
-| **Stage** | Chạy khi lô được kích hoạt | Thường hoạt động lâu dài hoặc theo micro-batch | Có thể là nhiều tác vụ song song |
-| **Pipeline** | Theo lịch hoặc yêu cầu | Liên tục nhận sự kiện mới | Các công đoạn trao đổi dữ liệu qua mạng |
-| **Vấn đề nổi bật** | Tái chạy, đối soát, dữ liệu đến muộn | Trạng thái, sự kiện trễ, backpressure, retry | Phân vùng khóa, đồng bộ, lỗi nút và khôi phục |
+| **Records / events** | Read many records in one batch | Receive event records over time | Records distributed across multiple processes or machines |
+| **Dataset** | Data collection for a period/run | Can be a window or continuously updated state | Dataset may be partitioned |
+| **Stage** | Runs when the batch is triggered | Typically long-running or micro-batch | Can be multiple parallel tasks |
+| **Pipeline** | Scheduled or on-demand | Continuously receives new events | Stages exchange data over the network |
+| **Key issues** | Reruns, reconciliation, late data | State, late events, backpressure, retries | Key partitioning, synchronization, node failures, and recovery |
 
-**Batch** và **streaming** mô tả cách xử lý dữ liệu theo thời gian; **phân tán** mô tả cách tổ chức tài nguyên tính toán. Một hệ thống có thể vừa batch vừa phân tán hoặc vừa streaming vừa phân tán.
+**Batch** and **streaming** describe how data is processed over time; **distributed** describes how compute resources are organized. A system can be both batch and distributed, or both streaming and distributed.
 
-Với ví dụ cảm biến, nếu cần trung bình nhiệt độ **mỗi 5 phút**, pipeline phải xác định cửa sổ theo **event time** hay **processing time**. Phép đo lúc 09:03 nhận được lúc 09:08 có thể làm thay đổi kết quả cửa sổ 09:00–09:05. Chính sách **watermark**, dữ liệu trễ và thời điểm chốt/cập nhật cửa sổ cần được làm rõ.
+In the sensor example, if average temperature is needed **every 5 minutes**, the pipeline must define windows by **event time** or **processing time**. A measurement at 09:03 received at 09:08 can change the 09:00–09:05 window result. **Watermark**, late-data, and window finalization/update policies must be specified.
 
-Khi phân tán, công đoạn loại trùng theo `eventId` và tổng hợp theo `roomId` cần bảo đảm các bản ghi liên quan đến cùng khóa được xử lý nhất quán. Nếu tốc độ dữ liệu vào vượt tốc độ xử lý ở phía sau, hệ thống cần **điều tiết tải (backpressure)**. Khi phải **retry** sau lỗi, cùng một sự kiện có thể được nhận lại; thiết kế cần tránh tính trùng và có cơ chế khôi phục trạng thái.
+When distributed, deduplication by `eventId` and aggregation by `roomId` must ensure records related to the same key are processed consistently. If incoming data rate exceeds downstream processing capacity, the system needs **backpressure**. When **retrying** after an error, the same event may be redelivered; the design must prevent duplicate counting and provide state recovery mechanisms.
 
-## 9. Các nhầm lẫn cần tránh
+## 9. Common Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Mọi bản ghi đều là sự kiện.” | Bản ghi là hình thức biểu diễn; bản ghi tham chiếu hoặc tổng hợp không nhất thiết là sự kiện. |
-| “Hai bản ghi đầu vào luôn là hai sự kiện khác nhau.” | Một sự kiện có thể gửi lại và xuất hiện thành nhiều bản ghi. |
-| “`sensorId` là khóa duy nhất của sự kiện.” | `sensorId` định danh cảm biến, `eventId` định danh lần đo; một cảm biến tạo nhiều sự kiện. |
-| “Dataset luôn là một file CSV.” | Dataset có thể được biểu diễn bằng tệp, bảng, bộ nhớ hoặc kết quả truy vấn. |
-| “Một stage phải ứng với một dòng code.” | Stage được xác định bằng trách nhiệm xử lý, không phải số dòng hay số máy. |
-| “Pipeline luôn là một chuỗi thẳng.” | Pipeline có thể có nhiều nguồn, nhánh, hợp nhánh và đường lỗi. |
-| “Java Stream API đồng nghĩa với hệ thống stream processing.” | Java Stream API cung cấp phép biến đổi trên nguồn dữ liệu; xử lý sự kiện liên tục còn có vấn đề trạng thái, thời gian và lỗi. |
-| “Chạy thành công nghĩa là tính đúng.” | Phải kiểm tra số lượng, hợp lệ, trùng lặp, join, phép tổng hợp và độ mới kết quả. |
+| "Every record is an event." | A record is a representation format; reference or summary records are not necessarily events. |
+| "Two input records are always two different events." | One event can be resent and appear as multiple records. |
+| "`sensorId` is the unique key of an event." | `sensorId` identifies the sensor, `eventId` identifies the measurement; one sensor generates many events. |
+| "A dataset is always a CSV file." | A dataset can be represented as a file, table, in-memory collection, or query result. |
+| "One stage must correspond to one line of code." | A stage is defined by processing responsibility, not lines of code or number of machines. |
+| "A pipeline is always a straight line." | A pipeline can have multiple sources, branches, merges, and error paths. |
+| "Java Stream API is synonymous with a stream processing system." | Java Stream API provides transformation operators on a data source; continuous event processing also involves state, time, and fault tolerance. |
+| "Running successfully means computing accurately." | You must verify counts, validity, duplicates, joins, aggregation formulas, and result freshness. |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Dữ liệu `{"sensorId":"S-01","roomId":"PHONG_A"}` là bản ghi hay sự kiện? Vì sao?
-2. Vì sao bảng đầu vào có **5 bản ghi** nhưng chỉ **3 sự kiện hợp lệ và duy nhất** được dùng để tính trung bình?
-3. Dùng `eventId`, `sensorId` hay `roomId` cho các việc: (a) loại trùng sự kiện, (b) join danh mục, (c) tổng hợp theo phòng?
-4. Nếu thêm stage **đổi từ độ C sang độ F**, công đoạn này thường là stateless hay stateful? Nêu công thức.
-5. Sự kiện xảy ra lúc 09:04 nhưng đến hệ thống lúc 09:07. Phải quy định gì trước khi tính trung bình trong cửa sổ 09:00–09:05?
-6. Có thể coi `List.stream()` là hệ thống streaming phân tán không? Giải thích.
+1. Is `{"sensorId":"S-01","roomId":"PHONG_A"}` a record or an event? Why?
+2. Why does the input table have **5 records** while only **3 valid, unique events** are used to compute the average?
+3. Should you use `eventId`, `sensorId`, or `roomId` for: (a) event deduplication, (b) catalog join, (c) room aggregation?
+4. If you add a stage to **convert Celsius to Fahrenheit**, is this stage usually stateless or stateful? Give the formula.
+5. An event occurs at 09:04 but reaches the system at 09:07. What must be specified before computing the average for the 09:00–09:05 window?
+6. Can `List.stream()` be considered a distributed streaming system? Explain.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Đó là **một bản ghi thông tin tham chiếu** về cảm biến và phòng; nó không tự ghi nhận một sự việc mới xảy ra.
-2. `EV-004` không có cảm biến tương ứng trong danh mục; `EV-002` xuất hiện hai lần. Sau khi loại một bản ghi không hợp lệ và một bản ghi gửi lại, còn `EV-001`, `EV-002`, `EV-003`.
+1. It is **a reference record** about a sensor and a room; it does not itself record a new occurrence.
+2. `EV-004` has no matching sensor in the catalog; `EV-002` appears twice. After excluding one invalid record and one duplicate, `EV-001`, `EV-002`, and `EV-003` remain.
 3. (a) `eventId`; (b) `sensorId`; (c) `roomId`.
-4. Thông thường là **stateless** vì xử lý từng giá trị độc lập: **°F = °C × 9/5 + 32**.
-5. Chọn event time hay processing time, quy định nhận dữ liệu trễ và cách cập nhật/chốt cửa sổ.
-6. **Không.** `List.stream()` là các phép xử lý trên nguồn Java; streaming phân tán cần thêm nguồn liên tục, điều phối, quản lý trạng thái, thời gian, tải và lỗi.
+4. Typically **stateless** because each value is processed independently: **°F = °C × 9/5 + 32**.
+5. Choose event time or processing time, and define policies for accepting late data and updating/finalizing windows.
+6. **No.** `List.stream()` is a set of processing operations on a Java source; distributed streaming also requires continuous sources, coordination, and state, time, load, and failure management.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Bản ghi (record):** đơn vị dữ liệu gồm các trường.
-- **Tập dữ liệu (dataset):** tập hợp các đơn vị dữ liệu được tổ chức để lưu trữ hoặc xử lý.
-- **Sự kiện (event):** điều đã xảy ra, thường được biểu diễn bằng bản ghi sự kiện.
-- **Công đoạn (stage):** bước xử lý có trách nhiệm rõ ràng và đầu vào/đầu ra xác định.
-- **Luồng xử lý (pipeline):** các công đoạn kết nối từ nguồn tới kết quả, có thể gồm nhiều nguồn và nhánh lỗi.
+- **Record:** a data unit consisting of fields.
+- **Dataset:** a collection of data units organized for storage or processing.
+- **Event:** something that happened, typically represented by an event record.
+- **Stage:** a processing step with clear responsibility and defined inputs/outputs.
+- **Pipeline:** connected stages from source to result, potentially including multiple sources and error branches.
 
-Trong module **DATA_PROCESSING**, năm khái niệm này là nền tảng chung để thiết kế pipeline **chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp** bằng **Java Collections và Stream API**, rồi mở rộng sang **batch, streaming, xử lý phân tán, quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả**.
+In the **DATA_PROCESSING** module, these five concepts form the shared foundation for designing pipelines to **normalize, filter, transform, group, join, and aggregate** using **Java Collections and the Stream API**, and then scaling to **batch, streaming, distributed processing, state management, time windows, backpressure, error handling, and result verification**.

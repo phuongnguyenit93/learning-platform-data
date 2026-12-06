@@ -1,58 +1,58 @@
-# Thiết lập SSH key, tài khoản kết nối và kiểm tra host key trong Ansible
+# Configuring SSH Keys, Connection Accounts, and Host Key Checking in Ansible
 
-## 1. Kết nối SSH nằm ở đâu trong quy trình Ansible?
+## 1. Where Does SSH Connection Fit in the Ansible Workflow?
 
-Trong một hệ thống tự động hóa cấu hình, **Ansible control node** (máy điều khiển) đọc inventory và playbook, rồi kết nối đến **managed nodes** (máy được quản lý) để thực thi tác vụ. Đối với phần lớn máy Linux/Unix, Ansible dùng SSH làm phương thức kết nối phổ biến. Trên Windows, thiết bị mạng hoặc hệ thống dùng API, Ansible có thể dùng các connection plugin khác; bài này tập trung vào **SSH đến máy Linux/Unix**.
+In a configuration automation system, the **Ansible control node** reads the inventory and playbook, then connects to the **managed nodes** to execute tasks. For most Linux/Unix machines, Ansible uses SSH as the standard connection method. On Windows, network devices, or API-driven systems, Ansible can use other connection plugins; this lesson focuses on **SSH to Linux/Unix machines**.
 
-Ví dụ, một nhóm vận hành muốn cấu hình Nginx trên 30 máy web. Trước khi chạy module cài gói, Ansible cần trả lời được những câu hỏi:
+For example, an operations team wants to configure Nginx on 30 web servers. Before running the package installation module, Ansible needs to answer these questions:
 
-1. Máy điều khiển sẽ kết nối tới **địa chỉ và cổng** nào?
-2. Ansible đăng nhập bằng **tài khoản SSH** nào trên máy đích?
-3. Máy đích sẽ xác thực tài khoản đó bằng **public key** tương ứng với private key nào?
-4. Máy điều khiển xác minh đang nói chuyện với **đúng máy chủ SSH** bằng cách nào?
-5. Sau khi đăng nhập, tác vụ nào cần **nâng quyền** để thay đổi hệ thống?
+1. Which **address and port** will the control node connect to?
+2. Which **SSH account** on the target machine does Ansible log in with?
+3. Which **public key** corresponding to which private key will the target machine use to authenticate that account?
+4. How does the control node verify that it is talking to the **right SSH server**?
+5. After logging in, which tasks need **privilege escalation** to modify the system?
 
-Các lớp này khác nhau, dù đều có chữ “key” hoặc “user”:
+These layers are distinct, even though they all contain the word "key" or "user":
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| **SSH user** | Tài khoản mà Ansible đăng nhập trên máy đích | `deploy` |
-| **User private key / public key** | Chứng minh người dùng có quyền đăng nhập; private key giữ ở control node, public key được cấp phép ở máy đích | `id_ed25519_ansible` và `id_ed25519_ansible.pub` |
-| **SSH host key** | Cho phép SSH client kiểm tra danh tính **máy chủ**, chống kết nối nhầm hoặc bị giả mạo | Khóa công khai `ssh_host_ed25519_key.pub` của máy đích |
-| **Privilege escalation (`become`)** | Chạy một số tác vụ với quyền cao hơn **sau khi SSH đã thành công** | `sudo` để cài package |
+| **SSH user** | The account Ansible logs into on the target machine | `deploy` |
+| **User private key / public key** | Proves the user has login permission; the private key is kept on the control node, and the public key is authorized on the target machine | `id_ed25519_ansible` and `id_ed25519_ansible.pub` |
+| **SSH host key** | Allows the SSH client to verify the **server's** identity, preventing misconnection or spoofing | The target machine's `ssh_host_ed25519_key.pub` public key |
+| **Privilege escalation (`become`)** | Runs certain tasks with higher privileges **after SSH has succeeded** | `sudo` to install packages |
 
-> **Nguyên tắc cốt lõi:** User key trả lời “Tôi là ai và được phép đăng nhập không?”; host key trả lời “Máy chủ tôi đang kết nối có đúng là máy chủ đã được xác minh không?”. Hai cơ chế không thay thế nhau.
+> **Core principle:** The user key answers "Who am I and am I allowed to log in?"; the host key answers "Is the server I am connecting to actually the verified server?". The two mechanisms do not replace each other.
 
-Sơ đồ luồng kết nối:
+Connection flow diagram:
 
 ~~~mermaid
 flowchart LR
-    A["Ansible control node<br/>private key + known_hosts"] -->|"SSH đến host:port"| B["sshd trên managed node<br/>host private key"]
-    B -->|"Trình bày host key"| A
-    A -->|"Kiểm tra danh tính host"| C{"Host key khớp<br/>nguồn tin cậy?"}
-    C -->|"Không"| D["Dừng và xác minh"]
-    C -->|"Có"| E["Xác thực user key<br/>qua authorized_keys"]
-    E --> F["Thực thi task bằng SSH user"]
-    F -->|"Task cần quyền cao"| G["sudo / become"]
+    A["Ansible control node<br/>private key + known_hosts"] -->|"SSH to host:port"| B["sshd on managed node<br/>host private key"]
+    B -->|"Presents host key"| A
+    A -->|"Verifies host identity"| C{"Host key matches<br/>trusted source?"}
+    C -->|"No"| D["Stop and verify"]
+    C -->|"Yes"| E["Authenticate user key<br/>via authorized_keys"]
+    E --> F["Execute task as SSH user"]
+    F -->|"Task requires elevated privileges"| G["sudo / become"]
 ~~~
 
-## 2. Điều kiện cần trước khi cấu hình
+## 2. Prerequisites Before Configuration
 
-Ví dụ trong bài giả định:
+The examples in this lesson assume:
 
-- Control node chạy Linux, macOS hoặc môi trường shell tương thích như WSL; có OpenSSH client và Ansible.
-- Hai máy đích `web01.example.internal` và `web02.example.internal` có dịch vụ `sshd` hoạt động.
-- Control node có thể phân giải tên host, đi qua tường lửa đến cổng SSH (thông thường TCP 22), hoặc có đường đi qua bastion được cho phép.
-- Người vận hành **đã được cấp quyền quản trị phù hợp** để tạo tài khoản và cài public key; có kênh tin cậy để xác minh fingerprint host key.
-- Các tên host và tên tài khoản trong ví dụ là giá trị minh họa, cần thay bằng môi trường thực tế.
+- The control node runs Linux, macOS, or a compatible shell environment such as WSL, with an OpenSSH client and Ansible installed.
+- Two target machines `web01.example.internal` and `web02.example.internal` have the `sshd` service running.
+- The control node can resolve hostnames and traverse firewalls to the SSH port (typically TCP 22), or has an authorized path through a bastion.
+- The operator **has been granted appropriate administrative privileges** to create accounts and install public keys, and has a trusted channel to verify host key fingerprints.
+- The hostnames and account names in the examples are illustrative values and must be replaced with your actual environment values.
 
-Kiểm tra DNS và khả năng kết nối mạng là bước đầu, nhưng **mở được cổng 22 chưa chứng minh SSH an toàn hoặc đăng nhập thành công**. Các bước xác minh host key và xác thực người dùng vẫn phải diễn ra sau đó.
+Checking DNS and network reachability is the first step, but **being able to reach port 22 does not prove SSH is secure or login will succeed**. Host key verification and user authentication must still take place afterward.
 
-## 3. Tạo cặp khóa SSH dành cho Ansible
+## 3. Generating an SSH Key Pair for Ansible
 
-### 3.1. Tạo khóa trên control node
+### 3.1. Generating the Keys on the Control Node
 
-Trên máy điều khiển, chạy:
+On the control node, run:
 
 ~~~bash
 mkdir -p ~/.ssh
@@ -63,16 +63,16 @@ ssh-keygen -t ed25519 -a 100 \
   -f ~/.ssh/id_ed25519_ansible
 ~~~
 
-Ý nghĩa:
+Meaning of the flags:
 
-- `-t ed25519`: tạo khóa Ed25519, phù hợp với nhiều môi trường OpenSSH hiện đại.
-- `-a 100`: đặt số vòng KDF bảo vệ private key khi mã hóa bằng passphrase.
-- `-C`: thêm nhãn nhận diện vào public key; **không** quyết định quyền truy cập.
-- `-f`: chỉ định hai tệp `id_ed25519_ansible` (private key) và `id_ed25519_ansible.pub` (public key).
+- `-t ed25519`: generates an Ed25519 key, suitable for most modern OpenSSH environments.
+- `-a 100`: sets the number of KDF rounds protecting the private key when encrypted with a passphrase.
+- `-C`: adds an identifying comment to the public key; it does **not** determine access permissions.
+- `-f`: specifies the two files `id_ed25519_ansible` (private key) and `id_ed25519_ansible.pub` (public key).
 
-Nên đặt **passphrase** đủ mạnh cho private key. Nếu tổ chức có chính sách mật mã riêng (ví dụ môi trường yêu cầu thuật toán tuân thủ FIPS), hãy dùng loại khóa và cấu hình OpenSSH được tổ chức chấp thuận.
+You should set a sufficiently strong **passphrase** for the private key. If your organization has specific cryptographic policies (for example, environments requiring FIPS-compliant algorithms), use a key type and OpenSSH configuration approved by the organization.
 
-Kiểm tra sự tồn tại và quyền trên control node:
+Verify the existence and permissions on the control node:
 
 ~~~bash
 chmod 600 ~/.ssh/id_ed25519_ansible
@@ -81,11 +81,11 @@ chmod 644 ~/.ssh/id_ed25519_ansible.pub
 ssh-keygen -lf ~/.ssh/id_ed25519_ansible.pub -E sha256
 ~~~
 
-Chỉ chia sẻ nội dung `.pub` khi cấp quyền đăng nhập. **Không gửi, dán lên ticket, đưa vào repository hoặc ghi vào log** nội dung private key `id_ed25519_ansible`. Bất kỳ ai có private key cùng khả năng mở khóa nó đều có thể thử xác thực vào các máy đã cấp quyền cho public key tương ứng.
+Only share the contents of `.pub` when granting login access. **Do not send, paste into tickets, commit to repositories, or write to logs** the contents of the private key `id_ed25519_ansible`. Anyone who possesses the private key and can unlock it can attempt to authenticate to the machines that authorize the corresponding public key.
 
-### 3.2. Dùng ssh-agent khi private key có passphrase
+### 3.2. Using ssh-agent When the Private Key Has a Passphrase
 
-Khi cần chạy nhiều lần, có thể nạp khóa vào `ssh-agent`:
+When running commands repeatedly, you can load the key into `ssh-agent`:
 
 ~~~bash
 eval "$(ssh-agent -s)"
@@ -93,73 +93,73 @@ ssh-add ~/.ssh/id_ed25519_ansible
 ssh-add -l
 ~~~
 
-`ssh-add` sẽ yêu cầu passphrase theo chính sách khóa. Sau đó SSH và Ansible có thể sử dụng khóa đã nạp qua agent mà không phải nhập passphrase cho mỗi lần kết nối. Đây là phiên thao tác mẫu; trong môi trường CI hoặc máy chủ dùng chung, cần quản lý vòng đời agent, quyền truy cập socket và thời hạn lưu khóa phù hợp. Tránh bật SSH agent forwarding khi không có yêu cầu cụ thể và đánh giá rủi ro rõ ràng.
+`ssh-add` will prompt for the passphrase according to the key policy. Afterward, SSH and Ansible can use the loaded key through the agent without requiring you to enter the passphrase on every connection. This is a sample interactive session; in CI environments or shared servers, you must manage the agent lifecycle, socket permissions, and key lifetime appropriately. Avoid enabling SSH agent forwarding without a specific requirement and a clear risk assessment.
 
-## 4. Tạo tài khoản kết nối trên máy đích và cấp public key
+## 4. Creating a Connection Account on the Target Machine and Granting the Public Key
 
-### 4.1. Chuẩn bị một tài khoản dành cho tự động hóa
+### 4.1. Preparing a Dedicated Account for Automation
 
-Tài khoản SSH đăng nhập thường nên là **tài khoản riêng, có quyền tối thiểu**, thay vì mặc định đăng nhập trực tiếp bằng `root`. Ví dụ, trên Ubuntu/Debian, người quản trị đang có quyền hợp lệ có thể tạo tài khoản:
+The SSH login account should generally be a **dedicated, least-privilege account**, rather than logging in directly as `root` by default. For example, on Ubuntu/Debian, an administrator with valid privileges can create the account:
 
 ~~~bash
 sudo adduser --disabled-password --gecos "" deploy
 ~~~
 
-Lệnh này là ví dụ theo một họ hệ điều hành; cách quản lý user/group khác nhau giữa các bản phân phối. `--disabled-password` không tự động cài SSH public key và không có nghĩa mọi phương thức đăng nhập đều bị vô hiệu hóa: tài khoản vẫn có thể đăng nhập bằng khóa nếu `sshd` và chính sách tài khoản cho phép.
+This command is an example for one OS family; user/group management differs across distributions. `--disabled-password` does not automatically install an SSH public key and does not mean all login methods are disabled: the account can still log in with a key if `sshd` and account policies allow it.
 
-Nếu một số playbook cần quản trị hệ thống, cấp quyền `sudo` theo chính sách **least privilege** của tổ chức. Không tự động đặt `NOPASSWD: ALL` chỉ để làm cho Ansible dễ chạy. Đăng nhập SSH và nâng quyền `sudo` là hai bước xác thực/phân quyền riêng biệt.
+If some playbooks require system administration, grant `sudo` privileges following the organization's **least privilege** policy. Do not automatically configure `NOPASSWD: ALL` just to make Ansible easier to run. SSH login and `sudo` privilege escalation are two separate authentication/authorization steps.
 
-### 4.2. Cài public key vào authorized_keys
+### 4.2. Installing the Public Key into authorized_keys
 
-Trước khi kết nối SSH lần đầu, hãy **xác minh host key** theo mục 5. Khi máy chủ đã được xác minh và tài khoản `deploy` có phương thức đăng nhập ban đầu được cấp phép, có thể dùng:
+Before connecting over SSH for the first time, **verify the host key** as described in section 5. Once the server has been verified and the `deploy` account has an authorized initial login method, you can run:
 
 ~~~bash
 ssh-copy-id -i ~/.ssh/id_ed25519_ansible.pub \
   deploy@web01.example.internal
 ~~~
 
-`ssh-copy-id` thêm public key vào `~deploy/.ssh/authorized_keys` trên máy đích. Công cụ này thường cần một cách đăng nhập đã hoạt động trước đó, chẳng hạn mật khẩu được cho phép hoặc một khóa quản trị đã được ủy quyền. Nếu chính sách tắt password authentication từ đầu, người quản trị có thể cài public key qua console, cloud-init, image provisioning hoặc kênh quản trị tin cậy tương ứng.
+`ssh-copy-id` appends the public key to `~deploy/.ssh/authorized_keys` on the target machine. This tool usually requires a previously working login method, such as an allowed password or an already authorized administrative key. If policy disables password authentication from the start, an administrator can install the public key via console, cloud-init, image provisioning, or an appropriate trusted administrative channel.
 
-Các quyền thường cần đúng trên máy đích:
+Permissions that generally need to be correct on the target machine:
 
 ~~~bash
-# Chạy trong phiên của tài khoản deploy trên máy đích:
+# Run within the deploy account session on the target machine:
 chmod 700 ~/.ssh
 chmod 600 ~/.ssh/authorized_keys
 ~~~
 
-Thư mục home, `.ssh` và `authorized_keys` cũng phải thuộc đúng chủ sở hữu, và không được có quyền ghi không an toàn cho các tài khoản khác. `sshd` có thể từ chối xác thực key nếu quyền hoặc ownership vi phạm chính sách `StrictModes`. Nếu chưa có tệp `authorized_keys`, hãy tạo qua công cụ quản trị đáng tin cậy, bảo đảm giữ nguyên các khóa đang được cấp quyền.
+The home directory, `.ssh`, and `authorized_keys` must also belong to the proper owner and must not have unsafe write permissions for other accounts. `sshd` may reject key authentication if permissions or ownership violate `StrictModes` policy. If the `authorized_keys` file does not exist yet, create it via a trusted administrative tool, ensuring existing authorized keys are preserved.
 
-**Không nhầm địa điểm:** private key nằm ở control node; public key của người dùng nằm trong `authorized_keys` của máy đích; private key máy chủ nằm trong cấu hình `sshd` trên chính máy đích. Sao chép user private key sang mọi managed node sẽ làm tăng đáng kể rủi ro lộ khóa.
+**Do not mix up locations:** the private key resides on the control node; the user's public key resides in `authorized_keys` on the target machine; the server's private key resides in the `sshd` configuration on the target machine itself. Copying the user private key to every managed node significantly increases the risk of key exposure.
 
-## 5. Xác minh SSH host key trước khi tin cậy máy chủ
+## 5. Verifying the SSH Host Key Before Trusting the Server
 
-### 5.1. Host key chống lại rủi ro nào?
+### 5.1. What Risk Does the Host Key Protect Against?
 
-Khi kết nối đến `web01.example.internal`, client phải biết máy chủ đang trả lời có thực sự là `web01` mong muốn không. Nếu chỉ xác thực user key mà không kiểm tra host key, một máy trung gian giả mạo có thể khiến bạn kết nối sai đích.
+When connecting to `web01.example.internal`, the client must know whether the server responding is genuinely the intended `web01`. If you only authenticate the user key without checking the host key, an impersonating intermediary machine could trick you into connecting to the wrong target.
 
-OpenSSH lưu các host key đã tin cậy trong `~/.ssh/known_hosts` (hoặc nguồn cấu hình khác theo `ssh_config`). Ở lần kết nối đầu tiên, client có thể hiện fingerprint và hỏi có chấp nhận host key hay không. **Chỉ gõ `yes` khi fingerprint đã được đối chiếu qua một kênh đáng tin cậy**; “vì địa chỉ đúng” là chưa đủ.
+OpenSSH stores trusted host keys in `~/.ssh/known_hosts` (or another configured source per `ssh_config`). On the first connection, the client may display a fingerprint and ask whether to accept the host key. **Only type `yes` when the fingerprint has been verified through a trusted channel**; "because the address looks right" is not enough.
 
-Có hai khái niệm fingerprint cần phân biệt:
+There are two fingerprint concepts to distinguish:
 
-| Loại fingerprint | Thuộc khóa nào? | Công dụng |
+| Fingerprint Type | Belongs to Which Key? | Purpose |
 |---|---|---|
-| User public key fingerprint | `~/.ssh/id_ed25519_ansible.pub` trên control node | Quản trị danh tính khóa dùng để đăng nhập |
-| SSH host key fingerprint | `/etc/ssh/ssh_host_ed25519_key.pub` trên máy đích | Kiểm tra danh tính của máy chủ SSH |
+| User public key fingerprint | `~/.ssh/id_ed25519_ansible.pub` on the control node | Managing the identity of the key used to log in |
+| SSH host key fingerprint | `/etc/ssh/ssh_host_ed25519_key.pub` on the target machine | Verifying the identity of the SSH server |
 
-Fingerprint host key nên được cung cấp qua console quản trị, quy trình cấp phát máy hoặc nguồn khóa được quản trị độc lập với chính kết nối SSH đang cần xác minh.
+The host key fingerprint should be provided via an administrative console, a machine provisioning workflow, or a key source managed independently of the SSH connection being verified.
 
-### 5.2. Đọc fingerprint từ kênh tin cậy
+### 5.2. Reading the Fingerprint from a Trusted Channel
 
-Người quản trị có thể mở console tin cậy trực tiếp tới máy đích rồi chạy:
+An administrator can open a direct trusted console to the target machine and run:
 
 ~~~bash
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256
 ~~~
 
-Ví dụ kết quả có dạng `256 SHA256:... root@web01 (ED25519)`. Cần ghi nhận **đúng fingerprint thực tế** và thuật toán tương ứng; ký hiệu `...` trong bài chỉ là minh họa, không phải fingerprint để sử dụng.
+An example output looks like `256 SHA256:... root@web01 (ED25519)`. You must record the **exact actual fingerprint** and corresponding algorithm; the `...` notation in this lesson is only illustrative, not a fingerprint to use.
 
-Tại control node, có thể **thu thập** khóa công khai mà server đang công bố và xem fingerprint của nó:
+On the control node, you can **collect** the public key the server is advertising and inspect its fingerprint:
 
 ~~~bash
 ssh-keyscan -H -t ed25519 web01.example.internal \
@@ -168,9 +168,9 @@ ssh-keyscan -H -t ed25519 web01.example.internal \
 ssh-keygen -lf /tmp/web01_hostkey.scan -E sha256
 ~~~
 
-So sánh kết quả với fingerprint đã nhận qua console/kênh tin cậy. **`ssh-keyscan` chỉ lấy khóa qua mạng, không tự xác minh rằng khóa ấy thuộc máy chủ thật.** Nếu hai fingerprint khác nhau, phải dừng, kiểm tra nguồn thông tin, DNS/đường truyền và tình trạng cấp phát máy.
+Compare the result with the fingerprint obtained via the console or trusted channel. **`ssh-keyscan` only retrieves the key over the network; it does not verify that the key belongs to the real server.** If the two fingerprints differ, stop and inspect the information source, DNS/network path, and machine provisioning status.
 
-Khi fingerprint đã khớp, có thể đưa chính dòng khóa đã kiểm tra vào `known_hosts`:
+Once the fingerprint matches, you can add the verified key line to `known_hosts`:
 
 ~~~bash
 mkdir -p ~/.ssh
@@ -179,9 +179,9 @@ cat /tmp/web01_hostkey.scan >> ~/.ssh/known_hosts
 chmod 600 ~/.ssh/known_hosts
 ~~~
 
-Tệp quét chứa **public host key**, không phải private key của máy chủ. `ssh-keyscan -H` ghi hostname dưới dạng băm trong tệp đích. Trên hệ thống thật, dùng quy trình và công cụ được tổ chức quản lý để tránh thêm bản ghi trùng lặp và xử lý thay đổi host key đúng chuẩn.
+The scanned file contains the **public host key**, not the server's private key. `ssh-keyscan -H` writes the hostname in hashed form in the target file. On production systems, use organization-managed processes and tools to avoid adding duplicate records and to handle host key changes properly.
 
-Trường hợp kết nối qua cổng khác mặc định, ví dụ `2222`, cả lệnh quét và xác minh phải dùng cùng cổng:
+When connecting over a non-default port, such as `2222`, both the scan and verification commands must use the same port:
 
 ~~~bash
 ssh-keyscan -H -p 2222 -t ed25519 web01.example.internal \
@@ -189,25 +189,25 @@ ssh-keyscan -H -p 2222 -t ed25519 web01.example.internal \
 ssh-keygen -lf /tmp/web01_port2222.scan -E sha256
 ~~~
 
-`known_hosts` phân biệt kết nối trên cổng tùy chỉnh bằng định dạng nhận diện host/cổng tương ứng, ví dụ `[web01.example.internal]:2222` trước khi băm.
+`known_hosts` distinguishes connections on custom ports using the corresponding host/port identifier format, such as `[web01.example.internal]:2222` before hashing.
 
-### 5.3. Host key thay đổi thì xử lý thế nào?
+### 5.3. How to Handle a Changed Host Key
 
-Lỗi `REMOTE HOST IDENTIFICATION HAS CHANGED!` có thể xuất hiện sau khi rebuild VM, xoay khóa máy chủ, thay đổi DNS hoặc có hành vi giả mạo. **Không tự động xóa và chấp nhận khóa mới** khi chưa xác minh nguyên nhân.
+The `REMOTE HOST IDENTIFICATION HAS CHANGED!` error can appear after rebuilding a VM, rotating server keys, changing DNS, or during a spoofing attempt. **Do not automatically delete and accept the new key** without verifying the cause.
 
-Sau khi người quản trị xác nhận máy được thay thế và đối chiếu fingerprint mới bằng kênh tin cậy, có thể loại bản ghi cũ trên control node:
+After an administrator confirms the machine was replaced and verifies the new fingerprint through a trusted channel, you can remove the old entry on the control node:
 
 ~~~bash
 ssh-keygen -R web01.example.internal
 ~~~
 
-Tiếp theo, đăng ký lại host key **đã xác minh**. Với cổng khác mặc định, dùng danh tính dạng `[web01.example.internal]:2222` khi xóa bản ghi tương ứng. Lệnh `ssh-keygen -R` chỉ xử lý dữ liệu trong known_hosts ở phía client, không xoay khóa trên server.
+Next, register the **verified** host key again. For a non-default port, use the `[web01.example.internal]:2222` identifier format when removing the corresponding entry. The `ssh-keygen -R` command only modifies data in `known_hosts` on the client side; it does not rotate keys on the server.
 
-Trong môi trường host được cấp phát liên tục, tổ chức có thể cân nhắc **SSH host certificates/host CA** hoặc cơ chế phân phối known_hosts có xác minh từ nguồn quản trị thay cho việc kiểm tra từng máy thủ công. Cơ chế ấy vẫn cần một gốc tin cậy và quy trình quản lý khóa rõ ràng.
+In environments where hosts are provisioned continuously, organizations can consider **SSH host certificates / host CA** or verified `known_hosts` distribution mechanisms from an administrative source instead of manually checking each machine. That mechanism still requires a root of trust and clear key management procedures.
 
-### 5.4. Giữ nguyên kiểm tra host key trong Ansible
+### 5.4. Keeping Host Key Checking Enabled in Ansible
 
-Ansible dùng cơ chế SSH host key checking đối với kết nối SSH thông thường. Cấu hình minh họa:
+Ansible uses the SSH host key checking mechanism for standard SSH connections. Example configuration:
 
 ~~~ini
 # ansible.cfg
@@ -215,11 +215,11 @@ Ansible dùng cơ chế SSH host key checking đối với kết nối SSH thôn
 host_key_checking = True
 ~~~
 
-Khi triển khai tự động, cần chủ động phân phối host key đáng tin cậy trước khi chạy playbook. Không dùng `StrictHostKeyChecking=no` hoặc `ANSIBLE_HOST_KEY_CHECKING=False` như giải pháp lâu dài cho lỗi xác minh host; việc tắt kiểm tra làm mất cơ chế phát hiện máy chủ giả mạo.
+In automated deployments, proactively distribute trusted host keys before running playbooks. Do not use `StrictHostKeyChecking=no` or `ANSIBLE_HOST_KEY_CHECKING=False` as a permanent workaround for host verification errors; disabling checks removes the ability to detect spoofed servers.
 
-## 6. Cấu hình tài khoản và khóa SSH trong Ansible inventory
+## 6. Configuring Accounts and SSH Keys in the Ansible Inventory
 
-Giả sử đã cài public key của user `deploy` lên hai máy và đã xác minh host key của cả hai. Tạo inventory `inventory.ini`:
+Suppose the `deploy` user's public key has been installed on both machines and both host keys have been verified. Create `inventory.ini`:
 
 ~~~ini
 [web]
@@ -233,21 +233,21 @@ ansible_port=22
 ansible_ssh_private_key_file=~/.ssh/id_ed25519_ansible
 ~~~
 
-Các tham số chính:
+Main parameters:
 
-| Tham số | Ý nghĩa | Cách sử dụng |
+| Parameter | Meaning | Usage |
 |---|---|---|
-| `ansible_host` | Địa chỉ thực tế dùng để kết nối nếu khác tên host trong inventory | `web1 ansible_host=192.0.2.10` |
-| `ansible_user` | User SSH trên managed node | `deploy` |
-| `ansible_port` | Cổng SSH trên managed node | `22` hoặc cổng do quản trị quy định |
-| `ansible_connection` | Connection plugin | `ssh` đối với OpenSSH |
-| `ansible_ssh_private_key_file` | Đường dẫn tới private key **trên control node** | `~/.ssh/id_ed25519_ansible` |
-| `ansible_become` | Cho phép nâng quyền khi thực thi task | `true` cho những trường hợp có nhu cầu |
-| `ansible_become_method` | Phương thức nâng quyền | `sudo` |
+| `ansible_host` | Actual address used to connect if different from the inventory hostname | `web1 ansible_host=192.0.2.10` |
+| `ansible_user` | SSH user on the managed node | `deploy` |
+| `ansible_port` | SSH port on the managed node | `22` or an administrator-specified port |
+| `ansible_connection` | Connection plugin | `ssh` for OpenSSH |
+| `ansible_ssh_private_key_file` | Path to the private key **on the control node** | `~/.ssh/id_ed25519_ansible` |
+| `ansible_become` | Enables privilege escalation when executing tasks | `true` when needed |
+| `ansible_become_method` | Privilege escalation method | `sudo` |
 
-Các tham số kết nối có thể được khai báo bằng inventory, group_vars, host_vars, tùy chọn dòng lệnh hoặc playbook theo quy tắc precedence của Ansible. Khi một giá trị bị ghi đè ngoài ý muốn, hãy kiểm tra các nguồn cấu hình cùng đặt biến đó.
+Connection parameters can be declared in inventory, `group_vars`, `host_vars`, command-line options, or playbooks following Ansible's precedence rules. When a value is unexpectedly overridden, inspect all configuration sources setting that variable.
 
-Nếu mỗi host dùng một cổng khác nhau:
+If each host uses a different port:
 
 ~~~ini
 [web]
@@ -259,15 +259,15 @@ ansible_user=deploy
 ansible_ssh_private_key_file=~/.ssh/id_ed25519_ansible
 ~~~
 
-Khi đặt tài khoản và khóa chung cho cả nhóm, việc thay đổi quyền truy cập có thể được quản lý tập trung. Trong môi trường lớn, inventory động lấy danh sách máy từ cloud/CMDB giúp giảm sai lệch so với việc ghi host thủ công.
+When sharing an account and key across a group, access changes can be managed centrally. In large environments, dynamic inventory pulling machine lists from cloud/CMDB helps reduce drift compared to manually listing hosts.
 
-**Không điền password, token hoặc private key vào inventory lưu trong Git.** Những dữ liệu bí mật thực sự cần cho tác vụ nên được quản lý bằng cơ chế thích hợp, ví dụ Ansible Vault đối với biến bí mật hoặc secret manager của hệ thống. Vault mã hóa nội dung khi lưu trữ nhưng không thay thế phân quyền, quản lý vòng đời khóa và bảo vệ đầu ra tác vụ.
+**Do not put passwords, tokens, or private keys into an inventory stored in Git.** Sensitive data genuinely needed for tasks should be managed through an appropriate mechanism, such as Ansible Vault for secret variables or the system's secret manager. Vault encrypts content at rest but does not replace access control, key lifecycle management, and task output protection.
 
-## 7. Kiểm tra kết nối trước khi chạy playbook lớn
+## 7. Testing Connectivity Before Running Large Playbooks
 
-### 7.1. Thử SSH trực tiếp
+### 7.1. Testing Direct SSH
 
-Từ control node:
+From the control node:
 
 ~~~bash
 ssh -i ~/.ssh/id_ed25519_ansible \
@@ -275,9 +275,9 @@ ssh -i ~/.ssh/id_ed25519_ansible \
   deploy@web01.example.internal 'id -un'
 ~~~
 
-Nếu kết nối thành công, kết quả thường là `deploy`. `IdentitiesOnly=yes` giúp SSH chỉ thử các danh tính cấu hình/chỉ định thích hợp khi agent có nhiều khóa. Nếu máy đích có cổng tùy chỉnh, thêm `-p 2222`. Nếu hiện cảnh báo host key, xử lý theo mục 5 trước khi chạy tự động.
+If the connection succeeds, the output is typically `deploy`. `IdentitiesOnly=yes` ensures SSH only tries the configured/specified identities when the agent holds multiple keys. If the target machine uses a custom port, add `-p 2222`. If a host key warning appears, handle it according to section 5 before running automation.
 
-### 7.2. Kiểm tra inventory và module ping
+### 7.2. Checking the Inventory and the ping Module
 
 ~~~bash
 ansible-inventory -i inventory.ini --graph
@@ -285,61 +285,61 @@ ansible-inventory -i inventory.ini --graph
 ansible -i inventory.ini web -m ansible.builtin.ping
 ~~~
 
-Module `ansible.builtin.ping` **không phải ICMP ping**. Nó kiểm tra xem Ansible có thể kết nối, thực thi module qua môi trường Python phù hợp trên managed node và trả kết quả `pong` hay không. Vì vậy, module báo lỗi có thể do kết nối SSH, quyền chạy hoặc Python, chứ không nhất thiết do mạng.
+The `ansible.builtin.ping` module **is not an ICMP ping**. It checks whether Ansible can connect, execute a module via a suitable Python environment on the managed node, and return `pong`. Therefore, a failure from this module could be caused by SSH connectivity, execution permissions, or Python, rather than necessarily the network.
 
-Nếu muốn kiểm tra bằng lệnh đơn giản trên host thiếu Python:
+If you want to test with a simple command on a host lacking Python:
 
 ~~~bash
 ansible -i inventory.ini web \
   -m ansible.builtin.raw -a 'id -un'
 ~~~
 
-`raw` gửi lệnh qua connection plugin mà không yêu cầu Python trên host cho bản thân module này. Đây là bước chẩn đoán; các module Python thông thường vẫn cần runtime phù hợp.
+`raw` sends a command over the connection plugin without requiring Python on the host for this module itself. This is a diagnostic step; regular Python modules still require an appropriate runtime.
 
-### 7.3. Phân biệt SSH user với become user
+### 7.3. Distinguishing the SSH User from the become User
 
-Playbook sau kiểm tra user kết nối và user sau nâng quyền:
+The following playbook checks the connection user and the user after privilege escalation:
 
 ~~~yaml
 ---
-- name: Xác minh SSH và sudo
+- name: Verify SSH and sudo
   hosts: web
   gather_facts: false
   tasks:
-    - name: Đọc tài khoản đăng nhập SSH
+    - name: Read SSH login account
       ansible.builtin.command: id -un
       register: ssh_identity
       changed_when: false
 
-    - name: Hiển thị tài khoản SSH
+    - name: Display SSH account
       ansible.builtin.debug:
         var: ssh_identity.stdout
 
-    - name: Đọc tài khoản sau khi nâng quyền
+    - name: Read account after privilege escalation
       ansible.builtin.command: id -un
       become: true
       register: elevated_identity
       changed_when: false
 
-    - name: Hiển thị tài khoản sau nâng quyền
+    - name: Display account after privilege escalation
       ansible.builtin.debug:
         var: elevated_identity.stdout
 ~~~
 
-Chạy (nếu cấu hình `sudo` yêu cầu mật khẩu):
+Run it (if `sudo` configuration requires a password):
 
 ~~~bash
 ansible-playbook -i inventory.ini check-identity.yml \
   --ask-become-pass
 ~~~
 
-Với cấu hình thông dụng, task đầu chạy bằng `deploy`, còn task đặt `become: true` dùng `sudo` để chạy bằng `root` nếu được cấp quyền. `--ask-become-pass` nhập mật khẩu nâng quyền, **khác** với passphrase mở SSH private key. Không phải mọi môi trường đều cho phép nâng lên root; nếu sudo policy từ chối, playbook cần báo lỗi và người vận hành phải điều chỉnh quyền theo quy trình phê duyệt.
+With standard configurations, the first task runs as `deploy`, while the task with `become: true` uses `sudo` to run as `root` if authorized. `--ask-become-pass` prompts for the privilege escalation password, which is **different** from the passphrase unlocking the SSH private key. Not every environment permits escalation to root; if the sudo policy denies it, the playbook should fail and the operator must adjust permissions through the approval process.
 
-Với thay đổi cấu hình có ảnh hưởng lớn, có thể kết hợp giới hạn host bằng `--limit web01.example.internal`, kiểm tra syntax và chế độ `--check --diff`. Các chế độ này phụ thuộc khả năng hỗ trợ của từng module và không bảo đảm mọi tác động được mô phỏng chính xác.
+For configuration changes with high impact, you can combine host limiting with `--limit web01.example.internal`, syntax checking, and `--check --diff` mode. These modes depend on each module's support and do not guarantee every effect is simulated accurately.
 
-## 8. Kết nối qua bastion và quản lý nhiều môi trường
+## 8. Connecting via a Bastion and Managing Multiple Environments
 
-Một số máy đích nằm trong mạng riêng nên control node không thể SSH trực tiếp. Nếu tổ chức cung cấp bastion có kiểm soát, OpenSSH có thể dùng `ProxyJump`:
+Some target machines reside in private networks so the control node cannot SSH directly. If the organization provides a controlled bastion, OpenSSH can use `ProxyJump`:
 
 ~~~ini
 [private_web]
@@ -353,48 +353,48 @@ ansible_ssh_private_key_file=~/.ssh/id_ed25519_ansible
 ansible_ssh_common_args='-o ProxyJump=ops@bastion.example.internal'
 ~~~
 
-Ví dụ giả định control node được phép SSH đến bastion, bastion có đường đi đến các host đích, và phương thức xác thực đến cả hai chặng đã được cấu hình. **Host key của bastion và host key của đích đều phải được xác minh**; việc dùng jump host không miễn trừ xác minh danh tính máy đích. Việc giữ private key ở control node và dùng ProxyJump thường tránh phải sao chép private key sang bastion.
+This example assumes the control node is permitted to SSH to the bastion, the bastion has network reachability to the target hosts, and authentication methods for both hops are configured. **Both the bastion host key and the target host keys must be verified**; using a jump host does not exempt target identity verification. Keeping the private key on the control node and using ProxyJump generally avoids copying the private key to the bastion.
 
-Trong thực tế, một nhóm quản trị có thể dùng nhiều inventory cho `dev`, `staging` và `production`; mỗi môi trường có tài khoản, cổng, chính sách nâng quyền và host keys khác nhau. Trước khi chạy, cần xác định rõ inventory và giới hạn host để tránh áp cấu hình nhầm môi trường.
+In practice, an administration team may maintain separate inventories for `dev`, `staging`, and `production`; each environment has different accounts, ports, escalation policies, and host keys. Before running, clearly identify the inventory and limit hosts to avoid applying configurations to the wrong environment.
 
-## 9. Chẩn đoán lỗi kết nối thường gặp
+## 9. Diagnosing Common Connection Errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| `Permission denied (publickey)` | Sai `ansible_user`, sai private key, public key chưa được cấp phép, quyền `.ssh`/`authorized_keys` không đúng, key bị từ chối bởi chính sách SSH | Thử `ssh -i ...` trực tiếp, kiểm tra public key đúng tài khoản và log `sshd` qua kênh quản trị |
-| `Host key verification failed` | Host chưa có key đáng tin cậy trong `known_hosts`, hoặc key đang công bố không khớp | Xác minh fingerprint bằng kênh tin cậy, rồi cập nhật `known_hosts` đúng cách |
-| `REMOTE HOST IDENTIFICATION HAS CHANGED!` | Máy được dựng lại/đổi khóa, DNS trỏ khác đích hoặc có nguy cơ giả mạo | Dừng tự động hóa, xác minh thay đổi và fingerprint mới trước khi thay bản ghi |
-| `Connection timed out` / `No route to host` | DNS, routing, firewall, bastion, VPN hoặc cổng chưa truy cập được | Kiểm tra đường mạng và cổng SSH từ control node đến đúng đích |
-| `Connection refused` | `sshd` chưa chạy hoặc không lắng nghe ở cổng đang dùng | Xác minh dịch vụ và cổng qua console quản trị của máy đích |
-| `sudo: a password is required` hoặc lỗi become | SSH đã thành công nhưng quyền nâng cấp/mật khẩu sudo chưa phù hợp | Xác minh sudo policy, chạy `--ask-become-pass` nếu được phép |
-| `MODULE FAILURE` / không tìm thấy Python | SSH thông suốt nhưng runtime cho module không phù hợp | Kiểm tra interpreter; dùng `raw` để chẩn đoán và cài Python theo chính sách hệ điều hành |
-| Ansible dùng nhầm user/key | Inventory hoặc connection vars đặt chồng chéo, `ssh_config`/agent có cấu hình khác | Xem lại biến, chạy SSH trực tiếp với key chỉ định, kiểm tra cấu hình thực tế của kết nối |
+| `Permission denied (publickey)` | Wrong `ansible_user`, wrong private key, unauthorized public key, incorrect `.ssh`/`authorized_keys` permissions, key rejected by SSH policy | Test `ssh -i ...` directly, check the public key on the right account and inspect `sshd` logs via an administrative channel |
+| `Host key verification failed` | Host does not yet have a trusted key in `known_hosts`, or the advertised key does not match | Verify the fingerprint via a trusted channel, then update `known_hosts` properly |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED!` | Machine rebuilt / key rotated, DNS pointing to a different target, or spoofing risk | Stop automation, verify the change and the new fingerprint before replacing the entry |
+| `Connection timed out` / `No route to host` | DNS, routing, firewall, bastion, VPN, or port unreachable | Check the network path and SSH port from the control node to the right target |
+| `Connection refused` | `sshd` not running or not listening on the configured port | Verify the service and port via the target machine's administrative console |
+| `sudo: a password is required` or become error | SSH succeeded but escalation privilege or sudo password is missing/invalid | Verify the sudo policy, run `--ask-become-pass` if permitted |
+| `MODULE FAILURE` / Python not found | SSH works but the module runtime is incompatible or missing | Check the interpreter; use `raw` to diagnose and install Python per OS policy |
+| Ansible uses the wrong user/key | Overlapping inventory or connection vars, `ssh_config`/agent has different settings | Review variables, run SSH directly with the specified key, inspect the effective connection configuration |
 
-Khi cần xem thêm thông tin, thử `ansible -i inventory.ini web01.example.internal -m ansible.builtin.ping -vvv`. Log mức verbose có thể chứa địa chỉ, đường dẫn, thông tin hệ thống và đôi khi dữ liệu nhạy cảm tùy tác vụ; chỉ chia sẻ với người có quyền truy cập và làm sạch thông tin trước khi đưa vào báo cáo.
+When more detail is needed, try `ansible -i inventory.ini web01.example.internal -m ansible.builtin.ping -vvv`. Verbose logs may contain addresses, paths, system details, and sometimes sensitive data depending on the task; share only with authorized personnel and sanitize details before placing them in reports.
 
-**Không “sửa nhanh” lỗi xác thực bằng việc tắt host key checking, sao chép private key lên mọi máy hoặc cấp `sudo ALL` đại trà.** Cần xác định đúng tầng lỗi: đường mạng, xác minh server, đăng nhập user, runtime module hay nâng quyền.
+**Do not "quick-fix" authentication errors by disabling host key checking, copying the private key to every machine, or granting blanket `sudo ALL`.** Identify the exact failing layer: network path, server verification, user login, module runtime, or privilege escalation.
 
-## 10. Quy trình triển khai mẫu cho một nhóm máy web
+## 10. Sample Deployment Workflow for a Group of Web Servers
 
-Giả sử nhóm vận hành được giao cấu hình 20 máy Ubuntu mới tạo. Trình tự thực hiện có thể là:
+Suppose the operations team is tasked with configuring 20 newly created Ubuntu machines. The execution sequence could be:
 
-1. **Lấy danh sách máy từ nguồn quản trị**: xác nhận tên DNS/IP, cổng SSH và quyền truy cập. Đảm bảo có đường kết nối được phép từ control node.
-2. **Chuẩn bị danh tính người dùng**: tạo một cặp SSH key được quản lý riêng; tạo hoặc xác nhận user `deploy` trên máy đích; cấp quyền `sudo` ở mức công việc cần thiết.
-3. **Thu thập và xác minh host key**: lấy fingerprint từ console hoặc quy trình provisioning đáng tin cậy, so sánh với khóa SSH máy chủ công bố, đăng ký những khóa đã được xác minh trong `known_hosts`.
-4. **Cấp public key**: dùng `ssh-copy-id` qua phương thức đăng nhập ban đầu được cho phép, hoặc provisioning channel đã kiểm soát. Kiểm tra quyền và ownership trên máy đích.
-5. **Tạo inventory**: nhóm `web`, `ansible_user`, `ansible_port`, `ansible_ssh_private_key_file` và biến theo môi trường.
-6. **Kiểm tra từng lớp**: SSH trực tiếp một máy; chạy `ansible-inventory --graph`; chạy `ansible.builtin.ping` trên một máy rồi mở rộng ra nhóm.
-7. **Xác nhận nâng quyền**: chỉ với task cần thiết, dùng `become: true` và kiểm tra sudo policy. Cuối cùng mới chạy playbook cấu hình thật trên nhóm máy.
+1. **Retrieve the machine list from the management source:** confirm DNS names/IPs, SSH ports, and access permissions. Ensure an authorized connection path exists from the control node.
+2. **Prepare user identity:** create a dedicated managed SSH key pair; create or confirm the `deploy` user on the target machines; grant `sudo` privileges at the level required for the work.
+3. **Collect and verify host keys:** obtain fingerprints from the console or a trusted provisioning workflow, compare them with the SSH keys advertised by the servers, and register the verified keys in `known_hosts`.
+4. **Provision the public key:** use `ssh-copy-id` over an authorized initial login method or a controlled provisioning channel. Verify permissions and ownership on the target machines.
+5. **Create the inventory:** define the `web` group, `ansible_user`, `ansible_port`, `ansible_ssh_private_key_file`, and environment-specific variables.
+6. **Test layer by layer:** SSH directly to one machine; run `ansible-inventory --graph`; run `ansible.builtin.ping` on one machine, then expand to the group.
+7. **Verify privilege escalation:** use `become: true` only on tasks that need it and verify the sudo policy. Finally, run the actual configuration playbook on the machine group.
 
-Khi quyền kết nối đã ổn định, các bước tiếp theo của module Ansible có thể tập trung vào inventory, playbook, module, biến Jinja2, tổ chức roles/collections và xử lý bí mật với Vault. Những phần đó dựa trên một nền tảng kết nối SSH đã xác thực **cả máy chủ lẫn tài khoản**.
+Once connection permissions are stable, subsequent steps in the Ansible module can focus on inventories, playbooks, modules, Jinja2 variables, organizing roles/collections, and handling secrets with Vault. Those topics rely on an SSH connection foundation that authenticates **both the server and the account**.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Ansible dùng user key và host key vào hai việc khác nhau nào? Vì sao một kết nối dùng public-key authentication vẫn cần kiểm tra host key?
-2. Tại sao chỉ chạy `ssh-keyscan` rồi tự động thêm vào `known_hosts` là chưa đủ để xác minh host lần đầu?
-3. Trong inventory có `ansible_user=deploy`, playbook có `become: true`. Hai thông tin này quyết định hai giai đoạn nào của quá trình thực thi?
-4. Nếu `ansible.builtin.ping` thất bại do thiếu Python, điều đó có chứng minh SSH bị lỗi không? Lệnh nào giúp kiểm tra riêng việc chạy lệnh qua kết nối?
-5. Một máy web vừa rebuild và hiện cảnh báo host key thay đổi. Bạn phải xác minh điều gì trước khi chỉnh sửa `known_hosts`?
-6. Lý do nào khiến việc chuyển private key của control node vào repository hoặc lên mọi managed node là một thiết kế không an toàn?
+1. Which two different purposes do Ansible's user key and host key serve? Why does a connection using public-key authentication still need host key checking?
+2. Why is simply running `ssh-keyscan` and automatically appending to `known_hosts` insufficient to verify a host for the first time?
+3. An inventory sets `ansible_user=deploy` and a playbook sets `become: true`. Which two stages of execution do these settings control?
+4. If `ansible.builtin.ping` fails due to missing Python, does that prove SSH is broken? Which command helps test running commands over the connection alone?
+5. A web server was just rebuilt and shows a changed host key warning. What must you verify before editing `known_hosts`?
+6. Why is putting the control node's private key into a repository or onto every managed node an insecure design?
 
-**Gợi ý trả lời:** (1) User key xác thực quyền đăng nhập, host key xác minh danh tính máy chủ và giảm nguy cơ giả mạo. (2) `ssh-keyscan` không tự chứng thực nguồn; cần đối chiếu fingerprint qua kênh tin cậy. (3) `ansible_user` chọn tài khoản SSH; `become` nâng quyền cho task sau khi đăng nhập. (4) Không; thử `ansible.builtin.raw` hoặc SSH trực tiếp. (5) Xác nhận nguồn thay đổi và fingerprint mới bằng console/quy trình tin cậy. (6) Lộ một bản sao private key có thể ảnh hưởng nhiều máy và làm mất khả năng kiểm soát danh tính truy cập.
+**Answer hints:** (1) The user key authenticates login permission, while the host key verifies the server's identity and reduces spoofing risk. (2) `ssh-keyscan` does not self-authenticate the source; the fingerprint must be verified over a trusted channel. (3) `ansible_user` selects the SSH account; `become` escalates privileges for tasks after login. (4) No; try `ansible.builtin.raw` or direct SSH. (5) Confirm the source of the change and the new fingerprint via console or trusted process. (6) Exposure of one copy of the private key can compromise multiple machines and remove control over access identity.

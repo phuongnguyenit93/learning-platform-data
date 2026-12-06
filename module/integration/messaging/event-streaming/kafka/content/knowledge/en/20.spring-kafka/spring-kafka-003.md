@@ -1,34 +1,34 @@
-# ProducerFactory, ConsumerFactory và cấu hình theo môi trường
+# ProducerFactory, ConsumerFactory, and Environment-Based Configuration
 
-Spring Kafka cung cấp các factory để tạo và quản lý Kafka producer, consumer. `ProducerFactory` cấp producer cho `KafkaTemplate`; `ConsumerFactory` cấp consumer cho listener container. Hai factory này là điểm tập trung để cấu hình serializer, deserializer, kết nối broker, bảo mật và các tùy chọn của Kafka client.
+Spring Kafka provides factories to create and manage Kafka producers and consumers. `ProducerFactory` supplies producers to `KafkaTemplate`; `ConsumerFactory` supplies consumers to listener containers. These two factories are the central points for configuring serializers, deserializers, broker connections, security, and Kafka client options.
 
-Trong ứng dụng chạy ở nhiều môi trường, cùng một luồng nghiệp vụ có thể cần bootstrap server, security protocol, consumer group, số listener và timeout khác nhau. Cấu hình nên được tổ chức thành phần dùng chung và phần thay đổi theo môi trường. Nhờ đó, mã nghiệp vụ không phải biết ứng dụng đang chạy ở local, staging hay production.
+In applications running across multiple environments, the same business flow may require different bootstrap servers, security protocols, consumer groups, listener counts, and timeouts. Configuration should be organized into a shared part and an environment-specific part. That way, business code does not need to know whether the application is running in local, staging, or production.
 
-## 1. Vai trò của ProducerFactory và ConsumerFactory
+## 1. Roles of ProducerFactory and ConsumerFactory
 
-`ProducerFactory<K, V>` là abstraction tạo producer có key kiểu `K` và value kiểu `V`. Implementation phổ biến là `DefaultKafkaProducerFactory`. `KafkaTemplate<K, V>` dùng factory này để gửi record, quản lý callback và cung cấp các thao tác gửi thuận tiện cho ứng dụng Spring.
+`ProducerFactory<K, V>` is the abstraction that creates producers with key type `K` and value type `V`. The common implementation is `DefaultKafkaProducerFactory`. `KafkaTemplate<K, V>` uses this factory to send records, manage callbacks, and provide convenient send operations for Spring applications.
 
-`ConsumerFactory<K, V>` là abstraction tạo consumer. Implementation phổ biến là `DefaultKafkaConsumerFactory`. Trong Spring Kafka, listener container lấy consumer từ factory, chạy vòng lặp `poll()`, gọi listener, quản lý offset và phối hợp rebalance. Ứng dụng dùng `@KafkaListener` thường không tự tạo hoặc tự gọi `poll()`.
+`ConsumerFactory<K, V>` is the abstraction that creates consumers. The common implementation is `DefaultKafkaConsumerFactory`. In Spring Kafka, the listener container obtains consumers from the factory, runs the `poll()` loop, invokes listeners, manages offsets, and coordinates rebalances. Applications using `@KafkaListener` normally do not create consumers or call `poll()` themselves.
 
-| Thành phần | Trách nhiệm | Thành phần thường sử dụng nó |
+| Component | Responsibility | Component that typically uses it |
 |---|---|---|
-| `ProducerFactory` | Tạo và quản lý vòng đời producer, áp dụng cấu hình producer | `KafkaTemplate`, transactional producer |
-| `KafkaTemplate` | Gửi record, chọn topic/key/partition và nhận kết quả gửi | Service phát event |
-| `ConsumerFactory` | Tạo consumer với group, deserializer và cấu hình client | Listener container |
-| `ConcurrentKafkaListenerContainerFactory` | Tạo listener container, cấu hình concurrency, ack mode và error handler | `@KafkaListener` |
-| `@KafkaListener` | Khai báo phương thức nhận record | Application service/component |
+| `ProducerFactory` | Creates and manages producer lifecycle, applies producer configuration | `KafkaTemplate`, transactional producer |
+| `KafkaTemplate` | Sends records, selects topic/key/partition, and receives send results | Event-publishing services |
+| `ConsumerFactory` | Creates consumers with group, deserializers, and client configuration | Listener container |
+| `ConcurrentKafkaListenerContainerFactory` | Creates listener containers, configures concurrency, ack mode, and error handler | `@KafkaListener` |
+| `@KafkaListener` | Declares record-receiving methods | Application service/component |
 
-Hai factory không phải nơi lưu message. Producer vẫn gửi record đến broker và consumer vẫn đọc record từ topic theo consumer group, offset và partition assignment của Kafka.
+The two factories are not message storage. Producers still send records to brokers, and consumers still read records from topics according to Kafka's consumer groups, offsets, and partition assignments.
 
-## 2. Vòng đời producer và consumer do factory quản lý
+## 2. Producer and Consumer Lifecycle Managed by Factories
 
 ### ProducerFactory
 
-`DefaultKafkaProducerFactory` tạo producer từ một map cấu hình. Trong cấu hình thông thường, factory quản lý producer dùng chung và tái sử dụng để tránh tạo kết nối mới cho mỗi lần gửi. Khi bật transaction, factory quản lý các transactional producer theo `transactional.id` và cơ chế cache tương ứng.
+`DefaultKafkaProducerFactory` creates producers from a configuration map. In a standard setup, the factory manages a shared producer and reuses it to avoid creating a new connection on every send. When transactions are enabled, the factory manages transactional producers by `transactional.id` and the corresponding caching mechanism.
 
-Ứng dụng thường khai báo một factory dùng chung trong Spring context. Không tạo `KafkaProducer` mới cho từng event vì mỗi producer có tài nguyên mạng, buffer, luồng I/O và chi phí khởi tạo riêng. Nếu có nhu cầu đặc biệt như producer riêng theo thread, cần cấu hình rõ và quản lý việc đóng producer theo đúng vòng đời.
+Applications typically declare a single shared factory in the Spring context. Do not create a new `KafkaProducer` per event because each producer carries its own network resources, buffers, I/O threads, and initialization overhead. If there is a special need such as per-thread producers, configure it explicitly and close producers properly according to their lifecycle.
 
-`KafkaTemplate` thường được tạo từ `ProducerFactory` và được inject vào service:
+`KafkaTemplate` is usually created from `ProducerFactory` and injected into services:
 
 ```java
 @Service
@@ -45,19 +45,19 @@ public class OrderEventPublisher {
 }
 ```
 
-Kết quả gửi là bất đồng bộ. Ứng dụng cần theo dõi future/callback khi nghiệp vụ cần xác nhận broker đã nhận record. Không được coi việc gọi `send()` là bằng chứng record đã được ghi thành công.
+The send result is asynchronous. Applications must observe the future/callback when the business logic needs confirmation that the broker received the record. Calling `send()` must not be treated as proof that the record was successfully written.
 
 ### ConsumerFactory
 
-`DefaultKafkaConsumerFactory` cung cấp consumer mới cho listener container. Mỗi consumer thuộc một consumer group và được Kafka phân partition. Với listener container chạy concurrency lớn hơn 1, Spring Kafka tạo nhiều consumer instance để xử lý song song; số consumer hữu ích không vượt quá số partition được assign cho group.
+`DefaultKafkaConsumerFactory` provides new consumers for listener containers. Each consumer belongs to a consumer group and is assigned partitions by Kafka. For a listener container with concurrency greater than 1, Spring Kafka creates multiple consumer instances for parallel processing; the number of useful consumers cannot exceed the number of partitions assigned to the group.
 
-Không chia sẻ cùng một `KafkaConsumer` giữa nhiều thread. KafkaConsumer không thread-safe. Hãy để listener container quản lý poll thread, assignment, rebalance và shutdown. Nếu ứng dụng dùng consumer API trực tiếp ngoài Spring listener, chính ứng dụng phải tuân thủ quy tắc thread confinement và đóng consumer đúng cách.
+Do not share the same `KafkaConsumer` across multiple threads. `KafkaConsumer` is not thread-safe. Let the listener container manage poll threads, assignments, rebalances, and shutdown. If an application uses the consumer API directly outside Spring listeners, the application itself must follow thread-confinement rules and close consumers properly.
 
-## 3. Cấu hình chung bằng Spring Boot
+## 3. Common Configuration with Spring Boot
 
-Spring Boot có thể tự cấu hình `ProducerFactory`, `ConsumerFactory`, `KafkaTemplate`, `KafkaAdmin` và listener infrastructure từ namespace `spring.kafka`. Khi không cần tùy biến đặc biệt, nên bắt đầu bằng cấu hình này thay vì tự tạo tất cả bean.
+Spring Boot can auto-configure `ProducerFactory`, `ConsumerFactory`, `KafkaTemplate`, `KafkaAdmin`, and listener infrastructure from the `spring.kafka` namespace. When no special customization is needed, start with this configuration instead of manually declaring every bean.
 
-Ví dụ `application.yml` chứa các giá trị dùng chung:
+Example `application.yml` containing shared values:
 
 ```yaml
 spring:
@@ -86,26 +86,26 @@ spring:
       concurrency: ${KAFKA_LISTENER_CONCURRENCY:3}
 ```
 
-Ý nghĩa các cấu hình chính:
+Meaning of key settings:
 
-- `bootstrap-servers` là địa chỉ khởi đầu để producer/consumer tìm broker và metadata của cluster.
-- Serializer/deserializer phải tương thích với kiểu dữ liệu mà ứng dụng gửi và nhận.
-- `acks: all` yêu cầu broker xác nhận theo chính sách replica đang áp dụng; kết hợp idempotence giúp producer xử lý retry ở tầng giao thức an toàn hơn.
-- `enable-auto-commit: false` để Spring Kafka container quản lý thời điểm commit offset theo ack mode.
-- `auto-offset-reset: earliest` chỉ được áp dụng khi group chưa có offset hợp lệ; nó không tự tua lại offset đã commit của một group đang hoạt động.
-- `isolation.level: read_committed` phù hợp với consumer cần chỉ đọc record transactional đã commit.
-- `ack-mode: record` yêu cầu container commit offset sau khi listener xử lý thành công từng record, theo cơ chế ack/commit của container.
-- `concurrency` là số consumer container chạy đồng thời cho listener factory; cần cân đối với số partition và tài nguyên downstream.
+- `bootstrap-servers` is the initial address for producers/consumers to discover brokers and cluster metadata.
+- Serializers/deserializers must match the data types the application sends and receives.
+- `acks: all` requires broker acknowledgement according to the active replica policy; combined with idempotence, this helps the producer handle protocol-level retries more safely.
+- `enable-auto-commit: false` lets the Spring Kafka container manage when offsets are committed according to the ack mode.
+- `auto-offset-reset: earliest` only applies when the group has no valid offset; it does not automatically rewind already-committed offsets of an active group.
+- `isolation.level: read_committed` suits consumers that should only read committed transactional records.
+- `ack-mode: record` instructs the container to commit offsets after the listener successfully processes each record, following the container's ack/commit mechanism.
+- `concurrency` is the number of concurrent consumer containers for the listener factory; balance it against partition count and downstream capacity.
 
-Các key Kafka client có dấu chấm trong map `properties` được đặt trong ngoặc vuông để Spring Boot giữ nguyên tên key, ví dụ `[enable.idempotence]` và `[isolation.level]`.
+Kafka client keys containing dots in the `properties` map are enclosed in brackets so Spring Boot preserves the key names intact, such as `[enable.idempotence]` and `[isolation.level]`.
 
-Nếu ứng dụng dùng JSON thay vì chuỗi, có thể thay `StringSerializer`/`StringDeserializer` bằng `JsonSerializer`/`JsonDeserializer`, rồi cấu hình default type và trusted packages cho consumer. Chỉ tin cậy package của các event type cần nhận; tránh mở wildcard rộng trong hệ thống nhận dữ liệu từ nhiều nguồn.
+If the application uses JSON instead of strings, you can replace `StringSerializer`/`StringDeserializer` with `JsonSerializer`/`JsonDeserializer`, then configure the default type and trusted packages for the consumer. Only trust packages of the event types you expect to receive; avoid broad wildcards in systems ingesting data from multiple sources.
 
-## 4. Tách cấu hình theo môi trường bằng profiles
+## 4. Separating Environment Configuration with Profiles
 
-Nên đặt các thuộc tính ổn định ở `application.yml`, còn giá trị khác nhau ở `application-dev.yml`, `application-test.yml`, `application-staging.yml` hoặc `application-prod.yml`. Spring Boot nạp file theo profile đang active và cho phép biến môi trường ghi đè cấu hình.
+Place stable properties in `application.yml`, and environment-specific values in `application-dev.yml`, `application-test.yml`, `application-staging.yml`, or `application-prod.yml`. Spring Boot loads files according to the active profile and allows environment variables to override configuration.
 
-Ví dụ `application-dev.yml`:
+Example `application-dev.yml`:
 
 ```yaml
 spring:
@@ -115,7 +115,7 @@ spring:
       "[security.protocol]": PLAINTEXT
 ```
 
-Ví dụ `application-prod.yml`:
+Example `application-prod.yml`:
 
 ```yaml
 spring:
@@ -127,7 +127,7 @@ spring:
       "[sasl.jaas.config]": ${KAFKA_SASL_JAAS_CONFIG}
 ```
 
-Kích hoạt profile bằng biến môi trường:
+Activate the profile via environment variables:
 
 ```bash
 SPRING_PROFILES_ACTIVE=prod
@@ -135,28 +135,28 @@ KAFKA_BOOTSTRAP_SERVERS=broker-1.example.net:9093,broker-2.example.net:9093
 KAFKA_SASL_JAAS_CONFIG='org.apache.kafka.common.security.scram.ScramLoginModule required username="app" password="...";'
 ```
 
-Các giá trị trên chỉ minh họa cách truyền cấu hình. Credential thực tế nên lấy từ secret manager hoặc cơ chế quản lý secret của nền tảng triển khai; không commit password hoặc JAAS config có secret vào Git. Production cũng cần cấu hình truststore/certificate theo chính sách TLS của cluster nếu JVM truststore mặc định không đủ.
+These values only illustrate how configuration is passed. Actual credentials should come from a secret manager or the deployment platform's secret management mechanism; do not commit passwords or JAAS configs containing secrets to Git. Production also needs truststore/certificate configuration matching the cluster's TLS policy if the default JVM truststore is insufficient.
 
-Có thể dùng biến môi trường ánh xạ trực tiếp sang thuộc tính Spring Boot, chẳng hạn `SPRING_KAFKA_BOOTSTRAP_SERVERS`, `SPRING_KAFKA_CONSUMER_GROUP_ID` và `SPRING_KAFKA_PRODUCER_ACKS`. Nếu dùng placeholder tùy chỉnh như `KAFKA_BOOTSTRAP_SERVERS`, hãy thống nhất tên biến trong manifest, Helm chart hoặc deployment pipeline.
+You can use environment variables that map directly to Spring Boot properties, such as `SPRING_KAFKA_BOOTSTRAP_SERVERS`, `SPRING_KAFKA_CONSUMER_GROUP_ID`, and `SPRING_KAFKA_PRODUCER_ACKS`. If you use custom placeholders like `KAFKA_BOOTSTRAP_SERVERS`, standardize variable names across manifests, Helm charts, or deployment pipelines.
 
-### Những giá trị nên khác nhau giữa môi trường
+### Values That Should Differ Across Environments
 
-| Thuộc tính | Local/dev | Staging | Production |
+| Property | Local/dev | Staging | Production |
 |---|---|---|---|
-| Bootstrap servers | Broker local hoặc container | Cluster staging | Cluster production |
-| Security protocol | Có thể `PLAINTEXT` trong môi trường cô lập | TLS/SASL theo cấu hình staging | TLS/SASL và secret được quản lý |
-| Consumer group | Group riêng của developer/test | Group staging | Group ổn định của service production |
-| Topic | Topic dev/test | Topic staging | Topic production |
-| Concurrency | Thấp để debug | Gần cấu hình production | Theo partition, tải và năng lực downstream |
-| Logging | Chi tiết hơn | Có kiểm soát | Có cấu trúc, tránh lộ payload/credential |
+| Bootstrap servers | Local or container broker | Staging cluster | Production cluster |
+| Security protocol | Can be `PLAINTEXT` in isolated environments | TLS/SASL per staging setup | TLS/SASL with managed secrets |
+| Consumer group | Developer/test dedicated group | Staging group | Stable production service group |
+| Topic | Dev/test topics | Staging topics | Production topics |
+| Concurrency | Low for debugging | Close to production config | Tuned to partitions, load, and downstream capacity |
+| Logging | More verbose | Controlled | Structured, avoiding payload/credential exposure |
 
-Không dùng chung consumer group giữa dev, staging và production. Các môi trường dùng chung group có thể tranh partition và cùng commit offset, khiến việc kiểm thử ảnh hưởng đến luồng dữ liệu thật.
+Do not share consumer groups across dev, staging, and production. Environments sharing a group will compete for partitions and commit offsets together, causing testing to disrupt real data streams.
 
-## 5. Tùy biến ProducerFactory và ConsumerFactory
+## 5. Customizing ProducerFactory and ConsumerFactory
 
-Khi Spring Boot auto-configuration đáp ứng đủ nhu cầu, không cần khai báo lại factory. Nếu cần serializer riêng, custom partitioner, interceptor, transaction hoặc cấu hình client khác biệt, có thể tự khai báo factory.
+When Spring Boot auto-configuration meets your needs, there is no need to redeclare factories. If you need custom serializers, custom partitioners, interceptors, transactions, or distinct client settings, you can declare factories explicitly.
 
-Ví dụ tối giản tạo producer factory:
+Minimal example creating a producer factory:
 
 ```java
 @Configuration
@@ -180,7 +180,7 @@ public class KafkaFactoryConfig {
 }
 ```
 
-Ví dụ consumer factory:
+Example consumer factory:
 
 ```java
 @Configuration
@@ -207,15 +207,15 @@ public class KafkaConsumerFactoryConfig {
 }
 ```
 
-Đây là ví dụ tối giản để thấy factory nhận một map cấu hình. Khi tự khai báo factory, ứng dụng phải đưa vào map tất cả thuộc tính cần thiết, bao gồm security, SSL/SASL, timeout, serializer/deserializer và các thuộc tính riêng của môi trường. Không nên nghĩ rằng mọi thuộc tính `spring.kafka.*` sẽ tự động được hợp nhất vào một factory tùy biến do ứng dụng tự tạo. Với ứng dụng dùng nhiều cấu hình, hãy xây dựng map từ một cấu hình có kiểu rõ ràng hoặc dùng cơ chế binding của Spring Boot để tránh bỏ sót thuộc tính.
+These are minimal examples showing that factories accept a configuration map. When declaring a factory manually, the application must put all required properties into the map, including security, SSL/SASL, timeouts, serializers/deserializers, and environment-specific properties. Do not assume all `spring.kafka.*` properties will automatically merge into a custom factory you create yourself. For applications with extensive configuration, build the map from strongly typed configuration or use Spring Boot's binding mechanism to avoid missing properties.
 
-Nếu chỉ cần thay đổi một vài hành vi, cân nhắc giữ auto-configuration và tùy biến đúng bean cần thiết. Việc khai báo `ProducerFactory` hoặc `ConsumerFactory` tùy chỉnh có thể khiến một phần auto-configuration mặc định lùi lại; cần kiểm tra bean nào đang được Spring tạo và bean nào được inject vào `KafkaTemplate`/listener container.
+If you only need to adjust a few behaviors, consider keeping auto-configuration and customizing only the necessary beans. Declaring a custom `ProducerFactory` or `ConsumerFactory` may cause part of the default auto-configuration to back off; verify which beans Spring creates and which beans get injected into `KafkaTemplate`/listener containers.
 
-## 6. Cấu hình listener container theo từng luồng
+## 6. Configuring Listener Containers per Flow
 
-`ConsumerFactory` chỉ tạo consumer. `ConcurrentKafkaListenerContainerFactory` điều khiển cách listener container sử dụng consumer đó, bao gồm concurrency, ack mode, batch mode, error handler và interceptors.
+`ConsumerFactory` only creates consumers. `ConcurrentKafkaListenerContainerFactory` controls how the listener container uses those consumers, including concurrency, ack mode, batch mode, error handler, and interceptors.
 
-Ví dụ tạo một factory listener riêng:
+Example creating a dedicated listener factory:
 
 ```java
 @Configuration
@@ -235,7 +235,7 @@ public class OrdersListenerConfig {
 }
 ```
 
-Listener có thể chọn factory theo tên:
+A listener can select the factory by name:
 
 ```java
 @KafkaListener(
@@ -247,13 +247,13 @@ public void onOrder(String payload) {
 }
 ```
 
-Khi cần luồng khác có batch listener, concurrency khác hoặc error handler riêng, có thể khai báo thêm container factory. Không nhất thiết phải tạo một `ConsumerFactory` riêng cho mọi listener nếu các listener dùng chung cấu hình client; chỉ tách khi group, deserializer, isolation hoặc các thuộc tính consumer thực sự khác nhau.
+When another flow needs a batch listener, different concurrency, or a dedicated error handler, you can declare additional container factories. You do not necessarily need a separate `ConsumerFactory` for every listener if listeners share client settings; only split when group, deserializer, isolation, or consumer properties actually differ.
 
-Concurrency không đồng nghĩa với số thread xử lý tùy ý. Mỗi consumer trong group nhận một tập partition; nếu concurrency lớn hơn số partition được assign, một số consumer có thể rảnh. Tăng concurrency cũng làm tăng số kết nối và áp lực lên database/API downstream.
+Concurrency does not mean an arbitrary number of processing threads. Each consumer in a group receives a set of partitions; if concurrency exceeds the assigned partitions, some consumers will remain idle. Increasing concurrency also increases connections and pressure on downstream databases/APIs.
 
-## 7. Transactional producer và factory
+## 7. Transactional Producers and Factories
 
-Khi ứng dụng cần Kafka transaction, factory phải được cấu hình để tạo transactional producer. Trong Spring Boot, có thể đặt `spring.kafka.producer.transaction-id-prefix` với prefix riêng cho từng instance ứng dụng:
+When an application needs Kafka transactions, the factory must be configured to create transactional producers. In Spring Boot, you can set `spring.kafka.producer.transaction-id-prefix` with a unique prefix per application instance:
 
 ```yaml
 spring:
@@ -262,17 +262,17 @@ spring:
       transaction-id-prefix: ${KAFKA_TRANSACTION_ID_PREFIX}
 ```
 
-Prefix phải tạo transactional ID không trùng giữa các producer đang hoạt động đồng thời. Khi triển khai nhiều replica, mỗi replica cần giá trị riêng và ổn định trong vòng đời instance logic. Không dùng cùng một prefix/ID khiến các instance fencing lẫn nhau.
+The prefix must produce non-overlapping transactional IDs across concurrently active producers. When deploying multiple replicas, each replica needs its own stable value across the logical instance lifecycle. Reusing the same prefix/ID causes instances to fence each other.
 
-Với transactional listener, cần cấu hình container và transaction manager phù hợp với cách xử lý. Nếu dùng consume-transform-produce, offset input phải được gửi trong cùng Kafka transaction với output theo cơ chế Spring Kafka hỗ trợ. Việc bật transaction producer không tự động khiến mọi thao tác database hoặc HTTP nằm trong transaction đó.
+For transactional listeners, configure the container and transaction manager to match the processing model. When using consume-transform-produce, input offsets must be sent in the same Kafka transaction as the output using the mechanism supported by Spring Kafka. Enabling a transactional producer does not automatically place database or HTTP operations inside that transaction.
 
-Consumer đọc dữ liệu transactional cần `isolation.level=read_committed` nếu không muốn nhận record thuộc transaction bị abort. Thuộc tính này thường được đặt trong `spring.kafka.consumer.properties` như ví dụ cấu hình chung ở trên.
+Consumers reading transactional data need `isolation.level=read_committed` if they must not receive records from aborted transactions. This property is typically set in `spring.kafka.consumer.properties` as shown in the shared configuration example above.
 
-## 8. Cấu hình bảo mật và tách secret
+## 8. Security Configuration and Secret Separation
 
-ProducerFactory và ConsumerFactory dùng cùng bootstrap servers nhưng có thể cần cùng hoặc khác quyền truy cập. Nếu một service chỉ đọc topic, không cấp quyền ghi hoặc quản trị topic cho principal đó. Nếu service vừa consume vừa produce, quyền nên được giới hạn theo topic và operation cần thiết.
+`ProducerFactory` and `ConsumerFactory` use the same bootstrap servers, but may need the same or different access permissions. If a service only reads a topic, do not grant write or topic-admin permissions to that principal. If a service both consumes and produces, restrict permissions to only the necessary topics and operations.
 
-Các thuộc tính bảo mật thường được đặt trong `spring.kafka.properties` để dùng chung hoặc trong `spring.kafka.producer.properties`/`spring.kafka.consumer.properties` nếu chỉ áp dụng cho một client:
+Security properties are typically placed in `spring.kafka.properties` when shared, or in `spring.kafka.producer.properties`/`spring.kafka.consumer.properties` if applied to only one client:
 
 ```properties
 spring.kafka.properties[security.protocol]=SASL_SSL
@@ -280,35 +280,35 @@ spring.kafka.properties[sasl.mechanism]=SCRAM-SHA-512
 spring.kafka.properties[sasl.jaas.config]=${KAFKA_SASL_JAAS_CONFIG}
 ```
 
-Không đưa credential vào log hoặc exception message trả về client. Dùng TLS để mã hóa kết nối, xác thực bằng SASL hoặc cơ chế được cluster hỗ trợ, và cấp quyền tối thiểu cho từng principal. Nếu producer và consumer có cơ chế xác thực khác nhau, đặt cấu hình ở namespace riêng thay vì dùng thuộc tính chung.
+Do not include credentials in logs or exception messages returned to clients. Use TLS to encrypt connections, authenticate with SASL or a cluster-supported mechanism, and grant least-privilege permissions per principal. If producer and consumer use different authentication mechanisms, configure them in their separate namespaces rather than shared properties.
 
-## 9. Kiểm tra cấu hình khi ứng dụng khởi động
+## 9. Verifying Configuration at Application Startup
 
-Một cấu hình hợp lệ về cú pháp vẫn có thể sai về mặt vận hành. Ví dụ, bootstrap server trỏ nhầm cluster, consumer group dùng chung giữa môi trường, serializer không khớp kiểu listener hoặc concurrency vượt quá khả năng downstream.
+A syntactically valid configuration can still be operationally wrong. For example, bootstrap servers pointing to the wrong cluster, consumer groups shared across environments, deserializers mismatched with listener types, or concurrency exceeding downstream capacity.
 
-Nên kiểm tra ở startup hoặc trong health/diagnostic endpoint:
+At startup or in a health/diagnostic endpoint, verify:
 
-- Profile đang active và cluster bootstrap server đã chọn (không in secret).
-- Producer serializer/deserializer và schema/type mapping phù hợp với event contract.
-- Consumer group, `auto.offset.reset`, `enable.auto.commit` và `isolation.level` đúng yêu cầu.
-- Security protocol, principal và quyền trên topic cần thiết.
-- Số partition, concurrency và năng lực dịch vụ downstream.
-- Transaction ID prefix duy nhất nếu dùng transaction.
+- Active profile and selected cluster bootstrap servers (without printing secrets).
+- Producer serializers/deserializers and schema/type mappings matching the event contract.
+- Consumer group, `auto.offset.reset`, `enable.auto.commit`, and `isolation.level` matching requirements.
+- Security protocol, principal, and permissions on required topics.
+- Partition count, concurrency, and downstream service capacity.
+- Unique transaction ID prefix if transactions are enabled.
 
-Không nên để lộ toàn bộ map cấu hình trong log vì map có thể chứa JAAS, password hoặc truststore credential. Có thể log các trường không nhạy cảm như profile, bootstrap host đã được làm sạch, group ID và client ID.
+Do not expose the entire configuration map in logs because it may contain JAAS configs, passwords, or truststore credentials. Log non-sensitive fields such as profile, sanitized bootstrap hosts, group ID, and client ID.
 
-## 10. Checklist thiết kế theo môi trường
+## 10. Environment-Based Design Checklist
 
-- Dùng `ProducerFactory` và `ConsumerFactory` dùng chung trong Spring context; không tạo client cho mỗi record.
-- Để Spring Boot auto-configure factory khi không có nhu cầu tùy biến đặc biệt.
-- Đặt cấu hình chung trong `application.yml`, khác biệt môi trường trong profile hoặc biến môi trường.
-- Dùng consumer group và topic riêng cho dev, staging, production.
-- Quản lý credential qua secret manager; không commit password hoặc JAAS config.
-- Đảm bảo serializer/deserializer khớp kiểu dữ liệu và schema contract.
-- Tắt auto commit nếu Spring Kafka container quản lý offset; chọn ack mode phù hợp.
-- Chọn concurrency theo số partition và khả năng downstream.
-- Nếu tự khai báo factory, hợp nhất đầy đủ security và client properties từ môi trường.
-- Dùng transactional ID prefix riêng cho từng instance nếu bật Kafka transaction.
-- Theo dõi lỗi kết nối, serialization, authentication, consumer lag và thời gian xử lý.
+- Use shared `ProducerFactory` and `ConsumerFactory` beans in the Spring context; do not create clients per record.
+- Let Spring Boot auto-configure factories when no special customization is needed.
+- Put shared config in `application.yml`, and environment differences in profiles or environment variables.
+- Use separate consumer groups and topics for dev, staging, and production.
+- Manage credentials via a secret manager; do not commit passwords or JAAS configs.
+- Ensure serializers/deserializers match data types and schema contracts.
+- Disable auto-commit if the Spring Kafka container manages offsets; choose an appropriate ack mode.
+- Size concurrency according to partition count and downstream capacity.
+- If declaring factories manually, merge all security and client properties from the environment.
+- Use a unique transactional ID prefix per instance if Kafka transactions are enabled.
+- Monitor connection errors, serialization errors, authentication errors, consumer lag, and processing time.
 
-`ProducerFactory` và `ConsumerFactory` là ranh giới cấu hình giữa Spring application với Kafka client. Kết hợp factory dùng chung, Spring Boot profiles và biến môi trường giúp một codebase chạy được ở nhiều môi trường mà vẫn giữ cấu hình producer, consumer, listener và bảo mật nhất quán. Khi cần tùy biến factory, hãy quản lý đầy đủ map thuộc tính và vòng đời client để tránh vô tình bỏ qua cấu hình production hoặc tạo quá nhiều kết nối.
+`ProducerFactory` and `ConsumerFactory` form the configuration boundary between the Spring application and the Kafka client. Combining shared factories, Spring Boot profiles, and environment variables enables one codebase to run across environments while keeping producer, consumer, listener, and security configurations consistent. When factory customization is required, manage the full property map and client lifecycle carefully to avoid accidentally omitting production settings or opening too many connections.

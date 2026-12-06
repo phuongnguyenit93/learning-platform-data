@@ -1,10 +1,10 @@
-# Thiết kế cú pháp lọc có giới hạn và kiểm soát trường được phép
+# Designing Bounded Filter Syntax and Field Allowlisting
 
-> **Phạm vi:** Bài học thuộc **INTEGRATION_API_REST**, chương **Truy vấn tập hợp**. Người học thiết kế hợp đồng lọc cho REST API theo resource và URI, kiểm soát rõ trường và toán tử được phép, đặt giới hạn để truy vấn có chi phí dự đoán được, bảo vệ phân quyền dữ liệu, đồng thời kết hợp phân trang, sắp xếp, cache, lỗi HTTP, OpenAPI và kiểm thử. Ví dụ sử dụng Java/Spring và cơ sở dữ liệu quan hệ; nguyên tắc tương tự áp dụng với công nghệ khác.
+> **Scope:** This lesson belongs to **INTEGRATION_API_REST**, chapter **Collection Queries**. Learners design filtering contracts for REST APIs based on resources and URIs, explicitly control allowed fields and operators, enforce bounds for predictable query costs, protect data authorization, and integrate pagination, sorting, caching, HTTP errors, OpenAPI, and testing. Examples use Java/Spring and a relational database; the same principles apply across technologies.
 
-## 1. Vấn đề: endpoint danh sách rất dễ trở thành một ngôn ngữ truy vấn không kiểm soát
+## 1. The problem: list endpoints easily turn into an uncontrolled query language
 
-Giả sử ứng dụng quản lý đơn hàng cần hiển thị danh sách. Ban đầu endpoint chỉ có:
+Suppose an order management application needs to display a list. Initially, the endpoint is simply:
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -12,7 +12,7 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Sau vài phiên bản, client muốn lọc theo trạng thái, khoảng ngày, tổng tiền và mã đơn. Một cách làm nhanh nhưng nguy hiểm là nhận các tham số như:
+After a few versions, clients want to filter by status, date range, total amount, and order code. A quick but dangerous approach is accepting parameters like:
 
 ~~~text
 GET /v1/orders?where=status='PAID' OR 1=1
@@ -22,69 +22,69 @@ GET /v1/orders?sortBy=internal_cost&direction=desc
 GET /v1/orders?filter=((((a OR b) OR c) OR d) ...)
 ~~~
 
-Những URI trên minh họa **phản mẫu, không phải API nên triển khai**. Ngay cả khi code dùng prepared statement và ngăn được SQL injection, client vẫn có thể được phép tạo truy vấn quá đắt, lọc trên field bí mật, tham chiếu các bảng mà API không định công bố hoặc khiến cấu trúc database trở thành hợp đồng công khai. Thêm phân trang không tự giải quyết vấn đề: một truy vấn phải quét hàng triệu bản ghi trước khi lấy 20 kết quả vẫn có thể tốn rất nhiều tài nguyên.
+The URIs above illustrate **anti-patterns, not APIs you should implement**. Even if the code uses prepared statements and prevents SQL injection, clients may still construct overly expensive queries, filter on confidential fields, reference tables the API never intended to expose, or turn the database schema into a public contract. Adding pagination alone does not fix the problem: a query that must scan millions of records before returning 20 items can still consume massive resources.
 
-**Câu hỏi kiến trúc:** làm sao cung cấp đủ khả năng lọc cho các hành trình thật của client, nhưng không trao cho client quyền điều khiển tùy ý kế hoạch truy vấn, phạm vi dữ liệu và chi phí của server?
+**Architectural question:** how do we provide enough filtering power for real client journeys without handing clients arbitrary control over query plans, data scope, and server cost?
 
-Câu trả lời là một **ngôn ngữ lọc có giới hạn (bounded filter language)**: tập field hữu hạn, toán tử tương thích với từng field, ngữ nghĩa rõ ràng, giới hạn độ phức tạp, và lớp thực thi chỉ ánh xạ tới những truy vấn được server cho phép.
+The answer is a **bounded filter language**: a finite set of fields, operators compatible with each field, unambiguous semantics, complexity limits, and an execution layer that maps strictly to server-approved queries.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt filter công khai với predicate nội bộ, cột SQL và quyền truy cập resource.
-- Thiết kế cú pháp query parameter có thể đọc, encode, parse và tài liệu hóa nhất quán.
-- Định nghĩa **allowlist field–operator**, kiểu dữ liệu, logic kết hợp điều kiện và quy tắc từ chối request.
-- Áp dụng giới hạn cho số điều kiện, kích thước danh sách, độ dài chuỗi, khoảng ngày và số kết quả.
-- Biên dịch filter thành truy vấn có **tham số hóa giá trị** nhưng không dùng field/operator do client tự ghép vào SQL.
-- Kết hợp filter với sort, keyset pagination, cache, authorization và rate limit để bảo vệ tính ổn định.
-- Viết ví dụ Java/Spring, OpenAPI và các bài test âm trước khi công bố endpoint.
+- Distinguish public filters from internal predicates, SQL columns, and resource access permissions.
+- Design query parameter syntax that is readable, encodable, parseable, and consistently documented.
+- Define a **field–operator allowlist**, data types, condition combination logic, and request rejection rules.
+- Enforce limits on condition count, list size, string length, date range, and result count.
+- Compile filters into queries with **parameterized values** without interpolating client-supplied fields or operators into SQL.
+- Combine filtering with sorting, keyset pagination, caching, authorization, and rate limiting to protect stability.
+- Write Java/Spring examples, OpenAPI definitions, and negative tests before publishing an endpoint.
 
-## 2. Đừng bắt đầu bằng cú pháp: bắt đầu bằng câu hỏi nghiệp vụ
+## 2. Don't start with syntax: start with business questions
 
-Một tính năng quản lý đơn hàng có thể có các nhu cầu:
+An order management feature might have these needs:
 
-1. Khách hàng muốn xem đơn gần đây của **chính mình**, lọc `PAID` hoặc `SHIPPED`.
-2. Nhân viên hỗ trợ muốn tìm đơn theo **mã đơn** và thời gian tạo, nhưng chỉ trong phạm vi đơn được giao.
-3. Nhân viên tài chính muốn xem đơn theo **khoảng tiền** trong một **loại tiền tệ** cụ thể.
-4. Đội vận hành muốn phân tích gian lận, nhưng dữ liệu như `fraudScore` không được công khai qua endpoint khách hàng.
+1. Customers want to view **their own** recent orders, filtered by `PAID` or `SHIPPED`.
+2. Support staff want to search orders by **order code** and creation time, but only within assigned orders.
+3. Finance staff want to view orders by **amount range** in a specific **currency**.
+4. Operations teams want to analyze fraud, but data such as `fraudScore` must not be exposed via customer endpoints.
 
-Từ các use case đó, thiết kế bộ lọc dành cho resource `orders` thay vì cấp quyền tùy ý đối với `OrderEntity`. Field như `createdAt` có thể là một thuộc tính công khai, mặc dù lưu trữ nội bộ dùng cột `created_on_utc` hoặc nhiều bảng. Người dùng không cần biết tên cột, cách join hay index.
+From those use cases, design filters for the `orders` resource rather than granting arbitrary access to `OrderEntity`. A field like `createdAt` can be a public attribute even if internal storage uses the column `created_on_utc` or spans multiple tables. Users do not need to know column names, joins, or indexes.
 
-### 2.1. Ba lớp trách nhiệm
+### 2.1. Three layers of responsibility
 
 ~~~mermaid
 flowchart LR
-    Client["Client\nGET /v1/orders?filter..."] --> Contract["Hợp đồng lọc\nfield + operator + type + limits"]
-    Contract --> Parser["Parser và validation\nQuerySpec có kiểu"]
-    Parser --> Auth["Ràng buộc quyền\nprincipal + tenant + scope"]
-    Auth --> Builder["Query builder\nmapping trường cố định"]
+    Client["Client\nGET /v1/orders?filter..."] --> Contract["Filter contract\nfield + operator + type + limits"]
+    Contract --> Parser["Parser and validation\ntyped QuerySpec"]
+    Parser --> Auth["Authorization constraints\nprincipal + tenant + scope"]
+    Auth --> Builder["Query builder\nfixed field mapping"]
     Builder --> DB[("DB / search index")]
     DB --> Builder
     Builder --> Page["Projection + sort + cursor"]
     Page --> Client
-    Internal["Tên cột, join, index\nchi tiết nội bộ"] -.-> Builder
+    Internal["Column names, joins, indexes\ninternal details"] -.-> Builder
 ~~~
 
-**Lớp hợp đồng** định nghĩa client được hỏi gì. **Lớp phân quyền** giới hạn những bản ghi client được phép thấy. **Lớp thực thi** quyết định truy vấn hiệu quả và an toàn trên mô hình lưu trữ hiện tại. Không cho phép client bỏ qua lớp phân quyền bằng cách thêm filter mới.
+The **contract layer** defines what clients may ask. The **authorization layer** restricts which records a client is permitted to see. The **execution layer** determines how to run queries safely and efficiently on the current storage model. Never allow clients to bypass the authorization layer by adding a new filter.
 
-### 2.2. Các câu hỏi phải trả lời trước khi viết parser
+### 2.2. Questions to answer before writing a parser
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why does it matter? |
 |---|---|
-| Người dùng thực sự cần lọc theo field nào? | Tránh mở quá nhiều cột và tăng diện tấn công |
-| Với mỗi field, cần `eq`, `in`, `gte`, `lt` hay `prefix`? | Toán tử quyết định ngữ nghĩa, index và chi phí |
-| Có cần OR/NOT, nested groups hoặc join liên tài nguyên không? | Mức biểu đạt càng mạnh, parser và giới hạn chi phí càng khó |
-| Kiểu dữ liệu và timezone là gì? | Tránh lệch thời gian, số tiền và so sánh chuỗi |
-| Có mặc định nào khi không gửi điều kiện không? | Tránh vô tình quét toàn bộ dữ liệu |
-| Cần giới hạn thời gian/độ dài/số điều kiện ra sao? | Chặn truy vấn quá rộng ngay từ API |
-| Có phân quyền theo tenant và từng resource không? | Filter không phải cơ chế bảo mật |
-| Danh sách thay đổi khi client phân trang thì sao? | Cần sort ổn định và cursor thích hợp |
-| Đường dẫn query có thể cache không? | Cache phải tôn trọng quyền và key theo toàn bộ filter |
+| Which fields do users genuinely need to filter on? | Avoids exposing too many columns and expanding attack surface |
+| For each field, do you need `eq`, `in`, `gte`, `lt`, or `prefix`? | Operators determine semantics, indexes, and cost |
+| Are OR/NOT, nested groups, or cross-resource joins required? | Greater expressiveness makes parsing and cost limits harder |
+| What are the data types and time zones? | Prevents time shifts, currency mismatches, and string-comparison bugs |
+| Are there defaults when no conditions are sent? | Prevents accidental full-data scans |
+| How should time/length/condition-count limits be enforced? | Blocks overly broad queries right at the API boundary |
+| Is there per-tenant and per-resource authorization? | Filters are not a security mechanism |
+| What happens if the list mutates while the client paginates? | Requires stable sorting and an appropriate cursor |
+| Can the query path be cached? | Caches must respect authorization and key on the full filter |
 
-## 3. Hợp đồng mẫu: một ngôn ngữ lọc hữu hạn cho đơn hàng
+## 3. Sample contract: a finite filter language for orders
 
-Trong bài, ta chọn quy ước query parameter:
+In this lesson, we choose this query parameter convention:
 
 ~~~text
 GET /v1/orders
@@ -96,32 +96,32 @@ GET /v1/orders
     &limit=20
 ~~~
 
-Các dòng trên được ngắt để giải thích; một URI HTTP thực tế phải là một dòng, với các ký tự đặc biệt được percent-encode theo quy tắc URI. Cặp ngoặc vuông trong tên tham số nên được mã hóa khi gửi qua mạng, ví dụ `filter%5Bstatus%5D%5Bin%5D`; thư viện HTTP thường hỗ trợ encode tham số đúng cách.
+Line breaks above are for readability; an actual HTTP URI must be a single line, with special characters percent-encoded per URI rules. Square brackets in parameter names should be encoded on the wire, e.g., `filter%5Bstatus%5D%5Bin%5D`; HTTP libraries normally encode parameters properly.
 
-### 3.1. Ngữ pháp công khai
+### 3.1. Public grammar
 
-Quy ước:
+Convention:
 
 ~~~text
 filter-param = "filter[" field "][" operator "]=" value
-field        = một tên field trong allowlist công khai
-operator     = một toán tử được phép riêng cho field
-value        = một giá trị theo kiểu dữ liệu của field/operator
+field        = a field name in the public allowlist
+operator     = an operator permitted specifically for that field
+value        = a value matching the field/operator data type
 
 GET /v1/orders?filter[field][operator]=value&...
 ~~~
 
-Đây là **ngữ pháp ứng dụng** được định nghĩa cho endpoint; HTTP không áp đặt chuẩn chung rằng các query parameter bắt buộc có dạng `filter[...][...]`. Có hệ dùng `status=PAID`, `status.in=PAID,SHIPPED`, OData hoặc RSQL; lựa chọn nào cũng cần cùng nguyên tắc về giới hạn, allowlist, quyền truy cập và kiểm thử. Đừng chấp nhận nhiều cú pháp tương đương nếu không có nhu cầu, vì làm tăng số cách biểu đạt, khó canonicalize và khó cache.
+This is an **application grammar** defined for the endpoint; HTTP does not mandate any universal standard requiring query parameters to look like `filter[...][...]`. Some systems use `status=PAID`, `status.in=PAID,SHIPPED`, OData, or RSQL; any choice requires the same principles around bounds, allowlisting, access control, and testing. Avoid accepting multiple equivalent syntaxes unnecessarily, as doing so multiplies representations and complicates canonicalization and caching.
 
-Quy tắc cố ý **đơn giản**:
+The rules are intentionally **simple**:
 
-- Mọi cặp filter được kết hợp bằng **AND**.
-- Riêng `in` có nghĩa **OR giữa các giá trị của cùng một field**.
-- Không hỗ trợ nhóm `OR` lồng nhau, `NOT`, function, expression hoặc điều hướng quan hệ bằng dấu chấm.
-- Một cặp field/operator chỉ được xuất hiện **một lần** trong request.
-- Toán tử và field được định nghĩa cố định; không tự suy ra operator từ kiểu giá trị.
+- Every filter pair is combined with **AND**.
+- Specifically, `in` means **OR among values of the same field**.
+- Nested `OR` groups, `NOT`, functions, expressions, or dot-notation relationship traversal are not supported.
+- Each field/operator pair may appear **only once** in a request.
+- Operators and fields are statically defined; never infer an operator from the value's format.
 
-Ví dụ `status in (PAID, SHIPPED)` cùng `createdAt >= from` và `createdAt < to` tương đương về mặt logic với:
+For example, `status in (PAID, SHIPPED)` together with `createdAt >= from` and `createdAt < to` is logically equivalent to:
 
 \[
 (status = PAID \lor status = SHIPPED)
@@ -129,78 +129,78 @@ Ví dụ `status in (PAID, SHIPPED)` cùng `createdAt >= from` và `createdAt < 
 \land createdAt < to
 \]
 
-Không diễn giải các filter khác nhau thành OR. Nếu client cần ngôn ngữ OR phức tạp, hãy đánh giá use case và chi phí riêng, không âm thầm mở một mini-SQL tổng quát qua query string.
+Do not interpret different fields as OR. If clients need a complex OR language, evaluate the use case and cost separately rather than silently opening a general-purpose mini-SQL over the query string.
 
-### 3.2. Allowlist field–operator của phiên bản 1
+### 3.2. Version 1 field–operator allowlist
 
-| Field công khai | Kiểu | Toán tử cho phép | Giới hạn và ngữ nghĩa |
+| Public field | Type | Allowed operators | Limits and semantics |
 |---|---|---|---|
-| `createdAt` | Date-time có offset | `gte`, `lt` | **Bắt buộc cả hai**; khoảng nửa mở `[from, to)`, tối đa 90 ngày |
-| `status` | Enum | `in` | Tối đa 5 giá trị khác nhau, thuộc `PENDING_PAYMENT`, `PAID`, `SHIPPED`, `CANCELLED` |
-| `currency` | Enum | `eq` | Chỉ `VND` hoặc `USD` trong ví dụ; bắt buộc nếu có filter tiền |
-| `totalAmount` | Decimal | `gte`, `lt` | Không âm; tối đa 2 chữ số thập phân, giá trị nhỏ hơn 1 tỷ theo đơn vị tiền |
-| `orderCode` | String có chuẩn riêng | `prefix` | Từ 2 đến 12 ký tự `A-Z`, `0-9`, dấu gạch nối; không nhận wildcard |
+| `createdAt` | Date-time with offset | `gte`, `lt` | **Both required**; half-open interval `[from, to)`, max 90 days |
+| `status` | Enum | `in` | Max 5 distinct values from `PENDING_PAYMENT`, `PAID`, `SHIPPED`, `CANCELLED` |
+| `currency` | Enum | `eq` | Only `VND` or `USD` in this example; required if any monetary filter is present |
+| `totalAmount` | Decimal | `gte`, `lt` | Non-negative; max 2 decimal places, value less than 1 billion in currency units |
+| `orderCode` | Constrained string | `prefix` | 2 to 12 chars `A-Z`, `0-9`, hyphen; no wildcards accepted |
 
-Những field sau **không nằm trong allowlist**: `customerId` do client tự gửi, `tenantId`, `paymentToken`, `fraudScore`, `internalCost`, `sqlExpression`, `deletedAt`, mọi quan hệ `customer.email` hoặc field không được liệt kê. Điều này không khẳng định chúng không tồn tại nội bộ; API chỉ quyết định rằng **không cho dùng chúng để lọc ở endpoint này**.
+The following fields **are not in the allowlist**: client-supplied `customerId`, `tenantId`, `paymentToken`, `fraudScore`, `internalCost`, `sqlExpression`, `deletedAt`, any `customer.email` relation, or any unlisted field. This does not assert they do not exist internally; the API simply decides **not to allow filtering on them at this endpoint**.
 
-Trong một API thực tế, có thể thiết kế allowlist khác theo vai trò hoặc tách endpoint quản trị. Ví dụ nhân viên hỗ trợ được phép lọc theo mã đơn và thời điểm, còn bộ phận thanh toán có endpoint truy vấn giao dịch riêng được bảo vệ. Không bật mọi field cho mọi principal chỉ để tái sử dụng một repository.
+In a real API, you can define role-specific allowlists or separate admin endpoints. For example, support staff may filter by order code and timestamp, while the payments team has a separate protected transaction-query endpoint. Do not expose every field to every principal just to reuse one repository.
 
-### 3.3. Ngưỡng bảo vệ của ví dụ
+### 3.3. Guardrail thresholds for the example
 
-| Loại ngưỡng | Giá trị mẫu | Lý do |
+| Threshold type | Sample value | Reason |
 |---|---:|---|
-| Số điều kiện `filter[...][...]` | Tối đa 8 | Giới hạn số predicate và chi phí parser/query |
-| Tổng số tham số query | Tối đa 12 | Tránh biến URI thành gói truy vấn không kiểm soát |
-| Giá trị của `status in` | 1–5 | Tránh danh sách rất dài |
-| Khoảng `createdAt` | `0 < duration <= 90 ngày` | Giới hạn lượng dữ liệu có thể quét |
-| `orderCode prefix` | 2–12 ký tự | Bảo vệ index/selectivity |
-| `limit` | 1–100, mặc định 20 | Chặn trả quá nhiều bản ghi |
-| `sort` | `-createdAt` mặc định, hoặc `createdAt` | Chỉ hỗ trợ một trường có kế hoạch truy vấn rõ |
-| `cursor` | Chuỗi opaque, có giới hạn độ dài/tuổi | Tránh offset sâu và ngăn sửa phạm vi |
-| Kích thước URI và thời gian truy vấn | Theo gateway/app/DB budget được đo | Tránh payload và query execution quá lớn |
+| Number of `filter[...][...]` conditions | Max 8 | Limits predicate count and parser/query cost |
+| Total query parameters | Max 12 | Prevents turning the URI into an unbounded query bundle |
+| Values in `status in` | 1–5 | Prevents huge IN lists |
+| `createdAt` span | `0 < duration <= 90 days` | Bounds the volume of scannable data |
+| `orderCode prefix` | 2–12 characters | Protects index selectivity |
+| `limit` | 1–100, default 20 | Prevents returning too many records |
+| `sort` | `-createdAt` default, or `createdAt` | Supports only a field with a clear query plan |
+| `cursor` | Opaque string, bounded length/age | Avoids deep offsets and prevents scope tampering |
+| URI size and query timeout | Per measured gateway/app/DB budgets | Prevents oversized payloads and long-running queries |
 
-**Các con số là tham số minh họa**, không phải chuẩn REST toàn ngành. Chọn ngưỡng bằng số liệu thực tế: phân bố số đơn/tenant, độ chọn lọc của index, SLA, dung lượng DB, peak traffic và ngân sách truy vấn. Ghi lại giới hạn trong OpenAPI và thông báo lỗi để client có thể tự điều chỉnh.
+**These numbers are illustrative parameters**, not industry-wide REST standards. Choose thresholds using real metrics: orders-per-tenant distribution, index selectivity, SLAs, DB capacity, peak traffic, and query budgets. Document limits in OpenAPI and error messages so clients can adjust accordingly.
 
-Trong ví dụ này **bắt buộc gửi đủ hai mốc thời gian**; không có truy vấn mọi đơn của tất cả các năm qua endpoint danh sách. Để tìm lịch sử dài hơn 90 ngày, client chia thành các khoảng hợp lệ hoặc sử dụng endpoint xuất báo cáo bất đồng bộ được thiết kế riêng. Cách này minh họa ràng buộc phạm vi, không phải quy tắc mọi sản phẩm đều phải áp dụng.
+In this example, **sending both time bounds is mandatory**; there is no "query all orders across all years" via the list endpoint. To inspect history beyond 90 days, clients split requests into valid windows or use a dedicated asynchronous export endpoint. This illustrates a scope constraint, not a rule every product must enforce.
 
-## 4. Kiểu dữ liệu, đơn vị và giới hạn chính xác
+## 4. Data types, units, and exact bounds
 
-### 4.1. Khoảng thời gian nửa mở
+### 4.1. Half-open time intervals
 
-Dùng:
+Use:
 
 ~~~text
 filter[createdAt][gte]=2026-11-01T00:00:00Z
 filter[createdAt][lt]=2026-12-01T00:00:00Z
 ~~~
 
-Điều kiện đúng là `createdAt >= 2026-11-01T00:00:00Z` **và** `createdAt < 2026-12-01T00:00:00Z`. Khoảng `[from, to)` tránh phải tự tạo mốc “23:59:59.999” phụ thuộc độ chính xác của database. Hai khoảng liên tiếp `[A, B)` và `[B, C)` không chồng ranh giới tại B.
+The predicate is `createdAt >= 2026-11-01T00:00:00Z` **and** `createdAt < 2026-12-01T00:00:00Z`. The `[from, to)` interval avoids having to construct a "23:59:59.999" timestamp tied to database precision. Two consecutive intervals `[A, B)` and `[B, C)` never overlap at boundary B.
 
-Yêu cầu date-time phải có offset, ví dụ `2026-11-01T07:00:00+07:00` hoặc `2026-11-01T00:00:00Z`; server đổi thành `Instant` trước khi truy vấn. Không suy đoán timezone từ địa chỉ IP hay timezone máy chủ. Nếu giao diện nhận ngày địa phương, client chuyển thành hai mốc theo timezone nghiệp vụ đã thống nhất; các vùng có DST cần đặc biệt lưu ý.
+Require date-times to include an offset, e.g., `2026-11-01T07:00:00+07:00` or `2026-11-01T00:00:00Z`; the server converts to `Instant` before querying. Never guess a time zone from IP address or server time zone. If a UI accepts local dates, the client converts them into two boundary instants according to the agreed business time zone, paying special attention to DST regions.
 
-Ràng buộc:
+Constraints:
 
-- Không thiếu một trong hai mốc.
+- Neither bound may be missing.
 - `from < to`.
-- Khoảng thời gian không quá 90 ngày theo ngưỡng đã công bố.
-- Timestamp phải parse được theo ISO 8601 có offset và nằm trong miền thời gian hỗ trợ.
-- Không chấp nhận số epoch tùy ý ở cùng một field nếu API chỉ hỗ trợ dạng chuỗi ISO.
+- The span does not exceed the published 90-day cap.
+- Timestamps must parse as ISO 8601 with offset and fall within the supported time range.
+- Do not accept arbitrary epoch numbers on the same field if the API only specifies ISO strings.
 
-### 4.2. Enum, giá trị nhiều phần và dấu phẩy
+### 4.2. Enums, multi-part values, and commas
 
-Giá trị:
+Value:
 
 ~~~text
 filter[status][in]=PAID,SHIPPED
 ~~~
 
-Được định nghĩa là **danh sách enum phân cách bằng dấu phẩy**, tối đa năm token khác nhau. Vì các token enum được quy định không chứa dấu phẩy, parser không cần hỗ trợ escaping phức tạp. Nếu một API phải lọc theo dữ liệu chuỗi có thể chứa dấu phẩy, không nên tái sử dụng quy tắc này một cách tùy tiện; hãy chọn một cách biểu diễn khác có escape/repeated parameters rõ ràng.
+Defined as a **comma-separated enum list** with at most five distinct tokens. Because enum tokens are specified to contain no commas, the parser does not need complex escaping. If an API filters string values that may contain commas, do not blindly reuse this rule; choose a representation with clear escaping or repeated parameters.
 
-Các trường hợp bị từ chối: `PAID,`, `,PAID`, `PAID,,SHIPPED`, `PAID,PAID`, `PAID,UNKNOWN` và quá năm mục. So sánh enum **phân biệt chữ hoa/chữ thường** trong phiên bản này; không tự cắt khoảng trắng hoặc sửa lỗi chính tả trừ khi hợp đồng có quy tắc chuẩn hóa riêng.
+Rejected cases: `PAID,`, `,PAID`, `PAID,,SHIPPED`, `PAID,PAID`, `PAID,UNKNOWN`, and more than five items. Enum matching is **case-sensitive** in this version; do not silently trim whitespace or auto-correct spelling unless the contract specifies normalization rules.
 
-### 4.3. Tiền phải đi cùng đơn vị
+### 4.3. Money must carry a currency unit
 
-`totalAmount` chỉ so sánh có ý nghĩa trong một currency. Vì thế nếu có `filter[totalAmount][gte]` hoặc `filter[totalAmount][lt]`, API yêu cầu `filter[currency][eq]`.
+`totalAmount` is only meaningful within a single currency. Therefore, if `filter[totalAmount][gte]` or `filter[totalAmount][lt]` is present, the API requires `filter[currency][eq]`.
 
 ~~~text
 filter[currency][eq]=VND
@@ -208,23 +208,23 @@ filter[totalAmount][gte]=100000
 filter[totalAmount][lt]=500000
 ~~~
 
-Không so sánh giá trị 100.000 VND với 100.000 USD chỉ vì đều là một cột decimal. Parser nhận giá trị decimal hữu hạn, không âm, tối đa hai chữ số sau dấu thập phân; không dùng `double` để tính tiền. Khi sản phẩm sử dụng đơn vị nhỏ nhất (minor units) dạng số nguyên, hợp đồng và cách parse sẽ khác. Nếu có cả hai mốc tiền, phải kiểm tra `gte < lt`.
+Do not compare 100,000 VND against 100,000 USD merely because they share a decimal column. The parser accepts finite, non-negative decimals with at most two fractional digits; never use `double` for money. When a product uses integer minor units, the contract and parsing logic will differ. If both amount bounds are supplied, validate `gte < lt`.
 
-### 4.4. Prefix trên mã đơn, không phải tìm kiếm tùy ý
+### 4.4. Prefix on order code, not arbitrary search
 
-`filter[orderCode][prefix]=ORD-2026` có ngữ nghĩa “bắt đầu bằng chuỗi đã cho”, phân biệt với `contains` hay full-text search. Cho phép wildcard `%`, `_` hoặc pattern regex từ client có thể dẫn tới hành vi khác và query tốn tài nguyên.
+`filter[orderCode][prefix]=ORD-2026` means "starts with the given string", distinct from `contains` or full-text search. Allowing `%`, `_`, or regex patterns from clients can alter behavior and trigger expensive queries.
 
-Giới hạn ký tự, độ dài tối thiểu và mapping tới index có thể sử dụng prefix scan. Nếu hệ thống cần tìm kiếm nội dung tự do, hãy thiết kế một chức năng search có giới hạn và chỉ số phù hợp, thay vì mở `LIKE '%anything%'` trên bảng lớn.
+Character restrictions, minimum length, and mapping to an index enable prefix scans. If the system needs free-text content search, build a bounded search capability with an appropriate index instead of opening `LIKE '%anything%'` on a large table.
 
-## 5. URI và encoding: cú pháp hợp đồng không phải chuỗi ghép tùy tiện
+## 5. URI and encoding: contract syntax is not arbitrary string concatenation
 
-URI mẫu dễ đọc:
+Readable sample URI:
 
 ~~~text
 /v1/orders?filter[createdAt][gte]=2026-11-01T00:00:00Z&filter[createdAt][lt]=2026-12-01T00:00:00Z&filter[status][in]=PAID,SHIPPED&sort=-createdAt&limit=20
 ~~~
 
-Khi truyền qua HTTP, client dùng công cụ encode các tên/giá trị query. Ví dụ có thể trở thành:
+Over HTTP, clients encode query names and values with a proper encoder. The example may look like:
 
 ~~~http
 GET /v1/orders?filter%5BcreatedAt%5D%5Bgte%5D=2026-11-01T00%3A00%3A00Z&filter%5BcreatedAt%5D%5Blt%5D=2026-12-01T00%3A00%3A00Z&filter%5Bstatus%5D%5Bin%5D=PAID%2CSHIPPED&sort=-createdAt&limit=20 HTTP/1.1
@@ -232,7 +232,7 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Ví dụ `curl` dễ kiểm soát encoding hơn:
+A `curl` example for cleaner encoding control:
 
 ~~~bash
 curl --get "https://api.example.test/v1/orders" \
@@ -244,11 +244,11 @@ curl --get "https://api.example.test/v1/orders" \
   --data-urlencode "limit=20"
 ~~~
 
-HTTP server/framework thường decode query parameter trước khi controller nhận chúng. Parser nên xử lý **tên sau khi decode một lần theo cơ chế chuẩn**; không tự decode lặp đi lặp lại, vì `%255B` có thể trở thành `%5B` rồi `[` và tạo đường vòng qua validation.
+HTTP servers/frameworks typically decode query parameters once before controllers receive them. The parser should inspect **names after standard single-pass decoding**; never repeatedly decode in a loop, as `%255B` could become `%5B` and then `[`, bypassing validation.
 
-### 5.1. Chính sách với tham số lặp hoặc lạ
+### 5.1. Policy for repeated or unknown parameters
 
-Các request sau cần có cách xử lý xác định:
+These requests need deterministic handling:
 
 ~~~text
 ?filter[status][in]=PAID&filter[status][in]=CANCELLED
@@ -258,19 +258,19 @@ Các request sau cần có cách xử lý xác định:
 ?sort=-createdAt&sort=createdAt
 ~~~
 
-Trong hợp đồng ví dụ, **tất cả bị từ chối với lỗi 400** vì duplicate, operator không hỗ trợ, field ngoài allowlist hoặc query parameter không được công bố. Không dùng `getFirst()` để âm thầm bỏ những giá trị trùng, vì proxy, framework hoặc tầng cache có thể diễn giải chúng khác nhau, tạo lỗi khó dự đoán.
+In our example contract, **all of these are rejected with 400** due to duplicates, unsupported operators, non-allowlisted fields, or unpublished query parameters. Do not call `getFirst()` and silently drop duplicate values, because proxies, frameworks, and caches may resolve duplicates differently, causing unpredictable bugs.
 
-Một số API chọn bỏ qua unknown parameter để tương thích ngược; đó là quyết định có thể chấp nhận nếu rủi ro được đánh giá, nhưng **không** nên vô tình bỏ qua filter mà client tưởng đã được áp dụng. Với endpoint có giới hạn bảo mật và dữ liệu nhạy cảm, fail-fast thường rõ ràng hơn.
+Some APIs choose to ignore unknown parameters for backward compatibility; that is an acceptable choice if risks are assessed, but **never** accidentally ignore a filter the client believes was applied. For endpoints with security limits and sensitive data, failing fast is usually clearer.
 
-### 5.2. Canonicalization và tính ổn định
+### 5.2. Canonicalization and stability
 
-Hai URI có thứ tự tham số khác nhau có thể có ngữ nghĩa logic giống nhau, nhưng cache HTTP thông thường coi chúng là các key URL khác nhau nếu không có cơ chế chuẩn hóa. Có thể chuẩn hóa query theo thứ tự field/operator, giá trị enum và format timestamp **ở phía server**, rồi dùng biểu diễn chuẩn cho fingerprint, phân tích và cursor. Không làm mất ý nghĩa giá trị do client gửi và không tự động chuẩn hóa những dạng không được hợp đồng chấp nhận.
+Two URIs with different parameter orders can have the same logical semantics, yet standard HTTP caches treat them as distinct URL keys without canonicalization. You can normalize queries **on the server** by ordering fields/operators, enum values, and timestamp formats, then use that canonical form for fingerprints, analytics, and cursors. Never distort client-sent semantics, and never auto-normalize forms rejected by the contract.
 
-Đừng coi normalization là cơ chế chống injection. Dù đầu vào đúng grammar, vẫn cần allowlist và parameterization khi biên dịch truy vấn.
+Do not treat normalization as an injection defense. Even when input matches the grammar, allowlisting and parameterization are still required during query compilation.
 
-## 6. Allowlist phải kiểm soát tổ hợp field–operator, không chỉ tên field
+## 6. Allowlists must govern field–operator pairs, not just field names
 
-Cho phép `createdAt` không có nghĩa cho phép mọi toán tử trên nó. So sánh prefix với timestamp hay `contains` trên tiền không có ý nghĩa. Thiết kế một registry cố định:
+Allowing `createdAt` does not mean allowing every operator on it. Prefix matching on a timestamp or `contains` on currency makes no sense. Design a fixed registry:
 
 ~~~text
 createdAt  -> gte, lt
@@ -280,46 +280,46 @@ totalAmount-> gte, lt
 orderCode  -> prefix
 ~~~
 
-Mọi cặp ngoài registry bị từ chối trước khi truy vấn. Không cần xây dựng hệ thống thực thi biểu thức chung với toán tử do client tự khai báo.
+Any pair outside the registry is rejected before querying. There is no need to build a generic expression engine supporting client-chosen operators.
 
-### 6.1. Hạn chế độ phức tạp từ nhiều chiều
+### 6.1. Limiting complexity across multiple dimensions
 
-Một request có đúng field và operator vẫn có thể nguy hiểm nếu:
+A request with valid fields and operators can still be dangerous if it:
 
-- Kết hợp rất nhiều điều kiện, gây query plan phức tạp hoặc quá nhiều bind parameter.
-- Danh sách `IN` có hàng chục nghìn giá trị.
-- Khoảng ngày trải qua nhiều năm, buộc quét lượng dữ liệu lớn.
-- Filter prefix chỉ có một ký tự hoặc bắt đầu bằng wildcard.
-- Sort trên cột không có index rồi yêu cầu `offset=10000000`.
-- Dùng join qua nhiều collection làm nổ số row và khiến phân trang không ổn định.
-- Client tạo hàng nghìn request lọc khác nhau mỗi phút, vượt khả năng cache.
+- Combines too many conditions, causing complex query plans or too many bind parameters.
+- Passes tens of thousands of items in an `IN` list.
+- Spans multiple years in a date range, forcing large data scans.
+- Uses a single-character prefix filter or starts with a wildcard.
+- Sorts on an unindexed column and requests `offset=10000000`.
+- Joins across multiple collections, multiplying rows and destabilizing pagination.
+- Sends thousands of distinct filter combinations per minute, defeating caches.
 
-Vì vậy **giới hạn cú pháp, giới hạn giá trị và giới hạn tài nguyên thực thi** phải đi cùng nhau. `limit=20` không giới hạn chi phí của phần `WHERE`/`ORDER BY`.
+Therefore, **syntax limits, value limits, and execution resource limits** must work together. `limit=20` does not bound the cost of the `WHERE`/`ORDER BY` evaluation.
 
-### 6.2. Khi thật sự cần truy vấn nâng cao
+### 6.2. When advanced queries are truly needed
 
-Nếu nhóm nghiệp vụ cần nhóm OR lồng nhau, aggregation, regex, tự do chọn field, search toàn văn hoặc join liên resource, hãy xem xét:
+If business teams need nested OR groups, aggregations, regex, arbitrary field selection, full-text search, or cross-resource joins, consider:
 
-- Định nghĩa các **mẫu truy vấn có tên** như `/orders/search-by-code` hoặc endpoint báo cáo riêng, với request schema có giới hạn.
-- Dùng resource tìm kiếm/báo cáo có thể xử lý bất đồng bộ: `POST /report-jobs`, `202 Accepted`, `Location` trỏ đến monitor, giới hạn quota.
-- Dùng search engine riêng khi yêu cầu full-text thật sự, đồng thời kiểm soát quyền tài liệu và consistency.
-- Cho phép filter nâng cao cho nhóm quản trị qua API và quota riêng, với **AST parser**, giới hạn độ sâu/số nút, cấm function không cần thiết và query cost budget.
+- Defining **named query patterns** such as `/orders/search-by-code` or dedicated reporting endpoints with bounded request schemas.
+- Using asynchronous search/report job resources: `POST /report-jobs`, `202 Accepted`, `Location` pointing to a status monitor, with quota limits.
+- Using a dedicated search engine when true full-text search is required, while enforcing document-level permissions and consistency rules.
+- Exposing advanced filtering to admin teams via a separate API and quota, using an **AST parser**, depth/node caps, forbidden functions, and a query cost budget.
 
-Đừng mở rộng grammar của endpoint danh sách phổ thông chỉ vì một use case quản trị đặc biệt. Quyền truy cập và đặc tính tải của hai nhóm có thể rất khác nhau.
+Do not bloat the grammar of a general-purpose list endpoint for one specialized admin use case. Access rights and load profiles of the two groups differ significantly.
 
-## 7. Phân quyền dữ liệu không được đến từ filter của client
+## 7. Data authorization must never come from client filters
 
-Một lỗi nghiêm trọng:
+A critical bug:
 
 ~~~text
 GET /v1/orders?filter[customerId][eq]=user_123
 ~~~
 
-Nếu server coi `customerId` từ query là điều kiện duy nhất để chọn đơn, người gọi có thể thay thành `user_456` và đọc dữ liệu ngoài quyền. Đây là dạng lỗi **Broken Object Level Authorization (BOLA)** hoặc lộ dữ liệu liên tenant. Người dùng **không** được chọn tenant/owner mà server tin dùng để giới hạn quyền.
+If the server treats `customerId` from the query as the sole filter selecting orders, a caller can change it to `user_456` and read unauthorized data. This is **Broken Object Level Authorization (BOLA)** or cross-tenant data exposure. Users **must not** pick the tenant or owner that the server trusts for access control.
 
-### 7.1. Ghép predicate phân quyền từ danh tính đáng tin cậy
+### 7.1. Attaching authorization predicates from a trusted identity
 
-Giả sử request xác thực thành công cho principal `user_123` thuộc tenant `t_7`. Server áp dụng predicate bắt buộc **ngoài query filter**:
+Suppose a request authenticates principal `user_123` belonging to tenant `t_7`. The server enforces mandatory predicates **outside the query filter**:
 
 ~~~sql
 SELECT o.public_id, o.status, o.currency, o.total_amount, o.created_at
@@ -333,23 +333,23 @@ ORDER BY o.created_at DESC, o.public_id DESC
 LIMIT :page_size_plus_one;
 ~~~
 
-Đây là SQL **minh họa**, không phải query hoàn chỉnh cho mọi trường hợp. Predicate status chỉ được thêm khi client thật sự gửi filter status; syntax `IN (:allowed_statuses)` cần bind collection theo cơ chế ORM/driver phù hợp. Với các role khác, policy scope có thể phức tạp hơn, nhưng luôn bắt nguồn từ **quyền đã xác minh**, không phải từ tham số `tenantId` do client tự khai.
+This SQL is **illustrative**, not a complete query for all cases. The status predicate is only added when the client actually sends a status filter; `IN (:allowed_statuses)` requires binding a collection via your ORM/driver. For other roles, policy scopes may be richer, but they always derive from **verified permissions**, never from a client-declared `tenantId` parameter.
 
-### 7.2. Phân quyền theo field và theo row là hai việc khác nhau
+### 7.2. Field-level and row-level authorization are separate concerns
 
-- **Field allowlist** kiểm soát trường nào được dùng để truy vấn. Ví dụ không được lọc theo `fraudScore`, dù response cũng không trả field đó.
-- **Row-level scope** kiểm soát tập bản ghi nhìn thấy. Ví dụ người dùng chỉ được thấy đơn của mình.
-- **Projection allowlist** kiểm soát field nào được trả trong JSON.
+- **Field allowlist** controls which fields can be queried. For example, filtering on `fraudScore` is forbidden even if the response omits it.
+- **Row-level scope** controls which records are visible. For example, users see only their own orders.
+- **Projection allowlist** controls which fields appear in JSON.
 
-Một client có thể lọc theo một field mà họ **không được đọc giá trị** nhưng vẫn suy ra thông tin bằng “có/không có kết quả”. Vì thế việc chỉ ẩn field khỏi response **chưa đủ**; quyền lọc cũng cần được xem là quyền truy cập thông tin. Ví dụ cấm filter theo `internalRiskScore` ngay cả khi JSON không chứa điểm rủi ro.
+A client can filter on a field they **cannot read** and still infer its value via "result present / empty". Hiding a field from the response JSON **is not enough**; filterability must also be treated as information access. For example, prohibit filtering by `internalRiskScore` even when JSON omits the risk score.
 
-Nếu filter registry thay đổi theo vai trò, nên áp dụng quyền trước khi tiết lộ danh sách field được phép. Với cặp field/operator không được hỗ trợ cho principal, có thể trả lỗi tổng quát `400 INVALID_FILTER` thay vì xác nhận sự tồn tại của field nội bộ. Nếu caller không có quyền truy cập collection, trả `403` hoặc chính sách thích hợp trước khi chạy truy vấn.
+If the filter registry varies by role, enforce permissions before disclosing the allowed field list. For field/operator pairs unavailable to a principal, return a generic `400 INVALID_FILTER` rather than confirming an internal field exists. If the caller lacks collection access, return `403` or the configured policy response before running any query.
 
-### 7.3. Đừng để filter hoặc sort ghi đè chính sách mặc định
+### 7.3. Never let filters or sorts override default policies
 
-Các predicate bắt buộc như `tenant_id`, `owner_id`, `soft_deleted = false`, vùng dữ liệu/địa bàn được phép hoặc chính sách phân loại dữ liệu phải được gắn từ server vào **mọi truy vấn**, kể cả truy vấn có cursor và truy vấn count.
+Mandatory predicates such as `tenant_id`, `owner_id`, `soft_deleted = false`, allowed data regions, or data classification rules must be attached by the server to **every query**, including cursor queries and count queries.
 
-Không cho query string gửi:
+Never allow query strings to pass:
 
 ~~~text
 ?includeDeleted=true
@@ -358,33 +358,33 @@ Không cho query string gửi:
 ?filter[ownerId][eq]=another_user
 ~~~
 
-Trừ khi đây là chức năng được thiết kế riêng, kiểm tra quyền mạnh và mô tả hợp đồng. Việc nối chuỗi predicate động có nhiều nhánh OR dễ vô tình làm mất ràng buộc tenant; dùng nhóm logic rõ ràng khi build query.
+unless specifically designed, strictly authorized, and documented in the contract. Dynamic predicate concatenation with OR branches easily drops tenant constraints by accident; use explicit logical grouping when building queries.
 
-## 8. Sắp xếp và phân trang cũng cần allowlist
+## 8. Sorting and pagination also require allowlists
 
-Filter có giới hạn nhưng `sort=internalCost` hoặc `sort=customer.passwordHash` vẫn là lỗi kiến trúc. Trong ví dụ, chỉ công bố:
+Bounded filters paired with `sort=internalCost` or `sort=customer.passwordHash` are still an architectural flaw. In our example, publish only:
 
 ~~~text
-sort=-createdAt  # mới nhất trước, mặc định
-sort=createdAt   # cũ nhất trước
+sort=-createdAt  # newest first, default
+sort=createdAt   # oldest first
 ~~~
 
-Server tự thêm **khóa phụ ổn định** (ví dụ `publicId`) để tạo thứ tự toàn phần:
+The server appends a **stable tie-breaker key** (e.g., `publicId`) to establish a total order:
 
 ~~~sql
 ORDER BY created_at DESC, public_id DESC
 ~~~
 
-Khi hai đơn có cùng `created_at`, `public_id` phân định thứ tự. Nếu client chỉ sắp xếp theo timestamp không duy nhất, kết quả có thể bị lặp hoặc thiếu khi phân trang.
+When two orders share the same `created_at`, `public_id` breaks the tie. If clients sort only by a non-unique timestamp, results may duplicate or skip items during pagination.
 
-### 8.1. Offset và cursor
+### 8.1. Offset and cursor
 
-| Cơ chế | Ví dụ | Ưu điểm | Giới hạn |
+| Mechanism | Example | Pros | Limitations |
 |---|---|---|---|
-| Offset/limit | `?offset=1000&limit=20` | Đơn giản khi dữ liệu nhỏ | Trang sâu có thể đắt; thêm/xóa dữ liệu có thể làm bỏ sót/lặp |
-| Keyset/cursor | `?cursor=opaque...&limit=20` | Tốt hơn cho tập lớn theo sort ổn định | Cursor phải mang ngữ cảnh filter/sort và có thời hạn |
+| Offset/limit | `?offset=1000&limit=20` | Simple for small datasets | Deep pages can be expensive; inserts/deletes can skip or duplicate items |
+| Keyset/cursor | `?cursor=opaque...&limit=20` | Better for large sets under stable sort | Cursor must carry filter/sort context and expire |
 
-Với sort giảm dần theo `createdAt` và `publicId`, trang tiếp theo có thể được xác định bởi:
+With descending sort by `createdAt` and `publicId`, the next page can be queried via:
 
 ~~~sql
 AND (
@@ -395,11 +395,11 @@ ORDER BY o.created_at DESC, o.public_id DESC
 LIMIT :limit_plus_one;
 ~~~
 
-Mẫu này giả định `createdAt` và `publicId` không đổi sau khi tạo, và phép so sánh ID trong database có thứ tự ổn định. Nếu sort tăng dần, dấu so sánh đổi theo. Nếu sort theo trường có thể sửa, tính ổn định của cursor cần được phân tích thêm.
+This pattern assumes `createdAt` and `publicId` are immutable after creation and the database ID comparison has a deterministic order. For ascending sort, flip the comparison operators. If sorting on a mutable field, cursor stability requires deeper analysis.
 
-### 8.2. Cursor phải bị ràng buộc với filter
+### 8.2. Cursors must be bound to filters
 
-Cursor là một phần của hợp đồng tìm kiếm; không phải chuỗi tùy ý do client sửa. Một payload logic có thể chứa:
+A cursor is part of the search contract, not an arbitrary string for clients to edit. A logical payload might contain:
 
 ~~~json
 {
@@ -413,13 +413,13 @@ Cursor là một phần của hợp đồng tìm kiếm; không phải chuỗi t
 }
 ~~~
 
-Đây là **mô hình logic trước khi tạo cursor**, không phải lời khuyên trả trực tiếp payload trên cho client. Cursor công khai nên opaque, được ký/MAC hoặc bảo vệ chống giả mạo theo thiết kế và kiểm tra phiên bản, thời hạn, sort, filter, phạm vi truy cập trước khi dùng. Đừng coi Base64 là mã hóa hay chữ ký. Không đưa token bí mật hoặc thông tin cá nhân vào cursor không mã hóa.
+This is a **logical model prior to cursor encoding**, not advice to return raw JSON to clients. Public cursors should be opaque, signed/MACed or tamper-protected by design, and validated for version, expiration, sort, filter, and access scope before use. Never mistake Base64 for encryption or signing. Do not place secret tokens or personal data inside unencrypted cursors.
 
-Khi client đổi filter trong lúc tiếp tục cursor cũ, API **từ chối** thay vì tự chèn kết quả của truy vấn khác. Hãy trả mã lỗi hợp đồng như `400 INVALID_CURSOR` để client bắt đầu lại truy vấn.
+When a client changes filters while reusing an old cursor, the API **rejects** it instead of mixing results from a different query. Return a contract error such as `400 INVALID_CURSOR` so the client restarts the query.
 
-**Lưu ý về dữ liệu thay đổi:** Keyset giúp giảm vấn đề offset sâu, nhưng không bảo đảm snapshot nhất quán tuyệt đối khi row có thể được thêm, xóa hoặc cập nhật trong quá trình duyệt. Nếu cần xuất toàn bộ tập tại một thời điểm, hãy dùng snapshot/transaction hoặc tác vụ export được thiết kế riêng.
+**Note on mutating data:** Keyset pagination mitigates deep-offset problems, but does not guarantee a strict snapshot when rows are inserted, deleted, or updated during traversal. If exporting an entire set at a single point in time is required, use a snapshot/transaction or a dedicated export job.
 
-### 8.3. Phản hồi collection có nextCursor
+### 8.3. Collection response with nextCursor
 
 ~~~http
 HTTP/1.1 200 OK
@@ -444,31 +444,31 @@ Cache-Control: private, no-store
 }
 ~~~
 
-`hasMore` có thể được xác định bằng cách truy vấn tối đa `limit + 1` bản ghi. Đừng lấy toàn bộ dữ liệu rồi cắt ở bộ nhớ để làm pagination. Không tính `totalCount` một cách mặc định nếu count trên tập lớn rất đắt hoặc dễ lộ số lượng bản ghi ngoài phạm vi quyền; cung cấp count nếu có nhu cầu và chi phí chấp nhận được.
+`hasMore` can be determined by querying up to `limit + 1` records. Never load all records and slice in memory for pagination. Do not compute `totalCount` by default if counting on large sets is expensive or risks leaking record counts outside the caller's scope; provide counts only when needed and affordable.
 
-## 9. Chống SQL injection chưa đủ: phải chặn query injection về năng lực
+## 9. Preventing SQL injection isn't enough: prevent query capability abuse
 
-Phân biệt hai vấn đề:
+Distinguish two problems:
 
-1. **SQL injection:** giá trị đầu vào bị ghép vào chuỗi SQL và thay đổi cú pháp truy vấn.
-2. **Query capability abuse:** client chỉ dùng cú pháp hợp lệ nhưng được cấp khả năng lọc/sort/join/scan quá mạnh, gây lộ thông tin hoặc làm quá tải DB.
+1. **SQL injection:** input values are interpolated into SQL strings and alter query syntax.
+2. **Query capability abuse:** clients use valid syntax but are granted overly broad filtering, sorting, joining, or scanning power, causing data exposure or DB overload.
 
-Dùng prepared statement, bind parameters và ORM là cần thiết để bảo vệ **giá trị**. Nhưng danh sách field, toán tử, tên cột sắp xếp và hướng sort thường **không thể bind như một giá trị SQL**; chúng phải đi qua mapping cố định do server chọn.
+Using prepared statements, bind parameters, and ORMs is essential to protect **values**. However, field names, operators, sort columns, and sort directions normally **cannot be bound as SQL values**; they must go through fixed server-chosen mappings.
 
-### 9.1. Ví dụ SQL nguy hiểm
+### 9.1. Dangerous SQL example
 
 ~~~java
-// PHẢN MẪU: không sử dụng trong production.
+// ANTI-PATTERN: do not use in production.
 String sql = "SELECT * FROM orders WHERE " +
              request.getParameter("where") +
              " ORDER BY " + request.getParameter("sort");
 ~~~
 
-Ngay cả nếu chỉ tham số hóa `value` nhưng lấy `field` và `operator` trực tiếp để nối, client vẫn có thể chạm vào cột không được duyệt. Không coi `replace("'", "")` hoặc blacklist vài chuỗi SQL là đủ.
+Even if you parameterize `value` while concatenating `field` and `operator` directly, clients can still touch unapproved columns. Do not treat `replace("'", "")` or blacklisting a few SQL keywords as adequate protection.
 
-### 9.2. Biên dịch từ registry cố định
+### 9.2. Compiling from a fixed registry
 
-Mô hình an toàn hơn:
+A safer model:
 
 ~~~text
 HTTP decoded parameter
@@ -481,7 +481,7 @@ HTTP decoded parameter
     -> bounded result page
 ~~~
 
-Ví dụ mapping:
+Mapping example:
 
 ~~~text
 Public field       Internal query mapping
@@ -493,23 +493,23 @@ totalAmount         orders.gross_amount
 orderCode           orders.public_order_code
 ~~~
 
-Mapping này thuộc backend và có thể đổi khi database refactor. Nó không được hình thành bằng quy tắc “field query == tên thuộc tính entity” cho mọi field.
+This mapping belongs to the backend and can change when the database is refactored. It should never be formed by a blind rule that "query field == entity property name" for every field.
 
-### 9.3. Prefix search và ký tự đặc biệt
+### 9.3. Prefix search and special characters
 
-Nếu dùng SQL `LIKE` cho prefix, tham số chứa `%` hoặc `_` có thể hoạt động như wildcard theo SQL. Trong hợp đồng mẫu, `orderCode` chỉ chấp nhận `A-Z`, `0-9` và `-`, nên hai ký tự đó không đi qua validation. Nếu về sau cho phép ký tự khác, phải escape đúng wildcard và ký tự escape theo DB dialect:
+If using SQL `LIKE` for prefix matching, parameters containing `%` or `_` act as SQL wildcards. In our sample contract, `orderCode` accepts only `A-Z`, `0-9`, and `-`, so those two characters never pass validation. If other characters are allowed later, escape wildcards and the escape character properly for your DB dialect:
 
 ~~~sql
 WHERE o.order_code LIKE :escaped_prefix_pattern ESCAPE '\'
 ~~~
 
-Trong mẫu SQL, cơ chế escape cần được kiểm chứng với dialect cụ thể. Parameterization chống thay đổi **cú pháp SQL**, còn escaping ở đây kiểm soát **ngữ nghĩa LIKE**. Prefix scan chỉ có lợi nếu index/collation phù hợp; không khẳng định mọi DB sẽ sử dụng index khi có `LIKE 'ABC%'`.
+In SQL patterns, escaping behavior must be verified against the specific dialect. Parameterization prevents altering **SQL syntax**, whereas escaping here controls **LIKE semantics**. Prefix scans only benefit if indexes and collations match; do not assume every DB uses an index for `LIKE 'ABC%'`.
 
-## 10. Thiết kế lớp parsing/validation trong Java/Spring
+## 10. Designing the parsing/validation layer in Java/Spring
 
-Spring MVC có thể nhận query string sau khi decode dưới dạng `MultiValueMap<String, String>`. Không chỉ dùng `@RequestParam Map<String,String>` nếu muốn phát hiện duplicate, vì map một giá trị có thể làm mất thông tin client đã gửi tham số hai lần.
+Spring MVC can receive decoded query strings as `MultiValueMap<String, String>`. Avoid using only `@RequestParam Map<String,String>` if you want to detect duplicates, since a single-value map drops information when a client sends a parameter twice.
 
-### 10.1. Kiểu dữ liệu nội bộ sau khi parse
+### 10.1. Internal typed model after parsing
 
 ~~~java
 import java.math.BigDecimal;
@@ -542,9 +542,9 @@ record OrderQuerySpec(
 ) {}
 ~~~
 
-`OrderQuerySpec` là hợp đồng giữa API layer và query service; nó có **kiểu mạnh**, không giữ một chuỗi SQL do client đưa vào. Dùng `BigDecimal` cho tiền, `Instant` cho thời điểm, enum cho trạng thái và currency. Phải lưu ý `Set` bỏ thứ tự và có thể bỏ trùng; hãy **phát hiện giá trị trùng trước khi tạo Set**.
+`OrderQuerySpec` is the contract between the API layer and the query service; it is **strongly typed** and holds no client-supplied SQL strings. Use `BigDecimal` for money, `Instant` for timestamps, and enums for statuses and currencies. Note that `Set` drops ordering and deduplicates; **detect duplicate values before constructing the Set**.
 
-### 10.2. Registry và tên query parameter
+### 10.2. Registry and query parameter names
 
 ~~~java
 import java.util.Set;
@@ -574,11 +574,11 @@ final class OrderFilterContract {
 }
 ~~~
 
-Ở hệ thống có nhiều collection, registry nên là cấu trúc rõ theo endpoint/role; không tạo một `FilterRegistry` toàn ứng dụng cho phép mọi resource chia sẻ toàn bộ field chỉ vì trùng tên. Mapping nội bộ có thể tái sử dụng an toàn nhưng allowlist công khai phải do resource chịu trách nhiệm.
+In systems with multiple collections, registries should be explicitly scoped per endpoint/role; never create a single global `FilterRegistry` allowing all resources to share all fields just because names collide. Internal mappings can be safely reused, but public allowlists must be owned by each resource.
 
-### 10.3. Parse chặt và trả lỗi rõ
+### 10.3. Strict parsing and clear errors
 
-Ví dụ parser trọng tâm, dùng `MultiValueMap` để từ chối unknown/duplicate và kiểm tra giới hạn. Các helper được tách để nhìn rõ ý nghĩa; phần lỗi được ánh xạ sang `400 Bad Request` ở tầng HTTP.
+Core parser example using `MultiValueMap` to reject unknown/duplicate parameters and enforce bounds. Helpers are separated for clarity; errors map to `400 Bad Request` at the HTTP layer.
 
 ~~~java
 import java.math.BigDecimal;
@@ -660,8 +660,8 @@ final class OrderQueryParser {
         if (cursor != null && cursor.length() > 2048) {
             throw bad("CURSOR_TOO_LONG");
         }
-        // Query service phải kiểm chứng chữ ký, expiry, filter hash,
-        // sort và phạm vi quyền của cursor trước khi truy vấn.
+        // Query service must verify cursor signature, expiry, filter hash,
+        // sort, and authorization scope before querying.
         return new OrderQuerySpec(
             new OrderFilters(from, before, statuses, currency,
                              minAmount, beforeAmount, prefix),
@@ -719,8 +719,8 @@ final class OrderQueryParser {
 
     private static BigDecimal decimal(String v) {
         if (v == null) return null;
-        // Chỉ nhận cú pháp thập phân đã công bố: không exponent,
-        // dấu âm, khoảng trắng hoặc phần nguyên có số 0 dẫn đầu.
+        // Accept only published decimal syntax: no exponent,
+        // negative sign, whitespace, or leading zeros on integer part.
         if (!v.matches("(0|[1-9][0-9]{0,8})(\\.[0-9]{1,2})?")) {
             throw bad("INVALID_DECIMAL");
         }
@@ -738,7 +738,7 @@ final class OrderQueryParser {
 
     private static int parseLimit(String v) {
         try {
-            // Chỉ nhận chữ số decimal, không nhận dấu +, -, khoảng trắng.
+            // Accept only decimal digits, no +, -, or whitespace.
             if (!v.matches("[0-9]{1,3}")) throw bad("INVALID_LIMIT");
             int n = Integer.parseInt(v);
             if (n < 1 || n > 100) throw bad("LIMIT_OUT_OF_BOUNDS");
@@ -754,11 +754,11 @@ final class OrderQueryParser {
 }
 ~~~
 
-Đoạn code là **mẫu parser trọng tâm**, chưa phải thư viện production hoàn chỉnh. Cần bổ sung giới hạn kích thước URL ở gateway/container, logging an toàn, error mapping, giới hạn thời gian/cost query và test sâu. Danh sách enum được parse rồi đưa vào `Set` để loại bỏ phụ thuộc thứ tự khi build query; parser đã từ chối phần tử lặp trước khi đưa vào set.
+This snippet is a **core parser illustration**, not a complete production library. You must add URL size limits at the gateway/container, safe logging, error mapping, query timeout/cost caps, and thorough tests. The parsed enum list is placed into a `Set` to remove order dependence when building queries; the parser already rejects duplicate elements before adding to the set.
 
-**Chi tiết quan trọng:** Trong mẫu này, `params.size()` đếm **số tên tham số phân biệt**. Vì mỗi tên chỉ được phép có đúng một giá trị, con số đó cũng giới hạn tổng số tham số có giá trị. Nếu framework hoặc proxy có cách gom query khác, cần kiểm thử request lặp và giới hạn raw URL trước khi đi vào controller.
+**Important detail:** In this sample, `params.size()` counts **distinct parameter names**. Since each key is permitted only a single value, that number also bounds the total parameter count. If your framework or proxy merges query parameters differently, test repeated parameters and enforce raw URL limits before reaching the controller.
 
-### 10.4. Controller dùng query spec, không đưa SQL vào request
+### 10.4. Controller using query spec, keeping SQL out of requests
 
 ~~~java
 import java.security.Principal;
@@ -781,7 +781,7 @@ class OrderListController {
     ResponseEntity<OrderPageResponse> list(
             @RequestParam MultiValueMap<String, String> params,
             Principal principal) {
-        // Principal chỉ đáng tin khi hệ thống authentication đã cấu hình.
+        // Principal is trustworthy only when authentication is configured.
         OrderQuerySpec spec = parser.parse(params);
         OrderPageResponse page = service.findVisibleOrders(
             principal.getName(), spec);
@@ -807,14 +807,14 @@ record OrderPageResponse(
 ) {}
 ~~~
 
-Controller không nhận `ownerId` hoặc `tenantId` từ query. `OrderQueryService` phải tra scope theo danh tính đã xác thực, có thể kết hợp policy theo role và từng bản ghi. Không tin `principal.getName()` có ý nghĩa tenant đầy đủ nếu mô hình quyền phức tạp: service phải lấy đúng tenant/claims đã kiểm chứng từ security context. Có thể tách parser thành Spring bean để dễ test.
+The controller does not accept `ownerId` or `tenantId` from the query string. `OrderQueryService` must resolve scope from the authenticated identity, potentially combining role-based and record-level policies. Do not assume `principal.getName()` carries full tenant semantics in complex permission models: the service should read verified tenant/claims directly from the security context. The parser can be extracted as a Spring bean for easier testing.
 
-### 10.5. Biên dịch truy vấn bằng mapping cố định
+### 10.5. Compiling queries via fixed mappings
 
-Ví dụ nguyên tắc với JPA Criteria API. Các field trong `root.get(...)` là **literal backend kiểm soát**, không được lấy từ raw query parameter:
+Principle illustrated with JPA Criteria API. The fields inside `root.get(...)` are **backend-controlled literals**, never taken from raw query parameters:
 
 ~~~java
-// Ví dụ xây dựng các predicate chính, không phải repository hoàn chỉnh.
+// Example building core predicates, not a complete repository.
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
 CriteriaQuery<OrderEntity> cq =
     cb.createQuery(OrderEntity.class);
@@ -823,7 +823,7 @@ Root<OrderEntity> root = cq.from(OrderEntity.class);
 OrderFilters f = spec.filters();
 List<Predicate> predicates = new ArrayList<>();
 
-// Scope bắt buộc từ security layer, không lấy từ filter client.
+// Mandatory scope from security layer, never from client filters.
 predicates.add(cb.equal(root.get("tenantId"), scope.tenantId()));
 predicates.add(cb.equal(root.get("ownerId"), scope.ownerId()));
 predicates.add(cb.isFalse(root.get("deleted")));
@@ -853,8 +853,8 @@ if (f.orderCodePrefix() != null) {
         f.orderCodePrefix() + "%"));
 }
 
-// Giải mã/xác minh cursor rồi bổ sung keyset predicate.
-// Dùng mapping cố định và direction tương ứng, không raw SQL.
+// Decode/verify cursor then append keyset predicate.
+// Use fixed mappings and matching direction, never raw SQL.
 cq.where(cb.and(predicates.toArray(Predicate[]::new)));
 cq.orderBy(spec.newestFirst()
     ? List.of(cb.desc(root.get("createdAtUtc")),
@@ -863,30 +863,30 @@ cq.orderBy(spec.newestFirst()
               cb.asc(root.get("publicId"))));
 ~~~
 
-Ở đây `root.get("...")` là **tên thuộc tính Java persistence đã được lập trình viên lựa chọn**, không phải tên field client gửi. Một triển khai thật cần xử lý cursor, chọn projection thay vì đọc entity rộng, giới hạn số row `limit+1`, truy vấn tenant-scope chính xác và bảo vệ kiểu dữ liệu. Enum `OrderStatus`/`SupportedCurrency` phải được mapper chuyển sang kiểu persistence nếu khác. Với API quản trị đa tenant, điều kiện scope có thể là tập quyền phức tạp hơn hai điều kiện bằng nhau nhưng tuyệt đối không được bỏ qua.
+Here, `root.get("...")` uses **Java persistence attribute names chosen by the developer**, not client-sent field names. A production implementation must handle cursors, select projections instead of fetching wide entities, cap rows at `limit+1`, enforce accurate tenant scoping, and guard data types. `OrderStatus`/`SupportedCurrency` enums should be mapped to persistence types if they differ. For multi-tenant admin APIs, the scope predicate may be richer than two equality checks, yet must never be omitted.
 
-Nếu chuyển sang JdbcTemplate, jOOQ, Querydsl hoặc native SQL, nguyên tắc không đổi: **tên trường/toán tử/ORDER BY đến từ registry tĩnh; giá trị đến từ bind parameter**. SQL escaping thủ công không thay thế việc tách hai nguồn này.
+If switching to JdbcTemplate, jOOQ, Querydsl, or native SQL, the principle stays identical: **field names, operators, and ORDER BY come from a static registry; values come from bind parameters**. Manual SQL escaping never replaces separating these two sources.
 
-## 11. Kiểm soát chi phí thực thi: parser hợp lệ chưa có nghĩa query rẻ
+## 11. Controlling execution cost: a valid parse does not mean a cheap query
 
-Một bộ lọc đã qua validation vẫn có thể chậm vì dữ liệu phân bố không đều, index không đúng, thống kê DB cũ, tài khoản quá nhiều đơn hoặc query tranh chấp tài nguyên với workload khác. **Giới hạn cú pháp** là lớp bảo vệ đầu tiên; **giới hạn vận hành** là lớp tiếp theo.
+A validated filter can still be slow due to skewed data distributions, missing or mismatched indexes, stale DB statistics, accounts with huge order counts, or resource contention with other workloads. **Syntax bounds** are the first line of defense; **operational limits** are the next.
 
-### 11.1. Cần đo các loại chi phí nào?
+### 11.1. Which costs need measurement?
 
-| Nguồn chi phí | Ví dụ | Kiểm soát khả dĩ |
+| Cost source | Example | Possible control |
 |---|---|---|
-| Quét dữ liệu | Khoảng ngày 90 ngày với tenant có nhiều triệu đơn | Index theo tenant/scope/time; giới hạn ngày, dữ liệu lưu trữ lạnh |
-| Sort | Sắp theo trường không có index, nhiều row cần sort | Allowlist sort; thứ tự gắn index, limit phù hợp |
-| Join | Lọc theo quan hệ nhiều-nhiều | Không cho điều hướng quan hệ tùy ý; dùng truy vấn chuyên biệt |
-| Băng thông/serialization | Response chứa mọi chi tiết dòng hàng | Projection tối thiểu, phân trang, endpoint chi tiết riêng |
-| Count | `COUNT(*)` trên tập lớn theo nhiều predicate | Bỏ count mặc định; chỉ hỗ trợ khi có bằng chứng đủ rẻ |
-| Connection/CPU DB | Nhiều filter khác nhau từ bot hoặc script | Quota, pool riêng, concurrency limit, timeout |
-| Cache fragmentation | Hàng nghìn URI filter khác nhau | Canonicalize, TTL phù hợp, không cache shared dữ liệu nhạy cảm |
-| Deep pagination | Offset quá lớn | Cursor/keyset, token có thời hạn |
+| Data scanning | 90-day range for a tenant with millions of orders | Indexes on tenant/scope/time; narrower date windows, cold storage |
+| Sorting | Sorting on an unindexed column across many rows | Allowlist sort; index-aligned order, appropriate limits |
+| Joins | Filtering across many-to-many relations | Disallow arbitrary relationship traversal; use dedicated queries |
+| Bandwidth/serialization | Response embeds all line-item details | Minimal projections, pagination, separate detail endpoints |
+| Counting | `COUNT(*)` on large sets with multiple predicates | Omit count by default; support only when proven cheap |
+| DB connections/CPU | Diverse filter storms from bots or scripts | Quotas, isolated pools, concurrency limits, timeouts |
+| Cache fragmentation | Thousands of distinct filter URIs | Canonicalization, appropriate TTLs, never shared-cache sensitive data |
+| Deep pagination | Very large offsets | Cursor/keyset pagination, expiring tokens |
 
-### 11.2. Index phải phục vụ query thực
+### 11.2. Indexes must match real queries
 
-Trong ví dụ, truy vấn phổ biến gồm:
+In our example, a common query is:
 
 ~~~sql
 WHERE tenant_id = :tenant
@@ -897,37 +897,37 @@ ORDER BY created_at DESC, public_id DESC
 LIMIT :limit_plus_one
 ~~~
 
-Một index ứng viên tùy hệ quản trị:
+A candidate index depending on the DBMS:
 
 ~~~sql
 CREATE INDEX idx_orders_owner_time_id
 ON orders (tenant_id, owner_id, created_at DESC, public_id DESC);
 ~~~
 
-Không kết luận index này tối ưu cho mọi truy vấn. Khi thêm filter `status`/`currency` hoặc range `totalAmount`, kế hoạch thực tế có thể khác tùy độ chọn lọc, cardinality, điều kiện scope và khả năng sử dụng index. Hãy dùng công cụ phân tích query plan của DB trên dữ liệu đại diện; đo scanned rows, latency p95/p99, memory, I/O và mức ảnh hưởng đến truy vấn khác. Tránh tạo hàng chục index cho mọi tổ hợp filter vì index cũng tốn dung lượng và chi phí ghi.
+Do not conclude this index is optimal for every query. Adding `status`/`currency` filters or a `totalAmount` range can alter the actual execution plan depending on selectivity, cardinality, scope predicates, and index usability. Use your DB's query-plan analysis tools on representative data; measure scanned rows, p95/p99 latency, memory, I/O, and side effects on other queries. Avoid creating dozens of indexes for every filter combination since indexes carry storage and write costs.
 
-### 11.3. Query timeout và cơ chế chống lạm dụng
+### 11.3. Query timeouts and abuse-prevention layers
 
-Một số lớp bảo vệ hữu ích:
+Useful defensive layers:
 
-1. **Gateway:** giới hạn độ dài URI, số connection và tần suất request; chặn request quá lớn trước ứng dụng.
-2. **Parser:** từ chối field, operator, số điều kiện, kiểu dữ liệu hoặc khoảng ngày ngoài hợp đồng.
-3. **Authorization:** áp dụng tenant/owner scope và giới hạn các field nhạy cảm.
-4. **Query execution:** giới hạn số row, thời gian chạy và resource budget theo khả năng DB/driver; có phương án hủy query khi vượt ngưỡng.
-5. **Observability:** phân nhóm query theo **template/canonical shape**, không ghi thẳng dữ liệu cá nhân trong chuỗi filter vào log.
-6. **Product decision:** truy vấn quá nặng chuyển sang export/report job chạy nền có quota, không âm thầm nâng giới hạn collection endpoint.
+1. **Gateway:** limit URI length, connections, and request rates; block oversized requests before they reach the app.
+2. **Parser:** reject out-of-contract fields, operators, condition counts, data types, or date ranges.
+3. **Authorization:** enforce tenant/owner scopes and restrict sensitive fields.
+4. **Query execution:** cap row counts, execution time, and resource budgets via DB/driver mechanisms; ensure queries cancel cleanly when thresholds are exceeded.
+5. **Observability:** group queries by **template/canonical shape**; never log raw personal data from filter strings.
+6. **Product decision:** route heavy queries to background export/report jobs with quotas instead of silently raising collection endpoint limits.
 
-Time limit cần được phối hợp giữa HTTP request timeout, DB statement timeout, connection timeout và hệ thống retry. Nếu HTTP client timeout nhưng query vẫn tiếp tục chạy phía DB, tải có thể chồng lên nhau. Hãy kiểm tra khả năng cancel query và circuit breaker khi backend quá tải.
+Time limits must align across HTTP request timeouts, DB statement timeouts, connection timeouts, and retry policies. If an HTTP client times out while the query continues running on the DB, load can pile up. Verify query cancellation and circuit breaking under backend overload.
 
-### 11.4. Đánh đổi giữa linh hoạt và kiểm soát
+### 11.4. Balancing flexibility and control
 
-Một API cho phép mọi biểu thức SQL sẽ “linh hoạt” với người dùng đầu tiên nhưng có chi phí bảo mật và vận hành rất cao. Ngược lại, quá ít filter có thể khiến client tải hàng trăm trang rồi lọc ở frontend — tăng băng thông, độ trễ và thậm chí tạo rủi ro khi trả dữ liệu không cần thiết. Mục tiêu là **tập filter nhỏ nhưng đủ phục vụ hành trình thực**, có chỉ số sử dụng và đường mở rộng có kiểm soát.
+An API accepting arbitrary SQL expressions feels "flexible" to its first consumer, yet carries severe security and operational costs. Conversely, too few filters force clients to download hundreds of pages and filter on the frontend—raising bandwidth, latency, and risk by exposing unneeded records. The goal is **a small filter set sufficient for real user journeys**, backed by usage telemetry and a controlled evolution path.
 
-## 12. OpenAPI: công bố từng tham số đã được phép
+## 12. OpenAPI: publishing every permitted parameter explicitly
 
-OpenAPI giúp client và SDK biết endpoint hỗ trợ gì, thay vì đoán từ tên cột DB hoặc thử nhiều kiểu query. Với cú pháp ngoặc vuông, cách đơn giản là khai báo **từng parameter với tên đầy đủ**, không dùng một object tùy ý gồm mọi field chưa biết.
+OpenAPI lets clients and SDKs know what an endpoint supports instead of guessing DB column names or probing syntaxes. With bracket syntax, the clearest approach is declaring **each parameter with its full name**, rather than an arbitrary free-form object of unknown fields.
 
-Ví dụ OpenAPI 3.1 rút gọn:
+Condensed OpenAPI 3.1 example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -937,27 +937,27 @@ info:
 paths:
   /v1/orders:
     get:
-      summary: Liệt kê các đơn được phép xem với filter có giới hạn
+      summary: List visible orders with bounded filters
       description: |
-        Các filter kết hợp bằng AND.
-        status[in] có nghĩa OR giữa các giá trị enum.
-        createdAt[gte] và createdAt[lt] cùng bắt buộc,
-        khoảng nửa mở tối đa 90 ngày.
-        Không chấp nhận unknown hoặc duplicated query parameters.
+        Filters are combined using AND.
+        status[in] applies OR across enum values.
+        createdAt[gte] and createdAt[lt] are both required,
+        forming a half-open interval of at most 90 days.
+        Unknown or duplicated query parameters are rejected.
       security:
         - bearerAuth: []
       parameters:
         - name: filter[createdAt][gte]
           in: query
           required: true
-          description: Mốc bắt đầu, tính cả mốc, có timezone offset
+          description: Inclusive start timestamp with timezone offset
           schema:
             type: string
             format: date-time
         - name: filter[createdAt][lt]
           in: query
           required: true
-          description: Mốc kết thúc, không tính mốc, tối đa 90 ngày
+          description: Exclusive end timestamp, max 90 days span
           schema:
             type: string
             format: date-time
@@ -965,9 +965,9 @@ paths:
           in: query
           required: false
           description: |
-            Một chuỗi enum cách nhau bằng dấu phẩy, tối đa 5
-            giá trị không trùng; ví dụ PAID,SHIPPED.
-            Không dùng mảng nhiều lần cùng tên query key.
+            Single comma-separated enum string, up to 5 unique values;
+            e.g., PAID,SHIPPED.
+            Do not repeat the same query key as an array.
           schema:
             type: string
         - name: filter[currency][eq]
@@ -979,7 +979,7 @@ paths:
         - name: filter[totalAmount][gte]
           in: query
           required: false
-          description: Decimal không âm, tối đa hai chữ số thập phân
+          description: Non-negative decimal, max two decimal places
           schema:
             type: string
         - name: filter[totalAmount][lt]
@@ -1008,33 +1008,33 @@ paths:
             default: 20
         - name: cursor
           in: query
-          description: Opaque cursor từ response trước, cùng filter/sort
+          description: Opaque cursor from previous response, same filter/sort
           schema:
             type: string
             maxLength: 2048
       responses:
         '200':
-          description: Danh sách đơn đã lọc trong phạm vi được phân quyền
+          description: Filtered list of orders within authorized scope
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderPage'
         '400':
-          description: Filter, sort, limit hoặc cursor không hợp lệ
+          description: Invalid filter, sort, limit, or cursor
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '401':
-          description: Thiếu hoặc sai thông tin xác thực
+          description: Missing or invalid authentication
         '403':
-          description: Không có quyền sử dụng collection
+          description: Not authorized to access collection
         '414':
-          description: URI dài hơn giới hạn chấp nhận
+          description: URI exceeds accepted length limit
         '429':
-          description: Vượt tần suất truy vấn cho phép
+          description: Query rate limit exceeded
         '503':
-          description: Dịch vụ tạm thời không sẵn sàng
+          description: Service temporarily unavailable
 components:
   securitySchemes:
     bearerAuth:
@@ -1077,31 +1077,31 @@ components:
         code: {type: string}
 ~~~
 
-Các giá trị URI, giới hạn và enum ở đây thuộc hợp đồng ví dụ. **OpenAPI tự thân không thực thi** chính sách từ chối unknown query parameter, duplicate hoặc ràng buộc “có amount thì phải có currency”. Parser runtime và contract tests phải bảo đảm chúng thực sự được thực hiện. OpenAPI 3.1 hỗ trợ JSON Schema ở phần schema nhưng ràng buộc liên tham số query cần mô tả và kiểm thử riêng.
+The URIs, bounds, and enums here belong to the example contract. **OpenAPI by itself does not enforce** rejection of unknown query parameters, duplicates, or cross-parameter constraints like "amount requires currency". Runtime parsers and contract tests must verify they are actually enforced. OpenAPI 3.1 supports JSON Schema for individual schemas, while cross-parameter query constraints require explicit prose descriptions and dedicated tests.
 
-Với `filter[status][in]`, schema được mô tả là **một string** cố ý, thay vì khai báo array khiến generator có thể serialize thành nhiều tham số cùng tên hoặc cách khác. Nếu muốn thiết kế array chuẩn, cần chọn một quy tắc serialization nhất quán (`style`, `explode`) và cập nhật parser, ví dụ và kiểm thử theo quy tắc đó.
+For `filter[status][in]`, the schema intentionally defines **a single string**, rather than declaring an array that code generators might serialize as repeated parameters or another style. If you prefer standard array parameters, pick a consistent serialization rule (`style`, `explode`) and align the parser, examples, and tests accordingly.
 
-## 13. HTTP status và lỗi khi từ chối truy vấn
+## 13. HTTP status codes and errors when rejecting queries
 
-Để API có thể tích hợp dễ, **không chỉ trả 200 kèm danh sách rỗng** cho filter sai. Danh sách rỗng nghĩa là không có bản ghi khớp với **truy vấn hợp lệ**. Filter không hợp lệ phải có mã lỗi rõ để client biết cần sửa request.
+To keep the API easy to integrate, **do not simply return 200 with an empty list** for invalid filters. An empty list means zero records matched a **valid query**. Invalid filters must return explicit error codes so clients know how to fix requests.
 
-| Tình huống | Status đề xuất | Lý do |
+| Situation | Suggested status | Reason |
 |---|---|---|
-| Field/operator không thuộc allowlist | `400 Bad Request` | Không phù hợp hợp đồng query |
-| Thiếu một trong hai mốc ngày | `400 Bad Request` | Thiếu điều kiện bắt buộc |
-| Ngày sai định dạng, từ ≥ đến, range > 90 ngày | `400 Bad Request` | Giá trị vượt ràng buộc |
-| Trùng tham số hoặc giá trị enum trùng | `400 Bad Request` | Cú pháp không rõ ràng |
-| Currency thiếu khi có amount | `400 Bad Request` | Ràng buộc ngữ nghĩa theo hợp đồng ví dụ |
-| Sort/cursor không hỗ trợ hoặc cursor sai filter | `400 Bad Request` | Không thể thực hiện đúng truy vấn đã yêu cầu |
-| Người gọi chưa xác thực | `401 Unauthorized` | Yêu cầu danh tính hợp lệ |
-| Người gọi không có quyền xem collection | `403 Forbidden` | Phân quyền, không phải lỗi cú pháp |
-| URI quá dài theo server/gateway | `414 URI Too Long` | Giới hạn request target |
-| Vượt quota/tần suất | `429 Too Many Requests` | Cần giảm request; có thể kèm `Retry-After` |
-| Query backend đang lỗi hoặc tạm quá tải | `503 Service Unavailable` nếu phù hợp | Sự cố tạm thời phía dịch vụ |
+| Field/operator outside allowlist | `400 Bad Request` | Violates query contract |
+| Missing one of the required date bounds | `400 Bad Request` | Missing mandatory condition |
+| Malformed date, from ≥ to, span > 90 days | `400 Bad Request` | Value violates bounds |
+| Duplicate parameter or duplicate enum value | `400 Bad Request` | Ambiguous syntax |
+| Missing currency when amount is specified | `400 Bad Request` | Semantic constraint per sample contract |
+| Unsupported sort/cursor or filter mismatch on cursor | `400 Bad Request` | Cannot execute requested query safely |
+| Unauthenticated caller | `401 Unauthorized` | Valid identity required |
+| Caller lacks permission to view collection | `403 Forbidden` | Authorization failure, not syntax error |
+| URI too long per server/gateway | `414 URI Too Long` | Request-target limit exceeded |
+| Quota/rate limit exceeded | `429 Too Many Requests` | Slow down requests; optionally include `Retry-After` |
+| Backend query error or temporary overload | `503 Service Unavailable` when appropriate | Temporary service outage |
 
-API khác có thể dùng `422 Unprocessable Content` cho một số ràng buộc ngữ nghĩa, nhưng ở đây chủ động chọn **400 cho mọi lỗi filter/validation của query string**. Điều quan trọng là quy tắc nhất quán và được tài liệu hóa, tránh tự đổi mã lỗi theo từng branch.
+Other APIs may use `422 Unprocessable Content` for certain semantic constraints, whereas here we deliberately choose **400 for all query-string filter/validation errors**. What matters is applying the rule consistently and documenting it, rather than changing status codes arbitrarily per branch.
 
-### 13.1. Problem Details khi filter không hợp lệ
+### 13.1. Problem Details for invalid filters
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -1113,7 +1113,7 @@ Cache-Control: no-store
   "title": "Invalid collection filter",
   "status": 400,
   "code": "UNSUPPORTED_FILTER",
-  "detail": "Truy vấn chứa một filter không được hỗ trợ.",
+  "detail": "The query contains an unsupported filter.",
   "invalidParams": [
     {
       "name": "filter[customer.email][contains]",
@@ -1123,11 +1123,11 @@ Cache-Control: no-store
 }
 ~~~
 
-`invalidParams` và `code` là các **extension member do API định nghĩa** bên cạnh cấu trúc Problem Details chuẩn. URI trong `type` chỉ là ví dụ; khi công bố thật cần định nghĩa và duy trì loại lỗi ổn định. Với field nhạy cảm, có thể dùng thông báo ít chi tiết hơn để tránh xác nhận sự tồn tại của thuộc tính nội bộ.
+`invalidParams` and `code` are **API-defined extension members** alongside standard Problem Details fields. The `type` URI is illustrative; in production, define and maintain stable error type URIs. For sensitive fields, use less descriptive messages to avoid confirming internal attributes exist.
 
-Không lặp toàn bộ raw query string vào log/error response nếu nó có thể chứa email, ID nhạy cảm, token hoặc chuỗi dài. Với input quá mức, log mã lỗi, endpoint và thông tin đo lường an toàn; chỉ lưu giá trị đầu vào cần thiết theo chính sách bảo mật và retention.
+Do not echo the entire raw query string into logs or error responses when it could contain emails, sensitive IDs, tokens, or oversized strings. For excessive inputs, log the error code, endpoint, and safe telemetry; store input values only as permitted by security and retention policies.
 
-### 13.2. Ánh xạ lỗi parser trong Spring
+### 13.2. Mapping parser errors in Spring
 
 ~~~java
 import java.net.URI;
@@ -1145,121 +1145,121 @@ class ApiProblemHandler {
         p.setTitle("Invalid collection filter");
         p.setType(URI.create(
             "https://api.example.test/problems/invalid-filter"));
-        // Trong production, bắt exception chuyên biệt thay vì
-        // mọi IllegalArgumentException của toàn ứng dụng.
+        // In production, catch a dedicated exception rather than
+        // every IllegalArgumentException across the whole application.
         p.setProperty("code", ex.getMessage());
         return p;
     }
 }
 ~~~
 
-Ví dụ này cố ý **rút gọn**, nhằm cho thấy mapping sang Problem Details. Trong production nên tạo `InvalidOrderQueryException` hoặc loại exception có code rõ và chỉ handler cho loại đó; nếu bắt mọi `IllegalArgumentException` toàn ứng dụng sẽ vô tình biến lỗi lập trình trong service thành lỗi 400. Không đưa stack trace hoặc raw values nguy hiểm vào `detail`.
+This example is intentionally **simplified** to illustrate mapping to Problem Details. In production, define an `InvalidOrderQueryException` or typed error-code exception and handle only that type; catching every `IllegalArgumentException` globally can accidentally turn internal service bugs into 400 responses. Never put stack traces or unsafe raw values in `detail`.
 
-## 14. Cache, nhất quán dữ liệu và canonical query
+## 14. Caching, data consistency, and canonical queries
 
-HTTP GET có thể cache trong những điều kiện phù hợp, nhưng kết quả collection thường bị ảnh hưởng bởi:
+HTTP GET can be cached under appropriate conditions, yet collection results typically depend on:
 
-- Quyền và tenant của người gọi.
-- Bộ filter, sort, limit và cursor.
-- Trạng thái dữ liệu thay đổi theo thời gian.
-- Phiên bản contract, representation và các tùy chọn locale nếu có.
+- Caller permissions and tenant.
+- Filters, sort, limit, and cursor.
+- Data state changing over time.
+- Contract version, representation, and locale options if any.
 
-Nếu cache dựa trên `/v1/orders` mà **bỏ qua query string**, client có thể nhận nhầm trang hoặc kết quả của filter khác. Nếu cache được chia sẻ giữa nhiều user mà không phân vùng quyền, nguy cơ lộ dữ liệu rất nghiêm trọng.
+If a cache keys solely on `/v1/orders` and **ignores the query string**, clients can receive wrong pages or results for different filters. If a cache is shared across users without permission partitioning, the risk of data leakage is severe.
 
-### 14.1. Chính sách cache cho collection riêng tư
+### 14.1. Cache policy for private collections
 
-Với đơn hàng chứa dữ liệu người dùng, lựa chọn bảo thủ:
+For orders containing user data, a conservative choice is:
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-Hoặc nếu ứng dụng có yêu cầu cache cục bộ được kiểm soát:
+Or, if the application requires controlled local caching:
 
 ~~~http
 Cache-Control: private, max-age=15
 ~~~
 
-Chọn lựa phụ thuộc vào yêu cầu riêng tư, tính mới và nơi client lưu dữ liệu. `private` không cho phép shared cache lưu response theo ngữ nghĩa HTTP, nhưng không thay thế phân quyền ở API; `no-store` ngăn cache lưu phản hồi theo chỉ thị. Đừng tự động cho cache chung chỉ vì GET là phương thức safe.
+The choice depends on privacy requirements, freshness needs, and where clients store responses. `private` forbids shared caches from storing the response under HTTP semantics, though it does not replace API authorization; `no-store` forbids caches from storing the response at all. Never blindly enable shared caching just because GET is a safe method.
 
-Một `ETag` cho collection (nếu cung cấp) phải phản ánh representation cụ thể của **filter, sort, phạm vi quyền và phiên bản dữ liệu**; ETag của danh sách đơn thuộc user A không được dùng để xác nhận cache của user B. `304 Not Modified` giảm payload, không mặc nhiên làm giảm số request hoặc chi phí tính toán nếu server vẫn phải chạy query để xác định tính mới.
+An `ETag` for a collection (if provided) must reflect the specific representation of **filters, sort, authorization scope, and data version**; an ETag from user A's order list must never validate user B's cache. `304 Not Modified` saves payload bandwidth, not necessarily request count or compute cost if the server still runs a query to check freshness.
 
-### 14.2. URI/cursor khác nhau có thể biểu diễn cùng điều kiện
+### 14.2. Different URIs/cursors can express the same condition
 
-Nếu server canonicalize để tạo cache/fingerprint, cần thống nhất:
+If the server canonicalizes requests for caching or fingerprinting, standardize:
 
-1. Tên field/operator theo allowlist cố định.
-2. Thứ tự query parameter không ảnh hưởng logic AND.
-3. Giá trị enum `in` có thể được sắp xếp khi tạo hash **sau** khi xác nhận không trùng, nếu hợp đồng coi thứ tự không có nghĩa.
-4. Timestamp có thể chuẩn về UTC `Instant` theo độ chính xác đã công bố.
-5. Khoảng ngày, currency, sort và tenant scope phải nằm trong fingerprint.
+1. Allowlisted field/operator names.
+2. Query parameter order independence under AND semantics.
+3. Sorting `in` enum lists when hashing **after** confirming no duplicates, if the contract treats order as insignificant.
+4. Normalizing timestamps to UTC `Instant` at the published precision.
+5. Including date span, currency, sort, and tenant scope in the fingerprint.
 
-Đừng lấy chuỗi query thô do client gửi làm **SQL fragment** hoặc làm nguồn phân quyền. Hai URL có thứ tự parameter khác nhau không có nghĩa hai bộ quyền khác nhau.
+Never treat a client-sent raw query string as a **SQL fragment** or an authorization source. Two URLs with different parameter orders do not represent two different permission sets.
 
-## 15. Kiểm thử hợp đồng: đặc biệt chú trọng trường hợp bị từ chối
+## 15. Contract testing: focus especially on rejected cases
 
-Một bộ test chỉ chạy happy path như `status=PAID` là chưa đủ. Rủi ro thường nằm ở field lạ, operator lạ, nhiều giá trị, request lớn, tenant bị thay và query sau khi dữ liệu thay đổi.
+A test suite covering only happy paths like `status=PAID` is insufficient. Risks concentrate around unknown fields, invalid operators, multi-value inputs, oversized requests, tampered tenants, and queries run across data mutations.
 
-### 15.1. Ma trận kiểm thử parser
+### 15.1. Parser test matrix
 
-| Kịch bản | Input mẫu | Kỳ vọng |
+| Scenario | Sample input | Expected |
 |---|---|---|
-| Điều kiện cơ bản | Hai mốc createdAt hợp lệ | Parse thành `Instant` và khoảng nửa mở |
-| Enum nhiều giá trị | `status[in]=PAID,SHIPPED` | Hai giá trị, logic OR bên trong điều kiện |
-| Kết hợp field | Date + status + currency | Logic AND giữa field, không lẫn OR |
-| Thiếu createdAt lt | Chỉ `createdAt[gte]` | 400, không chạy query |
-| Khoảng bằng 0/âm | `from >= to` | 400 |
-| Khoảng vượt 90 ngày | 91 ngày | 400, không quét DB |
-| Timezone không rõ | `2026-11-01T00:00:00` | 400, không đoán timezone |
-| Giá trị thời gian sai | `next-friday` | 400 |
-| Enum sai | `PAID,UNKNOWN` | 400 |
-| Enum trùng | `PAID,PAID` | 400 |
-| Danh sách trống | `PAID,` | 400 |
-| Có khoảng tiền, thiếu currency | `totalAmount[gte]=100` | 400 |
-| Tiền âm hoặc quá lớn | `-1` hoặc vượt cap | 400 |
-| Tiền không đúng format | `NaN`, exponent nếu không hỗ trợ, >2 số thập phân | 400 |
-| Prefix ngắn/wildcard | `A`, `ORD%`, `ORD_` | 400 |
-| Field ngoài allowlist | `fraudScore[gte]` | 400 |
-| Đường dẫn quan hệ | `customer.email[contains]` | 400 |
-| Operator không hỗ trợ | `createdAt[regex]` | 400 |
-| Duplicate query key | Hai `filter[status][in]` | 400, không getFirst im lặng |
-| Query parameter lạ | `includeDeleted=true` | 400 |
-| Sort không hỗ trợ | `sort=-internalCost` | 400 |
-| Limit vượt max | `limit=10000` | 400 |
-| Cursor không hợp lệ | Bị sửa, hết hạn, khác filter | 400 hoặc mã lỗi hợp đồng riêng |
-| URI quá dài | Vượt gateway limit | Bị chặn trước query, thường 414 |
+| Basic conditions | Two valid createdAt bounds | Parsed to `Instant` and half-open interval |
+| Multi-value enum | `status[in]=PAID,SHIPPED` | Two values, OR logic within condition |
+| Combined fields | Date + status + currency | AND logic across fields, no accidental OR |
+| Missing createdAt lt | Only `createdAt[gte]` | 400, no query executed |
+| Zero/negative span | `from >= to` | 400 |
+| Span over 90 days | 91 days | 400, no DB scan |
+| Ambiguous time zone | `2026-11-01T00:00:00` | 400, no time-zone guessing |
+| Malformed timestamp | `next-friday` | 400 |
+| Invalid enum | `PAID,UNKNOWN` | 400 |
+| Duplicate enum | `PAID,PAID` | 400 |
+| Trailing/empty list item | `PAID,` | 400 |
+| Amount range without currency | `totalAmount[gte]=100` | 400 |
+| Negative or oversized amount | `-1` or above cap | 400 |
+| Malformed decimal | `NaN`, exponent if unsupported, >2 decimals | 400 |
+| Short/wildcard prefix | `A`, `ORD%`, `ORD_` | 400 |
+| Non-allowlisted field | `fraudScore[gte]` | 400 |
+| Relation path | `customer.email[contains]` | 400 |
+| Unsupported operator | `createdAt[regex]` | 400 |
+| Duplicate query key | Two `filter[status][in]` | 400, no silent `getFirst()` |
+| Unknown query parameter | `includeDeleted=true` | 400 |
+| Unsupported sort | `sort=-internalCost` | 400 |
+| Limit above max | `limit=10000` | 400 |
+| Invalid cursor | Tampered, expired, different filter | 400 or dedicated contract error code |
+| URI too long | Exceeds gateway limit | Blocked before query, typically 414 |
 
-### 15.2. Test bảo mật và quyền truy cập
+### 15.2. Security and access-control tests
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected |
 |---|---|
-| Người dùng A truy vấn đơn của mình | Chỉ đơn thuộc A và tenant của A |
-| Người dùng A gửi `tenantId=t_other` | Bị từ chối, không đổi scope |
-| Người dùng A đoán ID hoặc field nội bộ | Không thấy dữ liệu ngoài quyền hoặc suy ra giá trị nhạy cảm |
-| Cursor từ user A dùng bởi user B | Từ chối, không truy vấn phạm vi của A |
-| Cursor trước khi quyền bị thu hồi | Bị kiểm tra lại với quyền hiện tại, không được dùng quyền cũ |
-| Nhân viên support khác tenant dùng cùng filter | Chỉ kết quả trong quyền hiện tại |
-| API cache có nhiều principal | Không trả response/ETag của người này cho người khác |
-| Filter giá trị độc hại `' OR 1=1 --` | Bị reject theo type/allowlist, không thay đổi SQL |
+| User A queries their orders | Only orders belonging to A and A's tenant |
+| User A sends `tenantId=t_other` | Rejected, scope unchanged |
+| User A probes internal IDs or fields | Cannot read unauthorized data or infer sensitive values |
+| User B presents cursor from User A | Rejected, does not query A's scope |
+| Cursor issued before permission revocation | Re-checked against current permissions, old permissions disallowed |
+| Support staff from different tenants using same filter | Only results within current authorized scope |
+| Shared API cache across principals | Never serves one user's response/ETag to another |
+| Malicious filter value `' OR 1=1 --` | Rejected by type/allowlist, does not alter SQL |
 
-Với bộ lọc chỉ cho phép enum, timestamp, decimal và prefix chuẩn, nhiều chuỗi injection sẽ bị từ chối ngay ở parser. Tuy vậy vẫn cần sử dụng parameterized queries trong persistence layer: validation không thay thế an toàn ở DB.
+With filters restricted to enums, timestamps, decimals, and strict prefixes, many injection payloads fail right in the parser. Nonetheless, always use parameterized queries in the persistence layer: validation does not replace DB-level safety.
 
-### 15.3. Test hiệu năng và phân trang
+### 15.3. Performance and pagination tests
 
-- Tạo dữ liệu đại diện với tenant lớn và nhỏ; đo p95/p99 và DB scanned rows cho các query shape quan trọng.
-- Lấy trang 1, trang 2 theo cursor: không lặp/bỏ sót trong trường hợp tập dữ liệu không thay đổi.
-- Tạo hai đơn cùng thời điểm `createdAt` để xác minh thứ tự phụ `publicId`.
-- Thử thêm/xóa đơn giữa hai trang; mô tả mức nhất quán thực tế, không giả định snapshot.
-- Thử sort tăng dần và giảm dần, giới hạn 1 và 100, rỗng kết quả, cursor ở trang cuối.
-- Tăng đồng thời số request tới quota; xác minh `429` không khiến database quá tải.
-- Thử query vượt timeout; đảm bảo cancel/giải phóng connection và không có retry storm.
-- Xác nhận count không bị gọi mặc định nếu contract không cung cấp tổng số dòng.
+- Seed representative data with large and small tenants; measure p95/p99 and DB scanned rows for key query shapes.
+- Fetch page 1 and page 2 by cursor: no duplicates or skips on an unchanging dataset.
+- Create two orders with identical `createdAt` to verify the `publicId` tie-breaker.
+- Insert/delete orders between pages; document actual consistency guarantees without falsely claiming snapshot behavior.
+- Test ascending and descending sorts, limits 1 and 100, empty results, and last-page cursors.
+- Ramp concurrent requests up to quota; confirm `429` prevents database overload.
+- Test queries hitting timeouts; ensure cancellation/connection release and no retry storms.
+- Confirm count is not called by default when the contract does not return total row counts.
 
-### 15.4. MockMvc minh họa
+### 15.4. Illustrative MockMvc tests
 
 ~~~java
-// Cần thiết lập @WebMvcTest hoặc context phù hợp, mock service,
-// principal được xác thực và error handler.
+// Requires @WebMvcTest or suitable context, mocked service,
+// authenticated principal, and configured error handler.
 
 mockMvc.perform(get("/v1/orders")
         .param("filter[createdAt][gte]", "2026-11-01T00:00:00Z")
@@ -1282,106 +1282,106 @@ mockMvc.perform(get("/v1/orders")
     .andExpect(status().isBadRequest());
 ~~~
 
-Các đoạn là **assertion minh họa**, không phải test class chạy độc lập. Cần cấu hình response của mock service, security filter, principal và exception handler để xác nhận chính xác hành vi. Spring MVC tự gom nhiều giá trị `.param(...)` thành MultiValueMap; đây là lý do parser ví dụ từ chối size khác 1 trước khi gọi `getFirst()`.
+These fragments are **illustrative assertions**, not standalone runnable test classes. Configure mock service responses, security filters, principals, and exception handlers to verify exact behavior. Spring MVC collects multiple `.param(...)` values into `MultiValueMap`; that is why the sample parser rejects any list size other than 1 before calling `getFirst()`.
 
-### 15.5. Property-based và fuzz testing
+### 15.5. Property-based and fuzz testing
 
-Đối với parser phức tạp, có thể sinh ngẫu nhiên các chuỗi query nhỏ và kiểm tra bất biến:
+For complex parsers, generate random short query strings and assert invariants:
 
-- Parser **không** tạo SQL từ giá trị chưa được validate.
-- Không tồn tại đường đầu vào nào khiến điều kiện tenant/owner bị bỏ khỏi query.
-- Mọi query spec hợp lệ tuân thủ giới hạn ngày, số token, page size và allowlist.
-- Cùng query logic chuẩn hóa và cùng scope cho cùng fingerprint.
-- Cursor giả mạo, sai phiên bản, hết hạn hoặc thuộc principal khác không được chấp nhận.
-- Parser không tiêu tốn tài nguyên tăng bất thường khi nhận chuỗi dài hoặc lặp nhiều lần.
+- The parser **never** builds SQL from unvalidated values.
+- No input path ever strips the tenant/owner condition from the query.
+- Every valid query spec complies with date, token count, page size, and allowlist bounds.
+- Identical normalized logical queries and scopes produce identical fingerprints.
+- Forged, wrong-version, expired, or cross-principal cursors are never accepted.
+- The parser does not exhibit superlinear resource consumption on long or deeply repeated strings.
 
-Fuzz test giúp tìm lỗi parser, nhưng không thay cho kiểm thử tích hợp với DB, security và gateway vì các tầng có thể decode và canonicalize khác nhau.
+Fuzz testing uncovers parser bugs, but does not replace integration tests across the DB, security layer, and gateway because layers may decode and canonicalize differently.
 
-## 16. Tình huống thực tế mô phỏng: từ filter tùy ý sang hợp đồng có giới hạn
+## 16. Simulated case study: from arbitrary filtering to a bounded contract
 
-### 16.1. Thiết kế cũ
+### 16.1. Legacy design
 
-Một hệ thống thương mại điện tử ban đầu công bố:
+An e-commerce system initially published:
 
 ~~~text
 GET /orders?field=<field>&op=<op>&value=<value>
            &sortBy=<column>&page=<offset>
 ~~~
 
-Server dùng tên field để tạo predicate trên ORM, cho phép `contains` ở mọi string và tùy ý đi qua quan hệ như `customer.email`. Có endpoint khác chấp nhận `includeAllTenants` phục vụ việc debug. Sự cố và vấn đề phát hiện:
+The server used the field name to build ORM predicates, permitted `contains` on any string, and allowed arbitrary relation traversal like `customer.email`. Another endpoint accepted `includeAllTenants` for debugging. Observed incidents and issues:
 
-- Client cũ đang phụ thuộc tên cột `order_state_cd`.
-- Search theo `customer.email` có thể giúp suy ra khách đã đặt hàng hay chưa, dù response không trả email.
-- Một số request dùng `contains` trên chuỗi dài và `offset=500000` khiến DB chậm.
-- Bộ lọc `includeAllTenants` được nhiều thành phần copy lại mà thiếu policy kiểm tra.
-- Không có quy ước xử lý tham số lặp; một proxy chọn giá trị đầu, service chọn giá trị cuối.
+- Old clients became coupled to the internal column name `order_state_cd`.
+- Searching on `customer.email` allowed inferring whether a customer had placed orders even though responses omitted email.
+- Requests using `contains` on long strings combined with `offset=500000` slowed down the DB.
+- The `includeAllTenants` filter was copied across components without consistent policy checks.
+- No duplicate-parameter convention existed; a proxy picked the first value while the service picked the last.
 
-### 16.2. Thiết kế mới
+### 16.2. New design
 
-Nhóm product/engineering chọn ba use case có ưu tiên: khách xem lịch sử đơn của mình, support tra theo mã đơn, tài chính xem giao dịch theo khoảng tiền. Họ công bố contract mới với field–operator allowlist; một phiên bản được mô tả ở mục 3.
+Product and engineering prioritized three use cases: customers viewing their order history, support looking up by order code, and finance reviewing transactions by amount range. They published a new contract with a field–operator allowlist; one version is described in Section 3.
 
-Các thay đổi:
+Changes made:
 
-1. Tách endpoint khách hàng khỏi nhu cầu truy vấn đặc quyền. Scope tenant/owner được áp từ security layer, không phải filter công khai.
-2. Giữ tên public `status`, `createdAt`, `totalAmount` mặc dù persistence mapping thay đổi.
-3. Bỏ free-text SQL/ORM field traversal; thêm prefix trên mã đơn với ký tự/độ dài được kiểm soát.
-4. Bắt buộc khoảng thời gian tối đa 90 ngày, sort có index, page size 1–100, cursor gắn filter/scope.
-5. Có Problem Details ổn định khi client gửi field/operator sai.
-6. Thêm quota theo tenant và đo p95 query theo shape, thông tin scanned rows, DB time và số `400/429`.
-7. Viết migration guide cho client cũ, có thời hạn ngừng hỗ trợ cú pháp cũ; không âm thầm đổi contract ở cùng một version nếu đang có client sử dụng.
+1. Separated customer endpoints from privileged query needs. Tenant/owner scope is enforced by the security layer rather than a public filter.
+2. Kept public names `status`, `createdAt`, `totalAmount` even when persistence mappings evolved.
+3. Removed free-text SQL/ORM field traversal; added a character- and length-bounded prefix filter on order codes.
+4. Enforced a maximum 90-day window, indexed sorting, page size 1–100, and filter/scope-bound cursors.
+5. Added consistent Problem Details when clients send invalid fields/operators.
+6. Added per-tenant quotas and measured p95 latency by query shape, scanned rows, DB time, and `400/429` rates.
+7. Published a migration guide for legacy clients with a deprecation deadline for the old syntax; avoided silently breaking the existing version while clients still depended on it.
 
-### 16.3. Chứng minh cải thiện
+### 16.3. Demonstrating improvement
 
-| Tiêu chí | Trước | Bằng chứng cần có sau thay đổi |
+| Criterion | Before | Evidence needed after change |
 |---|---|---|
-| Trường được phép | Mọi ORM property khả dụng | Schema/OpenAPI và test từ chối unknown field |
-| Quyền dữ liệu | Có nhánh filter theo tenant từ client | Scope bắt buộc từ principal, test cross-tenant |
-| Chi phí | Sort/contains/offset tùy ý | Query plan, p95/p99 ở tải đại diện, max limit và 429 |
-| Cú pháp | Duplicate/escaping không rõ | Parser test, URI encoding và error contract |
-| Tương thích | Client biết tên cột nội bộ | Mapping field public, migration test khi schema đổi |
-| Vận hành | Log raw query khó kiểm soát | Metric query shape, error code và tracing an toàn |
+| Allowed fields | Every available ORM property | Schema/OpenAPI and tests rejecting unknown fields |
+| Data authorization | Client-supplied tenant filter branch | Mandatory principal-derived scope, cross-tenant tests |
+| Cost | Arbitrary sort/contains/offset | Query plans, p95/p99 at representative load, max limits, and 429 |
+| Syntax | Ambiguous duplicates/escaping | Parser tests, URI encoding, and error contract |
+| Compatibility | Clients coupled to internal column names | Public field mappings, migration tests across schema changes |
+| Operations | Unbounded raw query logs | Query-shape metrics, error codes, and safe tracing |
 
-**Không nên tuyên bố “nhanh hơn X%” hoặc “an toàn tuyệt đối” nếu chưa đo thực tế.** Bounded filtering làm giảm bề mặt rủi ro và giúp khả năng kiểm soát/kiểm thử tốt hơn, nhưng phải đánh giá trên dữ liệu thật và các luồng nghiệp vụ.
+**Never claim “X% faster” or “100% secure” without real measurements.** Bounded filtering shrinks the risk surface and improves controllability and testability, but must still be evaluated against real data and business flows.
 
-## 17. Bài thực hành: thiết kế API lọc cho kho sản phẩm
+## 17. Practice exercise: designing a product catalog filter API
 
-**Đề bài:** Bạn xây dựng REST API danh sách sản phẩm cho nền tảng bán hàng. Nhu cầu gồm lọc theo trạng thái hiển thị, danh mục, khoảng giá, ngày cập nhật và tên sản phẩm bắt đầu bằng tiền tố. Hệ thống có bảng nội bộ `products`, `supplier_contracts`, `stock_reservations`, `internal_margins`. Khách mua hàng **không được** lọc hoặc suy ra biên lợi nhuận nội bộ, thông tin hợp đồng nhà cung cấp hay hàng bị ẩn của merchant khác.
+**Prompt:** You are building a product-listing REST API for a commerce platform. Requirements include filtering by visibility status, category, price range, update date, and product name prefix. Internal tables are `products`, `supplier_contracts`, `stock_reservations`, and `internal_margins`. Shoppers **must not** filter on or infer internal profit margins, supplier contract details, or hidden items from other merchants.
 
-### 17.1. Các yêu cầu chức năng
+### 17.1. Functional requirements
 
-- Khách chỉ xem sản phẩm `PUBLISHED` trong kênh/tenant được phép.
-- Nhân viên merchant có thể xem cả `DRAFT` của chính merchant, nhưng không xem merchant khác.
-- Người dùng lọc theo category ID công khai và khoảng giá theo currency.
-- Tìm tên theo prefix nếu dữ liệu sản phẩm/locale hỗ trợ; không cần regex hay arbitrary contains.
-- Client phân trang bằng cursor và sắp theo `-updatedAt` mặc định.
-- API có ngưỡng cho range, IN list, page size, độ dài URI và tần suất.
+- Shoppers view only `PUBLISHED` products within an authorized channel/tenant.
+- Merchant staff can also view `DRAFT` items of their own merchant, never other merchants.
+- Users filter by public category IDs and price range with currency.
+- Name prefix search when supported by product data/locale; no regex or arbitrary contains.
+- Clients paginate via cursor and sort by `-updatedAt` by default.
+- The API enforces bounds on ranges, IN lists, page size, URI length, and request rate.
 
-### 17.2. Nhiệm vụ của người học
+### 17.2. Learner tasks
 
-1. Viết danh sách resource/role/scope và xác định **field bắt buộc đến từ server**, không cho client chọn như `merchantId` của người khác.
-2. Thiết kế cú pháp filter theo `filter[field][op]`; ghi rõ những operator hỗ trợ cho `category`, `price`, `currency`, `updatedAt` và `namePrefix`.
-3. Viết bảng allowlist và chọn **năm giới hạn** cụ thể (có lý do và cách đo lại sau).
-4. Giải thích cách kết hợp AND và OR. Nếu yêu cầu “category A hoặc B, giá từ 100 đến 500”, viết biểu thức và URL đã encode.
-5. Viết `OrderQueryParser` tương tự cho sản phẩm: kiểm tra duplicate, unknown field, enum, prefix, khoảng ngày, amount/currency.
-6. Đề xuất mapping từ field công khai sang query builder, nêu cách truyền giá trị an toàn và kiểm soát index.
-7. Thiết kế phân quyền: khách xem `PUBLISHED`, merchant xem sản phẩm của mình. Chỉ rõ tại sao `filter[merchantId][eq]=...` không được tin.
-8. Chọn sort, tie-breaker và keyset cursor; xử lý khi client đổi filter với cursor cũ.
-9. Viết OpenAPI rút gọn cho ít nhất bốn filter, `sort`, `limit` và `cursor`; có response `200`, `400`, `401`, `403` và `429`.
-10. Thiết kế ít nhất **mười hai test**, gồm input hợp lệ, unknown field, operator sai, quá ngưỡng, phân quyền chéo tenant và giá trị chứa payload injection.
+1. List resources/roles/scopes and identify **mandatory server-derived fields** that clients cannot override (such as another merchant's `merchantId`).
+2. Design `filter[field][op]` syntax; specify supported operators for `category`, `price`, `currency`, `updatedAt`, and `namePrefix`.
+3. Write the allowlist table and choose **five concrete bounds** (with rationale and how to re-measure later).
+4. Explain AND vs. OR combination. For "category A or B, price from 100 to 500", write the logical expression and percent-encoded URL.
+5. Write an `OrderQueryParser`-style parser for products: check duplicates, unknown fields, enums, prefixes, date ranges, and amount/currency rules.
+6. Propose public-to-query-builder mappings, showing safe parameter binding and index considerations.
+7. Design authorization: shoppers see `PUBLISHED`, merchants see their own products. Explain why `filter[merchantId][eq]=...` cannot be trusted.
+8. Choose sorting, tie-breaker, and keyset cursor; handle clients changing filters while reusing an old cursor.
+9. Write a concise OpenAPI spec covering at least four filters, `sort`, `limit`, and `cursor`, with `200`, `400`, `401`, `403`, and `429` responses.
+10. Design at least **twelve tests**, including valid inputs, unknown fields, wrong operators, limit breaches, cross-tenant authorization, and injection payloads.
 
-### 17.3. Gợi ý lời giải
+### 17.3. Suggested solution outline
 
-Một phương án ban đầu:
+An initial design:
 
-| Field công khai | Operator | Điều kiện |
+| Public field | Operator | Constraints |
 |---|---|---|
-| `category` | `in` | Tối đa 10 category IDs công khai |
-| `price` | `gte`, `lt` | Không âm, hợp lệ theo currency |
-| `currency` | `eq` | Bắt buộc nếu có price filter |
-| `updatedAt` | `gte`, `lt` | Khoảng tối đa 30 hoặc 90 ngày tùy dữ liệu |
-| `namePrefix` | `prefix` | Giới hạn 2–30 ký tự và normalization theo locale |
+| `category` | `in` | Max 10 public category IDs |
+| `price` | `gte`, `lt` | Non-negative, valid per currency |
+| `currency` | `eq` | Required whenever a price filter is present |
+| `updatedAt` | `gte`, `lt` | Max span of 30 or 90 days depending on data volume |
+| `namePrefix` | `prefix` | Bounded 2–30 characters with locale normalization |
 
-Nếu muốn client lọc theo category A hoặc B và giá trong khoảng 100 đến 500, ngữ nghĩa là:
+To filter by category A or B and price from 100 to 500, the semantics are:
 
 \[
 (category=A \lor category=B)
@@ -1390,9 +1390,9 @@ Nếu muốn client lọc theo category A hoặc B và giá trong khoảng 100 �
 \land currency=VND
 \]
 
-Các filter nghiệp vụ được **AND**, riêng danh sách category bên trong `in` là OR. Giá trị currency ở đây chỉ minh họa đơn vị; yêu cầu nghiệp vụ về VND có thể không cho phép số tiền nhỏ như vậy, nhưng điều đó không ảnh hưởng đến cấu trúc logic của bài.
+Business filters are joined with **AND**, while the category list inside `in` uses OR. The currency amount here merely illustrates units; business rules for VND might disallow such small values, which does not affect the logical structure of the exercise.
 
-Một URL dạng đã encode:
+An encoded URL:
 
 ~~~http
 GET /v1/products?filter%5Bcategory%5D%5Bin%5D=A%2CB&filter%5Bprice%5D%5Bgte%5D=100&filter%5Bprice%5D%5Blt%5D=500&filter%5Bcurrency%5D%5Beq%5D=VND&sort=-updatedAt&limit=20 HTTP/1.1
@@ -1400,79 +1400,79 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu category/names chứa ký tự đặc biệt, cần chọn cách serialize rõ và thêm test encoding; đừng dùng quy tắc dấu phẩy cho chuỗi bất kỳ có thể chứa dấu phẩy. Quyền nhìn thấy `PUBLISHED` hay `DRAFT` phải đến từ server-side policy, không dựa vào client chọn filter. Với tìm kiếm tên, Unicode normalization, phân biệt chữ hoa, ngôn ngữ và collation có thể ảnh hưởng index và kết quả; không tự hứa prefix search hoạt động giống nhau trên mọi ngôn ngữ/DB.
+If category/names may contain special characters, choose an explicit serialization strategy and add encoding tests; never use comma splitting for arbitrary strings that might contain commas. Visibility of `PUBLISHED` vs. `DRAFT` must come from server-side policy, not client-selected filters. For name search, Unicode normalization, case sensitivity, language, and collation affect indexes and matching; do not promise identical prefix behavior across all languages and DBs.
 
-### 17.4. Bài tập nâng cao: bảo vệ endpoint khỏi filter hợp lệ nhưng nặng
+### 17.4. Advanced exercise: protecting against valid yet expensive filters
 
-Giả sử sau triển khai, user có quyền hợp lệ gửi hàng nghìn request với các category filter khác nhau, mỗi request chỉ 20 kết quả nhưng p95 DB tăng cao. Hãy đề xuất:
+Suppose after launch, an authorized user sends thousands of requests with distinct category filters, each returning only 20 items, yet DB p95 rises sharply. Propose:
 
-- Bộ metric gắn với query template và principal/tenant mà không log dữ liệu nhạy cảm.
-- Rate limit theo principal/tenant và budget cho các query nặng.
-- Kiểm tra index, selectivity, execution plan và chi phí count/sort.
-- Cách trả `429` và hướng client backoff; trường hợp cần `503` do hạ tầng tạm quá tải.
-- Khi nào nên giới hạn thêm use case hoặc chuyển sang export/search job bất đồng bộ.
+- Metrics keyed by query template and principal/tenant without logging sensitive data.
+- Per-principal/tenant rate limits and budgets for heavy queries.
+- Auditing indexes, selectivity, execution plans, and count/sort costs.
+- How to return `429` with client backoff guidance; when `503` is needed for temporary infrastructure overload.
+- When to further restrict use cases or offload to asynchronous export/search jobs.
 
-## 18. Bộ câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**1. Prepared statement đã đủ an toàn cho API lọc tự do chưa?** Chưa. Nó bảo vệ giá trị khỏi thay đổi cú pháp SQL nhưng không tự giới hạn field, operator, mối quan hệ, độ phức tạp, quyền dữ liệu hoặc tài nguyên DB mà client có thể sử dụng.
+**1. Are prepared statements alone enough to make an unrestricted filter API safe?** No. They protect values from altering SQL syntax, but do not restrict fields, operators, relationships, complexity, data authorization, or DB resources a client can consume.
 
-**2. Cho phép `filter[fraudScore][gte]` có nguy hiểm nếu không trả `fraudScore` trong JSON không?** Có. Client có thể suy ra thông tin nhạy cảm từ số lượng hoặc sự tồn tại bản ghi khớp; quyền lọc theo field cũng là một dạng khả năng quan sát.
+**2. Is allowing `filter[fraudScore][gte]` dangerous if `fraudScore` is omitted from JSON?** Yes. Clients can infer sensitive values from counts or the presence/absence of matching records; filtering permission on a field is itself a form of observability.
 
-**3. Tại sao cần kiểm tra duplicate parameters?** Các tầng proxy, framework và cache có thể lấy giá trị đầu/cuối hoặc gom thành danh sách theo các cách khác nhau. Fail-fast theo một quy tắc thống nhất tránh sai khác và bypass filter.
+**3. Why check for duplicate parameters?** Proxies, frameworks, and caches may take the first value, take the last value, or merge them into lists differently. Failing fast under one consistent rule prevents discrepancies and filter bypasses.
 
-**4. Tại sao `limit=20` không bảo đảm truy vấn rẻ?** Database vẫn có thể phải quét và sort hàng triệu row trước khi chọn 20 row. Cần giới hạn predicate, range, index, timeout và quota.
+**4. Why doesn't `limit=20` guarantee a cheap query?** The database may still have to scan and sort millions of rows before picking 20. You need predicate limits, range caps, indexes, timeouts, and quotas.
 
-**5. Truy vấn không có kết quả nên trả 400 hay 200?** Nếu filter hợp lệ và không có bản ghi phù hợp, trả `200 OK` với `data: []` và metadata trang thích hợp. Nếu filter sai kiểu/trường/operator hoặc vượt ngưỡng, trả `400` theo hợp đồng.
+**5. Should a query matching zero records return 400 or 200?** When the filter is valid and matches no records, return `200 OK` with `data: []` and appropriate page metadata. When a filter has an invalid type/field/operator or exceeds bounds, return `400` per the contract.
 
-**6. Có nên dùng `offset=10000000` để cho khách đi đến trang cuối?** Thường không với collection lớn: truy vấn sâu tốn tài nguyên và có thể không ổn định khi dữ liệu thay đổi. Dùng cursor/keyset hoặc luồng export phù hợp với nhu cầu.
+**6. Should you allow `offset=10000000` so users can jump to the last page?** Usually not on large collections: deep queries consume excessive resources and destabilize under mutations. Use cursor/keyset pagination or an export flow suited to the need.
 
-**7. Cursor có thể chỉ là Base64 của offset hoặc primary key không?** Base64 không chống sửa; cursor nên kiểm chứng integrity, phiên bản, hạn, filter, sort và scope. Tránh lộ dữ liệu nhạy cảm trong token.
+**7. Can a cursor simply be Base64 of an offset or primary key?** Base64 does not prevent tampering; cursors should verify integrity, version, expiry, filter, sort, and scope. Avoid exposing sensitive data inside tokens.
 
-**8. Nếu đổi tên cột DB, có cần đổi field công khai không?** Không nhất thiết. Field contract có thể giữ nguyên và mapper/query builder chuyển sang cột mới. Chỉ thay API khi semantics đối với client thay đổi có chủ đích.
+**8. If a DB column is renamed, must the public field change too?** Not necessarily. The contract field can stay stable while the mapper/query builder targets the new column. Change the API only when client-facing semantics intentionally change.
 
-**9. Có cần hỗ trợ tất cả toán tử cho mỗi field?** Không. Toán tử phải phù hợp kiểu dữ liệu, use case, quyền và kế hoạch truy vấn được kiểm chứng. Cấm điều hướng quan hệ hoặc regex tùy ý nếu không có yêu cầu.
+**9. Should every field support every operator?** No. Operators must match the data type, use case, permissions, and verified query plans. Forbid arbitrary relation traversal or regex unless explicitly justified.
 
-**10. Có thể dựa vào filter `tenantId=t_7` để phân quyền không?** Không. Scope phải đến từ danh tính và policy đáng tin, được áp bắt buộc vào truy vấn. Client không thể tự cấp quyền qua query string.
+**10. Can you rely on `tenantId=t_7` in a filter for authorization?** No. Scope must come from a trusted identity and policy, enforced mandatorily in the query. Clients cannot grant themselves access via query strings.
 
-## 19. Checklist trước khi phát hành collection filter API
+## 19. Pre-release checklist for a collection filter API
 
-### Hợp đồng và cú pháp
+### Contract and syntax
 
-- [ ] Đã xác định use case, hành trình khách hàng, field/operator thật sự cần.
-- [ ] Cú pháp query được công bố nhất quán, có ví dụ encoding và xử lý giá trị đặc biệt.
-- [ ] Các điều kiện AND/OR, khoảng nửa mở và kiểu dữ liệu có định nghĩa rõ.
-- [ ] Field và operator có allowlist riêng cho resource và role khi cần.
-- [ ] Unknown/duplicate parameter, field lạ và operator sai có quy tắc từ chối.
-- [ ] Mọi giá trị có validation: enum, ngày, decimal, tiền tệ, prefix, ký tự, độ dài.
+- [ ] Identified real use cases, user journeys, and genuinely needed fields/operators.
+- [ ] Published consistent query syntax with encoding examples and special-value handling.
+- [ ] Defined AND/OR combination, half-open intervals, and data types unambiguously.
+- [ ] Scoped field and operator allowlists per resource and role where needed.
+- [ ] Established rejection rules for unknown/duplicate parameters, unknown fields, and invalid operators.
+- [ ] Validated all values: enums, dates, decimals, currencies, prefixes, character sets, and lengths.
 
-### Bảo vệ chi phí và phân trang
+### Cost protection and pagination
 
-- [ ] Có giới hạn số điều kiện, IN list, range, độ dài URI, page size và query timeout.
-- [ ] Sort chỉ dùng field được phép và có tie-breaker ổn định.
-- [ ] Cursor chứa/bảo vệ filter, sort, phạm vi quyền, phiên bản và thời hạn.
-- [ ] Query có phân trang tại DB và không lấy toàn bộ rồi cắt trong ứng dụng.
-- [ ] Đã đo query plan, index, p95/p99 và scanned rows ở dữ liệu/tải đại diện.
-- [ ] Có quota/rate limit và phương án cho truy vấn quá nặng (báo cáo nền hoặc search riêng).
+- [ ] Enforced limits on condition count, IN lists, ranges, URI length, page size, and query timeout.
+- [ ] Restricted sorting to allowlisted fields with a deterministic tie-breaker.
+- [ ] Bound and protected filters, sort, authorization scope, version, and expiry inside cursors.
+- [ ] Executed pagination at the DB level without loading full sets and slicing in app memory.
+- [ ] Measured query plans, indexes, p95/p99, and scanned rows on representative data/load.
+- [ ] Put quotas/rate limits and offloading options (background reports or dedicated search) in place for heavy queries.
 
-### Bảo mật và dữ liệu
+### Security and data protection
 
-- [ ] Xác thực và row-level scope không lấy từ filter của client.
-- [ ] Lọc theo field nhạy cảm bị kiểm soát ngay cả khi không có field đó trong JSON.
-- [ ] Field/operator/sort map tới biểu thức backend cố định; giá trị được bind an toàn.
-- [ ] Có test cross-tenant, cursor giả mạo, query injection và không lộ dữ liệu qua cache/log.
-- [ ] Chính sách cache phản ánh quyền riêng tư và canonical query; không có shared cache chéo tenant.
+- [ ] Derived authentication and row-level scope outside client filters.
+- [ ] Controlled filtering on sensitive fields even when omitted from response JSON.
+- [ ] Mapped fields/operators/sorts to fixed backend expressions; bound all values safely.
+- [ ] Tested cross-tenant isolation, tampered cursors, query injection, and leak prevention in caches/logs.
+- [ ] Aligned caching policies with privacy and canonical queries; no cross-tenant shared caching.
 
-### Hợp đồng tích hợp và vận hành
+### Integration contract and operations
 
-- [ ] OpenAPI có từng parameter, ví dụ, mã lỗi và schema `200`.
-- [ ] Problem Details có mã ổn định, không lộ SQL/internal schema/raw input nhạy cảm.
-- [ ] Client biết phân trang, reset cursor khi đổi filter và xử lý `400/429/503` phù hợp.
-- [ ] Có metric theo query shape, cảnh báo quá tải và kế hoạch review giới hạn.
-- [ ] Đã chạy parser tests, integration tests, security tests và load tests.
-- [ ] Có kế hoạch thay đổi contract nếu cần thêm field/operator, không chỉ mở trực tiếp cột DB mới.
+- [ ] OpenAPI documents every parameter, examples, error codes, and `200` schema.
+- [ ] Problem Details provides stable codes without leaking SQL, internal schemas, or sensitive raw inputs.
+- [ ] Clients know how to paginate, reset cursors on filter changes, and handle `400/429/503`.
+- [ ] Instrumented query-shape metrics, overload alerts, and limit review cadences.
+- [ ] Executed parser tests, integration tests, security tests, and load tests.
+- [ ] Planned contract evolution for adding fields/operators rather than blindly exposing new DB columns.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Một REST collection query tốt không phải là một cổng SQL thu nhỏ.** Nó là hợp đồng để client hỏi những câu hỏi nghiệp vụ đã được server chấp nhận. Mỗi field công khai, mỗi toán tử, mỗi dạng giá trị và mỗi quyền truy cập đều là một quyết định kiến trúc cần có lý do.
+**A good REST collection query is not a miniature SQL gateway.** It is a contract allowing clients to ask server-approved business questions. Every public field, operator, value format, and access rule is an architectural decision that requires justification.
 
-Hãy bắt đầu từ allowlist **field–operator** và ngữ nghĩa AND/IN rõ ràng, dùng giới hạn giá trị và chi phí để ngăn truy vấn vô hạn, tách quyền tenant/owner khỏi query string, rồi mới biên dịch qua mapper/query builder có tham số hóa. Khi kết hợp với sort ổn định, cursor gắn phạm vi, OpenAPI, lỗi HTTP nhất quán và kiểm thử âm, API vừa đủ linh hoạt cho người dùng, vừa giữ được **bảo mật, hiệu năng và khả năng tiến hóa** khi mô hình dữ liệu nội bộ thay đổi.
+Start from a **field–operator allowlist** and clear AND/IN semantics, apply value and cost bounds to prevent unbounded queries, separate tenant/owner authorization from the query string, and compile through parameterized mappers/query builders. Combined with stable sorting, scope-bound cursors, OpenAPI, consistent HTTP errors, and negative testing, the API stays flexible enough for users while preserving **security, performance, and evolvability** as internal data models change.

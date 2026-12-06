@@ -1,33 +1,33 @@
-# Manifest không có nền tảng phù hợp và lỗi exec format error
+# Missing Platform Manifests and Exec Format Errors
 
-Trong chương **Chẩn đoán các lỗi container thường gặp**, module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi pull hoặc chạy image trên máy có kiến trúc CPU hay hệ điều hành khác với môi trường build, có thể gặp lỗi không tìm thấy manifest phù hợp hoặc tiến trình kết thúc với thông báo exec format error.
+In the **Common Container Troubleshooting** chapter, the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. When pulling or running an image on a machine with a different CPU architecture or operating system than the build environment, you may encounter errors about missing matching manifests or processes terminating with `exec format error`.
 
-Hai lỗi này thường liên quan tới tính tương thích nền tảng, nhưng xuất hiện ở hai giai đoạn khác nhau. Lỗi manifest cho biết registry không có image manifest phù hợp với platform mà client yêu cầu. Lỗi exec format error thường xuất hiện khi kernel cố chạy một file nhưng định dạng executable không phù hợp hoặc không thể được nhận diện. Phân biệt đúng giúp xác định cần sửa image index, chọn platform, build lại binary hay sửa entrypoint script.
+These two errors both relate to platform compatibility, yet appear at different stages. A manifest error indicates the registry lacks an image manifest matching the platform requested by the client. An `exec format error` typically happens when the kernel tries to execute a file whose executable format is incompatible or unrecognized. Distinguishing them correctly clarifies whether to fix the image index, select a platform, rebuild the binary, or repair the entrypoint script.
 
-## 1. Platform của container gồm những thành phần nào?
+## 1. What Makes Up a Container Platform?
 
-Một image container không chỉ có tên và tag. Runtime cần biết image được tạo cho hệ điều hành và kiến trúc CPU nào.
+A container image is more than just a name and tag. The runtime needs to know which operating system and CPU architecture the image was built for.
 
-Platform thường được biểu diễn bằng các thành phần:
+A platform is typically represented by:
 
-- **OS:** hệ điều hành, thường là linux hoặc windows.
-- **Architecture:** kiến trúc CPU, ví dụ amd64, arm64, 386 hoặc arm.
-- **Variant:** biến thể kiến trúc khi cần, ví dụ arm/v7.
-- **OS version/features:** thông tin bổ sung quan trọng với một số nền tảng, đặc biệt Windows.
+- **OS:** the operating system, typically `linux` or `windows`.
+- **Architecture:** the CPU architecture, such as `amd64`, `arm64`, `386`, or `arm`.
+- **Variant:** architecture variant when needed, such as `arm/v7`.
+- **OS version/features:** extra metadata critical on certain platforms, especially Windows.
 
-Ví dụ:
+Examples:
 
-| Platform | Ý nghĩa |
+| Platform | Meaning |
 | --- | --- |
-| linux/amd64 | Linux trên CPU x86-64 |
-| linux/arm64 | Linux trên ARM 64-bit |
-| linux/arm/v7 | Linux trên ARM 32-bit variant v7 |
-| linux/386 | Linux trên x86 32-bit |
-| windows/amd64 | Windows container trên x86-64 |
+| `linux/amd64` | Linux on x86-64 CPU |
+| `linux/arm64` | Linux on 64-bit ARM |
+| `linux/arm/v7` | Linux on 32-bit ARM v7 variant |
+| `linux/386` | Linux on 32-bit x86 |
+| `windows/amd64` | Windows container on x86-64 |
 
-Tên kiến trúc mà công cụ hệ thống hiển thị có thể khác tên OCI. Ví dụ lệnh uname -m thường hiển thị x86_64 trên máy amd64 và aarch64 trên máy arm64; OCI thường dùng amd64 và arm64.
+Architecture names reported by system utilities can differ from OCI names. For example, `uname -m` commonly prints `x86_64` on `amd64` machines and `aarch64` on `arm64` machines; OCI typically uses `amd64` and `arm64`.
 
-Kiểm tra host và Docker Engine:
+Check the host and Docker Engine:
 
 ~~~bash
 uname -m
@@ -35,130 +35,130 @@ docker info --format '{{.OSType}}/{{.Architecture}}'
 docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
 ~~~
 
-Lệnh docker info và phần Server trong docker version cho biết nền tảng của Docker Engine. Trên Docker Desktop, Engine Linux có thể chạy trong một Linux VM; platform của VM mới là platform mà Linux container sử dụng.
+`docker info` and the `Server` section of `docker version` report the Docker Engine's platform. On Docker Desktop, the Linux Engine runs inside a Linux VM; the VM's platform is what Linux containers use.
 
-## 2. OCI image manifest và image index
+## 2. OCI Image Manifests and Image Indexes
 
-OCI image thường gồm một image manifest cho một platform cụ thể, image config và các layer. Một image index (trước đây thường được gọi là manifest list trong Docker schema) có thể trỏ tới nhiều manifest con cho các platform khác nhau.
+An OCI image typically consists of a platform-specific image manifest, an image config, and layers. An image index (formerly called a manifest list in the Docker schema) can point to multiple child manifests for different platforms.
 
 ~~~mermaid
 flowchart TD
-    T[Image tag: app:1.0] --> I[OCI image index]
-    I --> M1[Manifest linux/amd64]
-    I --> M2[Manifest linux/arm64]
-    I --> M3[Manifest linux/arm/v7]
-    M1 --> C1[Config + layers amd64]
-    M2 --> C2[Config + layers arm64]
-    M3 --> C3[Config + layers arm/v7]
+    T["Image tag: app:1.0"] --> I["OCI image index"]
+    I --> M1["Manifest linux/amd64"]
+    I --> M2["Manifest linux/arm64"]
+    I --> M3["Manifest linux/arm/v7"]
+    M1 --> C1["Config + layers amd64"]
+    M2 --> C2["Config + layers arm64"]
+    M3 --> C3["Config + layers arm/v7"]
 ~~~
 
-Khi pull image theo tag, Docker chọn manifest phù hợp với platform của daemon hoặc platform được yêu cầu rõ ràng. Nếu index không có descriptor phù hợp, pull có thể thất bại với thông báo dạng:
+When pulling an image by tag, Docker selects the manifest matching the daemon's platform or an explicitly requested platform. If the index lacks a matching descriptor, the pull can fail with a message like:
 
 ~~~text
 no matching manifest for linux/arm64/v8 in the manifest list entries
 ~~~
 
-Thông báo này cho biết registry đã trả về manifest index nhưng không tìm thấy entry khớp với platform yêu cầu. Nó không có nghĩa Docker không hiểu image nói chung; image có thể chỉ được publish cho linux/amd64.
+This means the registry returned a manifest index but found no entry matching the requested platform. It does not mean Docker cannot parse the image in general; the image may simply have only been published for `linux/amd64`.
 
-### Manifest đơn nền tảng và image đa nền tảng
+### Single-Platform Manifests vs. Multi-Platform Images
 
-- **Image đơn nền tảng:** manifest mô tả một platform, ví dụ chỉ linux/amd64.
-- **Image đa nền tảng:** index chứa nhiều manifest con, ví dụ linux/amd64 và linux/arm64.
-- **Tag:** tên tham chiếu có thể được cập nhật để trỏ tới index hoặc manifest khác.
-- **Digest:** định danh nội dung của manifest hoặc index; digest của index có thể dẫn tới các manifest con khác nhau theo platform.
+- **Single-platform image:** a manifest describing one platform, e.g., `linux/amd64` only.
+- **Multi-platform image:** an index containing multiple child manifests, e.g., `linux/amd64` and `linux/arm64`.
+- **Tag:** a reference name that can be updated to point to another index or manifest.
+- **Digest:** a content identifier for a manifest or index; an index digest resolves to different child manifests depending on platform.
 
-Một tag không tự bảo đảm có đủ mọi kiến trúc. Cần kiểm tra nội dung index trước khi phát hành hoặc triển khai lên nhiều loại node.
+A tag alone does not guarantee all architectures are present. Inspect the index contents before releasing or deploying across heterogeneous nodes.
 
-## 3. Nguyên nhân lỗi no matching manifest
+## 3. Causes of `no matching manifest`
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-1. Image chỉ được build và push cho một kiến trúc, trong khi host yêu cầu kiến trúc khác.
-2. Image có OS khác với Docker Engine, ví dụ image Windows được pull trên Linux Engine.
-3. Image index có arm64 nhưng không có variant mà runtime yêu cầu hoặc metadata variant không khớp.
-4. Tag đang trỏ tới một manifest đơn nền tảng thay vì index đa nền tảng.
-5. Người build publish nhầm tag hoặc push thiếu platform.
-6. Image được build cho một phiên bản/nền tảng Windows không tương thích với host.
-7. Lệnh pull/run chỉ định platform không phù hợp với manifest đã publish.
+1. The image was built and pushed for one architecture while the host requests another.
+2. The image OS differs from the Docker Engine OS, e.g., pulling a Windows image on a Linux Engine.
+3. The image index includes `arm64` without the variant requested by the runtime, or variant metadata mismatches.
+4. The tag points to a single-platform manifest rather than a multi-platform index.
+5. The builder pushed the wrong tag or omitted a platform.
+6. The image was built for a Windows version/base incompatible with the host.
+7. The pull/run command explicitly requests a platform not present in published manifests.
 
-Ví dụ: laptop Apple Silicon chạy Linux Engine arm64 nhưng image nội bộ chỉ có linux/amd64. Pull mặc định có thể báo không có manifest linux/arm64. Có thể chạy bản amd64 qua emulation nếu môi trường hỗ trợ, hoặc build/publish thêm bản arm64.
+Example: an Apple Silicon laptop runs an `arm64` Linux Engine, yet an internal image only exists for `linux/amd64`. A default pull can report no `linux/arm64` manifest. You can run the `amd64` variant via emulation if supported by the environment, or build and publish an `arm64` variant.
 
-## 4. Kiểm tra platform mà image hỗ trợ
+## 4. Checking Supported Image Platforms
 
-### Xem index trên registry
+### Inspecting the Index on the Registry
 
-Với Docker Buildx:
+With Docker Buildx:
 
 ~~~bash
 docker buildx imagetools inspect nginx:latest
 ~~~
 
-Kết quả có thể liệt kê digest và platform của từng manifest. Với image riêng, dùng đúng repository và tag:
+Output lists the digest and platform of each manifest. For private images, specify the full repository and tag:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/app:1.0
 ~~~
 
-Nếu chỉ thấy linux/amd64, image chưa có manifest linux/arm64. Nếu index có platform mong muốn, tiếp tục kiểm tra lệnh triển khai, registry mirror và digest đang được sử dụng.
+If only `linux/amd64` appears, the image has no `linux/arm64` manifest yet. If the index does list the desired platform, check the deployment command, registry mirror, and digest being used.
 
-Một lệnh khác là:
+Another command:
 
 ~~~bash
 docker manifest inspect --verbose registry.example.com/team/app:1.0
 ~~~
 
-Output verbose có thể chứa OS, architecture và variant của từng entry. Khả năng đọc manifest phụ thuộc quyền truy cập registry và cấu hình xác thực.
+Verbose output can include OS, architecture, and variant for each entry. Reading manifests depends on registry access and authentication configuration.
 
-### Xem platform của image local
+### Inspecting a Local Image's Platform
 
 ~~~bash
 docker image inspect app:1.0 \
   --format '{{.Os}}/{{.Architecture}}'
 ~~~
 
-Nếu image chưa có ở local, inspect sẽ không thể cung cấp metadata. Có thể pull đúng platform trước nếu registry có entry đó:
+If the image is not yet local, `inspect` cannot return metadata. You can pull a specific platform first if the registry provides that entry:
 
 ~~~bash
 docker pull --platform linux/amd64 registry.example.com/team/app:1.0
 ~~~
 
-Sau đó kiểm tra lại image local. Lưu ý rằng platform được chọn phải được registry hỗ trợ; tùy chọn platform không biến một image amd64 thành arm64.
+Then inspect the local image again. Remember the chosen platform must exist in the registry; `--platform` does not convert an `amd64` image into `arm64`.
 
-## 5. Phân biệt lỗi manifest với exec format error
+## 5. Distinguishing Manifest Errors from `exec format error`
 
-| Dấu hiệu | Giai đoạn thường xảy ra | Ý nghĩa chính | Hướng kiểm tra |
+| Symptom | Typical Stage | Primary Meaning | What to Check |
 | --- | --- | --- | --- |
-| no matching manifest | Pull hoặc resolve image | Index không có platform phù hợp | Xem image index, OS/architecture/variant |
-| exec format error | Khởi chạy process trong container | Kernel không nhận dạng được executable hoặc định dạng không phù hợp | Kiểm tra binary, script, shebang, architecture |
-| permission denied | Khi chạy executable hoặc truy cập file | Thiếu quyền thực thi/truy cập hoặc policy chặn | Kiểm tra mode, owner, mount và security policy |
-| no such file or directory | Khi tìm executable/interpreter | Sai path hoặc interpreter/loader không tồn tại | Kiểm tra entrypoint, shebang và dynamic loader |
-| illegal instruction | Process đã chạy nhưng gặp instruction không hỗ trợ | Binary dùng instruction CPU không có trên host/VM | Kiểm tra CPU features và build target |
+| `no matching manifest` | Image pull or resolution | Index lacks a matching platform | Inspect image index, OS/architecture/variant |
+| `exec format error` | Container process startup | Kernel cannot recognize executable or format is incompatible | Check binary, script, shebang, architecture |
+| `permission denied` | Executing binary or accessing file | Missing execute/access permissions or policy block | Check mode, owner, mounts, security policy |
+| `no such file or directory` | Locating executable/interpreter | Bad path or missing interpreter/dynamic loader | Check entrypoint, shebang, and dynamic loader |
+| `illegal instruction` | Process started but hit unsupported instruction | Binary uses CPU instructions absent on host/VM | Check CPU features and build target |
 
-Lỗi manifest thường ngăn việc lấy hoặc chọn image trước khi container chạy. Exec format error thường xảy ra sau khi image đã được lấy và container bắt đầu thực thi entrypoint hoặc command.
+Manifest errors typically block retrieving or selecting the image before a container runs. `exec format error` typically occurs after the image has been pulled and the container attempts to execute its entrypoint or command.
 
-Tuy nhiên, hai lỗi có thể liên quan cùng một nguyên nhân gốc. Ví dụ tag chỉ có amd64; người vận hành ép chạy trên ARM bằng emulation không có hoặc không đầy đủ, sau đó executable không thể chạy. Cần kiểm tra cả platform metadata và file thực tế.
+However, both errors can share a root cause. For example, a tag only has `amd64`; an operator forces it on ARM without proper emulation, and then the executable cannot run. Always inspect both platform metadata and the actual file.
 
-## 6. exec format error là gì?
+## 6. What Is `exec format error`?
 
-Trên Linux, thông báo exec format error thường tương ứng với lỗi ENOEXEC từ thao tác thực thi. Kernel đã được yêu cầu chạy một file nhưng không nhận dạng được định dạng executable phù hợp.
+On Linux, `exec format error` generally corresponds to `ENOEXEC` from an `exec` call. The kernel was asked to execute a file but could not recognize a valid executable format.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- Binary được biên dịch cho kiến trúc CPU khác.
-- File không phải executable hợp lệ nhưng được đặt làm ENTRYPOINT/CMD.
-- Script không có shebang hợp lệ ở dòng đầu khi được gọi trực tiếp.
-- Shebang chứa ký tự xuống dòng Windows CRLF làm interpreter path bị sai.
-- File bị hỏng, bị cắt cụt hoặc nội dung không phải binary/script như mong đợi.
-- Image được build cho OS khác hoặc command trỏ tới executable không tương thích.
-- Runtime/emulator không hỗ trợ định dạng hoặc kiến trúc đó.
+- Binary compiled for a different CPU architecture.
+- Non-executable file set as `ENTRYPOINT`/`CMD`.
+- Script missing a valid shebang on the first line when invoked directly.
+- Shebang containing Windows CRLF line endings that corrupt the interpreter path.
+- Corrupted, truncated, or unexpected file contents.
+- Image built for a different OS or command pointing to an incompatible executable.
+- Runtime/emulator does not support that format or architecture.
 
-Không phải mọi lỗi liên quan executable đều là ENOEXEC. Thiếu quyền thực thi thường tạo permission denied; thiếu interpreter hoặc dynamic loader thường tạo no such file or directory. Hãy đọc chính xác thông báo và kiểm tra file thay vì gộp mọi lỗi khởi động vào exec format error.
+Not all executable startup errors are `ENOEXEC`. Missing execute permission usually produces `permission denied`; a missing interpreter or dynamic loader usually produces `no such file or directory`. Read the exact message and inspect the file rather than grouping every startup failure under `exec format error`.
 
-## 7. Kiểm tra kiến trúc của binary
+## 7. Checking a Binary's Architecture
 
-Nếu image đã pull được nhưng process báo exec format error, hãy kiểm tra file entrypoint hoặc binary ứng dụng.
+If the image pulled successfully yet the process reports `exec format error`, inspect the entrypoint file or application binary.
 
-Trên Linux, các công cụ hữu ích:
+Useful Linux tools:
 
 ~~~bash
 file ./app
@@ -166,32 +166,32 @@ readelf -h ./app
 uname -m
 ~~~
 
-file có thể cho biết executable là ELF 64-bit x86-64, AArch64, script hay định dạng khác. readelf -h đọc ELF header và cho biết machine architecture. uname -m cho biết kiến trúc host kernel.
+`file` reports whether an executable is `ELF 64-bit x86-64`, `AArch64`, a script, or another format. `readelf -h` reads the ELF header and shows the machine architecture. `uname -m` shows the host kernel architecture.
 
-Ví dụ kết quả không tương thích:
+Example mismatch output:
 
 ~~~text
 Host: aarch64
 Binary: ELF 64-bit LSB pie executable, x86-64
 ~~~
 
-Binary x86-64 không tự chạy native trên ARM64. Cần build lại binary cho arm64 hoặc dùng emulation đã cấu hình và được hỗ trợ.
+An `x86-64` binary cannot run natively on ARM64. Rebuild the binary for `arm64` or use configured, supported emulation.
 
-Với Windows, dùng công cụ phù hợp như dumpbin, sigcheck hoặc thông tin PE header để xác định kiến trúc executable. Không dùng ELF tooling để phân tích PE binary.
+On Windows, use appropriate tools such as `dumpbin`, `sigcheck`, or PE header inspection to identify executable architecture. Do not use ELF tools to analyze PE binaries.
 
-### Kiểm tra binary bên trong image
+### Inspecting Binaries Inside an Image
 
-Nếu container không thể start do entrypoint sai, có thể override entrypoint bằng một chương trình chẩn đoán tương thích với image:
+If a container cannot start due to a broken entrypoint, override the entrypoint with a diagnostic tool compatible with the image:
 
 ~~~bash
 docker run --rm --entrypoint /bin/sh app:1.0 -c 'uname -m; file /app/app'
 ~~~
 
-Lệnh này chỉ dùng được khi image có /bin/sh và shell đó chạy được trên platform hiện tại. Nếu shell trong image cũng sai kiến trúc hoặc image distroless không có shell, hãy tạo container ở trạng thái chưa chạy, export/copy file ra môi trường chẩn đoán hoặc dùng công cụ image inspection phù hợp. Không giả định mọi image đều có shell.
+This only works when the image includes `/bin/sh` and that shell can execute on the current platform. If the shell inside the image also has the wrong architecture or the image is distroless without a shell, create an unstarted container, export/copy the file to a diagnostic environment, or use image inspection tools. Do not assume every image has a shell.
 
-## 8. Kiểm tra ENTRYPOINT và CMD
+## 8. Checking ENTRYPOINT and CMD
 
-Dockerfile có thể dùng exec form hoặc shell form.
+Dockerfiles support exec form and shell form.
 
 Exec form:
 
@@ -200,7 +200,7 @@ ENTRYPOINT ["/app/server"]
 CMD ["--port", "8080"]
 ~~~
 
-Runtime gọi executable trực tiếp. File /app/server phải tồn tại, có quyền thực thi và tương thích với kernel/CPU của container host.
+The runtime invokes the executable directly. `/app/server` must exist, be executable, and match the container host's kernel/CPU.
 
 Shell form:
 
@@ -208,29 +208,29 @@ Shell form:
 ENTRYPOINT /app/server --port 8080
 ~~~
 
-Shell form chạy thông qua shell mặc định của image, thường là /bin/sh -c trên Linux. Image tối giản có thể không có shell; khi đó shell form không phù hợp.
+Shell form executes through the image's default shell, typically `/bin/sh -c` on Linux. Minimal images may lack a shell, making shell form unsuitable.
 
-Kiểm tra cấu hình image:
+Inspect the image configuration:
 
 ~~~bash
 docker image inspect app:1.0 \
   --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}'
 ~~~
 
-Kiểm tra file mà entrypoint trỏ tới:
+Verify the file referenced by the entrypoint:
 
-- Đường dẫn có đúng không?
-- File có được COPY vào final stage không?
-- Quyền execute đã được đặt chưa?
-- Binary có đúng kiến trúc và định dạng không?
-- Interpreter được khai báo có tồn tại trong image không?
-- File có line ending phù hợp không?
+- Is the path correct?
+- Was the file copied via `COPY` into the final stage?
+- Is execute permission set?
+- Does the binary have the right architecture and format?
+- Does the declared interpreter exist inside the image?
+- Does the file use proper line endings?
 
-Nếu Dockerfile dùng multi-stage build, hãy xác nhận binary được copy từ build stage đúng target architecture sang final stage, không copy nhầm artifact host.
+If the Dockerfile uses a multi-stage build, verify that the binary copied from the build stage into the final stage targets the intended architecture rather than copying a stray host artifact.
 
-## 9. Lỗi shebang và line ending của script
+## 9. Script Shebang and Line-Ending Errors
 
-Một script được gọi trực tiếp cần có shebang hợp lệ ở dòng đầu, ví dụ:
+A script executed directly needs a valid shebang on the first line, for example:
 
 ~~~sh
 #!/bin/sh
@@ -238,38 +238,38 @@ set -eu
 exec /app/server "$@"
 ~~~
 
-Shebang cho kernel biết interpreter cần dùng. Nếu file bắt đầu bằng nội dung không có shebang và được gọi trực tiếp, kernel có thể trả exec format error.
+The shebang tells the kernel which interpreter to invoke. If a file lacks a shebang and is executed directly, the kernel may return `exec format error`.
 
-Trên Windows, file script có thể được lưu với CRLF. Khi đó dòng shebang có thể bị hiểu thành interpreter path chứa ký tự carriage return, dẫn tới lỗi không tìm thấy interpreter hoặc lỗi thực thi tùy cách gọi.
+On Windows, scripts may be saved with CRLF line endings. The carriage return at the end of the shebang line can become part of the interpreter path, leading to missing-interpreter or execution errors depending on how it is invoked.
 
-Kiểm tra line ending:
+Check line endings:
 
 ~~~bash
 file entrypoint.sh
 od -An -t x1 -N 32 entrypoint.sh
 ~~~
 
-Nếu thấy cặp byte 0d 0a ở cuối dòng, file đang dùng CRLF. Có thể chuyển sang LF trong repository hoặc build pipeline. Ví dụ với công cụ dos2unix:
+Seeing `0d 0a` bytes at line ends indicates CRLF. Convert to LF in the repository or build pipeline, e.g., using `dos2unix`:
 
 ~~~bash
 dos2unix entrypoint.sh
 chmod +x entrypoint.sh
 ~~~
 
-Có thể chuẩn hóa trong Git:
+Enforce in Git:
 
 ~~~gitattributes
 *.sh text eol=lf
 Dockerfile text eol=lf
 ~~~
 
-Không nên chỉ thêm chmod mà bỏ qua shebang. Quyền execute không làm một script sai định dạng trở thành executable hợp lệ.
+Do not just add `chmod` while ignoring the shebang. Execute permission will not turn a malformed script into a valid executable.
 
-Nếu image không có /bin/sh, dùng interpreter thực sự tồn tại hoặc build image có runtime cần thiết. Một shebang trỏ tới /bin/bash sẽ thất bại nếu image chỉ có /bin/sh.
+If the image lacks `/bin/sh`, use an interpreter that actually exists or build an image with the needed runtime. A shebang pointing to `/bin/bash` will fail if the image only provides `/bin/sh`.
 
-## 10. Build image đa nền tảng với Docker Buildx
+## 10. Building Multi-Platform Images with Docker Buildx
 
-Nếu cần phân phối image cho cả amd64 và arm64, hãy build cho nhiều platform và push image index lên registry.
+To distribute images for both `amd64` and `arm64`, build for multiple platforms and push an image index to the registry.
 
 ~~~bash
 docker buildx create --name multi-builder --use
@@ -282,19 +282,19 @@ docker buildx build \
   .
 ~~~
 
-Kết quả push có thể là image index chứa manifest cho từng platform. Kiểm tra lại:
+The push produces an image index containing manifests for each platform. Verify it:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/app:1.0
 ~~~
 
-Cần xác nhận output liệt kê đủ platform mong muốn. Chỉ chạy lệnh build thành công chưa chứng minh registry đã lưu index đúng; cần inspect artifact đã push.
+Confirm the output lists every intended platform. A passing `build` command alone does not prove the registry holds the right index; inspect the pushed artifact.
 
-### Vì sao cần --push cho multi-platform?
+### Why Is `--push` Used for Multi-Platform?
 
-Một số image store hoặc cấu hình Docker Engine chỉ hỗ trợ nạp một platform vào local image store theo cách build thông thường. --push đưa kết quả multi-platform lên registry, nơi lưu index cùng các manifest con. Hỗ trợ --load đa nền tảng phụ thuộc image store và phiên bản Docker; không nên giả định mọi môi trường đều hỗ trợ.
+Some image stores or Docker Engine configurations only support loading a single platform into the local image store with standard builds. `--push` uploads the multi-platform result to the registry, which stores the index and child manifests. Multi-platform `--load` support depends on the image store and Docker version; do not assume every environment supports it.
 
-Nếu chỉ thử nghiệm một platform local, có thể dùng:
+To test a single platform locally:
 
 ~~~bash
 docker buildx build \
@@ -304,13 +304,13 @@ docker buildx build \
   .
 ~~~
 
-Lệnh này yêu cầu builder và image store hỗ trợ load artifact cho platform đã chọn.
+This requires the builder and image store to support loading the chosen platform artifact.
 
-## 11. Cross-compile đúng target architecture
+## 11. Cross-Compiling for the Target Architecture
 
-Với ứng dụng biên dịch, build stage có thể chạy trên kiến trúc của builder nhưng tạo binary cho target platform.
+For compiled applications, the build stage can run on the builder's native architecture while generating binaries for the target platform.
 
-Ví dụ Go multi-platform:
+Multi-platform Go example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -333,9 +333,9 @@ USER 65532:65532
 ENTRYPOINT ["/app"]
 ~~~
 
-BuildKit cung cấp BUILDPLATFORM, TARGETOS và TARGETARCH để phân biệt nơi chạy build tool với platform đích. Ví dụ Go có thể cross-compile mà không cần chạy build stage dưới emulation cho target CPU.
+BuildKit injects `BUILDPLATFORM`, `TARGETOS`, and `TARGETARCH` to separate where the build tools execute from the target platform. Here Go cross-compiles without running the build stage under target-CPU emulation.
 
-Nếu dùng CGO hoặc native library, cross-compilation cần toolchain và sysroot đúng target. Không thể chỉ đổi GOARCH rồi giả định mọi dependency native sẽ tương thích.
+If using CGO or native libraries, cross-compilation requires a target-appropriate toolchain and sysroot. You cannot simply change `GOARCH` and assume all native dependencies remain compatible.
 
 Build:
 
@@ -347,42 +347,42 @@ docker buildx build \
   .
 ~~~
 
-Với ngôn ngữ khác, dùng target triple hoặc cơ chế cross-compile của toolchain tương ứng. Ví dụ Rust cần target phù hợp và linker/sysroot; C/C++ cần cross compiler; Java bytecode thường portable hơn nhưng native library trong image vẫn phụ thuộc OS/CPU.
+For other languages, use the toolchain's target triple or cross-compilation mechanism. Rust requires appropriate targets and linkers/sysroots; C/C++ requires cross-compilers; Java bytecode is generally portable, though any bundled native libraries still depend on OS/CPU.
 
-## 12. Emulation với QEMU và binfmt_misc
+## 12. Emulation with QEMU and `binfmt_misc`
 
-Nếu không thể cross-compile, BuildKit có thể dùng QEMU user-mode emulation để chạy build command cho kiến trúc khác trên host. Trên Linux, cơ chế thường liên quan binfmt_misc và các interpreter QEMU đã đăng ký.
+When cross-compilation is not feasible, BuildKit can use QEMU user-mode emulation to execute build commands for other architectures on the host. On Linux, this relies on `binfmt_misc` and registered QEMU interpreters.
 
-Kiểm tra builder:
+Inspect the builder:
 
 ~~~bash
 docker buildx inspect --bootstrap
 ~~~
 
-Output cho biết các platform builder hỗ trợ. Nếu thiếu platform target, cần cài/cấu hình emulation hoặc dùng builder native cho kiến trúc đó.
+Output shows which platforms the builder supports. If the target platform is missing, install/configure emulation or use a native builder for that architecture.
 
-Emulation có các giới hạn:
+Limitations of emulation:
 
-- Build có thể chậm hơn đáng kể.
-- Một số syscall hoặc hành vi kernel có thể khác.
-- Một số phần mềm không hoạt động đúng dưới emulation.
-- Test hiệu năng dưới QEMU không phản ánh hiệu năng native.
-- Emulation không thay thế kiểm thử trên phần cứng target.
+- Builds can be significantly slower.
+- Certain syscalls or kernel behaviors may differ.
+- Some software malfunctions under emulation.
+- Performance benchmarks under QEMU do not reflect native speed.
+- Emulation does not replace testing on target hardware.
 
-Với production release, nên kiểm thử image trên node hoặc runner native cho từng kiến trúc quan trọng, đặc biệt khi có native extension, database engine hoặc workload nhạy cảm hiệu năng.
+For production releases, test images on native nodes or runners for each critical architecture, especially when using native extensions, database engines, or performance-sensitive workloads.
 
-## 13. Chọn platform khi pull hoặc run
+## 13. Selecting Platform on Pull or Run
 
-Docker cho phép chỉ định platform rõ ràng:
+Docker allows specifying the platform explicitly:
 
 ~~~bash
 docker pull --platform linux/amd64 nginx:latest
 docker run --rm --platform linux/amd64 nginx:latest
 ~~~
 
-Điều này yêu cầu registry có manifest linux/amd64. Nếu host là ARM64, Docker có thể cần emulation để chạy image amd64. Việc pull thành công không đảm bảo chạy được nếu emulator chưa được cấu hình.
+This requires a `linux/amd64` manifest in the registry. If the host is ARM64, Docker may require emulation to run the `amd64` image. A successful pull does not guarantee execution if no emulator is configured.
 
-Trong Docker Compose, có thể chỉ định platform cho service:
+In Docker Compose, you can set `platform` per service:
 
 ~~~yaml
 services:
@@ -391,141 +391,141 @@ services:
     platform: linux/amd64
 ~~~
 
-Chỉ dùng khi đã xác nhận image platform và môi trường hỗ trợ. Việc ép platform có thể làm giảm hiệu năng hoặc không chạy được nếu thiếu emulation. Ưu tiên publish đúng platform cho môi trường đích thay vì ép toàn bộ deployment chạy kiến trúc khác.
+Use this only after verifying the image platform and host environment support. Forcing a platform can degrade performance or fail without emulation. Prefer publishing native manifests for the target environment instead of forcing entire deployments onto another architecture.
 
-## 14. Windows và Linux container
+## 14. Windows and Linux Containers
 
-Không phải mọi image đều chạy được trên mọi Docker host.
+Not every image runs on every Docker host.
 
-- Linux container cần Linux kernel tương thích. Trên Windows/macOS với Docker Desktop, Linux container thường chạy trong Linux VM.
-- Windows container cần Windows container host phù hợp; phiên bản Windows image và host có thể có yêu cầu tương thích riêng.
-- Docker Desktop có thể chuyển giữa chế độ Linux containers và Windows containers trên môi trường hỗ trợ.
-- Một Linux image không thể chạy trực tiếp bằng Windows container runtime, và ngược lại.
+- Linux containers require a compatible Linux kernel. On Windows/macOS with Docker Desktop, Linux containers run inside a Linux VM.
+- Windows containers require a matching Windows container host; Windows image and host versions may impose strict compatibility requirements.
+- Docker Desktop can switch between Linux containers and Windows containers on supported setups.
+- A Linux image cannot run directly on a Windows container runtime, and vice versa.
 
-Kiểm tra daemon OS:
+Check daemon OS:
 
 ~~~bash
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ~~~
 
-Nếu image là windows/amd64 nhưng daemon là linux/amd64, lỗi platform mismatch là điều có thể dự đoán. Cần dùng đúng container mode/host hoặc build image cho Linux nếu ứng dụng hỗ trợ.
+If an image is `windows/amd64` while the daemon is `linux/amd64`, a platform mismatch error is expected. Use the matching container mode/host or build a Linux image if the application supports it.
 
-## 15. Chẩn đoán theo thứ tự từ registry tới process
+## 15. Diagnosing from Registry to Process in Order
 
-Khi gặp lỗi, nên kiểm tra từ lớp ngoài vào trong:
+When errors occur, inspect from the outer layer inward:
 
-### Bước 1: Ghi nhận chính xác thông báo và lệnh
+### Step 1: Record the Exact Message and Command
 
-Lưu nguyên văn lỗi, image reference, tag/digest, lệnh pull/run, Docker context và host đang chạy daemon. Không vội đổi tag hoặc build lại trước khi xác định lỗi xảy ra ở pull, create hay start.
+Save the verbatim error, image reference, tag/digest, pull/run command, Docker context, and daemon host. Avoid hastily changing tags or rebuilding before determining whether the failure occurred at pull, create, or start.
 
-### Bước 2: Xác định platform của daemon
+### Step 2: Identify the Daemon's Platform
 
 ~~~bash
 docker info --format '{{.OSType}}/{{.Architecture}}'
 docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
 ~~~
 
-### Bước 3: Kiểm tra manifest index trên registry
+### Step 3: Check the Manifest Index on the Registry
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/app:1.0
 ~~~
 
-So sánh danh sách OS/architecture/variant với platform của daemon hoặc platform được chỉ định. Nếu không có entry phù hợp, build/publish thêm platform hoặc chọn image khác có hỗ trợ.
+Compare the listed OS/architecture/variants against the daemon platform or requested platform. If no matching entry exists, build/publish the missing platform or pick a supported image.
 
-### Bước 4: Kiểm tra platform của image local
+### Step 4: Check the Local Image's Platform
 
 ~~~bash
 docker image inspect app:1.0 \
   --format '{{.Os}}/{{.Architecture}}'
 ~~~
 
-Nếu platform image không khớp daemon, xác định image đã được pull/build bằng tùy chọn nào và có cần emulation hay không.
+If the local image platform does not match the daemon, check how it was pulled/built and whether emulation is required.
 
-### Bước 5: Kiểm tra entrypoint và binary
+### Step 5: Check Entrypoint and Binary
 
 ~~~bash
 docker image inspect app:1.0 \
   --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}'
 ~~~
 
-Dùng file, readelf hoặc công cụ phù hợp để xác định binary. Kiểm tra script shebang, line ending, quyền execute và interpreter.
+Use `file`, `readelf`, or appropriate tools to inspect the binary. Check script shebang, line endings, execute permission, and interpreter.
 
-### Bước 6: Xác minh môi trường thực thi
+### Step 6: Verify the Execution Environment
 
-Nếu platform khác host, xác nhận QEMU/binfmt hoặc runtime isolation tương ứng được cài và hỗ trợ. Nếu cùng platform mà vẫn lỗi, tập trung vào executable, script và file bị hỏng.
+If the platform differs from the host, confirm QEMU/`binfmt` or the required runtime isolation is installed and supported. If the platform matches yet execution still fails, focus on the executable, script, and corrupted files.
 
-### Bước 7: Sửa ở đúng lớp và tái kiểm tra
+### Step 7: Fix at the Right Layer and Re-verify
 
-- Thiếu manifest: build/push image index đa nền tảng.
-- Binary sai kiến trúc: cross-compile hoặc build native cho target.
-- Script sai shebang/line ending: sửa file và chuẩn hóa LF.
-- Thiếu interpreter: thêm runtime cần thiết hoặc dùng executable phù hợp.
-- Image OS không tương thích: build cho đúng OS/host mode.
-- Emulation không hoạt động: cấu hình builder/host hoặc dùng native runner.
+- Missing manifest: build and push a multi-platform image index.
+- Binary wrong architecture: cross-compile or build natively for the target.
+- Bad script shebang/line ending: fix the file and normalize to LF.
+- Missing interpreter: include the needed runtime or use an appropriate executable.
+- Incompatible image OS: build for the target OS/host mode.
+- Emulation broken: configure the builder/host or use a native runner.
 
-## 16. Bảng triệu chứng và hướng xử lý
+## 16. Symptom and Remediation Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| no matching manifest for linux/arm64 | Index chỉ có amd64 hoặc thiếu arm64 variant | Inspect index; build và push arm64 |
-| Image pull được nhưng start báo exec format error | Entrypoint binary sai kiến trúc/định dạng | Dùng file/readelf kiểm tra binary và target |
-| Chỉ lỗi trên ARM host | Image hoặc binary chỉ được build cho amd64 | Publish arm64 hoặc xác nhận emulation |
-| Script entrypoint báo exec format error | Thiếu shebang hoặc file không phải script hợp lệ | Thêm shebang đúng và gọi interpreter phù hợp |
-| Script báo bad interpreter | Shebang trỏ tới interpreter không tồn tại hoặc có CRLF | Kiểm tra path, chuyển line ending LF |
-| permission denied | File không có execute bit hoặc policy/mount chặn | Kiểm tra mode, owner, mount và security options |
-| no such file or directory dù file tồn tại | Dynamic loader/interpreter không tồn tại hoặc path sai | Kiểm tra shebang và ELF interpreter bằng readelf |
-| illegal instruction | Binary dùng CPU instruction không hỗ trợ | Build target baseline phù hợp, kiểm tra CPU features |
-| Windows image trên Linux daemon | OS platform không khớp | Dùng Windows container host hoặc Linux image |
-| Buildx chỉ báo một platform | Builder thiếu emulation/native worker hoặc build chỉ target một platform | Kiểm tra buildx inspect và build flags |
-| amd64 chạy trên ARM nhưng rất chậm | Đang dùng emulation | Build native arm64 nếu cần hiệu năng |
-| Tag mới vẫn báo manifest cũ | Tag chưa được push đúng hoặc registry/cache chưa cập nhật | Inspect digest/index và pull theo digest đã xác minh |
+| `no matching manifest for linux/arm64` | Index only has `amd64` or lacks `arm64` variant | Inspect index; build and push `arm64` |
+| Pull succeeds but start reports `exec format error` | Entrypoint binary has wrong architecture/format | Use `file`/`readelf` to verify binary and target |
+| Fails only on ARM hosts | Image or binary built only for `amd64` | Publish `arm64` or verify emulation |
+| Script entrypoint reports `exec format error` | Missing shebang or invalid script file | Add valid shebang and call matching interpreter |
+| Script reports `bad interpreter` | Shebang points to missing interpreter or has CRLF | Check path, convert line endings to LF |
+| `permission denied` | Missing execute bit or blocked by policy/mount | Check mode, owner, mounts, security options |
+| `no such file or directory` despite file existing | Missing dynamic loader/interpreter or bad path | Check shebang and ELF interpreter with `readelf` |
+| `illegal instruction` | Binary uses unsupported CPU instructions | Build for compatible baseline target, check CPU features |
+| Windows image on Linux daemon | OS platform mismatch | Use Windows container host or Linux image |
+| Buildx only reports one platform | Builder lacks emulation/native worker or single-target build | Check `buildx inspect` and build flags |
+| `amd64` runs on ARM very slowly | Running under emulation | Build native `arm64` if performance matters |
+| Updated tag still reports old manifest | Tag not pushed properly or registry/cache stale | Inspect digest/index and pull by verified digest |
 
-## 17. Ví dụ xử lý một image chỉ có amd64
+## 17. Example: Handling an `amd64`-Only Image
 
-Giả sử registry có image:
+Suppose the registry hosts:
 
 ~~~text
 registry.example.com/team/reporting:2.0
 ~~~
 
-Máy triển khai là ARM64 và pull báo:
+The deployment host is ARM64 and pull reports:
 
 ~~~text
 no matching manifest for linux/arm64/v8 in the manifest list entries
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Chạy docker info để xác nhận daemon là linux/arm64.
-2. Chạy docker buildx imagetools inspect để xem image index.
-3. Xác nhận registry chỉ có linux/amd64.
-4. Kiểm tra Dockerfile và build pipeline có hỗ trợ target arm64 không.
-5. Build thêm linux/arm64, kiểm tra binary/native dependency.
-6. Push image index chứa cả amd64 và arm64.
-7. Inspect lại tag và digest.
-8. Pull/run trên ARM64 native và kiểm tra health/application test.
+1. Run `docker info` to confirm the daemon is `linux/arm64`.
+2. Run `docker buildx imagetools inspect` to view the image index.
+3. Confirm the registry only holds `linux/amd64`.
+4. Check whether the Dockerfile and build pipeline support `arm64` targets.
+5. Build `linux/arm64` as well, verifying binaries and native dependencies.
+6. Push an image index containing both `amd64` and `arm64`.
+7. Re-inspect the tag and digest.
+8. Pull/run natively on ARM64 and run health/application tests.
 
-Nếu chưa thể build arm64, có thể chạy amd64 qua emulation trong môi trường hỗ trợ để tạm thời tương thích. Cần ghi nhận giới hạn hiệu năng và không coi đây là giải pháp lâu dài cho workload yêu cầu native performance.
+If `arm64` cannot be built yet, you can temporarily run `amd64` via emulation where supported for compatibility. Document the performance overhead and do not treat emulation as a permanent solution for workloads requiring native performance.
 
-## 18. Kiểm tra trên Kubernetes hoặc môi trường nhiều node
+## 18. Checking on Kubernetes or Multi-Node Environments
 
-Trong cluster, các node có thể khác architecture. Một Pod có thể được schedule lên node ARM64 trong khi image chỉ có amd64, dẫn tới lỗi pull hoặc container start.
+In clusters, nodes may have different architectures. A Pod can be scheduled onto an ARM64 node while the image only supports `amd64`, causing pull or container startup failures.
 
-Kiểm tra node architecture:
+Check node architectures:
 
 ~~~bash
 kubectl get nodes -L kubernetes.io/os,kubernetes.io/arch
 ~~~
 
-Kiểm tra Pod và event:
+Inspect Pod and events:
 
 ~~~bash
 kubectl describe pod <pod-name>
 kubectl get events --sort-by=.lastTimestamp
 ~~~
 
-Nếu workload chỉ hỗ trợ một kiến trúc, có thể ràng buộc node bằng nodeSelector hoặc node affinity:
+If a workload only supports one architecture, constrain scheduling with `nodeSelector` or node affinity:
 
 ~~~yaml
 spec:
@@ -533,64 +533,64 @@ spec:
     kubernetes.io/arch: amd64
 ~~~
 
-Đây là giải pháp giới hạn scheduling, không tạo thêm hỗ trợ kiến trúc. Tốt hơn là publish multi-platform image nếu ứng dụng và dependency hỗ trợ. Khi dùng digest, cần hiểu digest có thể là index digest; runtime sẽ chọn manifest con theo node platform.
+This restricts scheduling rather than adding architecture support. Publishing a multi-platform image is preferable if the app and dependencies support it. When pinning digests, remember a digest can refer to an index digest; the runtime selects the child manifest matching the node's platform.
 
-## 19. Phòng ngừa lỗi ngay trong pipeline
+## 19. Preventing Errors in the Pipeline
 
-Để giảm lỗi platform mismatch và exec format error:
+To reduce platform mismatch and `exec format error` incidents:
 
-- Xác định danh sách platform đích ngay từ yêu cầu release.
-- Build bằng Buildx với platform rõ ràng.
-- Dùng cross-compilation theo TARGETOS và TARGETARCH khi phù hợp.
-- Kiểm tra image index sau khi push.
-- Lưu digest và platform vào release metadata.
-- Scan/test từng manifest platform.
-- Kiểm tra ELF/PE architecture của binary trong final image.
-- Chuẩn hóa script về LF và kiểm tra shebang/interpreter.
-- Chạy smoke test trên native runner cho mỗi kiến trúc quan trọng.
-- Không giả định build thành công trên một máy đồng nghĩa chạy được trên mọi host.
-- Kiểm tra base image và native dependencies có cùng platform.
-- Triển khai theo digest đã xác minh thay vì tag thay đổi không kiểm soát.
+- Define target platforms in release requirements from the start.
+- Build with Buildx using explicit `--platform` values.
+- Use cross-compilation via `TARGETOS` and `TARGETARCH` where applicable.
+- Inspect the image index after pushing.
+- Record digests and platforms in release metadata.
+- Scan and test each platform manifest.
+- Verify ELF/PE architectures of binaries in the final image.
+- Normalize scripts to LF and validate shebangs/interpreters.
+- Run smoke tests on native runners for every critical architecture.
+- Never assume a build that passes locally runs on all hosts.
+- Verify base images and native dependencies match the target platform.
+- Deploy by verified digest rather than mutable tags.
 
-Một release đa nền tảng cần có bằng chứng rằng mỗi platform manifest tồn tại và có thể chạy. Chỉ kiểm tra image index có đủ descriptor vẫn chưa đủ nếu binary trong một manifest bị build sai target.
+A multi-platform release requires proof that each platform manifest exists and executes. Checking only that the image index lists descriptors is insufficient if one manifest contains a binary built for the wrong target.
 
-## 20. Checklist chẩn đoán
+## 20. Diagnostic Checklist
 
-| Hạng mục | Câu hỏi |
+| Item | Question |
 | --- | --- |
-| Error stage | Lỗi xuất hiện lúc pull, create hay start? |
-| Daemon platform | Docker Engine đang chạy OS/architecture nào? |
-| Requested platform | Có chỉ định platform ở CLI hoặc Compose không? |
-| OCI index | Index có manifest cho OS/architecture/variant yêu cầu không? |
-| Digest | Tag/digest đang dùng có phải artifact đã kiểm tra không? |
-| Local image | Metadata image local báo platform gì? |
-| Entrypoint | Entrypoint/CMD trỏ tới file nào? |
-| Binary | ELF/PE machine architecture có khớp target không? |
-| Script | Shebang hợp lệ, LF và execute permission đã đúng chưa? |
-| Interpreter | Shell/runtime/dynamic loader có tồn tại trong image không? |
-| Emulation | QEMU/binfmt có được cấu hình nếu cần chạy foreign architecture không? |
-| Build pipeline | Có build và push tất cả platform đích không? |
-| Runtime test | Đã smoke test trên native node/runner chưa? |
-| Cluster | Pod có bị schedule lên node không hỗ trợ image không? |
+| Error stage | Did the error occur at pull, create, or start? |
+| Daemon platform | Which OS/architecture is the Docker Engine running? |
+| Requested platform | Was `--platform` specified in CLI or Compose? |
+| OCI index | Does the index contain a manifest for the required OS/architecture/variant? |
+| Digest | Does the active tag/digest match the verified artifact? |
+| Local image | What platform does local image metadata report? |
+| Entrypoint | Which file do `Entrypoint`/`CMD` point to? |
+| Binary | Does the ELF/PE machine architecture match the target? |
+| Script | Are the shebang, LF line ending, and execute permission valid? |
+| Interpreter | Do the shell, runtime, and dynamic loader exist in the image? |
+| Emulation | Are QEMU/`binfmt` configured if running a foreign architecture? |
+| Build pipeline | Were all target platforms built and pushed? |
+| Runtime test | Was it smoke-tested on a native node/runner? |
+| Cluster | Was the Pod scheduled onto a node that does not support the image? |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“Chỉ cần thêm platform là chuyển đổi được image.”** Tùy chọn này chọn manifest phù hợp nếu image đã có. Nó không biên dịch lại binary hay tạo manifest còn thiếu.
+**"Adding `--platform` converts an image."** That flag selects a matching manifest if one already exists. It does not recompile binaries or generate missing manifests.
 
-**“Pull thành công nghĩa là container chắc chắn chạy được.”** Pull chỉ xác nhận artifact được tải/chọn. Entrypoint, binary, interpreter và runtime vẫn có thể không tương thích.
+**"A successful pull means the container will definitely run."** Pull only confirms the artifact was fetched/selected. Entrypoints, binaries, interpreters, and runtimes can still be incompatible.
 
-**“exec format error luôn do CPU architecture.”** Có thể do binary sai định dạng, script thiếu shebang, file bị hỏng hoặc OS mismatch. Cần kiểm tra executable cụ thể.
+**"`exec format error` is always a CPU architecture issue."** It can also stem from a bad binary format, script missing a shebang, corrupted file, or OS mismatch. Inspect the specific executable.
 
-**“Image tag giống nhau thì nội dung platform giống nhau.”** Tag có thể trỏ tới index nhiều platform hoặc bị cập nhật. Hãy kiểm tra digest và manifest.
+**"Same image tag means same platform contents."** A tag can point to a multi-platform index or be overwritten. Inspect digests and manifests.
 
-**“Buildx build thành công là đã có image đa nền tảng trên registry.”** Phải push đúng cách và inspect index sau đó để xác nhận các manifest đã được publish.
+**"A passing Buildx build means the multi-platform image is on the registry."** You must push properly and inspect the index afterward to verify all manifests were published.
 
-**“QEMU làm image chạy như native.”** Emulation có giới hạn và overhead. Cần kiểm thử native trên kiến trúc đích.
+**"QEMU makes images run at native speed."** Emulation introduces overhead and limitations. Test natively on target architectures.
 
-**“Docker client architecture quyết định platform container.”** Platform thực thi phụ thuộc Docker Engine/host runtime và platform được yêu cầu, không chỉ máy đang chạy CLI.
+**"The Docker client architecture determines the container platform."** Execution platform depends on the Docker Engine/host runtime and requested platform, not just the machine running the CLI.
 
-## Kết luận
+## Conclusion
 
-Lỗi no matching manifest cho biết registry không có manifest phù hợp với OS/architecture/variant mà Docker Engine yêu cầu. Lỗi exec format error thường xuất hiện khi kernel không thể thực thi file entrypoint hoặc command do binary sai kiến trúc/định dạng, script thiếu shebang hoặc file không hợp lệ. Hãy phân biệt lỗi ở bước resolve image với lỗi lúc khởi chạy process.
+A `no matching manifest` error indicates the registry lacks a manifest matching the OS/architecture/variant requested by Docker Engine. An `exec format error` usually occurs when the kernel cannot execute the entrypoint or command file because the binary has the wrong architecture/format, a script lacks a shebang, or the file is invalid. Distinguish failures at image resolution from failures at process startup.
 
-Quy trình chẩn đoán nên bắt đầu từ platform của daemon, kiểm tra OCI index và digest, sau đó kiểm tra metadata image local, ENTRYPOINT/CMD, binary header, shebang và interpreter. Để phòng ngừa, build/publish image đa nền tảng bằng Buildx, cross-compile đúng target, chuẩn hóa script và kiểm thử trên native runner cho từng kiến trúc quan trọng. Khi mỗi manifest được liên kết đúng với artifact và được xác minh trước khi triển khai, nhóm vận hành có thể xử lý platform mismatch và exec format error nhanh hơn, đồng thời giảm lỗi lặp lại giữa các môi trường.
+Start diagnosis from the daemon platform, check the OCI index and digest, and then inspect local image metadata, `ENTRYPOINT`/`CMD`, binary headers, shebangs, and interpreters. For prevention, build and push multi-platform images with Buildx, cross-compile for exact targets, normalize scripts, and test on native runners for critical architectures. When every manifest is tied to verified artifacts before deployment, operations teams can resolve platform mismatches and `exec format error` faster while reducing cross-environment regressions.

@@ -1,31 +1,31 @@
-# Cấu hình Web Flow trong ứng dụng Spring Boot
+# Configuring Web Flow in a Spring Boot Application
 
-Trong chương **Cấu hình hệ thống**, bài này trình bày cách đưa Spring Web Flow vào một ứng dụng Spring Boot để điều khiển những hành trình web có nhiều bước. Mục tiêu của module **SPRING_WEB_FLOW** là mô hình hóa luồng bằng state, event, transition và subflow; kết hợp form binding, validation, scope, phiên làm việc và Spring MVC để luồng có thể kiểm thử và phục hồi khi gặp lỗi.
+In the **System Configuration** chapter, this lesson explains how to integrate Spring Web Flow into a Spring Boot application to orchestrate multi-step web journeys. The goal of the **SPRING_WEB_FLOW** module is to model flows using states, events, transitions, and subflows—combining form binding, validation, scopes, sessions, and Spring MVC so flows are testable and recoverable on error.
 
-## 1. Khi nào nên dùng Spring Web Flow?
+## 1. When Should You Use Spring Web Flow?
 
-Spring MVC xử lý tốt các request độc lập như xem danh sách, mở chi tiết hoặc lưu một biểu mẫu đơn. Khi một nghiệp vụ cần nhiều bước có quan hệ với nhau — chẳng hạn đăng ký tài khoản, đặt chỗ, mở hồ sơ hoặc thanh toán — controller thường bắt đầu phải giữ trạng thái trung gian, quyết định bước tiếp theo và xử lý nút quay lại. Nếu các quyết định này nằm rải rác trong nhiều controller, việc kiểm soát thứ tự và kiểm thử hành trình sẽ khó hơn.
+Spring MVC handles independent requests such as viewing a list, opening details, or saving a single form very well. When a business process involves multiple interrelated steps—such as account registration, booking, submitting an application, or checkout—controllers often start holding intermediate state, deciding next steps, and handling Back navigation. When those decisions are scattered across many controllers, controlling step ordering and testing the journey becomes harder.
 
-Spring Web Flow (SWF) biểu diễn hành trình đó thành một **flow definition**. Một flow có các state, nhận event từ người dùng, đi theo transition và có thể gọi một subflow. SWF quản lý vòng đời của lần thực thi flow và cung cấp các scope để lưu dữ liệu tạm trong đúng khoảng thời gian.
+Spring Web Flow (SWF) represents that journey as a **flow definition**. A flow has states, receives events from the user, follows transitions, and can invoke subflows. SWF manages the lifecycle of a flow execution and provides scopes to hold temporary data for the right duration.
 
-Ví dụ: quy trình đăng ký có các bước nhập thông tin cá nhân, nhập thông tin liên hệ, xem lại và xác nhận. Người dùng có thể quay lại bước trước, sửa dữ liệu, hoặc gặp lỗi validation mà vẫn ở đúng bước hiện tại.
+For example, a registration process has steps for entering personal details, entering contact details, reviewing, and confirming. Users can go back to an earlier step, edit data, or encounter validation errors while staying on the right current step.
 
-Chọn SWF khi thứ tự các bước là một phần rõ ràng của nghiệp vụ và cần giữ ngữ cảnh giữa các request. Với CRUD đơn giản hoặc một biểu mẫu độc lập, controller Spring MVC thường gọn hơn.
+Choose SWF when step sequencing is an explicit part of the business domain and context must survive across requests. For simple CRUD or a standalone form, a Spring MVC controller is usually simpler.
 
-## 2. Các thành phần khi tích hợp với Spring Boot
+## 2. Components When Integrating with Spring Boot
 
-Một request đi vào ứng dụng qua `DispatcherServlet`. `FlowHandlerMapping` nhận diện URL thuộc về flow nào; `FlowHandlerAdapter` chuyển request cho `FlowExecutor`. Executor tra định nghĩa trong `FlowDefinitionRegistry`, tiếp tục hoặc khởi tạo một lần thực thi flow, rồi trả về view hoặc kết quả kết thúc. Các view được Spring MVC phân giải qua `ViewResolver` phù hợp với công nghệ giao diện đang dùng.
+A request enters the application through `DispatcherServlet`. `FlowHandlerMapping` identifies which flow a URL belongs to; `FlowHandlerAdapter` passes the request to `FlowExecutor`. The executor looks up the definition in `FlowDefinitionRegistry`, resumes or starts a flow execution, and returns a view or completion result. Views are resolved by Spring MVC via the `ViewResolver` suited to your UI technology.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `FlowDefinitionRegistry` | Đăng ký và tìm các flow definition theo flow ID. |
-| `FlowExecutor` | Khởi tạo, tiếp tục và kết thúc một flow execution. |
-| `FlowHandlerMapping` | Ánh xạ URL đến flow tương ứng. |
-| `FlowHandlerAdapter` | Chuyển request/response Spring MVC cho SWF xử lý. |
-| `FlowBuilderServices` | Cung cấp dịch vụ cho flow builder, ví dụ cách tạo view và validation. |
-| `FlowExecutionRepository` | Lưu trạng thái và snapshot của flow execution để request sau có thể tiếp tục. |
+| `FlowDefinitionRegistry` | Registers and looks up flow definitions by flow ID. |
+| `FlowExecutor` | Launches, resumes, and terminates a flow execution. |
+| `FlowHandlerMapping` | Maps URLs to their corresponding flows. |
+| `FlowHandlerAdapter` | Forwards Spring MVC requests/responses to SWF for processing. |
+| `FlowBuilderServices` | Supplies services to the flow builder, such as view creation and validation. |
+| `FlowExecutionRepository` | Stores flow execution state and snapshots so subsequent requests can resume. |
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```text
 Browser
@@ -35,20 +35,20 @@ Browser
   -> FlowExecutor
   -> FlowDefinitionRegistry
   -> state / transition / subflow
-  -> ViewResolver và view
+  -> ViewResolver and view
 ```
 
-Flow ID thường được suy ra từ vị trí file trong registry. Ví dụ `flows/registration/registration-flow.xml` thường được đăng ký với ID `registration`, nên URL khởi đầu có thể là `/registration`. Hãy xác nhận ID thực tế qua registry thay vì đoán từ tên URL.
+Flow IDs are typically derived from file locations inside the registry. For instance, `flows/registration/registration-flow.xml` is typically registered with ID `registration`, so the starting URL can be `/registration`. Always confirm the actual ID via the registry rather than guessing from URL names.
 
-## 3. Khai báo dependency và bố trí tài nguyên
+## 3. Declaring Dependencies and Organizing Resources
 
-Spring Boot cung cấp Spring MVC qua `spring-boot-starter-web`. Thêm thư viện Spring Web Flow trực tiếp vào ứng dụng; nếu dùng Bean Validation thì thêm starter validation tương ứng.
+Spring Boot provides Spring MVC via `spring-boot-starter-web`. Add the Spring Web Flow library directly to your application; if using Bean Validation, add the validation starter as well.
 
-Ví dụ Maven (phiên bản SWF được đặt tại property để dễ quản lý):
+Maven example (with the SWF version extracted to a property for easier management):
 
 ```xml
 <properties>
-    <spring-webflow.version><!-- phiên bản tương thích với stack Spring của dự án --></spring-webflow.version>
+    <spring-webflow.version><!-- version compatible with your project's Spring stack --></spring-webflow.version>
 </properties>
 
 <dependencies>
@@ -68,9 +68,9 @@ Ví dụ Maven (phiên bản SWF được đặt tại property để dễ quả
 </dependencies>
 ```
 
-Không chọn phiên bản SWF chỉ vì Maven tải được artifact. Hãy đối chiếu phiên bản SWF với phiên bản Spring Framework, Spring MVC, Java và Servlet API mà phiên bản Spring Boot đang quản lý. Để Boot quản lý các dependency Spring qua BOM/parent của dự án; tránh tự nâng riêng Spring Framework để chữa một xung đột tương thích.
+Do not pick an SWF version merely because Maven can download the artifact. Verify SWF compatibility against the Spring Framework, Spring MVC, Java, and Servlet API versions managed by your Spring Boot version. Let Boot manage Spring dependencies via its BOM/parent; avoid manually upgrading Spring Framework alone to work around a compatibility conflict.
 
-Có thể tổ chức tài nguyên như sau:
+You can organize resources like this:
 
 ```text
 src/main/java/com/example/config/WebFlowConfiguration.java
@@ -86,11 +86,11 @@ src/main/resources/templates/
     review.html
 ```
 
-Đường dẫn và tên view trong flow phải khớp với quy ước của `ViewResolver` trong ứng dụng. Với Thymeleaf, các view như `registration/personal` thường được phân giải thành template `templates/registration/personal.html` khi cấu hình resolver theo mặc định của starter.
+View paths and names in the flow must match your application's `ViewResolver` conventions. With Thymeleaf, views such as `registration/personal` usually resolve to `templates/registration/personal.html` under the starter's default resolver settings.
 
-## 4. Đăng ký flow và kết nối với Spring MVC
+## 4. Registering Flows and Connecting to Spring MVC
 
-Tạo một lớp cấu hình kế thừa `AbstractFlowConfiguration`. Registry quét các file có hậu tố `-flow.xml` dưới thư mục `classpath:/flows`. Executor sử dụng registry này. Hai bean MVC kết nối URL với executor.
+Create a configuration class extending `AbstractFlowConfiguration`. The registry scans files ending in `-flow.xml` under `classpath:/flows`. The executor uses this registry. Two MVC beans wire URLs to the executor.
 
 ```java
 package com.example.config;
@@ -137,15 +137,15 @@ public class WebFlowConfiguration extends AbstractFlowConfiguration {
 }
 ```
 
-`setBasePath` chỉ định thư mục gốc để tìm flow definition; `addFlowLocationPattern` chọn các file cần đăng ký. Dùng `classpath:/flows` phù hợp với tài nguyên đóng gói trong ứng dụng Boot. Nếu đặt flow ở vị trí khác, hãy thay base path và pattern đồng bộ với cấu trúc thực tế.
+`setBasePath` specifies the root folder for locating flow definitions; `addFlowLocationPattern` selects which files to register. Using `classpath:/flows` fits resources packaged inside a Boot application. If you store flows elsewhere, adjust the base path and pattern to match your actual structure.
 
-`FlowHandlerMapping` được đặt order `-1` trong ví dụ để xử lý các URL flow trước mapping request thông thường của Spring MVC. Nếu ứng dụng có URL trùng nhau, cần rà soát thứ tự và quy ước URL để một request chỉ được xử lý bởi handler dự kiến.
+`FlowHandlerMapping` is assigned order `-1` in the example so flow URLs are checked before standard Spring MVC request mappings. If your application has overlapping URLs, review ordering and URL conventions so each request reaches only its intended handler.
 
-Không thêm `@EnableWebMvc` chỉ để bật SWF trong ứng dụng Boot. Annotation này chuyển quyền cấu hình MVC sang ứng dụng và có thể làm mất một phần auto-configuration của Boot. Chỉ dùng khi chủ động muốn tự cấu hình toàn bộ MVC.
+Do not add `@EnableWebMvc` solely to enable SWF in a Spring Boot application. That annotation hands full MVC configuration back to your app and disables parts of Boot's MVC auto-configuration. Use it only when you deliberately want to configure all of MVC manually.
 
-### 4.1. Cấu hình view factory khi cần
+### 4.1. Configuring a View Factory When Needed
 
-Các state thường trả về tên view logic, ví dụ `registration/personal`. SWF cần biết cách chuyển tên đó thành view Spring MVC. Nếu view mặc định không được phân giải đúng, cấu hình `MvcViewFactoryCreator` với các `ViewResolver` đang dùng trong ứng dụng và cung cấp nó qua `FlowBuilderServices`.
+States usually return logical view names such as `registration/personal`. SWF must know how to turn that name into a Spring MVC view. If default views fail to resolve properly, configure `MvcViewFactoryCreator` with your application's `ViewResolver`s and pass it to `FlowBuilderServices`.
 
 ```java
 import java.util.List;
@@ -170,11 +170,11 @@ public FlowBuilderServices flowBuilderServices(
 }
 ```
 
-Đây là phần cấu hình bổ sung khi cần tích hợp rõ ràng với resolver của ứng dụng; chỉ đăng ký một cấu hình view factory thống nhất. Nếu dùng JSP, Thymeleaf hoặc một công nghệ view khác, bảo đảm resolver tương ứng đã được cấu hình và tên view trong flow phù hợp với resolver đó.
+This is optional configuration when you need explicit integration with your application's resolvers; register only one unified view factory setup. Whether using JSP, Thymeleaf, or another view technology, ensure the matching resolver is configured and flow view names match that resolver.
 
-## 5. Định nghĩa một flow nhiều bước
+## 5. Defining a Multi-Step Flow
 
-Tạo `src/main/resources/flows/registration/registration-flow.xml`. Ví dụ dưới đây mô hình hóa việc nhập thông tin, xem lại và xác nhận. Lớp `RegistrationForm` là JavaBean có getter/setter cho các thuộc tính được bind.
+Create `src/main/resources/flows/registration/registration-flow.xml`. The example below models entering data, reviewing, and confirming. `RegistrationForm` is a JavaBean with getters and setters for the bound properties.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -210,32 +210,32 @@ Tạo `src/main/resources/flows/registration/registration-flow.xml`. Ví dụ d�
 </flow>
 ```
 
-`view-state` hiển thị một màn hình và chờ event. `transition` mô tả event nào dẫn đến state nào. `end-state` kết thúc flow. Biểu thức `evaluate` gọi bean Spring theo tên bean; vì vậy `registrationValidator` và `registrationService` phải được đăng ký trong application context.
+A `view-state` displays a screen and waits for an event. A `transition` specifies which event leads to which state. An `end-state` terminates the flow. `evaluate` expressions reference Spring beans by bean name, so `registrationValidator` and `registrationService` must be registered in the application context.
 
-Ở ví dụ này, thao tác ghi dữ liệu chỉ diễn ra khi người dùng xác nhận. Service nên thực hiện thao tác ghi trong transaction phù hợp và xử lý xác nhận lặp một cách an toàn. Không đặt một thao tác thanh toán hoặc tạo đơn không idempotent trong `on-entry` của view vì state có thể được vào lại khi người dùng quay lại hoặc flow được khôi phục.
+In this example, data persistence occurs only when the user confirms. The service should execute writes inside a proper transaction and handle duplicate confirmations safely. Never put non-idempotent operations like charging a payment or creating an order in a view's `on-entry`, since the state can be re-entered when the user goes back or when the flow is restored.
 
-### 5.1. Gửi event từ form
+### 5.1. Firing Events from Forms
 
-View gửi form đến URL thực thi flow mà SWF cung cấp trong model. Tên nút submit theo dạng `_eventId_<tên-event>` để SWF nhận diện transition.
+The view submits forms to the flow execution URL supplied by SWF in the model. Submit buttons use names shaped `_eventId_<event-name>` so SWF matches the transition.
 
-Ví dụ với Thymeleaf:
+Thymeleaf example:
 
 ```html
 <form th:action="${flowExecutionUrl}" method="post" th:object="${registration}">
-    <label for="fullName">Họ tên</label>
+    <label for="fullName">Full Name</label>
     <input id="fullName" type="text" th:field="*{fullName}">
 
-    <button type="submit" name="_eventId_continue">Tiếp tục</button>
+    <button type="submit" name="_eventId_continue">Continue</button>
 </form>
 ```
 
-Khi người dùng nhấn nút, request gửi event `continue`; SWF bind các trường form vào model của state rồi tìm transition có event tương ứng. Với nút quay lại, dùng `name="_eventId_back"`. Không tự ghép flow execution key bằng chuỗi cố định; luôn dùng `flowExecutionUrl` do lần thực thi hiện tại cung cấp.
+When the user clicks the button, the request sends event `continue`; SWF binds the form fields to the state's model and matches the transition. For a Back button, use `name="_eventId_back"`. Never assemble flow execution keys with hardcoded strings; always use the `flowExecutionUrl` provided by the current execution.
 
-## 6. Form binding và validation
+## 6. Form Binding and Validation
 
-Khai báo `model` trên `view-state` cho biết object nhận dữ liệu form. Các trường gửi lên cần khớp tên thuộc tính của object và chỉ nên bind những thuộc tính người dùng được phép thay đổi. Với dữ liệu nhạy cảm hoặc thuộc tính do server quyết định, không đưa chúng vào form binding.
+Declaring `model` on a `view-state` identifies the object receiving form data. Submitted fields must match property names on that object, and you should bind only properties the user is allowed to edit. Never expose sensitive fields or server-controlled attributes to form binding.
 
-Có thể kiểm tra dữ liệu trong validator và thêm thông báo vào `MessageContext`. Ví dụ:
+You can validate data in a validator and attach messages to `MessageContext`. Example:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -250,38 +250,38 @@ public class RegistrationValidator {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("fullName")
-                    .defaultText("Vui lòng nhập họ tên.")
+                    .defaultText("Please enter your full name.")
                     .build());
         }
     }
 }
 ```
 
-Trong flow XML, biểu thức gọi validator trước khi transition sang bước tiếp theo. Khi có lỗi, thông báo gắn với field hoặc form được đưa về view để người dùng sửa. Với dự án dùng Bean Validation, có thể dùng các annotation như `@NotBlank`, `@Email`, `@Size` trên form object và tích hợp validator tương thích với phiên bản SWF đang dùng.
+In the flow XML, the expression calls the validator before transitioning to the next step. When errors exist, messages attached to fields or the form are returned to the view so the user can fix them. In projects using Bean Validation, you can annotate the form object with `@NotBlank`, `@Email`, `@Size`, and integrate a validator compatible with your SWF version.
 
-Validation ở giao diện giúp phản hồi sớm; service vẫn phải kiểm tra các bất biến nghiệp vụ và quyền truy cập trước khi ghi dữ liệu. Không xem dữ liệu đã đi qua một bước của flow là dữ liệu đáng tin cậy.
+UI-level validation provides fast feedback; services must still enforce business invariants and authorization checks before persisting data. Never treat data merely because it passed an earlier flow step as trustworthy.
 
-## 7. Chọn scope và quản lý phiên
+## 7. Choosing Scopes and Managing Sessions
 
-Chọn scope theo thời gian dữ liệu cần tồn tại:
+Pick a scope based on how long the data must live:
 
-| Scope | Vòng đời và cách dùng |
+| Scope | Lifetime and Usage |
 |---|---|
-| `requestScope` | Chỉ tồn tại trong một request; dùng cho dữ liệu xử lý tạm thời. |
-| `flashScope` | Dùng để chuyển dữ liệu qua một lần redirect. |
-| `viewScope` | Gắn với một view-state; phù hợp cho dữ liệu riêng của màn hình hiện tại. |
-| `flowScope` | Tồn tại trong một flow execution; phù hợp cho form object và dữ liệu trung gian của hành trình. |
-| `conversationScope` | Chia sẻ dữ liệu giữa flow cha và subflow trong cùng conversation; dùng khi thật sự cần chia sẻ. |
+| `requestScope` | Lives only for a single request; used for temporary processing data. |
+| `flashScope` | Used to carry data across a single redirect. |
+| `viewScope` | Tied to one `view-state`; suitable for data specific to the current screen. |
+| `flowScope` | Lives for the duration of a flow execution; suitable for form objects and intermediate journey data. |
+| `conversationScope` | Shared between parent flow and subflows in the same conversation; use only when sharing is genuinely needed. |
 
-Ví dụ, `registration` trong flow ở trên được khai báo bằng `<var>` và tồn tại trong flow scope. Một object chỉ phục vụ màn hình xác nhận có thể đặt trong view scope. Dữ liệu cần chuyển sau redirect có thể đặt trong flash scope.
+For example, `registration` in the flow above is declared via `<var>` and lives in flow scope. An object needed solely on the confirmation screen can live in view scope. Data needed across a redirect can go in flash scope.
 
-Flow execution thường được lưu qua repository gắn với HTTP session. Vì vậy cần kiểm tra cấu hình cookie/session timeout, hành vi khi session hết hạn và cách lưu session khi triển khai nhiều instance. Với cluster, session cần được chia sẻ hoặc định tuyến nhất quán; các object được lưu phải có khả năng serialize nếu cơ chế session yêu cầu. Tránh đưa entity đang được quản lý bởi persistence context, stream, request object hoặc object lớn vào scope dài hạn.
+Flow executions are typically stored via a repository backed by the HTTP session. Therefore, verify cookie/session timeout configuration, behavior upon session expiration, and session persistence across multi-instance deployments. In a cluster, sessions must be shared or routed stickily, and stored objects must be serializable if the session mechanism requires it. Avoid placing persistence-managed entities, streams, request objects, or large payloads in long-lived scopes.
 
-SWF có các scope của riêng flow; không nhầm `flowScope` hoặc `conversationScope` với HTTP session. Khi cần truy cập session bên ngoài, thao tác qua API của `ExternalContext` hoặc dịch vụ quản lý session của ứng dụng, đồng thời giới hạn dữ liệu lưu trong session và thời gian tồn tại của dữ liệu.
+SWF has its own flow scopes; do not confuse `flowScope` or `conversationScope` with the HTTP session. When external session access is needed, go through `ExternalContext` APIs or your application's session service while keeping stored data minimal and bounded in lifetime.
 
-## 8. Tách quy trình thành subflow
+## 8. Splitting Processes into Subflows
 
-Khi nhiều hành trình dùng chung một nhóm bước, có thể tách nhóm đó thành flow con. Ví dụ flow đăng ký gọi subflow `address` để thu thập địa chỉ:
+When multiple journeys share a group of steps, extract them into a subflow. For example, the registration flow invokes the `address` subflow to collect an address:
 
 ```xml
 <subflow-state id="addressStep" subflow="address">
@@ -290,7 +290,7 @@ Khi nhiều hành trình dùng chung một nhóm bước, có thể tách nhóm 
 </subflow-state>
 ```
 
-Flow con có thể trả dữ liệu khi kết thúc:
+A subflow can return data upon completion:
 
 ```xml
 <end-state id="addressCompleted">
@@ -298,18 +298,18 @@ Flow con có thể trả dữ liệu khi kết thúc:
 </end-state>
 ```
 
-Input làm rõ dữ liệu flow cha truyền cho flow con; output làm rõ kết quả flow con trả về. Giữ hợp đồng input/output nhỏ và ổn định để có thể kiểm thử subflow độc lập. Dữ liệu được chia sẻ qua conversation scope chỉ nên dùng khi thực sự cần chia sẻ trực tiếp giữa cha và con.
+Inputs clarify what the parent flow passes into the subflow; outputs clarify what the subflow returns. Keep input/output contracts small and stable so subflows can be tested independently. Use `conversationScope` only when data genuinely needs direct sharing across parent and child.
 
-## 9. Xử lý lỗi và phục hồi flow
+## 9. Error Handling and Flow Recovery
 
-Phân loại lỗi theo nơi có thể xử lý:
+Categorize errors by where they can be handled:
 
-- **Lỗi nhập liệu:** thêm message vào `MessageContext`, giữ người dùng ở view hiện tại và hiển thị lỗi gần trường tương ứng.
-- **Lỗi nghiệp vụ có thể khắc phục:** chuyển đến state giải thích hoặc cho phép người dùng sửa dữ liệu, tùy quy tắc nghiệp vụ.
-- **Lỗi hệ thống:** ghi log có correlation ID, trả về màn hình lỗi an toàn và không để lộ stack trace hay dữ liệu nhạy cảm.
-- **Session hết hạn hoặc flow execution không còn hợp lệ:** hướng dẫn người dùng bắt đầu lại flow và khôi phục dữ liệu từ nguồn bền vững nếu nghiệp vụ cho phép.
+- **Input validation errors:** add messages to `MessageContext`, keep the user on the current view, and display errors near the corresponding fields.
+- **Recoverable business errors:** transition to an explanatory state or let the user revise data according to business rules.
+- **System errors:** log with a correlation ID, display a safe error page, and never leak stack traces or sensitive data.
+- **Expired session or invalid flow execution:** guide the user to restart the flow and restore data from durable storage if business rules permit.
 
-Có thể khai báo global transition cho ngoại lệ đã xác định và có cách xử lý chung:
+You can declare global transitions for well-understood exceptions with common handling:
 
 ```xml
 <global-transitions>
@@ -321,58 +321,58 @@ Có thể khai báo global transition cho ngoại lệ đã xác định và có
 </view-state>
 ```
 
-Chỉ ánh xạ các ngoại lệ mà ứng dụng hiểu rõ sang state phù hợp. Không bắt mọi `Exception` rồi tiếp tục một flow với dữ liệu có thể đã ở trạng thái không nhất quán. Với lỗi không thể phục hồi, kết thúc flow và yêu cầu khởi tạo một execution mới.
+Map only well-understood exceptions to appropriate states. Never catch every `Exception` and keep running a flow whose data may be in an inconsistent state. For unrecoverable errors, end the flow and require starting a new execution.
 
-Các request tiếp tục flow thường mang theo flow execution key. Dùng URL được SWF tạo ra để tiếp tục đúng execution; không tự lưu key vào nơi dùng chung giữa người dùng. Cần kiểm thử hành vi nút Back, refresh, gửi form lặp và mở cùng flow ở nhiều tab vì chúng có thể tạo ra các request hoặc execution khác nhau. Không giả định việc quay lại state sẽ tự hoàn tác side effect đã ghi vào cơ sở dữ liệu.
+Flow continuation requests typically carry a flow execution key. Use the URL generated by SWF to resume the right execution; never store keys in user-shared storage. Test Back-button usage, refreshes, duplicate form submissions, and opening the same flow in multiple tabs, as they can produce distinct requests or executions. Never assume returning to an earlier state automatically undoes side effects already written to the database.
 
-## 10. Bảo mật khi dùng flow
+## 10. Security When Using Flows
 
-- Giữ CSRF protection của Spring Security. Form POST của flow phải gửi CSRF token theo cách tích hợp với template engine đang dùng.
-- Áp dụng authorization cho URL flow và kiểm tra quyền trong service ở mỗi thao tác nhạy cảm. Flow execution key không thay thế xác thực hoặc phân quyền.
-- Chỉ bind các trường người dùng được phép sửa; không bind trực tiếp `role`, `ownerId`, giá tiền đã tính hoặc trạng thái phê duyệt từ request.
-- Không đưa thông tin bí mật vào URL, event name hoặc thông báo lỗi. Không ghi toàn bộ form/session vào log.
-- Khi xác nhận một nghiệp vụ tạo dữ liệu hoặc thanh toán, dùng transaction, kiểm tra quyền và cơ chế chống xử lý trùng ở service/domain layer.
+- Preserve Spring Security's CSRF protection. Flow POST forms must submit the CSRF token according to your template engine integration.
+- Enforce authorization on flow URLs and re-check permissions in services for every sensitive action. A flow execution key never replaces authentication or authorization.
+- Bind only user-editable fields; never bind `role`, `ownerId`, computed prices, or approval statuses directly from requests.
+- Never put secrets in URLs, event names, or error messages. Never dump entire forms or sessions into logs.
+- When confirming data creation or payment operations, enforce transactions, authorization checks, and idempotency at the service/domain layer.
 
-## 11. Kiểm thử cấu hình và hành trình
+## 11. Testing Configuration and Journeys
 
-Kiểm thử ở nhiều lớp để phát hiện lỗi cấu hình sớm:
+Test across multiple layers to catch configuration defects early:
 
-1. **Khởi động application context:** xác nhận các bean registry, executor, handler mapping và handler adapter được tạo thành công; không có xung đột bean hoặc dependency.
-2. **Kiểm tra registry:** xác nhận flow ID dự kiến tồn tại và các flow XML đều được parse.
-3. **Kiểm thử flow execution:** lần lượt gửi event hợp lệ, event không hợp lệ, quay lại, đi tiếp, kết thúc và gọi subflow; xác nhận state hiện tại và output.
-4. **Kiểm thử validation:** dữ liệu sai phải tạo message và không cho nghiệp vụ đi qua bước cần điều kiện hợp lệ; dữ liệu đúng phải tiếp tục được.
-5. **Kiểm thử MVC bằng MockMvc hoặc kiểm thử tích hợp tương đương:** GET URL flow, submit form theo execution URL, kiểm tra view/redirect và session giữa các request.
-6. **Kiểm thử phục hồi:** session hết hạn, refresh, gửi event lặp, mở nhiều tab và lỗi từ service; xác nhận hành vi đúng với yêu cầu nghiệp vụ.
+1. **Application context startup:** confirm registry, executor, handler mapping, and handler adapter beans initialize without bean or dependency conflicts.
+2. **Registry verification:** verify expected flow IDs exist and all flow XML files parse cleanly.
+3. **Flow execution testing:** send valid events, invalid events, Back, Forward, completion, and subflow calls; assert current states and outputs.
+4. **Validation testing:** invalid inputs must produce messages and block progression past validated steps; valid inputs must advance.
+5. **MVC testing with MockMvc or equivalent integration tests:** `GET` the flow URL, submit forms against the execution URL, and verify views, redirects, and session handling across requests.
+6. **Recovery testing:** test expired sessions, refreshes, duplicate event submissions, multi-tab usage, and service exceptions to verify behavior matches business requirements.
 
-Spring Web Flow có test support cho flow execution ở cấp định nghĩa. Có thể kết hợp test support đó với MockMvc để kiểm tra cả logic state lẫn đường đi HTTP. Validator và service vẫn nên có unit test riêng để kiểm tra quy tắc nghiệp vụ mà không cần khởi tạo flow.
+Spring Web Flow includes test support for definition-level flow execution. Combine that test support with MockMvc to cover both state logic and HTTP routing. Validators and services should still have standalone unit tests covering business rules without booting a flow.
 
-## 12. Sự cố thường gặp
+## 12. Common Issues
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 |---|---|
-| URL flow trả về 404 | Flow chưa được registry quét; sai base path, pattern, flow ID hoặc URL. |
-| Request bị controller xử lý | Thứ tự `FlowHandlerMapping` hoặc URL mapping đang xung đột. |
-| Không tìm thấy view | Tên view trong state không khớp template hoặc `ViewResolver`; cấu hình `FlowBuilderServices` chưa dùng resolver mong muốn. |
-| Không chuyển state sau submit | Tên `_eventId_...` không khớp event trong transition; form action không dùng `flowExecutionUrl`; validation đang có lỗi. |
-| Dữ liệu biến mất giữa các bước | Object nằm sai scope, flow execution key không được gửi lại hoặc session đã hết hạn. |
-| Lỗi class/dependency khi khởi động | Phiên bản SWF không tương thích với Spring Framework, Java hoặc Servlet API của ứng dụng. |
-| Xác nhận bị chạy hai lần | Người dùng gửi lặp hoặc refresh; thao tác nghiệp vụ thiếu idempotency ở service/domain layer. |
+| Flow URL returns 404 | Flow not scanned by registry; wrong base path, pattern, flow ID, or URL. |
+| Request handled by a regular controller | `FlowHandlerMapping` order or URL mapping conflicts with controller. |
+| View not found | View name in state does not match template or `ViewResolver`; `FlowBuilderServices` does not use intended resolver. |
+| Submit does not transition state | `_eventId_...` name does not match transition event; form action omits `flowExecutionUrl`; validation has errors. |
+| Data disappears between steps | Object stored in the wrong scope, execution key not resubmitted, or session expired. |
+| Class/dependency errors at startup | SWF version incompatible with Spring Framework, Java, or Servlet API. |
+| Confirmation executes twice | Duplicate submit or browser refresh; business operation lacks idempotency at the service/domain layer. |
 
-## 13. Checklist cấu hình
+## 13. Configuration Checklist
 
-- [ ] Phiên bản `spring-webflow` tương thích với Spring Boot và Spring Framework của dự án.
-- [ ] Flow XML nằm dưới base path và khớp location pattern của registry.
-- [ ] Registry tìm được mọi flow ID cần dùng.
-- [ ] `FlowExecutor`, `FlowHandlerMapping` và `FlowHandlerAdapter` được đăng ký trong application context.
-- [ ] Thứ tự handler mapping không xung đột với controller.
-- [ ] View name, template và `ViewResolver` thống nhất.
-- [ ] Form dùng `flowExecutionUrl`; tên event khớp transition.
-- [ ] Binding chỉ cho phép cập nhật thuộc tính hợp lệ; validation có cả ở flow và service.
-- [ ] Dữ liệu được đặt đúng scope; session timeout và triển khai nhiều instance đã được xem xét.
-- [ ] Side effect có transaction và xử lý request lặp an toàn.
-- [ ] CSRF, authentication và authorization vẫn được áp dụng.
-- [ ] Đã kiểm thử đường đi thành công, validation lỗi, back, subflow, session hết hạn và lỗi service.
+- [ ] `spring-webflow` version is compatible with your Spring Boot and Spring Framework versions.
+- [ ] Flow XML files reside under `basePath` and match the registry's location pattern.
+- [ ] Registry resolves every required flow ID.
+- [ ] `FlowExecutor`, `FlowHandlerMapping`, and `FlowHandlerAdapter` are registered in the application context.
+- [ ] Handler mapping order does not conflict with controllers.
+- [ ] View names, templates, and `ViewResolver` align consistently.
+- [ ] Forms use `flowExecutionUrl`; event names match transitions.
+- [ ] Binding allows only valid properties; validation runs in both flow and service layers.
+- [ ] Data sits in appropriate scopes; session timeout and multi-instance deployment are accounted for.
+- [ ] Side effects are transactional and safe against duplicate requests.
+- [ ] CSRF, authentication, and authorization remain enforced.
+- [ ] Happy paths, validation failures, Back navigation, subflows, expired sessions, and service errors are tested.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Cấu hình Spring Web Flow trong Spring Boot gồm ba việc chính: đăng ký flow definition, tạo executor và kết nối executor với Spring MVC qua handler mapping/adapter. Khi các bean này hoạt động, flow XML mô tả state, event, transition và subflow; view gửi event qua execution URL; scope giữ dữ liệu đúng vòng đời. Validation, quản lý session, bảo mật và kiểm thử cần được thiết kế cùng flow để hành trình nhiều bước có thể tiếp tục an toàn qua nhiều request.
+Configuring Spring Web Flow in Spring Boot centers on three tasks: registering flow definitions, creating the executor, and connecting the executor to Spring MVC via handler mapping and adapter. Once those beans are wired, flow XML describes states, events, transitions, and subflows; views submit events via execution URLs; and scopes preserve data for the right lifetime. Validation, session management, security, and testing should be designed alongside the flow so multi-step journeys continue reliably across requests.

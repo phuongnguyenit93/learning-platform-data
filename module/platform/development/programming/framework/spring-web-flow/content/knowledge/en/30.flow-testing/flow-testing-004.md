@@ -1,14 +1,14 @@
-# Đăng ký service giả bằng MockFlowBuilderContext khi kiểm thử Spring Web Flow
+# Registering Mock Services with MockFlowBuilderContext in Spring Web Flow Tests
 
-Trong một flow đăng ký tài khoản, đặt hàng hoặc duyệt hồ sơ, logic điều hướng không chỉ phụ thuộc vào event người dùng gửi. Một `decision-state` có thể gọi `eligibilityService.isEligible()`, `action-state` có thể gọi `orderService.save(...)`, hoặc action khởi tạo flow có thể lấy bản nháp từ database. Khi kiểm thử flow, nếu phải khởi động cả database, hệ thống email và HTTP server chỉ để xác minh một transition, bộ test sẽ chậm, khó tái lập và khó tạo những kết quả hiếm như từ chối nghiệp vụ.
+In a registration, checkout, or application review flow, navigation logic does not depend solely on events sent by the user. A `decision-state` may call `eligibilityService.isEligible()`, an `action-state` may call `orderService.save(...)`, or a flow initialization action may load a draft from the database. During flow testing, having to start a database, email system, and HTTP server just to verify one transition makes the test suite slow, hard to reproduce, and difficult to drive through rare outcomes like business rejections.
 
-**Spring Web Flow (SWF)** cung cấp `MockFlowBuilderContext` để hỗ trợ việc **dựng định nghĩa flow trong kiểm thử**. Thông qua context này, test có thể đăng ký các bean/service giả mà expression trong flow XML tham chiếu. Ta chủ động điều khiển kết quả service, kích hoạt event rồi kiểm tra state hoặc outcome của flow mà không cần chạy toàn bộ Spring MVC.
+**Spring Web Flow (SWF)** provides `MockFlowBuilderContext` to support **building flow definitions in tests**. Through this context, a test can register mock/fake beans referenced by expressions in the flow XML. You actively control service outcomes, fire events, and verify the flow's state or outcome without running all of Spring MVC.
 
-Bài học thuộc chương **Kiểm thử flow** của module `SPRING_WEB_FLOW`. Trọng tâm là dùng `MockFlowBuilderContext.registerBean(...)` trong hook `configureFlowBuilderContext(...)`, phân biệt service giả với context giả, viết ví dụ kiểm thử XML có thể mở rộng, thiết kế test cho thành công/thất bại/hủy/thử lại, và xác định giới hạn của loại test này đối với form binding, validation, session, Spring Security và HTTP integration.
+This lesson belongs to the **Flow Testing** chapter of the `SPRING_WEB_FLOW` module. The focus is on using `MockFlowBuilderContext.registerBean(...)` inside `configureFlowBuilderContext(...)`, distinguishing fake services from the mock context, writing extensible XML test examples, designing tests for success/failure/cancellation/retry, and identifying the boundaries of this test style regarding form binding, validation, sessions, Spring Security, and HTTP integration.
 
-## 1. MockFlowBuilderContext giải quyết vấn đề gì?
+## 1. What Problem Does MockFlowBuilderContext Solve?
 
-Một flow XML có thể tham chiếu Spring bean bằng expression:
+An XML flow can reference Spring beans via expressions:
 
 ~~~xml
 <decision-state id="checkEligibility">
@@ -18,7 +18,7 @@ Một flow XML có thể tham chiếu Spring bean bằng expression:
 </decision-state>
 ~~~
 
-Ở ứng dụng thật, `eligibilityService` có thể gọi database hoặc API khác. Trong **flow execution test**, ta không muốn lời gọi này đi ra hệ thống thật. Thay vào đó, đăng ký một object giả có cùng tên bean và phương thức cần thiết:
+In the real application, `eligibilityService` might call a database or external API. In a **flow execution test**, we do not want this call going out to real systems. Instead, register a fake object with the same bean name and required methods:
 
 ~~~java
 @Override
@@ -28,46 +28,46 @@ protected void configureFlowBuilderContext(
 }
 ~~~
 
-Khi flow definition được xây dựng, builder có thể resolve bean `eligibilityService` từ test context. Khi test chạy event đi vào `checkEligibility`, expression sẽ gọi fake service. Giá trị `true` hoặc `false` do fake trả về quyết định flow đi theo nhánh nào.
+When the flow definition is built, the builder resolves the `eligibilityService` bean from the test context. When the test triggers an event entering `checkEligibility`, the expression invokes the fake service. The `true` or `false` value returned by the fake determines which branch the flow takes.
 
-Cần tách ba trách nhiệm:
+Separate three responsibilities:
 
-| Đối tượng | Vai trò | Không làm thay |
+| Artifact | Role | Does NOT do |
 |---|---|---|
-| **`MockFlowBuilderContext`** | Cung cấp bean/điều kiện xây dựng flow definition trong test | Không tự sinh response giả cho mọi service |
-| **Fake/stub/mock service** | Trả kết quả do test điều khiển; có thể ghi lại số lần gọi | Không tự dựng flow XML hoặc chọn transition |
-| **`AbstractXmlFlowExecutionTests`** | Nạp flow definition, khởi chạy execution, gửi event và assert state/outcome | Không tự kiểm tra ánh xạ URL, filter bảo mật hay JSP thực tế |
+| **`MockFlowBuilderContext`** | Provides beans/conditions for building the flow definition in tests | Does not auto-generate fake responses for every service |
+| **Fake/stub/mock service** | Returns test-controlled results; can record call counts | Does not build flow XML or select transitions |
+| **`AbstractXmlFlowExecutionTests`** | Loads flow definitions, starts executions, fires events, and asserts states/outcomes | Does not test URL mappings, security filters, or real JSPs |
 
-**Điểm mấu chốt:** `MockFlowBuilderContext` không phải một đối tượng dùng để thay thế `FlowExecutor` trong production và cũng không tự động biến mọi dependency của flow thành mock. Chính bài test phải tạo object giả, đăng ký nó **trước khi flow definition được dùng**, và xác minh kết quả.
+**Key point:** `MockFlowBuilderContext` is not a production replacement for `FlowExecutor`, nor does it automatically mock every dependency of the flow. The test itself must create the fake object, register it **before the flow definition is used**, and verify the outcome.
 
-### 1.1. Đường đi của một bài kiểm thử
+### 1.1. Flow of a Test Case
 
 ~~~mermaid
 flowchart TD
-    T["Flow execution test"] --> R["getResource: chọn flow XML"]
+    T["Flow execution test"] --> R["getResource: select flow XML"]
     R --> C["configureFlowBuilderContext"]
     C --> B["registerBean: eligibilityService = fake"]
     B --> D["Build flow definition"]
     D --> S["startFlow: review"]
     S --> E["signalEvent: submit"]
-    E --> F["decision-state gọi fake.isEligible"]
+    E --> F["decision-state calls fake.isEligible"]
     F -->|"true"| A["end-state: approved"]
     F -->|"false"| N["view-state: rejected"]
-    A --> K["Assert outcome và số lần gọi"]
+    A --> K["Assert outcome and call count"]
     N --> K
 ~~~
 
-Sơ đồ biểu diễn ý tưởng kiểm thử, không mô tả mọi lớp nội bộ của SWF. Thứ tự hook và lifecycle cụ thể phụ thuộc phiên bản test support, nhưng dependency phải sẵn sàng khi builder cần resolve chúng.
+This diagram illustrates the testing concept, not every internal SWF class. Exact hook ordering and lifecycle depend on the test support version, but dependencies must be ready when the builder resolves them.
 
-## 2. Thiết kế một flow nhỏ để kiểm thử
+## 2. Designing a Small Flow for Testing
 
-Giả sử người dùng ở trang `review` và nhấn nút `submit`. Flow hỏi service xem người dùng có đủ điều kiện hay không:
+Suppose the user is on the `review` page and clicks `submit`. The flow asks a service whether the user is eligible:
 
-- **Đủ điều kiện:** flow kết thúc với outcome `approved`.
-- **Không đủ điều kiện:** hiển thị trang `rejected`, có thể quay lại để thử sau hoặc hủy.
-- **Hủy:** kết thúc với outcome `cancelled` mà không gọi service kiểm tra điều kiện.
+- **Eligible:** the flow ends with outcome `approved`.
+- **Ineligible:** displays the `rejected` page, allowing the user to go back and try again later or cancel.
+- **Cancel:** ends with outcome `cancelled` without calling the eligibility service.
 
-File minh họa nằm ở:
+Sample files are located at:
 
 ~~~text
 src/
@@ -77,9 +77,9 @@ src/
     resources/flows/eligibility/eligibility-flow.xml
 ~~~
 
-Đây là cấu trúc **ví dụ**, không yêu cầu thay đổi cấu trúc module hiện tại. Bài kiểm thử sẽ trỏ chính xác tới tài nguyên XML trong thư mục test.
+This is an **example** structure and does not require changing your existing module layout. The test will point directly to the XML resource in the test directory.
 
-### 2.1. Định nghĩa XML tối giản
+### 2.1. Minimal XML Definition
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -114,26 +114,26 @@ src/
 </flow>
 ~~~
 
-Vì mục tiêu ở đây là **kiểm thử dependency và điều hướng**, flow không có form model và không thực hiện binding/validation. Vì vậy, ta chủ động đặt `bind="false" validate="false"` cho các event. Những phần form/validation phải được kiểm thử riêng ở flow có model thực tế.
+Because the goal here is **testing dependencies and navigation**, the flow has no form model and performs no binding/validation. Therefore, we intentionally set `bind="false" validate="false"` on events. Form/validation features must be tested separately on a flow with a real model.
 
-`decision-state` sẽ tự đánh giá điều kiện khi được đi vào; test **không gửi event** `true` hoặc `false`. Thuộc tính `then` và `else` trỏ tới state ID, không phải URL hay tên Bean.
+A `decision-state` evaluates its condition automatically when entered; the test **does not send** `true` or `false` events. The `then` and `else` attributes point to state IDs, not URLs or bean names.
 
-### 2.2. Quy tắc nghiệp vụ được kiểm thử
+### 2.2. Business Rules Under Test
 
-| State hiện tại | Sự kiện / kết quả | State hoặc outcome kế tiếp | Service được gọi? |
+| Current state | Event / result | Next state or outcome | Service called? |
 |---|---|---|---|
-| `review` | `submit`, fake trả `true` | `approved` (flow kết thúc) | Có, một lần |
-| `review` | `submit`, fake trả `false` | `rejected` | Có, một lần |
-| `review` | `cancel` | `cancelled` (flow kết thúc) | Không |
-| `rejected` | `retry` | `review` | Không gọi lại ở bước retry |
-| `rejected` | `cancel` | `cancelled` | Không gọi thêm |
-| `review` sau retry | `submit` lần hai | Theo giá trị fake ở lần kiểm tra thứ hai | Có thêm một lần |
+| `review` | `submit`, fake returns `true` | `approved` (flow ends) | Yes, once |
+| `review` | `submit`, fake returns `false` | `rejected` | Yes, once |
+| `review` | `cancel` | `cancelled` (flow ends) | No |
+| `rejected` | `retry` | `review` | Not called again during retry step |
+| `rejected` | `cancel` | `cancelled` | No additional call |
+| `review` after retry | Second `submit` | Based on fake's value on second check | Yes, once more |
 
-Bảng này là hợp đồng hành vi để viết test. Nó không dùng HTTP status `200` hoặc nội dung HTML để suy ra flow đi đúng; test cần kiểm tra **state hiện tại hoặc end-state outcome**.
+This table serves as the behavioral contract for writing tests. It does not use HTTP status `200` or HTML content to infer the flow went the right way; tests must verify the **current state or end-state outcome**.
 
-## 3. Viết service giả có thể điều khiển được
+## 3. Writing a Controllable Fake Service
 
-Fake service không nhất thiết cần Mockito. Một lớp Java nhỏ thường đủ cho quyết định Boolean:
+A fake service does not necessarily require Mockito. A small Java class is often sufficient for a boolean decision:
 
 ~~~java
 package com.example.flow;
@@ -163,33 +163,33 @@ public class FakeEligibilityService {
 }
 ~~~
 
-Fake cung cấp hai khả năng:
+The fake provides two capabilities:
 
-1. **Điều khiển kết quả:** gọi `setEligible(true/false)` để ép flow đi vào nhánh mong muốn.
-2. **Quan sát tương tác:** kiểm tra `getInvocationCount()` để xác minh flow có gọi service đúng số lần.
+1. **Outcome control:** call `setEligible(true/false)` to force the flow down the desired branch.
+2. **Interaction observation:** check `getInvocationCount()` to verify the flow calls the service the right number of times.
 
-Không cần đặt fake vào `flowScope`. Đây là dependency mà định nghĩa flow resolve từ builder context; còn `flowScope` là nơi lưu **dữ liệu của một flow session đang chạy**, ví dụ bản nháp đơn hàng. Hai khái niệm không thể dùng thay thế cho nhau.
+Do not place the fake into `flowScope`. It is a dependency that the flow definition resolves from the builder context; whereas `flowScope` stores **data for a running flow session**, such as an order draft. The two concepts are not interchangeable.
 
-### 3.1. Fake, stub và mock khác nhau thế nào?
+### 3.1. How Do Fakes, Stubs, and Mocks Differ?
 
-Các thuật ngữ thường được dùng hơi chồng lấn:
+These terms are often used with slight overlap:
 
-| Kiểu test double | Ví dụ | Khi phù hợp |
+| Test double type | Example | When appropriate |
 |---|---|---|
-| **Stub** | `isEligible()` luôn trả `true` | Chỉ cần kiểm tra nhánh đơn giản |
-| **Fake** | Có biến `eligible`, bộ đếm và một ít logic nội bộ | Muốn thử nhiều kịch bản trong cùng lớp test |
-| **Mock theo thư viện** | Mockito `when(...).thenReturn(...)` và `verify(...)` | Cần thiết lập tương tác chi tiết và assertions trên lời gọi |
+| **Stub** | `isEligible()` always returns `true` | Only testing a simple branch |
+| **Fake** | Has an `eligible` field, counter, and minor internal logic | Testing multiple scenarios in the same test class |
+| **Library mock** | Mockito `when(...).thenReturn(...)` and `verify(...)` | Need detailed interaction setup and call assertions |
 
-`MockFlowBuilderContext` là **test context**, không đồng nghĩa rằng bean đưa vào phải được tạo bởi Mockito. Nó có thể nhận một fake thủ công, mock Mockito, implementation in-memory hoặc stub đơn giản miễn object có API mà expression của flow cần.
+`MockFlowBuilderContext` is a **test context**, not a requirement that registered beans be created by Mockito. It accepts a hand-written fake, a Mockito mock, an in-memory implementation, or a simple stub as long as the object exposes the API expected by the flow's expressions.
 
-## 4. Đăng ký fake bằng configureFlowBuilderContext
+## 4. Registering the Fake via configureFlowBuilderContext
 
-Với test support truyền thống của Spring Web Flow 2.x, một bài kiểm thử XML thường kế thừa `AbstractXmlFlowExecutionTests`. Hai hook quan trọng:
+With traditional Spring Web Flow 2.x test support, an XML test usually extends `AbstractXmlFlowExecutionTests`. Two key hooks:
 
-- `getResource(FlowDefinitionResourceFactory)`: chỉ định file XML cần dựng.
-- `configureFlowBuilderContext(MockFlowBuilderContext)`: đăng ký các bean mà XML sẽ tham chiếu trong quá trình xây dựng/chạy flow.
+- `getResource(FlowDefinitionResourceFactory)`: specifies the XML file to build.
+- `configureFlowBuilderContext(MockFlowBuilderContext)`: registers beans referenced by the XML during flow building/execution.
 
-Ví dụ Java dùng **phong cách test method `test...`** tương thích test support dựa trên JUnit 3 của một số bản SWF 2.x. Trong dự án dùng JUnit 4/5, cần chọn runner/adapter hoặc chuyển cấu trúc test theo API đang dùng; không chỉ gắn `@Test` rồi giả định các lifecycle hook luôn được gọi như nhau.
+The Java example uses **`test...` test methods** compatible with JUnit 3-based test support in certain SWF 2.x versions. In projects using JUnit 4/5, select a compatible runner/adapter or adapt the test structure to the active API; do not simply attach `@Test` and assume all lifecycle hooks are invoked identically.
 
 ~~~java
 package com.example.flow;
@@ -270,41 +270,41 @@ public class EligibilityFlowExecutionTests
 }
 ~~~
 
-**Cách đọc đoạn test:**
+**How to read the test:**
 
-1. Trường `fakeEligibilityService` được tạo bởi test, không phải bean production.
-2. `getResource(...)` chọn flow XML cần kiểm tra; đường dẫn phải tồn tại tương ứng với cách runner chạy. Nếu ứng dụng chọn classpath resource, điều chỉnh factory method và vị trí tài nguyên cho đúng API phiên bản đang dùng.
-3. `configureFlowBuilderContext(...)` dùng `registerBean("eligibilityService", fakeEligibilityService)`. Chuỗi tên này **phải khớp chính xác** với `eligibilityService` trong XML.
-4. `startFlow()` khởi tạo execution của flow đã dựng; state đầu tiên là `review`.
-5. `signalEvent("submit")` mô phỏng người dùng phát event tại view, đi tới decision-state.
-6. Assertion kiểm tra state/outcome và số lần fake được gọi, qua đó phát hiện cả lỗi điều hướng lẫn lỗi không gọi dependency.
+1. The `fakeEligibilityService` field is created by the test, not a production bean.
+2. `getResource(...)` selects the XML flow under test; the path must exist relative to how the runner executes. If the application uses classpath resources, adjust the factory method and resource path for the active version's API.
+3. `configureFlowBuilderContext(...)` calls `registerBean("eligibilityService", fakeEligibilityService)`. This string name **must match** `eligibilityService` in XML exactly.
+4. `startFlow()` starts an execution of the built flow; the initial state is `review`.
+5. `signalEvent("submit")` simulates the user firing an event from the view, moving to the decision-state.
+6. Assertions verify the state/outcome and how many times the fake was invoked, catching both navigation bugs and missing dependency calls.
 
-Các lớp và import ở ví dụ theo dòng test support SWF 2.x. Với bản Spring Web Flow khác, hãy đối chiếu package, chữ ký hook, resource factory và cách tích hợp JUnit trong dependency đang dùng; đây là **mẫu minh họa kỹ thuật**, không phải lời bảo đảm có thể compile với mọi thế hệ Spring Framework/Jakarta.
+Classes and imports in this example follow the SWF 2.x test support line. For other Spring Web Flow versions, verify packages, hook signatures, resource factories, and JUnit integration in your active dependencies; this is a **technical illustration pattern**, not a guarantee to compile across every Spring Framework/Jakarta generation.
 
-### 4.1. Vì sao phải đăng ký trước khi startFlow?
+### 4.1. Why Must Registration Happen Before startFlow?
 
-Flow definition chứa expression tham chiếu bean name. Nếu `startFlow()` hoặc bước build đã chạy rồi mới thay đổi object trong builder context, thay đổi đó có thể không được dùng để resolve dependency theo cách bạn mong đợi.
+Flow definitions contain expressions referencing bean names. If you modify objects in the builder context after `startFlow()` or the build step has already run, those changes may not be used to resolve dependencies as expected.
 
-Vì vậy đặt việc đăng ký trong hook `configureFlowBuilderContext(...)`, không đặt ở cuối test sau `startFlow()`. Muốn thay đổi **kết quả** trong cùng test, hãy thay field của fake đã đăng ký; muốn thay đổi **bean implementation**, cần dựng lại flow/context theo cơ chế test support đang dùng.
+Therefore, place registration inside `configureFlowBuilderContext(...)`, not at the end of a test after `startFlow()`. To change **outcomes** within the same test, mutate a field on the already-registered fake; to swap the **bean implementation**, rebuild the flow/context using the test support's mechanism.
 
-### 4.2. Không dùng cùng một fake bị rò trạng thái giữa các test
+### 4.2. Do Not Share a Stateful Fake That Leaks Across Tests
 
-Fake có `invocationCount` nên nếu nhiều test dùng chung instance mà không reset, assert về số lần gọi sẽ trở nên phụ thuộc thứ tự chạy test.
+Because the fake has `invocationCount`, sharing one instance across multiple tests without resetting makes call-count assertions depend on test execution order.
 
-Các cách quản lý:
+Ways to manage this:
 
-- Mỗi test tạo **một instance test fixture mới**, như lifecycle kiểu JUnit 3 thông thường.
-- Nếu dùng JUnit 5 với `@TestInstance(PER_CLASS)` hay custom runner tái sử dụng object, gọi `reset()` trong hook phù hợp trước mỗi test.
-- Không đăng ký static singleton fake cho nhiều test chạy song song trừ khi đã xử lý race condition và cô lập dữ liệu.
-- Với Mockito, có thể tạo mock mới trong mỗi test hoặc reset theo chính sách rõ ràng, tránh tái sử dụng stub ngoài chủ đích.
+- Create a **new test fixture instance** per test, as in standard JUnit 3 lifecycles.
+- If using JUnit 5 with `@TestInstance(PER_CLASS)` or a custom runner that reuses objects, call `reset()` in an appropriate hook before each test.
+- Never register a static singleton fake across parallel tests unless race conditions and data isolation are handled.
+- With Mockito, create a fresh mock per test or reset under a clear policy to avoid accidental stub reuse.
 
-Ở ví dụ trên, các test dùng state riêng theo instance. Nếu dự án thay test runner, phải kiểm tra lại assumption này.
+In the example above, tests use per-instance state. If a project changes test runners, re-verify this assumption.
 
-## 5. Kiểm thử nhánh, kết thúc và retry
+## 5. Testing Branches, Termination, and Retries
 
-### 5.1. Nhánh then: service trả true
+### 5.1. The then Branch: Service Returns true
 
-Đường mong đợi:
+Expected path:
 
 ~~~text
 review --(submit)--> checkEligibility
@@ -314,17 +314,17 @@ review --(submit)--> checkEligibility
                        approved [end-state]
 ~~~
 
-Test `testEligibleApplicantIsApproved` kiểm tra ba điều:
+`testEligibleApplicantIsApproved` checks three things:
 
-- Fake trả `true` nên `decision-state` chọn `then="approved"`.
-- Flow thực sự **kết thúc**, không chỉ hiển thị một view cùng tên.
-- Service được gọi một lần khi đi vào decision-state.
+- The fake returns `true`, so `decision-state` picks `then="approved"`.
+- The flow actually **ends**, rather than merely rendering a view with that name.
+- The service is called once upon entering the decision-state.
 
-Chỉ assert `assertFlowExecutionEnded()` chưa đủ: một bug có thể kết thúc nhầm ở `cancelled`. Vì vậy nên assert thêm **outcome ID**.
+Asserting only `assertFlowExecutionEnded()` is insufficient: a bug could mistakenly end at `cancelled`. Therefore, also assert the **outcome ID**.
 
-### 5.2. Nhánh else: service trả false
+### 5.2. The else Branch: Service Returns false
 
-Đường mong đợi:
+Expected path:
 
 ~~~text
 review --(submit)--> checkEligibility
@@ -334,23 +334,23 @@ review --(submit)--> checkEligibility
                        rejected [view-state]
 ~~~
 
-Ở đây flow **chưa kết thúc** vì `rejected` là `view-state`; người dùng có thể phát `retry` hoặc `cancel`. Vì vậy test xác minh `assertCurrentStateEquals("rejected")`, không khẳng định execution đã end.
+Here the flow **has not ended** because `rejected` is a `view-state`; the user can fire `retry` or `cancel`. Thus the test asserts `assertCurrentStateEquals("rejected")`, not that execution has ended.
 
-### 5.3. Hủy không được gọi service
+### 5.3. Cancellation Must Not Invoke the Service
 
-Một lỗi thường gặp khi bố trí flow là đặt action kiểm tra trong một hook chạy ngay lúc vào view; khi đó cả thao tác hủy cũng vô tình gọi service. Với XML mẫu, event `cancel` đi thẳng tới `end-state cancelled`, nên fake có bộ đếm `0`.
+A common mistake when structuring flows is placing the eligibility check in a hook that runs immediately on view entry; then even cancelling accidentally calls the service. With the sample XML, the `cancel` event goes straight to `end-state cancelled`, so the fake has a count of `0`.
 
-Test nên kiểm tra **điều không được phép xảy ra**, không chỉ điều được phép: `cancel` không kích hoạt kiểm tra điều kiện, không tạo giao dịch, không gửi email và không thực hiện ghi dữ liệu.
+Tests should verify **what must not happen**, not just what must happen: `cancel` does not trigger eligibility checks, create transactions, send emails, or perform writes.
 
-### 5.4. Thử lại có gọi service lần thứ hai không?
+### 5.4. Does Retry Call the Service a Second Time?
 
-Trong XML, `retry` chỉ chuyển về `review`. Lần submit thứ hai mới đi vào `checkEligibility` một lần nữa. Test có thể đổi fake từ `false` sang `true` giữa hai lần submit để chứng minh cả đường retry và lần đánh giá kế tiếp.
+In the XML, `retry` only transitions back to `review`. Only the second submit enters `checkEligibility` again. A test can flip the fake from `false` to `true` between the two submits to prove both the retry path and the subsequent evaluation.
 
-Đây là ví dụ đơn giản về việc kiểm thử **flow qua nhiều event**, không chỉ một transition độc lập.
+This is a simple example of testing a **flow across multiple events**, rather than a single isolated transition.
 
-## 6. Đăng ký nhiều service giả
+## 6. Registering Multiple Fake Services
 
-Flow thực tế có thể dùng nhiều dependency. Ví dụ:
+Real flows often use multiple dependencies. For example:
 
 ~~~xml
 <on-start>
@@ -364,7 +364,7 @@ Flow thực tế có thể dùng nhiều dependency. Ví dụ:
 </action-state>
 ~~~
 
-Khi đó test có thể đăng ký nhiều bean:
+The test can then register multiple beans:
 
 ~~~java
 @Override
@@ -375,11 +375,11 @@ protected void configureFlowBuilderContext(
 }
 ~~~
 
-**Lưu ý:** đây chỉ là đoạn cấu hình phụ thuộc của một **flow khác**, không chèn thêm vào flow `eligibility` ở phần trước. Các object `fakeDraftService` và `fakeOrderAction` phải được khởi tạo trong fixture test với phương thức tương ứng. `orderAction` có thể là action thật dùng fake repository/service hoặc bản fake action trả Event theo hợp đồng.
+**Note:** this is only a dependency configuration snippet for a **different flow**; do not insert it into the `eligibility` flow from earlier. `fakeDraftService` and `fakeOrderAction` must be instantiated in the test fixture with matching methods. `orderAction` can be the real action backed by a fake repository/service, or a fake action returning an `Event` per contract.
 
-Nếu muốn test không bỏ qua phần logic quan trọng trong Java action, thay vì mock luôn `orderAction`, nên để **action thật** chạy với **service fake** được inject qua constructor; nhờ vậy test xác minh được cả xử lý outcome của action và transition của flow. Chỉ fake dependency bên ngoài như database/email/API là cách kiểm thử thường có giá trị hơn.
+If you want tests not to skip important logic in a Java action, instead of mocking `orderAction` itself, let the **real action** run with a **fake service** injected via constructor; this verifies both the action's outcome handling and the flow's transitions. Faking only external dependencies like databases/email/APIs is usually more valuable.
 
-### 6.1. Ví dụ action thật gọi service fake
+### 6.1. Example: Real Action Calling a Fake Service
 
 ~~~java
 public final class SubmitOrderAction implements Action {
@@ -405,11 +405,11 @@ public final class SubmitOrderAction implements Action {
 }
 ~~~
 
-Các kiểu `OrderService`, `OrderDraft` và `SaveResult` do ứng dụng định nghĩa; cần import `Action`, `Event` và `RequestContext` từ SWF. Service fake của test có thể trả `SAVED` hoặc `INVALID` để exercise action thật. Một exception từ service **không tự biến thành event `invalid`**; nếu cần nhánh lỗi thực thi, action/service phải có thiết kế xử lý exception tường minh.
+`OrderService`, `OrderDraft`, and `SaveResult` are application-defined types; import `Action`, `Event`, and `RequestContext` from SWF. The test's fake service can return `SAVED` or `INVALID` to exercise the real action. An exception from the service **does not automatically turn into an `invalid` event**; if an error execution branch is needed, the action/service must explicitly design exception handling.
 
-## 7. Mockito là tùy chọn, không phải yêu cầu
+## 7. Mockito Is Optional, Not Required
 
-Nếu dự án đã dùng Mockito, test có thể tạo mock interface service và vẫn đăng ký theo cùng cơ chế:
+If the project already uses Mockito, tests can create a service interface mock and register it with the same mechanism:
 
 ~~~java
 private final EligibilityService eligibilityService =
@@ -432,130 +432,130 @@ public void testApprovedWithMockito() {
 }
 ~~~
 
-`EligibilityService` ở đây là interface do dự án khai báo với method `boolean isEligible()`; cần dependency và import Mockito phù hợp. Không cần `@MockBean` của Spring Boot nếu flow test không khởi chạy Boot context. `registerBean(...)` nhận **instance object** đã được tạo bởi Mockito và cung cấp nó cho quá trình build/execute flow.
+Here `EligibilityService` is an application-declared interface with `boolean isEligible()`; matching Mockito dependencies and imports are required. Spring Boot's `@MockBean` is not needed if the flow test does not start a Boot context. `registerBean(...)` accepts the **object instance** created by Mockito and supplies it during flow building/execution.
 
-**Khi nào chọn cách nào?** Fake thủ công hữu ích khi muốn mô phỏng thay đổi trạng thái giữa các event (`retry`), còn Mockito tiện khi muốn `verify` method, tham số, số lần gọi hoặc cấu hình chuỗi kết quả. Không có lựa chọn nào mặc nhiên tốt hơn trong mọi tình huống.
+**When to choose which?** A hand-written fake is helpful when simulating state changes across events (`retry`), whereas Mockito is convenient when you want to `verify` methods, arguments, call counts, or stubbed return sequences. Neither option is inherently superior in every situation.
 
-## 8. Những giới hạn của MockFlowBuilderContext
+## 8. Limitations of MockFlowBuilderContext
 
-Một test chạy xanh với fake service là minh chứng cho **logic điều hướng ở mức flow** trong điều kiện test đã thiết lập. Nó không chứng minh toàn bộ ứng dụng web hoạt động đúng.
+A green test with a fake service proves **flow-level navigation logic** under the configured test conditions. It does not prove the entire web application works properly.
 
-| Cần kiểm thử | MockFlowBuilderContext có hỗ trợ đủ một mình? | Loại test bổ sung |
+| What to test | Does MockFlowBuilderContext cover it alone? | Additional test type |
 |---|---|---|
-| Bean name được flow XML resolve | Có, nếu registerBean đúng | XML flow test |
-| `then`/`else` theo kết quả fake | Có | Flow execution test |
-| Event `retry`, `cancel` và end-state | Có | Flow execution test |
-| Java action kết hợp fake service | Có khi test đăng ký đúng action | Flow test + unit test action |
-| Chọn `FlowHandlerMapping` cho URL thật | Không | Spring MVC integration test |
-| `DispatcherServlet`, `FlowHandlerAdapter` | Không | Web/MVC integration test |
-| HTML/JSP/Thymeleaf render đúng | Không | View/integration test |
-| CSRF và Spring Security filter chain | Không | Spring Security Test / MockMvc |
-| Form binding và validation | Chỉ trong phạm vi đã cấu hình và cung cấp model/validator | Flow test + binding/validation integration |
-| JPA transaction, optimistic locking, rollback | Không | Service/repository integration test |
-| Session timeout và repository snapshot | Không đầy đủ | FlowExecutor/repository + HTTP integration |
-| Gọi API hay gửi email thật | Không (đã thay bằng fake) | Contract/integration test có chủ đích |
+| Bean name resolved by flow XML | Yes, if `registerBean` matches | XML flow test |
+| `then`/`else` based on fake result | Yes | Flow execution test |
+| `retry`, `cancel` events, and end-states | Yes | Flow execution test |
+| Java action combined with fake service | Yes, when test registers proper action | Flow test + action unit test |
+| `FlowHandlerMapping` selection for real URLs | No | Spring MVC integration test |
+| `DispatcherServlet`, `FlowHandlerAdapter` | No | Web/MVC integration test |
+| Proper HTML/JSP/Thymeleaf rendering | No | View/integration test |
+| CSRF and Spring Security filter chain | No | Spring Security Test / MockMvc |
+| Form binding and validation | Only within scope of configured model/validator | Flow test + binding/validation integration |
+| JPA transactions, optimistic locking, rollback | No | Service/repository integration test |
+| Session timeout and repository snapshots | Not completely | FlowExecutor/repository + HTTP integration |
+| Real API calls or email sending | No (replaced by fakes) | Purpose-built contract/integration test |
 
-Với form wizard, test flow có thể cần mock `RequestContext`/`ExternalContext`, input attributes và validator tương ứng để mô phỏng binding. Không nên vì đã sử dụng `MockFlowBuilderContext` mà suy ra các phụ thuộc của runtime đều tự động được mock hoặc mọi lỗi trong controller đều đã được kiểm tra.
+For a form wizard, flow tests may need to mock `RequestContext`/`ExternalContext`, input attributes, and matching validators to simulate binding. Do not assume that because you used `MockFlowBuilderContext`, all runtime dependencies are automatically mocked or every controller bug has been tested.
 
-### 8.1. Khác gì ApplicationContext của Spring?
+### 8.1. How Does It Differ from Spring's ApplicationContext?
 
-- **ApplicationContext thật** quản lý bean production, scopes, post-processors, injection, transaction proxies và các cấu hình runtime khác.
-- **MockFlowBuilderContext** là context hỗ trợ cho **flow builder khi kiểm thử**, cho phép cung cấp bean và các thành phần flow cần thiết theo cách gọn nhẹ.
+- **A real ApplicationContext** manages production beans, scopes, post-processors, injection, transaction proxies, and other runtime configurations.
+- **MockFlowBuilderContext** is a helper context for the **flow builder during testing**, providing required beans and flow components in a lightweight manner.
 
-Nếu flow dùng AOP proxy, method security hoặc `@Transactional`, một fake được tạo bằng `new` rồi `registerBean` **không nhận những interceptor production** đó một cách tự động. Test cần để việc kiểm tra transaction/quyền thực sự diễn ra ở tầng integration với context tương ứng.
+If the flow relies on AOP proxies, method security, or `@Transactional`, a fake instantiated with `new` and passed to `registerBean` **does not receive those production interceptors** automatically. Tests requiring real transaction/authorization enforcement must run at the integration layer with the appropriate context.
 
-### 8.2. Khác gì MockMvc?
+### 8.2. How Does It Differ from MockMvc?
 
-`MockMvc` mô phỏng request qua Spring MVC, có thể kiểm tra handler mapping, filter chain khi cấu hình, kết quả HTTP và view. `AbstractXmlFlowExecutionTests` tập trung vào **flow execution model**: khởi chạy flow, phát event, kiểm tra state và outcome.
+`MockMvc` simulates requests through Spring MVC, capable of testing handler mappings, configured filter chains, HTTP results, and views. `AbstractXmlFlowExecutionTests` focuses on the **flow execution model**: starting the flow, firing events, and verifying states and outcomes.
 
-Hai loại test bổ sung cho nhau: một flow unit test cho quyết định nghiệp vụ, một web integration test cho cách trình duyệt khởi chạy/tiếp tục flow qua URL execution và session.
+Both test types complement each other: a flow unit test for business decisions, and a web integration test for how the browser starts/resumes a flow via execution URLs and sessions.
 
-## 9. Các lỗi thường gặp khi registerBean
+## 9. Common Errors When Calling registerBean
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Lỗi không tìm thấy `eligibilityService` | Bean name trong XML khác `registerBean` | So khớp tên và phân biệt chữ hoa/thường |
-| Lỗi expression không gọi được method | Fake thiếu method public/chữ ký không tương thích | Đối chiếu `isEligible()` và kiểu trả về |
-| Flow không đi vào nhánh mong đợi | Fake trả giá trị sai hoặc test không kích hoạt đúng event | Assert state đầu, outcome và số lần gọi |
-| Test đi qua handler không mong muốn | Dựng nhầm flow XML | Kiểm tra `getResource(...)` và path fixture |
-| Test có lúc pass lúc fail | Fake bị chia sẻ trạng thái giữa các test | Tạo fixture mới hoặc reset trước mỗi test |
-| Test đang sửa fake sau khi flow đã build | Cố thay bean thay vì thay trạng thái bean | Đăng ký trước; đổi field fake hoặc dựng lại flow |
-| Test hủy vẫn gọi service | Service được gọi ở hook khởi tạo/view, không ở decision-state | Kiểm tra vị trí action và đường transition |
-| Đã test nhánh `approved` nhưng quên `rejected` | Thiếu branch coverage | Dùng fake trả cả true và false |
-| Exception bị coi nhầm là `else` | Fake/service ném lỗi trong `test` | Kiểm tra error handling; `else` chỉ ứng với false |
-| XML flow test xanh nhưng POST thật lỗi | Chưa kiểm thử execution URL, CSRF, view/validator | Bổ sung MVC + Security integration test |
-| Service có state từ ca test trước | Test instance/static fake bị dùng chung | Cô lập fixture, reset và kiểm tra parallel execution |
+| Bean `eligibilityService` not found | Bean name in XML differs from `registerBean` | Compare names and case sensitivity |
+| Expression cannot invoke method | Fake missing public method or incompatible signature | Check `isEligible()` and return type |
+| Flow misses expected branch | Fake returns wrong value or test fires wrong event | Assert initial state, outcome, and call counts |
+| Test hits unintended handler | Built wrong flow XML | Check `getResource(...)` and fixture path |
+| Test passes sometimes, fails sometimes | Fake state shared across tests | Create a fresh fixture or reset before each test |
+| Test edits fake after flow is built | Trying to swap bean instead of mutating bean state | Register beforehand; mutate fake field or rebuild flow |
+| Cancel test still calls service | Service called in startup/view hook instead of decision-state | Inspect action placement and transition paths |
+| Tested `approved` branch but forgot `rejected` | Missing branch coverage | Drive fake to return both true and false |
+| Exception mistaken for `else` | Fake/service throws inside `test` expression | Check error handling; `else` only matches false |
+| XML flow test green but real POST fails | Execution URL, CSRF, view/validator untested | Add MVC + Security integration tests |
+| Service retains state from prior case | Shared test instance/static fake | Isolate fixtures, reset, and check parallel execution |
 
-## 10. Thiết kế test cho exception và kết quả bất thường
+## 10. Designing Tests for Exceptions and Abnormal Outcomes
 
-Một service có thể không trả đúng/sai mà ném exception khi không truy cập được database. Điều này **khác** với quyết định nghiệp vụ “không đủ điều kiện”.
+Instead of returning true/false, a service might throw an exception when unable to reach the database. This is **different** from the business decision "not eligible."
 
-Có thể mở rộng fake:
+You can extend the fake:
 
 ~~~java
 public boolean isEligible() {
     invocationCount++;
 
     if (simulateOutage) {
-        throw new IllegalStateException("Service tạm thời không khả dụng");
+        throw new IllegalStateException("Service temporarily unavailable");
     }
 
     return eligible;
 }
 ~~~
 
-Biến `simulateOutage` phải được khai báo và cấu hình trong fake khi áp dụng đoạn mở rộng này. Khi exception ném ra trong `decision-state`, SWF không mặc nhiên đi theo `else="rejected"`. Test lỗi cần assert cơ chế exception handling phù hợp (nếu flow định nghĩa đường phục hồi) hoặc xác minh lỗi được phản ánh như một lỗi thực thi.
+The `simulateOutage` field must be declared and configurable in the fake when applying this extension. When an exception is thrown inside a `decision-state`, SWF does not automatically follow `else="rejected"`. Error tests must assert the appropriate exception-handling mechanism (if the flow defines a recovery path) or verify that the failure surfaces as an execution error.
 
-Đối với nghiệp vụ quan trọng, nên thiết kế outcome có nghĩa như `APPROVED`, `REJECTED`, `PENDING`, `TEMPORARY_ERROR` thay vì gộp mọi trạng thái vào một Boolean. Có thể dùng action-state chuyển response service thành các event rõ ràng, rồi dùng fake để lần lượt kích hoạt từng outcome.
+For critical business logic, design meaningful outcomes such as `APPROVED`, `REJECTED`, `PENDING`, and `TEMPORARY_ERROR` instead of collapsing everything into a Boolean. An action-state can translate service responses into explicit events, and the fake can trigger each outcome one by one.
 
-### 10.1. Kiểm thử cả việc không ghi dữ liệu
+### 10.1. Also Testing That No Writes Occur
 
-Nếu action đặt hàng gọi fake repository/service, ngoài assert outcome `completed` hãy kiểm tra:
+If an order action calls a fake repository/service, in addition to asserting the `completed` outcome, verify:
 
-- Với event `cancel`, số lần gọi `save` bằng **0**.
-- Với outcome `invalid`, không có bản ghi được tạo.
-- Với outcome `success`, action gọi service đúng một lần.
-- Với retry, không ghi dữ liệu hai lần nếu đã có một thao tác thành công trước đó; service phải có kiểm tra trùng/idempotency nếu nghiệp vụ yêu cầu.
-- Với session hết hạn hoặc execution key sai, tuyệt đối không tự retry một POST giao dịch có tác động ghi.
+- On `cancel`, `save` invocation count is **0**.
+- On `invalid` outcome, no record is created.
+- On `success` outcome, the action calls the service exactly once.
+- On retry, data is not written twice if an earlier attempt already succeeded; the service must implement duplicate/idempotency checks if required by business rules.
+- On expired sessions or invalid execution keys, never automatically retry a mutating POST transaction.
 
-Các assertions này đặc biệt quan trọng bởi test điều hướng **không thể thay thế** kiểm tra tác động nghiệp vụ trong service.
+These assertions are especially important because navigation tests **cannot replace** verifying business side effects inside services.
 
-## 11. Bài tập thực hành: thay service thật bằng fake
+## 11. Practice Exercise: Replacing a Real Service with a Fake
 
-Thiết kế flow xét duyệt đơn xin học bổng:
+Design a scholarship application review flow:
 
-1. `view-state submitApplication` phát event `next`.
-2. `decision-state eligibilityCheck` gọi bean `scholarshipPolicyService.isEligible()`.
-3. Khi `true`, chuyển `reviewOffer`; khi `false`, chuyển `notEligible`.
-4. Từ `reviewOffer`, người dùng có thể `accept` để kết thúc `accepted` hoặc `cancel` để kết thúc `cancelled`.
-5. Từ `notEligible`, người dùng có thể `back` để quay lại hoặc `cancel`.
+1. `view-state submitApplication` fires event `next`.
+2. `decision-state eligibilityCheck` calls bean `scholarshipPolicyService.isEligible()`.
+3. On `true`, transition to `reviewOffer`; on `false`, transition to `notEligible`.
+4. From `reviewOffer`, the user can `accept` to end at `accepted` or `cancel` to end at `cancelled`.
+5. From `notEligible`, the user can `back` to return or `cancel`.
 
-Yêu cầu viết test:
+Test requirements:
 
-- Đặt XML ở test resources và tạo lớp kế thừa `AbstractXmlFlowExecutionTests`.
-- Trong `configureFlowBuilderContext(MockFlowBuilderContext)`, đăng ký fake với bean name `scholarshipPolicyService`.
-- Cho fake trả `true` và kiểm tra state `reviewOffer`.
-- Cho fake trả `false` và kiểm tra state `notEligible`.
-- Gửi event `cancel` từ state đầu và kiểm tra fake chưa được gọi.
-- Sau một lần false, thay kết quả thành true, phát `back` rồi `next` và kiểm tra lần gọi thứ hai.
-- Cố ý đăng ký sai bean name trong một test riêng và quan sát lỗi resolve dependency.
-- Bổ sung một service giả ném exception và phân biệt lỗi này với kết quả Boolean `false`.
+- Put the XML in test resources and create a class extending `AbstractXmlFlowExecutionTests`.
+- Inside `configureFlowBuilderContext(MockFlowBuilderContext)`, register the fake under bean name `scholarshipPolicyService`.
+- Have the fake return `true` and assert state `reviewOffer`.
+- Have the fake return `false` and assert state `notEligible`.
+- Send event `cancel` from the initial state and verify the fake was not called.
+- After a `false` run, flip the result to `true`, fire `back` then `next`, and verify the second invocation.
+- Intentionally register the wrong bean name in a separate test and observe the dependency resolution error.
+- Add a fake service mode that throws an exception and distinguish this error from a Boolean `false` result.
 
-**Tiêu chí hoàn thành:** người học có thể nói rõ bean giả được tạo ở đâu, được đăng ký vào `MockFlowBuilderContext` lúc nào, flow XML tham chiếu bean bằng tên gì, một event khiến service được gọi như thế nào, state/outcome nào phải xuất hiện, và giới hạn của test trong việc chứng minh hoạt động của HTTP/Spring MVC/Spring Security/transaction.
+**Completion criteria:** the learner can clearly explain where the fake bean is created, when it is registered in `MockFlowBuilderContext`, which name the XML flow uses to reference it, how an event triggers the service call, which states/outcomes must appear, and the test's limits in proving HTTP/Spring MVC/Spring Security/transaction behavior.
 
-## 12. Checklist cho một flow test đáng tin cậy
+## 12. Checklist for a Reliable Flow Test
 
-- [ ] Flow XML được nạp từ đúng tài nguyên fixture.
-- [ ] Bean name dùng trong `registerBean(...)` khớp expression XML.
-- [ ] Fake/mock có phương thức public và kiểu kết quả phù hợp.
-- [ ] Đăng ký dependency trước khi flow được xây dựng/thực thi.
-- [ ] Mỗi test kiểm soát trạng thái ban đầu của fake.
-- [ ] Assert **state đầu** trước khi phát event.
-- [ ] Assert **state hoặc outcome đúng**, không chỉ “không có exception”.
-- [ ] Có test cho nhánh `true`, `false`, `cancel`, `retry`.
-- [ ] Có assertion về số lần gọi hoặc tác động của service.
-- [ ] Kiểm thử exception tách khỏi kết quả nghiệp vụ âm tính.
-- [ ] Không dùng kết quả unit test này để tuyên bố Spring MVC, session, CSRF hoặc DB đã được kiểm thử.
-- [ ] Có lớp integration test bổ sung cho những ranh giới ngoài phạm vi builder context.
+- [ ] Flow XML is loaded from the right fixture resource.
+- [ ] Bean name in `registerBean(...)` matches the XML expression.
+- [ ] Fake/mock exposes public methods and compatible return types.
+- [ ] Dependencies are registered before the flow is built/executed.
+- [ ] Each test controls the initial state of the fake.
+- [ ] Assert the **initial state** before firing events.
+- [ ] Assert the **exact state or outcome**, not merely "no exception."
+- [ ] Include tests for `true`, `false`, `cancel`, and `retry` branches.
+- [ ] Include assertions on service call counts or side effects.
+- [ ] Test exceptions separately from negative business results.
+- [ ] Do not use this unit-level test result to claim Spring MVC, sessions, CSRF, or the DB have been tested.
+- [ ] Supplement with integration tests for boundaries outside the builder context.
 
-**Kết luận:** `MockFlowBuilderContext` là điểm nối giữa định nghĩa flow và các dependency giả trong bài kiểm thử. Bằng cách đăng ký đúng bean name và chủ động điều khiển kết quả service, ta có thể xác minh event, transition, decision-state, end-state và đường thử lại một cách nhanh, có thể lặp lại. Hãy giữ ranh giới rõ ràng: fake phục vụ kiểm thử flow; tính đúng đắn của giao dịch, bảo mật và tích hợp web phải được xác nhận ở những tầng kiểm thử thích hợp.
+**Conclusion:** `MockFlowBuilderContext` is the bridge between a flow definition and fake dependencies in tests. By registering the right bean names and actively controlling service outcomes, you can verify events, transitions, decision-states, end-states, and retry paths quickly and repeatably. Keep boundaries clear: fakes serve flow testing; transactional integrity, security, and web integration must be verified at their respective test layers.

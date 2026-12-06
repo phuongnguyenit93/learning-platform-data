@@ -1,30 +1,30 @@
-# Hủy chờ ở client và trạng thái xử lý thực tế ở server
+# Cancelling Client Waiting vs. Actual Server Processing State
 
-Một người dùng nhấn **“Hủy”** sau khi ứng dụng đã gửi `POST /orders`. JavaScript gọi `AbortController.abort()`, hoặc Java client hủy một `CompletableFuture`. Giao diện ngay lập tức dừng quay vòng chờ. Nhưng ở phía server, đơn hàng có thể **vẫn đang được tạo**, thậm chí đã **ghi vào cơ sở dữ liệu** trước khi tín hiệu đóng kết nối tới nơi. Hủy việc **đợi kết quả** và hủy **công việc nghiệp vụ** là hai hành động khác nhau.
+A user clicks **"Cancel"** after the application sent `POST /orders`. JavaScript calls `AbortController.abort()`, or a Java client cancels a `CompletableFuture`. The UI immediately stops spinning. Yet on the server side, the order may **still be getting created**, or may even already have **committed to the database** before the connection-close signal arrived. Cancelling **waiting for a result** and cancelling **business work** are two different actions.
 
-Bài **“Hủy chờ ở client và trạng thái xử lý thực tế ở server”** thuộc chương **Thời gian và lỗi** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Dựa trên hành trình HTTP request–response qua URL, method, status, header, body, phiên bản giao thức, proxy và timeout, ta sẽ phân tích **cancellation ở client**, tín hiệu trên transport, cách server phát hiện/ngừng việc, những điểm có thể đã commit, cùng cách kiểm thử bằng Java, JavaScript và `curl`.
+The lesson **"Cancelling Client Waiting vs. Actual Server Processing State"** belongs to the **Timeouts and Errors** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Building on the HTTP request–response journey across URL, method, status, headers, body, protocol versions, proxies, and timeouts, we will examine **client-side cancellation**, transport-level signals, how servers detect/stop work, points where commits may already have occurred, and how to test using Java, JavaScript, and `curl`.
 
-## 1. Ba cấp độ “hủy” phải được phân biệt
+## 1. Three Levels of "Cancel" Must Be Distinguished
 
-Trong hệ thống nhiều tầng, cụm từ **“request đã bị hủy”** có thể mang ba nghĩa:
+In a multi-tier system, the phrase **"the request was cancelled"** can carry three meanings:
 
-1. **Hủy chờ ở phía gọi (*stop waiting*):** caller không muốn/không thể đợi kết quả nữa. Promise có thể reject, thread thoát khỏi một thao tác chờ hoặc UI đóng spinner.
-2. **Hủy trao đổi trên mạng (*cancel exchange/stream*):** client có thể đóng socket, gửi HTTP/2 stream reset hay QUIC stream cancellation. Thư viện không nhất thiết bảo đảm tín hiệu này đến được mọi hop.
-3. **Hủy tác vụ nghiệp vụ (*cancel business operation*):** server ngừng xử lý, rollback transaction chưa commit, ngừng gọi downstream hoặc thực hiện thao tác bù theo contract.
+1. **Stop waiting on caller side (*stop waiting*):** the caller no longer wants or cannot keep waiting for the result. A promise rejects, a thread exits a wait, or the UI closes a spinner.
+2. **Cancel network exchange (*cancel exchange/stream*):** the client closes a socket, sends an HTTP/2 stream reset, or sends a QUIC stream cancellation. Libraries do not necessarily guarantee this signal reaches every hop.
+3. **Cancel business operation (*cancel business operation*):** the server stops processing, rolls back uncommitted transactions, halts downstream calls, or executes compensating actions per contract.
 
-**Cấp 1 không tự bảo đảm cấp 2; cấp 2 không tự bảo đảm cấp 3.**
+**Level 1 does not guarantee level 2; level 2 does not guarantee level 3.**
 
-| Cấp độ | Ai chủ động? | Có thể quan sát gì? | Điều không được suy ra |
+| Level | Initiated by | What can be observed? | What must not be inferred |
 |---|---|---|---|
-| Hủy chờ | Browser/HTTP client/caller | `AbortError`, `TimeoutError`, `CancellationException`, local deadline | Server chắc chắn dừng |
-| Hủy transport/stream | HTTP library/OS/proxy | Connection close, reset, HTTP/2 `RST_STREAM`, QUIC reset/stop | Database transaction rollback |
-| Hủy nghiệp vụ | Application/service/worker | `CANCELLING`, `CANCELLED`, task interrupt, DB cancel, compensation | Mọi side effect ngoài hệ thống đều đã đảo ngược |
+| Stop waiting | Browser/HTTP client/caller | `AbortError`, `TimeoutError`, `CancellationException`, local deadline | Server definitely stopped |
+| Cancel transport/stream | HTTP library/OS/proxy | Connection close, reset, HTTP/2 `RST_STREAM`, QUIC reset/stop | Database transaction rolled back |
+| Cancel business operation | Application/service/worker | `CANCELLING`, `CANCELLED`, task interrupt, DB cancel, compensation | All external side effects were reversed |
 
-Một server có thể **không phát hiện ngay** việc caller đã bỏ chờ nếu không đọc/ghi thêm trên connection hoặc framework không truyền tín hiệu vào handler.
+A server may **not immediately detect** that the caller stopped waiting if it is not reading/writing further on the connection or the framework does not propagate signals into the handler.
 
-## 2. Dòng thời gian: client ngừng chờ, server vẫn có thể commit
+## 2. Timeline: Client Stops Waiting, Server May Still Commit
 
-Xét việc tạo đơn:
+Consider creating an order:
 
 ```mermaid
 sequenceDiagram
@@ -35,99 +35,99 @@ sequenceDiagram
     C->>G: POST /orders (operation K)
     G->>S: POST /orders (operation K)
     S->>D: INSERT order
-    Note over C: Người dùng bấm Hủy
-    C--xG: Abort chờ response
-    D-->>S: COMMIT thành công
-    Note over S: Có thể chưa biết client đã bỏ chờ
+    Note over C: User clicks Cancel
+    C--xG: Abort waiting for response
+    D-->>S: COMMIT succeeds
+    Note over S: May not yet know client stopped waiting
     S-->>G: 201 Created
-    Note over G: Không chắc còn client nhận response
-    Note over C: Trạng thái nghiệp vụ vẫn UNKNOWN nếu chưa tra cứu
+    Note over G: Client may no longer be there to receive response
+    Note over C: Business state remains UNKNOWN until queried
 ```
 
-Một mốc thời gian minh họa:
+Illustrative timeline:
 
 ```text
-t=0 ms       Client gửi POST với operation ID K
-t=100 ms     Gateway chuyển request tới Orders
-t=220 ms     Orders bắt đầu transaction
-t=400 ms     Người dùng đóng màn hình, client abort
+t=0 ms       Client sends POST with operation ID K
+t=100 ms     Gateway forwards request to Orders
+t=220 ms     Orders starts transaction
+t=400 ms     User closes screen, client aborts
 t=500 ms     DB COMMIT
-t=700 ms     Orders tạo HTTP 201 nhưng đường trả lời đã đóng
-t=750 ms     Log server có thể ghi lỗi khi write response
+t=700 ms     Orders builds HTTP 201, yet reply path is closed
+t=750 ms     Server log may record an error writing response
 ```
 
-Tại thời điểm `t=400 ms`, caller chỉ biết **đã bỏ chờ**. Sau `t=500 ms`, đơn có thể được tạo hợp lệ. Lỗi `Broken pipe` khi server ghi response tại `t=750 ms` không chứng minh transaction thất bại; thậm chí nó có thể là **hậu quả** của client hủy trước đó.
+At `t=400 ms`, the caller only knows **it stopped waiting**. After `t=500 ms`, the order may legitimately be created. A `Broken pipe` error when the server writes the response at `t=750 ms` does not prove the transaction failed; it can actually be a **consequence** of the client cancelling earlier.
 
-### Cùng một hành động UI có nhiều kết quả
+### One UI Action Has Many Possible Outcomes
 
-| Thời điểm hủy | Điều có thể xảy ra ở backend |
+| Moment of cancellation | What may happen on the backend |
 |---|---|
-| Trước khi request rời client | Attempt có thể chưa tới server |
-| Sau khi proxy nhận, trước khi tới backend | Proxy có thể hủy việc chuyển tiếp hoặc vẫn đã forward |
-| Trong lúc upload body | Backend có thể chưa nhận đủ; có ứng dụng xử lý streaming |
-| Trong lúc handler chạy | Handler có thể tiếp tục, hoặc cancellation được chuyển đến |
-| Sau khi transaction commit | Tác dụng phụ đã có; hủy response không rollback |
-| Trong lúc ghi response | Status/body có thể bị cắt; server có thể ghi lỗi I/O |
+| Before request leaves client | Attempt may not have reached server |
+| After proxy receives, before reaching backend | Proxy may cancel forwarding or may still have forwarded |
+| During body upload | Backend may have received partial data; streaming apps may process early |
+| While handler runs | Handler may continue, or cancellation may be delivered |
+| After transaction commits | Side effect already occurred; cancelling response does not roll back |
+| While writing response | Status/body may truncate; server may log I/O error |
 
-Vì vậy một giao diện **“Đã hủy yêu cầu”** phải được diễn giải đúng: nó có thể chỉ có nghĩa **“Đã dừng chờ kết quả”**, không phải **“Đơn hàng chắc chắn không tồn tại”**.
+Therefore a UI message saying **"Request cancelled"** must be interpreted accurately: it may only mean **"Stopped waiting for result"**, not **"Order definitely does not exist."**
 
-## 3. Hủy vì người dùng, hết deadline và mất mạng đều khác nhau
+## 3. User Cancel, Deadline Expiry, and Network Loss Are Different
 
-Các tín hiệu có thể cùng làm client ngừng chờ, nhưng nguyên nhân khác:
+Different causes can all make the client stop waiting, yet their nature differs:
 
-- **User cancel:** người dùng bấm nút, rời trang, đóng màn hình hoặc thao tác mới thay thế thao tác cũ.
-- **Caller deadline:** hết ngân sách 3 giây của workflow, có thể do DNS/TLS, queue, server wait hoặc body read.
-- **Read/idle timeout:** không có tiến triển đọc trong khoảng cho phép.
-- **Network failure:** mất mạng, TCP reset, HTTP/2/QUIC stream failure.
-- **App lifecycle:** tab bị điều hướng, tiến trình bị tắt, mobile app vào background hoặc process crash.
-- **HTTP error response:** server/gateway đã trả status như `408`, `502`, `503`, `504`; đây **không tự là local abort**.
+- **User cancel:** user clicks a button, leaves the page, closes a modal, or a newer action supersedes an older one.
+- **Caller deadline:** workflow's 3-second budget expires due to DNS/TLS, queuing, server wait, or body read.
+- **Read/idle timeout:** no read progress within the allowed window.
+- **Network failure:** dropped connectivity, TCP reset, HTTP/2/QUIC stream failure.
+- **App lifecycle:** tab navigates away, process terminates, mobile app backgrounds, or process crashes.
+- **HTTP error response:** server/gateway returned a status like `408`, `502`, `503`, `504`; this is **not automatically a local abort**.
 
-| Tín hiệu | Có HTTP status bắt buộc không? | Backend có thể tiếp tục? |
+| Signal | Mandatory HTTP status? | Can backend continue? |
 |---|---|---|
-| `AbortController.abort()` | Không | Có |
-| `AbortSignal.timeout()` | Không | Có |
-| Java `HttpTimeoutException` | Không | Có |
-| HTTP client bị reset kết nối | Không nhất thiết | Có |
-| Nhận HTTP `504` từ gateway | Có, nếu response tới client | Có |
-| Nhận HTTP `408` từ server | Có, nếu response tới client | Phụ thuộc giai đoạn và handler |
-| Nhận `202 Accepted` | Có | **Thường được thiết kế để xử lý tiếp** |
-| Nhận `200` rồi body bị cắt | Đã thấy status, body chưa hoàn chỉnh | Có thể đã hoàn tất nghiệp vụ |
+| `AbortController.abort()` | No | Yes |
+| `AbortSignal.timeout()` | No | Yes |
+| Java `HttpTimeoutException` | No | Yes |
+| HTTP client connection reset | Not necessarily | Yes |
+| Received HTTP `504` from gateway | Yes, if response reaches client | Yes |
+| Received HTTP `408` from server | Yes, if response reaches client | Depends on stage and handler |
+| Received `202 Accepted` | Yes | **Normally designed to keep processing** |
+| Received `200` then body cut off | Status seen, body incomplete | Business logic may have finished |
 
-**Không tự gán HTTP `499`/`504` cho một `AbortError`.** `499` là mã ghi log phi chuẩn phổ biến ở NGINX cho một số tình huống client đóng connection; nó không phải status HTTP được RFC 9110 định nghĩa.
+**Do not assign HTTP `499`/`504` to an `AbortError`.** `499` is a non-standard log code common in NGINX for some client-closed connection cases; it is not an HTTP status defined by RFC 9110.
 
-## 4. Hủy ở các mốc của request–response
+## 4. Cancellation at Different Points of Request–Response
 
-Một request có thể qua nhiều bước:
+A request passes through many stages:
 
 ```text
 start operation
   │
-  ├─ DNS lookup / chờ connection pool
-  ├─ TCP/QUIC establishment và TLS
-  ├─ gửi headers
-  ├─ gửi request body (có thể streaming)
-  ├─ server/gateway xử lý
-  ├─ nhận response status/headers
-  ├─ đọc response body
-  ├─ giải mã/parse/validate
-  └─ dùng kết quả
+  ├─ DNS lookup / wait for connection pool
+  ├─ TCP/QUIC establishment and TLS
+  ├─ send headers
+  ├─ send request body (possibly streaming)
+  ├─ server/gateway processing
+  ├─ receive response status/headers
+  ├─ read response body
+  ├─ decode/parse/validate
+  └─ use result
 ```
 
-Hủy ở mỗi mốc mang thông tin khác nhau:
+Cancelling at each point carries different implications:
 
-**Trước khi gửi request:** có thể chỉ là hủy DNS/connect hoặc chờ pool. Tuy nhiên nếu library/gateway có retry ngầm, không suy chắc “chưa có attempt nào gửi” nếu chưa quan sát.
+**Before sending the request:** may only cancel DNS/connect or pool wait. However, if a library/gateway performs hidden retries, do not assume "no attempt was ever sent" without observation.
 
-**Đang gửi upload:** server có thể nhận một phần body. Với API đòi hỏi toàn body và chỉ thực hiện side effect sau validation, nguy cơ thấp hơn. Nhưng với **streaming processing**, một phần body có thể đã được xử lý trước khi kết nối bị đóng.
+**During upload:** server may have received part of the body. For APIs requiring the whole body and only committing side effects after validation, risk is lower. For **streaming processing**, part of the body may already have been acted upon before the connection closed.
 
-**Đã gửi hết request, chưa có response:** đây là vùng **ambiguous outcome** điển hình. Có thể server chưa bắt đầu, đang xử lý, đã commit hoặc response bị mất.
+**Request fully sent, no response yet:** classic **ambiguous outcome** zone. The server may not have started, may be running, may have committed, or the response may be lost.
 
-**Đã nhận headers:** client có thể biết status, nhưng body vẫn cần tải. `201 Created` đi kèm body bị cắt không khiến một `POST` mới trở thành an toàn.
+**Headers already received:** client may know the status, while the body still needs downloading. `201 Created` paired with a truncated body does not make a new `POST` safe.
 
-**Sau khi đọc đủ body:** client đã có response hoàn chỉnh theo HTTP framing, nhưng có thể vẫn cần parse JSON, validate schema và xác nhận trạng thái nghiệp vụ (ví dụ `202 Accepted` chưa hoàn tất tác vụ).
+**After reading the full body:** client has a complete response per HTTP framing, yet may still need to parse JSON, validate schemas, and check business state (e.g., `202 Accepted` has not finished the job).
 
-## 5. JavaScript: `AbortController` hủy một `fetch` như thế nào?
+## 5. JavaScript: How Does `AbortController` Cancel a `fetch`?
 
-API Fetch dùng `AbortSignal` để truyền ý định hủy:
+The Fetch API uses `AbortSignal` to convey cancellation intent:
 
 ```javascript
 const controller = new AbortController();
@@ -137,7 +137,7 @@ const request = fetch("/api/reports/42", {
   signal: controller.signal
 });
 
-// Người dùng không muốn chờ nữa:
+// User no longer wants to wait:
 controller.abort();
 
 try {
@@ -148,11 +148,11 @@ try {
 }
 ```
 
-Khi signal bị abort, Fetch có thể reject và ngừng tiếp tục tiêu thụ request/response tương ứng. Tuy nhiên **không có bảo đảm** server đã nhận và thực thi tín hiệu hủy trước khi commit.
+Once the signal aborts, Fetch can reject and stop consuming that request/response. However, **there is no guarantee** the server received and acted on the abort signal before committing.
 
-### Hủy sau khi `fetch()` đã resolve
+### Aborting After `fetch()` Already Resolved
 
-`fetch()` thường resolve `Response` khi response headers sẵn sàng; body có thể còn đang tải. Hủy signal sau đó có thể làm việc đọc body thất bại:
+`fetch()` normally resolves `Response` once response headers are ready; the body may still be downloading. Aborting the signal afterward can fail body reading:
 
 ```javascript
 const controller = new AbortController();
@@ -163,7 +163,7 @@ const response = await fetch("/api/export", {
 
 console.log("Headers received:", response.status);
 
-// Body còn đang được tải, người dùng bấm Cancel:
+// Body is still downloading, user clicks Cancel:
 controller.abort(new Error("user cancelled download"));
 
 try {
@@ -173,9 +173,9 @@ try {
 }
 ```
 
-Trong ví dụ này, status `200` có thể đã được nhìn thấy **trước** khi body bị hủy. Không được đánh dấu file tải xong chỉ vì `response.ok === true`.
+In this example, status `200` was already observed **before** the body was aborted. Never mark the file as finished downloading just because `response.ok === true`.
 
-### Timeout tự động bằng signal
+### Automatic Timeout via Signal
 
 ```javascript
 const signal = AbortSignal.timeout(3000);
@@ -187,13 +187,13 @@ if (!response.ok) {
 const order = await response.json();
 ```
 
-Ở runtime hỗ trợ, `AbortSignal.timeout(3000)` báo abort khi hết khoảng thời gian theo semantics của nền tảng. Đây là **giới hạn phía caller**; không sinh một HTTP `408` hay `504` nếu chưa có server/gateway trả status đó.
+In supported runtimes, `AbortSignal.timeout(3000)` signals abort upon expiry per platform semantics. This is a **caller-side limit**; it does not emit an HTTP `408` or `504` if no server/gateway returned that status.
 
-Timer trên browser không phải bộ định thời cứng: tab bị tạm dừng, main thread bận hoặc lifecycle khác có thể khiến callback/hủy bị trì hoãn theo runtime. Abort signal cũng không tự dừng một vòng lặp JavaScript đồng bộ hoặc tác vụ CPU đã chạy ngoài Fetch.
+Browser timers are not hard real-time schedulers: suspended tabs, busy main threads, or lifecycle events can delay callbacks/aborts per runtime. An abort signal also does not automatically interrupt a synchronous JavaScript loop or CPU work already running outside Fetch.
 
-## 6. Phân biệt user cancel với deadline trong JavaScript
+## 6. Distinguishing User Cancel from Deadlines in JavaScript
 
-Khi cùng một thao tác có cả **nút Hủy** và **deadline**, muốn hiển thị lý do chính xác thì cần phân biệt các nguồn signal. Trong môi trường hỗ trợ `AbortSignal.any()`:
+When one operation has both a **Cancel button** and a **deadline**, distinguishing the signal source lets you show accurate reasons. In environments supporting `AbortSignal.any()`:
 
 ```javascript
 async function fetchOrderWithCancel(userSignal) {
@@ -231,26 +231,26 @@ const promise = fetchOrderWithCancel(
   userController.signal
 );
 
-// Khi người dùng thực sự bấm nút:
+// When user actually clicks the button:
 userController.abort(new Error("user pressed cancel"));
 ```
 
-**Lưu ý:** `AbortSignal.any()` được hỗ trợ trong các môi trường tương đối mới, không phải mọi browser/runtime cũ. Có thể dùng `AbortController` kết hợp listener để tương thích, nhớ gỡ listener/timer sau thao tác.
+**Note:** `AbortSignal.any()` is supported in relatively recent environments, not all older browsers/runtimes. You can combine an `AbortController` with listeners for compatibility; remember to clean up listeners/timers afterward.
 
-Khi signal bị abort, `combinedSignal.reason` giúp **phân biệt nguyên nhân phía caller** nếu application đặt reason rõ ràng. Nhưng một lỗi network độc lập có thể xuất hiện đồng thời; vẫn cần telemetry/trace để xác định sự kiện nào xảy ra trước.
+When aborted, `combinedSignal.reason` helps **distinguish the caller-side cause** if the app sets clear reasons. Still, an independent network error can race concurrently; telemetry/traces remain essential to tell which event happened first.
 
-### Trường hợp ứng dụng phải xác nhận server đã hủy
+### When the Application Must Confirm Server Cancellation
 
-Nếu hủy một **job xử lý dài** chứ không chỉ hủy HTTP response, `controller.abort()` **không đủ**. Client cần gọi một **API cancel nghiệp vụ** riêng theo hợp đồng, ví dụ `POST /operations/op-874/cancel`, rồi theo dõi `GET /operations/op-874` để biết job đã `CANCELLED`, đang `CANCELLING` hay đã `SUCCEEDED`.
+If cancelling a **long-running job** rather than merely aborting an HTTP response, `controller.abort()` is **not enough**. The client must call a dedicated **business cancel API** per contract, e.g., `POST /operations/op-874/cancel`, and then follow `GET /operations/op-874` to learn whether the job became `CANCELLED`, is `CANCELLING`, or already `SUCCEEDED`.
 
-## 7. Java HttpClient: timeout và hủy future
+## 7. Java HttpClient: Timeouts and Cancelling Futures
 
-Java `java.net.http.HttpClient` (JDK 11+) có hai lối gọi phổ biến:
+Java `java.net.http.HttpClient` (JDK 11+) has two common invocation styles:
 
-- `send(request, bodyHandler)`: lời gọi đồng bộ có thể chặn thread; có thể bị `HttpTimeoutException` hoặc `InterruptedException` theo điều kiện API.
-- `sendAsync(request, bodyHandler)`: trả về `CompletableFuture<HttpResponse<T>>`; caller có thể hoàn thành nhánh gọi theo cancellation/timeout.
+- `send(request, bodyHandler)`: synchronous call that blocks the thread; can throw `HttpTimeoutException` or `InterruptedException` per API conditions.
+- `sendAsync(request, bodyHandler)`: returns `CompletableFuture<HttpResponse<T>>`; the caller can complete the calling branch via cancellation/timeout.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 import java.net.URI;
@@ -282,7 +282,7 @@ public final class AsyncCancellationClient {
                 HttpResponse.BodyHandlers.ofByteArray()
             );
 
-        // Minh họa người dùng ngừng chờ trong khi request chạy.
+        // Illustrates user stopping waiting while request runs.
         Thread.sleep(300);
         boolean cancelled = exchange.cancel(true);
         System.out.println("Future cancel requested=" + cancelled);
@@ -303,20 +303,20 @@ public final class AsyncCancellationClient {
 }
 ```
 
-**Điểm cần phân biệt:**
+**Points to separate:**
 
-- `exchange.cancel(true)` là **ý định hủy ở Java client**. Java HttpClient cố gắng cancel HTTP exchange theo semantics của JDK; việc đó có thể đóng underlying connection hoặc reset stream, **không bảo đảm** server ngừng xử lý ngay.
-- `CompletableFuture.cancel(true)` nói chung không bảo đảm interrupt mọi task phía sau; bản thân tham số `mayInterruptIfRunning` không có cùng tác dụng với một `FutureTask` đang chạy thread do bạn quản lý.
-- `HttpRequest.timeout` giới hạn một request theo API, không tự áp deadline end-to-end cho toàn chuỗi retry, việc parse và side effects ở backend.
-- Nếu exchange đã hoàn thành trước khi gọi `cancel`, `cancel` có thể trả `false`; **kết quả sớm và hủy tạo race**.
-- `BodyHandlers.ofByteArray()` thu body vào RAM; response lớn cần streaming và giới hạn byte.
-- Nếu kết nối HTTP/2 được tái sử dụng, cancellation có thể tác động tới stream trong khi các request khác còn sử dụng cùng connection; đừng tự khẳng định cả connection chắc chắn bị đóng.
+- `exchange.cancel(true)` expresses **cancellation intent in the Java client**. Java HttpClient attempts to cancel the HTTP exchange per JDK semantics; that can close the underlying connection or reset the stream, yet **does not guarantee** the server stops processing immediately.
+- `CompletableFuture.cancel(true)` in general does not guarantee interrupting arbitrary backing tasks; its `mayInterruptIfRunning` flag does not behave the same as a `FutureTask` running on a thread you control.
+- `HttpRequest.timeout` bounds one request per API; it does not impose an end-to-end deadline across retry chains, parsing, and backend side effects.
+- If the exchange completed before `cancel` is called, `cancel` may return `false`; **early completion and cancellation race**.
+- `BodyHandlers.ofByteArray()` pulls the body into RAM; large responses need streaming and byte limits.
+- If an HTTP/2 connection is reused, cancellation may affect the stream while other requests continue using the same connection; never assume the entire connection is definitely closed.
 
-Hostname `api.example.test` là ví dụ, không phải endpoint thực để thử không kiểm soát.
+Hostname `api.example.test` is illustrative, not a live endpoint for uncontrolled testing.
 
-## 8. Java `CompletableFuture.orTimeout` khác hủy công việc thật
+## 8. Java `CompletableFuture.orTimeout` Differs from Cancelling Real Work
 
-Một lỗi thiết kế phổ biến:
+A common design flaw:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -324,119 +324,119 @@ import java.util.concurrent.TimeUnit;
 
 CompletableFuture<String> result =
     CompletableFuture.supplyAsync(() -> {
-        // Có thể đang gọi DB/PSP hoặc xử lý chậm.
+        // May be calling DB/PSP or doing slow work.
         doBusinessWork();
         return "DONE";
     });
 
-// Hoàn tất future ngoại lệ nếu quá hạn:
+// Complete the future exceptionally if expired:
 result.orTimeout(3, TimeUnit.SECONDS);
 ```
 
-`orTimeout` giúp caller **không tiếp tục chờ kết quả như cũ**, nhưng **không có bảo đảm** `doBusinessWork()` đã bị hủy. Nếu nó dùng blocking I/O hoặc đang commit DB, việc hoàn tất future với `TimeoutException` không tự rollback transaction.
+`orTimeout` ensures the caller **stops waiting as before**, yet **offers no guarantee** that `doBusinessWork()` stopped. If it runs blocking I/O or is committing to a DB, completing the future with `TimeoutException` does not automatically roll back the transaction.
 
-Tương tự, với các wrapper dùng `Future.get(timeout)`, việc phương thức `get` ném `TimeoutException` **chỉ nói thread chờ đã hết hạn**. Task nền có thể vẫn chạy cho đến khi được hủy bằng cơ chế thực sự hỗ trợ.
+Similarly, for wrappers using `Future.get(timeout)`, `get` throwing `TimeoutException` **only means the waiting thread timed out**. The background task may continue running unless stopped via an actually supported cancellation mechanism.
 
-### Hai mức cleanup
+### Two Levels of Cleanup
 
-1. **Caller cleanup:** không chờ response, bỏ reference, đóng response stream nếu có và giải phóng local resources.
-2. **Worker/server cleanup:** ngừng chạy tác vụ, hủy downstream call, rollback khi hợp lệ, giải phóng connection DB, queue slot và lock.
+1. **Caller cleanup:** stop waiting on response, drop references, close response streams if any, release local resources.
+2. **Worker/server cleanup:** halt running tasks, cancel downstream calls, roll back when valid, release DB connections, queue slots, and locks.
 
-Mức thứ hai cần **mã ứng dụng, API thư viện và thiết kế transaction**. Không được xem một exception phía caller là bằng chứng cả hai mức đã diễn ra.
+The second level requires **application code, library APIs, and transaction design**. Never treat a caller-side exception as proof that both levels happened.
 
-## 9. HTTP/1.1: hủy có thể đóng connection nhưng không hoàn lại side effect
+## 9. HTTP/1.1: Cancellation Can Close the Connection Without Undoing Side Effects
 
-Ở HTTP/1.1 trên TCP, client có thể đóng socket hoặc làm connection không còn dùng được. Server có thể quan sát:
+In HTTP/1.1 over TCP, the client can close the socket or render the connection unusable. The server may observe:
 
-- EOF khi **đọc** request body;
-- `Connection reset by peer` khi đọc/ghi;
-- `Broken pipe` khi **ghi** response;
-- Một callback/framework event báo client disconnected, nếu stack hỗ trợ.
+- EOF while **reading** the request body;
+- `Connection reset by peer` on read/write;
+- `Broken pipe` while **writing** the response;
+- A callback/framework client-disconnected event, if supported by the stack.
 
-Nhưng khi server đã đọc đủ request và đang **chạy DB query không tương tác với socket**, client đóng connection không nhất thiết khiến handler nhận sự kiện ngay.
+However, once the server finished reading the request and is **running a DB query without touching the socket**, the client closing the connection does not automatically notify the handler immediately.
 
-### Ví dụ thời điểm phát hiện muộn
-
-```text
-t=0.0s  Server nhận đủ POST body
-t=0.2s  Server bắt đầu xử lý DB
-t=0.3s  Client đóng connection
-t=2.0s  DB commit
-t=2.1s  Server thử ghi response → Broken pipe
-```
-
-`Broken pipe` tại t=2.1s có thể là **thông báo đầu tiên server thấy về việc caller đã rời đi**, dù client đã đóng từ t=0.3s.
-
-**Không nên suy rằng `Connection: close` hay TCP FIN tự nói “hủy transaction”.** Đóng kết nối là việc ở transport; transaction ở database có lifecycle khác.
-
-### Request/response buffering ở proxy
-
-Nếu client gửi POST qua reverse proxy, proxy có thể đã buffer **toàn request body**. Client ngắt kết nối **sau khi proxy buffer xong** không có nghĩa upstream không nhận request; proxy có thể đã chuyển hoặc vẫn đang chuyển body tới backend.
-
-Ngược lại, khi request streaming không buffer, việc client ngắt giữa upload có thể khiến backend chỉ nhận body một phần. Mỗi proxy có policy khác nhau về việc tiếp tục upstream sau client disconnect, nên phải xem **cấu hình thực tế**.
-
-## 10. HTTP/2: hủy stream không đồng nghĩa hủy cả connection
-
-HTTP/2 multiplex nhiều stream trên một TCP/TLS connection:
+### Example of Late Detection
 
 ```text
-Connection HTTP/2
-  ├─ Stream 1: GET /products/42    → đang đọc
-  ├─ Stream 3: POST /orders        → caller hủy
-  └─ Stream 5: GET /profile        → vẫn có thể tiếp tục
+t=0.0s  Server receives complete POST body
+t=0.2s  Server starts DB work
+t=0.3s  Client closes connection
+t=2.0s  DB commits
+t=2.1s  Server tries writing response → Broken pipe
 ```
 
-Hủy stream có thể được biểu diễn bằng `RST_STREAM` với mã lỗi phù hợp, tùy bên gửi và nguyên nhân. Server có thể biết **stream đó** không còn cần thiết, nhưng:
+`Broken pipe` at t=2.1s may be the **first sign the server gets that the caller left**, even though the client closed at t=0.3s.
 
-- HTTP/2 stream reset **không tự là HTTP status `408`, `499` hay `504`**.
-- Connection không nhất thiết bị đóng; các stream khác có thể còn dùng chung.
-- Signal reset có thể đến khi handler đã commit hoặc khi downstream work vẫn đang chạy.
-- HTTP library/framework có thể chuyển reset thành exception/cancellation event **nếu được hỗ trợ**; không mặc định mọi handler Java được interrupt.
+**Do not assume `Connection: close` or TCP FIN means "abort transaction."** Closing a connection belongs to transport; database transactions follow a different lifecycle.
 
-Nếu response headers `201` đã tới nhưng stream bị reset giữa body, client **có status đã thấy nhưng body không hoàn chỉnh**. Tác dụng phụ cần được xác minh bằng operation ID/idempotency contract, không tự POST thêm.
+### Request/Response Buffering at Proxies
 
-## 11. HTTP/3 và QUIC: `RESET_STREAM`, `STOP_SENDING`, đóng connection
+If a client sends a POST through a reverse proxy, the proxy may already have buffered **the whole request body**. The client disconnecting **after proxy buffering finishes** does not mean upstream missed the request; the proxy may have forwarded it or still be forwarding it to the backend.
 
-HTTP/3 chạy trên QUIC/UDP và TLS 1.3 tích hợp, không dùng TCP FIN/RST theo cách HTTP/1.1.
+Conversely, with unbuffered streaming requests, a client disconnecting mid-upload can leave the backend with a partial body. Proxies differ in whether they continue upstream after client disconnect, so inspect the **actual configuration**.
 
-Tín hiệu có thể gồm:
+## 10. HTTP/2: Cancelling a Stream Does Not Mean Closing the Connection
 
-- **QUIC `RESET_STREAM`:** chấm dứt việc gửi trên một stream.
-- **QUIC `STOP_SENDING`:** yêu cầu peer ngừng gửi trên một stream.
-- **Connection close/idle timeout:** có thể ảnh hưởng nhiều stream.
-- **HTTP/3 stream completion:** kết thúc bình thường theo framing của HTTP/3.
+HTTP/2 multiplexes multiple streams over one TCP/TLS connection:
 
-Không được đồng nhất một `RESET_STREAM` với HTTP `504`. Nếu client muốn hủy response, implementation có thể dùng stream-control signals tương ứng, nhưng không có quy tắc “server bắt buộc rollback” chỉ từ những frame đó.
+```text
+HTTP/2 Connection
+  ├─ Stream 1: GET /products/42    → still reading
+  ├─ Stream 3: POST /orders        → caller cancels
+  └─ Stream 5: GET /profile        → can continue
+```
 
-Cũng như HTTP/2, một HTTP/3 connection có thể chở nhiều streams. Cancel một request không nhất thiết dừng các request còn lại. Khi debug, ghi **HTTP version, stream ID nếu có, cancellation reason, connection state và deadline** theo mức telemetry sản phẩm cho phép.
+Cancelling a stream can be signaled via `RST_STREAM` with an appropriate error code depending on sender and cause. The server learns **that stream** is no longer wanted, yet:
 
-## 12. Server nhận được cancellation không đồng nghĩa handler có thể dừng an toàn
+- An HTTP/2 stream reset is **not automatically HTTP status `408`, `499`, or `504`**.
+- The connection does not necessarily close; sibling streams can keep sharing it.
+- The reset signal can arrive after the handler committed or while downstream work still runs.
+- HTTP libraries/frameworks may translate resets into exceptions/cancellation events **if supported**; never assume every Java handler gets interrupted.
 
-Một server có thể:
+If `201` response headers arrived before the stream reset mid-body, the client **observed the status but got an incomplete body**. Side effects must be verified via operation ID/idempotency contract, never blindly re-POSTing.
 
-1. Không nhận được/không xử lý tín hiệu hủy;
-2. Biết connection đã đóng nhưng vẫn tiếp tục xử lý vì handler không kiểm tra;
-3. Cố gắng interrupt task nhưng tác vụ đang chạy không phản ứng;
-4. Hủy DB query chưa commit;
-5. Đã commit nên không thể “hủy” bằng việc trả ngược trạng thái;
-6. Đang gọi dịch vụ ngoài mà không có API cancellation;
-7. Đưa job vào queue rồi trả `202`, job độc lập với request ban đầu.
+## 11. HTTP/3 and QUIC: `RESET_STREAM`, `STOP_SENDING`, Connection Close
 
-Với **GET nặng chỉ đọc dữ liệu**, chủ động ngừng tác vụ có thể giúp tiết kiệm CPU/DB khi caller bỏ chờ. Với **POST/PUT có tác dụng phụ**, dừng tùy tiện giữa transaction/phân phối event có thể khiến trạng thái nửa chừng; đôi khi **nên hoàn tất một đoạn critical section ngắn và bền vững hóa kết quả** thay vì vội hủy theo socket.
+HTTP/3 runs over QUIC/UDP with integrated TLS 1.3, without HTTP/1.1-style TCP FIN/RST.
 
-### Ba câu hỏi trước khi bật “cancel on disconnect”
+Signals can include:
 
-- Đoạn công việc đang chạy **có an toàn để dừng** không?
-- Nếu dừng tại mốc đó, **transaction, lock, external provider và event** có trạng thái nhất quán không?
-- Nếu đã quá điểm commit, hệ thống **tra cứu/đối soát** ra sao để caller biết kết quả?
+- **QUIC `RESET_STREAM`:** stops sending on one stream.
+- **QUIC `STOP_SENDING`:** asks the peer to stop sending on one stream.
+- **Connection close/idle timeout:** can affect multiple streams.
+- **HTTP/3 stream completion:** normal completion per HTTP/3 framing.
 
-Chính sách đúng có thể khác theo route: `GET /search` ưu tiên hủy compute vô ích; `POST /payments` ưu tiên **idempotency và outcome tracking**; `GET /events` (SSE) ưu tiên đóng luồng và giải phóng subscription.
+Never equate `RESET_STREAM` with HTTP `504`. If a client wants to cancel a response, implementations use the corresponding stream-control signals, yet no rule says "the server must roll back" solely from those frames.
 
-## 13. Hủy hợp tác (*cooperative cancellation*) trong mã server
+Like HTTP/2, an HTTP/3 connection can carry multiple streams. Cancelling one request does not automatically halt remaining requests. When debugging, log **HTTP version, stream ID if available, cancellation reason, connection state, and deadline** within product telemetry bounds.
 
-Việc một thread nhận `interrupt` hoặc một callback báo “client gone” chỉ là **tín hiệu**. Để dừng công việc an toàn, server cần kiểm tra tín hiệu tại **những điểm có thể dừng** và làm cleanup có kiểm soát.
+## 12. Server Receiving Cancellation Does Not Mean Handler Can Safely Stop
 
-Ví dụ một token đơn giản trong Java 17:
+A server might:
+
+1. Not receive or not handle the cancellation signal;
+2. Notice the closed connection yet continue because the handler does not check;
+3. Try interrupting the task while running code ignores interrupts;
+4. Cancel an uncommitted DB query;
+5. Already have committed, making "undoing via status reversal" impossible;
+6. Be calling an external service lacking a cancellation API;
+7. Have queued a job and returned `202`, making the job independent of the initial request.
+
+For **heavy read-only GETs**, proactively halting work saves CPU/DB when the caller leaves. For **side-effecting POST/PUT**, abruptly stopping mid-transaction or mid-event-publish can leave inconsistent state; sometimes it is **better to finish a short critical section and persist the outcome** rather than racing socket closure.
+
+### Three Questions Before Enabling "Cancel on Disconnect"
+
+- Is the currently running work **safe to abort**?
+- If stopped at that point, do **transactions, locks, external providers, and events** stay consistent?
+- If past the commit point, how does the system **query/reconcile** so the caller learns the outcome?
+
+The right policy varies by route: `GET /search` prioritizes aborting wasted compute; `POST /payments` prioritizes **idempotency and outcome tracking**; `GET /events` (SSE) prioritizes closing the stream and freeing subscriptions.
+
+## 13. Cooperative Cancellation in Server Code
+
+A thread receiving an `interrupt` or a "client gone" callback is only a **signal**. To stop work safely, the server must check the signal at **safe stopping points** and perform controlled cleanup.
+
+Example simple token in Java 17:
 
 ```java
 import java.time.Duration;
@@ -468,53 +468,53 @@ final class WorkControl {
 }
 ```
 
-Sử dụng ở một tác vụ có thể chia nhỏ:
+Usage in a splittable task:
 
 ```java
 WorkControl control = new WorkControl();
 
-// Trong giai đoạn xử lý chưa commit:
+// During uncommitted processing phase:
 for (var batch : batches) {
     control.checkpoint();
     calculateBatch(batch);
     control.checkpoint();
 }
 
-// Sau khi xác minh có thể commit:
-// transaction và external side effects cần policy riêng.
-// Không coi checkpoint sau commit là cách rollback tự động.
+// Once ready to commit:
+// transactions and external side effects need their own policy.
+// Never treat post-commit checkpoints as automatic rollback.
 ```
 
-Đây là mã **minh họa cấu trúc**; `batches` và `calculateBatch` phụ thuộc ứng dụng. `AtomicBoolean` giúp một nguồn khác có thể yêu cầu hủy; nó **không tự nối với network disconnect**. Ứng dụng phải truyền tín hiệu từ framework/operation manager vào `requestCancel()`.
+This code is a **structural illustration**; `batches` and `calculateBatch` depend on the application. `AtomicBoolean` allows another source to request cancellation; it **does not automatically wire into network disconnects**. The app must forward signals from the framework/operation manager into `requestCancel()`.
 
-### Các điểm dừng phải được chọn cẩn thận
+### Stopping Points Must Be Chosen Carefully
 
-- **Trước khi lấy tài nguyên đắt:** kiểm tra deadline và cancel.
-- **Giữa các batch có thể rollback:** kiểm tra và giải phóng tài nguyên.
-- **Trước side effect ngoài hệ thống:** kiểm tra trạng thái/ủy quyền và idempotency.
-- **Trong transaction:** nếu cần hủy, dùng transaction rollback được xác minh; không tự thả thread ngay giữa đoạn cập nhật không an toàn.
-- **Sau điểm commit không thể đảo ngược:** ghi/đối soát kết quả đã commit; không đánh dấu `CANCELLED` chỉ vì token mới chuyển true.
+- **Before acquiring expensive resources:** check deadline and cancel.
+- **Between rollbackable batches:** check and release resources.
+- **Before external side effects:** verify state/authorization and idempotency.
+- **Inside transactions:** if cancelling, use verified transaction rollback; never drop a thread mid-unsafe-mutation.
+- **Past the point of no return:** record/reconcile the committed outcome; never mark `CANCELLED` merely because the token just flipped true.
 
-Đoạn code **không thể ngắt ngay** một lệnh I/O chặn trong JDBC hoặc HTTP client nếu driver không hỗ trợ cancellation/deadline. Cần kết hợp timeout của thư viện, cơ chế đóng/cancel tài nguyên phù hợp và giới hạn concurrency.
+This code **cannot instantly unblock** a blocking I/O call in JDBC or an HTTP client if the driver lacks cancellation/deadline support. Combine library timeouts, resource close/cancel mechanisms, and concurrency caps.
 
-### Thread interrupt không có nghĩa đã rollback
+### Thread Interrupt Does Not Mean Rolled Back
 
-Một `InterruptedException` có thể báo tác vụ đang ngủ/chờ bị interrupt, nhưng không cho biết DB transaction hoặc external API đã rollback. Với Java, khi bắt `InterruptedException` mà không xử lý triệt để, thường khôi phục interrupt flag bằng `Thread.currentThread().interrupt()` và thực hiện cleanup đúng contract.
+An `InterruptedException` signals a sleeping/waiting task was interrupted, not that a DB transaction or external API rolled back. In Java, when catching `InterruptedException` without propagating it directly, restore the interrupt flag via `Thread.currentThread().interrupt()` and perform contract cleanup.
 
-Đừng bắt `CancellationException` rồi luôn trả `"CANCELLED"` nếu trước đó đã ghi dữ liệu. **Trạng thái nghiệp vụ phải lấy từ hệ thống trạng thái bền vững**, không chỉ từ exception.
+Never catch `CancellationException` and unconditionally return `"CANCELLED"` if data was already written earlier. **Business state must come from the durable state store**, not from exceptions alone.
 
-## 14. JDBC/Database: hủy query và hủy transaction không phải một
+## 14. JDBC/Database: Cancelling a Query and Cancelling a Transaction Are Not Identical
 
-Ứng dụng server có thể muốn ngừng truy vấn DB khi client đã bỏ chờ. JDBC có các khả năng như:
+A server app may want to halt DB queries when a client stops waiting. JDBC offers features like:
 
-- `Statement.setQueryTimeout(seconds)`: giới hạn thời gian thực thi statement theo semantics driver.
-- `Statement.cancel()`: yêu cầu hủy statement đang chạy, nếu driver/DB hỗ trợ.
-- Transaction `rollback()`: cố gắng hoàn tác các thay đổi **chưa commit** thuộc transaction, nếu trạng thái transaction cho phép.
-- Driver/connection/socket timeouts: giới hạn thêm ở tầng truyền tải.
+- `Statement.setQueryTimeout(seconds)`: bounds statement execution time per driver semantics.
+- `Statement.cancel()`: requests cancelling a running statement, if driver/DB support it.
+- Transaction `rollback()`: attempts to undo **uncommitted** changes in the transaction, if transaction state permits.
+- Driver/connection/socket timeouts: additional limits at transport level.
 
-**Những cơ chế này không tương đương và không có bảo đảm universal về thời điểm hủy thực sự.** Hành vi cụ thể phụ thuộc JDBC driver, DBMS, transaction state và connection lifecycle.
+**These mechanisms are not equivalent and carry no universal guarantee on exact cancellation timing.** Actual behavior depends on JDBC driver, DBMS, transaction state, and connection lifecycle.
 
-### Ví dụ ranh giới transaction
+### Transaction Boundary Example
 
 ```java
 import java.sql.Connection;
@@ -541,8 +541,8 @@ static void updatePendingOrder(
             statement.executeUpdate();
         }
 
-        // Checkpoints/cancellation chỉ nên quyết định có
-        // tiếp tục trước khi gọi COMMIT trong pha có thể hủy.
+        // Checkpoints/cancellation should only decide whether
+        // to proceed before calling COMMIT in a cancellable phase.
         connection.commit();
         committed = true;
 
@@ -559,31 +559,31 @@ static void updatePendingOrder(
         try {
             connection.setAutoCommit(true);
         } catch (SQLException ignored) {
-            // Với connection pool: đánh dấu connection không
-            // an toàn nếu không thể khôi phục trạng thái.
+            // With connection pools: mark connection unsafe
+            // if state cannot be restored.
         }
     }
 }
 ```
 
-Đây là **minh họa một transaction JDBC**, không phải mẫu đầy đủ để dùng nguyên xi trong production. Trên hệ thống có connection pool, phải theo policy của pool để trả connection đúng trạng thái. Đặc biệt:
+This is a **JDBC transaction illustration**, not a complete pattern for production copy-paste. With connection pools, follow pool policies to return connections in a clean state. Specifically:
 
-- Nếu `commit()` **thực sự thành công** rồi client hủy, `rollback()` sau đó **không thể hoàn tác commit đã hoàn thành**.
-- Nếu **connection đứt trong lúc `commit()`** và client không nhận được acknowledgment, **kết quả commit có thể không xác định** đối với caller. Đừng tự ghi trạng thái `FAILED` hoặc retry transaction mù quáng.
-- `statement.cancel()` là yêu cầu hủy, không phải bằng chứng mọi hàng dữ liệu đã được hoàn tác.
-- Driver `setQueryTimeout` thường không phải deadline end-to-end của cả HTTP request, toàn transaction và xử lý sau query.
-- External side effect như PSP charge, email hoặc queue publish **không tự rollback** theo một JDBC transaction cục bộ.
+- If `commit()` **actually succeeded** before the client cancelled, a later `rollback()` **cannot undo the completed commit**.
+- If the **connection breaks during `commit()`** and the client receives no acknowledgment, the **commit outcome may be unknown** to the caller. Never blindly mark `FAILED` or retry the transaction.
+- `statement.cancel()` is a cancellation request, not proof that rows were reverted.
+- Driver `setQueryTimeout` is usually not an end-to-end deadline covering the entire HTTP request, full transaction, and post-query work.
+- External side effects like PSP charges, emails, or queue publishes **do not automatically roll back** with a local JDBC transaction.
 
-Một thiết kế tốt có **operation ID, transaction reference, unique constraints, trạng thái bền vững và reconciliation** khi outcome chưa chắc chắn.
+A solid design includes **operation IDs, transaction references, unique constraints, durable state, and reconciliation** for uncertain outcomes.
 
-## 15. Hủy HTTP request và API hủy nghiệp vụ phải là hai giao diện riêng
+## 15. Cancelling HTTP Requests and Business Cancel APIs Must Be Separate Interfaces
 
-Với job chạy lâu, nên phân biệt:
+For long-running jobs, separate:
 
-- **Đóng request/stream:** caller không muốn tiếp tục nhận response.
-- **Gửi yêu cầu hủy job:** nghiệp vụ yêu cầu server ngừng một operation đã được chấp nhận.
+- **Closing the request/stream:** caller no longer wants to keep receiving the response.
+- **Sending a job cancellation request:** business logic asks the server to stop an accepted operation.
 
-Một API minh họa:
+Illustrative API:
 
 ```http
 POST /operations/op-874/cancel HTTP/1.1
@@ -592,7 +592,7 @@ Accept: application/json
 Authorization: Bearer <token>
 ```
 
-Server có thể trả:
+Server may return:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -606,9 +606,9 @@ Cache-Control: no-store
 }
 ```
 
-`202` ở đây nghĩa là **yêu cầu hủy được chấp nhận để xử lý**; **không** có nghĩa công việc đã dừng hoàn toàn.
+`202` here means the **cancellation request was accepted for processing**; it does **not** mean the work has completely stopped.
 
-Client sau đó tra cứu:
+The client then polls/checks:
 
 ```http
 GET /operations/op-874 HTTP/1.1
@@ -616,7 +616,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Response có thể là:
+Response may be:
 
 ```http
 HTTP/1.1 200 OK
@@ -629,29 +629,29 @@ Content-Type: application/json
 }
 ```
 
-Các route, field và status là **API contract minh họa**, không phải chuẩn HTTP bắt buộc. Tùy nghiệp vụ, server có thể trả `200`, `202`, `204` hoặc `409` với semantics được định nghĩa rõ ràng.
+These routes, fields, and statuses are an **illustrative API contract**, not a mandatory HTTP standard. Depending on business rules, servers may return `200`, `202`, `204`, or `409` with clearly documented semantics.
 
-### Cancellation có thể thất bại vì quá muộn
+### Cancellation Can Fail Because It Arrived Too Late
 
-Đề nghị hủy có thể đến sau lúc operation chuyển `SUCCEEDED`:
+A cancel request may arrive after the operation already transitioned to `SUCCEEDED`:
 
 ```text
-t=1000 ms  Operation commit thành công
-t=1100 ms  Client gửi POST /operations/op-874/cancel
-t=1200 ms  Server trả kết quả: đã hoàn tất, không thể hủy
+t=1000 ms  Operation commits successfully
+t=1100 ms  Client sends POST /operations/op-874/cancel
+t=1200 ms  Server replies: already completed, cannot cancel
 ```
 
-Không được ghi operation `CANCELLED` chỉ vì client gửi lệnh cancel. Có thể trả representation `SUCCEEDED` hoặc một response conflict theo hợp đồng để caller biết kết quả thật.
+Never record an operation as `CANCELLED` merely because the client sent a cancel command. Return the `SUCCEEDED` representation or a documented conflict response so the caller learns the real outcome.
 
-### Hủy chưa chắc giống bồi hoàn
+### Cancellation Differs from Refunds/Reversals
 
-Trong thanh toán, **void authorization**, **refund**, **reversal** và **cancel một job chưa chạy** có tác dụng khác nhau. Một refund sau khi charge thành công là **một thao tác bù mới**, không phải “đi ngược thời gian” khiến charge ban đầu chưa từng có.
+In payments, **voiding an authorization**, **refunding**, **reversing**, and **cancelling an unstarted job** have distinct effects. A refund after a successful charge is **a new compensating operation**, not "turning back time" as though the original charge never happened.
 
-**Không triển khai `GET /operations/{id}/cancel` làm thao tác thay đổi trạng thái**: GET có safe semantics và có thể bị prefetch/cache. Dùng một method có side effects phù hợp như POST theo contract, kiểm tra authentication/authorization và chống người dùng hủy job của người khác.
+**Never implement `GET /operations/{id}/cancel` as a state-mutating action**: GET carries safe semantics and can be prefetched/cached. Use a side-effecting method like POST per contract, check authentication/authorization, and prevent users from cancelling someone else's jobs.
 
-## 16. State machine cho operation có cancellation
+## 16. State Machine for a Cancellable Operation
 
-Thay vì một boolean `cancelled`, hệ thống cần biểu diễn các trạng thái thật:
+Instead of a single `cancelled` boolean, the system should model actual states:
 
 ```mermaid
 stateDiagram-v2
@@ -672,32 +672,32 @@ stateDiagram-v2
     FAILED --> [*]
 ```
 
-**Cách hiểu các trạng thái:**
+**Understanding the states:**
 
-| State | Ý nghĩa | Client nên hiển thị |
+| State | Meaning | What client should display |
 |---|---|---|
-| `ACCEPTED` | Hệ thống đã nhận operation; chưa chắc chạy | “Đã tiếp nhận” |
-| `RUNNING` | Đang xử lý | “Đang xử lý” |
-| `CANCELLING` | Đã nhận ý định hủy, đang kiểm tra/dừng | “Đang yêu cầu hủy” |
-| `CANCELLED` | Đã xác nhận hủy theo contract | “Đã hủy” |
-| `SUCCEEDED` | Tác dụng nghiệp vụ được xác nhận thành công | “Đã hoàn tất” |
-| `FAILED` | Lỗi chắc chắn theo business contract | “Thất bại” |
-| `UNKNOWN` | Chưa xác định side effect bên ngoài | “Đang đối soát” |
+| `ACCEPTED` | System accepted operation; may not be running yet | "Accepted" |
+| `RUNNING` | Processing | "Processing" |
+| `CANCELLING` | Cancel intent received, checking/stopping | "Cancelling" |
+| `CANCELLED` | Cancellation confirmed per contract | "Cancelled" |
+| `SUCCEEDED` | Business effect confirmed successful | "Completed" |
+| `FAILED` | Definitive failure per business contract | "Failed" |
+| `UNKNOWN` | External side effect unconfirmed | "Verifying" |
 
-Không có yêu cầu rằng mọi hệ thống phải có đúng các tên state này. Điều quan trọng là **không gộp `CANCELLING` và `CANCELLED`**, cũng không gộp **`UNKNOWN` với `FAILED`**.
+There is no requirement that every system use these exact state names. What matters is **not conflating `CANCELLING` with `CANCELLED`**, nor **`UNKNOWN` with `FAILED`**.
 
-### Race giữa hủy và commit
+### Race Between Cancellation and Commit
 
 ```text
-Worker A: kiểm tra cancelRequested == false
-Client:  gửi yêu cầu cancel
-Worker A: commit vào DB
-Cancel handler: nhận thấy commit đã hoàn thành
+Worker A: checks cancelRequested == false
+Client:  sends cancel request
+Worker A: commits to DB
+Cancel handler: sees commit already finished
 ```
 
-Nếu hủy đến sau **điểm không thể đảo ngược**, state phải phản ánh kết quả thật. Để tránh race logic, server cần **atomic state transitions**, transaction/lock hoặc compare-and-swap với điều kiện tương ứng.
+If cancellation arrives past the **point of no return**, state must reflect the real outcome. To avoid logic races, the server needs **atomic state transitions**, transactions/locks, or compare-and-swap with matching conditions.
 
-Ví dụ pseudo-SQL:
+Pseudo-SQL example:
 
 ```sql
 UPDATE operations
@@ -706,33 +706,33 @@ WHERE operation_id = ?
   AND state = 'ACCEPTED';
 ```
 
-Lệnh này có thể hủy một operation **chưa được worker nhận** nếu cập nhật có hiệu lực và worker chỉ claim khi state còn ACCEPTED. Nhưng **không đủ** để hủy operation đã RUNNING hoặc side effect bên ngoài. Cần state machine và điều phối worker đúng; không chỉ một câu UPDATE.
+This statement can cancel an operation **not yet claimed by a worker** if the update succeeds and workers claim only when state is `ACCEPTED`. However, it is **insufficient** to cancel operations already `RUNNING` or holding external side effects. You need a full state machine and proper worker coordination, not just one `UPDATE`.
 
-### Chống hủy nhầm operation của người khác
+### Preventing Unauthorized Cross-Tenant Cancellations
 
-API cancel/status phải xác minh chủ thể sở hữu operation. `operationId` khó đoán **không thay thế authorization**. Kiểm tra tenant/user scope và không để client tùy ý hủy job backend chỉ bằng việc biết ID.
+Cancel/status APIs must verify operation ownership. An unguessable `operationId` **does not replace authorization**. Check tenant/user scope so clients cannot arbitrarily cancel backend jobs simply by knowing an ID.
 
-## 17. Reverse proxy/API gateway: client ngắt nhưng upstream có thể chạy
+## 17. Reverse Proxy/API Gateway: Client Disconnects, Upstream May Keep Running
 
-Một đường đi:
+A request path:
 
 ```text
 Browser --HTTPS--> CDN --HTTPS--> Reverse Proxy --HTTP--> Orders
 ```
 
-Mỗi hop có thể có connection/stream riêng. Khi browser hủy:
+Each hop can maintain its own connection/stream. When the browser cancels:
 
-1. CDN có thể nhận tín hiệu đóng/downstream reset.
-2. CDN **có thể** hủy hop tới reverse proxy; hoặc đã buffer request/response.
-3. Reverse proxy **có thể** hủy hop tới Orders; hoặc tiếp tục chờ upstream theo policy.
-4. Orders có thể nhận signal hủy, hoặc chỉ phát hiện khi ghi response.
-5. DB/PSP có thể tiếp tục dù Orders đã biết caller bỏ chờ.
+1. CDN may receive a close/downstream reset signal.
+2. CDN **may** cancel the hop to the reverse proxy, or may already have buffered request/response.
+3. Reverse proxy **may** cancel the hop to Orders, or continue waiting on upstream per policy.
+4. Orders may receive a cancel signal, or only discover it when writing the response.
+5. DB/PSP may continue even after Orders knows the caller stopped waiting.
 
-### Ví dụ NGINX: `proxy_ignore_client_abort`
+### NGINX Example: `proxy_ignore_client_abort`
 
-NGINX có directive `proxy_ignore_client_abort` trong HTTP proxy module. Nó điều khiển việc kết nối upstream được xử lý thế nào khi client đóng connection mà không đợi response, theo semantics NGINX.
+NGINX provides `proxy_ignore_client_abort` in the HTTP proxy module. It controls how the upstream connection is handled when the client closes the connection without waiting for a response, per NGINX semantics.
 
-Ví dụ minh họa, **không phải khuyến nghị áp nguyên xi lên production**:
+Illustrative example, **not recommended to copy straight into production**:
 
 ```nginx
 location /api/ {
@@ -744,27 +744,27 @@ location /api/ {
 }
 ```
 
-Với `proxy_ignore_client_abort off` (thường là mặc định trong NGINX HTTP proxy module), proxy không chủ động giữ upstream connection chỉ vì cần tiếp tục mặc dù client đã bỏ chờ. Với `on`, proxy có thể tiếp tục upstream exchange sau khi client đóng. **Không có cấu hình nào trong hai giá trị này bảo đảm Orders handler hoặc DB tự rollback**.
+With `proxy_ignore_client_abort off` (typically the default in NGINX's HTTP proxy module), the proxy does not intentionally hold the upstream exchange open after the client stops waiting. With `on`, the proxy can continue the upstream exchange after the client closes. **Neither value guarantees that the Orders handler or DB automatically rolls back.**
 
-Cần kiểm tra phiên bản, ingress controller, upstream connection reuse, buffering, streaming và error log của sản phẩm thực. Một ingress do platform quản lý có thể không cho phép cấu hình directive trực tiếp.
+Check your exact version, ingress controller, upstream connection reuse, buffering, streaming, and error logs. Platform-managed ingresses may restrict direct directive configuration.
 
-### Các timeout khác không giải quyết riêng cancellation
+### Other Timeouts Do Not Solve Cancellation on Their Own
 
-- `proxy_read_timeout` thường đo **khoảng giữa các lần đọc upstream**, không phải toàn deadline nghiệp vụ.
-- `proxy_request_buffering` ảnh hưởng việc proxy nhận đủ request body trước khi gửi tới upstream.
-- `proxy_buffering` ảnh hưởng việc giữ/chuyển response body.
-- `send_timeout` điều khiển chiều gửi response downstream theo semantics NGINX.
-- `keepalive_timeout` thường quản lý connection nhàn rỗi giữa các request, không phải giới hạn handler đang chạy.
+- `proxy_read_timeout` usually measures the **interval between reads from upstream**, not an entire business deadline.
+- `proxy_request_buffering` affects whether the proxy reads the full request body before forwarding upstream.
+- `proxy_buffering` affects holding/forwarding response bodies.
+- `send_timeout` governs sending responses downstream per NGINX semantics.
+- `keepalive_timeout` normally manages idle connections between requests, not running handler duration.
 
-Nếu proxy đã chuyển status `201`/`200` xuống client rồi upstream bị lỗi, proxy **không thể hồi tố thay status** thành `502`/`504` trong cùng response; nó có thể ngắt stream.
+If the proxy already forwarded `201`/`200` to the client before upstream fails, the proxy **cannot retroactively rewrite the status** to `502`/`504` in the same response; it may cut the stream.
 
-## 18. Streaming, SSE, upload và backpressure khi caller ngừng chờ
+## 18. Streaming, SSE, Uploads, and Backpressure When Caller Stops Waiting
 
-Không phải mọi request đều là JSON nhỏ.
+Not every request is a small JSON payload.
 
-### SSE/Event stream
+### SSE/Event Streams
 
-Một endpoint `text/event-stream` có thể được thiết kế giữ kết nối hàng phút hoặc hàng giờ:
+A `text/event-stream` endpoint can be designed to stay open for minutes or hours:
 
 ```http
 HTTP/1.1 200 OK
@@ -778,44 +778,44 @@ data: {"id":42,"state":"RUNNING"}
 
 ```
 
-Nếu browser đóng `EventSource` hoặc hủy stream, server nên giải phóng **subscription, producer và tài nguyên stream** theo framework. Tuy nhiên nếu một event đã kích hoạt task ghi dữ liệu, hủy stream SSE **không tự hủy task ấy**.
+If the browser closes `EventSource` or aborts the stream, the server should release **subscriptions, producers, and stream resources** per framework. However, if an event already triggered a data-writing task, closing the SSE stream **does not automatically cancel that task**.
 
-Phân biệt:
+Distinguish:
 
-- **Connection liveness:** heartbeat giúp kênh không bị xem là im lặng.
-- **Application progress:** có event hữu ích hay không.
-- **Operation cancellation:** yêu cầu tác vụ nền ngừng theo contract.
-- **Stream cancellation:** ngừng gửi thêm event cho subscriber này.
+- **Connection liveness:** heartbeats keep the channel from appearing silent.
+- **Application progress:** whether useful events arrive.
+- **Operation cancellation:** asking a background task to stop per contract.
+- **Stream cancellation:** stopping further event delivery to this subscriber.
 
-### Upload request body bị hủy
+### Aborted Request Body Uploads
 
-Khi người dùng hủy upload giữa chừng:
+When a user cancels an upload mid-way:
 
-- Server có thể đã lưu file tạm.
-- Server có thể nhận một số chunk và phải **xóa/quarantine partial upload** theo policy.
-- Ứng dụng không nên tự “publish” file khi body chưa hoàn chỉnh theo framing.
-- Multipart/form-data có boundary; không nhận đủ phần cuối chưa phải upload hoàn chỉnh.
-- Nếu API hỗ trợ resumable upload, cần **upload session ID, offset, validator và expiry** riêng; không ghép byte tùy tiện.
+- The server may already have written a temporary file.
+- The server may have received some chunks and must **delete/quarantine partial uploads** per policy.
+- Applications must never "publish" a file whose body is incomplete per framing.
+- `multipart/form-data` relies on boundaries; missing the final boundary means an incomplete upload.
+- If the API supports resumable uploads, you need dedicated **upload session IDs, offsets, validators, and expiry**, never stitching raw bytes blindly.
 
-### Download file bị hủy
+### Aborted File Downloads
 
-Với `GET /files/42`, client có thể đóng stream sau khi nhận 40% body. Backend có thể ngừng đọc file và giải phóng stream. Nhưng điều này **không có nghĩa file trên server bị xóa**.
+With `GET /files/42`, a client may close the stream after receiving 40% of the body. The backend may stop reading the file and free the stream. That **does not mean the file on the server was deleted**.
 
-Nếu muốn tải tiếp, dùng contract Range/`206 Partial Content`, `ETag`/`If-Range` và kiểm tra representation. File client đã nhận nửa chừng phải ở trạng thái **`.part`/incomplete**, không coi `200 OK` là tải xong.
+To resume later, use a Range/`206 Partial Content` contract, `ETag`/`If-Range`, and representation checks. A half-received client file must stay in **`.part`/incomplete** state, never marked complete merely due to `200 OK`.
 
-### Backpressure và stream lifetime
+### Backpressure and Stream Lifetime
 
-Một client đọc response chậm có thể khiến flow control tạm ngừng server gửi, nhất là HTTP/2/3. Một server thấy “không ghi được byte mới” chưa chắc do client đã cancel; có thể chỉ là backpressure. Chỉ giải phóng nguồn lực theo **signal và timeout được định nghĩa rõ**, không dựa vào suy đoán “không thấy byte = client hủy”.
+A slow-reading client can trigger flow control that temporarily pauses the server from sending, especially in HTTP/2/3. A server noticing "cannot write new bytes" cannot assume the client cancelled; it may simply be backpressure. Release resources only on **explicitly defined signals and timeouts**, rather than guessing "no bytes moving = client cancelled."
 
-## 19. Thực hành localhost: Java client hủy, counter của server vẫn tăng
+## 19. Localhost Practice: Java Client Cancels, Server Counter Still Increments
 
-Bài thử này chứng minh điều rất cụ thể: **một HTTP client có thể cancel lời gọi sau khi server đã thực hiện side effect đơn giản**, còn side effect vẫn tồn tại. Đây không phải một demo database transaction hay thanh toán thật.
+This test demonstrates something concrete: **an HTTP client can cancel a call after the server performed a simple side effect**, and the side effect remains. This is not a database transaction or real payment demo.
 
-Chỉ chạy trên **`127.0.0.1`** và môi trường phát triển.
+Run strictly on **`127.0.0.1`** in a dev environment.
 
-### Phần A: server Java mô phỏng công việc đã xảy ra
+### Part A: Java Server Simulating Completed Work
 
-Lưu vào `CancellationServerDemo.java` (JDK 17+):
+Save as `CancellationServerDemo.java` (JDK 17+):
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -839,13 +839,13 @@ public final class CancellationServerDemo {
                     return;
                 }
 
-                // Side effect DEMO xảy ra trước khi response được ghi.
+                // DEMO side effect occurs before response is written.
                 int value = created.incrementAndGet();
                 System.out.println(
                     "Server applied side effect, count=" + value
                 );
 
-                // Giả lập công việc chậm sau side effect.
+                // Simulate slow work after side effect.
                 Thread.sleep(2500);
 
                 byte[] body =
@@ -863,7 +863,7 @@ public final class CancellationServerDemo {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (IOException e) {
-                // Client có thể đã đóng connection.
+                // Client may already have closed the connection.
                 System.out.println(
                     "Response delivery failed: " +
                     e.getClass().getSimpleName()
@@ -900,22 +900,22 @@ public final class CancellationServerDemo {
         System.out.println(
             "Demo on http://127.0.0.1:8099"
         );
-        // Dừng thủ công bằng Ctrl+C sau khi thử.
+        // Stop manually with Ctrl+C after testing.
     }
 }
 ```
 
-Chạy ở terminal A:
+Run in terminal A:
 
 ```bash
 java --add-modules jdk.httpserver CancellationServerDemo.java
 ```
 
-Counter `created` được giữ **trong RAM** và cố ý tăng **trước** khi server ngủ 2,5 giây rồi gửi response. Đây chỉ là một side effect minh họa; không dùng counter RAM như hệ thống chống trùng/transaction production.
+The `created` counter stays **in RAM** and intentionally increments **before** the server sleeps 2.5 seconds and sends the response. This is purely an illustrative side effect; never use an in-RAM counter as production deduplication/transactions.
 
-### Phần B: Java client hủy sau khi server đã nhận request
+### Part B: Java Client Cancels After Server Received Request
 
-Lưu vào `CancellationClientDemo.java` (JDK 17+):
+Save as `CancellationClientDemo.java` (JDK 17+):
 
 ```java
 import java.net.URI;
@@ -969,8 +969,8 @@ public final class CancellationClientDemo {
                 HttpResponse.BodyHandlers.ofString()
             );
 
-        // Đợi có bằng chứng server đã tăng counter,
-        // không chỉ dựa vào Thread.sleep(100).
+        // Wait for evidence server incremented counter,
+        // rather than relying solely on Thread.sleep(100).
         int observed = before;
         for (int i = 0; i < 40; i++) {
             observed = count(client);
@@ -1005,34 +1005,34 @@ public final class CancellationClientDemo {
 }
 ```
 
-Chạy ở terminal B:
+Run in terminal B:
 
 ```bash
 java CancellationClientDemo.java
 ```
 
-**Điều cần quan sát:**
+**What to observe:**
 
-1. Client `GET /count` trước để lấy baseline.
-2. Client gửi `POST /work` bằng `sendAsync()`.
-3. Client polling `/count` tới khi thấy server **đã tăng counter**.
-4. Client gọi `pending.cancel(true)` khi response của `/work` còn đang chậm.
-5. Client kiểm tra lại `/count`. Counter **không tự giảm** chỉ vì client hủy HTTP exchange.
-6. Server **có thể** ghi lỗi khi gửi response nếu client đã đóng connection; log này không xóa side effect.
+1. Client calls `GET /count` first to record a baseline.
+2. Client sends `POST /work` via `sendAsync()`.
+3. Client polls `/count` until it sees the server **already incremented the counter**.
+4. Client calls `pending.cancel(true)` while `/work`'s response is still delayed.
+5. Client checks `/count` again. The counter **did not decrement** just because the client cancelled the HTTP exchange.
+6. The server **may** log a write error when sending the response if the client closed the connection; that log does not undo the side effect.
 
-Hành vi cụ thể của `cancel(true)` đối với connection/stream và việc log lỗi ở server có thể khác giữa JDK/OS/lần chạy. Nếu không quan sát side effect trước khi timeout polling, chương trình in **uncertain**, không tự khẳng định commit.
+Exact behavior of `cancel(true)` on connections/streams and server error logging varies across JDKs, OSes, and runs. If no side effect was observed before the polling loop timed out, the program prints **uncertain**, never assuming a commit.
 
-### Demo này chứng minh gì và không chứng minh gì?
+### What Does This Demo Prove and Not Prove?
 
-- **Chứng minh được:** client ngừng chờ/cancel future không phải cơ chế rollback một side effect server đã thực hiện.
-- **Không chứng minh:** mọi `POST` đều commit trước hủy, mọi DB transaction không bao giờ có thể cancel, hoặc giao thức HTTP không hỗ trợ reset stream.
-- **Không triển khai:** persistence, idempotency, authorization, retry production, timeout hard real-time hoặc backpressure phức tạp.
+- **Proves:** stopping waiting / cancelling a client future is not a rollback mechanism for a side effect already executed by the server.
+- **Does not prove:** every `POST` commits before cancellation, DB transactions can never be cancelled, or HTTP lacks stream resets.
+- **Does not implement:** persistence, idempotency, authorization, production retries, hard real-time timeouts, or complex backpressure.
 
-Vì thế phải giữ mô hình **caller wait state khác business operation state** khi xây API thật.
+Maintain the mental model **caller wait state differs from business operation state** when building real APIs.
 
-## 20. `curl`: timeout của công cụ và dữ liệu có thể đã được ghi
+## 20. `curl`: Tool Timeout While Data May Already Have Been Written
 
-Với server localhost demo đang chạy, có thể thử:
+With the localhost demo server running, you can test:
 
 ```bash
 curl --silent --show-error \
@@ -1043,43 +1043,43 @@ curl --silent --show-error \
   'http://127.0.0.1:8099/work'
 ```
 
-Sau đó kiểm tra:
+Then check:
 
 ```bash
 curl --silent --show-error \
   'http://127.0.0.1:8099/count'
 ```
 
-**Kỳ vọng minh họa:** curl có thể báo exit code **28** vì local transfer timeout trước response, nhưng counter vẫn tăng **nếu POST đã được server nhận**. Đây là ví dụ rõ ràng cho tình huống “caller timeout, server đã thực hiện một thao tác”.
+**Illustrative expectation:** curl can report exit code **28** due to a local transfer timeout before a response, yet the counter still increments **if the POST reached the server**. This cleanly illustrates "caller timed out, server already performed an operation."
 
-### Exit code không phải HTTP status
+### Exit Codes Are Not HTTP Statuses
 
-| `curl` kết quả | Diễn giải |
+| `curl` output | Interpretation |
 |---|---|
-| `exit=28 http=000` | Curl timeout trước khi có HTTP status phù hợp; `000` không phải HTTP status |
-| `exit=0 http=201` | Có response `201` đầy đủ theo curl; chưa nói gì về side effect ngoài contract |
-| `exit=0 http=504` | Gateway trả HTTP `504`; chưa chứng minh upstream chưa làm việc |
-| `exit=18 http=201` | Có thể status `201` đã tới nhưng body bị cắt |
-| `exit=56` | Có thể lỗi nhận dữ liệu network |
-| `exit=22 http=503` | Dùng fail-on-HTTP-status thích hợp như `--fail-with-body` và nhận `503` |
+| `exit=28 http=000` | Curl timed out before an applicable HTTP status; `000` is not an HTTP status |
+| `exit=0 http=201` | Complete `201` response per curl; says nothing about side effects beyond contract |
+| `exit=0 http=504` | Gateway returned HTTP `504`; does not prove upstream did no work |
+| `exit=18 http=201` | Status `201` likely arrived, body truncated |
+| `exit=56` | Likely failure receiving network data |
+| `exit=22 http=503` | Fail-on-HTTP-status option like `--fail-with-body` active and `503` received |
 
-Nếu `curl` bị kill hoặc tiến trình client bị đóng, cũng không được tự coi server chưa xử lý. Đây là cùng vấn đề **tín hiệu dừng ở caller khác trạng thái backend**.
+If `curl` is killed or the client process exits, you still cannot assume the server never processed the request. This is the same issue: **caller stop signal differs from backend state**.
 
-**Không dùng demo này để kích hoạt giao dịch thanh toán thật**. Chỉ gửi POST tới localhost hoặc API sandbox có quyền kiểm thử.
+**Never use this demo pattern to trigger real payment transactions**. Send POSTs only to localhost or authorized sandbox APIs.
 
-## 21. Retry và idempotency sau cancellation
+## 21. Retries and Idempotency After Cancellation
 
-Một caller có thể hủy vì người dùng bấm Cancel hoặc hết deadline, sau đó người dùng bấm **Thử lại**. Cần tách:
+A caller may cancel because the user clicked Cancel or a deadline expired, and later the user clicks **Retry**. Separate:
 
-- **Retry một attempt** thuộc **cùng operation**;
-- **Tạo operation mới** với ý định nghiệp vụ độc lập;
-- **Yêu cầu cancel operation cũ** trước khi tạo operation khác.
+- **Retrying an attempt** within the **same operation**;
+- **Creating a new operation** with an independent business intent;
+- **Requesting cancellation of the old operation** before creating another.
 
-Theo RFC 9110, `GET` và `HEAD` là safe và idempotent; `PUT`, `DELETE` có idempotent semantics; `POST` không được bảo đảm idempotent. Thực tế còn phụ thuộc hợp đồng và implementation.
+Per RFC 9110, `GET` and `HEAD` are safe and idempotent; `PUT` and `DELETE` have idempotent semantics; `POST` is not guaranteed idempotent. Actual behavior also depends on contract and implementation.
 
-### Với POST tạo đơn/thanh toán
+### For Order/Payment POSTs
 
-Một cơ chế hợp đồng phổ biến là stable `Idempotency-Key`:
+A common contract mechanism is a stable `Idempotency-Key`:
 
 ```http
 POST /payments HTTP/1.1
@@ -1090,38 +1090,38 @@ Content-Type: application/json
 {"orderId":"O-42","amountMinor":1999}
 ```
 
-Sau khi client hủy chờ, nếu cần phát lại cùng **ý định thanh toán**, **không sinh key mới**. Chỉ retry **cùng key** khi server **thực sự hỗ trợ idempotency**, scope/retention còn hiệu lực, payload không đổi, có quota/deadline và đối soát hợp lệ.
+After the client stops waiting, if replaying the same **payment intent**, **do not generate a new key**. Replay the **same key** only when the server **actually supports idempotency**, scope/retention are valid, payload is unchanged, quota/deadline remain, and reconciliation applies.
 
-Header tự nó **không** buộc server chống trùng. Backend cần atomic claim/unique constraint, payload fingerprint, trạng thái `PENDING/UNKNOWN/SUCCEEDED/FAILED` và cơ chế xử lý crash giữa external side effect và lưu kết quả.
+The header itself **does not** force deduplication on the server. The backend needs atomic claim/unique constraints, payload fingerprinting, `PENDING/UNKNOWN/SUCCEEDED/FAILED` states, and crash recovery between external side effects and result storage.
 
-### Hủy trước rồi thử lại ngay có đủ không?
+### Is Cancelling First and Immediately Retrying Enough?
 
-Không. Với nghiệp vụ có tác dụng phụ:
+No. For side-effecting business operations:
 
 ```text
-Client: hủy chờ POST A
-Client: gửi POST B với key mới
-Server: A vẫn đang chạy hoặc đã commit
-Server: B cũng được nhận
+Client: aborts waiting on POST A
+Client: sends POST B with a new key
+Server: A is still running or already committed
+Server: B is also accepted
 ```
 
-Dù client đã thấy cả hai lời gọi “không còn chạy” ở giao diện, server có thể thực hiện **hai operation**. Nếu người dùng muốn bỏ thao tác cũ, cần **API cancel nghiệp vụ + xác nhận trạng thái**, hoặc thiết kế nghiệp vụ xử lý các operation xung đột trong cùng resource.
+Even though the UI saw neither call "still running," the server may execute **two operations**. If the user wants to discard the old operation, you need a **business cancel API + state confirmation**, or domain logic that handles conflicting operations on the same resource.
 
-### Một deadline chung
+### Shared Deadline
 
 ```text
 Total interaction budget: 3000 ms
-Attempt 1: 1500 ms rồi hủy do timeout
+Attempt 1: 1500 ms then aborted due to timeout
 Status query: 300 ms
 Backoff: 200 ms
-Remaining: 1000 ms trước margin
+Remaining: 1000 ms before margin
 ```
 
-Không cấp thêm 3 giây mới cho một attempt nếu mục tiêu là hoàn thành cùng tương tác trong deadline tổng. Với operation phải đối soát nhiều phút, chuyển sang **workflow async riêng** có TTL/cadence rõ ràng, không giữ HTTP request đồng bộ vô hạn.
+Do not grant a fresh 3 seconds to an attempt if the goal is finishing the same user interaction inside the overall deadline. For operations needing minutes of reconciliation, switch to a **separate async workflow** with clear TTL/cadence rather than holding a synchronous HTTP request open indefinitely.
 
-## 22. Logging, tracing và biết “bên nào đã hủy”
+## 22. Logging, Tracing, and Knowing "Which Side Cancelled"
 
-Một hệ thống nhiều hop nên ghi **một timeline chung** có operation ID và request/trace ID:
+A multi-hop system should record a **shared timeline** carrying operation ID and request/trace ID:
 
 ```text
 client:
@@ -1148,188 +1148,188 @@ orders:
   response_delivery_to_client=unknown
 ```
 
-Đây là **schema log minh họa**, không phải headers chuẩn. Nếu chỉ nhìn một dòng `client_result=aborted`, không thể kết luận `business_state=CANCELLED`.
+This is an **illustrative log schema**, not standard headers. Looking only at `client_result=aborted`, you cannot conclude `business_state=CANCELLED`.
 
-### Các trường cần phân biệt
+### Fields to Distinguish
 
-| Trường | Dùng để biết |
+| Field | Used to know |
 |---|---|
 | `cancel_initiator` | User, deadline, caller shutdown, proxy, server |
-| `cancel_requested_at` | Ý định hủy xuất hiện khi nào? |
-| `cancel_observed_at` | Hop/server quan sát tín hiệu khi nào? |
-| `cancel_effective_at` | Có lúc nào nghiệp vụ thực sự dừng không? |
-| `operation_id` / idempotency reference | Một ý định qua nhiều attempts |
-| `trace_id` / `request_id` | Kết nối client–gateway–server |
-| `request_body_complete` | Server nhận đủ request chưa? |
-| `response_headers_sent` / `http_status` | Status đã được gửi/nhận hay chưa? |
-| `response_body_complete` | Response truyền xong hay bị cắt? |
-| `db_commit_confirmed` | Có bằng chứng commit hay vẫn UNKNOWN? |
-| `business_state` | RUNNING/CANCELLING/CANCELLED/SUCCEEDED/FAILED/UNKNOWN |
-| `upstream_cancel_requested` | Proxy có thử cancel upstream không? |
-| `resource_release_ms` | Bao lâu để giải phóng thread/DB/stream sau cancel? |
+| `cancel_requested_at` | When cancellation intent appeared? |
+| `cancel_observed_at` | When the hop/server observed the signal? |
+| `cancel_effective_at` | Did business work actually stop, and when? |
+| `operation_id` / idempotency ref | One intent across multiple attempts |
+| `trace_id` / `request_id` | Links client–gateway–server |
+| `request_body_complete` | Did server receive full request? |
+| `response_headers_sent` / `http_status` | Was status sent/received? |
+| `response_body_complete` | Did response finish transferring or truncate? |
+| `db_commit_confirmed` | Is there commit proof or is it still `UNKNOWN`? |
+| `business_state` | `RUNNING`/`CANCELLING`/`CANCELLED`/`SUCCEEDED`/`FAILED`/`UNKNOWN` |
+| `upstream_cancel_requested` | Did proxy attempt cancelling upstream? |
+| `resource_release_ms` | How long to free threads/DB/streams after cancel? |
 
-**Một log “response sent” không phải bằng chứng client đã đọc đủ body.** Tương tự, client log “cancelled” không phải bằng chứng backend đã rollback. Hãy dùng **waterfall tracing**, nối sự kiện theo timestamp với clock skew được xét, không cộng duration của các span lồng nhau.
+**A "response sent" log does not prove the client read the full body.** Likewise, a client "cancelled" log does not prove the backend rolled back. Use **waterfall tracing**, aligning events by timestamp with clock skew considered, without summing nested span durations.
 
-### Đừng log bí mật
+### Never Log Secrets
 
-Tránh log raw `Authorization`, cookie, card data, full query chứa token, payload thanh toán hoặc key có thể đóng vai trò secret. Lưu route template, operation reference đã được bảo vệ, exception type và trạng thái nghiệp vụ đủ cho chẩn đoán.
+Avoid logging raw `Authorization`, cookies, card data, full queries containing tokens, payment payloads, or keys that act as secrets. Logging route templates, protected operation references, exception types, and business states suffices for diagnosis.
 
-## 23. Bảng kiểm thử cancellation nhiều tầng
+## 23. Multi-Layer Cancellation Test Matrix
 
-Các bài thử nên chạy trong **localhost/staging hoặc môi trường được phép**, không cố tình ngắt kết nối, bắn slow requests hay phá giao dịch thật.
+Run tests in **localhost/staging or authorized environments**; never deliberately drop connections, blast slow requests, or disrupt real transactions.
 
-| Kịch bản | Khi hủy | Điều cần xác minh |
+| Scenario | When cancelled | What to verify |
 |---|---|---|
-| **A. Trước DNS/connect** | Caller abort rất sớm | Không tự tạo HTTP status |
-| **B. Trong TCP/TLS handshake** | Local timeout/cancel | Không gán `408`/`504` nếu chưa có response |
-| **C. Đang upload body** | Đóng client giữa request | Backend nhận đủ hay partial? Có file tạm cần cleanup? |
-| **D. Sau khi server nhận body** | Hủy trước xử lý | Server có cooperative cancellation không? |
-| **E. Trong DB query read-only** | Client rời đi | JDBC cancel/timeout có giải phóng query không? |
-| **F. Sau DB commit** | Client abort trước response | Business state vẫn SUCCEEDED |
-| **G. Trong external PSP call** | Server nhận cancel | Outcome UNKNOWN và reconciliation thay vì rollback giả |
-| **H. Response headers đã tới** | Hủy giữa body | Status đã biết, body incomplete |
-| **I. HTTP/2 stream reset** | Hủy một stream | Stream khác trên connection vẫn có thể tiếp tục |
-| **J. HTTP/3 stream cancel** | QUIC stream bị dừng | Không tự sinh HTTP `504` |
-| **K. Gateway buffering** | Client đóng sau upload | Upstream có thể vẫn nhận request đã buffer |
-| **L. Gateway cancel propagation** | Client disconnect | Kiểm tra upstream task/DB có thực dừng không |
-| **M. SSE subscriber hủy** | EventSource/stream đóng | Subscription được giải phóng, job nền không mặc định hủy |
-| **N. Client timeout rồi retry POST** | Retry giữ hay đổi key? | Không tạo duplicate operation |
-| **O. Cancel API race với commit** | Cancel đến ngay trước/sau commit | Terminal state đúng, không báo CANCELLED sai |
-| **P. Server restart sau cancel** | Operation PENDING/UNKNOWN | Recovery và reconciliation |
-| **Q. Cancel không được phép** | User A hủy job user B | Authorization chặn |
-| **R. Deadline nhiều hop** | Caller đã hết budget | Các downstream không giữ việc vô ích quá policy |
+| **A. Before DNS/connect** | Very early caller abort | No fabricated HTTP status |
+| **B. During TCP/TLS handshake** | Local timeout/cancel | Do not assign `408`/`504` without a response |
+| **C. During body upload** | Client closes mid-request | Did backend receive full or partial? Cleanup temp files? |
+| **D. After server receives body** | Cancel before processing | Does server implement cooperative cancellation? |
+| **E. During read-only DB query** | Client leaves | Do JDBC cancel/timeouts free the query? |
+| **F. After DB commit** | Client aborts before response | Business state stays `SUCCEEDED` |
+| **G. During external PSP call** | Server receives cancel | State becomes `UNKNOWN` + reconciliation instead of fake rollback |
+| **H. Response headers arrived** | Abort mid-body | Status known, body incomplete |
+| **I. HTTP/2 stream reset** | Cancel one stream | Sibling streams on connection can continue |
+| **J. HTTP/3 stream cancel** | QUIC stream stopped | Does not synthesize HTTP `504` |
+| **K. Gateway buffering** | Client closes after upload | Upstream may still receive buffered request |
+| **L. Gateway cancel propagation** | Client disconnects | Check whether upstream task/DB actually stops |
+| **M. SSE subscriber cancels** | EventSource/stream closed | Subscription freed, background job does not auto-cancel |
+| **N. Client timeout then retry POST** | Retry keeps or rotates key? | No duplicate operation created |
+| **O. Cancel API races commit** | Cancel arrives near commit | Accurate terminal state, never falsely reports `CANCELLED` |
+| **P. Server restarts after cancel** | Operation `PENDING`/`UNKNOWN` | Recovery and reconciliation work |
+| **Q. Unauthorized cancel** | User A cancels User B's job | Authorization blocks it |
+| **R. Multi-hop deadline** | Caller exhausted budget | Downstream avoids wasted work past policy |
 
-### Cách kết luận từ test
+### How to Draw Conclusions from Tests
 
-Không chỉ kiểm tra `future.isCancelled()` hoặc UI không còn spinner. Với mỗi ca, hãy đối chiếu:
+Do not only check `future.isCancelled()` or verify the UI spinner vanished. For each case, cross-check:
 
-1. Caller đã **ngừng chờ** lúc nào?
-2. Có HTTP response status nào thật sự tới không?
-3. Gateway có **gửi/nhận cancel upstream** không?
-4. Backend có thấy tín hiệu và **dừng một phần công việc** không?
-5. DB/PSP có **commit hoặc side effect** gì chưa?
-6. Worker/connection/stream/lock có được **giải phóng** không?
-7. Client có thể **tra cứu trạng thái cuối cùng** bằng ID ổn định không?
+1. When did the caller **stop waiting**?
+2. Did any real HTTP response status arrive?
+3. Did the gateway **send/receive upstream cancellation**?
+4. Did the backend observe the signal and **stop partial work**?
+5. Did the DB/PSP **commit or emit side effects**?
+6. Were workers/connections/streams/locks **released**?
+7. Can the client **look up final state** via a stable ID?
 
-## 24. Những sai lầm phổ biến
+## 24. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why it is wrong | Right approach |
 |---|---|---|
-| `AbortController.abort()` = “server hủy đơn” | Chỉ là hủy phía caller/HTTP exchange | API cancellation + status tracking |
-| Java `future.cancel(true)` luôn interrupt server | Remote server không dùng thread của client | Cooperative cancellation + transport signaling |
-| `orTimeout()` tự dừng task nền | Future timeout không bảo đảm dừng side effect | Token/deadline/driver cancellation |
-| HTTP/2 `RST_STREAM` = HTTP 504 | Stream reset khác status response | Ghi đúng protocol signal |
-| NGINX `proxy_ignore_client_abort off` bảo đảm DB rollback | Proxy chỉ điều khiển upstream exchange | Server/DB cancellation policy riêng |
-| Client đã đóng nên không cần kiểm tra commit | Side effect có thể đã xảy ra | Idempotency/reconciliation |
-| `Broken pipe` là nguyên nhân nghiệp vụ thất bại | Có thể là hậu quả client hủy trước | Đối chiếu timeline/cause |
-| Ghi `CANCELLED` ngay khi nhận nút Hủy | Commit có thể đã hoàn thành | `CANCELLING` rồi xác nhận state |
-| `202` từ cancel endpoint nghĩa chắc đã ngừng | 202 chỉ xác nhận tiếp nhận xử lý | GET status tới terminal state |
-| Hủy sau commit coi như rollback | Commit là mốc bền vững | Compensation/refund nếu contract hỗ trợ |
-| Mỗi retry POST tạo key mới | Có thể tạo hai operation | Stable operation/idempotency key |
-| Hủy request SSE đồng nghĩa hủy job nền | Stream là subscription, không phải job | Cancel job riêng theo contract |
-| Không đóng body stream khi bỏ đọc | Lãng phí connection/resource | Close/cancel stream theo library |
-| Cancel DB query nhưng quên transaction cleanup | Lock/connection có thể vẫn giữ | Rollback khi hợp lệ, giải phóng resources |
-| Đặt deadline client 3s rồi để DB chạy 30s | Lãng phí và cascade failure | Remaining budget + local caps |
-| Chỉ tin client error log | Không thấy commit phía server | Trace + operation status |
-| Cho user hủy operation của tenant khác | Lỗi quyền nghiêm trọng | Authenticate + authorize cancel/status |
+| `AbortController.abort()` = "server cancelled order" | Only cancels caller/HTTP exchange | Business cancel API + status tracking |
+| Java `future.cancel(true)` interrupts server | Remote server does not run on client thread | Cooperative cancellation + transport signaling |
+| `orTimeout()` stops background tasks | Future timeout does not guarantee halting side effects | Tokens/deadlines/driver cancellation |
+| HTTP/2 `RST_STREAM` = HTTP 504 | Stream reset differs from response status | Log exact protocol signal |
+| NGINX `proxy_ignore_client_abort off` rolls back DB | Proxy only controls upstream exchange | Separate server/DB cancellation policies |
+| Client closed, so no need to check commit | Side effects may already have happened | Idempotency/reconciliation |
+| `Broken pipe` caused business failure | May be consequence of client cancelling first | Compare timelines/causes |
+| Recording `CANCELLED` immediately on Cancel click | Commit may already have finished | `CANCELLING` then confirm state |
+| `202` from cancel endpoint means stopped | `202` only confirms acceptance for processing | GET status until terminal state |
+| Post-commit cancel treated as rollback | Commit is durable | Compensation/refund if contract supports |
+| Every POST retry generates a new key | Can create two operations | Stable operation/idempotency key |
+| Cancelling SSE request cancels background job | Stream is a subscription, not the job | Cancel job separately per contract |
+| Not closing body stream when abandoning reads | Leaks connections/resources | Close/cancel stream per library |
+| Cancelling DB query without transaction cleanup | Locks/connections can stay held | Roll back when valid, free resources |
+| Client deadline 3s while DB runs 30s | Wastes resources and risks cascading failures | Remaining budget + local caps |
+| Trusting only client error logs | Misses server-side commits | Traces + operation status |
+| Allowing users to cancel another tenant's job | Serious authorization flaw | Authenticate + authorize cancel/status |
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Exercises
 
-**Câu 1.** Người dùng bấm Hủy, JavaScript gọi `controller.abort()`. Có chắc server chưa tạo đơn không?
+**Question 1.** User clicks Cancel and JavaScript calls `controller.abort()`. Is it certain the server did not create the order?
 
-**Đáp án:** Không. Abort signal ở phía gọi không tự xác nhận backend chưa nhận hoặc chưa commit.
+**Answer:** No. Caller-side abort signals do not confirm the backend never received or committed.
 
-**Câu 2.** Java `CompletableFuture.orTimeout(3, SECONDS)` ném timeout. Có chắc tác vụ `supplyAsync` đã dừng không?
+**Question 2.** Java `CompletableFuture.orTimeout(3, SECONDS)` throws timeout. Is the `supplyAsync` task guaranteed to have stopped?
 
-**Đáp án:** Không. Future có thể hoàn tất ngoại lệ trong khi task nền vẫn chạy.
+**Answer:** No. The future can complete exceptionally while the background task keeps running.
 
-**Câu 3.** Client đã nhận `201 Created` nhưng body JSON bị cắt sau khi hủy. Có nên POST lại đơn với key mới không?
+**Question 3.** Client received `201 Created` before the JSON body truncated after cancellation. Should it re-POST the order with a new key?
 
-**Đáp án:** Không tự động. Nên tra cứu bằng operation/resource ID hoặc idempotency contract để tránh trùng.
+**Answer:** Not automatically. Query by operation/resource ID or idempotency contract to avoid duplicates.
 
-**Câu 4.** Server nhận `POST` đủ body, bắt đầu query DB, caller đóng TCP connection. Server có luôn nhận ngay `InterruptedException` không?
+**Question 4.** Server receives full `POST` body, starts DB query, caller closes TCP connection. Does the server always get `InterruptedException` immediately?
 
-**Đáp án:** Không. Handler có thể chỉ biết lúc đọc/ghi network, hoặc khi framework truyền cancellation; JDBC query có thể tiếp tục.
+**Answer:** No. The handler may only find out on network read/write or if the framework propagates cancellation; the JDBC query may keep running.
 
-**Câu 5.** HTTP/2 hủy một stream bằng `RST_STREAM`. Có bắt buộc đóng các stream khác cùng connection không?
+**Question 5.** HTTP/2 cancels a stream with `RST_STREAM`. Must it close other streams on the same connection?
 
-**Đáp án:** Không. Một stream có thể hủy độc lập với các stream còn lại.
+**Answer:** No. One stream can cancel independently of remaining streams.
 
-**Câu 6.** QUIC `STOP_SENDING` có phải HTTP `504 Gateway Timeout` không?
+**Question 6.** Is QUIC `STOP_SENDING` equivalent to `504 Gateway Timeout`?
 
-**Đáp án:** Không. Đây là tín hiệu của QUIC stream, không phải HTTP status.
+**Answer:** No. It is a QUIC stream signal, not an HTTP status.
 
-**Câu 7.** Vì sao `Statement.cancel()` không bảo đảm transaction đã rollback?
+**Question 7.** Why doesn't `Statement.cancel()` guarantee the transaction rolled back?
 
-**Đáp án:** Nó yêu cầu hủy statement theo driver/DB; transaction có lifecycle/commit riêng, kết quả hủy có thể không chắc chắn.
+**Answer:** It requests statement cancellation per driver/DB; transactions have separate lifecycles/commits, and cancellation outcomes can be uncertain.
 
-**Câu 8.** Payment đã commit ở t=1.0s. Cancel request tới ở t=1.2s. Server có nên báo payment `CANCELLED` không?
+**Question 8.** Payment committed at t=1.0s. Cancel request arrives at t=1.2s. Should the server report the payment as `CANCELLED`?
 
-**Đáp án:** Không nếu cancellation không thể hoàn tác commit. Cần báo trạng thái thật `SUCCEEDED` hoặc quy trình refund/compensation riêng.
+**Answer:** Not if cancellation cannot undo the commit. Report the true state `SUCCEEDED` or use a separate refund/compensation workflow.
 
-**Câu 9.** `POST /operations/op-1/cancel` trả `202 Accepted`. Có thể hiển thị “Đã hủy hoàn toàn” ngay không?
+**Question 9.** `POST /operations/op-1/cancel` returns `202 Accepted`. Can the UI immediately show "Fully cancelled"?
 
-**Đáp án:** Không. `202` chỉ biểu thị đã chấp nhận yêu cầu xử lý; cần GET operation status hoặc xác nhận theo contract.
+**Answer:** No. `202` only means the request was accepted for processing; poll operation status or confirm per contract.
 
-**Câu 10.** `GET /operations/op-1/cancel` có phù hợp safe semantics của GET nếu nó thực sự dừng job không?
+**Question 10.** Does `GET /operations/op-1/cancel` align with safe GET semantics if it actually stops the job?
 
-**Đáp án:** Không. GET không nên có tác dụng thay đổi trạng thái do client chủ định. Dùng method có side effects phù hợp như POST theo contract.
+**Answer:** No. GET should not cause client-intended state mutations. Use a side-effecting method like POST per contract.
 
-**Câu 11.** Client hủy một subscription SSE. Job tạo event có nhất thiết bị hủy không?
+**Question 11.** Client cancels an SSE subscription. Must the background event-producing job be cancelled?
 
-**Đáp án:** Không. Đóng stream/subscriber khác với hủy job nghiệp vụ nền.
+**Answer:** No. Closing a stream/subscriber differs from cancelling the background business job.
 
-**Câu 12.** Proxy đã buffer toàn bộ POST body rồi browser ngắt kết nối. Backend có thể vẫn nhận request không?
+**Question 12.** Proxy buffered the entire POST body, then the browser disconnected. Can the backend still receive the request?
 
-**Đáp án:** Có. Proxy có thể đã forward hoặc tiếp tục upstream tùy cấu hình và thời điểm.
+**Answer:** Yes. The proxy may have forwarded it or continue upstream depending on config and timing.
 
-**Câu 13.** NGINX có `proxy_ignore_client_abort`. Giá trị `off` có tự rollback database của upstream không?
+**Question 13.** NGINX has `proxy_ignore_client_abort`. Does `off` automatically roll back the upstream database?
 
-**Đáp án:** Không. Directive chỉ ảnh hưởng upstream exchange/connection theo NGINX; server/DB phải tự quản lý cancellation.
+**Answer:** No. That directive only affects the upstream exchange/connection per NGINX; server/DB must manage cancellation themselves.
 
-**Câu 14.** Java HttpClient `sendAsync` đã hoàn tất response trước khi caller gọi `cancel(true)`. Lệnh cancel có chắc thành công không?
+**Question 14.** Java HttpClient `sendAsync` finishes the response just before the caller invokes `cancel(true)`. Is cancel guaranteed to succeed?
 
-**Đáp án:** Không. Completion và cancellation có race; cancel có thể trả `false` nếu future đã hoàn tất.
+**Answer:** No. Completion and cancellation race; `cancel` may return `false` if the future already completed.
 
-**Câu 15.** Tại sao không tạo UUID mới cho mỗi lần thử lại của một payment?
+**Question 15.** Why shouldn't you generate a new UUID for each retry of a single payment?
 
-**Đáp án:** Một operation ID/idempotency key ổn định giúp server phát hiện các attempts của cùng ý định và ngăn side effect trùng theo hợp đồng.
+**Answer:** A stable operation ID/idempotency key lets the server recognize attempts of the same intent and block duplicate side effects per contract.
 
-**Câu 16.** Client bị timeout sau khi backend nhận request nhưng trước khi response. Có thể ghi `http_status=504` trong log client không?
+**Question 16.** Client times out after backend received the request yet before any response. Should client logs record `http_status=504`?
 
-**Đáp án:** Chỉ nếu thật sự nhận response 504 từ gateway/proxy. Local timeout không tự tạo HTTP status.
+**Answer:** Only if an actual 504 response came from a gateway/proxy. Local timeouts do not generate HTTP statuses.
 
-**Câu 17.** Một download bị cancel khi đã nhận 40% file. Có được rename `.part` thành file hoàn chỉnh không?
+**Question 17.** A download is cancelled at 40%. May `.part` be renamed to the final filename?
 
-**Đáp án:** Không. Phải giữ incomplete state, có thể resume bằng Range/validator nếu contract hỗ trợ.
+**Answer:** No. Keep incomplete state, and optionally resume via Range/validator if supported by contract.
 
-**Câu 18.** Server nhận cancel sau khi đã gọi PSP nhưng chưa có xác nhận. Nên đánh dấu `FAILED` ngay không?
+**Question 18.** Server receives cancel after calling a PSP without confirmation yet. Should it mark `FAILED` immediately?
 
-**Đáp án:** Không. Outcome có thể `UNKNOWN`; cần query provider/reference, idempotency và reconciliation trước khi chốt.
+**Answer:** No. Outcome may be `UNKNOWN`; query provider/reference, idempotency, and reconcile before finalizing.
 
-**Câu 19.** Vì sao không chỉ đo latency của client mà bỏ log trạng thái DB/worker?
+**Question 19.** Why can't you measure only client latency while ignoring DB/worker state logs?
 
-**Đáp án:** Caller ngừng chờ có thể xảy ra rất sớm so với commit. Không có server evidence sẽ không biết operation đã dừng hay tiếp tục.
+**Answer:** Caller wait termination can occur much earlier than commits. Without server evidence, you cannot tell whether the operation stopped or continued.
 
-**Câu 20.** Khác biệt giữa `CANCELLING` và `CANCELLED` là gì?
+**Question 20.** What is the difference between `CANCELLING` and `CANCELLED`?
 
-**Đáp án:** `CANCELLING` cho biết đã nhận ý định hủy nhưng chưa xác nhận kết quả. `CANCELLED` là trạng thái hủy đã được xác nhận theo contract.
+**Answer:** `CANCELLING` means cancel intent was received with no confirmed stop yet. `CANCELLED` means cancellation was confirmed per contract.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Hủy chờ, hủy HTTP stream và hủy tác vụ nghiệp vụ là ba cấp độ khác nhau.** Client abort hoặc future cancellation không chứng minh server dừng.
-- Server có thể **nhận đủ request, commit rồi mới phát hiện client đã rời đi** khi ghi response; `Broken pipe` có thể là hậu quả, không phải nguyên nhân.
-- HTTP/1.1 connection close, HTTP/2 `RST_STREAM` và QUIC `RESET_STREAM`/`STOP_SENDING` là tín hiệu transport/stream, **không phải lệnh rollback** hay status `504`.
-- Java `CompletableFuture.orTimeout` chỉ đổi kết quả chờ theo API; hủy thật cần **cooperative checkpoints, driver cancellation, deadline và cleanup**.
-- Với tác vụ có side effects, cần **operation ID ổn định, idempotency, transaction boundary, state machine và reconciliation**. `UNKNOWN` và `CANCELLING` phải được giữ cho tới khi có bằng chứng trạng thái cuối.
-- **API cancel nghiệp vụ** (ví dụ POST `/operations/{id}/cancel`) là một hợp đồng riêng; HTTP `202` cho cancel **không có nghĩa hủy đã hoàn tất**.
-- Kết hợp **tracing client–proxy–server–DB**, log ai phát tín hiệu hủy, ai quan sát, side effect đã commit chưa và tài nguyên được giải phóng lúc nào.
-- Với streaming/upload/download, hủy phải làm sạch **partial resources/subscriptions** và không biến dữ liệu chưa hoàn chỉnh thành kết quả thành công.
+- **Stop waiting, cancel HTTP stream, and cancel business work are three distinct levels.** Client aborts or future cancellations do not prove the server stopped.
+- A server may **receive the full request, commit, and only notice the client left** while writing the response; `Broken pipe` can be a consequence, not the root cause.
+- HTTP/1.1 connection close, HTTP/2 `RST_STREAM`, and QUIC `RESET_STREAM`/`STOP_SENDING` are transport/stream signals, **not rollback commands** or status `504`.
+- Java `CompletableFuture.orTimeout` only alters waiting per API; real cancellation requires **cooperative checkpoints, driver cancellation, deadlines, and cleanup**.
+- Side-effecting operations require **stable operation IDs, idempotency, transaction boundaries, state machines, and reconciliation**. Keep `UNKNOWN` and `CANCELLING` until final proof exists.
+- **Business cancel APIs** (e.g., `POST /operations/{id}/cancel`) are separate contracts; HTTP `202` on cancel **does not mean cancellation finished**.
+- Combine **client–proxy–server–DB tracing**, logging who initiated cancel, who observed it, whether side effects committed, and when resources were freed.
+- For streaming/uploads/downloads, cancellation must clean up **partial resources/subscriptions** without treating incomplete data as valid results.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 9110 — HTTP Semantics: safe/idempotent methods, 202, 408, 504](https://www.rfc-editor.org/rfc/rfc9110.html)
-- [RFC 9112 — HTTP/1.1 message framing và connection lifecycle](https://www.rfc-editor.org/rfc/rfc9112.html)
+- [RFC 9112 — HTTP/1.1 message framing and connection lifecycle](https://www.rfc-editor.org/rfc/rfc9112.html)
 - [RFC 9113 — HTTP/2: RST_STREAM, GOAWAY, multiplexing](https://www.rfc-editor.org/rfc/rfc9113.html)
 - [RFC 9114 — HTTP/3: stream semantics](https://www.rfc-editor.org/rfc/rfc9114.html)
 - [RFC 9000 — QUIC Transport: RESET_STREAM, STOP_SENDING](https://www.rfc-editor.org/rfc/rfc9000.html)

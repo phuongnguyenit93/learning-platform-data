@@ -1,135 +1,135 @@
-# Lựa chọn giữa một payload lớn và một luồng nhiều phần tử
+# Choosing Between One Large Payload and a Stream of Multiple Elements
 
-Khi truyền một tệp, ảnh, tài liệu hoặc tập dữ liệu qua RSocket, ứng dụng có thể gửi toàn bộ nội dung trong một payload hoặc chia nội dung thành nhiều phần tử của một stream. Hai cách này nhìn bề ngoài đều có thể tạo ra nhiều frame trên mạng, nhưng ý nghĩa ở tầng ứng dụng rất khác nhau.
+When transferring a file, image, document, or dataset over RSocket, an application can send the entire content in one payload or split the content into multiple elements of a stream. On the surface, both approaches can produce multiple frames on the network, yet their meaning at the application layer is very different.
 
-RSocket có cơ chế **protocol fragmentation** để chia một payload logic lớn thành nhiều frame khi cần. Runtime ghép các fragment lại trước khi chuyển payload hoàn chỉnh cho ứng dụng. Cách này giúp một payload vượt giới hạn frame có thể đi qua kết nối, nhưng không biến nó thành một stream phần tử nhỏ để ứng dụng xử lý dần.
+RSocket provides **protocol fragmentation** to split a large logical payload into multiple frames when needed. The runtime reassembles the fragments before delivering the complete payload to the application. This allows a payload exceeding the frame limit to traverse the connection, but does not turn it into a stream of small elements for incremental application processing.
 
-Ngược lại, **application-level chunking** chia dữ liệu thành nhiều payload độc lập. Mỗi chunk có thể được xử lý, xác nhận, lưu hoặc hủy riêng; demand và backpressure điều tiết số phần tử stream được truyền. Lựa chọn phù hợp phụ thuộc kích thước dữ liệu, giới hạn bộ nhớ, độ trễ, khả năng phục hồi và việc ứng dụng có cần tiến độ từng phần hay không.
+Conversely, **application-level chunking** splits data into multiple independent payloads. Each chunk can be processed, acknowledged, stored, or cancelled separately; demand and backpressure throttle how many stream elements are transmitted. Choosing the right approach depends on data size, memory limits, latency, recoverability, and whether the application requires incremental progress.
 
-## 1. Hai cách truyền dữ liệu
+## 1. Two Ways to Transfer Data
 
-Giả sử client cần tải lên một tệp 40 MiB.
+Suppose a client needs to upload a 40 MiB file.
 
-**Một payload lớn:** client đọc toàn bộ tệp thành một mảng byte, đóng gói vào một payload và gửi bằng request-response. Nếu payload vượt kích thước fragment cho phép, RSocket runtime có thể chia nó thành nhiều frame và ghép lại ở phía nhận. Ứng dụng server chỉ nhận được payload logic khi việc ghép hoàn tất.
+**One large payload:** the client reads the entire file into a byte array, wraps it in one payload, and sends it via request-response. If the payload exceeds the allowed fragment size, the RSocket runtime can split it into multiple frames and reassemble them on the receiving side. The server application receives the logical payload only when reassembly finishes.
 
-**Một stream nhiều phần tử:** client đọc tệp thành các chunk, ví dụ mỗi chunk 64 KiB, rồi phát lần lượt trong một request-channel. Server nhận và ghi từng chunk, đồng thời trả về tiến độ hoặc acknowledgement. Client không cần giữ toàn bộ tệp trong heap nếu nguồn đọc và pipeline đều phát theo demand.
+**A stream of multiple elements:** the client reads the file in chunks, e.g., 64 KiB each, and emits them sequentially in a request-channel. The server receives and writes each chunk while returning progress or acknowledgments. The client does not need to hold the entire file in heap if both the reader source and pipeline emit on demand.
 
 ```mermaid
 flowchart TB
-    subgraph Large[Phương án A: một payload logic]
-        A1[Đọc toàn bộ tệp] --> A2[Một payload lớn]
-        A2 --> A3[Protocol fragmentation nếu cần]
-        A3 --> A4[Server ghép fragment]
-        A4 --> A5[Handler nhận payload hoàn chỉnh]
+    subgraph Large[Option A: one logical payload]
+        A1[Read entire file] --> A2[One large payload]
+        A2 --> A3[Protocol fragmentation if needed]
+        A3 --> A4[Server reassembles fragments]
+        A4 --> A5[Handler receives complete payload]
     end
-    subgraph Stream[Phương án B: nhiều payload ứng dụng]
-        B1[Đọc chunk theo demand] --> B2[Chunk 1]
+    subgraph Stream[Option B: multiple application payloads]
+        B1[Read chunks on demand] --> B2[Chunk 1]
         B1 --> B3[Chunk 2]
         B1 --> B4[Chunk N]
-        B2 --> B5[Server ghi dần]
+        B2 --> B5[Server writes incrementally]
         B3 --> B5
         B4 --> B5
-        B5 --> B6[Hoàn tất và kiểm tra toàn tệp]
+        B5 --> B6[Complete and verify whole file]
     end
 ```
 
-Điểm cần nhớ: nhiều frame ở phương án A vẫn có thể chỉ là các mảnh của **một payload**. Ở phương án B, mỗi chunk là **một payload riêng** trong stream.
+Key takeaway: multiple frames in Option A can still be pieces of **one payload**. In Option B, each chunk is a **separate payload** in the stream.
 
-## 2. Protocol fragmentation không giống application chunking
+## 2. Protocol Fragmentation Is Not Application Chunking
 
-### 2.1. Protocol fragmentation
+### 2.1. Protocol Fragmentation
 
-RSocket truyền dữ liệu bằng frame. Khi một payload logic lớn hơn kích thước fragment tối đa được cấu hình, implementation có thể chia payload đó thành nhiều fragment. Cờ `FOLLOWS` cho biết payload còn fragment tiếp theo; fragment cuối không đặt cờ này. Receiver ghép các phần theo đúng thứ tự rồi mới đưa payload hoàn chỉnh lên tầng ứng dụng.
+RSocket transmits data using frames. When a logical payload is larger than the configured maximum fragment size, the implementation can split that payload into multiple fragments. The `FOLLOWS` flag indicates that more fragments of the payload follow; the final fragment does not set this flag. The receiver reassembles the parts in the exact order before passing the complete payload to the application layer.
 
-Đối với ứng dụng, đây vẫn là một request hoặc một phần tử stream. Handler không nhận từng fragment để xử lý độc lập. Ví dụ, một request-response chứa payload 40 MiB có thể được truyền qua nhiều frame, nhưng method xử lý request vẫn nhận một đối tượng chứa toàn bộ nội dung sau khi reassembly.
+To the application, this remains a single request or a single stream element. The handler does not receive individual fragments for independent processing. For instance, a request-response carrying a 40 MiB payload may be transmitted across many frames, yet the request-handling method still receives one object containing the entire content after reassembly.
 
-Protocol fragmentation hữu ích khi một thông điệp logic cần giữ nguyên tính đơn nhất nhưng không vừa một frame. Nó giúp tránh yêu cầu mọi payload phải nằm gọn trong một frame đơn lẻ. Tuy nhiên, phía nhận vẫn cần đủ bộ nhớ hoặc cơ chế lưu trữ để ghép payload; fragment không tự động làm giảm footprint của toàn bộ thông điệp.
+Protocol fragmentation is useful when a logical message must stay unified yet does not fit in a single frame. It avoids requiring every payload to fit inside one single frame. However, the receiving side still needs sufficient memory or storage mechanisms to reassemble the payload; fragmentation does not automatically shrink the overall footprint of the message.
 
-Kích thước fragment tối đa, giới hạn frame và giới hạn payload đầu vào cần được cấu hình theo implementation và transport đang dùng. Không nên giả định mọi thư viện có cùng giá trị mặc định hoặc mọi proxy đều chấp nhận frame lớn. Nếu payload vượt giới hạn mà runtime hoặc hạ tầng cho phép, request có thể bị từ chối hoặc connection bị đóng.
+Maximum fragment size, frame limits, and inbound payload limits must be configured according to the implementation and transport in use. Do not assume all libraries share the same defaults or that every proxy accepts large frames. If a payload exceeds the limits allowed by the runtime or infrastructure, the request may be rejected or the connection closed.
 
-### 2.2. Application-level chunking
+### 2.2. Application-Level Chunking
 
-Application chunking chia tệp thành các payload độc lập. Ví dụ, tệp 40 MiB được chia thành 640 chunk 64 KiB. Mỗi chunk có thể mang `transferId`, số thứ tự, offset, độ dài và checksum riêng.
+Application chunking splits a file into independent payloads. For example, a 40 MiB file is split into 640 chunks of 64 KiB. Each chunk can carry its own `transferId`, sequence number, offset, length, and checksum.
 
-Vì mỗi chunk là một payload riêng:
+Because each chunk is a separate payload:
 
-- Consumer có thể ghi chunk vào file hoặc object storage ngay khi nhận.
-- Stream có thể dùng demand để giới hạn số chunk đang truyền.
-- Ứng dụng có thể báo tiến độ sau từng chunk hoặc theo batch.
-- Khi lỗi, ứng dụng có thể biết chunk nào đã được nhận và quyết định tiếp tục từ offset đã lưu.
-- Client có thể hủy transfer mà không phải đợi toàn bộ tệp được reassemble ở server.
+- The consumer can write chunks to disk or object storage immediately upon receipt.
+- The stream can use demand to bound the number of chunks in flight.
+- The application can report progress after each chunk or in batches.
+- On error, the application can know which chunks were received and decide to resume from a saved offset.
+- The client can cancel the transfer without waiting for the entire file to be reassembled on the server.
 
-Đổi lại, ứng dụng phải quản lý thứ tự, duplicate, offset, checksum, trạng thái transfer, timeout và dọn dữ liệu dở dang. Đây là trách nhiệm ở tầng nghiệp vụ, không được RSocket tự cung cấp chỉ vì dữ liệu được chia nhỏ.
+In return, the application must manage ordering, duplicates, offsets, checksums, transfer state, timeouts, and cleanup of incomplete data. These are business-layer responsibilities, not automatically provided by RSocket simply because data is split.
 
-## 3. So sánh một payload lớn với stream nhiều phần tử
+## 3. Comparing One Large Payload vs. a Stream of Multiple Elements
 
-| Tiêu chí | Một payload lớn | Stream nhiều payload nhỏ |
+| Criterion | One large payload | Stream of multiple small payloads |
 |---|---|---|
-| Mô hình ứng dụng | Một thông điệp logic | Nhiều phần tử độc lập trong stream |
-| Xử lý ở phía nhận | Thường cần reassemble và decode toàn bộ payload trước khi xử lý | Có thể xử lý và lưu từng phần tử |
-| Bộ nhớ | Có thể cần giữ toàn bộ payload ở sender, receiver và codec; fragmentation vẫn cần reassembly | Có thể giữ một số chunk đang in-flight và buffer có giới hạn |
-| Độ trễ phần tử đầu tiên | Chỉ có dữ liệu sau khi payload hoàn chỉnh được nhận/ghép | Có thể xử lý chunk đầu tiên trước khi toàn bộ tệp đến |
-| Backpressure | Demand tính theo payload logic; một payload rất lớn vẫn là một phần tử | Demand điều tiết số chunk; kích thước chunk cần được giới hạn riêng |
-| Overhead protocol | Ít payload logic và ít metadata chunk lặp lại | Nhiều payload logic và metadata chunk hơn; số frame header phụ thuộc kích thước chunk |
-| Tiến độ | Thường chỉ có trạng thái tổng thể | Có thể báo tiến độ theo chunk/offset |
-| Retry | Thường gửi lại toàn bộ payload hoặc dùng cơ chế riêng | Có thể retry chunk/đoạn nếu có checkpoint và idempotency |
-| Hủy | Hủy request/stream; dữ liệu đã reassemble có thể đã chiếm bộ nhớ | Có thể dừng sớm và giải phóng chunk/buffer đang chờ |
-| Độ phức tạp | Thấp hơn nếu payload có kích thước vừa phải | Cao hơn do phải quản lý transfer và tính toàn vẹn |
-| Trường hợp phù hợp | Blob nhỏ/vừa, snapshot, thông điệp cần xử lý nguyên khối | Tệp lớn, dữ liệu liên tục, upload/download dài hoặc xử lý incremental |
+| Application model | One logical message | Multiple independent elements in a stream |
+| Receiving-side processing | Usually requires reassembling and decoding entire payload before processing | Can process and store each element incrementally |
+| Memory | May need to hold entire payload at sender, receiver, and codec; fragmentation still requires reassembly | Can hold a bounded number of in-flight chunks and buffers |
+| First-element latency | Data available only after complete payload is received/reassembled | Can process the first chunk before the entire file arrives |
+| Backpressure | Demand counts logical payloads; a huge payload is still one element | Demand throttles chunk count; chunk size must be bounded separately |
+| Protocol overhead | Fewer logical payloads and less repeated chunk metadata | More logical payloads and chunk metadata; frame header count depends on chunk size |
+| Progress | Usually only overall status | Can report progress by chunk/offset |
+| Retry | Usually resends entire payload or uses a custom mechanism | Can retry chunk/segment if checkpoints and idempotency exist |
+| Cancellation | Cancels request/stream; already reassembled data may already occupy memory | Can stop early and release pending chunks/buffers |
+| Complexity | Lower if payload size is moderate | Higher due to transfer and integrity management |
+| Suitable use cases | Small/medium blobs, snapshots, messages requiring atomic processing | Large files, continuous data, long uploads/downloads, or incremental processing |
 
-Không có ngưỡng byte duy nhất áp dụng cho mọi hệ thống. Quyết định phụ thuộc heap giới hạn, số transfer đồng thời, codec, giới hạn fragment, băng thông và cách xử lý dữ liệu ở server.
+There is no single byte threshold applicable to every system. The decision depends on heap limits, concurrent transfer counts, codecs, fragment limits, bandwidth, and how the server processes data.
 
-## 4. Backpressure khác nhau ra sao?
+## 4. How Does Backpressure Differ?
 
-RSocket flow control dựa trên số payload mà consumer yêu cầu, không dựa trực tiếp trên tổng số byte. Trong request-stream hoặc request-channel, `initialRequestN` và `REQUEST_N` điều tiết số payload logic được phát.
+RSocket flow control is based on the number of payloads requested by the consumer, not directly on total byte count. In request-stream or request-channel, `initialRequestN` and `REQUEST_N` throttle the number of logical payloads emitted.
 
-Với một payload lớn được fragmentation thành nhiều frame, ứng dụng vẫn đang gửi một payload logic. Demand không biến từng fragment thành một phần tử ứng dụng riêng. Do đó, consumer có thể chỉ yêu cầu một payload nhưng payload đó vẫn chiếm hàng chục MiB sau khi reassembly.
+With one large payload fragmented into multiple frames, the application is still sending one logical payload. Demand does not turn individual fragments into separate application elements. Thus, a consumer might request only a single payload, yet that payload can still occupy tens of MiB after reassembly.
 
-Với stream nhiều chunk, mỗi chunk là một payload. Nếu chunk có kích thước tối đa cố định, demand giúp giới hạn gần đúng lượng dữ liệu đang in-flight. Ví dụ, nếu consumer cho phép tối đa 4 chunk 64 KiB đang được xử lý, phần dữ liệu chunk tương ứng khoảng 256 KiB, chưa tính codec, queue, network buffer và object overhead.
+With a stream of multiple chunks, each chunk is a payload. If chunks have a fixed maximum size, demand helps approximately bound the amount of in-flight data. For instance, if a consumer allows at most 4 chunks of 64 KiB to be processed concurrently, the chunk data portion corresponds to roughly 256 KiB, excluding codec, queue, network buffer, and object overhead.
 
-Vì demand đếm phần tử, vẫn phải đặt giới hạn kích thước mỗi chunk. Nếu một chunk có thể chứa 20 MiB, demand 4 có thể cho phép khoảng 80 MiB dữ liệu payload cùng lúc. Hãy kết hợp:
+Because demand counts elements, you must still cap each chunk's size. If a single chunk could hold 20 MiB, a demand of 4 could allow around 80 MiB of payload data at once. Combine:
 
-- Giới hạn số payload được yêu cầu.
-- Giới hạn byte tối đa của từng payload/chunk.
-- Giới hạn tổng byte đang in-flight hoặc buffer.
-- Giới hạn số transfer đồng thời trên mỗi client/tenant.
-- Chính sách overflow hoặc từ chối khi vượt quota.
+- A limit on the number of requested payloads.
+- A maximum byte limit per payload/chunk.
+- A limit on total in-flight or buffered bytes.
+- A limit on concurrent transfers per client/tenant.
+- An overflow or rejection policy when quotas are exceeded.
 
-Trong request-channel upload, server là consumer của các chunk client gửi lên và gửi `REQUEST_N` để điều tiết số chunk client được phát. Server đồng thời là producer của các thông điệp tiến độ; client khai báo demand ban đầu cho luồng phản hồi bằng `initialRequestN` và gửi `REQUEST_N` tiếp theo khi cần thêm tiến độ. Hai hướng demand độc lập. Một chunk ứng dụng cũng có thể cần protocol fragmentation nếu chính chunk đó vượt fragment size đã cấu hình.
+In a request-channel upload, the server is the consumer of client-sent chunks and sends `REQUEST_N` to throttle how many chunks the client may emit. The server is simultaneously the producer of progress messages; the client declares initial demand for the response stream via `initialRequestN` and sends subsequent `REQUEST_N` when it wants more progress updates. The two demand directions are independent. An application chunk may also undergo protocol fragmentation if that chunk itself exceeds the configured fragment size.
 
-### 4.1. Ước lượng bộ nhớ
+### 4.1. Memory Estimation
 
-Gọi \(P\) là kích thước payload logic, \(C\) là kích thước chunk tối đa và \(D\) là số chunk được demand/in-flight đồng thời.
+Let \(P\) be the logical payload size, \(C\) be the maximum chunk size, and \(D\) be the number of concurrently demanded/in-flight chunks.
 
-Với một payload lớn, sender và receiver có thể cần giữ bộ nhớ tỷ lệ với toàn bộ payload:
+With one large payload, sender and receiver may need to hold memory proportional to the entire payload:
 
 \[
 M_{large} = O(P)
 \]
 
-Trong thực tế peak memory có thể cao hơn \(P\) do bản sao khi serialize, reassembly, decode và buffer transport.
+In practice, peak memory can exceed \(P\) due to copies during serialization, reassembly, decoding, and transport buffering.
 
-Với chunking và pipeline được giới hạn, phần dữ liệu chunk đang chờ có thể được ước lượng:
+With chunking and a bounded pipeline, pending chunk data can be estimated as:
 
 \[
 M_{chunks} \approx D \times C + M_{processing} + M_{buffers}
 \]
 
-Ví dụ với \(D=4\) và \(C=64\text{ KiB}\), lượng chunk đang chờ khoảng 256 KiB trước khi tính overhead. Đây là lợi ích chỉ đạt được khi nguồn đọc file phát theo demand và server ghi dần; nếu client đọc toàn bộ tệp rồi tạo một `List<Chunk>`, ứng dụng vẫn giữ gần như toàn bộ dữ liệu trong heap.
+For example, with \(D=4\) and \(C=64\text{ KiB}\), pending chunk volume is roughly 256 KiB before overhead. This benefit is only achieved if the file reader source emits on demand and the server writes incrementally; if the client reads the entire file and constructs a `List<Chunk>`, the application still holds nearly all data on the heap.
 
-## 5. Khi nào chọn một payload lớn?
+## 5. When to Choose One Large Payload?
 
-Một payload lớn phù hợp khi:
+One large payload is suitable when:
 
-- Dữ liệu có kích thước nhỏ hoặc vừa và nằm trong giới hạn bộ nhớ an toàn.
-- Server cần toàn bộ nội dung trước khi thực hiện validation hoặc xử lý nguyên khối.
-- Thông điệp cần được xác thực và commit như một đơn vị.
-- Không cần tiến độ từng phần hoặc khôi phục từ offset.
-- Số request đồng thời đủ thấp để tổng memory footprint có thể dự đoán.
+- Data size is small or moderate and stays within safe memory limits.
+- The server needs the entire content before performing validation or atomic processing.
+- The message must be validated and committed as a single unit.
+- Incremental progress or offset-based recovery is unnecessary.
+- Concurrent request count is low enough for total memory footprint to remain predictable.
 
-Ví dụ, client gửi một ảnh avatar đã resize, một JSON snapshot vài trăm KiB hoặc một tài liệu nhỏ để server kiểm tra và lưu trong một transaction. Nếu payload vượt fragment size, runtime có thể fragmentation rồi reassemble; application code vẫn đơn giản.
+For example, a client sends a resized avatar image, a few-hundred-KiB JSON snapshot, or a small document for the server to validate and save in one transaction. If the payload exceeds the fragment size, the runtime can fragment and reassemble it; application code stays simple.
 
-### 5.1. Ví dụ request-response
+### 5.1. Request-Response Example
 
 ```java
 public record SingleFilePayload(
@@ -146,7 +146,7 @@ public record UploadReceipt(
 ) {}
 ```
 
-Server xử lý toàn bộ payload:
+Server processes the entire payload:
 
 ```java
 @Controller
@@ -165,7 +165,7 @@ class FileController {
 }
 ```
 
-Client gọi request-response:
+Client invokes request-response:
 
 ```java
 Mono<UploadReceipt> receipt = requester
@@ -174,37 +174,37 @@ Mono<UploadReceipt> receipt = requester
     .retrieveMono(UploadReceipt.class);
 ```
 
-Đoạn code giả định codec của ứng dụng hỗ trợ kiểu payload. Nếu dùng JSON, `byte[]` có thể được biểu diễn bằng Base64 và làm tăng kích thước dữ liệu. Với binary lớn, hãy cân nhắc codec nhị phân phù hợp và đo kích thước sau serialization, không chỉ kích thước file gốc.
+The code assumes the application's codec supports the payload type. If using JSON, `byte[]` may be represented in Base64, inflating data size. For large binaries, consider an appropriate binary codec and measure the post-serialization size, not merely the original file size.
 
-## 6. Khi nào chọn stream nhiều phần tử?
+## 6. When to Choose a Stream of Multiple Elements?
 
-Stream nhiều chunk phù hợp khi:
+A stream of multiple chunks is suitable when:
 
-- Tệp hoặc tập dữ liệu lớn hơn mức nên giữ trong heap một lần.
-- Server có thể ghi, parse hoặc xử lý từng phần tử.
-- Cần báo tiến độ, hủy sớm hoặc kiểm soát tốc độ truyền.
-- Muốn retry từ một offset đã xác nhận.
-- Nguồn và đích có thể làm việc theo luồng, không cần materialize toàn bộ nội dung.
+- The file or dataset is larger than what should be kept in heap at once.
+- The server can write, parse, or process elements incrementally.
+- Progress reporting, early cancellation, or transfer rate control is needed.
+- Resuming/retrying from an acknowledged offset is desired.
+- Both source and destination can operate in streaming fashion without materializing the entire content.
 
-Ví dụ gồm upload video, truyền bản sao lưu, tải log lớn, xuất dữ liệu database hoặc gửi telemetry theo batch. Với dữ liệu cần đi từ server đến client, request-stream thường là lựa chọn tự nhiên. Với upload cần server trả tiến độ hoặc acknowledgement trong khi client tiếp tục gửi chunk, request-channel thể hiện đúng mô hình hai chiều.
+Examples include video uploads, backup transfers, large log downloads, database exports, or batched telemetry. For data flowing from server to client, request-stream is usually the natural fit. For uploads where the server returns progress or acknowledgments while the client keeps sending chunks, request-channel accurately models the bidirectional flow.
 
-### 6.1. Thiết kế metadata cho chunk
+### 6.1. Designing Chunk Metadata
 
-Một chunk nên có đủ thông tin để server xác minh và lưu đúng vị trí:
+A chunk should carry enough information for the server to verify and store it at the right position:
 
-| Field | Vai trò |
+| Field | Role |
 |---|---|
-| `transferId` | Định danh một lần upload/download |
-| `sequence` | Số thứ tự chunk trong transfer |
-| `offset` | Vị trí byte bắt đầu của chunk trong tệp |
-| `totalSize` | Tổng kích thước dự kiến nếu đã biết |
-| `data` | Nội dung chunk |
-| `chunkChecksum` | Kiểm tra tính toàn vẹn của chunk |
-| `last` | Đánh dấu chunk cuối nếu giao thức ứng dụng sử dụng cờ này |
+| `transferId` | Identifies a single upload/download session |
+| `sequence` | Chunk sequence number within the transfer |
+| `offset` | Starting byte position of the chunk within the file |
+| `totalSize` | Expected total size if known |
+| `data` | Chunk content |
+| `chunkChecksum` | Verifies chunk integrity |
+| `last` | Marks the final chunk if the application protocol uses this flag |
 
-Server nên kiểm tra `sequence` và `offset` để phát hiện thiếu, trùng hoặc sai thứ tự. Không nên chỉ dựa vào thứ tự đến nếu dữ liệu có thể được retry hoặc tiếp tục sau gián đoạn. Có thể dùng checksum từng chunk để phát hiện lỗi cục bộ và checksum toàn tệp để xác minh kết quả cuối cùng.
+The server should check `sequence` and `offset` to detect missing, duplicate, or out-of-order chunks. Do not rely solely on arrival order if data can be retried or resumed after interruption. Per-chunk checksums can detect local corruption, and a whole-file checksum verifies the final result.
 
-### 6.2. Ví dụ request-channel trong Spring Boot
+### 6.2. Request-Channel Example in Spring Boot
 
 ```java
 public record FileChunk(
@@ -225,7 +225,7 @@ public record FileProgress(
 ) {}
 ```
 
-Server nhận stream chunk và trả stream tiến độ:
+Server receives the chunk stream and returns a progress stream:
 
 ```java
 @Controller
@@ -244,12 +244,12 @@ class ChunkUploadController {
 }
 ```
 
-`concatMap(..., 1)` xử lý tuần tự và giới hạn prefetch ở một chunk trong pipeline minh họa. `acceptChunk` cần xác minh transfer, checksum, sequence, offset và quyền ghi; sau đó ghi chunk xuống storage trước khi phát tiến độ tương ứng. Khi nhận chunk cuối, service kiểm tra tổng kích thước và checksum toàn tệp rồi mới đánh dấu transfer hoàn tất.
+`concatMap(..., 1)` processes sequentially and bounds prefetch to one chunk in the illustrative pipeline. `acceptChunk` must verify the transfer, checksum, sequence, offset, and write permissions; then write the chunk to storage before emitting the corresponding progress. Upon receiving the final chunk, the service verifies total size and whole-file checksum before marking the transfer complete.
 
-Client mở channel:
+Client opens the channel:
 
 ```java
-// chunkSource đọc file theo demand và chỉ giữ số chunk giới hạn trong bộ nhớ.
+// chunkSource reads the file on demand and keeps only a bounded number of chunks in memory.
 Flux<FileChunk> chunks = chunkSource.read(path, 64 * 1024);
 
 Flux<FileProgress> progress = requester
@@ -264,11 +264,11 @@ progress.subscribe(
 );
 ```
 
-`chunkSource.read` là adapter do ứng dụng triển khai; hợp đồng quan trọng là nó đọc và phát chunk theo demand thay vì tải toàn bộ file vào một collection. Trong một command-line test runner có thể chặn để đợi kết quả, nhưng không gọi `blockLast()` trên event-loop của WebFlux hoặc Netty.
+`chunkSource.read` is an application-implemented adapter; the critical contract is that it reads and emits chunks on demand instead of loading the entire file into a collection. In a command-line test runner you can block to wait for completion, but never call `blockLast()` on WebFlux or Netty event-loop threads.
 
-### 6.3. Tải xuống bằng request-stream
+### 6.3. Downloading via Request-Stream
 
-Với download, server có thể trả về `Flux<FileChunk>`:
+For downloads, the server can return a `Flux<FileChunk>`:
 
 ```java
 @MessageMapping("files.download.{fileId}")
@@ -277,129 +277,129 @@ Flux<FileChunk> download(@DestinationVariable String fileId) {
 }
 ```
 
-Client yêu cầu stream và ghi từng chunk xuống đích. Khi client xử lý chậm, demand từ client điều tiết tốc độ server phát chunk, miễn là `readChunks` và các operator downstream không đưa toàn bộ dữ liệu vào buffer không giới hạn.
+The client requests the stream and writes each chunk to the destination. When the client processes slowly, client demand throttles the rate at which the server emits chunks, provided `readChunks` and downstream operators do not buffer all data unboundedly.
 
-## 7. Chọn kích thước chunk
+## 7. Choosing Chunk Size
 
-Chunk quá nhỏ làm tăng số payload, frame header, metadata, callback và chi phí quản lý. Chunk quá lớn làm tăng memory mỗi phần tử, thời gian xử lý một chunk và lượng dữ liệu phải gửi lại khi chunk lỗi.
+Chunks that are too small increase the number of payloads, frame headers, metadata, callbacks, and management overhead. Chunks that are too large increase per-element memory, per-chunk processing time, and the amount of data that must be resent when a chunk fails.
 
-Không có kích thước tối ưu chung. Hãy benchmark các mức như 16 KiB, 64 KiB, 256 KiB hoặc 1 MiB với workload thực tế, sau đó chọn theo latency, throughput, heap, direct memory và số transfer đồng thời.
+There is no universally optimal size. Benchmark levels such as 16 KiB, 64 KiB, 256 KiB, or 1 MiB against your actual workload, then choose based on latency, throughput, heap, direct memory, and concurrent transfer counts.
 
-| Chunk size | Điểm mạnh | Chi phí cần chú ý |
+| Chunk size | Strengths | Costs to watch |
 |---|---|---|
-| Nhỏ | Memory mỗi phần tử thấp, tiến độ cập nhật thường xuyên | Nhiều frame/payload, metadata và callback hơn |
-| Trung bình | Cân bằng giữa số phần tử và memory | Cần đo theo payload và concurrency thực tế |
-| Lớn | Ít phần tử hơn, có thể tăng hiệu suất codec/IO tuần tự | Tăng in-flight bytes, peak memory và chi phí retry |
+| Small | Low memory per element, frequent progress updates | More frames/payloads, metadata, and callbacks |
+| Medium | Balance between element count and memory | Needs measurement against real payloads and concurrency |
+| Large | Fewer elements, may improve codec/sequential IO efficiency | Increases in-flight bytes, peak memory, and retry cost |
 
-Một quy tắc khởi đầu là giới hạn tổng byte in-flight, sau đó suy ra số chunk có thể yêu cầu đồng thời. Ví dụ, nếu ngân sách dữ liệu in-flight là 1 MiB và chunk tối đa 64 KiB, chỉ cho phép khoảng 16 chunk cùng outstanding cho transfer đó; thực tế cần trừ phần dành cho buffer và processing.
+A good starting rule is to cap total in-flight bytes, then derive how many chunks can be requested concurrently. For example, if the in-flight data budget is 1 MiB and max chunk size is 64 KiB, allow roughly 16 outstanding chunks for that transfer; in practice, subtract headroom for buffers and processing.
 
-## 8. Toàn vẹn dữ liệu, thứ tự và retry
+## 8. Data Integrity, Ordering, and Retries
 
-Khi truyền một payload lớn, ứng dụng thường kiểm tra checksum của toàn payload sau khi nhận. Với chunking, nên có hai tầng kiểm tra:
+When transmitting a large payload, applications typically verify a checksum of the entire payload after receipt. With chunking, there should be two layers of checks:
 
-1. **Checksum chunk:** phát hiện chunk hỏng trước khi ghi hoặc khi đọc lại.
-2. **Checksum toàn tệp:** xác minh toàn bộ dữ liệu sau khi ghép theo offset.
+1. **Chunk checksum:** detects corrupted chunks before writing or upon reading back.
+2. **Whole-file checksum:** verifies the entire dataset after assembling by offset.
 
-Mỗi chunk cần `transferId` và `sequence`/`offset` ổn định. Nếu client retry chunk đã gửi, server phải nhận ra duplicate và không ghi lặp sai vị trí. Có thể lưu checkpoint gồm transfer ID, các offset đã commit và checksum tương ứng.
+Each chunk needs a stable `transferId` and `sequence`/`offset`. If a client retries an already-sent chunk, the server must recognize the duplicate and not overwrite at the wrong position. A checkpoint storing transfer ID, committed offsets, and corresponding checksums can be maintained.
 
-Không nên coi việc RSocket stream giữ thứ tự trên một stream là cơ chế phục hồi nghiệp vụ. Khi reconnect tạo phiên mới, ứng dụng cần biết đã lưu đến offset nào. RSocket resumption có thể tiếp tục phiên protocol nếu state còn đủ, nhưng không thay thế durable checkpoint khi process hoặc server mất state.
+Do not treat RSocket stream ordering within a single stream as a business-level recovery mechanism. When a reconnect creates a new session, the application needs to know up to which offset data was saved. RSocket resumption can resume a protocol session if state remains sufficient, but does not replace durable checkpoints when a process or server loses state.
 
-Với dữ liệu lớn, một chiến lược an toàn là:
+For large data, a safe strategy is:
 
-- Tạo transfer ID duy nhất.
-- Ghi chunk theo offset vào file tạm hoặc object multipart storage.
-- Chỉ xác nhận chunk sau khi storage đã chấp nhận/ghi bền vững theo yêu cầu.
-- Khi reconnect, client truy vấn offset đã commit và tiếp tục từ vị trí đó.
-- Khi đủ dữ liệu, xác minh kích thước và checksum toàn tệp rồi atomically publish/rename tài nguyên.
-- Dọn file tạm và transfer hết hạn bằng job có giới hạn.
+- Generate a unique transfer ID.
+- Write chunks by offset to a temporary file or object multipart storage.
+- Acknowledge a chunk only after storage has accepted/durably persisted it as required.
+- On reconnect, the client queries the committed offset and resumes from that position.
+- Once all data is present, verify total size and whole-file checksum, then atomically publish/rename the resource.
+- Clean up temporary files and expired transfers using a bounded job.
 
-## 9. Fragmentation, giới hạn frame và giới hạn payload
+## 9. Fragmentation, Frame Limits, and Payload Limits
 
-Ba giới hạn cần phân biệt:
+Three limits must be distinguished:
 
-- **Frame limit:** kích thước frame tối đa mà protocol implementation và transport chấp nhận.
-- **Fragment size:** kích thước fragment mà runtime dùng khi chia một payload logic thành nhiều frame.
-- **Application payload limit:** kích thước dữ liệu tối đa mà route/nghiệp vụ cho phép xử lý.
+- **Frame limit:** maximum frame size accepted by the protocol implementation and transport.
+- **Fragment size:** fragment size used by the runtime when splitting one logical payload into multiple frames.
+- **Application payload limit:** maximum data size a route/business operation permits for processing.
 
-Một payload có thể được fragmentation để phù hợp frame limit nhưng vẫn vượt application payload limit. Ngược lại, một payload nằm dưới application limit có thể vẫn cần fragmentation nếu fragment size được cấu hình nhỏ hơn.
+A payload can be fragmented to fit within the frame limit yet still exceed the application payload limit. Conversely, a payload below the application limit may still require fragmentation if the configured fragment size is smaller.
 
-Với application chunking, hãy giữ kích thước từng chunk dưới giới hạn payload đầu vào, đồng thời bảo đảm metadata cộng data vẫn vừa giới hạn frame sau serialization/encoding. Không chỉ đo `data.length`; codec có thể thêm envelope, Base64, field metadata hoặc header.
+With application chunking, keep each chunk below the inbound payload limit while ensuring metadata plus data still fit within the frame limit after serialization/encoding. Do not measure only `data.length`; codecs can add envelopes, Base64, metadata fields, or headers.
 
-Fragmentation giúp truyền một payload lớn qua nhiều frame, nhưng không nên dùng nó để né giới hạn an toàn của server. Hãy đặt giới hạn tổng payload, tổng transfer bytes, số chunk, thời gian transfer và số upload đồng thời để chống cạn bộ nhớ hoặc lạm dụng tài nguyên.
+Fragmentation helps transmit a large payload across multiple frames, but should not be used to bypass server safety limits. Set limits on total payload, total transfer bytes, chunk count, transfer duration, and concurrent uploads to prevent memory exhaustion or resource abuse.
 
-## 10. Serialization và compression
+## 10. Serialization and Compression
 
-Kích thước dữ liệu trên mạng có thể khác đáng kể kích thước object trong Java. JSON có thể lặp tên field, escape ký tự và biểu diễn `byte[]` bằng Base64. Protocol Buffers, CBOR hoặc codec nhị phân khác có thể giảm overhead nhưng cần quản lý schema và tương thích phiên bản.
+Data size on the wire can differ substantially from object size in Java. JSON can repeat field names, escape characters, and encode `byte[]` as Base64. Protocol Buffers, CBOR, or other binary codecs can reduce overhead, but require schema management and version compatibility.
 
-Với một payload lớn, serialize/deserialize có thể tạo bản sao lớn trong heap. Với stream chunk, mỗi phần tử nhỏ hơn nhưng có thêm envelope và metadata. Hãy đo allocation rate và peak memory thay vì chỉ so sánh byte trên wire.
+With one large payload, serialization/deserialization can create large copies on the heap. With chunk streams, each element is smaller, yet adds envelope and metadata overhead. Measure allocation rate and peak memory rather than merely comparing wire bytes.
 
-Compression có thể giảm dung lượng truyền nếu dữ liệu nén tốt, nhưng tiêu tốn CPU và có thể cần buffer lớn. Dữ liệu đã nén như JPEG, MP4 hoặc ZIP thường không giảm nhiều khi nén thêm. Nếu nén theo từng chunk, mỗi chunk có thể giải nén độc lập và retry riêng, nhưng hiệu quả nén có thể thấp hơn nén toàn tệp. Nếu nén toàn tệp, receiver có thể cần chờ đủ dữ liệu trước khi giải nén/kiểm tra.
+Compression can reduce transmission size if data compresses well, but consumes CPU and may require large buffers. Already compressed data such as JPEG, MP4, or ZIP usually yields little reduction when compressed further. If compressing per chunk, each chunk can be decompressed and retried independently, though compression efficiency may be lower than compressing the whole file. If compressing the whole file, the receiver may need to wait for all data before decompressing/verifying.
 
-## 11. Hủy transfer và dọn dữ liệu dở dang
+## 11. Cancelling Transfers and Cleaning Up Incomplete Data
 
-Một stream chunk cho phép client hủy khi người dùng rời màn hình hoặc không muốn tiếp tục. Server cần phản ứng với cancellation bằng cách dừng đọc nguồn, đóng file/channel, giải phóng buffer và đánh dấu transfer dở dang theo chính sách.
+A chunk stream lets the client cancel when a user navigates away or no longer wishes to continue. The server must react to cancellation by stopping source reads, closing files/channels, freeing buffers, and marking the transfer incomplete per policy.
 
-Không phải mọi thao tác ghi storage đều có thể rollback. Nếu đã ghi một số chunk, server cần giữ trạng thái partial có thời hạn hoặc xóa file tạm. Nếu client tiếp tục lại sau đó, service phải xác minh transfer ID, quyền truy cập và checkpoint trước khi nhận chunk tiếp theo.
+Not all storage writes can be rolled back. If some chunks have already been written, the server needs to retain partial state with an expiry or delete temporary files. If the client resumes later, the service must verify the transfer ID, access permissions, and checkpoint before accepting the next chunk.
 
-Với một payload lớn, client hủy giữa lúc truyền có thể khiến toàn bộ payload không được chuyển đến handler. Với chunk stream, server có thể đã lưu một phần dữ liệu; vì vậy cần chính sách rõ ràng cho partial upload, timeout và cleanup.
+With one large payload, client cancellation mid-transfer can prevent the entire payload from being delivered to the handler. With a chunk stream, the server may already have saved part of the data; therefore, a clear policy for partial uploads, timeouts, and cleanup is required.
 
-## 12. Bảo mật và giới hạn tài nguyên
+## 12. Security and Resource Limits
 
-Payload lớn và stream dài hạn có thể bị lạm dụng để chiếm bộ nhớ, băng thông hoặc storage. Mỗi route nên kiểm tra:
+Large payloads and long-lived streams can be abused to consume memory, bandwidth, or storage. Each route should enforce:
 
-- Kích thước payload/chunk tối đa sau khi decode.
-- Tổng byte tối đa của một transfer.
-- Số chunk tối đa và số transfer đồng thời trên user/tenant.
-- Thời gian không hoạt động và thời gian tối đa của transfer.
-- Quyền truy cập với transfer ID và đích lưu trữ.
-- Tên file, đường dẫn, content type và nội dung thực tế; không tin metadata do client tự khai.
-- Checksum, sequence, offset và duplicate.
-- Giới hạn buffer và chính sách khi quá tải.
+- Maximum payload/chunk size after decoding.
+- Maximum total bytes for a transfer.
+- Maximum chunk count and concurrent transfers per user/tenant.
+- Inactivity timeout and maximum transfer duration.
+- Access permissions on transfer ID and storage destination.
+- File names, paths, content types, and actual content; never trust client-declared metadata.
+- Checksums, sequences, offsets, and duplicates.
+- Buffer limits and overload policies.
 
-Đối với payload lớn, không cấp phát mảng byte theo `totalSize` do client gửi mà chưa kiểm tra quota. Với stream chunk, không tạo buffer không giới hạn để giữ mọi chunk cho đến khi nhận chunk cuối. Xác thực và authorization phải áp dụng cho cả việc tạo transfer, gửi chunk, truy vấn tiến độ và hoàn tất transfer.
+For a single large payload, never allocate a byte array based on a client-sent `totalSize` before checking quotas. For chunk streams, never create an unbounded buffer holding every chunk until the final chunk arrives. Authentication and authorization must apply across transfer creation, chunk submission, progress queries, and transfer completion.
 
-## 13. Đo và so sánh hai phương án
+## 13. Measuring and Comparing the Two Approaches
 
-Một benchmark công bằng nên dùng cùng tệp, cùng codec, cùng transport, cùng số client và cùng hạ tầng. Đo ít nhất:
+A fair benchmark should use the same file, codec, transport, client count, and infrastructure. Measure at least:
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to observe |
 |---|---|
-| Time to first byte/chunk | Bao lâu client/server có thể bắt đầu xử lý dữ liệu |
-| Total completion time | Thời gian truyền và xử lý toàn bộ nội dung |
-| Throughput | Byte/giây thực tế sau serialization và trên wire |
-| Peak heap/live set | Bộ nhớ Java giữ trong lúc transfer |
-| Direct memory/RSS | Buffer Netty và tổng bộ nhớ process |
-| Allocation rate/GC | Chi phí tạo object, bản sao và thu gom rác |
-| In-flight bytes | Tổng byte đang được yêu cầu, truyền hoặc xử lý |
-| Retry/replay cost | Lượng dữ liệu phải truyền lại khi gián đoạn |
-| CPU/codec time | Chi phí serialize, deserialize, checksum và compression |
+| Time to first byte/chunk | How quickly client/server can begin processing data |
+| Total completion time | Time to transmit and process the entire content |
+| Throughput | Actual bytes/second after serialization and on the wire |
+| Peak heap/live set | Java memory retained during the transfer |
+| Direct memory/RSS | Netty buffers and total process memory |
+| Allocation rate/GC | Object creation, copies, and garbage collection cost |
+| In-flight bytes | Total bytes currently requested, transmitted, or processed |
+| Retry/replay cost | Amount of data that must be retransmitted upon interruption |
+| CPU/codec time | Serialization, deserialization, checksum, and compression cost |
 
-Kết quả thường có xu hướng:
+Results typically follow these patterns:
 
-- Một payload lớn có thể có ít overhead ứng dụng hơn và đơn giản hơn, nhưng peak memory cao và thời gian chờ đến khi đủ payload dài hơn.
-- Stream chunk có thể bắt đầu xử lý sớm, giới hạn memory theo số chunk outstanding và hỗ trợ tiến độ; đổi lại, số payload, metadata và logic kiểm tra tăng.
-- Nếu chunk source materialize toàn bộ tệp hoặc server gom tất cả chunk thành một mảng trước khi xử lý, lợi ích memory của streaming sẽ biến mất.
-- Nếu payload nhỏ và số transfer ít, sự phức tạp của chunking có thể không mang lại lợi ích đáng kể.
+- One large payload can have lower application overhead and simpler code, but higher peak memory and longer wait time until the full payload arrives.
+- A chunk stream can begin processing early, bound memory to outstanding chunks, and support progress; in return, payload counts, metadata, and validation logic increase.
+- If the chunk source materializes the entire file or the server collects all chunks into a single array before processing, the memory benefit of streaming disappears.
+- If payloads are small and transfers infrequent, the complexity of chunking may yield no meaningful benefit.
 
-## 14. Quy trình lựa chọn
+## 14. Selection Workflow
 
-Hãy trả lời các câu hỏi sau trước khi chọn cách truyền:
+Answer the following questions before choosing a transfer approach:
 
-1. Payload lớn nhất là bao nhiêu sau serialization, và có nằm trong memory budget khi nhiều client hoạt động đồng thời không?
-2. Server có cần toàn bộ nội dung trước khi xử lý, hay có thể xử lý từng phần?
-3. Có cần time-to-first-chunk, progress, cancellation hoặc resume từ offset không?
-4. Consumer có thể điều tiết nguồn bằng demand hay nguồn phải buffer?
-5. Giới hạn frame, fragment và application payload của client, server, proxy là gì?
-6. Có thể giới hạn chunk size và tổng byte in-flight không?
-7. Cần checksum, sequence, idempotency và checkpoint đến mức nào?
-8. Khi client ngắt kết nối, partial data được giữ, xóa hay cho phép tiếp tục?
-9. Số transfer đồng thời và quota theo tenant là bao nhiêu?
-10. Benchmark cho thấy phương án nào đáp ứng latency, throughput và memory budget tốt hơn?
+1. What is the largest payload after serialization, and does it fit inside the memory budget when multiple clients are active concurrently?
+2. Does the server need the entire content before processing, or can it process incrementally?
+3. Are time-to-first-chunk, progress, cancellation, or offset-based resumption needed?
+4. Can the consumer throttle the source via demand, or must the source buffer?
+5. What are the frame, fragment, and application payload limits of the client, server, and proxies?
+6. Can chunk size and total in-flight bytes be bounded?
+7. What level of checksums, sequences, idempotency, and checkpoints is required?
+8. When a client disconnects, should partial data be kept, deleted, or allowed to resume?
+9. What are the concurrent transfer limits and per-tenant quotas?
+10. Which approach does benchmarking show meets latency, throughput, and memory budgets better?
 
-## 15. Kết luận
+## 15. Conclusion
 
-Một payload lớn phù hợp khi dữ liệu có kích thước kiểm soát được, cần xử lý như một đơn vị và ứng dụng không cần tiến độ từng phần. RSocket có thể fragmentation payload thành nhiều frame để phù hợp giới hạn frame, nhưng receiver vẫn reassemble thành một payload logic; ứng dụng thường vẫn cần bộ nhớ tỷ lệ với kích thước payload.
+One large payload fits when data has a manageable size, must be processed as a single unit, and the application does not require incremental progress. RSocket can fragment the payload into multiple frames to satisfy frame limits, yet the receiver still reassembles it into one logical payload; the application usually still requires memory proportional to payload size.
 
-Stream nhiều phần tử phù hợp với tệp lớn hoặc dữ liệu có thể xử lý incremental. Mỗi chunk là một payload riêng nên demand/backpressure có thể giới hạn số phần tử đang in-flight, giúp kiểm soát memory và hỗ trợ tiến độ, cancellation, checkpoint. Đổi lại, ứng dụng phải quản lý transfer ID, thứ tự, offset, checksum, duplicate và cleanup.
+A stream of multiple elements fits large files or data that can be processed incrementally. Because each chunk is an independent payload, demand/backpressure can bound the number of in-flight elements, helping control memory and supporting progress, cancellation, and checkpoints. In exchange, the application must manage transfer IDs, ordering, offsets, checksums, duplicates, and cleanup.
 
-Hãy phân biệt fragmentation của protocol với chunking ở tầng ứng dụng. Chọn cách truyền dựa trên memory budget, nhu cầu xử lý từng phần, giới hạn frame/payload và benchmark thực tế. Nếu chọn streaming, bảo đảm nguồn đọc và đích ghi đều làm việc theo demand và mọi buffer đều có giới hạn; nếu chọn một payload lớn, đặt giới hạn kích thước và số request đồng thời để bảo vệ tài nguyên.
+Distinguish protocol fragmentation from application-level chunking. Choose the transfer pattern based on memory budgets, incremental processing needs, frame/payload limits, and realistic benchmarks. If choosing streaming, ensure both the reader source and writer destination operate on demand and all buffers are bounded; if choosing one large payload, enforce size limits and concurrent request limits to protect resources.

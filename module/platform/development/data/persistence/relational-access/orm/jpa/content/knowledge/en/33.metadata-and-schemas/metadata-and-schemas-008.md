@@ -1,10 +1,10 @@
-# Vai trò của sinh lược đồ theo chuẩn Jakarta Persistence
+# Role of Standard Jakarta Persistence Schema Generation
 
-Trong một ứng dụng dùng **Jakarta Persistence (JPA)**, entity Java mô tả dữ liệu ở mức đối tượng, còn database lưu dữ liệu trong các **bảng, cột, khóa chính, khóa ngoại, chỉ mục và ràng buộc**. Giữa hai thế giới đó là **metadata ánh xạ** (*mapping metadata*) được khai báo qua các annotation như `@Entity`, `@Table`, `@Column`, `@Id`, `@JoinColumn` hoặc qua tệp `orm.xml`.
+In a **Jakarta Persistence (JPA)** application, Java entities describe data at the object level, while the database stores data in **tables, columns, primary keys, foreign keys, indexes, and constraints**. Bridging those two worlds is **mapping metadata** declared through annotations such as `@Entity`, `@Table`, `@Column`, `@Id`, `@JoinColumn`, or via an `orm.xml` file.
 
-JPA cung cấp một khả năng tiêu chuẩn gọi là **schema generation**: dựa trên metadata và cấu hình, provider có thể **tạo hoặc xóa các đối tượng lược đồ**, hoặc **xuất các câu lệnh DDL vào tệp SQL** để người phát triển xem xét và sử dụng trong quy trình phù hợp.
+JPA provides a standard capability called **schema generation**: based on metadata and configuration, the provider can **create or drop schema objects**, or **export DDL statements into SQL scripts** for developers to review and integrate into appropriate workflows.
 
-Ví dụ, từ:
+For example, from:
 
 ```java
 @Entity
@@ -20,7 +20,7 @@ public class Product {
 }
 ```
 
-provider có thể tạo DDL có ý nghĩa tương đương:
+a provider can generate semantically equivalent DDL:
 
 ```sql
 CREATE TABLE products (
@@ -29,41 +29,41 @@ CREATE TABLE products (
 );
 ```
 
-**Nhưng đây chỉ là minh họa.** SQL thực tế phụ thuộc Jakarta Persistence provider, DBMS, dialect, kiểu dữ liệu, chiến lược sinh ID và các cấu hình khác. JPA không bảo đảm mọi provider phát ra cùng một cú pháp DDL byte-for-byte.
+**However, this is only an illustration.** Actual SQL depends on the Jakarta Persistence provider, DBMS, dialect, data types, ID generation strategy, and other settings. JPA does not guarantee every provider emits byte-for-byte identical DDL syntax.
 
-> **Thông điệp trung tâm:** Schema generation là công cụ **khởi tạo và kiểm thử ánh xạ**, đặc biệt hữu ích ở môi trường phát triển, thử nghiệm và tạo bản nháp DDL. Nó **không phải** hệ thống migration có phiên bản, không tự giải quyết các thay đổi schema đang có dữ liệu, và không thay thế việc quản lý DDL production có kiểm soát.
+> **Core takeaway:** Schema generation is a tool for **initializing and testing mappings**, particularly useful in development, automated testing, and drafting DDL. It is **not** a versioned migration engine, does not automatically evolve schemas holding live data, and does not replace controlled production DDL management.
 
-Bài học thuộc chương **Siêu dữ liệu và lược đồ** của module **Data Persistence Relational Access ORM JPA**. Nội dung giải thích chính xác vai trò của schema generation tiêu chuẩn, nhóm thuộc tính `jakarta.persistence.schema-generation.*`, những khác biệt giữa tạo trực tiếp database và xuất SQL script, cấu hình từ metadata hoặc script, nạp dữ liệu thử nghiệm, ví dụ Java SE và XML, các rủi ro production, migration, khả năng portable và chiến lược kiểm thử.
+This lesson belongs to the **Metadata and Schemas** chapter of the **Data Persistence Relational Access ORM JPA** module. It clarifies the exact role of standard schema generation, the `jakarta.persistence.schema-generation.*` property family, differences between modifying the database directly vs exporting SQL scripts, metadata vs script sources, test data loading, Java SE and XML examples, production risks, migrations, portability, and testing strategies.
 
 ---
 
-## 1. Cần phân biệt bốn khái niệm
+## 1. Distinguish Four Separate Concepts
 
-Một trong những nguyên nhân gây nhầm lẫn phổ biến là coi **entity mapping**, **schema generation**, **schema validation** và **schema migration** là cùng một việc.
+One common source of confusion is treating **entity mapping**, **schema generation**, **schema validation**, and **schema migration** as the same thing.
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **Mapping metadata** | Mô tả Java object liên hệ với bảng/cột như thế nào | `@Table(name="products")` |
-| **Schema generation** | Tạo/xóa schema objects hoặc xuất DDL từ metadata/scripts | `CREATE TABLE products ...` |
-| **Schema validation** | Kiểm tra schema hiện hữu có phù hợp mapping không | Provider-specific schema validator |
-| **Schema migration** | Nâng cấp schema qua các phiên bản, bảo toàn dữ liệu | `ALTER TABLE ... ADD COLUMN ...` |
+| **Mapping metadata** | Describes how Java objects correspond to tables/columns | `@Table(name="products")` |
+| **Schema generation** | Creates/drops schema objects or exports DDL from metadata/scripts | `CREATE TABLE products ...` |
+| **Schema validation** | Checks whether the existing schema matches mappings | Provider-specific schema validator |
+| **Schema migration** | Upgrades schemas across versions while preserving data | `ALTER TABLE ... ADD COLUMN ...` |
 
-JPA có cơ chế **schema generation chuẩn**, nhưng không định nghĩa một hệ thống **migration versioned** đầy đủ như Flyway hay Liquibase.
+JPA defines a **standard schema generation** mechanism, yet does not define a full **versioned migration** framework like Flyway or Liquibase.
 
-### 1.1. Mapping là bản mô tả, không phải thao tác DDL
+### 1.1. Mappings are descriptions, not DDL execution
 
 ```java
 @Column(name = "price", precision = 14, scale = 2)
 private BigDecimal price;
 ```
 
-Annotation trên nói với provider cách ánh xạ thuộc tính `price`. Nó **không tự tạo cột trong database** chỉ vì JVM đã nạp class.
+This annotation tells the provider how to map `price`. It **does not automatically create a database column** simply because the JVM loaded the class.
 
-Việc JPA có thực sự yêu cầu database tạo schema hay không phụ thuộc các cấu hình schema generation.
+Whether JPA asks the database to generate schemas depends on schema generation configuration.
 
-### 1.2. Sinh lược đồ không đồng nghĩa nâng cấp lược đồ
+### 1.2. Schema generation does not equal schema upgrades
 
-Nếu database có bảng:
+If the database already holds:
 
 ```sql
 CREATE TABLE products (
@@ -72,59 +72,59 @@ CREATE TABLE products (
 );
 ```
 
-và ngày mai entity thêm:
+and tomorrow the entity adds:
 
 ```java
 @Column(name = "sku", nullable = false, length = 50)
 private String sku;
 ```
 
-thì schema generation action `create` **không** có nghĩa provider sẽ biết cách bổ sung cột `sku`, backfill giá trị cho những records cũ rồi tạo `NOT NULL` một cách an toàn.
+then schema generation action `create` **does not** mean the provider knows how to add `sku`, backfill legacy rows, and safely enforce `NOT NULL`.
 
-Quy trình đó là **migration**.
+That workflow is **migration**.
 
-### 1.3. Tạo DDL khác với chạy DDL
+### 1.3. Generating DDL differs from executing DDL
 
-Hai khả năng tách biệt:
+Two distinct capabilities:
 
 ```text
 Mapping metadata
       |
-      +-- Tạo trực tiếp ở database
+      +-- Apply directly to database
       |       CREATE TABLE, CREATE SEQUENCE, ...
       |
-      +-- Xuất SQL script
+      +-- Export SQL scripts
               create.sql, drop.sql
-              (chưa nhất thiết thực thi)
+              (not necessarily executed)
 ```
 
-JPA chuẩn có cấu hình riêng cho **database action** và **scripts action**. Có thể chọn một trong hai hoặc kết hợp, nhưng cần tránh chạy hai luồng thao tác gây trùng lặp ngoài ý muốn.
+Standard JPA separates **database action** configuration from **scripts action** configuration. Either or both can be configured, though care is needed to prevent duplicate unintentional execution.
 
-### 1.4. Kiểm tra mapping không có nghĩa phải bật tạo bảng
+### 1.4. Valid mappings do not require enabling table creation
 
-Một ứng dụng có thể sử dụng entity mappings bình thường trên database đã được migration tạo trước, trong khi:
+An application runs normal entity mappings on a migration-managed database while configuring:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=none
 ```
 
-Đây là một thiết kế rất phổ biến ở production.
+This is a very standard production setup.
 
-## 2. Schema generation giải quyết bài toán nào?
+## 2. Which Problems Does Schema Generation Solve?
 
-Khi mới xây dựng mô hình JPA, người phát triển có thể muốn thử:
+When building a new JPA model, developers often want to check:
 
-- Entity có được provider nhận diện hay không?
-- Primary key và chiến lược ID generation có hợp lệ không?
-- Quan hệ `@ManyToOne` sẽ tạo khóa ngoại nào?
-- `@ManyToMany` cần bảng trung gian có hình dạng gì?
-- `@Embedded` tạo các cột như thế nào?
-- `@UniqueConstraint` và `@Index` có được thể hiện trong DDL không?
-- `@SequenceGenerator` yêu cầu database sequence nào?
-- Có lỗi thiếu mapping hoặc type không được DBMS hỗ trợ?
-- SQL DDL theo dialect đích khác gì so với dự đoán?
+- Are entities recognized by the provider?
+- Are primary keys and ID generation strategies valid?
+- Which foreign keys will `@ManyToOne` produce?
+- What shape of link table does `@ManyToMany` require?
+- How do `@Embedded` fields flatten into columns?
+- Are `@UniqueConstraint` and `@Index` reflected in DDL?
+- Which database sequences does `@SequenceGenerator` expect?
+- Are any mappings missing or using types unsupported by the DBMS?
+- How does DDL generated for the target dialect differ from expectations?
 
-Schema generation giúp rút ngắn vòng:
+Schema generation shortens the feedback loop:
 
 ```text
 Java entity mapping
@@ -139,38 +139,38 @@ Inspect tables/constraints
 Run persist/find/update/remove
        |
        v
-Improve metadata or choose migration DDL
+Improve metadata or author migration DDL
 ```
 
-Đặc biệt, khi bắt đầu một module mới, nó là **công cụ phản hồi nhanh** để khám phá metadata và kiểm thử mapping.
+Especially when bootstrapping a new module, it serves as a **fast feedback tool** for inspecting metadata and testing mappings.
 
-### 2.1. Những lợi ích thực tế
+### 2.1. Practical benefits
 
-1. **Khởi tạo môi trường thử nghiệm** khi chưa có schema.
-2. **Tạo test fixture database** để chạy integration tests trên entities.
-3. **Lấy bản nháp DDL** hỗ trợ soạn migration.
-4. **Phát hiện lỗi mapping sớm** khi bootstrap hoặc tạo bảng.
-5. **Khám phá đặc điểm dialect** của database đang dùng.
-6. **Tự động hóa test setup** cho databases tạm, có thể xóa an toàn.
+1. **Initializing test environments** when no schema exists yet.
+2. **Creating fixture databases** for entity integration tests.
+3. **Generating draft DDL** to guide migration authoring.
+4. **Catching mapping mistakes early** at bootstrap or table creation.
+5. **Exploring dialect specifics** of the chosen database.
+6. **Automating test setups** for disposable temporary databases.
 
-### 2.2. Những điều schema generation không hứa hẹn
+### 2.2. What schema generation does not promise
 
-Nó không bảo đảm:
+It does not guarantee:
 
-- Tự giữ toàn bộ dữ liệu khi entity thay đổi.
-- Thực hiện database migrations có phiên bản.
-- Nhận biết chính xác ý nghĩa của việc rename field.
-- Dự đoán thứ tự triển khai tương thích nhiều phiên bản ứng dụng.
-- Sinh mọi constraint nâng cao của một DBMS.
-- Tự backfill dữ liệu legacy.
-- Tạo trigger, stored procedure, view, partition, row-level security theo logic nghiệp vụ.
-- DDL hoàn toàn giống giữa PostgreSQL, MySQL, Oracle và SQL Server.
-- Schema đang tồn tại luôn phù hợp mapping.
-- Tính nguyên tử khi một chuỗi DDL thất bại nửa chừng.
+- Preserving existing data across entity changes.
+- Performing versioned database migrations.
+- Recognizing the true intent behind renamed fields.
+- Ordering deployments across concurrent application versions.
+- Emitting every advanced DBMS constraint.
+- Automatically backfilling legacy data.
+- Generating business triggers, stored procedures, views, partitions, or row-level security.
+- Identical DDL across PostgreSQL, MySQL, Oracle, and SQL Server.
+- That an existing schema matches current mappings.
+- Atomicity if a multi-statement DDL sequence fails mid-way.
 
-## 3. Một mô hình JPA để quan sát DDL
+## 3. A JPA Model for Observing DDL
 
-Ta dùng hệ thống danh mục sản phẩm:
+Consider a product catalog model:
 
 ```text
           Category
@@ -196,17 +196,17 @@ Ta dùng hệ thống danh mục sản phẩm:
         +----------------+
 ```
 
-Yêu cầu:
+Requirements:
 
-- Category có ID do ứng dụng cung cấp.
-- Product có ID được database tạo.
-- Product phải tham chiếu một Category.
-- SKU của Product duy nhất.
-- Code của Category duy nhất.
-- Giá Product dùng hai chữ số thập phân.
-- Product có version để chống lost updates theo optimistic locking.
-- Có index hỗ trợ tìm Product theo category.
-- Database có những constraints căn bản.
+- `Category` uses application-assigned IDs.
+- `Product` uses database-generated IDs.
+- `Product` must reference a `Category`.
+- `Product` SKU is unique.
+- `Category` code is unique.
+- `Product` price uses two decimal places.
+- `Product` carries `version` for optimistic locking against lost updates.
+- An index supports querying `Product` by category.
+- The database enforces fundamental constraints.
 
 ### 3.1. Category entity
 
@@ -362,20 +362,20 @@ public class Product {
 }
 ```
 
-### 3.3. Vì sao chỉ dùng JPA annotations chưa đủ?
+### 3.3. Why JPA annotations alone aren't enough
 
-Nếu database chưa có bảng `categories` và `products`, application sẽ không tự chạy thành công những lệnh `SELECT/INSERT` chỉ nhờ Java class.
+If the database lacks `categories` and `products` tables, the application cannot run `SELECT`/`INSERT` merely because Java classes exist.
 
-Cần một trong hai cách:
+One of two mechanisms is required:
 
-- Chuẩn bị schema bằng **migrations/SQL DDL**, hoặc
-- Cho provider dùng **schema generation** theo cấu hình thích hợp trong một môi trường cho phép.
+- Provision the schema via **migrations/SQL DDL**, or
+- Have the provider run **schema generation** properly configured for a permitted environment.
 
-Đối với production, phần lớn hệ thống nên dùng quy trình migration có version thay vì tùy tiện tạo/xóa schema lúc runtime bootstrap.
+In production, most systems should rely on versioned migrations rather than arbitrarily creating/dropping schemas at runtime bootstrap.
 
-## 4. DDL có thể được sinh ra như thế nào?
+## 4. What Might Generated DDL Look Like?
 
-Với một DBMS hỗ trợ cú pháp tương ứng, SQL minh họa có thể có dạng:
+On a DBMS supporting this syntax, illustrative SQL looks like:
 
 ```sql
 CREATE TABLE categories (
@@ -405,36 +405,36 @@ CREATE INDEX idx_product_category
     ON products(category_id);
 ```
 
-Đây là **DDL được viết để giải thích**, không phải cam kết về SQL JPA provider thực sự sinh ra.
+This is **illustrative DDL written for explanation**, not a guarantee of the exact SQL emitted by any given JPA provider.
 
-Provider có thể:
+A provider might:
 
-- Tạo ràng buộc FK bằng `ALTER TABLE` sau khi tạo các bảng.
-- Chọn kiểu `BIGINT`, `INTEGER`, `NUMERIC` hoặc kiểu native khác.
-- Sinh IDENTITY syntax khác.
-- Dùng tên constraint/index được transform theo naming strategy.
-- Sắp thứ tự các câu lệnh khác.
-- Đưa schema/catalog vào định danh.
-- Không hỗ trợ đầy đủ một tùy chọn schema generation nào đó.
+- Add FK constraints separately via `ALTER TABLE` after creating tables.
+- Pick `BIGINT`, `INTEGER`, `NUMERIC`, or other native SQL types.
+- Emit different `IDENTITY` syntax.
+- Transform constraint/index names using naming strategies.
+- Order statements differently.
+- Qualify identifiers with schema/catalog names.
+- Partially support or omit specific schema generation options.
 
-### 4.1. Vì sao quan sát DDL thực tế quan trọng?
+### 4.1. Why inspecting actual DDL matters
 
-Nếu entity dùng:
+If an entity specifies:
 
 ```java
 @Column(precision = 14, scale = 2)
 private BigDecimal price;
 ```
 
-nhưng database đích có quy tắc riêng cho precision/scale, cần xác nhận actual DDL và cách dữ liệu được round-trip.
+while the target DB imposes specific precision/scale rules, verify actual DDL and value round-tripping.
 
-Tương tự, `GenerationType.IDENTITY` trên PostgreSQL, MySQL và SQL Server có cách diễn đạt DDL khác nhau. **JPA chuẩn hóa mapping intent, không chuẩn hóa mọi cú pháp SQL DDL.**
+Similarly, `GenerationType.IDENTITY` yields different DDL across PostgreSQL, MySQL, and SQL Server. **JPA standardizes mapping intent, not exact SQL DDL syntax.**
 
-### 4.2. Một số constraints không phải mọi business rule
+### 4.2. Schema constraints do not cover every business rule
 
-Trong ví dụ `price >= 0` được kiểm tra trong domain method, nhưng JPA 3.1 `@Column(precision=..., nullable=...)` tự nó **không đồng nghĩa có DB CHECK(price >= 0)**.
+Here `price >= 0` is enforced inside a domain method, yet JPA 3.1 `@Column(precision=..., nullable=...)` does **not imply a DB `CHECK(price >= 0)` constraint**.
 
-Nếu business invariant cần bảo vệ ở DB, hãy dùng migration tương ứng:
+When a business invariant must be enforced by the DB, add it via migration:
 
 ```sql
 ALTER TABLE products
@@ -442,65 +442,65 @@ ADD CONSTRAINT ck_product_price
 CHECK (price >= 0);
 ```
 
-Không tự giả định một annotation Bean Validation `@DecimalMin("0")` được chuyển thành `CHECK` theo chuẩn JPA trên mọi provider.
+Never assume Bean Validation annotations such as `@DecimalMin("0")` automatically become DB `CHECK` constraints across all JPA providers.
 
-## 5. Jakarta Persistence chuẩn hóa những gì?
+## 5. What Does Jakarta Persistence Standardize?
 
-Trong Jakarta Persistence 3.x, nhóm properties `jakarta.persistence.schema-generation.*` cho phép yêu cầu provider thực hiện hành vi schema generation theo chuẩn.
+In Jakarta Persistence 3.x, `jakarta.persistence.schema-generation.*` properties instruct providers how to perform standard schema generation.
 
-Các khả năng nổi bật:
+Core capabilities:
 
-1. Chọn **database action**: không làm gì, tạo, xóa hoặc xóa rồi tạo.
-2. Chọn **scripts action**: không xuất, xuất DDL tạo, xuất DDL xóa hoặc cả hai.
-3. Chọn **nguồn tạo/xóa**: mapping metadata, script có sẵn hoặc kết hợp.
-4. Chọn **đích xuất SQL script**.
-5. Cung cấp **kết nối schema generation** trong những trường hợp cần.
-6. Yêu cầu tạo database schemas/namespaces khi được hỗ trợ.
-7. Cung cấp thông tin DB product/version để sinh DDL phù hợp trong tình huống không có kết nối xác định.
-8. Chạy SQL load script theo cơ chế tiêu chuẩn sau khi tạo schema phù hợp.
+1. Select the **database action**: do nothing, create, drop, or drop-and-create.
+2. Select the **scripts action**: export nothing, export create DDL, export drop DDL, or both.
+3. Select the **create/drop source**: mapping metadata, supplied scripts, or both.
+4. Select **SQL script output targets**.
+5. Supply a **schema-generation connection** when needed.
+6. Request **database schema/namespace creation** where supported.
+7. Supply **database product/version metadata** for DDL generation without a live connection.
+8. Execute a standard **SQL load script** after creating the schema.
 
-**Đây là API/cấu hình về sinh lược đồ, không phải API của EntityManager để thay đổi một bảng mỗi lần gọi repository.**
+**This is schema-generation configuration/API, not an EntityManager API for altering tables on every repository call.**
 
-### 5.1. Khả năng hỗ trợ phụ thuộc provider/DBMS
+### 5.1. Support depends on provider and DBMS
 
-JPA định nghĩa contract cho các property chuẩn, nhưng **khả năng hỗ trợ đầy đủ từng action và cú pháp DDL thực tế** có thể phụ thuộc provider, DBMS, quyền kết nối và version.
+JPA defines standard property contracts, while **full support for individual actions and exact DDL syntax** depends on the provider, DBMS, database privileges, and versions.
 
-Đặc biệt, các đối tượng database không thể biểu diễn bằng metadata JPA chuẩn sẽ cần migrations hoặc vendor-specific cơ chế khác.
+Objects beyond standard JPA metadata always require migrations or vendor-specific tooling.
 
-### 5.2. Namespace javax và jakarta
+### 5.2. `javax` vs `jakarta` namespaces
 
-Dự án JPA cũ có thể gặp:
+Legacy JPA projects may show:
 
 ```properties
 javax.persistence.schema-generation.database.action
 ```
 
-Trong Jakarta Persistence hiện đại, dùng:
+Modern Jakarta Persistence uses:
 
 ```properties
 jakarta.persistence.schema-generation.database.action
 ```
 
-Không thay namespace tùy tiện nếu đang dùng một stack JPA rất cũ; toàn bộ package Java, XML namespace và API version phải phù hợp runtime.
+Do not mix namespaces arbitrarily on older JPA stacks; Java packages, XML namespaces, and API versions must stay aligned with the runtime.
 
-## 6. Property quan trọng nhất: database.action
+## 6. The Most Important Property: database.action
 
-`jakarta.persistence.schema-generation.database.action` kiểm soát thao tác schema generation **trực tiếp lên database**.
+`jakarta.persistence.schema-generation.database.action` controls schema generation actions executed **directly against the database**.
 
-| Giá trị | Ý nghĩa tổng quát | Hệ quả |
+| Value | General Meaning | Consequence |
 | --- | --- | --- |
-| `none` | Không thực thi thao tác tạo/xóa schema từ chức năng này | Phù hợp khi DB do migrations quản lý |
-| `create` | Yêu cầu tạo các đối tượng schema | Có thể lỗi nếu đã tồn tại; không phải update/diff |
-| `drop` | Yêu cầu xóa những đối tượng schema tương ứng | Có nguy cơ mất dữ liệu |
-| `drop-and-create` | Yêu cầu xóa rồi tạo lại | **Có tính phá hủy dữ liệu**, dùng với DB tạm |
+| `none` | Execute no schema create/drop actions via this mechanism | Proper setting when migrations manage the DB |
+| `create` | Request creation of schema objects | Fails if objects exist; not update/diff |
+| `drop` | Request dropping mapped schema objects | Risks data loss |
+| `drop-and-create` | Drop then recreate schema objects | **Destructive to data**; for disposable DBs only |
 
-### 6.1. Giá trị none
+### 6.1. Value `none`
 
 ```properties
 jakarta.persistence.schema-generation.database.action=none
 ```
 
-Có thể hình dung:
+Flow:
 
 ```text
 EntityManagerFactory bootstrap
@@ -515,40 +515,40 @@ No standard DDL create/drop action on DB
 Use existing schema
 ```
 
-**Không nên hiểu `none` = “đã kiểm tra schema đúng”.** Nó chỉ tắt thao tác sinh DDL trực tiếp theo cơ chế này. Provider vẫn có thể có một tính năng schema validation riêng nếu được cấu hình.
+**Never interpret `none` as "schema already validated."** It only disables direct DDL generation through this standard mechanism. Providers may still run separate schema validation if configured.
 
-### 6.2. Giá trị create
+### 6.2. Value `create`
 
 ```properties
 jakarta.persistence.schema-generation.database.action=create
 ```
 
-Yêu cầu provider tạo schema objects theo metadata/nguồn đã chọn.
+Instructs the provider to create schema objects from the configured source.
 
-Nó **không phải**:
+It is **not**:
 
 ```text
 IF table exists THEN ALTER safely;
 ELSE CREATE;
 ```
 
-Một số câu lệnh có thể thất bại nếu đối tượng đã tồn tại. Đừng dùng `create` để nâng cấp production schema có dữ liệu.
+Statements may fail when objects already exist. Never use `create` to upgrade production schemas containing data.
 
-### 6.3. Giá trị drop
+### 6.3. Value `drop`
 
 ```properties
 jakarta.persistence.schema-generation.database.action=drop
 ```
 
-Yêu cầu xóa schema objects. Nếu chạy trên DB thật có dữ liệu, đây là thao tác có thể gây mất dữ liệu.
+Requests dropping schema objects. Running this on a real database with data destroys data.
 
-### 6.4. Giá trị drop-and-create
+### 6.4. Value `drop-and-create`
 
 ```properties
 jakarta.persistence.schema-generation.database.action=drop-and-create
 ```
 
-Ý định là đưa tập đối tượng schema về cấu trúc được tạo lại:
+Resets the mapped schema objects cleanly:
 
 ```text
 Drop existing mapped objects
@@ -560,32 +560,32 @@ Create mapped objects
 Fresh schema for test data
 ```
 
-Đây là lựa chọn thường hợp lý với **database tạm dành riêng cho integration tests**, không phải database production hoặc shared staging có dữ liệu cần giữ.
+Normally suited only to **ephemeral databases dedicated to integration tests**, never production or shared staging databases holding state to preserve.
 
-### 6.5. Không nhầm create với Hibernate update
+### 6.5. Do not confuse `create` with Hibernate `update`
 
-Một số provider có tính năng riêng như Hibernate `hbm2ddl.auto=update`. Nhưng **`update` không phải một giá trị tiêu chuẩn của `jakarta.persistence.schema-generation.database.action`**.
+Some providers add proprietary options like Hibernate `hbm2ddl.auto=update`. However, **`update` is not a standard value of `jakarta.persistence.schema-generation.database.action`**.
 
-Không cấu hình:
+Do not configure:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=update
 ```
 
-rồi mong nhận được schema migration tự động theo chuẩn Jakarta Persistence.
+expecting automatic schema evolution under standard Jakarta Persistence.
 
-## 7. Property scripts.action: xuất SQL thay vì chạy trực tiếp
+## 7. Property scripts.action: Exporting SQL Instead of Running Directly
 
-`jakarta.persistence.schema-generation.scripts.action` kiểm soát việc **sinh SQL DDL scripts**.
+`jakarta.persistence.schema-generation.scripts.action` controls **writing SQL DDL scripts**.
 
-| Giá trị | Hành động |
+| Value | Action |
 | --- | --- |
-| `none` | Không xuất scripts |
-| `create` | Sinh script tạo schema objects |
-| `drop` | Sinh script xóa schema objects |
-| `drop-and-create` | Sinh cả scripts xóa và tạo |
+| `none` | Export no scripts |
+| `create` | Generate create DDL script |
+| `drop` | Generate drop DDL script |
+| `drop-and-create` | Generate both drop and create scripts |
 
-Ví dụ mục tiêu:
+Goal overview:
 
 ```text
 JPA metadata
@@ -598,40 +598,40 @@ Schema generation
     +-- target drop.sql
 ```
 
-### 7.1. scripts.action không tự execute create.sql
+### 7.1. `scripts.action` does not execute `create.sql`
 
-Nếu đặt:
+Configuring:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=none
 jakarta.persistence.schema-generation.scripts.action=create
 ```
 
-thì mục tiêu là **chỉ xuất DDL tạo schema** (với script target hợp lệ), không yêu cầu trực tiếp tạo bảng qua `database.action`.
+instructs the provider to **only export create DDL** (given a valid script target), without issuing DDL against the database via `database.action`.
 
-Đây là một cách tốt để **xem xét SQL sinh ra trước khi quyết định chạy trên database nào**.
+This is great for **reviewing generated SQL before running anything on a database**.
 
-### 7.2. Hai nhóm action độc lập
+### 7.2. Independent action groups
 
-Có thể cấu hình:
+Both can be configured:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=drop-and-create
 jakarta.persistence.schema-generation.scripts.action=drop-and-create
 ```
 
-Khi được hỗ trợ, provider có thể vừa thao tác database vừa xuất scripts.
+Where supported, the provider both modifies the database and writes script files.
 
-Nhưng đừng mặc định cần cả hai. Nếu mục tiêu chỉ tạo DDL để review, hãy để `database.action=none`.
+Do not assume both are always needed. If your goal is generating DDL purely for review, keep `database.action=none`.
 
-### 7.3. Chọn đích xuất SQL
+### 7.3. Setting SQL output targets
 
-Hai properties:
+Two properties:
 
 - `jakarta.persistence.schema-generation.scripts.create-target`.
 - `jakarta.persistence.schema-generation.scripts.drop-target`.
 
-Ví dụ minh họa trong `persistence.xml`:
+Illustrative configuration in `persistence.xml`:
 
 ```xml
 <property
@@ -647,13 +647,13 @@ Ví dụ minh họa trong `persistence.xml`:
     value="file:/tmp/catalog-drop.sql"/>
 ```
 
-Đây là một ví dụ đường dẫn **file URL** phù hợp môi trường kiểu Unix. Trên Windows hoặc trong container/CI, phải dùng URL/path hợp lệ cho runtime thật. Thư mục đích phải tồn tại hoặc được provider/ứng dụng chuẩn bị phù hợp; provider cần quyền ghi.
+This file URL example fits Unix-style environments. On Windows or inside containers/CI, supply valid URLs/paths for the target runtime. Output directories must exist or be provisioned cleanly, with write permission granted.
 
-Các target properties theo chuẩn có thể nhận kiểu dữ liệu được quy định như **`java.io.Writer` hoặc URL chỉ đích script** tùy cách cấu hình. Việc hỗ trợ cụ thể, encoding, tạo thư mục và lỗi I/O cần được kiểm thử với provider.
+Standard target properties accept specified types such as **`java.io.Writer` or a target script URL** depending on bootstrap style. Exact support, character encoding, directory creation, and I/O handling should be verified with your provider.
 
-## 8. Cấu hình SQL-only đầy đủ trong persistence.xml
+## 8. Complete SQL-Only Configuration in persistence.xml
 
-Ví dụ xuất DDL từ metadata, không thực thi DDL lên database:
+Example exporting DDL from metadata without executing it on the database:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -697,36 +697,36 @@ Ví dụ xuất DDL từ metadata, không thực thi DDL lên database:
 </persistence>
 ```
 
-Đây là cấu hình minh họa phần schema generation. Để bootstrap thực tế, persistence unit còn cần **provider/connection hoặc đủ metadata database product/version và điều kiện runtime phù hợp**. Không coi đoạn trên như một dự án tự chạy được trong mọi JVM chỉ bằng copy-paste.
+This snippet illustrates schema generation properties only. Real bootstrapping also requires a **provider, connection or sufficient database product/version metadata, and runtime dependencies**. Do not expect copying this XML alone to run standalone in any JVM.
 
-### 8.1. Điều gì xảy ra trong ví dụ?
+### 8.1. What happens in this example?
 
-Với provider hỗ trợ và đích xuất hợp lệ:
+With a compliant provider and valid output targets:
 
-1. Provider đọc mapping của Category và Product.
-2. Provider xác định những schema objects cần tạo/xóa.
-3. Provider sinh nội dung create/drop SQL.
-4. Nội dung được ghi vào các targets chỉ định.
-5. Vì `database.action=none`, không có yêu cầu sinh DDL trực tiếp lên database từ action này.
+1. Provider reads mappings of `Category` and `Product`.
+2. Provider determines schema objects to create/drop.
+3. Provider generates create and drop SQL.
+4. Generated SQL is written to the configured targets.
+5. Since `database.action=none`, no direct DB DDL executes from this action.
 
-### 8.2. Tại sao script cần được review?
+### 8.2. Why exported scripts still need review
 
-Một DDL script được sinh từ metadata có thể:
+DDL derived from metadata may:
 
-- Không bao gồm CHECK constraints quan trọng.
-- Không có indexes nâng cao cần thiết.
-- Không phù hợp naming convention production.
-- Không chứa functions/triggers/views.
-- Có statement `DROP` nguy hiểm.
-- Chọn kiểu dữ liệu không tối ưu với DB.
-- Chưa hỗ trợ đủ custom column definitions.
-- Không xử lý backfill dữ liệu hiện hữu.
+- Omit critical `CHECK` constraints.
+- Omit advanced indexes required by production queries.
+- Violate production naming conventions.
+- Lack functions, triggers, and views.
+- Contain destructive `DROP` statements.
+- Pick suboptimal column types for the DB.
+- Partially skip custom column definitions.
+- Lack backfill logic for existing data.
 
-Vì vậy nó là **đầu vào để review**, không phải tự động là migration production đã an toàn.
+Treat exported scripts as **draft input for review**, never automatically safe production migrations.
 
-## 9. Cấu hình database.action trong môi trường test
+## 9. Configuring database.action in Test Environments
 
-Một integration test dùng database rỗng và tạm thời có thể cấu hình:
+An integration test owning an empty ephemeral database might configure:
 
 ```xml
 <property
@@ -738,24 +738,24 @@ Một integration test dùng database rỗng và tạm thời có thể cấu h�
     value="none"/>
 ```
 
-### 9.1. Điều kiện an toàn
+### 9.1. Safety conditions
 
-- Database dành riêng cho test.
-- Không có dữ liệu production/shared.
-- Tài khoản kết nối chỉ có quyền cần thiết.
-- Test tự quản lý lifecycle database.
-- Không dùng cùng datasource với application production.
-- Cấu hình test không bị đóng gói vào profile production.
+- Dedicated test database.
+- Zero production or shared state.
+- Connection user restricted to minimal needed rights.
+- Test suite manages the DB lifecycle.
+- Never shares a datasource with production.
+- Test configuration excluded from production packaging profiles.
 
-### 9.2. Vì sao chọn drop-and-create trong test?
+### 9.2. Why use `drop-and-create` in tests?
 
-Một test suite cần schema xác định từ metadata mỗi lần chạy, tránh phụ thuộc vào dữ liệu hoặc các bảng từ lượt chạy cũ.
+A test suite needs a predictable schema built from current mappings on every run, isolated from leftover tables or state from prior runs.
 
-Tuy nhiên, tạo schema mới **không tự tạo đủ dữ liệu tham chiếu**, nên test fixtures/seed data vẫn cần được thiết kế.
+However, creating an empty schema **does not populate reference data**, so test fixtures/seed data must still be supplied.
 
-### 9.3. Khi schema được tạo bằng migration trong tests
+### 9.3. When tests build schemas using migrations
 
-Một cách khác là:
+An alternative workflow:
 
 ```text
 Test database starts empty
@@ -770,52 +770,52 @@ Bootstrap JPA with database.action=none
 Run integration tests
 ```
 
-Đây là cách thường tốt hơn khi muốn tests xác nhận **đúng schema production được tạo bởi migrations**, chứ không chỉ schema provider tự sinh từ annotations.
+This is generally stronger when tests must verify **the exact production schema built by migrations**, rather than only provider-generated DDL from annotations.
 
-Hai kiểu test phục vụ mục đích khác nhau và có thể cùng tồn tại trong dự án.
+Both test styles serve distinct purposes and often coexist in a project.
 
-## 10. Nguồn DDL: create-source và drop-source
+## 10. DDL Sources: create-source and drop-source
 
-Bên cạnh việc chọn làm gì, Jakarta Persistence cho phép chọn **nguồn thông tin DDL**.
+Besides selecting actions, Jakarta Persistence lets you choose **where DDL comes from**.
 
-Hai properties:
+Two properties:
 
 - `jakarta.persistence.schema-generation.create-source`.
 - `jakarta.persistence.schema-generation.drop-source`.
 
-Những giá trị quan trọng:
+Key values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `metadata` | Sinh DDL từ JPA mapping metadata |
-| `script` | Sử dụng DDL từ script đã cung cấp |
-| `metadata-then-script` | DDL từ metadata trước, sau đó từ script |
-| `script-then-metadata` | DDL từ script trước, sau đó từ metadata |
+| `metadata` | Generate DDL from JPA mapping metadata |
+| `script` | Execute/use DDL from supplied SQL scripts |
+| `metadata-then-script` | Metadata DDL first, followed by script |
+| `script-then-metadata` | Script first, followed by metadata DDL |
 
-### 10.1. Nguồn metadata
+### 10.1. Metadata source
 
 ```properties
 jakarta.persistence.schema-generation.create-source=metadata
 jakarta.persistence.schema-generation.drop-source=metadata
 ```
 
-Provider dựa trên effective mapping metadata, tức phần đã được tổng hợp từ annotations, `orm.xml` và defaults tương ứng.
+The provider reads effective mapping metadata—combining annotations, `orm.xml`, and defaults.
 
-Đây là lựa chọn dễ hiểu nhất cho nhu cầu xem DDL mà entity mapping gợi ý.
+This is the clearest choice for viewing DDL implied by entity mappings.
 
-### 10.2. Nguồn script
+### 10.2. Script source
 
 ```properties
 jakarta.persistence.schema-generation.create-source=script
 ```
 
-Khi chọn `script`, phải cung cấp create script source phù hợp.
+Selecting `script` requires supplying a matching script source.
 
-Ví dụ application có tệp DDL chuẩn do DBA quản lý. Cấu hình này cho phép schema generation dùng SQL DDL từ file thay vì suy ra toàn bộ từ annotations.
+For example, when DBAs supply a canonical DDL file, this instructs schema generation to run that file rather than inferring DDL from annotations.
 
-### 10.3. Kết hợp metadata và script
+### 10.3. Combining metadata and script
 
-Với `metadata-then-script`:
+With `metadata-then-script`:
 
 ```text
 DDL from metadata
@@ -824,31 +824,31 @@ DDL from metadata
 Additional DDL script
 ```
 
-Đây có thể là cách thêm một số câu lệnh DDL mà mapping metadata không biểu đạt đầy đủ, nhưng phải thận trọng:
+Useful for supplementing DDL that standard mapping metadata cannot express, though caution is needed:
 
-- Script không được tạo bảng/constraint trùng với metadata.
-- Trình tự câu lệnh phải hợp lệ.
-- Quyền database đủ.
-- SQL vendor-specific được xác định rõ.
-- Nếu script fail, trạng thái schema có thể đang dang dở.
+- The script must not recreate tables/constraints already generated from metadata.
+- Statement execution order must be valid.
+- DB permissions must cover everything.
+- Vendor-specific SQL must match the target DB.
+- If the script fails partway, the schema stays half-initialized.
 
-Với `script-then-metadata`, script được xử lý trước, nên mọi phụ thuộc vào table/sequence phải được thiết kế phù hợp.
+With `script-then-metadata`, the script executes first, so dependencies on tables or sequences must be ordered accordingly.
 
-### 10.4. Không mặc định script source và script target là một
+### 10.4. Never confuse script source with script target
 
-- **Source**: nguồn SQL mà schema generation đọc từ đó.
-- **Target**: đích SQL mà schema generation ghi nội dung sinh ra.
+- **Source**: SQL input read by schema generation.
+- **Target**: SQL output destination written by schema generation.
 
-Đừng nhầm `create-script-source` với `scripts.create-target` chỉ vì cùng chứa đường dẫn file.
+Do not confuse `create-script-source` with `scripts.create-target` just because both hold file paths.
 
-## 11. Cấu hình SQL script source
+## 11. Configuring SQL Script Sources
 
-Hai properties chuẩn:
+Two standard properties:
 
 - `jakarta.persistence.schema-generation.create-script-source`.
 - `jakarta.persistence.schema-generation.drop-script-source`.
 
-Ví dụ:
+Example:
 
 ```xml
 <property
@@ -860,9 +860,9 @@ Ví dụ:
     value="file:/opt/app/schema/catalog-create.sql"/>
 ```
 
-Đường dẫn ví dụ cần được thay bằng file URL hợp lệ trong môi trường đang chạy. Những nguồn này có thể được cung cấp theo kiểu dữ liệu được Jakarta Persistence định nghĩa, như URL/Reader ở cấu hình programmatic phù hợp.
+Replace the example path with a valid file URL for your runtime. Programmatic configurations can also supply Jakarta Persistence-defined types such as `URL` or `Reader`.
 
-### 11.1. Khi dùng metadata-then-script
+### 11.1. With `metadata-then-script`
 
 ```xml
 <property
@@ -874,57 +874,57 @@ Ví dụ:
     value="file:/opt/app/schema/extra-objects.sql"/>
 ```
 
-Ý định: tạo objects suy từ JPA metadata rồi thực hiện thêm DDL từ script.
+Intent: generate objects from JPA metadata, then run supplemental DDL from the script.
 
-### 11.2. Những việc nên ghi vào extra script
+### 11.2. What fits in an extra script
 
-- Một CHECK constraint đặc thù database.
-- Một index có phương thức/expression không được mapping chuẩn mô tả.
-- Một view hoặc function dùng cho test.
-- Một database extension cần thiết trong test environment.
+- Database-specific `CHECK` constraints.
+- Indexes using functions/expressions not covered by standard annotations.
+- Views or functions needed by tests.
+- Database extensions required in the test environment.
 
-Đối với production, những phần này thường cần nằm trong **versioned migration** chứ không chỉ extra DDL gắn với bootstrap.
+For production, such objects normally belong in **versioned migrations**, not bootstrap extra-DDL scripts.
 
-### 11.3. Script không được giả định chạy lại an toàn
+### 11.3. Never assume scripts are idempotent to re-run
 
 ```sql
 CREATE INDEX idx_products_active
 ON products(active);
 ```
 
-Nếu chạy lại khi index đã tồn tại, database có thể trả lỗi. Một file DDL chuẩn bị cho schema mới **không tự là idempotent migration**.
+Re-running when the index already exists causes database errors. A fresh-schema DDL script **is not automatically an idempotent migration**.
 
-## 12. Cài đặt mặc định của source cần hiểu kỹ
+## 12. Understanding Default Source Behavior Carefully
 
-Khi người dùng không khai báo `create-source`/`drop-source`, provider áp quy tắc mặc định của Jakarta Persistence, có tính đến việc có hay không khai báo script source tương ứng.
+When `create-source` or `drop-source` is omitted, providers apply Jakarta Persistence's default rules depending on whether corresponding script-source properties are set.
 
-Vì điều này dễ gây nhầm, trong môi trường cần hành vi tái lập nên khai báo **tường minh**:
+Because implicit defaults easily cause confusion, declare sources **explicitly** whenever reproducible behavior matters:
 
 ```properties
 jakarta.persistence.schema-generation.create-source=metadata
 jakarta.persistence.schema-generation.drop-source=metadata
 ```
 
-hoặc:
+or:
 
 ```properties
 jakarta.persistence.schema-generation.create-source=script
 jakarta.persistence.schema-generation.create-script-source=...
 ```
 
-### 12.1. Không suy từ sự có mặt của file SQL
+### 12.1. Do not infer behavior merely from an SQL file's presence
 
-Một file `create.sql` nằm trong classpath không tự chứng minh Jakarta Persistence đang sử dụng file đó. Phải xem effective property values.
+Seeing `create.sql` on the classpath does not prove Jakarta Persistence uses it. Inspect effective property values.
 
-### 12.2. Không tự suy hành vi từ Hibernate cũ
+### 12.2. Do not extrapolate legacy Hibernate conventions
 
-`hibernate.hbm2ddl.auto`, `import.sql` hay Hibernate export tools là những cơ chế/provider conventions có thể khác schema-generation properties chuẩn.
+`hibernate.hbm2ddl.auto`, `import.sql`, and Hibernate export tools are provider mechanisms that differ from standard schema-generation properties.
 
-Trong một dự án có cả hai nhóm settings, cần xác định cái nào đang tác động vào bootstrap thực tế và loại bỏ cấu hình mâu thuẫn.
+When both property groups exist in a project, verify which actually takes effect during bootstrap and eliminate conflicting settings.
 
-## 13. SQL load script cho dữ liệu ban đầu
+## 13. SQL Load Scripts for Initial Data
 
-Sau khi tạo schema, môi trường test có thể cần dữ liệu tham chiếu:
+After generating schemas, test environments often need seed reference data:
 
 ```sql
 INSERT INTO categories (id, code, name)
@@ -934,15 +934,15 @@ INSERT INTO categories (id, code, name)
 VALUES (20, 'MICE', 'Mice');
 ```
 
-Jakarta Persistence định nghĩa:
+Jakarta Persistence defines:
 
 ```properties
 jakarta.persistence.sql-load-script-source=...
 ```
 
-Ý định của property là chỉ định **SQL script để nạp dữ liệu** theo cơ chế schema generation thích hợp.
+This property specifies the **SQL script used to load initial data** under the schema generation mechanism.
 
-### 13.1. Ví dụ
+### 13.1. Example
 
 ```xml
 <property
@@ -954,47 +954,47 @@ jakarta.persistence.sql-load-script-source=...
     value="file:/opt/app/test-data/catalog-seed.sql"/>
 ```
 
-Đây là ví dụ test setup. Cần bảo đảm SQL syntax, file URL, quyền đọc và thứ tự tạo schema/nạp dữ liệu phù hợp provider/DBMS.
+This is a test setup example. Ensure SQL syntax, file URL, read permissions, and ordering match the provider and DBMS.
 
-### 13.2. Load script không phải migration data
+### 13.2. Load scripts are not data migrations
 
-Script seed thường giả định schema mới, rỗng:
+Seed scripts usually assume a fresh empty schema:
 
 ```sql
 INSERT INTO categories (id, code, name)
 VALUES (10, 'KEYBOARDS', 'Keyboards');
 ```
 
-Chạy lại trên database có row ID 10 sẽ có nguy cơ unique violation.
+Re-running against a database that already contains ID 10 triggers unique violations.
 
-Một data migration production thường cần:
+Production data migrations typically require:
 
-- Kiểm tra trạng thái hiện hữu.
-- Idempotency hoặc version tracking.
-- Rollback/roll-forward plan.
-- Backfill.
+- Inspecting existing state.
+- Idempotency or version tracking.
+- Rollback/roll-forward plans.
+- Backfills.
 - Online compatibility.
-- Audit/recovery.
+- Auditing and recovery.
 
-**Đừng dùng SQL load script của schema generation như thay thế hệ thống seed/migration production.**
+**Never use schema generation SQL load scripts to replace production seeding or data migrations.**
 
-### 13.3. Độ tin cậy của dữ liệu kiểm thử
+### 13.3. Test data determinism
 
-Nếu tests dựa trên ID 10, ID 20, nên giữ fixtures có chủ đích và tránh để data generation ngẫu nhiên ảnh hưởng kết quả. Với test database thật, có thể chọn chạy migrations rồi fixtures thay vì SQL load script tiêu chuẩn nếu pipeline đó gần production hơn.
+If tests rely on ID 10 and ID 20, manage fixtures deterministically so random test writes don't interfere. On real test DBs, running migrations plus explicit test fixtures often mirrors production closer than standard load scripts.
 
-## 14. Kết nối được dùng cho schema generation
+## 14. Connections Used for Schema Generation
 
-Schema generation có thể cần một database connection riêng hoặc đủ metadata về database product để sinh SQL đúng dialect.
+Schema generation may require a dedicated database connection or database product metadata to emit dialect-accurate SQL.
 
-Một property tiêu chuẩn là:
+A standard property is:
 
 ```properties
 jakarta.persistence.schema-generation.connection
 ```
 
-Khi dùng cấu hình programmatic, nó có thể nhận một `java.sql.Connection` phù hợp với contract.
+In programmatic setups, it accepts a `java.sql.Connection` per the specification contract.
 
-### 14.1. Ví dụ Java SE về Connection
+### 14.1. Java SE Connection example
 
 ```java
 import jakarta.persistence.Persistence;
@@ -1018,15 +1018,15 @@ boolean invoked =
     Persistence.generateSchema("catalogPU", props);
 ```
 
-Đoạn code giả định `connection` là một JDBC connection hợp lệ, được tạo/quản lý bởi caller; cần chính sách lifecycle/transaction/permissions tương ứng. Không truyền connection đang được application business transaction sử dụng tùy tiện và mong provider rollback mọi DDL được.
+This snippet assumes `connection` is a valid caller-managed JDBC connection with appropriate lifecycle, transaction, and privilege settings. Never casually pass an active business transaction's connection expecting the provider to roll back all DDL.
 
-### 14.2. Không chạy DDL trên tài khoản ứng dụng thông thường nếu không cần
+### 14.2. Avoid running DDL under ordinary runtime app accounts
 
-Một tài khoản runtime dùng SELECT/INSERT/UPDATE/DELETE không nhất thiết cần quyền CREATE TABLE, ALTER TABLE hoặc DROP TABLE.
+A runtime account performing `SELECT`/`INSERT`/`UPDATE`/`DELETE` generally does not need `CREATE TABLE`, `ALTER TABLE`, or `DROP TABLE`.
 
-**Nguyên tắc least privilege:** Production runtime nên chỉ có những quyền phục vụ nghiệp vụ, còn migrations/schema changes chạy bằng identity hoặc pipeline có quyền riêng và được kiểm soát.
+**Principle of least privilege:** production runtime roles hold strictly operational privileges, while migrations and schema changes run under dedicated, controlled identities or pipelines.
 
-### 14.3. Tự động tạo database schemas
+### 14.3. Creating database schemas automatically
 
 Property:
 
@@ -1034,23 +1034,23 @@ Property:
 jakarta.persistence.schema-generation.create-database-schemas=true
 ```
 
-liên quan đến yêu cầu tạo database schemas/namespaces khi provider/DBMS hỗ trợ.
+requests creation of database schemas/namespaces when supported by the provider and DBMS.
 
-Đừng hiểu rằng:
+Do not assume it:
 
-- Nó tạo cả database server/instance.
-- Nó cấp mọi quyền cần thiết.
-- Nó tạo toàn bộ application roles.
-- Nó chuyển dữ liệu giữa schemas.
-- Nó luôn được mọi DBMS hỗ trợ y hệt nhau.
+- Provisions entire database servers or instances.
+- Grants all necessary permissions.
+- Creates application roles.
+- Migrates data across schemas.
+- Works identically across all DBMSs.
 
-Trong nhiều hệ thống, **schema namespace** được DBA/migration tạo trước, còn JPA schema generation chỉ tạo tables trong namespace đã tồn tại.
+In many setups, DBAs or migrations create the **schema namespace** first, while JPA schema generation creates tables inside that existing namespace.
 
-## 15. Sinh DDL không có connection: database product metadata
+## 15. Generating DDL Without a Connection: Database Product Metadata
 
-Khi cần xuất SQL nhưng chưa có connection, provider vẫn phải biết loại database đích để chọn dialect và SQL DDL thích hợp.
+When exporting SQL offline without a connection, the provider still needs the target database identity to choose the right dialect and DDL syntax.
 
-Những properties liên quan có thể gồm:
+Relevant properties include:
 
 ```properties
 jakarta.persistence.database-product-name
@@ -1058,7 +1058,7 @@ jakarta.persistence.database-major-version
 jakarta.persistence.database-minor-version
 ```
 
-### 15.1. Vì sao cần database product?
+### 15.1. Why is database product info needed?
 
 ```text
 Same JPA Product metadata
@@ -1072,21 +1072,21 @@ Same JPA Product metadata
            +-- SQL Server identity DDL
 ```
 
-JPA metadata không thể tự quyết định tất cả dialect details nếu chưa xác định database target.
+JPA metadata alone cannot determine dialect-specific DDL syntax without knowing the target database.
 
-### 15.2. Không bịa version cho một database khác
+### 15.2. Never fabricate versions for a different DB
 
-Nếu khai báo product name/version không đúng DBMS production, SQL sinh ra có thể không chạy hoặc khác behavior thực tế.
+Providing a product name or version mismatched from production produces invalid or subtly wrong SQL.
 
-Đối với một pipeline xuất DDL dùng để review, nên dùng **connection tới cùng DBMS/version test** khi có thể, hoặc cấu hình product/version chính xác theo contract provider.
+For CI DDL-preview pipelines, connect to a **matching test DBMS/version** whenever feasible, or supply exact product/version strings matching the provider's contract.
 
-### 15.3. “Không có connection” không có nghĩa runtime luôn bootstrap được
+### 15.3. "No connection" does not guarantee offline bootstrap always works
 
-Ngay cả khi chỉ muốn xuất scripts, persistence unit/provider vẫn có thể yêu cầu cấu hình bổ sung tùy runtime. Không coi ba properties product-name/version là bảo đảm có thể khởi động mọi provider trong mọi môi trường offline.
+Even when only exporting scripts, the persistence unit or provider may require additional runtime properties. Do not treat these three product/version properties as a blanket guarantee for offline execution across every provider.
 
-## 16. Sinh lược đồ bằng Persistence.generateSchema()
+## 16. Schema Generation via Persistence.generateSchema()
 
-Bên cạnh cấu hình ở `persistence.xml` khi bootstrap `EntityManagerFactory`, Jakarta Persistence cung cấp API Java SE:
+Alongside `persistence.xml` configuration during `EntityManagerFactory` bootstrap, Jakarta Persistence provides a Java SE API:
 
 ```java
 Persistence.generateSchema(
@@ -1095,7 +1095,7 @@ Persistence.generateSchema(
 );
 ```
 
-Một ví dụ **chỉ xuất create script**:
+Example **exporting a create script only**:
 
 ```java
 package com.example.catalog.tools;
@@ -1143,21 +1143,21 @@ public final class SchemaScriptExporter {
 }
 ```
 
-### 16.1. Điều kiện chạy ví dụ
+### 16.1. Preconditions to run the example
 
-- `catalogPU` tồn tại và được provider nhận diện.
-- Classes/mappings liên quan có trên classpath.
-- Runtime có JPA provider phù hợp.
-- Đường dẫn target hợp lệ và có quyền ghi.
-- Provider có đủ database metadata/dialect information.
-- Cấu hình datasource/connection hoặc product metadata phù hợp.
-- DDL generation được provider hỗ trợ cho target.
+- `catalogPU` exists and is discovered by the provider.
+- Entity classes and mappings are on the classpath.
+- A compliant JPA provider is available at runtime.
+- The target path is valid and writable.
+- The provider has database metadata/dialect information.
+- Appropriate datasource/connection or product metadata is supplied.
+- DDL generation is supported by the provider for that target.
 
-Giá trị boolean là tín hiệu về việc xử lý lời gọi theo contract API/provider; **không thay thế việc kiểm tra file output hoặc chạy SQL trên database đích**.
+The boolean return indicates whether a provider handled the call per the API contract; **it does not replace inspecting the output file or testing the SQL on the target database**.
 
-### 16.2. Tại sao API programmatic hữu ích?
+### 16.2. Why the programmatic API is useful
 
-Có thể tạo một tooling command riêng:
+You can build a dedicated CLI/build step:
 
 ```text
 schema-export
@@ -1169,36 +1169,36 @@ schema-export
     +-- CI review / compare
 ```
 
-Điều này tách việc xuất DDL khỏi runtime application startup.
+This decouples DDL export cleanly from application runtime startup.
 
-### 16.3. Không dùng generateSchema() trong HTTP request
+### 16.3. Never expose generateSchema() inside an HTTP endpoint
 
-Một endpoint runtime:
+An endpoint like:
 
 ```text
 POST /admin/generateSchema
 ```
 
-trỏ tới production DB là rủi ro vận hành lớn, đặc biệt khi có action `drop` hoặc `drop-and-create`. Schema generation nên thuộc **build/deployment/test tooling**, không phải yêu cầu người dùng cuối.
+aimed at a production DB is a severe operational hazard, especially with `drop` or `drop-and-create`. Schema generation belongs to **build/deployment/test tooling**, never runtime user requests.
 
-### 16.4. Không cần tạo EntityManager để sinh DDL
+### 16.4. Generating DDL without creating an EntityManager
 
-API `Persistence.generateSchema()` cung cấp con đường schema generation riêng trong Java SE. Nhưng trong thực tế provider bootstrap, các thao tác schema generation vẫn có thể xảy ra trong quá trình khởi tạo `EntityManagerFactory` nếu schema generation properties được cấu hình.
+`Persistence.generateSchema()` offers a standalone Java SE entry point. Still, during provider bootstrapping, schema generation also executes automatically when creating an `EntityManagerFactory` if schema generation properties are present.
 
-## 17. Bootstrap EntityManagerFactory và tác động startup
+## 17. EntityManagerFactory Bootstrap and Startup Impact
 
-Trong một ứng dụng Java SE:
+In a Java SE application:
 
 ```java
 EntityManagerFactory emf =
     Persistence.createEntityManagerFactory("catalogPU");
 ```
 
-Nếu schema generation database action đã được cấu hình, provider có thể thực hiện DDL trong quá trình bootstrap theo contract đó.
+If a schema-generation database action is configured, the provider executes DDL during bootstrap per that contract.
 
-### 17.1. Rủi ro khi mọi application instance cùng khởi động
+### 17.1. Risk when multiple application nodes boot together
 
-Một hệ thống có ba nodes:
+A three-node cluster:
 
 ```text
 Application A startup ---+
@@ -1208,15 +1208,15 @@ Application B startup ---+--> Same production database
 Application C startup ---+
 ```
 
-Nếu mỗi node đều có:
+If each node carries:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=create
 ```
 
-chúng có thể cạnh tranh chạy DDL, gặp lỗi “table already exists”, lock schema hoặc gây gián đoạn. Với `drop-and-create`, rủi ro nghiêm trọng hơn rất nhiều.
+nodes race to execute DDL, throwing "table already exists," holding schema locks, or disrupting startup. With `drop-and-create`, the impact is catastrophic.
 
-### 17.2. Quy trình triển khai hợp lý
+### 17.2. Proper deployment workflow
 
 ```text
 Deployment pipeline
@@ -1231,11 +1231,11 @@ Start application instances
 JPA runtime database.action=none
 ```
 
-JPA schema generation có thể vẫn dùng ở các test/preview jobs, nhưng **không tự động đóng vai trò migration coordinator giữa các nodes**.
+JPA schema generation remains useful in preview/test jobs, yet **must never act as a multi-node migration coordinator**.
 
-### 17.3. DDL và transactions
+### 17.3. DDL and transactions
 
-Tùy DBMS, một số DDL statements có thể tự commit, không rollback như business DML hoặc yêu cầu locks cấp schema. Không nên kỳ vọng:
+Depending on the DBMS, DDL statements may auto-commit, resist business DML rollbacks, or acquire schema-level locks. Never expect:
 
 ```java
 tx.begin();
@@ -1243,11 +1243,11 @@ generateSchema();
 tx.rollback();
 ```
 
-luôn phục hồi database về trạng thái cũ. Hành vi DDL transactions tùy DBMS/driver và không phải một bảo đảm chung từ EntityTransaction.
+to reliably revert schema changes. DDL transaction semantics vary by DBMS and driver and are not guaranteed across `EntityTransaction`.
 
-## 18. Schema generation từ annotations hoặc orm.xml
+## 18. Schema Generation from Annotations or orm.xml
 
-Schema generation dùng **effective mapping metadata**, bất kể mapping được khai báo trong Java hay XML.
+Schema generation reads **effective mapping metadata**, whether declared in Java annotations or XML.
 
 ### 18.1. Annotation metadata
 
@@ -1262,7 +1262,7 @@ public class Product {
 
 ### 18.2. XML metadata
 
-Một mapping XML tương đương có thể là:
+An equivalent XML mapping:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1286,89 +1286,89 @@ Một mapping XML tương đương có thể là:
 </entity-mappings>
 ```
 
-Trong `persistence.xml`:
+In `persistence.xml`:
 
 ```xml
 <mapping-file>META-INF/orm.xml</mapping-file>
 ```
 
-Nếu hai mapping mô tả cùng entity structure, provider có thể sinh DDL có ý nghĩa tương đương theo cùng dialect.
+If both mappings describe identical structure, the provider produces semantically equivalent DDL for the same dialect.
 
-### 18.3. XML override cũng ảnh hưởng generated schema
+### 18.3. XML overrides alter generated schemas
 
-Nếu Java có:
+If Java specifies:
 
 ```java
 @Table(name = "products")
 ```
 
-nhưng `orm.xml` override table thành `catalog_products`, schema generation dựa trên **effective mapping** có thể tạo/nhắm tới bảng `catalog_products`, không phải tên source annotation đang thấy.
+yet active `orm.xml` overrides it to `catalog_products`, schema generation follows **effective mapping** and creates/targets `catalog_products`, not the annotation name shown in Java source.
 
-Do đó khi debug tên bảng/cột bất ngờ phải kiểm tra cả annotations, XML và naming strategy.
+When debugging unexpected table or column names, always check annotations, XML, and naming strategies together.
 
-### 18.4. metadata-complete cần thận trọng
+### 18.4. Caution with `metadata-complete`
 
-Nếu XML bật `metadata-complete` mà không khai báo đủ các mapping cần thiết, generated DDL có thể không có các cột/quan hệ như developer tưởng tượng.
+Enabling `metadata-complete` in XML while omitting attributes or relationships drops them from generated DDL.
 
-Đừng đánh đồng “EntityManagerFactory bootstrap không báo lỗi” với “schema generated đúng mọi business requirement”.
+Never equate "EntityManagerFactory starts cleanly" with "the generated schema captures all business requirements."
 
-## 19. Những thành phần lược đồ JPA có thể gợi ý tạo
+## 19. Schema Elements That JPA Metadata Can Hint For Creation
 
-Một số mapping metadata tiêu chuẩn đóng góp vào schema generation.
+Standard mapping metadata contributes to schema generation:
 
-| Metadata | Schema element thường liên quan |
+| Metadata | Typical Schema Element |
 | --- | --- |
-| `@Entity`, `@Table` | Bảng entity |
-| `@Id` | Khóa chính |
+| `@Entity`, `@Table` | Entity table |
+| `@Id` | Primary key |
 | `@GeneratedValue` | IDENTITY/sequence/table generator infrastructure |
-| `@Column` | Cột cơ bản, nullability, length, precision, scale |
+| `@Column` | Basic column, nullability, length, precision, scale |
 | `@ManyToOne`, `@JoinColumn` | Foreign key column, FK constraint |
-| `@OneToOne`, `@JoinColumn` | FK/uniqueness tùy quan hệ |
-| `@ManyToMany`, `@JoinTable` | Bảng liên kết |
-| `@ElementCollection`, `@CollectionTable` | Bảng value collection |
+| `@OneToOne`, `@JoinColumn` | FK/uniqueness per relationship |
+| `@ManyToMany`, `@JoinTable` | Join table |
+| `@ElementCollection`, `@CollectionTable` | Value collection table |
 | `@Version` | Version column |
 | `@UniqueConstraint` | Unique constraint |
 | `@Index` | Index |
-| `@SequenceGenerator` | Sequence hoặc cấu trúc ID generation |
-| `@Inheritance` | Bảng theo inheritance strategy |
-| `@Embedded` | Cột của embeddable trong owner |
-| `@AttributeOverride` | Tên/đặc tính cột được override |
+| `@SequenceGenerator` | Sequence or ID generator structure |
+| `@Inheritance` | Tables matching inheritance strategy |
+| `@Embedded` | Embeddable columns placed on owner table |
+| `@AttributeOverride` | Overridden column name/attributes |
 
-### 19.1. “Gợi ý tạo” không đồng nghĩa vendor hỗ trợ y hệt
+### 19.1. "Hints for creation" do not mean identical vendor support
 
-Các DBMS có khác biệt về:
+DBMSs differ in:
 
 - Generated columns.
-- Constraints và index types.
+- Constraints and index types.
 - Case-sensitive identifiers.
-- Schema/catalog.
+- Schemas/catalogs.
 - Sequence semantics.
-- Column length và Unicode.
+- Column lengths and Unicode handling.
 - Temporal precision.
 - Identity syntax.
-- Table options, storage engines, partitions.
+- Table options, storage engines, and partitions.
 
-Provider/dialect quyết định cách chuyển metadata thành SQL.
+The provider and dialect translate metadata into SQL.
 
-### 19.2. Một số đối tượng vượt ngoài phạm vi JPA metadata chuẩn
+### 19.2. Objects outside standard JPA metadata
 
-Ví dụ:
+Examples:
 
-- Partial indexes, functional indexes hoặc index INCLUDE.
+- Partial indexes, functional indexes, or `INCLUDE` indexes.
 - Materialized views.
-- Advanced CHECK constraints.
-- Triggers/functions/procedures.
+- Advanced `CHECK` constraints.
+- Triggers, functions, and stored procedures.
 - Row-level security policies.
 - Partitioned tables.
 - Exclusion constraints.
-- Database grants/roles.
-- Advanced collation/compression settings.
+- Database grants and roles.
+- Custom collations or compression settings.
 
-Các nhu cầu đó thường cần **SQL migrations** hoặc provider-specific schema tooling.
+These normally require **SQL migrations** or provider-specific schema tooling.
 
-## 20. Foreign keys, unique constraints và indexes
+## 20. Foreign Keys, Unique Constraints, and Indexes
 
-Ví dụ Product dùng:
+Consider `Product`:
 
 ```java
 @ManyToOne(optional = false)
@@ -1382,27 +1382,27 @@ Ví dụ Product dùng:
 private Category category;
 ```
 
-### 20.1. Tác dụng với DDL
+### 20.1. Impact on DDL
 
-Provider có thể tạo column và foreign key liên quan. Nhưng trong DBMS thật, tên constraint và cách thực hiện DDL cần được kiểm tra.
+The provider can generate the column and foreign key constraint. Still, check actual constraint naming and DDL execution on the real DBMS.
 
-### 20.2. Nullability không phải business validation đầy đủ
+### 20.2. Nullability is not complete business validation
 
 ```java
 @Column(nullable = false)
 private String sku;
 ```
 
-metadata này có thể góp phần sinh `NOT NULL`. Nó không chứng minh:
+helps emit `NOT NULL`. It does not ensure:
 
-- SKU không chứa whitespace.
-- SKU theo đúng format.
-- SKU được phép trong tenant.
-- SKU chưa bị chọn bởi transaction khác trước commit.
+- SKU contains no whitespace.
+- SKU conforms to format rules.
+- SKU belongs to the right tenant.
+- Another transaction didn't claim the SKU right before commit.
 
-Bean Validation, domain checks và DB unique constraint vẫn có vai trò riêng.
+Bean Validation, domain invariants, and DB unique constraints remain distinct layers.
 
-### 20.3. Unique constraint cho tranh chấp đồng thời
+### 20.3. Unique constraints for concurrent contention
 
 ```java
 @Table(
@@ -1412,9 +1412,9 @@ Bean Validation, domain checks và DB unique constraint vẫn có vai trò riên
 )
 ```
 
-có thể hướng provider tạo unique constraint. Nếu database production đã được migration tạo, phải kiểm tra constraint thật sự tồn tại. Java check “SKU chưa có” không bảo vệ hoàn toàn dưới concurrency.
+hints the provider to emit a unique constraint. When production schemas come from migrations, verify the constraint actually exists in the DB. Checking "SKU doesn't exist" in Java is vulnerable under concurrency.
 
-### 20.4. Index không tự là giải pháp performance
+### 20.4. Indexes do not automatically solve performance
 
 ```java
 @Table(
@@ -1424,15 +1424,15 @@ có thể hướng provider tạo unique constraint. Nếu database production �
 )
 ```
 
-chỉ mô tả ý định có index. Có nên dùng index đó, có đủ để tối ưu truy vấn không, hoặc có làm UPDATE chậm hơn không là câu hỏi cần đo bằng query plans và workload thật.
+only declares index intent. Whether the optimizer picks it, whether it suffices for queries, or whether it slows down writes must be measured via query plans and realistic workloads.
 
-### 20.5. FK không phải CascadeType.REMOVE
+### 20.5. Foreign keys are not `CascadeType.REMOVE`
 
-`CascadeType.REMOVE` của JPA là propagation của entity lifecycle operation. Một database `ON DELETE CASCADE` là cơ chế SQL schema khác. Đừng suy `cascade = CascadeType.ALL` luôn làm DDL FK có `ON DELETE CASCADE`.
+JPA's `CascadeType.REMOVE` propagates entity lifecycle deletes in ORM operations. Database `ON DELETE CASCADE` is an SQL schema rule. Never assume `cascade = CascadeType.ALL` automatically generates `ON DELETE CASCADE` in FK DDL.
 
-## 21. Quan hệ nhiều-nhiều và bảng trung gian
+## 21. Many-to-Many Relationships and Join Tables
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -1455,7 +1455,7 @@ public class Student {
 }
 ```
 
-Entity Course:
+Entity `Course`:
 
 ```java
 @Entity
@@ -1465,7 +1465,7 @@ public class Course {
 }
 ```
 
-Schema generation có thể tạo bảng trung gian:
+Schema generation may produce:
 
 ```sql
 CREATE TABLE student_courses (
@@ -1477,19 +1477,19 @@ CREATE TABLE student_courses (
 );
 ```
 
-Đây là DDL minh họa; chi tiết key/constraints có thể phụ thuộc mapping/provider.
+This is illustrative DDL; exact key/constraint details depend on mapping and provider.
 
-### 21.1. @JoinTable là metadata cho liên kết
+### 21.1. `@JoinTable` supplies link metadata
 
-JPA có thể sinh bảng liên kết nếu metadata và action yêu cầu. Nhưng không tự quyết định mọi business constraint trên registration, như hạn mức số môn được đăng ký hoặc uniqueness theo học kỳ.
+JPA can create the link table when metadata and actions align. Yet it does not express domain limits such as max enrolled courses or per-semester uniqueness.
 
-### 21.2. Khi bảng liên kết có dữ liệu riêng
+### 21.2. When the join table holds extra attributes
 
-Nếu quan hệ cần `enrolledAt`, `grade`, `status`, thường nên xem xét **association entity** thay vì `@ManyToMany` thuần. Schema generation sẽ phản ánh mô hình đã chọn, không thay quyết định domain này.
+If the association tracks `enrolledAt`, `grade`, or `status`, model an explicit **association entity** rather than plain `@ManyToMany`. Schema generation reflects whichever model you choose rather than making domain modeling choices for you.
 
-## 22. ElementCollection, Embedded và inheritance
+## 22. ElementCollection, Embedded, and Inheritance
 
-### 22.1. Embedded value object
+### 22.1. Embedded value objects
 
 ```java
 @Embeddable
@@ -1505,7 +1505,7 @@ public class Dimensions {
 private Dimensions dimensions;
 ```
 
-Các attributes của embeddable thường được map thành columns trong bảng owner theo metadata và `@AttributeOverride` nếu có.
+Embeddable attributes flatten as columns into the owning table according to metadata and `@AttributeOverride`.
 
 ### 22.2. ElementCollection
 
@@ -1521,27 +1521,27 @@ Các attributes của embeddable thường được map thành columns trong b�
 private Set<String> tags;
 ```
 
-Schema generation có thể cần bảng `product_tags` riêng. Nhưng một custom uniqueness rule hoặc index đặc thù cho tag search cần được kiểm tra/thiết kế thêm.
+Schema generation creates a separate `product_tags` table. Custom uniqueness rules or specialized tag-search indexes still require explicit design.
 
 ### 22.3. Inheritance strategies
 
-Các mapping strategies phổ biến:
+Common strategies:
 
-- `SINGLE_TABLE`: thường một bảng cho hierarchy.
-- `JOINED`: root/subclass tables liên kết qua keys.
-- `TABLE_PER_CLASS`: nhiều bảng theo concrete classes, với trade-offs trong polymorphic queries.
+- `SINGLE_TABLE`: one table for the entire hierarchy.
+- `JOINED`: root and subclass tables linked by keys.
+- `TABLE_PER_CLASS`: separate tables per concrete class, trading off polymorphic query joins/unions.
 
-Schema generation có thể tạo **cấu trúc bảng rất khác nhau** tùy strategy.
+Schema generation creates **dramatically different table layouts** across these strategies.
 
-### 22.4. Vì sao migration inheritance nguy hiểm?
+### 22.4. Why migrating inheritance strategies is risky
 
-Nếu đang dùng `SINGLE_TABLE` mà đổi thành `JOINED`, đây là thay đổi storage architecture. Không thể chỉ đổi `@Inheritance` rồi dựa vào `create` để giữ dữ liệu hiện hữu.
+Switching `SINGLE_TABLE` to `JOINED` changes physical storage architecture. You cannot change `@Inheritance` and run `create` while keeping existing data intact.
 
-Cần migration chuyển dữ liệu, foreign keys, indexes và xử lý compatibilities.
+You need planned migrations transferring rows, keys, indexes, and compatibility layers.
 
-## 23. Sinh ID và database structures
+## 23. ID Generation and Database Structures
 
-JPA hỗ trợ:
+JPA supports:
 
 ```java
 GenerationType.IDENTITY
@@ -1550,7 +1550,7 @@ GenerationType.TABLE
 GenerationType.AUTO
 ```
 
-### 23.1. IDENTITY
+### 23.1. `IDENTITY`
 
 ```java
 @Id
@@ -1558,9 +1558,9 @@ GenerationType.AUTO
 private Long id;
 ```
 
-Database có thể cần identity/auto-increment syntax đặc thù.
+Requires database-specific identity or auto-increment column definitions.
 
-### 23.2. SEQUENCE
+### 23.2. `SEQUENCE`
 
 ```java
 @Id
@@ -1576,37 +1576,37 @@ Database có thể cần identity/auto-increment syntax đặc thù.
 private Long id;
 ```
 
-Provider có thể cần một sequence phù hợp và dùng allocation strategy liên quan. Khi schema được tạo từ migration thay vì JPA, migration phải định nghĩa sequence đúng tên/cấu hình mà runtime kỳ vọng.
+Requires a matching sequence and compatible increment/allocation settings. When schemas come from migrations, migrations must create the exact sequence name and increment expected at runtime.
 
-### 23.3. AUTO
+### 23.3. `AUTO`
 
-`GenerationType.AUTO` cho phép provider chọn strategy phù hợp. Điều này làm SQL/DDL khác giữa providers/databases. Nếu muốn predictability cao trong một legacy schema, explicit strategy thường dễ kiểm soát hơn.
+`GenerationType.AUTO` leaves strategy selection to the provider, causing generated SQL/DDL to vary across providers and DBs. When predictability against a schema is crucial, explicit strategies offer tighter control.
 
-### 23.4. TABLE generator
+### 23.4. `TABLE` generator
 
-Có thể dùng một bảng phụ để cấp ID theo strategy tương ứng. Nếu mapping đổi từ TABLE sang SEQUENCE, migration phải xử lý dữ liệu/trạng thái generator, tránh trùng IDs.
+Uses an auxiliary table to issue ID batches. Switching from `TABLE` to `SEQUENCE` requires migrating sequence high-water marks so new IDs never collide with existing rows.
 
-### 23.5. Không xóa sequence production tùy tiện
+### 23.5. Never drop production sequences casually
 
-`drop-and-create` có thể tác động đến schema objects như sequence; không dùng trên DB đang giữ dữ liệu hoặc nơi phải duy trì ID continuity.
+`drop-and-create` drops schema objects including sequences; never run it on persistent databases or where ID continuity matters.
 
-## 24. Kiểu dữ liệu SQL và giới hạn portability
+## 24. SQL Data Types and Portability Limits
 
-Cùng một Java type có thể ánh xạ thành các SQL types khác nhau:
+The same Java type maps to differing SQL types:
 
-| Java attribute | SQL type thường gặp | Lưu ý |
+| Java Attribute | Common SQL Types | Considerations |
 | --- | --- | --- |
-| `String` | VARCHAR/NVARCHAR/... | Unicode, length, collation |
-| `Long` | BIGINT | Range/identity |
-| `BigDecimal` | NUMERIC/DECIMAL | Precision/scale |
-| `Boolean` | BOOLEAN/BIT/SMALLINT | DBMS-specific representation |
-| `Instant` | TIMESTAMP/TIMESTAMP WITH TIME ZONE hoặc loại tương đương | Time zone semantics |
-| `LocalDate` | DATE | DB date behavior |
-| `EnumType.STRING` | VARCHAR hoặc type đặc thù | Rename enum constant, size |
-| `byte[]` | VARBINARY/BLOB/... | LOB behavior, performance |
-| `UUID` | UUID/BINARY/VARCHAR tùy DBMS/provider | Dialect/version |
+| `String` | `VARCHAR`/`NVARCHAR`/... | Unicode support, length, collation |
+| `Long` | `BIGINT` | Value range / identity support |
+| `BigDecimal` | `NUMERIC`/`DECIMAL` | Precision and scale |
+| `Boolean` | `BOOLEAN`/`BIT`/`SMALLINT` | DBMS-specific representation |
+| `Instant` | `TIMESTAMP`/`TIMESTAMP WITH TIME ZONE` or similar | Time-zone semantics |
+| `LocalDate` | `DATE` | DB date behavior |
+| `EnumType.STRING` | `VARCHAR` or native enum | Constant renames, column size |
+| `byte[]` | `VARBINARY`/`BLOB`/... | LOB semantics, performance |
+| `UUID` | `UUID`/`BINARY`/`VARCHAR` per DBMS/provider | Dialect and version support |
 
-### 24.1. columnDefinition giảm tính portable
+### 24.1. `columnDefinition` reduces portability
 
 ```java
 @Column(
@@ -1616,7 +1616,7 @@ Cùng một Java type có thể ánh xạ thành các SQL types khác nhau:
 private String payload;
 ```
 
-Trong PostgreSQL, `jsonb` có ý nghĩa cụ thể. Trên DBMS khác, SQL đó có thể không hợp lệ. Đây là lựa chọn cố ý phụ thuộc dialect, không phải một bảo đảm portable.
+In PostgreSQL, `jsonb` has concrete meaning. On other DBMSs, that DDL fails. Using `columnDefinition` is an explicit dialect-coupled choice, not a portable guarantee.
 
 ### 24.2. Enum ordinal vs string
 
@@ -1625,17 +1625,17 @@ Trong PostgreSQL, `jsonb` có ý nghĩa cụ thể. Trên DBMS khác, SQL đó c
 private Status status;
 ```
 
-Schema generation có thể tạo một cột số, nhưng nếu thay thứ tự enum constants trong Java, dữ liệu cũ có thể bị hiểu sai.
+creates numeric columns, meaning reordering enum constants in Java silently corrupts stored meanings.
 
-`EnumType.STRING` thường dễ đọc hơn nhưng vẫn cần quy tắc migration khi đổi tên constant. Sinh schema không tự quản lý semantic migration đó.
+`EnumType.STRING` improves readability yet still requires data migration when renaming constants. Schema generation does not manage semantic enum migrations.
 
-### 24.3. Thời gian và time zones
+### 24.3. Dates, times, and time zones
 
-Schema generation tạo cột timestamp theo provider mapping. Nó không tự quyết định mọi chính sách lưu timezone, hiển thị local time hoặc xử lý daylight saving. Cần thiết kế domain/time policy riêng.
+Schema generation picks timestamp column types from provider defaults. It does not define storage time-zone policies, local formatting, or daylight-saving handling. Define explicit time policies separately.
 
-## 25. Tên bảng, schema và catalog
+## 25. Table, Schema, and Catalog Names
 
-Metadata có thể chỉ định:
+Metadata can specify:
 
 ```java
 @Table(
@@ -1644,7 +1644,7 @@ Metadata có thể chỉ định:
 )
 ```
 
-Hoặc qua `orm.xml`:
+Or in `orm.xml`:
 
 ```xml
 <table
@@ -1652,25 +1652,25 @@ Hoặc qua `orm.xml`:
     schema="shop_core"/>
 ```
 
-### 25.1. Điều gì có thể xảy ra?
+### 25.1. What happens?
 
-Provider có thể đưa schema qualifier vào DDL hoặc các câu SQL khác. Nhưng schema namespace `shop_core` phải tồn tại hoặc được tạo theo cơ chế phù hợp.
+Providers qualify DDL and SQL statements with the schema name, provided schema `shop_core` already exists or is provisioned cleanly.
 
-### 25.2. Không hiểu nhầm create-database-schemas
+### 25.2. Do not misunderstand `create-database-schemas`
 
-`jakarta.persistence.schema-generation.create-database-schemas` không phải công cụ tự tạo database server, user/role hay migrate permissions. Cần xem khả năng hỗ trợ của provider và DBMS.
+`jakarta.persistence.schema-generation.create-database-schemas` does not provision database servers, user roles, or privilege grants. Check exact provider and DBMS support.
 
-### 25.3. Vấn đề case và quoting
+### 25.3. Case sensitivity and quoting
 
-Tên như `Order`, `User`, `Group` có thể là SQL reserved words. Naming strategy/identifier quoting khác nhau giữa DBMS; generated DDL có thể sai hoặc khó portable nếu không có quy tắc đặt tên rõ.
+Names like `Order`, `User`, and `Group` collide with SQL reserved keywords. Naming strategies and identifier quoting vary across engines; generated DDL can fail or lose portability without disciplined naming conventions.
 
-### 25.4. Nhiều persistence units
+### 25.4. Multiple persistence units
 
-Mỗi persistence unit có thể có mappings/schema generation configuration riêng. Không tự chạy `drop-and-create` cho unit A khi datasource thực tế trỏ tới shared schema của unit B.
+Each persistence unit manages its own mappings and schema-generation config. Never accidentally run `drop-and-create` on unit A when its datasource points to a schema shared with unit B.
 
-## 26. Sự khác nhau giữa chuẩn JPA và tùy chọn Hibernate
+## 26. Standard JPA Properties vs Hibernate Options
 
-Rất nhiều tài liệu Spring/Hibernate sử dụng:
+Many Spring/Hibernate guides show:
 
 ```properties
 hibernate.hbm2ddl.auto=create
@@ -1679,48 +1679,48 @@ hibernate.hbm2ddl.auto=validate
 hibernate.hbm2ddl.auto=create-drop
 ```
 
-Hoặc trong Spring Boot:
+Or in Spring Boot:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-### 26.1. Đây không phải cùng namespace chuẩn
+### 26.1. Different configuration namespaces
 
-`hibernate.hbm2ddl.auto` và `spring.jpa.hibernate.ddl-auto` là cơ chế cấu hình Hibernate/Spring, không phải property `jakarta.persistence.schema-generation.database.action`.
+`hibernate.hbm2ddl.auto` and `spring.jpa.hibernate.ddl-auto` are Hibernate/Spring settings, distinct from standard `jakarta.persistence.schema-generation.database.action`.
 
-### 26.2. Giá trị update/validate/create-drop
+### 26.2. `update`, `validate`, and `create-drop`
 
-Trong Hibernate, `update`, `validate`, `create-drop` có meanings riêng theo version. Đừng mặc định JPA `database.action` hỗ trợ cùng tập giá trị.
+In Hibernate, `update`, `validate`, and `create-drop` carry version-dependent behaviors. Never assume standard JPA `database.action` accepts those values.
 
-| Nhu cầu | Jakarta Persistence schema generation | Provider/framework extensions |
+| Need | Standard Jakarta Persistence Schema Gen | Provider / Framework Extensions |
 | --- | --- | --- |
-| Không tạo/xóa DB | `database.action=none` | Thường có giá trị tương đương |
-| Tạo schema | `create` | Có |
-| Xóa schema | `drop` | Có |
-| Xóa rồi tạo | `drop-and-create` | Có cách riêng |
-| Cập nhật schema từng phần | **Không có action `update` chuẩn** | Hibernate-specific |
-| So khớp schema không sửa | **Không phải action `validate` chuẩn** | Hibernate-specific |
-| Tự drop khi session factory đóng | **Không phải `create-drop` chuẩn** | Hibernate-specific |
+| Do not create/drop DB | `database.action=none` | Equivalent options exist |
+| Create schema | `create` | Supported |
+| Drop schema | `drop` | Supported |
+| Drop then create | `drop-and-create` | Supported differently |
+| Incremental schema update | **No standard `update` action** | Hibernate-specific |
+| Non-mutating schema match check | **No standard `validate` action** | Hibernate-specific |
+| Auto drop on factory close | **No standard `create-drop`** | Hibernate-specific |
 
-### 26.3. Không dùng hai cơ chế chồng chéo thiếu kiểm soát
+### 26.3. Avoid mixing two conflicting mechanisms silently
 
-Nếu ứng dụng cấu hình cả standard schema-generation properties và Hibernate DDL settings, có nguy cơ hiểu nhầm effective behavior.
+Combining both standard schema-generation properties and Hibernate DDL flags creates ambiguity about effective runtime behavior.
 
-Nên chọn một chính sách rõ:
+Adopt a clean policy:
 
-- Migration pipeline tạo/cập nhật schema.
-- Runtime DDL action được tắt.
-- Provider-specific validation nếu muốn kiểm tra schema.
-- Tests dùng schema generation tạm khi thật sự cần.
+- Migration pipeline creates and updates schemas.
+- Runtime DDL generation is disabled (`none`).
+- Provider-specific `validate` optionally cross-checks basic structure.
+- Tests use ephemeral schema generation only where intended.
 
-### 26.4. Không coi validate là kiểm tra đầy đủ mọi invariant
+### 26.4. Never treat `validate` as complete invariant verification
 
-Ngay cả công cụ provider-specific `validate` cũng có thể chỉ xác minh một phần cấu trúc bảng/cột/types. Nó không thay thế integration tests, constraints và kiểm thử business rules.
+Even provider-specific `validate` checks mainly tables, columns, and basic types. It cannot replace integration tests, constraints, or business-rule validation.
 
-## 27. Vì sao schema generation không phải migration?
+## 27. Why Is Schema Generation Not Migration?
 
-Giả sử phiên bản 1 của ứng dụng có:
+Suppose v1 launched with:
 
 ```sql
 CREATE TABLE products (
@@ -1729,33 +1729,33 @@ CREATE TABLE products (
 );
 ```
 
-Phiên bản 2 thêm:
+Now v2 adds:
 
 ```java
 @Column(nullable = false, length = 50)
 private String sku;
 ```
 
-Trong database production, đã có 2 triệu rows.
+Production already stores 2 million rows.
 
-### 27.1. Bài toán migration thật sự
+### 27.1. The real migration challenge
 
-Làm thế nào:
+How do you:
 
-1. Thêm cột mà không làm gián đoạn hệ thống?
-2. Gán giá trị `sku` hợp lệ cho 2 triệu rows?
-3. Tránh ghi trùng giữa application cũ/mới?
-4. Tạo UNIQUE constraint sau backfill?
-5. Cho phép rollback application version nếu cần?
-6. Đồng bộ APIs và consumers đang dùng schema?
-7. Kiểm tra hiệu năng index build?
-8. Ghi lại rằng migration đã chạy chính xác một lần?
+1. Add the column without taking down traffic?
+2. Backfill valid `sku` values across 2 million rows?
+3. Prevent duplicate writes between v1 and v2 app instances?
+4. Apply the `UNIQUE` constraint after backfilling?
+5. Keep rollback safe if v2 fails?
+6. Coordinate downstream APIs and consumers?
+7. Build indexes without blocking transactions?
+8. Record that the migration executed exactly once?
 
-Một lệnh `create` không giải quyết bộ câu hỏi trên.
+Running `create` solves none of these questions.
 
-### 27.2. Migration theo hướng expand–migrate–contract
+### 27.2. Expand–migrate–contract workflow
 
-Ví dụ:
+Example:
 
 ```text
 V1 existing:
@@ -1775,15 +1775,15 @@ Contract:
   Remove backward compatibility later
 ```
 
-Đây là kiến trúc triển khai có phiên bản, không phải schema generation từ mapping hiện tại.
+This is versioned deployment architecture—not generating DDL from current entity snapshots.
 
-### 27.3. Công cụ migration
+### 27.3. Migration tools
 
-Trong Java ecosystem, những lựa chọn thông dụng gồm Flyway và Liquibase. Chúng theo dõi lịch sử migration và thứ tự áp dụng. Chọn công cụ nào tùy stack và vận hành.
+In the Java ecosystem, Flyway and Liquibase are widely used to track migration history and enforce deterministic execution ordering. Choose based on stack and operations.
 
-### 27.4. Có thể dùng generated DDL làm bản nháp không?
+### 27.4. Can generated DDL serve as a starting draft?
 
-Có. Một quy trình:
+Yes. Useful workflow:
 
 ```text
 Edit JPA entities
@@ -1804,58 +1804,58 @@ Review + test with realistic data
 Deploy migration
 ```
 
-**Không** copy một `CREATE TABLE` mới thay cho `ALTER TABLE` trên bảng production đang có dữ liệu.
+**Never** replace an `ALTER TABLE` migration with a brand-new `CREATE TABLE` when existing production rows must survive.
 
-## 28. Chọn chiến lược theo môi trường
+## 28. Choosing Strategies by Environment
 
-| Môi trường | Mục tiêu | Gợi ý |
+| Environment | Goal | Recommendation |
 | --- | --- | --- |
-| Local prototype | Khởi tạo nhanh database rỗng | Schema generation có thể hữu ích |
-| Unit tests thuần Java | Không cần DB | Không cần sinh schema |
-| Integration tests trên DB tạm | Tạo schema sạch để test mappings | `drop-and-create` trên DB tạm nếu phù hợp |
-| Integration tests xác minh migrations | Cấu trúc giống production | Chạy migrations, `database.action=none` |
-| Shared development DB | Bảo toàn dữ liệu nhóm | Ưu tiên migrations, không drop tự động |
-| Staging | Kiểm tra rollout production | Migration pipeline có kiểm soát |
-| Production | Không mất dữ liệu; deploy nhiều nodes | Migration có version; runtime `none` |
-| SQL DDL preview job | Sinh DDL để review | `scripts.action=create`, `database.action=none` |
+| Local prototype | Spin up empty DB rapidly | Schema generation is helpful |
+| Pure Java unit tests | No DB needed | No schema generation |
+| Ephemeral integration tests | Clean schema per run for mapping tests | `drop-and-create` on disposable DB if suitable |
+| Migration verification tests | Production parity | Run migrations, set `database.action=none` |
+| Shared dev database | Preserve team state | Prefer migrations, avoid auto-drop |
+| Staging | Rehearse production rollout | Controlled migration pipeline |
+| Production | Zero data loss; multi-node deploys | Versioned migrations; runtime `none` |
+| SQL DDL preview job | Generate DDL for review | `scripts.action=create`, `database.action=none` |
 
-### 28.1. Cấu hình test mẫu
+### 28.1. Sample test configuration
 
 ```properties
 jakarta.persistence.schema-generation.database.action=drop-and-create
 jakarta.persistence.schema-generation.scripts.action=none
 ```
 
-Chỉ dùng với datasource tạm mà test sở hữu.
+Use strictly with test-owned ephemeral datasources.
 
-### 28.2. Cấu hình production mẫu
+### 28.2. Sample production configuration
 
 ```properties
 jakarta.persistence.schema-generation.database.action=none
 jakarta.persistence.schema-generation.scripts.action=none
 ```
 
-Kết hợp migration và kiểm tra schema theo workflow sản phẩm.
+Paired with controlled migrations and schema checks.
 
-### 28.3. Nguy hiểm khi copy config test sang production
+### 28.3. Danger of leaking test config into production
 
-Chỉ một biến môi trường hoặc profile sai có thể khiến runtime cố `DROP TABLE` lúc khởi động.
+A single wrong environment variable or profile flag can trigger `DROP TABLE` on startup.
 
-Cần tách cấu hình test/prod, giới hạn database privileges và có kiểm tra deployment nhằm ngăn action phá hủy.
+Keep test and production configurations strictly separated, restrict DB runtime privileges, and validate deployment manifests against destructive flags.
 
-## 29. Quyền database và tách trách nhiệm
+## 29. Database Privileges and Separation of Duties
 
-Một account runtime app có thể chỉ cần:
+Runtime application accounts typically need only:
 
 ```text
 SELECT
 INSERT
 UPDATE
 DELETE
-EXECUTE (nếu dùng procedure)
+EXECUTE (if calling stored procedures)
 ```
 
-Một migration job lại cần:
+Whereas migration jobs require:
 
 ```text
 CREATE
@@ -1865,87 +1865,85 @@ CREATE INDEX
 ...
 ```
 
-### 29.1. Vì sao least privilege quan trọng?
+### 29.1. Why does least privilege matter?
 
-Nếu production runtime vô tình mang cấu hình `drop-and-create` nhưng DB user không có quyền DROP TABLE, nguy cơ mất dữ liệu do cấu hình sai có thể giảm đáng kể.
+If production mistakenly boots with `drop-and-create`, a runtime DB user lacking `DROP TABLE` prevents catastrophic data loss.
 
-Tuy nhiên, thiếu quyền khiến schema generation lỗi khi thực sự cần. Cần **separation of duties** rõ:
+Maintain clear **separation of duties**:
 
-- Migration identity có quyền DDL có kiểm soát.
-- App identity có quyền DML tối thiểu.
-- Test DB identity có quyền tạo/xóa trên DB tạm.
+- Migration identities hold audited DDL privileges.
+- Runtime app identities hold minimal DML privileges.
+- Test DB identities hold create/drop rights solely on temporary databases.
 
-### 29.2. Không tự động sinh schema trên database chung
+### 29.2. Never auto-generate schemas on shared databases
 
-Một database dùng chung nhiều applications có thể có những tables không thuộc JPA mapping của một ứng dụng. `drop`/`drop-and-create` với cấu hình sai có thể gây tác động không mong muốn.
+A shared DB hosting tables owned by other applications is vulnerable to accidental interference if misconfigured `drop` or `drop-and-create` runs.
 
-### 29.3. Backup không thay thế migration review
+### 29.3. Backups do not excuse skipping migration review
 
-Có backup là cần thiết nhưng không có nghĩa có thể chạy DDL phá hủy tùy ý. Restore production có thể làm mất các giao dịch mới hơn điểm backup và tốn nhiều thời gian.
+Backups are vital yet never justify risky ad-hoc DDL. Restoring production loses transactions committed after the snapshot and causes prolonged downtime.
 
-## 30. Tính tái lập và ổn định của generated DDL
+## 30. Reproducibility and Stability of Generated DDL
 
-Cùng model nhưng khác:
+The same domain model can emit varying DDL across changes to:
 
 - JPA provider version.
 - Database dialect.
 - JDBC driver version.
 - Naming strategy.
 - Default schema/catalog.
-- Mapping XML.
+- XML mapping files.
 - Identifier quoting.
-- Generator strategy.
+- ID generator strategy.
 - Enum mapping.
-- Time precision.
-- Cấu hình custom type.
+- Temporal precision.
+- Custom type mappings.
 
-có thể tạo DDL khác nhau.
+### 30.1. Why generated DDL diffs can be noisy
 
-### 30.1. Vì sao generated DDL diff có thể nhiễu?
+Provider upgrades can reorder `CREATE TABLE` statements or alter auto-generated constraint names without changing schema semantics.
 
-Provider có thể đổi thứ tự `CREATE TABLE` hoặc tên constraint tự sinh khi nâng version, dù schema semantics không đổi.
+Do not interpret a noisy exported-SQL diff as proof of sweeping model changes; inspect actual semantics and live schemas.
 
-Không coi một diff dài của SQL export là bằng chứng rằng domain model đã thay đổi nhiều như vậy. Cần so sánh semantics và schema thật.
+### 30.2. Pin critical parameters
 
-### 30.2. Cố định những thông số quan trọng
+For stable DDL previews:
 
-Để DDL preview ổn định:
+- Pin provider versions.
+- Pin target DBMS and dialects.
+- Assign explicit table, column, index, and constraint names.
+- Pin effective mapping resources.
+- Specify schemas/catalogs explicitly.
+- Test against production-like DBMS versions.
+- Keep versioned migrations as the source of truth for deployed schemas.
 
-- Cố định provider và version.
-- Cố định DBMS/dialect đích.
-- Sử dụng explicit table/column/index/constraint names khi quan trọng.
-- Cố định effective mapping resources.
-- Ghi rõ schema/catalog.
-- Dùng integration test DBMS gần production.
-- Giữ migration làm nguồn sự thật về schema đã triển khai.
+### 30.3. Do not treat DDL export checksums as schema truth
 
-### 30.3. Đừng dùng DDL export làm checksum duy nhất
+Reordered SQL statements don't imply structural divergence, while identical-looking scripts can hide live DB data mismatches, triggers, or custom indexes.
 
-Một SQL export khác do thứ tự câu lệnh không nhất thiết là schema khác. Ngược lại, script trông giống nhưng DB hiện hữu có data, triggers hoặc custom indexes khác vẫn có rủi ro.
+## 31. Testing Schema Generation on Real Databases
 
-## 31. Kiểm thử schema generation trên database thật
+Good tests verify **actual persistence behavior**, not just `EntityManagerFactory` startup.
 
-Một test tốt không chỉ xác nhận `EntityManagerFactory` tạo thành công. Nó kiểm tra **hành vi lưu trữ**.
+### 31.1. Bootstrap verification
 
-### 31.1. Kiểm thử bootstrap
+- Persistence unit resolves cleanly.
+- `Category` and `Product` entities are mapped.
+- Annotations/`orm.xml` metadata load properly.
+- Schema generation action runs as configured.
+- When exporting scripts, files exist and are non-empty.
 
-- Persistence unit được nhận diện.
-- Entities Category/Product được map.
-- Metadata source annotations/orm.xml được load.
-- Schema generation action được áp dụng đúng cấu hình.
-- Nếu export scripts, file được tạo và không rỗng.
+### 31.2. Structural verification
 
-### 31.2. Kiểm thử cấu trúc
+- `categories` and `products` tables exist.
+- `Product` ID column generates values cleanly.
+- `price` carries intended precision/scale.
+- `category_id` is non-null with a working FK.
+- SKU unique constraint enforces uniqueness.
+- Category lookup index exists where needed.
+- Optimistic `version` mapping works.
 
-- Bảng `categories` và `products` tồn tại.
-- Product ID column có behavior generation phù hợp.
-- Cột `price` có precision/scale mong đợi.
-- `category_id` không null và FK hợp lệ.
-- SKU unique constraint tồn tại.
-- Index phục vụ category lookup tồn tại nếu được yêu cầu.
-- Version mapping phù hợp.
-
-### 31.3. Kiểm thử persist và đọc lại
+### 31.3. Persist and reload verification
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1974,7 +1972,7 @@ try {
 
     tx.commit();
 
-    // Một EntityManager khác sẽ xác nhận round-trip.
+    // A separate EntityManager will verify round-trip persistence.
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -1985,34 +1983,34 @@ try {
 }
 ```
 
-Đoạn code minh họa; `EntityManagerFactory` và imports cần được cung cấp. Trong test thật, dùng DB/IDs độc lập để tránh va chạm với fixtures khác.
+Illustrative snippet requiring `EntityManagerFactory` and imports. In real suites, isolate test DBs/IDs from other fixtures.
 
-### 31.4. Xác nhận từ EntityManager mới
+### 31.4. Verify from a fresh EntityManager
 
-Nếu cùng `EntityManager` vừa persist rồi `find()` lại, L1 có thể trả object đang managed mà không cần SELECT. Để kiểm thử mapping và data round-trip, hãy tạo **EntityManager mới sau commit** và query lại.
+Reading back in the same `EntityManager` right after `persist` can hit the L1 cache without emitting `SELECT`. Always open a **fresh `EntityManager` after commit** to test database round-trips.
 
-### 31.5. Kiểm thử lỗi constraint
+### 31.5. Constraint negative tests
 
-Thử:
+Exercise:
 
-- Product thiếu Category.
-- Hai Products trùng SKU.
-- Category ID không tồn tại ở FK.
-- Tạo Product có column data vượt giới hạn.
-- Cập nhật Product với version cũ.
-- Lưu OrderLine không hợp lệ nếu có mapping tương ứng.
+- `Product` missing `Category`.
+- Duplicate `Product` SKU.
+- Nonexistent `Category` ID in FK.
+- Column values exceeding max length/precision.
+- Updating `Product` with a stale `version`.
+- Invalid `OrderLine` mappings if modeled.
 
-Những lỗi có thể lộ ở flush/commit. Dùng transaction riêng và rollback/cleanup đúng.
+Failures may surface on `flush()` or `commit()`. Run in separate transactions with proper rollback/cleanup.
 
-### 31.6. Thực thi với DBMS đích
+### 31.6. Run against the real target DBMS
 
-Nếu production dùng PostgreSQL, test JPA schema generation trên H2 chỉ chứng minh behavior của H2/Hibernate configuration tương ứng, không bảo đảm PostgreSQL tương đương.
+If production uses PostgreSQL, passing schema-generation tests on H2 only verifies H2/Hibernate behavior—never PostgreSQL parity.
 
-Có thể dùng database container hoặc test instance của cùng DBMS/version, nhưng vẫn phải kiểm soát dữ liệu và permissions.
+Use containers or dedicated test instances matching production DBMS/version while managing data and privileges cleanly.
 
-## 32. Kiểm thử migration khác kiểm thử schema generation
+## 32. Migration Tests vs Schema Generation Tests
 
-Hai quy trình:
+Two distinct workflows:
 
 **A — Entity mapping smoke test**
 
@@ -2041,62 +2039,62 @@ JPA database.action=none
 Persist/read/update test
 ```
 
-### 32.1. Vì sao cần bài test B?
+### 32.1. Why test B is essential
 
-Vì application production thường chạy trên **schema do migrations tạo**, không phải schema được JPA sinh từ annotations. Hai schema có thể lệch:
+Production runs against **migration-built schemas**, not annotation-generated tables. Divergence happens easily:
 
-- Migration thiếu một cột mới.
-- Annotation nullable=false nhưng DB chưa enforce NOT NULL.
-- Foreign key chưa được tạo.
-- Index chưa có.
-- Tên sequence khác.
-- Enum storage không đồng bộ.
-- Lược đồ có view/trigger/business constraint do migration bổ sung.
+- Migration omits a newly added column.
+- Annotation marks `nullable=false` while DB lacks `NOT NULL`.
+- Missing foreign key constraint.
+- Missing index.
+- Sequence name mismatch.
+- Out-of-sync enum representation.
+- Extra views, triggers, or business constraints added in migrations.
 
-Bài test B giúp phát hiện khoảng cách giữa mapping runtime và schema thật.
+Workflow B catches runtime-vs-schema mismatches before release.
 
-### 32.2. Không chạy cả hai cách trên cùng DB test một cách ngẫu nhiên
+### 32.2. Never combine both styles unpredictably on the same test DB
 
-Nếu test chạy migrations rồi JPA lại `drop-and-create`, nó có thể phá schema vừa được tạo và làm kết quả test sai ý định.
+Running migrations and then letting JPA run `drop-and-create` destroys the migrated schema and invalidates the test.
 
-Chọn rõ ai là **schema owner** của mỗi test suite.
+Designate a single clear **schema owner** per test suite.
 
-## 33. Tạo SQL script để code review
+## 33. Exporting SQL Scripts for Code Review
 
-Một workflow thực dụng:
+Practical workflow:
 
-1. Developer đổi mapping.
-2. Tool gọi schema generation `scripts.action=create` và `database.action=none`.
-3. Generated SQL được lưu làm artifact CI.
-4. Reviewer xem kiểu cột, FK, index, sequence.
-5. Developer soạn migration versioned nếu database schema thật phải đổi.
-6. Migration được kiểm thử với dữ liệu mẫu hoặc snapshot an toàn.
-7. Deploy migration theo quy trình.
-8. Runtime JPA chạy với `database.action=none`.
+1. Developer updates mappings.
+2. Tooling invokes schema generation with `scripts.action=create` and `database.action=none`.
+3. Generated SQL uploads as a CI artifact.
+4. Reviewers inspect column types, FKs, indexes, and sequences.
+5. Developer authors versioned migrations when physical schemas must change.
+6. Migrations run against sample data or safe snapshots.
+7. Migrations deploy through controlled release steps.
+8. Runtime JPA runs with `database.action=none`.
 
-### 33.1. Vì sao không commit generated create.sql thành migration luôn?
+### 33.1. Why not commit generated `create.sql` directly as a migration?
 
-Một create script mô tả **schema cuối** khi bắt đầu từ database rỗng; migration thường mô tả **phần thay đổi** từ phiên bản trước.
+A create script describes the **end-state schema** starting from empty; migrations describe **incremental transitions** from the prior version.
 
-Ví dụ:
+For example:
 
 ```sql
 CREATE TABLE products (...);
 ```
 
-không phải câu lệnh thích hợp để thêm một cột vào bảng Products đã có 2 triệu rows.
+cannot safely add a column to a `products` table holding 2 million existing rows.
 
-### 33.2. Khi nào generated SQL có thể chạy trực tiếp?
+### 33.2. When generated SQL can run directly
 
-Trong database test mới tinh, hoặc lúc bootstrap một instance hoàn toàn rỗng được kiểm soát, generated create.sql có thể hữu ích. Vẫn cần xem DB dialect, object permissions và thiếu các custom schema objects.
+Against brand-new test databases or controlled clean bootstraps, exported `create.sql` works well—once checked for dialect quirks, grants, and missing custom objects.
 
-### 33.3. Cần xem xét drop script riêng
+### 33.3. Review drop scripts separately
 
-Drop script chứa những câu lệnh phá hủy. Không gộp việc review `create.sql` và `drop.sql` thành một “DDL artifact an toàn” nếu môi trường có dữ liệu cần giữ.
+Drop scripts contain destructive commands. Never lump `create.sql` and `drop.sql` into one blindly trusted "DDL artifact" around valuable data.
 
-## 34. Sự khác nhau giữa quyền sinh schema và trách nhiệm dữ liệu
+## 34. Schema Generation Authority vs Data Responsibility
 
-Schema generation biết metadata:
+Schema generation sees structural metadata:
 
 ```text
 Product.price -> NUMERIC(14,2)
@@ -2104,432 +2102,432 @@ Product.category -> category_id FK
 Product.version -> version column
 ```
 
-Nhưng nó không biết toàn bộ những câu hỏi nghiệp vụ:
+Yet it knows nothing of critical domain questions:
 
-- Giá có được âm không?
-- Product có được chuyển tenant không?
-- Có được xóa Category còn Products không?
-- Những Product cũ phải có SKU gì sau migration?
-- Dữ liệu cần mã hóa khi lưu không?
-- Audit history phải được giữ bao lâu?
-- Có cần row-level security không?
-- Có thể cho bản ứng dụng cũ chạy song song không?
+- Can prices be negative?
+- Can products move across tenants?
+- Can a `Category` with products be deleted?
+- How should legacy products acquire SKUs during migration?
+- Does sensitive data require encryption at rest?
+- How long must audit history be retained?
+- Is row-level security needed?
+- Must older app versions run concurrently during rollout?
 
-Các câu hỏi đó cần domain design, database rules, migrations, security và transaction strategy.
+Those answers belong to domain design, database rules, migrations, security, and transaction engineering.
 
-### 34.1. Không nên suy từ @Column(nullable=false) ra quality data
+### 34.1. Never infer data quality solely from `@Column(nullable=false)`
 
-Một cột NOT NULL có thể chứa chuỗi rỗng, SKU sai format, hoặc giá không hợp lệ nếu schema không có ràng buộc tương ứng. Bean Validation/domain methods vẫn cần thiết.
+A `NOT NULL` column still accepts empty strings, malformed SKUs, or invalid prices unless additional constraints protect it. Bean Validation and domain methods stay essential.
 
-### 34.2. Constraint do JPA sinh có thể chưa đủ
+### 34.2. JPA-generated constraints rarely suffice alone
 
-Một database production có thể cần thêm CHECK, partial unique index, FK ON DELETE behavior, custom function hoặc policy. Những đối tượng đó phải được quản lý bên ngoài metadata JPA chuẩn nếu không diễn đạt được.
+Production often needs `CHECK` constraints, partial unique indexes, explicit FK `ON DELETE` rules, custom functions, and security policies—all managed outside standard JPA metadata.
 
-### 34.3. Schema generation không thay transaction isolation
+### 34.3. Schema generation does not solve concurrency isolation
 
-Dù FK/UNIQUE được tạo đúng, ứng dụng vẫn có thể gặp lock waits, deadlocks, stale writes hoặc business invariants nhiều hàng. Cần transaction, locking, versioning và error handling riêng.
+Even with accurate FKs and `UNIQUE` keys, applications still face lock waits, deadlocks, stale writes, and multi-row invariant races. Explicit transaction, locking, versioning, and error handling strategies remain mandatory.
 
-## 35. Những sai lầm thường gặp
+## 35. Common Pitfalls
 
-### Sai lầm 1 — Coi schema generation là schema migration
+### Pitfall 1 — Treating schema generation as schema migration
 
-`create` không có nghĩa “thêm cột thiếu và giữ tất cả dữ liệu”.
+`create` does not mean "add missing columns while preserving rows."
 
-### Sai lầm 2 — Dùng drop-and-create trên production
+### Pitfall 2 — Running `drop-and-create` in production
 
-Có thể xóa tables và dữ liệu. Chỉ dùng trên DB tạm không chứa dữ liệu cần giữ.
+Drops tables and destroys data. Restrict strictly to disposable databases.
 
-### Sai lầm 3 — Nghĩ database.action=none sẽ validate schema
+### Pitfall 3 — Assuming `database.action=none` validates schemas
 
-Không. Nó chỉ không yêu cầu tạo/xóa DDL qua action chuẩn.
+No. It simply disables standard create/drop DDL execution.
 
-### Sai lầm 4 — Dùng giá trị update cho property chuẩn
+### Pitfall 4 — Setting `update` on the standard property
 
-`update` không thuộc tập action tiêu chuẩn của `jakarta.persistence.schema-generation.database.action`.
+`update` is not a standard `jakarta.persistence.schema-generation.database.action` value.
 
-### Sai lầm 5 — Nhầm scripts.action với database.action
+### Pitfall 5 — Confusing `scripts.action` with `database.action`
 
-Scripts action sinh file SQL; database action yêu cầu thao tác DB trực tiếp.
+Scripts action writes SQL files; database action hits the database directly.
 
-### Sai lầm 6 — Đặt scripts.action=create nhưng không cung cấp create-target phù hợp
+### Pitfall 6 — Setting `scripts.action=create` without a valid `create-target`
 
-Nếu không có đích output hợp lệ, provider có thể không ghi được script hoặc báo lỗi.
+Without a valid output target, providers fail to write scripts or throw errors.
 
-### Sai lầm 7 — Nhầm create-script-source với scripts.create-target
+### Pitfall 7 — Confusing `create-script-source` with `scripts.create-target`
 
-Source là file SQL đầu vào; target là nơi ghi SQL đầu ra.
+Source is input SQL read by the provider; target is the output file/Writer.
 
-### Sai lầm 8 — Cung cấp script mà không xác định create-source
+### Pitfall 8 — Providing scripts without specifying `create-source`
 
-Defaults có thể khiến hành vi khác dự đoán. Cấu hình source rõ ràng khi cần reproducibility.
+Relying on defaults risks unpredictable behavior. Set sources explicitly for reproducibility.
 
-### Sai lầm 9 — Nghĩ @DecimalMin tự tạo CHECK theo mọi provider
+### Pitfall 9 — Assuming `@DecimalMin` automatically generates `CHECK` constraints across providers
 
-Bean Validation và DDL schema generation là những cơ chế khác nhau.
+Bean Validation and DDL schema generation are separate mechanisms.
 
-### Sai lầm 10 — Nghĩ @Column(nullable=false) bảo vệ tất cả business rules
+### Pitfall 10 — Thinking `@Column(nullable=false)` enforces every business rule
 
-NOT NULL chỉ là một constraint cụ thể; cần validation/domain checks khác.
+`NOT NULL` is just one structural constraint; combine with validation and domain checks.
 
-### Sai lầm 11 — Nghĩ @Index tự tối ưu mọi query
+### Pitfall 11 — Thinking `@Index` automatically optimizes every query
 
-Index là một cấu trúc có chi phí và hiệu quả phụ thuộc workload.
+Indexes carry overhead and depend heavily on workload and query plans.
 
-### Sai lầm 12 — Nghĩ CascadeType.REMOVE tự thành ON DELETE CASCADE
+### Pitfall 12 — Assuming `CascadeType.REMOVE` generates `ON DELETE CASCADE`
 
-JPA cascade lifecycle không giống FK cascade ở database.
+JPA lifecycle cascading differs from database FK cascades.
 
-### Sai lầm 13 — Quên schema/catalog khi dùng default khác
+### Pitfall 13 — Omitting schema/catalog when defaults differ
 
-Provider có thể tạo bảng ở namespace khác nơi migration/ứng dụng mong đợi.
+Providers may create tables in a namespace different from what migrations and queries expect.
 
-### Sai lầm 14 — Quên quyền DDL
+### Pitfall 14 — Forgetting DDL privileges
 
-Ứng dụng dùng runtime DML account có thể không tạo/xóa được schema objects.
+Runtime DML accounts often lack permissions to create or drop schema objects.
 
-### Sai lầm 15 — Cho mỗi app node tự tạo schema khi startup
+### Pitfall 15 — Letting every app node run schema generation on boot
 
-Dễ xung đột DDL, tranh locks và gây rủi ro dữ liệu.
+Causes DDL races, lock contention, and data corruption risk.
 
-### Sai lầm 16 — Dựa vào khả năng rollback DDL mà không kiểm chứng DBMS
+### Pitfall 16 — Relying on DDL rollback without testing DBMS behavior
 
-Một số DDL có autocommit hoặc hành vi transaction đặc thù; không có bảo đảm chung để rollback mọi thay đổi.
+Many engines auto-commit DDL or impose special rules; `EntityTransaction` rollback is never universally guaranteed for DDL.
 
-### Sai lầm 17 — Thay annotation rồi tin DB đã đổi
+### Pitfall 17 — Editing annotations expecting the DB to change automatically
 
-Mapping metadata và schema database có thể lệch cho tới khi migration chạy.
+Mapping metadata drifts from the live DB until migrations execute.
 
-### Sai lầm 18 — Đổi IDENTITY sang SEQUENCE mà không migrate schema
+### Pitfall 18 — Switching `IDENTITY` to `SEQUENCE` without migrating schemas
 
-Generated ID infrastructure có thể không tương thích.
+Breaks ID generation infrastructure.
 
-### Sai lầm 19 — Đổi inheritance strategy bằng annotation rồi khởi động lại
+### Pitfall 19 — Changing inheritance strategies via annotation and restarting
 
-Schema/data layout thay đổi lớn, cần migration có kế hoạch.
+Alters physical storage layouts drastically; requires planned data migrations.
 
-### Sai lầm 20 — Dùng columnDefinition vendor-specific và gọi DDL portable
+### Pitfall 20 — Using vendor-specific `columnDefinition` while claiming portability
 
-Cú pháp SQL có thể không hợp lệ trên DBMS khác.
+Raw SQL types fail across differing DBMSs.
 
-### Sai lầm 21 — Coi SQL export là migration production hoàn chỉnh
+### Pitfall 21 — Treating exported `create.sql` as a full production migration
 
-Nó thường mô tả schema mới, không giải quyết dữ liệu/rollout/version history.
+Describes greenfield state without data transitions, rollout ordering, or version history.
 
-### Sai lầm 22 — Chỉ test với DB in-memory khác production
+### Pitfall 22 — Testing only against an incompatible in-memory DB
 
-Các SQL types, constraints và identity semantics có thể khác.
+SQL types, constraints, and identity behavior diverge from production DBMSs.
 
-### Sai lầm 23 — Dùng cùng EntityManager để khẳng định round-trip database
+### Pitfall 23 — Using the same `EntityManager` to prove DB round-trip persistence
 
-L1 cache có thể che lỗi đọc từ DB.
+L1 caching can hide broken reads.
 
-### Sai lầm 24 — Nhầm Hibernate ddl-auto với Jakarta Persistence standard schema generation
+### Pitfall 24 — Confusing Hibernate `ddl-auto` with standard Jakarta Persistence properties
 
-Chúng là những tập cấu hình khác nhau, có hành vi và giá trị riêng.
+They belong to distinct configuration spaces with different accepted values.
 
-### Sai lầm 25 — Dùng SQL load script cho data migrations production
+### Pitfall 25 — Using SQL load scripts for production data migrations
 
-Seed scripts thường giả định DB rỗng; không có version tracking hay backfill strategy.
+Seed scripts assume clean schemas and lack version tracking or backfill logic.
 
-### Sai lầm 26 — Tin mọi XML mapping sẽ tự được load
+### Pitfall 26 — Assuming all XML mapping files auto-load
 
-`orm.xml` phải nằm đúng resource/path và persistence unit phải nhận metadata tương ứng.
+`orm.xml` must sit on the right classpath resource location and be recognized by the persistence unit.
 
-### Sai lầm 27 — Quên kiểm tra effective mapping khi có XML override
+### Pitfall 27 — Forgetting effective mapping overrides from XML
 
-Generated schema phản ánh effective mapping, không nhất thiết annotation đơn lẻ đang nhìn thấy.
+Generated schemas follow effective metadata rather than a single source annotation viewed in isolation.
 
-### Sai lầm 28 — Cho rằng generateSchema trả true = DDL production đã an toàn
+### Pitfall 28 — Thinking `generateSchema()` returning `true` guarantees production DDL safety
 
-Phải kiểm tra file, SQL syntax, schema thực, privileges và migration requirements.
+Inspect output files, SQL syntax, target schemas, permissions, and migration plans.
 
-### Sai lầm 29 — Không phân biệt DDL preview và DB execution
+### Pitfall 29 — Blurring DDL preview, DB execution, and data seeding
 
-Một script được sinh không có nghĩa nó đã chạy; một DDL đã chạy không có nghĩa application data đã được seed.
+Generated scripts are not executed; executed DDL does not automatically seed reference rows.
 
-### Sai lầm 30 — Cho rằng schema generation tạo đủ triggers, views, roles và security policies
+### Pitfall 30 — Expecting schema generation to create triggers, views, roles, and RLS policies
 
-Nhiều đối tượng vượt ngoài metadata JPA chuẩn và cần migrations/vendor tooling.
+Many objects sit outside standard JPA metadata and require migrations/vendor tools.
 
-## 36. Bài tập thực hành
+## 36. Practice Exercises
 
-### Bài 1 — Chọn action cho production
+### Exercise 1 — Choosing the production action
 
-Production DB đã có dữ liệu và Flyway migrations.
+Production DB already holds data and Flyway migrations.
 
-**Đáp án:** `jakarta.persistence.schema-generation.database.action=none`; dùng migrations để thay đổi schema.
+**Answer:** `jakarta.persistence.schema-generation.database.action=none`; evolve schemas through migrations.
 
-### Bài 2 — Database test rỗng
+### Exercise 2 — Empty test database
 
-Một integration test sở hữu database tạm, muốn mỗi lần chạy có schema sạch.
+An integration test owns an ephemeral DB and needs a clean schema per run.
 
-**Gợi ý:** Có thể dùng `drop-and-create` nếu provider/DBMS hỗ trợ, nhưng xác nhận datasource đúng DB tạm.
+**Hint:** `drop-and-create` works where provider/DBMS support it, once confirmed the datasource targets only the test DB.
 
-### Bài 3 — Xuất DDL mà không thao tác DB
+### Exercise 3 — Exporting DDL without touching the DB
 
-Muốn tạo `create.sql` để review.
+Generate `create.sql` for code review.
 
-**Đáp án:** `database.action=none`, `scripts.action=create`, `create-source=metadata` và `scripts.create-target` hợp lệ.
+**Answer:** `database.action=none`, `scripts.action=create`, `create-source=metadata`, and a valid `scripts.create-target`.
 
-### Bài 4 — Chỉ muốn DROP script
+### Exercise 4 — DROP script only
 
-Muốn xem những objects mà provider dự kiến xóa.
+Inspect which objects the provider would drop.
 
-**Đáp án:** `scripts.action=drop` với `scripts.drop-target`, còn `database.action=none` để không xóa database thật.
+**Answer:** `scripts.action=drop` with `scripts.drop-target`, keeping `database.action=none` so no database objects are deleted.
 
-### Bài 5 — Tạo schema từ script có sẵn
+### Exercise 5 — Creating schemas from an existing script
 
-Một DBA đã cung cấp `catalog-create.sql`.
+A DBA supplied `catalog-create.sql`.
 
-**Gợi ý:** `create-source=script` và `create-script-source` phù hợp; xác định database action hoặc scripts action theo ý định.
+**Hint:** Set `create-source=script` and `create-script-source`; pick `database.action` or `scripts.action` per intent.
 
-### Bài 6 — Tạo bảng và custom CHECK
+### Exercise 6 — Creating tables plus custom `CHECK`
 
-Metadata sinh bảng Product, cần thêm CHECK(price >= 0) trong test.
+Metadata generates `Product`, while tests also need `CHECK(price >= 0)`.
 
-**Gợi ý:** Có thể dùng `metadata-then-script` với script DDL bổ sung đúng thứ tự, hoặc migrations nếu mục tiêu là production.
+**Hint:** Use `metadata-then-script` with an ordered supplemental DDL script, or versioned migrations for production parity.
 
-### Bài 7 — Thêm cột NOT NULL cho dữ liệu legacy
+### Exercise 7 — Adding a `NOT NULL` column to legacy rows
 
-Có 1 triệu Product rows, cần thêm `sku` bắt buộc.
+1 million `Product` rows exist; add a required `sku`.
 
-**Đáp án:** Dùng versioned migration/backfill/constraint rollout, không dùng `create` như auto-update.
+**Answer:** Use versioned expand/backfill/constraint migrations—never `create`.
 
-### Bài 8 — DB chưa có schema namespace
+### Exercise 8 — Missing DB schema namespace
 
-Mapping dùng `@Table(schema="shop_core")` nhưng namespace chưa tồn tại.
+Mappings declare `@Table(schema="shop_core")`, yet the namespace doesn't exist.
 
-**Đáp án:** Tạo namespace qua migration/DBA hoặc schema generation có hỗ trợ/permissions rõ. `create-database-schemas` không là lời hứa tạo cả database server.
+**Answer:** Provision the namespace via migrations/DBA or schema generation with proper support/privileges. Note `create-database-schemas` never provisions entire database servers.
 
-### Bài 9 — Hibernate update
+### Exercise 9 — Hibernate `update`
 
-Team cấu hình:
+A team configures:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=update
 ```
 
-**Đáp án:** Sai tập giá trị chuẩn. Hibernate `update` là extension/provider configuration, không phải Jakarta Persistence standard action.
+**Answer:** Invalid standard value. Hibernate `update` is a provider extension, not a standard Jakarta Persistence action.
 
-### Bài 10 — Source và target
+### Exercise 10 — Source vs target
 
-`create-script-source` và `scripts.create-target` khác nhau thế nào?
+How do `create-script-source` and `scripts.create-target` differ?
 
-**Đáp án:** Một bên là SQL DDL nguồn để đọc, bên kia là file/Writer đích để ghi generated script.
+**Answer:** One points to input SQL DDL to read; the other points to the output file/Writer receiving generated SQL.
 
-### Bài 11 — Test thực sự đọc DB
+### Exercise 11 — Testing real DB reads
 
-Persist Product rồi `find` ngay trong cùng EntityManager.
+Persist `Product`, then immediately call `find` in the same `EntityManager`.
 
-**Hỏi:** Đã kiểm tra mapping đọc database chưa?
+**Question:** Have you verified database reading?
 
-**Đáp án:** Chưa chắc; L1 có thể trả managed instance. Tạo EntityManager mới sau commit.
+**Answer:** Not necessarily; L1 cache can return the managed instance directly. Open a fresh `EntityManager` after commit.
 
-### Bài 12 — Enum migration
+### Exercise 12 — Enum migration
 
-Entity đổi từ ORDINAL sang STRING.
+An entity switches from `ORDINAL` to `STRING`.
 
-**Đáp án:** Cần migration dữ liệu/cột phù hợp; schema generation không tự chuyển ý nghĩa dữ liệu cũ.
+**Answer:** Needs data/column migration; schema generation does not rewrite stored ordinal values to strings.
 
-### Bài 13 — Một index cần dùng function
+### Exercise 13 — Functional index
 
-DBA cần index trên `lower(sku)` cho tìm kiếm không phân biệt hoa/thường.
+A DBA asks for an index on `lower(sku)` for case-insensitive search.
 
-**Đáp án:** Có thể phải dùng vendor-specific SQL migration; `@Index` chuẩn không biểu đạt mọi loại functional index.
+**Answer:** Requires vendor-specific SQL migrations; standard `@Index` cannot express arbitrary functional indexes.
 
-### Bài 14 — DDL xuất từ DBMS khác
+### Exercise 14 — Running cross-DBMS exported DDL
 
-Team sinh DDL MySQL rồi chạy trên PostgreSQL.
+A team generates MySQL DDL and executes it on PostgreSQL.
 
-**Đáp án:** Không an toàn; dialect và cú pháp SQL có thể khác. Chọn DB product/version chính xác.
+**Answer:** Unsafe; dialects and SQL syntax diverge. Always specify the exact target DB product and version.
 
-### Bài 15 — Nhiều nodes startup
+### Exercise 15 — Multi-node startup
 
-Ba app instances cùng có `database.action=create`.
+Three app instances boot with `database.action=create`.
 
-**Đáp án:** Không nên; tách migration job ra khỏi runtime startup và bật `none`.
+**Answer:** Unsafe; separate migration execution from app startup and set runtime to `none`.
 
-### Bài 16 — Sequence
+### Exercise 16 — Sequences
 
-Entity dùng `GenerationType.SEQUENCE`, production DB chưa có sequence tương ứng.
+Entity uses `GenerationType.SEQUENCE`, while production DB lacks that sequence.
 
-**Đáp án:** Migration hoặc setup schema phải tạo đúng sequence/object mà provider mong đợi.
+**Answer:** Migrations or schema provisioning must create the exact sequence expected by the provider.
 
-### Bài 17 — ORM XML override
+### Exercise 17 — ORM XML overrides
 
-Java `@Table(name="products")` nhưng `orm.xml` hiệu lực nói `<table name="catalog_products"/>`.
+Java specifies `@Table(name="products")`, while active `orm.xml` overrides `<table name="catalog_products"/>`.
 
-**Đáp án:** Generated DDL dựa trên effective mapping; cần xem cả annotation và XML.
+**Answer:** Generated DDL follows effective mapping; inspect both annotations and XML.
 
-### Bài 18 — CHECK constraint
+### Exercise 18 — `CHECK` constraints
 
-Java có `@DecimalMin("0")` trên price.
+Java has `@DecimalMin("0")` on `price`.
 
-**Hỏi:** Database production chắc chắn có CHECK(price >= 0) không?
+**Question:** Does production DB definitely enforce `CHECK(price >= 0)`?
 
-**Đáp án:** Không thể suy như vậy từ Bean Validation; thêm/kiểm tra database constraint trong migration nếu cần.
+**Answer:** Never infer that from Bean Validation; add and verify DB constraints in migrations.
 
-### Bài 19 — Schema diff
+### Exercise 19 — Schema diffs
 
-Provider xuất file DDL mới đổi thứ tự các CREATE TABLE statements.
+A provider upgrade exports `CREATE TABLE` statements in a different order.
 
-**Đáp án:** Không nhất thiết schema semantics khác; kiểm tra actual structures/constraints.
+**Answer:** Not necessarily a semantic schema change; compare actual physical structures and constraints.
 
-### Bài 20 — Review test strategy
+### Exercise 20 — Test strategy review
 
-Team chỉ có tests tạo schema bằng Hibernate, production dùng Liquibase migrations.
+A team only runs tests on Hibernate-generated schemas while production uses Liquibase.
 
-**Gợi ý:** Thêm integration test chạy chính Liquibase migrations và bật `database.action=none` để xác nhận contract production.
+**Hint:** Add integration tests running real Liquibase migrations with `database.action=none` to verify the production contract.
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-Check Questions
 
-**1. Schema generation trong Jakarta Persistence là gì?**
+**1. What is schema generation in Jakarta Persistence?**
 
-Là cơ chế chuẩn cho provider tạo/xóa schema objects hoặc xuất DDL scripts dựa trên mapping metadata/scripts được cấu hình.
+A standard mechanism instructing providers to create/drop schema objects or export DDL scripts from configured mapping metadata or scripts.
 
-**2. Mapping metadata có giống schema generation không?**
+**2. Are mapping metadata and schema generation identical?**
 
-Không. Mapping mô tả ánh xạ, schema generation quyết định phát DDL từ các nguồn đó.
+No. Mappings describe associations/columns; schema generation produces DDL from those definitions.
 
-**3. Tại sao schema generation đặc biệt hữu ích trong tests?**
+**3. Why is schema generation especially handy in tests?**
 
-Giúp tạo database rỗng có cấu trúc phù hợp mapping nhanh và tái lập.
+Quickly and deterministically builds fresh empty databases matching current mappings.
 
-**4. Property chọn database DDL action là gì?**
+**4. Which property controls database DDL actions?**
 
 `jakarta.persistence.schema-generation.database.action`.
 
-**5. Các giá trị tiêu chuẩn quan trọng của database.action?**
+**5. What are the core standard values of `database.action`?**
 
-`none`, `create`, `drop`, `drop-and-create`.
+`none`, `create`, `drop`, and `drop-and-create`.
 
-**6. Giá trị update có thuộc chuẩn không?**
+**6. Is `update` part of the standard?**
 
-Không.
+No.
 
-**7. database.action=none có tự kiểm tra schema đúng không?**
+**7. Does `database.action=none` automatically validate the schema?**
 
-Không.
+No.
 
-**8. create có nghĩa upgrade schema không mất dữ liệu không?**
+**8. Does `create` upgrade existing schemas without losing data?**
 
-Không.
+No.
 
-**9. Vì sao drop-and-create nguy hiểm với production?**
+**9. Why is `drop-and-create` dangerous in production?**
 
-Vì nó có thể xóa schema objects và dữ liệu.
+It drops schema objects and destroys existing data.
 
-**10. Property dùng để xuất DDL script?**
+**10. Which property controls exporting DDL scripts?**
 
 `jakarta.persistence.schema-generation.scripts.action`.
 
-**11. scripts.action=create có tự tạo bảng trực tiếp không?**
+**11. Does `scripts.action=create` create tables in the DB directly?**
 
-Không thông qua scripts action; database action được cấu hình riêng.
+Not via `scripts.action`; database execution is controlled separately via `database.action`.
 
-**12. Property định nghĩa output create file?**
+**12. Which property specifies the create script output target?**
 
 `jakarta.persistence.schema-generation.scripts.create-target`.
 
-**13. Property định nghĩa input create SQL script?**
+**13. Which property specifies the input create SQL script?**
 
 `jakarta.persistence.schema-generation.create-script-source`.
 
-**14. create-source=metadata nghĩa là gì?**
+**14. What does `create-source=metadata` mean?**
 
-Sinh DDL từ JPA mapping metadata.
+Generate DDL from JPA mapping metadata.
 
-**15. create-source=script nghĩa là gì?**
+**15. What does `create-source=script` mean?**
 
-Sử dụng SQL DDL được cung cấp trong script source tương ứng.
+Use SQL DDL provided by the configured script source.
 
-**16. metadata-then-script nghĩa là gì?**
+**16. What does `metadata-then-script` mean?**
 
-Xử lý DDL từ metadata trước, sau đó SQL script bổ sung.
+Apply DDL from metadata first, followed by supplemental script DDL.
 
-**17. SQL load script được chỉ qua property nào?**
+**17. Which property specifies the SQL load script?**
 
 `jakarta.persistence.sql-load-script-source`.
 
-**18. SQL load script có phải migration production có phiên bản không?**
+**18. Is the SQL load script a versioned production migration?**
 
-Không.
+No.
 
-**19. API Java SE nào dùng để yêu cầu schema generation?**
+**19. Which Java SE API triggers schema generation programmatically?**
 
 `Persistence.generateSchema(...)`.
 
-**20. Mỗi lần gọi EntityManager.persist() có tự chạy CREATE TABLE không?**
+**20. Does every `EntityManager.persist()` run `CREATE TABLE`?**
 
-Không. Schema generation được điều khiển bởi cấu hình/bootstrap/tooling, không phải một phần bình thường của persist từng entity.
+No. Schema generation runs via configuration, bootstrap, or tooling—never per entity persist.
 
-**21. Generated SQL có chắc giống nhau giữa DBMS không?**
+**21. Is generated SQL guaranteed identical across DBMSs?**
 
-Không.
+No.
 
-**22. JPA @Column(nullable=false) và DB CHECK có giống nhau không?**
+**22. Are JPA `@Column(nullable=false)` and DB `CHECK` identical?**
 
-Không. NOT NULL khác ràng buộc biểu thức như CHECK(price >= 0).
+No. `NOT NULL` differs from expression checks like `CHECK(price >= 0)`.
 
-**23. JPA cascade REMOVE có tương đương DB ON DELETE CASCADE không?**
+**23. Is JPA cascade `REMOVE` identical to DB `ON DELETE CASCADE`?**
 
-Không.
+No.
 
-**24. @Index tự bảo đảm performance tốt không?**
+**24. Does `@Index` automatically guarantee fast queries?**
 
-Không. Hiệu quả cần đo bằng workload/query plan.
+No. Query performance must be verified via workloads and query plans.
 
-**25. @Table(schema="...") có tự tạo database schema namespace không?**
+**25. Does `@Table(schema="...")` automatically create the schema namespace?**
 
-Không mặc nhiên; còn cần cơ chế/permissions thích hợp.
+Not by default; requires explicit support and permissions.
 
-**26. Database action nào thích hợp khi schema được migration quản lý?**
+**26. Which database action fits migration-managed schemas?**
 
 `none`.
 
-**27. Vì sao nên tách quyền DDL khỏi application runtime?**
+**27. Why separate DDL privileges from runtime applications?**
 
-Giảm rủi ro sửa/xóa schema do cấu hình sai và thực hiện least privilege.
+Minimizes blast radius from misconfigurations and enforces least privilege.
 
-**28. Schema generation có version history như Flyway không?**
+**28. Does schema generation track migration version history like Flyway?**
 
-Không.
+No.
 
-**29. Vì sao ALTER/backfill khác CREATE TABLE?**
+**29. Why do `ALTER`/backfills differ from `CREATE TABLE`?**
 
-Migration xử lý schema/dữ liệu đã tồn tại và tương thích triển khai, còn create script thường nhắm database mới.
+Migrations transform existing data/schemas across live rollouts, whereas `CREATE TABLE` targets blank schemas.
 
-**30. DDL export từ annotation có phản ánh orm.xml override không?**
+**30. Does annotation-based DDL export reflect `orm.xml` overrides?**
 
-Có thể; provider dùng effective mapping metadata.
+Yes; providers consult effective mapping metadata.
 
-**31. Property create-database-schemas có tạo cả database server không?**
+**31. Does `create-database-schemas` provision entire database servers?**
 
-Không.
+No.
 
-**32. Khi schema generation tạo tables, có chắc triggers/views/roles cũng được tạo không?**
+**32. When schema generation creates tables, does it also create triggers, views, and roles?**
 
-Không. Nhiều đối tượng ngoài phạm vi metadata JPA chuẩn.
+No. Many DB objects sit outside standard JPA metadata.
 
-**33. Test round-trip nên dùng EntityManager mới khi nào?**
+**33. When should a fresh `EntityManager` verify round-trip tests?**
 
-Sau commit, để buộc kiểm tra trạng thái đọc lại thay vì L1 instance sẵn có.
+After commit, forcing database reads rather than L1 cache hits.
 
-**34. Vì sao integration tests nên dùng DBMS gần production?**
+**34. Why should integration tests use a DBMS matching production?**
 
-Vì SQL types, DDL, constraints, identity, sequences và locking behavior khác nhau giữa DBMS.
+Because SQL types, DDL, constraints, identities, sequences, and locking vary across DBMSs.
 
-**35. Câu phân biệt quan trọng nhất là gì?**
+**35. What is the single most important distinction?**
 
-**Schema generation giúp tạo lược đồ hoặc DDL từ metadata; schema migration là quy trình thay đổi database có dữ liệu theo phiên bản và có kiểm soát.**
+**Schema generation creates schemas or exports DDL from metadata; schema migration evolves databases containing live data in a versioned, controlled manner.**
 
-## 38. Tình huống tổng hợp: xây dựng catalog từ prototype tới production
+## 38. Synthesis Scenario: Evolving Catalog from Prototype to Production
 
-Một team xây dựng `Category` và `Product` với JPA 3.x.
+A team builds `Category` and `Product` with JPA 3.x.
 
-### 38.1. Giai đoạn prototype
+### 38.1. Prototype phase
 
-Ban đầu cần thử mappings và JPQL trên database tạm:
+Early iteration testing mappings and JPQL on a temporary database:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=drop-and-create
@@ -2537,18 +2535,18 @@ jakarta.persistence.schema-generation.create-source=metadata
 jakarta.persistence.schema-generation.drop-source=metadata
 ```
 
-Lợi ích:
+Benefits:
 
-- Không phải viết toàn bộ DDL ngay lập tức.
-- Thử được primary key, FK, unique constraints.
-- Chạy nhanh tests.
-- Phát hiện lỗi field mappings và association.
+- Skip writing full DDL upfront.
+- Rapidly test primary keys, FKs, and unique constraints.
+- Fast automated test feedback.
+- Catch broken field mappings and associations early.
 
-**Điều kiện:** Không có dữ liệu nào cần giữ, và datasource thực sự là test database.
+**Precondition:** zero data worth preserving, targeting a test-only datasource.
 
-### 38.2. Giai đoạn chuẩn bị migration
+### 38.2. Migration preparation phase
 
-Khi bắt đầu chuẩn hóa schema, team xuất DDL:
+When formalizing schemas, export DDL:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=none
@@ -2557,21 +2555,21 @@ jakarta.persistence.schema-generation.create-source=metadata
 jakarta.persistence.schema-generation.drop-source=metadata
 ```
 
-Với create/drop targets tương ứng, team có hai SQL artifacts để review.
+With matching targets configured, the team obtains reviewable SQL artifacts.
 
-DBA và developers kiểm tra:
+DBAs and developers inspect:
 
-- Cột SKU và unique constraint.
-- FK Product → Category.
-- Precision/scale của price.
-- Sequence/identity.
-- Các indexes theo truy vấn thực tế.
-- Constraints nâng cao không có trong metadata.
-- Triggers, views hoặc security policies đặc thù.
+- `sku` column and unique constraint.
+- `Product` → `Category` FK.
+- `price` precision and scale.
+- Sequences or identity columns.
+- Indexes aligned with real queries.
+- Advanced constraints missing from annotations.
+- Custom triggers, views, or security policies.
 
-### 38.3. Giai đoạn production ban đầu
+### 38.3. Initial production launch
 
-Team tạo migrations:
+The team writes versioned migrations:
 
 ```text
 V1__create_categories.sql
@@ -2580,32 +2578,32 @@ V3__add_product_indexes.sql
 V4__add_business_check_constraints.sql
 ```
 
-Sau đó cấu hình application:
+And configures the application runtime:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=none
 jakarta.persistence.schema-generation.scripts.action=none
 ```
 
-Database migration job chạy một lần theo pipeline có kiểm soát trước khi nhiều app nodes khởi động.
+A single controlled pipeline job runs migrations once before application nodes start.
 
-### 38.4. Giai đoạn đổi schema sau khi có dữ liệu
+### 38.4. Evolving schemas once live data exists
 
-Phiên bản sau cần thêm `Product.currency` và `Product.taxCategory`.
+A later release adds `Product.currency` and `Product.taxCategory`.
 
-Không được đổi annotations rồi bật `drop-and-create`.
+Never edit annotations and flip on `drop-and-create`.
 
-Thay vào đó:
+Instead:
 
-1. Soạn migrations thêm cột ở chế độ tương thích.
-2. Backfill dữ liệu nếu cần.
-3. Deploy code có khả năng đọc/ghi theo trạng thái chuyển tiếp.
-4. Thêm constraints sau khi dữ liệu đã đúng.
-5. Dọn nhánh backward compatibility khi an toàn.
-6. Xác nhận application JPA khớp schema cuối.
-7. Duy trì runtime schema generation action bằng `none`.
+1. Write backward-compatible additive migrations.
+2. Backfill existing rows as needed.
+3. Deploy application code supporting transitional states.
+4. Add stricter constraints once data is clean.
+5. Remove backward-compatibility shims when safe.
+6. Confirm JPA mappings match the final schema.
+7. Keep runtime schema generation set to `none`.
 
-### 38.5. Hai nhóm integration tests
+### 38.5. Two complementary integration test suites
 
 **Mapping smoke tests:**
 
@@ -2624,49 +2622,49 @@ Temporary DB
   -> Product/Category CRUD + constraints
 ```
 
-Nhóm đầu xác nhận mappings có thể tạo lược đồ dùng được. Nhóm sau xác nhận production schema pipeline tương thích application.
+The first confirms mappings generate valid schemas; the second confirms production migration pipelines match application expectations.
 
-### 38.6. Chỉ số và tín hiệu vận hành
+### 38.6. Operational signals and metrics
 
-- Tỷ lệ fail khi bootstrap persistence unit.
-- SQL errors do thiếu table/column.
-- Migration version đang triển khai.
-- Thời gian chạy migration.
-- DDL locks ảnh hưởng application.
+- Persistence unit bootstrap failure rate.
+- SQL errors caused by missing tables or columns.
+- Active deployed migration version.
+- Migration execution duration.
+- Application impact from DDL locking.
 - Number of schema drift incidents.
-- FK/unique/check constraint violations.
-- Tỷ lệ test failures do mapping mismatch.
-- Thời gian khôi phục khi schema deployment thất bại.
+- FK, unique, and check constraint violations.
+- Test failures caused by mapping mismatches.
+- Recovery duration when schema deployments fail.
 
-Schema generation hữu ích cho chất lượng phát triển, nhưng sự an toàn production phụ thuộc phối hợp giữa code, migrations, database và release process.
+Schema generation enhances developer velocity, while production safety rests on disciplined coordination across code, migrations, database administration, and release processes.
 
-## 39. Nguyên tắc thực hành cuối bài
+## 39. Final Practical Principles
 
-1. **Hiểu schema generation là tạo/xóa schema hoặc xuất DDL**, không phải công cụ migrate database có dữ liệu.
-2. **Tách `database.action` và `scripts.action`.** Một bên thao tác DB, một bên xuất scripts.
-3. **Dùng `none` ở production khi migrations quản lý schema**, và không coi `none` là schema validator.
-4. **Chỉ dùng `drop` hoặc `drop-and-create` trên databases thực sự được phép xóa dữ liệu.**
-5. **Khai báo `create-source`/`drop-source` rõ ràng** khi cần kết quả tái lập; phân biệt script nguồn với script target.
-6. **Dùng SQL load script cho fixtures theo mục tiêu**, không thay data migrations có phiên bản.
-7. **Quan sát generated DDL trên DBMS/dialect đích**, đặc biệt IDENTITY, SEQUENCE, ENUM, timestamps, FK và indexes.
-8. **Giữ database constraints riêng cho những invariants cần bảo vệ**, không giả định mọi validation annotation tự thành CHECK.
-9. **Không để nhiều application instances tự chạy DDL cùng lúc**; dùng deployment migration job có kiểm soát.
-10. **Tách DDL permissions khỏi runtime application** và có guardrails bảo vệ production datasource.
-11. **Kiểm thử cả schema JPA-generated và schema do real migrations tạo** khi sản phẩm yêu cầu.
-12. **Xem generated SQL là bản nháp/đầu vào để review** nếu mục tiêu là database production đã có dữ liệu.
-13. **Đối chiếu effective metadata** từ annotations, `orm.xml`, provider settings và naming strategy.
-14. **Dùng integration tests, không chỉ unit tests của entity**, để kiểm tra columns, constraints và round-trip persistence.
+1. **Understand schema generation as creating/dropping schemas or exporting DDL**, never a tool for migrating live data.
+2. **Keep `database.action` and `scripts.action` conceptually separate.** One touches the DB; the other writes scripts.
+3. **Set `none` in production when migrations own schemas**, and never mistake `none` for schema validation.
+4. **Restrict `drop` and `drop-and-create` strictly to databases authorized for data erasure.**
+5. **Specify `create-source`/`drop-source` explicitly** for reproducible builds; never confuse input scripts with output targets.
+6. **Use SQL load scripts deliberately for test fixtures**, never as versioned production data migrations.
+7. **Inspect generated DDL on your target DBMS/dialect**, especially identity columns, sequences, enums, timestamps, FKs, and indexes.
+8. **Maintain explicit DB constraints for critical invariants** instead of assuming validation annotations generate `CHECK` rules.
+9. **Never let multiple app nodes execute DDL simultaneously on startup**; use controlled migration jobs.
+10. **Separate DDL privileges from runtime accounts** and add guardrails protecting production datasources.
+11. **Test both JPA-generated schemas and real migration-built schemas** where reliability demands parity.
+12. **Treat exported SQL as draft input for review** whenever working with live production tables.
+13. **Evaluate effective metadata** across annotations, `orm.xml`, provider properties, and naming strategies.
+14. **Rely on integration tests rather than pure entity unit tests** to confirm columns, constraints, and round-trip persistence.
 
-## 40. Kết luận
+## 40. Conclusion
 
-Sinh lược đồ theo chuẩn **Jakarta Persistence** là một cầu nối hữu ích giữa **metadata ánh xạ JPA** và **các đối tượng schema thực tế của relational database**. Nó giúp ứng dụng tạo cấu trúc thử nghiệm nhanh, xuất DDL để xem xét và phát hiện những vấn đề mapping trong giai đoạn phát triển.
+Standard **Jakarta Persistence** schema generation provides an effective bridge between **JPA mapping metadata** and **physical relational database structures**. It accelerates early development, generates DDL drafts for review, and exposes mapping defects early.
 
-Tuy nhiên, cùng một entity model có thể được triển khai trên nhiều DBMS và nhiều phiên bản schema khác nhau. Vì vậy, **schema generation không phải lời hứa về DDL giống nhau trên mọi database, và càng không phải quy trình migration không mất dữ liệu**.
+Yet the same entity model deploys across diverse DBMSs and evolving schema versions. Consequently, **schema generation never promises uniform DDL across databases, and never replaces lossless, versioned migrations**.
 
-Hãy nhớ ba câu hỏi trước khi bật bất kỳ cấu hình nào:
+Ask three questions before enabling any schema-generation option:
 
-- **Nguồn DDL là gì?** JPA metadata, SQL script hay kết hợp?
-- **Đích tác động là gì?** Database đang chạy hay một SQL file để review?
-- **Môi trường có cho phép tạo/xóa đối tượng không?** Database test tạm, shared staging hay production?
+- **What is the DDL source?** JPA metadata, SQL scripts, or a combination?
+- **What is the target?** A live database or an SQL file for review?
+- **Does the environment permit creating/dropping objects?** Disposable test DB, shared staging, or production?
 
-Khi trả lời rõ ba câu hỏi đó, việc lựa chọn `jakarta.persistence.schema-generation.database.action`, `scripts.action` và các source/target properties trở nên có chủ đích. Trong môi trường phát triển và thử nghiệm, schema generation tạo ra tốc độ và khả năng quan sát. Trong môi trường production, schema migrations, database privileges, release choreography và integration tests vẫn là những thành phần thiết yếu để bảo vệ dữ liệu đang tồn tại.
+Answering those clearly turns `jakarta.persistence.schema-generation.database.action`, `scripts.action`, and source/target configuration into deliberate engineering choices. In development and tests, schema generation brings speed and visibility. In production, versioned migrations, database least-privilege policies, staged rollouts, and thorough integration testing remain indispensable for safeguarding live data.

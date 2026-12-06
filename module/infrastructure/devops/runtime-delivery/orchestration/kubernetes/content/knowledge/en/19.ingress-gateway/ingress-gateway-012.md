@@ -1,247 +1,247 @@
-# Lựa chọn controller được duy trì và lập kế hoạch chuyển đổi theo khả năng tương thích
+# Choosing Maintained Controllers and Planning Compatibility-Driven Migrations
 
-## Mục tiêu học tập
+## Learning objectives
 
-Kubernetes cung cấp tài nguyên **Ingress** và hệ sinh thái **Gateway API** để mô tả cách đưa lưu lượng HTTP/HTTPS (và một số giao thức khác khi sử dụng Gateway API) tới Service. Nhưng tài nguyên API chỉ là **trạng thái mong muốn**: phải có **controller và dataplane thực sự** diễn giải nó, cấp địa chỉ, cấu hình proxy/load balancer, cập nhật trạng thái và xử lý lưu lượng. Khi controller không còn được duy trì, có lỗ hổng bảo mật hoặc không hỗ trợ phiên bản Kubernetes hiện tại, việc manifest vẫn được API server chấp nhận **không đủ chứng minh hệ thống vận hành an toàn**.
+Kubernetes provides the **Ingress** resource and the **Gateway API** ecosystem to describe how HTTP/HTTPS traffic (and select additional protocols when using Gateway API) reaches Services. Yet API resources are only **desired state**: an **actual controller and dataplane** must interpret them, assign addresses, configure proxies/load balancers, report status, and process live traffic. When a controller is no longer maintained, carries unpatched vulnerabilities, or drops support for current Kubernetes releases, having the API server accept a manifest **is not enough to prove the system runs safely**.
 
-Bài thuộc chương **Ingress và Gateway** của module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Bài liên kết Pod, Deployment, Service, networking, scheduling, RBAC, autoscaling, TLS và quy trình triển khai/cập nhật/giám sát/khắc phục sự cố theo nguyên tắc **trạng thái mong muốn và vận hành an toàn**.
+This lesson belongs to the **Ingress and Gateway** chapter of the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module. It ties together Pods, Deployments, Services, networking, scheduling, RBAC, autoscaling, TLS, and deployment/update/monitoring/troubleshooting workflows under **desired state and safe operations**.
 
-Mục tiêu sau bài:
+After this lesson, you will be able to:
 
-1. Phân biệt **Ingress API**, **Ingress controller**, **Gateway API**, **Gateway controller** và proxy/dataplane.
-2. Đánh giá một controller theo **vòng đời bảo trì, bản vá bảo mật, hỗ trợ Kubernetes, Gateway API conformance, hệ sinh thái tích hợp và năng lực vận hành**, không chỉ theo độ phổ biến.
-3. Nhận biết tình trạng ngừng bảo trì của **dự án cộng đồng Ingress NGINX** và tránh đánh đồng với những sản phẩm NGINX có chủ sở hữu/chu kỳ release khác.
-4. Lập kiểm kê Ingress, class, controller flags, annotations, custom CRDs, TLS, DNS, authentication, rate limiting, redirect/rewrite, gRPC và traffic policies trước khi chuyển đổi.
-5. Xây dựng **ma trận tương thích từng tính năng**, chỉ rõ mapping đầy đủ, mapping có thay đổi hành vi, cần extension hoặc chưa hỗ trợ.
-6. Thiết kế **chạy song song controller**, kiểm thử trên endpoint riêng, chuyển traffic theo từng nhóm dịch vụ, quan sát SLO và rollback có kiểm soát.
-7. Đọc được `GatewayClass`, `Gateway`, `HTTPRoute`, `IngressClass`, status conditions/Events và chẩn đoán 404, 503, lỗi TLS, DNS, cấu hình bị bỏ qua.
-8. Thực hành chuyển một route cơ bản từ Ingress sang Gateway API **trong namespace lab**, không đụng ingress/DNS/controller đang phục vụ production.
+1. Distinguish **Ingress API**, **Ingress controller**, **Gateway API**, **Gateway controller**, and proxy/dataplane.
+2. Evaluate a controller by **maintenance lifecycle, security patches, Kubernetes compatibility, Gateway API conformance, ecosystem integration, and operational readiness**, not just popularity.
+3. Recognize the end-of-maintenance status of the **community Ingress NGINX project** and avoid conflating it with other NGINX products that have distinct owners/release cycles.
+4. Inventory Ingresses, classes, controller flags, annotations, custom CRDs, TLS, DNS, authentication, rate limiting, redirects/rewrites, gRPC, and traffic policies before migrating.
+5. Build a **per-feature compatibility matrix**, explicitly marking exact matches, behavioral differences, required extensions, or unsupported gaps.
+6. Design **parallel controller runs**, test on isolated endpoints, shift traffic by service cohort, monitor SLOs, and execute controlled rollbacks.
+7. Read `GatewayClass`, `Gateway`, `HTTPRoute`, `IngressClass`, status conditions/Events, and diagnose 404, 503, TLS errors, DNS issues, and ignored configs.
+8. Practice migrating a basic route from Ingress to Gateway API **inside a lab namespace**, without touching production ingresses/DNS/controllers.
 
-## 1. Phân biệt API, controller và dataplane
+## 1. Distinguishing API, controller, and dataplane
 
-### 1.1. Ingress có sẵn không có nghĩa đã có Ingress controller
+### 1.1. Built-in Ingress does not mean an Ingress controller exists
 
-Một Ingress resource chuẩn khai báo:
+A standard Ingress resource declares:
 
-- Hostname mà client gọi tới.
-- Điều kiện đường dẫn HTTP, ví dụ `/api`.
-- Service backend và Service port.
-- TLS Secret/hostname và một số hành vi HTTP cơ bản.
+- Hostname clients request.
+- HTTP path conditions, e.g., `/api`.
+- Backend Service and Service port.
+- TLS Secret/hostname and basic HTTP behavior.
 
-**Ingress API `networking.k8s.io/v1` là API ổn định**, nhưng Kubernetes không tự cung cấp một reverse proxy hoạt động chỉ vì bạn tạo Ingress. Cần có một Ingress controller tương thích để quan sát tài nguyên và cấu hình dataplane.
+**`networking.k8s.io/v1` Ingress API is stable**, yet Kubernetes does not run a live reverse proxy automatically just because you created an Ingress. A compatible Ingress controller is needed to watch the resource and configure the dataplane.
 
 ~~~mermaid
 flowchart LR
-    U["Client ngoài cluster"]
+    U["Client outside cluster"]
     DNS["DNS / External LB"]
-    P["Dataplane do controller quản lý<br/>Envoy / NGINX / HAProxy / cloud LB..."]
+    P["Controller-managed dataplane<br/>Envoy / NGINX / HAProxy / cloud LB..."]
     S["Kubernetes Service"]
     A["Pod A"]
     B["Pod B"]
-    I["Ingress object<br/>routing + TLS mong muốn"]
-    C["Ingress controller<br/>reconcile"]
+    I["Ingress object<br/>desired routing + TLS"]
+    C["Ingress controller<br/>reconciles"]
     U --> DNS --> P --> S
     S --> A
     S --> B
     I -.-> C
-    C -.->|"cấu hình"| P
+    C -.->|"configures"| P
 ~~~
 
-Ingress là một **hợp đồng API**; controller mới quyết định chi tiết thực thi như TLS termination, health checks, kết nối upstream, xử lý địa chỉ nguồn, cấu hình load balancer, metrics và response khi không có backend.
+Ingress is an **API contract**; the controller governs implementation details such as TLS termination, health checks, upstream connections, client source IP handling, load balancer provisioning, metrics, and responses when no backend exists.
 
-### 1.2. Gateway API chia trách nhiệm thành nhiều tài nguyên
+### 1.2. Gateway API separates responsibilities across multiple resources
 
-Gateway API là mô hình hướng vai trò:
+Gateway API is a role-oriented model:
 
-| Tài nguyên | Scope | Người quản lý điển hình | Ý nghĩa |
+| Resource | Scope | Typical owner | Meaning |
 |---|---|---|---|
-| `GatewayClass` | Cluster | Platform/cluster admin | Chọn implementation qua `spec.controllerName` và tham số chính sách tương ứng. |
-| `Gateway` | Namespace | Platform/network operator hoặc nhóm được ủy quyền | Yêu cầu listener, protocol, port, hostname, TLS, địa chỉ/load balancer. |
-| `HTTPRoute` | Namespace | Application team | Quy tắc host/path/header, backend Service, filters và nơi route đính vào. |
-| `ReferenceGrant` | Namespace **đích** | Chủ sở hữu tài nguyên đích | Cho phép một số tham chiếu **cross-namespace** như HTTPRoute tới Service/Secret đích theo mô hình quyền. |
+| `GatewayClass` | Cluster | Platform/cluster admin | Selects implementation via `spec.controllerName` and matching policy parameters. |
+| `Gateway` | Namespace | Platform/network operator or delegated team | Requests listeners, protocols, ports, hostnames, TLS, and addresses/load balancers. |
+| `HTTPRoute` | Namespace | Application team | Host/path/header rules, backend Services, filters, and attachment targets. |
+| `ReferenceGrant` | **Target** namespace | Target resource owner | Permits certain **cross-namespace** references such as HTTPRoute to target Service/Secret per permission model. |
 
 ~~~mermaid
 flowchart TD
     GC["GatewayClass<br/>controllerName"]
     Ctrl["Gateway controller"]
     GW["Gateway<br/>HTTP/HTTPS listeners"]
-    R1["HTTPRoute ứng dụng A"]
-    R2["HTTPRoute ứng dụng B"]
+    R1["App A HTTPRoute"]
+    R2["App B HTTPRoute"]
     Proxy["Dataplane / Load Balancer"]
     SA["Service A"]
     SB["Service B"]
     GC --> Ctrl
     GC --> GW
-    Ctrl -.->|"reconcile"| GW
+    Ctrl -.->|"reconciles"| GW
     GW --> R1
     GW --> R2
-    Ctrl -.->|"program"| Proxy
+    Ctrl -.->|"programs"| Proxy
     R1 -.-> SA
     R2 -.-> SB
     Proxy --> SA
     Proxy --> SB
 ~~~
 
-Đây là sơ đồ **quan hệ cấu hình và đường đi ở mức khái niệm**, không phải thứ tự Kubernetes tự gọi HTTPRoute. Dataplane thực tế phụ thuộc implementation; một số controller quản lý proxy trong cluster, số khác điều khiển load balancer cloud/hạ tầng ngoài cluster.
+This diagram shows **conceptual configuration and path relationships**, not Kubernetes invoking HTTPRoute automatically. The actual dataplane depends on the implementation; some controllers manage in-cluster proxies while others program cloud/external load balancers.
 
-### 1.3. Tên “Ingress”, “NGINX” và “Gateway” không đủ xác định sản phẩm
+### 1.3. Names like "Ingress," "NGINX," and "Gateway" do not identify the exact product
 
-| Thuật ngữ | Thực chất | Hành động khi kiểm kê |
+| Term | What it actually is | Inventory action |
 |---|---|---|
-| **Ingress API** | Tài nguyên chuẩn `networking.k8s.io/v1, kind: Ingress` | Xem `IngressClass`, annotations, rules, TLS và controller xử lý. |
-| **Ingress NGINX** (`kubernetes/ingress-nginx`) | Dự án controller **cộng đồng** dùng NGINX, đã ngừng bảo trì | Xác minh Pod/image/Helm chart/IngressClass thuộc dự án này; lập kế hoạch rời khỏi. |
-| **NGINX Ingress Controller** (`nginx/kubernetes-ingress`) | Một implementation **khác**, do F5/NGINX phát triển | Đánh giá riêng phiên bản, giấy phép, roadmap, hỗ trợ annotation/CRD. |
-| **NGINX Gateway Fabric** | Implementation Gateway API riêng | Đánh giá support theo Gateway API version/feature và yêu cầu triển khai riêng. |
-| **Gateway API** | Bộ API/CRD chuẩn, không phải một dataplane | Phải cài CRDs và chọn Gateway controller. |
-| **Envoy Gateway, Traefik, Cilium, Kong, Istio, cloud controllers...** | Những implementation khác nhau | Kiểm tra từng sản phẩm, phiên bản, conformance và mô hình triển khai; không giả định tương đương. |
+| **Ingress API** | Standard resource `networking.k8s.io/v1, kind: Ingress` | Inspect `IngressClass`, annotations, rules, TLS, and handling controller. |
+| **Ingress NGINX** (`kubernetes/ingress-nginx`) | **Community** controller project using NGINX, now retired | Confirm Pods/images/Helm charts/IngressClasses belong to this project; plan migration away. |
+| **NGINX Ingress Controller** (`nginx/kubernetes-ingress`) | A **different** implementation developed by F5/NGINX | Evaluate version, licensing, roadmap, and annotation/CRD support separately. |
+| **NGINX Gateway Fabric** | Separate Gateway API implementation | Evaluate support by Gateway API version/features and deployment requirements separately. |
+| **Gateway API** | Standard API/CRD suite, not a dataplane | Must install CRDs and select a Gateway controller. |
+| **Envoy Gateway, Traefik, Cilium, Kong, Istio, cloud controllers...** | Distinct implementations | Check each product, version, conformance, and deployment model; never assume equivalence. |
 
-**Thông tin vòng đời cần biết, tại thời điểm 29/11/2026:** theo Kubernetes SIG Network và Security Response Committee, dự án cộng đồng **Ingress NGINX đã ngừng bảo trì ngày 24/03/2026**. Những deployment đã cài **không tự ngừng chạy**, image/chart cũ vẫn có thể tồn tại, nhưng **không còn bản cập nhật hoặc vá lỗ hổng bảo mật** từ dự án đó. Điều này **không** có nghĩa Ingress API bị xóa khỏi Kubernetes hoặc mọi controller dùng NGINX đều đã ngừng phát triển.
+**Lifecycle status as of 29/11/2026:** per Kubernetes SIG Network and the Security Response Committee, the community **Ingress NGINX project reached end-of-maintenance on 24/03/2026**. Existing deployments **do not stop running automatically**, and old images/charts may remain downloadable, yet **no further updates or security patches** are released by that project. This **does not** mean the Ingress API is removed from Kubernetes or that all NGINX-based controllers stopped development.
 
-Nguồn gốc để kiểm tra trạng thái:
+Primary sources to verify status:
 
 - [Kubernetes: Ingress NGINX retirement](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/).
-- [Kubernetes: xác nhận ngày nghỉ hưu 24/03/2026](https://kubernetes.io/blog/2026/03/30/kubernetes-v1-36-sneak-peek/).
-- [Kubernetes: Ingress API và danh sách ingress controllers](https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/).
-- [Gateway API: hướng dẫn chuyển từ Ingress](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress/).
+- [Kubernetes: confirming the 24/03/2026 retirement date](https://kubernetes.io/blog/2026/03/30/kubernetes-v1-36-sneak-peek/).
+- [Kubernetes: Ingress API and list of ingress controllers](https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/).
+- [Gateway API: guide for migrating from Ingress](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress/).
 
-**Quy tắc quan trọng:** tên image, repository, Helm chart, class name và controller flags mới đủ giúp xác định implementation. Không chọn một “NGINX khác” chỉ vì chuỗi `nginx` có vẻ quen thuộc.
+**Critical rule:** exact image, repository, Helm chart, class name, and controller flags are required to identify an implementation. Never pick "another NGINX" just because the `nginx` substring looks familiar.
 
-### 1.4. Ingress API còn tồn tại, nhưng không còn bổ sung tính năng mới
+### 1.4. The Ingress API remains available, yet receives no new features
 
-Kubernetes coi Ingress API là **stable nhưng feature-frozen**, khuyến nghị Gateway API cho các yêu cầu mới. “Frozen” **không có nghĩa** mọi Ingress sắp bị xóa hay controller dùng Ingress đều lỗi; thay vào đó, những tính năng nâng cao có thể phụ thuộc vào annotations/CRDs riêng của từng implementation.
+Kubernetes considers the Ingress API **stable but feature-frozen**, recommending Gateway API for new requirements. "Frozen" **does not mean** all Ingresses are about to be deleted or that Ingress controllers are broken; rather, advanced features rely on implementation-specific annotations/CRDs.
 
-Khi thay controller:
+When switching controllers:
 
-- Những trường chuẩn `host`, `path`, `backend.service`, `tls` thường dễ chuyển hơn.
-- Rewrite, canary, authentication, custom headers, timeouts, WAF, gRPC tuning, upstream TLS và snippets có thể **khác hoàn toàn giữa controller**.
-- Chuyển từ Ingress API sang Gateway API là **thay mô hình tài nguyên**; chuyển từ controller Ingress này sang controller Ingress khác có thể giữ Ingress object nhưng **không giữ semantics của annotations**.
+- Standard fields `host`, `path`, `backend.service`, and `tls` usually translate more easily.
+- Rewrites, canaries, authentication, custom headers, timeouts, WAF, gRPC tuning, upstream TLS, and snippets can **differ completely between controllers**.
+- Moving from Ingress API to Gateway API **changes the resource model**; moving from one Ingress controller to another may keep the Ingress object while **breaking annotation semantics**.
 
-Không có “drop-in replacement 100%” nếu chưa kiểm tra tính năng thật của workload và chính sách bảo mật đi kèm.
+There is no "100% drop-in replacement" without verifying your workloads' actual features and security policies.
 
-## 2. Chọn controller còn được duy trì: tiêu chí và bằng chứng
+## 2. Selecting a maintained controller: criteria and evidence
 
-### 2.1. “Đang chạy” khác “được duy trì”
+### 2.1. "Running" is not the same as "maintained"
 
-Một proxy có thể tiếp tục phục vụ request nhiều năm sau khi dự án bị archived. Nhưng điều đó không đủ cho production: CVE mới, Kubernetes API mới, TLS library lỗi thời, image base không được vá và Helm/CRD upgrade không còn người kiểm thử có thể tạo rủi ro.
+A proxy can keep serving requests for years after a project is archived. That is unacceptable for production: new CVEs, new Kubernetes APIs, aging TLS libraries, unpatched base images, and untested Helm/CRD upgrades accumulate risk.
 
-Nên phân biệt **ba trạng thái**:
+Distinguish **three states**:
 
-1. **Đang chạy:** controller Pod/Deployment có thể Running; proxy có listener và endpoint.
-2. **Được hỗ trợ:** nhà cung cấp/cộng đồng công bố release tương thích và có kênh xử lý lỗi cho **phiên bản cụ thể**.
-3. **Phù hợp dài hạn:** security response, roadmap, API conformance, CI với Kubernetes, HA/upgrade, quan sát và nguồn lực vận hành phù hợp SLO của tổ chức.
+1. **Running:** controller Pods/Deployments are Running; proxies have listeners and endpoints.
+2. **Supported:** vendor/community publishes compatible releases and maintains a bug/patch channel for **that specific version**.
+3. **Long-term fit:** security response, roadmap, API conformance, Kubernetes CI coverage, HA/upgrades, observability, and operational skill match organizational SLOs.
 
-### 2.2. Bảng đánh giá có thể dùng trong hội đồng kỹ thuật
+### 2.2. Technical evaluation rubric
 
-| Nhóm tiêu chí | Bằng chứng phải thu thập | Câu hỏi ra quyết định |
+| Criterion group | Evidence to collect | Decision question |
 |---|---|---|
-| **Lifecycle** | Release notes, lịch phát hành, EOL/deprecation, repository trạng thái archived hay active | Phiên bản sẽ dùng còn được vá trong vòng đời vận hành dự kiến không? |
-| **Security** | Security advisories, CVE handling, SLA patch, SBOM/image signing, release provenance | Có ai chịu trách nhiệm vá và hướng dẫn ứng phó CVE không? |
-| **Kubernetes support** | Version compatibility matrix, CRD/webhook/cert requirements | Controller có hỗ trợ K8s hiện tại và 1–2 đợt nâng cấp dự kiến không? |
-| **Gateway API** | Bundle/CRD version, Standard/Experimental channel, conformance report đúng version/profile | Những tính năng dự định dùng có được implementation **thực sự** hỗ trợ không? |
-| **Ingress compatibility** | Ingress API, IngressClass, annotations, CRDs, ConfigMap flags | Có giữ được hành vi của route hiện tại không? Cần viết lại bao nhiêu? |
-| **Network dataplane** | L4/L7 protocol, TLS termination/passthrough, source IP, topology, IPv6, HTTP/2/gRPC/WebSocket | Hợp đồng mạng với client/backend có còn giữ được không? |
-| **Policy & tenancy** | RBAC, `allowedRoutes`, `ReferenceGrant`, namespace isolation, WAF/auth integrations | App teams có thể thay route mà không vượt ranh giới bảo mật không? |
-| **HA, scale & upgrade** | Replica strategy, leader election, drain, graceful reload, LB health, autoscaling | Mỗi lần rollout/nâng cấp có tạo downtime hay race condition không? |
-| **Observability** | Metrics, request logs, traces, status conditions/Events, audit | Có đủ dữ liệu định vị lỗi DNS/TLS/route/backend và quan sát SLO không? |
-| **Ecosystem & operation** | cert-manager, ExternalDNS, GitOps/Helm, service mesh, vendor support, docs/runbook | Đội vận hành có đủ kỹ năng và khả năng hỗ trợ sự cố 24/7 không? |
-| **Cost & lock-in** | License, cloud LBs, CPU/memory, commercial features, CRDs/extensions | Tính năng quan trọng có yêu cầu phí hoặc ràng buộc vendor riêng không? |
+| **Lifecycle** | Release notes, release cadence, EOL/deprecation, repo active vs. archived | Will the target version still receive patches across our expected operating window? |
+| **Security** | Security advisories, CVE handling, patch SLAs, SBOM/image signing, provenance | Is someone accountable for patching and publishing CVE guidance? |
+| **Kubernetes support** | Version compatibility matrix, CRD/webhook/cert requirements | Does the controller support current K8s and the next 1–2 planned upgrades? |
+| **Gateway API** | Bundle/CRD version, Standard/Experimental channel, conformance report for exact version/profile | Are our required features **actually** supported by the implementation? |
+| **Ingress compatibility** | Ingress API, IngressClass, annotations, CRDs, ConfigMap flags | Can existing route behaviors be preserved? How much must be rewritten? |
+| **Network dataplane** | L4/L7 protocols, TLS termination/passthrough, source IP, topology, IPv6, HTTP/2/gRPC/WebSocket | Does the network contract with clients/backends stay intact? |
+| **Policy & tenancy** | RBAC, `allowedRoutes`, `ReferenceGrant`, namespace isolation, WAF/auth integrations | Can app teams edit routes without crossing security boundaries? |
+| **HA, scale & upgrade** | Replica strategy, leader election, drain, graceful reload, LB health, autoscaling | Do rollouts/upgrades introduce downtime or race conditions? |
+| **Observability** | Metrics, request logs, traces, status conditions/Events, audits | Is telemetry sufficient to isolate DNS/TLS/route/backend faults and track SLOs? |
+| **Ecosystem & operations** | cert-manager, ExternalDNS, GitOps/Helm, service mesh, vendor support, docs/runbooks | Can ops support 24/7 incidents with existing team skills? |
+| **Cost & lock-in** | Licensing, cloud LBs, CPU/memory, commercial tiers, proprietary CRDs/extensions | Do essential features require paid tiers or deep vendor lock-in? |
 
-**Kết luận đánh giá phải gắn với phiên bản:** “controller X hỗ trợ Gateway API” là quá chung. Cần ghi **controller version + Gateway API bundle/channel + Kubernetes version + supported features + phương thức cài đặt**. Một feature có thể chỉ hoạt động ở version mới, ở một profile cụ thể hoặc sau khi bật option riêng.
+**Every evaluation must be version-pinned:** "Controller X supports Gateway API" is too vague. Record **controller version + Gateway API bundle/channel + Kubernetes version + supported features + installation method**. A feature may exist only in a newer release, a specific profile, or behind a feature flag.
 
-### 2.3. Gateway API conformance không có nghĩa mọi tính năng đều như nhau
+### 2.3. Gateway API conformance does not mean all features are identical
 
-Gateway API có **conformance profiles** và tập tính năng **Core/Extended**. Tài liệu và báo cáo conformance giúp phân biệt:
+Gateway API defines **conformance profiles** and **Core/Extended** feature sets. Conformance reports and docs distinguish:
 
-- Hành vi chuẩn được kiểm thử, có khả năng portability cao hơn.
-- Extended features mà implementation **tuyên bố hỗ trợ và kiểm thử**.
-- Những feature chưa có tiêu chuẩn hoặc chỉ được hỗ trợ qua **extension/CRD riêng**.
-- Experimental channel có khả năng thay đổi không tương thích; Standard channel nên là mặc định khi cần ổn định.
+- Standardized behaviors tested for high portability.
+- Extended features the implementation **claims to support and tests**.
+- Features not yet standardized or supported only via **custom extensions/CRDs**.
+- Experimental channel capabilities that may break compatibility; use Standard channel by default for stability.
 
-Thực hành đánh giá:
+Evaluation commands:
 
 ~~~bash
-# Chỉ đọc; cần cluster có Gateway API CRDs và RBAC phù hợp
+# Read-only; requires cluster with Gateway API CRDs and matching RBAC
 kubectl get gatewayclasses.gateway.networking.k8s.io
 
-# Một số controller công bố danh sách tính năng tại GatewayClass status
-kubectl get gatewayclass TEN_CLASS -o yaml
+# Some controllers publish supported features inside GatewayClass status
+kubectl get gatewayclass CLASS_NAME -o yaml
 ~~~
 
-Kiểm tra `status.conditions` và `status.supportedFeatures` nếu implementation hỗ trợ. **Có GatewayClass Accepted chưa chứng minh từng HTTPRoute/Filter cụ thể sẽ chạy đúng**; cần xem conformance report cùng test thực tế.
+Inspect `status.conditions` and `status.supportedFeatures` if populated by the implementation. **An Accepted GatewayClass does not prove a specific HTTPRoute/Filter will work properly**; pair conformance reports with live testing.
 
-Nguồn tham khảo:
+References:
 
-- [Gateway API: danh sách implementations](https://gateway-api.sigs.k8s.io/docs/implementations/list/).
-- [Gateway API: conformance & các mức hỗ trợ](https://gateway-api.sigs.k8s.io/docs/conformance/).
-- [Gateway API: release channels và tương thích](https://gateway-api.sigs.k8s.io/docs/concepts/versioning/).
+- [Gateway API: implementations list](https://gateway-api.sigs.k8s.io/docs/implementations/list/).
+- [Gateway API: conformance & support levels](https://gateway-api.sigs.k8s.io/docs/conformance/).
+- [Gateway API: release channels and versioning](https://gateway-api.sigs.k8s.io/docs/concepts/versioning/).
 
-### 2.4. Shortlist thay vì tuyên bố “controller tốt nhất”
+### 2.4. Candidate categories for evaluation rather than declaring a "best controller"
 
-Những nhóm lựa chọn có thể đưa vào **vòng đánh giá**, không phải danh sách được khẳng định phù hợp mọi cluster:
+Options to include in an **evaluation shortlist**, not universal prescriptions for every cluster:
 
-| Nhóm ứng viên | Khi nào đáng khảo sát? | Cần kiểm chứng riêng |
+| Candidate group | When worth evaluating? | What to verify specifically |
 |---|---|---|
-| Controller tích hợp cloud / managed Kubernetes | Muốn tận dụng LB, IAM, chứng chỉ, quan sát và hỗ trợ nhà cung cấp | Phạm vi API, cloud quotas, pricing, source IP, health checks, multi-cluster, portability. |
-| Gateway controller dựa trên proxy phổ biến (Envoy Gateway, NGINX Gateway Fabric, Traefik...) | Muốn mô hình Gateway API và khả năng L7 linh hoạt | Conformance đúng version, CRD/policy extension, TLS, resource footprint, migration annotations. |
-| CNI-integrated controller (ví dụ Cilium Gateway support) | Đã vận hành CNI liên quan và muốn tích hợp dataplane/observability | Điều kiện CNI/BPF, LB exposure, node networking, Gateway API bundle và feature gaps. |
-| Ingress controller còn được duy trì | Cần giảm tốc độ thay đổi API, giữ Ingress object trong giai đoạn chuyển tiếp | Annotation compatibility, support lifecycle, security và kế hoạch tiếp cận Gateway API sau này. |
-| Service mesh / API gateway controller | Cần mTLS, auth, traffic policy hoặc cross-service governance phức tạp | Vai trò ingress-vs-mesh, tính năng riêng, độ phức tạp và chi phí vận hành. |
+| Cloud / managed Kubernetes integrated controllers | Want to leverage provider LB, IAM, certs, telemetry, and support | API scope, cloud quotas, pricing, source IP, health checks, multi-cluster, portability. |
+| Proxy-based Gateway controllers (Envoy Gateway, NGINX Gateway Fabric, Traefik...) | Want Gateway API model and flexible L7 capabilities | Exact version conformance, CRD/policy extensions, TLS, resource footprint, annotation migration. |
+| CNI-integrated controllers (e.g., Cilium Gateway support) | Already operating that CNI and wanting unified dataplane/observability | CNI/BPF prerequisites, LB exposure, node networking, Gateway API bundle, feature gaps. |
+| Actively maintained Ingress controllers | Want to minimize API churn and keep Ingress objects during transition | Annotation compatibility, support lifecycle, security, future path to Gateway API. |
+| Service mesh / API gateway controllers | Need complex mTLS, auth, traffic policies, or cross-service governance | Ingress-vs-mesh boundaries, proprietary features, complexity, operational overhead. |
 
-Không chọn chỉ dựa vào “dùng cùng engine NGINX/Envoy” vì **bản dịch cấu hình, release train và tính năng** có thể hoàn toàn khác nhau. Đội platform cần tự xác nhận tình trạng bảo trì tại thời điểm ra quyết định.
+Never choose solely based on "uses the same NGINX/Envoy engine" because **config translation, release trains, and features** can differ completely. Platform teams must verify maintenance status at decision time.
 
-## 3. Kiểm kê phạm vi chuyển đổi trước khi chọn đường đi
+## 3. Inventorying migration scope before picking a path
 
-### 3.1. Kiểm kê lớp hạ tầng, tài nguyên API và traffic thực
+### 3.1. Inventory infrastructure, API resources, and live traffic
 
-Không chỉ đếm số Ingress. Phải kiểm kê **những gì đang xử lý lưu lượng**:
+Do not just count Ingress objects. Inventory **everything handling live traffic**:
 
-| Nhóm | Dữ liệu cần có | Vì sao quan trọng? |
+| Category | Data required | Why it matters? |
 |---|---|---|
-| Cluster/namespace | K8s version, CNI, nodes/zone, service exposure, tenancy | Quyết định tương thích controller và cách expose LB. |
-| Controller instances | Namespace, Deployment/DaemonSet, image digest/version, Helm release/chart, flags, RBAC, webhook | Nhận biết controller **thật**, phạm vi watch và rủi ro đổi cấu hình. |
-| Class | `IngressClass`, legacy annotation, default class, `GatewayClass` | Tránh hai controller nhận cùng một tài nguyên hoặc bỏ sót route. |
-| Ingress/routes | Host, path, pathType, backend, port, TLS, rewrite, canary, timeouts, auth | Khả năng chuyển tương đương hay phải thiết kế lại. |
-| CRD/vendor extensions | VirtualServer, Middleware, KongPlugin, filters, snippets, policy objects | Có thể cần mapping thủ công hoặc đổi hành vi. |
-| Network & DNS | External IP/LB, public/private DNS, TTL, CDN/WAF, source IP, NAT, allowlist | Chuyển traffic đúng địa chỉ và không làm hỏng IP allowlist. |
-| PKI & security | Cert issuer, secrets, TLS policy, cipher/HTTP versions, mTLS, WAF, identity | Tránh mất cert renewal, giảm bảo mật hoặc sai SNI. |
-| Observability | Request rate, latency, 4xx/5xx, access logs, traces, health metrics | Thiết lập baseline và gates cho canary/rollback. |
-| SLA/owners | Application owner, SLO, peak traffic, RTO/RPO, rollback owner | Chọn thứ tự migration và phân công trách nhiệm. |
+| Cluster/namespaces | K8s version, CNI, nodes/zones, service exposure, tenancy | Dictates controller compatibility and LB exposure model. |
+| Controller instances | Namespace, Deployment/DaemonSet, image digest/version, Helm release/chart, flags, RBAC, webhooks | Identifies the **real** controller, watch scope, and config change risks. |
+| Classes | `IngressClass`, legacy annotations, default class, `GatewayClass` | Prevents two controllers grabbing the same object or dropping routes. |
+| Ingresses/routes | Host, path, `pathType`, backend, port, TLS, rewrite, canary, timeouts, auth | Determines 1:1 mapping vs. redesign. |
+| CRDs/vendor extensions | `VirtualServer`, `Middleware`, `KongPlugin`, filters, snippets, policy objects | May need manual mapping or behavior changes. |
+| Network & DNS | External IP/LB, public/private DNS, TTL, CDN/WAF, source IP, NAT, allowlists | Shifts traffic to the right address without breaking IP allowlists. |
+| PKI & security | Cert issuers, secrets, TLS policies, ciphers/HTTP versions, mTLS, WAF, identity | Prevents broken cert renewals, security downgrades, or wrong SNI. |
+| Observability | Request rate, latency, 4xx/5xx, access logs, traces, health metrics | Establishes baselines and canary/rollback gates. |
+| SLAs/owners | App owners, SLOs, peak traffic, RTO/RPO, rollback owners | Drives migration order and accountability. |
 
-**Một Ingress resource không có `ingressClassName`** có thể được default class xử lý hoặc controller cũ quan sát theo flag riêng. Một số controller còn dùng **legacy annotation `kubernetes.io/ingress.class`**. Phải kiểm tra quy tắc thực của từng controller, không suy từ manifest mà chắc chắn biết actor đang phục vụ.
+**An Ingress resource without `ingressClassName`** may be handled by a default class or watched by a legacy controller via flags. Some controllers still honor the **legacy annotation `kubernetes.io/ingress.class`**. Inspect each controller's real config instead of assuming from YAML who serves the route.
 
-### 3.2. Các lệnh đọc phục vụ inventory
+### 3.2. Read-only inventory commands
 
 ~~~bash
 kubectl config current-context
 kubectl version
 
-# Danh sách Ingress, IngressClass và Gateway API nếu đã được cài
+# List Ingresses, IngressClasses, and Gateway API resources if installed
 kubectl get ingress -A
 kubectl get ingressclass
 kubectl get gatewayclass
 kubectl get gateways.gateway.networking.k8s.io -A
 kubectl get httproutes.gateway.networking.k8s.io -A
 
-# EndpointSlice và Service ở namespace ứng dụng đã được phép khảo sát
-kubectl -n TEN_NAMESPACE get services,endpointslices
-kubectl -n TEN_NAMESPACE describe ingress TEN_INGRESS
-kubectl -n TEN_NAMESPACE get ingress TEN_INGRESS -o yaml
+# EndpointSlices and Services in an authorized app namespace
+kubectl -n NAMESPACE get services,endpointslices
+kubectl -n NAMESPACE describe ingress INGRESS_NAME
+kubectl -n NAMESPACE get ingress INGRESS_NAME -o yaml
 ~~~
 
-Các lệnh Gateway API có thể báo “the server doesn't have a resource type” nếu CRD **chưa được cài**: đó là tín hiệu cần ghi nhận, **không** có nghĩa cluster lỗi. Lệnh `get -A` hoặc xem cấu hình controller có thể yêu cầu quyền cluster-wide; nếu Forbidden, yêu cầu inventory từ platform admin thay vì tự cấp quyền.
+Gateway API commands report "the server doesn't have a resource type" when CRDs **are not installed**: record that as an inventory finding, **not** a cluster failure. Cluster-wide `-A` listings or reading controller configs may require broader permissions; if `Forbidden`, request the inventory from platform admins instead of elevating privileges.
 
-Để **nhận diện riêng dự án cộng đồng Ingress NGINX**, có thể thử:
+To **specifically detect the community Ingress NGINX project**, you can check:
 
 ~~~bash
-# Selector gợi ý từ Kubernetes; không bảo đảm bắt mọi cài đặt được tùy biến label
+# Suggested Kubernetes selector; not guaranteed to catch custom-labeled installs
 kubectl get pods -A -l app.kubernetes.io/name=ingress-nginx
 ~~~
 
-Nếu không có Pod nào trả về, **chưa thể kết luận chắc chắn không dùng Ingress NGINX**: label, namespace và cách quản lý có thể được tùy chỉnh. Cần kiểm tra manifests/Helm release/image repository và controller owner theo quyền được cấp. Không dùng công cụ này để tự xóa controller.
+If no Pods match, **you cannot yet prove Ingress NGINX isn't running**: labels, namespaces, and deployment methods may be customized. Verify manifests, Helm releases, image repositories, and controller owners per permissions. Never use this check to delete controllers blindly.
 
-### 3.3. Khai báo ma trận một route: không chỉ host/path
+### 3.3. Mapping a route's full behavior, not just host/path
 
-Ví dụ một Ingress từng có:
+Suppose an existing Ingress contains:
 
 ~~~yaml
 metadata:
@@ -251,63 +251,63 @@ metadata:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
 ~~~
 
-Đây là **trích đoạn mang tính nhận diện** cho Ingress NGINX cộng đồng, **không phải manifest hoàn chỉnh để apply**. Một controller mới có thể:
+This is an **identifying snippet** for community Ingress NGINX, **not a complete manifest to apply**. A new controller might:
 
-- Hỗ trợ tương đương bằng HTTPRoute filter chuẩn cho **một số** kiểu rewrite.
-- Yêu cầu custom policy/CRD hoặc configmap global cho body size/timeout.
-- Không hỗ trợ capture group/rewrite với semantics tương đương.
-- Bỏ qua các annotations của controller cũ **mà không báo lỗi ở YAML của Ingress**.
+- Offer standard `HTTPRoute` filter equivalents for **certain** rewrite patterns.
+- Require custom policy CRDs or global ConfigMaps for body size/timeouts.
+- Lack equivalent regex capture-group rewrite semantics.
+- Silently ignore old controller annotations **without raising an Ingress YAML error**.
 
-Cho nên việc đổi `ingressClassName` của Ingress sang một class mới và nhận được `kubectl apply success` **không chứng minh route đã giữ nguyên hành vi**.
+Therefore, changing `ingressClassName` on an Ingress to a new class and seeing `kubectl apply success` **does not prove the route preserved its behavior**.
 
-## 4. Xây ma trận tương thích tính năng — bước không thể bỏ qua
+## 4. Building a feature compatibility matrix — a non-negotiable step
 
-### 4.1. Phân loại kết quả mapping
+### 4.1. Classifying mapping results
 
-Với từng route/tính năng hiện tại, cần gán **một** trong bốn trạng thái:
+Assign **one** of four statuses to every current route/feature:
 
-| Trạng thái | Ý nghĩa | Tiêu chí nghiệm thu |
+| Status | Meaning | Acceptance criterion |
 |---|---|---|
-| **Tương đương** | Có field chuẩn hoặc tính năng target cho hành vi tương ứng | Test thực chứng minh cùng request → response/policy mong đợi. |
-| **Gần tương đương** | Có tính năng nhưng default, thứ tự, code trả về hoặc edge case khác | Chủ ứng dụng chấp nhận chênh lệch bằng văn bản; có test regression. |
-| **Cần extension** | Phải dùng CRD, policy hoặc plugin vendor-specific | Có owner, version pin, kiểm thử nâng cấp và kế hoạch thoát lock-in. |
-| **Chưa hỗ trợ** | Không tồn tại phương án đạt yêu cầu hoặc không được controller hỗ trợ | **Block migration** của route đó hoặc phải tái thiết kế trước khi chuyển. |
+| **Equivalent** | Standard field or target feature delivers matching behavior | Live tests prove identical request → expected response/policy. |
+| **Nearly equivalent** | Feature exists yet defaults, precedence, status codes, or edge cases differ | App owner signs off on deltas in writing; regression tests added. |
+| **Requires extension** | Needs vendor-specific CRD, policy, or plugin | Has clear owner, pinned version, upgrade tests, and lock-in exit plan. |
+| **Unsupported** | No satisfactory equivalent exists or controller lacks support | **Blocks migration** for that route until redesigned first. |
 
-Nên thêm cột **mức độ quan trọng (P0/P1/P2)**, **nguồn tài liệu**, **manifest đích**, **test case**, **người phê duyệt** và **trạng thái kiểm chứng trên staging**. Không điền “tương đương” chỉ vì hai sản phẩm dùng tên tính năng giống nhau.
+Add columns for **priority (P0/P1/P2)**, **doc source**, **target manifest**, **test cases**, **approver**, and **staging verification status**. Never mark "equivalent" simply because two products use the same feature name.
 
-### 4.2. Ma trận tính năng tham khảo
+### 4.2. Reference feature matrix
 
-| Tính năng hiện có | Cách diễn đạt Ingress/legacy | Gateway API hoặc hướng thay thế | Điều cần test |
+| Existing feature | Ingress/legacy expression | Gateway API or replacement direction | What to test |
 |---|---|---|---|
-| Host-based routing | `spec.rules[].host` | `Gateway.listeners[].hostname`, `HTTPRoute.hostnames` | Host match, wildcard, listener intersection, default route. |
-| Path prefix/exact | `pathType: Prefix/Exact` | `HTTPRoute.matches.path.type` và value | Phân đoạn path, slash/trailing slash, chữ hoa, ký tự escape. |
-| Header/query matches | Annotation/CRD riêng | HTTPRoute matches với header/query nếu feature được hỗ trợ | Ưu tiên rule, URL encoding, duplicate headers/params. |
-| Redirect HTTP→HTTPS | Ingress annotation/global setting | HTTPRoute `RequestRedirect` hoặc redirect ở listener/controller | 301/302/307/308, preserve method/body/query. |
-| URL rewrite | `rewrite-target`, regex, snippets | HTTPRoute `URLRewrite` trong phạm vi chuẩn; regex có thể thiếu | Prefix capture, regex, slash, escaping và upstream path. |
-| Custom request/response headers | Annotation/snippets | HTTPRoute header modifier filters nếu controller hỗ trợ | Header append/set/remove, duplicate headers, security headers. |
-| Weighted canary/split | Canary annotations | `HTTPRoute.backendRefs[].weight` hoặc cơ chế controller | Sticky session, traffic distribution, zero weight, cookie routing. |
-| TLS termination | `spec.tls.secretName` | `Gateway.listeners[].tls.certificateRefs` | SNI, SAN, chain, auto-renew, TLS min version/ciphers. |
-| TLS passthrough | Controller flag/annotation riêng | Gateway listener/TLSRoute nếu implementation hỗ trợ | SNI routing, cert ở backend, TCP route, client IP. |
-| gRPC / HTTP/2 | Annotation, protocol flag | HTTPRoute/GRPCRoute theo implementation và conformance | HTTP/2 end-to-end, streaming, status/trailers, timeouts. |
-| WebSocket/SSE | Proxy defaults/annotations | Gateway/dataplane HTTP behavior | Upgrade headers, idle/read timeout, long-lived connections. |
-| Request body limit | ConfigMap/annotation | Controller-specific policy hoặc feature được công bố | 413 response, upload streaming, default size thay đổi. |
-| Rate limit | Annotation/module/plugin | Implementation policy, Gateway extension, external rate limiter | Burst, key identity, multi-replica consistency, 429. |
-| Basic/OIDC/external auth | Annotations/snippets/custom CRD | Policy plugin/service integration, extension; không phải tất cả là field core | 401/403, redirects, headers, token propagation, fail-open/closed. |
-| WAF, bot protection | Product/plugin riêng | Vendor integration/edge WAF hoặc API gateway | Chế độ block/detect, false positives, audit, licensing. |
-| IP allowlist | Source ranges/annotations | Gateway policy/edge firewall/ACL tương ứng | `X-Forwarded-For`, proxy hops, IPv6, IP thật. |
-| Backend mTLS/TLS verify | Custom config | Backend TLS policy/extension khi được hỗ trợ | CA, hostname, client certificate, rotation, upstream trust. |
-| Session affinity | Cookie/consistent hash setting | Product implementation policy/extension | 5xx khi pod đổi, cookie semantics, distribution. |
-| Retry / timeout | Per-route annotations và controller defaults | HTTPRoute policy/filters/extensions tùy version | Timeout budgets, idempotency, retry sau partial response. |
-| Custom error page/default backend | Controller global config | Gateway listener/route catch-all hoặc product policy | 404/503 behavior, host mismatch, route conflict. |
-| TCP/UDP và raw TLS | Controller CRDs/ConfigMap | TCPRoute/UDPRoute/TLSRoute theo Gateway API version, channel, support | Route API version, LB expose, protocol support, SNI. |
-| PROXY protocol, source IP | LB/controller flags | LB/proxy-specific setting | Client IP, XFF, trusted proxies, abuse prevention. |
-| Certificate automation | cert-manager annotations/Ingress-shim | cert-manager Gateway integration hoặc pipeline riêng khi hỗ trợ | Issuer, Secret owner, renewal, HTTP-01/DNS-01 challenge. |
+| Host-based routing | `spec.rules[].host` | `Gateway.listeners[].hostname`, `HTTPRoute.hostnames` | Host match, wildcards, listener intersection, default route. |
+| Prefix/exact paths | `pathType: Prefix/Exact` | `HTTPRoute.matches.path.type` and `value` | Path segments, slashes/trailing slashes, casing, escaped chars. |
+| Header/query matches | Custom annotation/CRD | `HTTPRoute` matches with headers/queries if supported | Rule precedence, URL encoding, duplicate headers/params. |
+| HTTP→HTTPS redirect | Ingress annotation/global setting | `HTTPRoute RequestRedirect` or listener/controller redirect | 301/302/307/308, preserving method/body/query. |
+| URL rewrite | `rewrite-target`, regex, snippets | `HTTPRoute URLRewrite` within standard scope; regex may be absent | Prefix capture, regex, slashes, escaping, upstream path. |
+| Custom request/response headers | Annotations/snippets | `HTTPRoute` header modifier filters if supported | Append/set/remove headers, duplicates, security headers. |
+| Weighted canary/split | Canary annotations | `HTTPRoute.backendRefs[].weight` or controller mechanism | Sticky sessions, traffic distribution, zero weight, cookie routing. |
+| TLS termination | `spec.tls.secretName` | `Gateway.listeners[].tls.certificateRefs` | SNI, SAN, chain, auto-renewal, min TLS version/ciphers. |
+| TLS passthrough | Controller flag/annotation | Gateway listener/`TLSRoute` if supported by implementation | SNI routing, backend certs, TCP routing, client IP. |
+| gRPC / HTTP/2 | Annotations, protocol flags | `HTTPRoute`/`GRPCRoute` per implementation and conformance | End-to-end HTTP/2, streaming, status/trailers, timeouts. |
+| WebSocket/SSE | Proxy defaults/annotations | Gateway/dataplane HTTP behavior | Upgrade headers, idle/read timeouts, long-lived connections. |
+| Request body limit | ConfigMap/annotation | Controller-specific policy or documented feature | 413 response, streaming uploads, changed default limit. |
+| Rate limiting | Annotation/module/plugin | Implementation policy, Gateway extension, external rate limiter | Bursts, key identity, multi-replica consistency, 429s. |
+| Basic/OIDC/external auth | Annotations/snippets/custom CRD | Policy plugin/service integration, extension; not core fields | 401/403, redirects, headers, token propagation, fail-open/closed. |
+| WAF, bot protection | Separate product/plugin | Vendor integration/edge WAF or API gateway | Block/detect modes, false positives, audits, licensing. |
+| IP allowlist | Source ranges/annotations | Gateway policy/edge firewall/ACL | `X-Forwarded-For`, proxy hops, IPv6, real client IP. |
+| Backend mTLS/TLS verification | Custom config | Backend TLS policy/extension when supported | CA, hostname, client certificates, rotation, upstream trust. |
+| Session affinity | Cookie/consistent hash settings | Product implementation policy/extension | 5xx when pods churn, cookie semantics, distribution. |
+| Retries / timeouts | Per-route annotations & controller defaults | `HTTPRoute` policies/filters/extensions per version | Timeout budgets, idempotency, retries after partial responses. |
+| Custom error pages/default backend | Global controller config | Catch-all Gateway listener/route or product policy | 404/503 behavior, host mismatches, route conflicts. |
+| TCP/UDP and raw TLS | Controller CRDs/ConfigMap | `TCPRoute`/`UDPRoute`/`TLSRoute` per Gateway API version, channel, support | Route API version, LB exposure, protocol support, SNI. |
+| PROXY protocol, source IP | LB/controller flags | LB/proxy-specific settings | Client IP, XFF, trusted proxies, anti-spoofing. |
+| Certificate automation | cert-manager annotations/Ingress-shim | cert-manager Gateway integration or dedicated pipeline when supported | Issuer, Secret owner, renewal, HTTP-01/DNS-01 challenges. |
 
-**Cảnh báo phiên bản:** Gateway API phát triển theo release channel. Tài nguyên/field nào thuộc **Standard** hay **Experimental**, và controller nào triển khai nó, cần tra tại đúng phiên bản CRD/controller. Không suy từ tài liệu “Gateway API có tính năng X” rằng mọi GatewayClass trong cluster đều có X.
+**Version warning:** Gateway API evolves across release channels. Always verify which resources/fields belong to **Standard** vs. **Experimental** and whether your controller implements them at the exact CRD/controller version. Never infer from "Gateway API has feature X" that every GatewayClass in your cluster supports X.
 
-### 4.3. Thứ tự/độ ưu tiên match có thể thay đổi
+### 4.3. Match precedence can shift
 
-Ví dụ các route:
+Example routes:
 
 ~~~text
 Host: shop.example.test
@@ -316,128 +316,128 @@ Exact: /api/health
 Fallback: /
 ~~~
 
-Phải test riêng:
+Test specifically:
 
 - `/api`, `/api/`, `/api/v1`, `/apix`.
-- Trailing slash, URL encoded slash, query string.
-- Trùng host/path giữa nhiều route cùng gắn vào Gateway.
-- Sự khác biệt giữa `ImplementationSpecific` của Ingress và match chuẩn HTTPRoute.
-- Rewrite ở prefix root; redirect có làm rơi query/method không?
+- Trailing slashes, URL-encoded slashes, query strings.
+- Overlapping hosts/paths across multiple routes attached to one Gateway.
+- Differences between Ingress `ImplementationSpecific` and standard `HTTPRoute` matching.
+- Root prefix rewrites; whether redirects drop queries or alter HTTP methods.
 
-Nhiều lỗi migration là **khác behavior ở edge case** chứ không phải resource bị từ chối. Nếu hệ thống cũ dựa trên regex hoặc annotation đặc thù, chuyển sang PathPrefix chuẩn có thể thay đổi route được chọn.
+Many migration bugs come from **edge-case behavior differences** rather than rejected resources. If the legacy system relied on regex or custom annotations, switching to standard `PathPrefix` can change which route matches.
 
-### 4.4. Các snippet raw NGINX cần xử lý riêng
+### 4.4. Raw NGINX snippets need special handling
 
-Annotation kiểu `nginx.ingress.kubernetes.io/configuration-snippet`, `server-snippet` hoặc policy tương đương có thể chứa:
+Annotations such as `nginx.ingress.kubernetes.io/configuration-snippet`, `server-snippet`, or equivalents may hide:
 
-- Chèn/xóa request headers.
-- Custom rewrite, auth hoặc redirect.
+- Inserting/stripping request headers.
+- Custom rewrites, auth, or redirects.
 - Proxy timeout/buffer tuning.
-- TLS/cipher override.
-- Logic Lua/NGINX không có field tương đương trong Gateway API.
+- TLS/cipher overrides.
+- Lua/NGINX logic with no direct Gateway API field equivalent.
 
-Đây thường là các mục **rủi ro cao**: có thể tạo lỗ hổng đa tenant, thứ tự thực thi phụ thuộc NGINX, hoặc chứa logic bảo mật không dễ chuyển. Không chỉ copy chuỗi snippet sang một annotation cùng tên ở controller mới. Thay bằng các field chuẩn hoặc policy có schema/validation khi khả thi; nếu không, phải làm rõ extension và kiểm thử bảo mật.
+These are **high-risk items**: they can introduce multi-tenant vulnerabilities, rely on NGINX execution order, or embed security logic hard to port. Never copy snippet strings blindly into a same-named annotation on a new controller. Replace with standard fields or schema-validated policies wherever possible; otherwise isolate as explicit extensions with security testing.
 
-### 4.5. Khác nhau về mặc định có thể gây lỗi dù manifest giống nhau
+### 4.5. Default differences can cause failures even with matching manifests
 
-Ví dụ khi thay controller:
+Examples when swapping controllers:
 
-| Thay đổi mặc định có thể gặp | Ảnh hưởng dễ bị bỏ sót |
+| Potential default difference | Easily missed impact |
 |---|---|
-| HTTP→HTTPS redirect status 301 vs 308 | POST có thể bị client đổi method hoặc chuyển hướng khác kỳ vọng. |
-| Upstream keepalive và idle timeout | WebSocket/SSE/gRPC streaming bị ngắt hoặc latency tăng. |
-| Max body size thấp hơn | File upload nhận 413 dù route vẫn Ready. |
-| Trust X-Forwarded headers khác | Client IP, auth/audit/rate limiting sai. |
-| Default TLS cipher/protocol khác | Client cũ không bắt tay TLS; hoặc baseline bảo mật thay đổi. |
-| Regex matching khác | URL đi nhầm backend hoặc 404. |
-| Retry on 5xx/timeout khác | Request có side effect bị lặp nếu thiếu idempotency. |
-| Health check/upstream readiness khác | Endpoint chưa Ready vẫn nhận traffic hoặc failover chậm. |
+| HTTP→HTTPS redirect 301 vs. 308 | Clients may switch POST methods or redirect differently than expected. |
+| Upstream keepalive and idle timeouts | WebSocket/SSE/gRPC streams drop or latency climbs. |
+| Lower max body size | File uploads fail with 413 even though the route is Ready. |
+| Different `X-Forwarded` header trust | Client IP, auth/audit, or rate limiting breaks. |
+| Different default TLS ciphers/protocols | Legacy clients fail TLS handshakes, or security baseline shifts. |
+| Different regex matching | URLs hit the wrong backend or return 404. |
+| Different retry-on-5xx/timeout defaults | Non-idempotent requests repeat and duplicate side effects. |
+| Different health checks/upstream readiness | Unready endpoints get traffic or failovers slow down. |
 
-Những khác biệt này phải có **hợp đồng kiểm thử**, không phải chỉ so sánh YAML.
+Capture these differences in **contract tests**, never just YAML diffs.
 
-## 5. Lựa chọn chiến lược: giữ Ingress API hay chuyển sang Gateway API?
+## 5. Strategic choice: keep Ingress API or move to Gateway API?
 
-### 5.1. Hai hướng hợp lệ nhưng đánh đổi khác nhau
+### 5.1. Two valid paths with different trade-offs
 
-| Hướng | Khi nên cân nhắc | Việc phải làm |
+| Path | When to consider? | Required work |
 |---|---|---|
-| **A. Giữ Ingress API, đổi sang controller đang được duy trì** | Ưu tiên giảm thay đổi API, nhiều chart/app đang phát Ingress; route đơn giản | Chạy controller mới với IngressClass riêng, map toàn bộ annotations/flags/CRDs, kiểm tra hành vi và lifecycle mới. |
-| **B. Chuyển sang Gateway API + Gateway controller** | Muốn chuẩn biểu đạt phong phú hơn, chia quyền platform/app, thiết kế dài hạn mới | Cài CRDs Standard phù hợp, chọn GatewayClass/controller, chuyển Ingress→Gateway/HTTPRoute/policy và kiểm thử feature conformance. |
+| **A. Keep Ingress API, switch to a maintained controller** | Prioritize minimal API churn; many existing charts/apps emit Ingress; routes are straightforward | Run new controller under a separate IngressClass, map all annotations/flags/CRDs, verify behavior and lifecycle. |
+| **B. Migrate to Gateway API + Gateway controller** | Want richer standard expressiveness, platform/app permission split, modern long-term architecture | Install compatible Standard CRDs, pick GatewayClass/controller, convert Ingress→Gateway/HTTPRoute/policies, test feature conformance. |
 
-Không có quy định mọi tổ chức **bắt buộc** chuyển tất cả Ingress resource sang Gateway API ngay lập tức. Nhưng một controller đã **hết bảo trì** cần kế hoạch giảm rủi ro ngay, bằng một trong những hướng có thể vận hành an toàn. Trong khi đó, Gateway API là hướng nên khảo sát nghiêm túc cho hệ thống mới.
+No rule **forces** every organization to convert all Ingress resources to Gateway API overnight. However, an **unmaintained** controller demands an immediate risk-mitigation plan via whichever path can be operated safely. Meanwhile, Gateway API should be seriously evaluated for new systems.
 
-### 5.2. Decision record nên ghi rõ
+### 5.2. What a decision record should capture
 
-Một **Architecture Decision Record (ADR)** tối thiểu:
+A minimal **Architecture Decision Record (ADR)**:
 
 ~~~text
 DECISION ID: EDGE-CTRL-2026-01
-Cluster / Kubernetes version: <điền theo môi trường>
-Current controller + image/chart versions: <đã kiểm chứng>
+Cluster / Kubernetes version: <fill per environment>
+Current controller + image/chart versions: <verified>
 Reason for change: security EOL / K8s upgrade / feature need
 Candidate A: maintained Ingress controller version ...
 Candidate B: Gateway controller version ...
 Gateway API CRD bundle/channel: ...
 Required features: host/path/TLS/redirect/auth/...
 Gap matrix: 4 fully mapped, 2 changed, 1 extension, 1 blocked
-Pilot apps: nhóm route ít rủi ro, có owner
-SLO/error budget and rollback: <điền thực tế>
+Pilot apps: low-risk routes with active owners
+SLO/error budget and rollback: <fill actual thresholds>
 Sign-off: platform, security, app owner
-Review date: <ngày cụ thể>
+Review date: <specific date>
 ~~~
 
-Con số trên chỉ minh họa **cách trình bày**, không phải kết quả đánh giá controller thật. Quyết định phải được cập nhật khi controller/Kubernetes/Gateway API version thay đổi.
+Numbers above illustrate **format only**, not a real controller evaluation. Update the decision whenever controller, Kubernetes, or Gateway API versions change.
 
-### 5.3. Quy tắc chặn ngay trước khi migration
+### 5.3. Stop-gates before migrating
 
-Tạm dừng chuyển một route nếu tồn tại một trong các điều kiện:
+Halt migration for a route if any of the following hold:
 
-- **Không có owner** xác nhận hành vi route quan trọng.
-- Tính năng auth/WAF/mTLS hiện tại **không có phương án tương đương được kiểm thử**.
-- Chưa xác định cách giữ TLS/SNI, client IP và allowlist.
-- Controller target chưa có bản vá bảo mật/upgrade path phù hợp.
-- Không biết cách **rollback** từ DNS/LB/route mới về cũ trong khoảng thời gian thực tế.
-- Chưa có baseline 4xx/5xx/latency và không biết traffic sau switch thuộc dataplane nào.
-- Có hai controller cùng điều khiển một resource/entrypoint không được cô lập rõ, gây race.
+- **No owner** confirmed critical route behavior.
+- Current auth/WAF/mTLS lacks a **tested equivalent**.
+- Unclear how TLS/SNI, client IP, and allowlists will be preserved.
+- Target controller lacks a clear security patch/upgrade path.
+- No tested way to **roll back** from the new DNS/LB/route to the old one within an acceptable window.
+- Missing baseline 4xx/5xx/latency metrics or inability to tell which dataplane served a request after switching.
+- Two controllers watching the same resource/entrypoint without clean isolation, risking race conditions.
 
-Việc chọn controller phải là quyết định **hạ tầng và bảo mật**, không chỉ là thay image trong một Helm values file.
+Choosing a controller is an **infrastructure and security decision**, not swapping an image tag in Helm values.
 
-## 6. Chạy song song controller để chuyển đổi không làm gián đoạn traffic
+## 6. Running controllers side by side for zero-disruption migration
 
-### 6.1. Tách quyền sở hữu rõ ràng
+### 6.1. Clear ownership separation
 
-Một phương án thận trọng:
+A cautious dual-run architecture:
 
 ~~~mermaid
 flowchart LR
     Client["Client"]
-    DNS["DNS / LB cutover<br/>chủ động thay đổi"]
-    Old["Controller & dataplane cũ<br/>IngressClass=legacy"]
-    New["Controller & dataplane mới<br/>GatewayClass=target"]
-    S["Service backend chung"]
-    P["Pod ứng dụng"]
+    DNS["DNS / LB cutover<br/>intentional switch"]
+    Old["Old controller & dataplane<br/>IngressClass=legacy"]
+    New["New controller & dataplane<br/>GatewayClass=target"]
+    S["Shared backend Service"]
+    P["Application Pods"]
     Client --> DNS
-    DNS -->|"traffic hiện tại"| Old --> S
-    DNS -.->|"traffic canary sau nghiệm thu"| New --> S
+    DNS -->|"current traffic"| Old --> S
+    DNS -.->|"canary traffic after acceptance"| New --> S
     S --> P
 ~~~
 
-Trong giai đoạn **dual-run**, controller mới được triển khai **có địa chỉ/endpoint độc lập**, không tự chiếm DNS, LB, port hoặc default IngressClass đang phục vụ production. Có thể thử Host header/SNI trực tiếp tới endpoint mới trước khi thay DNS.
+During **dual-run**, the new controller runs with an **independent address/endpoint**, never claiming production DNS, LBs, ports, or the default IngressClass. Test Host headers/SNI directly against the new endpoint before touching DNS.
 
-Những điểm cần tách:
+Items to isolate:
 
-1. **IngressClass/GatewayClass** khác nhau và có `spec.controller`/`controllerName` đúng controller thực.
-2. Selector/watch namespace, controller flags, Service/LoadBalancer IP, node port hoặc listener phải được thiết kế tránh xung đột.
-3. Tránh hai controller **đồng thời reconcile cùng một Ingress** (đặc biệt với resources thiếu class/default hoặc dùng legacy annotation).
-4. Không cho controller mới **cập nhật DNS công khai** bằng ExternalDNS hoặc cấu hình LB cloud trước thời điểm cutover.
-5. Quản lý webhook/CRD/RBAC của hai controller có phạm vi, owner và version rõ ràng.
-6. Kiểm tra route target ở **cùng dữ liệu backend** khi phù hợp; nếu backend stateful, test không được gây ghi dữ liệu trùng.
+1. Separate **IngressClass/GatewayClass** with `spec.controller`/`controllerName` matching the exact controller.
+2. Watch namespace selectors, controller flags, Service/LoadBalancer IPs, node ports, and listeners designed to avoid collisions.
+3. Prevent two controllers from **reconciling the same Ingress simultaneously** (especially classless/default Ingresses or legacy annotations).
+4. Prevent the new controller from **updating public DNS** via ExternalDNS or altering cloud LBs before cutover.
+5. Keep webhooks/CRDs/RBAC for both controllers cleanly scoped, owned, and versioned.
+6. Point target routes to the **same backend Services** where appropriate; for stateful backends, ensure tests do not generate duplicate writes.
 
-### 6.2. Lưu ý default IngressClass
+### 6.2. Caution with default IngressClass
 
-`IngressClass` là tài nguyên **cluster-scoped**. Tên class phải xác định controller chịu trách nhiệm. Cluster chỉ nên có **một default IngressClass** phù hợp chính sách; nhiều default có thể làm Ingress mới không chỉ class bị admission từ chối. Không đổi annotation `ingressclass.kubernetes.io/is-default-class` chỉ để “thử controller mới”.
+`IngressClass` is a **cluster-scoped** resource. Class names identify the handling controller. A cluster should have **at most one default IngressClass** per policy; multiple defaults can cause classless new Ingresses to be rejected at admission. Never flip `ingressclass.kubernetes.io/is-default-class` just to "try the new controller."
 
-Ví dụ **chỉ mang tính biểu diễn**, không tự tạo controller:
+**Illustrative** example—does not create a controller:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -448,159 +448,159 @@ spec:
   controller: example.com/maintained-ingress-controller
 ~~~
 
-**`example.com/maintained-ingress-controller` không có controller thật** trừ khi một implementation cụ thể sử dụng đúng identifier đó. Trong lab, phải lấy `spec.controller` từ tài liệu/controller đang cài; không tự tạo IngressClass giả rồi kết luận router lỗi.
+**`example.com/maintained-ingress-controller` has no real controller behind it** unless a specific implementation uses that exact identifier. In labs, obtain `spec.controller` from your installed controller's docs; never create a dummy IngressClass and conclude routing is broken.
 
-### 6.3. GatewayClass cũng là tài nguyên cluster-scoped
+### 6.3. GatewayClass is also cluster-scoped
 
-Gateway controller có thể tự cung cấp một hoặc nhiều `GatewayClass` hoặc yêu cầu admin tạo class theo tài liệu vendor. Không giả định chỉ có CRD `GatewayClass` là đã có controller.
+Gateway controllers may pre-create one or more `GatewayClass` objects or require admins to create them per vendor docs. Never assume merely having the `GatewayClass` CRD means a controller exists.
 
 ~~~bash
 kubectl get gatewayclass
-kubectl get gatewayclass TEN_GATEWAY_CLASS -o yaml
+kubectl get gatewayclass GATEWAY_CLASS_NAME -o yaml
 kubectl get ingressclass
-kubectl get ingressclass TEN_INGRESS_CLASS -o yaml
+kubectl get ingressclass INGRESS_CLASS_NAME -o yaml
 ~~~
 
-Trong status GatewayClass, kiểm tra điều kiện `Accepted`, `observedGeneration` và `supportedFeatures` nếu controller công bố. Đừng tự sửa `status` hay tạo GatewayClass thứ hai cùng `controllerName` để thử trên shared cluster khi chưa review.
+In `GatewayClass` status, check `Accepted`, `observedGeneration`, and `supportedFeatures` if published. Never edit `status` manually or create a second GatewayClass with the same `controllerName` on a shared cluster without review.
 
-### 6.4. Bốn cách cutover và phạm vi kiểm soát
+### 6.4. Four cutover techniques and control scopes
 
-| Kỹ thuật | Lợi ích | Rủi ro/cần kiểm chứng |
+| Technique | Benefits | Risks / checks needed |
 |---|---|---|
-| **DNS switch** sang LB mới | Dễ tách endpoint, rollback ở DNS nếu hệ thống cho phép | TTL/cache, long-lived connections, CDN/secondary DNS, TLS và IP allowlist. |
-| **LB/edge weighted split** trước hai dataplane | Kiểm soát tỷ lệ canary nếu LB hỗ trợ | Sticky session, client IP, health check, SNI, thuật toán weight thực. |
-| **Chuyển IngressClass theo từng route** | Hữu ích khi hai Ingress controllers hỗ trợ cùng API | Không giữ nguyên annotations; hai controller có thể tranh status/LB nếu cấu hình class không sạch. |
-| **Thay Ingress bằng HTTPRoute gắn Gateway** | Tách route target, phù hợp Gateway API | Cần Gateway/listeners đã Ready; route matching/filter có thể khác, DNS phải trỏ đúng endpoint mới. |
+| **DNS switch** to new LB | Clean endpoint isolation, reversible at DNS if supported | TTL/caching, long-lived connections, CDN/secondary DNS, TLS, IP allowlists. |
+| **LB/edge weighted split** in front of both dataplanes | Controlled canary ratios if LB supports it | Sticky sessions, client IP, health checks, SNI, actual weight algorithm. |
+| **Switch `IngressClass` per route** | Handy when two Ingress controllers share the same API | Annotations aren't preserved; two controllers may fight over status/LB unless classes are cleanly isolated. |
+| **Replace Ingress with Gateway-attached `HTTPRoute`** | Isolates target routes cleanly in Gateway API | Gateway/listeners must be Ready; matching/filters may differ; DNS must point to the new endpoint. |
 
-Nếu làm DNS switch, **không suy rằng TTL 30 giây đảm bảo toàn bộ client chuyển trong 30 giây**: resolver cache và connection pool có thể giữ kết nối tới địa chỉ cũ lâu hơn.
+When cutting over via DNS, **never assume a 30-second TTL moves all clients in 30 seconds**: intermediate resolvers and connection pools can keep using the old address much longer.
 
-### 6.5. Tránh “double exposure” khi dual-run
+### 6.5. Avoiding "double exposure" during dual-run
 
-Khi hai dataplane cùng phục vụ một ứng dụng, một số rủi ro:
+When two dataplanes expose the same app simultaneously, risks include:
 
-- Certificate hoặc WAF/auth policy mới chưa đủ, tạo **đường tắt** qua endpoint thử nghiệm.
-- Health check public lộ endpoint quản trị chưa bảo vệ.
-- CDN/LB cũ và mới khác nhau về X-Forwarded-For/PROXY protocol, gây sai client IP.
-- Client gửi request có side effect tới cả hai endpoints trong test, tạo dữ liệu trùng.
-- Cùng host/path được resolve tới cả hai địa chỉ nhưng chưa có quan sát tách traffic.
+- Incomplete certs or WAF/auth policies on the new endpoint creating an unintended **bypass path**.
+- Public health checks exposing unprotected admin endpoints.
+- Old and new CDN/LBs differing on `X-Forwarded-For`/PROXY protocol, corrupting client IPs.
+- Test clients sending side-effecting requests to both endpoints and duplicating data.
+- Both endpoints resolving for the same host/path without telemetry separating which served which traffic.
 
-Endpoint canary cần TLS/auth/firewall tương đương production hoặc bị giới hạn truy cập theo địa chỉ/identity cụ thể; đừng xem “chỉ test” là lý do bỏ bảo mật.
+Canary endpoints need production-grade TLS/auth/firewalls or strict IP/identity restrictions; never treat "it's just for testing" as a reason to drop security.
 
-## 7. Kế hoạch migration theo giai đoạn, có cổng kiểm soát
+## 7. Phased migration plan with verification gates
 
-### 7.1. Mô hình sáu giai đoạn
+### 7.1. Six-stage model
 
 ~~~mermaid
 flowchart LR
-    A["0. Kiểm kê & đánh giá rủi ro"]
-    B["1. Chọn target & compatibility matrix"]
+    A["0. Inventory & risk assessment"]
+    B["1. Select target & compatibility matrix"]
     C["2. Staging / contract tests"]
     D["3. Dual-run / shadow validation"]
-    E["4. Canary / cutover có quan sát"]
+    E["4. Observed canary / cutover"]
     F["5. Stabilize & decommission"]
-    R["Rollback theo gate"]
+    R["Gate-triggered rollback"]
     A --> B --> C --> D --> E --> F
-    C -.->|"Không đạt"| B
-    D -.->|"Không đạt"| B
-    E -.->|"Vượt error budget"| R
+    C -.->|"Fail"| B
+    D -.->|"Fail"| B
+    E -.->|"Error budget breached"| R
     R --> D
 ~~~
 
-| Giai đoạn | Hoạt động chính | Gate để chuyển sang giai đoạn sau |
+| Stage | Key activities | Gate to advance |
 |---|---|---|
-| **0. Risk & inventory** | Liệt kê controller, route, TLS, annotations, owners, SLO, EOL/CVE | Không còn route không có owner hoặc không rõ nơi đang phục vụ. |
-| **1. Candidate & mapping** | Chọn target có support lifecycle, báo cáo conformance, ma trận tính năng | Không có tính năng P0 ở trạng thái “chưa hỗ trợ”. |
-| **2. Staging** | Cài test controller, CRDs được pin, tạo route/Secret thử; contract tests | DNS/TLS/HTTP/security/observability đạt chuẩn cho dữ liệu giả. |
-| **3. Dual-run** | Controller cũ và mới tách class/LB; test thực địa chỉ mới | Target Ready, không có route conflict, cert/health/logs xác thực. |
-| **4. Cutover** | Chuyển nhóm route nhỏ theo DNS/edge split/class tùy mô hình | SLO/error budget không xấu đi vượt gate đã định; rollback còn khả thi. |
-| **5. Stabilize & retire** | Theo dõi qua TTL/cache và traffic chu kỳ, dọn controller cũ sau xác minh | Đã xác nhận không còn traffic/resource phụ thuộc, backup và sign-off. |
+| **0. Risk & inventory** | List controllers, routes, TLS, annotations, owners, SLOs, EOL/CVEs | Zero unowned routes or unclear serving paths. |
+| **1. Candidate & mapping** | Pick target with active lifecycle, conformance reports, feature matrix | Zero P0 features marked "Unsupported." |
+| **2. Staging** | Deploy test controller, pinned CRDs, test routes/Secrets; contract tests | DNS/TLS/HTTP/security/observability pass with synthetic data. |
+| **3. Dual-run** | Old and new controllers on separate classes/LBs; live tests to new address | Target Ready, zero route conflicts, certs/health/logs verified. |
+| **4. Cutover** | Shift small route cohorts via DNS/edge split/class per design | SLO/error budgets stay within gates; rollback remains viable. |
+| **5. Stabilize & retire** | Soak across DNS TTLs and traffic cycles; decommission old controller after verification | Confirmed zero remaining traffic, resources, or dependencies; backups and sign-off complete. |
 
-Mỗi gate cần người chịu trách nhiệm rõ. **Không bắt đầu bằng việc xóa controller cũ** hoặc thay tất cả `Ingress.spec.ingressClassName` cùng lúc.
+Every gate needs an accountable owner. **Never start by deleting the old controller** or flipping every `Ingress.spec.ingressClassName` at once.
 
-### 7.2. Phân loại route theo rủi ro
+### 7.2. Ordering routes by risk
 
-Một thứ tự thường hợp lý:
+A sensible rollout sequence:
 
-1. **Đơn giản:** host + path prefix + backend Service, không TLS đặc biệt, không auth/WAF tùy biến; có thể dùng làm pilot.
-2. **TLS phổ thông:** HTTPS, redirect, cert-manager, nhiều host/wildcard; kiểm chứng SNI, cert chain/renewal.
-3. **Hành vi L7 nâng cao:** rewrite/regex, custom headers, body size, gRPC, WebSocket, SSE, caching.
-4. **Security-critical:** external auth, OIDC, mTLS, WAF, allowlist, audit headers, rate limit.
-5. **Stateful/long-lived clients:** connections kéo dài, upload lớn, session affinity, streaming, strict API backward compatibility.
+1. **Simple:** host + path prefix + backend Service, standard TLS, no custom auth/WAF; ideal pilot candidates.
+2. **Standard TLS:** HTTPS, redirects, cert-manager, multiple hosts/wildcards; verify SNI, chains, and renewals.
+3. **Advanced L7 behavior:** rewrites/regex, custom headers, body limits, gRPC, WebSockets, SSE, caching.
+4. **Security-critical:** external auth, OIDC, mTLS, WAF, allowlists, audit headers, rate limits.
+5. **Stateful/long-lived clients:** long-running streams, large uploads, session affinity, strict API backward compatibility.
 
-Không xếp thứ tự chỉ theo độ phức tạp YAML. Một route đơn giản nhưng là endpoint thanh toán có SLO rất cao vẫn có thể cần migration window và canary chặt hơn một route có nhiều annotations nhưng ít traffic.
+Do not rank purely by YAML complexity. A simple YAML route handling high-SLO payment traffic still needs tighter migration windows and canary gates than a heavily annotated low-traffic route.
 
-### 7.3. Kiểm thử hợp đồng ở các tầng
+### 7.3. Contract tests across every layer
 
-| Tầng | Bằng chứng cần thu thập | Mẫu test |
+| Layer | Evidence required | Test sample |
 |---|---|---|
-| API/admission | Manifest được chấp nhận, đúng GatewayClass/controller | `kubectl apply --dry-run=server`, conditions `Accepted`/`ResolvedRefs` |
-| Route matching | Host/path/header/query đúng | Request tới từng route và default 404; kiểm thử trailing slash. |
-| Dataplane | Gateway có địa chỉ và được cấu hình | `Programmed`, LB health và request qua endpoint test. |
-| Backend | Service/EndpointSlice/Pod Ready | Kiểm tra port, target, app response, circuit path. |
-| TLS | SAN/SNI/CA/min TLS version, cert rotation | HTTPS với hostname thật, không dùng `--insecure`. |
-| Security | Auth/WAF/rate limit/IP allowlist/mTLS | Test được phép/bị chặn, token sai, request bị giới hạn. |
-| Hiệu năng | RPS, p95/p99 latency, 5xx, retries, CPU/memory | Load/stress **trên staging** theo ngân sách được phép. |
-| Resilience | Controller Pod restart, proxy rollout, node drain | Mô phỏng ở test cluster, đo connection reset và recovery. |
-| Operations | Logs, metrics, dashboards, alert, rollback | On-call tìm đúng controller và pod/backend trong vài bước. |
+| API/admission | Manifest accepted, right GatewayClass/controller | `kubectl apply --dry-run=server`, `Accepted`/`ResolvedRefs` conditions |
+| Route matching | Host/path/header/query accurate | Requests to every route and default 404; test trailing slashes. |
+| Dataplane | Gateway has address and is programmed | `Programmed`, LB health, requests to test endpoint. |
+| Backend | Ready Service/EndpointSlice/Pods | Verify ports, targets, app responses, circuit paths. |
+| TLS | SAN/SNI/CA/min TLS version, cert rotation | HTTPS with real hostname, never `--insecure`. |
+| Security | Auth/WAF/rate limits/IP allowlists/mTLS | Test allowed/blocked, invalid tokens, throttled bursts. |
+| Performance | RPS, p95/p99 latency, 5xx, retries, CPU/memory | Load/stress **in staging** within approved budgets. |
+| Resilience | Controller Pod restart, proxy rollout, node drain | Simulate in test cluster; measure connection resets and recovery. |
+| Operations | Logs, metrics, dashboards, alerts, rollback | On-call locates exact controller and backend Pod in seconds. |
 
-**Không chỉ test status code 200.** Cần kiểm chứng cả yêu cầu phải trả 301/302/307/308, 401/403, 404/413/429 và lỗi upstream theo hợp đồng ứng dụng.
+**Do not test HTTP 200 alone.** Also verify expected 301/302/307/308 redirects, 401/403 denials, 404/413/429 responses, and upstream failure behavior per app contract.
 
-### 7.4. Khi nào dùng công cụ chuyển đổi tự động?
+### 7.4. When to use automated conversion tools?
 
-Dự án [`ingress2gateway`](https://github.com/kubernetes-sigs/ingress2gateway) có thể hỗ trợ chuyển đổi những phần của Ingress/annotations/CRD sang Gateway API theo khả năng provider đã triển khai. Hãy xem nó là **công cụ gợi ý/tạo bản nháp**, không phải bộ biên dịch bảo đảm tương đương:
+Projects like [`ingress2gateway`](https://github.com/kubernetes-sigs/ingress2gateway) can help translate parts of Ingresses/annotations/CRDs into Gateway API resources per implemented providers. Treat it as a **draft/suggestion generator**, not an equivalence compiler:
 
-- Xác nhận **đúng release** và cú pháp CLI theo `--help` của phiên bản được chọn; tên provider/flags có thể thay đổi.
-- Kiểm tra annotations và CRDs **không được hỗ trợ**; không âm thầm bỏ qua policy bảo mật.
-- So sánh từng HTTPRoute/Gateway được sinh với ma trận chức năng; review bằng người có hiểu biết ứng dụng.
-- Test contract trong môi trường lab, thử nhiều host/path/timeout/cert.
-- Không cho tool **ghi trực tiếp vào production** chỉ vì kết quả YAML hợp lệ.
+- Verify the **exact release** and CLI flags via `--help` for your version; provider names and flags may change.
+- Audit **unsupported** annotations and CRDs; never let security policies vanish silently.
+- Compare every generated `HTTPRoute`/`Gateway` against your feature matrix; review with engineers who know the app.
+- Run contract tests in a lab covering hosts, paths, timeouts, and certs.
+- Never let a tool **write straight to production** solely because the generated YAML is valid.
 
-Tài liệu Gateway API hướng dẫn cả migration thủ công và tự động nhưng cũng lưu ý công cụ **không tự giải quyết live cutover** hay mọi khác biệt implementation-specific: [Migrating from Ingress](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress/), [Ingress-NGINX migration guide](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress-nginx/).
+Official Gateway API docs cover both manual and automated migration while noting tools **do not solve live cutovers** or all implementation-specific differences: [Migrating from Ingress](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress/), [Ingress-NGINX migration guide](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress-nginx/).
 
-### 7.5. Cutover bằng DNS cần kiểm soát cache
+### 7.5. DNS cutovers must account for caching
 
-Ví dụ service `api.example.test` đang có DNS A record tới LB cũ. Nếu đặt TTL thấp trước giờ chuyển, hãy nhớ:
+Suppose `api.example.test` has an A record pointing to the old LB. Even when lowering TTL before cutover, remember:
 
-- TTL là **gợi ý thời gian cache DNS**, không thời hạn toàn bộ kết nối chuyển traffic.
-- Resolver trung gian, HTTP keepalive, gRPC streaming, CDN và client application cache có thể giữ đường cũ lâu hơn.
-- Một giai đoạn có thể tồn tại traffic ở **cả LB cũ và mới**; observability phải phân biệt.
-- Nếu backend có session/data state, client đổi proxy có thể mất affinity hoặc chạm vào topology khác.
-- Rollback DNS cũng có cùng độ trễ cache; phải giữ controller cũ hoạt động đủ lâu và có runbook khôi phục.
+- TTL is a **DNS cache hint**, not a deadline forcing all active traffic to switch.
+- Intermediate resolvers, HTTP keep-alive, gRPC streams, CDNs, and app DNS caches hold old paths longer.
+- During transition, traffic hits **both old and new LBs**; observability must distinguish them.
+- If backends hold session/local state, clients switching proxies may lose affinity or hit different topologies.
+- DNS rollback faces the exact same cache lag; keep the old controller alive long enough with a recovery runbook.
 
-Không hạ TTL ngay trước giờ cutover rồi giả định mọi resolver sẽ cập nhật. Hãy lập kế hoạch TTL từ trước và kiểm chứng với resolver được phép truy vấn, đồng thời xem hệ thống edge/proxy hiện có.
+Never drop TTL minutes before cutover expecting every resolver to refresh immediately. Plan TTL reductions well ahead, verify against permitted resolvers, and account for edge proxies/CDNs.
 
-### 7.6. SLO gate, canary và rollback không dựa trên cảm giác
+### 7.6. SLO gates, canaries, and rollbacks backed by data, not gut feel
 
-Ghi lại **baseline** của route cũ trước khi thử canary:
+Capture a **baseline** on the old route before canarying:
 
-- RPS và tỷ lệ thành công theo từng host/path/method.
-- HTTP 4xx/5xx và tầng phát sinh lỗi (edge/proxy/backend).
+- RPS and success rate per host/path/method.
+- HTTP 4xx/5xx broken down by failing tier (edge/proxy/backend).
 - p50, p95, p99 latency; TCP/TLS handshake failures.
-- Retry count, upstream connection errors, open connections và active streams.
-- Tỷ lệ cert renewal, failed authentication, rate-limit events, WAF blocks.
-- Resource usage, readiness, proxy restart, LB health.
+- Retry counts, upstream connection errors, open connections, active streams.
+- Cert renewal rates, auth failures, rate-limit triggers, WAF blocks.
+- Resource usage, readiness, proxy restarts, LB health.
 
-Ví dụ một gate **minh họa, phải thay bằng SLO/error budget thật**:
+**Illustrative** gate template—replace with real SLOs/error budgets:
 
 ~~~text
-Pilot: chỉ một route không xử lý dữ liệu nhạy cảm
-Traffic split: 1% -> 5% -> 25% -> 100% theo thời gian quan sát
-Mỗi bước: chủ ứng dụng + platform + security cùng xem dashboard
-Rollback khi:
-  - 5xx/timeout tăng vượt ngưỡng tổ chức đã định
-  - p99 latency vượt giới hạn SLO
-  - TLS/Host/auth/WAF regression
-  - dữ liệu/audit sai hoặc không thể truy vết luồng
-  - rollback endpoint cũ không còn đáng tin cậy
+Pilot: single route handling non-sensitive data
+Traffic split: 1% -> 5% -> 25% -> 100% across observation windows
+Every step: app owner + platform + security review dashboards together
+Roll back when:
+  - 5xx/timeouts exceed organization-defined thresholds
+  - p99 latency breaches SLO limit
+  - TLS/Host/auth/WAF regression occurs
+  - data/audits break or trace correlation is lost
+  - old rollback endpoint health degrades
 ~~~
 
-Các mốc phần trăm **không phải quy định Kubernetes**. Nếu môi trường không hỗ trợ weighted split, đừng cố bịa một tính năng DNS để đạt 1%; có thể dùng nhóm canary riêng, header-based test hoặc switch route theo từng ứng dụng.
+These percentages **are not Kubernetes mandates**. If your environment lacks weighted splitting, never invent fragile DNS tricks to achieve 1%; use dedicated canary groups, header-based testing, or per-app route switching.
 
-## 8. Ví dụ chuyển một Ingress cơ bản sang Gateway API
+## 8. Example: migrating a basic Ingress to Gateway API
 
-### 8.1. Backend chung: Deployment và Service
+### 8.1. Shared backend: Deployment and Service
 
-Trong namespace `ingress-gateway-lab`, một Deployment phục vụ HTTP qua Service `demo-web:80`:
+In namespace `ingress-gateway-lab`, a Deployment serves HTTP via Service `demo-web:80`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -655,9 +655,9 @@ spec:
       protocol: TCP
 ~~~
 
-Đây là workload lab, **không tự được expose ra ngoài**. Service selector lấy Pod theo label và controller quản lý EndpointSlice khi backend đáp ứng.
+This is a lab workload, **not automatically exposed externally**. The Service selector matches Pods by label, and Kubernetes manages EndpointSlices as backends pass readiness.
 
-### 8.2. Phiên bản Ingress API
+### 8.2. Ingress API version
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -680,13 +680,13 @@ spec:
                   number: 80
 ~~~
 
-`example-ingress-class` là **tên placeholder hợp lệ về cú pháp**, **không** bảo đảm một IngressClass/controller như vậy tồn tại. Trước khi triển khai, thay bằng class **đã xác minh thuộc controller thử nghiệm**. Nếu cluster không có Ingress controller, tạo resource này có thể vẫn thành công nhưng sẽ **không có dataplane phục vụ request**.
+`example-ingress-class` is a **syntactically valid placeholder**, **not** a guarantee such an IngressClass/controller exists. Before deploying, substitute a class **verified on your lab controller**. If the cluster lacks an Ingress controller, creating this object may succeed yet produce **no dataplane serving requests**.
 
-Host `app.example.test` dùng domain dành cho ví dụ; không đòi thay DNS thật. Không có TLS trong route minh họa vì mục tiêu đầu tiên là kiểm chứng match `host` + `path` + Service backend.
+`app.example.test` is a sample domain requiring no real DNS changes. TLS is omitted in this introductory route because the first goal is verifying `host` + `path` + Service backend matching.
 
-### 8.3. Phiên bản Gateway + HTTPRoute
+### 8.3. Gateway + HTTPRoute version
 
-Trong ví dụ, platform cung cấp **GatewayClass có sẵn** và application team tạo Gateway/HTTPRoute trong namespace lab:
+Here, platform provides an **existing GatewayClass** and the application team creates Gateway/HTTPRoute inside the lab namespace:
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -726,23 +726,23 @@ spec:
           port: 80
 ~~~
 
-**`example-gateway-class` cũng chỉ là placeholder**: phải thay bằng `GatewayClass.metadata.name` thật của controller đích. Gateway API CRDs và controller cần được cài sẵn theo quy trình platform; tạo Gateway/HTTPRoute chỉ có schema hợp lệ **không** bảo đảm Gateway sẽ nhận địa chỉ hoặc được lập trình.
+**`example-gateway-class` is also only a placeholder**: replace it with the real `GatewayClass.metadata.name` of your target controller. Gateway API CRDs and controller must already be installed per platform procedures; creating schema-valid Gateway/HTTPRoute **does not** guarantee the Gateway receives an address or gets programmed.
 
-Trong mẫu này:
+In this sample:
 
-- `Gateway.gatewayClassName` chọn implementation Gateway controller.
-- `listener` cho HTTP port 80 và hostname `app.example.test`.
-- `allowedRoutes.namespaces.from: Same` chỉ cho route **cùng namespace với Gateway** gắn listener, giảm nguy cơ route từ namespace không tin cậy chiếm hostname.
-- `HTTPRoute.parentRefs` gắn vào đúng Gateway/listener `http`.
-- `HTTPRoute.hostnames` và `matches.path` diễn đạt điều kiện route.
-- `backendRefs.name` và `port` tham chiếu **Service `demo-web` trong cùng namespace**; ứng dụng không tự được chọn từ Pod label nếu Service sai.
+- `Gateway.gatewayClassName` selects the Gateway controller implementation.
+- `listener` serves HTTP port 80 for hostname `app.example.test`.
+- `allowedRoutes.namespaces.from: Same` allows only routes in the **same namespace as the Gateway** to attach, reducing the risk of untrusted namespaces claiming the hostname.
+- `HTTPRoute.parentRefs` binds to the right Gateway/listener `http`.
+- `HTTPRoute.hostnames` and `matches.path` express route matching.
+- `backendRefs.name` and `port` reference **Service `demo-web` in the same namespace**; the app won't be selected by Pod labels alone if the Service is misconfigured.
 
-### 8.4. Khác nhau về TLS
+### 8.4. TLS differences
 
-Ingress đặt TLS ở Ingress `spec.tls[]`, còn với Gateway API, TLS termination thường được cấu hình trên **Gateway listener**:
+Ingress configures TLS inside `Ingress.spec.tls[]`, whereas Gateway API normally places TLS termination on the **Gateway listener**:
 
 ~~~yaml
-# Đây là trích đoạn minh họa Gateway listener HTTPS, không phải manifest hoàn chỉnh.
+# Illustrative HTTPS Gateway listener snippet, not a complete manifest.
 listeners:
   - name: https
     hostname: app.example.test
@@ -758,16 +758,16 @@ listeners:
         from: Same
 ~~~
 
-Secret `demo-web-tls` phải chứa chứng chỉ hợp lệ cho `app.example.test`, ở namespace theo quy tắc tham chiếu của Gateway và quyền controller. Không nhúng private key thật vào bài lab. **Không** mặc định tool migrate tự sao chép Secret, tự tạo cert-manager issuer hoặc giữ được HTTP-01/DNS-01 renew flow. Cross-namespace Secret refs nếu dùng phải đáp ứng cơ chế tham chiếu được Gateway API/controller hỗ trợ, có thể cần `ReferenceGrant` ở namespace đích.
+Secret `demo-web-tls` must hold a valid certificate for `app.example.test` in the namespace permitted by Gateway reference rules and controller rights. Never embed real private keys in lab text. **Never assume** a migration tool copies Secrets, creates cert-manager issuers, or preserves HTTP-01/DNS-01 renewal flows. Cross-namespace Secret refs, if used, must satisfy Gateway API/controller rules, potentially needing a `ReferenceGrant` in the target namespace.
 
-### 8.5. Tham chiếu cross-namespace có kiểm soát
+### 8.5. Controlled cross-namespace references
 
-Mô hình Gateway API tách platform team và app team, vì vậy cần hiểu hai điều độc lập:
+Gateway API separates platform and app teams, requiring clarity on two independent rules:
 
-1. **Route ở namespace B đính vào Gateway ở namespace A:** listener `allowedRoutes` của Gateway phải cho phép loại route/namespace phù hợp.
-2. **Route ở namespace B tham chiếu Service ở namespace C:** backend ở namespace C thường cần một `ReferenceGrant` do chủ namespace đích cấp để đồng ý tham chiếu.
+1. **Route in namespace B attaches to Gateway in namespace A:** the Gateway listener's `allowedRoutes` must permit that route kind/namespace.
+2. **Route in namespace B references Service in namespace C:** namespace C's owner normally must issue a `ReferenceGrant` consenting to the reference.
 
-Ví dụ **chỉ để phân tích**:
+**Analysis-only** example:
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1beta1
@@ -786,51 +786,51 @@ spec:
       name: shared-api
 ~~~
 
-Trước khi áp dụng, phải xác minh CRD đang cung cấp **`ReferenceGrant` API version nào** (ví dụ `v1beta1` theo bundle hiện tại) và không sử dụng trích đoạn này nếu chưa có chủ namespace `backend-team` phê duyệt. `ReferenceGrant` thuộc **namespace chứa tài nguyên đích**, không phải lời cấp quyền tùy ý từ namespace bên gọi. Đừng tạo grant mở rộng tới mọi Service khi chỉ cần một backend.
+Before applying, check which **`ReferenceGrant` API version** your cluster CRDs serve (e.g., `v1beta1` in current bundles) and never apply without approval from the `backend-team` namespace owner. `ReferenceGrant` belongs in the **target resource's namespace**, not as a self-granted permission from the caller's namespace. Never create a wide grant covering all Services when only one backend is needed.
 
-Nguồn: [Gateway API security model](https://gateway-api.sigs.k8s.io/docs/concepts/security/).
+Source: [Gateway API security model](https://gateway-api.sigs.k8s.io/docs/concepts/security/).
 
-## 9. Lab an toàn: đánh giá controller và thử route song song
+## 9. Safe lab: evaluating controllers and testing parallel routes
 
-### 9.1. Phạm vi và điều kiện
+### 9.1. Scope and prerequisites
 
-Lab dùng namespace `ingress-gateway-lab` và chia hai cấp:
+The lab uses namespace `ingress-gateway-lab` in two tiers:
 
-- **Cấp A — chỉ đọc và ứng dụng nội bộ:** xác định controller/class hiện có, tạo Deployment + ClusterIP Service nếu có quyền; kiểm thử backend qua `kubectl port-forward`.
-- **Cấp B — thử Ingress/Gateway trong lab:** chỉ khi đã có **controller thử nghiệm hoạt động**, Gateway API CRDs phù hợp và có quyền rõ ràng; thay placeholder class bằng giá trị thật trước khi áp dụng.
+- **Tier A — read-only and internal app:** identify existing controllers/classes, deploy a Deployment + ClusterIP Service if permitted; test backend via `kubectl port-forward`.
+- **Tier B — test Ingress/Gateway in lab:** only when an **active lab controller**, compatible Gateway API CRDs, and clear permissions exist; replace class placeholders with real values before applying.
 
-**Không** cài controller/CRDs cluster-scoped, thay default IngressClass, sửa DNS công khai, tạo LB public, chạm Ingress production hoặc nâng quyền chỉ để hoàn thành bài lab. Nếu môi trường không có controller, vẫn có thể học bằng manifest và các lệnh read-only/dry-run phù hợp.
+**Never** install cluster-scoped controllers/CRDs, change the default IngressClass, edit public DNS, create public LBs, touch production Ingresses, or escalate privileges just to finish the lab. If no controller exists in the environment, still study the manifests and run read-only/dry-run checks.
 
-### Bước 1 — Xác nhận cluster và capability
+### Step 1 — Confirm cluster and capabilities
 
 ~~~bash
 kubectl config current-context
 kubectl cluster-info
 kubectl auth can-i create namespaces
 
-# Nếu có quyền đọc cluster-scoped resources
+# If permitted to read cluster-scoped resources
 kubectl get ingressclasses
 kubectl get gatewayclasses
 
-# Có thể báo không tìm thấy resource type khi Gateway API CRDs chưa được cài
+# May report missing resource types if Gateway API CRDs are absent
 kubectl api-resources --api-group=gateway.networking.k8s.io
 ~~~
 
-Ghi lại:
+Record:
 
 ~~~text
 Cluster context: ...
 Kubernetes version: ...
-IngressClass được phép dùng: ...
-GatewayClass được phép dùng: ...
+Permitted IngressClass: ...
+Permitted GatewayClass: ...
 Gateway API resources / versions: ...
-Controller owner/support version: ...
-Lab traffic exposure: internal-only / lab LB được duyệt
+Controller owner/supported version: ...
+Lab traffic exposure: internal-only / approved lab LB
 ~~~
 
-Không tự xem `GatewayClass.status.Accepted=True` là đủ: cần biết controller deployment/Service address tồn tại và có quyền phân vùng traffic an toàn.
+Never assume `GatewayClass.status.Accepted=True` is enough: confirm controller deployment/Service address existence and safe traffic-isolation rights.
 
-### Bước 2 — Tạo namespace riêng khi được phép
+### Step 2 — Create a dedicated namespace when permitted
 
 ~~~bash
 kubectl create namespace ingress-gateway-lab
@@ -839,11 +839,11 @@ kubectl auth can-i create services -n ingress-gateway-lab
 kubectl auth can-i create ingresses.networking.k8s.io -n ingress-gateway-lab
 ~~~
 
-Nếu namespace creation bị cấm, dùng một namespace lab được cấp và sửa **mọi manifest/lệnh**. Không dùng namespace chứa workload shared/production để thử route external.
+If namespace creation is forbidden, use an assigned lab namespace and update **all manifests/commands**. Never test external routes in namespaces holding shared/production workloads.
 
-### Bước 3 — Deploy backend nội bộ
+### Step 3 — Deploy internal backend
 
-Lưu manifest ở **mục 8.1** thành file `backend.yaml`:
+Save the manifests from **Section 8.1** to `backend.yaml`:
 
 ~~~bash
 kubectl apply --dry-run=server -f backend.yaml
@@ -854,51 +854,51 @@ kubectl -n ingress-gateway-lab get endpointslices \
   -l kubernetes.io/service-name=demo-web
 ~~~
 
-Nếu Deployment chưa Ready, xem Pod Events, image pull, resources và readiness probe. **Chưa điều tra Ingress/Gateway khi backend Service còn lỗi.**
+If Deployment fails to become Ready, inspect Pod Events, image pulls, resources, and readiness probes. **Never debug Ingress/Gateway while the backend Service is broken.**
 
-### Bước 4 — Kiểm thử backend không dùng controller ngoài
+### Step 4 — Test backend without external controllers
 
 ~~~bash
 kubectl -n ingress-gateway-lab port-forward service/demo-web \
   18080:80 --address 127.0.0.1
 ~~~
 
-Từ máy chạy `kubectl`, trong terminal khác:
+From the machine running `kubectl`, in another terminal:
 
 ~~~bash
 curl -fsS http://127.0.0.1:18080/
 ~~~
 
-Nhận trang Nginx mặc định xác minh đường port-forward → Pod backend, **không kiểm chứng ingress/Gateway route**. Dừng port-forward bằng Ctrl+C sau khi thử. Không đổi `--address` thành `0.0.0.0` nếu không có nhu cầu và quyền rõ ràng, vì có thể lộ cổng debug.
+Receiving the default Nginx page verifies the port-forward → backend Pod path—**it does not verify Ingress/Gateway routing**. Stop port-forward with Ctrl+C once done. Never change `--address` to `0.0.0.0` without clear need and permission, as that can expose a debug port.
 
-### Bước 5 — Kiểm tra manifest Ingress và HTTPRoute ở server
+### Step 5 — Server-validate Ingress and HTTPRoute manifests
 
-Lưu `Ingress` ở mục 8.2 thành `ingress-preview.yaml` và `Gateway + HTTPRoute` ở mục 8.3 thành `gateway-preview.yaml`. Thay class placeholder bằng **tên class thật đã được platform cho phép** trước mọi thao tác tạo resource.
+Save `Ingress` from Section 8.2 as `ingress-preview.yaml` and `Gateway + HTTPRoute` from Section 8.3 as `gateway-preview.yaml`. Replace class placeholders with **real platform-approved class names** before creating any resources.
 
 ~~~bash
 kubectl apply --dry-run=server -f ingress-preview.yaml
 
-# Chỉ chạy nếu đã có Gateway API CRDs phù hợp
+# Run only if matching Gateway API CRDs exist
 kubectl apply --dry-run=server -f gateway-preview.yaml
 ~~~
 
-Server dry-run giúp kiểm tra **schema/admission** nhưng **không tạo proxy listener, không xác minh GatewayClass có controller phục vụ, không cấp LB address và không kiểm thử routing**. Nếu API trả “no matches for kind Gateway/HTTPRoute”, dừng và ghi nhận **thiếu Gateway API CRDs**, không tự cài trên shared cluster.
+Server dry-run validates **schema/admission** yet **does not spin up proxy listeners, verify a controller backs the GatewayClass, assign LB addresses, or test routing**. If the API returns "no matches for kind Gateway/HTTPRoute," stop and note **missing Gateway API CRDs** rather than installing them on a shared cluster.
 
-### Bước 6 — Tạo route thật chỉ khi được cấp endpoint lab
+### Step 6 — Create live routes only when provided a lab endpoint
 
-Nếu platform đã cung cấp controller test với IngressClass hoặc GatewayClass tách biệt, và việc tạo route **không dẫn tới public LB ngoài kế hoạch**, có thể:
+If the platform provides a test controller with an isolated IngressClass or GatewayClass and creating routes **will not spawn an unplanned public LB**, you can run:
 
 ~~~bash
-# Chỉ áp dụng đối tượng tương ứng controller lab thực sự được duyệt.
+# Apply only objects matching an actually approved lab controller.
 kubectl apply -f ingress-preview.yaml
 
-# Chỉ khi Gateway API CRD + controller lab + chính sách exposure đã được xác minh.
+# Only when Gateway API CRDs + lab controller + exposure policy are confirmed.
 kubectl apply -f gateway-preview.yaml
 ~~~
 
-**Không bắt buộc áp dụng cả hai** trên một cluster; chỉ làm khi phạm vi thử nghiệm an toàn và đã có class đúng. Trên môi trường không có controller lab, dừng ở dry-run và học mapping bằng YAML.
+**You do not have to apply both** on one cluster; do so only when scope is safe and real classes exist. In environments without a lab controller, stop after dry-run and study the YAML mappings.
 
-Quan sát:
+Inspect:
 
 ~~~bash
 kubectl -n ingress-gateway-lab get ingresses
@@ -909,32 +909,32 @@ kubectl -n ingress-gateway-lab describe gateway demo-gateway
 kubectl -n ingress-gateway-lab describe httproute demo-web-new
 ~~~
 
-Các lệnh Gateway có thể không khả dụng khi CRD chưa cài hoặc controller không được phép; không suy từ một lệnh thất bại mà backend lỗi.
+Gateway commands will fail if CRDs aren't installed or controller isn't allowed; do not blame the backend because a Gateway command failed.
 
-### Bước 7 — Test route bằng Host header, không sửa DNS công khai
+### Step 7 — Test routes with Host headers without editing public DNS
 
-Nếu controller lab có địa chỉ **được phép truy cập** và listener HTTP port 80:
+If the lab controller exposes a **reachable address** and an HTTP port 80 listener:
 
 ~~~bash
-# Thay DIA_CHI_LB_LAB bằng IP thực của endpoint test đã được cho phép.
-# Với HTTP, --resolve buộc DNS tại client, giữ Host theo URL.
-curl --resolve app.example.test:80:DIA_CHI_LB_LAB \
+# Replace LAB_LB_ADDRESS with the real IP of the approved test endpoint.
+# For HTTP, --resolve overrides client DNS while keeping Host from the URL.
+curl --resolve app.example.test:80:LAB_LB_ADDRESS \
   http://app.example.test/
 ~~~
 
-Không chạy nguyên xi placeholder `DIA_CHI_LB_LAB`. Nếu địa chỉ là hostname thay vì IP, có thể dùng `--connect-to` với cú pháp phù hợp, sau khi hiểu LB routing và client TLS policy.
+Do not run the literal placeholder `LAB_LB_ADDRESS`. If the address is a hostname instead of an IP, use `--connect-to` with matching syntax after checking LB routing and client TLS policies.
 
-Khi test HTTPS thật, hostname trong URL phải khớp chứng chỉ hợp lệ:
+When testing real HTTPS, the URL hostname must match a valid certificate:
 
 ~~~bash
-# Chỉ dùng với Gateway HTTPS đã cấu hình chứng chỉ CA-trusted hợp lệ.
-curl --resolve app.example.test:443:DIA_CHI_LB_LAB \
+# Use only against an HTTPS Gateway configured with a valid CA-trusted cert.
+curl --resolve app.example.test:443:LAB_LB_ADDRESS \
   https://app.example.test/
 ~~~
 
-**Không dùng `curl -k` hoặc `--insecure` để hợp thức hóa lỗi chứng chỉ**. Nếu lab chỉ có listener HTTP, không thử HTTPS. Lưu ý `app.example.test` chỉ là hostname tài liệu: muốn kiểm tra HTTPS hợp lệ cần hạ tầng/PKI test cấp chứng chỉ được client tin cậy cho hostname được phép sử dụng.
+**Never use `curl -k` or `--insecure` to pass certificate checks.** If the lab has only an HTTP listener, do not test HTTPS. Note that `app.example.test` is a documentation hostname: real HTTPS testing requires test PKI/infrastructure issuing a client-trusted cert for a permitted hostname.
 
-### Bước 8 — Đọc conditions và đối chiếu kết quả
+### Step 8 — Read conditions and verify outcomes
 
 ~~~bash
 kubectl -n ingress-gateway-lab get gateway demo-gateway -o yaml
@@ -942,356 +942,356 @@ kubectl -n ingress-gateway-lab get httproute demo-web-new -o yaml
 kubectl -n ingress-gateway-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Trước khi kết luận route đã sẵn sàng, kiểm tra `Gateway.status.conditions`, listener statuses, `HTTPRoute.status.parents[]`, `Accepted`, `ResolvedRefs`, `Programmed` theo semantics/controller cụ thể và `observedGeneration` tương ứng thay đổi mới nhất.
+Before declaring the route ready, inspect `Gateway.status.conditions`, listener statuses, `HTTPRoute.status.parents[]`, `Accepted`, `ResolvedRefs`, `Programmed` per controller semantics, and `observedGeneration` matching the latest edit.
 
-Một Gateway `Accepted=True` không có nghĩa HTTPRoute đã được chấp nhận; một HTTPRoute `Accepted=True` nhưng `ResolvedRefs=False` có thể còn backend ref lỗi. Ngay cả khi conditions đều tốt, vẫn cần **gửi traffic thật** tới endpoint test và kiểm tra kết quả HTTP/TLS.
+A Gateway with `Accepted=True` does not mean HTTPRoute was accepted; an HTTPRoute with `Accepted=True` yet `ResolvedRefs=False` still has broken backend refs. Even when all conditions look green, **send real traffic** to the test endpoint and verify HTTP/TLS outcomes.
 
-### Bước 9 — Dọn dẹp đúng tài nguyên do lab sở hữu
+### Step 9 — Clean up only lab-owned resources
 
 ~~~bash
 kubectl config current-context
 kubectl -n ingress-gateway-lab get deployments,services,ingresses
 
-# Chỉ chạy lệnh Gateway API khi CRD có mặt
+# Run Gateway API command only if CRDs exist
 kubectl -n ingress-gateway-lab get gateways,httproutes
 ~~~
 
-Chỉ khi `ingress-gateway-lab` do bạn tạo riêng, **không có workload/dữ liệu của người khác**, và không có dependency production:
+Only if `ingress-gateway-lab` was created solely by you, **holds no other team's workloads/data**, and has zero production dependencies:
 
 ~~~bash
 kubectl delete namespace ingress-gateway-lab
 ~~~
 
-Không tự xóa **IngressClass, GatewayClass, Gateway API CRDs, Helm release/controller hoặc LB dùng chung**, vì chúng có phạm vi cluster hoặc phục vụ các namespace khác. Nếu platform cung cấp namespace dùng chung, chỉ xóa đúng các objects đã tạo sau khi xác minh ownership.
+Never delete **shared IngressClasses, GatewayClasses, Gateway API CRDs, Helm releases/controllers, or shared LBs**, since they are cluster-scoped or serve other namespaces. If using a shared namespace provided by platform, delete only the exact objects you created after verifying ownership.
 
-## 10. Runbook xử lý sự cố khi chuyển controller
+## 10. Troubleshooting runbook during controller migration
 
-### 10.1. Chẩn đoán từ ngoài vào trong
+### 10.1. Outside-in diagnosis
 
 ~~~mermaid
 flowchart TD
-    A["Client báo lỗi"]
-    B{"DNS trỏ đúng endpoint mới?"}
-    C["Kiểm tra DNS/LB/TTL/cache"]
-    D{"TCP/TLS handshake đúng?"}
-    E["Kiểm tra listener, firewall,<br/>SNI/cert/CA"]
-    F{"Gateway/HTTPRoute<br/>được controller chấp nhận?"}
-    G["Xem status conditions,<br/>Events, controller logs"]
-    H{"Service có endpoint Ready?"}
-    I["Kiểm tra selector,<br/>EndpointSlice, Pod"]
-    J{"HTTP behavior đúng?"}
-    K["Kiểm tra match/filters,<br/>auth/WAF/rewrite"]
-    L["Quan sát SLO và tiếp tục canary"]
+    A["Client reports failure"]
+    B{"Does DNS point to new endpoint?"}
+    C["Check DNS/LB/TTL/cache"]
+    D{"Do TCP/TLS handshakes succeed?"}
+    E["Check listener, firewall,<br/>SNI/cert/CA"]
+    F{"Are Gateway/HTTPRoute<br/>accepted by controller?"}
+    G["Inspect status conditions,<br/>Events, controller logs"]
+    H{"Does Service have Ready endpoints?"}
+    I["Check selector,<br/>EndpointSlice, Pods"]
+    J{"Is HTTP behavior right?"}
+    K["Check matches/filters,<br/>auth/WAF/rewrites"]
+    L["Monitor SLOs and continue canary"]
     A --> B
-    B -->|"Không"| C
-    B -->|"Có"| D
-    D -->|"Không"| E
-    D -->|"Có"| F
-    F -->|"Không"| G
-    F -->|"Có"| H
-    H -->|"Không"| I
-    H -->|"Có"| J
-    J -->|"Không"| K
-    J -->|"Có"| L
+    B -->|"No"| C
+    B -->|"Yes"| D
+    D -->|"No"| E
+    D -->|"Yes"| F
+    F -->|"No"| G
+    F -->|"Yes"| H
+    H -->|"No"| I
+    H -->|"Yes"| J
+    J -->|"No"| K
+    J -->|"Yes"| L
 ~~~
 
-Đây là quy trình suy luận; đôi khi lỗi xuất hiện ở nhiều tầng cùng lúc. Một request HTTP 404 có thể do **không match route ở proxy**, **backend trả 404**, hoặc **URLRewrite sai**. Phải gắn request ID/log vào đúng dataplane để phân biệt.
+This is a logical flow; occasionally failures hit multiple layers simultaneously. An HTTP 404 can stem from **no proxy route match**, **backend returning 404**, or a **wrong `URLRewrite`**. Correlate request IDs/logs at the exact dataplane to separate them.
 
-### 10.2. Các conditions Gateway API cần đọc
+### 10.2. Gateway API conditions to read
 
-| Đối tượng/trường | Diễn giải | Cạm bẫy |
+| Object/field | Interpretation | Pitfall |
 |---|---|---|
-| `GatewayClass.status.conditions[Accepted]` | Controller có chấp nhận class không? | Class tồn tại không có nghĩa controller đang chạy khỏe. |
-| `Gateway.status.conditions[Accepted]` | Gateway spec được chấp nhận về logic hay không | Còn phải có `Programmed` và listener ready theo implementation. |
-| `Gateway.status.conditions[Programmed]` | Dataplane đã được program theo status công bố? | Không thay được synthetic request/health test. |
-| `Gateway.status.listeners[]` | Địa chỉ listener, attachedRoutes, conditions và trạng thái theo listener | Route gắn nhầm `sectionName` có thể không nhận traffic. |
-| `HTTPRoute.status.parents[].conditions[Accepted]` | Route có được parent/controller nhận không | ParentRef nhầm namespace/Gateway/listener vẫn có thể bị reject. |
-| `HTTPRoute.status.parents[].conditions[ResolvedRefs]` | Backend/filters/refs có hợp lệ không | Tên Service sai, port sai, cross-namespace không có grant. |
-| `observedGeneration` | Controller đã xử lý generation mới nhất chưa? | Condition True từ generation cũ không chứng minh thay đổi gần nhất đã được áp dụng. |
-| `HTTPRoute.status.parents[].controllerName` | Controller thực ghi nhận status của route | Cần dùng để xác định ai xử lý khi có nhiều controller. |
+| `GatewayClass.status.conditions[Accepted]` | Did the controller accept the class? | Class existing does not mean the controller is healthy. |
+| `Gateway.status.conditions[Accepted]` | Was the Gateway spec logically accepted? | Still requires `Programmed` and ready listeners per implementation. |
+| `Gateway.status.conditions[Programmed]` | Was dataplane programmed per reported status? | Does not replace synthetic request/health tests. |
+| `Gateway.status.listeners[]` | Listener address, `attachedRoutes`, conditions, per-listener status | Route pointing to wrong `sectionName` gets no traffic. |
+| `HTTPRoute.status.parents[].conditions[Accepted]` | Did parent/controller accept the Route? | `ParentRef` pointing to wrong namespace/Gateway/listener gets rejected. |
+| `HTTPRoute.status.parents[].conditions[ResolvedRefs]` | Are backends/filters/refs valid? | Wrong Service name, wrong port, missing cross-namespace grant. |
+| `observedGeneration` | Has controller processed latest generation? | `True` from an older generation does not verify your latest change. |
+| `HTTPRoute.status.parents[].controllerName` | Actual controller writing status for the route | Crucial for identifying who owns it when multiple controllers run. |
 
-Các tên conditions và cách phản ánh chi tiết cần đối chiếu **phiên bản Gateway API/controller**. Nhiều điều kiện là **status bất đồng bộ**: ngay sau `apply` có thể chưa thấy cập nhật. Không sửa `status` thủ công để “ép Ready”.
+Check exact condition names and behaviors against your **Gateway API/controller version**. Many statuses update **asynchronously**: immediately after `apply`, updates may not appear yet. Never patch `status` manually to "force Ready."
 
-### 10.3. Lệnh kiểm tra an toàn
+### 10.3. Safe inspection commands
 
 ~~~bash
-# Đọc trạng thái, cần quyền RBAC thích hợp
+# Read status; requires matching RBAC permissions
 kubectl get ingressclass
 kubectl get gatewayclass
-kubectl -n TEN_NAMESPACE get ingress -o wide
-kubectl -n TEN_NAMESPACE get gateway,httproute -o wide
+kubectl -n NAMESPACE get ingress -o wide
+kubectl -n NAMESPACE get gateway,httproute -o wide
 
-kubectl -n TEN_NAMESPACE describe ingress TEN_INGRESS
-kubectl -n TEN_NAMESPACE describe gateway TEN_GATEWAY
-kubectl -n TEN_NAMESPACE describe httproute TEN_HTTPROUTE
+kubectl -n NAMESPACE describe ingress INGRESS_NAME
+kubectl -n NAMESPACE describe gateway GATEWAY_NAME
+kubectl -n NAMESPACE describe httproute HTTPROUTE_NAME
 
-kubectl -n TEN_NAMESPACE get gateway TEN_GATEWAY -o yaml
-kubectl -n TEN_NAMESPACE get httproute TEN_HTTPROUTE -o yaml
-kubectl -n TEN_NAMESPACE get service,endpointslices
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
+kubectl -n NAMESPACE get gateway GATEWAY_NAME -o yaml
+kubectl -n NAMESPACE get httproute HTTPROUTE_NAME -o yaml
+kubectl -n NAMESPACE get service,endpointslices
+kubectl -n NAMESPACE get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Với cluster chưa có CRDs Gateway API, `get gateway/httproute` có thể thất bại; đó là thông tin inventory, không phải nguyên nhân Service backend mất endpoint.
+On clusters without Gateway API CRDs, `get gateway/httproute` fails; treat that as an inventory finding, not why a backend Service lost endpoints.
 
-Controller logs cần xem từ **namespace/controller thật** đã được xác định, ví dụ:
+Inspect controller logs from the **actual confirmed controller namespace/deployment**, for example:
 
 ~~~bash
-# Thay đúng namespace, deployment và tên container nếu có
-kubectl -n TEN_NAMESPACE_CONTROLLER logs \
-  deployment/TEN_CONTROLLER_DEPLOYMENT --tail=100
+# Substitute exact namespace, deployment, and container name if needed
+kubectl -n CONTROLLER_NAMESPACE logs \
+  deployment/CONTROLLER_DEPLOYMENT --tail=100
 ~~~
 
-Không đoán deployment name `ingress-nginx-controller` cho mọi platform; controller cloud có thể không chạy dưới một Deployment trong cluster.
+Never guess `ingress-nginx-controller` across every platform; cloud controllers may not even run as an in-cluster Deployment.
 
-### 10.4. Bảng lỗi sau migration
+### 10.4. Post-migration failure matrix
 
-| Dấu hiệu | Giả thuyết đáng kiểm tra | Hành động phù hợp |
+| Symptom | Hypotheses to check | Appropriate action |
 |---|---|---|
-| `no matches for kind "Gateway"` | Gateway API CRDs chưa được cài hoặc apiVersion không có | Dùng inventory CRDs/version; nhờ platform quản trị CRD lifecycle. |
-| GatewayClass không `Accepted` | ControllerName không khớp, controller thiếu, cấu hình sai | Kiểm tra class/status/controller logs và docs đúng version. |
-| Gateway `Accepted` nhưng chưa `Programmed` | LB/proxy/listener chưa sẵn sàng, quyền cloud/IAM, quota | Xem status listeners/addresses/Events, provider logs. |
-| HTTPRoute `Accepted=False` | `parentRefs` hoặc `allowedRoutes` không cho attach, hostname/listener không tương thích | Kiểm tra namespace của Gateway, listener, route kind và conditions. |
-| HTTPRoute `ResolvedRefs=False` | Backend name/port sai, cross-namespace ref không được grant, filter sai | Kiểm tra Service/ReferenceGrant/filter và status reason. |
-| Client nhận 404 từ proxy mới | Host/path không match, rewrite khác, default route khác | Test Host header + path edge cases và access logs. |
-| Client nhận 503 | Không có upstream Ready, Service port sai, proxy chưa lập trình, network policy | EndpointSlice, Pod Ready, route/backend refs và dataplane logs. |
-| TLS certificate mismatch | SNI/hostname/cert Secret sai | Kiểm tra SAN, chain, listener certificateRefs, renew và secret scope. |
-| HTTP→HTTPS redirect loop | TLS termination ở LB và controller không thống nhất scheme/XFF | Kiểm tra trusted proxy hops, forwarded headers, redirect policy. |
-| 413 khi upload | Body size default mới thấp hơn | So sánh limit, upload contract và extension/policy hỗ trợ. |
-| gRPC/WebSocket chập chờn | HTTP/2/upgrade/idle timeout, LB closing connection | Test streaming/keepalive/timeouts, health và long-lived connections. |
-| 401/403 thay đổi | Auth/WAF/rate-limit policy không được migrate hoặc sai thứ tự | So sánh policy, headers, token scopes, WAF logs; rollback khi bảo mật suy giảm. |
-| Sai client IP | `X-Forwarded-For`/PROXY protocol/source NAT/trusted hops khác | Kiểm tra edge chain, LB settings và anti-spoof policy. |
-| Route đúng nhưng không truy cập được từ Internet | DNS chưa đổi, LB private, firewall/NAT, cloud health | DNS/LB endpoints/source ranges, không đổ lỗi cho backend ngay. |
-| Chỉ một nhóm client lỗi sau cutover | DNS cache, IPv6, SNI/cipher, connection pooling | So sánh resolver/client versions và traffic theo IP đích. |
-| Duplicate/side effects trong canary | Hai đường traffic hoặc retry policy mới tạo request lặp | Kiểm tra idempotency, rollout strategy và traffic mirroring; dừng nếu tác động dữ liệu. |
+| `no matches for kind "Gateway"` | Gateway API CRDs uninstalled or wrong `apiVersion` | Check CRD/version inventory; ask platform to manage CRD lifecycle. |
+| GatewayClass not `Accepted` | `ControllerName` mismatch, missing controller, bad config | Check class/status/controller logs and exact version docs. |
+| Gateway `Accepted` yet not `Programmed` | LB/proxy/listener unready, cloud/IAM rights, quota | Inspect listener/address/Event status and provider logs. |
+| HTTPRoute `Accepted=False` | `parentRefs` or `allowedRoutes` blocks attach, incompatible hostname/listener | Check Gateway namespace, listeners, route kind, conditions. |
+| HTTPRoute `ResolvedRefs=False` | Wrong backend name/port, ungranted cross-ns ref, bad filter | Check Service/ReferenceGrant/filter and status reason. |
+| Client receives 404 from new proxy | Host/path mismatch, different rewrite, different default route | Test Host header + path edge cases and check access logs. |
+| Client receives 503 | No Ready upstream, wrong Service port, unprogrammed proxy, network policy | Check EndpointSlice, Ready Pods, route/backend refs, dataplane logs. |
+| TLS certificate mismatch | Wrong SNI/hostname/cert Secret | Check SAN, chain, listener `certificateRefs`, renewal, secret scope. |
+| HTTP→HTTPS redirect loop | LB and controller disagree on TLS termination/scheme/XFF | Inspect trusted proxy hops, forwarded headers, redirect policies. |
+| 413 on uploads | New proxy has lower default max body size | Compare limits, upload contract, and supported extensions/policies. |
+| Flaky gRPC/WebSockets | HTTP/2/upgrade/idle timeouts, LB dropping connections | Test streaming/keepalive/timeouts, health, long-lived connections. |
+| 401/403 behavior changed | Auth/WAF/rate-limit policy unmigrated or ordered differently | Compare policies, headers, token scopes, WAF logs; roll back on security drop. |
+| Wrong client IP | Different `X-Forwarded-For`/PROXY protocol/SNAT/trusted hops | Inspect edge chain, LB settings, anti-spoofing policies. |
+| Route valid yet unreachable from Internet | DNS unswitched, private LB, firewall/NAT, cloud health checks | Inspect DNS/LB endpoints/source ranges instead of blaming backend first. |
+| Only one client cohort fails post-cutover | DNS caching, IPv6, SNI/ciphers, connection pooling | Compare resolver/client versions and traffic by target IP. |
+| Duplicate writes/side effects during canary | Dual traffic paths or new retry policies repeating requests | Check idempotency, rollout strategy, mirroring; halt if mutating data. |
 
-### 10.5. Tách lỗi controller khỏi lỗi backend
+### 10.5. Separating controller errors from backend errors
 
-Để chẩn đoán, nên có ít nhất ba điểm kiểm:
+Use at least three test checkpoints when isolating issues:
 
-1. **Backend trực tiếp qua ClusterIP/port-forward trong lab:** xác minh app phục vụ mà không qua ingress.
-2. **Proxy/LB mới qua endpoint test có Host/SNI đúng:** xác minh routing, TLS và filters.
-3. **Đường client thật qua DNS/CDN:** xác minh toàn bộ edge chain, routing và security.
+1. **Direct backend via ClusterIP/port-forward in lab:** verify the app serves without ingress.
+2. **New proxy/LB via test endpoint with right Host/SNI:** verify routing, TLS, and filters.
+3. **Real client path via DNS/CDN:** verify the full edge chain, routing, and security.
 
-Nếu điểm 1 tốt nhưng điểm 2 lỗi, trọng tâm là Gateway/Ingress controller, LB, TLS, port, route. Nếu 2 tốt nhưng 3 lỗi, trọng tâm là DNS/CDN/firewall/client-specific. Nếu cả 1 lỗi, sửa backend trước.
+If (1) passes while (2) fails, focus on the Gateway/Ingress controller, LB, TLS, ports, and routes. If (2) passes while (3) fails, focus on DNS/CDN/firewalls/client issues. If (1) fails, fix the backend first.
 
-## 11. Thiết kế rollback trước khi switch production
+## 11. Designing rollback before switching production
 
-### 11.1. Rollback phải được kiểm chứng từ trước
+### 11.1. Rollback must be tested ahead of time
 
-Một kế hoạch rollback khả thi phải mô tả:
+A viable rollback plan must define:
 
-- **Ai quyết định rollback?** On-call/incident commander, app owner, security.
-- **Những tín hiệu kích hoạt?** TLS failures, auth bypass, lỗi dữ liệu, 5xx, p99 latency, connect errors, không có metrics.
-- **Thao tác chính xác?** Chuyển traffic ở LB/DNS/routing layer nào, phiên bản cấu hình nào.
-- **Bao lâu đến khi client nhận lại đường cũ?** DNS cache, TTL, active connections và pool.
-- **Controller cũ còn khỏe không?** Load balancer, cert/Secret, backend, quota và network rules.
-- **Cần rollback những gì ngoài route?** WAF/auth/headers/CDN, cert-manager, ExternalDNS, IP allowlist.
-- **Khi nào dọn target?** Sau khi xác minh không còn traffic/connection cũ, không trong lúc incident chưa ổn định.
+- **Who decides to roll back?** On-call/incident commander, app owner, security.
+- **Which triggers fire rollback?** TLS failures, auth bypasses, data corruption, 5xx spikes, p99 latency, connection errors, blind telemetry.
+- **Exact procedure?** Which LB/DNS/routing layer flips traffic, and to which saved config revision.
+- **How long until clients return to the old path?** DNS caching, TTLs, active connections, and pools.
+- **Is the old controller still healthy?** Load balancer, certs/Secrets, backends, quotas, and network rules.
+- **What else rolls back besides the route?** WAF/auth/headers/CDN, cert-manager, ExternalDNS, IP allowlists.
+- **When to clean up the target?** Only after verifying zero active old connections/traffic, never mid-incident before stabilizing.
 
-Trong nhiều trường hợp, rollback tốt nhất chỉ đổi **đường vào** từ LB mới về LB cũ, **không** xóa route/Ingress/CRD trong lúc đang khắc phục sự cố.
+Often the cleanest rollback simply shifts the **entry path** from the new LB back to the old LB, **without** deleting new routes/Ingresses/CRDs in the middle of an active incident.
 
-### 11.2. Lưu ý rủi ro rollback tới controller đã EOL
+### 11.2. Risks of rolling back to an EOL controller
 
-Nếu controller cũ là **Ingress NGINX đã ngừng bảo trì**, quay về controller ấy chỉ nên được coi là **biện pháp ứng cứu tạm thời có kiểm soát** sau đánh giá rủi ro, không phải kế hoạch duy trì dài hạn. Rủi ro security không biến mất khi quay lại đường traffic cũ.
+If the old controller is the **unmaintained Ingress NGINX**, reverting to it must be treated solely as a **controlled emergency stopgap** after risk review—never a long-term plan. Security exposure does not vanish when reverting to the legacy traffic path.
 
-Biện pháp giảm thiểu trong giai đoạn chuyển tiếp:
+Interim mitigations during transition:
 
-- Hạn chế phạm vi public exposure và các endpoint nhạy cảm.
-- Tăng giám sát/anomaly detection và cảnh báo về CVE/attack patterns.
-- Giảm thời gian giữ controller cũ sau khi target đã được xác nhận.
-- Có phương án thay thế khác nếu rollback về controller EOL bị security policy cấm.
+- Narrow public exposure and sensitive endpoints.
+- Increase anomaly detection and alerts for CVE/attack patterns.
+- Minimize how long the legacy controller remains active after verifying the target.
+- Prepare an alternate fallback if security policy forbids rolling back to an EOL controller.
 
-Không dùng việc một bản image/chart cũ còn tải được làm lý do cho rằng nó có bản vá bảo mật.
+Never treat the fact that an old image/chart still pulls as proof it receives security patches.
 
-### 11.3. Một runbook mẫu
+### 11.3. Sample runbook
 
 ~~~text
-TRƯỚC CUTOVER
-  [ ] Baseline SLO và alerts hoạt động
-  [ ] Target Gateway/Ingress endpoint đã qua security + contract tests
-  [ ] Controller cũ còn hoạt động và có capacity dự phòng
-  [ ] Record DNS/LB config cũ, manifests và revision
-  [ ] Xác định ngưỡng, người quyết định và thời gian giám sát
+BEFORE CUTOVER
+  [ ] Baseline SLOs and alerts active
+  [ ] Target Gateway/Ingress endpoint passed security + contract tests
+  [ ] Old controller healthy with spare capacity
+  [ ] Recorded old DNS/LB configs, manifests, and revisions
+  [ ] Defined thresholds, decision-makers, and soak windows
 
 CANARY
-  [ ] Bật lưu lượng thí điểm vào target (đúng công cụ của edge)
-  [ ] So sánh status codes, latency, cert, auth, logs, traces
-  [ ] Kiểm tra traffic ở cả dataplane cũ/mới
+  [ ] Enable pilot traffic to target (using appropriate edge tooling)
+  [ ] Compare status codes, latency, certs, auth, logs, traces
+  [ ] Monitor traffic across both old and new dataplanes
 
-KÍCH HOẠT ROLLBACK NẾU GATE KHÔNG ĐẠT
-  [ ] Dừng tăng lưu lượng canary
-  [ ] Đổi routing/LB/DNS về cấu hình cũ đã lưu
-  [ ] Giữ cả controller hoạt động trong cửa sổ TTL/cache
-  [ ] Kiểm tra app business transactions, auth và security logs
-  [ ] Ghi incident summary + nguyên nhân + test còn thiếu
+TRIGGER ROLLBACK IF GATES FAIL
+  [ ] Halt canary traffic ramp-up
+  [ ] Revert routing/LB/DNS to saved legacy configuration
+  [ ] Keep both controllers alive through TTL/cache windows
+  [ ] Audit business transactions, auth, and security logs
+  [ ] Document incident summary + root cause + missing tests
 
-SAU KHI ỔN ĐỊNH
-  [ ] Không còn request tới target bị rollback
-  [ ] Chốt fix và tạo test regression tương ứng
-  [ ] Chỉ triển khai lại khi security/owner phê duyệt
+AFTER STABILIZING
+  [ ] Zero requests hitting rolled-back target
+  [ ] Implement fix and add matching regression tests
+  [ ] Re-deploy only after security/owner sign-off
 ~~~
 
-Đây là **mẫu runbook**, không phải một script có thể chạy tự động. Lệnh rollback thực tế phụ thuộc DNS provider, LoadBalancer, CDN, Gateway implementation và GitOps workflow; không thể dùng một lệnh `kubectl rollback` chung cho mọi kiến trúc.
+This is a **template runbook**, not an automated script. Actual rollback commands depend on DNS provider, LoadBalancer, CDN, Gateway implementation, and GitOps workflow; there is no single universal `kubectl rollback` command across all architectures.
 
-## 12. Bảo mật và ranh giới quyền trong hệ thống mới
+## 12. Security and permission boundaries in the new system
 
-### 12.1. Tách quyền platform và application
+### 12.1. Separating platform and application permissions
 
-Một cách tổ chức phổ biến:
+A common split:
 
-| Nhóm | Tài nguyên được quản trị | Kiểm soát |
+| Team | Managed resources | Controls |
 |---|---|---|
-| Platform admin | Gateway API CRDs, controller image/Helm, GatewayClass, LB/edge | K8s/CRD compatibility, patching, RBAC, TLS baseline, capacity và vendor support. |
-| Network/security | Gateway listener, `allowedRoutes`, auth/WAF, external exposure, cert issuance | Domain ownership, cross-namespace rules, source IP và security guardrails. |
-| Application team | HTTPRoute trong namespace được cấp, Service/backend app | Host/path/weights trong phạm vi được phép, owner và test hợp đồng. |
-| SRE/on-call | Dashboards, alerts, runbooks, rollback routes | Traffic shift có audit, incident response và metric health. |
+| Platform admin | Gateway API CRDs, controller images/Helm, GatewayClass, LB/edge | K8s/CRD compatibility, patching, RBAC, TLS baselines, capacity, vendor support. |
+| Network/security | Gateway listeners, `allowedRoutes`, auth/WAF, external exposure, cert issuance | Domain ownership, cross-namespace rules, source IPs, security guardrails. |
+| Application team | HTTPRoutes in assigned namespaces, Services/app backends | Hosts/paths/weights within permitted bounds, ownership, contract tests. |
+| SRE/on-call | Dashboards, alerts, runbooks, route rollbacks | Audited traffic shifts, incident response, metric health. |
 
-Không cho mọi namespace tự attach HTTPRoute vào một public Gateway chỉ vì CRD cho phép. `allowedRoutes` phải được xác định theo **namespace ownership**, và cross-namespace refs cần handshake đúng.
+Never let every namespace attach HTTPRoutes to a public Gateway merely because the CRD permits it. `allowedRoutes` must follow **namespace ownership**, and cross-namespace refs require proper two-way consent.
 
-### 12.2. Chính sách `allowedRoutes` và tên hostname
+### 12.2. `allowedRoutes` policy and hostnames
 
-Trong ví dụ mục 8, `allowedRoutes.namespaces.from: Same` là lựa chọn đơn giản cho một lab namespace. Với shared Gateway, platform có thể cho một số namespace gắn route qua namespace selector được quản lý chặt.
+In Section 8's example, `allowedRoutes.namespaces.from: Same` keeps the lab namespace self-contained. On shared Gateways, platform teams can permit selected namespaces via tightly governed namespace selectors.
 
-**Cảnh báo:** nếu ai cũng được đổi label trên namespace, họ có thể tự đưa namespace của mình vào selector được phép. Nên dùng quy tắc label do platform quản lý (ví dụ tên namespace được Kubernetes gắn) và admission policy kiểm soát quyền đổi label.
+**Warning:** if users can freely edit labels on their namespaces, they can add themselves to an allowed selector. Prefer platform-managed labels (such as Kubernetes-enforced namespace names) and admission policies locking down namespace label edits.
 
-Host ownership cũng quan trọng: không để hai nhóm route cùng hostname/path quan trọng mà không có chính sách phân giải xung đột và review.
+Host ownership is equally vital: never let two teams declare overlapping critical hostnames/paths without conflict-resolution policies and reviews.
 
-### 12.3. `ReferenceGrant` không phải quyền dùng chung mọi Secret
+### 12.3. `ReferenceGrant` is not blanket access to every Secret
 
-Cross-namespace references có thể làm rò rỉ dữ liệu hoặc trao quyền không mong muốn nếu cấp rộng. Chỉ cấp:
+Cross-namespace references can leak data or grant unintended access if scoped broadly. Grant only:
 
-- `from` đúng namespace/kind được phép.
-- `to` đúng kind/name đích khi có thể.
-- Thời hạn/owner và mục đích rõ ràng.
-- Audit khi app team muốn dùng Secret/backend ở namespace khác.
+- Exact permitted source namespace/kind in `from`.
+- Exact target kind/name in `to` whenever possible.
+- Explicit lifetime/owner and business justification.
+- Audits whenever app teams request cross-namespace Secrets/backends.
 
-Gateway API sử dụng cơ chế chuẩn cho một số cross-namespace references, nhưng controller/vendor extensions có thể có mô hình authorization bổ sung. Không mở quyền rộng chỉ để route hết `ResolvedRefs=False`.
+Gateway API standardizes certain cross-namespace references, yet controllers/vendors may enforce additional authorization models. Never open broad grants just to silence `ResolvedRefs=False`.
 
-### 12.4. Controller version và CRD migration là thay đổi hạ tầng
+### 12.4. Controller version and CRD migration are infrastructure changes
 
-Không cài Gateway API CRD manifest mới đè lên bản cũ một cách tùy tiện:
+Never casually overwrite older Gateway API CRD manifests with newer ones:
 
-- Kiểm tra bản CRD bundle hiện tại, release channel `Standard`/`Experimental`, storage versions và upgrade notes.
-- Kiểm tra controller target hỗ trợ CRD version đó; Standard channel có cam kết tương thích nhưng không phải mọi feature đều được implement.
-- Xem conversion webhooks, validating admission, controller CRDs và `GatewayClass` status.
-- Có backup manifests và kế hoạch nâng cấp/rollback CRD phù hợp; với thay đổi không tương thích phải xem runbook vendor.
-- Chỉ một nhóm platform chịu trách nhiệm vòng đời CRD dùng chung, tránh nhiều Helm chart tự cài CRD cạnh tranh nhau.
+- Check current CRD bundle, `Standard`/`Experimental` channel, stored versions, and upgrade notes.
+- Verify target controller supports that CRD version; Standard channel promises compatibility, yet not every feature is implemented everywhere.
+- Check conversion webhooks, validating admission, controller CRDs, and `GatewayClass` status.
+- Maintain manifest backups and CRD upgrade/rollback plans; consult vendor runbooks for breaking changes.
+- Designate one platform team to manage shared CRD lifecycles rather than having multiple Helm charts overwrite CRDs competitively.
 
-Đây là thay đổi **phạm vi cluster**, không nên giao mỗi app tự chạy lệnh cài CRDs trên production.
+These are **cluster-wide** changes; never let individual app teams install CRDs in production.
 
-### 12.5. NetworkPolicy không thay thế ingress auth
+### 12.5. NetworkPolicy does not replace ingress auth
 
-NetworkPolicy có thể giới hạn một số traffic theo Pod/namespace/IP/port khi CNI hỗ trợ, nhưng không tự mang lại:
+NetworkPolicy restricts certain Pod/namespace/IP/port flows when enforced by CNI, yet never provides:
 
-- TLS server identity, mTLS client validation.
-- JWT/OIDC verification hay HTTP authorization.
-- Host/path routing, rate limit, WAF.
-- Phân biệt request malicious cùng một IP được phép.
+- TLS server identity or mTLS client verification.
+- JWT/OIDC verification or HTTP authorization.
+- Host/path routing, rate limiting, or WAF.
+- Distinguishing malicious requests arriving from an allowed IP.
 
-Ngược lại, Gateway HTTP filters không thay mọi chính sách node/CNI/egress. Nên kết hợp layer network, TLS, HTTP security và RBAC/admission theo threat model.
+Conversely, Gateway HTTP filters do not replace node/CNI/egress policies. Combine network, TLS, HTTP security, and RBAC/admission layers according to your threat model.
 
-### 12.6. Secrets và certificate lifecycle
+### 12.6. Secrets and certificate lifecycle
 
-Khi chuyển controller, cần kiểm tra:
+When switching controllers, verify:
 
-- Secret TLS đúng namespace/owner và đường reference.
-- Private key không bị in vào log, Git, ticket hoặc command output.
-- Issuer/cert-manager/Gateway integrations có hỗ trợ controller mới và renew flow.
-- DNS-01/HTTP-01 challenges đi qua đúng endpoint khi cả hai controller chạy song song.
-- TLS versions/ciphers/HSTS/default redirect không bị hạ mức.
-- CA trust và upstream TLS/mTLS nếu controller mới mở TLS tới Service backend.
+- TLS Secrets live in the right namespace/owner and reference path.
+- Private keys never appear in logs, Git, tickets, or command outputs.
+- Issuer/cert-manager/Gateway integrations support the new controller and renewal flows.
+- DNS-01/HTTP-01 challenges route through the right endpoint while both controllers run side by side.
+- TLS versions/ciphers/HSTS/default redirects do not silently downgrade.
+- CA trust and upstream TLS/mTLS if the new controller initiates TLS to backend Services.
 
-Đặc biệt với **HTTP-01 certificate challenge**, nếu DNS/cert-manager còn trỏ vào controller cũ trong lúc route mới được kiểm thử, renewal có thể thất bại hoặc thay đổi theo giờ. Không xóa resource/controller cũ trước khi xác minh chu kỳ cấp mới và renew.
+Especially with **HTTP-01 certificate challenges**, if DNS/cert-manager still points to the old controller while testing new routes, renewals may fail or behave inconsistently. Never delete old resources/controllers until full issuance and renewal cycles are verified.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “Ingress API bị xóa nên phải xóa mọi Ingress ngay.” | Ingress API stable, feature-frozen; controller cụ thể có thể EOL, cần xác minh. |
-| “Ingress NGINX đã EOL nghĩa là mọi NGINX controller EOL.” | Dự án cộng đồng `kubernetes/ingress-nginx` khác các sản phẩm/controller NGINX khác. |
-| “Controller đang Running thì vẫn được bảo trì.” | Runtime healthy không chứng minh có security patches hoặc release support. |
-| “Gateway API tự có proxy như Kubernetes Service ClusterIP.” | Gateway API mô tả tài nguyên; phải có controller/dataplane triển khai. |
-| “Một controller hỗ trợ Gateway API nghĩa là hỗ trợ mọi field/filter.” | Cần version/profile, supportedFeatures, conformance và test target. |
-| “Đổi IngressClass là mọi annotation giữ semantics.” | Annotations thường implementation-specific và có thể bị bỏ qua. |
-| “Ingress và HTTPRoute path matching luôn giống nhau.” | Cần test pathType, prefix/regex, slash, precedence và filter behavior. |
-| “Gateway Accepted=True nghĩa mọi HTTPRoute đã chạy.” | Đọc `Programmed`, listener status, `HTTPRoute.status.parents[]` và test traffic. |
-| “`kubectl apply --dry-run=server` chứng minh DNS/LB/TLS hoạt động.” | Nó chỉ giúp validation/admission; dataplane phải được kiểm chứng riêng. |
-| “Hai controller cùng xem một Ingress vẫn ổn.” | Có thể gây tranh cấu hình/status và unpredictable behavior; tách class/watch scope. |
-| “Chỉ cần đổi DNS là cutover tức thì.” | TTL/cache/long-lived connections khiến traffic hai đường cùng tồn tại. |
-| “Migrate TLS Secret xong là cert renewal chắc chắn hoạt động.” | Issuer/challenge/controller integration và routing vẫn cần kiểm thử. |
-| “PDB của proxy/ứng dụng bảo đảm không downtime khi rollout.” | PDB có phạm vi bảo vệ nhất định; còn LB, controller, node failure và readiness. |
-| “Rollback bằng cách xóa Gateway mới là đủ.” | Client có thể vẫn trỏ tới LB mới; cần chuyển đường vào và xử lý cache. |
-| “Conformance Core đồng nghĩa mọi vendor extension đều portable.” | Chỉ hành vi chuẩn được kiểm thử mới có portability tương ứng; extension cần đánh giá riêng. |
-| “Cứ cấp ReferenceGrant rộng là sửa được mọi lỗi route.” | Có thể tạo lỗ hổng cross-namespace; phải cấp tối thiểu đúng resource. |
-| “Ingress mới được tạo có host/path đúng thì hẳn có controller xử lý.” | Cần class đúng, controller khỏe, LB address và traffic test. |
-| “Proxy mới giống engine cũ nên giữ nguyên client IP/ciphers/timeouts.” | Default, config và dataplane có thể khác; cần đo/kiểm chứng. |
-| “Nếu 5xx ổn thì security migration cũng ổn.” | Auth, WAF, rate limit, TLS và access logs cần test độc lập. |
+| "Ingress API was removed so we must delete every Ingress today." | Ingress API is stable and feature-frozen; specific controllers may be EOL and require verification. |
+| "Ingress NGINX being EOL means all NGINX controllers are EOL." | Community `kubernetes/ingress-nginx` differs from other NGINX products/controllers. |
+| "A Running controller is still maintained." | Healthy runtime does not prove active security patches or release support. |
+| "Gateway API includes a built-in proxy like Kubernetes ClusterIP Services." | Gateway API defines resources; an active controller/dataplane must realize them. |
+| "A controller supporting Gateway API supports every field/filter." | Must verify version/profile, `supportedFeatures`, conformance, and target testing. |
+| "Changing IngressClass preserves all annotation semantics." | Annotations are usually implementation-specific and silently ignored by others. |
+| "Ingress and HTTPRoute path matching always behave identically." | Test `pathType`, prefix/regex, slashes, precedence, and filter behavior. |
+| "Gateway `Accepted=True` means all HTTPRoutes are serving." | Check `Programmed`, listener status, `HTTPRoute.status.parents[]`, and live traffic. |
+| "`kubectl apply --dry-run=server` proves DNS/LB/TLS work." | It checks validation/admission only; dataplanes must be tested separately. |
+| "Having two controllers watch one Ingress is harmless." | Causes config/status contention and unpredictable behavior; isolate classes/watch scopes. |
+| "Switching DNS cuts traffic over instantaneously." | TTLs/caches/long-lived connections keep both paths active concurrently. |
+| "Migrating the TLS Secret guarantees cert renewal works." | Issuer/challenge/controller integration and routing still need testing. |
+| "Proxy/app PDBs guarantee zero downtime during rollouts." | PDBs protect only voluntary evictions; LBs, controllers, node failures, and readiness still matter. |
+| "Rolling back just means deleting the new Gateway." | Clients may still hit the new LB; revert entry paths and drain caches cleanly. |
+| "Core conformance makes vendor extensions portable." | Only tested standard behavior is portable; extensions require separate evaluation. |
+| "Broad ReferenceGrants fix every route error safely." | Opens cross-namespace security holes; scope grants tightly to exact targets. |
+| "A new Ingress with valid host/path must have a controller handling it." | Still needs the right class, healthy controller, LB address, and traffic tests. |
+| "The new proxy uses the same engine, so client IP/ciphers/timeouts stay identical." | Defaults, translation, and dataplanes can differ; measure and verify. |
+| "If 5xx stays low, the security migration succeeded." | Auth, WAF, rate limits, TLS, and access logs must be tested independently. |
 
-## 14. Checklist lựa chọn và chuyển đổi an toàn
+## 14. Checklist for safe controller selection and migration
 
-- [ ] Biết **controller thực tế** đang chạy: repo/image/chart, version, EOL, owner và phạm vi watch.
-- [ ] Đã nhận diện deployment dùng dự án cộng đồng Ingress NGINX đã ngừng bảo trì (nếu có).
-- [ ] Có ma trận **Kubernetes version ↔ controller version ↔ CRD/API version ↔ support lifecycle**.
-- [ ] Đã kiểm tra Gateway API conformance profile và supportedFeatures theo **phiên bản candidate**.
-- [ ] Không mặc định ExternalName, Ingress, Gateway, GatewayClass hay Service object tự tạo dataplane.
-- [ ] Đã inventory IngressClass/default/legacy annotations, host/path/TLS và các policy/custom CRDs.
-- [ ] Mỗi annotation/snippet quan trọng có mapping, test case, owner và trạng thái tương thích.
-- [ ] Các yêu cầu WAF/OIDC/mTLS/auth/allowlist/rate limit không bị mất khi đổi controller.
-- [ ] Redirect code, URL rewrite, Host/SNI, client IP, body size, gRPC/WebSocket/SSE và timeout đã kiểm thử.
-- [ ] Gateway API CRDs được quản lý bằng Standard channel phù hợp, có kế hoạch version upgrade.
-- [ ] Class/controller mới có LB/endpoint riêng, không sửa default class hoặc DNS public ngoài kế hoạch.
-- [ ] Gateway `allowedRoutes`, cross-namespace `ReferenceGrant` và RBAC/admission theo quyền tối thiểu.
-- [ ] Backend Service/EndpointSlice/Pod readiness đã khỏe trước khi test ingress.
-- [ ] Có test trên endpoint mới **không dùng `--insecure`**, phân biệt DNS/TCP/TLS/HTTP/backend.
-- [ ] Có baseline dashboard về request rate, latency, 4xx/5xx, auth failures, TLS errors, proxy resources.
-- [ ] Có canary/traffic shift và gate rollback rõ, không chỉ deploy tài nguyên API xong là hoàn thành.
-- [ ] Đã tính DNS TTL, connection pool, long-lived streams, nguồn IP và allowlist cho hai đường.
-- [ ] cert-manager/ExternalDNS/CDN/WAF và certificate renewal được kiểm chứng trong dual-run.
-- [ ] Controller cũ chỉ được gỡ khi chứng minh không còn route, traffic, cert flow và dependency.
-- [ ] Có người trực migration window và runbook sự cố theo từng thành phần.
+- [ ] Know the **exact running controller**: repo/image/chart, version, EOL status, owner, and watch scope.
+- [ ] Identified any deployments using the retired community Ingress NGINX project (if applicable).
+- [ ] Maintain a matrix mapping **Kubernetes version ↔ controller version ↔ CRD/API version ↔ support lifecycle**.
+- [ ] Verified Gateway API conformance profiles and `supportedFeatures` for the **exact candidate version**.
+- [ ] Never assume ExternalName, Ingress, Gateway, GatewayClass, or Service objects spawn dataplanes on their own.
+- [ ] Inventoried IngressClasses/defaults/legacy annotations, hosts/paths/TLS, and custom policies/CRDs.
+- [ ] Every critical annotation/snippet has a mapping, test case, owner, and compatibility status.
+- [ ] WAF/OIDC/mTLS/auth/allowlist/rate-limit rules remain intact across the controller swap.
+- [ ] Redirect status codes, URL rewrites, Host/SNI, client IP, body size limits, gRPC/WebSocket/SSE, and timeouts tested.
+- [ ] Gateway API CRDs managed via compatible Standard channel with an explicit version upgrade plan.
+- [ ] New class/controller has an isolated LB/endpoint without altering default classes or public DNS prematurely.
+- [ ] Gateway `allowedRoutes`, cross-namespace `ReferenceGrant`, and RBAC/admission enforce least privilege.
+- [ ] Backend Services/EndpointSlices/Pod readiness healthy before testing ingress.
+- [ ] Tested against new endpoints **without `--insecure`**, isolating DNS/TCP/TLS/HTTP/backend layers.
+- [ ] Baseline dashboards covering request rates, latency, 4xx/5xx, auth failures, TLS errors, and proxy resources.
+- [ ] Clear canary/traffic shift and rollback gates defined—never declaring success right after applying API objects.
+- [ ] Accounted for DNS TTLs, connection pools, long-lived streams, source IPs, and allowlists across both paths.
+- [ ] cert-manager/ExternalDNS/CDN/WAF and certificate renewals verified during dual-run.
+- [ ] Old controller retired only after proving zero remaining routes, traffic, cert flows, or dependencies.
+- [ ] On-call staff assigned for the migration window with per-component incident runbooks.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Ingress API ổn định khác với một Ingress controller còn được bảo trì ở điểm nào?
-2. Vì sao việc dự án cộng đồng Ingress NGINX ngừng bảo trì **không có nghĩa** mọi NGINX ingress controller đều đã EOL?
-3. `IngressClass.spec.controller` và `GatewayClass.spec.controllerName` giúp chọn implementation như thế nào?
-4. Một GatewayClass báo `Accepted=True` có đủ để biết HTTPRoute cụ thể đang nhận traffic thật không?
-5. Thế nào là Gateway API conformance Core/Extended và vì sao cần đọc report của **đúng phiên bản**?
-6. Vì sao annotation rewrite/timeout/auth không tự chuyển tương đương khi đổi `ingressClassName`?
-7. Lập bảng compatibility matrix nên phân biệt “tương đương”, “gần tương đương”, “cần extension” và “chưa hỗ trợ” ra sao?
-8. Ingress path `ImplementationSpecific` có thể gây lỗi gì khi chuyển thành HTTPRoute PathPrefix?
-9. Khi chuyển từ HTTP→HTTPS redirect 308 sang 301, vì sao cần test POST/PUT clients?
-10. `Gateway.listeners[].allowedRoutes` khác `ReferenceGrant` trong việc phân quyền cross-namespace thế nào?
-11. Vì sao hai controller cùng reconcile một Ingress hoặc cùng điều khiển DNS/LB có thể gây sự cố?
-12. `kubectl apply --dry-run=server` kiểm chứng điều gì và **không** kiểm chứng điều gì về Gateway routing?
-13. Nếu `HTTPRoute.status.parents[].ResolvedRefs=False`, cần kiểm tra những resource nào?
-14. Vì sao cần test bằng Host/SNI trỏ tới endpoint canary mà không sửa DNS production ngay?
-15. Migration thành công với HTTP 200 nhưng upload lớn lỗi 413: có thể do loại khác biệt nào?
-16. Khi client nhận TLS certificate mismatch sau cutover, bạn điều tra SNI, Secret và DNS theo thứ tự nào?
-17. Tại sao DNS TTL thấp không bảo đảm mọi client chuyển qua endpoint mới cùng lúc?
-18. Khi nào giữ Ingress API nhưng đổi sang controller được duy trì có thể thực tế hơn chuyển ngay sang Gateway API?
-19. Tại sao `ingress2gateway` chỉ nên được coi là công cụ tạo bản nháp/mapping, không là bằng chứng tương thích hoàn toàn?
-20. Một controller mới hỗ trợ host/path tốt nhưng chưa hỗ trợ external auth bắt buộc. Route đó có nên cutover không?
-21. Các tín hiệu nào phải có để rollback trước khi tăng canary traffic?
-22. Vì sao rollback về một controller EOL là rủi ro bảo mật dù hệ thống cũ từng chạy ổn?
-23. Sau khi chuyển route, vì sao chưa nên xóa controller cũ trước khi kiểm tra cert renewal, ExternalDNS, TTL/cache và active streams?
+1. How does a stable Ingress API differ from a maintained Ingress controller?
+2. Why does the retirement of community Ingress NGINX **not mean** every NGINX ingress controller is EOL?
+3. How do `IngressClass.spec.controller` and `GatewayClass.spec.controllerName` select implementations?
+4. Is `GatewayClass` reporting `Accepted=True` enough to know a specific HTTPRoute is serving real traffic?
+5. What are Gateway API Core/Extended conformance profiles, and why read the report for the **exact version**?
+6. Why don't rewrite/timeout/auth annotations carry over automatically when changing `ingressClassName`?
+7. How should a compatibility matrix distinguish "equivalent," "nearly equivalent," "requires extension," and "unsupported"?
+8. What failure can an `ImplementationSpecific` Ingress path cause when converted to HTTPRoute `PathPrefix`?
+9. When switching HTTP→HTTPS redirects from 308 to 301, why test POST/PUT clients?
+10. How do `Gateway.listeners[].allowedRoutes` and `ReferenceGrant` differ in cross-namespace permission control?
+11. Why can two controllers reconciling the same Ingress or fighting over DNS/LB cause outages?
+12. What does `kubectl apply --dry-run=server` verify—and **not** verify—about Gateway routing?
+13. If `HTTPRoute.status.parents[].ResolvedRefs=False`, which resources must be checked?
+14. Why test with Host/SNI aimed at a canary endpoint before changing production DNS?
+15. Migration passes with HTTP 200 yet large uploads fail with 413: what kind of difference likely caused this?
+16. When clients get TLS certificate mismatches after cutover, in what order do you inspect SNI, Secrets, and DNS?
+17. Why doesn't a low DNS TTL guarantee all clients switch to the new endpoint simultaneously?
+18. When might keeping the Ingress API on a maintained controller be more practical than migrating immediately to Gateway API?
+19. Why should `ingress2gateway` be treated strictly as a drafting/mapping helper rather than proof of full compatibility?
+20. A new controller handles hosts/paths well yet lacks a required external auth feature. Should that route cut over?
+21. Which signals should trigger rollback before raising canary traffic further?
+22. Why is rolling back to an EOL controller a security risk even if the old setup used to run stably?
+23. After migrating routes, why hold off deleting the old controller until checking cert renewals, ExternalDNS, TTL/caches, and active streams?
 
-## 16. Nguồn tham khảo và nguyên tắc kiểm chứng theo phiên bản
+## 16. Reference sources and version verification principles
 
-Các tài liệu chính thức/được chủ dự án công bố, dùng để xác minh thông tin đã đề cập trong bài:
+Official/project-published documentation to verify facts discussed in this lesson:
 
-1. [Kubernetes — Ingress API và trạng thái feature-frozen](https://kubernetes.io/docs/concepts/services-networking/ingress/).
+1. [Kubernetes — Ingress API and feature-frozen status](https://kubernetes.io/docs/concepts/services-networking/ingress/).
 2. [Kubernetes — Ingress Controllers](https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/).
-3. [Kubernetes — Thông báo Ingress NGINX retirement (11/11/2025)](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/).
-4. [Kubernetes — Xác nhận Ingress NGINX đã nghỉ hưu 24/03/2026](https://kubernetes.io/blog/2026/03/30/kubernetes-v1-36-sneak-peek/).
+3. [Kubernetes — Ingress NGINX retirement announcement (11/11/2025)](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/).
+4. [Kubernetes — Confirming Ingress NGINX retired on 24/03/2026](https://kubernetes.io/blog/2026/03/30/kubernetes-v1-36-sneak-peek/).
 5. [Gateway API — API Overview](https://gateway-api.sigs.k8s.io/docs/concepts/api-overview/).
-6. [Gateway API — Versioning và release channels](https://gateway-api.sigs.k8s.io/docs/concepts/versioning/).
-7. [Gateway API — Conformance và danh sách implementations](https://gateway-api.sigs.k8s.io/docs/conformance/).
-8. [Gateway API — Migration từ Ingress](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress/).
-9. [Gateway API — Hướng dẫn riêng cho người dùng Ingress-NGINX](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress-nginx/).
-10. [Gateway API — Security, allowedRoutes và ReferenceGrant](https://gateway-api.sigs.k8s.io/docs/concepts/security/).
-11. [Ingress2gateway — phạm vi và giới hạn công cụ](https://github.com/kubernetes-sigs/ingress2gateway).
+6. [Gateway API — Versioning and release channels](https://gateway-api.sigs.k8s.io/docs/concepts/versioning/).
+7. [Gateway API — Conformance and implementations list](https://gateway-api.sigs.k8s.io/docs/conformance/).
+8. [Gateway API — Migration from Ingress](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress/).
+9. [Gateway API — Specific guide for Ingress-NGINX users](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress-nginx/).
+10. [Gateway API — Security, allowedRoutes, and ReferenceGrant](https://gateway-api.sigs.k8s.io/docs/concepts/security/).
+11. [Ingress2gateway — tool scope and limitations](https://github.com/kubernetes-sigs/ingress2gateway).
 
-**Tại thời điểm biên soạn 29/11/2026**, tình trạng bảo trì nêu trên về dự án cộng đồng Ingress NGINX được xác nhận theo thông báo Kubernetes; mọi tuyên bố về controller **khác** cần được kiểm tra lại bằng release notes, security advisories, ma trận hỗ trợ và conformance của phiên bản đang dùng. Các ví dụ class/controller trong bài là placeholder có cú pháp hợp lệ, **không phải** khuyến nghị cài một implementation cụ thể hoặc một tập lệnh migration chạy ngay trên production.
+**At the time of writing (29/11/2026)**, the maintenance status noted above for the community Ingress NGINX project is confirmed per Kubernetes announcements; any claims regarding **other** controllers must be re-verified against release notes, security advisories, support matrices, and conformance reports for your exact version. Class/controller examples in this lesson are syntactically valid placeholders, **not** recommendations to install a specific implementation or run migration commands straight against production.
 
-**Ghi nhớ:** quyết định chuyển đổi không bắt đầu bằng “đổi IngressClass hay cài Gateway API”, mà bằng **xác định controller còn được duy trì, kiểm kê hành vi hiện tại và chứng minh tính tương thích**. Dùng ma trận tính năng, conformance đúng version, chạy song song class/LB, test Host/TLS/auth/backend, canary theo SLO và rollback đã diễn tập. Chỉ ngừng controller cũ khi đã đối soát đầy đủ traffic, certificate renewal, bảo mật và các phụ thuộc còn lại.
+**Key takeaway:** A migration decision never starts with "swap IngressClass or install Gateway API"; it starts with **identifying a maintained controller, inventorying current behavior, and proving compatibility**. Use a feature matrix, version-exact conformance, parallel classes/LBs, Host/TLS/auth/backend testing, SLO-gated canaries, and rehearsed rollbacks. Decommission the legacy controller only after auditing all remaining traffic, certificate renewals, security controls, and dependencies.

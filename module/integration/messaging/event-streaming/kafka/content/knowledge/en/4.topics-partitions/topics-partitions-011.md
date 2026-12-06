@@ -1,52 +1,52 @@
-# Tách topic theo loại sự kiện, mức bảo mật và vòng đời dữ liệu
+# Splitting Topics by Event Type, Security Level, and Data Lifecycle
 
-Trong Kafka, topic là ranh giới lưu trữ và phân phối record. Việc chọn một topic cho nhiều loại sự kiện hay tách thành nhiều topic ảnh hưởng trực tiếp đến consumer, thứ tự, phân quyền, retention, compaction và cách vận hành cluster. Một thiết kế tốt cần xem xét đồng thời ba câu hỏi: **đây là loại dữ liệu nào, ai được phép đọc/ghi và dữ liệu cần tồn tại trong bao lâu?**
+In Kafka, a topic is the boundary of storage and record distribution. Deciding whether to share one topic across multiple event types or split them into separate topics directly affects consumers, ordering, authorization, retention, compaction, and cluster operations. Good design weighs three questions together: **what kind of data is this, who is allowed to read/write it, and how long must the data persist?**
 
-Không có quy tắc rằng mỗi event luôn phải có một topic riêng. Các sự kiện có thể dùng chung topic khi chúng có cùng ranh giới bảo mật, vòng đời lưu trữ và yêu cầu vận hành, đồng thời cần giữ thứ tự theo cùng key. Nên tách topic khi một trong các ranh giới đó khác nhau đáng kể hoặc khi các nhóm producer/consumer cần triển khai, mở rộng và quản trị độc lập.
+There is no rule that every event must have its own topic. Events can share a topic when they share security boundaries, storage lifecycles, and operational profiles, especially when they need ordering under the same key. Split topics whenever one of those boundaries diverges significantly or when producer/consumer teams need to deploy, scale, and govern streams independently.
 
-## 1. Topic là ranh giới thiết kế của luồng sự kiện
+## 1. A Topic Is the Design Boundary of an Event Stream
 
-Một topic xác định một luồng record có tên, được chia thành các partition. Mỗi partition là một log có thứ tự riêng và được replication theo cấu hình của topic. Consumer group đọc các partition để xử lý dữ liệu. Tên topic thường được dùng trong ACL, cấu hình retention, replication, quota, monitoring và quy trình triển khai.
+A topic defines a named stream of records divided into partitions. Each partition is an independently ordered log replicated according to topic configuration. Consumer groups read partitions to process data. Topic names are the primary target for ACLs, retention rules, replication, quotas, monitoring, and deployment pipelines.
 
-Vì vậy, topic không chỉ là một thư mục để đặt message. Khi hai loại dữ liệu được đưa vào cùng topic, chúng thường chia sẻ:
+Consequently, a topic is not merely a folder for messages. When two types of data share a topic, they generally share:
 
-- Cùng chính sách lưu trữ và cleanup ở cấp topic.
-- Cùng tập quyền truy cập topic; ACL thông thường không tự lọc record theo event type hoặc field bên trong payload.
-- Cùng số partition và cấu hình replication của topic.
-- Cùng không gian offset theo từng partition, cách consumer subscribe và các yêu cầu vận hành liên quan.
+- The same topic-level retention and cleanup policy.
+- The same topic access permissions; standard ACLs do not filter records by event type or payload field.
+- The same partition count and replication configuration.
+- The same per-partition offset space, consumer subscription unit, and related operational requirements.
 
-Ngược lại, hai topic khác nhau có thể có ACL, retention, cleanup policy, số partition và nhóm consumer riêng. Đổi lại, nếu hai sự kiện liên quan bị tách sang hai topic, Kafka không cung cấp thứ tự tổng thể giữa chúng.
+Conversely, separate topics can have separate ACLs, retention, cleanup policies, partition counts, and consumer groups. In exchange, when two related events are split into two topics, Kafka provides no total order between them.
 
 ```mermaid
 flowchart TD
-    E["Sự kiện được phát sinh"] --> T{"Có cùng contract, bảo mật và lifecycle?"}
-    T -->|Có, và cần thứ tự chung| S["Có thể dùng chung topic, phân biệt bằng eventType"]
-    T -->|Không| D["Tách thành các topic phù hợp từng ranh giới"]
-    D --> A["Topic nghiệp vụ"]
-    D --> B["Topic dữ liệu nhạy cảm"]
-    D --> C["Topic audit / retention dài"]
-    S --> P["Partition theo key để giữ thứ tự trong phạm vi key"]
+    E["Event emitted"] --> T{"Shared contract, security, and lifecycle?"}
+    T -->|Yes, and shared order needed| S["Can share a topic, distinguished by eventType"]
+    T -->|No| D["Split into topics aligned with each boundary"]
+    D --> A["Business events topic"]
+    D --> B["Sensitive data topic"]
+    D --> C["Audit / long-retention topic"]
+    S --> P["Partition by key to preserve order within key scope"]
     A --> P
     B --> P
     C --> P
 ```
 
-Điểm xuất phát là ranh giới dữ liệu và quyền truy cập, sau đó mới chọn tên topic, số partition và cấu hình lưu trữ.
+Start from data boundaries and access permissions, then decide topic names, partition counts, and storage settings.
 
-## 2. Tách theo loại sự kiện và event contract
+## 2. Splitting by Event Type and Event Contract
 
-### Nhóm sự kiện theo domain và mục đích
+### Grouping Events by Domain and Purpose
 
-Nên tổ chức topic theo domain hoặc luồng nghiệp vụ có ý nghĩa ổn định. Ví dụ trong hệ thống thương mại điện tử:
+Organize topics by domain or stable business stream. For example, in an e-commerce platform:
 
-| Topic ví dụ | Loại dữ liệu | Producer điển hình | Consumer điển hình |
+| Example Topic | Data Type | Typical Producer | Typical Consumers |
 |---|---|---|---|
-| `commerce.orders.events.v1` | Các sự kiện vòng đời đơn hàng | Order Service | Fulfillment, notification, analytics |
-| `commerce.payments.events.v1` | Sự kiện thanh toán | Payment Service | Order Service, reconciliation |
-| `commerce.inventory.events.v1` | Thay đổi tồn kho | Inventory Service | Catalog, reservation |
-| `commerce.customer-state.v1` | Trạng thái khách hàng mới nhất | Customer Service / CDC | Search index, cache, projection |
+| `commerce.orders.events.v1` | Order lifecycle events | Order Service | Fulfillment, notification, analytics |
+| `commerce.payments.events.v1` | Payment events | Payment Service | Order Service, reconciliation |
+| `commerce.inventory.events.v1` | Inventory stock changes | Inventory Service | Catalog, reservation |
+| `commerce.customer-state.v1` | Latest customer state | Customer Service / CDC | Search index, cache, projection |
 
-Tên topic nên cho người vận hành biết domain, dữ liệu và phiên bản contract ở mức cần thiết. Ví dụ một quy ước có thể là:
+Topic names should tell operators the domain, data nature, and contract version at a glance. One convention could be:
 
 ```text
 <organization>.<domain>.<data-purpose>.v<major>
@@ -56,34 +56,34 @@ commerce.customer-state.v1
 security.audit-events.v1
 ```
 
-Đây là quy ước do tổ chức lựa chọn, không phải cú pháp bắt buộc của Kafka. Hãy thống nhất chữ thường, dấu phân cách, cách biểu diễn môi trường và version trong toàn hệ thống. Nếu mỗi môi trường dùng cluster riêng, tên topic có thể không cần lặp tên môi trường; nếu nhiều môi trường dùng chung cluster, cần thêm namespace như `dev`, `staging` hoặc `prod` để tránh ghi nhầm dữ liệu.
+This is an organizational convention, not mandatory Kafka syntax. Standardize lowercase naming, separators, environment representation, and versioning across the platform. When each environment uses a separate cluster, topic names need not repeat the environment; when multiple environments share a cluster, add namespaces like `dev`, `staging`, or `prod` to prevent cross-environment writes.
 
-### Một topic cho nhiều event type hay một topic cho từng type?
+### One Topic for Many Event Types vs. One Topic per Type
 
-Có thể dùng chung một topic cho nhiều event type khi các loại record:
+Multiple event types can share a topic when the record types:
 
-- Thuộc cùng domain và có cùng nhóm producer/consumer được phép truy cập.
-- Có cùng yêu cầu retention, cleanup, replication và phân loại dữ liệu.
-- Cần giữ thứ tự giữa các loại sự kiện theo cùng key.
-- Có thể được consumer phân biệt an toàn qua envelope hoặc schema.
+- Belong to the same domain and share the same authorized producers and consumers.
+- Share retention, cleanup, replication, and data classification requirements.
+- Need ordering across those event types under the same key.
+- Can be safely distinguished by consumers via an envelope or schema.
 
-Ví dụ `commerce.orders.events.v1` có thể chứa `OrderCreated`, `OrderConfirmed`, `OrderCancelled` và `OrderShipped`. Mỗi record có `eventType`, `eventId`, `aggregateId`, `occurredAt` và `schemaVersion`. Consumer có thể lọc theo `eventType` trong ứng dụng.
+For example, `commerce.orders.events.v1` can carry `OrderCreated`, `OrderConfirmed`, `OrderCancelled`, and `OrderShipped`. Each record carries `eventType`, `eventId`, `aggregateId`, `occurredAt`, and `schemaVersion`. Consumers filter by `eventType` in application code.
 
-Nên tách topic riêng khi một event type có quyền truy cập khác, payload nhạy cảm hơn, retention khác, tốc độ phát sinh rất khác hoặc cần vận hành độc lập. Ví dụ `PaymentCardAuthorized` chứa thông tin nhạy cảm không nên bị trộn vào một topic mà mọi consumer của đơn hàng đều được đọc nếu các consumer đó không có quyền xử lý dữ liệu thanh toán.
+Split into a separate topic when an event type has different access permissions, more sensitive payloads, different retention, vastly different emission rates, or independent operational needs. For instance, `PaymentCardAuthorized` containing sensitive card data should not be mixed into a general orders topic readable by order consumers that lack authorization to handle payment details.
 
-| Tiêu chí | Chung topic | Tách topic |
+| Criterion | Shared Topic | Separate Topics |
 |---|---|---|
-| Thứ tự theo cùng key giữa event type | Có thể giữ trong cùng partition nếu key/partitioner nhất quán | Không có thứ tự tổng thể giữa các topic |
-| ACL | Các consumer được cấp quyền topic có thể đọc mọi event type trong topic | Có thể cấp quyền theo từng luồng |
-| Retention/cleanup | Dùng chung cấu hình topic | Có thể cấu hình độc lập |
-| Consumer | Có thể cần lọc event type | Subscribe đúng loại dữ liệu cần thiết |
-| Vận hành | Ít topic và tài nguyên metadata hơn | Tăng số topic, partition và cấu hình cần quản lý |
+| Per-key order across event types | Can be preserved in the same partition if key/partitioner align | No global order across topics |
+| ACLs | Authorized topic consumers can read every event type in the topic | Permissions can be granted per stream |
+| Retention/cleanup | Shared topic configuration | Configured independently |
+| Consumers | May need to filter event types | Subscribe only to needed data types |
+| Operations | Fewer topics and metadata resources | More topics, partitions, and configs to manage |
 
-Không nên tạo topic chỉ vì có một consumer mới. Consumer độc lập nên thường có consumer group riêng trên cùng topic; mỗi group có thể đọc luồng dữ liệu độc lập. Tạo một topic cho mỗi consumer làm tăng chi phí vận hành và tạo nhiều bản sao dữ liệu không cần thiết, trừ khi cần một luồng đã biến đổi với contract hoặc lifecycle riêng.
+Never create a new topic simply because a new consumer arrives. Independent consumers should normally use distinct consumer groups on the same topic; each group reads the stream independently. Creating a topic per consumer inflates operational cost and duplicates data unnecessarily, unless a transformed stream with a distinct contract or lifecycle is genuinely needed.
 
-### Thiết kế event envelope và schema
+### Designing the Event Envelope and Schema
 
-Khi nhiều event type dùng chung topic, consumer cần một cách phân biệt rõ ràng. Một envelope JSON có thể trông như sau:
+When multiple event types share a topic, consumers need a clear way to distinguish them. A JSON envelope might look like:
 
 ```json
 {
@@ -101,38 +101,38 @@ Khi nhiều event type dùng chung topic, consumer cần một cách phân biệ
 }
 ```
 
-Envelope chỉ là ví dụ minh họa; cần xác định serializer, schema và quy tắc tương thích cho hệ thống thực tế. Không nên suy ra event type từ tên topic nếu topic chứa nhiều loại sự kiện. Nếu dùng Schema Registry, cần chọn subject naming strategy và compatibility policy phù hợp với cách chia topic; Kafka broker tự thân không xác thực schema của payload.
+This envelope is illustrative; define exact serializers, schemas, and compatibility rules for production systems. Do not infer event type from the topic name if the topic carries multiple event types. When using Schema Registry, choose a subject naming strategy and compatibility policy matching your topic layout; Kafka brokers themselves do not validate payload schemas.
 
-Thay đổi cấu trúc payload nên theo quy tắc tương thích đã thống nhất, ví dụ thêm field optional với default phù hợp. Version trong tên topic hữu ích khi có thay đổi contract lớn hoặc cần chạy song song hai luồng trong giai đoạn migration; không nên tạo topic version mới cho mọi thay đổi nhỏ có thể tương thích ngược.
+Payload changes should follow agreed compatibility rules, such as adding optional fields with sensible defaults. Topic versioning in the name is helpful for major contract changes or running dual streams during migration; do not spin up a new topic version for every minor backward-compatible change.
 
-## 3. Tách theo mức bảo mật và quyền truy cập
+## 3. Splitting by Security Level and Access Permissions
 
-### Topic là ranh giới ACL
+### Topics as ACL Boundaries
 
-Kafka ACL có thể cấp quyền cho principal trên topic và consumer group. Ví dụ, Order Service có quyền ghi vào topic đơn hàng; Fulfillment có quyền đọc topic đó bằng group riêng. Payment Service có quyền ghi và một số dịch vụ thanh toán được quyền đọc topic thanh toán. Các consumer không được cấp quyền không thể đọc topic tương ứng khi cluster bật authorization và cấu hình xác thực phù hợp.
+Kafka ACLs grant permissions to principals on topics and consumer groups. For example, Order Service has write access to the orders topic; Fulfillment has read access using its own group. Payment Service has write access, while designated payment services have read access to the payments topic. Unauthorized consumers cannot read restricted topics when cluster authorization and authentication are properly enabled.
 
-Ví dụ phân quyền ở mức khái niệm:
+Conceptual permission matrix:
 
-| Principal | Resource | Quyền điển hình | Lý do |
+| Principal | Resource | Typical Permissions | Rationale |
 |---|---|---|---|
-| `User:order-service` | `commerce.orders.events.v1` | Write, Describe | Phát sự kiện đơn hàng |
-| `User:fulfillment-service` | `commerce.orders.events.v1` | Read, Describe | Đọc và xử lý đơn hàng |
-| `User:payment-service` | `commerce.payments.events.v1` | Write, Describe | Phát sự kiện thanh toán |
-| `User:reconciliation-service` | `commerce.payments.events.v1` | Read, Describe | Đối soát thanh toán |
-| `User:analytics-service` | Các topic đã phê duyệt | Read, Describe | Phân tích theo phạm vi được cấp |
+| `User:order-service` | `commerce.orders.events.v1` | Write, Describe | Emit order events |
+| `User:fulfillment-service` | `commerce.orders.events.v1` | Read, Describe | Read and fulfill orders |
+| `User:payment-service` | `commerce.payments.events.v1` | Write, Describe | Emit payment events |
+| `User:reconciliation-service` | `commerce.payments.events.v1` | Read, Describe | Reconcile payments |
+| `User:analytics-service` | Approved topics | Read, Describe | Analytics within granted scope |
 
-Consumer cũng cần quyền trên consumer group theo cấu hình authorizer. Quyền `Read` trên topic không đồng nghĩa tự động có quyền sử dụng mọi group. Hãy cấp đúng topic và group cần thiết, tránh cấp quyền rộng như `*` cho service account nếu không có lý do vận hành rõ ràng.
+Consumers also require permissions on their consumer group per the configured authorizer. Holding `Read` on a topic does not automatically grant access to use any group. Grant exact topic and group permissions needed, avoiding broad wildcards like `*` for service accounts without clear operational justification.
 
-Một số lệnh ACL minh họa với `kafka-acls.sh` (cú pháp và authorizer cần khớp phiên bản/cluster đang triển khai):
+Illustrative ACL commands using `kafka-acls.sh` (syntax and authorizer must match your cluster version):
 
 ```bash
-# Cho order-service ghi vào topic đơn hàng.
+# Allow order-service to write to the orders topic.
 kafka-acls.sh --bootstrap-server broker:9092 \
   --add --allow-principal 'User:order-service' \
   --operation Write --operation Describe \
   --topic commerce.orders.events.v1
 
-# Cho fulfillment-service đọc topic bằng consumer group xác định.
+# Allow fulfillment-service to read the topic using a specific consumer group.
 kafka-acls.sh --bootstrap-server broker:9092 \
   --add --allow-principal 'User:fulfillment-service' \
   --operation Read --operation Describe \
@@ -143,60 +143,60 @@ kafka-acls.sh --bootstrap-server broker:9092 \
   --operation Read --group fulfillment-v1
 ```
 
-Đây là ví dụ minh họa, cần cấu hình TLS/SASL, principal mapping và authorizer phù hợp trước khi áp dụng. Trong môi trường thật, quản lý ACL như cấu hình có kiểm soát, review thay đổi và kiểm tra quyền bằng đúng service account.
+These examples are illustrative and require proper TLS/SASL, principal mapping, and authorizer setup before use. In production, manage ACLs as controlled configuration, review changes, and test permissions using actual service accounts.
 
-### Phân loại dữ liệu nhạy cảm
+### Separating Sensitive Data
 
-ACL của topic áp dụng ở cấp resource, không tự kiểm tra từng field trong payload. Nếu một topic có cả dữ liệu công khai nội bộ và dữ liệu cá nhân nhạy cảm, mọi principal có quyền đọc topic có thể đọc cả hai loại record. Vì vậy, hãy tách topic theo boundary bảo mật khi các nhóm consumer có quyền khác nhau.
+Topic ACLs apply at the resource level and do not inspect individual payload fields. If a topic mixes general internal data with sensitive personal data, any principal permitted to read the topic can read both record types. Split topics along security boundaries whenever consumer groups hold different clearance levels.
 
-Một số nguyên tắc:
+Key practices:
 
-- Chỉ phát những field cần thiết cho mục đích xử lý; tránh đưa số thẻ, token, mật khẩu, secret hoặc dữ liệu định danh nhạy cảm vào event nếu không cần.
-- Tokenize hoặc mã hóa field nhạy cảm ở tầng ứng dụng khi yêu cầu bảo vệ field-level vượt quá khả năng ACL topic.
-- Dùng TLS cho kết nối client-broker và replication; bảo vệ dữ liệu lưu trữ bằng cơ chế mã hóa disk/storage phù hợp với nền tảng triển khai.
-- Phân tách principal theo service, môi trường và vai trò; luân chuyển credential và thu hồi quyền khi service ngừng hoạt động.
-- Kiểm soát quyền `Create`, `Alter`, `Describe`, `Read` và `Write` theo đúng nhu cầu. Không cho mọi producer quyền tự tạo topic tùy ý.
-- Tránh ghi payload nhạy cảm vào log ứng dụng, dead-letter topic hoặc tracing khi chưa áp dụng chính sách che dữ liệu.
+- Emit only fields needed for processing; avoid putting card numbers, tokens, passwords, secrets, or sensitive PII into events unnecessarily.
+- Tokenize or encrypt sensitive fields at the application layer when field-level protection exceeds topic ACL granularity.
+- Enable TLS for client-broker connections and replication; protect data at rest with platform-appropriate disk/storage encryption.
+- Separate principals by service, environment, and role; rotate credentials and revoke access when services decommission.
+- Restrict `Create`, `Alter`, `Describe`, `Read`, and `Write` strictly as needed. Do not let every producer freely auto-create arbitrary topics.
+- Avoid logging sensitive payloads into application logs, dead-letter topics, or traces without masking policies.
 
-Nếu dùng multi-tenant topic, cần quyết định tenant được cách ly ở mức nào. Trường `tenantId` trong key hoặc payload giúp định tuyến và lọc ở ứng dụng nhưng **không phải cơ chế bảo mật**. Nếu tenant có yêu cầu cách ly dữ liệu nghiêm ngặt, hãy cân nhắc topic, principal, cluster hoặc storage boundary riêng. Tách một topic cho mỗi tenant có thể tăng mạnh số partition và chi phí metadata, nên phải tính toán khả năng vận hành trước.
+With multi-tenant topics, decide at which layer tenants are isolated. A `tenantId` in keys or payloads aids application routing and filtering, **not security isolation**. When tenants require strict isolation, consider separate topics, principals, clusters, or storage boundaries. Creating one topic per tenant can drastically multiply partitions and metadata overhead, so evaluate operational capacity first.
 
-## 4. Tách theo vòng đời và chính sách lưu trữ
+## 4. Splitting by Data Lifecycle and Storage Policy
 
-Không phải mọi dữ liệu đều cần tồn tại trong cùng một khoảng thời gian. Sự kiện giao dịch có thể chỉ cần giữ một số tuần; dữ liệu audit cần thời gian lưu dài hơn; topic trạng thái cần giữ phiên bản mới nhất theo key; dữ liệu tạm thời có thể có retention ngắn. Những yêu cầu khác nhau này là lý do quan trọng để tách topic.
+Not all data needs the same lifespan. Transactional events may only be needed for a few weeks; audit data requires long retention; state topics keep the latest version per key; ephemeral telemetry needs short retention. Divergent lifecycle requirements are a primary reason to separate topics.
 
-### Retention theo thời gian hoặc dung lượng
+### Time- or Size-Based Retention
 
-Với `cleanup.policy=delete`, Kafka xóa các segment cũ theo chính sách retention. Các cấu hình thường dùng:
+With `cleanup.policy=delete`, Kafka deletes older segments according to retention settings. Common configurations:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| `cleanup.policy=delete` | Dùng retention để xóa segment cũ |
-| `retention.ms` | Ngưỡng tuổi dữ liệu theo thời gian |
-| `retention.bytes` | Giới hạn dung lượng log trên mỗi partition theo chính sách delete |
-| `segment.ms` / `segment.bytes` | Ảnh hưởng việc đóng segment và thời điểm segment đủ điều kiện cleanup |
+| `cleanup.policy=delete` | Use retention limits to delete old segments |
+| `retention.ms` | Data age threshold in milliseconds |
+| `retention.bytes` | Per-partition log size limit under delete policy |
+| `segment.ms` / `segment.bytes` | Controls segment rolling and when segments become eligible for cleanup |
 
-Retention là giới hạn lưu trữ theo log segment, không phải bộ hẹn giờ xóa chính xác từng record tại đúng mili giây. Record có thể tồn tại lâu hơn ngưỡng cấu hình cho đến khi segment được đóng và cleanup xử lý. `retention.bytes` được áp dụng theo partition; tổng dung lượng topic phụ thuộc số partition và tốc độ dữ liệu.
+Retention is a segment-level storage bound, not a millisecond-exact per-record expiration timer. Records can remain longer than the threshold until their segment closes and the cleaner runs. `retention.bytes` applies per partition; total topic size depends on partition count and ingress rate.
 
-### Compaction cho trạng thái mới nhất
+### Compaction for Latest State
 
-Với `cleanup.policy=compact`, Kafka giữ bản ghi mới nhất theo key trong phạm vi log được compact. Đây phù hợp cho topic trạng thái, changelog hoặc bảng đồng bộ. Tombstone (key có giá trị, value null) biểu diễn thao tác xóa; `delete.retention.ms` quy định thời gian giữ marker xóa trước khi nó đủ điều kiện bị cleaner loại bỏ.
+With `cleanup.policy=compact`, Kafka retains the latest record per key within the compacted portion of the log. This suits state topics, changelogs, or sync tables. Tombstones (non-null key, `null` value) represent deletions; `delete.retention.ms` controls how long delete markers remain before becoming eligible for cleaner removal.
 
-Compaction không phải audit log. Sau khi cleaner chạy, các phiên bản trung gian của cùng key có thể biến mất. Nếu cần cả trạng thái mới nhất lẫn lịch sử đầy đủ, hãy duy trì hai luồng có mục đích riêng: topic compacted cho state và topic append-only có retention/archival phù hợp cho audit hoặc lịch sử nghiệp vụ.
+Compaction is not an audit log. Once the cleaner runs, intermediate versions for a key disappear. If you need both latest state and full history, maintain two dedicated streams: a compacted topic for state and an append-only topic with suitable retention/archival for audit or business history.
 
-### Ma trận vòng đời ví dụ
+### Illustrative Lifecycle Matrix
 
-| Topic | Dạng dữ liệu | Cleanup/retention minh họa | Lý do |
+| Topic | Data Shape | Illustrative Cleanup/Retention | Rationale |
 |---|---|---|---|
-| `commerce.orders.events.v1` | Sự kiện đơn hàng | `delete`, 30 ngày | Consumer xử lý nghiệp vụ và replay trong khoảng hỗ trợ |
-| `commerce.customer-state.v1` | Trạng thái mới nhất theo key | `compact` | Khôi phục projection/cache theo trạng thái hiện tại |
-| `security.audit-events.v1` | Sự kiện audit | `delete`, 365 ngày hoặc archival theo chính sách | Điều tra và tuân thủ yêu cầu lưu trữ |
-| `commerce.metrics.ephemeral.v1` | Dữ liệu đo lường tạm thời | `delete`, 3 ngày | Giới hạn dung lượng và chi phí |
+| `commerce.orders.events.v1` | Order events | `delete`, 30 days | Business processing and replay within supported window |
+| `commerce.customer-state.v1` | Latest state per key | `compact` | Rapid recovery of projections/caches to current state |
+| `security.audit-events.v1` | Audit events | `delete`, 365 days or policy archival | Investigation and retention compliance |
+| `commerce.metrics.ephemeral.v1` | Temporary telemetry | `delete`, 3 days | Cap storage and cost |
 
-Các khoảng thời gian trong bảng chỉ là ví dụ. Retention thực tế phải xuất phát từ yêu cầu pháp lý, nghiệp vụ, replay, dung lượng, chi phí và khả năng archive. Không đặt thời hạn lưu trữ cho dữ liệu nhạy cảm chỉ dựa vào giá trị mặc định của Kafka.
+The durations in the table are examples only. Actual retention must reflect legal, business, replay, storage, cost, and archival needs. Never leave sensitive data retention on Kafka defaults blindly.
 
-### Tạo topic với cấu hình lifecycle khác nhau
+### Creating Topics with Different Lifecycle Configurations
 
-Có thể dùng Admin API để khai báo các topic cùng một lần nhưng có cấu hình riêng:
+You can use the Admin API to declare topics together with distinct settings:
 
 ```java
 Properties props = new Properties();
@@ -219,35 +219,35 @@ try (AdminClient admin = AdminClient.create(props)) {
 }
 ```
 
-Ví dụ dùng replication factor 3 và `min.insync.replicas=2` để minh họa cấu hình durability. Cluster phải có đủ broker và producer cần đặt `acks=all` nếu muốn yêu cầu xác nhận từ ISR theo chính sách đó. Các giá trị retention trong ví dụ lần lượt tương đương 30 ngày và 24 giờ; hãy thay bằng yêu cầu thực tế. Mã cần các import Kafka Admin/TopicConfig và Java collection tương ứng.
+The example uses replication factor 3 and `min.insync.replicas=2` to illustrate durability settings. The cluster must have enough brokers, and producers should set `acks=all` when enforcing that ISR acknowledgment policy. The retention numbers correspond to 30 days and 24 hours; replace them with actual requirements. Necessary Kafka Admin/`TopicConfig` and Java collection imports are required.
 
-Nếu topic đã tồn tại, `createTopics` có thể trả lỗi `TopicExistsException`; cập nhật cấu hình hiện hữu là một thao tác riêng qua `alterConfigs` hoặc API cấu hình tương ứng của phiên bản Kafka. Không giả định gọi create lần nữa sẽ tự sửa cấu hình topic cũ.
+If a topic already exists, `createTopics` may fail with `TopicExistsException`; updating existing settings is a separate operation via `alterConfigs` or the corresponding Kafka config API. Never assume calling create again updates existing topic settings.
 
-## 5. Partition, key và thứ tự khi đã tách topic
+## 5. Partitions, Keys, and Ordering When Topics Are Split
 
-Partition là đơn vị song song và thứ tự của Kafka. Trong một partition, record được đọc theo offset tăng dần. Kafka không đảm bảo thứ tự tổng thể giữa các partition hoặc giữa các topic.
+Partitions are Kafka's unit of parallelism and ordering. Within a partition, records are read in strictly increasing offset order. Kafka does not guarantee global order across partitions or across topics.
 
-Khi nhiều event type dùng chung topic, chọn key theo aggregate hoặc thực thể cần giữ thứ tự, ví dụ `orderId`. Các sự kiện `OrderCreated`, `OrderConfirmed` và `OrderCancelled` của cùng đơn hàng sẽ được định tuyến vào cùng partition nếu key serialization và partitioner ổn định. Consumer có thể quan sát chuỗi sự kiện theo thứ tự append trong partition đó.
+When multiple event types share a topic, choose the key by the aggregate or entity needing order, e.g., `orderId`. Events `OrderCreated`, `OrderConfirmed`, and `OrderCancelled` for the same order route to the same partition as long as key serialization and partitioner stay consistent. Consumers observe them in append order within that partition.
 
-Nếu tách mỗi event type thành topic riêng, ví dụ `orders.created.v1` và `orders.cancelled.v1`, cùng một `orderId` vẫn có thể rơi vào partition khác nhau ở mỗi topic. Một consumer subscribe cả hai topic không nhận được cam kết thứ tự chung. Nếu nghiệp vụ cần phát hiện sự kiện đến sai thứ tự, có thể:
+If each event type is split into separate topics—e.g., `orders.created.v1` and `orders.cancelled.v1`—the same `orderId` may land in different partitions across the two topics. A consumer subscribing to both topics receives no cross-topic ordering guarantee. If business logic must handle out-of-order arrivals, you can:
 
-- Giữ các event type cần thứ tự chung trong cùng topic và dùng cùng key.
-- Đưa `aggregateVersion` hoặc sequence number vào event để consumer phát hiện gap và reorder theo quy tắc nghiệp vụ.
-- Dùng timestamp/occurredAt như thông tin nghiệp vụ, nhưng không xem timestamp là bằng chứng thứ tự tuyệt đối do clock lệch và sự kiện có thể đến trễ.
-- Thiết kế state machine để từ chối hoặc cách ly chuyển trạng thái không hợp lệ.
+- Keep event types requiring shared ordering in the same topic with the same key.
+- Include `aggregateVersion` or sequence numbers so consumers detect gaps and reorder per business rules.
+- Record timestamps/`occurredAt` as domain metadata, without treating timestamps as absolute ordering proof due to clock skew and late arrivals.
+- Design state machines to reject or quarantine invalid state transitions.
 
-Số partition cần dựa trên throughput, số consumer song song, kích thước record, thời gian xử lý và giới hạn broker. Tách topic đồng nghĩa có thêm tập partition và replication cần cấp phát. Không tăng partition chỉ vì số event type tăng; hãy đo tải và tính năng lực thực tế. Thay đổi partition count có thể làm key mới được ánh xạ sang partition khác, vì vậy cần cân nhắc tác động tới ordering và stateful consumer.
+Partition counts should reflect throughput, parallel consumers, record sizes, processing duration, and broker limits. Splitting topics means allocating additional sets of partitions and replicas. Never inflate partitions merely because event types increased; measure load and size actual capacity. Changing partition counts can remap new keys to different partitions, so weigh the impact on ordering and stateful consumers.
 
-## 6. Một kiến trúc tham khảo kết hợp cả ba chiều
+## 6. Reference Architecture Combining All Three Dimensions
 
-Giả sử nền tảng thương mại điện tử có các yêu cầu sau:
+Suppose an e-commerce platform has these requirements:
 
-1. Dịch vụ đơn hàng và fulfillment cần cùng đọc các sự kiện vòng đời đơn hàng.
-2. Dữ liệu thanh toán chỉ được truy cập bởi payment và reconciliation.
-3. Dữ liệu trạng thái khách hàng cần phục hồi nhanh theo key.
-4. Audit bảo mật cần được lưu lâu và giới hạn quyền đọc.
+1. Order and fulfillment services must both read order lifecycle events.
+2. Payment data must only be accessed by payment and reconciliation services.
+3. Customer state must recover quickly by key.
+4. Security audit logs require long retention and restricted read access.
 
-Có thể thiết kế các luồng như sau:
+The streams can be structured as:
 
 ```mermaid
 flowchart LR
@@ -262,53 +262,53 @@ flowchart LR
     AU --> AUD["Restricted audit consumers"]
 ```
 
-Trong mô hình này:
+In this design:
 
-- Topic đơn hàng dùng chung cho các event type có cùng quyền truy cập và lifecycle; các consumer group đọc độc lập.
-- Topic thanh toán được tách vì payload và quyền truy cập khác.
-- Topic customer-state dùng compaction để giữ trạng thái mới nhất theo key; tombstone thể hiện xóa.
-- Topic audit có retention dài và principal riêng; nếu cần lưu lâu hơn retention Kafka, có thể archive sang storage phù hợp theo chính sách tổ chức.
+- The orders topic is shared by event types with aligned permissions and lifecycle; consumer groups read independently.
+- The payments topic is isolated due to sensitive payloads and distinct permissions.
+- The `customer-state` topic uses compaction to retain latest state per key; tombstones signal deletion.
+- The audit topic has long retention and dedicated principals; if retention exceeds practical Kafka storage, archive to appropriate long-term storage per policy.
 
-Một số consumer có thể cần đọc nhiều topic. Khi đó, ứng dụng phải xử lý việc không có thứ tự tổng thể giữa các topic và áp dụng schema, retry, idempotency phù hợp. Tách topic là quyết định về ranh giới quản trị; nó không tự tạo ra transaction xuyên topic hoặc đảm bảo thứ tự xuyên topic.
+Some consumers may still read multiple topics. In those cases, applications must handle the absence of cross-topic ordering and apply appropriate schemas, retries, and idempotency. Splitting topics establishes governance boundaries; it does not automatically create cross-topic transactions or cross-topic ordering.
 
-## 7. Anti-pattern khi chia topic
+## 7. Anti-Patterns When Splitting Topics
 
-**Một topic cho mọi dữ liệu.** Cách này làm đơn giản hóa lúc bắt đầu nhưng nhanh chóng tạo vấn đề về ACL, retention, schema, consumer filtering và dung lượng. Một consumer có quyền đọc có thể thấy cả loại dữ liệu không thuộc phạm vi của nó.
+**One topic for all data.** Simple initially, but rapidly causes ACL, retention, schema, filtering, and storage headaches. Consumers granted read access can observe data outside their authorization scope.
 
-**Một topic cho mỗi consumer.** Cách này nhân bản dữ liệu và cấu hình trong khi consumer group vốn đã hỗ trợ nhiều ứng dụng đọc độc lập. Chỉ tạo topic downstream khi cần contract, dữ liệu đã biến đổi, bảo mật hoặc lifecycle riêng.
+**One topic per consumer.** Duplicates data and configuration when consumer groups already let multiple applications read independently. Only create downstream topics when a distinct contract, transformed dataset, security boundary, or lifecycle is required.
 
-**Một topic cho mỗi event type dù không có ranh giới khác biệt.** Tách quá nhỏ làm tăng số topic/partition, ACL, dashboard, alert và quy trình deploy. Nó còn khiến consumer cần kết hợp nhiều luồng mà không có thứ tự chung. Gom các event type liên quan khi contract, security và lifecycle tương thích.
+**One topic per event type without distinct boundaries.** Over-splitting explodes topic/partition counts, ACLs, dashboards, alerts, and deployments. It also forces consumers to join streams lacking shared ordering. Group related event types when contracts, security, and lifecycles align.
 
-**Dùng tên topic làm cơ chế bảo mật duy nhất.** Tên `private` hoặc `internal` không ngăn được ai đọc. Cần authentication, authorization, ACL, TLS và kiểm soát secret thực sự.
+**Using topic names as the sole security control.** Naming a topic `private` or `internal` stops nobody from reading it. Enforce real authentication, authorization, ACLs, TLS, and secret management.
 
-**Đưa tenantId vào payload rồi coi như đã cách ly tenant.** Consumer có quyền đọc topic vẫn có thể đọc payload của mọi tenant. Nếu cần isolation, phải có ranh giới quyền truy cập phù hợp.
+**Putting `tenantId` in payloads and calling it tenant isolation.** Consumers permitted to read the topic can read every tenant's payload. True isolation requires appropriate access boundaries.
 
-**Dùng compaction cho dữ liệu audit.** Compaction loại các phiên bản cũ của key và tombstone có thể bị dọn. Lưu lịch sử đầy đủ trong luồng hoặc kho audit có chính sách retention/archival riêng.
+**Using compaction on audit data.** Compaction drops older key versions and may purge tombstones. Keep full histories in append-only audit streams or archives with dedicated retention.
 
-**Chọn retention chỉ theo mặc định.** Dữ liệu có thể bị xóa trước khi consumer phục hồi, hoặc tồn tại lâu hơn yêu cầu bảo vệ dữ liệu. Cần tính replay window, lag, legal hold, dung lượng và archive.
+**Relying on default retention blindly.** Data may expire before consumers recover, or persist longer than data-protection policies allow. Size retention from replay windows, lag, legal holds, capacity, and archival needs.
 
-## 8. Quy trình thiết kế topic trước khi triển khai
+## 8. Topic Design Workflow Before Implementation
 
-Với mỗi luồng dữ liệu mới, hãy ghi lại các quyết định sau:
+For each new data stream, document these decisions:
 
-1. **Mục đích và contract:** domain nào sở hữu event, event type nào nằm trong luồng, ai là producer và consumer, schema/version được quản lý ra sao?
-2. **Ordering và key:** aggregate nào cần giữ thứ tự, key được serialize thế nào, partitioner có nhất quán giữa producer không?
-3. **Bảo mật:** dữ liệu có nhạy cảm không, principal nào được ghi/đọc, group nào được dùng, có cần topic/cluster boundary riêng không?
-4. **Lifecycle:** dữ liệu cần replay trong bao lâu, dùng delete hay compact, tombstone được giữ bao lâu, có archive hoặc yêu cầu xóa theo chính sách nào?
-5. **Năng lực:** throughput dự kiến, số partition, replication factor, `min.insync.replicas`, dung lượng và số consumer song song?
-6. **Vận hành:** ai sở hữu topic, ai được tạo/sửa ACL, theo dõi lag và disk ra sao, xử lý schema evolution và migration thế nào?
+1. **Purpose and contract:** which domain owns the events, which event types belong in the stream, who produces and consumes, and how schemas/versions evolve?
+2. **Ordering and key:** which aggregate needs ordering, how is the key serialized, and are partitioners consistent across producers?
+3. **Security:** does it hold sensitive data, which principals write/read, which groups are used, and is a separate topic/cluster boundary needed?
+4. **Lifecycle:** how long must replay be supported, `delete` or `compact`, how long are tombstones retained, and what archival or deletion policies apply?
+5. **Capacity:** expected throughput, partition count, replication factor, `min.insync.replicas`, storage, and parallel consumers?
+6. **Operations:** who owns the topic, who manages ACLs, how are lag and disk monitored, and how are schema evolution and migrations handled?
 
-### Checklist trước khi đưa topic vào production
+### Pre-Production Topic Checklist
 
-- [ ] Tên topic phản ánh domain, mục đích dữ liệu và version contract theo quy ước chung.
-- [ ] Các event type được gom/tách dựa trên contract, ordering, security và lifecycle.
-- [ ] Key ổn định và đáp ứng yêu cầu thứ tự theo aggregate; consumer không giả định có thứ tự xuyên topic.
-- [ ] ACL cấp đúng principal, topic và consumer group; authentication/authorization đã bật.
-- [ ] Payload chỉ chứa dữ liệu cần thiết; dữ liệu nhạy cảm được giảm thiểu hoặc bảo vệ ở tầng phù hợp.
-- [ ] `cleanup.policy`, `retention.ms`, `retention.bytes` hoặc `delete.retention.ms` phù hợp với mục đích lưu trữ.
-- [ ] Replication factor, `min.insync.replicas` và producer `acks` phù hợp với yêu cầu durability.
-- [ ] Số partition dựa trên tải và khả năng xử lý, không tăng tùy tiện theo số event type.
-- [ ] Có schema compatibility, quy trình migration, retry/DLQ và consumer idempotency phù hợp.
-- [ ] Có owner, dashboard, alert, runbook và quy trình archive/xóa dữ liệu.
+- [ ] Topic name reflects domain, data purpose, and contract version per shared conventions.
+- [ ] Event types are grouped/split based on contract, ordering, security, and lifecycle.
+- [ ] Key is stable and enforces aggregate ordering; consumers do not assume cross-topic order.
+- [ ] ACLs grant least privilege to exact principals, topics, and consumer groups; auth/authz are enabled.
+- [ ] Payloads include only needed fields; sensitive fields are minimized or protected at the right layer.
+- [ ] `cleanup.policy`, `retention.ms`, `retention.bytes`, or `delete.retention.ms` match storage goals.
+- [ ] Replication factor, `min.insync.replicas`, and producer `acks` match durability needs.
+- [ ] Partition count is sized from load and processing capacity, not inflated per event type.
+- [ ] Schema compatibility, migration plan, retry/DLQ, and consumer idempotency are in place.
+- [ ] Ownership, dashboards, alerts, runbooks, and archival/deletion processes are documented.
 
-Tách topic đúng cách giúp Kafka phản ánh được ranh giới domain, quyền truy cập và vòng đời dữ liệu. Hãy gom những event có contract, bảo mật và retention tương thích, đặc biệt khi chúng cần thứ tự theo cùng key; hãy tách khi quyền đọc, thời gian lưu hoặc cách vận hành khác nhau. Sau đó mới chốt partition, replication, ACL và schema để topic trở thành một contract có thể vận hành lâu dài.
+Splitting topics properly lets Kafka mirror domain boundaries, access controls, and data lifecycles. Group events whose contracts, security, and retention align—especially when they share key ordering; split them when permissions, lifespans, or operational profiles diverge. Then finalize partitions, replication, ACLs, and schemas so each topic serves as a durable, operable contract.

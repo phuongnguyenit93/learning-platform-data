@@ -1,71 +1,71 @@
-# Phân biệt thời gian chờ mượn và thời gian tạo kết nối trong JDBC
+# Distinguishing Borrow Wait Time and Connection Creation Time in JDBC
 
-Trong ứng dụng Java sử dụng **JDBC**, lời gọi `DataSource.getConnection()` đôi khi mất hàng trăm mili giây hoặc thất bại vì timeout. Một kết luận dễ mắc là “database tạo kết nối chậm”. Thực tế, ứng dụng có thể đang **chờ một kết nối có sẵn trong pool được trả lại**, trong khi việc tạo kết nối vật lý tới database hoàn toàn bình thường. Ngược lại, khi pool khởi động hoặc phải mở thêm kết nối, lỗi DNS, TCP, TLS hay xác thực có thể làm việc **tạo kết nối mới** chậm, ngay cả khi pool còn chỗ.
+In a Java application using **JDBC**, calling `DataSource.getConnection()` sometimes takes hundreds of milliseconds or fails with a timeout. An easy conclusion to jump to is “the database creates connections slowly.” In reality, the application may be **waiting for an existing connection in the pool to be returned**, while creating physical connections to the database is completely normal. Conversely, when a pool starts up or needs to open additional connections, DNS, TCP, TLS, or authentication issues can make **creating a new connection** slow even when the pool still has room.
 
-Bài học thuộc chương **Pool kết nối** của module **JDBC**. Mục tiêu là phân biệt hai loại thời gian và timeout, nắm vòng đời kết nối, đo đạc bằng API Java/JDBC, tìm nguyên nhân gây nghẽn và cấu hình giới hạn thời gian phù hợp. Nội dung gắn với `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, CRUD, transaction, batching và xử lý lỗi bằng các API chuẩn.
+This lesson belongs to the **Connection Pooling** chapter of the **JDBC** module. The goal is to distinguish these two durations and timeouts, understand the connection lifecycle, measure them using Java/JDBC APIs, locate bottleneck causes, and configure appropriate time limits. The content ties into `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, CRUD, transactions, batching, and error handling using standard APIs.
 
-**Nguyên tắc trung tâm:** **thời gian chờ mượn** là thời gian để một yêu cầu *nhận quyền sử dụng kết nối từ pool*; **thời gian tạo kết nối** là thời gian để *thiết lập một kết nối vật lý mới tới database*. Lời gọi `getConnection()` có thể bao gồm một hoặc cả hai việc tùy thiết kế pool, trạng thái hiện tại và chính sách tạo kết nối.
+**Core principle:** **borrow wait time** is the time it takes for a request to *receive usage rights to a connection from the pool*; **connection creation time** is the time to *establish a new physical connection to the database*. A `getConnection()` call may involve one or both depending on pool design, current state, and connection creation policy.
 
-## 1. Mượn kết nối khác với mở một kết nối vật lý
+## 1. Borrowing a Connection Differs From Opening a Physical Connection
 
-Nếu ứng dụng kết nối trực tiếp qua `DriverManager.getConnection(...)` mà không dùng pool, mỗi lời gọi thường khởi tạo một kết nối vật lý mới, với các bước như mở socket và xác thực.
+If an application connects directly via `DriverManager.getConnection(...)` without a pool, each call typically initializes a new physical connection, with steps such as opening a socket and authenticating.
 
-Trong ứng dụng có pool, `DataSource.getConnection()` thường trả một **kết nối logic** đại diện cho một kết nối vật lý được quản lý bởi pool. Khi đóng kết nối logic, pool thường thu hồi quyền sử dụng để yêu cầu khác mượn lại.
+In an application with a pool, `DataSource.getConnection()` usually returns a **logical connection** representing a physical connection managed by the pool. When closing the logical connection, the pool usually reclaims usage rights so another request can borrow it again.
 
 ```text
-                     Ứng dụng Java
+                     Java Application
                            │
                            ▼
                  DataSource.getConnection()
                            │
                     ┌──────┴───────┐
-                    │ Pool có kết  │
-                    │ nối rảnh?    │
+                    │ Pool has     │
+                    │ idle conn?   │
                     └──────┬───────┘
-                Có ────────┼──────── Không
-                 │         │          │
-                 ▼         │          ▼
-          Lấy kết nối      │   Được phép tạo thêm?
-          logic/rảnh       │       /        \
-                 │         │     Có          Không
-                 │         │      │             │
-                 │         │      ▼             ▼
-                 │         │  Tạo kết nối     Chờ kết nối
-                 │         │  vật lý mới      đang bận trả về
-                 │         │      │             │
-                 └─────────┴──────┴─────────────┘
+               Yes ────────┼──────── No
+                │          │          │
+                ▼          │          ▼
+          Take idle/       │   Allowed to create more?
+          logical conn     │       /        \
+                │          │     Yes         No
+                │          │      │           │
+                │          │      ▼           ▼
+                │          │  Create new    Wait for busy
+                │          │  physical conn conn return
+                │          │      │           │
+                └──────────┴──────┴───────────┘
                            │
-                 (Kiểm tra hợp lệ nếu cần)
+                 (Validate if needed)
                            │
                            ▼
-                 Trả Connection cho code
+                 Return Connection to code
                            │
-                   Thực thi SQL/transaction
+                   Execute SQL/transaction
                            │
                            ▼
                     Connection.close()
                            │
-                   Trả quyền sử dụng cho pool
+                   Return usage rights to pool
 ```
 
-Đây là sơ đồ **khái niệm**. Pool thực tế có thể tạo kết nối ở luồng nền, kiểm tra trước khi cấp phát, mở kết nối song song, ưu tiên các yêu cầu đang chờ hoặc loại bỏ kết nối hết hạn. Không được suy rằng từng ô trong sơ đồ luôn chạy tuần tự bên trong `getConnection()`.
+This is a **conceptual** diagram. Real pools may create connections on a background thread, validate before allocation, open connections in parallel, prioritize waiting requests, or evict expired connections. Do not assume each box in the diagram always executes sequentially inside `getConnection()`.
 
-Những khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Kết nối vật lý:** phiên kết nối thật tới DBMS; có socket, xác thực và trạng thái phiên server.
-- **Kết nối logic:** đối tượng `Connection` mà ứng dụng nhận từ pool; `close()` thường trả nó về pool.
-- **Kết nối đang sử dụng (*active/in-use*):** đã được một request hoặc transaction mượn, chưa trả.
-- **Kết nối rảnh (*idle*):** có sẵn trong pool và có thể được cấp phát sau khi đáp ứng điều kiện kiểm tra.
-- **Yêu cầu đang chờ (*pending/waiting*):** đã gọi `getConnection()` nhưng chưa được cấp phát kết nối.
-- **Đang tạo kết nối (*creating*):** pool/driver đang thiết lập kết nối vật lý mới, chưa sẵn sàng để dùng.
+- **Physical connection:** the actual session to the DBMS; has a socket, authentication, and server session state.
+- **Logical connection:** the `Connection` object the application receives from the pool; `close()` usually returns it to the pool.
+- **Active/in-use connection:** borrowed by a request or transaction, not yet returned.
+- **Idle connection:** available in the pool and eligible for allocation after passing validation rules.
+- **Pending/waiting request:** has called `getConnection()` but has not yet been allocated a connection.
+- **Creating connection:** the pool/driver is establishing a new physical connection, not yet ready for use.
 
-Nếu pool có 20 kết nối vật lý và tất cả 20 kết nối đang bận, yêu cầu thứ 21 có thể **chờ mượn** dù không có một thao tác tạo kết nối mới nào. Ngược lại, khi pool chỉ có 2 kết nối và chính sách cho phép tăng đến 20, một yêu cầu có thể phải đợi **tạo kết nối** hoặc đợi luồng tạo kết nối nền hoàn tất.
+If a pool has 20 physical connections and all 20 are busy, the 21st request may **wait to borrow** without any new connection creation occurring. Conversely, when a pool has only 2 connections and policy allows growing up to 20, a request may have to wait for **connection creation** or wait for a background creator thread to finish.
 
-## 2. Hai khoảng thời gian đo hai vấn đề khác nhau
+## 2. Two Time Intervals Measure Two Different Problems
 
-### 2.1. Thời gian chờ mượn (*connection acquisition/borrow time*)
+### 2.1. Borrow Wait Time (*Connection Acquisition/Borrow Time*)
 
-Từ góc nhìn code Java:
+From the Java code perspective:
 
 ```java
 long begin = System.nanoTime();
@@ -73,96 +73,96 @@ Connection connection = dataSource.getConnection();
 long acquireNanos = System.nanoTime() - begin;
 ```
 
-`acquireNanos` đo **thời gian lời gọi `getConnection()` mất để trả kết nối**. Trong một pooled `DataSource`, giá trị này có thể chứa:
+`acquireNanos` measures **the time the `getConnection()` call takes to return a connection**. In a pooled `DataSource`, this value may include:
 
-- Thời gian chờ kết nối rảnh.
-- Chi phí cấp phát proxy/đối tượng logic.
-- Kiểm tra kết nối còn hợp lệ.
-- Chờ pool tạo kết nối vật lý mới hoặc hoạt động tạo kết nối diễn ra trong chính lời gọi.
-- Chi phí đồng bộ, lập lịch luồng và các hoạt động nội bộ khác của pool.
+- Time waiting for an idle connection.
+- Overhead of allocating a proxy/logical object.
+- Checking that the connection is still valid.
+- Waiting for the pool to create a new physical connection or performing creation inside the call itself.
+- Synchronization, thread scheduling, and other internal pool overhead.
 
-Vì thế, **độ trễ `getConnection()` không phải số đo thuần túy của thời gian xếp hàng**. Muốn có số đo queue wait riêng hoặc thời gian khởi tạo vật lý, cần metric/tracing của pool hoặc driver nếu có.
+Therefore, **`getConnection()` latency is not a pure measurement of queue wait time**. To get separate queue wait measurements or physical initialization times, pool or driver metrics/tracing are needed if available.
 
-### 2.2. Thời gian tạo kết nối (*physical connection establishment time*)
+### 2.2. Connection Creation Time (*Physical Connection Establishment Time*)
 
-Thời gian tạo mới bắt đầu khi driver/pool thực sự khởi tạo một phiên kết nối vật lý; nó có thể gồm:
+Creation time begins when the driver/pool actually initializes a physical connection session; it may include:
 
-1. Phân giải DNS hoặc xác định endpoint.
-2. Thiết lập TCP/socket và đi qua proxy, firewall hoặc mạng riêng.
-3. Thương lượng TLS nếu có cấu hình bảo mật tương ứng.
-4. Xác thực tài khoản và đàm phán giao thức với server.
-5. Khởi tạo phiên, các thiết lập mặc định và thao tác kiểm tra/khởi tạo riêng của driver hoặc pool.
+1. Resolving DNS or determining the endpoint.
+2. Establishing TCP/socket and traversing proxies, firewalls, or private networks.
+3. Negotiating TLS if corresponding security is configured.
+4. Authenticating credentials and negotiating protocol with the server.
+5. Initializing the session, default settings, and driver- or pool-specific checks/setup operations.
 
-Các giai đoạn trên là ví dụ thường gặp; giao thức và ranh giới đo của từng driver có thể khác. Thời gian tạo kết nối có thể tăng do mạng, DB quá tải, số phiên đạt giới hạn, TLS hoặc xác thực, **không nhất thiết do thiếu kết nối rảnh trong pool**.
+The stages above are common examples; protocol steps and measurement boundaries differ per driver. Connection creation time can increase due to network issues, an overloaded DB, hitting session limits, TLS, or authentication—**not necessarily because the pool lacks idle connections**.
 
-### 2.3. Quan hệ giữa hai khoảng thời gian
+### 2.3. Relationship Between the Two Intervals
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
-T_acquire_observed = thời gian từ lúc gọi getConnection()
-                     đến khi nhận Connection hoặc nhận lỗi
+T_acquire_observed = time from calling getConnection()
+                     until receiving Connection or receiving an error
 
-T_create = thời gian xây dựng một physical connection mới
+T_create = time to build a new physical connection
 
-T_queue = thời gian đợi pool tìm được khả năng cấp phát
+T_queue = time waiting for the pool to find allocation capacity
 ```
 
-Trong thiết kế đồng bộ đơn giản, `T_acquire_observed` có thể gần bằng `T_queue + T_create + T_validate + overhead`. Nhưng đây **không phải công thức tổng quát**: pool có thể tạo kết nối ở luồng nền, làm các bước chồng lấn hoặc có nhiều lần thử/kiểm tra. Một yêu cầu có thể chỉ chờ tạo kết nối đang diễn ra, không phải tự tạo kết nối đó.
+In a simple synchronous design, `T_acquire_observed` may be close to `T_queue + T_create + T_validate + overhead`. However, this is **not a universal formula**: a pool may create connections on a background thread, overlap steps, or perform multiple retries/checks. A request may simply wait on an in-progress creation rather than creating the connection itself.
 
-**Không tính `T_create = T_acquire_observed` bằng phép đồng nhất.** Để xác định tác nhân chậm, cần xem thêm các số đo *active/idle/pending*, số lượng kết nối đang tạo, lỗi tạo kết nối và thời gian driver kết nối với server.
+**Do not equate `T_create = T_acquire_observed` as an identity.** To identify the slow factor, also examine *active/idle/pending* counts, the number of connections being created, creation errors, and the time it takes the driver to connect to the server.
 
-## 3. Phân biệt các loại timeout trong hệ thống JDBC
+## 3. Distinguishing Timeout Types in a JDBC System
 
-Trong thực tế thường có nhiều “đồng hồ” hoạt động ở những tầng khác nhau:
+In practice, multiple “clocks” operate at different layers:
 
-| Giới hạn / timeout | Bắt đầu khi nào | Ý nghĩa | Thường cấu hình ở đâu |
+| Limit / Timeout | When Does It Start | Meaning | Where Usually Configured |
 | --- | --- | --- | --- |
-| **Borrow/acquisition timeout** | Ứng dụng yêu cầu lấy `Connection` từ pool | Thời gian tối đa được phép chờ pool cấp phát, theo cách pool định nghĩa | **Thư viện pool**, chẳng hạn thuộc tính kiểu `connectionTimeout` hoặc `maxWait` |
-| **Connect timeout** | Driver thử thiết lập kết nối mạng mới | Giới hạn một phần hoặc toàn bộ quá trình kết nối tới endpoint, theo driver | JDBC driver/network, có thể là thuộc tính `connectTimeout` |
-| **Login timeout** | Bắt đầu quá trình thiết lập kết nối/đăng nhập | Giới hạn thời gian cố gắng kết nối/đăng nhập theo hợp đồng API và driver | `DataSource.setLoginTimeout(seconds)` hoặc `DriverManager.setLoginTimeout(seconds)` |
-| **Validation timeout** | Pool kiểm tra một kết nối có còn dùng được | Giới hạn kiểm tra health, chẳng hạn `Connection.isValid(seconds)` | Pool và/hoặc driver |
-| **Socket/read timeout** | Chờ dữ liệu qua socket trong một hoạt động mạng | Giới hạn thời gian đọc mạng, có thể áp dụng lúc thực thi SQL hoặc nhận dữ liệu | Driver/socket, thường là thuộc tính riêng |
-| **Query timeout** | Thực thi một statement theo hợp đồng driver | Yêu cầu giới hạn thời gian chạy câu SQL | `Statement.setQueryTimeout(seconds)` |
-| **Transaction timeout** | Bắt đầu transaction hoặc phạm vi nghiệp vụ | Giới hạn vòng đời transaction theo framework/server | Transaction manager/server, không phải một cấu hình JDBC chuẩn chung |
+| **Borrow/acquisition timeout** | Application requests a `Connection` from pool | Max time allowed to wait for pool allocation, as defined by the pool | **Pool library**, e.g., properties like `connectionTimeout` or `maxWait` |
+| **Connect timeout** | Driver tries to establish a new network connection | Bounds part or all of connecting to the endpoint, per driver | JDBC driver/network, possibly a `connectTimeout` property |
+| **Login timeout** | Connection/login setup begins | Bounds connection/login attempt per API and driver contract | `DataSource.setLoginTimeout(seconds)` or `DriverManager.setLoginTimeout(seconds)` |
+| **Validation timeout** | Pool checks whether a connection is still usable | Bounds health check, e.g., `Connection.isValid(seconds)` | Pool and/or driver |
+| **Socket/read timeout** | Waiting for data over socket during a network operation | Bounds network read time, may apply during SQL execution or data receipt | Driver/socket, usually a dedicated property |
+| **Query timeout** | Executing a statement per driver contract | Requests limiting SQL statement execution time | `Statement.setQueryTimeout(seconds)` |
+| **Transaction timeout** | Starting a transaction or business scope | Bounds transaction lifetime per framework/server | Transaction manager/server, not a uniform standard JDBC setting |
 
-**Không đặt dấu bằng giữa borrow timeout và connect/login timeout.** Một pool có thể vẫn xếp hàng chờ vì đã dùng hết kết nối, dù mở kết nối mới rất nhanh. Ngược lại, driver có thể mất thời gian thử tới server ngay khi pool chưa đầy.
+**Do not equate borrow timeout with connect/login timeout.** A pool can still queue requests because all connections are in use, even when opening new connections is very fast. Conversely, the driver can spend a long time trying to reach the server even when the pool is not full.
 
-Cần phân biệt đơn vị:
+Pay attention to units:
 
-- Các API JDBC như `DataSource.setLoginTimeout(int seconds)` và `Statement.setQueryTimeout(int seconds)` dùng **giây**.
-- Thuộc tính cấu hình pool/driver có thể dùng **mili giây, giây hoặc giá trị dạng chuỗi**, tùy sản phẩm; phải đọc tài liệu phiên bản đang triển khai.
-- `Connection.isValid(int timeout)` nhận tham số **giây**; `0` có ý nghĩa đặc biệt theo JDBC. Pool có thể có thêm timeout validation riêng.
-- `System.nanoTime()` trả đơn vị nano giây theo một mốc đơn điệu, phù hợp đo **khoảng thời gian**; không phải timestamp để hiển thị giờ.
+- JDBC APIs such as `DataSource.setLoginTimeout(int seconds)` and `Statement.setQueryTimeout(int seconds)` use **seconds**.
+- Pool/driver configuration properties may use **milliseconds, seconds, or string values**, depending on the product; check the documentation for the deployed version.
+- `Connection.isValid(int timeout)` takes **seconds**; `0` has a special meaning in JDBC. Pools may also have their own validation timeout.
+- `System.nanoTime()` returns nanoseconds from a monotonic source, suitable for measuring **elapsed intervals**; it is not a wall-clock timestamp.
 
-Một lỗi cấu hình điển hình là đặt “`2000`” với ý định **2 giây**, nhưng thuộc tính thực tế hiểu **2000 giây**, hoặc ngược lại. Trong tài liệu vận hành nên ghi rõ **thuộc tính, đơn vị, tầng áp dụng và giá trị**.
+A classic configuration mistake is setting “`2000`” intending **2 seconds**, when the actual property expects **2000 seconds**, or vice versa. Operational docs should explicitly record **property, unit, applicable layer, and value**.
 
-## 4. `DataSource.setLoginTimeout()` không phải API chuẩn để cấu hình hàng đợi pool
+## 4. `DataSource.setLoginTimeout()` Is Not the Standard API for Configuring Pool Queues
 
-`javax.sql.DataSource` có phương thức:
+`javax.sql.DataSource` has the methods:
 
 ```java
-dataSource.setLoginTimeout(10); // giây
+dataSource.setLoginTimeout(10); // seconds
 int seconds = dataSource.getLoginTimeout();
 ```
 
-Theo ý nghĩa JDBC, login timeout liên quan thời gian datasource chờ khi cố gắng **thiết lập kết nối đến database**. Nhưng `DataSource` chỉ là interface; mỗi implementation, đặc biệt pool bên thứ ba, có thể xử lý/ủy quyền cấu hình này khác nhau. **Không được suy rằng `setLoginTimeout(10)` luôn đặt giới hạn mượn pool là 10 giây**.
+In JDBC semantics, login timeout relates to how long a datasource waits when attempting to **establish a connection to the database**. However, `DataSource` is only an interface; each implementation, especially third-party pools, may handle/delegate this setting differently. **Do not assume `setLoginTimeout(10)` always sets the pool borrow wait limit to 10 seconds**.
 
-`DriverManager.setLoginTimeout(...)` cũng áp dụng ở một cơ chế khác: quản lý việc thiết lập kết nối qua `DriverManager`; không phải cấu hình chung cho mọi connection pool:
+`DriverManager.setLoginTimeout(...)` also applies to a different mechanism: managing connection setup via `DriverManager`; it is not a universal setting for connection pools:
 
 ```java
 import java.sql.DriverManager;
 
-DriverManager.setLoginTimeout(10); // giây, phạm vi DriverManager
+DriverManager.setLoginTimeout(10); // seconds, DriverManager scope
 ```
 
-Trong ứng dụng sử dụng pool, thời gian chờ cấp phát thường có **thuộc tính riêng do pool định nghĩa**. Một số thư viện đặt tên là `connectionTimeout`, `maxWaitMillis`, `maxWait` hoặc cách gọi khác. Chúng không phải các phương thức thống nhất trong `javax.sql.DataSource`.
+In applications using a pool, allocation wait time usually has a **pool-defined property**. Libraries name it `connectionTimeout`, `maxWaitMillis`, `maxWait`, or similar. They are not standardized methods in `javax.sql.DataSource`.
 
-**Ví dụ riêng HikariCP** (thư viện bên ngoài JDBC, chỉ để thấy rõ các giới hạn):
+**HikariCP-specific example** (a library outside JDBC, solely to make the limits concrete):
 
 ```java
-// Đoạn cấu hình minh họa khi dự án đã có thư viện HikariCP.
-// Không phải API chuẩn của javax.sql.DataSource.
+// Illustrative configuration snippet when project includes HikariCP.
+// Not a standard javax.sql.DataSource API.
 HikariConfig config = new HikariConfig();
 
 config.setJdbcUrl(jdbcUrl);
@@ -170,19 +170,19 @@ config.setUsername(dbUser);
 config.setPassword(dbPassword);
 
 config.setMaximumPoolSize(16);
-config.setConnectionTimeout(2_000);  // ms: thời gian chờ lấy connection
-config.setValidationTimeout(1_000);  // ms: thời gian giới hạn validation
+config.setConnectionTimeout(2_000);  // ms: wait time to get connection
+config.setValidationTimeout(1_000);  // ms: validation limit time
 
 HikariDataSource dataSource = new HikariDataSource(config);
 ```
 
-Ví dụ giả định các biến `jdbcUrl`, `dbUser`, `dbPassword` đã được cung cấp an toàn; cần import `com.zaxxer.hikari.HikariConfig` và `HikariDataSource`, thêm dependency và cấu hình đầy đủ theo dự án. **`setConnectionTimeout(2_000)` là thuộc tính borrow của HikariCP**, không phải `DriverManager.setLoginTimeout(2_000)` và không thay thế hoàn toàn cấu hình timeout mạng/driver. Các giới hạn của HikariCP cũng có điều kiện và giá trị tối thiểu theo phiên bản.
+The example assumes `jdbcUrl`, `dbUser`, and `dbPassword` are supplied securely; `com.zaxxer.hikari.HikariConfig` and `HikariDataSource` must be imported, with dependencies and full project config added. **`setConnectionTimeout(2_000)` is HikariCP's borrow property**, not `DriverManager.setLoginTimeout(2_000)`, and it does not completely replace network/driver timeout settings. HikariCP's limits also have version-specific constraints and minimum values.
 
-Khi dùng Tomcat JDBC Pool, Apache Commons DBCP, application server hay framework khác, phải xác định **đúng tên và phạm vi timeout của implementation đó**, thay vì copy cấu hình của HikariCP.
+When using Tomcat JDBC Pool, Apache Commons DBCP, an application server, or another framework, determine **the exact timeout name and scope of that implementation**, instead of copying HikariCP settings.
 
-## 5. Đo chính xác phần nào từ code ứng dụng?
+## 5. What Exactly Should Be Measured From Application Code?
 
-Dùng `System.nanoTime()` để đo thời gian ứng dụng đợi `getConnection()`. Ví dụ repository sau tách hai mốc: **lấy kết nối** và **thực thi/trả dữ liệu của một truy vấn**.
+Use `System.nanoTime()` to measure how long the application waits on `getConnection()`. The repository example below separates two points: **acquiring the connection** and **executing/returning data for a query**.
 
 ```java
 import javax.sql.DataSource;
@@ -227,13 +227,13 @@ public final class CustomerLookup {
             try (PreparedStatement statement =
                          borrowed.prepareStatement(sql)) {
                 statement.setLong(1, customerId);
-                statement.setQueryTimeout(5); // giây, tùy driver hỗ trợ
+                statement.setQueryTimeout(5); // seconds, depends on driver support
 
                 try (ResultSet result = statement.executeQuery()) {
                     if (!result.next()) {
                         return Optional.empty();
                     }
-                    // Giả định cột email là NOT NULL.
+                    // Assumes email column is NOT NULL.
                     return Optional.of(result.getString("email"));
                 }
             } finally {
@@ -252,36 +252,36 @@ public final class CustomerLookup {
 }
 ```
 
-Kết quả mẫu:
+Sample output:
 
 ```text
 jdbc.acquire.success_ms=3
 jdbc.sql.phase_ms=42
 ```
 
-**Ý nghĩa chính xác của hai số:**
+**Exact meaning of the two numbers:**
 
-- `jdbc.acquire.success_ms` đo tổng thời gian **lấy `Connection`** từ `DataSource`. Không thể từ số này suy ra “đã chờ queue 3 ms” hoặc “tạo physical connection 3 ms”.
-- `jdbc.sql.phase_ms` đo thời gian từ lúc chuẩn bị statement đến khi xử lý xong kết quả/đóng statement trong khối `try`; nó bao gồm việc chuẩn bị, thực thi, nhận và đọc `ResultSet`. Đây **không phải chỉ CPU của database** hay thời gian chạy server-side query.
-- Trong ví dụ, việc `Connection.close()` ở ngoài `sql.phase` không nằm trong đồng hồ SQL. Nếu cần biết **thời gian giữ kết nối** (*connection hold time*), phải đo từ lúc nhận connection đến khi đã trả/đóng, với metric riêng.
-- Cách `System.out.println` chỉ có giá trị dạy học. Trong ứng dụng sản phẩm, dùng hệ metric/log có cấu trúc, percentiles và giới hạn cardinality; không log email, SQL parameters hoặc mật khẩu.
+- `jdbc.acquire.success_ms` measures total time to **obtain a `Connection`** from `DataSource`. From this number alone you cannot infer “waited in queue 3 ms” or “created physical connection in 3 ms.”
+- `jdbc.sql.phase_ms` measures time from preparing the statement until finishing reading results/closing the statement inside the `try` block; it includes preparing, executing, receiving, and reading `ResultSet`. It is **not solely database CPU** or server-side query runtime.
+- In the example, `Connection.close()` happens outside `sql.phase` so it is not included in the SQL timer. If you need **connection hold time**, measure from receiving the connection until it is returned/closed, with a separate metric.
+- `System.out.println` is for teaching purposes only. In production applications, use structured metrics/logging, percentiles, and bounded cardinality; do not log emails, SQL parameters, or passwords.
 
-Đo thành công và thất bại riêng: nếu `getConnection()` ném lỗi sau 2 giây, đây vẫn là **một lần thử mượn 2 giây**, không được bỏ qua chỉ vì chưa nhận kết nối. Lỗi này cần được phân loại bằng `SQLException` và metric của pool.
+Measure successes and failures separately: if `getConnection()` throws an error after 2 seconds, that is still **a 2-second borrow attempt**, which must not be ignored merely because no connection was received. This error should be classified using `SQLException` and pool metrics.
 
-### Giới hạn của việc đo ở tầng ứng dụng
+### Limitations of Application-Layer Measurement
 
-Không thể suy từ `DataSource.getConnection()` rằng:
+From `DataSource.getConnection()` alone you cannot infer:
 
-- Kết nối đang được cấp từ `idle` hay vừa được tạo mới.
-- Lời gọi đã trải qua một lần hoặc nhiều lần kiểm tra `isValid()`.
-- Tạo physical connection mất bao lâu nếu pool chạy công việc đó ở background.
-- DB server nhận yêu cầu lúc nào hoặc hoàn tất TLS/auth lúc nào.
+- Whether the connection came from `idle` or was newly created.
+- Whether the call underwent one or more `isValid()` checks.
+- How long creating the physical connection took if the pool runs creation in the background.
+- When the DB server received the request or completed TLS/auth.
 
-Muốn biết những dữ liệu đó, kết hợp **metric của pool**, driver, database, hệ thống mạng và tracing nếu có.
+To know those details, combine **pool metrics**, driver, database, network monitoring, and tracing where available.
 
-## 6. Đo tạo kết nối vật lý khác đo checkout
+## 6. Measuring Physical Connection Creation Differs From Measuring Checkout
 
-Để quan sát tương đối **thời gian mở phiên kết nối mới**, trong môi trường thử nghiệm có thể đo lời gọi driver trực tiếp (không qua pool):
+To roughly observe **the time to open a new connection session**, in a test environment you can measure a direct driver call (bypassing the pool):
 
 ```java
 import java.sql.Connection;
@@ -289,8 +289,8 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.concurrent.TimeUnit;
 
-// Chỉ dùng trong phép thử có kiểm soát; không mở kết nối mới
-// cho mỗi request trong hệ thống sử dụng pool.
+// Use only in controlled tests; do not open a new connection
+// per request in a system using a pool.
 public static long measureDirectConnect(
         String jdbcUrl, String user, String password)
         throws SQLException {
@@ -306,17 +306,17 @@ public static long measureDirectConnect(
 }
 ```
 
-Kết quả này là độ trễ **lời gọi trực tiếp tạo `Connection` qua driver**. Nó có thể gồm DNS, TCP, TLS, xác thực và khởi tạo session; còn phụ thuộc driver và môi trường. Nếu dùng một JDBC URL hoặc driver cung cấp cơ chế pooling/proxy riêng, phải xác minh lời gọi thật sự tạo kết nối vật lý mới trước khi gọi đó là số đo `T_create`.
+This result is the latency of **a direct call creating a `Connection` through the driver**. It may include DNS, TCP, TLS, authentication, and session initialization; it also depends on the driver and environment. If using a JDBC URL or driver providing its own pooling/proxy mechanism, verify the call actually creates a new physical connection before calling it a `T_create` measurement.
 
-**Không dùng phép thử này thay hoàn toàn metric tạo kết nối của pool**: pool có thể có quy trình khởi tạo riêng, chạy setup SQL, validation, retry, cơ chế proxy và quản lý TLS khác. Để phân tích sự cố sản phẩm, ưu tiên chỉ số tạo connection từ pool/driver và kiểm tra server logs.
+**Do not use this test as a complete replacement for the pool's connection creation metric**: a pool may have its own initialization steps, setup SQL, validation, retries, proxy mechanisms, and different TLS handling. For production incident analysis, prioritize connection creation metrics from the pool/driver and inspect server logs.
 
-Không gọi `DriverManager.setLoginTimeout(...)` như “một phần benchmark” tùy tiện trong tiến trình nhiều thành phần: nó là cấu hình toàn cục của `DriverManager` và có thể ảnh hưởng lời gọi khác.
+Do not call `DriverManager.setLoginTimeout(...)` arbitrarily as “part of a benchmark” inside a multi-component process: it is a global setting on `DriverManager` and can affect other calls.
 
-## 7. Năm tình huống dễ nhầm lẫn
+## 7. Five Scenarios Easy to Confuse
 
-### 7.1. Pool cạn kết nối: thời gian chờ mượn tăng, tạo mới vẫn nhanh
+### 7.1. Pool Exhaustion: Borrow Wait Time Rises While Creation Remains Fast
 
-Giả sử pool tối đa 10 kết nối, đang có 10 kết nối `active`, `idle=0`, `pending=25`. Mọi kết nối đã đạt giới hạn tối đa.
+Suppose a pool has a maximum of 10 connections, currently 10 `active`, `idle=0`, `pending=25`. All connections have reached the maximum limit.
 
 ```text
 Max pool = 10
@@ -324,135 +324,135 @@ Active   = 10
 Idle     = 0
 Pending  = 25
 
-Driver connect: nhanh khi thử riêng
-Pool borrow: nhiều request chờ đến timeout
+Driver connect: fast when tested separately
+Pool borrow: many requests wait until timeout
 ```
 
-**Chẩn đoán:** dấu hiệu chính là pool **bão hòa công suất mượn**. Tăng connect timeout của driver thường **không giải quyết** vì pool không được phép tạo kết nối thứ 11. Cần tìm vì sao các kết nối bị giữ lâu: truy vấn chậm, transaction mở lâu, connection leak, thread chạy tác vụ khác trong khi đang giữ connection, hay lưu lượng đến vượt khả năng phục vụ.
+**Diagnosis:** the main signal is that the pool **has saturated borrow capacity**. Increasing the driver's connect timeout usually **does not help** because the pool is not allowed to create an 11th connection. You must find why connections are held long: slow queries, long-open transactions, connection leaks, threads running unrelated tasks while holding a connection, or incoming traffic exceeding serving capacity.
 
-### 7.2. Pool còn khả năng tăng nhưng mở kết nối mới chậm
+### 7.2. Pool Still Has Room to Grow, but Opening New Connections Is Slow
 
-Giả sử pool tối đa 20, mới có 3 kết nối, đang cần tăng quy mô nhưng quá trình tạo physical connection mất thời gian do DNS, TLS hoặc database từ chối/giới hạn kết nối.
+Suppose the pool's maximum is 20, currently only 3 connections exist, and it needs to scale up, but creating physical connections takes time due to DNS, TLS, or the database rejecting/limiting connections.
 
 ```text
 Max pool   = 20
 Existing   = 3
 Creating   > 0
-Connect    = chậm/lỗi
-Borrow     = chậm vì chưa có connection mới để phát
+Connect    = slow/failing
+Borrow     = slow because no new connection is ready to hand out
 ```
 
-**Chẩn đoán:** xem thời gian/lỗi **connection creation** của pool, cấu hình mạng/driver, trạng thái database và tốc độ khởi tạo session. Tăng `maximumPoolSize` không làm handshake nhanh hơn. Nhiều kết nối mới mở đồng thời còn có thể tăng tải xác thực và tài nguyên server.
+**Diagnosis:** check the pool's **connection creation** time/errors, network/driver configuration, database status, and session startup speed. Increasing `maximumPoolSize` does not make handshakes faster. Opening many new connections concurrently can even increase authentication load and server resource usage.
 
-### 7.3. Cold start: lần mượn đầu tiên chậm, sau đó nhanh
+### 7.3. Cold Start: First Borrow Is Slow, Subsequent Ones Are Fast
 
-Khi pool vừa khởi động, có thể chưa có đủ `idle`. Một số implementation tạo kết nối sẵn lúc init, số khác tạo theo nhu cầu hoặc trong luồng nền. Do đó:
+When a pool has just started, there may not yet be enough `idle` connections. Some implementations pre-create connections at init; others create on demand or in background threads. Thus:
 
-- Thời gian khởi tạo pool có thể chứa chi phí tạo kết nối.
-- Lần `getConnection()` đầu tiên có thể phải đợi tạo/kiểm tra kết nối.
-- Những lần sau tái sử dụng kết nối nên thường nhanh hơn nếu pool đủ `idle` và DB ổn định.
+- Pool initialization time may include connection creation cost.
+- The first `getConnection()` call may have to wait for connection creation/validation.
+- Subsequent calls reuse connections and are typically faster if the pool has enough `idle` connections and the DB is stable.
 
-Không dùng một lần startup chậm để kết luận database chậm trong suốt quá trình chạy. Cần phân biệt **startup readiness**, warm-up, số kết nối được tạo trước và thời gian mở kết nối mới khi mở rộng pool.
+Do not use a single slow startup to conclude the database is slow throughout runtime. Distinguish **startup readiness**, warm-up, pre-created connections, and new connection opening time when scaling the pool.
 
-### 7.4. Kết nối idle bị mạng hoặc database đóng
+### 7.4. Idle Connection Closed by Network or Database
 
-Pool có thể giữ một `Connection` mà server/network đã ngắt sau thời gian không sử dụng. Khi mượn, pool phải validation rồi loại bỏ/thay thế kết nối hỏng.
+A pool may hold a `Connection` that the server/network severed after a period of inactivity. On borrow, the pool must validate and discard/replace the broken connection.
 
-Hậu quả có thể là `getConnection()` chậm dù `pending` không cao, hoặc một yêu cầu đầu tiên gặp lỗi vì kết nối không còn hợp lệ. Cần xem metric **failed validation**, **connection eviction**, thời gian mở connection mới và chính sách keepalive/idle/lifetime.
+The result can be slow `getConnection()` even when `pending` is not high, or an initial request failing because the connection is no longer valid. Inspect **failed validation**, **connection eviction** metrics, new connection creation time, and keepalive/idle/lifetime policies.
 
-Đặt `validationTimeout` quá dài có thể làm mỗi lần kiểm tra lỗi kéo dài; đặt quá ngắn có thể tạo false negative khi mạng nhất thời chậm. Không dùng `isValid()` liên tục trên mọi request ngoài nhu cầu nếu pool đã có cơ chế kiểm tra phù hợp.
+Setting `validationTimeout` too long can prolong each check of a failed connection; setting it too short can produce false negatives during transient network slowness. Avoid running `isValid()` unnecessarily on every request if the pool already has an appropriate validation mechanism.
 
-### 7.5. SQL chậm nhưng mượn kết nối nhanh
+### 7.5. Slow SQL While Borrowing Connections Is Fast
 
-Một request có thể nhận connection sau 1 ms, nhưng câu `SELECT` hoặc `UPDATE` chạy 8 giây vì thiếu index, lock wait, dữ liệu lớn hoặc mạng. Đây **không phải một lỗi mượn kết nối của chính request đó**.
+A request might receive a connection in 1 ms, yet its `SELECT` or `UPDATE` runs for 8 seconds due to missing indexes, lock waits, large data, or network issues. This **is not a connection borrow failure for that request itself**.
 
-Tuy nhiên nếu nhiều request tương tự cùng giữ connection trong 8 giây, pool dần hết `idle` và **những request đến sau bắt đầu gặp borrow timeout**. Vì vậy có thể có chuỗi nhân quả:
+However, if many similar requests hold connections for 8 seconds simultaneously, the pool gradually runs out of `idle` connections and **subsequent requests start encountering borrow timeouts**. Thus a causal chain can appear:
 
 ```text
-SQL chậm / transaction giữ connection lâu
+Slow SQL / transactions holding connections long
                   ↓
-Active connections tăng
+Active connections increase
                   ↓
-Idle giảm về 0
+Idle drops to 0
                   ↓
-Pending tăng
+Pending increases
                   ↓
-Borrow timeout xuất hiện
+Borrow timeouts appear
 ```
 
-Chỉ nâng borrow timeout sẽ khiến các request chờ lâu hơn mà không sửa nguyên nhân ban đầu. Cần đo riêng thời gian SQL, thời gian chờ khóa, thời gian giữ connection và hàng đợi.
+Simply raising borrow timeout will make requests wait longer without fixing the root cause. Measure SQL duration, lock wait time, connection hold time, and queues separately.
 
-## 8. Cấu hình timeout phải phản ánh ngân sách thời gian của yêu cầu
+## 8. Timeout Settings Must Reflect Request Time Budgets
 
-Giả sử API có ngân sách phản hồi 3 giây. Nếu cho phép **mượn kết nối tới 5 giây**, thì yêu cầu có thể hết ngân sách trước khi nhận được kết nối để chạy SQL. Khi đó, tăng timeout không làm API “chịu tải tốt hơn”, mà có thể chỉ làm nhiều thread bị giữ chờ lâu hơn.
+Suppose an API has a 3-second response budget. If you allow **borrowing a connection for up to 5 seconds**, the request can exhaust its budget before even receiving a connection to run SQL. In that case, raising timeout does not make the API “handle load better”—it can simply keep more threads waiting longer.
 
-Một sơ đồ ngân sách thời gian:
+A time budget diagram:
 
 ```text
-Tổng ngân sách API: 3000 ms
-  ├─ Xử lý đầu vào và xác thực
-  ├─ Chờ lấy Connection từ pool
-  ├─ Thực thi SQL / nhận ResultSet
-  ├─ Xử lý nghiệp vụ
-  └─ Trả response
+Total API budget: 3000 ms
+  ├─ Input processing and authentication
+  ├─ Waiting for Connection from pool
+  ├─ Executing SQL / receiving ResultSet
+  ├─ Business processing
+  └─ Returning response
 ```
 
-Không nhất thiết các mốc đều là phần cộng tuần tự tuyệt đối: có thể có thao tác song song, hủy giữa chừng, retries hoặc quy tắc timeout khác nhau. Dù vậy, các giới hạn phải **tương thích với deadline tổng** của request, thay vì cấu hình độc lập không có ngân sách.
+Milestones are not necessarily strictly additive in sequence: there may be parallel operations, mid-flight cancellation, retries, or different timeout rules. Even so, limits must be **compatible with the overall request deadline**, rather than configured independently without a budget.
 
-Một ví dụ **minh họa, không phải giá trị mặc định khuyến nghị**:
+An **illustrative example, not recommended default values**:
 
-| Thành phần | Ngân sách thử nghiệm | Mục tiêu |
+| Component | Test Budget | Objective |
 | --- | ---: | --- |
-| Borrow/acquire | 300 ms | Không giữ request chờ pool quá lâu khi đang nghẽn |
-| Query chính | 1.500 ms | Có đủ thời gian cho SQL trong điều kiện bình thường |
-| Xử lý khác và dự phòng | 1.200 ms | Phù hợp tổng request 3.000 ms |
+| Borrow/acquire | 300 ms | Avoid holding requests waiting on the pool too long during congestion |
+| Main query | 1,500 ms | Provide enough time for SQL under normal conditions |
+| Other processing and buffer | 1,200 ms | Fit within the 3,000 ms total request |
 
-Đây là cách chia ngân sách phục vụ thảo luận; trên sản phẩm thật phải hiệu chỉnh theo p95/p99, hành vi timeout của driver và chi phí retry. `Statement.setQueryTimeout(...)` dùng **giây**, nên không thể áp thẳng giá trị 1.500 ms bằng phương thức đó nếu driver không có cơ chế timeout chi tiết hơn. Ngoài ra, timeout câu SQL **không phải deadline tổng cho transaction**.
+This is a budget breakdown for discussion; in production, calibrate against p95/p99, driver timeout behavior, and retry costs. `Statement.setQueryTimeout(...)` uses **seconds**, so you cannot directly apply 1,500 ms via that method unless the driver offers finer-grained timeouts. Furthermore, a SQL statement timeout **is not an overall deadline for a transaction**.
 
-Lỗi thiết kế thường gặp là chỉ đặt timeout mượn ngắn, trong khi phần lớn thời gian connection bị giữ trong một transaction dài hoặc trên truy vấn thiếu index. Hãy quản lý cả **thời gian mượn**, **thời gian sử dụng** và **thời gian tạo mới**.
+A common design mistake is setting only a short borrow timeout while most of the time connections are held inside a long transaction or on a query missing an index. Manage **borrow time**, **usage time**, and **creation time** together.
 
-## 9. Dùng số liệu pool để tìm đúng nút thắt
+## 9. Using Pool Metrics to Find the Right Bottleneck
 
-Các metric hữu ích, nếu pool cung cấp:
+Useful metrics, if provided by the pool:
 
-| Metric | Diễn giải | Dấu hiệu cần xem |
+| Metric | Interpretation | Signal to Watch |
 | --- | --- | --- |
-| `active` / `in-use` | Kết nối đang được giữ bởi ứng dụng | Duy trì gần `maximumPoolSize` trong thời gian dài |
-| `idle` / `available` | Kết nối sẵn sàng cấp phát | Liên tục bằng 0 khi tải cao |
-| `pending` / `waiting threads` | Yêu cầu đang chờ mượn | Tăng nhanh hoặc kéo dài theo tải |
-| Acquisition duration p50/p95/p99 | Độ trễ lấy kết nối | Đuôi p99 cao khi SQL chậm hoặc pool đầy |
-| Borrow timeout count | Số lần chờ vượt giới hạn | Tăng khi backlog, connection creation lỗi hoặc pool cạn |
-| Physical creation duration | Thời gian mở kết nối vật lý | Tăng khi DNS/TCP/TLS/auth hoặc server chậm |
-| Creation failures | Tạo kết nối mới bị lỗi | Kiểm tra mã SQLState/vendor, mạng và giới hạn DB |
-| Validation failures/duration | Connection hỏng hoặc kiểm tra kéo dài | Xem idle timeout mạng, health và lifetime |
-| Connection usage/hold duration | Thời gian từ mượn đến trả | Đuôi dài chỉ ra SQL/transaction/connection leak |
-| Pool size / max/min | Số kết nối pool duy trì | So sánh với giới hạn server và số instance |
+| `active` / `in-use` | Connections currently held by the application | Remains near `maximumPoolSize` for extended periods |
+| `idle` / `available` | Connections ready for allocation | Continuously 0 under high load |
+| `pending` / `waiting threads` | Requests waiting to borrow | Rises rapidly or stays elevated with load |
+| Acquisition duration p50/p95/p99 | Connection acquisition latency | High p99 tail when SQL is slow or pool is full |
+| Borrow timeout count | Number of waits exceeding limit | Rises during backlogs, connection creation errors, or pool exhaustion |
+| Physical creation duration | Time to open physical connections | Rises when DNS/TCP/TLS/auth or server is slow |
+| Creation failures | New connection creation failures | Check SQLState/vendor codes, network, and DB limits |
+| Validation failures/duration | Broken connections or prolonged checks | Inspect network idle timeouts, health, and lifetime |
+| Connection usage/hold duration | Time from borrow to return | Long tail points to SQL/transactions/connection leaks |
+| Pool size / max/min | Connections maintained by the pool | Compare against server limits and instance count |
 
-**Đừng chỉ nhìn giá trị trung bình.** Một pool có thời gian mượn trung bình 5 ms vẫn có thể có p99 = 2 giây vì một nhóm request bị chặn trong những thời điểm tải cao. Cần giữ cả histogram/percentiles và đánh dấu thời điểm pool gần đạt max.
+**Do not look only at averages.** A pool with a 5 ms average borrow time can still have p99 = 2 seconds because a batch of requests gets blocked during load peaks. Keep histograms/percentiles and mark when the pool nears max.
 
-Nếu metrics của pool cho thấy borrow timeout tăng nhưng physical creation duration ổn định và pool đang full, hướng điều tra khác hẳn tình huống creation failures tăng khi pool còn nhiều chỗ.
+If pool metrics show borrow timeouts rising while physical creation duration is steady and the pool is full, the investigation path is completely different from creation failures rising while the pool still has plenty of room.
 
-### Một nguyên tắc ước lượng quy mô pool
+### A Rule of Thumb for Pool Sizing
 
-Trong trạng thái tải **ổn định**, theo Little's Law:
+In a **steady** load state, by Little's Law:
 
 ```text
-Số kết nối đang được sử dụng trung bình
-    ≈ tốc độ các lượt mượn thành công (lượt/giây)
-      × thời gian giữ kết nối trung bình (giây)
+Average connections in use
+    ≈ rate of successful borrows (borrows/second)
+      × average connection hold time (seconds)
 ```
 
-Ví dụ `200 lượt mượn/giây` và mỗi lượt giữ connection trung bình `0,05 giây` thì mức sử dụng trung bình xấp xỉ `10 kết nối`. Đây **không phải khuyến nghị đặt maximumPoolSize = 10**: tải có đỉnh, phân phối thời gian giữ có đuôi dài, số request song song có thể tăng mạnh và giới hạn throughput database cũng phải xét.
+For example, `200 borrows/second` with each borrow holding a connection for an average of `0.05 seconds` yields an average usage of approximately `10 connections`. This is **not a recommendation to set maximumPoolSize = 10**: load has peaks, hold-time distributions have long tails, concurrent requests can surge, and database throughput limits must also be considered.
 
-Quan trọng hơn, **tăng pool vô hạn không làm database nhanh hơn**. Nếu có 12 instance ứng dụng, mỗi instance tối đa 20 connection, tổng tiềm năng là `12 × 20 = 240` kết nối vật lý. Cần cộng cả ứng dụng khác, job và kết nối quản trị so với `max_connections` hay giới hạn phiên thực của server. Đặt mỗi pool quá lớn có thể làm database cạn tài nguyên hoặc tăng tranh chấp lock.
+More importantly, **increasing the pool indefinitely does not make the database faster**. With 12 application instances, each having up to 20 connections, the potential total is `12 × 20 = 240` physical connections. Other applications, jobs, and admin connections must be added and compared against `max_connections` or the server's actual session limit. Sizing each pool too large can exhaust database resources or increase lock contention.
 
-Thường nên tìm và giảm **thời gian giữ connection** trước khi tăng giới hạn. Một số thao tác giúp giảm thời gian giữ: chỉ mượn kết nối khi sắp làm SQL, tránh chờ HTTP/API bên ngoài trong transaction, dùng batch phù hợp, thêm index cho query chậm và đóng kết nối đúng scope.
+It is usually better to identify and reduce **connection hold time** before raising limits. Ways to reduce hold time include: only borrowing connections right before SQL work, avoiding external HTTP/API waits inside transactions, using appropriate batching, adding indexes for slow queries, and closing connections in the proper scope.
 
-## 10. `Connection.close()` và kết nối bị giữ lâu
+## 10. `Connection.close()` and Long-Held Connections
 
-Với `DataSource` có pool, `Connection.close()` thường là điểm trả **quyền sử dụng**. `close()` không nhất thiết đóng socket vật lý và cũng **không thay thế commit/rollback** của một transaction đang mở.
+With a pooled `DataSource`, `Connection.close()` is typically the point of returning **usage rights**. `close()` does not necessarily close the physical socket and **does not replace `commit/rollback`** of an open transaction.
 
-Ví dụ một phương thức CRUD đúng phạm vi:
+Example of a properly scoped CRUD method:
 
 ```java
 public int updateEmail(
@@ -472,25 +472,25 @@ public int updateEmail(
 }
 ```
 
-`try-with-resources` bảo đảm đóng statement và connection khi rời scope, kể cả khi `executeUpdate()` ném `SQLException`. Nếu tầng service cần dùng **một transaction qua nhiều DAO**, service phải giữ `Connection` và tự quản lý `commit()`/`rollback()`; DAO khi đó nhận connection từ bên gọi và không tự đóng connection đó.
+`try-with-resources` guarantees closing statement and connection when leaving scope, even if `executeUpdate()` throws `SQLException`. If the service layer needs **one transaction across multiple DAOs**, the service must hold the `Connection` and manage `commit()`/`rollback()` itself; the DAO then receives the connection from the caller and does not close that connection itself.
 
-### Connection leak khác connection bận hợp lệ
+### Connection Leaks vs. Validly Busy Connections
 
-Không phải mọi kết nối `active` lâu đều bị leak:
+Not every long-`active` connection is leaked:
 
-- **Giữ hợp lệ:** transaction đang chạy truy vấn nặng hoặc bị chờ khóa; có hoạt động và sẽ trả connection khi hoàn thành.
-- **Giữ quá lâu do thiết kế:** đã lấy connection nhưng đang chờ gọi API khác hoặc thao tác người dùng; connection không cần thiết ở thời điểm đó.
-- **Leak:** một nhánh thực thi không gọi `close()`/không kết thúc scope, khiến kết nối không được trả dù công việc đã xong.
+- **Valid hold:** a transaction running a heavy query or waiting on a lock; it is active and will return the connection upon completion.
+- **Excessive hold by design:** a connection was acquired, but the thread is waiting on another API call or user action; the connection is not needed at that moment.
+- **Leak:** an execution path fails to call `close()`/exit scope, preventing the connection from being returned even after work is done.
 
-Pool có thể có chức năng phát hiện “mượn quá lâu”, nhưng **đó là tín hiệu nghi vấn, không tự chứng minh leak**. Cần đối chiếu log thời điểm mượn/trả, thread stack, SQL đang chạy, transaction đang chờ và metric hold duration.
+A pool may have “borrowed too long” detection, but **that is a warning signal, not self-sufficient proof of a leak**. Cross-check borrow/return timestamps in logs, thread stacks, running SQL, waiting transactions, and hold-duration metrics.
 
-Cũng không nên tự viết `finally { connection.close(); }` chồng chéo với `try-with-resources` rồi đóng nhầm một connection do tầng khác sở hữu.
+Nor should you write `finally { connection.close(); }` overlapping with `try-with-resources` or accidentally close a connection owned by another layer.
 
-## 11. Phân loại lỗi: timeout mượn không phải SQL timeout
+## 11. Classifying Errors: Borrow Timeout Is Not SQL Timeout
 
-Một lời gọi `getConnection()` có thể ném `SQLException`. Pool có thể bọc nguyên nhân trong `SQLTransientConnectionException` hoặc một loại khác; driver có thể báo lỗi kết nối với SQLState class `08`. Không nên suy từ **một lớp ngoại lệ** rằng lỗi chắc chắn là “pool đã đầy” hoặc “TCP connect timeout”.
+A `getConnection()` call can throw `SQLException`. A pool may wrap the cause in `SQLTransientConnectionException` or another type; a driver may report connection errors with SQLState class `08`. Do not infer from **a single exception class** that the error is definitely “pool full” or “TCP connect timeout.”
 
-Ví dụ chẩn đoán có giới hạn:
+Bounded diagnostic example:
 
 ```java
 import java.sql.SQLException;
@@ -511,89 +511,89 @@ public static void describeConnectionFailure(SQLException failure) {
 }
 ```
 
-Hãy kết hợp:
+Combine:
 
-- **Loại và thời điểm lỗi:** xảy ra khi `getConnection()`, `executeQuery()`, `commit()` hay `close()`?
-- **Message/SQLState/vendor code:** dùng trong log nội bộ đã kiểm soát, đối chiếu tài liệu pool/driver; không dựa duy nhất vào một chuỗi lỗi.
-- **Metric pool:** pending, active, idle, borrow timeout, creation failure.
-- **Metric DB/network:** thời gian handshake, kết nối bị từ chối, giới hạn session, CPU/lock, DNS/TLS.
-- **Request/transaction trace:** connection bị giữ lâu vì SQL hay vì việc khác?
+- **Error type and timing:** did it occur during `getConnection()`, `executeQuery()`, `commit()`, or `close()`?
+- **Message/SQLState/vendor code:** use in controlled internal logs, cross-check pool/driver documentation; do not rely solely on one error string.
+- **Pool metrics:** pending, active, idle, borrow timeouts, creation failures.
+- **DB/network metrics:** handshake time, refused connections, session limits, CPU/locks, DNS/TLS.
+- **Request/transaction traces:** was the connection held long due to SQL or something else?
 
-**Đừng tự retry toàn bộ nghiệp vụ chỉ vì getConnection timeout.** Nếu lỗi xảy ra **trước khi nhận connection và trước khi chạy bất kỳ SQL nào trong nghiệp vụ**, việc thử lại ở tầng request có thể được cân nhắc với giới hạn và backoff. Nhưng nếu cùng nghiệp vụ đã có tác động ở các hệ thống khác, hoặc `getConnection()` xảy ra ở giữa chuỗi thao tác, vẫn phải kiểm tra idempotency và ranh giới transaction. Lỗi kết nối sau `INSERT`/`COMMIT` có thể để lại kết quả không rõ ràng, không được gửi lại lệnh ghi mù quáng.
+**Do not automatically retry an entire business operation just because of a getConnection timeout.** If the error happened **before receiving a connection and before running any SQL in the business flow**, request-level retry with limits and backoff can be considered. However, if the same business operation already produced side effects in other systems, or `getConnection()` occurred mid-sequence, you must still verify idempotency and transaction boundaries. A connection error after `INSERT`/`COMMIT` can leave an indeterminate result; write commands must not be blindly resent.
 
-## 12. Kịch bản kiểm thử để tách hai loại thời gian
+## 12. Test Scenarios to Separate the Two Times
 
-Dùng cơ sở dữ liệu **thử nghiệm**, không làm các thao tác phá kết nối hoặc giữ connection cố ý trên môi trường sản phẩm.
+Use a **test** database; never break connections or hold connections intentionally in production.
 
-### Kịch bản A — cạn pool nhưng DB kết nối tốt
+### Scenario A — Pool Exhaustion While DB Connects Well
 
-1. Cấu hình pool có `maximumPoolSize = 2`, borrow timeout ngắn và workload thử nghiệm nhỏ.
-2. Dùng hai luồng mượn hai connection rồi giữ chúng qua một cơ chế đồng bộ như `CountDownLatch`, **không chạy SQL làm chậm database**.
-3. Ở luồng thứ ba, đo thời gian `dataSource.getConnection()`.
-4. Kiểm tra: active = 2, idle = 0, pending tăng; luồng thứ ba chờ hoặc nhận lỗi borrow timeout.
-5. Cho một luồng trả connection; kiểm tra luồng thứ ba có nhận connection không.
+1. Configure a pool with `maximumPoolSize = 2`, a short borrow timeout, and a small test workload.
+2. Use two threads to borrow two connections and hold them via a synchronization primitive like `CountDownLatch`, **without running SQL that slows down the database**.
+3. On a third thread, time `dataSource.getConnection()`.
+4. Verify: active = 2, idle = 0, pending increases; the third thread waits or receives a borrow timeout error.
+5. Let one thread return its connection; verify whether the third thread receives a connection.
 
-**Kỳ vọng:** tạo kết nối vật lý không phải nút thắt trong kịch bản này; pool đơn giản là không có connection rảnh. Không cần làm hỏng mạng để tái hiện.
+**Expectation:** physical connection creation is not the bottleneck in this scenario; the pool simply has no idle connections. No network disruption is needed to reproduce this.
 
-### Kịch bản B — tạo kết nối mới chậm
+### Scenario B — Slow New Connection Creation
 
-1. Khởi tạo pool thử nghiệm với số kết nối tối thiểu thấp và cho phép tạo thêm.
-2. Đo latency tạo connection từ metric pool hoặc phép thử driver trực tiếp.
-3. Trong môi trường mô phỏng mạng được phép, áp dụng độ trễ DNS/TCP/TLS hoặc dùng một endpoint thử nghiệm có hành vi chậm đã kiểm soát.
-4. Ghi nhận `getConnection()`, metric creation, lỗi và trạng thái active/idle/pending.
-5. Phân biệt request đang đợi pool **tạo kết nối** với request đang đợi **kết nối đã mượn được trả lại**.
+1. Initialize a test pool with a low minimum connection count and allow creating more.
+2. Measure connection creation latency from pool metrics or a direct driver test.
+3. In a permitted network simulation environment, inject DNS/TCP/TLS latency or use a test endpoint with controlled slow behavior.
+4. Record `getConnection()`, creation metrics, errors, and active/idle/pending states.
+5. Distinguish requests waiting for the pool to **create a connection** from requests waiting for **a borrowed connection to be returned**.
 
-Không thực hiện thử nghiệm làm gián đoạn DB của người dùng khác. Nếu không có quyền mô phỏng mạng, chỉ so sánh thời gian cold start và warm pool trong môi trường dành riêng cho thử nghiệm, không suy kết luận quá rộng.
+Do not run tests that disrupt databases used by others. If you lack permission to simulate network delays, simply compare cold-start and warm-pool times in a dedicated test environment without overgeneralizing.
 
-### Kịch bản C — SQL chậm làm pool bị nghẽn gián tiếp
+### Scenario C — Slow SQL Indirectly Bottlenecking the Pool
 
-1. Lặp một câu SQL chậm có kiểm soát hoặc tạo lock wait trong DB thử nghiệm.
-2. Đo `jdbc.acquire.*` và `jdbc.sql.phase` như ví dụ phần 5.
-3. Quan sát connection hold duration, active và pending tăng.
-4. Khắc phục query hoặc giảm thời gian giữ connection, chạy lại.
-5. So sánh với phương án chỉ tăng borrow timeout để thấy vấn đề gốc có thực sự được giải quyết hay không.
+1. Repeat a controlled slow SQL query or induce a lock wait in the test DB.
+2. Measure `jdbc.acquire.*` and `jdbc.sql.phase` as in the section 5 example.
+3. Observe connection hold duration, active, and pending increasing.
+4. Fix the query or reduce connection hold time and rerun.
+5. Compare against only increasing borrow timeout to see whether the root issue is truly resolved.
 
-### Kịch bản D — validation sau thời gian idle
+### Scenario D — Validation After Idle Period
 
-1. Tạo connection trong pool rồi để idle theo chính sách thử nghiệm.
-2. Chỉ khi có môi trường riêng, cấu hình DB/network đóng phiên idle hoặc mô phỏng một kết nối không hợp lệ.
-3. Quan sát validation failures và thời gian thay thế kết nối.
-4. Đối chiếu với borrow latency trước và sau khi pool thay connection.
-5. Điều chỉnh validation/keepalive/lifetime theo tài liệu của pool và DB, không đặt timeout quá nhỏ theo suy đoán.
+1. Create connections in the pool and let them sit idle according to test policy.
+2. Only in an isolated environment, configure the DB/network to close idle sessions or simulate an invalid connection.
+3. Observe validation failures and connection replacement time.
+4. Compare borrow latency before and after the pool replaces the connection.
+5. Tune validation/keepalive/lifetime per pool and DB documentation without guessing overly tiny timeouts.
 
-### Bảng kết quả cần ghi
+### Results Table to Record
 
-| Kịch bản | Active | Idle | Pending | Creation duration | Acquire duration | Nhận định |
+| Scenario | Active | Idle | Pending | Creation duration | Acquire duration | Assessment |
 | --- | ---: | ---: | ---: | --- | --- | --- |
-| Pool full | Gần max | 0 | Tăng | Bình thường/không tạo | Cao hoặc timeout | Nghẽn quyền mượn |
-| Tạo kết nối chậm | Chưa đạt max | Ít | Có thể tăng | Cao/lỗi | Có thể cao | Nút thắt driver/network/DB |
-| SQL giữ connection lâu | Tăng dần | Giảm | Tăng khi full | Có thể bình thường | Cao ở request sau | Nút thắt thời gian sử dụng |
-| Validation lỗi | Thay đổi | Có thể giảm | Có thể tăng | Thêm lần tạo thay thế | Dao động | Kết nối idle không còn hợp lệ |
+| Pool full | Near max | 0 | Rising | Normal/no creation | High or timeout | Borrow-right bottleneck |
+| Slow connection creation | Below max | Low | May rise | High/errors | May be high | Driver/network/DB bottleneck |
+| SQL holds connection long | Rising steadily | Falling | Rises when full | May be normal | High on later requests | Usage-duration bottleneck |
+| Validation failure | Fluctuates | May drop | May rise | Extra replacement creations | Fluctuates | Idle connection no longer valid |
 
-Đây là các mẫu **định tính**, không phải kết quả benchmark. Những metric có sẵn và ranh giới đo phụ thuộc pool; hãy lưu tên pool, phiên bản, cấu hình, đặc tính SQL, quy mô tải và thời gian thử.
+These are **qualitative** patterns, not benchmark results. Available metrics and measurement boundaries depend on the pool; record pool name, version, configuration, SQL characteristics, load scale, and test duration.
 
-## 13. Cách xử lý sự cố theo triệu chứng
+## 13. Troubleshooting by Symptom
 
-| Triệu chứng ở ứng dụng | Điều nên xem đầu tiên | Hướng xử lý ban đầu |
+| Application Symptom | What to Check First | Initial Action Direction |
 | --- | --- | --- |
-| `getConnection()` thường timeout khi tải cao | `active` gần max, `idle=0`, `pending` tăng | Tìm SQL/transaction chậm, leak, thời gian giữ kết nối, sizing |
-| Lần gọi đầu chậm, sau đó ổn | Cold start, tạo idle, TLS/auth và pool initialization | Điều chỉnh startup/warm-up phù hợp, đo connection creation |
-| Connection creation errors nhiều | DB session limit, DNS/TCP/TLS/auth, driver, firewall | Kiểm tra kết nối mạng và giới hạn DB, sửa nguyên nhân |
-| Borrow latency cao dù không full | Validation, kết nối bị thay, lock nội bộ pool, scheduling | Xem validation failures, metrics của pool và JVM |
-| Timeout tăng sau một đợt SQL chậm | Query latency, lock wait, connection hold | Tối ưu SQL, chỉ mục, transaction, kiểm tra nghẽn database |
-| Vừa tăng max pool thì DB chậm hơn | Tổng connections trên các replica, DB CPU/memory/lock | Kiểm tra giới hạn DB, giảm cạnh tranh, giới hạn tải |
-| Chỉ một số request chậm ở p99 | Queue spikes, hold tail latency, GC pause | So sánh traces/metrics cùng thời điểm, không chỉ average |
-| Lỗi khi database failover | Kết nối cũ bị ngắt, validation/creation failures | Chính sách eviction/reconnect, retry nghiệp vụ có điều kiện |
+| `getConnection()` often times out under high load | `active` near max, `idle=0`, `pending` rising | Find slow SQL/transactions, leaks, connection hold times, sizing |
+| First call slow, then stable | Cold start, idle creation, TLS/auth, and pool initialization | Adjust startup/warm-up appropriately, measure connection creation |
+| Many connection creation errors | DB session limit, DNS/TCP/TLS/auth, driver, firewall | Check network connectivity and DB limits, fix root cause |
+| High borrow latency even when not full | Validation, connection replacement, internal pool locks, scheduling | Inspect validation failures, pool and JVM metrics |
+| Timeouts rise after a burst of slow SQL | Query latency, lock waits, connection hold | Optimize SQL, indexes, transactions, check DB bottlenecks |
+| DB slows down right after increasing max pool | Total connections across replicas, DB CPU/memory/locks | Check DB limits, reduce contention, throttle load |
+| Only some requests slow at p99 | Queue spikes, hold tail latency, GC pauses | Compare traces/metrics at the same timestamp, not just averages |
+| Errors during database failover | Old connections dropped, validation/creation failures | Eviction/reconnect policy, conditional business retries |
 
-Khi database đã đến giới hạn CPU, IO hoặc số phiên, nâng `maximumPoolSize` có thể làm **tăng** tranh chấp và thời gian chờ. Khi SQL giữ connection quá lâu, nâng borrow timeout có thể làm request tồn tại lâu hơn trong hàng đợi. Khi driver không tới được DB, nâng borrow timeout cũng không sửa được cấu hình mạng.
+When the database has reached its CPU, I/O, or session limit, raising `maximumPoolSize` can **increase** contention and wait times. When SQL holds connections too long, raising borrow timeout can make requests stay in the queue longer. When the driver cannot reach the DB, raising borrow timeout also does not fix network configuration.
 
-**Thứ tự điều tra hợp lý:** xác định **lỗi nằm ở acquire hay SQL**, xem pool có đầy hay không, xem physical creation/validation có chậm hoặc lỗi không, rồi mới quyết định thay đổi cấu hình timeout hoặc kích thước pool.
+**Logical investigation order:** determine whether **the fault is in acquire or SQL**, check if the pool is full, check if physical creation/validation is slow or failing, and only then decide to change timeout or pool size settings.
 
-## 14. Bài tập thiết kế và câu hỏi tự kiểm tra
+## 14. Design Exercises and Self-Check Questions
 
-### Bài tập 1: phân biệt số đo
+### Exercise 1: Distinguish Measurements
 
-Giả sử hệ thống ghi được:
+Suppose a system records:
 
 ```text
 getConnection latency: 1900 ms
@@ -603,43 +603,43 @@ pool idle: 0
 pool pending: 24
 ```
 
-Giải thích tại sao dữ liệu này nghiêng về **chờ mượn do pool bận** hơn là “driver tạo kết nối mất 1900 ms”. Nêu các metric cần xem tiếp để xác định vì sao 16 connection bị giữ lâu.
+Explain why this data points toward **borrow waiting due to a busy pool** rather than “the driver takes 1900 ms to create a connection.” List the metrics to examine next to determine why 16 connections are held so long.
 
-### Bài tập 2: cold start và tạo kết nối
+### Exercise 2: Cold Start and Connection Creation
 
-Trong một lần khởi động, `getConnection()` mất 700 ms, pool mới có 0 idle và số đo creation gần 600 ms. Sau warm-up, acquire chỉ 2 ms. Xác định phần nào thuộc việc thiết lập physical connection và vì sao không thể dùng latency cold start làm ngưỡng cho mọi request.
+During a startup, `getConnection()` takes 700 ms, the fresh pool has 0 idle, and creation measurements are near 600 ms. After warm-up, acquire is only 2 ms. Identify which part belongs to establishing the physical connection and why cold-start latency cannot be used as the threshold for every request.
 
-### Bài tập 3: ngân sách timeout
+### Exercise 3: Timeout Budget
 
-Một API có deadline 2 giây, SQL p95 khoảng 900 ms, còn có thêm xử lý nghiệp vụ và gọi API khác. Hãy đề xuất mức borrow timeout ban đầu **có ngân sách**, nêu giả định về phần dự phòng và cách kiểm chứng bằng p95/p99. Giải thích vì sao `setLoginTimeout(2)` không chắc đặt giới hạn chờ mượn pool thành 2 giây.
+An API has a 2-second deadline, SQL p95 is around 900 ms, plus additional business processing and another API call. Propose an initial **budgeted** borrow timeout, state assumptions about reserve margin, and how to verify via p95/p99. Explain why `setLoginTimeout(2)` does not reliably set the pool borrow wait limit to 2 seconds.
 
-### Bài tập 4: tổng số kết nối
+### Exercise 4: Total Connection Count
 
-Hệ thống có 8 replica, mỗi replica `maximumPoolSize = 25`. Database cho phép tối đa 220 phiên đồng thời, trong đó job và công cụ quản trị cũng cần kết nối. Tính **trần kết nối tiềm năng** của ứng dụng: `8 × 25 = 200`, rồi giải thích tại sao giá trị ấy có thể không để đủ headroom cho hệ thống.
+A system has 8 replicas, each with `maximumPoolSize = 25`. The database allows at most 220 concurrent sessions, which jobs and admin tools also need connections from. Calculate the application's **potential connection ceiling**: `8 × 25 = 200`, then explain why that value may not leave enough headroom for the system.
 
-### Bài tập 5: kịch bản retry
+### Exercise 5: Retry Scenarios
 
-Một request nhận borrow timeout **trước khi thực thi SQL**, còn request khác gặp lỗi kết nối **ngay sau khi gửi lệnh INSERT**. So sánh độ an toàn của retry ở hai trường hợp; nêu yêu cầu idempotency và đối soát khi kết quả câu lệnh ghi chưa xác định.
+One request receives a borrow timeout **before executing SQL**, while another request encounters a connection error **immediately after sending an INSERT command**. Compare retry safety in both cases; state idempotency and reconciliation requirements when the write statement outcome is indeterminate.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Pool đã đạt `maximumPoolSize` và tất cả connection đang active. Connect timeout của driver có giúp request đang chờ mượn được cấp phát nhanh hơn không?
-- Một lời gọi `DataSource.getConnection()` chậm có chứng minh physical connection creation chậm không?
-- Vì sao `setLoginTimeout()` và thuộc tính borrow timeout của pool không phải cùng API?
-- Pool có `pending=0` nhưng thỉnh thoảng acquire latency cao. Những nguyên nhân nào ngoài queue wait cần kiểm tra?
-- Khi có nhiều replica ứng dụng, tại sao cần tính **tổng** kích thước các pool trước khi tăng từng pool?
-- Vì sao metric thời gian giữ connection đôi khi hữu ích hơn chỉ đo thời gian thực thi SQL?
-- Lỗi `SQLException` trong `getConnection()` có đủ để kết luận là pool hết connection không?
+- A pool has reached `maximumPoolSize` and all connections are active. Does the driver's connect timeout help waiting requests get allocated faster?
+- Does a slow `DataSource.getConnection()` call prove physical connection creation is slow?
+- Why are `setLoginTimeout()` and a pool's borrow timeout property not the same API?
+- A pool has `pending=0` yet occasionally shows high acquire latency. What causes other than queue wait need to be checked?
+- When there are multiple application replicas, why must you calculate the **sum** of pool sizes before increasing individual pools?
+- Why is the connection hold time metric sometimes more useful than measuring SQL execution time alone?
+- Is a `SQLException` in `getConnection()` enough to conclude the pool is out of connections?
 
-## 15. Tổng kết các nguyên tắc
+## 15. Summary of Principles
 
-1. **Borrow/acquisition là quá trình xin quyền sử dụng kết nối từ pool.** Đo thời gian từ `DataSource.getConnection()` đến lúc nhận connection hoặc lỗi.
-2. **Connection creation là việc tạo phiên kết nối vật lý.** Nó có thể gồm DNS, TCP, TLS, xác thực và setup session; không nhất thiết xảy ra trong mỗi lần mượn.
-3. **Hai khoảng thời gian liên quan nhưng không đồng nhất.** Pool có thể chờ trả kết nối, tạo connection nền, validation hoặc retry; độ trễ `getConnection()` là số tổng hợp.
-4. **Phân biệt chính xác các timeout.** Borrow timeout do pool định nghĩa; connect/login timeout, validation timeout và query timeout có phạm vi khác nhau và đơn vị khác nhau.
-5. **Đọc metrics theo bối cảnh.** Active/idle/pending, connection creation failures, acquisition p99 và hold duration giúp biết pool nghẽn vì tải, mạng hay SQL.
-6. **Giảm thời gian giữ kết nối trước khi tăng pool vô hạn.** Tối ưu query, transaction, đảm bảo `close()`, và tính tổng kết nối giữa mọi replica với giới hạn server.
-7. **Không retry thao tác ghi khi trạng thái chưa rõ.** Cần transaction, idempotency, đối soát và chính sách retry phù hợp.
-8. **Kiểm thử trên pool và driver đang triển khai.** Không suy từ tên thuộc tính hoặc một phép đo trung bình rằng mọi trường hợp hành xử giống nhau.
+1. **Borrow/acquisition is the process of requesting connection usage rights from the pool.** Time from `DataSource.getConnection()` until receiving a connection or an error.
+2. **Connection creation is building a physical connection session.** It may include DNS, TCP, TLS, authentication, and session setup; it does not necessarily occur on every borrow.
+3. **The two intervals are related but not identical.** The pool may wait for a returned connection, create connections in the background, validate, or retry; `getConnection()` latency is an aggregate number.
+4. **Distinguish timeouts accurately.** Borrow timeout is pool-defined; connect/login timeout, validation timeout, and query timeout have different scopes and different units.
+5. **Read metrics in context.** Active/idle/pending, connection creation failures, acquisition p99, and hold duration show whether the pool is bottlenecked by load, network, or SQL.
+6. **Reduce connection hold time before increasing the pool indefinitely.** Optimize queries, transactions, ensure `close()`, and sum connections across all replicas against server limits.
+7. **Do not retry write operations when state is unknown.** Use transactions, idempotency, reconciliation, and appropriate retry policies.
+8. **Test on the deployed pool and driver.** Do not infer from property names or a single average measurement that all cases behave identically.
 
-**Kết luận:** một lỗi “không lấy được connection” trong JDBC có thể bắt nguồn từ **hàng đợi mượn** hoặc **quá trình tạo/kiểm tra kết nối**, cũng có thể là hệ quả gián tiếp của SQL giữ kết nối quá lâu. Muốn xử lý đúng, cần tách các đồng hồ đo, hiểu quyền sở hữu `Connection` và quan sát cả pool, driver lẫn database trước khi đổi timeout hoặc kích thước pool.
+**Conclusion:** a “failed to obtain connection” error in JDBC can stem from the **borrow queue** or **connection creation/validation**, or it can be an indirect consequence of SQL holding connections too long. To handle it properly, separate the timers, understand `Connection` ownership, and inspect the pool, driver, and database together before changing timeouts or pool sizes.

@@ -1,8 +1,8 @@
-# Đồng bộ hai phía mà không tạo vòng gọi hoặc cập nhật thừa trong Hibernate
+# Synchronizing Both Sides Without Infinite Loops or Redundant Updates in Hibernate
 
-## 1. Vấn đề của liên kết hai chiều
+## 1. The bidirectional association problem
 
-Trong Hibernate, quan hệ hai chiều (*bidirectional association*) cho phép đi từ entity A sang entity B và ngược lại. Ví dụ, một `Department` chứa nhiều `Employee`; mỗi `Employee` lại trỏ về `Department` của mình.
+In Hibernate, a bidirectional association allows navigating from entity A to entity B and back. For example, a `Department` contains many `Employee`s; each `Employee` in turn points back to its `Department`.
 
 ```java
 class Department {
@@ -14,22 +14,22 @@ class Employee {
 }
 ```
 
-Hai field này là **hai biểu diễn Java của cùng một liên kết nghiệp vụ**. Một thay đổi hợp lệ phải giữ chúng nhất quán:
+These two fields are **two Java representations of the same business link**. A valid modification must keep them consistent:
 
 ```text
 employee.getDepartment() == department
 
-                ⇕ tương ứng
+                ⇕ corresponds to
 
 department.getEmployees().contains(employee)
 ```
 
-Nếu chỉ sửa một phía, object graph trong bộ nhớ có thể mâu thuẫn: nhân viên trỏ tới phòng ban A trong khi collection của phòng ban B vẫn chứa nhân viên đó. Trong một số trường hợp, thay đổi phía sai còn **không làm Hibernate cập nhật khóa ngoại** trong database.
+If you modify only one side, the in-memory object graph can become contradictory: an employee points to department A while department B's collection still contains that employee. In some cases, mutating the wrong side even **fails to make Hibernate update the foreign key** in the database.
 
-Một sai lầm khác là viết hai phương thức cùng gọi lại nhau:
+Another mistake is writing two methods that call each other:
 
 ```java
-// MINH HỌA SAI: hai phương thức gọi qua lại vô hạn.
+// WRONG ILLUSTRATION: two methods calling each other infinitely.
 class Department {
     void addEmployee(Employee employee) {
         employees.add(employee);
@@ -45,18 +45,18 @@ class Employee {
 }
 ```
 
-Lời gọi `department.addEmployee(employee)` đi vào `employee.setDepartment(department)` rồi quay lại `department.addEmployee(employee)` không có điều kiện dừng. Kết quả có thể là `StackOverflowError`; nếu chèn nhiều lần trước khi hết stack, collection còn bị trùng phần tử.
+Calling `department.addEmployee(employee)` enters `employee.setDepartment(department)` and then returns to `department.addEmployee(employee)` with no termination condition. The result can be a `StackOverflowError`; if inserted multiple times before running out of stack, the collection also gets duplicate elements.
 
-Bài học này giải quyết đồng thời hai mục tiêu:
+This lesson addresses two goals simultaneously:
 
-1. **Đúng mô hình:** hai phía Java đồng bộ với nhau; thay đổi được thực hiện trên phía quản lý liên kết (*owning side*).
-2. **Gọn thao tác:** helper method không đệ quy vô hạn, không sửa lại trạng thái đã đúng, không sinh thêm association hay thao tác SQL không cần thiết do mapping và vòng đời không phù hợp.
+1. **Correct model:** both Java sides stay synchronized with each other; changes are applied on the side managing the link (*owning side*).
+2. **Clean operations:** helper methods do not infinitely recurse, do not re-edit already-correct state, and do not create extra associations or unnecessary SQL operations caused by improper mapping and lifecycle handling.
 
-Không nên hiểu “đồng bộ hai phía” là “ghi hai lần vào database”. Với mapping hai chiều chuẩn, Hibernate chỉ cần **một phía quản lý dữ liệu quan hệ**, trong khi phía còn lại giúp điều hướng object graph.
+Do not interpret “synchronizing both sides” as “writing twice to the database”. With standard bidirectional mapping, Hibernate only needs **one side managing relationship data**, while the other side aids object-graph navigation.
 
-## 2. Phân biệt phía sở hữu và phía nghịch đảo
+## 2. Distinguishing the owning side and the inverse side
 
-Với quan hệ một-nhiều/ nhiều-một thông thường:
+For a typical one-to-many / many-to-one relationship:
 
 ```mermaid
 flowchart LR
@@ -65,14 +65,14 @@ flowchart LR
     F["employees.department_id\nFOREIGN KEY"]
     P["departments.id\nPRIMARY KEY"]
 
-    A -.->|"Phía nghịch đảo"| B
-    B -->|"Phía sở hữu"| F
+    A -.->|"Inverse side"| B
+    B -->|"Owning side"| F
     F --> P
 ```
 
-`Employee.department` là **owning side** vì nó quản lý cột `employees.department_id`. `Department.employees` có `mappedBy = "department"` là **inverse side**; nó phản ánh liên kết từ chiều ngược lại và không sở hữu khóa ngoại.
+`Employee.department` is the **owning side** because it manages the `employees.department_id` column. `Department.employees` has `mappedBy = "department"` and is the **inverse side**; it reflects the link from the opposite direction and does not own the foreign key.
 
-Ví dụ:
+Example:
 
 ```java
 // Employee.java
@@ -85,30 +85,30 @@ private Department department;
 private List<Employee> employees = new ArrayList<>();
 ```
 
-`mappedBy` nhận **tên thuộc tính Java** `department` trên `Employee`, không phải tên cột SQL `department_id`.
+`mappedBy` takes the **Java property name** `department` on `Employee`, not the SQL column name `department_id`.
 
-| Loại quan hệ | Phía ghi liên kết | Phía đối ứng | Nơi lưu thông tin quan hệ |
+| Relationship kind | Side writing the link | Opposite side | Where relationship data is stored |
 |---|---|---|---|
-| `@OneToMany(mappedBy = "department")` / `@ManyToOne` | `Employee.department` với `@ManyToOne` | `Department.employees` | FK `employees.department_id` |
-| `@ManyToMany` hai chiều | Phía khai báo `@JoinTable`, chẳng hạn `Student.courses` | Phía có `mappedBy`, chẳng hạn `Course.students` | Bảng nối `student_course` |
-| `@OneToMany` một chiều | Collection được mapping là phía quản lý liên kết | Không có phía Java đối ứng | Tùy mapping: bảng nối hoặc FK |
-| `@OneToOne` hai chiều | Thường phía có `@JoinColumn` | Phía có `mappedBy` | FK có ràng buộc unique hoặc schema tương ứng |
+| `@OneToMany(mappedBy = "department")` / `@ManyToOne` | `Employee.department` with `@ManyToOne` | `Department.employees` | FK `employees.department_id` |
+| Bidirectional `@ManyToMany` | Side declaring `@JoinTable`, e.g., `Student.courses` | Side with `mappedBy`, e.g., `Course.students` | Join table `student_course` |
+| Unidirectional `@OneToMany` | Mapped collection is the link-managing side | No opposite Java side | Depends on mapping: join table or FK |
+| Bidirectional `@OneToOne` | Usually side with `@JoinColumn` | Side with `mappedBy` | FK with unique constraint or matching schema |
 
-Ở ví dụ một-nhiều, muốn chuyển nhân viên sang phòng ban khác thì thay đổi **`Employee.department`**. Nếu chỉ thêm employee vào `Department.employees` mà không đổi field này, database có thể vẫn giữ FK cũ.
+In the one-to-many example, to transfer an employee to another department, modify **`Employee.department`**. If you only add the employee to `Department.employees` without changing this field, the database may still retain the old FK.
 
-**Lưu ý:** “Owning side” là khái niệm quản lý mapping ORM; nó không tự định nghĩa chủ sở hữu nghiệp vụ, quyền truy cập, cascade hoặc vòng đời xóa của entity.
+**Note:** “Owning side” is an ORM mapping management concept; it does not automatically define business ownership, access permissions, cascade, or entity deletion lifecycles.
 
-## 3. Thiết kế helper method: một lối vào, thao tác nội bộ không gọi ngược
+## 3. Designing helper methods: single entry point, local operations do not call back
 
-Cách thực hành dễ kiểm soát là phân biệt:
+An easy-to-control practice distinguishes:
 
-- **Phương thức công khai** thực hiện thay đổi quan hệ hoàn chỉnh.
-- **Phương thức nội bộ** chỉ cập nhật một collection hoặc một field, **không gọi ngược** public helper.
-- **Điều kiện không đổi** (*no-op guard*) để lần gọi lặp với cùng liên kết không làm gì thêm.
+- **Public methods** that perform the complete relationship change.
+- **Internal (local) methods** that update only one collection or one field, **without calling back** into the public helper.
+- **A no-op guard** so repeated calls with the same link do nothing extra.
 
-Trong ví dụ Department–Employee, ta cho `Employee.changeDepartment(...)` chịu trách nhiệm chuyển liên kết, còn `Department.addEmployee(...)` chỉ ủy quyền vào phương thức đó.
+In the Department–Employee example, we let `Employee.changeDepartment(...)` handle shifting the link, while `Department.addEmployee(...)` simply delegates to that method.
 
-### 3.1. Entity `Department`
+### 3.1. `Department` entity
 
 ```java
 package com.example.company;
@@ -142,7 +142,7 @@ public class Department {
     private List<Employee> employees = new ArrayList<>();
 
     protected Department() {
-        // Constructor dành cho JPA.
+        // Constructor for JPA.
     }
 
     public Department(String name) {
@@ -158,7 +158,7 @@ public class Department {
     }
 
     public List<Employee> getEmployees() {
-        // Không cho caller tự ý add/remove ngoài helper.
+        // Prevent callers from calling add/remove outside helpers.
         return Collections.unmodifiableList(employees);
     }
 
@@ -173,7 +173,7 @@ public class Department {
         }
     }
 
-    // Chỉ cập nhật collection; KHÔNG gọi employee.changeDepartment().
+    // Updates only the collection; MUST NOT call employee.changeDepartment().
     void attachLocal(Employee employee) {
         for (Employee current : employees) {
             if (current == employee) {
@@ -183,7 +183,7 @@ public class Department {
         employees.add(employee);
     }
 
-    // Chỉ cập nhật collection; KHÔNG gọi employee.changeDepartment().
+    // Updates only the collection; MUST NOT call employee.changeDepartment().
     void detachLocal(Employee employee) {
         Iterator<Employee> iterator = employees.iterator();
 
@@ -197,15 +197,15 @@ public class Department {
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- `addEmployee` và `removeEmployee` là các thao tác nghiệp vụ công khai.
-- `attachLocal`/`detachLocal` là các hàm nội bộ trong cùng package; chúng **không gọi ngược** `addEmployee`/`removeEmployee` hoặc `Employee.changeDepartment`.
-- Ví dụ kiểm tra cùng **tham chiếu Java** bằng `==` để tránh phụ thuộc vào implementation của `equals/hashCode` ở bước đồng bộ object graph. Với hai entity managed trong cùng persistence context, một identity entity thường ứng với cùng một managed instance.
-- `Collections.unmodifiableList` ngăn code bên ngoài sửa trực tiếp cấu trúc collection qua getter, nhưng không làm các `Employee` bên trong trở thành immutable.
-- Cách duyệt collection này dễ hiểu, song có thể khởi tạo collection lazy lớn và tốn chi phí; phần hiệu năng được phân tích ở mục 10.
+- `addEmployee` and `removeEmployee` are the public business operations.
+- `attachLocal`/`detachLocal` are package-private internal methods; they **do not call back** to `addEmployee`/`removeEmployee` or `Employee.changeDepartment`.
+- The example checks **Java reference identity** with `==` to avoid relying on `equals/hashCode` implementations during object-graph sync. For two managed entities in the same persistence context, one entity identity usually corresponds to the same managed instance.
+- `Collections.unmodifiableList` stops external code from directly mutating collection structure through the getter, though it does not make the `Employee`s inside immutable.
+- Iterating the collection like this is easy to follow, though it can initialize large lazy collections and incur high cost; performance is analyzed in Section 10.
 
-### 3.2. Entity `Employee`: phía sở hữu thực sự đổi FK
+### 3.2. `Employee` entity: the owning side that actually changes the FK
 
 ```java
 package com.example.company;
@@ -233,7 +233,7 @@ public class Employee {
     @Column(name = "full_name", nullable = false, length = 120)
     private String fullName;
 
-    // Quan hệ optional trong ví dụ để có thể unassign.
+    // Optional relationship in this example so unassigning is possible.
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "department_id", nullable = true)
     private Department department;
@@ -258,22 +258,22 @@ public class Employee {
     }
 
     public void changeDepartment(Department next) {
-        // Trạng thái đã đúng: không thay đổi object graph.
+        // State is already right: do not touch object graph.
         if (department == next) {
             return;
         }
 
         Department previous = department;
 
-        // Gỡ tham chiếu phía inverse cũ.
+        // Remove reference from the old inverse side.
         if (previous != null) {
             previous.detachLocal(this);
         }
 
-        // Đổi owning side: Hibernate lấy FK từ field này.
+        // Update owning side: Hibernate reads the FK from this field.
         department = next;
 
-        // Bổ sung tham chiếu phía inverse mới.
+        // Add reference to the new inverse side.
         if (next != null) {
             next.attachLocal(this);
         }
@@ -281,28 +281,28 @@ public class Employee {
 }
 ```
 
-Đây là một mẫu “**thay đổi trên owning side, phản ánh sang inverse side**”:
+This follows a “**mutate the owning side, reflect to the inverse side**” pattern:
 
 ```text
 Employee.changeDepartment(next)
     |
-    +-- nếu current == next: return
+    +-- if current == next: return
     |
     +-- previous.detachLocal(employee)
-    |       (chỉ sửa collection cũ)
+    |       (updates only the old collection)
     |
     +-- employee.department = next
-    |       (sửa owning side / khóa ngoại)
+    |       (updates owning side / foreign key)
     |
     +-- next.attachLocal(employee)
-            (chỉ sửa collection mới)
+            (updates only the new collection)
 ```
 
-Không có lời gọi `Department.addEmployee` từ bên trong `Employee.changeDepartment`. Cả hai phương thức `attachLocal` và `detachLocal` cũng không gọi lại `changeDepartment`, nên chuỗi gọi có điểm kết thúc rõ ràng.
+There is no call to `Department.addEmployee` inside `Employee.changeDepartment`. Neither `attachLocal` nor `detachLocal` calls back to `changeDepartment`, so the call chain has a clear termination point.
 
-### 3.3. Ba thao tác quan hệ
+### 3.3. Three relationship operations
 
-**Thêm một nhân viên mới vào phòng ban:**
+**Adding a new employee to a department:**
 
 ```java
 Department department = new Department("Engineering");
@@ -310,12 +310,12 @@ Employee employee = new Employee("Lan");
 
 department.addEmployee(employee);
 
-// Hai phía Java đã đồng bộ:
+// Both Java sides are synchronized:
 assert employee.getDepartment() == department;
 assert department.getEmployees().contains(employee);
 ```
 
-**Chuyển sang phòng ban khác:**
+**Transferring to another department:**
 
 ```java
 Department engineering = new Department("Engineering");
@@ -325,70 +325,70 @@ Employee employee = new Employee("Lan");
 engineering.addEmployee(employee);
 sales.addEmployee(employee);
 
-// Kết quả mong muốn:
+// Expected result:
 assert employee.getDepartment() == sales;
 assert !engineering.getEmployees().contains(employee);
 assert sales.getEmployees().contains(employee);
 ```
 
-**Rời phòng ban trong mô hình cho phép FK null:**
+**Leaving a department in a model allowing null FK:**
 
 ```java
 sales.removeEmployee(employee);
 
-// Kết quả:
+// Result:
 assert employee.getDepartment() == null;
 assert !sales.getEmployees().contains(employee);
 ```
 
-Ở ví dụ này, `department_id` được phép null. Nếu nghiệp vụ bắt buộc mọi nhân viên phải thuộc một phòng ban, không cho `changeDepartment(null)`; thay bằng thao tác chuyển đến department hợp lệ hoặc xóa employee theo quy tắc riêng. Không sử dụng một helper gán null khi mapping đặt `optional = false` và cột FK là `NOT NULL`.
+In this example, `department_id` is nullable. If the business requires every employee to belong to a department, disallow `changeDepartment(null)`; instead, provide a transfer to a valid department or delete the employee according to its own rules. Do not expose a helper that sets null when the mapping sets `optional = false` and the FK column is `NOT NULL`.
 
-### 3.4. Vì sao không thể chỉ chặn đệ quy bằng cờ `boolean`?
+### 3.4. Why shouldn't recursion just be blocked with a `boolean` flag?
 
-Một cách vá dễ gặp là:
+A common patch is:
 
 ```java
 boolean updatingAssociation;
 ```
 
-rồi bỏ qua các lời gọi khi `updatingAssociation == true`. Cờ như vậy khiến hành vi khó theo dõi và có thể bỏ qua những cập nhật cần thiết nếu code gặp exception hoặc tái nhập. Cách rõ ràng hơn là định nghĩa **một public operation** và các local methods **không gọi ngược**; lúc đó không cần cờ chống đệ quy.
+and ignoring calls while `updatingAssociation == true`. Such a flag makes behavior hard to trace and can skip needed updates if code hits an exception or re-entrancy. A clearer approach is defining **one public operation** and **non-callback local methods**; then no recursion guard flag is needed.
 
-## 4. Không gọi setter của cả hai phía một cách độc lập
+## 4. Do not call setters on both sides independently
 
-Một lỗi khác là service tự làm cả hai việc nhưng không có quy ước nhất quán:
+Another mistake is the service performing both steps manually without a consistent convention:
 
 ```java
-// KHÔNG NÊN: business code tự sửa collection lẫn owning field.
+// AVOID: business code manually mutating both the collection and owning field.
 oldDepartment.getEmployees().remove(employee);
 employee.setDepartment(newDepartment);
 newDepartment.getEmployees().add(employee);
 ```
 
-Có nhiều vấn đề:
+There are several problems:
 
-- Getter có thể trả collection Hibernate đang được theo dõi; sửa trực tiếp vượt qua invariant của domain.
-- Các thao tác diễn ra rời rạc; nếu một thao tác bị bỏ sót, object graph bị lệch.
-- Một setter có logic callback có thể lại sửa collection lần thứ hai.
-- Nếu collection là `Set` mà `equals/hashCode` không ổn định, thao tác `remove` có thể thất bại.
-- Nếu association có `orphanRemoval`, việc gỡ khỏi collection có thể mang nghĩa xóa entity, không đơn giản là chuyển phòng ban.
+- Getters might return a tracked Hibernate collection; direct mutation bypasses domain invariants.
+- Operations are scattered; if one call is missed, the object graph becomes skewed.
+- A setter with callback logic might mutate the collection a second time.
+- If the collection is a `Set` with unstable `equals/hashCode`, `remove` can fail.
+- If the association has `orphanRemoval`, removing from the collection can mean deleting the entity rather than merely transferring departments.
 
-Nên chỉ gọi một lệnh thể hiện ý định nghiệp vụ:
+Call only a single command expressing the business intent:
 
 ```java
 newDepartment.addEmployee(employee);
 ```
 
-Hoặc:
+Or:
 
 ```java
 employee.changeDepartment(newDepartment);
 ```
 
-**Không cần gọi cả hai**, vì helper được thiết kế để bảo đảm invariant.
+**Do not call both**, because the helper is already designed to maintain the invariant.
 
-## 5. Tác động tới SQL: tại sao đồng bộ hai phía không phải ghi hai lần?
+## 5. Impact on SQL: why does synchronizing both sides not write twice?
 
-Giả sử schema:
+Suppose the schema is:
 
 ```sql
 CREATE TABLE departments (
@@ -406,7 +406,7 @@ CREATE TABLE employees (
 );
 ```
 
-Với `@OneToMany(mappedBy = "department")` và `@ManyToOne`, **chỉ một cột FK** biểu diễn liên kết. Khi chuyển employee từ phòng ban 10 sang phòng ban 20, về mặt quan hệ chỉ cần:
+With `@OneToMany(mappedBy = "department")` and `@ManyToOne`, **only one FK column** represents the link. When transferring an employee from department 10 to department 20, relationally only this is needed:
 
 ```sql
 UPDATE employees
@@ -414,13 +414,13 @@ SET department_id = 20
 WHERE id = 42;
 ```
 
-Trong Java, helper có thể làm ba thao tác trên object graph (gỡ collection cũ, đổi field, thêm collection mới), nhưng Hibernate nhận biết thay đổi FK qua **`Employee.department`**.
+In Java, the helper may perform three operations on the object graph (remove from old collection, change field, add to new collection), yet Hibernate detects the FK change via **`Employee.department`**.
 
-Không nên diễn giải rằng Hibernate bắt buộc tạo **hai** lệnh SQL UPDATE vì helper đã cập nhật cả hai phía. Số SQL thực tế còn phụ thuộc state tracking, thời điểm `flush`, các collection đã tải, versioning, fetch strategy và mapping cụ thể.
+Do not assume Hibernate must issue **two** SQL UPDATEs just because the helper updated both sides. Actual SQL count also depends on state tracking, `flush` timing, loaded collections, versioning, fetch strategy, and exact mapping.
 
-### 5.1. Thay đổi trước `persist` để tránh cập nhật dư
+### 5.1. Set relationships before `persist` to avoid redundant updates
 
-Với employee mới, nên gán department **trước khi persist**:
+For a new employee, assign the department **before persisting**:
 
 ```java
 Department department = em.find(Department.class, departmentId);
@@ -429,12 +429,12 @@ Employee employee = new Employee("Lan");
 department.addEmployee(employee);
 em.persist(employee);
 
-// Insert thường có thể chứa department_id ngay từ đầu.
+// The INSERT can usually include department_id right from the start.
 ```
 
-Nếu persist employee khi chưa gắn department rồi mới gán, tùy chiến lược sinh ID và thời điểm Hibernate phát SQL, ORM có thể phải insert dòng trước rồi update FK sau. Khi quan hệ bắt buộc và FK `NOT NULL`, việc tạo entity ở trạng thái thiếu liên kết còn có thể gây lỗi.
+If you persist the employee before attaching a department and then assign it afterward, depending on ID strategy and when Hibernate emits SQL, the ORM may have to insert the row first and update the FK afterward. When the relationship is mandatory and the FK is `NOT NULL`, creating an entity missing its link can also throw an error.
 
-### 5.2. Guard tránh thao tác lặp khi giá trị không đổi
+### 5.2. Guard to avoid repeated work when the value is unchanged
 
 ```java
 employee.changeDepartment(department);
@@ -442,7 +442,7 @@ employee.changeDepartment(department);
 employee.changeDepartment(department);
 ```
 
-Điều kiện:
+The check:
 
 ```java
 if (this.department == next) {
@@ -450,9 +450,9 @@ if (this.department == next) {
 }
 ```
 
-giúp các lần sau không sửa trạng thái Java hoặc collection. Đây là một biện pháp giảm công việc thừa; **không hứa** số SQL bằng một con số cố định trong mọi trường hợp vì Hibernate còn có các field khác và chiến lược flush riêng.
+prevents subsequent calls from touching Java state or collections. This reduces redundant work; **it does not promise** a fixed SQL count in every situation because Hibernate also tracks other fields and has its own flush strategies.
 
-### 5.3. Thay đổi nhiều lần trong cùng transaction
+### 5.3. Multiple changes within the same transaction
 
 ```java
 employee.changeDepartment(deptA);
@@ -460,13 +460,13 @@ employee.changeDepartment(deptB);
 employee.changeDepartment(deptC);
 ```
 
-Nếu entity vẫn managed và chưa flush, Hibernate thường căn cứ vào trạng thái cuối cùng để quyết định đồng bộ FK. Tuy vậy, nếu giữa các thao tác có query gây auto-flush hoặc code chủ động gọi `em.flush()`, database có thể nhận các UPDATE trung gian.
+If the entity remains managed and has not flushed, Hibernate normally uses the final state to synchronize the FK. However, if a query between calls triggers auto-flush or code calls `em.flush()` explicitly, the database may receive intermediate UPDATEs.
 
-Khi nghiệp vụ biết đích cuối cùng, tốt hơn là **xác định deptC trước rồi cập nhật một lần**. Đó là tối ưu ở cấp ứng dụng, độc lập với khả năng gom thay đổi của Hibernate.
+When the business logic knows the final destination, it is better to **determine deptC first and update once**. That is an application-level optimization independent of Hibernate's change coalescing.
 
-## 6. Ví dụ transaction thực tế
+## 6. Practical transaction example
 
-Giả sử `EntityManagerFactory` đã được khởi tạo và persistence unit sử dụng `RESOURCE_LOCAL`:
+Assume `EntityManagerFactory` is initialized and the persistence unit uses `RESOURCE_LOCAL`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -504,10 +504,10 @@ public final class DepartmentService {
                     );
                 }
 
-                // Cập nhật owning side + inverse side qua một helper.
+                // Update owning side + inverse side through one helper.
                 target.addEmployee(employee);
 
-                // Employee đã managed; dirty checking ghi thay đổi.
+                // Employee is managed; dirty checking writes changes.
                 tx.commit();
             } catch (RuntimeException ex) {
                 if (tx.isActive()) {
@@ -522,16 +522,16 @@ public final class DepartmentService {
 }
 ```
 
-Những điểm cần hiểu:
+Key points to understand:
 
-1. `em.find(...)` trả entity managed trong persistence context hiện tại nếu tìm thấy.
-2. `target.addEmployee(employee)` gọi `employee.changeDepartment(target)` và đồng bộ hai phía trong bộ nhớ.
-3. Không cần gọi `em.persist(employee)` khi employee đã managed.
-4. Không cần tự `em.merge(employee)` khi employee vừa được `find` trong cùng context.
-5. Hibernate thực hiện dirty checking và đồng bộ FK ở thời điểm flush/commit thích hợp.
-6. Đóng entity manager của transaction sau khi hoàn thành; không giữ entity managed để tự ý sửa ở thread khác.
+1. `em.find(...)` returns a managed entity in the current persistence context if found.
+2. `target.addEmployee(employee)` calls `employee.changeDepartment(target)` and synchronizes both sides in memory.
+3. No need to call `em.persist(employee)` when employee is already managed.
+4. No need to call `em.merge(employee)` when employee was just loaded via `find` in the same context.
+5. Hibernate performs dirty checking and synchronizes the FK at the appropriate flush/commit point.
+6. Close the transaction's entity manager after completion; do not hold onto managed entities to mutate them arbitrarily on another thread.
 
-Trong Spring, transaction có thể do `@Transactional` quản lý; mẫu helper không thay đổi:
+In Spring, transactions can be managed via `@Transactional`; the helper pattern stays identical:
 
 ```java
 @Service
@@ -554,13 +554,13 @@ public class DepartmentAssignmentService {
 }
 ```
 
-Ví dụ Spring này giả định các import tương ứng từ `jakarta.persistence` và `org.springframework`. `EntityManager` được inject do framework quản lý nên service không tự đóng nó.
+This Spring example assumes corresponding imports from `jakarta.persistence` and `org.springframework`. The injected `EntityManager` is framework-managed, so the service does not close it manually.
 
-## 7. Phân biệt đồng bộ quan hệ và cascade
+## 7. Distinguishing relationship synchronization from cascade
 
-`mappedBy` xác định phía quản lý FK; `cascade` quyết định thao tác vòng đời nào được truyền giữa các entity.
+`mappedBy` identifies the FK-managing side; `cascade` decides which lifecycle operations propagate between entities.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -570,30 +570,30 @@ Ví dụ:
 private List<Employee> employees = new ArrayList<>();
 ```
 
-`CascadeType.PERSIST` có thể giúp persist các employee mới khi persist department, nhưng **không chuyển sở hữu FK** từ `Employee.department` sang collection.
+`CascadeType.PERSIST` can help persist new employees when persisting a department, but **does not transfer FK ownership** from `Employee.department` to the collection.
 
-Mẫu sai:
+Wrong pattern:
 
 ```java
 department.getEmployees().add(employee);
 em.persist(department);
 
-// Nếu employee.department không được gán đúng,
-// cascade persist không tự biến inverse collection thành owning side.
+// If employee.department is not properly assigned,
+// cascade persist does not turn the inverse collection into the owning side.
 ```
 
-Mẫu đúng:
+Right pattern:
 
 ```java
-department.addEmployee(employee); // Cập nhật cả hai phía.
-em.persist(department);           // PERSIST cascade nếu được cấu hình.
+department.addEmployee(employee); // Updates both sides.
+em.persist(department);           // PERSIST cascades if configured.
 ```
 
-Không nên bật `CascadeType.ALL` chỉ để “đỡ gọi persist”. Nó bao gồm `REMOVE`, có thể lan thao tác xóa ngoài ý muốn khi các entity có vòng đời độc lập. Cascade cần phản ánh đúng sở hữu vòng đời trong domain.
+Do not enable `CascadeType.ALL` just to “skip calling persist”. It includes `REMOVE`, which can unintentionally cascade deletes when entities have independent lifecycles. Cascade must reflect true lifecycle ownership in the domain.
 
-### 7.1. Khi nào dùng `orphanRemoval = true`?
+### 7.1. When is `orphanRemoval = true` used?
 
-Một ví dụ khác là `Order` và `OrderLine`: mỗi dòng chi tiết thuộc vòng đời của một đơn hàng và phải bị xóa nếu không còn thuộc đơn đó.
+Another example is `Order` and `OrderLine`: each line item belongs to the lifecycle of an order and must be deleted if it no longer belongs to that order.
 
 ```java
 @OneToMany(
@@ -604,35 +604,35 @@ Một ví dụ khác là `Order` và `OrderLine`: mỗi dòng chi tiết thuộc
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Ở mô hình này, xóa `OrderLine` khỏi collection có thể khiến Hibernate lên lịch **DELETE dòng order_line**. Khác hẳn trường hợp employee rời phòng ban nhưng vẫn phải tồn tại.
+In this model, removing an `OrderLine` from the collection can cause Hibernate to schedule a **DELETE on order_line**. This is completely different from an employee leaving a department while continuing to exist.
 
-Nếu muốn **di chuyển** một child giữa hai parent trong cùng transaction, `orphanRemoval = true` có thể biến việc gỡ ở parent cũ thành thao tác xóa; không nên áp dụng cơ chế “remove ở parent cũ rồi add vào parent mới” một cách máy móc. Cần xác định entity con có được tái gán parent không; với orphan removal, thông thường nên coi vòng đời child bị sở hữu bởi parent và không hỗ trợ reparent tùy tiện.
+If you want to **move** a child between two parents in the same transaction, `orphanRemoval = true` can turn detaching from the old parent into a delete operation; do not mechanically apply “remove from old parent then add to new parent”. Determine whether child entities may be reassigned; with orphan removal, normally treat the child lifecycle as owned by the parent and disallow arbitrary reparenting.
 
-### 7.2. Mẫu helper cho child thuộc vòng đời của parent
+### 7.2. Helper pattern for a child owned by the parent's lifecycle
 
 ```java
 public void addLine(OrderLine line) {
     Objects.requireNonNull(line);
     if (!lines.contains(line)) {
         lines.add(line);
-        line.setOrderInternal(this); // Chỉ cập nhật owning field.
+        line.setOrderInternal(this); // Updates only the owning field.
     }
 }
 
 public void removeLine(OrderLine line) {
     if (lines.remove(line)) {
-        line.setOrderInternal(null); // Child được coi là orphan để xóa.
+        line.setOrderInternal(null); // Child is treated as orphan for deletion.
     }
 }
 ```
 
-Đoạn code giả định `OrderLine.setOrderInternal` không gọi ngược `Order.addLine`/`removeLine`, và mapping `OrderLine.order` là `@ManyToOne`. Đây là logic lifecycle riêng cho composition; không dùng nguyên xi cho liên kết nhân viên/phòng ban.
+This snippet assumes `OrderLine.setOrderInternal` does not call back to `Order.addLine`/`removeLine`, and `OrderLine.order` is mapped as `@ManyToOne`. This is lifecycle logic specific to composition; do not copy it verbatim for employee/department links.
 
-## 8. Đồng bộ hai phía của `@ManyToMany`
+## 8. Synchronizing both sides of `@ManyToMany`
 
-Với quan hệ nhiều-nhiều, hai phía đều giữ collection. Khác với `@OneToMany`/`@ManyToOne`, owning side thường được lựa chọn rõ qua `@JoinTable`.
+In a many-to-many relationship, both sides hold collections. Unlike `@OneToMany`/`@ManyToOne`, the owning side is typically chosen explicitly via `@JoinTable`.
 
-Ví dụ sinh viên đăng ký nhiều khóa học, một khóa học có nhiều sinh viên:
+For example, a student enrolls in many courses, and a course has many students:
 
 ```text
 students             student_courses             courses
@@ -641,9 +641,9 @@ students             student_courses             courses
 +----+               +------------+-----------+   +----+
 ```
 
-Giả sử ta chọn **`Student.courses` là owning side**.
+Suppose we choose **`Student.courses` as the owning side**.
 
-### 8.1. Mapping và helper ở owning side
+### 8.1. Mapping and helpers on the owning side
 
 ```java
 package com.example.school;
@@ -698,7 +698,7 @@ public class Student {
         Objects.requireNonNull(course);
 
         if (courses.add(course)) {
-            // Chỉ sửa phía inverse ở bộ nhớ.
+            // Updates only the inverse side in memory.
             course.attachStudentLocal(this);
         }
     }
@@ -711,7 +711,7 @@ public class Student {
 }
 ```
 
-### 8.2. Phía inverse chỉ cập nhật collection cục bộ
+### 8.2. Inverse side updates only its local collection
 
 ```java
 package com.example.school;
@@ -750,7 +750,7 @@ public class Course {
         return Collections.unmodifiableSet(students);
     }
 
-    // Entry point tiện dụng ở chiều Course -> Student:
+    // Convenient entry point from Course -> Student direction:
     public void enrollStudent(Student student) {
         Objects.requireNonNull(student).enroll(this);
     }
@@ -761,7 +761,7 @@ public class Course {
         }
     }
 
-    // Chỉ thay đổi inverse collection, không gọi student.enroll().
+    // Mutates only the inverse collection; does not call student.enroll().
     void attachStudentLocal(Student student) {
         students.add(student);
     }
@@ -772,67 +772,67 @@ public class Course {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 Student student = em.find(Student.class, studentId);
 Course course = em.find(Course.class, courseId);
 
 student.enroll(course);
-// Hoặc course.enrollStudent(student), không gọi cả hai.
+// Or course.enrollStudent(student); do not call both.
 
 student.leave(course);
-// Hoặc course.removeStudent(student).
+// Or course.removeStudent(student).
 ```
 
-Mẫu này có tính chất:
+This pattern has the following properties:
 
-- `Student.enroll`/`leave` quyết định thay đổi trên **owning collection**.
-- `Course.enrollStudent`/`removeStudent` ủy quyền về owning side.
-- `Course.attachStudentLocal`/`detachStudentLocal` chỉ cập nhật object graph, không gọi ngược.
-- `Set.add`/`Set.remove` trả về trạng thái thay đổi; helper không tiếp tục thao tác khi quan hệ đã tồn tại hoặc đã không tồn tại.
-- Unique constraint trên cặp FK giúp database từ chối liên kết trùng do các transaction hoặc writer khác nhau.
+- `Student.enroll`/`leave` govern changes on the **owning collection**.
+- `Course.enrollStudent`/`removeStudent` delegate back to the owning side.
+- `Course.attachStudentLocal`/`detachStudentLocal` only update the object graph without calling back.
+- `Set.add`/`Set.remove` return whether the set changed; helpers do nothing further when the relationship already exists or does not exist.
+- Unique constraint on the FK pair makes the database reject duplicate links from concurrent transactions or other writers.
 
-**Điều kiện của ví dụ:** `Set` yêu cầu `equals/hashCode` ổn định. Khi hai entity đã được tải trong cùng persistence context và không override equality, so sánh theo tham chiếu mặc định hoạt động cho ví dụ đơn giản này. Trong ứng dụng thực tế, entity có thể detached/merged, proxy hoặc được xử lý qua nhiều context; cần thiết kế `equals/hashCode` riêng phù hợp lifecycle. Không thể trông chờ `Set` tự xử lý mọi trường hợp trùng theo database ID.
+**Condition of the example:** `Set` requires stable `equals/hashCode`. When both entities are loaded in the same persistence context without overriding equality, default reference comparison works for this simple example. In real applications, entities can be detached/merged, proxied, or handled across multiple contexts; design custom `equals/hashCode` fitting the lifecycle. Do not expect `Set` alone to handle all duplicate cases by database ID.
 
-### 8.3. Thay đổi inverse side đơn lẻ không bảo đảm join table cập nhật
+### 8.3. Mutating only the inverse side does not guarantee join table updates
 
 ```java
 Course course = em.find(Course.class, courseId);
 Student student = em.find(Student.class, studentId);
 
-// Sai về ý định: chỉ chạm inverse collection.
+// Wrong in intent: touches only the inverse collection.
 course.getStudents().add(student);
 ```
 
-Nếu getter trả collection mutable, lời gọi này có thể thay đổi object graph nhưng không tác động sở hữu join table. Trong ví dụ trên getter trả unmodifiable view nên lệnh sẽ bị từ chối; đây là chủ đích khuyến khích dùng helper.
+If the getter returned a mutable collection, this call could mutate the object graph without affecting join table ownership. In the example above the getter returns an unmodifiable view so the call is rejected; that is intentional to encourage using helpers.
 
-Cách đúng:
+Correct approach:
 
 ```java
 course.enrollStudent(student);
 ```
 
-Thao tác đi về `student.enroll(course)`, sửa owning collection và đồng bộ inverse collection một lần.
+This flows into `student.enroll(course)`, modifying the owning collection and syncing the inverse collection once.
 
-### 8.4. Tránh cascade remove trong nhiều-nhiều
+### 8.4. Avoid cascade remove in many-to-many
 
-Một `Course` có nhiều `Student` và một sinh viên học nhiều khóa. Xóa quan hệ đăng ký chỉ nên xóa **dòng liên kết ở `student_courses`**, không xóa sinh viên hay khóa học.
+A `Course` has many `Student`s and a student takes many courses. Deleting an enrollment should only delete **the link row in `student_courses`**, not delete students or courses.
 
-Không nên khai báo tùy tiện:
+Avoid declaring indiscriminately:
 
 ```java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Course> courses;
 ```
 
-`ALL` bao gồm `REMOVE`; khi xóa student, cascade remove có thể tìm cách xóa các course đang được sinh viên khác dùng chung. Thường chỉ cần quản lý liên kết trong join table, còn lifecycle của `Student` và `Course` là độc lập.
+`ALL` includes `REMOVE`; deleting a student could try to delete courses shared by other students. Usually you only need to manage links in the join table, while the lifecycles of `Student` and `Course` remain independent.
 
-Nếu quan hệ nhiều-nhiều có thuộc tính riêng như `enrolledAt`, `status` hoặc `grade`, cân nhắc **biến bảng nối thành entity `Enrollment`** với hai liên kết `@ManyToOne`; khi đó lifecycle, unique constraint và metadata của liên kết dễ biểu diễn hơn.
+If a many-to-many association has its own attributes like `enrolledAt`, `status`, or `grade`, consider **turning the join table into an `Enrollment` entity** with two `@ManyToOne` links; then lifecycles, unique constraints, and link metadata are far easier to express.
 
-## 9. Hai loại “vòng lặp” cần phân biệt
+## 9. Two kinds of “loops” to distinguish
 
-### 9.1. Vòng gọi do helper method
+### 9.1. Method call loops in helper methods
 
 ```text
 Department.addEmployee(...)
@@ -841,18 +841,18 @@ Department.addEmployee(...)
             -> ...
 ```
 
-Đây là **đệ quy phương thức**, có thể tạo `StackOverflowError`. Chặn bằng cách phân biệt API nghiệp vụ và thao tác cập nhật field/collection nội bộ, cùng guard khi quan hệ không đổi.
+This is **method recursion**, which can trigger `StackOverflowError`. Prevent it by separating the public business API from local field/collection updates, plus guarding when the relationship has not changed.
 
-### 9.2. Vòng duyệt object graph
+### 9.2. Object graph traversal loops
 
-Ngay cả khi helper đã đúng, các entity hai chiều vẫn có thể gây vòng lặp khi gọi:
+Even with correct helpers, bidirectional entities can still cause loops when calling:
 
-- `toString()`, nhất là nếu `Department.toString()` in toàn bộ employees và `Employee.toString()` in lại department.
-- `equals()`/`hashCode()` nếu tính toàn bộ association ở cả hai phía.
-- JSON serialization khi thư viện cố đi qua `department.employees[].department.employees[]...`.
-- Các mapper chuyển entity thành DTO theo cách đệ quy không có giới hạn.
+- `toString()`, especially if `Department.toString()` prints all employees and `Employee.toString()` prints its department back.
+- `equals()`/`hashCode()` if computing across associations on both sides.
+- JSON serialization when a library walks `department.employees[].department.employees[]...`.
+- Mappers converting entities to DTOs recursively without bounds.
 
-Ví dụ:
+Example:
 
 ```java
 @Override
@@ -861,88 +861,88 @@ public String toString() {
 }
 ```
 
-Nếu `Employee.toString()` cũng in `department`, việc ghi log có thể lặp vô hạn hoặc tạo truy vấn lazy bất ngờ.
+If `Employee.toString()` also prints `department`, logging can loop infinitely or trigger unexpected lazy queries.
 
-Với Lombok, không áp dụng `@Data` máy móc cho entity có association hai chiều. Nên cân nhắc `@ToString.Exclude`, `@EqualsAndHashCode.Exclude` đối với field quan hệ, hoặc tự triển khai equality/toString theo định danh thích hợp.
+With Lombok, do not apply `@Data` mechanically to entities with bidirectional associations. Consider `@ToString.Exclude` and `@EqualsAndHashCode.Exclude` on relationship fields, or implement equality/toString manually based on appropriate identity.
 
-Với REST API, ưu tiên **DTO** chỉ chứa cấu trúc cần trả về. Khi thật sự cần serialize entity trực tiếp với Jackson, có các lựa chọn như `@JsonManagedReference`/`@JsonBackReference` hoặc `@JsonIdentityInfo`, nhưng chúng giải quyết **JSON object graph**, không thay đổi owning side của Hibernate hay bảo đảm tính nhất quán quan hệ.
+For REST APIs, prefer **DTOs** containing only the required response structure. When entity serialization with Jackson is truly required, options such as `@JsonManagedReference`/`@JsonBackReference` or `@JsonIdentityInfo` exist, though they address the **JSON object graph** and do not alter Hibernate's owning side or guarantee relationship consistency.
 
-## 10. Tránh cập nhật thừa do lựa chọn cấu trúc và cách thao tác
+## 10. Avoiding redundant updates caused by structural and operational choices
 
-### 10.1. Tránh mapping hai quan hệ sở hữu độc lập
+### 10.1. Avoid mapping two independent owning relationships
 
-Sai thường gặp:
+Common mistake:
 
 ```java
-// Employee: một quan hệ sở hữu FK.
+// Employee: one FK-owning relationship.
 @ManyToOne
 @JoinColumn(name = "department_id")
 private Department department;
 
-// Department: một mapping OneToMany độc lập,
-// không có mappedBy liên hệ với Employee.department.
+// Department: an independent OneToMany mapping,
+// lacking mappedBy linking to Employee.department.
 @OneToMany
 private List<Employee> employees;
 ```
 
-Nếu không có `mappedBy`, Hibernate có thể diễn giải `Department.employees` thành **một association riêng**, thường cần bảng nối tùy mapping. Kết quả là hai biểu diễn quan hệ không đồng nhất, nhiều DDL hoặc DML ngoài ý định.
+Without `mappedBy`, Hibernate may interpret `Department.employees` as **a separate association**, often needing a join table depending on mapping. The result is two inconsistent representations of the relationship, extra DDL, or unintended DML.
 
-Dùng:
+Use:
 
 ```java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees;
 ```
 
-để cho biết hai phía cùng biểu diễn một quan hệ và `Employee.department` là nguồn điều khiển FK.
+to indicate that both sides represent the same relationship and `Employee.department` is the source controlling the FK.
 
-Không sử dụng `insertable = false, updatable = false` một cách tùy tiện để vá việc hai mapping cùng ghi một cột. Những cờ đó có mục đích riêng trong mapping read-only/đặc biệt; với hai chiều `@OneToMany`/`@ManyToOne` thông thường, `mappedBy` là cách khai báo đúng.
+Do not use `insertable = false, updatable = false` arbitrarily to patch over two mappings writing to the same column. Those flags have specific uses in read-only/special mappings; for standard bidirectional `@OneToMany`/`@ManyToOne`, `mappedBy` is the right declaration.
 
-### 10.2. Không `clear()` rồi `addAll()` khi chỉ thay một phần nhỏ
+### 10.2. Do not call `clear()` then `addAll()` when only a small part changed
 
 ```java
-// Mẫu dễ gây thao tác collection không cần thiết:
+// Pattern prone to unnecessary collection operations:
 department.getEmployees().clear();
 department.getEmployees().addAll(newEmployees);
 ```
 
-Ngay cả khi phần lớn membership không thay đổi, cách thay toàn bộ collection có thể làm ORM xem nhiều phần tử bị xóa/thêm, sinh DML lớn hoặc kích hoạt orphan removal ngoài ý muốn. Với `@ManyToMany`, kiểu collection và mapping còn ảnh hưởng cách Hibernate xóa và chèn các dòng trong join table.
+Even when most membership stays unchanged, replacing the entire collection can make the ORM treat many elements as removed/added, generating heavy DML or triggering unintended orphan removal. With `@ManyToMany`, collection type and mapping also influence how Hibernate deletes and inserts join table rows.
 
-Nên tính **tập thay đổi thực tế** và chỉ thêm/gỡ những liên kết cần thay đổi. Chẳng hạn để enroll một khóa học, gọi `student.enroll(course)`; để leave, gọi `student.leave(course)`. Đừng rebuild cả tập hợp courses từ đầu nếu chỉ đổi một phần tử.
+Compute **the actual delta** and only add/remove the links that changed. For instance, to enroll in a course, call `student.enroll(course)`; to leave, call `student.leave(course)`. Do not rebuild the entire set of courses from scratch when only one element changed.
 
-### 10.3. `List`, `Set` và thứ tự trong database
+### 10.3. `List`, `Set`, and ordering in the database
 
-- `Set` thể hiện membership không trùng ở cấp object collection, nhưng yêu cầu `equals/hashCode` phù hợp.
-- `List` cho phép thứ tự và có thể chứa cùng phần tử nhiều lần nếu helper không kiểm soát.
-- `@OrderBy` yêu cầu sắp xếp khi đọc theo giá trị cột, không nhất thiết lưu vị trí thứ tự.
-- `@OrderColumn` lưu vị trí phần tử; thao tác chèn/xóa/đổi vị trí có thể khiến Hibernate cập nhật thêm các chỉ số thứ tự trong bảng.
+- `Set` expresses duplicate-free membership at the object collection level, but requires suitable `equals/hashCode`.
+- `List` allows ordering and can hold the same element multiple times if helpers do not guard against it.
+- `@OrderBy` requests sorting by column value on read; it does not necessarily store positional indices.
+- `@OrderColumn` persists element positions; inserting/removing/moving elements can make Hibernate update extra order indices in the table.
 
-Nếu nghiệp vụ không cần lưu thứ tự vật lý, không tự động thêm `@OrderColumn` chỉ vì dùng `List`.
+If the domain does not require persisting physical order, do not automatically add `@OrderColumn` just because you used `List`.
 
-Với `@ManyToMany`, một `Set` được mapping đúng và có equality ổn định thường thuận tiện cho việc thêm/xóa từng cặp liên kết; cần kiểm chứng SQL thực tế theo Hibernate version/dialect và mô hình dữ liệu trước khi kết luận hiệu năng.
+With `@ManyToMany`, a properly mapped `Set` with stable equality is usually convenient for adding/removing individual link pairs; verify actual SQL for your Hibernate version/dialect and data model before drawing performance conclusions.
 
-### 10.4. Helper có thể kích hoạt tải collection lazy
+### 10.4. Helpers can trigger lazy collection loading
 
-Ở ví dụ Department–Employee:
+In the Department–Employee example:
 
 ```java
 previous.detachLocal(employee);
 next.attachLocal(employee);
 ```
 
-Nếu `previous.employees` hoặc `next.employees` chưa được khởi tạo, việc duyệt collection để kiểm tra/remove/add có thể khiến Hibernate tải các phần tử từ database. Với phòng ban có hàng trăm nghìn nhân viên, đây có thể là chi phí rất lớn, dù câu SQL UPDATE FK chỉ cần một dòng.
+If `previous.employees` or `next.employees` is not yet initialized, iterating the collection to check/remove/add can force Hibernate to load elements from the database. For a department with hundreds of thousands of employees, this can be a huge cost even though the FK UPDATE SQL needs only one row.
 
-Có ba hướng thiết kế tùy yêu cầu:
+There are three design directions depending on requirements:
 
-1. **Object graph nhỏ, cần điều hướng hai chiều trong cùng transaction:** dùng helper đồng bộ đầy đủ như ví dụ.
-2. **Collection rất lớn, chủ yếu tra cứu bằng query:** cân nhắc model một chiều `Employee.department`; khi cần danh sách nhân viên, dùng truy vấn có phân trang thay vì giữ `Department.employees`.
-3. **Cần tối ưu khi một phía chưa tải:** thiết kế phương án chỉ điều chỉnh trạng thái đã biết với quy tắc nhất quán rõ, tránh thao tác lên inverse collection rất lớn; cần nắm rõ hành vi collection của Hibernate và thời điểm truy vấn/flush. Không đơn giản bỏ qua việc đồng bộ trong memory khi code cùng transaction vẫn phụ thuộc collection đó.
+1. **Small object graph needing bidirectional navigation in the same transaction:** use full bidirectional sync helpers as shown.
+2. **Very large collection, primarily queried:** consider a unidirectional `Employee.department` model; when needing the employee list, use paginated queries instead of keeping `Department.employees`.
+3. **Need optimization when one side is unloaded:** design a strategy that adjusts only known state under a clear consistency policy, avoiding touching huge inverse collections; understand Hibernate collection behavior and query/flush timing. Do not simply skip in-memory synchronization while code in the same transaction still depends on that collection.
 
-Việc gọi `Hibernate.isInitialized(...)` rồi bỏ qua cập nhật inverse collection mà không có chính sách rõ có thể khiến object graph bị lệch theo quan sát của code nghiệp vụ. Nếu cần tối ưu loại này, nên xem xét lại API/domain model thay vì đặt một điều kiện ngẫu hứng.
+Checking `Hibernate.isInitialized(...)` and skipping inverse collection updates without a clear policy can leave the object graph inconsistent from the perspective of business code. If this kind of optimization is needed, revisit the API/domain model rather than adding an ad-hoc conditional.
 
-### 10.5. Tránh fetch toàn bộ collection để kiểm tra một phần tử
+### 10.5. Avoid fetching the entire collection just to check one element
 
-Ví dụ logic “sinh viên đã đăng ký khóa học X chưa?” không nhất thiết phải khởi tạo toàn bộ `student.courses`. Với collection rất lớn, có thể truy vấn trực tiếp:
+For instance, checking “is the student already enrolled in course X?” does not need to initialize all of `student.courses`. For very large collections, query directly:
 
 ```java
 boolean enrolled = !em.createQuery(
@@ -961,13 +961,13 @@ boolean enrolled = !em.createQuery(
     .isEmpty();
 ```
 
-Truy vấn kiểm tra trạng thái ở database không thay thế việc bảo vệ concurrency: hai request vẫn có thể cùng thấy chưa đăng ký rồi đều insert. Ràng buộc unique cho cặp (`student_id`, `course_id`) và xử lý exception là lớp bảo vệ cuối.
+Checking state in the database does not replace concurrency protection: two requests can still both see “not enrolled” and then both insert. A unique constraint on the `(student_id, course_id)` pair plus exception handling is the final safeguard.
 
-## 11. `equals()/hashCode()` và entity trong `Set`
+## 11. `equals()/hashCode()` and entities in a `Set`
 
-Dùng `Set` không tự động loại bỏ mọi duplicate logic. Java dựa vào `equals` và `hashCode` của phần tử; Hibernate entity còn có vòng đời **transient → managed → detached** và có thể được biểu diễn qua proxy.
+Using `Set` does not automatically eliminate all logical duplicates. Java relies on element `equals` and `hashCode`; Hibernate entities also have a **transient → managed → detached** lifecycle and can be represented by proxies.
 
-Một mẫu nguy hiểm là tạo hash từ ID tự sinh:
+A dangerous pattern is computing hash from an auto-generated ID:
 
 ```java
 @Override
@@ -976,24 +976,24 @@ public int hashCode() {
 }
 ```
 
-Nếu entity được đưa vào `HashSet` lúc `id == null`, sau `persist` Hibernate cấp ID, hash có thể đổi. Lúc này `set.contains(entity)` hoặc `set.remove(entity)` có thể không tìm thấy phần tử ở bucket ban đầu.
+If an entity is placed in a `HashSet` while `id == null`, and after `persist` Hibernate assigns an ID, the hash can change. Then `set.contains(entity)` or `set.remove(entity)` may fail to find the element in its original bucket.
 
-Tương tự, không dùng collection hai chiều làm thành phần của `equals/hashCode` vì có thể tạo đệ quy và tải lazy association.
+Likewise, do not include bidirectional collections inside `equals/hashCode`, as doing so can trigger recursion and lazy association loading.
 
-Các hướng cần cân nhắc:
+Options to consider:
 
-- Dùng natural key **bất biến, thực sự unique và có sẵn từ lúc tạo object** nếu domain có khóa phù hợp.
-- Với surrogate ID tự sinh, thiết kế equality sao cho không gây vấn đề khi ID chưa có hoặc khi hash thay đổi; cách triển khai phải xét proxy và inheritance.
-- Nếu object graph chỉ thao tác các instance managed trong một context, có thể dùng guard theo **tham chiếu** cho các helper như ví dụ `Department`.
-- Không phụ thuộc vào việc entity từ hai session khác nhau luôn là cùng Java object.
+- Use a natural key that is **immutable, genuinely unique, and available at object creation** if the domain has one.
+- For auto-generated surrogate IDs, design equality so missing IDs or hash changes do not break collections; implementations must account for proxies and inheritance.
+- If the object graph only manipulates managed instances within a single context, reference-based guards can be used for helpers as in the `Department` example.
+- Do not assume entities from two different sessions are always the same Java object.
 
-Không có một công thức `equals/hashCode` duy nhất đúng cho mọi entity; cần chọn theo model và lifecycle.
+There is no single `equals/hashCode` recipe right for every entity; choose based on the model and lifecycle.
 
-## 12. Giao dịch, persistence context và sự nhất quán
+## 12. Transactions, persistence contexts, and consistency
 
-Cả hai phía của association nên được sửa trong **cùng đơn vị công việc** và trên các entity thuộc một persistence context phù hợp.
+Both sides of an association should be modified within the **same unit of work** and on entities belonging to an appropriate persistence context.
 
-Đối với một employee managed:
+For a managed employee:
 
 ```java
 Employee employee = em.find(Employee.class, employeeId);
@@ -1002,36 +1002,36 @@ Department target = em.find(Department.class, departmentId);
 target.addEmployee(employee);
 ```
 
-Hibernate theo dõi thay đổi trong context, rồi đồng bộ lúc `flush` hoặc `commit`. Vì vậy:
+Hibernate tracks changes in the context, then synchronizes at `flush` or `commit`. Thus:
 
-- Không cần gọi `em.merge(employee)` khi employee đã managed trong cùng context.
-- Không cần gọi `em.persist(employee)` để lưu thay đổi FK của một employee đã tồn tại và managed.
-- Không nên gọi `em.flush()` nhiều lần sau mỗi thao tác helper nếu transaction có thể kết thúc bằng một commit thích hợp.
-- Nếu transaction rollback, thay đổi database bị rollback; nhưng object Java trong bộ nhớ có thể vẫn chứa giá trị đã gán. Không tiếp tục dùng object graph đó như trạng thái database chắc chắn sau rollback.
+- No need to call `em.merge(employee)` when employee is already managed in the same context.
+- No need to call `em.persist(employee)` to save an FK change on an existing managed employee.
+- Avoid calling `em.flush()` repeatedly after every helper call when the transaction can end with an appropriate commit.
+- If a transaction rolls back, database changes are rolled back; however, Java objects in memory may still hold the assigned values. Do not continue treating that object graph as authoritative database state after a rollback.
 
-### 12.1. Entity từ hai persistence context khác nhau
+### 12.1. Entities from two different persistence contexts
 
-Ví dụ `Department` được đọc ở `EntityManager A`, `Employee` được đọc ở `EntityManager B` rồi được ghép trực tiếp:
+Suppose `Department` is read in `EntityManager A`, `Employee` is read in `EntityManager B`, and they are wired directly together:
 
 ```java
 Department fromA = emA.find(Department.class, departmentId);
 Employee fromB = emB.find(Employee.class, employeeId);
 
-// Không nên tùy tiện kết hợp entity managed của hai context.
+// Do not arbitrarily combine managed entities from two contexts.
 fromA.addEmployee(fromB);
 ```
 
-Hai entity do hai context khác nhau quản lý. Cách đưa một object graph qua nhiều context như vậy làm trạng thái quản lý và lifecycle khó dự đoán; việc sửa collection ở `emA` không đồng nghĩa `emB` được đồng bộ đúng theo cách ứng dụng mong muốn.
+The two entities are managed by two different contexts. Mixing an object graph across contexts makes management state and lifecycles unpredictable; mutating the collection in `emA` does not mean `emB` is synchronized the way the application expects.
 
-Nên truyền **ID** sang đơn vị công việc, sau đó tải các entity cần thiết trong cùng entity manager/transaction để thay đổi quan hệ. Nếu phải xử lý detached entity, cần có quy tắc `merge` rõ ràng và nhớ rằng `merge` trả về **managed instance mới hoặc hiện có trong context đích**; entity detached ban đầu không tự trở thành managed.
+Pass **IDs** into the unit of work, then load the required entities inside the same entity manager/transaction to modify relationships. If detached entities must be handled, enforce explicit `merge` rules and remember that `merge` returns **a new or existing managed instance in the target context**; the original detached entity does not become managed.
 
-### 12.2. Không chia sẻ Session/EntityManager qua các thread
+### 12.2. Do not share a Session/EntityManager across threads
 
-`EntityManager`/`Session` không được thiết kế để dùng đồng thời từ nhiều thread. Dù helper kiểm soát đệ quy tốt, object graph managed vẫn gắn với context ban đầu. Một worker bất đồng bộ nên nhận ID hoặc DTO, tạo/lấy transaction và context riêng, rồi tải lại entity.
+`EntityManager`/`Session` is not designed for concurrent use across threads. Even if helpers prevent recursion well, a managed object graph remains tied to its original context. An asynchronous worker should receive IDs or DTOs, open/obtain its own transaction and context, and reload entities.
 
-### 12.3. Concurrent updates cần chính sách riêng
+### 12.3. Concurrent updates require a dedicated policy
 
-Hai transaction có thể cùng chuyển một employee tới hai department khác nhau. Helper duy trì đồng bộ **trong từng context**, nhưng không ngăn xung đột liên transaction:
+Two transactions may concurrently transfer the same employee to two different departments. Helpers maintain synchronization **within each context**, but do not prevent cross-transaction conflicts:
 
 ```text
 Transaction A            Transaction B
@@ -1040,75 +1040,74 @@ Transaction A            Transaction B
   commit                   commit
 ```
 
-Có thể dùng `@Version` trên `Employee` để phát hiện một số cập nhật cạnh tranh:
+`@Version` on `Employee` can be used to detect certain concurrent updates:
 
 ```java
 @Version
 private Long version;
 ```
 
-Khi Hibernate kiểm tra version trong UPDATE, transaction thua cuộc có thể gặp optimistic locking exception. Ứng dụng phải định nghĩa chính sách lỗi hoặc retry. Không dựa vào việc cập nhật collection `Department.employees` tự động tăng version của Department theo cách đủ bảo vệ mọi invariant về membership; các quy tắc concurrency quan trọng phải được thiết kế và kiểm chứng riêng.
+When Hibernate checks version in UPDATE, the losing transaction can receive an optimistic locking exception. The application must define an error or retry policy. Do not rely on updating `Department.employees` automatically incrementing Department's version in a way sufficient to protect every membership invariant; critical concurrency rules must be designed and verified explicitly.
 
-## 13. Các anti-pattern và cách sửa
+## 13. Anti-patterns and fixes
 
-| Anti-pattern | Vì sao có vấn đề | Cách thiết kế phù hợp |
+| Anti-pattern | Why it is a problem | Proper design |
 |---|---|---|
-| `addChild()` gọi `setParent()`, còn `setParent()` lại gọi `addChild()` | Gây đệ quy vô hạn hoặc chèn lặp. | Một public operation; các phương thức local không callback. |
-| Chỉ sửa `parent.children` khi `mappedBy` trỏ tới `child.parent` | Inverse side không sở hữu FK. | Đổi field `child.parent` và đồng bộ collection nếu cần. |
-| Chỉ sửa `child.parent` trong model hai chiều rồi lập tức đọc lại `parent.children` đã loaded | Object graph Java có thể chưa nhất quán. | Dùng helper cập nhật cả hai phía hoặc mô hình hóa một chiều phù hợp. |
-| Gọi cả `parent.addChild(child)` lẫn `child.setParent(parent)` | Dễ thao tác lặp và phụ thuộc callback. | Chỉ gọi một entry point có guard. |
-| Thiếu `mappedBy` cho `@OneToMany` hai chiều | ORM có thể tạo association thứ hai, join table hoặc DML khác ý định. | Map inverse side bằng đúng tên field Java ở owning side. |
-| `clear()` toàn bộ collection rồi `addAll()` | Có thể tạo nhiều DELETE/INSERT hoặc orphan removal thừa. | Thêm/gỡ theo phần thay đổi thực sự. |
-| Dùng `@OrderColumn` dù không cần thứ tự lưu | Reorder có thể phát thêm UPDATE position. | Chỉ dùng khi thứ tự là dữ liệu nghiệp vụ. |
-| Dùng `Set` với hash dựa vào ID sinh sau khi persist | Hash thay đổi làm `remove/contains` thất bại. | Thiết kế equality ổn định theo lifecycle. |
-| Dùng `@Data` cho entity có cả hai association | `toString`/`equals`/`hashCode` có thể đệ quy hoặc chạm lazy proxy. | Loại association khỏi object methods, dùng DTO cho JSON. |
-| Gắn `CascadeType.REMOVE` cho `@ManyToMany` | Xóa liên kết có nguy cơ xóa entity dùng chung. | Xóa dòng join; giữ lifecycle của hai entity riêng. |
-| Dùng `orphanRemoval = true` rồi chuyển child sang parent khác tùy tiện | Child có thể bị schedule DELETE. | Chỉ dùng orphan removal khi parent thực sự sở hữu vòng đời child. |
-| Persist entity con trước khi gán FK bắt buộc | Có thể INSERT thiếu FK rồi UPDATE hoặc vi phạm NOT NULL. | Thiết lập quan hệ trước khi persist. |
-| Gọi `merge`/`persist` sau mọi setter trên managed entity | Thừa thao tác và làm khó hiểu persistence context. | Dựa vào dirty checking trong transaction hợp lệ. |
+| `addChild()` calls `setParent()`, and `setParent()` calls `addChild()` | Causes infinite recursion or duplicate inserts. | Single public operation; local methods without callbacks. |
+| Mutating only `parent.children` when `mappedBy` points to `child.parent` | Inverse side does not own the FK. | Update `child.parent` and sync collection if needed. |
+| Mutating only `child.parent` in a bidirectional model then immediately reading loaded `parent.children` | Java object graph may be inconsistent. | Use helper updating both sides, or use a suitable unidirectional model. |
+| Calling both `parent.addChild(child)` and `child.setParent(parent)` | Redundant work and callback coupling. | Call only one guarded entry point. |
+| Missing `mappedBy` for bidirectional `@OneToMany` | ORM may create a second association, join table, or unintended DML. | Map inverse side with exact Java field name on owning side. |
+| `clear()` whole collection then `addAll()` | Can trigger heavy DELETE/INSERTs or unwanted orphan removal. | Add/remove only actual changes. |
+| Using `@OrderColumn` when persisted order is not needed | Reordering may emit extra position UPDATEs. | Use only when order is business data. |
+| Using `Set` with hash based on post-persist generated ID | Changing hash causes `remove/contains` failures. | Design lifecycle-stable equality. |
+| Applying `@Data` to entities with both associations | `toString`/`equals`/`hashCode` may recurse or hit lazy proxies. | Exclude associations from object methods; use DTOs for JSON. |
+| Placing `CascadeType.REMOVE` on `@ManyToMany` | Unlinking risks deleting shared entities. | Delete join rows; keep lifecycles of both entities separate. |
+| Using `orphanRemoval = true` and arbitrarily moving children between parents | Child may be scheduled for DELETE. | Only use orphan removal when parent truly owns child's lifecycle. |
+| Persisting child entity before assigning mandatory FK | Can INSERT without FK then UPDATE, or fail NOT NULL. | Set relationship before persisting. |
+| Calling `merge`/`persist` after every setter on managed entities | Redundant and obscures persistence context semantics. | Rely on dirty checking inside a valid transaction. |
 
-## 14. Một quy trình thiết kế liên kết hai chiều
+## 14. Workflow for designing a bidirectional association
 
-Khi xây dựng một association đa trị mới, có thể đi theo các bước sau:
+When building a new multi-valued association, follow these steps:
 
-1. **Xác định cardinality và vòng đời**: một-nhiều hay nhiều-nhiều, child có thể tồn tại độc lập không, có được đổi parent không.
-2. **Xác định owning side**: FK nằm ở đâu hoặc bên nào sở hữu join table. Khai báo `mappedBy` ở phía inverse đúng tên thuộc tính Java.
-3. **Xác định invariant của object graph**: khi thêm, chuyển, gỡ một liên kết, cả hai phía phải phản ánh trạng thái nào.
-4. **Chọn một public entry point cho mỗi thao tác**: như `changeDepartment`, `enroll`, `leave`. Các helper nội bộ chỉ thay field/collection, không callback.
-5. **Thêm điều kiện no-op và xử lý trạng thái cũ**: nếu quan hệ đã đúng thì dừng; nếu chuyển parent, gỡ inverse cũ, đổi owning field và thêm inverse mới.
-6. **Chọn collection và equality thích hợp**: `List`, `Set`, yêu cầu thứ tự, tính ổn định của `equals/hashCode`.
-7. **Chọn cascade/orphanRemoval theo lifecycle**: không dùng chúng để chữa lỗi thiếu đồng bộ owning side.
-8. **Giữ ranh giới transaction hợp lý**: các entity cần thay đổi nên thuộc cùng persistence context; concurrency được giải quyết bằng khóa/constraint/versioning theo nghiệp vụ.
-9. **Lưu ý hiệu năng của collection lớn**: helper có thể khởi tạo lazy collection; nếu chỉ cần cập nhật một FK, model một chiều hoặc truy vấn có phân trang đôi khi phù hợp hơn.
+1. **Determine cardinality and lifecycle:** one-to-many or many-to-many, whether children can exist independently, and whether parents can change.
+2. **Identify the owning side:** where the FK lives or which side owns the join table. Declare `mappedBy` on the inverse side with the exact Java property name.
+3. **Define object-graph invariants:** when adding, transferring, or removing a link, what state must both sides reflect.
+4. **Pick one public entry point per operation:** such as `changeDepartment`, `enroll`, `leave`. Internal helpers mutate only their own field/collection without callbacks.
+5. **Add no-op guard and previous-state cleanup:** if the relationship already matches, return early; when transferring parents, detach from old inverse, update owning field, and attach to new inverse.
+6. **Choose appropriate collection and equality:** `List`, `Set`, ordering needs, and `equals/hashCode` stability.
+7. **Pick cascade/orphanRemoval by lifecycle:** do not use them to work around failing to synchronize the owning side.
+8. **Keep transaction boundaries clean:** entities being updated should belong to the same persistence context; handle concurrency with locks/constraints/versioning per business rules.
+9. **Watch performance on large collections:** helpers can initialize lazy collections; when only updating a single FK, a unidirectional model or paginated query is sometimes better.
 
-## 15. Bài tập áp dụng
+## 15. Practice exercises
 
-**Bài 1 — Nhận diện đệ quy.** Viết hai method `Department.addEmployee` và `Employee.setDepartment` gọi lại nhau, phân tích chuỗi call, sau đó chuyển thành mẫu một public entry point với các helper local.
+**Exercise 1 — Identifying recursion.** Write two methods `Department.addEmployee` and `Employee.setDepartment` that call each other, trace the call stack, then refactor into the single public entry point pattern with local helpers.
 
-**Bài 2 — Owning side.** Tạo một Department và hai Employee, map `@OneToMany(mappedBy = "department")` cùng `@ManyToOne`. Thực hiện chuyển nhân viên; giải thích vì sao `Employee.department` quyết định `employees.department_id`.
+**Exercise 2 — Owning side.** Create a Department and two Employees, map `@OneToMany(mappedBy = "department")` and `@ManyToOne`. Perform an employee transfer; explain why `Employee.department` determines `employees.department_id`.
 
-**Bài 3 — No-op.** Gọi `employee.changeDepartment(sameDepartment)` nhiều lần. Xác định phần logic nào phải dừng ngay và vì sao.
+**Exercise 3 — No-op.** Call `employee.changeDepartment(sameDepartment)` multiple times. Identify which logic must return immediately and why.
 
-**Bài 4 — Quan hệ bắt buộc.** Đổi `Employee.department` thành `optional = false` và FK `nullable = false`. Thiết kế lại API để chỉ cho chuyển department hoặc xóa employee, không có thao tác unassign.
+**Exercise 4 — Mandatory relationship.** Change `Employee.department` to `optional = false` and FK `nullable = false`. Redesign the API to only allow transferring departments or deleting employees, without an unassign operation.
 
-**Bài 5 — Nhiều-nhiều.** Tạo hai entity `Student` và `Course` với join table. Triển khai `enroll/leave` ở owning side và các phương thức delegate phía inverse, tránh callback vô hạn. Giải thích vì sao ràng buộc unique trên cặp FK vẫn cần thiết.
+**Exercise 5 — Many-to-many.** Create `Student` and `Course` entities with a join table. Implement `enroll/leave` on the owning side and delegating methods on the inverse side, avoiding infinite callbacks. Explain why a unique constraint on the FK pair is still necessary.
 
-**Bài 6 — Orphan removal.** Định nghĩa `Order`/`OrderLine`, làm rõ vì sao xóa một order line khỏi collection khác với chuyển employee sang phòng ban mới.
+**Exercise 6 — Orphan removal.** Define `Order`/`OrderLine`, clarifying why removing an order line from a collection differs from transferring an employee to a new department.
 
-**Bài 7 — Collection lớn.** Giả sử một Department có 200.000 Employee. Cân nhắc chi phí của `previous.detachLocal(employee)` và `next.attachLocal(employee)`, rồi đề xuất API truy vấn hoặc model một chiều phục vụ việc chỉ đổi FK.
+**Exercise 7 — Large collection.** Suppose a Department has 200,000 Employees. Evaluate the cost of `previous.detachLocal(employee)` and `next.attachLocal(employee)`, then propose a query API or unidirectional model for changing only the FK.
 
-**Bài 8 — Xung đột cập nhật.** Thêm `@Version` vào Employee, mô tả hai transaction cùng chuyển một nhân viên và cách xử lý lỗi optimistic locking.
+**Exercise 8 — Concurrent update conflict.** Add `@Version` to Employee, describe two transactions concurrently transferring the same employee, and explain how to handle optimistic locking failures.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Đồng bộ hai phía** có nghĩa là giữ object graph Java phản ánh đúng một association trong database; nó **không yêu cầu hai phía cùng phát lệnh ghi SQL**. Với `@OneToMany(mappedBy = "...")`/`@ManyToOne`, phía `@ManyToOne` quản lý khóa ngoại. Với `@ManyToMany`, phía khai báo join table quản lý các dòng liên kết.
+**Synchronizing both sides** means keeping the Java object graph accurately reflecting a single association in the database; it **does not require both sides to emit SQL write statements**. For `@OneToMany(mappedBy = "...")`/`@ManyToOne`, the `@ManyToOne` side manages the foreign key. For `@ManyToMany`, the side declaring the join table manages the link rows.
 
-Một helper tốt có **một lối vào rõ ràng**, **không gọi ngược qua lại**, **kiểm tra trước khi thay đổi**, **gỡ liên kết cũ khi chuyển**, và **chỉ thao tác trên owning side để quyết định persistence**. Khi kết hợp với mapping đúng, transaction hợp lệ, collection phù hợp và cascade/orphanRemoval đúng vòng đời, cách này giúp code dễ dự đoán, giảm sai lệch trong bộ nhớ và hạn chế các thay đổi database không cần thiết.
+A good helper has **one clear entry point**, **no mutual callbacks**, **pre-change guards**, **old-link cleanup on transfer**, and **updates on the owning side to drive persistence**. Combined with proper mapping, valid transactions, suitable collections, and lifecycle-appropriate cascade/orphanRemoval, this keeps code predictable, reduces in-memory inconsistencies, and avoids redundant database updates.
 
-### Tài liệu tham khảo
+### References
 
-- [Jakarta Persistence Specification — Relationship mappings, owning side và mappedBy](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
+- [Jakarta Persistence Specification — Relationship mappings, owning side, and mappedBy](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
 - [Jakarta Persistence API — `OneToMany`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/OneToMany.html)
 - [Jakarta Persistence API — `ManyToMany`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/ManyToMany.html)
 - [Hibernate ORM User Guide — Bidirectional associations](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#associations)
-

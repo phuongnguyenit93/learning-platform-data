@@ -1,106 +1,106 @@
-# Phối hợp xử lý trực tiếp với chạy bù mà không ghi đè sai
+# Coordinating Live Processing with Backfills Without Wrong Overwrites
 
-> **Xử lý tăng dần · DATA_PROCESSING** — Pipeline xử lý dữ liệu thường phải chạy **trực tiếp** (*live/incremental*) để nhận bản ghi mới, trong khi vẫn cần **chạy bù** (*backfill*) để lấp khoảng thời gian thiếu, sửa kết quả hoặc áp dụng thuật toán mới cho dữ liệu cũ. Nếu hai đường xử lý ghi cùng bảng, một bản ghi lịch sử đến sau có thể **ghi đè trạng thái mới hơn**, hoặc kết quả chạy bù có thể thay thế báo cáo đang phục vụ người dùng bằng phiên bản chưa đầy đủ. Bài học này hướng dẫn xác định thứ tự nghiệp vụ, áp dụng ghi có điều kiện, quản lý phiên bản công bố và đối soát để kết hợp live với backfill an toàn. Phạm vi đặt trong module **DATA_PROCESSING**: thiết kế pipeline chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections/Stream API, đồng thời hiểu yêu cầu batch, streaming, xử lý phân tán, state, cửa sổ thời gian, backpressure và lỗi.
+> **Incremental Processing · DATA_PROCESSING** — Data processing pipelines often run **live** (*live/incremental*) to ingest new records while also running **backfills** to fill historical gaps, fix results, or apply updated algorithms to old data. If both paths write to the same table, a late-arriving historical record can **overwrite newer state**, or backfill results can replace user-facing reports with incomplete data. This lesson explains how to define business ordering, enforce conditional writes, manage publication versions, and reconcile so live processing and backfills coexist safely. It sits within **DATA_PROCESSING**: designing pipelines for normalization, filtering, transformation, joining, grouping, and aggregation with Java Collections and the Stream API, while addressing batch, streaming, distributed execution, state, time windows, backpressure, and failures.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **xử lý trực tiếp**, **chạy bù lịch sử**, **chạy lại sau lỗi (replay)**, **tái tính thuật toán (rebuild)** và **sửa dữ liệu hồi tố**.
-2. Giải thích vì sao **thứ tự đến**, `processedAt`, offset hoặc thời điểm hoàn tất job không mặc nhiên thể hiện **phiên bản nghiệp vụ mới nhất**.
-3. Thiết kế quy tắc cập nhật có điều kiện theo **khóa thực thể + phiên bản**, xử lý bản gửi lại, bản cũ, bản cùng version nhưng xung đột và sự kiện hủy.
-4. Cập nhật kết quả tổng hợp bằng cách **thu hồi đóng góp cũ rồi áp dụng đóng góp mới**, kể cả khi bản ghi chuyển ngày, vùng hoặc trạng thái.
-5. Phân biệt **thứ tự phiên bản từng thực thể** với **phiên bản lần chạy/kết quả công bố**; dùng staging và cutover để tránh ghi đè cả một phân vùng bằng dữ liệu chưa đủ.
-6. Viết ví dụ Java 17 dùng `Map`, `record`, `BigDecimal`, `Instant` và Stream API để kiểm chứng dữ liệu live và backfill đến xen kẽ.
-7. Đề xuất chiến lược checkpoint, idempotent sink, CDC offset, watermark, TTL, backpressure, transaction, canary và rollback cho batch, streaming hoặc hệ thống phân tán.
+1. Distinguish **live processing**, **historical backfills**, **failure replays**, **algorithmic rebuilds**, and **retroactive data corrections**.
+2. Explain why **arrival order**, `processedAt`, offsets, or job completion times do not automatically represent the **latest business version**.
+3. Design conditional update rules by **entity key + version**, handling redeliveries, stale records, same-version conflicts, and cancellations.
+4. Update aggregate results by **retracting old contributions before applying new ones**, including when records shift days, regions, or statuses.
+5. Distinguish **per-entity version order** from **run/published output generations**; use staging and cutover to prevent overwriting entire partitions with incomplete data.
+6. Write a Java 17 example using `Map`, `record`, `BigDecimal`, `Instant`, and the Stream API to verify interleaved live and backfill arrivals.
+7. Propose strategies for checkpoints, idempotent sinks, CDC offsets, watermarks, TTLs, backpressure, transactions, canaries, and rollbacks in batch, streaming, or distributed systems.
 
-## 2. Vì sao cần chạy trực tiếp đồng thời với chạy bù?
+## 2. Why Must Live Processing Run Concurrently with Backfills?
 
-Giả sử dashboard hiển thị doanh thu theo **ngày kinh doanh và khu vực**. Luồng live nhận cập nhật đơn hàng liên tục. Một tuần sau phát hiện hệ thống thiếu dữ liệu trong một khoảng thời gian vì lỗi đọc file; đội vận hành cho chạy backfill từ kho lịch sử.
+Suppose a dashboard displays revenue by **business day and region**. A live stream continuously ingests order updates. A week later, the team discovers missing data over a time window due to a file read failure; operations triggers a backfill from historical storage.
 
-Trong khi job backfill đọc lại đơn `O-101` ở phiên bản 1, luồng live đã xử lý phiên bản 2 của chính đơn đó:
+While the backfill job re-reads order `O-101` at version 1, the live stream has already processed version 2 of that same order:
 
-| Thứ tự hệ thống nhìn thấy | Nguồn | orderId | orderVersion | Trạng thái | Doanh thu |
+| Observed system order | Source | orderId | orderVersion | Status | Revenue |
 |---:|---|---|---:|---|---:|
 | 1 | Live | O-101 | 2 | PAID | 120000 VND |
 | 2 | Backfill | O-101 | 1 | PAID | 100000 VND |
 
-Nếu dùng `last write wins` chỉ theo **thời điểm ghi đến database**, dòng backfill thứ hai có thể thay `120000` bằng `100000`, dù nó cũ hơn về nghiệp vụ. Dashboard bị lùi trạng thái.
+Using `last write wins` purely by **database write arrival time**, the second backfill row replaces `120000` with `100000`, even though it is older in business terms. The dashboard regresses.
 
-Tình huống nguy hiểm hơn xảy ra khi backfill ghi lại một **bảng tổng hợp**:
+An even more dangerous scenario occurs when a backfill overwrites an **aggregate table**:
 
-- Live đã tính nhóm `2026-11-02 / Nam` là `130000`.
-- Một job lịch sử hoàn tất sau đó nhưng chỉ bao phủ một phần đơn hàng và tạo `90000`.
-- Job chạy bù dùng lệnh **ghi đè phân vùng** `2026-11-02 / Nam`.
-- Dashboard chuyển về `90000` dù không có giao dịch hoàn tiền hay bản sửa thực tế nào.
+- Live computed group `2026-11-02 / Nam` as `130000`.
+- A historical job finishes later covering only a subset of orders and produces `90000`.
+- The backfill job runs a **partition overwrite** on `2026-11-02 / Nam`.
+- The dashboard drops back to `90000` despite zero actual refunds or edits.
 
-**Vấn đề cốt lõi:** hai nguồn dữ liệu có thể cùng đúng trong **phạm vi riêng** nhưng một lần ghi sau **không nhất thiết mới hơn hoặc đầy đủ hơn** lần ghi trước.
+**Core problem:** two data paths may each be valid within **their own scope**, yet a later write **is neither automatically newer nor more complete** than an earlier write.
 
-### 2.1. Các kiểu “chạy lại” cần phân biệt
+### 2.1. Types of "Reruns" to Distinguish
 
-| Tình huống | Mục đích | Phạm vi nguồn | Rủi ro chính |
+| Scenario | Purpose | Source scope | Main risk |
 |---|---|---|---|
-| **Live / incremental** | Áp dụng bản ghi mới và cập nhật | Dòng sự kiện mới | Trùng, đến sai thứ tự, mất offset, ghi một phần |
-| **Backfill** | Bù dữ liệu của một khoảng/nhóm bị thiếu | Lịch sử theo phạm vi | Ghi đè mới bằng cũ; dữ liệu chạy bù không đủ |
-| **Replay** | Đọc lại bản ghi sau lỗi/checkpoint | Các sự kiện có thể đã xử lý | Áp dụng một tác động lần thứ hai |
-| **Rebuild / recompute** | Tính lại state hoặc báo cáo với thuật toán mới | Snapshot/event log đầy đủ trong phạm vi | Trộn kết quả thuộc hai phiên bản thuật toán |
-| **Historical correction** | Sửa dữ liệu cũ bị sai | Bản hiệu chỉnh có version/changelog | Không biết cách rút đóng góp cũ |
+| **Live / incremental** | Apply new records and updates | New event stream | Duplicates, out-of-order arrivals, lost offsets, partial writes |
+| **Backfill** | Fill missing data for a range/group | Scoped history | Overwriting newer with older; incomplete backfill data |
+| **Replay** | Re-read records after failures/checkpoints | Events that may already be processed | Applying an effect a second time |
+| **Rebuild / recompute** | Recompute state or reports with new algorithms | Full snapshot/event log in scope | Mixing results from two algorithm versions |
+| **Historical correction** | Fix wrong historical data | Versioned corrections/changelogs | Not knowing how to retract old contributions |
 
-Một job có thể đồng thời là backfill và rebuild, nhưng **giao thức ghi** vẫn phải xác định rõ: đang **bổ sung bản ghi hiện còn thiếu**, **cập nhật trạng thái của thực thể**, hay **thay thế trọn vẹn một kết quả đã công bố**?
+A single job may act as both backfill and rebuild, yet the **write protocol** must explicitly define: are we **filling missing records**, **updating entity state**, or **replacing an entire published result**?
 
-## 3. Ba loại thứ tự không được đánh đồng
+## 3. Three Ordering Concepts Never to Conflate
 
-Để xử lý đúng cần tách ít nhất ba khái niệm.
+Correctness requires separating at least three distinct concepts.
 
-### 3.1. Phiên bản nghiệp vụ của thực thể
+### 3.1. Business Version of an Entity
 
-Ví dụ `(sourceSystem, orderId, orderVersion)`. Nếu nguồn bảo đảm version **tăng đơn điệu theo cùng một đơn** và mỗi version là **ảnh chụp trạng thái đầy đủ**, có thể dùng version để chọn trạng thái hiện hành.
+For example, `(sourceSystem, orderId, orderVersion)`. If the source guarantees versions **increase monotonically per order** and each version is a **full state snapshot**, version numbers can select current state.
 
 ```text
 O-101/v1: PAID 100000
-O-101/v2: PAID 120000  ← trạng thái hiện hành
-O-101/v3: CANCELLED     ← trạng thái mới hơn, rút đóng góp cũ
+O-101/v2: PAID 120000  ← current state
+O-101/v3: CANCELLED     ← newer state, retracts old contribution
 ```
 
-Điều kiện rất quan trọng: `orderVersion` phải được hệ thống nguồn **phát hành đáng tin cậy**. Không thể tự dùng timestamp nhận được hay thứ tự file để thay thế nếu không có hợp đồng tương đương.
+Critical condition: `orderVersion` must be **reliably issued by the source system**. Never synthesize it from received timestamps or file ordering without an equivalent guarantee.
 
-### 3.2. Vị trí/tiến độ của nguồn
+### 3.2. Source Position / Read Progress
 
-Ví dụ `(topic, partition, offset)`, CDC log sequence number, token đọc snapshot hoặc vị trí file. Nó mô tả **đã đọc tới đâu** và giúp khôi phục, nhưng không nhất thiết là **phiên bản mới nhất của thực thể** trên nhiều nguồn/partition.
+For example, `(topic, partition, offset)`, CDC log sequence numbers, snapshot read tokens, or file offsets. They describe **how far reads have progressed** and support recovery, not necessarily **which entity version is newest** across multiple sources or partitions.
 
-Một bản ghi lịch sử có thể nằm ở một vị trí tải backfill mới hơn nhưng chứa trạng thái nghiệp vụ cũ. Ngược lại, cùng một sự kiện có thể được publish lại ở một offset khác.
+A historical record may sit at a newer backfill read offset yet hold stale business state. Conversely, the same event may be republished at a different offset.
 
-### 3.3. Thế hệ chạy và phiên bản công bố
+### 3.3. Run Generation and Published Version
 
-Ví dụ:
+For example:
 
-- `runId`: định danh một lần chạy backfill.
-- `algorithmVersion`: quy tắc tính được sử dụng.
-- `reportGeneration` hoặc `snapshotId`: phiên bản kết quả đang được xây dựng.
-- `publishedGeneration`: phiên bản mà dashboard được phép đọc.
+- `runId`: identifies one backfill execution.
+- `algorithmVersion`: calculation rules applied.
+- `reportGeneration` or `snapshotId`: result version currently under construction.
+- `publishedGeneration`: version dashboards are allowed to read.
 
-Một job backfill bắt đầu sau không mặc nhiên chứa dữ liệu mới hơn. Một `reportGeneration` cao hơn cũng không tự chứng minh **đúng hoặc đầy đủ** nếu chưa hoàn tất đối soát.
+A backfill job started later does not inherently carry fresher data. A higher `reportGeneration` does not prove **accuracy or completeness** before reconciliation passes.
 
-| Trường | Dùng để quyết định gì? | Không nên dùng để thay cho |
+| Field | Used to decide what? | Never use instead of |
 |---|---|---|
-| `orderVersion` | Chọn trạng thái hiện hành của cùng đơn | Offset, runId của job |
-| `eventId` | Chống xử lý lại cùng một sự kiện logic | Định danh trạng thái hiện hành của đơn |
-| `sourcePosition` | Khôi phục từ điểm đọc, đánh dấu phạm vi snapshot | Phiên bản nghiệp vụ xuyên nhiều nguồn |
-| `eventTime` | Chọn ngày/cửa sổ nghiệp vụ | Lựa chọn bản ghi thắng khi nguồn không cam kết thứ tự |
-| `processedAt` | Theo dõi độ trễ, vận hành | Chọn trạng thái mới hơn |
-| `reportGeneration` | Tách bản kết quả và điều phối công bố | Chứng minh phiên bản thực thể nào đúng |
+| `orderVersion` | Pick current state for the same order | Offsets, job `runId` |
+| `eventId` | Prevent reprocessing the same logical event | Current order state identifier |
+| `sourcePosition` | Resume reading, mark snapshot scope | Cross-source business versions |
+| `eventTime` | Select business day/window | Picking winning record when source lacks order guarantee |
+| `processedAt` | Monitor latency and operations | Picking newer state |
+| `reportGeneration` | Isolate output builds and coordinate publication | Proving which entity version is right |
 
-## 4. Hai mô hình dữ liệu cần hai chiến lược khác nhau
+## 4. Two Data Models Require Two Different Strategies
 
-### 4.1. State snapshot: mỗi bản là trạng thái đầy đủ
+### 4.1. State Snapshot: Each Record Is Full State
 
-`OrderChanged(orderId, version, status, amount, customerId, occurredAt)` chứa đủ trạng thái của đơn tại version tương ứng.
+`OrderChanged(orderId, version, status, amount, customerId, occurredAt)` holds the complete order state at that version.
 
-Khi nhận version mới, hệ thống có thể **thay toàn bộ đóng góp của đơn cũ bằng đóng góp mới**. Với nguồn này, quy tắc giữ version cao nhất theo đơn có thể đúng nếu đáp ứng hợp đồng.
+Upon receiving a new version, the system can **replace the old order's entire contribution with the new contribution**. Here, keeping the highest version per order works if the source honors the contract.
 
-### 4.2. Event ledger: mỗi bản là một biến động
+### 4.2. Event Ledger: Each Record Is a Mutation
 
-`PaymentCaptured` và `RefundIssued` thường là **hai giao dịch khác nhau**; bản hoàn tiền không nhất thiết “thay thế” bản thanh toán trước.
+`PaymentCaptured` and `RefundIssued` are **two distinct transactions**; a refund does not "replace" the prior capture.
 
 ```text
 PaymentCaptured(paymentId=P1, amount=120000)
@@ -108,42 +108,42 @@ RefundIssued(refundId=R1, paymentId=P1, amount=20000)
 Net = 120000 - 20000 = 100000
 ```
 
-Không được chọn “sự kiện mới nhất” rồi bỏ `PaymentCaptured`: như thế mất doanh thu gốc. Với event ledger, cần xử lý **mỗi sự kiện nghiệp vụ duy nhất** một lần và áp dụng bút toán bù/thu hồi tương ứng; khi cần trạng thái hiện hành, materialize từ toàn bộ chuỗi sự kiện theo quy tắc của domain.
+Never pick "the latest event" and drop `PaymentCaptured`: doing so erases original revenue. For an event ledger, process **each unique business event** once and apply offsetting/retraction entries; when current state is needed, materialize across the full event sequence per domain rules.
 
-Bài thực hành Java ở phần sau dùng **state snapshot của đơn hàng có version**. Chính sách đó **không áp dụng mặc định** cho ledger, CDC row-level có before/after không đầy đủ, hoặc nguồn không có version tăng đáng tin cậy.
+The Java lab later uses **versioned order state snapshots**. That policy does **not apply by default** to ledgers, row-level CDC lacking complete before/after images, or sources without reliable increasing versions.
 
-## 5. Nguyên tắc cốt lõi: không ghi đè bằng thứ tự hoàn thành
+## 5. Core Principle: Never Overwrite by Completion Order
 
-### 5.1. Định nghĩa một trạng thái thắng tại cùng khóa
+### 5.1. Defining the Winning State per Key
 
-Với mỗi `orderId`:
+For each `orderId`:
 
-- **Version mới hơn**: có thể thay trạng thái cũ, sau khi validate đầy đủ.
-- **Version thấp hơn**: là bản cũ; không thay trạng thái hiện hành dù đến sau.
-- **Cùng version, cùng payload nghiệp vụ**: bản gửi lặp; không tác động thêm.
-- **Cùng version, payload khác nhau**: **xung đột**, phải cách ly/chặn công bố; không chọn bản đầu hoặc bản cuối một cách tùy tiện.
-- **Cùng eventId, payload khác nhau**: xung đột định danh sự kiện, không được bỏ qua.
-- **Bản hủy/tombstone version mới hơn**: phải thu hồi đóng góp cũ, không chỉ xóa record hiện hành rồi quên sửa báo cáo.
+- **Higher version**: replaces old state after full validation.
+- **Lower version**: stale; never overwrites current state even if arriving later.
+- **Same version, identical business payload**: replay; produces no extra effect.
+- **Same version, differing payload**: **conflict**, must be quarantined/blocked; never pick first or last arbitrarily.
+- **Same eventId, differing payload**: event identity conflict; never ignore silently.
+- **Newer cancellation/tombstone version**: must retract old contributions, not just delete the current row and leave reports stale.
 
-Có thể mô tả quy tắc cập nhật trạng thái:
+The state transition rule can be written as:
 
 \[
 \operatorname{apply}(S_{\text{current}}, e)=
 \begin{cases}
 e,&\operatorname{version}(e)>\operatorname{version}(S_{\text{current}}),\\
 S_{\text{current}},&\operatorname{version}(e)<\operatorname{version}(S_{\text{current}}),\\
-S_{\text{current}},&\text{cùng version và nội dung tương đương},\\
-\text{CONFLICT},&\text{cùng version và nội dung khác nhau}.
+S_{\text{current}},&\text{same version and equivalent content},\\
+\text{CONFLICT},&\text{same version and differing content}.
 \end{cases}
 \]
 
-Đây là quy tắc dành cho **snapshot đầy đủ** với version tuyến tính theo từng thực thể, không phải công thức tổng quát cho mọi event stream.
+This rule applies to **full snapshots** with linear per-entity versions, not as a universal formula for every event stream.
 
-### 5.2. Ghi có điều kiện ở sink, không chỉ kiểm tra trong RAM
+### 5.2. Conditional Writes at the Sink, Not Only in RAM
 
-Một worker live và một worker backfill có thể cùng đọc thấy version cũ rồi thực hiện ghi song song. Mệnh đề “nếu version lớn hơn thì ghi” phải được **thực thi nguyên tử tại nơi lưu bền vững** hoặc bởi một giao thức phối hợp tương đương.
+A live worker and a backfill worker may both read an old version and write concurrently. The rule "write only if version is greater" must be **enforced atomically at durable storage** or via an equivalent coordination protocol.
 
-Ví dụ minh họa với PostgreSQL:
+PostgreSQL-style example:
 
 ```sql
 INSERT INTO current_order AS cur (
@@ -162,37 +162,37 @@ WHERE cur.order_version < EXCLUDED.order_version
 RETURNING order_id, order_version;
 ```
 
-Lệnh này không cho một bản `v1` ghi đè bản `v2` đã lưu. Nhưng cần lưu ý:
+This statement blocks `v1` from overwriting a stored `v2`. However, note:
 
-1. **Trường hợp version bằng nhau nhưng payload khác** không được giải quyết bởi câu `WHERE`; cần kiểm tra fingerprint/nội dung và đưa vào luồng xung đột.
-2. Giá trị trả về có thể cho biết có insert/update hay không; **không** được coi mọi bản không trả row đều là bản sao y hệt.
-3. **Tổng hợp doanh thu cũng phải đồng bộ** với cập nhật `current_order`. Nếu cập nhật trạng thái thành công nhưng không trừ/cộng đóng góp cũ trong bảng tổng hợp, báo cáo vẫn sai.
-4. Nếu cần ghi nhiều bảng hoặc phát sự kiện ra broker, phải dùng transaction, outbox, changelog hoặc cơ chế exactly-once trong **phạm vi thực tế được hỗ trợ**.
-5. Version tăng chỉ có ích khi mọi writer đều tôn trọng cùng hợp đồng và khóa. Một câu `UPDATE` khác không có điều kiện vẫn có thể phá kết quả.
+1. **Equal version with differing payload** is not caught by the `WHERE` clause; check payload fingerprints and route conflicts separately.
+2. Returned rows indicate whether an insert/update occurred; **never** assume every skipped row was an exact duplicate.
+3. **Revenue aggregates must stay synchronized** with `current_order` updates. Updating order status without adjusting old/new contributions in summary tables still breaks reports.
+4. Writing multiple tables or emitting to brokers requires transactions, outbox patterns, changelogs, or exactly-once mechanisms within **actually supported system bounds**.
+5. Increasing versions only help when all writers honor the same contract and keys. One unguarded `UPDATE` elsewhere can still corrupt state.
 
-### 5.3. Khi không có business version đáng tin
+### 5.3. When No Reliable Business Version Exists
 
-Có thể dùng một **sequence/LSN được nguồn cam kết là thứ tự thay đổi của cùng thực thể**, hoặc một bản snapshot có vị trí CDC nhất quán. Nhưng không thể tự suy ra thứ tự nghiệp vụ chỉ từ `eventTime` hoặc `processedAt`:
+You can use a **source-committed sequence/LSN ordered per entity**, or a snapshot tied to a consistent CDC cut. Never infer business order solely from `eventTime` or `processedAt`:
 
-- Một thiết bị có đồng hồ sai có thể phát eventTime lùi.
-- Một tin nhắn bị retry có thể nhận processedAt mới.
-- Một backfill file được tạo sau có thể chứa dữ liệu cũ hơn bản live.
+- A device with a skewed clock can emit backward `eventTime`.
+- A retried message receives a newer `processedAt`.
+- A backfill file generated later can contain data older than live records.
 
-Nếu không có bất kỳ trật tự nào đủ tin cậy, phải **phân vùng quyền ghi** theo giai đoạn/snapshot, giữ lịch sử để hòa giải hoặc yêu cầu nguồn bổ sung version; không hứa “tự động chọn đúng bản mới nhất” từ thông tin không có.
+If no trustworthy order exists at all, **partition write authority** by phase/snapshot, retain history for reconciliation, or require source versioning; never promise "automatically picking the true latest record" from missing information.
 
-## 6. Tính tổng hợp tăng dần: thu hồi cái cũ, thêm cái mới
+## 6. Incremental Aggregation: Retract Old, Add New
 
-Trong bài toán báo cáo doanh thu `PAID` theo `(businessDay, region)`, mỗi đơn ở trạng thái hiện hành đóng góp:
+For a `PAID` revenue report keyed by `(businessDay, region)`, each current-state order contributes:
 
 ```text
 Contribution(order) =
-  nếu status == PAID và join được region:
+  if status == PAID and region joins:
        (groupKey=(businessDay, region), count=1, revenue=amount)
-  ngược lại:
-       không có đóng góp vào báo cáo này
+  otherwise:
+       zero contribution to this report
 ```
 
-Khi một bản `orderVersion` mới được chấp nhận, không nên chỉ `SUM += amount mới`. Phải cập nhật **độ chênh**:
+When a newer `orderVersion` is accepted, never just run `SUM += new amount`. Update the **net difference**:
 
 \[
 \mathrm{AggregateNew}
@@ -201,97 +201,97 @@ Khi một bản `orderVersion` mới được chấp nhận, không nên chỉ `
 +\mathrm{Contribution(NewOrder)}.
 \]
 
-Ví dụ:
+Examples:
 
-| Biến động hợp lệ | Giá trị cũ | Giá trị mới | Tác động chính xác |
+| Valid mutation | Old value | New value | Exact impact |
 |---|---:|---:|---|
-| `O-101` từ v1 sang v2, cùng nhóm | 100000 | 120000 | **+20000**, không +120000 |
-| `O-102` từ v1 sang v2, cùng nhóm | 80000 | 90000 | **+10000** |
-| `O-103` `PAID` → `CANCELLED` | 50000 | Không còn tính | **−50000**, số đơn giảm 1 |
-| Đơn đổi khu vực Bắc → Nam | 70000 ở Bắc | 70000 ở Nam | Bắc **−70000**, Nam **+70000** |
-| Đơn đổi ngày do sửa `occurredAt` | 40000 ở ngày A | 40000 ở ngày B | Ngày A **−40000**, ngày B **+40000** |
+| `O-101` v1 to v2, same group | 100000 | 120000 | **+20000**, not +120000 |
+| `O-102` v1 to v2, same group | 80000 | 90000 | **+10000** |
+| `O-103` `PAID` → `CANCELLED` | 50000 | Excluded | **−50000**, order count drops by 1 |
+| Order moves region Bắc → Nam | 70000 in Bắc | 70000 in Nam | Bắc **−70000**, Nam **+70000** |
+| Order changes day via edited `occurredAt` | 40000 on day A | 40000 on day B | Day A **−40000**, day B **+40000** |
 
-Các chuyển động giữa nhóm phải cập nhật **cả khóa cũ và khóa mới**. Nếu chỉ ghi thêm vào nhóm mới mà không rút ở nhóm cũ, một đơn bị đếm **hai lần**.
+Cross-group moves must update **both old and new keys**. Adding to the new group without retracting from the old group counts one order **twice**.
 
-### 6.1. Vì sao `MAX(version)` của nhóm báo cáo không đủ?
+### 6.1. Why Is `MAX(version)` on a Report Group Insufficient?
 
-`MAX(orderVersion)` trên một nhóm `(day, region)` không thể quyết định toàn bộ kết quả vì **mỗi đơn có dãy version riêng**, và một phiên bản mới có thể chuyển sang nhóm khác. Phải xác định **trạng thái thắng ở mức thực thể** trước, sau đó chiếu đóng góp của các thực thể hiện hành vào nhóm.
+`MAX(orderVersion)` for `(day, region)` cannot govern group state because **each order has its own version sequence**, and a new version can move to another group. Determine the **winning state at the entity level** first, then project active entity contributions into groups.
 
-### 6.2. Tính toán delta và việc ghi delta là hai chuyện
+### 6.2. Computing Deltas vs. Writing Deltas Are Two Separate Problems
 
-Hàm thuần túy tính `oldContribution → newContribution` dễ kiểm thử. Nhưng ghi delta vào bảng tổng hợp là **tác dụng phụ**:
+A pure function computing `oldContribution → newContribution` is easy to test. Writing deltas to summary tables is a **side effect**:
 
-- Ghi lại cùng `+20000` sau retry sẽ cộng hai lần nếu không có idempotency.
-- Một transaction chỉ cập nhật thực thể nhưng không ghi delta làm số liệu lệch.
-- Hai worker cùng cập nhật một `orderId` mà không khóa/điều kiện phiên bản có thể cùng rút một đóng góp cũ.
-- Một update chuyển nhóm cần rút ở A và cộng ở B **trong cùng đơn vị commit hợp lệ**, hoặc công bố bản kết quả đã được đối soát từ staging.
+- Re-applying `+20000` after a retry doubles the amount without idempotency.
+- A transaction updating only the entity without writing its delta leaves numbers out of sync.
+- Two workers updating the same `orderId` without locks/version guards can both retract the same old contribution.
+- A group-moving update must retract from A and add to B **within one valid commit unit**, or publish a reconciled result from staging.
 
-Để đơn giản hóa vận hành, có thể tính lại báo cáo từ **bảng current-order chuẩn hóa** theo từng thế hệ snapshot, hoặc dùng **outbox/changelog** để cập nhật các materialized view một cách idempotent. Không có một chiến lược phù hợp mọi khối lượng dữ liệu.
+To simplify operations, reports can be recomputed from a **normalized current-order table** per snapshot generation, or updated idempotently via **outbox/changelogs**. No single strategy suits every data volume.
 
-## 7. Mô hình kiến trúc: live và backfill không cạnh tranh quyền công bố
+## 7. Architecture Pattern: Live and Backfill Never Compete for Publish Authority
 
 ```mermaid
 flowchart TB
-    L["Luồng live / CDC"] --> N["Validate + normalize<br/>business version + eventId"]
-    B["Backfill snapshot / lịch sử"] --> N
+    L["Live stream / CDC"] --> N["Validate + normalize<br/>business version + eventId"]
+    B["Historical backfill / snapshot"] --> N
     N --> D["Dedup + conflict check<br/>conditional current-state update"]
     D --> C[("Canonical current state<br/>key=orderId, value=version+payload")]
-    C --> A["Tạo/điều chỉnh đóng góp<br/>count, revenue theo group"]
-    A --> S[("Kết quả đang phục vụ<br/>active generation")]
-    B --> X["Rebuild riêng trong staging<br/>snapshot + CDC catch-up"]
-    X --> V["Kiểm tra đầy đủ + đối soát<br/>source position / contract version"]
-    V --> P{"Được phép công bố?"}
-    P -->|Có| G["Atomic switch<br/>published generation"]
+    C --> A["Emit/adjust contributions<br/>count, revenue per group"]
+    A --> S[("Serving output<br/>active generation")]
+    B --> X["Isolated rebuild in staging<br/>snapshot + CDC catch-up"]
+    X --> V["Completeness checks + reconciliation<br/>source position / contract version"]
+    V --> P{"Approved to publish?"}
+    P -->|Yes| G["Atomic switch<br/>published generation"]
     G --> S
-    P -->|Không| Q["Giữ staging cách ly<br/>xử lý lỗi và retry"]
+    P -->|No| Q["Keep staging isolated<br/>resolve errors and retry"]
 ```
 
-Sơ đồ mô tả **hai cách dùng backfill**:
+The diagram shows **two backfill patterns**:
 
-- **Bù ở cấp thực thể:** cả live và backfill đi vào một bộ materialization có kiểm tra version và một điểm commit; phiên bản cũ không được thắng.
-- **Rebuild báo cáo ở cấp snapshot/thế hệ:** backfill xây **một bộ kết quả riêng**, bắt kịp phần live mới hơn rồi **đổi con trỏ công bố** sau khi đối soát; không ghi đè tùy tiện từng phân vùng của báo cáo hiện hành.
+- **Entity-level backfill:** both live and backfill flow into one version-checked materialization pipeline and commit point; stale versions never win.
+- **Snapshot/generation-level report rebuild:** backfill builds a **separate result generation**, catches up with live changes, and **swaps the publication pointer** post-reconciliation rather than arbitrarily overwriting live report partitions.
 
-Có thể dùng cả hai trong cùng hệ thống, nhưng phải tránh trộn các bản ghi đang phục vụ người dùng với **trạng thái staging chưa khép kín**.
+Both can coexist in one architecture, provided user-facing records never mix with **unfinished staging state**.
 
-## 8. Java 17: dữ liệu live và backfill đến xen kẽ
+## 8. Java 17: Interleaved Live and Backfill Data
 
-Ví dụ dưới đây cố tình trộn các bản ghi đến từ live và backfill để kiểm chứng rằng **thứ tự đến không làm bản cũ thắng bản mới**.
+The example below intentionally interleaves live and backfill records to prove that **arrival order never lets stale data beat newer versions**.
 
-**Giả định của ví dụ:**
+**Example assumptions:**
 
-1. Một `Change` biểu thị **ảnh chụp trạng thái đầy đủ** của một đơn ở một `orderVersion`. Version tăng đáng tin cậy **trong từng `orderId`**.
-2. `eventId` định danh bản thay đổi logic để xử lý replay; khác `eventId` nhưng cùng `(orderId,version)` và cùng payload nghiệp vụ được coi là bản gửi lặp theo phiên bản.
-3. Một phiên bản `CANCELLED` mới **rút** đóng góp `PAID` cũ. Mô hình này không thay thế ledger thanh toán/hoàn tiền phức tạp.
-4. `amountVnd` là VND nguyên dương; khu vực được join từ snapshot `customerId → region` một-một theo khách.
-5. Ngày báo cáo lấy từ `Instant` bằng `ZoneId.of("Asia/Ho_Chi_Minh")`. Snapshot tham chiếu và quy tắc zone được giữ cố định trong demo.
-6. Mọi thao tác ghi trong ví dụ là **trong bộ nhớ một JVM**, được bảo vệ bởi `synchronized`. Đây **không phải bảo đảm transaction bền vững** khi nhiều tiến trình live/backfill cùng ghi database.
-7. Khi cùng version nhưng payload khác, chương trình **ném lỗi** để chặn lựa chọn tùy ý; môi trường thực tế nên cách ly cùng các payload xung đột và quy định trạng thái công bố.
+1. Each `Change` represents a **full state snapshot** of an order at an `orderVersion`. Versions increase reliably **per `orderId`**.
+2. `eventId` identifies logical deliveries for replay detection; distinct `eventId`s sharing `(orderId,version)` and business payload are treated as duplicate deliveries by version.
+3. A newer `CANCELLED` version **retracts** prior `PAID` contributions. This model does not replace complex payment/refund ledgers.
+4. `amountVnd` is positive whole VND; regions join from a one-to-one `customerId → region` snapshot.
+5. Report days derive from `Instant` using `ZoneId.of("Asia/Ho_Chi_Minh")`. Reference snapshots and zone rules stay fixed in this demo.
+6. All writes run **in single-JVM memory**, guarded by `synchronized`. This is **not a durable transaction guarantee** across concurrent live/backfill processes writing to databases.
+7. When equal versions carry differing payloads, the program **throws an exception** to block arbitrary selection; production should quarantine conflicting payloads and govern publish state.
 
-### 8.1. Dữ liệu đầu vào và kết quả cần đạt
+### 8.1. Input Dataset and Expected Outcomes
 
-| Thứ tự nhận | Đường xử lý | eventId | orderId | version | status | amount | Kỳ vọng |
+| Arrival order | Path | eventId | orderId | version | status | amount | Expectation |
 |---:|---|---|---|---:|---|---:|---|
-| 1 | Live | E201 | O101 | 2 | PAID | 120000 | Chấp nhận v2 |
-| 2 | Live | E202 | O102 | 1 | PAID | 80000 | Chấp nhận v1 |
-| 3 | Live | E203 | O103 | 1 | PAID | 50000 | Chấp nhận v1 |
-| 4 | Backfill | E101 | O101 | 1 | PAID | 100000 | **STALE**, không thay O101/v2 |
-| 5 | Backfill | E202 | O102 | 1 | PAID | 80000 | **REPLAY** theo eventId |
-| 6 | Backfill | E104 | O104 | 1 | PAID | 40000 | Chấp nhận đơn còn thiếu |
-| 7 | Backfill | E103B | O103 | 1 | PAID | 50000 | **SAME_VERSION**, khác eventId nhưng cùng payload |
-| 8 | Live | E204 | O102 | 2 | PAID | 90000 | Thay v1, điều chỉnh +10000 |
-| 9 | Live | E205 | O103 | 2 | CANCELLED | 50000 | Rút 50000 khỏi báo cáo |
-| 10 | Backfill muộn | E102 | O102 | 1 | PAID | 80000 | **STALE**, không thay O102/v2 |
+| 1 | Live | E201 | O101 | 2 | PAID | 120000 | Accept v2 |
+| 2 | Live | E202 | O102 | 1 | PAID | 80000 | Accept v1 |
+| 3 | Live | E203 | O103 | 1 | PAID | 50000 | Accept v1 |
+| 4 | Backfill | E101 | O101 | 1 | PAID | 100000 | **STALE**, does not replace O101/v2 |
+| 5 | Backfill | E202 | O102 | 1 | PAID | 80000 | **REPLAY** by eventId |
+| 6 | Backfill | E104 | O104 | 1 | PAID | 40000 | Accept missing order |
+| 7 | Backfill | E103B | O103 | 1 | PAID | 50000 | **SAME_VERSION**, different eventId, identical payload |
+| 8 | Live | E204 | O102 | 2 | PAID | 90000 | Replaces v1, adjusts +10000 |
+| 9 | Live | E205 | O103 | 2 | CANCELLED | 50000 | Retracts 50000 from report |
+| 10 | Late backfill | E102 | O102 | 1 | PAID | 80000 | **STALE**, does not replace O102/v2 |
 
-Kỳ vọng trạng thái cuối:
+Expected final state:
 
-- `O101/v2`: `PAID 120000`, Bắc, ngày 2026-11-01.
-- `O102/v2`: `PAID 90000`, Nam, ngày 2026-11-02.
-- `O103/v2`: `CANCELLED`, **không còn đóng góp**.
-- `O104/v1`: `PAID 40000`, Nam, ngày 2026-11-02.
+- `O101/v2`: `PAID 120000`, Bắc, day 2026-11-01.
+- `O102/v2`: `PAID 90000`, Nam, day 2026-11-02.
+- `O103/v2`: `CANCELLED`, **zero contribution**.
+- `O104/v1`: `PAID 40000`, Nam, day 2026-11-02.
 
-Tổng doanh thu hiện hành là **250000 VND** từ **3 đơn `PAID`**, chia hai nhóm.
+Current total revenue is **250000 VND** across **3 `PAID` orders**, split into two groups.
 
-### 8.2. Chương trình Java 17 hoàn chỉnh
+### 8.2. Complete Java 17 Program
 
 ```java
 import java.math.BigDecimal;
@@ -343,7 +343,7 @@ public class LiveBackfillDemo {
             amount, Instant.parse(occurredAt));
     }
 
-    // Hai eventId khác nhau vẫn có thể chứa cùng business version.
+    // Two distinct eventIds can carry the same business version.
     static boolean sameBusiness(Change a, Change b) {
         return a.orderId().equals(b.orderId())
             && a.orderVersion() == b.orderVersion()
@@ -406,7 +406,7 @@ public class LiveBackfillDemo {
         synchronized Outcome accept(Change next) {
             Objects.requireNonNull(next);
 
-            // Cùng eventId phải cùng payload; khác là xung đột nguồn.
+            // Same eventId must match payload; mismatch signals source conflict.
             Change seen = seenByEvent.get(next.eventId());
             if (seen != null) {
                 if (!seen.equals(next)) {
@@ -435,8 +435,8 @@ public class LiveBackfillDemo {
                 return Outcome.SAME_VERSION;
             }
 
-            // Chuẩn bị bản cập nhật nhóm riêng trước khi commit
-            // (synchronized chỉ bảo vệ ví dụ trong một JVM).
+            // Stage group updates separately before committing
+            // (synchronized guards only this single-JVM demo).
             Map<GroupKey, Totals> draft =
                 new HashMap<>(aggregates);
 
@@ -468,7 +468,7 @@ public class LiveBackfillDemo {
         }
     }
 
-    // Tính lại độc lập từ trạng thái hiện hành để đối soát delta.
+    // Independent recompute from current state to verify deltas.
     static Map<GroupKey, Totals> recompute(
         List<Change> current, Map<String, String> regions,
         ZoneId zone
@@ -489,9 +489,9 @@ public class LiveBackfillDemo {
             Map.of("C01", "Bắc", "C02", "Nam");
         ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
 
-        // Một chuỗi nhận xen kẽ LIVE / BACKFILL / LIVE / BACKFILL.
+        // Interleaved LIVE / BACKFILL / LIVE / BACKFILL stream.
         List<Change> incoming = List.of(
-            // Live: có thể đi trước dữ liệu lịch sử.
+            // Live: may arrive ahead of historical data.
             row("E201", "O101", 2, "C01", Status.PAID,
                 "120000", "2026-11-01T16:50:00Z"),
             row("E202", "O102", 1, "C02", Status.PAID,
@@ -499,7 +499,7 @@ public class LiveBackfillDemo {
             row("E203", "O103", 1, "C01", Status.PAID,
                 "50000", "2026-11-01T17:30:00Z"),
 
-            // Backfill: hai bản lặp/cũ và một đơn còn thiếu.
+            // Backfill: two replay/stale records and one missing order.
             row("E101", "O101", 1, "C01", Status.PAID,
                 "100000", "2026-11-01T16:50:00Z"),
             row("E202", "O102", 1, "C02", Status.PAID,
@@ -509,13 +509,13 @@ public class LiveBackfillDemo {
             row("E103B", "O103", 1, "C01", Status.PAID,
                 "50000", "2026-11-01T17:30:00Z"),
 
-            // Live: cập nhật và hủy phải sửa đóng góp cũ.
+            // Live: updates and cancellations must fix old contributions.
             row("E204", "O102", 2, "C02", Status.PAID,
                 "90000", "2026-11-01T17:10:00Z"),
             row("E205", "O103", 2, "C01", Status.CANCELLED,
                 "50000", "2026-11-01T17:30:00Z"),
 
-            // Backfill muộn: không được ghi đè O102/v2.
+            // Late backfill: must not overwrite O102/v2.
             row("E102", "O102", 1, "C02", Status.PAID,
                 "80000", "2026-11-01T17:10:00Z")
         );
@@ -581,7 +581,7 @@ public class LiveBackfillDemo {
 }
 ```
 
-### 8.3. Kết quả dự kiến
+### 8.3. Expected Output
 
 ```text
 input=10 applied=6 stale=2 replay=1 sameVersion=1
@@ -591,18 +591,18 @@ currentOrders=4 paid=3 cancelled=1 seenEventIds=9 groups=2 revenue=250000
 RECOMPUTE_EQUALS_INCREMENTAL=true
 ```
 
-### 8.4. Vì sao kết quả này đúng?
+### 8.4. Why Is This Result Correct?
 
-- `O101/v2` đã đến trước, nên `O101/v1` từ backfill bị nhận diện là **STALE**, không làm giảm `120000` xuống `100000`.
-- `E202` đến lại với cùng payload: **REPLAY**; không cộng `80000` thêm lần nữa.
-- `O104/v1` chưa có trong trạng thái hiện hành, nên bản lịch sử đúng là **một thiếu sót cần bù**; tổng tăng `40000`.
-- `E103B` là eventId khác nhưng cùng phiên bản và nội dung của `O103/v1`: **SAME_VERSION**, không phải một đơn mới.
-- `O102/v2` thay `O102/v1`: cộng **chênh lệch `10000`**, không cộng lại toàn bộ `90000`.
-- `O103/v2` có `CANCELLED`: rút `50000` khỏi nhóm ngày 02/11, Bắc; nhóm này không còn đơn nào nên biến mất.
-- Bản `O102/v1` đến rất muộn vẫn là **STALE**, dù `eventId` mới.
-- Bốn đơn hiện hành gồm ba đơn đã thanh toán và một đơn đã hủy. Tổng doanh thu chỉ tính ba đơn `PAID`.
+- `O101/v2` arrived first, so `O101/v1` from backfill is flagged **STALE** and does not drop `120000` to `100000`.
+- `E202` arrives again with the same payload: **REPLAY**; `80000` is not added twice.
+- `O104/v1` was absent from current state, so the historical record fills **a missing gap**; total rises by `40000`.
+- `E103B` carries a different eventId yet the exact version and content of `O103/v1`: **SAME_VERSION**, not a separate order.
+- `O102/v2` supersedes `O102/v1`: adds only **the `10000` difference**, not all `90000`.
+- `O103/v2` is `CANCELLED`: retracts `50000` from day 02/11, Bắc; that group reaches zero orders and disappears.
+- Late `O102/v1` remains **STALE**, despite carrying a fresh `eventId`.
+- Four current orders comprise three paid and one cancelled. Total revenue counts only the three `PAID` orders.
 
-### 8.5. Đối soát phân loại đầu vào và kết quả
+### 8.5. Input Classification and Result Reconciliation
 
 ```text
 input = applied + stale + replay + sameVersion
@@ -619,87 +619,87 @@ cancelledOrders = 1
 SUM(report.paidOrders) = 1 + 2 = 3
 SUM(report.revenue) = 120000 + 130000 = 250000
 
-Full recompute từ snapshot current-order
-= incremental report sau mọi update
+Full recompute from current-order snapshot
+= incremental report after all updates
 = 250000 VND
 ```
 
-Đây là **đối soát logic trên dữ liệu mẫu**, không phải chứng minh rằng mọi transaction/sink ngoài JVM đều an toàn. Hàm `recompute` tính lại từ cùng bản đồ trạng thái hiện hành để kiểm tra phép cộng/trừ đóng góp; nếu **bản đồ trạng thái hiện hành đã sai từ nguồn**, hai kết quả vẫn có thể cùng sai. Muốn kiểm tra end-to-end cần đối chiếu với snapshot/changelog của nguồn và vị trí tiến độ đã chốt.
+This is **logic reconciliation on sample data**, not proof that external transactions/sinks outside the JVM are safe. `recompute` recalculates from the same current-state map to verify contribution math; if **the current-state map itself lost records upstream**, both results match while still being wrong. End-to-end verification requires reconciling against source snapshots/changelogs and pinned progress markers.
 
-### 8.6. Những giới hạn phải nêu rõ trước khi đưa vào production
+### 8.6. Limitations to State Clearly Before Production
 
-- `MaterializedState.accept` dùng `synchronized` và map bộ nhớ. Nó **không giải quyết giao dịch phân tán**, khởi động lại tiến trình, checkpoint, hoặc hai worker trên hai máy cùng ghi sink.
-- Ví dụ chỉ lưu fingerprint theo **eventId đã nhìn thấy**, không lưu payload của **mọi phiên bản cũ** theo business key. Một bản cũ `v1` bị bỏ sau khi `v2` thắng có thể chưa được kiểm chứng xung đột giữa mọi payload cùng `v1`. Nếu nghiệp vụ yêu cầu kiểm toán đó, cần state/version-history hoặc luồng đối chiếu lịch sử riêng.
-- Code giả định `Change` được tạo từ hàm `row` với ID, tiền và thời gian hợp lệ; khi nhận dữ liệu ngoài thực tế, phải chuẩn hóa và validate toàn bộ trước.
-- Trường `regionByCustomer` là snapshot ổn định. Nếu vùng khách hàng thay đổi hồi tố, phải version hóa bảng tham chiếu và **tính lại đóng góp phụ thuộc join** bằng đúng phiên bản.
-- Bản `CANCELLED` trong ví dụ dùng ảnh chụp trạng thái đầy đủ; refund theo ledger cần mô hình riêng. Đừng lấy demo làm bộ xử lý tài chính có đủ sổ cái.
-- `seenByEvent` tăng theo số ID; trong streaming cần TTL và state backend với chính sách replay rõ. TTL quá ngắn có thể khiến bản lặp đến muộn được coi là mới.
-- Trong hệ thống thật, cập nhật `currentByOrder`, bộ tổng, chỉ mục dedup và tiến độ nguồn phải được **commit/khôi phục nhất quán**. Một phép so sánh version ở lớp ứng dụng nhưng ghi không có CAS/transaction vẫn có race.
-- Khi hai bản cùng version khác nội dung, demo dừng bằng exception; production cần lưu payload, reason code, nguồn, vị trí và quyết định có chặn công bố hay cách ly phạm vi bị ảnh hưởng.
+- `MaterializedState.accept` uses `synchronized` and in-memory maps. It **does not handle distributed transactions**, process restarts, checkpoints, or two machines writing to a sink concurrently.
+- The demo fingerprints **seen eventIds** only, not payloads of **all older versions** per business key. A stale `v1` discarded after `v2` won may not have been conflict-checked across differing `v1` payloads. If audit rules require that, keep version history or a separate historical reconciliation stream.
+- Code assumes `Change` comes from `row` with valid IDs, money, and timestamps; real inputs must be normalized and validated completely upfront.
+- `regionByCustomer` is a fixed snapshot. If customer regions change retroactively, version reference tables and **recompute join-dependent contributions** with the matching version.
+- `CANCELLED` here uses full state snapshots; ledger-based refunds require a distinct model. Never treat this demo as a full accounting ledger processor.
+- `seenByEvent` grows with ID count; streaming requires TTLs and state backends aligned to replay rules. Too short a TTL lets late duplicates look fresh.
+- Real systems must **commit/recover** `currentByOrder`, totals, dedup indexes, and source progress consistently. Checking versions in application memory without storage CAS/transactions still races.
+- When same-version payloads differ, the demo throws; production must persist payloads, reason codes, sources, positions, and decide whether to block publication or quarantine affected scopes.
 
-## 9. Khi backfill thay cả bảng báo cáo: staging và cutover
+## 9. When Backfills Replace Whole Report Tables: Staging and Cutover
 
-Một backfill lớn có thể **tính lại toàn bộ phân vùng/ngày** thay vì cập nhật từng đơn. Lúc này chỉ bảo vệ `orderVersion` ở bảng thực thể là **chưa đủ**: một job báo cáo cũ vẫn có thể ghi đè `report_generation` đang phục vụ.
+A large backfill may **recompute entire partitions/days** instead of updating single orders. Here, guarding `orderVersion` on the entity table alone is **not enough**: an old report job can still overwrite a serving `report_generation`.
 
-Đề xuất giao thức tổng quát:
+Recommended general protocol:
 
 ```mermaid
 flowchart LR
-    H["Chốt snapshot nhất quán<br/>và CDC position H"] --> B["Backfill snapshot tới H<br/>vào staging generation G2"]
-    B --> C["Replay/catch-up CDC sau H<br/>theo version/idempotency"]
-    C --> V["Đối soát phạm vi + số liệu<br/>và chứng minh không có gap"]
-    V --> G{"Cắt chuyển an toàn?"}
-    G -->|Không| X["Giữ G1 đang phục vụ<br/>tiếp tục catch-up / sửa lỗi"]
-    G -->|Có| P["Atomic pointer switch<br/>published G1 → G2"]
-    P --> L["Chỉ writer được cấp quyền<br/>tiếp tục G2"]
+    H["Pin consistent snapshot<br/>and CDC position H"] --> B["Backfill snapshot to H<br/>into staging generation G2"]
+    B --> C["Replay/catch-up CDC after H<br/>with version/idempotency"]
+    C --> V["Reconcile scope + metrics<br/>and verify zero gaps"]
+    V --> G{"Safe to cut over?"}
+    G -->|No| X["Keep G1 serving<br/>continue catch-up / fix errors"]
+    G -->|Yes| P["Atomic pointer switch<br/>published G1 → G2"]
+    P --> L["Only authorized writers<br/>continue updating G2"]
 ```
 
-### 9.1. Bước 1: chốt snapshot và mốc tiến độ
+### 9.1. Step 1: Pin Snapshot and Progress Marker
 
-Một **mốc high-water mark** `H` nên được tạo từ cơ chế snapshot + CDC có tính nhất quán đã được nguồn hỗ trợ. Ý nghĩa: `snapshot(H)` chứa trạng thái nguồn tới mốc `H`, còn log thay đổi sau `H` có thể phát lại để bắt kịp.
+A **high-water mark** `H` should come from a source-supported consistent snapshot + CDC mechanism: `snapshot(H)` reflects source state up to `H`, and changes after `H` replay from the log to catch up.
 
-Để đúng cần biết:
+To be right, confirm:
 
-- `H` thuộc **nguồn nào, partition nào**, là scalar hay vector vị trí?
-- Snapshot các bảng đơn và tham chiếu có **nhất quán về mặt giao dịch** hay không?
-- Có thay đổi nào nằm giữa lúc bắt đầu snapshot và lúc chốt `H` mà không nằm trong cả snapshot lẫn CDC không?
-- Log CDC sau `H` có được giữ đủ lâu trong suốt quá trình backfill không?
+- Which **source and partition** does `H` belong to; is it scalar or a position vector?
+- Are snapshots across order and reference tables **transactionally consistent**?
+- Can changes occur between snapshot start and `H` capture without landing in either snapshot or CDC?
+- Is the CDC log after `H` retained long enough for the entire backfill?
 
-Không được tự chọn “thời điểm job bắt đầu” làm mốc rồi giả định đã có một snapshot nhất quán. Với nhiều partition, nhiều database hoặc không có CDC đáng tin, cần một giao thức khác như barrier có nguồn cấp quyền, snapshot isolation hay reconciliation.
+Never pick "job start time" and assume a consistent snapshot. Across multiple partitions, multiple databases, or unreliable CDC, use source-issued barriers, snapshot isolation, or reconciliation protocols.
 
-### 9.2. Bước 2: xây dựng trong namespace riêng
+### 9.2. Step 2: Build in an Isolated Namespace
 
-V2/staging nên ghi vào:
+V2/staging should write to:
 
 ```text
 report_generation = G2
 status = BUILDING
 source_snapshot = H
 algorithm_version = v2
-scope = các ngày/khu vực cần tái tính
+scope = days/regions targeted for rebuild
 ```
 
-Dashboard vẫn đọc `G1` đang được công bố. **Không cho G2 overwrite từng dòng của G1** khi đang xử lý.
+Dashboards keep reading published `G1`. **Never let G2 overwrite G1 rows piecemeal** while building.
 
-Backfill phải gắn dấu hiệu **phạm vi hoàn chỉnh**, ví dụ đầy đủ các partition, ngày, vùng và bảng tham chiếu theo hợp đồng. Một job báo cáo được sinh thành công nhưng thiếu 30% file vẫn là **BUILDING/FAILED**, không phải dữ liệu có thể thay thế.
+Backfills must record **scope completeness** — verifying all contracted partitions, days, regions, and reference tables finished. A report job finishing cleanly while missing 30% of files remains **BUILDING/FAILED**, never ready to replace live data.
 
-### 9.3. Bước 3: bắt kịp phần live sau snapshot
+### 9.3. Step 3: Catch Up Live Changes After Snapshot
 
-Sau khi tính snapshot tới `H`, đọc các thay đổi từ `H` về sau và áp dụng vào G2 bằng cùng quy tắc dedup, version, update/retraction. Nếu một sự kiện vừa xuất hiện ở snapshot vừa xuất hiện trong phần CDC chồng lấn, khóa ổn định phải giúp **không cộng hai lần**.
+After computing the snapshot up to `H`, read changes from `H` onward and apply them to G2 using identical dedup, version, and update/retraction rules. If an event appears in both the snapshot and overlapping CDC, stable keys ensure it is **never added twice**.
 
-Trong thời gian này, G1 vẫn có thể tiếp tục nhận live để giữ dashboard hoạt động. G2 phải **đuổi kịp một mốc xác định** mà hệ thống có thể chứng minh, hoặc dùng giao thức dual-write/barrier để không bỏ sót dữ liệu trong khoảng cutover.
+Meanwhile, G1 can continue receiving live updates so dashboards stay current. G2 must **catch up to a verifiable boundary** or use a dual-write/barrier protocol so no data drops during cutover.
 
-### 9.4. Bước 4: đối soát và đổi thế hệ công bố nguyên tử
+### 9.4. Step 4: Reconcile and Atomically Switch Published Generation
 
-Chỉ đổi `publishedGeneration=G1` sang `G2` khi:
+Flip `publishedGeneration=G1` to `G2` only when:
 
-1. Phạm vi staging được đánh dấu đầy đủ.
-2. Log nguồn tới mốc cutover đã được bắt kịp, không có khoảng trống.
-3. Bản ghi sai/trùng/xung đột được xử lý theo chính sách.
-4. Tổng đếm và tiền theo khóa đã đối soát hoặc có **giải thích được phê duyệt** vì thuật toán thay đổi.
-5. Sink/reader hỗ trợ chuyển toàn bộ người đọc từ G1 sang G2 một cách nhất quán.
+1. Staging scope is marked complete.
+2. Source logs up to the cutover cut are caught up with zero gaps.
+3. Invalid/duplicate/conflicting records are resolved per policy.
+4. Counts and sums by key reconcile or carry **approved explanations** for algorithmic changes.
+5. Sinks/readers switch all queries cleanly from G1 to G2.
 
-Một cách tổng quát là dùng **con trỏ thế hệ**:
+A general pattern uses a **generation pointer**:
 
 ```text
 report_pointer:
@@ -716,156 +716,156 @@ Cutover:
   CAS(publishedGeneration == "G1", set to "G2")
 ```
 
-Sau đó **reader chỉ đọc một generation**, không tự UNION các bản còn lẫn giữa G1 và G2. Việc thực hiện CAS, transaction và phân quyền writer phải dựa vào hệ lưu trữ thực tế; đoạn trên là **giao thức khái niệm**, không phải lệnh chạy được trên mọi database.
+Afterward **readers query only one generation**, never UNIONing G1 and G2 fragments. Implementing CAS, transactions, and writer authorization depends on your storage engine; the above is a **conceptual protocol**, not portable SQL/commands.
 
-### 9.5. Chặn writer cũ sau cutover (*fencing*)
+### 9.5. Blocking Stale Writers Post-Cutover (*Fencing*)
 
-Một worker backfill hoặc live cũ có thể vẫn đang chạy sau khi `G2` đã công bố. Nếu nó còn quyền cập nhật cùng bảng/con trỏ, nó có thể gây **ghi đè ngược**.
+An older backfill or live worker might still be running after `G2` goes live. If it still holds write access to the pointer or table, it can cause **backward overwrites**.
 
-Có thể dùng:
+Safeguards include:
 
-- **Fencing token / writer epoch** tăng đơn điệu: sink từ chối ghi của worker mang epoch đã hết hiệu lực.
-- **Quyền ghi theo generation:** worker G1 chỉ được ghi G1, không thể ghi G2.
-- **CAS với `expectedGeneration`**: thay con trỏ chỉ khi đang ở generation dự kiến.
-- **Lease kết hợp kiểm tra token tại sink:** không chỉ kiểm tra lease trong bộ nhớ worker.
+- **Monotonic fencing tokens / writer epochs:** the sink rejects writes carrying expired epochs.
+- **Per-generation write isolation:** G1 writers can write only G1, never G2.
+- **CAS with `expectedGeneration`:** swap pointers only when still at the expected generation.
+- **Leases checked at the sink:** verify tokens at storage, not only in worker RAM.
 
-**Chỉ dừng worker cũ bằng tín hiệu** chưa đủ để chống một yêu cầu ghi đã gửi trước nhưng đến database muộn. Sink phải thực thi điều kiện.
+**Stopping old workers via signals alone** does not block in-flight write requests already sent over the network arriving late at the DB. The sink must enforce fencing.
 
-## 10. Ví dụ timeline của lỗi ghi đè theo thế hệ
-
-```text
-T0: G1 (live) đang phục vụ doanh thu ngày 02/11 = 90000.
-T1: Backfill B bắt đầu tính lại ngày 02/11 từ snapshot chưa có O104.
-T2: Live nhận O104=40000; G1 tăng thành 130000.
-T3: Backfill B hoàn tất kết quả 90000 và overwrite trực tiếp
-    bảng báo cáo đang phục vụ.
-    → SAI: dashboard quay về 90000.
-
-Phương án an toàn:
-T1: B chỉ ghi staging G2=90000.
-T2: Live ghi G1=130000 và CDC ghi nhận O104.
-T3: G2 replay/catch-up O104 → 130000.
-T4: Đối soát G2 đầy đủ và tới cùng source position cần thiết.
-T5: Chuyển publishedGeneration G1→G2 nguyên tử.
-    → ĐÚNG: người dùng thấy 130000, không thấy trạng thái 90000 dở dang.
-```
-
-Nếu G2 đổi thuật toán tính thuế, giá trị kết quả có thể **khác 130000 một cách hợp lệ**. Khi đó không nên so đơn thuần `G1 == G2`; cần đối soát trên **định nghĩa chỉ số V2**, đầu vào và các thành phần giải thích chênh lệch.
-
-## 11. Khi nào cần delta, khi nào cần rebuild?
-
-| Nhu cầu | Cách phù hợp | Điều kiện |
-|---|---|---|
-| Bù thiếu vài đơn có business version | Conditional upsert theo đơn + update đóng góp | Có khóa/version, biết old/new contribution |
-| Nhận lại thông điệp sau crash | Idempotent event processing | Có eventId/idempotency key và state/commit nhất quán |
-| Sửa amount/status/region của đơn | Retract old + add new | Có trạng thái cũ hoặc ledger đủ để tính delta |
-| Thêm nhóm báo cáo mới từ thuộc tính lịch sử | Rebuild từ raw/validated detail | Raw còn đủ trường, đúng version |
-| Đổi cách chuẩn hóa khóa hoặc timezone | Thường rebuild hoặc migration có chứng minh | State cũ có đủ thông tin để tái nhóm hay không |
-| Tính lại toàn bộ ngày sau lỗi pipeline | Staging generation + catch-up + cutover | Có snapshot/CDC và không có gap |
-| Thay `SUM/COUNT` bằng median chính xác | Rebuild hoặc giữ cấu trúc state giàu hơn | Sum/count cũ không chứa phân phối |
-| Chạy bù nhưng không có source order/version | Cách ly theo kỳ hoặc giải quyết nguồn | Không thể chọn bản thắng chỉ nhờ thời điểm đến |
-
-Đặc biệt, **đổi thuật toán** là một trường hợp khác với **cùng thuật toán nhưng thiếu dữ liệu**. Việc so version từng đơn bảo vệ against stale record, nhưng không bảo đảm rằng hai dòng báo cáo có **cùng ý nghĩa kinh doanh**. Không nên gộp kết quả `algorithmVersion=v1` và `v2` trong cùng một nhóm nếu không có quy tắc chuyển đổi.
-
-## 12. Streaming: event time, cửa sổ và bản ghi hồi tố
-
-Trong streaming, xử lý trực tiếp có thể tạo state `(region, windowStart)`, còn backfill có thể mang các sự kiện thuộc **cửa sổ đã đóng**.
-
-### 12.1. Xác định thời gian nào là thời gian nghiệp vụ
-
-- **Event time (`occurredAt`):** khi giao dịch xảy ra, dùng để nhóm theo ngày/cửa sổ nếu báo cáo yêu cầu.
-- **Ingestion time (`receivedAt`):** lúc hệ thống nhận thông điệp.
-- **Processing time (`processedAt`):** lúc job đang xử lý; backfill cũ chạy hôm nay sẽ có processing time hôm nay.
-
-Nếu backfill dùng `processedAt` để xác định ngày bán, các giao dịch của tuần trước có thể bị ghi thành doanh thu hôm nay. Vì vậy cần giữ **event time gốc** và quy tắc `ZoneId` khi tái xử lý.
-
-### 12.2. Watermark không quyết định “phiên bản thắng”
-
-**Watermark** giúp quản lý mức tiến triển ước tính của event time và thời điểm đóng/công bố cửa sổ. Nó **không** thay thế business version, eventId hoặc source sequence.
-
-Một bản `O101/v1` đến sau watermark của cửa sổ không vì thế trở thành bản mới hơn `O101/v2`. Ngược lại, một **bản hiệu chỉnh v3** có event time rất cũ có thể vẫn là cập nhật nghiệp vụ mới nhất và cần chính sách báo cáo hồi tố.
-
-Khi chạy bù sự kiện đã quá hạn của live engine:
-
-- Có thể **tái tính phân vùng lịch sử bằng một generation mới**.
-- Hoặc phát **correction/upsert/retraction** nếu state và sink hỗ trợ.
-- Nếu đã xóa state sau TTL, không được giả định có thể trừ đóng góp cũ mà không có dữ liệu nguồn hoặc bảng chi tiết.
-- Nếu chính sách không cho sửa kỳ đã chốt, phải ghi rõ **khóa kỳ kế toán và cơ chế điều chỉnh sau chốt**, thay vì lặng lẽ sửa báo cáo cũ.
-
-### 12.3. State TTL, replay và hủy giao dịch
-
-TTL của dedup state và state tổng hợp phải liên hệ với:
-
-- Độ trễ tối đa của nguồn.
-- Thời gian có thể chạy backfill/replay.
-- Thời gian cho phép sửa các cửa sổ đã công bố.
-- Khả năng đọc lại dữ liệu từ broker/file/object storage.
-- Nghĩa vụ giữ chứng cứ và giới hạn lưu trữ.
-
-Một `Set<eventId>` chỉ lưu 24 giờ sẽ không bảo đảm chống lặp một sự kiện được backfill sau 30 ngày. Có thể cần giữ **ràng buộc duy nhất bền vững ở sink**, bảng current-state theo version hoặc tái dựng theo generation.
-
-## 13. Xử lý phân tán và đua ghi (*race condition*)
-
-### 13.1. Cùng khóa phải có một quy tắc commit
-
-Nếu live worker A và backfill worker B cùng sửa `O101`:
+## 10. Timeline Example of a Generation Overwrite Bug
 
 ```text
-A đọc state O101/v1
-B đọc state O101/v1
-A chuẩn bị cập nhật O101/v2
-B chuẩn bị ghi O101/v1 từ backfill
+T0: G1 (live) serves Nov 02 revenue = 90000.
+T1: Backfill B starts recomputing Nov 02 from a snapshot lacking O104.
+T2: Live receives O104=40000; G1 rises to 130000.
+T3: Backfill B finishes with 90000 and directly overwrites
+    the serving report table.
+    → BUG: dashboard reverts to 90000.
+
+Safe approach:
+T1: B writes only to staging G2=90000.
+T2: Live writes G1=130000 while CDC captures O104.
+T3: G2 replays/catches up O104 → 130000.
+T4: Reconcile G2 completeness and matching source position.
+T5: Atomically swap publishedGeneration G1→G2.
+    → CORRECT: users see 130000, never incomplete 90000.
 ```
 
-Nếu cả hai ghi không điều kiện, B có thể thắng cuối cùng. Ngay cả khi A đã kiểm tra `v2>v1` trong RAM, B có thể cập nhật sau.
+If G2 changes tax calculation logic, its valid output may **legitimately differ from 130000**. Never blindly assert `G1 == G2`; reconcile against **V2 metric definitions**, inputs, and components explaining the difference.
 
-Giải pháp cần thực thi tại storage/processor có tính nhất quán:
+## 11. When to Use Deltas vs. When to Rebuild?
 
-- Partition/cấp quyền theo `orderId` và xử lý tuần tự ở một chủ sở hữu có checkpoint.
-- Hoặc **CAS/conditional update/transaction** theo `orderVersion` tại sink.
-- Hoặc dựng generation độc lập rồi công bố bằng barrier và fencing.
-- Với các bảng tổng hợp, phải bảo đảm tính **atomicity của việc rút/ghi đóng góp** hoặc khả năng tái tính idempotent.
-
-### 13.2. Fan-out, skew và backpressure
-
-Một bản thay đổi có thể chuyển nhóm hoặc kích hoạt join nhiều nguồn. Backfill hàng triệu bản cùng lúc với live có thể làm:
-
-- Hàng đợi tăng mạnh, consumer lag lớn và watermark tiến chậm.
-- State store tăng kích thước, checkpoint lâu hoặc bị timeout.
-- Một khóa nóng nhận quá nhiều cập nhật và gây contention.
-- Sink quá tải bởi các lần `UPSERT`/delta.
-- Cache tham chiếu bị làm mới không nhất quán giữa hai job.
-
-Giới hạn **tốc độ backfill** theo khả năng phần còn lại của hệ thống; ưu tiên không làm nghẽn luồng live nếu SLA yêu cầu. Theo dõi queue lag, throughput, p95/p99 processing latency, checkpoint duration, state size, retry rate, sink conflicts và thời gian catch-up. **Không sửa event time thành processing time** chỉ để tránh sự kiện muộn hoặc giảm state.
-
-### 13.3. Đừng dùng `parallelStream()` để thay hệ thống điều phối
-
-`parallelStream()` trong Java chạy đa luồng **trong một JVM**. Nó không tự tạo ràng buộc version ở database, checkpoint bền vững, watermark hay điều phối tiến độ nguồn. Nếu dùng shared `HashMap` từ nhiều lambda, cần tránh race hoặc dùng collector phù hợp; chính sách nghiệp vụ về phiên bản và công bố vẫn phải được thiết kế riêng.
-
-## 14. Xử lý lỗi: không để bản sai phá trạng thái hiện hành
-
-Một pipeline đúng cần phân loại rõ:
-
-| Loại | Ví dụ | Hướng xử lý |
+| Need | Suitable approach | Condition |
 |---|---|---|
-| **Invalid input** | Amount không phải số, thiếu orderId | Cách ly cùng lý do; không sửa state |
-| **Replay cùng sự kiện** | Cùng eventId, cùng payload | Không áp dụng delta lần nữa |
-| **Stale version** | O101/v1 đến sau O101/v2 | Ghi nhận stale; không làm giảm version hiện hành |
-| **Same business version** | Khác eventId, cùng version và payload | Không cộng lại; lưu bằng chứng giao lại |
-| **Conflict** | Cùng orderId/version nhưng tiền khác | Chặn hoặc cách ly; không chọn tùy tiện |
-| **Missing reference** | Customer C99 không có vùng | Không gán bừa; chờ/báo unmatched theo hợp đồng |
-| **I/O transient** | Timeout, mất kết nối sink | Retry có giới hạn, idempotency, backoff |
-| **Partial commit** | Current order đã ghi nhưng aggregate chưa cập nhật | Transaction/outbox/reconcile/rebuild theo hợp đồng |
-| **Incomplete backfill** | Thiếu partition, file hoặc CDC gap | Giữ staging, không publish |
-| **Stale writer** | Job G1 còn ghi sau cutover G2 | Fencing token, quyền ghi và CAS thế hệ |
+| Fill a few missing versioned orders | Conditional per-order upsert + adjust contributions | Keys/versions exist; old/new contributions known |
+| Redelivery after crash | Idempotent event processing | `eventId`/idempotency key + consistent state/commit |
+| Edit order amount/status/region | Retract old + add new | Prior state or ledger suffices for delta |
+| Add new report group from historical attributes | Rebuild from raw/validated detail | Raw retains needed fields at valid versions |
+| Change key normalization or timezone | Usually rebuild or proven migration | Verify whether old state holds info to regroup |
+| Recompute entire day after pipeline bug | Staging generation + catch-up + cutover | Snapshot/CDC available without gaps |
+| Replace `SUM/COUNT` with exact median | Rebuild or maintain richer state structure | Old sum/count lacks distribution |
+| Backfill without source order/version | Isolate by period or fix source | Cannot pick winner by arrival time alone |
 
-Không nên dùng một ngoại lệ chung `catch (Exception) { return false; }` khiến hệ thống không biết bản ghi bị loại vì lỗi dữ liệu hay lỗi hạ tầng. Điều này làm mất khả năng đối soát và có thể khiến backfill được đánh dấu “hoàn thành” dù thiếu nhiều phần tử.
+Notably, **changing algorithms** differs from **missing data under the same algorithm**. Comparing per-order versions guards against stale records, yet never ensures two report rows share **the same business meaning**. Never mix `algorithmVersion=v1` and `v2` in one group without an explicit conversion rule.
 
-## 15. Kiểm chứng sự nhất quán trước khi công bố
+## 12. Streaming: Event Time, Windows, and Retroactive Records
 
-### 15.1. Đối soát trạng thái hiện hành với báo cáo
+In streaming, live processing maintains `(region, windowStart)` state while backfills may deliver events belonging to **already-closed windows**.
 
-Các bất biến quan trọng:
+### 12.1. Identify Which Timestamp Is Business Time
+
+- **Event time (`occurredAt`):** when the transaction happened; used for daily/windowed grouping when contracted.
+- **Ingestion time (`receivedAt`):** when the system received the message.
+- **Processing time (`processedAt`):** when the job executes; backfills running today get today's processing time.
+
+If backfills use `processedAt` to assign sales dates, last week's transactions get booked into today's revenue. Always preserve **original event time** and `ZoneId` rules during reprocessing.
+
+### 12.2. Watermarks Do Not Decide "Winning Version"
+
+**Watermarks** manage estimated event-time progress and window closure/triggers. They **do not** replace business versions, eventIds, or source sequences.
+
+An `O101/v1` arriving past a window's watermark does not become newer than `O101/v2`. Conversely, a **correction v3** with a very old event time can still be the newest business update requiring retroactive reporting policy.
+
+When backfilling events past the live engine's lateness horizon:
+
+- **Recompute historical partitions in a new generation**, or
+- Emit **corrections/upserts/retractions** if state and sinks support it.
+- If state expired past TTL, never assume you can subtract old contributions without raw source or detail tables.
+- If policy forbids editing closed periods, specify **accounting period locks and post-close adjusting entries**, rather than quietly rewriting old reports.
+
+### 12.3. State TTL, Replays, and Cancellations
+
+Align TTLs for dedup state and aggregate state with:
+
+- Maximum source delay.
+- Allowed backfill/replay window.
+- Allowed correction horizon on published windows.
+- Read-back retention on brokers/files/object storage.
+- Evidence obligations and storage limits.
+
+A `Set<eventId>` kept for 24 hours cannot deduplicate an event backfilled 30 days later. You may need **durable unique constraints at the sink**, versioned current-state tables, or generation-based rebuilds.
+
+## 13. Distributed Processing and Write Races
+
+### 13.1. Same Key Must Have One Commit Rule
+
+If live worker A and backfill worker B both modify `O101`:
+
+```text
+A reads state O101/v1
+B reads state O101/v1
+A prepares update O101/v2
+B prepares backfill write O101/v1
+```
+
+If both execute unguarded writes, B can win last. Even if A checked `v2>v1` in RAM, B's write can land afterward.
+
+Enforce consistency at storage/processors:
+
+- Partition/assign ownership by `orderId` and process sequentially under a checkpointed owner, or
+- Use **CAS/conditional updates/transactions** on `orderVersion` at the sink, or
+- Build isolated generations published via barriers and fencing.
+- For summary tables, guarantee **atomicity of retract/add contributions** or idempotent recomputation.
+
+### 13.2. Fan-Out, Skew, and Backpressure
+
+A single change can shift groups or trigger multi-source joins. Backfilling millions of rows alongside live traffic can cause:
+
+- Queue buildup, high consumer lag, and stalled watermarks.
+- Bloated state stores, slow checkpoints, or timeouts.
+- Hot-key contention on heavily updated entities.
+- Sink overload from `UPSERT`/delta storms.
+- Inconsistent reference cache refreshes between live and backfill jobs.
+
+Throttle **backfill rates** to match downstream capacity; prioritize live streams when SLAs require. Track queue lag, throughput, p95/p99 latency, checkpoint duration, state size, retry rate, sink conflicts, and catch-up time. **Never overwrite event time with processing time** just to dodge late events or shrink state.
+
+### 13.3. Never Substitute `parallelStream()` for Orchestration
+
+Java's `parallelStream()` runs multi-threaded **inside one JVM**. It provides no database version constraints, durable checkpoints, watermarks, or source progress coordination. Avoid racing on shared `HashMap`s in lambdas by using proper collectors; business versioning and publication policies still require separate architectural design.
+
+## 14. Error Handling: Never Let Bad Records Corrupt Current State
+
+A sound pipeline classifies cleanly:
+
+| Category | Example | Handling |
+|---|---|---|
+| **Invalid input** | Non-numeric amount, missing orderId | Quarantine with reason; leave state untouched |
+| **Exact event replay** | Same eventId, same payload | Do not reapply delta |
+| **Stale version** | O101/v1 arrives after O101/v2 | Record stale metric; never decrement current version |
+| **Same business version** | Different eventId, same version & payload | Do not double-add; log delivery proof |
+| **Conflict** | Same orderId/version, differing amount | Block or quarantine; never choose arbitrarily |
+| **Missing reference** | Customer C99 has no region | Never guess; wait/report unmatched per contract |
+| **Transient I/O** | Timeout, sink disconnect | Bounded retry, idempotency, backoff |
+| **Partial commit** | Current order updated, aggregate missed | Transaction/outbox/reconcile/rebuild per contract |
+| **Incomplete backfill** | Missing partition, file, or CDC gap | Keep in staging; block publication |
+| **Stale writer** | G1 job writes after G2 cutover | Fencing tokens, write ACLs, generation CAS |
+
+Never catch everything with `catch (Exception) { return false; }`, hiding whether records failed due to bad data or infrastructure errors. That destroys reconciliation and lets backfills report "complete" while missing records.
+
+## 15. Pre-Publish Consistency Verification
+
+### 15.1. Reconciling Current State Against Reports
+
+Key invariant:
 
 \[
 \mathrm{Aggregate}(g)
@@ -874,96 +874,96 @@ Các bất biến quan trọng:
 (\mathrm{count}=1,\mathrm{amount}(o)).
 \]
 
-Nói bằng lời: mỗi đơn **hiện hành** `PAID` có đúng **một đóng góp** vào đúng một nhóm, nếu hợp đồng join và group có tính duy nhất.
+In words: every **current** `PAID` order contributes **exactly once** to one group when join and group contracts are unique.
 
-Trong ví dụ Java:
+In the Java demo:
 
 ```text
-10 lần nhận
-= 6 bản được áp dụng
-+ 2 bản stale
-+ 1 bản replay
-+ 1 bản trùng business version
+10 deliveries
+= 6 applied
++ 2 stale
++ 1 replay
++ 1 same business version
 
-4 đơn hiện hành
+4 current orders
 = 3 PAID + 1 CANCELLED
 
-Báo cáo sau mọi sự kiện:
+Report after all events:
 Bắc / 01-11 = 120000
 Nam / 02-11 = 90000 + 40000 = 130000
 
-Tổng = 250000
+Total = 250000
 ```
 
-Nếu report có doanh thu `330000`, rất có thể `O102/v1` chưa được rút `80000` trước khi cộng `O102/v2`. Nếu là `300000`, có thể `O103/v2 CANCELLED` chưa rút `50000`. Những chênh lệch có dạng cụ thể rất hữu ích để khoanh vùng lỗi.
+If a report shows `330000`, `O102/v1`'s `80000` was likely never retracted before adding `O102/v2`. If `300000`, `O103/v2 CANCELLED` likely failed to retract `50000`. Specific mismatch amounts help pinpoint bugs fast.
 
-### 15.2. Bộ chỉ số vận hành
+### 15.2. Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `live_input_count`, `backfill_input_count` | Biết nguồn đóng góp từng tập |
-| `applied_count`, `stale_count`, `replay_count`, `same_version_count` | Giải thích lý do bản ghi không đổi state |
-| `conflict_count`, `invalid_count`, `unmatched_count` | Chất lượng dữ liệu và mức phải điều tra |
-| `current_order_count`, `paid_order_count` | State hiện hành theo khóa nghiệp vụ |
-| `aggregate_count`, `aggregate_amount` | Kiểm tra delta và kết quả group |
-| `source_checkpoint/position` | Chứng minh tiến độ đọc, catch-up |
-| `backfill_scope_complete`, `staging_ready` | Chứng minh generation đủ điều kiện công bố |
-| `published_generation`, `writer_epoch` | Chặn worker cũ ghi đè |
-| `watermark_lag`, `consumer_lag`, `state_size` | Theo dõi xử lý trễ và tài nguyên |
-| `sink_write_conflict`, `retry_count`, `checkpoint_failure` | Nhận diện lỗi transaction/idempotency |
+| `live_input_count`, `backfill_input_count` | Volume contributed by each path |
+| `applied_count`, `stale_count`, `replay_count`, `same_version_count` | Explains records that did not mutate state |
+| `conflict_count`, `invalid_count`, `unmatched_count` | Data quality and investigation scope |
+| `current_order_count`, `paid_order_count` | Current state counts by business key |
+| `aggregate_count`, `aggregate_amount` | Validates deltas and group outputs |
+| `source_checkpoint/position` | Proves read and catch-up progress |
+| `backfill_scope_complete`, `staging_ready` | Proves generation eligibility for publish |
+| `published_generation`, `writer_epoch` | Guards against stale-writer overwrites |
+| `watermark_lag`, `consumer_lag`, `state_size` | Tracks lateness and resource usage |
+| `sink_write_conflict`, `retry_count`, `checkpoint_failure` | Surfaces transaction/idempotency issues |
 
-Cần theo dõi **theo từng group key** và theo nguồn/partition, không chỉ cộng số toàn cục; sai lệch giữa hai vùng có thể bù trừ nhau khiến tổng tiền đúng nhưng phân nhóm sai.
+Monitor **per group key** and per source/partition rather than summing globally; opposite-sign errors across regions can cancel out in grand totals while breaking per-group accuracy.
 
-### 15.3. Các kiểm thử tối thiểu
+### 15.3. Minimum Test Suite
 
-1. **Backfill cũ đến sau live mới:** `O101/v2` phải thắng `O101/v1` bất kể thứ tự nhận.
-2. **Bản gửi lại cùng eventId:** không tạo delta lần thứ hai.
-3. **Cùng version nhưng payload khác:** phát hiện `CONFLICTING_BUSINESS_VERSION`, không im lặng chọn một bản.
-4. **Cùng eventId nhưng payload khác:** phát hiện `CONFLICTING_EVENT_ID`.
-5. **Một version mới sửa amount:** tổng chỉ đổi theo **số chênh lệch**.
-6. **Một version mới đổi nhóm ngày/vùng:** nhóm cũ giảm, nhóm mới tăng, số đơn toàn cục giữ nguyên.
-7. **Hủy đơn:** rút đóng góp cấp nhóm; nhóm trống được xử lý đúng.
-8. **Một đơn chưa có trong live nhưng có trong backfill:** được bổ sung đúng một lần.
-9. **Sự kiện muộn sau TTL:** hệ thống thực hiện chính sách đã công bố, không mặc nhiên chống trùng vĩnh viễn.
-10. **Crash giữa cập nhật current và aggregate:** hệ thống có cơ chế transaction/replay hoặc đối soát để không lệch.
-11. **Backfill snapshot thiếu partition:** G2 vẫn `BUILDING/FAILED`, không được công bố.
-12. **G1 ghi muộn sau cutover:** sink từ chối bằng fencing/epoch.
-13. **V1/V2 khác thuật toán:** chênh lệch được giải thích theo phiên bản chỉ số, không trộn hai kết quả.
-14. **Replay sau restore:** kết quả cuối trùng với rebuild từ cùng nguồn/phiên bản, không tăng tiền do gửi lặp.
+1. **Stale backfill after newer live:** `O101/v2` beats `O101/v1` regardless of arrival order.
+2. **Same `eventId` redelivery:** produces no second delta.
+3. **Same version, different payload:** catches `CONFLICTING_BUSINESS_VERSION`, never picks silently.
+4. **Same `eventId`, different payload:** catches `CONFLICTING_EVENT_ID`.
+5. **New version edits amount:** total shifts only by the **net difference**.
+6. **New version changes day/region group:** old group drops, new group rises, global order count unchanged.
+7. **Order cancellation:** retracts group contribution; empty groups clean up properly.
+8. **Order absent from live yet present in backfill:** filled exactly once.
+9. **Late event past TTL:** follows documented policy without falsely claiming eternal deduplication.
+10. **Crash between current-state and aggregate updates:** transactions, replays, or reconciliation prevent drift.
+11. **Backfill missing a partition:** G2 stays `BUILDING/FAILED` and cannot publish.
+12. **G1 writes late post-cutover:** sink rejects via fencing/epoch.
+13. **V1/V2 algorithm difference:** differences explained by metric version rather than blending results.
+14. **Replay after restore:** final output matches rebuild from identical source/version without retry inflation.
 
-## 16. Các sai lầm thường gặp
+## 16. Common Mistakes
 
-- **“Ghi sau là mới hơn”**: sai khi backfill mang phiên bản cũ.
-- **“Job backfill chạy sau nên kết quả đầy đủ hơn”**: nó có thể chỉ đọc một phần snapshot.
-- **“Có `eventTime` là đủ chọn bản mới”**: event time không bảo đảm thứ tự sửa trạng thái nghiệp vụ.
-- **“Có offset lớn hơn là orderVersion lớn hơn”**: offset là vị trí đọc, không mặc nhiên là version thực thể.
-- **“Chỉ cần `DISTINCT`”**: không xử lý cập nhật, hủy hay phiên bản cùng ID xung đột.
-- **“Ghi bản mới thì cứ cộng amount mới”**: chưa rút phần đóng góp cũ.
-- **“Đổi vùng chỉ sửa trường customer”**: phải di chuyển đóng góp từ nhóm cũ sang nhóm mới.
-- **“Có CAS ở bảng order là aggregate chắc chắn đúng”**: cần đồng bộ cả delta/report sink.
-- **“Mọi sự kiện đều là snapshot đầy đủ”**: ledger/refund không thể chọn max version thay cho bút toán.
-- **“Backfill overwrite phân vùng là an toàn”**: không đúng nếu phân vùng chưa đủ live catch-up và chưa được công bố có kiểm soát.
-- **“Có checkpoint là không thể ghi hai lần”**: bảo đảm phụ thuộc sự phối hợp source, state và sink.
-- **“Đổi reportGeneration tự động làm dữ liệu đúng”**: generation chỉ là ranh giới; vẫn cần đối soát.
-- **“Dừng worker G1 là đủ”**: request ghi đã gửi từ G1 vẫn có thể đến muộn, cần fencing tại sink.
-- **“Chỉ kiểm tra tổng toàn cục”**: có thể bỏ sót sai lệch ngày/vùng và các phiên bản.
-- **“Chạy bù nhanh nhất có thể”**: có thể khiến live nghẽn và state/checkpoint quá tải.
+- **"Written later means newer":** false when backfills carry older versions.
+- **"Backfill ran later so its output is more complete":** it may have read only a partial snapshot.
+- **"`eventTime` alone picks the newest record":** event time does not guarantee business state mutation order.
+- **"Higher offset means higher `orderVersion`":** offsets measure read position, not entity version.
+- **"`DISTINCT` is enough":** fails on updates, cancellations, and same-ID payload conflicts.
+- **"Adding a new record just adds its new amount":** forgets retracting the prior contribution.
+- **"Region edits only update the customer field":** must migrate contributions from old group to new group.
+- **"CAS on the order table guarantees aggregates are right":** aggregate/report deltas must synchronize too.
+- **"Every event is a full snapshot":** ledger captures/refunds cannot use max-version selection.
+- **"Partition-overwriting during backfill is safe":** unsafe without full live catch-up and controlled publish.
+- **"Having checkpoints prevents double writes":** requires source, state, and sink coordination.
+- **"Switching `reportGeneration` automatically makes data right":** generations only isolate boundaries; reconciliation is still mandatory.
+- **"Stopping G1 workers is enough":** in-flight writes from G1 can arrive late; enforce sink fencing.
+- **"Checking only global totals":** misses offsetting errors across days, regions, and versions.
+- **"Running backfills as fast as possible":** starves live streams and overloads state/checkpoints.
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-1. Live xử lý `O101/v5` trước, backfill gửi `O101/v4` sau. Nếu cả hai dùng `UPSERT` không điều kiện, kết quả nào có thể xuất hiện? Viết điều kiện ghi đúng.
-2. Hai bản cùng `(orderId,version)` có amount lần lượt `100000` và `110000`. Vì sao không được chọn bản có `processedAt` mới hơn nếu nguồn không có quy tắc đó?
-3. `O102` từ `PAID 80000` sang `PAID 90000`. Hãy tính delta chính xác và giải thích vì sao cộng cả `90000` lần nữa là sai.
-4. `O103` chuyển `PAID` sang `CANCELLED` sau khi ngày báo cáo đã được chốt. Đề xuất hai chính sách: **sửa báo cáo cũ** hoặc **bút toán điều chỉnh kỳ mới**.
-5. Một đơn đổi customerId dẫn đến đổi region. Viết công thức cập nhật hai nhóm theo `oldContribution` và `newContribution`.
-6. Cùng `eventId` được publish ở hai offset khác nhau. Có thể dùng offset để dedup theo nghiệp vụ không? Vì sao?
-7. Backfill xây snapshot tới `H` nhưng CDC chỉ đọc từ `H+10`. Mười vị trí bị thiếu gây hậu quả gì? Làm sao chứng minh không có gap?
-8. Live đã ghi báo cáo `130000`, staging backfill chỉ có `90000`. Bạn sẽ kiểm tra những điều kiện nào trước khi đổi `publishedGeneration`?
-9. Một worker G1 còn gửi lệnh ghi sau khi G2 đã được công bố. Thiết kế fencing token hoặc `expectedGeneration` tại sink.
-10. Một state chỉ lưu `SUM/COUNT` mà thuật toán mới cần phân bổ theo `currency`. Có thể chia state cũ theo đồng tiền bằng cách đổi khóa không? Cần nguồn nào?
-11. Đề xuất bộ chỉ số để phân biệt một dòng không được áp dụng vì `STALE`, `REPLAY`, `CONFLICT` hay `INVALID`.
-12. Lập kiểm thử Java hoán đổi thứ tự các bản live/backfill nhưng giữ version đáng tin, rồi đối chiếu **trạng thái hiện hành và tổng theo nhóm**. Các trường hợp xung đột phải được xử lý riêng.
-13. Một event thuộc ngày cũ đến muộn sau watermark và TTL của state tổng hợp. Bạn sẽ backfill qua generation mới, cập nhật trực tiếp hay từ chối kèm lý do? Nêu điều kiện.
-14. Giải thích vì sao `RECOMPUTE_EQUALS_INCREMENTAL=true` trong demo là kiểm chứng hữu ích nhưng **chưa đủ** để chứng minh snapshot nguồn, CDC offset và sink đều đúng.
+1. Live processes `O101/v5` first; backfill sends `O101/v4` later. If both run unguarded `UPSERT`, what can happen? Write the proper conditional write clause.
+2. Two records share `(orderId,version)` with amounts `100000` and `110000`. Why shouldn't you pick the newer `processedAt` unless contracted?
+3. `O102` changes from `PAID 80000` to `PAID 90000`. Compute the exact delta and explain why adding `90000` again is wrong.
+4. `O103` shifts from `PAID` to `CANCELLED` after its report day closed. Propose two policies: **amending old reports** vs. **posting current-period adjustments**.
+5. An order changes `customerId`, changing its region. Write the update formulas for both groups using `oldContribution` and `newContribution`.
+6. The same `eventId` is published at two different offsets. Can offsets serve as business deduplication keys? Why or why not?
+7. A backfill snapshots up to `H`, yet CDC resumes at `H+10`. What do those 10 missing positions cause? How do you prove zero gaps?
+8. Live shows report revenue `130000`, while staging backfill holds `90000`. Which checks must pass before switching `publishedGeneration`?
+9. A G1 worker sends late writes after G2 published. Design sink-level fencing tokens or `expectedGeneration` checks.
+10. Stored state keeps only `SUM/COUNT`, yet a new algorithm groups by `currency`. Can old state split by currency simply by changing keys? What source is needed?
+11. Propose metrics distinguishing records skipped due to `STALE`, `REPLAY`, `CONFLICT`, and `INVALID`.
+12. Write a Java test permuting live/backfill order while preserving reliable versions, verifying **current state and group totals**. Handle conflict cases separately.
+13. An old-date event arrives past watermarks and aggregate state TTL. Under what conditions do you backfill via a new generation, update directly, or reject with a reason code?
+14. Explain why `RECOMPUTE_EQUALS_INCREMENTAL=true` in the demo is a useful check yet **insufficient** to prove source snapshots, CDC offsets, and sinks are all correct.
 
-**Ghi nhớ:** Để phối hợp **xử lý trực tiếp và chạy bù** mà không ghi đè sai, hãy tách ba trục: **phiên bản nghiệp vụ của thực thể**, **tiến độ/offset của nguồn** và **thế hệ kết quả được công bố**. Với state snapshot, chỉ nhận phiên bản mới hơn theo một thứ tự đáng tin, phát hiện trùng và xung đột, rồi **rút đóng góp cũ trước khi áp dụng đóng góp mới**. Với backfill theo lô, xây dựng trong **staging**, bắt kịp phần live, đối soát và công bố bằng **cutover nguyên tử có fencing**. Trong `DATA_PROCESSING`, cách tổ chức này giúp pipeline Java Collections/Stream API, batch, streaming và phân tán giữ kết quả đúng qua retry, dữ liệu đến muộn, cửa sổ, state, backpressure và thay đổi thuật toán.
+**Takeaway:** To coordinate **live processing and backfills** without wrong overwrites, separate three axes: **entity business version**, **source progress/offset**, and **published output generation**. For state snapshots, accept only newer versions under reliable ordering, catch duplicates and conflicts, and **retract old contributions before adding new ones**. For batch backfills, build in **staging**, catch up live updates, reconcile, and publish via **fenced atomic cutovers**. In `DATA_PROCESSING`, this keeps Java Collections/Stream API, batch, streaming, and distributed pipelines accurate across retries, late data, windows, state, backpressure, and algorithm changes.

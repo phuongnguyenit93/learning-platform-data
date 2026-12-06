@@ -1,8 +1,8 @@
-# Công bố ngừng hỗ trợ, lịch chuyển đổi và kênh theo dõi sử dụng
+# Deprecation Notices, Migration Schedules, and Usage Tracking Channels
 
-## 1. Khi API chuẩn bị ngừng hỗ trợ: bài toán không chỉ là tắt một URL
+## 1. When an API Prepares for Deprecation: More Than Turning Off a URL
 
-Nền tảng đặt hàng B duy trì hai hợp đồng:
+Ordering platform B maintains two contracts:
 
 ~~~http
 GET /v1/orders/ord-501 HTTP/1.1
@@ -18,91 +18,91 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Nhóm phát triển muốn ngừng hỗ trợ `/v1` để giảm chi phí duy trì, loại bỏ cấu trúc lỗi cũ và cải thiện khả năng phân quyền. Họ thông báo rằng `/v1` sẽ tắt vào một ngày đã định. Tuy nhiên, những bên tiêu thụ khác nhau có thể gặp hậu quả rất khác:
+The development team wants to retire `/v1` to reduce maintenance costs, remove legacy error structures, and strengthen authorization. They announce `/v1` will shut down on a scheduled date. However, different consumers face very different realities:
 
-- Ứng dụng web của công ty có thể triển khai `/v2` trong một ngày.
-- Ứng dụng di động phiên bản cũ vẫn còn trên thiết bị và không thể ép toàn bộ người dùng cập nhật.
-- Đối tác B2B phải kiểm thử và triển khai theo lịch bảo trì được phê duyệt.
-- Job ETL chỉ chạy vào cuối tháng nên không xuất hiện trong log gần đây.
-- Một webhook receiver chỉ nhận sự kiện vào mùa cao điểm và vẫn phụ thuộc payload v1.
-- Một SDK sinh mã có thể dùng model và parser cũ ngay cả khi nhóm vận hành khẳng định đã đổi URL.
+- The company's web app can deploy `/v2` within a single day.
+- Older mobile app versions stay on user devices, and all users cannot be forced to update immediately.
+- B2B partners must test and deploy within approved maintenance windows.
+- An ETL job only runs at month-end and therefore does not appear in recent logs.
+- A webhook receiver only receives events during peak seasons and still depends on v1 payloads.
+- A generated SDK may retain legacy models and parsers even when operations teams insist a URL changed.
 
-Nếu chỉ **tắt endpoint vào ngày đã công bố**, đội API có thể gây lỗi hàng loạt, mất dữ liệu đồng bộ, tạo retry storm hoặc bỏ lỡ thông báo nghiệp vụ. Ngược lại, nếu không bao giờ ngừng bản cũ, hợp đồng ngày càng phân mảnh, khó vá bảo mật và tăng chi phí bảo trì.
+Merely **shutting off endpoints on the announced date** can trigger widespread outages, lost synchronization data, retry storms, or missed business notifications. Conversely, never retiring old versions fragments contracts, complicates security patching, and drives up maintenance costs.
 
-Vì vậy, **ngừng hỗ trợ là một quá trình điều phối vòng đời hợp đồng**, gồm thông báo, lịch chuyển đổi, xác minh phụ thuộc, quan sát mức sử dụng, hỗ trợ migration và quyết định ngừng thực tế có điều kiện.
+Therefore, **deprecation is a contract lifecycle coordination process**, comprising notifications, migration schedules, dependency verification, usage telemetry, migration support, and conditional retirement decisions.
 
-Bài này thuộc chương **“Tiến hóa hợp đồng, phiên bản và khả năng tương thích”** của module **INTEGRATION_API_FUNDAMENTALS**. Module xem API như **hợp đồng giao tiếp giữa các hệ thống** từ request–response, HTTP, dữ liệu, lỗi đến bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Do đó, công bố ngừng hỗ trợ phải là một phần **có thể vận hành và kiểm chứng của hợp đồng**, không phải chỉ một email hoặc ghi chú cuối tài liệu.
+This lesson belongs to the chapter **"Contract Evolution, Versioning, and Compatibility"** of module **INTEGRATION_API_FUNDAMENTALS**. The module treats APIs as **communication contracts between systems**—from request–response, HTTP, data, and errors to security, reliability, performance, and compatibility. Consequently, deprecation notices must be an **operational and verifiable part of the contract**, not merely a quick email or footnote in documentation.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt **deprecated**, **end of support**, **sunset** và **removal**.
-2. Xác định phạm vi của việc ngừng hỗ trợ: phiên bản, operation, field, media type, SDK, webhook và chính sách vận hành.
-3. Thiết kế **timeline có mốc rõ, owner, tiêu chí hoàn tất và đường lui**.
-4. Sử dụng **Deprecation** và **Sunset** HTTP headers đúng vai trò, đồng thời thông báo qua nhiều kênh.
-5. Tạo migration guide và hướng dẫn kiểm chứng bằng ví dụ request–response.
-6. Xây inventory và telemetry theo **client, tenant, consumer type và operation**, bảo vệ quyền riêng tư.
-7. Xử lý những consumer chạy hiếm, offline hoặc chưa thể nâng cấp.
-8. Ra quyết định ngừng bản cũ dựa trên **bằng chứng sử dụng và kết quả nghiệp vụ**, không chỉ lịch đã định.
+1. Distinguish **deprecated**, **end of support**, **sunset**, and **removal**.
+2. Define exact deprecation scope: versions, operations, fields, media types, SDKs, webhooks, and operational policies.
+3. Design a **timeline with clear milestones, owners, exit criteria, and fallback options**.
+4. Use **Deprecation** and **Sunset** HTTP headers accurately alongside multi-channel communication.
+5. Produce migration guides and verification instructions with concrete request–response examples.
+6. Build consumer inventories and privacy-preserving telemetry by **client, tenant, consumer type, and operation**.
+7. Handle infrequent, offline, or upgrade-constrained consumers safely.
+8. Decide when to retire old versions based on **usage evidence and business outcomes**, not solely on planned dates.
 
-## 2. Bốn khái niệm phải tách biệt
+## 2. Four Concepts That Must Stay Distinct
 
-| Khái niệm | Ý nghĩa thực tế | Không nên hiểu nhầm |
+| Concept | Practical Meaning | Do Not Misunderstand As |
 | --- | --- | --- |
-| **Deprecation** | Nhà cung cấp công bố một giao diện/cách dùng không còn được khuyến nghị, hướng dẫn chuyển sang phương án mới | Chưa có nghĩa endpoint đã ngừng hoạt động |
-| **End of support (EOS)** | Theo chính sách/hợp đồng, nhà cung cấp ngừng một hoặc nhiều hình thức hỗ trợ như sửa lỗi, cải tiến, tư vấn, hỗ trợ SDK | Không tự động đồng nghĩa HTTP request sẽ bị từ chối |
-| **Sunset** | Công bố mốc thời gian dự kiến tài nguyên/khả năng trở nên không còn sẵn dùng theo policy | Không phải mọi tài nguyên cứ tới ngày này là tự trả 410 |
-| **Removal/retirement** | Thực tế loại bỏ hoặc vô hiệu hóa giao diện/hành vi cũ sau quá trình chuyển đổi | Không thể chỉ suy ra đã hoàn tất migration vì đã deploy code mới |
+| **Deprecation** | Provider announces an interface/usage is no longer recommended and points to a replacement | Does not mean the endpoint has stopped working |
+| **End of support (EOS)** | Under policy/contract, provider ends certain support forms such as bug fixes, enhancements, advisory, or SDK support | Does not automatically mean HTTP requests are rejected |
+| **Sunset** | Published target date/time when a resource or capability is expected to become unavailable under policy | Does not guarantee every resource automatically returns 410 on that date |
+| **Removal/retirement** | Actual removal or deactivation of the legacy interface/behavior after transition | Cannot be assumed complete merely because new code deployed |
 
-**Deprecation là tín hiệu định hướng; sunset là tín hiệu thời gian; removal là hành động vận hành; end of support là cam kết hỗ trợ theo chính sách.** Bốn khái niệm liên quan nhưng không hoàn toàn đồng nghĩa.
+**Deprecation signals guidance; sunset signals timing; removal is an operational action; end of support is a policy support commitment.** The four concepts relate closely, yet are not synonymous.
 
-### 2.1. Một giao diện có thể deprecated nhưng vẫn hoạt động
+### 2.1. An Interface Can Be Deprecated Yet Still Functional
 
-Ví dụ API v1 đã có v2 thay thế, vẫn được hỗ trợ xử lý lỗi nghiêm trọng trong giai đoạn chuyển đổi nhưng không nhận tính năng mới. Nhà cung cấp có thể tiếp tục cho client cũ gọi v1 theo hợp đồng cho đến sunset.
+For example, API v1 has v2 as its replacement, continues receiving critical bug fixes during transition without new features, and remains callable by old clients under the contract until sunset.
 
-### 2.2. End of support không nhất thiết là shutdown
+### 2.2. End of Support Is Not Necessarily Shutdown
 
-Một SDK 1.x có thể hết vòng đời hỗ trợ chính thức nhưng server vẫn xử lý HTTP request do SDK đó gửi. Điều ngược lại cũng có thể xảy ra: server có thể loại bỏ endpoint cũ trong khi một SDK local vẫn được tải xuống, dù các phương thức của SDK không còn hoạt động.
+SDK 1.x might reach official end of support while the server continues serving HTTP requests generated by that SDK. Conversely, the server might remove legacy endpoints while an old local SDK package remains downloadable even though its methods no longer work.
 
-**Không dùng một trạng thái chung `deprecated=true` cho mọi phạm vi mà thiếu mô tả.**
+**Never use a single blanket `deprecated=true` flag across every scope without explanation.**
 
-### 2.3. Mốc sunset là kế hoạch, không phải bằng chứng đã tắt
+### 2.3. A Sunset Milestone Is a Plan, Not Proof of Decommissioning
 
-Tại ngày sunset, provider vẫn phải thực hiện thay đổi thực tế, xác nhận trạng thái, cập nhật tài liệu, telemetry và hỗ trợ sau sự kiện. Có thể phải **gia hạn lịch** vì một consumer quan trọng chưa sẵn sàng; điều đó cần quy trình phê duyệt và thông báo lại.
+On the sunset date, providers still have to execute the operational change, verify state, update docs, check telemetry, and provide post-event support. Schedules may need **extension** if a critical consumer is unready, requiring formal approval and updated notices.
 
-### 2.4. Ngừng hỗ trợ vì bảo mật có ngoại lệ
+### 2.4. Security-Driven Deprecation Has Exceptions
 
-Nếu interface cũ tạo lỗ hổng phân quyền đang bị khai thác, provider có thể cần hạn chế hoặc vô hiệu hóa sớm hơn lịch thông thường. **Không duy trì một lỗi bảo mật chỉ để đảm bảo tương thích**, nhưng vẫn cần phương án thay thế hợp lệ, phối hợp ứng cứu và ghi nhận tác động.
+If a legacy interface exposes an actively exploited authorization flaw, the provider may need to restrict or disable it ahead of regular timelines. **Never preserve a security vulnerability solely for compatibility**, while still providing a valid migration alternative, incident coordination, and impact tracking.
 
-## 3. Phạm vi ngừng hỗ trợ phải xác định đến đúng cấp
+## 3. Deprecation Scope Must Be Defined at the Right Granularity
 
-Một thông báo mơ hồ như “API v1 sẽ ngừng hỗ trợ” chưa trả lời được các câu hỏi sau:
+A vague announcement like "API v1 will be deprecated" fails to answer:
 
-- Tất cả `/v1/*` hay chỉ `POST /v1/orders`?
-- `GET` và `POST` có cùng lịch sunset không?
-- API public, API nội bộ và admin interface có cùng phạm vi không?
-- Có ngừng **field** hoặc **enum value** trong khi path vẫn tồn tại?
-- Có ngừng **media type**, `application/merge-patch+json`, hoặc query parameter cũ?
-- Các webhook v1 có bị ngừng gửi, ngừng retry hoặc chỉ ngừng subscription mới?
-- Các SDK v1 có ngừng cập nhật thư viện nhưng server vẫn hỗ trợ wire protocol không?
-- Hành vi cũ như phân trang offset, cache TTL hoặc lỗi định dạng cũ có tiếp tục tồn tại?
-- Báo cáo, event và dữ liệu lịch sử được tạo theo contract cũ có đọc lại được không?
+- All `/v1/*` routes or only `POST /v1/orders`?
+- Do `GET` and `POST` share the same sunset schedule?
+- Are public, internal, and admin interfaces scoped identically?
+- Is a specific **field** or **enum value** being deprecated while the path stays live?
+- Are **media types**, `application/merge-patch+json`, or legacy query parameters retiring?
+- Will v1 webhooks stop sending, stop retrying, or merely reject new subscriptions?
+- Will v1 SDK library updates stop while the server keeps supporting the wire protocol?
+- Will legacy behaviors such as offset pagination, cache TTLs, or old error formats persist?
+- Can historical reports, events, and records created under the old contract still be read?
 
-### 3.1. Ma trận phạm vi minh họa
+### 3.1. Illustrative Scope Matrix
 
-| Hạng mục | Phạm vi dự kiến | Thay thế |
+| Item | Planned Scope | Replacement |
 | --- | --- | --- |
-| `GET /v1/orders/{id}` | Ngừng endpoint v1 | `GET /v2/orders/{id}` |
-| `POST /v1/orders` | Ngừng endpoint v1 | `POST /v2/orders` với idempotency |
-| `GET /v1/orders?offset=...` | Ngừng phân trang offset | `GET /v2/orders?cursor=...` |
-| Webhook `order.paid.v1` | Ngừng event type cũ theo subscription | `order.payment-confirmed.v2` |
-| Java SDK 1.x | Ngừng phát hành sửa lỗi | Java SDK 2.x |
-| File báo cáo cũ | Tiếp tục tra cứu theo retention riêng | Không phải ngừng cùng ngày API |
+| `GET /v1/orders/{id}` | Retire v1 endpoint | `GET /v2/orders/{id}` |
+| `POST /v1/orders` | Retire v1 endpoint | `POST /v2/orders` with idempotency |
+| `GET /v1/orders?offset=...` | Retire offset pagination | `GET /v2/orders?cursor=...` |
+| Webhook `order.paid.v1` | Retire old event type per subscription | `order.payment-confirmed.v2` |
+| Java SDK 1.x | Stop releasing bug fixes | Java SDK 2.x |
+| Historical export files | Remain queryable under separate retention | Need not retire on the API cutoff date |
 
-Đây chỉ là ví dụ. **Một kế hoạch đúng phải tách các phạm vi có nhu cầu migration, rủi ro và thời hạn khác nhau.**
+These are illustrative examples. **A sound plan separates scopes that have distinct migration needs, risks, and timelines.**
 
-### 3.2. Định danh thay đổi ổn định
+### 3.2. Stable Change Identifiers
 
-Một chương trình sunset nên có **change ID** để gắn cùng thông báo, dashboard, tài liệu, yêu cầu hỗ trợ và báo cáo quyết định:
+A sunset program benefits from a **change ID** linking notices, dashboards, documentation, support tickets, and decision records:
 
 ~~~yaml
 changeId: API-SUNSET-2027-001
@@ -117,13 +117,13 @@ replacement:
 status: announced
 ~~~
 
-Đây là **mẫu quản trị minh họa**, không phải schema bắt buộc của OpenAPI hoặc RFC.
+This is an **illustrative governance example**, not a mandatory schema from OpenAPI or an RFC.
 
-## 4. Tương thích là quan hệ với từng bên tiêu thụ
+## 4. Compatibility Is a Relationship With Each Consumer
 
-Một API mới có thể đúng chuẩn hơn nhưng vẫn làm hỏng client cũ.
+A newer API can follow cleaner standards yet still break existing clients.
 
-Ví dụ v1 trả:
+For example, v1 returns:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -135,7 +135,7 @@ Content-Type: application/json
 }
 ~~~
 
-Trong v2, việc tạo đơn có thể chuyển sang bất đồng bộ:
+In v2, order creation turns asynchronous:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -148,99 +148,99 @@ Location: /v2/operations/op-701
 }
 ~~~
 
-Một consumer đã chuyển URI nhưng vẫn giả định **201 là thành công cuối và `orderId` có ngay** vẫn chưa hoàn thành migration. Có thể tạo đơn trùng nếu client POST lại khi chưa nhận kết quả.
+A consumer that switched URIs yet still assumes **201 means final completion and `orderId` exists immediately** has not finished migrating. It could generate duplicate orders if it retries POSTs before completion.
 
-### 4.1. Những loại consumer cần xét riêng
+### 4.1. Consumer Types Requiring Separate Analysis
 
-| Nhóm | Đặc điểm chu kỳ nâng cấp | Rủi ro nếu sunset quá sớm |
+| Group | Upgrade Cycle Characteristics | Risk If Sunset Too Early |
 | --- | --- | --- |
-| Web frontend | Có thể deploy nhanh, vẫn tồn tại tab/cache cũ | Parser/status/route mới không khớp |
-| Mobile | Phiên bản cũ sống lâu, có offline sync | Không gửi được giao dịch tồn đọng |
-| SDK generated | Compile/runtime model cũ | Không parse enum/null/error mới |
-| B2B server-to-server | Cần phối hợp kỹ thuật, nghiệm thu, release window | Ngừng đặt hàng/đối soát |
-| Batch/ETL | Có chu kỳ tháng/quý/năm | Âm thầm thiếu dữ liệu, lỗi cuối kỳ |
-| Webhook receiver | Nhận event chủ động, có retry và replay | Mất notification hoặc nhân side effects |
-| Gateway/cache/low-code | Cấu hình route, auth, proxy, parser | Lỗi khó thấy ở tầng trung gian |
+| Web frontend | Fast deploys, yet stale browser tabs/caches persist | Parser/status/route mismatches |
+| Mobile | Old builds survive long; offline sync exists | Stored transactions fail to upload |
+| Generated SDKs | Stale compile/runtime models | Fails parsing new enums/nulls/errors |
+| B2B server-to-server | Needs engineering coordination, UAT, release windows | Halts ordering/reconciliation |
+| Batch/ETL | Monthly/quarterly/annual cadence | Silently missing data, period-close failures |
+| Webhook receivers | Receive pushed events with retries/replays | Missed notifications or multiplied side effects |
+| Gateways/caches/low-code | Route, auth, proxy, and parser rules | Subtle intermediary breakage |
 
-Một tổ chức có thể sở hữu **nhiều consumer** với lịch và chủ sở hữu khác nhau. Không đánh dấu cả đối tác là “migrated” chỉ vì một service đã chuyển lên v2.
+One organization may own **multiple consumers** with different owners and schedules. Do not mark an entire partner "migrated" simply because one of their services moved to v2.
 
-### 4.2. Đánh giá không chỉ dựa vào HTTP 200
+### 4.2. Evaluation Goes Beyond HTTP 200
 
-Client có thể nhận 200 nhưng đọc sai đơn vị tiền, mất bản ghi khi đổi pagination hoặc bỏ qua trạng thái mới. Cần kiểm tra **business outcomes**: số đơn được tạo đúng, kết quả thanh toán được đối soát, batch không bỏ sót và webhook không xử lý trùng.
+A client may receive 200 while misreading monetary units, dropping rows across changed pagination, or misinterpreting new statuses. Verify **business outcomes**: accurate order counts, reconciled payments, complete batch imports, and deduplicated webhooks.
 
-## 5. Một vòng đời ngừng hỗ trợ có kiểm soát
+## 5. A Controlled Deprecation Lifecycle
 
-Các trạng thái quản trị có thể là:
+Governance stages can look like:
 
 ~~~mermaid
 flowchart LR
-    A["Đề xuất thay đổi"] --> B["Phân tích consumer và rủi ro"]
-    B --> C["Công bố deprecation"]
-    C --> D["Mở migration + hỗ trợ"]
-    D --> E["Xác minh sử dụng/consumer readiness"]
-    E --> F{"Đủ điều kiện sunset?"}
-    F -->|"Chưa"| G["Gia hạn / ngoại lệ / xử lý blocker"]
+    A["Propose change"] --> B["Analyze consumers and risks"]
+    B --> C["Announce deprecation"]
+    C --> D["Enable migration + support"]
+    D --> E["Verify usage / consumer readiness"]
+    E --> F{"Sunset criteria met?"}
+    F -->|"Not yet"| G["Extend / grant exception / resolve blockers"]
     G --> E
-    F -->|"Đủ"| H["Sunset theo kế hoạch"]
-    H --> I["Giám sát, rollback/đối soát nếu cần"]
-    I --> J["Hoàn tất retirement và archive"]
+    F -->|"Met"| H["Execute planned sunset"]
+    H --> I["Monitor, rollback/reconcile if needed"]
+    I --> J["Complete retirement and archive"]
 ~~~
 
-Không phải mọi API đều cần đúng tên trạng thái này. Nhưng **thiết kế một cửa quyết định trước khi tắt** giúp tránh nhầm giữa “đã gửi thông báo” và “đã đủ điều kiện ngừng”.
+Not every API needs these exact state labels. Yet **designing an explicit decision gate prior to shutoff** prevents confusing "notice sent" with "ready to turn off."
 
-### 5.1. Những vai trò thường cần tham gia
+### 5.1. Key Roles to Involve
 
-- **API owner:** chịu trách nhiệm hợp đồng và mốc ngừng.
-- **Product/business owner:** đánh giá tác động với người dùng và quan hệ đối tác.
-- **Security/compliance:** xác nhận chính sách bảo mật và dữ liệu.
-- **Developer relations/support:** cung cấp migration guide và trả lời đối tác.
-- **SRE/operations:** dashboard, canary, rollback và hỗ trợ sự cố.
-- **Consumer owner:** xác nhận lộ trình, test và triển khai.
-- **Data/ETL owner:** xác nhận lịch batch và tính đầy đủ dữ liệu.
-- **Webhook owner:** xác minh subscription, retry/replay và trạng thái nhận.
+- **API owner:** accountable for the contract and retirement timeline.
+- **Product/business owner:** evaluates customer and partner impact.
+- **Security/compliance:** validates security and data policies.
+- **Developer relations/support:** delivers migration guides and assists partners.
+- **SRE/operations:** dashboards, canaries, rollbacks, and incident response.
+- **Consumer owner:** commits roadmaps, runs tests, and deploys client updates.
+- **Data/ETL owner:** verifies batch schedules and data completeness.
+- **Webhook owner:** verifies subscriptions, retries/replays, and delivery handling.
 
-Quy mô nhỏ có thể gộp vai trò, nhưng **trách nhiệm quyết định và theo dõi không được biến mất**.
+Small organizations can merge roles, provided **decision accountability and tracking never vanish**.
 
-## 6. Lập lịch chuyển đổi: có mốc, deliverable và điều kiện vượt cổng
+## 6. Building a Migration Schedule: Milestones, Deliverables, and Exit Gates
 
-Giả sử công bố vào **01/01/2027**, dự kiến ngừng v1 **01/01/2028**. Đây là **lịch ví dụ**, không phải cam kết áp dụng cho hệ thống cụ thể.
+Suppose deprecation is announced on **2027-01-01**, targeting v1 sunset on **2028-01-01**. This is an **illustrative schedule**, not a binding commitment for any real system.
 
-| Mốc | Sự kiện | Bằng chứng cần có |
+| Milestone | Event | Required Evidence |
 | --- | --- | --- |
-| 01/01/2027 | Công bố deprecation v1 | Changelog, email, portal, headers, bản đồ migration |
-| 01/03/2027 | Sandbox/SDK v2 và contract tests sẵn sàng | Test fixtures, versioned docs, error mapping |
-| 01/06/2027 | Các consumer trọng yếu bắt đầu canary v2 | Bảng owner, client IDs, success/error metrics |
-| 01/09/2027 | Rà soát các consumer còn v1, hỗ trợ ngoại lệ | Usage dashboard và kế hoạch cho nhóm chưa nâng cấp |
-| 01/11/2027 | Đánh giá sẵn sàng trước sunset | Gate criteria + quyết định go/no-go |
-| 01/01/2028 | Sunset v1 nếu được phê duyệt | Deployment record, cảnh báo, on-call, đường lui |
-| Sau sunset | Theo dõi lỗi và xử lý legacy traffic | Incident/exception report, xác nhận đóng chương trình |
+| 2027-01-01 | Announce v1 deprecation | Changelog, emails, portal, headers, migration map |
+| 2027-03-01 | Sandbox/SDK v2 and contract tests ready | Test fixtures, versioned docs, error mappings |
+| 2027-06-01 | Critical consumers begin v2 canary | Owner list, client IDs, success/error metrics |
+| 2027-09-01 | Audit remaining v1 consumers, handle exceptions | Usage dashboard and plans for un-upgraded cohorts |
+| 2027-11-01 | Pre-sunset readiness review | Gate criteria + go/no-go decision |
+| 2028-01-01 | Sunset v1 if approved | Deployment record, alerts, on-call, rollback option |
+| Post-sunset | Monitor errors and handle legacy traffic | Incident/exception report, program closure sign-off |
 
-### 6.1. Công bố timeline rõ theo từng nghĩa
+### 6.1. Separate Timelines by Specific Meaning
 
-Mốc **deprecation date** khác **date ngừng hỗ trợ SDK**, **ngừng nhận request mới**, **ngừng cung cấp API** và **xóa dữ liệu lưu trữ**. Nếu tách thành nhiều ngày, thông báo phải ghi từng ngày riêng.
+The **deprecation date** differs from **SDK end-of-support date**, **stop accepting new requests**, **stop serving the API**, and **purge stored data**. If dates differ, publish each explicitly.
 
-### 6.2. Dự phòng thời gian chứ không “chờ tới ngày cuối”
+### 6.2. Build Buffer Time Rather Than "Waiting Until Cutoff"
 
-Một đối tác có thể cần ký lại hợp đồng, cập nhật firewall và chạy nghiệm thu. Nếu bắt đầu hỗ trợ quá sát sunset, API owner sẽ phải chọn giữa gián đoạn khách hàng và gia hạn gấp. Cần **thời gian thử và xử lý lỗi** trước mốc loại bỏ.
+Partners may need contract amendments, firewall changes, and UAT sign-offs. Starting outreach right before sunset forces the API owner to choose between breaking customers and granting emergency extensions. Allocate **buffer time for testing and remediation** prior to removal.
 
-### 6.3. Không có con số deprecation window chung cho mọi API
+### 6.3. No Single Universal Deprecation Window Fits Every API
 
-Một endpoint chỉ dùng nội bộ có thể chuyển nhanh; một API thanh toán công khai có thể cần giai đoạn dài hơn theo nghĩa vụ hợp đồng và vòng đời phần mềm. **Cửa sổ chuyển đổi nên dựa trên rủi ro, lượng consumer, khả năng nâng cấp và cam kết**, không dựa “mọi API phải báo trước đúng 90 ngày”.
+An internal-only endpoint can migrate quickly; a public payment API may need longer notice due to legal contracts and software lifecycles. **Base transition windows on risk, consumer count, upgrade feasibility, and commitments**, not "every API gets exactly 90 days notice."
 
-### 6.4. Mốc ở múi giờ và định dạng rõ ràng
+### 6.4. Specify Timestamps With Clear Timezones and Formats
 
-Thông báo “sunset ngày 01/01” không rõ thời điểm tại các khu vực. Nên công bố **ISO 8601 có timezone** hoặc HTTP-date:
+Announcing "sunset on 01/01" is ambiguous across timezones. Publish **ISO 8601 with timezone** or HTTP-date:
 
 ~~~text
 Sunset target: 2028-01-01T00:00:00Z
-Support end:   2027-12-31T23:59:59Z (minh họa nếu chính sách quy định)
+Support end:   2027-12-31T23:59:59Z (illustrative if policy defines it)
 ~~~
 
-Tránh dùng ngày giờ local không có offset khi thông báo cho nhiều đối tác ở các múi giờ khác nhau.
+Avoid timezone-less local timestamps when notifying partners across regions.
 
-## 7. Deprecation HTTP Response Header: báo hiệu đã có khuyến nghị thay thế
+## 7. `Deprecation` HTTP Response Header: Signaling a Replacement Recommendation
 
-RFC 9745 định nghĩa **Deprecation HTTP Response Header Field**. Một response có thể có:
+RFC 9745 defines the **Deprecation HTTP Response Header Field**. A response can include:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -255,39 +255,39 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Trong ví dụ, `@1798761600` biểu diễn **2027-01-01T00:00:00Z** bằng dạng **Structured Field Date**. Đó là ngày deprecation được công bố, **không phải hạn ngừng phục vụ**.
+Here `@1798761600` represents **2027-01-01T00:00:00Z** as a **Structured Field Date**. That is the effective deprecation date, **not the service shutdown deadline**.
 
-### 7.1. Ý nghĩa và giới hạn
+### 7.1. Purpose and Limits
 
-- Header **Deprecation** cho biết tài nguyên/cách sử dụng có trạng thái deprecation và thời điểm áp dụng theo RFC.
-- Header **Link** với quan hệ `deprecation` có thể đưa client tới tài liệu hướng dẫn.
-- Response **vẫn có thể là 200/201** và endpoint tiếp tục hoạt động trong giai đoạn chuyển đổi.
-- Header không tự tạo yêu cầu buộc client phải nâng cấp.
-- Không phải mọi SDK tự động đọc hoặc hiển thị header.
+- The **Deprecation** header signals that a resource/usage is deprecated and the effective timestamp per the RFC.
+- A **Link** header with `rel="deprecation"` can point clients toward migration docs.
+- Responses **can still return `200`/`201`** while the endpoint keeps operating during transition.
+- The header itself does not force clients to upgrade.
+- Not all SDKs inspect or surface response headers automatically.
 
-### 7.2. Đúng scope quan trọng hơn thêm header khắp nơi
+### 7.2. Accurate Scope Beats Spraying Headers Everywhere
 
-Nếu chỉ một operation bị deprecated, không nên đánh dấu toàn bộ mọi response của API như thể tất cả đều sắp ngừng. Cần chọn resource/route và phần tài liệu mô tả chính xác **phạm vi deprecation**.
+If only one operation is deprecated, do not tag every response across the entire API as if everything were retiring. Target exact routes/resources and clearly specify **deprecation scope** in docs.
 
-### 7.3. Không nhầm giá trị thời gian với String hoặc Unix milliseconds
+### 7.3. Do Not Confuse With Free-Form Strings or Unix Milliseconds
 
 ~~~text
-# Ví dụ đúng dạng Structured Field Date
+# Valid Structured Field Date example
 Deprecation: @1798761600
 
-# Không thay thế bằng cú pháp ISO tự do trong field này
+# Do not substitute arbitrary ISO syntax in this header field
 Deprecation: 2027-01-01T00:00:00Z
 ~~~
 
-HTTP `Deprecation` theo RFC 9745 không phải một trường chuỗi ngày do ứng dụng tùy ý định nghĩa. Khi tạo header nên dùng thư viện hoặc hàm chuẩn để tránh nhầm đơn vị giây/milliseconds.
+RFC 9745 `Deprecation` is not an application-defined arbitrary date string. Use a standard serializer/library to avoid confusing seconds vs. milliseconds.
 
-### 7.4. Các client không đọc header vẫn cần được thông báo
+### 7.4. Clients Ignoring Headers Still Need Outreach
 
-Changelog, developer portal, email, SDK warnings và partner dashboard phải đồng bộ cùng thay đổi. Header giúp **máy đọc trên đường request** nhận biết deprecation, **không thay thế kế hoạch truyền thông**.
+Changelogs, developer portals, emails, SDK warnings, and partner dashboards must stay aligned. Headers enable **machine-readable detection on the request path**, **not a substitute for communication planning**.
 
-## 8. Sunset HTTP Header: công bố mốc không còn sẵn dùng
+## 8. `Sunset` HTTP Header: Signaling Expected Unavailability
 
-RFC 8594 định nghĩa **Sunset HTTP Header Field**. Ví dụ:
+RFC 8594 defines the **Sunset HTTP Header Field**. Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -302,37 +302,37 @@ Link: <https://docs.example.net/migrations/orders-v2>; rel="deprecation"
 }
 ~~~
 
-`Sunset` mang **HTTP-date**, không dùng dấu `@` như Structured Field Date của `Deprecation`.
+`Sunset` carries an **HTTP-date**, without the `@` Structured Field Date prefix used by `Deprecation`.
 
-### 8.1. Deprecation date và Sunset date có vai trò khác
+### 8.1. Distinct Roles of `Deprecation` and `Sunset`
 
 ~~~text
 2027-01-01T00:00:00Z: Deprecation
          |
-         | Giai đoạn vẫn hỗ trợ/hướng migration theo hợp đồng
+         | Period still supported / migrating per contract
          v
-2028-01-01T00:00:00Z: Sunset dự kiến
+2028-01-01T00:00:00Z: Planned Sunset
 ~~~
 
-Mốc sunset báo **kỳ vọng về việc tài nguyên sẽ không còn sẵn dùng**, chứ không tự động đưa server vào một trạng thái mới chỉ vì header đã được phát.
+The sunset timestamp communicates **when the resource is expected to become unavailable**; emitting the header does not automatically switch the server state.
 
-### 8.2. Sunset không tự quy định HTTP status sau ngày ngừng
+### 8.2. `Sunset` Does Not Prescribe the Post-Retirement HTTP Status
 
-Sau thời điểm removal, có API trả **404 Not Found**, có API dùng **410 Gone** khi muốn biểu thị tài nguyên được biết là không còn và tình trạng dự kiến có tính thường trực, hoặc trả response khác phù hợp với policy. **Không có quy tắc RFC 8594 rằng phải trả 410 từ đúng giây sunset**.
+After removal, some APIs return **404 Not Found**, others return **410 Gone** to signal that the resource is intentionally no longer available permanently, or another policy-aligned response. **RFC 8594 does not mandate returning 410 at the exact second of sunset.**
 
-### 8.3. Tránh mốc mâu thuẫn
+### 8.3. Avoid Contradictory Dates
 
-Nếu email ghi ngày 01/01/2028 nhưng `Sunset` header vẫn là 01/07/2027, consumer có thể hiểu sai và lên lịch không đủ. Cần quản lý lịch từ một **nguồn cấu hình/biên bản thay đổi đáng tin** để các kênh nhất quán.
+If emails say 2028-01-01 while the `Sunset` header still emits 2027-07-01, consumers may misplan upgrades. Drive timelines from a **single authoritative config/change record** to keep every channel synchronized.
 
-### 8.4. Cache và trung gian có thể làm chậm hiển thị
+### 8.4. Caches and Intermediaries May Delay Visibility
 
-Consumer có thể nhận response được cache không có header mới, hoặc proxy bỏ qua metadata. Không dùng việc “đã thấy mọi request có Sunset header” làm bằng chứng **mọi consumer đã biết và sẵn sàng**.
+Consumers might receive cached responses lacking new headers, or proxies might strip metadata. Never assume "we began emitting `Sunset` on every server response" proves **every consumer has seen it and is ready**.
 
-## 9. Cảnh báo trong OpenAPI và tài liệu phát triển
+## 9. Warnings in OpenAPI and Developer Documentation
 
-OpenAPI hỗ trợ thuộc tính `deprecated: true` cho một số đối tượng như operation/parameter/schema property theo vị trí được specification cho phép.
+OpenAPI supports `deprecated: true` on certain elements such as operations, parameters, and schema properties as allowed by the specification.
 
-Ví dụ một operation:
+Operation example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -343,11 +343,11 @@ paths:
   /v1/orders/{orderId}:
     get:
       deprecated: true
-      summary: Đọc đơn qua phiên bản cũ
+      summary: Read an order via the legacy version
       description: >
-        API v1 được công bố deprecation từ 2027-01-01T00:00:00Z.
-        Dự kiến sunset 2028-01-01T00:00:00Z nếu đủ điều kiện.
-        Xem hướng dẫn chuyển sang GET /v2/orders/{orderId}.
+        API v1 is deprecated as of 2027-01-01T00:00:00Z.
+        Target sunset is 2028-01-01T00:00:00Z subject to readiness gates.
+        See the migration guide for GET /v2/orders/{orderId}.
       parameters:
         - name: orderId
           in: path
@@ -356,143 +356,143 @@ paths:
             type: string
       responses:
         "200":
-          description: Đơn hàng theo contract v1
+          description: V1 order representation
         "401":
-          description: Chưa xác thực
+          description: Unauthenticated
         "404":
-          description: Không tìm thấy/không tiết lộ
+          description: Not found / hidden
 ~~~
 
-**`deprecated: true` không chứa một lịch sunset chuẩn chung** và không tự đổi hành vi runtime. Khi cần lịch, tài liệu mô tả và vendor extensions có định nghĩa rõ hoặc một portal/changelog là nơi phù hợp; không tự bịa thuộc tính chuẩn OpenAPI.
+**`deprecated: true` does not embed a standard universal sunset date** and does not alter runtime behavior. When conveying schedules, prose descriptions, well-defined vendor extensions, or a portal/changelog are appropriate; do not invent non-standard OpenAPI properties pretending they are standard.
 
-### 9.1. SDK deprecation warnings
+### 9.1. SDK Deprecation Warnings
 
-Một SDK có thể gắn annotation cảnh báo compile-time cho phương thức cũ hoặc log **một cảnh báo có kiểm soát** khi gọi endpoint deprecated. Nhưng cần tránh:
+An SDK can mark legacy methods with compile-time deprecation annotations or emit **rate-limited warnings** when deprecated endpoints are called. Avoid:
 
-- Log spam mỗi request làm đầy hệ thống.
-- In access token, URL kèm secret, payload hoặc PII.
-- Thay hành vi âm thầm trong SDK cũ mà không có migration path.
-- Gây crash chỉ vì một warning vốn mang tính thông tin.
+- Per-request log spam filling disks.
+- Printing access tokens, URLs with secrets, payloads, or PII.
+- Silently altering old SDK behavior without a migration path.
+- Throwing crashes purely over an informational warning.
 
-### 9.2. Docs phải có cả đường cũ và mới trong giai đoạn chuyển
+### 9.2. Documentation Must Preserve Both Old and New Paths During Transition
 
-Nếu chỉ xóa trang tài liệu v1 vào ngày công bố deprecation, consumer cũ có thể không biết **cách xác định mình đang dùng gì** và chuyển sang đâu. Duy trì **tài liệu v1 có nhãn deprecated** và liên kết sang v2 cho đến khi kết thúc hỗ trợ phù hợp.
+Deleting v1 docs on deprecation day leaves legacy consumers unable to **identify what they currently use** or how to migrate. Keep **v1 docs clearly badged as deprecated** and linked to v2 until support ends appropriately.
 
-### 9.3. Changelog dành cho người và máy
+### 9.3. Human- and Machine-Readable Changelogs
 
-Changelog nên có ID, mốc, phạm vi, link migration, mức độ breaking và liên hệ hỗ trợ. Nếu có feed/API changelog, cần định nghĩa schema, version và retention để consumer có thể đưa cảnh báo vào pipeline.
+Changelogs should include IDs, dates, scopes, migration links, breaking impact, and support contacts. If publishing a changelog feed/API, define schema, versioning, and retention so consumers can wire alerts into their pipelines.
 
-## 10. Các kênh công bố: không có một kênh nào đủ bao phủ
+## 10. Communication Channels: No Single Channel Covers Everyone
 
-Một chương trình sunset tốt sử dụng **nhiều kênh phù hợp từng loại consumer**.
+A well-run sunset program leverages **multiple channels matched to consumer types**.
 
-| Kênh | Người nhận chính | Điểm mạnh | Giới hạn |
+| Channel | Primary Audience | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **Developer portal/changelog** | Developer và người tích hợp mới | Nguồn tra cứu chính thức | Người đã tích hợp có thể không quay lại đọc |
-| **HTTP Deprecation/Sunset headers** | SDK, gateway, máy giám sát | Gắn trực tiếp response đang sử dụng | Không tự gửi thông báo đến owner |
-| **Email đến technical contact** | Đối tác B2B | Có người chịu trách nhiệm, có phản hồi | Contact có thể cũ, email thất lạc |
-| **Partner dashboard** | Owner và admin tenant | Theo dõi mức dùng và trạng thái migration | Cần đăng nhập, không phải ai cũng xem |
-| **SDK/package notices** | Nhóm phát triển client | Cảnh báo khi build/nâng cấp | Không tới binary cũ chạy offline |
-| **Product/admin UI** | Chủ doanh nghiệp, vận hành | Chạm tới người quyết định | Không thay hướng dẫn kỹ thuật |
-| **Release notes/status feed** | Đội SRE/on-call | Có thể tích hợp quy trình giám sát | Không đảm bảo owner chú ý |
-| **Support/account manager** | Đối tác quan trọng | Điều phối migration phức tạp | Chi phí vận hành cao |
-| **Webhook/event quản trị** | Hệ thống subscriber có opt-in | Tự động hóa thông báo | Cần bảo mật và chống duplicate như webhook khác |
+| **Developer portal/changelog** | Developers and new integrators | Authoritative reference | Existing integrators rarely check back |
+| **HTTP `Deprecation`/`Sunset` headers** | SDKs, gateways, automated monitors | Attached directly to active responses | Does not automatically alert human owners |
+| **Email to technical contacts** | B2B partners | Reaches accountable owners directly | Contacts may leave; emails get filtered |
+| **Partner dashboard** | Tenant owners and admins | Shows usage alongside migration status | Requires login; not checked daily |
+| **SDK/package notices** | Client engineering teams | Surfaces during builds/upgrades | Misses stale offline binaries |
+| **Product/admin UI** | Business owners, operators | Reaches decision makers | Does not substitute for technical docs |
+| **Release notes/status feed** | SRE/on-call teams | Integrates with monitoring workflows | No guarantee consumer owners notice |
+| **Support/account managers** | Strategic partners | Coordinates complex migrations | High operational overhead |
+| **Administrative webhooks/events** | Opt-in subscriber systems | Automates deprecation alerts | Needs auth and deduplication like any webhook |
 
-### 10.1. Không chỉ thông báo người đã tạo API key
+### 10.1. Do Not Notify Only the API Key Creator
 
-Người tạo API key có thể nghỉ việc hoặc không quản lý batch/job đang dùng key đó. Cần registry **technical contact, business owner, escalation contact** và quy trình cập nhật liên hệ.
+Whoever generated an API key may have left the company or never managed the batch job running with that key. Maintain a registry of **technical contacts, business owners, and escalation contacts** plus a process to keep contacts fresh.
 
-### 10.2. Thông báo phải có khả năng thực hiện hành động
+### 10.2. Notices Must Be Actionable
 
-Một email nói “v1 sắp ngừng” kém hữu ích hơn:
+A generic email stating "v1 is shutting down" is far less useful than:
 
-> “Các client ID `partner-a-batch` và `partner-a-orders` đã gọi `GET /v1/orders` trong khoảng đo. Hãy chuyển sang `GET /v2/orders` trước mốc công bố; tài liệu và sandbox ở link ...”
+> "Client IDs `partner-a-batch` and `partner-a-orders` called `GET /v1/orders` during the measurement window. Please migrate to `GET /v2/orders` before the published deadline; guide and sandbox are linked at ..."
 
-Không gửi thông tin về **client ID hoặc lưu lượng của tenant khác**; thông báo phải nằm trong phạm vi quyền của người nhận.
+Never expose **another tenant's client IDs or traffic**; notices must respect recipient authorization boundaries.
 
-### 10.3. Lặp lại thông báo theo mốc
+### 10.3. Repeat Notices at Meaningful Milestones
 
-Có thể gửi tại các mốc công bố ban đầu, mở sandbox, trước hạn đánh giá, trước sunset và sau khi policy thay đổi. Không cần spam hàng ngày; nên có lịch, tần suất và cách người nhận xác nhận/cập nhật tiến độ.
+Send notices at initial announcement, sandbox launch, pre-gate check-in, pre-sunset reminder, and upon any schedule update. Avoid daily spam; establish a cadence, schedule, and confirmation workflow.
 
-## 11. Nội dung tối thiểu của một thông báo deprecation
+## 11. Minimum Contents of a Deprecation Notice
 
-Một thông báo có thể lập trình/kiểm tra nên chứa:
+A trackable notice should contain:
 
-1. **Change ID** và tên API.
-2. **Phạm vi cụ thể**: operations, versions, fields, event types, SDKs.
-3. **Tình trạng hiện tại**: deprecated, limited support, sunset scheduled...
-4. **Lý do**: bảo mật, hiệu năng, đơn giản hóa, hợp đồng mới.
-5. **Thay thế**: URI/method/format/SDK hoặc workflow mới.
-6. **Mốc thời gian có timezone** và trạng thái xác nhận/phụ thuộc.
-7. **Điều gì sẽ xảy ra sau sunset** theo policy: status, quyền, redirect hay không.
-8. **Các thay đổi breaking**: request, response, lỗi, auth, pagination, async, webhook.
-9. **Migration guide** và sandbox/fixtures.
-10. **Cách kiểm tra consumer đã chuyển**: logs, dashboard, test endpoint.
-11. **Kênh hỗ trợ, ngoại lệ, đường escalations** và yêu cầu xác nhận.
-12. **Nguồn sự thật của lịch** và ngày cập nhật thông báo.
+1. **Change ID** and API name.
+2. **Exact scope**: operations, versions, fields, event types, SDKs.
+3. **Current status**: deprecated, limited support, sunset scheduled, etc.
+4. **Rationale**: security, performance, simplification, new contract capabilities.
+5. **Replacement**: new URI/method/format/SDK or workflow.
+6. **Timestamps with timezones** and confirmation/dependency caveats.
+7. **Post-sunset behavior** under policy: HTTP statuses, auth, redirects or not.
+8. **Breaking changes**: requests, responses, errors, auth, pagination, async, webhooks.
+9. **Migration guide** and sandbox/fixtures.
+10. **How to verify migration**: logs, dashboards, test endpoints.
+11. **Support channels, exception process, escalation path**, and acknowledgement prompt.
+12. **Schedule source of truth** and notice update timestamp.
 
-### 11.1. Mẫu thông báo B2B
+### 11.1. Sample B2B Notice
 
 ~~~text
 Change ID: API-SUNSET-2027-001
-Tiêu đề: Chuyển Orders API v1 sang v2
-Trạng thái: Deprecated, vẫn phục vụ trong giai đoạn chuyển đổi
-Bắt đầu deprecation: 2027-01-01T00:00:00Z
-Dự kiến sunset: 2028-01-01T00:00:00Z
+Title: Migrate Orders API v1 to v2
+Status: Deprecated; still supported during transition window
+Deprecation start: 2027-01-01T00:00:00Z
+Target sunset: 2028-01-01T00:00:00Z
 
-Phạm vi:
+Scope:
 - GET /v1/orders/{orderId}
 - POST /v1/orders
 - GET /v1/orders?offset=...
 
-Thay thế:
+Replacement:
 - GET /v2/orders/{orderId}
 - POST /v2/orders
-- Cursor pagination cho collections
+- Cursor pagination for collections
 
-Hành động:
-1. Xác định các client/job/webhook đang dùng v1.
-2. Chạy fixtures và contract tests của v2.
-3. Chuyển ít nhất một môi trường canary.
-4. Xác nhận usage v1 giảm và business outcome bình thường.
+Action items:
+1. Identify clients, jobs, and webhooks still calling v1.
+2. Run v2 fixtures and contract tests.
+3. Canary at least one client environment.
+4. Confirm v1 usage drops to zero and business outcomes match.
 
-Tài liệu: https://docs.example.net/migrations/orders-v2
-Hỗ trợ: kênh developer support đã công bố trong portal.
+Docs: https://docs.example.net/migrations/orders-v2
+Support: developer support channel published in the portal.
 ~~~
 
-Tất cả dữ liệu/mốc là ví dụ. Trong hệ thống thật, **người nhận phải có quyền xem thông tin về client/tenant của mình**.
+All dates and values above are illustrative. In production, **recipients must be authorized to inspect data for their own clients/tenants**.
 
-## 12. Migration guide: đừng chỉ nói “hãy dùng v2”
+## 12. Migration Guides: Go Beyond "Just Use V2"
 
-Một guide tốt nên trình bày **before/after** cho các tình huống thực tế, không chỉ tên endpoint.
+A strong guide illustrates **before/after** flows for concrete scenarios rather than listing endpoint names alone.
 
-### 12.1. Ví dụ chuyển từ offset sang cursor
+### 12.1. Example: Shifting From Offset to Cursor Pagination
 
-Trước:
+Before:
 
 ~~~http
 GET /v1/orders?limit=100&offset=100 HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Sau:
+After:
 
 ~~~http
 GET /v2/orders?limit=100&cursor=<opaque-cursor-from-previous-page> HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Cần giải thích:
+Explain clearly:
 
-- Cursor lấy từ response nào, có dùng được qua filter/sort khác không.
-- Có giới hạn thời gian và đảm bảo snapshot không.
-- Server có thể trả empty page nhưng vẫn có next cursor không.
-- Client nên lưu checkpoint và resume thế nào.
-- Cách tránh duplicate/missing items khi dữ liệu thay đổi.
-- Khi cursor hết hạn, phải làm lại theo policy hay có cơ chế phục hồi.
-- Có giới hạn page size, quota, tốc độ và các mã lỗi mới không.
+- Where in the response the cursor is found, and whether it works across altered filters/sorts.
+- Whether cursors have expiration limits or snapshot guarantees.
+- Whether empty pages can still carry a next cursor.
+- How clients should checkpoint and resume.
+- How duplicates/missing rows behave under concurrent writes.
+- What recovery policy applies if a cursor expires.
+- New page-size limits, quotas, rate limits, and error codes.
 
-### 12.2. Ví dụ chuyển thao tác tạo đơn sang async
+### 12.2. Example: Converting Order Creation to Async
 
 V1:
 
@@ -513,50 +513,50 @@ Content-Type: application/json
 { "operationId": "op-701", "status": "QUEUED" }
 ~~~
 
-Guide phải mô tả **GET operation status**, hành vi khi FAILED, `Idempotency-Key` khi retry và cách đối soát nếu response bị mất. Nếu không, consumer có thể đánh dấu giao dịch hoàn tất quá sớm.
+The guide must cover **GET operation status**, `FAILED` handling, `Idempotency-Key` retries, and reconciliation when a response is lost. Otherwise, consumers may mark transactions complete prematurely.
 
-### 12.3. Error contract khác nhau cũng phải map
+### 12.3. Different Error Contracts Must Also Be Mapped
 
-| V1 | V2 minh họa | Hành động consumer |
+| V1 | Illustrative V2 | Consumer Action |
 | --- | --- | --- |
-| `400 {"error":"OUT_OF_STOCK"}` | `409` + Problem Details `code=OUT_OF_STOCK` | Cập nhật parser và branch nghiệp vụ |
-| `429` không có metadata | `429` kèm `Retry-After` | Backoff, deadline, tránh retry storm |
-| `PUT` không có precondition | `PUT If-Match: <ETag>` | GET ETag, xử lý 412/428 |
-| `200` toàn bộ danh sách | `200` phân trang cursor | Duyệt trang/checkpoint |
+| `400 {"error":"OUT_OF_STOCK"}` | `409` + Problem Details `code=OUT_OF_STOCK` | Update error parser and business branch |
+| `429` without metadata | `429` with `Retry-After` | Add backoff, deadlines, prevent retry storms |
+| `PUT` without precondition | `PUT If-Match: <ETag>` | Fetch ETag, handle 412/428 |
+| `200` full list | `200` cursor-paginated | Iterate pages and checkpoint |
 
-### 12.4. Có checklist kiểm tra sau migration
+### 12.4. Provide a Post-Migration Verification Checklist
 
-Một consumer chưa “migrated” chỉ vì code đã đổi URI. Cần kiểm chứng đúng **request format, status handling, side effects, quyền, dữ liệu và giới hạn vận hành**.
+A consumer is not "migrated" just because code calls the new URI. Verify **request formats, status handling, side effects, permissions, data fidelity, and operational limits**.
 
-## 13. Theo dõi sử dụng: câu hỏi cần trả lời trước khi tắt
+## 13. Tracking Usage: Questions to Answer Before Shutoff
 
-Một dashboard sunset nên giúp trả lời:
+A sunset dashboard should answer:
 
-- **Ai** còn dùng v1 (trong phạm vi quyền)?
-- **Gọi operation nào** và bao lâu một lần?
-- **Dùng phiên bản SDK/client nào**, nếu có bằng chứng?
-- **Từ khi nào** dùng v1, lần gần nhất?
-- Có **traffic theo mùa/tháng/quý** không?
-- Bao nhiêu call v1 là **đáng tin có tác dụng nghiệp vụ**, khác các probe/health checks?
-- Các consumer đã chạy thử v2 chưa?
-- Tỷ lệ **4xx, 5xx, timeout, retry, latency và quota** ở v1/v2 ra sao?
-- Có còn **webhook subscriptions** hoặc DLQ/replay dựa trên schema cũ không?
-- Kết quả nghiệp vụ có đúng sau migration không?
-- Có consumer nào **chưa có owner** hoặc chưa thể liên lạc không?
+- **Who** is still calling v1 (within authorized visibility)?
+- **Which operations** are called, and how frequently?
+- **Which SDK/client versions** are calling, where observable?
+- **Since when** has v1 been used, and when was the most recent call?
+- Is there **seasonal/monthly/quarterly traffic**?
+- How many v1 calls carry **real business intent** vs. health probes?
+- Have consumers tested v2 yet?
+- How do **4xx, 5xx, timeouts, retries, latency, and quotas** compare between v1 and v2?
+- Do legacy **webhook subscriptions**, DLQs, or replay stores still depend on old schemas?
+- Are business outcomes accurate post-migration?
+- Are there **ownerless** or unreachable consumers?
 
-**Đếm request tổng chỉ là bước đầu.** Có thể 99,9% request đã là v2 nhưng 0,1% còn lại thuộc job thanh toán cuối tháng cực kỳ quan trọng.
+**Raw request counts are only step one.** 99.9% of requests could be on v2 while the remaining 0.1% is a critical month-end settlement job.
 
-### 13.1. Phân tách HTTP attempts và business operations
+### 13.1. Separate HTTP Attempts From Business Operations
 
-Retry của một client có thể tạo nhiều HTTP requests cho một ý định. Nếu chỉ nhìn request count, team có thể tưởng có nhiều khách dùng v1. Ngược lại, một request export duy nhất có thể rất quan trọng. Cần xét **attempt, client, endpoint, business action và tầm quan trọng** tùy khả năng quan sát.
+A single client retry loop can emit dozens of HTTP attempts for one intent, making v1 look busier than it is. Conversely, a single export request might be critical. Inspect **attempts, clients, endpoints, business actions, and criticality** as observability allows.
 
-### 13.2. Không suy từ version URI rằng client đã hiểu toàn bộ v2
+### 13.2. Do Not Assume Calling `/v2` Means Understanding All of V2
 
-Một client có thể gọi `/v2` nhưng vẫn đọc response như v1, bỏ qua operationId hoặc không xử lý 429. Dashboard nên kết hợp **integration tests và outcome monitoring**, không coi “0 request v1” là bằng chứng duy nhất.
+A client might hit `/v2` yet still parse responses like v1, ignore `operationId`, or fail to respect `429`. Combine **integration tests and outcome monitoring** rather than treating "zero v1 calls" as the sole proof.
 
-## 14. Thu thập telemetry ở gateway/API: tối thiểu nhưng đúng mục đích
+## 14. Collecting Telemetry at Gateway/API: Minimal Yet Purposeful
 
-Một record quan sát đã loại thông tin nhạy cảm có thể gồm:
+An anonymized/redacted telemetry record might look like:
 
 ~~~json
 {
@@ -574,108 +574,109 @@ Một record quan sát đã loại thông tin nhạy cảm có thể gồm:
 }
 ~~~
 
-Đây là schema nội bộ minh họa. Một `sdkVersion` thường đến từ header tự khai, có thể thiếu hoặc sai; **không nên coi là chứng cứ tuyệt đối**. `routeTemplate` tốt hơn URL đầy đủ vì tránh log ID cá nhân, query chứa secret và cardinality quá cao.
+This is an illustrative internal schema. `sdkVersion` often comes from self-reported headers that can be absent or forged; **do not treat it as absolute proof**. `routeTemplate` is preferable to full URLs because it avoids logging entity IDs, query secrets, and unbounded cardinality.
 
-### 14.1. Nguồn dữ liệu bổ sung
+### 14.1. Complementary Data Sources
 
-| Nguồn | Quan sát tốt | Điểm mù |
+| Source | Strong Visibility Into | Blind Spots |
 | --- | --- | --- |
-| API gateway logs | Traffic/route/status/identity đã xác thực | Không biết logic client dùng kết quả thế nào |
-| Authorization service | Credential/client/tenant/scopes | Một key có thể dùng chung nhiều chương trình |
-| SDK telemetry tự nguyện/hợp lệ | Phiên bản client/feature sử dụng | Không phủ các app offline/không bật telemetry |
-| Developer portal | Owner, contact, trạng thái migration | Tự khai có thể chưa cập nhật |
-| Webhook subscription store | Event types, callback, last delivery | Không biết mọi downstream xử lý ra sao |
-| Batch scheduler/catalog | Lịch và owner job | Script chạy ngoài hệ thống có thể chưa khai báo |
-| Business metrics | Số đơn, đối soát, báo cáo hoàn tất | Cần liên hệ operation với version/client phù hợp |
+| API gateway logs | Traffic, routes, status, authenticated identity | Unaware of how client logic uses responses |
+| Authorization service | Credentials, clients, tenants, scopes | One key may be shared across apps |
+| Opt-in/valid SDK telemetry | Client/feature versions in use | Misses offline or telemetry-disabled apps |
+| Developer portal | Owners, contacts, migration state | Self-reported status may be stale |
+| Webhook subscription store | Event types, callbacks, last delivery | Unaware of downstream handling |
+| Batch scheduler/catalog | Job schedules and owners | Unregistered ad-hoc scripts |
+| Business metrics | Order volumes, reconciliations, report completion | Needs correlation back to version/client |
 
-### 14.2. Không lưu access token để gắn consumer
+### 14.2. Never Store Access Tokens to Identify Consumers
 
-Có thể xác định client/tenant từ **claim đã được xác minh** hoặc API key ID đã băm/ánh xạ, nhưng **không log raw Authorization, Cookie, API key, PII hoặc payload** chỉ để theo dõi sunset.
+Resolve clients/tenants via **verified claims** or hashed/mapped API key IDs, but **never log raw `Authorization` headers, cookies, API keys, PII, or payloads** solely for sunset tracking.
 
-### 14.3. Sampling và cardinality
+### 14.3. Sampling and Cardinality
 
-Một hệ thống log sampled có thể bỏ sót client hiếm. Nếu cần đếm chính xác consumer activity cho mốc loại bỏ, cân nhắc **aggregate counters theo route/version/client với chính sách giữ dữ liệu thích hợp** thay vì dựa hoàn toàn trên trace sampling.
+Sampled logs can completely miss rare clients. When exact activity detection is required for deprecation decisions, prefer **aggregated counters grouped by route/version/client under defined retention** rather than relying solely on sampled traces.
 
-Đừng đặt toàn bộ user ID, email, order ID, raw URL làm metric labels. Chúng có thể tăng cardinality, chi phí và rủi ro quyền riêng tư.
+Never put raw user IDs, emails, order IDs, or full URLs into metric labels—doing so inflates cardinality, cost, and privacy exposure.
 
-## 15. Attribution: xác định đúng ứng dụng, đối tác và chủ sở hữu
+## 15. Attribution: Identifying the Right App, Partner, and Owner
 
-Một API key không luôn tương ứng một ứng dụng. Có đối tác dùng cùng credential cho cả service thời gian thực lẫn job cuối tháng.
+One API key does not always represent one application. Partners often share one credential between real-time services and month-end batch scripts.
 
-### 15.1. Mức nhận diện nên có
+### 15.1. Target Attribution Hierarchy
 
 ~~~text
 Organization / Tenant
     -> Application / Integration
         -> Credential / Client ID
-            -> Runtime deployment / SDK version (nếu quan sát được)
+            -> Runtime deployment / SDK version (when observable)
                 -> Operation usage / outcome
 ~~~
 
-Nên có **application registry** và chủ sở hữu theo luồng tích hợp, không chỉ theo key. Nếu hai công việc dùng chung key, phải phân tách qua app-specific credentials/cấu hình hợp lệ nếu cần, nhưng không phá quyền truy cập hoặc ép thay credential không có kế hoạch.
+Maintain an **application registry** tracking integration owners, not just credential holders. If two workloads share one key, separate them via app-specific credentials/configurations when needed without breaking access or forcing unscheduled key swaps.
 
-### 15.2. Đừng lấy IP làm định danh ứng dụng
+### 15.2. Do Not Rely on IP Addresses as Application Identity
 
-Nhiều client có thể chung NAT/VPN, IP đổi khi deploy cloud hoặc qua proxy. IP có thể hữu ích cho bảo vệ lưu lượng nhưng không đủ để xác định **owner của consumer**.
+Clients frequently share NAT/VPN gateways, rotate cloud IPs, or traverse proxies. IPs assist network traffic protection, not identifying a **consumer owner**.
 
-### 15.3. Client ID tồn tại không nghĩa còn hoạt động
+### 15.3. Existing Client IDs Do Not Imply Active Usage
 
-Một key được cấp và vẫn còn hiệu lực có thể đã ngừng dùng. Ngược lại, một script tự động có thể gọi bằng key của ứng dụng khác. Cần **đối chiếu inventory + usage + xác nhận owner**, tránh suy đoán chỉ từ metadata đăng ký.
+An active key might be unused, while a rogue script might borrow another app's key. Combine **inventory + usage + owner confirmation** rather than guessing from registration metadata alone.
 
-## 16. Consumer chạy hiếm, offline, batch cuối tháng và webhook lịch sử
+## 16. Infrequent, Offline, Month-End Batch, and Historical Webhook Consumers
 
-Consumer ít traffic là điểm mù lớn của quyết định sunset.
+Low-frequency consumers are the top blind spot in sunset decisions.
 
-### 16.1. Batch chạy cuối tháng
+### 16.1. Month-End Batch Jobs
 
-Một job ETL có thể chạy ngày cuối tháng, đọc toàn bộ đơn hàng. Nếu chỉ xem bảy ngày log đầu tháng, sẽ thấy **0 request** và có thể kết luận sai.
+An ETL job might execute only on the final day of the month to pull orders. Looking only at seven days of early-month logs shows **0 requests** and invites premature shutoff.
 
-Phải thiết kế cửa sổ quan sát **ít nhất bao phủ chu kỳ nghiệp vụ liên quan**, hoặc xác nhận lịch chạy từ owner khi không thể quan sát đủ lâu.
+Ensure observation windows **span at least the relevant business cycle**, or secure schedule sign-off from the owner when waiting that long is infeasible.
 
-### 16.2. Mobile offline
+### 16.2. Offline Mobile Clients
 
-Một app cũ có thể không gửi request suốt nhiều tuần, rồi khi có mạng lại đồng bộ. Không thể lấy “30 ngày không thấy app v1” để chứng minh không còn thiết bị dùng v1. Cần kết hợp **phân bố phiên bản đang hoạt động, chính sách minimum version, vòng đời thiết bị và đường nâng cấp**.
+An older app may stay offline for weeks before syncing once online. "30 days without v1 app calls" does not prove zero installed devices still run v1. Combine **active version distributions, minimum-version policies, device lifecycles, and upgrade paths**.
 
-### 16.3. Webhook chưa phát sinh loại sự kiện hiếm
+### 16.3. Rare Unfired Webhook Events
 
-Một receiver đăng ký `refund.completed.v1` có thể đã không nhận event trong 60 ngày chỉ vì **không có hoàn tiền**. Subscription vẫn có ý nghĩa và receiver có thể hỏng khi schema bị ngừng. Phải xem cả **subscription registry, hợp đồng và lịch replay**, không chỉ delivery events.
+A receiver subscribed to `refund.completed.v1` might see zero events in 60 days simply because **no refunds occurred**. The subscription remains active and could break if the schema is retired prematurely. Check **subscription registries, contracts, and replay histories**, not merely delivery logs.
 
-### 16.4. Tài liệu và dữ liệu lịch sử
+### 16.4. Historical Records and Archives
 
-Một event cũ có thể nằm trong DLQ chờ manual replay, hoặc một export v1 được lưu theo retention. Loại bỏ parser hay schema v1 quá sớm có thể khiến **replay dữ liệu lịch sử thất bại** dù traffic live đã giảm.
+Old events may sit in DLQs awaiting manual replay, or v1 exports may persist under retention rules. Removing v1 parsers or schemas too early can break **historical replay** even when live traffic dropped.
 
-### 16.5. “Không thấy dùng” là một giả thuyết cần kiểm chứng
+### 16.5. "No Observed Traffic" Is a Hypothesis to Verify
 
-Một consumer chưa xuất hiện trong log có thể do:
-- Chưa đến kỳ chạy.
-- Log hết retention, sampling hoặc route không được gắn nhãn đúng.
-- Consumer ở môi trường/vùng khác.
-- Một số request được phục vụ qua cache trước gateway.
-- Credential đang hoạt động nhưng chưa gửi traffic theo mùa.
-- Request đi qua proxy có định danh chung.
+Absence from logs may stem from:
 
-Nên đánh dấu `UNKNOWN_USAGE` hoặc `UNCONFIRMED_OWNER` thay vì tự ghi `RETIRED`.
+- Schedule window has not arrived yet.
+- Log retention expired, sampling dropped it, or routes lacked tags.
+- Consumer operates in another environment or region.
+- Requests were satisfied by caches in front of the gateway.
+- Credentials remain active for seasonal bursts.
+- Traffic passes through a proxy sharing a generic identity.
 
-## 17. Dashboard theo dõi migration: từ traffic đến quyết định
+Record `UNKNOWN_USAGE` or `UNCONFIRMED_OWNER` rather than prematurely marking `RETIRED`.
 
-Một dashboard chỉ có biểu đồ `v1 requests per day` là chưa đủ. Nó nên giúp owner hiểu **consumer nào còn phụ thuộc**, độ quan trọng, xu hướng chuyển đổi và ai phải hành động.
+## 17. Migration Tracking Dashboards: From Traffic to Decisions
 
-### 17.1. Các chỉ số chính
+A dashboard showing only `v1 requests per day` falls short. It must show **which consumers still depend on v1**, their criticality, migration trajectory, and who must act.
 
-| Chỉ số | Câu hỏi cần trả lời | Rủi ro diễn giải |
+### 17.1. Core Metrics
+
+| Metric | Question to Answer | Interpretation Risk |
 | --- | --- | --- |
-| **Active v1 client IDs** | Còn bao nhiêu định danh gọi v1 trong cửa sổ đo? | Một ID có thể dùng nhiều chương trình |
-| **Requests by version/operation** | Các endpoint nào còn được dùng? | Retry/probes làm số liệu tăng |
-| **Last seen v1** | Client cuối cùng gọi v1 khi nào? | Batch theo kỳ chưa đến lượt chạy |
-| **Critical consumers remaining** | Còn ứng dụng quan trọng nào chưa chuyển? | “Chỉ một consumer” vẫn có thể là thanh toán |
-| **Migration confirmation status** | Owner đã kiểm thử/xác nhận hay chưa? | Self-report chưa chắc phản ánh production |
-| **v2 business success rate** | Chuyển sang v2 có hoàn tất giao dịch đúng không? | 2xx không bảo đảm side effect đúng |
-| **v1/v2 4xx, 5xx, latency** | Cutover có tăng lỗi hoặc độ trễ? | Phải tách request mix và tải |
-| **Deprecated SDK/version usage** | Phiên bản thư viện cũ còn hoạt động? | User-Agent có thể tự khai, không đáng tin tuyệt đối |
-| **Webhook subscriptions/delivery** | Event contract cũ còn người nhận? | Ít event không đồng nghĩa không còn subscription |
-| **Exceptions and blockers** | Những đối tác nào có gia hạn, vì sao? | Ngoại lệ không có ngày hết có thể tồn tại mãi |
+| **Active v1 client IDs** | How many identities called v1 in the window? | One ID may cover multiple apps |
+| **Requests by version/operation** | Which endpoints still receive calls? | Retries/probes inflate counts |
+| **Last seen v1** | When did each client last call v1? | Periodic batch runs may not be due yet |
+| **Critical consumers remaining** | Which key apps remain unmigrated? | "Just one consumer" might be payments |
+| **Migration confirmation status** | Did the owner test and verify? | Self-reports may lag actual production |
+| **v2 business success rate** | Are v2 migrations completing real transactions? | 2xx does not guarantee correct side effects |
+| **v1/v2 4xx, 5xx, latency** | Did cutover raise errors or latency? | Separate request mix from load |
+| **Deprecated SDK/version usage** | Are legacy library versions active? | `User-Agent` is self-reported and spoofable |
+| **Webhook subscriptions/delivery** | Who still uses old event contracts? | Low delivery volume != empty subscription table |
+| **Exceptions and blockers** | Which partners have extensions and why? | Unbounded exceptions linger forever |
 
-### 17.2. Trạng thái migration nên mô hình hóa rõ
+### 17.2. Model Migration States Explicitly
 
 ~~~text
 NOT_CONTACTED
@@ -685,84 +686,84 @@ NOT_CONTACTED
   -> CANARY
   -> MIGRATED_VERIFIED
 
-Nhánh khác:
+Other branches:
   -> BLOCKED
   -> EXCEPTION_APPROVED
   -> INACTIVE_CONFIRMED
 ~~~
 
-- `ACKNOWLEDGED`: người nhận đã xác nhận biết về kế hoạch, **không nghĩa đã nâng cấp**.
-- `CANARY`: một phần traffic đã đi v2, **không nghĩa toàn bộ batch/webhook đã chuyển**.
-- `MIGRATED_VERIFIED`: test và telemetry xác nhận theo tiêu chí đã đặt.
-- `INACTIVE_CONFIRMED`: owner xác nhận không còn use case và có bằng chứng phù hợp.
-- `EXCEPTION_APPROVED`: ngoại lệ có owner, phạm vi và ngày hết hạn.
+- `ACKNOWLEDGED`: recipient confirmed receiving the notice; **does not mean upgraded**.
+- `CANARY`: partial traffic runs on v2; **does not mean batches or webhooks migrated**.
+- `MIGRATED_VERIFIED`: tests and telemetry satisfy defined criteria.
+- `INACTIVE_CONFIRMED`: owner confirmed the use case is gone with matching evidence.
+- `EXCEPTION_APPROVED`: approved exception specifying owner, scope, and expiration date.
 
-### 17.3. Phân nhóm theo mức quan trọng
+### 17.3. Group by Criticality
 
-Một quyết định sunset có thể ưu tiên:
+Sunset decisions can prioritize:
 
 ~~~text
 Critical:
-  Thanh toán, tạo đơn, vận chuyển, hoàn tiền, đối soát
+  Payments, order creation, shipping, refunds, reconciliation
 
 High:
-  Đồng bộ dữ liệu vận hành, webhook cập nhật trạng thái
+  Operational data sync, status-update webhooks
 
 Medium:
-  Dashboard, báo cáo định kỳ có thể chạy lại
+  Dashboards, re-runnable periodic reports
 
 Low:
-  Công cụ thử nghiệm, sandbox hoặc demo
+  Experimental tools, sandboxes, demos
 ~~~
 
-Đây chỉ là ví dụ. **Mức độ quan trọng phải được chủ sở hữu nghiệp vụ xác nhận**, không suy ra bằng số lượng request.
+These tiers are illustrative. **Criticality must be confirmed by business owners**, never inferred from request volume.
 
-## 18. Bằng chứng consumer đã chuyển đổi: không chỉ “đã deploy”
+## 18. Proof a Consumer Migrated: Beyond "We Deployed"
 
-Một nhóm có thể đã nâng SDK và deploy production nhưng vẫn còn:
+A team may upgrade an SDK and deploy to production yet still leave behind:
 
-- Cron job chạy bằng binary cũ.
-- Chức năng hiếm vẫn gọi endpoint v1.
-- Webhook subscription v1 chưa được chuyển.
-- Retry job hoặc queue chứa request v1 từ trước.
-- Mobile app cũ được mở sau nhiều tuần offline.
-- Logic error handling vẫn theo `400 {"error": "..."}` dù API v2 trả Problem Details.
+- Cron jobs running legacy binaries.
+- Rarely used UI paths still calling v1 endpoints.
+- Unmigrated v1 webhook subscriptions.
+- Retry queues holding v1 requests created earlier.
+- Offline mobile apps reopening weeks later.
+- Error handlers still expecting `400 {"error": "..."}` even though v2 returns Problem Details.
 
-Do đó, xác nhận migration nên gồm **nhiều loại bằng chứng**.
+Therefore, verification requires **multiple lines of evidence**.
 
-### 18.1. Mức xác nhận gợi ý
+### 18.1. Suggested Verification Tiers
 
-| Mức | Bằng chứng | Giới hạn |
+| Tier | Evidence | Limitation |
 | --- | --- | --- |
-| **Code ready** | Merge PR, build SDK, tests local | Chưa có production traffic |
-| **Integration tested** | Sandbox/contract test v2 đạt | Chưa biết toàn bộ behavior production |
-| **Canary active** | Một phần production traffic v2 | Chưa phủ đường hiếm |
-| **Production migrated** | Các operation liên quan đã chạy v2 | Có thể thiếu offline/batch |
-| **Verified retired** | Owner xác nhận + v1 usage không còn trong cửa sổ đủ và dữ liệu đối soát đạt | Vẫn cần kế hoạch hậu sunset cho người dùng hiếm |
+| **Code ready** | Merged PR, built SDK, local tests | No production traffic yet |
+| **Integration tested** | V2 sandbox/contract tests pass | Full production behavior unproven |
+| **Canary active** | Subset of production traffic on v2 | Misses rare paths |
+| **Production migrated** | Core operations execute on v2 | May still miss offline/batch flows |
+| **Verified retired** | Owner confirmation + clean v1 window + passing reconciliation | Still needs post-sunset support for rare callers |
 
-### 18.2. Tiêu chí cuối phải đo đúng tác dụng nghiệp vụ
+### 18.2. Final Criteria Must Measure Business Outcomes
 
-Với tạo đơn hàng:
+For order creation:
 
 ~~~text
 Migration evidence:
-  - Không có request POST /v1/orders từ client production chính
-  - POST /v2/orders trả đúng kết quả hoặc operationId
-  - Thực hiện idempotency khi mất response
-  - Số đơn nguồn và số đơn đích khớp theo đối soát
-  - Không tăng duplicate orders/refund incidents
-  - Job cuối tháng đã chạy v2 thành công ít nhất một kỳ
+  - Zero POST /v1/orders calls from primary production clients
+  - POST /v2/orders returns expected outcomes or operationId
+  - Idempotency verified on lost responses
+  - Source and destination order counts reconcile
+  - No rise in duplicate orders/refund incidents
+  - Month-end job completed at least one successful v2 cycle
 ~~~
 
-Một vài tiêu chí cần nhiều tuần mới chứng minh được, vì vậy phải tính vào lịch.
+Some criteria take weeks to prove—factor that into the timeline.
 
-### 18.3. Không áp dụng “zero usage” cứng nhắc
+### 18.3. Avoid Rigid "Zero Usage" Dogma
 
-Một consumer được chủ sở hữu xác nhận đã ngừng hoạt động và credential đã thu hồi có thể đạt tiêu chí bằng chứng khác. Ngược lại, dù chỉ còn **một request v1 quan trọng**, vẫn chưa nên quyết định tắt nếu không có phương án chặn rủi ro.
+A consumer confirmed decommissioned with revoked credentials satisfies evidence even if stray stale pings stop differently. Conversely, even **one critical remaining v1 request** can block shutoff unless its risk is mitigated.
 
-## 19. Theo dõi HTTP và nghiệp vụ bằng truy vấn tổng hợp
+## 19. Monitoring HTTP and Business Data via Aggregated Queries
 
-Một dashboard vận hành có thể dùng dữ liệu gateway đã **ẩn danh hoặc giới hạn quyền**. Ví dụ câu lệnh SQL minh họa:
+Operations dashboards can query **anonymized or access-restricted** gateway aggregates. Illustrative SQL:
 
 ~~~sql
 SELECT
@@ -779,9 +780,9 @@ GROUP BY client_id, route_template
 ORDER BY last_seen_at DESC;
 ~~~
 
-Bảng `api_usage_aggregates` và tên cột là ví dụ. **Không truy vấn trực tiếp mọi request raw chứa bí mật** nếu một bảng thống kê đủ cho mục đích sunset.
+`api_usage_aggregates` and column names are illustrative. **Avoid querying raw request logs containing secrets** when an aggregate table suffices for sunset tracking.
 
-### 19.1. Query thứ hai: theo dõi consumer biến mất
+### 19.1. Second Query: Spotting Quiet Registered Consumers
 
 ~~~sql
 SELECT
@@ -795,106 +796,106 @@ LEFT JOIN api_usage_aggregates AS usage
 GROUP BY registry.client_id, registry.owner_id;
 ~~~
 
-Kết quả `last_seen_at=NULL` **không chứng minh consumer đã ngừng dùng v1**: có thể do không có traffic trong retention, chưa đến kỳ, không được log hoặc định danh không khớp.
+`last_seen_at=NULL` **does not prove the consumer left v1**: traffic may sit outside retention, belong to a future periodic cycle, go unlogged, or mismatch client identifiers.
 
-### 19.2. Theo dõi usage trends
+### 19.2. Tracking Usage Trends
 
-Có thể tạo biểu đồ:
+Chart trends across weeks:
 
 ~~~text
-Tuần        v1 calls    v2 calls    active critical v1 consumers
+Week        v1 calls    v2 calls    active critical v1 consumers
 W1          120,000     10,000      7
 W5           78,000     65,000      5
 W9           15,000    128,000      2
 W13             200    148,000      1
 ~~~
 
-Đây là dữ liệu minh họa. Dù v1 chỉ còn 200 calls, **1 consumer quan trọng vẫn có thể là blocker**. Tương tự, v2 tăng traffic không tự chứng minh toàn bộ v1 workflow đã được thay thế.
+These numbers are illustrative. Even with just 200 v1 calls left, **1 critical consumer can still be a blocker**. Likewise, rising v2 traffic does not prove every v1 workflow moved.
 
-### 19.3. Tránh “động lực số đẹp”
+### 19.3. Avoid "Vanity Metric" Incentives
 
-Nếu đặt KPI chỉ là “% traffic v2”, nhóm có thể vô tình tập trung vào endpoint GET tần suất cao, bỏ qua POST tạo đơn ít hơn nhưng rủi ro lớn. Nên dùng **bộ đo cân bằng**: traffic, số consumer, criticality, business outcome, migration evidence và incident rate.
+Setting an OKR purely on "% v2 traffic" incentivizes moving high-volume GET endpoints while neglecting low-volume, high-risk POST order creation. Use a **balanced scorecard**: traffic, consumer counts, criticality, business outcomes, migration evidence, and incident rates.
 
-## 20. Quyền riêng tư và bảo mật trong chương trình theo dõi sử dụng
+## 20. Privacy and Security in Usage Tracking Programs
 
-Thu thập usage để ngừng hỗ trợ là mục đích vận hành có giá trị, nhưng không phải lý do để ghi mọi dữ liệu.
+Collecting sunset telemetry is a legitimate operational goal, not an excuse to log everything.
 
-### 20.1. Dữ liệu nên hạn chế
+### 20.1. Data to Minimize and Restrict
 
-- Route template thay vì URL chứa path ID/query nguyên bản.
-- Client/application ID đã xác thực, có phân quyền xem.
-- Tenant reference theo chính sách, không phơi bày ID nhạy cảm rộng rãi.
-- Phiên bản API/SDK nếu quan sát được, ghi rõ mức tin cậy.
-- Thời gian, nhóm status, latency, kích thước payload ở mức cần thiết.
-- Correlation ID để tra sự cố, tránh lưu raw token.
-- Aggregate counters thay cho hồ sơ người dùng chi tiết khi đủ.
+- Route templates instead of raw URLs carrying path IDs or query params.
+- Authenticated client/application IDs under role-based viewing.
+- Tenant references per policy, avoiding wide exposure of sensitive IDs.
+- Observable API/SDK versions tagged with confidence level.
+- Timestamps, status classes, latencies, and payload sizes as necessary.
+- Correlation IDs for troubleshooting, avoiding raw tokens.
+- Aggregate counters instead of detailed per-user profiles whenever sufficient.
 
-### 20.2. Dữ liệu không nên dùng cho dashboard chung
+### 20.2. Data to Exclude From Shared Dashboards
 
-Nguyên tắc **privacy by design** ở đây là thu thập đủ bằng chứng để ra quyết định sunset nhưng không biến chương trình theo dõi thành hệ thống giám sát người dùng ngoài mục đích. Khi có thể, ưu tiên số liệu tổng hợp; các truy vấn tới dữ liệu chi tiết phải có phân quyền, giới hạn retention và dấu vết truy cập theo chính sách.
+The **privacy-by-design** principle here is collecting enough evidence for sunset decisions without turning telemetry into unintended user surveillance. Prefer aggregated counts; queries reaching detailed records require RBAC, bounded retention, and audit trails. Exclude:
 
-- Bearer token, Cookie, session ID, API secret.
-- Email, số điện thoại, địa chỉ giao hàng, body thanh toán.
-- Raw URL chứa query `access_token`, `api_key` hoặc dữ liệu cá nhân.
-- Nội dung webhook cá nhân hoặc link signed download.
-- Danh sách client/traffic của tenant khác.
+- Bearer tokens, cookies, session IDs, API secrets.
+- Emails, phone numbers, shipping addresses, payment bodies.
+- Raw URLs with `access_token`, `api_key`, or personal query parameters.
+- Personal webhook contents or signed download links.
+- Cross-tenant client/traffic lists visible to unauthorized viewers.
 
-### 20.3. Quyền truy cập theo vai trò
+### 20.3. Role-Based Access Control
 
-- Consumer owner thấy **chỉ thông tin ứng dụng của mình**.
-- API owner có thể xem thống kê tổng theo scope công việc.
-- Support thấy mức tối thiểu để hỗ trợ, không tự động xem mọi payload.
-- Security có quyền truy cập riêng cho điều tra theo policy.
+- Consumer owners view **only their own applications**.
+- API owners view aggregate stats within their authorized product scope.
+- Support sees minimal fields needed for troubleshooting rather than all raw payloads.
+- Security holds separate investigation access per policy.
 
-### 20.4. Retention có chủ đích
+### 20.4. Deliberate Retention Policies
 
-Giữ raw logs càng lâu càng tăng chi phí và rủi ro. Có thể giữ **aggregate usage theo version/client** lâu hơn raw request logs theo chính sách. Phải cân bằng nhu cầu nhận diện client chạy theo mùa với giới hạn lưu trữ/quyền riêng tư.
+Retaining raw logs indefinitely raises cost and breach exposure. You can retain **aggregate version/client counters** longer than raw request logs per policy, balancing seasonal-client visibility with storage/privacy limits.
 
-### 20.5. Ngăn metric labels có cardinality cao
+### 20.5. Prevent High-Cardinality Metric Labels
 
-Đừng đặt raw `orderId`, email hay mỗi URL đầy đủ làm label Prometheus/metrics. Dashboard sunset thường cần nhóm theo **route template, API version, client/application và status class** là đủ.
+Never place raw `orderId`, email addresses, or unmasked URLs into Prometheus/metrics labels. Grouping by **route template, API version, client/application, and status class** usually suffices for sunset dashboards.
 
-## 21. Kênh phản hồi hai chiều: consumer phải có cách báo tiến độ và blocker
+## 21. Bidirectional Feedback Channels: Letting Consumers Report Progress and Blockers
 
-Công bố một chiều không giải quyết được khó khăn nâng cấp. Cần một luồng phản hồi có trách nhiệm:
+One-way announcements do not resolve upgrade obstacles. Establish an accountable feedback loop:
 
 ~~~mermaid
 flowchart TD
-    A["Provider công bố lịch"] --> B["Consumer xác nhận nhận thông tin"]
-    B --> C["Consumer đánh giá tác động"]
-    C --> D{"Đã sẵn sàng?"}
-    D -->|"Có"| E["Chạy test, canary, triển khai v2"]
-    E --> F["Provider xác minh usage và outcomes"]
-    D -->|"Chưa"| G["Ghi blocker, nhu cầu hỗ trợ/ngoại lệ"]
-    G --> H["Provider xử lý/ra quyết định"]
+    A["Provider announces schedule"] --> B["Consumer acknowledges notice"]
+    B --> C["Consumer assesses impact"]
+    C --> D{"Ready?"}
+    D -->|"Yes"| E["Run tests, canary, deploy v2"]
+    E --> F["Provider verifies usage and outcomes"]
+    D -->|"No"| G["Log blocker, support/exception request"]
+    G --> H["Provider resolves / decides"]
     H --> C
-    F --> I["Xác nhận migrated verified"]
+    F --> I["Confirm migrated verified"]
 ~~~
 
-### 21.1. Consumer nên có thể khai báo
+### 21.1. What Consumers Should Be Able to Report
 
-- App/client ID và người phụ trách.
-- Các endpoint/SDK/event types đang dùng.
-- Ngày dự kiến hoàn tất migration.
-- Những khác biệt breaking đã phát hiện.
-- Kết quả test sandbox/contract.
-- Vướng mắc: SDK, compliance, dữ liệu, quyền, deadline, tính tương thích.
-- Nhu cầu exception nếu không thể đúng hạn.
-- Xác nhận production đã chuyển đổi và bản cũ đã ngừng.
+- App/client ID and responsible owner.
+- Endpoints, SDKs, and event types currently used.
+- Target migration completion date.
+- Discovered breaking differences.
+- Sandbox/contract test outcomes.
+- Blockers: SDK, compliance, data, permissions, deadlines, compatibility.
+- Exception requests if timelines cannot be met.
+- Confirmation that production migrated and legacy callers shut down.
 
-### 21.2. Phản hồi không phải lời cam kết hoàn thành
+### 21.2. Acknowledgement Is Not Completion Commitment
 
-Một đối tác bấm “Đã đọc thông báo” chưa nghĩa đã nâng cấp. Dashboard nên phân biệt **notification acknowledged** với **migration verified**, tương tự cách API phân biệt 202 Accepted và operation SUCCEEDED.
+A partner clicking "Read notice" has not upgraded. Dashboards must separate **notification acknowledged** from **migration verified**, much as APIs distinguish `202 Accepted` from `SUCCEEDED`.
 
-### 21.3. Ticket phải gắn với change ID và consumer ID
+### 21.3. Link Tickets to Change ID and Consumer ID
 
-Nếu chỉ trao đổi qua email rời rạc, API owner khó xác định còn blocker nào. Nên liên kết support ticket với **change ID, client/tenant, operation ảnh hưởng, mức rủi ro và owner** để có thể ra quyết định.
+Scattered email threads prevent API owners from tracking open blockers. Bind support tickets to **change ID, client/tenant, affected operations, risk tier, and owner** so decisions stay traceable.
 
-## 22. Ngoại lệ có thời hạn và gia hạn lịch
+## 22. Time-Bounded Exceptions and Schedule Extensions
 
-Thực tế có thể xuất hiện một consumer trọng yếu chưa nâng cấp được đúng hạn: app di động của hệ thống y tế đang chờ kiểm định, đối tác tài chính ở kỳ khóa sổ, hoặc batch có thay đổi lớn cần kiểm thử thêm.
+Critical consumers occasionally miss deadlines: a healthcare mobile app awaiting regulatory certification, a financial partner in a period-close freeze, or a batch pipeline needing extended validation.
 
-### 22.1. Một ngoại lệ cần tối thiểu
+### 22.1. Minimum Fields of an Exception Record
 
 ~~~yaml
 changeId: API-SUNSET-2027-001
@@ -915,48 +916,48 @@ requiredProof:
 status: APPROVED_WITH_EXPIRY
 ~~~
 
-Đây là **dữ liệu quản trị minh họa**. Nếu chính sách không cho ngoại lệ vì bảo mật, phải từ chối/gợi ý đường thay thế thay vì mở endpoint mất an toàn.
+This is **illustrative governance data**. If security policies forbid an exception, reject it and offer a safe alternative rather than keeping an insecure endpoint alive.
 
-### 22.2. Ngoại lệ không tự động mở rộng cho mọi consumer
+### 22.2. Exceptions Do Not Automatically Stay Open to Everyone
 
-Một consumer được gia hạn không có nghĩa toàn bộ API v1 phải tiếp tục public tới tất cả. Có thể cần cơ chế controlled access/allowlist cho client cụ thể **nếu bảo mật và vận hành cho phép**. Phân biệt rõ **hỗ trợ giới hạn** với việc kéo dài sunset chung.
+Extending one consumer does not require leaving v1 publicly exposed to everyone. Use controlled access/allowlists for the specific client **when security and operations permit**. Distinguish **scoped support** from extending general sunset for all.
 
-### 22.3. Ngoại lệ phải có ngày kết thúc và tiêu chí đóng
+### 22.3. Exceptions Require End Dates and Closure Criteria
 
-Tránh ngoại lệ `untilFurtherNotice` vô thời hạn. Mỗi exception có **owner, expiry, mitigation, metrics, lịch kiểm tra lại và điều kiện kết thúc**. Khi expiry đến mà chưa giải quyết, phải có quyết định mới, không tự kéo dài âm thầm.
+Avoid open-ended `untilFurtherNotice` exemptions. Every exception needs an **owner, expiration, mitigations, metrics, review schedule, and exit condition**. Reaching expiry unresolved requires a fresh formal decision rather than silent extension.
 
-### 22.4. Ngoại lệ có chi phí
+### 22.4. Exceptions Have Costs
 
-Giữ v1 làm tăng chi phí maintain, patch security, monitor, đào tạo và nguy cơ lệch dữ liệu. Nên có **chi phí/rủi ro chấp nhận được** và trách nhiệm rõ, không chỉ “thêm hai tháng” mà không đánh giá.
+Maintaining v1 increases maintenance, security patching, monitoring, training, and data-drift risk. Require an explicit **acceptable cost/risk** review and clear accountability rather than casually "adding two months."
 
-## 23. Go/no-go: cổng quyết định trước sunset
+## 23. Go/No-Go: Decision Gate Before Sunset
 
-Trước khi ngừng hỗ trợ thực tế, nên có biên bản **go/no-go** dựa trên tiêu chí đo được.
+Prior to shutting down support, document a measurable **go/no-go** decision record.
 
-### 23.1. Ví dụ điều kiện GO
+### 23.1. Illustrative GO Criteria
 
-- Migration guide và replacement API/SDK đã sẵn sàng, có phiên bản hỗ trợ.
-- Các consumer trọng yếu đã **MIGRATED_VERIFIED** hoặc có exception hợp lệ.
-- Không còn blocker severity cao chưa có quyết định.
-- Cửa sổ quan sát đủ bao phủ những batch/chu kỳ quan trọng.
-- v2 đạt yêu cầu lỗi, latency, business outcome và đối soát.
-- Webhook subscriptions, event replay/retention và schema lịch sử đã được xử lý.
-- Thông báo đã gửi theo các kênh bắt buộc và owner xác nhận phù hợp.
-- Có runbook, on-call, alerts và rollback/forward-fix plan.
-- Việc ngừng v1 không tạo khoảng trống bảo mật hoặc làm lộ dữ liệu.
-- Các bên chịu trách nhiệm đã ký quyết định theo quy trình.
+- Migration guide and replacement API/SDK are live with supported versions.
+- Critical consumers are **MIGRATED_VERIFIED** or hold valid exceptions.
+- Zero unresolved high-severity blockers remain.
+- Observation window covered critical batch/seasonal cycles.
+- V2 meets error, latency, business-outcome, and reconciliation targets.
+- Webhook subscriptions, event replay/retention, and historical schemas are addressed.
+- Notices went out through required channels with appropriate owner confirmations.
+- Runbooks, on-call staffing, alerts, and rollback/forward-fix plans are ready.
+- Retiring v1 introduces no security gaps or data leakage.
+- Accountable stakeholders signed off per governance process.
 
-### 23.2. Ví dụ điều kiện NO-GO
+### 23.2. Illustrative NO-GO Criteria
 
-- Consumer thanh toán duy nhất còn dùng v1 mà không có đường thay thế.
-- Job đối soát tháng chưa có lần chạy v2 thành công.
-- Dữ liệu v2 thiếu bản ghi so với nguồn trong canary.
-- Lỗi 429/timeout tăng rõ và ảnh hưởng nghiệp vụ.
-- Chưa xác minh receiver webhook v2 xử lý duplicate/ordering đúng.
-- Không có khả năng rollback hoặc xử lý dữ liệu đã ghi theo semantics mới.
-- Chưa có bằng chứng quyền truy cập/secret rotation an toàn.
+- The sole payment consumer remains on v1 with no alternative path.
+- Month-end reconciliation has zero successful v2 runs.
+- V2 canary drops records relative to source.
+- Elevated `429`/timeouts harm business flows.
+- V2 webhook duplicate/ordering handling remains unverified.
+- No rollback or remediation path exists for data written under new semantics.
+- Access permissions or secret rotation readiness remain unproven.
 
-### 23.3. Decision record
+### 23.3. Decision Record Example
 
 ~~~text
 Change: API-SUNSET-2027-001
@@ -974,39 +975,39 @@ Next actions:
   - Reassess sunset timeline and communicate new date
 ~~~
 
-Dữ liệu là ví dụ. **Số 98,9% không đủ để ghi GO** khi phần còn lại là luồng quan trọng chưa được xác minh.
+Data is illustrative. **98.9% migrated traffic cannot justify GO** when the remaining slice carries an unverified critical workflow.
 
-## 24. Chuẩn bị cutover: runbook và cách xử lý request cũ
+## 24. Preparing Cutover: Runbook and Legacy Request Handling
 
-Sunset không nên là một thay đổi cấu hình được bật tùy hứng. Cần runbook theo các bước cụ thể:
+Sunset should never be a casual config toggle. Prepare a step-by-step runbook:
 
-1. Chốt danh sách routes/versions bị ảnh hưởng và baseline metrics.
-2. Xác nhận client IDs đang dùng và ngoại lệ còn hiệu lực.
-3. Xác nhận docs, email, SDK metadata, headers cùng một lịch.
-4. Thử trên staging bằng SDK/fixture cũ và mới.
-5. Đặt cảnh báo, on-call, hỗ trợ đối tác trong khoảng thực hiện.
-6. Kiểm tra backup/khôi phục cấu hình nếu rollback cần thiết.
-7. Thực hiện canary hoặc rollout theo scope đã phê duyệt.
-8. Theo dõi 4xx, 5xx, retries, latency, business outcomes và incident alerts.
-9. Quyết định tiếp tục, tạm dừng hoặc rollback theo ngưỡng đã chốt.
-10. Sau sự kiện, cập nhật trạng thái retirement và tài liệu tương ứng.
+1. Lock the list of affected routes/versions and baseline metrics.
+2. Confirm active client IDs and valid approved exceptions.
+3. Confirm docs, emails, SDK metadata, and headers match the same timeline.
+4. Test in staging with both legacy and new SDKs/fixtures.
+5. Configure alerts, on-call coverage, and partner support windows.
+6. Verify config backups/recovery if rollback becomes necessary.
+7. Execute canary or scoped rollout per approved scope.
+8. Watch 4xx, 5xx, retries, latency, business outcomes, and incident alerts.
+9. Proceed, pause, or roll back against pre-agreed thresholds.
+10. Afterward, update retirement state and documentation.
 
-### 24.1. Có nên redirect v1 sang v2?
+### 24.1. Should V1 Redirect to V2?
 
-**Không tự động dùng HTTP redirect để thay API migration**. Đổi URL không đủ bảo đảm body, auth, status và semantics tương đương. Đặc biệt, một số redirect có thể tác động đến method/body và client support. `307 Temporary Redirect` và `308 Permanent Redirect` có quy tắc bảo toàn method theo HTTP, nhưng **điều đó không biến v1 thành v2 về nghiệp vụ**.
+**Never use HTTP redirects automatically in place of API migration.** Swapping URLs cannot guarantee body, auth, status, and semantic equivalence. Moreover, certain redirects alter HTTP methods/bodies depending on client support. `307 Temporary Redirect` and `308 Permanent Redirect` preserve HTTP methods per spec, yet **that does not make v1 and v2 equivalent in business behavior**.
 
-Chỉ dùng redirect khi **hợp đồng mới tương thích thực sự và consumer/intermediaries được thử**.
+Use redirects only when **the new contract is genuinely compatible and clients/intermediaries have been tested**.
 
-### 24.2. Khi nào dùng 410 Gone?
+### 24.2. When to Return `410 Gone`
 
-Nếu một tài nguyên từng tồn tại và provider biết nó không còn, dự kiến tình trạng lâu dài, `410 Gone` có thể truyền đạt rõ hơn `404 Not Found`. Tuy vậy:
+If a resource previously existed and the provider knows it is intentionally gone permanently, `410 Gone` conveys more clarity than `404 Not Found`. However:
 
-- Không có quy tắc mọi API version bị sunset phải trả 410.
-- Có thể dùng 404 theo chính sách bảo mật khi không muốn tiết lộ resource.
-- Không được trả 410 cho một endpoint vẫn còn phục vụ một số exception client nếu semantics khác.
-- Cần Error contract/Problem Details và migration link **không lộ dữ liệu ngoài quyền**.
+- There is no rule forcing every sunset API version to return `410`.
+- `404` may be preferred by security policy when avoiding resource disclosure.
+- Never return `410` on a route still serving exception clients if semantics diverge.
+- Provide an error contract/Problem Details body and migration link **without leaking unauthorized data**.
 
-Ví dụ minh họa sau removal:
+Post-removal illustrative response:
 
 ~~~http
 HTTP/1.1 410 Gone
@@ -1016,59 +1017,59 @@ Link: <https://docs.example.net/migrations/orders-v2>; rel="deprecation"
 
 {
   "type": "https://api.example.net/problems/api-retired",
-  "title": "Phiên bản API đã ngừng phục vụ",
+  "title": "API version retired",
   "status": 410,
   "code": "API_VERSION_RETIRED",
-  "detail": "Hãy sử dụng Orders API v2 theo hướng dẫn chuyển đổi."
+  "detail": "Please migrate to Orders API v2 per the migration guide."
 }
 ~~~
 
-`code` là extension do API quy định, không phải member bắt buộc của RFC 9457. Dùng `410` phải phù hợp với **scope, cache policy và yêu cầu tiết lộ** của hệ thống.
+`code` is an API-defined extension member, not a required RFC 9457 member. Returning `410` must align with system **scope, cache policy, and disclosure requirements**.
 
-### 24.3. Không dùng 426 Upgrade Required cho mọi việc đổi API version
+### 24.3. Do Not Use `426 Upgrade Required` for Every API Version Change
 
-`426 Upgrade Required` liên quan việc nâng cấp giao thức truyền thông theo semantics HTTP, không phải mã tổng quát bắt client chuyển từ business API v1 sang v2. Với sunset v1, chọn response theo ngữ nghĩa HTTP và error contract cụ thể.
+`426 Upgrade Required` applies to transport/protocol upgrades in HTTP semantics, not as a universal status forcing clients from business API v1 to v2. On v1 sunset, select responses matching HTTP semantics and your published error contract.
 
-## 25. Rollback, gia hạn và xử lý dữ liệu đã chuyển đổi
+## 25. Rollback, Extensions, and Handling Already-Converted Data
 
-Một nút rollback route không tự phục hồi toàn bộ tích hợp.
+Flipping a route-rollback switch does not restore a whole integration.
 
-### 25.1. Khi cần rollback
+### 25.1. When to Roll Back
 
-- 4xx/5xx tăng vượt guardrail ở consumer quan trọng.
-- Nhiều job chưa thể tạo/đối soát.
-- Webhook event bị mất hoặc nhân side effects.
-- Phát hiện thiếu dữ liệu do pagination/format mới.
-- Dịch vụ v2 không đạt SLO cần thiết.
-- Auth scopes hoặc tenant isolation hoạt động sai.
+- 4xx/5xx exceed guardrails on critical consumers.
+- Multiple jobs fail creation or reconciliation.
+- Webhook events are dropped or produce duplicate side effects.
+- Missing records appear due to new pagination or formats.
+- V2 misses required SLOs.
+- Auth scopes or tenant isolation misbehave.
 
-Cần phân biệt **rollback routing/feature** với **rollback dữ liệu**. Nếu v2 đã tạo đơn có status mới, code v1 có thể không đọc được data đó.
+Distinguish **routing/feature rollback** from **data rollback**. If v2 created orders carrying a new status, v1 code may fail to read that data.
 
-### 25.2. Mọi rollback phải có cơ chế bảo vệ business state
+### 25.2. Every Rollback Must Guard Business State
 
-Ví dụ v2 tạo trạng thái `RETURNING`, nhưng code v1 chỉ hiểu `PAID,SHIPPED,CANCELLED`. Rollback server về binary v1 có thể gây parse lỗi hoặc cho phép chuyển trạng thái sai. Do đó cần đánh giá:
+For example, v2 creates `RETURNING`, whereas v1 only understands `PAID,SHIPPED,CANCELLED`. Rolling back servers to the v1 binary can trigger parse failures or invalid state transitions. Evaluate:
 
-- Backward reader cho state đã được tạo bởi v2.
-- Tính an toàn của schema migration.
-- Khả năng dual-read hoặc feature flag.
-- Dữ liệu đã commit ở downstream không thể hoàn tác tùy ý.
-- Idempotency/operation ID khi client retry qua thời điểm đổi routing.
+- Backward readers for states written by v2.
+- Schema migration backward compatibility.
+- Dual-read or feature-flag capability.
+- Committed downstream side effects that cannot simply undo.
+- Idempotency/operation IDs when clients retry across routing switches.
 
-### 25.3. Gia hạn mốc khác với che lỗi
+### 25.3. Extending Dates Must Not Mask Bugs
 
-Nếu cần lùi sunset, phải **cập nhật nguồn lịch chính thức, headers, docs, email, portal và dashboard**. Không để header còn báo ngày cũ trong khi support đã nói miệng lịch mới.
+If sunset shifts out, **update the authoritative schedule, headers, docs, emails, portal, and dashboards**. Never emit old cutoff dates in headers while support verbally quotes a delayed schedule.
 
-### 25.4. Tạm dừng rollout không nên tạo trạng thái “hai phiên bản một sự thật” mơ hồ
+### 25.4. Paused Rollouts Must Not Blur Which Contract Applies
 
-Khi chỉ một số tenant đã chuyển, cần biết endpoint/feature nào đang áp dụng với từng client để triage. Điều này không cấp quyền bỏ qua authz hay làm rò dữ liệu giữa tenant.
+When only certain tenants have switched, support teams must know which endpoint/feature applies to each client for triage. Never let rollout flags weaken authz or leak data across tenants.
 
-## 26. Case study: Sunset Orders API v1 với một job cuối tháng bị bỏ sót
+## 26. Case Study: Sunsetting Orders API V1 With an Overlooked Month-End Job
 
-Nền tảng B dự kiến sunset `/v1/orders`. Ba nhóm consumer đã chuyển sang `/v2`, nhưng một script ETL cuối tháng của đối tác A vẫn dùng `offset`.
+Platform B plans to sunset `/v1/orders`. Three consumer groups moved to `/v2`, yet Partner A's month-end ETL script still uses `offset`.
 
-### 26.1. Trước phát hành
+### 26.1. Pre-Release Check
 
-B kiểm tra dashboard bảy ngày thấy:
+Platform B checks a seven-day dashboard:
 
 ~~~text
 v1 GET /orders:
@@ -1078,253 +1079,252 @@ v2 GET /orders:
   150,000 requests
 ~~~
 
-Nhóm API tưởng “v1 đã hết người dùng”. Nhưng registry vẫn có `partner-a-monthly-etl`, job chỉ chạy ngày cuối cùng mỗi tháng. Nếu tắt hôm nay, đối tác có thể **không nhập đủ số liệu tài chính kỳ sau**.
+The API team assumes "nobody uses v1 anymore." Yet the registry still lists `partner-a-monthly-etl`, whose job runs solely on the last day of each month. Shutting down today could **deprive the partner of financial figures for the next close**.
 
-### 26.2. Tìm bằng chứng bổ sung
+### 26.2. Gathering Deeper Evidence
 
-B kết hợp:
+Platform B combines:
 
-- Lịch job từ owner A.
-- Nhật ký dài đủ bao phủ kỳ tháng trước.
-- Danh sách API key/client ID dùng cho ETL.
-- Contract test cho cursor pagination v2.
-- Báo cáo đối chiếu số bản ghi và tổng tiền v1/v2.
-- Cách xử lý dữ liệu bị thay đổi giữa các trang.
+- Job schedules from Partner A's owner.
+- Log retention spanning the previous month-end.
+- API key/client IDs assigned to ETL.
+- Contract tests for v2 cursor pagination.
+- Reconciliation reports comparing v1 and v2 counts and totals.
+- Handling of rows modified mid-pagination.
 
-Kết quả: ETL đã gọi v1 ở tháng trước và chưa test logic resume cursor sau timeout.
+Finding: ETL called v1 last month and has not yet tested cursor checkpoint resumption after timeouts.
 
-### 26.3. Thông báo có mục tiêu
+### 26.3. Targeted Notification
 
-B liên hệ technical owner của `partner-a-monthly-etl`, gửi:
+B contacts `partner-a-monthly-etl`'s technical owner:
 
 ~~~text
-Chủ đề: Action required — Orders API v1 sunset cho monthly ETL
+Subject: Action required — Orders API v1 sunset for monthly ETL
 
-Chúng tôi xác định integration partner-a-monthly-etl còn
-phụ thuộc GET /v1/orders?offset=... trong kỳ đối soát tháng.
+We identified integration partner-a-monthly-etl still relies on
+GET /v1/orders?offset=... during monthly reconciliation.
 
-Thay thế:
+Replacement:
   GET /v2/orders?cursor=...
 
-Trước khi chuyển:
-- Dùng cursor do server trả, không tự tạo/parse.
-- Lưu checkpoint theo contract.
-- Kiểm tra đủ bản ghi và tổng tiền.
-- Xử lý 429/Retry-After và timeout có giới hạn.
+Before cutting over:
+- Pass server-issued cursors verbatim; do not construct or parse them.
+- Persist checkpoints per the contract.
+- Reconcile total record counts and monetary sums.
+- Handle 429/Retry-After and bounded timeouts.
 
-Hãy xác nhận owner, lịch canary và kết quả test.
-Xem hướng dẫn: https://docs.example.net/migrations/orders-v2
+Please confirm owner, canary date, and test verification.
+Guide: https://docs.example.net/migrations/orders-v2
 ~~~
 
-Đây là mẫu thông báo, không có địa chỉ email hoặc liên kết bí mật. **Không gửi thông tin sử dụng của consumer khác cho A**.
+This is an illustrative template free of email addresses or secret links. **Never disclose another consumer's usage to Partner A.**
 
-### 26.4. Kế hoạch migration riêng cho ETL
+### 26.4. Dedicated Migration Plan for ETL
 
-1. A tạo client v2 trong sandbox với quyền phù hợp.
-2. Chạy một kỳ dữ liệu synthetic/đối chiếu có đủ insert/delete.
-3. Chuyển canary một tập nhỏ và kiểm tra checkpoints.
-4. Chạy **full-month reconciliation** ở v2.
-5. Xác nhận dataset hoàn chỉnh; retire script v1 và credential dư thừa.
-6. B quan sát thêm một chu kỳ phù hợp trước khi đóng exception.
+1. Partner A provisions a v2 sandbox client with proper permissions.
+2. Runs a synthetic/reconciliation dataset containing concurrent inserts/deletes.
+3. Canaries a small dataset and validates checkpoint resumption.
+4. Executes a **full-month reconciliation** on v2.
+5. Confirms dataset parity; retires the v1 script and extra credentials.
+6. Platform B observes another full cycle before closing the exception.
 
-### 26.5. Quyết định sunset
+### 26.5. Sunset Decision
 
-Nếu ETL vẫn chưa đạt kết quả, có thể **NO-GO** hoặc chấp nhận **exception theo tenant có thời hạn** nếu chính sách và bảo mật cho phép. Không vì phần trăm v2 traffic lớn mà bỏ qua dữ liệu tài chính của một đối tác.
+If ETL still has not passed parity, declare **NO-GO** or grant a **time-bounded per-tenant exception** if policy and security allow. Never sacrifice a partner's financial accuracy simply because v2 traffic percentage looks high.
 
-### 26.6. Bài học tình huống
+### 26.6. Case Lesson
 
-**Theo dõi sử dụng phải có bối cảnh về owner và chu kỳ nghiệp vụ.** Thông báo chỉ hữu ích khi gắn **đúng người, đúng endpoint, hướng nâng cấp cụ thể và tiêu chí xác minh**.
+**Usage telemetry requires owner and business-cycle context.** Outreach succeeds only when tied to the **right owner, exact endpoint, actionable instructions, and verification criteria**.
 
-## 27. Các kịch bản đặc biệt cần kế hoạch riêng
+## 27. Special Scenarios Needing Dedicated Plans
 
-### 27.1. Ngừng hỗ trợ webhook schema v1
+### 27.1. Deprecating Webhook Schema V1
 
-Khi provider muốn bỏ event v1, phải kiểm tra:
+Before dropping v1 events, check:
 
-- Subscription nào còn đăng ký event cũ.
-- Các event v1 còn nằm trong queue, retry schedule hoặc DLQ không.
-- Receiver có chấp nhận event mới, chữ ký mới và trạng thái unknown không.
-- Có dùng dual-delivery giai đoạn chuyển đổi không; nếu có, tránh double business effects.
-- Manual replay sau sunset sẽ dùng schema v1 hay schema mới.
+- Which subscriptions still request the old event.
+- Whether v1 events remain queued, retrying, or in DLQs.
+- Whether receivers handle new events, signatures, and unknown states safely.
+- Whether dual delivery is used during transition, and how double business effects are avoided.
+- Whether post-sunset manual replays use schema v1 or the new schema.
 
-**Ngừng phát event live không đồng nghĩa có thể xóa decoder cho event lịch sử.**
+**Stopping live emission does not mean deleting decoders for historical events.**
 
-### 27.2. Ngừng SDK nhưng không ngừng server version
+### 27.2. Deprecating an SDK Without Retiring the Server Version
 
-Khi một SDK 1.x hết hỗ trợ, cần phân biệt thông báo tới package consumers với thay đổi endpoint. Không nên ghi `Sunset` cho API resource nếu API server vẫn tiếp tục hoạt động và không có kế hoạch ngừng.
+When SDK 1.x hits end of support, distinguish package notices from endpoint shutdowns. Never emit HTTP `Sunset` headers on API resources if the server itself will remain live with no retirement plan.
 
-### 27.3. Ngừng một auth flow hoặc TLS version
+### 27.3. Deprecating an Auth Flow or TLS Version
 
-Có thể không thay path JSON nhưng khiến runtime cũ không kết nối được. Phải cung cấp hướng dẫn cấp credential mới, refresh token, key rotation, certificate/TLS compatibility và các test trong môi trường đại diện.
+JSON paths stay intact while older runtimes fail to connect. Provide guides for new credential issuance, token refresh, key rotation, certificate/TLS compatibility, and testing in representative environments.
 
-Với **OAuth 2.0**, kiểm tra riêng `issuer`, `audience`, `scope`, token lifetime và cách refresh/cấp lại credential theo loại client. Một SDK vẫn gọi đúng URI nhưng mang token không còn scope phù hợp sẽ bị từ chối; kết luận migration phải dựa trên request có quyền thật, không chỉ kiểm tra kết nối TLS.
+For **OAuth 2.0**, explicitly test `issuer`, `audience`, `scope`, token lifetimes, and credential refresh/re-issuance per client type. An SDK calling the right URI with a token lacking required scopes will fail; verify migrations with authorized business requests, not TLS handshakes alone.
 
-### 27.4. Tenant khác nhau có lịch sunset khác nhau
+### 27.4. Different Tenants Having Different Sunset Dates
 
-Có thể phê duyệt ngoại lệ cho đối tác quan trọng theo tenant/client ID. Cần đánh dấu trạng thái rõ, kiểm soát policy từ nguồn đáng tin và tránh một consumer lợi dụng cờ exception để bỏ qua giới hạn bảo mật.
+Key partners can receive approved per-tenant/client-ID exceptions. Track status explicitly, load policy from trusted stores, and ensure exception flags never weaken security boundaries.
 
-### 27.5. Sunset gắn với luật hoặc security incident
+### 27.5. Legal or Security-Incident Sunsets
 
-Nếu deadline do nghĩa vụ pháp lý hoặc lỗ hổng nghiêm trọng, chương trình có thể cần thời hạn ngắn. **Công bố rõ lý do, phạm vi, hỗ trợ thay thế và hạn chế rủi ro**, nhưng không hứa các ngoại lệ trái yêu cầu tuân thủ.
+Regulatory deadlines or severe vulnerabilities may dictate compressed timelines. **Publish rationale, exact scope, replacement support, and risk mitigations**, without promising exemptions that violate compliance rules.
 
-## 28. Ma trận kiểm thử trước, trong và sau sunset
+## 28. Pre-, Mid-, and Post-Sunset Testing Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| V1 còn hoạt động trong giai đoạn deprecation | Response đúng contract, có thông báo phù hợp |
-| `Deprecation` header | Đúng Structured Field Date và phạm vi |
-| `Sunset` header | Đúng HTTP-date, nhất quán portal/email |
-| Link tài liệu migration | URL hoạt động, tài liệu cập nhật |
-| OpenAPI `deprecated: true` | Xuất hiện ở đúng operation |
-| SDK cũ gọi v1 | Vẫn hoạt động trong thời hạn hoặc nhận behavior đã công bố |
-| SDK mới gọi v2 | Correct status, schema và business outcome |
-| Client cũ gặp 202 của v2 | Có test đảm bảo biết operation status hoặc được giữ behavior cũ |
-| Script dùng offset | Guide/test chuyển sang cursor và checkpoint |
-| Client nhận 429/503 | Backoff, deadline, idempotency |
-| V1 traffic chỉ còn probe | Dashboard phân biệt probe và business operation |
-| Client dùng credential chung | Có cách nhận diện đúng app/owner |
-| Batch cuối tháng | Window đo/contract test bao phủ ít nhất kỳ cần thiết |
-| Mobile offline lâu | Có chiến lược minimum version/upgrade và đồng bộ |
-| Webhook event hiếm | Subscription inventory và replay policy được kiểm tra |
-| Event cũ còn trong DLQ | Decoder/replay vẫn hoạt động theo chính sách |
-| Dashboard usage bị sampling | Không kết luận 0 usage sai |
-| Client không có owner | Vẫn là blocker/unknown thay vì mặc định inactive |
-| Tenant xem portal | Chỉ thấy thông tin tenant/client được phép |
-| Logs có query chứa secret | Redaction hoặc không ghi raw |
-| Consumer xác nhận đọc email | Không tự chuyển trạng thái thành migrated |
-| Consumer đã canary | Có kiểm tra workflow hiếm chưa chuyển |
-| V2 gây thiếu dữ liệu ETL | NO-GO/rollback theo business outcomes |
-| Có ngoại lệ hết hạn | Bị rà soát/phê duyệt lại hoặc chấm dứt rõ |
-| Sunset canary theo client | Thấy được errors/retries và dừng nếu vượt guardrail |
-| Sau removal, v1 trả 410 theo contract | Có Problem Details/link, không lộ dữ liệu trái quyền |
-| Proxy tự redirect v1 sang v2 | Không đổi method/body/semantics ngoài contract |
-| Lùi sunset date | Header, docs, thông báo và dashboard cùng cập nhật |
-| Rollback sau khi tạo dữ liệu v2 | Code có thể đọc state mới hoặc có kế hoạch khôi phục |
-| Client dùng v2 nhưng sai error semantics | Test business retry/failed jobs phát hiện |
-| Sau sunset vẫn có v1 requests | Có cảnh báo, owner/triage và hỗ trợ hợp đồng |
-| Retire SDK riêng không retire API | Header/tài liệu không gây hiểu nhầm phạm vi |
+| V1 active during deprecation | Contract-compliant responses with appropriate notices |
+| `Deprecation` header | Valid Structured Field Date and accurate scope |
+| `Sunset` header | Valid HTTP-date matching portal/emails |
+| Migration doc links | Working URLs and up-to-date content |
+| OpenAPI `deprecated: true` | Present on affected operations |
+| Legacy SDK calls v1 | Continues working inside window or observes published behavior |
+| New SDK calls v2 | Proper statuses, schemas, and business outcomes |
+| Old client meets v2 `202` | Tests verify operation polling or legacy behavior retention |
+| Offset scripts | Guides/tests transition to cursors and checkpoints |
+| Client hits `429`/`503` | Backoff, deadlines, idempotency hold |
+| V1 traffic down to probes | Dashboard separates probes from business calls |
+| Client shares credentials | Registry resolves exact apps and owners |
+| Month-end batch | Telemetry window/contract tests cover required cycle |
+| Long-offline mobile | Minimum-version/upgrade policy and safe sync verified |
+| Infrequent webhook event | Subscription registry and replay policy verified |
+| Legacy events in DLQ | Decoders/replay continue working per policy |
+| Usage dashboard sampled | Does not falsely infer 0 usage |
+| Ownerless client | Flagged as blocker/unknown rather than assumed inactive |
+| Tenant opens portal | Sees only authorized tenant/client usage |
+| Logs receive secret queries | Redacted or raw query omitted |
+| Consumer confirms reading email | Does not automatically flip state to migrated |
+| Consumer in canary | Rare paths still verified |
+| V2 misses ETL rows | NO-GO / rollback triggered on business outcomes |
+| Expired exception | Reviewed/re-approved or cleanly terminated |
+| Client-scoped sunset canary | Detects errors/retries and aborts on guardrails |
+| Post-removal v1 returns `410` | Includes Problem Details/link without leaking private data |
+| Proxy redirects v1 to v2 | Never distorts method/body/semantics outside contract |
+| Sunset date extended | Headers, docs, notices, and dashboards updated together |
+| Rollback after v2 writes | Code reads new states or executes documented recovery |
+| Client calls v2 with old error logic | Retry/failed-job tests catch mismatches |
+| Post-sunset v1 traffic arrives | Alerting, owner/triage, and contract handling active |
+| SDK-only deprecation | Headers/docs never falsely imply API shutdown |
 
-**Kiểm thử phải có dữ liệu tổng hợp và tình huống bất thường**, không chỉ gọi một GET thành công. Trọng tâm là **không làm mất dữ liệu và không tạo tác dụng phụ sai khi chuyển đổi**.
+**Test synthetic datasets and abnormal edge cases**, not just one happy GET. Focus on **avoiding data loss and erroneous side effects during cutover**.
 
-## 29. Những ngộ nhận phổ biến
+## 29. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Deprecated nghĩa endpoint đã ngừng hoạt động.” | Deprecation là tín hiệu không còn khuyến nghị, chưa phải removal |
-| “Sunset và end-of-support luôn cùng ngày.” | Có thể khác và phải được công bố rõ |
-| “Đặt header Sunset là server tự tắt đúng giờ.” | Header chỉ truyền thông tin thời điểm, triển khai phải chủ động |
-| “Sunset xong mọi API phải trả 410.” | Status sau ngừng tùy semantics/policy; 410 không bắt buộc |
-| “Deprecation header có thể ghi ISO timestamp bất kỳ.” | RFC 9745 dùng Structured Field Date |
-| “Sunset header cũng dùng số Unix với @.” | RFC 8594 dùng HTTP-date |
-| “Email một lần là đã thông báo đầy đủ.” | Cần nhiều kênh và xác nhận owner |
-| “Chủ API key chính là người sở hữu mọi ứng dụng dùng key.” | Có thể có nhiều consumer và owner khác nhau |
-| “Không có request tuần này là hết phụ thuộc.” | Batch, offline, cache và webhook hiếm là điểm mù |
-| “99% request chuyển sang v2 là có thể tắt.” | 1% còn lại có thể là nghiệp vụ quan trọng |
-| “Đã deploy v2 là đã migration thành công.” | Phải kiểm chứng dữ liệu, lỗi, side effect và workflow hiếm |
-| “B2B owner đã đọc email nghĩa đã nâng cấp.” | Acknowledgement khác migration verified |
-| “Chỉ cần OpenAPI diff là đủ.” | Behavior, latency, auth, retry và dữ liệu cần test |
-| “V2 trả 200 nghĩa giao dịch hoàn tất.” | Kết quả nghiệp vụ và HTTP success có thể khác |
-| “Một exception được duyệt thì mở v1 cho mọi tenant.” | Phải giới hạn theo scope/owner/expiry và bảo mật |
-| “Exception có thể không đặt ngày hết.” | Cần expiry và điều kiện đóng |
-| “Header Deprecation thay thế migration guide.” | Header chỉ là một kênh; cần tài liệu và test |
-| “Sau sunset có thể xóa parser webhook v1 ngay.” | DLQ/replay và dữ liệu lịch sử còn cần decoder |
-| “Chỉ cần rollback binary server là hoàn tác được.” | State đã ghi theo v2 có thể không được v1 đọc đúng |
-| “Dùng redirect là đủ để biến v1 thành v2.” | Method/body/auth/semantics khác không được giải quyết bằng đổi URL |
-| “426 là mã chuẩn cho mọi nâng cấp API version.” | 426 dành cho yêu cầu nâng cấp giao thức HTTP |
-| “Log nhiều dữ liệu khách hàng giúp đo migration tốt hơn.” | Data minimization và quyền riêng tư vẫn bắt buộc |
-| “Giữ interface mất an toàn là nghĩa vụ tương thích.” | Security fix có thể cần cắt hành vi nguy hiểm sớm |
-| “Nếu lịch thay đổi, chỉ cần nhắn cho một đối tác.” | Phải đồng bộ tất cả kênh chính thức và owner liên quan |
+| "Deprecated means the endpoint already stopped." | Deprecation discourages use; it is not removal |
+| "Sunset and end-of-support always share a date." | They can differ and must be stated separately |
+| "Adding a Sunset header shuts off the server on time." | Headers only signal expectations; shutdown requires operational rollout |
+| "After sunset every API must return 410." | Post-retirement status depends on semantics/policy; 410 is optional |
+| "Deprecation header accepts any ISO timestamp." | RFC 9745 requires a Structured Field Date |
+| "Sunset header also uses `@` Unix timestamps." | RFC 8594 uses HTTP-date |
+| "One email constitutes complete notification." | Multi-channel outreach and owner confirmation are needed |
+| "The API key creator owns every app using that key." | Multiple apps and owners may share credentials |
+| "Zero requests this week proves zero dependencies." | Batches, offline apps, caches, and rare webhooks are blind spots |
+| "99% traffic on v2 means we can shut off v1." | The remaining 1% can be a critical flow |
+| "Deploying v2 equals migration success." | Verify data, errors, side effects, and rare workflows |
+| "B2B owner read the email means they upgraded." | Acknowledgement differs from verified migration |
+| "An OpenAPI diff alone is enough." | Behavior, latency, auth, retries, and data need testing |
+| "V2 returning 200 means the transaction finished." | Business completion and HTTP success can diverge |
+| "One approved exception keeps v1 open for all tenants." | Constrain by scope/owner/expiry and security |
+| "Exceptions do not need expiration dates." | Always set expiry and closure criteria |
+| "Deprecation headers replace migration guides." | Headers are one channel alongside docs and tests |
+| "Post-sunset we can delete v1 webhook parsers immediately." | DLQs/replays and historical data still need decoders |
+| "Rolling back the server binary undoes everything." | V2-written states may break v1 code |
+| "A redirect cleanly turns v1 into v2." | Different payloads/auth/semantics are not fixed by URL redirects |
+| "`426` is the standard code for all API version upgrades." | `426` applies to HTTP protocol upgrades |
+| "Logging more user data improves migration telemetry." | Data minimization and privacy still apply |
+| "Keeping an insecure interface is a compatibility duty." | Security fixes can justify earlier shutoff |
+| "If dates slip, only tell one partner." | Synchronize all official channels and affected owners |
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**Câu 1.** API v1 đã được đánh dấu deprecation nhưng vẫn trả 200. Có mâu thuẫn không?
+**Q1.** API v1 is marked deprecated yet still returns 200. Is that contradictory?
 
-**Trả lời:** Không. Deprecation báo giao diện không còn được khuyến nghị; API vẫn có thể hoạt động trong giai đoạn chuyển đổi.
+**Answer:** No. Deprecation indicates the interface is no longer recommended; the API normally stays functional during transition.
 
-**Câu 2.** `Deprecation: @1798761600` và `Sunset: Sat, 01 Jan 2028 00:00:00 GMT` khác nhau ở đâu?
+**Q2.** How do `Deprecation: @1798761600` and `Sunset: Sat, 01 Jan 2028 00:00:00 GMT` differ?
 
-**Trả lời:** Deprecation là Structured Field Date cho thời điểm deprecation theo RFC 9745; Sunset là HTTP-date cho thời điểm dự kiến ngừng sẵn dùng theo RFC 8594. Hai header không đồng nghĩa.
+**Answer:** `Deprecation` is an RFC 9745 Structured Field Date indicating deprecation timing; `Sunset` is an RFC 8594 HTTP-date indicating expected unavailability. The two headers are not synonymous.
 
-**Câu 3.** Chỉ còn 0,1% request v1. Đã đủ điều kiện tắt chưa?
+**Q3.** Only 0.1% of requests still hit v1. Is it automatically safe to shut down?
 
-**Trả lời:** Chưa chắc. Cần biết consumer nào phát sinh 0,1%, mức độ quan trọng, chu kỳ sử dụng, business outcome và trạng thái migration.
+**Answer:** Not necessarily. Determine which consumer generates that 0.1%, its criticality, schedule, business outcomes, and migration state.
 
-**Câu 4.** ETL cuối tháng không xuất hiện trong log bảy ngày gần đây. Có thể coi inactive không?
+**Q4.** A month-end ETL does not show up in the past seven days of logs. Can it be marked inactive?
 
-**Trả lời:** Không. Phải quan sát đủ chu kỳ hoặc xác nhận lịch và owner; thiếu traffic trong cửa sổ ngắn không chứng minh không còn phụ thuộc.
+**Answer:** No. Observe across a full business cycle or confirm schedule and owner; short windows without traffic do not prove independence.
 
-**Câu 5.** Consumer đã xác nhận nhận email. Dashboard nên ghi `MIGRATED_VERIFIED` không?
+**Q5.** A consumer acknowledged the email notice. Should the dashboard mark them `MIGRATED_VERIFIED`?
 
-**Trả lời:** Không. Chỉ mới `ACKNOWLEDGED`; cần test và evidence production.
+**Answer:** No. That is only `ACKNOWLEDGED`; require tests and production evidence.
 
-**Câu 6.** Provider chuyển POST tạo đơn từ 201 sang 202. Migration guide cần thêm gì?
+**Q6.** The provider switches order-creation POST from `201` to `202`. What must the migration guide add?
 
-**Trả lời:** Operation ID/status endpoint, job failure semantics, idempotency, timeout/unknown outcome và cách đối soát, không chỉ đổi URL.
+**Answer:** Operation ID/status endpoint, job failure semantics, idempotency, timeout/unknown-outcome handling, and reconciliation—not just the new URL.
 
-**Câu 7.** Vì sao provider không nên tự redirect mọi POST v1 sang v2?
+**Q7.** Why should providers avoid blindly redirecting all v1 POSTs to v2?
 
-**Trả lời:** V2 có thể khác payload/auth/semantics; redirect chỉ chuyển đường đi, không đảm bảo xử lý nghiệp vụ tương thích.
+**Answer:** V2 may differ in payload, auth, and semantics; redirects only change transport routing without ensuring compatible business processing.
 
-**Câu 8.** Có phải sau ngày sunset server phải trả 410?
+**Q8.** Must servers always return `410` after the sunset date?
 
-**Trả lời:** Không. 410 có thể phù hợp khi tài nguyên được biết là không còn, nhưng phải theo ngữ nghĩa HTTP và policy; không có quy định chung buộc mọi API sunset dùng 410.
+**Answer:** No. `410` can fit when a resource is permanently removed, subject to HTTP semantics and policy; no universal rule mandates `410` for every sunset API.
 
-**Câu 9.** Một webhook type v1 không phát sinh 60 ngày. Có thể xóa decoder v1 không?
+**Q9.** A v1 webhook event type did not fire for 60 days. Can the v1 decoder be deleted?
 
-**Trả lời:** Không mặc định. Subscription vẫn hoạt động, event hiếm có thể chưa phát, và DLQ/replay còn chứa event lịch sử.
+**Answer:** Not by default. Active subscriptions may remain, rare events may trigger later, and DLQs/replays may hold historical records.
 
-**Câu 10.** Khi phải sửa lỗ hổng phân quyền khẩn cấp, có cần giữ hành vi cũ đến hết lịch sunset không?
+**Q10.** When patching an urgent authorization vulnerability, must legacy behavior stay online until the scheduled sunset?
 
-**Trả lời:** Không. Bảo mật có thể đòi sửa sớm; cần phương án chuyển đổi an toàn, truyền thông và hỗ trợ trong phạm vi cho phép.
+**Answer:** No. Security may demand earlier remediation; pair it with safe transition options, communication, and support within constraints.
 
-**Câu 11.** Đo usage bằng `User-Agent` có đủ xác định SDK nào đang dùng không?
+**Q11.** Is `User-Agent` sufficient to identify which SDKs remain in use?
 
-**Trả lời:** Không. Header có thể thiếu hoặc tự khai; đối chiếu với credential/app registry, contract tests và owner.
+**Answer:** No. Headers can be missing or self-reported; corroborate with credential/app registries, contract tests, and owners.
 
-**Câu 12.** Tại sao khi rollback v2 về v1 có thể xảy ra lỗi dù v1 từng chạy tốt?
+**Q12.** Why can rolling back from v2 to v1 fail even though v1 previously worked fine?
 
-**Trả lời:** V2 có thể đã ghi dữ liệu với trạng thái/schema mới mà code v1 không đọc được hoặc không hiểu; cần backward reader/migration.
+**Answer:** V2 may have written records with new states or schemas v1 code cannot parse or understand; backward readers or migrations are required.
 
-## 31. Checklist công bố ngừng hỗ trợ và theo dõi migration
+## 31. Deprecation Notice and Migration Tracking Checklist
 
-- [ ] Có **change ID**, API owner và phạm vi chính xác của deprecation.
-- [ ] Phân biệt **deprecated, end of support, sunset, removal** trong chính sách.
-- [ ] Xác định rõ path/method/field/SDK/webhook/media type nào bị ảnh hưởng.
-- [ ] Có replacement API/SDK/tài liệu và sandbox đủ để chuyển đổi.
-- [ ] Mốc thời gian có **timezone, ngày công bố và điều kiện thay đổi**.
-- [ ] Không áp thời gian sunset như một chuẩn chung; thời hạn dựa trên rủi ro và nghĩa vụ hỗ trợ.
-- [ ] Có Deprecation header theo RFC 9745 khi phù hợp, đúng Structured Field Date.
-- [ ] Có Sunset header theo RFC 8594 khi phù hợp, đúng HTTP-date.
-- [ ] Link migration guide/changelog hoạt động, nhất quán với OpenAPI `deprecated`.
-- [ ] Có thông báo qua portal, email/contact, dashboard, SDK hoặc kênh phù hợp.
-- [ ] Có technical/business owner cho từng consumer quan trọng.
-- [ ] Thông báo mô tả rõ before/after request, response, error, auth, pagination và async.
-- [ ] Đã kiểm kê **client IDs, owner, SDK versions, batch, mobile và webhook subscriptions**.
-- [ ] Usage telemetry không ghi raw tokens, secrets, query PII hoặc payload nhạy cảm.
-- [ ] Dashboard phân biệt request attempts, business operations và consumer importance.
-- [ ] Quan sát đủ chu kỳ batch/thời vụ; không coi 0 traffic ngắn hạn là hết phụ thuộc.
-- [ ] Có trạng thái `ACKNOWLEDGED`, `CANARY`, `MIGRATED_VERIFIED` và blocker riêng.
-- [ ] Migration verification bao gồm **business outcomes** và số liệu đối soát.
-- [ ] Có contract/integration/E2E tests cho các SDK/consumer cũ và mới.
-- [ ] Có canary/feature flags theo client/tenant nếu cần và được phép.
-- [ ] Có kênh phản hồi blocker, ticket gắn change ID và lịch hỗ trợ.
-- [ ] Ngoại lệ có owner, phạm vi, expiry, mitigation và phê duyệt.
-- [ ] Có go/no-go criteria, decision record và thẩm quyền chốt.
-- [ ] Cutover runbook ghi rõ guardrails, cảnh báo, on-call và hỗ trợ.
-- [ ] Response sau removal được thiết kế theo HTTP semantics, không mặc định 410/426.
-- [ ] Không dùng redirect để che khác biệt payload/auth/business behavior.
-- [ ] Rollback được kiểm tra với **dữ liệu mới đã commit và event lịch sử**.
-- [ ] Nếu đổi lịch, headers, docs, email, portal và dashboard đồng bộ cập nhật.
-- [ ] Có kế hoạch xử lý v1 traffic sau sunset và xác nhận đóng chương trình.
-- [ ] Không giữ lỗ hổng phân quyền hoặc yêu cầu không an toàn chỉ vì backward compatibility.
+- [ ] **Change ID**, API owner, and exact deprecation scope are defined.
+- [ ] Policy separates **deprecated, end of support, sunset, and removal**.
+- [ ] Affected paths, methods, fields, SDKs, webhooks, and media types are itemized.
+- [ ] Replacement APIs/SDKs, docs, and sandboxes are ready for migration.
+- [ ] Milestones include **timezones, publication date, and change conditions**.
+- [ ] No one-size-fits-all sunset window; duration matches risk and support obligations.
+- [ ] RFC 9745 `Deprecation` headers use valid Structured Field Dates where applicable.
+- [ ] RFC 8594 `Sunset` headers use valid HTTP-dates where applicable.
+- [ ] Migration guide/changelog links work and align with OpenAPI `deprecated`.
+- [ ] Announcements use portals, owner emails, dashboards, SDKs, and fitting channels.
+- [ ] Each critical consumer has named technical/business owners.
+- [ ] Notices document before/after requests, responses, errors, auth, pagination, and async flows.
+- [ ] Inventory tracks **client IDs, owners, SDK versions, batches, mobile, and webhook subscriptions**.
+- [ ] Usage telemetry excludes raw tokens, secrets, query PII, and sensitive payloads.
+- [ ] Dashboards distinguish retry attempts, business operations, and consumer criticality.
+- [ ] Observation spans batch/seasonal cycles; brief zero traffic is never treated as proof of retirement.
+- [ ] Tracking separates `ACKNOWLEDGED`, `CANARY`, `MIGRATED_VERIFIED`, and blockers.
+- [ ] Migration verification measures **business outcomes** and reconciliation accuracy.
+- [ ] Contract, integration, and E2E tests cover both old and new SDKs/consumers.
+- [ ] Client/tenant canaries or feature flags exist where needed and allowed.
+- [ ] Feedback channels track blockers, change-ID tickets, and support timelines.
+- [ ] Exceptions record owner, scope, expiry, mitigations, and approval.
+- [ ] Go/no-go criteria, decision records, and approval authority are documented.
+- [ ] Cutover runbooks specify guardrails, alerts, on-call coverage, and support.
+- [ ] Post-removal responses align with HTTP semantics rather than defaulting blindly to 410/426.
+- [ ] Redirects never paper over payload, auth, or behavioral incompatibilities.
+- [ ] Rollback is verified against **newly committed data and historical events**.
+- [ ] Schedule changes update headers, docs, emails, portals, and dashboards together.
+- [ ] Plans handle lingering post-sunset v1 traffic and close the program cleanly.
+- [ ] Insecure authorization gaps are never kept open purely for backward compatibility.
 
-## 32. Tổng kết và tài liệu tham khảo
+## 32. Summary and References
 
-**Công bố ngừng hỗ trợ API là một phần của hợp đồng tích hợp**, không phải một dòng thông báo trong release notes. Một kế hoạch có trách nhiệm phải giải thích **điều gì sắp deprecated, khi nào dự kiến sunset, bên tiêu thụ phải làm gì, nơi họ theo dõi tiến độ, và điều kiện nào cho phép ngừng thật sự**.
+**API deprecation notices are part of the integration contract**, not a footnote in release notes. A responsible plan explains **what is deprecated, when sunset is targeted, what consumers must do, how progress is tracked, and what conditions permit actual shutoff**.
 
-Các header **Deprecation** và **Sunset** giúp truyền thông tin tới client tại thời điểm gọi API, nhưng không thay thế email, portal, migration guide, SDK notices, consumer inventory hay kênh hỗ trợ. Dashboard theo dõi không nên chỉ đếm request: cần xác định **ai còn dùng bản cũ, ứng dụng quan trọng nào chưa chuyển, tác vụ batch/webhook hiếm nào bị bỏ sót, và kết quả nghiệp vụ v2 đã được xác minh chưa**.
+**Deprecation** and **Sunset** headers inform clients in-band on the request path, yet do not replace emails, portals, migration guides, SDK warnings, consumer inventories, or support channels. Tracking dashboards cannot stop at request counts: they must show **who still relies on the old version, which critical apps have not migrated, which rare batches/webhooks could be missed, and whether v2 business outcomes are verified**.
 
-Chiến lược hiệu quả là **công bố rõ → hỗ trợ thử nghiệm và chuyển đổi → đo sử dụng và kiểm chứng → quyết định go/no-go → sunset có kiểm soát → giám sát và xử lý phần còn lại**. Các ngoại lệ phải có thời hạn, quyết định có bằng chứng, và việc khẩn cấp vá bảo mật được ưu tiên theo mức rủi ro thực tế.
+The effective strategy is **clear notice → test and migration support → usage measurement and outcome verification → go/no-go gate → controlled sunset → monitoring and tail handling**. Exceptions must expire, decisions require evidence, and urgent security fixes take precedence according to actual risk.
 
-**Nguồn tham khảo định hướng:** RFC 9745 (*The Deprecation HTTP Response Header Field*); RFC 8594 (*The Sunset HTTP Header Field*); RFC 9110 (*HTTP Semantics*); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1 (các thuộc tính `deprecated` theo vị trí hợp lệ); RFC 9111 (*HTTP Caching*); các thực hành quản trị API, consumer-driven contract testing, migration và telemetry tối thiểu. Tất cả URI, mốc thời gian, tên trạng thái, ngưỡng, mẫu chính sách và ví dụ trong bài đều là dữ liệu học tập; phải xác minh theo hợp đồng, bảo mật và quy trình vận hành thực tế trước khi áp dụng.
-
+**Guidance references:** RFC 9745 (*The Deprecation HTTP Response Header Field*); RFC 8594 (*The Sunset HTTP Header Field*); RFC 9110 (*HTTP Semantics*); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1 (`deprecated` attributes at valid locations); RFC 9111 (*HTTP Caching*); API governance, consumer-driven contract testing, migration, and minimal-telemetry best practices. All URIs, timestamps, status names, thresholds, sample policies, and examples in this lesson are educational data; verify against real contracts, security policies, and operational processes before applying.

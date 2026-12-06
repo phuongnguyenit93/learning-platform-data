@@ -1,61 +1,61 @@
-# Audit log và dấu vết của từng yêu cầu trong HashiCorp Vault
+# Audit logs and per-request traces in HashiCorp Vault
 
-Khi ứng dụng Java dùng **Spring Vault** đọc một secret, phát hành credential Database hay gọi Transit encryption, câu hỏi vận hành không chỉ là *request thành công hay thất bại*. Nhóm bảo mật còn cần biết **ai đã yêu cầu**, **lúc nào**, **qua phương thức xác thực nào**, **gọi API path nào** và **kết quả ra sao**. HashiCorp Vault cung cấp **audit devices** để ghi nhận các sự kiện request/response phục vụ điều tra, kiểm toán và phát hiện bất thường.
+When a Java application using **Spring Vault** reads a secret, issues Database credentials, or calls Transit encryption, the operational question is not just *whether the request succeeded or failed*. Security teams also need to know **who made the request**, **when**, **through which authentication method**, **which API path was called**, and **what the outcome was**. HashiCorp Vault provides **audit devices** to record request/response events for investigation, compliance auditing, and anomaly detection.
 
-Ví dụ, dịch vụ `catalog-api` đọc KV v2 tại `apps/kv/data/catalog/config`. Nếu Vault trả `403 permission denied`, một bản ghi audit phù hợp có thể giúp phân biệt token của workload nào đang gọi, endpoint nào bị từ chối và thời điểm xảy ra. Nhưng audit log **không phải nơi được phép xem plaintext của bí mật**, cũng không tự thay thế log Java, metrics hay distributed tracing.
+For example, the `catalog-api` service reads KV v2 at `apps/kv/data/catalog/config`. If Vault returns `403 permission denied`, a proper audit record helps determine which workload token made the call, which endpoint was denied, and when it occurred. However, the audit log is **not a place to view secret plaintext**, nor does it automatically replace Java application logs, metrics, or distributed tracing.
 
-Bài thuộc chương **Nền tảng Vault** của **Spring Vault**. Kiến thức về audit là phần kết nối giữa xác thực workload, token, ACL policy, KV secrets, lease, Transit, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp.
+This lesson belongs to the **Vault Foundations** chapter of **Spring Vault**. Understanding auditing connects workload authentication, tokens, ACL policies, KV secrets, leases, Transit, PKI, error handling, monitoring, and integration testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích audit log của Vault dùng để làm gì và khác **operational log**, **metrics** và **application trace** như thế nào.
-2. Nhận biết cách hoạt động của **audit device**, cặp sự kiện **request/response** và định danh **request ID**.
-3. Đọc những trường quan trọng như thời gian, operation, API path, auth/entity, namespace và trạng thái lỗi khi chúng xuất hiện trong bản ghi.
-4. Hiểu vai trò của **HMAC** trong việc bảo vệ một số giá trị nhạy cảm, giới hạn của HMAC và nguy cơ từ cấu hình ghi dữ liệu thô.
-5. Bật và kiểm tra một audit device **trong Vault lab** mà không làm lộ token, unseal key hoặc giá trị secret.
-6. Kết hợp dấu vết Vault với log/trace của ứng dụng Java và `VaultTemplate` để phân tích lỗi `403`, `404`, lỗi token hoặc lease.
-7. Thiết kế retention, phân quyền đọc, cảnh báo và bài kiểm thử kiểm chứng khả năng audit của hệ thống.
+1. Explain what Vault's audit log is used for and how it differs from **operational logs**, **metrics**, and **application traces**.
+2. Recognize how **audit devices**, **request/response** event pairs, and **request IDs** work.
+3. Read key fields such as timestamp, operation, API path, auth/entity, namespace, and error status when they appear in records.
+4. Understand the role of **HMAC** in protecting sensitive values, HMAC's limitations, and the risks of raw-data logging configurations.
+5. Enable and inspect an audit device **in a Vault lab** without exposing tokens, unseal keys, or secret values.
+6. Correlate Vault traces with Java application logs/traces and `VaultTemplate` calls to analyze `403`, `404`, token, or lease errors.
+7. Design retention, read access controls, alerts, and tests that verify the system's auditability.
 
-## 2. Audit log là gì? Khác gì với server log và trace?
+## 2. What is an audit log? How does it differ from server logs and traces?
 
-**Audit log** là bản ghi an ninh về các tương tác với Vault API đi qua cơ chế kiểm toán. Vault phát sự kiện cho các audit devices được bật, giúp người được cấp quyền xem xét hoạt động truy cập và quản trị. Một request thường có bản ghi **request** và, khi được xử lý tới giai đoạn tương ứng, bản ghi **response** để quan sát kết quả.
+An **audit log** is a security record of interactions with the Vault API that pass through the auditing mechanism. Vault emits events to enabled audit devices, letting authorized personnel review access and administrative activity. A request typically produces a **request** record and, when processed far enough, a **response** record showing the outcome.
 
-Đừng gộp mọi nguồn quan sát dưới nhãn “Vault log”:
+Do not lump every observability source under the label “Vault log”:
 
-| Nguồn thông tin | Trả lời câu hỏi | Ví dụ | Giới hạn |
+| Information source | Question it answers | Examples | Limitations |
 |---|---|---|---|
-| **Vault audit log** | Ai/tác vụ nào đã gọi Vault API, khi nào, theo đường dẫn nào? | Request đọc KV, login Kubernetes, yêu cầu renew lease | Không phải distributed trace đầu-cuối; một số giá trị được HMAC |
-| **Vault operational/server log** | Tiến trình Vault, storage, HA, seal hoặc plugin đang gặp điều gì? | Lỗi Raft, lỗi kết nối backend, lỗi KMS | Không nhằm liệt kê đầy đủ từng truy cập secret |
-| **Vault metrics** | Tỷ lệ lỗi, độ trễ, tải và tình trạng vận hành biến đổi ra sao? | Số lượng request, latency, status code | Là dữ liệu tổng hợp, không phải hồ sơ từng request |
-| **Log ứng dụng Java** | Nghiệp vụ nào gọi Vault và xử lý ra sao? | Lần khởi động Catalog cần secret | Không tự nhìn thấy toàn bộ chính sách/hoạt động nội bộ của Vault |
-| **Distributed tracing** | Một yêu cầu nghiệp vụ đi qua các service nào? | HTTP → Catalog → Vault → DB | Không mặc nhiên tự ghép được với Vault audit ID |
+| **Vault audit log** | Who/which task called the Vault API, when, and on which path? | KV read request, Kubernetes login, lease renewal request | Not an end-to-end distributed trace; many values are HMAC-hashed |
+| **Vault operational/server log** | What is happening inside Vault's process, storage, HA, seal, or plugins? | Raft errors, backend connection errors, KMS errors | Not intended to exhaustively list every secret access |
+| **Vault metrics** | How are error rates, latency, load, and operational health changing? | Request counts, latency, status codes | Aggregated data, not per-request records |
+| **Java application logs** | Which business operation called Vault and how was it handled? | Catalog startup needing a secret | Cannot directly see Vault's internal policies/state |
+| **Distributed tracing** | Which services did a business request traverse? | HTTP → Catalog → Vault → DB | Does not automatically share Vault's audit request ID |
 
-Audit giúp **truy vết hoạt động** nhưng không tự chứng minh rằng mọi sự kiện xảy ra trên các hệ thống ngoại vi đều đã được ghi. Ví dụ, sau khi Vault cấp một credential Database, các truy vấn SQL tiếp theo do ứng dụng thực hiện được quan sát qua log và audit của **database**, không phải toàn bộ nằm trong audit log của Vault.
+Auditing helps **trace activity**, yet does not prove every event on external systems was recorded in Vault. For example, once Vault issues a Database credential, subsequent SQL queries run by the application appear in the **database's** logs and audit trail, not in Vault's audit log.
 
 ```mermaid
 flowchart LR
-    U["Client nghiệp vụ"] --> A["Ứng dụng Java\nApplication logs / trace ID"]
+    U["Business client"] --> A["Java application\nApplication logs / trace ID"]
     A -->|"Vault API + token"| V["Vault API"]
     V --> D["Audit devices\nrequest + response records"]
-    V --> E["Auth, ACL và secrets engine"]
+    V --> E["Auth, ACL, and secrets engines"]
     E --> S["KV / Database / Transit / PKI"]
-    D --> L["Kho log bảo vệ\nSIEM / điều tra"]
-    A --> O["Metrics / tracing của ứng dụng"]
+    D --> L["Protected log store\nSIEM / investigation"]
+    A --> O["Application metrics / tracing"]
 ```
 
-## 3. Audit device và luồng ghi nhận yêu cầu
+## 3. Audit devices and the request-recording flow
 
-**Audit device** là đầu ra được Vault cấu hình để nhận bản ghi kiểm toán. Tùy phiên bản và cơ chế hỗ trợ, thiết bị có thể ghi ra **file**, **syslog** hoặc hình thức truyền log khác. Cần kiểm tra tính năng cụ thể của release, hệ điều hành và môi trường quản trị thay vì giả định mọi kiểu device đều có sẵn.
+An **audit device** is an output target configured in Vault to receive audit records. Depending on version and supported backends, a device can write to a **file**, **syslog**, or other log transports. Verify specific features of your release, OS, and managed environment rather than assuming every device type is available.
 
-Luồng khái quát:
+General flow:
 
-1. Java sử dụng Vault token để gọi endpoint, chẳng hạn `GET /v1/apps/kv/data/catalog/config`.
-2. Vault tạo/tham chiếu **request ID** và đưa sự kiện request vào luồng audit.
-3. Vault xác thực token, đánh giá capability, thực hiện secrets engine nếu request hợp lệ.
-4. Vault ghi nhận kết quả tại sự kiện response nếu request đã đến giai đoạn có response được audit.
-5. Hệ thống thu thập log đưa bản ghi tới nơi lưu tập trung có kiểm soát để đối chiếu và phân tích.
+1. Java uses a Vault token to call an endpoint, such as `GET /v1/apps/kv/data/catalog/config`.
+2. Vault creates/references a **request ID** and sends a request event to the audit stream.
+3. Vault authenticates the token, evaluates capabilities, and invokes the secrets engine if the request is valid.
+4. Vault records the outcome in a response event if the request reaches the auditable response stage.
+5. A log collection pipeline ships records to a controlled central store for correlation and analysis.
 
 ```mermaid
 sequenceDiagram
@@ -65,23 +65,23 @@ sequenceDiagram
     participant KV as KV v2
     J->>V: GET /v1/apps/kv/data/catalog/config
     V->>AD: Audit request (id, operation, path, auth...)
-    V->>KV: Kiểm tra ACL và đọc secret nếu được phép
-    KV-->>V: Kết quả hoặc lỗi
-    V->>AD: Audit response (cùng request ID nếu có)
+    V->>KV: Check ACL and read secret if allowed
+    KV-->>V: Result or error
+    V->>AD: Audit response (same request ID if present)
     V-->>J: HTTP response
 ```
 
-**Một yêu cầu không nhất thiết luôn có đủ cả hai bản ghi.** Ví dụ lỗi xảy ra trước khi request đi tới lớp audit, TLS handshake không hoàn thành, kết nối bị ngắt hoặc sự cố ghi audit có thể làm dấu vết không đầy đủ. Vì vậy, không xem việc thiếu response record là bằng chứng chắc chắn rằng Vault chưa xử lý bất kỳ phần nào của request.
+**A request does not always produce both records.** For instance, errors occurring before the request reaches the audit layer, incomplete TLS handshakes, dropped connections, or audit write failures can leave an incomplete trail. Therefore, never treat a missing response record as definitive proof that Vault did not process any part of the request.
 
-### Có nên bật nhiều audit devices?
+### Should multiple audit devices be enabled?
 
-Trong các hệ thống quan trọng, nhiều audit devices có thể giúp tăng khả năng ghi nhận khi một đầu ra gặp sự cố. Tuy nhiên đây là thay đổi vận hành cần phê duyệt, theo dõi dung lượng và kết nối tới hệ thống nhận log. Vault có cơ chế bảo đảm audit: **nếu mọi audit device đang được bật đều không thể ghi nhận khi request cần audit, Vault có thể từ chối xử lý/phản hồi request**. Vì thế lỗi audit output có khả năng tác động tới **availability**, không chỉ tới dashboard.
+In critical systems, multiple audit devices can improve logging resilience if one destination fails. However, this is an operational change requiring approval, capacity monitoring, and verified connectivity to log receivers. Vault enforces an audit guarantee: **if all enabled audit devices fail to write when an auditable request arrives, Vault may refuse to process or respond to the request**. Audit output failures can therefore impact **availability**, not just dashboards.
 
-Không bật hoặc tắt audit device trên cluster production chỉ để thử bài học.
+Never enable or disable audit devices on a production cluster just to try out a lesson.
 
-## 4. Cấu trúc một bản ghi audit
+## 4. Structure of an audit record
 
-Vault thường ghi dữ liệu audit dạng **JSON**. Trường, định dạng và mức che giấu tùy phiên bản, loại request, auth method, device và cấu hình. Một ví dụ **giả lập** cho request đọc KV v2:
+Vault typically writes audit data in **JSON** format. Fields, formatting, and masking vary by version, request type, auth method, device, and configuration. A **mock** example of a KV v2 read request:
 
 ```json
 {
@@ -102,9 +102,9 @@ Vault thường ghi dữ liệu audit dạng **JSON**. Trường, định dạng
 }
 ```
 
-Đây **không phải đầu ra được lấy từ một Vault thật**. Các giá trị `EXAMPLE_...` chỉ minh họa vị trí trường; không phải HMAC hợp lệ hay token thật.
+This is **not output captured from a real Vault server**. The `EXAMPLE_...` values merely illustrate field placement; they are not valid HMACs or real tokens.
 
-Một bản ghi response tương ứng có thể có dạng:
+A corresponding response record may look like:
 
 ```json
 {
@@ -125,28 +125,28 @@ Một bản ghi response tương ứng có thể có dạng:
 }
 ```
 
-Trong audit thực tế, nội dung response có thể có thêm hoặc ít trường, một số giá trị có thể đã bị HMAC, bị lược bỏ hoặc không xuất hiện. **Không kỳ vọng bản ghi audit phản ánh đầy đủ cấu trúc JSON của response mà Spring Vault nhận được**.
+In real audits, response contents may have more or fewer fields, and some values may be HMAC-hashed, omitted, or absent. **Do not expect audit records to mirror the exact JSON structure received by Spring Vault.**
 
-### Các trường cần biết
+### Fields to know
 
-| Trường thường gặp | Ý nghĩa | Lưu ý |
+| Common field | Meaning | Notes |
 |---|---|---|
-| `time` | Thời điểm sự kiện audit | Xem timezone, độ chính xác và đồng bộ đồng hồ |
-| `type` | `request` hoặc `response` | Dùng để ghép các pha của một request |
-| `request.id` | Request ID do Vault ghi nhận | Khóa đối chiếu quan trọng trong audit |
-| `request.operation` | Tác vụ logic như `read`, `update`, `list` | Không suy quyền chỉ từ HTTP method |
-| `request.path` | API path mà Vault xử lý | Thường không gồm prefix HTTP `/v1/` |
-| `request.remote_address` | Địa chỉ mạng được Vault quan sát | Có thể là proxy/LB, không luôn là IP cuối cùng của client |
-| `auth.display_name` | Mô tả phiên/danh tính nếu có | Không dùng riêng tên này làm định danh bảo mật tuyệt đối |
-| `auth.policies`, `auth.entity_id` | Thông tin policy/Identity theo ngữ cảnh | Trường có thể vắng mặt hoặc được trình bày khác |
-| `response`, `error` | Kết quả/lỗi được audit | Có thể bị che giấu, tùy loại request và device |
-| Thông tin namespace | Ngữ cảnh namespace khi tính năng hỗ trợ | Vị trí và biểu diễn tùy release/edition |
+| `time` | Audit event timestamp | Check timezone, precision, and clock synchronization |
+| `type` | `request` or `response` | Used to pair phases of a single request |
+| `request.id` | Request ID recorded by Vault | Key correlation handle in audit logs |
+| `request.operation` | Logical operation such as `read`, `update`, `list` | Do not infer permissions from HTTP method alone |
+| `request.path` | API path processed by Vault | Usually excludes the `/v1/` HTTP prefix |
+| `request.remote_address` | Network address observed by Vault | May be a proxy/LB rather than the original client IP |
+| `auth.display_name` | Session/identity label if present | Never rely on this name alone as a strict security identifier |
+| `auth.policies`, `auth.entity_id` | Contextual policy/Identity metadata | Fields may be absent or formatted differently |
+| `response`, `error` | Audited result or error | May be masked depending on request type and device |
+| Namespace info | Namespace context when supported | Location and representation vary by release/edition |
 
-**`request.id` không phải token ID hoặc lease ID.** Vault token dùng để xác thực; lease ID dùng để quản lý vòng đời secret động; request ID dùng để nhận biết **một lần gọi API**. Nếu một request được retry ba lần, thường sẽ có những lần xử lý/request ID khác nhau, dù chúng cùng thuộc một thao tác nghiệp vụ của ứng dụng.
+**`request.id` is neither a token ID nor a lease ID.** A Vault token is for authentication; a lease ID manages a dynamic secret's lifecycle; a request ID identifies **one API call**. If a request is retried three times, it typically generates separate processing attempts and request IDs even though they belong to one application business operation.
 
-## 5. Request ID: mấu chốt để nối dấu vết
+## 5. Request ID: the key to stitching traces together
 
-Giả sử có một lượt đọc KV thành công rồi một lượt thất bại:
+Suppose there is one successful KV read followed by one failed read:
 
 ```text
 Request ID: req-example-001
@@ -158,133 +158,133 @@ Request ID: req-example-002
   type=response  result=permission denied
 ```
 
-Đây là sơ đồ **khái niệm**, không phải schema audit chuẩn. Trong log thật, kết quả có thể được suy ra từ nội dung `response`/`error` hoặc những trường do phiên bản Vault ghi nhận, thay vì có trường cố định tên `result`.
+This is a **conceptual** diagram, not a literal audit schema. In real logs, outcomes are inferred from `response`/`error` contents or version-specific fields rather than a fixed field named `result`.
 
-Khi điều tra:
+During an investigation:
 
-1. **Tìm request ID** trong bản ghi audit hoặc trong phản hồi Vault/API nếu client và endpoint cung cấp.
-2. **Ghép các sự kiện** có cùng ID trong nguồn log và khung thời gian thích hợp.
-3. Xác định operation, path, auth method/identity, namespace, và lỗi liên quan.
-4. Đối chiếu với **mốc thời gian, app instance, deployment, job ID hoặc trace ID** bên phía Java.
-5. Kết luận nguyên nhân dựa trên cả các log tương ứng, không chỉ nhìn một dòng audit.
+1. **Find the request ID** in audit records or in the Vault/API response if exposed by the client and endpoint.
+2. **Pair events** sharing that ID within the appropriate log source and time window.
+3. Identify the operation, path, auth method/identity, namespace, and associated error.
+4. Cross-reference with **timestamps, app instance, deployment, job ID, or trace ID** on the Java side.
+5. Conclude the root cause from all relevant logs rather than a single audit line.
 
-Vault **không mặc nhiên sử dụng distributed trace ID của Spring Boot làm request ID trong audit**. Để ghép một request nghiệp vụ với request Vault, ứng dụng cần lưu dấu mốc không nhạy cảm, hoặc có cơ chế được thiết kế và xác minh để lấy request ID từ phản hồi/client. Đừng tự gắn một header tùy ý rồi tuyên bố rằng Vault chắc chắn ghi nó trong audit của mọi version.
+Vault **does not automatically use Spring Boot's distributed trace ID as the audit request ID**. To correlate a business request with a Vault request, the application must record non-sensitive markers or use a designed, verified mechanism to capture the request ID from the response/client. Never attach an arbitrary custom header and claim Vault is guaranteed to audit it in every version.
 
-### Khi không lấy được request ID từ Java
+### When the request ID is unavailable from Java
 
-Có thể khoanh vùng bằng:
+Narrow down the window using:
 
-- Thời gian theo UTC với đồng hồ các hệ thống được đồng bộ.
-- Tên service/instance và deployment environment.
-- Operation và API path đã chuẩn hóa hoặc alias an toàn.
-- Loại lỗi HTTP, auth role hoặc thông tin danh tính không nhạy cảm.
-- Thông tin route/LB nếu mạng nhiều lớp.
+- UTC timestamps with synchronized clocks across systems.
+- Service/instance names and deployment environment.
+- Normalized operation and API path or safe aliases.
+- HTTP error category, auth role, or non-sensitive identity metadata.
+- Routing/load-balancer info in multi-hop networks.
 
-Vì request lặp lại có thể giống nhau về thời gian/path, phương pháp này là **tương quan theo bằng chứng**, không phải ghép tuyệt đối. Không tạo cơ chế log plaintext token chỉ để “định danh chính xác hơn”.
+Because repeated requests can share identical timing and paths, this is **evidence-based correlation**, not exact 1:1 matching. Never log plaintext tokens just to “identify requests more accurately.”
 
-## 6. HMAC trong audit log: bảo vệ giá trị nhưng không biến log thành vô hại
+## 6. HMAC in audit logs: protects values without making logs harmless
 
-Vault dùng **HMAC** cho nhiều trường nhạy cảm trong audit record theo cơ chế bảo vệ của audit device. Điều đó giúp người điều tra thấy được cấu trúc và tương quan mà không cần phát tán các giá trị như token hoặc nội dung secret ở dạng plaintext.
+Vault applies **HMAC** to many sensitive fields in audit records through the audit device's protection mechanism. This lets investigators observe structure and correlations without exposing tokens or secret values in plaintext.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Giá trị ứng dụng nhận:
+Values received by application:
   username = demo-user
-  password = [giá trị bí mật, không hiển thị]
+  password = [secret value, not shown]
 
-Trong audit record, một số trường có thể được biểu diễn:
+In audit records, some fields may appear as:
   username = hmac-sha256:...
   password = hmac-sha256:...
 ```
 
-### HMAC khác băm thuần túy
+### HMAC differs from plain hashing
 
-HMAC sử dụng một **khóa bí mật** để tạo giá trị xác thực/đại diện cho dữ liệu. Một người chỉ có bản ghi log không nên mặc nhiên suy ra plaintext từ HMAC. Tuy nhiên:
+HMAC uses a **secret key** to produce a keyed digest representing the value. Someone holding only the log file cannot trivially reverse an HMAC back into plaintext. However:
 
-- Những dữ liệu có không gian giá trị nhỏ hoặc dữ liệu có thể kiểm thử qua kênh được cấp quyền cần được xem xét riêng; HMAC không thay thế phân quyền log.
-- Mỗi audit device có ngữ cảnh khóa HMAC của riêng nó; cùng plaintext **không nhất thiết cho chuỗi HMAC giống nhau giữa các device**.
-- Một số trường metadata/đường dẫn có thể được ghi ở dạng đọc được để hỗ trợ điều tra.
-- Cấu hình exemptions/điều chỉnh HMAC có thể làm trường nhạy cảm xuất hiện ở dạng thô, tùy feature và version.
-- Dữ liệu có thể bị rò rỉ qua **log ứng dụng, proxy hoặc debug HTTP client**, ngay cả khi audit device của Vault đã HMAC.
+- Data with a small value space or values testable through authorized channels requires extra care; HMAC does not replace log access control.
+- Each audit device maintains its own HMAC key context; the same plaintext **does not necessarily yield the same HMAC string across devices**.
+- Some metadata and path fields may be logged in readable form to aid investigations.
+- HMAC exemption/tuning configurations can cause sensitive fields to appear unmasked depending on features and versions.
+- Data can still leak via **application logs, proxies, or HTTP client debug logs**, even when Vault's audit device HMACs it.
 
-Vì vậy, **audit log vẫn là dữ liệu nhạy cảm** và cần encryption-at-rest, quyền truy cập tối thiểu, retention và kiểm soát xuất/nhập.
+Therefore, **audit logs remain sensitive data** requiring encryption at rest, least-privilege access, retention policies, and export/import controls.
 
-### Có thể đối chiếu HMAC để tìm một giá trị không?
+### Can an HMAC be compared to check for a specific value?
 
-Vault có những công cụ/API cho phép tính giá trị HMAC theo **audit device** khi caller có quyền thích hợp, ví dụ lệnh CLI `vault audit hash` trong các phiên bản hỗ trợ. Việc đối chiếu phục vụ điều tra cần quy trình được phê duyệt: không đặt **token hoặc mật khẩu thật** trực tiếp trên command line, vì shell history và process list có thể ghi lại. Ưu tiên dùng **giá trị thử nghiệm không nhạy cảm** nếu minh họa cơ chế.
+Vault provides tools/APIs to compute HMACs for a given **audit device** when the caller has appropriate privileges, such as the `vault audit hash` CLI command in supported versions. Investigative comparisons must follow approved procedures: never place **real tokens or passwords** directly on the command line, because shell history and process lists can record them. Prefer **non-sensitive test values** when demonstrating the mechanism.
 
-Không cố “giải mã” HMAC từ file audit; HMAC **không phải dạng mã hóa thuận nghịch**.
+Never attempt to “decrypt” an HMAC from an audit file; HMAC is **not reversible encryption**.
 
-## 7. Những điều audit log không chứng minh được
+## 7. What audit logs do not prove
 
-Một audit record có thể chứng minh rằng Vault **đã quan sát một lời gọi API** trong điều kiện ghi nhận tương ứng. Nhưng không nên suy rộng:
+An audit record proves that Vault **observed an API call** under the prevailing auditing conditions. Do not overgeneralize:
 
-| Nhận định dễ sai | Cách hiểu chính xác hơn |
+| Common misconception | More accurate understanding |
 |---|---|
-| “Không thấy event thì request chắc chắn không xảy ra.” | Có thể request không đến lớp audit, log chưa được thu thập, device lỗi hoặc pipeline bị mất dữ liệu |
-| “Có record đọc KV thì người dùng đã xem plaintext.” | Record chỉ cho biết lời gọi Vault và kết quả ở phạm vi ghi nhận; việc ứng dụng dùng dữ liệu thế nào là câu chuyện khác |
-| “Audit response luôn chứa đúng HTTP status và mọi field.” | Schema/trường/giá trị có thể khác theo endpoint, phiên bản và cách bảo vệ |
-| “Audit log cho biết mọi query dùng credential Database vừa cấp.” | Cần audit/log của database để biết query bên ngoài Vault |
-| “Có HMAC nghĩa là file audit được phép chia sẻ công khai.” | Log vẫn chứa metadata tổ chức, path, identity và các dấu vết nhạy cảm |
-| “Health check không có audit record chứng minh node chết.” | Health/status hoặc lỗi TLS có thể đi theo đường xử lý khác; cần operational metrics và log |
+| “No event appears, so the request definitely never happened.” | The request may not have reached the audit layer, logs may still be in transit, the device may have failed, or the pipeline dropped data |
+| “A KV read record means the user saw plaintext.” | The record shows only the Vault call and audited outcome; what the application did with the data is separate |
+| “Audit responses always include exact HTTP statuses and all fields.” | Schemas, fields, and values vary by endpoint, version, and redaction settings |
+| “Vault audit logs show every query run with issued DB credentials.” | Database audits/logs are needed to inspect queries executed outside Vault |
+| “HMAC means audit files can be shared publicly.” | Logs still contain organizational metadata, paths, identities, and sensitive traces |
+| “No audit record for a health check proves the node is dead.” | Health/status or TLS failures may follow other paths; operational metrics and logs are needed |
 
-Audit là một thành phần của hệ thống điều tra, không phải bảo đảm truy vết tuyệt đối trong mọi tình huống mạng và backend.
+Auditing is one pillar of investigation, not an absolute guarantee across all network and backend failure modes.
 
-## 8. Bật audit device trong Vault lab
+## 8. Enabling an audit device in a Vault lab
 
-**Chỉ thực hiện với Vault lab riêng** và token có quyền quản trị audit thích hợp. Trên production, bật/tắt device, chọn loại output, rotation và đẩy log tới hệ thống phân tích cần quy trình vận hành được phê duyệt.
+**Perform only on a dedicated Vault lab** with a token holding proper audit admin privileges. In production, enabling/disabling devices, selecting output types, rotation, and log shipping require an approved operational change process.
 
-### 8.1. Kiểm tra các audit devices
+### 8.1. Inspect existing audit devices
 
 ```bash
 vault audit list
 vault audit list -detailed
 ```
 
-Thông tin trả về tùy cấu hình, có thể bao gồm tên mount audit device, loại device và các tùy chọn được công khai ở mức phù hợp. **Tên mount của audit device không phải secrets engine mount** và cũng không phải path KV.
+Returned information depends on configuration and may include the audit device mount name, device type, and appropriately exposed options. **An audit device mount name is not a secrets engine mount** and not a KV path.
 
-### 8.2. Bật file audit cho lab
+### 8.2. Enable file auditing for the lab
 
-Ví dụ lệnh dưới đây chạy từ một phiên Vault CLI có quyền quản trị:
+Example command run from an admin-privileged Vault CLI session:
 
 ```bash
-# File path được diễn giải trên máy/container đang chạy Vault,
-# không phải thư mục trên laptop đang gọi lệnh.
+# File path is resolved on the machine/container running Vault,
+# not a directory on the laptop running the CLI command.
 vault audit enable -path=lab-audit file \
   file_path=/var/log/vault/lab-audit.log
 ```
 
-Các lưu ý:
+Notes:
 
-- `lab-audit` là tên/mount path **của audit device** trong Vault.
-- `/var/log/vault/lab-audit.log` nằm ở môi trường filesystem **của tiến trình Vault** và phải ghi được bởi Vault với quyền phù hợp.
-- Trong container, cần volume và quyền filesystem thích hợp; không mặc nhiên file xuất hiện trên máy chạy CLI.
-- Môi trường multi-node/HA phải thiết kế đường lưu hoặc pipeline log nhất quán trên **các node có thể ghi audit**, tránh chỉ kiểm tra một node.
-- Khi Vault không ghi được audit records vào các output cần thiết, request có thể bị ảnh hưởng; trước khi enable phải bảo đảm dung lượng, quyền và hệ thống thu thập hoạt động.
+- `lab-audit` is the **audit device's** name/mount path inside Vault.
+- `/var/log/vault/lab-audit.log` lives on the **Vault process's** filesystem and must be writable by Vault with appropriate permissions.
+- In containers, ensure proper volumes and filesystem permissions; do not assume the file appears on the CLI host.
+- Multi-node/HA environments must design consistent storage paths or log pipelines across **all nodes capable of writing audits**, rather than checking only one node.
+- When Vault cannot write audit records to required outputs, requests can be impacted; before enabling, ensure disk space, permissions, and collectors are healthy.
 
-Sau khi bật:
+After enabling:
 
 ```bash
 vault audit list -detailed
 ```
 
-Không xóa hoặc truncate file audit đang được Vault sử dụng tùy tiện; retention và log rotation cần tuân theo cách vận hành được hỗ trợ và được kiểm thử.
+Do not arbitrarily delete or truncate an audit file actively used by Vault; retention and log rotation must follow supported, tested operational procedures.
 
-### 8.3. Tắt device chỉ khi đã kết thúc lab
+### 8.3. Disable the device only when finishing the lab
 
-Trong môi trường lab độc lập, với sự cho phép của người sở hữu:
+In an isolated lab environment, with the owner's permission:
 
 ```bash
-# Chỉ dùng nếu thực sự cần tắt audit device lab-audit đã tạo.
+# Use only if you genuinely need to disable the lab-audit device you created.
 vault audit disable lab-audit
 ```
 
-**Không thực hiện bước này trên production hoặc môi trường chia sẻ.** Tắt audit có thể làm mất khả năng ghi nhận request, ảnh hưởng tính tuân thủ và điều tra. Việc disable device cũng không đồng nghĩa tự xóa an toàn tất cả các file log đã tạo.
+**Never perform this step on production or shared environments.** Disabling auditing drops request recording and compromises compliance and investigations. Disabling a device also does not automatically delete existing log files safely.
 
-## 9. Truy vết KV v2 và kiểm chứng quyền bằng audit
+## 9. Tracing KV v2 and verifying permissions with audits
 
-Giả sử lab có KV v2 mount `apps/kv/`, secret giả `catalog/config`, và audit device đã hoạt động. Một token của Catalog có policy:
+Suppose the lab has KV v2 mounted at `apps/kv/`, a dummy secret `catalog/config`, and an active audit device. Catalog's token carries the policy:
 
 ```hcl
 path "apps/kv/data/catalog/config" {
@@ -292,68 +292,68 @@ path "apps/kv/data/catalog/config" {
 }
 ```
 
-Ứng dụng hoặc CLI đọc secret:
+The application or CLI reads the secret:
 
 ```http
 GET /v1/apps/kv/data/catalog/config
 X-Vault-Token: <VAULT_TOKEN>
 ```
 
-Trong audit, người điều tra sẽ quan tâm:
+In the audit log, an investigator looks for:
 
-- **Path logic:** `apps/kv/data/catalog/config`; phần `/v1/` là HTTP API prefix, thông thường không nằm trong path ACL.
+- **Logical path:** `apps/kv/data/catalog/config`; the `/v1/` HTTP API prefix is normally absent from ACL paths.
 - **Operation:** `read`.
-- **Danh tính:** auth method, entity ID, policy, thông tin token được phép ghi nhận.
-- **Thời gian và request ID:** để nối các bản ghi.
-- **Kết quả:** thành công hoặc `permission denied`, tùy trường có sẵn trong bản ghi.
+- **Identity:** auth method, entity ID, policies, and permissible token metadata.
+- **Timestamp and request ID:** to correlate records.
+- **Result:** success or `permission denied`, depending on fields present in the record.
 
-Nếu ứng dụng cố đọc `apps/kv/data/billing/config` mà token không có quyền, request có thể bị trả `403`. Audit có thể cho thấy **đường dẫn thực bị gọi**, giúp nhận biết sai cấu hình hoặc vượt phạm vi quyền. Đừng chỉ xem request thất bại rồi cấp wildcard `apps/kv/data/*` để “chữa”; hãy kiểm tra yêu cầu nghiệp vụ.
+If the application tries to read `apps/kv/data/billing/config` without permission, the request returns `403`. The audit log reveals **the actual path called**, helping pinpoint misconfiguration or overreach. Never “fix” a failed request by granting a wildcard like `apps/kv/data/*`; verify the actual business requirement.
 
-### KV v2 có hai lớp API cần phân biệt
+### KV v2 has two API layers to distinguish
 
-| Hành động | Path thường dùng | Capability |
+| Action | Typical path | Capability |
 |---|---|---|
-| Đọc dữ liệu | `apps/kv/data/catalog/config` | `read` |
-| Ghi phiên bản mới | `apps/kv/data/catalog/config` | `create` hoặc `update` theo tình huống |
-| Liệt kê tên key | `apps/kv/metadata/catalog` | `list` |
-| Xem metadata một key | `apps/kv/metadata/catalog/config` | `read` |
+| Read data | `apps/kv/data/catalog/config` | `read` |
+| Write new version | `apps/kv/data/catalog/config` | `create` or `update` depending on context |
+| List key names | `apps/kv/metadata/catalog` | `list` |
+| Read key metadata | `apps/kv/metadata/catalog/config` | `read` |
 
-Audit log giúp xác minh ứng dụng đã thực sự gọi `data/` hay `metadata/`; điều này hữu ích khi Vault CLI hoạt động nhưng `VaultTemplate.read(...)` dùng sai endpoint.
+Audit logs help confirm whether the application actually called `data/` or `metadata/`; this is particularly helpful when the Vault CLI succeeds while `VaultTemplate.read(...)` hits the wrong endpoint.
 
-## 10. Truy vết login, token, lease, Transit và PKI
+## 10. Tracing login, tokens, leases, Transit, and PKI
 
-Các tác vụ khác cũng để lại dấu vết theo endpoint và loại thao tác. Tùy audit configuration, có thể quan sát các luồng như:
+Other operations also leave trails by endpoint and operation type. Depending on audit configuration, you can observe flows such as:
 
-| Hoạt động | API path ví dụ (không có `/v1/`) | Cần điều tra điều gì? |
+| Activity | Example API path (no `/v1/`) | What to investigate? |
 |---|---|---|
-| Kubernetes login | `auth/k8s/login` | Auth role nào được dùng, kết quả login, danh tính workload |
-| AppRole login | `auth/approle/login` | Lần xác thực bằng AppRole nào, có bị từ chối không |
-| Token renew | `auth/token/renew-self` | Có yêu cầu gia hạn token, thành công hay lỗi |
-| KV v2 read | `apps/kv/data/catalog/config` | Token nào gọi, path đúng không, được cấp `read` không |
-| Database credential issue | `database/creds/reporting` | Role nào đã cấp credential, tần suất cấp phát |
-| Lease renew | `sys/leases/renew` | Có yêu cầu renew lease, có bị từ chối/giới hạn không |
-| Lease revoke | `sys/leases/revoke` | Ai yêu cầu thu hồi lease, vào thời điểm nào |
-| Transit encrypt | `crypto/encrypt/payment-key` | Lượt gọi mã hóa và quyền `update` |
-| PKI certificate issue | `certs/issue/service-client` | Lượt cấp chứng chỉ theo PKI role |
-| Policy thay đổi | `sys/policies/acl/catalog-read` | Tác động quản trị tới quyền của workload |
+| Kubernetes login | `auth/k8s/login` | Which auth role was used, login outcome, workload identity |
+| AppRole login | `auth/approle/login` | Which AppRole login occurred, whether it was denied |
+| Token renewal | `auth/token/renew-self` | Whether token renewal was requested and succeeded or failed |
+| KV v2 read | `apps/kv/data/catalog/config` | Which token called it, whether path was right, whether `read` was granted |
+| Database credential issuance | `database/creds/reporting` | Which role issued credentials and issuance frequency |
+| Lease renewal | `sys/leases/renew` | Whether lease renewal was requested, denied, or capped |
+| Lease revocation | `sys/leases/revoke` | Who requested lease revocation and when |
+| Transit encrypt | `crypto/encrypt/payment-key` | Encryption calls and `update` permission |
+| PKI certificate issuance | `certs/issue/service-client` | Certificate issuance calls per PKI role |
+| Policy change | `sys/policies/acl/catalog-read` | Administrative impact on workload permissions |
 
-**Chú ý:** đọc `database/creds/reporting` có thể **tạo credential mới** ở backend, dù operation trên Vault là `read`. Audit record về request này không tự thay thế log quản trị của Database. Với PKI, việc chứng chỉ được phát hành, sử dụng hoặc thu hồi ngoài Vault còn cần giám sát theo X.509 và cấu hình PKI.
+**Note:** reading `database/creds/reporting` can **create new backend credentials**, even though Vault's operation is `read`. The audit record of this request does not replace the Database's own administrative logs. For PKI, how certificates are issued, used, or revoked outside Vault must also be monitored according to X.509 and PKI configuration.
 
-Các endpoint auth/login có thể chứa JWT, SecretID hoặc credential nhạy cảm trong request; đó là lý do tuyệt đối tránh bật cơ chế logging request body thô trên gateway hoặc Java HTTP client chỉ để đối chiếu với audit.
+Auth/login endpoints can carry JWTs, SecretIDs, or sensitive credentials in requests; that is why you must never enable raw request-body logging on gateways or Java HTTP clients just to cross-check against audits.
 
-## 11. Spring Vault: ghi log ứng dụng an toàn để điều tra
+## 11. Spring Vault: safe application logging for investigations
 
-Spring Vault cung cấp `ClientAuthentication`, session manager và `VaultTemplate`. Các thành phần này giúp ứng dụng có Vault token và gọi API, nhưng **không tự động tạo distributed tracing end-to-end trong audit log** của Vault. Phần quan sát của ứng dụng nên ghi:
+Spring Vault provides `ClientAuthentication`, the session manager, and `VaultTemplate`. These components help the application obtain a Vault token and call APIs, yet **do not automatically place end-to-end distributed tracing inside Vault's audit logs**. Application observability should log:
 
-- Tên thao tác có ý nghĩa, chẳng hạn `vault.kv.read`, `vault.transit.encrypt`.
-- Một **mã nghiệp vụ hoặc trace ID** không nhạy cảm của request đang xử lý.
-- Tên môi trường, service và **alias secret** đã được cho phép ghi log.
-- Kết quả thành công/thất bại, loại lỗi được phân loại và latency.
-- Khi có thể lấy request ID Vault qua API/client một cách an toàn, lưu ánh xạ tương quan trong cơ chế được kiểm soát.
+- Meaningful operation names, such as `vault.kv.read` or `vault.transit.encrypt`.
+- A non-sensitive **business correlation ID or trace ID** for the active request.
+- Environment name, service name, and an approved **secret alias** safe for logging.
+- Success/failure outcome, classified error category, and latency.
+- When the Vault request ID can be captured safely via client/API, store the correlation mapping in a controlled manner.
 
-**Không ghi** token, secret content, password, JWT, response `VaultResponse` đầy đủ hoặc exception body không được làm sạch. Với ứng dụng Spring, bật debug log cho HTTP client đôi khi có thể vô tình ghi headers và payload; phải đánh giá cấu hình logging của phiên bản thư viện trước khi bật.
+**Never log** tokens, secret contents, passwords, JWTs, full `VaultResponse` objects, or unsanitized exception bodies. In Spring applications, enabling HTTP client debug logging can accidentally dump headers and payloads; always evaluate your library version's logging behavior before enabling debug flags.
 
-### Ví dụ Java: đặt mã theo dõi trước khi gọi `VaultTemplate`
+### Java example: recording a tracking ID before calling `VaultTemplate`
 
 ```java
 import java.util.UUID;
@@ -379,7 +379,7 @@ public class AuditedCatalogSecretReader {
     }
 
     public String readUsername() {
-        // Dùng trace ID nghiệp vụ hiện có nếu đã triển khai tracing.
+        // Use the active business trace ID if tracing is already enabled.
         String operationId = UUID.randomUUID().toString();
 
         try {
@@ -387,21 +387,21 @@ public class AuditedCatalogSecretReader {
             if (response == null || response.getData() == null) {
                 log.warn("vault.kv.read outcome=not_found opId={} secretAlias={}",
                         operationId, "catalog-config");
-                throw new IllegalStateException("Không có cấu hình Catalog");
+                throw new IllegalStateException("Catalog configuration is missing");
             }
 
             Object username = response.getData().get("username");
             if (!(username instanceof String)) {
                 log.warn("vault.kv.read outcome=invalid_shape opId={}",
                         operationId);
-                throw new IllegalStateException("Thiếu username hợp lệ");
+                throw new IllegalStateException("Missing valid username");
             }
 
             log.info("vault.kv.read outcome=success opId={} secretAlias={}",
                     operationId, "catalog-config");
             return (String) username;
         } catch (org.springframework.vault.VaultException ex) {
-            // Không log ex.getMessage(), request headers hoặc response body.
+            // Do not log ex.getMessage(), request headers, or response body.
             log.warn("vault.kv.read outcome=vault_error opId={} secretAlias={}",
                     operationId, "catalog-config");
             throw ex;
@@ -410,19 +410,19 @@ public class AuditedCatalogSecretReader {
 }
 ```
 
-Điểm cần hiểu:
+Key takeaways:
 
-1. `operationId` là **ID ở ứng dụng**, **không phải** `request.id` của Vault. Đừng gán hai khái niệm này là một.
-2. `secretAlias=catalog-config` là tên ổn định không nhạy cảm thay vì ghi secret plaintext, user credentials hoặc path tùy ý từ người dùng.
-3. Khi Vault trả `403` hoặc xảy ra lỗi, ứng dụng ghi **loại sự kiện**, không dump toàn bộ exception body.
-4. Nếu business request đã có trace ID, nên dùng trace ID đó; UUID minh họa ở đây chỉ dùng khi chưa có ngữ cảnh tracing.
-5. Logging cần được thiết kế để tránh spam và kiểm soát khối lượng khi một vòng retry xảy ra.
+1. `operationId` is an **application-side ID**, **not** Vault's `request.id`. Never equate the two.
+2. `secretAlias=catalog-config` is a stable, non-sensitive name instead of secret plaintext, user credentials, or arbitrary user-supplied paths.
+3. When Vault returns `403` or throws an error, the application logs an **event category**, never dumping the full exception body.
+4. If the business request already has a trace ID, reuse that trace ID; the UUID here is illustrative when no tracing context exists.
+5. Logging should avoid log spam and bound volume during retry loops.
 
-Ví dụ này chỉ giải quyết **logging an toàn ở application layer**. Việc lấy và gắn request ID của Vault, đo latency, phân loại chi tiết status hoặc thêm OpenTelemetry tracing cần tích hợp có kiểm chứng theo HTTP client và phiên bản Spring Vault thực tế.
+This example addresses only **safe application-layer logging**. Capturing Vault's request ID, measuring latency, classifying detailed status codes, or adding OpenTelemetry tracing requires verified integration tailored to your HTTP client and Spring Vault version.
 
-### Muốn quan sát lỗi `403` mà không lộ bí mật
+### Observing `403` errors without exposing secrets
 
-Có thể kết hợp:
+You can correlate as follows:
 
 ```text
 Application log:
@@ -432,7 +432,7 @@ Application log:
   outcome=vault_error
   appTraceId=APP-EXAMPLE-001
 
-Vault audit (cùng cửa sổ thời gian):
+Vault audit (same time window):
   request.id=EXAMPLE_REQUEST_ID_B
   operation=read
   path=apps/kv/data/catalog/config
@@ -440,32 +440,32 @@ Vault audit (cùng cửa sổ thời gian):
   error=permission denied
 ```
 
-Ví dụ là **mô hình tương quan**. Nếu không có ánh xạ request ID được xác minh, không được khẳng định chắc chắn hai dòng là cùng một request chỉ vì cùng path và thời gian gần nhau.
+This illustrates a **correlation pattern**. Without a verified request-ID mapping, never assert with certainty that two lines belong to the exact same request purely because of matching path and close timestamps.
 
-## 12. Lọc, bảo vệ và tập trung audit logs
+## 12. Filtering, securing, and centralizing audit logs
 
-File audit trên host Vault chỉ là điểm phát sinh dữ liệu. Một hệ thống vận hành thường cần pipeline thu thập tới kho log/SIEM có phân quyền, kiểm soát tính toàn vẹn và retention.
+Audit files on Vault hosts are only the emission point. Production systems typically require a collection pipeline into a log store/SIEM with access control, integrity verification, and retention rules.
 
-### Nguyên tắc bảo vệ
+### Protection principles
 
-- **Phân quyền đọc/ghi:** chỉ tiến trình Vault và thành phần thu thập log được phê duyệt truy cập file; người dùng ứng dụng không được đọc audit log.
-- **TLS cho log shipping:** bảo vệ kết nối từ node Vault tới collector và từ collector tới kho phân tích.
-- **Mã hóa khi lưu:** log storage, snapshot và backup phải dùng các cơ chế bảo vệ phù hợp.
-- **Retention:** định nghĩa thời gian lưu dựa trên yêu cầu pháp lý và vận hành; hết hạn thì xóa theo chính sách, không giữ vô hạn mặc định.
-- **Tính toàn vẹn:** phát hiện chỉnh sửa/xóa log trái phép, kiểm soát quyền thay đổi pipeline và cấu hình audit device.
-- **Đồng bộ thời gian:** dùng đồng hồ đáng tin cậy để tương quan giữa Vault, ứng dụng, proxy và database.
-- **Giới hạn dữ liệu:** không bật ghi nguyên văn payload nhạy cảm; đánh giá kỹ cấu hình HMAC exemptions và quyền truy cập các field metadata.
-- **Phòng quá tải:** theo dõi disk usage, throughput, queue và sự cố audit sink; ghi audit không thành công có thể ảnh hưởng API availability.
+- **Read/write permissions:** only the Vault process and approved log collectors may access the file; application users must not read audit logs.
+- **TLS for log shipping:** encrypt connections from Vault nodes to collectors and from collectors to the analytics store.
+- **Encryption at rest:** log storage, snapshots, and backups must use appropriate protection mechanisms.
+- **Retention:** define retention periods from legal and operational requirements; delete upon expiration per policy rather than keeping forever by default.
+- **Integrity:** detect unauthorized log modification/deletion and control who can alter pipelines and audit device configurations.
+- **Time synchronization:** rely on synchronized clocks to correlate Vault, applications, proxies, and databases.
+- **Data minimization:** never enable raw logging of sensitive payloads; carefully evaluate HMAC exemptions and access to metadata fields.
+- **Overload protection:** monitor disk usage, throughput, queues, and audit sink failures; audit write failures can affect API availability.
 
-Trong HA, không nên chỉ đọc file trên một node rồi kết luận toàn bộ hệ thống không có request. Cần thu thập đúng nguồn theo topology và cơ chế forwarding của deployment.
+In HA clusters, never check a file on just one node and conclude the whole cluster received no requests. Collect from all relevant nodes according to your deployment topology and forwarding behavior.
 
-### Ví dụ lọc JSON theo request ID trong lab
+### Example filtering JSON by request ID in a lab
 
-Nếu người vận hành **được phép đọc audit file trên host Vault** và file có định dạng JSON từng dòng, có thể dùng `jq` để lấy **chỉ metadata cần thiết**, không in token/response data:
+If an operator **is authorized to read audit files on the Vault host** and the file uses line-delimited JSON, `jq` can extract **only necessary metadata** without printing tokens or response data:
 
 ```bash
-# Chỉ ví dụ: ID và file đều thuộc Vault lab.
-# Tránh đưa nội dung toàn bộ audit record ra terminal chia sẻ.
+# Example only: ID and file both belong to a Vault lab.
+# Avoid printing full audit record contents to a shared terminal.
 RID="EXAMPLE_REQUEST_ID_A"
 AUDIT_LOG="/var/log/vault/lab-audit.log"
 
@@ -476,92 +476,92 @@ jq -c --arg rid "$RID" \
   "$AUDIT_LOG"
 ```
 
-Kết quả có thể trống nếu file không thuộc node xử lý request, request ID không tồn tại, log chưa được thu thập hoặc schema khác dự kiến. Không cố sửa bằng cách bật dump raw response. Với production, nên dùng truy vấn từ log pipeline đã được kiểm soát thay vì đăng nhập trực tiếp vào host Vault để đọc tất cả file audit.
+Results may be empty if the file belongs to a different node than the one that handled the request, the request ID does not exist, logs have not shipped yet, or the schema differs. Never “fix” this by enabling raw response dumps. In production, query through a controlled log pipeline rather than logging directly onto Vault hosts to read audit files.
 
-## 13. Giám sát và cảnh báo từ audit
+## 13. Monitoring and alerting from audit logs
 
-Các tín hiệu hữu ích có thể gồm:
+Useful signals include:
 
-| Nhóm tín hiệu | Ví dụ | Ý nghĩa |
+| Signal group | Example | Meaning |
 |---|---|---|
-| **Auth** | Login thất bại tăng bất thường tại `auth/k8s/login` | Workload binding, JWT hoặc thử đăng nhập trái phép |
-| **Authorization** | `403` liên tiếp trên path không thuộc service | Sai policy/path hoặc truy cập ngoài phạm vi |
-| **Dynamic secrets** | Tần suất gọi `database/creds/reporting` tăng đột biến | Ứng dụng cấp phát credential quá thường xuyên |
-| **Token/lease** | Renew/revoke tăng bất thường | Lỗi lifecycle hoặc thay đổi hành vi workload |
-| **Transit/PKI** | Số lần encrypt/issue vượt baseline | Cần kiểm tra tải và nguồn yêu cầu |
-| **Quản trị** | Thay đổi policy, auth role, audit device | Tác động bảo mật cần đối chiếu change approval |
-| **Pipeline audit** | Thiếu log ở node, disk đầy hoặc collector ngắt | Rủi ro mất dấu vết và ảnh hưởng khả dụng |
+| **Auth** | Unusual spike in failed logins at `auth/k8s/login` | Workload binding issues, JWT issues, or unauthorized login attempts |
+| **Authorization** | Repeated `403`s on paths outside the service's scope | Wrong policy/path or out-of-scope access attempts |
+| **Dynamic secrets** | Sudden jump in `database/creds/reporting` calls | Application issuing credentials too frequently |
+| **Token/lease** | Unusual spikes in renewals/revocations | Lifecycle bugs or changed workload behavior |
+| **Transit/PKI** | Encrypt/issue counts exceeding baseline | Check load and request origins |
+| **Administrative** | Policy, auth role, or audit device changes | Security impact to reconcile with change approvals |
+| **Audit pipeline** | Missing logs from a node, full disk, or disconnected collector | Risk of blind spots and availability impact |
 
-Giám sát nên dùng số liệu tổng hợp và **không đưa token ID, lease ID, mật khẩu hay request ID vô hạn vào metric labels**, vì gây rủi ro dữ liệu và độ phình cardinality. Ngưỡng cảnh báo phải được hiệu chỉnh theo môi trường, lịch deploy, chính sách rotation và hành vi bình thường của ứng dụng.
+Monitoring should use aggregated metrics and **never place token IDs, lease IDs, passwords, or unbounded request IDs into metric labels**, which introduces data leakage and high-cardinality explosions. Tune alert thresholds to each environment, deployment schedule, rotation policy, and normal application behavior.
 
-### Những câu hỏi điều tra điển hình
+### Typical investigative questions
 
-1. Tại sao service `billing-api` cố đọc KV của Catalog?
-2. Có bao nhiêu lượt yêu cầu credential Database mới trước khi connection pool bắt đầu lỗi?
-3. Một token workload bất ngờ thiếu quyền từ thời điểm nào, có thay đổi policy/role gần đó không?
-4. Có ai gọi `auth/token/renew-self` hoặc `sys/leases/revoke` ngoài luồng dự kiến?
-5. Audit pipeline có bị gián đoạn cùng thời điểm Vault API trở nên chậm hoặc lỗi không?
+1. Why did `billing-api` try to read Catalog's KV secret?
+2. How many new Database credentials were requested before the connection pool started failing?
+3. When did a workload token suddenly lose permissions, and were any policies/roles modified around that time?
+4. Did anyone call `auth/token/renew-self` or `sys/leases/revoke` outside expected flows?
+5. Was the audit pipeline interrupted around the same time Vault APIs slowed down or errored?
 
-Audit log giúp đặt câu hỏi và đối chiếu bằng chứng; câu trả lời cuối cùng có thể cần thêm **Vault server logs, metrics, GitOps/change records, app traces và log hệ thống ngoài**.
+Audit logs help ask the right questions and cross-check evidence; final answers often also require **Vault server logs, metrics, GitOps/change records, application traces, and external system logs**.
 
-## 14. Chẩn đoán lỗi kết hợp audit và ứng dụng
+## 14. Diagnosing errors using audits and application telemetry together
 
-| Hiện tượng | Cần kiểm tra ở đâu | Lưu ý |
+| Symptom | Where to check | Notes |
 |---|---|---|
-| Java báo lỗi TLS/PKIX | TLS trust, SAN, network và log client | Handshake thất bại có thể xảy ra trước khi Vault tạo audit event |
-| Vault health trả `503` sealed | `sys/health`, `vault status`, operational log | Không mặc định có cặp audit như một lượt đọc secret |
-| KV v2 trả `403` | Audit operation/path/auth + ACL policy | Kiểm tra `<mount>/data/<key>` và token workload |
-| KV v2 trả `404` | Mount, key, version và audit path | Phân biệt `data/` với `metadata/` |
-| Login Kubernetes thất bại | Audit `auth/k8s/login` + cấu hình auth role | Không ghi JWT thô vào log Java |
-| Token hết hạn, renew thất bại | Audit token login/renew + session manager | TTL token khác secret lease |
-| Credential DB được cấp liên tục | Audit `database/creds/<role>` và app trace | Mỗi call có thể tạo credential/lease mới |
-| Lease revoke ngoài dự kiến | Audit `sys/leases/revoke` và backend log | Xem token/ngữ cảnh thực hiện và kết quả |
-| Không thấy audit records | Audit device config, pipeline, node, timestamp | Không kết luận không có request ngay lập tức |
-| Audit sink lỗi khiến Vault khó phục vụ | Vault operational logs và sức khỏe audit output | Một số cấu hình thiếu audit output thành công có thể chặn request |
+| Java reports TLS/PKIX error | TLS trust, SAN, network, and client logs | Handshake failures can happen before Vault emits an audit event |
+| Vault health returns `503` sealed | `sys/health`, `vault status`, operational logs | Do not expect normal secret-read audit pairs |
+| KV v2 returns `403` | Audit operation/path/auth + ACL policy | Check `<mount>/data/<key>` and workload token |
+| KV v2 returns `404` | Mount, key, version, and audited path | Distinguish `data/` from `metadata/` |
+| Kubernetes login fails | Audit `auth/k8s/login` + auth role config | Never log raw JWTs in Java logs |
+| Token expired, renewal fails | Audit token login/renew + session manager | Token TTL differs from secret leases |
+| DB credentials issued nonstop | Audit `database/creds/<role>` and app traces | Each call can create a new credential and lease |
+| Unexpected lease revocation | Audit `sys/leases/revoke` and backend logs | Check executing token/context and outcome |
+| No audit records visible | Audit device config, pipeline, node, timestamp | Do not immediately assume no request occurred |
+| Audit sink failure disrupts Vault | Vault operational logs and audit output health | Configurations lacking healthy audit sinks may block requests |
 
-### Một quy trình điều tra tối thiểu
+### Minimal investigative workflow
 
-1. **Xác định khoảng thời gian UTC**, Vault deployment/namespace và service bị ảnh hưởng.
-2. **Kiểm tra tình trạng Vault:** TLS, seal/HA, storage, audit device và pipeline.
-3. **Tìm dấu vết API:** operation, path, request ID và auth/entity có thể quan sát.
-4. **So sánh quyền và ngữ cảnh:** auth role, token policies, ACL trên endpoint thực.
-5. **Đối chiếu application trace và backend logs** khi Vault cấp dynamic credential hoặc chứng chỉ.
-6. **Viết kết luận có mức độ chắc chắn:** phân biệt bằng chứng trực tiếp với suy luận từ thời gian/path.
-7. **Lưu kết quả đã làm sạch** và giữ bằng chứng theo quy trình an toàn/retention.
+1. **Establish the UTC time window**, Vault deployment/namespace, and affected service.
+2. **Check Vault health:** TLS, seal/HA, storage, audit devices, and log pipeline.
+3. **Locate the API trail:** operation, path, request ID, and observable auth/entity details.
+4. **Compare permissions and context:** auth role, token policies, and ACLs on the actual endpoint.
+5. **Cross-reference application traces and backend logs** when Vault issues dynamic credentials or certificates.
+6. **Write conclusions with stated confidence:** separate direct evidence from timing/path inference.
+7. **Store sanitized findings** and retain evidence according to security and retention policies.
 
-## 15. Thực hành trong Vault lab
+## 15. Practice in a Vault lab
 
-**Điều kiện:** Vault lab riêng, token quản trị có quyền bật audit device, một KV v2 mount `lab/kv/` và các token thử nghiệm quyền tối thiểu. Sử dụng secret giả và môi trường có thể kiểm soát log; không chạy trên cluster production hoặc tắt audit device đang được hệ thống khác sử dụng.
+**Prerequisites:** A dedicated Vault lab, an admin token permitted to enable audit devices, a KV v2 mount `lab/kv/`, and least-privilege test tokens. Use dummy secrets in an environment with controlled logs; never run on production clusters or disable audit devices used by other systems.
 
-### Bài A — Bật audit và tạo một sự kiện đọc hợp lệ
+### Exercise A — Enable auditing and generate a valid read event
 
-1. Kiểm tra các audit devices bằng `vault audit list -detailed`.
-2. Với lab riêng và đường dẫn file ghi được ở server, bật file audit:
+1. Inspect audit devices via `vault audit list -detailed`.
+2. In your isolated lab with a server-writable file path, enable file auditing:
 
 ```bash
 vault audit enable -path=lab-audit file \
   file_path=/var/log/vault/lab-audit.log
 ```
 
-3. Kiểm tra lại danh sách, bảo đảm cấu hình và quyền file/pipeline đúng.
-4. Nếu mount `lab/kv/` chưa tồn tại và được phép tạo, dùng:
+3. Re-check the device list to verify configuration and file/pipeline permissions.
+4. If `lab/kv/` does not exist yet and creation is permitted, run:
 
 ```bash
 vault secrets enable -path=lab/kv -version=2 kv
 ```
 
-5. Ghi và đọc một **giá trị hoàn toàn giả**:
+5. Write and read a **completely dummy value**:
 
 ```bash
 vault kv put -mount=lab/kv catalog/config username=lab-user
 vault kv get -mount=lab/kv catalog/config
 ```
 
-6. Tìm audit event của `lab/kv/data/catalog/config`, quan sát request ID, operation, timestamp và các trường auth được ghi nhận, **không copy nguyên bản record nếu nó chứa thông tin nhạy cảm**.
+6. Locate the audit event for `lab/kv/data/catalog/config`, observing request ID, operation, timestamp, and recorded auth fields **without copying raw records if they contain sensitive details**.
 
-### Bài B — Tạo một lỗi `403` có kiểm soát
+### Exercise B — Produce a controlled `403` error
 
-Tạo policy lab chỉ đọc một key:
+Create a lab policy reading only one key:
 
 ```hcl
 path "lab/kv/data/catalog/config" {
@@ -569,49 +569,49 @@ path "lab/kv/data/catalog/config" {
 }
 ```
 
-Với token thử nghiệm được cấp **chỉ policy cần thiết** và không có quyền bổ sung ngoài dự kiến:
+With a test token granted **only the required policy** and no unintended extra rights:
 
-1. Đọc `catalog/config` thành công.
-2. Cố đọc key khác `billing/config` trong lab; kết quả kỳ vọng là bị từ chối.
-3. So sánh audit path của hai request:
+1. Read `catalog/config` successfully.
+2. Attempt to read another key `billing/config` in the lab; expect denial.
+3. Compare the audited paths of the two requests:
 
 ```text
-lab/kv/data/catalog/config   -> read được phép
-lab/kv/data/billing/config   -> read bị từ chối nếu không có policy khác
+lab/kv/data/catalog/config   -> read permitted
+lab/kv/data/billing/config   -> read denied unless another policy grants it
 ```
 
-4. Dùng `vault token capabilities lab/kv/data/billing/config` bằng token tương ứng để xác minh quyền.
-5. Không “sửa lỗi” bằng root token hoặc policy wildcard; bài học là **biết quyền nào bị từ chối và tại sao**.
+4. Run `vault token capabilities lab/kv/data/billing/config` with the test token to verify permissions.
+5. Do not “fix” it with a root token or wildcard policy; the lesson is **knowing which permission was denied and why**.
 
-### Bài C — Truy vết từ ứng dụng Spring Vault
+### Exercise C — Trace from a Spring Vault application
 
-1. Cấu hình Java `VaultTemplate` kết nối Vault lab qua TLS với token/workload auth phù hợp.
-2. Gọi `opsForKeyValue("lab/kv", KeyValueBackend.KV_2).get("catalog/config")`.
-3. Log **mã nghiệp vụ không nhạy cảm**, alias secret và kết quả; không log `VaultResponse`.
-4. Đối chiếu timestamp, auth identity, operation và API path trong audit.
-5. Nếu có cơ chế lấy request ID của Vault đã được xác minh theo phiên bản client, lưu ánh xạ với application trace ID; nếu không, ghi rõ việc ghép theo thời gian chỉ là tương quan gần đúng.
-6. Lặp lại với token không có quyền để quan sát lỗi ứng dụng và sự kiện audit tương ứng.
+1. Configure Java `VaultTemplate` to connect to the lab Vault over TLS with an appropriate token/workload auth.
+2. Call `opsForKeyValue("lab/kv", KeyValueBackend.KV_2).get("catalog/config")`.
+3. Log a **non-sensitive business ID**, secret alias, and outcome; never log `VaultResponse`.
+4. Correlate timestamp, auth identity, operation, and API path in the audit log.
+5. If a client-version-verified mechanism exists to read Vault's request ID, record the mapping with the application trace ID; otherwise, note explicitly that timestamp matching is approximate correlation.
+6. Repeat with an unauthorized token to observe both the application error and the matching audit event.
 
-### Bài D — Quan sát độ bền của audit pipeline
+### Exercise D — Observe audit pipeline resilience
 
-Không làm đầy ổ đĩa, không tắt audit device hoặc cắt collector trên hệ thống dùng chung. Trong lab cô lập, **mô tả** kịch bản audit sink không ghi được và tác động có thể có đến request Vault. Thiết kế cảnh báo dung lượng, lỗi ship log và phương án dự phòng. Sau bài thực hành, việc disable `lab-audit` chỉ được thực hiện nếu chủ môi trường lab cho phép và không ảnh hưởng hoạt động kiểm toán nào khác.
+Never fill disks, disable audit devices, or cut collectors on shared systems. In an isolated lab, **describe** the scenario where an audit sink fails to write and its potential impact on Vault requests. Design disk-usage alerts, log-shipping error alerts, and fallback plans. Afterward, disable `lab-audit` only if the lab owner permits it and no other audit work is affected.
 
-**Tiêu chí hoàn thành:** người học nhận ra cặp request/response, biết `request.id` dùng để tương quan, phân biệt Vault audit ID với app trace ID, giải thích được HMAC và chứng minh có thể điều tra `403` mà không tiết lộ plaintext secret.
+**Completion criteria:** learners recognize request/response pairs, understand how `request.id` is used for correlation, distinguish Vault audit IDs from application trace IDs, explain HMAC, and demonstrate investigating a `403` without exposing plaintext secrets.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. **Audit log có phải file chứa toàn bộ secret plaintext để debug nhanh không?** Không. Audit được thiết kế phục vụ kiểm toán; nhiều trường nhạy cảm được HMAC và log phải tiếp tục được bảo vệ.
-2. **`request.id` có phải Vault token hoặc lease ID không?** Không. Nó dùng để định danh một lần request qua Vault.
-3. **HTTP client của Java báo `PKIX path building failed` nhưng audit không có event; có bất thường không?** Không nhất thiết; TLS handshake có thể thất bại trước khi request được xử lý/audit.
-4. **Có thể dùng `VAULT_TOKEN` làm metric label để ghép log không?** Không. Token là credential bí mật, không được ghi vào telemetry.
-5. **Hai audit devices có chắc HMAC cùng plaintext giống nhau không?** Không. Cơ chế khóa HMAC của mỗi device có thể khác.
-6. **Đọc `database/creds/reporting` có luôn là thao tác vô hại vì tên operation là `read` không?** Không. Nó có thể tạo credential động và lease mới.
-7. **Một request thiếu response record có chứng minh client không nhận dữ liệu không?** Không thể kết luận chỉ từ sự thiếu vắng đó.
-8. **Audit device ghi log thất bại chỉ ảnh hưởng đến báo cáo, không bao giờ ảnh hưởng Vault API?** Sai. Khi không có audit output ghi thành công theo yêu cầu, Vault có thể không xử lý request bình thường.
-9. **Spring trace ID có mặc nhiên bằng Vault audit request ID không?** Không. Cần cơ chế correlation được thiết kế và kiểm chứng.
+1. **Is the audit log a file containing all plaintext secrets for quick debugging?** No. Auditing is built for security accountability; many sensitive fields are HMAC-hashed, and logs must still be protected.
+2. **Is `request.id` a Vault token or lease ID?** No. It identifies a single request passing through Vault.
+3. **Java's HTTP client reports `PKIX path building failed` while the audit log shows no event; is that abnormal?** Not necessarily; TLS handshakes can fail before Vault processes or audits the request.
+4. **Can `VAULT_TOKEN` be used as a metric label to join logs?** No. Tokens are secret credentials and must never be emitted into telemetry.
+5. **Do two audit devices always produce the same HMAC for the same plaintext?** No. Each device's HMAC keying context can differ.
+6. **Is reading `database/creds/reporting` always a harmless read-only operation because the operation name is `read`?** No. It can create new dynamic credentials and leases.
+7. **Does a request missing a response record prove the client received no data?** You cannot conclude that from the missing record alone.
+8. **Does an audit device write failure affect only reporting, never the Vault API?** False. When no required audit output succeeds, Vault may refuse to process requests normally.
+9. **Does a Spring trace ID automatically equal Vault's audit request ID?** No. Correlation requires a designed, verified mechanism.
 
-## 17. Ghi nhớ
+## 17. Key takeaway
 
-**Vault audit log** tạo dấu vết về những request đi qua Vault, thường gồm sự kiện **request/response**, **request ID**, operation, API path và thông tin xác thực/kết quả phù hợp. **Audit device** chịu trách nhiệm xuất bản ghi; **HMAC** bảo vệ nhiều giá trị nhạy cảm, nhưng log vẫn cần bảo mật, kiểm soát truy cập, retention và giám sát khả dụng.
+**Vault audit logs** create an accountability trail for requests passing through Vault, typically including **request/response** events, **request IDs**, operations, API paths, and appropriate authentication/outcome metadata. **Audit devices** emit the records; **HMAC** protects many sensitive values, yet logs still require confidentiality, access control, retention governance, and availability monitoring.
 
-Trong **Spring Vault**, `ClientAuthentication` và `VaultTemplate` giúp workload gọi Vault, còn Vault audit giúp người vận hành xem lại hoạt động theo **đúng token/identity context và API path thực**. Hãy ghi log nghiệp vụ an toàn ở Java, đối chiếu với audit và operational logs, không để lộ secret hay token, đồng thời kiểm thử cả lượt đọc thành công lẫn `403`. Khả năng truy vết tốt không chỉ giúp điều tra sự cố mà còn hỗ trợ phát hiện quyền quá rộng, cấp phát credential bất thường và kiểm chứng nguyên tắc **least privilege**.
+In **Spring Vault**, `ClientAuthentication` and `VaultTemplate` enable workloads to call Vault, while Vault audits let operators review activity under the **exact token/identity context and actual API path**. Log safe business context in Java, correlate with audit and operational logs without exposing secrets or tokens, and test both successful reads and `403` denials. Strong traceability not only speeds incident investigation—it also helps detect overly broad permissions, abnormal credential issuance, and adherence to **least privilege**.

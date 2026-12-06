@@ -1,21 +1,21 @@
-# Phân biệt phạm vi triển khai theo instance, vùng sẵn sàng, vùng địa lý và cụm
+# Distinguishing Deployment Scopes by Instance, Availability Zone, Geographic Region, and Cluster
 
-Khi thiết kế nơi chạy một phiên bản ứng dụng, cần xác định rõ phạm vi triển khai: một instance, nhiều instance trong cùng vùng sẵn sàng (Availability Zone — AZ), nhiều vùng địa lý (region) hay nhiều cụm Kubernetes (cluster). Các phạm vi này đại diện cho những ranh giới vận hành và miền lỗi khác nhau. Chọn sai phạm vi có thể khiến hệ thống vẫn mất dịch vụ khi một AZ gặp sự cố, hoặc làm kiến trúc phức tạp và tốn kém hơn cần thiết.
+When designing where an application version runs, it is necessary to clearly define the deployment scope: a single instance, multiple instances within the same Availability Zone (AZ), multiple geographic regions, or multiple Kubernetes clusters. These scopes represent different operational boundaries and failure domains. Choosing the wrong scope can cause the system to still lose service when an AZ fails, or make the architecture more complex and expensive than necessary.
 
-Bài học này thuộc chương **Triển khai đa vùng** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, module giúp người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro. Nội dung tập trung phân biệt instance, AZ, region và cluster; xác định failure domain; hiểu cách đặt workload, dữ liệu và traffic ở từng phạm vi; đồng thời chọn mô hình triển khai phù hợp với yêu cầu sẵn sàng và phục hồi trên Kubernetes hoặc cloud.
+This lesson belongs to the **Multi-Region Deployment** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, a module that helps learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. The content focuses on distinguishing instances, AZs, regions, and clusters; identifying failure domains; understanding how to place workloads, data, and traffic at each scope; and selecting a deployment model suited to availability and recovery requirements on Kubernetes or cloud platforms.
 
-## 1. Bốn phạm vi triển khai cần phân biệt
+## 1. Four Deployment Scopes to Distinguish
 
-Một ứng dụng có thể chạy trên nhiều instance, các instance nằm ở một hoặc nhiều AZ, các AZ thuộc một region, và mỗi region có thể chứa một hoặc nhiều cluster. Đây là các khái niệm liên quan nhưng không đồng nghĩa.
+An application can run across multiple instances, instances can reside in one or more AZs, AZs belong to a region, and each region can contain one or more clusters. These are related concepts, but they are not synonymous.
 
-| Phạm vi | Ý nghĩa | Ví dụ | Lỗi mà phạm vi này giúp giảm thiểu |
+| Scope | Meaning | Example | Failures this scope helps mitigate |
 | --- | --- | --- | --- |
-| **Instance** | Một đơn vị chạy ứng dụng, chẳng hạn VM, container, Pod hoặc process tùy ngữ cảnh | Ba Pod `checkout-api` cùng phục vụ request | Process/instance bị crash hoặc cần thay thế |
-| **Availability Zone (AZ)** | Một vùng hạ tầng độc lập tương đối trong một cloud region, có miền lỗi riêng | Workload chạy ở AZ-a, AZ-b và AZ-c | Sự cố ảnh hưởng một AZ như nguồn điện, mạng hoặc hạ tầng vùng đó |
-| **Geographic region** | Một khu vực địa lý của nhà cung cấp cloud, thường gồm nhiều AZ | Region Singapore và region Jakarta | Sự cố diện rộng của một region hoặc yêu cầu phục vụ gần người dùng ở nhiều địa lý |
-| **Cluster** | Một miền quản lý Kubernetes gồm control plane và các node/workload thuộc cluster đó | `prod-ap-southeast-1` và `prod-ap-southeast-2` | Sự cố hoặc thay đổi ảnh hưởng tới một cluster, control plane hay cấu hình cluster |
+| **Instance** | A unit running the application, such as a VM, container, Pod, or process depending on context | Three `checkout-api` Pods serving requests together | Process/instance crash or replacement |
+| **Availability Zone (AZ)** | A relatively independent infrastructure zone within a cloud region, with its own failure domain | Workloads running in AZ-a, AZ-b, and AZ-c | Failures affecting a single AZ such as power, networking, or local infrastructure |
+| **Geographic region** | A geographic area of a cloud provider, typically consisting of multiple AZs | Singapore region and Jakarta region | Widespread outage of a region or requirements to serve close to users in multiple geographies |
+| **Cluster** | A Kubernetes management domain consisting of a control plane and the nodes/workloads belonging to that cluster | `prod-ap-southeast-1` and `prod-ap-southeast-2` | Failures or changes affecting a cluster, control plane, or cluster configuration |
 
-Các khái niệm không tạo thành một cây phân cấp tuyệt đối. Một cluster Kubernetes có thể trải rộng trên nhiều AZ trong cùng region. Một region có thể chứa nhiều cluster. Một instance/Pod chỉ nằm trên một node tại một thời điểm, nhưng node đó có thể được đặt trong một AZ. Cluster là ranh giới quản trị và điều phối; AZ/region là ranh giới hạ tầng và địa lý.
+These concepts do not form an absolute hierarchy tree. A Kubernetes cluster can span multiple AZs within the same region. A region can contain multiple clusters. An instance/Pod resides on only one node at a time, but that node can be placed in an AZ. A cluster is an administrative and orchestration boundary; an AZ/region is an infrastructure and geographic boundary.
 
 ```text
 Cloud provider
@@ -34,20 +34,20 @@ Cloud provider
          \________ Kubernetes Cluster B ________/
 ```
 
-Sơ đồ chỉ minh họa một cách bố trí. Cluster có thể nằm trong một AZ, nhiều AZ hoặc trên hạ tầng khác nhau tùy nền tảng. Không nên suy luận vị trí địa lý chỉ từ tên cluster.
+The diagram only illustrates one layout. A cluster can reside in a single AZ, multiple AZs, or across different infrastructure depending on the platform. You should not infer geographic location solely from a cluster name.
 
-## 2. Triển khai theo instance
+## 2. Instance-Level Deployment
 
-Instance là phạm vi nhỏ nhất trong bốn phạm vi đang xét. Trong môi trường cloud, instance có thể là máy ảo; trong Kubernetes, người vận hành thường quan sát Pod như một instance của ứng dụng, dù Pod có thể chứa nhiều container.
+An instance is the smallest scope among the four scopes under consideration. In cloud environments, an instance may be a virtual machine; in Kubernetes, operators typically observe a Pod as an instance of an application, even though a Pod may contain multiple containers.
 
-Triển khai theo instance tập trung vào số bản chạy và cách thay thế từng bản:
+Instance-level deployment focuses on the number of running copies and how each copy is replaced:
 
-- Một instance phù hợp với môi trường phát triển, công cụ nội bộ hoặc dịch vụ có thể chấp nhận ngừng hoạt động khi instance lỗi.
-- Nhiều instance phía sau load balancer giúp duy trì phục vụ khi một instance bị crash hoặc bảo trì.
-- Replica cần được phân bố trên node và AZ phù hợp nếu muốn tránh cùng chịu một miền lỗi.
-- Health check, readiness, graceful shutdown và capacity quyết định khả năng chuyển request khỏi instance lỗi.
+- A single instance is suitable for development environments, internal tools, or services that can tolerate downtime when the instance fails.
+- Multiple instances behind a load balancer help maintain service when an instance crashes or undergoes maintenance.
+- Replicas must be distributed across appropriate nodes and AZs if you want to avoid sharing the same failure domain.
+- Health checks, readiness, graceful shutdown, and capacity determine the ability to shift requests away from a failed instance.
 
-Ví dụ một Deployment có ba replica:
+Example of a Deployment with three replicas:
 
 ```yaml
 apiVersion: apps/v1
@@ -78,19 +78,19 @@ spec:
             periodSeconds: 5
 ```
 
-Ba replica không tự động có nghĩa là ba miền lỗi độc lập. Nếu cả ba Pod được lập lịch trên cùng một node hoặc cùng một AZ, một sự cố ở miền đó vẫn có thể làm cả ba không khả dụng. Cần xem node placement và topology khi đánh giá tính sẵn sàng.
+Three replicas do not automatically mean three independent failure domains. If all three Pods are scheduled on the same node or in the same AZ, a failure in that domain can still make all three unavailable. You must check node placement and topology when evaluating availability.
 
-## 3. Triển khai trong nhiều Availability Zone
+## 3. Multi-Availability Zone Deployment
 
-AZ là vùng hạ tầng có miền lỗi riêng trong cùng một region. Chạy ứng dụng ở nhiều AZ giúp giảm nguy cơ một sự cố cục bộ làm ngừng toàn bộ dịch vụ. Các AZ trong cùng region thường có kết nối độ trễ thấp hơn so với kết nối liên region, nhưng chi tiết và mức độc lập phụ thuộc nhà cung cấp.
+An AZ is an infrastructure zone with a separate failure domain within the same region. Running an application across multiple AZs reduces the risk of a localized failure taking down the entire service. AZs within the same region typically have lower-latency connectivity compared to cross-region links, though details and degree of independence depend on the provider.
 
-Một kiến trúc multi-AZ thường có:
+A multi-AZ architecture typically includes:
 
-- Nhiều node/instance hoặc Pod được phân bố ở các AZ khác nhau.
-- Load balancer có khả năng gửi traffic tới backend healthy ở các AZ.
-- Database hoặc storage hỗ trợ triển khai multi-AZ/replication theo yêu cầu.
-- Capacity dự phòng để các AZ còn lại chịu được tải khi một AZ mất.
-- Cơ chế kiểm tra health và loại endpoint ở AZ bị lỗi.
+- Multiple nodes/instances or Pods distributed across different AZs.
+- A load balancer capable of sending traffic to healthy backends across AZs.
+- Databases or storage supporting multi-AZ deployment/replication as required.
+- Reserve capacity so remaining AZs can handle the load when one AZ is lost.
+- Health checking and mechanisms to remove endpoints in the failed AZ.
 
 ```text
 Clients
@@ -109,99 +109,99 @@ checkout-api        checkout-api        checkout-api
 replicas            replicas            replicas
 ```
 
-Load balancer phân phối request tới backend healthy ở các AZ. Cần xác minh health check, capacity và chính sách loại endpoint khi một AZ không khỏe.
+The load balancer distributes requests to healthy backends across AZs. Health checks, capacity, and the policy for removing endpoints when an AZ is unhealthy must be verified.
 
-### Multi-AZ không tự bảo đảm khả năng chịu lỗi
+### Multi-AZ Does Not Automatically Guarantee Fault Tolerance
 
-Nếu mỗi AZ chỉ có một replica và tổng capacity vừa đủ cho tải bình thường, khi một AZ mất, các AZ còn lại có thể quá tải. Nếu database chỉ có một primary trong một AZ mà không có failover đã kiểm thử, nhiều Pod ứng dụng ở các AZ khác vẫn không thể phục vụ thao tác cần database.
+If each AZ has only one replica and total capacity is barely enough for normal load, when one AZ is lost, the remaining AZs can become overloaded. If the database has only one primary in a single AZ without tested failover, multiple application Pods in other AZs still cannot serve operations that require the database.
 
-Hãy kiểm tra:
+Check the following:
 
-1. **Replica placement:** Pod/VM có thật sự phân bố trên nhiều AZ không?
-2. **Capacity after failure:** các AZ còn lại có đủ CPU, RAM, connection và network để nhận tải không?
-3. **Load balancer:** health check có phát hiện và loại backend lỗi không?
-4. **Database:** primary/standby, quorum, replication và failover được đặt ở đâu?
-5. **Storage:** volume có thể attach từ AZ khác không, hay bị giới hạn trong AZ nguồn?
-6. **Dependency:** cache, queue, DNS, secret manager và service discovery có còn hoạt động không?
-7. **Operations:** đội vận hành có thể nhận biết AZ lỗi và phục hồi theo runbook không?
+1. **Replica placement:** Are Pods/VMs actually distributed across multiple AZs?
+2. **Capacity after failure:** Do the remaining AZs have enough CPU, RAM, connections, and network to absorb the load?
+3. **Load balancer:** Do health checks detect and remove failed backends?
+4. **Database:** Where are primary/standby, quorum, replication, and failover placed?
+5. **Storage:** Can volumes attach from another AZ, or are they restricted to the source AZ?
+6. **Dependencies:** Do caches, queues, DNS, secret managers, and service discovery still function?
+7. **Operations:** Can the operations team identify an AZ outage and recover according to the runbook?
 
-Multi-AZ thường là bước đầu hợp lý để tăng khả năng sẵn sàng trong một region mà không cần vận hành nhiều control plane độc lập.
+Multi-AZ is usually a reasonable first step to increase availability within a region without needing to operate multiple independent control planes.
 
-## 4. Triển khai đa region địa lý
+## 4. Multi-Geographic Region Deployment
 
-Region là phạm vi địa lý lớn hơn AZ. Các region thường có hạ tầng, mạng, dịch vụ và miền sự cố tách biệt. Multi-region có thể phục vụ yêu cầu giảm latency cho người dùng ở nhiều quốc gia, duy trì dịch vụ khi một region mất hoặc đáp ứng yêu cầu lưu trú dữ liệu.
+A region is a larger geographic scope than an AZ. Regions typically have separate infrastructure, networking, services, and failure domains. Multi-region can serve requirements to reduce latency for users in multiple countries, maintain service when a region goes down, or meet data residency requirements.
 
-Các mô hình phổ biến:
+Common models:
 
-| Mô hình | Cách hoạt động | Ưu điểm | Đánh đổi |
+| Model | How it works | Advantages | Trade-offs |
 | --- | --- | --- | --- |
-| **Single-region, multi-AZ** | Một region, workload và dữ liệu phân bố qua nhiều AZ | Đơn giản hơn, latency nội vùng thấp, dễ vận hành | Không bảo vệ đầy đủ trước sự cố toàn region |
-| **Multi-region active-passive** | Một region chính phục vụ; region dự phòng được duy trì ở trạng thái standby hoặc năng lực thấp hơn | Luồng ghi dữ liệu và vận hành thường đơn giản hơn active-active | Failover có thể cần thời gian; standby phải được kiểm thử và có capacity |
-| **Multi-region active-active** | Nhiều region cùng nhận traffic và phục vụ request | Có thể giảm latency địa lý và tiếp tục phục vụ khi một region lỗi | Phức tạp về ghi dữ liệu, xung đột, routing, consistency và vận hành |
-| **Multi-region read replica** | Một region nhận ghi chính; region khác phục vụ một phần đọc từ replica | Giảm latency đọc và tải lên primary | Replica lag; thao tác ghi vẫn phụ thuộc region chính |
+| **Single-region, multi-AZ** | One region, workloads and data distributed across multiple AZs | Simpler, low intra-region latency, easier to operate | Does not fully protect against a region-wide outage |
+| **Multi-region active-passive** | One primary region serves traffic; a backup region is maintained in standby or lower capacity | Data write path and operations are usually simpler than active-active | Failover may take time; standby must be tested and have capacity |
+| **Multi-region active-active** | Multiple regions receive traffic and serve requests concurrently | Can reduce geographic latency and continue serving when one region fails | Complex regarding data writes, conflicts, routing, consistency, and operations |
+| **Multi-region read replica** | One region handles primary writes; other regions serve some reads from replicas | Reduces read latency and load on primary | Replica lag; write operations still depend on the primary region |
 
-Multi-region không chỉ là chạy thêm Pod ở một khu vực khác. Cần xác định traffic được định tuyến ra sao, dữ liệu được sao chép thế nào, nơi nào có quyền ghi, cách failover và cách tránh hai region cùng nhận vai trò primary ngoài dự kiến.
+Multi-region is not just running extra Pods in another area. You must define how traffic is routed, how data is replicated, where write authority resides, how failover works, and how to prevent two regions from unexpectedly assuming the primary role at the same time.
 
-### Active-passive
+### Active-Passive
 
-Trong active-passive, region chính xử lý traffic production. Region dự phòng có thể chạy đầy đủ workload nhưng không nhận request thông thường, hoặc chỉ giữ một phần năng lực và scale lên khi failover.
+In active-passive, the primary region handles production traffic. The backup region may run full workloads without receiving normal requests, or keep only partial capacity and scale up during failover.
 
-Ưu điểm là thường chỉ có một nơi ghi dữ liệu chính, giảm xung đột và đơn giản hóa nghiệp vụ. Đổi lại, thời gian khôi phục phụ thuộc vào việc phát hiện lỗi, chuyển traffic, nâng capacity, promote database và xác minh dịch vụ.
+The advantage is that there is usually only one primary data write location, reducing conflicts and simplifying business logic. In return, recovery time depends on detecting the failure, shifting traffic, increasing capacity, promoting the database, and verifying the service.
 
-### Active-active
+### Active-Active
 
-Trong active-active, nhiều region cùng nhận traffic. Cách này có thể giảm latency cho người dùng ở nhiều địa lý và không cần chờ khởi động một region standby. Nhưng ứng dụng phải xử lý dữ liệu cập nhật đồng thời, thứ tự event, conflict, idempotency và chính sách định tuyến khi một region mất.
+In active-active, multiple regions receive traffic concurrently. This approach can reduce latency for users across geographies and avoids waiting to bring up a standby region. However, the application must handle concurrent data updates, event ordering, conflicts, idempotency, and routing policies when a region goes down.
 
-Nếu database không hỗ trợ ghi đa vùng theo semantics phù hợp, có thể dùng phân vùng dữ liệu theo tenant/region hoặc giữ một writer authority cho mỗi partition. Không nên bật ghi active-active chỉ vì có hai cluster đang chạy.
+If the database does not support multi-region writes with appropriate semantics, you can partition data by tenant/region or maintain a single writer authority per partition. You should not enable active-active writes simply because two clusters are running.
 
-## 5. Triển khai theo cluster Kubernetes
+## 5. Kubernetes Cluster-Level Deployment
 
-Cluster là miền quản lý của Kubernetes: có control plane, node, API resources, scheduler, controllers và các chính sách cấu hình. Một cluster có thể trải trên nhiều AZ trong một region, nhưng các cluster riêng thường được dùng để tách môi trường, region, tenant hoặc miền vận hành.
+A cluster is a Kubernetes management domain: it has a control plane, nodes, API resources, scheduler, controllers, and configuration policies. A cluster can span multiple AZs in a region, whereas separate clusters are often used to isolate environments, regions, tenants, or operational domains.
 
-| Phạm vi cluster | Cách bố trí | Trường hợp phù hợp |
+| Cluster scope | Layout | Suitable use cases |
 | --- | --- | --- |
-| Một cluster, một AZ | Control plane và node/workload trong một AZ | Dev/test hoặc dịch vụ chấp nhận rủi ro AZ |
-| Một cluster, multi-AZ | Node pool ở nhiều AZ trong cùng region | Production cần chịu lỗi AZ với một control plane quản lý chung |
-| Nhiều cluster trong một region | Các cluster độc lập cùng region, có thể chia workload hoặc tách miền quản trị | Tách team/tenant, nâng cấp cluster độc lập hoặc giới hạn blast radius control plane |
-| Nhiều cluster, nhiều region | Mỗi region có cluster riêng; traffic và dữ liệu được điều phối liên vùng | Disaster recovery, latency địa lý hoặc yêu cầu vận hành đa vùng |
+| One cluster, one AZ | Control plane and nodes/workloads in one AZ | Dev/test or services that accept AZ risk |
+| One cluster, multi-AZ | Node pools across multiple AZs in the same region | Production requiring AZ fault tolerance with a single shared management control plane |
+| Multiple clusters in one region | Independent clusters in the same region, optionally splitting workloads or separating administrative domains | Separating teams/tenants, independent cluster upgrades, or limiting control plane blast radius |
+| Multiple clusters, multiple regions | Each region has its own cluster; traffic and data are coordinated across regions | Disaster recovery, geographic latency, or multi-region operational requirements |
 
-### Một cluster trải trên nhiều AZ
+### One Cluster Spanning Multiple AZs
 
-Mô hình này thường có một control plane logic quản lý node ở nhiều AZ. Scheduler cần được cung cấp thông tin topology; workload có thể dùng topology spread constraints hoặc anti-affinity để tránh dồn tất cả replica vào cùng AZ.
+This model typically has one logical control plane managing nodes across multiple AZs. The scheduler must be provided topology information; workloads can use topology spread constraints or anti-affinity to avoid packing all replicas into the same AZ.
 
-Ưu điểm là Service discovery và quản lý workload tương đối thống nhất. Tuy nhiên, cần hiểu giới hạn của storage, network, control plane và dịch vụ managed Kubernetes đang dùng. Một số dịch vụ cloud cung cấp control plane được quản lý và node pool multi-AZ; cấu hình cụ thể phụ thuộc nhà cung cấp.
+The advantage is relatively unified Service discovery and workload management. However, you must understand the limits of storage, networking, the control plane, and the managed Kubernetes service in use. Some cloud services provide a managed control plane and multi-AZ node pools; exact configuration depends on the provider.
 
-### Nhiều cluster độc lập
+### Multiple Independent Clusters
 
-Hai cluster độc lập có API server, node, namespace, Service và tài nguyên riêng. Việc triển khai một release lên cluster A không tự cập nhật cluster B. Cần có pipeline, GitOps hoặc release orchestrator quản lý image digest, manifest, cấu hình và thứ tự rollout ở từng cluster.
+Two independent clusters have separate API servers, nodes, namespaces, Services, and resources. Deploying a release to cluster A does not automatically update cluster B. A pipeline, GitOps, or release orchestrator is needed to manage image digests, manifests, configurations, and rollout ordering in each cluster.
 
-Nhiều cluster giúp tách miền lỗi và quyền quản trị, nhưng tạo thêm việc vận hành: quản lý credential, policy, observability, certificate, service discovery, network connectivity, version skew và nâng cấp control plane. Nếu cần multi-region, nhiều cluster độc lập thường dễ kiểm soát ranh giới region hơn một cluster stretched qua khoảng cách địa lý lớn.
+Multiple clusters help isolate failure domains and administrative permissions, but add operational work: managing credentials, policies, observability, certificates, service discovery, network connectivity, version skew, and control plane upgrades. If multi-region is required, multiple independent clusters are generally easier to bound by region than a single cluster stretched across large geographic distances.
 
-Không nên mặc định kéo một Kubernetes cluster qua nhiều region địa lý. Độ trễ mạng và sự cố liên vùng có thể ảnh hưởng control plane, etcd quorum, node heartbeat và hoạt động điều phối. Thiết kế multi-region thường dùng cluster riêng theo region và một lớp routing/management ở phía trên.
+You should not stretch a single Kubernetes cluster across multiple geographic regions by default. Network latency and cross-region outages can affect the control plane, etcd quorum, node heartbeats, and orchestration behavior. Multi-region designs typically use separate clusters per region with a routing/management layer on top.
 
-## 6. Phân biệt AZ, region và cluster qua ví dụ
+## 6. Distinguishing AZ, Region, and Cluster Through Examples
 
-Giả sử một công ty chạy `checkout-api` trên cloud:
+Suppose a company runs `checkout-api` on the cloud:
 
-- Có ba Pod trong một node: nhiều instance nhưng chưa chắc có dự phòng node.
-- Có ba Pod trên ba node trong AZ-a: chịu được một số lỗi instance/node, nhưng vẫn cùng failure domain AZ.
-- Có Pod trên node thuộc AZ-a, AZ-b và AZ-c: multi-AZ trong một region.
-- Có cluster `checkout-prod-sg` và `checkout-prod-jp`: multi-cluster, có thể là multi-region nếu hai cluster nằm ở hai region địa lý khác nhau.
-- Có một database primary ở Singapore và read replica ở region khác: multi-region compute nhưng dữ liệu ghi vẫn phụ thuộc region primary.
+- Three Pods on one node: multiple instances, but not necessarily node redundancy.
+- Three Pods on three nodes in AZ-a: tolerates some instance/node failures, but still shares the AZ failure domain.
+- Pods on nodes in AZ-a, AZ-b, and AZ-c: multi-AZ within a single region.
+- Clusters `checkout-prod-sg` and `checkout-prod-jp`: multi-cluster, which can be multi-region if the two clusters are located in different geographic regions.
+- A database primary in Singapore and a read replica in another region: multi-region compute, but write data still depends on the primary region.
 
-| Thiết kế | Phạm vi thực tế | Sự cố còn có thể làm ngừng dịch vụ |
+| Design | Actual scope | Failures that can still cause a service outage |
 | --- | --- | --- |
-| 3 Pod trên cùng node | Multi-instance | Node, AZ hoặc region lỗi |
-| 3 node cùng AZ | Multi-instance, single-AZ | AZ hoặc region lỗi |
-| 3 AZ trong một region | Multi-AZ | Region, control plane/dịch vụ dùng chung hoặc dữ liệu lỗi |
-| 2 cluster trong cùng region | Multi-cluster, single-region | Region hoặc dependency dùng chung lỗi |
-| 2 cluster ở hai region | Multi-cluster, multi-region | Lỗi toàn cầu, control plane quản lý chung, DNS/global routing hoặc dữ liệu chung lỗi |
+| 3 Pods on the same node | Multi-instance | Node, AZ, or region failure |
+| 3 nodes in the same AZ | Multi-instance, single-AZ | AZ or region failure |
+| 3 AZs in one region | Multi-AZ | Region, shared control plane/service, or data failure |
+| 2 clusters in the same region | Multi-cluster, single-region | Region or shared dependency failure |
+| 2 clusters in two regions | Multi-cluster, multi-region | Global outage, shared management control plane, DNS/global routing, or shared data failure |
 
-Tên gọi “multi-region” cần được xác minh bằng vị trí cloud region thực tế, không phải chỉ dựa vào số cluster. Hai cluster trong cùng region vẫn là multi-cluster nhưng không phải multi-region.
+The "multi-region" label must be verified against actual cloud region locations, not inferred solely from the number of clusters. Two clusters in the same region are still multi-cluster, not multi-region.
 
-## 7. Phân bố Pod qua AZ bằng topology spread constraints
+## 7. Distributing Pods Across AZs Using Topology Spread Constraints
 
-Trong Kubernetes, topology spread constraints giúp scheduler phân bố Pod qua các miền topology như zone hoặc hostname. Ví dụ dưới đây yêu cầu ba replica được phân bố tương đối đều giữa các zone có node phù hợp:
+In Kubernetes, topology spread constraints help the scheduler distribute Pods across topology domains such as zones or hostnames. The example below requests that three replicas be distributed relatively evenly across zones with eligible nodes:
 
 ```yaml
 apiVersion: apps/v1
@@ -234,9 +234,9 @@ spec:
               containerPort: 8080
 ```
 
-Ví dụ này giả định các node có label `topology.kubernetes.io/zone` đúng và có capacity ở các zone cần dùng. `maxSkew: 1` giới hạn chênh lệch số Pod giữa các topology domain đủ điều kiện theo semantics của scheduler. `DoNotSchedule` có thể khiến Pod Pending nếu không thể đáp ứng ràng buộc; đó là hành vi cần cân nhắc khi một AZ mất hoặc thiếu capacity.
+This example assumes nodes have the correct `topology.kubernetes.io/zone` label and have capacity in the required zones. `maxSkew: 1` limits the difference in Pod count across eligible topology domains according to scheduler semantics. `DoNotSchedule` can leave Pods Pending if the constraint cannot be satisfied; that is behavior to weigh when an AZ is lost or lacks capacity.
 
-Để quan sát vị trí Pod:
+To observe Pod placement:
 
 ```bash
 kubectl get nodes -L topology.kubernetes.io/zone
@@ -244,202 +244,202 @@ kubectl get pods -n checkout -l app=checkout-api -o wide
 kubectl describe pod <pod-name> -n checkout
 ```
 
-Không chỉ kiểm tra số replica mong muốn. Hãy xác minh Pod đang chạy thực tế ở các zone nào và kiểm tra event nếu scheduler không thể phân bố. Có thể kết hợp pod anti-affinity, node affinity, taint/toleration và nhiều node pool; lựa chọn phụ thuộc topology và yêu cầu capacity.
+Do not just check the desired replica count. Verify which zones the Pods are actually running in and inspect events if the scheduler cannot distribute them. You can combine pod anti-affinity, node affinity, taints/tolerations, and multiple node pools; the choice depends on topology and capacity requirements.
 
-### Khi một AZ không khả dụng
+### When an AZ Is Unavailable
 
-Nếu `DoNotSchedule` yêu cầu cân bằng trên ba zone nhưng một zone mất, scheduler có thể không đặt được Pod mới theo điều kiện hiện tại. Nhóm vận hành cần có kế hoạch cho tình huống này: nới constraint có kiểm soát, cho phép dồn Pod vào các AZ còn lại, hoặc dùng cấu hình khác theo mức ưu tiên availability. Cần bảo đảm AZ còn lại đủ capacity và không tạo tình trạng tất cả replica bị dồn vào một miền lỗi.
+If `DoNotSchedule` requires balancing across three zones but one zone goes down, the scheduler may not be able to place new Pods under the current conditions. The operations team needs a plan for this scenario: relaxing constraints in a controlled manner, allowing Pods to pack into remaining AZs, or using a different configuration based on availability priorities. Ensure the remaining AZs have enough capacity and do not end up packing all replicas into a single failure domain.
 
-## 8. Load balancing và định tuyến giữa các phạm vi
+## 8. Load Balancing and Routing Across Scopes
 
-Khi ứng dụng chạy ở nhiều AZ hoặc region, phải có cơ chế chọn backend. Lớp định tuyến có thể ở trong cluster, ở regional load balancer hoặc ở global traffic manager.
+When an application runs across multiple AZs or regions, there must be a mechanism to select backends. The routing layer can live inside the cluster, at a regional load balancer, or at a global traffic manager.
 
-| Lớp định tuyến | Phạm vi thường điều khiển | Ví dụ chức năng |
+| Routing layer | Scope typically controlled | Example functions |
 | --- | --- | --- |
-| Kubernetes Service | Pod endpoint trong cluster | Chọn Pod Ready theo selector |
-| Ingress/Gateway | Route tới Service hoặc backend trong một cluster/edge | Host/path/header routing, TLS termination |
-| Regional load balancer | Backend trong một region hoặc nhiều AZ | Health check, zone balancing và connection draining |
-| Global load balancer / traffic manager | Chọn region hoặc endpoint địa lý | Latency-based, weighted, geolocation hoặc failover routing |
-| DNS | Trả địa chỉ endpoint theo record và policy | Weighted/latency/failover DNS tùy provider |
+| Kubernetes Service | Pod endpoints within a cluster | Selects Ready Pods by selector |
+| Ingress/Gateway | Routes to Services or backends within a cluster/edge | Host/path/header routing, TLS termination |
+| Regional load balancer | Backends within one region or across multiple AZs | Health checks, zone balancing, and connection draining |
+| Global load balancer / traffic manager | Selects geographic regions or endpoints | Latency-based, weighted, geolocation, or failover routing |
+| DNS | Returns endpoint addresses per record and policy | Weighted/latency/failover DNS depending on provider |
 
-Global routing có thể dựa trên health check, latency, địa lý hoặc trọng số. Tuy nhiên, health check cần kiểm tra đúng khả năng phục vụ; một endpoint `/healthz` trả 200 trong khi database đã mất kết nối có thể khiến traffic tiếp tục được gửi vào region không thể xử lý nghiệp vụ.
+Global routing can be based on health checks, latency, geography, or weights. However, health checks must verify actual serving capability; a `/healthz` endpoint returning 200 while the database has lost connectivity can cause traffic to keep flowing into a region unable to process business operations.
 
-DNS-based failover chịu ảnh hưởng của TTL, resolver cache và kết nối đang mở. Nếu yêu cầu chuyển vùng nhanh, cần hiểu thời gian hội tụ thực tế và cân nhắc global load balancer có health-aware routing. Dù dùng cơ chế nào, phải kiểm tra traffic đã chuyển thực sự và kết nối tới region cũ đã được drain.
+DNS-based failover is affected by TTL, resolver caches, and open connections. If fast region switching is required, understand actual convergence time and consider a global load balancer with health-aware routing. Regardless of the mechanism used, verify that traffic has actually shifted and connections to the old region have drained.
 
-## 9. Dữ liệu và trạng thái trong multi-AZ / multi-region
+## 9. Data and State in Multi-AZ / Multi-Region
 
-Ứng dụng có thể stateless, nhưng hệ thống thường phụ thuộc database, cache, object storage, queue hoặc session. Khả năng phục hồi của compute không có ý nghĩa nếu dữ liệu không thể truy cập.
+An application may be stateless, but the system typically depends on databases, caches, object storage, queues, or sessions. Compute resilience means nothing if data cannot be accessed.
 
-### Multi-AZ data layer
+### Multi-AZ Data Layer
 
-Trong một region, database managed có thể cung cấp standby hoặc synchronous replication qua AZ theo loại dịch vụ. Cần xem rõ:
+Within a single region, managed databases may provide standby or synchronous replication across AZs depending on the service type. Check clearly:
 
-- Replica đồng bộ hay bất đồng bộ.
-- Failover tự động hay cần thao tác thủ công.
-- Endpoint database có giữ nguyên sau failover không.
-- Ứng dụng xử lý reconnect và transaction đang mở thế nào.
-- Có thể mất giao dịch đã xác nhận trong một số kiểu failover không.
+- Whether replication is synchronous or asynchronous.
+- Whether failover is automatic or requires manual intervention.
+- Whether the database endpoint remains unchanged after failover.
+- How the application handles reconnects and in-flight transactions.
+- Whether committed transactions can be lost in certain failover modes.
 
-Không suy ra database đã multi-AZ chỉ vì application Pod ở nhiều AZ. Kiểm tra topology database riêng.
+Do not infer that the database is multi-AZ simply because application Pods are spread across multiple AZs. Inspect the database topology separately.
 
-### Multi-region data layer
+### Multi-Region Data Layer
 
-Replication liên vùng thường có độ trễ và có thể bất đồng bộ. Nếu region nguồn gặp sự cố trước khi replica nhận hết log, có thể mất một phần giao dịch đã được ghi nhận ở region nguồn. Active-active còn cần quy tắc giải quyết xung đột khi hai nơi cùng ghi cùng một dữ liệu.
+Cross-region replication typically incurs latency and may be asynchronous. If the source region fails before replicas receive all logs, some committed transactions in the source region may be lost. Active-active also requires conflict resolution rules when two locations write the same data concurrently.
 
-Trước khi chọn mô hình dữ liệu, xác định:
+Before choosing a data model, define:
 
-- **RPO:** lượng dữ liệu tối đa có thể chấp nhận mất.
-- **RTO:** thời gian mục tiêu để khôi phục dịch vụ.
-- **Consistency:** đọc sau ghi có cần thấy ngay dữ liệu mới ở mọi region không?
-- **Write authority:** region nào có quyền ghi một bản ghi/tenant/partition?
-- **Conflict resolution:** xử lý thế nào khi hai region cập nhật cùng dữ liệu?
-- **Failback:** sau khi region cũ phục hồi, đồng bộ và đưa nó trở lại vai trò phục vụ ra sao?
+- **RPO:** maximum acceptable data loss.
+- **RTO:** target time to restore service.
+- **Consistency:** do reads after writes need to immediately see the newest data across all regions?
+- **Write authority:** which region has authority to write a given record/tenant/partition?
+- **Conflict resolution:** how to handle two regions updating the same data?
+- **Failback:** after the old region recovers, how is it resynchronized and returned to serving duty?
 
-### Stateless và stateful workload
+### Stateless and Stateful Workloads
 
-| Loại workload | Khả năng di chuyển | Điều cần chuẩn bị |
+| Workload type | Portability | Preparation required |
 | --- | --- | --- |
-| API stateless | Có thể chạy nhiều replica/region nếu dependency sẵn sàng | Identity, routing, config, secret và dependency access |
-| Worker stateless | Có thể chạy ở nhiều region nếu điều phối queue đúng | Consumer group, idempotency, ownership và tránh xử lý trùng |
-| Database | Không thể chỉ nhân bản Pod như API | Replication, backup, failover, consistency và fencing |
-| StatefulSet/Persistent Volume | Phụ thuộc storage topology và cơ chế replication | Volume attachment, snapshot, restore và đồng bộ dữ liệu |
-| Cache | Có thể tái tạo hoặc replication tùy dữ liệu | Cache warm-up, consistency và tránh stampede |
-| Scheduler/cron | Có thể chạy nhiều bản nhưng cần một owner logic | Leader election, distributed lock hoặc phân vùng lịch |
+| Stateless API | Can run multiple replicas/regions if dependencies are ready | Identity, routing, config, secrets, and dependency access |
+| Stateless worker | Can run across multiple regions if queue coordination is correct | Consumer groups, idempotency, ownership, and avoiding duplicate processing |
+| Database | Cannot simply clone Pods like an API | Replication, backups, failover, consistency, and fencing |
+| StatefulSet/Persistent Volume | Depends on storage topology and replication mechanism | Volume attachment, snapshots, restore, and data synchronization |
+| Cache | Can be rebuilt or replicated depending on data | Cache warm-up, consistency, and stampede prevention |
+| Scheduler/cron | Can run multiple copies but needs one logical owner | Leader election, distributed lock, or schedule partitioning |
 
-Không đặt một StatefulSet có volume cục bộ ở nhiều region rồi giả định dữ liệu tự đồng bộ. Cần giải pháp storage/database được thiết kế cho replication và phục hồi tương ứng.
+Do not place a StatefulSet with local volumes across multiple regions and assume data synchronizes automatically. You need a storage/database solution designed for the corresponding replication and recovery.
 
-## 10. Lựa chọn chiến lược triển khai theo phạm vi
+## 10. Choosing a Deployment Strategy by Scope
 
-Phạm vi hạ tầng và chiến lược cập nhật ứng dụng là hai quyết định liên quan nhưng khác nhau. Một hệ thống multi-AZ vẫn có thể dùng Rolling Update. Một hệ thống multi-region có thể dùng Blue-Green riêng trong từng region và Canary khi mở traffic toàn cầu.
+Infrastructure scope and application update strategy are two related but distinct decisions. A multi-AZ system can still use Rolling Update. A multi-region system can use Blue-Green independently inside each region and Canary when opening global traffic.
 
-| Phạm vi | Recreate | Rolling Update | Blue-Green | Canary |
+| Scope | Recreate | Rolling Update | Blue-Green | Canary |
 | --- | --- | --- | --- | --- |
-| Một instance | Có thể gây downtime toàn instance | Không có ý nghĩa nếu chỉ có một replica, trừ khi có backend khác | Có thể cần hai instance | Có thể chia request nếu có router và backend khác |
-| Nhiều instance cùng AZ | Có thể ngừng toàn bộ nhóm trong lúc thay | Thay từng replica, nhưng AZ vẫn là miền lỗi chung | Cần thêm capacity cho môi trường Green | Chia traffic tới một phần instance mới |
-| Multi-AZ trong một region | Có thể vẫn gián đoạn nếu toàn bộ replica bị dừng | Có thể duy trì phục vụ nếu placement/capacity/probe đúng | Có thể chuyển giữa hai nhóm workload phân bố qua AZ | Có thể mở dần theo request hoặc cohort trong region |
-| Multi-region, multi-cluster | Cần điều phối từng region; tránh dừng đồng thời tất cả | Có thể rollout lần lượt từng cluster/region | Có thể chuyển traffic từng region sang Green | Có thể mở Canary theo region/cohort/weight |
+| Single instance | Can cause whole-instance downtime | Meaningless with only one replica, unless another backend exists | May require two instances | Can split requests if a router and another backend exist |
+| Multiple instances in same AZ | Can stop the entire group during replacement | Replaces replicas one by one, but the AZ remains a shared failure domain | Requires extra capacity for the Green environment | Splits traffic to a subset of new instances |
+| Multi-AZ in one region | Can still cause disruption if all replicas are stopped | Can maintain service if placement/capacity/probes are correct | Can switch between two workload groups distributed across AZs | Can gradually open by request or cohort within the region |
+| Multi-region, multi-cluster | Needs coordination per region; avoid stopping all simultaneously | Can roll out sequentially per cluster/region | Can switch traffic per region to Green | Can open Canary by region/cohort/weight |
 
-Không có chiến lược nào tự cung cấp disaster recovery. Rolling Update giảm rủi ro thay Pod nhưng không cứu được region bị mất. Blue-Green có backend dự phòng nhưng nếu cả hai dùng chung database lỗi thì chuyển traffic không khôi phục dịch vụ. Canary giới hạn phạm vi phát hành nhưng không bảo vệ khỏi lỗi hạ tầng toàn vùng.
+No deployment strategy provides disaster recovery on its own. Rolling Update reduces Pod replacement risk but cannot save a lost region. Blue-Green has a standby backend, but if both share a failed database, switching traffic will not restore the service. Canary limits release scope but does not protect against region-wide infrastructure failure.
 
-## 11. Trình tự rollout khi có nhiều cluster hoặc region
+## 11. Rollout Sequence Across Multiple Clusters or Regions
 
-Khi có nhiều cluster/region, cần chọn thứ tự phát hành để giảm nguy cơ một lỗi chung lan ra toàn hệ thống.
+When operating multiple clusters/regions, choose a release order to reduce the risk of a common bug spreading across the entire system.
 
-Một trình tự tham khảo:
+A reference sequence:
 
-1. Kiểm tra artifact, manifest, cấu hình, migration và khả năng tương thích.
-2. Triển khai vào cluster/region nội bộ hoặc staging có topology gần production.
-3. Triển khai vào một cluster hoặc một region production có phạm vi giới hạn.
-4. Quan sát SLO, dữ liệu, replication lag, traffic và dependency.
-5. Nếu đạt, triển khai sang region/cluster tiếp theo theo thứ tự đã định.
-6. Chỉ mở rộng toàn bộ sau khi mỗi miền đã qua promotion gate.
-7. Sau phát hành, xác minh traffic và dữ liệu ở mọi region; cập nhật release record.
+1. Verify artifacts, manifests, configurations, migrations, and compatibility.
+2. Deploy to an internal or staging cluster/region with production-like topology.
+3. Deploy to one production cluster or region with limited scope.
+4. Observe SLOs, data, replication lag, traffic, and dependencies.
+5. If passing, deploy to the next region/cluster in the defined order.
+6. Expand globally only after each domain passes its promotion gate.
+7. Post-release, verify traffic and data across all regions; update the release record.
 
-Tránh triển khai đồng thời tất cả region nếu mục tiêu là giới hạn blast radius. Tuy nhiên, thứ tự phải tính đến schema dùng chung. Nếu migration không tương thích giữa các phiên bản, một region được nâng cấp trước có thể làm region còn lại lỗi. Hãy dùng expand–migrate–contract và kiểm thử tương thích trước rollout đa vùng.
+Avoid deploying to all regions simultaneously if the goal is to limit blast radius. However, the ordering must account for shared schemas. If a migration is incompatible between versions, upgrading one region first can break the remaining regions. Use expand–migrate–contract and test compatibility before multi-region rollout.
 
-### Ví dụ lịch rollout
+### Example Rollout Schedule
 
-| Chặng | Phạm vi | Điều kiện đi tiếp |
+| Stage | Scope | Condition to proceed |
 | --- | --- | --- |
-| 0 | Staging multi-AZ | Smoke test, migration và failover test đạt |
-| 1 | Region A, một cluster | Health, latency, data correctness và rollback đạt |
-| 2 | Phần còn lại của Region A | SLO ổn định ở tải cao hơn |
-| 3 | Region B, một cluster | Replication, routing và dependency đạt |
-| 4 | Các cluster/region còn lại | Không có lỗi liên vùng; capacity và data lag trong ngưỡng |
+| 0 | Staging multi-AZ | Smoke tests, migrations, and failover tests pass |
+| 1 | Region A, one cluster | Health, latency, data correctness, and rollback pass |
+| 2 | Remainder of Region A | SLOs stable at higher load |
+| 3 | Region B, one cluster | Replication, routing, and dependencies pass |
+| 4 | Remaining clusters/regions | No cross-region errors; capacity and data lag within thresholds |
 
-Đây là ví dụ; hệ thống có thể chọn region ít traffic trước hoặc region đại diện nhất tùy mục tiêu. Không nên chọn region đầu chỉ vì nó ít người dùng nếu nó không đại diện cho topology hoặc dependency chính.
+This is an example; a system may choose a low-traffic region first or the most representative region depending on the goal. Do not pick the first region solely because it has few users if it does not represent the primary topology or dependencies.
 
-## 12. Kiểm thử sự cố theo từng failure domain
+## 12. Testing Failures Across Each Failure Domain
 
-Để biết phạm vi triển khai có thực sự tạo dự phòng, cần diễn tập sự cố theo từng miền. Chỉ xem sơ đồ kiến trúc hoặc trạng thái replica không đủ chứng minh khả năng phục hồi.
+To know whether a deployment scope actually provides redundancy, you must rehearse failures in each domain. Looking at architecture diagrams or replica status alone is not enough to prove resilience.
 
-| Kịch bản | Câu hỏi kiểm thử | Bằng chứng |
+| Scenario | Test question | Evidence |
 | --- | --- | --- |
-| Một Pod/instance crash | Service có loại endpoint và duy trì request không? | Error rate, restart, endpoint và thời gian phục hồi |
-| Một node mất | Pod có được scheduler tạo lại ở node khác không? | Pod placement, event và capacity |
-| Một AZ mất | Các AZ còn lại có đủ capacity và database còn phục vụ không? | Failover time, SLO, load và DB topology |
-| Một cluster lỗi | Cluster khác có nhận traffic và có đủ dependency không? | Global routing, health check, access và workload state |
-| Một region mất | Traffic/data có chuyển sang region khác theo RTO/RPO không? | Thời gian phát hiện, failover, dữ liệu mất/lag và smoke test |
-| Link liên vùng bị partition | Hệ thống tránh split-brain và ghi xung đột ra sao? | Quorum, write fencing, conflict handling và audit |
-| Control plane/global service lỗi | Dịch vụ đang chạy có tiếp tục phục vụ không? | Hành vi data plane, DNS, identity, secret và pipeline |
+| One Pod/instance crashes | Does the Service remove the endpoint and maintain requests? | Error rate, restarts, endpoints, and recovery time |
+| One node is lost | Does the scheduler recreate Pods on other nodes? | Pod placement, events, and capacity |
+| One AZ is lost | Do remaining AZs have enough capacity and does the database keep serving? | Failover time, SLOs, load, and DB topology |
+| One cluster fails | Does another cluster receive traffic and have all dependencies? | Global routing, health checks, access, and workload state |
+| One region is lost | Do traffic/data shift to another region within RTO/RPO? | Detection time, failover, data loss/lag, and smoke tests |
+| Cross-region link is partitioned | How does the system avoid split-brain and conflicting writes? | Quorum, write fencing, conflict handling, and audit |
+| Control plane/global service fails | Do running services continue serving? | Data plane behavior, DNS, identity, secrets, and pipelines |
 
-Diễn tập cần có phạm vi và điều kiện dừng rõ ràng. Với production, thực hiện theo kế hoạch được duyệt và có người điều phối. Có thể bắt đầu bằng môi trường staging hoặc fault injection giới hạn trước khi diễn tập sự cố diện rộng.
+Exercises must have a clear scope and stop conditions. For production, execute according to an approved plan with a facilitator. You can start in staging or with limited fault injection before broad failure drills.
 
-## 13. Các lỗi thiết kế multi-AZ và multi-region thường gặp
+## 13. Common Multi-AZ and Multi-Region Design Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Gọi nhiều replica là multi-AZ dù tất cả ở cùng AZ | Một sự cố AZ làm toàn bộ replica mất | Xác minh node/Pod placement theo topology label |
-| Chạy nhiều AZ nhưng thiếu capacity dự phòng | Các AZ còn lại quá tải khi một AZ mất | Load test kịch bản mất một AZ và giữ headroom phù hợp |
-| Chỉ nhân bản application, quên database | API vẫn lỗi khi DB hoặc storage mất | Lập bản đồ và kiểm thử mọi dependency stateful |
-| Gọi hai cluster cùng region là multi-region | Không chịu được sự cố toàn region | Kiểm tra region thực tế của cluster và data plane |
-| Dùng một cluster kéo dài qua nhiều region | Latency/partition ảnh hưởng control plane và quorum | Dùng cluster riêng theo region khi cần đa vùng địa lý |
-| Active-active nhưng không có conflict policy | Dữ liệu ghi đồng thời bị mất hoặc ghi đè | Xác định write authority, partition và conflict resolution |
-| Failover chỉ đổi DNS | Client vẫn cache endpoint cũ | Đo TTL/cache, dùng global routing phù hợp và kiểm tra traffic thực |
-| Không diễn tập failback | Region cũ quay lại gây split-brain hoặc dữ liệu lệch | Có runbook đồng bộ, fencing và xác minh trước khi nhận ghi |
-| Rollout đồng thời mọi region | Lỗi release lan rộng, khó xác định nguyên nhân | Triển khai tuần tự theo ring/region với promotion gate |
+| Calling multiple replicas multi-AZ when all are in one AZ | A single AZ outage takes out all replicas | Verify node/Pod placement by topology labels |
+| Running multi-AZ without reserve capacity | Remaining AZs overload when one AZ is lost | Load test single-AZ-loss scenarios and keep adequate headroom |
+| Replicating only the application, forgetting the database | API still fails when DB or storage is lost | Map and test every stateful dependency |
+| Calling two clusters in the same region multi-region | Cannot withstand a region-wide outage | Verify actual cloud regions of clusters and data plane |
+| Stretching a single cluster across multiple regions | Latency/partitions affect control plane and quorum | Use separate clusters per region when geographic multi-region is needed |
+| Active-active without a conflict policy | Concurrent writes are lost or overwritten | Define write authority, partitioning, and conflict resolution |
+| Failover by changing DNS only | Clients still cache old endpoints | Measure TTL/caching, use appropriate global routing, and verify actual traffic |
+| No failback drills | Old region returning causes split-brain or data skew | Have runbooks for resync, fencing, and verification before accepting writes |
+| Rolling out all regions simultaneously | Release bugs spread widely, root cause hard to isolate | Roll out sequentially by ring/region with promotion gates |
 
-## 14. Thực hành: thiết kế phạm vi triển khai cho Checkout API
+## 14. Practice: Designing Deployment Scopes for Checkout API
 
-**Bối cảnh:** `checkout-api` phục vụ khách hàng ở Đông Nam Á. Nhóm hiện chạy ba replica trong một Kubernetes cluster và muốn tăng khả năng chịu lỗi. Có yêu cầu tiếp tục phục vụ khi một AZ gặp sự cố; trong tương lai cần phương án phục hồi nếu một region không khả dụng.
+**Context:** `checkout-api` serves customers in Southeast Asia. The team currently runs three replicas in a single Kubernetes cluster and wants to increase fault tolerance. There is a requirement to continue serving when one AZ fails; in the future, a recovery plan is needed if a region becomes unavailable.
 
-### Phần A — Xác định phạm vi hiện tại
+### Part A — Identify Current Scope
 
-1. Liệt kê số Pod, node, node pool, AZ và region của cluster.
-2. Kiểm tra database, cache, queue, object storage, ingress và secret manager đang nằm ở đâu.
-3. Vẽ request path từ client qua global/regional load balancer tới Service và Pod.
-4. Phân biệt rõ phần nào là multi-instance, multi-AZ, multi-cluster hoặc multi-region.
+1. List the cluster's Pods, nodes, node pools, AZs, and region.
+2. Check where the database, cache, queue, object storage, ingress, and secret manager reside.
+3. Draw the request path from client through global/regional load balancer to Service and Pod.
+4. Clearly distinguish which parts are multi-instance, multi-AZ, multi-cluster, or multi-region.
 
-### Phần B — Thiết kế multi-AZ
+### Part B — Multi-AZ Design
 
-1. Chọn node pool ở ít nhất hai AZ theo khả năng của nền tảng.
-2. Cấu hình topology spread constraints hoặc anti-affinity để phân bố replica.
-3. Xác nhận load balancer và database có khả năng chịu lỗi AZ.
-4. Tính capacity khi một AZ mất; kiểm tra Pod có thể được lập lịch ở AZ còn lại.
-5. Diễn tập dừng một node hoặc mô phỏng một AZ không khả dụng trong môi trường phù hợp.
+1. Select node pools in at least two AZs as supported by the platform.
+2. Configure topology spread constraints or anti-affinity to distribute replicas.
+3. Confirm the load balancer and database support AZ fault tolerance.
+4. Calculate capacity when one AZ is lost; verify Pods can be scheduled in remaining AZs.
+5. Rehearse stopping a node or simulating an unavailable AZ in an appropriate environment.
 
-### Phần C — Thiết kế multi-region
+### Part C — Multi-Region Design
 
-1. Chọn active-passive hoặc active-active dựa trên RTO, RPO và yêu cầu latency.
-2. Tạo cluster riêng ở region dự phòng; pin cùng release/artifact và cấu hình tương ứng.
-3. Xác định replication database, write authority, queue và storage.
-4. Cấu hình global traffic routing và health check có kiểm tra khả năng phục vụ nghiệp vụ.
-5. Diễn tập failover và failback, đo thời gian chuyển traffic và độ lệch dữ liệu.
+1. Choose active-passive or active-active based on RTO, RPO, and latency requirements.
+2. Provision a separate cluster in the backup region; pin the same release/artifact and corresponding config.
+3. Define database replication, write authority, queues, and storage.
+4. Configure global traffic routing and health checks that verify business serving capability.
+5. Rehearse failover and failback, measuring traffic shift time and data skew.
 
-### Phần D — Lập kế hoạch rollout theo region
+### Part D — Multi-Region Rollout Plan
 
-1. Chọn region/cluster đầu tiên có phạm vi phù hợp.
-2. Triển khai phiên bản mới, kiểm tra SLO và dữ liệu.
-3. Chỉ mở region tiếp theo khi promotion gate đạt.
-4. Thử rollback một cluster và đánh giá ảnh hưởng của schema dùng chung.
-5. Cập nhật sơ đồ topology, runbook và release record.
+1. Choose the first region/cluster with an appropriate scope.
+2. Deploy the new version, check SLOs and data.
+3. Open the next region only when the promotion gate passes.
+4. Test rolling back one cluster and evaluate the impact of shared schemas.
+5. Update topology diagrams, runbooks, and release records.
 
-### Phiếu ghi kết quả
+### Record Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to retain |
 | --- | --- |
-| Instance scope | Replica, Pod/VM, node placement và health |
-| AZ scope | AZ ID/zone label, số replica mỗi AZ và capacity sau khi mất một AZ |
-| Region scope | Region của compute, database, storage và routing |
-| Cluster scope | Cluster ID, control plane, node pool và cách triển khai release |
-| Data topology | Primary/replica, replication mode/lag, write authority và RPO |
-| Traffic | Regional/global routing, health check, DNS TTL và thời gian hội tụ |
-| Failover | Kịch bản, thời gian phát hiện/chuyển, lỗi và dữ liệu bị ảnh hưởng |
-| Failback | Cách đồng bộ lại, xác nhận consistency và thời điểm nhận traffic trở lại |
-| Rollout | Thứ tự region/cluster, promotion gate và kết quả từng chặng |
+| Instance scope | Replicas, Pods/VMs, node placement, and health |
+| AZ scope | AZ ID/zone labels, replicas per AZ, and capacity after losing one AZ |
+| Region scope | Regions of compute, database, storage, and routing |
+| Cluster scope | Cluster ID, control plane, node pools, and release deployment method |
+| Data topology | Primary/replica, replication mode/lag, write authority, and RPO |
+| Traffic | Regional/global routing, health checks, DNS TTL, and convergence time |
+| Failover | Scenario, detection/switch time, errors, and affected data |
+| Failback | Resynchronization method, consistency verification, and time traffic resumed |
+| Rollout | Region/cluster order, promotion gates, and per-stage results |
 
-## 15. Tiêu chí hoàn thành bài thực hành
+## 15. Practice Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Phân biệt instance, AZ, geographic region và Kubernetes cluster.
-2. Giải thích vì sao nhiều replica không tự động tạo multi-AZ hoặc multi-region.
-3. Nhận diện cluster multi-AZ, nhiều cluster trong một region và nhiều cluster ở nhiều region.
-4. Chọn mô hình single-region, multi-AZ, active-passive hoặc active-active theo RTO/RPO và yêu cầu người dùng.
-5. Phân bố Pod bằng topology spread constraints và xác minh placement thực tế.
-6. Thiết kế routing và health check ở lớp Service, regional load balancer và global traffic manager.
-7. Đánh giá database, storage, queue, session và worker theo failure domain.
-8. Lập kế hoạch rollout tuần tự theo cluster/region và kiểm thử failover/failback.
-9. Giải thích các giới hạn còn lại và bằng chứng cần có để khẳng định khả năng phục hồi.
+1. Distinguish instances, AZs, geographic regions, and Kubernetes clusters.
+2. Explain why multiple replicas do not automatically create multi-AZ or multi-region.
+3. Identify a multi-AZ cluster, multiple clusters in one region, and multiple clusters across multiple regions.
+4. Select single-region, multi-AZ, active-passive, or active-active based on RTO/RPO and user requirements.
+5. Distribute Pods with topology spread constraints and verify actual placement.
+6. Design routing and health checks at the Service, regional load balancer, and global traffic manager layers.
+7. Evaluate databases, storage, queues, sessions, and workers by failure domain.
+8. Plan sequential rollouts by cluster/region and test failover/failback.
+9. Explain remaining limitations and the evidence needed to substantiate resilience.
 
-Phạm vi triển khai phải được mô tả bằng miền lỗi mà nó thực sự bao phủ. Nhiều instance giúp chịu lỗi process; nhiều AZ giúp chịu lỗi một vùng hạ tầng trong region; nhiều region giúp chuẩn bị cho sự cố địa lý rộng hơn; nhiều cluster tạo các miền quản trị Kubernetes độc lập. Chỉ khi compute, traffic, dữ liệu và quy trình vận hành cùng được thiết kế theo phạm vi đó, hệ thống mới có khả năng phục hồi tương ứng.
+A deployment scope must be described by the failure domains it actually covers. Multiple instances help tolerate process failures; multiple AZs help tolerate an infrastructure zone outage within a region; multiple regions prepare for broader geographic outages; multiple clusters create independent Kubernetes administrative domains. Only when compute, traffic, data, and operational procedures are all designed for that scope does the system achieve the corresponding resilience.

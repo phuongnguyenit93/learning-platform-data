@@ -1,56 +1,56 @@
-# Quét phụ thuộc hoặc image và lưu bằng chứng kiểm tra
+# Scanning Dependencies or Images and Storing Verification Evidence
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế pipeline quét dependency và container image cho service trong Backstage.
-- Phân biệt SBOM, vulnerability report, scan result và build provenance.
-- Quét source tree hoặc lockfile trước build, sau đó quét image theo digest.
-- Xuất báo cáo JSON và SBOM CycloneDX hoặc SPDX.
-- Thiết lập policy gate theo severity và exception có thời hạn.
-- Lưu bằng chứng trong artifact store hoặc OCI registry với retention phù hợp.
-- Ký attestation để liên kết kết quả kiểm tra với image digest.
-- Công bố metadata và liên kết evidence qua Software Catalog.
-- Hiển thị trạng thái scan trong Backstage bằng plugin hoặc dashboard.
-- Bảo vệ webhook, credentials và dữ liệu kiểm tra trong CI/CD.
+- Design a dependency and container image scanning pipeline for services in Backstage.
+- Distinguish SBOMs, vulnerability reports, scan results, and build provenance.
+- Scan source trees or lockfiles before building, then scan images by digest.
+- Export JSON reports and CycloneDX or SPDX SBOMs.
+- Establish policy gates by severity with time-bound exceptions.
+- Store evidence in an artifact store or OCI registry with appropriate retention.
+- Sign attestations to bind verification results to image digests.
+- Publish metadata and evidence links through the Software Catalog.
+- Surface scan statuses inside Backstage via plugins or dashboards.
+- Protect webhooks, credentials, and verification data in CI/CD.
 
-## 1. Vì sao phải quét và lưu bằng chứng?
+## 1. Why Scan and Store Evidence?
 
-Backstage cung cấp Software Catalog để quản lý Component, API, Resource và quan hệ giữa chúng. CI/CD chịu trách nhiệm build, test, scan và phát hành artifact. Khi kết hợp hai phần này, developer có thể xem service của mình đang chạy image nào, lần kiểm tra bảo mật gần nhất ra sao và bằng chứng kiểm tra được lưu ở đâu.
+Backstage provides the Software Catalog to manage Components, APIs, Resources, and relationships between them. CI/CD is responsible for building, testing, scanning, and releasing artifacts. Combining these two parts lets developers see which image their service is running, the latest security check results, and where verification evidence is stored.
 
-Trong **DEVOPS_BACKSTAGE**, một service như `orders-api` có thể được build thành container image, triển khai qua pipeline và hiển thị trong Catalog. Mỗi lần build cần tạo bằng chứng có thể truy xuất để trả lời:
+In **DEVOPS_BACKSTAGE**, a service like `orders-api` can be built into a container image, deployed through a pipeline, and displayed in the Catalog. Each build must generate traceable evidence answering:
 
-- Source commit nào được quét?
-- Các dependency trực tiếp và gián tiếp gồm những package nào?
-- Image digest nào đã được kiểm tra?
-- Công cụ và vulnerability database ở phiên bản nào?
-- Có bao nhiêu lỗ hổng theo từng severity?
-- Policy gate đã PASS hay FAIL?
-- Có exception nào được phê duyệt, bởi ai và hết hạn khi nào?
-- SBOM, scan report và build provenance được lưu ở đâu?
-- Có thể xác minh bằng chứng thuộc đúng image đang triển khai hay không?
+- Which source commit was scanned?
+- Which packages constitute direct and transitive dependencies?
+- Which image digest was verified?
+- Which tool and vulnerability database versions were used?
+- How many vulnerabilities exist per severity level?
+- Did the policy gate PASS or FAIL?
+- Were any exceptions approved, by whom, and when do they expire?
+- Where are the SBOM, scan report, and build provenance stored?
+- Can the evidence be verified as belonging to the exact deployed image?
 
-Nếu chỉ lưu dòng chữ “scan passed” trong pipeline log, tổ chức khó kiểm tra lại kết quả sau khi log hết hạn hoặc image được tag lại. Bằng chứng nên gắn với commit và image digest bất biến, có checksum, thời điểm, tool version và nguồn thực hiện.
+If only a line saying "scan passed" is stored in pipeline logs, organizations struggle to audit results after logs expire or images are re-tagged. Evidence should be bound to commits and immutable image digests, complete with checksums, timestamps, tool versions, and execution origins.
 
-## 2. Phân biệt các loại bằng chứng
+## 2. Distinguishing Types of Evidence
 
-Không xem SBOM, vulnerability report và attestation là một loại tài liệu.
+Do not treat SBOMs, vulnerability reports, and attestations as the same document type.
 
-| Bằng chứng | Nội dung | Câu hỏi được trả lời |
+| Evidence | Contents | Question Answered |
 | --- | --- | --- |
-| SBOM | Danh sách component, package, version và quan hệ dependency | Phần mềm được tạo từ những thành phần nào? |
-| Vulnerability report | CVE, severity, trạng thái fix và package bị ảnh hưởng | Các thành phần có rủi ro bảo mật nào tại thời điểm scan? |
-| License report | License của dependency và policy liên quan | Có thành phần nào vi phạm chính sách license? |
-| Build provenance | Nguồn, workflow, builder và thông tin tạo artifact | Artifact được build từ đâu và bằng quy trình nào? |
-| Scan attestation | Kết quả scan được ký và gắn với subject digest | Ai hoặc workflow nào xác nhận artifact đã được kiểm tra? |
-| Exception record | Lý do chấp nhận rủi ro, người phê duyệt và thời hạn | Vì sao một finding chưa được xử lý vẫn được phép phát hành? |
+| SBOM | List of components, packages, versions, and dependency relationships | What components make up the software? |
+| Vulnerability report | CVEs, severities, fix status, and affected packages | What security risks exist in the components at scan time? |
+| License report | Dependency licenses and related policies | Do any components violate licensing policies? |
+| Build provenance | Source, workflow, builder, and artifact creation details | Where and through what process was the artifact built? |
+| Scan attestation | Signed scan outcome bound to a subject digest | Who or which workflow attests the artifact was checked? |
+| Exception record | Risk acceptance rationale, approver, and expiration | Why is an unresolved finding permitted to release? |
 
-SBOM mô tả thành phần; nó không chứng minh rằng phần mềm không có lỗ hổng. Vulnerability report mô tả kết quả của một lần scan theo database và policy tại thời điểm đó; nó không bảo đảm image sẽ không phát sinh lỗ hổng mới sau này. Attestation giúp xác minh nguồn gốc và tính toàn vẹn của tuyên bố, nhưng chữ ký không làm cho kết quả scan trở nên chính xác nếu scanner hoặc workflow bị cấu hình sai.
+An SBOM describes components; it does not prove software is vulnerability-free. A vulnerability report describes results of a point-in-time scan against a database and policy; it does not guarantee new vulnerabilities will not emerge later. Attestations verify the origin and integrity of claims, yet a signature cannot make scan results accurate if the scanner or workflow was misconfigured.
 
-## 3. Kiến trúc pipeline và nơi lưu evidence
+## 3. Pipeline Architecture and Evidence Storage
 
-Một luồng kiểm tra tham khảo:
+Reference verification flow:
 
 ~~~mermaid
 flowchart TD
@@ -88,41 +88,41 @@ flowchart TD
     GATE -->|FAIL| STOP[Stop release and retain evidence]
 ~~~
 
-Các bước nên tách rõ:
+Steps should remain clearly separated:
 
-1. Kiểm tra source và dependency trước khi build.
-2. Tạo SBOM của source hoặc dependency graph.
-3. Build image và push vào registry.
-4. Lấy digest thực tế từ registry.
-5. Scan image bằng digest, không chỉ dùng tag có thể bị ghi đè.
-6. Tạo SBOM của image.
-7. Đánh giá policy và exception.
-8. Lưu toàn bộ report dù policy PASS hay FAIL.
-9. Ký attestation liên kết report checksum với image digest.
-10. Cập nhật evidence index để Backstage hiển thị trạng thái.
-11. Chỉ deploy đúng digest đã qua policy gate.
+1. Scan source and dependencies before building.
+2. Generate an SBOM of the source or dependency graph.
+3. Build the image and push it to the registry.
+4. Retrieve the actual digest from the registry.
+5. Scan the image by digest, never solely by an overwritable tag.
+6. Generate an SBOM of the image.
+7. Evaluate policies and exceptions.
+8. Store all reports regardless of whether the policy PASSes or FAILs.
+9. Sign an attestation linking report checksums to the image digest.
+10. Update the evidence index so Backstage displays status.
+11. Deploy only the exact digest that passed the policy gate.
 
-Không để bước scan thất bại làm pipeline dừng trước khi lưu report. Hãy tách bước thu thập bằng chứng khỏi bước quyết định phát hành; dùng cơ chế always, finally hoặc cleanup stage của CI provider để upload report kể cả khi scanner trả exit code khác 0.
+Do not let a failing scan halt the pipeline before saving reports. Separate evidence collection from the release decision step; use the CI provider's `always`, `finally`, or cleanup stage mechanisms to upload reports even when the scanner exits non-zero.
 
-## 4. Chọn công cụ scan
+## 4. Choosing a Scanning Tool
 
-Backstage không bắt buộc một scanner cụ thể. Tổ chức có thể dùng Trivy, Grype, OSV-Scanner, Dependency-Track hoặc scanner của registry/cloud platform. Điều quan trọng là pipeline xuất ra định dạng có thể lưu trữ và liên kết với artifact.
+Backstage does not mandate a specific scanner. Organizations can use Trivy, Grype, OSV-Scanner, Dependency-Track, or registry/cloud platform scanners. What matters is that the pipeline outputs formats that can be stored and linked to artifacts.
 
-Ví dụ trong bài sử dụng Trivy:
+Examples in this lesson use Trivy:
 
-| Phạm vi | Lệnh | Mục tiêu |
+| Scope | Command | Purpose |
 | --- | --- | --- |
-| Source/dependency | `trivy fs` | Quét package, secret, misconfiguration và license theo cấu hình |
-| Container image | `trivy image` | Quét OS package và library bên trong image |
-| SBOM source | `trivy fs --format cyclonedx` | Tạo danh sách dependency từ source tree |
-| SBOM image | `trivy image --format cyclonedx` | Tạo danh sách package trong image |
-| Scan từ SBOM | `trivy sbom` | Quét lại SBOM đã được lưu |
+| Source/dependency | `trivy fs` | Scans packages, secrets, misconfigurations, and licenses per config |
+| Container image | `trivy image` | Scans OS packages and libraries inside the image |
+| Source SBOM | `trivy fs --format cyclonedx` | Generates dependency list from source tree |
+| Image SBOM | `trivy image --format cyclonedx` | Generates package list inside image |
+| Scan from SBOM | `trivy sbom` | Re-scans a previously stored SBOM |
 
-Trivy hỗ trợ SBOM CycloneDX và SPDX. Với `--format cyclonedx`, Trivy tạo SBOM; chế độ này không tự động bao gồm vulnerability scan. Nếu muốn tạo Bill of Vulnerabilities trong CycloneDX, cần bật scanner tương ứng. Vì vậy, quy trình đơn giản và dễ kiểm tra thường lưu SBOM và vulnerability report thành hai artifact riêng. [Trivy SBOM](https://trivy.dev/docs/latest/supply-chain/sbom/)
+Trivy supports CycloneDX and SPDX SBOMs. With `--format cyclonedx`, Trivy generates an SBOM; this mode does not automatically include vulnerability scanning. If a CycloneDX Bill of Vulnerabilities is desired, enable the corresponding scanners. Therefore, simple and auditable workflows typically store the SBOM and vulnerability report as two separate artifacts. [Trivy SBOM](https://trivy.dev/docs/latest/supply-chain/sbom/)
 
-### 4.1. Quét dependency từ source tree
+### 4.1. Scanning Dependencies from the Source Tree
 
-Chạy scanner tại thư mục repository có lockfile:
+Run the scanner in the repository directory containing the lockfile:
 
 ~~~bash
 mkdir -p evidence
@@ -134,7 +134,7 @@ trivy fs \
   .
 ~~~
 
-Tạo SBOM riêng:
+Generate the SBOM separately:
 
 ~~~bash
 trivy fs \
@@ -143,7 +143,7 @@ trivy fs \
   .
 ~~~
 
-Nếu cần SPDX JSON:
+If SPDX JSON is needed:
 
 ~~~bash
 trivy fs \
@@ -152,18 +152,18 @@ trivy fs \
   .
 ~~~
 
-Đặt scan ở source checkout có lockfile được commit để kết quả dependency có thể tái lập. Với JavaScript, cần cân nhắc lockfile của Yarn/npm/pnpm và việc cài dependency có làm thay đổi cây package hay không. Không quét một thư mục build đã loại bỏ manifest và lockfile rồi kết luận dependency scan đầy đủ.
+Place scans on a source checkout with a committed lockfile so dependency results are reproducible. For JavaScript, account for Yarn/npm/pnpm lockfiles and whether installing dependencies alters the package tree. Do not scan a build directory stripped of manifests and lockfiles and conclude dependency scanning is complete.
 
-### 4.2. Quét container image
+### 4.2. Scanning Container Images
 
-Sau khi build và push image, lấy digest từ registry:
+After building and pushing the image, extract the digest from the registry:
 
 ~~~bash
 IMAGE=registry.example.internal/platform/orders-api
 IMAGE_DIGEST=registry.example.internal/platform/orders-api@sha256:<image-digest>
 ~~~
 
-Quét vulnerability theo digest:
+Scan vulnerabilities by digest:
 
 ~~~bash
 trivy image \
@@ -174,7 +174,7 @@ trivy image \
   "$IMAGE_DIGEST"
 ~~~
 
-Tạo SBOM của image:
+Generate the image SBOM:
 
 ~~~bash
 trivy image \
@@ -183,7 +183,7 @@ trivy image \
   "$IMAGE_DIGEST"
 ~~~
 
-Có thể tạo SPDX JSON thay cho CycloneDX:
+SPDX JSON can be generated instead of CycloneDX:
 
 ~~~bash
 trivy image \
@@ -192,11 +192,11 @@ trivy image \
   "$IMAGE_DIGEST"
 ~~~
 
-Luôn lưu IMAGE_DIGEST trong evidence. Tag như latest, main hoặc release có thể trỏ tới image khác sau lần build; digest xác định chính xác manifest đã được scan.
+Always store `IMAGE_DIGEST` in evidence. Tags like `latest`, `main`, or `release` can point to different images after later builds; the digest identifies the exact manifest scanned.
 
-### 4.3. Dùng severity để tạo policy gate
+### 4.3. Using Severity to Create a Policy Gate
 
-Scanner có thể trả kết quả thành công về mặt kỹ thuật dù phát hiện lỗ hổng. Pipeline cần một policy gate riêng:
+Scanners may exit cleanly technically even when vulnerabilities are found. Pipelines need a dedicated policy gate:
 
 ~~~bash
 trivy image \
@@ -206,58 +206,58 @@ trivy image \
   "$IMAGE_DIGEST"
 ~~~
 
-Ví dụ này trả exit code 1 khi tìm thấy finding thuộc severity được chọn. Hãy lưu JSON report trước hoặc trong một bước độc lập, để pipeline vẫn giữ được bằng chứng khi gate thất bại.
+This example returns exit code 1 when findings matching the selected severities are detected. Save the JSON report beforehand or in an independent step so the pipeline still preserves evidence when the gate fails.
 
-Không tùy tiện dùng `--ignore-unfixed` để làm sạch kết quả. Nếu policy không chặn lỗ hổng chưa có bản vá, cần lưu finding đó và quyết định rủi ro bằng exception có chủ sở hữu, ticket và ngày hết hạn.
+Do not arbitrarily pass `--ignore-unfixed` just to make results look clean. If policy does not block unpatched vulnerabilities, still record those findings and manage risk via exceptions with an owner, ticket, and expiration date.
 
-## 5. Thiết kế policy gate
+## 5. Designing the Policy Gate
 
-Một policy gate nên diễn đạt điều kiện phát hành rõ ràng. Ví dụ:
+A policy gate should express clear release criteria. Example:
 
-| Finding | Quyết định tham khảo |
+| Finding | Reference Decision |
 | --- | --- |
-| Critical có bản vá | Block release |
-| High có bản vá | Block hoặc yêu cầu security approval theo risk tier |
-| High chưa có bản vá | Tạo exception có thời hạn, mitigation và owner |
-| Medium/Low | Ghi nhận, theo dõi SLA xử lý |
-| Secret có khả năng hoạt động | Block release và xử lý secret exposure |
-| License bị cấm | Block release theo license policy |
-| Scan không hoàn tất | Không coi là PASS; dừng release hoặc yêu cầu quy trình break-glass |
+| Critical with fix available | Block release |
+| High with fix available | Block or require security approval per risk tier |
+| High without fix available | Create time-bound exception, mitigation, and owner |
+| Medium/Low | Record and track remediation SLA |
+| Potentially active secret | Block release and remediate secret exposure |
+| Prohibited license | Block release per license policy |
+| Incomplete scan | Never treat as PASS; halt release or require break-glass procedure |
 
-Các ngưỡng trong bảng là ví dụ chính sách tổ chức, không phải mặc định của Trivy hay Backstage. Security team cần định nghĩa severity, exploitability, reachability, môi trường triển khai và SLA phù hợp.
+Thresholds in this table are organizational policy examples, not defaults of Trivy or Backstage. Security teams should define severity, exploitability, reachability, deployment environments, and SLAs appropriately.
 
-### 5.1. Exception phải có thời hạn
+### 5.1. Exceptions Must Be Time-Bound
 
-Một exception hợp lệ nên lưu:
+A valid exception should record:
 
-- Finding ID hoặc CVE.
-- Package, version và image digest bị ảnh hưởng.
-- Lý do chấp nhận rủi ro.
-- Mitigation hoặc kế hoạch khắc phục.
-- Người chịu trách nhiệm và người phê duyệt.
-- Ticket tham chiếu.
-- Ngày phê duyệt và ngày hết hạn.
-- Phạm vi môi trường được áp dụng.
+- Finding ID or CVE.
+- Affected package, version, and image digest.
+- Rationale for accepting the risk.
+- Mitigation or remediation plan.
+- Responsible owner and approver.
+- Reference ticket.
+- Approval date and expiration date.
+- Applicable environment scope.
 
-Không dùng file ignore không có owner hoặc ngày hết hạn như cơ chế miễn trừ vĩnh viễn. Pipeline cần kiểm tra exception hết hạn và tự động đưa finding trở lại trạng thái block.
+Do not use an ignore file lacking owners or expiration dates as a permanent exemption mechanism. Pipelines must check expired exceptions and automatically return those findings to blocking status.
 
-### 5.2. Scan thất bại khác với scan không tìm thấy lỗ hổng
+### 5.2. Failed Scans Differ from Clean Scans
 
-Phân biệt các kết quả:
+Distinguish outcomes:
 
-| Kết quả | Diễn giải |
+| Outcome | Interpretation |
 | --- | --- |
-| PASS | Scanner chạy hoàn tất và policy không có finding bị chặn |
-| FAIL | Scanner chạy hoàn tất nhưng có finding vi phạm policy |
-| ERROR | Scanner không chạy hoàn tất, thiếu database hoặc gặp lỗi kỹ thuật |
-| EXEMPTED | Finding cụ thể được exception hợp lệ bao phủ |
-| STALE | Evidence quá cũ so với policy hoặc image đang triển khai |
+| PASS | Scanner completed and policy found no blocking findings |
+| FAIL | Scanner completed and found findings violating policy |
+| ERROR | Scanner did not complete, lacked database, or hit a technical error |
+| EXEMPTED | Specific finding is covered by a valid exception |
+| STALE | Evidence is too old relative to policy or the currently deployed image |
 
-Không đổi ERROR thành PASS. Khi scanner không thể tải vulnerability database hoặc không đọc được image, không có cơ sở để kết luận artifact an toàn.
+Never turn `ERROR` into `PASS`. When a scanner fails to download the vulnerability database or read the image, there is no basis to conclude the artifact is safe.
 
-## 6. Lưu evidence sau mỗi lần scan
+## 6. Storing Evidence After Each Scan
 
-Một lần scan nên tạo một thư mục evidence có định danh duy nhất:
+Each scan run should create a uniquely identified evidence directory:
 
 ~~~text
 evidence/
@@ -270,7 +270,7 @@ evidence/
 └── scan-predicate.json
 ~~~
 
-Không ghi đè report của lần chạy trước. Tạo path theo repository, commit SHA, workflow run ID và image digest. Ví dụ:
+Never overwrite reports from prior runs. Structure paths by repository, commit SHA, workflow run ID, and image digest. Example:
 
 ~~~text
 security-evidence/
@@ -285,15 +285,15 @@ security-evidence/
                 └── scan-summary.json
 ~~~
 
-Sau khi tạo report và SBOM, tính checksum để lưu cùng evidence:
+After generating reports and SBOMs, compute checksums to store alongside evidence:
 
 ~~~bash
 sha256sum evidence/*.json > evidence/checksums.txt
 ~~~
 
-### 6.1. Artifact của CI phù hợp để debug
+### 6.1. CI Artifacts Are Useful for Debugging
 
-GitHub Actions có thể upload report thành workflow artifact:
+GitHub Actions can upload reports as workflow artifacts:
 
 ~~~yaml
 - name: Upload scan evidence
@@ -306,34 +306,34 @@ GitHub Actions có thể upload report thành workflow artifact:
     retention-days: 30
 ~~~
 
-Artifact của CI thuận tiện cho developer tải report từ run. Tuy nhiên, retention có thể hết hạn; khi workflow run bị xóa, artifact liên quan cũng bị xóa. Vì vậy, không nên xem workflow artifact là kho lưu trữ compliance dài hạn duy nhất. [GitHub Actions — Removing workflow artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/remove-workflow-artifacts)
+CI artifacts are convenient for developers downloading reports from a run. However, retention can expire; when a workflow run is deleted, associated artifacts are also deleted. Therefore, workflow artifacts should not be treated as the sole long-term compliance store. [GitHub Actions — Removing workflow artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/remove-workflow-artifacts)
 
-### 6.2. Dùng object storage hoặc OCI registry cho evidence dài hạn
+### 6.2. Using Object Storage or an OCI Registry for Long-Term Evidence
 
-Với evidence cần truy xuất sau nhiều tháng hoặc nhiều năm, dùng kho lưu trữ do tổ chức quản lý:
+For evidence requiring retrieval months or years later, use organization-managed storage:
 
-- Object storage có versioning, retention policy và object lock nếu cần.
-- OCI registry lưu image và các attestation gắn với image.
-- Evidence service/database làm index cho metadata, checksum và URI.
-- Backup và replication theo yêu cầu khôi phục của tổ chức.
+- Object storage with versioning, retention policies, and object lock if needed.
+- OCI registries storing images and image-attached attestations.
+- An evidence service/database indexing metadata, checksums, and URIs.
+- Backup and replication aligned with organizational recovery requirements.
 
-Áp dụng các kiểm soát:
+Apply controls:
 
-1. Bật encryption at rest và TLS khi truyền.
-2. Giới hạn quyền ghi, đọc, xóa theo role.
-3. Bật immutable retention hoặc object lock cho loại bằng chứng cần bảo toàn.
-4. Ghi audit log cho upload, download, delete và policy override.
-5. Không cho pipeline thông thường xóa evidence của pipeline khác.
-6. Tạo checksum để phát hiện thay đổi nội dung.
-7. Xác định thời hạn lưu theo quy định bảo mật và compliance.
+1. Enable encryption at rest and TLS in transit.
+2. Restrict write, read, and delete permissions by role.
+3. Enable immutable retention or object lock for evidence that must be preserved.
+4. Record audit logs for uploads, downloads, deletions, and policy overrides.
+5. Prevent regular pipelines from deleting evidence created by other pipelines.
+6. Generate checksums to detect content tampering.
+7. Define retention periods according to security and compliance regulations.
 
-Không lưu token, password, private key hoặc nội dung secret trong scan report. Nếu scanner vô tình phát hiện secret, cần hạn chế quyền truy cập report và xử lý secret bị lộ như một security incident.
+Never store tokens, passwords, private keys, or secret contents inside scan reports. If a scanner accidentally detects a secret, restrict access to the report and handle the exposed secret as a security incident.
 
-## 7. Gắn attestation với image digest
+## 7. Attaching Attestations to Image Digests
 
-Sau khi scan, pipeline có thể tạo predicate mô tả kết quả và dùng Sigstore Cosign để ký attestation cho image.
+After scanning, the pipeline can generate a predicate describing results and use Sigstore Cosign to sign an attestation for the image.
 
-Ví dụ predicate:
+Example predicate:
 
 ~~~json
 {
@@ -357,14 +357,14 @@ Ví dụ predicate:
 }
 ~~~
 
-Tính checksum report và SBOM:
+Compute report and SBOM checksums:
 
 ~~~bash
 sha256sum evidence/image-scan.json
 sha256sum evidence/image-sbom.cdx.json
 ~~~
 
-Ký attestation bằng key được quản lý trong KMS hoặc signing identity của CI:
+Sign the attestation using a KMS-managed key or CI signing identity:
 
 ~~~bash
 cosign attest \
@@ -374,7 +374,7 @@ cosign attest \
   "$IMAGE_DIGEST"
 ~~~
 
-Xác minh attestation:
+Verify the attestation:
 
 ~~~bash
 cosign verify-attestation \
@@ -383,25 +383,25 @@ cosign verify-attestation \
   "$IMAGE_DIGEST"
 ~~~
 
-Ví dụ dùng key trong KMS để minh họa. Trong môi trường thực tế, chọn keyless signing/OIDC hoặc KMS theo nền tảng CI và quy trình quản lý khóa. Xác minh phải kiểm tra đúng image digest, signer identity, issuer hoặc public key tin cậy và predicate type.
+The example illustrates using a KMS key. In practice, choose keyless signing/OIDC or KMS based on your CI platform and key management practices. Verification must validate the exact image digest, signer identity, trusted issuer or public key, and predicate type.
 
-Attestation chỉ chứng minh tuyên bố được ký bởi identity tương ứng và gắn với subject. Consumer vẫn phải kiểm tra policy, thời điểm scan, scanner version, report checksum và trạng thái exception. [Cosign attest](https://github.com/sigstore/cosign/blob/main/doc/cosign_attest.md) · [Cosign verify-attestation](https://github.com/sigstore/cosign/blob/main/doc/cosign_verify-attestation.md)
+An attestation only proves the statement was signed by the corresponding identity and bound to the subject. Consumers must still inspect the policy, scan timestamp, scanner version, report checksums, and exception status. [Cosign attest](https://github.com/sigstore/cosign/blob/main/doc/cosign_attest.md) · [Cosign verify-attestation](https://github.com/sigstore/cosign/blob/main/doc/cosign_verify-attestation.md)
 
-### 7.1. Phân biệt provenance và scan attestation
+### 7.1. Distinguishing Provenance and Scan Attestations
 
-- Build provenance mô tả nguồn và quy trình tạo artifact.
-- Scan attestation mô tả kết quả một bước kiểm tra trên artifact.
-- SBOM là danh sách component của subject.
+- Build provenance describes the source and process that produced an artifact.
+- A scan attestation describes the outcome of a verification step run against an artifact.
+- An SBOM is the component inventory of a subject.
 
-Một image có build provenance hợp lệ vẫn có thể chứa lỗ hổng. Một scan attestation PASS cũng không chứng minh image được build từ source đáng tin cậy nếu provenance không được xác minh.
+An image with valid build provenance can still contain vulnerabilities. A PASS scan attestation likewise does not prove an image was built from trusted source if provenance is unverified.
 
-Nếu dùng GitHub Actions, có thể dùng artifact attestations để tạo build provenance cho binary hoặc container image. Khi verify image, dùng image reference có digest và xác nhận repository/identity phù hợp. [GitHub Artifact Attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
+If using GitHub Actions, artifact attestations can generate build provenance for binaries or container images. When verifying images, use digest-based references and confirm the matching repository/identity. [GitHub Artifact Attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
-## 8. Liên kết evidence với Software Catalog
+## 8. Linking Evidence to the Software Catalog
 
-Catalog entity là nơi developer tìm service và owner. metadata.annotations phù hợp để lưu tham chiếu đến hệ thống ngoài, chẳng hạn dashboard scan hoặc evidence endpoint.
+Catalog entities are where developers look up services and owners. `metadata.annotations` is suited for storing references to external systems such as scan dashboards or evidence endpoints.
 
-Ví dụ catalog-info.yaml:
+Example `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -419,38 +419,38 @@ spec:
   owner: group:default/payments-platform
 ~~~
 
-Annotations là metadata dạng string và có thể được dùng để tham chiếu hệ thống bên ngoài. Prefix backstage.io/ dành riêng cho Backstage core; hãy dùng domain namespace do tổ chức sở hữu cho annotation tùy chỉnh. [Catalog Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
+Annotations are string metadata usable for referencing external systems. The `backstage.io/` prefix is reserved for Backstage core; use an organization-owned domain namespace for custom annotations. [Catalog Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 
-### 8.1. Không lưu toàn bộ report trong annotation
+### 8.1. Do Not Store Full Reports in Annotations
 
-Không nhúng JSON vulnerability report hoặc SBOM lớn vào catalog-info.yaml. Cách đó làm descriptor khó review, tạo thay đổi liên tục và biến metadata Catalog thành kho evidence.
+Do not embed large JSON vulnerability reports or SBOMs inside `catalog-info.yaml`. Doing so makes descriptors hard to review, creates constant churn, and turns Catalog metadata into an evidence store.
 
-Chỉ lưu liên kết ổn định hoặc định danh cần thiết:
+Store only stable links or necessary identifiers:
 
-- URL của security dashboard cho Component.
-- Evidence API hoặc evidence service reference.
-- Format SBOM mặc định.
-- Tùy chọn policy profile nếu tổ chức cần hiển thị.
+- URL of the security dashboard for the Component.
+- Evidence API or evidence service reference.
+- Default SBOM format.
+- Optional policy profile if the organization wants it displayed.
 
-Report đầy đủ, checksum, attestation và lịch sử các lần scan nằm trong evidence store. Backstage đọc dữ liệu tổng hợp từ evidence service hoặc plugin backend.
+Full reports, checksums, attestations, and scan histories belong in the evidence store. Backstage reads aggregated data from an evidence service or backend plugin.
 
-### 8.2. Không tự động sửa catalog-info.yaml mỗi lần scan
+### 8.2. Do Not Automatically Modify catalog-info.yaml on Every Scan
 
-Nếu CI commit cập nhật catalog-info.yaml sau mỗi lần scan, repository sẽ nhận nhiều thay đổi metadata không phục vụ source code. Điều này có thể tạo vòng lặp CI, conflict với thay đổi của developer và làm lịch sử Git khó đọc.
+If CI commits updates to `catalog-info.yaml` after every scan, the repository receives frequent metadata commits unrelated to source changes. This can trigger CI loops, cause conflicts with developer changes, and clutter Git history.
 
-Ưu tiên:
+Prefer:
 
-1. Giữ annotation tham chiếu ổn định trong source control.
-2. Gửi kết quả scan tới evidence service qua API đã xác thực.
-3. Lưu lịch sử scan trong evidence store.
-4. Frontend plugin tra cứu evidence theo entity reference hoặc image digest.
-5. Chỉ cập nhật Catalog metadata khi có thay đổi thực sự về inventory hoặc ownership.
+1. Keep stable reference annotations in source control.
+2. Submit scan results to an evidence service via an authenticated API.
+3. Store scan history in the evidence store.
+4. Have the frontend plugin query evidence by entity reference or image digest.
+5. Update Catalog metadata only when inventory or ownership genuinely changes.
 
-Nếu tổ chức dùng Entity Provider để đồng bộ metadata tự động, provider phải xác thực nguồn dữ liệu, giới hạn field được phép cập nhật và không ghi đè metadata do người sở hữu quản lý.
+If an organization uses an Entity Provider to synchronize metadata automatically, the provider must authenticate data sources, restrict updatable fields, and never overwrite owner-managed metadata.
 
-## 9. Hiển thị scan status trong Backstage
+## 9. Displaying Scan Status in Backstage
 
-Backstage có thể tích hợp bằng dashboard hoặc plugin riêng:
+Backstage can integrate via a dashboard or dedicated plugin:
 
 ~~~mermaid
 sequenceDiagram
@@ -469,62 +469,62 @@ sequenceDiagram
     UI-->>CAT: Render scan status on entity page
 ~~~
 
-Plugin có thể hiển thị:
+The plugin can display:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Last scan | Thời điểm scan hoàn tất gần nhất |
-| Source commit | Commit đã được kiểm tra |
-| Image digest | Image chính xác đã được kiểm tra |
-| Scanner | Tên và phiên bản scanner |
-| Vulnerabilities | Số lượng Critical, High, Medium, Low |
-| Policy result | PASS, FAIL, ERROR hoặc STALE |
-| SBOM | Link tới SBOM |
-| Report | Link tới vulnerability report |
-| Attestation | Link hoặc trạng thái verify |
-| Exception | Ticket, owner và ngày hết hạn nếu có |
+| Last scan | Completion timestamp of the latest scan |
+| Source commit | Commit that was verified |
+| Image digest | Exact image that was verified |
+| Scanner | Scanner name and version |
+| Vulnerabilities | Counts of Critical, High, Medium, Low |
+| Policy result | PASS, FAIL, ERROR, or STALE |
+| SBOM | Link to the SBOM |
+| Report | Link to the vulnerability report |
+| Attestation | Verification link or status |
+| Exception | Ticket, owner, and expiration date if present |
 
-Không hiển thị PASS nếu dữ liệu quá cũ hoặc image digest đang deploy không khớp digest trong evidence. UI nên phân biệt:
+Never show `PASS` if data is stale or the deployed image digest does not match the digest in the evidence. The UI should distinguish:
 
-- PASS: evidence hợp lệ và policy đạt.
-- FAIL: policy có finding bị chặn.
-- ERROR: scan hoặc upload evidence không hoàn tất.
-- STALE: evidence không còn tương ứng với artifact hoặc policy hiện tại.
-- UNKNOWN: chưa có bằng chứng.
+- `PASS`: evidence is valid and policy passed.
+- `FAIL`: policy detected blocking findings.
+- `ERROR`: scan or evidence upload did not complete.
+- `STALE`: evidence no longer matches the current artifact or policy.
+- `UNKNOWN`: no evidence available yet.
 
-## 10. Nhận kết quả CI/CD an toàn
+## 10. Receiving CI/CD Results Securely
 
-Nếu pipeline gửi webhook tới Backstage hoặc evidence service, endpoint cần xác minh caller và nội dung.
+If pipelines send webhooks to Backstage or an evidence service, endpoints must verify callers and payloads.
 
-### 10.1. Xác thực webhook
+### 10.1. Authenticating Webhooks
 
-- Ưu tiên OIDC workload identity hoặc chữ ký webhook có secret được quản lý.
-- Kiểm tra issuer, audience, repository, workflow identity và environment.
-- Không tin các field status, imageDigest hoặc reportUrl chỉ vì chúng đến trong JSON body.
-- Kiểm tra repository và entity reference có nằm trong mapping đã đăng ký.
-- Dùng request ID hoặc workflow run ID để xử lý idempotency.
-- Chống replay bằng timestamp, nonce hoặc run attempt.
-- Giới hạn payload size và thời gian xử lý.
+- Prefer OIDC workload identity or webhook signatures backed by managed secrets.
+- Validate issuer, audience, repository, workflow identity, and environment.
+- Never trust `status`, `imageDigest`, or `reportUrl` fields merely because they arrive in a JSON body.
+- Verify the repository and entity reference exist in registered mappings.
+- Use request IDs or workflow run IDs to handle idempotency.
+- Prevent replay using timestamps, nonces, or run attempts.
+- Bound payload size and processing timeouts.
 
-Không dùng endpoint công khai cho phép bất kỳ caller nào gửi status PASS để cập nhật Catalog. Kết quả phải được xác minh bằng identity của CI và đối chiếu với artifact thực tế.
+Never expose a public endpoint allowing arbitrary callers to post `PASS` status to update the Catalog. Results must be verified via CI identity and reconciled against actual artifacts.
 
-### 10.2. Kiểm tra subject và digest
+### 10.2. Validating Subjects and Digests
 
-Khi nhận kết quả:
+When receiving results:
 
-1. Xác minh image repository thuộc namespace được phép.
-2. Xác minh digest có định dạng hợp lệ và tồn tại trong registry.
-3. Đối chiếu source commit với workflow run.
-4. Xác minh checksum của report và SBOM.
-5. Xác minh attestation signer và subject digest.
-6. Kiểm tra policy version và thời điểm scan.
-7. Lưu evidence record theo định danh duy nhất.
+1. Verify the image repository belongs to an allowed namespace.
+2. Verify the digest is well-formed and exists in the registry.
+3. Cross-check the source commit against the workflow run.
+4. Verify checksums of reports and SBOMs.
+5. Verify the attestation signer and subject digest.
+6. Verify policy version and scan timestamp.
+7. Save the evidence record under a unique identifier.
 
-Nếu report URI trỏ tới host do caller kiểm soát, backend không nên tự động fetch URL đó. Hãy dùng object key hoặc storage reference do server quản lý để tránh SSRF.
+If a report URI points to a caller-controlled host, the backend should not automatically fetch that URL. Use server-managed object keys or storage references to prevent SSRF.
 
-## 11. Mô hình evidence record
+## 11. Evidence Record Model
 
-Một evidence service có thể lưu record chuẩn hóa như sau:
+An evidence service can store normalized records such as:
 
 ~~~json
 {
@@ -566,19 +566,19 @@ Một evidence service có thể lưu record chuẩn hóa như sau:
 }
 ~~~
 
-Đây là schema minh họa, không phải API contract có sẵn của Backstage. Tổ chức cần version hóa schema, xác định field bắt buộc và quy tắc migration. Không đưa secret hoặc raw credential vào record.
+This is an illustrative schema, not a built-in Backstage API contract. Organizations should version schemas, define required fields, and establish migration rules. Never include secrets or raw credentials in records.
 
-## 12. Tích hợp với Software Templates
+## 12. Integrating with Software Templates
 
-Software Templates giúp tạo Component mới với cấu hình CI/CD nhất quán. Template có thể tạo:
+Software Templates help scaffold new Components with consistent CI/CD setups. Templates can generate:
 
-- catalog-info.yaml với owner và evidence dashboard annotation.
-- Workflow CI có dependency scan và image scan.
-- SBOM generation và evidence upload.
-- Policy gate theo security profile của tổ chức.
-- TechDocs hướng dẫn xử lý vulnerability và exception.
+- `catalog-info.yaml` with owner and evidence dashboard annotations.
+- CI workflows containing dependency scanning and image scanning.
+- SBOM generation and evidence upload.
+- Policy gates matching the organization's security profile.
+- TechDocs explaining vulnerability and exception handling.
 
-Ví dụ phần catalog descriptor được tạo trong skeleton:
+Example catalog descriptor section generated in a skeleton:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -594,22 +594,22 @@ spec:
   owner: group:default/payments-platform
 ~~~
 
-Template nên lấy owner, repository và security profile từ input có validation. Không cho người dùng truyền shell command tùy ý, secret value hoặc target registry không được duyệt.
+Templates should accept owner, repository, and security profile from validated inputs. Never allow users to pass arbitrary shell commands, secret values, or unapproved target registries.
 
-Nếu cần custom Scaffolder action để đăng ký Component vào evidence service, hãy tạo action có input schema, output rõ ràng và quyền tối thiểu. Backstage khuyến nghị đặt action ID theo camelCase và có thể namespace theo tổ chức. [Software Templates](https://backstage.io/docs/features/software-templates/) · [Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/)
+If a custom Scaffolder action is needed to register Components in the evidence service, build an action with an input schema, clear outputs, and least-privilege permissions. Backstage recommends camelCase action IDs and optional organization namespacing. [Software Templates](https://backstage.io/docs/features/software-templates/) · [Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/)
 
-## 13. Kết hợp TechDocs để lưu quy trình xử lý
+## 13. Combining TechDocs to Store Remediation Procedures
 
-TechDocs phù hợp để lưu tài liệu do team sở hữu:
+TechDocs is suited for storing team-owned documentation:
 
-- Security scanning policy.
-- Hướng dẫn đọc SBOM.
-- Quy trình xử lý CVE.
-- Quy tắc exception và phê duyệt.
-- Cách xác minh image signature và attestation.
-- SLA xử lý Critical/High vulnerabilities.
+- Security scanning policies.
+- Guides for reading SBOMs.
+- CVE remediation workflows.
+- Exception and approval rules.
+- Instructions for verifying image signatures and attestations.
+- SLAs for resolving Critical/High vulnerabilities.
 
-Ví dụ catalog-info.yaml có annotation TechDocs:
+Example `catalog-info.yaml` with a TechDocs annotation:
 
 ~~~yaml
 metadata:
@@ -617,13 +617,13 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-CI có thể build và publish TechDocs vào cloud storage. Với mô hình external builder, Backstage đọc nội dung đã được CI tạo và publish; điều này giúp quá trình build docs tách khỏi request runtime. [TechDocs CI/CD](https://backstage.io/docs/features/techdocs/configuring-ci-cd/)
+CI can build and publish TechDocs to cloud storage. With the external builder model, Backstage reads documentation already generated and published by CI; this decouples docs building from runtime requests. [TechDocs CI/CD](https://backstage.io/docs/features/techdocs/configuring-ci-cd/)
 
-TechDocs lưu quy trình và hướng dẫn. Nó không thay thế evidence store chứa report và attestation của từng lần scan.
+TechDocs stores processes and guidance. It does not replace the evidence store holding reports and attestations for individual scan runs.
 
-## 14. Ví dụ pipeline GitHub Actions
+## 14. GitHub Actions Pipeline Example
 
-Ví dụ dưới đây minh họa luồng source scan, SBOM và upload artifact. Trong production, cần thêm bước push image, resolve digest, ký attestation và upload vào evidence store dài hạn.
+The example below illustrates source scanning, SBOM generation, and artifact upload. In production, add steps to push the image, resolve the digest, sign attestations, and upload to a long-term evidence store.
 
 ~~~yaml
 name: security-scan
@@ -699,135 +699,135 @@ jobs:
           test "$(cat evidence/dependency-scan.exit)" = "0"
 ~~~
 
-Lưu ý:
+Notes:
 
-- set +e cho phép bước scan ghi report và xuất exit code để các bước evidence vẫn chạy.
-- Workflow ghi exit code vào file evidence trước khi kết thúc scan step; gate đọc file đó sau bước upload.
-- Upload artifact dùng if: always() để giữ report khi scan gate thất bại.
-- Workflow ví dụ chỉ minh họa source/dependency scan; image scan phải chạy sau build và push.
-- Trong production, upload evidence vào object storage/OCI registry có retention phù hợp, không chỉ dựa vào workflow artifact.
-- Ví dụ pin setup-trivy theo commit SHA và chỉ định Trivy version. Hãy review và pin các action còn lại theo commit SHA trong môi trường yêu cầu supply-chain hardening nghiêm ngặt.
+- `set +e` allows the scan step to write its report and emit its exit code so subsequent evidence steps still execute.
+- The workflow writes the exit code to an evidence file before exiting the scan step; the gate reads that file after upload.
+- Artifact upload uses `if: always()` to preserve reports even when the scan gate fails.
+- The example workflow only illustrates source/dependency scanning; image scanning must run after build and push.
+- In production, upload evidence to object storage/an OCI registry with appropriate retention rather than relying solely on workflow artifacts.
+- The example pins `setup-trivy` by commit SHA and specifies a Trivy version. Review and pin remaining actions by commit SHA in environments requiring strict supply-chain hardening.
 
-Trivy hỗ trợ --format json, --format cyclonedx, --format spdx và --exit-code để tích hợp với policy gate. [Trivy filesystem CLI](https://trivy.dev/docs/latest/guide/references/configuration/cli/trivy_filesystem/) · [Trivy reporting](https://trivy.dev/docs/latest/guide/configuration/reporting/)
+Trivy supports `--format json`, `--format cyclonedx`, `--format spdx`, and `--exit-code` for policy gate integration. [Trivy filesystem CLI](https://trivy.dev/docs/latest/guide/references/configuration/cli/trivy_filesystem/) · [Trivy reporting](https://trivy.dev/docs/latest/guide/configuration/reporting/)
 
-## 15. Lỗi thường gặp và cách khắc phục
+## 15. Common Errors and Remediation
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Scan không tìm thấy dependency | Thiếu lockfile hoặc chạy sai thư mục | Kiểm tra source checkout và package manifests |
-| Image scan dùng nhầm tag | Tag bị ghi đè sau build | Resolve digest từ registry và scan digest |
-| Không có SBOM sau khi scan | Chỉ chạy vulnerability scan, chưa chạy SBOM command | Tạo SBOM riêng bằng --format cyclonedx hoặc spdx-json |
-| CycloneDX không có vulnerability findings | Dùng chế độ SBOM mặc định | Lưu vulnerability report riêng hoặc bật scanner tương ứng |
-| Pipeline fail và mất report | Upload artifact bị skip sau bước scan lỗi | Dùng if: always()/finally và tách gate ra cuối |
-| Report bị ghi đè | Dùng cùng object key hoặc file name cho nhiều run | Partition theo commit, run ID và digest |
-| Evidence không khớp image đang deploy | Lưu tag thay vì digest | Đối chiếu digest trong deployment manifest với evidence |
-| Catalog luôn hiển thị kết quả cũ | Chỉ lưu annotation tĩnh hoặc pipeline không cập nhật evidence index | Dùng evidence service/plugin và đánh dấu stale |
-| Pipeline gửi được trạng thái PASS giả | Webhook không xác thực hoặc không kiểm tra signer | Xác minh OIDC/signature, repository, workflow và digest |
-| Evidence store bị xóa ngoài ý muốn | Thiếu retention lock hoặc quyền delete quá rộng | Bật versioning/object lock và tách quyền xóa |
-| Attestation verify thất bại | Subject digest, signer identity hoặc key không khớp | Kiểm tra image digest, issuer, certificate và predicate type |
-| Scan ERROR bị coi là PASS | Pipeline không phân biệt scanner failure với zero findings | Dùng trạng thái ERROR và fail closed theo release policy |
-| Exception tồn tại vô thời hạn | Không có expiry hoặc owner | Bắt buộc ticket, approver, owner và ngày hết hạn |
+| Scan finds no dependencies | Missing lockfile or run in wrong directory | Verify source checkout and package manifests |
+| Image scan targets wrong tag | Tag overwritten after build | Resolve digest from registry and scan digest |
+| No SBOM after scan | Ran only vulnerability scan without SBOM command | Generate SBOM separately via --format cyclonedx or spdx-json |
+| CycloneDX lacks vulnerability findings | Using default SBOM mode | Store vulnerability report separately or enable corresponding scanners |
+| Pipeline fails and loses reports | Upload artifact skipped after failing scan step | Use if: always()/finally and place gate at the end |
+| Reports overwritten | Same object key or filename reused across runs | Partition by commit, run ID, and digest |
+| Evidence mismatches deployed image | Stored tag instead of digest | Cross-check digest in deployment manifest against evidence |
+| Catalog always shows stale results | Only static annotations stored or pipeline fails to update evidence index | Use evidence service/plugin and mark stale |
+| Pipeline posts fake PASS status | Unauthenticated webhook or missing signer check | Verify OIDC/signatures, repository, workflow, and digest |
+| Evidence store accidentally deleted | Missing retention lock or overly broad delete permissions | Enable versioning/object lock and separate delete rights |
+| Attestation verification fails | Subject digest, signer identity, or key mismatch | Verify image digest, issuer, certificate, and predicate type |
+| Scan ERROR treated as PASS | Pipeline fails to distinguish scanner failure from zero findings | Track ERROR state and fail closed per release policy |
+| Exceptions persist indefinitely | Missing expiry or owner | Require ticket, approver, owner, and expiration date |
 
-## 16. Checklist evidence trước khi phát hành
+## 16. Pre-Release Evidence Checklist
 
-Trước khi deploy image, xác nhận:
+Before deploying an image, confirm:
 
-- [ ] Dependency scan chạy trên source commit đúng.
-- [ ] Image scan chạy trên image digest bất biến.
-- [ ] SBOM được tạo ở định dạng đã thống nhất.
-- [ ] Vulnerability report được lưu riêng với SBOM.
-- [ ] Scanner version và vulnerability database timestamp được ghi lại.
-- [ ] Policy gate phân biệt PASS, FAIL và ERROR.
-- [ ] Exception có owner, ticket và expiry.
-- [ ] Report và SBOM có checksum.
-- [ ] Evidence được upload dù scan thất bại.
-- [ ] Evidence store có retention, encryption và access control.
-- [ ] Attestation gắn đúng image digest và signer identity được xác minh.
-- [ ] Backstage Catalog có liên kết tới evidence dashboard.
-- [ ] Security plugin hiển thị đúng image digest đang triển khai.
-- [ ] Pipeline chỉ deploy digest đã qua policy gate.
+- [ ] Dependency scan ran on the exact source commit.
+- [ ] Image scan ran on the immutable image digest.
+- [ ] SBOM was generated in the agreed format.
+- [ ] Vulnerability report is stored separately from the SBOM.
+- [ ] Scanner version and vulnerability database timestamp are recorded.
+- [ ] Policy gate distinguishes PASS, FAIL, and ERROR.
+- [ ] Exceptions have an owner, ticket, and expiration.
+- [ ] Reports and SBOMs have checksums.
+- [ ] Evidence is uploaded even when the scan fails.
+- [ ] Evidence store enforces retention, encryption, and access controls.
+- [ ] Attestation binds the exact image digest and signer identity is verified.
+- [ ] Backstage Catalog links to the evidence dashboard.
+- [ ] Security plugin displays the exact image digest being deployed.
+- [ ] Pipeline only deploys digests that passed the policy gate.
 
-## 17. Quy trình triển khai tham khảo
+## 17. Reference Implementation Workflow
 
-1. **Chuẩn hóa Component:** xác định entity reference, owner, repository và annotation evidence URL.
-2. **Chuẩn hóa scanner:** chọn Trivy hoặc scanner khác, thống nhất output format và policy profile.
-3. **Quét source:** scan lockfile/source tree và tạo SBOM dependency.
-4. **Build image:** tạo image từ commit đã kiểm tra và push vào registry.
-5. **Resolve digest:** lấy image digest thực tế sau push.
-6. **Quét image:** tạo vulnerability report và image SBOM theo digest.
-7. **Đánh giá policy:** phân loại PASS, FAIL, ERROR hoặc EXEMPTED.
-8. **Lưu evidence:** upload report, SBOM, summary và checksums vào storage có retention.
-9. **Ký attestation:** liên kết kết quả scan với image digest và signer identity.
-10. **Cập nhật Backstage:** gửi metadata đã xác minh tới evidence service để Catalog UI tra cứu.
-11. **Deploy:** chỉ triển khai digest được policy chấp nhận và xác minh attestation.
-12. **Theo dõi:** chạy rescan định kỳ khi vulnerability database cập nhật và đánh dấu evidence cũ là STALE.
+1. **Standardize Components:** define entity references, owners, repositories, and evidence URL annotations.
+2. **Standardize scanners:** select Trivy or another scanner, unify output formats, and define policy profiles.
+3. **Scan source:** scan lockfiles/source trees and generate dependency SBOMs.
+4. **Build image:** build the image from verified commits and push to the registry.
+5. **Resolve digest:** capture the actual image digest after push.
+6. **Scan image:** generate the vulnerability report and image SBOM by digest.
+7. **Evaluate policy:** classify PASS, FAIL, ERROR, or EXEMPTED.
+8. **Store evidence:** upload reports, SBOMs, summaries, and checksums to retention-enabled storage.
+9. **Sign attestation:** bind scan outcomes to the image digest and signer identity.
+10. **Update Backstage:** send verified metadata to the evidence service for Catalog UI queries.
+11. **Deploy:** deploy only policy-approved digests with verified attestations.
+12. **Monitor:** run periodic rescans when vulnerability databases update and mark outdated evidence as STALE.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài tập A — Quét dependency và tạo SBOM
+### Exercise A — Scanning Dependencies and Generating an SBOM
 
-Một repository Node.js có lockfile được commit.
+A Node.js repository has a committed lockfile.
 
-Yêu cầu:
+Requirements:
 
-1. Chạy `trivy fs` để tạo dependency vulnerability report JSON.
-2. Tạo SBOM CycloneDX.
-3. Ghi lại commit SHA, scanner version và thời điểm scan.
-4. Giải thích vì sao SBOM không thay thế vulnerability report.
+1. Run `trivy fs` to produce a JSON dependency vulnerability report.
+2. Generate a CycloneDX SBOM.
+3. Record the commit SHA, scanner version, and scan timestamp.
+4. Explain why an SBOM does not replace a vulnerability report.
 
-### Bài tập B — Quét image theo digest
+### Exercise B — Scanning Images by Digest
 
-Pipeline build image `orders-api` và push vào registry.
+A pipeline builds the `orders-api` image and pushes it to a registry.
 
-Yêu cầu:
+Requirements:
 
-1. Lấy digest từ registry sau khi push.
-2. Scan image theo digest.
-3. Tạo SBOM image.
-4. Đặt policy gate cho Critical và High findings.
-5. Giải thích vì sao tag `latest` không đủ để xác định artifact.
+1. Retrieve the digest from the registry after pushing.
+2. Scan the image by digest.
+3. Generate an image SBOM.
+4. Configure a policy gate for Critical and High findings.
+5. Explain why the `latest` tag is insufficient to identify an artifact.
 
-### Bài tập C — Lưu evidence dù policy thất bại
+### Exercise C — Saving Evidence Even When Policy Fails
 
-Scanner tìm thấy một Critical vulnerability và trả exit code khác 0.
+The scanner finds a Critical vulnerability and exits non-zero.
 
-Yêu cầu:
+Requirements:
 
-1. Tách scan step khỏi policy gate.
-2. Bảo đảm upload report bằng always() hoặc finally.
-3. Lưu SBOM, report, checksum và summary.
-4. Chỉ fail release sau khi evidence đã được lưu.
+1. Separate the scan step from the policy gate.
+2. Ensure report upload runs via `always()` or `finally`.
+3. Save the SBOM, report, checksums, and summary.
+4. Fail the release only after evidence has been persisted.
 
-### Bài tập D — Ký và xác minh scan attestation
+### Exercise D — Signing and Verifying Scan Attestations
 
-Image đã được scan và evidence đã được upload.
+The image has been scanned and evidence uploaded.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo predicate chứa scanner, result, report URI và checksum.
-2. Ký attestation cho image digest.
-3. Verify attestation bằng key hoặc identity được tin cậy.
-4. Giải thích sự khác nhau giữa scan attestation và build provenance.
+1. Create a predicate containing scanner, result, report URI, and checksums.
+2. Sign an attestation for the image digest.
+3. Verify the attestation using a trusted key or identity.
+4. Explain the difference between a scan attestation and build provenance.
 
-### Bài tập E — Hiển thị evidence trong Backstage
+### Exercise E — Surfacing Evidence in Backstage
 
-Software Catalog có entity `component:default/orders-api`.
+The Software Catalog contains the `component:default/orders-api` entity.
 
-Yêu cầu:
+Requirements:
 
-1. Thêm annotation trỏ tới security dashboard.
-2. Thiết kế evidence record với commit SHA, image digest và report URI.
-3. Mô tả cách CI xác thực khi gửi kết quả tới evidence service.
-4. Thiết kế UI hiển thị PASS, FAIL, ERROR và STALE.
-5. Giải thích vì sao không lưu toàn bộ report trong `catalog-info.yaml`.
+1. Add an annotation pointing to the security dashboard.
+2. Design an evidence record with commit SHA, image digest, and report URI.
+3. Describe how CI authenticates when submitting results to the evidence service.
+4. Design a UI displaying PASS, FAIL, ERROR, and STALE.
+5. Explain why full reports are not stored in `catalog-info.yaml`.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Quét dependency và image cần chạy trên đúng source commit và image digest. SBOM, vulnerability report, build provenance và scan attestation có mục đích khác nhau; hãy lưu chúng riêng, có checksum và metadata đủ để truy xuất.
+Dependency and image scanning must run against exact source commits and image digests. SBOMs, vulnerability reports, build provenance, and scan attestations serve distinct purposes; store them separately with checksums and metadata sufficient for traceability.
 
-CI/CD chịu trách nhiệm thực hiện scan, policy gate và lưu evidence kể cả khi release bị chặn. Evidence store cần retention, encryption, access control và audit log. Backstage Catalog giữ metadata tham chiếu; plugin hoặc dashboard đọc kết quả từ evidence service để developer tra cứu. Chỉ deploy image digest đã qua policy và có bằng chứng xác minh được.
+CI/CD is responsible for running scans, enforcing policy gates, and persisting evidence even when a release is blocked. Evidence stores require retention, encryption, access control, and audit logging. Backstage Catalog holds reference metadata; plugins or dashboards query results from the evidence service for developers. Only deploy image digests that have passed policy gates and carry verifiable evidence.
 
-## Tài liệu chính thức để đối chiếu
+## Official References
 
 - [Backstage Software Catalog — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage Software Catalog — External Integrations](https://backstage.io/docs/features/software-catalog/external-integrations/)

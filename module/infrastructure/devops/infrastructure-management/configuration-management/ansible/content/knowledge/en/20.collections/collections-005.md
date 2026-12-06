@@ -1,32 +1,32 @@
-# Khai báo `requirements.yml` và ghim phiên bản phụ thuộc trong Ansible Collections
+# Declaring `requirements.yml` and Pinning Dependency Versions in Ansible Collections
 
-Trong Ansible, một **collection** là gói nội dung có tên dạng `namespace.collection`, có thể chứa modules, plugins, roles và playbooks. Khi playbook dựa vào nội dung bên ngoài `ansible-core`, việc chạy được trên máy phát triển chưa có nghĩa là sẽ chạy giống hệt trong CI hoặc production. Mỗi máy điều khiển (*control node*) có thể đang cài những phiên bản collection khác nhau.
+In Ansible, a **collection** is a content package named in the form `namespace.collection` that can contain modules, plugins, roles, and playbooks. When a playbook relies on content outside `ansible-core`, working on a developer workstation does not guarantee identical execution in CI or production. Each *control node* may have different collection versions installed.
 
-Tệp **`requirements.yml`** giúp khai báo những collection (và, nếu cần, role độc lập) mà dự án cần cài đặt. Kết hợp tệp này với chiến lược **ghim phiên bản** (*version pinning*) là cách cơ bản để triển khai cấu hình hạ tầng nhất quán qua inventory, playbook và nhiều máy. Đây là nội dung của chương **Collections** trong module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`: học Ansible từ kết nối, module, biến Jinja2 và roles đến quản lý phụ thuộc, Vault và kiểm tra thay đổi trước khi triển khai.
+The **`requirements.yml`** file declares the collections (and, if needed, standalone roles) that a project needs to install. Combining this file with a **version pinning** strategy is the fundamental way to deploy infrastructure configuration consistently across inventory, playbooks, and multiple machines. This belongs to the **Collections** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`: learning Ansible from connections, modules, Jinja2 variables, and roles to dependency management, Vault, and pre-deployment change verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết `requirements.yml` đúng cấu trúc cho nhiều collection.
-- Phân biệt không ghi phiên bản, giới hạn khoảng phiên bản và ghim chính xác phiên bản.
-- Cài đặt, liệt kê và kiểm tra collection bằng `ansible-galaxy`.
-- Quản lý vị trí cài collection để môi trường phát triển và CI sử dụng đúng phiên bản.
-- Phân biệt collection, role độc lập, `ansible-core` và thư viện Python của môi trường chạy.
-- Nhận biết giới hạn của việc ghim phụ thuộc trực tiếp và cách kiểm soát phụ thuộc gián tiếp.
-- Xây dựng quy trình nâng cấp có kiểm thử, thay vì để mỗi lần chạy tự chọn phiên bản mới.
+- Write a properly structured `requirements.yml` for multiple collections.
+- Distinguish omitting versions, specifying version ranges, and pinning exact versions.
+- Install, list, and inspect collections using `ansible-galaxy`.
+- Manage collection install locations so development and CI environments use the exact expected versions.
+- Distinguish collections, standalone roles, `ansible-core`, and runtime Python libraries.
+- Recognize the limits of pinning direct dependencies and how to control transitive dependencies.
+- Establish a tested upgrade workflow instead of letting every run pick new versions automatically.
 
-## 2. Vì sao cần `requirements.yml`?
+## 2. Why Is `requirements.yml` Needed?
 
-Giả sử playbook dùng module `ansible.posix.sysctl` để cấu hình một tham số kernel trên máy Linux:
+Suppose a playbook uses the `ansible.posix.sysctl` module to configure a kernel parameter on Linux hosts:
 
 ~~~yaml
 ---
-- name: Cấu hình máy Linux
+- name: Configure Linux hosts
   hosts: linux_servers
   become: true
   tasks:
-    - name: Thiết lập vm.swappiness
+    - name: Set vm.swappiness
       ansible.posix.sysctl:
         name: vm.swappiness
         value: "10"
@@ -34,32 +34,32 @@ Giả sử playbook dùng module `ansible.posix.sysctl` để cấu hình một 
         reload: true
 ~~~
 
-Module `ansible.posix.sysctl` thuộc collection `ansible.posix`. Chỉ cài `ansible-core` không bảo đảm collection này đã có sẵn; gói cộng đồng `ansible` có thể kèm một tập collection, nhưng thành phần và phiên bản có thể khác nhau theo bản phát hành.
+The `ansible.posix.sysctl` module belongs to the `ansible.posix` collection. Installing only `ansible-core` does not guarantee this collection is present; the community `ansible` package may include a set of collections, but its contents and versions vary by release.
 
-Nếu máy A có `ansible.posix` phiên bản 1.x còn máy B có 2.x, module hoặc cách xử lý tham số có thể khác nhau. Khi dự án khai báo phụ thuộc, người khác có thể chuẩn bị môi trường theo một danh sách thống nhất:
+If machine A has `ansible.posix` version 1.x while machine B has 2.x, modules or parameter handling may behave differently. When a project declares its dependencies, others can prepare environments from a single unified manifest:
 
 ~~~text
-Dự án Ansible
-  ├── requirements.yml (cần collection gì, phiên bản nào)
-  ├── ansible.cfg      (tìm collection ở đâu)
-  ├── inventory.ini    (quản lý máy nào)
-  └── site.yml         (làm gì trên các máy)
+Ansible Project
+  ├── requirements.yml (which collections, which versions)
+  ├── ansible.cfg      (where to find collections)
+  ├── inventory.ini    (which hosts to manage)
+  └── site.yml         (what to do on those hosts)
              |
              v
 ansible-galaxy collection install -r requirements.yml
              |
              v
-Các collection được cài trên control node
+Collections installed on the control node
              |
              v
 ansible-playbook -i inventory.ini site.yml
 ~~~
 
-`requirements.yml` là **danh sách yêu cầu cài đặt** mà `ansible-galaxy` đọc. Nó không phải playbook và không tự cài gì khi gọi `ansible-playbook`: bước cài đặt vẫn phải được thực hiện trong quá trình chuẩn bị máy hoặc pipeline.
+`requirements.yml` is an **installation requirements manifest** read by `ansible-galaxy`. It is not a playbook and does not automatically install anything when `ansible-playbook` is called: installation must still occur during machine provisioning or pipeline preparation.
 
-## 3. Cú pháp cơ bản của `requirements.yml`
+## 3. Basic Syntax of `requirements.yml`
 
-Với collection, cấu trúc tối thiểu là một khóa cấp cao `collections` chứa danh sách tên gói:
+For collections, the minimal structure is a top-level `collections` key containing a list of package names:
 
 ~~~yaml
 ---
@@ -68,7 +68,7 @@ collections:
   - community.general
 ~~~
 
-Đây là cấu trúc hợp lệ, nhưng **không ghim phiên bản**. Khi cần xác định phiên bản, dùng dạng đối tượng:
+This structure is valid, but **does not pin versions**. When versions must be specified, use the mapping/object form:
 
 ~~~yaml
 ---
@@ -79,19 +79,19 @@ collections:
     version: "==8.5.0"
 ~~~
 
-Hai số phiên bản trên là **ví dụ phát hành đã tồn tại**, dùng để minh họa cú pháp ghim. Chúng không phải khuyến nghị dùng phiên bản hiện hành cho production; phải kiểm tra tương thích với `ansible-core` và môi trường trước khi chọn.
+The two version numbers above are **examples of existing releases**, used to illustrate pinning syntax. They are not recommendations for current production use; verify compatibility with `ansible-core` and your environment before choosing versions.
 
-Các thuộc tính chính trong từng phần tử `collections`:
+Key attributes in each `collections` entry:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `name` | Tên collection đầy đủ `namespace.collection` hoặc đường dẫn/URI cho nguồn đặc biệt | `ansible.posix` |
-| `version` | Phiên bản chính xác hoặc ràng buộc phiên bản; mặc định cho Galaxy là mới nhất phù hợp | `"==1.5.4"` |
-| `source` | Máy chủ Galaxy/Automation Hub cung cấp collection | `https://galaxy.ansible.com` |
-| `type` | Loại nguồn như `galaxy`, `git`, `file`, `url`, `dir`, `subdirs` | `galaxy` |
-| `signatures` | URI chữ ký bổ sung để kiểm tra collection phân phối qua Galaxy server | Danh sách URI |
+| `name` | Full collection name `namespace.collection`, or path/URI for special sources | `ansible.posix` |
+| `version` | Exact version or version constraint; defaults for Galaxy to the latest compatible release | `"==1.5.4"` |
+| `source` | Galaxy/Automation Hub server providing the collection | `https://galaxy.ansible.com` |
+| `type` | Source type such as `galaxy`, `git`, `file`, `url`, `dir`, `subdirs` | `galaxy` |
+| `signatures` | Additional signature URIs to verify collections distributed via a Galaxy server | List of URIs |
 
-Ví dụ chỉ định rõ nơi tải:
+Example specifying the download source explicitly:
 
 ~~~yaml
 ---
@@ -102,32 +102,32 @@ collections:
     source: https://galaxy.ansible.com
 ~~~
 
-Thông thường chỉ cần `name` và `version`; không bắt buộc khai báo `source` nếu hệ thống dùng Galaxy mặc định hoặc đã có máy chủ riêng trong cấu hình. Khi dùng Automation Hub nội bộ, cấu hình máy chủ và thông tin xác thực ở nơi thích hợp; tránh nhúng token hoặc mật khẩu vào tệp commit lên Git.
+Usually only `name` and `version` are needed; `source` is optional if the system uses default Galaxy or already configures a private server. When using an internal Automation Hub, configure the server and credentials in the appropriate place; avoid embedding tokens or passwords in files committed to Git.
 
-### Phân biệt với một số tệp dễ nhầm
+### Distinguishing from Commonly Confused Files
 
-| Tệp | Quản lý nội dung gì? |
+| File | What Content Does It Manage? |
 |---|---|
-| `requirements.yml` | Collections và roles độc lập được `ansible-galaxy` cài đặt |
-| `requirements.txt` / `pyproject.toml` | Thư viện Python trên control node hoặc trong execution environment |
-| `galaxy.yml` | Metadata của **một collection do bạn phát hành**, trong đó có thể khai báo phụ thuộc collection |
-| `meta/main.yml` của role | Metadata, tùy chọn role dependencies của **một role** |
-| `ansible.cfg` | Cấu hình cách Ansible chạy, tìm plugin và truy cập Galaxy |
+| `requirements.yml` | Collections and standalone roles installed by `ansible-galaxy` |
+| `requirements.txt` / `pyproject.toml` | Python libraries on the control node or inside an execution environment |
+| `galaxy.yml` | Metadata of **a collection you publish**, which can declare collection dependencies |
+| Role `meta/main.yml` | Metadata and optional role dependencies of **a single role** |
+| `ansible.cfg` | Configuration for how Ansible runs, discovers plugins, and accesses Galaxy |
 
-Không thể dùng riêng `requirements.yml` để ghim phiên bản Python, `ansible-core` hoặc các thư viện hệ điều hành như `rsync`. Những phần đó cần cơ chế quản lý môi trường riêng.
+`requirements.yml` alone cannot pin versions of Python, `ansible-core`, or OS libraries such as `rsync`. Those require separate environment management mechanisms.
 
-## 4. Ba chiến lược ghim phiên bản
+## 4. Three Version Pinning Strategies
 
-### 4.1. Không ghim: luôn mở khả năng nhận bản mới
+### 4.1. Unpinned: Always Open to Newer Releases
 
 ~~~yaml
 collections:
   - name: ansible.posix
 ~~~
 
-Không có `version` tương đương yêu cầu `*`. Khi cài trong môi trường mới, công cụ có thể chọn phiên bản mới nhất phù hợp được công bố. Đây là lựa chọn thuận tiện cho thử nghiệm ngắn, nhưng thay đổi không kiểm soát có thể khiến pipeline của hai thời điểm khác nhau cài các phiên bản khác nhau.
+Omitting `version` is equivalent to requesting `*`. When installing in a fresh environment, the tool can pick the latest compatible published release. This is convenient for short-lived tests, but uncontrolled changes can cause pipelines run at two different times to install different versions.
 
-### 4.2. Ghim theo khoảng phiên bản: cân bằng cập nhật và giới hạn tương thích
+### 4.2. Version-Range Pinning: Balancing Updates and Compatibility Bounds
 
 ~~~yaml
 collections:
@@ -135,21 +135,21 @@ collections:
     version: ">=1.5.0,<2.0.0"
 ~~~
 
-Lệnh cài đặt sẽ chọn **phiên bản mới nhất thỏa tất cả điều kiện** trong khoảng. Cách này hữu ích nếu dự án chấp nhận các bản cập nhật trong dòng 1.x, nhưng vẫn có rủi ro thay đổi hành vi giữa các lần cài đặt.
+The install command picks the **latest version satisfying all constraints** in the range. This is useful if a project accepts updates within the 1.x line, though behavior changes between installs remain possible.
 
-Các toán tử được hỗ trợ cho collection lấy từ Galaxy:
+Operators supported for collections fetched from Galaxy:
 
-| Toán tử | Ví dụ | Ý nghĩa |
+| Operator | Example | Meaning |
 |---|---|---|
-| `==` | `"==1.5.4"` | Chính xác phiên bản |
-| `>=` | `">=1.5.0"` | Từ phiên bản này trở lên |
-| `>` | `">1.5.0"` | Lớn hơn phiên bản |
-| `<=` | `"<=1.6.0"` | Không vượt quá phiên bản |
-| `<` | `"<2.0.0"` | Nhỏ hơn phiên bản |
-| `!=` | `"!=1.5.2"` | Loại trừ phiên bản |
-| `*` | `"*"` | Cho phép phiên bản mới nhất |
+| `==` | `"==1.5.4"` | Exact version |
+| `>=` | `">=1.5.0"` | Greater than or equal to version |
+| `>` | `">1.5.0"` | Greater than version |
+| `<=` | `"<=1.6.0"` | Less than or equal to version |
+| `<` | `"<2.0.0"` | Less than version |
+| `!=` | `"!=1.5.2"` | Exclude version |
+| `*` | `"*"` | Allow latest version |
 
-Có thể kết hợp bằng dấu phẩy:
+Constraints can be combined with commas:
 
 ~~~yaml
 collections:
@@ -157,9 +157,9 @@ collections:
     version: ">=1.5.0,!=1.5.2,<2.0.0"
 ~~~
 
-**Luôn đặt biểu thức phiên bản trong dấu nháy** để YAML và shell không diễn giải nhầm các ký tự như `>`, `<` hoặc dấu phẩy. Ansible mặc định bỏ qua phiên bản *pre-release* khi giải quyết ràng buộc; nếu chủ ý dùng bản như `2.0.0-beta.1`, hãy yêu cầu chính xác bằng `"==2.0.0-beta.1"`.
+**Always quote version expressions** so YAML and shells do not misinterpret characters like `>`, `<`, or commas. Ansible ignores *pre-release* versions by default when resolving constraints; if you intentionally want a release like `2.0.0-beta.1`, request it explicitly with `"==2.0.0-beta.1"`.
 
-### 4.3. Ghim chính xác: ổn định hơn cho CI và production
+### 4.3. Exact Pinning: More Stable for CI and Production
 
 ~~~yaml
 collections:
@@ -169,56 +169,56 @@ collections:
     version: "==8.5.0"
 ~~~
 
-Khi dựng môi trường mới, các phụ thuộc **trực tiếp** ở trên được yêu cầu đúng phiên bản chỉ định. Điều này giúp thay đổi dependency trở thành một commit có thể code review.
+When building a new environment, the **direct** dependencies above are requested at the exact specified versions. This turns dependency updates into reviewable commits.
 
-Lưu ý quan trọng: **ghim các collection trực tiếp không đồng nghĩa toàn bộ môi trường đã được khóa tuyệt đối**. Một collection có thể khai báo collection phụ thuộc khác bằng khoảng phiên bản; nếu phiên bản phụ thuộc gián tiếp được giải quyết khác nhau, kết quả dựng môi trường vẫn có thể thay đổi. `ansible-core`, Python, hệ điều hành và thư viện ngoài cũng cần được kiểm soát.
+Important note: **pinning direct collections does not mean the entire environment is completely locked**. A collection may declare dependencies on other collections using version ranges; if transitive dependencies resolve differently, environment builds can still vary. `ansible-core`, Python, the OS, and external libraries must also be controlled.
 
-### Nên chọn kiểu nào?
+### Which Strategy Should You Choose?
 
-| Tình huống | Cách tiếp cận đề xuất | Đổi lại |
+| Scenario | Recommended Approach | Trade-off |
 |---|---|---|
-| Lab thử nghiệm | Không ghim hoặc khoảng rộng | Dễ dùng phiên bản mới, khó tái hiện lỗi |
-| Dự án phát triển được kiểm thử liên tục | Khoảng phiên bản có giới hạn và CI tương thích | Vẫn có thể nhận bản mới khi cài lại |
-| Triển khai production, môi trường kiểm toán, CI cần tái lập | Ghim chính xác các phiên bản đã được xác nhận | Cần chủ động nâng cấp định kỳ |
-| Môi trường hoàn toàn offline | Ghim phiên bản + lưu trữ artifact và phụ thuộc cần thiết | Tốn công quản lý artifact |
+| Experimental lab | Unpinned or broad range | Easy to get newest versions, hard to reproduce bugs |
+| Active development with continuous testing | Bounded version range with compatibility CI | Can still pull newer versions on fresh installs |
+| Production deployment, audited environments, reproducible CI | Exact pinning of verified versions | Requires proactive periodic upgrades |
+| Fully offline environment | Pinned versions + stored artifacts and required dependencies | Extra artifact management effort |
 
-Với hệ thống cần vận hành nhiều máy nhất quán, một quy trình thực tế là **thử nghiệm phiên bản mới ở staging**, sau đó cập nhật các bản ghim chính xác trong pull request và chạy kiểm tra trước khi phát hành.
+For systems requiring consistent multi-host operations, a practical workflow is to **test new versions in staging**, then update exact pins in a pull request and run checks before release.
 
-## 5. Cài collection từ `requirements.yml`
+## 5. Installing Collections from `requirements.yml`
 
-Giả sử bạn đang đứng ở thư mục dự án chứa `requirements.yml`:
+Assume you are in the project directory containing `requirements.yml`:
 
 ~~~bash
-# Kiểm tra phiên bản Ansible hiện có trên máy điều khiển
+# Check the Ansible version available on the control node
 ansible --version
 
-# Cài các collection theo tệp requirements.yml
+# Install collections according to requirements.yml
 ansible-galaxy collection install -r requirements.yml
 
-# Liệt kê các collection và phiên bản đã cài
+# List installed collections and versions
 ansible-galaxy collection list
 
-# Đọc tài liệu của module thuộc collection cụ thể
+# Read documentation for a module in a specific collection
 ansible-doc -t module ansible.posix.sysctl
 ~~~
 
-Theo mặc định, Ansible cài collection vào đường dẫn nằm trong cấu hình tìm collection, thường là `~/.ansible/collections/ansible_collections/`. Danh sách `ansible-galaxy collection list` có thể hiển thị **nhiều vị trí cài**. Hãy xem đường dẫn và phiên bản mà playbook thực sự tìm thấy, nhất là khi máy đã cài Ansible từ trước.
+By default, Ansible installs collections into a path on the configured collection search path, typically `~/.ansible/collections/ansible_collections/`. `ansible-galaxy collection list` may show **multiple install locations**. Inspect which path and version the playbook actually resolves, especially on machines with pre-existing Ansible installations.
 
-Nếu dùng phiên bản chính xác và collection tương ứng đã được cài, công cụ có thể bỏ qua việc cài lại. Tránh dùng `--upgrade` hoặc `--force` theo thói quen trong pipeline ổn định vì chúng thay đổi hành vi cài đặt; trước hết hãy kiểm soát phiên bản trong tệp yêu cầu và dựng môi trường sạch khi cần kiểm tra tính tái lập.
+When an exact version is specified and already installed, the tool may skip reinstalling. Avoid routinely using `--upgrade` or `--force` in stable pipelines because they alter install behavior; first control versions in the requirements file and build in clean environments when verifying reproducibility.
 
-### Cài vào thư mục riêng của dự án
+### Installing into a Project-Specific Directory
 
-Cài collection cạnh playbook giúp giảm ảnh hưởng từ các collection cài toàn cục:
+Installing collections alongside the playbook reduces interference from globally installed collections:
 
 ~~~bash
-# Chạy tại thư mục gốc dự án
+# Run from the project root directory
 ansible-galaxy collection install -r requirements.yml -p ./collections
 
-# Kiểm tra phiên bản ở đúng đường dẫn dự án
+# Check versions in the project-specific path
 ansible-galaxy collection list -p ./collections
 ~~~
 
-Tùy chọn `-p ./collections` xác định **thư mục cha**, công cụ sẽ tạo `ansible_collections` bên trong. Cấu trúc dự kiến:
+The `-p ./collections` option specifies the **parent directory**, inside which the tool creates `ansible_collections`. Expected layout:
 
 ~~~text
 infra-ansible/
@@ -234,28 +234,28 @@ infra-ansible/
             └── general/
 ~~~
 
-Để nhất quán vị trí tải và vị trí Ansible tìm plugin, có thể khai báo trong `ansible.cfg` của dự án:
+To keep download location and Ansible's plugin lookup location aligned, configure `ansible.cfg` in the project:
 
 ~~~ini
 [defaults]
 collections_path = ./collections
 ~~~
 
-Giá trị `collections_path` trỏ đến **thư mục cha** của `ansible_collections`, không phải trực tiếp đến `.../ansible_collections`. Hãy chạy các lệnh trong ngữ cảnh nạp đúng `ansible.cfg` và dùng `ansible-config dump --only-changed` để kiểm tra cấu hình có hiệu lực. Nếu không khai báo đường dẫn phù hợp, có thể cài thành công mà playbook vẫn không tìm được module.
+The `collections_path` value points to the **parent directory** of `ansible_collections`, not directly to `.../ansible_collections`. Run commands in a context that loads the right `ansible.cfg` and use `ansible-config dump --only-changed` to verify active settings. Without proper path configuration, installation can succeed while playbooks still fail to locate modules.
 
-**Có cần commit thư mục `collections/ansible_collections`?** Thông thường nhóm làm việc commit `requirements.yml` và `ansible.cfg`; bước build/CI tải artifact từ nguồn được quản lý. Trong môi trường offline hoặc có yêu cầu kiểm toán, có thể lưu artifact ở kho riêng với checksum/nguồn tải được ghi nhận. Không bắt buộc commit toàn bộ mã phụ thuộc vào repository dự án.
+**Should `collections/ansible_collections` be committed?** Typically teams commit `requirements.yml` and `ansible.cfg`, and CI/build steps fetch artifacts from managed sources. In offline or audited environments, artifacts can be stored in an internal repository with recorded checksums and sources. Committing all dependency source code into the project repository is not mandatory.
 
-## 6. Dùng collection đã cài trong playbook
+## 6. Using Installed Collections in Playbooks
 
-Ưu tiên gọi module bằng **Fully Qualified Collection Name (FQCN)** để thấy rõ xuất xứ và hạn chế nhập nhằng tên:
+Prefer calling modules by **Fully Qualified Collection Name (FQCN)** to make provenance clear and reduce name ambiguity:
 
 ~~~yaml
 ---
-- name: Quản lý thiết lập kernel trên Linux
+- name: Manage kernel settings on Linux
   hosts: linux_servers
   become: true
   tasks:
-    - name: Điều chỉnh khả năng swap
+    - name: Tune swappiness behavior
       ansible.posix.sysctl:
         name: vm.swappiness
         value: "10"
@@ -263,17 +263,17 @@ Giá trị `collections_path` trỏ đến **thư mục cha** của `ansible_col
         reload: true
 ~~~
 
-Trong đó:
+Where:
 
-- `ansible.posix` là collection được khai báo trong `requirements.yml`.
-- `sysctl` là tên module.
-- `name`, `value` và `state` là tham số của module, **không phải** mục quản lý phiên bản.
+- `ansible.posix` is the collection declared in `requirements.yml`.
+- `sysctl` is the module name.
+- `name`, `value`, and `state` are module parameters, **not** version management fields.
 
-Bằng cách dùng FQCN, người đọc có thể tra chính xác module qua `ansible-doc ansible.posix.sysctl`. Lệnh này dùng để kiểm tra môi trường cài đặt trước khi chạy tasks; bản thân việc đọc tài liệu không thay đổi máy đích.
+Using FQCNs lets readers inspect the exact module via `ansible-doc ansible.posix.sysctl`. This command checks the installed environment before running tasks; reading documentation itself makes no changes to target hosts.
 
-## 7. Quản lý cả roles và collections trong một tệp
+## 7. Managing Both Roles and Collections in One File
 
-Ngoài `collections:`, tệp yêu cầu có thể chứa `roles:` dành cho role độc lập được cài theo cơ chế Ansible Galaxy cũ:
+In addition to `collections:`, the requirements file can contain `roles:` for standalone roles installed via the legacy Ansible Galaxy role mechanism:
 
 ~~~yaml
 ---
@@ -288,51 +288,51 @@ collections:
     version: "==8.5.0"
 ~~~
 
-Phân biệt ba lệnh:
+Distinguish the three commands:
 
 ~~~bash
-# Cài cả role độc lập và collection trong tệp trên
+# Install both standalone roles and collections in the file above
 ansible-galaxy install -r requirements.yml
 
-# Chỉ xử lý phần collections
+# Process only the collections section
 ansible-galaxy collection install -r requirements.yml
 
-# Chỉ xử lý phần roles
+# Process only the roles section
 ansible-galaxy role install -r requirements.yml
 ~~~
 
-**Lưu ý:** Ràng buộc **khoảng phiên bản** của collection không áp dụng như vậy cho role độc lập. Với role, hãy chỉ định đúng phiên bản/tag mong muốn (ví dụ `"1.9.6"`). Ansible cũng có giới hạn khi cài **cả role và collection trong cùng lệnh kèm đường dẫn cài tùy chỉnh**: có trường hợp các collection bị bỏ qua. Nếu cần tùy chỉnh đường dẫn, nên chạy các lệnh riêng cho `collection install` và `role install`, mỗi lệnh với đường dẫn phù hợp.
+**Note:** Collection **version range** constraints do not apply in the same way to standalone roles. For roles, specify the exact desired version/tag (e.g., `"1.9.6"`). Ansible also has a limitation when installing **both roles and collections in a single command with custom install paths**: collections may be skipped in some cases. When custom paths are needed, run separate `collection install` and `role install` commands with their respective paths.
 
-Một **role bên trong collection** (ví dụ `vendor.platform.web`) được phân phối cùng collection; không cần thêm nó vào `roles:` để cài riêng. `roles:` ở trên dành cho role Galaxy độc lập.
+A **role inside a collection** (for example `vendor.platform.web`) is distributed with the collection; do not add it to `roles:` to install separately. `roles:` above is for standalone Galaxy roles.
 
-## 8. Phụ thuộc gián tiếp và mức độ tái lập thật sự
+## 8. Transitive Dependencies and True Reproducibility
 
-Một collection A có thể khai báo phụ thuộc B trong `galaxy.yml` của chính A. Khi cài A từ Galaxy, `ansible-galaxy` có thể giải quyết và tải B theo các ràng buộc do A cung cấp.
+A collection A can declare a dependency on collection B in A's own `galaxy.yml`. When installing A from Galaxy, `ansible-galaxy` can resolve and download B according to constraints declared by A.
 
 ~~~mermaid
 flowchart LR
     R["requirements.yml<br/>A == 2.3.0"] --> A["Collection A<br/>2.3.0"]
     A --> B["Collection B<br/>>=1.0.0,<2.0.0"]
-    B --> C["Bản được chọn khi cài<br/>có thể thay đổi theo thời điểm"]
+    B --> C["Version selected at install<br/>may vary over time"]
 ~~~
 
-Ngay cả khi A được ghim chính xác, một bản B mới vẫn có thể xuất hiện và thỏa khoảng yêu cầu. Để thực hiện triển khai có tính tái lập cao:
+Even when A is pinned to an exact version, a new release of B can appear and satisfy A's range. For highly reproducible deployments:
 
-1. **Ghim các phụ thuộc trực tiếp đã kiểm thử** trong `requirements.yml`.
-2. **Kiểm tra phụ thuộc gián tiếp**, bổ sung ràng buộc phù hợp cho chúng nếu cần và nếu không xung đột với metadata của các collection khác.
-3. **Cố định phiên bản `ansible-core` và Python** của control node/execution environment; kiểm tra `requires_ansible` và tài liệu tương thích của từng collection.
-4. **Dùng artifact hoặc execution environment bất biến** cho cùng một đợt phát hành khi cần tái lập chính xác.
-5. **Ghi nhận phiên bản thực tế sau khi dựng môi trường** bằng `ansible-galaxy collection list` cùng thông tin build; đối chiếu khi điều tra sự cố.
+1. **Pin tested direct dependencies** in `requirements.yml`.
+2. **Inspect transitive dependencies**, adding explicit constraints for them if needed and if compatible with other collections' metadata.
+3. **Fix `ansible-core` and Python versions** on the control node/execution environment; check `requires_ansible` and compatibility docs for each collection.
+4. **Use immutable artifacts or execution environments** for a given release when exact reproducibility is required.
+5. **Record actual resolved versions after environment builds** via `ansible-galaxy collection list` alongside build metadata for incident investigation.
 
-`requirements.yml` **không phải lockfile chuẩn** lưu đầy đủ cây phụ thuộc kèm checksum của mọi artifact. Đó là lý do chỉ ghim đầu vào trực tiếp chưa giải quyết toàn bộ vấn đề reproducibility.
+`requirements.yml` **is not a full lockfile** storing the entire dependency tree with checksums for every artifact. That is why pinning only direct inputs does not solve reproducibility completely.
 
-### Kiểm tra xung đột phiên bản
+### Checking Version Conflicts
 
-Ví dụ, A yêu cầu `B>=2.0.0` nhưng dự án ghim `B==1.9.0`. Không có phiên bản B nào cùng lúc thỏa cả hai điều kiện. Hãy giải quyết bằng cách chọn phiên bản A/B tương thích, sau đó kiểm tra trong một môi trường sạch. Không nên cưỡng ép bỏ qua giải quyết phụ thuộc chỉ để cài được, vì lỗi có thể xuất hiện muộn khi chạy playbook.
+For example, A requires `B>=2.0.0` while the project pins `B==1.9.0`. No single version of B can satisfy both constraints simultaneously. Resolve this by selecting compatible versions of A and B, then testing in a clean environment. Do not force-skip dependency resolution just to make installation succeed, as errors may surface later during playbook execution.
 
-### Khả năng tương thích với Ansible Core
+### Compatibility with Ansible Core
 
-Collection có thể khai báo yêu cầu về phiên bản Ansible mà nó hỗ trợ. Có thể kiểm tra:
+Collections can declare supported Ansible version requirements. You can check:
 
 ~~~bash
 ansible --version
@@ -340,13 +340,13 @@ ansible-galaxy collection list
 ansible-doc -t module ansible.posix.sysctl
 ~~~
 
-Việc cài đặt thành công chưa chứng minh mọi module đều tương thích với phiên bản `ansible-core` hiện tại hoặc với hệ điều hành máy đích. Cần kiểm tra metadata/tài liệu của collection và chạy bộ kiểm thử playbook ứng với môi trường thực tế.
+A successful install does not prove every module is compatible with the current `ansible-core` version or target host OS. Inspect collection metadata/docs and run playbook test suites against realistic environments.
 
-## 9. Collection từ Git, tệp đóng gói và nguồn riêng
+## 9. Collections from Git, Tarball Artifacts, and Private Sources
 
-Khi collection chưa có trên Galaxy hoặc cần một bản sửa nội bộ, có thể chọn nguồn khác.
+When a collection is not on Galaxy or requires an internal fix, other sources can be specified.
 
-### Từ Git repository
+### From a Git Repository
 
 ~~~yaml
 ---
@@ -356,11 +356,11 @@ collections:
     version: "v1.2.0"
 ~~~
 
-Ví dụ trên dùng **địa chỉ minh họa** và tham chiếu một Git tag. Khác với `version` của Galaxy, trường `version` với `type: git` là **branch, tag hoặc commit-ish**. Một branch như `main` luôn có thể tiến lên; tag có thể bị sửa nếu quy trình quản lý repository không bảo vệ. Để tái lập tốt hơn, hãy trỏ đến commit hash cụ thể và kiểm soát nguồn.
+The example above uses an **illustrative URL** and references a Git tag. Unlike Galaxy's `version`, `version` with `type: git` is a **branch, tag, or commit-ish**. A branch like `main` can move forward; tags can be altered if repository governance does not protect them. For better reproducibility, point to a specific commit hash and control the source.
 
-Đừng nhúng token, mật khẩu vào URL Git trong `requirements.yml`. Dùng SSH key, credential manager hoặc cơ chế xác thực an toàn của nền tảng CI.
+Never embed tokens or passwords into Git URLs inside `requirements.yml`. Use SSH keys, credential managers, or secure CI platform authentication.
 
-### Từ tệp collection đã đóng gói
+### From a Packaged Collection File
 
 ~~~yaml
 ---
@@ -369,9 +369,9 @@ collections:
     type: file
 ~~~
 
-Đường dẫn trên chỉ để minh họa và cần thay bằng artifact thực tế. Khi ghi đường dẫn tương đối trong tệp yêu cầu, Ansible diễn giải nó **theo thư mục làm việc khi chạy lệnh**, không tự động theo vị trí của `requirements.yml`. Vì vậy, trong CI nên dùng thư mục làm việc được quy định rõ ràng.
+The path above is illustrative and must be replaced with an actual artifact. When specifying a relative path in the requirements file, Ansible resolves it **relative to the working directory where the command runs**, not automatically relative to `requirements.yml`'s location. In CI, therefore, use a well-defined working directory.
 
-### Từ Galaxy/Automation Hub nội bộ
+### From an Internal Galaxy / Automation Hub
 
 ~~~yaml
 ---
@@ -382,27 +382,27 @@ collections:
     source: https://automation-hub.example.org/
 ~~~
 
-Các tên và URL trên là ví dụ giả định. Trong thực tế, phải cấu hình endpoint và credential của máy chủ Galaxy/Automation Hub, tốt nhất thông qua `ansible.cfg` cùng biến môi trường hoặc secret manager của CI. Chỉ định nguồn đáng tin cậy giúp tránh vô tình lấy nhầm gói cùng tên ở một registry khác.
+The names and URL above are fictitious examples. In practice, configure Galaxy/Automation Hub endpoints and credentials, preferably via `ansible.cfg` combined with environment variables or a CI secret manager. Specifying a trusted source prevents accidentally pulling a same-named package from a different registry.
 
-## 10. Môi trường offline và kiểm tra tính toàn vẹn
+## 10. Offline Environments and Integrity Verification
 
-Có thể tải trước collection cùng các phụ thuộc để chuyển vào mạng không có truy cập Galaxy:
+You can pre-download collections and their dependencies to transfer into air-gapped networks without Galaxy access:
 
 ~~~bash
-# Trên máy có kết nối mạng
+# On a machine with network access
 ansible-galaxy collection download -r requirements.yml -p ./offline-collections
 ~~~
 
-Lệnh `download` tạo các gói collection và một tệp `requirements.yml` phục vụ cài đặt offline. Sau khi chuyển **cả thư mục** sang máy đích, đứng bên trong thư mục artifact đó:
+The `download` command creates collection packages and a generated `requirements.yml` for offline installation. After transferring **the entire directory** to the target machine, run from inside that artifact directory:
 
 ~~~bash
 cd offline-collections
 ansible-galaxy collection install -r requirements.yml -p ../collections
 ~~~
 
-Tệp `requirements.yml` được tạo cho bước offline này khác vai trò với tệp gốc trong Git: nó thường tham chiếu các gói đã tải và các phụ thuộc đã giải quyết. Hãy lưu dấu vết phiên bản, nguồn và checksum theo chính sách của nhóm để bảo đảm đúng artifact được triển khai.
+The `requirements.yml` generated for this offline step plays a different role from the original file in Git: it typically references downloaded tarballs and resolved dependencies. Track versions, sources, and checksums per team policy to ensure the right artifacts are deployed.
 
-Đối với collection có chữ ký từ máy chủ phân phối, `ansible-galaxy` hỗ trợ xác minh chữ ký (cần keyring và thiết lập tương ứng). Ví dụ chỉ minh họa cách khai báo chữ ký bổ sung:
+For collections signed by a distribution server, `ansible-galaxy` supports signature verification (requiring an appropriate keyring and configuration). Illustrative example showing additional signature declarations:
 
 ~~~yaml
 ---
@@ -413,93 +413,93 @@ collections:
       - https://example.org/signatures/namespace.collection-1.0.0.asc
 ~~~
 
-URL là giả định, không thể dùng trực tiếp. Cơ chế này áp dụng với **distribution server** hỗ trợ chữ ký; không áp dụng tương tự cho các gói cài trực tiếp từ Git, thư mục nguồn hay URL/tệp tarball. Không thay kiểm tra nguồn, phiên bản và checksum bằng sự tin tưởng vào tên collection.
+The URL is fictitious and cannot be used directly. This mechanism applies to **distribution servers** supporting signatures; it does not apply similarly to packages installed directly from Git, source directories, or tarball URLs/files. Never replace source, version, and checksum checks with blind trust in a collection name.
 
-## 11. Quy trình đề xuất cho đội DevOps và CI/CD
+## 11. Recommended Workflow for DevOps Teams and CI/CD
 
-Một quy trình rõ ràng giúp tránh tình trạng bản cài ở laptop, staging và production trôi sang những phiên bản khác nhau.
+A clear workflow prevents laptops, staging, and production from drifting onto different versions.
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất nâng phiên bản collection"] --> B["Sửa requirements.yml"]
-    B --> C["Dựng control node / execution environment sạch"]
-    C --> D["Cài collection và ghi nhận phiên bản"]
-    D --> E["Syntax check, lint, kiểm tra tác động"]
-    E --> F{"Đạt kiểm thử?"}
-    F -- "Không" --> B
-    F -- "Có" --> G["Review và phê duyệt thay đổi"]
-    G --> H["Promote cùng artifact sang production"]
+    A["Propose collection version bump"] --> B["Update requirements.yml"]
+    B --> C["Build clean control node / execution environment"]
+    C --> D["Install collections and record versions"]
+    D --> E["Syntax check, lint, impact check"]
+    E --> F{"Tests pass?"}
+    F -- "No" --> B
+    F -- "Yes" --> G["Review and approve change"]
+    G --> H["Promote same artifact to production"]
 ~~~
 
-Các bước kiểm tra tiêu biểu tại thư mục dự án:
+Typical verification commands from the project directory:
 
 ~~~bash
-# 1. Dựng thư mục phụ thuộc của dự án từ danh sách đã duyệt
+# 1. Build project dependency directory from approved list
 ansible-galaxy collection install -r requirements.yml -p ./collections
 
-# 2. Ghi lại bản cài thực tế
+# 2. Record actually installed versions
 ansible-galaxy collection list -p ./collections
 
-# 3. Kiểm tra khả năng phân giải plugin
+# 3. Verify plugin resolution
 ansible-doc -t module ansible.posix.sysctl
 
-# 4. Kiểm tra cú pháp playbook
+# 4. Check playbook syntax
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# 5. Xem trước thay đổi trên máy thích hợp
+# 5. Preview changes on appropriate hosts
 ansible-playbook -i inventory.ini site.yml --check --diff
 ~~~
 
-`--syntax-check` không cài phụ thuộc, còn `--check --diff` không bảo đảm mô phỏng đầy đủ tất cả module hoặc tác động tương tác giữa nhiều task. Với nội dung bí mật (Vault, token, password, key), chỉ dùng diff ở nơi không làm lộ dữ liệu; cấu hình `no_log` hoặc tắt diff cho các task nhạy cảm.
+`--syntax-check` does not install dependencies, and `--check --diff` does not guarantee full simulation of all modules or interactions across tasks. For secret contents (Vault, tokens, passwords, keys), use diff only where it will not expose sensitive data; configure `no_log` or disable diff for sensitive tasks.
 
-Trong CI, nên dùng image hoặc execution environment được xác định phiên bản, dựng lại trong môi trường sạch để phát hiện thiếu phụ thuộc, chạy lint/test thích hợp rồi dùng cùng image/artifact đã kiểm thử cho giai đoạn phát hành. Nếu cho phép tự tải lại từ mạng mỗi lần triển khai, cần hiểu rằng registry và phụ thuộc gián tiếp vẫn là nguồn gây khác biệt.
+In CI, use versioned images or execution environments, rebuild in a clean environment to catch missing dependencies, run appropriate lint/tests, and promote the same tested image/artifact to release stages. If re-downloading from the network on every deployment is permitted, understand that registries and transitive dependencies remain potential sources of drift.
 
-## 12. Các lỗi thường gặp và hướng xử lý
+## 12. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `couldn't resolve module/action` | Collection chưa cài, cài sai đường dẫn, hoặc dùng sai FQCN | Kiểm tra `ansible-galaxy collection list`, `collections_path` và tên module |
-| Cài thành công nhưng playbook dùng bản khác | Có nhiều đường dẫn collection, Ansible dùng đường dẫn ưu tiên khác | Kiểm tra `ansible-config dump --only-changed` và cài nhất quán vào vị trí dự án |
-| Hai lần dựng CI có bản khác nhau | Không ghi `version` hoặc dùng khoảng phiên bản | Ghim chính xác phiên bản đã kiểm thử và quản lý phụ thuộc gián tiếp |
-| Giải quyết phụ thuộc thất bại | Hai yêu cầu phiên bản xung đột | Đối chiếu metadata và chọn tập phiên bản tương thích |
-| Module báo không tương thích với `ansible-core` | Collection mới hơn/bắt buộc core khác | Chọn phiên bản tương thích hoặc nâng core qua quy trình kiểm thử |
-| Role được cài nhưng collection thì không | Dùng lệnh chỉ cài role, hoặc cài hỗn hợp với custom path | Chạy `collection install` và `role install` riêng |
-| Git dependency tự thay đổi | Dùng branch không cố định | Chuyển sang commit cụ thể, kiểm soát nguồn Git |
-| Cài bằng `-p` nhưng Ansible không thấy | Cấu hình đường dẫn tìm collection không trùng thư mục cài | Đặt `collections_path` bằng **thư mục cha** của `ansible_collections` |
+| `couldn't resolve module/action` | Collection not installed, installed to wrong path, or wrong FQCN | Check `ansible-galaxy collection list`, `collections_path`, and module name |
+| Install succeeds but playbook uses another version | Multiple collection paths exist; Ansible uses another higher-priority path | Check `ansible-config dump --only-changed` and install consistently in project path |
+| Two CI builds get different versions | `version` omitted or version range used | Pin exact tested versions and manage transitive dependencies |
+| Dependency resolution fails | Conflicting version constraints in dependency graph | Inspect metadata and select compatible version set |
+| Module reports incompatibility with `ansible-core` | Collection is newer or requires a different core version | Choose a compatible version or upgrade core via tested workflow |
+| Roles installed but collections not | Used role-only install command, or mixed install with custom path | Run `collection install` and `role install` separately |
+| Git dependency changes unexpectedly | Non-fixed branch used | Switch to specific commit hash and govern Git source |
+| Installed with `-p` but Ansible cannot find it | Collection search path does not match install directory | Set `collections_path` to the **parent directory** of `ansible_collections` |
 
-## 13. Bài thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Kiểm tra một requirements file.** Tạo `requirements.yml` có `ansible.posix` ghim `"==1.5.4"` và `community.general` ghim `"==8.5.0"`; cài vào `./collections`, sau đó dùng `ansible-galaxy collection list -p ./collections` ghi lại phiên bản và đường dẫn. Chỉ thực hiện trên máy hoặc môi trường được phép tải collection.
+**Exercise 1 — Verify a requirements file.** Create a `requirements.yml` pinning `ansible.posix` to `"==1.5.4"` and `community.general` to `"==8.5.0"`; install into `./collections`, then run `ansible-galaxy collection list -p ./collections` to record the versions and path. Only perform this on machines or environments permitted to download collections.
 
-**Bài 2 — So sánh phiên bản chính xác và khoảng phiên bản.** Trong một môi trường thử nghiệm riêng, đổi `ansible.posix` từ `"==1.5.4"` thành `">=1.5.0,<2.0.0"`. Dự đoán tác động trước khi dựng môi trường sạch rồi xem bản được chọn. Vì sao không nên mặc định đưa lựa chọn đó vào pipeline production?
+**Exercise 2 — Compare exact versions and version ranges.** In an isolated test environment, change `ansible.posix` from `"==1.5.4"` to `">=1.5.0,<2.0.0"`. Predict the outcome before building a clean environment and observing which version is selected. Why should that setting not be used by default in production pipelines?
 
-**Bài 3 — Xử lý lỗi không thấy module.** Giả sử `ansible-galaxy collection list -p ./collections` hiển thị `ansible.posix` nhưng `ansible-doc ansible.posix.sysctl` không tìm thấy plugin. Hãy kiểm tra `ansible.cfg`, `collections_path` và thư mục làm việc; giải thích đường dẫn nào Ansible đang dùng.
+**Exercise 3 — Troubleshoot missing module errors.** Suppose `ansible-galaxy collection list -p ./collections` shows `ansible.posix`, yet `ansible-doc ansible.posix.sysctl` fails to find the plugin. Inspect `ansible.cfg`, `collections_path`, and the current working directory; explain which path Ansible is actually using.
 
-**Bài 4 — Đánh giá tính tái lập.** Một dự án ghim collection A phiên bản `2.3.0`, nhưng A phụ thuộc B trong khoảng `>=1.0.0,<2.0.0`. Sau ba tháng, B có bản phát hành mới. Hãy chỉ ra những thứ phải kiểm soát thêm nếu đội yêu cầu tái lập đúng một đợt triển khai: collection B, phiên bản `ansible-core`, Python, artifact và môi trường chạy.
+**Exercise 4 — Evaluate reproducibility.** A project pins collection A to version `2.3.0`, but A depends on B in the range `>=1.0.0,<2.0.0`. Three months later, B releases a new version. Identify what else must be controlled if the team requires exact reproduction of a deployment: collection B, `ansible-core` version, Python, artifacts, and runtime environment.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khác biệt giữa `version: "==1.5.4"` và `version: ">=1.5.0,<2.0.0"` là gì?
-2. `ansible-galaxy collection install -r requirements.yml` có cài các role thuộc khóa `roles:` không?
-3. Khi dùng `-p ./collections`, collection được đặt bên trong thư mục nào?
-4. Vì sao khóa phiên bản trực tiếp chưa phải khóa đầy đủ phụ thuộc?
-5. Khi một collection lấy từ Git, `version` nên ghi gì để tái lập tốt hơn tên branch?
-6. `requirements.yml` có thay thế `requirements.txt` và việc ghim `ansible-core` không?
+1. What is the difference between `version: "==1.5.4"` and `version: ">=1.5.0,<2.0.0"`?
+2. Does `ansible-galaxy collection install -r requirements.yml` install roles listed under `roles:`?
+3. When using `-p ./collections`, inside which directory are collections placed?
+4. Why is pinning direct collection versions not a complete dependency lock?
+5. When fetching a collection from Git, what should `version` specify for better reproducibility than a branch name?
+6. Does `requirements.yml` replace `requirements.txt` and `ansible-core` pinning?
 
-**Gợi ý đáp án:** (1) Một phiên bản cụ thể so với phiên bản mới nhất thỏa khoảng; (2) không, lệnh chỉ cài collections; (3) `./collections/ansible_collections/<namespace>/<collection>`; (4) có phụ thuộc gián tiếp và thành phần runtime khác; (5) commit hash cụ thể; (6) không.
+**Suggested Answers:** (1) One specific version vs. the latest version matching the range; (2) no, the command only installs collections; (3) `./collections/ansible_collections/<namespace>/<collection>`; (4) transitive dependencies and other runtime components exist; (5) a specific commit hash; (6) no.
 
-## 14. Tóm tắt kiến thức cần nhớ
+## 14. Summary of Key Takeaways
 
-- `requirements.yml` là hợp đồng khai báo gói Ansible cần cài. Mỗi collection thường có `name` và `version`.
-- Ghim bằng `==` giúp kiểm soát thay đổi; ràng buộc khoảng cho phép bản mới được chọn khi cài lại.
-- Cài vào thư mục dự án với `ansible-galaxy collection install -r requirements.yml -p ./collections` và cấu hình `collections_path` tương ứng.
-- Phân biệt lệnh cài collections và roles, đồng thời dùng FQCN trong playbook để chỉ rõ nguồn module.
-- Khả năng tái lập phụ thuộc cả phiên bản `ansible-core`, môi trường Python, phụ thuộc gián tiếp và artifact, không chỉ một tệp YAML.
-- Mọi lần nâng cấp cần được ghi nhận, thử nghiệm và chuyển qua các môi trường bằng cùng bộ phụ thuộc đã xác nhận.
+- `requirements.yml` is the manifest declaring Ansible packages to install. Each collection typically has `name` and `version`.
+- Pinning with `==` controls change; range constraints allow newer versions to be selected on reinstall.
+- Install into a project directory with `ansible-galaxy collection install -r requirements.yml -p ./collections` and configure `collections_path` accordingly.
+- Distinguish commands for installing collections vs. roles, and use FQCNs in playbooks to clearly specify module sources.
+- Reproducibility depends on `ansible-core` versions, the Python environment, transitive dependencies, and artifacts—not just a single YAML file.
+- Every upgrade should be recorded, tested, and promoted across environments using the same verified dependency set.
 
-## Tài liệu chính thức để đọc thêm
+## Official Documentation for Further Reading
 
-- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): cú pháp `requirements.yml`, cài từ Galaxy/Git/file, ghim phiên bản và đường dẫn.
-- [Ansible — Downloading collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_downloading.html): đóng gói collection và phụ thuộc cho môi trường offline.
-- [Ansible — Verifying collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_verifying.html): kiểm tra collection đã cài và giới hạn của việc verify.
-- [Ansible — Configuration Settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): `collections_path`, `ANSIBLE_COLLECTIONS_PATH` và các tùy chọn cấu hình.
+- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): `requirements.yml` syntax, installing from Galaxy/Git/file, version pinning, and paths.
+- [Ansible — Downloading collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_downloading.html): packaging collections and dependencies for offline environments.
+- [Ansible — Verifying collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_verifying.html): verifying installed collections and limits of verification.
+- [Ansible — Configuration Settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): `collections_path`, `ANSIBLE_COLLECTIONS_PATH`, and configuration options.

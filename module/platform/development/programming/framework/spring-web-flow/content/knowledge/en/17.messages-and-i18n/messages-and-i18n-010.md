@@ -1,79 +1,79 @@
-# Locale và bản dịch cho hành trình nhiều bước
+# Locale and Translations for Multi-Step Journeys
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Bài học thuộc chương **Thông báo và ngôn ngữ** của module `SPRING_WEB_FLOW`. Spring Web Flow mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow. Trong một hành trình như đăng ký, đặt hàng hoặc mở tài khoản, người dùng có thể đi qua nhiều màn hình, nhận thông báo validation ở nhiều bước và quay lại một màn hình trước đó. Giao diện, nhãn, thông báo lỗi và cách định dạng ngày giờ cần nhất quán theo ngôn ngữ mà người dùng đã chọn trong suốt hành trình.
+This lesson belongs to the **Messages and Internationalization** chapter of the `SPRING_WEB_FLOW` module. Spring Web Flow models multi-step web journeys with states, events, transitions, and subflows. Across a journey such as registration, ordering, or account opening, users move through multiple screens, receive validation messages at multiple steps, and navigate back to an earlier screen. Interfaces, labels, error messages, and date/time formatting must remain consistent with the user's chosen language throughout the journey.
 
-Locale là thông tin về ngôn ngữ và quy ước vùng miền đang được dùng để trình bày nội dung. Bản dịch là nội dung văn bản tương ứng với locale đó. Hai việc này liên kết với nhau nhưng không đồng nhất: chọn locale quyết định bộ message và quy tắc định dạng được dùng; message bundle cung cấp nội dung dịch cho các mã thông điệp.
+Locale represents the language and regional conventions currently used to present content. Translations are the text corresponding to that locale. These two are linked yet distinct: choosing a locale selects which message set and formatting rules apply; message bundles supply the translated text for message codes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt locale, ngôn ngữ và bản dịch.
-- Cấu hình Spring MVC để xác định và duy trì locale qua nhiều request.
-- Tổ chức message bundle cho các ngôn ngữ được hỗ trợ.
-- Hiển thị nhãn, thông báo và lỗi validation theo locale trong Spring Web Flow.
-- Giữ locale nhất quán giữa flow cha, subflow và các lần submit.
-- Kiểm thử chuyển ngôn ngữ, fallback, định dạng ngày số và thông báo lỗi trong hành trình nhiều bước.
+- Distinguish locale, language, and translation.
+- Configure Spring MVC to resolve and preserve locale across multiple requests.
+- Organize message bundles for supported languages.
+- Display labels, notices, and validation errors by locale in Spring Web Flow.
+- Keep locale consistent across parent flows, subflows, and form submissions.
+- Test language switching, fallbacks, date/number formatting, and error messages across a multi-step journey.
 
-## 1. Locale có vai trò gì trong một flow?
+## 1. What Role Does Locale Play in a Flow?
 
-Một locale thường được biểu diễn bằng mã ngôn ngữ và có thể kèm vùng. Ví dụ:
+A locale is typically represented by a language code and optionally a region. For example:
 
-- `vi`: tiếng Việt.
-- `en`: tiếng Anh.
-- `en-US`: tiếng Anh theo quy ước Hoa Kỳ.
-- `en-GB`: tiếng Anh theo quy ước Vương quốc Anh.
-- `fr-FR`: tiếng Pháp theo quy ước Pháp.
+- `vi`: Vietnamese.
+- `en`: English.
+- `en-US`: English using United States conventions.
+- `en-GB`: English using United Kingdom conventions.
+- `fr-FR`: French using France conventions.
 
-Locale có thể ảnh hưởng đến:
+Locale can influence:
 
-- Ngôn ngữ của tiêu đề, nhãn, hướng dẫn và nút.
-- Nội dung thông báo thành công, cảnh báo và lỗi validation.
-- Cách viết ngày tháng, số thập phân, phần nghìn và tiền tệ.
-- Cách sắp xếp hoặc trình bày dữ liệu theo quy ước vùng miền.
-- Cách hiển thị số nhiều và các thông điệp có tham số.
+- The language of headings, labels, instructions, and buttons.
+- The wording of success notices, warnings, and validation errors.
+- How dates, decimal points, thousands separators, and currencies are written.
+- Regional sorting or data presentation conventions.
+- Pluralization and parameterized messages.
 
-Locale không quyết định quyền truy cập, danh tính hoặc ngôn ngữ mà người dùng bắt buộc phải dùng. Nó là lựa chọn trình bày. Một người dùng có thể chọn giao diện tiếng Việt nhưng vẫn nhập địa chỉ ở quốc gia khác hoặc dùng một múi giờ khác.
+Locale does not govern permissions, identity, or which language a user is forced to use. It is a presentation choice. A user might pick a Vietnamese UI while still entering an address in another country or operating in another time zone.
 
-Trong Spring Web Flow, một flow execution có thể kéo dài qua nhiều HTTP request. Nếu request đầu tiên dùng tiếng Việt nhưng request tiếp theo được xử lý với locale mặc định tiếng Anh, cùng một hành trình có thể xuất hiện nhãn tiếng Việt ở bước đầu và thông báo tiếng Anh ở bước sau. Vì vậy, ứng dụng cần xác định locale nhất quán ở mỗi request và có cơ chế lưu lựa chọn của người dùng qua các bước.
+In Spring Web Flow, a flow execution can span many HTTP requests. If the first request uses Vietnamese while the next request runs under a default English locale, the same journey could show Vietnamese labels on step one and English error messages on step two. Therefore, the application must determine locale consistently on every request and persist the user's selection across steps.
 
-## 2. Phân biệt locale resolver và message source
+## 2. Distinguishing LocaleResolver and MessageSource
 
-Hai thành phần thường được cấu hình cùng nhau:
+Two components are commonly configured together:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| **LocaleResolver** | Xác định locale áp dụng cho request hiện tại và, tùy loại resolver, lưu lựa chọn qua các request | Chọn `vi` từ session hoặc đọc locale từ cookie |
-| **MessageSource** | Tìm nội dung thông điệp theo mã message và locale | Mã `booking.confirm.title` được dịch thành tiêu đề tiếng Việt hoặc tiếng Anh |
-| **Formatter / ConversionService** | Chuyển đổi và trình bày giá trị có kiểu theo locale | Hiển thị số tiền, ngày hoặc số thập phân theo quy ước |
-| **View technology** | Render nhãn, message và dữ liệu lên trang | JSP, Thymeleaf hoặc template engine khác |
+| **`LocaleResolver`** | Determines the active locale for the current request and, depending on resolver type, persists selection across requests | Picks `vi` from session or reads locale from a cookie |
+| **`MessageSource`** | Looks up message content by message code and locale | Code `booking.confirm.title` translates to a Vietnamese or English heading |
+| **`Formatter` / `ConversionService`** | Converts and formats typed values according to locale | Displays currency amounts, dates, or decimals per regional convention |
+| **View technology** | Renders labels, messages, and data onto the page | JSP, Thymeleaf, or another template engine |
 
-LocaleResolver không tự dịch chuỗi. MessageSource cũng không tự quyết định người dùng đang dùng locale nào; nó nhận locale do ngữ cảnh hiện tại cung cấp. Formatter có thể dùng locale để định dạng giá trị nhưng không thay thế message bundle.
+`LocaleResolver` does not translate strings itself. `MessageSource` does not decide which locale a user is using either; it accepts the locale supplied by the current context. Formatters can use locale to format values, yet they do not replace message bundles.
 
-Một cách hình dung đơn giản:
+A simple mental model:
 
-1. Request đến ứng dụng.
-2. Spring MVC xác định locale cho request.
-3. View và các thành phần xử lý thông điệp dùng locale đó để tra message.
-4. Formatter dùng locale đó để trình bày ngày, số và tiền tệ.
-5. Nếu người dùng đổi ngôn ngữ, request tiếp theo được xử lý với locale mới và nội dung được render lại.
+1. A request arrives at the application.
+2. Spring MVC determines the locale for the request.
+3. Views and message-handling components use that locale to look up messages.
+4. Formatters use that locale to render dates, numbers, and currencies.
+5. If the user switches language, the next request processes under the new locale and content re-renders.
 
-## 3. Xác định và duy trì locale trong Spring MVC
+## 3. Resolving and Maintaining Locale in Spring MVC
 
-Spring MVC có thể xác định locale bằng nhiều cách. Lựa chọn phụ thuộc vào việc ứng dụng muốn tự động theo trình duyệt hay cho người dùng chủ động đổi ngôn ngữ.
+Spring MVC can determine locale in several ways. The choice depends on whether the app follows browser defaults automatically or lets users switch languages actively.
 
-| Cách xác định | Cách hoạt động | Khi phù hợp |
+| Resolution method | How it works | When appropriate |
 | --- | --- | --- |
-| Accept-Language | Đọc header ngôn ngữ do trình duyệt gửi | Chọn ngôn ngữ ban đầu theo cài đặt trình duyệt |
-| SessionLocaleResolver | Lưu locale trong HttpSession | Người dùng chọn ngôn ngữ và muốn giữ lựa chọn qua nhiều request |
-| CookieLocaleResolver | Lưu locale trong cookie | Muốn duy trì lựa chọn mà không phụ thuộc session phía server |
-| FixedLocaleResolver | Dùng một locale cố định | Ứng dụng chỉ hỗ trợ một locale hoặc cần cấu hình cố định |
+| `Accept-Language` | Reads the language header sent by the browser | Picking initial language from browser settings |
+| `SessionLocaleResolver` | Stores locale in `HttpSession` | Users select a language and keep it across multiple requests |
+| `CookieLocaleResolver` | Stores locale in a cookie | Persisting language choice without server-side session state |
+| `FixedLocaleResolver` | Uses one fixed locale | Single-locale applications or fixed-environment setups |
 
-Với wizard nhiều bước, một lựa chọn thường gặp là dùng locale theo header cho lần truy cập đầu tiên, sau đó cho phép người dùng chọn ngôn ngữ và lưu lựa chọn bằng session hoặc cookie. Không nên giả định mọi LocaleResolver đều hỗ trợ thay đổi locale theo cùng cách. Ví dụ, resolver chỉ dựa vào header thường không cho ứng dụng ghi đè locale bằng một lời gọi setLocale.
+For a multi-step wizard, a common approach uses the header locale on initial visit, then lets users choose a language and saves it via session or cookie. Never assume every `LocaleResolver` supports changing locale the same way. For example, a header-only resolver normally does not allow overriding locale via `setLocale`.
 
-### Ví dụ dùng SessionLocaleResolver
+### Example Using SessionLocaleResolver
 
-Trong cấu hình Spring MVC kiểu Java, có thể khai báo:
+In Java-based Spring MVC configuration, you can declare:
 
 ```java
 @Configuration
@@ -102,31 +102,31 @@ public class WebMvcConfig implements WebMvcConfigurer {
 }
 ```
 
-Ví dụ này đặt tiếng Việt làm locale mặc định và cho phép request có tham số `lang` yêu cầu đổi locale, chẳng hạn `?lang=en`. SessionLocaleResolver giữ lựa chọn qua các request tiếp theo trong cùng HttpSession.
+This example sets Vietnamese as the default locale and allows requests with parameter `lang` to switch locales, such as `?lang=en`. `SessionLocaleResolver` keeps that selection across subsequent requests in the same `HttpSession`.
 
-Cấu hình thực tế cần bổ sung import và các bean liên quan của ứng dụng. Với phiên bản Spring MVC đang sử dụng, hãy kiểm tra API và thứ tự interceptor. Chỉ chấp nhận các locale mà ứng dụng hỗ trợ; không lấy một giá trị tùy ý từ query string rồi dùng nó để tải tài nguyên không được kiểm soát.
+Real configurations need imports and related application beans. Check the API and interceptor ordering for your Spring MVC version. Only accept locales supported by the application; never take an arbitrary value from a query string to load uncontrolled resources.
 
-Nếu ứng dụng không muốn lưu lựa chọn trong session, có thể cân nhắc CookieLocaleResolver. Nếu muốn ưu tiên ngôn ngữ trình duyệt, có thể dùng AcceptHeaderLocaleResolver và cung cấp một cơ chế lựa chọn phù hợp với khả năng của resolver đó.
+If the application prefers not storing choices in session, consider `CookieLocaleResolver`. If prioritizing browser language, use `AcceptHeaderLocaleResolver` and provide a switching mechanism compatible with that resolver's capabilities.
 
-### Thay đổi locale giữa hành trình
+### Switching Locale Mid-Journey
 
-Giả sử người dùng bắt đầu flow đăng ký bằng tiếng Việt, sau đó chọn tiếng Anh ở màn hình xác nhận. Request đổi locale phải đi qua cấu hình Spring MVC có LocaleChangeInterceptor hoặc cơ chế tương ứng. Các request tiếp theo của cùng hành trình cần nhận locale mới.
+Suppose a user starts a registration flow in Vietnamese, then switches to English on the confirmation screen. The locale-change request must pass through Spring MVC configuration carrying `LocaleChangeInterceptor` or an equivalent mechanism. Subsequent requests in that same journey must receive the new locale.
 
-Một số điểm cần kiểm tra:
+Check these points:
 
-- Tham số đổi locale có được interceptor xử lý trên đường dẫn flow hay không.
-- Locale được lưu ở session/cookie có còn sau khi chuyển state hoặc gọi subflow hay không.
-- Request tiếp theo có thật sự dùng locale mới, thay vì chỉ đổi nhãn ở một view.
-- Các message đã được tạo trước khi đổi locale có cần được tạo lại để hiển thị theo ngôn ngữ mới hay không.
-- Locale có bị ghi đè bởi header trình duyệt hoặc một resolver khác không.
+- Is the locale-change parameter processed by the interceptor on flow URLs?
+- Does the locale stored in session/cookie survive state transitions and subflow calls?
+- Does the next request truly use the new locale instead of only switching labels on one view?
+- Do messages created before the locale switch need to be regenerated to display in the new language?
+- Is the locale getting overwritten by browser headers or another resolver?
 
-Không nên lưu một bản sao locale cũ trong flowScope rồi dùng nó vô thời hạn để tra message. Locale là ngữ cảnh của request; khi người dùng đổi ngôn ngữ, flow nên dùng locale mới ở request kế tiếp. Chỉ lưu lựa chọn riêng trong flow nếu nghiệp vụ thật sự yêu cầu một hành trình phải cố định ngôn ngữ từ đầu, và cần giải thích rõ hành vi đó cho người dùng.
+Do not cache a stale copy of the old locale in `flowScope` and use it indefinitely for message lookups. Locale is request context; when a user switches languages, the flow should use the new locale on the next request. Only store a separate choice in the flow when business rules explicitly require locking a journey's language from the start, and explain that behavior clearly to users.
 
-## 4. Tổ chức message bundle
+## 4. Organizing Message Bundles
 
-Message bundle là tập hợp các mã thông điệp và nội dung tương ứng với từng locale. Tổ chức theo mã ổn định giúp view, validator và action dùng chung nội dung, đồng thời tránh viết trực tiếp câu chữ vào flow definition hoặc mã Java.
+Message bundles hold message codes and text for each locale. Organizing by stable codes lets views, validators, and actions share copy while avoiding hardcoding wording in flow definitions or Java code.
 
-Ví dụ cấu trúc tài nguyên:
+Example resource layout:
 
 ```text
 src/main/resources/
@@ -135,7 +135,7 @@ src/main/resources/
   messages_en.properties
 ```
 
-Có thể cấu hình MessageSource như sau:
+You can configure `MessageSource` as follows:
 
 ```java
 @Bean
@@ -151,9 +151,9 @@ public MessageSource messageSource() {
 }
 ```
 
-Tên basename phải khớp vị trí tài nguyên thực tế. Với basename `classpath:messages`, Spring tìm bundle cơ sở và các biến thể locale tương ứng như `messages_vi.properties` hoặc `messages_en.properties`. Cần kiểm tra cấu hình này phù hợp với cách đóng gói và phiên bản Spring của dự án.
+The basename must match the actual resource path. With `classpath:messages`, Spring searches the base bundle and matching locale variants such as `messages_vi.properties` or `messages_en.properties`. Verify this configuration against your project's packaging layout and Spring version.
 
-Ví dụ `messages_vi.properties`:
+Example `messages_vi.properties`:
 
 ```properties
 booking.title=Thông tin đặt chỗ
@@ -169,7 +169,7 @@ booking.dateOrder=Ngày trả phòng phải sau ngày nhận phòng.
 booking.email.invalid=Vui lòng nhập địa chỉ email hợp lệ.
 ```
 
-Ví dụ `messages_en.properties`:
+Example `messages_en.properties`:
 
 ```properties
 booking.title=Booking details
@@ -185,11 +185,11 @@ booking.dateOrder=The check-out date must be after the check-in date.
 booking.email.invalid=Enter a valid email address.
 ```
 
-Nếu có bundle cơ sở `messages.properties`, hãy dùng nó làm tập thông điệp fallback có chủ đích. Một key bị thiếu trong bundle tiếng Việt hoặc tiếng Anh có thể được tra ở bundle mặc định theo cấu hình MessageSource. Nếu không có nội dung fallback, ứng dụng có thể hiển thị mã message hoặc nội dung mặc định tùy cách gọi. Đừng dựa vào hành vi fallback ngẫu nhiên của máy chủ hoặc locale hệ điều hành.
+If a base `messages.properties` bundle exists, treat it as an intentional fallback message set. A key missing from the Vietnamese or English bundle can be looked up in the default bundle depending on `MessageSource` configuration. Without fallback text, the app might show raw message codes or defaults depending on how it is called. Never rely on accidental server or OS locale fallbacks.
 
-### Quy tắc đặt message key
+### Message Key Naming Rules
 
-Nên đặt key theo chức năng và ngữ cảnh, ví dụ:
+Name keys by feature and context, for example:
 
 - `booking.title`
 - `booking.step.address`
@@ -197,13 +197,13 @@ Nên đặt key theo chức năng và ngữ cảnh, ví dụ:
 - `account.password.required`
 - `flow.error.expired`
 
-Key cần ổn định khi câu chữ thay đổi. Tránh dùng nguyên câu tiếng Việt làm key, vì khi dịch sang ngôn ngữ khác sẽ khó quản lý và khó tìm các nơi đang sử dụng message.
+Keys should remain stable even when wording changes. Avoid using full UI sentences as keys, since translating into other languages makes maintenance and usage tracking difficult.
 
-Thông điệp có tham số nên dùng placeholder như `{0}`, `{1}` thay vì nối chuỗi. Ví dụ, `booking.guests.minimum=At least {0} guests are required.` cho phép code truyền số tối thiểu mà không cần tạo nhiều câu khác nhau. Cần kiểm tra thứ tự tham số trong từng ngôn ngữ vì cấu trúc câu có thể khác nhau.
+Parameterized messages should use placeholders such as `{0}`, `{1}` instead of string concatenation. For example, `booking.guests.minimum=At least {0} guests are required.` lets code pass the minimum count without creating separate sentences. Check placeholder order in every language because sentence structure can differ.
 
-## 5. Dùng message trong view và trong Spring Web Flow
+## 5. Using Messages in Views and Spring Web Flow
 
-View technology thường có cú pháp riêng để tra message. Với JSP có thể dùng Spring message tag; với Thymeleaf có thể dùng cú pháp message expression. Ví dụ JSP:
+View technologies have their own syntax for looking up messages. JSP can use Spring's message tag; Thymeleaf can use message expressions. JSP example:
 
 ```jsp
 <%@ taglib prefix="spring" uri="http://www.springframework.org/tags" %>
@@ -214,7 +214,7 @@ View technology thường có cú pháp riêng để tra message. Với JSP có 
 </button>
 ```
 
-Ví dụ Thymeleaf:
+Thymeleaf example:
 
 ```html
 <h1 th:text="#{booking.title}">Booking details</h1>
@@ -223,9 +223,9 @@ Ví dụ Thymeleaf:
 </button>
 ```
 
-Cú pháp trên phụ thuộc công nghệ view và thư viện tag được cài đặt. Điều quan trọng là view tra message bằng key, để cùng một template có thể render nội dung khác nhau theo locale hiện tại.
+The syntax above depends on the installed view technology and tag library. What matters is that views look up messages by key, so the same template renders different text according to the active locale.
 
-Spring Web Flow có MessageContext để quản lý thông báo của flow, bao gồm thông báo validation. Một action hoặc validator có thể thêm message bằng code, source và nội dung dự phòng:
+Spring Web Flow provides `MessageContext` to manage flow messages, including validation errors. An action or validator can add a message with code, source, and fallback text:
 
 ```java
 MessageContext messages = context.getMessageContext();
@@ -235,46 +235,46 @@ messages.addMessage(
         .error()
         .source("email")
         .code("booking.email.invalid")
-        .defaultText("Vui lòng nhập địa chỉ email hợp lệ.")
+        .defaultText("Please enter a valid email address.")
         .build()
 );
 ```
 
-Ở đây `context` là RequestContext được cung cấp cho logic xử lý của flow. `source("email")` gắn lỗi với field email để view có thể hiển thị lỗi cạnh input. `code("booking.email.invalid")` cho phép message resolver tra nội dung theo locale; `defaultText` là nội dung dự phòng nếu không tìm được bản dịch phù hợp.
+Here `context` is the `RequestContext` supplied to flow logic. `source("email")` links the error to the email field so the view can render it beside the input. `code("booking.email.invalid")` lets the message resolver look up localized content; `defaultText` serves as fallback if no translation is found.
 
-Cần bảo đảm cơ chế phân giải message của flow dùng đúng MessageSource và locale của request. Cách cấu hình chi tiết có thể khác theo phiên bản Spring Web Flow và cách dựng flow builder; hãy đối chiếu tài liệu của phiên bản dự án trước khi cấu hình. Không nên cho rằng chỉ cần tạo file properties là mọi message trong flow tự động được dịch nếu message resolver chưa được nối đúng.
+Ensure the flow's message resolution mechanism uses the right `MessageSource` and request locale. Detailed configuration varies by Spring Web Flow version and how your flow builder is assembled; check your version's docs before configuring. Do not assume simply creating properties files automatically translates every flow message if the message resolver is not wired properly.
 
-### Thông báo và lỗi validation qua nhiều bước
+### Messages and Validation Errors Across Multiple Steps
 
-Một flow đặt hàng có thể có message ở nhiều state:
+An ordering flow can produce messages across several states:
 
-| Bước | Ví dụ message key | Mục đích |
+| Step | Example message key | Purpose |
 | --- | --- | --- |
-| Nhập thông tin | `booking.email.invalid` | Hướng dẫn sửa email |
-| Chọn địa chỉ | `booking.postalCode.invalid` | Báo mã bưu chính không hợp lệ |
-| Xác nhận | `booking.confirm.title` | Hiển thị tiêu đề xác nhận |
-| Hoàn tất | `booking.confirm.success` | Thông báo lưu thành công |
-| Execution hết hạn | `flow.error.expired` | Hướng dẫn bắt đầu lại hành trình |
+| Enter info | `booking.email.invalid` | Guide user to fix email |
+| Choose address | `booking.postalCode.invalid` | Report invalid postal code |
+| Confirm | `booking.confirm.title` | Display confirmation heading |
+| Complete | `booking.confirm.success` | Confirm successful save |
+| Execution expired | `flow.error.expired` | Guide user to restart the journey |
 
-Khi người dùng chuyển từ state nhập thông tin sang state xác nhận, các key vẫn giữ nguyên nhưng nội dung được chọn theo locale hiện tại. Subflow cũng cần dùng cùng nguồn message và ngữ cảnh locale để tránh trường hợp flow cha hiển thị tiếng Việt nhưng form địa chỉ trong subflow lại hiển thị tiếng Anh.
+When the user moves from the input state to the confirmation state, keys stay identical while resolved wording follows the active locale. Subflows must also share the same message source and locale context to prevent a parent flow from showing Vietnamese while an address subflow renders English.
 
-## 6. Locale trong form binding, validation và định dạng dữ liệu
+## 6. Locale in Form Binding, Validation, and Data Formatting
 
-Locale không chỉ ảnh hưởng đến câu chữ. Nó còn có thể ảnh hưởng cách người dùng nhập và đọc ngày, số, tiền tệ.
+Locale affects more than just prose. It can also govern how users enter and read dates, numbers, and currencies.
 
-Ví dụ, số thập phân có thể được viết bằng dấu phẩy ở một locale và dấu chấm ở locale khác. Ngày có thể được trình bày theo thứ tự ngày-tháng-năm hoặc tháng-ngày-năm. Nếu ứng dụng nhận một chuỗi ngày theo định dạng địa phương, ConversionService/Formatter cần biết locale để chuyển đổi đúng.
+For instance, decimals use a comma in one locale and a dot in another. Dates appear as day-month-year or month-day-year. If the app accepts locally formatted date strings, `ConversionService`/`Formatter` needs the locale to parse them accurately.
 
-Cần phân biệt:
+Distinguish three concepts:
 
-- **Định dạng hiển thị:** cách trình bày một giá trị đã có kiểu, ví dụ số tiền hoặc ngày trên trang xác nhận.
-- **Định dạng nhập liệu:** cách parse chuỗi người dùng gửi vào model.
-- **Quy tắc nghiệp vụ:** giá trị có được chấp nhận hay không, ví dụ ngày trả phòng phải sau ngày nhận phòng.
+- **Display formatting:** how an already-typed value is rendered, such as amounts or dates on the confirmation page.
+- **Input parsing:** how strings submitted by users are parsed into model fields.
+- **Business rules:** whether a value is acceptable, such as check-out date being after check-in date.
 
-Một ngày được parse thành công theo locale vẫn có thể không hợp lệ về nghiệp vụ. Ngược lại, chuỗi ngày không parse được là lỗi chuyển đổi/binding, không phải lỗi quy tắc ngày.
+A date that parses cleanly under a locale can still violate business rules. Conversely, an unparseable date string is a conversion/binding error, not a date-rule error.
 
-Với ứng dụng dùng HTML `input type="date"`, trình duyệt thường gửi giá trị theo định dạng chuẩn hóa như `yyyy-MM-dd`, dù cách hiển thị cho người dùng có thể phụ thuộc trình duyệt và hệ điều hành. Nếu dùng input văn bản với định dạng ngày địa phương, cần cấu hình formatter và thông báo mẫu nhập tương ứng. Không tự thay đổi định dạng đầu vào chỉ vì đã đổi ngôn ngữ.
+With HTML `input type="date"`, browsers normally submit standardized values like `yyyy-MM-dd`, even though visual presentation depends on browser and OS settings. If you use text inputs with localized date formats, configure corresponding formatters and format-hint messages. Never silently change input formats just because the UI language switched.
 
-### Ví dụ định dạng theo locale
+### Locale-Aware Formatting Example
 
 ```java
 NumberFormat vietnameseNumber =
@@ -287,137 +287,136 @@ String vi = vietnameseNumber.format(1234567.89);
 String en = usNumber.format(1234567.89);
 ```
 
-Kết quả định dạng cụ thể phụ thuộc JDK và locale data đang dùng. Trong ứng dụng Spring, ưu tiên cấu hình formatter/conversion service dùng locale của request thay vì tự tạo NumberFormat rải rác ở nhiều action.
+Exact formatted output depends on the active JDK and locale data. In Spring applications, prefer configuring formatters/conversion services using the request's locale rather than instantiating `NumberFormat` across individual actions.
 
-Locale và múi giờ cũng là hai khái niệm khác nhau. Locale quyết định quy ước ngôn ngữ và định dạng; timezone quyết định cách chuyển thời điểm tuyệt đối thành giờ địa phương. Người dùng chọn tiếng Việt không có nghĩa họ luôn ở múi giờ Việt Nam. Với lịch đặt chỗ, cần lưu trữ thời điểm theo quy tắc nghiệp vụ rõ ràng và định dạng theo timezone đã chọn hoặc đã xác định cho địa điểm.
+Locale and time zone are also distinct concepts. Locale governs language and formatting conventions; time zone governs converting an instant into local wall-clock time. A user selecting Vietnamese is not necessarily located in Vietnam's time zone. For booking schedules, store timestamps under clear business rules and format them in the chosen or venue-specific time zone.
 
-## 7. Duy trì locale giữa flow cha, subflow và request
+## 7. Maintaining Locale Across Parent Flows, Subflows, and Requests
 
-Một flow execution có thể gồm nhiều flow session và nhiều request. Locale nên được xác định ở tầng web cho mỗi request; khi dùng SessionLocaleResolver hoặc CookieLocaleResolver, lựa chọn có thể được giữ xuyên suốt hành trình.
+A single flow execution can span multiple flow sessions and HTTP requests. Determine locale at the web layer per request; when using `SessionLocaleResolver` or `CookieLocaleResolver`, the choice persists across the whole journey.
 
-Ví dụ, flow `checkout` gọi subflow `address`:
+For example, the `checkout` flow invokes the `address` subflow:
 
-1. Request đầu tiên đến với locale `vi`.
-2. Flow checkout hiển thị nhãn và hướng dẫn tiếng Việt.
-3. Checkout gọi subflow address; request tiếp theo vẫn được resolver xác định locale `vi`.
-4. Subflow hiển thị form và validation message bằng tiếng Việt.
-5. Người dùng đổi locale sang `en`; resolver lưu lựa chọn mới.
-6. Các request tiếp theo, gồm cả request tiếp tục subflow và quay về checkout, được xử lý theo locale `en`.
+1. The first request arrives with locale `vi`.
+2. The `checkout` flow displays Vietnamese labels and guidance.
+3. `checkout` invokes the `address` subflow; subsequent requests still resolve locale `vi` via the resolver.
+4. The subflow displays forms and validation messages in Vietnamese.
+5. The user switches locale to `en`; the resolver saves the new selection.
+6. Subsequent requests—both continuing the subflow and returning to `checkout`—process under locale `en`.
 
-Không cần sao chép toàn bộ message bundle vào từng flow. Cả flow cha và subflow có thể sử dụng chung MessageSource nếu cấu hình ứng dụng và flow builder được nối đúng. Nếu một subflow dùng message source riêng, cần bảo đảm các key dùng chung có bản dịch tương thích.
+You do not need to duplicate entire message bundles into every flow. Both parent flows and subflows can share a `MessageSource` when the application and flow builder are wired properly. If a subflow uses its own message source, ensure shared keys have compatible translations.
 
-Locale không nên được truyền như một field nghiệp vụ trong input/output của subflow nếu nó chỉ là ngữ cảnh trình bày của request. Truyền locale như dữ liệu đầu vào chỉ hợp lý khi subflow có yêu cầu nghiệp vụ rõ ràng, chẳng hạn tạo một tài liệu theo ngôn ngữ mà người dùng đã xác nhận. Khi đó, hãy phân biệt ngôn ngữ của tài liệu được tạo với locale hiện tại của giao diện.
+Do not pass locale as a business field in subflow input/output mappings if it is purely request presentation context. Passing locale as input makes sense only when the subflow has an explicit business requirement, such as generating a document in a user-confirmed language. Even then, distinguish the generated document's language from the current UI locale.
 
-## 8. Fallback và xử lý bản dịch còn thiếu
+## 8. Fallbacks and Handling Missing Translations
 
-Một ứng dụng thực tế có thể chưa dịch đủ tất cả key ở mọi ngôn ngữ. Cần xác định chính sách fallback để người dùng không nhìn thấy mã kỹ thuật hoặc nội dung trống.
+A real-world application may not have every key translated in every language yet. Define a fallback policy so users never see raw technical keys or blank text.
 
-Một chiến lược thường dùng:
+A common strategy:
 
-1. Tra key trong bundle đúng locale, ví dụ `messages_vi.properties`.
-2. Nếu thiếu, tra bundle cơ sở `messages.properties` hoặc locale mặc định theo cấu hình.
-3. Nếu vẫn thiếu, dùng default text được cung cấp ở nơi tạo message hoặc một thông báo dự phòng phù hợp.
-4. Ghi nhận key thiếu trong log phát triển/QA để nhóm bổ sung bản dịch.
+1. Look up the key in the exact locale bundle, such as `messages_vi.properties`.
+2. If missing, check the base bundle `messages.properties` or configured default locale.
+3. If still missing, use the `defaultText` supplied where the message was created or a suitable fallback notice.
+4. Log missing keys in dev/QA observability so the team can add translations.
 
-Không nên dùng locale hệ điều hành của máy chủ làm fallback ngoài ý muốn. Kết quả có thể khác nhau giữa máy developer, staging và production. Cấu hình fallback rõ ràng giúp bản dịch có hành vi nhất quán.
+Never let the server's OS locale act as an accidental fallback. Results would differ across developer laptops, staging, and production. Explicit fallback configuration ensures consistent translation behavior.
 
-Khi thêm một locale mới, cần kiểm tra không chỉ tiêu đề và nút mà cả validation, lỗi nghiệp vụ, thông báo hết phiên, nội dung email hoặc tài liệu được sinh ra từ flow nếu các thành phần đó thuộc phạm vi sản phẩm.
+When adding a new locale, check not only headings and buttons, but also validation errors, business errors, session-expired notices, and emails or documents generated from the flow if in scope.
 
-### Quy ước dịch thuật
+### Translation Conventions
 
-- Dùng thuật ngữ nhất quán giữa các bước trong cùng hành trình.
-- Giữ nguyên placeholder và thứ tự tham số theo hợp đồng của message key.
-- Không ghép câu từ nhiều mảnh nếu ngữ pháp của ngôn ngữ đích có thể thay đổi trật tự.
-- Không nhúng HTML tùy ý vào message nếu view chưa có cơ chế render an toàn.
-- Kiểm tra độ dài bản dịch để nhãn hoặc nút không bị cắt.
-- Tránh đưa dữ liệu cá nhân hoặc nội dung do người dùng nhập vào message key.
-- Tách message cho lỗi kỹ thuật nội bộ khỏi thông báo thân thiện hiển thị cho người dùng.
+- Keep terminology consistent across steps of the same journey.
+- Preserve placeholders and argument order per each message key's contract.
+- Never assemble sentences from fragments when target-language grammar might reorder clauses.
+- Never embed arbitrary HTML in messages unless views sanitize or render it safely.
+- Check translation lengths so labels and buttons do not clip.
+- Avoid putting personal data or user-entered text into message keys.
+- Separate internal technical error messages from friendly user-facing notices.
 
-## 9. Đổi locale an toàn trong một hành trình
+## 9. Switching Locale Safely Mid-Journey
 
-Nếu ứng dụng cho phép đổi ngôn ngữ giữa chừng, nên cung cấp một danh sách locale được hỗ trợ, ví dụ `vi` và `en`. Không cho phép request chọn một mã locale tùy ý để truy cập các tài nguyên ngoài danh sách đã định.
+If the application permits switching languages mid-flow, provide an explicit list of supported locales such as `vi` and `en`. Never allow requests to pick arbitrary locale codes to load unvetted resources outside the defined list.
 
-Một thao tác đổi locale nên:
+A locale switch should:
 
-- Chỉ chấp nhận locale nằm trong allowlist.
-- Lưu lựa chọn bằng resolver hỗ trợ thay đổi locale.
-- Giữ nguyên flow execution và state hiện tại nếu request được thiết kế để đổi ngôn ngữ tại chỗ.
-- Render lại view bằng locale mới.
-- Giữ nguyên dữ liệu form và kết quả nghiệp vụ trong flow scope.
-- Không thay đổi quyền, danh tính hoặc trạng thái xác thực của người dùng.
+- Accept only locales on an allowlist.
+- Persist the selection using a resolver that supports changing locale.
+- Preserve the active flow execution and current state when designed to switch language in place.
+- Re-render the view in the new locale.
+- Preserve form inputs and business results in flow scope.
+- Never alter user permissions, identity, or authentication state.
 
-Đổi locale không nên làm mất dữ liệu form đang nhập. Nếu cơ chế đổi locale tạo một request mới hoặc redirect, cần kiểm tra flow execution key và dữ liệu view/flow còn được khôi phục đúng. Nếu một message cũ đã được giải quyết thành văn bản trước khi đổi locale, hãy cân nhắc tạo lại thông báo ở request mới thay vì giả định message đã tồn tại sẽ tự dịch lại.
+Switching locales must not discard in-progress form data. If the switch mechanism triggers a new request or redirect, verify that the flow execution key and view/flow state restore properly. If an old message was already resolved into text before the locale switch, consider regenerating messages on the new request instead of assuming existing messages automatically re-translate.
 
-## 10. Kiểm thử locale và message trong flow
+## 10. Testing Locales and Messages in Flows
 
-Kiểm thử cần bao phủ cả lựa chọn locale, nội dung dịch, fallback và các bước của flow.
+Tests must cover locale selection, translated copy, fallbacks, and flow progression.
 
-| Ca kiểm thử | Cách thực hiện | Điều cần xác minh |
+| Test case | How to execute | What to verify |
 | --- | --- | --- |
-| Locale mặc định | Mở flow mà không gửi lựa chọn ngôn ngữ | Resolver trả locale mặc định đã cấu hình |
-| Locale từ trình duyệt | Gửi Accept-Language với ngôn ngữ được hỗ trợ | Resolver chọn đúng locale nếu ứng dụng dùng header |
-| Người dùng đổi locale | Gửi tham số đổi locale như `lang=en` | Session/cookie lưu lựa chọn theo resolver |
-| Tiếp tục flow | Đổi locale rồi submit bước tiếp theo | View tiếp theo dùng locale mới và execution vẫn tiếp tục |
-| Subflow | Gọi subflow sau khi chọn locale | Nhãn và validation message của subflow cùng locale |
-| Binding error | Nhập ngày sai định dạng | Lỗi chuyển đổi hiển thị bằng ngôn ngữ hiện tại |
-| Validation error | Nhập dữ liệu parse được nhưng vi phạm quy tắc | Thông báo validation đúng bản dịch |
-| Message thiếu | Cố ý bỏ một key trong bundle locale | Fallback diễn ra theo chính sách, không lộ mã kỹ thuật |
-| Placeholder | Dùng message có tham số | Giá trị được thay thế đúng và câu vẫn đúng ngữ pháp |
-| Định dạng số/ngày | Render cùng dữ liệu với hai locale | Định dạng hiển thị phù hợp từng locale |
-| Hai flow cùng session | Mở hai wizard và đổi locale ở một tab | Xác nhận hành vi locale dùng chung theo resolver/session là đúng với thiết kế sản phẩm |
-| Session hết hạn | Tiếp tục flow sau khi session resolver mất dữ liệu | Ứng dụng dùng locale mặc định hoặc hướng dẫn khôi phục phù hợp |
+| Default locale | Open flow without sending a language preference | Resolver returns configured default locale |
+| Browser locale | Send `Accept-Language` with a supported language | Resolver selects that locale if configured for headers |
+| User switches locale | Send locale parameter like `lang=en` | Session/cookie saves selection per resolver |
+| Continue flow | Switch locale, then submit next step | Next view uses new locale and execution continues |
+| Subflow | Call subflow after switching locale | Subflow labels and validation messages match locale |
+| Binding error | Submit malformed date | Conversion error displays in current language |
+| Validation error | Submit parseable input violating a rule | Validation message shows proper translation |
+| Missing message | Intentionally omit a key in locale bundle | Fallback obeys policy without exposing raw keys |
+| Placeholders | Trigger parameterized message | Values substitute accurately and sentence reads naturally |
+| Number/date formatting | Render same data under two locales | Format matches each locale |
+| Two flows in one session | Open two wizards and switch locale in one tab | Confirm shared session-resolver behavior matches product design |
+| Session expiration | Resume flow after session resolver data is lost | App falls back to default locale or clear recovery guidance |
 
-Với SessionLocaleResolver, locale thường được chia sẻ ở cấp HttpSession. Vì thế, đổi locale trong một tab có thể ảnh hưởng tab khác thuộc cùng session. Nếu sản phẩm muốn mỗi flow execution hoặc mỗi tab có locale độc lập, cần thiết kế lựa chọn locale theo execution hoặc theo URL một cách tường minh; không thể kỳ vọng session resolver tự cô lập lựa chọn theo tab.
+With `SessionLocaleResolver`, locale is typically shared at the `HttpSession` level. Consequently, switching locale in one tab affects other tabs in the same session. If the product needs per-execution or per-tab independent locales, design explicit per-execution or URL-based locale selection; you cannot expect a session resolver to isolate tabs automatically.
 
-Nên có kiểm thử tích hợp qua Spring MVC để xác nhận interceptor, resolver, MessageSource và flow execution phối hợp đúng. Kiểm thử trực tiếp MessageSource chỉ chứng minh bundle có thể tra key; nó không chứng minh request của flow đang nhận đúng locale.
+Add integration tests through Spring MVC to confirm interceptors, resolvers, `MessageSource`, and flow execution collaborate properly. Testing `MessageSource` directly proves bundles look up keys; it does not prove flow requests receive the right locale.
 
-## 11. Quy trình xử lý khi một bước hiển thị sai ngôn ngữ
+## 11. Troubleshooting When One Step Shows the Wrong Language
 
-Khi một state hiển thị tiếng Anh trong khi các bước khác là tiếng Việt, hãy kiểm tra theo thứ tự:
+When one state displays English while other steps appear in Vietnamese, inspect in order:
 
-1. Ghi lại request URL, header Accept-Language và tham số đổi locale.
-2. Xác định LocaleResolver thực tế đang được dùng trong request.
-3. Kiểm tra locale được lưu trong session/cookie và giá trị resolver trả về ở request tiếp theo.
-4. Kiểm tra MessageSource có basename và bundle đúng locale không.
-5. Kiểm tra message key có tồn tại ở bundle mong muốn và có bị sai chính tả không.
-6. Kiểm tra flow message resolver có dùng cùng MessageSource và locale với Spring MVC không.
-7. Nếu chỉ subflow sai ngôn ngữ, kiểm tra cấu hình view, message source và request mapping của subflow.
-8. Nếu chỉ lỗi validation sai ngôn ngữ, kiểm tra message code, default text và thời điểm message được tạo.
-9. Kiểm tra fallback có đang chọn bundle cơ sở hoặc locale mặc định ngoài ý muốn không.
+1. Record the request URL, `Accept-Language` header, and locale-switch parameter.
+2. Identify which `LocaleResolver` is actually active on the request.
+3. Check the locale saved in session/cookie and what the resolver returns on the follow-up request.
+4. Check `MessageSource` basenames and locale-specific bundles.
+5. Verify the message key exists in the expected bundle without typos.
+6. Check whether the flow's message resolver uses the same `MessageSource` and locale as Spring MVC.
+7. If only a subflow shows the wrong language, inspect the subflow's view configuration, message source, and request mapping.
+8. If only validation errors show the wrong language, inspect message codes, default text, and when the messages were created.
+9. Check whether fallback is unexpectedly picking the base bundle or default locale.
 
-Đừng bắt đầu bằng cách thay tất cả message key. Nguyên nhân có thể nằm ở LocaleResolver, request không đi qua interceptor, bundle không được đóng gói hoặc flow builder dùng message source khác.
+Do not start by renaming all message keys. The root cause may lie in `LocaleResolver`, requests bypassing the interceptor, unpackaged bundles, or the flow builder using a separate message source.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Locale mặc định và danh sách locale được hỗ trợ đã được xác định.
-- [ ] LocaleResolver phù hợp với cách người dùng chọn và duy trì ngôn ngữ.
-- [ ] Nếu dùng SessionLocaleResolver hoặc CookieLocaleResolver, đã kiểm tra hành vi qua nhiều request.
-- [ ] LocaleChangeInterceptor hoặc cơ chế đổi locale chỉ chấp nhận giá trị trong allowlist.
-- [ ] MessageSource có basename đúng, encoding UTF-8 và chính sách fallback rõ ràng.
-- [ ] Message bundle có key nhất quán cho nhãn, nút, validation và lỗi flow.
-- [ ] View tra message bằng key thay vì hard-code câu chữ.
-- [ ] MessageContext của Spring Web Flow được nối với message resolver phù hợp.
-- [ ] Flow cha và subflow hiển thị cùng locale theo thiết kế.
-- [ ] Formatter/conversion service xử lý ngày và số theo locale được xác định.
-- [ ] Locale được phân biệt với timezone và quy tắc nghiệp vụ.
-- [ ] Có test cho đổi locale, subflow, validation, fallback và nhiều flow trong cùng session.
+- [ ] Default locale and supported locale list are clearly defined.
+- [ ] `LocaleResolver` fits how users pick and retain language preferences.
+- [ ] If using `SessionLocaleResolver` or `CookieLocaleResolver`, multi-request behavior is tested.
+- [ ] `LocaleChangeInterceptor` or locale-switch handler accepts only allowlisted values.
+- [ ] `MessageSource` has accurate basenames, UTF-8 encoding, and an explicit fallback policy.
+- [ ] Message bundles have consistent keys for labels, buttons, validation, and flow errors.
+- [ ] Views look up copy by key instead of hardcoding prose.
+- [ ] Spring Web Flow's `MessageContext` is wired to the right message resolver.
+- [ ] Parent flows and subflows display the same locale by design.
+- [ ] Formatters/conversion services handle dates and numbers according to the resolved locale.
+- [ ] Locale is kept distinct from time zones and business rules.
+- [ ] Tests cover locale switching, subflows, validation, fallbacks, and multiple flows in one session.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Xây dựng flow đăng ký tài khoản có ba bước: nhập thông tin, xác nhận và hoàn tất. Flow có subflow `address` để nhập địa chỉ.
+Build a three-step account registration flow: enter details, confirm, and complete. The flow calls an `address` subflow to collect address details.
 
-1. Tạo `messages_vi.properties` và `messages_en.properties` với các key cho tiêu đề, nhãn, nút, validation và thông báo hoàn tất.
-2. Cấu hình MessageSource với UTF-8 và basename phù hợp.
-3. Cấu hình SessionLocaleResolver mặc định là `vi` và một cơ chế đổi locale bằng tham số `lang`.
-4. Hiển thị nhãn bằng message key trong view của flow đăng ký và subflow địa chỉ.
-5. Tạo validation error cho email và mã bưu chính bằng MessageContext, dùng message code thay vì chỉ ghi câu cố định.
-6. Bắt đầu flow bằng tiếng Việt, đổi sang tiếng Anh ở bước xác nhận rồi tiếp tục hoàn tất; xác minh subflow và flow cha đều dùng locale đã chọn.
-7. Xóa có chủ đích một message key trong bundle tiếng Anh để kiểm tra fallback.
-8. Render cùng một số tiền và ngày theo `vi-VN` và `en-US`, đồng thời giải thích vì sao timezone cần được xử lý riêng.
+1. Create `messages_vi.properties` and `messages_en.properties` with keys for headings, labels, buttons, validation, and completion notices.
+2. Configure `MessageSource` with UTF-8 and an appropriate basename.
+3. Configure `SessionLocaleResolver` defaulting to `vi` and a locale-switching mechanism using the `lang` parameter.
+4. Render labels via message keys in both the registration flow views and the address subflow.
+5. Create validation errors for email and postal code via `MessageContext`, using message codes rather than fixed strings alone.
+6. Start the flow in Vietnamese, switch to English on the confirmation step, and finish; confirm both subflow and parent flow use the selected locale.
+7. Intentionally remove one message key from the English bundle to verify fallback behavior.
+8. Render the same monetary amount and date in `vi-VN` and `en-US`, and explain why time zones require separate handling.
 
-**Tiêu chí hoàn thành:** người học phân biệt được LocaleResolver với MessageSource; duy trì locale qua các request của một flow; dịch được nhãn và validation message ở cả flow cha lẫn subflow; giải thích được fallback và ảnh hưởng của locale tới định dạng; đồng thời kiểm thử được trường hợp đổi ngôn ngữ giữa hành trình.
+**Completion criteria:** learners can distinguish `LocaleResolver` from `MessageSource`; preserve locale across a flow's requests; localize labels and validation messages across both parent flow and subflow; explain fallbacks and locale effects on formatting; and test mid-journey language switching.
 
-## Kết luận
+## Conclusion
 
-Một hành trình Spring Web Flow cần giữ ngôn ngữ nhất quán qua nhiều state, request và subflow. LocaleResolver xác định locale cho request; MessageSource cung cấp bản dịch theo key; MessageContext giúp flow tạo thông báo có thể bản địa hóa; formatter xử lý cách trình bày dữ liệu. Khi cấu hình rõ locale mặc định, cách lưu lựa chọn, message bundle, fallback và kiểm thử tích hợp, người dùng có thể đổi ngôn ngữ giữa hành trình mà vẫn giữ được tiến trình và dữ liệu đang nhập.
-
+A Spring Web Flow journey must keep language consistent across multiple states, requests, and subflows. `LocaleResolver` identifies the request's locale; `MessageSource` supplies translations by key; `MessageContext` lets the flow emit localizable feedback; formatters handle data presentation. With clear defaults, persistence of user selection, organized message bundles, explicit fallbacks, and integration tests, users can switch languages mid-journey while keeping all progress and entered data intact.

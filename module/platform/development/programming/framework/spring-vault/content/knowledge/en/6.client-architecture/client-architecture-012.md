@@ -1,82 +1,82 @@
-# Thiết kế lớp truy cập secret theo nhu cầu nghiệp vụ
+# Designing a Secret Access Layer Around Business Needs
 
-Trong chương **Kiến trúc client**, mục tiêu của bài này là thiết kế một lớp truy cập secret để ứng dụng Java sử dụng **Spring Vault** và **HashiCorp Vault** mà vẫn giữ được ranh giới rõ ràng giữa nghiệp vụ và hạ tầng bảo mật. Spring Vault cung cấp `VaultOperations` / `VaultTemplate` để gọi Vault; kiến trúc tốt quyết định **ai được lấy secret nào, vào thời điểm nào, khi nào phải làm mới và ứng dụng phản ứng ra sao khi Vault gặp lỗi**.
+In the **Client Architecture** chapter, this lesson focuses on designing a secret access layer so a Java application using **Spring Vault** and **HashiCorp Vault** preserves a clean boundary between business logic and security infrastructure. Spring Vault provides `VaultOperations` / `VaultTemplate` to call Vault; good architecture determines **who can retrieve which secret, when it is fetched, when it must be refreshed, and how the application reacts when Vault fails**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chọn hợp đồng truy cập secret xuất phát từ use case thay vì để tầng nghiệp vụ tự truyền đường dẫn Vault.
-- Ánh xạ KV v2 thành kiểu dữ liệu nghiệp vụ, kiểm tra trường bắt buộc và đóng gói lỗi.
-- Kết nối adapter với `VaultOperations`, xác thực theo workload và Vault policy quyền tối thiểu.
-- Xác định chiến lược cache, rotation, token/lease, xử lý sự cố và quan sát hệ thống theo tính chất secret.
-- Kiểm thử lớp truy cập độc lập và xác nhận cấu hình thật bằng integration test.
+- Choose a secret access contract driven by use cases rather than letting business layers pass Vault paths directly.
+- Map KV v2 secrets into domain types, validate required fields, and encapsulate errors.
+- Wire adapters to `VaultOperations`, workload authentication, and least-privilege Vault policies.
+- Determine caching, rotation, token/lease, failure-handling, and observability strategies based on secret characteristics.
+- Unit-test the access layer independently and verify real configurations via integration tests.
 
-## 1. Vì sao cần một lớp truy cập secret riêng?
+## 1. Why build a dedicated secret access layer?
 
-Giả sử dịch vụ `payment-api` cần thông tin xác thực của cổng thanh toán. Cách triển khai trực tiếp thường là:
+Suppose the `payment-api` service needs credentials for a payment gateway. A direct implementation often looks like this:
 
 ```java
-// Ví dụ phản diện: mã nghiệp vụ biết cả mount, đường dẫn và cấu trúc Vault.
+// Anti-pattern: business code knows the mount, path, and Vault structure.
 VaultResponse response = vaultOperations
         .opsForKeyValue("secret", KeyValueBackend.KV_2)
         .get("payments/prod/gateway");
 String apiKey = (String) response.getData().get("apiKey");
 ```
 
-Cách gọi này hoạt động khi mọi thứ đúng, nhưng khiến service phải biết chi tiết lưu trữ: tên mount, engine version, đường dẫn, tên field, quy tắc thiếu secret và lỗi gọi mạng. Các use case khác có thể tự sao chép đoạn code, diễn giải lỗi khác nhau, hoặc vô tình ghi giá trị secret vào log. Khi chuyển từ KV v2 sang nguồn khác, mọi use case đều phải sửa.
+This works when everything goes right, yet forces the service to know storage details: mount name, engine version, path, field names, missing-secret rules, and network failures. Other use cases may copy this snippet, interpret errors inconsistently, or accidentally log secret values. Migrating away from KV v2 to another backend forces changes across every use case.
 
-Một lớp truy cập secret theo nhu cầu nghiệp vụ đặt **hợp đồng đủ hẹp** giữa use case và Vault:
+A business-driven secret access layer places a **narrow contract** between use cases and Vault:
 
 ```mermaid
 flowchart LR
-    A["PaymentService<br/>use case nghiệp vụ"] --> B["PaymentCredentialsProvider<br/>hợp đồng nghiệp vụ"]
-    B --> C["VaultPaymentCredentialsProvider<br/>adapter hạ tầng"]
+    A["PaymentService<br/>business use case"] --> B["PaymentCredentialsProvider<br/>business contract"]
+    B --> C["VaultPaymentCredentialsProvider<br/>infrastructure adapter"]
     C --> D["VaultOperations / VaultTemplate<br/>Spring Vault"]
     D --> E["HashiCorp Vault<br/>KV v2"]
-    F["Xác thực workload<br/>và quản lý session"] --> D
-    G["Vault policy<br/>quyền tối thiểu"] -. "kiểm soát quyền" .-> E
+    F["Workload auth<br/>and session management"] --> D
+    G["Vault policy<br/>least privilege"] -. "enforces access" .-> E
 ```
 
-Service chỉ yêu cầu `PaymentCredentials`; adapter chịu trách nhiệm tìm, đọc, giải mã cấu trúc và chuyển lỗi. Việc xin và gia hạn Vault token nằm ở cơ chế authentication/session được cấu hình cho Spring Vault. Vault policy thực thi quyền ở phía server, kể cả khi mã Java bị gọi sai.
+The service simply requests `PaymentCredentials`; the adapter finds, reads, decodes the structure, and translates errors. Acquiring and renewing Vault tokens belongs to the authentication/session mechanism configured for Spring Vault. Vault policies enforce permissions server-side even if Java code calls the wrong path.
 
-## 2. Chọn thiết kế từ đặc tính nghiệp vụ
+## 2. Designing from business characteristics
 
-Trước khi tạo một interface như `SecretService`, hãy xác định **loại bí mật, mục đích dùng, vòng đời và hậu quả khi thiếu dữ liệu**. Các loại thao tác với Vault có ngữ nghĩa rất khác nhau.
+Before defining an interface like `SecretService`, determine **the secret type, purpose, lifecycle, and impact of missing data**. Different Vault operations carry very different semantics.
 
-| Nhu cầu nghiệp vụ | Vault engine / cơ chế | Hợp đồng nên cung cấp | Điểm cần kiểm soát |
+| Business need | Vault engine / mechanism | Contract to expose | What to control |
 |---|---|---|---|
-Gọi API đối tác với cặp khóa tĩnh | KV v2 | `PaymentCredentialsProvider.current()` | Schema, rotation, khả năng đọc khi Vault gián đoạn |
-Kết nối cơ sở dữ liệu bằng tài khoản cấp tạm | Database secrets engine | Thành phần quản lý credential/connection có lease | TTL, renew/revoke, thay connection pool đúng lúc |
-Mã hóa hoặc ký dữ liệu | Transit | `DataProtectionService.encrypt(...)` / `sign(...)` | Khóa nên ở trong Vault; kiểm soát context và quyền gọi |
-Cấp chứng chỉ dịch vụ | PKI | `CertificateIssuer.issue(...)` | TTL, chu kỳ gia hạn, lưu private key an toàn |
-Secret riêng cho khách hàng/tenant | KV hoặc engine phù hợp | `TenantCredentialProvider.forTenant(tenantId)` | Xác thực tenant, ánh xạ đường dẫn đã kiểm soát và cô lập quyền |
+Calling partner API with static key pair | KV v2 | `PaymentCredentialsProvider.current()` | Schema, rotation, behavior during Vault outages
+Connecting to database with temporary account | Database secrets engine | Leased credential/connection manager | TTL, renew/revoke, timely connection pool rotation
+Encrypting or signing data | Transit | `DataProtectionService.encrypt(...)` / `sign(...)` | Keep keys inside Vault; control context and caller permissions
+Issuing service certificates | PKI | `CertificateIssuer.issue(...)` | TTL, renewal cycle, secure private key handling
+Customer/tenant-specific secret | KV or appropriate engine | `TenantCredentialProvider.forTenant(tenantId)` | Tenant authentication, validated path mapping, permission isolation
 
-Không nên dùng một hàm công khai `getSecret(String vaultPath)` cho mọi trường hợp. Nó chuyển quyền quyết định đường dẫn sang caller, buộc caller biết schema và khiến kiểm tra phân quyền ở tầng ứng dụng khó thống nhất. Có thể tái sử dụng một adapter hạ tầng nội bộ, nhưng **API dành cho nghiệp vụ phải diễn đạt ý định**.
+Avoid exposing a generic `getSecret(String vaultPath)` helper everywhere. It pushes path decisions onto callers, forces callers to know schemas, and makes application-level access auditing inconsistent. You may reuse an internal infrastructure adapter, yet **business-facing APIs should express domain intent**.
 
-Những câu hỏi cần trả lời trước khi viết code:
+Questions to answer before writing code:
 
-1. Secret là một giá trị cấu hình lâu dài, một thông tin cấp động có lease, hay một thao tác mật mã không trả khóa về client?
-2. Caller cần đọc mỗi request, khi khởi động, hay khi một phiên kết nối phải được tạo mới?
-3. Secret thiếu hoặc hết hạn có bắt buộc chặn giao dịch không? Có hành vi suy giảm chức năng nào được phép không?
-4. Độ trễ chấp nhận được là bao nhiêu? Có cần cache, TTL, refresh và giới hạn số lần gọi đồng thời không?
-5. Workload nào sở hữu quyền truy cập và môi trường nào chứa secret? Có cần cô lập tenant không?
+1. Is the secret a long-lived config value, a dynamically issued leased credential, or a cryptographic operation that never returns keys to the client?
+2. Does the caller need to read per request, at startup, or when opening a new connection session?
+3. Must a missing or expired secret block the transaction? Is any degraded behavior permitted?
+4. What latency is acceptable? Are caching, TTLs, refresh, and concurrency limits needed?
+5. Which workload owns access rights, and which environment holds the secret? Is tenant isolation required?
 
-Các quyết định này dẫn tới interface, chính sách lỗi và cơ chế refresh cụ thể. Không nên cố gắng đưa mọi secret qua một cache chung hoặc một kiểu dữ liệu `Map<String, Object>` truyền đến cuối chuỗi gọi.
+These decisions shape concrete interfaces, error policies, and refresh mechanisms. Avoid routing every secret through a single shared cache or passing raw `Map<String, Object>` structures down the call stack.
 
-## 3. Thiết kế hợp đồng Java gắn với use case
+## 3. Designing a Java contract tied to the use case
 
-Ví dụ xuyên suốt: `PaymentService` cần hai trường `apiKey` và `apiSecret` để gọi cổng thanh toán. Một secret KV v2 có thể được tổ chức như sau:
+Running example: `PaymentService` needs `apiKey` and `apiSecret` to call a payment gateway. A KV v2 secret can be structured as follows:
 
-| Thành phần | Giá trị minh họa | Ý nghĩa |
+| Element | Illustrative value | Meaning |
 |---|---|---|
-Mount | `secret` | Nơi mount KV v2 trên Vault |
-Logical path | `payments/prod/gateway` | Đường dẫn **tương đối so với mount** |
-Data fields | `apiKey`, `apiSecret` | Schema mà adapter phải xác minh |
-Workload | `payment-api` | Định danh runtime được xác thực với Vault |
-Quyền | `read` | Chỉ đọc đúng secret phục vụ use case |
+Mount | `secret` | Where KV v2 is mounted in Vault
+Logical path | `payments/prod/gateway` | Path **relative to the mount**
+Data fields | `apiKey`, `apiSecret` | Schema the adapter must validate
+Workload | `payment-api` | Runtime identity authenticated with Vault
+Permission | `read` | Read access scoped strictly to the use case secret
 
-Đường dẫn logical này là cấu hình tin cậy của adapter, không lấy trực tiếp từ URL hay JSON của request.
+This logical path comes from trusted adapter configuration, never directly from incoming request URLs or JSON payloads.
 
-**Bước 1 — khai báo interface nghiệp vụ.**
+**Step 1 — declare the business interface.**
 
 ```java
 public interface PaymentCredentialsProvider {
@@ -84,9 +84,9 @@ public interface PaymentCredentialsProvider {
 }
 ```
 
-Tên `current()` thể hiện mong muốn lấy credential đang hợp lệ theo chính sách của provider. Nó **không tự bảo đảm** giá trị luôn là bản mới nhất: mức độ mới phụ thuộc chiến lược cache/refresh được mô tả ở phần sau.
+The name `current()` expresses intent to retrieve valid credentials per the provider's policy. It **does not guarantee** the value is always the latest server version: freshness depends on the caching/refresh strategy covered below.
 
-**Bước 2 — trả về kiểu dữ liệu có kiểm tra cấu trúc.**
+**Step 2 — return a structurally validated type.**
 
 ```java
 public final class PaymentCredentials {
@@ -97,7 +97,7 @@ public final class PaymentCredentials {
         if (apiKey == null || apiKey.isBlank()
                 || apiSecret == null || apiSecret.isBlank()) {
             throw new IllegalArgumentException(
-                    "Thông tin xác thực cổng thanh toán không hợp lệ");
+                    "Invalid payment gateway credentials");
         }
         this.apiKey = apiKey;
         this.apiSecret = apiSecret;
@@ -118,13 +118,13 @@ public final class PaymentCredentials {
 }
 ```
 
-Tránh dùng `record` mặc định cho đối tượng chứa secret nếu không kiểm soát `toString()`, vì `record` tự sinh chuỗi chứa toàn bộ field. Dữ liệu Java `String` không thể chủ động xóa khỏi bộ nhớ; giảm thời gian giữ tham chiếu, tránh đưa vào thông điệp lỗi, tracing, metric labels hoặc log. Việc che `toString()` chỉ là một lớp bảo vệ, không thay thế quy trình xử lý dữ liệu nhạy cảm.
+Avoid default Java `record` classes for objects holding secrets unless you override `toString()`, because records auto-generate strings containing all fields. Java `String` values cannot be actively wiped from memory; minimize reference lifetimes and keep them out of error messages, traces, metric labels, and logs. Masking `toString()` is only one defense layer, not a substitute for comprehensive sensitive-data handling.
 
-## 4. Hiện thực adapter bằng Spring Vault KV v2
+## 4. Implementing the adapter with Spring Vault KV v2
 
-Spring Vault có `VaultOperations` làm giao diện thao tác Vault và `VaultTemplate` là hiện thực thường dùng. Với KV v2, sử dụng `opsForKeyValue(mount, KeyValueBackend.KV_2)` để Spring Vault xử lý chi tiết API KV v2 thay vì tự ghép URL `/data/` và tự bóc lớp `data` của phản hồi HTTP.
+Spring Vault offers `VaultOperations` as its Vault operations interface and `VaultTemplate` as the standard implementation. For KV v2, use `opsForKeyValue(mount, KeyValueBackend.KV_2)` so Spring Vault handles KV v2 API details instead of manually building `/data/` URLs and unwrapping the HTTP `data` envelope.
 
-**Bước 3 — tạo adapter.** Đoạn ví dụ dưới đây tập trung vào đường đọc; ứng dụng có thể tách từng lớp thành các file Java riêng.
+**Step 3 — build the adapter.** The snippet below focuses on the read path; real applications can place each class in its own Java file.
 
 ```java
 import java.util.Map;
@@ -147,7 +147,7 @@ public final class VaultPaymentCredentialsProvider
         Objects.requireNonNull(operations, "operations");
         if (mount == null || mount.isBlank()
                 || logicalPath == null || logicalPath.isBlank()) {
-            throw new IllegalArgumentException("Thiếu cấu hình secret path");
+            throw new IllegalArgumentException("Missing secret path configuration");
         }
         this.kv = operations.opsForKeyValue(mount, KeyValueBackend.KV_2);
         this.logicalPath = logicalPath;
@@ -159,14 +159,14 @@ public final class VaultPaymentCredentialsProvider
         try {
             response = kv.get(logicalPath);
         } catch (VaultException ex) {
-            // Không ghi response, token hoặc nội dung secret vào log.
+            // Never log the response, token, or secret contents.
             throw new SecretAccessException(
-                    "Không thể truy cập credential cổng thanh toán", ex);
+                    "Unable to access payment gateway credentials", ex);
         }
 
         if (response == null || response.getData() == null) {
             throw new SecretConfigurationException(
-                    "Credential cổng thanh toán chưa được cấu hình");
+                    "Payment gateway credentials are not configured");
         }
         Map<String, Object> fields = response.getData();
         return new PaymentCredentials(
@@ -180,7 +180,7 @@ public final class VaultPaymentCredentialsProvider
         if (!(value instanceof String)
                 || ((String) value).isBlank()) {
             throw new SecretConfigurationException(
-                    "Thiếu hoặc sai kiểu trường secret: " + name);
+                    "Missing or invalid secret field: " + name);
         }
         return (String) value;
     }
@@ -199,16 +199,16 @@ class SecretConfigurationException extends RuntimeException {
 }
 ```
 
-Ở đây:
+Here:
 
-- `mount` là tên KV mount (`secret`), còn `logicalPath` là `payments/prod/gateway`. Không truyền `secret/data/payments/...` vào `kv.get(...)` vì adapter KV v2 sẽ thêm các đoạn API cần thiết.
-- `get(...)` trả về `VaultResponse` cho trường hợp có dữ liệu; kiểm tra cả phản hồi rỗng và kiểu dữ liệu của các field.
-- Lỗi hạ tầng và lỗi schema được tách riêng: một trường hợp liên quan liên lạc/quyền truy cập Vault, trường hợp còn lại cho biết cấu hình secret chưa đạt hợp đồng nghiệp vụ.
-- Ví dụ luôn yêu cầu hai field và không tự sử dụng giá trị mặc định cho khóa xác thực. Nếu secret sai, xử lý **fail closed** là phù hợp cho giao dịch thanh toán.
+- `mount` is the KV mount name (`secret`), and `logicalPath` is `payments/prod/gateway`. Do not pass `secret/data/payments/...` into `kv.get(...)`, since the KV v2 adapter prepends required API segments.
+- `get(...)` returns `VaultResponse` when data exists; validate both empty responses and field types.
+- Infrastructure failures and schema errors are separated: one indicates Vault communication/authorization trouble, while the other indicates secret configuration violates the domain contract.
+- The example always requires both fields and never substitutes default authentication keys. If a secret is invalid, **fail closed** is appropriate for payment transactions.
 
-Không nên bọc toàn bộ code bằng `catch (Exception)` rồi trả `null` hoặc một chuỗi rỗng: cách đó khiến giao dịch có thể tiếp tục trong trạng thái không an toàn, đồng thời làm mất tín hiệu chẩn đoán nguyên nhân.
+Never wrap everything in `catch (Exception)` returning `null` or an empty string: that allows transactions to proceed in an unsafe state while erasing diagnostic signals.
 
-**Bước 4 — cấu hình wiring tại composition root.**
+**Step 4 — wire configuration at the composition root.**
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -237,11 +237,11 @@ app:
     payment-path: payments/prod/gateway
 ```
 
-Đường dẫn là thông tin cấu hình, còn giá trị `apiKey` / `apiSecret` chỉ nằm trong Vault. Thay vì dùng một đường dẫn cố định `prod` cho mọi môi trường, hãy cung cấp path tương ứng qua cấu hình triển khai.
+The path is configuration metadata, while `apiKey` / `apiSecret` values remain solely inside Vault. Instead of hardcoding a `prod` path across all environments, inject the environment-specific path via deployment configuration.
 
-Ví dụ giả định ứng dụng đã có bean `VaultOperations` được cấu hình bởi Spring Vault hoặc Spring Cloud Vault. Nếu tự dùng `VaultTemplate`, phải cấu hình endpoint, HTTPS, authentication/session manager và các timeout phù hợp trước khi inject. Không tạo `VaultTemplate` và thực hiện login mới trong mỗi request.
+This assumes a configured `VaultOperations` bean provided by Spring Vault or Spring Cloud Vault. When instantiating `VaultTemplate` manually, configure the endpoint, HTTPS, authentication/session manager, and timeouts before injecting. Never create a new `VaultTemplate` and perform a fresh login on every request.
 
-**Bước 5 — dùng hợp đồng trong service.**
+**Step 5 — consume the contract in the service.**
 
 ```java
 public final class PaymentService {
@@ -263,11 +263,11 @@ public final class PaymentService {
 }
 ```
 
-`PartnerPaymentClient`, `PaymentRequest` và `PaymentResult` là các kiểu minh họa của miền thanh toán. `PaymentService` không có import của Spring Vault, không chứa đường dẫn Vault và không quyết định xử lý KV v1/KV v2. Nhờ vậy, có thể thay provider bằng fake trong unit test hoặc đổi cách lấy secret mà không sửa logic thanh toán.
+`PartnerPaymentClient`, `PaymentRequest`, and `PaymentResult` are illustrative payment-domain types. `PaymentService` has no Spring Vault imports, knows no Vault paths, and makes no KV v1/KV v2 decisions. Consequently, you can swap in a fake provider during unit tests or change secret retrieval without modifying payment logic.
 
-## 5. Xác thực workload và phân quyền tối thiểu
+## 5. Workload authentication and least privilege
 
-Lớp Java chỉ thực hiện đúng chức năng khi phía Vault cấp quyền phù hợp. Trong môi trường Kubernetes, có thể dùng cơ chế xác thực Kubernetes của Vault để workload nhận Vault token thông qua service account và role đã ràng buộc. Ví dụ cấu hình **Spring Cloud Vault**:
+Java code only works when Vault grants appropriate permissions. In Kubernetes, Vault's Kubernetes auth method lets workloads acquire Vault tokens via bound service accounts and roles. **Spring Cloud Vault** configuration example:
 
 ```yaml
 spring:
@@ -279,9 +279,9 @@ spring:
         role: payment-api
 ```
 
-Ví dụ này giả định đã cấu hình Kubernetes auth method tại Vault, role `payment-api` liên kết đúng service account/namespace và workload đọc được service account token theo cấu hình môi trường. Bảo đảm kết nối TLS được kiểm chứng; không tắt xác minh chứng chỉ để xử lý lỗi môi trường. Nếu chạy trên VM hoặc cloud khác, cân nhắc AppRole hoặc phương thức identity/workload auth tương ứng; không hardcode một Vault token dài hạn vào mã nguồn.
+This assumes Vault has the Kubernetes auth method configured, role `payment-api` bound to the expected service account/namespace, and the workload able to read its service account token per environment setup. Ensure TLS connections are verified; never disable certificate verification to work around environment issues. On VMs or other clouds, consider AppRole or corresponding workload/identity auth methods; never hardcode a long-lived Vault token in source code.
 
-Với KV v2 được mount tại `secret`, policy tối thiểu để đọc riêng credential ví dụ là:
+With KV v2 mounted at `secret`, the minimal policy to read only this example credential is:
 
 ```hcl
 path "secret/data/payments/prod/gateway" {
@@ -289,66 +289,66 @@ path "secret/data/payments/prod/gateway" {
 }
 ```
 
-Policy này áp dụng cho **đường dẫn API thật của KV v2** (có đoạn `data`). Ngược lại, `kv.get(...)` trong Java nhận logical path **không** có đoạn đó. Hai loại đường dẫn phục vụ hai tầng khác nhau.
+This policy applies to the **actual KV v2 API path** (including `data`). Conversely, `kv.get(...)` in Java takes the logical path **without** that segment. The two paths serve two different layers.
 
-Không cấp `list` trên `secret/metadata/*`, `create`, `update` hoặc `delete` nếu use case chỉ cần đọc một key. Mỗi môi trường và workload nên có role/policy tách biệt. Nếu quy trình rotation dùng một workload khác để ghi secret, workload đọc của `payment-api` không cần quyền ghi.
+Do not grant `list` on `secret/metadata/*`, `create`, `update`, or `delete` if the use case only needs to read one key. Each environment and workload should have separate roles and policies. If a rotation workflow uses another workload to write secrets, `payment-api` needs no write permissions.
 
-## 6. Lựa chọn thời điểm đọc và chính sách cache
+## 6. Choosing read timing and caching policy
 
-`current()` có thể đọc Vault mỗi lần hoặc lấy từ cache. Không có một cách tối ưu cho mọi secret; cần lựa chọn dựa trên ngân sách độ trễ, lượng request, tần suất rotation và mức sẵn sàng mong muốn.
+`current()` may read from Vault every time or serve from cache. No single approach fits every secret; choose based on latency budgets, request volume, rotation frequency, and availability targets.
 
-| Chiến lược | Phù hợp khi | Đổi lại |
+| Strategy | Suitable when | Trade-offs |
 |---|---|---|
-Đọc Vault khi cần | Số lần dùng thấp, cần thấy bản cập nhật sớm, chấp nhận phụ thuộc Vault theo request | Tăng latency và tải Vault, request thất bại nếu Vault không sẵn sàng |
-Cache ngắn hạn có TTL | Lưu lượng lớn, chấp nhận độ trễ nhìn thấy bản rotation trong giới hạn rõ ràng | Có thể dùng giá trị cũ trong TTL, cần quản lý invalidation và refresh |
-Nạp khi khởi động + refresh chủ động | Secret bắt buộc cho toàn bộ instance, quy trình vận hành có cơ chế thay đổi được thiết kế | Cần kiểm soát refresh lỗi, readiness và đồng bộ sau rotation |
+Read Vault on demand | Low call volume, need updates quickly, can depend on Vault per request | Higher latency and Vault load; requests fail if Vault is unavailable
+Short-lived TTL cache | High traffic, bounded rotation visibility delay is acceptable | May serve stale values within TTL; must manage invalidation and refresh
+Load at startup + active refresh | Secret mandatory across all instances, designed operational rotation workflow | Must handle refresh failures, readiness, and cross-instance sync after rotation
 
-Khi thiết kế cache, cần trả lời rõ:
+When designing a cache, answer explicitly:
 
-- **Độ cũ tối đa** cho phép là bao lâu? TTL cache phải nhỏ hơn cửa sổ giữ hiệu lực của credential cũ khi rotation, có thêm biên an toàn.
-- Cache theo key nào? Chỉ cho phép tập đường dẫn đã định nghĩa; nếu có tenant, ràng buộc khóa cache với tenant đã được xác thực.
-- Khi nhiều request cùng gặp cache miss, có cần gộp chúng thành một lượt nạp để tránh tăng đột biến traffic tới Vault?
-- Khi refresh thất bại, có được dùng bản cũ không? Điều đó chỉ hợp lệ nếu credential cũ vẫn còn được phía đối tác chấp nhận và chính sách nghiệp vụ cho phép.
-- Lúc shutdown hoặc evict, có còn giữ bản sao secret trong thread-local, log, dump hay đối tượng sử dụng lâu dài không?
+- What is the **maximum allowed staleness**? Cache TTL must be shorter than the grace window during which old credentials stay valid on rotation, plus a safety margin.
+- Which keys may be cached? Permit only configured paths; in multi-tenant systems, bind cache keys to the authenticated tenant.
+- When multiple requests hit a cache miss simultaneously, should fetches coalesce to avoid request spikes to Vault?
+- If refresh fails, is using the previous value allowed? That is valid only if the partner still accepts old credentials and business policy permits it.
+- On shutdown or eviction, do copies of the secret linger in thread-locals, logs, dumps, or long-lived objects?
 
-Đặc biệt, **KV v2 và secret cấp động có lease không cùng vòng đời**. Một giá trị KV v2 được lưu theo phiên bản và không mặc nhiên có lease renew được. Credential do Database secrets engine phát hành thường có TTL, lease ID và cơ chế renew/revoke. Không dùng cùng một cache TTL tùy ý cho cả hai. Với dynamic credentials, sử dụng cơ chế quản lý lease phù hợp (ví dụ `SecretLeaseContainer` khi tích hợp theo hướng Spring Vault) và bảo đảm connection pool thay thông tin xác thực theo lịch hết hạn/rotation.
+Crucially, **KV v2 and leased dynamic secrets do not share the same lifecycle**. A KV v2 value is versioned and does not inherently carry a renewable lease. Database secrets engine credentials typically include a TTL, lease ID, and renew/revoke semantics. Never apply the same arbitrary cache TTL to both. For dynamic credentials, use proper lease management (such as `SecretLeaseContainer` with Spring Vault) and ensure connection pools rotate credentials on expiry/rotation schedules.
 
-Vault token dùng để truy cập các secret cũng có thời hạn và có thể được renew/revoke; session manager hoặc cơ chế Spring Cloud Vault tương ứng phải đảm nhiệm vòng đời này. Không tái sử dụng JWT workload như Vault token, không tự giữ mã token trong singleton nghiệp vụ và không coi việc cache credential là thay thế quản lý session.
+The Vault token used to access secrets also has a lifetime and may be renewed or revoked; the session manager or Spring Cloud Vault must manage that lifecycle. Never reuse a workload JWT as a Vault token, store raw tokens in business singletons, or treat credential caching as a substitute for session management.
 
-## 7. Lỗi và hành vi của ứng dụng
+## 7. Errors and application behavior
 
-Cách phản ứng khi Vault không trả dữ liệu là một phần của hợp đồng nghiệp vụ. Nên phân biệt **thiếu secret**, **schema sai**, **không đủ quyền** và **sự cố tạm thời** thay vì gộp mọi trường hợp thành `null`.
+How the application responds when Vault returns no data is part of the business contract. Distinguish **missing secret**, **invalid schema**, **insufficient permissions**, and **transient failures** instead of collapsing everything into `null`.
 
-| Tình huống | Ý nghĩa | Cách xử lý đề xuất |
+| Situation | Meaning | Recommended handling |
 |---|---|---|
-KV path không tồn tại | Secret chưa được cấp/provision | Báo lỗi cấu hình; không tự tạo secret hoặc dùng khóa mặc định |
-Thiếu `apiKey` / `apiSecret` | Tài liệu Vault không thỏa schema | Dừng use case liên quan, gửi cảnh báo cấu hình với tên field, không log giá trị |
-Vault trả lỗi quyền 403 | Workload/role/policy sai hoặc token không hợp lệ | Phân loại lỗi auth/authorization, cảnh báo vận hành; không retry liên tục để “vượt” quyền |
-Timeout, mất kết nối, lỗi server tạm thời | Vault hoặc mạng có thể phục hồi | Retry giới hạn với backoff và jitter nếu thao tác an toàn; dùng circuit breaker khi cần |
-Secret vừa rotate, đối tác từ chối key cũ | Cache chưa được refresh hoặc rollout chưa đồng bộ | Invalidate cache theo quy trình rotation, kiểm tra thời gian hiệu lực song song |
-Credential có lease bị revoke/hết hạn | Phiên kết nối dựa trên credential cũ có thể không còn hợp lệ | Phát hành lại credential theo lease manager, tái tạo/đổi connection pool |
+KV path does not exist | Secret has not been provisioned | Report configuration error; never fabricate secrets or fall back to defaults
+Missing `apiKey` / `apiSecret` | Vault entry violates schema | Stop affected use case; alert configuration issue with field name, never log values
+Vault returns `403` permission error | Wrong workload/role/policy or invalid token | Classify as auth/authorization error and alert ops; never retry continuously to bypass permissions
+Timeout, connection drop, transient server error | Vault or network may recover | Bounded retry with backoff and jitter if operation is safe; circuit break if needed
+Secret rotated, partner rejects old key | Cache unrefreshed or rollout out of sync | Invalidate cache per rotation workflow; verify overlap validity window
+Leased credential revoked/expired | Connections using old credential may fail | Re-issue via lease manager and recreate/swap connection pool
 
-Ví dụ adapter ở trên chỉ tách lỗi truy cập tổng quát và lỗi cấu hình. Khi triển khai thật, có thể **phân loại HTTP status/cause** từ ngoại lệ Spring Vault ở tầng hạ tầng để tạo mã lỗi có ý nghĩa cho telemetry và quyết định retry; cần tránh để thông điệp gốc chứa thông tin nhạy cảm xuất hiện trong HTTP response trả về client.
+The adapter example above separates general access failures from configuration errors. In production, you can **classify HTTP status/causes** from Spring Vault exceptions in the infrastructure layer to produce meaningful telemetry codes and retry decisions; prevent sensitive details from surfacing in client-facing HTTP responses.
 
-Với thanh toán, không thể trả một credential giả rồi tiếp tục gọi API đối tác. Với một tính năng tùy chọn (ví dụ xuất báo cáo không quan trọng), có thể cho phép tạm tắt chức năng đó theo yêu cầu nghiệp vụ. Hai use case cần hai chính sách lỗi khác nhau, dù cùng dùng Spring Vault.
+For payments, you cannot return a dummy credential and keep calling partner APIs. For an optional feature (such as non-critical report export), temporarily disabling that feature may be acceptable per business rules. Two use cases warrant two error policies even when sharing Spring Vault.
 
-## 8. Quan sát, vận hành và bảo vệ dữ liệu
+## 8. Observability, operations, and data protection
 
-Để xử lý sự cố mà không lộ secret, nên ghi nhận các tín hiệu **không chứa payload**:
+To troubleshoot issues without exposing secrets, emit **payload-free signals**:
 
-- Số lần đọc secret thành công/thất bại, chia theo **mã use case hữu hạn** (ví dụ `payment-gateway`), loại lỗi và môi trường.
-- Latency của lệnh đọc Vault và tỉ lệ cache hit/miss nếu có cache.
-- Trạng thái token renewal/authentication và lease renewal/revoke khi dùng dynamic credentials.
-- Thời điểm refresh thành công gần nhất, tuổi của phiên bản credential đang phục vụ và số lần refresh thất bại.
-- Cảnh báo tăng đột biến lỗi quyền, lỗi schema, timeout hoặc secret sắp vượt thời gian chấp nhận độ cũ.
+- Secret read successes/failures tagged by **bounded use-case code** (e.g., `payment-gateway`), error category, and environment.
+- Vault read latency and cache hit/miss ratios if cached.
+- Token renewal/authentication status and lease renewal/revocation status for dynamic credentials.
+- Timestamp of last successful refresh, age of the active credential version, and consecutive refresh failures.
+- Alerts on spikes in permission errors, schema errors, timeouts, or secrets nearing staleness limits.
 
-Không dùng secret value, token, raw Vault response, đường dẫn tenant do người dùng nhập hoặc ciphertext nhạy cảm làm metric label. Tránh `log.debug(response)`, in exception body của Vault ra log công khai, đưa secret vào URL, message queue, audit event nghiệp vụ hoặc HTTP error. Nếu bật tracing, lọc header như `X-Vault-Token` và dữ liệu request/response trước khi xuất span.
+Never use secret values, tokens, raw Vault responses, user-supplied tenant paths, or sensitive ciphertexts as metric labels. Avoid `log.debug(response)`, printing Vault exception bodies to public logs, or placing secrets in URLs, message queues, business audit events, or HTTP errors. When tracing is enabled, scrub headers like `X-Vault-Token` and request/response payloads before exporting spans.
 
-Với rotation, nên tổ chức quy trình có kiểm chứng: phát hành credential mới, cập nhật Vault, buộc provider/caches nhìn thấy giá trị mới, xác nhận downstream chấp nhận, sau đó thu hồi credential cũ theo thời gian chồng lấn đã thỏa thuận. Cần kiểm thử trường hợp nhiều instance của `payment-api` cập nhật không đồng thời.
+For rotation, run a verified procedure: issue new credentials, update Vault, ensure providers/caches observe the new value, verify downstream acceptance, then revoke old credentials after an agreed overlap window. Test staggered updates when multiple `payment-api` instances refresh asynchronously.
 
-## 9. Kiểm thử theo từng ranh giới
+## 9. Testing across each boundary
 
-**Unit test của adapter** không cần Vault thật. Mock `VaultOperations` và `VaultKeyValueOperations` để xác minh ánh xạ từ map dữ liệu sang `PaymentCredentials`. Ví dụ:
+**Adapter unit tests** need no live Vault. Mock `VaultOperations` and `VaultKeyValueOperations` to verify mapping from the data map to `PaymentCredentials`. Example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -386,36 +386,36 @@ class VaultPaymentCredentialsProviderTest {
 }
 ```
 
-Các test có giá trị tiếp theo gồm: `kv.get(...)` trả `null`; thiếu một field; field sai kiểu; `VaultException` xuất hiện; `toString()` không lộ secret; service chỉ phụ thuộc provider. Không cần mock chi tiết HTTP của Vault trong unit test này vì Spring Vault đã đảm nhận wire protocol.
+Valuable follow-up unit tests include: `kv.get(...)` returning `null`; missing field; wrong field type; `VaultException` thrown; `toString()` redacting secrets; service depending solely on the provider interface. Mocking Vault's HTTP wire details is unnecessary in this unit test because Spring Vault handles the protocol.
 
-**Integration test** nên chạy với Vault thử nghiệm tách biệt (có thể dùng container Vault), tạo mount KV v2, policy và auth phù hợp rồi kiểm tra:
+**Integration tests** should run against an isolated test Vault (e.g., a Vault container), configuring a KV v2 mount, policies, and auth, then verifying:
 
-1. Đọc thành công theo logical path; xác nhận adapter không nhầm đường dẫn `data/`.
-2. Workload có quyền `read` đọc được đúng key; truy cập key khác hoặc thao tác ghi bị từ chối.
-3. Khi xóa/ẩn một key hoặc sửa schema, ứng dụng trả lỗi dự kiến mà không lộ giá trị.
-4. Sau khi thay phiên bản KV, giá trị mới xuất hiện theo SLA refresh/cache của ứng dụng.
-5. Khi Vault timeout/ngừng đáp ứng, số retry, latency và cảnh báo phù hợp với chính sách đã chọn.
-6. Với dynamic secret, thử hết hạn/thu hồi lease và kiểm tra kết nối mới không tái sử dụng credential hết hạn.
+1. Successful read by logical path; confirm the adapter does not mishandle `data/`.
+2. A workload with `read` permission reads the intended key; reading other keys or writing is denied.
+3. Deleting/hiding a key or breaking schema causes the app to return expected errors without leaking values.
+4. After updating the KV version, the new value surfaces within the app's refresh/cache SLA.
+5. When Vault times out or becomes unresponsive, retry counts, latency, and alerts match policy.
+6. With dynamic secrets, expire/revoke a lease and verify new connections never reuse expired credentials.
 
-Secret thử nghiệm phải là dữ liệu giả. Tài khoản và policy test cần tách khỏi môi trường production, và phải thu hồi token/lease thử nghiệm khi dọn môi trường.
+Test secrets must be dummy data. Test accounts and policies must be isolated from production, and test tokens/leases must be revoked during teardown.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-| Thiết kế chưa phù hợp | Tác hại | Hướng sửa |
+| Poor design | Consequence | Fix |
 |---|---|---|
-Use case nhận `VaultTemplate` trực tiếp | Phụ thuộc đường dẫn, schema, engine version | Inject interface `PaymentCredentialsProvider` |
-API tiện ích `getSecret(path)` mở cho toàn bộ code | Truy cập tùy ý; khó audit theo nghiệp vụ | Tách provider theo domain, path từ cấu hình tin cậy |
-Chỉ đọc một lần lúc startup nhưng rotation không refresh | Tiếp tục dùng key bị thu hồi | Thiết kế TTL/refresh hoặc restart có kiểm soát |
-Cache vô thời hạn dynamic credentials | Dùng lease hết hạn | Gắn lifecycle với TTL và cơ chế lease manager |
-Trộn `mount` và đường dẫn API KV v2 | `404` dù secret tồn tại | `opsForKeyValue(mount, KV_2).get(logicalPath)` |
-Ghi toàn bộ `VaultResponse` vào log | Có thể lộ credential | Log mã lỗi, use case và thời gian, không log payload |
-Policy `secret/*` với quyền ghi/xóa | Workload có quyền vượt nhu cầu | Thu hẹp `read` theo đúng `secret/data/...` |
-Dùng fallback key mặc định khi Vault lỗi | Dẫn tới truy cập sai, rò rỉ hoặc bỏ qua kiểm soát | Fail closed cho giao dịch quan trọng |
+Use case injects `VaultTemplate` directly | Coupled to paths, schema, engine version | Inject `PaymentCredentialsProvider` interface
+Utility `getSecret(path)` exposed codebase-wide | Arbitrary access; hard to audit by domain | Split domain-specific providers with paths from trusted config
+Read once at startup with no refresh on rotation | Keeps using revoked keys | Design TTL/refresh or controlled restarts
+Cache dynamic credentials indefinitely | Uses expired leases | Bind lifecycle to TTL and lease manager
+Mix `mount` and KV v2 API path | `404` even though secret exists | `opsForKeyValue(mount, KV_2).get(logicalPath)`
+Log entire `VaultResponse` | May expose credentials | Log error code, use case, and timing; never payloads
+Policy `secret/*` with write/delete rights | Workload holds excess privileges | Narrow to `read` on exact `secret/data/...`
+Use fallback default key on Vault error | Wrong access, leaks, or bypassed controls | Fail closed for critical transactions
 
-## 11. Bài thực hành: thiết kế thêm hai provider
+## 11. Practice exercise: designing two more providers
 
-**Tình huống A — Thông tin webhook đối tác.** Một service cần secret để xác minh chữ ký webhook. Hãy đề xuất interface `WebhookSigningSecretProvider`, schema có field `signingSecret`, quy tắc rotation (có thể hỗ trợ song song key hiện tại/key trước trong một cửa sổ ngắn) và cách kiểm thử chữ ký mà không ghi secret vào log. Giải thích vì sao cache có TTL phù hợp hơn hay kém hơn việc đọc Vault từng webhook.
+**Scenario A — Partner webhook secret.** A service needs a secret to verify webhook signatures. Propose a `WebhookSigningSecretProvider` interface, a schema with field `signingSecret`, rotation rules (optionally supporting current and previous keys concurrently during a brief window), and how to test signatures without logging the secret. Explain why a TTL cache is more or less suitable than reading Vault on every webhook.
 
-**Tình huống B — Tài khoản PostgreSQL cấp động.** Một service lấy user/password có lease từ Vault Database secrets engine. Hãy mô tả component sở hữu lease và connection pool, hành động khi credential hết hạn và quyền Vault cần thiết. Chỉ ra vì sao không thể dùng nguyên `VaultPaymentCredentialsProvider` rồi cache kết quả vô thời hạn.
+**Scenario B — Dynamic PostgreSQL account.** A service acquires leased username/password pairs from Vault's Database secrets engine. Describe which components own the lease and connection pool, what happens when credentials expire, and which Vault permissions are required. Show why you cannot simply reuse `VaultPaymentCredentialsProvider` and cache results indefinitely.
 
-Một thiết kế đạt yêu cầu cần thể hiện được: **interface xuất phát từ nghiệp vụ**, adapter Spring Vault được cô lập, **secret path và policy được kiểm soát**, vòng đời khớp với loại secret, lỗi được phân loại để ứng dụng quyết định đúng, và khả năng chứng minh các tính chất đó bằng kiểm thử.
+A solid design demonstrates: **interfaces driven by business needs**, isolated Spring Vault adapters, **controlled secret paths and policies**, lifecycles matched to secret types, classified errors enabling sound application decisions, and tests verifying all of these properties.

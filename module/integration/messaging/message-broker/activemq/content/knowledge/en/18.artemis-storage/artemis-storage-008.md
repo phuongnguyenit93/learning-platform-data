@@ -1,48 +1,48 @@
-# Công cụ kiểm tra, xuất nhập và phục hồi dữ liệu khi broker ngoại tuyến
+# Tools to inspect, export/import, and recover data when the broker is offline
 
-> **Chương:** Lưu trữ Artemis  
-> **Phạm vi:** Apache ActiveMQ Artemis dùng **file journal** (khác KahaDB của ActiveMQ Classic). Bài tập trung vào CLI `artemis data` để kiểm tra, xuất, nhập, compact và cố gắng khôi phục dữ liệu, cùng quy trình tránh hỏng thêm dữ liệu khi broker ngừng chạy.
+> **Chapter:** Artemis Storage  
+> **Scope:** Apache ActiveMQ Artemis using the **file journal** (unlike ActiveMQ Classic's KahaDB). This lesson focuses on the `artemis data` CLI to inspect, export, import, compact, and attempt recovery of data, plus procedures to avoid further data corruption while the broker is stopped.
 
-## 1. Phân biệt ba việc: kiểm tra, chuyển dữ liệu và cứu dữ liệu
+## 1. Distinguishing three tasks: inspecting, moving data, and salvaging data
 
-Một broker Artemis không khởi động được sau sự cố ổ đĩa, hoặc cần di chuyển các message chưa xử lý sang môi trường cô lập. Người vận hành thường nói chung là “restore journal”, nhưng có **ba mục tiêu khác nhau**:
+An Artemis broker fails to start after a disk incident, or unprocessed messages must be moved to an isolated environment. Operators often say "restore journal" loosely, yet there are **three distinct goals**:
 
-- **Kiểm tra (*inspect*):** đọc cấu trúc/bản ghi hiện có để xác định message và metadata còn gì, không chủ ý thay đổi dữ liệu gốc.
-- **Xuất/nhập (*logical export/import*):** trích xuất dữ liệu message ra định dạng trung gian XML rồi đưa vào broker đích. Đây không phải bản sao byte-for-byte của toàn bộ instance.
-- **Phục hồi (*forensic recovery*):** thử tái dựng message từ các record journal còn sót, **kể cả record đã bị ACK/rollback** nếu chúng chưa bị ghi đè. Kết quả có thể chứa message trùng, đã xử lý hoặc thiếu dữ liệu.
+- **Inspect:** read existing structures/records to see what messages and metadata remain, without intentionally altering original data.
+- **Logical export/import:** extract message data into an intermediate XML format and feed it into a target broker. This is not a byte-for-byte copy of an entire instance.
+- **Forensic recovery:** attempt to reconstruct messages from remaining journal records, **including already-ACKed or rolled-back records** if they have not been overwritten. Output may contain duplicate, already-processed, or incomplete messages.
 
-Trong CLI Artemis, tên lệnh thực tế là **`data print`, `data exp`, `data imp`, `data compact`, `data recover`**; **không** phải `data export` hay `data import`.
+In the Artemis CLI, actual subcommand names are **`data print`, `data exp`, `data imp`, `data compact`, `data recover`**; **not** `data export` or `data import`.
 
-| Lệnh | Mục đích | Trạng thái broker liên quan |
+| Command | Purpose | Required broker state |
 | --- | --- | --- |
-| `artemis data print` | Đọc/report các journal records | **Offline**: broker nguồn phải dừng |
-| `artemis data exp` | Xuất message data thành XML độc lập với journal | **Offline**: broker nguồn phải dừng |
-| `artemis data imp` | Đọc XML và gửi dữ liệu tới broker đích | **Online**: broker đích phải **đang chạy** |
-| `artemis data compact` | Thu gọn journal bằng công cụ bảo trì | **Offline**, có khả năng thay đổi file nguồn |
-| `artemis data recover` | Cố gắng cứu message vào **journal đầu ra mới** | **Offline**, thực hiện trên snapshot/copy |
-| `artemis data encode` / `decode` | Biểu diễn/tái tạo định dạng journal nội bộ | Công cụ kỹ thuật thấp tầng; **không** thay cho `exp`/`imp` |
+| `artemis data print` | Read/report journal records | **Offline**: source broker must be stopped |
+| `artemis data exp` | Export message data to journal-independent XML | **Offline**: source broker must be stopped |
+| `artemis data imp` | Read XML and send data to a target broker | **Online**: target broker must be **running** |
+| `artemis data compact` | Compact the journal using maintenance tooling | **Offline**; can mutate source files |
+| `artemis data recover` | Attempt to salvage messages into a **new output journal** | **Offline**; execute on a snapshot/copy |
+| `artemis data encode` / `decode` | Represent/recreate internal journal format | Low-level engineering tools; **not** a substitute for `exp`/`imp` |
 
-**Mấu chốt của tiêu đề “khi broker ngoại tuyến”:** phần **đọc journal, export, compact, recover** thực hiện lúc broker nguồn không chạy. Riêng **`imp` phải kết nối một broker đích đang chạy**. Không được cố dùng `imp` như công cụ chép file vào một broker đã dừng.
+**Key point of "when the broker is offline":** **journal reading, export, compact, and recover** run while the source broker is stopped. By contrast, **`imp` must connect to a running target broker**. Never try to use `imp` as a tool to copy files into a stopped broker.
 
-## 2. Các phần dữ liệu cần bảo toàn cùng nhau
+## 2. Data components that must be preserved together
 
-Artemis dùng nhiều vùng lưu trữ có quan hệ logic:
+Artemis uses multiple logically linked storage regions:
 
 ```text
 BROKER_INSTANCE/
 ├── etc/
-│   ├── broker.xml             # địa chỉ, queue, persistence, security...
-│   └── ...                    # cấu hình liên quan theo instance
+│   ├── broker.xml             # addresses, queues, persistence, security...
+│   └── ...                    # instance-related configurations
 └── data/
     ├── bindings/              # bindings journal: queue/address metadata
-    ├── journal/               # message journal và transaction records
-    ├── paging/                # các page file khi address paging
-    └── large-messages/        # body của large messages
+    ├── journal/               # message journal and transaction records
+    ├── paging/                # page files when addresses page
+    └── large-messages/        # bodies of large messages
 ```
 
-Mỗi đường dẫn trên có thể được điều chỉnh và đặt trên volume khác trong `broker.xml`; **không** mặc định mọi instance sử dụng đúng cấu trúc thư mục minh họa.
+Each path above can be customized and placed on different volumes in `broker.xml`; **do not** assume every instance uses the exact illustrative layout.
 
-Ví dụ các property xác định vị trí file-store (trích đoạn trong phần `<core>`, không phải một `broker.xml` hoàn chỉnh):
+Example properties defining file-store locations (excerpt inside `<core>`, not a complete `broker.xml`):
 
 ```xml
 <bindings-directory>data/bindings</bindings-directory>
@@ -51,48 +51,48 @@ Ví dụ các property xác định vị trí file-store (trích đoạn trong p
 <large-messages-directory>data/large-messages</large-messages-directory>
 ```
 
-### Vì sao chỉ copy `journal/` có thể làm hỏng kết quả?
+### Why copying only `journal/` can break results?
 
-- **Bindings** giữ queue/address bindings và metadata định danh. Nếu thiếu hoặc lệch phiên bản, journal message có thể còn nhưng broker không tái dựng đúng vị trí nhận.
-- **Message journal** giữ message/transaction records và trạng thái lưu bền theo cấu hình.
-- **Paging** có thể chứa message đã được page khỏi bộ nhớ; chỉ đọc message journal không chứng minh backlog đã đầy đủ.
-- **Large-message directory** chứa dữ liệu body cho large message; có header journal mà thiếu file body vẫn là restore **không toàn vẹn**.
-- **Cấu hình** quyết định đường dẫn storage và cách server diễn giải. Khôi phục sai broker instance, sai đường dẫn hoặc môi trường HA có thể gây hậu quả dù byte dữ liệu được copy đúng.
+- **Bindings** hold queue/address bindings and identifying metadata. If missing or version-mismatched, journal messages may remain while the broker cannot rebuild the proper target queues.
+- **Message journal** holds message/transaction records and durable state per config.
+- **Paging** may hold messages paged out of memory; reading only the message journal does not prove the backlog is complete.
+- **Large-message directory** holds body data for large messages; having journal headers without body files is still an **incomplete** restore.
+- **Configuration** governs storage paths and how the server interprets them. Restoring into the wrong broker instance, wrong paths, or HA setup can cause issues even if data bytes were copied cleanly.
 
-Vì vậy một **physical backup/restore** phải bảo toàn **một bộ trạng thái nhất quán** của toàn bộ store, các volume và cấu hình cần thiết. Logical XML export chỉ đáp ứng phần dữ liệu được công cụ export hỗ trợ; không được xem nó là bản backup đầy đủ để khôi phục mọi metadata, security, topology hoặc trạng thái HA.
+Therefore, a **physical backup/restore** must preserve **one consistent set of state** across the entire store, volumes, and required config. Logical XML export covers only what the export tool supports; never treat it as a full backup capable of restoring all metadata, security, topology, or HA state.
 
-## 3. Preflight bắt buộc trước khi chạy offline data tools
+## 3. Mandatory preflight before running offline data tools
 
-### 3.1. Đảm bảo broker nguồn thực sự dừng
+### 3.1. Ensure the source broker is genuinely stopped
 
-Quy trình bảo toàn chứng cứ khi broker nghi bị hỏng:
+Evidence-preservation procedure when a broker is suspected of corruption:
 
-1. **Dừng ingress/producer** hoặc chuyển lưu lượng theo runbook HA; xác định chính xác instance, node và volume cần điều tra.
-2. **Dừng broker nguồn có kiểm soát** nếu còn chạy được. Kiểm tra service/process và socket; không chỉ dựa vào việc trang web console không truy cập được.
-3. Đảm bảo **không có process Artemis thứ hai** đang ghi cùng journal hoặc một node HA vừa mount cùng volume. Không có hai writer cùng sử dụng một bộ file-store.
-4. Tạo **snapshot/backup nhất quán, bất biến** của bindings, journal, paging, large-messages và file cấu hình liên quan. Nếu chúng nằm trên nhiều volume, cần snapshot được phối hợp; snapshot rời rạc có thể không nhất quán.
-5. Chỉ chạy các công cụ **đọc** trên bản copy trước; các công cụ có tính chất thay đổi hoặc thử recovery nên làm trên **copy thứ hai**.
-6. Ghi hash, dung lượng, tên instance, phiên bản Artemis, thời gian dừng, đường dẫn nguồn/đích và người thực hiện. Không tự xóa “file lạ” trong journal để thử khởi động.
+1. **Stop ingress/producers** or divert traffic per HA runbook; identify the exact instance, node, and volume under investigation.
+2. **Stop the source broker cleanly** if still running. Verify services/processes and sockets; do not rely solely on the web console being unreachable.
+3. Ensure **no second Artemis process** is writing to the same journal and no HA peer has mounted the same volume. Never allow two writers on the same file-store.
+4. Create a **consistent, immutable snapshot/backup** of bindings, journal, paging, large-messages, and related config files. If they span multiple volumes, coordinate the snapshot; uncoordinated snapshots can be inconsistent.
+5. Run **read-only** inspection tools on a copy first; run mutating or recovery attempts on a **second copy**.
+6. Record hashes, sizes, instance name, Artemis version, stop timestamp, source/target paths, and operator. Never delete "strange files" in the journal to try booting.
 
-**Không dùng cờ `--f` để vượt cơ chế bảo vệ kiểm tra broker đang chạy** chỉ vì thao tác bị từ chối. CLI có tùy chọn này cho một số tác vụ, nhưng thao tác đồng thời với broker live có thể tạo snapshot không đáng tin cậy hoặc phá dữ liệu.
+**Do not pass `--f` to bypass the running-broker protection check** merely because an operation was refused. The CLI provides that flag for certain tasks, but running concurrently against a live broker can yield untrustworthy snapshots or corrupt data.
 
-Ví dụ minh họa trên Linux sau khi đã **xác minh broker dừng**:
+Illustrative Linux example after **verifying the broker is stopped**:
 
 ```bash
-# Chỉ là đường dẫn ví dụ; không chạy nếu chưa xác minh volume/HA.
+# Example paths only; do not run without verifying volumes/HA.
 export ARTEMIS_INSTANCE=/srv/artemis/instance-a
 
-# Sao lưu toàn bộ data và cấu hình trên một bộ file nhất quán.
+# Back up all data and configuration as one consistent file set.
 mkdir -p /safe-backups/artemis-a-20261117
 cp -a "$ARTEMIS_INSTANCE/data" /safe-backups/artemis-a-20261117/
 cp -a "$ARTEMIS_INSTANCE/etc"  /safe-backups/artemis-a-20261117/
 ```
 
-`cp -a` sau shutdown phù hợp cho ví dụ **file store trên cùng máy**. Nếu data nằm trên volume khác hoặc broker dùng **JDBC store**, phải dùng phương pháp snapshot/database backup tương ứng; copy folder `data` không phải backup JDBC.
+`cp -a` after shutdown fits a **single-host file store** example. If data resides on separate volumes or the broker uses a **JDBC store**, use the corresponding snapshot or database backup method; copying the `data` folder is not a JDBC backup.
 
-### 3.2. Chạy CLI từ **broker instance**, không nhầm distribution
+### 3.2. Run the CLI from the **broker instance**, not the distribution
 
-Các lệnh sau chạy từ script `bin/artemis` thuộc instance đã được tạo bằng `artemis create`. Ví dụ:
+The commands below run from the `bin/artemis` script of an instance created via `artemis create`. For example:
 
 ```bash
 "$ARTEMIS_INSTANCE/bin/artemis" help data
@@ -102,7 +102,7 @@ Các lệnh sau chạy từ script `bin/artemis` thuộc instance đã được 
 "$ARTEMIS_INSTANCE/bin/artemis" help data recover
 ```
 
-Trên Windows/PowerShell, script instance thường là:
+On Windows/PowerShell, the instance script is typically:
 
 ```powershell
 $env:ARTEMIS_INSTANCE = 'C:\brokers\artemis-a'
@@ -110,23 +110,23 @@ $env:ARTEMIS_INSTANCE = 'C:\brokers\artemis-a'
 & "$env:ARTEMIS_INSTANCE\bin\artemis.cmd" data print --safe
 ```
 
-Dùng **CLI của phiên bản Artemis tương thích với journal nguồn** và kiểm tra cú pháp bằng `help data <subcommand>` của chính instance. Ví dụ trong bài dùng lệnh CLI được tài liệu Artemis hiện đại hỗ trợ; option có thể khác ở phiên bản cũ.
+Use an **Artemis CLI version compatible with the source journal** and check exact syntax with the instance's `help data <subcommand>`. Examples in this lesson use CLI commands supported by modern Artemis documentation; options may differ on older versions.
 
-## 4. Kiểm tra journal ngoại tuyến với `data print`
+## 4. Inspecting the journal offline with `data print`
 
-Chạy `print` khi **broker nguồn dừng**, ưu tiên trên bản copy/snapshot. Nếu không truyền path, CLI đọc đường dẫn từ cấu hình broker instance:
+Run `print` while the **source broker is stopped**, preferably on a copy/snapshot. If paths are omitted, the CLI reads locations from the broker instance config:
 
 ```bash
-# Không sửa journal; tránh hiển thị payload nhạy cảm.
+# Does not mutate journal; avoids exposing sensitive payloads.
 "$ARTEMIS_INSTANCE/bin/artemis" data print --safe
 ```
 
-`--safe` hữu ích khi cần xem **cấu trúc dữ liệu** mà không để lộ nội dung message trong log/terminal. Với phân tích sâu trên môi trường cách ly và có thẩm quyền, có thể bổ sung:
+`--safe` is useful to inspect **data structure** without leaking message payloads into logs/terminals. For deeper analysis in an isolated, authorized environment, you can add:
 
 ```bash
 "$ARTEMIS_INSTANCE/bin/artemis" data print --safe --verbose
 
-# Ví dụ chỉ định các đường dẫn của snapshot đã được chuẩn bị:
+# Example pointing to paths of a prepared snapshot:
 "$ARTEMIS_INSTANCE/bin/artemis" data print --safe \
   --bindings /forensics/copy/data/bindings \
   --journal /forensics/copy/data/journal \
@@ -134,37 +134,37 @@ Chạy `print` khi **broker nguồn dừng**, ưu tiên trên bản copy/snapsho
   --large-messages /forensics/copy/data/large-messages
 ```
 
-Trong PowerShell, các tham số tương tự nhưng dùng đường dẫn Windows. Tham số `--bindings`, `--journal`, `--paging` và `--large-messages` **ghi đè path mặc định** cho lần chạy đó; không chỉnh sửa đường dẫn trong `broker.xml` production chỉ để điều tra.
+In PowerShell, options are similar using Windows paths. `--bindings`, `--journal`, `--paging`, and `--large-messages` **override default paths** for that single invocation; never edit paths in production `broker.xml` just to investigate.
 
-### Có thể và không thể kết luận gì?
+### What can and cannot be concluded?
 
-| Quan sát từ `print` | Kết luận hợp lý | **Không** được suy ra |
+| Observation from `print` | Valid conclusion | Must **not** be inferred |
 | --- | --- | --- |
-| Có bản ghi add message | Journal từng ghi nhận message | Message còn trong queue **hiện tại** hoặc chưa ACK |
-| Có record ACK/delete/transaction | Có hoạt động thay đổi trạng thái | Có thể phát lại record đó mà không cần giải mã quan hệ |
-| Có record giao dịch chưa hoàn tất | Cần kiểm tra trạng thái recovery/commit | Giao dịch chắc chắn đã commit hoặc rollback |
-| In ra record không lỗi ngay lập tức | Dữ liệu đọc được ở mức công cụ | **Toàn bộ** storage không có corruption |
-| Không thấy nội dung mong muốn | Cần xét path, paging, large messages, compaction | Message chưa từng tồn tại |
+| Add-message record present | Journal once recorded the message | Message is still in the **current** queue or un-ACKed |
+| ACK/delete/transaction record present | State-changing activity occurred | Can replay that record directly without resolving relationships |
+| Incomplete transaction record present | Needs recovery/commit-state inspection | Transaction definitely committed or rolled back |
+| Printed records without immediate error | Tool could read those records | **Entire** storage has zero corruption |
+| Expected content not seen | Must check paths, paging, large messages, compaction | Message never existed |
 
-`data print` là **công cụ quan sát cấu trúc/record**, không phải một câu truy vấn JMS queue hiện tại, không tự chạy business replay và không thay cho kiểm chứng khởi động broker trên môi trường restore.
+`data print` is a **structure/record inspection tool**, not a live JMS queue query, does not perform business replay, and does not replace verifying broker startup in a restore environment.
 
-**Tùy chọn `--reclaimed`** có thể cố đọc thêm record ở các file journal đã thu hồi. Nó phục vụ forensic, **không** bảo đảm lấy lại dữ liệu đã bị ghi đè; kết quả có thể có record cũ không còn hợp lệ ở trạng thái queue hiện tại. Việc in message nội bộ có thể tiết lộ thông tin nhạy cảm, nên hạn chế output và quyền truy cập.
+**The `--reclaimed` option** can attempt to read additional records from reclaimed journal files. It is meant for forensics and **does not** guarantee recovering overwritten data; results can include stale records no longer valid in the current queue state. Printing internal messages can expose sensitive data, so restrict output and access.
 
-## 5. Xuất XML ngoại tuyến: `data exp`
+## 5. Offline XML export: `data exp`
 
-Khi cần **logical export** message data từ source file store:
+When you need a **logical export** of message data from a source file store:
 
 ```bash
-# Nguồn đã dừng, chạy ở instance tương ứng.
+# Source stopped, run from the corresponding instance.
 "$ARTEMIS_INSTANCE/bin/artemis" data exp \
   --output /safe-backups/artemis-a-20261117/messages.xml
 ```
 
-Lệnh `exp` tạo file XML theo **định dạng riêng được Artemis hỗ trợ**, tương đối độc lập với bố cục journal nhị phân để đưa dữ liệu qua công cụ `imp`. Nó không phải JSON, CSV, bản dump SQL hoặc bản nén vật lý toàn bộ thư mục broker.
+`exp` creates an XML file in an **Artemis-supported proprietary format**, largely independent of binary journal layout for feeding into `imp`. It is not JSON, CSV, an SQL dump, or a physical archive of the whole broker directory.
 
-### 5.1. Chỉ xuất một queue — kiểm tra phiên bản
+### 5.1. Exporting a single queue — check version
 
-Ở **Artemis 2.55.0 trở lên**, `data exp` hỗ trợ tùy chọn lặp lại `--queue` để chọn queue cần xuất:
+In **Artemis 2.55.0 and later**, `data exp` supports the repeatable `--queue` option to select queues to export:
 
 ```bash
 "$ARTEMIS_INSTANCE/bin/artemis" data exp \
@@ -172,36 +172,36 @@ Lệnh `exp` tạo file XML theo **định dạng riêng được Artemis hỗ t
   --output /safe-backups/artemis-a-20261117/orders-pending.xml
 ```
 
-Tính năng chọn queue đã được bổ sung trong Artemis 2.55.0; nếu chạy bản cũ, đừng giả định `--queue` tồn tại. Dùng `help data exp` để kiểm tra. Một số message có thể có quan hệ tới nhiều queue/subscription; vẫn phải nghiệm thu kết quả thực tế trên instance đích thay vì mặc định một file xuất queue tương đương toàn broker.
+Queue filtering was added in Artemis 2.55.0; on older releases, do not assume `--queue` exists. Check with `help data exp`. Some messages may relate to multiple queues/subscriptions; always validate results on the target instance rather than assuming one queue export matches the entire broker.
 
-### 5.2. Những giới hạn của export
+### 5.2. Limitations of export
 
-- Export phản ánh **dữ liệu mà công cụ có thể đọc và xuất**, không chứng minh mọi record/cấu trúc bị hỏng đều được cứu.
-- XML có thể chứa **payload, property và dữ liệu nhạy cảm**. Lưu ở thư mục bảo vệ, mã hóa và quy định retention; không đưa lên chat/log không cần thiết.
-- File XML có thể **rất lớn** khi backlog hoặc large messages nhiều; cần ước lượng disk và thời gian xử lý.
-- Export không thay thế snapshot nhất quán của **bindings + journal + paging + large messages + cấu hình** khi cần phục hồi nguyên trạng.
-- Không vừa export từ journal vừa để broker nguồn tiếp tục ghi; dữ liệu có thể không nhất quán và công cụ có bảo vệ chống truy cập sai trạng thái.
+- Export reflects **data the tool could read and emit**, not proof that all damaged records/structures were saved.
+- XML can contain **payloads, properties, and sensitive data**. Store in a protected directory with encryption and retention rules; never paste into chat/unnecessary logs.
+- XML files can grow **very large** with heavy backlogs or large messages; estimate disk space and processing time.
+- Export does not replace a consistent snapshot of **bindings + journal + paging + large messages + config** for full in-place restoration.
+- Never export from a journal while the source broker continues writing; data can be inconsistent and the tool guards against concurrent access.
 
-**Quyết định nên dùng:** `exp` khi muốn **chuyển logical message data** sang broker khác hoặc giữ bản dễ phân tích hơn journal gốc. Nếu cần rollback chính xác một instance sau sự cố, **physical snapshot nhất quán** vẫn là điểm bắt đầu an toàn hơn.
+**When to use:** use `exp` when you want to **move logical message data** to another broker or obtain an easier-to-inspect representation than raw journals. If you need an exact rollback of an instance after an incident, a **consistent physical snapshot** remains the safer starting point.
 
-## 6. Nhập XML: `data imp` yêu cầu broker **đích online**
+## 6. XML import: `data imp` requires an **online target** broker
 
-Điểm dễ nhầm nhất: `data imp` **không ghi trực tiếp vào một thư mục journal ngoại tuyến**. Nó nhận XML từ `data exp` và **nạp dữ liệu qua kết nối đến broker đích đang chạy**.
+The easiest mistake to make: `data imp` **does not write directly to an offline journal directory**. It reads the XML produced by `data exp` and **ingests data over a network connection to a running target broker**.
 
-Một quy trình an toàn:
+Safe workflow:
 
-1. Giữ nguyên **broker nguồn offline/snapshot**, không làm thay đổi dữ liệu gốc.
-2. Tạo instance Artemis **đích tách biệt**, cấu hình address/queue, security, paging/storage và dung lượng theo mục tiêu khôi phục.
-3. Khởi động **broker đích** và xác minh listener có thể kết nối từ nơi chạy CLI.
-4. Chạy `imp` với file XML đã xác minh; dùng tài khoản chỉ có các quyền cần thiết.
-5. Kiểm tra queue count, một số `eventId`/body, durable subscription, TTL và khả năng consumer nhận/commit.
-6. Chỉ chuyển traffic production sau khi nghiệm thu. Nếu nạp lại vào queue đã có dữ liệu, phải có kế hoạch **tránh duplicate**.
+1. Keep the **source broker offline/snapshotted** without mutating original data.
+2. Create an **isolated target** Artemis instance configured with addresses/queues, security, paging/storage, and capacity matching recovery goals.
+3. Start the **target broker** and verify the listener is reachable from where the CLI runs.
+4. Run `imp` with the verified XML file using an account with only the required permissions.
+5. Verify queue counts, sample `eventId`/bodies, durable subscriptions, TTLs, and consumer receive/commit behavior.
+6. Cut over production traffic only after acceptance. If re-importing into a queue that already has data, have a **deduplication** plan.
 
-Ví dụ (dữ liệu lab):
+Example (lab data):
 
 ```bash
-# Broker ĐÍCH đang chạy ở 127.0.0.1:61616.
-# Không ghi secret vào script/repository; CLI arguments có thể lộ qua process list.
+# TARGET broker running at 127.0.0.1:61616.
+# Do not hardcode secrets in scripts/repos; CLI args may appear in process lists.
 "$ARTEMIS_INSTANCE/bin/artemis" data imp \
   --input /safe-backups/artemis-a-20261117/messages.xml \
   --host 127.0.0.1 \
@@ -210,29 +210,29 @@ Ví dụ (dữ liệu lab):
   --password "$IMPORT_PASSWORD"
 ```
 
-Các option `--input`, `--host`, `--port`, `--user`, `--password` thuộc **`imp`**, không phải `exp`. CLI có thêm `--transaction`, `--sort`, `--legacy-prefixes` cho các tình huống cụ thể; không bật tùy tiện nếu chưa hiểu tác động tới giao dịch, thứ tự và tên destination từ dữ liệu cũ.
+Options `--input`, `--host`, `--port`, `--user`, and `--password` belong to **`imp`**, not `exp`. The CLI also has `--transaction`, `--sort`, and `--legacy-prefixes` for specific cases; do not enable them blindly without understanding their effects on transactions, ordering, and legacy destination names.
 
-**Cảnh báo bảo mật:** Biến môi trường tránh hardcode mật khẩu trong file nhưng khi mở rộng ra `--password`, giá trị vẫn có thể lộ qua danh sách process hoặc command history của hệ thống. Với dữ liệu thật, dùng credential tạm, host cách ly, cách bảo vệ command line/secret manager được tổ chức phê duyệt và thu hồi credential sau migration.
+**Security warning:** Environment variables avoid hardcoding passwords in files, yet expanding them into `--password` can still expose values via process listings or shell history. With real data, use temporary credentials, isolated hosts, approved secret-handling practices, and revoke credentials after migration.
 
-### Import có phải “restore 1:1” không?
+### Is import a "1:1 restore"?
 
-**Không mặc nhiên.** Khi nhập vào broker đang chạy, message được broker xử lý lại qua code path import; có thể phát sinh ID/metadata hoặc khác biệt trạng thái so với journal nguồn, tùy công cụ/phiên bản. Đặc biệt phải kiểm tra:
+**Not automatically.** When imported into a running broker, messages pass through the import code path; new IDs/metadata or state differences relative to the source journal can arise depending on tools/versions. Specifically verify:
 
-- Số queue, message và subscription thực sự được tái tạo hoặc yêu cầu khai báo sẵn.
-- Thứ tự nghiệp vụ, selector, TTL/expiration, scheduled delivery và message group.
-- Message đã xử lý/ACK không được tự suy ra từ mọi record journal còn sót.
-- Duplicate khi import vào destination đã có message hoặc khi chạy import nhiều lần.
-- Khả năng import dừng giữa chừng: không được mặc nhiên xem lần import sau là **idempotent**.
+- Queues, messages, and subscriptions actually recreated vs. requiring pre-declaration.
+- Business ordering, selectors, TTL/expiration, scheduled delivery, and message groups.
+- Already-processed/ACKed messages cannot be assumed absent across all leftover journal records.
+- Duplicates if importing into populated destinations or running import multiple times.
+- Handling partial import interruption: never assume re-running import is **idempotent**.
 
-**Ưu tiên broker đích sạch và có snapshot trước import** để việc rollback đơn giản: bỏ instance đích thử nghiệm và làm lại từ nguồn XML bất biến.
+**Prefer a clean target broker snapshotted before import** so rollback is trivial: discard the test target instance and restart from the immutable XML source.
 
-## 7. `data recover`: cứu message từ journal, không phải phục hồi backup toàn vẹn
+## 7. `data recover`: salvaging messages from the journal, not a full backup restore
 
-Khi journal chứa record cũ hoặc có khả năng đã xóa nhưng chưa bị ghi đè, Artemis cung cấp:
+When a journal holds old or potentially deleted records not yet overwritten, Artemis provides:
 
 ```bash
-# Nguồn OFFLINE; làm trên bản copy đã sao lưu.
-# TARGET phải là thư mục đầu ra MỚI, không trùng thư mục journal nguồn.
+# Source OFFLINE; run on a backed-up copy.
+# TARGET must be a NEW output directory, never the source journal directory.
 "$ARTEMIS_INSTANCE/bin/artemis" data recover \
   --journal /forensics/copy/data/journal \
   --bindings /forensics/copy/data/bindings \
@@ -241,16 +241,16 @@ Khi journal chứa record cũ hoặc có khả năng đã xóa nhưng chưa bị
   --target /forensics/output/recovered-journal
 ```
 
-Mục tiêu của `recover` là cố tái tạo một **journal đầu ra mới** với các message có thể trích được từ journal còn lại. Theo đặc tính công cụ, những message đã **ACK** hoặc **rollback** cũng có thể được tái tạo nếu record chưa bị thu hồi/ghi đè.
+`recover` tries to build a **new output journal** containing messages extractable from the remaining journal. By design, messages already **ACKed** or **rolled back** can also be reconstructed if their records have not been reclaimed/overwritten.
 
-Điều này tạo một khác biệt cực lớn giữa:
+This creates a massive difference between:
 
-- **Restore đúng trạng thái hợp lệ tại một thời điểm:** chỉ những message còn phải xử lý khi snapshot được tạo.
-- **Forensic recovery:** nhặt lại tối đa record có thể đọc, kể cả message đáng lẽ đã **hoàn tất**.
+- **Point-in-time consistent restore:** only messages still pending when the snapshot was taken.
+- **Forensic recovery:** scavenging every readable record possible, including messages that were supposed to be **finished**.
 
-Vì vậy **không** đưa `recovered-journal` vào production rồi cho consumer chạy ngay. Trước tiên phải mở trên **instance cách ly**, đánh giá payload, message IDs, trùng lặp và trạng thái nghiệp vụ bằng database/outbox. Một số record có thể không có full body nếu large-message file hoặc paging file đã mất.
+Therefore, **never** drop `recovered-journal` straight into production and turn consumers on. First open it on an **isolated instance**, inspect payloads, message IDs, duplicates, and business state against the database/outbox. Some records may lack full bodies if large-message files or paging files were lost.
 
-### Tùy chọn `--reclaimed`
+### The `--reclaimed` option
 
 ```bash
 "$ARTEMIS_INSTANCE/bin/artemis" data recover \
@@ -259,91 +259,91 @@ Vì vậy **không** đưa `recovered-journal` vào production rồi cho consume
   --reclaimed
 ```
 
-`--reclaimed` cố khai thác thêm dữ liệu từ file journal đã được reclaim, **không** đảm bảo cứu hết. Nếu khu vực đã bị ghi đè, không có công cụ nào có thể dựng lại toàn bộ byte đã mất. Đường dẫn `--target` phải tách biệt; không ghi kết quả vào journal hiện hành.
+`--reclaimed` attempts to salvage extra data from reclaimed journal files, **without** guaranteeing full recovery. If blocks were overwritten, no tool can reconstruct lost bytes. `--target` must be separate; never write output into an active journal.
 
-### Recovery là forensic, không phải HA
+### Recovery is forensics, not HA
 
-`recover` không thay thế:
+`recover` does not replace:
 
-- Broker replication/shared-store HA đã được thiết kế.
-- Snapshot nhất quán và backup thử restore định kỳ.
-- Transactional outbox và consumer idempotency.
-- Hợp đồng vận hành với storage bị lỗi vật lý.
+- Properly designed broker replication / shared-store HA.
+- Consistent snapshots and periodic restore drills.
+- Transactional outbox and consumer idempotency.
+- Operational contracts for physically failing storage.
 
-Nên thu thập bằng chứng về sự cố và backup nguyên trạng **trước khi thử cứu dữ liệu**. Khi có lỗi filesystem hoặc disk thật sự, thao tác đọc/ghi kéo dài trên thiết bị lỗi có thể làm hỏng thêm; cân nhắc tạo image/copy bằng quy trình chuyên trách rồi thao tác trên bản sao.
+Collect incident evidence and back up raw state **before attempting recovery**. On genuinely failing filesystems or disks, prolonged read/write passes on the failing device can worsen damage; consider imaging/copying via specialized procedures and working on the copy.
 
-## 8. `data compact`: bảo trì journal khi broker dừng
+## 8. `data compact`: journal maintenance while the broker is stopped
 
-`compact` là công cụ **thu gọn journal** ngoại tuyến, khác với `recover`:
+`compact` is an offline **journal compaction** tool, distinct from `recover`:
 
 ```bash
-# CHỈ thực hiện trên bản copy thử nghiệm hoặc sau khi đã có backup được kiểm chứng.
+# Run ONLY on a test copy or after taking a verified backup.
 "$ARTEMIS_INSTANCE/bin/artemis" data compact
 ```
 
-Đặc điểm cần hiểu:
+Characteristics to know:
 
-- Dùng khi broker **không chạy**, trên đúng file journal và bindings tương ứng.
-- Có thể **thay đổi các file trong store**; **không phải** công cụ read-only như `print`.
-- Có thể giúp thu gọn journal/loại những record không còn cần giữ theo cấu trúc hợp lệ, nhưng **không** đồng nghĩa sửa corruption hay “undelete” message.
-- Không nên compact trước khi forensic recovery trên bản gốc: việc thay đổi journal có thể khiến record cũ không còn cơ hội đọc lại.
-- Không compact một bộ journal đang được cluster/live broker khác sử dụng.
+- Runs while the broker is **stopped**, against the matching journal and bindings files.
+- **Mutates files in the store**; it is **not** read-only like `print`.
+- Can compact the journal and drop unneeded records within a valid structure, but **does not** repair corruption or "undelete" messages.
+- Do not compact prior to forensic recovery on original data: rewriting the journal can destroy the chance to read older records.
+- Never compact a journal in use by a cluster or live broker.
 
-Khi mục tiêu là điều tra/salvage, trình tự hợp lý là **snapshot nguyên trạng → print/exp trên copy → thử recover trên copy độc lập → nghiệm thu → cân nhắc compact trên bản copy thứ ba**.
+When investigating/salvaging, the sound sequence is **raw snapshot → `print`/`exp` on copy → `recover` test on separate copy → verify → consider `compact` on a third copy**.
 
-## 9. `encode`/`decode` và lưu giữ journal lịch sử
+## 9. `encode`/`decode` and historical journal retention
 
-Artemis còn có `data encode` và `data decode` để biểu diễn/tái lập **định dạng journal nội bộ**. Chúng phục vụ chẩn đoán/chuyển đổi mức thấp; không dùng thay thế `data exp`/`data imp` khi mục tiêu là di chuyển **message data qua broker**. Một bản encode text không có cùng ý nghĩa với file XML logical export.
+Artemis also has `data encode` and `data decode` to represent/recreate the **internal journal format**. They serve low-level diagnostics/conversions; never substitute them for `data exp`/`data imp` when migrating **message data between brokers**. A text encoding does not carry the same semantics as a logical XML export.
 
-Nếu hệ thống có nhu cầu điều tra **record đã bị cleanup**, Artemis có thể cấu hình **journal retention** để giữ bản sao các journal file theo thời gian:
+If a system needs to investigate **already-cleaned records**, Artemis supports configuring **journal retention** to keep copies of journal files over time:
 
 ```xml
-<!-- Trích đoạn trong cấu hình core; cân nhắc dung lượng và phiên bản. -->
+<!-- Fragment inside core config; evaluate disk capacity and version. -->
 <journal-retention-directory unit="DAYS"
                              period="7"
                              storage-limit="5G">history</journal-retention-directory>
 ```
 
-Retention **khác backup**: nó lưu lịch sử journal theo giới hạn thời gian/dung lượng, không mặc nhiên giữ đủ bindings, paging, large-message body, broker configuration và tất cả dữ liệu cần cho restore nhất quán. Khi cấu hình giữ lịch sử, luôn theo dõi dung lượng `history`; quota/retention có thể dọn file cũ, còn disk full có thể làm broker dừng do critical I/O.
+Retention **differs from backup**: it stores historical journal files within time/size caps, without automatically retaining all bindings, paging, large-message bodies, broker configs, and everything required for a consistent restore. When enabling history retention, monitor `history` disk usage; quota/retention can prune old files, while a full disk can halt the broker due to critical I/O errors.
 
-Khi cần forensic, có thể chỉ định `--journal` trỏ vào thư mục retention **trên bản copy**, sau đó dùng `data print` hoặc `data recover`; không nên thay đổi trực tiếp file history khi broker production còn hoạt động.
+For forensics, point `--journal` at a **copy** of the retention directory and run `data print` or `data recover`; never mutate history files directly while the production broker runs.
 
-## 10. Quy trình khôi phục theo mục tiêu
+## 10. Goal-driven recovery workflow
 
 ```mermaid
 flowchart TD
-    I["Broker có sự cố / cần di chuyển dữ liệu"] --> S["Cô lập instance, dừng writers,\nsnapshot nhất quán"]
-    S --> Q{"Mục tiêu?"}
-    Q -->|"Chẩn đoán"| P["data print --safe\ntrên copy"]
-    Q -->|"Chuyển logical messages"| E["data exp --output XML\nnguồn offline"]
-    E --> M["Tạo broker đích sạch,\nkhởi động đích"]
-    M --> N["data imp --input XML\nđích online"]
-    Q -->|"Cứu record cũ/đã xóa"| R["data recover --target NEW\ntrên copy"]
-    R --> V["Khôi phục vào lab cách ly,\nreconcile business IDs"]
-    Q -->|"Thu gọn store hợp lệ"| C["Backup trước,\ndata compact khi offline"]
-    P --> T["Đánh giá kết quả"]
+    I["Broker incident / data migration needed"] --> S["Isolate instance, stop writers,\ntake consistent snapshot"]
+    S --> Q{"Goal?"}
+    Q -->|"Diagnose"| P["data print --safe\non copy"]
+    Q -->|"Migrate logical messages"| E["data exp --output XML\nsource offline"]
+    E --> M["Create clean target broker,\nstart target"]
+    M --> N["data imp --input XML\ntarget online"]
+    Q -->|"Salvage old/deleted records"| R["data recover --target NEW\non copy"]
+    R --> V["Restore into isolated lab,\nreconcile business IDs"]
+    Q -->|"Compact valid store"| C["Back up first,\ndata compact while offline"]
+    P --> T["Evaluate results"]
     N --> T
     V --> T
     C --> T
-    T --> O["Kiểm chứng JMS + số liệu broker + business DB\ntrước mở lại production"]
+    T --> O["Verify JMS + broker metrics + business DB\nbefore reopening production"]
 ```
 
-### Ma trận quyết định
+### Decision matrix
 
-| Tình trạng | Ưu tiên | Tránh |
+| Situation | Preferred | Avoid |
 | --- | --- | --- |
-| Broker tắt có kiểm soát, muốn chuyển backlog | `data exp` → broker đích sạch → `data imp` | Copy journal rời rạc từ một volume |
-| Broker không khởi động được, cần chẩn đoán | Snapshot → `data print --safe` và log/error | Xóa journal/paging file để “thử lại” |
-| Nghi file journal còn record cũ | Snapshot → `data recover --target` | Đưa recovered journal vào production mà không đối soát |
-| Broker khỏe nhưng journal cần bảo trì | Backup → offline `data compact` theo runbook | Compact khi broker đang ghi |
-| Cần giữ nguyên mọi trạng thái ở thời điểm backup | Restore **physical snapshot nhất quán** trên instance cách ly | Coi XML export như full physical backup |
-| Broker dùng JDBC persistence | Kế hoạch DB backup/recovery phù hợp; CLI có tùy chọn `--jdbc` cần cấu hình | Coi `data/journal` là nguồn dữ liệu duy nhất |
+| Cleanly stopped broker, migrating backlog | `data exp` → clean target broker → `data imp` | Copying fragmented journal files from one volume |
+| Broker won't start, needs diagnosis | Snapshot → `data print --safe` and logs/errors | Deleting journal/paging files to "retry" |
+| Suspected old records remain in journal | Snapshot → `data recover --target` | Putting recovered journal into prod without reconciliation |
+| Healthy broker needing journal maintenance | Backup → offline `data compact` per runbook | Compacting while broker writes |
+| Need exact point-in-time state preservation | Restore **consistent physical snapshot** on isolated instance | Treating XML export as full physical backup |
+| Broker uses JDBC persistence | Appropriate DB backup/recovery plan; CLI has `--jdbc` options requiring config | Treating `data/journal` as the sole data source |
 
-## 11. Ví dụ Java JMS kiểm chứng **sau import**, không phá queue
+## 11. Java JMS verification example **after import**, without draining the queue
 
-Một lỗi thường gặp là chạy consumer test để kiểm tra rồi vô tình **ACK và xóa message** khỏi backlog đã cứu. Nên bước đầu chỉ **browse** trên broker đích cách ly; sau đó mới thực hiện test consume có kiểm soát trên bản copy.
+A common mistake is running a test consumer to verify and accidentally **ACKing and removing messages** from the salvaged backlog. Start by only **browsing** on the isolated target broker; perform controlled consume tests afterward on a copy.
 
-Ví dụ với Artemis 2.50+ dùng Jakarta Messaging, Java 17+, Maven:
+Example with Artemis 2.50+ using Jakarta Messaging, Java 17+, Maven:
 
 ```xml
 <dependency>
@@ -390,7 +390,7 @@ public final class RestoreBrowseCheck {
                     samples++;
                 }
             } finally {
-                browser.close(); // Không consume hay ACK.
+                browser.close(); // Do not consume or ACK.
             }
 
             System.out.println("Browsed sample count=" + samples);
@@ -407,74 +407,74 @@ public final class RestoreBrowseCheck {
 }
 ```
 
-**Kiểm chứng:** đối chiếu `eventId` trong một số message đã browse với manifest/nguồn outbox; so sánh queue count, bindings, expected durable subscription và nghiệp vụ. `QueueBrowser` có thể chỉ cung cấp một **ảnh chụp/duyệt mẫu** tùy provider và mức paging; “browse được 20 message” **không** chứng minh rằng cả vài triệu message đều hợp lệ. Không dùng một lần `receive()` để đếm vì sẽ thay đổi trạng thái queue nếu đã ACK.
+**Verification:** reconcile `eventId`s from sampled messages against manifests/outbox sources; check queue counts, bindings, expected durable subscriptions, and business state. `QueueBrowser` may provide only a **sample snapshot/view** depending on provider and paging level; "browsing 20 messages" **does not** prove millions of messages are all intact. Never use `receive()` to count because it alters queue state if ACKed.
 
-## 12. Lab: thử xuất/nhập và khôi phục trên broker test
+## 12. Lab: testing export/import and recovery on test brokers
 
-**Điều kiện:** hai instance Artemis test A/B khác data directories; queue `orders.pending` tồn tại, có message persistent mang property `eventId`; một máy đủ dung lượng để chứa snapshot và XML export.
+**Prerequisites:** two test Artemis instances A and B with separate data directories; queue `orders.pending` exists with persistent messages carrying property `eventId`; host has enough disk for snapshots and XML exports.
 
 ### Lab A — Offline export / online import
 
-1. Trên A, gửi 100 persistent message khác `eventId`, commit rồi ngừng producer.
-2. Ghi queue count và danh sách event ID kỳ vọng; dừng **A** sạch, tạo snapshot nhất quán.
-3. Chạy `A/bin/artemis data print --safe`, sau đó `data exp --output /safe/messages.xml`.
-4. Tạo B với storage **rỗng, tách A**, cấu hình queue/address và quyền phù hợp, rồi **khởi động B**.
-5. Từ CLI, chạy `data imp --input /safe/messages.xml --host ... --port ...` vào **B online**.
-6. Dùng `QueueBrowser` ở B lấy mẫu ID; đối chiếu message count, schema, properties và bắt đầu nhận test trên bản copy.
+1. On A, send 100 persistent messages with distinct `eventId`s, commit, then stop producers.
+2. Record queue count and expected event ID list; cleanly stop **A** and take a consistent snapshot.
+3. Run `A/bin/artemis data print --safe`, then `data exp --output /safe/messages.xml`.
+4. Create B with **empty storage separate from A**, configure queues/addresses and permissions, then **start B**.
+5. From CLI, run `data imp --input /safe/messages.xml --host ... --port ...` against **online B**.
+6. Run `QueueBrowser` on B to sample IDs; reconcile message count, schema, properties, and begin controlled consume tests on a copy.
 
-**PASS:** B nhận được đúng các message mong muốn theo dữ liệu kiểm chứng và không có duplicate ngoài kế hoạch. **Không** yêu cầu `JMSMessageID` phải byte-for-byte giống journal A.
+**PASS:** B receives the expected messages per verification data with no unplanned duplicates. **Do not** require `JMSMessageID` to match journal A byte-for-byte.
 
-### Lab B — Chẩn đoán file-store
+### Lab B — File-store diagnostics
 
-1. Dừng A, snapshot lần nữa trước mọi thử nghiệm.
-2. Chạy `data print --safe` trên bản copy, có chỉ định rõ `--bindings --journal --paging --large-messages`.
-3. So sánh journal records với backlog mà queue metrics đã ghi trước khi dừng; giải thích vì sao không thể lấy số bản ghi “add message” để suy trực tiếp queue depth.
-4. Thử thiếu **bản copy** của `large-messages/` hoặc `paging/` trong môi trường tách biệt để quan sát giới hạn recovery, rồi khôi phục snapshot nguyên vẹn. **Không** xóa file gốc.
+1. Stop A and snapshot again before any test.
+2. Run `data print --safe` on the copy, explicitly passing `--bindings --journal --paging --large-messages`.
+3. Compare journal records against the backlog recorded by queue metrics prior to shutdown; explain why "add message" record counts cannot directly equal queue depth.
+4. Omit the **copy's** `large-messages/` or `paging/` in an isolated test to observe recovery limitations, then restore the intact snapshot. **Never** delete original files.
 
-### Lab C — Forensic recover và compact
+### Lab C — Forensic recover and compact
 
-1. Trên A test, gửi/ACK một số message rồi dừng broker, chụp snapshot.
-2. Trên **copy**, chạy `data recover --target /forensics/recovered-journal`, không ghi vào thư mục journal ban đầu.
-3. So sánh event IDs trích được, xác định message nào đã ACK trước đó và nguy cơ replay gây duplicate.
-4. Với **copy khác**, chạy `data compact`, so sánh kích thước journal và khả năng broker test đọc được sau restore; không kỳ vọng compact “cứu” message đã xóa.
-5. Lập checklist restore và phản hồi khi gặp corrupted record; tuyệt đối không bật production consumer trên recovered store trước khi đối soát.
+1. On test A, send/ACK several messages, stop the broker, and take a snapshot.
+2. On a **copy**, run `data recover --target /forensics/recovered-journal`, never writing to the original journal directory.
+3. Compare extracted event IDs, identifying which messages were previously ACKed and the duplicate-replay risk.
+4. On **another copy**, run `data compact`, comparing journal size and the test broker's ability to read it after restore; do not expect compact to "salvage" deleted messages.
+5. Document a restore checklist and response plan for corrupted records; never enable production consumers on a recovered store before reconciling.
 
-## 13. Các lỗi và ngộ nhận thường gặp
+## 13. Common errors and misconceptions
 
-| Triệu chứng / thao tác | Vấn đề | Hành động đúng |
+| Symptom / action | Issue | Correct action |
 | --- | --- | --- |
-| `artemis data export` báo unknown subcommand | Tên CLI đúng là `exp` | Dùng `data exp --output ...` |
-| `artemis data import` không tồn tại | Tên CLI đúng là `imp` | Dùng `data imp --input ...` |
-| `data imp` lỗi connection refused khi broker đã tắt | Import **cần broker đích online** | Khởi động instance **đích**, không chạy import trên data directory offline |
-| `data print` bị từ chối vì broker đang chạy | Cơ chế bảo vệ tránh truy cập đồng thời | Dừng broker nguồn; không lạm dụng `--f` |
-| Export file rất nhỏ hoặc không có queue cần tìm | Sai instance/đường dẫn, queue đã ACK, paging/large messages, phiên bản | Kiểm tra bindings/journal/paging/large path và dữ liệu nguồn |
-| Sau restore chỉ có queue nhưng thiếu message lớn | Thiếu file `large-messages` hoặc paging | Dùng snapshot đầy đủ; đối chiếu body/metadata |
-| Recover thấy message đã xử lý rồi | `recover` có thể cứu cả ACK/rollback records | Đối soát `eventId` và business DB trước replay |
-| Import chạy lại làm số message tăng | Import không mặc nhiên idempotent | Dùng broker đích sạch/snapshot, kiểm tra dedup |
-| Compact xong forensic không còn record cũ | Compact thay đổi journal | Đặt forensic trước compact, luôn giữ bản gốc |
-| Data folder chỉ có journal nhưng broker dùng JDBC | Sai loại persistence | Xác định JDBC store và backup DB nhất quán |
-| Broker restore vào cluster rồi gây xung đột node | Trùng state/node identity hoặc HA topology | Thử trên instance cách ly; làm theo runbook HA/replication |
-| XML export chứa thông tin cá nhân | Logical dump chứa payload/properties | Mã hóa, kiểm soát ACL và retention |
+| `artemis data export` reports unknown subcommand | Actual CLI command is `exp` | Use `data exp --output ...` |
+| `artemis data import` does not exist | Actual CLI command is `imp` | Use `data imp --input ...` |
+| `data imp` fails with connection refused when broker is off | Import **requires an online target broker** | Start the **target** instance; never import into an offline data directory |
+| `data print` refused because broker is running | Safeguard against concurrent access | Stop the source broker; do not abuse `--f` |
+| Export file is tiny or missing expected queue | Wrong instance/path, queue already ACKed, paging/large messages, version | Verify bindings/journal/paging/large paths and source data |
+| After restore queues exist but large messages are missing | Missing `large-messages` or paging files | Use a complete snapshot; reconcile bodies/metadata |
+| Recover finds already-processed messages | `recover` can salvage ACK/rollback records | Reconcile `eventId`s and business DB before replaying |
+| Re-running import increases message count | Import is not idempotent by default | Use a clean/snapshotted target broker and check dedup |
+| Compacting erased old records before forensics | Compact mutates the journal | Run forensics before compaction; always keep originals |
+| Data folder has only journal while broker uses JDBC | Wrong persistence type | Identify JDBC store and consistent DB backups |
+| Restoring broker into cluster causes node conflicts | Duplicate state/node identity or HA topology | Test on an isolated instance; follow HA/replication runbooks |
+| XML export contains personal data | Logical dump holds payloads/properties | Encrypt, enforce ACLs, and set retention |
 
-## 14. Checklist thực thi an toàn
+## 14. Safe execution checklist
 
-- [ ] Đã xác định **đúng instance/phiên bản Artemis, loại file journal hay JDBC store**, mọi storage path/volume và topology HA.
-- [ ] Đã **dừng broker nguồn** và kiểm chứng không còn writer dùng journal.
-- [ ] Có snapshot nhất quán, bất biến của **bindings, journal, paging, large-messages, cấu hình**; có checksum/manifest.
-- [ ] Chạy các lệnh offline trên **copy** trước; không dùng `--f` để bỏ qua cảnh báo server running.
-- [ ] Phân biệt `data print` (inspect), `exp` (XML export), `recover` (salvage), `compact` (mutate offline).
-- [ ] Nhớ `data imp` kết nối **broker đích đang chạy**, không sửa journal ngoại tuyến.
-- [ ] Đã xác nhận option `--queue` chỉ dùng khi phiên bản export hỗ trợ (Artemis 2.55.0+).
-- [ ] Không đưa journal recovered thẳng vào production; đối soát event IDs và message đã ACK/rollback.
-- [ ] Bảo vệ payload/credentials trong XML, CLI logs và backup.
-- [ ] Đã thử đọc trên instance cách ly, xem queue counts, browse/consume có kiểm soát, message body và durable subscriptions.
-- [ ] Có kế hoạch rollback, giới hạn redrive, idempotency và monitoring khi mở lại traffic.
-- [ ] Không nhầm Artemis data tools với KahaDB/MultiKahaDB của ActiveMQ Classic.
+- [ ] Identified **exact Artemis instance/version, file journal vs. JDBC store**, all storage paths/volumes, and HA topology.
+- [ ] **Stopped the source broker** and verified no writers still touch the journal.
+- [ ] Captured a consistent, immutable snapshot of **bindings, journal, paging, large-messages, and config** with checksums/manifest.
+- [ ] Executed offline commands on a **copy** first; avoided `--f` to bypass server-running warnings.
+- [ ] Distinguished `data print` (inspect), `exp` (XML export), `recover` (salvage), and `compact` (offline mutation).
+- [ ] Remembered `data imp` connects to a **running target broker**, not editing an offline journal.
+- [ ] Verified `--queue` is used only when supported by the export version (Artemis 2.55.0+).
+- [ ] Never dropped a recovered journal straight into production; reconciled event IDs and ACKed/rolled-back messages.
+- [ ] Protected payloads/credentials in XML files, CLI logs, and backups.
+- [ ] Verified readability on an isolated instance: queue counts, controlled browse/consume, message bodies, and durable subscriptions.
+- [ ] Prepared rollback plans, redrive rate limits, idempotency, and monitoring before reopening traffic.
+- [ ] Did not confuse Artemis data tools with ActiveMQ Classic's KahaDB/MultiKahaDB.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache ActiveMQ Artemis — Data Tools](https://artemis.apache.org/components/artemis/documentation/latest/data-tools.html): tên lệnh, options `print`/`exp`/`imp`/`recover`/`compact`.
-- [Apache ActiveMQ Artemis — Command Line Interface](https://artemis.apache.org/components/artemis/documentation/latest/using-cli.html): script broker instance và trợ giúp lệnh.
+- [Apache ActiveMQ Artemis — Data Tools](https://artemis.apache.org/components/artemis/documentation/latest/data-tools.html): command names and options `print`/`exp`/`imp`/`recover`/`compact`.
+- [Apache ActiveMQ Artemis — Command Line Interface](https://artemis.apache.org/components/artemis/documentation/latest/using-cli.html): broker instance scripts and command help.
 - [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): bindings journal, message journal, paging, large messages.
-- [Apache ActiveMQ Artemis — Data Retention](https://artemis.apache.org/components/artemis/documentation/latest/data-retention.html): lưu bản sao file journal để điều tra lịch sử.
-- [Apache ActiveMQ Artemis — Version History](https://artemis.apache.org/components/artemis/documentation/latest/versions.html): `exp --queue` từ 2.55.0.
+- [Apache ActiveMQ Artemis — Data Retention](https://artemis.apache.org/components/artemis/documentation/latest/data-retention.html): retaining copies of journal files for historical investigation.
+- [Apache ActiveMQ Artemis — Version History](https://artemis.apache.org/components/artemis/documentation/latest/versions.html): `exp --queue` since 2.55.0.

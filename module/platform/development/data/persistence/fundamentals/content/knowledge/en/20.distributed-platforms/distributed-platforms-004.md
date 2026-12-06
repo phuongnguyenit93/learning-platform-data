@@ -1,34 +1,34 @@
-# Nhân bản đồng bộ và bất đồng bộ
+# Synchronous and Asynchronous Replication
 
-Một hệ thống bán hàng dùng PostgreSQL primary để ghi và một standby để dự phòng. Khách hàng tạo đơn, API trả **“Thành công”**, rồi primary hỏng. Nếu standby chưa nhận được thay đổi cuối cùng nhưng được nâng thành primary mới, đơn hàng có thể biến mất khỏi hệ thống đang phục vụ. Trái lại, nếu bắt mọi giao dịch đợi standby xác nhận trước khi trả kết quả, độ trễ và khả năng ghi khi standby gặp sự cố có thể thay đổi đáng kể.
+An e-commerce system uses a PostgreSQL primary for writes and a standby for redundancy. A customer places an order, the API returns **"Success"**, and then the primary crashes. If the standby has not yet received the last change when it is promoted to become the new primary, the order may vanish from the active system. Conversely, forcing every transaction to wait for standby confirmation before returning can significantly change latency and write availability when a standby runs into trouble.
 
-Đó là sự đánh đổi trung tâm giữa **nhân bản đồng bộ (synchronous replication)** và **nhân bản bất đồng bộ (asynchronous replication)**: **thời điểm nào hệ thống được phép xác nhận một thao tác ghi**, bản sao đã đạt trạng thái nào ở thời điểm đó, và sẽ làm gì khi các nút hoặc đường truyền gặp lỗi.
+That is the central trade-off between **synchronous replication** and **asynchronous replication**: **when the system is allowed to acknowledge a write**, what state the replica has reached at that moment, and what happens when nodes or network links fail.
 
-Bài thuộc chương **Nền tảng phân tán** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Người học đang thiết kế persistence cho ứng dụng Java, từ lược đồ, truy vấn và chỉ mục đến giao dịch, cô lập, kiểm soát đồng thời, độ bền, lỗi kết nối, sao lưu và tối ưu hiệu năng. Các ví dụ dùng **PostgreSQL physical streaming replication, JDBC và Spring** làm điểm tựa. Thuật ngữ “đồng bộ” trong tài liệu của các cơ sở dữ liệu khác có thể chỉ một điều kiện xác nhận khác; luôn kiểm tra cơ chế thực tế thay vì suy ra chỉ từ tên chế độ.
+This lesson belongs to the **Distributed Foundations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Learners are designing persistence for Java applications—from schemas, queries, and indexes to transactions, isolation, concurrency control, durability, connection failures, backups, and performance tuning. Examples anchor on **PostgreSQL physical streaming replication, JDBC, and Spring**. The word "synchronous" in other database documentation may denote a different acknowledgment condition; always inspect the actual mechanism rather than assuming from mode names alone.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ giữa **primary/leader, standby/replica, WAL, commit acknowledgement** và khả năng khôi phục.
-- Mô tả đúng luồng **ghi bất đồng bộ** và **ghi đồng bộ**, bao gồm mức **receive/write, flush, replay/apply** của bản sao.
-- Phân biệt **độ bền commit trên primary**, **độ bền trên standby**, **khả năng nhìn thấy khi đọc standby** và **độ bền sau failover**.
-- Phân tích tác động của replication lag tới **read-your-writes**, **RPO** và **RTO**.
-- Hiểu các lựa chọn trong PostgreSQL: **synchronous_standby_names**, **synchronous_commit**, replication slot và các chỉ số LSN.
-- Thiết kế đường đọc/ghi trong Java theo yêu cầu nghiệp vụ, có timeout, fallback, idempotency và quan sát được.
-- Nhận diện các rủi ro như failover chọn sai replica, split-brain, nghẽn WAL, nhân bản lỗi xóa dữ liệu và nhầm replication với backup.
+- Explain the relationships among **primary/leader, standby/replica, WAL, commit acknowledgment**, and recoverability.
+- Accurately describe **asynchronous write** and **synchronous write** flows, including replica **receive/write, flush, and replay/apply** stages.
+- Distinguish **primary commit durability**, **standby durability**, **standby read visibility**, and **post-failover durability**.
+- Analyze the impact of replication lag on **read-your-writes**, **RPO**, and **RTO**.
+- Understand PostgreSQL options: **synchronous_standby_names**, **synchronous_commit**, replication slots, and LSN metrics.
+- Design Java read/write paths aligned with business requirements, featuring timeouts, fallbacks, idempotency, and observability.
+- Identify risks such as promoting the wrong replica, split-brain, WAL bloat, replicating accidental deletes, and confusing replication with backups.
 
-## 2. Nhân bản dữ liệu là gì, phục vụ mục tiêu nào?
+## 2. What Is Data Replication and What Goals Does It Serve?
 
-**Replication** duy trì một hoặc nhiều bản sao của dữ liệu/chuỗi thay đổi tại những nút khác nhau. Các mục tiêu phổ biến:
+**Replication** maintains one or more copies of data or change streams across different nodes. Common goals:
 
-1. **Tính sẵn sàng:** có standby để tiếp quản khi primary không thể phục vụ.
-2. **Phân tải đọc:** những truy vấn có thể chấp nhận dữ liệu trễ đọc từ replica.
-3. **Phân vùng lỗi:** đặt bản sao trên máy, khu vực sẵn sàng hoặc vùng địa lý khác nhau.
-4. **Khả năng bảo trì:** nâng cấp, chuyển đổi hoặc kiểm thử một số kịch bản mà không bắt mọi ứng dụng dừng dài.
-5. **Phục hồi:** hỗ trợ một số chiến lược khôi phục hoặc xây dựng bản sao, nhưng không thay thế backup độc lập.
+1. **Availability:** having a standby ready to take over when the primary cannot serve.
+2. **Read offloading:** queries that tolerate lag can read from replicas.
+3. **Fault isolation:** placing copies on separate machines, availability zones, or geographic regions.
+4. **Maintainability:** upgrading, switching over, or testing certain scenarios without forcing long downtime for all applications.
+5. **Recovery:** supporting certain recovery or replica-rebuilding strategies, though not replacing independent backups.
 
-Kiến trúc primary–standby cơ bản:
+Basic primary–standby architecture:
 
 ~~~text
                +-----------------------+
@@ -44,39 +44,39 @@ Java writers ->| PRIMARY / LEADER      |
               v                          v
       +---------------+          +---------------+
       | STANDBY A     |          | STANDBY B     |
-      | nhận/ghi WAL  |          | nhận/ghi WAL  |
-      | replay dữ liệu|          | replay dữ liệu|
+      | receive/write |          | receive/write |
+      | WAL & replay  |          | WAL & replay  |
       +---------------+          +---------------+
               |                          |
-         đọc tùy hợp đồng           ứng viên failover
+       reads per contract        failover candidate
 ~~~
 
-**Primary–standby không đồng nghĩa mọi bản sao đều có thể ghi.** Trong mô hình PostgreSQL physical streaming replication thông thường, application ghi trên primary; hot standby có thể phục vụ một số truy vấn đọc nếu được cấu hình cho phép. Kiến trúc multi-primary là một bài toán khác, cần cơ chế giải quyết xung đột và thứ tự ghi riêng.
+**Primary–standby does not mean all copies are writable.** In standard PostgreSQL physical streaming replication, applications write to the primary; hot standbys can serve certain read queries if configured to allow them. Multi-primary architectures are a different problem requiring dedicated conflict resolution and write ordering.
 
-## 3. Hai câu hỏi khác nhau: “đã commit” và “bản sao đã bắt kịp chưa?”
+## 3. Two Different Questions: "Committed" vs. "Has the Replica Caught Up?"
 
-Giả sử transaction T1 chuyển trạng thái đơn hàng từ **PENDING** thành **PAID**.
+Suppose transaction T1 transitions an order status from **PENDING** to **PAID**.
 
 ~~~text
-Thời gian -->
+Time -->
 
-Primary: UPDATE --> COMMIT --> trả 200 OK
+Primary: UPDATE --> COMMIT --> returns 200 OK
                      |
-Standby:       nhận WAL ----> flush WAL ----> replay WAL
+Standby:       receive WAL ----> flush WAL ----> replay WAL
 ~~~
 
-Các cột mốc này không nhất thiết diễn ra cùng lúc:
+These milestones do not necessarily happen simultaneously:
 
-- **COMMIT trên primary:** transaction đã đạt điều kiện xác nhận cục bộ và điều kiện replication nào được cấu hình.
-- **Standby receive/write:** standby nhận được một phần WAL và có thể đã ghi tới bộ đệm của hệ điều hành.
-- **Standby flush:** WAL đã được đồng bộ xuống lưu trữ của standby theo bảo đảm hệ thống.
-- **Standby replay/apply:** thay đổi từ WAL được áp dụng tới trạng thái mà một truy vấn đọc mới trên standby có thể quan sát.
+- **COMMIT on primary:** the transaction has met local confirmation conditions and any configured replication conditions.
+- **Standby receive/write:** the standby has received part of the WAL and may have written it to the OS buffer.
+- **Standby flush:** the WAL has been synced to the standby's storage per system guarantees.
+- **Standby replay/apply:** WAL changes are applied to a state observable by new read queries on the standby.
 
-Một bản sao **đã nhận WAL nhưng chưa replay** có thể vẫn đọc ra trạng thái cũ. Ngược lại, commit đã bền vững trên primary không mặc định có bản sao bền vững ở nơi khác. Bốn sự kiện trên phải được phân biệt trong thiết kế và khi chẩn đoán.
+A replica that **has received WAL but not replayed it** can still return old state on reads. Conversely, a commit durable on the primary does not guarantee a durable copy elsewhere. These four events must be kept distinct in design and diagnostics.
 
-## 4. Nhân bản bất đồng bộ: commit không chờ standby bắt kịp
+## 4. Asynchronous Replication: Committing Without Waiting for Standbys
 
-Trong nhân bản **bất đồng bộ**, đường ghi thường được xác nhận trên primary theo bảo đảm cục bộ **mà không đợi standby xác nhận đã nhận/flush/replay transaction đó**.
+In **asynchronous** replication, the write path is typically acknowledged on the primary under local guarantees **without waiting for a standby to confirm it received/flushed/replayed that transaction**.
 
 ~~~text
 Client               Primary                    Standby
@@ -84,83 +84,83 @@ Client               Primary                    Standby
   |--- UPDATE --------->|                          |
   |--- COMMIT --------->|                          |
   |                     | WAL local flush          |
-  |<-- thành công ------|                          |
-  |                     |--- gửi WAL ------------->|
+  |<-- success ---------|                          |
+  |                     |--- send WAL ------------>|
   |                     |                          | write/flush
   |                     |                          | replay
 ~~~
 
-Sơ đồ giả định primary có cơ chế local commit bền vững phù hợp, chẳng hạn PostgreSQL với **fsync** và chính sách đồng bộ local thông thường. Nhân bản bất đồng bộ **không có nghĩa primary cố ý bỏ qua WAL local**.
+The diagram assumes the primary uses proper local commit durability, such as PostgreSQL with **fsync** and standard local sync settings. Asynchronous replication **does not mean the primary intentionally skips local WAL**.
 
-### Ưu điểm
+### Advantages
 
-- Thời gian trả COMMIT ít phụ thuộc trực tiếp vào round-trip tới standby ở vùng khác.
-- Một standby tạm mất kết nối không nhất thiết làm các giao dịch mới trên primary phải chờ standby đó.
-- Thích hợp cho read replicas, phân tải đọc và nhiều hệ thống có thể chấp nhận khoảng mất dữ liệu khi chuyển primary trong sự cố nghiêm trọng.
+- `COMMIT` response time does not directly depend on round-trips to standbys in other regions.
+- A temporarily disconnected standby does not stall new transactions on the primary waiting for that standby.
+- Suitable for read replicas, read offloading, and many systems that can tolerate a data-loss window during primary replacement in severe incidents.
 
-### Nhược điểm
+### Disadvantages
 
-- Có **cửa sổ mất dữ liệu** nếu primary không thể phục hồi và hệ thống failover sang bản sao chưa nhận đủ các transaction đã được primary xác nhận.
-- Truy vấn trên standby có thể trả dữ liệu cũ: **replication lag**.
-- Nếu có nhiều standby, tiến độ giữa chúng có thể khác nhau; đọc luân phiên dễ gây “đọc lùi thời gian”.
-- Khi standby chậm lâu, việc giữ WAL cho nó có thể tạo áp lực dung lượng trên primary, tùy thiết kế slot/archiving.
+- Creates a **data-loss window** if the primary cannot recover and the system fails over to a replica missing acknowledged transactions.
+- Queries on standbys can return stale data: **replication lag**.
+- With multiple standbys, progress can vary among them; alternating reads can cause "reading backward in time."
+- When a standby lags for long periods, retaining WAL for it can pressure disk capacity on the primary, depending on slot/archiving design.
 
-**Chú ý:** bất đồng bộ không đồng nghĩa *chắc chắn* mất dữ liệu mỗi lần primary hỏng. Nếu standby đã replay/flush đầy đủ transaction cần thiết, nó vẫn có thể giữ toàn bộ thay đổi. Vấn đề là **không có cam kết từ phía primary rằng standby đã đạt mốc đó tại thời điểm COMMIT trả thành công**.
+**Note:** asynchronous does not mean data is *certainly* lost every time the primary crashes. If the standby already flushed/replayed the needed transactions, it can still hold all changes. The issue is that **there is no guarantee from the primary that the standby reached that point when `COMMIT` returned success**.
 
-## 5. Nhân bản đồng bộ: cam kết dựa vào phản hồi từ bản sao
+## 5. Synchronous Replication: Committing Based on Replica Feedback
 
-Trong nhân bản **đồng bộ**, primary chờ điều kiện được cấu hình từ một hoặc nhiều standby trước khi trả kết quả COMMIT.
+In **synchronous** replication, the primary waits for a configured condition from one or more standbys before returning the `COMMIT` result.
 
 ~~~text
 Client               Primary                      Standby
   |                     |                            |
-  |--- UPDATE --------->| WAL local                   |
-  |--- COMMIT --------->|--- gửi WAL ---------------->|
-  |                     |                            | ghi/flush hoặc replay
-  |                     |<-- xác nhận mức yêu cầu ----|
+  |--- UPDATE --------->| local WAL                  |
+  |--- COMMIT --------->|--- send WAL -------------->|
+  |                     |                            | write/flush or replay
+  |                     |<-- ACK required level -----|
   |<-- COMMIT OK -------|                            |
 ~~~
 
-Điểm quan trọng là **“đồng bộ đến mức nào?”**. Một hệ quản trị có thể cho phép:
+The key question is **"synchronous to what level?"** A DBMS may allow waiting for:
 
-- Đợi standby **ghi WAL vào cache hệ điều hành**.
-- Đợi standby **flush WAL bền vững**.
-- Đợi standby **apply/replay** để truy vấn đọc phù hợp trên standby có thể thấy kết quả.
+- Standby to **write WAL to the OS cache**.
+- Standby to **durably flush WAL**.
+- Standby to **apply/replay** so appropriate read queries on the standby can observe the result.
 
-Các mức này có chi phí và ý nghĩa khác nhau. Đồng bộ không mặc nhiên có nghĩa mọi standby đã áp dụng dữ liệu, hay mọi bản sao ở mọi khu vực đều đồng nhất tại chính thời điểm client nhận phản hồi.
+These levels carry different costs and meanings. Synchronous does not automatically mean every standby has applied the data, nor that all copies across all regions match at the exact instant the client receives a response.
 
-### Ưu điểm
+### Advantages
 
-- Có thể giảm cửa sổ mất những giao dịch **đã được xác nhận** trong một số kịch bản hỏng primary và chuyển sang standby đã xác nhận chúng.
-- Tạo cơ sở rõ hơn cho chính sách RPO nghiêm ngặt nếu hạ tầng, cơ chế chọn standby và failover được thiết kế phù hợp.
-- Ở mức chờ apply/replay, có thể hỗ trợ nhu cầu đọc thay đổi từ standby ngay sau commit trong các điều kiện xác định.
+- Can reduce the loss window for **acknowledged** transactions in certain primary-failure scenarios when failing over to the standby that acknowledged them.
+- Provides a clearer foundation for strict RPO policies when infrastructure, standby selection, and failover are designed appropriately.
+- At the apply/replay wait level, can support reading changes from the standby immediately after commit under defined conditions.
 
-### Nhược điểm
+### Disadvantages
 
-- Độ trễ COMMIT có thêm chi phí truyền mạng, xử lý WAL và phản hồi từ standby.
-- Khi các standby bắt buộc không sẵn sàng, transaction có thể **bị treo chờ xác nhận**, ảnh hưởng khả năng ghi.
-- Sự cố mạng hoặc cross-region latency có thể kéo dài thời gian giữ transaction và tài nguyên.
-- Nếu vận hành cho phép hạ mức đồng bộ để tiếp tục phục vụ, phải đánh giá lại bảo đảm độ bền và cửa sổ mất dữ liệu.
+- `COMMIT` latency incurs network transfer, WAL processing, and standby response overhead.
+- When required standbys are unavailable, transactions may **hang waiting for confirmation**, impacting write availability.
+- Network issues or cross-region latency can prolong transaction and resource lock durations.
+- If operations allow downgrading sync requirements to keep serving writes, durability guarantees and loss windows must be re-evaluated.
 
-**Đồng bộ không tự bảo đảm không bao giờ mất dữ liệu.** Một quy trình failover chọn standby không đủ mới, mất đồng thời cả miền lỗi hoặc cấu hình lưu trữ không thực hiện đúng flush vẫn có thể phá hỏng mục tiêu.
+**Synchronous replication does not automatically guarantee zero data loss.** A failover selecting an insufficiently up-to-date standby, simultaneous loss of a fault domain, or storage not performing true flushes can still defeat the goal.
 
-## 6. So sánh nhanh hai chiến lược
+## 6. Quick Comparison of Both Strategies
 
-| Khía cạnh | Bất đồng bộ | Đồng bộ |
-| --- | --- | --- |
-| Điều kiện trả COMMIT | Không chờ standby xác nhận thay đổi đó | Đợi đủ standby đạt mức xác nhận được cấu hình |
-| Độ trễ ghi | Ít phụ thuộc trực tiếp vào độ trễ standby | Có thể tăng theo mạng, WAL write/flush/replay |
-| Khi standby chậm/mất kết nối | Primary thường vẫn tiếp tục ghi nếu còn đủ tài nguyên | Commit có thể phải chờ nếu không đủ standby đồng bộ |
-| Rủi ro failover sang standby thiếu dữ liệu | Có thể mất các ghi đã được xác nhận trên primary | Giảm theo mức bền vững đã chờ và cách chọn standby |
-| Đọc từ standby ngay sau commit | Không mặc định thấy ghi vừa xong | Chỉ có thể dựa vào mức chờ **apply** hoặc fence cụ thể |
-| Phù hợp điển hình | Phân tải đọc, hệ có RPO khác 0, WAN có độ trễ lớn | Ghi quan trọng, RPO rất thấp trong phạm vi lỗi đã phân tích |
-| Chi phí vận hành | Cần đo lag và xử lý dữ liệu mới nhất | Cần quản lý tập standby đồng bộ, timeout và failover chính xác |
+| Aspect | Asynchronous | Synchronous |
+|---|---|---|
+| Condition to return COMMIT | Does not wait for standby acknowledgment of that change | Waits for enough standbys to reach the configured acknowledgment level |
+| Write latency | Not directly tied to standby latency | Can increase with network, WAL write/flush/replay time |
+| When standby is slow/disconnected | Primary typically continues writing if resources allow | Commits may wait if not enough synchronous standbys remain |
+| Risk on failover to under-replicated standby | Can lose acknowledged writes from primary | Reduced according to waited durability level and standby selection |
+| Reading from standby right after commit | Does not see just-finished writes by default | Can only rely on **apply**-level waiting or specific fences |
+| Typical fit | Read offloading, non-zero RPO systems, high-latency WAN | Critical writes, very low RPO within analyzed failure scopes |
+| Operational cost | Must measure lag and handle freshness | Must manage sync standby set, timeouts, and exact failover |
 
-Từ **“phù hợp”** trong bảng không phải lời khuyên rằng mọi nghiệp vụ quan trọng phải bật đồng bộ. Quyết định còn phụ thuộc quy mô, xác suất sự cố, khả năng phục hồi, loại giao dịch, SLO, địa lý và chi phí.
+The word **"fit"** in the table is not advice to enable synchronous mode for every critical workflow. Decisions depend on scale, failure probability, recovery capability, transaction types, SLOs, geography, and cost.
 
-## 7. PostgreSQL: physical streaming replication và WAL
+## 7. PostgreSQL: Physical Streaming Replication and WAL
 
-PostgreSQL ghi thông tin phục hồi vào **Write-Ahead Log (WAL)**. Với physical streaming replication, một standby có thể nhận dòng WAL từ primary, lưu trữ và replay nó để xây dựng trạng thái vật lý tương ứng.
+PostgreSQL writes recovery records to the **Write-Ahead Log (WAL)**. With physical streaming replication, a standby receives the WAL stream from the primary, stores it, and replays it to construct the matching physical state.
 
 ~~~text
 PostgreSQL primary
@@ -173,78 +173,78 @@ PostgreSQL primary
                                         v
                                  Standby WAL receiver
                                         |
-                                 nhận / ghi / flush WAL
+                                 receive / write / flush WAL
                                         |
                                  Startup/replay process
                                         |
-                                 data pages trên standby
+                                 data pages on standby
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- Primary là điểm nhận cập nhật ứng dụng.
-- Standby cần cấu hình kết nối replication, quyền phù hợp và phương án khởi tạo trạng thái ban đầu (thường từ base backup thích hợp).
-- Dòng WAL có thứ tự LSN, nhưng **đã gửi**, **đã ghi**, **đã flush**, **đã replay** là các mức tiến độ khác nhau.
-- Hot standby có thể phục vụ SELECT khi được cấu hình phù hợp; SELECT còn chịu ảnh hưởng snapshot, xung đột recovery và tiến độ replay.
-- Phục hồi sau crash cục bộ, physical replication và PITR đều sử dụng WAL theo các cách khác nhau; mục tiêu không đồng nhất.
+- The primary is where application updates arrive.
+- The standby requires replication connection settings, proper privileges, and an initial state bootstrap (usually from an appropriate base backup).
+- The WAL stream is ordered by LSN, yet **sent**, **written**, **flushed**, and **replayed** are distinct progress milestones.
+- A hot standby can serve `SELECT` when properly configured; `SELECT` is also affected by snapshots, recovery conflicts, and replay progress.
+- Local crash recovery, physical replication, and PITR all use WAL in different ways; their goals are not identical.
 
-Đây là mô hình khái niệm; thiết lập một cụm production còn đòi hỏi quản lý phiên bản PostgreSQL, backup, bảo mật kết nối, tường lửa, quyền replication, slot, archive, giám sát và quy trình chuyển vai trò.
+This is a conceptual model; operating a production cluster also requires managing PostgreSQL versions, backups, connection security, firewalls, replication roles, slots, archives, monitoring, and role-transition procedures.
 
-## 8. PostgreSQL synchronous_commit: chính xác đang chờ điều gì?
+## 8. PostgreSQL `synchronous_commit`: What Exactly Is It Waiting For?
 
-PostgreSQL có tham số **synchronous_commit**. Ý nghĩa liên quan đến replication phụ thuộc cả **synchronous_standby_names** và tình trạng standby đủ điều kiện.
+PostgreSQL has the **synchronous_commit** parameter. Its replication-related meaning depends on both **synchronous_standby_names** and eligible standby availability.
 
-| Giá trị | Ý nghĩa khái quát với transaction commit thông thường |
-| --- | --- |
-| **off** | Có thể trả kết quả trước khi WAL commit được flush cục bộ; crash có thể làm mất một số commit vừa xác nhận |
-| **local** | Chờ WAL commit được flush cục bộ, **không đợi standby đồng bộ** |
-| **remote_write** | Khi có standby đồng bộ được cấu hình, chờ standby xác nhận WAL đã được viết tới hệ điều hành, **chưa nhất thiết flush bền vững ở standby** |
-| **on** | Chờ flush WAL cục bộ; khi có standby đồng bộ được cấu hình, còn chờ standby **flush** WAL theo điều kiện đồng bộ |
-| **remote_apply** | Khi có standby đồng bộ được cấu hình, chờ xác nhận WAL được **replay/apply** trên standby đủ điều kiện, ngoài các điều kiện trước đó |
+| Value | General meaning for standard transaction commits |
+|---|---|
+| **off** | May return success before commit WAL is flushed locally; a crash can lose some recently acknowledged commits |
+| **local** | Waits for commit WAL to flush locally; **does not wait for synchronous standbys** |
+| **remote_write** | When synchronous standbys are configured, waits for standby confirmation that WAL was written to the OS, **not necessarily durably flushed on standby** |
+| **on** | Waits for local WAL flush; when synchronous standbys are configured, also waits for standby WAL **flush** per sync rules |
+| **remote_apply** | When synchronous standbys are configured, waits for confirmation that WAL was **replayed/applied** on eligible standbys, in addition to prior conditions |
 
-Trong cấu hình primary không có standby đồng bộ bắt buộc, các mức liên quan standby không tự tạo ra một cơ chế “chờ replica” chỉ nhờ tên giá trị. **synchronous_standby_names** mới quyết định yêu cầu xác nhận từ standby.
+When the primary configuration specifies no required synchronous standbys, standby-related modes do not create a "wait for replica" mechanism by name alone. **synchronous_standby_names** is what establishes standby confirmation requirements.
 
-### 8.1. Synchronous_standby_names chọn standby nào?
+### 8.1. Which Standby Does `synchronous_standby_names` Select?
 
-Ví dụ cấu hình minh họa trên primary:
+Illustrative primary configuration example:
 
 ~~~conf
-# Ví dụ minh họa, không phải cấu hình production đầy đủ.
+# Illustrative example, not a complete production config.
 wal_level = replica
 max_wal_senders = 10
 
-# Ưu tiên standby_a; có thể chọn standby_b khi thích hợp.
+# Prefer standby_a; may select standby_b when appropriate.
 synchronous_standby_names = 'FIRST 1 (standby_a, standby_b)'
 synchronous_commit = on
 ~~~
 
-Ý nghĩa: primary chọn **một standby đồng bộ** theo chính sách ưu tiên (priority) trong danh sách, và ở mức **on** chờ WAL được flush ở standby được chọn trước khi báo commit thành công.
+Meaning: the primary picks **one synchronous standby** by priority order in the list, and at level **on** waits for WAL flush on the chosen standby before reporting commit success.
 
-Tên **standby_a/standby_b** là giá trị **application_name** mà standby khai báo trong kết nối replication, không phải tên DNS tự suy từ hostname. Có thể chọn dạng quorum, ví dụ:
+Names like **standby_a/standby_b** are the **application_name** declared by standbys in their replication connection, not DNS names inferred from hostnames. Quorum syntax is also supported, for example:
 
 ~~~conf
-# Cần đủ hai standby bất kỳ trong danh sách xác nhận.
+# Require confirmation from any two standbys in the list.
 synchronous_standby_names = 'ANY 2 (standby_a, standby_b, standby_c)'
 ~~~
 
-**FIRST** và **ANY** giải quyết yêu cầu xác nhận khác nhau: ưu tiên một số standby theo thứ tự hoặc đợi một quorum về số lượng. Chọn hai standby không tự biến hệ thống thành consensus database hay giải quyết tự động mọi nhánh split-brain.
+**FIRST** and **ANY** address different confirmation rules: prioritizing specific standbys in order versus waiting for a count quorum. Selecting two standbys does not automatically turn the system into a consensus database or automatically resolve all split-brain branches.
 
-### 8.2. Điều gì xảy ra nếu standby bắt buộc biến mất?
+### 8.2. What Happens If Required Standbys Disappear?
 
-Nếu primary vẫn hoạt động nhưng không còn đủ standby đồng bộ, transaction có thể **chờ vô thời hạn từ góc nhìn ứng dụng nếu không có cơ chế timeout/cancel hoặc thay đổi cấu hình phù hợp**.
+If the primary stays up while too few synchronous standbys remain, transactions can **wait indefinitely from the application's perspective unless timeouts/cancellations or configuration changes intervene**.
 
-Cần thiết kế:
+You must design:
 
-1. Giới hạn thời gian ở ứng dụng/transaction và cách báo lỗi cho caller.
-2. Phương án vận hành khi standby đồng bộ không khả dụng: sửa cụm, thay standby, thay quorum hoặc chấp nhận giảm độ bền có kiểm soát.
-3. Cơ chế nhận biết một COMMIT bị timeout nhưng **đã có thể hoàn tất** trên server; không tự retry thao tác không lũy đẳng.
-4. Metrics đo commit latency, standby sync state và wait events.
+1. Application/transaction timeouts and how errors are surfaced to callers.
+2. Operational procedures when sync standbys are unavailable: repair cluster, swap standbys, adjust quorum, or accept controlled durability degradation.
+3. Mechanisms to handle a timed-out `COMMIT` that **may have completed** on the server; do not blindly retry non-idempotent operations.
+4. Metrics tracking commit latency, standby sync states, and wait events.
 
-Giảm yêu cầu đồng bộ để tiếp tục nhận ghi có thể làm thay đổi RPO. Đây phải là **quyết định chính sách**, không phải phản ứng tự động không được ghi nhận.
+Lowering sync requirements to keep accepting writes alters RPO. This must be a **policy decision**, not an unlogged automatic reaction.
 
-## 9. Receive, write, flush, replay và đọc dữ liệu
+## 9. Receive, Write, Flush, Replay, and Reading Data
 
-Giả sử transaction T1 có commit WAL record tại LSN giả lập **F**. Có các mốc:
+Suppose transaction T1 has its commit WAL record at hypothetical LSN **F**. The milestones are:
 
 ~~~text
 Primary flush_lsn >= F
@@ -259,60 +259,60 @@ Standby flush_lsn >= F
 Standby replay_lsn >= F
         |
         v
-Một truy vấn mới với snapshot thích hợp có thể thấy T1 trên standby
+A new query with an appropriate snapshot can see T1 on standby
 ~~~
 
-Những giá trị ở sơ đồ là **vị trí tiến độ**, không phải mỗi bước luôn diễn ra theo nhịp đều đặn. Hệ quản trị có thể gom nhiều WAL record và xử lý chúng theo đợt.
+Values in the diagram denote **progress positions**, not steps happening at uniform intervals. The DBMS may batch multiple WAL records and process them together.
 
-Trong PostgreSQL:
+In PostgreSQL:
 
-- **remote_write** không đồng nghĩa WAL bền vững trên standby nếu hệ điều hành standby crash trước khi flush.
-- **on** cùng synchronous standby phù hợp yêu cầu standby flush nhưng **không mặc định chờ replay**; ngay sau commit, truy vấn standby có thể vẫn đọc bản cũ.
-- **remote_apply** chờ standby được chọn replay tới commit tương ứng; một truy vấn mới trên standby phù hợp thường có thể nhìn thấy thay đổi, nhưng snapshot đọc đã được thiết lập sớm vẫn có thể cũ.
-- Nếu còn cache/query projection ngoài PostgreSQL, standby replay không chứng minh cache đã được invalidated.
+- **remote_write** does not guarantee durable WAL on the standby if the standby OS crashes before flushing.
+- **on** with an active synchronous standby requires standby flush, yet **does not wait for replay by default**; right after commit, a standby query can still read the old version.
+- **remote_apply** waits for the selected standby to replay up to the commit; a new query on that standby can generally observe the change, though an already-opened read snapshot can still look stale.
+- If a cache or query projection exists outside PostgreSQL, standby replay does not prove the cache was invalidated.
 
-Vì vậy **synchronous replication** và **read-your-writes trên mọi đường đọc** là hai yêu cầu liên quan nhưng không giống nhau.
+Thus **synchronous replication** and **read-your-writes across all read paths** are related yet distinct requirements.
 
-## 10. Đọc sau ghi: replication lag ảnh hưởng ứng dụng Java ra sao?
+## 10. Read-After-Write: How Replication Lag Affects Java Applications
 
-Giả sử API đổi địa chỉ:
+Suppose an address-update API works like this:
 
 ~~~text
 PUT /profiles/501
-   -> ghi primary
+   -> write primary
    -> COMMIT
-   -> trả 200 OK
+   -> return 200 OK
 
 GET /profiles/501
-   -> routing chọn standby
-   -> standby chưa replay thay đổi
-   -> trả địa chỉ cũ
+   -> routing chooses standby
+   -> standby has not replayed change yet
+   -> returns old address
 ~~~
 
-Đây là một vi phạm **read-your-writes (RYW)** nếu API đã hứa “lưu xong đọc lại sẽ thấy”. Nhân bản bất đồng bộ cho phép điều này; nhân bản đồng bộ ở mức **flush** cũng không tự loại bỏ hoàn toàn cửa sổ chưa replay.
+This is a **read-your-writes (RYW)** violation if the API promised "reading immediately after saving sees the update." Asynchronous replication permits this; synchronous replication at the **flush** level does not eliminate the pre-replay window either.
 
-Ba cách xử lý phổ biến:
+Three common solutions:
 
-1. **Đọc primary sau ghi** bằng request hoặc transaction mới có snapshot phù hợp. Đây thường là lựa chọn dễ kiểm chứng nhất.
-2. **Đọc replica với version/watermark:** chỉ trả dữ liệu nếu replica đã đạt mức mới tối thiểu của yêu cầu.
-3. **Chờ có deadline, sau đó fallback primary** nếu replica chưa bắt kịp; tuyệt đối không chờ mãi trong HTTP request.
+1. **Read primary after write** using a new request or transaction with a fresh snapshot. Usually the easiest to verify.
+2. **Read replica with version/watermark:** return data only if the replica has reached the request's minimum freshness mark.
+3. **Wait up to a deadline, then fall back to primary** if the replica has not caught up; never block an HTTP request forever.
 
-Một time window như “trong 3 giây sau ghi thì đọc primary” có thể thực dụng, nhưng **không chứng minh replica đã bắt kịp** khi hết 3 giây. Muốn bảo đảm nghiêm ngặt, cần version/LSN fence hoặc chính sách chỉ đọc primary cho thao tác nhạy cảm.
+A time window like "read from primary for 3 seconds after writing" can be pragmatic, yet **does not prove the replica caught up** once 3 seconds elapse. For strict guarantees, use a version/LSN fence or a primary-only read policy for sensitive actions.
 
-## 11. PostgreSQL: kiểm tra vị trí WAL bằng LSN
+## 11. PostgreSQL: Checking WAL Position with LSN
 
-**LSN (Log Sequence Number)** cho biết vị trí trong dòng WAL. Nó cho phép so sánh tiến độ trên những thành phần thuộc **cùng lịch sử WAL phù hợp**.
+**LSN (Log Sequence Number)** denotes a position in the WAL stream. It lets you compare progress across components sharing **the same compatible WAL history**.
 
-Sau khi transaction ghi đã **COMMIT thành công**, ứng dụng có thể lấy một mốc WAL bảo thủ trên primary:
+After a write transaction **successfully commits**, the application can obtain a conservative WAL position on the primary:
 
 ~~~sql
--- Chạy trên primary SAU KHI COMMIT thành công:
+-- Run on primary AFTER successful COMMIT:
 SELECT pg_current_wal_flush_lsn();
 ~~~
 
-Vì mốc lấy **sau COMMIT**, nó bao gồm ít nhất WAL cần thiết cho giao dịch vừa xác nhận ở cấu hình local flush phù hợp; mốc còn có thể bao gồm WAL của transaction khác. Do vậy, nó là một **fence bảo thủ**, không phải một transaction ID riêng.
+Because the position is queried **after COMMIT**, it covers at least the WAL needed for the just-acknowledged transaction under proper local flush settings; it may also include WAL from other transactions. Thus it acts as a **conservative fence**, not an individual transaction ID.
 
-Trên physical standby:
+On a physical standby:
 
 ~~~sql
 SELECT pg_is_in_recovery();
@@ -320,30 +320,30 @@ SELECT pg_last_wal_receive_lsn();
 SELECT pg_last_wal_replay_lsn();
 ~~~
 
-Có thể yêu cầu standby đã replay qua mốc F:
+You can check whether the standby has replayed past position F:
 
 ~~~sql
--- Dấu ? biểu diễn tham số bind do ứng dụng cung cấp.
+-- ? represents a bind parameter supplied by the application.
 SELECT COALESCE(
     pg_last_wal_replay_lsn() >= CAST(? AS pg_lsn),
     FALSE
 );
 ~~~
 
-Chỉ khi **replay_lsn >= F** và một câu SELECT mới dùng snapshot thích hợp, đường đọc standby mới có cơ sở quan sát commit tới mốc F. Nếu dùng connection với transaction REPEATABLE READ đã lấy snapshot cũ, LSN tiến lên không tự làm snapshot đó đổi.
+Only when **replay_lsn >= F** and a new `SELECT` executes with a fresh snapshot does the standby read path have a basis to observe commits up to F. If a connection holds an older snapshot from a `REPEATABLE READ` transaction, advancing the LSN does not update that snapshot.
 
-Những giới hạn:
+Limitations:
 
-- LSN của **hai cluster không có chung lịch sử/timeline phù hợp** không thể so sánh bừa. Sau failover, cần xác thực nguồn và generation của token.
-- Đảm bảo standby đã replay WAL **không đồng nghĩa một cache, Elasticsearch index hoặc projection khác đã cập nhật**.
-- LSN có thể dùng làm rào chắn cho một transaction đã biết thành công, **không tự giải quyết trường hợp ứng dụng không biết commit đã xảy ra hay chưa**.
-- Standby đang dùng **logical replication** hoặc hệ quản trị khác có thể cần offset/version tương ứng; không thể áp nguyên phương pháp physical replay LSN.
+- LSNs from **two clusters without a shared compatible history/timeline** cannot be arbitrarily compared. After failover, validate source and token generation.
+- Confirming a standby replayed WAL **does not mean caches, Elasticsearch indexes, or other projections are updated**.
+- LSNs can fence reads for a transaction known to have succeeded, **not resolve cases where the application does not know whether the commit occurred**.
+- Standbys using **logical replication** or other DBMSs may need corresponding offsets/versions; physical replay LSN cannot be applied verbatim.
 
-## 12. Spring/JDBC: chính sách chọn nguồn đọc theo tính nhất quán
+## 12. Spring/JDBC: Choosing Read Sources by Consistency Policy
 
-Một thiết kế Java thực dụng nên diễn đạt **yêu cầu mới nhất** ở API/application service, thay vì giả định mọi SELECT được phép đến replica.
+A pragmatic Java design expresses **freshness requirements** in the API/application service rather than assuming every `SELECT` can go to a replica.
 
-Ví dụ giả định bảng **customer_profiles(tenant_id, customer_id, display_name, version)**, trong đó version tăng theo mọi lần cập nhật có ý nghĩa:
+Example assuming table **customer_profiles(tenant_id, customer_id, display_name, version)**, where `version` increments on every meaningful update:
 
 ~~~java
 import java.sql.Connection;
@@ -376,11 +376,11 @@ public final class ProfileReadRepository {
             return candidate;
         }
 
-        // Replica chưa đủ mới hoặc chưa có bản ghi: đọc primary.
+        // Replica not fresh enough or missing record: read primary.
         Profile source = read(primary, tenantId, customerId);
         if (source == null || source.version() < minimumVersion) {
             throw new IllegalStateException(
-                    "Nguồn chính chưa đáp ứng version yêu cầu");
+                    "Primary does not satisfy required version");
         }
         return source;
     }
@@ -410,19 +410,19 @@ public final class ProfileReadRepository {
 }
 ~~~
 
-Ví dụ cố ý cho thấy **router chọn DataSource** và **version gate**, không phải một mô hình bảo mật đầy đủ. Trước khi gọi, service phải xác định tenant từ danh tính đã xác thực, kiểm tra quyền truy cập hồ sơ, và xử lý kết quả **null/không tồn tại** theo hợp đồng API.
+This example intentionally focuses on **DataSource routing** and a **version gate**, not a complete security model. Before calling it, the service must resolve `tenantId` from an authenticated identity, verify profile access permissions, and handle **null/missing** results per API contract.
 
-Điểm cần nhớ:
+Points to remember:
 
-- **readEventually** có thể thấy dữ liệu cũ.
-- **readAtLeastVersion** không trả bản có version thấp hơn yêu cầu; nó fallback primary bằng một SELECT mới.
-- Cơ chế này chỉ bảo đảm mức mới tối thiểu **cho một bản ghi có version đơn điệu**. Nó không tự tạo snapshot nhất quán cho nhiều bảng hay xử lý xóa bản ghi không có tombstone.
-- Nếu primary vừa failover, source mới, version reset hoặc cache cũ có thể làm so sánh không còn đúng; cần **epoch/generation**, chính sách routing và đối soát.
-- Nếu replica không kết nối được, code trên sẽ ném **SQLException** thay vì fallback; production có thể thêm nhánh fallback có giới hạn, metrics và circuit breaker.
+- **readEventually** may observe stale data.
+- **readAtLeastVersion** never returns a version below what was requested; it falls back to primary with a fresh `SELECT`.
+- This mechanism only guarantees minimum freshness **for a single record with a monotonically increasing version**. It does not create a consistent multi-table snapshot or handle hard deletes without tombstones.
+- If the primary just failed over, a new source, version reset, or stale cache could invalidate comparisons; use **epoch/generation**, routing policies, and reconciliation.
+- If the replica is unreachable, the snippet throws **SQLException** rather than falling back; production code can add bounded fallback branches, metrics, and circuit breakers.
 
-### 12.1. Spring @Transactional(readOnly=true) không tự bảo đảm freshness
+### 12.1. Spring `@Transactional(readOnly=true)` Does Not Guarantee Freshness
 
-Trong Spring, một method:
+In Spring, a method:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -431,140 +431,140 @@ public Profile load(long tenantId, long customerId) {
 }
 ~~~
 
-chỉ mô tả thuộc tính transaction theo cơ chế Spring; **readOnly không mặc định có nghĩa đọc replica**, và càng không bảo đảm replica đã replay bản mới nhất. Routing cần được cấu hình rõ, đồng thời transaction đã bind connection có thể không chuyển DataSource giữa chừng. Với JPA, persistence context cũ còn có thể trả entity managed stale.
+only describes transaction attributes per Spring mechanics; **readOnly does not imply reading from a replica by default**, much less guarantee that the replica replayed the latest version. Routing must be explicitly configured, and a transaction with an already-bound connection cannot switch `DataSource` mid-flight. With JPA, an existing persistence context can also return stale managed entities.
 
-Đặt transaction boundary trong application service và xác định có cần RYW hay không trước khi chọn đường đọc.
+Place transaction boundaries in the application service and decide whether RYW is needed before selecting the read path.
 
-## 13. Độ bền sau failover và định nghĩa RPO
+## 13. Post-Failover Durability and Defining RPO
 
-**RPO (Recovery Point Objective)** là mức mất dữ liệu tối đa mà nghiệp vụ đặt mục tiêu chấp nhận sau sự cố; **RTO (Recovery Time Objective)** là thời gian mục tiêu để khôi phục dịch vụ.
+**RPO (Recovery Point Objective)** is the maximum data loss the business targets accepting after an incident; **RTO (Recovery Time Objective)** is the target time to restore service.
 
-Ví dụ hai tình huống:
+Compare two scenarios:
 
 ~~~text
 ASYNC
-  T1 COMMIT OK trên primary
-  standby mới replay tới trước T1
-  primary mất hoàn toàn
-  failover chọn standby
-  --> T1 có thể không tồn tại trên primary mới
+  T1 COMMIT OK on primary
+  standby only replayed before T1
+  primary lost completely
+  failover selects standby
+  --> T1 may not exist on the new primary
 
-SYNC flush tới standby đủ điều kiện
+SYNC flush to eligible standby
   T1 COMMIT OK
-  standby được chọn đã flush WAL của T1
-  primary mất
-  failover chọn đúng standby có WAL đó
-  --> có cơ sở phục hồi T1 khi replay được thực hiện đúng
+  chosen standby flushed T1's WAL
+  primary lost
+  failover picks the exact standby holding that WAL
+  --> basis exists to recover T1 when replay completes properly
 ~~~
 
-Trong ví dụ thứ hai, từ **“có cơ sở”** quan trọng: mất đồng thời cả primary và standby, hỏng lưu trữ, failover sai nút hoặc hành vi phá vỡ giả định đồng bộ đều có thể làm kết quả khác.
+In the second example, the phrase **"basis exists"** is crucial: simultaneous loss of primary and standby, storage corruption, promoting the wrong node, or behaviors breaking sync assumptions can change the outcome.
 
-### 13.1. RPO = 0 là một mục tiêu gắn với mô hình sự cố
+### 13.1. RPO = 0 Is Tied to a Failure Model
 
-Không nên viết “đã bật sync nên RPO = 0 trong mọi trường hợp”. Cần xác định:
+Never write "sync is enabled so RPO = 0 in all cases." Define:
 
-- RPO=0 đối với **sự cố nào**: mất một máy, một availability zone, một region hay lỗi thao tác con người?
-- Transaction nào được coi là **đã xác nhận** và tại mức chờ nào?
-- Khi failover, standby mới có **chứa đúng WAL đã được xác nhận** hay không?
-- Có tình huống vận hành hạ mức đồng bộ để tiếp tục ghi không?
-- Thiết bị, backup và lưu trữ ở các vùng có chia sẻ miền lỗi chung không?
+- RPO = 0 against **which failure**: losing one server, one availability zone, one region, or human error?
+- Which transactions count as **acknowledged**, and at what wait level?
+- During failover, does the new primary **hold the exact acknowledged WAL**?
+- Are there operational conditions that downgrade sync mode to continue accepting writes?
+- Do hardware, backups, and storage across zones share a common failure domain?
 
-RPO và RTO phải được kiểm chứng bằng diễn tập khôi phục, không chỉ dựa vào một cờ cấu hình.
+RPO and RTO must be verified via recovery drills, not assumed from a single configuration flag.
 
-### 13.2. Độ trễ replica không trực tiếp là lượng mất dữ liệu tuyệt đối
+### 13.2. Replica Lag Does Not Directly Equal Absolute Data Loss
 
-Một standby chậm vài giây có thể giữ một lượng WAL lớn hoặc nhỏ tùy tốc độ ghi. Nếu không còn giao dịch mới, một phép đo “thời gian từ lần replay cuối” có thể tăng dù standby đã theo kịp. Để đánh giá cửa sổ mất dữ liệu, cần biết **vị trí WAL, trạng thái flush/replay và các commit đã được xác nhận**, không chỉ một đồng hồ lag.
+A standby lagging by a few seconds may trail by a large or small WAL volume depending on write rate. If no new transactions arrive, a metric measuring "time since last replay" can climb even when the standby is caught up. To assess the data-loss window, inspect **WAL positions, flush/replay status, and acknowledged commits**, not just a lag clock.
 
-## 14. Failover, fencing và nguy cơ split-brain
+## 14. Failover, Fencing, and Split-Brain Risk
 
-**Failover** là quá trình chuyển vai trò phục vụ từ primary cũ sang một nút khác khi xảy ra sự cố. Replication chỉ cung cấp bản sao; để chuyển vai trò an toàn còn cần **điều phối quyền ghi**.
+**Failover** is the process of transferring serving ownership from the old primary to another node during an incident. Replication only supplies copies; safe role transitions also require **write-authority coordination**.
 
-Sơ đồ nguy hiểm:
+Dangerous diagram:
 
 ~~~text
-    Mạng bị phân vùng
+    Network partitioned
 
-Primary A (cũ)           Standby B được promote
-  vẫn nhận ghi             cũng nhận ghi
+Primary A (old)          Standby B promoted
+  still accepts writes     also accepts writes
          \                 /
           \               /
-           hai nguồn ghi độc lập
+           two independent writers
                 |
            SPLIT-BRAIN
 ~~~
 
-Nếu A và B đều tin mình là primary, các transaction có thể đi theo hai lịch sử WAL khác nhau. Chỉ bật synchronous replication trước sự cố không tự loại bỏ kịch bản này.
+If both A and B believe they are primary, transactions can diverge onto two WAL histories. Simply having synchronous replication enabled prior to the incident does not eliminate this scenario.
 
-Các yêu cầu vận hành chính:
+Key operational requirements:
 
-1. **Fencing:** ngăn primary cũ tiếp tục nhận ghi khi primary mới được công nhận (ví dụ qua điều phối failover, tách kết nối, cơ chế hạ tầng hoặc kiểm soát truy cập thích hợp).
-2. **Leader election/quorum và lease phù hợp:** chỉ một nút có quyền nhận ghi theo mô hình hệ thống.
-3. **Chọn standby đủ mới:** ưu tiên vị trí WAL/điều kiện đã cam kết, không đơn thuần chọn máy phản hồi ping nhanh nhất.
-4. **Routing chuyển đổi nhất quán:** ứng dụng/pool/proxy phải biết primary mới và không giữ đường ghi đến nút cũ.
-5. **Rejoin có kiểm soát:** primary cũ không thể tùy tiện quay lại cụm với dữ liệu đã phân kỳ; có thể cần phục hồi/rebuild hoặc phương án phù hợp của DBMS.
+1. **Fencing:** block the old primary from continuing to accept writes once the new primary is recognized (e.g., via failover orchestration, connection termination, infrastructure controls, or proper access restrictions).
+2. **Proper leader election/quorum and leases:** only one node holds write authority per the system model.
+3. **Picking a sufficiently fresh standby:** prioritize WAL position/committed state, not merely the machine replying fastest to ping.
+4. **Consistent routing switchover:** applications/pools/proxies must learn the new primary and stop sending writes to the old node.
+5. **Controlled rejoin:** the old primary cannot arbitrarily rejoin the cluster with diverged data; it may require rebuilding/re-syncing or DBMS-supported recovery.
 
-Trong PostgreSQL, dùng một thành phần quản lý HA như một hệ điều phối chuyên dụng thường cần thiết nếu muốn failover tự động an toàn. Các bước cụ thể phụ thuộc topology, không nên tự viết một script “ping lỗi thì promote” cho production.
+In PostgreSQL, using a dedicated HA orchestration component is typically necessary for safe automated failover. Exact steps depend on topology; never write an ad-hoc "ping failed so promote" script for production.
 
-## 15. Nhân bản không đồng nghĩa backup
+## 15. Replication Does Not Equal Backup
 
-Nếu một lập trình viên chạy nhầm:
+If a developer mistakenly executes:
 
 ~~~sql
 DELETE FROM orders WHERE created_at < DATE '2026-01-01';
 ~~~
 
-thì thay đổi hợp lệ về mặt SQL vẫn có thể được replicate tới standby. **Đồng bộ hay bất đồng bộ đều có thể nhân bản cả lỗi con người**.
+the SQL-valid change will replicate to standbys. **Both synchronous and asynchronous replication can replicate human errors.**
 
-| Khả năng | Replication | Backup/PITR |
-| --- | --- | --- |
-| Giữ một nút có trạng thái gần hiện tại để chuyển vai trò | Mục đích chính | Không nhất thiết |
-| Phân tải đọc | Có thể với standby thích hợp | Không |
-| Khôi phục sau xóa nhầm đã replicate | Thường không tự giải quyết | Cần backup/PITR hoặc quy trình phục hồi nghiệp vụ |
-| Khôi phục sau mất toàn bộ cụm | Chỉ được nếu còn bản sao ngoài vùng lỗi | Backup độc lập ngoài vùng lỗi là lớp phòng vệ quan trọng |
-| Lưu lịch sử có thể chọn mốc thời gian | Không tự bảo đảm | Base backup + chuỗi WAL archive phù hợp có thể hỗ trợ PITR |
+| Capability | Replication | Backup/PITR |
+|---|---|---|
+| Keeping a near-current node ready for role transition | Primary purpose | Not necessarily |
+| Offloading reads | Possible with suitable standbys | No |
+| Recovering after a replicated accidental delete | Usually does not solve automatically | Requires backup/PITR or business recovery workflow |
+| Recovering after total cluster loss | Only if an off-domain copy remains | Independent off-domain backups are a critical defense |
+| Retaining historical selectable points in time | Not guaranteed automatically | Base backups + matching WAL archives can support PITR |
 
-Với PostgreSQL, **WAL archiving**, **base backup**, kiểm thử restore và chính sách lưu bản sao ngoài vùng lỗi cần được tổ chức độc lập với việc các standby đang hoạt động bình thường.
+In PostgreSQL, **WAL archiving**, **base backups**, restore drills, and off-domain retention policies must be managed independently of healthy live standbys.
 
-## 16. Physical replication và logical replication không giống nhau
+## 16. Physical Replication and Logical Replication Are Not the Same
 
-Trong hệ sinh thái PostgreSQL:
+In the PostgreSQL ecosystem:
 
-- **Physical streaming replication** truyền và replay thông tin WAL ở mức vật lý để duy trì một bản sao tương ứng của cluster. Nó phù hợp các mô hình standby/failover nhất định.
-- **Logical replication** phát các thay đổi logic của bảng/publication tới subscriber, có thể hỗ trợ lựa chọn tập dữ liệu và những kiến trúc tích hợp khác. Nó có cơ chế slot, thứ tự apply, schema/DDL và hạn chế riêng.
+- **Physical streaming replication** transmits and replays physical WAL records to maintain a matching copy of the cluster. It suits specific standby/failover models.
+- **Logical replication** streams logical table/publication changes to subscribers, supporting selective datasets and integration architectures. It has its own slot mechanics, apply ordering, schema/DDL rules, and constraints.
 
-Không được mặc định:
+Never assume:
 
-1. Một logical subscriber có đầy đủ mọi dữ liệu và WAL trạng thái vật lý để **promote như physical standby**.
-2. Chọn **synchronous_commit=remote_apply** trên primary sẽ biến một logical subscriber tùy ý thành bản sao đồng bộ có hành vi giống physical standby ở mọi cấu hình.
-3. LSN physical replay trên một standby có thể được dùng nguyên xi làm watermark cho Kafka, search index hoặc một database khác.
-4. Một DDL thay đổi schema sẽ luôn được logical replication tự phát đúng như dữ liệu hàng.
+1. A logical subscriber contains all physical data and WAL state needed to **promote like a physical standby**.
+2. Setting **synchronous_commit=remote_apply** on the primary turns an arbitrary logical subscriber into a synchronous replica behaving identically to a physical standby in every configuration.
+3. Physical replay LSN on a standby can be used verbatim as a watermark for Kafka, a search index, or another database.
+4. Schema-changing DDL is automatically propagated by logical replication just like row data.
 
-Khi cần thay đổi schema, nâng cấp hoặc tích hợp nhiều hệ, phải kiểm chứng cơ chế replication cụ thể trước khi hứa tính nhất quán.
+When changing schemas, upgrading, or integrating multiple systems, verify the specific replication mechanics before promising consistency.
 
-## 17. Ứng dụng Java xử lý timeout và kết quả COMMIT không chắc chắn
+## 17. Handling Timeouts and Uncertain COMMIT Outcomes in Java
 
-Hãy xét Java gửi COMMIT:
+Consider Java sending `COMMIT`:
 
 ~~~text
-Trường hợp A:
-  Client gửi COMMIT -> primary chưa hoàn tất -> kết nối lỗi
+Case A:
+  Client sends COMMIT -> primary has not finished -> connection fails
 
-Trường hợp B:
-  Client gửi COMMIT -> primary/standby đạt điều kiện ack
-  -> primary đã commit -> phản hồi tới client bị mất
+Case B:
+  Client sends COMMIT -> primary/standby meet ack condition
+  -> primary committed -> response to client lost
 ~~~
 
-Cùng một **SQLException/timeout** ở phía client có thể đại diện cả A và B. Điều này đúng với cả chế độ đồng bộ lẫn bất đồng bộ. **Replication mode không cho ứng dụng biết chắc commit đã thất bại khi mất phản hồi.**
+The same client-side **SQLException/timeout** can represent either A or B. This holds for both synchronous and asynchronous modes. **Replication mode does not tell the application whether a commit failed when the response is lost.**
 
-Đối với một thao tác không lũy đẳng như tạo đơn hoặc trừ tiền:
+For non-idempotent actions like order creation or balance deduction:
 
-1. Client giữ **request_id** ổn định qua mọi lần thử.
-2. Database có **UNIQUE (tenant_id, request_id)** hoặc khóa nghiệp vụ tương ứng.
-3. Dữ liệu tác động và kết quả nhận request được commit **trong một transaction**.
-4. Sau timeout, service đối chiếu trạng thái theo request ID trên **nguồn đáng tin cậy và đủ mới**, không mù quáng gửi lại với ID mới.
-5. Nếu chưa thể kết luận vì failover/replica lag, trả trạng thái phù hợp như **UNKNOWN/PENDING** hoặc tra lại có kiểm soát, không báo rollback chắc chắn.
+1. The client maintains a stable **request_id** across all attempts.
+2. The database enforces **UNIQUE (tenant_id, request_id)** or a matching business key.
+3. Affected data and the request receipt record commit **within a single transaction**.
+4. After a timeout, the service reconciles status by request ID against an **authoritative and sufficiently fresh source**, never blindly resending with a new ID.
+5. If indeterminate due to failover/replica lag, return an appropriate state such as **UNKNOWN/PENDING** or re-check in a controlled manner; do not report a definitive rollback.
 
-Một ví dụ transaction JDBC tối giản:
+Minimal JDBC transaction example:
 
 ~~~java
 import java.sql.Connection;
@@ -608,13 +608,13 @@ public final class OrderWriter {
 }
 ~~~
 
-Giả định **orders** tồn tại với unique constraint phù hợp cho **(tenant_id, request_id)**. Đoạn code chỉ minh họa transaction và kết nối **primary**; việc đối chiếu request trùng, kiểm tra payload, trả kết quả cũ và quản lý idempotency ở tầng API vẫn phải được xây dựng. Unique violation không mặc nhiên có nghĩa lần trước thành công với cùng payload; cần đọc lại và xác nhận.
+Assumes **orders** exists with a suitable unique constraint on **(tenant_id, request_id)**. The snippet only demonstrates transactions and connecting to the **primary**; duplicate-request reconciliation, payload validation, returning previous results, and API-level idempotency management must still be built. A unique violation does not automatically mean the prior attempt succeeded with the same payload; read back and verify.
 
-Nếu primary bị thay đổi do failover, **DataSource, DNS/proxy, pool và chính sách kết nối** phải được cập nhật/refresh tương thích. Connection cũ tới node bị hạ vai trò có thể thất bại hoặc không đáp ứng yêu cầu ghi.
+If the primary changes due to failover, **DataSource, DNS/proxy, pools, and connection policies** must refresh compatibly. Old connections to a demoted node may fail or reject writes.
 
-## 18. Quan sát replication và WAL trên PostgreSQL
+## 18. Observing Replication and WAL on PostgreSQL
 
-Trên primary, có thể xem tiến độ của các standby được kết nối:
+On the primary, inspect connected standby progress:
 
 ~~~sql
 SELECT application_name,
@@ -632,19 +632,19 @@ SELECT application_name,
 FROM pg_stat_replication;
 ~~~
 
-Các cột quan trọng:
+Key columns:
 
-| Trường | Ý nghĩa khái quát |
-| --- | --- |
-| **state** | Tình trạng kết nối replication |
-| **sync_state** | Trạng thái tham gia đồng bộ: ví dụ sync, quorum, potential, async tùy cấu hình |
-| **sent_lsn** | WAL primary đã gửi đến đâu |
-| **write_lsn** | Standby báo đã write đến đâu |
-| **flush_lsn** | Standby báo đã flush đến đâu |
-| **replay_lsn** | Standby báo đã replay đến đâu |
-| **write_lag / flush_lag / replay_lag** | Thống kê trễ liên quan các mốc xác nhận; không phải đồng hồ dự báo chính xác mọi transaction |
+| Field | General meaning |
+|---|---|
+| **state** | Replication connection status |
+| **sync_state** | Synchronous participation status: e.g., `sync`, `quorum`, `potential`, `async` depending on configuration |
+| **sent_lsn** | How far the primary has sent WAL |
+| **write_lsn** | How far the standby reports writing WAL |
+| **flush_lsn** | How far the standby reports flushing WAL |
+| **replay_lsn** | How far the standby reports replaying WAL |
+| **write_lag / flush_lag / replay_lag** | Lag statistics tied to acknowledgment milestones; not an exact prediction clock for every transaction |
 
-Trên primary có thể xem số byte chênh lệch WAL so với mốc replay báo cáo:
+On the primary, check WAL byte difference relative to reported replay position:
 
 ~~~sql
 SELECT application_name,
@@ -653,9 +653,9 @@ SELECT application_name,
 FROM pg_stat_replication;
 ~~~
 
-Giá trị tính ra là **khoảng cách byte trong dòng WAL**, không trực tiếp là số giây hoặc số transaction mất nếu failover. WAL có thể gồm nhiều loại record ngoài thay đổi hàng của một bảng. Khi standby ngắt kết nối, nó có thể không còn xuất hiện trong **pg_stat_replication**; không coi “không có dòng” là “đã theo kịp”.
+The calculated value is **a byte distance in the WAL stream**, not directly seconds or transactions lost upon failover. WAL contains many record types beyond row changes of a single table. When a standby disconnects, it may disappear from **pg_stat_replication**; do not treat "no rows" as "caught up."
 
-Trên physical standby:
+On a physical standby:
 
 ~~~sql
 SELECT pg_is_in_recovery() AS standby_mode,
@@ -664,28 +664,28 @@ SELECT pg_is_in_recovery() AS standby_mode,
        pg_last_xact_replay_timestamp() AS last_commit_replay_time;
 ~~~
 
-Lưu ý **pg_last_xact_replay_timestamp()** có thể đứng yên khi không có transaction mới; chênh lệch với thời gian hiện tại tăng lên **không tự chứng minh replica đang bị lag**.
+Note that **pg_last_xact_replay_timestamp()** stays static when no new transactions occur; an increasing delta from current wall-clock time **does not prove the replica is lagging**.
 
-### 18.1. Metrics ở tầng ứng dụng
+### 18.1. Application-Layer Metrics
 
-Nên đo thêm:
+Also measure:
 
-- **Commit latency p50/p95/p99**, số transaction timeout và lý do chờ.
-- Số lượt **primary read fallback** khi replica chưa đủ mới.
-- **Lag theo LSN**, số lượng standby sẵn sàng, trạng thái sync/quorum.
-- Tỷ lệ **read-your-writes violation**, cache stale hit, request bị chờ fence.
-- **Failover duration**, lỗi routing/connection và số commit có trạng thái chưa xác định.
-- **WAL generation rate**, dung lượng giữ WAL vì slot/archive và áp lực I/O.
+- **Commit latency p50/p95/p99**, transaction timeouts, and wait reasons.
+- **Primary read fallback** count when replicas are insufficiently fresh.
+- **LSN lag**, available standby count, sync/quorum state.
+- **Read-your-writes violation** rate, stale cache hits, fence-blocked requests.
+- **Failover duration**, routing/connection errors, and indeterminate commit outcomes.
+- **WAL generation rate**, WAL retained by slots/archives, and I/O pressure.
 
-Không log thô mật khẩu replication, token kết nối hoặc payload nhạy cảm chỉ để chẩn đoán lag.
+Never log raw replication passwords, connection tokens, or sensitive payloads merely to diagnose lag.
 
-## 19. Replication slot, WAL retention và nguy cơ đầy đĩa
+## 19. Replication Slots, WAL Retention, and Disk Exhaustion Risk
 
-Standby có thể mất kết nối trong lúc primary tiếp tục tạo WAL. Nếu các WAL segment cần thiết bị xóa/tái sử dụng trước khi standby bắt kịp, standby có thể không tiếp tục streaming từ vị trí cũ.
+A standby can disconnect while the primary keeps generating WAL. If needed WAL segments are removed or recycled before the standby catches up, the standby may be unable to resume streaming from its old position.
 
-Trong PostgreSQL, **replication slot** là một cơ chế giữ lại WAL và các tài nguyên liên quan để phục vụ một consumer. Nó giúp giảm nguy cơ bị mất WAL cần thiết, nhưng có thể khiến WAL **tích tụ nhiều** khi consumer ngừng xử lý.
+In PostgreSQL, a **replication slot** retains WAL and related resources for a consumer. It reduces the risk of losing needed WAL, yet can cause WAL to **accumulate heavily** if a consumer stops processing.
 
-Ví dụ chẩn đoán:
+Diagnostic example:
 
 ~~~sql
 SELECT slot_name,
@@ -696,171 +696,171 @@ SELECT slot_name,
 FROM pg_replication_slots;
 ~~~
 
-**confirmed_flush_lsn** đặc biệt liên quan một số logical slots và có thể NULL ở physical slot; không coi mọi cột áp dụng giống nhau cho cả hai loại.
+**confirmed_flush_lsn** pertains specifically to certain logical slots and can be NULL on physical slots; do not assume every column applies identically to both types.
 
-Các điểm vận hành:
+Operational points:
 
-- **max_slot_wal_keep_size** có thể đặt giới hạn giữ WAL theo slot trong những điều kiện cụ thể, nhưng nếu WAL cần thiết không còn, consumer có thể phải được khởi tạo lại.
-- **wal_keep_size** không phải giới hạn cứng cho toàn bộ thư mục WAL và không thay thế quản lý archive/slot.
-- **Archive failure**, **checkpoint**, replication slots và tải ghi đều có thể ảnh hưởng dung lượng WAL.
-- Không xóa trực tiếp tệp trong **pg_wal** để cứu dung lượng. Phải điều tra nguyên nhân và xử lý theo quy trình quản trị được hỗ trợ.
+- **max_slot_wal_keep_size** can bound WAL retained per slot under specific conditions, though if needed WAL is gone, the consumer may require reinitialization.
+- **wal_keep_size** is not a hard cap on the entire WAL directory and does not replace archive/slot management.
+- **Archive failures**, **checkpoints**, replication slots, and write load all affect WAL storage usage.
+- Never manually delete files inside **pg_wal** to free space. Investigate the root cause and use supported administrative procedures.
 
-Sự tồn tại của slot không tự bảo đảm standby đã replay giao dịch mới; nó chủ yếu hỗ trợ duy trì dữ liệu WAL cần cho việc bắt kịp.
+The existence of a slot does not guarantee the standby has replayed new transactions; it primarily helps preserve WAL needed to catch up.
 
-## 20. Đánh đổi hiệu năng và tính sẵn sàng khi mạng bất ổn
+## 20. Performance and Availability Trade-offs on Unstable Networks
 
-Giả sử primary ở vùng A, standby đồng bộ ở vùng B. Mỗi commit có thể phải chờ đường truyền liên vùng và tình trạng flush/replay của standby. Độ trễ tăng do:
+Suppose the primary is in region A and a synchronous standby is in region B. Each commit may wait for cross-region transit and the standby's flush/replay status. Latency increases due to:
 
-1. Khoảng cách mạng và round-trip time.
-2. Standby thiếu CPU, I/O hoặc đang recovery/replay chậm.
-3. WAL flush hoặc đồng bộ lưu trữ chậm.
-4. Các transaction commit rất nhỏ nhưng nhiều, hoặc bị gom theo đợt không hiệu quả với tải hiện tại.
-5. Sự thay đổi sync standby khi một nút mất kết nối.
+1. Network distance and round-trip time.
+2. Standby lacking CPU, I/O, or replaying/recovering slowly.
+3. Slow WAL flushes or storage synchronization.
+4. High counts of tiny committed transactions, or batching poorly aligned with current load.
+5. Sync standby shifts when a node loses connectivity.
 
-Một số chiến lược thường được cân nhắc:
+Commonly considered strategies:
 
-- **Standby đồng bộ trong cùng vùng lỗi gần** để giảm commit latency, và **standby bất đồng bộ ở vùng xa** để dự phòng địa lý. Tuy nhiên, nếu primary và standby đồng bộ cùng mất theo một sự cố vùng, mục tiêu RPO liên vùng chưa chắc đạt.
-- **Quorum nhiều standby** để tăng khả năng có đủ xác nhận khi một nút hỏng, đánh đổi số nút cần đồng bộ và topology.
-- **Những transaction thật sự nhạy cảm** có thể dùng chính sách đồng bộ mạnh hơn khi DBMS cho phép, nhưng phải bảo đảm chính sách được áp dụng đúng ở ranh giới giao dịch và hiểu thay đổi điều kiện commit.
-- **Giảm số transaction, batch theo use case hợp lệ**, rút ngắn transaction và tránh làm việc ngoài DB khi đang giữ transaction.
-- **Đặt timeout/backpressure** và chính sách degrade được phê duyệt trước; không để toàn bộ ứng dụng tự retry commit liên tục làm cụm quá tải.
+- **Synchronous standby in a nearby fault domain** to lower commit latency, paired with **asynchronous standby in a distant region** for geographic redundancy. However, if both the primary and sync standby fail in a regional incident, cross-region RPO targets may not hold.
+- **Multi-standby quorum** to raise confirmation resilience when one node fails, trading off synced node count and topology.
+- **Truly sensitive transactions** can use stronger sync settings where the DBMS supports per-transaction policies, ensuring the setting applies at the right transaction boundary and understanding altered commit rules.
+- **Reduce transaction counts, batch valid use cases**, shorten transactions, and avoid external work while holding a transaction open.
+- **Set timeouts/backpressure** and pre-approved degradation policies; prevent applications from retrying commits endlessly and overwhelming the cluster.
 
-Độ trễ ghi và tính bền vững không phải trục đánh đổi duy nhất. Đọc từ standby có thể tiết kiệm tải primary, nhưng **freshness, cache invalidation, snapshot và retry** vẫn cần hợp đồng riêng.
+Write latency and durability are not the only trade-off axis. Reading from standbys can save primary load, yet **freshness, cache invalidation, snapshots, and retries** still need separate contracts.
 
-## 21. Bảo mật và quản trị cụm replication
+## 21. Security and Governance of Replication Clusters
 
-Replication truyền dữ liệu có thể bao gồm nội dung nhạy cảm. Một số nguyên tắc:
+Replication streams data that can contain sensitive content. Key principles:
 
-- **Kết nối replication:** dùng xác thực, tài khoản với quyền hạn phù hợp, giới hạn địa chỉ mạng và TLS theo yêu cầu; kiểm tra danh tính server thay vì chỉ bật mã hóa không xác thực.
-- **Quản lý secret:** không đưa password vào ví dụ cấu hình commit, log hoặc repository. Sử dụng secret manager và chính sách xoay credential.
-- **Giới hạn quyền:** tài khoản ứng dụng thường không cần quyền thay đổi cấu hình replication, promote standby hoặc quản lý slot.
-- **Dữ liệu ở standby:** mã hóa lưu trữ/backup, giới hạn quyền truy cập và xử lý khi giải thể bản sao.
-- **Quản lý failover:** theo dõi ai có quyền promote và cách fencing primary cũ; bảo vệ endpoint quản trị để tránh split-brain do thao tác sai.
-- **Audit:** lưu lịch sử chuyển vai trò, thay đổi synchronous_standby_names hoặc hạ mức đồng bộ vì các thao tác này ảnh hưởng cam kết dữ liệu.
+- **Replication connections:** enforce authentication, least-privilege accounts, network allowlists, and TLS as required; verify server identity rather than using unauthenticated encryption.
+- **Secret management:** never commit passwords in config examples, logs, or repositories. Use secret managers and credential rotation.
+- **Least privilege:** application accounts rarely need permissions to alter replication settings, promote standbys, or manage slots.
+- **Data on standbys:** encrypt storage/backups, restrict access, and sanitize decommissioned replicas.
+- **Failover governance:** control who has authority to promote and how old primaries are fenced; protect admin endpoints against split-brain from misoperation.
+- **Auditing:** record role switches, `synchronous_standby_names` edits, or sync-level downgrades because these affect data commitments.
 
-Nếu ứng dụng dùng read replica để phục vụ tenant, mọi đường đọc vẫn phải áp kiểm tra ủy quyền và ranh giới tenant; bản sao dữ liệu không tự là cơ chế phân quyền.
+If the application uses read replicas to serve tenants, every read path must still enforce authorization checks and tenant boundaries; data copies are not an access-control mechanism.
 
-## 22. Kiểm thử trước khi khẳng định hệ thống đạt SLA
+## 22. Testing Before Claiming SLA Compliance
 
-Không chỉ kiểm tra “standby đang chạy”. Nên có các kịch bản:
+Do not stop at checking "the standby is running." Include scenarios for:
 
-1. **Async bình thường:** ghi trên primary, đo thời gian standby receive/flush/replay. Xác minh replica có thể thấy dữ liệu chậm hơn.
-2. **Async mất primary:** tại các mốc WAL khác nhau, thử nghiệm failover trong môi trường test; đối chiếu những transaction đã được API xác nhận.
-3. **Sync flush:** xác minh primary chỉ xác nhận COMMIT khi điều kiện standby đồng bộ thực sự đạt, không nhầm với local-only.
-4. **Sync remote_apply:** xác minh SELECT mới ở standby được chọn có thể thấy commit phù hợp sau xác nhận; kiểm tra ảnh hưởng của snapshot cũ.
-5. **Mất standby bắt buộc:** đo thời gian COMMIT bị chờ, timeout, phản hồi API và quy trình vận hành thay thế/quorum.
-6. **Mạng phân vùng:** đảm bảo có fencing và không để hai primary tiếp tục nhận ghi song song.
-7. **Failover routing:** sau promote, pool/driver/router không giữ kết nối viết sai node; các request đang chạy xử lý lỗi đúng.
-8. **Commit response bị mất:** client retry cùng request ID và không tạo tác động nghiệp vụ hai lần.
-9. **Đọc sau ghi:** GET với minVersion/fence không trả bản cũ từ standby/cache; fallback primary hoạt động.
-10. **WAL retention:** khi standby chậm hoặc dừng, phát hiện slot giữ WAL và có cảnh báo dung lượng.
-11. **Khôi phục từ backup:** thực hành restore/PITR khi thao tác xóa nhầm đã replicate; không chỉ thử failover.
-12. **Bảo mật:** xác thực replication, quyền quản trị và log không lộ secret.
+1. **Normal async:** write on primary, measure standby receive/flush/replay timing. Verify replicas can observe data later.
+2. **Async primary loss:** at various WAL points, test failover in staging; reconcile API-acknowledged transactions.
+3. **Sync flush:** verify the primary confirms `COMMIT` only when synchronous standby conditions are truly met, not mistaken for local-only.
+4. **Sync `remote_apply`:** verify fresh `SELECT` on the selected standby sees the committed change post-ACK; test impact of old snapshots.
+5. **Required standby loss:** measure `COMMIT` wait times, timeouts, API responses, and standby/quorum operational procedures.
+6. **Network partition:** verify fencing prevents two primaries from accepting writes concurrently.
+7. **Failover routing:** after promotion, pools/drivers/routers do not retain write connections to the wrong node; in-flight requests handle errors properly.
+8. **Lost commit response:** client retries with the same request ID without creating duplicate business effects.
+9. **Read-after-write:** `GET` with `minVersion`/fence does not serve stale data from standby/cache; primary fallback works.
+10. **WAL retention:** when a standby stalls or stops, detect slot WAL retention and verify disk alerts.
+11. **Backup recovery:** practice restore/PITR after replicated accidental deletes; do not test failover alone.
+12. **Security:** replication authentication, admin permissions, and logs do not leak secrets.
 
-Mỗi test phải quan sát **các transaction đã được xác nhận** và so sánh với dữ liệu trên primary mới, không chỉ nhìn HTTP status hoặc sự tồn tại của một hàng. Ghi lại topology, cấu hình, thời điểm xác nhận và LSN để kết quả có thể tái hiện.
+Every test must track **acknowledged transactions** and compare against data on the new primary, rather than checking only HTTP statuses or a single row's presence. Record topology, config, acknowledgment timestamps, and LSNs for reproducibility.
 
-## 23. Những ngộ nhận thường gặp
+## 23. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
-| --- | --- |
-| “Bất đồng bộ nghĩa là dữ liệu trên primary không bền.” | Primary vẫn có cơ chế local WAL/commit durability; rủi ro nằm ở standby chưa bắt kịp khi failover |
-| “Đồng bộ nghĩa là tất cả replica đã có dữ liệu để SELECT.” | Cần phân biệt remote_write, flush và remote_apply; có thể chỉ đợi một số standby |
-| “synchronous_commit=on luôn đợi standby.” | Phải có synchronous_standby_names và standby phù hợp; nếu không, on chờ WAL flush cục bộ |
-| “remote_write tương đương bền vững trên standby.” | Write có thể chỉ tới cache hệ điều hành, chưa flush khi OS crash |
-| “Standby nhận WAL xong là đọc được dữ liệu.” | WAL cần được replay; transaction đọc có thể giữ snapshot cũ |
-| “Một standby sync bảo đảm RPO=0 trong mọi sự cố.” | Cần mô hình lỗi, lựa chọn failover đúng nút, fencing và hạ tầng lưu trữ phù hợp |
-| “Đồng bộ không làm giảm availability.” | Khi thiếu standby bắt buộc, commit có thể chờ lâu hoặc timeout |
-| “Replica có WAL là backup.” | Xóa nhầm/ghi sai có thể được replicate; vẫn cần backup và PITR |
-| “LSN ở hai cụm bất kỳ đều so sánh được.” | Chỉ so sánh trong lịch sử WAL/timeline phù hợp |
-| “Không có dòng trong pg_stat_replication nghĩa là standby đã bắt kịp.” | Standby có thể đang mất kết nối và không xuất hiện |
-| “Replication slot luôn tốt, không có chi phí.” | Slot giữ WAL và có thể làm đầy đĩa khi consumer đứng |
-| “Commit timeout chắc chắn transaction rollback.” | Server có thể đã commit nhưng mất phản hồi; cần idempotency/đối soát |
-| “Failover chỉ cần promote máy còn sống.” | Phải chọn bản đủ mới, fencing primary cũ và điều chỉnh routing |
-| “Đọc replica sau một giây thì chắc có RYW.” | Lag không bị chặn bởi một thời gian cố định; cần fence hoặc fallback primary |
+| Misconception | Correct understanding |
+|---|---|
+| "Async means data on the primary is not durable." | Primary still enforces local WAL/commit durability; the risk is a lagging standby during failover |
+| "Sync means every replica has data ready for SELECT." | Distinguish `remote_write`, `flush`, and `remote_apply`; only a subset of standbys may be waited on |
+| "`synchronous_commit=on` always waits for standbys." | Requires `synchronous_standby_names` and an eligible standby; otherwise `on` waits for local WAL flush |
+| "`remote_write` equals durable flush on standby." | Writes may sit only in the standby OS cache and be lost on OS crash |
+| "Once a standby receives WAL, data is readable." | WAL must be replayed; open read transactions may also hold old snapshots |
+| "One sync standby guarantees RPO=0 in all failures." | Depends on failure model, promoting the right node, fencing, and storage hardware |
+| "Sync never hurts availability." | Without enough required standbys, commits can stall or time out |
+| "A replica with WAL is a backup." | Accidental deletes/writes replicate too; backups and PITR remain essential |
+| "LSNs from any two clusters are comparable." | Only compare within a compatible WAL history/timeline |
+| "No rows in `pg_stat_replication` means the standby caught up." | The standby may be disconnected and absent from the view |
+| "Replication slots are free with no downsides." | Slots retain WAL and can fill disks if consumers stall |
+| "Commit timeout guarantees transaction rollback." | Server may have committed while the response dropped; use idempotency/reconciliation |
+| "Failover is just promoting any surviving machine." | Must pick a sufficiently caught-up copy, fence the old primary, and update routing |
+| "Reading a replica after 1 second guarantees RYW." | Lag is not bounded by a fixed delay; use fences or primary fallback |
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Check Exercises
 
-### Bài 1. Nhận diện async
+### Exercise 1. Identify Async
 
-T1 COMMIT trên primary được trả thành công ngay khi WAL đã flush cục bộ. Standby ở vùng khác nhận WAL sau đó 200 ms. Đây là cơ chế đồng bộ hay bất đồng bộ? Nếu primary mất ngay trước khi standby nhận WAL thì sao?
+T1 `COMMIT` on the primary returns success as soon as WAL flushes locally. A standby in another region receives WAL 200 ms later. Is this synchronous or asynchronous? What if the primary fails permanently right before the standby receives the WAL?
 
-**Gợi ý:** Đó là **bất đồng bộ** với standby vì primary không đợi standby xác nhận. Nếu failover sang standby chưa có commit của T1 và primary không thể phục hồi, T1 có thể không tồn tại trên primary mới.
+**Hint:** It is **asynchronous** relative to the standby because the primary did not wait for standby acknowledgment. If failing over to the standby without T1's commit and the primary cannot recover, T1 may not exist on the new primary.
 
-### Bài 2. Flush khác replay
+### Exercise 2. Flush Differs from Replay
 
-Primary dùng PostgreSQL synchronous_commit=on cùng một synchronous standby. COMMIT đã được xác nhận, nhưng một truy vấn mới trên standby vẫn nhìn thấy giá trị cũ trong khoảnh khắc ngắn. Điều này có mâu thuẫn không?
+The primary uses PostgreSQL `synchronous_commit=on` with a synchronous standby. `COMMIT` is acknowledged, yet a fresh query on the standby briefly sees the old value. Is this contradictory?
 
-**Gợi ý:** Không. Mức **on** với sync standby đợi standby **flush WAL**, không mặc định đợi **replay**. Cần **remote_apply**, fence hoặc primary read nếu muốn bảo đảm thấy ngay.
+**Hint:** No. Level **on** with a sync standby waits for standby **WAL flush**, not **replay** by default. Use **remote_apply**, a fence, or a primary read to guarantee immediate visibility.
 
-### Bài 3. Lựa chọn FIRST và ANY
+### Exercise 3. Choosing FIRST vs. ANY
 
-Một cấu hình dùng FIRST 1 với hai standby; một cấu hình khác dùng ANY 2 với ba standby. Cả hai yêu cầu mức xác nhận nào?
+One config uses `FIRST 1` with two standbys; another uses `ANY 2` with three standbys. What confirmation rules do they enforce?
 
-**Gợi ý:** FIRST 1 ưu tiên chọn một standby đủ điều kiện theo thứ tự. ANY 2 cần **hai** standby bất kỳ trong danh sách xác nhận. Cả hai vẫn phải kết hợp với synchronous_commit để xác định chờ write/flush/apply.
+**Hint:** `FIRST 1` prioritizes selecting one eligible standby in list order. `ANY 2` requires **any two** standbys from the list to confirm. Both still pair with `synchronous_commit` to specify waiting for write/flush/apply.
 
-### Bài 4. Không có standby sync
+### Exercise 4. No Sync Standbys
 
-PostgreSQL primary cấu hình synchronous_commit=on, nhưng synchronous_standby_names rỗng. Giao dịch có bắt buộc đợi WAL flush trên replica không?
+A PostgreSQL primary sets `synchronous_commit=on`, while `synchronous_standby_names` is empty. Must transactions wait for replica WAL flush?
 
-**Gợi ý:** Không. Ở cấu hình này **on** chờ WAL flush cục bộ, không đặt điều kiện xác nhận từ standby.
+**Hint:** No. In this setup **on** waits for local WAL flush without requiring standby acknowledgment.
 
-### Bài 5. RPO và tính sẵn sàng
+### Exercise 5. RPO and Availability
 
-Một hệ thống yêu cầu không mất giao dịch đã xác nhận khi một máy chủ hỏng, nhưng cũng cần tiếp tục ghi khi một standby đang bảo trì. Những quyết định thiết kế nào cần làm?
+A system must not lose acknowledged transactions when one server fails, yet must keep accepting writes when one standby undergoes maintenance. What design decisions are needed?
 
-**Gợi ý:** Xác định mô hình lỗi và quorum/standby đủ điều kiện, failover chọn đúng nút, chính sách thay thế standby, timeout/backpressure và có chấp nhận hạ mức đồng bộ hay không. Không thể chỉ bật một cờ rồi coi cả RPO lẫn availability được bảo đảm.
+**Hint:** Define the failure model and eligible quorum/standby set, ensure failover picks the right node, establish standby replacement policies, timeouts/backpressure, and decide whether sync-level downgrade is acceptable. Flipping one flag cannot guarantee both RPO and availability.
 
-### Bài 6. Replica nhận nhưng chưa replay
+### Exercise 6. Replica Received but Not Replayed
 
-Standby có receive_lsn cao hơn fence F nhưng replay_lsn thấp hơn F. GET từ standby có thể được coi là đáp ứng read-your-writes tới F không?
+A standby has `receive_lsn` above fence F, while `replay_lsn` is below F. Does a `GET` from this standby satisfy read-your-writes up to F?
 
-**Gợi ý:** Chưa. Phải đợi standby replay qua F và sử dụng snapshot đọc thích hợp, hoặc fallback primary.
+**Hint:** Not yet. Wait for the standby to replay past F and use an appropriate read snapshot, or fall back to primary.
 
-### Bài 7. Primary cũ quay trở lại
+### Exercise 7. Old Primary Returns
 
-Sau khi standby B được promote, primary A cũ bất ngờ kết nối mạng trở lại và tiếp tục nhận ghi. Hệ quả là gì?
+After standby B is promoted, old primary A unexpectedly regains network connectivity and keeps accepting writes. What is the consequence?
 
-**Gợi ý:** Nguy cơ split-brain và dữ liệu phân kỳ. Cần fencing A, chỉ một leader có quyền ghi, điều chỉnh routing và đưa A quay lại bằng quy trình tái đồng bộ an toàn.
+**Hint:** Split-brain risk and diverged data. Fence A, ensure only one leader accepts writes, adjust routing, and reintroduce A via a safe re-synchronization process.
 
-### Bài 8. WAL đầy đĩa
+### Exercise 8. WAL Filling Disk
 
-Standby bất đồng bộ mất kết nối ba ngày; primary dùng replication slot giữ WAL. Thư mục pg_wal tăng rất lớn. Có nên xóa WAL segment bằng tay?
+An async standby stays disconnected for three days; the primary uses a replication slot retaining WAL. The `pg_wal` directory grows huge. Should WAL segments be deleted manually?
 
-**Gợi ý:** Không. Cần kiểm tra slot, WAL retention, archiving, dung lượng và chiến lược khôi phục standby; xóa thủ công có thể phá replication/recovery.
+**Hint:** No. Inspect slots, WAL retention, archiving, disk space, and standby recovery strategy; manual deletion can break replication/recovery.
 
-### Bài 9. Đồng bộ có thay backup không?
+### Exercise 9. Does Sync Replace Backup?
 
-Một lệnh DELETE thiếu WHERE đã commit và được replicate tới mọi standby. Có thể chuyển sang standby để lấy lại dữ liệu không?
+A `DELETE` missing a `WHERE` clause committed and replicated to all standbys. Can you switch to a standby to recover the data?
 
-**Gợi ý:** Thường không, vì thay đổi xóa cũng đã được nhân bản. Cần backup/PITR hoặc giải pháp phục hồi nghiệp vụ riêng.
+**Hint:** Usually no, because the delete replicated too. You need backups/PITR or separate business recovery procedures.
 
-### Bài 10. Commit không rõ kết quả
+### Exercise 10. Uncertain Commit Outcome
 
-Client Java gửi COMMIT rồi nhận SQLException do mất mạng. Lần retry đầu tiên nên có ID mới hay giữ ID cũ?
+A Java client sends `COMMIT` and receives an `SQLException` due to network drop. Should the first retry use a new ID or keep the old ID?
 
-**Gợi ý:** **Giữ request ID cũ**, đối soát trạng thái trên nguồn đáng tin cậy và dùng unique constraint/idempotency. Mất phản hồi không chứng minh commit đã rollback.
+**Hint:** **Keep the old request ID**, reconcile status on an authoritative source, and enforce unique constraints/idempotency. A lost response does not prove rollback.
 
-## 25. Checklist thiết kế replication cho tầng persistence
+## 25. Replication Design Checklist for the Persistence Layer
 
-Trước khi triển khai primary/replica trong hệ thống Java:
+Before deploying primary/replica in a Java system:
 
-1. **Mục tiêu:** replication phục vụ HA, read scaling, RPO hay kết hợp? Use case nào cần RYW?
-2. **Mô hình lỗi:** cần chịu được mất một node, một AZ hay toàn vùng? Có backup ngoài miền lỗi không?
-3. **Commit contract:** chế độ async hay sync; sync đợi write, flush hay apply; đủ bao nhiêu standby?
-4. **Primary durability:** fsync/synchronous_commit cục bộ và thiết bị lưu trữ có bảo đảm phù hợp không?
-5. **Topology:** ai có quyền ghi, ai có quyền promote, dùng priority hay quorum nào?
-6. **Failover:** có fencing, chọn standby đủ mới, rejoin an toàn và routing cập nhật không?
-7. **Read policy:** truy vấn nào đọc replica; cách phát hiện dữ liệu cũ; có version/LSN fence và primary fallback không?
-8. **Transaction:** các bước nghiệp vụ có commit cùng một nguồn không; kết quả commit mơ hồ được đối soát thế nào?
-9. **Idempotency:** retry sau lỗi kết nối/failover có tạo lặp đơn hàng, điểm thưởng hoặc thanh toán không?
-10. **WAL retention:** slot, archive, checkpoint và dung lượng có cảnh báo trước khi đầy không?
-11. **Metrics:** có quan sát send/write/flush/replay LSN, sync state, commit latency và failover duration không?
-12. **Bảo mật:** replication account, TLS, secret, quyền quản trị và dữ liệu standby có được bảo vệ không?
-13. **Backup:** có base backup/WAL archive và diễn tập restore/PITR độc lập với replica không?
-14. **Thử nghiệm:** có diễn tập mất primary, mất standby, network partition, lag và commit response loss không?
+1. **Goal:** is replication for HA, read scaling, RPO, or a combination? Which use cases need RYW?
+2. **Failure model:** must it survive losing one node, one AZ, or an entire region? Are there off-domain backups?
+3. **Commit contract:** async or sync; does sync wait for write, flush, or apply; how many standbys suffice?
+4. **Primary durability:** do local `fsync`/`synchronous_commit` and storage hardware provide proper guarantees?
+5. **Topology:** who accepts writes, who can promote, priority vs. quorum rules?
+6. **Failover:** are fencing, fresh-standby selection, safe rejoin, and routing updates in place?
+7. **Read policy:** which queries read replicas; how is stale data detected; are version/LSN fences and primary fallback present?
+8. **Transactions:** do business steps commit to one source; how are ambiguous commit outcomes reconciled?
+9. **Idempotency:** can retries after connection/failover errors create duplicate orders, points, or payments?
+10. **WAL retention:** are slots, archives, checkpoints, and disk usage alerted before filling up?
+11. **Metrics:** are send/write/flush/replay LSNs, sync state, commit latency, and failover duration observed?
+12. **Security:** are replication accounts, TLS, secrets, admin rights, and standby data protected?
+13. **Backups:** are base backups/WAL archives and restore/PITR drills run independently of replicas?
+14. **Testing:** have primary loss, standby loss, network partitions, lag, and commit response loss been drilled?
 
-## 26. Tổng kết
+## 26. Summary
 
-**Nhân bản bất đồng bộ** ưu tiên khả năng xác nhận ghi trên primary mà không đợi standby, đổi lại có cửa sổ replica chưa bắt kịp và nguy cơ mất một số commit đã được xác nhận khi phải failover sang bản sao thiếu WAL. **Nhân bản đồng bộ** buộc commit chờ đủ phản hồi của standby theo mức xác nhận đã chọn, giúp giảm rủi ro mất dữ liệu trong phạm vi sự cố được thiết kế, nhưng có thể tăng độ trễ và giảm khả năng tiếp tục ghi khi không còn đủ standby.
+**Asynchronous replication** prioritizes confirming writes on the primary without waiting for standbys, trading off a lag window on replicas and the risk of losing acknowledged commits when failing over to a copy missing WAL. **Synchronous replication** makes commits wait for sufficient standby feedback at the selected acknowledgment level, reducing data-loss risk within the designed failure scope while potentially increasing latency and lowering write availability if enough standbys disappear.
 
-Đối với PostgreSQL, hãy tách rõ **local commit, remote_write, remote flush và remote_apply**; đọc tiến độ bằng **LSN** và không nhầm standby đã nhận WAL với đã replay. Khi xây dựng persistence Java, định nghĩa hợp đồng read-your-writes, route đọc mới nhất tới primary hoặc dùng fence/fallback; giữ idempotency để xử lý commit không rõ kết quả. Cuối cùng, replication phải đi cùng **fencing, failover, backup/PITR, bảo mật, metrics và kiểm thử sự cố**. Có bản sao là một điều kiện hữu ích; **có chiến lược nhất quán và phục hồi đã kiểm chứng** mới là mục tiêu vận hành.
+For PostgreSQL, keep **local commit, remote_write, remote flush, and remote_apply** distinct; track progress via **LSNs** and do not confuse a standby receiving WAL with replaying it. When building Java persistence, define read-your-writes contracts, route fresh reads to the primary or use fences/fallbacks, and maintain idempotency for uncertain commit outcomes. Ultimately, replication must work alongside **fencing, failover, backup/PITR, security, metrics, and failure testing**. Having copies is a useful prerequisite; **having a verified consistency and recovery strategy** is the real operational goal.

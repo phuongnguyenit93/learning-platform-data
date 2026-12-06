@@ -1,22 +1,22 @@
-# Xử lý `SQLTimeoutException` và `SQLFeatureNotSupportedException` trong JDBC
+# Handling `SQLTimeoutException` and `SQLFeatureNotSupportedException` in JDBC
 
-## 1. Hai ngoại lệ, hai loại vấn đề khác nhau
+## 1. Two Exceptions, Two Different Kinds of Problems
 
-Trong **JDBC**, ứng dụng Java truy cập cơ sở dữ liệu quan hệ qua driver, `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`. Khi một thao tác thất bại, không phải `SQLException` nào cũng nên được xử lý theo cùng một cách. Đặc biệt, cần phân biệt **thao tác vượt quá giới hạn thời gian** với **API hoặc tính năng mà driver không hỗ trợ**.
+In **JDBC**, Java applications access relational databases via drivers, `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`. When an operation fails, not every `SQLException` should be handled the same way. In particular, distinguish **an operation exceeding a time limit** from **an API or feature unsupported by the driver**.
 
-Ví dụ: ứng dụng đặt `statement.setQueryTimeout(3)` trước khi cập nhật tồn kho. Nếu câu SQL chạy quá thời gian được driver áp dụng, driver có thể ném `SQLTimeoutException`. Ngược lại, ngay ở lúc đặt giới hạn, driver có thể ném `SQLFeatureNotSupportedException` vì không hỗ trợ cách cấu hình đó. Cùng là `SQLException`, nhưng hướng xử lý hoàn toàn khác: trường hợp đầu cần xem xét trạng thái transaction và khả năng retry; trường hợp sau cần xử lý **năng lực hệ thống hoặc cấu hình**, không lặp đi lặp lại cùng lời gọi.
+For example, an application sets `statement.setQueryTimeout(3)` before updating inventory. If the SQL statement runs longer than the limit applied by the driver, the driver may throw `SQLTimeoutException`. Conversely, right when setting that limit, the driver may throw `SQLFeatureNotSupportedException` because it does not support that configuration mechanism. Both are `SQLException`, yet the handling directions are completely different: the former requires reviewing transaction state and retry feasibility; the latter requires addressing **system capability or configuration**, not repeating the exact same call.
 
-| Ngoại lệ | Bản chất | Hướng xử lý ưu tiên |
+| Exception | Nature | Priority Handling Direction |
 | --- | --- | --- |
-| `SQLTimeoutException` | Driver báo thao tác vượt quá thời gian chờ và đã cố gắng hủy thao tác đang chạy. | Xử lý trạng thái transaction, ghi nhận thời gian/mã lỗi, cân nhắc retry an toàn. |
-| `SQLFeatureNotSupportedException` | Driver không hỗ trợ một tính năng JDBC được yêu cầu. | Ngừng phụ thuộc vào tính năng đó; kiểm tra driver/DBMS, chọn phương án thay thế đã kiểm chứng. |
-| `SQLException` khác | Lỗi ràng buộc, kết nối, cú pháp SQL, deadlock, dữ liệu... | Phân loại theo SQLState, loại ngoại lệ và ngữ cảnh câu lệnh. |
+| `SQLTimeoutException` | Driver reports the operation exceeded the timeout and attempted to cancel the running statement. | Handle transaction state, record elapsed time/error codes, consider safe retry. |
+| `SQLFeatureNotSupportedException` | Driver does not support a requested JDBC feature. | Stop relying on that feature; inspect driver/DBMS, choose a verified alternative. |
+| Other `SQLException` | Constraint, connection, SQL syntax, deadlock, data errors... | Classify by SQLState, exception type, and statement context. |
 
-**Đừng hiểu tên lớp ngoại lệ thành bảo đảm tuyệt đối về trạng thái DB.** Khi timeout, việc driver *cố gắng* hủy câu lệnh không chứng minh rằng lệnh đã dừng ngay, giao dịch đã rollback hoặc phía server chưa thực hiện thay đổi. Một số driver/DBMS còn báo timeout, hủy truy vấn hay mất kết nối bằng lớp `SQLException` khác và SQLState riêng. Ứng dụng phải kiểm chứng hành vi trên đúng môi trường thực tế.
+**Do not interpret the exception class name as an absolute guarantee about DB state.** On timeout, the driver *attempting* to cancel the statement does not prove the command stopped immediately, the transaction rolled back, or the server did not already apply changes. Some drivers/DBMSs also report timeouts, query cancellations, or connection drops using other `SQLException` classes and proprietary SQLStates. The application must verify behavior in the actual target environment.
 
-## 2. Vị trí trong cây ngoại lệ JDBC
+## 2. Position in the JDBC Exception Tree
 
-Hai loại ngoại lệ kế thừa các nhánh khác nhau của `SQLException`:
+The two exceptions inherit from different branches of `SQLException`:
 
 ```mermaid
 flowchart TD
@@ -27,52 +27,52 @@ flowchart TD
     C --> F[SQLFeatureNotSupportedException]
 ```
 
-- **`SQLTimeoutException`** kế thừa `SQLTransientException`: nguyên nhân *có thể* tạm thời, nên trong một số trường hợp thao tác có thể thành công khi thử lại. Tính “transient” **không cấp phép retry tự động** đối với mọi thao tác ghi.
-- **`SQLFeatureNotSupportedException`** kế thừa `SQLNonTransientException`: cùng cách gọi trên cùng driver/cấu hình thường sẽ tiếp tục thất bại. Cần đổi cách triển khai hoặc thay đổi năng lực môi trường trước khi thử lại.
-- **`SQLWarning`** là nhánh dùng cho cảnh báo, thường được truy xuất qua `getWarnings()`; hai ngoại lệ trọng tâm của bài là ngoại lệ cần xử lý qua `catch`, không phải nội dung của warning chain.
+- **`SQLTimeoutException`** inherits from `SQLTransientException`: the cause *may* be temporary, so in some cases the operation can succeed on retry. Being "transient" **does not authorize automatic retry** for every write operation.
+- **`SQLFeatureNotSupportedException`** inherits from `SQLNonTransientException`: the same call on the same driver/configuration will normally continue failing. You must change the implementation or environment capability before retrying.
+- **`SQLWarning`** is the branch used for warnings, usually retrieved via `getWarnings()`; the two focus exceptions of this lesson are exceptions handled via `catch`, not elements of the warning chain.
 
-Vì đều là lớp con của `SQLException`, **thứ tự `catch` phải đi từ loại cụ thể đến tổng quát**:
+Because both are subclasses of `SQLException`, **`catch` order must go from specific to general**:
 
 ```java
 try {
-    // Thực thi thao tác JDBC có thể vượt timeout hoặc yêu cầu API tùy chọn.
+    // Execute JDBC operation that may time out or require an optional API.
 } catch (SQLTimeoutException timeout) {
-    // Xử lý hết thời gian và chính sách retry có điều kiện.
+    // Handle timeout expiration and conditional retry policy.
 } catch (SQLFeatureNotSupportedException unsupported) {
-    // Xử lý tính năng không được driver hỗ trợ.
+    // Handle feature unsupported by the driver.
 } catch (SQLException otherSqlError) {
-    // Xử lý những lỗi SQL còn lại.
+    // Handle remaining SQL errors.
 }
 ```
 
-Khối trên là **mẫu cấu trúc**, không phải chương trình Java hoàn chỉnh. Nếu đặt `catch (SQLException)` trước, các `catch` cụ thể phía dưới sẽ trở thành mã không thể tới được và không biên dịch.
+The block above is a **structural template**, not a complete Java program. If `catch (SQLException)` is placed first, the specific `catch` blocks below become unreachable code and fail to compile.
 
-## 3. `SQLTimeoutException`: cấu hình và giới hạn của query timeout
+## 3. `SQLTimeoutException`: Configuring and Understanding Query Timeout Limits
 
-### 3.1. Sử dụng `Statement.setQueryTimeout(int)`
+### 3.1. Using `Statement.setQueryTimeout(int)`
 
-`Statement#setQueryTimeout(int seconds)` yêu cầu driver giới hạn thời gian thực thi câu SQL, tính bằng **giây**. `PreparedStatement` kế thừa API này. Giá trị `0` theo JDBC biểu thị **không đặt giới hạn** qua cơ chế này. Nếu driver không hỗ trợ timeout, lời gọi có thể ném `SQLFeatureNotSupportedException`.
+`Statement#setQueryTimeout(int seconds)` asks the driver to limit SQL execution time, measured in **seconds**. `PreparedStatement` inherits this API. A value of `0` per JDBC indicates **no limit** via this mechanism. If the driver does not support timeouts, the call may throw `SQLFeatureNotSupportedException`.
 
 ```java
 String sql = "SELECT id, display_name FROM customers WHERE id = ?";
 
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
-    statement.setQueryTimeout(5); // Yêu cầu tối đa 5 giây
+    statement.setQueryTimeout(5); // Request maximum 5 seconds
     statement.setLong(1, customerId);
 
     try (ResultSet rows = statement.executeQuery()) {
         if (rows.next()) {
             long id = rows.getLong("id");
             String displayName = rows.getString("display_name");
-            // Sử dụng dữ liệu vừa đọc.
+            // Use the retrieved data.
         }
     }
 }
 ```
 
-Giới hạn này là **yêu cầu gửi tới driver**, không phải đồng hồ đo thời gian thực thi chính xác đến từng mili giây. Thời điểm bắt đầu đếm, thời gian hủy truy vấn và khả năng áp dụng cho việc đọc toàn bộ `ResultSet` có thể khác nhau giữa driver/DBMS. Nếu thao tác đã bị timeout, driver theo hợp đồng JDBC sẽ *cố gắng* hủy câu lệnh, nhưng việc hủy có thể đến muộn hoặc thất bại.
+This limit is a **request sent to the driver**, not a millisecond-accurate execution stopwatch. When counting starts, cancellation latency, and whether it applies to reading the entire `ResultSet` can vary across drivers/DBMSs. If the operation times out, the driver per JDBC contract *attempts* to cancel the statement, though cancellation may arrive late or fail.
 
-`getQueryTimeout()` cho biết giá trị statement đang báo cáo, không chứng minh server thực sự đã áp dụng mọi giới hạn:
+`getQueryTimeout()` reports the value held by the statement, not proof that the server actually enforced every limit:
 
 ```java
 statement.setQueryTimeout(5);
@@ -80,25 +80,25 @@ int configuredSeconds = statement.getQueryTimeout();
 System.out.println("Query timeout: " + configuredSeconds + " s");
 ```
 
-Không gọi `setQueryTimeout(0)` chỉ để né ngoại lệ nếu nghiệp vụ có yêu cầu thời gian tối đa. Làm vậy có thể khiến kết nối giữ khóa và chiếm tài nguyên vô thời hạn theo góc nhìn ứng dụng.
+Do not call `setQueryTimeout(0)` merely to avoid exceptions if the business logic requires a maximum duration. Doing so can leave connections holding locks and consuming resources indefinitely from the application's perspective.
 
-### 3.2. Phân biệt các loại timeout
+### 3.2. Distinguishing Types of Timeouts
 
-| Cơ chế | Đơn vị | Phạm vi điển hình |
+| Mechanism | Unit | Typical Scope |
 | --- | --- | --- |
-| `Statement.setQueryTimeout(seconds)` | Giây | Thời gian thực thi SQL do driver quản lý; có thể phát sinh `SQLTimeoutException` khi giới hạn bị vượt. |
-| `Connection.setNetworkTimeout(executor, milliseconds)` | Mili giây | Thời gian chờ cho các thao tác mạng theo JDBC; có thể đóng hoặc đánh dấu lỗi kết nối khi timeout, tùy driver. |
-| Cấu hình socket/driver riêng | Theo driver | Thời gian kết nối, đọc socket hoặc giao tiếp mạng, không có một API chung cho mọi thuộc tính. |
-| Timeout bên server | Theo DBMS | Giới hạn thời gian câu SQL/lock/session tại máy chủ; mã lỗi trả về có thể khác `SQLTimeoutException`. |
-| Deadline của HTTP/request | Theo ứng dụng | Thời gian tối đa mà caller chịu chờ; request hết hạn không tự chứng minh SQL đã bị hủy. |
+| `Statement.setQueryTimeout(seconds)` | Seconds | SQL execution duration managed by the driver; may raise `SQLTimeoutException` when exceeded. |
+| `Connection.setNetworkTimeout(executor, milliseconds)` | Milliseconds | Wait time for network operations per JDBC; may close or mark connection failed on timeout, depending on driver. |
+| Driver/socket-specific settings | Driver-specific | Connection establishment, socket reads, or network I/O; no single universal API for all properties. |
+| Server-side timeout | DBMS-specific | SQL/lock/session time limits on the database server; returned error codes may differ from `SQLTimeoutException`. |
+| HTTP/request deadline | Application-specific | Maximum time the caller is willing to wait; request expiration does not automatically prove SQL was canceled. |
 
-`Connection#setNetworkTimeout()` cũng là API có thể không được driver hỗ trợ. Timeout mạng **không thay thế** timeout truy vấn hay quy tắc transaction. Cũng không nên tin rằng việc một request HTTP bị hủy sẽ tự động rollback JDBC transaction đang chạy ở tầng dưới.
+`Connection#setNetworkTimeout()` is also an API that a driver may not support. Network timeout **does not replace** query timeout or transaction rules. Nor should you assume that canceling an HTTP request automatically rolls back an underlying JDBC transaction.
 
-## 4. `SQLFeatureNotSupportedException`: phát hiện thiếu năng lực
+## 4. `SQLFeatureNotSupportedException`: Detecting Missing Capability
 
-`SQLFeatureNotSupportedException` báo rằng **driver không hỗ trợ một tính năng JDBC được yêu cầu**. Đây là tín hiệu về khả năng triển khai: driver có thể cũ, driver mỏng có tính năng giới hạn, hoặc DBMS không cung cấp cơ chế tương ứng. Một số phương thức JDBC có API để hỏi khả năng hỗ trợ trước, nhưng không có một phép kiểm tra tổng quát bảo đảm mọi phương thức sẽ hoạt động.
+`SQLFeatureNotSupportedException` reports that **the driver does not support a requested JDBC feature**. This is an implementation capability signal: the driver may be old, a thin driver with limited features, or the DBMS may lack the corresponding mechanism. Some JDBC methods have APIs to query support beforehand, but there is no single universal check guaranteeing every method will work.
 
-Ví dụ, trước khi dùng batch có thể gọi `DatabaseMetaData.supportsBatchUpdates()`; trước khi dùng generated keys có thể gọi `supportsGetGeneratedKeys()`. Nhưng với `setQueryTimeout()`, chương trình vẫn phải **xử lý ngoại lệ khi gọi phương thức**. `getQueryTimeout()` đọc được một giá trị cũng không thay thế phép kiểm thử giới hạn trên SQL thực tế.
+For example, before using batches you can call `DatabaseMetaData.supportsBatchUpdates()`; before using generated keys you can call `supportsGetGeneratedKeys()`. However, with `setQueryTimeout()`, the program still must **handle exceptions when calling the method**. `getQueryTimeout()` returning a value also does not replace testing the limit against real SQL.
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -108,7 +108,7 @@ try (PreparedStatement statement = connection.prepareStatement(
     try {
         statement.setQueryTimeout(3);
     } catch (SQLFeatureNotSupportedException unsupported) {
-        // Chính sách: không cho chạy UPDATE khi thiếu giới hạn được yêu cầu.
+        // Policy: do not allow running UPDATE without the required limit.
         throw unsupported;
     }
 
@@ -119,11 +119,11 @@ try (PreparedStatement statement = connection.prepareStatement(
 }
 ```
 
-Đoạn này minh họa **fail fast**: nếu timeout là điều kiện bắt buộc, không chạy SQL ghi dữ liệu khi driver không cung cấp cơ chế đã chọn. Với hệ thống khác, phương án dự phòng có thể là timeout phía DBMS đã được cấu hình và kiểm thử, hoặc chuyển sang một driver có hỗ trợ. Không nên tự động bỏ qua lỗi “feature not supported” rồi chạy truy vấn không giới hạn mà không có quyết định kỹ thuật rõ ràng.
+This snippet demonstrates **fail fast**: if timeout is mandatory, do not execute write SQL when the driver lacks the chosen mechanism. In other systems, a fallback could be a configured and tested DBMS-side timeout, or switching to a supporting driver. Do not silently ignore "feature not supported" errors and run unbounded queries without an explicit engineering decision.
 
-## 5. Ví dụ đầy đủ: giao dịch cập nhật tồn kho có xử lý cả hai ngoại lệ
+## 5. Complete Example: Inventory Update Transaction Handling Both Exceptions
 
-Giả sử PostgreSQL có bảng:
+Suppose PostgreSQL has the table:
 
 ```sql
 CREATE TABLE inventory (
@@ -132,7 +132,7 @@ CREATE TABLE inventory (
 );
 ```
 
-Mỗi lần đặt hàng phải giảm tồn kho đúng một đơn vị nghiệp vụ. `UPDATE` dùng điều kiện `available_qty >= ?` để kiểm tra đủ hàng ngay trong một câu SQL. Service bật transaction thủ công, yêu cầu query timeout **trước khi thực thi**, và rollback nếu lỗi SQL hoặc lỗi nghiệp vụ phát sinh:
+Each order placement must deduct inventory as a single business unit. The `UPDATE` uses `available_qty >= ?` to verify sufficient stock within one SQL statement. The service enables manual transactions, requests a query timeout **before execution**, and rolls back if SQL or business errors arise:
 
 ```java
 import javax.sql.DataSource;
@@ -152,7 +152,7 @@ public final class InventoryService {
 
     public void reserve(String sku, int quantity) throws SQLException {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("SKU hoặc số lượng không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU or quantity");
         }
 
         String sql =
@@ -165,7 +165,7 @@ public final class InventoryService {
 
             try {
                 try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                    // Nếu driver không hỗ trợ, câu UPDATE sẽ không được chạy.
+                    // If driver does not support this, the UPDATE will not run.
                     statement.setQueryTimeout(3);
                     statement.setInt(1, quantity);
                     statement.setString(2, sku);
@@ -197,24 +197,24 @@ public final class InventoryService {
     public static final class InsufficientStockException
             extends RuntimeException {
         public InsufficientStockException(String sku) {
-            super("Không đủ tồn kho hoặc không tìm thấy SKU: " + sku);
+            super("Insufficient stock or SKU not found: " + sku);
         }
     }
 }
 ```
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-- **Một `Connection`** cho toàn bộ transaction; `setAutoCommit(false)` được gọi trước lệnh cập nhật.
-- `setQueryTimeout(3)` được thực thi trước `executeUpdate()`. Nếu driver ném `SQLFeatureNotSupportedException`, transaction chưa ghi dữ liệu nhưng vẫn đi qua nhánh rollback.
-- Nếu truy vấn vượt thời hạn và driver ném `SQLTimeoutException`, service **không mặc định thử lại trong cùng transaction**; nó thực hiện rollback, rồi ném lại đúng ngoại lệ ban đầu.
-- Lỗi nghiệp vụ (`0` hàng bị cập nhật) cũng khiến transaction rollback. Kết quả `executeUpdate()` là số hàng tác động, không phải tín hiệu duy nhất để xác định thành công của toàn bộ nghiệp vụ.
-- Nếu `rollback()` lỗi, nguyên nhân gốc vẫn được giữ và lỗi rollback được thêm bằng `addSuppressed()`.
-- `try-with-resources` đóng statement/connection. Kết nối bị hỏng do timeout cần được driver/pool xử lý theo chính sách của hệ thống; không tái sử dụng thủ công một kết nối có trạng thái không chắc chắn.
+- **A single `Connection`** for the entire transaction; `setAutoCommit(false)` is called before the update statement.
+- `setQueryTimeout(3)` executes before `executeUpdate()`. If the driver throws `SQLFeatureNotSupportedException`, the transaction has not written data yet still passes through the rollback branch.
+- If the query exceeds the deadline and the driver throws `SQLTimeoutException`, the service **does not retry by default within the same transaction**; it performs rollback and then rethrows the exact original exception.
+- Business failure (`0` updated rows) also causes transaction rollback. The `executeUpdate()` return value is the affected row count, not the sole signal determining overall business success.
+- If `rollback()` fails, the original cause is preserved and the rollback failure is added via `addSuppressed()`.
+- `try-with-resources` closes statement/connection. Connections damaged by timeouts must be handled by the driver/pool per system policy; do not manually reuse a connection with an uncertain state.
 
-Trong ví dụ, kết quả `commit()` cũng có thể phát sinh `SQLException`. Nếu liên lạc với DBMS mất đúng lúc commit, **không thể khẳng định chắc chắn transaction đã commit hay rollback** chỉ dựa trên ngoại lệ nhận được. Khi retry nghiệp vụ ghi, cần cơ chế kiểm tra kết quả và idempotency ở tầng cao hơn.
+In this example, `commit()` can also raise `SQLException`. If communication with the DBMS drops right at commit, **you cannot conclude with certainty whether the transaction committed or rolled back** based solely on the received exception. When retrying write operations, higher layers need result-checking and idempotency mechanisms.
 
-Ví dụ tầng gọi phân biệt chính xác hai kiểu lỗi:
+Example caller distinguishing the two error types accurately:
 
 ```java
 InventoryService inventoryService = new InventoryService(dataSource);
@@ -222,23 +222,23 @@ InventoryService inventoryService = new InventoryService(dataSource);
 try {
     inventoryService.reserve("BOOK-01", 2);
 } catch (SQLTimeoutException timeout) {
-    // Ghi nhận SQLState/vendor code; báo thao tác không hoàn tất chắc chắn.
-    // Xác minh trạng thái trước khi quyết định retry nghiệp vụ ghi.
+    // Record SQLState/vendor code; report that operation did not certainly complete.
+    // Verify state before deciding to retry the write operation.
 } catch (SQLFeatureNotSupportedException unsupported) {
-    // Báo cấu hình/driver không đáp ứng query timeout bắt buộc.
-    // Không retry cùng câu lệnh ngay trên cùng môi trường.
+    // Report configuration/driver does not meet mandatory query timeout.
+    // Do not immediately retry the same command on the same environment.
 } catch (InventoryService.InsufficientStockException insufficient) {
-    // Báo không đủ hàng hoặc SKU không tồn tại.
+    // Report insufficient stock or non-existent SKU.
 } catch (SQLException other) {
-    // Phân loại các lỗi SQL khác theo SQLState và nghiệp vụ.
+    // Classify other SQL errors by SQLState and business context.
 }
 ```
 
-Đoạn gọi phía trên giả định `dataSource` đã được cấu hình. Ví dụ dùng PostgreSQL để minh họa schema; khả năng hỗ trợ và cách báo timeout vẫn phụ thuộc JDBC driver và phiên bản DBMS thực tế.
+The calling snippet above assumes `dataSource` is already configured. The example uses PostgreSQL to illustrate schema; actual timeout support and reporting depend on the real JDBC driver and DBMS version.
 
-## 6. Ghi nhận lỗi để chẩn đoán mà không mất nguyên nhân gốc
+## 6. Recording Errors for Diagnostics Without Losing the Root Cause
 
-`SQLException` cho phép đọc `getSQLState()`, `getErrorCode()`, `getMessage()` và chuỗi `getNextException()`. Nếu rollback hoặc đóng tài nguyên gặp lỗi sau một ngoại lệ chính, `getSuppressed()` có thể chứa các lỗi đó. Nên ghi đủ thông tin kỹ thuật nhưng tránh ghi mật khẩu, giá trị tham số nhạy cảm hoặc nguyên văn câu SQL chứa dữ liệu cá nhân.
+`SQLException` exposes `getSQLState()`, `getErrorCode()`, `getMessage()`, and the `getNextException()` chain. If rollback or resource closing fails after a primary exception, `getSuppressed()` can hold those errors. Record sufficient technical details while avoiding logging passwords, sensitive parameter values, or verbatim SQL containing personal data.
 
 ```java
 import java.sql.SQLException;
@@ -263,28 +263,28 @@ static void reportJdbcFailure(SQLException failure) {
 }
 ```
 
-Một số DBMS/driver có thể báo `HYT00` cho timeout hoặc `0A000` cho tính năng không hỗ trợ; PostgreSQL có thể báo `57014` cho câu lệnh bị hủy. **Đây là ví dụ chẩn đoán, không phải bảng mã phổ quát.** Một số trường hợp timeout máy chủ hoặc mất kết nối được ném dưới dạng `SQLException` khác `SQLTimeoutException`. Khi cần xử lý tương thích nhiều driver, kết hợp **loại ngoại lệ, SQLState, mã nhà cung cấp và vị trí lời gọi bị lỗi**.
+Some DBMSs/drivers may report `HYT00` for timeout or `0A000` for unsupported features; PostgreSQL may report `57014` for a canceled statement. **These are diagnostic examples, not a universal code table.** Some server timeout or connection loss cases are thrown as `SQLException` subclasses other than `SQLTimeoutException`. When supporting multiple drivers, combine **exception type, SQLState, vendor code, and the failed call site**.
 
-Không biến mọi `SQLException` có từ “timeout” trong thông điệp thành `SQLTimeoutException` bằng cách so khớp chuỗi lỗi. Thông điệp có thể thay đổi theo ngôn ngữ, phiên bản và driver; chính sách phân loại nên có thử nghiệm tích hợp.
+Do not convert every `SQLException` containing the word "timeout" in its message into `SQLTimeoutException` via string matching. Messages can vary by locale, version, and driver; classification policies should be verified by integration tests.
 
-## 7. Retry: trường hợp nào có thể thử lại?
+## 7. Retry: When Can You Retry?
 
-`SQLTimeoutException` là `SQLTransientException`, nhưng retry phải dựa trên **tính an toàn của thao tác** và **trạng thái giao dịch**:
+`SQLTimeoutException` is an `SQLTransientException`, yet retry must be based on **operation safety** and **transaction state**:
 
-| Tình huống | Có thể làm gì? | Lưu ý |
+| Situation | What Can Be Done? | Notes |
 | --- | --- | --- |
-| `SELECT` thuần đọc và không có tác dụng phụ | Cân nhắc thử lại có giới hạn, sau khi kết thúc transaction lỗi và nhận kết nối phù hợp. | Tránh lặp vô hạn; đặt deadline tổng và theo dõi tải DB. |
-| `UPDATE`/`INSERT` trong transaction chưa chắc rollback thành công | Kiểm tra trạng thái trên DBMS trước khi thử lại toàn bộ nghiệp vụ. | Hạn chế tạo bản ghi trùng, trừ tồn kho hai lần hoặc lặp thanh toán. |
-| `commit()` timeout hoặc mất kết nối | Coi kết quả commit là có thể chưa xác định; đối chiếu bằng khóa nghiệp vụ/idempotency key. | Chỉ retry khi đã thiết kế an toàn với thao tác lặp. |
-| `SQLFeatureNotSupportedException` lặp lại | Điều chỉnh driver/DBMS/cấu hình hoặc chọn API thay thế đã hỗ trợ. | Retry cùng API và cùng cấu hình thường không giải quyết vấn đề. |
+| Pure read `SELECT` with no side effects | Consider bounded retry after ending the failed transaction and acquiring an appropriate connection. | Avoid infinite loops; set an overall deadline and monitor DB load. |
+| `UPDATE`/`INSERT` in transaction where rollback is not certain | Check state on DBMS before retrying the entire business operation. | Prevent duplicate records, double inventory deductions, or repeated payments. |
+| `commit()` times out or loses connection | Treat commit outcome as potentially indeterminate; reconcile via business/idempotency key. | Retry only when designed to be safe against repeated execution. |
+| Repeated `SQLFeatureNotSupportedException` | Adjust driver/DBMS/configuration or choose a supported alternative API. | Retrying the same API with the same configuration usually will not resolve the issue. |
 
-Một retry policy phù hợp cần: **số lần thử giới hạn**, khoảng chờ có kiểm soát, một deadline tổng cho nghiệp vụ, phân loại lỗi cụ thể, và tạo transaction mới khi cần. Với thao tác ghi, nên có khóa nghiệp vụ duy nhất hoặc idempotency key để xác định yêu cầu đã được xử lý hay chưa. Không tự động gọi lại `executeUpdate()` trên cùng `PreparedStatement` và cùng transaction ngay sau timeout khi chưa biết trạng thái kết nối.
+A proper retry policy needs: **a bounded attempt count**, controlled wait intervals, an overall business deadline, explicit error classification, and a new transaction when needed. For write operations, include a unique business key or idempotency key to check whether the request was already processed. Never automatically call `executeUpdate()` again on the same `PreparedStatement` and same transaction right after a timeout when connection state is unknown.
 
-Đối với `SQLFeatureNotSupportedException`, cách sửa lâu dài thường là nâng cấp hoặc thay driver, thay thiết kế câu lệnh, hoặc thiết lập tính năng tương đương được DBMS hỗ trợ. Nếu chọn fallback, cần xác nhận fallback đó **giữ nguyên yêu cầu đúng đắn, bảo mật và giới hạn tài nguyên** của nghiệp vụ; ví dụ không được bỏ timeout trên một câu SQL ghi dữ liệu nếu timeout là điều kiện bắt buộc.
+For `SQLFeatureNotSupportedException`, long-term fixes are usually upgrading or replacing the driver, redesigning the statement, or configuring an equivalent DBMS-supported feature. If choosing a fallback, confirm that the fallback **preserves correctness, security, and resource limits** required by business rules; for example, never drop a timeout on a write SQL statement if timeout is a mandatory requirement.
 
-## 8. Thử nghiệm tích hợp trên driver và DBMS thực tế
+## 8. Integration Testing on Real Driver and DBMS
 
-Một phép thử đúng cần xác minh cả loại ngoại lệ, SQLState, thời điểm xử lý và trạng thái dữ liệu sau lỗi. Với PostgreSQL, có thể dùng câu lệnh thử nghiệm **chỉ đọc** sau trong môi trường phát triển, không chạy trên dữ liệu sản xuất:
+Proper testing verifies exception type, SQLState, handling timing, and post-error data state. On PostgreSQL, you can use the following **read-only** test query in a development environment, never against production data:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -296,39 +296,39 @@ try (Connection connection = dataSource.getConnection();
 
     try (ResultSet rows = statement.executeQuery()) {
         while (rows.next()) {
-            // Trường hợp truy vấn hoàn tất trước deadline.
+            // Case where query completes before deadline.
         }
     }
 } catch (SQLException failure) {
     reportJdbcFailure(failure);
-    // Kiểm tra loại lỗi thực tế thay vì giả định luôn là SQLTimeoutException.
+    // Inspect actual error type instead of assuming it is always SQLTimeoutException.
 }
 ```
 
-`pg_sleep` là **hàm riêng của PostgreSQL**. Nếu timeout được áp dụng, lệnh có thể phát sinh ngoại lệ liên quan hủy truy vấn; lớp Java chính xác và SQLState cần xác nhận với phiên bản JDBC driver được dùng. Không thiết kế kiểm thử chỉ dựa vào việc chờ đúng 1 giây: thời gian hủy và truyền lỗi có thể dài hơn.
+`pg_sleep` is a **PostgreSQL-specific function**. If timeout is enforced, the command may raise an exception related to query cancellation; the exact Java class and SQLState must be confirmed for the JDBC driver version in use. Do not design tests that assume waiting exactly 1 second: cancellation and error propagation can take longer.
 
-Các tình huống cần có trong bộ kiểm thử:
+Scenarios to include in the test suite:
 
-1. **Dưới giới hạn:** truy vấn ngắn hoàn tất, nhận `ResultSet` hợp lệ và không nhầm thành timeout.
-2. **Quá giới hạn:** truy vấn kéo dài, ghi loại ngoại lệ thực tế, SQLState, thời gian tổng và khả năng hủy statement.
-3. **Không hỗ trợ cấu hình:** kiểm thử `setQueryTimeout()` trên driver/mock báo `SQLFeatureNotSupportedException`; xác nhận SQL ghi **chưa được thực thi** nếu chính sách yêu cầu timeout bắt buộc.
-4. **Timeout sau khi có thay đổi:** gây lỗi trong một transaction với nhiều bước, kiểm tra có rollback, có rò rỉ kết nối hoặc giữ khóa hay không.
-5. **Rollback thất bại hoặc mất kết nối:** mô phỏng bằng hạ tầng kiểm thử; giữ lỗi gốc trong kết quả chẩn đoán và không tuyên bố transaction chắc chắn đã hủy.
-6. **Thao tác nhiều phiên bản:** chạy lại khi đổi JDBC driver, cơ sở dữ liệu hoặc cấu hình pool/server, vì hành vi timeout và hỗ trợ API có thể thay đổi.
+1. **Under the limit:** short query completes, returns a valid `ResultSet`, and is not mistaken for a timeout.
+2. **Over the limit:** long-running query; record actual exception type, SQLState, total elapsed time, and statement cancellation behavior.
+3. **Unsupported configuration:** test `setQueryTimeout()` on a driver/mock raising `SQLFeatureNotSupportedException`; confirm write SQL **did not execute** if policy mandates timeout.
+4. **Timeout after changes:** trigger error in a multi-step transaction; verify rollback occurs and no connection leaks or lingering locks remain.
+5. **Failed rollback or connection loss:** simulate via test infrastructure; preserve original error in diagnostics and do not claim transaction definitely canceled.
+6. **Across versions:** re-run when upgrading JDBC driver, database, or pool/server configuration, since timeout and API support behavior can change.
 
-## 9. Sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Bắt mọi `SQLException` rồi thử lại ngay | Lặp cả lỗi cấu hình và lỗi không thể phục hồi. | Phân loại `SQLTimeoutException`, `SQLFeatureNotSupportedException` và lỗi khác. |
-| Tin rằng timeout đồng nghĩa rollback | Có thể còn transaction đang mở hoặc kết quả commit chưa rõ. | Gọi rollback ở ranh giới transaction và xác minh trạng thái khi cần. |
-| `setQueryTimeout(0)` khi driver không hỗ trợ | Mất giới hạn bắt buộc, dễ để truy vấn chiếm tài nguyên lâu. | Fail fast hoặc dùng cơ chế timeout thay thế đã kiểm chứng. |
-| Retry `INSERT` sau mất kết nối mà không kiểm tra | Có thể sinh bản ghi trùng hoặc lặp tác dụng phụ. | Dùng idempotency key/khóa nghiệp vụ và đối chiếu trạng thái. |
-| Cho rằng SQLState của mọi driver giống nhau | Bỏ sót hoặc phân loại nhầm lỗi. | Ghi nhận exception class, SQLState, vendor code và driver. |
-| Chỉ đặt timeout HTTP ở caller | SQL phía backend vẫn có thể chạy sau khi request hết hạn. | Cấu hình thêm giới hạn tại tầng JDBC/DB phù hợp. |
-| Ghi log toàn bộ tham số SQL khi lỗi | Có nguy cơ lộ dữ liệu nhạy cảm. | Log metadata chẩn đoán và mã lỗi; che dữ liệu đầu vào. |
-| Nuốt `SQLFeatureNotSupportedException` và tiếp tục | Nghiệp vụ chạy thiếu tính năng dự kiến. | Xác định rõ chính sách bắt buộc hay fallback trước khi thực thi. |
+| Catching every `SQLException` and retrying immediately | Repeats configuration errors and unrecoverable failures. | Distinguish `SQLTimeoutException`, `SQLFeatureNotSupportedException`, and other errors. |
+| Believing timeout equals rollback | Transaction may remain open or commit outcome may be unclear. | Call rollback at transaction boundaries and verify state when needed. |
+| `setQueryTimeout(0)` when driver lacks support | Loses mandatory bound, easily lets queries hold resources long. | Fail fast or use a verified alternative timeout mechanism. |
+| Retrying `INSERT` after connection drop without checking | Can create duplicate records or repeat side effects. | Use idempotency/business key and reconcile state. |
+| Assuming SQLState is identical across all drivers | Misses or misclassifies errors. | Record exception class, SQLState, vendor code, and driver. |
+| Setting only HTTP timeout at the caller | Backend SQL may still run after request expires. | Configure appropriate limits at JDBC/DB layers as well. |
+| Logging all SQL parameters on error | Risks exposing sensitive data. | Log diagnostic metadata and error codes; mask input data. |
+| Swallowing `SQLFeatureNotSupportedException` and continuing | Business logic runs without expected safeguard. | Clarify mandatory vs. fallback policy before execution. |
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Trong JDBC, **`SQLTimeoutException`** nói rằng driver phát hiện giới hạn thời gian bị vượt và đã cố gắng hủy câu lệnh; còn **`SQLFeatureNotSupportedException`** cho biết một tính năng JDBC được yêu cầu không được driver hỗ trợ. Hãy cấu hình timeout trước khi chạy SQL, phân loại ngoại lệ theo cây kế thừa, quản lý transaction và rollback rõ ràng, giữ lỗi gốc cùng các lỗi bổ sung, và chỉ retry khi bảo đảm an toàn nghiệp vụ. Những giả định về timeout, hủy truy vấn và khả năng fallback phải được kiểm chứng trên đúng **driver, DBMS và cấu hình triển khai**.
+In JDBC, **`SQLTimeoutException`** states that the driver detected a timeout limit was exceeded and attempted to cancel the statement; **`SQLFeatureNotSupportedException`** indicates a requested JDBC feature is not supported by the driver. Configure timeouts before running SQL, classify exceptions along the inheritance tree, manage transactions and rollbacks explicitly, preserve the root error alongside suppressed/chained errors, and retry only when business safety is guaranteed. Assumptions about timeouts, query cancellation, and fallback capability must be verified against the exact **driver, DBMS, and deployment configuration**.

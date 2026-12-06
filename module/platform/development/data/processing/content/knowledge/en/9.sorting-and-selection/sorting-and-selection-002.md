@@ -1,21 +1,21 @@
-# Sắp xếp theo nhiều trường với quy tắc phá hòa
+# Multi-Field Sorting with Tie-Breaking Rules
 
-Trong một pipeline dữ liệu, yêu cầu “sắp xếp các giao dịch” thường chưa đủ để tạo ra kết quả đúng và có thể tái lập. Hai giao dịch có thể cùng mức ưu tiên, cùng thời gian hoặc cùng giá trị tiền. Nếu chỉ sắp xếp theo một trường, vị trí tương đối của các bản ghi bằng nhau theo trường ấy có thể phụ thuộc thứ tự đọc dữ liệu, cách chia partition hoặc lần chạy. **Sắp xếp theo nhiều trường** xác định thứ tự ưu tiên so sánh; **quy tắc phá hòa** (*tie-breaking*) xác định phải làm gì khi một hoặc nhiều trường bằng nhau.
+In a data pipeline, a requirement like "sort the transactions" is rarely enough to produce correct, reproducible results. Two transactions can share the same priority, timestamp, or monetary amount. If you sort by only a single field, the relative positions of records tied on that field can depend on read order, partitioning, or the execution run. **Multi-field sorting** defines the comparison precedence; **tie-breaking** defines what to do when one or more fields are equal.
 
-Trong chương **Sắp xếp và lựa chọn** của module **DATA_PROCESSING**, kỹ năng này kết nối trực tiếp với chuẩn hóa, lọc, biến đổi, gom nhóm, join, tổng hợp và chọn Top-K bằng Java Collections/Stream API. Một hợp đồng thứ tự rõ ràng cũng giúp phân trang ổn định, chọn bản ghi mới nhất theo khóa, xuất báo cáo batch có thể đối soát và hợp nhất kết quả giữa các worker phân tán. Với nguồn streaming liên tục, cần thêm ranh giới thời gian và trạng thái để biết tập dữ liệu nào đang được sắp xếp.
+In the **Sorting and Selection** chapter of the **DATA_PROCESSING** module, this skill connects directly to normalization, filtering, transformation, grouping, joining, aggregation, and Top-K selection with Java Collections and the Stream API. A clear ordering contract also enables stable pagination, selecting the latest record per key, emitting reconcilable batch reports, and merging results across distributed workers. For continuous streaming sources, time boundaries and state are additionally required to know which dataset is being sorted.
 
-## 1. Thứ tự nhiều trường và quy tắc phá hòa
+## 1. Multi-Field Ordering and Tie-Breaking Rules
 
-Giả sử cần sắp xếp yêu cầu xử lý theo hợp đồng:
+Suppose processing requests must be sorted under this contract:
 
-1. **`priority` giảm dần**: ưu tiên lớn xử lý trước.
-2. **`eventTime` tăng dần**: trong cùng mức ưu tiên, sự kiện xảy ra sớm hơn đứng trước.
-3. **`amountUsd` giảm dần**: khi ưu tiên và thời gian bằng nhau, số tiền lớn hơn đứng trước.
-4. **`sourceId` tăng dần**, rồi **`orderId` tăng dần**: phá hòa cuối cùng bằng định danh ổn định.
+1. **`priority` descending**: higher priority is processed first.
+2. **`eventTime` ascending**: within the same priority, earlier events come first.
+3. **`amountUsd` descending**: when priority and time match, larger amounts come first.
+4. **`sourceId` ascending**, then **`orderId` ascending**: final tie-breaker using stable identifiers.
 
-Quy tắc này gọi là so sánh **từ điển theo bộ khóa** (*lexicographic ordering*): so trường thứ nhất; nếu khác nhau, kết luận ngay; nếu bằng nhau, chuyển sang trường kế tiếp. Giá trị ở trường sau chỉ có tác dụng khi tất cả trường đứng trước đã hòa.
+This rule is **lexicographic ordering** over a key tuple: compare the first field; if they differ, decide immediately; if equal, move to the next field. A later field only takes effect when all preceding fields are tied.
 
-| Bản ghi | priority | eventTime (UTC) | amountUsd | sourceId | orderId |
+| Record | priority | eventTime (UTC) | amountUsd | sourceId | orderId |
 |---|---:|---|---:|---|---|
 | A | 9 | 08:00 | 200.00 | GW | ORD-002 |
 | B | 9 | 08:00 | 200.00 | GW | ORD-001 |
@@ -23,52 +23,52 @@ Quy tắc này gọi là so sánh **từ điển theo bộ khóa** (*lexicograph
 | D | 9 | 07:00 | 100.00 | GW | ORD-004 |
 | E | 8 | 06:00 | 500.00 | GW | ORD-005 |
 
-Giả định các mốc giờ trong bảng đều thuộc **ngày 29/11/2026 theo UTC**. **Thứ tự kết quả: D → C → B → A → E.** D đứng trước vì xảy ra sớm nhất trong mức ưu tiên 9; C đứng sau D nhưng trước B/A vì số tiền lớn hơn trong cùng thời điểm 08:00; B đứng trước A vì `ORD-001` đứng trước `ORD-002` theo thứ tự mã; E đứng cuối vì có mức ưu tiên 8, mặc dù thời gian sớm và số tiền lớn.
+Assume all times in the table are on **2026-11-29 UTC**. **Result order: D → C → B → A → E.** D comes first because it occurred earliest within priority 9; C follows D but precedes B/A due to a larger amount at 08:00; B precedes A because `ORD-001` precedes `ORD-002` in code order; E is last because its priority is 8, despite its early time and large amount.
 
-Điểm mấu chốt: quy tắc “thời gian tăng dần” **không** được ưu tiên hơn “priority giảm dần”. Thứ tự các cột so sánh là một phần của hợp đồng nghiệp vụ.
+Key takeaway: the rule "`eventTime` ascending" does **not** override "`priority` descending." The column comparison sequence is part of the business contract.
 
-## 2. Khóa sắp xếp, khóa nghiệp vụ và tính duy nhất
+## 2. Sort Keys, Business Keys, and Uniqueness
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| **Khóa sắp xếp chính** | Xác định tiêu chí quan trọng nhất | `priority` |
-| **Khóa phá hòa** | Phân biệt các bản ghi khi các tiêu chí trước bằng nhau | `eventTime`, `amountUsd`, `sourceId`, `orderId` |
-| **Khóa định danh nghiệp vụ** | Xác định bản ghi/sự kiện thuộc đối tượng nào | `(sourceId, orderId)` |
+| **Primary sort key** | Identifies the most important criterion | `priority` |
+| **Tie-breaker keys** | Distinguish records when preceding criteria match | `eventTime`, `amountUsd`, `sourceId`, `orderId` |
+| **Business identifier key** | Identifies which entity the record/event belongs to | `(sourceId, orderId)` |
 
-Khóa sắp xếp không nhất thiết là khóa duy nhất. Hai bản ghi cùng ưu tiên vẫn là hai bản ghi khác nhau. Trong ví dụ, cặp `(sourceId, orderId)` được **giả định duy nhất và ổn định trong tập bản ghi đã chuẩn hóa**. Khi được đưa vào cuối chuỗi so sánh, cặp ấy đảm bảo hai bản ghi khác nhau có thể được phân biệt nếu các trường trước hòa.
+A sort key is not necessarily a unique key. Two records with the same priority are still two distinct records. In this example, the pair `(sourceId, orderId)` is **assumed unique and stable within the normalized record set**. Placed at the end of the comparison chain, that pair ensures two distinct records can be told apart if preceding fields tie.
 
-Nếu nguồn có thể gửi nhiều phiên bản của cùng `(sourceId, orderId)`, cần **lựa chọn một phiên bản hoặc thêm revision/version ổn định** trước khi tuyên bố thứ tự là duy nhất. Việc thêm `UUID.randomUUID()` hoặc `Instant.now()` vào lúc sort **không** phải quy tắc phá hòa thích hợp cho kết quả cần tái lập: cùng một bản ghi được replay sẽ có khóa khác.
+If the source can emit multiple versions of the same `(sourceId, orderId)`, you must **select one version or append a stable revision/version** before claiming the ordering is unique. Appending `UUID.randomUUID()` or `Instant.now()` at sort time is **not** a valid tie-breaker for reproducible results: replaying the same record would yield a different key.
 
-Đôi khi thứ tự chỉ cần chia thành các *nhóm bằng nhau* (ví dụ xếp hạng đồng hạng) thay vì phân biệt mọi bản ghi. Khi đó cần ghi rõ “bằng nhau theo tiêu chí xếp hạng” khác “thứ tự trình bày duy nhất”: người dùng có thể muốn mọi đơn cùng điểm đạt cùng hạng, nhưng màn hình phân trang vẫn cần một ID cuối cùng để xếp chúng vào vị trí ổn định.
+Sometimes ordering only needs to group records into *tied ranks* (such as shared rankings) rather than distinguishing every record. In that case, explicitly separate "equal under ranking criteria" from "unique presentation order": users may expect everyone with the same score to share a rank, while a paginated UI still needs a final ID to place them in deterministic positions.
 
-## 3. Tiền điều kiện: chuẩn hóa trước khi so sánh
+## 3. Preconditions: Normalize Before Comparing
 
-Một comparator đúng cú pháp vẫn có thể tạo kết quả sai nếu các trường có ngữ nghĩa chưa thống nhất.
+A syntactically valid comparator can still yield wrong results if fields lack consistent semantics.
 
-| Trường | Hợp đồng đầu vào | Lỗi thường gặp |
+| Field | Input contract | Common mistake |
 |---|---|---|
-| `priority` | Số nguyên trong miền mức ưu tiên đã công bố, mức lớn quan trọng hơn | Một nguồn dùng 1 là cao nhất, nguồn khác dùng 9 là cao nhất |
-| `eventTime` | `Instant` của thời gian sự kiện, không phải chuỗi có múi giờ mơ hồ | So sánh chuỗi ngày giờ theo locale khác hoặc nhầm ingestion-time |
-| `amountUsd` | `BigDecimal` không âm, cùng USD, không dùng `double` cho tiền | Trộn USD/EUR hoặc so sánh `"100"` và `"9"` như chuỗi |
-| `sourceId` / `orderId` | ID không rỗng; quy tắc phân biệt chữ hoa/thường và chuẩn hóa nhất quán | Đổi chữ hoa ở một worker nhưng giữ nguyên ở worker khác |
-| Dữ liệu thiếu | Cách xử lý `null` phải được quyết định trước | Nơi thì bỏ dòng, nơi đẩy `null` lên đầu mà không có hợp đồng |
+| `priority` | Integer within the published priority range, higher means more urgent | One source treats 1 as highest, another treats 9 as highest |
+| `eventTime` | `Instant` of the event time, not an ambiguous timezone string | Comparing datetime strings under different locales or confusing with ingestion time |
+| `amountUsd` | Non-negative `BigDecimal` in USD; do not use `double` for money | Mixing USD/EUR or comparing `"100"` and `"9"` as strings |
+| `sourceId` / `orderId` | Non-empty IDs; consistent casing and normalization rules | Uppercasing in one worker while leaving raw casing in another |
+| Missing data | `null` handling must be decided upfront | Dropping rows in one place and pushing `null` first elsewhere without a contract |
 
-Ví dụ `"9" > "100"` khi so sánh chuỗi theo từ điển, dù `9 < 100` về số. Chuỗi ngày `"02/12/2026"` không thể được dùng để sắp xếp toàn cục nếu chưa biết mẫu ngày và timezone. Nếu các bản ghi dùng các đơn vị tiền khác nhau, chỉ đưa `amount` vào comparator sau khi đã quy đổi hoặc phân nhóm theo currency theo quy tắc nghiệp vụ.
+For example, `"9" > "100"` in lexicographic string comparison, even though `9 < 100` numerically. A date string `"02/12/2026"` cannot be used for global sorting without knowing the date pattern and timezone. If records use different currencies, include `amount` in the comparator only after converting or grouping by currency per business rules.
 
-Một pipeline thích hợp thường đi theo trình tự:
+A sound pipeline typically follows this sequence:
 
 ```text
-Nguồn -> parse/validate -> normalize -> filter -> tính khóa so sánh
-      -> sort/Top-K -> group/join/aggregate hoặc xuất dữ liệu
+Source -> parse/validate -> normalize -> filter -> compute comparison keys
+       -> sort/Top-K -> group/join/aggregate or emit output
 ```
 
-Không phải lúc nào sort cũng đứng trước group/join. Sort phục vụ lựa chọn bản ghi mới nhất theo nhóm có thể được áp dụng **trong từng nhóm**; sort cho báo cáo thường được áp dụng **sau tổng hợp** để sắp xếp kết quả. Thời điểm đặt phép sort phụ thuộc mục tiêu và chi phí, cần nêu rõ trong hợp đồng.
+Sorting does not always precede grouping/joining. Sorting to pick the latest record per group can be applied **within each group**; sorting for a report is often applied **after aggregation** to order the results. Where sorting sits depends on the goal and cost, and should be stated explicitly in the contract.
 
-## 4. Java 17: xây dựng `Comparator` nhiều cấp
+## 4. Java 17: Building a Multi-Level `Comparator`
 
-Ví dụ dùng `record` bất biến để mỗi bản ghi có đủ các trường cần so sánh. Phần đọc/kiểm tra đầu vào được giả định đã bảo đảm: các trường tham gia so sánh không `null`, `priority` hợp lệ, số tiền cùng USD, và cặp định danh duy nhất.
+The example uses an immutable `record` so each record carries all fields needed for comparison. Input parsing/validation is assumed to guarantee: compared fields are non-`null`, `priority` is valid, monetary amounts are in USD, and the identifier pair is unique.
 
 ```java
 import java.math.BigDecimal;
@@ -87,8 +87,8 @@ record OrderRow(
 final class OrderRanking {
     private OrderRanking() {}
 
-    // Hợp đồng: priority DESC, eventTime ASC, amountUsd DESC,
-    //          sourceId ASC, orderId ASC.
+    // Contract: priority DESC, eventTime ASC, amountUsd DESC,
+    //           sourceId ASC, orderId ASC.
     static final Comparator<OrderRow> BEST_FIRST =
         Comparator.comparingInt(OrderRow::priority)
             .reversed()
@@ -108,7 +108,7 @@ final class OrderRanking {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 List<OrderRow> input = List.of(
@@ -134,41 +134,41 @@ List<String> ids = sorted.stream().map(OrderRow::orderId).toList();
 // [ORD-004, ORD-003, ORD-001, ORD-002, ORD-005]
 ```
 
-**Vì sao comparator đúng thứ tự?**
+**Why does this comparator produce the right order?**
 
-- `comparingInt(OrderRow::priority).reversed()` đảo **chỉ comparator ưu tiên đầu tiên** trước khi nối các tiêu chí khác.
-- `thenComparing(OrderRow::eventTime)` dùng thứ tự tự nhiên của `Instant`: thời điểm sớm hơn đứng trước.
-- `thenComparing(OrderRow::amountUsd, Comparator.reverseOrder())` đảo **riêng mức tiền**.
-- Hai `thenComparing` cuối cùng dùng ID để phá hòa. Khi cặp ID là duy nhất, comparator không coi hai bản ghi khác nhau là bằng nhau sau khi so hết năm trường.
+- `comparingInt(OrderRow::priority).reversed()` reverses **only the first priority comparator** before chaining the other criteria.
+- `thenComparing(OrderRow::eventTime)` uses the natural order of `Instant`: earlier instants come first.
+- `thenComparing(OrderRow::amountUsd, Comparator.reverseOrder())` reverses **only the monetary amount**.
+- The final two `thenComparing` calls use IDs to break ties. When the ID pair is unique, the comparator will not treat two distinct records as equal after comparing all five fields.
 
-`Stream.sorted(comparator)` trả một stream sắp xếp và `toList()` tạo danh sách kết quả. Với `List` đầu vào hữu hạn, đây là cách trực quan và không sửa `input`. Nếu cần sort trực tiếp danh sách có thể thay đổi, dùng `list.sort(BEST_FIRST)`; không gọi `sort` trên `List.of(...)` hoặc danh sách do `Stream.toList()` trả về vì chúng không cho phép sửa.
+`Stream.sorted(comparator)` returns a sorted stream and `toList()` creates the result list. For a finite input `List`, this is clear and leaves `input` unmodified. If you need to sort a mutable list in place, use `list.sort(BEST_FIRST)`; do not call `sort` on `List.of(...)` or lists returned by `Stream.toList()` because they are unmodifiable.
 
-### Một lỗi rất dễ gặp với `reversed()`
+### A Very Common Pitfall with `reversed()`
 
-Hai đoạn dưới **không tương đương**:
+The two snippets below are **not equivalent**:
 
 ```java
-// ĐÚNG: priority giảm dần, eventTime tăng dần.
+// CORRECT: priority descending, eventTime ascending.
 Comparator<OrderRow> c1 =
     Comparator.comparingInt(OrderRow::priority)
         .reversed()
         .thenComparing(OrderRow::eventTime);
 
-// KHÁC HỢP ĐỒNG: đảo ngược toàn bộ chuỗi đã ghép.
+// DIFFERENT CONTRACT: reverses the entire chained comparator.
 Comparator<OrderRow> c2 =
     Comparator.comparingInt(OrderRow::priority)
         .thenComparing(OrderRow::eventTime)
         .reversed();
-// c2: priority giảm dần, eventTime cũng giảm dần.
+// c2: priority descending, eventTime also descending.
 ```
 
-Hãy đặt `reversed()` **ngay sau comparator của trường cần đảo**, hoặc truyền `Comparator.reverseOrder()` cho một trường cụ thể. Không kết thúc toàn chuỗi bằng `reversed()` nếu chỉ muốn thay hướng một tiêu chí.
+Place `reversed()` **immediately after the comparator of the field to reverse**, or pass `Comparator.reverseOrder()` for that specific field. Never end the entire chain with `reversed()` when you only want to flip one criterion's direction.
 
-## 5. Quy tắc phá hòa đủ mạnh: từ xếp hạng đến thứ tự duy nhất
+## 5. Strong-Enough Tie-Breaking: From Ranking to Unique Order
 
-Khi comparator trả `0`, điều đó chỉ có nghĩa là **hai phần tử không phân biệt được theo chuỗi tiêu chí đã khai báo**. Nó không chứng minh hai bản ghi là cùng một sự kiện hay có cùng nội dung.
+When a comparator returns `0`, it only means **the two elements are indistinguishable under the declared chain of criteria**. It does not prove the two records represent the same event or share identical content.
 
-Ví dụ nếu chỉ sắp xếp theo `priority` và `eventTime`:
+For instance, if you sort only by `priority` and `eventTime`:
 
 ```java
 Comparator<OrderRow> incomplete =
@@ -177,59 +177,59 @@ Comparator<OrderRow> incomplete =
         .thenComparing(OrderRow::eventTime);
 ```
 
-Hai giao dịch B và C trong bảng đầu có cùng priority và eventTime nên `incomplete.compare(B, C) == 0`, mặc dù amount và ID khác nhau. Nếu bảng được lấy từ hai partition không có thứ tự đầu vào ổn định, hai giao dịch có thể đảo chỗ giữa những lần chạy. Vì vậy, khi yêu cầu thứ tự toàn phần trên tập bản ghi duy nhất, cần thêm khóa phá hòa cuối cùng **ổn định và duy nhất trong phạm vi đang sort**.
+Transactions B and C in the earlier table share the same `priority` and `eventTime`, so `incomplete.compare(B, C) == 0`, even though their amounts and IDs differ. If the table is populated from two partitions without a stable input order, the two transactions can swap places across runs. Therefore, when a total order over unique records is required, add a final tie-breaker that is **stable and unique within the scope being sorted**.
 
-### Stable sort không thay được phá hòa
+### Stable Sort Does Not Replace Tie-Breaking
 
-Một thuật toán sort **ổn định** giữ thứ tự tương đối ban đầu của hai phần tử khi comparator trả `0`. Với `List` có encounter order, `Stream.sorted` bảo đảm ổn định trên stream có thứ tự; `List.sort` cũng là stable sort.
+A **stable** sort preserves the initial relative order of two elements when the comparator returns `0`. For a `List` with an encounter order, `Stream.sorted` guarantees stability on ordered streams; `List.sort` is also a stable sort.
 
-Tuy nhiên, ổn định nghĩa là **giữ nguyên thứ tự đầu vào**, không có nghĩa thứ tự đầu vào luôn giống nhau:
+However, stability means **preserving input order**, which does not mean the input order is always identical:
 
-- Tập đầu vào lấy từ `HashMap`/`HashSet` không có encounter order cần cam kết.
-- Database không có `ORDER BY` không cam kết thứ tự hàng.
-- Nhiều partition có thể được nhận và ghép theo thời điểm khác nhau.
-- Replay hoặc chạy lại batch có thể đọc file theo thứ tự khác.
+- Input collected from `HashMap`/`HashSet` has no guaranteed encounter order.
+- A database query without `ORDER BY` makes no row-order guarantee.
+- Multiple partitions can arrive and merge in different timings.
+- Replays or batch reruns can read files in a different sequence.
 
-Vì thế với báo cáo phân trang, Top-K, xuất dữ liệu hoặc tái lập sau sự cố, hãy **phá hòa bằng định danh ổn định** thay vì chỉ dựa vào thuật toán sort ổn định.
+Thus, for paginated reports, Top-K, data exports, or post-incident replay, **break ties with a stable identifier** rather than relying solely on a stable sorting algorithm.
 
-### Khi nào cố ý giữ các bản ghi đồng hạng?
+### When to Intentionally Preserve Tied Groups?
 
-Trong bài toán xếp hạng nhân viên theo doanh số, có thể cần hai người bằng điểm **cùng hạng**. Khi ấy:
+When ranking employees by sales, two people with equal scores may need to **share the same rank**. In that case:
 
-1. Dùng comparator thứ nhất chỉ theo **tiêu chí xếp hạng** để xác định các nhóm đồng hạng.
-2. Dùng thêm **ID ổn định** trong comparator trình bày để thứ tự hiển thị/phân trang xác định.
-3. Tính hạng theo tiêu chí xếp hạng, **không** gán hạng khác nhau chỉ vì hai ID khác nhau.
+1. Use a first comparator covering only the **ranking criteria** to identify tied groups.
+2. Add a **stable ID** in a presentation comparator so display/pagination order is deterministic.
+3. Compute rank from the ranking criteria; **do not** assign different ranks merely because two IDs differ.
 
-Phân biệt “hạng” và “vị trí trình bày” tránh vô tình phá ý nghĩa đồng hạng khi thêm tie-breaker cuối.
+Separating "rank" from "display position" prevents a final tie-breaker from unintentionally breaking shared-rank semantics.
 
-## 6. Hợp đồng comparator và các lỗi cần tránh
+## 6. Comparator Contracts and Pitfalls to Avoid
 
-Một `Comparator` có ích trong sort, `PriorityQueue` và các cấu trúc có thứ tự phải tuân thủ quan hệ nhất quán. Những đặc tính quan trọng:
+A `Comparator` used in sorting, `PriorityQueue`, and ordered structures must satisfy a consistent ordering relation. Key properties:
 
-- **Phản đối xứng về dấu:** dấu của `compare(a,b)` phải ngược với dấu `compare(b,a)`.
-- **Bắc cầu:** nếu `a < b` và `b < c` thì `a < c` theo comparator.
-- **Nhất quán tại thời điểm dùng:** dữ liệu tham gia so sánh không đổi trong lúc sort; cùng hai giá trị và cùng cấu hình phải cho cùng kết quả.
-- **Quan hệ bằng nhau theo comparator:** `compare(a,b)==0` có thể khác `a.equals(b)`. Điều đó có thể hợp lệ, nhưng phải hiểu hệ quả nếu dùng comparator làm quan hệ tương đương trong `TreeSet`/`TreeMap`.
+- **Sign antisymmetry:** the sign of `compare(a,b)` must be the opposite of `compare(b,a)`.
+- **Transitivity:** if `a < b` and `b < c`, then `a < c` under the comparator.
+- **Consistency at point of use:** compared data does not mutate during sorting; the same two values under the same configuration must yield the same result.
+- **Comparator equality:** `compare(a,b)==0` may differ from `a.equals(b)`. That can be valid, but you must understand the consequences if the comparator serves as the equivalence relation in `TreeSet`/`TreeMap`.
 
-Một số lỗi minh họa:
+Illustrative mistakes:
 
-| Sai lầm | Vấn đề | Cách sửa |
+| Mistake | Problem | Fix |
 |---|---|---|
-| `(int) (a.amount - b.amount)` | Có thể tràn số hoặc mất phần thập phân | Dùng `Integer.compare`, `Long.compare`, `BigDecimal.compareTo` |
-| Chỉ trả `1` hoặc `-1`, kể cả khi bằng nhau | Vi phạm hợp đồng comparator | Trả `0` khi các tiêu chí đã bằng nhau |
-| Dùng `Math.random()` trong comparator | Cùng cặp bản ghi cho kết quả đổi mỗi lần | Dùng khóa xác định, bất biến |
-| So sánh `"100"` và `"9"` như văn bản | Kết quả thứ tự số sai | Parse thành kiểu số trước |
-| Sửa trường `priority` của phần tử đang ở `TreeSet` | Cấu trúc có thứ tự có thể bị hỏng giả định | Dùng kiểu bất biến, xóa/chèn lại đúng quy tắc |
-| Chỉ compare số tiền mà quên đồng tiền | Trộn các đại lượng không tương thích | Chuẩn hóa tiền hoặc phân nhóm theo currency |
-| Bỏ qua `NaN`/`Infinity` trong `double` | Thứ tự số thực có giá trị đặc biệt | Định nghĩa chính sách hợp lệ; cân nhắc `BigDecimal` cho tiền |
+| `(int) (a.amount - b.amount)` | Can overflow or truncate fractional digits | Use `Integer.compare`, `Long.compare`, `BigDecimal.compareTo` |
+| Returning only `1` or `-1`, even when equal | Violates comparator contract | Return `0` when criteria are equal |
+| Using `Math.random()` in a comparator | Same pair gives different results each time | Use deterministic, immutable keys |
+| Comparing `"100"` and `"9"` as text | Wrong numeric order | Parse into numeric types first |
+| Mutating `priority` of an element inside a `TreeSet` | Corrupts ordered structure invariants | Use immutable types; remove and reinsert properly |
+| Comparing amounts without checking currency | Mixes incompatible quantities | Convert currency or group by currency |
+| Ignoring `NaN`/`Infinity` in `double` | Floating-point ordering has special values | Define validity policy; consider `BigDecimal` for money |
 
-Với `BigDecimal`, `compareTo` so sánh giá trị số: `new BigDecimal("1.0")` và `new BigDecimal("1.00")` có `compareTo(...) == 0`, nhưng `equals(...)` có thể `false` do khác `scale`. Đây là một lý do không dùng comparator tiền để kết luận hai record là cùng một đối tượng. Nếu dùng `TreeSet<BigDecimal>` với thứ tự tự nhiên, hai số đó được coi là cùng vị trí so sánh và chỉ giữ một phần tử trong tập; cần chủ động chọn cấu trúc dữ liệu phù hợp.
+With `BigDecimal`, `compareTo` compares numeric value: `new BigDecimal("1.0")` and `new BigDecimal("1.00")` have `compareTo(...) == 0`, while `equals(...)` may return `false` due to differing scales. This is another reason not to use a monetary comparator to conclude two records are identical objects. In a `TreeSet<BigDecimal>` using natural order, those two numbers are treated as occupying the same comparison position and only one element is retained; choose data structures deliberately.
 
-## 7. Giá trị thiếu, text theo locale và khóa thời gian
+## 7. Missing Values, Localized Text, and Time Keys
 
-### 7.1. Chính sách `null`
+### 7.1. `null` Policy
 
-Nếu cho phép `eventTime` thiếu và muốn đẩy các bản ghi này xuống cuối **trong cùng nhóm priority**, có thể định nghĩa:
+If `eventTime` is permitted to be missing and you want those records pushed to the end **within the same priority group**, you can define:
 
 ```java
 import java.time.Instant;
@@ -246,13 +246,13 @@ Comparator<OrderRow> withMissingTimes =
         .thenComparing(OrderRow::orderId);
 ```
 
-Trong hợp đồng này, hai bản ghi bằng priority và có eventTime `null` vẫn được phá hòa bằng ID. **`nullsLast` áp dụng cho trường thời gian**, không bắt các giá trị `null` của những trường ID khác. Nếu timestamp là bắt buộc để quyết định thứ tự nghiệp vụ, nên từ chối bản ghi thiếu trường từ bước validate thay vì âm thầm xếp cuối.
+Under this contract, two records with equal priority and `null` `eventTime` still break ties by ID. **`nullsLast` applies to the timestamp field**, not to `null` values in the ID fields. If the timestamp is mandatory to determine business order, reject missing-field records at validation time instead of silently sorting them last.
 
-Chính sách `null` cần đồng nhất khi chuyển từ Java sang SQL/engine phân tán. Quy tắc `NULLS FIRST/LAST` mặc định có thể khác giữa cơ sở dữ liệu hoặc hướng sắp xếp; khi chuyển hệ, nên khai báo tường minh.
+The `null` policy must remain consistent when moving from Java to SQL or distributed engines. Default `NULLS FIRST/LAST` rules vary across databases and sort directions; declare them explicitly when crossing systems.
 
-### 7.2. So sánh văn bản theo ngôn ngữ
+### 7.2. Locale-Aware Text Comparison
 
-Với tên người hoặc tên sản phẩm, thứ tự Unicode theo mã ký tự không nhất thiết giống thứ tự ngôn ngữ người dùng mong đợi. Java có `Collator` để sắp xếp theo locale, ví dụ:
+For person or product names, Unicode code-unit order does not necessarily match the linguistic order users expect. Java provides `Collator` for locale-based sorting, for example:
 
 ```java
 import java.text.Collator;
@@ -266,21 +266,21 @@ Comparator<String> displayOrder =
     (a, b) -> viCollator.compare(a, b);
 ```
 
-`Collator` và cấu hình collation nên được tạo/quản lý theo phạm vi sử dụng phù hợp; không chia sẻ một đối tượng mutable giữa các thread rồi đồng thời thay cấu hình. Locale, mức nhạy dấu/chữ hoa và dữ liệu collation phụ thuộc môi trường/phiên bản có thể ảnh hưởng thứ tự; cần chuẩn hóa và cố định hợp đồng nếu đầu ra phải tái lập qua các máy.
+`Collator` and its configuration should be scoped appropriately; do not share a mutable instance across threads while mutating settings concurrently. Locale, accent/case sensitivity strength, and runtime/version-dependent collation data can affect ordering; normalize and pin the contract if output must be reproducible across machines.
 
-Đối với **khóa kỹ thuật** như `customerId` hoặc `orderId`, thường cần quy tắc so sánh xác định theo schema (sau chuẩn hóa ID), thay vì so sánh theo cách hiển thị tên người. Nếu comparator collation đánh giá hai chuỗi khác nhau là bằng nhau, thêm ID ổn định cuối cùng để tránh thứ tự trình bày mơ hồ, nếu hợp đồng yêu cầu.
+For **technical keys** like `customerId` or `orderId`, you generally want deterministic schema comparison rules (after ID normalization) rather than human-name display collation. If the collation comparator treats two distinct strings as equal, append a stable ID last to avoid ambiguous presentation order if the contract requires it.
 
-### 7.3. Thời gian và timezone
+### 7.3. Time and Timezone
 
-Nên so `Instant` đã chuẩn hóa khi muốn sắp xếp theo thời điểm thực sự xảy ra. `2026-11-29T09:00:00+07:00` và `2026-11-29T02:00:00Z` là **cùng thời điểm**, dù chuỗi khác. Nếu bài toán yêu cầu sắp xếp theo ngày nghiệp vụ của chi nhánh, phải chọn `ZoneId` theo hợp đồng và chuyển sang `LocalDate` trước khi so. Không suy diễn timezone từ định dạng chuỗi hoặc ngôn ngữ người dùng.
+Compare normalized `Instant` values when sorting by actual occurrence time. `2026-11-29T09:00:00+07:00` and `2026-11-29T02:00:00Z` represent the **exact same instant**, despite differing strings. If the problem requires sorting by a branch's business date, select the `ZoneId` per contract and convert to `LocalDate` before comparing. Do not infer timezone from string formatting or user language.
 
-Một số hệ thống cần phân biệt **eventTime** và **receivedAt**: hai trường cho ra những thứ tự khác nhau khi sự kiện đến trễ. Chọn một trường theo ý nghĩa nghiệp vụ, rồi dùng trường kia chỉ làm phá hòa nếu được chấp nhận và có bảo đảm ổn định.
+Some systems distinguish **`eventTime`** from **`receivedAt`**: the two fields yield different orders when events arrive late. Choose one field by business meaning, and use the other only as a tie-breaker if acceptable and guaranteed stable.
 
-## 8. Sắp xếp toàn bộ hay chọn Top-K?
+## 8. Full Sort or Top-K Selection?
 
-Nếu cần mọi phần tử theo thứ tự, có thể sort toàn bộ với chi phí thông thường khoảng `O(n log n)` và bộ nhớ phụ thuộc cách triển khai/nguồn dữ liệu. Nhưng khi chỉ cần **K phần tử đứng đầu**, không nhất thiết phải sắp toàn bộ tập.
+If every element is needed in order, a full sort is appropriate at a typical cost of roughly `O(n log n)`, with memory depending on the implementation and data source. When you only need the **top K elements**, sorting the entire dataset is not always necessary.
 
-### 8.1. Cách trực quan bằng Stream API
+### 8.1. Direct Approach with the Stream API
 
 ```java
 List<OrderRow> firstTen = input.stream()
@@ -289,11 +289,11 @@ List<OrderRow> firstTen = input.stream()
     .toList();
 ```
 
-Đúng về ý nghĩa trên tập hữu hạn với comparator rõ ràng; tuy nhiên `sorted` là phép toán có trạng thái, nhìn chung phải xét toàn bộ nguồn trước khi khẳng định Top-K. Đừng mặc định `sorted().limit(k)` chỉ giữ K bản ghi trong RAM ở mọi triển khai.
+Semantically right for a finite set with a clear comparator; however, `sorted` is a stateful operation that generally must inspect the entire source before determining the Top-K. Do not assume `sorted().limit(k)` buffers only K records in RAM across all implementations.
 
-### 8.2. Top-K bằng heap có giới hạn
+### 8.2. Top-K with a Bounded Heap
 
-Khi chỉ cần K kết quả tốt nhất, duy trì một `PriorityQueue` chứa tối đa K phần tử. Hàng đợi ưu tiên được sắp theo **phần tử tệ nhất trong K phần tử đang giữ ở đầu**, để có thể thay nhanh khi gặp phần tử tốt hơn.
+When only the K best results are needed, maintain a `PriorityQueue` holding at most K elements. The priority queue is ordered with the **worst element among the K retained elements at the head**, so it can be replaced quickly when a better element arrives.
 
 ```java
 import java.util.ArrayList;
@@ -314,7 +314,7 @@ final class TopOrders {
         }
 
         Comparator<OrderRow> bestFirst = OrderRanking.BEST_FIRST;
-        // PQ.peek() phải là phần tử tệ nhất trong tập đang giữ.
+        // PQ.peek() must be the worst element in the retained set.
         PriorityQueue<OrderRow> heap =
             new PriorityQueue<>(bestFirst.reversed());
 
@@ -334,17 +334,17 @@ final class TopOrders {
 }
 ```
 
-Với N bản ghi và K nhỏ hơn N, việc xử lý dùng khoảng `O(N log(K+1))` thời gian và `O(K)` bộ nhớ cho heap, cộng chi phí `O(K log K)` để sắp xếp K kết quả ở cuối. Cách viết `log(K+1)` bao gồm trường hợp K = 1 với chi phí tuyến tính. Nếu nguồn có ít hơn K phần tử thì trả toàn bộ. Điều kiện đầu vào vẫn là các bản ghi chuẩn hóa, không `null`, có định danh duy nhất nếu cần thứ tự cuối cố định.
+For N records and K smaller than N, processing takes roughly `O(N log(K+1))` time and `O(K)` heap memory, plus `O(K log K)` to sort the K results at the end. Writing `log(K+1)` covers the `K = 1` case with linear cost. If the source has fewer than K elements, all are returned. Input preconditions remain normalized, non-`null` records with unique identifiers if a fixed final order is required.
 
-**Vì sao chọn `bestFirst.compare(candidate, heap.peek()) < 0`?** Comparator `BEST_FIRST` đặt phần tử tốt hơn trước, tức là nó so sánh “nhỏ hơn” phần tử tệ hơn theo quy tắc sắp xếp. `heap.peek()` là phần tử tệ nhất trong K phần tử hiện tại, nên chỉ thay khi `candidate` thực sự đứng trước nó.
+**Why `bestFirst.compare(candidate, heap.peek()) < 0`?** The `BEST_FIRST` comparator places better elements ahead, meaning a better element compares "less than" a worse element under the sort rule. `heap.peek()` is the worst of the current K elements, so replace it only when `candidate` strictly precedes it.
 
-Lưu ý Top-K không tự khử trùng nghiệp vụ. Nếu một sự kiện được gửi hai lần, cả hai bản sao có thể chiếm hai vị trí trong K. Nên deduplicate trước khi xếp hạng khi hợp đồng yêu cầu mỗi sự kiện chỉ xuất hiện một lần.
+Note that Top-K does not perform business deduplication on its own. If an event is delivered twice, both copies can occupy two slots in K. Deduplicate before ranking whenever the contract requires each event to appear at most once.
 
-## 9. Sắp xếp theo nhóm và chọn bản ghi mới nhất
+## 9. Per-Group Sorting and Selecting the Latest Record
 
-Không phải mọi bài toán cần thứ tự toàn cục. “Lấy đơn mới nhất của từng khách hàng” là **lựa chọn theo nhóm**, cần định nghĩa thứ tự trong từng nhóm.
+Not every problem requires a global order. "Get each customer's latest order" is **per-group selection**, requiring an ordering defined within each group.
 
-Ví dụ chọn bản ghi có `eventTime` lớn nhất; nếu cùng thời điểm thì chọn theo `sourceId` và `orderId` để kết quả xác định. Sau khi chuẩn hóa dữ liệu và khẳng định ID phù hợp:
+For example, select the record with the greatest `eventTime`; if timestamps match, break ties by `sourceId` and `orderId` so the result is deterministic. After normalizing data and confirming valid IDs:
 
 ```java
 import java.util.Comparator;
@@ -357,8 +357,8 @@ Comparator<OrderRow> latestFirst =
         .thenComparing(OrderRow::sourceId)
         .thenComparing(OrderRow::orderId);
 
-// source đã được tổ chức thành các nhóm customerId bởi hợp đồng đầu vào.
-// Ví dụ nếu OrderRow có trường customerId thì có thể dùng:
+// source is organized into customerId groups by the input contract.
+// For example, if OrderRow had a customerId field, one could write:
 // Map<String, OrderRow> latestByCustomer = rows.stream().collect(
 //     Collectors.toMap(
 //         OrderRow::customerId,
@@ -368,7 +368,7 @@ Comparator<OrderRow> latestFirst =
 // );
 ```
 
-Trong kiểu `OrderRow` của bài này không có `customerId` để tập trung vào năm trường sắp xếp; đoạn ghép nhóm cuối chỉ là **minh họa mẫu khi mô hình dữ liệu có khóa nhóm**. Nếu cần code chạy độc lập với record ở mục 4, có thể nhóm theo `sourceId` (đây là một bài toán khác: bản ghi mới nhất của từng nguồn):
+The `OrderRow` type in this chapter omits `customerId` to stay focused on the five sorting fields; the grouping snippet above is just a **pattern illustration for data models that include a group key**. For standalone runnable code using the record from Section 4, you can group by `sourceId` (which solves a different question: the latest record per source):
 
 ```java
 Map<String, OrderRow> latestBySource = input.stream().collect(
@@ -380,13 +380,13 @@ Map<String, OrderRow> latestBySource = input.stream().collect(
 );
 ```
 
-`BinaryOperator.minBy(latestFirst)` chọn phần tử **đứng trước** theo comparator, ở đây là timestamp mới hơn; khi thời gian bằng nhau, `sourceId` rồi `orderId` phá hòa. Việc dùng `maxBy` với comparator đã đảo sẽ cho kết quả ngược ý định.
+`BinaryOperator.minBy(latestFirst)` picks the element that **comes first** under the comparator—here the newer timestamp; when timestamps tie, `sourceId` then `orderId` break the tie. Using `maxBy` with an already reversed comparator produces the opposite of what was intended.
 
-Với nguồn streaming không kết thúc, không có “bản ghi mới nhất cuối cùng” cho một khóa nếu không định nghĩa cửa sổ, deadline, watermark hoặc chính sách cập nhật. Cần trạng thái per key và thời hạn giữ dữ liệu; một phép `collect` trên stream Java vô hạn không có điều kiện kết thúc sẽ không tạo kết quả cuối.
+For an unbounded streaming source, there is no "final latest record" for a key without defining a window, deadline, watermark, or update policy. You need per-key state and retention limits; calling `collect` on an infinite Java stream without termination produces no final output.
 
-## 10. Phân trang ổn định: ORDER BY và keyset
+## 10. Stable Pagination: `ORDER BY` and Keyset
 
-Sắp xếp dùng cho phân trang đòi hỏi thứ tự **duy nhất và xác định**. Với cùng giả định schema của `OrderRow`, SQL tương ứng có thể là:
+Sorting for pagination requires a **unique, deterministic** order. Under the same `OrderRow` schema assumptions, the corresponding SQL is:
 
 ```sql
 SELECT source_id, order_id, priority, event_time, amount_usd
@@ -400,77 +400,77 @@ ORDER BY
 LIMIT 50;
 ```
 
-Nếu bỏ `source_id, order_id`, các giao dịch hòa theo ba trường đầu không có vị trí xác định; chúng có thể đổi trang giữa hai lần query. Thêm các trường phá hòa giúp xác định thứ tự **cho một tập dữ liệu cố định**, nhưng không giải quyết mọi trường hợp dữ liệu thay đổi khi phân trang.
+Omitting `source_id, order_id` leaves transactions tied on the first three fields without deterministic positions; they can shift pages between two queries. Adding tie-breaker fields makes the order deterministic **for a fixed dataset**, though it does not solve every case of data mutating during pagination.
 
-### Keyset/cursor pagination
+### Keyset/Cursor Pagination
 
-Với thứ tự nhiều trường, cursor của trang tiếp theo phải chứa **toàn bộ bộ khóa đủ để phân biệt vị trí cuối**, chẳng hạn:
+With a multi-field ordering, the cursor for the next page must carry the **full tuple of keys needed to distinguish the last position**, such as:
 
 ```text
 (priority=9, eventTime=08:00, amountUsd=200.00,
  sourceId=GW, orderId=ORD-002)
 ```
 
-Điều kiện trang tiếp theo phải tìm những phần tử **đứng sau** bộ khóa đó theo chính comparator, với các nhánh lexicographic phù hợp hướng ASC/DESC. Không thể chỉ dùng `event_time > cursorTime` vì điều đó bỏ qua priority, amount và các bản ghi hòa thời gian. Trong hệ thống có SQL hỗ trợ biểu thức so sánh tuple, cần cẩn thận khi các chiều ASC/DESC pha trộn; so tuple trực tiếp theo thứ tự tự nhiên có thể **không tương đương** comparator nhiều chiều.
+The next-page predicate must find elements that **follow** that key tuple under the exact comparator, with lexicographic branches matching each ASC/DESC direction. You cannot just use `event_time > cursorTime` because that ignores `priority`, `amount`, and timestamp ties. In SQL dialects supporting tuple comparisons, be careful when ASC and DESC directions are mixed; direct natural-order tuple comparison may **not be equivalent** to a mixed-direction comparator.
 
-Với bảng đang thay đổi, một cursor ổn định vẫn chưa bảo đảm snapshot nhất quán. Dòng mới được thêm hoặc cập nhật sau trang đầu có thể thay đổi tập kết quả; các trang có thể không đại diện cho cùng một điểm chụp. Khi yêu cầu phân trang không trùng/thiếu trên một tập cố định, hãy kết hợp **snapshot/transaction hoặc snapshot token** với ORDER BY có phá hòa đầy đủ.
+On a changing table, a stable cursor alone still does not guarantee a consistent snapshot. Rows inserted or updated after the first page can alter the result set; pages may not represent the same point in time. When duplicate-free, gap-free pagination over a fixed set is required, combine a **snapshot/transaction or snapshot token** with an `ORDER BY` that breaks all ties.
 
-## 11. Tác động trong batch, streaming và xử lý phân tán
+## 11. Impact in Batch, Streaming, and Distributed Processing
 
 ### 11.1. Batch
 
-Trong batch hữu hạn, cách đơn giản là đọc dữ liệu đã chốt, chuẩn hóa rồi `sorted(BEST_FIRST)`. Nếu tập dữ liệu quá lớn không vừa RAM, có thể **external sort**: sort các chunk, ghi từng run đã sắp rồi dùng **k-way merge** để tạo một luồng có thứ tự toàn cục. Các run phải cùng comparator, phiên bản chuẩn hóa, tập dữ liệu và chính sách `null`.
+In finite batch jobs, the straightforward approach is to read finalized data, normalize it, and run `sorted(BEST_FIRST)`. If the dataset exceeds RAM, use **external sort**: sort chunks, write sorted runs, and perform a **k-way merge** to produce one globally ordered stream. All runs must share the same comparator, normalization version, dataset snapshot, and `null` policy.
 
-Nếu chỉ cần Top-K, có thể dùng heap để giảm bộ nhớ. Khi ghi file đầu ra, cần lưu metadata gồm snapshot đầu vào, comparator version, timezone/currency, số bản ghi và checksum để tái lập thứ tự. Thay đổi kích thước chunk hoặc cách chia lô không được đổi thứ tự kết quả nếu comparator tạo thứ tự duy nhất và nguồn nhất quán.
+If only Top-K is required, a heap reduces memory usage. When writing output files, record metadata including input snapshot, comparator version, timezone/currency, record count, and checksum to reproduce the order. Changing chunk size or batch splitting must not change the result order when the comparator defines a unique order over a consistent source.
 
 ### 11.2. Streaming
 
-Nguồn liên tục có thể phát sự kiện đến muộn và không có điểm kết thúc. Không thể sắp xếp toàn cục một stream vô hạn và phát “kết quả cuối cùng” mà không có **ranh giới xử lý**. Những thiết kế thường gặp:
+Continuous sources can emit late events and have no natural end. You cannot globally sort an unbounded stream and emit a "final result" without **processing boundaries**. Common designs include:
 
-- **Sort trong cửa sổ:** gom sự kiện thuộc `[start, end)` theo event-time, rồi sort khi đủ điều kiện phát theo watermark/chính sách hoàn tất.
-- **Top-K cập nhật liên tục:** giữ state của K phần tử tốt nhất cho từng nhóm hoặc cửa sổ; có thể phát bản cập nhật khi vị trí thay đổi.
-- **Xếp hạng theo điểm tại thời điểm hiện tại:** phải định nghĩa sự kiện update/delete/retraction và cách xóa đóng góp cũ.
+- **Windowed sorting:** collect events belonging to `[start, end)` by event time, then sort when emission conditions are met per watermark/completion policy.
+- **Continuously updated Top-K:** maintain state of the K best elements per group or window; emit updates when positions change.
+- **Point-in-time ranking:** must define update/delete/retraction events and how stale contributions are removed.
 
-Watermark ước lượng tiến độ event-time; không khẳng định tuyệt đối rằng không còn sự kiện muộn. Nếu có late updates, sink cần khóa kết quả ổn định và phiên bản cập nhật để thứ tự/Top-K có thể được điều chỉnh an toàn. Đồng thời phải giới hạn state retention, buffer và điều tiết tải khi downstream chậm. `java.util.stream.Stream` không tự cung cấp watermark, checkpoint hay backpressure của runtime streaming.
+Watermarks estimate event-time progress; they do not guarantee no further late events will arrive. If late updates exist, the sink needs stable result keys and update versions so order/Top-K can be adjusted safely. You must also bound state retention, buffers, and apply backpressure when downstream slows down. `java.util.stream.Stream` does not provide streaming runtime watermarks, checkpoints, or backpressure on its own.
 
-### 11.3. Xử lý phân tán
+### 11.3. Distributed Processing
 
-Trong phân tán, mỗi partition có thể sort cục bộ nhưng **nối các danh sách đã sort cục bộ không tạo thứ tự toàn cục**. Cần merge các chuỗi đã sort bằng **cùng comparator**, hoặc thực hiện range partitioning và sắp xếp hợp lệ theo ranh giới partition.
+In distributed execution, each partition can sort locally, but **concatenating locally sorted lists does not produce a global order**. Sorted sequences must be merged using the **same comparator**, or range-partitioned and sorted consistently with partition boundaries.
 
-Ví dụ:
+For example:
 
 ```text
-Partition A (sort): priority 9, 7, 3
-Partition B (sort): priority 8, 6, 4
+Partition A (sorted): priority 9, 7, 3
+Partition B (sorted): priority 8, 6, 4
 
-Nối A + B -> 9,7,3,8,6,4    (sai thứ tự chung)
-Merge      -> 9,8,7,6,4,3    (đúng theo priority DESC)
+Concatenate A + B -> 9,7,3,8,6,4    (wrong global order)
+Merge             -> 9,8,7,6,4,3    (correct under priority DESC)
 ```
 
-Nếu các worker dùng các phiên bản comparator/locale/timezone khác nhau, phép merge không còn giữ thứ tự đúng. Để xếp hạng toàn cục tái lập, các worker cần cùng schema, cùng quy tắc chuẩn hóa, cùng comparator version và khóa phá hòa duy nhất. Đối với tổng tiền hoặc chọn thứ hạng theo score tính toán, quy tắc xử lý tràn số, độ chính xác và làm tròn cũng phải đồng nhất.
+If workers use different comparator, locale, or timezone versions, merging no longer preserves the right order. For reproducible global ranking, workers need the same schema, normalization rules, comparator version, and unique tie-breaker. For summed amounts or ranking by computed scores, overflow handling, precision, and rounding rules must also match.
 
-**Top-K phân tán:** mỗi partition có thể chọn Top-K cục bộ theo cùng comparator, sau đó merge và chọn Top-K toàn cục. Với phép chọn Top-K thuần túy trên tập cố định, một phần tử không nằm trong Top-K của partition của nó không thể nằm trong Top-K toàn cục (khi comparator xác định thứ tự duy nhất), nên cách này có thể giảm lượng dữ liệu truyền. Điều kiện là dữ liệu được chia đầy đủ và không trùng, K nhất quán và tie-breaker toàn cục ổn định. Nếu có sự kiện đến muộn, update hoặc xóa, cần cơ chế cập nhật và phục hồi state riêng.
+**Distributed Top-K:** each partition can pick its local Top-K under the same comparator, then merge and pick the global Top-K. For pure Top-K selection on a fixed set, an element outside its partition's Top-K cannot be in the global Top-K (when the comparator defines a unique order), which cuts network transfer. Prerequisites are complete, non-duplicate partitioning, consistent K, and a stable global tie-breaker. If late events, updates, or deletes occur, dedicated state update and recovery mechanisms are needed.
 
-## 12. Kiểm chứng quy tắc sắp xếp
+## 12. Verifying Sorting Rules
 
-Kiểm thử comparator phải dùng những bản ghi **cố ý hòa ở nhiều trường**, không chỉ các giá trị hoàn toàn khác nhau.
+Testing a comparator must use records that **deliberately tie on multiple fields**, not just completely distinct values.
 
-| Phép thử | Dữ liệu đầu vào | Kết quả cần chứng minh |
+| Test case | Input data | Expected result |
 |---|---|---|
-| Khóa chính | priority 9 và 8, thời gian/số tiền ngược hướng | 9 trước 8 bất kể các trường sau |
-| Hòa ưu tiên | Cùng priority; eventTime 07:00 và 08:00 | 07:00 trước 08:00 |
-| Hòa ưu tiên và thời gian | Cùng priority/eventTime; 250 USD và 200 USD | 250 trước 200 |
-| Hòa ba trường | Cùng priority/time/amount; ID ORD-001 và ORD-002 | ORD-001 trước ORD-002 |
-| Khác nguồn | Cùng orderId nhưng sourceId khác | Không coi là cùng ID nếu hợp đồng dùng cặp khóa |
-| Phần tử đảo thứ tự đầu vào | Cùng tập nhưng thứ tự input ngẫu nhiên | Danh sách kết quả cuối bằng nhau nếu khóa phá hòa duy nhất |
-| Null | Timestamp thiếu ở nguồn cho phép thiếu | Theo `nullsLast` hoặc từ chối đúng hợp đồng |
-| Đơn vị số | `"100"` và `"9"` dạng chuỗi nguồn | So sau parse số, không so lexicographic |
-| Comparator contract | Các bộ ba bản ghi gần nhau | Không vi phạm dấu phản đối xứng và tính bắc cầu |
-| Top-K | So heap Top-K với sort toàn bộ rồi limit K | Cùng tập và thứ tự phần tử được chọn |
-| Chia partition | Sort ở nhiều worker rồi merge | Cùng thứ tự toàn cục như sort một lần |
-| Phân trang | Trang đầu kết thúc giữa các bản ghi hòa | Không bỏ/lặp phần tử với cursor đầy đủ và snapshot ổn định |
+| Primary key | priority 9 vs. 8, opposing times/amounts | 9 precedes 8 regardless of trailing fields |
+| Priority tie | Equal priority; eventTime 07:00 vs. 08:00 | 07:00 precedes 08:00 |
+| Priority and time tie | Equal priority/eventTime; 250 USD vs. 200 USD | 250 precedes 200 |
+| Three-field tie | Equal priority/time/amount; IDs ORD-001 vs. ORD-002 | ORD-001 precedes ORD-002 |
+| Different sources | Same `orderId` with different `sourceId` | Not treated as the same ID when contract uses the key pair |
+| Reversed input order | Same set with randomized input order | Final output lists match when tie-breaker is unique |
+| Nulls | Missing timestamp where permitted | Follows `nullsLast` or rejects per contract |
+| Numeric units | Source strings `"100"` and `"9"` | Compared after numeric parsing, not lexicographically |
+| Comparator contract | Triples of adjacent/close records | No violations of sign antisymmetry or transitivity |
+| Top-K | Compare heap Top-K against full sort + limit K | Exact same set and order of selected elements |
+| Partitioning | Sort across workers then merge | Same global order as a single-pass sort |
+| Pagination | First page ends in the middle of tied records | No skipped/duplicated items with full cursor and stable snapshot |
 
-Ví dụ kiểm thử Java cơ bản sử dụng các record ở mục 4:
+Basic Java verification example using the records from Section 4:
 
 ```java
 List<String> expected = List.of(
@@ -498,21 +498,21 @@ if (!OrderRanking.sortedCopy(reversedInput)
 }
 ```
 
-Với hệ thống thật, hãy thêm trường hợp ID trùng, dữ liệu thiếu, khóa thay đổi khi replay, timezone khác nhau, số tiền sát miền giới hạn, tải lớn và phép join/group sau sắp xếp. Khi chạy bằng nhiều worker, kiểm thử cả k-way merge và lựa chọn Top-K phân tán dưới các cách chia partition khác nhau.
+In production systems, add cases for duplicate IDs, missing data, keys changing across replays, differing timezones, boundary-adjacent amounts, high load, and post-sort joins/grouping. When running across multiple workers, test both k-way merge and distributed Top-K selection under different partitioning schemes.
 
-## 13. Checklist thiết kế comparator nhiều trường
+## 13. Multi-Field Comparator Design Checklist
 
-Trước khi đưa quy tắc sắp xếp vào pipeline, hãy tự trả lời:
+Before putting a sorting rule into a pipeline, answer these questions:
 
-1. **Thứ tự quan trọng của các trường** là gì và mỗi trường ASC hay DESC? Có ví dụ hòa tại từng cấp không?
-2. Các trường đã được **chuẩn hóa kiểu, đơn vị, tiền tệ và thời gian** chưa?
-3. Có cần thứ tự trình bày **duy nhất, tái lập** hay muốn giữ nhóm **đồng hạng** theo tiêu chí nghiệp vụ?
-4. Tie-breaker cuối có **ổn định và duy nhất trong phạm vi dữ liệu** không? Nếu có nhiều revision của một ID thì xử lý ra sao?
-5. Giá trị `null`, chuỗi rỗng, enum lạ và thời gian thiếu được xử lý thế nào?
-6. Comparator có nhất quán, bắc cầu, không phụ thuộc đồng hồ/random và không mutate dữ liệu không?
-7. Nên sort toàn bộ, chọn Top-K hay sort theo từng nhóm/cửa sổ để phù hợp bộ nhớ, độ trễ?
-8. Khi phân trang hoặc xử lý phân tán, có **snapshot/cut**, cursor đủ bộ khóa và một comparator version thống nhất không?
-9. Khi nguồn cập nhật hoặc có sự kiện đến muộn, người nhận cần **bản cập nhật/retraction** hay chỉ kết quả cuối?
-10. Đã kiểm thử bất biến theo thứ tự đầu vào, chia lô/partition, replay và các trường hợp hòa chưa?
+1. What is the **precedence order of fields** and is each ASC or DESC? Are there tie examples at every level?
+2. Have fields been **normalized for type, unit, currency, and time**?
+3. Is a **unique, reproducible** display order needed, or should **tied groups** be preserved under business criteria?
+4. Is the final tie-breaker **stable and unique within the dataset scope**? How are multiple revisions of an ID handled?
+5. How are `null` values, empty strings, unknown enums, and missing timestamps handled?
+6. Is the comparator consistent, transitive, independent of clocks/randomness, and free of data mutation?
+7. Should you full-sort, pick Top-K, or sort per group/window to fit memory and latency?
+8. When paginating or running distributed, are there a **snapshot/cut**, full-key cursor, and a unified comparator version?
+9. When the source updates or late events arrive, do consumers need **updates/retractions** or only final results?
+10. Have invariants been tested under input reordering, batch/partition splits, replays, and tie scenarios?
 
-**Kết luận:** sắp xếp nhiều trường là một **hợp đồng lựa chọn thứ tự**, không chỉ một lệnh gọi `sorted`. Hãy công bố rõ thứ tự ưu tiên của các trường, hướng so sánh, ý nghĩa dữ liệu và quy tắc phá hòa cuối bằng khóa ổn định. Khi kết hợp hợp đồng ấy với chuẩn hóa đầu vào, comparator đúng, snapshot phù hợp và kiểm thử các trường hợp hòa, pipeline sẽ tạo được thứ tự xác định cho báo cáo, phân trang, Top-K, xử lý batch và phân tán.
+**Conclusion:** multi-field sorting is an **ordering selection contract**, not just a `sorted` call. Explicitly publish field precedence, comparison direction, data semantics, and final tie-breaking with a stable key. Combining that contract with input normalization, a sound comparator, appropriate snapshots, and tie-scenario tests enables your pipeline to produce deterministic orders for reports, pagination, Top-K, batch, and distributed processing.

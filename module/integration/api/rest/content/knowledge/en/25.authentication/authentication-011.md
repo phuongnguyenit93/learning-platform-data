@@ -1,17 +1,17 @@
-# 401, WWW-Authenticate và lỗi token
+# 401, WWW-Authenticate, and Token Errors
 
-> **Chương:** Xác thực  
-> **Module:** `INTEGRATION_API_REST` — thiết kế REST API theo resource, URI và HTTP methods/status codes; thực hành OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring.
+> **Chapter:** Authentication  
+> **Module:** `INTEGRATION_API_REST` — designing REST APIs by resource, URI, and HTTP methods/status codes; practicing OpenAPI, authentication, authorization, error handling, and testing with Java/Spring.
 
-Với `GET /api/orders/42`, hãy phân biệt: **không có token** → `401` cùng Bearer challenge; **token không hợp lệ** → thường `401 invalid_token`; **token hợp lệ nhưng thiếu scope** → `403 insufficient_scope`. Nếu mọi tình huống đều bị trả một mã và một JSON message chung, client dễ refresh vô hạn hoặc hiểu sai quyền; nếu 401 thiếu `WWW-Authenticate`, API không tuân HTTP authentication.
+For `GET /api/orders/42`, distinguish: **no token** → `401` with a Bearer challenge; **invalid token** → typically `401 invalid_token`; **valid token lacking scope** → `403 insufficient_scope`. If every case returns the same status and generic JSON message, clients easily refresh in an endless loop or misdiagnose permissions; if `401` omits `WWW-Authenticate`, the API violates HTTP authentication semantics.
 
-Bài giải thích RFC 9110 (HTTP authentication), RFC 6750 (OAuth Bearer), RFC 9457 (Problem Details), cùng ví dụ **Spring Security 6 / Spring Boot 3**, OpenAPI, authz theo owner/tenant và kiểm thử. Hành vi cụ thể còn phụ thuộc gateway, filter chain và framework version.
+This lesson explains RFC 9110 (HTTP authentication), RFC 6750 (OAuth Bearer), RFC 9457 (Problem Details), plus examples in **Spring Security 6 / Spring Boot 3**, OpenAPI, owner/tenant authorization, and testing. Exact runtime behavior depends on your gateway, filter chain, and framework version.
 
-**Mục tiêu:** phân biệt 400/401/403/404; đọc/tạo `WWW-Authenticate` đúng, không lộ token; kiểm tra JWT/opaque credential, cấu hình security entry point, xử lý retry/refresh và viết contract/security tests.
+**Objectives:** distinguish 400/401/403/404; read/emit `WWW-Authenticate` properly without leaking tokens; validate JWT/opaque credentials, configure security entry points, handle retries/refreshes, and write contract/security tests.
 
-## 1. HTTP 401: yêu cầu credential hợp lệ
+## 1. HTTP 401: Requiring Valid Credentials
 
-`401 Unauthorized` nghĩa là request tới tài nguyên bảo vệ **không có authentication credential hợp lệ**, mặc dù tên status dễ gây nhầm với authorization. Theo HTTP authentication, phản hồi 401 **phải chứa ít nhất một `WWW-Authenticate` challenge**:
+`401 Unauthorized` means the request to a protected resource **lacks valid authentication credentials**, even though the status name sounds like authorization. Under HTTP authentication rules, a 401 response **must include at least one `WWW-Authenticate` challenge**:
 
 ```http
 GET /api/orders/42 HTTP/1.1
@@ -22,29 +22,29 @@ WWW-Authenticate: Bearer realm="orders-api"
 Cache-Control: no-store
 ```
 
-| Trường hợp | Status thông dụng | Lý do |
+| Case | Common Status | Reason |
 | --- | --- | --- |
-| Không Bearer token trên protected route | **401** + challenge | Thiếu credential. |
-| Token hết hạn/sai chữ ký/issuer/audience | **401** `invalid_token` | Credential không được chấp nhận. |
-| Token hợp lệ thiếu scope | **403** `insufficient_scope` | Authorization thất bại. |
-| Có scope nhưng order khác tenant | **403/404** | Object-level authorization; 404 để che tài nguyên. |
-| Resource không tồn tại | **404** | Không tìm thấy. |
-| JSON sai, media type sai hoặc DB outage | **400/415/5xx** phù hợp | Không phải mọi lỗi đều do authentication. |
+| No Bearer token on protected route | **401** + challenge | Missing credential. |
+| Expired token/invalid signature/wrong issuer/audience | **401** `invalid_token` | Credential rejected. |
+| Valid token missing scope | **403** `insufficient_scope` | Authorization failed. |
+| Sufficient scope, order belongs to another tenant | **403/404** | Object-level authorization; 404 to hide existence. |
+| Resource does not exist | **404** | Not found. |
+| Bad JSON, wrong media type, or DB outage | Appropriate **400/415/5xx** | Not every failure is an authentication failure. |
 
-Không trả 401 chỉ vì public endpoint thiếu token. Nếu cố ý dùng 404 để che đơn thuộc user khác, body/cache/timing cũng không nên tiết lộ sự tồn tại của đơn.
+Never return 401 simply because a public endpoint has no token. When intentionally returning 404 to hide another user's order, body, cache headers, and timing must not leak its existence either.
 
-## 2. WWW-Authenticate: nội dung Bearer challenge
+## 2. `WWW-Authenticate`: Anatomy of a Bearer Challenge
 
-`WWW-Authenticate` là **HTTP response header**, không phải JSON error. Bearer challenge có thể chứa:
+`WWW-Authenticate` is an **HTTP response header**, not a JSON error. A Bearer challenge may contain:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
 | `Bearer` | Authentication scheme. |
-| `realm` | Tên vùng bảo vệ, ví dụ `orders-api`. |
-| `error` | Mã chuẩn như `invalid_token`, `insufficient_scope`. |
-| `error_description` | Mô tả ngắn, tùy chọn, không chứa dữ liệu nhạy cảm. |
-| `error_uri` | URI tài liệu lỗi, nếu dùng nên là HTTPS đáng tin. |
-| `scope` | Scope cần thiết khi thiếu quyền, chỉ công bố khi an toàn. |
+| `realm` | Protection space name, e.g., `orders-api`. |
+| `error` | Standard code such as `invalid_token`, `insufficient_scope`. |
+| `error_description` | Short optional description containing no sensitive data. |
+| `error_uri` | Error documentation URI; if used, prefer trusted HTTPS. |
+| `scope` | Required scope when permissions are missing, disclosed only when safe. |
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -56,50 +56,50 @@ HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer realm="orders-api", error="insufficient_scope", scope="orders.read"
 ```
 
-Khi client **hoàn toàn chưa gửi credential**, RFC 6750 khuyên không thêm `error`: `WWW-Authenticate: Bearer realm="orders-api"` là đủ. Với các giá trị động, phải escape/serialize HTTP auth-params đúng chuẩn; **không nối raw exception hoặc dữ liệu request** thành header. Không lộ token, user khác, key hoặc stack trace trong challenge.
+When the client **sent no credential at all**, RFC 6750 recommends omitting `error`: `WWW-Authenticate: Bearer realm="orders-api"` is sufficient. For any dynamic values, properly escape/serialize HTTP auth-params; **never concatenate raw exceptions or request data** into headers. Never leak tokens, other users, keys, or stack traces in challenges.
 
-Nếu API hỗ trợ nhiều schemes, 401 có thể có nhiều challenges. `407 Proxy Authentication Required` và `Proxy-Authenticate` dành cho proxy, không thay 401/`WWW-Authenticate` của API.
+If an API supports multiple schemes, 401 can return multiple challenges. `407 Proxy Authentication Required` and `Proxy-Authenticate` belong to proxies and do not replace an API's 401/`WWW-Authenticate`.
 
-## 3. RFC 6750: invalid_request, invalid_token và insufficient_scope
+## 3. RFC 6750: `invalid_request`, `invalid_token`, and `insufficient_scope`
 
-| Mã `error` | HTTP thường được khuyến nghị | Tình huống |
+| `error` Code | Typically Recommended HTTP Status | Situation |
 | --- | --- | --- |
-| `invalid_request` | **400** | Yêu cầu truyền token sai cách/malformed; dùng nhiều phương thức truyền credential hoặc input auth trùng. |
-| `invalid_token` | **401** | Token expired, revoked, malformed hoặc không hợp lệ cho API. |
-| `insufficient_scope` | **403** | Token được chấp nhận nhưng thiếu scope cần thiết. |
+| `invalid_request` | **400** | Token transmitted improperly/malformed; multiple credential methods or duplicate auth parameters used. |
+| `invalid_token` | **401** | Token expired, revoked, malformed, or invalid for the API. |
+| `insufficient_scope` | **403** | Token accepted, but lacks the required scope. |
 
-Đây là các mã lỗi của **Bearer protocol**, không đồng nghĩa những `code` do API tự định nghĩa trong Problem Details. Chi tiết có thể phụ thuộc tình huống và Spring Security configuration; kiểm thử runtime thay vì suy rằng mọi chuỗi `Bearer ...` sai đều phát đúng một exception.
+These are **Bearer protocol** error codes, distinct from custom API `code` fields in Problem Details. Exact details depend on the scenario and Spring Security config; test at runtime rather than assuming every malformed `Bearer ...` string throws the exact same exception.
 
-Token nên truyền qua `Authorization: Bearer <access-token>`. Tránh `?access_token=...` vì URL thường được ghi vào lịch sử trình duyệt, logs, cache và referrers. Một chính sách hiện đại nên cho phép **chỉ header** nếu không có yêu cầu đặc biệt.
+Transmit tokens via `Authorization: Bearer <access-token>`. Avoid `?access_token=...` because URLs enter browser history, logs, caches, and referrers. A modern policy should allow **header-only** unless a special requirement dictates otherwise.
 
-Token có `orders.read` mà cố đọc order khác owner là **object-level authorization failure**: có thể 403/404 theo disclosure policy, **không tự động gọi là `insufficient_scope`** hoặc tiết lộ scope nội bộ.
+A token holding `orders.read` attempting to read another owner's order is an **object-level authorization failure**: return 403/404 per your disclosure policy, **not `insufficient_scope`** or internal scope names.
 
-## 4. Decision tree cho REST API dùng Bearer
+## 4. Decision Tree for a Bearer-Authenticated REST API
 
 ```mermaid
 flowchart TD
-    A["Request tới /api/orders/{id}"] --> B{"Route yêu cầu AuthN?"}
-    B -- "Không" --> P["Chính sách public endpoint"]
-    B -- "Có" --> C{"Có credential Bearer?"}
-    C -- "Không" --> D["401 + Bearer challenge<br/>không cần error"]
-    C -- "Có" --> E{"Cách truyền token hợp lệ?"}
-    E -- "Không" --> F["400 invalid_request<br/>theo RFC 6750"]
-    E -- "Có" --> G{"Token hợp lệ cho Orders API?"}
-    G -- "Không" --> H["401 invalid_token"]
-    G -- "Có" --> I{"Đủ scope?"}
-    I -- "Không" --> J["403 insufficient_scope"]
-    I -- "Có" --> K{"Đúng tenant/owner?"}
-    K -- "Không" --> L["403 hoặc 404<br/>theo disclosure policy"]
-    K -- "Có" --> M["Controller / service / DB"]
+    A["Request to /api/orders/{id}"] --> B{"Route requires AuthN?"}
+    B -- "No" --> P["Public endpoint policy"]
+    B -- "Yes" --> C{"Bearer credential present?"}
+    C -- "No" --> D["401 + Bearer challenge<br/>no error needed"]
+    C -- "Yes" --> E{"Token transmission valid?"}
+    E -- "No" --> F["400 invalid_request<br/>per RFC 6750"]
+    E -- "Yes" --> G{"Token valid for Orders API?"}
+    G -- "No" --> H["401 invalid_token"]
+    G -- "Yes" --> I{"Sufficient scope?"}
+    I -- "No" --> J["403 insufficient_scope"]
+    I -- "Yes" --> K{"Right tenant/owner?"}
+    K -- "No" --> L["403 or 404<br/>per disclosure policy"]
+    K -- "Yes" --> M["Controller / service / DB"]
 ```
 
-Sơ đồ là **logic quyết định**, không phải thứ tự tuyệt đối của mọi middleware. Một gateway có thể trả lỗi TLS hoặc 413 trước resource server; Spring Security filter có thể trả 401 trước khi Spring MVC parse JSON. Nếu API xác thực Bearer ở gateway rồi đưa principal vào backend, phải xác minh trust boundary và ngăn client giả mạo forwarded identity.
+This diagram shows **decision logic**, not the rigid physical ordering of all middleware. A gateway may reject TLS or return 413 before the resource server; a Spring Security filter may return 401 before Spring MVC parses JSON. If Bearer tokens are validated at the gateway and identity is forwarded to the backend, verify the trust boundary and prevent clients from spoofing forwarded identity.
 
-**Chủ thể và quyền phải nhất quán:** kiểm tra OAuth scope ở method/filter là coarse-grained; service/repository vẫn cần kiểm tra owner/tenant cho từng `orderId` (BOLA/IDOR).
+**Subject and permissions must align:** checking OAuth scopes in filters/methods is coarse-grained; the service/repository still must check owner/tenant for each `orderId` (BOLA/IDOR).
 
-## 5. JWT, opaque token và lỗi credential
+## 5. JWTs, Opaque Tokens, and Credential Errors
 
-JWT payload minh họa:
+Illustrative JWT payload:
 
 ```json
 {"iss":"https://id.example.test/realms/shop",
@@ -108,33 +108,33 @@ JWT payload minh họa:
  "scope":"orders.read orders.create"}
 ```
 
-Decode claims **không phải verify**. Resource server kiểm tra: **signature + thuật toán được tin cậy**, `iss`, `aud=orders-api`, `exp`/`nbf` (với clock skew có giới hạn), loại access token đúng, scope/subject. Token chữ ký đúng nhưng `aud=billing-api` vẫn **401 invalid_token**, không phải 403. Đừng cho JWT header ép dùng `alg=none` hoặc key do nguồn không tin cậy cung cấp.
+Decoding claims **is not verification**. The resource server verifies: **signature + trusted algorithm**, `iss`, `aud=orders-api`, `exp`/`nbf` (with bounded clock skew), valid access-token type, and scope/subject. A validly signed token with `aud=billing-api` is still **401 invalid_token**, not 403. Never let a JWT header force `alg=none` or untrusted key sources.
 
-Cần kế hoạch **JWK/key rotation**, access-token TTL, bảo vệ bearer token trước logs/XSS. JWT tự chứa không tự bị revoke ngay khi user logout; nếu yêu cầu thu hồi tức thì cần cơ chế bổ sung.
+Plan for **JWK/key rotation**, access-token TTLs, and protecting bearer tokens from logs/XSS. Self-contained JWTs are not automatically revoked on user logout; if instant revocation is required, add a complementary mechanism.
 
-**Opaque token:** API thường gọi trusted introspection endpoint để xác minh `active`, audience/scope và các thuộc tính được công bố. Inactive → 401 nếu phù hợp. Sự cố mạng/JWK/introspection là lỗi vận hành: phải **fail closed**, đo riêng và không tự xem mọi outage là “token client sai”.
+**Opaque tokens:** the API typically calls a trusted introspection endpoint to check `active`, audience/scope, and published attributes. Inactive → 401 when appropriate. Network/JWK/introspection failures are operational outages: **fail closed**, track them separately, and never classify every outage as "client sent a bad token."
 
-**OIDC ID token không thay access token:** ID token thường dành cho client/RP và có `aud` của client; đưa nó vào resource server khác audience phải bị từ chối. Với nhiều issuer, không dùng `sub` đơn lẻ làm ID toàn cục nếu có thể trùng; kết hợp issuer/subject hoặc mapping tin cậy.
+**OIDC ID tokens do not replace access tokens:** ID tokens are meant for the client/RP and carry the client's `aud`; presenting one to a resource server expecting another audience must be rejected. Across multiple issuers, do not use `sub` alone as a global ID if collisions are possible; use `(issuer, subject)` or a trusted mapping.
 
-## 6. Spring Security: 401 phát sinh ở filter chain
+## 6. Spring Security: 401 Originates in the Filter Chain
 
-Với Spring Security 6, request Bearer đi qua một security filter (thường là `BearerTokenAuthenticationFilter`) và authentication provider/decoder. Khi chưa xác thực, `AuthenticationEntryPoint` quyết định cách bắt đầu authentication; khi đã xác thực nhưng thiếu quyền, `AccessDeniedHandler` xử lý từ chối truy cập.
+In Spring Security 6, Bearer requests pass through a security filter (typically `BearerTokenAuthenticationFilter`) and an authentication provider/decoder. When unauthenticated, `AuthenticationEntryPoint` commences authentication; when authenticated yet unauthorized, `AccessDeniedHandler` handles access denial.
 
 ```mermaid
 flowchart LR
     A["HTTP request"] --> B["SecurityFilterChain"]
     B --> C["BearerTokenAuthenticationFilter"]
     C --> D{"AuthN?"}
-    D -- "FAIL" --> E["BearerTokenAuthenticationEntryPoint<br/>401/challenge hoặc error phù hợp"]
+    D -- "FAIL" --> E["BearerTokenAuthenticationEntryPoint<br/>401/challenge or appropriate error"]
     D -- "PASS" --> F["AuthorizationFilter / method security"]
     F --> G{"AuthZ?"}
-    G -- "FAIL" --> H["BearerTokenAccessDeniedHandler<br/>403 khi thiếu quyền"]
+    G -- "FAIL" --> H["BearerTokenAccessDeniedHandler<br/>403 when lacking permission"]
     G -- "PASS" --> I["Spring MVC controller / service"]
 ```
 
-**`@RestControllerAdvice` không phải chỗ duy nhất xử lý 401/403.** Security exceptions thường được xử lý trong servlet filter chain **trước khi request đến controller**; một `@ExceptionHandler(AuthenticationException.class)` trong MVC không bảo đảm bắt được chúng. Cấu hình error contract tại **security entry point/denied handler** hoặc gateway, không chỉ tại `@ControllerAdvice`.
+**`@RestControllerAdvice` is not the sole handler for 401/403.** Security exceptions are usually handled inside the servlet filter chain **before reaching the controller**; an MVC `@ExceptionHandler(AuthenticationException.class)` is not guaranteed to intercept them. Configure your error contract in the **security entry point/denied handler** or gateway, not solely in `@ControllerAdvice`.
 
-### Resource server config tham khảo
+### Reference Resource Server Configuration
 
 ```yaml
 spring:
@@ -160,8 +160,8 @@ class ApiSecurityConfig {
     @Bean
     SecurityFilterChain apiFilterChain(HttpSecurity http) throws Exception {
         http
-            // Chỉ dùng khi API stateless Bearer header; không dùng
-            // cookie/session tự gửi làm authentication cho thao tác ghi.
+            // Only for stateless Bearer-header APIs; do not use
+            // auto-sent cookies/sessions to authenticate write operations.
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -176,11 +176,11 @@ class ApiSecurityConfig {
 }
 ```
 
-Cần dependency Web, Security và OAuth2 Resource Server/JWT. `issuer-uri` thường bật các xác minh mặc định như signature/issuer/time; **không mặc nhiên đảm bảo audience theo chính sách Orders API ở mọi phiên bản/cấu hình**. Bổ sung audience validator, rồi chạy tests sai `aud`. Không nên sao chép `csrf.disable()` vào ứng dụng dùng session cookie; khi browser tự gửi credential, cần CSRF defense.
+Requires Web, Security, and OAuth2 Resource Server/JWT dependencies. `issuer-uri` typically enables default checks like signature/issuer/timestamps, **but does not automatically enforce Orders API's audience policy across all versions/configs**. Add an audience validator and run tests with wrong `aud`. Never copy `csrf.disable()` into session-cookie apps; when browsers auto-send credentials, CSRF defenses are required.
 
-### Bổ sung audience validation có chủ đích
+### Explicitly Adding Audience Validation
 
-Một cách minh họa với Spring Security 6:
+An illustrative way in Spring Security 6:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -211,11 +211,11 @@ JwtDecoder ordersJwtDecoder() {
 }
 ```
 
-Đây là skeleton bean; đặt trong class `@Configuration` của ứng dụng, externalize `issuer/audience`, quản lý thuật toán/JWK trust và test decoder thật. Nếu đã cung cấp `JwtDecoder` bean, kiểm tra nó **thực sự được filter chain dùng**. Đừng vô tình thay validator mặc định bằng audience-only validator, bỏ qua issuer/expiry.
+This is a bean skeleton; place it in a `@Configuration` class, externalize `issuer/audience`, govern algorithms/JWK trust, and test the real decoder. Once you declare a `JwtDecoder` bean, verify the filter chain **actually uses it**. Never accidentally replace default validators with an audience-only validator that skips issuer/expiry.
 
-## 7. Scope denial và quyền trên resource
+## 7. Scope Denial and Per-Resource Permissions
 
-Với JWT đã xác minh, Spring có thể ánh xạ claim `scope` thành authorities dạng `SCOPE_orders.read` nếu converter được cấu hình tương ứng.
+For a verified JWT, Spring maps the `scope` claim to authorities like `SCOPE_orders.read` when configured accordingly.
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -243,7 +243,7 @@ class OrdersController {
 }
 ```
 
-Nếu token hợp lệ mà không có `SCOPE_orders.read`, method-security authorization có thể phát **403**; với Bearer semantics, framework có thể gắn `insufficient_scope` challenge thích hợp. Sau khi scope đạt, service vẫn phải truy vấn theo **owner/tenant đã xác minh**:
+If a valid token lacks `SCOPE_orders.read`, method-security authorization emits **403**; under Bearer semantics, the framework can attach an `insufficient_scope` challenge. Once scope passes, the service must still query by **verified owner/tenant**:
 
 ```java
 record OrderView(long id, String status) {}
@@ -270,24 +270,24 @@ class OrderService {
 }
 ```
 
-Ví dụ ownership đơn giản; nếu nhiều issuer hoặc nhiều tenant, identity mapping phải cân nhắc **(issuer, subject)** và tenant/assignment từ nguồn tin cậy. Không dùng `X-User-Id`, `ownerId` trong body/query hay header tự khai để cấp quyền. Lỗi thiếu scope và lỗi order không thuộc quyền cần được phân loại tách biệt.
+Simple ownership example; with multiple issuers or tenants, identity mapping must consider **(issuer, subject)** and trusted tenant/assignment data. Never use `X-User-Id`, `ownerId` from body/query, or self-declared headers to grant permissions. Keep missing-scope errors distinct from unauthorized-order errors.
 
-## 8. Spring entry point, denied handler và Problem Details
+## 8. Spring Entry Point, Denied Handler, and Problem Details
 
-Spring Security có các thành phần chuyên trách: `BearerTokenAuthenticationEntryPoint` cho authentication failure, `BearerTokenAccessDeniedHandler` cho authorization denial, `BearerTokenResolver` lấy token từ request, `JwtDecoder` hoặc `OpaqueTokenIntrospector` xác minh credential. **Ưu tiên default handlers** đã tạo status/challenge hợp lệ.
+Spring Security provides dedicated components: `BearerTokenAuthenticationEntryPoint` for authentication failures, `BearerTokenAccessDeniedHandler` for authorization denials, `BearerTokenResolver` to extract tokens, and `JwtDecoder` or `OpaqueTokenIntrospector` to verify credentials. **Prefer the default handlers**, which already produce compliant statuses and challenges.
 
 ```java
 import org.springframework.security.oauth2.server.resource.web.*;
 import org.springframework.security.config.Customizer;
 
-// Trong SecurityFilterChain:
+// Inside SecurityFilterChain:
 http.oauth2ResourceServer(oauth -> oauth
     .authenticationEntryPoint(new BearerTokenAuthenticationEntryPoint())
     .accessDeniedHandler(new BearerTokenAccessDeniedHandler())
     .jwt(Customizer.withDefaults()));
 ```
 
-Nếu API muốn JSON lỗi, `ProblemDetail` có thể là **phần bổ sung**, không thay `WWW-Authenticate`:
+If the API wants JSON errors, `ProblemDetail` can be an **addition**, not a replacement for `WWW-Authenticate`:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -300,9 +300,9 @@ Cache-Control: no-store
  "code":"INVALID_ACCESS_TOKEN"}
 ```
 
-`invalid_token` là mã lỗi Bearer chuẩn trong header; `INVALID_ACCESS_TOKEN` là extension code của API. Không trả chữ ký lỗi, token, JWK, subject hay nguyên chuỗi exception cho caller.
+`invalid_token` is the standard Bearer error in the header; `INVALID_ACCESS_TOKEN` is the API's extension code. Never return signature failure details, tokens, JWKs, subjects, or raw exception strings to callers.
 
-Ví dụ custom entry point **ủy quyền trước cho handler chuẩn** và chỉ bổ sung body khi phù hợp:
+Example custom entry point **delegating to the standard handler first** and appending a body only when appropriate:
 
 ```java
 import jakarta.servlet.*;
@@ -319,12 +319,12 @@ final class SafeBearerEntryPoint implements AuthenticationEntryPoint {
     @Override
     public void commence(HttpServletRequest req, HttpServletResponse res,
             AuthenticationException ex) throws IOException, ServletException {
-        delegate.commence(req, res, ex); // giữ status và WWW-Authenticate
+        delegate.commence(req, res, ex); // preserves status and WWW-Authenticate
         res.setHeader("Cache-Control", "no-store");
         if (res.isCommitted() || res.getStatus() != 401) return;
 
-        // Chỉ là heuristic minh họa: production cần HTTP Accept
-        // negotiation đầy đủ và JSON serializer tin cậy.
+        // Illustrative heuristic only: production needs full HTTP Accept
+        // negotiation and a trusted JSON serializer.
         String accept = req.getHeader("Accept");
         if (accept != null && !accept.contains("*/*")
                 && !accept.contains("application/problem+json")) return;
@@ -338,60 +338,60 @@ final class SafeBearerEntryPoint implements AuthenticationEntryPoint {
 }
 ```
 
-Wrapper dùng `AUTHENTICATION_REQUIRED` chung cho cả thiếu/không hợp lệ credential; nếu muốn phân loại riêng, dựa trên lỗi chuẩn đã xác minh chứ không parse exception text. Nó **không xử lý đủ** media ranges/`q=0`; production cần content negotiation chuẩn. Khi client loại trừ JSON, 401 **chỉ có challenge và không body** vẫn phù hợp. Có thể cấu hình entry point riêng ở `oauth2ResourceServer(...)`; với 403, bọc `BearerTokenAccessDeniedHandler` tương tự nhưng phải giữ nguyên `insufficient_scope` và chính sách không tiết lộ quyền. Không biến `invalid_request` status 400 thành 401 khi thêm JSON.
+The wrapper uses a generic `AUTHENTICATION_REQUIRED` for both missing and invalid credentials; to classify them separately, inspect verified standard errors rather than parsing exception text. It **does not fully handle** media ranges/`q=0`; production requires proper content negotiation. When the client excludes JSON, a 401 **with only the challenge and no body** remains valid. You can register a custom entry point in `oauth2ResourceServer(...)`; for 403, wrap `BearerTokenAccessDeniedHandler` similarly while preserving `insufficient_scope` and non-disclosure policies. Never turn `invalid_request` status 400 into 401 when adding JSON.
 
-## 9. Lỗi trong security filter khác lỗi trong controller
+## 9. Security Filter Errors vs. Controller Errors
 
-Spring MVC `@RestControllerAdvice` phù hợp cho `HttpMessageNotReadableException`, `MethodArgumentNotValidException` và lỗi domain **sau khi request vào MVC**. Còn 401/403 thường được xử lý ở security filters/`ExceptionTranslationFilter` và các entry point/denied handler.
+Spring MVC `@RestControllerAdvice` fits `HttpMessageNotReadableException`, `MethodArgumentNotValidException`, and domain errors **after the request enters MVC**. In contrast, 401/403 are typically handled in security filters/`ExceptionTranslationFilter` and entry points/denied handlers.
 
-| Vấn đề | Nơi xử lý chủ yếu | Mã điển hình |
+| Issue | Primary Handling Layer | Typical Status |
 | --- | --- | --- |
-| Không có access token | Security entry point | 401 + `WWW-Authenticate` |
-| Token invalid/expired/audience mismatch | Bearer authentication/decoder | 401 + `invalid_token` |
-| Malformed cách truyền Bearer | Token resolver/entry point | 400 `invalid_request` khi phù hợp |
-| Token hợp lệ thiếu authority | Access denied handler | 403; có thể `insufficient_scope` |
-| Authenticated user đọc order khác quyền | Method/service/resource authorization | 403 hoặc 404 theo policy |
-| JSON malformed, đã qua authentication | MVC message converter | 400 |
-| Content-Type không hỗ trợ | MVC mapping/converter | 415 |
-| Service/DB không khả dụng | Infrastructure/domain handler | 5xx phù hợp |
+| Missing access token | Security entry point | 401 + `WWW-Authenticate` |
+| Invalid/expired/wrong-audience token | Bearer authentication/decoder | 401 + `invalid_token` |
+| Malformed Bearer transmission | Token resolver/entry point | 400 `invalid_request` when applicable |
+| Valid token lacking authority | Access denied handler | 403; optionally `insufficient_scope` |
+| Authenticated user reading unauthorized order | Method/service/resource authorization | 403 or 404 per policy |
+| Malformed JSON after authentication | MVC message converter | 400 |
+| Unsupported Content-Type | MVC mapping/converter | 415 |
+| Service/DB unavailable | Infrastructure/domain handler | Appropriate 5xx |
 
-Một request đồng thời có token invalid và body JSON hỏng có thể bị security filter từ chối trước khi Jackson đọc body. **Không lập hợp đồng cam kết ưu tiên JSON 400 trước Bearer 401** cho mọi request. Ngược lại, cần tránh thiết kế lộ thông tin body/resource cho unauthenticated caller.
+A request having both an invalid token and malformed JSON will normally be rejected by the security filter before Jackson reads the body. **Never write a contract promising JSON 400 ahead of Bearer 401** for all requests. Conversely, avoid exposing body/resource details to unauthenticated callers.
 
-**Không thay lỗi thiếu token bằng redirect HTML login page** trong REST API Bearer-only nếu client kỳ vọng 401/challenge; cần tách filter chain hoặc cấu hình phù hợp khi một ứng dụng đồng thời phục vụ browser login form.
+**Never replace missing-token errors with an HTML login redirect** on a Bearer-only REST API expecting 401/challenge; separate filter chains or configure entry points explicitly when one app serves both APIs and browser login forms.
 
-## 10. Client: refresh, retry và xử lý phản hồi
+## 10. Client: Refresh, Retries, and Response Handling
 
-| HTTP/challenge | Hành động client |
+| HTTP/Challenge | Client Action |
 | --- | --- |
-| 401 không credential | Đi qua luồng lấy credential nếu có quyền. |
-| 401 `invalid_token` | Có thể refresh **một lần** đúng flow, nếu thất bại yêu cầu đăng nhập lại. |
-| 400 `invalid_request` | Sửa định dạng/gửi token; refresh không sửa malformed request. |
-| 403 `insufficient_scope` | Không refresh vô hạn; cần quyền/consent hợp lệ. |
-| 403/404 theo owner/tenant | Không tự enumerate ID; thông báo theo policy. |
-| 429/503, timeout | Retry có backoff và kiểm soát idempotency; không tạo trùng POST. |
+| 401 without error | Run credential-acquisition flow if authorized. |
+| 401 `invalid_token` | May refresh **once** via proper flow; if that fails, require re-login. |
+| 400 `invalid_request` | Fix token formatting/transmission; refreshing will not fix a malformed request. |
+| 403 `insufficient_scope` | Do not refresh indefinitely; requires proper permissions/consent. |
+| 403/404 by owner/tenant | Do not enumerate IDs; surface per policy. |
+| 429/503, timeout | Retry with backoff and idempotency controls; never duplicate POSTs. |
 
-Khi 20 request đồng thời nhận 401, dùng **single-flight refresh**: chỉ một refresh chạy, các request còn lại đợi kết quả, retry có giới hạn. Refresh token thuộc authorization server/token endpoint, **không gửi tới resource server**. Với POST/PUT/PATCH, chỉ retry nếu operation an toàn/idempotent hoặc được bảo vệ bằng `Idempotency-Key`/state reconciliation.
+When 20 concurrent requests get 401, use **single-flight refresh**: one refresh runs while the others wait on its outcome, with bounded retries. Refresh tokens belong to the authorization server/token endpoint and are **never sent to the resource server**. For POST/PUT/PATCH, retry only if the operation is safe/idempotent or guarded by `Idempotency-Key`/state reconciliation.
 
-Một số 401 không thể chữa bằng refresh (issuer/audience cấu hình sai, tài khoản bị khóa, client nhận sai loại token). Phân loại trong telemetry, không lặp vô hạn.
+Some 401s cannot be resolved by refreshing (misconfigured issuer/audience, locked account, wrong token type received by client). Categorize these in telemetry instead of looping forever.
 
-## 11. Bảo mật challenge, error body và quan sát
+## 11. Securing Challenges, Error Bodies, and Observability
 
-| Bề mặt | Kiểm soát |
+| Surface | Control |
 | --- | --- |
-| `WWW-Authenticate` / `error_description` | Mã chuẩn chung; không phản chiếu token, lỗi chữ ký chi tiết hoặc khóa ký. |
-| Problem Details | `type`/`code` ổn định, không raw claims, user PII, SQL hay stack trace. |
-| Logs, tracing | Redact `Authorization`, cookie, query chứa token; giữ route template và trace ID an toàn. |
-| CDN/shared cache | `Cache-Control: no-store/private` theo policy; không cache data order giữa users. |
-| Network | HTTPS với certificate validation, TLS/mTLS qua các hop cần bảo vệ. |
-| Browser | CORS không phải authentication; CSRF policy theo cookie/session, phòng XSS/token theft. |
+| `WWW-Authenticate` / `error_description` | Generic standard codes; never echo tokens, detailed signature errors, or signing keys. |
+| Problem Details | Stable `type`/`code`, no raw claims, user PII, SQL, or stack traces. |
+| Logs, tracing | Redact `Authorization`, cookies, token queries; retain safe route templates and trace IDs. |
+| CDN/shared cache | `Cache-Control: no-store/private` per policy; never cache order data across users. |
+| Network | HTTPS with certificate validation, TLS/mTLS across hops requiring protection. |
+| Browser | CORS is not authentication; CSRF policy matches cookies/sessions; prevent XSS/token theft. |
 
-Giám sát `auth_failures_total{route,code,status}`, tỷ lệ invalid token/scope errors sau deploy. **Không** đưa `sub`, token hoặc email vào metric labels (PII và cardinality cao). Có thể phân loại signature/issuer/audience/expiry **ở nội bộ đã redact**, nhưng chỉ gửi thông báo lỗi tổng quát cho caller.
+Monitor `auth_failures_total{route,code,status}`, invalid-token rates, and scope-error spikes after deploys. **Never** place `sub`, tokens, or emails in metric labels (PII and high cardinality). You may classify signature/issuer/audience/expiry **in redacted internal telemetry**, while returning only generic errors to callers.
 
-TLS bảo vệ một kết nối, không trao quyền theo order. Với ingress termination, cần kiểm soát trusted proxies và forwarded identity/headers, không tin header user tự khai.
+TLS protects one connection, not per-order permissions. With ingress termination, enforce trusted proxies and normalized forwarded identity/headers—never trust user-supplied headers.
 
-## 12. OpenAPI 3.1: Bearer challenge và error contract
+## 12. OpenAPI 3.1: Bearer Challenge and Error Contract
 
-OpenAPI phải biểu diễn auth scheme ở `components.securitySchemes`, không đặt `Authorization` thành business header parameter.
+OpenAPI must define auth schemes in `components.securitySchemes`, not declare `Authorization` as a business header parameter.
 
 ```yaml
 openapi: 3.1.0
@@ -462,26 +462,26 @@ components:
         code: { type: string }
 ```
 
-**Lưu ý contract:** ví dụ `401` có `application/problem+json` nhưng nếu client gửi `Accept` loại trừ JSON, runtime có thể chỉ trả 401/challenge không body. Tài liệu nên mô tả body tùy điều kiện hoặc chính sách negotiation của API. `bearerFormat: JWT` chỉ là hint, không bật validation. Nếu cần mô tả OAuth 2.0 **scopes** trong OpenAPI, dùng `type: oauth2` với flows/scopes đúng client type; `type: http, scheme: bearer` không có danh sách scope trong `security` array.
+**Contract note:** the `401` example includes `application/problem+json`, yet if a client sends an `Accept` header excluding JSON, the runtime may return 401/challenge with no body. Document conditional bodies or the API's negotiation policy. `bearerFormat: JWT` is only a hint, not validation. To document OAuth 2.0 **scopes** in OpenAPI, use `type: oauth2` with flows/scopes matching the client type; `type: http, scheme: bearer` does not take a scope list in the `security` array.
 
-## 13. Kiểm thử 401 và Bearer challenge
+## 13. Testing 401 and Bearer Challenges
 
-Security tests phải xác minh **status, challenge và không có side effect**, không chỉ JSON body.
+Security tests must verify **status, challenge, and zero side effects**, not only JSON bodies.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected |
 | --- | --- |
-| Không Authorization | 401 + `WWW-Authenticate: Bearer`; không có token value. |
-| Bearer malformed | 400 `invalid_request` khi đúng loại lỗi theo runtime/RFC; test tình huống cụ thể. |
-| JWT expired/invalid signature/issuer/audience | 401 `invalid_token`, controller/service không chạy. |
-| Opaque token inactive | 401 sau introspection. |
-| Token hợp lệ thiếu `orders.read` | 403, có thể `insufficient_scope` challenge. |
-| Đủ scope, order của tenant khác | 403/404 theo policy, không lộ owner. |
-| Đủ scope và đúng owner | 200, body đúng contract. |
-| Token trong header giả `X-User-Id`, error/logs | Không đổi principal, không echo secrets. |
-| `Accept: text/plain` | Challenge vẫn đúng, không ép JSON trái negotiation. |
-| JWK/introspection outage | Fail closed, telemetry phân biệt sự cố, không cho 200. |
+| No `Authorization` | 401 + `WWW-Authenticate: Bearer`; no token value echoed. |
+| Malformed Bearer | 400 `invalid_request` for the matching error type per runtime/RFC; test exact case. |
+| Expired/invalid-signature/wrong-issuer/audience JWT | 401 `invalid_token`, controller/service not invoked. |
+| Inactive opaque token | 401 after introspection. |
+| Valid token missing `orders.read` | 403, optionally `insufficient_scope` challenge. |
+| Sufficient scope, order belongs to another tenant | 403/404 per policy, no owner disclosure. |
+| Sufficient scope and matching owner | 200, body matches contract. |
+| Spoofed `X-User-Id` header, tokens in errors/logs | Principal unchanged, secrets never echoed. |
+| `Accept: text/plain` | Challenge still accurate; do not force JSON against negotiation. |
+| JWK/introspection outage | Fail closed, telemetry distinguishes outage, never 200. |
 
-MockMvc test skeleton (Spring Security Test, service mock, method security đúng cấu hình):
+MockMvc test skeleton (Spring Security Test, mocked service, method security enabled):
 
 ```java
 @Test
@@ -513,28 +513,26 @@ void anotherUsersOrderIsHidden() throws Exception {
 }
 ```
 
-**`with(jwt())` không verify chữ ký, issuer, audience hoặc expiry**: helper này dựng authentication để kiểm tra method security/ACL. Kiểm thử decoder phải gửi Bearer thật với test JWKS/key hoặc mock `JwtDecoder` báo token lỗi rồi xác minh 401/challenge và service không được gọi. Integration test với DB xác minh owner/tenant; kiểm tra gateway TLS/log/cache ở môi trường tương ứng.
+**`with(jwt())` does not verify signature, issuer, audience, or expiry**: this helper constructs an authentication to test method security/ACLs. Decoder tests must pass real Bearer tokens against test JWKS/keys or mock `JwtDecoder` rejecting bad tokens, verifying 401/challenge and that the service is not invoked. Integration tests with a DB verify owner/tenant; check gateway TLS/logs/caching in the target environment.
 
-## 14. Bài thực hành: Orders API đa tenant
+## 14. Lab Exercise: Multi-Tenant Orders API
 
-SaaS có `GET /api/orders/{id}` yêu cầu `orders.read` và `POST /api/orders` yêu cầu `orders.create`. Token được phát bởi issuer tin cậy, `aud=orders-api`; order phân tách tenant và owner.
+A SaaS offers `GET /api/orders/{id}` requiring `orders.read` and `POST /api/orders` requiring `orders.create`. Tokens are issued by a trusted issuer with `aud=orders-api`; orders are partitioned by tenant and owner.
 
-**Nhiệm vụ:** (1) lập ma trận không token, expired, sai chữ ký/issuer/audience, Bearer malformed, thiếu scope, order khác tenant và caller hợp lệ, kèm `status`/`WWW-Authenticate`; (2) cấu hình Spring Security JWT resource server có audience validator, `@PreAuthorize` và owner/tenant query; (3) thiết kế Problem Details mà không ghi đè challenge hoặc làm lộ token; (4) viết OpenAPI 3.1 với 401/403/404; (5) viết ít nhất tám tests gồm missing token, invalid JWT, wrong audience, scope, cross-tenant, valid owner, raw-token leakage và Accept negotiation; (6) đề xuất client refresh **một lần** và chống refresh storm.
+**Tasks:** (1) build a matrix for missing token, expired, bad signature/issuer/audience, malformed Bearer, missing scope, cross-tenant order, and valid caller, including `status`/`WWW-Authenticate`; (2) configure a Spring Security JWT resource server with an audience validator, `@PreAuthorize`, and owner/tenant query; (3) design Problem Details without overwriting challenges or leaking tokens; (4) write OpenAPI 3.1 with 401/403/404; (5) write at least eight tests covering missing token, invalid JWT, wrong audience, scope, cross-tenant, valid owner, raw-token leakage, and Accept negotiation; (6) propose **single** client refresh and refresh-storm prevention.
 
-**Tiêu chí:** 401 có challenge đúng; `invalid_token` không bị nhầm `insufficient_scope`; chữ ký tốt nhưng `aud` sai vẫn từ chối; scope đúng vẫn phải kiểm tra quyền theo order. Mock `jwt()` không thay decoder, DB ACL và TLS integration tests.
+**Criteria:** 401 carries the right challenge; `invalid_token` is never confused with `insufficient_scope`; valid signature with wrong `aud` is still rejected; valid scope still enforces per-order permissions. Mock `jwt()` does not replace decoder, DB ACL, and TLS integration tests.
 
-## 15. Checklist phát hành
+## 15. Release Checklist
 
-- [ ] 401 có Bearer challenge, không thêm `error` khi hoàn toàn thiếu credential.
-- [ ] Phân biệt `invalid_request` (400), `invalid_token` (401) và `insufficient_scope` (403).
-- [ ] JWT verify signature/issuer/audience/time; opaque token introspection theo policy.
-- [ ] Token hợp lệ vẫn phải qua scope và owner/tenant checks.
-- [ ] Entry point và denied handler không làm mất `WWW-Authenticate`/status.
-- [ ] Problem Details/logs không chứa raw token, PII, exception internals.
-- [ ] Client refresh có giới hạn; không refresh vô hạn ở 403/400.
-- [ ] HTTPS/proxy trust, CORS/CSRF và cache/no-store phù hợp.
-- [ ] OpenAPI và security/decoder/DB/TLS tests khớp runtime.
+- [ ] 401 includes a Bearer challenge, omitting `error` when credentials are completely absent.
+- [ ] Distinguish `invalid_request` (400), `invalid_token` (401), and `insufficient_scope` (403).
+- [ ] JWT verifies signature/issuer/audience/time; opaque tokens use policy-compliant introspection.
+- [ ] Valid tokens still pass scope and owner/tenant checks.
+- [ ] Entry point and denied handler preserve `WWW-Authenticate` and status codes.
+- [ ] Problem Details/logs contain no raw tokens, PII, or exception internals.
+- [ ] Client refreshes are bounded; never refresh infinitely on 403/400.
+- [ ] HTTPS/proxy trust, CORS/CSRF, and cache/`no-store` are properly configured.
+- [ ] OpenAPI and security/decoder/DB/TLS tests match runtime behavior.
 
-**Kết luận:** `401` yêu cầu **credential hợp lệ** với `WWW-Authenticate`; `invalid_token` phản ánh lỗi token, còn `insufficient_scope` và kiểm tra owner thuộc authorization. Bảo mật thật đòi HTTP semantics, decoder, filter chain, ACL và kiểm thử thực, không chỉ một JSON lỗi đẹp.
-
-
+**Conclusion:** `401` requests **valid credentials** via `WWW-Authenticate`; `invalid_token` reflects credential rejection, whereas `insufficient_scope` and owner checks belong to authorization. Real security requires HTTP semantics, decoders, filter chains, ACLs, and real tests—not merely a tidy JSON error.

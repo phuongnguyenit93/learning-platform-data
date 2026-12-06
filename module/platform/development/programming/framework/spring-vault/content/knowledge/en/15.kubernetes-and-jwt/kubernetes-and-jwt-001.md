@@ -1,72 +1,72 @@
-# KubernetesAuthentication và vai trò của ServiceAccount
+# KubernetesAuthentication and the Role of ServiceAccount
 
-Khi ứng dụng Java chạy trong Kubernetes, việc chép một Vault token cố định vào biến môi trường, Secret hoặc image khiến thông tin xác thực khó luân chuyển và dễ bị lộ. Spring Vault hỗ trợ **`KubernetesAuthentication`**: ứng dụng sử dụng danh tính **ServiceAccount** của Pod để đăng nhập HashiCorp Vault, nhận một **Vault token** có chính sách (policy) và thời hạn rõ ràng, rồi dùng **`VaultTemplate`** đọc secrets hoặc gọi các secrets engine khác. Đây là một cách xác thực theo *workload identity*: quyền được gắn với workload mà Kubernetes xác nhận.
+When a Java application runs in Kubernetes, copying a static Vault token into environment variables, a Secret, or an image makes credentials hard to rotate and easy to leak. Spring Vault supports **`KubernetesAuthentication`**: the application uses the Pod's **ServiceAccount** identity to log in to HashiCorp Vault, receives a **Vault token** with explicit policies and TTL, and then uses **`VaultTemplate`** to read secrets or call other secrets engines. This is an authentication approach based on *workload identity*: permissions are bound to the workload verified by Kubernetes.
 
-Bài này thuộc chương **Kubernetes và JWT** của mô-đun **SPRING_VAULT**. Sau khi học, bạn có thể:
+This lesson belongs to the **Kubernetes and JWT** chapter of the **SPRING_VAULT** module. After completing it, you will be able to:
 
-1. Phân biệt ServiceAccount, Kubernetes ServiceAccount JWT, Vault role, Vault policy và Vault token.
-2. Giải thích luồng đăng nhập của `KubernetesAuthentication` và cơ chế `TokenReview`.
-3. Cấu hình Kubernetes, Vault và Spring Vault để một Pod Java đọc đúng một secret KV v2.
-4. Xử lý token xoay vòng, phiên Vault hết hạn, lỗi xác thực và kiểm thử ranh giới quyền.
-5. Nhận biết khi nào nên dùng Vault **JWT auth** thay vì **Kubernetes auth**.
+1. Distinguish between ServiceAccount, Kubernetes ServiceAccount JWT, Vault role, Vault policy, and Vault token.
+2. Explain the login flow of `KubernetesAuthentication` and the `TokenReview` mechanism.
+3. Configure Kubernetes, Vault, and Spring Vault so a Java Pod reads a specific KV v2 secret.
+4. Handle token rotation, Vault session expiration, authentication errors, and test permission boundaries.
+5. Recognize when to use Vault **JWT auth** instead of **Kubernetes auth**.
 
-## 1. ServiceAccount xác thực danh tính gì?
+## 1. What Identity Does a ServiceAccount Authenticate?
 
-**ServiceAccount (SA)** là danh tính dành cho tiến trình chạy trong Kubernetes; ví dụ Pod `orders-api` thuộc namespace `apps` chạy với `serviceAccountName: orders-api`. Kubernetes có thể cấp cho Pod một **JWT** đại diện cho danh tính đó. Những claim quan trọng thường gặp:
+A **ServiceAccount (SA)** is an identity for processes running in Kubernetes; for example, the `orders-api` Pod in the `apps` namespace runs with `serviceAccountName: orders-api`. Kubernetes can issue a **JWT** to the Pod representing that identity. Common important claims include:
 
-| Claim / thông tin | Vai trò |
+| Claim / information | Role |
 | --- | --- |
-| `sub` | Danh tính có dạng `system:serviceaccount:apps:orders-api`. |
-| `iss` | Bên phát hành token (issuer) của cluster. |
-| `aud` | Bên nhận dự kiến; cần khớp audience mà Vault role chấp nhận. |
-| `exp`, `iat` | Thời điểm hết hạn và phát hành JWT. |
-| Thông tin Kubernetes về Pod / SA | Dùng trong xác nhận danh tính và ràng buộc vòng đời token tùy loại token. |
+| `sub` | Identity in the form `system:serviceaccount:apps:orders-api`. |
+| `iss` | The cluster's token issuer. |
+| `aud` | Intended audience; must match the audience accepted by the Vault role. |
+| `exp`, `iat` | JWT expiration and issuance timestamps. |
+| Kubernetes info about Pod / SA | Used in identity verification and token lifecycle binding depending on token type. |
 
-Kubernetes RBAC quyết định SA có thể làm gì với **Kubernetes API**. **Vault policy** lại quyết định token do Vault cấp có thể làm gì với **Vault API**. Hai tập quyền này độc lập: cấp quyền đọc KV trong Vault **không** đòi hỏi SA có quyền đọc Kubernetes Secrets; một SA có `get secrets` trong Kubernetes cũng **không** tự được đọc Vault KV.
+Kubernetes RBAC determines what an SA can do with the **Kubernetes API**. A **Vault policy**, on the other hand, determines what a token issued by Vault can do with the **Vault API**. These two permission sets are independent: granting permission to read KV in Vault does **not** require the SA to have permission to read Kubernetes Secrets; an SA with `get secrets` in Kubernetes does **not** automatically get to read Vault KV either.
 
-Kubernetes thường tự mount token vào `/var/run/secrets/kubernetes.io/serviceaccount/token`. Với các phiên bản Kubernetes hiện đại, token cho Pod thường là *projected, time-bound token*: kubelet chủ động làm mới, đồng thời token gắn với vòng đời Pod/ServiceAccount. Có thể chủ động khai báo `serviceAccountToken` projected volume để chọn `audience`, `expirationSeconds` và đường dẫn; ứng dụng cần đọc **giá trị mới từ file** khi đăng nhập lại. Tránh cấp quyền cho workload bằng ServiceAccount `default` của namespace chỉ vì tiện cấu hình.
+Kubernetes typically mounts a token automatically at `/var/run/secrets/kubernetes.io/serviceaccount/token`. In modern Kubernetes versions, the token for a Pod is usually a *projected, time-bound token*: the kubelet proactively refreshes it, and the token is tied to the Pod/ServiceAccount lifecycle. You can explicitly declare a `serviceAccountToken` projected volume to specify `audience`, `expirationSeconds`, and the path; the application needs to read the **new value from the file** when re-authenticating. Avoid granting permissions to workloads using the namespace's `default` ServiceAccount purely for configuration convenience.
 
-## 2. Luồng từ Pod đến VaultTemplate
+## 2. Flow from Pod to VaultTemplate
 
-`KubernetesAuthentication` là một triển khai `ClientAuthentication` của Spring Vault. Nó đọc JWT từ file (hoặc từ `Supplier<String>`), gửi `role` và `jwt` đến `POST /v1/auth/kubernetes/login`, rồi nhận về Vault token nếu Vault xác minh thành công.
+`KubernetesAuthentication` is a Spring Vault `ClientAuthentication` implementation. It reads the JWT from a file (or from a `Supplier<String>`), sends `role` and `jwt` to `POST /v1/auth/kubernetes/login`, and receives a Vault token if Vault verifies it successfully.
 
 ```mermaid
 sequenceDiagram
-    participant Pod as Pod Java / ServiceAccount
+    participant Pod as Java Pod / ServiceAccount
     participant Spring as Spring Vault
     participant Vault as HashiCorp Vault
     participant API as Kubernetes API
-    Pod->>Spring: Mount JWT từ projected volume
+    Pod->>Spring: Mount JWT from projected volume
     Spring->>Vault: POST auth/kubernetes/login (role, jwt)
-    Vault->>API: TokenReview kiểm tra JWT
-    API-->>Vault: Hợp lệ? SA / namespace / audience
-    Vault->>Vault: Kiểm tra ràng buộc role, cấp policy
+    Vault->>API: TokenReview verifies JWT
+    API-->>Vault: Valid? SA / namespace / audience
+    Vault->>Vault: Check role constraints, grant policy
     Vault-->>Spring: Vault token + TTL + policy
     Spring->>Vault: GET kv/data/apps/orders (Vault token)
-    Vault-->>Spring: Secret nếu policy cho phép
-    Spring-->>Pod: Dữ liệu qua VaultTemplate
+    Vault-->>Spring: Secret if policy allows
+    Spring-->>Pod: Data via VaultTemplate
 ```
 
-Có **hai loại token** trên đường đi:
+There are **two types of tokens** along the path:
 
-- **Kubernetes SA JWT** là chứng cứ để đăng nhập; gửi trong payload `auth/kubernetes/login`, không phải token dùng để đọc KV, Transit hay PKI.
-- **Vault token** là kết quả đăng nhập; Spring Vault dùng token này trong các request tiếp theo. Quyền và thời hạn của nó do Vault role, policy và cấu hình TTL quyết định.
+- **Kubernetes SA JWT** is the credential for logging in; it is sent in the `auth/kubernetes/login` payload and is not the token used to read KV, Transit, or PKI.
+- **Vault token** is the login result; Spring Vault uses this token in subsequent requests. Its permissions and lifetime are determined by the Vault role, policy, and TTL configuration.
 
-Vault dùng Kubernetes **`TokenReview` API** để kiểm tra token đã được chấp nhận và còn hiệu lực, sau đó so khớp role với tên SA, namespace và audience. Kubernetes auth cần Vault liên lạc được với Kubernetes API, xác thực TLS được và có danh tính **reviewer** đủ quyền gọi `TokenReview`. Reviewer thường là ServiceAccount của chính Pod chạy Vault, tách biệt với ServiceAccount `orders-api` của ứng dụng.
+Vault uses the Kubernetes **`TokenReview` API** to verify that the token is accepted and still valid, then matches the role against the SA name, namespace, and audience. Kubernetes auth requires Vault to be able to reach the Kubernetes API, verify TLS, and have a **reviewer** identity with permission to call `TokenReview`. The reviewer is typically the ServiceAccount of the Pod running Vault itself, separate from the application's `orders-api` ServiceAccount.
 
-> **Ranh giới quan trọng:** `role=orders-read` mà client gửi lên chỉ là *yêu cầu đăng nhập vào một role đã cấu hình*. Client không thể tự chọn policy bất kỳ. Vault chỉ cấp token nếu JWT đáp ứng các ràng buộc role; policy nằm phía Vault.
+> **Important boundary:** The `role=orders-read` sent by the client is only a *request to log in to a configured role*. The client cannot arbitrarily choose any policy. Vault only issues a token if the JWT satisfies the role constraints; policies reside on the Vault side.
 
-## 3. Thiết lập một ví dụ KV v2 có phân quyền
+## 3. Setting Up an Authorized KV v2 Example
 
-**Tình huống:** ứng dụng `orders-api` ở namespace `apps` cần đọc cấu hình từ `kv/apps/orders` (KV v2). Chỉ SA `apps/orders-api` mới được đăng nhập role `orders-read`, và token trả về chỉ có quyền `read` lên `kv/data/apps/orders`. Giả định Vault đã hoạt động qua HTTPS, có thể truy cập từ namespace `apps` và bạn có quyền quản trị để cấu hình auth method, secrets engine và policy. Các lệnh `vault` bên dưới chạy trong môi trường quản trị Vault đã đăng nhập hợp lệ; đường dẫn mount `kv` và `kubernetes` chỉ là ví dụ.
+**Scenario:** the `orders-api` application in the `apps` namespace needs to read configuration from `kv/apps/orders` (KV v2). Only the `apps/orders-api` SA is allowed to log in to the `orders-read` role, and the returned token only has `read` permission on `kv/data/apps/orders`. Assume Vault is already running over HTTPS, reachable from the `apps` namespace, and you have administrative permissions to configure auth methods, secrets engines, and policies. The `vault` commands below run in an authenticated Vault administrative environment; the `kv` and `kubernetes` mount paths are examples only.
 
-### 3.1. Bật auth method và chuẩn bị TokenReview
+### 3.1. Enable the Auth Method and Prepare TokenReview
 
 ```bash
 vault auth enable -path=kubernetes kubernetes
 ```
 
-Nếu Vault chạy **trong Kubernetes**, một cấu hình thực tế là cho Pod Vault sử dụng token ServiceAccount cục bộ để gọi `TokenReview`. Ví dụ SA chạy Vault là `vault-auth` ở namespace `vault`:
+If Vault runs **inside Kubernetes**, a practical configuration is to have the Vault Pod use its local ServiceAccount token to call `TokenReview`. For example, if Vault runs with the `vault-auth` SA in the `vault` namespace:
 
 ```bash
 kubectl create clusterrolebinding vault-token-review \
@@ -77,11 +77,11 @@ vault write auth/kubernetes/config \
   kubernetes_host="https://kubernetes.default.svc:443"
 ```
 
-Ở cấu hình này, Vault phải thực sự chạy bằng SA `vault/vault-auth` và đọc được token cùng CA mặc định trong Pod. Khi không chỉ định `token_reviewer_jwt`, Vault chạy trong Pod có thể dùng token cục bộ và đọc lại token sau khi kubelet xoay vòng (với phiên bản Vault hỗ trợ). Nếu Vault nằm **ngoài cluster**, cần cấu hình `kubernetes_host`, `kubernetes_ca_cert` và cách cung cấp reviewer JWT phù hợp; không sao chép một JWT ngắn hạn rồi kỳ vọng nó dùng mãi. Không tự cấp `system:auth-delegator` cho mọi ServiceAccount ứng dụng. Cấu hình reviewer là việc của thành phần xác thực Vault.
+In this configuration, Vault must actually run with the `vault/vault-auth` SA and be able to read the default token and CA inside the Pod. When `token_reviewer_jwt` is not specified, Vault running inside a Pod can use the local token and re-read it after the kubelet rotates it (on supported Vault versions). If Vault resides **outside the cluster**, you must configure `kubernetes_host`, `kubernetes_ca_cert`, and an appropriate way to provide the reviewer JWT; do not copy a short-lived JWT and expect it to work forever. Do not grant `system:auth-delegator` to every application ServiceAccount. Configuring the reviewer belongs to the Vault authentication component.
 
-Để tránh cấu hình trùng hoặc lệnh thất bại khi chạy lại, trước khi thực hành có thể xem `vault auth list`, `vault secrets list` và `kubectl get clusterrolebinding vault-token-review`. Trong môi trường có sẵn mount hoặc binding, dùng cấu hình hiện hữu sau khi kiểm tra đúng đường dẫn và quyền.
+To avoid duplicate configurations or failed commands when re-running, you can inspect `vault auth list`, `vault secrets list`, and `kubectl get clusterrolebinding vault-token-review` before practicing. In an environment where mounts or bindings already exist, use the existing configuration after verifying the paths and permissions.
 
-### 3.2. Tạo secret và policy chỉ đọc
+### 3.2. Create a Secret and a Read-Only Policy
 
 ```bash
 vault secrets enable -path=kv kv-v2
@@ -89,7 +89,7 @@ vault kv put -mount=kv apps/orders \
   username="orders-demo" password="sample-only-change-me"
 ```
 
-Lưu file `orders-read.hcl`:
+Save the file `orders-read.hcl`:
 
 ```hcl
 path "kv/data/apps/orders" {
@@ -97,7 +97,7 @@ path "kv/data/apps/orders" {
 }
 ```
 
-Nạp policy và tạo Vault role:
+Load the policy and create the Vault role:
 
 ```bash
 vault policy write orders-read orders-read.hcl
@@ -111,21 +111,21 @@ vault write auth/kubernetes/role/orders-read \
   token_max_ttl="1h"
 ```
 
-Giải thích các tham số:
+Parameter explanation:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `bound_service_account_names` | Chỉ cho phép ServiceAccount tên `orders-api`. |
-| `bound_service_account_namespaces` | Chỉ cho phép namespace `apps`; tên SA giống nhau ở namespace khác không được chấp nhận. |
-| `audience=vault` | Yêu cầu JWT có audience phù hợp với role. |
-| `token_policies=orders-read` | Policy gắn vào Vault token được cấp sau khi login. |
-| `token_ttl`, `token_max_ttl` | TTL khởi tạo và giới hạn TTL của Vault token, còn phụ thuộc thiết lập mount/system. |
+| `bound_service_account_names` | Only allows the ServiceAccount named `orders-api`. |
+| `bound_service_account_namespaces` | Only allows the `apps` namespace; an SA with the same name in another namespace is rejected. |
+| `audience=vault` | Requires the JWT to have an audience matching the role. |
+| `token_policies=orders-read` | Policy attached to the Vault token issued after login. |
+| `token_ttl`, `token_max_ttl` | Initial TTL and maximum TTL of the Vault token, also subject to mount/system settings. |
 
-Với **KV v2**, API đọc dữ liệu có đường dẫn `kv/data/apps/orders`, khác với `kv/apps/orders` mà CLI `vault kv get` biểu diễn. Vì thế policy cần `kv/data/...`. Nếu cần liệt kê key hay thao tác metadata, phải cấp quyền riêng cho `kv/metadata/...`; ví dụ chỉ đọc này không cần. Tại môi trường thật, không ghi mật khẩu thật vào câu lệnh có thể lưu lại trong lịch sử shell; dùng quy trình nạp secret bảo mật của tổ chức.
+With **KV v2**, the API path for reading data is `kv/data/apps/orders`, which differs from `kv/apps/orders` shown by the `vault kv get` CLI. Therefore, the policy requires `kv/data/...`. If you need to list keys or manipulate metadata, you must grant separate permissions for `kv/metadata/...`; this read-only example does not need them. In real environments, do not put real passwords in commands that may be saved in shell history; use your organization's secure secret ingestion process.
 
-### 3.3. Gắn ServiceAccount JWT dành cho Vault vào Pod
+### 3.3. Attach the Vault ServiceAccount JWT to the Pod
 
-Đầu tiên tạo namespace `apps` nếu chưa có, rồi áp dụng manifest ví dụ:
+First create the `apps` namespace if it does not exist, then apply the example manifest:
 
 ```yaml
 apiVersion: v1
@@ -173,15 +173,15 @@ spec:
                   expirationSeconds: 3600
 ```
 
-`registry.example.com/orders-api:1.0.0` là tên image **minh họa**, cần thay bằng image ứng dụng thật; namespace `apps` và địa chỉ HTTPS Vault cũng phải tồn tại trong cluster của bạn. `automountServiceAccountToken: false` tắt tự mount token dành cho Kubernetes API, còn volume projected được khai báo tường minh vẫn cấp JWT vào `/var/run/secrets/vault/token`. Token tại đây có `aud=vault`, khớp role đã tạo. Kubelet sẽ làm mới nội dung file; ứng dụng không nên ghi token ra log, sao chép sang file khác, hoặc đọc một lần rồi cache cố định.
+`registry.example.com/orders-api:1.0.0` is an **illustrative** image name and should be replaced with your real application image; the `apps` namespace and Vault HTTPS address must also exist in your cluster. `automountServiceAccountToken: false` disables automatic mounting of the token meant for the Kubernetes API, while the explicitly declared projected volume still provides the JWT at `/var/run/secrets/vault/token`. The token here has `aud=vault`, matching the created role. The kubelet refreshes the file contents; the application should not log the token, copy it to another file, or read it once and cache it permanently.
 
-Lưu ý: projected volume nên mount nguyên thư mục; mount token bằng `subPath` có thể ngăn việc nhận bản cập nhật khi kubelet xoay vòng. Ngoài ra, người chạy container phải có quyền đọc file token theo chính sách bảo mật của Pod.
+Note: a projected volume should be mounted as the entire directory; mounting the token using `subPath` may prevent receiving updates when the kubelet rotates it. In addition, the container user must have permission to read the token file under the Pod's security policy.
 
-## 4. Kết nối từ Java với KubernetesAuthentication
+## 4. Connecting from Java with KubernetesAuthentication
 
-Ví dụ sau dùng **Spring Vault 4.1.x**, cho thấy mối quan hệ giữa `KubernetesAuthenticationOptions`, `KubernetesAuthentication`, `AbstractVaultConfiguration` và `VaultTemplate`. Spring Vault cung cấp sẵn `VaultTemplate` cùng `LifecycleAwareSessionManager` khi mở rộng `AbstractVaultConfiguration`.
+The following example uses **Spring Vault 4.1.x**, showing the relationship between `KubernetesAuthenticationOptions`, `KubernetesAuthentication`, `AbstractVaultConfiguration`, and `VaultTemplate`. Spring Vault provides `VaultTemplate` along with `LifecycleAwareSessionManager` out of the box when extending `AbstractVaultConfiguration`.
 
-Dependency Maven tối thiểu (phiên bản được quản lý bằng BOM/dependency management của dự án; nếu không dùng BOM thì khai báo phiên bản Spring Vault phù hợp):
+Minimal Maven dependency (version is managed by the project's BOM/dependency management; if not using a BOM, declare the appropriate Spring Vault version):
 
 ```xml
 <dependency>
@@ -230,9 +230,9 @@ public class VaultKubernetesConfig extends AbstractVaultConfiguration {
 }
 ```
 
-Ở bản **Spring Vault 3.x**, constructor phổ biến là `new KubernetesAuthentication(options, restOperations())`; từ 4.1, bản nhận `VaultClient` như ví dụ được ưu tiên và constructor `RestOperations` đã được đánh dấu deprecated. `path("kubernetes")` chỉ tên **auth mount**, không phải đường dẫn filesystem; nếu Vault mount tại `auth/k8s-prod` thì dùng `path("k8s-prod")`. Nếu dùng đường dẫn JWT mặc định của Kubernetes, có thể bỏ `jwtSupplier(...)`: builder mặc định đọc token từ `/var/run/secrets/kubernetes.io/serviceaccount/token` **mỗi lần login**. Ví dụ trên chỉ định supplier riêng vì projected volume đang nằm ở vị trí khác.
+In **Spring Vault 3.x**, the common constructor was `new KubernetesAuthentication(options, restOperations())`; starting from 4.1, the overload taking `VaultClient` as shown in the example is preferred, and the `RestOperations` constructor has been marked deprecated. `path("kubernetes")` specifies the **auth mount** name, not a filesystem path; if Vault mounts it at `auth/k8s-prod`, use `path("k8s-prod")`. If you use Kubernetes' default JWT path, you can omit `jwtSupplier(...)`: by default, the builder reads the token from `/var/run/secrets/kubernetes.io/serviceaccount/token` **on every login**. The example above specifies a custom supplier because the projected volume is at a different location.
 
-Đọc một giá trị KV v2 bằng `VaultOperations` (interface được `VaultTemplate` triển khai):
+Reading a KV v2 value using `VaultOperations` (the interface implemented by `VaultTemplate`):
 
 ```java
 import java.util.Map;
@@ -266,9 +266,9 @@ public class OrderCredentials {
 }
 ```
 
-`opsForVersionedKeyValue("kv")` hiểu định dạng của KV v2 và tự xây endpoint tương ứng; `get("apps/orders")` dùng **đường dẫn tương đối với mount**. Không gắn cứng `/v1/kv/data` vào tham số `get`. Khi gọi `username()`, Spring Vault lấy Vault token qua session manager và gửi request đã xác thực; code nghiệp vụ không cần tự thêm header `X-Vault-Token`.
+`opsForVersionedKeyValue("kv")` understands the KV v2 format and constructs the corresponding endpoint automatically; `get("apps/orders")` uses a **path relative to the mount**. Do not hard-code `/v1/kv/data` into the `get` argument. When calling `username()`, Spring Vault obtains the Vault token through the session manager and sends the authenticated request; business code does not need to manually add the `X-Vault-Token` header.
 
-Với **Spring Cloud Vault** (thư viện cấu hình bổ sung ngoài Spring Vault core), có thể chọn cấu hình khai báo thay vì tự viết `AbstractVaultConfiguration`:
+With **Spring Cloud Vault** (an additional configuration library outside Spring Vault core), you can choose declarative configuration instead of writing `AbstractVaultConfiguration` yourself:
 
 ```yaml
 spring:
@@ -282,79 +282,79 @@ spring:
         service-account-token-file: /var/run/secrets/vault/token
 ```
 
-Hai cách trên là các lựa chọn cấu hình tùy stack dự án. Không đăng ký đồng thời nhiều bean `VaultTemplate`/`SessionManager` xung đột nếu Spring Cloud Vault đã tự cấu hình chúng. Trong triển khai thật, dùng TLS CA đáng tin cậy để xác minh chứng chỉ Vault; không vô hiệu hóa kiểm tra chứng chỉ chỉ để mẫu chạy được.
+These two approaches are configuration options depending on the project stack. Do not register multiple conflicting `VaultTemplate`/`SessionManager` beans if Spring Cloud Vault already auto-configures them. In production deployments, use a trusted TLS CA to verify Vault's certificate; do not disable certificate verification just to make a sample run.
 
-## 5. Token ngắn hạn và vòng đời phiên
+## 5. Short-Lived Tokens and Session Lifecycle
 
-Cần tách riêng ba đồng hồ thời gian:
+Three separate clocks must be distinguished:
 
-| Đối tượng | Ai cấp / làm mới? | Điều xảy ra khi hết hạn |
+| Subject | Who issues / refreshes it? | What happens upon expiration |
 | --- | --- | --- |
-| **Kubernetes SA JWT** | Kubernetes TokenRequest/kubelet; kubelet làm mới file projected. | JWT cũ không còn dùng để **đăng nhập mới** khi hết hạn hoặc bị thu hồi. |
-| **Vault token** | Vault cấp sau `auth/kubernetes/login`; `SessionManager` quản lý phiên. | Spring Vault có thể renew token nếu được phép hoặc đăng nhập lại bằng JWT còn hiệu lực. |
-| **Secret lease** (nếu dùng dynamic secrets/PKI) | Secrets engine và bộ quản lý lease riêng. | Secret có TTL/khả năng renew/revoke riêng; không đồng nhất với TTL của Vault token. |
+| **Kubernetes SA JWT** | Kubernetes TokenRequest/kubelet; kubelet refreshes the projected file. | The old JWT can no longer be used for a **new login** once expired or revoked. |
+| **Vault token** | Issued by Vault after `auth/kubernetes/login`; managed by `SessionManager`. | Spring Vault can renew the token if permitted or re-login using a valid JWT. |
+| **Secret lease** (if using dynamic secrets/PKI) | Secrets engine and a separate lease manager. | The secret has its own TTL and renew/revoke capability; not identical to the Vault token's TTL. |
 
-`LifecycleAwareSessionManager` mặc định trong `AbstractVaultConfiguration` giúp tái sử dụng token giữa các request, lên lịch renew cho token phù hợp và hỗ trợ đăng nhập lại khi cần. Vì thế không gọi trực tiếp `clientAuthentication().login()` cho **mỗi** lần đọc secret, không cache Vault token ngoài session manager và không giả định cứ xoay vòng SA JWT thì Vault token đang hoạt động lập tức bị thu hồi. Việc thu hồi JWT ảnh hưởng đến lần Kubernetes login tiếp theo; Vault token đã cấp có vòng đời riêng.
+The default `LifecycleAwareSessionManager` in `AbstractVaultConfiguration` reuses tokens across requests, schedules renewal for eligible tokens, and supports re-login when needed. Therefore, do not call `clientAuthentication().login()` directly for **every** secret read, do not cache the Vault token outside the session manager, and do not assume that rotating the SA JWT immediately revokes an active Vault token. JWT revocation affects the next Kubernetes login; an already-issued Vault token has its own lifecycle.
 
-Nếu token SA mới xuất hiện trong file sau khi kubelet xoay vòng, `KubernetesServiceAccountTokenFile` có thể cung cấp nội dung mới cho lần login tiếp theo. Tránh dùng `jwtSupplier(() -> tokenDaDocLucKhoiDong)` vì supplier kiểu đó luôn trả token cũ. Nếu ứng dụng bị ngắt kết nối Vault, cơ chế retry nên có **exponential backoff và jitter**, giới hạn lần thử, tránh thác request login khi Vault hoặc Kubernetes API đang lỗi; không log JWT hay Vault token trong exception.
+When a new SA token appears in the file after kubelet rotation, `KubernetesServiceAccountTokenFile` can supply the updated content for the next login. Avoid using `jwtSupplier(() -> tokenDaDocLucKhoiDong)` because such a supplier always returns the stale token. If the application loses connectivity to Vault, the retry mechanism should use **exponential backoff and jitter** with bounded attempts, avoiding a login request storm when Vault or the Kubernetes API is failing; do not log JWTs or Vault tokens in exceptions.
 
-## 6. Phân biệt Kubernetes auth và JWT auth trong Vault
+## 6. Distinguishing Kubernetes Auth and JWT Auth in Vault
 
-Cả hai cách đều có thể dùng Kubernetes ServiceAccount JWT, nhưng cơ chế kiểm tra khác nhau:
+Both approaches can use a Kubernetes ServiceAccount JWT, but their verification mechanisms differ:
 
-| Tiêu chí | Vault Kubernetes auth | Vault JWT auth |
+| Criterion | Vault Kubernetes auth | Vault JWT auth |
 | --- | --- | --- |
 | Spring Vault client | `KubernetesAuthentication` | `JwtAuthentication` |
-| Endpoint login mặc định | `auth/kubernetes/login` | `auth/jwt/login` |
-| Xác minh token | Vault gọi Kubernetes `TokenReview` và kiểm tra role. | Vault xác thực chữ ký/claim JWT bằng public keys, JWKS hoặc OIDC discovery. |
-| Phụ thuộc lúc login | Cần đường mạng, TLS và quyền reviewer đến Kubernetes API. | Cần cấu hình nguồn khóa tin cậy; không gọi `TokenReview` trong lúc login. |
-| Thu hồi SA token trước `exp` | `TokenReview` có thể từ chối token đã bị thu hồi. | JWT từng hợp lệ có thể tiếp tục được chấp nhận đến khi hết hạn theo claim. |
-| Ràng buộc danh tính | Vault role ràng buộc SA name, namespace, audience. | Vault JWT role ràng buộc issuer, audience, claims và chính sách tương ứng. |
+| Default login endpoint | `auth/kubernetes/login` | `auth/jwt/login` |
+| Token verification | Vault calls Kubernetes `TokenReview` and checks the role. | Vault verifies the JWT signature/claims using public keys, JWKS, or OIDC discovery. |
+| Login-time dependency | Requires network connectivity, TLS, and reviewer permissions to the Kubernetes API. | Requires a configured trusted key source; does not call `TokenReview` at login time. |
+| SA token revocation before `exp` | `TokenReview` can reject a revoked token. | A previously valid JWT may continue to be accepted until it expires according to its claim. |
+| Identity bindings | Vault role binds SA name, namespace, audience. | Vault JWT role binds issuer, audience, claims, and corresponding policies. |
 
-Không nhầm `KubernetesAuthentication` (dùng JWT làm bằng chứng) với `JwtAuthentication` (dùng **JWT auth method** khác trên Vault). Nếu hạ tầng không thể để Vault truy cập Kubernetes API, JWT auth là một hướng cân nhắc; đổi lại phải cấu hình JWKS/OIDC, `bound_audiences` và claim chặt chẽ, chấp nhận giới hạn thu hồi sớm của JWT. Không chuyển auth method chỉ bằng cách đổi tên class Java mà bỏ qua cấu hình server.
+Do not confuse `KubernetesAuthentication` (which uses a JWT as proof) with `JwtAuthentication` (which uses a different **JWT auth method** in Vault). If infrastructure constraints prevent Vault from accessing the Kubernetes API, JWT auth is an option to consider; in return, you must configure JWKS/OIDC, `bound_audiences`, and strict claims, and accept the early-revocation limitations of JWTs. Do not switch auth methods simply by changing the Java class name while ignoring server configuration.
 
-## 7. Chẩn đoán lỗi theo từng mắt xích
+## 7. Diagnosing Failures Along Each Link
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh / xử lý |
+| Symptom | Common cause | How to verify / resolve |
 | --- | --- | --- |
-| `IllegalArgumentException` khi tạo supplier hoặc file token không tồn tại | Sai đường dẫn, thiếu projected volume, tắt automount nhưng không mount thủ công. | Xem `volumeMounts`, `volumes`, `serviceAccountName` và kiểm tra **file tồn tại, đọc được** trong Pod; không in nội dung token. |
-| Vault trả `403 permission denied` ở `auth/kubernetes/login` | Vault role sai, SA/namespace/audience không khớp; JWT hết hạn hoặc reviewer không có quyền TokenReview. | Đối chiếu `vault read auth/kubernetes/role/orders-read`; xem audit Vault đã khử dữ liệu nhạy cảm; kiểm tra reviewer RBAC và TokenReview. |
-| Vault báo lỗi gọi Kubernetes API, TLS/x509 hoặc `TokenReview` | `kubernetes_host` sai, CA không đáng tin, NetworkPolicy chặn hoặc reviewer JWT hết hạn. | Kiểm tra đường mạng từ **Vault** tới Kubernetes API và cấu hình `auth/kubernetes/config`; làm mới reviewer đúng cách. |
-| Login thành công nhưng đọc `kv` nhận 403 | Vault token không có capability `read` tại đúng API path. | Kiểm tra policy `kv/data/apps/orders`, quyền thực tế của token và mount KV v1/v2. |
-| Có lúc login được, sau một khoảng thời gian thì thất bại | Supplier cache JWT cũ hoặc reviewer JWT tĩnh đã hết hạn. | Dùng supplier đọc file khi login, kiểm tra projected token rotation và cấu hình reviewer. |
-| Login thành công nhưng secret trả `null` | Đường dẫn hoặc mount sai; secret chưa có phiên bản khả dụng. | So sánh `vault kv get -mount=kv apps/orders` và `get("apps/orders")`. |
+| `IllegalArgumentException` when creating the supplier or token file does not exist | Wrong path, missing projected volume, automount disabled without manual mount. | Inspect `volumeMounts`, `volumes`, `serviceAccountName`, and check that the **file exists and is readable** inside the Pod; do not print token contents. |
+| Vault returns `403 permission denied` at `auth/kubernetes/login` | Wrong Vault role, SA/namespace/audience mismatch; expired JWT or reviewer lacks TokenReview permissions. | Compare with `vault read auth/kubernetes/role/orders-read`; inspect sanitized Vault audit logs; check reviewer RBAC and TokenReview. |
+| Vault reports an error calling Kubernetes API, TLS/x509, or `TokenReview` | Wrong `kubernetes_host`, untrusted CA, NetworkPolicy blocking traffic, or expired reviewer JWT. | Check network path from **Vault** to the Kubernetes API and `auth/kubernetes/config`; refresh the reviewer properly. |
+| Login succeeds but reading `kv` returns 403 | Vault token lacks the `read` capability on the exact API path. | Check the `kv/data/apps/orders` policy, actual token capabilities, and KV v1/v2 mount. |
+| Login works sometimes, then fails after a while | Supplier caches an old JWT or a static reviewer JWT expired. | Use a supplier that reads the file at login time, check projected token rotation, and review reviewer configuration. |
+| Login succeeds but secret returns `null` | Wrong path or mount; secret has no available version yet. | Compare `vault kv get -mount=kv apps/orders` and `get("apps/orders")`. |
 
-Một trường hợp đáng chú ý: sai **audience** thường bị hiểu nhầm thành sai Vault policy. Chính sách KV chỉ được xét *sau khi đăng nhập thành công*; nếu login đã thất bại, hãy kiểm tra JWT, `role` và `TokenReview` trước.
+One notable case: a wrong **audience** is often mistaken for a wrong Vault policy. KV policies are only evaluated *after login succeeds*; if login itself fails, check the JWT, `role`, and `TokenReview` first.
 
-Đối với production, nên quan sát số lần đăng nhập thành công/thất bại, tần suất làm mới phiên, độ trễ và mã lỗi Vault, khả năng gọi Kubernetes API, cùng các sự kiện `permission denied`. Ghi log tên role, mount, loại lỗi và correlation ID khi phù hợp; không ghi SA JWT, `X-Vault-Token`, giá trị secret hay các trường nhạy cảm của payload. Dùng audit devices của Vault với cơ chế bảo vệ thích hợp.
+For production, monitor login successes/failures, session renewal frequency, Vault latency and error codes, Kubernetes API reachability, and `permission denied` events. Log role names, mounts, error types, and correlation IDs where appropriate; do not log SA JWTs, `X-Vault-Token`, secret values, or sensitive payload fields. Use Vault audit devices with appropriate protection mechanisms.
 
-## 8. Kiểm thử tích hợp và bài thực hành
+## 8. Integration Testing and Hands-On Lab
 
-Để kiểm thử không cần hard-code một token quản trị trong test Java. Dựng môi trường Vault/Kubernetes thử nghiệm hoặc dùng cluster sandbox có quyền giới hạn; các bước xác nhận nên thực hiện theo thứ tự:
+For testing, there is no need to hard-code an admin token in Java tests. Spin up a test Vault/Kubernetes environment or use a sandbox cluster with restricted permissions; verification steps should be executed in order:
 
-1. **Happy path:** Pod `apps/orders-api` có projected JWT `aud=vault`; ứng dụng đăng nhập `orders-read` và đọc được `username` tại `kv/apps/orders` qua `VaultTemplate`.
-2. **Sai ServiceAccount:** tạo một Pod thử nghiệm mang SA khác, yêu cầu role `orders-read`; đăng nhập phải bị từ chối.
-3. **Sai namespace:** SA cùng tên `orders-api` ở namespace khác không được đăng nhập role chỉ bound `apps`.
-4. **Sai audience:** dùng JWT có `aud` không đúng `vault`; không cấp được token từ role `orders-read`.
-5. **Ít quyền nhất:** sau khi login, thử đọc một secret khác hoặc ghi `kv/apps/orders`; phải nhận `permission denied`.
-6. **Rotation và expiry:** chạy Pod qua ít nhất một lần xoay vòng JWT và để Vault token đến thời điểm cần renew/re-login; việc đọc secrets vẫn thành công khi hệ thống hoạt động bình thường.
-7. **Sự cố phụ thuộc:** thử tạm chặn kết nối Vault → Kubernetes API trong sandbox; quan sát lỗi login mới, retry có giới hạn và khả năng phục hồi sau khi mở kết nối.
+1. **Happy path:** Pod `apps/orders-api` has a projected JWT with `aud=vault`; the app logs in to `orders-read` and reads `username` at `kv/apps/orders` via `VaultTemplate`.
+2. **Wrong ServiceAccount:** create a test Pod with a different SA requesting the `orders-read` role; login must be denied.
+3. **Wrong namespace:** an SA with the same name `orders-api` in another namespace must not be able to log in to a role bound only to `apps`.
+4. **Wrong audience:** use a JWT whose `aud` is not `vault`; no token may be issued from the `orders-read` role.
+5. **Least privilege:** after login, try reading another secret or writing to `kv/apps/orders`; must receive `permission denied`.
+6. **Rotation and expiry:** run the Pod through at least one JWT rotation and let the Vault token reach the point of renewal/re-login; secret reads must continue to succeed under normal operation.
+7. **Dependency failure:** temporarily block the Vault → Kubernetes API connection in the sandbox; observe new login failures, bounded retries, and recovery once connectivity is restored.
 
-Đừng dùng `kubectl create token` rồi dán kết quả vào issue, công cụ phân tích log hay bài nộp. Nếu cần mô phỏng login thủ công, sử dụng JWT ngắn hạn trong môi trường sandbox, giữ kín trong phiên shell và xóa biến tạm ngay sau khi dùng. Khi assert lỗi 403, kiểm tra **đúng endpoint** thất bại để biết đó là lỗi auth hay lỗi policy.
+Do not run `kubectl create token` and paste the result into issues, log analysis tools, or assignment submissions. If you need to simulate a manual login, use a short-lived JWT in a sandbox environment, keep it private within the shell session, and clear temporary variables immediately after use. When asserting a 403 error, check **which exact endpoint** failed to determine whether it is an auth error or a policy error.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao cấp Kubernetes RBAC `get secrets` cho ServiceAccount không tự cấp quyền Vault KV?
-- Vì sao một JWT còn hiệu lực về `exp` vẫn có thể thất bại trong `TokenReview` sau khi Pod bị xóa?
-- Vì sao policy của KV v2 viết `kv/data/apps/orders` nhưng code Java đọc `get("apps/orders")`?
-- Vì sao JWT của Pod đổi sau một giờ nhưng Vault token đã cấp không nhất thiết bị thu hồi đúng lúc đó?
-- Điều gì thay đổi nếu dùng `JwtAuthentication` và Vault JWT auth thay cho `KubernetesAuthentication`?
+- Why does granting Kubernetes RBAC `get secrets` to a ServiceAccount not automatically grant Vault KV permissions?
+- Why can a JWT that is still valid according to `exp` still fail in `TokenReview` after its Pod is deleted?
+- Why is a KV v2 policy written as `kv/data/apps/orders` while Java code calls `get("apps/orders")`?
+- Why does a Pod's JWT change after one hour without an already-issued Vault token necessarily being revoked at that exact moment?
+- What changes if you use `JwtAuthentication` and Vault JWT auth instead of `KubernetesAuthentication`?
 
-## 9. Tài liệu chính thức để đối chiếu
+## 9. Official Reference Documentation
 
-- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): mục Kubernetes và JWT authentication.
-- [Spring Vault — KubernetesAuthenticationOptions](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/KubernetesAuthenticationOptions.html) và [KubernetesServiceAccountTokenFile](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/KubernetesServiceAccountTokenFile.html): builder, supplier và đường dẫn token.
-- [Spring Vault — VaultTemplate và session management](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): `VaultTemplate`, `SessionManager`, token renewal.
-- [HashiCorp Vault — Kubernetes auth method](https://developer.hashicorp.com/vault/docs/auth/kubernetes) và [API cấu hình role](https://developer.hashicorp.com/vault/api-docs/auth/kubernetes): `TokenReview`, reviewer JWT, audience, bound ServiceAccount.
-- [HashiCorp Vault — Kubernetes OIDC/JWT auth](https://developer.hashicorp.com/vault/docs/auth/jwt/oidc-providers/kubernetes): giới hạn thu hồi token khi chỉ xác thực JWT bằng chữ ký.
-- [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) và [Projected Volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/): projected token, audience, TTL, rotation và mount.
+- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): Kubernetes and JWT authentication sections.
+- [Spring Vault — KubernetesAuthenticationOptions](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/KubernetesAuthenticationOptions.html) and [KubernetesServiceAccountTokenFile](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/KubernetesServiceAccountTokenFile.html): builder, supplier, and token path.
+- [Spring Vault — VaultTemplate and session management](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): `VaultTemplate`, `SessionManager`, token renewal.
+- [HashiCorp Vault — Kubernetes auth method](https://developer.hashicorp.com/vault/docs/auth/kubernetes) and [role configuration API](https://developer.hashicorp.com/vault/api-docs/auth/kubernetes): `TokenReview`, reviewer JWT, audience, bound ServiceAccount.
+- [HashiCorp Vault — Kubernetes OIDC/JWT auth](https://developer.hashicorp.com/vault/docs/auth/jwt/oidc-providers/kubernetes): token revocation limitations when verifying JWTs solely by signature.
+- [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) and [Projected Volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/): projected token, audience, TTL, rotation, and mount.

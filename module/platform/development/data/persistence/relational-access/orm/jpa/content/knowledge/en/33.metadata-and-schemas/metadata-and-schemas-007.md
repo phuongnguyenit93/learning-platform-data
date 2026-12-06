@@ -1,19 +1,19 @@
-# Khai báo unique constraint và index trong mô hình ánh xạ
+# Declaring Unique Constraints and Indexes in the Mapping Model
 
-Trong ứng dụng Java dùng **Jakarta Persistence (JPA)**, một entity có thể có những quy tắc về dữ liệu không chỉ áp dụng cho từng field mà còn áp dụng cho **toàn bảng**. Chẳng hạn:
+In Java applications using **Jakarta Persistence (JPA)**, an entity may carry data rules that apply not merely to individual fields, yet to the **entire table**. For instance:
 
-- Mã SKU của sản phẩm phải **duy nhất**.
-- Mã đơn hàng chỉ cần duy nhất **trong một tenant**, không nhất thiết trên toàn hệ thống.
-- Một người dùng chỉ được gắn **một lần** vào cùng nhóm quyền.
-- Danh sách đơn hàng thường được lọc theo `tenant_id`, `status` và sắp xếp theo `created_at`.
-- Tìm kiếm theo email cần phản hồi nhanh, nhưng email có thể có quy tắc chuẩn hóa chữ hoa/thường riêng.
+- A product's SKU must be **unique**.
+- An order code only needs to be unique **within a single tenant**, not necessarily system-wide.
+- A user may only be assigned **once** to the same permission group.
+- Order listings are frequently filtered by `tenant_id`, `status`, and ordered by `created_at`.
+- Lookups by email need low latency, while emails may follow dedicated case-normalization rules.
 
-Hai công cụ lược đồ liên quan là **unique constraint** và **index**:
+Two related schema tools are the **unique constraint** and the **index**:
 
-1. **Unique constraint** là một quy tắc toàn vẹn dữ liệu: cơ sở dữ liệu từ chối các giá trị trùng nhau theo khóa đã khai báo, với quy tắc `NULL` phụ thuộc hệ quản trị và cấu hình.
-2. **Index** là một cấu trúc truy cập dữ liệu mà optimizer có thể dùng để giảm công đọc/sắp xếp. Index cũng có thể được khai báo `unique`, nhưng khi đó nó đồng thời tạo ra yêu cầu duy nhất.
+1. A **Unique constraint** is a data integrity rule: the database rejects duplicate values on the declared key, with `NULL` handling determined by the DBMS and configuration.
+2. An **Index** is a data access structure that the optimizer can leverage to reduce scan/sort work. An index can also be declared `unique`, in which case it simultaneously enforces uniqueness.
 
-Trong JPA, ta thường gặp:
+In JPA, you commonly encounter:
 
 ```java
 @Column(unique = true)
@@ -28,7 +28,7 @@ Trong JPA, ta thường gặp:
 )
 ```
 
-và:
+and:
 
 ```java
 @Table(
@@ -39,13 +39,13 @@ và:
 )
 ```
 
-Nhìn gần giống nhau nhưng **mục tiêu, cấp khai báo, tính duy nhất, thứ tự cột và cách kiểm chứng** không giống nhau. Thêm annotation cũng không đảm bảo database hiện hữu tự tạo đúng constraint/index: JPA metadata chủ yếu phục vụ **schema generation** khi chức năng đó được cấu hình; production thường quản lý schema bằng migration.
+Though superficially similar, their **purpose, declaration level, uniqueness semantics, column ordering, and verification methods** are quite different. Adding an annotation also does not guarantee an existing database automatically gains the constraint or index: JPA metadata mainly drives **schema generation** when enabled; production schemas are typically managed through migrations.
 
-Bài học **“Khai báo unique constraint và index trong mô hình ánh xạ”** thuộc chương **“Siêu dữ liệu và lược đồ”** của module **Data Persistence Relational Access ORM JPA**. Nội dung sẽ kết nối JPA mappings, lược đồ quan hệ, truy vấn SQL, concurrency, multi-tenancy, migration và kiểm thử để bạn biết không chỉ **cách khai báo** mà còn **khi nào nên chọn cấu trúc nào**.
+This lesson, **"Declaring Unique Constraints and Indexes in the Mapping Model,"** belongs to the **"Metadata and Schemas"** chapter of the **Data Persistence Relational Access ORM JPA** module. It connects JPA mappings, relational schemas, SQL queries, concurrency, multi-tenancy, migrations, and testing so you understand not just **how to declare them** but also **when to choose each structure**.
 
-## 1. Phân biệt ràng buộc duy nhất và index
+## 1. Distinguishing Unique Constraints from Indexes
 
-Một bảng sản phẩm:
+A `products` table:
 
 ```sql
 CREATE TABLE products (
@@ -56,7 +56,7 @@ CREATE TABLE products (
 );
 ```
 
-Ta có thể bổ sung:
+We can add:
 
 ```sql
 ALTER TABLE products
@@ -66,29 +66,29 @@ CREATE INDEX idx_products_category_price
     ON products (category_id, price);
 ```
 
-Hai câu lệnh giải quyết hai vấn đề khác nhau.
+These two statements solve two different problems.
 
-### 1.1. Unique constraint: chặn dữ liệu không hợp lệ
+### 1.1. Unique constraint: rejecting invalid data
 
-Nếu đã có:
+If the table already holds:
 
 ```text
 id=101, sku="BOOK-001"
 ```
 
-thì thêm:
+then inserting:
 
 ```text
 id=102, sku="BOOK-001"
 ```
 
-phải bị database từ chối nếu `sku` có unique constraint, kể cả khi dữ liệu đến từ JDBC, SQL console hoặc batch job không đi qua JPA.
+must be rejected by the database if `sku` carries a unique constraint, even when writes arrive via JDBC, an SQL console, or a batch job bypassing JPA.
 
-**Unique constraint là business/data integrity rule được database enforce**; không đơn thuần là một lời khuyên giúp truy vấn nhanh hơn.
+**A unique constraint is a business/data integrity rule enforced by the database**; it is not merely a hint to speed up reads.
 
-### 1.2. Non-unique index: hỗ trợ đường truy cập
+### 1.2. Non-unique index: supporting access paths
 
-Index trên `(category_id, price)` có thể hữu ích cho:
+An index on `(category_id, price)` can benefit:
 
 ```sql
 SELECT *
@@ -98,37 +98,37 @@ WHERE category_id = 8
 ORDER BY price;
 ```
 
-Nó **không cấm** hai sản phẩm có cùng category và price. Optimizer quyết định có dùng index hay không, tùy thống kê, độ chọn lọc, dữ liệu, khả năng covering và chi phí thực thi.
+It **does not forbid** two products sharing the same category and price. The optimizer decides whether to use the index based on statistics, selectivity, data volume, covering suitability, and execution cost.
 
-### 1.3. Unique index: hai mục tiêu giao nhau
+### 1.3. Unique index: where both goals intersect
 
-Một số hệ quản trị cho phép:
+Some DBMSs support:
 
 ```sql
 CREATE UNIQUE INDEX ux_products_sku
     ON products (sku);
 ```
 
-Unique index vừa hỗ trợ truy cập, vừa cấm duplicate keys. Trong nhiều DB, một unique constraint được thực thi thông qua unique index bên dưới. **Nhưng unique constraint và unique index không phải hai thuật ngữ có thể thay thế hoàn toàn trong mọi DB**, nhất là khi xét deferrability, partial/expression indexes, catalog metadata và chuẩn SQL.
+A unique index both speeds up lookups and forbids duplicate keys. In many databases, a unique constraint is implemented using a backing unique index underneath. **However, unique constraint and unique index are not completely interchangeable terms across every DB**, especially regarding deferrability, partial/expression indexes, catalog metadata, and SQL standards.
 
-### 1.4. Bảng so sánh
+### 1.4. Comparison table
 
-| Tiêu chí | Unique constraint | Index thường | Unique index |
+| Criterion | Unique Constraint | Regular Index | Unique Index |
 |---|---|---|---|
-| Mục tiêu chính | Tính duy nhất dữ liệu | Hiệu năng truy vấn | Tính duy nhất và truy cập |
-| Ngăn duplicate keys | Có, theo NULL semantics | Không | Có, theo DB/index semantics |
-| Thường có trên một/nhiều cột | Có | Có | Có |
-| Có tên riêng | Có thể | Có thể | Có thể |
-| Dựa vào SQL optimizer để có lợi ích đọc | Không phải mục đích bắt buộc | Có | Có |
-| Có chi phí INSERT/UPDATE/DELETE | Có | Có | Có |
-| Có thể là expression/partial | Thường cần giải pháp DB-specific | Tùy DB | Tùy DB |
-| Metadata JPA tiêu biểu | `@UniqueConstraint`, `@Column(unique=true)` | `@Index(unique=false)` | `@Index(unique=true)` |
+| Primary purpose | Data uniqueness | Query performance | Uniqueness and fast access |
+| Prevents duplicate keys | Yes, per NULL semantics | No | Yes, per DB/index semantics |
+| Supports single/multi columns | Yes | Yes | Yes |
+| Can have its own name | Possible | Possible | Possible |
+| Relies on SQL optimizer for read benefit | Not primary purpose | Yes | Yes |
+| Adds INSERT/UPDATE/DELETE overhead | Yes | Yes | Yes |
+| Can be expression/partial | Usually requires DB-specific solution | DB-dependent | DB-dependent |
+| Typical JPA metadata | `@UniqueConstraint`, `@Column(unique=true)` | `@Index(unique=false)` | `@Index(unique=true)` |
 
-**Quy tắc đầu tiên:** nếu yêu cầu là **“không được có bản ghi trùng”**, hãy mô hình hóa nó thành ràng buộc dữ liệu đáng tin cậy ở database. Nếu yêu cầu là **“truy vấn này đang chậm”**, bắt đầu từ query plan, index và đo lường. Đừng dùng một loại thay cho loại kia chỉ vì tên đều có chữ “unique”.
+**First rule:** if the requirement is **"no duplicate records allowed,"** model it as a reliable database data constraint. If the requirement is **"this query is slow,"** start from query plans, indexes, and measurement. Never substitute one for the other simply because both contain the word "unique."
 
-## 2. JPA cung cấp những annotation nào?
+## 2. Which Annotations Does JPA Provide?
 
-Trong `jakarta.persistence`:
+In `jakarta.persistence`:
 
 ```java
 import jakarta.persistence.Column;
@@ -137,21 +137,21 @@ import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Index;
 ```
 
-Những nơi thường khai báo:
+Common declaration locations:
 
-| Nơi khai báo | Nội dung chính |
+| Declaration Location | Main Scope |
 |---|---|
-| `@Column(unique = true)` | Unique trên một cột cơ bản được ánh xạ |
-| `@Table(uniqueConstraints = ...)` | Một hoặc nhiều unique constraints trên bảng chính của entity |
-| `@Table(indexes = ...)` | Các index definitions cho bảng chính |
-| `@SecondaryTable(uniqueConstraints=..., indexes=...)` | Constraints/indexes cho bảng phụ của entity |
-| `@JoinTable(uniqueConstraints=..., indexes=...)` | Constraints/indexes cho bảng liên kết quan hệ |
-| `@CollectionTable(uniqueConstraints=..., indexes=...)` | Constraints/indexes cho bảng chứa element collection |
-| `@Index(unique = true)` | Unique index metadata ở bảng tương ứng |
+| `@Column(unique = true)` | Uniqueness on a single mapped basic column |
+| `@Table(uniqueConstraints = ...)` | One or more unique constraints on the entity's primary table |
+| `@Table(indexes = ...)` | Index definitions for the primary table |
+| `@SecondaryTable(uniqueConstraints=..., indexes=...)` | Constraints/indexes for a secondary table of the entity |
+| `@JoinTable(uniqueConstraints=..., indexes=...)` | Constraints/indexes for a relationship join table |
+| `@CollectionTable(uniqueConstraints=..., indexes=...)` | Constraints/indexes for an element collection table |
+| `@Index(unique = true)` | Unique index metadata on the respective table |
 
-Các tên trên là annotation metadata để JPA provider **sử dụng khi tạo schema**, không phải API quản lý database index online hay bảo đảm thực hiện ALTER TABLE trên một schema hiện hữu.
+These annotations are metadata for the JPA provider to **consult during schema generation**, not an online database index management API or guarantee that `ALTER TABLE` executes automatically against an existing schema.
 
-### 2.1. Ví dụ `@Column(unique = true)`
+### 2.1. Example `@Column(unique = true)`
 
 ```java
 @Entity
@@ -171,9 +171,9 @@ public class Product {
 }
 ```
 
-`unique = true` là một cách ngắn gọn để khai báo **unique key trên cột sku** khi schema được tạo từ metadata. Nó không tự chuyển một unique theo business key nhiều cột thành một composite unique constraint.
+`unique = true` is a concise way to declare a **unique key on column `sku`** during schema generation from metadata. It cannot turn a multi-column business key into a composite unique constraint.
 
-### 2.2. Ví dụ `@Table(uniqueConstraints = ...)`
+### 2.2. Example `@Table(uniqueConstraints = ...)`
 
 ```java
 @Entity
@@ -195,9 +195,9 @@ public class Product {
 }
 ```
 
-Cách này rõ tên constraint và có thể mở rộng nhiều cột.
+This makes the constraint name explicit and scales to multiple columns.
 
-### 2.3. Ví dụ `@Table(indexes = ...)`
+### 2.3. Example `@Table(indexes = ...)`
 
 ```java
 @Entity
@@ -222,11 +222,11 @@ public class Product {
 }
 ```
 
-`@Index` mô tả **cột/index order** và tùy chọn unique. Nó không tự chọn index tối ưu cho mọi `WHERE`, `ORDER BY` hay `JOIN`.
+`@Index` describes **columns/index order** and optional uniqueness. It does not automatically choose the optimal index for every `WHERE`, `ORDER BY`, or `JOIN`.
 
-## 3. Một entity hoàn chỉnh có cả constraint và index
+## 3. A Complete Entity Combining Constraints and Indexes
 
-Ví dụ đơn hàng trong hệ thống đa tenant:
+Example of orders in a multi-tenant system:
 
 ```java
 package example.orders;
@@ -314,7 +314,7 @@ public class SalesOrder {
 }
 ```
 
-Giả định `Customer` là một entity có `@Id` và `OrderStatus` là enum tương ứng:
+Assume `Customer` is an entity with `@Id` and `OrderStatus` is its enum:
 
 ```java
 public enum OrderStatus {
@@ -322,13 +322,13 @@ public enum OrderStatus {
 }
 ```
 
-### 3.1. Ba yêu cầu độc lập trong cùng một mapping
+### 3.1. Three independent requirements in one mapping
 
-1. **`uq_sales_orders_tenant_code`**: tenant A và tenant B có thể đều dùng `SO-001`, nhưng trong cùng tenant không có hai orders trùng code.
-2. **`idx_orders_tenant_status_created`**: hỗ trợ một access pattern lọc tenant/status và duyệt theo created_at mới trước.
-3. **`idx_orders_customer_created`**: hỗ trợ lịch sử orders của một customer.
+1. **`uq_sales_orders_tenant_code`**: tenant A and tenant B may both use `SO-001`, yet within the same tenant no two orders may share a code.
+2. **`idx_orders_tenant_status_created`**: supports an access pattern filtering by tenant/status and browsing newest `created_at` first.
+3. **`idx_orders_customer_created`**: supports a customer's order history.
 
-### 3.2. SQL schema tương ứng về mặt ý tưởng
+### 3.2. Conceptual corresponding SQL schema
 
 ```sql
 CREATE TABLE sales_orders (
@@ -354,15 +354,15 @@ CREATE INDEX idx_orders_customer_created
     ON sales_orders (customer_id, created_at DESC);
 ```
 
-Đây là SQL **minh họa**, không phải output bắt buộc của tất cả JPA providers hoặc dialects. Generation strategy, tên khóa ngoại, cách xử lý `DESC`, quoting, schema và kiểu cột cần được xem theo database thực tế.
+This is **illustrative** SQL, not guaranteed verbatim output across every JPA provider or dialect. Generation strategy, FK names, `DESC` handling, quoting, schemas, and column types depend on the target database.
 
-### 3.3. Metadata mô tả kỳ vọng, migration là nguồn thực thi
+### 3.3. Metadata expresses intent; migrations execute reality
 
-Nếu ứng dụng production đã có bảng `sales_orders` và dùng migration do DBA/DevOps quản lý, thêm `@Index` không tự tạo index ngay khi deploy trong mọi configuration. Nên có migration tương ứng và kiểm chứng catalog/query plan.
+If production already has table `sales_orders` under DBA/DevOps-managed migrations, adding `@Index` does not automatically create the index upon deployment in every configuration. Pair it with an actual migration and verify the DB catalog and query plan.
 
-## 4. `@UniqueConstraint`: các thành phần và phạm vi
+## 4. `@UniqueConstraint`: Components and Scope
 
-`@UniqueConstraint` có các thuộc tính chính:
+`@UniqueConstraint` has primary attributes:
 
 ```java
 @UniqueConstraint(
@@ -371,42 +371,42 @@ Nếu ứng dụng production đã có bảng `sales_orders` và dùng migration
 )
 ```
 
-### 4.1. `columnNames` là tên **cột database**
+### 4.1. `columnNames` uses **database column names**
 
-Giả sử:
+Suppose:
 
 ```java
 @Column(name = "order_code")
 private String orderCode;
 ```
 
-thì constraint dùng:
+then the constraint uses:
 
 ```java
 columnNames = {"order_code"}
 ```
 
-không phải:
+not:
 
 ```java
 columnNames = {"orderCode"}
 ```
 
-trừ khi tên cột vật lý thật sự được đặt là `orderCode`. Đây là chỗ dễ sai khi dùng camelCase property names và snake_case SQL names.
+unless the physical column name is genuinely `orderCode`. This is an easy mistake when mixing `camelCase` Java properties with `snake_case` SQL columns.
 
-### 4.2. Tên constraint
+### 4.2. Constraint names
 
-`name` giúp:
+`name` helps:
 
-- Phân biệt constraints trong schema.
-- Viết migration rõ ràng.
-- Điều tra database violation.
-- Gắn mapping giữa constraint name và application error code.
-- Tránh provider tự sinh tên khó đọc hoặc thay đổi giữa builds.
+- Distinguish constraints in the schema.
+- Write clear migrations.
+- Diagnose database violations.
+- Map constraint names to application error codes.
+- Avoid provider-generated names that are hard to read or shift across builds.
 
-Tên phải phù hợp identifier length/quoting/case-folding của DB. Không có một tên tối đa portable áp dụng cho mọi RDBMS.
+Names must fit the DB's identifier length, quoting, and case-folding rules. No single maximum identifier length applies across all RDBMSs.
 
-### 4.3. Có thể khai báo nhiều unique constraints
+### 4.3. Declaring multiple unique constraints
 
 ```java
 @Table(
@@ -424,11 +424,11 @@ Tên phải phù hợp identifier length/quoting/case-folding của DB. Không c
 )
 ```
 
-Hai constraints này **khác** một unique constraint trên bốn cột. Mỗi constraint đưa ra một quy tắc độc lập.
+These two constraints **differ** from a single four-column unique constraint. Each enforces an independent rule.
 
-### 4.4. Cột có thể là khóa ngoại
+### 4.4. Columns can be foreign keys
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne
@@ -436,7 +436,7 @@ Ví dụ:
 private Warehouse warehouse;
 ```
 
-Một composite uniqueness:
+Composite uniqueness:
 
 ```java
 @UniqueConstraint(
@@ -445,23 +445,23 @@ Một composite uniqueness:
 )
 ```
 
-giới hạn một `bin_code` trong mỗi warehouse. `warehouse_id` là tên cột join DB, không phải Java property `warehouse`.
+ensures a unique `bin_code` per warehouse. `warehouse_id` is the DB join column name, not the Java property `warehouse`.
 
-### 4.5. Không có WHERE condition trong `@UniqueConstraint`
+### 4.5. No WHERE condition inside `@UniqueConstraint`
 
-`@UniqueConstraint` **không** có thuộc tính như:
+`@UniqueConstraint` **lacks** any attribute such as:
 
 ```java
 where = "deleted_at is null"
 ```
 
-Do đó không thể biểu diễn partial unique constraint cho soft delete chỉ bằng annotation JPA chuẩn. Đây là điểm sẽ phân tích riêng.
+Thus partial unique constraints for soft deletes cannot be expressed using standard JPA annotations alone. This will be analyzed separately.
 
-## 5. `@Column(unique = true)`: khi nào dùng?
+## 5. `@Column(unique = true)`: When to Use It?
 
-`@Column(unique = true)` là cách ngắn cho tính duy nhất của **một mapped column** khi JPA tạo schema.
+`@Column(unique = true)` is shorthand for uniqueness on **a single mapped column** during JPA schema generation.
 
-Ví dụ:
+Example:
 
 ```java
 @Column(
@@ -473,17 +473,17 @@ Ví dụ:
 private String email;
 ```
 
-### 5.1. Hạn chế
+### 5.1. Limitations
 
-- Chỉ mô tả cột riêng lẻ, không mô tả combination nhiều cột.
-- Không cho đặt tên unique constraint ngay trong `@Column`.
-- Nếu đang dùng multi-tenancy, email có thể cần unique theo `(tenant_id, email)` thay vì toàn bảng.
-- Không diễn tả unique dựa trên `lower(email)` hay filter `deleted_at IS NULL`.
-- Chỉ có tác dụng schema DDL theo provider, không tự xác nhận dữ liệu hiện hữu đã duy nhất.
+- Applies only to an individual column, never a multi-column combination.
+- Does not let you name the unique constraint directly inside `@Column`.
+- In multi-tenancy, email often needs uniqueness per `(tenant_id, email)` rather than table-wide.
+- Cannot express uniqueness on `lower(email)` or filter `deleted_at IS NULL`.
+- Only drives schema DDL per the provider; never retroactively validates existing duplicate rows.
 
-### 5.2. Khi dùng `@Table(uniqueConstraints)` sẽ rõ hơn
+### 5.2. When `@Table(uniqueConstraints)` is clearer
 
-Nếu muốn constraint name ổn định:
+When you want a stable constraint name:
 
 ```java
 @Table(
@@ -495,11 +495,11 @@ Nếu muốn constraint name ổn định:
 )
 ```
 
-thường dễ phối hợp migration/exception mapping hơn.
+is usually easier to coordinate with migrations and exception mapping.
 
-### 5.3. Đừng khai báo hai lần vô tình
+### 5.3. Avoid declaring uniqueness twice unintentionally
 
-Tránh:
+Avoid:
 
 ```java
 @Table(
@@ -514,15 +514,15 @@ public class UserAccount {
 }
 ```
 
-Hai metadata khai báo cùng mục tiêu có thể khiến schema generation tạo hoặc cố tạo constraints/indexes trùng lặp theo provider/dialect, làm schema khó quản lý. **Chọn một cách nhất quán**.
+Declaring both for the same goal can cause schema generation to create or attempt duplicate constraints/indexes depending on provider and dialect, complicating schema management. **Pick one style consistently**.
 
-### 5.4. `nullable = false` khác `unique = true`
+### 5.4. `nullable = false` differs from `unique = true`
 
-`nullable = false` là kỳ vọng cột không nhận NULL khi tạo schema. `unique = true` bảo vệ uniqueness theo key. Cả hai có thể cần, nhưng không thay thế nhau.
+`nullable = false` expresses non-nullability during schema generation. `unique = true` protects key uniqueness. Both may be needed, yet neither replaces the other.
 
-## 6. Composite unique constraint: khóa nghiệp vụ nhiều cột
+## 6. Composite Unique Constraints: Multi-Column Business Keys
 
-Một ví dụ điển hình là **mã sản phẩm chỉ duy nhất trong cửa hàng**:
+A classic example is **a product SKU unique only within a store**:
 
 ```java
 @Entity
@@ -547,18 +547,18 @@ public class StoreProduct {
 }
 ```
 
-Tập dữ liệu:
+Dataset:
 
-| store_id | sku | Kết quả |
+| store_id | sku | Outcome |
 |---:|---|---|
-| 10 | `A-100` | Hợp lệ |
-| 10 | `A-200` | Hợp lệ |
-| 20 | `A-100` | Hợp lệ |
-| 10 | `A-100` | **Bị từ chối** |
+| 10 | `A-100` | Valid |
+| 10 | `A-200` | Valid |
+| 20 | `A-100` | Valid |
+| 10 | `A-100` | **Rejected** |
 
-### 6.1. Hai unique đơn cột không thay composite unique
+### 6.1. Two single-column uniques do not replace a composite unique
 
-Sai nếu yêu cầu chỉ unique theo cặp:
+Wrong when only the pair should be unique:
 
 ```java
 @Column(name = "store_id", unique = true)
@@ -568,37 +568,37 @@ private Long storeId;
 private String sku;
 ```
 
-Hai unique constraints đơn cột sẽ **cấm** một cửa hàng có nhiều SKU và cấm một SKU dùng ở nhiều cửa hàng — khác hoàn toàn yêu cầu ban đầu.
+Two separate single-column unique constraints **forbid** a store from carrying multiple SKUs and forbid reusing an SKU across stores—completely defeating the requirement.
 
-### 6.2. Unique constraint không nhất thiết là primary key
+### 6.2. A unique constraint does not have to be the primary key
 
-`@Id` có thể là surrogate `Long id` trong khi `(store_id, sku)` là business key unique. Dùng surrogate key hay composite primary key là một quyết định mapping khác với việc đặt unique constraint.
+`@Id` may be a surrogate `Long id` while `(store_id, sku)` serves as the unique business key. Choosing a surrogate key vs composite primary key is a separate mapping decision from adding a unique constraint.
 
-`@EmbeddedId`, `@IdClass` hay `@NaturalId` (Hibernate-specific) không tự thay requirement phải đồng bộ đúng database uniqueness trong migration.
+`@EmbeddedId`, `@IdClass`, or `@NaturalId` (Hibernate-specific) do not eliminate the need to synchronize database uniqueness in migrations.
 
-### 6.3. Composite uniqueness cần xác định NULL policy
+### 6.3. Composite uniqueness needs a clear NULL policy
 
-Nếu một trong hai cột nullable, các DB có thể cho phép nhiều rows có NULL theo unique semantics. Nếu cả hai bắt buộc cho business key, khai báo `nullable = false` ở mapping **và** `NOT NULL` trong DB migration.
+If either column is nullable, databases may permit multiple rows containing `NULL` per their unique semantics. If both columns are mandatory for the business key, declare `nullable = false` in mappings **and** `NOT NULL` in DB migrations.
 
-## 7. Multi-tenant uniqueness: tránh unique toàn hệ thống ngoài ý định
+## 7. Multi-Tenant Uniqueness: Avoiding Unintended Global Uniqueness
 
-Một hệ thống có nhiều tổ chức:
+A system serving multiple organizations:
 
 ```text
 Tenant A: email "staff@example.com"
 Tenant B: email "staff@example.com"
 ```
 
-Nếu email chỉ cần unique **trong tenant**, annotation:
+If email only needs to be unique **within each tenant**, writing:
 
 ```java
 @Column(name = "email", unique = true)
 private String email;
 ```
 
-có thể tạo ràng buộc quá mạnh: nó cấm tenant B dùng địa chỉ đã có ở tenant A.
+creates an overly restrictive constraint: it prevents tenant B from using an address already present in tenant A.
 
-Thiết kế phù hợp:
+Proper design:
 
 ```java
 @Entity
@@ -621,22 +621,22 @@ public class TenantUser {
 }
 ```
 
-### 7.1. Ràng buộc dữ liệu khác authorization
+### 7.1. Data constraints are not authorization
 
-`UNIQUE(tenant_id, email)` không bảo đảm user ở tenant A không xem/sửa row của tenant B. Repository/query/service phải scope theo authenticated tenant:
+`UNIQUE(tenant_id, email)` does not prevent a tenant A user from viewing or editing tenant B's rows. Repositories, queries, and services must explicitly scope by the authenticated tenant:
 
 ```java
 Optional<TenantUser> findByTenantIdAndId(
     String tenantId, Long id);
 ```
 
-### 7.2. Với schema-per-tenant hoặc database-per-tenant
+### 7.2. With schema-per-tenant or database-per-tenant
 
-Nếu mỗi tenant có schema/bảng riêng, unique email trên từng bảng có thể tương đương với “unique trong tenant”. Nhưng khi dùng shared table, cần đưa tenant discriminator vào composite unique key. Quyết định phải dựa trên **physical data layout** thực tế.
+When each tenant has its own schema/table, a single-column unique email per table corresponds to "unique per tenant." In a shared table, the tenant discriminator must sit inside the composite unique key. Base the design on the **actual physical data layout**.
 
-### 7.3. Index cũng phải phản ánh tenant access pattern
+### 7.3. Indexes must also reflect tenant access patterns
 
-Hầu hết queries trong shared-table multitenancy có:
+Most queries in shared-table multi-tenancy include:
 
 ```sql
 WHERE tenant_id = ?
@@ -644,9 +644,9 @@ WHERE tenant_id = ?
 ORDER BY created_at DESC
 ```
 
-Một index `(tenant_id, status, created_at DESC)` thường đáng xem xét hơn index chỉ có `status`, nhưng phải đo trên dữ liệu thật và DB optimizer.
+An index on `(tenant_id, status, created_at DESC)` is usually a better candidate than indexing `status` alone, though it must be measured against real data and the DB optimizer.
 
-## 8. `@Index`: thành phần và mục đích
+## 8. `@Index`: Components and Purpose
 
 Annotation:
 
@@ -658,48 +658,48 @@ Annotation:
 )
 ```
 
-Các thuộc tính:
+Attributes:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `name` | Tên index mong muốn trong schema |
-| `columnList` | Danh sách **tên cột database**, theo thứ tự và tùy hướng `ASC`/`DESC` |
-| `unique` | Nếu true, khai báo unique index; mặc định false |
+| `name` | Desired index name in schema |
+| `columnList` | Ordered list of **database column names**, optionally with `ASC`/`DESC` |
+| `unique` | If true, declares a unique index; defaults to false |
 
-### 8.1. `columnList` không phải tên Java properties
+### 8.1. `columnList` is not Java property names
 
-Nếu entity:
+If the entity defines:
 
 ```java
 @Column(name = "created_at")
 private Instant createdAt;
 ```
 
-thì:
+then use:
 
 ```java
 columnList = "created_at DESC"
 ```
 
-không dùng `createdAt DESC` trừ khi đó là tên cột thực tế.
+not `createdAt DESC`, unless the physical column is actually named `createdAt`.
 
-### 8.2. Danh sách cột có thứ tự
+### 8.2. Column list order matters
 
 ```java
 @Index(columnList = "tenant_id, status, created_at DESC")
 ```
 
-không mặc nhiên tương đương:
+is not inherently equivalent to:
 
 ```java
 @Index(columnList = "created_at DESC, status, tenant_id")
 ```
 
-Một B-tree composite index thường sử dụng thứ tự cột để tối ưu các predicates và ordering nhất định. Các DB có những biến thể query plan, index skip scan, bitmap combinations, nên không tuyệt đối hóa “chỉ dùng được prefix” cho mọi hệ.
+A composite B-tree index typically relies on leading column ordering to support specific predicates and sort orders. Databases have variations like skip scans or bitmap index merges, so never treat "leftmost prefix only" as a rigid universal law across every engine.
 
-### 8.3. Hướng ASC/DESC
+### 8.3. ASC/DESC ordering
 
-JPA cho phép nêu ascending/descending order trong `columnList` theo syntax của annotation. Khả năng tạo DDL và hiệu quả thực tế phụ thuộc dialect, kiểu index và database; một số DB có thể scan index ngược chiều hoặc xử lý hỗn hợp ASC/DESC khác nhau.
+JPA lets you specify ascending/descending direction in `columnList` using annotation syntax. Actual DDL output and performance impact depend on the dialect, index type, and database; some engines scan indexes backward cleanly or handle mixed `ASC`/`DESC` differently.
 
 ### 8.4. `unique = true`
 
@@ -711,15 +711,15 @@ JPA cho phép nêu ascending/descending order trong `columnList` theo syntax c�
 )
 ```
 
-định nghĩa **unique index** khi schema generation hỗ trợ. Nếu mục đích chính là business data integrity, khai báo một unique constraint phù hợp và tạo index bổ sung chỉ khi query plan thật sự cần. Đừng vô tình thêm `@UniqueConstraint` và một identical `@Index(unique = true)` dẫn đến hai cấu trúc trùng.
+defines a **unique index** when schema generation supports it. When the primary goal is business data integrity, declare an appropriate unique constraint and add supplemental indexes only when query plans actually need them. Never add both `@UniqueConstraint` and an identical `@Index(unique = true)` creating redundant structures.
 
-### 8.5. Index không phải lệnh ép optimizer
+### 8.5. Indexes do not force the optimizer
 
-Có index không có nghĩa mọi query phù hợp **bắt buộc** sử dụng nó. Optimizer có thể chọn full scan nếu bảng nhỏ, điều kiện không chọn lọc hoặc index scan tốn nhiều random reads hơn.
+Having an index does not force every matching query to use it. The optimizer may pick a full scan on small tables, unselective predicates, or when index scans incur excessive random I/O.
 
-## 9. Chọn thứ tự cột trong composite index
+## 9. Choosing Column Order in Composite Indexes
 
-Giả sử API:
+Suppose an API runs:
 
 ```sql
 SELECT id, order_code, created_at
@@ -730,20 +730,20 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-Một candidate:
+A candidate:
 
 ```sql
 CREATE INDEX idx_orders_tenant_status_created
     ON sales_orders (tenant_id, status, created_at DESC);
 ```
 
-Thứ tự mang ý nghĩa:
+This column order makes sense because:
 
-1. `tenant_id` thường là equality predicate, giới hạn phạm vi tenant.
-2. `status` là equality predicate của danh sách.
-3. `created_at` hỗ trợ range scan/ordering khi các cột trước đã cố định.
+1. `tenant_id` is an equality predicate narrowing to one tenant.
+2. `status` is an equality predicate for the listing.
+3. `created_at` supports range/ordering once leading columns are fixed.
 
-### 9.1. Query khác có thể cần index khác
+### 9.1. Different queries may need different indexes
 
 ```sql
 SELECT *
@@ -753,28 +753,28 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-Index `(tenant_id, status, created_at DESC)` có thể **không tối ưu** cho truy vấn không lọc status, bởi rows còn được nhóm theo status. Candidate khác:
+Index `(tenant_id, status, created_at DESC)` may be **suboptimal** for a query that omits `status`, because rows remain grouped by `status`. Another candidate:
 
 ```sql
 CREATE INDEX idx_orders_tenant_created
     ON sales_orders (tenant_id, created_at DESC);
 ```
 
-### 9.2. Không thêm một index cho mọi query
+### 9.2. Do not add an index for every query
 
-Mỗi index tiêu tốn disk/RAM, làm tăng chi phí INSERT/UPDATE/DELETE, WAL/redo và maintenance. Chọn một tập indices dựa trên query workload thực tế, không chạy theo “thấy cột ở WHERE là tạo index”.
+Every index consumes disk/RAM and adds `INSERT`/`UPDATE`/`DELETE`, WAL/redo, and maintenance overhead. Select an index set guided by real workload metrics rather than adding an index for every column seen in a `WHERE` clause.
 
-### 9.3. Equality, range và sorting
+### 9.3. Equality, range, and sorting
 
-Một nguyên tắc thiết kế B-tree phổ biến: đặt các equality columns liên quan ở đầu, sau đó cân nhắc range/order columns. Nhưng **độ chọn lọc, cardinality, clustering, covering và optimizer** cũng quan trọng. Đây là heuristic, không phải một định luật áp dụng như nhau cho PostgreSQL, MySQL, Oracle, SQL Server.
+A common B-tree guideline places equality columns first, then range/order columns. Yet **selectivity, cardinality, clustering, covering, and optimizer behavior** also matter. Treat this as a heuristic rather than an identical rule across PostgreSQL, MySQL, Oracle, and SQL Server.
 
-### 9.4. `@Index` không tự tối ưu pagination
+### 9.4. `@Index` does not fix deep offset pagination
 
-Ngay cả khi có index tốt, `OFFSET 100000` vẫn có thể phải duyệt/bỏ qua nhiều rows. Keyset pagination dựa trên `(created_at, id)` và stable ordering thường phù hợp hơn khi duyệt dữ liệu lớn; index candidate cần khớp điều kiện seek. Việc đó thuộc query design, không được giải quyết chỉ bằng khai báo annotation.
+Even with a great index, `OFFSET 100000` still forces scanning and discarding rows. Keyset pagination over `(created_at, id)` with deterministic ordering suits large datasets better; candidate indexes must align with the seek condition. That belongs to query design, not annotations alone.
 
-## 10. Index cho foreign key và truy vấn JOIN
+## 10. Indexes for Foreign Keys and JOIN Queries
 
-Một quan hệ:
+A relationship:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -782,13 +782,13 @@ Một quan hệ:
 private Customer customer;
 ```
 
-thường dẫn tới một cột foreign key `customer_id`. Tuy nhiên:
+typically creates foreign key column `customer_id`. However:
 
-> **Khai báo `@ManyToOne` hoặc `@JoinColumn` không phải bằng chứng portable rằng database đã tạo index trên cột foreign key.**
+> **Declaring `@ManyToOne` or `@JoinColumn` is not a portable guarantee that the database has created an index on the foreign key column.**
 
-Mỗi RDBMS có quy tắc riêng về index tự tạo cho PK, UNIQUE và FK. Ví dụ có hệ yêu cầu/duy trì index hỗ trợ FK, có hệ không tự tạo một index riêng trên cột child FK.
+Each RDBMS has its own rules regarding automatic indexes for PK, UNIQUE, and FK columns. Some engines require or maintain FK indexes, whereas others do not automatically create an index on child FK columns.
 
-### 10.1. Khai báo index tại bảng sở hữu FK
+### 10.1. Declare the index on the FK-owning table
 
 ```java
 @Entity
@@ -809,11 +809,11 @@ public class SalesOrder {
 }
 ```
 
-Index được khai báo ở **bảng `sales_orders` chứa cột `customer_id`**, không khai báo trên entity `Customer` vì trường Java trỏ tới Customer.
+Declare the index on **table `sales_orders` holding `customer_id`**, not on `Customer` just because Java navigates from one to the other.
 
-### 10.2. Khi nào index trên FK hữu ích?
+### 10.2. When is an FK index useful?
 
-Ví dụ:
+For example:
 
 ```sql
 SELECT *
@@ -821,7 +821,7 @@ FROM sales_orders
 WHERE customer_id = ?;
 ```
 
-hoặc:
+or:
 
 ```sql
 SELECT o.*
@@ -831,40 +831,40 @@ JOIN sales_orders o
 WHERE c.id = ?;
 ```
 
-Với tập dữ liệu lớn, index trên child FK có thể giảm chi phí tìm related rows. Nó cũng có thể hỗ trợ DB kiểm tra/xử lý quan hệ khi xóa/cập nhật parent, tùy DB implementation.
+On large datasets, an index on the child FK avoids scanning child rows. It also assists DB referential checks when deleting or updating parent rows, depending on engine implementation.
 
-### 10.3. Không mặc định cần index FK đơn cột nếu đã có composite
+### 10.3. Do not reflexively add a single-column FK index if a composite index already covers it
 
-Nếu đã có index:
+If you already have:
 
 ```sql
 CREATE INDEX idx_orders_customer_created
     ON sales_orders (customer_id, created_at DESC);
 ```
 
-thì một index riêng trên chỉ `(customer_id)` có thể trùng chức năng đáng kể đối với một số access patterns. Trước khi tạo cả hai, hãy xem query plan, index usage và chi phí maintenance.
+adding a separate `(customer_id)` index significantly duplicates functionality for leading-column lookups. Check query plans, index stats, and write overhead before keeping both.
 
-### 10.4. FK constraint khác index FK
+### 10.4. FK constraint vs FK index
 
-Foreign key:
+A foreign key:
 
 ```sql
 FOREIGN KEY (customer_id)
     REFERENCES customers(id)
 ```
 
-bảo vệ tham chiếu hợp lệ. Index:
+protects referential integrity. An index:
 
 ```sql
 CREATE INDEX idx_orders_customer
     ON sales_orders(customer_id);
 ```
 
-hỗ trợ truy cập. Index không thay foreign key; foreign key không tự bảo đảm một access path tối ưu trên mọi hệ quản trị.
+accelerates access. An index does not enforce referential integrity; a foreign key does not guarantee an optimal access path in every DBMS.
 
-## 11. `@JoinColumn(unique = true)` và quan hệ một-một
+## 11. `@JoinColumn(unique = true)` and One-to-One Relationships
 
-Không chỉ `@Column` có thuộc tính unique: `@JoinColumn` cũng có:
+`@Column` is not alone in having `unique`: `@JoinColumn` has it too:
 
 ```java
 @OneToOne(fetch = FetchType.LAZY)
@@ -875,9 +875,9 @@ Không chỉ `@Column` có thuộc tính unique: `@JoinColumn` cũng có:
 private UserProfile profile;
 ```
 
-Mục tiêu của unique trên join column là **không cho hai rows ở bảng sở hữu cùng trỏ đến một referenced row**, khi schema được tạo đúng.
+Setting `unique` on a join column ensures **no two rows in the owning table reference the same target row** when schema generation runs.
 
-### 11.1. Ví dụ
+### 11.1. Example
 
 ```java
 @Entity
@@ -895,7 +895,7 @@ public class Account {
 }
 ```
 
-DDL khái niệm:
+Conceptual DDL:
 
 ```sql
 ALTER TABLE accounts
@@ -903,9 +903,9 @@ ALTER TABLE accounts
     UNIQUE (profile_id);
 ```
 
-Không phải cứ dùng `@OneToOne` trong Java là mọi schema production đã có unique constraint. Hãy xác nhận database metadata.
+Using `@OneToOne` in Java does not guarantee every existing production schema enforces a unique constraint. Inspect database metadata.
 
-### 11.2. Khi dùng `@ManyToOne` mà gắn unique
+### 11.2. Putting unique on `@ManyToOne`
 
 ```java
 @ManyToOne
@@ -913,11 +913,11 @@ Không phải cứ dùng `@OneToOne` trong Java là mọi schema production đã
 private Department department;
 ```
 
-Unique FK khiến database **không cho nhiều employees tham chiếu cùng một department_id**. Điều này thường mâu thuẫn với ý định many-to-one và là lỗi mapping rất hay gặp.
+A unique FK prevents **multiple employees from referencing the same `department_id`**. That contradicts many-to-one intent and is a frequent mapping bug.
 
-### 11.3. Tự đặt tên unique constraint của FK
+### 11.3. Naming an FK unique constraint explicitly
 
-Nếu cần tên constraint rõ ràng, khai báo tại owning table:
+If an explicit constraint name is desired, declare it on the owning table:
 
 ```java
 @Table(
@@ -929,15 +929,15 @@ Nếu cần tên constraint rõ ràng, khai báo tại owning table:
 )
 ```
 
-và không đồng thời khai báo `@JoinColumn(unique = true)` trùng ý định mà không có lý do. Chọn một source of mapping metadata.
+and avoid simultaneously setting `@JoinColumn(unique = true)` without reason. Stick to one metadata source.
 
 ### 11.4. Shared primary key one-to-one
 
-Với `@MapsId`, association có thể dùng chính primary key của entity phụ, nên uniqueness được bảo vệ bởi PK. Không tạo thêm một duplicate unique/index trên cùng PK nếu không có yêu cầu riêng; xác minh mapping và migration.
+With `@MapsId`, the association shares the dependent entity's primary key, so uniqueness is already enforced by the PK. Do not add a redundant unique constraint/index on that PK unnecessarily; verify mappings and migrations.
 
-## 12. Unique constraint và index trên bảng `@JoinTable`
+## 12. Unique Constraints and Indexes on `@JoinTable`
 
-Quan hệ many-to-many thường dùng bảng liên kết:
+Many-to-many relationships normally use a join table:
 
 ```text
 users (id)
@@ -949,7 +949,7 @@ user_roles (user_id, role_id)
 roles (id)
 ```
 
-Một requirement điển hình: **một user không có hai bản ghi liên kết trùng cùng role**.
+A typical requirement: **a user cannot hold duplicate links to the same role**.
 
 ### 12.1. Mapping
 
@@ -987,9 +987,9 @@ public class UserAccount {
 }
 ```
 
-`Role` là một entity riêng có primary key. Bảng `user_roles` chứa hai FKs; unique constraint được khai báo ở **chính join table**, không phải trên `@Table(name="users")`.
+`Role` is a separate entity with its own primary key. Table `user_roles` holds both FKs; the unique constraint belongs on **the join table itself**, not `@Table(name="users")`.
 
-### 12.2. DDL khái niệm
+### 12.2. Conceptual DDL
 
 ```sql
 CREATE TABLE user_roles (
@@ -1007,31 +1007,31 @@ CREATE INDEX idx_user_roles_role_user
     ON user_roles (role_id, user_id);
 ```
 
-Nếu chọn `PRIMARY KEY(user_id, role_id)` ngay trong migration, cặp vốn đã unique; không nhất thiết tạo thêm unique constraint cùng key. JPA mapping và schema nên được thiết kế nhất quán.
+If `PRIMARY KEY(user_id, role_id)` is chosen in the migration, the pair is already unique without needing a separate identical unique constraint. Align JPA mappings and schema design.
 
-### 12.3. Vì sao index chiều ngược?
+### 12.3. Why add a reverse-direction index?
 
-Unique index trên `(user_id, role_id)` thường hỗ trợ lookup roles của user. Nhưng query “những users nào có role X?” có predicate `role_id=?`; index `(role_id, user_id)` có thể tối ưu chiều truy vấn ngược. Cân nhắc theo workload.
+A unique index on `(user_id, role_id)` supports looking up a user's roles. Yet querying "which users have role X?" filters on `role_id=?`; an index on `(role_id, user_id)` accelerates the reverse direction. Weigh against workload.
 
-### 12.4. `Set` trong Java không thay database uniqueness
+### 12.4. Java `Set` does not replace database uniqueness
 
-`Set<Role>` ngăn trùng theo Java `equals/hashCode` trong một object collection, nhưng không thay unique constraint:
+`Set<Role>` prevents duplicates via Java `equals`/`hashCode` inside a single in-memory collection, yet fails to replace a DB unique constraint:
 
-- Hai transactions khác nhau có thể cùng thêm link.
-- Native/JDBC writers không dùng Java Set.
-- JPA identity và domain equality có thể không khớp business key.
+- Two concurrent transactions can insert the same link.
+- Native SQL/JDBC writers bypass Java `Set`.
+- JPA entity identity and domain equality may not match the business key.
 
-Nếu “mỗi link chỉ tồn tại một lần” là invariant dữ liệu, hãy enforce tại DB.
+If "each link exists at most once" is a data invariant, enforce it in the database.
 
-### 12.5. Khi join table là entity riêng
+### 12.5. When the join table becomes its own entity
 
-Nếu association có thuộc tính như `assignedAt`, `grantedBy`, `expiresAt`, cân nhắc mô hình hóa `UserRoleGrant` thành entity riêng với `@ManyToOne` đến User và Role, cùng `@Table(uniqueConstraints = ...)`. Khi đó có thể đặt constraint nhiều cột khác như `tenant_id`, `source`, `role_id` theo business semantics.
+If the link needs attributes like `assignedAt`, `grantedBy`, or `expiresAt`, model `UserRoleGrant` as a dedicated entity with `@ManyToOne` to `User` and `Role`, plus `@Table(uniqueConstraints = ...)`. That enables richer multi-column constraints like `tenant_id`, `source`, `role_id` matching business semantics.
 
-## 13. Unique/index trên bảng `@CollectionTable`
+## 13. Unique Constraints and Indexes on `@CollectionTable`
 
-Với `@ElementCollection`, dữ liệu có thể nằm trong một **collection table** riêng.
+With `@ElementCollection`, values live in a separate **collection table**.
 
-Ví dụ một product có các tags:
+Example of a product with tags:
 
 ```java
 @Entity
@@ -1059,7 +1059,7 @@ public class Product {
 }
 ```
 
-### 13.1. DDL khái niệm
+### 13.1. Conceptual DDL
 
 ```sql
 CREATE TABLE product_tags (
@@ -1075,35 +1075,35 @@ CREATE INDEX idx_product_tags_tag_product
     ON product_tags (tag, product_id);
 ```
 
-### 13.2. Hai queries khác nhau
+### 13.2. Two distinct queries
 
-Lấy tags của product:
+Fetch tags of a product:
 
 ```sql
 SELECT tag FROM product_tags
 WHERE product_id = ?;
 ```
 
-Tìm products mang tag:
+Find products carrying a tag:
 
 ```sql
 SELECT product_id FROM product_tags
 WHERE tag = ?;
 ```
 
-Unique `(product_id, tag)` có thể hỗ trợ query đầu; index `(tag, product_id)` có thể phù hợp query thứ hai.
+Unique `(product_id, tag)` supports the first query; index `(tag, product_id)` supports the second.
 
-### 13.3. Collection uniqueness và duplicate data
+### 13.3. Collection uniqueness and duplicate data
 
-Giống `Set` của entity association, Java Set không bảo vệ database khỏi duplicate rows do concurrent writers hoặc SQL trực tiếp. Unique constraint tạo một ranh giới integrity độc lập.
+Just like an entity association `Set`, a Java `Set` cannot protect the database from duplicate rows introduced by concurrent transactions or direct SQL. Unique constraints create an independent integrity boundary.
 
-### 13.4. List và `@OrderColumn`
+### 13.4. `List` and `@OrderColumn`
 
-Nếu dùng `List` với `@OrderColumn(name="position")`, có thể cần ràng buộc `UNIQUE(owner_id, position)` tùy schema/business rule. Nhưng quá trình reorder có thể thực hiện nhiều UPDATE tạm thời gây unique conflict nếu provider không sắp thứ tự SQL như mong đợi. Đừng thêm unique position constraint mà không test insert/remove/reorder/flush thật với provider và DB mục tiêu.
+When using `List` with `@OrderColumn(name="position")`, a `UNIQUE(owner_id, position)` constraint might seem natural. Yet reordering often emits multiple intermediate `UPDATE`s that temporarily collide under strict unique checks if the provider does not reorder SQL statements safely. Never add a unique position constraint without testing real insert/remove/reorder/flush sequences on your target provider and DB.
 
-## 14. Unique/index trên bảng `@SecondaryTable`
+## 14. Unique Constraints and Indexes on `@SecondaryTable`
 
-Một entity có thể được ánh xạ sang **nhiều bảng**:
+One entity can span **multiple tables**:
 
 ```java
 @Entity
@@ -1142,34 +1142,34 @@ public class CustomerAccount {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Table` mô tả bảng chính `customer_accounts`.
-- `@SecondaryTable` mô tả bảng phụ `customer_profiles`.
-- Unique/index được khai báo trên **bảng thực sự chứa cột**.
-- `@Column(table = "customer_profiles")` chỉ định field ánh xạ đến bảng phụ.
+- `@Table` describes primary table `customer_accounts`.
+- `@SecondaryTable` describes auxiliary table `customer_profiles`.
+- Each unique constraint/index is declared on **the table actually holding those columns**.
+- `@Column(table = "customer_profiles")` maps fields onto the secondary table.
 
-### 14.1. Đặt nhầm bảng
+### 14.1. Placing metadata on the wrong table
 
-Nếu đặt:
+Writing:
 
 ```java
 @Table(indexes = @Index(columnList = "country_code"))
 ```
 
-trong khi `country_code` chỉ tồn tại ở `customer_profiles`, provider có thể báo lỗi schema generation hoặc tạo DDL không hợp lệ. Metadata phải phù hợp **đúng physical table**.
+when `country_code` lives only in `customer_profiles` causes schema generation errors or invalid DDL. Metadata must match **the exact physical table**.
 
-### 14.2. Uniqueness trên secondary-table columns
+### 14.2. Uniqueness on secondary-table columns
 
-Unique trên `external_ref` ở bảng phụ bảo vệ uniqueness của giá trị đó theo scope **toàn bảng customer_profiles**. Nếu yêu cầu unique theo tenant, bảng phụ phải có tenant discriminator thực sự hoặc áp dụng chiến lược dữ liệu/index khác; không thể tham chiếu cột `tenant_id` ở bảng chính trong một unique constraint đơn bảng.
+A unique constraint on `external_ref` in the secondary table enforces uniqueness **across all of `customer_profiles`**. If tenant-scoped uniqueness is needed, the secondary table must carry its own `tenant_id` discriminator or use another data/index design; a single-table constraint cannot reference `tenant_id` in the primary table.
 
-### 14.3. Primary key join đã có uniqueness
+### 14.3. Primary key join already enforces uniqueness
 
-`customer_profiles.customer_id` có thể đồng thời là PK của bảng phụ theo shared PK mapping. Không cần tạo duplicate unique constraint trên chính PK đó nếu schema đã enforce uniqueness.
+`customer_profiles.customer_id` may simultaneously serve as the secondary table's PK under shared-PK mapping. Do not add a duplicate unique constraint over that PK if the schema already enforces PK uniqueness.
 
-## 15. `@MappedSuperclass` và inheritance strategy: index nằm ở đâu?
+## 15. `@MappedSuperclass` and Inheritance Strategies: Where Do Indexes Live?
 
-`@MappedSuperclass` chia sẻ field mappings cho subclasses, nhưng **không có bảng riêng**.
+`@MappedSuperclass` shares field mappings across subclasses yet **has no table of its own**.
 
 ```java
 @MappedSuperclass
@@ -1192,11 +1192,11 @@ public class SalesOrder extends TenantOwnedEntity {
 }
 ```
 
-Index gắn với **concrete table `sales_orders`**, không tự có bảng `tenant_owned_entity` để index.
+The index attaches to **concrete table `sales_orders`**, because there is no `tenant_owned_entity` table to index.
 
 ### 15.1. `SINGLE_TABLE`
 
-Với:
+With:
 
 ```java
 @Entity
@@ -1204,25 +1204,25 @@ Với:
 public abstract class Payment { /* ... */ }
 ```
 
-các subclasses chia sẻ một bảng. Unique constraint trên một field chỉ xuất hiện ở một subtype có thể tác động **toàn shared table**, kể cả rows của subtype khác. Khi subtype-specific columns nullable, unique/NULL semantics càng cần xem kỹ.
+subclasses share one table. A unique constraint on a field present in only one subtype affects **the entire shared table**, including rows of sibling subtypes. When subtype-specific columns are nullable, unique/`NULL` semantics demand extra care.
 
-Một rule “mã thẻ chỉ unique cho CardPayment” thường cần cân nhắc subtype discriminator, partial unique index hoặc thiết kế khác — annotation table-level portable có thể không diễn tả hết.
+A rule such as "card token unique only for `CardPayment`" often requires subtype discriminator columns, partial unique indexes, or a different design—portable table-level annotations may fall short.
 
 ### 15.2. `JOINED`
 
-Với JOINED inheritance, dữ liệu nằm ở root table và các subclass tables. Một unique constraint không thể tự trải qua nhiều bảng chỉ bằng `@UniqueConstraint` trên một `@Table`. Đặt constraint tại **bảng chứa business key columns**, hoặc redesign invariant/migration.
+In `JOINED` inheritance, columns are split between the root table and subclass tables. A single `@UniqueConstraint` on `@Table` cannot span columns across two separate tables. Place constraints on **the table holding the business key columns**, or redesign invariants/migrations.
 
 ### 15.3. `TABLE_PER_CLASS`
 
-Mỗi concrete entity type có bảng riêng; unique trên từng table **không đảm bảo uniqueness giữa toàn bộ các bảng** nếu business key phải duy nhất xuyên type hierarchy. Constraint/index trong một bảng không tự cấm duplicate ở bảng anh em.
+Each concrete entity class gets its own table; a unique constraint on each table **does not prevent duplicates across sibling tables** if a business key must be globally unique across the hierarchy.
 
-### 15.4. Đừng giả định inheritance annotations có cùng vị trí DDL
+### 15.4. Never assume inheritance changes preserve DDL locations
 
-Khi thay strategy, index/constraint DDL có thể thay đổi lớn dù Java hierarchy nhìn tương tự. Migration phải review physical tables, nullability và index usage trước khi chuyển strategy.
+Changing strategies shifts index and constraint DDL dramatically even if the Java hierarchy looks similar. Audit physical tables, nullability, and index coverage before altering strategies.
 
-## 16. Embedded fields, attribute overrides và tên cột
+## 16. Embedded Fields, Attribute Overrides, and Column Names
 
-Một `@Embeddable` có thể được nhúng ở nhiều entity và override tên cột:
+An `@Embeddable` reused across entities with overridden column names:
 
 ```java
 @Embeddable
@@ -1259,21 +1259,21 @@ public class Customer {
 }
 ```
 
-### 16.1. Constraint/index dùng cột sau override
+### 16.1. Constraints/indexes use post-override column names
 
-`columnList = "billing_country, billing_postal"` chứ không phải Java path `billingAddress.countryCode`. Tên cột hiệu dụng sau `@AttributeOverride` là thứ schema generation và database nhìn thấy.
+Use `columnList = "billing_country, billing_postal"`, not Java path `billingAddress.countryCode`. Schema generation and the database see the effective column names resulting from `@AttributeOverride`.
 
-### 16.2. Tránh phụ thuộc tên implicit không ổn định
+### 16.2. Avoid relying on unstable implicit names
 
-Nếu mapping dùng implicit/physical naming strategy của Hibernate, tên thực tế có thể bị biến đổi. Với các constraints/indexes quan trọng, đặt `@Column(name=...)`/`@JoinColumn(name=...)` rõ ràng và thống nhất với migration giúp tránh drift.
+When mappings depend on Hibernate implicit/physical naming strategies, effective column names may be transformed. For critical constraints and indexes, declare `@Column(name=...)` and `@JoinColumn(name=...)` explicitly aligned with migrations to avoid drift.
 
 ### 16.3. Quoted identifiers
 
-Tên cột dùng chữ hoa có quote, dấu cách hoặc reserved words có thể yêu cầu quoting theo dialect. Không trộn tên Java `order` với DB column `"Order"` mà không kiểm chứng generated DDL. Ưu tiên snake_case, tránh reserved words để portability tốt hơn.
+Quoted uppercase column names, spaces, or reserved words require dialect-specific quoting. Do not mix Java field `order` with DB column `"Order"` without inspecting generated DDL. Prefer unquoted `snake_case` and avoid reserved words for stronger portability.
 
-## 17. `NULL` trong unique constraints: một nguồn sai lầm phổ biến
+## 17. `NULL` in Unique Constraints: A Common Source of Bugs
 
-Giả sử bảng có:
+Suppose a table has:
 
 ```sql
 CREATE TABLE users (
@@ -1284,56 +1284,56 @@ CREATE TABLE users (
 );
 ```
 
-Các giá trị:
+Values:
 
 ```text
 user #1 recovery_email = NULL
 user #2 recovery_email = NULL
 ```
 
-Ở nhiều RDBMS, unique constraint **cho phép nhiều NULL** vì NULL được xử lý khác một giá trị thông thường. Nhưng **không phải mọi DB hoặc cấu hình unique index đều xử lý NULL giống nhau**.
+In many RDBMSs, unique constraints **allow multiple NULLs** because `NULL` is treated differently from ordinary values. However, **not every database or unique index option handles `NULL` identically**.
 
-### 17.1. Không có một chính sách NULL portable chỉ từ `@UniqueConstraint`
+### 17.1. No single portable NULL policy via `@UniqueConstraint` alone
 
-`@UniqueConstraint(columnNames={"recovery_email"})` không cho chỉ định:
+`@UniqueConstraint(columnNames={"recovery_email"})` cannot specify:
 
 - `NULLS NOT DISTINCT`.
-- Một quy tắc NULLs-equal tùy DB.
-- Một expression chuẩn hóa NULL.
-- Một partial predicate để chỉ xét non-null rows.
+- DB-specific NULLs-equal rules.
+- Expressions normalizing `NULL`.
+- Partial predicates restricting checks to non-null rows.
 
-Nếu nghiệp vụ yêu cầu “tối đa một NULL” hoặc “NULL cũng phải được coi như một giá trị unique”, cần DB-specific DDL/design phù hợp và test trên database mục tiêu.
+If the domain demands "at most one NULL" or "`NULL` treated as a distinct unique value," use DB-specific DDL/design and test on the target engine.
 
-### 17.2. Composite unique và cột nullable
+### 17.2. Composite uniqueness with nullable columns
 
-`UNIQUE(tenant_id, external_ref)` có thể cho nhiều rows cùng tenant với `external_ref=NULL` trong những DB chấp nhận nhiều NULL. Nếu external_ref phải là business key bắt buộc, thêm `NOT NULL`. Nếu external_ref tùy chọn, quyết định đó có đúng nghiệp vụ không.
+`UNIQUE(tenant_id, external_ref)` can allow multiple rows per tenant having `external_ref=NULL` in engines permitting multiple NULLs. If `external_ref` must be mandatory, add `NOT NULL`. If optional, verify that allowance matches business intent.
 
-### 17.3. String rỗng khác NULL
+### 17.3. Empty strings differ from NULL
 
-Ở một số RDBMS, empty string và NULL được xử lý khác, thậm chí có DB coi chuỗi rỗng là NULL trong kiểu dữ liệu nhất định. Unique semantics vì vậy phụ thuộc database và normalization policy. Bean Validation `@NotBlank` giúp chống input rỗng trong JPA/API path, nhưng DB CHECK/NOT NULL vẫn cần nếu invariant quan trọng.
+Some RDBMSs treat empty strings differently from `NULL`, while certain engines treat empty strings as `NULL` in specific types. Uniqueness therefore depends on the DB and normalization policy. Bean Validation `@NotBlank` blocks empty input on JPA/API paths, yet DB `CHECK`/`NOT NULL` remain essential when invariants matter.
 
-### 17.4. Case-sensitive/collation semantics
+### 17.4. Case sensitivity and collation semantics
 
-Với `email`:
+For `email`:
 
 ```text
 Alice@Example.com
 alice@example.com
 ```
 
-có được xem là trùng hay không phụ thuộc collation, data type, index expression và normalization. `@UniqueConstraint` đơn thuần không định nghĩa case folding trên mọi database.
+whether both collide depends on collation, column data type, expression indexes, and normalization. `@UniqueConstraint` alone does not enforce uniform case folding across databases.
 
-## 18. Unique email không phân biệt hoa/thường
+## 18. Case-Insensitive Unique Emails
 
-Một business requirement rất phổ biến:
+A very common business requirement:
 
-> `User@Example.com` và `user@example.com` được coi là cùng một email identifier trong hệ thống.
+> `User@Example.com` and `user@example.com` represent the same email identifier in the system.
 
-Nếu database dùng collation case-sensitive trên cột `email`, unique constraint trực tiếp có thể cho phép hai chuỗi này. Cần một chính sách normalization hoặc DB-specific unique structure phù hợp.
+If the database uses a case-sensitive collation on `email`, a plain unique constraint permits both strings. Either a normalization policy or a DB-specific unique structure is needed.
 
-### 18.1. Cách A: lưu normalized business key
+### 18.1. Approach A: persist a normalized business key
 
-Entity có:
+Entity:
 
 ```java
 @Entity
@@ -1357,45 +1357,45 @@ public class UserAccount {
 }
 ```
 
-Ứng dụng xác định hàm chuẩn hóa theo **business policy** rồi lưu `email_normalized` để enforce unique bằng constraint chuẩn trên một cột thực.
+The application applies a **business-defined normalization function** and stores `email_normalized`, letting a standard unique constraint enforce uniqueness on an ordinary column.
 
-**Lưu ý:** xử lý email thực tế phức tạp hơn việc luôn gọi `toLowerCase()`; cần chính sách Unicode/canonicalization, domain name handling, local-part semantics và yêu cầu sản phẩm. Không dùng lowercasing tùy tiện khi chưa định nghĩa cách nhận diện tài khoản.
+**Note:** real-world email normalization involves more than calling `toLowerCase()`; define Unicode/canonicalization policies, domain rules, local-part semantics, and product requirements before normalizing account identifiers.
 
-### 18.2. Cách B: expression unique index trong DB
+### 18.2. Approach B: expression unique index in the DB
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE UNIQUE INDEX ux_users_email_lower
     ON users (lower(email));
 ```
 
-Index này không được biểu diễn portable bằng:
+This index cannot be portably expressed as:
 
 ```java
 @Index(columnList = "lower(email)", unique = true)
 ```
 
-vì `@Index.columnList` chuẩn JPA nhắm tới **tên cột** và thứ tự, không phải biểu thức SQL tùy ý. Đừng giả định provider chuyển expression đó thành DDL đúng trên mọi dialect.
+because standard JPA `@Index.columnList` targets **column names** and sort orders, not arbitrary SQL expressions. Do not assume providers emit valid expression DDL across dialects.
 
-### 18.3. Cách C: kiểu dữ liệu/collation DB-specific
+### 18.3. Approach C: DB-specific types or collations
 
-Một số DB hỗ trợ case-insensitive collation hoặc kiểu dữ liệu chuyên dụng. Có thể dùng migration DB-specific và mapping JPA phù hợp, nhưng cần test behavior khi migrate database hoặc đổi collation.
+Some databases provide case-insensitive collations or specialized types. These can pair with JPA mappings via DB-specific migrations, provided you test migration and collation behavior carefully.
 
-### 18.4. Unique phụ thuộc scope
+### 18.4. Tenant-scoped email uniqueness
 
-Nếu email unique theo tenant, cần:
+When email is unique per tenant, use:
 
 ```sql
 CREATE UNIQUE INDEX ux_users_tenant_email_lower
     ON users (tenant_id, lower(email));
 ```
 
-thay vì toàn bảng. Authorization và identity mapping vẫn là trách nhiệm riêng của application.
+instead of table-wide uniqueness. Authorization and identity resolution remain application responsibilities.
 
-## 19. Soft delete: “chỉ unique khi record còn active”
+## 19. Soft Delete: "Unique Only While Active"
 
-Giả sử sản phẩm có:
+Suppose products have:
 
 ```text
 id
@@ -1404,31 +1404,31 @@ sku
 deleted_at
 ```
 
-Yêu cầu:
+Requirements:
 
-- Một tenant không có hai **active** products cùng SKU.
-- Sau khi soft delete product cũ, tenant được phép tạo product mới cùng SKU.
-- Các rows đã soft delete cần được giữ cho audit.
+- A tenant cannot have two **active** products with the same SKU.
+- Once the old product is soft deleted, the tenant may create a new product reusing that SKU.
+- Soft-deleted rows remain stored for auditing.
 
-### 19.1. Unique thường không đáp ứng yêu cầu
+### 19.1. A standard unique constraint fails the requirement
 
 ```sql
 UNIQUE (tenant_id, sku)
 ```
 
-cấm tái sử dụng SKU **ngay cả khi row cũ đã deleted**, vì row vẫn tồn tại.
+blocks reusing the SKU **even after soft deletion**, because the deleted row still sits in the table.
 
-### 19.2. Thêm `deleted_at` vào unique key có thể không đúng
+### 19.2. Adding `deleted_at` to the unique key can still fail
 
 ```sql
 UNIQUE (tenant_id, sku, deleted_at)
 ```
 
-trông có vẻ hợp lý nhưng với DB cho phép nhiều NULL trong unique keys, hai active rows cùng `deleted_at=NULL` **vẫn có thể cùng tồn tại**. Việc thêm nullable column vào unique key không tự biến điều kiện “chỉ active” thành đúng.
+looks plausible, yet on databases allowing multiple `NULL`s in unique keys, two active rows both having `deleted_at=NULL` **can still coexist**. Appending a nullable column to a unique key does not enforce "active only."
 
 ### 19.3. Partial unique index
 
-Ở PostgreSQL:
+In PostgreSQL:
 
 ```sql
 CREATE UNIQUE INDEX ux_products_active_tenant_sku
@@ -1436,34 +1436,34 @@ CREATE UNIQUE INDEX ux_products_active_tenant_sku
     WHERE deleted_at IS NULL;
 ```
 
-Ý nghĩa: chỉ rows active (`deleted_at IS NULL`) tham gia kiểm tra unique. Rows soft deleted được giữ lại và không chặn SKU mới.
+Meaning: only active rows (`deleted_at IS NULL`) participate in uniqueness enforcement. Soft-deleted rows stay preserved without blocking new SKUs.
 
-### 19.4. JPA không có annotation chuẩn cho partial index
+### 19.4. JPA has no standard annotation for partial indexes
 
-`@Index` không hỗ trợ `where` predicate; `@UniqueConstraint` cũng không. Với yêu cầu này, hãy đưa DDL vào **Flyway/Liquibase/SQL migration** và kiểm tra schema thực.
+Neither `@Index` nor `@UniqueConstraint` supports a `where` predicate. Put this DDL into **Flyway/Liquibase/SQL migrations** and verify the physical schema.
 
-### 19.5. Cần kiểm soát tính duy nhất đồng thời
+### 19.5. Concurrency control still matters
 
-Hai transactions cùng soft delete/recreate một SKU có thể cạnh tranh; unique partial index là chốt chặn integrity tại DB. Service vẫn phải map constraint conflict, rollback khi SQL bị từ chối và xử lý status/tenant authorization.
+Two transactions concurrently soft-deleting and recreating the same SKU can race; the partial unique index acts as the final DB integrity guard. Services must still map constraint violations, roll back rejected transactions, and enforce status/tenant authorization.
 
-### 19.6. Những RDBMS không có partial index syntax tương tự
+### 19.6. RDBMSs lacking identical partial index syntax
 
-Cách thực hiện có thể khác: generated/computed column, functional index, filtered index, separate active table hoặc domain model khác. Không copy SQL PostgreSQL sang MySQL/Oracle/SQL Server và mặc định chạy giống hệt.
+Mechanisms vary across engines: generated/computed columns, functional indexes, filtered indexes, separate active tables, or different domain models. Never copy PostgreSQL SQL verbatim to MySQL, Oracle, or SQL Server expecting identical execution.
 
-## 20. Expression, partial, covering và full-text indexes
+## 20. Expression, Partial, Covering, and Full-Text Indexes
 
-Không phải mọi tính năng index hiện đại đều có annotation tương đương trong JPA.
+Not every modern index feature has a JPA annotation equivalent.
 
-### 20.1. Function/expression index
+### 20.1. Function/expression indexes
 
 ```sql
 CREATE INDEX idx_users_lower_name
     ON users (lower(display_name));
 ```
 
-Hữu ích cho một số queries so sánh `lower(display_name)`, nhưng cần kiểm tra cách database optimizer khớp expression.
+Useful for queries matching `lower(display_name)`, provided the optimizer recognizes the exact expression.
 
-### 20.2. Partial/filtered index
+### 20.2. Partial/filtered indexes
 
 ```sql
 CREATE INDEX idx_orders_paid_recent
@@ -1471,11 +1471,11 @@ CREATE INDEX idx_orders_paid_recent
     WHERE status = 'PAID';
 ```
 
-Chỉ index rows thỏa điều kiện; có thể giảm kích thước nếu trạng thái PAID ít hơn dữ liệu toàn bảng. Nhưng query predicate và planner phải tương thích; không chỉ cứ có index là được dùng.
+Indexes only matching rows, shrinking index size when `PAID` is a small fraction of data. Query predicates and planner statistics must align for the index to be chosen.
 
-### 20.3. Covering/index INCLUDE
+### 20.3. Covering / `INCLUDE` indexes
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE INDEX idx_orders_tenant_created_include
@@ -1483,27 +1483,27 @@ CREATE INDEX idx_orders_tenant_created_include
     INCLUDE (order_code, status);
 ```
 
-`INCLUDE` nhằm bổ sung columns để một số queries có thể lấy thông tin từ index, nhưng index-only scan còn phụ thuộc visibility map/optimizer và cấu trúc DB. JPA `@Index` chuẩn không có portable `includeColumns` option.
+`INCLUDE` stores payload columns so eligible queries can satisfy reads directly from the index, though index-only scans still depend on visibility maps, planner costs, and DB structure. Standard JPA `@Index` has no portable `includeColumns` option.
 
-### 20.4. Full-text, spatial và JSON indexes
+### 20.4. Full-text, spatial, and JSON indexes
 
-Truy vấn toàn văn, tọa độ không gian, JSONB và specialized index types thường cần engine-specific operators/index methods (GIN, GiST, trigram, full-text catalog...). JPA `@Index(columnList=...)` không đủ để diễn tả đầy đủ những feature đó.
+Full-text search, spatial coordinates, JSONB, and specialized access methods (GIN, GiST, trigram, full-text catalogs) depend on engine-specific operators and index types beyond JPA `@Index(columnList=...)`.
 
-### 20.5. Khi cần SQL migration
+### 20.5. When SQL migrations are required
 
-Với partial/expression/covering indexes:
+For partial, expression, or covering indexes:
 
-1. Định nghĩa business/query requirement.
-2. Viết migration DB-specific.
-3. Ghi tài liệu tại entity/repository nếu cần để người đọc biết index tồn tại.
-4. Kiểm chứng schema/catalog thực và explain plan.
-5. Tạo integration test hoặc schema verification theo môi trường.
+1. Define the business or query requirement.
+2. Author a DB-specific migration.
+3. Document the index on the entity/repository if helpful for readers.
+4. Verify the live schema catalog and `EXPLAIN` plan.
+5. Add integration tests or environment schema assertions.
 
-**Đừng chế ra annotation JPA không tồn tại hoặc nhét raw SQL expression vào `columnList` rồi coi đó là portable mapping.**
+**Do not invent nonexistent JPA attributes or stuff arbitrary SQL expressions into `columnList` claiming it is portable.**
 
-## 21. Unique constraint bảo vệ concurrency, pre-check không đủ
+## 21. Unique Constraints Protect Concurrency; Pre-Checks Are Not Enough
 
-Một service có thể kiểm tra:
+A service may check:
 
 ```java
 if (productRepository.existsByTenantIdAndSku(
@@ -1512,14 +1512,14 @@ if (productRepository.existsByTenantIdAndSku(
 }
 ```
 
-Rồi:
+Followed by:
 
 ```java
 Product product = ...;
 productRepository.save(product);
 ```
 
-Nhưng hai transactions có thể cùng thấy “chưa tồn tại”.
+Yet two concurrent transactions can both observe "does not exist."
 
 ### 21.1. Race timeline
 
@@ -1542,27 +1542,27 @@ sequenceDiagram
     B->>DB: ROLLBACK
 ```
 
-Trình tự cụ thể có thể khiến B chờ khóa hoặc fail lúc statement/commit, phụ thuộc database/constraint deferrability. Kết quả integrity mong muốn: **không commit hai active rows có cùng unique key**.
+Depending on locking and constraint deferrability, B may block until A commits or fail at statement/commit time. The required integrity guarantee remains: **never commit two active rows with the same unique key**.
 
-### 21.2. Tại sao cả hai lớp kiểm tra vẫn có ích?
+### 21.2. Why both layers remain valuable
 
-**Application pre-check:** cải thiện UX và phát hiện duplicate đã biết sớm.
+**Application pre-check:** improves UX and catches already-known duplicates early.
 
-**Database unique constraint:** bảo vệ race và mọi writers, kể cả những writers không qua service.
+**Database unique constraint:** stops races and protects against all writers, including those outside the service.
 
-Không xem pre-check là thay thế cho unique DB constraint.
+Never treat an application pre-check as a substitute for a DB unique constraint.
 
-### 21.3. Sau unique violation
+### 21.3. After a unique violation
 
-Khi database/provider ném persistence/constraint error trong transaction, **rollback unit of work**. Không bắt lỗi rồi cố tiếp tục commit trong cùng EntityManager/persistence context đã bị lỗi.
+When the DB/provider throws a persistence or constraint error inside a transaction, **roll back the unit of work**. Never swallow the exception and attempt to continue committing inside the damaged `EntityManager` or persistence context.
 
-### 21.4. Unique không tự xử lý “upsert”
+### 21.4. Uniqueness does not automatically implement "upsert"
 
-Nếu business operation là “tạo nếu chưa có, nếu đã có thì dùng lại”, cần idempotent API hoặc upsert được thiết kế cụ thể. Unique constraint chỉ quyết định **không cho duplicate commit**, không tự biết có nên cập nhật row cũ hay trả lỗi.
+If the operation intends "create if absent, reuse if present," design an idempotent API or explicit upsert flow. A unique constraint only **blocks duplicate commits**—it cannot decide whether to update the existing row or return an error.
 
-### 21.5. Rủi ro khi dùng `ON CONFLICT DO NOTHING`
+### 21.5. Risks with `ON CONFLICT DO NOTHING`
 
-Với PostgreSQL:
+In PostgreSQL:
 
 ```sql
 INSERT INTO products (tenant_id, sku, name)
@@ -1570,140 +1570,140 @@ VALUES (?, ?, ?)
 ON CONFLICT (tenant_id, sku) DO NOTHING;
 ```
 
-đây là native SQL dialect-specific. Nếu row không được insert, application phải xác định semantic: skip, load existing, report idempotent success hay reject? Nó không tự giải quyết authorization, version checks hoặc lost update.
+is dialect-specific native SQL. When insertion is skipped, the application must define exact semantics: skip silently, fetch existing row, report idempotent success, or fail? It does not replace authorization, version checks, or lost-update protection.
 
-## 22. Hai `ConstraintViolationException` khác nhau
+## 22. Two Different `ConstraintViolationException` Classes
 
-Khi unique database constraint bị vi phạm, ứng dụng Hibernate có thể nhận:
+When a database unique constraint fails, a Hibernate application may throw:
 
 ```java
 org.hibernate.exception.ConstraintViolationException
 ```
 
-Trong khi Bean Validation failure dùng:
+Whereas Bean Validation failures throw:
 
 ```java
 jakarta.validation.ConstraintViolationException
 ```
 
-| Exception | Nguồn | Thông tin đặc trưng |
+| Exception | Source | Characteristic Details |
 |---|---|---|
-| Jakarta Validation | `@NotBlank`, `@Positive`, `@Size`, custom validation | `getConstraintViolations()` |
-| Hibernate JDBC/database | Unique/FK/CHECK/NOT NULL SQL constraint | Có thể có constraint name/SQLException |
+| Jakarta Validation | `@NotBlank`, `@Positive`, `@Size`, custom validators | `getConstraintViolations()` |
+| Hibernate JDBC/database | Unique/FK/CHECK/NOT NULL SQL constraint | Constraint name / `SQLException` |
 
-### 22.1. Khi dùng Spring
+### 22.1. When using Spring
 
-Spring ORM/Data JPA có thể dịch lỗi DB thành:
+Spring ORM/Data JPA commonly translates DB failures into:
 
 ```java
 org.springframework.dao.DataIntegrityViolationException
 ```
 
-Nhưng dạng exception bên ngoài còn tùy chỗ lỗi xuất hiện (repository method, `flush`, `commit`) và provider/transaction manager. Không giả định chỉ một catch block bao được mọi duplicate errors.
+Yet the exact outer exception depends on where flush occurs (repository call, `flush`, `commit`) and the provider/transaction manager. Never assume a single catch block catches every duplicate error without checking translation behavior.
 
-### 22.2. Xây error mapping an toàn
+### 22.2. Building safe error mapping
 
-Ứng dụng có thể map một **constraint name được xác định chắc chắn**:
+Applications can map a **reliably identified constraint name**:
 
 ```text
 uq_sales_orders_tenant_code
     -> ORDER_CODE_ALREADY_EXISTS
 ```
 
-Trả HTTP 409 khi phù hợp:
+Returning HTTP 409 where appropriate:
 
 ```json
 {
   "code": "ORDER_CODE_ALREADY_EXISTS",
-  "message": "Mã đơn hàng đã được sử dụng trong tổ chức này"
+  "message": "Order code is already used within this organization"
 }
 ```
 
-Không trả raw database error message, SQL, identifier nội bộ hoặc stack trace ra client.
+Never expose raw database error messages, SQL statements, internal identifiers, or stack traces to clients.
 
-### 22.3. Không map mọi database integrity violation thành duplicate
+### 22.3. Do not map every data integrity failure to duplicate key
 
-`DataIntegrityViolationException` có thể là:
+`DataIntegrityViolationException` can stem from:
 
 - Unique violation.
 - Foreign key violation.
 - Check constraint violation.
 - Not-null violation.
-- Data truncation/conversion issue (tùy driver).
+- Data truncation or conversion failure (driver-dependent).
 
-Nếu không xác định đúng constraint/SQLState, trả lỗi tổng quát phù hợp và log server-side an toàn. Đừng đánh lừa user bằng “SKU đã tồn tại” khi thực chất customer ID không hợp lệ.
+If the specific constraint or SQLState cannot be positively identified, return an appropriate generic error and log safely server-side. Never mislead users with "SKU already exists" when the real error is an invalid customer ID.
 
-### 22.4. Naming ổn định hỗ trợ support/debug
+### 22.4. Stable names simplify support and debugging
 
-Đặt tên `uq_sales_orders_tenant_code` trong cả mapping và migration cho phép database catalog và error classification có một referent rõ. Nhưng các database có giới hạn độ dài tên, case folding/quoting; hãy xác nhận **tên physical thực tế**, không chỉ tên annotation.
+Using consistent names like `uq_sales_orders_tenant_code` in both mappings and migrations gives DB catalogs and error handlers a dependable identifier. Always check **actual physical names** in the catalog since databases impose length limits, case folding, and quoting rules.
 
-## 23. Khi nào unique/index được tạo?
+## 23. When Are Unique Constraints and Indexes Created?
 
-JPA metadata không tự chạy DDL mỗi lần entity được persist. Việc tạo index/constraint gắn với **schema generation** được cấu hình cho persistence unit hoặc framework.
+JPA metadata does not execute DDL on every persist call. Constraint and index creation belongs to **schema generation** configured for the persistence unit or framework.
 
-Ví dụ khái niệm khi phát triển:
+Conceptual dev configuration:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=create
 ```
 
-Các tên property/schema-generation actions chính xác cần được đặt theo JPA version/provider/bootstrap. Nếu Spring Boot truyền qua:
+Exact property names and actions depend on the JPA version, provider, and bootstrap setup. In Spring Boot:
 
 ```properties
 spring.jpa.properties.jakarta.persistence.schema-generation.database.action=create
 ```
 
-phải hiểu đây chỉ là đường chuyển property đến provider, không phải recommendation bật DDL creation trong production.
+merely forwards the property to the provider—it is not a recommendation to enable DDL generation in production.
 
 ### 23.1. Hibernate `hbm2ddl.auto`
 
-Một cấu hình quen thuộc:
+Familiar settings:
 
 ```properties
 hibernate.hbm2ddl.auto=validate
 ```
 
-hoặc:
+or:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-`validate` thường phục vụ xác minh một số khía cạnh schema mapping, **không nên coi là một hệ thống kiểm tra đầy đủ mọi unique constraint và index đã có hoặc đúng như annotations**. Cần schema/catalog verification riêng.
+`validate` verifies selected schema mapping aspects, **yet should never be mistaken for a complete verifier confirming all unique constraints and indexes exist and match annotations**. Maintain dedicated schema/catalog checks.
 
-### 23.2. Tại sao không bật `update` bừa bãi?
+### 23.2. Why not enable `update` indiscriminately?
 
-Provider-specific auto schema update không phải quy trình migration production đáng tin cậy cho:
+Provider-specific auto schema updates are unsafe as production migration tooling for:
 
-- Backfill/deduplicate dữ liệu cũ.
-- Đổi tên constraint/index mà không downtime.
-- Phân biệt renaming với drop/create.
-- Tạo partial/expression index.
-- Index creation concurrent/online.
-- Kiểm soát lock/timeouts.
-- Rollback release và phối hợp nhiều application nodes.
+- Backfilling or deduplicating legacy data.
+- Zero-downtime constraint/index renames.
+- Distinguishing renames from drop-and-create.
+- Partial or expression indexes.
+- Online/concurrent index builds.
+- Controlling lock timeouts.
+- Rolling back releases across multi-node clusters.
 
-### 23.3. Production nên dùng migration
+### 23.3. Production should rely on migrations
 
-Với Flyway/Liquibase/SQL migration:
+With Flyway/Liquibase/SQL migrations:
 
-1. Review business key và query plan.
-2. Kiểm tra/cleanup dữ liệu hiện hữu vi phạm constraint.
-3. Deploy migration DDL có version.
-4. Kiểm chứng catalog và performance.
-5. Deploy code JPA mapping đồng bộ.
+1. Review business keys and query plans.
+2. Inspect and clean up existing rows violating constraints.
+3. Deploy versioned DDL migrations.
+4. Verify catalog state and query performance.
+5. Deploy matching JPA mapping code.
 
-Annotation vẫn hữu ích để ghi lại mô hình mapping, nhưng **migration thường là nguồn sự thật của physical schema**.
+Annotations remain helpful documentation for mappings, yet **migrations are the source of truth for the physical schema**.
 
-### 23.4. DDL thành công mới có integrity guarantee
+### 23.4. Only successful DDL provides an integrity guarantee
 
-Nếu migration thêm UNIQUE thất bại vì dữ liệu trùng, database **chưa có** unique rule đó. Source code có `@UniqueConstraint` không làm các duplicate inserts tự nhiên bị chặn. Cần xử lý lỗi migration, không tuyên bố invariant đã được enforce.
+If a migration adding `UNIQUE` fails due to pre-existing duplicates, the database **does not enforce that rule yet**. Having `@UniqueConstraint` in source code will not magically block duplicate inserts. Resolve the migration failure rather than assuming invariants are active.
 
-## 24. Migration thêm unique constraint cho dữ liệu hiện có
+## 24. Migrations Adding Unique Constraints to Existing Data
 
-Giả sử bảng `sales_orders` hiện chưa có uniqueness theo `(tenant_id, order_code)` và chứa bản ghi cũ.
+Suppose `sales_orders` currently lacks uniqueness on `(tenant_id, order_code)` and contains legacy rows.
 
-### 24.1. Xác định duplicate keys trước
+### 24.1. Detect duplicate keys first
 
 ```sql
 SELECT tenant_id, order_code, COUNT(*) AS cnt
@@ -1712,9 +1712,9 @@ GROUP BY tenant_id, order_code
 HAVING COUNT(*) > 1;
 ```
 
-Đây là query để **phát hiện** duplicates, không tự quyết định xóa row nào. Cần business reconciliation: giữ bản ghi nào, merge references, lưu audit/history như thế nào.
+This query **identifies** duplicates without deciding which row to keep. Business reconciliation must determine which record survives, how references merge, and how audit history is preserved.
 
-### 24.2. Đánh giá NULL/blank cases
+### 24.2. Audit NULL and blank values
 
 ```sql
 SELECT *
@@ -1724,9 +1724,9 @@ WHERE tenant_id IS NULL
    OR TRIM(order_code) = '';
 ```
 
-Nếu business key phải non-null/non-blank, cần backfill dữ liệu hoặc giải quyết record lỗi trước khi thêm constraints. Syntax `TRIM`, whitespace normalization và case rules có thể khác theo DB.
+If business keys must be non-null and non-blank, backfill or resolve malformed rows before adding constraints. `TRIM` behavior, whitespace rules, and casing vary by DB.
 
-### 24.3. Thêm constraint trong migration
+### 24.3. Adding the constraint in a migration
 
 ```sql
 ALTER TABLE sales_orders
@@ -1734,67 +1734,67 @@ ADD CONSTRAINT uq_sales_orders_tenant_code
 UNIQUE (tenant_id, order_code);
 ```
 
-Với bảng lớn, thao tác này có thể quét dữ liệu, tạo index vật lý và giữ locks đáng kể. Chọn online/concurrent index strategy theo DB phiên bản và kiến trúc deployment.
+On large tables, this scans all rows, builds an index, and can hold heavy locks. Pick online/concurrent indexing options suited to your DB version and deployment strategy.
 
-### 24.4. Khi có concurrent writers trong lúc migrate
+### 24.4. Handling concurrent writers during migration
 
-Giữa lúc chạy duplicate detection và lúc thêm unique constraint, transactions khác có thể tạo duplicates mới. Migration phải xử lý concurrency/cutover: lock/write freeze tạm thời, online-safe method, backfill retries hoặc rollout nhiều bước, tùy yêu cầu availability.
+Between detecting duplicates and adding the unique constraint, active writers may introduce fresh duplicates. Migrations must handle cutover concurrency—via brief write pauses, online-safe methods, retry backfills, or phased rollouts per availability goals.
 
-### 24.5. Đổi quy tắc unique còn khó hơn thêm mới
+### 24.5. Changing existing uniqueness rules is even harder
 
-Chuyển từ:
+Transitioning from:
 
 ```sql
 UNIQUE (email)
 ```
 
-sang:
+to:
 
 ```sql
 UNIQUE (tenant_id, email)
 ```
 
-cần review giao diện dữ liệu, thứ tự deploy, code đang giả định global uniqueness, foreign key/reference logic và xử lý dữ liệu cũ. Không chỉ thay annotation rồi cho rằng hệ thống đã hỗ trợ tenant-scoped emails.
+requires auditing data intersections, deployment order, application assumptions of global uniqueness, foreign-key logic, and legacy rows. Never just edit the annotation assuming tenant-scoped emails are ready.
 
-## 25. Tạo index cho bảng lớn trong production
+## 25. Building Indexes on Large Production Tables
 
-Tạo index có thể là operation tốn CPU, I/O, disk, memory và lock.
+Index creation can heavily tax CPU, I/O, disk, memory, and table locks.
 
-### 25.1. PostgreSQL concurrent index
+### 25.1. PostgreSQL concurrent indexes
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX CONCURRENTLY idx_orders_tenant_created
     ON sales_orders (tenant_id, created_at DESC);
 ```
 
-Mục đích: giảm mức chặn những ghi đồng thời so với cách tạo index thông thường trong một số workloads. Tuy nhiên:
+Purpose: avoid blocking concurrent writes for the full build duration in applicable workloads. However:
 
-- Đây là PostgreSQL-specific SQL, không portable JPA.
-- `CREATE INDEX CONCURRENTLY` không được thực thi trong một transaction block thông thường.
-- Tool migration cần được cấu hình transaction handling riêng cho migration đó.
-- Operation vẫn có thể tốn thời gian/tài nguyên và có failure states cần cleanup.
+- This is PostgreSQL-specific SQL, not portable JPA.
+- `CREATE INDEX CONCURRENTLY` cannot execute inside a normal transaction block.
+- Migration runners must disable transactional wrapping for that migration script.
+- Builds still consume substantial time/resources and can leave invalid indexes on failure requiring cleanup.
 
-### 25.2. Unique constraint rollout online
+### 25.2. Online unique constraint rollout
 
-Ở một số DB có thể tạo unique index trước rồi attach nó làm constraint. Nhưng từng database có restrictions và locking semantics riêng, đặc biệt với partial/expression index hoặc deferrability. Không ghi một công thức chung cho mọi hệ.
+Some DBs allow building a unique index concurrently first and attaching it as a constraint. Restrictions and lock behavior vary widely per DB—especially for partial/expression indexes or deferrable constraints. Never rely on one generic recipe across engines.
 
-### 25.3. Khi index được tạo nhưng chưa được dùng
+### 25.3. When an index exists yet goes unused
 
-Query optimizer có thể cần statistics mới (`ANALYZE` hoặc cơ chế tương đương) và query predicate phù hợp. Index existence không đủ; xem plan và performance.
+The optimizer may need refreshed statistics (`ANALYZE` or equivalent) and compatible query predicates. Index presence alone isn't enough; inspect plans and metrics.
 
-### 25.4. Drop/rename index cũng là migration
+### 25.4. Dropping or renaming indexes is also a migration
 
-Nếu index không còn dùng, việc drop có thể giảm write cost/disk nhưng cần đảm bảo nó không phục vụ constraint hoặc truy vấn khác. Đặc biệt, một unique constraint có thể được backing bởi index mà DB quản lý; đừng drop backing index trực tiếp khi nó là phần thiết yếu của integrity rule.
+Dropping unused indexes saves disk and write amplification, provided no constraints or queries depend on them. In particular, unique constraints rely on DB-managed backing indexes; never drop backing indexes directly while the constraint remains required.
 
-## 26. Naming convention cho constraint và index
+## 26. Naming Conventions for Constraints and Indexes
 
-Tên có ý nghĩa giúp schema dễ đọc, migration dễ review và lỗi dễ phân loại.
+Meaningful names keep schemas readable, migrations reviewable, and violations easy to classify.
 
-Một gợi ý quy ước:
+Suggested convention:
 
-| Loại | Tiền tố | Ví dụ |
+| Type | Prefix | Example |
 |---|---|---|
 | Primary key | `pk_` | `pk_sales_orders` |
 | Unique constraint | `uq_` | `uq_sales_orders_tenant_code` |
@@ -1803,41 +1803,41 @@ Một gợi ý quy ước:
 | Foreign key | `fk_` | `fk_orders_customer` |
 | Check constraint | `ck_` | `ck_order_items_quantity` |
 
-Quy ước này **không phải bắt buộc của JPA**. Một nhóm khác có thể dùng `uk_` hoặc tên ngắn hơn tùy database identifier limits.
+This convention is **not required by JPA**. Teams may prefer `uk_` or shorter names matching database identifier limits.
 
-### 26.1. Vì sao không để tất cả tên do provider sinh?
+### 26.1. Why not let the provider auto-generate every name?
 
-Tùy provider, tên tự sinh có thể thay đổi khi:
+Depending on the provider, auto-generated names shift when:
 
-- Entity/class/package names được refactor.
-- Thứ tự thuộc tính/metadata thay đổi.
-- Naming strategy thay đổi.
-- Nâng Hibernate/JPA provider.
-- Schema-generation implementation đổi.
+- Entity, class, or package names are refactored.
+- Attribute ordering or metadata changes.
+- Naming strategies change.
+- Hibernate or JPA provider versions upgrade.
+- Schema generation implementations change.
 
-Nếu DB migration và error classification phụ thuộc vào một tên do provider sinh, những thay đổi đó có thể gây drift khó nhận ra. Đặt tên có chủ đích cho business constraints và indexes quan trọng giúp tránh điều này.
+When migrations or error classifiers rely on provider-generated names, upgrades create subtle drift. Explicit names on business constraints and critical indexes prevent this.
 
 ### 26.2. Identifier length
 
-Một số DB tự truncate names hoặc báo lỗi khi tên vượt giới hạn. Nếu dùng tên dài gồm table/tenant/columns, nên có convention thống nhất với giới hạn nhỏ nhất trong các DB được hỗ trợ.
+Some databases truncate names or throw errors above character/byte limits. When assembling long names combining table, tenant, and column names, adopt a convention staying comfortably beneath the tightest limit among supported DBs.
 
-### 26.3. Tên index không phải tên của Java field
+### 26.3. Index names are not Java field names
 
-`idx_orders_tenant_created` là tên physical index. Nó không thay JPQL property names và không trực tiếp xuất hiện trong entity fields hay query parameters.
+`idx_orders_tenant_created` is a physical index identifier. It does not alter JPQL property names and never appears directly in entity fields or query parameters.
 
-### 26.4. Đừng encode hết logic vào tên
+### 26.4. Do not encode all business logic into identifiers
 
-Tên dài không thay tài liệu nghiệp vụ. Một comment migration rõ “chỉ một active SKU trong tenant” có thể quan trọng hơn một identifier 100 ký tự.
+Long names cannot replace proper documentation. A clear migration comment like "only one active SKU per tenant" is often worth far more than a 100-character identifier.
 
-## 27. Metadata, naming strategy và schema drift
+## 27. Metadata, Naming Strategies, and Schema Drift
 
-Trong một dự án Spring Boot/Hibernate, có thể có các tầng đặt tên:
+In a Spring Boot/Hibernate stack, multiple naming layers operate:
 
 ```text
 Java property: createdAt
        |
        v
-JPA explicit name hoặc implicit name
+JPA explicit name or implicit name
        |
        v
 Hibernate physical naming strategy
@@ -1846,11 +1846,11 @@ Hibernate physical naming strategy
 Database identifier: created_at
 ```
 
-### 27.1. Những tên nào dùng trong `@Index.columnList`?
+### 27.1. Which names belong in `@Index.columnList`?
 
-`@Index.columnList` cần **tên cột database mapping**, không phải expression JPQL `o.createdAt` hoặc attribute path `customer.id`.
+`@Index.columnList` expects **mapped database column names**, not JPQL expressions like `o.createdAt` or paths like `customer.id`.
 
-Nếu đặt tên tường minh:
+Using explicit names:
 
 ```java
 @Column(name = "created_at")
@@ -1859,11 +1859,11 @@ private Instant createdAt;
 @Index(columnList = "created_at DESC")
 ```
 
-thì metadata dễ đọc và đối chiếu migration. Nhưng nếu provider physical naming strategy biến đổi tên tường minh hoặc thêm quoting theo cấu hình, phải xác nhận generated DDL/catalog thực tế.
+makes metadata clear and easy to compare against migrations. Still, if a provider physical naming strategy transforms explicit names or applies quoting rules, check the actual generated DDL and DB catalog.
 
-### 27.2. Schema/catalog
+### 27.2. Schema and catalog
 
-Entity có thể được khai báo:
+An entity may specify:
 
 ```java
 @Table(
@@ -1876,19 +1876,19 @@ Entity có thể được khai báo:
 )
 ```
 
-Tên schema ở metadata phải khớp deployment. Nếu ứng dụng dùng multi-schema per tenant, naming/collision/physical locations cần được quản lý theo tenant routing và migration setup.
+Metadata schemas must match deployment topology. Under schema-per-tenant multi-tenancy, object naming, collisions, and physical placement must align with tenant routing and migrations.
 
-### 27.3. Index/constraint name collision
+### 27.3. Index and constraint name collisions
 
-Một DB có thể yêu cầu index names unique trong schema, không chỉ table; DB khác có naming scope khác. Đừng tạo `idx_created` cho hàng chục bảng rồi giả định mọi dialect chấp nhận. Dùng table prefix trong tên là một cách giảm rủi ro.
+Some DBs enforce index name uniqueness across an entire schema rather than per table; others use different scoping rules. Never create `idx_created` on dozens of tables expecting every dialect to accept it. Prefix index names with the table name to reduce collisions.
 
 ### 27.4. Quoted identifiers
 
-`"Order"`, `ORDER` và `order` có thể được DB phân biệt theo quy tắc quoting/case folding. Khi mapping chứa tên reserved words/uppercase, index column names cũng cần đúng physical spelling/quoting. Tránh tên mơ hồ sẽ nâng portability.
+`"Order"`, `ORDER`, and `order` may resolve differently depending on quoting and case-folding rules. When mappings use reserved words or uppercase identifiers, index column lists must match exact spelling/quoting. Avoiding ambiguous names boosts portability.
 
-### 27.5. Drift giữa annotation và migration
+### 27.5. Drift between annotations and migrations
 
-Một mapping:
+If mappings declare:
 
 ```java
 @UniqueConstraint(
@@ -1897,33 +1897,33 @@ Một mapping:
 )
 ```
 
-nhưng DB thật:
+while the actual DB enforces:
 
 ```sql
 UNIQUE (order_code)
 ```
 
-tạo ra hành vi sai: tenant B không thể dùng code của tenant A. Đây là drift **về dữ liệu nghiệp vụ**, dù application build vẫn thành công.
+runtime behavior breaks: tenant B cannot reuse tenant A's order codes. This is **business-level data drift**, even though the application builds cleanly.
 
-### 27.6. Schema validation không thay catalog assertion
+### 27.6. Schema validation does not replace catalog assertions
 
-Một số schema validators chỉ kiểm tra tables/columns/types, không kiểm tra đủ constraints/index definitions. Vì vậy cần một kiểm chứng vật lý độc lập nếu integrity rule quan trọng.
+Many schema validators only check tables, columns, and types, leaving constraints and indexes unverified. Run independent physical catalog checks for critical invariants.
 
-## 28. Kiểm tra physical schema thực tế
+## 28. Inspecting the Real Physical Schema
 
-Sau khi migration chạy, kiểm chứng:
+After running migrations, verify:
 
-1. Unique constraint/index **đã tồn tại**.
-2. Nó nằm trên **đúng bảng/schema**.
-3. Đúng thứ tự/danh sách cột hoặc expression/predicate.
-4. Đúng tính unique/non-unique.
-5. Đúng null/collation behavior được kỳ vọng.
-6. Không có một index khác trùng lặp vô ích.
-7. Với partial/functional index, predicate/expression đúng.
+1. Unique constraints and indexes **actually exist**.
+2. They sit on **the right table and schema**.
+3. Column lists, ordering, expressions, and predicates match.
+4. Uniqueness vs non-uniqueness matches intent.
+5. Expected `NULL` and collation semantics hold.
+6. No redundant duplicate indexes exist.
+7. Partial/functional index predicates/expressions match query expectations.
 
-### 28.1. Query catalog PostgreSQL
+### 28.1. Querying the PostgreSQL catalog
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT schemaname, tablename, indexname, indexdef
@@ -1933,7 +1933,7 @@ WHERE schemaname = 'public'
 ORDER BY indexname;
 ```
 
-Và constraints:
+And constraints:
 
 ```sql
 SELECT
@@ -1947,11 +1947,11 @@ WHERE n.nspname = 'public'
   AND t.relname = 'sales_orders';
 ```
 
-Các queries này **PostgreSQL-specific**. Với MySQL/Oracle/SQL Server dùng catalog hoặc `information_schema` phù hợp vendor/version.
+These queries are **PostgreSQL-specific**. On MySQL, Oracle, or SQL Server, use the vendor's catalog tables or `information_schema` views.
 
-### 28.2. Database metadata qua JDBC
+### 28.2. Database metadata via JDBC
 
-JDBC `DatabaseMetaData` có các APIs:
+JDBC `DatabaseMetaData` exposes:
 
 ```java
 DatabaseMetaData meta = connection.getMetaData();
@@ -1962,20 +1962,20 @@ try (ResultSet rs = meta.getIndexInfo(
         String name = rs.getString("INDEX_NAME");
         String column = rs.getString("COLUMN_NAME");
         boolean nonUnique = rs.getBoolean("NON_UNIQUE");
-        // Dùng kết quả để báo cáo/kiểm chứng metadata.
+        // Use results to report or assert metadata.
     }
 }
 ```
 
-Nhưng JDBC metadata cũng có khác biệt vendor; `getIndexInfo` không luôn diễn tả đầy đủ partial/expression predicates hoặc included columns. Với những features đó, cần catalog-specific checks.
+JDBC metadata varies across vendors; `getIndexInfo` may omit partial predicates, expression details, or `INCLUDE` columns. Use vendor catalog checks for those features.
 
-### 28.3. “Index có” chưa phải “index đang giúp truy vấn”
+### 28.3. "Index exists" does not prove "index helps queries"
 
-Catalog chứng minh DDL tồn tại. Hiệu năng phải quan sát **execution plan và runtime metrics**, không chỉ schema objects.
+Catalog queries confirm DDL exists. Performance must be confirmed through **execution plans and runtime metrics**, not schema inspection alone.
 
-## 29. Dùng `EXPLAIN` và `EXPLAIN ANALYZE`
+## 29. Using `EXPLAIN` and `EXPLAIN ANALYZE`
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 EXPLAIN
@@ -1987,7 +1987,7 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-Muốn đo actual execution:
+Measuring real execution:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1999,29 +1999,29 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-### 29.1. Cách đọc kết quả
+### 29.1. What to inspect
 
-Quan sát:
+Look at:
 
-- `Seq Scan`, `Index Scan`, `Index Only Scan` hoặc dạng khác.
-- Estimated rows và actual rows.
-- Total/planning/execution time.
+- `Seq Scan`, `Index Scan`, `Index Only Scan`, or other operators.
+- Estimated rows vs actual rows.
+- Total, planning, and execution time.
 - Buffers read/hit.
-- Có sort step hay tận dụng index ordering.
+- Whether an explicit sort step runs or index ordering satisfies `ORDER BY`.
 - Rows removed by filter.
-- Parameter selectivity với các tenants/status khác nhau.
+- Selectivity across differing tenant/status parameters.
 
-### 29.2. `EXPLAIN ANALYZE` thực sự chạy statement
+### 29.2. `EXPLAIN ANALYZE` actually executes the statement
 
-Với SELECT, nó có thể gây tải đáng kể. Với UPDATE/DELETE, `EXPLAIN ANALYZE` có thể **thực thi thay đổi dữ liệu** nếu không được bao trong chiến lược transaction/test an toàn. Không chạy tùy tiện trên production hoặc dữ liệu quan trọng.
+For `SELECT`, this can still impose heavy load. For `UPDATE`/`DELETE`, `EXPLAIN ANALYZE` **modifies data** unless wrapped safely inside a rolled-back test transaction. Never run it casually against critical production data.
 
-### 29.3. Test với dữ liệu đủ đại diện
+### 29.3. Test with representative data
 
-Bảng 100 rows có thể full-scan nhanh hơn index. Query plan trên DB nhỏ không phản ánh bảng 100 triệu rows. Hãy dùng tập dữ liệu có size/skew/tần suất gần thực tế, statistics cập nhật và parameters tương ứng workload.
+A 100-row table favors sequential scans faster than index lookups. Plans on tiny test DBs do not mirror 100-million-row tables. Test with realistic volume, data skew, up-to-date statistics, and production-like parameters.
 
-### 29.4. Query shapes quan trọng hơn số lượng indexes
+### 29.4. Query shapes matter more than index count
 
-Một API có:
+An API filtering:
 
 ```sql
 WHERE tenant_id = ?
@@ -2030,98 +2030,98 @@ ORDER BY created_at DESC
 LIMIT 50
 ```
 
-khác:
+behaves differently from:
 
 ```sql
 WHERE lower(order_code) LIKE '%abc%'
 ```
 
-Index thường trên `(tenant_id, status, created_at)` có thể giúp query đầu nhưng không giải quyết tốt query thứ hai. Cần thiết kế index theo predicate/algorithm thực tế.
+A B-tree index on `(tenant_id, status, created_at)` helps the first query yet does little for the second. Match index structure to actual predicates and algorithms.
 
-### 29.5. Không quên query trên bảng join
+### 29.5. Remember queries on join tables
 
-Nếu query nhiều `user_roles` theo `role_id`, index trên `(role_id, user_id)` có thể quan trọng hơn index trên bảng `users`. Đánh giá SQL thực sự do ORM phát ra.
+If workloads heavily query `user_roles` by `role_id`, an index on `(role_id, user_id)` can matter more than indexes on `users`. Inspect the real SQL emitted by the ORM.
 
-## 30. Chi phí của việc tạo quá nhiều index
+## 30. Costs of Creating Too Many Indexes
 
-Một index không miễn phí:
+Indexes are never free:
 
-| Chi phí | Ảnh hưởng |
+| Cost | Impact |
 |---|---|
-| Disk storage | B-tree/index pages chiếm dung lượng |
-| Buffer/cache footprint | Index pages cạnh tranh bộ nhớ với dữ liệu |
-| INSERT overhead | Mỗi index liên quan phải được cập nhật |
-| UPDATE overhead | Cột indexed đổi có thể gây index maintenance lớn |
-| DELETE overhead | Index entries phải được xử lý |
-| Transaction log/WAL | Thêm I/O ghi/redo |
-| Vacuum/rebuild/statistics | Maintenance overhead |
-| Migration/deployment | Index build có thể tốn I/O, locks |
-| Backup/restore | Dung lượng và thời gian phục hồi tăng |
+| Disk storage | B-tree/index pages consume space |
+| Buffer/cache footprint | Index pages compete with table pages in RAM |
+| INSERT overhead | Every affected index must be updated |
+| UPDATE overhead | Modifying indexed columns triggers index maintenance |
+| DELETE overhead | Index entries must be cleaned up |
+| Transaction log / WAL | Extra write/redo I/O |
+| Vacuum/rebuild/stats | Ongoing maintenance overhead |
+| Migration/deployment | Index builds consume I/O and locks |
+| Backup/restore | Larger backup size and longer recovery |
 
-### 30.1. Ví dụ duplicate indexes
+### 30.1. Example of duplicate indexes
 
-Giả sử có:
+Suppose a table has:
 
 ```sql
 UNIQUE (tenant_id, order_code)
 ```
 
-và:
+alongside:
 
 ```sql
 CREATE INDEX idx_orders_tenant_code
     ON sales_orders (tenant_id, order_code);
 ```
 
-Trong DB dùng unique index để enforce constraint, index thứ hai có thể gần như trùng hoàn toàn, làm tăng write cost mà ít lợi ích. Cần xem catalog và planner trước khi giữ cả hai.
+In engines backing unique constraints with a unique index, the second index is nearly completely redundant, adding write overhead for negligible gain. Inspect the catalog and planner before keeping both.
 
-### 30.2. Một index rộng chưa chắc luôn tốt
+### 30.2. Wide indexes are not always better
 
-`(tenant_id, status, created_at, customer_id, total_amount)` có thể hỗ trợ một số queries nhưng làm index lớn, tăng maintenance và không hẳn được optimizer chọn. Cân nhắc covering/included columns DB-specific hoặc nhiều query-specific designs.
+`(tenant_id, status, created_at, customer_id, total_amount)` may cover a handful of queries while inflating index size, increasing write overhead, and sometimes getting skipped by the optimizer. Weigh DB-specific `INCLUDE` columns or focused single-purpose designs.
 
-### 30.3. Đo read/write trade-off
+### 30.3. Weigh the read/write trade-off
 
-Một dịch vụ catalog chủ yếu đọc có thể hưởng lợi từ nhiều indexes hơn một bảng inventory counter bị cập nhật hàng nghìn lần/giây. Việc tạo index phải dựa vào ratio reads/writes, latency targets và dữ liệu.
+A read-heavy catalog service tolerates far more indexes than an inventory counter table updated thousands of times per second. Choose indexes from read/write ratios, latency targets, and empirical metrics.
 
-## 31. Index và các kiểu predicate dễ bị bỏ qua
+## 31. Indexes and Commonly Overlooked Predicate Patterns
 
-### 31.1. Prefix LIKE và contains LIKE
+### 31.1. Prefix LIKE vs contains LIKE
 
 ```sql
 WHERE sku LIKE 'BOOK-%'
 ```
 
-và:
+vs:
 
 ```sql
 WHERE sku LIKE '%BOOK%'
 ```
 
-có khả năng tận dụng B-tree index rất khác nhau theo database/collation. Contains search thường cần full-text/trigram/specialized index.
+behave very differently with B-tree indexes depending on database and collation. Substring `%...%` searches generally require full-text, trigram, or specialized indexes.
 
-### 31.2. Function on indexed column
+### 31.2. Functions on indexed columns
 
 ```sql
 WHERE lower(email) = 'a@example.com'
 ```
 
-Index B-tree trên raw `email` không nhất thiết giúp predicate expression này. Có thể cần normalized column hoặc expression index.
+A raw B-tree index on `email` generally cannot accelerate an unnormalized expression predicate. Use either a pre-normalized column or an expression index.
 
-### 31.3. Implicit conversions
+### 31.3. Implicit type conversions
 
-Nếu parameter type không khớp column type, DB có thể thực hiện cast làm giảm khả năng dùng index (tùy dialect/plan). Map Java field types đúng với SQL columns và bind parameters đúng type.
+If a bind parameter type disagrees with the column type, the DB may insert implicit casts that disable index usage depending on dialect/plan. Match Java field types, SQL column types, and parameter types cleanly.
 
 ### 31.4. Low-selectivity columns
 
-Một cột boolean `is_active` với 99% rows true có thể không hưởng lợi nhiều từ index chỉ trên `is_active`. Một partial index cho 1% false rows hoặc composite index với tenant/time có thể hiệu quả hơn, tùy workload.
+A boolean column `is_active` where 99% of rows are `true` gains little from a standalone index on `is_active`. A partial index over the 1% `false` rows or a composite index led by tenant/timestamp can perform far better depending on workload.
 
 ### 31.5. Partitioned tables
 
-Nếu database partition bảng theo tenant/time, unique constraints/indexes có restrictions riêng về partition key và global/local index scope. `@Table(uniqueConstraints)` không diễn tả đầy đủ partition strategy. Cần DB-specific migration và test uniqueness đúng phạm vi.
+When tables are partitioned by tenant or time, unique constraints and indexes face restrictions around partition keys and local vs global scope. `@Table(uniqueConstraints)` cannot express partitioning rules. Use DB-specific migrations and verify scoped uniqueness.
 
-## 32. Tham chiếu tới alternate unique keys
+## 32. Referencing Alternate Unique Keys
 
-JPA association mặc định thường trỏ tới **primary key** của target entity. Một số mappings có thể dùng:
+JPA associations default to targeting the **primary key** of the referenced entity. Some mappings specify:
 
 ```java
 @JoinColumn(
@@ -2131,23 +2131,23 @@ JPA association mặc định thường trỏ tới **primary key** của target
 private Customer customer;
 ```
 
-Nếu `Customer.code` là alternate unique key, database cần bảo đảm cột referenced là candidate key thích hợp cho FK (theo DB rules).
+If `Customer.code` is an alternate unique key, the database must ensure the referenced column qualifies as a valid FK candidate key per DB rules.
 
-### 32.1. Unique constraint không tự tạo association
+### 32.1. A unique constraint alone does not redirect associations
 
-`@UniqueConstraint(columnNames={"code"})` trên Customer chỉ mô tả uniqueness. Nó **không** khiến JPA tự hiểu mọi tham chiếu phải dùng code thay vì ID. Mapping association vẫn cần `@JoinColumn(referencedColumnName=...)` và chiến lược key rõ.
+`@UniqueConstraint(columnNames={"code"})` on `Customer` only declares uniqueness. It does **not** instruct JPA to target `code` instead of `id` everywhere. Associations still need `@JoinColumn(referencedColumnName=...)` and an explicit key strategy.
 
-### 32.2. Alternate key mutation có chi phí
+### 32.2. Mutating alternate keys is costly
 
-Nếu `code` có thể đổi, FKs tham chiếu code và related indexes/constraints bị ảnh hưởng. Thường dùng immutable surrogate PK cho joins và unique business key cho lookup, nhưng đây là thiết kế, không phải luật JPA bắt buộc.
+If `code` can change over time, FKs pointing to `code` and their supporting indexes/constraints face ripple updates. Surrogate immutable PKs are commonly used for FKs while unique business keys serve lookups—an architectural trade-off rather than a strict JPA mandate.
 
-### 32.3. Association đến unique key phải được kiểm chứng
+### 32.3. Verify associations targeting unique keys
 
-Referenced unique key có thể có NULL/collation semantics hoặc DB restrictions. Đừng giả định một field Java `@Column(unique=true)` là đủ để foreign key tham chiếu vào DB hiện hữu; kiểm tra generated/migrated DDL.
+Alternate unique keys can carry differing `NULL`, collation, or DB restrictions. Never assume `@Column(unique=true)` in Java guarantees an FK can target that column in the live DB; test generated or migrated DDL.
 
-## 33. Index không thay đổi semantics của JPQL
+## 33. Indexes Do Not Change JPQL Semantics
 
-`@Index` chỉ ảnh hưởng schema generation; nó không thay đổi biểu thức:
+`@Index` affects schema generation only; it never alters the meaning of:
 
 ```java
 List<SalesOrder> orders = em.createQuery(
@@ -2162,80 +2162,80 @@ List<SalesOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-JPQL dùng **Java property paths**:
+JPQL uses **Java property paths**:
 
 ```text
 o.tenantId
 o.createdAt
 ```
 
-Trong khi `@Index.columnList` dùng:
+Whereas `@Index.columnList` uses:
 
 ```text
 tenant_id
 created_at DESC
 ```
 
-Provider dịch JPQL thành SQL theo mapping; optimizer của database quyết định sử dụng index.
+The provider translates JPQL to SQL via mappings, and the database optimizer decides whether to use indexes.
 
-### 33.1. Index không sửa lỗi N+1
+### 33.1. Indexes do not fix N+1 queries
 
-JPQL trả 100 SalesOrder rồi truy cập `o.customer` bằng lazy loading có thể phát N+1 queries. Index trên FK có thể làm từng lookup rẻ hơn nhưng không loại bỏ round trips. Cần fetch plan/DTO projection/batch fetching phù hợp.
+A JPQL query returning 100 `SalesOrder` rows followed by lazy accesses to `o.customer` still emits N+1 queries. FK indexes make each lookup faster yet do not eliminate extra round trips. Use fetch plans, DTO projections, or batch fetching.
 
-### 33.2. Index không bảo đảm thứ tự kết quả
+### 33.2. Indexes do not guarantee result ordering
 
-Một index `(created_at DESC)` không khiến query thiếu `ORDER BY` tự động trả rows từ mới đến cũ. SQL result order chỉ có contract khi query nêu `ORDER BY` thích hợp.
+An index on `(created_at DESC)` does not make a query omitting `ORDER BY` return rows newest-first. SQL result order only has a guarantee when the query specifies `ORDER BY`.
 
-### 33.3. Thêm index không đồng nghĩa cache warm
+### 33.3. Adding indexes does not warm caches
 
-Index là cấu trúc DB, không phải JPA first-level/second-level entity cache. Chúng giải quyết các tầng performance khác nhau.
+Indexes live inside the database, completely separate from JPA first-level or second-level entity caches. They solve different layers of performance.
 
-### 33.4. Join fetch và pagination
+### 33.4. Join fetch and pagination
 
-Một query fetch join to-many collections rồi pagination có thể gây row multiplication hoặc pagination không tối ưu dù có index trên FK. Cần thiết kế query theo use case, không lấy index thay ORM fetch plan.
+Fetch-joining to-many collections alongside pagination can cause row multiplication or degraded paging regardless of FK indexes. Match queries to use cases instead of treating indexes as a replacement for ORM fetch plans.
 
-## 34. Quy trình từ requirement đến mapping và migration
+## 34. Workflow from Requirement to Mapping and Migration
 
-Thay vì thêm index theo cảm giác, thực hiện:
+Instead of guessing indexes by intuition:
 
 ```mermaid
 flowchart TD
     A["Business / query requirement"]
-    B{"Cần ngăn dữ liệu trùng?"}
-    C["Định nghĩa business key\nscope + NULL + case + active state"]
-    D["Unique constraint/index\nphù hợp DB"]
-    E{"Cần tối ưu đọc?"}
-    F["Xác định SQL WHERE/JOIN\nORDER BY và cardinality"]
-    G["Thiết kế index candidate\nthứ tự cột, direction, type"]
-    H["Đối chiếu JPA metadata\nvà migration DDL"]
-    I["Dọn dữ liệu legacy\nrollout DDL"]
-    J["Verify DB catalog\nvà integrity tests"]
-    K["Benchmark query plan\nread/write overhead"]
+    B{"Prevent duplicate data?"}
+    C["Define business key\nscope + NULL + case + active state"]
+    D["DB-appropriate unique\nconstraint or index"]
+    E{"Optimize read queries?"}
+    F["Identify SQL WHERE/JOIN\nORDER BY and cardinality"]
+    G["Design index candidate\ncolumn order, direction, type"]
+    H["Align JPA metadata\nand migration DDL"]
+    I["Clean legacy data\nroll out DDL"]
+    J["Verify DB catalog\nand integrity tests"]
+    K["Benchmark query plan\nand read/write overhead"]
 
     A --> B
-    B -->|"Có"| C --> D --> H
-    B -->|"Không"| E
+    B -->|"Yes"| C --> D --> H
+    B -->|"No"| E
     D --> E
-    E -->|"Có"| F --> G --> H
-    E -->|"Không"| H
+    E -->|"Yes"| F --> G --> H
+    E -->|"No"| H
     H --> I --> J --> K
 ```
 
-### 34.1. Bước 1: viết invariant bằng câu nghiệp vụ
+### 34.1. Step 1: state the invariant in plain business language
 
-Ví dụ:
+Compare:
 
-> Trong mỗi tenant, mã order phải duy nhất cho tất cả orders, kể cả đã canceled.
+> Within each tenant, order codes must be unique across all orders, including canceled ones.
 
-Khác:
+vs:
 
-> Trong mỗi tenant, mã order chỉ cần duy nhất với những orders còn active.
+> Within each tenant, order codes must be unique only among active orders.
 
-Câu đầu có thể dùng `UNIQUE(tenant_id,order_code)` thường. Câu sau có thể cần partial unique index/soft-delete policy. Nếu chưa xác định rõ yêu cầu, chọn annotation nào cũng có nguy cơ sai.
+The first uses a standard `UNIQUE(tenant_id,order_code)`. The second calls for a partial unique index or soft-delete model. Without a clear requirement first, any annotation risks being wrong.
 
-### 34.2. Bước 2: xác định physical columns
+### 34.2. Step 2: verify exact physical columns
 
-Liệt kê:
+List:
 
 ```text
 table=sales_orders
@@ -2244,46 +2244,46 @@ order_code NOT NULL
 deleted_at NULLABLE
 ```
 
-Kiểm tra mapping names, column overrides, association join columns, schema/collation.
+Check mapping names, column overrides, join columns, schema, and collation.
 
-### 34.3. Bước 3: chọn portable hay DB-specific
+### 34.3. Step 3: choose portable vs DB-specific
 
-Nếu chỉ là:
+For plain:
 
 ```sql
 UNIQUE (tenant_id, order_code)
 ```
 
-thì `@UniqueConstraint` diễn tả tốt. Nếu:
+`@UniqueConstraint` expresses it cleanly. For:
 
 ```sql
 UNIQUE (tenant_id, lower(order_code))
 WHERE deleted_at IS NULL
 ```
 
-thì cần migration DB-specific.
+a DB-specific migration is required.
 
-### 34.4. Bước 4: triển khai với dữ liệu có sẵn
+### 34.4. Step 4: deploy safely onto existing data
 
-Query duplicates, xác định cleanup, đánh giá write downtime/locking và rollout order. Không deploy unique constraint vào bảng chứa duplicates rồi mong JPA “tự bỏ qua các rows trùng”.
+Query duplicates, reconcile data, assess write locks/downtime, and sequence rollout. Never apply a unique constraint onto a dirty table expecting JPA to "skip duplicates."
 
-### 34.5. Bước 5: đo và bảo trì
+### 34.5. Step 5: measure and maintain
 
-Sau khi DDL được tạo:
+Once DDL is deployed:
 
 - Run schema/catalog checks.
-- Test duplicate insert có bị từ chối.
-- Test các NULL/case/tenant/soft-delete cases quan trọng.
-- Đo query plan với access patterns phổ biến.
-- Quan sát index usage và write latency theo thời gian.
+- Verify duplicate inserts are rejected.
+- Test critical `NULL`, casing, tenant, and soft-delete edge cases.
+- Measure query plans on common access patterns.
+- Monitor index usage and write latency over time.
 
-## 35. Integration test: unique constraint hoạt động thật
+## 35. Integration Testing: Verifying Unique Constraints Actually Work
 
-Một unit test chỉ tạo hai objects Java không chứng minh database đã enforce unique. Cần **integration test** với JPA provider và physical schema có constraint.
+A unit test instantiating two Java objects does not verify database uniqueness. Run an **integration test** against the JPA provider and a physical schema enforcing the constraint.
 
-### 35.1. Fixture nên độc lập
+### 35.1. Fixtures should use independent transactions
 
-Giả sử có repository/service tạo `SalesOrder` và database/migration đã tạo unique `(tenant_id,order_code)`.
+Suppose a repository/service creates `SalesOrder` against a DB/migration enforcing unique `(tenant_id,order_code)`:
 
 ```java
 @Test
@@ -2303,9 +2303,9 @@ void rejectsDuplicateOrderCodeInSameTenant() {
 }
 ```
 
-`persistAndCommit` và `countByTenantAndCode` là **test helpers cần định nghĩa** sử dụng transaction/EntityManager độc lập. Đây là skeleton để nêu contract: **chỉ một row được commit**.
+`persistAndCommit` and `countByTenantAndCode` are **test helpers you implement** using independent transactions and `EntityManager`s. This skeleton captures the contract: **only one row is committed**.
 
-### 35.2. Resource-local transaction helper minh họa
+### 35.2. Illustrative resource-local transaction helper
 
 ```java
 void persistAndCommit(String tenantId, String code) {
@@ -2335,13 +2335,13 @@ void persistAndCommit(String tenantId, String code) {
 }
 ```
 
-Ở đây `loadCustomerForTenant` là helper fixture; các dependencies/types phải được bổ sung theo project thật. Một số providers báo UNIQUE error ở `flush()`, một số ở commit, nên test **cả unit of work** thất bại, không chỉ đúng dòng `em.persist`.
+Here `loadCustomerForTenant` is a fixture helper; wire types and dependencies to match your project. Some providers surface `UNIQUE` failures on `flush()`, others on `commit()`, so assert **the whole unit of work** fails rather than testing only `em.persist`.
 
-### 35.3. Sau lỗi constraint phải rollback
+### 35.3. Roll back after constraint errors
 
-Khi database/provider từ chối INSERT, không thử đổi `orderCode` rồi tiếp tục commit trong cùng transaction/persistence context đã lỗi. Sau persistence failure, rollback và dùng transaction/context mới.
+When the database/provider rejects an `INSERT`, never mutate `orderCode` and try committing again inside the same broken transaction or persistence context. Roll back and start a fresh transaction/context.
 
-### 35.4. Test khác tenant cùng code
+### 35.4. Test same code across different tenants
 
 ```text
 Persist TENANT_A / SO-001 -> success
@@ -2349,32 +2349,32 @@ Persist TENANT_B / SO-001 -> success
 Persist TENANT_A / SO-001 -> duplicate failure
 ```
 
-Case này đặc biệt quan trọng để phát hiện mapping sai thành unique trên `order_code` đơn cột.
+This case specifically catches misconfigurations that accidentally make `order_code` globally unique.
 
-### 35.5. Test nullable business key
+### 35.5. Test nullable business keys
 
-Nếu key được phép NULL, test NULL semantics trên DB mục tiêu; nếu không được phép, test DB `NOT NULL`. Đừng chỉ rely vào `@NotNull` trong Java service.
+If keys allow `NULL`, verify `NULL` semantics on the target DB; if disallowed, verify DB `NOT NULL`. Do not rely only on Java `@NotNull`.
 
-### 35.6. Test collation/case normalization
+### 35.6. Test collation and case normalization
 
-Nếu email/sku cần case-insensitive uniqueness, test:
+If emails/SKUs enforce case-insensitive uniqueness, test:
 
 ```text
 User@Example.com
 user@example.com
 ```
 
-trên DB schema thực, không chỉ so sánh strings trong Java. Các khác biệt ICU/collation có thể ảnh hưởng production.
+directly on the live DB schema rather than comparing Java strings in memory. ICU/collation differences can affect production.
 
-## 36. Integration test: unique conflict khi có concurrent transactions
+## 36. Integration Testing: Unique Conflicts Under Concurrent Transactions
 
-Một pre-check:
+A pre-check:
 
 ```java
 existsByTenantIdAndSku(...)
 ```
 
-có thể pass đồng thời. Để xác minh DB integrity, test hai transaction độc lập:
+can pass concurrently in two threads. To prove DB integrity under concurrency, race two independent transactions:
 
 ```text
 T1: SELECT exists(T,S) -> false
@@ -2385,31 +2385,31 @@ T1: COMMIT
 T2: COMMIT or reject
 ```
 
-Kỳ vọng: database không chấp nhận hai committed rows với cùng unique key. T2 có thể chờ cho đến khi T1 commit/rollback; thông điệp và timing khác theo isolation/dialect.
+Expected outcome: the database never commits two rows sharing the unique key. T2 may block waiting for T1's commit/rollback; exact exceptions and timing vary by isolation level and dialect.
 
-### 36.1. Không dùng một EntityManager cho cả hai
+### 36.1. Never share a single EntityManager across concurrent threads
 
-Hai operations trong cùng persistence context/transaction không tái hiện race. Dùng separate connections, transaction templates hoặc hai service calls với synchronization barriers.
+Two operations inside one persistence context/transaction do not reproduce a real race. Use distinct connections, transaction templates, or concurrent service calls coordinated with synchronization barriers.
 
-### 36.2. Tránh deadlock trong test setup
+### 36.2. Avoid deadlocked test setups
 
-Concurrency tests cần timeouts, deterministic synchronization và cleanup; không tạo bài test chờ vô hạn. Nếu không cần chứng minh race cụ thể, sequential duplicate test đã đủ kiểm tra unique constraint tồn tại.
+Concurrency tests need timeouts, deterministic barriers, and cleanup so suites never hang indefinitely. When you only need to prove the constraint exists, sequential duplicate tests suffice.
 
-### 36.3. Assertion business outcome, không phụ thuộc một exception vendor
+### 36.3. Assert business outcomes, not just a single vendor exception
 
-DB có thể ném SQLState unique violation, Hibernate exception hoặc Spring translation tùy stack. Application nên dịch thành error code ổn định; integration test có thể assert error code đó và final row count.
+Databases throw vendor SQLStates, Hibernate exceptions, or Spring wrappers depending on the stack. Services should translate into stable application error codes; integration tests assert both that code and final row counts.
 
-### 36.4. Không “bắt duplicate và trả record cũ” khi chưa xác minh ownership
+### 36.4. Never "catch duplicate and return existing record" without checking ownership
 
-Trong multi-tenant APIs, load existing record sau unique conflict phải scope theo authenticated tenant và permissions, không lộ record thuộc tenant khác. Unique key không phải authorization token.
+In multi-tenant APIs, loading an existing record after a unique conflict must strictly filter by authenticated tenant and authorization—never leak another tenant's row. Unique keys are not authorization tokens.
 
-## 37. Kiểm thử index schema: có mặt và đúng cột
+## 37. Testing Index Schemas: Presence and Column Order
 
-Index không được xác minh bằng “repository query có trả dữ liệu đúng không”, vì SQL query vẫn có thể chạy đúng **khi không có index**.
+Indexes cannot be verified simply by asking "does the repository query return right rows?"—because queries return exact rows **even with zero indexes**.
 
-### 37.1. Chọn cách kiểm tra
+### 37.1. Catalog inspection checks
 
-Với database hỗ trợ catalog inspection:
+On databases exposing index definitions:
 
 ```sql
 SELECT indexname, indexdef
@@ -2417,173 +2417,173 @@ FROM pg_indexes
 WHERE tablename = 'sales_orders';
 ```
 
-Test có thể assert:
+Tests can assert:
 
-- `idx_orders_tenant_status_created` tồn tại.
-- Definition chứa đúng `tenant_id`, `status`, `created_at` theo thứ tự mong muốn.
-- Không phải unique nếu requirement chỉ là performance index.
+- `idx_orders_tenant_status_created` exists.
+- Definition includes `tenant_id`, `status`, `created_at` in the intended order.
+- It is non-unique when only performance indexing is intended.
 
 ### 37.2. JDBC DatabaseMetaData
 
-`getIndexInfo` giúp viết một số kiểm tra tương đối portable, nhưng chi tiết expression/partial index thường cần catalog vendor-specific.
+`getIndexInfo` enables relatively portable checks, yet expression/partial predicates and included columns usually require vendor catalog queries.
 
-### 37.3. Không dùng schema auto-create cho test migration mà quên migration
+### 37.3. Do not test with JPA auto-create while production uses migrations
 
-Nếu integration test tạo schema hoàn toàn từ JPA annotations, nó có thể pass dù production Flyway migration **không chứa unique/index tương ứng**. Muốn kiểm chứng deployment, chạy migrations trong test database như production.
+If tests build schemas purely from JPA annotations, tests pass even when production Flyway migrations **omit the unique constraint or index**. To test deployment parity, run actual migrations against the test DB.
 
-### 37.4. Index performance cần benchmark riêng
+### 37.4. Index performance needs separate benchmarks
 
-Test catalog xác nhận cấu trúc; benchmark SQL/EXPLAIN và p95 latency xác nhận giá trị. Không viết assertion rằng một query “luôn dùng index X” trên mọi DB/versions, vì optimizer có quyền chọn plan khác.
+Catalog checks confirm DDL structure; SQL `EXPLAIN` and p95 latency benchmarks confirm runtime value. Avoid brittle assertions demanding a query "always uses index X" across all DB versions, since optimizers adapt plans over time.
 
-## 38. Ma trận các lựa chọn mapping
+## 38. Decision Matrix for Mapping Options
 
-| Requirement | Giải pháp JPA/DB chính | Điều phải xác minh |
+| Requirement | Primary JPA / DB Solution | What Must Be Verified |
 |---|---|---|
-| Single column unique | `@Column(unique=true)` hoặc `@Table(uniqueConstraints=...)` | Physical UNIQUE + NOT NULL/NULL policy |
-| Unique cặp tenant/code | `@UniqueConstraint(columnNames={"tenant_id","code"})` | Cùng tenant không trùng, khác tenant được dùng lại |
-| Có tên unique constraint ổn định | `@Table(uniqueConstraints = @UniqueConstraint(name=...))` | Tên/độ dài/case ở DB catalog |
-| Tăng tốc lọc tenant/status/date | `@Index(columnList="tenant_id,status,created_at DESC")` | Query plan và write overhead |
-| Unique join-table pair | `@JoinTable(uniqueConstraints=...)` | Không có duplicate link rows |
-| Tìm theo chiều ngược join table | `@JoinTable(indexes=...)` | Index order và query usage |
-| ElementCollection tags unique per owner | `@CollectionTable(uniqueConstraints=...)` | Owner_id/tag uniqueness |
-| Index secondary-table column | `@SecondaryTable(indexes=...)` | Đúng bảng chứa cột |
-| Unique one-to-one FK | `@JoinColumn(unique=true)` hoặc table constraint | FK column thực sự unique |
-| Case-insensitive unique | Normalized column + UNIQUE hoặc DB expression index | Unicode/collation business semantics |
-| Unique chỉ active rows | Partial/filtered unique index bằng migration | DB dialect, soft-delete races |
-| Covering/INCLUDE index | DB-specific migration | Index-only plan và storage |
-| Index function/JSON/full-text | DB-specific index | Query predicate và specialized index type |
-| Unique xuyên nhiều tables/subtypes | Domain/schema redesign hoặc DB-specific mechanism | Constraint scope thực tế |
-| Migration trên bảng rất lớn | Online/concurrent rollout theo DB | Locks, availability, data cleanup |
-| Bắt duplicate request | DB UNIQUE + exception mapping | Transaction rollback, HTTP conflict |
-| Có index nhưng query chậm | EXPLAIN + statistics + SQL redesign | Không chỉ “thêm index nữa” |
+| Single-column unique | `@Column(unique=true)` or `@Table(uniqueConstraints=...)` | Physical `UNIQUE` + `NOT NULL`/`NULL` policy |
+| Tenant + code pair unique | `@UniqueConstraint(columnNames={"tenant_id","code"})` | Blocked within tenant; allowed across tenants |
+| Stable constraint name | `@Table(uniqueConstraints = @UniqueConstraint(name=...))` | Name/length/casing in DB catalog |
+| Speed up tenant/status/date filtering | `@Index(columnList="tenant_id,status,created_at DESC")` | Query plan and write overhead |
+| Unique join-table pair | `@JoinTable(uniqueConstraints=...)` | No duplicate link rows |
+| Reverse lookup on join table | `@JoinTable(indexes=...)` | Column order and query usage |
+| Unique ElementCollection tags per owner | `@CollectionTable(uniqueConstraints=...)` | `owner_id`/`tag` uniqueness |
+| Secondary-table column index | `@SecondaryTable(indexes=...)` | Declared on the table owning the column |
+| Unique one-to-one FK | `@JoinColumn(unique=true)` or table constraint | FK column actually enforces unique |
+| Case-insensitive unique | Normalized column + `UNIQUE` or DB expression index | Unicode/collation business semantics |
+| Active-only uniqueness | Partial/filtered unique index in migration | DB dialect and soft-delete races |
+| Covering / `INCLUDE` index | DB-specific migration | Index-only scans and storage cost |
+| Functional / JSON / full-text index | DB-specific index | Query predicates and specialized index type |
+| Uniqueness across tables/subtypes | Domain/schema redesign or DB-specific mechanism | Real constraint scope |
+| Migration on huge tables | Online/concurrent rollout per DB | Locks, availability, pre-cleanup |
+| Catch duplicate requests | DB `UNIQUE` + exception mapping | Transaction rollback, HTTP conflict |
+| Index exists yet query stays slow | `EXPLAIN` + stats + SQL redesign | Never just "add more indexes" |
 
-### 38.1. Một cách ra quyết định
+### 38.1. A decision heuristic
 
-Nếu cần **correctness**, bắt đầu từ constraints và transaction semantics.
+When you need **correctness**, start from constraints and transaction semantics.
 
-Nếu cần **performance**, bắt đầu từ workload, SQL thực tế và query plans.
+When you need **performance**, start from workloads, real SQL, and query plans.
 
-Nếu muốn **portable metadata**, dùng `@Table`/`@UniqueConstraint`/`@Index` trong phạm vi JPA hỗ trợ.
+When you want **portable metadata**, stay within standard `@Table`/`@UniqueConstraint`/`@Index`.
 
-Nếu cần **feature DB-specific**, dùng migration tường minh và document tại entity/repository.
+When you need **DB-specific features**, write explicit migrations and document them on the entity/repository.
 
-## 39. Những anti-pattern dễ gặp
+## 39. Common Anti-Patterns
 
-### 39.1. Nhầm business-key uniqueness với single-column uniqueness
+### 39.1. Confusing composite business-key uniqueness with single-column uniqueness
 
-Yêu cầu `(tenant_id, sku)` duy nhất, nhưng gắn `@Column(unique=true)` lên `sku`. Kết quả: hai tenants khác nhau không được dùng cùng SKU.
+`(tenant_id, sku)` must be unique, yet `@Column(unique=true)` is placed on `sku`. Result: different tenants cannot share SKUs.
 
-**Giải pháp:** xác định scope chính xác và dùng composite `@UniqueConstraint`.
+**Fix:** identify exact scope and use composite `@UniqueConstraint`.
 
-### 39.2. Dùng hai unique đơn cột thay vì một composite unique
+### 39.2. Two single-column uniques instead of one composite unique
 
-`UNIQUE(tenant_id)` và `UNIQUE(code)` cấm nhiều rows cùng tenant; nó khác hoàn toàn `UNIQUE(tenant_id, code)`.
+`UNIQUE(tenant_id)` plus `UNIQUE(code)` forbids multiple rows per tenant—completely different from `UNIQUE(tenant_id, code)`.
 
-### 39.3. Đặt tên Java field vào `columnNames`/`columnList`
+### 39.3. Putting Java field names inside `columnNames` / `columnList`
 
-`orderCode` khác `order_code`. JPA metadata cho database structures cần physical column names, không phải JPQL property paths.
+`orderCode` is not `order_code`. JPA metadata describing DB objects needs physical column names, not JPQL property paths.
 
-### 39.4. Gắn `@Index` vào sai table
+### 39.4. Declaring `@Index` on the wrong table
 
-Field ở `@SecondaryTable` hoặc association join table nhưng index đặt ở main `@Table`. DDL có thể fail hoặc không bảo vệ dữ liệu mong đợi.
+Field sits in `@SecondaryTable` or a join table while `@Index` sits on the main `@Table`. DDL fails or indexes the wrong table.
 
-### 39.5. Nghĩ `@Index` tự tạo index khi deploy
+### 39.5. Expecting `@Index` to create production indexes automatically
 
-Production có thể tắt schema generation; annotation không tự chạy migration. Kiểm tra physical schema và có DDL versioned.
+Production normally disables schema generation; annotations do not run migrations. Verify physical schemas and keep versioned DDL.
 
-### 39.6. Để schema auto-update tự quyết migration
+### 39.6. Letting schema auto-update manage production migrations
 
-Thêm unique vào bảng có duplicate rows, rename index trên bảng lớn hoặc cần online concurrent build không phù hợp để phó mặc cho automatic schema update.
+Adding unique constraints over existing duplicates, renaming massive indexes, or running concurrent online builds cannot safely rely on automatic schema updates.
 
-### 39.7. Khai báo duplicate unique/index
+### 39.7. Declaring duplicate unique constraints and unique indexes
 
-Đã có unique constraint trên `(tenant_id, code)` nhưng tạo thêm identical unique index mà không có lý do. Tăng write overhead, disk và maintenance.
+Adding both a unique constraint on `(tenant_id, code)` and an identical unique index unnecessarily increases write overhead, disk footprint, and maintenance.
 
-### 39.8. Dùng index để thay unique constraint
+### 39.8. Using a plain index in place of a unique constraint
 
-`@Index(columnList="sku")` mặc định `unique=false`, **không cấm duplicate SKU**.
+`@Index(columnList="sku")` defaults to `unique=false` and **does not reject duplicate SKUs**.
 
-### 39.9. Dùng unique constraint để “làm nhanh mọi query”
+### 39.9. Relying on a unique constraint to "speed up all queries"
 
-Unique có mục đích integrity; một query theo `status` có thể không tận dụng unique trên `(tenant_id, code)`. Cần access-path index phù hợp.
+Unique constraints exist for integrity; a query filtering by `status` will not leverage a unique constraint on `(tenant_id, code)`. Design access-path indexes specifically.
 
-### 39.10. Thêm cột nullable vào unique key để xử lý soft delete
+### 39.10. Adding a nullable column to a unique key for soft deletes
 
-`UNIQUE(tenant_id, sku, deleted_at)` không chắc chặn hai active rows nếu cả hai `deleted_at=NULL`. Cần test NULL semantics và dùng partial unique/mapping khác phù hợp.
+`UNIQUE(tenant_id, sku, deleted_at)` fails to block duplicate active rows when `deleted_at=NULL` on engines permitting multiple NULLs. Test `NULL` semantics and use partial unique indexes or alternative models.
 
-### 39.11. Giả định mọi database coi NULL giống nhau
+### 39.11. Assuming every database handles NULL identically
 
-Uniqueness của NULL, empty string, case/collation và deferred constraints là các điểm không hoàn toàn portable. Test trên RDBMS mục tiêu.
+`NULL` uniqueness, empty strings, case sensitivity/collations, and deferred constraints vary across engines. Always test on your target RDBMS.
 
-### 39.12. Dùng `lower(email)` trong JPQL nhưng index raw `email`
+### 39.12. Querying `lower(email)` in JPQL while indexing raw `email`
 
-Expression predicate có thể không tận dụng index B-tree raw. Cân nhắc normalized column/collation/expression index DB-specific.
+Expression predicates often bypass raw B-tree indexes. Use normalized columns, collations, or DB-specific expression indexes.
 
-### 39.13. Dùng `columnList="lower(email)"` như một expression index portable
+### 39.13. Writing `columnList="lower(email)"` expecting portable expression indexes
 
-Annotation `@Index` chuẩn không có contract cho arbitrary function expression trong `columnList`. Dùng migration.
+Standard `@Index` has no contract supporting arbitrary functions in `columnList`. Use migrations.
 
-### 39.14. Tạo index trên mọi foreign key theo một quy tắc máy móc
+### 39.14. Mechanically indexing every single foreign key
 
-Nhiều FK thực sự cần index cho queries/deletes, nhưng có thể composite index đã bao phủ. Xem query usage/catalog trước để tránh duplicates.
+Many FKs benefit from indexes for joins/deletes, yet existing composite indexes may already cover them. Check usage and catalogs to avoid duplicate indexes.
 
-### 39.15. Dùng `@JoinColumn(unique=true)` trên ManyToOne không đúng nghĩa
+### 39.15. Putting `@JoinColumn(unique=true)` on `@ManyToOne` by mistake
 
-Điều này có thể ngăn nhiều child rows tham chiếu cùng parent, làm mâu thuẫn quan hệ many-to-one đã chọn.
+Blocks multiple child rows from pointing to the same parent, contradicting many-to-one cardinality.
 
-### 39.16. Dựa vào Java `Set` để enforce unique links
+### 39.16. Relying on Java `Set` to guarantee unique associations
 
-Java Set không ngăn JDBC/concurrent transactions thêm duplicate association rows. Cần unique pair/PK trên join table.
+Java `Set` cannot stop JDBC writers or concurrent transactions from inserting duplicate rows. Enforce uniqueness with a composite PK/unique key on the join table.
 
-### 39.17. Dựa vào pre-check `existsBy...` để ngăn duplicate
+### 39.17. Relying solely on `existsBy...` pre-checks to prevent duplicates
 
-Hai transactions có thể pass cùng lúc. Chỉ constraint enforce ở DB mới chặn race xuyên writers.
+Two concurrent transactions can both pass pre-checks. Only DB constraints block races across writers.
 
-### 39.18. Bắt unique SQL error rồi commit tiếp
+### 39.18. Catching a SQL unique error and continuing to commit
 
-Sau một SQL constraint error, transaction có thể rollback-only/DB-aborted. Rollback và mở context/transaction mới; không cố sửa entity trong cùng failed unit of work.
+After a constraint failure, the transaction may be marked rollback-only or aborted by the DB. Roll back and open a fresh transaction/context instead of fixing entities inside a broken unit of work.
 
-### 39.19. Trả raw SQL/constraint details cho end user
+### 39.19. Returning raw SQL/constraint messages to end users
 
-Có thể lộ schema, tenant IDs và dữ liệu. Map known constraints thành safe application error codes và log có kiểm soát.
+Can leak schema names, tenant IDs, and internal data. Translate known constraints into safe application error codes and log responsibly.
 
-### 39.20. Chỉ đo tốc độ SELECT, bỏ qua ghi
+### 39.20. Measuring only SELECT latency while ignoring write cost
 
-Mỗi index làm tăng write amplification và storage. Đánh giá workload đọc-ghi, không tối ưu p50 reads bằng mọi giá.
+Every index increases write amplification and storage. Measure read-write workloads together rather than optimizing reads at all costs.
 
-### 39.21. Tưởng index tạo thứ tự kết quả mặc định
+### 39.21. Assuming an index guarantees default result ordering
 
-Nếu JPQL/SQL không có `ORDER BY`, thứ tự rows không được bảo đảm dù tồn tại index `created_at DESC`.
+Without `ORDER BY` in JPQL/SQL, row ordering is never guaranteed even if an index `created_at DESC` exists.
 
-### 39.22. Tưởng index đã giải quyết N+1
+### 39.22. Thinking indexes fix N+1 query bugs
 
-N+1 là vấn đề số round trips/fetch plan. Index có thể làm từng query rẻ hơn nhưng không loại bỏ hàng trăm queries.
+N+1 is a round-trip/fetch-plan problem. Indexes make each individual query cheaper yet never eliminate hundreds of redundant queries.
 
-### 39.23. Test schema bằng JPA auto-create khi production dùng migration
+### 39.23. Running tests on JPA auto-created schemas when production uses migrations
 
-Test có thể pass nhờ metadata trong khi migration production thiếu constraints. Chạy migrations thật trong môi trường kiểm thử.
+Tests may pass from annotations while production migrations lack constraints/indexes. Run real migrations in integration test setups.
 
-### 39.24. Bỏ qua soft-delete restoration
+### 39.24. Forgetting soft-delete restoration conflicts
 
-Một row soft-deleted được restore có thể xung đột với active row mới cùng business key. Unique partial index bảo vệ database, nhưng service phải có policy rõ cho restore/rename/merge.
+Restoring a soft-deleted row can collide with a newer active row holding the same key. Partial unique indexes protect the DB, yet services must define restore/rename/merge policies.
 
-### 39.25. Không định nghĩa uniqueness qua inheritance
+### 39.25. Ignoring uniqueness scope across inheritance
 
-Với `TABLE_PER_CLASS`, unique trên mỗi concrete table không bảo đảm unique xuyên hierarchy. Với `SINGLE_TABLE`, cột nullable/subtype discriminator làm semantics khác. Constraint scope phải dựa trên physical layout.
+In `TABLE_PER_CLASS`, per-table unique keys do not enforce uniqueness across subtypes. In `SINGLE_TABLE`, nullable subtype columns and discriminators change behavior. Design constraints around actual physical layout.
 
-## 40. Một ví dụ đầy đủ từ đặc tả nghiệp vụ đến SQL và JPA
+## 40. End-to-End Example: From Business Spec to SQL and JPA
 
-Bài toán:
+Problem statement:
 
-> Mỗi tenant có thể quản lý nhiều sản phẩm. Trong cùng tenant, không được có hai sản phẩm **đang hoạt động** trùng SKU (không phân biệt hoa/thường). Sản phẩm đã xóa mềm vẫn được lưu lịch sử. Màn hình danh sách lọc theo tenant, trạng thái và sắp xếp theo thời điểm cập nhật.
+> Each tenant manages multiple products. Within the same tenant, no two **active** products may share an SKU (case-insensitively). Soft-deleted products stay preserved for history. List views filter by tenant and status, sorted by last update timestamp.
 
-### 40.1. Tách ba yêu cầu
+### 40.1. Decompose the three requirements
 
-| Requirement | Loại vấn đề |
+| Requirement | Problem Category |
 |---|---|
-| Active SKU unique theo tenant, case-insensitive | Data integrity, conditional/expression uniqueness |
-| Giữ deleted records | Soft delete data lifecycle |
-| List/filter/sort nhanh | Query performance/index |
+| Active SKU unique per tenant, case-insensitive | Data integrity, conditional/expression uniqueness |
+| Retain deleted records | Soft-delete data lifecycle |
+| Fast list/filter/sort | Query performance / indexing |
 
 ### 40.2. Entity mapping
 
@@ -2618,9 +2618,9 @@ public class TenantProduct {
 }
 ```
 
-**Có chủ ý không thêm `@UniqueConstraint(tenant_id,sku)`** vì nó sẽ cấm tái sử dụng SKU sau soft delete và không tự bảo đảm case-insensitive semantics.
+**`@UniqueConstraint(tenant_id,sku)` is intentionally omitted** because it would block SKU reuse after soft deletion and lacks case-insensitive semantics.
 
-### 40.3. DB migration (ví dụ PostgreSQL)
+### 40.3. DB migration (PostgreSQL example)
 
 ```sql
 CREATE TABLE tenant_products (
@@ -2640,17 +2640,17 @@ CREATE INDEX idx_products_tenant_status_updated
     ON tenant_products (tenant_id, status, updated_at DESC);
 ```
 
-DDL ở đây chỉ mô tả cấu trúc phù hợp với requirement. Một hệ thống thật cần xác định sequence/ID generation, FK tenant ownership, check statuses, transaction/locking và các migration của bảng liên quan.
+This DDL illustrates the structures matching the requirements. Production systems must also define sequences/ID generation, tenant ownership FKs, status checks, locking, and related table migrations.
 
-### 40.4. Test dữ liệu
+### 40.4. Data scenarios
 
 ```text
 TENANT_A / SKU-001 / active      -> success
 TENANT_A / sku-001 / active      -> duplicate error
 TENANT_B / sku-001 / active      -> success
-TENANT_A / SKU-001 / soft delete -> vẫn lưu history
-TENANT_A / sku-001 / active      -> success sau khi bản cũ soft deleted
-Restore bản cũ thành active      -> duplicate error nếu bản mới còn active
+TENANT_A / SKU-001 / soft delete -> history retained
+TENANT_A / sku-001 / active      -> success after old row soft deleted
+Restore old row back to active   -> duplicate error while newer row stays active
 ```
 
 ### 40.5. Query performance
@@ -2665,47 +2665,47 @@ ORDER BY updated_at DESC
 LIMIT 50;
 ```
 
-Index `(tenant_id,status,updated_at DESC)` là một candidate, nhưng nếu phần lớn rows đã deleted và query luôn lọc active, partial index thêm điều kiện `deleted_at IS NULL` có thể đáng cân nhắc. Phải benchmark real data; không tạo thêm duplicate index chỉ vì annotation dễ viết.
+`(tenant_id,status,updated_at DESC)` is one candidate, though if most rows are soft-deleted and queries consistently filter active records, adding `WHERE deleted_at IS NULL` to a partial index is worth evaluating. Benchmark against real data rather than adding redundant indexes simply because annotations are convenient.
 
-### 40.6. Xử lý application
+### 40.6. Application flow
 
-Luồng tạo sản phẩm:
+Product creation flow:
 
 ```text
-1. Validate DTO và authenticated tenant.
-2. Normalize/validate SKU theo business rules.
+1. Validate DTO and authenticated tenant.
+2. Normalize/validate SKU per business rules.
 3. Begin transaction.
 4. Persist entity.
-5. DB unique partial index kiểm tra active SKU.
-6. Commit thành công -> trả success.
-7. Nếu duplicate -> rollback, trả safe 409 conflict.
+5. DB partial unique index validates active SKU.
+6. Commit succeeds -> return success.
+7. On duplicate -> roll back, return safe 409 conflict.
 ```
 
-Application pre-check có thể thêm để cải thiện UX, nhưng database vẫn là authority cuối cho uniqueness.
+An optional application pre-check improves UX, while the database remains final authority on uniqueness.
 
-### 40.7. Nếu muốn portable qua nhiều DB?
+### 40.7. What if multi-DB portability is required?
 
-Cân nhắc lưu thêm `sku_normalized` và mô hình hóa active key thành dữ liệu riêng/constraint có thể triển khai trên tất cả DB mục tiêu; hoặc cung cấp migration khác theo từng dialect. **Đừng tuyên bố một annotation JPA đơn lẻ có thể diễn tả mọi điều kiện trên trong mọi RDBMS**.
+Consider storing `sku_normalized` and modeling active keys as explicit data/constraints supported across all target DBs, or maintaining dialect-specific migrations. **Never claim a single JPA annotation expresses all of these rules across every RDBMS**.
 
-## 41. Bài tập thực hành
+## 41. Practice Exercises
 
-### Bài 1 — Một cột duy nhất
+### Exercise 1 — Single-column unique
 
-Tạo entity `Book` có `isbn` không null và duy nhất. Viết hai phiên bản metadata: dùng `@Column(unique=true)` và dùng `@Table(uniqueConstraints=...)`. Giải thích khác biệt về khả năng đặt tên constraint.
+Create entity `Book` with a non-null, unique `isbn`. Write both metadata styles: `@Column(unique=true)` and `@Table(uniqueConstraints=...)`. Explain the difference in constraint naming control.
 
-### Bài 2 — Composite unique theo tenant
+### Exercise 2 — Tenant-scoped composite unique
 
-Cho bảng:
+Given table:
 
 ```text
 tenant_users(id, tenant_id, username, email)
 ```
 
-Yêu cầu `username` duy nhất trong tenant. Khai báo entity với `UNIQUE(tenant_id,username)` và nêu vì sao `@Column(unique=true)` trên `username` sẽ sai scope.
+Requirement: `username` is unique per tenant. Annotate the entity with `UNIQUE(tenant_id,username)` and explain why `@Column(unique=true)` on `username` applies the wrong scope.
 
-### Bài 3 — Sửa mapping sai
+### Exercise 3 — Fixing broken mapping
 
-Entity có:
+An entity defines:
 
 ```java
 @Column(name = "tenant_id", unique = true)
@@ -2715,11 +2715,11 @@ private String tenantId;
 private String orderCode;
 ```
 
-Hãy sửa để chỉ **cặp** `(tenant_id,order_code)` duy nhất. Viết SQL kiểm thử hai tenants có cùng code nhưng một tenant không có duplicate.
+Fix it so only the **pair** `(tenant_id,order_code)` is unique. Write SQL tests confirming two tenants can share a code while one tenant cannot duplicate it.
 
-### Bài 4 — Index theo access pattern
+### Exercise 4 — Access-pattern indexing
 
-Ứng dụng chạy:
+Application executes:
 
 ```sql
 SELECT id, order_code
@@ -2730,27 +2730,27 @@ ORDER BY created_at DESC
 LIMIT 100;
 ```
 
-Đề xuất một composite index; giải thích vai trò từng cột và điều gì cần đo bằng `EXPLAIN` trước khi kết luận.
+Propose a composite index; explain each column's role and what metrics to check with `EXPLAIN` before finalizing.
 
-### Bài 5 — Query không có status
+### Exercise 5 — Query omitting status
 
-Với index `(tenant_id,status,created_at DESC)`, người dùng muốn list **mọi** status của một tenant theo created_at. Đề xuất thêm/chỉnh index candidate, phân tích trade-off và nguy cơ duplicate indexes.
+Given index `(tenant_id,status,created_at DESC)`, users want to list **all** statuses for a tenant ordered by `created_at`. Propose adding/adjusting candidate indexes, analyzing trade-offs and duplicate-index risks.
 
-### Bài 6 — ManyToMany join table
+### Exercise 6 — ManyToMany join table
 
-Tạo `UserAccount` ↔ `Role` qua `user_roles(user_id,role_id)`. Khai báo `@JoinTable` với unique pair và index ngược `(role_id,user_id)`. Nêu vì sao Java `Set<Role>` không đủ để enforce unique ở database.
+Map `UserAccount` ↔ `Role` through `user_roles(user_id,role_id)`. Declare `@JoinTable` with a unique pair and reverse index `(role_id,user_id)`. Explain why Java `Set<Role>` cannot enforce database uniqueness.
 
-### Bài 7 — Element collection tags
+### Exercise 7 — Element collection tags
 
-Một product có `Set<String> tags` lưu trong `product_tags`. Khai báo `@CollectionTable`, unique `(product_id,tag)` và index phục vụ query “tìm products theo tag”.
+A product holds `Set<String> tags` stored in `product_tags`. Declare `@CollectionTable`, unique `(product_id,tag)`, and an index supporting "find products by tag."
 
-### Bài 8 — Secondary table
+### Exercise 8 — Secondary table
 
-`CustomerAccount` chứa `externalRef` ở `customer_profiles` qua `@SecondaryTable`. Khai báo unique `external_ref` trên bảng phụ; giải thích vì sao đặt index ở `@Table(name="customer_accounts")` là sai.
+`CustomerAccount` stores `externalRef` in `customer_profiles` via `@SecondaryTable`. Declare unique `external_ref` on the secondary table; explain why placing the index on `@Table(name="customer_accounts")` is wrong.
 
-### Bài 9 — One-to-one và many-to-one
+### Exercise 9 — One-to-one vs many-to-one
 
-Phân tích tác dụng của:
+Analyze the effect of:
 
 ```java
 @ManyToOne
@@ -2758,63 +2758,63 @@ Phân tích tác dụng của:
 private Department department;
 ```
 
-Nếu 100 employees được phép thuộc cùng department, cần thay đổi gì? Với `@OneToOne` profile, unique FK lại có ý nghĩa gì?
+If 100 employees can belong to one department, what must change? In `@OneToOne` profile mappings, what does a unique FK protect?
 
-### Bài 10 — NULL semantics
+### Exercise 10 — NULL semantics
 
-Bảng có `UNIQUE(email)` nhưng `email` nullable. Viết các test scenarios với 2 NULLs và 2 same non-null emails. Nêu vì sao expected result phải được xác nhận trên RDBMS mục tiêu.
+A table enforces `UNIQUE(email)` with nullable `email`. Design test cases with 2 `NULL`s and 2 identical non-null emails. Explain why expected behavior must be verified on the target RDBMS.
 
-### Bài 11 — Case-insensitive email
+### Exercise 11 — Case-insensitive email
 
-Yêu cầu `User@Example.com` và `user@example.com` là cùng một business identifier. So sánh normalized column + unique constraint với PostgreSQL expression unique index. Nêu phần nào JPA diễn tả portable và phần nào cần migration.
+Requirement: `User@Example.com` and `user@example.com` refer to the same business identity. Compare a normalized column + unique constraint against a PostgreSQL expression unique index. Identify what JPA expresses portably vs what needs migrations.
 
-### Bài 12 — Soft delete unique
+### Exercise 12 — Soft-delete uniqueness
 
-Một tenant có thể tái sử dụng SKU sau khi row cũ soft deleted. Chứng minh bằng ví dụ vì sao `UNIQUE(tenant_id,sku)` quá chặt và `UNIQUE(tenant_id,sku,deleted_at)` có thể không chặt đủ. Viết partial unique index theo PostgreSQL.
+A tenant may reuse an SKU once the prior row is soft-deleted. Prove with concrete rows why `UNIQUE(tenant_id,sku)` is too strict and `UNIQUE(tenant_id,sku,deleted_at)` can be too loose. Write a PostgreSQL partial unique index.
 
-### Bài 13 — Query plan
+### Exercise 13 — Query plans
 
-Thực hiện `EXPLAIN` cho query lọc tenant/status và sắp xếp created_at. So sánh trước/sau khi tạo candidate index trên test DB. Thu thập estimated/actual rows, execution time và buffer usage.
+Run `EXPLAIN` on a query filtering by tenant/status and sorting by `created_at`. Compare plans before and after creating the candidate index on a test DB. Capture estimated/actual rows, execution time, and buffer reads.
 
-### Bài 14 — Index write amplification
+### Exercise 14 — Index write amplification
 
-Một bảng event có 20 indices, ghi 100.000 rows mỗi phút. Lập kế hoạch xác định unused/redundant indexes, đo INSERT latency và chọn indices cần giữ mà không phá unique/FK integrity.
+An event table carries 20 indexes and ingests 100,000 rows per minute. Draft a plan to identify unused/redundant indexes, measure `INSERT` latency, and prune indexes without harming unique/FK integrity.
 
-### Bài 15 — External writer
+### Exercise 15 — External writer
 
-Một batch JDBC thêm Product có SKU trùng dù service Java đã dùng `existsBySku`. Thiết kế unique constraint ở DB và transaction error mapping để chặn mọi writer.
+A JDBC batch inserts duplicate SKUs despite the Java service checking `existsBySku`. Design a DB unique constraint and transaction error mapping blocking all writers.
 
-### Bài 16 — Migration unique trên dữ liệu cũ
+### Exercise 16 — Adding unique constraint onto legacy data
 
-Bảng `sales_orders` chứa 2.000 rows trùng `(tenant_id,order_code)`. Viết SQL tìm duplicates, nêu bước business reconciliation, thiết kế migration rollout và cách tránh duplicate mới trong quá trình chuyển đổi.
+`sales_orders` contains 2,000 duplicate `(tenant_id,order_code)` rows. Write SQL finding duplicates, outline business reconciliation steps, design the rollout migration, and explain how to stop fresh duplicates during cutover.
 
-### Bài 17 — Index online
+### Exercise 17 — Online indexing
 
-Với bảng PostgreSQL lớn đang phục vụ production, tại sao `CREATE INDEX CONCURRENTLY` có thể phù hợp? Những hạn chế transaction/migration runner nào cần tính?
+On a large live PostgreSQL table in production, why might `CREATE INDEX CONCURRENTLY` fit? What transaction/migration-runner caveats apply?
 
-### Bài 18 — Schema drift
+### Exercise 18 — Schema drift
 
-Annotation khai báo `UNIQUE(tenant_id,order_code)` nhưng DB chỉ có unique trên `order_code`. Giải thích lỗi business có thể phát sinh, cách kiểm tra `pg_constraint` và quy trình sửa bằng migration.
+Annotations specify `UNIQUE(tenant_id,order_code)`, yet the DB only enforces unique `order_code`. Explain resulting business failures, how to inspect `pg_constraint`, and the migration fix.
 
-### Bài 19 — Integration test
+### Exercise 19 — Integration testing
 
-Tạo hai transaction JPA độc lập, cùng insert `(TENANT_A,SO-101)`; assert chỉ một commit thành công và DB có đúng một row. Không dựa vào việc gọi `em.persist` thành công là đủ.
+Start two independent JPA transactions concurrently inserting `(TENANT_A,SO-101)`; assert only one commits and exactly one row exists. Explain why merely testing `em.persist` return succeeds is insufficient.
 
-### Bài 20 — Inheritance
+### Exercise 20 — Inheritance
 
-So sánh vị trí unique constraints khi Payment hierarchy dùng `SINGLE_TABLE`, `JOINED` và `TABLE_PER_CLASS`. Với yêu cầu reference code unique xuyên toàn hệ thống, chiến lược nào có thể đáp ứng bằng constraint trên một bảng và chiến lược nào cần schema redesign?
+Compare unique constraint placement when a `Payment` hierarchy uses `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS`. For a system-wide unique reference code, which strategies can enforce it via a single-table constraint and which require schema redesign?
 
-### Bài 21 — Attribute overrides
+### Exercise 21 — Attribute overrides
 
-`Address.countryCode` được `@AttributeOverride` thành `billing_country`. Viết `@Index` đúng physical column name, giải thích vì sao `billingAddress.countryCode` không hợp lệ trong `columnList`.
+`Address.countryCode` is overridden via `@AttributeOverride` to `billing_country`. Write `@Index` using exact physical column names, and explain why `billingAddress.countryCode` is invalid inside `columnList`.
 
-### Bài 22 — Cross-tenant authorization
+### Exercise 22 — Cross-tenant authorization
 
-Một user biết SKU và tenant ID của tổ chức khác. Vì sao `UNIQUE(tenant_id,sku)` không ngăn user truy vấn/sửa product thuộc tenant đó? Thiết kế repository lookup có authorized tenant scoping.
+A user knows another organization's SKU and tenant ID. Why doesn't `UNIQUE(tenant_id,sku)` stop that user from reading or modifying the other tenant's product? Design repository lookups enforcing authenticated tenant scoping.
 
-### Bài 23 — Duplicate index
+### Exercise 23 — Duplicate indexes
 
-DB có:
+The DB contains:
 
 ```sql
 UNIQUE (tenant_id, order_code)
@@ -2822,244 +2822,244 @@ CREATE INDEX idx_tenant_code
     ON sales_orders(tenant_id, order_code);
 ```
 
-Phân tích vì sao index thứ hai có thể trùng, điều gì cần quan sát trong catalog/query plan trước khi drop.
+Explain why the second index is likely redundant and what catalog/query-plan signals to inspect before dropping it.
 
-### Bài 24 — Lựa chọn portable hay DB-specific
+### Exercise 24 — Choosing portable vs DB-specific
 
-Phân loại những yêu cầu sau: unique đơn cột, composite unique, ASC/DESC composite index, partial index, expression index, covering INCLUDE index, full-text search index. Yêu cầu nào có metadata JPA chuẩn và yêu cầu nào cần migration đặc thù?
+Classify these requirements: single-column unique, composite unique, `ASC`/`DESC` composite index, partial index, expression index, covering `INCLUDE` index, full-text search index. Which have standard JPA metadata and which require custom migrations?
 
-### Bài 25 — Thiết kế tổng thể
+### Exercise 25 — Holistic design
 
-Thiết kế entity + migration cho `tenant_products` với active SKU unique case-insensitive, soft delete và list theo tenant/status/updated_at. Chuẩn bị bốn lớp kiểm tra: mapping review, schema catalog, integrity integration tests và performance benchmarks. Giải thích lỗi nào sẽ chỉ được phát hiện ở tầng database.
+Design entity + migration for `tenant_products` with case-insensitive active SKU uniqueness, soft deletes, and tenant/status/`updated_at` listing. Prepare four verification layers: mapping review, schema catalog, integrity integration tests, and performance benchmarks. Explain which bugs only surface at the database layer.
 
-## 42. Câu hỏi tự kiểm tra
+## 42. Self-Check Questions
 
-**1. Unique constraint có mục tiêu chính là gì?**
+**1. What is the primary purpose of a unique constraint?**
 
-Enforce dữ liệu không trùng theo tổ hợp cột và NULL semantics của database.
+Enforce duplicate-free data across a column combination according to the database's `NULL` semantics.
 
-**2. Index thường có mục tiêu chính là gì?**
+**2. What is the primary purpose of a regular index?**
 
-Cung cấp access path mà SQL optimizer có thể dùng để giảm chi phí truy vấn.
+Provide an access path the SQL optimizer may use to lower query cost.
 
-**3. `@Column(unique=true)` mô tả bao nhiêu cột?**
+**3. How many columns does `@Column(unique=true)` describe?**
 
-Một mapped column.
+A single mapped column.
 
-**4. Muốn unique theo `(tenant_id, sku)` nên khai báo đâu?**
+**4. Where should uniqueness on `(tenant_id, sku)` be declared?**
 
-`@Table(uniqueConstraints=@UniqueConstraint(columnNames={"tenant_id","sku"}))` trên bảng chứa các cột đó, cùng migration tương ứng.
+`@Table(uniqueConstraints=@UniqueConstraint(columnNames={"tenant_id","sku"}))` on the table holding both columns, backed by a matching migration.
 
-**5. Hai `@Column(unique=true)` có tương đương composite unique không?**
+**5. Are two `@Column(unique=true)` annotations equivalent to a composite unique?**
 
-Không; chúng tạo hai yêu cầu unique riêng lẻ.
+No; they enforce two separate single-column unique rules.
 
-**6. `@UniqueConstraint.columnNames` dùng Java property names hay SQL column names?**
+**6. Does `@UniqueConstraint.columnNames` take Java property names or SQL column names?**
 
-Tên mapped database columns.
+Mapped database column names.
 
-**7. `@Index.columnList` dùng property path `o.createdAt` không?**
+**7. Does `@Index.columnList` accept property paths like `o.createdAt`?**
 
-Không; nó dùng physical column name như `created_at DESC`.
+No; it expects physical column names such as `created_at DESC`.
 
-**8. `@Index` mặc định có unique không?**
+**8. Is `@Index` unique by default?**
 
-Không; `unique` mặc định `false`.
+No; `unique` defaults to `false`.
 
-**9. `@Index(unique=true)` dùng làm gì?**
+**9. What is `@Index(unique=true)` used for?**
 
-Định nghĩa metadata của unique index khi provider tạo schema.
+Declaring unique index metadata when the provider generates schemas.
 
-**10. Có nên thêm identical unique index và unique constraint cho cùng cặp cột không?**
+**10. Should you add both an identical unique index and unique constraint on the same columns?**
 
-Không nên nếu không có lý do rõ; nhiều DB đã dùng backing index cho unique constraint.
+Not without clear reason; most DBs already maintain a backing index for unique constraints.
 
-**11. `nullable=false` có thay unique constraint không?**
+**11. Does `nullable=false` replace a unique constraint?**
 
-Không. Nó yêu cầu non-NULL, không chặn duplicate non-NULL values.
+No. It forbids `NULL`s without blocking duplicate non-null values.
 
-**12. `UNIQUE(tenant_id,sku)` có cho tenant khác dùng cùng sku không?**
+**12. Does `UNIQUE(tenant_id,sku)` allow another tenant to reuse the same SKU?**
 
-Có, nếu tenant_id khác, theo semantics composite unique.
+Yes, when `tenant_id` differs, per composite unique semantics.
 
-**13. Có nên dùng global unique SKU khi business key chỉ unique trong tenant không?**
+**13. Should you enforce global SKU uniqueness when the business key is only unique per tenant?**
 
-Không, vì nó quá hạn chế cross-tenant reuse.
+No, because it unnecessarily blocks cross-tenant reuse.
 
-**14. `@UniqueConstraint` có thể nêu `WHERE deleted_at IS NULL` không?**
+**14. Can `@UniqueConstraint` specify `WHERE deleted_at IS NULL`?**
 
-Không theo chuẩn JPA.
+Not in standard JPA.
 
-**15. `@Index` có chuẩn portable cho partial index không?**
+**15. Does `@Index` provide portable partial-index support?**
 
-Không.
+No.
 
-**16. Index trên `lower(email)` có diễn tả portable bằng `@Index(columnList)` không?**
+**16. Can an index on `lower(email)` be portably declared with `@Index(columnList)`?**
 
-Không; dùng normalized column hoặc DB-specific expression index.
+No; use a normalized column or a DB-specific expression index.
 
-**17. Vì sao `UNIQUE(tenant_id,sku,deleted_at)` có thể không bảo vệ active SKU?**
+**17. Why can `UNIQUE(tenant_id,sku,deleted_at)` fail to protect active SKUs?**
 
-Trong DB cho phép nhiều NULL unique key, các active rows có `deleted_at=NULL` có thể vẫn trùng.
+In engines permitting multiple `NULL`s in unique keys, active rows with `deleted_at=NULL` can still duplicate.
 
-**18. Mọi database xử lý NULL trong UNIQUE giống nhau không?**
+**18. Do all databases treat `NULL` identically inside `UNIQUE`?**
 
-Không; phải kiểm chứng vendor/configuration.
+No; test against your vendor and settings.
 
-**19. Collation ảnh hưởng unique email như thế nào?**
+**19. How does collation affect email uniqueness?**
 
-Nó có thể quyết định hai chuỗi khác hoa/thường có so sánh bằng nhau hay không.
+It determines whether strings differing only in casing compare as equal.
 
-**20. Unique constraint trên association FK gắn ở bảng nào?**
+**20. Which table holds the unique constraint on an association FK?**
 
-Bảng thực sự chứa FK/unique columns.
+The table actually storing the FK/unique columns.
 
-**21. `@JoinColumn(unique=true)` trên ManyToOne có thể gây lỗi gì?**
+**21. What bug can `@JoinColumn(unique=true)` on `@ManyToOne` cause?**
 
-Nó có thể cấm nhiều rows cùng tham chiếu một parent, trái nghĩa many-to-one.
+It prevents multiple rows from referencing the same parent, contradicting many-to-one relationships.
 
-**22. Dùng gì để unique một pair trong ManyToMany join table?**
+**22. How do you enforce uniqueness on a `ManyToMany` join-table pair?**
 
-`@JoinTable(uniqueConstraints=...)` hoặc primary key/unique DDL tương ứng trên join table.
+`@JoinTable(uniqueConstraints=...)` or a matching composite PK/unique DDL on the join table.
 
-**23. Java `Set` có thay database UNIQUE pair không?**
+**23. Does Java `Set` replace a database `UNIQUE` pair?**
 
-Không; không bảo vệ writers khác/concurrency.
+No; it cannot protect against other writers or concurrent transactions.
 
-**24. `@CollectionTable` có thể có unique/index definitions không?**
+**24. Can `@CollectionTable` declare unique constraints and indexes?**
 
-Có, trên collection table.
+Yes, targeting the collection table.
 
-**25. `@SecondaryTable` có thể có index/unique riêng không?**
+**25. Can `@SecondaryTable` declare its own indexes and unique constraints?**
 
-Có, theo đúng các cột thuộc secondary table.
+Yes, covering columns belonging to that secondary table.
 
-**26. `@MappedSuperclass` có bảng riêng để tạo index không?**
+**26. Does `@MappedSuperclass` have its own table for indexes?**
 
-Không; index nằm ở concrete mapped tables.
+No; indexes sit on concrete mapped subclass tables.
 
-**27. `TABLE_PER_CLASS` unique trên từng table có bảo vệ uniqueness xuyên subtypes không?**
+**27. Does per-table uniqueness under `TABLE_PER_CLASS` guarantee uniqueness across all subtypes?**
 
-Không mặc định.
+Not by default.
 
-**28. `@Index` có tự ép optimizer dùng index không?**
+**28. Does `@Index` force the optimizer to pick that index?**
 
-Không.
+No.
 
-**29. Index `(tenant_id,status,created_at)` và `(created_at,status,tenant_id)` có giống nhau không?**
+**29. Are indexes `(tenant_id,status,created_at)` and `(created_at,status,tenant_id)` equivalent?**
 
-Không; thứ tự cột ảnh hưởng access patterns.
+No; leading column order dictates which access patterns benefit.
 
-**30. Vì sao một FK thường đáng xem xét index?**
+**30. Why is an index on an FK column often worth considering?**
 
-Để hỗ trợ queries/join tìm child rows và đôi khi các thao tác referential integrity, tùy DB.
+To speed up child lookups/joins and sometimes assist referential integrity checks, depending on the DB.
 
-**31. Foreign key có tự tạo index ở mọi RDBMS không?**
+**31. Do all RDBMSs automatically index every foreign key?**
 
-Không; chính sách tự index phụ thuộc database.
+No; automatic FK indexing depends on the database engine.
 
-**32. Unique constraint có thể được DB enforce bằng index không?**
+**32. Can databases enforce unique constraints via indexes?**
 
-Có, trong nhiều RDBMS; không nên thêm duplicate index vô ích.
+Yes, in many RDBMSs; avoid adding redundant duplicate indexes.
 
-**33. Thêm `@Index` vào entity có làm production DB tự tạo index không?**
+**33. Does adding `@Index` to an entity guarantee production databases automatically create it?**
 
-Không đảm bảo; cần schema-generation configuration hoặc migration.
+Not guaranteed; requires schema-generation config or a migration.
 
-**34. `hibernate.hbm2ddl.auto=validate` có kiểm tra đầy đủ mọi index không?**
+**34. Does `hibernate.hbm2ddl.auto=validate` verify every index completely?**
 
-Không nên giả định; cần catalog/schema verification riêng.
+Never assume so; run dedicated catalog/schema verification.
 
-**35. Vì sao migration thêm unique có thể fail?**
+**35. Why can migrations adding unique constraints fail?**
 
-Vì dữ liệu legacy trùng, NULL/schema issues, locks hoặc concurrent writers.
+Pre-existing duplicate data, `NULL`/schema issues, locks, or concurrent writers.
 
-**36. Tại sao pre-check `existsBySku` không đủ?**
+**36. Why is an `existsBySku` pre-check insufficient?**
 
-Hai transactions có thể cùng pass rồi insert; database unique constraint chặn race.
+Two transactions can both pass pre-checks before inserting; only a DB unique constraint stops races.
 
-**37. Unique violation ở Hibernate có cùng class với Jakarta Bean Validation không?**
+**37. Does Hibernate's SQL unique exception share the same class as Jakarta Bean Validation?**
 
-Không; package và nguyên nhân khác nhau.
+No; package and cause differ.
 
-**38. Sau unique SQL error có nên commit tiếp cùng transaction không?**
+**38. After a SQL unique violation, should you keep committing in the same transaction?**
 
-Không; rollback affected unit of work và dùng transaction/context mới nếu cần.
+No; roll back the failed unit of work and use a fresh transaction/context if needed.
 
-**39. Query đúng có chứng minh index tồn tại không?**
+**39. Does a passing query prove an index exists?**
 
-Không; query có thể chạy full table scan. Kiểm tra catalog.
+No; the query may execute a full table scan. Verify in the catalog.
 
-**40. Index tồn tại có chứng minh truy vấn nhanh không?**
+**40. Does an existing index prove queries are fast?**
 
-Không; đo EXPLAIN/ANALYZE, statistics và end-to-end latency.
+No; inspect `EXPLAIN`/`ANALYZE`, statistics, and end-to-end latency.
 
-**41. Index làm tăng chi phí ghi không?**
+**41. Do indexes add write overhead?**
 
-Có, vì INSERT/UPDATE/DELETE phải duy trì index structures.
+Yes, because `INSERT`, `UPDATE`, and `DELETE` must maintain index structures.
 
-**42. Index `created_at DESC` có khiến query thiếu ORDER BY tự trả theo thời gian không?**
+**42. Does an index `(created_at DESC)` make queries without `ORDER BY` return chronologically?**
 
-Không; query cần ORDER BY để bảo đảm thứ tự.
+No; queries require `ORDER BY` to guarantee result order.
 
-**43. Có nên dùng unique constraint để bảo vệ tenant authorization không?**
+**43. Should unique constraints be used to enforce tenant authorization?**
 
-Không. Uniqueness không thay tenant/ownership access control.
+No. Uniqueness never replaces tenant/ownership access controls.
 
-**44. Index covering/INCLUDE có biểu diễn hoàn toàn bằng JPA `@Index` không?**
+**44. Can covering/`INCLUDE` indexes be fully expressed with JPA `@Index`?**
 
-Không; dùng DB-specific DDL.
+No; use DB-specific DDL.
 
-**45. Test tốt nhất chứng minh unique constraint hoạt động là gì?**
+**45. What is the best test proving a unique constraint works?**
 
-Integration test persist/commit duplicate key qua transactions độc lập và xác minh database chỉ chứa rows hợp lệ.
+Integration tests persisting/committing duplicate keys across independent transactions and verifying only valid rows persist.
 
-## 43. Checklist thiết kế unique constraint và index
+## 43. Unique Constraint and Index Design Checklist
 
-1. **Định nghĩa business key:** uniqueness áp dụng global, tenant, user, group hay chỉ active records?
-2. **NULL policy:** key columns có bắt buộc non-null không; database xử lý NULL unique thế nào?
-3. **Case/normalization:** SKU/email có phân biệt hoa/thường/Unicode hay không?
-4. **Mô hình ánh xạ:** unique trên một cột hay nhiều cột; mapping có đúng physical column names không?
-5. **Vị trí bảng:** main `@Table`, `@JoinTable`, `@CollectionTable`, `@SecondaryTable` hay subtype table?
-6. **Quan hệ:** unique trên FK có phù hợp cardinality `@OneToOne`/`@ManyToOne` không?
-7. **Scope tenant:** shared table hay schema-per-tenant, constraint có áp đúng phạm vi không?
-8. **Soft delete:** cần partial/conditional uniqueness không, restoration xử lý thế nào?
-9. **Index workload:** SQL thực tế lọc/join/order theo cột nào, data distribution ra sao?
-10. **Index column order:** đã cân nhắc equality/range/sort/cardinality và plans chưa?
-11. **Duplicate structures:** PK/UNIQUE đã có backing index hoặc composite prefix index phù hợp chưa?
-12. **Provider portability:** yêu cầu có cần expression/partial/covering/full-text DB-specific migration không?
-13. **Metadata names:** index/constraint names có nhất quán với migrations và DB limits không?
-14. **Schema ownership:** production dùng Flyway/Liquibase hay provider schema generation?
-15. **Legacy data:** đã tìm và giải quyết duplicates/NULL/collation problems trước migration chưa?
-16. **Deployment safety:** index/constraint migration có cần online/concurrent build hoặc lock window không?
-17. **Catalog verification:** đã xác nhận physical constraint/index tồn tại đúng schema/cột/thứ tự chưa?
-18. **Integrity tests:** đã test duplicate inserts, tenant scope, NULL/case, soft delete và concurrency chưa?
-19. **Performance tests:** đã đo EXPLAIN, p95 latency, I/O và write overhead chưa?
-20. **Error handling:** DB duplicate được map thành safe error, transaction rollback đúng chưa?
-21. **Authorization:** cache/index/unique checks không được thay tenant/role validation.
-22. **Long-term maintainability:** có theo dõi unused indexes và schema drift khi refactor không?
+1. **Define the business key:** does uniqueness span global, tenant, user, group, or active records only?
+2. **NULL policy:** must key columns be non-null; how does the target database treat `NULL` uniqueness?
+3. **Case and normalization:** are SKUs/emails case-sensitive or Unicode-normalized?
+4. **Mapping model:** single or composite columns; do mappings match exact physical column names?
+5. **Table placement:** primary `@Table`, `@JoinTable`, `@CollectionTable`, `@SecondaryTable`, or subtype table?
+6. **Relationships:** does uniqueness on an FK align with `@OneToOne` vs `@ManyToOne` cardinality?
+7. **Tenant scope:** shared table vs schema-per-tenant; are constraints properly scoped?
+8. **Soft deletes:** do you need partial/conditional uniqueness, and how are restores handled?
+9. **Index workload:** which columns appear in real `WHERE`, `JOIN`, and `ORDER BY` clauses, and what is the data skew?
+10. **Index column order:** have equality/range/sort columns, cardinality, and query plans been evaluated?
+11. **Duplicate structures:** do PK/`UNIQUE` backing indexes or composite prefixes already cover the lookup?
+12. **Provider portability:** do requirements demand expression, partial, covering, or full-text DB-specific migrations?
+13. **Metadata naming:** are index/constraint names consistent with migrations and DB length limits?
+14. **Schema ownership:** does production rely on Flyway/Liquibase rather than provider schema generation?
+15. **Legacy data:** have duplicate, `NULL`, and collation issues been resolved before migration?
+16. **Deployment safety:** do large index/constraint migrations need online/concurrent builds or lock windows?
+17. **Catalog verification:** were physical constraints and indexes verified in schema, columns, and column order?
+18. **Integrity tests:** were duplicate inserts, tenant scope, `NULL`/case, soft deletes, and concurrency tested?
+19. **Performance tests:** were `EXPLAIN`, p95 latency, I/O, and write amplification measured?
+20. **Error handling:** are DB duplicate errors mapped to safe application errors with clean transaction rollbacks?
+21. **Authorization:** caches, indexes, and unique checks never replace tenant/role validation.
+22. **Long-term maintainability:** are unused indexes and schema drift audited during refactoring?
 
-## 44. Tổng kết
+## 44. Summary
 
-**Unique constraint** và **index** đều là một phần quan trọng của mô hình quan hệ, nhưng chúng giải quyết hai mục tiêu khác nhau. Unique constraint bảo vệ quy tắc dữ liệu không trùng; index tạo đường truy cập giúp một số queries chạy hiệu quả hơn. JPA cung cấp annotation để **khai báo mong muốn lược đồ**, còn database mới là nơi enforcement và optimization thực sự xảy ra.
+**Unique constraints** and **indexes** are essential parts of relational modeling, yet they serve two distinct goals. Unique constraints protect the rule against duplicate data; indexes build access paths helping queries perform efficiently. JPA annotations **declare schema intent**, while the database executes enforcement and query optimization.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-1. **`@Column(unique = true)`** phù hợp với unique đơn cột, nhưng không diễn tả composite business key.
-2. **`@Table(uniqueConstraints = @UniqueConstraint(...))`** biểu diễn unique trên một hoặc nhiều **database columns**, có thể đặt tên constraint rõ ràng.
-3. **`@Table(indexes = @Index(...))`** biểu diễn non-unique/unique index metadata; `columnList` là tên cột vật lý theo thứ tự và có thể chỉ định `ASC`/`DESC`.
-4. **Composite unique khác nhiều single-column uniques**. `UNIQUE(tenant_id,sku)` không tương đương `UNIQUE(tenant_id)` cộng `UNIQUE(sku)`.
-5. **Bảng chứa dữ liệu quyết định vị trí khai báo**: dùng `@JoinTable`, `@CollectionTable`, `@SecondaryTable` cho các physical tables tương ứng; `@MappedSuperclass` không tự có bảng riêng.
-6. **Index/unique trên FK cần phù hợp cardinality**. Gắn unique sai lên `@ManyToOne` có thể làm database cấm một quan hệ hợp lệ.
-7. **NULL, collation, case-folding, soft delete và inheritance** có thể làm uniqueness khác mong đợi. Partial/expression/covering indexes thường cần database-specific migrations.
-8. **Pre-check bằng application không thay DB UNIQUE** vì concurrent transactions có thể cùng thấy key chưa tồn tại.
-9. **JPA annotation không đồng nghĩa production schema đã được cập nhật**. Migration, catalog verification và data cleanup là các bước độc lập.
-10. **Index không tự ép optimizer**; cần đo SQL/query plans với data đại diện, đồng thời cân nhắc write amplification và duplicate indexes.
-11. **Database constraint violation có thể xuất hiện lúc flush/commit**. Cần rollback transaction lỗi, phân loại đúng exception và trả safe application error.
-12. **Kiểm thử bằng RDBMS thật** giúp xác nhận invariants và chỉ số performance mà unit tests hoặc source annotation alone không chứng minh được.
+1. **`@Column(unique = true)`** fits single-column uniqueness yet cannot express composite business keys.
+2. **`@Table(uniqueConstraints = @UniqueConstraint(...))`** defines uniqueness over one or more **database columns** with explicit constraint names.
+3. **`@Table(indexes = @Index(...))`** declares unique or non-unique index metadata; `columnList` specifies ordered physical columns and optional `ASC`/`DESC`.
+4. **Composite uniqueness differs sharply from multiple single-column uniques**. `UNIQUE(tenant_id,sku)` is not equivalent to `UNIQUE(tenant_id)` plus `UNIQUE(sku)`.
+5. **The table storing the data dictates declaration placement**: use `@JoinTable`, `@CollectionTable`, and `@SecondaryTable` for their respective physical tables; `@MappedSuperclass` has no table of its own.
+6. **Indexes/uniqueness on FKs must match cardinality**. Putting `unique` on `@ManyToOne` mistakenly blocks valid many-to-one relationships.
+7. **NULLs, collations, case folding, soft deletes, and inheritance** alter uniqueness outcomes. Partial, expression, and covering indexes normally call for DB-specific migrations.
+8. **Application pre-checks never replace DB `UNIQUE`** because concurrent transactions can pass checks simultaneously.
+9. **JPA annotations do not automatically update production schemas**. Versioned migrations, catalog checks, and data cleanup are independent responsibilities.
+10. **Indexes do not force the optimizer**; evaluate SQL and query plans on representative datasets while watching write amplification and duplicate indexes.
+11. **Database constraint errors may surface at flush or commit**. Roll back failed transactions, classify exceptions accurately, and emit safe application errors.
+12. **Testing against a real RDBMS** validates invariants and performance metrics that unit tests or source annotations alone can never prove.
 
-Quy tắc thực hành ngắn gọn:
+A concise rule of practice:
 
-> **Chọn unique constraint để bảo vệ sự thật của dữ liệu, chọn index theo đường truy vấn thực tế; thể hiện cả hai đúng bảng và đúng cột, triển khai bằng migration đáng tin cậy và kiểm chứng trực tiếp trong database.**
+> **Use unique constraints to guard data truth, choose indexes for real query paths; place both on the exact table and columns, roll them out through reliable migrations, and verify them directly inside the database.**
 
-Khi tuân thủ nguyên tắc này, mô hình JPA không chỉ đẹp ở annotation mà còn có **database integrity**, **access paths hiệu quả** và một quy trình schema evolution an toàn khi ứng dụng phát triển.
+Following this principle gives your JPA model not just clean annotations, yet genuine **database integrity**, **efficient access paths**, and safe schema evolution as the system grows.

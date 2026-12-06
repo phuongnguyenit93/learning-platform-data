@@ -1,8 +1,8 @@
-# Xử lý DISTINCT khi truy vấn entity và giá trị
+# Handling DISTINCT When Querying Entities and Values
 
-Trong JPQL (Jakarta Persistence Query Language), từ khóa `DISTINCT` được dùng để yêu cầu **loại bỏ những kết quả trùng lặp** trong danh sách trả về. Nhưng khái niệm “trùng” không có cùng ý nghĩa khi câu `SELECT` trả về entity, một thuộc tính, nhiều biểu thức, hay một DTO.
+In JPQL (Jakarta Persistence Query Language), the `DISTINCT` keyword is used to request **eliminating duplicate results** in the returned list. However, the concept of "duplicate" does not carry the same meaning when `SELECT` returns an entity, a single attribute, multiple expressions, or a DTO.
 
-Đây là hai câu truy vấn khác nhau về bản chất:
+These are two fundamentally different queries:
 
 ~~~jpql
 SELECT DISTINCT c
@@ -16,17 +16,17 @@ FROM Customer c
 JOIN c.orders o
 ~~~
 
-Câu thứ nhất hướng tới **các entity Customer phân biệt theo identity**. Câu thứ hai hướng tới **các chuỗi tên khách hàng không trùng giá trị**. Hai khách hàng khác ID nhưng cùng tên sẽ được giữ tách biệt trong kết quả entity, còn kết quả tên có thể chỉ chứa một chuỗi.
+The first query targets **Customer entities distinct by identity**. The second targets **customer name strings without duplicate values**. Two customers with different IDs but the same name are kept separate in the entity result, whereas the name result may contain only one string.
 
-Khi JOIN một quan hệ một-nhiều hoặc nhiều-nhiều, nhiều hàng SQL có thể cùng tương ứng với một entity gốc. `DISTINCT` khi đó còn liên quan đến cách Hibernate/JPA dựng entity từ SQL, persistence context, sự khác nhau giữa việc khử trùng lặp **ở database** và **trong kết quả Java**, cùng các hạn chế của `JOIN FETCH` và phân trang.
+When joining a one-to-many or many-to-many relationship, multiple SQL rows can correspond to the same root entity. `DISTINCT` in that context also relates to how Hibernate/JPA constructs entities from SQL, the persistence context, the difference between deduplicating **in the database** versus **in Java results**, and the limitations of `JOIN FETCH` and pagination.
 
-Bài học đi theo từng dạng kết quả, chỉ ra cách viết JPQL, cách đọc Java type, các tình huống `DISTINCT` có và không có tác dụng, cách đếm đúng, lưu ý hiệu năng, và cách lựa chọn query phù hợp với use case.
+This lesson examines each result shape, showing how to write JPQL, how to read Java types, scenarios where `DISTINCT` does and does not take effect, accurate counting, performance considerations, and how to choose the right query for the use case.
 
 ---
 
-## 1. Ý nghĩa của DISTINCT trong JPQL
+## 1. Meaning of DISTINCT in JPQL
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~jpql
 SELECT DISTINCT <selection>
@@ -34,14 +34,14 @@ FROM <entity> <alias>
 WHERE <condition>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~jpql
 SELECT DISTINCT o.status
 FROM PurchaseOrder o
 ~~~
 
-Nếu bảng có trạng thái:
+If the table has statuses:
 
 ~~~text
 NEW
@@ -51,7 +51,7 @@ CANCELLED
 PAID
 ~~~
 
-thì kết quả cần biểu diễn các giá trị khác nhau:
+then the result should represent distinct values:
 
 ~~~text
 NEW
@@ -59,16 +59,16 @@ PAID
 CANCELLED
 ~~~
 
-Thứ tự trên chỉ là minh họa. **Nếu không có `ORDER BY`, thứ tự trả về không được bảo đảm.**
+The order above is illustrative only. **Without `ORDER BY`, return order is not guaranteed.**
 
-Với một câu `SELECT` có nhiều mục:
+With a `SELECT` having multiple items:
 
 ~~~jpql
 SELECT DISTINCT o.status, o.totalAmount
 FROM PurchaseOrder o
 ~~~
 
-“Trùng” được xét theo **toàn bộ bộ giá trị của một hàng kết quả**, không phải từng cột độc lập:
+"Duplicate" is evaluated across **the entire tuple of a result row**, not each column independently:
 
 | status | totalAmount |
 |---|---:|
@@ -77,7 +77,7 @@ FROM PurchaseOrder o
 | PAID | 150000 |
 | NEW | 100000 |
 
-Kết quả phân biệt về mặt giá trị là:
+The value-distinct result is:
 
 | status | totalAmount |
 |---|---:|
@@ -85,27 +85,27 @@ Kết quả phân biệt về mặt giá trị là:
 | PAID | 150000 |
 | NEW | 100000 |
 
-Chỉ có hàng `(PAID, 100000)` lặp lại bị gộp. Trạng thái `PAID` vẫn có thể xuất hiện ở nhiều hàng vì `totalAmount` khác nhau.
+Only the repeated `(PAID, 100000)` row is collapsed. Status `PAID` can still appear in multiple rows because `totalAmount` differs.
 
-### 1.1. Phân biệt DISTINCT với các ý niệm gần giống
+### 1.1. Distinguishing DISTINCT from Related Concepts
 
-| Cơ chế | Giải quyết điều gì? |
+| Mechanism | What does it address? |
 |---|---|
-| `DISTINCT` | Loại các kết quả trùng theo các biểu thức được chọn và semantics truy vấn |
-| `GROUP BY` | Gom các hàng theo nhóm để tính aggregate hoặc trả kết quả theo nhóm |
-| `ORDER BY` | Sắp xếp kết quả, không tự loại trùng |
-| `WHERE` | Lọc hàng thỏa điều kiện, không tự bảo đảm không trùng |
-| `EXISTS` | Kiểm tra điều kiện tồn tại; có thể tránh nhân hàng khi chỉ cần lọc entity gốc |
-| `Set<T>` trong Java | Loại trùng theo `equals/hashCode` của phần tử ở tầng Java, khác với DISTINCT của JPQL |
-| Identity map JPA | Duy trì một instance managed cho mỗi entity identity trong một persistence context, **không đồng nghĩa danh sách kết quả không chứa cùng reference nhiều lần** |
+| `DISTINCT` | Eliminates duplicate results based on selected expressions and query semantics |
+| `GROUP BY` | Groups rows to compute aggregates or return grouped results |
+| `ORDER BY` | Sorts results; does not deduplicate |
+| `WHERE` | Filters rows matching a condition; does not ensure uniqueness |
+| `EXISTS` | Checks existence condition; can avoid row multiplication when only filtering root entities |
+| `Set<T>` in Java | Deduplicates elements by `equals/hashCode` at the Java layer, differing from JPQL DISTINCT |
+| JPA Identity Map | Maintains one managed instance per entity identity within a persistence context, **which does not imply a result list cannot contain the same reference multiple times** |
 
-Không nên dùng `DISTINCT` để “sửa” mọi kết quả có nhiều hàng mà chưa hiểu tại sao những hàng đó được tạo ra.
+Do not use `DISTINCT` to "fix" every multi-row result without first understanding why those rows were produced.
 
 ---
 
-## 2. Mô hình dữ liệu minh họa
+## 2. Illustrative Data Model
 
-Xét hệ thống bán hàng gồm `Customer`, `PurchaseOrder` và `OrderLine`:
+Consider a sales system comprising `Customer`, `PurchaseOrder`, and `OrderLine`:
 
 ~~~text
 Customer (1) -------- (N) PurchaseOrder
@@ -115,7 +115,7 @@ Customer (1) -------- (N) PurchaseOrder
                               +------ (N) OrderLine
 ~~~
 
-### 2.1. Entity Customer
+### 2.1. Customer Entity
 
 ~~~java
 package com.example.sales.domain;
@@ -156,7 +156,7 @@ public class Customer {
 }
 ~~~
 
-### 2.2. Entity PurchaseOrder
+### 2.2. PurchaseOrder Entity
 
 ~~~java
 package com.example.sales.domain;
@@ -225,7 +225,7 @@ public enum OrderStatus {
 }
 ~~~
 
-### 2.3. Entity OrderLine
+### 2.3. OrderLine Entity
 
 ~~~java
 package com.example.sales.domain;
@@ -261,9 +261,9 @@ public class OrderLine {
 }
 ~~~
 
-Các class ở ví dụ tách thành file tương ứng; các phần truy vấn giả định `EntityManager em` hợp lệ và dữ liệu đã được persist. Ví dụ tập trung vào đọc, không trình bày constructor tạo dữ liệu và các thao tác persist để giữ rõ ý nghĩa `DISTINCT`.
+The classes in the examples are placed in their corresponding files; query sections assume a valid `EntityManager em` and persisted data. Examples focus on reading and omit data-creation constructors and persist calls to keep `DISTINCT` semantics clear.
 
-### 2.4. Dữ liệu mẫu
+### 2.4. Sample Data
 
 **customers**
 
@@ -273,7 +273,7 @@ Các class ở ví dụ tách thành file tương ứng; các phần truy vấn 
 | 2 | Bình | binh@example.test |
 | 3 | An | an3@example.test |
 
-Có **ba Customer khác nhau**, nhưng chỉ **hai giá trị fullName**.
+There are **three distinct Customers**, but only **two fullName values**.
 
 **purchase_orders**
 
@@ -293,20 +293,20 @@ Có **ba Customer khác nhau**, nhưng chỉ **hai giá trị fullName**.
 | 503 | 102 | BOOK-1 | 1 |
 | 504 | 104 | BOOK-1 | 2 |
 
-Order 101 có hai dòng, Order 102 có một dòng, Order 103 không có dòng, Order 104 có một dòng.
+Order 101 has two lines, Order 102 has one line, Order 103 has no lines, Order 104 has one line.
 
-Với dữ liệu này, ta sẽ nhìn rõ bốn dạng trùng lặp khác nhau:
+With this data, four different forms of duplication become clear:
 
-1. Một Customer xuất hiện trong nhiều Order.
-2. Hai Customer khác nhau cùng tên An.
-3. Một Order xuất hiện trên nhiều hàng khi JOIN OrderLine.
-4. Hai Order khác nhau cùng giá trị `status=PAID` và `totalAmount=200000`.
+1. One Customer appears in multiple Orders.
+2. Two distinct Customers share the same name An.
+3. One Order appears on multiple rows when joining OrderLine.
+4. Two distinct Orders share the same `status=PAID` and `totalAmount=200000`.
 
 ---
 
-## 3. Vì sao JOIN có thể tạo hàng lặp?
+## 3. Why Can JOIN Create Duplicate Rows?
 
-Truy vấn:
+Query:
 
 ~~~jpql
 SELECT o
@@ -314,22 +314,22 @@ FROM PurchaseOrder o
 JOIN o.lines l
 ~~~
 
-Ở mức quan hệ, JOIN tạo một hàng trung gian cho mỗi cặp `(PurchaseOrder, OrderLine)` khớp điều kiện.
+At the relational level, JOIN produces an intermediate row for each `(PurchaseOrder, OrderLine)` pair matching the condition.
 
-Từ dữ liệu mẫu:
+From the sample data:
 
-| Hàng JOIN | Order ID | Line ID |
+| JOIN Row | Order ID | Line ID |
 |---:|---:|---:|
 | 1 | 101 | 501 |
 | 2 | 101 | 502 |
 | 3 | 102 | 503 |
 | 4 | 104 | 504 |
 
-Order 101 xuất hiện hai lần vì nó có hai OrderLine. Order 103 không xuất hiện vì `JOIN` mặc định là inner join và Order 103 không có line.
+Order 101 appears twice because it has two OrderLines. Order 103 does not appear because `JOIN` defaults to inner join and Order 103 has no lines.
 
-Điều đáng chú ý: có **bốn hàng JOIN** nhưng chỉ **ba Order identity**: 101, 102 và 104.
+Noticeably: there are **four JOIN rows** but only **three Order identities**: 101, 102, and 104.
 
-### 3.1. DISTINCT trên entity root
+### 3.1. DISTINCT on Root Entity
 
 ~~~jpql
 SELECT DISTINCT o
@@ -337,7 +337,7 @@ FROM PurchaseOrder o
 JOIN o.lines l
 ~~~
 
-Về mặt kết quả JPQL, truy vấn cần trả mỗi PurchaseOrder tương ứng **một lần**:
+In terms of JPQL results, the query should return each matching PurchaseOrder **once**:
 
 ~~~text
 Order 101
@@ -345,9 +345,9 @@ Order 102
 Order 104
 ~~~
 
-Không có Order 103 bởi điều kiện INNER JOIN đã loại nó từ trước. `DISTINCT` không thể làm một hàng đã bị JOIN loại bỏ xuất hiện trở lại.
+Order 103 is absent because the INNER JOIN condition already excluded it. `DISTINCT` cannot bring back a row that was eliminated by the JOIN.
 
-### 3.2. DISTINCT trên cột ID
+### 3.2. DISTINCT on ID Column
 
 ~~~jpql
 SELECT DISTINCT o.id
@@ -355,7 +355,7 @@ FROM PurchaseOrder o
 JOIN o.lines l
 ~~~
 
-Kết quả là các `Long`:
+The result consists of `Long` values:
 
 ~~~text
 101
@@ -363,9 +363,9 @@ Kết quả là các `Long`:
 104
 ~~~
 
-Ở đây câu truy vấn **không trả về entity**, chỉ trả về scalar ID. Mặc dù số lượng ID giống số entity phân biệt ở ví dụ, hai kiểu kết quả không giống nhau.
+Here the query **does not return entities**, only scalar IDs. Although the number of IDs matches the number of distinct entities in the example, the two result types are not the same.
 
-### 3.3. DISTINCT trên tên sản phẩm
+### 3.3. DISTINCT on Product Code
 
 ~~~jpql
 SELECT DISTINCT l.productCode
@@ -373,16 +373,16 @@ FROM PurchaseOrder o
 JOIN o.lines l
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 BOOK-1
 PEN-1
 ~~~
 
-Mã `BOOK-1` xuất hiện ở ba OrderLine nhưng chỉ được trả một lần trong tập giá trị phân biệt.
+Code `BOOK-1` appears in three OrderLines but is returned only once in the distinct value set.
 
-### 3.4. DISTINCT trên cả ID và mã sản phẩm
+### 3.4. DISTINCT on Both ID and Product Code
 
 ~~~jpql
 SELECT DISTINCT o.id, l.productCode
@@ -390,7 +390,7 @@ FROM PurchaseOrder o
 JOIN o.lines l
 ~~~
 
-Kết quả:
+Result:
 
 | o.id | l.productCode |
 |---:|---|
@@ -399,15 +399,15 @@ Kết quả:
 | 102 | BOOK-1 |
 | 104 | BOOK-1 |
 
-Truy vấn vẫn có **bốn hàng** vì không có cặp `(orderId, productCode)` trùng trong dữ liệu mẫu. Việc thêm `DISTINCT` không bảo đảm chỉ còn một hàng mỗi Order khi `SELECT` chứa cả các giá trị ở phía “many”.
+The query still has **four rows** because there are no duplicate `(orderId, productCode)` pairs in the sample data. Adding `DISTINCT` does not guarantee one row per Order when `SELECT` also includes values from the "many" side.
 
 ---
 
-## 4. DISTINCT khi chọn entity
+## 4. DISTINCT When Selecting Entities
 
-Đây là dạng được dùng nhiều khi query entity qua một quan hệ một-nhiều hoặc nhiều-nhiều.
+This form is widely used when querying entities across a one-to-many or many-to-many relationship.
 
-### 4.1. JPQL và Java
+### 4.1. JPQL and Java
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -426,7 +426,7 @@ for (PurchaseOrder order : orders) {
 }
 ~~~
 
-Theo dữ liệu mẫu, dãy ID mong đợi là:
+According to the sample data, the expected ID sequence is:
 
 ~~~text
 101
@@ -434,19 +434,19 @@ Theo dữ liệu mẫu, dãy ID mong đợi là:
 104
 ~~~
 
-Giải thích:
+Explanation:
 
-- `o` là một entity-valued expression.
-- `DISTINCT o` yêu cầu loại kết quả entity trùng identity.
-- `PurchaseOrder.class` là kiểu result của `TypedQuery`.
-- `ORDER BY o.id` giúp kết quả có thứ tự rõ ràng.
-- Mỗi entity trong danh sách được JPA quản lý khi nằm trong persistence context còn hoạt động.
+- `o` is an entity-valued expression.
+- `DISTINCT o` requests eliminating entity results with duplicate identities.
+- `PurchaseOrder.class` is the `TypedQuery` result type.
+- `ORDER BY o.id` gives the results a clear order.
+- Each entity in the list is managed by JPA while inside an active persistence context.
 
-### 4.2. Entity identity là gì?
+### 4.2. What Is Entity Identity?
 
-Một entity JPA có identity được xác định qua kiểu entity và khóa chính. Hai Order có ID 101 và 102 là **hai entity khác nhau**, dù tất cả thuộc tính không phải ID của chúng có cùng giá trị.
+A JPA entity has an identity determined by its entity type and primary key. Two Orders with IDs 101 and 102 are **two different entities**, even if all their non-ID attributes have identical values.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order 102:
@@ -456,13 +456,13 @@ Order 104:
   id=104, status=PAID, totalAmount=200000
 ~~~
 
-Dù `status` và `totalAmount` giống nhau, `SELECT DISTINCT o` **không gộp** hai entity này thành một. Chúng khác primary key.
+Even though `status` and `totalAmount` match, `SELECT DISTINCT o` **does not merge** these two entities into one. They differ in primary key.
 
-Ngược lại, Order 101 lặp hai lần qua hai hàng JOIN nhưng vẫn là **một entity identity**.
+Conversely, Order 101 repeats twice across two JOIN rows yet remains **one entity identity**.
 
-### 4.3. Persistence context không phải DISTINCT
+### 4.3. The Persistence Context Is Not DISTINCT
 
-Trong một persistence context:
+Within a persistence context:
 
 ~~~java
 PurchaseOrder first =
@@ -474,9 +474,9 @@ PurchaseOrder second =
 System.out.println(first == second); // true
 ~~~
 
-JPA duy trì một managed instance cho identity `(PurchaseOrder, 101)` trong cùng context. Tuy nhiên điều đó **không nhất thiết cấm một List chứa tham chiếu ấy nhiều lần**.
+JPA maintains one managed instance for identity `(PurchaseOrder, 101)` within the same context. However, that **does not inherently forbid a List from containing that reference multiple times**.
 
-Một result list có thể về nguyên tắc chứa:
+A result list can in principle contain:
 
 ~~~text
 [
@@ -486,25 +486,25 @@ Một result list có thể về nguyên tắc chứa:
 ]
 ~~~
 
-Cả hai phần tử đầu có thể trỏ cùng một Java object, nhưng danh sách vẫn có ba phần tử. **Trùng reference trong List** và **trùng managed instance trong persistence context** là hai vấn đề khác nhau.
+Both of the first two elements may point to the same Java object, yet the list still has three elements. **Duplicate references in a List** and **duplicate managed instances in a persistence context** are two separate issues.
 
-Một số provider/version tự loại các root entity trùng trong các loại truy vấn nhất định, đặc biệt collection fetch join. Không dựa vào hành vi nội bộ ấy để suy ra rằng identity map của JPA tự động khử mọi duplicate result row.
+Some providers/versions automatically deduplicate root entities in certain query types, especially collection fetch joins. Do not rely on that internal behavior to infer that JPA's identity map automatically eliminates all duplicate result rows.
 
-### 4.4. Không dùng equals/hashCode để định nghĩa DISTINCT entity
+### 4.4. Do Not Use equals/hashCode to Define Entity DISTINCT
 
-Nếu một entity có `equals()` so sánh theo mã khách hàng hoặc một trường khác, nó không thay đổi câu hỏi `SELECT DISTINCT o` đang xét trong JPQL theo **entity identity**.
+If an entity implements `equals()` comparing by customer code or another field, it does not alter what `SELECT DISTINCT o` examines in JPQL by **entity identity**.
 
-Ví dụ hai `PurchaseOrder` khác ID nhưng có cùng totalAmount vẫn là hai entity. Đó không phải lúc để lấy `HashSet<PurchaseOrder>` rồi kết luận rằng kết quả ORM đúng theo JPA.
+For instance, two `PurchaseOrder` entities with different IDs but identical totalAmount remain two entities. That is not a case for putting them into a `HashSet<PurchaseOrder>` and concluding the ORM result matches JPA.
 
-`HashSet` sử dụng `equals/hashCode` của Java; `DISTINCT` trong JPQL tuân theo semantics của query và provider, và SQL có thể thực hiện phần loại trùng theo tập cột được chọn.
+`HashSet` uses Java `equals/hashCode`; `DISTINCT` in JPQL follows query and provider semantics, and SQL may perform deduplication over the selected column set.
 
 ---
 
-## 5. DISTINCT khi chọn thuộc tính scalar
+## 5. DISTINCT When Selecting Scalar Attributes
 
-Một scalar projection có một biểu thức trả về giá trị Java thay vì entity.
+A scalar projection has an expression returning a Java value instead of an entity.
 
-### 5.1. Chọn trạng thái khác nhau
+### 5.1. Selecting Distinct Statuses
 
 ~~~java
 List<OrderStatus> statuses = em.createQuery(
@@ -518,16 +518,16 @@ List<OrderStatus> statuses = em.createQuery(
     .getResultList();
 ~~~
 
-Kết quả về mặt tập giá trị:
+Result as a value set:
 
 ~~~text
 NEW
 PAID
 ~~~
 
-Nếu có Order bị CANCELLED, trạng thái CANCELLED sẽ được thêm vào. `@Enumerated(EnumType.STRING)` làm database lưu tên trạng thái nhưng JPQL projection vẫn trả Java enum `OrderStatus`.
+If there is a CANCELLED Order, status CANCELLED will be included. `@Enumerated(EnumType.STRING)` makes the database store status names, yet the JPQL projection still returns the Java enum `OrderStatus`.
 
-### 5.2. Chọn tên khách hàng
+### 5.2. Selecting Customer Names
 
 ~~~java
 List<String> names = em.createQuery(
@@ -541,16 +541,16 @@ List<String> names = em.createQuery(
     .getResultList();
 ~~~
 
-Có ba Customer nhưng chỉ có hai tên:
+There are three Customers, but only two names:
 
 ~~~text
 An
 Bình
 ~~~
 
-Đây chính là lý do không nên coi truy vấn này là “lấy mọi khách hàng không trùng”. Nó lấy các **chuỗi tên không trùng**, nên hai người trùng tên bị gộp.
+This is precisely why you should not view this query as "get all unique customers". It fetches **unique name strings**, so two people sharing the same name are collapsed.
 
-### 5.3. Chọn ID khách hàng
+### 5.3. Selecting Customer IDs
 
 ~~~java
 List<Long> ids = em.createQuery(
@@ -564,7 +564,7 @@ List<Long> ids = em.createQuery(
     .getResultList();
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 1
@@ -572,9 +572,9 @@ Kết quả:
 3
 ~~~
 
-Nếu query chỉ lấy `Customer` từ bảng customers mà không JOIN gây nhân hàng, `c.id` vốn đã là primary key duy nhất, nên `DISTINCT` có thể không cần thiết. Nó thường hữu ích hơn khi JOIN với bảng con hoặc khi biểu thức thực sự có khả năng lặp.
+If a query only reads `Customer` from the customers table without a row-multiplying JOIN, `c.id` is already a unique primary key, so `DISTINCT` may be unnecessary. It is more useful when joining child tables or when the expression can genuinely repeat.
 
-### 5.4. DISTINCT trên một biểu thức tính toán
+### 5.4. DISTINCT on a Computed Expression
 
 ~~~java
 List<String> normalizedNames = em.createQuery(
@@ -588,31 +588,31 @@ List<String> normalizedNames = em.createQuery(
     .getResultList();
 ~~~
 
-Kết quả là **giá trị sau khi áp dụng UPPER**, không phải tên gốc. Vì vậy các biến thể chữ hoa/thường có thể cùng trở thành một chuỗi đầu ra.
+The result consists of **values after applying UPPER**, not original names. Thus uppercase/lowercase variants can collapse into a single output string.
 
-Tuy nhiên, collation và so sánh chuỗi của DBMS vẫn có thể ảnh hưởng tới những giá trị được coi là bằng nhau trong SQL; `UPPER` không phải giải pháp chuẩn hóa Unicode/tên người cho mọi ngôn ngữ.
+However, DBMS collation and string comparison rules can still affect which values are considered equal in SQL; `UPPER` is not a universal Unicode/person-name normalization solution for every language.
 
-### 5.5. DISTINCT với NULL
+### 5.5. DISTINCT with NULL
 
-Nếu thuộc tính được chọn có thể null:
+If the selected attribute is nullable:
 
 ~~~jpql
 SELECT DISTINCT c.middleName
 FROM Customer c
 ~~~
 
-nhiều hàng null trong dữ liệu thường được biểu diễn bằng **một giá trị null** ở kết quả DISTINCT theo ngữ nghĩa SQL. Đây không phải biểu thức `NULL = NULL` trong điều kiện WHERE; đó là quy tắc loại các hàng duplicate của DISTINCT.
+multiple null rows in the data are usually represented by **one null value** in the DISTINCT result under SQL semantics. This is not a `NULL = NULL` comparison inside a WHERE clause; it is DISTINCT's duplicate-row elimination rule.
 
-Cần phân biệt thêm:
+Additionally distinguish:
 
 ~~~jpql
 SELECT COUNT(DISTINCT c.middleName)
 FROM Customer c
 ~~~
 
-`COUNT(DISTINCT ...)` thường **không đếm các giá trị null**. Vì vậy số phần tử của `SELECT DISTINCT ...` có thể khác `COUNT(DISTINCT ...)` nếu danh sách có null.
+`COUNT(DISTINCT ...)` typically **does not count null values**. Thus the element count of `SELECT DISTINCT ...` can differ from `COUNT(DISTINCT ...)` if the list contains nulls.
 
-Ví dụ các giá trị:
+Example values:
 
 ~~~text
 null
@@ -622,18 +622,18 @@ null
 "Văn"
 ~~~
 
-- `SELECT DISTINCT middleName` có thể trả `null, "Văn", "Thị"`: ba giá trị khi nhìn kết quả list.
-- `COUNT(DISTINCT middleName)` trả 2 vì giá trị null không được đếm.
+- `SELECT DISTINCT middleName` can return `null, "Văn", "Thị"`: three items when inspecting the list result.
+- `COUNT(DISTINCT middleName)` returns 2 because null values are not counted.
 
-Trong schema Customer minh họa không có `middleName`; ví dụ này áp dụng cho entity khác có field nullable tương ứng.
+The illustrative Customer schema has no `middleName`; this example applies to other entities having a corresponding nullable field.
 
 ---
 
-## 6. DISTINCT khi chọn nhiều biểu thức
+## 6. DISTINCT When Selecting Multiple Expressions
 
-Khi một câu `SELECT` có nhiều mục, một hàng kết quả thông thường là `Object[]` hoặc được ánh xạ thành DTO/Tuple.
+When a `SELECT` has multiple items, a typical result row is `Object[]` or mapped into a DTO/Tuple.
 
-### 6.1. Cặp status và totalAmount
+### 6.1. Pair of status and totalAmount
 
 ~~~java
 List<Object[]> rows = em.createQuery(
@@ -654,7 +654,7 @@ for (Object[] row : rows) {
 }
 ~~~
 
-Với dữ liệu mẫu:
+With the sample data:
 
 | status | totalAmount |
 |---|---:|
@@ -662,16 +662,16 @@ Với dữ liệu mẫu:
 | PAID | 180000 |
 | PAID | 200000 |
 
-Order 102 và 104 có cùng status và totalAmount nên tạo cùng một cặp kết quả. `DISTINCT` gộp chúng, **dù đó là hai Order khác nhau**.
+Orders 102 and 104 share the same status and totalAmount, producing the same result pair. `DISTINCT` merges them, **even though they are two different Orders**.
 
-### 6.2. Thêm ID làm thay đổi tiêu chí trùng
+### 6.2. Adding ID Changes the Duplication Criterion
 
 ~~~jpql
 SELECT DISTINCT o.id, o.status, o.totalAmount
 FROM PurchaseOrder o
 ~~~
 
-Bây giờ kết quả sẽ giữ cả Order 102 và 104 vì ID khác:
+Now the result keeps both Orders 102 and 104 because their IDs differ:
 
 ~~~text
 (101, NEW, 120000)
@@ -680,11 +680,11 @@ Bây giờ kết quả sẽ giữ cả Order 102 và 104 vì ID khác:
 (104, PAID, 200000)
 ~~~
 
-Khi cần một hàng cho mỗi Order, đưa ID vào projection giúp không gộp các Order khác nhau vì tình cờ giống thuộc tính khác.
+When needing one row per Order, including the ID in the projection prevents merging distinct Orders that happen to share other attributes.
 
-### 6.3. Trùng theo tuple, không theo từng cột
+### 6.3. Duplication by Tuple, Not Per Column
 
-Ví dụ:
+Example:
 
 ~~~text
 (A, 1)
@@ -693,15 +693,15 @@ Ví dụ:
 (A, 1)
 ~~~
 
-`DISTINCT` loại hàng `(A, 1)` lặp lại, không xóa tất cả hàng có cột đầu là A hoặc cột hai bằng 1. Một sai lầm thường gặp là nghĩ:
+`DISTINCT` removes the repeated `(A, 1)` row; it does not delete all rows having A in column one or 1 in column two. A common mistake is thinking:
 
 ~~~jpql
 SELECT DISTINCT o.status, o.totalAmount
 ~~~
 
-nghĩa là “mỗi status đúng một hàng, kèm totalAmount bất kỳ”. Không đúng.
+means "exactly one row per status, with an arbitrary totalAmount". Incorrect.
 
-Nếu muốn **mỗi status đúng một hàng và tổng tiền**, dùng:
+If you want **exactly one row per status and a total amount**, use:
 
 ~~~jpql
 SELECT o.status, SUM(o.totalAmount)
@@ -709,7 +709,7 @@ FROM PurchaseOrder o
 GROUP BY o.status
 ~~~
 
-### 6.4. Kết hợp entity và scalar
+### 6.4. Combining Entity and Scalar
 
 ~~~java
 List<Object[]> rows = em.createQuery(
@@ -724,16 +724,16 @@ List<Object[]> rows = em.createQuery(
     .getResultList();
 ~~~
 
-Mỗi hàng gồm một entity `o` và một scalar `l.productCode`. Nếu Order 101 có BOOK-1 và PEN-1, hai tuple khác nhau:
+Each row contains an entity `o` and a scalar `l.productCode`. If Order 101 has BOOK-1 and PEN-1, two distinct tuples result:
 
 ~~~text
 (Order 101, BOOK-1)
 (Order 101, PEN-1)
 ~~~
 
-Cả hai sẽ được giữ. **`DISTINCT` không bảo đảm một hàng mỗi Order vì biểu thức thứ hai khác nhau.**
+Both are kept. **`DISTINCT` does not guarantee one row per Order because the second expression differs.**
 
-Nếu chỉ muốn các Order có dòng hàng, bỏ biểu thức `l.productCode` khỏi SELECT:
+If you only want Orders that have order lines, remove `l.productCode` from SELECT:
 
 ~~~jpql
 SELECT DISTINCT o
@@ -741,13 +741,13 @@ FROM PurchaseOrder o
 JOIN o.lines l
 ~~~
 
-Hoặc cân nhắc `EXISTS` khi chỉ cần kiểm tra tồn tại quan hệ.
+Or consider `EXISTS` when only needing to check relationship existence.
 
 ---
 
 ## 7. SELECT DISTINCT NEW DTO
 
-Trong ứng dụng, nhiều câu query trả DTO thay vì entity. Ví dụ:
+In applications, many queries return DTOs instead of entities. Example:
 
 ~~~java
 package com.example.sales.dto;
@@ -778,22 +778,22 @@ List<OrderSnapshot> snapshots = em.createQuery(
     .getResultList();
 ~~~
 
-Ý nghĩa projection:
+Projection meaning:
 
-- Mỗi DTO chứa status và totalAmount.
-- Hai Order có cùng cặp giá trị không cần tạo hai bản ghi kết quả phân biệt.
-- `OrderSnapshot` không phải entity managed.
-- Thay đổi DTO không được dirty checking để sửa PurchaseOrder.
+- Each DTO holds status and totalAmount.
+- Two Orders with the same value pair do not need to produce two distinct result records.
+- `OrderSnapshot` is not a managed entity.
+- Modifying the DTO does not trigger dirty checking to update PurchaseOrder.
 
-### 7.1. DISTINCT không dựa đơn giản vào equals() của DTO
+### 7.1. DISTINCT Does Not Simply Rely on DTO equals()
 
-Không nên suy luận rằng `SELECT DISTINCT NEW ...` có nghĩa JPA chỉ việc tạo tất cả DTO rồi gọi `HashSet<DTO>` theo `equals/hashCode` Java.
+Do not deduce that `SELECT DISTINCT NEW ...` means JPA simply instantiates all DTOs and puts them into a `HashSet<DTO>` using Java `equals/hashCode`.
 
-Semantics DISTINCT thuộc JPQL; provider có thể chuyển nó thành SQL DISTINCT trên các biểu thức cơ sở, xử lý ở kết quả trung gian hoặc kết hợp các cơ chế. Việc record có `equals()` theo giá trị là tiện ích Java, **không phải điều kiện bắt buộc để khai báo JPQL DISTINCT**.
+DISTINCT semantics belong to JPQL; the provider can translate it into SQL DISTINCT on the underlying expressions, process intermediate results, or combine mechanisms. A record having value-based `equals()` is a Java convenience, **not a prerequisite for declaring JPQL DISTINCT**.
 
-Tùy cấu trúc projection và provider, cần xem SQL thực tế khi tối ưu hiệu năng.
+Depending on projection structure and provider, inspect actual SQL when tuning performance.
 
-### 7.2. Đưa ID vào DTO nếu cần phân biệt entity
+### 7.2. Include ID in DTO If Entity Distinction Is Needed
 
 DTO:
 
@@ -819,26 +819,26 @@ SELECT DISTINCT NEW com.example.sales.dto.OrderRow(
 FROM PurchaseOrder o
 ~~~
 
-Hai Order 102 và 104 không bị gộp vì ID khác. Trong query từ một bảng Order không nhân hàng, DISTINCT có thể dư thừa vì `o.id` vốn duy nhất.
+Orders 102 and 104 are not collapsed because their IDs differ. In a query from a single Order table without row multiplication, DISTINCT may be redundant since `o.id` is already unique.
 
-### 7.3. Không kỳ vọng DTO được đồng bộ như entity
+### 7.3. Do Not Expect DTOs to Synchronize Like Entities
 
 ~~~java
-OrderRow row = ...; // Kết quả projection.
+OrderRow row = ...; // Projection result.
 ~~~
 
-DTO chỉ đại diện cho dữ liệu đọc. Nó không mang entity identity trong persistence context và không thể được lưu thay đổi bằng dirty checking. Nếu cần thay đổi trạng thái Order:
+A DTO only represents read data. It carries no entity identity in the persistence context and cannot save modifications via dirty checking. If you need to change an Order's status:
 
 ~~~java
 PurchaseOrder managed =
     em.find(PurchaseOrder.class, row.orderId());
 ~~~
 
-sau đó thực hiện business method trong transaction phù hợp.
+then invoke business methods within an appropriate transaction.
 
-### 7.4. DISTINCT trên projection có aggregate
+### 7.4. DISTINCT on Projections vs Aggregates
 
-Có thể viết:
+You can write:
 
 ~~~jpql
 SELECT DISTINCT NEW com.example.sales.dto.OrderSnapshot(
@@ -848,15 +848,15 @@ SELECT DISTINCT NEW com.example.sales.dto.OrderSnapshot(
 FROM PurchaseOrder o
 ~~~
 
-nhưng nếu mục tiêu là **báo cáo theo status**, dùng `GROUP BY` để biểu đạt nhóm và phép tổng hợp. `DISTINCT` và `GROUP BY` không được thay thế cho nhau chỉ vì đôi khi chúng đều giảm số hàng.
+but if the goal is **reporting by status**, use `GROUP BY` to express groups and aggregate operations. `DISTINCT` and `GROUP BY` are not interchangeable merely because both sometimes reduce row counts.
 
 ---
 
-## 8. COUNT và COUNT DISTINCT
+## 8. COUNT and COUNT DISTINCT
 
-Khi cần đếm, không nên tải tất cả entity về Java rồi gọi `distinct().count()` nếu chỉ cần con số. JPQL có aggregate `COUNT` và `COUNT(DISTINCT ...)`.
+When counting is needed, do not load all entities into Java and call `distinct().count()` if you only want the number. JPQL has `COUNT` and `COUNT(DISTINCT ...)` aggregates.
 
-### 8.1. Đếm số hàng JOIN
+### 8.1. Counting JOIN Rows
 
 ~~~java
 Long joinRows = em.createQuery(
@@ -870,16 +870,16 @@ Long joinRows = em.createQuery(
     .getSingleResult();
 ~~~
 
-Với dữ liệu mẫu, kết quả là `4L`:
+With the sample data, the result is `4L`:
 
-- Order 101 đóng góp 2 hàng.
-- Order 102 đóng góp 1 hàng.
-- Order 104 đóng góp 1 hàng.
-- Order 103 đóng góp 0 hàng.
+- Order 101 contributes 2 rows.
+- Order 102 contributes 1 row.
+- Order 104 contributes 1 row.
+- Order 103 contributes 0 rows.
 
-Đây là **số hàng quan hệ sau JOIN**, không phải số Order có ít nhất một line.
+This is **the number of relational rows after JOIN**, not the number of Orders with at least one line.
 
-### 8.2. Đếm entity gốc không trùng
+### 8.2. Counting Non-Duplicate Root Entities
 
 ~~~java
 Long orderCount = em.createQuery(
@@ -893,11 +893,11 @@ Long orderCount = em.createQuery(
     .getSingleResult();
 ~~~
 
-Kết quả là `3L`: các Order 101, 102 và 104.
+The result is `3L`: Orders 101, 102, and 104.
 
-Trong một số trường hợp JPQL còn cho phép `COUNT(DISTINCT o)` trên entity-valued expression theo quy tắc/provider tương ứng. Dùng `o.id` khi mục tiêu là đếm identity đơn khóa sẽ thể hiện rõ cột định danh; với khóa ghép, cần xác minh hỗ trợ SQL/dialect và cú pháp truy vấn thích hợp.
+In some cases JPQL also allows `COUNT(DISTINCT o)` on an entity-valued expression per provider/specification rules. Using `o.id` when counting single-key identities explicitly names the identifier column; with composite keys, verify SQL/dialect support and suitable query syntax.
 
-### 8.3. Đếm các giá trị scalar khác nhau
+### 8.3. Counting Distinct Scalar Values
 
 ~~~java
 Long distinctStatuses = em.createQuery(
@@ -910,71 +910,71 @@ Long distinctStatuses = em.createQuery(
     .getSingleResult();
 ~~~
 
-Với trạng thái NEW và PAID: trả `2L`.
+With statuses NEW and PAID: returns `2L`.
 
-Tương tự:
+Similarly:
 
 ~~~jpql
 SELECT COUNT(DISTINCT c.fullName)
 FROM Customer c
 ~~~
 
-trả 2 cho các tên An và Bình, dù có 3 Customer.
+returns 2 for names An and Bình, despite having 3 Customers.
 
-### 8.4. COUNT(DISTINCT ...) không tương đương luôn với size của SELECT DISTINCT
+### 8.4. COUNT(DISTINCT ...) Is Not Always Equal to SELECT DISTINCT Size
 
-Với field nullable:
+With a nullable field:
 
 ~~~jpql
 SELECT DISTINCT c.middleName
 FROM Customer c
 ~~~
 
-có thể trả một phần tử null.
+may return one null element.
 
-Nhưng:
+However:
 
 ~~~jpql
 SELECT COUNT(DISTINCT c.middleName)
 FROM Customer c
 ~~~
 
-không đếm giá trị null như một giá trị riêng trong aggregate COUNT.
+does not count null as a separate value in the COUNT aggregate.
 
-Ngoài ra, không thể suy ra số Order không trùng từ `COUNT(DISTINCT status)` nếu nhiều Order chia sẻ trạng thái.
+Furthermore, you cannot infer the number of distinct Orders from `COUNT(DISTINCT status)` if multiple Orders share statuses.
 
-### 8.5. Không có COUNT DISTINCT nhiều cột portable đơn giản
+### 8.5. No Simple Portable Multi-Column COUNT DISTINCT
 
-Một số DBMS có extension:
+Some DBMSs have extensions:
 
 ~~~sql
--- Cú pháp đa cột phụ thuộc DBMS:
+-- DBMS-dependent multi-column syntax:
 COUNT(DISTINCT column_a, column_b)
 ~~~
 
-Nhưng JPQL portable không cung cấp cơ chế phổ quát cho việc viết `COUNT(DISTINCT a, b)` giống nhau trên mọi provider/dialect.
+However, portable JPQL does not provide a universal mechanism for writing `COUNT(DISTINCT a, b)` identically across all providers/dialects.
 
-Nếu cần **đếm số cặp phân biệt**, có thể cân nhắc:
+If you need **to count distinct pairs**, consider:
 
-- Điều chỉnh mô hình dữ liệu để biểu thức cần đếm có khóa tự nhiên/duy nhất.
-- JPQL `GROUP BY` rồi đếm kết quả theo yêu cầu khi dữ liệu vừa phải.
-- Native SQL subquery `SELECT COUNT(*) FROM (SELECT DISTINCT a,b ...)` trong DBMS phù hợp.
-- Một query chuyên biệt do provider hỗ trợ, có kiểm chứng portability.
+- Adjusting the data model so the counted item has a natural/unique key.
+- JPQL `GROUP BY` and counting results as required when data size is moderate.
+- A native SQL subquery `SELECT COUNT(*) FROM (SELECT DISTINCT a,b ...)` in an appropriate DBMS.
+- A provider-supported specialized query with verified portability.
 
-Không thay bằng `COUNT(DISTINCT a)` nếu `b` cũng là thành phần xác định tính duy nhất của cặp.
+Do not substitute `COUNT(DISTINCT a)` if `b` also participates in defining pair uniqueness.
 
 ---
 
-## 9. DISTINCT và GROUP BY
+## 9. DISTINCT and GROUP BY
 
-Hai câu:
+Two queries:
 
 ~~~jpql
 SELECT DISTINCT o.status
 FROM PurchaseOrder o
 ~~~
 
-và:
+and:
 
 ~~~jpql
 SELECT o.status
@@ -982,12 +982,12 @@ FROM PurchaseOrder o
 GROUP BY o.status
 ~~~
 
-có thể trả cùng tập trạng thái. Nhưng chúng có **mục đích** khác:
+can return the same set of statuses. However, they serve different **purposes**:
 
-- `DISTINCT`: chọn các giá trị status không trùng.
-- `GROUP BY`: tạo nhóm để có thể tính các giá trị aggregate theo status.
+- `DISTINCT`: selects unique status values.
+- `GROUP BY`: creates groups so aggregate values can be computed per status.
 
-Ví dụ:
+Example:
 
 ~~~jpql
 SELECT o.status, COUNT(o), SUM(o.totalAmount)
@@ -995,18 +995,18 @@ FROM PurchaseOrder o
 GROUP BY o.status
 ~~~
 
-Với dữ liệu mẫu:
+With the sample data:
 
 | status | count | total |
 |---|---:|---:|
 | NEW | 1 | 120000 |
 | PAID | 3 | 580000 |
 
-Ở đây `GROUP BY` biểu diễn đúng ý nghĩa “một hàng cho mỗi status”, kèm số lượng/tổng tiền. Không cần viết thêm `DISTINCT` một cách máy móc nếu nhóm đã xác định duy nhất các hàng kết quả.
+Here `GROUP BY` properly expresses "one row per status", with counts/totals. There is no need to mechanically add `DISTINCT` when groups already uniquely determine result rows.
 
-### 9.1. DISTINCT không tự chọn một bản ghi đại diện mỗi nhóm
+### 9.1. DISTINCT Does Not Pick a Representative Record per Group
 
-Nếu muốn “Order mới nhất của mỗi Customer”, không thể viết:
+If you want "the newest Order of each Customer", you cannot write:
 
 ~~~jpql
 SELECT DISTINCT o.customer
@@ -1014,36 +1014,36 @@ FROM PurchaseOrder o
 ORDER BY o.createdAt DESC
 ~~~
 
-rồi trông đợi Order mới nhất sẽ được chọn cho mỗi khách hàng. Câu SELECT chỉ trả Customer, không trả Order đại diện; việc thêm DISTINCT không định nghĩa lựa chọn một Order trong từng nhóm.
+and expect the newest Order to be picked for each customer. The SELECT only returns Customer, not a representative Order; adding DISTINCT does not define selecting one Order within each group.
 
-Để lấy Order mới nhất mỗi khách hàng, cần một truy vấn được thiết kế riêng:
+To get the latest Order per customer, a dedicated query design is required:
 
-- Correlated subquery với `MAX(createdAt)` và quy tắc tie-breaker khi trùng thời gian.
-- Window function qua native SQL trên DBMS phù hợp.
-- Query theo ID của các Order được chọn bởi một bước truy vấn riêng.
+- Correlated subquery with `MAX(createdAt)` and tie-breaker rules on timestamp ties.
+- Window functions via native SQL on a supporting DBMS.
+- Querying by IDs of Orders selected in a separate query step.
 
-Không dùng DISTINCT như phiên bản thay thế của `ROW_NUMBER() OVER (PARTITION BY ...)`. JPA JPQL chuẩn không định nghĩa cú pháp window function theo cách SQL hiện đại ở mọi phiên bản/provider.
+Do not use DISTINCT as a substitute for `ROW_NUMBER() OVER (PARTITION BY ...)`. Standard JPA JPQL does not define SQL-style window function syntax across every version/provider.
 
-### 9.2. DISTINCT không sửa dữ liệu trùng trong bảng
+### 9.2. DISTINCT Does Not Fix Duplicate Data in Tables
 
-Nếu bảng có hai bản ghi nghiệp vụ trùng không mong muốn, SELECT DISTINCT có thể che giấu sự cố ở màn hình. Nhưng nó không tạo constraint và không ngăn request đồng thời ghi trùng lần sau.
+If a table contains two unwanted duplicate business records, SELECT DISTINCT can mask the defect on screen. However, it creates no constraint and does not prevent concurrent requests from writing duplicates next time.
 
-Ví dụ `Customer.email` cần unique:
+For example, `Customer.email` needs to be unique:
 
 ~~~sql
 ALTER TABLE customers
 ADD CONSTRAINT uq_customers_email UNIQUE (email);
 ~~~
 
-Dữ liệu phải được dọn và ràng buộc triển khai đúng trước khi thêm constraint vào production. `DISTINCT` là công cụ truy vấn, còn unique constraint bảo vệ **tính duy nhất của dữ liệu**.
+Data must be cleaned up and constraints deployed properly before enforcing them in production. `DISTINCT` is a query tool, whereas unique constraints protect **data uniqueness**.
 
 ---
 
-## 10. DISTINCT và JOIN FETCH collection
+## 10. DISTINCT and Collection JOIN FETCH
 
-Đây là một trong những tình huống dễ gây nhầm lẫn nhất trong Hibernate/JPA.
+This is one of the most confusing scenarios in Hibernate/JPA.
 
-Giả sử muốn tải PurchaseOrder cùng tất cả OrderLine:
+Suppose you want to load PurchaseOrder along with all its OrderLines:
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1058,11 +1058,11 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ~~~
 
-Chọn `LEFT JOIN FETCH` vì muốn giữ cả Order không có line, đồng thời nạp collection `lines` trong cùng fetch plan.
+`LEFT JOIN FETCH` is chosen to keep Orders with no lines while loading the `lines` collection in the same fetch plan.
 
-### 10.1. SQL JOIN cần nhiều hàng để tạo collection
+### 10.1. SQL JOIN Needs Multiple Rows to Build Collections
 
-Một câu SQL tương đương về ý nghĩa có thể là:
+A conceptually equivalent SQL statement could be:
 
 ~~~sql
 SELECT o.id, o.status, o.total_amount,
@@ -1072,9 +1072,9 @@ LEFT JOIN order_lines l ON l.order_id = o.id
 ORDER BY o.id;
 ~~~
 
-Order 101 có hai dòng, nên SQL trả hai hàng với cùng Order ID nhưng khác Line ID.
+Order 101 has two lines, so SQL returns two rows with the same Order ID but different Line IDs.
 
-Provider cần dùng cả hai hàng để tạo:
+The provider needs both rows to construct:
 
 ~~~text
 PurchaseOrder 101
@@ -1082,14 +1082,14 @@ PurchaseOrder 101
   └─ OrderLine 502
 ~~~
 
-Nếu database dùng `DISTINCT` trên **toàn bộ các cột SELECT**, hai hàng không giống nhau vì Line ID 501 khác 502. SQL DISTINCT không thể xóa một hàng mà vẫn giữ cả hai OrderLine cần thiết cho collection.
+If the database applies `DISTINCT` over **all SELECT columns**, the two rows are not identical because Line ID 501 differs from 502. SQL DISTINCT cannot drop one row and still retain both OrderLines needed for the collection.
 
-### 10.2. Khử trùng lặp root entity ở tầng ORM
+### 10.2. Root Entity Deduplication at the ORM Layer
 
-Sau khi đọc các hàng SQL, ORM có thể lắp ráp:
+After reading the SQL rows, the ORM can assemble:
 
 ~~~text
-Danh sách root muốn trả:
+Root list to return:
   Order 101
   Order 102
   Order 103
@@ -1102,38 +1102,38 @@ Collections:
   104 -> [504]
 ~~~
 
-Ở đây root entity được trả một lần, còn collection giữ đúng các phần tử liên quan.
+Here each root entity is returned once, while collections retain their related elements.
 
-Khử trùng lặp root result **khác** với SQL DISTINCT loại các hàng giống nhau của toàn bộ SELECT. Hai tầng có mục đích riêng.
+Root result deduplication **differs** from SQL DISTINCT removing rows identical across the entire SELECT list. The two layers serve separate roles.
 
-### 10.3. Lưu ý Hibernate 5 và Hibernate 6
+### 10.3. Note on Hibernate 5 and Hibernate 6
 
-Hành vi cụ thể của Hibernate đã thay đổi giữa các thế hệ:
+Hibernate's specific behavior changed between generations:
 
-- **Hibernate 5**: khi fetch join một collection, result list có thể chứa cùng root reference nhiều lần nếu không dùng JPQL `DISTINCT`. Dùng `SELECT DISTINCT o` là cách thường gặp để loại các root entity trùng trong kết quả.
-- **Hibernate 6**: Hibernate có cơ chế tự loại duplicate root entities trong kết quả của các truy vấn collection `JOIN FETCH`, nên không nhất thiết phải viết `DISTINCT` chỉ để khử trùng root trong tình huống này.
-- Việc JPQL `DISTINCT` được đẩy xuống SQL và những tùy chọn kiểm soát nó cũng khác theo phiên bản. Hint `hibernate.query.passDistinctThrough` từng xuất hiện trong các phiên bản Hibernate 5; không được coi là giải pháp portable hoặc còn dùng nguyên dạng trong Hibernate 6.
+- **Hibernate 5**: when fetch joining a collection, the result list could contain the same root reference multiple times without JPQL `DISTINCT`. Using `SELECT DISTINCT o` was a common way to eliminate duplicate root entities in results.
+- **Hibernate 6**: Hibernate automatically deduplicates root entities in the results of collection `JOIN FETCH` queries, so writing `DISTINCT` solely for root deduplication in this scenario is not strictly necessary.
+- Whether JPQL `DISTINCT` is pushed down to SQL and the options controlling it also vary by version. The hint `hibernate.query.passDistinctThrough` existed in Hibernate 5 versions; it should not be treated as a portable solution or kept verbatim in Hibernate 6.
 
-**Không chuyển nguyên một “mẹo Hibernate 5” sang Hibernate 6** mà không kiểm tra SQL và semantics của phiên bản đang chạy.
+**Do not port a "Hibernate 5 trick" directly to Hibernate 6** without checking the SQL and semantics of the running version.
 
-Dù Hibernate 6 có thể tự loại root duplicate trong collection fetch join, không được suy ra nó tự khử mọi giá trị scalar trùng hoặc mọi tuple trùng trong mọi câu JPQL khi không viết DISTINCT.
+Even though Hibernate 6 automatically deduplicates roots in collection fetch joins, do not deduce that it automatically deduplicates all duplicate scalar values or tuples in every JPQL query without DISTINCT.
 
-### 10.4. Vì sao thêm SQL DISTINCT có thể tốn chi phí?
+### 10.4. Why Adding SQL DISTINCT Can Be Costly?
 
-Database có thể phải xử lý sort/hash để loại các hàng trùng. Với fetch join một-nhiều, nhiều hàng vốn khác Line ID, nên `DISTINCT` ở SQL có thể không giảm đáng kể số hàng SQL được trả.
+The database may have to sort/hash to eliminate duplicate rows. With a one-to-many fetch join, many rows already differ by Line ID, so SQL `DISTINCT` may not meaningfully reduce the SQL row count returned.
 
-Chi phí có thể bao gồm:
+Costs can include:
 
-- Sort hoặc hash aggregate.
-- Bộ nhớ tạm và đọc/ghi đĩa cho tập kết quả lớn.
-- Network transfer cho nhiều hàng join.
-- ORM materialization của entity graph lớn.
+- Sorting or hash aggregation.
+- Temporary memory and disk spill for large result sets.
+- Network transfer for many joined rows.
+- ORM materialization of a large entity graph.
 
-Lợi ích phụ thuộc số cột được chọn, cardinality và execution plan. Không kết luận `DISTINCT` luôn tăng tốc hoặc luôn làm chậm; hãy xem SQL generated và `EXPLAIN ANALYZE` phù hợp với DBMS.
+Net impact depends on selected column count, cardinality, and execution plan. Do not conclude `DISTINCT` always speeds things up or slows them down; inspect generated SQL and DBMS-appropriate `EXPLAIN ANALYZE`.
 
-### 10.5. Không dùng JOIN FETCH chỉ để lọc dữ liệu
+### 10.5. Do Not Use JOIN FETCH Merely to Filter Data
 
-Nếu chỉ cần Order có một Line sản phẩm BOOK-1:
+If you only need Orders containing a line for product BOOK-1:
 
 ~~~jpql
 SELECT DISTINCT o
@@ -1142,15 +1142,15 @@ JOIN o.lines l
 WHERE l.productCode = :sku
 ~~~
 
-Đây là **JOIN thường** để lọc các Order, không yêu cầu nạp tất cả lines. Nếu thay bằng `JOIN FETCH o.lines l` rồi `WHERE l.productCode = :sku`, có nguy cơ chỉ fetch **một phần collection** theo điều kiện, khiến object graph trong persistence context mang nghĩa khó dùng tùy provider.
+This is a **regular JOIN** to filter Orders, not asking to load all lines. If replaced with `JOIN FETCH o.lines l` and `WHERE l.productCode = :sku`, there is a risk of fetching only a **partial collection** matching the condition, leaving the object graph in the persistence context awkward to use depending on the provider.
 
-Khi cần lọc Order nhưng nạp **toàn bộ lines** của các Order thỏa, có thể dùng query hai bước hoặc thiết kế fetch plan riêng. Đừng dùng DISTINCT để giải quyết việc collection bị giới hạn sai do fetch join có điều kiện.
+When you need to filter Orders yet load **all lines** of the matching Orders, use a two-step query or a separate fetch plan. Do not use DISTINCT to resolve a collection improperly restricted by a conditional fetch join.
 
 ---
 
-## 11. DISTINCT và phân trang: cẩn trọng với JOIN FETCH
+## 11. DISTINCT and Pagination: Caution with JOIN FETCH
 
-Giả sử màn hình cần 20 Order mỗi trang và mỗi Order có 1–10 lines. Một truy vấn như:
+Suppose a screen needs 20 Orders per page and each Order has 1–10 lines. A query like:
 
 ~~~java
 List<PurchaseOrder> page = em.createQuery(
@@ -1167,18 +1167,18 @@ List<PurchaseOrder> page = em.createQuery(
     .getResultList();
 ~~~
 
-có thể gặp vấn đề:
+can run into issues:
 
-- SQL JOIN tạo nhiều hàng cho cùng Order.
-- Nếu áp dụng `LIMIT 20` trực tiếp ở mức SQL join rows, trang có thể chỉ chứa vài Order và collection có thể không đầy đủ.
-- Một số phiên bản Hibernate chọn phân trang **trong bộ nhớ** khi collection fetch join để bảo vệ tính đúng đắn, dẫn đến tải rất nhiều hàng trước khi lấy 20 root entities.
-- JPQL DISTINCT không tự sửa được xung đột giữa số hàng SQL và số root entity cần phân trang.
+- SQL JOIN generates multiple rows for the same Order.
+- If `LIMIT 20` is applied directly at the SQL join-row level, the page may contain only a few Orders and collections may be incomplete.
+- Some Hibernate versions choose to paginate **in memory** when collection fetch joining to protect correctness, resulting in loading vast numbers of rows before taking 20 root entities.
+- JPQL DISTINCT does not automatically resolve the conflict between SQL row count and paginated root entity count.
 
-Với Hibernate, có thể cấu hình để cảnh báo hoặc biến tình huống pagination over collection fetch thành lỗi, tùy phiên bản; ứng dụng nên chủ động tránh lối truy vấn nguy hiểm thay vì chỉ dựa vào cảnh báo.
+With Hibernate, settings exist to warn or fail on pagination over collection fetch, depending on version; applications should actively avoid the risky query pattern rather than relying solely on warnings.
 
-### 11.1. Cách 1 — Phân trang theo ID entity trước
+### 11.1. Approach 1 — Paginate by Entity ID First
 
-Bước 1: lấy 20 Order IDs bằng query không fetch collection:
+Step 1: fetch 20 Order IDs with a query that does not fetch collections:
 
 ~~~java
 List<Long> orderIds = em.createQuery(
@@ -1194,7 +1194,7 @@ List<Long> orderIds = em.createQuery(
     .getResultList();
 ~~~
 
-Bước 2: tải Order và collection cho tập ID nhỏ:
+Step 2: load Orders and collections for that small set of IDs:
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1210,9 +1210,9 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ~~~
 
-Sau đó nếu cần đúng thứ tự của trang, sắp lại **theo thứ tự orderIds** ở tầng Java; câu `IN (...)` không bảo đảm giữ thứ tự ID truyền vào.
+Then, if exact page order is needed, re-sort **by the order of orderIds** in Java; `IN (...)` does not guarantee preserving input ID order.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 Map<Long, Integer> positions = new HashMap<>();
@@ -1226,13 +1226,13 @@ orders.sort(Comparator.comparingInt(
 ));
 ~~~
 
-Nếu `orderIds` rỗng, không gọi query `IN :ids` với danh sách rỗng mà không biết provider xử lý thế nào; có thể trả `List.of()` ngay.
+If `orderIds` is empty, do not run an `IN :ids` query with an empty list without knowing how the provider handles it; return `List.of()` immediately.
 
-Hai query có thể nhìn thấy trạng thái database ở hai thời điểm khác nhau tùy isolation/transaction; khi yêu cầu snapshot nghiêm ngặt, cần thiết kế transaction isolation hoặc cơ chế đọc nhất quán thích hợp.
+Two queries can observe database state at two different moments depending on isolation/transaction; when strict snapshot consistency is required, design appropriate transaction isolation or consistent reading mechanisms.
 
-### 11.2. Cách 2 — Trang DTO thay vì entity graph
+### 11.2. Approach 2 — DTO Page Instead of Entity Graph
 
-Nếu màn hình chỉ cần ID, tên khách, số tiền:
+If the screen only needs ID, customer name, and amount:
 
 ~~~java
 List<OrderListRow> page = em.createQuery(
@@ -1267,11 +1267,11 @@ public record OrderListRow(
 ) {}
 ~~~
 
-Vì quan hệ từ Order tới Customer là nhiều-một, JOIN này không nhân hàng root theo cách JOIN collection. Không cần fetch toàn bộ lines chỉ để vẽ bảng danh sách đơn.
+Because the relationship from Order to Customer is many-to-one, this JOIN does not multiply root rows the way joining a collection does. No need to fetch all lines just to render an order list table.
 
-### 11.3. Cách 3 — EXISTS khi chỉ cần lọc theo collection
+### 11.3. Approach 3 — EXISTS When Only Filtering by Collection
 
-Nếu muốn các Order có ít nhất một dòng BOOK-1 mà mỗi Order chỉ xuất hiện một lần, có thể tránh JOIN root với collection:
+If you want Orders having at least one BOOK-1 line where each Order appears once, avoid joining the root with the collection:
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1294,15 +1294,15 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ~~~
 
-Mỗi Order của outer query được xét theo điều kiện tồn tại. Query không nhân root row chỉ vì một Order có nhiều dòng cùng SKU.
+Each Order in the outer query is evaluated against the existence condition. The query does not multiply root rows merely because one Order has multiple lines of the same SKU.
 
-Không phải lúc nào EXISTS nhanh hơn JOIN DISTINCT: optimizer có thể biến đổi tương đương hoặc chọn plan khác. Nhưng EXISTS thường diễn đạt trực tiếp ý định “có ít nhất một record liên quan” và tránh vấn đề duplicate root từ outer join.
+EXISTS is not always faster than JOIN DISTINCT: the optimizer may transform them equivalently or choose a different plan. However, EXISTS usually expresses the "has at least one related record" intent directly and avoids duplicate roots from outer joins.
 
 ---
 
-## 12. DISTINCT và COUNT cho phân trang
+## 12. DISTINCT and COUNT for Pagination
 
-Với danh sách entity lọc qua JOIN collection:
+With an entity list filtered through a collection JOIN:
 
 ~~~jpql
 SELECT DISTINCT o
@@ -1312,7 +1312,7 @@ WHERE l.productCode = :sku
 ORDER BY o.id
 ~~~
 
-câu đếm tương ứng thường là:
+the corresponding count query is usually:
 
 ~~~jpql
 SELECT COUNT(DISTINCT o.id)
@@ -1321,7 +1321,7 @@ JOIN o.lines l
 WHERE l.productCode = :sku
 ~~~
 
-Không dùng:
+Do not use:
 
 ~~~jpql
 SELECT COUNT(o)
@@ -1330,11 +1330,11 @@ JOIN o.lines l
 WHERE l.productCode = :sku
 ~~~
 
-nếu một Order có thể có nhiều OrderLine cùng SKU. `COUNT(o)` đếm các hàng sau JOIN, nên có thể lớn hơn số Order phân biệt.
+if an Order can have multiple OrderLines with the same SKU. `COUNT(o)` counts post-JOIN rows, so it can exceed the number of distinct Orders.
 
-### 12.1. Count query không nên fetch join
+### 12.1. Count Queries Should Not Fetch Join
 
-Một truy vấn:
+A query:
 
 ~~~jpql
 SELECT COUNT(o)
@@ -1342,9 +1342,9 @@ FROM PurchaseOrder o
 JOIN FETCH o.lines
 ~~~
 
-không phải cách đúng để đếm. `FETCH JOIN` dùng để nạp association của owner entity được chọn, trong khi `COUNT(o)` trả scalar. Provider có thể từ chối hoặc cho hành vi không phù hợp.
+is not the right way to count. `FETCH JOIN` exists to load associations of selected owner entities, whereas `COUNT(o)` returns a scalar. Providers may reject it or produce unintended behavior.
 
-Cách đếm đúng là `JOIN` thường với COUNT tương ứng, hoặc `EXISTS`:
+The right way to count is a regular `JOIN` with appropriate COUNT, or `EXISTS`:
 
 ~~~jpql
 SELECT COUNT(o)
@@ -1357,17 +1357,17 @@ WHERE EXISTS (
 )
 ~~~
 
-### 12.2. Count DISTINCT o.id với khóa ghép
+### 12.2. Count DISTINCT o.id with Composite Keys
 
-Nếu entity có `@EmbeddedId`, `COUNT(DISTINCT e.id)` có thể cần nhiều cột SQL. Không phải mọi DBMS/provider diễn dịch biểu thức distinct trên composite key giống nhau.
+If an entity has `@EmbeddedId`, `COUNT(DISTINCT e.id)` may require multiple SQL columns. Not every DBMS/provider translates distinct expressions on composite keys identically.
 
-Khi ứng dụng có composite PK và muốn đếm entity phân biệt, nên kiểm tra SQL generated hoặc dùng truy vấn theo một thuộc tính định danh unique phù hợp, subquery/native SQL nếu cần. Không áp đặt một cú pháp `COUNT(DISTINCT a,b)` không portable cho mọi JPA dialect.
+When an application has composite PKs and wants to count distinct entities, inspect generated SQL or query using an appropriate unique identifying attribute, subquery, or native SQL if needed. Do not force non-portable `COUNT(DISTINCT a,b)` syntax across all JPA dialects.
 
 ---
 
-## 13. DISTINCT và ORDER BY: hạn chế cần hiểu
+## 13. DISTINCT and ORDER BY: Limitations to Understand
 
-Với scalar đơn:
+With a single scalar:
 
 ~~~jpql
 SELECT DISTINCT o.status
@@ -1375,9 +1375,9 @@ FROM PurchaseOrder o
 ORDER BY o.status
 ~~~
 
-đây là cách dùng rõ ràng: sắp xếp theo chính biểu thức được chọn.
+this is clear usage: sorting by the selected expression itself.
 
-Nhưng với:
+However, with:
 
 ~~~jpql
 SELECT DISTINCT o.status
@@ -1385,13 +1385,13 @@ FROM PurchaseOrder o
 ORDER BY o.createdAt
 ~~~
 
-một status có thể tương ứng với nhiều giá trị `createdAt` khác nhau. Nên “thời điểm nào” được dùng để sắp xếp một hàng status đã gộp?
+a single status can correspond to many different `createdAt` values. So "which timestamp" should be used to sort a collapsed status row?
 
-Nhiều DBMS giới hạn `ORDER BY` trên những biểu thức không nằm trong SELECT khi có DISTINCT; JPQL cũng có các quy tắc về ordered expressions. Truy vấn này có thể bị provider/database từ chối hoặc không có ngữ nghĩa như người viết mong muốn.
+Many DBMSs restrict `ORDER BY` on expressions not in SELECT when DISTINCT is present; JPQL also has rules on ordered expressions. This query can be rejected by the provider/database or lack the semantics the author expected.
 
-### 13.1. Nếu muốn các trạng thái theo thời điểm mới nhất
+### 13.1. If You Want Statuses Ordered by Latest Timestamp
 
-Thay vì dựa vào DISTINCT không xác định được representative row:
+Instead of relying on DISTINCT with an indeterminate representative row:
 
 ~~~jpql
 SELECT o.status, MAX(o.createdAt)
@@ -1400,14 +1400,14 @@ GROUP BY o.status
 ORDER BY MAX(o.createdAt) DESC
 ~~~
 
-Giờ mỗi hàng có:
+Now each row has:
 
-- Trạng thái.
-- Thời điểm lớn nhất của Order thuộc trạng thái đó.
+- Status.
+- Maximum timestamp among Orders in that status.
 
-Mục tiêu sắp xếp được biểu diễn rõ bằng `MAX` và `GROUP BY`.
+The sorting goal is explicitly expressed using `MAX` and `GROUP BY`.
 
-### 13.2. DISTINCT với DTO có ORDER BY
+### 13.2. DISTINCT with DTO and ORDER BY
 
 ~~~jpql
 SELECT DISTINCT NEW com.example.sales.dto.OrderSnapshot(
@@ -1418,88 +1418,88 @@ FROM PurchaseOrder o
 ORDER BY o.status, o.totalAmount
 ~~~
 
-Đây là kiểu sắp xếp dựa trên các biểu thức nằm trong projection. Nếu đổi `ORDER BY o.createdAt` trong khi DTO chỉ có status và amount, có thể gặp vấn đề portability hoặc ý nghĩa thứ tự khi nhiều Order gộp thành cùng một DTO.
+This sorts based on expressions present in the projection. Changing to `ORDER BY o.createdAt` while the DTO only has status and amount can cause portability issues or ambiguous ordering when multiple Orders collapse into the same DTO.
 
-### 13.3. DISTINCT và phân trang ổn định
+### 13.3. DISTINCT and Stable Pagination
 
-Khi dùng `setFirstResult()/setMaxResults()`, một query cần thứ tự xác định, ưu tiên có khóa phân biệt cuối cùng:
+When using `setFirstResult()/setMaxResults()`, a query needs deterministic ordering, preferably ending with a distinguishing key:
 
 ~~~jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ~~~
 
-Nhưng nếu SELECT DISTINCT chỉ lấy trạng thái, không thể tùy tiện thêm ID vào ORDER BY mà không xét semantics DISTINCT. Nếu cần **mỗi status một hàng**, hãy dùng nhóm và aggregate thích hợp thay vì cố lấy ID tie-breaker của nhiều entity khác nhau.
+However, if SELECT DISTINCT only fetches status, you cannot arbitrarily add ID to ORDER BY without breaking DISTINCT semantics. If you want **one row per status**, use grouping and appropriate aggregates instead of trying to use an ID tie-breaker across different entities.
 
 ---
 
-## 14. DISTINCT, database collation và kiểu dữ liệu
+## 14. DISTINCT, Database Collation, and Data Types
 
-Với giá trị scalar, “bằng nhau” trong `DISTINCT` thường được xác định ở SQL/database hoặc cách provider thực thi. So sánh chuỗi có thể chịu ảnh hưởng bởi:
+With scalar values, "equality" in `DISTINCT` is usually determined in SQL/the database or how the provider executes it. String comparison can be affected by:
 
-- Collation phân biệt hay không phân biệt chữ hoa/thường.
-- Quy tắc dấu, Unicode normalization, khoảng trắng.
-- Kiểu dữ liệu và hàm `LOWER/UPPER/TRIM`.
+- Case-sensitive or case-insensitive collation.
+- Diacritic rules, Unicode normalization, whitespace.
+- Data types and `LOWER/UPPER/TRIM` functions.
 - DBMS/dialect.
 
-Ví dụ, tùy collation, `"AN"` và `"An"` có thể được coi là tương đương hoặc khác nhau ở kết quả `SELECT DISTINCT name`.
+For example, depending on collation, `"AN"` and `"An"` may be treated as equal or distinct in the result of `SELECT DISTINCT name`.
 
-Nếu nghiệp vụ yêu cầu chuẩn hóa email hoặc username, không nên chỉ dựa vào DISTINCT query. Cần một chính sách chuẩn hóa trước khi lưu và constraint unique ở database tương thích với quy tắc business.
+If the business requires normalizing email or username, do not rely solely on DISTINCT queries. You need a pre-persistence normalization policy and database unique constraints consistent with business rules.
 
-### 14.1. DISTINCT trên số thập phân
+### 14.1. DISTINCT on Decimal Numbers
 
-Với DECIMAL/NUMERIC:
+With DECIMAL/NUMERIC:
 
 ~~~jpql
 SELECT DISTINCT o.totalAmount
 FROM PurchaseOrder o
 ~~~
 
-Các giá trị số bằng nhau theo semantics database có thể bị gộp dù biểu diễn chuỗi có số chữ số thập phân khác nhau. Ví dụ `200000.0` và `200000.00` có thể được xem là cùng giá trị số ở SQL.
+Numeric values that are equal under database semantics can be merged even if string representations have different decimal places. For example, `200000.0` and `200000.00` may be treated as the same numeric value in SQL.
 
-Ở tầng Java, `BigDecimal.equals()` lại phân biệt scale trong nhiều tình huống. Vì vậy kết quả DISTINCT do database thực thi không nhất thiết tương ứng với việc đưa một List<BigDecimal> vào HashSet Java, vì hai tầng dùng quy tắc so sánh khác nhau.
+At the Java layer, `BigDecimal.equals()` distinguishes scale in many cases. Therefore, a database-executed DISTINCT result does not necessarily match putting a `List<BigDecimal>` into a Java `HashSet`, because the two layers use different equality rules.
 
-Đây là một ví dụ thực tế cho thấy **JPQL DISTINCT không tương đương Java equals() trên mọi kiểu scalar**.
+This is a practical example showing **JPQL DISTINCT is not equivalent to Java equals() on every scalar type**.
 
-### 14.2. DISTINCT trên kiểu phức tạp hoặc cột lớn
+### 14.2. DISTINCT on Complex Types or Large Columns
 
-Một số DBMS hạn chế `DISTINCT` trên kiểu dữ liệu lớn, JSON, LOB hoặc kiểu không có toán tử so sánh hỗ trợ. Nếu entity chứa các trường như `@Lob`, SQL DISTINCT trên toàn bộ projection của entity/fetch join có thể gây chi phí hoặc lỗi dialect.
+Some DBMSs restrict `DISTINCT` on large data types, JSON, LOBs, or types lacking comparison operators. If an entity has fields like `@Lob`, SQL DISTINCT over the full entity/fetch-join projection can cause overhead or dialect errors.
 
-Đừng mặc định `SELECT DISTINCT e` sẽ luôn là phép SQL DISTINCT rẻ trên mọi entity. Khi cần lọc identity, có thể cân nhắc query riêng lấy ID hoặc EXISTS, rồi tải entity theo ID.
+Do not assume `SELECT DISTINCT e` is always a cheap SQL DISTINCT across all entities. When identity filtering is needed, consider a separate query fetching IDs or EXISTS, and then loading entities by ID.
 
 ---
 
-## 15. DISTINCT có luôn chạy ở database không?
+## 15. Does DISTINCT Always Run in the Database?
 
-Không nên đưa ra một lời khẳng định tuyệt đối cho mọi provider/version.
+You should not make an absolute claim for all providers/versions.
 
-Theo JPQL, `DISTINCT` là **semantics của kết quả truy vấn**: loại những phần tử được coi là trùng theo loại result. Provider có thể sử dụng các chiến lược triển khai khác nhau, tùy cấu trúc query:
+According to JPQL, `DISTINCT` is **query result semantics**: eliminating elements considered duplicates according to the result type. Providers can use different implementation strategies depending on query structure:
 
-1. Sinh SQL `SELECT DISTINCT ...` để database loại hàng giống nhau.
-2. Tạo entity instances hoặc tái sử dụng managed entity qua identity map.
-3. Khử trùng root entity references trong result list khi một fetch join tạo nhiều hàng.
-4. Kết hợp các cơ chế trên.
+1. Generate SQL `SELECT DISTINCT ...` so the database removes identical rows.
+2. Construct entity instances or reuse managed entities via the identity map.
+3. Deduplicate root entity references in the result list when a fetch join produces multiple rows.
+4. Combine the above mechanisms.
 
-### 15.1. Scalar projection thường thuận lợi cho SQL DISTINCT
+### 15.1. Scalar Projections Usually Favor SQL DISTINCT
 
-Ví dụ:
+Example:
 
 ~~~jpql
 SELECT DISTINCT c.fullName
 FROM Customer c
 ~~~
 
-có thể chuyển thành SQL dạng:
+can translate into SQL shaped like:
 
 ~~~sql
 SELECT DISTINCT c.full_name
 FROM customers c;
 ~~~
 
-Database có thể loại các tên trùng trước khi trả dữ liệu. Nếu chỉ cần vài giá trị scalar, đây có thể là cách trực tiếp và hiệu quả.
+The database can remove duplicate names before returning data. If only a few scalar values are needed, this can be direct and efficient.
 
-### 15.2. Entity fetch join phức tạp hơn
+### 15.2. Entity Fetch Joins Are More Complex
 
-Ví dụ:
+Example:
 
 ~~~jpql
 SELECT DISTINCT o
@@ -1507,23 +1507,23 @@ FROM PurchaseOrder o
 LEFT JOIN FETCH o.lines
 ~~~
 
-SQL có thể chứa cột Order và cả OrderLine. Mỗi line khác nhau khiến hàng SQL khác nhau ngay cả khi cùng Order. Provider cần duy trì toàn bộ lines trong object graph nhưng kết quả root list không nên lặp theo yêu cầu distinct.
+The SQL can contain both Order and OrderLine columns. Each different line makes the SQL row distinct even for the same Order. The provider needs to retain all lines in the object graph while the root result list should not repeat per distinct semantics.
 
-Vì vậy **SQL DISTINCT không nhất thiết giảm số hàng join SQL** và **khử trùng entity results có thể xảy ra sau khi provider đọc nhiều hàng**.
+Therefore **SQL DISTINCT does not necessarily reduce SQL join row count** and **deduplicating entity results can happen after the provider reads multiple rows**.
 
-### 15.3. Hibernate 5 và passDistinctThrough
+### 15.3. Hibernate 5 and passDistinctThrough
 
-Một số phiên bản Hibernate 5 cung cấp hint provider-specific để biểu đạt ý định khử trùng JPA result mà không nhất thiết đẩy DISTINCT xuống SQL. Cách dùng, tên hint và sự hỗ trợ phụ thuộc Hibernate version.
+Some Hibernate 5 versions provided a provider-specific hint to express deduplicating JPA results without necessarily pushing DISTINCT down to SQL. Usage, hint name, and support depend on the Hibernate version.
 
-Hibernate 6 không hỗ trợ dùng lại nguyên cơ chế hint `passDistinctThrough` của Hibernate 5; không nên sao chép các đoạn code tối ưu cũ mà không đọc hướng dẫn migration của chính version.
+Hibernate 6 does not support reusing Hibernate 5's `passDistinctThrough` hint mechanism verbatim; do not copy legacy optimization snippets without reading the migration guide for your exact version.
 
-Bài học về kiến trúc: **cấu hình tối ưu SQL là chi tiết của provider, không phải quy tắc portable của JPQL**. Code nghiệp vụ phải đúng về tập kết quả trước, rồi mới tối ưu dựa trên SQL log và phép đo.
+Architectural lesson: **SQL optimization configuration is a provider detail, not a portable JPQL rule**. Business code must be correct on result sets first, and only then tuned based on SQL logs and measurements.
 
-### 15.4. Không suy từ SQL log ra số object Java
+### 15.4. Do Not Infer Java Object Counts from SQL Logs
 
-SQL log có thể hiển thị năm hàng được trả từ JOIN, nhưng Hibernate có thể tạo hoặc tái sử dụng chỉ vài entity instance theo primary key. Ngược lại, một result list có thể chứa cùng reference nhiều lần trước khi được khử trùng.
+An SQL log may show five rows returned from a JOIN, yet Hibernate may create or reuse only a few entity instances by primary key. Conversely, a result list can contain the same reference multiple times before deduplication.
 
-Khi phân tích, quan sát đủ ba tầng:
+When analyzing, observe all three layers:
 
 ~~~text
 SQL result rows
@@ -1535,13 +1535,13 @@ Persistence context / entity materialization
 JPQL result list / projection
 ~~~
 
-Ba con số “hàng SQL”, “instance managed” và “phần tử List” không bắt buộc bằng nhau.
+The three counts—"SQL rows", "managed instances", and "List elements"—do not have to be equal.
 
 ---
 
-## 16. Phân biệt DISTINCT với khử trùng trong Java
+## 16. Distinguishing DISTINCT from Java-Side Deduplication
 
-Một developer đôi khi viết:
+A developer sometimes writes:
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1558,55 +1558,55 @@ List<PurchaseOrder> unique =
     orders.stream().distinct().toList();
 ~~~
 
-Cách này có thể loại phần tử Java trùng theo `equals()` của entity. Nhưng có những đánh đổi:
+This can remove duplicate Java elements per the entity's `equals()`. However, there are trade-offs:
 
-- Query có thể tải nhiều hàng dữ liệu không cần thiết.
-- `stream().distinct()` không thay đổi SQL đã chạy.
-- Equality của entity có thể được triển khai theo business key, ID hoặc object reference; nếu không đúng với identity mong muốn, kết quả Java có thể khác ý nghĩa JPQL.
-- Có thể phát sinh lazy load nếu `equals/hashCode` không được thiết kế tốt.
-- Nếu phân trang trước khi distinct ở Java, mỗi trang có thể thiếu phần tử mong đợi.
+- The query may load many unnecessary data rows.
+- `stream().distinct()` does not change the SQL executed.
+- Entity equality may be implemented by business key, ID, or object reference; if misaligned with desired identity, Java results can diverge from JPQL semantics.
+- Lazy loading can be triggered if `equals/hashCode` are poorly designed.
+- If paginating before Java-side distinct, each page may lack expected elements.
 
-Vì vậy, khi mục tiêu là **tập kết quả query phân biệt**, nên biểu đạt nó trong JPQL hoặc sửa cấu trúc query, không dựa vào một bước lọc Java như phương án mặc định.
+Therefore, when the goal is a **distinct query result set**, express it in JPQL or fix the query structure rather than relying on a Java filtering step by default.
 
-### 16.1. HashSet không phải thay thế mọi lúc
+### 16.1. HashSet Is Not Always a Substitute
 
 ~~~java
 Set<PurchaseOrder> unique = new HashSet<>(orders);
 ~~~
 
-Những vấn đề tương tự tồn tại:
+Similar issues exist:
 
-- Không bảo đảm thứ tự nếu dùng HashSet.
-- Dựa vào `equals/hashCode`.
-- Không giúp giảm dữ liệu truy xuất từ DB.
-- Có thể làm mất những phần tử bị coi là bằng nhau theo business-key equality dù primary key khác.
-- Với entity ID tự sinh, hashCode thay đổi theo vòng đời có thể làm Set hoạt động không như mong đợi.
+- Ordering is not guaranteed with HashSet.
+- Relies on `equals/hashCode`.
+- Does not reduce data fetched from DB.
+- Can drop items considered equal by business-key equality even with different primary keys.
+- With generated entity IDs, hashCode changing across lifecycle stages can make Sets behave unexpectedly.
 
-Không dùng `HashSet` như bằng chứng rằng JPQL DISTINCT đang đúng hay sai.
+Do not use `HashSet` as proof that JPQL DISTINCT is right or wrong.
 
-### 16.2. Khi nào lọc Java vẫn phù hợp?
+### 16.2. When Is Java Filtering Still Appropriate?
 
-Lọc Java có thể hợp lý khi:
+Java filtering can make sense when:
 
-- Tập dữ liệu đã rất nhỏ.
-- Các đối tượng không phải entity JPA và quy tắc uniqueness rõ ràng.
-- Cần loại trùng theo một quy tắc Java khác semantics SQL, chẳng hạn so sánh normalized business key đặc thù.
-- Dữ liệu đã tải để phục vụ công việc khác, không phát sinh truy vấn lớn thêm.
+- The dataset is already very small.
+- Objects are not JPA entities and uniqueness rules are clear.
+- Deduplication requires a Java rule different from SQL semantics, such as comparing specialized normalized business keys.
+- Data was already loaded for other work without incurring large extra queries.
 
-Nhưng hãy diễn đạt rõ lý do: đó là **post-processing**, không phải semantics DISTINCT của JPQL.
+Still, state the reason clearly: it is **post-processing**, not JPQL DISTINCT semantics.
 
 ---
 
-## 17. DISTINCT và nhiều JOIN collection
+## 17. DISTINCT and Multiple Collection JOINs
 
-Khi JOIN đồng thời hai collection, số hàng trung gian có thể tăng theo tích số phần tử.
+When joining two collections simultaneously, intermediate row counts can grow by the product of element counts.
 
-Giả sử một Order có:
+Suppose an Order has:
 
-- 4 OrderLine.
-- 3 PaymentAttempt.
+- 4 OrderLines.
+- 3 PaymentAttempts.
 
-Nếu query join cả hai collection:
+If a query joins both collections:
 
 ~~~jpql
 SELECT DISTINCT o
@@ -1615,23 +1615,23 @@ JOIN o.lines l
 JOIN o.paymentAttempts p
 ~~~
 
-một Order có thể đóng góp tới **4 × 3 = 12 hàng SQL** nếu dữ liệu và điều kiện join tương ứng.
+one Order can contribute up to **4 × 3 = 12 SQL rows** depending on data and join conditions.
 
-`DISTINCT o` giúp result list root không trùng nhưng **không làm mất chi phí 12 tổ hợp JOIN ở database**.
+`DISTINCT o` prevents duplicates in the root result list, but **does not eliminate the cost of 12 JOIN combinations in the database**.
 
-Với `JOIN FETCH` hai collection, còn có các hạn chế của provider và cách mapping `List`/bag. Ví dụ Hibernate có thể từ chối fetch đồng thời nhiều bag collection bằng lỗi `MultipleBagFetchException`. Đây là vấn đề riêng với mô hình fetch nhiều collection, không thể sửa bằng cách thêm DISTINCT.
+With `JOIN FETCH` on two collections, there are also provider and `List`/bag mapping limitations. For instance, Hibernate may reject simultaneous fetching of multiple bag collections with `MultipleBagFetchException`. This is a separate issue with multi-collection fetch models, not fixable by adding DISTINCT.
 
-Các hướng thiết kế:
+Design options:
 
-- Chỉ fetch một collection trong một query.
-- Tách query thành các bước, để persistence context ghép entity theo identity.
-- Dùng batch fetching/subselect fetching nếu thích hợp.
-- Dùng DTO projection cho báo cáo cần các aggregate thay vì graph đầy đủ.
-- Tránh đưa tất cả association vào một SQL JOIN chỉ vì muốn “một lần truy vấn”.
+- Fetch only one collection per query.
+- Split queries into steps, letting the persistence context assemble entities by identity.
+- Use batch fetching/subselect fetching when appropriate.
+- Use DTO projections for reports needing aggregates instead of full graphs.
+- Avoid cramming every association into one SQL JOIN just for "a single query".
 
-### 17.1. COUNT sau multiple JOIN có thể bị nhân số
+### 17.1. COUNT After Multiple JOINs Can Be Multiplied
 
-Nếu muốn đếm line và payment attempts của mỗi Order, câu:
+If you want to count lines and payment attempts per Order, the query:
 
 ~~~jpql
 SELECT o.id, COUNT(l), COUNT(p)
@@ -1641,17 +1641,17 @@ JOIN o.paymentAttempts p
 GROUP BY o.id
 ~~~
 
-có thể đếm mỗi line nhiều lần do tích Cartesian của hai collection. Trong một số trường hợp phải dùng `COUNT(DISTINCT l.id)` và `COUNT(DISTINCT p.id)`, hoặc query riêng, tùy mục tiêu, tính portable và cardinality.
+can count each line multiple times due to the Cartesian product of the two collections. In some cases you must use `COUNT(DISTINCT l.id)` and `COUNT(DISTINCT p.id)`, or separate queries, depending on goals, portability, and cardinality.
 
-Đây là ví dụ mà DISTINCT bên trong aggregate giúp giải quyết **nhân hàng khi đếm**, chứ `SELECT DISTINCT` ở ngoài không thay được.
+This is a case where DISTINCT inside an aggregate solves **row multiplication when counting**, whereas an outer `SELECT DISTINCT` cannot replace it.
 
 ---
 
-## 18. DISTINCT và các toán tử EXISTS, IN
+## 18. DISTINCT vs EXISTS and IN Operators
 
-Một quy tắc thiết kế quan trọng: **chỉ JOIN khi cần dùng giá trị của đối tượng liên quan trong kết quả hoặc điều kiện thật sự cần join**. Nếu chỉ cần biết một liên kết tồn tại, `EXISTS` thường diễn đạt tốt hơn.
+An important design rule: **only JOIN when you need values from the related object in the results or when a condition truly requires a join**. If you only need to know whether a link exists, `EXISTS` usually expresses it better.
 
-### 18.1. Dùng JOIN + DISTINCT
+### 18.1. Using JOIN + DISTINCT
 
 ~~~jpql
 SELECT DISTINCT c
@@ -1660,9 +1660,9 @@ JOIN c.orders o
 WHERE o.status = :paid
 ~~~
 
-Mục tiêu: tìm các Customer có ít nhất một Order PAID. Nếu Customer có nhiều Order PAID, JOIN nhân hàng rồi DISTINCT khử trùng root Customer.
+Goal: find Customers with at least one PAID Order. If a Customer has multiple PAID Orders, JOIN multiplies rows and DISTINCT deduplicates root Customers.
 
-### 18.2. Dùng EXISTS
+### 18.2. Using EXISTS
 
 ~~~jpql
 SELECT c
@@ -1675,7 +1675,7 @@ WHERE EXISTS (
 )
 ~~~
 
-Mỗi Customer outer row chỉ được trả một lần, vì câu hỏi là “có tồn tại Order PAID hay không”.
+Each outer Customer row is returned only once, because the question is "does a PAID Order exist?".
 
 Java:
 
@@ -1698,11 +1698,11 @@ List<Customer> customers = em.createQuery(
     .getResultList();
 ~~~
 
-Không cần DISTINCT nếu outer query chỉ đi từ Customer và không có join khác nhân hàng.
+No DISTINCT is needed if the outer query starts only from Customer and has no other row-multiplying joins.
 
-### 18.3. Dùng IN-subquery
+### 18.3. Using IN-Subquery
 
-Một lựa chọn khác:
+Another option:
 
 ~~~jpql
 SELECT c
@@ -1714,40 +1714,40 @@ WHERE c.id IN (
 )
 ~~~
 
-Truy vấn ngoài vẫn chọn mỗi Customer entity một lần từ bảng Customer. DB optimizer có thể tối ưu các kiểu semi-join/EXISTS/IN khác nhau tùy index và dữ liệu.
+The outer query still selects each Customer entity once from the Customer table. The DB optimizer can optimize semi-join/EXISTS/IN forms differently depending on indexes and data.
 
-**Đừng coi EXISTS luôn nhanh hơn JOIN DISTINCT.** Dùng nó vì nó biểu đạt ngữ nghĩa tồn tại rõ ràng, rồi đo plan nếu cần tối ưu.
+**Do not assume EXISTS is always faster than JOIN DISTINCT.** Choose it because it expresses existence semantics clearly, then measure plans if tuning is needed.
 
 ---
 
-## 19. DISTINCT và hiệu năng: phải đo đúng thứ cần tối ưu
+## 19. DISTINCT and Performance: Measure What Needs Optimization
 
-Một truy vấn có `DISTINCT` có thể tiết kiệm dữ liệu trả về, hoặc có thể làm database thêm bước sort/hash tốn kém. Kết quả phụ thuộc vào:
+A query with `DISTINCT` can save returned data, or add an expensive sort/hash step in the database. The outcome depends on:
 
-- Kích thước dữ liệu và số giá trị phân biệt.
-- Index, collation và kiểu dữ liệu được chọn.
-- Có JOIN to-many hay không.
-- Có GROUP BY, ORDER BY, pagination hay không.
-- SQL generated từ JPQL và provider.
-- Độ rộng hàng, số lượng cột trong SELECT.
-- Thống kê optimizer, bộ nhớ sort/hash và disk spill.
-- Bộ nhớ của persistence context khi materialize nhiều entity.
+- Data size and number of distinct values.
+- Indexes, collation, and selected data types.
+- Whether to-many JOINs are involved.
+- Whether GROUP BY, ORDER BY, or pagination is present.
+- Generated SQL from JPQL and provider.
+- Row width and number of columns in SELECT.
+- Optimizer statistics, sort/hash memory, and disk spill.
+- Persistence context memory when materializing many entities.
 
-### 19.1. Một bảng tình huống
+### 19.1. Scenario Table
 
-| Query | DISTINCT thường giúp gì? | Điều cần cảnh giác |
+| Query | What does DISTINCT usually help with? | What to watch out for |
 |---|---|---|
-| `SELECT DISTINCT c.fullName FROM Customer c` | Chỉ trả các tên phân biệt | Hai khách trùng tên bị gộp |
-| `SELECT DISTINCT c FROM Customer c JOIN c.orders o` | Không trả trùng root Customer theo identity | JOIN vẫn có thể tạo nhiều hàng SQL |
-| `SELECT DISTINCT o.id, o.status FROM PurchaseOrder o` | Có thể dư thừa vì ID đã unique | DISTINCT có thể tạo thao tác SQL không cần thiết |
-| `SELECT DISTINCT o FROM PurchaseOrder o LEFT JOIN FETCH o.lines` | Định nghĩa kết quả root phân biệt; hành vi auto-dedup tùy Hibernate version | SQL DISTINCT có thể không giảm số hàng fetch, pagination nguy hiểm |
-| `SELECT DISTINCT o.status, o.totalAmount` | Gộp cặp giá trị trùng | Không phải mỗi status một hàng |
-| `COUNT(DISTINCT o.id)` sau JOIN collection | Đếm Order identity thực sự | Có thể phát sinh chi phí aggregate/unique |
-| EXISTS lọc Order theo line | Tránh nhân root rows ở outer query | Cần index/filter tốt và plan phù hợp |
+| `SELECT DISTINCT c.fullName FROM Customer c` | Returns only distinct names | Two customers sharing a name are merged |
+| `SELECT DISTINCT c FROM Customer c JOIN c.orders o` | Avoids duplicate root Customers by identity | JOIN can still produce many SQL rows |
+| `SELECT DISTINCT o.id, o.status FROM PurchaseOrder o` | Often redundant because ID is unique | DISTINCT may add unnecessary SQL work |
+| `SELECT DISTINCT o FROM PurchaseOrder o LEFT JOIN FETCH o.lines` | Defines distinct root results; auto-dedup depends on Hibernate version | SQL DISTINCT may not reduce fetched rows; pagination is risky |
+| `SELECT DISTINCT o.status, o.totalAmount` | Collapses duplicate value pairs | Not one row per status |
+| `COUNT(DISTINCT o.id)` after collection JOIN | Counts true Order identities | Can incur aggregate/unique cost |
+| EXISTS filtering Order by line | Avoids multiplying root rows in outer query | Needs good indexes/filters and plan |
 
-### 19.2. Quan sát SQL
+### 19.2. Observing SQL
 
-Trong ứng dụng Hibernate, có thể bật logger phù hợp cho SQL:
+In Hibernate applications, appropriate SQL loggers can be enabled:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
@@ -1755,63 +1755,63 @@ spring.jpa.show-sql=false
 spring.jpa.properties.hibernate.generate_statistics=true
 ~~~
 
-Ví dụ trên phù hợp với ứng dụng Spring Boot có Hibernate và cần điều chỉnh theo phiên bản. SQL logger cho biết câu lệnh được sinh; thống kê và DB execution plan giúp hiểu số statement/hàng/chi phí.
+The above fits Spring Boot applications using Hibernate and should be adjusted per version. SQL loggers show generated statements; statistics and DB execution plans reveal statement/row counts and costs.
 
-Không bật bind-parameter TRACE trong production mà không kiểm soát vì log có thể chứa dữ liệu nhạy cảm.
+Do not enable bind-parameter TRACE logging in production without controls because logs may contain sensitive data.
 
-### 19.3. Cần xem gì ở query plan?
+### 19.3. What to Look For in a Query Plan?
 
-Đối với PostgreSQL hoặc DBMS có công cụ tương tự, kiểm tra:
+For PostgreSQL or DBMSs with similar tools, check:
 
 - Join method: nested loop, hash join, merge join.
-- Số hàng estimated và actual ở từng bước.
-- Sort / HashAggregate / Unique cho DISTINCT.
-- Có sử dụng index cho join/filter không.
-- Memory/disk spill và thời gian thực thi.
-- Lượng dữ liệu từ DB tới ứng dụng.
-- Số root entity trong List và số collection element thực sự cần.
+- Estimated vs actual row counts at each step.
+- Sort / HashAggregate / Unique nodes for DISTINCT.
+- Whether indexes are used for joins/filters.
+- Memory/disk spill and execution time.
+- Data volume transferred from DB to application.
+- Root entity count in List vs collection elements actually needed.
 
-Nếu SELECT DISTINCT chỉ trả 10 Order nhưng SQL phải duyệt 10 triệu tổ hợp join, vấn đề không được giải quyết chỉ bằng việc kết quả Java ngắn.
+If SELECT DISTINCT returns only 10 Orders but SQL scans 10 million join combinations, the problem is not solved merely by a short Java result.
 
-### 19.4. Không dùng DISTINCT như công cụ sửa N+1
+### 19.4. Do Not Use DISTINCT as a Tool to Fix N+1
 
-N+1 xảy ra khi ứng dụng tải nhiều entity rồi truy cập association lazy khiến nhiều SQL phát sinh. Thêm DISTINCT vào query root:
+N+1 occurs when an application loads multiple entities and then accesses lazy associations, triggering many SQL statements. Adding DISTINCT to the root query:
 
 ~~~jpql
 SELECT DISTINCT o
 FROM PurchaseOrder o
 ~~~
 
-không tự tải `o.customer` hoặc `o.lines` theo fetch plan mong muốn. Nó chỉ thay semantics loại kết quả trùng.
+does not automatically load `o.customer` or `o.lines` under a desired fetch plan. It only alters duplicate-elimination semantics.
 
-Muốn xử lý N+1, cần thiết kế JOIN FETCH (có kiểm soát), entity graph, batch fetch hoặc DTO projection. DISTINCT có thể là một phần của query fetch nhưng không phải lời giải thay thế fetch planning.
+To address N+1, design controlled JOIN FETCH, entity graphs, batch fetching, or DTO projections. DISTINCT may be part of a fetch query, not a substitute for fetch planning.
 
 ---
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-### Lỗi 1: Nghĩ DISTINCT tên đồng nghĩa DISTINCT khách hàng
+### Mistake 1: Thinking DISTINCT Names Equals DISTINCT Customers
 
 ~~~jpql
 SELECT DISTINCT c.fullName FROM Customer c
 ~~~
 
-Nếu hai Customer cùng tên An, kết quả chỉ có một An. Muốn các entity khác nhau, chọn `DISTINCT c`; muốn DTO riêng từng khách, chọn ID kèm tên.
+If two Customers share the name An, the result contains only one An. To get distinct entities, select `DISTINCT c`; for distinct customer DTOs, include ID with name.
 
-### Lỗi 2: Nghĩ persistence context tự loại phần tử lặp trong List
+### Mistake 2: Thinking the Persistence Context Automatically Deduplicates List Elements
 
-Identity map giữ một managed instance theo PK, nhưng một List có thể chứa cùng reference nhiều lần. Hành vi auto-dedup của Hibernate tùy loại query/version; cần hiểu quy tắc của chính truy vấn.
+The identity map keeps one managed instance per PK, yet a List can contain the same reference multiple times. Hibernate's auto-dedup behavior depends on query type/version; understand your specific query's rules.
 
-### Lỗi 3: Thêm DISTINCT cho query từ một bảng có PK unique rồi tin rằng tốt hơn
+### Mistake 3: Adding DISTINCT to a Single-Table PK Query Believing It Is Better
 
 ~~~jpql
 SELECT DISTINCT o
 FROM PurchaseOrder o
 ~~~
 
-Nếu không có JOIN gây nhân hàng và không có lý do khác, DISTINCT có thể không thêm giá trị chức năng, nhưng có thể thêm chi phí SQL.
+Without a row-multiplying JOIN or other reason, DISTINCT may add no functional value while adding SQL cost.
 
-### Lỗi 4: Trộn entity và scalar rồi mong mỗi entity một hàng
+### Mistake 4: Mixing Entity and Scalar While Expecting One Row per Entity
 
 ~~~jpql
 SELECT DISTINCT o, l.productCode
@@ -1819,92 +1819,92 @@ FROM PurchaseOrder o
 JOIN o.lines l
 ~~~
 
-Một Order có nhiều productCode khác nhau sẽ xuất hiện trong nhiều tuple. Muốn mỗi Order một hàng, chỉ chọn entity root hoặc viết aggregate/DTO theo đúng nhóm.
+An Order with multiple distinct productCodes appears in multiple tuples. To get one row per Order, select only the root entity or write an aggregate/DTO by group.
 
-### Lỗi 5: Dùng DISTINCT để lấy “record mới nhất từng nhóm”
+### Mistake 5: Using DISTINCT to Get "The Latest Record per Group"
 
-`SELECT DISTINCT c FROM ... ORDER BY o.createdAt DESC` không xác định Order mới nhất của mỗi Customer. Cần query theo MAX hoặc cơ chế top-per-group có tie-breaker rõ ràng.
+`SELECT DISTINCT c FROM ... ORDER BY o.createdAt DESC` does not identify each Customer's latest Order. You need a query using MAX or a top-per-group mechanism with a clear tie-breaker.
 
-### Lỗi 6: Dùng DISTINCT với JOIN FETCH rồi nghĩ pagination sẽ đúng và nhanh
+### Mistake 6: Using DISTINCT with JOIN FETCH and Thinking Pagination Will Be Accurate and Fast
 
-Collection fetch join có thể tạo nhiều hàng cho một root; limit/offset ở SQL có thể làm trang/collection không chính xác. Provider có thể phân trang trong memory. Dùng hai bước ID-then-fetch hoặc DTO projection.
+Collection fetch joins can produce multiple rows per root; SQL limit/offset can make pages/collections inaccurate. Providers may paginate in memory. Use two-step ID-then-fetch or DTO projection.
 
-### Lỗi 7: Dùng COUNT(o) sau join rồi gọi đó là số entity
+### Mistake 7: Using COUNT(o) After Join and Calling It Entity Count
 
-Một Order có ba lines đóng góp ba hàng join. Dùng `COUNT(DISTINCT o.id)` khi mục tiêu là số Order duy nhất, hoặc `EXISTS` để tránh nhân hàng.
+An Order with three lines contributes three join rows. Use `COUNT(DISTINCT o.id)` when targeting unique Orders, or `EXISTS` to avoid row multiplication.
 
-### Lỗi 8: Cho rằng COUNT DISTINCT đếm null như SELECT DISTINCT
+### Mistake 8: Assuming COUNT DISTINCT Counts Nulls Like SELECT DISTINCT
 
-`SELECT DISTINCT nullableValue` có thể trả null một lần, trong khi `COUNT(DISTINCT nullableValue)` không đếm null.
+`SELECT DISTINCT nullableValue` can return null once, whereas `COUNT(DISTINCT nullableValue)` does not count null.
 
-### Lỗi 9: Cho rằng DISTINCT là unique constraint
+### Mistake 9: Treating DISTINCT as a Unique Constraint
 
-SELECT DISTINCT chỉ làm kết quả truy vấn khác đi. Nó không cấm trùng lặp trong database hay ngăn transaction song song ghi dữ liệu trùng. Cần database constraints.
+SELECT DISTINCT only changes query results. It neither forbids duplicates in the database nor stops concurrent transactions from writing duplicates. Database constraints are required.
 
-### Lỗi 10: Khử trùng bằng HashSet trên entity không có equality phù hợp
+### Mistake 10: Deduplicating with HashSet on Entities Without Suitable Equality
 
-Entity có equality theo business key hoặc ID tự sinh có thể gây tập Java khác semantics entity identity mong muốn. Ngoài ra, dữ liệu trùng đã được tải từ DB trước khi lọc.
+Entities with equality based on business keys or generated IDs can produce Java sets differing from desired entity-identity semantics. Furthermore, duplicate data was already loaded from the DB before filtering.
 
-### Lỗi 11: Copy cấu hình passDistinctThrough từ Hibernate 5 sang Hibernate 6
+### Mistake 11: Copying passDistinctThrough Settings from Hibernate 5 to Hibernate 6
 
-Các hint tối ưu này là provider-specific và đã thay đổi. Cần phân biệt JPQL semantics với đường đi SQL của version đang dùng.
+Such optimization hints are provider-specific and have changed. Separate JPQL semantics from the SQL execution path of your version.
 
-### Lỗi 12: Không chú ý collation và BigDecimal scale
+### Mistake 12: Ignoring Collation and BigDecimal Scale
 
-DISTINCT ở database có thể coi hai chuỗi theo collation hoặc hai số DECIMAL là tương đương trong khi Java `String.equals()/BigDecimal.equals()` có quy tắc khác.
+Database DISTINCT may treat two strings by collation or two DECIMAL numbers as equivalent while Java `String.equals()/BigDecimal.equals()` follow different rules.
 
-### Lỗi 13: Dùng JOIN FETCH nhiều collection và kỳ vọng DISTINCT giải quyết mọi vấn đề
+### Mistake 13: Using JOIN FETCH on Multiple Collections Expecting DISTINCT to Solve Everything
 
-JOIN nhiều collection có thể tạo sản phẩm số hàng lớn, thậm chí Hibernate từ chối multiple bags. DISTINCT root không xóa chi phí nhân hàng hoặc làm fetch plan trở nên hợp lý.
+Joining multiple collections can produce huge row-count products, and Hibernate even rejects multiple bags. Root DISTINCT neither removes row-multiplication costs nor makes the fetch plan reasonable.
 
-### Lỗi 14: SELECT DISTINCT status nhưng ORDER BY field bất kỳ không thuộc projection
+### Mistake 14: SELECT DISTINCT status While ORDER BY an Arbitrary Field Outside Projection
 
-Một nhóm status có nhiều createdAt khác nhau; thứ tự không xác định rõ. Một số DBMS từ chối SQL. Dùng aggregate `MAX(createdAt)`/GROUP BY nếu cần thời gian đại diện.
+A status group has many different createdAt values; ordering is indeterminate. Some DBMSs reject the SQL. Use `MAX(createdAt)`/GROUP BY if a representative timestamp is needed.
 
-### Lỗi 15: Dùng DISTINCT để che dữ liệu JOIN sai
+### Mistake 15: Using DISTINCT to Mask Bad JOIN Data
 
-Nếu JOIN không đúng association hoặc điều kiện FK, nó có thể tạo số hàng sai rất lớn. DISTINCT có thể làm result cuối trông “đúng” nhưng che lỗi cấu trúc truy vấn. Cần hiểu cardinality, join path và condition trước.
+If a JOIN uses the wrong association or FK condition, it can generate vastly incorrect row counts. DISTINCT can make the final result look "right" while hiding structural query bugs. Understand cardinality, join paths, and conditions first.
 
 ---
 
-## 21. Quy trình lựa chọn DISTINCT theo mục tiêu
+## 21. Process for Choosing DISTINCT by Goal
 
-Thay vì thêm `DISTINCT` vì thấy danh sách dài, hãy trả lời lần lượt:
+Instead of adding `DISTINCT` upon seeing a long list, answer in order:
 
-1. **Mỗi hàng kết quả đại diện cho cái gì?** Entity, giá trị scalar, tuple, DTO hay nhóm aggregate?
-2. **Nguồn trùng nằm ở đâu?** Dữ liệu có giá trị lặp, JOIN to-many, hay query đang chọn nhiều cột với cardinality lớn?
-3. **Tiêu chí unique thật sự là gì?** Primary key entity, tên, status, cặp thuộc tính, hay một business key?
-4. **Có cần giá trị của phía many trong SELECT không?** Nếu không, dùng `EXISTS` hoặc chọn chỉ root có thể tốt hơn.
-5. **Có dùng JOIN FETCH collection không?** Xem provider/version và chiến lược phân trang.
-6. **Có cần COUNT tổng trang?** `COUNT(DISTINCT id)` hoặc `EXISTS` có thể tương ứng hơn `COUNT(root)` sau JOIN.
-7. **Có yêu cầu ORDER BY ổn định?** Đừng sắp xếp theo field không có một giá trị rõ cho một hàng đã distinct.
-8. **Có cần DTO hay entity managed?** DTO cho read model, entity cho use case chỉnh sửa.
-9. **Có cần tối ưu hiệu năng?** Xem SQL, execution plan, số hàng trung gian và số round-trip.
-10. **Có phải dữ liệu trùng là lỗi domain?** Nếu có, thiết kế unique constraint chứ không chỉ SELECT DISTINCT.
+1. **What does each result row represent?** Entity, scalar value, tuple, DTO, or aggregate group?
+2. **Where do duplicates come from?** Repeated data values, to-many JOINs, or selecting many columns with high cardinality?
+3. **What is the true uniqueness criterion?** Entity primary key, name, status, attribute pair, or a business key?
+4. **Are values from the many side needed in SELECT?** If not, `EXISTS` or selecting only the root may be better.
+5. **Is a collection JOIN FETCH used?** Check provider/version and pagination strategy.
+6. **Is a total-page COUNT needed?** `COUNT(DISTINCT id)` or `EXISTS` may match better than `COUNT(root)` after JOIN.
+7. **Is stable ORDER BY required?** Do not sort by a field lacking a single well-defined value per distinct row.
+8. **Is a DTO or managed entity needed?** DTO for read models, entity for update use cases.
+9. **Is performance optimization needed?** Inspect SQL, execution plans, intermediate rows, and round-trips.
+10. **Is duplicate data a domain bug?** If yes, design unique constraints rather than just SELECT DISTINCT.
 
-### 21.1. Bảng quyết định nhanh
+### 21.1. Quick Decision Table
 
-| Nhu cầu | Cách viết nên cân nhắc |
+| Need | Expression to Consider |
 |---|---|
-| Mọi Customer có Order PAID, không trùng Customer | `SELECT DISTINCT c ... JOIN c.orders o ...` hoặc `SELECT c WHERE EXISTS (...)` |
-| Danh sách tên Customer phân biệt | `SELECT DISTINCT c.fullName` |
-| Danh sách Customer phân biệt theo PK | `SELECT DISTINCT c` hoặc `SELECT c` nếu query không nhân hàng |
-| Mỗi Order một hàng khi JOIN lines để lọc | `SELECT DISTINCT o` hoặc `EXISTS` |
-| Một hàng cho mỗi `(status, amount)` | `SELECT DISTINCT o.status, o.totalAmount` |
-| Một hàng cho mỗi status với tổng tiền | `GROUP BY o.status` + `SUM(o.totalAmount)` |
-| Đếm Order có lines sau JOIN | `COUNT(DISTINCT o.id)` |
-| Trang Order 20 phần tử có đầy đủ lines | Phân trang ID trước, fetch lines ở query sau |
-| Trang chỉ có ID, tên khách, số tiền | DTO projection, không JOIN FETCH collection |
-| Xử lý hai Customer trùng email trong DB | Ràng buộc UNIQUE, data migration; không dùng DISTINCT để che |
-| Tải Order và lines với Hibernate 6 | Hiểu auto-dedup root fetch-join, kiểm tra version/SQL; không thêm DISTINCT như nghi thức bắt buộc |
+| Every Customer with a PAID Order, no duplicate Customers | `SELECT DISTINCT c ... JOIN c.orders o ...` or `SELECT c WHERE EXISTS (...)` |
+| List of distinct Customer names | `SELECT DISTINCT c.fullName` |
+| List of Customers distinct by PK | `SELECT DISTINCT c` or `SELECT c` if query doesn't multiply rows |
+| One row per Order when joining lines to filter | `SELECT DISTINCT o` or `EXISTS` |
+| One row per `(status, amount)` | `SELECT DISTINCT o.status, o.totalAmount` |
+| One row per status with total amount | `GROUP BY o.status` + `SUM(o.totalAmount)` |
+| Count Orders having lines after JOIN | `COUNT(DISTINCT o.id)` |
+| Page of 20 Orders with complete lines | Paginate IDs first, fetch lines in subsequent query |
+| Page with only ID, customer name, amount | DTO projection, no collection JOIN FETCH |
+| Handle two Customers with duplicate email in DB | UNIQUE constraint, data migration; do not mask with DISTINCT |
+| Load Orders and lines in Hibernate 6 | Understand fetch-join root auto-dedup, check version/SQL; do not add DISTINCT by ritual |
 
 ---
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-### Bài tập 1 — Hai khách hàng cùng tên
+### Exercise 1 — Two Customers with the Same Name
 
-Dữ liệu:
+Data:
 
 ~~~text
 Customer(id=1, name=An)
@@ -1912,13 +1912,13 @@ Customer(id=2, name=An)
 Customer(id=3, name=Bình)
 ~~~
 
-Hỏi: `SELECT DISTINCT c FROM Customer c` trả bao nhiêu entity? `SELECT DISTINCT c.fullName FROM Customer c` trả bao nhiêu giá trị? Vì sao khác nhau?
+Question: How many entities does `SELECT DISTINCT c FROM Customer c` return? How many values does `SELECT DISTINCT c.fullName FROM Customer c` return? Why do they differ?
 
-**Gợi ý:** entity phân biệt theo identity, scalar phân biệt theo giá trị tên.
+**Hint:** entities are distinguished by identity; scalars are distinguished by name value.
 
-### Bài tập 2 — Order có hai dòng
+### Exercise 2 — Order with Two Lines
 
-Order 101 có Line 501 và 502. Query:
+Order 101 has Lines 501 and 502. Query:
 
 ~~~jpql
 SELECT o
@@ -1926,11 +1926,11 @@ FROM PurchaseOrder o JOIN o.lines l
 WHERE o.id = 101
 ~~~
 
-Về quan hệ, JOIN tạo bao nhiêu hàng? `SELECT DISTINCT o` nên biểu diễn bao nhiêu Order identity? Vì sao cùng entity instance có thể xuất hiện nhiều lần trong một List khi không khử trùng theo semantics truy vấn?
+Relationally, how many rows does JOIN create? How many Order identities should `SELECT DISTINCT o` represent? Why can the same entity instance appear multiple times in a List when not deduplicated by query semantics?
 
-### Bài tập 3 — DISTINCT nhiều biểu thức
+### Exercise 3 — DISTINCT Multiple Expressions
 
-Có:
+Given:
 
 ~~~text
 (NEW, 120000)
@@ -1939,44 +1939,44 @@ Có:
 (PAID, 180000)
 ~~~
 
-Query `SELECT DISTINCT o.status, o.totalAmount` giữ bao nhiêu tuple? Nếu thêm `o.id` vào SELECT thì điều gì thay đổi?
+How many tuples does `SELECT DISTINCT o.status, o.totalAmount` retain? What changes if `o.id` is added to SELECT?
 
-### Bài tập 4 — COUNT khác COUNT DISTINCT
+### Exercise 4 — COUNT vs COUNT DISTINCT
 
-Trong một JOIN Order–Line, Order 101 có 2 line, Order 102 có 1 line, Order 103 không có line.
+In an Order–Line JOIN, Order 101 has 2 lines, Order 102 has 1 line, Order 103 has no lines.
 
-Hãy tính:
+Evaluate:
 
 ~~~jpql
 SELECT COUNT(o) FROM PurchaseOrder o JOIN o.lines l
 ~~~
 
-và:
+and:
 
 ~~~jpql
 SELECT COUNT(DISTINCT o.id)
 FROM PurchaseOrder o JOIN o.lines l
 ~~~
 
-**Gợi ý:** 3 hàng JOIN nhưng 2 Order identity.
+**Hint:** 3 JOIN rows but 2 Order identities.
 
-### Bài tập 5 — NULL
+### Exercise 5 — NULL
 
-Giả sử một thuộc tính nullable có giá trị:
+Suppose a nullable attribute has values:
 
 ~~~text
 null, null, A, B, A
 ~~~
 
-So sánh kết quả `SELECT DISTINCT value` và `COUNT(DISTINCT value)`. Vì sao số lượng phần tử trong danh sách không nhất thiết bằng count distinct?
+Compare the results of `SELECT DISTINCT value` and `COUNT(DISTINCT value)`. Why doesn't the list element count necessarily equal count distinct?
 
-### Bài tập 6 — DTO projection
+### Exercise 6 — DTO Projection
 
-Thiết kế DTO chứa `orderId`, `status` và `totalAmount`. Viết `SELECT DISTINCT NEW ...` để tránh trùng các hàng khi JOIN collection. Vì sao cần có `orderId` nếu muốn giữ hai Order khác ID nhưng giống status và amount?
+Design a DTO containing `orderId`, `status`, and `totalAmount`. Write `SELECT DISTINCT NEW ...` to avoid duplicate rows when joining collections. Why is `orderId` needed to keep two Orders with different IDs but identical status and amount?
 
-### Bài tập 7 — EXISTS thay JOIN DISTINCT
+### Exercise 7 — EXISTS Instead of JOIN DISTINCT
 
-Viết lại:
+Rewrite:
 
 ~~~jpql
 SELECT DISTINCT c
@@ -1985,53 +1985,53 @@ JOIN c.orders o
 WHERE o.status = :paid
 ~~~
 
-thành truy vấn dùng `EXISTS` với ý nghĩa “có ít nhất một Order PAID”. Giải thích vì sao outer query không bị nhân hàng bởi số Order.
+into a query using `EXISTS` meaning "has at least one PAID Order". Explain why the outer query is not row-multiplied by Order counts.
 
-### Bài tập 8 — JOIN FETCH và trang 20 Order
+### Exercise 8 — JOIN FETCH and a Page of 20 Orders
 
-Một Order có 10 lines. Vì sao `JOIN FETCH o.lines` kết hợp `setMaxResults(20)` có thể khó phân trang đúng/nhanh? Đề xuất quy trình hai bước ID-then-fetch và cách khôi phục thứ tự Order.
+An Order has 10 lines. Why is `JOIN FETCH o.lines` combined with `setMaxResults(20)` hard to paginate accurately/fast? Propose a two-step ID-then-fetch workflow and how to restore Order ordering.
 
-### Bài tập 9 — Hóa đơn mới nhất theo trạng thái
+### Exercise 9 — Latest Invoice per Status
 
-Bạn cần mỗi status một hàng gồm thời điểm Order mới nhất. Vì sao `SELECT DISTINCT status ORDER BY createdAt DESC` chưa diễn đạt đúng? Viết query `GROUP BY status` và `MAX(createdAt)`.
+You need one row per status containing the latest Order timestamp. Why does `SELECT DISTINCT status ORDER BY createdAt DESC` not express this properly? Write a `GROUP BY status` and `MAX(createdAt)` query.
 
-### Bài tập 10 — Nhiều quan hệ to-many
+### Exercise 10 — Multiple To-Many Relationships
 
-Một Order có 4 lines và 3 payment attempts. JOIN cả hai có thể tạo bao nhiêu tổ hợp? Vì sao `SELECT DISTINCT o` vẫn có thể rất tốn kém? Nếu cần đếm riêng số line và payment, nên thay đổi biểu thức aggregate hoặc cấu trúc query thế nào?
+An Order has 4 lines and 3 payment attempts. How many combinations can joining both produce? Why can `SELECT DISTINCT o` still be very expensive? If separate line and payment counts are needed, how should aggregate expressions or query structure change?
 
-### Bài tập 11 — Mã sản phẩm
+### Exercise 11 — Product Codes
 
-Các OrderLine có productCode:
+OrderLines have productCodes:
 
 ~~~text
 BOOK-1, PEN-1, BOOK-1, BOOK-1
 ~~~
 
-Viết JPQL chọn các productCode phân biệt. Sau đó viết JPQL `COUNT(DISTINCT ...)` để biết có bao nhiêu mã khác nhau.
+Write JPQL selecting distinct productCodes. Then write JPQL `COUNT(DISTINCT ...)` to find how many distinct codes exist.
 
-### Bài tập 12 — Kiểm tra query plan
+### Exercise 12 — Inspecting Query Plans
 
-Một query `SELECT DISTINCT o LEFT JOIN FETCH o.lines` trả 100 Order nhưng database xử lý 50.000 hàng JOIN. Hãy mô tả những chỉ số cần quan sát và ba lựa chọn thiết kế giảm chi phí mà không phụ thuộc vào việc thêm DISTINCT nhiều lần.
+A `SELECT DISTINCT o LEFT JOIN FETCH o.lines` query returns 100 Orders, yet the database processes 50,000 JOIN rows. Describe which metrics to inspect and three design options to cut cost without relying on adding DISTINCT repeatedly.
 
 ---
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **`DISTINCT` loại trùng theo kết quả được chọn**, không phải cứ có DISTINCT là “một hàng cho mỗi entity trong FROM”.
-- **Entity-valued DISTINCT** hướng tới entity identity; hai entity khác PK không bị gộp dù giống các field khác.
-- **Scalar DISTINCT** hướng tới giá trị thuộc tính/biểu thức; hai Customer khác ID nhưng cùng tên có thể cho một chuỗi tên.
-- **Nhiều biểu thức DISTINCT** xét **cả tuple**. `DISTINCT status, totalAmount` không có nghĩa mỗi status một hàng.
-- **Persistence context identity map** chỉ đảm bảo một managed instance cho mỗi identity trong context, không tự định nghĩa số phần tử của result list.
-- **JOIN to-many** nhân số hàng trung gian. `SELECT DISTINCT root` có thể giúp loại root duplicate, nhưng không xóa toàn bộ chi phí JOIN.
-- **`COUNT(DISTINCT id)`** dùng để đếm entity phân biệt sau JOIN khi `COUNT(root)` có thể đếm nhiều hàng cho một root.
-- **COUNT DISTINCT bỏ qua NULL**, trong khi SELECT DISTINCT có thể trả một giá trị null duy nhất.
-- **DTO projection** cũng có thể dùng DISTINCT; việc loại trùng không được hiểu đơn giản là HashSet của DTO.
-- **`GROUP BY`** phù hợp khi cần một hàng mỗi nhóm với aggregate; DISTINCT không tự chọn “bản ghi đại diện mới nhất” của nhóm.
-- **Hibernate 5 và 6 có khác biệt** về duplicate root results của collection fetch join và các hint kiểm soát SQL DISTINCT.
-- **JOIN FETCH collection + pagination** là tình huống đặc biệt cần thiết kế hai bước hoặc DTO; DISTINCT không tự sửa được.
-- **EXISTS** thường diễn đạt tốt điều kiện “có ít nhất một đối tượng liên quan” và tránh nhân outer root rows.
-- **ORDER BY với DISTINCT** cần semantics rõ ràng; sắp xếp theo trường không nằm trong projection có thể không portable.
-- **DISTINCT không thay unique constraint**, không sửa N+1 và không phải công cụ tối ưu hiệu năng mặc định.
-- Muốn chọn đúng giữa `DISTINCT`, `GROUP BY`, `EXISTS`, fetch graph và DTO, phải xác định **đơn vị kết quả và tiêu chí duy nhất thực sự của use case**.
+- **`DISTINCT` deduplicates by selected result**, not "always one row per entity in FROM".
+- **Entity-valued DISTINCT** targets entity identity; two entities with different PKs are not merged even if other fields match.
+- **Scalar DISTINCT** targets attribute/expression values; two Customers with different IDs but identical names can yield one name string.
+- **Multi-expression DISTINCT** evaluates **the entire tuple**. `DISTINCT status, totalAmount` does not mean one row per status.
+- **Persistence context identity map** only guarantees one managed instance per identity inside the context, not the element count of a result list.
+- **To-many JOIN** multiplies intermediate rows. `SELECT DISTINCT root` can remove root duplicates, but does not erase full JOIN cost.
+- **`COUNT(DISTINCT id)`** counts distinct entities after JOIN when `COUNT(root)` would count multiple rows per root.
+- **COUNT DISTINCT ignores NULL**, whereas SELECT DISTINCT can return a single null value.
+- **DTO projections** can also use DISTINCT; deduplication must not be thought of simply as a HashSet of DTOs.
+- **`GROUP BY`** fits when needing one row per group with aggregates; DISTINCT does not automatically pick a group's "latest representative record".
+- **Hibernate 5 and 6 differ** on collection fetch-join root duplicate results and SQL DISTINCT control hints.
+- **Collection JOIN FETCH + pagination** is a special case requiring a two-step design or DTOs; DISTINCT does not fix it automatically.
+- **EXISTS** usually expresses "has at least one related object" well and avoids multiplying outer root rows.
+- **ORDER BY with DISTINCT** needs clear semantics; sorting by fields outside the projection may not be portable.
+- **DISTINCT does not replace unique constraints**, does not fix N+1, and is not a default performance tuning tool.
+- Choosing cleanly among `DISTINCT`, `GROUP BY`, `EXISTS`, fetch graphs, and DTOs requires identifying the **true result unit and uniqueness criterion of the use case**.
 
-**Kết luận:** Khi viết JPQL nâng cao, đừng thêm `DISTINCT` chỉ vì nhìn thấy dữ liệu lặp. Hãy hỏi đang muốn một entity phân biệt theo primary key, một giá trị scalar phân biệt, hay một tuple/DTO phân biệt theo toàn bộ biểu thức. Sau đó hiểu rõ cách JOIN nhân hàng, cách provider dựng entity từ SQL và giới hạn phân trang/fetch join. Một câu truy vấn đúng về semantics thường bắt đầu từ **mô hình dữ liệu và cardinality**, còn tối ưu DISTINCT cần dựa trên SQL, provider version và phép đo thực tế.
+**Conclusion:** When writing advanced JPQL, do not add `DISTINCT` simply because you see repeated data. Ask whether you want an entity distinct by primary key, a distinct scalar value, or a tuple/DTO distinct across all expressions. Then understand how JOINs multiply rows, how the provider constructs entities from SQL, and the limits of pagination/fetch joins. A semantically sound query starts from the **data model and cardinality**, while tuning DISTINCT relies on SQL, provider version, and real measurements.

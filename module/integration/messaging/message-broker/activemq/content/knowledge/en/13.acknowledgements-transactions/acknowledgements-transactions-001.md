@@ -1,34 +1,34 @@
-# AUTO_ACKNOWLEDGE và thời điểm xác nhận theo cách nhận thông điệp
+# AUTO_ACKNOWLEDGE and Acknowledgment Timing by Message Reception Method
 
-> **Chương:** Xác nhận và giao dịch  
-> **Phạm vi:** Apache ActiveMQ Classic và Apache ActiveMQ Artemis thông qua Java/JMS. Bài tập trung vào **thời điểm xác nhận tự động** khi consumer dùng phương thức nhận đồng bộ so với callback **MessageListener** bất đồng bộ; các hệ quả khi mã nghiệp vụ phát sinh lỗi và cách kiểm chứng bằng broker.
+> **Chapter:** Acknowledgments and Transactions  
+> **Scope:** Apache ActiveMQ Classic and Apache ActiveMQ Artemis via Java/JMS. This lesson focuses on **automatic acknowledgment timing** when a consumer uses synchronous reception versus an asynchronous **MessageListener** callback; the consequences when business code throws an error; and how to verify behavior with the broker.
 
-## 1. Câu hỏi thực sự của AUTO_ACKNOWLEDGE
+## 1. The Real Question Behind AUTO_ACKNOWLEDGE
 
-Giả sử một consumer đọc lệnh **ChargePayment** và gọi dịch vụ thanh toán. Khi nào broker được quyền coi message đã được consumer tiếp nhận xong?
+Suppose a consumer reads a **ChargePayment** command and calls a payment service. When is the broker allowed to consider the message successfully received by the consumer?
 
-Với chế độ **Session.AUTO_ACKNOWLEDGE** (hoặc **JMSContext.AUTO_ACKNOWLEDGE**), ứng dụng **không gọi message.acknowledge()** để xác nhận từng message. JMS provider quyết định mốc xác nhận theo **cách consumer nhận message**:
+With **Session.AUTO_ACKNOWLEDGE** (or **JMSContext.AUTO_ACKNOWLEDGE**) mode, the application **does not call message.acknowledge()** to acknowledge individual messages. The JMS provider determines the acknowledgment point based on **how the consumer receives the message**:
 
-| Cách nhận | Mốc xác nhận theo hợp đồng JMS | Hệ quả đối với phần xử lý nghiệp vụ |
+| Reception Method | Acknowledgment Point per JMS Contract | Consequence for Business Processing |
 |---|---|---|
-| **Đồng bộ:** MessageConsumer.receive(), receive(timeout), receiveNoWait() | Sau khi lần gọi **receive** trả về thành công một message cho ứng dụng | Mã xử lý **sau** receive chạy khi message về mặt JMS đã được xác nhận |
-| **Đồng bộ qua API đơn giản:** JMSConsumer.receive(), receiveBody(...) | Tương tự: sau khi lệnh nhận trả về thành công | Lỗi sau khi lấy body không tự hoàn tác việc nhận |
-| **Bất đồng bộ:** MessageListener.onMessage(message) do JMS provider gọi | Khi callback **onMessage** hoàn tất và **trả về thành công** | Công việc phải thực sự hoàn tất **trước khi callback trở về** nếu muốn gắn nó với mốc ack tự động |
+| **Synchronous:** MessageConsumer.receive(), receive(timeout), receiveNoWait() | After the **receive** call successfully returns a message to the application | Processing code **after** receive runs when the message has already been acknowledged at the JMS level |
+| **Synchronous via Simplified API:** JMSConsumer.receive(), receiveBody(...) | Same: after the receive call returns successfully | An error after retrieving the body does not automatically undo the receipt |
+| **Asynchronous:** MessageListener.onMessage(message) invoked by the JMS provider | When the **onMessage** callback completes and **returns successfully** | Work must actually finish **before the callback returns** if you want to tie it to the auto-ack point |
 
-**Mốc quy định ở trên là mốc logic của JMS API.** ACK trên wire, việc gom nhiều ACK, cập nhật bộ đếm hoặc ghi trạng thái bền vững tại broker có thể được provider tối ưu hóa. Vì thế không suy luận từng ACK frame hay từng lần flush đĩa từ thời điểm một dòng Java được thực thi.
+**The points defined above are logical points of the JMS API.** Wire-level ACKs, ACK batching, counter updates, or durable state writes on the broker may be optimized by the provider. Therefore, do not infer individual ACK frames or disk flushes from the exact moment a Java line executes.
 
-Những điểm không thay đổi dù dùng ActiveMQ Classic hay Artemis:
+What does not change whether using ActiveMQ Classic or Artemis:
 
-- **AUTO_ACKNOWLEDGE chỉ nói về xác nhận phía messaging**, không chứng thực transaction của database hoặc cổng thanh toán ngoài.
-- **Không có thao tác rollback ứng dụng** tương ứng trong một non-transacted AUTO_ACKNOWLEDGE session.
-- Nếu consumer hoặc kết nối chết **trước khi mốc xác nhận hoàn thành**, broker có thể giao lại; thời điểm phát lại tùy chính sách và nhà cung cấp.
-- Với lỗi trong **MessageListener**, đặc biệt khi callback ném **RuntimeException**, **không được giả định mọi provider chắc chắn redeliver theo cùng cách**. Muốn quyết định rõ commit/rollback, dùng session transacted và thiết kế idempotency.
+- **AUTO_ACKNOWLEDGE only covers messaging-side acknowledgment**; it does not certify a database transaction or an external payment gateway.
+- **There is no corresponding application rollback operation** in a non-transacted AUTO_ACKNOWLEDGE session.
+- If the consumer or connection dies **before the acknowledgment point completes**, the broker may redeliver; redelivery timing depends on policy and provider.
+- For errors inside a **MessageListener**, especially when the callback throws a **RuntimeException**, **do not assume every provider will definitely redeliver in the same way**. To explicitly control commit/rollback, use a transacted session and design for idempotency.
 
-**Kết quả học tập:** tự vẽ được vị trí ACK trong hai timeline; dự đoán được hậu quả của lỗi trước/sau mốc đó; chạy thử để phân biệt một message **đã dispatch**, **đã ack** và **đã hoàn thành nghiệp vụ**.
+**Learning outcomes:** be able to draw the ACK position in both timelines; predict the consequences of errors before/after that point; and run experiments to distinguish a message that is **dispatched**, **acked**, and **business-completed**.
 
-## 2. Timeline A: nhận đồng bộ qua receive()
+## 2. Timeline A: Synchronous Reception via receive()
 
-Consumer gọi **receive()** hoặc **receive(timeout)** trên một MessageConsumer và nhận được một Message.
+The consumer calls **receive()** or **receive(timeout)** on a MessageConsumer and receives a Message.
 
 ~~~mermaid
 sequenceDiagram
@@ -37,23 +37,23 @@ sequenceDiagram
     participant B as Broker
     participant DB as Database
     C->>J: receive(5000)
-    J->>B: Nhận / dispatch message khi có thể
+    J->>B: Receive / dispatch message when available
     B-->>J: Message M
-    J-->>C: receive trả về M thành công
-    Note over C,J: AUTO_ACKNOWLEDGE: mốc xác nhận của receive
-    C->>DB: Bắt đầu xử lý nghiệp vụ
-    DB-->>C: Lỗi / timeout
-    Note over C: Lỗi sau receive không rollback ACK
+    J-->>C: receive returns M successfully
+    Note over C,J: AUTO_ACKNOWLEDGE: acknowledgment point of receive
+    C->>DB: Start business processing
+    DB-->>C: Error / timeout
+    Note over C: Error after receive does not roll back ACK
 ~~~
 
-Chú ý điều kiện **“trả về thành công một message”**:
+Note the condition **“successfully returns a message”**:
 
-- **receive()** chờ tới khi có message hoặc kết nối/consumer bị đóng hay xảy ra lỗi.
-- **receive(5000)** chờ tối đa khoảng 5 giây; nếu không có message thì trả về **null**. Không có message nào để ack.
-- **receiveNoWait()** trả về ngay; nếu không có message thì cũng không có ACK.
-- Khi có message, về mặt JMS ACK tự động gắn với thao tác **receive** đã hoàn tất, **không** đợi khối code tiếp theo của ứng dụng hoàn thành.
+- **receive()** waits until a message arrives or the connection/consumer is closed or an error occurs.
+- **receive(5000)** waits up to approximately 5 seconds; if no message is available, it returns **null**. There is no message to ack.
+- **receiveNoWait()** returns immediately; if there is no message, there is no ACK either.
+- When a message is present, at the JMS level the automatic ACK is tied to the completed **receive** operation and does **not** wait for the subsequent block of application code to finish.
 
-### 2.1. Ví dụ lỗi sau receive
+### 2.1. Example of an Error After receive
 
 ~~~java
 import javax.jms.JMSContext;
@@ -61,8 +61,8 @@ import javax.jms.JMSConsumer;
 import javax.jms.Message;
 import javax.jms.Queue;
 
-// factory là ConnectionFactory tương thích với broker.
-// Queue "lab.autoack.sync" đã được provision trên broker test.
+// factory is a ConnectionFactory compatible with the broker.
+// Queue "lab.autoack.sync" has been provisioned on the test broker.
 try (JMSContext ctx = factory.createContext(
         user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
 
@@ -71,42 +71,42 @@ try (JMSContext ctx = factory.createContext(
 
     Message message = consumer.receive(5000);
     if (message == null) {
-        System.out.println("Queue đang trống");
+        System.out.println("Queue is empty");
         return;
     }
 
-    System.out.println("Nhận " + message.getJMSMessageID());
+    System.out.println("Received " + message.getJMSMessageID());
 
-    // Lỗi xảy ra SAU khi receive đã trả về thành công.
-    // Nó không làm provider tự hủy ACK trong AUTO_ACKNOWLEDGE.
-    throw new IllegalStateException("Database không phản hồi");
+    // Error occurs AFTER receive has returned successfully.
+    // It does not cause the provider to cancel the ACK in AUTO_ACKNOWLEDGE.
+    throw new IllegalStateException("Database not responding");
 }
 ~~~
 
-Trong điều kiện chạy bình thường với provider hoạt động đúng, **message đã được ACK khi receive trả về**. Thay việc ném exception bằng một vòng retry nghiệp vụ cũng không biến message trở lại queue. Nếu tiến trình chết trong một cửa sổ lỗi mạng/ACK chưa được broker ghi nhận, vẫn có khả năng redelivery, nhưng **không nên dựa vào sự cố đó để thiết kế retry**.
+Under normal running conditions with a properly functioning provider, **the message is already ACKed when receive returns**. Replacing the thrown exception with a business retry loop does not put the message back onto the queue either. If the process dies within a network failure window where the ACK has not yet been recorded by the broker, redelivery is still possible, but **you should not rely on that failure to design retries**.
 
-### 2.2. Sai lầm thường gặp với đồng bộ
+### 2.2. Common Mistake with Synchronous Reception
 
 ~~~java
 Message m = consumer.receive(5000);
 if (m != null) {
     try {
-        chargeCard(m);  // Có thể lỗi.
+        chargeCard(m);  // May fail.
     } catch (Exception e) {
-        // Sai kỳ vọng: không có cơ chế AUTO_ACK "để nguyên message"
-        // chỉ vì code xử lý trả lỗi ở đây.
+        // False expectation: there is no AUTO_ACK mechanism to "leave the message"
+        // just because processing code catches an error here.
         logError(e);
     }
 }
 ~~~
 
-Nếu **chargeCard** lỗi sau receive, message có thể đã hoàn tất ở tầng messaging. Ứng dụng không thể chỉ **ném lại exception** và mong broker biết rằng cần rollback một ACK đã hoàn tất.
+If **chargeCard** fails after receive, the message may already be completed at the messaging layer. The application cannot simply **rethrow the exception** and expect the broker to know that a completed ACK needs to be rolled back.
 
-**Nhận xét thiết kế:** AUTO_ACKNOWLEDGE + synchronous receive là lựa chọn phù hợp khi việc mất cơ hội retry tự động sau lần nhận **được chấp nhận**, hoặc khi ứng dụng đã có cơ chế lưu công việc riêng. Với **thanh toán, thay đổi tồn kho, tác vụ không thể bỏ sót**, cần chiến lược xác nhận có kiểm soát hơn.
+**Design note:** AUTO_ACKNOWLEDGE + synchronous receive is an appropriate choice when losing automatic retry after reception **is acceptable**, or when the application has its own mechanism to persist work. For **payments, inventory changes, and tasks that cannot be dropped**, a more controlled acknowledgment strategy is needed.
 
-## 3. Timeline B: nhận bất đồng bộ qua MessageListener.onMessage()
+## 3. Timeline B: Asynchronous Reception via MessageListener.onMessage()
 
-Khi JMS provider gọi một **MessageListener**, ứng dụng xử lý message trong callback. Với AUTO_ACKNOWLEDGE, mốc xác nhận logic nằm **sau khi onMessage kết thúc bình thường**.
+When the JMS provider invokes a **MessageListener**, the application processes the message inside the callback. With AUTO_ACKNOWLEDGE, the logical acknowledgment point lies **after onMessage finishes normally**.
 
 ~~~mermaid
 sequenceDiagram
@@ -116,73 +116,73 @@ sequenceDiagram
     participant DB as Database
     B->>J: Dispatch message M
     J->>L: onMessage(M)
-    L->>DB: Xử lý nghiệp vụ đồng bộ
-    DB-->>L: Thành công
-    L-->>J: onMessage trả về bình thường
-    Note over J,B: AUTO_ACKNOWLEDGE: ACK cho callback thành công
-    J->>B: ACK theo cơ chế provider
+    L->>DB: Synchronous business processing
+    DB-->>L: Success
+    L-->>J: onMessage returns normally
+    Note over J,B: AUTO_ACKNOWLEDGE: ACK for successful callback
+    J->>B: ACK per provider mechanism
 ~~~
 
-Khác biệt thiết yếu với **receive()**: phần xử lý **bên trong onMessage** nằm trước mốc ACK logic. Tuy nhiên, điều này chỉ có ý nghĩa nếu callback **thực sự đợi** công việc xử lý hoàn tất.
+The essential difference from **receive()**: the processing **inside onMessage** sits before the logical ACK point. However, this is only meaningful if the callback **actually waits** for the processing work to complete.
 
-### 3.1. Listener xử lý đồng bộ và trả về thành công
+### 3.1. Listener Processes Synchronously and Returns Successfully
 
 ~~~java
 consumer.setMessageListener(message -> {
     try {
-        // Thực hiện nghiệp vụ đồng bộ tại đây.
-        // Không trả về trước khi thao tác cần thiết hoàn tất.
+        // Perform business logic synchronously here.
+        // Do not return before the required operations complete.
         processAndCommitBusinessResult(message);
 
-        // Khi onMessage trở về bình thường, JMS provider
-        // có thể thực hiện AUTO_ACKNOWLEDGE.
+        // When onMessage returns normally, the JMS provider
+        // can perform AUTO_ACKNOWLEDGE.
     } catch (Exception e) {
-        // Cần chiến lược lỗi được kiểm chứng;
-        // xem mục 4 về exception và redelivery.
-        throw new IllegalStateException("Xử lý thất bại", e);
+        // Needs a verified error strategy;
+        // see section 4 on exceptions and redelivery.
+        throw new IllegalStateException("Processing failed", e);
     }
 });
 ~~~
 
-**Điều nên hiểu chính xác:** callback trả về bình thường là tín hiệu JMS provider dùng để hoàn thành ACK tự động. Nó **không kiểm tra** rằng database của ứng dụng đã commit; nếu **processAndCommitBusinessResult** chỉ gửi việc sang nơi khác rồi trả về, provider vẫn thấy callback thành công.
+**What must be understood accurately:** a normal callback return is the signal the JMS provider uses to complete automatic acknowledgment. It **does not verify** that the application's database has committed; if **processAndCommitBusinessResult** merely offloads the work elsewhere and returns, the provider still sees the callback as successful.
 
-### 3.2. “Fire-and-forget trong callback” dễ ACK quá sớm
+### 3.2. “Fire-and-forget in the callback” Easily ACKs Too Early
 
 ~~~java
 consumer.setMessageListener(message -> {
     executor.submit(() -> {
-        // Chạy sau trên thread khác.
+        // Runs later on another thread.
         updateDatabase(message);
     });
 
-    // onMessage trả về ngay:
-    // AUTO_ACKNOWLEDGE có thể ACK trước khi task bắt đầu.
+    // onMessage returns immediately:
+    // AUTO_ACKNOWLEDGE may ACK before the task even starts.
 });
 ~~~
 
-Ngay cả khi **executor.submit** thành công, task có thể thất bại, process có thể crash hoặc executor có thể bị shutdown. Broker không biết kết quả task vì callback đã trả về.
+Even if **executor.submit** succeeds, the task may fail, the process may crash, or the executor may be shut down. The broker does not know the outcome of the task because the callback has already returned.
 
-Nếu công việc bắt buộc xử lý xong trước ACK:
+If the work must finish before ACK:
 
-- Làm xong việc và kiểm tra kết quả **trong callback** trước khi trở về; hoặc
-- Dùng kiến trúc có transaction/idempotency và cơ chế ack chủ động; hoặc
-- Lưu yêu cầu bền vững vào một inbox/database trước khi callback trả về, rồi để worker khác xử lý theo một workflow có recovery.
+- Finish the work and check the result **inside the callback** before returning; or
+- Use an architecture with transactions/idempotency and explicit acknowledgment; or
+- Durably persist the request into an inbox/database before the callback returns, then let another worker process it through a recoverable workflow.
 
-Không chặn callback vô hạn nếu downstream chậm; đặt timeout, giới hạn mức đồng thời và định nghĩa rõ hậu quả sau timeout.
+Do not block the callback indefinitely if downstream is slow; set timeouts, bound concurrency, and clearly define the consequences after a timeout.
 
-## 4. Listener ném exception: điểm khác với việc tự rollback
+## 4. Listener Throws an Exception: How It Differs from Explicit Rollback
 
-Đây là phần dễ bị hiểu quá mức. Với AUTO_ACKNOWLEDGE, **một callback ném RuntimeException không biến session thành transacted session**. JMS provider nhận biết callback kết thúc bất thường, nhưng **hành vi redelivery/đình chỉ consumer/ghi log có thể khác nhau giữa provider và cấu hình**.
+This is the part most easily over-assumed. With AUTO_ACKNOWLEDGE, **a callback throwing a RuntimeException does not turn the session into a transacted session**. The JMS provider detects that the callback terminated abnormally, but **redelivery / consumer suspension / logging behavior can differ across providers and configurations**.
 
-| Kết quả trong onMessage | Mốc ACK theo AUTO_ACKNOWLEDGE | Điều cần quan sát |
+| Outcome in onMessage | ACK Point under AUTO_ACKNOWLEDGE | What to Observe |
 |---|---|---|
-| Xử lý xong, callback **return bình thường** | ACK tự động được tiến hành theo semantics listener | Queue không còn message chờ sau khi ACK hoàn tất |
-| Bắt exception, **log rồi return** | Provider thấy callback **thành công** và có thể ACK message | Message lỗi có thể bị mất cơ hội retry |
-| Ném **RuntimeException** ra ngoài callback | Không phải một lần callback thành công; provider xử lý lỗi theo implementation/policy | Có redelivery hay không, delay, delivery count, lỗi trong broker log |
-| Task gửi sang executor rồi return | ACK có thể hoàn tất trước khi task xử lý | Lỗi task không làm message tự trở lại queue |
-| Commit DB rồi process crash trước ACK của listener | Broker có thể redeliver message | Cần idempotency để không lặp hiệu ứng nghiệp vụ |
+| Processing finishes, callback **returns normally** | Automatic ACK proceeds per listener semantics | Queue has no pending message left after ACK completes |
+| Catches exception, **logs and returns** | Provider sees callback **succeeded** and may ACK the message | Failed message may lose its chance for retry |
+| Throws **RuntimeException** out of callback | Not a successful callback; provider handles error per implementation/policy | Whether redelivery occurs, delay, delivery count, errors in broker log |
+| Submits task to executor and returns | ACK may complete before task processes | Task failure does not automatically return the message to the queue |
+| Commits DB then process crashes before listener ACK | Broker may redeliver the message | Idempotency needed so business side effects are not repeated |
 
-### 4.1. Bắt exception rồi bỏ qua là cách biến lỗi thành “thành công”
+### 4.1. Catching and Ignoring Exceptions Turns Failure into “Success”
 
 ~~~java
 consumer.setMessageListener(message -> {
@@ -190,79 +190,79 @@ consumer.setMessageListener(message -> {
         writeToDatabase(message);
     } catch (RuntimeException ex) {
         logger.error("Cannot process", ex);
-        // Không throw lại, không có transaction:
-        // callback kết thúc bình thường → AUTO_ACK.
+        // Not rethrown, no transaction:
+        // callback finishes normally -> AUTO_ACK.
     }
 });
 ~~~
 
-Đây là lỗi nghiêm trọng khi hệ thống kỳ vọng message được phát lại lúc database tạm dừng. **Log lỗi không thay đổi trạng thái ACK.**
+This is a critical bug when the system expects messages to be redelivered during a temporary database outage. **Logging an error does not change the ACK state.**
 
-### 4.2. Ném exception cũng không phải chính sách retry đủ tin cậy
+### 4.2. Throwing an Exception Is Also Not a Reliable Retry Policy
 
 ~~~java
 consumer.setMessageListener(message -> {
     validateAndProcess(message);
-    // Nếu validateAndProcess ném RuntimeException ra ngoài:
-    // cần đo hành vi của đúng JMS provider và redelivery policy.
+    // If validateAndProcess throws RuntimeException out:
+    // behavior of the exact JMS provider and redelivery policy must be measured.
 });
 ~~~
 
-Trong triển khai thực, Classic và Artemis có **redelivery policy / delivery attempt / DLQ** riêng. Phần xử lý RuntimeException còn phụ thuộc client, session, connection và framework listener container. Vì thế không viết yêu cầu nghiệp vụ kiểu **“cứ throw thì chắc chắn broker retry N lần”** mà chưa kiểm chứng.
+In real deployments, Classic and Artemis have their own **redelivery policy / delivery attempt / DLQ** mechanisms. How RuntimeException is handled also depends on the client, session, connection, and listener container framework. Therefore, do not write business requirements like **“just throw and the broker will definitely retry N times”** without verifying it.
 
-**Khi cần rollback chắc chắn ở mức JMS**, dùng **SESSION_TRANSACTED** và **commit/rollback** có chủ đích (mục 8). Khi cần đảm bảo hiệu ứng nghiệp vụ, bổ sung **inbox/idempotency** vì transaction JMS riêng không bao trùm database ngoài.
+**When guaranteed rollback at the JMS level is needed**, use **SESSION_TRANSACTED** and explicit **commit/rollback** (section 8). When business side effects must be guaranteed, add **inbox/idempotency** because a standalone JMS transaction does not span an external database.
 
-## 5. Mốc ACK và trạng thái broker là hai tầng khác nhau
+## 5. ACK Point and Broker State Are Two Different Layers
 
-**ACK logic** là hợp đồng của API. Phía broker còn quản lý **message đã dispatch**, **in-flight/delivering**, **pending**, **dequeue/ack count** và storage.
+**Logical ACK** is an API contract. On the broker side, the broker also manages **dispatched messages**, **in-flight/delivering**, **pending**, **dequeue/ack count**, and storage.
 
 ~~~text
 Broker queue:
-  [Pending message] → [Dispatched / delivering] → [Acknowledged / removed]
+  [Pending message] -> [Dispatched / delivering] -> [Acknowledged / removed]
 
 Consumer sync AUTO_ACK:
-  receive trả về Message
-                 ↑ Mốc ACK logic gắn với lần receive thành công
-  xử lý nghiệp vụ bắt đầu sau đó
+  receive returns Message
+                 ^ Logical ACK point tied to successful receive
+  business processing starts afterward
 
 Consumer async AUTO_ACK:
-  onMessage bắt đầu → xử lý nghiệp vụ → onMessage return
-                                        ↑ Mốc ACK logic
+  onMessage starts -> business processing -> onMessage returns
+                                           ^ Logical ACK point
 ~~~
 
-**Không suy luận “messageCount = 0” nghĩa là database cập nhật xong.** Broker có thể đã dispatch message ra phía client, trong khi application vẫn đang xử lý; cách tính từng counter tùy broker/version.
+**Do not infer “messageCount = 0” means the database has finished updating.** The broker may have already dispatched the message to the client while the application is still processing; how each counter is calculated depends on the broker/version.
 
-### 5.1. Client prefetch và ACK tối ưu
+### 5.1. Client Prefetch and Optimized ACK
 
-ActiveMQ Classic có cơ chế **prefetch**, và một số cấu hình client có thể **tối ưu/gom ACK**. Artemis có cơ chế **consumer window/credit** và dispatch khác. Chúng ảnh hưởng số message được broker đẩy sẵn và thời điểm nhìn thấy các counter thay đổi.
+ActiveMQ Classic has a **prefetch** mechanism, and some client configurations can **optimize/batch ACKs**. Artemis has **consumer window/credit** and different dispatch mechanics. These affect how many messages the broker pushes in advance and when counter changes become visible.
 
-Điều quan trọng:
+Key points:
 
-- **Dispatched** không đồng nghĩa **acknowledged**.
-- Một message ở bộ đệm client vẫn có thể chưa được giao cho code nghiệp vụ.
-- Cấu hình tối ưu có thể khiến **thời điểm gửi ACK qua network** khác với mốc logic của API.
-- Không dùng độ trễ của dashboard hoặc số ACK frame để định nghĩa lại AUTO_ACKNOWLEDGE.
+- **Dispatched** does not mean **acknowledged**.
+- A message sitting in the client buffer may not yet have been handed to business code.
+- Optimization settings can make **the time an ACK is sent over the network** differ from the logical API point.
+- Do not use dashboard lag or ACK frame counts to redefine AUTO_ACKNOWLEDGE.
 
-Để phân tích một phép thử, ghi song song **log ở trước/sau receive hoặc onMessage**, **message count**, **delivering count**, **ack/dequeue count** và **JMSRedelivered** nếu provider cung cấp.
+To analyze an experiment, record in parallel **logs before/after receive or onMessage**, **message count**, **delivering count**, **ack/dequeue count**, and **JMSRedelivered** if provided by the provider.
 
-## 6. Ví dụ chạy được: so sánh receive với MessageListener
+## 6. Runnable Example: Comparing receive with MessageListener
 
-Bài lab dùng **API JMS 2.x với namespace javax.jms** và **ActiveMQ Artemis JMS client**. Khi dùng ActiveMQ Classic, cần thay client factory bằng **org.apache.activemq.ActiveMQConnectionFactory** của Classic tương thích, đảm bảo đúng broker/protocol. Nếu dự án đã ở **jakarta.jms**, thay API và client library tương ứng; không trộn namespace.
+This lab uses the **JMS 2.x API with the javax.jms namespace** and the **ActiveMQ Artemis JMS client**. When using ActiveMQ Classic, replace the client factory with Classic's compatible **org.apache.activemq.ActiveMQConnectionFactory**, ensuring the correct broker/protocol. If your project is already on **jakarta.jms**, swap the API and client library accordingly; do not mix namespaces.
 
-**Chuẩn bị:**
+**Preparation:**
 
-1. Một broker Artemis thử nghiệm có acceptor Core phù hợp, ví dụ **tcp://localhost:61616** khi thực tế được cấu hình như vậy.
-2. Provision hai **ANYCAST queues** riêng: **lab.autoack.sync** và **lab.autoack.listener**, hoặc cấu hình auto-create trong namespace lab; tránh dùng queue nghiệp vụ thật.
-3. Tài khoản được quyền send/consume; đặt **MQ_URL**, **MQ_USER**, **MQ_PASSWORD** qua môi trường.
-4. Maven/Gradle có dependency **org.apache.activemq:artemis-jms-client** tương thích với Java/JMS của dự án. Không pin phiên bản không phù hợp broker.
-5. Một message thử sẽ được dùng cho mỗi lượt; nếu queue có dữ liệu cũ phải kiểm tra hoặc dọn riêng trong môi trường lab.
+1. A test Artemis broker with an appropriate Core acceptor, for example **tcp://localhost:61616** when actually configured that way.
+2. Provision two separate **ANYCAST queues**: **lab.autoack.sync** and **lab.autoack.listener**, or configure auto-create in the lab namespace; avoid using real production business queues.
+3. An account with send/consume permissions; set **MQ_URL**, **MQ_USER**, **MQ_PASSWORD** via environment variables.
+4. Maven/Gradle with the **org.apache.activemq:artemis-jms-client** dependency compatible with the project's Java/JMS version. Do not pin a version incompatible with the broker.
+5. One test message will be used per run; if the queue contains stale data, inspect or clean it separately in the lab environment.
 
-Chương trình hỗ trợ năm chế độ:
+The program supports five modes:
 
-- **send-sync** / **send-listener**: gửi một message persistent tới queue tương ứng.
-- **sync-fail**: đọc đồng bộ rồi cố tình phát sinh lỗi sau khi receive trả về.
-- **listen-ok**: callback làm xong việc rồi return.
-- **listen-catch**: callback giả lập lỗi, bắt exception rồi return bình thường.
+- **send-sync** / **send-listener**: sends a persistent message to the corresponding queue.
+- **sync-fail**: reads synchronously and intentionally throws an error after receive returns.
+- **listen-ok**: callback finishes work and returns.
+- **listen-catch**: callback simulates an error, catches the exception, and returns normally.
 
 ~~~java
 import java.util.UUID;
@@ -358,7 +358,7 @@ public final class AutoAckTimingLab {
             System.out.println("JMSRedelivered="
                 + message.getJMSRedelivered());
 
-            // Lỗi sau khi receive thành công không thu hồi AUTO_ACK.
+            // Error after successful receive does not revoke AUTO_ACK.
             throw new IllegalStateException(
                 "Injected business failure AFTER receive()");
         }
@@ -371,7 +371,7 @@ public final class AutoAckTimingLab {
         try (JMSContext ctx = factory.createContext(
                  user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
 
-            // Chủ động start sau khi listener đã được đăng ký.
+            // Explicitly start after the listener has been registered.
             ctx.setAutoStart(false);
             Queue queue = ctx.createQueue(LISTENER_QUEUE);
             JMSConsumer consumer = ctx.createConsumer(queue);
@@ -390,17 +390,17 @@ public final class AutoAckTimingLab {
                             System.out.println(
                                 "Caught and swallowed: "
                                 + ex.getMessage());
-                            // Thao tác nghiệp vụ vẫn FAILED.
+                            // Business operation still FAILED.
                         }
                     } else {
-                        // Lab chỉ log; thay bằng transaction thực ở ứng dụng.
+                        // Lab only logs; replace with a real transaction in production code.
                         System.out.println("Business work SUCCESS");
                     }
 
                     System.out.println("onMessage RETURN NORMALLY");
                 } catch (Exception ex) {
-                    // Chuyển exception có checked type thành RuntimeException
-                    // để minh họa đúng contract của MessageListener.
+                    // Convert checked exceptions into RuntimeException
+                    // to demonstrate the MessageListener contract properly.
                     throw new IllegalStateException(ex);
                 } finally {
                     callbackReturned.countDown();
@@ -412,8 +412,8 @@ public final class AutoAckTimingLab {
             if (!callbackReturned.await(10, TimeUnit.SECONDS)) {
                 System.out.println("No callback within ten seconds");
             }
-            // callbackReturned báo đã vào finally, không phải ACK từ broker;
-            // quan sát broker metrics để xác nhận kết quả cuối.
+            // callbackReturned signals finally was entered, not broker ACK;
+            // observe broker metrics to confirm the final outcome.
             consumer.close();
         }
     }
@@ -429,9 +429,9 @@ public final class AutoAckTimingLab {
 }
 ~~~
 
-**Chú ý về CountDownLatch:** callback gọi **countDown()** trong **finally**, tức là latch chỉ xác nhận callback đã chạy tới phần kết thúc, **không phải một tín hiệu broker đã ghi ACK**. Khi listener trả về bình thường, provider mới hoàn thành mốc xác nhận; cần đọc queue/ACK metrics sau khi consumer đóng ổn định.
+**Note on CountDownLatch:** the callback calls **countDown()** in **finally**, meaning the latch only confirms the callback has reached its end, **not that the broker has recorded the ACK**. Only when the listener returns normally does the provider complete the acknowledgment point; read queue/ACK metrics after the consumer closes cleanly.
 
-### 6.1. Kịch bản 1 — Đồng bộ, lỗi sau receive
+### 6.1. Scenario 1 — Synchronous, Error After receive
 
 ~~~text
 Terminal A:
@@ -440,16 +440,16 @@ Terminal A:
 Terminal B:
     AutoAckTimingLab sync-fail
 
-Quan sát:
+Observed:
     receive() RETURNED jobId=...
     Exception: Injected business failure AFTER receive()
 ~~~
 
-Sau khi consumer **sync-fail** thoát, đợi broker cập nhật trạng thái rồi đọc queue **lab.autoack.sync**. Trong điều kiện bình thường, message đã được ACK ở lần receive trả về, nên **không tự động trở lại queue chỉ vì business code ném exception**.
+After the **sync-fail** consumer exits, wait for the broker to update state and inspect the **lab.autoack.sync** queue. Under normal conditions, the message was already ACKed when receive returned, so it **does not automatically return to the queue just because business code threw an exception**.
 
-Nếu message bất ngờ xuất hiện lại, đừng vội kết luận “AUTO_ACKNOWLEDGE retry lỗi nghiệp vụ”; cần kiểm tra provider log, kết nối bị lỗi trước ACK, consumer cũ, jobId và policy redelivery.
+If the message unexpectedly reappears, do not jump to the conclusion “AUTO_ACKNOWLEDGE retries business errors”; check the provider log, whether the connection failed before ACK, stale consumers, jobId, and redelivery policy.
 
-### 6.2. Kịch bản 2 — Listener trả về sau xử lý thành công
+### 6.2. Scenario 2 — Listener Returns After Successful Processing
 
 ~~~text
 Terminal A:
@@ -464,9 +464,9 @@ Log:
     onMessage RETURN NORMALLY
 ~~~
 
-Theo JMS, xác nhận tự động xảy ra **sau khi onMessage kết thúc thành công**. Với queue còn một message duy nhất, broker sẽ tiến đến trạng thái đã ack và không còn pending/in-flight sau khi xử lý ổn định.
+Per JMS, automatic acknowledgment occurs **after onMessage completes successfully**. With a single message in the queue, the broker will transition to the acked state and have no pending/in-flight messages remaining once processing settles.
 
-### 6.3. Kịch bản 3 — Listener nuốt exception
+### 6.3. Scenario 3 — Listener Swallows the Exception
 
 ~~~text
 Terminal A:
@@ -481,13 +481,13 @@ Log:
     onMessage RETURN NORMALLY
 ~~~
 
-Mặc dù thao tác nghiệp vụ giả lập thất bại, callback **trả về bình thường**. Với AUTO_ACKNOWLEDGE, provider có cơ sở để ACK message. Đây là bài học quan trọng hơn việc chỉ nhìn exception trong log.
+Even though the simulated business operation failed, the callback **returned normally**. With AUTO_ACKNOWLEDGE, the provider has grounds to ACK the message. This is a more important lesson than merely seeing an exception in the logs.
 
-**Không chạy đồng thời listen-ok và listen-catch trên cùng một queue khi đo từng kịch bản**: competing consumers có thể chia message, khiến phép thử không còn xác định consumer nào nhận.
+**Do not run listen-ok and listen-catch concurrently on the same queue when measuring each scenario**: competing consumers can split messages, making it nondeterministic which consumer receives which message.
 
-## 7. Bài thử lỗi ngay trong MessageListener
+## 7. Experimenting with an Error Directly Inside MessageListener
 
-Muốn khảo sát RuntimeException, sửa tạm callback của **môi trường lab** để ném exception ra khỏi onMessage:
+To investigate RuntimeException behavior, temporarily modify the **lab environment** callback to throw an exception out of onMessage:
 
 ~~~java
 consumer.setMessageListener(message -> {
@@ -496,34 +496,34 @@ consumer.setMessageListener(message -> {
 });
 ~~~
 
-Giữ kết nối đủ lâu, ghi:
+Keep the connection open long enough and record:
 
-- Broker/Java client đang dùng (Classic/OpenWire hay Artemis/Core), phiên bản và cấu hình.
-- Lần đầu message được giao, giá trị **JMSRedelivered** và **JMSXDeliveryCount** nếu provider cung cấp.
-- Callback có được gọi lại không, có delay hay bị consumer ngắt không?
-- Broker log, queue pending/delivering, dequeue/ack counter và DLQ.
-- Sau khi dừng consumer, message thực tế đang ở đâu?
+- The broker/Java client in use (Classic/OpenWire or Artemis/Core), version, and configuration.
+- On the first delivery, the values of **JMSRedelivered** and **JMSXDeliveryCount** if provided by the provider.
+- Whether the callback is invoked again, whether there is a delay, or whether the consumer is stopped.
+- Broker logs, queue pending/delivering counts, dequeue/ack counters, and DLQ.
+- After stopping the consumer, where the message actually resides.
 
-**Không khẳng định số lần redelivery cố định** nếu chưa đặt policy. Càng không dùng việc ném RuntimeException làm “lệnh rollback JMS” có đảm bảo tương đương **SESSION_TRANSACTED**.
+**Do not assert a fixed redelivery count** without configuring a policy. Even less should you treat throwing a RuntimeException as a “JMS rollback command” with guarantees equivalent to **SESSION_TRANSACTED**.
 
-Nếu listener chạy qua một **framework container** như Spring JMS, phải kiểm tra chế độ listener container và session mà framework sử dụng. Một container có thể nhận message **bằng receive() nội bộ rồi gọi business listener**, làm mốc ACK quan sát được khác với việc trực tiếp đăng ký **MessageListener** trên JMSConsumer. Không suy từ chữ **AUTO_ACKNOWLEDGE** trong file Spring rằng callback ứng dụng luôn được gọi trước ACK.
+If the listener runs through a **container framework** such as Spring JMS, inspect the listener container mode and session used by the framework. A container may receive messages **via internal receive() calls and then invoke the business listener**, causing the observed ACK point to differ from registering a **MessageListener** directly on a JMSConsumer. Do not infer from the word **AUTO_ACKNOWLEDGE** in a Spring config file that the application callback is always called before ACK.
 
-## 8. Khi AUTO_ACKNOWLEDGE không đáp ứng yêu cầu nghiệp vụ
+## 8. When AUTO_ACKNOWLEDGE Does Not Meet Business Requirements
 
-Một hệ thống cần retry đáng tin cậy cho **payment command**, **trừ tồn kho**, **ghi nhận hóa đơn** thường phải kiểm soát thời điểm hoàn tất message.
+A system requiring reliable retries for **payment commands**, **inventory deduction**, or **invoice recording** usually needs control over when a message is completed.
 
-### 8.1. So sánh ngắn giữa các chế độ
+### 8.1. Brief Comparison of Modes
 
-| Session mode | Quyền kiểm soát ACK/rollback | Khi phù hợp |
+| Session Mode | ACK/Rollback Control | When Appropriate |
 |---|---|---|
-| **AUTO_ACKNOWLEDGE** | Provider xác nhận ở mốc receive / callback thành công | Xử lý nhanh, chấp nhận rủi ro lỗi sau sync receive hoặc có recovery riêng |
-| **CLIENT_ACKNOWLEDGE** | Ứng dụng chủ động gọi **message.acknowledge()** sau xử lý; ACK có thể bao gồm **mọi message đã tiêu thụ chưa ACK trong session** | Cần ack sau nghiệp vụ, chấp nhận quản lý session cẩn thận |
-| **SESSION_TRANSACTED** | Ứng dụng **commit()** hoặc **rollback()** JMS session | Cần quyết định rõ hoàn tất hoặc redelivery |
-| **DUPS_OK_ACKNOWLEDGE** | Provider được phép lazy-ack, có thể có duplicate delivery nhiều hơn | Workload chấp nhận duplicate và có idempotency |
+| **AUTO_ACKNOWLEDGE** | Provider acknowledges at receive / successful callback | Fast processing where risk of error after sync receive is acceptable or separate recovery exists |
+| **CLIENT_ACKNOWLEDGE** | Application explicitly calls **message.acknowledge()** after processing; ACK may cover **all unacked consumed messages in the session** | Need post-business ack and accept careful session management |
+| **SESSION_TRANSACTED** | Application calls **commit()** or **rollback()** on the JMS session | Need explicit decision between completion or redelivery |
+| **DUPS_OK_ACKNOWLEDGE** | Provider is allowed to lazy-ack; higher chance of duplicate delivery | Workloads that tolerate duplicates and implement idempotency |
 
-Bảng chỉ nhắc những khác biệt cần thiết để quyết định trong bài này; cơ chế transaction, client ack và DLQ có thể nghiên cứu sâu ở các chủ đề riêng.
+This table only highlights the differences needed to decide in this lesson; transactions, client ack, and DLQ can be studied in depth in separate topics.
 
-### 8.2. Chuyển từ sync AUTO_ACK sang transaction JMS
+### 8.2. Switching from Sync AUTO_ACK to a JMS Transaction
 
 ~~~java
 try (JMSContext ctx = factory.createContext(
@@ -534,23 +534,23 @@ try (JMSContext ctx = factory.createContext(
 
     if (message != null) {
         try {
-            // Cần có idempotency và transaction nghiệp vụ ở đây.
+            // Requires idempotency and a business transaction here.
             processAndCommitBusinessResult(message);
 
-            ctx.commit();   // Hoàn tất receive ở cấp JMS.
+            ctx.commit();   // Finalize receive at the JMS level.
         } catch (RuntimeException ex) {
-            ctx.rollback(); // Message đủ điều kiện redelivery theo policy.
+            ctx.rollback(); // Message is eligible for redelivery per policy.
             throw ex;
         }
     }
 }
 ~~~
 
-**Thứ tự đúng:** commit nghiệp vụ phù hợp trước, commit JMS sau. Nhưng vẫn còn **cửa sổ lỗi giữa hai commit**, vì session JMS không tự động là một transaction với database ngoài. Nếu database đã commit rồi tiến trình chết trước JMS commit, broker có thể phát lại message.
+**Correct order:** commit the appropriate business work first, then commit JMS. However, a **failure window still exists between the two commits**, because a JMS session is not automatically atomic with an external database. If the database commits and the process dies before the JMS commit, the broker may redeliver the message.
 
-Giải quyết bằng **commandId/eventId** ổn định và **idempotent inbox/unique constraint**, hoặc dùng thiết kế tích hợp giao dịch khác được đánh giá riêng. Không hứa “exactly-once business effect” chỉ bằng cách đổi AUTO_ACKNOWLEDGE thành SESSION_TRANSACTED.
+Solve this with a stable **commandId/eventId** and an **idempotent inbox/unique constraint**, or use another transactional integration design evaluated separately. Do not promise “exactly-once business effects” merely by changing AUTO_ACKNOWLEDGE to SESSION_TRANSACTED.
 
-### 8.3. Với client acknowledge
+### 8.3. With Client Acknowledge
 
 ~~~java
 try (JMSContext ctx = factory.createContext(
@@ -565,53 +565,53 @@ try (JMSContext ctx = factory.createContext(
 }
 ~~~
 
-Mẫu này đẩy thời điểm xác nhận đến sau xử lý; tuy vậy, **CLIENT_ACKNOWLEDGE theo JMS không nhất thiết chỉ xác nhận message duy nhất đang cầm trong tay**: với cùng một session, nó thường xác nhận mọi message đã tiêu thụ trước đó mà session chưa ACK. Nếu phải quản lý độc lập từng message, thiết kế session/consumer và concurrency cẩn thận, hoặc dùng transaction phù hợp.
+This pattern defers acknowledgment until after processing; however, **CLIENT_ACKNOWLEDGE in JMS does not necessarily acknowledge only the single message in hand**: within the same session, it typically acknowledges all previously consumed messages that the session has not yet ACKed. If you must manage each message independently, carefully design session/consumer boundaries and concurrency, or use an appropriate transaction.
 
-## 9. Khác biệt Classic và Artemis cần xác minh
+## 9. Classic and Artemis Differences to Verify
 
-**Quy tắc mốc ACK** ở mục 1 xuất phát từ API JMS nên giống nhau ở mức hợp đồng. Nhưng hành vi thực tế khi lỗi và metrics cần đối chiếu sản phẩm, phiên bản và client:
+The **ACK point rules** in section 1 derive from the JMS API, so they are identical at the contract level. However, actual behavior on errors and metrics must be verified against the product, version, and client:
 
-| Chủ đề kiểm chứng | ActiveMQ Classic | ActiveMQ Artemis |
+| Verification Topic | ActiveMQ Classic | ActiveMQ Artemis |
 |---|---|---|
-| Client Java điển hình | ActiveMQ Classic JMS client, thường OpenWire | Artemis JMS client, thường Core; phiên bản/namespace phải khớp |
-| Consumer buffering | Prefetch policy | Consumer window/credits và dispatch |
-| ACK tối ưu | Có các tùy chọn client như optimized acknowledgement trong những cấu hình/version | Cơ chế client/protocol riêng; không áp mặc định Classic |
-| Lỗi listener | RuntimeException, kết nối/session và redelivery policy theo client/broker | RuntimeException, consumer delivery policy và address-settings |
-| Gửi lại, DLQ | Redelivery và dead-letter strategy riêng | max-delivery-attempts, redelivery delay, dead-letter-address trong address-settings |
-| Quan sát | Queue metrics qua console/JMX và log client | Queue/consumer metrics, management API/console và log |
+| Typical Java client | ActiveMQ Classic JMS client, typically OpenWire | Artemis JMS client, typically Core; version/namespace must match |
+| Consumer buffering | Prefetch policy | Consumer window/credits and dispatch |
+| Optimized ACK | Client options such as optimized acknowledgement in certain configs/versions | Provider-specific client/protocol mechanisms; Classic defaults do not apply |
+| Listener errors | RuntimeException, connection/session, and client/broker redelivery policy | RuntimeException, consumer delivery policy, and address-settings |
+| Redelivery, DLQ | Classic-specific redelivery and dead-letter strategy | max-delivery-attempts, redelivery delay, dead-letter-address in address-settings |
+| Observability | Queue metrics via console/JMX and client logs | Queue/consumer metrics, management API/console, and logs |
 
-**Cách kiểm tra chuẩn:** chạy đúng mã với đúng client–protocol, đọc counter trước/sau mỗi lần; nếu thay Classic bằng Artemis, không giả định cùng tên metric hoặc cùng hành vi khi listener ném exception.
+**Standard verification approach:** run the exact code with the exact client–protocol pair and read counters before/after each run; if replacing Classic with Artemis, do not assume identical metric names or identical behavior when a listener throws an exception.
 
-### 9.1. Ba sai lầm do trộn các lớp
+### 9.1. Three Mistakes from Mixing Layers
 
-- **Nhầm prefetched với acknowledged:** broker đã đẩy message vào client buffer chưa có nghĩa nghiệp vụ hoàn tất.
-- **Nhầm AUTO_ACKNOWLEDGE với redelivery guarantee:** callback exception có thể dẫn đến hành vi riêng của provider; xác nhận phụ thuộc mốc nhận.
-- **Nhầm ack của JMS với commit database:** broker không quan sát transaction bên ngoài. Idempotency và outbox/inbox giải quyết các cửa sổ lỗi liên hệ hai hệ thống.
+- **Confusing prefetched with acknowledged:** the broker pushing a message into the client buffer does not mean business processing is complete.
+- **Confusing AUTO_ACKNOWLEDGE with a redelivery guarantee:** a callback exception can lead to provider-specific behavior; acknowledgment depends on the reception point.
+- **Confusing JMS ack with database commit:** the broker has no visibility into external transactions. Idempotency and outbox/inbox address failure windows spanning two systems.
 
-## 10. Checklist kiểm chứng thời điểm ACK
+## 10. Checklist for Verifying ACK Timing
 
-Trước khi chấp nhận một consumer dùng **AUTO_ACKNOWLEDGE**, trả lời được các câu sau:
+Before approving a consumer using **AUTO_ACKNOWLEDGE**, answer these questions:
 
-- [ ] Consumer gọi **receive() đồng bộ**, **receiveBody()**, hay được JMS provider gọi **MessageListener.onMessage()**?
-- [ ] Mốc ACK logic tương ứng đã được ghi trên sơ đồ và giải thích trong code review?
-- [ ] Nếu **receive** đã trả về rồi database thất bại, ứng dụng có cơ chế recovery khác không?
-- [ ] Nếu dùng listener, callback có **đợi** xử lý xong hay chỉ submit sang executor?
-- [ ] Có đoạn **catch lỗi rồi return bình thường** có thể biến lỗi thành ACK không?
-- [ ] Khi listener throw RuntimeException, hành vi provider đã được thử thực tế theo phiên bản/client/retry policy?
-- [ ] Có kiểm tra **queue pending, delivering, ACK/dequeue**, và dùng **jobId** để phân biệt các message?
-- [ ] Có kiểm tra lỗi khi connection mất **trước và sau** mốc ACK, tránh suy luận ACK chắc chắn đến broker?
-- [ ] Nếu nghiệp vụ cần retry an toàn, đã xem xét **SESSION_TRANSACTED** hoặc ack chủ động và idempotency?
-- [ ] Khi ứng dụng dùng **framework listener container**, đã xác định container nhận message qua cơ chế nào và tự ACK lúc nào?
-- [ ] Các phép thử chạy trên broker lab, không dùng hàng đợi thanh toán hay dữ liệu production?
+- [ ] Does the consumer call **synchronous receive()**, **receiveBody()**, or is **MessageListener.onMessage()** invoked by the JMS provider?
+- [ ] Has the corresponding logical ACK point been drawn on a diagram and explained in code review?
+- [ ] If **receive** has returned and the database then fails, does the application have another recovery mechanism?
+- [ ] If using a listener, does the callback **wait** for processing to finish or merely submit to an executor?
+- [ ] Is there any **catch-and-return-normally** block that could turn an error into an ACK?
+- [ ] When the listener throws RuntimeException, has provider behavior been tested empirically for the exact version/client/retry policy?
+- [ ] Are **queue pending, delivering, ACK/dequeue** checked, and is **jobId** used to distinguish messages?
+- [ ] Have failures when the connection drops **before and after** the ACK point been tested, avoiding assumptions that the ACK definitely reached the broker?
+- [ ] If the business flow needs safe retries, have **SESSION_TRANSACTED** or explicit ack and idempotency been evaluated?
+- [ ] When using a **listener container framework**, have you identified how the container receives messages and when it auto-ACKs?
+- [ ] Are tests run on a lab broker rather than production payment queues or production data?
 
-### Bài tập tự trả lời
+### Self-Check Questions
 
-1. Consumer gọi **receive(5000)** rồi nhận **null**. Có message nào được ACK không? **Không.**
-2. Consumer gọi **receive(5000)**, nhận một message, rồi ném exception ở bước ghi database. Exception có rollback AUTO_ACK không? **Không.**
-3. **onMessage** gọi xử lý đồng bộ thành công rồi return. Mốc ACK logic ở đâu? **Sau khi callback hoàn tất bình thường.**
-4. **onMessage** bắt exception rồi không ném lại. Provider nhìn thấy gì? **Callback kết thúc bình thường**, nên AUTO_ACK có thể hoàn tất.
-5. **onMessage** chỉ gọi **executor.submit** rồi return. Nếu task thất bại sau đó, broker tự biết không? **Không.**
-6. Consumer dùng AUTO_ACK nhưng message vẫn redeliver sau broker crash. Có mâu thuẫn tuyệt đối với bảng thời điểm ACK không? **Không**, còn các cửa sổ lỗi truyền thông và trạng thái ACK chưa được broker ghi nhận chắc chắn.
-7. Đổi session sang **SESSION_TRANSACTED** có làm database commit và JMS commit nguyên tử không? **Không**, cần thiết kế giao dịch/idempotency bên ngoài.
+1. A consumer calls **receive(5000)** and gets **null**. Is any message ACKed? **No.**
+2. A consumer calls **receive(5000)**, receives a message, and then throws an exception during the database write. Does the exception roll back AUTO_ACK? **No.**
+3. **onMessage** calls synchronous processing that succeeds and then returns. Where is the logical ACK point? **After the callback completes normally.**
+4. **onMessage** catches an exception and does not rethrow it. What does the provider see? **The callback finished normally**, so AUTO_ACK can complete.
+5. **onMessage** only calls **executor.submit** and returns. If the task fails later, does the broker automatically know? **No.**
+6. A consumer uses AUTO_ACK, yet a message is still redelivered after a broker crash. Does this strictly contradict the ACK timing table? **No**; there are still communication failure windows and ACKs not yet durably recorded by the broker.
+7. Does switching the session to **SESSION_TRANSACTED** make the database commit and JMS commit atomic? **No**; external transaction coordination/idempotency design is still needed.
 
-**Kết luận:** Với **AUTO_ACKNOWLEDGE**, sự khác nhau quan trọng nhất là **receive đồng bộ được xác nhận tại lần nhận thành công**, còn **MessageListener bất đồng bộ được xác nhận sau khi callback trở về thành công**. Chỉ cần xử lý lỗi sai vị trí, nuốt exception hoặc trả về trước khi task hoàn tất là có thể đánh dấu message đã xử lý dù nghiệp vụ chưa xong. Hãy chọn chế độ xác nhận theo đúng mức độ tin cậy của từng tác vụ, và kiểm chứng bằng log lẫn trạng thái broker trong các tình huống lỗi có chủ đích.
+**Conclusion:** With **AUTO_ACKNOWLEDGE**, the most critical distinction is that **synchronous receive is acknowledged upon successful receipt**, whereas **asynchronous MessageListener is acknowledged after the callback returns successfully**. Misplaced error handling, swallowing exceptions, or returning before a task finishes can mark a message processed even when business work is incomplete. Choose the acknowledgment mode matching each task's reliability requirement, and verify using both logs and broker state under intentional failure scenarios.

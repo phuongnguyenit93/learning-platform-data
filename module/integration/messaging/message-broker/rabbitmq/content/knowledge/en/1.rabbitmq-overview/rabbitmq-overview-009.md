@@ -1,221 +1,221 @@
-# RabbitMQ, Kafka và ActiveMQ: ranh giới lựa chọn công nghệ
+# RabbitMQ, Kafka, and ActiveMQ: Technology Selection Boundaries
 
-Trong một hệ thống tích hợp, cả RabbitMQ, Apache Kafka và Apache ActiveMQ đều có thể giúp các thành phần trao đổi thông điệp mà không phải gọi trực tiếp nhau tại cùng một thời điểm. Tuy nhiên, **chúng giải quyết những bài toán ưu tiên khác nhau**. Chọn sai thường không lộ ra ở màn hình gửi/nhận thông điệp đầu tiên, mà xuất hiện khi cần phát lại dữ liệu, xử lý hàng triệu sự kiện, kiểm soát công việc lỗi hoặc tích hợp một ứng dụng Java đang dùng JMS.
+In an integration architecture, RabbitMQ, Apache Kafka, and Apache ActiveMQ can all help components exchange messages without calling each other directly at the same moment. However, **they optimize for different primary problems**. Choosing poorly rarely shows up on the first send/receive demo screen, instead surfacing when data needs replaying, millions of events must be processed, failing tasks must be controlled, or a Java application already using JMS must be integrated.
 
-Bài này đặt RabbitMQ vào đúng bối cảnh của một hệ thống nhắn tin bất đồng bộ: exchange, queue, binding, routing, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành. Sau đó đối chiếu với Kafka và ActiveMQ để xác định ranh giới lựa chọn theo **ngữ nghĩa nghiệp vụ, cách tiêu thụ dữ liệu và yêu cầu vận hành**.
+This lesson places RabbitMQ in the proper context of an asynchronous messaging system: exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and operations. It then contrasts RabbitMQ with Kafka and ActiveMQ to clarify selection boundaries by **business semantics, data consumption patterns, and operational requirements**.
 
-Sau khi học, bạn có thể:
+After studying, you can:
 
-- Phân biệt mô hình **hàng đợi công việc**, **nhật ký sự kiện có thể đọc lại** và **nhắn tin theo JMS**.
-- Giải thích khác nhau giữa acknowledgement của RabbitMQ/JMS và offset của Kafka.
-- Nhận diện những tình huống cần routing linh hoạt, retry/dead-letter, replay, nhiều nhóm consumer độc lập hoặc tích hợp ứng dụng Java hiện hữu.
-- Đề xuất một phương án có điều kiện, kèm kiểm chứng về độ bền, thứ tự, tải và chi phí vận hành.
+- Distinguish **work queue**, **replayable event log**, and **JMS-based messaging** models.
+- Explain the difference between RabbitMQ/JMS acknowledgements and Kafka offsets.
+- Identify scenarios needing flexible routing, retry/dead-lettering, replay, multiple independent consumer groups, or integration with existing Java applications.
+- Propose a conditional choice backed by verification of durability, ordering, load, and operational cost.
 
-## 1. Ba sản phẩm nhìn từ cách ứng dụng sử dụng thông điệp
+## 1. Three Products Viewed Through How Applications Use Messages
 
-### 1.1. RabbitMQ: phân phối thông điệp đến hàng đợi phù hợp
+### 1.1. RabbitMQ: Distributing Messages to Matching Queues
 
-Với mô hình RabbitMQ truyền thống, publisher gửi thông điệp đến **exchange**. Exchange dùng **binding** và **routing key** để định tuyến thông điệp vào một hoặc nhiều **queue**. Consumer lấy thông điệp từ queue và gửi **ack** sau khi xử lý thành công. Một thông điệp đã được ack sẽ không còn là công việc đang chờ trong queue đó.
+In the traditional RabbitMQ model, a publisher sends messages to an **exchange**. The exchange uses **bindings** and **routing keys** to route messages to one or more **queues**. Consumers take messages from queues and send an **ack** after successful processing. An acked message is no longer pending work in that queue.
 
 ~~~mermaid
 flowchart LR
     P[Publisher] -->|routing key| E[Exchange]
-    E -->|binding A| QA[Queue thanh toán]
-    E -->|binding B| QB[Queue thông báo]
-    QA --> C1[Consumer thanh toán]
-    QB --> C2[Consumer thông báo]
-    C1 -->|ack sau xử lý| QA
-    C2 -->|ack sau xử lý| QB
+    E -->|binding A| QA[Payment Queue]
+    E -->|binding B| QB[Notification Queue]
+    QA --> C1[Payment Consumer]
+    QB --> C2[Notification Consumer]
+    C1 -->|ack after processing| QA
+    C2 -->|ack after processing| QB
 ~~~
 
-Một exchange có thể phát một sự kiện ra nhiều queue, mỗi queue sở hữu vòng đời xử lý và acknowledgement riêng. Trong **cùng một queue**, các consumer thường chia nhau công việc: không mặc định mỗi consumer đều nhận một bản sao.
+One exchange can fan an event out to multiple queues, each queue owning its own processing lifecycle and acknowledgements. Within the **same queue**, consumers normally share work: by default, not every consumer receives a copy.
 
-Các loại exchange thường gặp:
+Common exchange types:
 
-| Exchange | Nguyên tắc định tuyến | Ví dụ |
+| Exchange | Routing Principle | Example |
 |---|---|---|
-| Direct | Routing key khớp chính xác với binding key | Đưa lệnh thanh toán vào queue xử lý thanh toán |
-| Topic | So khớp mẫu routing key, thường dùng dấu * và # | Định tuyến các sự kiện theo miền nghiệp vụ |
-| Fanout | Gửi đến tất cả queue đã bind, không phụ thuộc routing key | Phát thông báo cấu hình đến nhiều dịch vụ |
-| Headers | Định tuyến theo header của thông điệp | Trường hợp tích hợp có quy tắc dựa trên metadata |
+| Direct | Routing key matches binding key exactly | Put payment commands into the payment processing queue |
+| Topic | Pattern matching on routing keys, typically using `*` and `#` | Route events by business domain |
+| Fanout | Send to all bound queues regardless of routing key | Broadcast configuration updates to multiple services |
+| Headers | Route by message headers | Integrations with metadata-based rules |
 
-RabbitMQ đặc biệt phù hợp khi ứng dụng cần **đẩy công việc đến đúng nơi, kiểm soát số lượng công việc đang xử lý**, xác nhận từng lần giao, xử lý lỗi và điều tiết tốc độ consumer. Queue có thể là classic hoặc quorum; **quorum queue** bổ sung cơ chế sao chép và đồng thuận để tăng khả năng chịu lỗi, đổi lại tốn tài nguyên hơn. RabbitMQ còn có **Streams**, cho phép giữ dữ liệu và đọc lại: vì vậy mô tả “RabbitMQ không bao giờ replay được” là sai. Khi so sánh với Kafka trong bài này, “RabbitMQ queue” chủ yếu chỉ mô hình classic/quorum queue phổ biến.
+RabbitMQ is particularly suitable when applications need to **push work to the right destination, cap in-flight jobs**, acknowledge individual deliveries, handle failures, and pace consumers. Queues can be classic or quorum; **quorum queues** add replication and consensus to improve fault tolerance at higher resource cost. RabbitMQ also has **Streams**, enabling data retention and re-reading: claiming "RabbitMQ can never replay" is therefore inaccurate. When comparing against Kafka in this lesson, "RabbitMQ queue" primarily refers to the common classic/quorum queue model.
 
-### 1.2. Kafka: lưu dòng sự kiện và để consumer tự quản lý vị trí đọc
+### 1.2. Kafka: Storing Event Streams and Letting Consumers Track Read Positions
 
-Kafka lưu record trong các **topic** gồm nhiều **partition**. Mỗi record có offset trong partition; các record được giữ theo chính sách lưu trữ (theo thời gian, dung lượng hoặc compaction), **không bị xóa chỉ vì một consumer đã đọc xong**. Mỗi consumer group theo dõi vị trí xử lý của riêng mình.
+Kafka stores records in **topics** divided into **partitions**. Each record has an offset within its partition; records are kept according to retention policies (by time, size, or compaction), **not deleted simply because one consumer finished reading them**. Each consumer group tracks its own processing position.
 
 ~~~mermaid
 flowchart LR
     P[Producer] --> T[Topic order-events]
     T --> P0[Partition 0 - offset]
     T --> P1[Partition 1 - offset]
-    P0 --> G1[Nhóm xử lý thống kê]
+    P0 --> G1[Analytics Processing Group]
     P1 --> G1
-    P0 --> G2[Nhóm xây dựng tìm kiếm]
+    P0 --> G2[Search Indexing Group]
     P1 --> G2
-    P0 --> G3[Nhóm kiểm toán]
+    P0 --> G3[Audit Group]
     P1 --> G3
 ~~~
 
-Ví dụ, một nhóm cập nhật chỉ mục tìm kiếm và một nhóm lập báo cáo có thể đọc cùng record, ở tốc độ và offset khác nhau. Khi logic tính toán thay đổi, nhóm xử lý có thể đọc lại record **nếu record vẫn còn trong khoảng retention**. Kafka thường phù hợp với **event streaming, CDC, phân tích dữ liệu, đồng bộ nhiều hệ thống và pipeline cần đọc lại lịch sử**.
+For example, a search indexing group and a reporting group can read the same records at different speeds and offsets. When calculation logic changes, a processing group can re-read records **as long as the records remain within the retention window**. Kafka typically fits **event streaming, CDC, data analytics, multi-system synchronization, and pipelines requiring historical replay**.
 
-Việc phát lại, quản lý partition, consumer group và độ trễ khi tồn đọng dữ liệu phải được thiết kế chủ động. Kafka không tự biến mọi lệnh nghiệp vụ thành hàng đợi có retry/dead-letter đúng nhu cầu; ứng dụng thường phải phối hợp retry topic, dead-letter topic, cơ chế commit offset và xử lý idempotent.
+Replay, partition management, consumer groups, and lag during backlogs must be deliberately designed. Kafka does not automatically turn every business command into a queue with custom retry/dead-letter behavior; applications usually coordinate retry topics, dead-letter topics, offset commits, and idempotent processing.
 
-### 1.3. ActiveMQ: nhắn tin doanh nghiệp, đặc biệt trong hệ sinh thái JMS
+### 1.3. ActiveMQ: Enterprise Messaging, Especially in the JMS Ecosystem
 
-Tên **ActiveMQ** dễ gây nhầm lẫn vì có hai dòng broker:
+The name **ActiveMQ** can cause confusion because there are two distinct broker lines:
 
-- **ActiveMQ Classic**: broker lâu đời, thường gặp ở ứng dụng Java/JMS đang vận hành.
-- **ActiveMQ Artemis**: broker có kiến trúc khác, thường được xem xét cho hệ thống mới cần nhắn tin doanh nghiệp, nhiều giao thức và JMS.
+- **ActiveMQ Classic**: a long-established broker commonly encountered in existing Java/JMS applications.
+- **ActiveMQ Artemis**: a broker with a different architecture, often evaluated for new systems requiring enterprise messaging, multiple protocols, and JMS.
 
-**JMS (Java Message Service; chuẩn API hiện được phát triển dưới tên Jakarta Messaging)** là *API/chuẩn lập trình phía Java*, không đồng nghĩa một giao thức truyền trên mạng và cũng không phải tên riêng của ActiveMQ. Với JMS, ứng dụng làm việc với các khái niệm **Queue** (mô hình point-to-point) và **Topic** (mô hình publish/subscribe), connection factory, session, producer và consumer. Tùy broker, phiên bản và cấu hình, JMS còn hỗ trợ acknowledgement, durable subscription, transaction và message selector.
+**JMS (Java Message Service; the API standard now evolved under Jakarta Messaging)** is a *Java-side programming API/specification*, not synonymous with a wire transport protocol or exclusive to ActiveMQ. With JMS, applications work with **Queue** (point-to-point) and **Topic** (publish/subscribe) abstractions, connection factories, sessions, producers, and consumers. Depending on broker, version, and configuration, JMS also supports acknowledgements, durable subscriptions, transactions, and message selectors.
 
 ~~~mermaid
 flowchart LR
-    APP[Ứng dụng Java dùng JMS API] --> B[ActiveMQ Classic hoặc Artemis]
-    B --> Q[JMS Queue - chia việc]
-    B --> T[JMS Topic - phát tới subscriber]
+    APP[Java app using JMS API] --> B[ActiveMQ Classic or Artemis]
+    B --> Q[JMS Queue - work sharing]
+    B --> T[JMS Topic - broadcast to subscribers]
     Q --> W[Worker]
     T --> S1[Subscriber A]
     T --> S2[Subscriber B]
 ~~~
 
-ActiveMQ có giá trị khi phải **tương thích hợp đồng tích hợp JMS hiện có**, message selector, transaction/session hoặc hạ tầng tích hợp doanh nghiệp. Artemis cũng có các giao thức và API ngoài JMS; vì vậy không nên coi ActiveMQ chỉ là “JMS và không có gì khác”.
+ActiveMQ adds value when you must **stay compatible with existing JMS integration contracts**, message selectors, transactions/sessions, or enterprise integration infrastructure. Artemis also supports protocols and APIs beyond JMS, so ActiveMQ should not be viewed as "JMS and nothing else."
 
-## 2. So sánh theo những tiêu chí ảnh hưởng trực tiếp đến thiết kế
+## 2. Comparing Criteria That Directly Impact Design
 
-| Tiêu chí | RabbitMQ với queue truyền thống | Apache Kafka | ActiveMQ Classic / Artemis |
+| Criterion | RabbitMQ with Traditional Queues | Apache Kafka | ActiveMQ Classic / Artemis |
 |---|---|---|---|
-| Trừu tượng chính | Exchange → binding → queue → consumer | Topic → partition → record/offset → consumer group | Destination, queue/topic, session/consumer; hỗ trợ JMS tùy sản phẩm |
-| Định tuyến | Mạnh và linh hoạt qua exchange, routing key, header | Producer chọn topic/partition; lọc và phân luồng thường do ứng dụng/stream processor đảm nhiệm | Queue/topic, selector và quy tắc định tuyến của broker |
-| Sau khi xử lý thành công | Ack hoàn thành việc giao ở queue tương ứng | Record vẫn ở log đến khi hết retention hoặc bị compaction | Acknowledgement/transaction hoàn tất delivery theo mô hình destination |
-| Đọc lại lịch sử | Không phải mặc định của classic/quorum queue sau khi đã ack; Streams là ngoại lệ đáng chú ý | Cốt lõi của mô hình, trong phạm vi record còn được lưu | Thông thường là mô hình messaging; replay lịch sử dài hạn tùy tính năng/cấu hình, không phải giả định mặc định |
-| Nhiều nhóm nhận cùng dữ liệu | Bind nhiều queue vào exchange, mỗi queue xử lý độc lập | Nhiều consumer group đọc cùng topic độc lập | Topic và durable subscription tùy trường hợp |
-| Thứ tự | Có thể giữ thứ tự theo queue trong điều kiện phù hợp; nhiều consumer và redelivery có thể làm thay đổi thứ tự xử lý | Bảo đảm thứ tự record trong **một partition**, không có thứ tự toàn topic nếu nhiều partition | Phụ thuộc destination, cách phân phối, consumer và tính năng message grouping |
-| Retry, dead-letter | Cơ chế nack/reject, requeue, DLX/DLQ, TTL hoặc các cơ chế trì hoãn phù hợp | Thường thiết kế bằng retry topic/DLT và logic consumer; không tương đương nack của queue | Có chính sách redelivery và dead-letter của broker, tùy sản phẩm/cấu hình |
-| Mở rộng xử lý | Scale consumer, queue và workload; một queue nóng vẫn có giới hạn | Scale theo partition và consumer group; mỗi partition giới hạn mức song song trong một group | Scale destination/consumer và cấu hình broker; cần đo theo tải thật |
-| Java/Spring | RabbitMQ Java Client, Spring AMQP | Kafka Clients, Spring for Apache Kafka | Jakarta JMS, Spring JMS, driver/provider phù hợp |
-| Bài toán thường gặp | Job queue, command, routing, workflow bất đồng bộ | Event streaming, CDC, pipeline dữ liệu, replay nhiều nhóm | Tích hợp doanh nghiệp, ứng dụng Java/JMS hiện hữu, queue/topic truyền thống |
+| Core abstraction | Exchange → binding → queue → consumer | Topic → partition → record/offset → consumer group | Destination, queue/topic, session/consumer; JMS support per product |
+| Routing | Strong and flexible via exchanges, routing keys, headers | Producer picks topic/partition; filtering and fan-out usually handled by apps/stream processors | Queue/topic, selectors, and broker routing rules |
+| After successful processing | Ack completes delivery on the corresponding queue | Record remains in log until retention expires or compaction runs | Acknowledgement/transaction completes delivery per destination model |
+| Historical replay | Not default for classic/quorum queues after ack; Streams is a notable exception | Core to the model, within retained record window | Primarily messaging model; long-term history replay depends on features/config, not a default assumption |
+| Multiple groups receiving same data | Bind multiple queues to exchange, each queue processes independently | Multiple consumer groups read the same topic independently | Topic and durable subscriptions depending on use case |
+| Ordering | Can preserve queue order under proper conditions; multiple consumers and redeliveries can alter processing order | Guarantees record order within **one partition**, no cross-partition global topic order | Depends on destination, distribution, consumers, and message grouping features |
+| Retries, dead-lettering | Nack/reject, requeue, DLX/DLQ, TTL, or suitable delay mechanisms | Usually built with retry topics/DLT and consumer logic; not equivalent to queue nack | Has broker redelivery and dead-letter policies, depending on product/config |
+| Scaling processing | Scale consumers, queues, and workloads; a single hot queue still has limits | Scale by partitions and consumer groups; partition count caps parallelism within one group | Scale destinations/consumers and broker config; measure under real load |
+| Java/Spring | RabbitMQ Java Client, Spring AMQP | Kafka Clients, Spring for Apache Kafka | Jakarta JMS, Spring JMS, appropriate driver/provider |
+| Typical use cases | Job queues, commands, routing, asynchronous workflows | Event streaming, CDC, data pipelines, multi-group replay | Enterprise integration, existing Java/JMS apps, traditional queues/topics |
 
-**Không có kết luận “công nghệ X luôn nhanh hơn Y”.** Kết quả phụ thuộc kích thước thông điệp, disk, xác nhận ghi, số bản sao, số partition/queue, số consumer, kiểu retry, tải đỉnh và mục tiêu độ trễ. Benchmark của dự án phải mô phỏng các điều kiện này.
+**There is no universal conclusion that "technology X is always faster than Y."** Results depend on message size, disk, write acknowledgements, replication factor, partition/queue count, consumer count, retry style, peak load, and latency targets. Project benchmarks must simulate these conditions.
 
-### 2.1. Ba chữ “topic” không có nghĩa giống nhau
+### 2.1. Three Uses of "Topic" Do Not Mean the Same Thing
 
-- **RabbitMQ topic exchange** là *bộ định tuyến*. Nó chọn queue đích theo mẫu routing key; bản thân exchange không phải log lưu trữ sự kiện.
-- **Kafka topic** là *luồng record được lưu* và chia partition. Việc consumer đã đọc không tự xóa record.
-- **JMS Topic** là *điểm đến publish/subscribe* theo API JMS. Khả năng giữ thông điệp cho subscriber offline phụ thuộc kiểu subscription và broker.
+- **RabbitMQ topic exchange** is a *router*. It picks destination queues by routing-key pattern; the exchange itself is not an event storage log.
+- **Kafka topic** is a *persisted record stream* split into partitions. Reading by consumers does not automatically delete records.
+- **JMS Topic** is a *publish/subscribe destination* under the JMS API. Retaining messages for offline subscribers depends on subscription type and broker.
 
-Đây là một trong những nguồn gây sai kiến trúc phổ biến nhất khi chuyển mã từ RabbitMQ/JMS sang Kafka.
+This is one of the most common sources of architectural mistakes when porting code from RabbitMQ/JMS to Kafka.
 
-### 2.2. Acknowledgement và offset đều quan trọng nhưng trả lời hai câu hỏi khác nhau
+### 2.2. Acknowledgements and Offsets Both Matter, Yet Answer Different Questions
 
-Với RabbitMQ, một consumer ack nghĩa là broker có thể xem lần giao thông điệp đó đã hoàn thành trên queue. Nếu consumer chết trước ack, thông điệp chưa được ack có thể được giao lại. Nếu ứng dụng đã ghi DB rồi chết trước ack, lần giao lại có thể tạo **xử lý lặp**.
+In RabbitMQ, a consumer ack means the broker can treat that message delivery as complete on the queue. If the consumer dies before acking, the unacked message may be redelivered. If the application wrote to the DB and died before acking, redelivery can cause **duplicate processing**.
 
-Với Kafka, consumer có thể xử lý record rồi commit offset để nhóm biết vị trí tiếp tục đọc. Record vẫn được giữ theo retention; commit sai thời điểm có thể gây **mất xử lý logic** hoặc **xử lý lặp**. Ví dụ, commit trước khi ghi DB thành công có thể khiến hệ thống bỏ qua công việc chưa hoàn tất.
+In Kafka, a consumer can process records and commit offsets so the group knows where to continue reading. Records remain per retention; committing at the wrong moment can cause **lost logical processing** or **duplicate processing**. For instance, committing before a DB write succeeds can skip unfinished work.
 
-Với JMS, acknowledge và transaction phụ thuộc chế độ session/consumer và provider; giao dịch JMS không mặc nhiên bao phủ việc ghi một cơ sở dữ liệu hay gọi API ngoài.
+In JMS, acknowledgement and transactions depend on session/consumer mode and provider; JMS transactions do not automatically span writing to a separate database or calling external APIs.
 
-**Nguyên tắc chung:** coi khả năng giao ít nhất một lần (*at-least-once*) là tình huống thực tế cần chuẩn bị; dùng **idempotency key**, ràng buộc duy nhất trong DB hoặc mô hình inbox/outbox để tránh tạo hiệu ứng nghiệp vụ hai lần.
+**General principle:** treat **at-least-once** delivery as the practical reality to prepare for; use **idempotency keys**, DB unique constraints, or inbox/outbox patterns to avoid creating duplicate business effects.
 
-## 3. Chọn theo yêu cầu nghiệp vụ, không chọn theo tên sản phẩm
+## 3. Choose by Business Requirements, Not Product Name
 
-### Ranh giới A — Đang chuyển giao công việc hay đang giữ lịch sử sự kiện?
+### Boundary A — Handing Off Work or Retaining Event History?
 
-Hãy xét hai thông điệp:
+Consider two messages:
 
-1. **ProcessPayment(orderId)**: “Hãy thực hiện hành động này đúng quy trình”. Hệ thống cần giới hạn số thanh toán đồng thời, xử lý retry có kiểm soát và đưa lỗi nghiệp vụ vào nơi điều tra. Một RabbitMQ queue cùng cơ chế ack, prefetch, DLQ thường khớp mô hình này.
-2. **OrderCreated(orderId, timestamp, ...)**: “Một sự kiện đã xảy ra”. Các nhóm báo cáo, tìm kiếm và phát hiện gian lận cần tiêu thụ độc lập; có nhóm muốn chạy lại tính toán trên dữ liệu cũ. Kafka thường khớp mô hình này nếu có chính sách retention đáp ứng khoảng thời gian cần đọc lại.
+1. **ProcessPayment(orderId)**: "Execute this action following the workflow." The system must limit concurrent payment gateway calls, perform controlled retries, and route business errors for investigation. A RabbitMQ queue with ack, prefetch, and DLQ usually fits this model.
+2. **OrderCreated(orderId, timestamp, ...)**: "An event occurred." Reporting, search, and fraud detection teams need to consume independently; one team wants to re-run calculations on historical data. Kafka usually fits this model if retention covers the needed replay window.
 
-Tên sự kiện không tự quyết định broker: **OrderCreated** cũng có thể được RabbitMQ fanout tới nhiều queue khi không cần đọc lại lịch sử; **ProcessPayment** cũng có thể được mô hình hóa trên Kafka nếu đội ngũ chủ động xây tầng điều phối và đảm bảo xử lý. Phải xác định *ngữ nghĩa cần bảo toàn* trước.
+Event names alone do not dictate the broker: **OrderCreated** can also be fanned out by RabbitMQ to multiple queues when historical replay is unnecessary; **ProcessPayment** can also be modeled on Kafka if the team explicitly builds coordination and processing guarantees. Identify *which semantics must be preserved* first.
 
-### Ranh giới B — Có cần routing phức tạp ở broker không?
+### Boundary B — Is Complex Broker-Level Routing Needed?
 
-Nếu một thông điệp thanh toán phải đi tới queue theo loại giao dịch, vùng địa lý hoặc phiên bản quy trình, RabbitMQ cung cấp exchange/binding rõ ràng. Producer có thể không cần biết danh sách queue đích.
+If a payment message must go to queues by transaction type, region, or workflow version, RabbitMQ offers clear exchanges and bindings. The producer does not need to know the list of destination queues.
 
-Nếu mục tiêu là ghi một luồng sự kiện chuẩn để nhiều ứng dụng tự xây phép biến đổi riêng, Kafka giúp decouple lịch sử record khỏi tốc độ xử lý của từng consumer group.
+If the goal is recording a canonical event stream so multiple applications build their own transformations, Kafka decouples record history from each consumer group's processing pace.
 
-Nếu ứng dụng Java đã ký hợp đồng với một JMS destination, message selector hay transaction session, việc thay ActiveMQ bằng hệ khác có thể kéo theo sửa client và semantics ở nhiều hệ thống; chi phí di trú phải nằm trong quyết định.
+If Java applications already rely on JMS destinations, message selectors, or transacted sessions, replacing ActiveMQ with another system can require modifying clients and semantics across many systems; migration cost must factor into the decision.
 
-### Ranh giới C — Lỗi xử lý và áp lực tải xảy ra thế nào?
+### Boundary C — How Do Processing Errors and Load Pressure Behave?
 
-Với RabbitMQ, consumer có thể giới hạn số thông điệp chưa ack thông qua **prefetch**, tăng/giảm số consumer, tách queue theo mức độ ưu tiên và đưa thông điệp lỗi sang **dead-letter exchange (DLX)**. Cần phân biệt lỗi tạm thời với lỗi không thể phục hồi:
+With RabbitMQ, consumers can cap unacked messages via **prefetch**, scale consumer counts, split queues by priority, and send failing messages to a **dead-letter exchange (DLX)**. Transient failures must be separated from unrecoverable errors:
 
-- **Lỗi tạm thời:** retry có backoff và giới hạn số lần; tránh liên tục nack với requeue=true khiến vòng lặp tiêu thụ CPU và gây nghẽn.
-- **Lỗi vĩnh viễn:** đưa vào DLQ có đủ metadata để điều tra, cho phép phát lại có kiểm soát sau khi sửa nguyên nhân.
-- **Consumer chậm:** theo dõi queue depth, số unacked, tốc độ publish/deliver/ack và thời gian chờ; cân nhắc giới hạn tốc độ publisher.
+- **Transient errors:** retry with backoff and attempt limits; avoid endless `nack(requeue=true)` loops that burn CPU and cause congestion.
+- **Permanent errors:** route to a DLQ with enough metadata to investigate, allowing controlled replay after fixing the root cause.
+- **Slow consumers:** monitor queue depth, unacked count, publish/deliver/ack rates, and wait times; consider publisher rate limiting.
 
-Với Kafka, áp lực được thể hiện rõ qua **consumer lag**, tốc độ tăng log và khả năng đuổi kịp trong retention. Nếu consumer ngừng lâu hơn thời gian record còn được giữ, **replay không cứu được dữ liệu đã hết hạn**. Retry chặn một partition cũng có thể giữ lại các record phía sau; retry topic là một lựa chọn nhưng có thể thay đổi thứ tự xử lý.
+With Kafka, backpressure appears clearly as **consumer lag**, log growth rate, and catch-up capability within retention. If a consumer stops longer than records are retained, **replay cannot recover expired data**. Blocking retries on a partition can also stall subsequent records; retry topics are an option, though they can change processing order.
 
-Với ActiveMQ, theo dõi backlog, redelivery, consumer/session và chính sách địa chỉ/queue của broker tương ứng; cấu hình mặc định của Classic không được giả định giống Artemis.
+With ActiveMQ, monitor backlogs, redeliveries, consumers/sessions, and address/queue policies for the respective broker; Classic defaults should not be assumed identical to Artemis.
 
-### Ranh giới D — Cần thứ tự xử lý và bao nhiêu consumer song song?
+### Boundary D — What Ordering and Consumer Parallelism Are Required?
 
-RabbitMQ có thể giao thông điệp theo thứ tự trong một queue, nhưng **thứ tự hoàn thành** thay đổi khi nhiều consumer làm song song, có redelivery hoặc thay đổi ưu tiên. Nếu từng tài khoản phải xử lý tuần tự, có thể phân tuyến theo khóa vào các queue/nhóm xử lý phù hợp hoặc kiểm soát cạnh tranh tại tầng nghiệp vụ.
+RabbitMQ can deliver messages in order within a queue, yet **completion order** changes when multiple consumers work in parallel, on redeliveries, or with priority differences. If each account must be processed sequentially, route by key to appropriate queues/processing groups or coordinate contention at the business layer.
 
-Kafka giữ thứ tự **trong từng partition**. Gửi cùng khóa tài khoản đến cùng partition giúp duy trì thứ tự record cho khóa đó, nhưng không tạo thứ tự toàn cục qua nhiều partition. Trong một consumer group, số tác vụ xử lý partition song song bị ràng buộc bởi số partition được phân công; tăng consumer vượt số partition không tự tăng song song.
+Kafka preserves order **within each partition**. Sending the same account key to the same partition keeps record order for that key, without creating global order across partitions. Within one consumer group, parallel partition processing is bounded by the assigned partition count; adding consumers beyond partition count does not increase parallelism.
 
-ActiveMQ có thể dùng cơ chế phân nhóm thông điệp và kiểm soát consumer để hỗ trợ yêu cầu theo khóa; cần kiểm chứng semantics cụ thể của broker và cấu hình.
+ActiveMQ can use message grouping and consumer controls to support keyed ordering requirements; verify exact semantics for the broker and configuration.
 
-## 4. Bốn tình huống kiến trúc
+## 4. Four Architectural Scenarios
 
-### Tình huống 1 — Xử lý thanh toán bất đồng bộ cho ứng dụng thương mại điện tử
+### Scenario 1 — Asynchronous Payment Processing for E-Commerce
 
-**Yêu cầu:** nhận lệnh nhanh, giới hạn số cuộc gọi sang cổng thanh toán, retry sự cố mạng, không thu tiền hai lần, truy vết lệnh lỗi.
+**Requirements:** accept orders fast, limit calls to the payment gateway, retry network glitches, never charge twice, trace failed commands.
 
-**Ưu tiên xem xét: RabbitMQ.**
+**Evaluate first: RabbitMQ.**
 
 ~~~mermaid
 flowchart LR
     API[Order API] -->|payment.requested| X[Direct exchange]
     X --> Q[Queue payment.commands]
     Q --> W[Payment workers]
-    W -->|cập nhật idempotent| DB[(Payment DB)]
-    Q -->|quá giới hạn retry / từ chối| DLX[Dead-letter exchange]
-    DLX --> DQ[DLQ để điều tra]
+    W -->|idempotent update| DB[(Payment DB)]
+    Q -->|retries exhausted / rejected| DLX[Dead-letter exchange]
+    DLX --> DQ[DLQ for investigation]
 ~~~
 
-Thiết kế tối thiểu cần xem xét:
+Minimum design considerations:
 
-- Publisher dùng **publisher confirm** để biết broker đã nhận/xử lý publish ở mức broker. Nếu publish không chắc thành công, không được tự suy rằng “chưa có message”: việc gửi lại có thể tạo bản sao.
-- Queue bền vững, thông điệp persistent và cơ chế sao chép phù hợp; **quorum queue** có ích khi yêu cầu chịu lỗi cao nhưng cần đo tài nguyên và throughput thực tế.
-- Worker chỉ **ack sau khi** lưu kết quả nghiệp vụ thành công; dùng mã yêu cầu giao dịch duy nhất để xử lý trùng.
-- Cấu hình DLX/DLQ, giới hạn retry, thời gian backoff, prefetch và giám sát queue depth. **Nack(requeue=false)** chỉ vào DLQ khi queue đã có dead-letter policy/arguments phù hợp; thiếu cấu hình này có thể khiến message bị loại bỏ.
-- Cân nhắc **transactional outbox** nếu phải bảo đảm việc ghi đơn hàng vào DB và phát thông điệp không bị lệch nhau khi tiến trình chết giữa hai thao tác.
+- Publishers use **publisher confirms** to know the broker accepted/handled the publish at the broker level. When publish outcome is uncertain, do not assume "no message exists": resending can create duplicates.
+- Durable queues, persistent messages, and suitable replication; **quorum queues** help when high fault tolerance is required, though resources and real throughput must be measured.
+- Workers **ack only after** persisting business outcomes successfully; use a unique transaction request ID to prevent duplicates.
+- Configure DLX/DLQ, retry limits, backoff intervals, prefetch, and queue depth monitoring. **`Nack(requeue=false)`** only goes to a DLQ when the queue has proper dead-letter policies/arguments; missing this configuration may drop the message.
+- Consider **transactional outbox** if writing orders to the DB and emitting messages must not diverge when a process crashes between the two operations.
 
-RabbitMQ không tự cung cấp giao dịch nguyên tử xuyên qua DB, RabbitMQ và cổng thanh toán. Tính đúng đắn nằm ở thiết kế trạng thái thanh toán, idempotency và đối soát.
+RabbitMQ does not automatically provide atomic transactions across the DB, RabbitMQ, and payment gateway. Correctness lives in payment state design, idempotency, and reconciliation.
 
-### Tình huống 2 — Thu thập sự kiện đơn hàng cho báo cáo, tìm kiếm và kiểm toán
+### Scenario 2 — Collecting Order Events for Reporting, Search, and Audit
 
-**Yêu cầu:** sự kiện đến liên tục; ba nhóm độc lập đọc ở tốc độ khác nhau; nhóm báo cáo có thể chạy lại khi thay công thức; dữ liệu cần lưu đủ lâu.
+**Requirements:** continuous event arrival; three independent teams reading at different speeds; reporting team can re-run when formulas change; data retained long enough.
 
-**Ưu tiên xem xét: Kafka.** Tạo topic sự kiện, chọn partition key ổn định (chẳng hạn orderId), định nghĩa retention dựa trên thời gian cần tái xử lý và dùng consumer group khác nhau cho mỗi hệ thống. Có thể bổ sung schema registry hoặc chiến lược tương thích schema để consumer cũ không bị phá vỡ khi producer thay đổi cấu trúc.
+**Evaluate first: Kafka.** Create an event topic, pick a stable partition key (such as `orderId`), define retention based on reprocessing windows, and use distinct consumer groups per system. Add a schema registry or schema compatibility strategy so older consumers do not break when producers evolve schemas.
 
-Kiểm chứng thêm: record có thật sự cần lưu lại lâu dài không; consumer có cần thứ tự theo khóa không; điều gì xảy ra khi một group bị tụt hậu gần ngưỡng retention; khi dùng log compaction thì **không thể giả định còn đủ mọi sự kiện lịch sử**.
+Verify further: do records truly need long-term retention; do consumers require keyed ordering; what happens if a group lags near the retention threshold; when using log compaction, **you cannot assume every historical event remains present**.
 
-Nếu chỉ có hai dịch vụ cần nhận thông báo rồi hoàn tất ngay, RabbitMQ với hai queue bind vào exchange cũng có thể đơn giản hơn về mặt vận hành.
+If only two services need immediate notifications and finish right away, RabbitMQ with two queues bound to an exchange can also be operationally simpler.
 
-### Tình huống 3 — Tích hợp ERP Java đã dùng JMS nhiều năm
+### Scenario 3 — Integrating a Java ERP Using JMS for Years
 
-**Yêu cầu:** nhiều module dùng JMS Queue/Topic, selector, transaction session và thư viện tích hợp chung; triển khai thay đổi phải ít ảnh hưởng client.
+**Requirements:** multiple modules using JMS Queues/Topics, selectors, transacted sessions, and shared integration libraries; rollout changes must minimally affect clients.
 
-**Ưu tiên khảo sát: ActiveMQ hiện có và ActiveMQ Artemis.** Xác định rõ hệ thống đang dùng **Classic hay Artemis**, phiên bản Jakarta/Javax JMS, giao thức kết nối, transaction, durable subscription, redelivery và HA trước khi đề xuất di trú. Một API JMS tương tự không bảo đảm mọi hành vi và cấu hình broker tương đương nhau.
+**Investigate first: existing ActiveMQ and ActiveMQ Artemis.** Clarify whether the system runs **Classic or Artemis**, Jakarta/Javax JMS version, wire protocols, transactions, durable subscriptions, redeliveries, and HA before proposing migration. A matching JMS API does not guarantee identical broker behaviors and settings.
 
-RabbitMQ hoặc Kafka vẫn có thể tham gia kiến trúc tích hợp qua adapter, nhưng quyết định thay broker phải tính cả công việc đổi client, semantics vận hành và chi phí thử nghiệm hồi quy.
+RabbitMQ or Kafka can still participate in the integration architecture via adapters, yet deciding to replace a broker must account for client rewrites, operational semantics, and regression testing cost.
 
-### Tình huống 4 — Microservice vừa cần thực thi tác vụ vừa cần phân tích lịch sử
+### Scenario 4 — Microservice Needing Both Task Execution and Historical Analytics
 
-**Yêu cầu:** tác vụ gửi email phải retry riêng từng job; sự kiện hành vi người dùng cần phân tích và chạy lại theo ngày.
+**Requirements:** email jobs must retry per job; user behavior events need daily analytics and replay.
 
-**Có thể dùng hai cơ chế có mục đích khác nhau:** RabbitMQ cho hàng đợi gửi email; Kafka cho luồng hành vi cần retention. Không bắt buộc đưa mọi loại message lên cùng một broker.
+**Two purpose-built mechanisms can be used:** RabbitMQ for the email job queue; Kafka for the behavior stream needing retention. Not every message type has to live on the same broker.
 
-Đổi lại, vận hành hai hệ thống làm tăng chi phí hạ tầng, giám sát, IAM, on-call và đào tạo. Chỉ chọn phương án kết hợp nếu lợi ích chức năng đủ bù chi phí; nhiều hệ thống nhỏ chỉ cần một broker và thiết kế phù hợp.
+Conversely, operating two systems increases infrastructure, monitoring, IAM, on-call, and training costs. Choose a hybrid approach only if functional benefits justify the overhead; many smaller systems only need one broker with proper design.
 
-## 5. Minh họa cách tiếp cận từ Java và Spring
+## 5. Illustrating Approaches from Java and Spring
 
-Những ví dụ dưới đây chỉ làm rõ **API và mô hình tương tác**. Phần kết nối, xác thực, serialization, retry, idempotency và xử lý lỗi cần cấu hình theo môi trường triển khai.
+The examples below only clarify **APIs and interaction models**. Connectivity, authentication, serialization, retries, idempotency, and error handling must be configured per deployment environment.
 
-### 5.1. RabbitMQ qua Spring AMQP
+### 5.1. RabbitMQ via Spring AMQP
 
 ~~~java
 @Configuration
@@ -238,14 +238,14 @@ class PaymentMessagingConfig {
     }
 }
 
-// Trong service gửi lệnh: payload cần có mã yêu cầu duy nhất.
+// In the command-sending service: payload needs a unique request ID.
 rabbitTemplate.convertAndSend(
     "payments.exchange", "payment.requested", jsonPayload);
 ~~~
 
-Ví dụ khai báo exchange → queue → binding và chuyển thông điệp theo routing key. Để xử lý đáng tin cậy, cần bổ sung publisher confirm callback, kiểm tra thông điệp không được định tuyến (publisher returns/mandatory khi phù hợp), acknowledge sau xử lý thành công và chính sách dead-letter/retry. **Lời gọi convertAndSend trả về không đồng nghĩa tác vụ đã được consumer xử lý.**
+This example declares exchange → queue → binding and sends messages by routing key. For reliable processing, add publisher confirm callbacks, unroutable checks (publisher returns/mandatory where appropriate), acknowledgements after successful processing, and dead-letter/retry policies. **`convertAndSend` returning does not mean the consumer processed the task.**
 
-### 5.2. Kafka qua Spring for Apache Kafka
+### 5.2. Kafka via Spring for Apache Kafka
 
 ~~~java
 @KafkaListener(topics = "order-events", groupId = "reporting")
@@ -254,9 +254,9 @@ public void onOrderEvent(String eventJson) {
 }
 ~~~
 
-Consumer thuộc nhóm **reporting** có thể xử lý độc lập với nhóm **search-index** cùng đọc topic. Cách commit offset (tự động, do container quản lý hoặc thủ công) phải phù hợp với thời điểm xử lý thành công; đoạn code không tự chứng minh được bảo đảm exactly-once với database ngoài.
+Consumers in the **reporting** group can process independently of the **search-index** group reading the same topic. Offset commit strategy (automatic, container-managed, or manual) must align with successful processing; this snippet does not automatically guarantee exactly-once against an external database.
 
-### 5.3. ActiveMQ qua Spring JMS
+### 5.3. ActiveMQ via Spring JMS
 
 ~~~java
 @JmsListener(destination = "legacy.invoice.queue")
@@ -265,76 +265,76 @@ public void onInvoice(String messageBody) {
 }
 ~~~
 
-Code dùng abstraction JMS và provider được cấu hình qua connection factory. Cần xác nhận API javax.jms hay jakarta.jms, chế độ acknowledgement/transaction và driver tương ứng với ActiveMQ Classic hoặc Artemis. Mục đích quan trọng của lựa chọn này là **hợp đồng tích hợp và semantics JMS** của các ứng dụng hiện có.
+The code uses JMS abstractions and a provider configured via a connection factory. Verify `javax.jms` vs. `jakarta.jms`, acknowledgement/transaction modes, and the driver matching ActiveMQ Classic or Artemis. A key purpose of this choice is preserving **integration contracts and JMS semantics** of existing applications.
 
-## 6. Độ bền và lỗi: không có broker nào thay thế thiết kế ứng dụng
+## 6. Durability and Failures: No Broker Replaces Application Design
 
-| Rủi ro | RabbitMQ | Kafka | ActiveMQ |
+| Risk | RabbitMQ | Kafka | ActiveMQ |
 |---|---|---|---|
- Publisher không biết broker có nhận hay chưa | Publisher confirm; xử lý trường hợp kết quả không xác định; chống gửi trùng | Producer acknowledgements, idempotent producer và cấu hình replication phù hợp | Persistent delivery và xác nhận/giao dịch theo provider |
- Consumer chết sau khi ghi DB nhưng trước khi xác nhận | Có thể redeliver; consumer phải idempotent | Có thể đọc lại trước khi commit offset; consumer phải idempotent | Có thể redeliver theo ack/session; consumer phải idempotent |
- Một bản ghi lỗi làm ngưng tiến độ | Retry giới hạn, DLX/DLQ, quan sát poison message | Retry/DLT và chiến lược để không chặn vô hạn partition | Redelivery policy, DLQ theo broker |
- Broker/node gặp sự cố | Durable + persistent + quorum/HA, kiểm thử failover | Replication, cấu hình producer acks và độ bền log, kiểm thử failover | Journal/store, replication/HA phù hợp Classic hoặc Artemis |
- Consumer xử lý chậm | Queue depth, unacked, prefetch, flow control | Consumer lag, retention, partition, tốc độ fetch/commit | Backlog, flow control và consumer/session metrics |
+| Publisher unsure whether broker received message | Publisher confirm; handle indeterminate outcomes; prevent duplicate sends | Producer acknowledgements, idempotent producer, and proper replication config | Persistent delivery and provider confirmations/transactions |
+| Consumer dies after writing DB but before confirming | May redeliver; consumer must be idempotent | May re-read before committing offset; consumer must be idempotent | May redeliver per ack/session; consumer must be idempotent |
+| One bad record stalls progress | Bounded retry, DLX/DLQ, poison message monitoring | Retry/DLT and strategies to avoid blocking partitions indefinitely | Redelivery policy, broker DLQ |
+| Broker/node failure | Durable + persistent + quorum/HA, test failover | Replication, producer `acks` config and log durability, test failover | Journal/store, replication/HA suited to Classic or Artemis |
+| Slow consumer | Queue depth, unacked, prefetch, flow control | Consumer lag, retention, partitions, fetch/commit rate | Backlog, flow control, and consumer/session metrics |
 
-Điểm dễ nhầm:
+Common misconceptions:
 
-- **Publisher confirm** của RabbitMQ xác nhận kết quả publish ở phía broker theo cơ chế cấu hình, không xác nhận consumer đã hoàn thành công việc và không thay thế consumer ack.
-- **Durable queue** không tự làm mọi message bền vững; cần xem delivery mode, confirm và cơ chế replication/khôi phục khi có sự cố.
-- **Kafka replication và producer idempotence** giúp tránh một số dạng mất/trùng ở tầng ghi log, nhưng “exactly-once” trong một pipeline Kafka không tự bao trùm việc gửi email, gọi ngân hàng hay cập nhật cơ sở dữ liệu ngoài Kafka.
-- **JMS transaction** có phạm vi cụ thể của session/provider; muốn có tính nguyên tử giữa nhiều hệ thống phải thiết kế rõ cơ chế giao dịch hoặc bù trừ.
+- RabbitMQ **publisher confirms** confirm the publish outcome on the broker side per configured mechanics, do not confirm the consumer finished work, and do not replace consumer acks.
+- **Durable queues** do not automatically make every message durable; inspect delivery mode, confirms, and replication/recovery under failures.
+- **Kafka replication and producer idempotence** prevent certain forms of loss/duplication at log write time, yet "exactly-once" inside a Kafka pipeline does not automatically cover sending emails, calling banks, or updating databases outside Kafka.
+- **JMS transactions** have a specific session/provider scope; achieving atomicity across multiple systems requires explicit transaction or compensation design.
 
-## 7. Vận hành, bảo mật và phép thử trước khi quyết định
+## 7. Operations, Security, and Pre-Decision Testing
 
-Ngoài kiến trúc ứng dụng, đội ngũ cần sở hữu chi phí vận hành của broker:
+Beyond application architecture, the team owns the broker's operational cost:
 
-| Góc nhìn | RabbitMQ | Kafka | ActiveMQ |
+| Perspective | RabbitMQ | Kafka | ActiveMQ |
 |---|---|---|---|
- Chỉ số cần quan sát | Queue depth, unacked, publish/ack rate, memory/disk alarms, quorum health, DLQ | Consumer lag, throughput, disk/retention, partition/replica health, under-replicated partitions | Queue depth, redelivery, DLQ, journal/store, consumer, HA state |
- Giới hạn tải | Prefetch, consumer concurrency, queue topology, publisher flow control | Số partition, batch, fetch, retention, sức chứa đĩa | Consumer/session, broker flow control, destination và store |
- Bảo mật cơ bản | TLS, tài khoản, vhost, quyền configure/write/read, quản lý credential | TLS, SASL/mTLS tùy hệ thống, ACL trên topic/group và quản lý credential | TLS, xác thực/ủy quyền theo broker, quyền trên address/destination |
- Khả năng phục hồi | Thử ngắt consumer/node, redelivery, quorum và lỗi DLQ | Thử broker failover, replica loss, consumer lag và tình huống quá retention | Thử failover, transaction/ack, journal và redelivery theo broker |
+| Metrics to monitor | Queue depth, unacked, publish/ack rate, memory/disk alarms, quorum health, DLQ | Consumer lag, throughput, disk/retention, partition/replica health, under-replicated partitions | Queue depth, redeliveries, DLQ, journal/store, consumers, HA state |
+| Load limits | Prefetch, consumer concurrency, queue topology, publisher flow control | Partition count, batch, fetch, retention, disk capacity | Consumer/session, broker flow control, destinations and store |
+| Baseline security | TLS, accounts, vhosts, configure/write/read permissions, credential management | TLS, SASL/mTLS depending on setup, ACLs on topics/groups, credential management | TLS, broker authn/authz, permissions on addresses/destinations |
+| Resilience | Test killing consumers/nodes, redeliveries, quorum, and DLQ failures | Test broker failover, replica loss, consumer lag, and retention overflow | Test failover, transaction/ack, journal, and redeliveries per broker |
 
-Một phép thử đủ hữu ích nên bắt đầu từ **mẫu tải nghiệp vụ thực**, không phải chỉ số throughput công bố. Ít nhất cần xác định:
+A useful evaluation should start from **real business load patterns**, not published peak throughput numbers. At a minimum, specify:
 
-1. Kích thước message phổ biến và cực đại, tốc độ trung bình/đỉnh, tỷ lệ fan-out và số consumer group/queue.
-2. Mục tiêu p95/p99 từ lúc phát đến lúc hoàn tất xử lý, backlog chịu được và thời gian phải tiêu thụ hết backlog sau sự cố.
-3. Mức độ mất dữ liệu cho phép (RPO), thời gian phục hồi (RTO), thứ tự cần giữ và khoảng lịch sử cần replay.
-4. Tác động khi consumer dừng, broker mất node, mạng chập chờn, message lỗi liên tục hoặc DB đích tạm thời không hoạt động.
-5. Cách quản lý quyền, nâng cấp phiên bản, backup/restore, cảnh báo và chi phí trực ca.
+1. Typical and maximum message sizes, average/peak rates, fan-out ratio, and consumer group/queue count.
+2. Target p95/p99 from emission to completion, tolerable backlog, and time needed to drain backlog after an incident.
+3. Acceptable data loss (RPO), recovery time (RTO), ordering requirements, and historical replay window.
+4. Impact when consumers stop, a broker loses a node, network flaps, poison messages repeat, or target DBs go down temporarily.
+5. Access management, version upgrades, backup/restore, alerting, and on-call burden.
 
-Ví dụ: cần xử lý 10.000 lệnh/phút nhưng mỗi lệnh gọi dịch vụ ngoài mất 500 ms. Nút thắt có thể là **giới hạn song song của dịch vụ ngoài**, không phải tốc độ broker. Tăng throughput broker mà không điều tiết consumer có thể làm hệ thống đích quá tải.
+Example: 10,000 commands/minute must be processed, yet each external service call takes 500 ms. The bottleneck may be **concurrency limits of the external service**, not broker speed. Boosting broker throughput without throttling consumers can overload the target system.
 
-## 8. Quy trình ra quyết định có điều kiện
+## 8. Conditional Decision Process
 
 ~~~mermaid
 flowchart TD
-    S[Bắt đầu từ yêu cầu nghiệp vụ] --> J{Bị ràng buộc bởi JMS và hệ thống hiện hữu?}
-    J -->|Có| A[Khảo sát ActiveMQ Classic / Artemis và chi phí di trú]
-    J -->|Không hoặc chưa quyết định| R{Cần giữ lịch sử và replay cho nhiều nhóm?}
-    R -->|Có| K[Ưu tiên đánh giá Kafka]
-    R -->|Không| Q{Cần phân phối job, routing, ack và retry theo queue?}
-    Q -->|Có| RM[Ưu tiên đánh giá RabbitMQ]
-    Q -->|Không rõ| P[Thử nghiệm các phương án theo SLA và tải thực]
-    A --> V[Kiểm chứng bằng lỗi giả lập, tải và chi phí vận hành]
+    S[Start from business requirements] --> J{Constrained by JMS and existing systems?}
+    J -->|Yes| A[Evaluate ActiveMQ Classic / Artemis and migration cost]
+    J -->|No or undecided| R{Need history retention and multi-group replay?}
+    R -->|Yes| K[Prioritize evaluating Kafka]
+    R -->|No| Q{Need job distribution, routing, ack, and queue retries?}
+    Q -->|Yes| RM[Prioritize evaluating RabbitMQ]
+    Q -->|Unclear| P[Benchmark candidates against SLA and real load]
+    A --> V[Validate with fault injection, load tests, and ops cost]
     K --> V
     RM --> V
     P --> V
 ~~~
 
-**Bảng quyết định nhanh:**
+**Quick decision table:**
 
-| Nếu ưu tiên số một là... | Hướng đánh giá trước | Câu hỏi kiểm chứng |
+| If top priority is... | Evaluate first | Verification question |
 |---|---|---|
- Điều phối task/command, routing linh hoạt, ack, retry và DLQ | RabbitMQ | Có thật sự cần replay hàng tháng sau khi đã xử lý không? |
- Giữ dòng sự kiện, nhiều consumer group, đọc lại lịch sử, xử lý luồng dữ liệu lớn | Kafka | Retention, partition key và chi phí lưu trữ có đáp ứng không? |
- Tương thích ứng dụng Java/JMS và hệ thống enterprise hiện có | ActiveMQ Classic / Artemis | Đang dùng dòng nào, phiên bản API nào, tính năng provider nào? |
- Vừa có workflow cần retry, vừa có dữ liệu phân tích cần replay | Đánh giá mô hình kết hợp hoặc dùng một nền tảng có đủ tính năng | Lợi ích có vượt chi phí vận hành và độ phức tạp tích hợp không? |
+| Coordinating tasks/commands, flexible routing, ack, retries, and DLQ | RabbitMQ | Do we truly need months-long replay after processing finishes? |
+| Retaining event streams, multiple consumer groups, historical replay, high-volume pipelines | Kafka | Do retention, partition keys, and storage costs fit? |
+| Compatibility with existing Java/JMS apps and enterprise systems | ActiveMQ Classic / Artemis | Which line, API version, and provider features are in use? |
+| Both workflows needing retries and analytics needing replay | Evaluate hybrid or a single platform covering both | Do benefits outweigh operational cost and integration complexity? |
 
-Đừng chọn Kafka chỉ vì “nhiều dữ liệu”, chọn RabbitMQ chỉ vì “dễ cài”, hoặc chọn ActiveMQ chỉ vì “ứng dụng viết bằng Java”. Hãy viết rõ **đời sống của thông điệp sau khi tiêu thụ**, **ai phải nhận và có cần đọc lại**, **điều gì xảy ra khi lỗi hoặc tải tăng**, sau đó thử nghiệm trên điều kiện gần hệ thống thật.
+Do not pick Kafka just because of "lots of data", RabbitMQ just because it is "easy to install", or ActiveMQ just because "the app is written in Java." Explicitly write down **message lifecycle after consumption**, **who must receive and whether re-reading is needed**, and **what happens on errors or traffic spikes**, then test under conditions close to production.
 
-## 9. Kết luận kiến trúc
+## 9. Architectural Conclusion
 
-**RabbitMQ** là lựa chọn tự nhiên cho nhiều luồng công việc bất đồng bộ cần exchange/binding, queue, acknowledgement, retry, dead-letter và kiểm soát tải. **Kafka** nổi bật khi sự kiện là dữ liệu cần giữ lại, xử lý theo partition và đọc ở nhiều vị trí độc lập. **ActiveMQ Classic/Artemis** cần được xem xét nghiêm túc khi tích hợp JMS và các hợp đồng nhắn tin doanh nghiệp quyết định chi phí thay đổi.
+**RabbitMQ** is a natural fit for many asynchronous workflows requiring exchanges/bindings, queues, acknowledgements, retries, dead-lettering, and load control. **Kafka** excels when events are retained data processed by partition and read at multiple independent positions. **ActiveMQ Classic/Artemis** deserves serious evaluation when JMS integration and enterprise messaging contracts govern switching costs.
 
-Ranh giới này có ngoại lệ: RabbitMQ Streams mở ra retention/replay; Artemis có nhiều cơ chế hơn JMS cơ bản; Kafka cũng có thể phục vụ command processing khi được thiết kế thêm tầng điều phối. **Tiêu chí cuối cùng vẫn là tính đúng đắn nghiệp vụ, độ tin cậy khi lỗi và chi phí vận hành đã được kiểm chứng**.
+These boundaries have exceptions: RabbitMQ Streams enables retention/replay; Artemis offers mechanisms beyond basic JMS; Kafka can also serve command processing when paired with an orchestration layer. **The final criteria remain verified business correctness, failure reliability, and operational cost**.

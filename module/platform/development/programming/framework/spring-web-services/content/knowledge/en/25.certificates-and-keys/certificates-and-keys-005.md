@@ -1,93 +1,93 @@
-# Khóa ký, khóa mã hóa và mối quan hệ giữa bên gửi với bên nhận
+# Signing Keys, Encryption Keys, and the Sender–Receiver Relationship
 
-## 1. Vì sao ký số và mã hóa phải dùng đúng khóa của đúng bên?
+## 1. Why Must Signing and Encryption Use the Right Key from the Right Party?
 
-Trong module **SPRING_WEB_SERVICES**, hệ thống SOAP được xây dựng theo hướng **contract-first**: XSD/WSDL xác định các thông điệp, JAXB/OXM ánh xạ XML–Java, Spring Web Services triển khai `@Endpoint` và `WebServiceTemplate`, còn SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và các phép thử tương thích giúp tích hợp doanh nghiệp ổn định.
+In the **SPRING_WEB_SERVICES** module, SOAP services are built **contract-first**: XSD/WSDL defines the messages, JAXB/OXM maps XML–Java, Spring Web Services implements `@Endpoint` and `WebServiceTemplate`, while SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability tests ensure reliable enterprise integrations.
 
-Khi một SOAP client gửi dữ liệu đơn hàng cho đối tác, thường cần bảo đảm hai mục tiêu:
+When a SOAP client sends order data to a partner, it usually needs two guarantees:
 
-- **Toàn vẹn và xác thực nguồn gửi:** bên nhận xác minh nội dung ở những phần được ký không bị sửa và chứng thực người ký.
-- **Bí mật nội dung:** chỉ bên nhận được chỉ định mới có khả năng giải mã các XML parts nhạy cảm.
+- **Integrity and sender authenticity:** the receiver verifies that the signed parts have not been tampered with and authenticates the signer.
+- **Content confidentiality:** only the designated recipient can decrypt sensitive XML parts.
 
-Hai mục tiêu dẫn đến **hai hướng sử dụng khóa khác nhau**:
+These two goals drive **two opposite key-usage directions**:
 
-**Ký số:** bên **gửi** dùng **private signing key của mình** để ký; bên **nhận** dùng **public signing key/certificate của bên gửi** để kiểm chữ ký.
+**Signing:** the **sender** signs using **its own private signing key**; the **receiver** verifies the signature using the **sender's public signing key/certificate**.
 
-**Mã hóa:** bên **gửi** dùng **public encryption key/certificate của bên nhận** để mã hóa; bên **nhận** dùng **private decryption key của mình** để giải mã.
+**Encryption:** the **sender** encrypts using the **receiver's public encryption key/certificate**; the **receiver** decrypts using **its own private decryption key**.
 
-Nếu đảo nhầm các vai trò, hệ thống có thể không ký được, không giải mã được, kiểm sai certificate hoặc yêu cầu chia sẻ private key của một tổ chức cho tổ chức khác. Trong thiết kế đúng, **partner không cần được trao private key của mình chỉ để verify chữ ký hoặc mã hóa thông điệp cho mình**.
+Mixing up these roles leads to failures to sign, failures to decrypt, checking the wrong certificate, or mistakenly asking one organization to share its private key with another. In a proper design, **a partner never needs your private key just to verify your signatures or encrypt messages to you**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt public key, private key, X.509 certificate, keystore, truststore và key alias.
-2. Chỉ ra đúng khóa cho **ký, kiểm chữ ký, mã hóa, giải mã** ở từng bên.
-3. Áp dụng quy tắc cho SOAP request **client → server** và SOAP response **server → client**.
-4. Hiểu XML Encryption sử dụng mã hóa lai: symmetric key bảo vệ nội dung, asymmetric key bảo vệ symmetric key.
-5. Phân biệt khóa **SOAP message-level** với chứng chỉ **HTTPS/TLS, mTLS**.
-6. Giải thích các thuộc tính Crypto của `Wss4jSecurityInterceptor`.
-7. Quản lý certificate trust, signer identity, authorization, key alias và vòng đời khóa.
-8. Thiết kế signed/encrypted parts phù hợp SOAP Body, Timestamp và WS-Addressing Headers.
-9. Giải thích điều gì thay đổi khi ký rồi mã hóa hoặc mã hóa rồi ký.
-10. Viết positive/negative tests cho khóa sai, cert không trust và XML bị sửa.
+1. Distinguish public keys, private keys, X.509 certificates, keystores, truststores, and key aliases.
+2. Identify the right key for **signing, signature verification, encryption, and decryption** on each side.
+3. Apply the rules to **client → server** SOAP requests and **server → client** SOAP responses.
+4. Understand how XML Encryption uses hybrid encryption: a symmetric key protects the content, and an asymmetric key protects the symmetric key.
+5. Distinguish **SOAP message-level** keys from **HTTPS/TLS and mTLS** certificates.
+6. Explain the `Crypto` properties on `Wss4jSecurityInterceptor`.
+7. Manage certificate trust, signer identity, authorization, key aliases, and key lifecycles.
+8. Design signed/encrypted parts properly for SOAP Body, Timestamp, and WS-Addressing Headers.
+9. Explain what changes between sign-before-encrypt and encrypt-before-sign.
+10. Write positive and negative tests for wrong keys, untrusted certs, and tampered XML.
 
-## 2. Hai câu hỏi quyết định chiều sử dụng khóa
+## 2. Two Questions That Determine Key Direction
 
-Trước khi gán bất kỳ `Crypto` hoặc `KeyStore` nào vào Spring-WS, hãy hỏi:
+Before assigning any `Crypto` or `KeyStore` in Spring-WS, ask:
 
-**Ai cần chứng minh đã gửi thông điệp?** Đó là **người giữ private signing key**. Bên nhận có public signing certificate và policy để kiểm chứng.
+**Who needs to prove they sent the message?** That is the **holder of the private signing key**. The receiver holds the public signing certificate and trust policy to verify it.
 
-**Ai cần đọc nội dung đã được mã hóa?** Đó là **người giữ private decryption key**. Bên gửi cần public encryption certificate của người nhận để mã hóa đúng đích.
+**Who needs to read the encrypted content?** That is the **holder of the private decryption key**. The sender needs the receiver's public encryption certificate to encrypt for the right target.
 
 ~~~mermaid
 flowchart LR
-    subgraph A["Bên gửi A"]
-        A1["Private signing key A"] --> A4["Ký XML parts"]
-        A2["Public encryption certificate B"] --> A5["Mã hóa XML parts"]
+    subgraph A["Sender A"]
+        A1["Private signing key A"] --> A4["Sign XML parts"]
+        A2["Public encryption certificate B"] --> A5["Encrypt XML parts"]
         A3["SOAP plaintext"] --> A4
         A4 --> A5
     end
-    subgraph B["Bên nhận B"]
-        B1["Private decryption key B"] --> B4["Giải mã"]
-        B2["Trusted signing certificate A"] --> B5["Verify chữ ký"]
-        B3["SOAP mã hóa và ký"] --> B4
+    subgraph B["Receiver B"]
+        B1["Private decryption key B"] --> B4["Decrypt"]
+        B2["Trusted signing certificate A"] --> B5["Verify signature"]
+        B3["Encrypted and signed SOAP"] --> B4
         B4 --> B5
     end
-    A5 -->|"SOAP trên dây"| B3
+    A5 -->|"SOAP on wire"| B3
 ~~~
 
-Sơ đồ minh họa một profile **ký trước, mã hóa sau**. Có thể có profile ngược lại; dù protection order nào, **sở hữu khóa vẫn không đổi**.
+The diagram shows a **sign-before-encrypt** profile. The reverse profile also exists; regardless of protection order, **key ownership never changes**.
 
-### 2.1. Bảng bốn thao tác
+### 2.1. Four-Operation Table
 
-| Thao tác | Chủ thể | Khóa/certificate cần dùng | Mục đích |
+| Operation | Actor | Key/Certificate Required | Purpose |
 |---|---|---|---|
-| **Sign** | Sender | Private signing key **của sender** | Tạo chữ ký số cho XML parts |
-| **Verify** | Receiver | Public signing certificate **của sender** và trust | Xác minh chữ ký/nguồn ký |
-| **Encrypt** | Sender | Public encryption certificate **của receiver** | Mã hóa để receiver đọc |
-| **Decrypt** | Receiver | Private decryption key **của receiver** | Khôi phục XML plaintext |
+| **Sign** | Sender | **Sender's** private signing key | Create digital signature over XML parts |
+| **Verify** | Receiver | **Sender's** public signing certificate and trust | Verify signature and signer identity |
+| **Encrypt** | Sender | **Receiver's** public encryption certificate | Encrypt so only receiver can read |
+| **Decrypt** | Receiver | **Receiver's** private decryption key | Recover XML plaintext |
 
-Chữ ký đúng về mặt toán học **chưa đủ**. Receiver còn phải xác minh signer certificate/trust, những XML parts đã ký và quyền của signer đối với operation.
+A mathematically valid signature is **not enough**. The receiver must also verify the signer's certificate/trust, the signed XML parts, and the signer's authorization for the operation.
 
-### 2.2. Vì sao “mã hóa bằng private key để tạo chữ ký” là cách nói sai?
+### 2.2. Why "Encrypting with a Private Key to Sign" Is Wrong Terminology
 
-**Digital Signature** dùng thuật toán ký/kiểm chữ ký riêng; không phải phép “mã hóa private key” áp dụng cho một đoạn dữ liệu bất kỳ. Với RSA-PSS, ECDSA hoặc EdDSA, phép ký không tương đương encrypt plaintext bằng private key.
+**Digital Signature** schemes use dedicated signing/verification algorithms; they are not "private-key encryption" applied to arbitrary payloads. With RSA-PSS, ECDSA, or EdDSA, signing is not equivalent to encrypting plaintext with a private key.
 
-Ngược lại, **encryption để giữ bí mật** dùng public encryption key của người nhận (thường để wrap một symmetric content key), và người nhận giải mã bằng private decryption key của mình.
+Conversely, **encryption for confidentiality** uses the recipient's public encryption key (typically to wrap a symmetric content key), and the recipient decrypts with its own private decryption key.
 
-### 2.3. Public key không bí mật nhưng phải được xác thực
+### 2.3. Public Keys Are Not Secret, Yet Must Be Authenticated
 
-Một attacker có thể công bố public key của họ rồi giả mạo đó là public certificate của partner. Nếu client mã hóa nhầm cho public key này, dữ liệu có thể chỉ được attacker giải mã.
+An attacker can publish their own public key and claim it belongs to a partner. If the client accidentally encrypts for that key, the attacker can decrypt the payload.
 
-Do đó, lúc nhận public certificate của đối tác phải có **quy trình onboarding/trust**: kiểm fingerprint/chain/pin theo chính sách, nguồn phân phối đáng tin, partner identity và rotation.
+Therefore, onboarding a partner's public certificate requires an **onboarding/trust workflow**: verifying fingerprints/chains/pins per policy, trusted distribution channels, partner identity, and rotation handling.
 
-## 3. Public key, private key và cặp khóa
+## 3. Public Keys, Private Keys, and Key Pairs
 
-Một **asymmetric key pair** gồm:
+An **asymmetric key pair** consists of:
 
-- **Private key**: chủ sở hữu hoặc dịch vụ được ủy quyền giữ bí mật; dùng để ký hoặc giải mã theo thuật toán/key usage.
-- **Public key**: phân phối cho bên cần verify hoặc encrypt; thường đi kèm X.509 certificate.
+- **Private key**: kept secret by the owner or authorized service; used to sign or decrypt depending on algorithm and key usage.
+- **Public key**: distributed to parties needing to verify or encrypt; typically packaged in an X.509 certificate.
 
 ~~~text
 Partner A:
@@ -96,56 +96,56 @@ Partner A:
 Partner B:
   privateDecryptB  <---->  publicEncryptB
 
-A ký request bằng privateSignA.
-B verify bằng publicSignA.
+A signs request with privateSignA.
+B verifies with publicSignA.
 
-A mã hóa request bằng publicEncryptB.
-B giải mã bằng privateDecryptB.
+A encrypts request with publicEncryptB.
+B decrypts with privateDecryptB.
 ~~~
 
-Các tên này thể hiện **vai trò logic**. Một tổ chức có thể có một hoặc nhiều key pairs; nếu chính sách cho phép, một keypair có thể dùng cho nhiều tác vụ, nhưng thường nên cân nhắc **tách signing và encryption keys** vì key usage, rotation và phạm vi ảnh hưởng khi compromise.
+These names denote **logical roles**. An organization may hold one or more key pairs; if policy permits, one key pair may serve multiple roles, though **separating signing and encryption keys** is often preferable for key usage, rotation, and compromise blast radius.
 
-### 3.1. Chữ ký bảo vệ điều gì?
+### 3.1. What Does a Signature Protect?
 
-Với WS-Security XML Signature được triển khai và xác minh chính xác:
+When WS-Security XML Signature is properly implemented and verified:
 
-- Nội dung các XML nodes nằm trong `ds:Reference` không bị sửa ngoài các phép biến đổi/canonicalization được cho phép.
-- Receiver xác minh chữ ký bằng public signing key tương ứng.
-- Nếu signer identity được trust và authorized, receiver có cơ sở chứng thực nguồn gửi.
+- The XML nodes covered by `ds:Reference` cannot be altered outside permitted transforms/canonicalization.
+- The receiver verifies the signature with the matching public signing key.
+- If the signer identity is trusted and authorized, the receiver authenticates the sender.
 
-Chữ ký **không tự giữ bí mật nội dung**. SOAP Body được ký vẫn có thể đọc được khi không được mã hóa hoặc bảo vệ kênh phù hợp.
+Signing **does not keep content confidential**. A signed SOAP Body remains readable unless encrypted or protected on the transport channel.
 
-### 3.2. Mã hóa không tự xác thực người gửi
+### 3.2. Encryption Does Not Authenticate the Sender
 
-Nếu server B giải mã được SOAP Body bằng private key B, điều đó chỉ chứng minh ciphertext được tạo để B có thể mở. Người khác cũng có thể dùng **public encryption certificate của B** tạo ciphertext gửi đến B. Do đó, muốn xác thực sender phải sử dụng chữ ký, mTLS identity hoặc cơ chế authentication theo policy.
+If server B decrypts a SOAP Body with private key B, that proves only that the ciphertext was created so B could open it. Anyone else could also use **B's public encryption certificate** to create ciphertext addressed to B. Authenticating the sender therefore requires a signature, mTLS identity, or another contract-accepted authentication mechanism.
 
-### 3.3. Signing key và encryption key có nên dùng chung?
+### 3.3. Should Signing and Encryption Keys Be Shared?
 
-Có thể một triển khai legacy dùng một X.509 keypair cho cả signing và key transport, nếu thuật toán, certificate KeyUsage, policy và key management cho phép. Tuy nhiên, dùng cặp khóa riêng thường có lợi:
+Legacy deployments may use one X.509 key pair for both signing and key transport if algorithms, certificate KeyUsage, policy, and key management allow. However, using separate key pairs usually helps:
 
-- Dễ thu hồi/rotate signing key mà không tác động dữ liệu cần decrypt.
-- Tránh mở rộng mục đích sử dụng một private key.
-- Phân quyền truy cập private keys chi tiết hơn.
-- Rõ ràng audit logs: khóa nào để ký, khóa nào để giải mã.
-- Giảm phạm vi ảnh hưởng nếu một keypair bị lộ.
+- Rotate or revoke a signing key without affecting archived encrypted data needing decryption.
+- Avoid broadening the permitted usage of a single private key.
+- Enforce finer-grained access control on private keys.
+- Maintain clearer audit logs: which key signs vs which key decrypts.
+- Limit impact if one key pair is compromised.
 
-Không khẳng định bắt buộc mọi SOAP integration phải có hai pairs; hãy kiểm tra profile và interoperability.
+Never claim every SOAP integration *must* have two pairs; verify the profile and interoperability contract.
 
-## 4. X.509 certificate và chuỗi tin cậy
+## 4. X.509 Certificates and Trust Chains
 
-Một chứng chỉ X.509 thường chứa:
+An X.509 certificate typically contains:
 
 - Public key.
-- Subject, Subject Alternative Name hoặc metadata nhận diện.
-- Issuer và serial number.
-- Thời gian `notBefore` và `notAfter`.
-- Signature algorithm và chữ ký của issuer.
-- Key Usage, Extended Key Usage và Basic Constraints.
-- Các extension cho policies/revocation, khi có.
+- Subject, Subject Alternative Name, or identity metadata.
+- Issuer and serial number.
+- `notBefore` and `notAfter` timestamps.
+- Signature algorithm and the issuer's signature.
+- Key Usage, Extended Key Usage, and Basic Constraints.
+- Policy or revocation extensions, when present.
 
-**Certificate không chứa private key của chủ thể.** Một file `.cer`/`.crt` chỉ có public certificate không đủ để tạo chữ ký hoặc giải mã.
+**A certificate does not contain the subject's private key.** A `.cer`/`.crt` file holding only a public certificate cannot sign or decrypt.
 
-### 4.1. Certificate chain
+### 4.1. Certificate Chain
 
 ~~~text
 Root CA (trust anchor)
@@ -155,49 +155,49 @@ Root CA (trust anchor)
                +-- Partner B certificate
 ~~~
 
-Receiver phải đánh giá chain/anchor phù hợp trust policy; không tin certificate chỉ vì Subject có chữ “Partner B”. Một hệ thống cũng có thể dùng certificate pinning/explicit partner trust theo thỏa thuận nhưng cần kế hoạch rotation.
+The receiver must evaluate the chain/anchor per trust policy; never trust a certificate merely because its Subject contains "Partner B". A system may also use certificate pinning or explicit partner trust per agreement, paired with a rotation plan.
 
-### 4.2. Chữ ký đúng chưa chắc signer được tin
+### 4.2. A Valid Signature Does Not Mean the Signer Is Trusted
 
-Các câu hỏi độc lập:
+Separate questions:
 
-1. `ds:SignatureValue` có đúng toán học không?
-2. Public key dùng verify có khớp private key đã ký không?
-3. Certificate của signer có được trust không?
-4. Certificate có đáp ứng thời gian hiệu lực, mục đích và policies không?
-5. Signer có quyền thực hiện operation và truy cập tenant này không?
-6. XML Body/Header quan trọng có thực sự nằm trong signed references không?
+1. Is `ds:SignatureValue` mathematically valid?
+2. Does the verification public key match the private key that signed?
+3. Is the signer's certificate trusted?
+4. Does the certificate meet validity dates, usage purpose, and policies?
+5. Is the signer authorized for this operation and tenant?
+6. Are the critical XML Body/Header elements actually inside signed references?
 
-Không được “trust all certificates” chỉ để signature verification pass.
+Never "trust all certificates" just to make signature verification pass.
 
-### 4.3. Certificate expiry và thời điểm ký
+### 4.3. Certificate Expiry and Signing Time
 
-Certificate có thời hạn riêng; WS-Security Timestamp và message signature có chính sách thời gian khác. Với SOAP request–response thời gian thực, cần kiểm chứng validity/revocation theo chính sách. Không bỏ qua expiration chỉ vì chữ ký mathematically valid.
+Certificates have their own validity windows; WS-Security Timestamps and message signatures follow distinct timing policies. For real-time SOAP request–response, verify certificate validity and revocation per policy. Never ignore expiration simply because the signature is mathematically valid.
 
-Các hệ thống lưu chữ ký dài hạn có thể có yêu cầu riêng về time-stamping, archival validation và audit; đó không phải mặc định của mọi SOAP service.
+Long-term archival signature systems may have separate requirements for trusted time-stamping, archival validation, and audit; those are not automatic defaults for every SOAP service.
 
-## 5. Keystore, truststore và key alias
+## 5. Keystores, Truststores, and Key Aliases
 
-Một KeyStore hoặc PKCS#12 store là **container** có thể giữ:
+A `KeyStore` or PKCS#12 store is a **container** that can hold:
 
-- Private key entry cùng certificate chain.
-- Trusted certificate entry.
-- Secret key entry nếu loại store và API hỗ trợ.
-- Alias xác định entries.
+- Private key entries with certificate chains.
+- Trusted certificate entries.
+- Secret key entries if supported by the store type and API.
+- Aliases identifying entries.
 
-**Keystore/truststore thường là tên theo vai trò sử dụng**, không nhất thiết là hai định dạng file khác nhau.
+**Keystore and truststore usually name usage roles**, not necessarily two different file formats.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| `PKCS12` / `JKS` | Định dạng file/store |
-| Keystore | Store thường chứa private keys và certificate chains của mình |
-| Truststore | Store chứa certificate/CA trust anchors của đối tác |
-| Alias | Tên logic của entry trong một store |
-| Store password | Credential mở store |
-| Key password | Credential mở private key entry khi cần |
-| Certificate alias | Tên để tìm public certificate của partner |
+| `PKCS12` / `JKS` | File/store format |
+| Keystore | Store typically holding your own private keys and certificate chains |
+| Truststore | Store holding partner certificates/CA trust anchors |
+| Alias | Logical name of an entry inside a store |
+| Store password | Credential unlocking the store |
+| Key password | Credential unlocking a private key entry when required |
+| Certificate alias | Name used to locate a partner's public certificate |
 
-### 5.1. Store của Client A
+### 5.1. Client A's Stores
 
 ~~~text
 client-a-identity.p12
@@ -210,14 +210,14 @@ client-a-identity.p12
 
 client-a-trust.p12
     alias: partner-b-signing
-        - trusted signing certificate/CA của B
+        - B's trusted signing certificate/CA
     alias: partner-b-encryption
-        - public encryption certificate của B
+        - B's public encryption certificate
 ~~~
 
-Có thể tách Crypto/stores cho public encryption certificates khỏi truststore nếu policy quy định. Điều quan trọng là certificate dùng **mã hóa cho B** được xác thực thuộc B.
+You can separate `Crypto`/stores for public encryption certificates from the truststore if policy dictates. What matters is that the certificate used to **encrypt for B** is verified to belong to B.
 
-### 5.2. Store của Server B
+### 5.2. Server B's Stores
 
 ~~~text
 server-b-identity.p12
@@ -230,24 +230,24 @@ server-b-identity.p12
 
 server-b-trust.p12
     alias: client-a-signing
-        - trusted signing certificate/CA của A
+        - A's trusted signing certificate/CA
     alias: client-a-encryption
-        - public encryption certificate của A
+        - A's public encryption certificate
 ~~~
 
-B không cần private signing key A để verify, A không cần private decryption key B để encrypt.
+B does not need A's private signing key to verify, and A does not need B's private decryption key to encrypt.
 
-### 5.3. Alias không là định danh toàn cục
+### 5.3. An Alias Is Not a Global Identifier
 
-Hai stores có thể cùng chứa alias `signing` nhưng trỏ hai keys khác nhau. Trong WSS4J, alias phải được hiểu **cùng với Crypto instance/store**. Nếu `securementUsername` trỏ alias của store sai, chữ ký có thể fail hoặc đại diện nhầm identity.
+Two stores can both have an alias named `signing` pointing to completely different keys. In WSS4J, an alias must be interpreted **together with its `Crypto` instance/store**. If `securementUsername` points to an alias in the wrong store, signing can fail or assert the wrong identity.
 
-### 5.4. File có tên “truststore” không tự đáng tin
+### 5.4. A File Named "truststore" Is Not Automatically Trustworthy
 
-Đánh giá đúng store entry types, permissions, nguồn certificate và identity mapping. File có tên `partner-trust.p12` vẫn có thể chứa dữ liệu bị import sai. Không dựa vào tên file hay sự tồn tại của alias để quyết định trust.
+Verify entry types, file permissions, certificate provenance, and identity mapping. A file named `partner-trust.p12` can still contain mistakenly imported entries. Never base trust decisions on a filename or alias existence.
 
-## 6. SOAP request A → B: mapping khóa chính xác
+## 6. SOAP Request A → B: Exact Key Mapping
 
-Giả sử A là SOAP client, B là SOAP server. Request `SubmitOrderRequest` phải được ký và mã hóa.
+Suppose A is the SOAP client and B is the SOAP server. `SubmitOrderRequest` must be signed and encrypted.
 
 ~~~mermaid
 sequenceDiagram
@@ -255,41 +255,41 @@ sequenceDiagram
     participant B as Server B
     Note over A: Own private signing key A
     Note over A: Trusted public encryption cert B
-    A->>A: Marshal request, tạo Timestamp
-    A->>A: Ký Body/headers bằng private signing key A
-    A->>A: Mã hóa Body cho public cert B
-    A->>B: SOAP request qua HTTPS
+    A->>A: Marshal request, create Timestamp
+    A->>A: Sign Body/headers with private signing key A
+    A->>A: Encrypt Body for public cert B
+    A->>B: SOAP request over HTTPS
     Note over B: Own private decryption key B
-    B->>B: Giải mã bằng private decryption key B
-    B->>B: Verify bằng public signing cert A
-    B->>B: Kiểm tra trust, XSD và quyền
+    B->>B: Decrypt with private decryption key B
+    B->>B: Verify with public signing cert A
+    B->>B: Validate trust, XSD, and authorization
 ~~~
 
-### 6.1. Bảng request
+### 6.1. Request Table
 
-| Tác vụ | Client A, gửi request | Server B, nhận request |
+| Task | Client A (sending request) | Server B (receiving request) |
 |---|---|---|
-| Signature | Dùng `privateSignA` | Verify với `publicSignA` + trust |
-| Encryption | Dùng `publicEncryptB` | Decrypt với `privateDecryptB` |
-| Timestamp | Tạo Created/Expires | Kiểm tra TTL/skew/replay |
-| SOAP payload | Marshal, ký/mã hóa các parts | Verify/decrypt, validate XSD, xử lý |
-| Transport TLS | Verify TLS identity B | Cung cấp TLS certificate B; có thể mTLS |
+| Signature | Uses `privateSignA` | Verifies with `publicSignA` + trust |
+| Encryption | Uses `publicEncryptB` | Decrypts with `privateDecryptB` |
+| Timestamp | Creates `Created`/`Expires` | Checks TTL/skew/replay |
+| SOAP payload | Marshals, signs/encrypts parts | Verifies/decrypts, validates XSD, processes |
+| Transport TLS | Verifies B's TLS identity | Presents TLS certificate B; optionally mTLS |
 
-### 6.2. Nhầm lẫn số 1: A dùng public cert A để mã hóa request
+### 6.2. Mistake #1: A Uses Public Cert A to Encrypt the Request
 
-Nếu A mã hóa request bằng public cert A, server B không có private key tương ứng để decrypt. Sửa bằng cách dùng public encryption certificate **của B** đã được xác thực qua onboarding.
+If A encrypts the request using A's public cert, server B lacks the matching private key to decrypt it. Fix this by using **B's** public encryption certificate verified during onboarding.
 
-### 6.3. Nhầm lẫn số 2: B cần private key A để verify chữ ký
+### 6.3. Mistake #2: B Demands Private Key A to Verify Signatures
 
-B chỉ cần public signing cert A và trust policy. Yêu cầu A chuyển private signing key cho B là sai nguyên tắc sở hữu và làm mất ý nghĩa của chữ ký.
+B needs only A's public signing cert and trust policy. Asking A to transfer its private signing key to B violates key ownership and destroys the security meaning of a signature.
 
-### 6.4. Nhầm lẫn số 3: Signature hợp lệ đồng nghĩa có quyền SubmitOrder
+### 6.4. Mistake #3: Valid Signature Means Authorized for SubmitOrder
 
-Signer A có thể được trust nhưng không được phép đặt hàng cho một tenant cụ thể. Sau khi message security hợp lệ, authorization vẫn phải kiểm tra partner, operation và business resource.
+Signer A may be trusted yet unauthorized to place orders for a particular tenant. Even after message security passes, authorization must still check partner, operation, and business resource.
 
-## 7. SOAP response B → A: bên gửi và nhận đổi vai
+## 7. SOAP Response B → A: Sender and Receiver Swap Roles
 
-Server B gửi `SubmitOrderResponse` về Client A:
+Server B sends `SubmitOrderResponse` back to Client A:
 
 ~~~mermaid
 sequenceDiagram
@@ -297,27 +297,27 @@ sequenceDiagram
     participant A as Client A
     Note over B: Own private signing key B
     Note over B: Public encryption cert A
-    B->>B: Marshal response, tạo Timestamp
-    B->>B: Ký bằng private signing key B
-    B->>B: Mã hóa cho public encryption cert A
+    B->>B: Marshal response, create Timestamp
+    B->>B: Sign with private signing key B
+    B->>B: Encrypt for public encryption cert A
     B->>A: SOAP response
     Note over A: Own private decryption key A
-    A->>A: Giải mã bằng private decryption key A
-    A->>A: Verify bằng public signing cert B
-    A->>A: Trust, policy, XSD và business mapping
+    A->>A: Decrypt with private decryption key A
+    A->>A: Verify with public signing cert B
+    A->>A: Trust, policy, XSD, and business mapping
 ~~~
 
-### 7.1. Bảng response
+### 7.1. Response Table
 
-| Tác vụ | Server B, gửi response | Client A, nhận response |
+| Task | Server B (sending response) | Client A (receiving response) |
 |---|---|---|
-| Signature | `privateSignB` | Verify bằng `publicSignB` + trust |
-| Encryption | Mã hóa với `publicEncryptA` | Giải mã với `privateDecryptA` |
-| Timestamp | Tạo response timestamp | Kiểm tra TTL/skew |
-| SOAP Fault | Áp policy Fault riêng nếu quy định | Nhận diện lỗi và xác minh theo policy |
-| TLS | Dùng TLS server identity B | Verify TLS cert B |
+| Signature | `privateSignB` | Verifies with `publicSignB` + trust |
+| Encryption | Encrypts with `publicEncryptA` | Decrypts with `privateDecryptA` |
+| Timestamp | Creates response timestamp | Checks TTL/skew |
+| SOAP Fault | Applies separate Fault policy if specified | Identifies error and verifies per policy |
+| TLS | Uses B's TLS server identity | Verifies B's TLS cert |
 
-### 7.2. Một vòng SOAP đủ bốn cặp nhiệm vụ
+### 7.2. One Full SOAP Round-Trip Covers Four Task Pairs
 
 ~~~text
 REQUEST  A -> B:
@@ -333,17 +333,17 @@ RESPONSE B -> A:
   Decrypt:    privateDecryptA
 ~~~
 
-Tên các keys thể hiện vai trò, không bắt buộc phải có tám keypairs. Public/private của một pair là cặp tương ứng; chính sách có thể cho phép dùng chung pair cho ký và mã hóa, nhưng cần xem key usage, algorithms và rotation.
+These key names represent roles, not a strict requirement for eight separate key pairs. Each pair's public/private keys match; policy may allow reusing a pair for signing and encryption, subject to key usage, algorithms, and rotation considerations.
 
-### 7.3. One-way SOAP và HTTP 202
+### 7.3. One-Way SOAP and HTTP 202
 
-Một operation có thể không có SOAP business response thông thường. Khi đó không tự áp profile securement response nếu binding/policy chỉ có acknowledgment. Nếu server gửi callback khác kênh, callback trở thành **một SOAP message mới** mà bên gửi/bên nhận phải xác định lại theo quy tắc trên.
+An operation may have no synchronous SOAP business response. In that case, do not apply a response securement profile if the binding/policy expects only an acknowledgment. If the server sends an out-of-band callback, that callback becomes **a new SOAP message** where sender and receiver roles follow the same rules above.
 
-## 8. WS-Security XML Signature và XML Encryption trong SOAP Header
+## 8. WS-Security XML Signature and XML Encryption in the SOAP Header
 
-WS-Security thường đưa metadata vào SOAP Header `wsse:Security`. Các token có thể bao gồm `wsu:Timestamp`, `ds:Signature`, `xenc:EncryptedKey` và `wsse:BinarySecurityToken`. SOAP Body hoặc các phần tử bên trong có thể biến thành `xenc:EncryptedData`.
+WS-Security places security metadata inside the `wsse:Security` SOAP Header. Tokens may include `wsu:Timestamp`, `ds:Signature`, `xenc:EncryptedKey`, and `wsse:BinarySecurityToken`. The SOAP Body or child elements may become `xenc:EncryptedData`.
 
-Khung XML minh họa:
+Illustrative XML skeleton:
 
 ~~~xml
 <soap:Envelope
@@ -370,39 +370,39 @@ Khung XML minh họa:
 </soap:Envelope>
 ~~~
 
-Đây là **XML khái niệm, chưa phải một SOAP message bảo mật hợp lệ**; thư viện WSS4J phải tạo XML Signature References, digest, signature values, encryption algorithms và key transports theo profile.
+This is **conceptual XML, not a valid secured SOAP message**; WSS4J must generate the XML Signature References, digests, signature values, encryption algorithms, and key transports per profile.
 
-### 8.1. BinarySecurityToken không phải private key
+### 8.1. `BinarySecurityToken` Is Not a Private Key
 
-`wsse:BinarySecurityToken` có thể chứa certificate X.509 công khai của signer, không mang private key tương ứng. Receiver cần verify signature và certificate trust/identity, không tin certificate do sender đính kèm chỉ vì parse thành công.
+`wsse:BinarySecurityToken` can hold the signer's public X.509 certificate, never its private key. The receiver must verify both the signature and certificate trust/identity, never trusting an embedded certificate merely because it parses.
 
-### 8.2. EncryptedKey là khóa nội dung đã được bọc
+### 8.2. `EncryptedKey` Is a Wrapped Content Key
 
-`xenc:EncryptedKey` thường chứa symmetric **content-encryption key (CEK)** đã được bảo vệ bằng key transport/wrapping. Nó **không phải private decryption key** của recipient.
+`xenc:EncryptedKey` typically carries a symmetric **content-encryption key (CEK)** protected via key transport/wrapping. It is **not the recipient's private decryption key**.
 
 ~~~text
-xenc:EncryptedKey = wrapped CEK trong SOAP
-privateDecryptB  = bí mật riêng của B trong keystore/HSM B
+xenc:EncryptedKey = wrapped CEK inside SOAP
+privateDecryptB   = B's private secret inside B's keystore/HSM
 ~~~
 
-Recipient B sử dụng privateDecryptB giải bọc CEK và dùng CEK giải mã `xenc:EncryptedData`.
+Recipient B uses `privateDecryptB` to unwrap the CEK and then uses the CEK to decrypt `xenc:EncryptedData`.
 
-### 8.3. Có Signature trong Header chưa chắc SOAP Body được ký
+### 8.3. A `Signature` in the Header Does Not Guarantee the SOAP Body Is Signed
 
-Một chữ ký XML tham chiếu những nodes cụ thể qua `ds:Reference`. Có `ds:Signature` không có nghĩa toàn bộ SOAP Body, Timestamp, WS-Addressing Header hoặc attachments đều nằm trong chữ ký.
+An XML signature signs only nodes referenced by `ds:Reference`. Seeing `ds:Signature` does not guarantee the SOAP Body, Timestamp, WS-Addressing headers, or attachments are covered.
 
-Phải kiểm tra signed references và `securementSignatureParts` phù hợp contract, tránh chỉ tìm tên thẻ `Signature`.
+Inspect signed references and `securementSignatureParts` against the contract rather than merely checking for a `Signature` element name.
 
-## 9. Mã hóa lai: recipient public key bảo vệ symmetric content key
+## 9. Hybrid Encryption: Recipient's Public Key Protects the Symmetric Content Key
 
-Mã hóa trực tiếp SOAP Body lớn bằng RSA thường không phù hợp. Một XML Encryption flow phổ biến:
+Directly encrypting a large SOAP Body with RSA is usually unsuitable. A typical XML Encryption flow:
 
-1. Tạo symmetric content key CEK ngẫu nhiên.
-2. Mã hóa selected XML parts bằng CEK.
-3. Dùng **public encryption certificate của receiver** để bảo vệ CEK theo key-transport algorithm.
-4. Gửi `EncryptedData` và `EncryptedKey` trong SOAP.
-5. Receiver dùng **private decryption key của mình** khôi phục CEK.
-6. Receiver dùng CEK giải mã XML ciphertext.
+1. Generate a random symmetric content key (CEK).
+2. Encrypt selected XML parts with the CEK.
+3. Use the **receiver's public encryption certificate** to wrap the CEK via a key-transport algorithm.
+4. Send `EncryptedData` and `EncryptedKey` inside the SOAP message.
+5. Receiver uses **its own private decryption key** to recover the CEK.
+6. Receiver uses the CEK to decrypt the XML ciphertext.
 
 ~~~mermaid
 flowchart TD
@@ -420,57 +420,57 @@ flowchart TD
     K --> L["Plaintext XML"]
 ~~~
 
-### 9.1. Public certificate không chứa sẵn CEK
+### 9.1. Public Certificates Do Not Contain a Pre-Shared CEK
 
-Public certificate B mang public key B; nó không tự chứa AES key. CEK được tạo theo session/message profile, và B giải bọc bằng private key B.
+Public certificate B carries B's public key; it does not hold an AES key. The CEK is generated per session/message profile, and B unwraps it using B's private key.
 
-### 9.2. Các nhóm thuật toán độc lập
+### 9.2. Independent Algorithm Choices
 
-| Quyết định | Ví dụ | Điều cần đánh giá |
+| Decision | Example | What to Evaluate |
 |---|---|---|
-| Content encryption | AES theo mode và key length được duyệt | Confidentiality, integrity/authentication của ciphertext theo profile |
-| Key transport | RSA-OAEP theo profile phù hợp | Key type, OAEP digest/MGF, algorithm support |
-| Key identification | Issuer/serial, SKI, direct reference | Receiver chọn được private key đúng |
-| Encryption target | SOAP Body Content/Element | QName và WS-Policy |
-| XML Encryption version | URI algorithms và cấu trúc key info | Interoperability |
+| Content encryption | Approved AES mode and key length | Confidentiality and ciphertext integrity/authentication per profile |
+| Key transport | RSA-OAEP per compatible profile | Key type, OAEP digest/MGF, algorithm support |
+| Key identification | Issuer/serial, SKI, direct reference | Enables receiver to pick the right private key |
+| Encryption target | SOAP Body Content vs Element | QName and WS-Policy |
+| XML Encryption version | Algorithm URIs and `KeyInfo` structure | Interoperability |
 
-Không bật thuật toán yếu chỉ vì một đối tác legacy yêu cầu mà không có quy trình exception/security review. Những WSS4J/Spring-WS versions có cơ chế từ chối RSA PKCS#1 v1.5 key transport theo baseline; phải kiểm tra version và test âm.
+Never enable weak algorithms just because a legacy partner requests them without an exception/security review process. Modern WSS4J/Spring-WS versions may reject RSA PKCS#1 v1.5 key transport by baseline; verify your version and write negative tests.
 
-### 9.3. Profile symmetric key khác mô hình certificate-based
+### 9.3. Symmetric-Key Profiles Differ from Certificate-Based Models
 
-Một số WS-Security profiles dùng shared symmetric keys, derived keys hoặc security context token. Bài này tập trung vào mô hình X.509/asymmetric để giải thích chủ sở hữu khóa. Với shared secret, cả hai phía có thể giữ secret chung, nên các quy tắc certificate-based cần được điều chỉnh theo hợp đồng thực.
+Some WS-Security profiles use shared symmetric keys, derived keys, or security context tokens. This lesson focuses on the X.509/asymmetric model to clarify key ownership. With shared secrets, both sides share the secret, so certificate-based rules must be adapted per contract.
 
-## 10. Ký trước mã hóa và mã hóa trước ký
+## 10. Sign-Before-Encrypt vs Encrypt-Before-Sign
 
-Hai protection orders thông dụng:
+Two common protection orders:
 
 **Sign-before-encrypt:**
 
 ~~~text
 Plaintext XML
-  -> tạo Timestamp/Headers
-  -> ký selected XML parts
-  -> mã hóa selected XML parts
-  -> gửi SOAP
+  -> create Timestamp/Headers
+  -> sign selected XML parts
+  -> encrypt selected XML parts
+  -> send SOAP
 ~~~
 
 **Encrypt-before-sign:**
 
 ~~~text
 Plaintext XML
-  -> tạo Timestamp/Headers
-  -> mã hóa XML parts
-  -> ký ciphertext/selected representation
-  -> gửi SOAP
+  -> create Timestamp/Headers
+  -> encrypt XML parts
+  -> sign ciphertext/selected representation
+  -> send SOAP
 ~~~
 
-Không có một thứ tự đúng cho mọi WSDL/WS-Policy. Thứ tự thay đổi signed references, encrypted targets, header layout và quy trình kiểm chứng inbound.
+No single order fits every WSDL/WS-Policy. The order changes signed references, encrypted targets, header layout, and inbound verification steps.
 
-### 10.1. Quyền sở hữu khóa không đổi theo protection order
+### 10.1. Key Ownership Does Not Change with Protection Order
 
-Dù order nào, sender vẫn ký với private signing key **của sender**, mã hóa với public encryption key **của receiver**. Receiver giải mã với private decryption key **của receiver** và verify bằng public signing cert **của sender**.
+Regardless of order, the sender always signs with the **sender's** private signing key and encrypts with the **receiver's** public encryption key. The receiver always decrypts with the **receiver's** private decryption key and verifies with the **sender's** public signing cert.
 
-### 10.2. securementActions không phải toàn bộ security contract
+### 10.2. `securementActions` Is Not the Entire Security Contract
 
 ~~~java
 security.setSecurementActions(
@@ -478,64 +478,64 @@ security.setSecurementActions(
 );
 ~~~
 
-Chuỗi action không tự quyết định:
+The action string alone does not specify:
 
-- SignatureParts/EncryptionParts.
-- Sender signer identity và certificate trust.
+- `SignatureParts`/`EncryptionParts`.
+- Sender signer identity and certificate trust.
 - Recipient certificate/alias.
-- Algorithms và XML canonicalization.
-- Protection order receiver yêu cầu.
-- Action results order tương thích với WSS4J version.
+- Algorithms and XML canonicalization.
+- Protection order expected by the receiver.
+- Action result order expected by your WSS4J version.
 
-Không tự đảo ngược `validationActions` so với `securementActions` để “giải mã ngược” một cách máy móc; phải thử bằng WSS4J sender/receiver thật và profile chính thức.
+Never mechanically reverse `validationActions` relative to `securementActions` assuming it "undoes" the steps; test with real WSS4J sender/receiver instances and the official policy.
 
-## 11. Chứng chỉ TLS và chứng chỉ WS-Security là hai lớp khác nhau
+## 11. TLS Certificates and WS-Security Certificates Are Two Separate Layers
 
-| Lớp | Key/certificate | Mục tiêu |
+| Layer | Key/Certificate | Goal |
 |---|---|---|
-| HTTPS/TLS | TLS server cert/private key, CA trust; optional TLS client cert | Xác thực network peers, bảo vệ kênh |
-| WS-Security Signature | Sender private signing key, receiver trust sender public cert | Message-level integrity/authentication |
-| WS-Security Encryption | Recipient public encryption cert, recipient private decrypt key | Confidentiality của XML parts |
-| Domain authorization | Verified identity, tenant, operation permissions | Kiểm soát quyền truy cập |
+| HTTPS/TLS | TLS server cert/private key, CA trust; optional TLS client cert | Authenticate network peers, protect transport channel |
+| WS-Security Signature | Sender private signing key, receiver trusts sender public cert | Message-level integrity and authentication |
+| WS-Security Encryption | Recipient public encryption cert, recipient private decrypt key | Confidentiality of XML parts |
+| Domain authorization | Verified identity, tenant, operation permissions | Control resource/operation access |
 
-Một certificate có thể được tái sử dụng nếu KeyUsage/EKU, algorithm, policy và vòng đời cho phép; nhưng nhiều tổ chức tách TLS và SOAP message keys.
+A certificate may be reused if KeyUsage/EKU, algorithms, policy, and lifecycles allow; however, many organizations separate TLS keys from SOAP message keys.
 
-### 11.1. TLS qua gateway
+### 11.1. TLS Through a Gateway
 
 ~~~text
 Client A --HTTPS--> Gateway --HTTPS--> SOAP Server B
 ~~~
 
-TLS có thể terminate ở gateway. Chữ ký WS-Security giúp các phần XML đã ký được kiểm chứng sau nhiều hops nếu không bị sửa. XML Encryption có thể giữ selected payload parts bí mật khỏi trung gian nếu chỉ final recipient có private key.
+TLS may terminate at the gateway. WS-Security signatures keep signed XML parts verifiable across multiple hops as long as they are unaltered. XML Encryption keeps selected payload parts confidential from intermediaries when only the final recipient holds the private key.
 
-Tuy nhiên, WS-Security **không tự thay TLS**: transport identity, HTTP metadata và những phần chưa được bảo vệ vẫn cần kênh HTTPS được cấu hình đúng.
+However, WS-Security **does not replace TLS**: transport peer identity, HTTP metadata, and unprotected elements still rely on properly configured HTTPS.
 
-### 11.2. mTLS không tự sinh ds:Signature
+### 11.2. mTLS Does Not Produce a `ds:Signature`
 
-Trong mTLS, TLS client certificate xác thực ở lớp transport. Một SOAP contract yêu cầu XML Signature vẫn cần riêng `Signature` action và các key materials liên quan.
+In mTLS, the TLS client certificate authenticates the transport hop. A SOAP contract requiring XML Signature still needs a dedicated `Signature` action and its associated key material.
 
-### 11.3. TLS client identity khác SOAP signer identity
+### 11.3. TLS Client Identity Differs from SOAP Signer Identity
 
-Nếu A dùng certificate A1 cho TLS và A2 cho SOAP Signature, phía B phải xác minh cả hai theo đúng policy và đối chiếu identity/authorization khi cần. Không tự động coi signer A2 là cùng chủ thể với TLS caller A1 nếu chưa có mapping được phép.
+If A uses certificate A1 for TLS and A2 for SOAP Signature, B must validate both per policy and correlate identity/authorization as needed. Never assume SOAP signer A2 is the same principal as TLS caller A1 without an approved mapping.
 
-### 11.4. Key Usage/Extended Key Usage
+### 11.4. Key Usage / Extended Key Usage
 
-Certificate X.509 có các ràng buộc sử dụng theo extensions. Certificate chỉ được cấp cho TLS server authentication không mặc nhiên phù hợp với XML Signature hoặc key transport. Đối chiếu đúng certificate purpose trước khi reuse.
+X.509 certificates carry extension constraints. A certificate issued solely for TLS server authentication is not automatically appropriate for XML Signature or key transport. Verify certificate purpose before reuse.
 
-## 12. Ma trận khóa chuẩn cho hai phía A và B
+## 12. Standard Key Matrix for Parties A and B
 
-| Chiều | Tác vụ | Client A giữ/sử dụng | Server B giữ/sử dụng |
+| Direction | Task | Client A Holds/Uses | Server B Holds/Uses |
 |---|---|---|---|
-| A → B | A ký request | **Private signing key A** | **Public signing cert A** + trust |
-| A → B | A mã hóa request | **Public encryption cert B** | **Private decrypt key B** |
-| B → A | B ký response | **Public signing cert B** + trust | **Private signing key B** |
-| B → A | B mã hóa response | **Private decrypt key A** | **Public encryption cert A** |
+| A → B | A signs request | **Private signing key A** | **Public signing cert A** + trust |
+| A → B | A encrypts request | **Public encryption cert B** | **Private decrypt key B** |
+| B → A | B signs response | **Public signing cert B** + trust | **Private signing key B** |
+| B → A | B encrypts response | **Private decrypt key A** | **Public encryption cert A** |
 
-Hãy kiểm tra chiều trao đổi trước khi gán bất kỳ `Crypto` nào vào Spring-WS. Cùng một certificate A có thể tham gia hai vai trò logic khác nhau nếu key usage/policy cho phép, nhưng **private keys luôn nằm ở chủ sở hữu tương ứng**, không phát cho partner để “làm cho giao dịch chạy”.
+Always check message direction before wiring any `Crypto` into Spring-WS. The same certificate A might participate in two logical roles if key usage and policy permit, yet **private keys always stay with their respective owners**, never handed to a partner "to make integration work".
 
-### 12.1. Khi chỉ yêu cầu Signature
+### 12.1. When Only Signature Is Required
 
-Một SOAP contract có thể yêu cầu:
+A SOAP contract may specify:
 
 ~~~text
 A -> B: Timestamp + Signature
@@ -543,37 +543,37 @@ B -> A: Timestamp + Signature
 Transport: HTTPS
 ~~~
 
-Lúc đó không bắt buộc đưa `Encrypt` vào hai chiều. Nhưng message confidentiality vẫn cần được bảo vệ bằng HTTPS và những biện pháp theo data classification.
+Here `Encrypt` is unnecessary in either direction. Message confidentiality must still be protected via HTTPS and controls appropriate for the data classification.
 
-### 12.2. Khi chỉ yêu cầu Encryption
+### 12.2. When Only Encryption Is Required
 
-Nếu chỉ có mã hóa, B giải mã được request không có nghĩa B biết chắc ai là sender. Public certificate B có thể được nhiều bên biết. Authentication phải đến từ signature, TLS/mTLS, UsernameToken hoặc identity mechanism được hợp đồng chấp nhận.
+With encryption alone, B decrypting a request does not tell B who sent it. B's public certificate may be known to many parties. Authentication must come from a signature, TLS/mTLS, `UsernameToken`, or another contract-approved identity mechanism.
 
-## 13. Spring-WS Wss4jSecurityInterceptor: ánh xạ Crypto properties
+## 13. Spring-WS `Wss4jSecurityInterceptor`: Mapping Crypto Properties
 
-Spring-WS dùng WSS4J interceptor cho message-level security. Với dòng hỗ trợ WSS4J 2, import thường gặp:
+Spring-WS uses the WSS4J interceptor for message-level security. On lines supporting WSS4J 2, the typical import is:
 
 ~~~java
 import org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor;
 ~~~
 
-Các tên API có thể khác theo Spring-WS release. Luôn đối chiếu package và properties với dependency hiện có.
+API names can vary across Spring-WS releases. Always verify packages and properties against your active dependency.
 
-| Property | Chiều tác động | Key material cần cấp |
+| Property | Direction | Key Material Required |
 |---|---|---|
-| `securementActions` | Outbound | Actions cần tạo |
-| `validationActions` | Inbound | Actions cần kiểm |
+| `securementActions` | Outbound | Actions to apply |
+| `validationActions` | Inbound | Actions to validate |
 | `securementSignatureCrypto` | Outbound Signature | **Own private signing key** |
 | `validationSignatureCrypto` | Inbound Signature | **Signer public certificate/trust** |
 | `securementEncryptionCrypto` | Outbound Encrypt | **Recipient public encryption certificate** |
 | `validationDecryptionCrypto` | Inbound Decrypt | **Own private decryption key** |
 | `securementUsername` | Outbound Signature key selection | Own signing key alias |
 | `securementEncryptionUser` | Outbound Encrypt recipient selection | Recipient encryption alias |
-| `CallbackHandler` | Credential/key access | Secret provider hoặc key password |
+| `CallbackHandler` | Credential/key access | Secret provider or key password |
 
-### 13.1. Vì sao hai Signature Crypto khác nhau?
+### 13.1. Why Two Signature `Crypto` Beans Differ
 
-Client A có thể khai báo:
+Client A may declare:
 
 ~~~text
 ownSigningCrypto:
@@ -583,9 +583,9 @@ partnerSigningTrustCrypto:
   partner-b-trust.p12 / partner-b-signing / publicSignB
 ~~~
 
-Khi **gửi request**, A cần privateSignA. Khi **nhận response**, A cần publicSignB để verify. Không dùng một “crypto chung” tùy tiện nếu nó không phân tách trust/identity rõ ràng.
+When **sending a request**, A needs `privateSignA`. When **receiving a response**, A needs `publicSignB` to verify. Never reuse a single catch-all `Crypto` arbitrarily if it blurs trust and identity boundaries.
 
-### 13.2. Vì sao hai Encryption Crypto khác nhau?
+### 13.2. Why Two Encryption `Crypto` Beans Differ
 
 ~~~text
 recipientEncryptionCrypto:
@@ -595,20 +595,20 @@ ownDecryptionCrypto:
   client-a-identity.p12 / privateDecryptA
 ~~~
 
-A dùng public B khi mã hóa request, private A khi giải mã response. Không có lý do để A nhận privateDecryptB.
+A uses B's public cert when encrypting requests and A's private key when decrypting responses. There is never a reason for A to receive `privateDecryptB`.
 
-### 13.3. Aliases thuộc về entries trong stores
+### 13.3. Aliases Belong to Entries Inside Stores
 
 ~~~java
 security.setSecurementUsername("client-a-signing");
 security.setSecurementEncryptionUser("partner-b-encryption");
 ~~~
 
-Hai chuỗi là selectors cho **hai mục tiêu khác nhau**. Alias chỉ có ý nghĩa cùng Crypto/store; một alias giống nhau có thể trỏ keys khác nhau ở những stores khác nhau.
+These two strings are selectors for **two distinct targets**. An alias has meaning only relative to a `Crypto`/store; identical alias strings in different stores can point to completely different keys.
 
-## 14. SOAP Client A: secure request, validate response
+## 14. SOAP Client A: Secure Request, Validate Response
 
-Ví dụ hợp đồng A ↔ B yêu cầu cả request và response có Timestamp, Signature và Encryption. Client A có thể cấu hình:
+Suppose the A ↔ B contract requires Timestamp, Signature, and Encryption on both requests and responses. Client A can configure:
 
 ~~~java
 import org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor;
@@ -645,13 +645,13 @@ clientSecurity.setValidationDecryptionCrypto(
     clientOwnDecryptionCrypto
 );
 
-// Còn cần callback key passwords, signature/encryption parts,
-// algorithms, trust, timestamp/replay và SOAP/TLS configuration.
+// Also needs key-password callbacks, signature/encryption parts,
+// algorithms, trust, timestamp/replay, and SOAP/TLS configuration.
 ~~~
 
-Đây là **skeleton**: các Crypto variables cần được khai báo thành beans, có store/password callbacks và trusted certs. `Encrypt` là action được tài liệu Spring-WS mô tả ở một số phiên bản; WSS4J layer mới có thể dùng tên `Encryption`. Chỉ dùng token mà đúng adapter version nhận diện và kiểm thử được.
+This is a **skeleton**: the `Crypto` variables must be configured as beans with stores, password callbacks, and trusted certs. `Encrypt` is documented in some Spring-WS versions while newer WSS4J layers may use `Encryption`. Use only the action tokens recognized and tested in your exact adapter version.
 
-### 14.1. Đăng ký client interceptor
+### 14.1. Registering the Client Interceptor
 
 ~~~java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -663,15 +663,15 @@ template.setInterceptors(new ClientInterceptor[] {
     clientSecurity
 });
 
-// Ngoài ra cần marshaller/unmarshaller, SOAP factory,
-// HTTPS WebServiceMessageSender và WSDL/XSD đúng contract.
+// Also requires marshaller/unmarshaller, SOAP factory,
+// HTTPS WebServiceMessageSender, and WSDL/XSD matching the contract.
 ~~~
 
-Một bean security không nằm trong `WebServiceTemplate` đang gọi partner sẽ không tự xử lý outbound request.
+A security bean not wired into the `WebServiceTemplate` calling the partner will never process outbound requests.
 
-### 14.2. Request và response có thể có chính sách khác
+### 14.2. Requests and Responses May Have Different Policies
 
-Ví dụ:
+Example:
 
 ~~~text
 Request:
@@ -681,15 +681,15 @@ Response:
   Timestamp Signature
 ~~~
 
-Khi đó `securementActions` (outbound request) và `validationActions` (inbound response) cần **hai chuỗi khác nhau**. Không yêu cầu server encrypt response chỉ vì client encrypt request nếu contract không nói vậy.
+In that case `securementActions` (outbound request) and `validationActions` (inbound response) require **two different action strings**. Do not demand the server encrypt responses just because the client encrypts requests unless the contract specifies it.
 
-### 14.3. Callback khác kênh
+### 14.3. Out-of-Band Callbacks
 
-Nếu `wsa:ReplyTo` chỉ callback listener, server B có thể gửi response qua HTTP POST mới. B lúc này là **sender** và A là **receiver** như mọi message B → A. Callback listener của A cần inbound signature validation/decryption và correlation `RelatesTo`, không phải chờ `marshalSendAndReceive` trả business response sau khi initial HTTP 202 đã kết thúc.
+If `wsa:ReplyTo` points to a callback listener, server B sends the response via a new HTTP POST. B is now the **sender** and A is the **receiver**, just like any B → A message. A's callback listener needs inbound signature validation/decryption and `RelatesTo` correlation, rather than expecting `marshalSendAndReceive` to return a business response after the initial HTTP 202.
 
-## 15. SOAP Server B: validate request, secure response
+## 15. SOAP Server B: Validate Request, Secure Response
 
-Phía server B sử dụng cùng loại properties với chủ thể khóa đảo vai:
+Server B uses the exact same property types with key ownership flipped:
 
 ~~~java
 Wss4jSecurityInterceptor serverSecurity =
@@ -724,21 +724,21 @@ serverSecurity.setSecurementEncryptionUser(
     "client-a-encryption"
 );
 
-// Còn cần private-key callbacks, Crypto beans và policy.
+// Also requires private-key callbacks, Crypto beans, and policy.
 ~~~
 
-### 15.1. So sánh hai phía cho cùng một request
+### 15.1. Side-by-Side Comparison for the Same Request
 
 | Request A → B | Client A | Server B |
 |---|---|---|
 | Signing | `securementSignatureCrypto` = private A | `validationSignatureCrypto` = public A + trust |
 | Encryption | `securementEncryptionCrypto` = public B | `validationDecryptionCrypto` = private B |
 
-Với response B → A thì ngược lại: B ký bằng private B, mã hóa cho public A; A verify với public B và giải mã bằng private A.
+For response B → A, it reverses: B signs with private B and encrypts for public A; A verifies with public B and decrypts with private A.
 
-### 15.2. Register security vào endpoint interceptor chain
+### 15.2. Registering Security in the Endpoint Interceptor Chain
 
-Với các Spring-WS versions cung cấp `WsConfigurer`:
+On Spring-WS versions providing `WsConfigurer`:
 
 ~~~java
 import java.util.List;
@@ -767,15 +767,15 @@ public class SoapSecurityConfig implements WsConfigurer {
 }
 ~~~
 
-Skeleton này cần được phối hợp với cấu hình SOAP servlet, endpoint mappings và provider đúng phiên bản. **Có bean nhưng quên register** có thể khiến request được xử lý mà không qua security validation.
+This skeleton must align with your SOAP servlet, endpoint mappings, and version-specific providers. **Defining the bean yet forgetting to register it** leaves requests processed without security validation.
 
-### 15.3. Thiếu Signature không được chuyển thành success
+### 15.3. Missing Signature Must Not Turn into Success
 
-Nếu B yêu cầu `validationActions="Timestamp Signature Encrypt"` mà A gửi chỉ Timestamp, B phải từ chối trước side effect nghiệp vụ. Không tắt `Signature` hoặc dùng `NoSecurity` chỉ để hết lỗi tích hợp.
+If B requires `validationActions="Timestamp Signature Encrypt"` and A sends only `Timestamp`, B must reject the message before business side effects. Never drop `Signature` or switch to `NoSecurity` just to make integration errors vanish.
 
-## 16. CryptoFactoryBean và những nguồn key tin cậy
+## 16. `CryptoFactoryBean` and Trusted Key Sources
 
-Spring-WS có những cơ chế xây WSS4J `Crypto` từ keystore/trust resources, ví dụ `CryptoFactoryBean` trong các bản hỗ trợ. Cần kiểm tra **chữ ký API và package thật** trước khi copy code, đặc biệt giữa Spring-WS 3.x, 4.x và WSS4J versions.
+Spring-WS provides ways to build WSS4J `Crypto` instances from keystore/trust resources, such as `CryptoFactoryBean` in supported releases. Check **actual API signatures and packages** before copying code, especially across Spring-WS 3.x, 4.x, and WSS4J versions.
 
 ~~~text
 Secret manager / HSM / KMS
@@ -792,24 +792,24 @@ Spring Crypto beans
      |
      +-- Wss4jSecurityInterceptor
               |
-              +-- WebServiceTemplate hoặc SOAP @Endpoint
+              +-- WebServiceTemplate or SOAP @Endpoint
 ~~~
 
-### 16.1. Không hard-code key passwords
+### 16.1. Never Hard-Code Key Passwords
 
-Không ghi keystore passwords, private keys, token credentials hay recovery secrets trong source code, README hoặc tài liệu bài học. Dùng secret manager/keystore permissions, hạn chế người/process truy cập và có rotation policy.
+Never write keystore passwords, private keys, token credentials, or recovery secrets in source code, READMEs, or lesson materials. Use a secret manager or strict keystore permissions, restrict user/process access, and enforce a rotation policy.
 
-### 16.2. PKCS12, JKS và HSM
+### 16.2. PKCS12, JKS, and HSM
 
-PKCS#12/JKS là storage formats, không tự bảo đảm trust. Private key có thể nằm trong PKCS#12 hoặc trong HSM/PKCS#11/KMS với non-exportable key handle. Một WSS4J Crypto provider cần có khả năng thực thi **ký** và/hoặc **giải mã** với key thực tế. Không tự kết luận hỗ trợ signing nghĩa là chắc chắn hỗ trợ mọi key-transport/decryption operation.
+PKCS#12/JKS are storage formats—they do not establish trust. A private key may sit in PKCS#12 or in an HSM/PKCS#11/KMS as a non-exportable key handle. A WSS4J `Crypto` provider must be able to execute **signing** and/or **decryption** with the actual key. Never assume signing support guarantees support for every key-transport/decryption operation.
 
-### 16.3. Hạn chế tài khoản được đọc private keys
+### 16.3. Restrict Which Accounts Can Read Private Keys
 
-Service A có quyền truy cập private key A của mình; service B có quyền truy cập private key B. Một shared filesystem volume chứa private keys của nhiều partners là thiết kế dễ dẫn đến cross-tenant exposure. Tách secrets theo service identity và audit key usage.
+Service A accesses A's private key; service B accesses B's private key. A shared filesystem volume holding private keys for multiple partners invites cross-tenant exposure. Isolate secrets per service identity and audit key usage.
 
-## 17. Signed parts và encrypted parts quan trọng ngang chọn đúng khóa
+## 17. Signed Parts and Encrypted Parts Matter Just as Much as Choosing the Right Key
 
-Ví dụ một response có:
+Suppose a response contains:
 
 ~~~xml
 <ord:GetOrderResponse xmlns:ord="urn:example:orders:v1">
@@ -818,9 +818,9 @@ Ví dụ một response có:
 </ord:GetOrderResponse>
 ~~~
 
-Nếu `bankAccount` nhạy cảm, encryption policy phải bảo vệ đúng vùng. Nếu `orderId` ảnh hưởng authorization hoặc idempotency, signature policy cũng phải bảo vệ đúng vùng. **Khóa đúng nhưng ký/mã hóa nhầm XML parts vẫn là thiết kế sai.**
+If `bankAccount` is sensitive, the encryption policy must cover the right region. If `orderId` drives authorization or idempotency, the signature policy must cover the right region. **Having the right key yet signing/encrypting the wrong XML parts is still a broken design.**
 
-### 17.1. SOAP version quyết định Body QName
+### 17.1. SOAP Version Determines the Body QName
 
 ~~~text
 SOAP 1.1 Body:
@@ -830,134 +830,134 @@ SOAP 1.2 Body:
   {http://www.w3.org/2003/05/soap-envelope}Body
 ~~~
 
-`securementSignatureParts` chọn Body QName của SOAP 1.1 không tự chọn được SOAP 1.2 Body. Khi nâng cấp binding, kiểm tra parts trước khi đổ lỗi cho certificate.
+`securementSignatureParts` targeting the SOAP 1.1 Body QName will not match a SOAP 1.2 Body. When upgrading bindings, inspect part selectors before blaming the certificate.
 
-### 17.2. Timestamp và WS-Addressing headers
+### 17.2. Timestamp and WS-Addressing Headers
 
-Một signature profile có thể yêu cầu ký:
+A signature profile may require signing:
 
 - SOAP Body.
 - `wsu:Timestamp`.
 - `wsa:To`, `wsa:Action`, `wsa:MessageID`, `wsa:ReplyTo`.
 - Business correlation/routing Headers.
 
-Không suy từ chuỗi `securementActions="Timestamp Signature"` rằng Timestamp đã được ký. **Ký những XML parts nào** là một quyết định riêng.
+Do not assume `securementActions="Timestamp Signature"` automatically signs the Timestamp. **Which XML parts are signed** is a separate configuration choice.
 
-### 17.3. Content encryption khác Element encryption
+### 17.3. Content Encryption vs Element Encryption
 
-XML Encryption có thể mã hóa **Content** (nội dung bên trong element) hoặc **Element** (cả element). Chọn kiểu theo SOAP contract, QName và đối tác; kiểm thử JAXB unmarshalling sau decrypt. Không mặc định mọi đối tác đều chấp nhận cùng XML Encryption target.
+XML Encryption can encrypt **Content** (inside the element) or **Element** (the entire element). Choose per SOAP contract, QName, and partner agreement; verify JAXB unmarshalling after decryption. Never assume every partner accepts the same XML Encryption target mode.
 
-## 18. Certificate onboarding: nhận đúng public key của đúng đối tác
+## 18. Certificate Onboarding: Obtaining the Right Partner Public Key
 
-Trước khi đưa certificate partner vào Spring-WS Crypto, một quy trình onboarding nên xác nhận:
+Before placing a partner certificate into Spring-WS `Crypto`, an onboarding workflow should confirm:
 
-1. Partner/service identity và phạm vi sử dụng.
-2. Certificate dùng cho signing, encryption hay TLS/mTLS.
-3. Certificate subject, issuer, serial, fingerprint và public key.
-4. Trust chain/pinning theo kênh xác thực độc lập.
-5. Validity window, key usage, algorithm và revocation policy.
-6. Key alias, Crypto store và đích triển khai chính xác.
-7. Test với message thật, partner thật hoặc test endpoint được phép.
-8. Người phụ trách rotation và cách thông báo trước khi thay certificate.
+1. Partner/service identity and usage scope.
+2. Whether the certificate is for signing, encryption, or TLS/mTLS.
+3. Certificate subject, issuer, serial, fingerprint, and public key.
+4. Trust chain/pinning via an independent authenticated channel.
+5. Validity window, key usage, algorithm, and revocation policy.
+6. Exact key alias, `Crypto` store, and deployment target.
+7. Testing with real messages, a real partner, or an authorized test endpoint.
+8. Rotation owner and advance notification process before certificate changes.
 
-**Không tin certificate được đính kèm trong `BinarySecurityToken` chỉ vì nó nằm trong SOAP Envelope.** Verify signature bằng một public key không được trust chưa chứng minh signer đáng tin.
+**Never trust a certificate attached inside `BinarySecurityToken` simply because it arrived in the SOAP Envelope.** Verifying a signature against an untrusted public key never proves the signer is trustworthy.
 
-### 18.1. Public encryption cert B dùng cho A phải được xác thực
+### 18.1. Public Encryption Cert B Used by A Must Be Verified
 
-Nếu A import một public certificate giả mạo rồi mã hóa request cho nó, A vẫn có thể tạo ciphertext thành công; lỗi có thể chỉ phát hiện tại phía B khi không decrypt được. Nếu certificate thuộc attacker, thông tin có thể bị mã hóa cho attacker.
+If A imports a spoofed or wrong public certificate and encrypts requests for it, A still produces valid-looking ciphertext; the failure surfaces only when B cannot decrypt it—or worse, if the certificate belongs to an attacker, the payload is encrypted for the attacker.
 
-Cần xác minh cert B từ nguồn onboarding đáng tin và chạy **encryption round-trip** để kiểm tra B giải mã được bằng privateDecryptB.
+Verify B's certificate from a trusted onboarding source and run an **encryption round-trip** proving B decrypts with `privateDecryptB`.
 
-### 18.2. Public signing cert A dùng cho B cần có identity mapping
+### 18.2. Public Signing Cert A Used by B Requires Identity Mapping
 
-B có thể nhận public cert A qua `BinarySecurityToken` hoặc trust repository. B phải kiểm certificate chain/identity được phép và map signer đó với operations/tenants của A. Certificate do sender tự gửi không tự được thêm vào trust list.
+B may receive A's public cert via `BinarySecurityToken` or a trust repository. B must validate the certificate chain/authorized identity and map that signer to A's allowed operations/tenants. A sender-supplied certificate never adds itself to a trust list.
 
-### 18.3. CA trust khác pinning
+### 18.3. CA Trust vs Pinning
 
-- **CA-based trust:** certificate chain dẫn tới trust anchor được phê duyệt, kèm identity matching.
-- **Certificate/public-key pinning:** chỉ chấp nhận cert/key cụ thể đã đăng ký.
-- **Kết hợp:** dùng CA validation và pin/expected identity phù hợp.
+- **CA-based trust:** certificate chain leads to an approved trust anchor, paired with identity matching.
+- **Certificate/public-key pinning:** accepts only the exact registered cert/key.
+- **Hybrid:** combines CA validation with pinning/expected identity checks.
 
-Pinning dễ gây gián đoạn nếu quên cập nhật cert khi rotation. Chọn theo mô hình governance và kiểm thử transition window.
+Pinning can cause outages if cert updates are forgotten during rotation. Choose based on governance and test the transition window.
 
-## 19. Private key management và giảm quyền
+## 19. Private Key Management and Least Privilege
 
-| Câu hỏi | Chính sách |
+| Question | Policy |
 |---|---|
-| Ai giữ private signing key A? | A hoặc HSM/KMS được A ủy quyền |
-| Ai giữ private decrypt key B? | B hoặc HSM/KMS được B ủy quyền |
-| Ai dùng được khóa? | Service identity có quyền tối thiểu |
-| Khóa bị lộ xử lý ra sao? | Revoke, rotate, audit, đánh giá tác động |
-| Khóa có được export không? | Theo HSM/key policy, tránh nếu có thể |
-| Ai giám sát sử dụng? | Audit key operations, signer identity và certificate lifecycle |
+| Who holds private signing key A? | A or an HSM/KMS authorized by A |
+| Who holds private decrypt key B? | B or an HSM/KMS authorized by B |
+| Who can use a key? | Only the least-privilege service identity |
+| How is key compromise handled? | Revoke, rotate, audit, assess impact |
+| Is the key exportable? | Per HSM/key policy; avoid export wherever possible |
+| Who monitors usage? | Audit key operations, signer identities, and certificate lifecycles |
 
-### 19.1. Lộ private signing key khác lộ private decryption key
+### 19.1. Compromised Signing Key vs Compromised Decryption Key
 
-Nếu privateSignA bị lộ, attacker có thể giả mạo signature A trong phạm vi trust của đối tác. Cần thu hồi signer identity, thay signing keypair và rà soát messages/transactions có nguy cơ giả mạo.
+If `privateSignA` is leaked, an attacker can forge A's signatures within partners' trust scopes. Revoke the signer identity, replace the signing key pair, and audit potentially forged messages/transactions.
 
-Nếu privateDecryptB bị lộ, attacker có thể giải mã ciphertext được bảo vệ cho publicEncryptB tương ứng, tùy đã thu thập traffic và encryption scheme. Cần thay encryption keypair, phát public cert mới cho partners và đánh giá dữ liệu lịch sử có nguy cơ.
+If `privateDecryptB` is leaked, an attacker can decrypt ciphertexts encrypted for the matching `publicEncryptB`, depending on captured traffic and encryption scheme. Replace the encryption key pair, distribute the new public cert to partners, and assess exposed historical data.
 
-Đổi signing cert không tự khắc phục lộ decrypt key, và ngược lại.
+Rotating a signing cert does not remediate a leaked decrypt key, and vice versa.
 
-### 19.2. HSM không thay thế certificate trust
+### 19.2. An HSM Does Not Replace Certificate Trust
 
-HSM có thể giữ private keys non-exportable và thực hiện ký/giải mã, nhưng không tự quyết định signer public cert nào từ partner đáng tin. Trust và authorization vẫn do application/policy xử lý.
+An HSM keeps private keys non-exportable and performs signing/decryption, yet it does not decide which partner public signing cert is trusted. Trust and authorization remain application/policy responsibilities.
 
-### 19.3. Tránh chia sẻ một keystore cho mọi partner
+### 19.3. Avoid Sharing One Keystore Across All Partners
 
-Một keystore chứa private keys của nhiều tenants và được mọi application instances dùng chung làm tăng phạm vi rủi ro. Tách quyền và key aliases theo service identity, môi trường, tenant và chức năng; audit key usage mà không log private material.
+A single keystore holding private keys for multiple tenants and mounted across all application instances widens blast radius. Separate permissions and key aliases by service identity, environment, tenant, and function; audit key usage without logging private material.
 
-## 20. Rotation signing cert và encryption cert có quy trình khác nhau
+## 20. Signing Cert Rotation and Encryption Cert Rotation Follow Different Workflows
 
-### 20.1. Rotate signing key A
-
-~~~mermaid
-flowchart TD
-    A["A tạo privateSignA-v2 và public cert A-v2"] --> B["B cập nhật signer trust chấp nhận v2"]
-    B --> C["Hai phía test signature v2"]
-    C --> D["A chuyển signing alias sang v2"]
-    D --> E["Giám sát verification failures"]
-    E --> F["Kết thúc thời gian chuyển tiếp"]
-    F --> G["B loại bỏ trust cho signer v1"]
-~~~
-
-A không gửi privateSignA-v2 cho B; B chỉ cần public cert/trust A-v2.
-
-### 20.2. Rotate encryption key B
+### 20.1. Rotating Signing Key A
 
 ~~~mermaid
 flowchart TD
-    A["B tạo privateDecryptB-v2 / publicEncryptB-v2"] --> B["B kích hoạt khả năng decrypt v2"]
-    B --> C["A xác minh public cert B-v2"]
-    C --> D["A chuyển encryption recipient sang B-v2"]
-    D --> E["Kiểm tra decrypt messages trên đường truyền"]
-    E --> F["Giữ private v1 qua transition nếu policy cho phép"]
-    F --> G["Không còn ciphertext v1: retire v1 theo policy"]
+    A["A creates privateSignA-v2 and public cert A-v2"] --> B["B updates signer trust to accept v2"]
+    B --> C["Both sides test v2 signatures"]
+    C --> D["A switches signing alias to v2"]
+    D --> E["Monitor verification failures"]
+    E --> F["End transition window"]
+    F --> G["B removes trust for v1 signer"]
 ~~~
 
-Điểm đặc biệt: nếu B hủy privateDecryptB-v1 khi vẫn còn requests/queued messages mã hóa cho publicEncryptB-v1, B sẽ không decrypt được những messages ấy.
+A does not send `privateSignA-v2` to B; B needs only public cert/trust `A-v2`.
 
-### 20.3. Gia hạn certificate không đồng nghĩa đổi key
+### 20.2. Rotating Encryption Key B
 
-Có thể renew một certificate với cùng keypair, hoặc cấp certificate mới và keypair mới. Security policy cần phân biệt certificate validity, key lifetime và rotation thực. Đừng chỉ dựa vào file name hoặc alias để kết luận keypair đã đổi.
+~~~mermaid
+flowchart TD
+    A["B creates privateDecryptB-v2 / publicEncryptB-v2"] --> B["B enables v2 decryption capability"]
+    B --> C["A verifies public cert B-v2"]
+    C --> D["A switches encryption recipient to B-v2"]
+    D --> E["Verify decryption of in-flight messages"]
+    E --> F["Retain private v1 across transition if policy allows"]
+    F --> G["No v1 ciphertext remaining: retire v1 per policy"]
+~~~
 
-### 20.4. Theo dõi hết hạn độc lập
+Crucial detail: if B destroys `privateDecryptB-v1` while requests or queued messages encrypted to `publicEncryptB-v1` remain, B cannot decrypt those messages.
 
-TLS server cert, SOAP signing cert, SOAP encryption cert và mTLS client cert có thể hết hạn vào các ngày khác nhau. Giám sát `notAfter`/revocation/rotation theo từng vai trò và chuẩn bị rollback có kiểm soát.
+### 20.3. Certificate Renewal Does Not Always Mean Key Rotation
 
-## 21. Revocation, trust và authorization
+A certificate can be renewed with the same key pair, or re-issued with a new key pair. Security policy must distinguish certificate validity, key lifetime, and true key rotation. Never rely on filenames or aliases to assume a key pair changed.
 
-Một certificate trong thời hạn hiệu lực vẫn có thể bị thu hồi hoặc không còn được phép đại diện cho partner.
+### 20.4. Track Expirations Independently
 
-### 21.1. Revocation checking cần được cấu hình và test
+TLS server cert, SOAP signing cert, SOAP encryption cert, and mTLS client cert can all expire on different dates. Monitor `notAfter`, revocation, and rotation per role, with controlled rollback plans ready.
 
-CRL/OCSP hoặc denylist/pinning policy có thể được dùng tùy WSS4J Crypto provider và vận hành. Không giả định `validationSignatureCrypto` mặc định thực hiện mọi CRL/OCSP checks. Cần xác định fallback khi revocation service không reachable, tránh silent fail-open ngoài policy.
+## 21. Revocation, Trust, and Authorization
 
-### 21.2. Certificate chain có thể tin nhiều chủ thể
+An unexpired certificate can still be revoked or lose authorization to represent a partner.
 
-Nếu truststore tin một CA lớn, nhiều certificates có thể có chain hợp lệ. Vẫn cần map signer identity/subject/issuer hoặc pin key đến đúng partner account và allowed operations.
+### 21.1. Revocation Checking Must Be Configured and Tested
 
-Ví dụ:
+CRL/OCSP or deny-list/pinning policies may apply depending on the WSS4J `Crypto` provider and operations. Do not assume `validationSignatureCrypto` performs every CRL/OCSP check by default. Define behavior when a revocation responder is unreachable, avoiding silent fail-open outside policy.
+
+### 21.2. A Certificate Chain Can Trust Many Entities
+
+If a truststore trusts a broad CA, many certificates can present valid chains. You must still map signer identity/subject/issuer or pinned keys to the right partner account and allowed operations.
+
+Example:
 
 ~~~text
 Signer identity: partner-A
@@ -968,82 +968,82 @@ Denied:
   SubmitPayment (partner-B tenant)
 ~~~
 
-### 21.3. Identity trong Body phải khớp signer
+### 21.3. Identity in the Body Must Match the Signer
 
-Một SOAP request có signer cert A nhưng Body chứa `partnerId=B` phải bị kiểm tra quyền, không tự tin dữ liệu chỉ vì chữ ký/ XSD hợp lệ. Bảo vệ routing/authorization fields bằng signed parts và kiểm business authorization.
+A SOAP request carrying signer cert A yet containing `partnerId=B` in the Body must undergo authorization checks—never trust payload data merely because the signature and XSD pass. Protect routing/authorization fields in signed parts and enforce business authorization.
 
-## 22. Tình huống sai khóa và hậu quả
+## 22. Wrong-Key Scenarios and Consequences
 
-| Lỗi | Sender có thể tạo message? | Receiver quan sát gì? |
+| Mistake | Can Sender Build Message? | What Does Receiver Observe? |
 |---|---|---|
-| A mã hóa request bằng public cert A | Có thể | B không có private A để decrypt |
-| A mã hóa request bằng cert B-v1, B chỉ còn key v2 | Có thể | B không unwrap CEK được |
-| A ký bằng alias không tồn tại | Thường fail ở sender | Không có request hợp lệ |
-| A ký bằng key identity C | Có thể | B không trust signer A như mong đợi |
-| B verify bằng public cert C | Có thể nhận XML | Signature/trust mismatch |
-| A ký Body nhưng bỏ Timestamp khi policy yêu cầu | Có thể | Policy về signed parts fail |
-| Certificate A hết hạn | Có thể gửi | B reject theo validity policy |
-| Response của B bị sửa sau ký | Có response | A signature verification fail |
-| A dùng public cert B cho encryption nhưng B chỉ có cert, thiếu private key | Có thể gửi | B không decrypt được |
-| A dùng thuật toán key transport không được B hỗ trợ | Có thể | Decryption/interoperability error |
+| A encrypts request with public cert A | Yes | B lacks private A to decrypt |
+| A encrypts request with cert B-v1, B holds only key v2 | Yes | B cannot unwrap CEK |
+| A signs with missing alias | Usually fails at sender | No valid request sent |
+| A signs with identity C's key | Yes | B does not trust C as expected signer A |
+| B verifies with public cert C | Can receive XML | Signature/trust mismatch |
+| A signs Body yet omits Timestamp when policy requires | Yes | Signed-parts policy fails |
+| Certificate A expired | Can send | B rejects per validity policy |
+| B's response altered after signing | Response arrives | A signature verification fails |
+| A uses B's public cert for encryption yet B lacks private key | Can send | B cannot decrypt |
+| A uses a key-transport algorithm unsupported by B | Can send | Decryption/interoperability error |
 
-### 22.1. Phân biệt securement outbound và validation inbound
+### 22.1. Distinguishing Outbound Securement from Inbound Validation
 
-- **Securement outbound failure:** không tìm thấy private signing key, wrong alias, không có recipient encryption cert, callback password lỗi.
-- **Validation inbound failure:** certificate không trust, signature sai, decrypt key không khớp, Timestamp hết hạn, message không đúng WS-Security policy.
+- **Outbound securement failure:** missing private signing key, wrong alias, missing recipient encryption cert, password callback error.
+- **Inbound validation failure:** untrusted certificate, invalid signature, mismatched decrypt key, expired Timestamp, WS-Security policy violation.
 
-Hai nhóm lỗi đòi những bên xử lý khác nhau. Không sửa `validationSignatureCrypto` khi nguyên nhân là không tìm thấy recipient encryption certificate ở phía gửi.
+These two failure groups require debugging on different sides. Do not edit `validationSignatureCrypto` when the real issue is a missing recipient encryption certificate on the sender.
 
-## 23. SOAP Fault và xử lý lỗi an toàn
+## 23. SOAP Faults and Safe Error Handling
 
-Khi server không giải mã hoặc không kiểm được chữ ký của request, nó có thể chưa biết business sender hoặc payload. Lỗi cần được xử lý theo SOAP Fault/HTTP/security policy, không cho domain endpoint chạy.
+When a server cannot decrypt or verify a request signature, it may not yet know the business sender or payload. Handle the failure via SOAP Fault/HTTP/security policy without invoking the domain endpoint.
 
-- Signature invalid → reject.
+- Invalid signature → reject.
 - Untrusted certificate → reject.
-- No suitable decrypt key → reject.
-- Expired Timestamp → reject theo policy.
-- SOAP Fault gửi về có thể cần protection riêng, không mặc định luôn có Signature/Encrypt như response thường.
+- No matching decrypt key → reject.
+- Expired Timestamp → reject per policy.
+- Outbound SOAP Faults may follow a separate security policy; never assume Faults are always signed/encrypted identically to normal responses.
 
-Trong Spring-WS, lỗi security securement/validation và SOAP Fault/transport exceptions là những luồng khác nhau. Không convert một security exception thành successful JAXB response hoặc retry vô hạn.
+In Spring-WS, security securement/validation failures and SOAP Fault/transport exceptions follow distinct flows. Never convert a security exception into a successful JAXB response or retry infinitely.
 
-### 23.1. Không tiết lộ key/keystore internals
+### 23.1. Never Expose Key/Keystore Internals
 
-SOAP Fault công khai không nên chứa private key password, store path, aliases, raw stack trace hoặc token secrets. Giữ cause để điều tra ở logs nội bộ an toàn, nhưng không log nguyên SOAP Header hoặc plaintext đã giải mã.
+Public SOAP Faults must never contain private key passwords, store paths, aliases, raw stack traces, or token secrets. Record root causes in secured internal logs for investigation, yet never log raw SOAP Headers or decrypted plaintext.
 
-### 23.2. Trust failure khác chữ ký sai về mặt toán học
+### 23.2. Trust Failures Differ from Mathematically Invalid Signatures
 
-Một chữ ký có thể kiểm toán học thành công nhưng certificate signer không nằm trong trust policy. Cần phân loại lỗi rõ để tránh “chữa” bằng cách bật trust-all.
+A signature can pass cryptographic math checks while the signer certificate falls outside trust policy. Classify failures clearly so nobody tries to "fix" a trust failure by enabling trust-all.
 
-## 24. Khóa đúng nhưng XML processing vẫn cần bảo vệ
+## 24. Even with the Right Keys, XML Processing Still Needs Hardening
 
-WS-Security Signature/Encryption không thay các lớp sau:
+WS-Security Signature/Encryption does not replace these layers:
 
-| Lớp | Mục tiêu |
+| Layer | Goal |
 |---|---|
-| XSD validation | SOAP business payload đúng contract |
-| XXE prevention | Không tải DTD/external entity từ XML không tin cậy |
-| Signature Wrapping defense | Business dùng đúng XML nodes đã được xác minh |
-| TLS/mTLS | Xác thực/bảo vệ network peer |
-| Authorization | Signer được phép gọi operation/tenant |
-| Resource limits | Giới hạn SOAP/XML size, nesting, CPU/memory |
+| XSD validation | SOAP business payload conforms to contract |
+| XXE prevention | Disallow DTDs/external entities from untrusted XML |
+| Signature Wrapping defense | Business logic uses the exact verified XML nodes |
+| TLS/mTLS | Authenticates and protects network peers |
+| Authorization | Signer is permitted for the operation/tenant |
+| Resource limits | Cap SOAP/XML size, nesting, CPU/memory |
 
 ### 24.1. XML Signature Wrapping
 
-Nếu một Signature hợp lệ trên một SOAP element nhưng endpoint xử lý element khác cùng local name, receiver có thể bị lừa. Cần xác minh references/`wsu:Id`, enforce đúng SOAP structure và business QName, dùng WSS4J provider được cập nhật.
+If a Signature validates one SOAP element while the endpoint processes another element with the same local name, the receiver can be tricked. Verify references/`wsu:Id`, enforce strict SOAP structure and business QNames, and keep the WSS4J provider updated.
 
-### 24.2. Đừng sửa XML đã ký
+### 24.2. Never Modify XML After Signing
 
-Một logging/tracing interceptor thay SOAP namespaces, IDs, Body hoặc headers sau bước ký có thể khiến signature verification fail. Đừng deserialize rồi serialize lại XML chỉ để đẹp khi đã ký.
+A logging or tracing interceptor that alters SOAP namespaces, IDs, Body, or headers after signing invalidates the signature. Never deserialize and re-serialize XML merely for pretty-printing once signed.
 
-### 24.3. Chỉ ký Body chưa chắc bảo vệ Addressing Headers
+### 24.3. Signing Only the Body May Leave Addressing Headers Unprotected
 
-Nếu `wsa:To`/`wsa:Action`/`wsa:ReplyTo` ảnh hưởng định tuyến, policy có thể yêu cầu ký chúng. Phải đưa QName đúng version vào signature parts và test; không suy rằng chúng được ký chỉ vì ở cùng SOAP Envelope.
+If `wsa:To`/`wsa:Action`/`wsa:ReplyTo` drive routing, policy may require signing them. Put the version-accurate QNames into signature parts and test them; never assume they are signed merely because they live inside the same SOAP Envelope.
 
-## 25. Tạo certificate thử nghiệm mà không chia sẻ private key
+## 25. Generating Test Certificates Without Sharing Private Keys
 
-Để học luồng A → B có thể tạo test keypairs bằng `keytool` trong môi trường cô lập. Các lệnh dưới đây dành cho **test local**, không dùng key material này ở production, không commit files `.p12` hoặc password vào Git.
+To practice the A → B flow, you can generate test key pairs with `keytool` in an isolated environment. These commands are for **local testing only**—never use this material in production, and never commit `.p12` files or passwords to Git.
 
-### 25.1. Client A tạo signing keypair
+### 25.1. Client A Generates a Signing Key Pair
 
 ~~~bash
 keytool -genkeypair \
@@ -1057,9 +1057,9 @@ keytool -genkeypair \
   -dname "CN=Client A Test, OU=Training, O=Example, C=VN"
 ~~~
 
-Công cụ hỏi mật khẩu theo provider/JDK. Không đặt mật khẩu production trong command line hoặc ghi vào shell history.
+The tool prompts for passwords per provider/JDK. Never put production passwords on the command line or into shell history.
 
-### 25.2. Export public signing certificate A cho B
+### 25.2. Export Public Signing Certificate A for B
 
 ~~~bash
 keytool -exportcert \
@@ -1070,9 +1070,9 @@ keytool -exportcert \
   -file client-a-signing-public.pem
 ~~~
 
-B nhận file certificate công khai, kiểm fingerprint/trust và dùng để verify signature A. B **không** cần file chứa private key A.
+B receives the public certificate file, verifies its fingerprint/trust, and uses it to verify A's signatures. B **does not** need the file holding A's private key.
 
-### 25.3. Server B tạo decryption keypair
+### 25.3. Server B Generates a Decryption Key Pair
 
 ~~~bash
 keytool -genkeypair \
@@ -1086,9 +1086,9 @@ keytool -genkeypair \
   -dname "CN=Server B Test, OU=Training, O=Example, C=VN"
 ~~~
 
-Một demo `keytool` tự ký chỉ nhằm học key direction. Trong sản phẩm thật, certificate cần KeyUsage/EKU/profile phù hợp mục đích encryption và quy trình cấp phát đã phê duyệt.
+A self-signed `keytool` demo is only for learning key direction. In production, certificates need encryption-appropriate KeyUsage/EKU/profiles and approved issuance workflows.
 
-### 25.4. Export public encryption certificate B cho A
+### 25.4. Export Public Encryption Certificate B for A
 
 ~~~bash
 keytool -exportcert \
@@ -1099,7 +1099,7 @@ keytool -exportcert \
   -file server-b-encryption-public.pem
 ~~~
 
-A nhận public cert B sau onboarding, sử dụng để mã hóa request. B giữ privateDecryptB trong store/HSM của mình. Có thể kiểm thông tin certificate bằng:
+A receives B's public cert after onboarding and uses it to encrypt requests. B keeps `privateDecryptB` inside its own store/HSM. Inspect certificate details via:
 
 ~~~bash
 keytool -list -v \
@@ -1107,59 +1107,59 @@ keytool -list -v \
   -keystore server-b-test-decryption.p12
 ~~~
 
-Không xuất private key B cho A. Để test response B → A, cần thêm B signing keypair và A decryption keypair tương ứng.
+Never export B's private key to A. To test B → A responses as well, generate B's signing key pair and A's decryption key pair correspondingly.
 
-## 26. Kiểm thử crypto thật bằng Spring-WS/WSS4J
+## 26. Real Cryptographic Testing with Spring-WS/WSS4J
 
-`MockWebServiceClient` hỗ trợ kiểm thử phía SOAP server; `MockWebServiceServer` hỗ trợ kiểm thử phía `WebServiceTemplate` client. Tuy nhiên, **chỉ kiểm tra sự xuất hiện của `ds:Signature` hoặc `xenc:EncryptedKey` không đủ**: cần thực sự verify signature bằng public cert/trust và decrypt bằng private key đã cấp cho receiver.
+`MockWebServiceClient` helps test SOAP servers; `MockWebServiceServer` helps test `WebServiceTemplate` clients. However, **checking only for the presence of `ds:Signature` or `xenc:EncryptedKey` is insufficient**: actually verify signatures with the public cert/trust and decrypt using the receiver's private key.
 
-### 26.1. Happy-path A → B
+### 26.1. Happy-Path A → B
 
-1. A marshal `SubmitOrderRequest` theo XSD global element.
-2. A tạo Timestamp.
-3. A ký Body/Timestamp với privateSignA-test.
-4. A mã hóa Body cho publicEncryptB-test.
-5. B decrypt bằng privateDecryptB-test.
-6. B verify signature bằng publicSignA-test với trust policy.
-7. B kiểm authorization A được phép SubmitOrder.
-8. B validate XSD và chỉ sau đó xử lý business.
+1. A marshals `SubmitOrderRequest` per XSD global element.
+2. A creates Timestamp.
+3. A signs Body/Timestamp with `privateSignA-test`.
+4. A encrypts Body for `publicEncryptB-test`.
+5. B decrypts with `privateDecryptB-test`.
+6. B verifies signature with `publicSignA-test` and trust policy.
+7. B checks authorization that A may `SubmitOrder`.
+8. B validates XSD and only then runs business logic.
 
-### 26.2. Happy-path B → A
+### 26.2. Happy-Path B → A
 
-1. B marshal `SubmitOrderResponse`.
-2. B ký response bằng privateSignB-test.
-3. B mã hóa response cho publicEncryptA-test.
-4. A decrypt bằng privateDecryptA-test.
-5. A verify bằng publicSignB-test và trust policy.
-6. A validate response QName/XSD và xử lý kết quả.
+1. B marshals `SubmitOrderResponse`.
+2. B signs response with `privateSignB-test`.
+3. B encrypts response for `publicEncryptA-test`.
+4. A decrypts with `privateDecryptA-test`.
+5. A verifies with `publicSignB-test` and trust policy.
+6. A validates response QName/XSD and handles result.
 
-### 26.3. Những negative tests bắt buộc
+### 26.3. Mandatory Negative Tests
 
-| Ca | Thay đổi so với hợp đồng | Kỳ vọng |
+| Case | Deviation from Contract | Expected |
 |---|---|---|
-| N1 | A dùng publicEncryptA thay vì publicEncryptB | B không decrypt được |
-| N2 | B dùng publicEncryptB thay vì publicEncryptA ở response | A không decrypt được |
-| N3 | A ký bằng privateSignC | B từ chối signer C |
-| N4 | B ký response bằng privateSignC | A từ chối signer C |
-| N5 | Đổi `orderId` sau khi ký | Signature verification fail |
-| N6 | B chỉ có privateDecryptB-v1, message dùng publicB-v2 | Decryption fail |
-| N7 | Certificate signer hết hạn hoặc untrusted | Trust/validity fail |
-| N8 | Message đúng Signature nhưng Body không nằm trong signed references | Reject theo policy |
-| N9 | Header `wsa:Action` không được ký khi bắt buộc | Reject theo policy |
-| N10 | Dùng key transport algorithm bị cấm | Reject |
-| N11 | Sender signature alias không tồn tại | Securement fail trước khi gửi |
-| N12 | Recipient private decrypt key không thể mở | Inbound decryption fail |
-| N13 | Tamper SOAP Ciphertext | Decrypt/integrity validation fail |
-| N14 | Request hợp chữ ký nhưng signer không có quyền | Domain authorization fail |
-| N15 | XML có DOCTYPE/external entity | Parser reject, không external I/O |
-| N16 | Duplicate signed SubmitOrder request | Replay/idempotency policy |
-| N17 | Response SOAP 1.2 nhưng signature parts chọn Body SOAP 1.1 | Contract/security fail |
+| N1 | A uses `publicEncryptA` instead of `publicEncryptB` | B cannot decrypt |
+| N2 | B uses `publicEncryptB` instead of `publicEncryptA` on response | A cannot decrypt |
+| N3 | A signs with `privateSignC` | B rejects signer C |
+| N4 | B signs response with `privateSignC` | A rejects signer C |
+| N5 | `orderId` altered after signing | Signature verification fails |
+| N6 | B holds only `privateDecryptB-v1`, message uses `publicB-v2` | Decryption fails |
+| N7 | Signer certificate expired or untrusted | Trust/validity fails |
+| N8 | Valid Signature yet Body omitted from signed references | Rejected per policy |
+| N9 | `wsa:Action` header unsigned when required | Rejected per policy |
+| N10 | Disallowed key-transport algorithm used | Rejected |
+| N11 | Sender signature alias missing | Securement fails before sending |
+| N12 | Recipient private decrypt key cannot be unlocked | Inbound decryption fails |
+| N13 | Tampered SOAP Ciphertext | Decryption/integrity check fails |
+| N14 | Valid signature yet signer lacks permission | Domain authorization fails |
+| N15 | XML contains DOCTYPE/external entity | Parser rejects without external I/O |
+| N16 | Duplicate signed `SubmitOrder` request | Replay/idempotency policy handles |
+| N17 | SOAP 1.2 response yet signature parts target SOAP 1.1 Body | Contract/security fails |
 
-Không dùng một Crypto helper “trust all” chung cho hai phía rồi coi test pass là bằng chứng bảo mật. Cần test keypairs và truststores **độc lập**, bao gồm trường hợp signer không được trust.
+Never share a "trust all" `Crypto` helper between both sides and treat passing tests as proof of security. Test with **independent** key pairs and truststores, including untrusted signer cases.
 
-### 26.4. Positive JAXB fixture không thay security fixture
+### 26.4. Positive JAXB Fixtures Do Not Replace Security Fixtures
 
-JAXB marshal/unmarshal round-trip có thể pass ngay cả khi client chọn sai recipient encryption cert. Ngược lại, một SOAP message verify signature thành công vẫn có thể sai XSD. Dùng đồng thời:
+A JAXB marshal/unmarshal round-trip can pass even when the client picked the wrong recipient encryption cert. Conversely, a SOAP message passing signature verification can still violate the XSD. Combine:
 
 ~~~text
 XSD/WSDL/JAXB contract tests
@@ -1171,70 +1171,70 @@ HTTPS/mTLS integration tests
 Partner interoperability tests
 ~~~
 
-### 26.5. Test Fault và transport riêng
+### 26.5. Test Faults and Transport Separately
 
-Khi chữ ký sai ở inbound, có thể xảy ra SOAP security Fault hoặc lỗi được xử lý trước endpoint. Khi HTTP/TLS handshake fail, chưa có SOAP message để verify. Test phải phân biệt security validation, SOAP Fault, XML parsing và HTTP transport, không gộp tất cả thành “JAXB error”.
+When an inbound signature fails, you may get a SOAP security Fault or a pre-endpoint error. When the HTTP/TLS handshake fails, there is no SOAP message to verify. Tests must separate security validation, SOAP Faults, XML parsing, and HTTP transport rather than lumping everything together as a "JAXB error".
 
-## 27. Cách đọc lỗi mà không nhầm key direction
+## 27. Reading Errors Without Confusing Key Direction
 
-| Triệu chứng | Tầng nguyên nhân khả dĩ | Bước kiểm tra |
+| Symptom | Likely Cause Layer | First Inspection Step |
 |---|---|---|
-| Cannot find signing key | Outbound sender own key/alias | `securementSignatureCrypto`, alias, callback |
-| Cannot find encryption certificate | Outbound sender thiếu recipient public cert | `securementEncryptionCrypto`, alias |
-| Cannot decrypt EncryptedKey | Inbound recipient key mismatch | `validationDecryptionCrypto`, private key, key ID |
+| Cannot find signing key | Outbound sender's own key/alias | `securementSignatureCrypto`, alias, callback |
+| Cannot find encryption certificate | Outbound sender lacks recipient public cert | `securementEncryptionCrypto`, alias |
+| Cannot decrypt `EncryptedKey` | Inbound recipient key mismatch | `validationDecryptionCrypto`, private key, key ID |
 | Signature invalid | Wrong signer cert, tampered XML, algorithms | `validationSignatureCrypto`, signed refs |
-| Signature mathematically valid but untrusted | Trust/identity mapping | Truststore, expected partner |
-| Response B → A decrypt fail | B mã hóa cho wrong recipient A | B recipient cert, A private decrypt key |
-| Request A → B decrypt fail | A dùng wrong public cert B | A encryption Crypto, B own decrypt |
-| Fails only after rotation | Public/private key versions lệch | Transition window, alias/fingerprint |
-| TLS handshake failure | TLS/mTLS trust, không phải SOAP encryption | JSSE, TLS cert/hostname |
-| Timestamp expiry | Message time policy | Clock skew, TTL, replay |
-| XML signature changes after logging | XML bị sửa sau khi ký | Interceptor order, canonicalization |
-| SOAP Body signed but business header unprotected | Signature parts thiếu | Signed references, WSDL policy |
+| Signature mathematically valid yet untrusted | Trust/identity mapping | Truststore, expected partner |
+| Response B → A decrypt fail | B encrypted for wrong recipient A | B's recipient cert, A's private decrypt key |
+| Request A → B decrypt fail | A used wrong public cert B | A's encryption `Crypto`, B's own decrypt key |
+| Fails only after rotation | Public/private key versions out of sync | Transition window, alias/fingerprint |
+| TLS handshake failure | TLS/mTLS trust, not SOAP encryption | JSSE, TLS cert/hostname |
+| Timestamp expiry | Message timing policy | Clock skew, TTL, replay |
+| XML signature invalidated after logging | XML altered after signing | Interceptor order, canonicalization |
+| SOAP Body signed yet business header unprotected | Missing signature parts | Signed references, WSDL policy |
 
-### 27.1. Debug “B không giải mã được request A”
+### 27.1. Debugging "B Cannot Decrypt A's Request"
 
-1. B thực sự nhận một SOAP message có `EncryptedData`/`EncryptedKey`?
-2. A đã mã hóa bằng **public encryption certificate nào của B**?
-3. Key identifier có trỏ đúng certificate/version không?
-4. B có **private decryption key khớp public key đó** không?
-5. `validationDecryptionCrypto` của B trỏ đúng store/alias không?
-6. OAEP/key transport và symmetric cipher có hợp policy hai phía không?
-7. Trong transition, B có còn private key cho ciphertext v1 không?
-8. Có lỗi XML parser/MessageFactory trước bước decrypt không?
-9. Test lại bằng benign fixture, không log plaintext hoặc private keys.
-10. Tuyệt đối không “sửa” bằng cách gửi private key B sang A.
+1. Did B actually receive a SOAP message with `EncryptedData`/`EncryptedKey`?
+2. Which **public encryption certificate of B** did A encrypt with?
+3. Does the key identifier point to the right certificate/version?
+4. Does B hold the **private decryption key matching that public key**?
+5. Does B's `validationDecryptionCrypto` point to the right store/alias?
+6. Are OAEP/key-transport and symmetric ciphers aligned on both sides?
+7. During transition, does B still retain the private key for v1 ciphertexts?
+8. Did an XML parser/`MessageFactory` error occur before decryption?
+9. Reproduce with benign fixtures without logging plaintext or private keys.
+10. Never "fix" it by sending B's private key to A.
 
-### 27.2. Debug “A không verify được response B”
+### 27.2. Debugging "A Cannot Verify B's Response"
 
-1. B ký response bằng private signing key B nào?
-2. A dùng public signing certificate B nào để verify?
-3. Cert chain/trust và signer authorization có hợp lệ không?
-4. SOAP Body/Timestamp/Headers có nằm trong signed parts không?
-5. Có thay XML sau signing hoặc đổi SOAP version không?
-6. Certificate đã rotate nhưng A chưa cập nhật trust chưa?
-7. Có nhầm `validationSignatureCrypto` của A với own signing Crypto của A không?
+1. Which private signing key did B use to sign the response?
+2. Which public signing certificate of B is A using to verify?
+3. Are the cert chain/trust and signer authorization valid?
+4. Are SOAP Body/Timestamp/Headers included in signed parts?
+5. Was the XML altered after signing, or did the SOAP version change?
+6. Did a certificate rotate before A updated trust?
+7. Was A's `validationSignatureCrypto` confused with A's own signing `Crypto`?
 
-## 28. Triển khai và giám sát production
+## 28. Production Deployment and Monitoring
 
-Một kế hoạch triển khai:
+A deployment checklist:
 
-1. Chốt WSDL/XSD và SOAP 1.1/1.2 binding.
-2. Chốt WS-Security policy: actions, protection order, signed/encrypted parts và algorithms.
-3. Lập **bảng ownership** cho signing/private, encryption/public, trust và decryption/private ở cả hai phía.
-4. Onboard public certificates qua kênh xác thực.
-5. Provision own private keys trong secrets manager/HSM/keystores có quyền tối thiểu.
-6. Đăng ký đúng `Wss4jSecurityInterceptor` vào client/server chains.
-7. Xác minh TLS/mTLS riêng với SOAP message-level keys.
-8. Chạy crypto test fixtures thật, bao gồm negative tests.
-9. Chạy interoperability với stack phía đối tác nếu được cung cấp.
-10. Giám sát certificate expiry, rotation trạng thái và signature/decryption failure rate.
-11. Rollout có kiểm soát, giữ rollback keys/trust theo transition window.
-12. Sau chuyển đổi, retire keys/aliases và audit quyền theo policy.
+1. Finalize WSDL/XSD and SOAP 1.1/1.2 bindings.
+2. Finalize WS-Security policy: actions, protection order, signed/encrypted parts, and algorithms.
+3. Build an **ownership table** for signing/private, encryption/public, trust, and decryption/private on both sides.
+4. Onboard public certificates through authenticated channels.
+5. Provision own private keys in a secrets manager/HSM/keystores with least privilege.
+6. Register `Wss4jSecurityInterceptor` properly in client/server chains.
+7. Verify TLS/mTLS separately from SOAP message-level keys.
+8. Run real cryptographic test fixtures, including negative tests.
+9. Run interoperability tests with the partner's stack when available.
+10. Monitor certificate expiry, rotation state, and signature/decryption failure rates.
+11. Perform controlled rollouts, keeping rollback keys/trust across the transition window.
+12. Post-cutover, retire old keys/aliases and audit permissions per policy.
 
-### 28.1. Metrics an toàn
+### 28.1. Safe Metrics
 
-Có thể theo dõi:
+Track metrics such as:
 
 ~~~text
 partner=orders-service
@@ -1245,23 +1245,23 @@ result=failure
 key_version=v2
 ~~~
 
-Không log private key content, passwords, raw SOAP security tokens hoặc decrypted business payload. Tránh dùng raw request MessageID/transaction IDs làm metric labels do high cardinality.
+Never log private key contents, passwords, raw SOAP security tokens, or decrypted business payloads. Avoid high-cardinality raw request `MessageID` or transaction IDs as metric labels.
 
-### 28.2. Giám sát rotation riêng cho bốn vai trò
+### 28.2. Monitor Rotation Separately for All Four Roles
 
 - Client A signing cert A expiry.
 - Client A decryption cert A expiry.
 - Server B signing cert B expiry.
 - Server B decryption cert B expiry.
-- Public certs/trust của đối tác đã phát hành và đang được sử dụng.
+- Issued and active partner public certs/trust anchors.
 
-Nếu một cặp key được dùng cho nhiều mục đích theo policy, vẫn cần ghi rõ tác động tới từng chức năng khi rotate.
+If one key pair serves multiple roles per policy, still document its impact on each function during rotation.
 
-## 29. Bài thực hành: hai chiều SOAP với bốn key roles
+## 29. Lab Exercise: Bidirectional SOAP with Four Key Roles
 
-Một SOAP integration `GetOrder`/`SubmitOrder` chạy qua HTTPS, dùng XSD namespace `urn:example:orders:v1`.
+A `GetOrder`/`SubmitOrder` SOAP integration runs over HTTPS using XSD namespace `urn:example:orders:v1`.
 
-Yêu cầu:
+Requirements:
 
 ~~~text
 Request A -> B:
@@ -1275,78 +1275,78 @@ Response B -> A:
   Encrypted: SOAP Body content
 ~~~
 
-Thực hiện:
+Tasks:
 
-1. Sinh JAXB classes từ XSD/WSDL, xác minh global element QNames.
-2. Tạo A signing keypair và A decryption keypair độc lập.
-3. Tạo B signing keypair và B decryption keypair độc lập.
-4. Phân phối chỉ public certificates qua quy trình onboarding.
-5. Cấu hình A `securementSignatureCrypto` từ A private signer.
-6. Cấu hình A `securementEncryptionCrypto` từ B public encrypt cert.
-7. Cấu hình A `validationSignatureCrypto` từ B public signer/trust.
-8. Cấu hình A `validationDecryptionCrypto` từ A private decrypt key.
-9. Cấu hình B mirror tương ứng: verify A, decrypt bằng B, ký bằng B, encrypt cho A.
-10. Chọn signing alias và recipient encryption alias rõ ràng.
-11. Bảo vệ đúng SOAP Body/WSU Timestamp trong signed references.
-12. Kiểm protection order và algorithms theo WSDL/WS-Policy.
-13. Test cả request và response bằng WSS4J crypto verifier thật.
-14. Kiểm wrong recipient public cert ở mỗi chiều.
-15. Kiểm untrusted signer, tampered Body và wrong decryption key.
-16. Kiểm certificate expiry và rotation mismatch.
-17. Kiểm authorization của signer khác với signature validity.
-18. Kiểm SOAP Fault, TLS errors và XML parser policy riêng.
-19. Viết bảng key ownership/trust/aliases và expiry để bàn giao vận hành.
+1. Generate JAXB classes from XSD/WSDL and verify global element QNames.
+2. Create an independent A signing key pair and A decryption key pair.
+3. Create an independent B signing key pair and B decryption key pair.
+4. Exchange only public certificates through an onboarding process.
+5. Configure A's `securementSignatureCrypto` from A's private signer.
+6. Configure A's `securementEncryptionCrypto` from B's public encrypt cert.
+7. Configure A's `validationSignatureCrypto` from B's public signer/trust.
+8. Configure A's `validationDecryptionCrypto` from A's private decrypt key.
+9. Configure B's mirror setup: verify A, decrypt with B, sign with B, encrypt for A.
+10. Specify explicit signing and recipient encryption aliases.
+11. Protect SOAP Body and WSU Timestamp in signed references.
+12. Verify protection order and algorithms against WSDL/WS-Policy.
+13. Test both requests and responses with a real WSS4J crypto verifier.
+14. Test using the wrong recipient public cert in each direction.
+15. Test untrusted signer, tampered Body, and wrong decryption key.
+16. Test certificate expiry and rotation version mismatches.
+17. Verify signer authorization separately from signature validity.
+18. Verify SOAP Faults, TLS errors, and XML parser policy separately.
+19. Document the key ownership/trust/aliases and expiry table for operations handoff.
 
-**Tiêu chí đạt:** A chỉ ký bằng private A và decrypt bằng private A; B chỉ ký bằng private B và decrypt bằng private B; mỗi sender encrypt cho **public cert của recipient**; cả hai receivers verify đúng signer/trust và từ chối messages không hợp policy.
+**Success criteria:** A signs only with private A and decrypts only with private A; B signs only with private B and decrypts only with private B; each sender encrypts for the **recipient's public cert**; both receivers verify signer/trust and reject policy-violating messages.
 
-### 29.1. Tình huống tự giải
+### 29.1. Self-Solved Scenarios
 
-**Tình huống A:** A đặt `securementEncryptionCrypto` bằng public certificate của chính A rồi gửi request cho B. B báo không giải mã được. Giải thích nguyên nhân, không yêu cầu chuyển private key A cho B.
+**Scenario A:** A configures `securementEncryptionCrypto` with A's own public certificate and sends a request to B. B reports it cannot decrypt. Explain why without requesting A's private key be sent to B.
 
-**Tình huống B:** B ký response bằng private B, A dùng `validationSignatureCrypto` chỉ chứa public certificate A. Tại sao A từ chối response dù B đã ký đúng?
+**Scenario B:** B signs the response with private B, and A sets `validationSignatureCrypto` holding only A's public certificate. Why does A reject the response even though B signed properly?
 
-**Tình huống C:** B rotate encryption cert sang v2 nhưng các clients A còn gửi ciphertext mã hóa cho v1. B có nên xóa privateDecryptB-v1 ngay? Trình bày thứ tự rotation không làm mất khả năng giải mã các messages đang chờ.
+**Scenario C:** B rotates its encryption cert to v2 while A clients still send ciphertexts encrypted for v1. Should B delete `privateDecryptB-v1` immediately? Outline a rotation order that preserves decryption for in-flight messages.
 
-## 30. Checklist trước khi triển khai certificate-based WS-Security
+## 30. Pre-Deployment Checklist for Certificate-Based WS-Security
 
-- [ ] Phân biệt public key, private key, certificate, keystore, truststore và alias.
-- [ ] **Sender ký bằng own private signing key; receiver verify bằng signer public certificate.**
-- [ ] **Sender mã hóa bằng recipient public encryption certificate; recipient decrypt bằng own private key.**
-- [ ] Bảng khóa của request A → B và response B → A được kiểm tra độc lập.
-- [ ] Không chia sẻ private keys cho partner chỉ để verify/encrypt.
-- [ ] Signing Crypto và encryption Crypto trỏ đúng aliases/stores.
-- [ ] Validation Signature Crypto và own Decryption Crypto không bị đảo vai.
-- [ ] Certificate onboarding có fingerprint, trust, identity và key usage phù hợp.
-- [ ] CA/pinning/revocation và signer authorization được kiểm chứng.
-- [ ] Private keys được quản lý trong keystore/HSM/KMS theo least privilege.
-- [ ] Password callbacks không chứa literal secrets trong source hoặc logs.
-- [ ] Signature parts bảo vệ Body, Timestamp và Headers bắt buộc.
-- [ ] Encryption parts, algorithms và protection order đúng contract.
-- [ ] SOAP 1.1/1.2 namespaces và JAXB/XSD compatibility đúng.
-- [ ] TLS/mTLS certificate được quản trị riêng với SOAP message keys.
-- [ ] Có kế hoạch signing rotation, encryption rotation, transition và rollback.
-- [ ] Old decryption key không bị retire khi còn ciphertext hợp lệ cần xử lý.
-- [ ] Có crypto-enabled positive/negative tests cả hai chiều.
-- [ ] Có tests cert untrusted, signer unauthorized, wrong recipient và tamper.
-- [ ] XML parser hardening/XXE, XSD validation, replay và business authorization không bị bỏ qua.
-- [ ] SOAP Fault/logging không lộ keys, passwords hoặc raw SOAP dữ liệu nhạy cảm.
-- [ ] Có monitoring cert expiry và failure codes theo phase.
-- [ ] Đã kiểm interoperability với đối tác hoặc test fixtures được phê duyệt.
+- [ ] Distinguished public key, private key, certificate, keystore, truststore, and alias.
+- [ ] **Sender signs with own private signing key; receiver verifies with signer public certificate.**
+- [ ] **Sender encrypts with recipient public encryption certificate; recipient decrypts with own private key.**
+- [ ] Key matrices for request A → B and response B → A verified independently.
+- [ ] Never share private keys with a partner just to verify or encrypt.
+- [ ] Signing `Crypto` and encryption `Crypto` point to the right aliases and stores.
+- [ ] Validation Signature `Crypto` and own Decryption `Crypto` roles are not swapped.
+- [ ] Certificate onboarding validates fingerprint, trust, identity, and key usage.
+- [ ] CA/pinning/revocation and signer authorization are verified.
+- [ ] Private keys managed in keystore/HSM/KMS under least privilege.
+- [ ] Password callbacks contain no secret literals in source code or logs.
+- [ ] Signature parts cover Body, Timestamp, and required Headers.
+- [ ] Encryption parts, algorithms, and protection order match the contract.
+- [ ] SOAP 1.1/1.2 namespaces and JAXB/XSD compatibility verified.
+- [ ] TLS/mTLS certificates managed separately from SOAP message keys.
+- [ ] Signing rotation, encryption rotation, transition, and rollback plans documented.
+- [ ] Old decryption keys are not retired while valid ciphertexts still need processing.
+- [ ] Crypto-enabled positive/negative tests run in both directions.
+- [ ] Tests cover untrusted certs, unauthorized signers, wrong recipients, and tampering.
+- [ ] XML parser hardening/XXE, XSD validation, replay protection, and business authorization enforced.
+- [ ] SOAP Faults and logs never expose keys, passwords, or sensitive raw SOAP data.
+- [ ] Monitoring tracks certificate expirations and failure codes per phase.
+- [ ] Interoperability tested with the partner or approved test fixtures.
 
-## 31. Tổng kết và câu hỏi tự kiểm tra
+## 31. Summary and Self-Check Question
 
-- **Signing:** người gửi dùng private signing key của mình; người nhận dùng signer public cert và trust để verify.
-- **Encryption:** người gửi dùng recipient public encryption cert; người nhận dùng private decryption key của mình.
-- **Request A → B:** A ký private A, encrypt public B; B verify public A, decrypt private B.
-- **Response B → A:** B ký private B, encrypt public A; A verify public B, decrypt private A.
-- **Không trao private keys cho partner chỉ để họ verify chữ ký hoặc mã hóa cho mình.**
-- **XML Encryption thường dùng hybrid scheme:** CEK mã hóa XML, recipient public key bảo vệ CEK.
-- **TLS/mTLS khác WS-Security message-level keys**, và certificate trust khác authorization.
-- **Có khóa đúng vẫn cần đúng signed/encrypted parts, SOAP binding, certificate identity, thuật toán và protection order.**
-- **Rotation signing và encryption có rủi ro khác nhau**, nhất là những ciphertext còn cần decrypt bằng private key cũ.
-- **Kiểm thử thật phải verify cryptography** và chủ động từ chối wrong key/wrong cert/altered XML, không chỉ nhìn tên thẻ.
+- **Signing:** sender uses its own private signing key; receiver uses sender's public cert and trust to verify.
+- **Encryption:** sender uses recipient's public encryption cert; receiver uses its own private decryption key.
+- **Request A → B:** A signs with private A, encrypts for public B; B verifies with public A, decrypts with private B.
+- **Response B → A:** B signs with private B, encrypts for public A; A verifies with public B, decrypts with private A.
+- **Never give private keys to a partner just so they can verify your signature or encrypt for you.**
+- **XML Encryption usually uses a hybrid scheme:** CEK encrypts XML; recipient's public key wraps the CEK.
+- **TLS/mTLS differs from WS-Security message-level keys**, and certificate trust differs from authorization.
+- **Having the right keys still requires the right signed/encrypted parts, SOAP binding, certificate identity, algorithms, and protection order.**
+- **Signing rotation and encryption rotation carry different risks**, especially in-flight ciphertexts still needing old private keys to decrypt.
+- **Real tests must verify cryptography** and actively reject wrong keys, wrong certs, and altered XML rather than checking element names alone.
 
-**Câu hỏi tự kiểm tra:** Client A ký request bằng privateSignA và mã hóa cho publicEncryptB. Server B giải mã bằng privateDecryptB, verify bằng publicSignA. Khi B trả response được ký và mã hóa cho A, A và B phải dùng các khóa nào? Hãy trình bày đủ bốn thao tác, giải thích vì sao B không cần privateSignA, và đề xuất ba negative tests cho sai recipient certificate, sai signer trust và mismatch giữa key versions khi rotation.
+**Self-check question:** Client A signs a request with `privateSignA` and encrypts for `publicEncryptB`. Server B decrypts with `privateDecryptB` and verifies with `publicSignA`. When B returns a signed and encrypted response to A, which keys must A and B use? Walk through all four operations, explain why B does not need `privateSignA`, and propose three negative tests covering wrong recipient certificate, wrong signer trust, and key version mismatch during rotation.
 
 
 

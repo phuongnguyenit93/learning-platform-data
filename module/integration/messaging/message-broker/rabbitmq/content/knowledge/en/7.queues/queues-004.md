@@ -1,66 +1,66 @@
-# Exclusive queue và quan hệ với kết nối sở hữu trong RabbitMQ
+# Exclusive Queues and Their Relationship with the Owning Connection in RabbitMQ
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Hàng đợi** của RabbitMQ, một queue không chỉ được xác định bởi tên và khả năng lưu message. Thuộc tính **`exclusive`** quyết định **connection nào được sử dụng queue** và **khi nào queue bị xóa**. Đây là nền tảng để thiết kế hàng đợi phản hồi RPC, hàng đợi tạm của một phiên client và các consumer gắn với một instance.
+In RabbitMQ's **Queues** chapter, a queue is not defined solely by its name and message storage capability. The **`exclusive`** attribute determines **which connection may use the queue** and **when the queue is deleted**. This forms the basis for designing RPC reply queues, per-client-session temporary queues, and instance-bound consumers.
 
-Trong module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, bạn sẽ dùng RabbitMQ để truyền thông điệp bất đồng bộ qua exchange, queue, binding và routing bằng Java/Spring AMQP. Exclusive queue xuất hiện trong các tình huống đơn giản nhưng có liên hệ trực tiếp với publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+In module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, you use RabbitMQ for asynchronous messaging across exchanges, queues, bindings, and routing with Java/Spring AMQP. Exclusive queues appear in simple scenarios yet directly connect to publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **connection sở hữu (declaring/owning connection)** của một exclusive queue.
-2. Phân biệt **connection**, **channel**, **consumer** và **publisher** khi truy cập exclusive queue.
-3. Dự đoán kết quả khi đóng một channel, hủy consumer, đóng connection hoặc mất kết nối TCP.
-4. Phân biệt chính xác `exclusive`, `autoDelete` và `durable` ở cấp queue.
-5. Viết ví dụ Java client chứng minh quyền truy cập trên cùng connection và lỗi `RESOURCE_LOCKED` từ connection khác.
-6. Dùng hàng đợi tạm với tên do broker hoặc Spring AMQP tạo, đồng thời nhận diện rủi ro khi reconnect.
-7. Quyết định lúc nào cần **durable shared queue** thay vì **exclusive temporary queue**.
+1. Explain the **owning connection (declaring/owning connection)** of an exclusive queue.
+2. Distinguish **connection**, **channel**, **consumer**, and **publisher** when accessing an exclusive queue.
+3. Predict outcomes when closing a channel, cancelling a consumer, closing a connection, or losing TCP connectivity.
+4. Accurately distinguish `exclusive`, `autoDelete`, and `durable` at the queue level.
+5. Write a Java client example demonstrating access on the same connection and `RESOURCE_LOCKED` errors from another connection.
+6. Use temporary queues with broker- or Spring AMQP-generated names while recognizing reconnect risks.
+7. Decide when to use a **durable shared queue** instead of an **exclusive temporary queue**.
 
-> **Phạm vi:** Bài dùng AMQP 0-9-1 và RabbitMQ Java client/Spring AMQP. Exclusive queue trong RabbitMQ là queue **classic** gắn với một connection; không thiết kế exclusive quorum queue hay exclusive stream theo nghĩa này.
+> **Scope:** This lesson uses AMQP 0-9-1 and RabbitMQ Java client/Spring AMQP. In RabbitMQ, an exclusive queue is a **classic** queue tied to a single connection; do not design exclusive quorum queues or exclusive streams in this sense.
 
-## 2. Exclusive queue là gì?
+## 2. What Is an Exclusive Queue?
 
-Một queue được khai báo với `exclusive=true` thuộc về **chính connection đã khai báo nó**. Khi connection này còn sống, các channel trên cùng connection có thể thực hiện những thao tác phù hợp như declare lại, đăng ký consumer, `basic.get`, `basic.ack`, purge hoặc xóa queue.
+A queue declared with `exclusive=true` belongs to **the exact connection that declared it**. While that connection remains alive, channels on the same connection can perform appropriate operations such as redeclaring, registering consumers, `basic.get`, `basic.ack`, purging, or deleting the queue.
 
-Một connection **khác**, dù dùng cùng user và vhost, **không thể sử dụng queue theo các thao tác hạn chế bởi exclusive ownership** như consume, passive declare, purge hoặc delete. RabbitMQ thường trả về lỗi kênh `RESOURCE_LOCKED` (AMQP reply code `405`) khi connection ngoài sở hữu cố truy cập theo cách đó.
+A **different** connection—even using the same user and vhost—**cannot access the queue for operations restricted by exclusive ownership** such as consuming, passive declaring, purging, or deleting. RabbitMQ typically returns channel error `RESOURCE_LOCKED` (AMQP reply code `405`) when a non-owning connection attempts such access.
 
-**Queue bị xóa khi connection sở hữu đóng hoặc bị mất** (chẳng hạn đứt TCP hoặc heartbeat timeout đã được broker phát hiện). Không cần consumer cuối cùng phải unsubscribe.
+**The queue is deleted when the owning connection closes or is lost** (such as TCP disconnect or heartbeat timeout detected by the broker). The last consumer does not need to explicitly unsubscribe first.
 
 ```mermaid
 flowchart LR
-    subgraph OWNER["Connection A: sở hữu queue"]
+    subgraph OWNER["Connection A: owns queue"]
         CH1["Channel 1<br/>queue.declare(exclusive=true)"]
         CH2["Channel 2<br/>basic.consume / basic.get"]
     end
     subgraph OTHER["Connection B"]
         CH3["Channel 1<br/>queue.declare-passive: RESOURCE_LOCKED"]
-        PUB["Publisher<br/>basic.publish tới exchange"]
+        PUB["Publisher<br/>basic.publish to exchange"]
     end
     Q["Exclusive queue<br/>amq.gen-..."]
     X["Exchange"]
-    CH1 -->|"tạo và sở hữu"| Q
-    Q -->|"deliver"| CH2
-    CH3 -. "không được truy cập trực tiếp" .-> Q
-    PUB -->|"publish theo routing key"| X
+    CH1 -->|"creates and owns"| Q
+    Q -->|"delivers"| CH2
+    CH3 -. "direct access forbidden" .-> Q
+    PUB -->|"publish by routing key"| X
     X -->|"binding"| Q
 ```
 
-Điểm khác biệt quan trọng trong sơ đồ: **hạn chế sở hữu không có nghĩa publisher ở connection khác bị cấm gửi message vào queue qua exchange**. RabbitMQ vẫn định tuyến publish theo exchange, binding, routing key và quyền publish của user. Điều bị hạn chế là việc **trực tiếp thao tác với queue** bởi connection không sở hữu.
+An important distinction in the diagram: **ownership restrictions do not forbid a publisher on another connection from sending messages into the queue through an exchange**. RabbitMQ still routes publishes according to exchange, binding, routing key, and user publish permissions. What is restricted is **direct queue operations** by a non-owning connection.
 
-### Thuộc tính exclusive thuộc về connection, không phải channel
+### Exclusive Belongs to the Connection, Not the Channel
 
-Giả sử connection A mở channel 1 và channel 2:
+Suppose connection A opens channel 1 and channel 2:
 
-1. Channel 1 tạo `temp.q` với `exclusive=true`.
-2. Channel 2 (cùng connection A) có thể consume từ `temp.q` nếu có quyền phù hợp.
-3. Đóng **channel 1** không tự làm queue biến mất, vì **connection A vẫn sống**.
-4. Đóng **connection A** làm queue bị xóa, bất kể channel nào còn giữ consumer.
+1. Channel 1 creates `temp.q` with `exclusive=true`.
+2. Channel 2 (on the same connection A) can consume from `temp.q` given proper permissions.
+3. Closing **channel 1** does not automatically make the queue disappear, because **connection A is still alive**.
+4. Closing **connection A** deletes the queue, regardless of which channel still holds a consumer.
 
-Vì vậy câu “exclusive queue chỉ có một channel” là **sai**. Quy tắc là **chỉ có một connection sở hữu**, không phải chỉ một channel hay chỉ một consumer. Nhiều consumer trên các channel của cùng connection có thể được đăng ký, nhưng thường không cần thiết với một queue tạm dành cho một client.
+Therefore, saying "an exclusive queue only allows one channel" is **false**. The rule is **only one owning connection**, not only one channel or one consumer. Multiple consumers across channels of the same connection can be registered, though this is rarely necessary for a per-client temporary queue.
 
-## 3. Cách khai báo và ý nghĩa từng tham số
+## 3. How to Declare and Meaning of Each Parameter
 
-AMQP 0-9-1 có phương thức khai báo queue với các thuộc tính:
+AMQP 0-9-1 provides a queue declaration method with these attributes:
 
 ```java
 channel.queueDeclare(
@@ -72,163 +72,163 @@ channel.queueDeclare(
 );
 ```
 
-Với một **exclusive temporary queue** thông dụng:
+For a common **exclusive temporary queue**:
 
 ```java
 String queueName = channel.queueDeclare(
-    "",     // Để RabbitMQ tự sinh tên.
-    false,  // Không durable.
-    true,   // Chỉ connection đang khai báo được sử dụng.
-    true,   // Đồng thời auto-delete khi thỏa điều kiện của auto-delete.
+    "",     // Let RabbitMQ auto-generate a name.
+    false,  // Not durable.
+    true,   // Only the declaring connection may use it.
+    true,   // Also auto-delete when auto-delete conditions are met.
     null
 ).getQueue();
 ```
 
-Tên trả về có dạng `amq.gen-...`, tùy broker. Đừng đoán tên hoặc tự ghi cứng chuỗi giả định.
+The returned name looks like `amq.gen-...`, depending on the broker. Do not guess or hardcode an assumed string.
 
-| Thuộc tính | Giá trị khuyến nghị cho queue tạm | Ý nghĩa |
+| Attribute | Recommended Value for Temporary Queue | Meaning |
 | --- | --- | --- |
-| `queueName` | `""` khi khai báo để broker tự sinh | Tránh trùng tên, giảm race condition khi reconnect |
-| `durable` | `false` | Queue gắn với connection, không có lý do yêu cầu sống qua restart |
-| `exclusive` | `true` | Chỉ declaring connection được consume/quản lý queue; mất connection thì xóa |
-| `autoDelete` | Thường `true` | Cũng yêu cầu xóa khi consumer cuối cùng rời đi sau khi queue từng có consumer |
-| `arguments` | `null` hoặc các argument phù hợp | Cấu hình bổ sung, không thay exclusive ownership |
+| `queueName` | `""` on declare so broker generates it | Avoids name collisions, reduces race conditions on reconnect |
+| `durable` | `false` | Queue is tied to the connection; no reason to request surviving restarts |
+| `exclusive` | `true` | Only declaring connection may consume/manage queue; deleted on connection loss |
+| `autoDelete` | Usually `true` | Also requests deletion when last consumer leaves after queue had consumers |
+| `arguments` | `null` or suitable arguments | Extra config; does not override exclusive ownership |
 
-**`exclusive=true` không yêu cầu `autoDelete=true`**. Nếu `exclusive=true` và `autoDelete=false`, queue **vẫn bị xóa khi connection sở hữu mất**. Bật cả hai phổ biến với reply queue tạm vì muốn giải phóng queue khi không còn consumer, đồng thời chắc chắn giải phóng khi connection biến mất.
+**`exclusive=true` does not require `autoDelete=true`**. If `exclusive=true` and `autoDelete=false`, the queue **is still deleted when the owning connection drops**. Enabling both is common for temporary reply queues because you want the queue freed when no consumer remains, and also guaranteed freed if the connection drops.
 
-### Tên queue do broker tạo
+### Broker-Generated Queue Names
 
-Java client còn có dạng viết gọn:
+The Java client also has a shorthand form:
 
 ```java
 String queueName = channel.queueDeclare().getQueue();
 ```
 
-Lệnh này khai báo queue **không durable, exclusive, auto-delete, tên do broker tạo**. Đây là dạng thường thấy trong tutorial RPC với queue phản hồi riêng cho client.
+This declares a **non-durable, exclusive, auto-delete, server-named** queue. This form is commonly seen in RPC tutorials for a client's private reply queue.
 
-Khi khai báo queue qua `queueDeclare("", ...)`, queue name trong lời gọi là rỗng, nhưng **tên thật của queue sau khi tạo không rỗng**. Publisher/consumer nên dùng `queueName` trả về, hoặc binding tới exchange có tên để phía gửi không phải biết tên ngẫu nhiên.
+When declaring via `queueDeclare("", ...)`, the queue name passed in the call is empty, yet **the actual queue name after creation is non-empty**. Publishers/consumers should use the returned `queueName`, or bind to a named exchange so senders do not have to know random names.
 
-## 4. Vòng đời: điều gì làm queue biến mất?
+## 4. Lifecycle: What Makes the Queue Disappear?
 
-Hiểu vòng đời giúp xác định một message đã đi đâu khi ứng dụng reconnect hoặc broker restart.
+Understanding the lifecycle helps determine where a message went when an application reconnects or the broker restarts.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Declared: Connection A queue.declare(exclusive=true)
-    Declared --> Active: Bind và consume / publish
-    Active --> Declared: Consumer cancel nhưng connection còn (autoDelete=false)
-    Declared --> Deleted: Connection A đóng hoặc mất
-    Active --> Deleted: Connection A đóng hoặc mất
-    Active --> Deleted: Consumer cuối rời (nếu autoDelete=true, đã từng consume)
+    Declared --> Active: Bind and consume / publish
+    Active --> Declared: Consumer cancels but connection stays open (autoDelete=false)
+    Declared --> Deleted: Connection A closes or drops
+    Active --> Deleted: Connection A closes or drops
+    Active --> Deleted: Last consumer leaves (if autoDelete=true, previously consumed)
     Deleted --> [*]
 ```
 
-Sơ đồ mô tả queue exclusive với hai đường xóa khả dĩ. Nếu `autoDelete=true` và đã từng có consumer, hủy consumer cuối cùng cũng có thể xóa queue ngay khi connection còn sống. Nếu không bật auto-delete, hủy consumer **không đủ** để xóa exclusive queue.
+The diagram shows an exclusive queue with two possible deletion paths. If `autoDelete=true` and there has been at least one consumer, cancelling the last consumer can also delete the queue while the connection remains open. Without auto-delete, cancelling consumers **is not enough** to delete an exclusive queue.
 
-| Sự kiện | `exclusive=true, autoDelete=false` | `exclusive=true, autoDelete=true` |
+| Event | `exclusive=true, autoDelete=false` | `exclusive=true, autoDelete=true` |
 | --- | --- | --- |
-| Đóng channel đã khai báo; connection vẫn còn | Queue **còn** | Queue có thể còn nếu chưa kích hoạt điều kiện auto-delete |
-| Đóng một consumer nhưng vẫn có consumer khác | Queue **còn** | Queue **còn** khi vẫn có consumer |
-| Hủy consumer cuối sau khi queue từng có consumer | Queue **còn** | Queue **bị xóa** |
-| Queue chưa từng có consumer | Queue **còn** nếu connection còn | Auto-delete chưa kích hoạt do chưa từng consume |
-| Đóng sạch connection sở hữu | Queue **bị xóa** | Queue **bị xóa** |
-| Mất TCP/heartbeat, broker phát hiện connection đã chết | Queue **bị xóa** | Queue **bị xóa** |
-| Broker/node restart | Queue **không sống qua restart** | Queue **không sống qua restart** |
+| Close declaring channel; connection stays open | Queue **remains** | Queue may remain if auto-delete condition has not triggered |
+| Close one consumer while another remains | Queue **remains** | Queue **remains** while a consumer stays |
+| Cancel last consumer after queue had consumers | Queue **remains** | Queue **is deleted** |
+| Queue never had a consumer | Queue **remains** while connection stays open | Auto-delete has not triggered because it never had a consumer |
+| Cleanly close owning connection | Queue **is deleted** | Queue **is deleted** |
+| TCP/heartbeat loss; broker detects dead connection | Queue **is deleted** | Queue **is deleted** |
+| Broker/node restart | Queue **does not survive restart** | Queue **does not survive restart** |
 
-### Đóng channel không giống đóng connection
+### Closing a Channel Is Not Closing a Connection
 
-Một lỗi thường gặp là tạo queue qua channel ngắn hạn, rồi cho rằng queue chỉ sống đến khi channel đó đóng. Sự thực queue thuộc về **connection**, nên vẫn có thể tồn tại sau khi channel khai báo đã đóng.
+A common mistake is creating a queue over a short-lived channel and assuming the queue only lives until that channel closes. In reality, the queue belongs to the **connection**, so it can continue existing after the declaring channel closes.
 
-Điều này không có nghĩa một consumer trên channel đã đóng vẫn hoạt động. **Consumer subscription gắn với channel**, nên đóng channel sẽ hủy consumer trên channel đó. Queue có biến mất vì việc này hay không còn phụ thuộc cờ `autoDelete` và số consumer còn lại.
+This does not mean a consumer on a closed channel keeps working. **Consumer subscriptions are bound to a channel**, so closing the channel cancels consumers on that channel. Whether the queue disappears because of this depends on the `autoDelete` flag and any remaining consumers.
 
-### Dọn dẹp khi connection mất có thể không tức thời
+### Cleanup on Connection Loss May Not Be Immediate
 
-Một lần đứt mạng không phải lúc nào broker cũng phát hiện ngay. RabbitMQ có thể cần TCP close, heartbeat timeout hoặc cơ chế khác để nhận biết connection đã chết. Trong khoảng thời gian đó, exclusive queue còn tồn tại và vẫn thuộc connection cũ.
+A network outage is not always detected immediately by the broker. RabbitMQ may require a TCP close, heartbeat timeout, or other mechanism to realize a connection is dead. During that window, the exclusive queue still exists and still belongs to the old connection.
 
-Nếu client reconnect và cố tạo **exclusive queue có tên cố định** trước khi broker dọn queue của connection cũ, broker có thể báo `RESOURCE_LOCKED` hoặc lỗi khai báo. Đây là **race condition**, không nhất thiết do sai user.
+If the client reconnects and tries to create an **exclusive queue with a fixed name** before the broker cleans up the old connection's queue, the broker can report `RESOURCE_LOCKED` or a declaration error. This is a **race condition**, not necessarily an incorrect user credential.
 
-Vì vậy RabbitMQ khuyến nghị dùng **tên do broker sinh** cho exclusive queue trong Java client. Khi cần thực hiện recovery, hãy thiết kế sao cho queue cũ biến mất, queue mới có thể được tạo lại và các binding/consumer được khôi phục phù hợp.
+For this reason, RabbitMQ recommends **broker-generated names** for exclusive queues in the Java client. During recovery, design so that the old queue disappears, a new queue is created, and bindings/consumers are restored properly.
 
-## 5. Phân biệt `exclusive`, `autoDelete` và `durable`
+## 5. Distinguishing `exclusive`, `autoDelete`, and `durable`
 
-Các cờ có tên gần giống nhưng quyết định những chuyện rất khác nhau.
+These flags have similar-sounding roles in configuration yet govern very different behaviors.
 
-| Thuộc tính | Câu hỏi nó trả lời | Điều kiện chính |
+| Attribute | Question It Answers | Key Condition |
 | --- | --- | --- |
-| `exclusive` | **Connection nào** được sử dụng queue, và mất connection có xóa queue không? | Chỉ declaring connection được thao tác; connection mất → queue bị xóa |
-| `autoDelete` | Queue có tự xóa khi **consumer cuối cùng** rời đi không? | Phải đã từng có ít nhất một consumer |
-| `durable` | Định nghĩa queue có sống qua broker restart không? | Độ bền topology; không bảo đảm mọi message bền |
-| `x-expires` / queue TTL | Queue không được dùng trong một thời gian có hết hạn không? | Hết khoảng thời gian không sử dụng theo cơ chế broker |
-| `exclusive consumer` (\`basic.consume(..., exclusive=true)\`) | Một consumer có chiếm độc quyền quyền **consume** không? | Ràng buộc ở cấp subscription, không phải cờ exclusive của queue |
+| `exclusive` | **Which connection** may use the queue, and does losing the connection delete the queue? | Only the declaring connection may operate on it; connection loss → queue deleted |
+| `autoDelete` | Does the queue delete itself when the **last consumer** leaves? | Must have had at least one consumer previously |
+| `durable` | Does the queue definition survive broker restarts? | Topology durability; does not guarantee all messages are durable |
+| `x-expires` / queue TTL | Does an unused queue expire after a period of time? | Unused duration expires per broker rules |
+| `exclusive consumer` (`basic.consume(..., exclusive=true)`) | Does one consumer hold exclusive **consume** rights? | Subscription-level constraint, not the queue's exclusive flag |
 
-### Exclusive queue và exclusive consumer là hai khái niệm khác nhau
+### Exclusive Queue vs. Exclusive Consumer Are Two Different Concepts
 
-- **Exclusive queue (`queueDeclare(..., exclusive=true, ...)`):** quyền sở hữu gắn với **connection khai báo queue**. Queue bị xóa khi connection đó mất.
-- **Exclusive consumer (`basicConsume(..., exclusive=true, ...)`):** broker hạn chế queue chỉ có một consumer theo ngữ nghĩa subscription; queue **không tự trở thành exclusive queue** và vòng đời queue không tự gắn với connection tạo consumer.
+- **Exclusive queue (`queueDeclare(..., exclusive=true, ...)`):** ownership is tied to the **connection that declared the queue**. The queue is deleted when that connection drops.
+- **Exclusive consumer (`basicConsume(..., exclusive=true, ...)`):** the broker restricts the queue to a single consumer per subscription semantics; the queue **does not become an exclusive queue** and its lifecycle is not tied to the consumer's connection.
 
-Có thể có **một consumer exclusive trên một queue durable, non-exclusive**, để chỉ một consumer nhận trong một thời điểm; queue vẫn có thể tồn tại lâu dài. Ngược lại, một **exclusive queue** có thể có hơn một consumer trên cùng connection nếu không yêu cầu subscription exclusive.
+You can have an **exclusive consumer on a durable, non-exclusive queue**, so only one consumer receives at a time while the queue remains long-lived. Conversely, an **exclusive queue** can have more than one consumer on the same connection unless an exclusive subscription is also requested.
 
-Để tránh lẫn lộn, trong Java hãy xem cờ `exclusive` nằm ở **`queueDeclare`** hay **`basicConsume`**.
+To avoid confusion in Java, check whether the `exclusive` flag is passed to **`queueDeclare`** or **`basicConsume`**.
 
-### `durable=true` không làm exclusive queue sống lâu hơn connection
+### `durable=true` Does Not Make an Exclusive Queue Outlive Its Connection
 
-Đặt đồng thời `exclusive=true` và `durable=true` là tổ hợp không hợp lý. Exclusive queue không thể tồn tại sau khi declaring connection mất; trong trường hợp broker restart, connection cũ cũng mất. RabbitMQ xem exclusive queue là **transient classic queue**; không nên thiết kế dữ liệu cần giữ lại lâu dài trên queue này.
+Setting both `exclusive=true` and `durable=true` is a contradictory combination. An exclusive queue cannot survive after the declaring connection drops; during a broker restart, the old connection is also lost. RabbitMQ treats exclusive queues as **transient classic queues**; do not design long-lived required data on this queue type.
 
-Nếu ứng dụng cần **công việc chưa xử lý vẫn còn sau restart, failover hoặc redeploy**, hãy dùng queue **durable, non-exclusive** và gửi message persistent với publisher confirms, consumer acknowledgements, chiến lược retry/DLQ phù hợp.
+If the application needs **unprocessed work to survive restarts, failovers, or redeploys**, use a **durable, non-exclusive** queue and send persistent messages with publisher confirms, consumer acknowledgements, and an appropriate retry/DLQ strategy.
 
-### `autoDelete=false` cũng không cứu exclusive queue sau disconnect
+### `autoDelete=false` Also Does Not Save an Exclusive Queue After Disconnect
 
-Một queue có thể được khai báo:
+A queue might be declared as:
 
 ```java
 channel.queueDeclare("temp.fixed.name", false, true, false, null);
 ```
 
-Queue này sẽ không tự xóa chỉ vì consumer cuối cùng rời đi, nhưng **vẫn bị xóa khi connection sở hữu đóng hoặc chết**. Đừng dùng `autoDelete=false` như một biện pháp thay thế durability.
+This queue will not delete itself solely because its last consumer left, yet **it is still deleted when its owning connection closes or dies**. Do not use `autoDelete=false` as a substitute for durability.
 
-## 6. Cùng connection và khác connection: quyền truy cập thực tế
+## 6. Same Connection vs. Different Connection: Practical Access Rights
 
-| Thao tác | Channel khác trên **connection sở hữu** | Channel của **connection khác** |
+| Operation | Another Channel on **Owning Connection** | Channel on **Another Connection** |
 | --- | --- | --- |
-| `queueDeclarePassive(queueName)` | Được nếu queue còn | Thường lỗi `RESOURCE_LOCKED` |
-| `basicConsume(queueName, ...)` | Được | Lỗi `RESOURCE_LOCKED` |
-| `basicGet(queueName, ...)` | Được | Lỗi `RESOURCE_LOCKED` |
-| `queuePurge` hoặc `queueDelete` | Được, nếu đủ quyền | Lỗi `RESOURCE_LOCKED` |
-| Bind/unbind dùng queue làm đích | Được khi đủ quyền và đúng topology | Không được thao tác queue thuộc connection khác |
-| `basicPublish(exchange, routingKey, ...)` để broker route tới queue | Có thể | **Có thể**, nếu exchange/binding và quyền publish cho phép |
+| `queueDeclarePassive(queueName)` | Allowed if queue exists | Usually errors with `RESOURCE_LOCKED` |
+| `basicConsume(queueName, ...)` | Allowed | Errors with `RESOURCE_LOCKED` |
+| `basicGet(queueName, ...)` | Allowed | Errors with `RESOURCE_LOCKED` |
+| `queuePurge` or `queueDelete` | Allowed, with sufficient permissions | Errors with `RESOURCE_LOCKED` |
+| Bind/unbind targeting the queue | Allowed with permissions and valid topology | Cannot operate on another connection's queue |
+| `basicPublish(exchange, routingKey, ...)` for broker routing | Allowed | **Allowed**, if exchange/binding and publish permissions allow |
 
-Phân biệt **publish qua exchange** với **thao tác trực tiếp lên queue**. Khi publisher ở connection B gửi tới default exchange `""` với routing key bằng tên exclusive queue do connection A tạo, broker có thể đưa message vào queue của A. Publisher **không được** consume hay purge queue chỉ vì biết tên của nó.
+Distinguish **publishing through an exchange** from **operating directly on a queue**. When a publisher on connection B sends to the default exchange `""` with a routing key matching the name of an exclusive queue created by connection A, the broker can route the message into A's queue. The publisher **cannot** consume or purge the queue merely by knowing its name.
 
-Vì vậy exclusive queue **không phải cơ chế phân quyền publish**. Cần áp dụng vhost isolation, RabbitMQ permissions, TLS, authentication và kiểm tra ngữ cảnh nghiệp vụ. Nếu muốn publisher không phụ thuộc tên queue tạm, hãy bind queue vào một exchange có tên với routing key ổn định.
+Therefore, exclusive queues are **not a publish authorization mechanism**. You still need vhost isolation, RabbitMQ permissions, TLS, authentication, and business context validation. If you want publishers decoupled from temporary queue names, bind the queue to a named exchange with a stable routing key.
 
-### Lỗi khi connection khác truy cập queue
+### Error When Another Connection Accesses the Queue
 
-RabbitMQ thường trả:
+RabbitMQ typically returns:
 
 ```text
 RESOURCE_LOCKED (405)
 cannot obtain exclusive access to locked queue
 ```
 
-Đây là **channel-level exception**. Channel gây lỗi sẽ bị đóng; connection khác hoặc channel khác vẫn có thể hoạt động. Java client có thể nhận lỗi dưới dạng `IOException` chứa shutdown signal; không tiếp tục sử dụng channel đã bị broker đóng.
+This is a **channel-level exception**. The offending channel is closed; other connections or other channels can continue operating. The Java client may receive the error as an `IOException` wrapping a shutdown signal; do not continue using a channel closed by the broker.
 
-Sau khi owner connection chết và queue được dọn, connection B kiểm tra `queueDeclarePassive(queueName)` có thể gặp `NOT_FOUND (404)` thay vì `RESOURCE_LOCKED`, vì queue **không còn tồn tại**. Hai lỗi biểu thị hai trạng thái khác nhau.
+After the owner connection dies and the queue is cleaned up, connection B calling `queueDeclarePassive(queueName)` may encounter `NOT_FOUND (404)` instead of `RESOURCE_LOCKED`, because the queue **no longer exists**. The two errors represent two distinct states.
 
-## 7. Ví dụ Java client: tự kiểm chứng connection sở hữu
+## 7. Java Client Example: Verifying Connection Ownership Yourself
 
-Lab dưới đây dùng RabbitMQ Java client (`com.rabbitmq:amqp-client`), giả định broker AMQP chạy ở `localhost:5672`, tài khoản có quyền cấu hình và publish/consume thích hợp trong cùng vhost.
+The lab below uses RabbitMQ Java client (`com.rabbitmq:amqp-client`), assuming an AMQP broker runs on `localhost:5672` and the account has configure and publish/consume permissions in the same vhost.
 
-Mục đích:
+Goals:
 
-1. Tạo **hai connection**: A là owner và B là publisher/observer.
-2. Tạo queue exclusive qua channel 1 của A.
-3. **Đóng channel khai báo** nhưng giữ connection A sống.
-4. Từ B publish message qua **default exchange** vào queue của A.
-5. Channel 2 của A đọc message; chứng minh queue thuộc **connection**, không thuộc một channel.
-6. B cố passive-declare queue và nhận `RESOURCE_LOCKED`.
-7. Đóng A, chờ broker dọn queue; B không còn thấy queue.
+1. Create **two connections**: A as owner and B as publisher/observer.
+2. Create an exclusive queue through channel 1 of A.
+3. **Close the declaring channel** while keeping connection A alive.
+4. From B, publish a message through the **default exchange** to A's queue.
+5. Channel 2 of A reads the message, proving the queue belongs to the **connection**, not a single channel.
+6. B attempts to passive-declare the queue and receives `RESOURCE_LOCKED`.
+7. Close A, wait for broker cleanup; B no longer sees the queue.
 
-### 7.1. Mã hoàn chỉnh
+### 7.1. Complete Code
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -244,33 +244,33 @@ public class ExclusiveQueueOwnershipDemo {
     public static void main(String[] args) throws Exception {
         ConnectionFactory factory = new ConnectionFactory();
         factory.setHost("localhost");
-        // Nếu không dùng lab guest/guest trên localhost, cấu hình
-        // username, password và virtual host thích hợp.
+        // If not using local guest/guest lab, configure
+        // appropriate username, password, and virtual host.
 
         try (Connection owner = factory.newConnection("owner-A");
              Connection outsider = factory.newConnection("other-B")) {
 
             String queueName;
 
-            // Queue do connection A sở hữu.
+            // Queue owned by connection A.
             try (Channel declare = owner.createChannel()) {
                 queueName = declare.queueDeclare(
-                        "",     // Tên do server sinh.
-                        false,  // Không durable.
+                        "",     // Server-generated name.
+                        false,  // Non-durable.
                         true,   // Exclusive.
-                        false,  // Tắt autoDelete để phân biệt việc đóng channel.
+                        false,  // Disable autoDelete to distinguish channel close.
                         null
                 ).getQueue();
 
                 System.out.println("Created exclusive queue: " + queueName);
             }
 
-            // Channel khai báo đã đóng, nhưng owner connection vẫn mở.
+            // Declaring channel closed, yet owner connection remains open.
             try (Channel receiver = owner.createChannel();
                  Channel publisher = outsider.createChannel()) {
 
-                // Connection B được publish qua exchange;
-                // B không trực tiếp consume hoặc quản lý queue.
+                // Connection B can publish via an exchange;
+                // B cannot directly consume or manage the queue.
                 publisher.confirmSelect();
                 publisher.basicPublish(
                         "", queueName,
@@ -289,7 +289,7 @@ public class ExclusiveQueueOwnershipDemo {
                         delivery.getEnvelope().getDeliveryTag(), false);
             }
 
-            // Tạo channel mới trên connection B để thử thao tác bị cấm.
+            // Open a new channel on connection B to test forbidden operations.
             Channel forbidden = outsider.createChannel();
             try {
                 forbidden.queueDeclarePassive(queueName);
@@ -299,14 +299,14 @@ public class ExclusiveQueueOwnershipDemo {
                 System.out.println(
                         "Expected RESOURCE_LOCKED (405): "
                         + expected.getMessage());
-                // Channel forbidden đã bị broker đóng khi xảy ra lỗi.
+                // Channel forbidden was closed by broker upon error.
             }
 
-            // Đóng declaring connection A: queue exclusive bị xóa.
+            // Close declaring connection A: exclusive queue is deleted.
             owner.close();
 
-            // Trong lab local, broker thường xử lý close có kiểm soát ngay.
-            // Nếu hệ thống có độ trễ, có thể đợi/xem trạng thái broker.
+            // In a local lab, broker usually processes clean close promptly.
+            // If system has delay, wait/inspect broker state.
             Channel afterClose = outsider.createChannel();
             try {
                 afterClose.queueDeclarePassive(queueName);
@@ -321,7 +321,7 @@ public class ExclusiveQueueOwnershipDemo {
 }
 ```
 
-**Kết quả kỳ vọng** (tên queue và chi tiết exception tùy môi trường):
+**Expected output** (queue name and exception details depend on environment):
 
 ```text
 Created exclusive queue: amq.gen-...
@@ -330,17 +330,17 @@ Expected RESOURCE_LOCKED (405): ...
 Expected NOT_FOUND (404): ...
 ```
 
-Giải thích:
+Explanation:
 
-- `declare.queueDeclare("", false, true, false, null)` tạo queue classic, non-durable, exclusive; `autoDelete=false` nhằm chứng minh **đóng channel khai báo chưa đủ để xóa queue**.
-- `publisher.basicPublish("", queueName, ...)` xuất phát từ connection B nhưng gửi qua exchange mặc định. Điều này **không vi phạm exclusive ownership** vì connection B không consume hoặc quản lý queue.
-- `receiver.basicGet(queueName, false)` chạy trên channel khác nhưng vẫn thuộc connection A. Việc đọc thành công xác nhận queue thuộc **connection**.
-- `forbidden.queueDeclarePassive(queueName)` từ connection B bị từ chối bằng `RESOURCE_LOCKED`. Broker đóng channel vi phạm; ta tạo channel mới cho bước tiếp theo.
-- `owner.close()` là **đóng connection một cách chủ động**, nên queue bị xóa. Sau đó passive declare từ connection B có thể trả `NOT_FOUND` vì queue đã biến mất.
+- `declare.queueDeclare("", false, true, false, null)` creates a classic, non-durable, exclusive queue; `autoDelete=false` demonstrates that **closing the declaring channel is not enough to delete the queue**.
+- `publisher.basicPublish("", queueName, ...)` originates from connection B but sends via the default exchange. This **does not violate exclusive ownership** because B is not consuming or managing the queue.
+- `receiver.basicGet(queueName, false)` runs on a different channel yet still belongs to connection A. Reading successfully confirms the queue belongs to the **connection**.
+- `forbidden.queueDeclarePassive(queueName)` from connection B is rejected with `RESOURCE_LOCKED`. The broker closes the offending channel; we open a new channel for the next step.
+- `owner.close()` is a **clean connection close**, so the queue is deleted. Afterward, passive declare from connection B returns `NOT_FOUND` because the queue has disappeared.
 
-**Điểm giới hạn của lab:** Ở hệ thống phân tán, xử lý đóng connection và xóa queue có thể có độ trễ. Khi dùng mất mạng đột ngột thay vì `close()`, cần chờ broker phát hiện heartbeat timeout trước khi kết luận queue còn hay mất.
+**Lab limitation:** In distributed systems, processing connection close and deleting queues can have latency. When simulating abrupt network loss instead of `close()`, wait for the broker to detect the heartbeat timeout before concluding whether the queue remains or is gone.
 
-### 7.2. Sơ đồ vòng đời thực hành
+### 7.2. Practical Lifecycle Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -349,38 +349,38 @@ sequenceDiagram
     participant R as RabbitMQ
     A->>R: Channel 1: queue.declare("", exclusive=true)
     R-->>A: queueName = amq.gen-123
-    A->>R: Đóng Channel 1
-    Note over A,R: Queue vẫn còn: connection A vẫn mở
+    A->>R: Close Channel 1
+    Note over A,R: Queue remains: connection A still open
     B->>R: basic.publish("", "amq.gen-123")
-    R-->>A: Message chờ trên queue
+    R-->>A: Message waits in queue
     A->>R: Channel 2: basic.get("amq.gen-123")
     R-->>A: Delivery
     A->>R: basic.ack
     B->>R: queue.declare-passive("amq.gen-123")
-    R-->>B: RESOURCE_LOCKED (đóng channel)
+    R-->>B: RESOURCE_LOCKED (closes channel)
     A->>R: Connection.Close
-    R->>R: Xóa exclusive queue
-    B->>R: Channel mới: queue.declare-passive
+    R->>R: Delete exclusive queue
+    B->>R: New channel: queue.declare-passive
     R-->>B: NOT_FOUND
 ```
 
-## 8. Java RPC: exclusive reply queue cho từng requester
+## 8. Java RPC: Exclusive Reply Queue per Requester
 
-Một ứng dụng cần query thông tin từ service khác có thể dùng **request/reply** qua RabbitMQ. Mỗi requester tạo một reply queue tạm:
+An application needing to query data from another service can use **request/reply** over RabbitMQ. Each requester creates a temporary reply queue:
 
 ```java
 String replyQueue = channel.queueDeclare().getQueue();
-// Queue không durable, exclusive=true, autoDelete=true.
+// Non-durable, exclusive=true, autoDelete=true queue.
 ```
 
-Sau đó requester:
+Then the requester:
 
-1. Đăng ký `basicConsume(replyQueue, ...)` **trên channel thuộc connection sở hữu**.
-2. Publish request tới queue/exchange xử lý của responder.
-3. Đặt `replyTo=replyQueue` và `correlationId` duy nhất cho request.
-4. Responder đọc request, thực hiện nghiệp vụ, rồi publish response tới **exchange `""`**, routing key bằng `replyTo`.
-5. Requester đọc response, so khớp `correlationId` và ack khi phù hợp.
-6. Khi owner connection kết thúc, reply queue bị dọn tự động.
+1. Registers `basicConsume(replyQueue, ...)` **on a channel belonging to the owning connection**.
+2. Publishes the request to the responder's processing queue/exchange.
+3. Sets `replyTo=replyQueue` and a unique `correlationId` for the request.
+4. The responder reads the request, executes business logic, then publishes the response to **exchange `""`** with routing key equal to `replyTo`.
+5. The requester reads the response, matches `correlationId`, and acks as appropriate.
+6. When the owning connection ends, the reply queue is cleaned up automatically.
 
 ```mermaid
 sequenceDiagram
@@ -396,10 +396,10 @@ sequenceDiagram
     R->>A: Deliver response
     A->>R: Ack response
     A->>R: Close connection
-    R->>R: Xóa amq.gen-X
+    R->>R: Delete amq.gen-X
 ```
 
-Một phần mã requester:
+Requester snippet:
 
 ```java
 String replyQueue = channel.queueDeclare().getQueue();
@@ -407,7 +407,7 @@ String correlationId = java.util.UUID.randomUUID().toString();
 
 channel.basicConsume(
         replyQueue,
-        false,  // Manual ack ở reply queue thật.
+        false,  // Manual ack on real reply queue.
         (consumerTag, delivery) -> {
             String receivedId =
                     delivery.getProperties().getCorrelationId();
@@ -434,24 +434,24 @@ channel.basicPublish(
         "ORDER-1001".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 ```
 
-Đây là **mảnh mã minh họa**, giả định channel, connection và request queue đã được chuẩn bị. Trong ứng dụng thật, phải có timeout, xử lý response trùng/đến muộn, publisher confirms/returns, kiểm tra lỗi và vòng đời consumer.
+This is an **illustrative snippet** assuming the channel, connection, and request queue are already prepared. In a real application, add timeouts, duplicate/late response handling, publisher confirms/returns, error checking, and consumer lifecycle management.
 
-**Vì sao responder thuộc connection B vẫn gửi được response?** Responder **publish qua exchange**, không gọi `basicConsume` hay `queuePurge` đối với exclusive reply queue của requester. Queue vẫn được RabbitMQ định tuyến tới khi tồn tại và user được phép publish.
+**Why can the responder on connection B still send the response?** The responder **publishes via an exchange**, rather than calling `basicConsume` or `queuePurge` on the requester's exclusive reply queue. RabbitMQ still routes to the queue while it exists and the user is permitted to publish.
 
-### Giới hạn độ tin cậy của exclusive reply queue
+### Reliability Limits of Exclusive Reply Queues
 
-- Reply queue là **tạm thời**; nếu requester mất connection, queue sẽ bị xóa và response chưa đọc cũng mất.
-- Responder có thể đã xử lý request dù requester timeout; timeout **không chứng minh** nghiệp vụ chưa chạy.
-- Responder publish sau khi reply queue biến mất có thể tạo **unroutable response**. Khi cần quan sát, dùng `mandatory=true` và returns, thêm publisher confirms.
-- Nếu kết quả cần lưu và truy xuất sau reconnect, dùng **reply queue bền vững**, một **event kết quả** hoặc cơ chế lưu trạng thái nghiệp vụ. Exclusive reply queue không phù hợp làm kho kết quả bền.
+- The reply queue is **temporary**; if the requester loses its connection, the queue is deleted and unread responses are lost too.
+- The responder may have processed the request even if the requester timed out; a timeout **does not prove** business logic never ran.
+- A responder publishing after the reply queue disappears can produce an **unroutable response**. When observability is required, use `mandatory=true` with returns, plus publisher confirms.
+- If results must be stored and retrieved after reconnect, use a **durable reply queue**, a **result event**, or business state persistence. Exclusive reply queues are unsuitable as durable result stores.
 
-RabbitMQ còn hỗ trợ **Direct Reply-to**, một phương án request/reply tối ưu không tạo reply queue thật. Đây là lựa chọn khác, có ngữ nghĩa phản hồi at-most-once và hạn chế riêng; **không nhầm** Direct Reply-to với một exclusive queue đã khai báo.
+RabbitMQ also supports **Direct Reply-to**, an optimized request/reply mechanism that avoids creating a real reply queue. That is a different option with at-most-once reply semantics and its own constraints; **do not confuse** Direct Reply-to with a declared exclusive queue.
 
-## 9. Spring AMQP: `AnonymousQueue` và connection sở hữu
+## 9. Spring AMQP: `AnonymousQueue` and Connection Ownership
 
-Trong Spring AMQP, `AnonymousQueue` là lựa chọn thông dụng cho queue tạm dành riêng cho một instance. Spring tạo tên duy nhất như `spring.gen-...`, và queue mặc định **non-durable, exclusive, auto-delete**.
+In Spring AMQP, `AnonymousQueue` is the standard choice for a temporary queue dedicated to a single instance. Spring generates a unique name like `spring.gen-...`, and the queue defaults to **non-durable, exclusive, auto-delete**.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 import org.springframework.amqp.core.AnonymousQueue;
@@ -484,7 +484,7 @@ public class TemporaryQueueConfiguration {
 }
 ```
 
-Consumer có thể nhận theo tên queue của bean:
+A consumer can listen by the bean's queue name:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -499,162 +499,162 @@ public class TemporaryConsumer {
 }
 ```
 
-Với Spring Boot có `spring-boot-starter-amqp`, một `RabbitAdmin` thích hợp sẽ khai báo exchange, queue và binding khi connection được thiết lập, theo cấu hình auto-declaration. Listener container sử dụng connection để nhận message từ queue của instance.
+In Spring Boot with `spring-boot-starter-amqp`, a suitable `RabbitAdmin` declares the exchange, queue, and binding once the connection is established, per auto-declaration configuration. The listener container uses the connection to receive messages from the instance's queue.
 
-### Vì sao Spring dùng tên tự sinh nhưng không hẳn là tên broker sinh?
+### Why Does Spring Generate Names That Differ from Broker-Generated Names?
 
-Có hai phương án cần phân biệt:
+Two approaches must be distinguished:
 
-| Phương án | Ai tạo tên queue? | Đặc điểm khi reconnect |
+| Approach | Who Generates the Queue Name? | Behavior on Reconnect |
 | --- | --- | --- |
-| Java client `queueDeclare("", ...)` | **RabbitMQ broker** | Có thể nhận một tên `amq.gen-...` mới sau recovery |
-| Spring `new AnonymousQueue()` | **Spring AMQP**, thường tên `spring.gen-...` | Framework giữ tên gắn với bean và khai báo lại khi phục hồi |
+| Java client `queueDeclare("", ...)` | **RabbitMQ broker** | May receive a new `amq.gen-...` name after recovery |
+| Spring `new AnonymousQueue()` | **Spring AMQP**, typically `spring.gen-...` | Framework retains the bean-bound name and redeclares it on recovery |
 
-Spring thường khuyến nghị `AnonymousQueue` vì tên đã có từ lúc khởi tạo bean, giúp wiring các listener/binding dễ hơn và khai báo lại phù hợp khi connection được phục hồi. Dù có cùng tên bean, queue mới sau reconnect **không chứa những message đã mất khi queue cũ bị xóa**.
+Spring usually recommends `AnonymousQueue` because the name exists at bean creation time, making wiring listeners/bindings easier and redeclaring cleanly when the connection recovers. Even with the same bean name, the new queue after reconnect **does not contain messages lost when the old queue was deleted**.
 
-### Tại sao shared connection quan trọng?
+### Why Shared Connections Matter
 
-Một `AnonymousQueue` exclusive được khai báo bởi connection X. Listener muốn consume phải dùng **connection X** đó; nếu ứng dụng dùng nhiều `ConnectionFactory` hoặc cấu hình tách connection cho admin và listener, có thể gặp `RESOURCE_LOCKED`.
+An exclusive `AnonymousQueue` is declared by connection X. Listeners intending to consume it must use **that same connection X**; if an application uses multiple `ConnectionFactory` instances or separates connections for admin and listeners, it can hit `RESOURCE_LOCKED`.
 
-Trong Spring AMQP, `CachingConnectionFactory` chế độ channel cache thông dụng cho phép nhiều channel dùng chung một connection. Hãy kiểm tra cấu hình thực tế, đặc biệt khi bật connection cache mode riêng, publisher connection tách biệt hoặc có nhiều listener containers. Nếu cần queue chung cho nhiều instance hoặc nhiều connection, **đừng đánh dấu queue exclusive**.
+In Spring AMQP, `CachingConnectionFactory` in its common channel cache mode allows multiple channels to share one connection. Verify your actual configuration, especially if you enable a separate connection cache mode, separate publisher connections, or multiple listener containers. If a queue must be shared across instances or connections, **do not mark the queue exclusive**.
 
-### Khi Spring tự khai báo lại
+### When Spring Automatically Redeclares
 
-Sau khi mất connection, `RabbitAdmin` có thể tái tạo queue/binding từ bean khi connection được khôi phục. Việc queue xuất hiện trở lại **không chứng minh queue cũ vẫn sống**. Nó có thể là một thực thể mới với cùng tên do Spring đặt, trống dữ liệu và có ownership mới.
+After a connection loss, `RabbitAdmin` can recreate the queue/binding from beans when the connection recovers. Seeing the queue reappear **does not prove the old queue survived**. It may be a brand-new entity with the same Spring-assigned name, empty of data and under new ownership.
 
-Java client cũng có **automatic connection/topology recovery**; việc phục hồi consumer và server-named queue phụ thuộc phiên bản và cấu hình. Tránh triển khai **hai cơ chế recovery trùng nhau** khiến cùng consumer/binding được tái khai báo cạnh tranh.
+The Java client also has **automatic connection/topology recovery**; consumer and server-named queue recovery depend on version and configuration. Avoid enabling **two overlapping recovery mechanisms** that cause competing redeclarations of the same consumers/bindings.
 
-## 10. Khi nào nên và không nên dùng exclusive queue?
+## 10. When Should and Shouldn't You Use an Exclusive Queue?
 
-| Nhu cầu | Nên dùng exclusive queue? | Lý do |
+| Need | Use Exclusive Queue? | Reason |
 | --- | --- | --- |
-| Reply queue tạm của một requester RPC | **Có**, nếu chấp nhận mất reply khi disconnect | Tự dọn theo connection, không tranh quyền consume |
-| Inbox tạm của một client đang online | **Có** | Dữ liệu chỉ có ý nghĩa khi phiên còn sống |
-| Subscriber theo từng instance muốn queue riêng | **Có thể**, nếu chấp nhận lifecycle tạm | Mỗi instance có queue tên riêng, bind vào exchange chung |
-| Queue công việc dùng chung giữa nhiều worker | **Không** | Các worker thường có connection khác nhau cần consume cùng queue |
-| Đơn hàng/thanh toán chưa xử lý phải tồn tại sau restart | **Không** | Cần durable, non-exclusive queue và cơ chế độ tin cậy |
-| Queue dự kiến xử lý bằng quorum queue | **Không** | Exclusive queue gắn với một connection/node, RabbitMQ dùng classic queue cho loại này |
-| Queue cố định được nhiều service dùng lâu dài | **Không** | Ownership gây `RESOURCE_LOCKED` và race khi reconnect |
-| Lưu kết quả cần truy vấn sau requester mất mạng | **Không** | Queue bị xóa cùng connection, dữ liệu không lưu lâu dài |
+| Temporary reply queue for one RPC requester | **Yes**, if losing replies on disconnect is acceptable | Self-cleans with connection; no consume contention |
+| Temporary inbox for an online client session | **Yes** | Data is only meaningful while the session lives |
+| Per-instance subscriber wanting its own queue | **Possibly**, if temporary lifecycle is acceptable | Each instance gets a uniquely named queue bound to a shared exchange |
+| Shared work queue across multiple workers | **No** | Workers typically have distinct connections needing to consume the same queue |
+| Unprocessed orders/payments that must survive restart | **No** | Needs durable, non-exclusive queue and reliability mechanisms |
+| Queue intended to run as a quorum queue | **No** | Exclusive queues tie to one connection/node; RabbitMQ uses classic queues for this |
+| Fixed queue used long-term by multiple services | **No** | Ownership causes `RESOURCE_LOCKED` and reconnect races |
+| Storing results queryable after requester goes offline | **No** | Queue is deleted with the connection; data is not persisted long-term |
 
-### So sánh thiết kế
+### Design Comparison
 
 ```mermaid
 flowchart TD
-    A{"Message/queue có cần tồn tại<br/>sau khi client disconnect?"}
-    A -->|"Có"| B["Durable, non-exclusive queue<br/>và message persistence"]
-    A -->|"Không"| C{"Có phải dữ liệu riêng<br/>cho một connection?"}
-    C -->|"Có"| D["Exclusive temporary queue<br/>tên tự sinh"]
-    C -->|"Không"| E["Non-exclusive queue;<br/>chọn TTL/auto-delete<br/>theo vòng đời consumer"]
-    B --> F["Publisher confirms,<br/>consumer acks,<br/>idempotency và monitoring"]
+    A{"Must message/queue survive<br/>after client disconnects?"}
+    A -->|"Yes"| B["Durable, non-exclusive queue<br/>and message persistence"]
+    A -->|"No"| C{"Is data private<br/>to a single connection?"}
+    C -->|"Yes"| D["Exclusive temporary queue<br/>auto-generated name"]
+    C -->|"No"| E["Non-exclusive queue;<br/>choose TTL/auto-delete<br/>per consumer lifecycle"]
+    B --> F["Publisher confirms,<br/>consumer acks,<br/>idempotency and monitoring"]
 ```
 
-Với nghiệp vụ Order Service → Billing Service, queue `billing.orders.q` thường phải sống lâu và được nhiều replica Billing Service xử lý, nên **durable, non-exclusive** phù hợp hơn. Với response tạm cho một request RPC, một exclusive queue riêng theo requester có thể phù hợp.
+For an Order Service → Billing Service workflow, `billing.orders.q` usually needs to live long-term and be processed by multiple Billing Service replicas, so **durable, non-exclusive** fits better. For temporary responses to a single RPC request, a per-requester exclusive queue can fit.
 
-## 11. Lỗi thường gặp, chẩn đoán và khôi phục
+## 11. Common Errors, Diagnosis, and Recovery
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `RESOURCE_LOCKED (405)` khi consume/passive-declare | Connection khác đang sở hữu exclusive queue | Xem connection khai báo; dùng đúng connection hoặc tạo queue riêng |
-| Lỗi `RESOURCE_LOCKED` khi reconnect vào queue tên cố định | Queue của connection cũ chưa được broker dọn xong | Dùng server-generated/unique name, recovery có delay và retry thích hợp |
-| `NOT_FOUND (404)` sau disconnect | Owner connection đã mất và queue bị xóa | Khai báo queue mới, cập nhật binding/consumer/replyTo |
-| Queue vẫn tồn tại sau khi đóng channel tạo queue | Connection sở hữu vẫn mở | Đây là hành vi đúng; đóng connection để chứng minh vòng đời |
-| Queue biến mất sau khi consumer cuối cancel | `autoDelete=true` và queue từng có consumer | Nếu muốn queue sống tới lúc connection mất, dùng `autoDelete=false` |
-| Publish response không có consumer nào nhận | Requester mất connection, reply queue đã bị xóa, hoặc routing sai | Kiểm tra return/confirm, timeout, late reply; không retry vô hạn |
-| Hai service muốn consume cùng queue nhưng service B lỗi | Queue exclusive thuộc connection A | Đổi sang non-exclusive shared queue nếu cần competing consumers |
-| Có queue mới sau reconnect nhưng message cũ mất | Queue tạm đã bị xóa, framework khai báo lại | Không dùng exclusive queue làm storage bền; dùng queue durable |
-| Cấu hình `exclusive=true` với `durable=true` | Các yêu cầu vòng đời mâu thuẫn | Dùng non-durable exclusive hoặc durable non-exclusive |
-| Tên queue server-generated bị thay sau recovery | Queue cũ mất; broker cấp tên mới | Dùng name được trả về mỗi lần, khôi phục binding/consumer |
-| Spring listener gặp `RESOURCE_LOCKED` | Admin và listener dùng hai connection khác nhau | Kiểm tra CachingConnectionFactory, admin/listener connection ownership |
-| Dùng exclusive queue để “bảo mật” đường gửi | Exclusive kiểm soát queue operations, không thay vhost ACL | Kiểm tra quyền publish, vhost, TLS và auth |
-| Cố dùng exclusive quorum queue | RabbitMQ không hỗ trợ mô hình đó | Chọn quorum queue non-exclusive cho dữ liệu cần nhân bản |
+| `RESOURCE_LOCKED (405)` on consume/passive-declare | Another connection owns the exclusive queue | Check declaring connection; use the right connection or create a separate queue |
+| `RESOURCE_LOCKED` reconnecting to a fixed-name queue | Old connection's queue not yet cleaned up by broker | Use server-generated/unique names, recovery delay, and appropriate retries |
+| `NOT_FOUND (404)` after disconnect | Owner connection dropped and queue was deleted | Declare a new queue, update bindings/consumers/`replyTo` |
+| Queue persists after closing declaring channel | Owning connection is still open | Expected behavior; close the connection to verify lifecycle |
+| Queue disappears after last consumer cancels | `autoDelete=true` and queue previously had a consumer | If queue should live until connection loss, use `autoDelete=false` |
+| Response published yet no consumer receives it | Requester disconnected, reply queue deleted, or bad routing | Inspect returns/confirms, timeouts, late replies; avoid infinite retries |
+| Two services want to consume the same queue, service B fails | Exclusive queue belongs to connection A | Switch to non-exclusive shared queue for competing consumers |
+| Queue reappears after reconnect but old messages are gone | Temporary queue was deleted; framework redeclared it | Do not use exclusive queues as durable storage; use durable queues |
+| Configured `exclusive=true` with `durable=true` | Conflicting lifecycle requirements | Use non-durable exclusive or durable non-exclusive |
+| Server-generated queue name changed after recovery | Old queue lost; broker assigned a new name | Use the newly returned name each time; restore bindings/consumers |
+| Spring listener hits `RESOURCE_LOCKED` | Admin and listener use two different connections | Check `CachingConnectionFactory` and admin/listener connection ownership |
+| Using exclusive queue to "secure" publishing | Exclusive controls queue operations, not vhost ACLs | Configure publish permissions, vhost, TLS, and auth |
+| Trying to use an exclusive quorum queue | RabbitMQ does not support that model | Choose non-exclusive quorum queue for replicated data |
 
-### Theo dõi trạng thái trong RabbitMQ
+### Monitoring State in RabbitMQ
 
-Quản trị viên có thể dùng:
+Administrators can run:
 
 ```bash
 rabbitmqctl list_queues -p / name durable auto_delete exclusive consumers messages_ready
 rabbitmqctl list_connections name user vhost channels state
 ```
 
-Trong Docker Compose với service `rabbitmq`, thêm tiền tố `docker compose exec rabbitmq` trước các lệnh `rabbitmqctl`.
+In Docker Compose with a service named `rabbitmq`, prefix `rabbitmqctl` commands with `docker compose exec rabbitmq`.
 
-Trong Management UI, chọn **Queues and Streams** để xem tên queue, loại queue, các cờ, số consumer và message. Khi thực hiện lab, quan sát queue do broker tạo **xuất hiện lúc owner connection đang mở** và **biến mất sau khi owner đóng**.
+In the Management UI, open **Queues and Streams** to view queue names, types, flags, consumer counts, and messages. During the lab, watch the broker-generated queue **appear while the owner connection is open** and **disappear after the owner closes**.
 
-Từng phiên bản RabbitMQ có thể hiển thị tập trường khác nhau trên CLI; nếu lệnh `list_queues` báo cột không hỗ trợ, xem help của lệnh và giao diện Management phù hợp. Khi điều tra lỗi `RESOURCE_LOCKED`, log broker và exception trên channel cho biết chính xác lúc truy cập bị từ chối.
+Different RabbitMQ versions may support different CLI columns; if `list_queues` reports an unsupported column, inspect the command help and Management UI accordingly. When troubleshooting `RESOURCE_LOCKED`, broker logs and channel exceptions show the exact point where access was denied.
 
-### Phân biệt các lỗi AMQP
+### Distinguishing AMQP Errors
 
-- **`RESOURCE_LOCKED (405)`**: queue tồn tại nhưng bị connection khác sở hữu độc quyền.
-- **`NOT_FOUND (404)`**: queue đã biến mất hoặc chưa được tạo trong vhost hiện tại.
-- **`PRECONDITION_FAILED (406)`**: khai báo lại queue đã có nhưng các thuộc tính (ví dụ exclusive, durable, auto-delete) không tương thích.
+- **`RESOURCE_LOCKED (405)`**: the queue exists but is exclusively owned by another connection.
+- **`NOT_FOUND (404)`**: the queue has disappeared or has not been created in the current vhost.
+- **`PRECONDITION_FAILED (406)`**: redeclaring an existing queue with incompatible attributes (e.g., exclusive, durable, auto-delete).
 
-Cả ba thường là **channel-level exceptions**. Sau lỗi, không tiếp tục dùng channel đã bị đóng; cần kiểm tra nguyên nhân trước khi tạo channel mới và thực hiện lại thao tác.
+All three are typically **channel-level exceptions**. After an error, stop using the closed channel; investigate the cause before opening a new channel and retrying.
 
-## 12. Kết nối với cơ chế độ tin cậy và vận hành
+## 12. Connecting to Reliability and Operations
 
-Exclusive queue mang lại vòng đời tự dọn gọn gàng, nhưng có những giới hạn cố ý:
+Exclusive queues offer tidy automatic cleanup, but have intentional limits:
 
-**Publisher confirms:** B cho biết broker đã chấp nhận publish theo ngữ nghĩa confirm, nhưng không chứng minh requester A vẫn đang kết nối hay đã đọc response. Nếu queue tạm biến mất, cần kiểm tra unroutable returns và tình trạng nghiệp vụ.
+**Publisher confirms:** tells B the broker accepted the publish under confirm semantics, yet does not prove requester A is still connected or read the response. If the temporary queue disappeared, monitor unroutable returns and business status.
 
-**Consumer acknowledgements:** A có thể ack sau khi đọc; ack không cứu được message nếu connection A mất và exclusive queue bị xóa. Dữ liệu cần xử lý bền vững phải nằm trên queue khác.
+**Consumer acknowledgements:** A can ack after reading; acks cannot save messages if connection A drops and the exclusive queue is deleted. Data needing durable processing must live on another queue.
 
-**Retry và dead-letter:** Không dùng exclusive reply queue làm kho retry/DLQ cần phục hồi. Chọn durable, non-exclusive queues có policy phù hợp; tránh requeue vô hạn khi requester đã biến mất.
+**Retry and dead-lettering:** do not use exclusive reply queues as recoverable retry/DLQ storage. Choose durable, non-exclusive queues with appropriate policies; avoid infinite requeues when the requester is gone.
 
-**Quorum queue và vận hành cụm:** Exclusive queue là classic queue, nằm trên node mà client khai báo kết nối tới. Nó không cung cấp nhân bản quorum hoặc high availability cho message của phiên. Khi node/connection mất, queue có thể bị xóa và reply không còn.
+**Quorum queues and cluster operations:** exclusive queues are classic queues hosted on the node the declaring client connected to. They provide no quorum replication or session-message high availability. On node/connection loss, the queue can be deleted and replies lost.
 
-**Giới hạn tải:** Mỗi client tạo queue riêng có thể làm tổng số queue, binding và consumer trên broker tăng nhanh. Đo queue churn, số connection/channels, RAM, CPU, file descriptors, queue count và tốc độ declaration/deletion. Cân nhắc Direct Reply-to hoặc pooling phù hợp nếu có hàng nghìn requester RPC đồng thời.
+**Load limits:** creating a dedicated queue per client can rapidly increase total queues, bindings, and consumers on the broker. Measure queue churn, connection/channel counts, RAM, CPU, file descriptors, queue count, and declaration/deletion rates. Consider Direct Reply-to or pooling if supporting thousands of concurrent RPC requesters.
 
-**Bảo mật:** Exclusive ownership không xác thực message hoặc cấp phép publish. Vhost, TLS, configure/read/write permissions, quản lý mật khẩu và kiểm tra ngữ cảnh ứng dụng vẫn phải áp dụng.
+**Security:** exclusive ownership does not authenticate messages or authorize publishes. Vhosts, TLS, configure/read/write permissions, password management, and application context checks must still be enforced.
 
-## 13. Bài tập kiểm tra hiểu biết
+## 13. Comprehension Exercises
 
-**Câu 1.** Connection A mở channel 1 để khai báo `exclusive=true`. Sau đó đóng channel 1 nhưng vẫn giữ A. Channel 2 của A có được `basicGet` queue đó không?
+**Q1.** Connection A opens channel 1 to declare `exclusive=true`. It then closes channel 1 while keeping A open. Can channel 2 on A call `basicGet` on that queue?
 
-**Đáp án:** Có. Exclusive gắn với **connection A**, không gắn với channel 1.
+**Answer:** Yes. Exclusive binds to **connection A**, not channel 1.
 
-**Câu 2.** Connection B đăng nhập cùng user và vhost, gọi `basicConsume` trên queue do A khai báo exclusive. Điều gì xảy ra?
+**Q2.** Connection B logs in with the same user and vhost and calls `basicConsume` on the exclusive queue declared by A. What happens?
 
-**Đáp án:** B bị từ chối bằng channel-level exception `RESOURCE_LOCKED (405)`. Cùng user/vhost không làm B trở thành owner.
+**Answer:** B is rejected with channel-level exception `RESOURCE_LOCKED (405)`. Sharing user/vhost does not make B the owner.
 
-**Câu 3.** B không được consume exclusive queue của A. B có thể publish response qua default exchange với routing key bằng tên queue đó không?
+**Q3.** B cannot consume A's exclusive queue. Can B publish a response via the default exchange with routing key equal to that queue's name?
 
-**Đáp án:** Có thể, miễn queue còn tồn tại, routing hợp lệ và B có quyền publish. Publish qua exchange khác với thao tác trực tiếp lên queue.
+**Answer:** Yes, provided the queue still exists, routing is valid, and B has publish permission. Publishing via an exchange differs from operating directly on the queue.
 
-**Câu 4.** Queue có `exclusive=true, autoDelete=false`, chưa có consumer. Owner connection đóng. Queue còn không?
+**Q4.** A queue has `exclusive=true, autoDelete=false`, with no consumers yet. The owning connection closes. Does the queue remain?
 
-**Đáp án:** Không. `exclusive` yêu cầu xóa khi owner connection đóng, độc lập với `autoDelete`.
+**Answer:** No. `exclusive` mandates deletion when the owning connection closes, independent of `autoDelete`.
 
-**Câu 5.** Queue có `exclusive=true, autoDelete=true`. Consumer cuối cùng đã từng nhận message rồi bị cancel, nhưng owner connection vẫn mở. Queue có thể biến mất không?
+**Q5.** A queue has `exclusive=true, autoDelete=true`. The last consumer previously received messages and is then cancelled, while the owning connection stays open. Can the queue disappear?
 
-**Đáp án:** Có. Điều kiện `autoDelete` đã được kích hoạt: queue từng có consumer và consumer cuối cùng rời đi.
+**Answer:** Yes. The `autoDelete` condition triggered: the queue previously had a consumer and the last consumer left.
 
-**Câu 6.** Tại sao nên tránh tên tĩnh như `rpc.response.q` cho exclusive reply queue?
+**Q6.** Why should static names like `rpc.response.q` be avoided for exclusive reply queues?
 
-**Đáp án:** Hai requester có thể tranh cùng tên; khi reconnect nhanh, broker chưa kịp dọn queue do connection cũ sở hữu, gây `RESOURCE_LOCKED`. Tên tự sinh giảm nguy cơ va chạm.
+**Answer:** Two requesters could contend for the same name; on fast reconnect, the broker may not have cleaned up the old connection's queue yet, causing `RESOURCE_LOCKED`. Auto-generated names reduce collision risk.
 
-**Câu 7.** Requester RPC mất connection sau khi responder đã xử lý request thành công. Có thể trông chờ response chưa đọc nằm lại trong exclusive queue để đọc khi kết nối lại không?
+**Q7.** An RPC requester loses connection after the responder successfully processed the request. Can it expect unread responses to sit in its exclusive queue until it reconnects?
 
-**Đáp án:** Không. Exclusive queue bị xóa cùng connection. Cần cơ chế trạng thái/kết quả bền vững hoặc mô hình khôi phục nghiệp vụ nếu yêu cầu.
+**Answer:** No. The exclusive queue is deleted with the connection. Durable state/result mechanisms or business recovery patterns are required if needed.
 
-**Câu 8.** Một queue phục vụ năm instance consumer, mỗi instance có connection riêng, cần giữ công việc qua broker restart. Có nên đặt `exclusive=true` không?
+**Q8.** A queue serves five consumer instances, each with its own connection, and must retain work across broker restarts. Should `exclusive=true` be set?
 
-**Đáp án:** Không. Chọn **durable, non-exclusive queue**; các consumer khác connection có thể cùng subscribe, dùng manual ack và idempotency để xử lý tin cậy.
+**Answer:** No. Choose a **durable, non-exclusive queue**; consumers on separate connections can subscribe together, using manual ack and idempotency for reliable processing.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Exclusive queue thuộc về connection khai báo**, không thuộc riêng channel hay consumer.
-- **Channel khác cùng connection** có thể dùng queue; **connection khác** bị hạn chế consume/quản lý và thường nhận `RESOURCE_LOCKED`.
-- **Publisher từ connection khác có thể gửi message qua exchange** nếu route và quyền cho phép.
-- **Connection sở hữu đóng/mất → queue bị xóa**, dù `autoDelete=false`. **Đóng channel** chưa chắc xóa queue.
-- **Auto-delete** dựa vào consumer cuối cùng sau khi queue đã từng có consumer; **durable** có ý nghĩa cho queue sống lâu, không dành cho exclusive queue.
-- **Dùng tên queue tự sinh** và chuẩn bị recovery, tránh race với tên cố định khi reconnect.
-- **Exclusive queue phù hợp dữ liệu tạm của một phiên client** (như reply queue RPC), không phù hợp queue công việc bền vững hay quorum queue.
+- **Exclusive queues belong to the declaring connection**, not to an individual channel or consumer.
+- **Other channels on the same connection** can use the queue; **other connections** are restricted from consuming/managing it and typically receive `RESOURCE_LOCKED`.
+- **Publishers from other connections can send messages through exchanges** if routing and permissions allow.
+- **Owning connection closes/drops → queue is deleted**, even if `autoDelete=false`. **Closing a channel** does not necessarily delete the queue.
+- **Auto-delete** triggers when the last consumer leaves after the queue has had consumers; **durable** is meant for long-lived queues, not exclusive queues.
+- **Use auto-generated queue names** and prepare for recovery, avoiding fixed-name races on reconnect.
+- **Exclusive queues fit single-client session temporary data** (such as RPC reply queues), not durable work queues or quorum queues.
 
-Hiểu rõ connection ownership giúp thiết kế luồng **publisher → exchange → queue → consumer** an toàn hơn, nhất là khi kết hợp publisher confirms, consumer acknowledgements, retry/dead-letter, quản lý tải và phục hồi cụm.
+Understanding connection ownership helps you design safer **publisher → exchange → queue → consumer** flows, especially alongside publisher confirms, consumer acknowledgements, retries/dead-lettering, load management, and cluster recovery.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ — Queues: Exclusive (Client Connection-Specific) Queues](https://www.rabbitmq.com/docs/queues)
 - [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts)

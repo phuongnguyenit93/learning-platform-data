@@ -1,28 +1,28 @@
-# Sử dụng takeWhile và dropWhile theo thứ tự nguồn
+# Using takeWhile and dropWhile by Source Order
 
-> **Chương:** Java Stream  
+> **Chapter:** Java Stream  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Hiểu ngữ nghĩa tiền tố của Stream.takeWhile và Stream.dropWhile trong Java 9+, phân biệt chúng với filter, limit và skip; chọn đúng theo thứ tự nguồn, event time, source offset và cutoff. Áp dụng Java 17 Collections/Stream API cho batch, streaming và xử lý phân tán, đồng thời bảo toàn dữ liệu, checkpoint và khả năng đối soát.
+> **Goal:** Understand the prefix semantics of `Stream.takeWhile` and `Stream.dropWhile` in Java 9+, distinguish them from `filter`, `limit`, and `skip`; choose the right operation according to source order, event time, source offset, and cutoff. Apply the Java 17 Collections/Stream API to batch, streaming, and distributed processing while preserving data integrity, checkpoints, and reconcilability.
 
-Một pipeline đọc các sự kiện theo thứ tự source offset. Ta cần lấy những bản ghi trước một mốc hoặc bỏ một phần đã xử lý. Java Stream API có hai phép toán **takeWhile** và **dropWhile**. Nhưng cả hai **không** lọc tất cả phần tử theo điều kiện như filter: với nguồn có thứ tự, chúng chỉ xử lý **đoạn liên tiếp ở đầu luồng** và xác định ranh giới tại phần tử đầu tiên không thỏa điều kiện.
+A pipeline reads events in source offset order. We need to take the records before a certain milestone or skip a portion that has already been processed. The Java Stream API provides two operations: **takeWhile** and **dropWhile**. However, neither of them filters all elements by a condition like `filter`: for an ordered source, they only process the **contiguous prefix at the beginning of the stream** and determine the boundary at the first element that fails the condition.
 
-Nếu một sự kiện cũ đến muộn sau sự kiện mới, takeWhile sẽ bỏ sót nó khi tìm tất cả sự kiện cũ; dropWhile có thể giữ nó dù mục tiêu là loại mọi sự kiện cũ. Sai lầm này dẫn đến thiếu dữ liệu, phân nhóm sai và cursor/checkpoint không nhất quán.
+If an older event arrives late after a newer event, `takeWhile` will miss it when looking for all old events; `dropWhile` may keep it even when the goal is to exclude all old events. This mistake leads to missing data, incorrect grouping, and inconsistent cursors/checkpoints.
 
-**Nguyên tắc:** Dùng takeWhile/dropWhile để cắt **tiền tố theo một encounter order đã xác định**. Muốn phân loại mọi bản ghi theo điều kiện, hãy dùng filter/partitioning hoặc chứng minh nguồn đã có thứ tự đơn điệu theo điều kiện ấy.
+**Rule:** Use `takeWhile`/`dropWhile` to slice a **prefix along a well-defined encounter order**. When you want to classify every record by a condition, use `filter`/partitioning or prove that the source is already monotonic with respect to that condition.
 
-## 1. TakeWhile và dropWhile trong Java
+## 1. takeWhile and dropWhile in Java
 
-Hai phương thức được bổ sung từ Java 9 và có sẵn trong Java 17:
+These two methods were added in Java 9 and are available in Java 17:
 
 ~~~java
 Stream<T> takeWhile(Predicate<? super T> predicate);
 Stream<T> dropWhile(Predicate<? super T> predicate);
 ~~~
 
-Với stream **có encounter order**:
+For a stream **with an encounter order**:
 
-- **takeWhile(p):** Lấy tiền tố dài nhất liên tiếp từ đầu stream, chỉ gồm các phần tử thỏa p. Dừng ở phần tử đầu tiên không thỏa và không trả phần tử đó.
-- **dropWhile(p):** Bỏ tiền tố dài nhất liên tiếp từ đầu stream, chỉ gồm các phần tử thỏa p. Kể từ phần tử đầu tiên không thỏa, **giữ tất cả phần tử còn lại**, kể cả phần tử lại thỏa p về sau.
+- **takeWhile(p):** Takes the longest contiguous prefix from the start of the stream consisting only of elements matching `p`. Stops at the first element that does not match and does not emit that element.
+- **dropWhile(p):** Drops the longest contiguous prefix from the start of the stream consisting only of elements matching `p`. Starting from the first element that does not match, **keeps all remaining elements**, even if subsequent elements match `p` again.
 
 ~~~java
 List<Integer> numbers = List.of(2, 4, 6, 7, 8, 10);
@@ -44,45 +44,45 @@ System.out.println(dropped);  // [7, 8, 10]
 System.out.println(filtered); // [2, 4, 6, 8, 10]
 ~~~
 
-Phần tử **7** là ranh giới. Sau 7, takeWhile không “khởi động lại” để lấy 8 và 10; dropWhile không tiếp tục bỏ những phần tử chẵn nằm sau 7.
+Element **7** is the boundary. After 7, `takeWhile` does not "restart" to take 8 and 10; `dropWhile` does not continue dropping the even elements after 7.
 
 ~~~mermaid
 flowchart LR
     A["2: true"] --> B["4: true"]
     B --> C["6: true"]
-    C --> D["7: false, ranh giới"]
+    C --> D["7: false, boundary"]
     D --> E["8: true"]
     E --> F["10: true"]
 ~~~
 
-| Thao tác | Kết quả | Ý nghĩa |
+| Operation | Result | Meaning |
 | --- | --- | --- |
-| takeWhile(even) | 2,4,6 | Tiền tố đúng liên tục |
-| dropWhile(even) | 7,8,10 | Hậu tố sau tiền tố đã bỏ |
-| filter(even) | 2,4,6,8,10 | Tất cả phần tử chẵn |
-| filter(odd) | 7 | Tất cả phần tử lẻ |
+| takeWhile(even) | 2,4,6 | Contiguous matching prefix |
+| dropWhile(even) | 7,8,10 | Suffix after the dropped prefix |
+| filter(even) | 2,4,6,8,10 | All even elements |
+| filter(odd) | 7 | All odd elements |
 
-**dropWhile(even) không tương đương filter(odd).**
+**`dropWhile(even)` is not equivalent to `filter(odd)`.**
 
-## 2. Encounter order: “Thứ tự nguồn” là gì?
+## 2. Encounter Order: What Is "Source Order"?
 
-*Encounter order* là thứ tự logic mà nguồn Stream có và các phép toán trung gian có thể giữ hoặc tạo ra. Nó không nhất thiết là thứ tự **thực thi lambda trên threads**, cũng không mặc nhiên là thứ tự **event time** của dữ liệu.
+*Encounter order* is the logical order that a Stream source possesses and that intermediate operations may preserve or establish. It is not necessarily the **execution order of lambdas across threads**, nor is it automatically the **event time** order of the data.
 
-| Nguồn/thao tác | Encounter order | Ghi chú |
+| Source/Operation | Encounter order | Notes |
 | --- | --- | --- |
-| List.stream() | Có, theo thứ tự List | Thích hợp cắt theo vị trí nguồn |
-| Arrays.stream() | Có, theo thứ tự chỉ số | Có thứ tự xác định |
-| LinkedHashSet.stream() | Có, theo thứ tự duyệt | Đã loại phần tử equals nhau |
-| TreeSet/SortedSet.stream() | Có, theo comparator | Comparator phải phản ánh khóa mong muốn |
-| HashSet.stream() | Không được bảo đảm | Không suy từ thứ tự tình cờ của lần chạy |
-| HashMap.entrySet().stream() | Không được bảo đảm | Không dùng để xác định tiền tố nghiệp vụ |
-| Stream.sorted(comparator) | Tạo stream ordered theo comparator | Có chi phí và thay đổi order |
-| Stream.unordered() | Bỏ ràng buộc encounter order | Có thể làm thay đổi semantic result |
-| Stream từ broker/file adapter | Tùy đặc tả Spliterator | Phải kiểm tra contract của adapter |
+| List.stream() | Yes, by List order | Suitable for slicing by source position |
+| Arrays.stream() | Yes, by index order | Deterministic order |
+| LinkedHashSet.stream() | Yes, by iteration order | Equal elements already deduplicated |
+| TreeSet/SortedSet.stream() | Yes, by comparator | Comparator must reflect the desired key |
+| HashSet.stream() | Not guaranteed | Do not infer from accidental order of a single run |
+| HashMap.entrySet().stream() | Not guaranteed | Do not use to determine a business prefix |
+| Stream.sorted(comparator) | Produces an ordered stream by comparator | Has cost and changes order |
+| Stream.unordered() | Removes the encounter order constraint | May change semantic results |
+| Stream from broker/file adapter | Depends on Spliterator specification | Must check the adapter contract |
 
-Một List sắp theo **source offset** không có nghĩa được sắp theo **eventTime**. Một parallel stream bắt đầu từ List vẫn có encounter order logic ngay cả khi nhiều phần tử được xử lý đồng thời.
+A `List` ordered by **source offset** does not mean it is ordered by **eventTime**. A parallel stream started from a `List` still has a logical encounter order even when multiple elements are processed concurrently.
 
-### 2.1. Không dựa vào thứ tự tình cờ của HashSet
+### 2.1. Do Not Rely on the Accidental Order of HashSet
 
 ~~~java
 Set<Integer> set = new HashSet<>(List.of(1, 2, 3, 4));
@@ -91,17 +91,17 @@ List<Integer> prefix = set.stream()
     .takeWhile(n -> n < 3)
     .toList();
 
-// Không được kết luận tiền tố luôn là [1, 2].
-// HashSet không cung cấp hợp đồng encounter order.
+// You must not conclude that the prefix is always [1, 2].
+// HashSet does not provide an encounter order contract.
 ~~~
 
-Nếu cần thứ tự xác định, dùng một nguồn ordered hoặc áp sorted với comparator phù hợp, rồi kiểm tra xem chi phí sort và việc thay đổi thứ tự có được phép hay không.
+If a deterministic order is required, use an ordered source or apply `sorted` with an appropriate comparator, then verify whether the sorting cost and reordering are acceptable.
 
-## 3. Quy tắc tiền tố và bất biến
+## 3. Prefix Rules and Invariants
 
-Với nguồn có thứ tự \(S=[x_0,x_1,\ldots,x_{n-1}]\) và predicate \(p\), gọi \(k\) là vị trí đầu tiên khiến \(p(x_k)=false\); nếu không có thì \(k=n\).
+Given an ordered source \(S=[x_0,x_1,\ldots,x_{n-1}]\) and a predicate \(p\), let \(k\) be the first index such that \(p(x_k)=false\); if none exists, let \(k=n\).
 
-Khi đó:
+Then:
 
 \[
 \operatorname{takeWhile}(S,p)=[x_0,\ldots,x_{k-1}]
@@ -111,47 +111,47 @@ Khi đó:
 \operatorname{dropWhile}(S,p)=[x_k,\ldots,x_{n-1}].
 \]
 
-Với một List hữu hạn, không đổi giữa hai lần đọc và predicate thuần, không có side effects:
+For a finite `List` that does not change between two reads and a pure predicate with no side effects:
 
 \[
 |S|=|\operatorname{takeWhile}(S,p)|+
 |\operatorname{dropWhile}(S,p)|.
 \]
 
-Nếu nối theo thứ tự tiền tố + hậu tố từ cùng snapshot thì khôi phục được S. Đó là **phân cắt theo ranh giới ở đầu nguồn**, không phải phân loại toàn bộ dữ liệu theo tính đúng/sai của predicate.
+If we concatenate prefix + suffix in order from the same snapshot, we recover `S`. This is **partitioning at a boundary from the start of the source**, not classifying all data by whether the predicate is true or false.
 
-### 3.1. Predicate không cần đơn điệu để API chạy
+### 3.1. The Predicate Does Not Need to Be Monotonic for the API to Run
 
-takeWhile và dropWhile vẫn có ý nghĩa khi điều kiện đúng, sai rồi đúng trở lại. Nhưng để chúng tương đương với “lấy mọi bản ghi trước cutoff” và “giữ mọi bản ghi từ cutoff”, ta cần **predicate đơn điệu theo encounter order**:
+`takeWhile` and `dropWhile` are still well-defined when the condition goes true, false, then true again. However, for them to be equivalent to "take all records before the cutoff" and "keep all records from the cutoff onward", we need a **predicate that is monotonic with respect to encounter order**:
 
-> Sau khi gặp phần tử đầu tiên không thỏa, không còn phần tử nào thỏa ở phía sau.
+> After encountering the first element that fails the condition, no subsequent element matches it.
 
-Nếu dữ liệu sắp theo eventTime tăng dần và điều kiện eventTime trước 09:05, tính chất này đúng. Nếu eventTime có thể lùi, tính chất không còn.
+If the data is sorted in ascending `eventTime` order and the condition is `eventTime` before `09:05`, this property holds. If `eventTime` can go backward, this property no longer holds.
 
-### 3.2. Những tình huống biên
+### 3.2. Edge Cases
 
-| Dữ liệu | takeWhile(p) | dropWhile(p) |
+| Data | takeWhile(p) | dropWhile(p) |
 | --- | --- | --- |
-| List rỗng | Rỗng | Rỗng |
-| Phần tử đầu tiên sai | Rỗng | Toàn bộ |
-| Tất cả đúng | Toàn bộ | Rỗng |
-| Đúng → sai → đúng | Chỉ phần đầu đúng | Từ phần sai đầu tiên tới hết |
-| p luôn false | Rỗng | Toàn bộ |
-| p luôn true | Toàn bộ | Rỗng |
+| Empty List | Empty | Empty |
+| First element fails | Empty | Entire list |
+| All match | Entire list | Empty |
+| True -> false -> true | Only initial true portion | From first false element to the end |
+| p always false | Empty | Entire list |
+| p always true | Entire list | Empty |
 
-Không có thao tác nào “quay lại” vùng tiền tố khi gặp một phần tử đúng sau ranh giới.
+Neither operation ever "goes back" to the prefix region when a matching element appears after the boundary.
 
-## 4. Phân biệt với filter, limit, skip, partitioningBy
+## 4. Distinguishing from filter, limit, skip, partitioningBy
 
-| Phép toán | Mục đích | Khi nào có ích |
+| Operation | Purpose | When useful |
 | --- | --- | --- |
-| takeWhile(p) | Lấy một tiền tố thỏa p | Tiền tố trước cursor/cutoff trong nguồn đã sắp |
-| dropWhile(p) | Bỏ tiền tố thỏa p | Bỏ một đoạn đầu theo nguồn đã sắp |
-| filter(p) | Giữ tất cả phần tử thỏa p | Phân loại không yêu cầu các phần tử liên tiếp |
-| limit(n) | Lấy nhiều nhất n phần tử đầu | Phân trang theo số lượng trên ordered source |
-| skip(n) | Bỏ n phần tử đầu | Bỏ theo vị trí/số lượng, không theo nội dung |
-| partitioningBy(p) | Chia toàn bộ đầu vào thành hai nhóm true/false | Muốn hai nhánh phân loại theo điều kiện |
-| sorted(comparator) | Tạo thứ tự được xác định | Cần biến điều kiện thành tiền tố đơn điệu |
+| takeWhile(p) | Take a prefix matching p | Prefix before a cursor/cutoff in a sorted source |
+| dropWhile(p) | Drop a prefix matching p | Drop an initial segment in a sorted source |
+| filter(p) | Keep all elements matching p | Classification where matching elements need not be contiguous |
+| limit(n) | Take at most n initial elements | Count-based pagination on an ordered source |
+| skip(n) | Skip n initial elements | Skip by position/count rather than content |
+| partitioningBy(p) | Split the entire input into true/false groups | Need both branches classified by a condition |
+| sorted(comparator) | Establish a defined order | Need to turn a condition into a monotonic prefix |
 
 ~~~java
 List<Integer> source = List.of(1, 2, 3, 4, 5, 6);
@@ -169,101 +169,101 @@ System.out.println(source.stream()
     .skip(3).toList()); // [4,5,6]
 ~~~
 
-Các kết quả trùng nhau ở ví dụ này vì dữ liệu đã sắp. Nếu thêm số 0 ở cuối, filter(n<4) lấy thêm 0, còn takeWhile(n<4) vẫn dừng ở 4.
+The results coincide in this example because the data is already sorted. If you append `0` at the end, `filter(n < 4)` also takes `0`, whereas `takeWhile(n < 4)` still stops at `4`.
 
-### 4.1. Thứ tự các phép toán có ý nghĩa
+### 4.1. Operation Order Matters
 
 ~~~java
 List<Integer> values = List.of(4, 9, 1, 2);
 
-// Filter trước takeWhile đã đổi thành phần tử
-// được dùng để xác định ranh giới.
+// filter before takeWhile changes the elements
+// used to determine the boundary.
 List<Integer> a = values.stream()
     .filter(n -> n < 5)
     .takeWhile(n -> n < 3)
     .toList(); // []
 
-// takeWhile trước filter dùng cả phần tử 9
-// để xác định điểm dừng của tiền tố.
+// takeWhile before filter includes element 9
+// when determining where the prefix stops.
 List<Integer> b = values.stream()
     .takeWhile(n -> n < 5)
     .filter(n -> n < 3)
     .toList(); // []
 ~~~
 
-Hai dòng vừa rồi cho kết quả rỗng nhưng **lý do khác nhau**: trong a, phần tử đầu được filter giữ là 4 và đã không đạt n<3; trong b, takeWhile nhận 4 rồi dừng ở 9, filter sau đó loại 4. Đừng hoán đổi thứ tự phép toán nếu chưa chứng minh tương đương trên mọi dữ liệu.
+Those two lines produce empty results for **different reasons**: in `a`, the first element kept by `filter` is `4`, which already fails `n < 3`; in `b`, `takeWhile` takes `4` and then stops at `9`, and `filter` subsequently discards `4`. Do not swap operation order unless you have proven equivalence across all inputs.
 
-Một ví dụ tạo kết quả khác:
+An example that produces different results:
 
 ~~~java
 List<Integer> x = List.of(1, 9, 2, 3);
 
-// Filter trước: [1,2,3] -> takeWhile(<3) => [1,2]
+// filter first: [1,2,3] -> takeWhile(<3) => [1,2]
 List<Integer> c = x.stream()
     .filter(n -> n < 5)
     .takeWhile(n -> n < 3)
     .toList();
 
-// Take trước: [1] -> filter(<5) => [1]
+// takeWhile first: [1] -> filter(<5) => [1]
 List<Integer> d = x.stream()
     .takeWhile(n -> n < 3)
     .filter(n -> n < 5)
     .toList();
 ~~~
 
-**Lưu ý quan trọng:** Predicate nên thuần, không gọi external API hay dùng mutable counters trong filter/takeWhile. Số lần callback chạy có thể bị tối ưu hoặc thay đổi với parallel evaluation.
+**Important note:** Predicates should be pure—do not call external APIs or use mutable counters inside `filter`/`takeWhile`. Callback invocation counts may be optimized or vary under parallel evaluation.
 
-## 5. Source offset và event time là hai thứ tự khác nhau
+## 5. Source Offset and Event Time Are Two Different Orders
 
-Trong pipeline xử lý dữ liệu, người học rất dễ hiểu “thứ tự nguồn” thành “thứ tự thời gian sự kiện”.
+In data processing pipelines, learners easily confuse "source order" with "event-time order".
 
-Một log partition có offsets tăng nhưng eventTime không nhất thiết tăng:
+A log partition has increasing offsets, but `eventTime` does not necessarily increase:
 
 ~~~text
 offset 100 -> eventTime 09:00
 offset 101 -> eventTime 09:02
 offset 102 -> eventTime 09:04
 offset 103 -> eventTime 09:05
-offset 104 -> eventTime 09:03  (event cũ đến sau)
+offset 104 -> eventTime 09:03  (older event arrives later)
 offset 105 -> eventTime 09:07
-offset 106 -> eventTime 09:04  (event cũ đến sau)
+offset 106 -> eventTime 09:04  (older event arrives later)
 ~~~
 
-Với điều kiện eventTime nhỏ hơn 09:05:
+With the condition `eventTime` less than `09:05`:
 
-- takeWhile theo **offset order** dừng tại offset 103.
-- dropWhile theo **offset order** giữ offset 103 và cả offsets 104,106, dù chúng có eventTime cũ.
-- filter theo eventTime xem từng phần tử, không bỏ sót offsets 104,106.
-- Nếu sorted theo eventTime trước takeWhile, thứ tự được thay đổi và ranh giới được xác định theo một trục khác.
+- `takeWhile` in **offset order** stops at offset `103`.
+- `dropWhile` in **offset order** keeps offset `103` as well as offsets `104, 106`, even though they have older `eventTime` values.
+- `filter` by `eventTime` checks each element individually and does not miss offsets `104, 106`.
+- If you call `sorted` by `eventTime` before `takeWhile`, the order is changed and the boundary is determined along a different axis.
 
-### 5.1. Không dùng eventTime để suy ra offset commit
+### 5.1. Do Not Use eventTime to Infer Offset Commit
 
-Một phép sorted có thể đưa offset 108 lên trước offset 101 vì timestamp sớm hơn. Không lấy **max offset đã nhìn thấy** sau khi sort để làm cursor nguồn: các offset nhỏ hơn vẫn có thể chưa xử lý hoặc chưa commit.
+A `sorted` step may move offset `108` ahead of offset `101` because of an earlier timestamp. Do not take the **max offset seen** after sorting as the source cursor: smaller offsets might still be unprocessed or uncommitted.
 
-Offset dùng để quản lý tiến độ đọc/khôi phục theo **source partition**, còn eventTime dùng để gán cửa sổ thời gian nghiệp vụ. Chúng phải được theo dõi và đối soát **riêng**.
+Offset manages read/recovery progress per **source partition**, while `eventTime` assigns records to business time windows. They must be tracked and reconciled **separately**.
 
-### 5.2. Không dùng offset làm event-time watermark
+### 5.2. Do Not Use Offset as an Event-Time Watermark
 
-Broker có thể bảo đảm thứ tự message trong mỗi partition nhưng không bảo đảm thứ tự eventTime trên mọi partition. Producer mạng chậm, cập nhật lịch sử và backfill đều có thể gửi sự kiện cũ ở offset mới.
+A broker may guarantee message order within each partition, but it does not guarantee `eventTime` order across all partitions. Slow producer networks, historical updates, and backfills can all send old events at new offsets.
 
-Một event cũ tới muộn không mặc nhiên là poison. Nó có thể cần được chấp nhận trong allowed lateness, chuyển late side output hoặc tạo correction theo hợp đồng window.
+An older event arriving late is not automatically a poison record. It may need to be accepted within `allowed lateness`, routed to a late side output, or trigger a correction according to the window contract.
 
-## 6. Điều kiện để cắt bằng takeWhile/dropWhile an toàn
+## 6. Conditions for Safe Slicing with takeWhile/dropWhile
 
-Muốn dùng takeWhile(e -> e.key() < boundary) làm tương đương với “mọi bản ghi trước mốc”, cần kiểm tra:
+To use `takeWhile(e -> e.key() < boundary)` as equivalent to "all records before the milestone", check:
 
-1. Nguồn **có encounter order được bảo đảm**.
-2. Predicate là **đơn điệu theo thứ tự đó**: sau phần tử false đầu tiên, không có phần tử true.
-3. Ranh giới **inclusive/exclusive** rõ, đặc biệt tại timestamp bằng cutoff.
-4. Timezone, precision và normalize của khóa thời gian cố định.
-5. Nếu timestamp bằng nhau, comparator dùng tiebreak có ngữ nghĩa hoặc trình bày ổn định.
-6. Predicate thuần, không gọi clock/random/lookup mutable.
-7. Cùng input snapshot/range được dùng cho hai nhánh so sánh.
-8. Không thay đổi thứ tự bằng unordered, shuffle, HashSet hoặc nguồn không có ordering contract.
-9. Bộ dữ liệu hữu hạn nếu chọn sort toàn bộ bằng Stream.sorted.
-10. Nếu cần commit nguồn, luôn dùng **progress an toàn** độc lập với thứ tự eventTime.
+1. The source **has a guaranteed encounter order**.
+2. The predicate is **monotonic along that order**: after the first `false` element, there are no `true` elements.
+3. The **inclusive/exclusive** boundary is explicit, especially when a timestamp equals the cutoff.
+4. Timezone, precision, and normalization of the time key are fixed.
+5. When timestamps tie, the comparator uses a meaningful tie-breaker or a stable presentation order.
+6. The predicate is pure—no clock, random, or mutable lookup calls.
+7. The same input snapshot/range is used for both compared branches.
+8. Order is not altered by `unordered`, shuffling, `HashSet`, or a source without an ordering contract.
+9. The dataset is finite if choosing to sort the whole dataset via `Stream.sorted`.
+10. When committing source progress, always use **safe progress** independent of `eventTime` order.
 
-Ví dụ: một List chứa records của **một partition**, đã sắp tăng theo offset:
+Example: a `List` containing records of **one partition**, sorted ascending by offset:
 
 ~~~java
 List<Event> beforeCursor = records.stream()
@@ -275,36 +275,36 @@ List<Event> atOrAfterCursor = records.stream()
     .toList();
 ~~~
 
-Ở đây offset là khóa đơn điệu theo encounter order. Nhưng trên các partitions khác nhau, offset 104 ở partition A không so trực tiếp với 104 ở partition B để lập một cursor chung.
+Here `offset` is a monotonic key along encounter order. Across different partitions, however, offset `104` in partition A cannot be compared directly with `104` in partition B to form a single global cursor.
 
-## 7. Fixture: Một snapshot, hai kiểu thứ tự và một cutoff
+## 7. Fixture: One Snapshot, Two Orders, and One Cutoff
 
-Bộ dữ liệu gồm **9 event duy nhất** của cùng một partition, offsets 100–108. Mỗi event có amount USD đúng hai chữ số. Mốc sự kiện là **2026-11-28T09:05:00Z**; “trước cutoff” nghĩa là eventTime **nhỏ hơn** mốc đó, không lấy giá trị bằng.
+The dataset consists of **9 unique events** from the same partition, offsets `100–108`. Each event has a USD amount with exact two decimal places. The event cutoff is **2026-11-28T09:05:00Z**; "before cutoff" means `eventTime` **strictly less than** that timestamp, excluding equality.
 
-| Offset | eventId | eventTime (UTC) | Amount USD | Trước cutoff? |
+| Offset | eventId | eventTime (UTC) | Amount USD | Before cutoff? |
 | ---: | --- | --- | ---: | --- |
-| 100 | E01 | 09:00 | 10.00 | Có |
-| 101 | E02 | 09:02 | 20.00 | Có |
-| 102 | E03 | 09:04 | 30.00 | Có |
-| 103 | E04 | 09:05 | 40.00 | Không, bằng cutoff |
-| 104 | E05 | 09:03 | 50.00 | Có, đến sau |
-| 105 | E06 | 09:07 | 60.00 | Không |
-| 106 | E07 | 09:04 | 70.00 | Có, đến sau |
-| 107 | E08 | 09:08 | 80.00 | Không |
-| 108 | E09 | 09:01 | 90.00 | Có, đến sau |
+| 100 | E01 | 09:00 | 10.00 | Yes |
+| 101 | E02 | 09:02 | 20.00 | Yes |
+| 102 | E03 | 09:04 | 30.00 | Yes |
+| 103 | E04 | 09:05 | 40.00 | No, equals cutoff |
+| 104 | E05 | 09:03 | 50.00 | Yes, arrived late |
+| 105 | E06 | 09:07 | 60.00 | No |
+| 106 | E07 | 09:04 | 70.00 | Yes, arrived late |
+| 107 | E08 | 09:08 | 80.00 | No |
+| 108 | E09 | 09:01 | 90.00 | Yes, arrived late |
 
-### 7.1. Kết quả theo source offset encounter order
+### 7.1. Results in Source Offset Encounter Order
 
-- **takeWhile(eventTime trước 09:05):** E01, E02, E03 = **3 events**, tổng **60.00 USD**.
-- **dropWhile(eventTime trước 09:05):** E04, E05, E06, E07, E08, E09 = **6 events**, tổng **390.00 USD**.
-- **filter(eventTime trước 09:05):** E01, E02, E03, E05, E07, E09 = **6 events**, tổng **270.00 USD**.
-- **filter(eventTime từ 09:05 trở đi):** E04, E06, E08 = **3 events**, tổng **180.00 USD**.
+- **takeWhile(eventTime before 09:05):** E01, E02, E03 = **3 events**, total **60.00 USD**.
+- **dropWhile(eventTime before 09:05):** E04, E05, E06, E07, E08, E09 = **6 events**, total **390.00 USD**.
+- **filter(eventTime before 09:05):** E01, E02, E03, E05, E07, E09 = **6 events**, total **270.00 USD**.
+- **filter(eventTime 09:05 or later):** E04, E06, E08 = **3 events**, total **180.00 USD**.
 
-Ba sự kiện E05, E07, E09 có eventTime trước cutoff nhưng nằm **sau điểm dừng đầu tiên** trong source order. Tổng của chúng là **50+70+90=210.00 USD**. Cả ba được dropWhile giữ lại dù chúng thỏa predicate ban đầu.
+Three events—E05, E07, and E09—have `eventTime` before the cutoff yet appear **after the first stopping point** in source order. Their sum is **50+70+90=210.00 USD**. All three are retained by `dropWhile` even though they satisfy the initial predicate.
 
-### 7.2. Sắp theo eventTime rồi mới cắt
+### 7.2. Sorting by eventTime Before Slicing
 
-Với snapshot hữu hạn được sorted theo (eventTime,offset), thứ tự trở thành:
+On a finite snapshot sorted by `(eventTime, offset)`, the order becomes:
 
 ~~~text
 E01 09:00 offset100
@@ -318,49 +318,49 @@ E06 09:07 offset105
 E08 09:08 offset107
 ~~~
 
-- takeWhile trước cutoff: **6 events, 270.00 USD**.
-- dropWhile trước cutoff: **3 events, 180.00 USD**.
+- `takeWhile` before cutoff: **6 events, 270.00 USD**.
+- `dropWhile` before cutoff: **3 events, 180.00 USD**.
 
-Đây là phân đôi đúng **theo eventTime đã sắp** trên snapshot. Nhưng không nên dùng thứ tự này để commit source offsets; đồng thời sort toàn bộ dữ liệu của stream vô hạn không phải một lựa chọn khả thi.
+This is the correct split **by sorted `eventTime`** on the snapshot. However, this order must not be used to commit source offsets; moreover, sorting all data in an unbounded stream is not a viable option.
 
-### 7.3. Cắt theo cursor offset 104
+### 7.3. Slicing by Offset Cursor 104
 
-Vẫn trên List nguồn theo offset tăng dần:
+Still on the source `List` in ascending offset order:
 
-- takeWhile(offset < 104): offsets 100–103 = **4 events, 100.00 USD**.
-- dropWhile(offset < 104): offsets 104–108 = **5 events, 350.00 USD**.
+- `takeWhile(offset < 104)`: offsets 100–103 = **4 events, 100.00 USD**.
+- `dropWhile(offset < 104)`: offsets 104–108 = **5 events, 350.00 USD**.
 
-Đây là **ranh giới vị trí nguồn** chứ không phải ranh giới eventTime. Trong 100.00 USD đầu có E04 đúng bằng cutoff thời gian, nên không gọi tổng đó là doanh thu “trước 09:05”.
+This is a **source position boundary**, not an `eventTime` boundary. The first `100.00 USD` includes E04 right at the time cutoff, so that total must not be labeled revenue "before 09:05".
 
-### 7.4. Các bất biến đối soát
+### 7.4. Reconciliation Invariants
 
 \[
 N_{\mathrm{raw}}=9,\qquad T_{\mathrm{raw}}=450.00\ \mathrm{USD}.
 \]
 
-Theo tiền tố source order:
+By source-order prefix:
 
 \[
 3+6=9,\qquad 60.00+390.00=450.00.
 \]
 
-Theo phân loại thời gian toàn snapshot:
+By full-snapshot time classification:
 
 \[
 6+3=9,\qquad 270.00+180.00=450.00.
 \]
 
-Theo cursor offset:
+By offset cursor:
 
 \[
 4+5=9,\qquad 100.00+350.00=450.00.
 \]
 
-**Tổng toàn cục giống nhau chưa đủ để kết luận các nhánh đúng nghiệp vụ.** Phải đối chiếu cả tập eventIds/offsets và mốc thời gian.
+**Matching global totals alone is not enough to conclude that branches are business-correct.** You must also reconcile the set of `eventIds`/`offsets` and the time boundary.
 
-## 8. Java 17: Chạy cùng dữ liệu qua takeWhile, dropWhile, filter và sorted
+## 8. Java 17: Running the Same Data Through takeWhile, dropWhile, filter, and sorted
 
-Chương trình dưới đây là ví dụ **đầy đủ, tự chứa** để học viên lưu thành TakeDropWhileSourceOrderDemo.java và chạy bằng Java 17. Nó dùng List làm snapshot đầu vào theo offset. Các khoản tiền là BigDecimal để giữ giá trị chính xác, không dùng double.
+The program below is a **complete, self-contained** example that learners can save as `TakeDropWhileSourceOrderDemo.java` and run with Java 17. It uses a `List` as an offset-ordered input snapshot. Monetary amounts use `BigDecimal` to keep exact values rather than `double`.
 
 ~~~java
 import java.math.BigDecimal;
@@ -443,7 +443,7 @@ public class TakeDropWhileSourceOrderDemo {
     }
 
     public static void main(String[] args) {
-        // Cùng một partition: source offsets tăng liên tục.
+        // Same partition: source offsets strictly increase.
         List<Event> source = List.of(
             e(100, "E01", "09:00", "10.00"),
             e(101, "E02", "09:02", "20.00"),
@@ -471,7 +471,7 @@ public class TakeDropWhileSourceOrderDemo {
         Predicate<Event> beforeCutoff = event ->
             event.eventTime().isBefore(cutoff);
 
-        // A: Cắt theo tiền tố source-offset order.
+        // A: Slice prefix by source-offset order.
         List<Event> sourceTake = source.stream()
             .takeWhile(beforeCutoff)
             .toList();
@@ -480,7 +480,7 @@ public class TakeDropWhileSourceOrderDemo {
             .dropWhile(beforeCutoff)
             .toList();
 
-        // B: Phân loại trên TOÀN BỘ snapshot.
+        // B: Classify across the ENTIRE snapshot.
         List<Event> filteredBefore = source.stream()
             .filter(beforeCutoff)
             .toList();
@@ -489,12 +489,12 @@ public class TakeDropWhileSourceOrderDemo {
             .filter(beforeCutoff.negate())
             .toList();
 
-        // Những event cũ mà dropWhile vẫn giữ lại.
+        // Old events still retained by dropWhile.
         List<Event> oldInDrop = sourceDrop.stream()
             .filter(beforeCutoff)
             .toList();
 
-        // C: Sắp theo eventTime, có tie-break bằng offset.
+        // C: Sort by eventTime, tie-breaking by offset.
         List<Event> byEventTime = source.stream()
             .sorted(
                 Comparator.comparing(Event::eventTime)
@@ -510,7 +510,7 @@ public class TakeDropWhileSourceOrderDemo {
             .dropWhile(beforeCutoff)
             .toList();
 
-        // D: Cursor theo OFFSET, không phải eventTime.
+        // D: Cursor by OFFSET, not eventTime.
         long nextOffset = 104L;
         List<Event> cursorTake = source.stream()
             .takeWhile(e -> e.offset() < nextOffset)
@@ -520,7 +520,7 @@ public class TakeDropWhileSourceOrderDemo {
             .dropWhile(e -> e.offset() < nextOffset)
             .toList();
 
-        // E: partitioningBy phân loại mọi phần tử.
+        // E: partitioningBy classifies every element.
         Map<Boolean, List<Event>> partitions =
             source.stream().collect(
                 Collectors.partitioningBy(beforeCutoff)
@@ -533,8 +533,8 @@ public class TakeDropWhileSourceOrderDemo {
             );
         }
 
-        // F: Chứng minh hai nhánh prefix/suffix ghép
-        // lại đúng source trên cùng snapshot bất biến.
+        // F: Verify that prefix + suffix reconstruct
+        // the exact source over the same immutable snapshot.
         List<Event> reconstructed = Stream.concat(
             sourceTake.stream(),
             sourceDrop.stream()
@@ -550,7 +550,7 @@ public class TakeDropWhileSourceOrderDemo {
             );
         }
 
-        // Golden fixture: xác nhận cả ID, thứ tự và số tiền.
+        // Golden fixture: verify IDs, order, and monetary totals.
         check(sourceTake, "60.00",
             "E01", "E02", "E03");
         check(sourceDrop, "390.00",
@@ -599,7 +599,7 @@ public class TakeDropWhileSourceOrderDemo {
 }
 ~~~
 
-### 8.1. Đầu ra dự kiến
+### 8.1. Expected Output
 
 ~~~text
 raw=9 total=450.00
@@ -615,41 +615,41 @@ cursorDrop=[E05, E06, E07, E08, E09] count=5 amount=350.00
 checks=PASS
 ~~~
 
-### 8.2. Điều quan trọng không nằm ở tổng tiền duy nhất
+### 8.2. What Matters Is Not Just a Single Grand Total
 
-Giả sử một yêu cầu báo cáo là “tổng tất cả events trước 09:05”. Nếu dùng sourceTake, kết quả chỉ 60.00 trong khi filterBefore là 270.00. Đó không phải lỗi rounding hay BigDecimal: đó là lỗi **chọn sai phép toán** trên dữ liệu không được sắp theo eventTime.
+Suppose a report asks for "the sum of all events before 09:05". If you use `sourceTake`, the result is only `60.00`, whereas `filterBefore` is `270.00`. That is not a rounding or `BigDecimal` bug: it is the bug of **choosing the wrong operation** on data that is not ordered by `eventTime`.
 
-Ngược lại, nếu yêu cầu là “tiếp tục từ offset 104 của partition đã được xử lý bền vững đến offset 103”, cursorDrop mới là biểu diễn đúng cho việc **đọc phần còn lại của danh sách**. Nó không nên được dùng để quyết định offset đã được ACK trên broker nếu chưa có bằng chứng side effects và checkpoint bền vững.
+Conversely, if the requirement is "resume from offset 104 of a partition already durably processed through offset 103", `cursorDrop` is the right expression for **reading the rest of the list**. It must not be used to decide which offset has been ACKed on the broker without evidence of durable side effects and checkpoints.
 
-### 8.3. Vì sao mã dùng nhiều stream mới?
+### 8.3. Why Does the Code Create Multiple New Streams?
 
-Một đối tượng Stream được thiết kế để tiêu thụ **một lần**. Chẳng hạn:
+A `Stream` object is designed to be consumed **once**. For example:
 
 ~~~java
 Stream<Integer> once = List.of(1, 2, 3).stream();
 List<Integer> first = once.takeWhile(n -> n < 3).toList();
 
-// Không được tiếp tục gọi once.dropWhile(...).
-// Stream đã bị vận hành qua terminal operation.
-// Muốn có nhánh khác, tạo stream mới từ List.
+// You must not call once.dropWhile(...) afterward.
+// The Stream has already been operated on by a terminal operation.
+// To build another branch, create a new Stream from the List.
 ~~~
 
-Ví dụ tạo stream mới mỗi lần từ **cùng một List bất biến**. Nếu nguồn là file động hoặc consumer từ broker, gọi lại nguồn lần hai có thể đọc snapshot khác, phát sinh side effects hoặc thay vị trí nguồn. Cần materialize snapshot, dùng hai nhánh có hợp đồng hoặc thiết kế một lần duyệt ghi cả prefix/suffix.
+The example creates a new stream each time from **the same immutable `List`**. If the source is a changing file or a broker consumer, invoking the source a second time might read a different snapshot, trigger side effects, or advance source position. Materialize a snapshot, use two branches under a defined contract, or design a single pass that records both prefix and suffix.
 
-### 8.4. Không thay List bằng một streaming engine
+### 8.4. Do Not Mistake List for a Streaming Engine
 
-Java Stream API trong ví dụ chạy trên **collection hữu hạn**, không tự có:
-- Broker polling, offset commit, consumer group và rebalance.
-- Keyed state, event-time watermark hoặc allowed lateness.
-- Durable checkpoint, retry queue, transactional sink hay DLQ.
-- Tính đúng một lần của output khi process crash.
-- Điều tiết backpressure của nguồn sự kiện không giới hạn.
+The Java Stream API in the example runs on a **finite collection** and does not automatically provide:
+- Broker polling, offset commits, consumer groups, and rebalances.
+- Keyed state, event-time watermarks, or allowed lateness.
+- Durable checkpoints, retry queues, transactional sinks, or DLQs.
+- Exactly-once output semantics across process crashes.
+- Backpressure regulation for unbounded event sources.
 
-Cần kết hợp Stream API với hợp đồng hệ thống bên ngoài khi xây pipeline batch, streaming hoặc phân tán.
+Combine the Stream API with external system contracts when building batch, streaming, or distributed pipelines.
 
-## 9. Những trường hợp biên phải thử
+## 9. Edge Cases That Must Be Tested
 
-### 9.1. Không phần tử nào thỏa
+### 9.1. No Elements Match
 
 ~~~java
 List<Integer> a = List.of(5, 6, 7);
@@ -663,9 +663,9 @@ System.out.println(
 ); // [5, 6, 7]
 ~~~
 
-Phần tử đầu tiên chính là ranh giới; dropWhile không bỏ gì.
+The first element itself is the boundary; `dropWhile` drops nothing.
 
-### 9.2. Mọi phần tử đều thỏa
+### 9.2. Every Element Matches
 
 ~~~java
 List<Integer> b = List.of(1, 2, 3);
@@ -679,9 +679,9 @@ System.out.println(
 ); // []
 ~~~
 
-Với nguồn không giới hạn và predicate luôn true, dropWhile có thể **không bao giờ phát ra phần tử** hoặc hoàn tất; takeWhile cũng không tự kết thúc nếu không gặp false. Không dùng chúng để bảo đảm một job streaming vô hạn sẽ hoàn thành.
+On an unbounded source with an always-true predicate, `dropWhile` may **never emit an element** or terminate; `takeWhile` will likewise not terminate on its own if it never encounters `false`. Never rely on them to guarantee termination of an unbounded streaming job.
 
-### 9.3. Phần tử bằng cutoff
+### 9.3. Element Equal to the Cutoff
 
 ~~~java
 List<Integer> c = List.of(4, 5, 6);
@@ -695,15 +695,15 @@ System.out.println(
 ); // [5,6]
 ~~~
 
-Nếu dùng điều kiện nhỏ hơn hoặc bằng, giá trị 5 có thể thuộc tiền tố. Trong xử lý cửa sổ, dùng khoảng **[start,end)** là một hợp đồng phổ biến để event đúng end thuộc cửa sổ sau; không thay < thành <= tùy tiện.
+If `<=` were used instead, `5` would fall into the prefix. In windowing, `[start, end)` intervals are a common contract so an event exactly at `end` belongs to the next window; never swap `<` for `<=` arbitrarily.
 
-### 9.4. Predicate có thể ném lỗi
+### 9.4. Predicate Can Throw
 
-Nếu eventTime là null, predicate e.eventTime().isBefore(cutoff) sẽ gây NullPointerException. Không bắt mọi exception rồi coi kết quả takeWhile rỗng. Nên decode/validate ở stage trước, có reason và source identity cho record lỗi; với strict data contract có thể fail batch.
+If `eventTime` is `null`, `e.eventTime().isBefore(cutoff)` throws a `NullPointerException`. Do not catch all exceptions and treat the `takeWhile` result as empty. Decode/validate in an earlier stage with a reason and source identity for bad records; under a strict data contract, fail the batch.
 
-### 9.5. Một stream không thể tự chia thành hai nhánh bền vững
+### 9.5. One Stream Cannot Split Itself into Two Durable Branches
 
-Nếu muốn cả prefix và suffix từ nguồn đọc một lần, có thể dùng vòng for trên List để xác định chỉ số ranh giới, rồi subList hai phần. Nhưng subList là view vào List gốc; nếu List có thể bị chỉnh sửa, cần tạo bản sao hoặc snapshot bất biến trước khi phát kết quả.
+If you need both the prefix and the suffix from a single read of a source, you can use a `for`/`while` loop on a `List` to find the boundary index and then slice with `subList`. However, `subList` is a view backed by the original `List`; if the `List` can be mutated, make copies or immutable snapshots before emitting results.
 
 ~~~java
 List<Integer> ordered = List.of(1, 2, 3, 8, 2, 4);
@@ -723,11 +723,11 @@ List<Integer> suffix = List.copyOf(
 // prefix = [1,2,3]; suffix = [8,2,4]
 ~~~
 
-Vòng này minh họa cùng semantics, không tự tạo checkpoint/transaction khi xử lý nguồn ngoài.
+This loop illustrates the same semantics and does not create checkpoints or transactions when processing external sources.
 
-## 10. sorted, Comparator và tính đơn điệu
+## 10. sorted, Comparator, and Monotonicity
 
-Một cách biến điều kiện eventTime < cutoff thành tiền tố là sắp toàn bộ snapshot tăng theo eventTime rồi dùng takeWhile. Nhưng **sort chỉ đúng nếu có thứ tự cần thiết, dữ liệu có thể sort và kết quả thay đổi thứ tự được chấp nhận**.
+One way to turn `eventTime < cutoff` into a prefix is to sort the entire snapshot in ascending `eventTime` order and then call `takeWhile`. However, **sorting is only right when that ordering is needed, the data can be sorted, and reordering the output is acceptable**.
 
 ~~~java
 Comparator<Event> byTimeThenOffset =
@@ -743,52 +743,52 @@ List<Event> early = ordered.stream()
     .toList();
 ~~~
 
-Với fixture cùng một partition, offset là tiebreak đầy đủ vì mỗi offset chỉ có một source record. Với nhiều partitions, offset một mình **không định danh toàn cục**; comparator có thể cần eventTime, topic, partition, offset hoặc business sequence theo hợp đồng.
+In the single-partition fixture, `offset` is a sufficient tie-breaker because each offset corresponds to only one source record. Across multiple partitions, `offset` alone **is not globally identifying**; the comparator may need `eventTime`, `topic`, `partition`, `offset`, or a business sequence per contract.
 
-### 10.1. Tiebreak nào là đủ?
+### 10.1. Which Tie-Breaker Is Sufficient?
 
-| Nhu cầu | Khóa thứ tự gợi ý | Lưu ý |
+| Need | Suggested sort key | Notes |
 | --- | --- | --- |
-| Phân loại tất cả events trước cutoff | eventTime, tiebreak để trình bày | filter có thể đơn giản hơn sort |
-| Giữ stable display order | eventTime + source identity đầy đủ | Không dùng random UUID phát sinh lúc xử lý |
-| Xử lý cập nhật entity theo thứ tự | Source sequence/version authoritative | eventTime trùng không đủ phân giải |
-| Cắt source partition để resume | Source offset tăng | Không đảo theo eventTime |
-| Tạo file canonical cho hash | Business key + source identity | Cần serialization version |
+| Classify all events before cutoff | eventTime, tie-breaker for display | `filter` may be simpler than sorting |
+| Keep stable display order | eventTime + full source identity | Never use a random UUID generated at processing time |
+| Process entity updates in order | Authoritative source sequence/version | Equal eventTime is insufficient to resolve order |
+| Slice source partition to resume | Ascending source offset | Do not reorder by eventTime |
+| Produce canonical file for hashing | Business key + source identity | Requires serialization version |
 
-Nếu chỉ cần chia events thành trước/sau cutoff, **filter** thường phù hợp và tránh chi phí sort. Dùng takeWhile sau sort nếu cần chính **tiền tố đã sắp** cho xử lý tiếp, chẳng hạn chọn bản đầu theo một trật tự đã xác định.
+If you only need to split events into before/after cutoff, **`filter`** is usually appropriate and avoids sorting cost. Use `takeWhile` after `sorted` when you specifically need **the sorted prefix** for downstream processing, such as picking the leading entries under a defined ordering.
 
-### 10.2. Không dùng max eventTime để chứng minh toàn bộ dữ liệu đủ
+### 10.2. Do Not Use Max eventTime to Prove All Data Has Arrived
 
-Một sorted snapshot hiện tại có thể đủ trong batch, nhưng một nguồn streaming tiếp tục nhận late events. Việc đã thấy eventTime 09:10 không chứng minh **không bao giờ** còn eventTime 09:03 đến từ producer khác.
+A current sorted snapshot may be complete in batch, while a streaming source continues receiving late events. Having seen `eventTime` `09:10` does **not** prove that no `eventTime` `09:03` will arrive from another producer.
 
-Một hệ streaming cần **watermark/allowed lateness/completeness contract**. Việc sort một micro-batch hiện tại không tự làm các micro-batches tương lai có eventTime tăng.
+A streaming system needs a **watermark/allowed-lateness/completeness contract**. Sorting the current micro-batch does not automatically make future micro-batches increase in `eventTime`.
 
-### 10.3. Chi phí của việc sắp xếp
+### 10.3. Cost of Sorting
 
-Với N phần tử cần giữ để sắp:
+With `N` elements buffered for sorting:
 
-- Sorting trên collection hữu hạn thường có độ phức tạp thời gian cỡ \(O(N\log N)\).
-- Có thể cần bộ nhớ đệm đáng kể hoặc external sort cho dataset lớn.
-- Source cursor và memory/state pressure là các vấn đề khác phép sort.
-- Không sort toàn bộ một stream vô hạn bằng Stream.sorted rồi trông đợi kết quả trả dần.
+- Sorting a finite collection typically has time complexity around \(O(N\log N)\).
+- It may require substantial memory buffering or external sorting for large datasets.
+- Source cursor tracking and memory/state pressure are distinct concerns from the sort itself.
+- Do not sort an unbounded stream via `Stream.sorted` expecting incremental output.
 
-Đối với nguồn đã được bảo đảm sắp tăng, takeWhile có thể giúp dừng một pipeline hữu hạn sau ranh giới; nếu không, việc sort bổ sung có thể đắt hơn filter.
+When a source is already guaranteed sorted ascending, `takeWhile` can stop a finite pipeline after the boundary; otherwise, adding a sort can be more expensive than `filter`.
 
-## 11. Ngữ nghĩa trên unordered streams
+## 11. Semantics on Unordered Streams
 
-Khi stream không có encounter order, khái niệm “tiền tố dài nhất” không còn một kết quả duy nhất.
+When a stream has no encounter order, the notion of "longest prefix" no longer has a single unique result.
 
-Với **takeWhile** của unordered stream:
+For **takeWhile** on an unordered stream:
 
-- Nếu chỉ một số phần tử thỏa predicate, một implementation được phép chọn **một tập con không xác định** của các phần tử thỏa.
-- Không được kỳ vọng đó là “ba phần tử xuất hiện đầu tiên”, vì không có “đầu tiên” theo encounter order được bảo đảm.
-- Với dữ liệu cần đầy đủ, không dùng nó như một cách thay thế filter.
+- If only some elements match the predicate, an implementation is permitted to select **a nondeterministic subset** of the matching elements.
+- You must not expect it to be "the first three elements to appear", because there is no guaranteed "first" in encounter order.
+- When completeness is required, do not use it as a replacement for `filter`.
 
-Với **dropWhile** trên unordered stream:
+For **dropWhile** on an unordered stream:
 
-- Implementation được phép bỏ **một tập con không xác định** của các phần tử thỏa predicate; những phần tử không thỏa vẫn thuộc kết quả.
-- Một số phần tử thỏa predicate có thể còn lại trong kết quả.
-- Không dùng dropWhile để khẳng định mọi bản ghi cũ đã bị loại.
+- The implementation is permitted to drop **a nondeterministic subset** of the elements matching the predicate; non-matching elements remain in the result.
+- Some elements matching the predicate may still remain in the result.
+- Do not use `dropWhile` to claim that all old records were removed.
 
 ~~~java
 Set<Integer> unordered = new HashSet<>(
@@ -803,11 +803,11 @@ List<Integer> kept = unordered.stream()
     .dropWhile(n -> n < 4)
     .toList();
 
-// Không có một tiền tố business cố định nào
-// được HashSet bảo đảm ở hai phép toán trên.
+// No fixed business prefix is
+// guaranteed by HashSet across these two operations.
 ~~~
 
-### 11.1. Gọi unordered() trên List không tương đương shuffle
+### 11.1. Calling unordered() on a List Is Not Equivalent to Shuffling
 
 ~~~java
 List<Integer> values = List.of(1, 2, 3, 4, 5);
@@ -818,17 +818,17 @@ List<Integer> result = values.stream()
     .toList();
 ~~~
 
-Java có thể tình cờ trả [1,2,3] trong một lần chạy. Điều đó **không tạo guarantee** rằng các run khác, cách chia partition khác hoặc JDK khác sẽ giữ kết quả này. Khi đã bỏ ràng buộc order, kết quả không thích hợp làm báo cáo “toàn bộ records trước cutoff”.
+Java might happen to return `[1, 2, 3]` on a single run. That **creates no guarantee** that subsequent runs, different partitionings, or different JDKs will keep that result. Once the ordering constraint is removed, the result is unsuitable for reporting "all records before cutoff".
 
-### 11.2. Khi nào unordered có thể chấp nhận?
+### 11.2. When Is unordered Acceptable?
 
-Có thể chấp nhận khi sản phẩm **không cần đúng một tiền tố hoặc tập xác định**, và nghiệp vụ thực sự cho phép chọn một tập con bất kỳ theo API. Đây là tình huống hiếm trong xử lý dữ liệu cần đối soát.
+It is acceptable when the output **does not require an exact prefix or deterministic set**, and the business genuinely allows choosing an arbitrary subset permitted by the API. This is rare in reconcilable data processing.
 
-Ví dụ xử lý mang tính *best effort* có thể quan tâm giới hạn tài nguyên hơn tính đầy đủ. Nhưng nếu yêu cầu là “mọi sự kiện PAID trong ngày” hoặc “mọi event trước 09:05”, **không nên dùng unordered takeWhile** để tiết kiệm thời gian rồi vẫn tuyên bố coverage 100%.
+For example, *best-effort* processing may prioritize resource bounds over completeness. However, if the requirement is "all PAID events in the day" or "all events before 09:05", **do not use unordered `takeWhile`** to save time while still claiming 100% coverage.
 
-## 12. Parallel streams và chi phí giữ thứ tự
+## 12. Parallel Streams and the Cost of Preserving Order
 
-Parallel Stream **không đồng nghĩa unordered Stream**. Một List có encounter order khi được parallelStream xử lý vẫn có order logic; nhiều operations phải bảo đảm kết quả theo order dù các worker đánh giá predicate ở những thời điểm khác nhau.
+A parallel stream **is not the same as an unordered stream**. A `List` with an encounter order still retains its logical order when processed via `parallelStream()`; many operations must preserve ordered results even though workers evaluate predicates at different times.
 
 ~~~java
 List<Integer> values = List.of(1, 2, 3, 4, 5, 6);
@@ -837,41 +837,41 @@ List<Integer> prefix = values.parallelStream()
     .takeWhile(n -> n < 4)
     .toList();
 
-// Với ordered source, kết quả logic phải là [1,2,3].
+// For an ordered source, the logical result must be [1,2,3].
 ~~~
 
-Tuy vậy, để tìm **tiền tố dài nhất** trên nhiều partition song song, hệ thống có thể phải biết partition nào chứa false đầu tiên, chờ những phần trước và phối hợp kết quả. Vì vậy takeWhile/dropWhile có thể **đắt đáng kể** trên ordered parallel streams, nhất là khi phải giữ thứ tự nghiêm ngặt và dữ liệu rất lớn.
+However, to find the **longest prefix** across multiple parallel partitions, the runtime may have to identify which partition contains the first `false`, wait for preceding segments, and coordinate results. Consequently, `takeWhile`/`dropWhile` can be **significantly expensive** on ordered parallel streams, especially when strict ordering is required on large datasets.
 
-### 12.1. Bỏ order để tăng tốc có thể đổi kết quả
+### 12.1. Dropping Order for Speed Can Change Results
 
-Một số tài liệu Java khuyến nghị bỏ ràng buộc encounter order trong trường hợp nghiệp vụ cho phép, nhằm cải thiện hiệu năng song song. Nhưng với use case phân đoạn theo offset hoặc sự kiện trước cutoff, **bỏ order là thay đổi semantics**, không phải tối ưu tương đương.
+Some Java references suggest relaxing encounter order when business rules allow to improve parallel performance. For offset slicing or pre-cutoff event slicing, however, **dropping order changes semantics**, rather than being an equivalent optimization.
 
-Đo throughput/goodput, CPU, memory, thời gian đến ranh giới và tính đúng. Không chỉ so thời gian chạy rồi bỏ qua những events bị thiếu.
+Measure throughput/goodput, CPU, memory, time to boundary, and correctness together. Do not compare runtime alone while ignoring missing events.
 
-### 12.2. forEach và forEachOrdered
+### 12.2. forEach and forEachOrdered
 
 ~~~java
 values.parallelStream().forEach(
     n -> System.out.print(n + " ")
 );
 
-// Thứ tự in có thể khác encounter order.
+// Output order may differ from encounter order.
 
 values.parallelStream().forEachOrdered(
     n -> System.out.print(n + " ")
 );
 
-// Action theo encounter order của ordered source;
-// không có nghĩa các lambda upstream luôn chạy tuần tự.
+// Action runs in the encounter order of the ordered source;
+// this does not mean upstream lambdas always run sequentially.
 ~~~
 
-forEachOrdered có thể tốn chi phí phối hợp và **không thể sửa đầu vào vốn không có thứ tự**. Không dùng kết quả in log của forEach để suy vị trí boundary của takeWhile.
+`forEachOrdered` incurs coordination overhead and **cannot fix an input that had no order to begin with**. Do not use log print order from `forEach` to infer the boundary position of `takeWhile`.
 
-### 12.3. Đừng đặt side effect trong predicate
+### 12.3. Do Not Place Side Effects in Predicates
 
 ~~~java
-// Anti-pattern: không lấy số lần predicate được gọi
-// làm số records đã xử lý và ACK.
+// Anti-pattern: do not treat predicate invocation count
+// as the count of processed and ACKed records.
 AtomicInteger inspected = new AtomicInteger();
 
 List<Integer> p = values.parallelStream()
@@ -882,26 +882,26 @@ List<Integer> p = values.parallelStream()
     .toList();
 ~~~
 
-Trong parallel stream, số lần đánh giá predicate không phải giao thức commit: engine có thể cần kiểm tra thêm phần tử ngoài tiền tố, đánh giá không theo thời gian nguồn và thay chiến lược thực thi. Số inspected **không** đồng nghĩa số source offsets đã ghi sink bền vững.
+In a parallel stream, predicate evaluation count is not a commit protocol: the engine may test elements beyond the prefix, evaluate out of source time order, and vary its execution strategy. The `inspected` count does **not** mean those source offsets were durably written to the sink.
 
-Nếu cần đếm records đầu vào/ra cho audit, dùng nguồn và sink có quyết định xử lý rõ; không biến peek/predicate thành chỗ ghi business side effects.
+If you need input/output record counts for auditing, track explicit processing decisions at source and sink; never turn `peek`/predicates into places that perform business side effects.
 
-## 13. Lazy execution, short circuit và giới hạn stream vô hạn
+## 13. Lazy Execution, Short-Circuiting, and Bounding Infinite Streams
 
-takeWhile là một phép toán trung gian **stateful, short-circuiting**: với nguồn có thứ tự, nó có thể ngừng tạo thêm kết quả khi đã gặp phần tử false đầu tiên. dropWhile cũng stateful nhưng, sau khi bỏ tiền tố, **tiếp tục trả phần còn lại**. Vì vậy dropWhile không phải một cách dừng đọc toàn stream ở ranh giới ấy.
+`takeWhile` is a **stateful, short-circuiting** intermediate operation: on an ordered source, it can stop producing further results once the first `false` element is reached. `dropWhile` is also stateful, but after dropping the prefix, it **continues emitting the remaining elements**. Thus `dropWhile` is not a way to stop reading the rest of the stream at that boundary.
 
-Một pipeline không chạy ngay khi khai báo:
+A pipeline does not execute immediately upon declaration:
 
 ~~~java
 Stream<Integer> pipeline = Stream.of(1, 2, 3, 9, 2)
     .takeWhile(n -> n < 5);
 
-// Chỉ khi gọi terminal operation mới thực thi.
+// Execution happens only when a terminal operation is called.
 List<Integer> result = pipeline.toList();
 // [1, 2, 3]
 ~~~
 
-### 13.1. Nguồn vô hạn có thể khác nhau rõ rệt
+### 13.1. Unbounded Sources Behave Very Differently
 
 ~~~java
 List<Integer> firstFive = Stream.iterate(
@@ -918,39 +918,39 @@ List<Integer> afterFive = Stream.iterate(
 // [6,7,8]
 ~~~
 
-Nếu bỏ limit ở pipeline thứ hai và gọi toList trên Stream.iterate vô hạn, kết quả không hoàn tất trong trường hợp bình thường. Nếu predicate của takeWhile luôn true trên nguồn vô hạn, nó cũng không tự tạo mốc kết thúc.
+If you omit `limit` in the second pipeline and call `toList` on an infinite `Stream.iterate`, execution will not complete normally. If the `takeWhile` predicate is always `true` on an unbounded source, it likewise creates no termination point on its own.
 
-### 13.2. Short-circuit không phải xác nhận xử lý bền vững
+### 13.2. Short-Circuiting Is Not Durable Processing Confirmation
 
-Ngay cả khi takeWhile trả một List với ba events, những điều sau **không tự xảy ra**:
+Even when `takeWhile` returns a `List` of three events, the following do **not happen automatically**:
 
-- Không ghi payment fact vào database.
-- Không commit broker offsets.
-- Không lưu checkpoint hoặc trạng thái dedup.
-- Không ack side outputs/quarantine.
-- Không xác minh tất cả events trước event-time cutoff đã đến.
+- No payment fact is written to the database.
+- No broker offsets are committed.
+- No checkpoint or deduplication state is persisted.
+- No side outputs/quarantine records are acknowledged.
+- No verification is made that all events prior to the event-time cutoff have arrived.
 
-Nó chỉ tạo kết quả **trên chuỗi phần tử thực sự được đọc theo ngữ nghĩa Stream**. Việc một phần tử không được trả không chứng minh nó chưa bị upstream nhìn tới hoặc rằng nguồn an toàn để advance cursor.
+It merely produces a result **over the sequence of elements actually read under Stream semantics**. The fact that an element was not emitted does not prove upstream never inspected it or that it is safe to advance the source cursor.
 
-### 13.3. Tránh phụ thuộc mutable state trong predicate
+### 13.3. Avoid Mutable State Dependencies in Predicates
 
 ~~~java
-// Không nên:
+// Do not do this:
 int[] counter = {0};
 List<Integer> unstable = values.stream()
     .takeWhile(n -> counter[0]++ < 3)
     .toList();
 ~~~
 
-Đây là cách lạm dụng predicate làm limit theo số lượng, làm semantics phụ thuộc side effects và khó duy trì nếu chuyển sang parallel. Dùng limit(3) nếu muốn lấy ba phần tử, hoặc một phép phân đoạn có trạng thái/cursor tường minh khi business logic yêu cầu.
+This misuses a predicate as a count-based limit, making semantics depend on side effects and breaking maintainability if switched to parallel execution. Use `limit(3)` to take three elements, or an explicit stateful/cursor-based segmentation operator when business logic requires it.
 
-Nếu predicate đọc giá trị cấu hình thay đổi trong lúc stream chạy, hai phần tử có thể được đánh giá dưới hai chính sách khác nhau. Cần pin config/ruleVersion cho một input snapshot.
+If a predicate reads configuration that changes mid-stream, two elements may be evaluated under different policies. Pin `config`/`ruleVersion` for a given input snapshot.
 
-## 14. Batch và xử lý file: Cắt header, phạm vi và con trỏ
+## 14. Batch and File Processing: Header Trimming, Ranges, and Cursors
 
-Trong một batch hữu hạn, takeWhile/dropWhile có thể hữu ích khi file hoặc List có **thứ tự vật lý/logic rõ**. Tuy nhiên, bản thân file có nhiều loại thứ tự: thứ tự dòng, source sequence, ngày nghiệp vụ và thời gian nhập vào kho có thể khác nhau.
+In a finite batch, `takeWhile`/`dropWhile` can be helpful when a file or `List` has a **clear physical/logical order**. However, a file itself has multiple kinds of order: line order, source sequence, business date, and warehouse ingestion time may all differ.
 
-### 14.1. Bỏ một tiền tố header
+### 14.1. Dropping a Header Prefix
 
 ~~~java
 List<String> fileLines = List.of(
@@ -966,13 +966,13 @@ List<String> afterHeader = fileLines.stream()
     .dropWhile(line -> line.startsWith("#"))
     .toList();
 
-// Bỏ hai dòng metadata đầu, giữ lại header CSV,
-// dữ liệu và cả dòng note ở sau.
+// Drops the two leading metadata lines, keeps the CSV header,
+// data rows, and the note line later in the body.
 ~~~
 
-dropWhile chỉ bỏ **các dòng comment liên tiếp ở đầu**. Nếu cần loại mọi comment bất cứ vị trí nào, dùng filter phù hợp; nhưng khi parse CSV chuẩn, không tự động loại mọi dòng bắt đầu bằng ký tự # nếu nội dung có thể hợp lệ. Hợp đồng file quyết định.
+`dropWhile` drops only **contiguous leading comment lines**. If all comments anywhere in the file should be removed, `filter` fits; however, when parsing standard CSV, do not blindly remove every line starting with `#` if valid content could start with it. Let the file contract decide.
 
-### 14.2. Lấy vùng trước một sentinel
+### 14.2. Taking the Region Before a Sentinel
 
 ~~~java
 List<String> rows = List.of(
@@ -989,11 +989,11 @@ List<String> section = rows.stream()
 // [row-001,row-002]
 ~~~
 
-Dùng khi sentinel là mốc kết thúc chính thức theo file format, không phải dữ liệu bình thường xuất hiện tình cờ. Nếu muốn phần sau sentinel **không bao gồm chính sentinel**, cần thêm xử lý riêng: dropWhile giữ phần tử false đầu tiên (chính END_OF_SECTION).
+Use this when the sentinel is an official section terminator per the file format rather than normal data appearing accidentally. If you need the part after the sentinel **excluding the sentinel itself**, additional handling is required: `dropWhile` retains the first `false` element (`END_OF_SECTION` itself).
 
-### 14.3. Resume batch theo source row index
+### 14.3. Resuming a Batch by Source Row Index
 
-Giả sử một file snapshot đã được pin checksum và processor xác nhận bền vững mọi source rows trước index 500. Trên List đã sắp theo row index:
+Suppose a file snapshot has a pinned checksum and the processor has durably confirmed all source rows before index `500`. On a `List` ordered by row index:
 
 ~~~java
 List<Row> remaining = snapshotRows.stream()
@@ -1001,64 +1001,64 @@ List<Row> remaining = snapshotRows.stream()
     .toList();
 ~~~
 
-Điều kiện sử dụng:
+Usage requirements:
 
-- File không bị thay đổi giữa lần đầu và lần resume; có snapshot ID/checksum.
-- Row index thực sự tăng dần trong stream.
-- Quyết định của mọi row trước 500 đã được commit hoặc handoff an toàn.
-- Nếu row 498 chưa có quyết định bền vững, **không** được tự lấy max processed index 499 làm cursor 500.
-- Kết quả đã ghi của rows sau cursor phải idempotent khi replay, nhất là khi một số chunks chạy song song.
+- The file did not change between the initial run and the resume; there is a snapshot ID/checksum.
+- `rowIndex` truly increases monotonically in the stream.
+- Decisions for every row before `500` have been committed or safely handed off.
+- If row `498` lacks a durable decision, you must **not** treat max processed index `499` as cursor `500`.
+- Writes for rows after the cursor must be idempotent upon replay, especially if some chunks execute concurrently.
 
-### 14.4. Chunking khác tìm cutoff
+### 14.4. Chunking vs. Cutoff Search
 
-limit(500) cắt theo số lượng, takeWhile(rowIndex < 500) cắt theo nội dung key. Nếu có gaps trong rowIndex, hai thao tác cho ranh giới khác nhau. Phải xác định cursor là “số hàng đã xử lý”, “row index kế tiếp” hay “source offset kế tiếp”.
+`limit(500)` slices by element count, whereas `takeWhile(rowIndex < 500)` slices by key value. If there are gaps in `rowIndex`, the two operations yield different boundaries. Define clearly whether the cursor represents "number of rows processed", "next row index", or "next source offset".
 
-### 14.5. Dòng lỗi trong phần đầu
+### 14.5. Malformed Lines in the Leading Segment
 
-Một record parse lỗi có thể đứng ở offset 102. Nếu pipeline dùng takeWhile đến cutoff để đọc 100–103 nhưng bỏ qua record lỗi mà vẫn đánh dấu entire range done, sẽ làm mất nguồn. Hãy lưu quyết định QUARANTINED/RETRY_DEFERRED hoặc fail chunk theo hợp đồng trước khi tiến progress.
+A record with a parse error might sit at offset `102`. If a pipeline uses `takeWhile` up to a cutoff to read `100–103` but ignores the malformed record while still marking the entire range done, source data is lost. Persist a `QUARANTINED`/`RETRY_DEFERRED` decision or fail the chunk according to contract before advancing progress.
 
-**Stream API không ghi metadata commit hộ ta.** Nó chỉ tạo chuỗi con trên một lần duyệt.
+**The Stream API does not write commit metadata for us.** It merely produces a subsequence over a single pass.
 
-## 15. Streaming: Event time, watermark và late data
+## 15. Streaming: Event Time, Watermarks, and Late Data
 
-Trong streaming, không có tập đóng tự nhiên. Một mốc eventTime chỉ xác định phân loại nếu có chính sách về **event đến muộn** và **window finality**.
+In streaming, there is no naturally closed set. An `eventTime` boundary only defines classification together with a policy for **late events** and **window finality**.
 
-Giả sử cửa sổ [09:00,09:05) gom thanh toán PAID. Một eventTime=09:03 xuất hiện ở source offset 104, tức sau một eventTime=09:05 tại offset 103.
+Suppose window `[09:00, 09:05)` aggregates `PAID` payments. An `eventTime=09:03` appears at source offset `104`, right after an `eventTime=09:05` at offset `103`.
 
-Nếu dùng:
+If you use:
 
 ~~~java
 sourceByOffset.stream()
     .takeWhile(e -> e.eventTime().isBefore(cutoff))
 ~~~
 
-thì E05 lúc 09:03 **không được nhận** bởi takeWhile, dù thuộc cửa sổ theo event time. Stream API không bảo đảm nguồn đã ngừng gửi events cũ khi thấy một event mới.
+then E05 at `09:03` **is missed** by `takeWhile`, even though it belongs to the window in event time. The Stream API cannot guarantee that the source has stopped sending old events once a newer event is seen.
 
-### 15.1. Watermark khác gặp một event tại cutoff
+### 15.1. A Watermark Differs from Seeing One Event at the Cutoff
 
-Một watermark thể hiện chính sách tiến độ event-time của engine, không phải phép so đơn lẻ trên event đầu tiên vượt cutoff. Có thể có:
+A watermark expresses the engine's event-time progress policy, not a single comparison against the first event crossing the cutoff. There may be:
 
-- Event đúng giờ được đưa vào window.
-- Event muộn nhưng vẫn trong allowed lateness được cập nhật window.
-- Event quá muộn được đưa vào late side output hoặc correction workflow.
-- Window phát provisional rồi phát revision mới/final theo chính sách.
+- On-time events placed into the window.
+- Late events still within `allowed lateness` updating the window.
+- Excessively late events routed to a late side output or correction workflow.
+- Windows emitting provisional outputs and later new/final revisions per policy.
 
-Không dùng takeWhile để tự thay thế bộ quản lý watermark và stateful windows.
+Never use `takeWhile` as a DIY replacement for watermark management and stateful windows.
 
-### 15.2. Khi nào được phép dùng takeWhile trong streaming?
+### 15.2. When Is takeWhile Allowed in Streaming?
 
-Có thể dùng trên **micro-batch hữu hạn** đã được sắp theo một khóa business đủ mạnh, nếu nghiệp vụ cần đúng tiền tố đó. Ví dụ chọn một tập window keys đã sort để tạo báo cáo tạm.
+It can be used on a **finite micro-batch** already sorted by a sufficiently strong business key if the business genuinely needs that exact prefix—for example, selecting a prefix of sorted window keys for an interim report.
 
-Nhưng stream input giữa các micro-batches vẫn có thể không đơn điệu theo eventTime. Sort micro-batch hiện tại không chứng minh không còn late events ở micro-batch kế tiếp.
+However, stream input across micro-batches can still be non-monotonic in `eventTime`. Sorting the current micro-batch does not prove no late events will appear in the next micro-batch.
 
-### 15.3. DropWhile không tự phân loại late events
+### 15.3. dropWhile Does Not Automatically Classify Late Events
 
-Giả sử cần tách hai nhánh:
+Suppose two branches are needed:
 
-- Nhánh xử lý events trước cutoff.
-- Nhánh xử lý events từ cutoff trở đi.
+- A branch processing events before the cutoff.
+- A branch processing events at or after the cutoff.
 
-Nếu nguồn không sắp theo eventTime, dùng hai filter bổ sung với cùng snapshot/definition thường diễn đạt ý định rõ hơn:
+If the source is not sorted by `eventTime`, two complementary `filter` calls over the same snapshot/definition usually express the intent much more clearly:
 
 ~~~java
 List<Event> before = microBatch.stream()
@@ -1070,23 +1070,23 @@ List<Event> atOrAfter = microBatch.stream()
     .toList();
 ~~~
 
-Để xử lý một nguồn vô hạn, phải thêm keyed state, lateness policy, watermark, backpressure và checkpoint phù hợp. Hai List hữu hạn không là một streaming operator đầy đủ.
+To handle an unbounded source, you must add keyed state, a lateness policy, watermarks, backpressure, and proper checkpoints. Two finite `List`s do not constitute a complete streaming operator.
 
-### 15.4. Event time và join enrichment
+### 15.4. Event Time and Join Enrichment
 
-Nếu hai luồng Orders và Catalog được JOIN theo eventTime, việc chọn prefix của Orders theo source offset không chứng minh catalog counterpart đã đến. Một event thiếu dimension có thể cần pending state/deferred join, không phải dropWhile bỏ qua mọi event trước cutoff.
+If two streams—Orders and Catalog—are joined by `eventTime`, taking a prefix of Orders by source offset does not prove the catalog counterpart has arrived. An event missing its dimension record may need pending state or a deferred join, rather than letting `dropWhile` skip everything before a cutoff.
 
-Với temporal/as-of JOIN, xác định validFrom/validTo của dimension theo eventTime và reference snapshot. Đừng nhầm một bản đến sai thứ tự với dữ liệu sai schema.
+For temporal/as-of joins, resolve dimension `validFrom`/`validTo` against `eventTime` and a reference snapshot. Do not confuse an out-of-order arrival with schema-invalid data.
 
-### 15.5. Provisional và final output
+### 15.5. Provisional and Final Output
 
-Một window có thể từng phát sum=60.00 rồi sửa thành 270.00 khi các late events hợp lệ đến. Nếu output là changelog, phải dùng window key/outputRevision hoặc retraction để cập nhật materialized view; không append thêm 270.00 vào 60.00 như một khoản thanh toán mới.
+A window may initially emit `sum=60.00` and later revise it to `270.00` when valid late events arrive. If the output is a changelog, use `windowKey`/`outputRevision` or retractions to update the materialized view; do not append `270.00` on top of `60.00` as a brand-new payment.
 
-**Nội dung cửa sổ và trạng thái đã công bố phải có revision/lineage**, không suy từ takeWhile rằng dữ liệu đã final.
+**Window contents and published state must carry revision/lineage**, rather than inferring finality from `takeWhile`.
 
-## 16. Phân tán và nhiều partitions: Không có một offset toàn cục
+## 16. Distributed and Multi-Partition Processing: No Single Global Offset
 
-Trong hệ phân tán, mỗi partition thường có thứ tự riêng. Một topic hai partitions có thể có:
+In distributed systems, each partition typically has its own order. A two-partition topic may look like:
 
 ~~~text
 Partition P0:
@@ -1100,11 +1100,11 @@ Partition P1:
   offset 102 -> E06
 ~~~
 
-Offset 101/P0 không xảy ra “trước” hay “sau” offset 101/P1 theo một thứ tự total order mặc định. Nếu dữ liệu được hợp nhất tùy completion order của worker rồi dùng takeWhile trên kết quả, ranh giới có thể không ổn định giữa hai lần chạy.
+Offset `101/P0` does not happen "before" or "after" offset `101/P1` under a default total order. If data is merged in arbitrary worker completion order and then passed to `takeWhile`, the boundary can vary across runs.
 
-### 16.1. Tách cursor theo từng partition
+### 16.1. Track Cursors Per Partition
 
-Một cấu trúc đúng hơn là:
+A sounder structure is:
 
 ~~~text
 committedNextOffset:
@@ -1112,20 +1112,20 @@ committedNextOffset:
   P1 -> 101
 ~~~
 
-Mỗi partition có cursor kế tiếp riêng và cần bảo đảm tất cả offsets trước cursor đó có quyết định bền vững. Khi một offset bị retry/deferred chưa handoff, frontier của **partition liên quan** không được nhảy qua.
+Each partition has its own next cursor and must ensure all offsets prior to that cursor have durable decisions. When one offset is `RETRY_DEFERRED` and not safely handed off, the frontier of the **relevant partition** must not jump over it.
 
-### 16.2. Nếu cần một thứ tự toàn cục
+### 16.2. When a Global Order Is Required
 
-Có thể:
+You can:
 
-- Dùng một nguồn sequencer authoritative.
-- Định nghĩa comparator theo eventTime + source identity đầy đủ cho **snapshot hữu hạn**.
-- Dùng keyed processing để chỉ cần thứ tự trong cùng business key.
-- Dùng watermark/completeness barrier cho event-time windows.
+- Use an authoritative single sequencer.
+- Define a comparator on `eventTime` + full source identity for a **finite snapshot**.
+- Use keyed processing so order is only needed within each business key.
+- Use watermarks/completeness barriers for event-time windows.
 
-Mỗi lựa chọn có tradeoff về latency, buffering, throughput và dữ liệu đến muộn. Không giả định scheduler hay mạng tự tạo trật tự nghiệp vụ.
+Each option has tradeoffs in latency, buffering, throughput, and late-data handling. Never assume the scheduler or network creates business order automatically.
 
-### 16.3. Parallel stream từ List vẫn khác hệ distributed
+### 16.3. A Parallel Stream from a List Still Differs from a Distributed System
 
 ~~~java
 List<Event> prefix = orderedList.parallelStream()
@@ -1133,21 +1133,21 @@ List<Event> prefix = orderedList.parallelStream()
     .toList();
 ~~~
 
-Nếu orderedList thật sự có encounter order theo offset, kết quả logic vẫn là đúng tiền tố theo offset. Nhưng đây là **song song trên một List trong JVM**, không có consumer rebalance, keyed ownership hay distributed checkpoint.
+If `orderedList` genuinely has offset encounter order, the logical result is still the exact offset prefix. However, this is **parallelism over an in-JVM `List`**, with no consumer rebalance, keyed ownership, or distributed checkpointing.
 
-Khi một worker khác được giao lại shard cũ, một source event có thể xử lý hai lần. Business sink cần stable eventId/taskKey, idempotency và fencing/epoch hoặc transaction phù hợp. Việc takeWhile đã lấy đúng phần tử không tự chống duplicate effects.
+When another worker is reassigned an old shard, a source event may be processed twice. The business sink needs stable `eventId`/`taskKey`, idempotency, and fencing/epochs or appropriate transactions. The fact that `takeWhile` picked the right elements does not prevent duplicate effects.
 
-### 16.4. Cắt trước hay sau shuffle?
+### 16.4. Slice Before or After a Shuffle?
 
-Trước khi shuffle, mỗi source partition có thể dùng offset cursor riêng để quyết định phạm vi đọc. Sau shuffle theo productId, encounter order ban đầu có thể không còn, nên không tiếp tục dùng takeWhile trên per-partition offset nếu các records đã được nhóm/chuyển vị trí.
+Before a shuffle, each source partition can use its own offset cursor to define its read range. After shuffling by `productId`, the original encounter order may be gone, so do not keep applying `takeWhile` on per-partition offsets once records have been grouped/repositioned.
 
-Nếu cần cắt theo product group, hãy xác định thứ tự mới và rule riêng, ví dụ sort theo sourceVersion của entity trước khi lấy một prefix theo business threshold.
+If you need to slice within a product group, define the new order and rule explicitly—for instance, sorting by an entity's `sourceVersion` before taking a prefix up to a business threshold.
 
-## 17. Kiểm chứng phục hồi: Stream result khác durable processing decision
+## 17. Recovery Verification: Stream Results Differ from Durable Processing Decisions
 
-Trong ví dụ Java, ta có sourceTake=[E01,E02,E03]. Điều đó **không** cho phép mặc nhiên commit source offset 103.
+In the Java example, we obtained `sourceTake=[E01, E02, E03]`. That does **not** automatically permit committing source offset `103`.
 
-Một flow hoàn chỉnh cần:
+A complete flow needs:
 
 ~~~mermaid
 flowchart TD
@@ -1159,34 +1159,34 @@ flowchart TD
     F --> G["Ack/commit according to protocol"]
 ~~~
 
-Các engines khác nhau có commit order và atomicity khác nhau; sơ đồ chỉ nhấn mạnh **các trách nhiệm phải phối hợp**, không khẳng định mọi hệ đều commit sink trước source theo một thứ tự duy nhất.
+Different engines have different commit orders and atomicity guarantees; the diagram emphasizes **the responsibilities that must coordinate**, rather than claiming all systems commit sink before source in one rigid order.
 
-### 17.1. Contiguous frontier
+### 17.1. Contiguous Frontier
 
-Giả sử offsets 100–103 đã được đọc:
+Suppose offsets `100–103` have been read:
 
-| Offset | Quyết định | Bền vững? |
+| Offset | Decision | Durable? |
 | ---: | --- | --- |
-| 100 | COMMITTED | Có |
-| 101 | COMMITTED | Có |
-| 102 | RETRY_DEFERRED | Chưa handoff |
-| 103 | COMMITTED | Có |
+| 100 | COMMITTED | Yes |
+| 101 | COMMITTED | Yes |
+| 102 | RETRY_DEFERRED | Not yet handed off |
+| 103 | COMMITTED | Yes |
 
-Dù offset 103 đã xong, **safeNextOffset vẫn là 102** nếu offset 102 chưa có quyết định bền vững hoặc chưa được chuyển cho retry subsystem an toàn. Không tính cursor từ số phần tử mà takeWhile trả, không dùng max processed offset.
+Even though offset `103` finished, **`safeNextOffset` remains `102`** if offset `102` does not yet have a durable decision or safe handoff to the retry subsystem. Do not compute the cursor from the count returned by `takeWhile`, and do not use max processed offset.
 
-Nếu offset 102 được handoff vào durable retry queue bằng protocol bảo đảm phục hồi, source có thể advance theo chính sách, nhưng đó là **chuyển trách nhiệm**, không phải nghiệp vụ 102 đã ghi thành công.
+If offset `102` is handed off to a durable retry queue via a recovery-guaranteed protocol, the source may advance per policy—but that is a **transfer of responsibility**, not proof that `102`'s business write succeeded.
 
-### 17.2. Crash trước/sau khi ghi sink
+### 17.2. Crash Before/After Sink Write
 
-Một event E02 được đọc, tính qua takeWhile, rồi database commit; ACK mất và source giao lại. Nếu xử lý bằng một lệnh cộng tổng mỗi lần nhận, E02 có thể bị tính hai lần.
+Event `E02` is read, included by `takeWhile`, and the database commits; the ACK is lost and the source redelivers it. If processing runs an unguarded increment on each delivery, `E02` can be counted twice.
 
-Giữ eventId/operationId ổn định, dùng inbox/unique constraint, transactional state hoặc idempotent upsert theo đúng phạm vi. Stream transformation deterministic vẫn **không bảo đảm exactly-once effect**.
+Keep `eventId`/`operationId` stable and use an inbox/unique constraint, transactional state, or appropriately scoped idempotent upserts. A deterministic Stream transformation still **does not guarantee exactly-once effects**.
 
-### 17.3. Rerun trên snapshot khác
+### 17.3. Rerun on a Changed Snapshot
 
-Nếu một file được thay sau lần chạy đầu mà code vẫn dùng row index/cursor cũ, dropWhile theo index có thể bỏ nhầm dữ liệu mới. Pin snapshot checksum/schema/ruleVersion và xác định lúc nào phải rebuild thay vì resume.
+If a file is replaced after the first run while the code reuses the old row index/cursor, `dropWhile` by index can skip brand-new data by mistake. Pin snapshot checksum/`schema`/`ruleVersion` and define when a rebuild is required instead of a resume.
 
-### 17.4. Không dùng peek để làm audit/ACK
+### 17.4. Do Not Use peek for Auditing or ACKs
 
 ~~~java
 List<Event> result = source.stream()
@@ -1195,35 +1195,35 @@ List<Event> result = source.stream()
     .toList();
 ~~~
 
-peek chủ yếu phục vụ quan sát/debug; không bảo đảm được gọi cho mọi phần tử nguồn trong mọi tối ưu hóa, không thể là nơi ghi transaction hoặc ack offset. Log có thể cho thấy một event đã được nhìn tới nhưng business effect chưa commit. Cần audit decisions tại ranh giới xử lý và lưu trữ phù hợp.
+`peek` is primarily for observation/debugging; it is not guaranteed to run for every source element under every optimization, and it cannot be used for transaction writes or offset ACKs. A log line may show an event was observed even though the business effect never committed. Audit decisions at explicit processing boundaries and durable storage.
 
-## 18. Giám sát, đối soát và kiểm thử tính đúng
+## 18. Monitoring, Reconciliation, and Correctness Testing
 
-Một phép cắt tiền tố có thể trả kết quả hợp lệ theo Stream API nhưng sai yêu cầu nghiệp vụ. Vì vậy cần đo **số records của input scope**, **số records ở từng nhánh** và **số bản vẫn thỏa predicate sau ranh giới đầu tiên**, thay vì chỉ kiểm tra chương trình không ném exception.
+A prefix slice can return a valid Stream API result while violating business requirements. Therefore, track **input scope record count**, **counts in each branch**, and **how many records still match the predicate after the first boundary**, rather than merely checking that the program throws no exception.
 
-### 18.1. Metrics theo giai đoạn
+### 18.1. Stage Metrics
 
-| Metric | Ý nghĩa | Điều cần tránh |
+| Metric | Meaning | What to avoid |
 | --- | --- | --- |
-| input_snapshot_records_total | Records thuộc snapshot/dải nguồn | Không lẫn delivery attempts với unique events |
-| prefix_records_total | Phần tử trả bởi takeWhile | Không gọi là toàn bộ records thỏa p |
-| suffix_records_total | Phần tử trả bởi dropWhile | Có thể chứa các records vẫn thỏa p |
-| predicate_true_total | Số records thỏa p trong toàn input | Đòi hỏi phân loại đầy đủ |
-| predicate_false_total | Số records không thỏa p | Không luôn bằng suffix count |
-| true_after_first_false_total | Số phần tử lại thỏa p sau ranh giới | Phát hiện predicate không đơn điệu |
-| source_safe_next_offset | Cursor bền vững của từng partition | Không dùng max fetched/processed |
-| source_partition_lag | Tiến độ xử lý theo partition | Không gộp offsets thành thứ tự toàn cục |
-| event_time_min/max | Khoảng eventTime đã nhận | Không chứng minh đã nhận hết sự kiện cũ |
-| late_event_total | Events đến muộn theo watermark policy | Không suy chỉ từ offset |
-| cutoff_equal_event_total | Events đúng bằng cutoff | Kiểm tra < so với <= |
-| invalid_timestamp_total | Records không parse được eventTime | Có reason/source identity |
-| ordered_parallel_latency | Chi phí giữ encounter order | Benchmark cùng dataset và độ đúng |
-| committed_business_effect_total | Events đã được ghi nghiệp vụ | Không lẫn với số phần tử Stream trả |
-| checkpoint_failures_total | Lỗi commit state/source positions | Không ACK khi chưa đủ điều kiện |
+| input_snapshot_records_total | Records in the source snapshot/range | Do not mix delivery attempts with unique events |
+| prefix_records_total | Elements returned by takeWhile | Do not label as all records matching p |
+| suffix_records_total | Elements returned by dropWhile | May still contain records matching p |
+| predicate_true_total | Records matching p across entire input | Requires full classification |
+| predicate_false_total | Records failing p | Not always equal to suffix count |
+| true_after_first_false_total | Elements matching p after the boundary | Detects non-monotonic predicates |
+| source_safe_next_offset | Durable cursor per partition | Do not use max fetched/processed |
+| source_partition_lag | Processing progress per partition | Do not merge offsets into a global order |
+| event_time_min/max | Event-time range observed | Does not prove all old events arrived |
+| late_event_total | Events arriving late per watermark policy | Do not infer solely from offset |
+| cutoff_equal_event_total | Events exactly at cutoff | Verify `<` vs `<=` |
+| invalid_timestamp_total | Records with unparseable eventTime | Include reason/source identity |
+| ordered_parallel_latency | Cost of preserving encounter order | Benchmark with dataset and correctness together |
+| committed_business_effect_total | Events with committed business writes | Do not confuse with Stream output count |
+| checkpoint_failures_total | Failures committing state/source positions | Never ACK before preconditions hold |
 
-### 18.2. Bất biến trên bộ dữ liệu mẫu
+### 18.2. Invariants on the Sample Dataset
 
-Với 9 events:
+With 9 events:
 
 \[
 N_{\mathrm{sourceTake}}=3,\quad
@@ -1237,7 +1237,7 @@ T_{\mathrm{sourceDrop}}=390.00,\quad
 60.00+390.00=450.00.
 \]
 
-Khi phân loại toàn snapshot theo eventTime:
+When classifying the entire snapshot by `eventTime`:
 
 \[
 N_{\mathrm{beforeCutoff}}=6,\quad
@@ -1249,18 +1249,18 @@ T_{\mathrm{beforeCutoff}}=270.00,\quad
 T_{\mathrm{atOrAfterCutoff}}=180.00.
 \]
 
-Có ba sự kiện có eventTime trước cutoff nhưng lại nằm trong hậu tố của dropWhile trên offset order:
+There are three events with `eventTime` before the cutoff that fell into the `dropWhile` suffix in offset order:
 
 \[
 N_{\mathrm{trueAfterBoundary}}=3,\quad
 T_{\mathrm{trueAfterBoundary}}=210.00.
 \]
 
-Đó là bằng chứng trực tiếp rằng eventTime predicate **không đơn điệu** theo source encounter order.
+This is direct proof that the `eventTime` predicate is **non-monotonic** with respect to source encounter order.
 
-### 18.3. Kiểm tra tính đơn điệu với một List
+### 18.3. Checking Monotonicity on a List
 
-Với snapshot hữu hạn và predicate thuần, có thể kiểm tra liệu điều kiện đã chuyển false rồi lại true hay chưa:
+For a finite snapshot and a pure predicate, you can check whether the condition ever turned `false` and then `true` again:
 
 ~~~java
 static <T> boolean truePrefixOnly(
@@ -1281,209 +1281,203 @@ static <T> boolean truePrefixOnly(
 }
 ~~~
 
-Trên List fixture theo offset, hàm này trả false do E05 xuất hiện sau E04 nhưng có eventTime trước cutoff. Trên List sorted theo eventTime, nó trả true. Đây là kiểm tra **một input snapshot** chứ không bảo đảm những micro-batches sau sẽ không có late events.
+On the offset-ordered fixture `List`, this function returns `false` because `E05` appears after `E04` yet has an `eventTime` before the cutoff. On the `List` sorted by `eventTime`, it returns `true`. This checks **a single input snapshot** and does not guarantee later micro-batches will contain no late events.
 
-### 18.4. Ma trận kiểm thử
+### 18.4. Test Matrix
 
-| Test | Input/tình huống | Kỳ vọng |
+| Test | Input/Scenario | Expectation |
 | --- | --- | --- |
-| Nguồn ordered | [2,4,6,7,8,10] | take [2,4,6], drop [7,8,10] |
-| Mọi phần tử thỏa | [1,2,3], p < 5 | take toàn bộ, drop rỗng |
-| Không phần tử thỏa | [5,6,7], p < 5 | take rỗng, drop toàn bộ |
-| Sau false lại true | [2,7,4], p even | take [2], drop [7,4] |
-| Empty List | [] | Cả hai rỗng |
-| Bằng cutoff | 04:59,05:00 với p < 05:00 | 05:00 vào drop |
-| Dùng <= thay < | Event đúng cutoff | Kết quả đổi theo contract |
-| Source offset tăng | 100..108, cursor 104 | take 100..103, drop 104..108 |
-| Offset có gaps | 100,102,105 | Cắt theo key không bằng cắt theo count |
-| Nhiều partitions | P0/101 và P1/101 | Không có một global cursor từ offset |
-| EventTime không sắp | E05,E07,E09 đến sau E04 | True-after-false = 3 |
-| takeWhile trên fixture | Offset order | Sum 60.00 |
-| dropWhile trên fixture | Offset order | Sum 390.00 |
-| filter theo eventTime | Toàn snapshot | Before sum 270.00 |
-| filter complement | Toàn snapshot | At/after sum 180.00 |
+| Ordered source | [2,4,6,7,8,10] | take [2,4,6], drop [7,8,10] |
+| All match | [1,2,3], p < 5 | take entire list, drop empty |
+| None match | [5,6,7], p < 5 | take empty, drop entire list |
+| True after false | [2,7,4], p even | take [2], drop [7,4] |
+| Empty List | [] | Both empty |
+| Equal to cutoff | 04:59, 05:00 with p < 05:00 | 05:00 goes to drop |
+| Using <= instead of < | Event right at cutoff | Result changes per contract |
+| Increasing source offset | 100..108, cursor 104 | take 100..103, drop 104..108 |
+| Offsets with gaps | 100,102,105 | Key slicing differs from count slicing |
+| Multiple partitions | P0/101 and P1/101 | No single global cursor from offsets |
+| Unsorted eventTime | E05,E07,E09 arrive after E04 | True-after-false = 3 |
+| takeWhile on fixture | Offset order | Sum 60.00 |
+| dropWhile on fixture | Offset order | Sum 390.00 |
+| filter by eventTime | Entire snapshot | Before sum 270.00 |
+| filter complement | Entire snapshot | At/after sum 180.00 |
 | sorted by eventTime | Tie-break offset | take sum 270.00 |
-| HashSet stream | Không encounter order | Không assert một prefix cố định |
-| List.unordered() | Bỏ order guarantee | Không assert business prefix |
-| Parallel ordered List | 9 records | Giữ prefix logic, đo chi phí |
-| forEach song song | Threads khác lịch | Log không tạo business order |
-| Predicate có side effects | Mutable counter | Dùng limit/cursor đúng, không side effect |
-| Timezone không nhất quán | UTC và local time | Chuẩn hóa Instant/cutoff |
-| Timestamp null | Invalid source | Validate, không bỏ record âm thầm |
-| Rerun file đã thay | Checksum khác | Không resume theo cursor cũ |
-| Stream terminal hai lần | Dùng lại một Stream | Không hợp lệ; tạo Stream mới |
-| Snapshot bất biến hai nhánh | take/drop cùng predicate | Concat khôi phục input |
-| Infinite all-true | take/drop + toList | Không bảo đảm hoàn tất |
-| Early false | takeWhile dừng prefix | Không suy source ACK |
-| Broker redelivery | EventId được gửi lại | Dedup/idempotent business sink |
-| Deferred offset giữa dải | Offset102 chưa durable | Safe frontier 102 |
-| Micro-batch sorted | Late event ở batch sau | Chưa đủ để final window |
-| Window đã final | Event cũ đến muộn | Correction/side output theo policy |
-| JOIN thiếu reference | Dimension tới sau | Pending/deferred phù hợp |
-| Worker rebalance | Stale writer | Fencing hoặc idempotency |
-| Performance benchmark | Ordered parallel vs sequential | So cả latency, memory và correctness |
+| HashSet stream | No encounter order | Must not assert a fixed prefix |
+| List.unordered() | Order guarantee removed | Must not assert business prefix |
+| Parallel ordered List | 9 records | Preserves logical prefix, measure cost |
+| Parallel forEach | Threads scheduled differently | Log order does not create business order |
+| Side-effecting predicate | Mutable counter | Use proper limit/cursor, no side effects |
+| Inconsistent timezone | UTC and local time | Normalize Instant/cutoff |
+| Null timestamp | Invalid source | Validate, never silently drop record |
+| Rerun changed file | Different checksum | Never resume using old cursor |
+| Terminal op twice on Stream | Reuse one Stream | Invalid; create a new Stream |
+| Immutable snapshot two branches | take/drop same predicate | Concat recovers input |
+| Infinite all-true | take/drop + toList | Not guaranteed to terminate |
+| Early false | takeWhile stops prefix | Do not infer source ACK |
+| Broker redelivery | Same EventId redelivered | Dedup/idempotent business sink |
+| Mid-range deferred offset | Offset 102 not durable | Safe frontier 102 |
+| Sorted micro-batch | Late event in later batch | Insufficient for window finality |
+| Finalized window | Old event arrives late | Correction/side output per policy |
+| JOIN missing reference | Dimension arrives later | Appropriate pending/deferred handling |
+| Worker rebalance | Stale writer | Fencing or idempotency |
+| Performance benchmark | Ordered parallel vs sequential | Compare latency, memory, and correctness |
 
-### 18.5. Kiểm thử tính chất
+### 18.5. Property-Based Testing
 
-Trên một List hữu hạn không đổi và predicate thuần, tạo nhiều chuỗi đúng/sai bằng seed rồi kiểm tra:
+Given an immutable finite `List` and a pure predicate, generate various true/false sequences from a seed and check:
 
-1. Prefix nối suffix theo đúng thứ tự phải bằng List gốc.
-2. Mọi phần tử takeWhile trả ra đều thỏa predicate.
-3. Nếu suffix không rỗng, **phần tử đầu** của suffix không thỏa predicate.
-4. Tổng count hai nhánh bằng count nguồn.
-5. Nếu predicate đơn điệu trên nguồn đã sắp, takeWhile(p) bằng filter(p) về membership và order.
-6. Với dữ liệu không đơn điệu, suffix có thể chứa true; đây là hành vi API hợp lệ.
-7. Test riêng cutoff equality, timestamps trùng và comparator tie-break.
-8. Dùng BigDecimal/currency đúng contract để đối soát tiền.
-9. Với nhiều partitions, kiểm tra frontier từng partition độc lập.
-10. Với redelivery, phân biệt source delivery count và unique business effects.
+1. Concatenating `prefix` followed by `suffix` in order equals the original `List`.
+2. Every element returned by `takeWhile` satisfies the predicate.
+3. If `suffix` is non-empty, the **first element** of `suffix` fails the predicate.
+4. Sum of counts of the two branches equals the source count.
+5. If the predicate is monotonic on a sorted source, `takeWhile(p)` matches `filter(p)` in membership and order.
+6. With non-monotonic data, `suffix` may contain `true` elements; this is valid API behavior.
+7. Separately test cutoff equality, duplicate timestamps, and comparator tie-breakers.
+8. Use `BigDecimal`/currency-accurate units when reconciling money.
+9. With multiple partitions, verify each partition frontier independently.
+10. Under redelivery, distinguish source delivery count from unique business effects.
 
-### 18.6. Fault injection: Prefix đúng nhưng commit sai vẫn thất bại
+### 18.6. Fault Injection: Right Prefix, Wrong Commit Still Fails
 
-Gây lỗi tại:
+Inject faults:
 
-1. Sau fetch, trước decode.
-2. Sau normalize, trước takeWhile.
-3. Sau khi takeWhile trả List, trước sink write.
-4. Sau sink COMMIT, trước source ACK.
-5. Khi một offset giữa dải DEFERRED chưa handoff.
-6. Trong consumer rebalance.
-7. Khi worker cũ gửi output sau revoke.
-8. Khi file snapshot bị đổi trước resume.
-9. Khi late event đến sau window final.
-10. Khi output provisional đã publish rồi cần correction.
+1. After fetch, before decode.
+2. After normalize, before `takeWhile`.
+3. After `takeWhile` returns `List`, before sink write.
+4. After sink COMMIT, before source ACK.
+5. When a mid-range offset is DEFERRED without handoff.
+6. During consumer rebalance.
+7. When an old worker emits output after revoke.
+8. When the snapshot file changes before resume.
+9. When a late event arrives after window finality.
+10. When provisional output was published and needs correction.
 
-**PASS** không chỉ là số phần tử trả đúng. Cần cùng business result theo snapshot/ruleVersion, source progress an toàn và không có duplicate effects.
+**PASS** is not merely returning the right number of elements. It requires identical business results for the `snapshot`/`ruleVersion`, safe source progress, and zero duplicate effects.
 
-## 19. Bài thực hành theo độ khó tăng dần
+## 19. Progressive Practice Exercises
 
-### Bài 1 — Tính đầu ra bằng tay
+### Exercise 1 — Compute Outputs by Hand
 
-Cho [2,4,6,7,8,10] và predicate chẵn. Dự đoán kết quả của takeWhile, dropWhile, filter và filter(predicate.negate()).
+Given `[2, 4, 6, 7, 8, 10]` and an even predicate, predict the results of `takeWhile`, `dropWhile`, `filter`, and `filter(predicate.negate())`.
 
-**Đạt khi:** Giải thích vì sao dropWhile vẫn giữ 8,10 còn filter odd không giữ.
+**Pass criteria:** Explain why `dropWhile` retains `8, 10` whereas `filter(odd)` does not.
 
-### Bài 2 — Kiểm tra ranh giới
+### Exercise 2 — Check Boundaries
 
-Cho [], [1,2,3] và [5,6,7] với predicate n < 5. Tính hai nhánh và nêu kết quả tại phần tử đúng bằng cutoff.
+Given `[]`, `[1, 2, 3]`, and `[5, 6, 7]` with predicate `n < 5`, compute both branches and state the outcome for an element equal to the cutoff.
 
-**Đạt khi:** Xử lý đúng empty/all-match/none-match, không nhầm < với <=.
+**Pass criteria:** Handle empty/all-match/none-match accurately and do not confuse `<` with `<=`.
 
-### Bài 3 — Phát hiện predicate không đơn điệu
+### Exercise 3 — Detect Non-Monotonic Predicate
 
-Với List [1,2,9,3,4], predicate n<5, triển khai truePrefixOnly và so takeWhile với filter.
+For `List [1, 2, 9, 3, 4]` and predicate `n < 5`, implement `truePrefixOnly` and compare `takeWhile` with `filter`.
 
-**Đạt khi:** Phát hiện true xuất hiện sau false, không cho hai kết quả được coi là tương đương.
+**Pass criteria:** Detect `true` occurring after `false` and explain why the two results are not equivalent.
 
-### Bài 4 — Chạy Java 17 fixture
+### Exercise 4 — Run the Java 17 Fixture
 
-Chạy TakeDropWhileSourceOrderDemo trên List offsets 100–108.
+Run `TakeDropWhileSourceOrderDemo` on the `List` with offsets `100–108`.
 
-**Đạt khi:** 9 events, 450.00 USD; sourceTake=60.00, sourceDrop=390.00, filterBefore=270.00 và oldInDrop=210.00.
+**Pass criteria:** 9 events, `450.00` USD; `sourceTake=60.00`, `sourceDrop=390.00`, `filterBefore=270.00`, and `oldInDrop=210.00`.
 
-### Bài 5 — Đổi điều kiện tại cutoff
+### Exercise 5 — Change the Cutoff Condition
 
-Thay isBefore bằng điều kiện chấp nhận thời điểm bằng cutoff, quan sát E04=40.00 và đối chiếu tập eventIds theo hai nhánh.
+Replace `isBefore` with a condition accepting timestamps equal to the cutoff, observe `E04=40.00`, and reconcile event IDs across both branches.
 
-**Đạt khi:** Biết boundary contract ảnh hưởng membership, không chỉ thay grand total.
+**Pass criteria:** Understand that the boundary contract changes membership, not merely the grand total.
 
-### Bài 6 — Đảo source order
+### Exercise 6 — Swap Source Order
 
-Đổi vị trí E04 và E05 trong List nhưng giữ nguyên từng eventTime, so takeWhile, dropWhile và filterBefore.
+Swap `E04` and `E05` in the `List` while keeping each `eventTime` unchanged, then compare `takeWhile`, `dropWhile`, and `filterBefore`.
 
-**Đạt khi:** Biết prefix đổi theo encounter order, còn tập thỏa predicate không đổi khi input multiset giữ nguyên.
+**Pass criteria:** Understand that the prefix changes with encounter order while the predicate-matching set stays invariant for the same input multiset.
 
-### Bài 7 — Comparator đủ chặt
+### Exercise 7 — Sufficiently Strict Comparator
 
-Sắp theo eventTime/offset, rồi thêm event ở partition khác có timestamp và offset bằng nhau. Bổ sung partition vào comparator.
+Sort by `eventTime`/`offset`, then add an event from another partition having the same timestamp and offset. Add `partition` to the comparator.
 
-**Đạt khi:** Có thứ tự trình bày ổn định mà không gọi nó là business sequence authoritative.
+**Pass criteria:** Achieve a stable presentation order without calling it an authoritative business sequence.
 
-### Bài 8 — HashSet và unordered
+### Exercise 8 — HashSet and Unordered Streams
 
-Thử một HashSet, sau đó List.stream().unordered().parallel(), áp takeWhile và dropWhile.
+Test a `HashSet`, then `List.stream().unordered().parallel()`, applying `takeWhile` and `dropWhile`.
 
-**Đạt khi:** Không khẳng định một prefix nhất định cho unordered; phân biệt một lần chạy tình cờ đúng với guarantee.
+**Pass criteria:** Do not claim a deterministic prefix for `unordered`; distinguish an accidental matching run from a guarantee.
 
-### Bài 9 — So hiệu năng có kiểm chứng
+### Exercise 9 — Verified Performance Comparison
 
-Sinh một triệu số tăng dần, so sequential/parallel takeWhile, filter và sorted+takeWhile. Ghi elapsed time, memory và kết quả.
+Generate one million ascending numbers and compare sequential/parallel `takeWhile`, `filter`, and `sorted + takeWhile`. Record elapsed time, memory, and results.
 
-**Đạt khi:** Không kết luận từ một lần benchmark, không đổi semantics chỉ để tăng tốc.
+**Pass criteria:** Do not draw conclusions from a single benchmark run, and never alter semantics solely for speed.
 
-### Bài 10 — Cắt file theo cursor
+### Exercise 10 — Slice a File by Cursor
 
-File có 1.000 rows, safe next index=500. Dùng dropWhile chọn 500..999, rồi mô phỏng row 498 chưa durable.
+A file has 1,000 rows, with safe next index `= 500`. Use `dropWhile` to select `500..999`, then simulate row `498` not yet durable.
 
-**Đạt khi:** Biết cursor phải phản ánh contiguous safe progress; không nhảy qua 498.
+**Pass criteria:** Recognize that the cursor must reflect contiguous safe progress and never jump past `498`.
 
-### Bài 11 — Late event trong streaming
+### Exercise 11 — Late Event in Streaming
 
-Window [09:00,09:05) đã phát provisional. EventTime 09:03 xuất hiện ở offset mới. Thiết kế accepted/late/correction flow.
+Window `[09:00, 09:05)` has emitted a provisional result. An `eventTime=09:03` record arrives at a new offset. Design the accepted/late/correction flow.
 
-**Đạt khi:** Phân biệt eventTime, source offset và watermark, có output revision.
+**Pass criteria:** Distinguish `eventTime`, source offset, and watermark, with output revisions.
 
-### Bài 12 — Hai partitions và checkpoint
+### Exercise 12 — Two Partitions and Checkpoints
 
-P0 safe next offset 103, P1 safe next offset 101. Thiết kế resume hai nguồn và recovery khi source redelivery.
+`P0` safe next offset `103`, `P1` safe next offset `101`. Design resume across both sources and recovery on source redelivery.
 
-**Đạt khi:** Không dùng max global offset; có idempotency cho effects.
+**Pass criteria:** No single global max offset; idempotency for business effects.
 
-### Bài 13 — Một Stream chỉ tiêu thụ một lần
+### Exercise 13 — A Stream Is Consumed Only Once
 
-Gọi toList rồi cố dùng Stream object lần nữa; sửa bằng hai Stream mới từ cùng immutable snapshot.
+Call `toList` and attempt to reuse the `Stream` object; fix by creating two new `Stream`s from the same immutable snapshot.
 
-**Đạt khi:** Hiểu nguồn động có thể khác snapshot khi tạo Stream lần sau.
+**Pass criteria:** Understand that a live source may yield a different snapshot when creating a second `Stream`.
 
-### Bài 14 — Quality gate cho báo cáo
+### Exercise 14 — Report Quality Gate
 
-Báo cáo yêu cầu mọi payment trước 09:05, nhưng sourceTake chỉ trả 60.00. Đối soát với filterBefore=270.00.
+A report requires all payments before `09:05`, yet `sourceTake` returns only `60.00`. Reconcile against `filterBefore=270.00`.
 
-**Đạt khi:** Xác định thiếu E05/E07/E09 tổng 210.00, không đổ lỗi cho rounding hoặc retry.
+**Pass criteria:** Identify missing `E05`/`E07`/`E09` totaling `210.00`, rather than blaming rounding or retries.
 
-## 20. Checklist dùng takeWhile/dropWhile đúng theo thứ tự nguồn
+## 20. Checklist for Using takeWhile/dropWhile Properly by Source Order
 
-- [ ] Xác định nhu cầu là **tiền tố** hay **mọi phần tử thỏa predicate**.
-- [ ] Kiểm tra encounter order của nguồn.
-- [ ] Không coi HashSet/HashMap stream có thứ tự nghiệp vụ bảo đảm.
-- [ ] Không nhầm execution order với encounter order.
-- [ ] Với ordered stream, takeWhile lấy tiền tố đúng liên tiếp.
-- [ ] Với ordered stream, dropWhile bỏ tiền tố đúng liên tiếp, giữ hậu tố.
-- [ ] Không coi dropWhile(p) bằng filter(not p).
-- [ ] Không coi takeWhile(p) bằng filter(p) nếu predicate không đơn điệu theo source order.
-- [ ] Kiểm tra true-after-first-false trong snapshot khi định cắt theo cutoff.
-- [ ] Dùng filter/partitioningBy khi cần phân loại toàn bộ input.
-- [ ] Dùng limit/skip cho mục đích đếm phần tử, không dùng mutable counter trong predicate.
-- [ ] Quy định rõ < hay <= và timestamp đúng bằng cutoff.
-- [ ] Chuẩn hóa eventTime/ZoneId và precision theo hợp đồng.
-- [ ] Nếu dùng sorted, có comparator đủ chặt và tiebreak ổn định.
-- [ ] Không dùng thứ tự eventTime đã sort làm source offset cursor.
-- [ ] Không sort toàn bộ stream vô hạn rồi mong hoàn tất.
-- [ ] Không dùng unordered() để tối ưu khi vẫn cần một prefix chính xác.
-- [ ] Benchmark parallel ordered takeWhile/dropWhile cùng output quality gate.
-- [ ] Không ghi business side effects, source ACK hoặc checkpoint trong predicate/peek.
-- [ ] Không dùng số lần predicate chạy để suy số records đã commit.
-- [ ] Không tái sử dụng Stream đã qua terminal operation.
-- [ ] Khi tạo hai nhánh, dùng cùng immutable input snapshot hoặc protocol phân phối rõ.
-- [ ] Phân biệt header prefix với comments có thể xuất hiện giữa file body.
-- [ ] Với batch resume, tiến cursor sau durable decisions, không dựa vào max fetched.
-- [ ] Với streaming, phân biệt eventTime, processingTime, watermark và source offset.
-- [ ] Late events có allowed lateness/correction/side output theo policy.
-- [ ] Không coi max eventTime đã thấy là bằng chứng nhận đủ events cũ.
-- [ ] Với nhiều partitions, giữ safe next offset riêng.
-- [ ] Không commit vượt offset DEFERRED chưa được handoff an toàn.
-- [ ] Phân biệt source redelivery và logical business replay.
-- [ ] JOIN/reference đến muộn cần pending/deferred policy thích hợp.
-- [ ] Đối soát count, amount, IDs và offsets của prefix, suffix và toàn input.
-- [ ] Test empty/all-match/none-match, true-after-false và cutoff equality.
-- [ ] Dùng BigDecimal/minor units đúng currency khi so số tiền.
-- [ ] Test source replay, crash sau sink commit, checkpoint và rebalance.
-- [ ] Ghi snapshot/ruleVersion/comparator/cutoff khi kiểm chứng kết quả.
+- [ ] Identify whether the need is a **prefix** or **all elements matching the predicate**.
+- [ ] Verify the source's encounter order.
+- [ ] Do not assume a `HashSet`/`HashMap` stream has a guaranteed business order.
+- [ ] Do not confuse execution order with encounter order.
+- [ ] On ordered streams, `takeWhile` takes the contiguous matching prefix.
+- [ ] On ordered streams, `dropWhile` drops the contiguous matching prefix and keeps the suffix.
+- [ ] Do not treat `dropWhile(p)` as `filter(not p)`.
+- [ ] Do not treat `takeWhile(p)` as `filter(p)` if the predicate is not monotonic along source order.
+- [ ] Check for `true`-after-first-`false` in the snapshot when considering slicing by a cutoff.
+- [ ] Use `filter`/`partitioningBy` when classifying the entire input.
+- [ ] Use `limit`/`skip` for count-based slicing, never mutable counters inside predicates.
+- [ ] Specify `<` vs `<=` and exact cutoff equality explicitly.
+- [ ] Normalize `eventTime`/`ZoneId` and precision per contract.
+- [ ] If using `sorted`, use a sufficiently strict comparator with a stable tie-breaker.
+- [ ] Do not use sorted `eventTime` order as a source offset cursor.
+- [ ] Do not sort an unbounded stream expecting completion.
+- [ ] Do not call `unordered()` to optimize when an exact prefix is required.
+- [ ] Benchmark parallel ordered `takeWhile`/`dropWhile` alongside output quality gates.
+- [ ] Do not place business side effects, source ACKs, or checkpoints inside predicates/`peek`.
+- [ ] Do not infer committed record counts from predicate invocation counts.
+- [ ] Do not reuse a `Stream` after a terminal operation.
+- [ ] When splitting into two branches, use the same immutable input snapshot or an explicit distribution protocol.
+- [ ] Distinguish a leading header prefix from comments embedded in the file body.
+- [ ] For batch resume, advance the cursor after durable decisions, not max fetched.
+- [ ] For streaming, distinguish `eventTime`, `processingTime`, watermarks, and source offsets.
+- [ ] Handle late events with allowed lateness/correction/side outputs per policy.
+- [ ] Do not treat max observed `eventTime` as proof that all old events have arrived.
+- [ ] Across multiple partitions, track safe next offset independently.
+- [ ] Do not commit past a `DEFERRED` offset not yet safely handed off.
+- [ ] Distinguish source redelivery from logical business replay.
+- [ ] Handle late JOIN/reference arrivals with proper pending/deferred policies.
+- [ ] Reconcile counts, amounts, IDs, and offsets across prefix, suffix, and full input.
+- [ ] Test empty/all-match/none-match, `true`-after-`false`, and cutoff equality.
+- [ ] Use `BigDecimal`/currency minor units when comparing monetary amounts.
+- [ ] Test source replay, crash after sink commit, checkpointing, and rebalance.
+- [ ] Record `snapshot`/`ruleVersion`/`comparator`/`cutoff` when verifying results.
 
-**Điểm cốt lõi:** Trong Java Streams, **takeWhile và dropWhile là phép xử lý tiền tố theo encounter order**, không phải hai cách viết khác của filter. Với dữ liệu đã sắp theo khóa phù hợp, chúng hữu ích để chia một lô tại ranh giới; với eventTime đến sai thứ tự, nhiều partitions hoặc nguồn unordered, dùng chúng như phép lọc tổng quát có thể làm sai dữ liệu. Một pipeline DATA_PROCESSING đúng phải hiểu **thứ tự nguồn, tính đơn điệu của điều kiện, snapshot, watermark và tiến độ commit**, rồi kiểm chứng các bất biến khi mở rộng từ Java Collections sang batch, streaming và xử lý phân tán.
-
-
-
-
-
-
+**Key takeaway:** In Java Streams, **`takeWhile` and `dropWhile` are prefix operations along encounter order**, not alternative ways to write `filter`. When data is already sorted by the appropriate key, they are useful for splitting a batch at a boundary; when `eventTime` arrives out of order, across multiple partitions, or on unordered sources, using them as general filters can corrupt data. A sound `DATA_PROCESSING` pipeline accounts for **source order, predicate monotonicity, snapshots, watermarks, and commit progress**, then verifies invariants when scaling from Java Collections to batch, streaming, and distributed processing.

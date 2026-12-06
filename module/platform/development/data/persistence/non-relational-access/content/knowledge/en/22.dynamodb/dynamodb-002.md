@@ -1,61 +1,61 @@
-# Thiết kế theo mẫu truy cập và giới hạn truy vấn ngoài khóa
+# Access-Pattern Design and Non-Key Query Limits
 
-Một nền tảng đào tạo Java lưu hàng triệu đơn đăng ký khóa học trên Amazon DynamoDB. API thường cần: lấy đơn theo mã trong tổ chức; liệt kê các đơn tháng này theo thời gian; hiển thị đơn đang chờ xử lý; đôi khi tra đơn theo email người mua. Nếu nhóm kỹ thuật tạo bảng chỉ với **orderId** làm khóa rồi viết mọi truy vấn từ một repository tổng quát, các API còn lại rất dễ rơi vào **Scan** toàn bảng hoặc **FilterExpression** trên rất nhiều item. Kết quả có thể đúng với mười bản ghi thử nghiệm nhưng tốn chi phí và chậm khi có hàng triệu item.
+A Java training platform stores millions of course enrollment orders in Amazon DynamoDB. APIs commonly need to: fetch an order by code within an organization; list this month's orders chronologically; display pending orders; and occasionally look up orders by buyer email. If the engineering team creates a table with only **orderId** as the key and writes every query from a generic repository, the remaining APIs easily fall into full-table **Scans** or **FilterExpressions** over huge numbers of items. Results may look fine with ten test records, yet become expensive and slow at millions of items.
 
-**DynamoDB được thiết kế từ mẫu truy cập (access patterns) trước, không phải từ danh sách các trường của object Java.** Một bảng có thể chứa nhiều kiểu item; key và index quyết định truy vấn nào có thể được định tuyến hiệu quả. Thêm điều kiện lọc sau khi đọc không tương đương tạo một đường truy cập mới.
+**DynamoDB is designed from access patterns first, not from a list of Java object fields.** One table can hold multiple item types; keys and indexes determine which queries can be routed efficiently. Adding post-read filter conditions does not equate to creating a new access path.
 
-Bài thuộc chương **DynamoDB** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, trong lộ trình khảo sát cách ứng dụng Java truy cập các mô hình NoSQL document, key-value, wide-column và graph. Ngoài MongoDB, Redis, Cassandra, Neo4j, DynamoDB cung cấp một ví dụ quan trọng về key-value/document được vận hành như một dịch vụ: phải chọn API, driver/SDK và cách thiết kế dữ liệu dựa trên ràng buộc truy vấn, nhất quán, chỉ mục, mở rộng, giao dịch và lỗi.
+This lesson belongs to the **DynamoDB** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, along the path exploring how Java applications access NoSQL document, key-value, wide-column, and graph models. Alongside MongoDB, Redis, Cassandra, and Neo4j, DynamoDB provides an important example of a key-value/document store operated as a managed service: you must choose APIs, drivers/SDKs, and data models based on query constraints, consistency, indexing, scaling, transactions, and failure modes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thu thập và ưu tiên **access patterns**, tính được input key nào có sẵn từ từng API.
-- Phân biệt **partition key**, **sort key**, **GetItem**, **Query**, **Scan** và **FilterExpression**.
-- Thiết kế khóa có tenant scope, time bucket và tie-breaker để phục vụ truy vấn theo thứ tự.
-- Chọn **GSI** và **LSI** dựa vào yêu cầu, đánh đổi throughput, lag và tính nhất quán.
-- Giải thích vì sao Query có **giới hạn 1 MB mỗi trang**, và vì sao trang rỗng vẫn có thể có **LastEvaluatedKey**.
-- Dùng **AWS SDK for Java 2.x** để đọc bằng GetItem/Query, phân trang và ghi có điều kiện.
-- Phát hiện **hot partition**, chi phí RCU/WCU, thiết kế index dư thừa, vấn đề multi-tenant và cập nhật nhiều item.
-- Xây dựng integration tests cho truy vấn, pagination, uniqueness, eventual consistency và lỗi.
+- Gather and prioritize **access patterns**, and determine which key inputs are available in each API.
+- Distinguish **partition key**, **sort key**, **GetItem**, **Query**, **Scan**, and **FilterExpression**.
+- Design keys with tenant scope, time buckets, and tie-breakers to serve ordered queries.
+- Choose **GSI** and **LSI** based on requirements, weighing throughput, lag, and consistency trade-offs.
+- Explain why Query has a **1 MB per-page limit**, and why an empty page can still return a **LastEvaluatedKey**.
+- Use **AWS SDK for Java 2.x** to read via GetItem/Query, paginate, and perform conditional writes.
+- Identify **hot partitions**, RCU/WCU costs, redundant index designs, multi-tenant issues, and multi-item updates.
+- Build integration tests for queries, pagination, uniqueness, eventual consistency, and failures.
 
-## 1. Mẫu truy cập là bản đặc tả của bảng DynamoDB
+## 1. Access Patterns Are the Specification of a DynamoDB Table
 
-Trước khi viết entity, hãy hỏi:
+Before writing entities, ask:
 
-1. **Ai gọi API?** Có phân tổ chức/tenant và role không?
-2. **Có những input nào?** Org ID, order ID, tháng/ngày, status, khoảng thời gian?
-3. **Kết quả là một item hay danh sách?** Có cần sắp theo thời gian không?
-4. **Giới hạn là bao nhiêu?** 20, 50 hay hàng triệu item? Có pagination không?
-5. **Tần suất đọc/ghi, SLA và tính nhất quán?** Dữ liệu mới ghi có phải hiện ngay ở mọi màn hình không?
-6. **Khối lượng và phân phối tải?** Một tenant lớn có thể chiếm phần lớn request không?
-7. **Lúc đổi trạng thái, dữ liệu nào phải cập nhật cùng nhau?**
+1. **Who calls the API?** Are there organization/tenant boundaries and roles?
+2. **What inputs are available?** Org ID, order ID, month/day, status, time range?
+3. **Is the result a single item or a list?** Does it need chronological sorting?
+4. **What are the bounds?** 20, 50, or millions of items? Is there pagination?
+5. **Read/write frequency, SLA, and consistency?** Must newly written data appear immediately on every screen?
+6. **Volume and load distribution?** Can one large tenant account for most requests?
+7. **On state transitions, what data must update together?**
 
-Ví dụ yêu cầu của service **Orders**:
+Example requirements for an **Orders** service:
 
-| Mã | API/mẫu truy cập | Input thực sự có | Kết quả | Tần suất | Đòi hỏi |
+| Code | API/Access Pattern | Inputs Actually Available | Result | Frequency | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| **AP1** | Xem một đơn | tenantId + orderId | Một đơn | Rất cao | Tránh quét, bảo vệ tenant |
-| **AP2** | Danh sách đơn theo tháng | tenantId + yyyyMM | 50 đơn/trang | Cao | Mới nhất trước |
-| **AP3** | Danh sách theo trạng thái | tenantId + status + yyyyMM | 50 đơn/trang | Cao | Chấp nhận trễ nhỏ nếu là dashboard |
-| **AP4** | Đơn trong khoảng nhiều tháng | tenantId + tập bucket | Nhiều trang | Trung bình | Giới hạn fan-out và tổng kết quả |
-| **AP5** | Tìm theo email khách hàng | tenantId + email | Một hoặc nhiều đơn | Thấp | Quy định rõ PII và index nếu thực sự cần |
-| **AP6** | Báo cáo toàn bộ giao dịch | Khoảng ngày/toàn hệ | Khối lượng lớn | Theo lịch | Không chạy Scan không giới hạn trong request |
+| **AP1** | View one order | tenantId + orderId | One order | Very high | Avoid scanning, protect tenant |
+| **AP2** | Monthly order list | tenantId + yyyyMM | 50 orders/page | High | Newest first |
+| **AP3** | List by status | tenantId + status + yyyyMM | 50 orders/page | High | Tolerates slight lag if dashboard |
+| **AP4** | Orders across multiple months | tenantId + set of buckets | Multiple pages | Medium | Limit fan-out and total results |
+| **AP5** | Search by customer email | tenantId + email | One or more orders | Low | Clear PII rules and index only if truly needed |
+| **AP6** | Full transaction report | Date range/system-wide | Large volume | Scheduled | Never run unbounded Scan in a request |
 
-Ngay từ bảng này thấy **orderId-only** không đáp ứng AP2/AP3. Và **tenantId + month** không tự đáp ứng AP1 nếu API chỉ biết orderId, không biết month. Từng access pattern cần một đường truy cập rõ: khóa bảng chính, index, item tra cứu hoặc một pipeline báo cáo riêng.
+This table immediately shows **orderId-only** does not satisfy AP2/AP3. Likewise, **tenantId + month** does not automatically satisfy AP1 if the API only knows orderId and not month. Each access pattern requires an explicit access path: base table key, index, lookup item, or a separate reporting pipeline.
 
-### 1.1. Thiết kế access pattern không giống “tạo index cho mọi trường”
+### 1.1. Access-Pattern Design Is Not "Index Every Field"
 
-DynamoDB không cung cấp cùng mô hình tối ưu truy vấn tùy ý như một SQL query planner với nhiều dạng join/index tổng quát. **FilterExpression không biến một cột thường thành khóa được tìm hiệu quả**. GSI giúp thêm một đường truy cập nhưng cần write/throughput/storage và dữ liệu GSI có thể trễ so với bảng.
+DynamoDB does not offer the same arbitrary query optimizer model as a SQL query planner with general joins and indexes. **FilterExpression does not turn a regular column into an efficiently searchable key**. A GSI adds an access path, but requires writes/throughput/storage and GSI data can lag behind the base table.
 
-**Không phải tất cả yêu cầu tìm kiếm phải nằm trong cùng một bảng**. Với tìm kiếm toàn văn, thống kê khối lượng lớn hay báo cáo nhiều chiều, đôi khi giải pháp đúng là một datastore/index chuyên dụng hoặc projection/batch pipeline khác, có chiến lược đồng bộ.
+**Not every search requirement belongs in the same table.** For full-text search, large-scale aggregations, or multi-dimensional reporting, the right solution is sometimes a dedicated datastore/search index or a separate projection/batch pipeline with a sync strategy.
 
-## 2. Partition key và sort key quyết định khả năng truy vấn
+## 2. Partition Key and Sort Key Determine Query Capability
 
-Một bảng DynamoDB có **primary key** thuộc một trong hai dạng:
+A DynamoDB table has a **primary key** in one of two forms:
 
-- **Simple primary key:** chỉ có **partition key** (hash key). Một giá trị partition key xác định một item.
-- **Composite primary key:** gồm **partition key + sort key**. Cặp giá trị này xác định một item; nhiều item có thể chia sẻ một partition key nhưng có sort key khác nhau.
+- **Simple primary key:** **partition key** (hash key) only. One partition key value identifies one item.
+- **Composite primary key:** **partition key + sort key**. This pair identifies one item; multiple items can share a partition key while having different sort keys.
 
-Ví dụ:
+Example:
 
 ~~~text
 PK = ORG#org-42#MONTH#202611
@@ -68,20 +68,20 @@ PK = ORG#org-99#MONTH#202611
 SK = ORDER#2026-11-29T11:00:00.000Z#order-300
 ~~~
 
-Đối với bảng có PK/SK:
+For a table with PK/SK:
 
-| Thao tác | Điều kiện | Đặc điểm |
+| Operation | Condition | Characteristics |
 | --- | --- | --- |
-| **GetItem** | Cung cấp **đúng cả PK và SK** | Đọc một item bằng khóa đầy đủ |
-| **Query** | **PK = giá trị**; tùy chọn điều kiện trên SK | Đọc các item trong một key partition, theo sort key |
-| **Scan** | Không cần partition key | Duyệt item trên bảng/index, có thể rất tốn chi phí |
-| **FilterExpression** | Lọc dữ liệu sau quá trình đọc của Query/Scan | Không giảm item được đọc để tính read capacity |
+| **GetItem** | Supply **both exact PK and SK** | Reads one item by full key |
+| **Query** | **PK = value**; optional condition on SK | Reads items in one key partition, ordered by sort key |
+| **Scan** | No partition key needed | Traverses items on table/index, can be very costly |
+| **FilterExpression** | Filters data after the Query/Scan read step | Does not reduce items read for read capacity billing |
 
-Trong một **Query**, biểu thức điều kiện khóa luôn đòi hỏi **so sánh bằng đối với partition key**. Sort key (nếu có) hỗ trợ các điều kiện như bằng, so sánh phạm vi, **BETWEEN** hoặc **begins_with** theo loại dữ liệu/cú pháp phù hợp. Không thể thay **PK = :pk** bằng **PK LIKE '%foo%'**, cũng không tự query mọi PK có prefix giống nhau từ khóa bảng chính.
+In a **Query**, the key condition expression always requires an **equality comparison on the partition key**. The sort key (if present) supports conditions such as equality, range comparisons, **BETWEEN**, or **begins_with** according to the appropriate data type/syntax. You cannot replace **PK = :pk** with **PK LIKE '%foo%'**, nor automatically query all PKs sharing a prefix from the base table key.
 
-### 2.1. Sort key là chuỗi có thứ tự byte, không phải phép tìm kiếm tự do
+### 2.1. Sort Keys Are Byte-Ordered Strings, Not Free-Form Search
 
-Nếu dùng String sort key theo thời gian, chuẩn hóa timestamp:
+If using a String sort key for time, normalize timestamps:
 
 ~~~text
 ORDER#2026-11-29T09:17:04.123Z#order-100
@@ -89,19 +89,19 @@ ORDER#2026-11-29T09:17:04.123Z#order-101
 ORDER#2026-11-30T00:00:00.000Z#order-102
 ~~~
 
-Chọn **UTC**, số chữ số cố định và một chuẩn biểu diễn duy nhất để thứ tự từ điển phù hợp thứ tự thời gian. **orderId** cuối key là tie-breaker khi hai đơn được tạo cùng millisecond.
+Choose **UTC**, fixed digit counts, and one canonical representation so lexicographic order matches chronological order. The trailing **orderId** acts as a tie-breaker when two orders are created in the same millisecond.
 
-Không trộn các biểu diễn **+07:00**, **Z**, số chữ số mili-giây dài ngắn khác nhau rồi mặc định sắp xếp chuỗi là sắp xếp thời gian tuyệt đối. Nếu muốn dùng số, có thể lưu timestamp epoch trong sort key kiểu Number, nhưng cách ghép prefix và ID cần thay đổi; phải chọn một dạng nhất quán.
+Do not mix **+07:00**, **Z**, and varying millisecond widths and assume string order equals absolute time order. If you want numbers, you can store epoch timestamps in a Number sort key, though prefix and ID concatenation must change; pick one consistent format.
 
-### 2.2. Nhóm logic không đồng nghĩa một physical partition
+### 2.2. Logical Grouping Does Not Equal One Physical Partition
 
-Các item có cùng **partition key** tạo thành một item collection logic; DynamoDB ánh xạ dữ liệu đến physical partitions nội bộ và có thể điều chỉnh khi mở rộng. Nhưng **một giá trị key bị truy cập quá nóng vẫn có thể gây giới hạn/điểm nóng**. Không suy rằng mọi tenant nên có một PK duy nhất vì hệ thống tự mở rộng.
+Items with the same **partition key** form a logical item collection; DynamoDB maps data to internal physical partitions and can adjust as it scales. Still, **an overly hot key value can cause throttling/hotspots**. Never assume every tenant should share a single PK just because the system auto-scales.
 
-## 3. Một thiết kế thực tế cho AP1, AP2 và AP3
+## 3. A Practical Design for AP1, AP2, and AP3
 
-Để phục vụ nhiều yêu cầu mà không quét, ta dùng **một bảng CourseOrders** chứa hai loại item và một **GSI1**. Đây là một phương án minh họa, không phải schema duy nhất.
+To serve multiple requirements without scanning, we use **one CourseOrders table** holding two item types and one **GSI1**. This is an illustrative option, not the only schema.
 
-### 3.1. Item dạng OrderSummary cho danh sách theo tháng
+### 3.1. OrderSummary Item for Monthly Lists
 
 ~~~text
 PK        = ORG#<tenant>#MONTH#<yyyyMM>
@@ -117,15 +117,15 @@ GSI1PK    = ORG#<tenant>#STATUS#PENDING#MONTH#<yyyyMM>
 GSI1SK    = ORDER#<createdAtUtc>#<orderId>
 ~~~
 
-**AP2:** Query bảng chính bằng **PK = ORG#org-42#MONTH#202611**, điều kiện sort key **begins_with(SK,'ORDER#')**, **ScanIndexForward=false** để đảo thứ tự.
+**AP2:** Query the base table with **PK = ORG#org-42#MONTH#202611**, sort key condition **begins_with(SK,'ORDER#')**, and **ScanIndexForward=false** to reverse order.
 
-**AP3:** Query **GSI1** bằng **GSI1PK = ORG#org-42#STATUS#PENDING#MONTH#202611**, lấy item mới nhất trước theo **GSI1SK**.
+**AP3:** Query **GSI1** with **GSI1PK = ORG#org-42#STATUS#PENDING#MONTH#202611**, retrieving newest items first by **GSI1SK**.
 
-Đặt tenantId trong cả PK chính và GSI1PK giúp query index luôn có điểm bắt đầu trong phạm vi tenant. Điều này **không thay thế kiểm tra quyền của user**, nhưng tránh kiểu GSI theo status toàn hệ dễ gây nóng hoặc lẫn dữ liệu tổ chức.
+Putting tenantId in both the base PK and GSI1PK ensures index queries always start scoped to a tenant. This **does not replace user authorization checks**, but avoids system-wide status GSIs that easily become hot or mix organization data.
 
-### 3.2. Item dạng OrderLocator cho tra cứu theo orderId
+### 3.2. OrderLocator Item for orderId Lookup
 
-Vì AP1 chỉ có tenantId và orderId, không có month/createdAt, ta lưu một item tra cứu riêng:
+Because AP1 only has tenantId and orderId without month/createdAt, we store a separate lookup item:
 
 ~~~text
 PK          = ORG#<tenant>#ORDER#<orderId>
@@ -139,65 +139,65 @@ status      = PENDING
 totalCents  = 125000
 ~~~
 
-**AP1:** GetItem đúng **PK=ORG#org-42#ORDER#order-100**, **SK=META**. Nếu locator chỉ chứa khóa tới summary, có thể GetItem lần hai để lấy đầy đủ dữ liệu. Nếu locator chứa mọi thuộc tính cần cho màn hình chi tiết, một lần đọc là đủ nhưng sẽ có dữ liệu nhân bản.
+**AP1:** GetItem with exact **PK=ORG#org-42#ORDER#order-100**, **SK=META**. If the locator only holds keys pointing to the summary, a second GetItem can fetch full details. If the locator holds all attributes needed by the detail screen, one read suffices at the cost of duplicated data.
 
-**Đánh đổi:** khi tạo đơn, ta cần ghi locator và summary. DynamoDB **TransactWriteItems** có thể thực hiện một nhóm thao tác được hỗ trợ trên các item trong phạm vi giao dịch của DynamoDB, nhưng không miễn phí về chi phí, độ trễ và giới hạn service. Nếu một bên ghi thành công và bên kia không, dữ liệu có thể không nhất quán nếu chỉ gọi hai PutItem độc lập. Dùng transaction hoặc một workflow projection có reconcile theo mức độ yêu cầu.
+**Trade-off:** when creating an order, both locator and summary must be written. DynamoDB **TransactWriteItems** can execute a supported group of operations across items within DynamoDB's transaction scope, though not for free in cost, latency, and service limits. If one side succeeds and the other fails under two independent PutItem calls, data can diverge. Use a transaction or a projection workflow with reconciliation based on requirements.
 
-### 3.3. Sơ đồ các đường truy cập
+### 3.3. Access Path Diagram
 
 ~~~mermaid
 flowchart TD
     A["AP1: tenant + orderId"] --> B["GetItem: OrderLocator"]
     C["AP2: tenant + month"] --> D["Query: CourseOrders PK"]
     E["AP3: tenant + status + month"] --> F["Query: GSI1PK"]
-    B --> G["Chi tiết đơn"]
-    D --> H["Danh sách theo createdAt"]
-    F --> I["Danh sách theo status"]
-    J["AP4: nhiều tháng"] --> K["Nhiều Query có giới hạn + merge"]
+    B --> G["Order details"]
+    D --> H["List by createdAt"]
+    F --> I["List by status"]
+    J["AP4: multiple months"] --> K["Multiple bounded Queries + merge"]
 ~~~
 
-### 3.4. Một bảng chứa nhiều entity types có phức tạp không?
+### 3.4. Is a Single Table with Multiple Entity Types Complex?
 
-Có. Đây là **single-table design**: dùng chung PK/SK với các prefix để phục vụ nhiều mẫu truy cập. Nó có thể giảm số hệ cần quản lý và giúp transaction giữa các item trong cùng bảng, nhưng đòi hỏi hợp đồng chặt chẽ về:
+Yes. This is **single-table design**: sharing PK/SK with prefixes to serve multiple access patterns. It can reduce the number of tables/systems to manage and help keep transactions within one table, but it demands strict contracts on:
 
-- Prefix, các kiểu item và version schema.
-- Thuộc tính nào bắt buộc với OrderLocator hay OrderSummary.
-- Ai là writer của mỗi loại item; khi đổi status, cập nhật/đối soát hai bản sao ra sao.
-- GSI nào chỉ áp dụng cho loại item nào.
-- TTL, retention, backfill và migration.
+- Prefixes, item types, and schema versions.
+- Which attributes are required on OrderLocator vs OrderSummary.
+- Who writes each item type; on status changes, how both copies are updated/reconciled.
+- Which GSI applies to which item type.
+- TTL, retention, backfill, and migration.
 
-Không phải mọi bài toán nên dùng một bảng duy nhất. Nếu module nhỏ và access patterns đơn giản, nhiều bảng rõ ràng có thể dễ vận hành hơn. **Tối ưu số bảng không phải mục tiêu thay thế tối ưu truy vấn và độ tin cậy.**
+Not every problem should use a single table. If a module is small and access patterns are simple, multiple clear tables can be easier to operate. **Minimizing table count is not a goal that replaces query efficiency and reliability.**
 
-## 4. Query khác Scan: điểm mấu chốt về giới hạn ngoài khóa
+## 4. Query vs Scan: The Key Point About Non-Key Limits
 
-Trong DynamoDB:
+In DynamoDB:
 
 ~~~text
 Query:
-  KeyConditionExpression (dùng key để chọn phạm vi đọc)
-     -> đọc item theo key/index
-     -> áp FilterExpression (nếu có)
-     -> trả kết quả
+  KeyConditionExpression (uses keys to select read range)
+     -> read items by key/index
+     -> apply FilterExpression (if any)
+     -> return results
 
 Scan:
-  đọc một phần/toàn bộ bảng hoặc index
-     -> áp FilterExpression (nếu có)
-     -> trả kết quả
+  read part or all of a table or index
+     -> apply FilterExpression (if any)
+     -> return results
 ~~~
 
-Giả sử một tháng có **200.000 đơn** của một tổ chức, trong đó chỉ **500 đơn** có status=PENDING.
+Suppose one month has **200,000 orders** for an organization, of which only **500 orders** have status=PENDING.
 
-| Phương án | Truy vấn | Dữ liệu phải xem xét |
+| Option | Query | Data Examined |
 | --- | --- | --- |
-| **Query bảng + Filter** | PK=tenant-month, filter status=PENDING | Có thể phải đọc rất nhiều item trong tháng trước khi lọc |
-| **Query GSI1** | GSI1PK=tenant-status-month | Định tuyến thẳng tới nhóm item theo status |
-| **Scan + Filter** | Không có PK, filter tenant/status | Có thể phải đọc qua dữ liệu nhiều tổ chức/tháng |
+| **Table Query + Filter** | PK=tenant-month, filter status=PENDING | May have to read huge numbers of monthly items before filtering |
+| **GSI1 Query** | GSI1PK=tenant-status-month | Routes directly to the status item group |
+| **Scan + Filter** | No PK, filter tenant/status | May have to read across many organizations/months |
 
-**FilterExpression được áp sau bước đọc theo khóa**, nên không làm giảm read capacity đã tiêu thụ để đọc các item đó. Nó có thể giúp giảm payload trả về, nhưng không làm Query trở thành index lookup theo field ngoài key. Tương tự, **ProjectionExpression** hạn chế các thuộc tính trả về, không làm giảm chi phí RCU của dữ liệu được đọc theo cách tính kích thước item của DynamoDB.
+**FilterExpression is applied after the key-based read step**, so it does not reduce read capacity consumed to read those items. It can shrink the returned payload, yet does not turn Query into an index lookup on a non-key field. Similarly, **ProjectionExpression** limits returned attributes without reducing the RCU cost of read data under DynamoDB's item-size billing rules.
 
-### 4.1. Cú pháp KeyConditionExpression và FilterExpression
+### 4.1. KeyConditionExpression and FilterExpression Syntax
 
-Ví dụ một Query đúng key:
+Example of a key-valid Query:
 
 ~~~text
 KeyConditionExpression:
@@ -212,7 +212,7 @@ ExpressionAttributeValues:
   :prefix    -> "ORDER#"
 ~~~
 
-Nếu thêm filter:
+With an added filter:
 
 ~~~text
 FilterExpression:
@@ -225,76 +225,76 @@ ExpressionAttributeValues:
   :status -> "PENDING"
 ~~~
 
-Query vẫn **đọc theo PK và SK trước**, rồi mới lọc status. Nếu status là tiêu chí được sử dụng thường xuyên, cần đánh giá **GSI hoặc cách sắp xếp item khác**.
+Query still **reads by PK and SK first**, and only then filters status. If status is a frequent criterion, evaluate a **GSI or a different item layout**.
 
-### 4.2. Những gì KeyConditionExpression không làm được
+### 4.2. What KeyConditionExpression Cannot Do
 
-Một số yêu cầu **không thể chuyển trực tiếp** thành Query theo bảng mẫu:
+Several requirements **cannot be directly translated** into a Query on the sample table:
 
-- “Tìm tất cả đơn có email chứa tên miền example.com” khi email không là key/index.
-- “Lấy mọi đơn PENDING trên tất cả tenant” nếu không có một access path riêng.
-- “Tìm tổng tiền lớn hơn 500.000, sắp theo giá trị giảm dần” khi trường tiền không nằm trong khóa/index phù hợp.
-- “Tìm theo một phần orderId ở giữa chuỗi” không phải key equality hoặc begins_with trên SK.
-- “Đọc orderId đơn lẻ trên bảng summary theo tenant-month” khi request thiếu month/createdAt.
+- "Find all orders whose email contains domain example.com" when email is not a key/index.
+- "Get all PENDING orders across all tenants" without a dedicated access path.
+- "Find total amount greater than 500,000, sorted descending by value" when amount is not in an appropriate key/index.
+- "Search by a substring in the middle of orderId" which is neither key equality nor begins_with on SK.
+- "Read a single orderId from the tenant-month summary table" when the request lacks month/createdAt.
 
-Không nên chữa những trường hợp này bằng cách thêm **FilterExpression** và hy vọng cơ sở dữ liệu tự tìm ra index. Cần xác định lại API input, bổ sung locator/GSI, bảng projection hoặc dùng một hệ truy vấn/search khác.
+Do not patch these cases by adding **FilterExpression** and hoping the database discovers an index. Redefine API inputs, add a locator/GSI, use a projection table, or use another query/search engine.
 
-## 5. GSI và LSI bổ sung access paths như thế nào?
+## 5. How GSIs and LSIs Add Access Paths
 
-**Global Secondary Index (GSI)** có partition key và sort key riêng (sort key có thể không có), có thể khác key của bảng chính. **Local Secondary Index (LSI)** chia sẻ partition key của bảng chính nhưng có sort key thay thế.
+A **Global Secondary Index (GSI)** has its own partition key and sort key (sort key is optional), which can differ from the base table's keys. A **Local Secondary Index (LSI)** shares the base table's partition key but has an alternate sort key.
 
-| Tiêu chí | GSI | LSI |
+| Criterion | GSI | LSI |
 | --- | --- | --- |
-| Partition key | Có thể khác base table | **Giống** base table |
-| Sort key | Tùy chọn, có thể khác | Cần một sort key của index |
-| Thời điểm tạo | Có thể thêm sau khi bảng tồn tại theo khả năng dịch vụ | Phải xác định khi tạo bảng |
-| Consistent read | **Eventual consistency** cho GSI | Có thể strong hoặc eventual như đọc bảng, theo API |
-| Capacity/throughput | Sử dụng năng lực đọc/ghi index riêng theo mô hình capacity | Đọc dùng năng lực bảng, có giới hạn item collection đặc thù |
-| Projection | KEYS_ONLY, INCLUDE, ALL | Tương tự; LSI có thể đọc thêm thuộc tính từ bảng nếu chưa được project, với chi phí |
-| Khả năng đọc theo tenant+status+month | Có, nếu key GSI được thiết kế phù hợp | Chỉ nếu partition key cơ sở đã hỗ trợ cùng key |
+| Partition key | Can differ from base table | **Same** as base table |
+| Sort key | Optional, can differ | Requires an index sort key |
+| Creation time | Can be added after table exists per service capability | Must be defined at table creation |
+| Consistent read | **Eventual consistency** for GSI | Can be strong or eventual like table reads, per API |
+| Capacity/throughput | Uses separate index read/write capacity per capacity mode | Reads use table capacity, with specific item-collection limits |
+| Projection | KEYS_ONLY, INCLUDE, ALL | Similar; LSI can fetch unprojected attributes from table at cost |
+| Read by tenant+status+month | Yes, if GSI key is designed accordingly | Only if the base partition key already shares the same key |
 
-### 5.1. GSI không phải index duy nhất (unique index)
+### 5.1. A GSI Is Not a Unique Index
 
-GSI cho phép **nhiều item cùng một giá trị GSI partition/sort key**; nó không tự đặt uniqueness constraint kiểu SQL. Nếu cần duy nhất của orderId theo tenant, dùng **conditional write trên item locator** hoặc một phương án kiểm soát uniqueness khác. Không kiểm tra “Query GSI không có item” rồi Put để suy rằng create-only an toàn dưới concurrent writes.
+A GSI allows **multiple items with the same GSI partition/sort key value**; it does not enforce SQL-style uniqueness constraints. If orderId must be unique per tenant, use a **conditional write on the locator item** or another uniqueness control mechanism. Do not check "Query GSI returns no item" and then Put assuming create-only is safe under concurrent writes.
 
 ### 5.2. Sparse GSI
 
-Chỉ item có các thuộc tính khóa GSI phù hợp mới được đưa vào index. Có thể tạo một index **thưa (sparse index)**: chỉ gán GSI1PK/GSI1SK cho những item thuộc loại cần index hoặc những trạng thái cần tìm.
+Only items having the required GSI key attributes are included in the index. You can create a **sparse index**: assign GSI1PK/GSI1SK only to items of the needed entity type or statuses that need searching.
 
-Ví dụ chỉ PENDING order summary có GSI1PK:
+For example, only PENDING order summaries have GSI1PK:
 
 ~~~text
-OrderSummary đang PENDING:
+PENDING OrderSummary:
 GSI1PK = ORG#org-42#STATUS#PENDING#MONTH#202611
   GSI1SK = ORDER#2026-11-29T09:17:04.123Z#order-100
 
-OrderSummary đã COMPLETED:
-  Không còn GSI1PK/GSI1SK (theo thiết kế index chỉ PENDING)
+COMPLETED OrderSummary:
+  No longer has GSI1PK/GSI1SK (under PENDING-only index design)
 ~~~
 
-Như vậy Query GSI1 theo PENDING không cần FilterExpression status. Nhưng đường cập nhật trạng thái phải **thêm/xóa đúng các thuộc tính khóa GSI**; dữ liệu index được cập nhật bất đồng bộ, nên không bảo đảm node vừa chuyển trạng thái đã xuất hiện/biến mất ngay trong kết quả GSI.
+Thus Querying GSI1 for PENDING needs no status FilterExpression. However, the status update path must **correctly add/remove GSI key attributes**; index data updates asynchronously, so an item that just transitioned is not guaranteed to appear/disappear immediately in GSI results.
 
-Không trộn hai thiết kế GSI trong cùng adapter mà không công bố hợp đồng: một index đầy đủ theo status và một index sparse chỉ PENDING sẽ có semantics khi cập nhật và truy vấn khác nhau.
+Do not mix two GSI designs in the same adapter without declaring the contract: a full status index and a sparse PENDING-only index have different update and query semantics.
 
-### 5.3. Projection: trả được gì từ GSI?
+### 5.3. Projection: What Can a GSI Return?
 
-Ba kiểu projection thường gặp:
+Three common projection types:
 
-- **KEYS_ONLY:** các key của bảng/index bắt buộc.
-- **INCLUDE:** key cộng một số thuộc tính non-key đã khai báo.
-- **ALL:** tất cả thuộc tính của item.
+- **KEYS_ONLY:** mandatory table/index keys.
+- **INCLUDE:** keys plus declared non-key attributes.
+- **ALL:** all item attributes.
 
-**Query GSI chỉ đọc dữ liệu được project vào index**. Nếu UI yêu cầu payload không có trong projection, có thể cần GetItem thêm từ bảng chính theo PK/SK; không giả định DynamoDB tự fetch thuộc tính chưa project từ base table khi Query GSI. Ngược lại, **LSI** có khả năng fetch phần thuộc tính chưa được project từ base table trong trường hợp cho phép, làm thay đổi chi phí đọc.
+**A GSI Query only reads data projected into the index.** If the UI requires payload fields missing from the projection, additional GetItem calls to the base table by PK/SK may be needed; do not assume DynamoDB automatically fetches unprojected attributes from the base table during a GSI Query. Conversely, an **LSI** can fetch unprojected attributes from the base table when requested, changing read cost.
 
-Chi phí của **ALL** có thể lớn khi item chứa payload rộng: index chiếm thêm storage và write capacity. Với danh sách, thường chỉ cần các trường nhỏ như orderId, status, createdAt, totalCents.
+The cost of **ALL** can be high when items carry wide payloads: the index consumes extra storage and write capacity. For lists, small fields like orderId, status, createdAt, and totalCents usually suffice.
 
-### 5.4. LSI có ràng buộc item collection
+### 5.4. LSIs Have an Item Collection Constraint
 
-Khi bảng có LSI, DynamoDB áp giới hạn kích thước **10 GB cho một item collection tương ứng partition key** theo quy tắc dịch vụ. Đừng chọn **PK = ORG#big-tenant** rồi lưu nhiều năm dữ liệu vào một item collection khi cần LSI. Time bucket có thể giúp phân nhỏ, nhưng làm truy vấn qua nhiều tháng phức tạp hơn.
+When a table has an LSI, DynamoDB enforces a **10 GB size limit per partition-key item collection** per service rules. Do not pick **PK = ORG#big-tenant** and store years of data in one item collection when an LSI is needed. Time buckets help split data, though they complicate cross-month queries.
 
-## 6. Query theo tháng và GSI với dữ liệu ví dụ
+## 6. Monthly Query and GSI with Example Data
 
-Giả sử:
+Suppose:
 
 ~~~text
 Base table CourseOrders
@@ -304,73 +304,73 @@ PK=ORG#org-42#MONTH#202611
   SK=ORDER#2026-11-28T08:15:00.000Z#order-099
   SK=ORDER#2026-11-20T12:00:00.000Z#order-080
 
-GSI1 (trên OrderSummary):
+GSI1 (on OrderSummary):
 GSI1PK=ORG#org-42#STATUS#PENDING#MONTH#202611
   GSI1SK=ORDER#2026-11-29T09:17:04.123Z#order-100
   GSI1SK=ORDER#2026-11-20T12:00:00.000Z#order-080
 ~~~
 
-Trong bảng chính, **Query PK** lấy tất cả đơn tháng 11; **ScanIndexForward=false** trả theo SK giảm dần. Trong **GSI1**, Query GSI1PK chỉ lấy các đơn PENDING được index và sắp theo GSI1SK.
+On the base table, **Query PK** fetches all November orders; **ScanIndexForward=false** returns them in descending SK order. On **GSI1**, Querying GSI1PK retrieves only indexed PENDING orders sorted by GSI1SK.
 
-Hai truy vấn có thể nhận khác kết quả trong một khoảng ngắn sau khi trạng thái thay đổi, vì **GSI chỉ hỗ trợ eventual consistency**. Khi API cần xác minh trạng thái ngay sau thao tác thanh toán, đọc bảng chính/locator phù hợp và kiểm tra trạng thái nguồn thay vì mặc định dashboard GSI đã cập nhật tức thì.
+Both queries can observe different results briefly after a status change, because **GSIs only support eventual consistency**. When an API must verify status right after a payment operation, read the base table/locator as appropriate and check authoritative state rather than assuming the GSI dashboard updated instantly.
 
-## 7. 1 MB, Limit và LastEvaluatedKey: phân trang đúng
+## 7. 1 MB, Limit, and LastEvaluatedKey: Paginating Properly
 
-DynamoDB **Query và Scan xử lý tối đa khoảng 1 MB dữ liệu cho mỗi page phản hồi trước khi lọc**, hoặc dừng sớm theo **Limit** số item được đánh giá, tùy điều kiện tới trước.
+DynamoDB **Query and Scan process up to about 1 MB of data per response page before filtering**, or stop earlier at **Limit** evaluated items, whichever comes first.
 
-Phân biệt:
+Distinguish:
 
-| Thuộc tính/khái niệm | Ý nghĩa |
+| Attribute/Concept | Meaning |
 | --- | --- |
-| **Limit = 50** | Giới hạn số **item được đánh giá** trong một operation trước FilterExpression; không bảo đảm 50 item khớp |
-| **FilterExpression** | Loại bỏ item sau đọc, có thể tạo trang trả ít hoặc 0 item |
-| **Count** | Số item trả về sau filter trong một response |
-| **ScannedCount** | Số item đã được đánh giá trước filter trong một response |
-| **LastEvaluatedKey** | Vị trí cần dùng để tiếp tục nếu còn khả năng có thêm dữ liệu; không phải business ID |
-| **ExclusiveStartKey** | Key continuation của request trang sau |
-| **1 MB/page** | Giới hạn kích thước dữ liệu trên một operation, không phải số row cố định |
+| **Limit = 50** | Caps **items evaluated** in one operation before FilterExpression; does not guarantee 50 matching items |
+| **FilterExpression** | Drops items post-read, potentially producing pages with few or 0 items |
+| **Count** | Number of items returned after filtering in one response |
+| **ScannedCount** | Number of items evaluated before filtering in one response |
+| **LastEvaluatedKey** | Position to continue from if more data may remain; not a business ID |
+| **ExclusiveStartKey** | Continuation key for the next page request |
+| **1 MB/page** | Data size limit per operation, not a fixed row count |
 
-Ví dụ: Query với **Limit=50** trên partition có hàng trăm đơn, nhưng chỉ 3 item đầu thỏa filter status=PENDING. Response có thể có **Count=3**, **ScannedCount=50** và **LastEvaluatedKey** không rỗng. Nếu 50 item đều bị filter, **items có thể rỗng mà LastEvaluatedKey vẫn còn**. Chỉ dừng khi quy tắc hết trang/continuation của DynamoDB cho thấy đã duyệt xong.
+Example: Query with **Limit=50** on a partition with hundreds of orders, where only 3 of the first 50 items match status=PENDING. The response can return **Count=3**, **ScannedCount=50**, and a non-empty **LastEvaluatedKey**. If all 50 items are filtered out, **items can be empty while LastEvaluatedKey is still present**. Stop only when DynamoDB's pagination/continuation rules indicate traversal is complete.
 
 ~~~mermaid
 flowchart TD
-    A["Query PK = tenant-month"] --> B["Đọc tối đa 1 MB hoặc Limit item"]
-    B --> C["Áp FilterExpression"]
-    C --> D["Trả items + Count + ScannedCount"]
-    D --> E{"LastEvaluatedKey còn?"}
-    E -- "Có" --> F["Request tiếp với ExclusiveStartKey"]
+    A["Query PK = tenant-month"] --> B["Read up to 1 MB or Limit items"]
+    B --> C["Apply FilterExpression"]
+    C --> D["Return items + Count + ScannedCount"]
+    D --> E{"LastEvaluatedKey present?"}
+    E -- "Yes" --> F["Next request with ExclusiveStartKey"]
     F --> B
-    E -- "Không" --> G["Kết thúc traversal"]
+    E -- "No" --> G["End traversal"]
 ~~~
 
-### 7.1. Một trang UI không luôn tương ứng một Query
+### 7.1. One UI Page Does Not Always Equal One Query
 
-Nếu UI yêu cầu **25 item phù hợp filter**, nhưng mỗi page chỉ trả 2 hoặc 3 item vì filter hẹp, backend phải quyết định:
+If the UI requests **25 items matching a filter**, yet each page returns only 2 or 3 items due to a selective filter, the backend must decide:
 
-- Trả số item thực tế cùng continuation token.
-- Hoặc lặp thêm Query trong **ngân sách số lần gọi/bytes/deadline** cho đến khi đủ 25, nhưng phải lưu continuation chính xác và tránh đọc vượt các giới hạn.
-- Tốt hơn, nếu access pattern phổ biến, thiết kế GSI để giảm nhu cầu filter.
+- Return the actual items found along with the continuation token.
+- Or loop additional Queries within a **budget of call count/bytes/deadline** until 25 are gathered, preserving the exact continuation token and respecting limits.
+- Better yet, if the access pattern is common, design a GSI to minimize filtering.
 
-Không viết vòng lặp “cho đến khi tìm đủ 25” không có giới hạn: có thể đọc gần hết bảng, gây bão RCU trong một HTTP request.
+Never write an unbounded "loop until 25 found" loop: it can read nearly the entire table and cause an RCU storm inside a single HTTP request.
 
-### 7.2. Page token không phải bằng chứng quyền truy cập
+### 7.2. A Page Token Is Not Proof of Authorization
 
-**LastEvaluatedKey** có thể chứa PK/SK và thông tin định danh. Không trả raw token nếu nó có thể bị client chỉnh sửa để dùng cho tenant/index/query khác mà không được kiểm chứng.
+**LastEvaluatedKey** can contain PK/SK and identifying details. Never return a raw token if clients could tamper with it to access another tenant/index/query without verification.
 
-Một API an toàn thường tạo continuation token opaque hoặc được ký, gắn với:
+A secure API typically issues an opaque or signed continuation token bound to:
 
-- tenantId đã được ủy quyền;
-- mẫu truy vấn, index, bucket, sort direction và filter;
-- page size/giới hạn, thời điểm hết hạn token;
-- dữ liệu **LastEvaluatedKey** cần để tái tạo request.
+- the authorized tenantId;
+- access pattern, index, bucket, sort direction, and filter;
+- page size/limits, token expiration timestamp;
+- the **LastEvaluatedKey** data needed to reconstruct the request.
 
-Trước khi đọc trang kế, validate token và quyền một lần nữa. Token không tự tạo snapshot; item thêm/xóa/sửa giữa các trang có thể ảnh hưởng kết quả. Nếu yêu cầu xuất dữ liệu đầy đủ đúng một lần, cần checkpoint/idempotency ở job phù hợp, không coi paging state là transaction snapshot.
+Before reading the next page, validate the token and authorization again. A token does not create a snapshot; items added, deleted, or modified between pages can affect results. If exact once-only full export is required, use job-level checkpoints/idempotency instead of treating paging state as a transactional snapshot.
 
-## 8. Java: chuẩn hóa khóa bằng một KeyFactory
+## 8. Java: Normalizing Keys with a KeyFactory
 
-Ứng dụng không nên ghép tên khóa rải rác trong controller, service, repository và scheduled job. Một **KeyFactory** tạo đúng chuỗi key từ dữ liệu đã được kiểm tra; nó cũng tránh tenantId hoặc orderId chứa ký tự phân cách **#** tạo va chạm.
+An application should not scatter key string concatenation across controllers, services, repositories, and scheduled jobs. A **KeyFactory** builds valid key strings from validated inputs; it also prevents tenantId or orderId containing the **#** delimiter from causing collisions.
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -396,7 +396,7 @@ public final class OrderKeyFactory {
         Objects.requireNonNull(source, "ID");
         byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
         if (source.isBlank() || bytes.length > 128) {
-            throw new IllegalArgumentException("ID không hợp lệ");
+            throw new IllegalArgumentException("Invalid ID");
         }
         return Base64.getUrlEncoder()
             .withoutPadding()
@@ -431,7 +431,7 @@ public final class OrderKeyFactory {
             case "COMPLETED" -> "COMPLETED";
             case "CANCELLED" -> "CANCELLED";
             default -> throw new IllegalArgumentException(
-                "Trạng thái không hỗ trợ");
+                "Unsupported status");
         };
         return "ORG#" + encoded(tenantId)
             + "#STATUS#" + safeStatus
@@ -440,29 +440,29 @@ public final class OrderKeyFactory {
 }
 ~~~
 
-**Đọc kỹ các giới hạn:**
+**Read the limits carefully:**
 
-- Base64 URL-safe của UTF-8 chỉ ngăn lẫn ký tự phân cách; **không mã hóa bảo mật** và có thể giải ngược. Không đưa email/token/secret thô làm key.
-- Việc chuẩn hóa ID (hoa/thường, UUID) phải theo domain contract trước khi gọi factory. Base64 không biến hai biểu diễn tương đương thành một ID.
-- Ví dụ thu gọn thời gian tới mili-giây để sort key ổn định. Nếu nghiệp vụ thực sự cần phân biệt hai thời điểm trong cùng một mili-giây, ID cuối key phải bảo đảm khác nhau hoặc định nghĩa đơn vị timestamp khác.
-- Factory không xác minh người gọi thuộc tenant; **authorization phải xảy ra trước**.
-- Code này tạo **cùng định dạng** nhưng item ví dụ trước viết tenantId dễ đọc. Trong DB thực, các token động phải dùng kết quả encode nhất quán cho mọi đường ghi/đọc.
-- Một schema key đã triển khai là hợp đồng dữ liệu bền vững; đổi cách encode cần migration, không chỉ sửa một method.
+- URL-safe Base64 of UTF-8 only prevents delimiter ambiguity; **it is not security encryption** and is trivially reversible. Do not put raw emails/tokens/secrets into keys.
+- ID canonicalization (case, UUID format) must follow domain contracts before calling the factory. Base64 does not turn two equivalent representations into the same ID.
+- The example truncates time to milliseconds for stable sort keys. If business rules must distinguish two instants within the same millisecond, the trailing ID must guarantee uniqueness or a finer timestamp unit must be defined.
+- The factory does not verify the caller belongs to the tenant; **authorization must happen beforehand**.
+- This code produces the **same structure**, whereas earlier sample items wrote readable tenantIds. In a real DB, dynamic tokens must use the encoded output consistently across all read/write paths.
+- A deployed key schema is a durable data contract; changing encoding requires a migration, not just editing one method.
 
-### 8.1. Vì sao không dùng email hoặc tên tổ chức làm key?
+### 8.1. Why Not Use Email or Organization Name as a Key?
 
-Tên/email có thể thay đổi, trùng, chứa PII và khiến xóa/chuyển namespace khó kiểm soát. Dùng **tenant ID và order ID ổn định**. Nếu access pattern tìm theo email là bắt buộc, tạo một **HMAC digest bằng secret do hệ thống quản lý** hoặc một mã định danh được cấp riêng, cùng index/lookup phù hợp; lưu ý giải pháp này vẫn cần chính sách rotate secret, chuẩn hóa email và hạn chế quyền. **Hash thường trên email có không gian đoán được không phải biện pháp bảo vệ PII đầy đủ.**
+Names/emails can change, collide, contain PII, and complicate deletion or namespace moves. Use **stable tenant IDs and order IDs**. If lookup by email is mandatory, create an **HMAC digest using a system-managed secret** or an issued identifier with an appropriate index/lookup; note that this still requires secret rotation policies, email normalization, and access controls. **Plain hashing over an email with a guessable space is not sufficient PII protection.**
 
-## 9. Java AWS SDK v2: đọc một đơn bằng GetItem
+## 9. Java AWS SDK v2: Reading One Order with GetItem
 
-Khi biết tenantId và orderId, **OrderLocator** có khóa đầy đủ:
+Given tenantId and orderId, **OrderLocator** has the full key:
 
 ~~~text
 PK = ORG#<encodedTenantId>#ORDER#<encodedOrderId>
 SK = META
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Map;
@@ -512,15 +512,15 @@ public final class OrderLookupStore {
 }
 ~~~
 
-**Đây là lookup key-based**, không phải Scan. **consistentRead(true)** có thể dùng khi đọc trực tiếp base table trong Region cho phép; nó không phải bảo đảm transaction giữa hai item locator/summary và **không áp dụng cho GSI**.
+**This is a key-based lookup**, not a Scan. **consistentRead(true)** can be used when reading the base table directly in a supported Region; it does not provide transactional guarantees across locator/summary items and **does not apply to GSIs**.
 
-**Optional.empty** ở đây biểu diễn item không được tìm thấy. Nếu DynamoDB trả lỗi permission, timeout, throttling hoặc sai schema, SDK sẽ ném exception; đừng bắt toàn bộ exception rồi trả Optional.empty, vì lỗi hạ tầng không đồng nghĩa dữ liệu không tồn tại.
+Here **Optional.empty** means the item was not found. If DynamoDB returns a permission error, timeout, throttling, or schema error, the SDK throws an exception; never catch all exceptions and return Optional.empty, because infrastructure failures do not mean data is absent.
 
-Với dữ liệu production, nên map **Map<String, AttributeValue>** sang một domain DTO được validate: kiểm tra entity type, tenantId, version, kiểu String/Number, trạng thái và quyền. Không trả raw item chứa thuộc tính nội bộ trực tiếp cho HTTP client.
+For production data, map **Map<String, AttributeValue>** into a validated domain DTO: verify entity type, tenantId, version, String/Number types, status, and permissions. Never return raw items containing internal attributes directly to HTTP clients.
 
-## 10. Java AWS SDK v2: Query danh sách theo tháng
+## 10. Java AWS SDK v2: Querying Monthly Lists
 
-**QueryRequest** dùng KeyConditionExpression để chọn item theo **PK và prefix SK**. Ví dụ mã Java:
+**QueryRequest** uses KeyConditionExpression to select items by **PK and SK prefix**. Java example:
 
 ~~~java
 import java.time.Instant;
@@ -580,11 +580,11 @@ public final class OrderListStore {
 }
 ~~~
 
-Ở đây **dateWithinMonth** chỉ được dùng để tính đúng bucket yyyyMM; nó không phải điều kiện thời gian chi tiết. Nếu API cần giới hạn từ ngày 10 tới ngày 20 của tháng, hãy bổ sung điều kiện SK phù hợp, không dùng FilterExpression trên createdAt nếu thứ tự SK có thể tận dụng range.
+Here **dateWithinMonth** is only used to compute the yyyyMM bucket; it is not a granular time filter. If the API needs a window from day 10 to day 20 of the month, add an appropriate SK condition rather than using FilterExpression on createdAt when SK ordering can serve the range.
 
-**Quan trọng:** method này trả **một trang DynamoDB**, không nhất thiết 50 item. Nó không tự fetch tất cả trang. Caller phải đọc **response.lastEvaluatedKey()** và dùng cho request kế tiếp nếu hợp lệ.
+**Important:** this method returns **one DynamoDB page**, not necessarily 50 items. It does not auto-fetch all pages. Callers must inspect **response.lastEvaluatedKey()** and pass it to the next request when valid.
 
-### 10.1. Duyệt trang trong một job có trần
+### 10.1. Capped Page Traversal in a Job
 
 ~~~java
 import java.time.Instant;
@@ -619,13 +619,13 @@ public int inspectAtMostThreePages(
 }
 ~~~
 
-Đây là **fragment method** đặt trong class sử dụng OrderListStore. Job thật cần deadline, số lần gọi tối đa, metric RCU, kiểm soát memory và checkpoint. Nếu dừng sau ba page nhưng last key vẫn còn, phải báo rõ **kết quả chưa đầy đủ**, không tuyên bố đã duyệt hết tháng.
+This is a **method fragment** inside a class using OrderListStore. Real jobs need deadlines, call caps, RCU metrics, memory control, and checkpoints. If stopping after three pages while a last key remains, report **incomplete results** explicitly instead of claiming the entire month was scanned.
 
-### 10.2. Vì sao không dùng FilterExpression để luôn trả đủ 50 row?
+### 10.2. Why Not Use FilterExpression to Always Return 50 Rows?
 
-Nếu Query đọc 50 item rồi filter còn 0, việc tiếp tục cần **ExclusiveStartKey**. Nếu callback/API chỉ kiểm tra **response.items().isEmpty()** rồi kết luận hết dữ liệu, sẽ làm mất bản ghi hợp lệ ở trang sau.
+If a Query reads 50 items and filters down to 0, continuing requires **ExclusiveStartKey**. If a callback/API only checks **response.items().isEmpty()** and concludes there is no more data, valid records on later pages will be lost.
 
-Ví dụ bổ sung filter vào QueryRequest:
+Example adding a filter to QueryRequest:
 
 ~~~java
 QueryRequest.Builder filtered = QueryRequest.builder()
@@ -643,18 +643,18 @@ QueryRequest.Builder filtered = QueryRequest.builder()
     .limit(50);
 ~~~
 
-Đây là fragment sử dụng các biến **tableName, pk** và helper **s** tại call-site. Khi dùng FilterExpression như ví dụ này, **Limit=50** áp ở bước item được xét, **không** có nghĩa luôn trả đủ 50 item PENDING. Với AP3 thường xuyên, **Query GSI1** phù hợp hơn.
+This fragment uses variables **tableName, pk** and helper **s** at the call site. When using FilterExpression like this, **Limit=50** applies at the evaluated-items step, **not** guaranteeing 50 PENDING items returned. For frequent AP3 queries, **Querying GSI1** is more suitable.
 
-## 11. Java AWS SDK v2: Query theo GSI1
+## 11. Java AWS SDK v2: Querying via GSI1
 
-Giả sử index **GSI1** có key schema:
+Suppose index **GSI1** has key schema:
 
 ~~~text
 GSI1PK (String partition key)
 GSI1SK (String sort key)
 ~~~
 
-Với một summary trạng thái PENDING, index key đã được ghi/duy trì trong item. Query:
+For a PENDING status summary, the index keys have already been written/maintained on the item. Query:
 
 ~~~java
 import java.time.Instant;
@@ -691,13 +691,13 @@ public QueryResponse pendingInMonth(
 }
 ~~~
 
-Đây là **method fragment** dùng lại fields **dynamo, keys, tableName** và helper **s** từ một adapter tương tự OrderListStore. **consistentRead(false)** được ghi tường minh để nhắc rằng **GSI chỉ hỗ trợ đọc eventual-consistent**; yêu cầu **consistentRead(true)** trên GSI là không hợp lệ.
+This is a **method fragment** reusing fields **dynamo, keys, tableName** and helper **s** from an adapter similar to OrderListStore. **consistentRead(false)** is written explicitly as a reminder that **GSIs only support eventual-consistent reads**; requesting **consistentRead(true)** on a GSI is invalid.
 
-**Không thể chỉ thêm indexName nếu item chưa có thuộc tính khóa của GSI**. Cần thiết kế đường ghi cập nhật GSI1PK/GSI1SK và projection; khi status thay đổi, dữ liệu GSI được cập nhật bất đồng bộ. Nếu ứng dụng phải trả kết quả chính xác ngay sau thanh toán, xác minh bằng base-table lookup hoặc một workflow nhất quán phù hợp, không coi dashboard GSI là nguồn sự thật tức thời.
+**You cannot simply add indexName if the item lacks the GSI key attributes.** You must design the write path to update GSI1PK/GSI1SK and projections; when status changes, GSI data updates asynchronously. If the application must return exact results right after payment, verify with a base-table lookup or an appropriate consistency workflow rather than treating the GSI dashboard as an instantaneous source of truth.
 
-## 12. DynamoDbEnhancedClient: có cần dùng thay low-level SDK?
+## 12. DynamoDbEnhancedClient: Should It Replace the Low-Level SDK?
 
-AWS SDK for Java 2.x cung cấp **DynamoDbClient** (low-level, trả AttributeValue) và **DynamoDbEnhancedClient** (ánh xạ bean/immutable schema). Enhanced Client giảm code mapping:
+AWS SDK for Java 2.x provides **DynamoDbClient** (low-level, returns AttributeValue) and **DynamoDbEnhancedClient** (bean/immutable schema mapping). Enhanced Client reduces mapping boilerplate:
 
 ~~~java
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
@@ -738,7 +738,7 @@ public class OrderLocatorItem {
 }
 ~~~
 
-Ví dụ ánh xạ bảng:
+Table mapping example:
 
 ~~~java
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
@@ -757,15 +757,15 @@ DynamoDbTable<OrderLocatorItem> orders =
     );
 ~~~
 
-Enhanced Client giúp giữ schema của một **item type** rõ ràng, nhưng **không tự thiết kế PK/SK/GSI hay rewrite một Query thành index lookup**. Trong single-table design có nhiều loại item, bạn có thể cần các schema/adapter riêng với item discriminator **entity**, hoặc dùng low-level SDK cho một số phép đọc/ghi. Cần hiểu mapping trong production, null behavior, converters, version và index keys.
+Enhanced Client keeps the schema of one **item type** clear, but **does not design PK/SK/GSI for you or rewrite a Query into an index lookup**. In a single-table design with multiple item types, you may need separate schemas/adapters with an **entity** discriminator, or use the low-level SDK for certain reads/writes. Production usage requires understanding null behavior, converters, versioning, and index keys.
 
-**Không nhầm annotation @DynamoDbPartitionKey/@DynamoDbSortKey với annotation của Spring Data Cassandra/MongoDB**; mỗi công nghệ có semantics của key/index khác nhau.
+**Do not confuse @DynamoDbPartitionKey/@DynamoDbSortKey annotations with Spring Data Cassandra/MongoDB annotations**; each technology has different key/index semantics.
 
-## 13. Ghi điều kiện: uniqueness và idempotency theo đúng khóa
+## 13. Conditional Writes: Uniqueness and Idempotency by Exact Key
 
-Một yêu cầu tạo order có thể được gửi hai lần vì người dùng bấm lại hoặc gateway retry. **PutItem** thông thường có thể thay thế item cùng khóa; muốn tạo mới có điều kiện, sử dụng **ConditionExpression**.
+An order creation request may arrive twice due to double clicks or gateway retries. Regular **PutItem** can replace an item with the same key; for conditional creation, use **ConditionExpression**.
 
-Ví dụ tạo locator:
+Locator creation example:
 
 ~~~java
 import java.util.Map;
@@ -790,18 +790,18 @@ try {
         .expressionAttributeNames(Map.of("#pk", "PK"))
         .build());
 } catch (ConditionalCheckFailedException alreadyExists) {
-    // Đây là xung đột khóa hoặc attempt trùng, không phải lỗi mạng.
-    // Đọc/đối soát business ID và trả kết quả phù hợp.
+    // This is a key conflict or duplicate attempt, not a network error.
+    // Read/reconcile business ID and return an appropriate result.
 }
 ~~~
 
-Đây là fragment với **dynamo, keys, tenantId, orderId, tableName** đã được định nghĩa. Vì PutItem nhắm một item với khóa **PK+SK** đầy đủ, điều kiện **attribute_not_exists(PK)** được đánh giá trên item tại đúng khóa đó. Nó ngăn ghi đè item đã có cùng PK/SK.
+This is a fragment assuming **dynamo, keys, tenantId, orderId, tableName** are defined. Because PutItem targets an item with full **PK+SK**, **attribute_not_exists(PK)** is evaluated on the item at that exact key. It prevents overwriting an already-existing item with the same PK/SK.
 
-**Không tự suy ra global uniqueness của orderId** từ một khóa gồm tenantId và orderId. Nếu yêu cầu orderId duy nhất toàn hệ, cần một khóa/locator có phạm vi toàn hệ hoặc cơ chế dedup riêng, với ràng buộc bảo mật thích hợp.
+**Do not assume global orderId uniqueness** from a key combining tenantId and orderId. If system-wide uniqueness of orderId is required, you need a globally scoped key/locator or separate deduplication mechanism with proper security constraints.
 
-### 13.1. Tạo locator và summary cùng nhau
+### 13.1. Creating Locator and Summary Together
 
-Nếu yêu cầu cả locator và summary xuất hiện đồng thời theo business flow, dùng **TransactWriteItems** cho một nhóm thay đổi được DynamoDB hỗ trợ:
+If business flows require both locator and summary to appear simultaneously, use **TransactWriteItems** for a DynamoDB-supported group of changes:
 
 ~~~java
 import java.util.List;
@@ -833,15 +833,15 @@ dynamo.transactWriteItems(
 );
 ~~~
 
-Ở đây **locatorItem/summaryItem** là hai map AttributeValue đầy đủ khóa và các field contract; **operationId** là token yêu cầu ổn định khi retry, theo giới hạn/độ dài/khung idempotency của API DynamoDB. Tạo lại payload khác trong khi dùng cùng token có thể gây xung đột idempotent parameters.
+Here **locatorItem/summaryItem** are two AttributeValue maps containing full keys and contract fields; **operationId** is a stable request token across retries, subject to DynamoDB API length/format/idempotency window limits. Generating a different payload while reusing the same token can cause idempotent parameter mismatch conflicts.
 
-**Phạm vi transaction là các item cơ sở nằm trong khả năng của TransactWriteItems**, không phải một transaction liên DynamoDB và Redis/MongoDB/Neo4j. Cần kiểm tra giới hạn số item, tổng dung lượng, Region/account và loại thao tác theo phiên bản dịch vụ. GSI được cập nhật bất đồng bộ từ thay đổi bảng chính, không biến Query GSI thành consistent read ngay sau transaction.
+**Transaction scope covers base items supported by TransactWriteItems**, not cross-store transactions across DynamoDB and Redis/MongoDB/Neo4j. Verify item count, total size, Region/account, and operation-type limits for your service version. GSIs update asynchronously from base-table changes; transactions do not turn GSI Queries into consistent reads immediately afterward.
 
-Nếu kiến trúc chọn **projection eventual** thay vì transaction, cần công bố rõ locator/summary có thể lệch tạm, kèm retry, event idempotency, reconcile và observability.
+If the architecture chooses an **eventual projection** instead of a transaction, explicitly document that locator/summary can lag temporarily, and include retries, event idempotency, reconciliation, and observability.
 
-### 13.2. Cập nhật trạng thái với condition/version
+### 13.2. Conditional/Versioned Status Updates
 
-Khi order đi từ PENDING sang COMPLETED, cập nhật có điều kiện:
+When an order transitions from PENDING to COMPLETED, update conditionally:
 
 ~~~java
 import java.util.Map;
@@ -873,40 +873,40 @@ dynamo.updateItem(UpdateItemRequest.builder()
     .build());
 ~~~
 
-Đây là một **fragment minh họa**, giả định item có status/version và GSI1PK theo thiết kế **index đầy đủ theo status**. Nếu dùng **sparse GSI chỉ index PENDING**, chuyển COMPLETED phải **REMOVE GSI1PK/GSI1SK** theo quy tắc thay vì SET key COMPLETED.
+This is an **illustrative fragment**, assuming the item has status/version and GSI1PK under a **full status-indexed design**. If using a **sparse GSI indexing only PENDING**, transitioning to COMPLETED must **REMOVE GSI1PK/GSI1SK** per design rules instead of setting a COMPLETED key.
 
-**UpdateItem chỉ thay một item**. Nếu locator cũng lưu status, phải cập nhật/đối soát nó, có thể đưa hai updates vào transaction theo nhu cầu. ConditionExpression ngăn writer dựa trên version cũ ghi đè; **ConditionalCheckFailedException** cần được chuyển thành conflict/đối soát, không retry vô hạn.
+**UpdateItem modifies only one item.** If the locator also stores status, it must be updated/reconciled as well, potentially inside a transaction if needed. ConditionExpression stops writers holding stale versions from overwriting; **ConditionalCheckFailedException** should map to conflict/reconciliation, not infinite retries.
 
-Khi response timeout, không tự suy ghi đã thất bại. Đọc lại item theo khóa (với consistency phù hợp), kiểm tra version/operationId rồi quyết định retry. Retry thao tác **ADD counter** hoặc tạo ID mới mỗi lần có thể gây tác dụng lặp.
+On response timeout, do not assume the write failed. Re-read the item by key (with appropriate consistency), inspect version/operationId, and decide how to retry. Retrying **ADD counter** operations or generating new IDs on each attempt can cause duplicate side effects.
 
-## 14. Chi phí đọc/ghi: biết DynamoDB tính theo item nào
+## 14. Read/Write Cost: Know Which Item DynamoDB Bills For
 
-DynamoDB cung cấp mô hình **on-demand** hoặc **provisioned throughput** với các đơn vị năng lực đọc/ghi. Chi phí thực phụ thuộc table class, Region, kiểu capacity, kích thước item, consistency, giao dịch, backup và các tính năng liên quan; không dùng một công thức duy nhất để dự đoán toàn bộ hóa đơn.
+DynamoDB offers **on-demand** and **provisioned throughput** models using read/write capacity units. Actual billing depends on table class, Region, capacity type, item size, consistency, transactions, backups, and related features; never use a single formula to predict an entire invoice.
 
-Về nguyên lý:
+In principle:
 
-- Đọc được tính theo **đơn vị kích thước item** và loại consistency. Với standard reads, một strongly consistent read của tối đa 4 KB thường cần 1 read capacity unit; eventual-consistent read của cùng mức dữ liệu thường dùng một nửa năng lực đó. Đọc transaction có cách tính khác.
-- Ghi tiêu thụ năng lực theo kích thước item và tính chất thao tác, thường theo bậc 1 KB với write thông thường. Transactional writes và các tính năng bổ sung có chi phí khác.
-- **Query với FilterExpression** vẫn tiêu thụ read capacity cho dữ liệu đã được đọc/đánh giá trước lọc.
-- **Query trên GSI** tiêu thụ năng lực đọc index, dựa trên item được project, không nhất thiết có kích thước như item bảng chính.
-- **GSI write** phát sinh năng lực ghi và storage theo dữ liệu index; sửa status dẫn đến thay đổi các thuộc tính khóa GSI có thể tạo nhiều hoạt động index.
-- Truy vấn nhiều partition hoặc quá nhiều page làm tổng chi phí tăng ngay cả khi mỗi request nhỏ.
+- Reads are billed by **item size units** and consistency mode. For standard reads, a strongly consistent read up to 4 KB typically consumes 1 read capacity unit; an eventually consistent read of the same size typically uses half that capacity. Transactional reads follow separate rules.
+- Writes consume capacity by item size and operation type, typically in 1 KB increments for standard writes. Transactional writes and add-on features carry different costs.
+- **Query with FilterExpression** still consumes read capacity for all data read/evaluated before filtering.
+- **Query on a GSI** consumes index read capacity based on projected items, whose size may differ from base-table items.
+- **GSI writes** incur index write capacity and storage; changing status and altering GSI key attributes can trigger multiple index operations.
+- Querying across many partitions or pages increases total cost even if each individual request looks small.
 
-| Thay đổi thiết kế | Tác động có thể thấy | Cần đo |
+| Design Change | Likely Impact | What to Measure |
 | --- | --- | --- |
-| Filter status trên bảng chính | Đọc cả item không khớp rồi loại đi | **ScannedCount/Count**, RCU và latency |
-| Query đúng GSI status | Đọc nhóm item phù hợp hơn | GSI RCU, write/storage overhead, lag |
-| Project chỉ các field danh sách vào GSI | Item index nhỏ hơn | Chi phí GSI và cần GetItem thêm hay không |
-| Query nhiều tháng | Tăng số lần Query/fan-out | Request count, tail latency, tổng RCU |
-| Dùng ALL projection trên payload rộng | Index phình to | Storage, WCU, latency |
-| Lặp GetItem nhiều lần để lấy chi tiết | Tăng round-trip | BatchGetItem khi phù hợp, retry unprocessed keys |
-| Thêm status vào partition key | Đọc status tốt hơn | Chi phí migration/cập nhật item khi status đổi |
+| Status filter on base table | Reads non-matching items then drops them | **ScannedCount/Count**, RCU, and latency |
+| Querying proper status GSI | Reads matching item group directly | GSI RCU, write/storage overhead, lag |
+| Projecting only list fields to GSI | Smaller index items | GSI cost vs needing extra GetItem calls |
+| Querying multiple months | Increases Query count/fan-out | Request count, tail latency, total RCU |
+| Using ALL projection on wide payloads | Index bloats | Storage, WCU, latency |
+| Repeated GetItem calls for details | Increases round-trips | BatchGetItem when suitable, unprocessed-key retries |
+| Putting status in partition key | Better status reads | Migration/update cost when status changes |
 
-**ProjectionExpression không phải “giảm RCU theo số cột trả ra”.** DynamoDB tính capacity theo kích thước item đọc từ table/index và loại consistency, không chỉ theo bytes xuất ra HTTP. Tuy nhiên projection vẫn giảm payload mạng và chi phí deserialize ở Java, nên vẫn hữu ích.
+**ProjectionExpression does not "reduce RCU by returned column count."** DynamoDB bills capacity based on the size of items read from the table/index and consistency mode, not solely the bytes emitted over HTTP. However, projection still reduces network payload and Java deserialization overhead, so it remains useful.
 
-### 14.1. Theo dõi ConsumedCapacity
+### 14.1. Tracking ConsumedCapacity
 
-Với AWS SDK v2, request có thể bật:
+With AWS SDK v2, requests can enable:
 
 ~~~java
 QueryRequest request = QueryRequest.builder()
@@ -929,33 +929,33 @@ System.out.println(
 );
 ~~~
 
-Đây là fragment cùng namespace/import helper như **OrderListStore** trước đó. **ConsumedCapacity** là số liệu phản hồi theo phạm vi request, không phải toàn bộ hóa đơn hoặc mọi tác động hệ thống. Với giao dịch, index và workload đa request cần ghi metric trên đúng thao tác/nguồn. Không gắn raw tenantId/orderId làm metric label với cardinality không kiểm soát.
+This fragment shares the namespace/helper imports of **OrderListStore** above. **ConsumedCapacity** is a per-request figure, not the complete bill or full system impact. For transactions, indexes, and multi-request workloads, record metrics on each operation/source. Never attach raw tenantId/orderId as unbounded metric labels.
 
-## 15. Hot partitions, write sharding và time buckets
+## 15. Hot Partitions, Write Sharding, and Time Buckets
 
-Giả sử một tổ chức rất lớn tạo hàng chục nghìn đơn mỗi giây. Nếu mọi đơn của tháng dùng cùng:
+Suppose a very large organization creates tens of thousands of orders per second. If all orders in a month share:
 
 ~~~text
 PK = ORG#big-tenant#MONTH#202611
 ~~~
 
-thì một giá trị partition key có thể tạo **hot key** dù service DynamoDB tự quản lý physical partitions và có cơ chế thích ứng throughput. Đây là một rủi ro thiết kế riêng với skew theo tenant.
+then a single partition key value can create a **hot key** even though DynamoDB manages physical partitions and applies throughput adaptation. This is a specific design risk under tenant skew.
 
-### 15.1. Chọn kích thước bucket theo dữ liệu và tải
+### 15.1. Sizing Buckets to Data and Load
 
-| Bucket | Điểm mạnh | Điểm yếu |
+| Bucket | Strengths | Weaknesses |
 | --- | --- | --- |
-| Một PK cho cả tenant | Query lịch sử đơn giản | Dễ thành item collection/hot key lớn |
-| Theo tháng | Ít partition logic, query UI tháng thuận tiện | Tenant siêu lớn vẫn nóng |
-| Theo ngày | Phân tán hơn theo thời gian | Query tháng cần nhiều ngày/Query |
-| Theo giờ | Hạn chế khối lượng mỗi bucket | Query nhiều giờ, sắp xếp/tổng hợp phức tạp |
-| Tenant + tháng + shard | Giảm tải trên một giá trị PK | Query phải fan-out nhiều shard rồi merge |
+| One PK per tenant | Simple history queries | Easily becomes a large item collection/hot key |
+| Monthly | Few logical partitions, convenient monthly UI | Huge tenants still run hot |
+| Daily | Better time distribution | Monthly queries require multiple days/Queries |
+| Hourly | Caps per-bucket volume | Multi-hour queries complicate sorting/aggregation |
+| Tenant + month + shard | Reduces load per PK value | Queries must fan out across shards and merge |
 
-Chọn bucket theo **lưu lượng tối đa của một tenant**, phân phối read/write theo thời gian, yêu cầu API và giới hạn vận hành. Không phải cứ tăng shard là tốt: càng nhiều shard thì API danh sách phải Query nhiều partition, kiểm soát concurrency, sắp xếp và checkpoint khó hơn.
+Choose buckets based on **peak single-tenant traffic**, read/write distribution over time, API requirements, and operational limits. More shards is not always better: more shards force list APIs to Query more partitions, complicating concurrency control, sorting, and checkpointing.
 
-### 15.2. Write sharding cho tenant quá nóng
+### 15.2. Write Sharding for Very Hot Tenants
 
-Một phương án:
+One approach:
 
 ~~~text
 PK = ORG#<tenant>#MONTH#<yyyyMM>#SHARD#00
@@ -964,99 +964,99 @@ PK = ORG#<tenant>#MONTH#<yyyyMM>#SHARD#02
 PK = ORG#<tenant>#MONTH#<yyyyMM>#SHARD#03
 ~~~
 
-Writer chọn shard bằng **hash ổn định của orderId** modulo số shard, tránh dùng random shard khác nhau qua mỗi retry. Reader cần Query đủ các shard được hỗ trợ và merge theo createdAt/orderId. Nếu đổi số shard, cùng orderId có thể bị định tuyến sang nơi khác; cần version cho shard scheme, lookup ổn định hoặc kế hoạch migration.
+Writers select the shard via a **stable hash of orderId** modulo the shard count, avoiding random shards that change across retries. Readers must Query all supported shards and merge by createdAt/orderId. Changing shard count later can route the same orderId differently; you need a shard scheme version, stable lookup, or migration plan.
 
-**GSI cũng có thể nóng.** Nếu mọi đơn PENDING của tenant lớn dùng một **GSI1PK** duy nhất, tối ưu base table vẫn chưa đủ. Phải đo traffic theo **base PK và GSI PK**; cân nhắc bucket hoặc shard index theo yêu cầu.
+**GSIs can also run hot.** If all PENDING orders of a large tenant share one **GSI1PK**, optimizing only the base table is insufficient. Measure traffic across both **base PK and GSI PK**; consider bucketing or sharding the index if required.
 
-### 15.3. Truy vấn qua nhiều bucket
+### 15.3. Querying Across Multiple Buckets
 
-AP4 “tất cả đơn ba tháng gần nhất” có thể:
+AP4 ("all orders in the last three months") can:
 
-1. Xác định danh sách bucket tháng UTC cần đọc.
-2. Query mỗi bucket với giới hạn page và concurrency.
-3. Merge kết quả theo timestamp và tie-breaker.
-4. Trả một trang kết quả với token chứa trạng thái continuation **của từng bucket**, được xác thực.
-5. Chặn số bucket tối đa và đặt deadline.
+1. Determine the list of UTC month buckets to read.
+2. Query each bucket with bounded page limits and concurrency.
+3. Merge results by timestamp and tie-breaker.
+4. Return a page of results with a validated token containing the continuation state **for each bucket**.
+5. Cap maximum buckets and set a deadline.
 
-Không chỉ nối ba danh sách rồi sort một trang là đủ cho mọi pagination: nếu bucket A có hàng nghìn item và B/C ít hơn, cần một cách merge đảm bảo không bỏ sót hoặc lặp khi đọc trang sau. Với nhu cầu cross-bucket thường xuyên, cân nhắc một index/projection khác phù hợp hơn.
+Simply concatenating three lists and sorting one page is not enough for general pagination: if bucket A has thousands of items and B/C have fewer, you need a merge strategy that neither drops nor duplicates items on subsequent pages. For frequent cross-bucket needs, consider a better-suited index/projection.
 
-## 16. Multi-tenancy: tenant trong key không tự cấp quyền
+## 16. Multi-Tenancy: Tenant in Key Does Not Grant Authorization
 
-Trong schema mẫu, PK luôn bắt đầu bằng **ORG#...** nhưng ứng dụng phải bảo đảm tenantId là ID đã được xác thực/ủy quyền. Một request:
+In the sample schema, PK always starts with **ORG#...**, yet the application must guarantee tenantId comes from an authenticated/authorized context. A request:
 
 ~~~text
 GET /orgs/org-B/orders/order-100
-User đang đăng nhập thuộc org-A
+Logged-in user belongs to org-A
 ~~~
 
-có thể tạo PK hợp lệ theo org-B. Nếu controller đưa thẳng orgId từ URL vào KeyFactory mà không kiểm tra membership, DynamoDB không tự biết người dùng HTTP thuộc tổ chức nào.
+can construct a valid PK for org-B. If the controller feeds orgId directly from the URL into KeyFactory without checking membership, DynamoDB does not automatically know which organization the HTTP user belongs to.
 
-Luồng an toàn:
+Safe flow:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request + identity"] --> B["Xác thực"]
-    B --> C{"Có quyền tenant và hành động?"}
-    C -- "Không" --> F["Trả lỗi trước khi gọi DB"]
-    C -- "Có" --> D["Validate ID/bucket/filter/page size"]
-    D --> E["OrderKeyFactory tạo PK/SK và GSI key"]
-    E --> G["GetItem/Query/Update có condition"]
-    G --> H["Map item -> DTO theo quyền"]
+    A["HTTP request + identity"] --> B["Authenticate"]
+    B --> C{"Authorized for tenant and action?"}
+    C -- "No" --> F["Return error before calling DB"]
+    C -- "Yes" --> D["Validate ID/bucket/filter/page size"]
+    D --> E["OrderKeyFactory builds PK/SK and GSI key"]
+    E --> G["GetItem/Query/Conditional Update"]
+    G --> H["Map item -> DTO by permissions"]
 ~~~
 
-Các lớp bảo vệ:
+Defense layers:
 
-- **Application authorization:** xác định active tenant từ security context; kiểm tra role/quyền ở từng API.
-- **IAM least privilege:** cấp cho service chỉ những hành động/bảng/index cần dùng; xem xét condition keys như **dynamodb:LeadingKeys** trong kiến trúc cho phép ràng buộc key prefix.
-- **Credential scope:** một IAM role dùng chung cho mọi tenant không tự ánh xạ một người dùng HTTP thành IAM principal riêng. Nếu dùng chung role, application boundary vẫn rất quan trọng.
-- **Encryption, logging, backup và retention:** không lưu PII không cần thiết trong PK/GSI key hoặc log.
-- **Rate limit/quota theo tenant:** bảo vệ shared capacity trước tổ chức gửi quá nhiều truy vấn.
-- **Tenant isolation test:** cùng orderId ở hai tenant không được trả dữ liệu chéo, kể cả khi dùng GSI, pagination token hoặc lookup.
+- **Application authorization:** resolve active tenant from security context; enforce roles/permissions on every API.
+- **IAM least privilege:** grant the service only the actions/tables/indexes needed; consider condition keys such as **dynamodb:LeadingKeys** in architectures that support key-prefix binding.
+- **Credential scope:** a shared IAM role across all tenants does not automatically map an HTTP user to a separate IAM principal. When sharing roles, the application boundary remains critical.
+- **Encryption, logging, backup, and retention:** avoid unnecessary PII in PK/GSI keys or logs.
+- **Per-tenant rate limits/quotas:** protect shared capacity from an organization sending excessive queries.
+- **Tenant isolation tests:** identical orderIds across two tenants must never cross-leak, including via GSIs, pagination tokens, or lookups.
 
-**ConditionExpression và PK scope không tự thay thế authorization.** Chúng hỗ trợ dữ liệu đúng và chống xung đột, còn quyền truy cập là quyết định độc lập.
+**ConditionExpression and PK scoping do not replace authorization.** They protect data correctness and conflict safety, whereas access control is an independent decision.
 
-## 17. Consistency: bảng chính, GSI và giao dịch không giống nhau
+## 17. Consistency: Base Table, GSI, and Transactions Are Different
 
-Một thiết kế tốt phải xác định **màn hình nào chấp nhận eventual consistency** và **màn hình nào cần đọc được ghi mới nhất**.
+A sound design must specify **which screens tolerate eventual consistency** and **which must read the latest write**.
 
-| Đường đọc | Consistency | Hệ quả thiết kế |
+| Read Path | Consistency | Design Consequence |
 | --- | --- | --- |
-| GetItem trên base table | Có thể eventual hoặc strongly consistent theo yêu cầu/API/Region | Dùng strong nếu cần đọc ngay sau một ghi thành công |
-| Query trên base table | Có thể chọn strong theo khả năng DynamoDB | Chú ý chi phí/độ trễ và paging |
-| Query trên LSI | Có thể strong hoặc eventual theo hỗ trợ | LSI dùng cùng partition key table |
-| Query trên GSI | **Chỉ eventual consistency** | Không yêu cầu strong read trên GSI |
-| TransactGetItems | Transactionally consistent trên các item được đọc trong phạm vi API | Không biến GSI thành snapshot nhất quán |
-| TransactWriteItems | Ghi nhiều item theo transactional semantics của service trong giới hạn | GSI vẫn phản ánh bất đồng bộ sau commit |
+| GetItem on base table | Eventual or strongly consistent per request/API/Region | Use strong if immediate read-after-write is required |
+| Query on base table | Can select strong per DynamoDB capabilities | Watch cost/latency and paging |
+| Query on LSI | Can be strong or eventual where supported | LSI shares the base table's partition key |
+| Query on GSI | **Eventual consistency only** | Never request strong read on a GSI |
+| TransactGetItems | Transactionally consistent across read items within API scope | Does not turn GSIs into consistent snapshots |
+| TransactWriteItems | Multi-item writes per service transactional semantics within limits | GSIs still reflect changes asynchronously post-commit |
 
-Ví dụ thanh toán vừa cập nhật status:
+Example when payment just updated status:
 
 ~~~text
-T0: OrderSummary status chuyển PENDING -> COMPLETED.
-T1: Giao dịch base-table hoàn tất.
-T2: API GET bằng key chính (strong read) thấy COMPLETED.
-T3: GSI PENDING hoặc COMPLETED có thể còn phản ánh cũ.
-T4: GSI được cập nhật, dashboard phản ánh mới.
+T0: OrderSummary status transitions PENDING -> COMPLETED.
+T1: Base-table transaction finishes.
+T2: GET API by primary key (strong read) sees COMPLETED.
+T3: PENDING or COMPLETED GSI may still reflect stale state.
+T4: GSI updates, dashboard reflects new state.
 ~~~
 
-**Đừng lấy sự trễ của GSI làm bằng chứng đơn hàng chưa được thanh toán.** Nếu UI yêu cầu phản hồi ngay, dùng trạng thái từ kết quả ghi/bảng chính hoặc bổ sung chiến lược read-after-write hợp lệ. Với báo cáo/dashboard, eventual consistency thường là đánh đổi chấp nhận được nhưng cần được công bố.
+**Do not treat GSI lag as proof an order has not been paid.** If the UI needs immediate feedback, use the status from the write result/base table or add a valid read-after-write strategy. For reports/dashboards, eventual consistency is usually an acceptable trade-off that must be documented.
 
-### 17.1. Transaction không kéo theo MongoDB/Redis/Neo4j
+### 17.1. Transactions Do Not Include MongoDB/Redis/Neo4j
 
-Nếu service ghi đơn hàng vào DynamoDB rồi cập nhật Redis cache và phát message, một **TransactWriteItems** không bao gồm Redis/message broker. Khi lỗi xuất hiện giữa các hệ, cần **outbox, event-driven projection, saga hoặc reconciliation** theo yêu cầu nghiệp vụ. Không bọc nhiều SDK call vào một Java method rồi gọi đó là ACID transaction.
+If the service writes an order to DynamoDB, updates a Redis cache, and publishes a message, **TransactWriteItems** does not cover Redis or the message broker. When failures happen across systems, you need **outbox, event-driven projections, sagas, or reconciliation** per business requirements. Never wrap multiple SDK calls in one Java method and call it an ACID transaction.
 
-## 18. Giới hạn kích thước item và mô hình dữ liệu
+## 18. Item Size Limits and Data Modeling
 
-DynamoDB có giới hạn kích thước **400 KB cho một item**. Vì vậy một item chứa toàn bộ bài học, mọi lượt tương tác hoặc một mảng growing list của khóa học có thể không phù hợp.
+DynamoDB enforces a **400 KB limit per item**. Therefore, one item holding an entire course's lessons, all interactions, or a growing enrollment list may not fit.
 
-Thay vì:
+Instead of:
 
 ~~~text
 PK = COURSE#course-100
 SK = META
-enrollments = [hàng trăm nghìn userId...]
+enrollments = [hundreds of thousands of userIds...]
 ~~~
 
-hãy nghĩ tới các item quan hệ theo access pattern:
+think in terms of relational-style items shaped by access pattern:
 
 ~~~text
 PK = COURSE#course-100
@@ -1066,15 +1066,15 @@ PK = COURSE#course-100
 SK = ENROLLMENT#user-002
 ~~~
 
-Query một course bằng PK và prefix SK **ENROLLMENT#** có thể phân trang. Nếu cần “mọi khóa học của một user”, lại cần GSI hoặc bảng/projection theo user. Điều này minh họa **một access pattern bổ sung có thể dẫn đến một đường key khác**, không phải một FilterExpression trên array đang lớn dần.
+Querying a course by PK and SK prefix **ENROLLMENT#** supports pagination. If you also need "all courses of a user", you need a user-keyed GSI or projection table. This illustrates how **an additional access pattern leads to another key path**, rather than a FilterExpression over a growing array.
 
-**Không dùng DynamoDB như công cụ full-text search tùy ý**. Dữ liệu blob lớn có thể đặt ở một object storage phù hợp, còn DynamoDB giữ metadata/đường dẫn/version; kiểm soát transaction, IAM và lifecycle giữa các hệ.
+**Do not use DynamoDB as an arbitrary full-text search engine.** Large blobs can live in suitable object storage while DynamoDB stores metadata/paths/versions; manage transactions, IAM, and lifecycles across both systems.
 
-## 19. TTL và vòng đời: xóa không diễn ra đúng tại thời điểm hết hạn
+## 19. TTL and Lifecycle: Deletion Does Not Happen at the Exact Expiration Time
 
-DynamoDB hỗ trợ **TTL** bằng một thuộc tính thời gian hết hạn phù hợp, thông thường là **epoch seconds**. Sau thời điểm đó, dịch vụ xử lý xóa item theo cơ chế **bất đồng bộ**, không cam kết item biến mất đúng giây đã định.
+DynamoDB supports **TTL** via an appropriate expiration attribute, typically **epoch seconds**. After that timestamp, the service deletes items **asynchronously**, without promising the item vanishes at the exact second.
 
-Một item:
+An item:
 
 ~~~text
 PK = ORG#org-42#ORDER#order-100
@@ -1082,116 +1082,116 @@ SK = META
 expiresAt = 1796000000
 ~~~
 
-Nếu service coi TTL là ranh giới bảo mật hoặc deadline của session, **đường đọc phải kiểm tra expiresAt**, không chỉ tin GetItem không trả item. TTL không phải công cụ duy nhất để xóa dữ liệu nhạy cảm ngay hoặc chứng minh đã xóa mọi backup/replica theo chính sách.
+If the service treats TTL as a security boundary or session deadline, **the read path must check expiresAt**, not merely trust that GetItem returns nothing. TTL is not the sole mechanism for immediate sensitive data erasure or proving compliance across backups/replicas.
 
-Trong schema OrderLocator + OrderSummary:
+In the OrderLocator + OrderSummary schema:
 
-- Nếu locator hết TTL trước summary, AP1 không tìm thấy đơn nhưng AP2 vẫn có item.
-- Nếu summary hết TTL trước locator, API chi tiết vẫn thấy đơn nhưng danh sách tháng thiếu.
-- Khi một summary bị xóa do TTL, entry GSI liên quan cũng sẽ biến mất theo quá trình cập nhật, có độ trễ.
-- Nếu dùng TTL cho dữ liệu audit bắt buộc phải giữ, có thể vi phạm retention. Cần phân loại dữ liệu.
+- If locator TTL expires before summary, AP1 cannot find the order while AP2 still shows it.
+- If summary TTL expires before locator, the detail API still sees the order while the monthly list omits it.
+- When a summary is deleted by TTL, related GSI entries also disappear through asynchronous index updates with lag.
+- Putting TTL on mandatory audit data can violate retention rules. Classify data carefully.
 
-**TTL của DynamoDB không giống Redis EXPIRE key hoặc TTL từng cell của Cassandra**. Mỗi engine có đơn vị và thời điểm dọn khác nhau; application không nên dùng một abstraction chung làm mất semantics.
+**DynamoDB TTL is not like Redis EXPIRE keys or Cassandra per-cell TTL.** Each engine uses different units and cleanup timing; applications must not hide these semantics behind a generic abstraction.
 
-## 20. Throttling, retry và kết quả ghi không chắc chắn
+## 20. Throttling, Retries, and Uncertain Write Outcomes
 
-Ngay cả khi PK/index được thiết kế tốt, ứng dụng Java có thể gặp:
+Even with well-designed PKs and indexes, a Java application can encounter:
 
-| Trường hợp | Cách hiểu và xử lý |
+| Case | Interpretation and Handling |
 | --- | --- |
-| **ThrottlingException** hoặc giới hạn throughput liên quan | Retry có backoff/jitter và giới hạn; xem hot key/capacity |
-| **ProvisionedThroughputExceededException** | Xem provisioned capacity, workload/index; không retry sát nhau vô hạn |
-| **ConditionalCheckFailedException** | Điều kiện business/version không thỏa; thường là conflict, không phải sự cố mạng |
-| **TransactionCanceledException** | Xem lý do hủy/điều kiện; không mặc định mọi lần đều retry được |
-| **ResourceNotFoundException** | Sai table/index/Region hoặc chưa sẵn sàng; điều tra cấu hình |
-| **ValidationException** | Sai key schema, expression, type, size hoặc request | Sửa input/code, không retry cùng request |
-| **AccessDenied/IAM** | Quyền hoặc credential chưa đúng | Không che bằng cache miss |
-| **Timeout sau một Put/Update** | Ghi có thể đã xảy ra | Đối soát theo business key/version trước retry |
-| **GSI chưa có item** | Có thể do index lag hoặc không có item | Xem consistency, kiểm tra nguồn chính nếu yêu cầu |
+| **ThrottlingException** or throughput limits | Retry with bounded backoff/jitter; inspect hot keys/capacity |
+| **ProvisionedThroughputExceededException** | Inspect provisioned capacity, workload/index; avoid tight infinite retries |
+| **ConditionalCheckFailedException** | Business/version precondition failed; usually conflict, not network outage |
+| **TransactionCanceledException** | Check cancellation reasons/conditions; do not assume all cancellations are retryable |
+| **ResourceNotFoundException** | Wrong table/index/Region or not ready; investigate configuration |
+| **ValidationException** | Invalid key schema, expression, type, size, or request; fix input/code, do not retry unchanged |
+| **AccessDenied/IAM** | Missing permissions or wrong credentials; do not mask as cache miss |
+| **Timeout after a Put/Update** | Write may already have succeeded; reconcile by business key/version before retrying |
+| **Item missing from GSI** | Possible index lag or item absent; check consistency and verify primary source if required |
 
-AWS SDK v2 có cơ chế retry theo policy của SDK. Khi bọc thêm retry ở HTTP/gateway/service, cần kiểm soát **tổng số attempts**, deadline, jitter, exponential backoff và circuit breaker để tránh retry storm.
+AWS SDK v2 has its own SDK retry policy. When adding retries at HTTP/gateway/service layers, control **total attempts**, deadlines, jitter, exponential backoff, and circuit breakers to prevent retry storms.
 
-### 20.1. Ghi idempotent và không idempotent
+### 20.1. Idempotent vs Non-Idempotent Writes
 
-| Thao tác | Rủi ro khi retry sau timeout |
+| Operation | Risk When Retrying After Timeout |
 | --- | --- |
-| **GetItem/Query** | Thường an toàn để đọc lại, nhưng dữ liệu có thể đã thay đổi |
-| **PutItem cùng key/value có condition create-only** | Lần hai có thể báo ConditionalCheckFailed, cần đối soát xem do attempt đầu |
-| **UpdateItem SET field = giá trị cố định** | Có thể ghi đè writer mới hơn nếu thiếu condition/version |
-| **UpdateItem ADD counter :one** | Có thể cộng hai lần nếu response đầu mất |
-| **TransactWriteItems với clientRequestToken ổn định** | Hỗ trợ idempotency trong cửa sổ dịch vụ quy định; vẫn cần kiểm tra token/payload và business dedup lâu dài |
-| **Tạo orderId mới mỗi attempt** | Có thể tạo hai order khác nhau cho một lệnh đặt hàng |
+| **GetItem/Query** | Usually safe to re-read, though data may have changed |
+| **PutItem same key/value with create-only condition** | Second call may throw ConditionalCheckFailed; reconcile whether first attempt succeeded |
+| **UpdateItem SET field = fixed value** | May overwrite a newer writer if lacking condition/version |
+| **UpdateItem ADD counter :one** | May increment twice if first response was lost |
+| **TransactWriteItems with stable clientRequestToken** | Supports idempotency within service window; still check token/payload and long-term business dedup |
+| **Generating a new orderId per attempt** | Can create two distinct orders for one placement command |
 
-**Retry an toàn không chỉ là lặp cùng hàm Java.** Cần một operationId không đổi và mô hình dữ liệu đủ để phân biệt “chưa ghi”, “đã ghi” và “bị writer khác thay đổi”.
+**Safe retries are not just calling the same Java method again.** They require an immutable operationId and a data model capable of distinguishing "not written", "already written", and "modified by another writer".
 
-## 21. Thay đổi access pattern là một bài toán migration
+## 21. Changing Access Patterns Is a Migration Problem
 
-Ví dụ giai đoạn đầu chỉ có AP1 bằng orderId. Sau sáu tháng, sản phẩm bổ sung dashboard AP3 theo status. Nhóm có thể cần GSI:
+Suppose phase one only needed AP1 by orderId. Six months later, the product adds dashboard AP3 by status. The team may need a GSI:
 
-1. **Xác nhận query mới:** tenant+status+month, thứ tự, trang, freshness, giới hạn tải.
-2. **Thiết kế key GSI:** chọn GSI1PK/GSI1SK và projection, dự đoán hot key/chi phí.
-3. **Cập nhật writer:** mọi order mới có thuộc tính khóa GSI đúng; status transition phải sửa/remove index keys theo contract.
-4. **Backfill item cũ:** item không có GSI1PK/GSI1SK sẽ không xuất hiện trong sparse index. Quét/batch migration có giới hạn hoặc pipeline có checkpoint.
-5. **Chờ index sẵn sàng và theo dõi backfill:** không chuyển toàn bộ traffic khi index chưa ở trạng thái cho phép/query chưa chính xác.
-6. **Dual-read/đối soát có hạn:** so sánh kết quả truy vấn cũ/mới cho một mẫu dữ liệu, chú ý GSI eventual consistency.
-7. **Chuyển API sang Query GSI:** đo Count/ScannedCount, ConsumedCapacity, latency và lỗi.
-8. **Dọn đường cũ:** chỉ khi bảo đảm không còn client phụ thuộc và có rollback plan.
+1. **Confirm the new query:** tenant+status+month, order, pagination, freshness, load limits.
+2. **Design GSI keys:** choose GSI1PK/GSI1SK and projection, estimate hot keys/costs.
+3. **Update writers:** all new orders carry valid GSI key attributes; status transitions must update/remove index keys per contract.
+4. **Backfill existing items:** items lacking GSI1PK/GSI1SK will not appear in a sparse index. Run a bounded scan/batch migration or checkpointed pipeline.
+5. **Wait for index readiness and monitor backfill:** do not switch full traffic until the index is active and queries are verified.
+6. **Bounded dual-read/reconciliation:** compare old/new query results on sample data, accounting for GSI eventual consistency.
+7. **Cut over API to Query GSI:** measure Count/ScannedCount, ConsumedCapacity, latency, and errors.
+8. **Clean up old path:** only once no clients depend on it and a rollback plan is ready.
 
-**Thêm GSI không tự tạo giá trị khóa index cho item cũ** nếu trước đó item chưa có các thuộc tính GSI cần thiết. Migration cần phân biệt **thêm index trên thuộc tính đã tồn tại** với **đưa thuộc tính GSI mới vào từng item**.
+**Adding a GSI does not automatically populate index key values on old items** if those items never had the required GSI attributes. Migrations must distinguish **indexing existing attributes** from **backfilling new GSI attributes onto every item**.
 
-### 21.1. Đổi PK/SK của base table
+### 21.1. Changing Base Table PK/SK
 
-Muốn đổi từ bucket tháng sang bucket ngày không thể chỉ sửa Java KeyFactory rồi mong DynamoDB tự chuyển item. **Primary key schema của bảng không được thay đổi trực tiếp như một field thường**. Thông thường cần bảng/projection mới, backfill, dual-write/dual-read có kế hoạch và chuyển traffic.
+Switching from monthly buckets to daily buckets cannot be done just by editing Java's KeyFactory and expecting DynamoDB to move items. **A table's primary key schema cannot be altered in place like a regular field.** Usually you need a new table/projection, backfill, planned dual-write/dual-read, and traffic cutover.
 
-Nếu chỉ thay cách đặt **giá trị** PK/SK trong cùng bảng, cũng phải xử lý item cũ, các index và các continuation token đang được client dùng. Đừng coi đổi prefix là một refactor nội bộ không ảnh hưởng dữ liệu.
+Even changing only how PK/SK **values** are formatted within the same table requires handling legacy items, indexes, and active client continuation tokens. Never treat a key-prefix change as an internal refactor with no data impact.
 
-## 22. Quan sát workload theo access pattern
+## 22. Observing Workload by Access Pattern
 
-| Metric | Câu hỏi thiết kế |
+| Metric | Design Question |
 | --- | --- |
-| **query_shape** | AP1, AP2, AP3 hay một đường quét ngoài dự kiến? |
-| **ConsumedCapacity** | Mỗi request/page tiêu thụ bao nhiêu capacity? |
-| **Count vs ScannedCount** | FilterExpression có đang loại bỏ gần hết dữ liệu đã đọc? |
-| **LastEvaluatedKey rate** | API có phải duyệt nhiều page? |
-| **Latency p50/p95/p99** | GSI/query shape/bucket nào chậm? |
-| **ThrottledRequests** | Hot key, GSI write bottleneck hay thiếu capacity? |
-| **Conditional failures** | Có xung đột version/idempotency bất thường? |
-| **Transaction cancellations** | Giao dịch hai item có nhiều contention không? |
-| **GSI lag/consistency symptoms** | Dashboard có đọc dữ liệu stale sau ghi không? |
-| **Item bytes/index bytes** | Projection và payload có phình quá lớn? |
-| **Tenant traffic distribution** | Có một tổ chức tạo phần lớn lưu lượng không? |
-| **Scan usage** | Có đường API production vô tình gọi Scan không? |
-| **Pagination token failures** | Token không khớp tenant/query hoặc bị chỉnh sửa? |
+| **query_shape** | AP1, AP2, AP3, or an unexpected scan path? |
+| **ConsumedCapacity** | How much capacity does each request/page consume? |
+| **Count vs ScannedCount** | Is FilterExpression discarding most read data? |
+| **LastEvaluatedKey rate** | Are APIs traversing many pages? |
+| **Latency p50/p95/p99** | Which GSI/query shape/bucket is slow? |
+| **ThrottledRequests** | Hot key, GSI write bottleneck, or insufficient capacity? |
+| **Conditional failures** | Unusual version/idempotency conflicts? |
+| **Transaction cancellations** | High contention on two-item transactions? |
+| **GSI lag/consistency symptoms** | Are dashboards reading stale data post-write? |
+| **Item bytes/index bytes** | Are projections and payloads bloating? |
+| **Tenant traffic distribution** | Is one organization generating most traffic? |
+| **Scan usage** | Is any production API accidentally calling Scan? |
+| **Pagination token failures** | Tokens mismatching tenant/query or being tampered with? |
 
-**Không gắn PK, email, orderId hoặc tenantId thô làm metric labels cardinality cao.** Có thể log có kiểm soát theo traceId và query shape, che dữ liệu định danh; đo mức chênh lệch theo tenant bằng cơ chế dashboard/cardinality phù hợp.
+**Never use raw PK, email, orderId, or tenantId as high-cardinality metric labels.** Log safely with traceId and query shape while redacting identifiers; measure tenant skew via dashboards/bounded cardinality mechanisms.
 
-## 23. Kiểm thử đúng access path thay vì chỉ mock SDK
+## 23. Testing Real Access Paths Instead of Only Mocking the SDK
 
-Mock DynamoDbClient có thể xác minh code gọi **query**, nhưng không chứng minh **KeyConditionExpression** tương thích key schema hoặc **GSI projection** có trường mà DTO cần. Cần unit test factory và integration test với DynamoDB Local hoặc môi trường AWS thử nghiệm phù hợp.
+Mocking DynamoDbClient can verify code calls **query**, yet cannot prove **KeyConditionExpression** matches the key schema or **GSI projection** holds the fields the DTO requires. You need KeyFactory unit tests and integration tests against DynamoDB Local or an appropriate AWS test environment.
 
-| Kiểm thử | Kỳ vọng |
-| --- | --- |
-| Cùng tenant/orderId canonical | KeyFactory tạo cùng locator PK |
-| Tenant A và B có cùng orderId | Locator PK khác, không đọc lẫn |
-| Timestamp ở ranh giới tháng UTC | Bucket và SK dùng cùng UTC contract |
-| Hai order cùng mili-giây | SK khác nhờ orderId |
-| GetItem locator | Đọc đúng một item theo PK+SK |
-| Query tháng | Chỉ các OrderSummary trong bucket, thứ tự mới trước |
-| Query GSI status | Chỉ item có GSI key hợp lệ và projection đủ |
-| Query với FilterExpression | Count khác ScannedCount theo dữ liệu test |
-| Trang trả 0 item nhưng có LastEvaluatedKey | Consumer không dừng sớm |
-| Data lớn hơn 1 MB hoặc Limit thấp | Có continuation và không đọc vô hạn |
-| Reuse LastEvaluatedKey với tenant khác | API token validation từ chối |
-| Create-only cùng locator key | Một attempt tạo thành công, attempt trùng bị condition chặn |
-| Transaction hai item | Locator/summary cùng xuất hiện hoặc xử lý lỗi đúng |
-| Version update cạnh tranh | Một writer thắng, writer stale nhận conflict |
-| GSI eventual consistency | Không đòi strong read; có fallback/read base khi cần |
-| Hot tenant/stress | Đo skew, throttling, fan-out và p99 |
-| TTL hết hạn | Application có logic hết hạn, không giả định xóa chính xác đến giây |
-| Migration GSI | Item cũ có key index sau backfill; không thiếu mảng dữ liệu |
-| Item thiếu field/AttributeValue sai type | Bị từ chối hoặc repair có kiểm soát |
+| Test | Expectation |
+|---|---|
+| Canonical same tenant/orderId | KeyFactory produces identical locator PK |
+| Tenant A and B same orderId | Distinct locator PKs, no cross-read |
+| Timestamp at UTC month boundary | Bucket and SK use same UTC contract |
+| Two orders in same millisecond | Distinct SKs via orderId |
+| GetItem locator | Reads exact item by PK+SK |
+| Monthly Query | Only OrderSummary items in bucket, newest first |
+| GSI status Query | Only items with valid GSI keys and sufficient projection |
+| Query with FilterExpression | Count differs from ScannedCount per test data |
+| Page returns 0 items with LastEvaluatedKey | Consumer does not stop early |
+| Data > 1 MB or low Limit | Pagination continues without unbounded reads |
+| Reuse LastEvaluatedKey with another tenant | API token validation rejects it |
+| Create-only same locator key | One attempt succeeds, duplicate blocked by condition |
+| Two-item transaction | Locator/summary appear together or error handled cleanly |
+| Concurrent version updates | One writer wins, stale writer gets conflict |
+| GSI eventual consistency | Does not demand strong read; falls back/reads base when needed |
+| Hot tenant/stress | Measures skew, throttling, fan-out, and p99 |
+| TTL expiration | Application enforces expiration, does not assume exact-second deletion |
+| GSI migration | Old items carry index keys post-backfill; no missing slice |
+| Missing field/wrong AttributeValue type | Rejected or repaired cleanly |
 
-### 23.1. Unit test cho KeyFactory
+### 23.1. Unit Tests for KeyFactory
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1237,124 +1237,124 @@ class OrderKeyFactoryTest {
 }
 ~~~
 
-Test này xác minh chuỗi key và UTC bucket; **không** chứng minh query/index/consistency vận hành đúng. Cần integration test với DynamoDB thực hoặc emulator có semantics phù hợp cho đường DB.
+These tests verify key strings and UTC bucketing; they **do not** prove queries/indexes/consistency behave properly. Integration tests against real DynamoDB or an emulator with appropriate semantics are needed for the DB path.
 
-### 23.2. Integration test key condition và pagination
+### 23.2. Integration Tests for Key Conditions and Pagination
 
-Một test:
+One test plan:
 
-1. Tạo table với PK/SK và GSI1 theo schema được quản lý cho môi trường test.
-2. Tạo một tenant A, B; cùng orderId nhưng khác tenant.
-3. Ghi ít nhất 120 OrderSummary của tenant A cùng tháng, có timestamp và ID khác nhau; thêm OrderLocator theo contract.
-4. Query AP2 với Limit=20, xác minh key order và continuation trên nhiều trang.
-5. Query AP3 trên GSI1; nếu test thực sự kiểm tra kết quả eventually consistent, dùng **bounded polling** thay vì giả định GSI cập nhật ngay.
-6. Test một Query có FilterExpression làm **Count=0** nhưng **LastEvaluatedKey** còn; đảm bảo cursor tiếp tục.
-7. Dùng condition PutItem cho hai request cạnh tranh cùng locator; xác minh uniqueness theo khóa.
-8. Thử update version với expectedVersion cũ; nhận ConditionalCheckFailedException.
-9. Gửi page token của tenant A vào request tenant B; API phải từ chối.
-10. Dọn dữ liệu theo key test riêng, không Scan/Delete không giới hạn trong production.
+1. Create table with PK/SK and GSI1 following the managed test schema.
+2. Create tenants A and B with the same orderId across different tenants.
+3. Write at least 120 OrderSummary items for tenant A in the same month with distinct timestamps and IDs; add OrderLocators per contract.
+4. Query AP2 with Limit=20, verifying key order and multi-page continuation.
+5. Query AP3 on GSI1; if testing eventual-consistent results, use **bounded polling** rather than assuming immediate GSI visibility.
+6. Test a Query whose FilterExpression yields **Count=0** while **LastEvaluatedKey** remains; verify cursor continuation.
+7. Issue conditional PutItem for two competing requests on the same locator; verify key uniqueness.
+8. Attempt a version update with a stale expectedVersion; verify ConditionalCheckFailedException.
+9. Pass tenant A's page token to a tenant B request; API must reject it.
+10. Clean up by dedicated test keys, avoiding unbounded Scan/Delete in production.
 
-**DynamoDB Local không mô phỏng đầy đủ mọi giới hạn dịch vụ quản lý** như capacity/throttling, replication, lag GSI và IAM. Dùng emulator để kiểm tra schema/API cơ bản, dùng AWS test account với quota/cleanup khi cần kiểm chứng hành vi dịch vụ thật. Không khẳng định benchmark trên Local phản ánh throughput production.
+**DynamoDB Local does not fully simulate all managed service limits** such as capacity/throttling, replication, GSI lag, and IAM. Use the emulator to verify basic schema/APIs, and use a budgeted/cleaned AWS test account when validating real managed behavior. Never claim local benchmarks reflect production throughput.
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common Misconceptions
 
-**“FilterExpression giúp Query ít tốn RCU hơn khi status hiếm.”** Sai. Filter được áp sau khi đọc các item; chi phí đọc không giảm chỉ vì nhiều item bị lọc.
+**"FilterExpression makes Query consume fewer RCUs when status is rare."** False. Filters apply after reading items; read cost does not drop just because many items are filtered out.
 
-**“Query có thể tìm trên bất cứ field nào của item.”** Sai. Query cần partition key của bảng/index và điều kiện sort key phù hợp; field khác có thể chỉ filter sau đọc.
+**"Query can search any attribute of an item."** False. Query requires the table/index partition key and supported sort key conditions; other fields can only be filtered post-read.
 
-**“Scan có FilterExpression là một index lookup.”** Sai. Scan duyệt item của bảng/index trước khi lọc.
+**"Scan with FilterExpression is an index lookup."** False. Scan traverses table/index items before filtering.
 
-**“GSI có thể strong consistent read khi cần.”** Sai. GSI hỗ trợ eventual consistency.
+**"GSIs can do strongly consistent reads when needed."** False. GSIs support eventual consistency.
 
-**“GSI bảo đảm customerId/orderId duy nhất.”** Sai. GSI không phải unique constraint.
+**"A GSI enforces uniqueness of customerId/orderId."** False. GSIs are not unique constraints.
 
-**“LSI có thể thêm sau bất kỳ lúc nào.”** Sai. LSI được định nghĩa lúc tạo table và có ràng buộc item collection.
+**"LSIs can be added later at any time."** False. LSIs are defined at table creation and carry item collection constraints.
 
-**“GSI sẽ chứa mọi thuộc tính của item.”** Sai nếu projection KEYS_ONLY/INCLUDE không có đủ thuộc tính.
+**"A GSI contains every item attribute."** False if KEYS_ONLY/INCLUDE projections omit attributes.
 
-**“Query Limit=50 bảo đảm response có 50 item sau FilterExpression.”** Sai. Limit áp trước filter và còn có giới hạn kích thước trang.
+**"Query Limit=50 guarantees 50 items after FilterExpression."** False. Limit applies before filtering, and page size limits also apply.
 
-**“Response items rỗng nghĩa là đã hết dữ liệu.”** Sai khi **LastEvaluatedKey** còn.
+**"Empty response items means no more data."** False while **LastEvaluatedKey** is present.
 
-**“Query 1 MB là giới hạn tổng dữ liệu có thể lấy.”** Sai. Đó là giới hạn một lượt/trang; có thể phân trang tiếp.
+**"Query 1 MB is the maximum total data retrievable."** False. That is the per-request/page limit; you can paginate further.
 
-**“Một PK cho mỗi tenant tự động mở rộng vô hạn.”** Sai. Có nguy cơ hot key/large item collection.
+**"One PK per tenant automatically scales infinitely."** False. Risks hot keys and large item collections.
 
-**“Thêm tenantId vào PK nghĩa là người dùng HTTP không thể đọc tenant khác.”** Sai. Authorization ở application/IAM vẫn cần.
+**"Putting tenantId in PK means HTTP users cannot read another tenant."** False. Application/IAM authorization is still required.
 
-**“TransactWriteItems làm GSI nhất quán ngay và bao cả Redis.”** Sai. GSI cập nhật bất đồng bộ và transaction không mở rộng sang Redis.
+**"TransactWriteItems updates GSIs immediately and includes Redis."** False. GSIs update asynchronously and transactions do not span Redis.
 
-**“TTL hết hạn có nghĩa item đã biến mất ngay.”** Sai. DynamoDB TTL dọn bất đồng bộ; ứng dụng cần kiểm tra deadline nếu bắt buộc.
+**"TTL expiration means the item vanishes immediately."** False. DynamoDB TTL deletes asynchronously; applications must check deadlines when mandatory.
 
-**“PutItem có condition thất bại là lỗi mạng phải retry vô hạn.”** Sai. Conditional failure thường là business conflict.
+**"A failed conditional PutItem is a network error requiring infinite retries."** False. Conditional failure usually indicates a business conflict.
 
-**“Thêm index là tự sửa được dữ liệu item cũ không có thuộc tính khóa index.”** Sai. Cần backfill thuộc tính và kiểm chứng index state.
+**"Adding an index automatically backfills missing index key attributes on old items."** False. You must backfill attributes and verify index state.
 
-## 25. Bài tập tình huống
+## 25. Scenario Exercises
 
-**Câu 1 — Access patterns.** API cần danh sách đơn theo tenant+tháng và sort thời gian mới nhất. Bảng chỉ có partition key orderId. Tại sao Query không giải quyết trực tiếp? Đề xuất key.
+**Q1 — Access patterns.** An API needs orders listed by tenant+month sorted newest first. The table only has partition key orderId. Why cannot Query solve this directly? Propose keys.
 
-**Câu 2 — Thiếu đầu vào.** Bảng summary dùng PK tenant-month và SK createdAt-orderId; API GET chỉ có tenantId/orderId. Thiếu gì và chọn đường lookup nào?
+**Q2 — Missing input.** Summary table uses PK tenant-month and SK createdAt-orderId; GET API only receives tenantId/orderId. What is missing and which lookup path should you choose?
 
-**Câu 3 — Filter vs index.** Một tenant có 200.000 đơn/tháng, 500 đơn PENDING. Vì sao Query PK+Filter PENDING có thể tốn hơn Query GSI tenant-status-month?
+**Q3 — Filter vs index.** A tenant has 200,000 orders/month, 500 PENDING. Why can Query PK+Filter PENDING cost more than Querying a tenant-status-month GSI?
 
-**Câu 4 — Sort key.** API lưu timestamp lúc thì **2026-11-29T09:00:00Z**, lúc thì **2026-11-29T16:00:00+07:00** vào String SK. Kết quả sort có luôn đúng theo thời gian tuyệt đối không?
+**Q4 — Sort key.** An API stores timestamps sometimes as **2026-11-29T09:00:00Z** and sometimes as **2026-11-29T16:00:00+07:00** in a String SK. Will sort order always reflect absolute time?
 
-**Câu 5 — LastEvaluatedKey.** Query Limit=50 trả 0 item, nhưng LastEvaluatedKey không rỗng. Client nên làm gì?
+**Q5 — LastEvaluatedKey.** Query Limit=50 returns 0 items, yet LastEvaluatedKey is non-empty. What should the client do?
 
-**Câu 6 — Count/ScannedCount.** Response Count=2, ScannedCount=50. Giải thích ý nghĩa và hướng tối ưu nếu lặp lại thường xuyên.
+**Q6 — Count/ScannedCount.** Response has Count=2, ScannedCount=50. Explain what this means and how to optimize if frequent.
 
-**Câu 7 — GSI consistency.** Sau khi đổi PENDING → COMPLETED, Query GSI PENDING còn thấy đơn. Có chắc transaction cập nhật thất bại không?
+**Q7 — GSI consistency.** After changing PENDING → COMPLETED, Querying GSI PENDING still shows the order. Did the update transaction definitely fail?
 
-**Câu 8 — GSI projection.** Index chỉ KEYS_ONLY nhưng UI cần totalCents và status. Có thể đọc trực tiếp hai field đó từ Query GSI không?
+**Q8 — GSI projection.** Index is KEYS_ONLY, yet the UI needs totalCents and status. Can those two fields be read directly from the GSI Query?
 
-**Câu 9 — Uniqueness.** Hai request cùng đặt một orderId; code Query GSI thấy chưa có rồi đều PutItem. GSI đã bảo vệ uniqueness chưa?
+**Q9 — Uniqueness.** Two requests place the same orderId; code Queries a GSI, sees nothing, and both PutItem. Has the GSI protected uniqueness?
 
-**Câu 10 — Partition nóng.** Một tổ chức có lưu lượng đơn rất lớn, PK theo tháng của tổ chức trở thành điểm nóng. Những phương án bucket/shard nào phù hợp và đánh đổi?
+**Q10 — Hot partition.** An organization has huge order volume and its monthly PK becomes a hotspot. Which bucketing/sharding options fit and what are the trade-offs?
 
-**Câu 11 — Sparse index.** Một OrderSummary thiếu GSI1PK nhưng có status=PENDING. Nó có xuất hiện trong Query GSI1 PENDING không?
+**Q11 — Sparse index.** An OrderSummary lacks GSI1PK while having status=PENDING. Will it appear in a PENDING GSI1 Query?
 
-**Câu 12 — Tăng tải khi bổ sung GSI.** Hệ thêm GSI1 để tăng tốc read status, vì sao write cost và storage có thể tăng?
+**Q12 — Higher write load with GSI.** Adding GSI1 sped up status reads; why might write cost and storage increase?
 
-**Câu 13 — Item size.** Team muốn lưu 200.000 enrollment IDs trong một array property của một item course. Rủi ro nào và thiết kế khác?
+**Q13 — Item size.** A team wants to store 200,000 enrollment IDs in an array property of one course item. What are the risks and an alternative design?
 
-**Câu 14 — Tenant security.** Một user của org-A truyền orgId của org-B; adapter vẫn tạo đúng PK org-B và query thành công. Lỗi nằm ở đâu?
+**Q14 — Tenant security.** A user in org-A passes org-B's orgId; the adapter builds org-B's PK and queries successfully. Where is the bug?
 
-**Câu 15 — TTL.** Item session hết hạn lúc 12:00 nhưng GetItem lúc 12:02 vẫn trả về. Có phải DynamoDB TTL hỏng? Service xử lý thế nào?
+**Q15 — TTL.** A session item expires at 12:00, yet GetItem at 12:02 still returns it. Is DynamoDB TTL broken? How should the service handle it?
 
-**Câu 16 — Retry.** UpdateItem ADD điểm +10 timeout. SDK/client thử lại, điểm tăng +20. Tại sao? Cần cơ chế nào?
+**Q16 — Retries.** UpdateItem ADD points +10 times out. SDK/client retries and points increase by +20. Why, and what mechanism is needed?
 
-**Câu 17 — Transaction.** Service tạo locator và summary bằng hai PutItem riêng; crash sau Put locator. Hệ xảy ra tình trạng gì và chọn công cụ nào?
+**Q17 — Transactions.** A service creates locator and summary via two separate PutItems and crashes after Put locator. What state results and which tool fixes it?
 
-**Câu 18 — GSI lag sau transaction.** TransactWriteItems tạo hai base items thành công, GSI không hiện summary ngay. Có mâu thuẫn với atomicity của transaction không?
+**Q18 — GSI lag after transaction.** TransactWriteItems creates two base items successfully, yet the GSI does not show the summary immediately. Does this contradict transaction atomicity?
 
-**Câu 19 — Report.** Admin muốn tìm mọi order theo email trên tất cả tenant và lọc khoảng tiền. Có nên quét toàn bảng trên mỗi HTTP request không? Nên điều chỉnh kiến trúc thế nào?
+**Q19 — Reporting.** An admin wants to search all orders by email across all tenants and filter by price range. Should you scan the entire table on every HTTP request? How should the architecture change?
 
-**Câu 20 — Migration.** Table cũ không có thuộc tính GSI1PK; team thêm GSI rồi chuyển API sang đó ngay. Vì sao đơn cũ không xuất hiện?
+**Q20 — Migration.** Old table lacked GSI1PK; the team added a GSI and immediately switched the API to it. Why do old orders not appear?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Bảng theo orderId không gom item theo tenant/month. Thiết kế PK = tenant-month, SK = ORDER#UTC-timestamp#orderId và Query PK theo sort key giảm dần.
-2. Thiếu month/createdAt để dựng khóa summary; dùng OrderLocator theo tenantId+orderId, hoặc thay API contract để cung cấp đầy đủ key.
-3. Filter chỉ loại item sau đọc; GSI tổ chức dữ liệu theo status trong partition index nên có thể đọc ít item hơn, đổi lại chi phí GSI và lag.
-4. Không. String sort theo biểu diễn ký tự, không tự chuẩn hóa timezone. Dùng UTC, độ chính xác và định dạng cố định.
-5. Không kết luận hết; dùng LastEvaluatedKey làm ExclusiveStartKey trang sau, trong giới hạn ngân sách.
-6. Có 2 item trả sau filter, 50 item được xét trước filter. Nếu workload chính, cần key/GSI theo access pattern.
-7. Không chắc. GSI eventual-consistent; kiểm tra base table/locator theo consistency và đợi index cập nhật nếu dashboard.
-8. Không, KEYS_ONLY không project totalCents/status trừ trường hợp các field đó là key được project bắt buộc. Cần INCLUDE/ALL hoặc GetItem bảng chính.
-9. Không. GSI không unique. Dùng condition PutItem trên locator key hoặc transactional uniqueness theo business ID.
-10. Chia bucket ngày/giờ hoặc sharding ổn định theo orderId; đọc phải fan-out/merge và token phức tạp hơn.
-11. Không. Sparse GSI chỉ có entry khi các thuộc tính khóa index đủ điều kiện; cần writer/backfill bảo đảm đầy đủ.
-12. GSI thêm item được lưu và cập nhật, phát sinh write capacity/storage và có thể hot partition.
-13. Vượt giới hạn 400 KB và tạo item/ghi quá lớn. Mỗi enrollment thành item riêng theo course/user access pattern và query theo key.
-14. Thiếu authorization trước adapter; key có tenantId không tự chặn request trái quyền.
-15. Không nhất thiết. TTL dọn bất đồng bộ; đường đọc phải kiểm tra expiresAt theo UTC/epoch seconds nếu bắt buộc hết hạn.
-16. ADD không idempotent, response timeout không chứng minh lệnh đầu chưa chạy. Dùng operationId/dedup hoặc conditional version/counter workflow phù hợp.
-17. Có locator mồ côi/summary thiếu, API đọc chi tiết và danh sách lệch nhau. Dùng TransactWriteItems trong phạm vi cho phép hoặc projection có reconcile.
-18. Không. Transaction base-table không tạo strong-consistent GSI read ngay; index phản ánh bất đồng bộ.
-19. Không nên. Xác định báo cáo/search riêng theo nghiệp vụ, index/projection và quyền PII; dùng batch/export/search engine phù hợp.
-20. Thêm GSI không tự tạo giá trị GSI1PK/GSI1SK cho các item không có. Cần backfill key attrs, chờ index sẵn sàng và đối soát.
+1. An orderId-keyed table does not group items by tenant/month. Design PK = tenant-month, SK = ORDER#UTC-timestamp#orderId and Query PK descending by sort key.
+2. Missing month/createdAt to build the summary key; use an OrderLocator by tenantId+orderId, or change the API contract to supply full keys.
+3. Filters drop items post-read; a GSI organizes data by status in an index partition so fewer items are read, trading off GSI cost and lag.
+4. No. String sort compares characters without normalizing timezones. Use UTC, fixed precision, and a single format.
+5. Do not conclude traversal ended; pass LastEvaluatedKey as ExclusiveStartKey for the next page within budget limits.
+6. 2 items returned post-filter, 50 items evaluated pre-filter. If a primary workload, design keys/GSI for the access pattern.
+7. Not necessarily. GSIs are eventual-consistent; verify base table/locator with appropriate consistency and allow index propagation for dashboards.
+8. No, KEYS_ONLY does not project totalCents/status unless those fields are required key attributes. Use INCLUDE/ALL or base-table GetItem.
+9. No. GSIs are not unique. Use conditional PutItem on a locator key or transactional uniqueness on business ID.
+10. Daily/hourly buckets or stable sharding by orderId; reads must fan-out/merge and cursor handling becomes more complex.
+11. No. Sparse GSIs only contain entries when all index key attributes qualify; writers/backfills must populate them.
+12. GSIs store and update derived items, incurring write capacity/storage and potential hot partitions.
+13. Exceeds the 400 KB limit and creates oversized items/writes. Model each enrollment as a separate item by course/user access pattern and query by key.
+14. Missing authorization before the adapter; a tenant-prefixed key does not block unauthorized requests by itself.
+15. Not necessarily. TTL deletes asynchronously; read paths must check expiresAt in UTC/epoch seconds when expiration is mandatory.
+16. ADD is not idempotent, and response timeout does not prove the first command failed. Use an operationId/dedup or conditional version/counter workflow.
+17. Orphan locator/missing summary causes detail and list APIs to diverge. Use TransactWriteItems within limits or a reconciled projection.
+18. No. Base-table transactions do not produce strongly consistent GSI reads immediately; indexes update asynchronously.
+19. No. Define dedicated reporting/search per business needs, indexes/projections, and PII rules; use batch/export/search engines as appropriate.
+20. Adding a GSI does not generate GSI1PK/GSI1SK values for items lacking them. Backfill key attributes, wait for index readiness, and reconcile.
 
-## Ghi nhớ
+## Remember
 
-**Trong DynamoDB, thiết kế bảng bắt đầu bằng câu hỏi API sẽ truy vấn bằng khóa nào.** Partition key/sort key quyết định GetItem và Query; **FilterExpression không giảm chi phí đọc theo field ngoài key**, còn Scan không thay thế một access path phù hợp. Dùng GSI/LSI khi đúng yêu cầu, hiểu projection, consistency, storage, write cost và giới hạn item collection. Với dữ liệu tăng trưởng, thiết kế bucket/shard tránh hot keys; với paging, xử lý **1 MB, Limit và LastEvaluatedKey** thay vì xem trang rỗng là kết thúc. Trong Java, tập trung KeyFactory, dùng AWS SDK v2, conditional writes và transaction đúng phạm vi, kiểm tra authorization tenant và idempotency. Một mô hình truy cập tốt được chứng minh bằng **Query/GetItem không quét ngoài dự kiến**, chi phí đo được và integration test trên dữ liệu/khối lượng gần thực tế.
+**In DynamoDB, table design begins with asking which keys the API will query with.** Partition key and sort key govern GetItem and Query; **FilterExpression does not lower read cost for non-key fields**, and Scan does not replace a proper access path. Use GSI/LSI when appropriate, understanding projections, consistency, storage, write costs, and item collection limits. For growing datasets, use buckets/shards to avoid hot keys; for pagination, handle **1 MB, Limit, and LastEvaluatedKey** rather than treating an empty page as the end. In Java, centralize KeyFactory, use AWS SDK v2, apply conditional writes and transactions within their proper scope, and enforce tenant authorization and idempotency. A sound access model is proven by **Query/GetItem calls that never unexpectedly scan**, measured capacity costs, and integration tests under realistic data and load skew.

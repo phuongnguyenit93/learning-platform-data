@@ -1,139 +1,139 @@
-# Queue TTL và khác biệt với thời hạn sống của thông điệp trong RabbitMQ
+# Queue TTL and How It Differs from Message Time-to-Live in RabbitMQ
 
-## 1. Đặt vấn đề: “queue hết hạn” khác “message hết hạn”
+## 1. Problem Statement: "Queue Expiration" vs. "Message Expiration"
 
-Một hệ thống xử lý đơn hàng bằng RabbitMQ có hai nhu cầu khác nhau:
+An order-processing system using RabbitMQ has two different needs:
 
-- **RPC reply queue tạm thời:** khi client đã rời đi và queue không còn được dùng, tự động xóa **queue** để tránh hàng nghìn queue mồ côi.
-- **Payment command có hạn xử lý:** nếu lệnh `AuthorizePayment` đã nằm chờ quá 30 giây thì không tiếp tục thực hiện; thay vào đó có thể chuyển **message** hết hạn vào DLQ để điều tra.
+- **Temporary RPC reply queue:** when a client leaves and the queue is no longer used, automatically delete the **queue** to avoid thousands of orphaned queues.
+- **Payment command with a processing deadline:** if an `AuthorizePayment` command has been waiting for over 30 seconds, do not execute it; instead, move the expired **message** to a DLQ for investigation.
 
-Hai nhu cầu trên cùng được gọi là TTL (*time to live*) nhưng là **hai bộ đếm với đối tượng khác nhau**:
+Both needs are called TTL (*time to live*), yet they are **two separate timers with different targets**:
 
-- **Queue TTL**, cấu hình `x-expires` hoặc policy `expires`, đếm **thời gian queue không được sử dụng** rồi xóa toàn bộ queue.
-- **Message TTL**, cấu hình `x-message-ttl` / policy `message-ttl` hoặc property `expiration` trên publication, đếm **thời gian message được giữ trong một queue** rồi loại message khỏi queue, hoặc dead-letter nếu có DLX đúng.
+- **Queue TTL**, configured via `x-expires` or the `expires` policy, counts **the duration the queue goes unused** and then deletes the entire queue.
+- **Message TTL**, configured via `x-message-ttl` / `message-ttl` policy or the `expiration` property on publication, counts **the time a message is retained in a queue** and then removes the message from the queue, or dead-letters it if a proper DLX exists.
 
-Ví dụ:
+Example:
 
 ~~~text
 Queue A: lab.rpc.reply.123
-  x-expires = 60000         # Xóa QUEUE nếu unused ít nhất 60 giây.
+  x-expires = 60000         # Delete the QUEUE if unused for at least 60 seconds.
 
 Queue B: payments.commands
-  x-message-ttl = 30000     # Mỗi MESSAGE tồn tại tối đa 30 giây trong queue.
+  x-message-ttl = 30000     # Each MESSAGE lives at most 30 seconds in the queue.
   x-dead-letter-exchange = payments.dlx
 ~~~
 
-Đây là bài trong chương **TTL và dead lettering** của module RabbitMQ: xây dựng hệ thống nhắn tin bất đồng bộ, exchange/queue/binding/routing bằng Java hoặc Spring AMQP; áp dụng publisher confirms, consumer acknowledgement, retry, dead-letter, quorum queues, giới hạn tải, bảo mật và vận hành cluster.
+This lesson is part of the **TTL and dead lettering** chapter in the RabbitMQ module: building asynchronous messaging systems with exchange/queue/binding/routing in Java or Spring AMQP; applying publisher confirms, consumer acknowledgements, retry, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chính xác **queue TTL** với **message TTL** theo đối tượng, thời điểm bắt đầu và kết quả.
-2. Giải thích thế nào là queue **unused**, yếu tố nào làm mới khoảng thời gian inactivity và khi nào nó bị xóa.
-3. Cấu hình `x-expires`, `expires` policy, `x-message-ttl`, `message-ttl` policy và `BasicProperties.expiration` đúng kiểu dữ liệu/đơn vị.
-4. Dự đoán TTL có hiệu lực khi **per-message TTL** và **per-queue message TTL** cùng tồn tại.
-5. Giải thích **vì sao message TTL có thể dead-letter, còn queue expiration không dead-letter nội dung**.
-6. Tránh nhầm message TTL với end-to-end business deadline, consumer timeout hoặc thời gian tồn tại của broker.
-7. Xác định giới hạn “expired nhưng vẫn thấy Ready”, đặc biệt với per-message TTL bị chặn sau message chưa hết hạn.
-8. Viết Java Client và Spring AMQP lab có queue TTL, message TTL, DLX, publisher confirms và theo dõi kết quả.
-9. Kiểm soát retry/delay, DLQ retention, idempotency, classic/quorum queue, alerting và recovery.
+1. Accurately distinguish **queue TTL** from **message TTL** by target, start condition, and outcome.
+2. Explain what an **unused** queue is, which actions renew the inactivity period, and when it gets deleted.
+3. Configure `x-expires`, the `expires` policy, `x-message-ttl`, the `message-ttl` policy, and `BasicProperties.expiration` with the right data types and units.
+4. Predict the effective TTL when **per-message TTL** and **per-queue message TTL** coexist.
+5. Explain **why message TTL can dead-letter, whereas queue expiration does not dead-letter its contents**.
+6. Avoid confusing message TTL with end-to-end business deadlines, consumer timeouts, or broker lifetime.
+7. Identify the caveat of "expired yet still visible as Ready," especially for per-message TTL blocked behind unexpired messages.
+8. Write Java Client and Spring AMQP labs featuring queue TTL, message TTL, DLX, publisher confirms, and result observation.
+9. Control retry/delay, DLQ retention, idempotency, classic/quorum queues, alerting, and recovery.
 
-> **Quy tắc vàng:** `x-expires=60000` **không có nghĩa** message trong queue tự chết sau 60 giây. `x-message-ttl=60000` **không có nghĩa** queue bị xóa sau 60 giây không có consumer.
+> **Golden rule:** `x-expires=60000` **does not mean** messages inside the queue die automatically after 60 seconds. `x-message-ttl=60000` **does not mean** the queue is deleted after 60 seconds without a consumer.
 
-## 2. Sơ đồ hai “đồng hồ”
+## 2. Diagram of the Two "Clocks"
 
 ~~~mermaid
 flowchart TB
-    subgraph QTTL["QUEUE TTL — lease của queue"]
-      Q["Queue không còn được sử dụng"] --> QT{"Unused >= x-expires?"}
-      QT -->|"Không"| QA["Queue vẫn tồn tại"]
-      QT -->|"Có"| QD["XÓA TOÀN BỘ QUEUE<br/>và message bên trong"]
+    subgraph QTTL["QUEUE TTL — queue lease"]
+      Q["Queue is no longer in use"] --> QT{"Unused >= x-expires?"}
+      QT -->|"No"| QA["Queue still exists"]
+      QT -->|"Yes"| QD["DELETE ENTIRE QUEUE<br/>and messages inside"]
     end
-    subgraph MTTL["MESSAGE TTL — thời gian giữ message"]
-      M["Message được enqueue"] --> MT{"Residence time >= TTL hiệu lực?"}
-      MT -->|"Không"| MA["Message còn hợp lệ"]
-      MT -->|"Có"| MD{"Có DLX hợp lệ?"}
-      MD -->|"Có"| DLX["Dead-letter qua exchange khác"]
-      MD -->|"Không"| DROP["Discard message"]
+    subgraph MTTL["MESSAGE TTL — message retention time"]
+      M["Message enqueued"] --> MT{"Residence time >= effective TTL?"}
+      MT -->|"No"| MA["Message still valid"]
+      MT -->|"Yes"| MD{"Valid DLX exists?"}
+      MD -->|"Yes"| DLX["Dead-letter via another exchange"]
+      MD -->|"No"| DROP["Discard message"]
     end
 ~~~
 
-Hai đồng hồ là độc lập. Ví dụ một queue có cả `x-expires=120000` và `x-message-ttl=30000`: một message có thể hết hạn sau 30 giây trong khi queue vẫn còn, và queue chỉ có thể bị xóa khi đáp ứng điều kiện unused theo `x-expires`.
+The two clocks are independent. For instance, if a queue has both `x-expires=120000` and `x-message-ttl=30000`, a message can expire after 30 seconds while the queue remains, and the queue can only be deleted when it satisfies the unused condition for `x-expires`.
 
-### 2.1. So sánh nhanh
+### 2.1. Quick Comparison
 
-| Thuộc tính | Queue TTL | Message TTL |
+| Attribute | Queue TTL | Message TTL |
 | --- | --- | --- |
-| Đối tượng bị hết hạn | **Queue** | **Message** nằm trong queue |
-| Tên x-argument | `x-expires` | `x-message-ttl` |
+| What expires | **Queue** | **Message** inside the queue |
+| x-argument name | `x-expires` | `x-message-ttl` |
 | Policy key | `expires` | `message-ttl` |
-| Per-message property | Không có | `expiration`, chuỗi số milliseconds |
-| Thời điểm tính | Khi queue **unused** trong một khoảng thời gian | Khi message được giữ trong queue |
-| Queue có consumer liên tục | Không thỏa unused, không tự hết hạn do queue TTL | Message có thể hết hạn nếu còn nằm trong queue |
-| Queue không consumer | Có thể hết hạn khi đủ thời gian unused | Message vẫn hết hạn theo TTL dù queue tồn tại |
-| Hậu quả | Queue bị xóa cùng mọi message của nó | Chỉ message hết hạn bị loại/dead-letter |
-| DLX áp dụng | **Không** dead-letter nội dung khi cả queue hết hạn | **Có** nếu cấu hình DLX phù hợp |
-| Giá trị `0` | **Không hợp lệ**, phải dương | **Hợp lệ**, gần như expire ngay nếu không thể deliver lập tức |
-| Mức áp dụng | Queue declaration hoặc policy | Queue declaration/policy hoặc từng publication |
-| Trường hợp sử dụng | Queue tạm, RPC reply, cleanup unused queues | Expiring commands, transient notifications, retry delay |
+| Per-message property | None | `expiration`, numeric string in milliseconds |
+| When counted | When the queue is **unused** for a period | While the message is held in the queue |
+| Queue with active consumer | Not unused; does not expire due to queue TTL | Messages can still expire if they remain in the queue |
+| Queue without consumer | Can expire after sufficient unused time | Messages still expire per TTL even while the queue exists |
+| Consequence | Queue is deleted along with all its messages | Only expired messages are removed/dead-lettered |
+| DLX applies | **Does not** dead-letter contents when the whole queue expires | **Yes**, if a matching DLX is configured |
+| Value `0` | **Invalid**, must be positive | **Valid**, expires almost immediately if not immediately deliverable |
+| Scope | Queue declaration or policy | Queue declaration/policy or per publication |
+| Use cases | Temporary queues, RPC replies, cleaning up unused queues | Expiring commands, transient notifications, retry delays |
 
-## 3. Queue TTL định nghĩa “unused queue” như thế nào?
+## 3. How Does Queue TTL Define an "Unused Queue"?
 
-Theo tài liệu RabbitMQ, một queue được xem là **unused** trong khoảng TTL nếu đồng thời:
+According to RabbitMQ documentation, a queue is considered **unused** during the TTL window if all of the following hold simultaneously:
 
-- **Không có consumer online** gắn với queue.
-- Queue **không được redeclare** gần đây (redeclare làm mới lease).
-- **Không có lời gọi `basic.get`** trên queue trong khoảng thời gian đó.
+- **No online consumers** are attached to the queue.
+- The queue has **not been redeclared** recently (redeclaring renews the lease).
+- **No `basic.get` calls** have been made against the queue during that period.
 
-Sau khi queue ở trạng thái unused đủ ít nhất `x-expires` milliseconds, RabbitMQ bảo đảm sẽ xóa queue, **nhưng không cam kết xóa ngay chính xác ở mốc mili giây**.
+Once a queue has remained unused for at least `x-expires` milliseconds, RabbitMQ guarantees the queue will be deleted, **but does not promise deletion at the exact millisecond mark**.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Present: queue.declare
     Present --> Used: Consumer subscribed
     Used --> Present: Last consumer leaves
-    Present --> Present: queue.declare hoặc basic.get renew lease
-    Present --> Expired: Unused đủ thời gian x-expires
+    Present --> Present: queue.declare or basic.get renews lease
+    Present --> Expired: Unused for at least x-expires
     Expired --> Deleted: Broker cleanup
     Deleted --> [*]
 ~~~
 
-Sơ đồ là mô hình hoạt động khái niệm. Việc renew lease không có nghĩa broker phát lại toàn bộ queue metadata; nó chỉ giải thích vì sao queue có thể **không bao giờ đạt đủ thời gian unused** nếu ứng dụng liên tục kiểm tra bằng `basic.get`.
+The diagram is a conceptual behavioral model. Renewing the lease does not mean the broker re-emits all queue metadata; it simply explains why a queue may **never reach the unused duration** if an application keeps polling it with `basic.get`.
 
-### 3.1. Những hoạt động thường bị hiểu sai
+### 3.1. Commonly Misunderstood Activities
 
-| Hoạt động | Có thể giữ queue khỏi đạt điều kiện unused? | Vì sao |
+| Activity | Can it keep the queue from becoming unused? | Why |
 | --- | --- | --- |
-| Consumer vẫn đăng ký | **Có** | Queue đang được sử dụng |
-| `queueDeclare` lại queue | **Có** | Làm mới thời gian inactivity lease |
-| `basicGet(queue, ...)` | **Có** | Được coi là sử dụng queue |
-| Chỉ có messages Ready nhưng không consumer | **Không đủ** để giữ queue | Message tồn đọng không đồng nghĩa queue được sử dụng |
-| Publisher gửi messages vào queue | **Không được coi là cùng tiêu chí** với consumer/redeclare/basic.get | Không nên lấy publish activity làm lease renewal |
-| Publisher confirm ACK | **Không** | Đây là xác nhận của publication |
-| Consumer vừa ngắt kết nối, queue vẫn durable | Queue có thể bị xóa sau đủ unused TTL | Durable không thắng policy expiration |
+| Consumer remains subscribed | **Yes** | The queue is actively in use |
+| Calling `queueDeclare` again | **Yes** | Renews the inactivity lease |
+| `basicGet(queue, ...)` | **Yes** | Counts as using the queue |
+| Having Ready messages but no consumer | **Not sufficient** to keep the queue | Backlogged messages do not mean the queue is in use |
+| Publisher sends messages to the queue | **Not treated the same** as consumer/redeclare/basic.get | Do not rely on publish activity as lease renewal |
+| Publisher confirm ACK | **No** | That confirms a publication |
+| Consumer just disconnected, queue is durable | Queue can still be deleted after sufficient unused TTL | Durability does not override expiration policy |
 
-**Hệ quả nguy hiểm:** Queue có thể chứa **hàng nghìn message Ready** mà vẫn bị xóa nếu không có consumer, không có redeclare/basic.get đủ lâu. Queue expiration **không chuyển những message đó qua DLX**.
+**Dangerous consequence:** A queue can hold **thousands of Ready messages** and still be deleted if there are no consumers and no redeclare/`basic.get` calls for long enough. Queue expiration **does not move those messages to a DLX**.
 
-### 3.2. Ví dụ theo thời gian
+### 3.2. Timeline Example
 
 ~~~text
-00:00  queue "rpc.reply.abc" được declare, x-expires=60000
-00:30  Không consumer, không basic.get, không redeclare
-00:45  Client redeclare cùng queue -> lease được làm mới
-01:15  Chưa đủ 60s unused kể từ lần redeclare
-01:45+ Queue đủ điều kiện hết hạn (thời điểm xóa thực tế có thể muộn)
+00:00  queue "rpc.reply.abc" declared, x-expires=60000
+00:30  No consumer, no basic.get, no redeclare
+00:45  Client redeclares the same queue -> lease renewed
+01:15  Not yet 60s unused since the redeclare
+01:45+ Queue becomes eligible for expiration (actual deletion may occur later)
 ~~~
 
-Thời gian ở đây là mốc `mm:ss` trên timeline, không phải giờ địa phương.
+Times shown here are `mm:ss` offsets on a timeline, not local wall-clock time.
 
-### 3.3. Queue TTL có hợp với durable business queue không?
+### 3.3. Is Queue TTL Suitable for Durable Business Queues?
 
-RabbitMQ documentation lưu ý queue expiration **thường chỉ hợp lý cho transient (non-durable) classic queues**. Đối với work queue durable chứa commands/events cần xử lý, đặt `x-expires` chỉ để “tự dọn” là một thiết kế **nguy hiểm**: consumer ngừng dài hơn TTL có thể khiến queue bị xóa cùng backlog.
+RabbitMQ documentation notes that queue expiration **is typically only appropriate for transient (non-durable) classic queues**. For a durable work queue holding commands or events to be processed, setting `x-expires` just to "self-clean" is a **dangerous** design: if consumers stop longer than the TTL, the queue can be deleted together with its backlog.
 
-Một queue durable **không được bảo vệ khỏi chính chính sách xóa queue do operator/app cấu hình**. Với queue tạm RPC reply, thường dùng exclusive/autoDelete queue hoặc TTL phù hợp theo lifecycle; đừng bê nguyên cấu hình đó sang `payments.commands`.
+A durable queue **is not protected from a queue-deletion policy configured by an operator or application**. For temporary RPC reply queues, prefer exclusive/autoDelete queues or a lifecycle-appropriate TTL; do not copy that configuration over to `payments.commands`.
 
-## 4. Queue TTL cấu hình bằng `x-expires`
+## 4. Configuring Queue TTL with `x-expires`
 
 RabbitMQ AMQP 0-9-1 optional queue argument:
 
@@ -143,39 +143,39 @@ args.put("x-expires", 60_000);
 
 channel.queueDeclare(
     "lab.reply.tmp",
-    true,   // durable: minh họa lease; không nên dùng cho business queue
+    true,   // durable: illustrates the lease; do not use for business queues
     false,  // exclusive
     false,  // autoDelete
     args
 );
 ~~~
 
-Ở ví dụ trên, queue có thể bị xóa khi unused ít nhất 60.000 ms (60 giây). Dùng durable queue riêng **chỉ để minh họa** vì RabbitMQ 4.x không chấp nhận non-durable, non-exclusive classic queues như trước đây. Với RPC reply queue thực tế, ưu tiên exclusive/server-named queue phù hợp lifecycle; với business queue durable, thường không nên đặt `x-expires`. Cần import `java.util.Map` và `java.util.HashMap`; bài lab đầy đủ ở phần sau dùng queue riêng.
+In this example, the queue can be deleted after being unused for at least 60,000 ms (60 seconds). A separate durable queue is used **for illustration only**, as RabbitMQ 4.x no longer accepts non-durable, non-exclusive classic queues as before. For actual RPC reply queues, prefer exclusive/server-named queues matching the lifecycle; for durable business queues, generally avoid setting `x-expires`. Make sure to import `java.util.Map` and `java.util.HashMap`; the full lab later uses isolated queue names.
 
-### 4.1. Đơn vị và giá trị hợp lệ
+### 4.1. Units and Valid Values
 
-- `x-expires`/`expires`: **số nguyên dương milliseconds**.
-- `60000` tương đương **60 giây**.
-- `0` **không hợp lệ** cho queue expiration.
-- Queue không bị xóa “đúng đồng hồ 60.000 ms”, mà **đủ điều kiện để được xóa** sau khoảng unused này.
-- Queue tồn tại lại chỉ sau khi **được declare lại**; việc consumer/publisher gửi tới tên queue đã bị xóa không tự khôi phục toàn bộ topology đúng ý muốn.
+- `x-expires`/`expires`: **positive integer in milliseconds**.
+- `60000` equals **60 seconds**.
+- `0` is **invalid** for queue expiration.
+- The queue is not deleted "on the dot at 60,000 ms," but becomes **eligible for deletion** after this unused period.
+- The queue exists again only after **being redeclared**; consumers or publishers targeting a deleted queue name do not automatically restore the full intended topology.
 
-### 4.2. Queue TTL và queue autoDelete khác nhau
+### 4.2. Queue TTL vs. Queue `autoDelete`
 
-| Cơ chế | Khi xóa? | Dùng khi |
+| Mechanism | When Deleted? | When to Use |
 | --- | --- | --- |
-| `autoDelete=true` | Khi consumer cuối rời đi, sau khi queue từng có consumer theo semantics | Queue gắn consumer lifecycle |
-| `exclusive=true` | Gắn với connection sở hữu và bị xóa khi connection đóng | RPC reply/session riêng |
-| `x-expires=60000` | Sau ít nhất 60 giây queue unused | Dọn queue tạm bị bỏ quên |
-| `durable=true` | Queue metadata được giữ qua broker restart | Work queue lâu dài (trừ khi chính sách xóa) |
+| `autoDelete=true` | When the last consumer leaves, after the queue has had at least one consumer per semantics | Queues tied to consumer lifecycle |
+| `exclusive=true` | Bound to the owning connection and deleted when the connection closes | Private RPC reply/session queues |
+| `x-expires=60000` | After at least 60 seconds unused | Cleaning up forgotten temporary queues |
+| `durable=true` | Queue metadata survives broker restarts | Long-lived work queues (unless deleted by policy) |
 
-Các cơ chế có thể cùng tồn tại; **không** thay thế nhau. Queue exclusive/server-named thường phù hợp cho reply queue nhưng không phù hợp làm nơi giữ payment commands khi consumer offline.
+These mechanisms can coexist; they do **not** replace one another. Exclusive/server-named queues are often ideal for reply queues, but unsuitable for retaining payment commands while consumers are offline.
 
-## 5. Queue expiration bằng policy thay vì hardcode
+## 5. Queue Expiration via Policy Instead of Hardcoding
 
-Nếu có quyền quản trị broker, RabbitMQ khuyến nghị dùng **policy** cho TTL để có thể điều chỉnh linh hoạt, không buộc tất cả applications redeploy/redeclare queue.
+If you have broker administration rights, RabbitMQ recommends using **policies** for TTL so it can be tuned flexibly without forcing all applications to redeploy and redeclare queues.
 
-Ví dụ Unix shell trong vhost lab, áp dụng **chỉ** cho queues có prefix riêng:
+Unix shell example in a lab vhost, targeting **only** queues with a specific prefix:
 
 ~~~bash
 rabbitmqctl set_policy "lab-reply-expiry" \
@@ -185,30 +185,30 @@ rabbitmqctl set_policy "lab-reply-expiry" \
   --priority 5
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `expires` là policy key cho **queue TTL** (không phải `message-ttl`).
-- Regex `^lab[.]reply[.]` chỉ match queues dự kiến.
-- `--apply-to queues` tránh áp dụng vào exchanges/streams.
-- Policy priority xử lý khi có nhiều policies match, theo quy tắc hiệu lực của RabbitMQ.
-- Quyền quản trị cần được giới hạn; không đổi policy rộng `.*` trên production nếu chưa đánh giá queue bị ảnh hưởng.
+- `expires` is the policy key for **queue TTL** (not `message-ttl`).
+- Regex `^lab[.]reply[.]` matches only the intended queues.
+- `--apply-to queues` avoids applying to exchanges/streams.
+- Policy priority resolves ties when multiple policies match, per RabbitMQ's precedence rules.
+- Administrative permissions must be restricted; never change a broad `.*` policy in production without assessing affected queues.
 
-### 5.1. Vì sao x-arguments cứng dễ gây lỗi vận hành?
+### 5.1. Why Do Hardcoded x-Arguments Cause Operational Errors?
 
-Khi queue đã tồn tại, khai báo lại với `x-expires` hoặc `x-message-ttl` khác có thể gây `PRECONDITION_FAILED` tùy thuộc equality checks/queue type/version. Xóa queue để thay arguments có thể **xóa cả backlog**.
+When a queue already exists, redeclaring it with a different `x-expires` or `x-message-ttl` can cause `PRECONDITION_FAILED` depending on equality checks, queue type, and version. Deleting the queue to change arguments can **wipe out the backlog**.
 
-Policies có thể đổi runtime, nhưng thay TTL retroactive cũng có tác động ngoài dự kiến lên messages hiện có. Cần canary, kiểm tra effective policy và đánh giá thời điểm cleanup.
+Policies can be changed at runtime, though changing TTL retroactively also has unintended impacts on existing messages. Use canary testing, inspect the effective policy, and evaluate cleanup timing.
 
-## 6. Message TTL: thời gian mỗi message được giữ trong queue
+## 6. Message TTL: How Long Each Message Is Retained in a Queue
 
-Khác queue TTL, message TTL đo khoảng một message có thể **được giữ trong queue trước khi giao**. Có hai cách phổ biến:
+Unlike queue TTL, message TTL measures how long a message may **be held in a queue before delivery**. There are two common ways:
 
-1. **Per-queue message TTL**: tất cả messages trong queue chịu `x-message-ttl` hoặc policy `message-ttl`.
-2. **Per-message TTL**: publisher truyền property `expiration` khi basic.publish; các messages khác nhau có thể có thời hạn khác nhau.
+1. **Per-queue message TTL**: all messages in the queue are governed by `x-message-ttl` or the `message-ttl` policy.
+2. **Per-message TTL**: the publisher supplies the `expiration` property on `basic.publish`; different messages can have different lifetimes.
 
-RabbitMQ bảo đảm **expired message không được gửi tới consumer qua `basic.deliver` hoặc trả qua `basic.get-ok`**. Tuy nhiên cleanup vật lý/dead-lettering có thể chậm, xem phần **head-of-line**.
+RabbitMQ guarantees **an expired message is never delivered to a consumer via `basic.deliver` or returned via `basic.get-ok`**. However, physical cleanup/dead-lettering can be delayed; see the **head-of-line** section.
 
-### 6.1. Per-queue message TTL: `x-message-ttl`
+### 6.1. Per-Queue Message TTL: `x-message-ttl`
 
 ~~~java
 Map<String, Object> args = new HashMap<>();
@@ -220,9 +220,9 @@ channel.queueDeclare(
 );
 ~~~
 
-Mỗi message được route vào queue trên chỉ có thể nằm chờ tối đa 30 giây theo TTL hiệu lực. Queue **vẫn tồn tại** nếu message bị expire.
+Each message routed into this queue can wait at most 30 seconds under the effective TTL. The queue **stays intact** if messages expire.
 
-### 6.2. Per-message TTL: property `expiration`
+### 6.2. Per-Message TTL: `expiration` Property
 
 ~~~java
 AMQP.BasicProperties props =
@@ -230,7 +230,7 @@ AMQP.BasicProperties props =
         .deliveryMode(2)
         .contentType("application/json")
         .messageId("evt-1001")
-        .expiration("10000") // AMQP expiration bắt buộc là STRING
+        .expiration("10000") // AMQP expiration must be a STRING
         .build();
 
 channel.basicPublish(
@@ -239,187 +239,187 @@ channel.basicPublish(
 );
 ~~~
 
-- `"10000"` nghĩa là **10.000 ms = 10 giây**.
-- Đây là **chuỗi chỉ gồm chữ số** trong `BasicProperties`; không phải integer `10000`, `"10s"` hay timestamp ISO.
-- Property áp dụng cho publication này; mỗi queue mà publication được route tới giữ TTL của message theo ngữ cảnh queue đó.
-- `deliveryMode=2` giúp lựa chọn persistent delivery, **không loại bỏ TTL**.
-- Trường `expiration` không phải consumer ACK timeout, HTTP request timeout hay dead-letter retry count.
+- `"10000"` means **10,000 ms = 10 seconds**.
+- It is a **digits-only string** in `BasicProperties`; not integer `10000`, `"10s"`, or an ISO timestamp.
+- The property applies to this publication; each queue that receives the routed publication tracks the message's TTL in that queue's context.
+- `deliveryMode=2` selects persistent delivery, **and does not disable TTL**.
+- The `expiration` field is not a consumer ACK timeout, HTTP request timeout, or dead-letter retry count.
 
-## 7. Khi nhiều message TTL cùng áp dụng: ngưỡng thấp hơn có hiệu lực
+## 7. When Multiple Message TTLs Apply: The Lower Threshold Takes Effect
 
-Một message có thể được gửi tới queue đang có `x-message-ttl` và bản thân nó có property `expiration`.
+A message can be sent to a queue that already has `x-message-ttl` while the message itself carries the `expiration` property.
 
-**RabbitMQ chọn giá trị TTL thấp hơn.**
+**RabbitMQ picks the lower TTL value.**
 
-| Queue message TTL | Publication `expiration` | TTL hiệu lực của message trong queue |
+| Queue message TTL | Publication `expiration` | Effective message TTL in queue |
 | --- | --- | --- |
-| `30000` | Không có | 30 giây |
-| Không có | `"10000"` | 10 giây |
-| `30000` | `"10000"` | 10 giây |
-| `5000` | `"10000"` | 5 giây |
-| `0` | `"10000"` | Có thể expire ngay nếu không giao tức thì |
-| Không cấu hình | Không có | Không có TTL từ hai cơ chế này |
+| `30000` | None | 30 seconds |
+| None | `"10000"` | 10 seconds |
+| `30000` | `"10000"` | 10 seconds |
+| `5000` | `"10000"` | 5 seconds |
+| `0` | `"10000"` | May expire immediately if not delivered instantaneously |
+| Not configured | None | No TTL from these two mechanisms |
 
-### 7.1. Ví dụ một publish qua fanout đến hai queues
+### 7.1. Example of One Publish via Fanout to Two Queues
 
 ~~~mermaid
 flowchart LR
     P["Publisher message<br/>expiration=20000"] --> E["Fanout exchange"]
     E --> A["Queue A<br/>x-message-ttl=5000"]
     E --> B["Queue B<br/>x-message-ttl=60000"]
-    A --> AC["A: TTL hiệu lực 5s"]
-    B --> BC["B: TTL hiệu lực 20s"]
+    A --> AC["A: effective TTL 5s"]
+    B --> BC["B: effective TTL 20s"]
 ~~~
 
-**TTL message được đánh giá theo từng queue.** Cùng publication có thể hết hạn ở Queue A sau 5 giây, nhưng vẫn còn hợp lệ ở Queue B. Expiration ở A không tự xóa bản của B.
+**Message TTL is evaluated per queue.** The same publication can expire in Queue A after 5 seconds while remaining valid in Queue B. Expiration in A does not automatically delete B's copy.
 
-### 7.2. Queue TTL có “tham gia chọn min” không?
+### 7.2. Does Queue TTL Participate in the Minimum Calculation?
 
-**Không.** `x-expires` đo inactivity của queue, không phải thời hạn của message. Nếu queue bị xóa theo `x-expires`, tất cả messages bên trong biến mất vì queue deletion; đó là một **kết quả xóa queue độc lập**, không phải min(message TTL, queue TTL) theo nghĩa message expiration.
+**No.** `x-expires` measures queue inactivity, not message lifetime. If the queue is deleted due to `x-expires`, all messages inside vanish because of queue deletion; that is an **independent queue deletion outcome**, not `min(message TTL, queue TTL)` in the sense of message expiration.
 
-## 8. TTL có bắt đầu lại khi NACK/requeue không?
+## 8. Does TTL Reset on NACK/Requeue?
 
-Khi message đã được enqueue và sau đó được **requeue** do `basicNack(...,true)` hoặc channel closure, RabbitMQ giữ **thời điểm expiry gốc** của message theo tài liệu TTL.
+When a message has been enqueued and is later **requeued** due to `basicNack(...,true)` or channel closure, RabbitMQ preserves the message's **original expiry timestamp** according to TTL documentation.
 
-Ví dụ:
+Example:
 
 ~~~text
-00:00 Message M vào queue, x-message-ttl=10000 (10s)
-00:03 Consumer nhận M
-00:08 Consumer NACK requeue=true
-00:10 M đã tới hạn expiry gốc
+00:00 Message M enters queue, x-message-ttl=10000 (10s)
+00:03 Consumer receives M
+00:08 Consumer NACKs with requeue=true
+00:10 M reaches its original expiry limit
 ~~~
 
-NACK/requeue **không tặng thêm một vòng 10 giây từ 00:08**. Nếu muốn delay retry 10 giây, cần queue retry/DLX hoặc quorum delayed-retry được thiết kế riêng, không lợi dụng requeue để reset TTL.
+NACK/requeue **does not grant another 10-second cycle starting at 00:08**. If you want a 10-second retry delay, use a dedicated retry/DLX queue or quorum delayed-retry rather than abusing requeue to reset TTL.
 
-### 8.1. Message đã được giao cho consumer trước TTL thì sao?
+### 8.1. What About a Message Delivered to a Consumer Before TTL?
 
-Message TTL áp dụng cho thời gian **message nằm trong queue trước delivery**. Nó **không phải deadline cho handler đã nhận delivery**. Nếu consumer đã nhận message và đang xử lý lâu, broker không mặc định hủy business transaction chỉ vì deadline theo queue đã trôi qua.
+Message TTL applies to the time **a message sits in the queue before delivery**. It **is not a deadline for a handler that has already received the delivery**. If a consumer has received the message and takes a long time processing it, the broker does not automatically abort the business transaction merely because the queue deadline elapsed.
 
-Cần:
+You need:
 
-- Consumer-side processing timeout nếu nghiệp vụ yêu cầu.
-- Business deadline trong event payload (ví dụ `expiresAtUtc`) được kiểm tra **trước commit**.
-- Manual consumer ACK sau transaction, xử lý idempotent nếu redelivery.
-- Không coi `x-message-ttl` là cơ chế hủy HTTP call hay database query đang chạy.
+- Consumer-side processing timeouts if the business requires them.
+- A business deadline in the event payload (e.g., `expiresAtUtc`) checked **before commit**.
+- Manual consumer ACK after transaction, with idempotent handling on redelivery.
+- Never treat `x-message-ttl` as a mechanism to cancel an in-flight HTTP call or database query.
 
-### 8.2. TTL bằng 0
+### 8.2. TTL Equal to 0
 
-`x-message-ttl=0` cho phép message được giao ngay nếu consumer có khả năng nhận tại thời điểm đến queue; nếu không, message expire. Đây không phải `mandatory` và **không phát `basic.return` khi message hết hạn**; với DLX cấu hình đúng, message có thể bị dead-letter.
+`x-message-ttl=0` allows a message to be delivered immediately if a consumer is ready to receive it upon arrival at the queue; otherwise, the message expires. This is not `mandatory` and **does not emit `basic.return` when the message expires**; with a properly configured DLX, the message may be dead-lettered.
 
-## 9. Message hết hạn, Queue vẫn còn: DLX có vai trò gì?
+## 9. Message Expires While the Queue Remains: What Is DLX's Role?
 
-Message TTL hết hạn là một trong những **sự kiện dead-letter** được RabbitMQ hỗ trợ. Với queue có dead-letter exchange, broker có thể republish expired message qua DLX theo routing key quy định.
+Message TTL expiration is one of the **dead-letter events** supported by RabbitMQ. When a queue has a dead-letter exchange, the broker can republish expired messages through the DLX using the configured routing key.
 
 ~~~mermaid
 flowchart LR
     PUB["Publisher persistent message"] --> MAIN["Work queue<br/>message TTL=30000"]
-    MAIN -->|"Chưa expire, có consumer"| C["Consumer"]
-    MAIN -->|"Expire"| CHECK{"DLX configured?"}
-    CHECK -->|"Có"| DLX["payments.dlx"]
+    MAIN -->|"Not expired, consumer present"| C["Consumer"]
+    MAIN -->|"Expired"| CHECK{"DLX configured?"}
+    CHECK -->|"Yes"| DLX["payments.dlx"]
     DLX --> DLQ["payments.expired.dlq"]
-    CHECK -->|"Không"| DROP["Discard message"]
+    CHECK -->|"No"| DROP["Discard message"]
 ~~~
 
-### 9.1. Queue expiration hoàn toàn khác
+### 9.1. Queue Expiration Is Completely Different
 
-Khi **cả queue** bị xóa do `x-expires`/`expires`:
+When **the entire queue** is deleted due to `x-expires`/`expires`:
 
 ~~~text
 Queue Q unused >= x-expires
-  => RabbitMQ xóa queue Q
-  => mọi message còn bên trong cũng bị xóa
-  => KHÔNG dead-letter từng message còn lại
+  => RabbitMQ deletes queue Q
+  => all remaining messages inside are also deleted
+  => remaining messages are NOT individually dead-lettered
 ~~~
 
-Đây là điều RabbitMQ DLX Guide nêu **rõ ràng**. **Không sử dụng queue TTL để thực hiện delayed retry**, vì queue TTL không chuyển nội dung sang DLX khi xóa queue.
+This is stated **explicitly** in the RabbitMQ DLX Guide. **Do not use queue TTL to implement delayed retries**, because queue TTL does not forward contents to a DLX when the queue is deleted.
 
-### 9.2. Bảng sự kiện dead-letter
+### 9.2. Dead-Letter Event Table
 
-| Sự kiện | Có thể dead-letter? | `x-death.reason` thường gặp |
+| Event | Can Dead-Letter? | Common `x-death.reason` |
 | --- | --- | --- |
-| Per-message expiration | Có, nếu DLX route hợp lệ | `expired` |
-| Per-queue message TTL expiration | Có, nếu DLX route hợp lệ | `expired` |
-| Consumer `basicNack(tag,false,false)` | Có | `rejected` |
-| Consumer `basicReject(tag,false)` | Có | `rejected` |
-| Queue length overflow có drop/head | Có nếu cấu hình DLX phù hợp | `maxlen` |
-| Quorum delivery limit vượt ngưỡng | Có nếu DLX được cấu hình | `delivery_limit` |
-| **Queue itself hết hạn do `x-expires`** | **Không** | Không có `x-death` cho nội dung bị xóa |
-| `basicNack(...,requeue=true)` | Không (đây là requeue) | Không tạo dead-letter event |
+| Per-message expiration | Yes, if a valid DLX route exists | `expired` |
+| Per-queue message TTL expiration | Yes, if a valid DLX route exists | `expired` |
+| Consumer `basicNack(tag,false,false)` | Yes | `rejected` |
+| Consumer `basicReject(tag,false)` | Yes | `rejected` |
+| Queue length overflow with drop/head | Yes, if DLX is properly configured | `maxlen` |
+| Quorum delivery limit exceeded | Yes, if DLX is configured | `delivery_limit` |
+| **Queue itself expires due to `x-expires`** | **No** | No `x-death` for deleted contents |
+| `basicNack(...,requeue=true)` | No (this is a requeue) | Does not produce a dead-letter event |
 
-## 10. Vì sao expired messages vẫn có thể được thấy trong queue statistics?
+## 10. Why Can Expired Messages Still Appear in Queue Statistics?
 
-Một chi tiết quan trọng trong RabbitMQ TTL Guide: **“đã hết hạn”** và **“đã bị cleanup vật lý/dead-letter”** không nhất thiết diễn ra cùng lúc.
+An important detail in the RabbitMQ TTL Guide: **"expired"** and **"physically cleaned up / dead-lettered"** do not necessarily happen simultaneously.
 
-### 10.1. Head-of-line expiration
+### 10.1. Head-of-Line Expiration
 
-Với per-message TTL, một message hết hạn **ở giữa queue** có thể nằm sau message chưa hết hạn, chờ đến khi nó tiến đến đầu queue mới được xóa/dead-letter.
+With per-message TTL, an expired message **in the middle of a queue** can sit behind an unexpired message, waiting until it reaches the head of the queue to be deleted/dead-lettered.
 
 ~~~text
 Queue:
   [A: expires after 60s]  [B: expires after 5s]  [C: expires after 5s]
 
-Sau 10 giây không có consumer:
-  A vẫn chưa expire.
-  B và C đã hết TTL.
-  B/C có thể chưa được dọn vì đứng sau A.
+After 10 seconds with no consumer:
+  A has not expired yet.
+  B and C have exceeded their TTL.
+  B/C may not be cleaned up yet because they sit behind A.
 
-RabbitMQ đảm bảo B/C không được deliver khi đã expired,
-nhưng metrics Ready/bytes có thể vẫn tính các bản chưa cleanup.
+RabbitMQ guarantees B/C will not be delivered once expired,
+but Ready/bytes metrics may still count uncleaned entries.
 ~~~
 
-Theo tài liệu hiện hành:
+According to current documentation:
 
-- **Quorum queues** dead-letter expired messages khi chúng tới đầu queue.
-- **Classic queues** dead-letter expired messages khi tới đầu queue hoặc khi queue nhận notification về policy change ảnh hưởng tới nó.
-- Với TTL được gắn **retroactively** vào queue đã có backlog, quá trình discard có thể bị trì hoãn cho đến khi message tới đầu queue.
-- Sau khi policy đổi, những expired messages có thể còn chiếm resources và xuất hiện trong queue statistics.
+- **Quorum queues** dead-letter expired messages when they reach the head of the queue.
+- **Classic queues** dead-letter expired messages when they reach the head of the queue or when the queue receives notification of a policy change affecting it.
+- With TTL applied **retroactively** to a queue with an existing backlog, discarding can be delayed until messages reach the head of the queue.
+- After a policy change, expired messages may continue consuming resources and appearing in queue statistics.
 
-### 10.2. Không dùng Ready count làm bằng chứng chưa expired
+### 10.2. Do Not Use Ready Count as Proof That Messages Have Not Expired
 
-Một dashboard hiển thị `messages_ready=1000` dù 400 messages đã vượt TTL **không chứng minh RabbitMQ vẫn sẽ deliver 400 messages đó**. Có thể chúng đang chờ cleanup ở phía sau các messages chưa expire.
+A dashboard showing `messages_ready=1000` when 400 messages are past TTL **does not prove RabbitMQ will still deliver those 400 messages**. They may simply be waiting for cleanup behind unexpired messages.
 
-Mặt khác, không nên dùng “chưa thấy DLQ tăng” làm bằng chứng TTL chưa hết, vì dead-letter có thể chưa được thực thi nếu expired messages còn kẹt phía sau.
+Conversely, do not use "the DLQ hasn't grown yet" as proof that TTL has not elapsed, because dead-lettering may not have fired yet if expired messages are stuck behind the head.
 
-### 10.3. Vì sao policy TTL mới áp dụng có thể gây đỉnh tải?
+### 10.3. Why Can a Newly Applied TTL Policy Cause Load Spikes?
 
-Giảm policy `message-ttl` từ một giờ xuống 10 giây với queue backlog lớn có thể khiến nhiều message lập tức trở thành expired **theo điều kiện retention**, nhưng việc cleanup/dead-letter diễn ra theo cơ chế queue và có thể tạo burst tại DLX/DLQ khi messages được dọn.
+Lowering a `message-ttl` policy from one hour to 10 seconds on a queue with a large backlog can immediately render many messages expired **under the retention rule**, while cleanup/dead-lettering proceeds per queue mechanics and can produce a burst at the DLX/DLQ as messages are swept.
 
-Cần:
+You should:
 
-- Đo queue Ready, Unacked, bytes và DLQ depth.
-- Kiểm soát consumer traffic và retention.
-- Thử policy trên vhost lab/queue canary.
-- Dự trù disk/network cho dead-letter burst.
-- Không kỳ vọng broker giải phóng disk/RAM tức thì sau khi giảm TTL.
+- Measure queue Ready, Unacked, bytes, and DLQ depth.
+- Control consumer traffic and retention.
+- Test the policy in a lab vhost / canary queue.
+- Budget disk/network capacity for dead-letter bursts.
+- Never expect the broker to free disk/RAM instantaneously after lowering TTL.
 
-## 11. TTL và consumer delivery: không thay thế business deadline
+## 11. TTL and Consumer Delivery: Not a Replacement for Business Deadlines
 
-Có ba loại thời hạn thường bị trộn lẫn:
+Three kinds of limits are commonly confused:
 
-| Thời hạn | Đối tượng | Thiết lập | Ai kiểm tra? |
+| Limit | Target | Configured Via | Who Enforces It? |
 | --- | --- | --- | --- |
-| Queue TTL | Queue unused | `x-expires`/`expires` | RabbitMQ |
-| Message TTL | Time-in-queue trước delivery | `x-message-ttl`/`expiration` | RabbitMQ |
-| Business deadline | Tác vụ còn hợp lệ đến khi nào | Payload/header `deadlineUtc` | **Ứng dụng** |
-| Consumer processing timeout | Handler chạy được bao lâu | App/runtime config | **Ứng dụng** |
-| Consumer ack timeout | Delivery unacked quá lâu | Broker config/policy theo version | RabbitMQ |
+| Queue TTL | Unused queue | `x-expires`/`expires` | RabbitMQ |
+| Message TTL | Time-in-queue before delivery | `x-message-ttl`/`expiration` | RabbitMQ |
+| Business deadline | Until when the operation is valid | Payload/header `deadlineUtc` | **Application** |
+| Consumer processing timeout | How long the handler may run | App/runtime config | **Application** |
+| Consumer ack timeout | Delivery unacked too long | Broker config/policy per version | RabbitMQ |
 
-Ví dụ `AuthorizePayment` gửi lúc 11:00:00, message TTL là 15 giây; consumer nhận lúc 11:00:14 và thực hiện giao dịch 10 giây. TTL của broker **không tự ngắt** transaction vào 11:00:15. Nếu nghiệp vụ yêu cầu hoàn thành trước deadline, consumer phải so `deadlineUtc` **ngay trước side effect**.
+For example, `AuthorizePayment` is sent at 11:00:00 with a 15-second message TTL; the consumer receives it at 11:00:14 and performs a 10-second transaction. Broker TTL **does not interrupt** the transaction at 11:00:15. If the business requires completion before the deadline, the consumer must compare `deadlineUtc` **right before the side effect**.
 
-### 11.1. Expiration race
+### 11.1. Expiration Race
 
-RabbitMQ có thể đã ghi delivery vào socket lúc message còn hợp lệ, nhưng trước khi callback Java nhận body, thời hạn wall-clock đã trôi qua. Đây không phải broker vi phạm hợp đồng; việc một expired message không được deliver sau khi broker phát hiện expiry có giới hạn bởi network timing.
+RabbitMQ may write a delivery to the socket while the message is still valid, yet by the time the Java callback receives the body, wall-clock deadline has passed. This is not a contract violation by the broker; preventing an expired message from being delivered after expiry detection is bounded by network timing.
 
-Do đó, nếu **deadline có ý nghĩa tài chính**, luôn validate business deadline trên consumer; đừng dùng TTL như cơ chế kiểm tra cuối.
+Therefore, if **deadlines carry financial impact**, always validate the business deadline in the consumer; do not rely on TTL as the final gatekeeper.
 
-### 11.2. Message expiration không phải thời gian sống toàn cục
+### 11.2. Message Expiration Is Not a Global Lifetime
 
-Một publication fanout vào nhiều queues có thể còn được giữ lâu hơn ở queue khác; khi dead-letter, message được **republish sang exchange đích**, thay đổi queue và routing context. Nếu cần deadline toàn hệ thống, truyền `expiresAtUtc` ổn định trong event, không dựa vào TTL queue đơn lẻ.
+A publication fanned out to multiple queues can remain longer in another queue; when dead-lettered, the message is **republished to a target exchange**, changing its queue and routing context. If a system-wide deadline is needed, pass an immutable `expiresAtUtc` inside the event rather than relying on a single queue's TTL.
 
-## 12. Cấu hình DLX cho message TTL
+## 12. Configuring DLX for Message TTL
 
-Để message hết TTL được lưu lại để kiểm tra, cần khai báo một dead-letter exchange và đích route hợp lệ.
+To retain expired messages for inspection, declare a dead-letter exchange and a valid routing target.
 
 ~~~mermaid
 flowchart LR
@@ -430,16 +430,16 @@ flowchart LR
     DLQ --> OBS["Observability / manual inspection"]
 ~~~
 
-Một queue có thể được cấu hình DLX bằng:
+A queue can be configured with a DLX via:
 
-- **Policy**: `dead-letter-exchange` và `dead-letter-routing-key`.
-- **Queue declaration**: `x-dead-letter-exchange` và `x-dead-letter-routing-key`.
+- **Policy**: `dead-letter-exchange` and `dead-letter-routing-key`.
+- **Queue declaration**: `x-dead-letter-exchange` and `x-dead-letter-routing-key`.
 
-RabbitMQ khuyến nghị dùng **policy** trong production vì có thể thay đổi mà không redeploy/migrate queue. Khi cả x-arguments và policy cùng cấu hình DLX, x-arguments **được ưu tiên**.
+RabbitMQ recommends using **policies** in production because they can be modified without redeploying or migrating queues. When both x-arguments and a policy configure DLX, x-arguments **take precedence**.
 
-### 12.1. Chính sách TTL + DLX áp dụng theo prefix
+### 12.1. Prefix-Based TTL + DLX Policy
 
-Ví dụ CLI Unix shell trên vhost lab:
+Unix shell CLI example on a lab vhost:
 
 ~~~bash
 rabbitmqctl set_policy "lab-payment-expiry" \
@@ -449,108 +449,108 @@ rabbitmqctl set_policy "lab-payment-expiry" \
   --priority 10
 ~~~
 
-Trước khi dùng:
+Before applying:
 
-1. Tạo DLX exchange `lab.payments.dlx`.
-2. Tạo DLQ `lab.payments.expired.dlq` durable.
-3. Bind DLQ vào DLX với key `expired`.
-4. Xác minh quyền configure/read/write và effective policy.
-5. Chỉ sau đó publish events thử nghiệm.
+1. Create DLX exchange `lab.payments.dlx`.
+2. Create durable DLQ `lab.payments.expired.dlq`.
+3. Bind the DLQ to the DLX with key `expired`.
+4. Verify configure/read/write permissions and the effective policy.
+5. Only then publish test events.
 
-**Không** áp dụng policy `.*` trên toàn vhost nếu không hiểu tất cả queues bị ảnh hưởng.
+**Never** apply a `.*` policy across an entire vhost unless you understand every affected queue.
 
-### 12.2. DLX không phải cơ chế bảo đảm tuyệt đối
+### 12.2. DLX Is Not an Absolute Delivery Guarantee
 
-RabbitMQ DLX là một lần republish bên trong broker và có thể thất bại nếu exchange đích không tồn tại, binding sai, target queue unavailable hoặc thiếu quorum. Mặc định dead-letter transfer không luôn sử dụng publisher confirms nội bộ, nên **không thể mặc định bảo đảm at-least-once** cho mọi kiểu queue.
+A RabbitMQ DLX performs an internal broker republish and can fail if the target exchange does not exist, the binding is wrong, the target queue is unavailable, or quorum is lost. By default, dead-letter transfers do not always use internal publisher confirms, so **at-least-once cannot be assumed by default** across all queue types.
 
-Quorum queues có tùy chọn **at-least-once dead-lettering** khi cấu hình đúng (strategy, overflow/policy và các điều kiện liên quan theo version); cơ chế này có thêm chi phí và có thể tạo duplicates ở DLQ đích. Các message dead-letter chưa được confirm có thể tiếp tục chiếm resources ở source queue.
+Quorum queues offer **at-least-once dead-lettering** when properly configured (strategy, overflow/policy, and release-specific prerequisites); this carries overhead and can produce duplicates at the target DLQ. Unconfirmed dead-lettered messages may continue consuming resources on the source queue.
 
-### 12.3. TTL và durable delivery
+### 12.3. TTL and Durable Delivery
 
-Một message `deliveryMode=2` vào durable queue vẫn có thể expire theo TTL — persistent chỉ phục vụ khả năng giữ qua restart **trong thời gian còn hợp lệ**. Nếu DLQ phải giữ message qua restart, cần queue đích durable và delivery mode phù hợp.
+A `deliveryMode=2` message in a durable queue can still expire under TTL — persistence only ensures survival across restarts **while still valid**. If the DLQ must preserve messages across restarts, use a durable target queue and matching delivery mode.
 
-## 13. Các header `x-death` khi message expire
+## 13. `x-death` Headers When a Message Expires
 
-Với AMQP 0-9-1, RabbitMQ ghi lịch sử dead-letter trong header `x-death`. Khi message hết TTL, các trường thường gồm:
+With AMQP 0-9-1, RabbitMQ records dead-letter history in the `x-death` header. When a message's TTL expires, typical fields include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `queue` | Queue mà message rời khỏi |
-| `reason` | `expired`, `rejected`, `maxlen` hoặc `delivery_limit` |
-| `count` | Số death events được nén theo cặp queue/reason |
-| `exchange` | Exchange trước lần dead-letter liên quan |
-| `time` / metadata phù hợp | Dấu thời gian theo phiên bản/protocol |
-| `routing-keys` | Routing keys liên quan |
-| `original-expiration` | Giá trị expiration ban đầu khi có, để trace |
+| `queue` | Queue the message left |
+| `reason` | `expired`, `rejected`, `maxlen`, or `delivery_limit` |
+| `count` | Number of death events compacted per queue/reason pair |
+| `exchange` | Exchange prior to the relevant dead-letter event |
+| `time` / appropriate metadata | Timestamp per version/protocol |
+| `routing-keys` | Relevant routing keys |
+| `original-expiration` | Initial expiration value when present, for tracing |
 
-Ngoài ra có các headers `x-first-death-queue`, `x-first-death-reason`, `x-first-death-exchange` và `x-last-death-*` theo RabbitMQ 4.x.
+In addition, there are `x-first-death-queue`, `x-first-death-reason`, `x-first-death-exchange`, and `x-last-death-*` headers in RabbitMQ 4.x.
 
-Khi dead-letter, RabbitMQ **gỡ property `expiration`** của AMQP 0-9-1 publication để message không **lặp lại chính TTL đó ở mỗi queue đích**; giá trị gốc có thể được ghi vào death history metadata. Vì thế đừng mong đọc `getExpiration()` ở DLQ rồi thấy TTL cũ nguyên vẹn.
+When dead-lettering, RabbitMQ **strips the AMQP 0-9-1 publication `expiration` property** so the message does not **repeat that same TTL in every subsequent target queue**; the original value may be preserved in death history metadata. Therefore, do not expect `getExpiration()` on the DLQ copy to still hold the old TTL intact.
 
-### 13.1. `x-death` không phải số lần xử lý nghiệp vụ
+### 13.1. `x-death` Is Not a Business Processing Counter
 
-- `basicNack(requeue=true)` không tạo dead-letter event.
-- Publisher republish tạo broker message mới với lịch sử riêng.
-- `x-death.count` không chứng minh consumer đã commit hay database đã ghi bao nhiêu lần.
-- `x-death.reason=expired` chỉ nói về **message expiration** ở một queue; nó không ghi việc queue bị xóa do `x-expires`.
-- Broker có thể nén nhiều sự kiện death theo cặp queue/reason để không làm header tăng vô hạn.
+- `basicNack(requeue=true)` does not create a dead-letter event.
+- Application republishing creates a new broker message with its own history.
+- `x-death.count` does not prove how many times a consumer committed or wrote to a database.
+- `x-death.reason=expired` only describes **message expiration** in a queue; it does not record queue deletion from `x-expires`.
+- The broker can compact multiple death events per queue/reason pair to keep headers from growing indefinitely.
 
-Dedupe vẫn phải dùng business event ID và transactional inbox, không dùng `x-death` làm primary key.
+Deduplication must still rely on a business event ID and a transactional inbox, not on `x-death` as a primary key.
 
-## 14. So sánh các trường hợp cấu hình qua một timeline
+## 14. Comparing Configuration Cases Across a Timeline
 
-Giả sử:
+Suppose:
 
 ~~~text
-11:00:00  Queue Q được khai báo:
+11:00:00  Queue Q is declared:
           x-expires=120000          (120s unused)
           x-message-ttl=30000       (30s message residence)
           DLX=payments.dlx
 
-11:00:05  Message A vào Q, expiration="10000" (10s)
-11:00:15  A đã đến hạn message TTL (nếu chưa delivered)
-11:00:35  Message B vào Q, không có expiration
-11:01:05  B đến hạn message TTL 30s (nếu chưa delivered)
-11:02:00+ Q có thể bị xóa nếu đủ 120s unused kể từ lần sử dụng cuối
+11:00:05  Message A enters Q, expiration="10000" (10s)
+11:00:15  A reaches its message TTL limit (if undelivered)
+11:00:35  Message B enters Q, no expiration
+11:01:05  B reaches its 30s message TTL limit (if undelivered)
+11:02:00+ Q may be deleted if unused for 120s since last use
 ~~~
 
-**Chú ý:** Thời điểm Q bị xóa phụ thuộc việc queue có consumer, redeclare và basic.get. Publish B vào Q không giống `queueDeclare` hoặc `basicGet` theo tiêu chí lease của RabbitMQ; không lấy thời điểm publish làm phép tính tự động reset queue TTL.
+**Note:** When Q is deleted depends on whether the queue has consumers, redeclarations, and `basic.get` calls. Publishing B into Q is not equivalent to `queueDeclare` or `basicGet` under RabbitMQ's lease criteria; do not treat publish timestamps as an automatic reset of queue TTL.
 
-### 14.1. Những kết quả đáng chú ý
+### 14.1. Notable Outcomes
 
-- A có thể được DLX sau khi expire dù queue Q còn.
-- B có thể được DLX sau 30s dù queue Q còn.
-- Nếu Q bị xóa do queue TTL khi vẫn chứa messages, **những message còn lại không được DLX**.
-- Một consumer còn online giữ Q được dùng, nhưng messages chờ trong Q vẫn có TTL và có thể expire.
-- Vì cleanup không tức thì, quan sát DLQ tăng có thể trễ so với thời điểm TTL logic.
+- A can be dead-lettered after expiring even though queue Q remains.
+- B can be dead-lettered after 30s even though queue Q remains.
+- If Q is deleted due to queue TTL while still containing messages, **those remaining messages are not dead-lettered**.
+- An online consumer keeps Q in use, yet messages waiting in Q still have TTL and can expire.
+- Because cleanup is not instantaneous, observing DLQ growth can lag behind the logical TTL point.
 
-### 14.2. Không nên đặt `x-expires` trên queue chứa nghĩa vụ chưa hoàn thành
+### 14.2. Do Not Put `x-expires` on Queues Holding Unfulfilled Obligations
 
-Ví dụ queue `payments.commands` có 500 commands nhưng Billing workers ngừng hơn 2 phút. Nếu queue có `x-expires=120000` và không được redeclare/basic.get, toàn queue có thể biến mất cùng 500 commands mà **không có DLQ**. Do đó chỉ đặt queue TTL cho tài nguyên đúng là ephemeral, hoặc có nguồn bền vững khác bảo vệ các message còn lại.
+For example, queue `payments.commands` has 500 commands while Billing workers are down for more than 2 minutes. If the queue has `x-expires=120000` and receives no redeclare/`basic.get`, the entire queue could vanish along with all 500 commands **with no DLQ fallback**. Therefore, only apply queue TTL to genuinely ephemeral resources, or protect remaining messages via another durable source.
 
-## 15. Java Client: khai báo hai queue độc lập để kiểm chứng
+## 15. Java Client: Declaring Two Independent Queues for Verification
 
-Một chương trình lab có thể tạo:
+A lab program can create:
 
-- `lab.ttl.message.<random>`: **durable classic queue**, `x-message-ttl=3000` và DLX route tới DLQ.
-- `lab.ttl.queue.<random>`: **durable classic queue chỉ để demo expiration**, `x-expires=12000`, **không có consumer** và không có polling.
-- `lab.ttl.dead.<random>`: DLQ durable, không có message TTL.
-- `lab.ttl.dlx.<random>`: direct exchange durable, binding DLQ key `expired`.
+- `lab.ttl.message.<random>`: **durable classic queue**, `x-message-ttl=3000` and DLX routed to DLQ.
+- `lab.ttl.queue.<random>`: **durable classic queue solely to demo expiration**, `x-expires=12000`, **no consumer**, and no polling.
+- `lab.ttl.dead.<random>`: durable DLQ with no message TTL.
+- `lab.ttl.dlx.<random>`: durable direct exchange, bound to the DLQ with key `expired`.
 
-### 15.1. Nguyên tắc quan sát
+### 15.1. Observation Rules
 
-1. Gửi `M` vào message-TTL queue, chờ publisher confirm.
-2. Sau hơn 3 giây, đọc DLQ bằng `basicGet`; đây là **queue khác**, nên không làm mới lease của queue-expiration demo.
-3. Gửi `Q` vào queue-TTL demo, chờ confirm.
-4. Không đăng ký consumer và không redeclare/basic.get queue-TTL demo.
-5. Sau hơn 12 giây, kiểm tra queue này trong Management UI/CLI, **không polling liên tục bằng queueDeclare/basicGet**.
-6. Xác nhận: message M có thể xuất hiện trong DLQ; khi queue Q bị xóa, message Q **không xuất hiện ở DLQ vì queue expiration**.
+1. Send `M` to the message-TTL queue and wait for publisher confirm.
+2. After more than 3 seconds, read the DLQ with `basicGet`; this is a **different queue**, so it does not renew the queue-expiration demo's lease.
+3. Send `Q` to the queue-TTL demo and wait for confirm.
+4. Do not register a consumer and do not redeclare or call `basic.get` on the queue-TTL demo.
+5. After more than 12 seconds, inspect this queue in Management UI/CLI, **avoiding continuous polling via `queueDeclare`/`basicGet`**.
+6. Verify: message M can appear in the DLQ; when queue Q is deleted, message Q **does not appear in the DLQ due to queue expiration**.
 
-Đây là **hai đường thử nghiệm riêng biệt**; không dùng cùng queue vừa kiểm tra TTL của message vừa cố chứng minh TTL của chính queue bằng việc polling liên tục.
+These are **two separate test paths**; do not use the same queue both to test message TTL and to try proving queue TTL while polling it repeatedly.
 
-## 16. Java Client lab hoàn chỉnh: message TTL → DLQ, queue TTL → delete
+## 16. Complete Java Client Lab: Message TTL → DLQ, Queue TTL → Delete
 
-Java 11+, dependency `com.rabbitmq:amqp-client`, RabbitMQ ở `localhost:5672`, tài khoản lab qua environment variables. Chương trình không thực hiện xóa queue nghiệp vụ hay thay đổi policy toàn vhost.
+Java 11+, `com.rabbitmq:amqp-client` dependency, RabbitMQ at `localhost:5672`, lab credentials via environment variables. The program does not delete business queues or alter vhost-wide policies.
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -605,12 +605,12 @@ public final class QueueVsMessageTtlLab {
             channel.queueDeclare(
                 messageQueue, true, false, false, ttlArgs);
 
-            // Durable queue TTL chỉ để chứng minh cả queue bị xóa.
-            // Không dùng x-expires cho payment/order work queue thật.
+            // Durable queue TTL only to demonstrate whole-queue deletion.
+            // Do not use x-expires for real payment/order work queues.
             Map<String, Object> leaseArgs = new HashMap<>();
             leaseArgs.put("x-queue-type", "classic");
             leaseArgs.put("x-expires", 12_000);
-            // Gắn DLX để kiểm chứng: cả queue expire KHÔNG DLX.
+            // Attach DLX to verify: whole-queue expiry DOES NOT DLX.
             leaseArgs.put("x-dead-letter-exchange", dlx);
             leaseArgs.put("x-dead-letter-routing-key", "expired");
 
@@ -636,8 +636,8 @@ public final class QueueVsMessageTtlLab {
             channel.waitForConfirmsOrDie(10_000L);
             System.out.println("CONFIRMED, suffix=" + suffix);
 
-            // Khi không có consumer, M thường expire ở queue head
-            // và được dead-letter qua DLX sau khoảng 3 giây.
+            // With no consumer, M typically expires at queue head
+            // and is dead-lettered via DLX after about 3 seconds.
             Thread.sleep(5_000L);
 
             GetResponse dead = channel.basicGet(dlq, false);
@@ -652,11 +652,11 @@ public final class QueueVsMessageTtlLab {
                     dead.getEnvelope().getDeliveryTag(), false);
             } else {
                 System.out.println(
-                    "DLQ chưa có message; xem cleanup/timing.");
+                    "DLQ has no message yet; check cleanup/timing.");
             }
 
-            // KHÔNG passiveDeclare, basicGet, queueDeclare lại
-            // queueLease trong khi đợi nó tự hết hạn!
+            // DO NOT passiveDeclare, basicGet, or redeclare
+            // queueLease while waiting for it to expire!
             Thread.sleep(10_000L);
 
             System.out.println(
@@ -668,44 +668,44 @@ public final class QueueVsMessageTtlLab {
                 "Lab DLQ queue: " + dlq);
         }
 
-        // Mỗi lượt chạy dùng tên mới. Chỉ dọn trên lab,
-        // kiểm tra message chưa ACK trước khi xóa.
+        // Each run uses new names. Clean up only in lab,
+        // checking for unACKed messages before deleting.
     }
 }
 ~~~
 
-### 16.1. Điều chương trình có thể quan sát
+### 16.1. What the Program Can Observe
 
-Với điều kiện broker không có policy khác tác động, message M ở **đầu** message-TTL queue, nên thường được dead-letter sau khoảng 3 giây. Queue-lease Q không có consumer/redeclare/basic.get và sau hơn 12 giây unused sẽ **đủ điều kiện** bị xóa.
+Assuming no other broker policy interferes, message M sits at the **head** of the message-TTL queue, so it is typically dead-lettered after about 3 seconds. Queue-lease Q has no consumer/redeclare/`basic.get` and after over 12 seconds unused becomes **eligible** for deletion.
 
-Không khẳng định RabbitMQ bắt buộc xóa Q đúng tại `12.000 ms` hoặc DLQ message xuất hiện đúng ở giây thứ 3; những hoạt động này có scheduling/cleanup timing.
+Do not claim RabbitMQ must delete Q right at `12,000 ms` or that the DLQ message appears right at second 3; these operations have scheduling/cleanup timing.
 
-### 16.2. Không dùng `queueDeclarePassive` để polling queue TTL
+### 16.2. Do Not Use `queueDeclarePassive` to Poll Queue TTL
 
-`queueDeclarePassive(...)` đọc trạng thái queue và có thể làm việc xác minh lẫn lease không rõ ràng theo version, đồng thời ném `NOT_FOUND` làm **đóng channel** nếu queue đã bị xóa. Cách an toàn cho lab là xem **Management UI/CLI** bên ngoài, hoặc kiểm tra **một lần** sau thời gian chờ và xử lý channel close như kết quả bình thường.
+`queueDeclarePassive(...)` checks queue state and can blur verification and lease behavior depending on version, while also throwing `NOT_FOUND` and **closing the channel** if the queue has already been deleted. The safe approach in a lab is to view the **Management UI/CLI** externally, or check **once** after the wait interval and treat channel closure as an expected outcome.
 
-Nếu RabbitMQ vẫn hiển thị queue sau 12 giây, không kết luận sai ngay: rabbitmq.com/docs/ttl nói broker **không cam kết xóa tức thì** sau khi đạt ngưỡng unused.
+If RabbitMQ still shows the queue after 12 seconds, do not jump to a wrong conclusion: `rabbitmq.com/docs/ttl` states the broker **does not guarantee immediate deletion** upon reaching the unused threshold.
 
-### 16.3. Một lưu ý về demo `x-arguments`
+### 16.3. A Note on Demo `x-arguments`
 
-Ví dụ dùng x-arguments để học API; production nên ưu tiên broker policies cho TTL/DLX. Khi đổi arguments của queue đã tồn tại, việc redeclare có thể báo `PRECONDITION_FAILED`. Các queue lab dùng UUID mới để tránh xung đột tên/arguments.
+The example uses x-arguments to teach the API; production should prefer broker policies for TTL/DLX. When changing arguments of an existing queue, redeclaring can fail with `PRECONDITION_FAILED`. Lab queues use a fresh UUID to prevent name/argument collisions.
 
-## 17. Java Client: per-message expiration và giới hạn thấp hơn
+## 17. Java Client: Per-Message Expiration and the Lower Bound
 
-Giả sử một queue có `x-message-ttl=10000`. Publisher tạo hai messages:
+Suppose a queue has `x-message-ttl=10000`. The publisher creates two messages:
 
 ~~~java
 AMQP.BasicProperties shortLived =
     new AMQP.BasicProperties.Builder()
         .messageId("evt-short")
-        .expiration("2000") // thấp hơn queue TTL: 2s
+        .expiration("2000") // lower than queue TTL: 2s
         .deliveryMode(2)
         .build();
 
 AMQP.BasicProperties longLived =
     new AMQP.BasicProperties.Builder()
         .messageId("evt-long")
-        .expiration("30000") // queue TTL 10s thắng
+        .expiration("30000") // queue TTL 10s wins
         .deliveryMode(2)
         .build();
 
@@ -716,11 +716,11 @@ channel.basicPublish("", "lab.ttl.short", longLived,
     "long".getBytes(StandardCharsets.UTF_8));
 ~~~
 
-Đoạn này giả sử queue `lab.ttl.short` đã được khai báo với `x-message-ttl=10000`. Những message sẽ có TTL hiệu lực lần lượt **2 giây** và **10 giây**. Với per-message TTL khác nhau, expired message có thể còn đứng sau message chưa expired; **đừng thiết kế deadline phụ thuộc tốc độ dọn DLX vật lý**.
+This snippet assumes queue `lab.ttl.short` was already declared with `x-message-ttl=10000`. The messages will have effective TTLs of **2 seconds** and **10 seconds**, respectively. With differing per-message TTLs, an expired message can still sit behind an unexpired one; **do not design deadlines that depend on physical DLX cleanup speed**.
 
-## 18. Spring AMQP: `QueueBuilder.ttl()` khác `QueueBuilder.expires()`
+## 18. Spring AMQP: `QueueBuilder.ttl()` vs. `QueueBuilder.expires()`
 
-Spring AMQP có hai phương thức với tên rất dễ nhầm:
+Spring AMQP has two methods whose names are easily confused:
 
 ~~~java
 import org.springframework.amqp.core.Queue;
@@ -728,38 +728,38 @@ import org.springframework.amqp.core.QueueBuilder;
 
 Queue messageExpiring = QueueBuilder
     .durable("lab.spring.ttl.messages")
-    .ttl(30_000)                  // x-message-ttl: 30s cho MESSAGE
+    .ttl(30_000)                  // x-message-ttl: 30s for MESSAGES
     .deadLetterExchange("lab.spring.ttl.dlx")
     .deadLetterRoutingKey("expired")
     .build();
 
 Queue unusedQueue = QueueBuilder
     .durable("lab.spring.ttl.temporary")
-    .expires(120_000)             // x-expires: xóa QUEUE nếu unused 120s
+    .expires(120_000)             // x-expires: delete QUEUE if unused 120s
     .build();
 ~~~
 
-Đây là đoạn cấu hình bean/Java snippet; nếu muốn sử dụng trong Spring Boot, đặt thành `@Bean` của một `@Configuration` và khai báo DLX/binding phù hợp.
+This is a bean/Java configuration snippet; to use it in Spring Boot, declare them as `@Bean` methods in a `@Configuration` class along with matching DLX/bindings.
 
-| Spring method | RabbitMQ optional argument | Tác động |
+| Spring Method | RabbitMQ Optional Argument | Effect |
 | --- | --- | --- |
-| `QueueBuilder.ttl(30000)` | `x-message-ttl` | Message hết hạn sau tối đa 30 giây chờ queue |
-| `QueueBuilder.expires(120000)` | `x-expires` | Queue tự xóa sau 120 giây unused |
-| `deadLetterExchange("name")` | `x-dead-letter-exchange` | Republish expired/rejected messages vào DLX |
-| `deadLetterRoutingKey("expired")` | `x-dead-letter-routing-key` | Đặt key cho DLX |
-| `QueueBuilder.durable(...)` | `durable=true` | Giữ queue metadata qua broker restart, nếu không bị xóa theo TTL |
+| `QueueBuilder.ttl(30000)` | `x-message-ttl` | Messages expire after waiting at most 30s in queue |
+| `QueueBuilder.expires(120000)` | `x-expires` | Queue deletes itself after 120s unused |
+| `deadLetterExchange("name")` | `x-dead-letter-exchange` | Republishes expired/rejected messages to DLX |
+| `deadLetterRoutingKey("expired")` | `x-dead-letter-routing-key` | Sets the routing key for the DLX |
+| `QueueBuilder.durable(...)` | `durable=true` | Preserves queue metadata across broker restarts unless deleted by TTL |
 
-**Lưu ý production:** Khi DLX/TTL policies được quản trị tại broker, đừng đồng thời hardcode những x-arguments mâu thuẫn ở Spring Boot. Chính sách hạ tầng phải có owner và migration plan rõ ràng.
+**Production note:** When DLX/TTL policies are managed on the broker, do not simultaneously hardcode conflicting x-arguments in Spring Boot. Infrastructure policies must have a clear owner and migration plan.
 
-## 19. Spring Boot: topology và message expiration đầy đủ
+## 19. Spring Boot: Complete Topology and Message Expiration
 
-Ví dụ Spring Boot với dependency `spring-boot-starter-amqp` tạo ba queues phục vụ lab:
+This Spring Boot example with `spring-boot-starter-amqp` creates three queues for the lab:
 
-- `lab.spring.payments.pending`: **message TTL 5 giây**, dead-letter sang DLQ.
-- `lab.spring.payments.expired`: DLQ durable, không có TTL tự động.
-- `lab.spring.rpc.reply.temporary`: **queue TTL 30 giây**, chỉ để quan sát lifecycle unused.
+- `lab.spring.payments.pending`: **5-second message TTL**, dead-lettered to a DLQ.
+- `lab.spring.payments.expired`: durable DLQ, no automatic TTL.
+- `lab.spring.rpc.reply.temporary`: **30-second queue TTL**, solely for observing the unused lifecycle.
 
-### 19.1. Khai báo topology
+### 19.1. Declaring the Topology
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -807,19 +807,19 @@ public class TtlTopologyConfiguration {
 
     @Bean
     Queue temporaryRpcReplyQueue() {
-        // Durable chỉ để demo; không đặt x-expires
-        // vào business work queue.
+        // Durable for demo only; do not set x-expires
+        // on a business work queue.
         return QueueBuilder
             .durable("lab.spring.rpc.reply.temporary")
-            .expires(30_000) // queue TTL unused
+            .expires(30_000) // unused queue TTL
             .build();
     }
 }
 ~~~
 
-**Quan trọng:** Spring `RabbitAdmin` có thể redeclare beans khi kết nối/reconnect. Việc redeclare queue TTL làm mới inactivity lease, có thể khiến queue không bị xóa ở thời điểm dự kiến. Khi thử `x-expires`, không để ứng dụng liên tục kiểm tra/redeclare queue trong thời gian chờ.
+**Important:** Spring `RabbitAdmin` can redeclare beans upon connect/reconnect. Redeclaring a queue with queue TTL renews its inactivity lease, which can prevent the queue from being deleted at the expected time. When testing `x-expires`, prevent the application from repeatedly inspecting/redeclaring the queue during the wait period.
 
-### 19.2. Gửi message có TTL riêng
+### 19.2. Sending a Message with Per-Message TTL
 
 ~~~java
 import org.springframework.amqp.core.Message;
@@ -856,15 +856,15 @@ public class ExpiringPaymentPublisher {
 }
 ~~~
 
-Vì queue message TTL là `5000 ms` và publication `expiration="2000"`, **TTL hiệu lực là 2000 ms**. Khi chưa có consumer, message expire và được dead-letter nếu topology DLX hoạt động; **queue không bị xóa**.
+Because the queue message TTL is `5000 ms` and the publication `expiration="2000"`, the **effective TTL is 2000 ms**. With no consumer, the message expires and is dead-lettered if the DLX topology is healthy; **the queue is not deleted**.
 
-### 19.3. Publisher confirms không thay business deadline
+### 19.3. Publisher Confirms Do Not Replace Business Deadlines
 
-Code Spring trên minh họa message TTL chứ chưa xác nhận broker đã nhận message. Với nghiệp vụ quan trọng, bật `spring.rabbitmq.publisher-confirm-type=correlated`, dùng `CorrelationData`, mandatory returns và durable outbox. Publisher ACK không ngăn message hết TTL khi vẫn nằm trong queue. Consumer phải kiểm tra `deadlineUtc` trong payload nếu business effect có thời hạn độc lập.
+The Spring code above illustrates message TTL and does not yet verify broker receipt. For critical operations, enable `spring.rabbitmq.publisher-confirm-type=correlated`, use `CorrelationData`, mandatory returns, and a durable outbox. A publisher ACK does not stop a message from hitting TTL while sitting in the queue. The consumer must check `deadlineUtc` in the payload if the business effect has an independent deadline.
 
-## 20. Delayed retry: phải dùng message TTL, không dùng queue TTL
+## 20. Delayed Retry: Must Use Message TTL, Not Queue TTL
 
-Một chiến lược retry lịch sử là cho message qua **retry queue** có `x-message-ttl` rồi DLX về work queue.
+A classic retry strategy routes messages through a **retry queue** with `x-message-ttl` and then DLX back to the work queue.
 
 ~~~mermaid
 flowchart LR
@@ -876,17 +876,17 @@ flowchart LR
     DX2 --> W
 ~~~
 
-Trong mô hình này:
+In this pattern:
 
-1. Consumer gặp lỗi tạm và NACK với `requeue=false`.
-2. Work queue dead-letter sang retry exchange/queue theo policy.
-3. Message được giữ ở retry queue trong 10 giây.
-4. Khi **message hết hạn**, broker dead-letter về work exchange/queue.
-5. Consumer xử lý lại theo retry budget và idempotency.
+1. The consumer hits a transient error and NACKs with `requeue=false`.
+2. The work queue dead-letters to the retry exchange/queue per policy.
+3. The message stays in the retry queue for 10 seconds.
+4. When the **message expires**, the broker dead-letters it back to the work exchange/queue.
+5. The consumer retries within its retry budget and idempotency rules.
 
-**Đừng dùng `x-expires=10000` trên retry queue để làm delay.** Khi queue hết unused TTL, broker xóa **cả queue và messages**, không dead-letter những messages còn lại. Retry queue cần tiếp tục tồn tại trong thời gian delay.
+**Never use `x-expires=10000` on a retry queue to implement a delay.** When the queue hits its unused TTL, the broker deletes **both the queue and its messages**, without dead-lettering remaining messages. The retry queue needs to stay alive throughout the delay.
 
-### 20.1. Topology minh họa
+### 20.1. Illustrative Topology
 
 ~~~text
 Exchange: orders.work
@@ -905,99 +905,99 @@ Retry queue:
   x-dead-letter-routing-key = order.command
 ~~~
 
-Production cần thêm attempts budget, parking-lot DLQ, monitoring, queue durability và cơ chế tránh dead-letter cycle. Không cấu hình vòng retry vô hạn mà không có điều kiện dừng.
+Production additionally needs an attempts budget, parking-lot DLQ, monitoring, queue durability, and cycle prevention. Never configure an unbounded retry loop without a termination condition.
 
-### 20.2. Khác nhau giữa delay và scheduling chính xác
+### 20.2. Difference Between Delay and Exact Scheduling
 
-Nếu cùng retry queue có:
-
-~~~text
-A: TTL 60s, được enqueue trước
-B: TTL 5s,  được enqueue sau
-~~~
-
-B có thể hết hạn về mặt logic ở giây thứ 5 nhưng chưa được dead-letter vật lý vì **đứng sau A**. Vì vậy một retry queue dùng nhiều per-message TTL khác nhau có thể trễ thời gian.
-
-Cách giảm tác động:
-
-- Dùng **nhiều retry queues theo bucket** với `x-message-ttl` cố định (5s/30s/5m).
-- Với quorum queues ở phiên bản thích hợp, đánh giá **native delayed retry** theo tài liệu RabbitMQ.
-- Với yêu cầu thời điểm chính xác, dùng scheduler/bảng job/outbox và kiểm tra `notBefore` ở consumer.
-- Tránh dùng queue TTL để cài delayed retry dưới bất kỳ hình thức nào.
-
-### 20.3. Dead-letter có thể mất hoặc trùng
-
-DLX là republish bên trong broker. Cơ chế mặc định có thể không bảo đảm dữ liệu qua lỗi đích. Quorum queue có tùy chọn at-least-once DLX trong điều kiện đúng, nhưng retry có thể tạo duplicates ở queue đích. Event ID và idempotency là trách nhiệm ứng dụng.
-
-### 20.4. RabbitMQ 4.3+ native delayed retry
-
-RabbitMQ 4.3 hỗ trợ native delayed retry cho quorum queues; tài liệu khuyến nghị cân nhắc vì không phải đưa message qua nhiều queues và tránh rủi ro riêng của at-most-once dead-letter cycle. Đừng suy ra cấu hình quorum native delayed retry áp dụng cho classic queue. Cần kiểm tra version, delivery counters và policies.
-
-## 21. TTL không bảo toàn business event ordering
+If the same retry queue holds:
 
 ~~~text
-A: OrderCreated, enqueue 00:00, TTL=30s
-B: OrderPaid,    enqueue 00:01, TTL=5s
+A: TTL 60s, enqueued first
+B: TTL 5s,  enqueued second
 ~~~
 
-B có thể hết hạn sớm hơn A; sau đó được DLX hoặc chờ cleanup. Nếu consumer có hành vi xử lý theo thứ tự business version, một message đã expire có thể tạo **missing predecessor** trong projection. Đừng dùng TTL để tự động giải quyết causal ordering.
+B can logically expire at second 5 yet not be physically dead-lettered because it **sits behind A**. Thus, a single retry queue mixing different per-message TTLs can experience delayed release.
 
-Các biện pháp:
+Ways to mitigate:
 
-- Có `aggregateId`/`aggregateVersion` và version guard.
-- Đánh dấu business event expired/aborted qua luồng nghiệp vụ riêng.
-- Không coi thứ tự message xuất hiện trong DLQ là thứ tự publish hoặc commit.
-- Cùng publication tới nhiều queues có TTL độc lập; một subscriber expire không nói gì về subscriber khác.
-- Với priority queue/quorum, cần hiểu expiration scanning theo priority levels; không hứa một vị trí cleanup chính xác cho mọi version.
+- Use **multiple bucketed retry queues** with fixed `x-message-ttl` (5s/30s/5m).
+- With quorum queues on supported versions, evaluate **native delayed retry** per RabbitMQ docs.
+- For exact timing requirements, use a scheduler/job table/outbox and verify `notBefore` in the consumer.
+- Avoid using queue TTL to implement delayed retries in any form.
 
-## 22. Queue TTL, durability và rủi ro mất backlog
+### 20.3. Dead-Lettering Can Lose or Duplicate Messages
 
-Một queue durable có `x-expires` vẫn có thể bị xóa hợp lệ theo chính sách unused, kể cả khi còn persistent messages:
+A DLX is an internal broker republish. The default mechanism may not guarantee data survival across target failures. Quorum queues offer an at-least-once DLX option under the right prerequisites, though retries can create duplicates at the target queue. Event IDs and idempotency remain the application's responsibility.
+
+### 20.4. RabbitMQ 4.3+ Native Delayed Retry
+
+RabbitMQ 4.3 supports native delayed retry for quorum queues; documentation recommends considering it because it avoids routing messages through multiple queues and eliminates certain risks of at-most-once dead-letter cycles. Do not assume quorum native delayed retry configuration applies to classic queues. Verify version, delivery counters, and policies.
+
+## 21. TTL Does Not Preserve Business Event Ordering
 
 ~~~text
-00:00 payments.commands durable, x-expires=60000, chưa có consumer
-00:10 Publisher gửi 500 persistent commands
-01:05 Queue đủ điều kiện unused >= 60s; RabbitMQ xóa queue
-01:30 Consumer restart: queue đã không còn
+A: OrderCreated, enqueued 00:00, TTL=30s
+B: OrderPaid,    enqueued 00:01, TTL=5s
 ~~~
 
-Bởi vậy, **không đặt `x-expires` trên work queue nghiệp vụ quan trọng** chỉ để dọn “queue không có consumer”. Nếu cần giữ order/payment events qua downtime, queue phải tồn tại khi consumers offline, và hệ thống phải có transactional outbox/reconciliation.
+B can expire earlier than A, then be dead-lettered or await cleanup. If the consumer relies on business version ordering, an expired message can create a **missing predecessor** in projections. Never rely on TTL to automatically enforce causal ordering.
 
-### 22.1. Spring redeclaration có thể che mất dữ liệu
+Mitigations:
 
-Nếu queue hết TTL rồi Spring `RabbitAdmin` declare lại queue bean cùng tên, Management UI có thể hiển thị queue **mới, rỗng**. Việc thấy queue name tồn tại lúc kiểm tra không chứng minh messages cũ vẫn được bảo toàn. Cần tra queue deletion events, message IDs, publisher confirms, outbox và DLQ.
+- Carry `aggregateId`/`aggregateVersion` and a version guard.
+- Handle expired/aborted business events via a dedicated business flow.
+- Do not treat arrival order in a DLQ as publish or commit order.
+- Copies of one publication in multiple queues have independent TTLs; one subscriber expiring says nothing about another subscriber.
+- With priority queues/quorum queues, understand expiration scanning across priority levels; do not promise a single exact cleanup order across all versions.
 
-### 22.2. Khi nào chọn queue tạm kiểu khác?
+## 22. Queue TTL, Durability, and Backlog Loss Risk
 
-| Cơ chế | Dùng khi | Cạm bẫy |
+A durable queue with `x-expires` can still be legitimately deleted under the unused policy even while holding persistent messages:
+
+~~~text
+00:00 payments.commands durable, x-expires=60000, no consumer yet
+00:10 Publisher sends 500 persistent commands
+01:05 Queue becomes unused >= 60s; RabbitMQ deletes queue
+01:30 Consumer restarts: queue is already gone
+~~~
+
+Therefore, **never set `x-expires` on a critical business work queue** just to clean up "queues without consumers." To retain order/payment events across downtime, the queue must survive offline consumers, and the system must have a transactional outbox/reconciliation.
+
+### 22.1. Spring Redeclaration Can Mask Data Loss
+
+If a queue expires via TTL and Spring `RabbitAdmin` redeclares the queue bean with the same name, the Management UI may display a **new, empty** queue. Seeing the queue name present during an inspection does not prove old messages were preserved. Check queue deletion events, message IDs, publisher confirms, outbox, and DLQ.
+
+### 22.2. When to Choose Other Temporary Queue Types?
+
+| Mechanism | When to Use | Pitfall |
 | --- | --- | --- |
-| Direct Reply-To | RPC response theo pattern hỗ trợ | Không phải durable work queue |
-| Exclusive server-named queue | RPC session có connection riêng | Connection đóng → queue bị xóa |
-| Auto-delete queue | Subscription tạm gắn consumer lifecycle | Mất queue khi consumer cuối rời |
-| `x-expires` | Dọn queue unused/orphan | Queue TTL xóa mọi message, không DLX |
-| Durable queue không `x-expires` | Work queue phải giữ backlog khi offline | Cần DLQ/retention và capacity planning |
+| Direct Reply-To | Supported RPC response pattern | Not a durable work queue |
+| Exclusive server-named queue | Connection-scoped RPC session | Connection closes → queue is deleted |
+| Auto-delete queue | Temporary subscription tied to consumer lifecycle | Queue lost when last consumer leaves |
+| `x-expires` | Cleaning up unused/orphaned queues | Queue TTL deletes all messages, no DLX |
+| Durable queue without `x-expires` | Work queues that must preserve backlog offline | Needs DLQ/retention and capacity planning |
 
-## 23. Classic/quorum queue và storage không làm mất TTL semantics
+## 23. Classic/Quorum Queues and Storage Do Not Disable TTL Semantics
 
-| Khía cạnh | Classic | Quorum |
+| Aspect | Classic | Quorum |
 | --- | --- | --- |
-| Message TTL | Có | Có |
-| Expired-message DLX | Ở head hoặc policy-change event | Khi tới queue head theo docs |
-| Storage | Disk-backed theo classic semantics | Replicated log/quorum |
-| DLX mặc định | Không mặc định at-least-once | Có thể bật at-least-once khi đủ điều kiện |
-| Delayed retry | TTL retry queues/DLX hoặc scheduler | Có native delayed retry trong version hỗ trợ |
-| Queue TTL cho business queue | Thường không phù hợp | Cũng không phù hợp làm retention của business backlog |
-| Message ordering | FIFO với ngoại lệ concurrency/priority/requeue | Có priority/return semantics theo version |
+| Message TTL | Yes | Yes |
+| Expired-message DLX | At head or policy-change event | When reaching queue head per docs |
+| Storage | Disk-backed per classic semantics | Replicated log/quorum |
+| Default DLX | Not at-least-once by default | Can enable at-least-once when prerequisites met |
+| Delayed retry | TTL retry queues/DLX or scheduler | Native delayed retry in supported versions |
+| Queue TTL for business queues | Usually inappropriate | Also inappropriate for business backlog retention |
+| Message ordering | FIFO with concurrency/priority/requeue exceptions | Priority/return semantics per version |
 
-Quorum replication **không ngăn được quyết định xóa queue/message hợp lệ do TTL**. Với DLX at-least-once, expired messages có thể tiếp tục chiếm tài nguyên ở source cho đến khi đích confirm; storage/quorum health và disk alarms vẫn cần được giám sát.
+Quorum replication **does not prevent legitimate queue/message deletion from TTL**. With at-least-once DLX, expired messages can continue consuming resources on the source until the target confirms; storage/quorum health and disk alarms still require monitoring.
 
-### 23.1. Business deadline độc lập với broker cleanup
+### 23.1. Business Deadlines Are Independent of Broker Cleanup
 
-Consumer đã nhận trước TTL có thể vẫn đang xử lý. Việc deadline trôi qua trong lúc handler chạy không tự hủy giao dịch. Đối với payment/booking, kiểm tra `deadlineUtc`/operation state trong database trước khi thực hiện side effect, không dùng queue TTL làm business timeout.
+A consumer that received a message before TTL can still be processing it. The deadline passing while the handler runs does not abort the transaction. For payments/bookings, check `deadlineUtc`/operation state in the database before executing side effects rather than using queue TTL as a business timeout.
 
-## 24. Publisher confirms, consumer ACK và message TTL là ba lớp độc lập
+## 24. Publisher Confirms, Consumer ACK, and Message TTL Are Three Independent Layers
 
-Một message persistent vào durable queue, publisher nhận confirm ACK, nhưng message hết TTL trước khi consumer nhận. Điều này **không vi phạm publisher confirm**: broker đã chấp nhận publication, rồi queue xử lý retention policy.
+A persistent message enters a durable queue, the publisher receives confirm ACK, yet the message expires under TTL before any consumer receives it. This **does not violate publisher confirms**: the broker accepted the publication, and then the queue applied its retention policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -1008,48 +1008,48 @@ sequenceDiagram
     participant C as Consumer
     P->>Q: Publish M (persistent, TTL=5000)
     Q-->>P: Publisher confirm ACK
-    Note over Q: Không có consumer, đã quá TTL
+    Note over Q: No consumer, TTL elapsed
     Q->>DLX: Republish expired M
     DLX->>D: Route M, x-death=expired
-    Note over C: Không có basic.deliver M từ source queue
+    Note over C: No basic.deliver M from source queue
 ~~~
 
-| Cơ chế | Cho biết điều gì? | Không tự bảo đảm |
+| Mechanism | What It Tells You | What It Does Not Guarantee |
 | --- | --- | --- |
-| Publisher confirms | Broker đã xử lý publication đến mức nào | Message không hết TTL sau đó |
-| Mandatory returns | Publication có route vào queue theo semantics không | Consumer đã nhận/xử lý |
-| Message TTL | Thời gian broker được giữ message trong queue | Deadline nghiệp vụ hoặc chính xác thời điểm DLX cleanup |
-| DLX | Cách chuyển một message hết hạn/rejected khỏi source queue | At-least-once trong mọi queue/type/failure mode |
-| Consumer manual ACK | Handler đã settle delivery | Không duplicate side effect nếu transaction/ACK race |
-| Outbox/inbox | Phục hồi publisher và xử lý idempotent | Chính sách TTL có hợp lý với nghiệp vụ hay không |
+| Publisher confirms | How far the broker accepted the publication | Message won't expire afterward |
+| Mandatory returns | Whether the publication routed to a queue per semantics | Consumer received/processed it |
+| Message TTL | How long the broker may retain the message in the queue | Business deadline or exact DLX cleanup time |
+| DLX | How an expired/rejected message leaves the source queue | At-least-once across all queue types/failure modes |
+| Consumer manual ACK | Handler settled the delivery | No duplicate side effects if transaction/ACK race occurs |
+| Outbox/inbox | Publisher recovery and idempotent processing | Whether TTL settings match business requirements |
 
-### 24.1. Event có deadline mà consumer không nhận được
+### 24.1. An Event With a Deadline That No Consumer Receives
 
-Nếu payment command hết TTL và DLX bị lỗi, workflow nghiệp vụ có thể kẹt. Với command quan trọng, cần:
+If a payment command expires and the DLX fails, the business workflow can stall. For critical commands, you need:
 
-- Outbox ở producer để có nguồn dữ liệu gốc.
-- Business deadline/operation ID trong DB.
-- DLQ có retention, bảo đảm giao nhận và monitoring phù hợp.
-- Reconciliation job phát hiện command chưa có kết quả.
-- Consumer idempotency khi replay cùng event ID.
-- Kế hoạch xử lý command đã quá hạn thay vì cứ retry mãi.
+- An outbox at the producer as the authoritative source.
+- A business deadline/operation ID in the DB.
+- A DLQ with proper retention, transfer guarantees, and monitoring.
+- A reconciliation job detecting commands with no outcome.
+- Consumer idempotency when replaying the same event ID.
+- A plan to handle expired commands instead of retrying forever.
 
-**Không coi TTL là hệ thống phát notification “Expired” tự động** nếu chưa có DLQ/consumer/job tạo ra event đó.
+**Do not treat TTL as an automatic "Expired" event notifier** unless a DLQ/consumer/job explicitly produces that event.
 
-## 25. Quan sát qua Management UI và CLI
+## 25. Observing via Management UI and CLI
 
-Trong RabbitMQ Management UI (thường ở `http://localhost:15672` trong lab):
+In the RabbitMQ Management UI (typically `http://localhost:15672` in labs):
 
-1. Chọn đúng **virtual host**.
-2. Mở **Queues and Streams**, kiểm tra arguments `x-expires`, `x-message-ttl`, DLX và queue type.
-3. Xem **effective policies**: `expires` khác `message-ttl`.
-4. Xem consumers count; nếu còn consumer online, queue chưa đạt điều kiện unused.
-5. Kiểm tra bindings giữa DLX và DLQ.
-6. Mở DLQ, xem headers `x-death` và `x-first-death-reason`.
-7. Đối chiếu Ready/Unacked với message TTL và khả năng delayed cleanup.
-8. Theo dõi queue deletion/redeclare trong broker logs/management audit nếu queue biến mất hoặc rỗng bất thường.
+1. Select the right **virtual host**.
+2. Open **Queues and Streams**, inspect `x-expires`, `x-message-ttl`, DLX arguments, and queue type.
+3. Inspect **effective policies**: `expires` differs from `message-ttl`.
+4. Check consumer count; if an online consumer exists, the queue is not unused.
+5. Check bindings between DLX and DLQ.
+6. Open the DLQ and inspect `x-death` and `x-first-death-reason` headers.
+7. Compare Ready/Unacked against message TTL and potential delayed cleanup.
+8. Check broker logs/management audit for queue deletion/redeclare events if a queue vanishes or turns unexpectedly empty.
 
-CLI tham khảo trong Compose service tên `rabbitmq`:
+Reference CLI commands for a Compose service named `rabbitmq`:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_queues name durable auto_delete consumers messages_ready messages_unacknowledged
@@ -1059,224 +1059,224 @@ docker compose exec rabbitmq rabbitmqctl list_bindings source_name destination_n
 docker compose exec rabbitmq rabbitmq-diagnostics status
 ~~~
 
-Các fields/lệnh và vhost options có thể thay đổi theo version; kiểm tra help. Khi cần kiểm tra queue TTL, **không gọi `basic.get`/`queue.declare` lặp lại chính queue đó**: việc giám sát có thể làm mới queue inactivity lease và khiến thử nghiệm sai.
+Actual fields/commands and vhost options vary by version; check help output. When testing queue TTL, **do not repeatedly call `basic.get`/`queue.declare` on that queue**: monitoring operations can renew the queue's inactivity lease and invalidate the test.
 
-### 25.1. Metrics gợi ý
+### 25.1. Suggested Metrics
 
-| Chỉ số | Tại sao quan trọng |
+| Metric | Why It Matters |
 | --- | --- |
-| Queue count theo prefix tạm | Phát hiện orphan queues và việc cleanup |
-| Ready/Unacked, queue bytes | Dự đoán backlog và storage; expired chưa cleanup có thể còn được tính |
-| Expired-message DLX count | Số messages đi qua DLX reason=expired |
-| DLQ Ready và oldest age | Phát hiện expired events chưa được xử lý |
-| Publisher confirm ACK/NACK/UNKNOWN | Phân biệt publish outcome và expiration |
-| Consumer ACK/reject | Phân biệt message processed với expired |
-| Queue deletion/redeclare events | Chẩn đoán queue TTL xóa backlog |
-| Disk/memory alarms | Delayed cleanup và DLX làm tăng resource pressure |
-| Business expired operations | Số workflow quá deadline theo database |
+| Queue count by temporary prefix | Detects orphaned queues and cleanup behavior |
+| Ready/Unacked, queue bytes | Tracks backlog and storage; uncleaned expired entries may still count |
+| Expired-message DLX count | Number of messages routed via DLX with `reason=expired` |
+| DLQ Ready and oldest age | Detects unprocessed expired events |
+| Publisher confirm ACK/NACK/UNKNOWN | Separates publish outcomes from expirations |
+| Consumer ACK/reject | Separates processed messages from expired ones |
+| Queue deletion/redeclare events | Diagnoses queue TTL deleting backlogs |
+| Disk/memory alarms | Delayed cleanup and DLX increase resource pressure |
+| Business expired operations | Count of workflows past deadline in the database |
 
-Tên metrics là **đề xuất**, không phải tất cả là built-in metrics của RabbitMQ. Log message ID/death metadata với kiểm soát PII, không nhồi event IDs vào Prometheus labels có cardinality cao.
+Metric names are **suggestions**, not all built-in RabbitMQ metrics. Log message IDs/death metadata with PII controls, and do not stuff event IDs into high-cardinality Prometheus labels.
 
-## 26. Các bài thực hành có kiểm chứng
+## 26. Verifiable Hands-On Labs
 
-### 26.1. Lab A — Queue TTL: xóa queue khi unused
+### 26.1. Lab A — Queue TTL: Deleting a Queue When Unused
 
-1. Khởi tạo broker/vhost lab riêng, không dùng production.
-2. Tạo một **queue có tên riêng**, `x-expires=10000`, **không consumer**.
-3. Publish một message persistent vào queue đó và nhận publisher confirm.
-4. Không gọi `basic.get` hoặc redeclare queue trong khoảng thời gian chờ.
-5. Sau hơn 10 giây, kiểm tra tên queue bằng CLI/UI ngoài luồng publisher, tránh poll liên tục.
-6. Chấp nhận deletion có thể diễn ra **muộn hơn 10 giây**, vì broker không cam kết thời điểm cleanup chính xác.
-7. Nếu queue đã biến mất, xác minh message bên trong **không có trong DLQ chỉ do queue expiration**.
-8. Ghi kết quả, không dọn các queues khác của môi trường.
+1. Set up a dedicated lab broker/vhost; never use production.
+2. Create a **uniquely named queue** with `x-expires=10000`, **no consumer**.
+3. Publish a persistent message to it and wait for publisher confirm.
+4. Do not call `basic.get` or redeclare the queue during the wait period.
+5. After more than 10 seconds, check the queue name via CLI/UI outside the publisher flow, avoiding continuous polling.
+6. Accept that deletion can happen **later than 10 seconds**, as the broker does not guarantee exact cleanup timing.
+7. Once the queue disappears, verify the message inside **is not in the DLQ solely from queue expiration**.
+8. Record findings; do not clean up other queues in the environment.
 
-### 26.2. Lab B — Queue có consumer không đạt unused
+### 26.2. Lab B — A Queue With a Consumer Does Not Become Unused
 
-1. Tạo queue khác với `x-expires=5000`.
-2. Đăng ký consumer và giữ subscription online lâu hơn 5 giây.
-3. Xem queue vẫn tồn tại, kể cả khi không có message.
-4. Cancel consumer, không redeclare/basic.get tiếp.
-5. Sau tối thiểu 5 giây unused và thời gian cleanup, quan sát queue có thể bị xóa.
-6. Ghi lại sự khác nhau giữa “queue trống” và “queue unused”.
+1. Create another queue with `x-expires=5000`.
+2. Subscribe a consumer and keep the subscription online for more than 5 seconds.
+3. Observe that the queue still exists, even when empty.
+4. Cancel the consumer and avoid further redeclares/`basic.get`.
+5. After at least 5 seconds unused plus cleanup time, observe that the queue can be deleted.
+6. Note the difference between an "empty queue" and an "unused queue."
 
-### 26.3. Lab C — Message TTL: expire và DLX
+### 26.3. Lab C — Message TTL: Expiry and DLX
 
-1. Tạo queue `lab.ttl.messages` có `x-message-ttl=3000`, DLX được bind tới DLQ.
-2. Không tạo consumer trên source queue.
-3. Publish message persistent có event ID, dùng publisher confirms.
-4. Chờ qua mốc 3 giây và thời gian scheduling.
-5. Kiểm tra message xuất hiện ở DLQ với `x-death.reason=expired`.
-6. Xác nhận **source queue vẫn tồn tại**.
-7. Kiểm tra DLQ không bị xóa theo `x-expires` nếu cần lưu audit.
-8. Nếu không thấy DLQ, kiểm tra queue head, policy, DLX binding và broker logs.
+1. Create queue `lab.ttl.messages` with `x-message-ttl=3000` and a DLX bound to a DLQ.
+2. Do not attach any consumer to the source queue.
+3. Publish a persistent message with an event ID using publisher confirms.
+4. Wait past 3 seconds plus scheduling time.
+5. Verify the message appears in the DLQ with `x-death.reason=expired`.
+6. Confirm the **source queue still exists**.
+7. Ensure the DLQ is not deleted by `x-expires` if audit retention is desired.
+8. If missing from DLQ, inspect queue head, policies, DLX binding, and broker logs.
 
-### 26.4. Lab D — Per-message TTL ngắn hơn queue-wide TTL
+### 26.4. Lab D — Per-Message TTL Shorter Than Queue-Wide TTL
 
-1. Tạo queue có `x-message-ttl=10000` và DLX.
-2. Publish A với `expiration="2000"`.
-3. Publish B với `expiration="30000"`.
-4. Dựa vào quy tắc min, TTL hiệu lực A là 2 giây, B là 10 giây.
-5. Quan sát và ghi mốc DLX lý thuyết so với mốc cleanup thực tế.
-6. Thử đổi thứ tự enqueue: message TTL ngắn đứng sau message TTL dài có thể bị trì hoãn cleanup.
-7. Không khẳng định DLX callback chính xác vào mili giây thứ 2000.
+1. Create a queue with `x-message-ttl=10000` and a DLX.
+2. Publish A with `expiration="2000"`.
+3. Publish B with `expiration="30000"`.
+4. By the min rule, A's effective TTL is 2 seconds and B's is 10 seconds.
+5. Observe and record theoretical DLX times versus actual cleanup times.
+6. Try reversing enqueue order: a short-TTL message behind a long-TTL message can see delayed cleanup.
+7. Do not assert that the DLX callback fires at millisecond 2,000 sharp.
 
-### 26.5. Lab E — Requeue không reset TTL
+### 26.5. Lab E — Requeue Does Not Reset TTL
 
-1. Queue có message TTL 10 giây, có consumer manual ACK và DLX.
-2. Gửi message với event ID ổn định.
-3. Consumer nhận lúc khoảng giây thứ 3 rồi `basicNack(requeue=true)` ở giây thứ 8.
-4. Quan sát message không nhận “thêm 10 giây mới” từ lúc requeue.
-5. Khi expired message tới hạn cleanup, DLQ có thể nhận nó.
-6. Tránh hot loop; NACK có giới hạn và ghi log nhận/requeue.
-7. Dùng business deadline trong payload nếu nghiệp vụ yêu cầu hủy xử lý sau thời điểm tuyệt đối.
+1. Queue with 10-second message TTL, manual-ACK consumer, and DLX.
+2. Send a message with a stable event ID.
+3. Consumer receives at around second 3 and calls `basicNack(requeue=true)` at second 8.
+4. Observe the message does not receive "another fresh 10 seconds" from requeue time.
+5. When the expired message reaches cleanup, the DLQ can receive it.
+6. Avoid hot loops; bound NACKs and log receive/requeue events.
+7. Use a business deadline in the payload if the domain requires aborting work after an absolute timestamp.
 
-### 26.6. Lab F — Policy TTL thay đổi retroactive
+### 26.6. Lab F — Retroactive TTL Policy Change
 
-1. Tạo queue canary có một backlog nhỏ, không có DLX production.
-2. Gửi messages với các mốc enqueue khác nhau.
-3. Áp dụng policy `message-ttl` nhỏ hơn tuổi các messages hiện có.
-4. Quan sát expired messages có thể **chưa được dọn ngay** nếu nằm sau unexpired queue head.
-5. Có thể chạy consumer lab để queue tiến tới head và cleanup.
-6. Ghi Ready/Unacked/DLQ changes; xóa policy lab khi kết thúc.
-7. Không apply policy rộng sang hàng trăm queues trên production để học thử.
+1. Create a canary queue with a small backlog and no production DLX.
+2. Send messages with staggered enqueue times.
+3. Apply a `message-ttl` policy smaller than the age of existing messages.
+4. Observe that expired messages may **not be cleaned up immediately** if sitting behind an unexpired queue head.
+5. Optionally run a lab consumer so the queue advances to the head and cleans up.
+6. Record Ready/Unacked/DLQ changes; delete the lab policy when done.
+7. Never apply broad policies across hundreds of production queues as an experiment.
 
-### 26.7. Phiếu ghi kết quả
+### 26.7. Results Recording Sheet
 
-| Case | Cấu hình | Queue có còn? | DLQ có message? | Giải thích |
+| Case | Configuration | Queue Still Exists? | DLQ Has Message? | Explanation |
 | --- | --- | --- | --- | --- |
-| Queue TTL unused | `x-expires=10000` | Có thể không | **Không** do queue expiration | Queue bị xóa |
-| Queue TTL có consumer | `x-expires=5000` | Có | Không tự phát DLX | Queue vẫn used |
-| Message TTL + DLX | `x-message-ttl=3000` | Có | Có nếu DLX hoạt động | Chỉ message expire |
-| Per-message TTL ngắn | `expiration="2000"` | Có | Có khi cleanup | Min TTL |
-| Requeue | TTL gốc 10s | Có | Phụ thuộc thời điểm expire | Không reset expiry |
-| Retroactive policy | `message-ttl` giảm | Có | Có thể trễ | Head-of-line |
+| Unused queue TTL | `x-expires=10000` | Likely no | **No** from queue expiration | Queue deleted |
+| Queue TTL with consumer | `x-expires=5000` | Yes | Does not trigger DLX automatically | Queue still in use |
+| Message TTL + DLX | `x-message-ttl=3000` | Yes | Yes if DLX works | Only message expires |
+| Short per-message TTL | `expiration="2000"` | Yes | Yes upon cleanup | Min TTL |
+| Requeue | Original TTL 10s | Yes | Depends on expiry time | Does not reset expiry |
+| Retroactive policy | Reduced `message-ttl` | Yes | May be delayed | Head-of-line |
 
-## 27. Troubleshooting theo triệu chứng
+## 27. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Queue biến mất sau downtime | `x-expires` policy/x-argument, autoDelete, exclusive hoặc admin delete | Queue arguments, policies, audit |
-| Queue biến mất nhưng DLQ không có messages | **Queue TTL không dead-letter contents** | Xem `expires` thay vì `message-ttl` |
-| Queue tồn tại mãi dù `x-expires` thấp | Consumer online, redeclare hoặc `basic.get` liên tục | Consumer count, client activity |
-| Queue đã unused đủ TTL nhưng chưa biến mất | Cleanup không tức thì | Quan sát thêm, không poll queue |
-| Message mất khỏi queue nhưng queue còn | `message-ttl`, consumer ACK, max-length, purge | Policy TTL, DLX/death reason, ACK logs |
-| Message expired nhưng Ready count vẫn cao | Head-of-line/policy retroactive | Queue head, per-message TTL, cleanup timing |
-| DLQ không tăng sau message TTL | DLX sai binding, target không sẵn sàng, expired chưa tới head | Topology, broker logs, queue type |
-| `x-death.reason=expired` nhưng property expiration null | Broker đã gỡ expiration khi DLX | `x-death` và original-expiration |
-| Spring queue biến mất rồi xuất hiện lại rỗng | RabbitAdmin redeclare sau TTL | Connection/redeclare logs |
-| Retry sau 10s không chính xác | TTL cleanup/head-of-line/scheduler | Thiết kế retry buckets/native delayed retry |
-| Consumer vẫn xử lý quá deadline | TTL không hủy delivery đã nhận | Validate `deadlineUtc` tại consumer |
-| Queue arguments thay đổi gây channel close | `PRECONDITION_FAILED` do redeclare khác | Policy vs x-arguments, queue migration |
-| DLQ đầy disk | Expiry burst và thiếu retention/consumer | DLQ age, message size, disk alarms |
-| Queue quorum DLX không gửi được | Target queue unavailable/không có quorum | Quorum health, source DLX pending |
-| Producer ACK nhưng consumer không thấy message | Expiration sau ACK, routing hoặc consumer ACK | Confirms, TTL, DLX, bindings |
+| Queue disappears after downtime | `x-expires` policy/x-argument, `autoDelete`, `exclusive`, or admin delete | Queue arguments, policies, audit |
+| Queue vanished but DLQ is empty | **Queue TTL does not dead-letter contents** | Check `expires` vs. `message-ttl` |
+| Queue persists despite low `x-expires` | Online consumer, redeclare, or continuous `basic.get` | Consumer count, client activity |
+| Queue unused past TTL yet still visible | Cleanup is not instantaneous | Keep observing; do not poll the queue |
+| Messages vanish from queue while queue stays | `message-ttl`, consumer ACK, max-length, purge | TTL policy, DLX/death reason, ACK logs |
+| Messages expired yet Ready remains high | Head-of-line / retroactive policy | Queue head, per-message TTL, cleanup timing |
+| DLQ stays flat after message TTL | Misbound DLX, unavailable target, expired entries not at head | Topology, broker logs, queue type |
+| `x-death.reason=expired` yet `expiration` property null | Broker stripped `expiration` during DLX | Check `x-death` and `original-expiration` |
+| Spring queue disappears then reappears empty | `RabbitAdmin` redeclare after TTL | Connection/redeclare logs |
+| 10s retry is inaccurate | TTL cleanup/head-of-line/scheduler | Use retry buckets / native delayed retry |
+| Consumer still processes past deadline | TTL does not abort already-delivered messages | Validate `deadlineUtc` in consumer |
+| Queue arguments change closes channel | `PRECONDITION_FAILED` on mismatched redeclare | Policy vs. x-arguments, queue migration |
+| DLQ fills disk | Expiry burst and missing retention/consumer | DLQ age, message size, disk alarms |
+| Quorum queue DLX fails to forward | Target unavailable/no quorum | Quorum health, source DLX pending |
+| Producer ACKed yet consumer never saw message | Expired after ACK, routing, or consumer ACK | Confirms, TTL, DLX, bindings |
 
-### 27.1. Runbook điều tra “event bị mất”
+### 27.1. "Lost Event" Investigation Runbook
 
-1. Tìm `eventId` trong producer/outbox.
-2. Kiểm tra publisher confirms ACK/NACK/UNKNOWN và routing key.
-3. Xem queue đã bị **xóa** hay chỉ **không còn message**.
-4. Kiểm tra `expires`/`x-expires` và consumer count/redeclare/basic.get.
-5. Kiểm tra `message-ttl`/`x-message-ttl` và publication `expiration`.
-6. Kiểm tra DLX exchange/binding/DLQ, `x-death.reason`.
-7. Kiểm tra consumer ACK, TTL race, broker restart và queues classic/quorum.
-8. Đối soát business deadline/operation state, replay chỉ khi có idempotency.
+1. Locate `eventId` in the producer/outbox.
+2. Check publisher confirms ACK/NACK/UNKNOWN and routing key.
+3. Determine whether the queue was **deleted** or merely **empty of messages**.
+4. Inspect `expires`/`x-expires` and consumer count/redeclare/`basic.get`.
+5. Inspect `message-ttl`/`x-message-ttl` and publication `expiration`.
+6. Inspect DLX exchange/binding/DLQ and `x-death.reason`.
+7. Check consumer ACK, TTL races, broker restarts, and classic/quorum queue state.
+8. Reconcile business deadline/operation state; replay only with idempotency.
 
-## 28. Anti-patterns dễ làm mất dữ liệu
+## 28. Anti-Patterns That Easily Lose Data
 
-| Anti-pattern | Rủi ro | Thay thế |
+| Anti-Pattern | Risk | Alternative |
 | --- | --- | --- |
-| Đặt `x-expires` trên payment work queue | Queue và backlog bị xóa khi consumer offline | Durable queue không queue TTL |
-| Dùng `x-expires` làm delayed retry | Xóa cả retry queue, không DLX messages | `x-message-ttl` + DLX |
-| Nhầm `QueueBuilder.expires()` và `ttl()` | Dọn sai đối tượng | Viết rõ unit test config |
-| Gọi `basic.get` mỗi giây để kiểm tra queue TTL | Làm mới inactivity lease | Monitor bằng CLI/UI ngoài queue operations |
-| Coi TTL chính xác đến mili giây | Cleanup có thể muộn | Business deadline và scheduler |
-| Dùng `expiration="10s"` | Sai định dạng AMQP | Chuỗi milliseconds `"10000"` |
-| Coi persistent message không hết TTL | Message vẫn expire đúng policy | Phân biệt storage và retention |
-| Nghĩ queue empty mới bị xóa do queue TTL | Queue có Ready vẫn có thể bị xóa | Hiểu “unused” |
-| Nghĩ queue durable thắng `x-expires` | Durable không ngăn queue deletion | Không đặt TTL trên work queue |
-| Đổi policy trên toàn vhost không thử | Retroactive expiry và DLQ burst | Prefix/canary/rollback |
-| Hardcode DLX trong app lẫn broker policy | Quy tắc precedence khó quản trị | Một owner cho topology |
-| Không có DLX khi cần xử lý expired commands | Im lặng mất workflow | DLQ + reconciliation |
-| Coi `x-death.count` là retry attempts toàn cục | Đếm sai logical retries | Business attempt state |
-| Retry queue với nhiều per-message TTL cực khác nhau | Head-of-line delay | Buckets/native delay |
-| Quên DLQ durable và broker storage health | Không giữ được audit message qua lỗi | Quorum/retention/monitoring |
-| Bỏ qua deadline trên consumer | Handler tiếp tục khi business đã hết hạn | Validate deadline trước side effect |
+| Setting `x-expires` on a payment work queue | Queue and backlog deleted when consumers go offline | Durable queue with no queue TTL |
+| Using `x-expires` for delayed retry | Deletes the retry queue without DLXing messages | `x-message-ttl` + DLX |
+| Confusing `QueueBuilder.expires()` and `ttl()` | Deletes the wrong thing | Write explicit config unit tests |
+| Polling `basic.get` every second to check queue TTL | Renews inactivity lease | Monitor via CLI/UI outside queue operations |
+| Treating TTL as millisecond-accurate | Cleanup can lag | Business deadline and scheduler |
+| Using `expiration="10s"` | Invalid AMQP format | Milliseconds string `"10000"` |
+| Assuming persistent messages never expire | Messages still expire per policy | Distinguish storage from retention |
+| Assuming only empty queues are deleted by queue TTL | Queues with Ready messages can still be deleted | Understand "unused" |
+| Assuming `durable` overrides `x-expires` | Durability does not block queue deletion | Never put queue TTL on work queues |
+| Changing vhost-wide policy untested | Retroactive expiry and DLQ bursts | Prefix scoping / canary / rollback |
+| Hardcoding DLX in app alongside broker policy | Hard-to-govern precedence rules | Single topology owner |
+| Omitting DLX when expired commands need tracking | Silent workflow loss | DLQ + reconciliation |
+| Treating `x-death.count` as global retry attempts | Miscounts logical retries | Business attempt state |
+| Mixing wildly different per-message TTLs in one retry queue | Head-of-line delay | Buckets / native delay |
+| Forgetting DLQ durability and broker storage health | Failure evidence lost across issues | Quorum/retention/monitoring |
+| Ignoring deadlines in consumer | Handler proceeds past business expiration | Validate deadline before side effects |
 
-## 29. Câu hỏi ôn tập
+## 29. Review Questions
 
-1. `x-expires` khác `x-message-ttl` ở điểm nào?
-2. Queue TTL được tính theo lúc queue tạo hay lúc queue unused?
-3. Ba điều kiện nào cùng xác định queue “unused”?
-4. `basic.get` và redeclare có thể ảnh hưởng đến TTL của queue không?
-5. Queue có 100 Ready messages nhưng không consumer, nó có thể bị xóa theo queue TTL không?
-6. Queue expiration có dead-letter 100 messages đó không?
-7. `x-expires=0` có hợp lệ không? `x-message-ttl=0` thì sao?
-8. Property `expiration` của Java Client thuộc kiểu gì và đơn vị nào?
-9. Queue message TTL 30 giây, publication expiration 10 giây: TTL hiệu lực là bao nhiêu?
-10. Một publication đến hai queues có hai TTL khác nhau có hết hạn đồng thời không?
-11. Khi `basicNack(requeue=true)`, thời điểm expiry gốc có reset không?
-12. TTL có tự hủy consumer đang xử lý message quá lâu không?
-13. Vì sao expired message có thể vẫn được tính trong queue statistics?
-14. Head-of-line tác động gì tới DLX khi mỗi message có TTL khác nhau?
-15. Vì sao không thấy DLQ tăng chưa đủ chứng minh message chưa expired?
-16. `x-death.reason` khi message TTL hết hạn thường là gì?
-17. Vì sao dead-lettered message không còn property expiration ban đầu?
-18. Nếu Spring RabbitAdmin declare lại queue thì queue expiration lease có thể thay đổi không?
-19. QueueBuilder `ttl()` khác `expires()` như thế nào?
-20. Vì sao không dùng queue TTL cho payment command có backlog?
-21. Delayed retry queue nên dùng `x-message-ttl` hay `x-expires`?
-22. Vì sao retry TTL queue có thể không là scheduler chính xác?
-23. TTL có thay thế publisher confirms không?
-24. Tại sao durable + persistent + confirm vẫn không ngăn message hết TTL?
-25. Khi dùng quorum at-least-once dead-lettering, đích unavailable sẽ ảnh hưởng source queue ra sao?
-26. Nếu queue biến mất rồi xuất hiện lại rỗng, cần kiểm tra những điều gì?
-27. Với business deadline, ứng dụng cần làm gì ngoài cấu hình RabbitMQ TTL?
-28. Làm thế nào kiểm thử queue TTL mà không tự gia hạn lease của nó?
+1. How does `x-expires` differ from `x-message-ttl`?
+2. Is queue TTL measured from queue creation or from when the queue becomes unused?
+3. What three conditions jointly define an "unused" queue?
+4. Can `basic.get` and redeclaration affect a queue's TTL?
+5. If a queue holds 100 Ready messages and has no consumer, can it still be deleted by queue TTL?
+6. Does queue expiration dead-letter those 100 messages?
+7. Is `x-expires=0` valid? What about `x-message-ttl=0`?
+8. What type and unit is the Java Client `expiration` property?
+9. Queue message TTL is 30 seconds, publication `expiration` is 10 seconds: what is the effective TTL?
+10. Does one publication routed to two queues with different TTLs expire simultaneously in both?
+11. On `basicNack(requeue=true)`, does the original expiry timestamp reset?
+12. Does TTL automatically abort a consumer taking too long to process a message?
+13. Why can expired messages still appear in queue statistics?
+14. What head-of-line effect impacts DLX when messages have different TTLs?
+15. Why is seeing no DLQ growth insufficient proof that messages have not expired?
+16. What is the usual `x-death.reason` when message TTL expires?
+17. Why does a dead-lettered message no longer carry its initial `expiration` property?
+18. If Spring `RabbitAdmin` redeclares a queue, can the queue expiration lease change?
+19. How does `QueueBuilder.ttl()` differ from `expires()`?
+20. Why shouldn't queue TTL be used for a payment command queue with a backlog?
+21. Should a delayed retry queue use `x-message-ttl` or `x-expires`?
+22. Why might a TTL retry queue not act as an exact scheduler?
+23. Does TTL replace publisher confirms?
+24. Why do `durable` + `persistent` + `confirm` still not stop messages from expiring under TTL?
+25. With quorum at-least-once dead-lettering, how does an unavailable target affect the source queue?
+26. If a queue vanishes and reappears empty, what should you investigate?
+27. For business deadlines, what must the application do beyond RabbitMQ TTL configuration?
+28. How do you test queue TTL without accidentally renewing its lease?
 
-## 30. Checklist cho production
+## 30. Production Checklist
 
-- [ ] Đã phân biệt queue lease/inactivity và message residence TTL.
-- [ ] `x-expires` chỉ đặt trên queue đúng là ephemeral, không chứa trách nhiệm nghiệp vụ chưa hoàn tất.
-- [ ] Biết queue **không cần empty** mới bị xóa khi unused.
-- [ ] Không dùng queue TTL làm delayed retry.
-- [ ] Đã kiểm tra `x-expires > 0` và đơn vị milliseconds.
-- [ ] Đã kiểm tra `x-message-ttl >= 0` và `expiration` là chuỗi số milliseconds.
-- [ ] Hiểu khi queue-wide và per-message TTL cùng áp dụng thì giá trị **thấp hơn** thắng.
-- [ ] Hiểu TTL được giữ khi message requeue; không reset expiry gốc.
-- [ ] Đã cân nhắc cleanup trễ/head-of-line với per-message TTL.
-- [ ] Có business deadline trong payload/DB nếu event có hạn tuyệt đối.
-- [ ] Consumer kiểm tra deadline/operation state trước business side effect.
-- [ ] Có DLX/DLQ khi cần giữ expired commands hoặc evidence.
-- [ ] Đã kiểm tra DLX target tồn tại, binding và permissions đúng.
-- [ ] Hiểu **queue expiration không dead-letter contents**.
-- [ ] Có DLQ retention, disk budget và consumer/reconciliation phù hợp.
-- [ ] Có outbox/inbox/idempotency cho các retry và publisher-confirm losses.
-- [ ] Không nhầm `x-death` với logical retry count.
-- [ ] Đã kiểm thử policy precedence, queue arguments và migration thay TTL.
-- [ ] Đã kiểm tra Spring RabbitAdmin có auto-redeclare ảnh hưởng queue lease không.
-- [ ] Đã chọn classic/quorum queue và dead-letter safety đúng failure model.
-- [ ] Đã thiết kế delayed retry theo TTL buckets hoặc native retry phù hợp.
-- [ ] Có monitoring expiry events, queue deletions, DLQ depth và oldest age.
-- [ ] Có broker resource alarms/queue retention alerts.
-- [ ] Không chạy thay đổi TTL canary trên production queues khi chưa có kế hoạch rollback.
-- [ ] Đã thực hành cả hai kết quả: message expire nhưng queue còn; queue expire và contents không DLX.
+- [ ] Distinguished queue lease/inactivity from message residence TTL.
+- [ ] `x-expires` applied only to genuinely ephemeral queues holding no unfulfilled business obligations.
+- [ ] Aware that a queue **need not be empty** to be deleted when unused.
+- [ ] Never using queue TTL for delayed retries.
+- [ ] Verified `x-expires > 0` and units in milliseconds.
+- [ ] Verified `x-message-ttl >= 0` and `expiration` as a numeric millisecond string.
+- [ ] Understood that when queue-wide and per-message TTL both apply, the **lower** value wins.
+- [ ] Understood that TTL is preserved on requeue; original expiry does not reset.
+- [ ] Accounted for delayed cleanup / head-of-line with per-message TTL.
+- [ ] Business deadline stored in payload/DB whenever events have absolute cutoffs.
+- [ ] Consumers check deadline/operation state before business side effects.
+- [ ] DLX/DLQ configured whenever expired commands or evidence must be kept.
+- [ ] Verified DLX target existence, bindings, and permissions.
+- [ ] Understood that **queue expiration does not dead-letter contents**.
+- [ ] Appropriate DLQ retention, disk budget, and consumer/reconciliation process in place.
+- [ ] Outbox/inbox/idempotency present for retries and lost publisher confirms.
+- [ ] Never confusing `x-death` with logical retry count.
+- [ ] Tested policy precedence, queue arguments, and TTL change migrations.
+- [ ] Checked whether Spring `RabbitAdmin` auto-redeclare interferes with queue leases.
+- [ ] Selected classic/quorum queues and dead-letter safety matching the failure model.
+- [ ] Designed delayed retries using TTL buckets or native delayed retry.
+- [ ] Monitoring configured for expiry events, queue deletions, DLQ depth, and oldest age.
+- [ ] Broker resource alarms and queue retention alerts configured.
+- [ ] Never testing canary TTL changes on production queues without a rollback plan.
+- [ ] Practiced both outcomes: message expires while queue remains; queue expires and contents do not DLX.
 
-## 31. Kết luận
+## 31. Conclusion
 
-**Queue TTL và message TTL là hai công cụ khác nhau:**
+**Queue TTL and message TTL are two distinct tools:**
 
-1. **Queue TTL** (`x-expires` hoặc policy `expires`) xóa **queue khi không được sử dụng đủ lâu**. Queue không cần rỗng; khi bị xóa, messages bên trong **không được dead-letter**.
-2. **Message TTL** (`x-message-ttl`, policy `message-ttl`, hoặc property `expiration`) giới hạn thời gian **message nằm chờ trong queue**. Message expired không được deliver; có thể dead-letter nếu DLX hợp lệ.
-3. Nếu queue-wide và per-message TTL cùng áp dụng, RabbitMQ chọn **giá trị thấp hơn**. Queue TTL không tham gia công thức min đó.
-4. Requeue không tự reset expiry gốc, và cleanup vật lý có thể chậm do head-of-line.
-5. **Không dùng queue TTL để làm retry delay**; dùng message TTL/DLX hoặc cơ chế delayed retry đúng queue type/version.
-6. Publisher confirms, consumer acknowledgements, persistent messages và quorum replication không tự vô hiệu TTL.
-7. Với nghiệp vụ quan trọng, cần outbox/inbox, business deadline và reconciliation, thay vì hy vọng broker TTL thay toàn bộ business workflow.
+1. **Queue TTL** (`x-expires` or `expires` policy) deletes the **queue when unused long enough**. The queue need not be empty; upon deletion, messages inside **are not dead-lettered**.
+2. **Message TTL** (`x-message-ttl`, `message-ttl` policy, or `expiration` property) caps how long **a message waits in the queue**. Expired messages are not delivered and can be dead-lettered if a valid DLX exists.
+3. When both queue-wide and per-message TTL apply, RabbitMQ picks the **lower value**. Queue TTL does not enter that minimum calculation.
+4. Requeue does not automatically reset the original expiry, and physical cleanup can lag due to head-of-line blocking.
+5. **Never use queue TTL as a retry delay**; use message TTL/DLX or delayed retry native to the queue type/version.
+6. Publisher confirms, consumer acknowledgements, persistent messages, and quorum replication do not disable TTL.
+7. For critical business flows, use outbox/inbox, business deadlines, and reconciliation rather than expecting broker TTL to replace the entire workflow.
 
-Một thiết kế RabbitMQ đúng biết **đối tượng nào đang hết hạn**, dữ liệu nào sẽ bị xóa, có DLX hay không, khi nào cần retry và bằng chứng nào phải được giữ để điều tra.
+A sound RabbitMQ design knows **which object is expiring**, what data gets deleted, whether a DLX exists, when to retry, and what evidence must be kept for investigation.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl)
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)

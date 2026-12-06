@@ -1,21 +1,21 @@
-# Đánh giá chi phí bộ nhớ và tính khả chuyển của con trỏ cuộn
+# Evaluating Memory Cost and Portability of Scrollable Cursors
 
-> **Chương:** ResultSet nâng cao  
-> **Phạm vi:** JDBC chuẩn, `DataSource`, `Connection`, `PreparedStatement` và `ResultSet` trên các hệ quản trị quan hệ. Ví dụ Java sử dụng Java 17+ và JDBC 4.2+.
+> **Chapter:** Advanced ResultSets  
+> **Scope:** Standard JDBC, `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet` across relational database management systems. Java examples use Java 17+ and JDBC 4.2+.
 
-Một màn hình quản trị cần xem bản ghi thứ 500, quay về bản ghi thứ 20 rồi nhảy đến cuối kết quả. JDBC cung cấp **con trỏ cuộn** (*scrollable result set*) với các thao tác `absolute()`, `relative()`, `previous()`, `first()` và `last()`. Tuy nhiên, nếu truy vấn trả hàng triệu hàng, khả năng nhảy vị trí có thể khiến driver giữ toàn bộ kết quả trong bộ nhớ hoặc buộc database giữ tài nguyên cursor lâu hơn. Hơn nữa, **một loại `ResultSet` được yêu cầu không có nghĩa driver thực sự hỗ trợ hoặc thực hiện giống nhau trên mọi hệ quản trị**.
+An administration screen needs to view the 500th record, return to the 20th record, and then jump to the end of the results. JDBC provides **scrollable cursors** (*scrollable result sets*) with `absolute()`, `relative()`, `previous()`, `first()`, and `last()`. However, if a query returns millions of rows, positional jumping can cause the driver to hold the entire result in memory or force the database to hold cursor resources longer. Moreover, **a requested `ResultSet` type does not mean the driver truly supports it or implements it identically across every DBMS**.
 
-Bài này giúp trả lời ba câu hỏi thiết kế:
+This lesson helps answer three design questions:
 
-1. **Có thật sự cần cuộn không?** Hay ứng dụng chỉ cần đọc tuần tự, tìm theo khóa hoặc lấy một trang dữ liệu?
-2. **Chi phí nằm ở đâu?** Heap Java, bộ đệm của driver, bộ nhớ/server cursor, mạng, thời gian giữ connection, transaction và tài nguyên database?
-3. **Có di chuyển được giữa driver/DBMS không?** Khả năng hỗ trợ, kiểu thực tế, hiệu lực sau commit, và khả năng thấy cập nhật đồng thời được xác nhận bằng API và kiểm thử thế nào?
+1. **Is scrolling genuinely needed?** Or does the application only need sequential reading, key lookups, or fetching a single page of data?
+2. **Where does the cost live?** Java heap, driver buffers, database memory/server cursors, network, connection hold time, transactions, and database resources?
+3. **Is it portable across drivers/DBMSs?** How are support, actual type, post-commit validity, and concurrent update visibility verified through APIs and tests?
 
-Kết luận định hướng là: **ưu tiên `TYPE_FORWARD_ONLY` cho xử lý tuần tự dữ liệu lớn; chỉ chọn con trỏ cuộn khi yêu cầu điều hướng thật sự cần và đã đo chi phí với driver thực tế**. Đây là nguyên tắc đánh giá, không phải quy tắc cấm dùng con trỏ cuộn.
+The guiding conclusion is: **prefer `TYPE_FORWARD_ONLY` for sequential processing of large datasets; choose a scrollable cursor only when navigation truly requires it and you have measured the cost with the real driver**. This is an evaluation principle, not a rule forbidding scrollable cursors.
 
-## 1. Con trỏ `ResultSet` làm việc như thế nào?
+## 1. How Does a `ResultSet` Cursor Work?
 
-Sau khi `executeQuery()`, `ResultSet` có một vị trí logic so với các hàng trong kết quả. Với `ResultSet.TYPE_FORWARD_ONLY`, ứng dụng thường dùng `next()` để đi theo chiều tiến:
+After `executeQuery()`, a `ResultSet` maintains a logical position relative to the rows in the result. With `ResultSet.TYPE_FORWARD_ONLY`, the application typically uses `next()` to advance forward:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -26,49 +26,49 @@ try (Connection connection = dataSource.getConnection();
     while (rs.next()) {
         long id = rs.getLong("id");
         String category = rs.getString("category");
-        // Xử lý từng hàng; không cần quay ngược.
+        // Process each row; no need to move backward.
     }
 }
 ```
 
-Con trỏ cuộn mở rộng API di chuyển:
+Scrollable cursors expand the movement API:
 
-| Phương thức | Công dụng | Điều cần nhớ |
+| Method | Purpose | Points to remember |
 |---|---|---|
-| `next()` | Tiến đến hàng tiếp theo | Dùng được với mọi loại result set |
-| `previous()` | Quay về hàng trước | Cần result set cuộn |
-| `first()` / `last()` | Đến hàng đầu/cuối | `last()` có thể buộc driver duyệt hoặc buffer hết kết quả |
-| `beforeFirst()` / `afterLast()` | Đặt trước hàng đầu / sau hàng cuối | Vị trí không chứa hàng để đọc |
-| `absolute(n)` | Đến hàng thứ `n`; chỉ số dương tính từ 1, âm tính từ cuối | `absolute(-1)` yêu cầu biết hàng cuối; `absolute(0)` đưa về trước hàng đầu |
-| `relative(n)` | Dịch `n` hàng tính từ vị trí hiện tại | `relative(0)` không tự đọc một hàng mới |
-| `getRow()` | Trả vị trí hàng hiện tại, bắt đầu từ 1 | Trả `0` khi con trỏ không ở hàng hợp lệ; không đồng nghĩa tổng số hàng |
-| `isBeforeFirst()` / `isAfterLast()` | Hỏi vị trí tương đối | Kết quả với tập rỗng cần đọc theo hợp đồng JDBC |
-| `isFirst()` / `isLast()` | Hỏi hàng hiện tại có phải đầu/cuối không | Một số driver có thể cần thêm công việc để xác định cuối kết quả |
+| `next()` | Advance to the next row | Usable with every result set type |
+| `previous()` | Move back to the previous row | Requires a scrollable result set |
+| `first()` / `last()` | Move to the first/last row | `last()` may force the driver to scan or buffer all results |
+| `beforeFirst()` / `afterLast()` | Position before the first / after the last row | Position holds no row to read |
+| `absolute(n)` | Move to row `n`; positive counts from 1, negative counts from the end | `absolute(-1)` requires knowing the last row; `absolute(0)` moves before the first row |
+| `relative(n)` | Shift `n` rows from the current position | `relative(0)` does not read a new row by itself |
+| `getRow()` | Return the current row position, 1-based | Returns `0` when the cursor is not on a valid row; does not mean total row count |
+| `isBeforeFirst()` / `isAfterLast()` | Query relative position | Empty-set results must be interpreted per the JDBC contract |
+| `isFirst()` / `isLast()` | Query whether the current row is first/last | Some drivers may need extra work to determine the end of the result |
 
-**Di chuyển con trỏ không phải phân trang SQL.** `rs.absolute(500000)` điều hướng **bên trong tập kết quả mà truy vấn đã tạo**; nó không biến câu `SELECT` thành một truy vấn có điều kiện `WHERE` hoặc `LIMIT` mới. Nếu kết quả ban đầu rất lớn, ứng dụng vẫn có thể phải xử lý chi phí chuyển, lưu hoặc duy trì tập kết quả đó.
+**Cursor movement is not SQL pagination.** `rs.absolute(500000)` navigates **inside the result set the query has already produced**; it does not turn the `SELECT` into a query with a new `WHERE` or `LIMIT` condition. If the initial result is huge, the application may still pay the cost of transferring, storing, or maintaining that result set.
 
-## 2. Ba kiểu `ResultSet` trong JDBC
+## 2. Three `ResultSet` Types in JDBC
 
-JDBC định nghĩa ba kiểu con trỏ qua các hằng trên `java.sql.ResultSet`:
+JDBC defines three cursor types via constants on `java.sql.ResultSet`:
 
-| Kiểu | Di chuyển | Nhìn thấy thay đổi của giao dịch khác? | Ứng dụng nên kỳ vọng |
+| Type | Movement | Sees changes from other transactions? | What the application should expect |
 |---|---|---|---|
-| `TYPE_FORWARD_ONLY` | Chủ yếu `next()` theo chiều tiến | Không đưa ra hợp đồng snapshot/cuộn như hai kiểu dưới | Đơn giản, phù hợp xử lý một lượt; không mặc nhiên bảo đảm streaming không buffer |
-| `TYPE_SCROLL_INSENSITIVE` | Có thể đi tới/lui, nhảy vị trí | **Thông thường không phản ánh** thay đổi bên ngoài xảy ra sau khi tạo result set | Hữu ích khi cần đọc lại cùng một tập kết quả tương đối ổn định |
-| `TYPE_SCROLL_SENSITIVE` | Có thể đi tới/lui, nhảy vị trí | Có khả năng phản ánh một số thay đổi từ bên ngoài, nhưng mức độ nhìn thấy phụ thuộc hỗ trợ/DBMS/isolation | **Không được giả định** mọi update/insert/delete đồng thời đều hiện ngay |
+| `TYPE_FORWARD_ONLY` | Primarily `next()` forward | Does not offer the snapshot/scroll contract of the two types below | Simple, suitable for single-pass processing; does not automatically guarantee unbuffered streaming |
+| `TYPE_SCROLL_INSENSITIVE` | Can move forward/backward, jump positions | **Generally does not reflect** external changes occurring after the result set is created | Useful when needing to re-read a relatively stable result set |
+| `TYPE_SCROLL_SENSITIVE` | Can move forward/backward, jump positions | Can reflect some external changes, though visibility depends on support/DBMS/isolation | **Must not assume** all concurrent updates/inserts/deletes appear immediately |
 
-`TYPE_SCROLL_SENSITIVE` không phải “live data subscription”. Thay đổi từ giao dịch khác có thể không hiển thị vì mức isolation, implementation hoặc giới hạn của driver. Ngay cả khi driver báo hỗ trợ kiểu này, không nên xây dựng logic nghiệp vụ bắt buộc phải thấy mọi thay đổi đồng thời thông qua cursor đang mở. Nếu cần dữ liệu mới nhất, có thể phải thực hiện truy vấn mới hoặc dùng cơ chế sự kiện/phân trang phù hợp.
+`TYPE_SCROLL_SENSITIVE` is not a "live data subscription." Changes from other transactions may remain invisible due to isolation levels, implementation, or driver limits. Even when the driver reports support for this type, do not build business logic that requires seeing all concurrent changes through an open cursor. If you need the latest data, you may need a fresh query or an appropriate event/pagination mechanism.
 
-JDBC còn có **chế độ đồng thời (concurrency)** độc lập với loại cuộn:
+JDBC also has **concurrency mode**, independent of scroll type:
 
-- `ResultSet.CONCUR_READ_ONLY`: chỉ đọc; thường phù hợp cho màn hình xem, export và báo cáo.
-- `ResultSet.CONCUR_UPDATABLE`: một số driver cho phép cập nhật hàng qua `ResultSet.updateXxx()` và `updateRow()` khi truy vấn/schema đáp ứng điều kiện.
+- `ResultSet.CONCUR_READ_ONLY`: read-only; typically suited for display screens, exports, and reports.
+- `ResultSet.CONCUR_UPDATABLE`: some drivers allow updating rows via `ResultSet.updateXxx()` and `updateRow()` when the query/schema meets requirements.
 
-Đừng nhầm `TYPE_SCROLL_SENSITIVE` với `CONCUR_UPDATABLE`. Một result set có thể cuộn nhưng chỉ đọc. Yêu cầu cập nhật qua cursor có thể cần metadata, khóa hoặc điều kiện truy vấn riêng và làm tăng chi phí, vì vậy bài này ưu tiên `CONCUR_READ_ONLY` khi đo ảnh hưởng của **khả năng cuộn**.
+Do not confuse `TYPE_SCROLL_SENSITIVE` with `CONCUR_UPDATABLE`. A result set can be scrollable yet read-only. Requesting cursor-based updates can require extra metadata, locks, or specific query conditions and add overhead, so this lesson prefers `CONCUR_READ_ONLY` when measuring the impact of **scrollability**.
 
-## 3. Cách yêu cầu kiểu cursor khi tạo statement
+## 3. Requesting a Cursor Type When Creating a Statement
 
-Dùng overload của `Connection.prepareStatement()` với hai tham số loại và concurrency:
+Use the `Connection.prepareStatement()` overload taking type and concurrency parameters:
 
 ```java
 String sql = """
@@ -106,20 +106,20 @@ try (Connection connection = dataSource.getConnection();
             rs.getLong("id"), rs.getRow());
     }
 
-    rs.beforeFirst(); // Có thể lặp lại từ đầu.
+    rs.beforeFirst(); // Can iterate from the start again.
     while (rs.next()) {
-        // Xử lý từng hàng.
+        // Process each row.
     }
 }
 ```
 
-**Chỉ số hàng khác khóa chính.** `rs.absolute(5)` chọn **hàng thứ năm trong thứ tự kết quả**, không phải hàng có `id = 5`. Nếu có gap trong khóa, hoặc dữ liệu lọc/sắp xếp, `id` và vị trí không trùng nhau.
+**Row index differs from primary key.** `rs.absolute(5)` selects the **fifth row in result order**, not the row with `id = 5`. If there are gaps in keys, or filtered/sorted data, `id` and position do not match.
 
-**Đừng viết mã mặc định tin rằng driver đã chấp nhận yêu cầu.** Với một số driver, một kiểu/concurrency không hỗ trợ có thể khiến `prepareStatement()` ném `SQLException`; trong các trường hợp khác driver có thể trả một cấu hình đã bị giảm cấp và phát `SQLWarning`. Kiểm tra `ResultSet.getType()` và `getConcurrency()` của **kết quả thực tế**, không chỉ của tham số truyền vào.
+**Do not write code assuming the driver accepted the request.** On some drivers, an unsupported type/concurrency causes `prepareStatement()` to throw `SQLException`; in other cases, the driver may return a downgraded configuration and issue an `SQLWarning`. Check `ResultSet.getType()` and `getConcurrency()` on the **actual result**, not just the passed arguments.
 
-## 4. Kiểm tra khả năng hỗ trợ trước khi dùng
+## 4. Checking Support Before Use
 
-JDBC cung cấp `DatabaseMetaData` để hỏi khả năng của driver/database:
+JDBC provides `DatabaseMetaData` to query driver/database capabilities:
 
 ```java
 import java.sql.Connection;
@@ -160,23 +160,23 @@ static void printCapabilities(Connection connection) throws SQLException {
 }
 ```
 
-Kiểm tra kiểu và concurrency **cùng nhau**, vì driver có thể hỗ trợ `TYPE_SCROLL_INSENSITIVE` với `CONCUR_READ_ONLY` nhưng không hỗ trợ kết hợp với `CONCUR_UPDATABLE`.
+Check type and concurrency **together**, because a driver may support `TYPE_SCROLL_INSENSITIVE` with `CONCUR_READ_ONLY` but not with `CONCUR_UPDATABLE`.
 
-Các API liên quan khác:
+Other related APIs:
 
-| API | Dùng để kiểm tra |
+| API | Used to check |
 |---|---|
-| `DatabaseMetaData.supportsResultSetType(type)` | Driver/database cho biết có hỗ trợ kiểu cursor hay không |
-| `supportsResultSetConcurrency(type, concurrency)` | Khả năng kết hợp type và concurrency |
-| `supportsResultSetHoldability(holdability)` | Khả năng giữ cursor qua commit theo chế độ holdability |
-| `Connection.getHoldability()` | Giá trị holdability của connection |
-| `ResultSet.getHoldability()` | Giá trị thực tế của result set |
-| `ResultSet.getType()` / `getConcurrency()` | Loại và concurrency của result set đã tạo |
-| `Statement.getWarnings()` / `Connection.getWarnings()` | Có thể chứa cảnh báo điều chỉnh cấu hình hoặc điều kiện khác |
+| `DatabaseMetaData.supportsResultSetType(type)` | Whether the driver/database reports support for the cursor type |
+| `supportsResultSetConcurrency(type, concurrency)` | Support for combining type and concurrency |
+| `supportsResultSetHoldability(holdability)` | Support for keeping cursors across commits under a holdability mode |
+| `Connection.getHoldability()` | Holdability setting of the connection |
+| `ResultSet.getHoldability()` | Actual value of the result set |
+| `ResultSet.getType()` / `getConcurrency()` | Type and concurrency of the created result set |
+| `Statement.getWarnings()` / `Connection.getWarnings()` | May contain warnings about configuration adjustments or other conditions |
 
-Metadata là **bước sàng lọc**, không phải bảo đảm hiệu năng và đầy đủ mọi hành vi tại runtime. Một driver có thể báo hỗ trợ nhưng thực hiện bằng cách tải cả kết quả vào heap; driver khác có thể giảm cấp khi truy vấn không phù hợp. Sau kiểm tra metadata vẫn phải **tạo result set, xem loại thực tế và chạy bộ kiểm thử con trỏ**.
+Metadata is a **screening step**, not a guarantee of performance or every runtime behavior. One driver may report support while implementing it by loading the entire result into heap; another driver may downgrade when the query is unsuitable. After checking metadata, you must still **create the result set, check its actual type, and run cursor tests**.
 
-### Đọc cảnh báo để nhận diện giảm cấp
+### Reading Warnings to Detect Downgrades
 
 ```java
 import java.sql.SQLWarning;
@@ -198,40 +198,40 @@ static void reportWarnings(PreparedStatement statement)
 }
 ```
 
-Không phải driver nào cũng phát warning cho cùng trường hợp. **Không có warning không có nghĩa loại cursor được yêu cầu đã được thực hiện đầy đủ.** Mã sản xuất nên log có kiểm soát, không đưa tham số SQL nhạy cảm vào log.
+Not every driver emits a warning for the same case. **Absence of warnings does not mean the requested cursor type was fully honored.** Production code should log selectively and avoid logging sensitive SQL parameters.
 
-## 5. Chi phí bộ nhớ: cuộn thường cần giữ trạng thái nhiều hơn
+## 5. Memory Cost: Scrolling Often Requires Holding More State
 
-Con trỏ đọc tiến có thể bỏ qua một hàng sau khi xử lý, còn con trỏ cho phép quay lại cần có cách **truy cập lại** hàng cũ. Driver/database có thể hiện thực bằng nhiều chiến lược:
+A forward-reading cursor can discard a row once processed, whereas a cursor allowing backward movement needs a way to **re-access** earlier rows. Drivers/databases can implement this using several strategies:
 
-1. **Buffer phía client:** driver giữ các hàng và dữ liệu cột trong heap Java hoặc bộ đệm riêng. Quay lại nhanh nhưng bộ nhớ tăng theo số hàng/cột.
-2. **Cursor phía server:** DBMS giữ cursor, snapshot, vùng tạm hoặc trạng thái truy vấn; driver fetch các phần khi cần. Heap Java có thể thấp hơn, nhưng server, mạng và connection có chi phí khác.
-3. **Cơ chế hỗn hợp:** driver tải một phần, cache các hàng đã đi qua, giữ metadata và fetch theo khối; một số thao tác như `last()` có thể làm cache phình lên.
-4. **Materialization ở database:** query có `ORDER BY`, `DISTINCT` hoặc join lớn có thể phải sort/materialize trên server **ngay cả khi phía Java dùng `TYPE_FORWARD_ONLY`**.
+1. **Client-side buffering:** the driver keeps rows and column data in Java heap or its own buffers. Going backward is fast, but memory grows with row/column count.
+2. **Server-side cursors:** the DBMS maintains a cursor, snapshot, temporary space, or query state; the driver fetches portions as needed. Java heap may be lower, but server, network, and connection costs differ.
+3. **Hybrid mechanisms:** the driver fetches partially, caches traversed rows, maintains metadata, and fetches in blocks; operations like `last()` can cause the cache to swell.
+4. **Database materialization:** queries with `ORDER BY`, `DISTINCT`, or large joins may need to sort/materialize on the server **even when Java uses `TYPE_FORWARD_ONLY`**.
 
-Như vậy, **không thể suy từ tên `TYPE_SCROLL_INSENSITIVE` rằng toàn bộ dữ liệu chắc chắn nằm trong Java heap**, cũng không thể suy từ `TYPE_FORWARD_ONLY` rằng driver thực sự stream mà không buffer. Các khái niệm này là **hợp đồng thao tác JDBC**, không phải đặc tả thuật toán lưu bộ đệm của từng driver.
+Thus, **you cannot infer from the name `TYPE_SCROLL_INSENSITIVE` that all data definitely lives in Java heap**, nor can you infer from `TYPE_FORWARD_ONLY` that the driver truly streams without buffering. These concepts are **JDBC behavioral contracts**, not specifications of each driver's buffering algorithm.
 
-### Một ước lượng kích thước giúp đặt câu hỏi đúng
+### A Size Estimate to Frame the Right Questions
 
-Giả sử truy vấn trả **100.000 hàng**, mỗi hàng có khoảng **2 KiB dữ liệu nhị phân**. Riêng payload thô đã cỡ **195 MiB** (100.000 × 2.048 byte), chưa tính đối tượng Java, reference, mảng, giải mã chuỗi, bộ đệm driver và metadata. Nếu ứng dụng tự gom hàng vào `List` hoặc driver materialize toàn bộ, footprint có thể cao hơn đáng kể.
+Suppose a query returns **100,000 rows**, each having around **2 KiB of binary data**. The raw payload alone is about **195 MiB** (100,000 × 2,048 bytes), excluding Java objects, references, arrays, string decoding, driver buffers, and metadata. If the application itself collects rows into a `List` or the driver materializes everything, the footprint can be considerably higher.
 
-Đây là **ước lượng để nhìn thấy độ lớn**, không phải khẳng định một cấu hình JDBC cụ thể sẽ chiếm chính xác từng ấy heap. Chi phí thực tế còn phụ thuộc số cột, kiểu dữ liệu, dữ liệu nén, định dạng dây truyền và cách driver giữ hàng.
+This is an **order-of-magnitude estimate**, not a claim that a specific JDBC setup consumes that exact heap. Actual cost also depends on column count, data types, compression, wire format, and how the driver retains rows.
 
-| Quyết định | Nguy cơ chi phí |
+| Decision | Cost risk |
 |---|---|
-| `SELECT *` với các cột `BLOB`/`TEXT` lớn | Tăng byte truyền, bộ nhớ và thời gian materialize |
-| `TYPE_SCROLL_INSENSITIVE` rồi `last()` ngay lập tức | Có thể buộc tải toàn bộ hàng để biết cuối tập kết quả |
-| Gọi `absolute(-1)` hoặc `isLast()` lặp đi lặp lại | Có thể kích hoạt truy cập/cuộn và fetch không tối ưu |
-| `setFetchSize(100)` | Có thể giảm lượng fetch một lần nếu driver hỗ trợ; **không** giới hạn tổng số hàng |
-| Đọc `ResultSet` rồi thêm mọi hàng vào `ArrayList` | **Ứng dụng tự materialize** dù result set có stream |
-| Giữ cursor mở khi người dùng xem từng trang chậm | Giữ connection, tài nguyên server và có thể giữ transaction lâu |
-| Sử dụng `CONCUR_UPDATABLE` không cần thiết | Có thể tạo thêm chi phí metadata/khóa hoặc hạn chế query hỗ trợ |
+| `SELECT *` with large `BLOB`/`TEXT` columns | Increases bytes transferred, memory, and materialization time |
+| `TYPE_SCROLL_INSENSITIVE` followed immediately by `last()` | May force loading all rows to find the end of the result set |
+| Repeatedly calling `absolute(-1)` or `isLast()` | May trigger suboptimal scrolling and fetching |
+| `setFetchSize(100)` | May reduce per-trip fetch size if supported by the driver; **does not** limit total rows |
+| Reading `ResultSet` and adding every row to an `ArrayList` | **Application materializes everything itself** even if the result set streams |
+| Keeping a cursor open while a user slowly views pages | Holds connections, server resources, and potentially long transactions |
+| Unnecessarily using `CONCUR_UPDATABLE` | May incur extra metadata/locking overhead or restrict supported queries |
 
-**Hai chỗ có thể dùng nhiều bộ nhớ độc lập:** buffer do driver quản lý và bộ sưu tập do ứng dụng tự tạo. Khi đo, cần kiểm tra cả hai, không quy toàn bộ tăng heap cho con trỏ cuộn.
+**Two places can consume large amounts of memory independently:** driver-managed buffers and application-created collections. When measuring, check both rather than attributing all heap growth to scrollable cursors.
 
-## 6. `fetchSize` không đồng nghĩa bảo đảm stream
+## 6. `fetchSize` Does Not Guarantee Streaming
 
-`Statement.setFetchSize(int rows)` là **gợi ý** số hàng để driver lấy về một lần:
+`Statement.setFetchSize(int rows)` is a **hint** for how many rows the driver should fetch at a time:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -251,26 +251,26 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Trong ví dụ này, `process(long, String)` là hàm xử lý của ứng dụng; **không giữ lại toàn bộ các hàng** nếu mục tiêu là streaming.
+In this example, `process(long, String)` is the application's processing function; **do not retain all rows** if the goal is streaming.
 
-`ps.getFetchSize()` cho biết kích thước fetch đã được đặt/trả về theo API, **không chứng minh** driver đang lấy đúng 256 hàng mỗi chuyến mạng. Cách stream phụ thuộc driver:
+`ps.getFetchSize()` returns the configured/reported fetch size per the API, **not proof** that the driver is fetching exactly 256 rows per network round-trip. Streaming behavior depends on the driver:
 
-- **PostgreSQL JDBC (pgJDBC):** cursor-based fetching thường cần connection ở `autoCommit=false`, `TYPE_FORWARD_ONLY` và fetch size dương, cùng các điều kiện truy vấn/driver phù hợp. Với `autoCommit=true`, result set có thể được tải toàn bộ bất chấp fetch size. Giữ transaction trong lúc duyệt nhiều hàng làm tăng thời gian chiếm connection và có thể kéo dài snapshot.
-- **MySQL Connector/J:** có cơ chế cursor-based fetching qua các tùy chọn driver (chẳng hạn cấu hình `useCursorFetch`) và fetch size dương trong điều kiện phù hợp; còn các chế độ streaming khác có hành vi/hạn chế khác. Không lấy cấu hình từ PostgreSQL áp vào MySQL hoặc ngược lại.
-- **Driver khác:** một số không hỗ trợ fetch streaming trong mọi kiểu result set; một số dùng cursor phía server, số khác buffer toàn bộ.
+- **PostgreSQL JDBC (pgJDBC):** cursor-based fetching typically requires the connection to have `autoCommit=false`, `TYPE_FORWARD_ONLY`, and a positive fetch size, along with compatible query/driver conditions. With `autoCommit=true`, the entire result set may be fetched at once regardless of fetch size. Holding a transaction open while scanning many rows increases connection occupancy and may prolong snapshots.
+- **MySQL Connector/J:** has cursor-based fetching via driver options (such as `useCursorFetch`) and positive fetch size under matching conditions; other streaming modes have different behaviors/constraints. Do not apply PostgreSQL settings to MySQL or vice versa.
+- **Other drivers:** some do not support streaming fetch for all result set types; some use server-side cursors, while others buffer everything.
 
-Các chi tiết trên là **điểm cần xác minh với tài liệu và integration test cho phiên bản driver mục tiêu**, không phải hợp đồng chung của JDBC. Với `TYPE_SCROLL_INSENSITIVE`, ngay cả khi `setFetchSize(256)` được chấp nhận, driver vẫn có thể cần materialize cả tập kết quả để hỗ trợ `previous()`/`absolute()`.
+These details are **items to verify against documentation and integration tests for the target driver version**, not universal JDBC contracts. With `TYPE_SCROLL_INSENSITIVE`, even when `setFetchSize(256)` is accepted, the driver may still need to materialize the entire result set to support `previous()`/`absolute()`.
 
-**Chú ý transaction:** Không thay đổi `setAutoCommit()` giữa chừng khi đang dùng `ResultSet` mở để thử “bật streaming”; việc đổi trạng thái auto-commit có thể làm kết thúc transaction, đóng cursor hoặc thay đổi ngữ nghĩa truy vấn. Cấu hình trước khi thực thi SQL, và kết thúc đúng transaction sau khi đọc xong.
+**Transaction note:** Do not toggle `setAutoCommit()` mid-way while using an open `ResultSet` to try to "enable streaming"; changing auto-commit state can end transactions, close cursors, or alter query semantics. Configure it before executing SQL, and properly finish the transaction after reading.
 
-## 7. Holdability: cursor sống qua `commit()` hay không?
+## 7. Holdability: Does the Cursor Survive `commit()`?
 
-Ngoài type và concurrency, JDBC có thuộc tính **holdability**:
+Beyond type and concurrency, JDBC has the **holdability** attribute:
 
-- `ResultSet.CLOSE_CURSORS_AT_COMMIT`: cursor được đóng khi transaction commit theo hợp đồng này.
-- `ResultSet.HOLD_CURSORS_OVER_COMMIT`: cursor được giữ qua commit nếu driver/database hỗ trợ.
+- `ResultSet.CLOSE_CURSORS_AT_COMMIT`: cursors are closed when the transaction commits under this contract.
+- `ResultSet.HOLD_CURSORS_OVER_COMMIT`: cursors are kept across commits if supported by the driver/database.
 
-Có thể yêu cầu holdability bằng overload của `prepareStatement()`:
+You can request holdability using an overload of `prepareStatement()`:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -291,20 +291,20 @@ try (Connection connection = dataSource.getConnection()) {
          ResultSet rs = ps.executeQuery()) {
 
         System.out.println("Actual holdability: " + rs.getHoldability());
-        // Thực hiện truy vấn trong ranh giới transaction phù hợp.
+        // Run the query within appropriate transaction boundaries.
     }
 }
 ```
 
-Một số triển khai có thể không hỗ trợ kết hợp holdability/scroll type theo yêu cầu. `HOLD_CURSORS_OVER_COMMIT` không miễn phí: cursor giữ qua commit có thể cần lưu dữ liệu hoặc tài nguyên lâu hơn, và **không cam kết** xử lý được mọi thay đổi đồng thời. Không giữ result set mở qua một chuỗi HTTP request của người dùng chỉ vì holdability cho phép: connection pool, tài nguyên database, timeout và độ nhất quán có thể trở thành vấn đề lớn.
+Some implementations may not support the requested combination of holdability/scroll type. `HOLD_CURSORS_OVER_COMMIT` is not free: a cursor held across commits may need to retain data or resources longer, and **does not guarantee** handling all concurrent changes. Do not keep a result set open across a chain of user HTTP requests just because holdability permits it: connection pools, database resources, timeouts, and consistency can become major problems.
 
-Khi ứng dụng tự quản lý transaction, commit/rollback vẫn phải thuộc thành phần sở hữu `Connection`. Một DAO không nên commit chỉ để thử xem cursor còn đọc được hay không khi service đang dùng chung transaction cho nhiều thao tác.
+When the application manages transactions manually, commit/rollback still belongs to the component owning the `Connection`. A DAO should not commit just to test whether a cursor remains readable when a service shares the transaction across multiple operations.
 
-## 8. Ví dụ điều hướng an toàn trên result set cuộn
+## 8. Safe Navigation Example on a Scrollable Result Set
 
-Để minh họa vị trí con trỏ mà không phụ thuộc vào việc ID liên tục, dùng một bảng được sắp xếp rõ ràng.
+To illustrate cursor positions without relying on contiguous IDs, use an explicitly ordered table.
 
-### Schema và dữ liệu mẫu
+### Schema and Sample Data
 
 ```sql
 CREATE TABLE audit_events (
@@ -314,16 +314,16 @@ CREATE TABLE audit_events (
 );
 
 INSERT INTO audit_events (id, category, description) VALUES
-    (10, 'LOGIN', 'Đăng nhập'),
-    (20, 'ORDER', 'Tạo đơn hàng'),
-    (40, 'PAYMENT', 'Thanh toán'),
-    (70, 'ORDER', 'Hủy đơn hàng'),
-    (90, 'LOGIN', 'Đăng xuất');
+    (10, 'LOGIN', 'User login'),
+    (20, 'ORDER', 'Create order'),
+    (40, 'PAYMENT', 'Payment'),
+    (70, 'ORDER', 'Cancel order'),
+    (90, 'LOGIN', 'User logout');
 ```
 
-Các câu SQL này chỉ dùng các kiểu/biểu thức phổ biến; môi trường triển khai có thể cần điều chỉnh kiểu chuỗi hoặc chính sách mã hóa Unicode.
+These SQL statements use standard types/expressions; deployment environments may need adjustments for string types or Unicode encoding policies.
 
-### Di chuyển và đọc
+### Navigating and Reading
 
 ```java
 String sql = """
@@ -372,17 +372,17 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Thêm import `java.sql.SQLFeatureNotSupportedException` cho đoạn ví dụ.
+Add `import java.sql.SQLFeatureNotSupportedException;` for this example snippet.
 
-**Vì sao có `ORDER BY id`?** Thứ tự hàng của một câu `SELECT` **không có `ORDER BY` không được bảo đảm**. Dùng `absolute(3)` trên một truy vấn thiếu thứ tự rõ ràng sẽ khiến cùng code trả hàng khác nhau giữa các lần chạy hoặc các DBMS. Ngay cả khi có `ORDER BY category`, các hàng trùng `category` chưa có thứ tự ổn định; thêm `id` làm tie-breaker.
+**Why include `ORDER BY id`?** Row order of a `SELECT` **without `ORDER BY` is not guaranteed**. Calling `absolute(3)` on a query lacking explicit ordering causes the same code to return different rows across runs or DBMSs. Even with `ORDER BY category`, rows sharing the same `category` do not have a stable order; add `id` as a tie-breaker.
 
-Khi kết quả rỗng, các phương thức như `first()`, `last()` và `absolute(1)` có thể trả `false`; không gọi `getLong()` nếu chưa có hàng hợp lệ. Sau `beforeFirst()` hoặc `afterLast()`, cũng không đọc cột khi con trỏ chưa nằm trên một hàng.
+When the result is empty, methods like `first()`, `last()`, and `absolute(1)` may return `false`; do not call `getLong()` unless positioned on a valid row. After `beforeFirst()` or `afterLast()`, do not read columns either because the cursor is not on a row.
 
-## 9. Cách viết mã có fallback thay vì phụ thuộc tuyệt đối vào cursor cuộn
+## 9. Writing Fallback Code Instead of Relying Strictly on Scrollable Cursors
 
-Một thư viện DAO dùng trên nhiều DBMS nên biết chính xác **khả năng nào là bắt buộc** và có chiến lược thay thế khi con trỏ cuộn không được hỗ trợ.
+A DAO library used across multiple DBMSs should know exactly **which capabilities are mandatory** and have an alternative strategy when scrollable cursors are unsupported.
 
-Ví dụ cùng câu `SELECT`, nhưng **chỉ cuộn nếu metadata cho phép và type thực tế đúng**, nếu không xử lý tuần tự:
+Example of the same `SELECT`, **scrolling only if metadata permits and the actual type matches**, otherwise processing sequentially:
 
 ```java
 import java.sql.Connection;
@@ -443,17 +443,17 @@ static void inspectEvents(DataSource dataSource) throws SQLException {
 }
 ```
 
-Bản này có **graceful degradation khi driver trả kiểu khác với kiểu đã yêu cầu**. Tuy nhiên, nếu `prepareStatement(...)` **ném lỗi ngay khi yêu cầu scroll**, nó chưa tự retry; đó là chủ ý để **không nuốt mọi lỗi SQL**. Với một API thư viện thực tế, có thể bắt **riêng** `SQLFeatureNotSupportedException` hoặc mã lỗi đã được driver xác nhận là “unsupported feature”, đóng statement/connection liên quan rồi chuẩn bị lại câu SQL với `TYPE_FORWARD_ONLY`. Không catch mọi `SQLException` để fallback vì một lỗi mạng, quyền truy cập hoặc cú pháp SQL không phải thiếu tính năng cuộn.
+This version provides **graceful degradation when the driver returns a type different from the requested one**. However, if `prepareStatement(...)` **throws immediately when requesting scroll**, it does not automatically retry; that is intentional to **avoid swallowing all SQL errors**. In a real library API, you can catch **specifically** `SQLFeatureNotSupportedException` or driver-verified "unsupported feature" error codes, close the associated statement/connection, and re-prepare the SQL with `TYPE_FORWARD_ONLY`. Do not catch every `SQLException` to fall back, because network errors, permissions, or SQL syntax errors are not missing scroll support.
 
-Nếu chức năng nghiệp vụ thật sự cần “đến bản ghi thứ 500” chứ không chỉ chạy một vòng `next()`, fallback forward-only có thể dùng **SQL paging** để lấy trang chứa bản ghi đó, không cần tải toàn bộ kết quả vào Java.
+If the business requirement genuinely needs "go to record 500" rather than simply running a `next()` loop, the forward-only fallback can use **SQL paging** to retrieve the page containing that record without loading the entire result into Java.
 
-## 10. Thay cuộn bằng keyset pagination khi dữ liệu lớn
+## 10. Replacing Scrolling with Keyset Pagination for Large Datasets
 
-Nhu cầu “đến trang kế tiếp” khác với nhu cầu “giữ cả tập kết quả và có thể nhảy mọi vị trí”. Khi truy vấn kết quả lớn, phân trang ở SQL thường phù hợp hơn.
+The need to "go to the next page" differs from the need to "hold the entire result set and jump anywhere." When querying large results, SQL-side pagination is usually better suited.
 
-### 10.1. Lấy trang sau bằng khóa ổn định
+### 10.1. Fetching the Next Page with a Stable Key
 
-Ví dụ cú pháp `LIMIT` của **PostgreSQL/MySQL**:
+**PostgreSQL/MySQL** `LIMIT` syntax example:
 
 ```sql
 SELECT id, category, description
@@ -463,9 +463,9 @@ ORDER BY id
 LIMIT ?;
 ```
 
-Lưu `lastSeenId` là ID cuối của trang trước; ở lần kế tiếp bind cùng ID vào dấu `?` đầu và page size vào dấu `?` thứ hai. Không giữ `ResultSet` hay connection mở giữa các request; mỗi trang là một truy vấn ngắn.
+Save `lastSeenId` as the last ID of the previous page; next time, bind that ID to the first `?` and page size to the second `?`. Do not hold a `ResultSet` or connection open between requests; each page is a short query.
 
-Mẫu Java:
+Java pattern:
 
 ```java
 record AuditEvent(long id, String category, String description) {}
@@ -511,25 +511,25 @@ static List<AuditEvent> nextPage(
 }
 ```
 
-Import thêm `java.util.ArrayList`, `java.util.List` và các lớp `java.sql`/`javax.sql.DataSource` như đã dùng trong ví dụ.
+Also import `java.util.ArrayList`, `java.util.List`, and the `java.sql`/`javax.sql.DataSource` types used in the example.
 
-**Tính đúng đắn:** `id` phải có thứ tự ổn định và duy nhất; phân trang theo `category` cần một tie-breaker như `(category, id)`, với điều kiện keyset tương ứng. Khi dữ liệu có chèn/xóa/cập nhật trong lúc duyệt nhiều trang, các trang có thể phản ánh các thời điểm khác nhau. Muốn xuất một snapshot nhất quán, phải xác định isolation, snapshot hoặc watermark theo DBMS và yêu cầu nghiệp vụ. Không mặc định keyset pagination là một phép “đọc đúng một snapshot” khi mỗi trang dùng transaction mới.
+**Correctness:** `id` must have a stable, unique order; paginating by `category` requires a tie-breaker such as `(category, id)` with matching keyset conditions. When data is inserted/deleted/updated while paginating across pages, pages may reflect different points in time. To export a consistent snapshot, establish isolation, snapshot, or watermark rules per your DBMS and business requirements. Do not assume keyset pagination inherently "reads a single snapshot" when each page uses a new transaction.
 
-### 10.2. Giới hạn của `OFFSET` và keyset
+### 10.2. Limits of `OFFSET` and Keyset
 
-`LIMIT ? OFFSET ?` dễ dùng để “nhảy đến trang 50”, nhưng offset lớn có thể buộc database xử lý/bỏ qua nhiều hàng trước đó và trở nên kém hiệu quả. Keyset thường hiệu quả cho “trang kế tiếp” khi cột sắp xếp có chỉ mục và dữ liệu lớn. Ngược lại, keyset **không tự đáp ứng việc nhảy tới số trang tùy ý** nếu không có mốc khóa hoặc cấu trúc hỗ trợ.
+`LIMIT ? OFFSET ?` is convenient for "jumping to page 50," but large offsets can force the database to scan/skip many preceding rows and become inefficient. Keyset is usually efficient for "next page" when the sort column is indexed and data is large. Conversely, keyset **does not inherently support jumping to arbitrary page numbers** without key checkpoints or supporting structures.
 
-Đừng nhầm:
+Do not confuse:
 
-- `rs.absolute(n)`: di chuyển trong kết quả đã lấy/mở.
-- `LIMIT/OFFSET`: yêu cầu database chỉ trả một phần tập kết quả theo thứ tự xác định.
-- **Keyset**: truy vấn trang tiếp theo theo khóa cuối đã thấy.
+- `rs.absolute(n)`: moving inside an already fetched/open result.
+- `LIMIT/OFFSET`: asking the database to return only a slice of the result set in a specified order.
+- **Keyset**: querying the next page using the last seen key.
 
-Việc chọn cách nào phụ thuộc trải nghiệm sản phẩm, lượng dữ liệu, yêu cầu snapshot, khả năng nhảy trang ngẫu nhiên và chỉ mục trên database.
+Choosing among them depends on product UX, data volume, snapshot requirements, arbitrary page-jumping needs, and database indexes.
 
-## 11. Không dùng `last()` để đếm hàng khổng lồ
+## 11. Do Not Use `last()` to Count Huge Row Sets
 
-Một mẹo thường thấy với con trỏ cuộn:
+A common trick with scrollable cursors:
 
 ```java
 rs.last();
@@ -537,13 +537,13 @@ int totalRows = rs.getRow();
 rs.beforeFirst();
 ```
 
-Cách này có thể dùng cho kết quả nhỏ nếu cursor thực sự cuộn, nhưng **không phù hợp làm chiến lược mặc định để đếm hàng triệu bản ghi**:
+This can work for small results if the cursor truly scrolls, but it is **unsuitable as a default strategy to count millions of records**:
 
-- `last()` có thể buộc driver đọc/materialize toàn bộ kết quả hoặc yêu cầu nhiều tương tác với server.
-- `getRow()` dùng `int` để biểu thị vị trí; về mặt API nó không phải một cơ chế tổng hợp `COUNT(*)` độc lập, và dữ liệu quá lớn có thể vượt giới hạn có ý nghĩa.
-- Sau `beforeFirst()`, bạn tiếp tục duyệt các hàng đã đọc để xử lý; có thể vừa mất chi phí tải toàn bộ vừa giữ kết quả lâu.
+- `last()` may force the driver to read/materialize the entire result or perform many round-trips with the server.
+- `getRow()` uses `int` to represent position; in the API it is not an independent `COUNT(*)` aggregation mechanism, and huge datasets can exceed meaningful bounds.
+- After `beforeFirst()`, you iterate over the already read rows to process them; you may both pay the full-load cost and hold results for a long time.
 
-Nếu giao diện cần đếm số hàng theo filter, cân nhắc truy vấn `SELECT COUNT(*) ...` riêng:
+If the UI needs the number of rows matching a filter, consider a separate `SELECT COUNT(*) ...` query:
 
 ```sql
 SELECT COUNT(*)
@@ -551,37 +551,37 @@ FROM audit_events
 WHERE category = ?;
 ```
 
-Nhưng đếm ở database cũng có chi phí với filter phức tạp, có thể phản ánh snapshot khác với trang dữ liệu nếu không cùng isolation/transaction, và không nhất thiết cần thiết cho UI. Nhiều giao diện chỉ cần nút “Xem thêm” thay vì tổng số trang chính xác.
+However, database counting also has cost with complex filters, may reflect a different snapshot from the data page if not in the same isolation/transaction, and is not always necessary for the UI. Many interfaces only need a "Load more" button instead of an exact total page count.
 
-## 12. Thiết kế thí nghiệm đo heap và chi phí thực tế
+## 12. Designing an Experiment to Measure Heap and Actual Cost
 
-Đừng đưa ra kết luận từ một dòng cấu hình như `TYPE_SCROLL_INSENSITIVE` hay `setFetchSize(100)`. **Phải đo và so sánh trên cùng dữ liệu, cùng driver, cùng DBMS và cùng môi trường**.
+Do not draw conclusions from a single configuration line such as `TYPE_SCROLL_INSENSITIVE` or `setFetchSize(100)`. **Measure and compare on the same data, same driver, same DBMS, and same environment.**
 
-### 12.1. Bộ kịch bản đề xuất
+### 12.1. Proposed Scenario Suite
 
-Tạo dữ liệu thử có cỡ hàng giống dữ liệu production (ví dụ 10.000, 100.000 và 1.000.000 hàng). Chọn các truy vấn chứa cột nhỏ và cột lớn:
+Generate test data matching production scale (e.g., 10,000, 100,000, and 1,000,000 rows). Choose queries containing both small and large columns:
 
-| Kịch bản | Cách đọc | Mục tiêu |
+| Scenario | Reading approach | Goal |
 |---|---|---|
-| A — `TYPE_FORWARD_ONLY`, fetch size mặc định | `while (rs.next())`, không lưu toàn bộ hàng | Baseline của driver |
-| B — `TYPE_FORWARD_ONLY`, fetch size dương và cấu hình streaming đúng driver | Duyệt một lượt | Đo tác động của fetch size/cursor server |
-| C — `TYPE_SCROLL_INSENSITIVE`, duyệt một lượt | `while (rs.next())` | Đo chi phí chỉ vì khả năng cuộn |
-| D — `TYPE_SCROLL_INSENSITIVE`, nhảy đến cuối rồi quay về | `last()`, `beforeFirst()`, duyệt | Đo chi phí điều hướng/khả năng materialize |
-| E — SQL keyset, trang cố định | Mỗi trang truy vấn riêng, đóng tài nguyên | Đánh giá phương án không giữ cursor lâu |
-| F — `TYPE_SCROLL_SENSITIVE` (nếu hỗ trợ) | Cuộn và thử thay đổi đồng thời | Đo độ nhạy/độ khả chuyển, không giả định tính năng luôn có |
+| A — `TYPE_FORWARD_ONLY`, default fetch size | `while (rs.next())`, without storing all rows | Driver baseline |
+| B — `TYPE_FORWARD_ONLY`, positive fetch size and proper driver streaming config | Single-pass scan | Measure impact of fetch size/server cursor |
+| C — `TYPE_SCROLL_INSENSITIVE`, single-pass scan | `while (rs.next())` | Measure cost of scrollability alone |
+| D — `TYPE_SCROLL_INSENSITIVE`, jump to end then return | `last()`, `beforeFirst()`, scan | Measure navigation/materialization cost |
+| E — SQL keyset, fixed page size | Separate query per page, close resources | Evaluate approach without long-lived cursors |
+| F — `TYPE_SCROLL_SENSITIVE` (if supported) | Scroll and test concurrent changes | Measure sensitivity/portability; do not assume always available |
 
-**Đảm bảo so sánh công bằng:** các kịch bản A/B/C cùng truy vấn và cùng xử lý số hàng; D có một thao tác bổ sung và phải được báo là phép đo **một trải nghiệm khác** (nhảy cuối rồi duyệt). Không kết luận kiểu cursor “chậm hơn X%” nếu đã thay đổi đồng thời SQL, chỉ mục, số cột hoặc tập dữ liệu.
+**Ensure fair comparisons:** scenarios A/B/C run the same query and process the same rows; D performs an extra operation and must be reported as measuring **a different workflow** (jump to end then scan). Do not claim a cursor type is "X% slower" if you changed SQL, indexes, column counts, or dataset at the same time.
 
-### 12.2. Những chỉ số cần lấy
+### 12.2. Metrics to Collect
 
-- **Thời gian:** lúc bắt đầu `executeQuery()`, thời điểm đọc hàng đầu, thời điểm đọc hàng cuối, thời gian `close()`, và tổng thời gian use case.
-- **Bộ nhớ Java:** peak heap/RSS, object allocations và GC pause; với `TYPE_SCROLL_INSENSITIVE`, xem bộ nhớ tăng ở `executeQuery()` hay tăng dần trong vòng `next()`.
-- **Tài nguyên database:** session/cursor mở, bộ nhớ cấp cho query, temporary files, sort, transaction age, snapshot và lock duration nếu có.
-- **Mạng:** số byte truyền, số chuyến round-trip hoặc thời gian chờ mạng, khả năng fetch theo khối.
-- **Connection pool:** thời gian giữ connection và số request phải chờ connection.
-- **Tính đúng đắn:** số hàng và thứ tự trả về, hành vi `previous()/absolute()`, khả năng thấy thay đổi đồng thời.
+- **Timing:** start of `executeQuery()`, time to read first row, time to read last row, `close()` time, and total use-case duration.
+- **Java memory:** peak heap/RSS, object allocations, and GC pauses; with `TYPE_SCROLL_INSENSITIVE`, observe whether memory rises during `executeQuery()` or gradually in the `next()` loop.
+- **Database resources:** open sessions/cursors, query memory grants, temporary files, sorts, transaction age, snapshots, and lock duration if any.
+- **Network:** bytes transferred, round-trips or network wait time, batch-fetching behavior.
+- **Connection pool:** connection hold time and requests waiting for connections.
+- **Correctness:** row count and ordering returned, `previous()/absolute()` behavior, concurrent change visibility.
 
-### 12.3. Khung đo thời gian, không tự gom dữ liệu
+### 12.3. Timing Harness Without Accumulating Data
 
 ```java
 import java.sql.Connection;
@@ -621,7 +621,7 @@ static ScanStats scan(
             );
 
             while (rs.next()) {
-                // Đọc dữ liệu đủ để mô phỏng workload thực tế.
+                // Read data sufficiently to simulate a realistic workload.
                 rs.getLong("id");
                 rs.getString("category");
                 rs.getString("description");
@@ -634,7 +634,7 @@ static ScanStats scan(
 }
 ```
 
-Ví dụ so sánh:
+Comparison example:
 
 ```java
 ScanStats forward = scan(
@@ -648,75 +648,75 @@ System.out.println("Forward: " + forward);
 System.out.println("Scroll: " + scroll);
 ```
 
-**Giới hạn của khung trên:**
+**Limitations of this harness:**
 
-1. `System.nanoTime()` chỉ đo thời gian, **không đo heap hoặc peak memory**. Dùng Java Flight Recorder (JFR), profiler hoặc metric JVM/server phù hợp để đo cấp phát/GC và RSS.
-2. Chỉ chạy một lượt không đủ để kết luận: cần warm-up, nhiều lần đo, kiểm soát cache, GC, JIT và thứ tự chạy.
-3. `ps.setFetchSize(256)` **không bảo đảm** streaming thực tế; phải kiểm tra tài liệu và cấu hình driver.
-4. Nếu driver không hỗ trợ kiểu cuộn, test cần ghi nhận unsupported/downgrade thay vì so sánh số đo như thể hai kiểu đã được thực thi.
-5. `getString()` có thể cấp phát String; nếu giữ lại các String trong một List, bạn đang đo cả bộ nhớ của **ứng dụng** chứ không chỉ buffer driver.
-6. Đo `last()/absolute()` trong một case riêng vì chúng có thể làm phát sinh fetch hoặc materialization mà vòng duyệt tuần tự không cần.
+1. `System.nanoTime()` measures only elapsed time, **not heap or peak memory**. Use Java Flight Recorder (JFR), a profiler, or appropriate JVM/server metrics to measure allocations/GC and RSS.
+2. A single run is insufficient to draw conclusions: use warm-up, multiple iterations, and control caching, GC, JIT, and run order.
+3. `ps.setFetchSize(256)` **does not guarantee** actual streaming; check driver documentation and settings.
+4. If the driver does not support the scrollable type, the test must record unsupported/downgraded rather than comparing measurements as if both types were executed.
+5. `getString()` can allocate Strings; if you retain those Strings in a List, you are measuring **application** memory as well, not just driver buffers.
+6. Measure `last()/absolute()` in a separate case because they may trigger fetching or materialization that sequential iteration does not require.
 
-## 13. Kiểm thử tính khả chuyển giữa driver/DBMS
+## 13. Portability Testing Across Drivers/DBMSs
 
-Tính khả chuyển không chỉ là SQL có chạy hay không. Cần kiểm thử các hợp đồng cursor cụ thể:
+Portability is not just whether SQL runs. You must test specific cursor contracts:
 
-| Tiêu chí | Bài test | Câu hỏi khi không đạt |
+| Criterion | Test | Question when failing |
 |---|---|---|
-| Tạo `TYPE_SCROLL_INSENSITIVE` | `supportsResultSetType` rồi `prepareStatement(...)` | Driver không hỗ trợ hay không hỗ trợ tổ hợp concurrency? |
-| Kiểu thực tế | `rs.getType()` và `rs.getConcurrency()` | Driver có giảm cấp dù API request hợp lệ không? |
-| Di chuyển | `first()`, `absolute(3)`, `previous()`, `last()`, `beforeFirst()` | Trả `boolean`, vị trí và dữ liệu đúng trên tập mẫu không? |
-| Kết quả rỗng | Thử `first()`, `last()`, `absolute(1)` | Code có đọc cột khi con trỏ không ở hàng hợp lệ không? |
-| `TYPE_SCROLL_SENSITIVE` | Mở cursor, transaction thứ hai `UPDATE` rồi commit | Thay đổi có hiện ra không và trong isolation nào? |
-| Fetch size | Duyệt dataset lớn ở nhiều giá trị `fetchSize` | Heap/latency/server cursor thay đổi thực tế không? |
-| Holdability | Kiểm tra metadata, tạo cursor theo chế độ và thực hiện commit | Cursor có đóng/giữ như hợp đồng không? |
-| Nhiều kết quả/statement | Mở thêm statement trên cùng connection | Driver có hạn chế việc đọc kết quả song song không? |
-| Hủy giữa chừng | Đóng result set hoặc client timeout | Connection có trả về pool, cursor server có giải phóng không? |
-| Khối lượng lớn | 100.000+ hàng, payload lớn | Có vượt heap, timeout hoặc chiếm tài nguyên DB quá lâu không? |
+| Creating `TYPE_SCROLL_INSENSITIVE` | `supportsResultSetType` then `prepareStatement(...)` | Does the driver not support it, or not support the concurrency combination? |
+| Actual type | `rs.getType()` and `rs.getConcurrency()` | Did the driver downgrade despite a valid API request? |
+| Movement | `first()`, `absolute(3)`, `previous()`, `last()`, `beforeFirst()` | Are boolean return values, positions, and data accurate on sample data? |
+| Empty result | Test `first()`, `last()`, `absolute(1)` | Does the code attempt to read columns when not on a valid row? |
+| `TYPE_SCROLL_SENSITIVE` | Open cursor, second transaction `UPDATE` then commit | Does the change appear, and under which isolation level? |
+| Fetch size | Scan large dataset across various `fetchSize` values | Do heap, time-to-first-row, or server cursors actually change? |
+| Holdability | Check metadata, create cursor with mode, and commit | Does the cursor close/stay open per contract? |
+| Multiple results/statements | Open another statement on the same connection | Does the driver restrict concurrent result reading? |
+| Early cancellation | Close result set or client timeout | Is the connection returned to pool, and is the server cursor released? |
+| Large volume | 100,000+ rows, large payloads | Does it exceed heap, time out, or hold DB resources too long? |
 
-**Khi thử sensitive cursor:** thay đổi hàng từ một connection thứ hai và commit, sau đó trên result set đang mở đọc lại hàng liên quan. Ghi rõ isolation và cấu hình driver; không suy ra có bug nếu một thay đổi không được nhìn thấy vì DBMS/driver có thể không bảo đảm sensitivity đầy đủ hoặc transaction snapshot đang giữ dữ liệu cũ.
+**When testing sensitive cursors:** modify a row from a second connection and commit, then on the open result set re-read the affected row. Record the isolation level and driver settings; do not conclude there is a bug if a change is not visible, because the DBMS/driver may not guarantee full sensitivity or the transaction snapshot may retain older data.
 
-**Khi thử holdability:** không làm thí nghiệm `commit()` trên connection đang thuộc giao dịch service thực tế. Tạo connection riêng cho test; kiểm tra `Connection.getHoldability()`, `ResultSet.getHoldability()`, trạng thái cursor trước/sau commit và đóng tài nguyên đúng cách.
+**When testing holdability:** do not run `commit()` experiments on a connection belonging to an active service transaction. Create a dedicated test connection; inspect `Connection.getHoldability()`, `ResultSet.getHoldability()`, cursor state before/after commit, and close resources properly.
 
-## 14. Tránh các lỗi thiết kế thường gặp
+## 14. Avoiding Common Design Mistakes
 
-| Sai lầm | Hậu quả có thể gặp | Giải pháp |
+| Mistake | Possible consequence | Solution |
 |---|---|---|
-| “`TYPE_FORWARD_ONLY` chắc chắn không tốn RAM” | Driver vẫn có thể buffer toàn bộ hàng | Đo heap, xác nhận streaming behavior của driver |
-| “`TYPE_SCROLL_INSENSITIVE` chắc chắn buffer ở client” | Có thể thực hiện bằng cursor/cache phía server | Đo cả client và DBMS; không suy diễn từ tên kiểu |
-| Yêu cầu scroll type rồi dùng `absolute()` ngay | Có thể bị downgrade hoặc unsupported | Kiểm tra metadata, kiểu thực tế và xử lý fallback |
-| `SELECT *` rồi `last()` để biết tổng số hàng | Có thể tải rất nhiều dữ liệu vô ích | Chỉ lấy cột cần dùng, `COUNT(*)`/paging khi thật sự cần |
-| Tin rằng `TYPE_SCROLL_SENSITIVE` phản ánh mọi thay đổi realtime | Hiển thị dữ liệu không đồng nhất kỳ vọng | Xác minh sensitivity, isolation; query lại khi cần |
-| Lấy `fetchSize` làm giới hạn số hàng | Vẫn có thể trả triệu hàng | Dùng `LIMIT`/paging hoặc giới hạn nghiệp vụ |
-| Dùng `absolute(500000)` để tối ưu phân trang | Có thể đã tải/giữ tập kết quả khổng lồ | Chuyển sang SQL paging/keyset |
-| Giữ `ResultSet` sống giữa các HTTP request | Cạn pool, stale data, cursor timeout | Đóng mỗi request; lưu bookmark/keyset |
-| DAO đóng connection được service cho mượn | Transaction nhiều DAO bị hỏng | Service sở hữu connection, DAO chỉ đóng statement/result set |
-| Quên `ORDER BY` khi kiểm thử `absolute(n)` | Thứ tự dữ liệu thay đổi giữa lần chạy | Xác định thứ tự bằng khóa và tie-breaker |
-| Dùng `CONCUR_UPDATABLE` khi chỉ đọc | Tăng hạn chế query và chi phí không cần thiết | Dùng `CONCUR_READ_ONLY` |
-| Gọi `rs.getRow()` như “tổng hàng” ở bất kỳ vị trí nào | Sai ngữ nghĩa vị trí cursor | `getRow()` là hàng hiện tại; đếm bằng giải pháp phù hợp |
+| "`TYPE_FORWARD_ONLY` definitely uses no RAM" | Driver may still buffer all rows | Measure heap, verify driver streaming behavior |
+| "`TYPE_SCROLL_INSENSITIVE` definitely buffers on the client" | May be implemented with server-side cursors/caches | Measure both client and DBMS; do not infer from type name |
+| Requesting scroll type then calling `absolute()` immediately | May be downgraded or unsupported | Check metadata, actual type, and implement fallback |
+| `SELECT *` then `last()` to know total rows | Can transfer lots of useless data | Select only needed columns; use `COUNT(*)`/paging when genuinely needed |
+| Believing `TYPE_SCROLL_SENSITIVE` reflects all changes in real time | Data display inconsistent with expectations | Verify sensitivity, isolation; re-query when needed |
+| Treating `fetchSize` as a row limit | Can still return millions of rows | Use `LIMIT`/paging or business bounds |
+| Using `absolute(500000)` to optimize pagination | May have already loaded/held a massive result set | Switch to SQL paging/keyset |
+| Keeping a `ResultSet` alive across HTTP requests | Pool exhaustion, stale data, cursor timeout | Close per request; store bookmark/keyset |
+| DAO closing a connection borrowed from a service | Multi-DAO transaction breaks | Service owns connection; DAO closes only statement/result set |
+| Forgetting `ORDER BY` when testing `absolute(n)` | Data order changes across runs | Define order with key and tie-breaker |
+| Using `CONCUR_UPDATABLE` when only reading | Increases query restrictions and unnecessary overhead | Use `CONCUR_READ_ONLY` |
+| Calling `rs.getRow()` as "total rows" at any position | Incorrect cursor position semantics | `getRow()` is current row; count with an appropriate query |
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-1. **Kiểm tra năng lực driver:** in `DatabaseMetaData` cho ba kiểu `ResultSet` và hai concurrency; ghi lại tên/phiên bản JDBC driver và DBMS. Tạo cursor scroll-insensitive, xác minh `getType()`/`getConcurrency()` thực tế.
-2. **Thực hành vị trí:** tạo năm hàng `audit_events` như mục 8; dùng `absolute(3)`, `previous()`, `last()`, `absolute(-2)` và `beforeFirst()`. Giải thích vì sao `absolute(3)` trả `id = 40` thay vì `id = 3`.
-3. **Bẫy thứ tự:** bỏ `ORDER BY`, chạy lại test trên dữ liệu khác và giải thích vì sao ứng dụng không được dựa vào thứ tự nhìn thấy tình cờ.
-4. **Fallback:** điều chỉnh `inspectEvents()` để bắt riêng lỗi *feature unsupported* ở giai đoạn tạo statement và chạy forward-only, đồng thời vẫn ném lại các lỗi mạng/SQL khác.
-5. **So sánh bộ nhớ:** tạo dataset khoảng 100.000 hàng với description lớn. Đo `TYPE_FORWARD_ONLY` và `TYPE_SCROLL_INSENSITIVE` trong cùng điều kiện; dùng JFR hoặc profiler để quan sát peak heap và allocation.
-6. **Chi phí nhảy cuối:** trên scroll-insensitive, so sánh thời gian và bộ nhớ khi duyệt tuần tự với khi gọi `last()` trước rồi `beforeFirst()`. Thảo luận ảnh hưởng của materialization.
-7. **Kiểm tra `fetchSize`:** chạy với `0`, `100` và `1000` theo driver mục tiêu; ghi nhận liệu heap, độ trễ hàng đầu, băng thông và thời gian giữ connection có thay đổi không. Không mặc định `0` có cùng nghĩa thực thi ở mọi driver.
-8. **Holdability và commit:** kiểm tra `supportsResultSetHoldability()` rồi chạy test commit trên connection thử nghiệm; xác minh con trỏ còn đọc được hay đã đóng.
-9. **Sensitive cursor:** nếu driver hỗ trợ, mở `TYPE_SCROLL_SENSITIVE` và cập nhật một hàng từ connection khác. Đo khả năng nhìn thấy thay đổi với isolation được khai báo, không mặc định mọi thay đổi đều phải hiện.
-10. **Thiết kế phân trang:** thay thao tác `absolute(500000)` bằng truy vấn keyset `WHERE id > ? ORDER BY id LIMIT ?`; phân tích ưu/nhược khi cần nhảy ngẫu nhiên, bảo toàn thứ tự và dữ liệu đang thay đổi.
+1. **Inspect driver capabilities:** print `DatabaseMetaData` for all three `ResultSet` types and both concurrencies; record the JDBC driver and DBMS name/version. Create a scroll-insensitive cursor and verify actual `getType()`/`getConcurrency()`.
+2. **Practice positioning:** create five `audit_events` rows as in Section 8; call `absolute(3)`, `previous()`, `last()`, `absolute(-2)`, and `beforeFirst()`. Explain why `absolute(3)` returns `id = 40` instead of `id = 3`.
+3. **Ordering trap:** remove `ORDER BY`, re-run the test on different data, and explain why the application must not rely on an accidental observed order.
+4. **Fallback:** modify `inspectEvents()` to catch specifically *feature unsupported* errors at statement creation and fall back to forward-only, while rethrowing other network/SQL errors.
+5. **Memory comparison:** generate a dataset of around 100,000 rows with large descriptions. Measure `TYPE_FORWARD_ONLY` and `TYPE_SCROLL_INSENSITIVE` under identical conditions; use JFR or a profiler to observe peak heap and allocations.
+6. **Cost of jumping to the end:** on scroll-insensitive, compare time and memory between scanning sequentially vs. calling `last()` first and then `beforeFirst()`. Discuss the impact of materialization.
+7. **Check `fetchSize`:** run with `0`, `100`, and `1000` on your target driver; record whether heap, time-to-first-row, bandwidth, and connection hold time change. Do not assume `0` has the same execution meaning across drivers.
+8. **Holdability and commit:** check `supportsResultSetHoldability()` then run a commit test on a test connection; verify whether the cursor remains readable or closes.
+9. **Sensitive cursor:** if supported by the driver, open `TYPE_SCROLL_SENSITIVE` and update a row from another connection. Measure change visibility under the declared isolation level, without assuming all changes must appear.
+10. **Pagination design:** replace `absolute(500000)` with a keyset query `WHERE id > ? ORDER BY id LIMIT ?`; analyze trade-offs regarding random jumping, ordering guarantees, and mutating data.
 
-### Checklist quyết định trước khi chọn cursor cuộn
+### Decision Checklist Before Choosing a Scrollable Cursor
 
-- **Yêu cầu:** người dùng có thực sự phải quay lui/nhảy trong **cùng một tập kết quả đã mở**, hay chỉ cần trang tiếp theo?
-- **Dữ liệu:** số hàng tối đa và kích thước mỗi hàng đã được giới hạn/đo chưa?
-- **Driver:** có hỗ trợ chính xác type, concurrency và holdability yêu cầu không? `ResultSet.getType()` trả gì?
-- **Bộ nhớ:** đã đo peak heap, memory driver/database và sự thay đổi khi gọi `last()` chưa?
-- **Vòng đời:** cursor và connection đóng trong một request/use case hay bị giữ lâu qua mạng người dùng?
-- **Tính đúng đắn:** có `ORDER BY` đủ tie-breaker, xử lý kết quả rỗng và isolation phù hợp không?
-- **Fallback:** nếu scroll không khả dụng, có thể dùng forward-only, `LIMIT/OFFSET`, keyset hoặc truy vấn theo ID không?
-- **Kiểm thử:** có chạy integration test trên từng driver/DBMS thực mà sản phẩm hỗ trợ không?
+- **Requirement:** does the user genuinely need to go backward/jump within **the same open result set**, or only fetch the next page?
+- **Data:** have maximum row counts and per-row sizes been bounded/measured?
+- **Driver:** does it accurately support the requested type, concurrency, and holdability? What does `ResultSet.getType()` return?
+- **Memory:** have peak heap, driver/database memory, and the effect of calling `last()` been measured?
+- **Lifecycle:** do the cursor and connection close within one request/use case, or stay open long across user interactions?
+- **Correctness:** is there an `ORDER BY` with sufficient tie-breakers, empty-result handling, and appropriate isolation?
+- **Fallback:** if scrolling is unavailable, can forward-only, `LIMIT/OFFSET`, keyset, or ID-based queries be used?
+- **Testing:** have integration tests run on every real driver/DBMS the product supports?
 
-**Tiêu chí hoàn thành:** người học phân biệt đúng các loại `ResultSet` và API di chuyển con trỏ; biết chi phí bộ nhớ có thể nằm ở client lẫn database; kiểm tra hỗ trợ thực tế qua `DatabaseMetaData`, `getType()`, `getConcurrency()` và holdability; không nhầm `fetchSize` với giới hạn dữ liệu; và thiết kế được phép đo, test tính khả chuyển cùng phương án thay thế bằng truy vấn phân trang khi xử lý tập kết quả lớn.
+**Completion criteria:** learners accurately distinguish `ResultSet` types and cursor movement APIs; recognize that memory cost can reside on both client and database; verify actual support via `DatabaseMetaData`, `getType()`, `getConcurrency()`, and holdability; do not confuse `fetchSize` with row limits; and design measurements, portability tests, and paginated-query alternatives when processing large result sets.

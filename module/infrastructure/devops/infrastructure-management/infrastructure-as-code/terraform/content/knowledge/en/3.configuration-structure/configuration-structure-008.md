@@ -1,59 +1,59 @@
-# Xây dựng .gitignore phù hợp và tránh đưa thông tin nhạy cảm vào kho mã
+# Building an Appropriate .gitignore and Avoiding Sensitive Information in the Code Repository
 
-Terraform biến hạ tầng thành mã nguồn có thể review, quản lý phiên bản và triển khai lặp lại. Vì vậy, kho Git của một dự án Terraform cần giữ những tệp cấu hình và thông tin cần thiết để cộng tác, đồng thời loại khỏi lịch sử chia sẻ các dữ liệu sinh ra trong quá trình chạy và các giá trị bí mật. Một tệp .gitignore được thiết kế đúng giúp giảm nguy cơ commit nhầm state, kế hoạch triển khai, biến môi trường hoặc thông tin xác thực.
+Terraform turns infrastructure into source code that can be reviewed, versioned, and deployed repeatably. Therefore, the Git repository for a Terraform project needs to keep configuration files and information required for collaboration, while excluding runtime-generated data and secret values from shared history. A well-designed `.gitignore` reduces the risk of accidentally committing state, deployment plans, environment variables, or credentials.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học làm việc với provider, resource, module, quy trình plan/apply, state, backend, khóa và CI/CD. Những thành phần này tạo ra nhiều loại tệp có mức độ nhạy cảm khác nhau. Bài thuộc chương **Cấu trúc cấu hình**, tập trung vào cách nhận diện tệp cần quản lý trong Git, xây dựng quy tắc bỏ qua phù hợp và xử lý an toàn khi bí mật đã bị đưa vào kho mã.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners work with providers, resources, modules, the plan/apply workflow, state, backends, locks, and CI/CD. These components generate many file types with varying levels of sensitivity. This lesson, part of the **Configuration Structure** chapter, focuses on identifying files to manage in Git, building suitable ignore rules, and responding safely when secrets have already been committed to the repository.
 
-## 1. Phân biệt tệp cần commit và tệp cần bỏ qua
+## 1. Distinguishing files to commit and files to ignore
 
-Không phải tệp nào xuất hiện trong thư mục Terraform cũng nên được chia sẻ qua Git. Hãy phân loại theo mục đích và nội dung của tệp trước khi viết quy tắc.
+Not every file appearing in a Terraform directory should be shared via Git. Classify files by purpose and content before writing rules.
 
-| Nhóm tệp | Ví dụ | Cách xử lý thông thường | Lý do |
+| File group | Examples | Typical handling | Reason |
 |---|---|---|---|
-| Cấu hình Terraform | `*.tf`, `*.tf.json` | Commit | Là mã nguồn mô tả hạ tầng và cần được review |
-| Module và tài liệu | Thư mục module, README.md | Commit | Giúp tái sử dụng và giải thích cấu hình |
-| Tệp khóa provider | `.terraform.lock.hcl` | Commit | Ghi nhận phiên bản và checksum provider để các môi trường cài dependency nhất quán |
-| Thư mục làm việc Terraform | `.terraform/` | Bỏ qua | Chứa dữ liệu làm việc và dependency đã tải về |
-| State cục bộ và bản sao | `*.tfstate`, `*.tfstate.*` | Bỏ qua | Có thể chứa thuộc tính tài nguyên, dữ liệu nhạy cảm và metadata hạ tầng |
-| Tệp kế hoạch | `*.tfplan`, `*.plan` | Bỏ qua | Có thể chứa giá trị đầu vào và dữ liệu nhạy cảm được dùng trong kế hoạch |
-| Tệp biến theo môi trường | `*.tfvars`, `*.tfvars.json` | Thường bỏ qua | Thường chứa cấu hình riêng môi trường, đôi khi có mật khẩu hoặc token |
-| Tệp biến mẫu | `*.tfvars.example` | Có thể commit | Minh họa cấu trúc và tên biến bằng giá trị giả |
-| Log sự cố | `crash.log`, `crash.*.log` | Bỏ qua | Có thể chứa đường dẫn, dữ liệu cấu hình hoặc thông tin chẩn đoán nội bộ |
-| Tệp override cục bộ | `override.tf`, `*_override.tf` | Thường bỏ qua | Có thể làm thay đổi cấu hình hiệu lực chỉ trên máy của một người |
-| Thông tin xác thực | `.env`, private key, credential file | Bỏ qua và lưu ngoài kho mã | Cho phép truy cập tài khoản hoặc tài nguyên |
+| Terraform configuration | `*.tf`, `*.tf.json` | Commit | Source code describing infrastructure that must be reviewed |
+| Modules and documentation | Module directories, README.md | Commit | Enables reuse and explains configurations |
+| Provider lock file | `.terraform.lock.hcl` | Commit | Records provider versions and checksums so environments install dependencies consistently |
+| Terraform working directory | `.terraform/` | Ignore | Contains working data and downloaded dependencies |
+| Local state and backups | `*.tfstate`, `*.tfstate.*` | Ignore | May contain resource attributes, sensitive data, and infrastructure metadata |
+| Plan files | `*.tfplan`, `*.plan` | Ignore | May contain input values and sensitive data used in the plan |
+| Environment variable files | `*.tfvars`, `*.tfvars.json` | Usually ignore | Often contain environment-specific configs, sometimes passwords or tokens |
+| Sample variable files | `*.tfvars.example` | Can commit | Illustrates variable structure and names using dummy values |
+| Crash logs | `crash.log`, `crash.*.log` | Ignore | May contain paths, configuration data, or internal diagnostics |
+| Local override files | `override.tf`, `*_override.tf` | Usually ignore | Can alter effective configuration only on one person's machine |
+| Credentials | `.env`, private keys, credential files | Ignore and store outside repo | Grants access to accounts or resources |
 
-Một quy tắc quan trọng: **`.terraform.lock.hcl` nên được commit**. Tệp này không phải state và không phải nơi lưu mật khẩu. Nó ghi lại lựa chọn provider cùng checksum để Terraform có thể cài đúng dependency đã được nhóm xác nhận. Bỏ qua tệp khóa làm giảm tính nhất quán giữa máy cá nhân và CI.
+An important rule: **`.terraform.lock.hcl` should be committed**. This file is neither state nor a place to store passwords. It records provider choices and checksums so Terraform can install the exact dependencies validated by the team. Ignoring the lock file reduces consistency between developer machines and CI.
 
-State cần được bảo vệ ngay cả khi một số giá trị đã được khai báo là `sensitive` trong Terraform. Thuộc tính `sensitive` chủ yếu kiểm soát cách giá trị được hiển thị trong đầu ra; nó không biến dữ liệu lưu trong state hoặc tệp kế hoạch thành dữ liệu vô hại.
+State must be protected even when some values are declared `sensitive` in Terraform. The `sensitive` attribute primarily controls how values appear in output; it does not render data stored in state or plan files harmless.
 
-## 2. Cách Git áp dụng .gitignore
+## 2. How Git applies .gitignore
 
-`.gitignore` là tệp văn bản đặt trong kho Git, chứa các mẫu tên tệp và thư mục mà Git nên bỏ qua khi tìm các tệp chưa được theo dõi. Git đọc quy tắc từ thư mục hiện tại và các thư mục cha; quy tắc trong thư mục con có thể áp dụng riêng cho phần cây thư mục đó.
+`.gitignore` is a text file placed in a Git repository containing filename and directory patterns that Git should ignore when scanning untracked files. Git reads rules from the current directory and parent directories; rules in subdirectories can apply specifically to that subtree.
 
-Một số cú pháp thường dùng:
+Common syntax patterns:
 
-| Mẫu | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| `.terraform/` | Bỏ qua thư mục có tên `.terraform` ở bất kỳ cấp nào trong phạm vi tệp quy tắc |
-| `*.tfstate` | Bỏ qua tên tệp kết thúc bằng `.tfstate` |
-| `*.tfstate.*` | Bỏ qua bản sao hoặc tệp phụ có hậu tố sau `.tfstate.`, ví dụ `terraform.tfstate.backup` |
-| `/terraform.tfvars` | Chỉ áp dụng cho tệp `terraform.tfvars` ở cùng cấp với .gitignore |
-| `logs/` | Bỏ qua thư mục `logs` |
-| `!example.tfvars` | Ngoại lệ: không bỏ qua tệp khớp với mẫu trước đó, nếu các thư mục cha của nó vẫn có thể được Git duyệt |
+| `.terraform/` | Ignores directories named `.terraform` at any depth within the rule file's scope |
+| `*.tfstate` | Ignores filenames ending in `.tfstate` |
+| `*.tfstate.*` | Ignores backups or auxiliary files with a suffix after `.tfstate.`, such as `terraform.tfstate.backup` |
+| `/terraform.tfvars` | Applies only to the `terraform.tfvars` file at the same level as .gitignore |
+| `logs/` | Ignores the `logs` directory |
+| `!example.tfvars` | Negation: does not ignore files matching an earlier pattern, provided Git can still traverse its parent directories |
 
-Dấu `!` dùng để mở lại một đường dẫn đã bị bỏ qua. Nếu một thư mục cha đã bị bỏ qua hoàn toàn, chỉ thêm ngoại lệ cho tệp con thường chưa đủ; cần mở lại cả thư mục cha theo đúng thứ tự quy tắc. Khi dùng ngoại lệ, hãy kiểm tra kết quả bằng `git check-ignore`.
+The `!` prefix re-includes a previously ignored path. If a parent directory has been completely ignored, simply adding a negation for a child file is usually not enough; you must also re-include the parent directory in the proper rule order. When using negations, verify the result with `git check-ignore`.
 
-Quy tắc bỏ qua chỉ ảnh hưởng tới tệp chưa được Git theo dõi. Nếu một tệp đã được commit, thêm tên tệp vào .gitignore không tự động loại tệp đó khỏi index hoặc lịch sử. Đây là điểm cần nhớ khi xử lý một tệp bí mật đã lỡ commit.
+Ignore rules only affect files not yet tracked by Git. If a file has already been committed, adding its name to `.gitignore` does not automatically remove it from the index or history. Keep this in mind when handling a secret file that was committed by mistake.
 
-Có ba nơi thường dùng để khai báo quy tắc:
+There are three common places to declare ignore rules:
 
-- `.gitignore` trong repository: quy tắc được chia sẻ cho cả nhóm và nên chứa các quy ước của dự án.
-- `.git/info/exclude`: quy tắc riêng cho một bản clone, không được commit.
-- Tệp ignore toàn cục của Git: phù hợp với tệp tạm của hệ điều hành hoặc IDE trên máy cá nhân, không nên dùng để thay thế quy tắc chung của dự án.
+- `.gitignore` in the repository: rules shared across the entire team, which should capture project conventions.
+- `.git/info/exclude`: rules specific to one local clone, not committed.
+- Global Git ignore file: suitable for OS or IDE temporary files on a personal machine; should not replace shared project rules.
 
-## 3. Mẫu .gitignore cho dự án Terraform
+## 3. Sample .gitignore for a Terraform project
 
-Một cấu hình khởi đầu có thể như sau:
+A starter configuration might look like this:
 
 ```gitignore
 # Terraform working directory and downloaded dependencies
@@ -99,22 +99,22 @@ terraform.rc
 *.pfx
 ```
 
-Đây là mẫu nền tảng, cần điều chỉnh theo quy ước và loại tệp thực tế của dự án. Hãy hiểu ý nghĩa từng nhóm trước khi sao chép:
+This is a baseline template and should be adapted to your project's conventions and actual file types. Understand the meaning of each group before copying:
 
-- `.terraform/` chứa dữ liệu làm việc, plugin và module đã tải cho thư mục cấu hình. Những dependency này có thể được tải lại từ registry khi chạy `terraform init`.
-- `*.tfstate` và `*.tfstate.*` bao phủ state cục bộ cùng các bản sao lưu có hậu tố. State thường chứa định danh tài nguyên, thuộc tính cấu hình, thông tin kết nối và đôi khi cả giá trị bí mật.
-- `*.tfplan` và `*.plan` bao phủ các tệp kế hoạch được lưu bằng tùy chọn `-out`. Tệp kế hoạch có thể chứa dữ liệu đầu vào nhạy cảm, kể cả khi một số giá trị được đánh dấu `sensitive`.
-- `*.tfvars` và `*.tfvars.json` bao phủ tệp cung cấp giá trị cho input variables. Một số dự án có thể có tệp biến mẫu an toàn để commit; nên dùng tên rõ ràng như `dev.tfvars.example` và chỉ điền giá trị giả.
-- Các tệp override có thể thêm hoặc thay thế cấu hình trong quá trình chạy, vì vậy chúng thường dành cho thử nghiệm cục bộ. Nếu dự án chủ động quản lý override trong Git, hãy bỏ các mẫu tương ứng khỏi .gitignore và review chúng như mã nguồn bình thường.
-- `.terraformrc` và `terraform.rc` là cấu hình CLI theo người dùng, có thể chứa thông tin xác thực cho private registry hoặc thiết lập máy cá nhân.
-- `.env` và `.env.*` thường chứa biến môi trường cục bộ. Ngoại lệ `!.env.example` giữ lại tệp mẫu để hướng dẫn cấu trúc biến mà không đưa giá trị thật vào kho.
-- Các mẫu private key và certificate bundle chỉ nên thêm khi quy ước dự án sử dụng các định dạng đó. Đừng dùng mẫu quá rộng nếu dự án có tệp mã nguồn hợp lệ mang cùng phần mở rộng.
+- `.terraform/` holds working data, plugins, and modules downloaded for the configuration directory. These dependencies can be re-downloaded from registries when running `terraform init`.
+- `*.tfstate` and `*.tfstate.*` cover local state and suffixed backups. State often holds resource identifiers, configuration attributes, connection details, and sometimes secret values.
+- `*.tfplan` and `*.plan` cover plan files saved via the `-out` option. Plan files can contain sensitive input data even when certain values are marked `sensitive`.
+- `*.tfvars` and `*.tfvars.json` cover files supplying values to input variables. Some projects may have safe sample variable files to commit; use clear names such as `dev.tfvars.example` and populate only dummy values.
+- Override files can add to or replace configuration during a run, so they are normally meant for local testing. If a project actively manages overrides in Git, remove those patterns from `.gitignore` and review them like normal source code.
+- `.terraformrc` and `terraform.rc` are per-user CLI configurations that may hold private registry credentials or personal machine settings.
+- `.env` and `.env.*` typically hold local environment variables. The `!.env.example` exception preserves the template file to document variable structure without putting real values into the repo.
+- Private key and certificate bundle patterns should only be included if project conventions use those formats. Avoid overly broad patterns if the project contains valid source files sharing the same extension.
 
-Không thêm `.terraform.lock.hcl` vào danh sách bỏ qua. Kiểm tra rằng tệp khóa vẫn xuất hiện trong `git status` khi được tạo hoặc cập nhật và được đưa vào commit theo quy trình review của nhóm.
+Do not add `.terraform.lock.hcl` to the ignore list. Verify that the lock file still appears in `git status` when created or updated and is committed according to the team's review process.
 
-### 3.1. Giữ lại tệp mẫu an toàn
+### 3.1. Retaining safe template files
 
-Nhóm vẫn có thể chia sẻ cấu trúc biến mà không chia sẻ giá trị thật. Ví dụ, tạo `terraform.tfvars.example`:
+Teams can still share variable structure without sharing real values. For example, create `terraform.tfvars.example`:
 
 ```hcl
 region        = "example-region-1"
@@ -122,9 +122,9 @@ instance_size = "example-small"
 environment   = "development"
 ```
 
-Các giá trị trên chỉ minh họa định dạng. Tệp mẫu không nên chứa token, mật khẩu, khóa riêng hoặc ID nhạy cảm của môi trường thật. Khi cần, người dùng sao chép mẫu thành tệp riêng, chẳng hạn `terraform.tfvars`, rồi điền giá trị cục bộ. Tệp riêng này sẽ được quy tắc `*.tfvars` bỏ qua.
+The values above merely illustrate formatting. Template files must not contain tokens, passwords, private keys, or sensitive IDs from real environments. When needed, users copy the template to a private file, such as `terraform.tfvars`, and fill in local values. That private file is ignored by the `*.tfvars` rule.
 
-Với dự án có nhiều môi trường, có thể đặt tên mẫu rõ ràng:
+For multi-environment projects, use clear template names:
 
 ```text
 environments/
@@ -133,22 +133,22 @@ environments/
 └── production.tfvars.example
 ```
 
-Nội dung mẫu nên mô tả biến bắt buộc, kiểu dữ liệu và giá trị giả dễ nhận biết. Không dùng một giá trị trông giống credential thật để minh họa.
+Template contents should document required variables, data types, and clearly recognizable dummy values. Never use a value that looks like a real credential as an example.
 
-## 4. Nhận diện dữ liệu nhạy cảm trong dự án Terraform
+## 4. Identifying sensitive data in a Terraform project
 
-Thông tin nhạy cảm không chỉ là mật khẩu. Khi review một thay đổi, cần chú ý tới các nhóm sau:
+Sensitive information is more than just passwords. When reviewing a change, watch for the following categories:
 
-| Nhóm dữ liệu | Ví dụ | Vì sao cần bảo vệ |
+| Data category | Examples | Why it needs protection |
 |---|---|---|
-| Bí mật xác thực | API token, client secret, mật khẩu database | Có thể cho phép đăng nhập hoặc gọi API với quyền được cấp |
-| Khóa mật mã | Private key SSH, khóa ký, certificate kèm private key | Có thể cho phép giả mạo danh tính hoặc giải mã dữ liệu |
-| Giá trị biến môi trường | `.env`, file biến môi trường theo môi trường | Có thể chứa credential, endpoint nội bộ hoặc thông tin triển khai |
-| Terraform state | Địa chỉ, ID, thuộc tính tài nguyên, dữ liệu provider | Có thể tiết lộ cấu trúc hạ tầng và giá trị bí mật |
-| Saved plan và output chẩn đoán | Tệp plan, JSON xuất từ plan, log sự cố | Có thể chứa giá trị cấu hình và thông tin nhạy cảm được dùng trong quá trình tính toán |
-| Thông tin truy cập registry | Cấu hình CLI hoặc token private registry | Có thể cho phép tải module/provider riêng tư hoặc truy cập tổ chức |
+| Authentication secrets | API tokens, client secrets, database passwords | May allow signing in or calling APIs with granted privileges |
+| Cryptographic keys | SSH private keys, signing keys, certificates with private keys | May allow identity spoofing or data decryption |
+| Environment variable values | `.env`, per-environment variable files | May contain credentials, internal endpoints, or deployment details |
+| Terraform state | Resource addresses, IDs, attributes, provider data | Can expose infrastructure topology and secret values |
+| Saved plans and diagnostic output | Plan files, JSON plan exports, crash logs | Can contain configuration values and sensitive data used during evaluation |
+| Registry access details | CLI config or private registry tokens | May allow downloading private modules/providers or accessing the organization |
 
-Không nên giả định rằng đánh dấu biến hoặc output là `sensitive` sẽ mã hóa dữ liệu. Ví dụ:
+Do not assume that marking a variable or output as `sensitive` encrypts the data. Example:
 
 ```hcl
 variable "database_password" {
@@ -162,17 +162,17 @@ output "database_password" {
 }
 ```
 
-Khai báo `sensitive` giúp Terraform che giá trị trong một số đầu ra CLI và giao diện. Giá trị vẫn có thể được lưu trong state và có thể xuất hiện trong dữ liệu kế hoạch hoặc các đầu ra có quyền truy cập tương ứng. Vì vậy, vẫn cần bảo vệ backend, quyền đọc state, tệp plan, log và nơi lưu bản sao.
+Declaring `sensitive` causes Terraform to mask the value in certain CLI and UI outputs. The value can still be stored in state and may appear in plan data or outputs with corresponding access permissions. Therefore, you still need to protect backends, state read permissions, plan files, logs, and backup locations.
 
-## 5. Cung cấp bí mật mà không commit vào Git
+## 5. Supplying secrets without committing to Git
 
-Terraform cần nhận giá trị cấu hình và thông tin xác thực khi chạy. Hãy chọn cơ chế cung cấp phù hợp với môi trường, quyền truy cập và quy trình vận hành.
+Terraform needs configuration values and credentials at runtime. Choose a delivery mechanism suited to your environment, access controls, and operational workflow.
 
-### 5.1. Dùng biến môi trường cho input variables
+### 5.1. Using environment variables for input variables
 
-Terraform hỗ trợ đọc input variable từ biến môi trường có tiền tố `TF_VAR_`. Ví dụ, biến khai báo trong cấu hình là `database_password` có thể được cung cấp qua biến môi trường `TF_VAR_database_password`.
+Terraform supports reading input variables from environment variables prefixed with `TF_VAR_`. For example, a variable declared in configuration as `database_password` can be supplied via the `TF_VAR_database_password` environment variable.
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $env:TF_VAR_database_password = "example-only-not-a-real-secret"
@@ -180,7 +180,7 @@ terraform plan
 Remove-Item Env:TF_VAR_database_password
 ```
 
-Trên bash hoặc zsh:
+In bash or zsh:
 
 ```shell
 export TF_VAR_database_password="example-only-not-a-real-secret"
@@ -188,26 +188,26 @@ terraform plan
 unset TF_VAR_database_password
 ```
 
-Chuỗi minh họa ở trên không phải mật khẩu dùng thật. Không ghi giá trị bí mật vào script được commit, command history dùng chung, log CI hoặc ảnh chụp màn hình. Biến môi trường giúp tách giá trị khỏi tệp cấu hình nhưng không tự động giải quyết mọi rủi ro: tiến trình có quyền phù hợp vẫn có thể đọc môi trường, và cách lưu trữ shell history tùy hệ thống.
+The illustrative string above is not a real password. Do not write secret values into committed scripts, shared command histories, CI logs, or screenshots. Environment variables separate values from configuration files, but they do not eliminate all risks: processes with sufficient permissions can still read the environment, and shell history persistence varies by system.
 
-### 5.2. Dùng secret manager hoặc cơ chế danh tính của nền tảng
+### 5.2. Using a secret manager or platform identity mechanisms
 
-Trong môi trường dùng chung, nên ưu tiên hệ thống quản lý bí mật hoặc danh tính workload do tổ chức và nền tảng hỗ trợ. Ví dụ gồm secret manager của cloud, kho bí mật của CI/CD, HashiCorp Vault, HCP Terraform variable sets hoặc cơ chế workload identity.
+In shared environments, prefer secret management systems or workload identities supported by the organization and platform. Examples include cloud secret managers, CI/CD secret stores, HashiCorp Vault, HCP Terraform variable sets, or workload identity mechanisms.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-1. Cấp quyền tối thiểu cho người dùng, pipeline và workload.
-2. Tách credential theo môi trường và mục đích; tránh dùng chung một khóa quản trị cho mọi tác vụ.
-3. Ưu tiên danh tính ngắn hạn hoặc cơ chế cấp credential tự động khi nền tảng hỗ trợ.
-4. Giới hạn quyền đọc state và secret store theo vai trò.
-5. Theo dõi việc truy cập và luân chuyển credential theo chính sách tổ chức.
-6. Không in giá trị bí mật vào log, output, artifact hoặc thông báo lỗi của pipeline.
+1. Grant least privilege to users, pipelines, and workloads.
+2. Separate credentials by environment and purpose; avoid sharing one administrative key across all tasks.
+3. Prefer short-lived identities or automated credential issuance when supported by the platform.
+4. Restrict read access to state and secret stores by role.
+5. Audit access and rotate credentials according to organizational policy.
+6. Never print secret values into logs, outputs, artifacts, or pipeline error messages.
 
-CLI của nhà cung cấp cloud có thể hỗ trợ đăng nhập và cấu hình profile trên máy phát triển. Tệp cấu hình cá nhân thường nằm ngoài repository; không sao chép thư mục credential vào dự án để tiện chia sẻ.
+Cloud provider CLIs may support logging in and configuring profiles on developer machines. Personal config files typically live outside the repository; do not copy credential directories into the project for convenience.
 
-### 5.3. Tách cấu hình công khai và giá trị bí mật
+### 5.3. Separating public configuration from secret values
 
-Một cấu hình Terraform có thể khai báo tên biến, kiểu dữ liệu và cách sử dụng biến. Giá trị thật được cung cấp từ môi trường chạy hoặc kho bí mật.
+A Terraform configuration can declare variable names, types, and how variables are used. Actual values are supplied from the runtime environment or a secret store.
 
 ```hcl
 variable "region" {
@@ -222,15 +222,15 @@ variable "database_password" {
 }
 ```
 
-Đoạn cấu hình có thể commit vì nó chỉ khai báo giao diện đầu vào. Giá trị của `database_password` phải được cung cấp qua cơ chế bí mật đã chọn. Hãy review cả giá trị mặc định, ví dụ, test fixture và tài liệu để chắc chắn chúng không vô tình chứa thông tin truy cập thật.
+This configuration snippet can be committed because it only declares the input interface. The value for `database_password` must be provided through the chosen secret mechanism. Review default values, examples, test fixtures, and documentation as well to ensure they do not accidentally contain real access credentials.
 
-## 6. Kiểm tra quy tắc ignore trước khi commit
+## 6. Verifying ignore rules before committing
 
-Sau khi tạo hoặc cập nhật .gitignore, hãy kiểm tra cả quy tắc và trạng thái repository. Không chỉ dựa vào việc tệp không xuất hiện trong danh sách thay đổi.
+After creating or updating `.gitignore`, test both the rules and repository status. Do not rely solely on a file not appearing in the change list.
 
-### 6.1. Kiểm tra một đường dẫn có bị bỏ qua hay không
+### 6.1. Checking whether a path is ignored
 
-Dùng `git check-ignore -v` để biết tệp nào bị bỏ qua và quy tắc đến từ dòng nào:
+Use `git check-ignore -v` to see which files are ignored and which rule line matched:
 
 ```shell
 git check-ignore -v terraform.tfstate
@@ -238,24 +238,24 @@ git check-ignore -v terraform.tfvars
 git check-ignore -v .env
 ```
 
-Nếu lệnh không in kết quả, đường dẫn có thể không khớp quy tắc ignore hoặc đã được Git theo dõi. Có thể dùng `--no-index` để kiểm tra mẫu kể cả khi tệp đã được theo dõi:
+If the command prints no output, the path may not match an ignore rule or may already be tracked by Git. You can use `--no-index` to test patterns even if the file is already tracked:
 
 ```shell
 git check-ignore --no-index -v path/to/file
 ```
 
-Kiểm tra tệp mẫu và tệp khóa provider:
+Check sample files and the provider lock file:
 
 ```shell
 git check-ignore -v terraform.tfvars.example
 git status --short
 ```
 
-Tệp mẫu an toàn và `.terraform.lock.hcl` thường không nên bị bỏ qua. Nếu một tệp cần commit lại bị ignore, xem quy tắc đang khớp, thứ tự các mẫu và ngoại lệ `!`.
+Safe template files and `.terraform.lock.hcl` should normally not be ignored. If a file that should be committed is ignored, inspect the matching rule, pattern order, and `!` exceptions.
 
-### 6.2. Xem những tệp đang chờ commit
+### 6.2. Inspecting files staged for commit
 
-Trước khi commit, kiểm tra danh sách thay đổi:
+Before committing, inspect the list of changes:
 
 ```shell
 git status --short
@@ -263,58 +263,58 @@ git diff --cached --name-only
 git diff --cached
 ```
 
-Lệnh đầu tiên hiển thị thay đổi trong working tree và index. Lệnh thứ hai liệt kê tên tệp đã đưa vào staging. Lệnh thứ ba hiển thị nội dung diff đã stage để review.
+The first command shows changes in the working tree and index. The second lists filenames added to staging. The third displays the staged diff for review.
 
-Hãy kiểm tra thủ công rằng:
+Manually verify that:
 
-- State, bản sao state và tệp plan không nằm trong danh sách commit.
-- Tệp biến có giá trị thật, tệp .env và credential không nằm trong danh sách.
-- Private key, certificate bundle và log chứa bí mật không được stage.
-- Cấu hình Terraform, tài liệu, tệp mẫu an toàn và `.terraform.lock.hcl` được giữ lại khi cần.
-- Diff không chứa token, mật khẩu, endpoint riêng tư hoặc dữ liệu người dùng.
+- State, state backups, and plan files are not in the commit list.
+- Variable files with real values, `.env` files, and credentials are not in the list.
+- Private keys, certificate bundles, and logs containing secrets are not staged.
+- Terraform configurations, documentation, safe template files, and `.terraform.lock.hcl` are retained as needed.
+- The diff contains no tokens, passwords, private endpoints, or user data.
 
-Có thể bật secret scanning ở repository hoặc pipeline để phát hiện một số mẫu credential phổ biến. Công cụ quét hỗ trợ review nhưng không thay thế việc thiết kế quyền truy cập và quản lý bí mật.
+You can enable secret scanning in the repository or pipeline to catch common credential patterns. Scanning tools support review, but they do not replace proper access design and secret management.
 
-## 7. Xử lý khi đã lỡ đưa tệp nhạy cảm vào Git
+## 7. Responding when sensitive files have already been committed to Git
 
-Nếu một tệp nhạy cảm đã được commit, thêm quy tắc vào .gitignore chỉ ngăn các tệp chưa được theo dõi trong tương lai. Git vẫn giữ bản đã commit trong index và lịch sử.
+If a sensitive file was already committed, adding a rule to `.gitignore` only prevents untracked files in the future. Git still keeps the committed copy in the index and history.
 
-Với một tệp đã được theo dõi nhưng muốn giữ bản cục bộ, có thể bỏ theo dõi bằng:
+For a tracked file where you want to preserve the local copy, you can stop tracking it with:
 
 ```shell
 git rm --cached -- path/to/secret-file
 git commit -m "Stop tracking local secret file"
 ```
 
-Lệnh `git rm --cached` loại tệp khỏi index nhưng giữ bản làm việc trên máy. Sau đó, bảo đảm quy tắc ignore phù hợp đã có trong .gitignore. Chỉ dùng cách này khi tệp chưa cần được theo dõi nữa và đã có phương án cung cấp dữ liệu an toàn.
+The `git rm --cached` command removes the file from the index while keeping the working copy on disk. Next, ensure the appropriate ignore rule is in `.gitignore`. Use this approach only when the file no longer needs to be tracked and a safe mechanism is in place to supply the data.
 
-Nếu credential thật đã xuất hiện trong commit hoặc bị chia sẻ ra ngoài:
+If real credentials appeared in a commit or were shared externally:
 
-1. Thu hồi hoặc luân chuyển credential ngay. Xem credential đã lộ là không còn an toàn, kể cả khi commit sau đã xóa tệp.
-2. Kiểm tra log, artifact CI, bản clone, fork và bản sao lưu có thể chứa giá trị đó.
-3. Nếu cần xóa dữ liệu khỏi lịch sử, dùng quy trình viết lại lịch sử Git đã được nhóm phê duyệt và phối hợp với tất cả người đang dùng repository. Việc này làm thay đổi commit hash và có thể ảnh hưởng các nhánh, fork hoặc bản clone.
-4. Kiểm tra lại repository sau khi xử lý và xác nhận credential cũ không còn được chấp nhận.
-5. Rà soát nguyên nhân để bổ sung ignore rule, secret scanning, review hoặc kiểm soát pipeline phù hợp.
+1. Revoke or rotate the credentials immediately. Treat exposed credentials as compromised even if a later commit deleted the file.
+2. Check logs, CI artifacts, clones, forks, and backups that may still hold that value.
+3. If data must be purged from history, follow a team-approved Git history-rewriting procedure and coordinate with everyone using the repository. This changes commit hashes and can affect branches, forks, or clones.
+4. Re-check the repository after remediation and confirm the old credentials are no longer accepted.
+5. Conduct a root-cause review to add appropriate ignore rules, secret scanning, review checks, or pipeline controls.
 
-Xóa một tệp khỏi commit mới không xóa được giá trị khỏi các commit cũ. Viết lại lịch sử cũng không thay thế việc thu hồi credential: bản sao cũ có thể vẫn tồn tại ở máy khác hoặc hệ thống lưu trữ.
+Deleting a file in a new commit does not remove its contents from earlier commits. Rewriting history also does not replace revoking credentials: old copies may still exist on other machines or in storage systems.
 
-## 8. Checklist trước khi đưa thay đổi Terraform vào kho mã
+## 8. Checklist before pushing Terraform changes to the code repository
 
-- [ ] .gitignore có quy tắc bỏ qua thư mục .terraform/.
-- [ ] State cục bộ và bản sao state được bỏ qua.
-- [ ] Tệp saved plan và các bản xuất plan chứa dữ liệu nhạy cảm được bỏ qua.
-- [ ] Tệp biến theo môi trường và .env có giá trị thật không được commit.
-- [ ] Tệp credential, private key và certificate bundle được lưu ngoài repository.
-- [ ] Tệp mẫu chỉ chứa giá trị giả và có thể commit để hướng dẫn cấu hình.
-- [ ] .terraform.lock.hcl được giữ lại và review như một phần của dependency.
-- [ ] Tệp override cục bộ và CLI config cá nhân được xử lý theo quy ước dự án.
-- [ ] git check-ignore -v xác nhận các mẫu quan trọng hoạt động như mong đợi.
-- [ ] git status và staged diff đã được xem trước khi commit.
-- [ ] Không có token, mật khẩu hoặc thông tin nhạy cảm trong mã, tài liệu, log và artifact.
-- [ ] Bí mật được cung cấp bằng secret manager, biến môi trường hoặc cơ chế danh tính phù hợp.
-- [ ] Nếu đã lộ credential, credential cũ đã được thu hồi hoặc luân chuyển và lịch sử được xử lý theo quy trình của nhóm.
+- [ ] `.gitignore` includes a rule to ignore the `.terraform/` directory.
+- [ ] Local state and state backups are ignored.
+- [ ] Saved plan files and exported plans containing sensitive data are ignored.
+- [ ] Environment variable files and `.env` files with real values are not committed.
+- [ ] Credential files, private keys, and certificate bundles are stored outside the repository.
+- [ ] Sample files contain only dummy values and can be committed to document configuration.
+- [ ] `.terraform.lock.hcl` is retained and reviewed as part of dependencies.
+- [ ] Local override files and personal CLI configs are handled according to project conventions.
+- [ ] `git check-ignore -v` confirms key patterns work as expected.
+- [ ] `git status` and the staged diff were inspected before committing.
+- [ ] No tokens, passwords, or sensitive data appear in code, documentation, logs, or artifacts.
+- [ ] Secrets are supplied via a secret manager, environment variables, or appropriate identity mechanisms.
+- [ ] If credentials were exposed, old credentials were revoked or rotated and history was handled per team procedure.
 
-## Tài liệu tham khảo
+## References
 
 - [Git documentation: gitignore](https://git-scm.com/docs/gitignore)
 - [Git documentation: git check-ignore](https://git-scm.com/docs/git-check-ignore)

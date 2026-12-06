@@ -1,26 +1,26 @@
-# Giữ tương thích API giữa client, gateway và dịch vụ
+# Maintaining API Compatibility Across Clients, Gateways, and Services
 
-Trong một hệ thống được phát hành liên tục, client, API gateway và các dịch vụ phía sau thường không được nâng cấp cùng một thời điểm. Ứng dụng mobile cũ có thể vẫn được người dùng sử dụng nhiều tuần; gateway có thể được cập nhật trước backend; một service mới có thể gọi tới service khác vẫn đang chạy phiên bản trước. Vì vậy, mỗi thay đổi API cần được đánh giá theo khả năng các thành phần phiên bản cũ và mới tiếp tục giao tiếp đúng trong giai đoạn chuyển tiếp.
+In a continuously released system, clients, API gateways, and backend services are rarely upgraded at the exact same moment. Legacy mobile apps can remain in use by users for weeks; gateways may be updated ahead of backends; a new service may call another service that is still running a previous version. Therefore, every API change must be evaluated by whether old and new components can continue communicating correctly during the transition period.
 
-Bài học này thuộc chương **Tương thích phiên bản** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro. Nội dung tập trung vào hợp đồng API giữa client, gateway và service; cách thay đổi request/response an toàn; chiến lược versioning và negotiation; kiểm thử contract; deprecation; định tuyến nhiều phiên bản; cùng thực hành phát hành API mà không buộc mọi thành phần nâng cấp đồng thời.
+This lesson belongs to the **Version Compatibility** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module that compares Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. It focuses on the API contract between clients, gateways, and services; how to change requests and responses safely; versioning and negotiation strategies; contract testing; deprecation; multi-version routing; and practicing API releases without forcing every component to upgrade simultaneously.
 
-## 1. Vì sao cần giữ tương thích API?
+## 1. Why Must We Maintain API Compatibility?
 
-Một API là hợp đồng giữa bên gọi (consumer) và bên cung cấp (provider). Hợp đồng bao gồm đường dẫn, method, header, schema request/response, mã trạng thái, lỗi, xác thực, giới hạn và ý nghĩa nghiệp vụ. Thay đổi một phần của hợp đồng có thể làm hỏng client dù ứng dụng server vẫn chạy khỏe.
+An API is a contract between a caller (consumer) and a provider. The contract includes paths, methods, headers, request/response schemas, status codes, errors, authentication, limits, and business semantics. Changing one part of the contract can break clients even while the server application remains healthy.
 
-Ví dụ, `checkout-web:v1` gửi `POST /orders` với trường `shipping_address`. Backend `v2` đổi tên trường thành `delivery_address` và xóa trường cũ. Nếu web client chưa được tải bản mới, request cũ có thể bị từ chối. Tương tự, nếu backend thêm một giá trị enum mới mà client cũ không xử lý được, client có thể crash khi parse response.
+For example, `checkout-web:v1` sends `POST /orders` with the field `shipping_address`. Backend `v2` renames the field to `delivery_address` and removes the old field. If the web client has not loaded the new build yet, old requests can be rejected. Similarly, if the backend adds a new enum value that an old client cannot handle, the client may crash when parsing the response.
 
-Các thành phần có nhịp phát hành khác nhau:
+Components have different release cadences:
 
-- **Client:** web browser, mobile app, desktop app, partner integration hoặc thiết bị IoT. Một số client có thể nâng cấp chậm hoặc không thể ép buộc cập nhật.
-- **API gateway:** tiếp nhận request, xác thực, rate limit, định tuyến, quan sát và đôi khi chuyển đổi giao thức/format.
-- **Service provider:** thực thi nghiệp vụ, đọc/ghi dữ liệu và gọi các service nội bộ.
-- **Service consumer nội bộ:** gọi API của service khác; thường được deploy độc lập.
+- **Client:** web browser, mobile app, desktop app, partner integration, or IoT device. Some clients upgrade slowly or cannot be forced to update.
+- **API gateway:** receives requests, handles authentication, rate limiting, routing, observability, and sometimes protocol/format translation.
+- **Service provider:** executes business logic, reads/writes data, and calls internal services.
+- **Internal service consumer:** calls another service's API; typically deployed independently.
 
 ```text
 Web / Mobile / Partner client
              |
-             | API contract v1 hoặc v2
+             | API contract v1 or v2
              v
         API Gateway
      auth / routing / policy
@@ -35,58 +35,58 @@ Web / Mobile / Partner client
        Database / Events
 ```
 
-Trong thời gian rollout, request có thể đi từ client cũ qua gateway mới tới service mới; hoặc client mới qua gateway cũ tới service cũ. Vì thế, không chỉ kiểm tra từng phiên bản riêng lẻ. Cần xác định các tổ hợp phiên bản có thể cùng tồn tại và bảo đảm những tổ hợp đó tương thích.
+During rollout, a request may travel from an old client through a new gateway to a new service; or from a new client through an old gateway to an old service. Therefore, do not test each version in isolation alone. Identify the version combinations that can coexist and ensure those combinations are compatible.
 
-## 2. Phân biệt tương thích ngược và tương thích xuôi
+## 2. Distinguishing Backward Compatibility and Forward Compatibility
 
-Hai khái niệm này mô tả hai hướng kiểm tra khác nhau:
+These two concepts describe two different directions of verification:
 
-- **Backward compatibility (tương thích ngược):** provider mới vẫn phục vụ được consumer cũ.
-- **Forward compatibility (tương thích xuôi):** consumer mới có thể làm việc với provider hoặc dữ liệu cũ, hoặc có thể xử lý những phần mở rộng mà nó chưa biết.
+- **Backward compatibility:** a new provider continues to serve old consumers.
+- **Forward compatibility:** a new consumer can work with an old provider or old data, or handle extensions it does not yet recognize.
 
-Trong thực tế, cần ghi rõ đang nói về chiều nào và thành phần nào. Ví dụ, server mới nhận request của mobile app cũ là kiểm tra backward compatibility ở provider. Mobile app mới gọi server cũ là kiểm tra forward compatibility ở client.
+In practice, clearly state which direction and which component you are referring to. For example, a new server accepting requests from an old mobile app tests backward compatibility at the provider. A new mobile app calling an old server tests forward compatibility at the client.
 
-| Consumer | Provider | Câu hỏi tương thích |
+| Consumer | Provider | Compatibility Question |
 | --- | --- | --- |
-| Client cũ | Gateway mới | Gateway có giữ endpoint, auth và semantics mà client cũ đang dùng không? |
-| Client mới | Gateway cũ | Gateway cũ có chuyển tiếp header, path và media type mà client mới cần không? |
-| Gateway mới | Service cũ | Gateway có gọi đúng contract mà service cũ hỗ trợ không? |
-| Gateway cũ | Service mới | Service mới có tiếp tục nhận request cũ và giữ response cũ không? |
-| Service A mới | Service B cũ | A có dùng đúng API/version mà B cũ cung cấp không? |
-| Service A cũ | Service B mới | B có tiếp tục phục vụ consumer A cũ không? |
+| Old client | New gateway | Does the gateway preserve the endpoints, auth, and semantics the old client relies on? |
+| New client | Old gateway | Does the old gateway forward the headers, paths, and media types the new client needs? |
+| New gateway | Old service | Does the gateway call the exact contract the old service supports? |
+| Old gateway | New service | Does the new service continue accepting old requests and preserving old responses? |
+| New Service A | Old Service B | Does A use the API/version that old B provides? |
+| Old Service A | New Service B | Does B continue serving old consumer A? |
 
-Một thay đổi có thể tương thích ở một chiều nhưng phá vỡ chiều còn lại. Ví dụ, thêm trường response tùy chọn có thể không làm server mới từ chối request cũ, nhưng client cũ có parser nghiêm ngặt vẫn có thể lỗi khi gặp field lạ. Cần kiểm tra cách triển khai thực tế của consumer, không chỉ suy luận từ JSON schema.
+A change can be compatible in one direction while breaking the other. For instance, adding an optional response field may not cause a new server to reject old requests, yet an old client with a strict parser can still fail on unknown fields. Inspect actual consumer implementations rather than inferring from JSON schema alone.
 
-## 3. Thay đổi API nào thường an toàn và thay đổi nào dễ phá vỡ?
+## 3. Which API Changes Are Usually Safe and Which Commonly Break?
 
-Không có quy tắc “thêm field luôn an toàn” áp dụng cho mọi client. Tuy vậy, có thể dùng bảng sau làm điểm bắt đầu cho review.
+There is no "adding a field is always safe" rule that holds for all clients. However, the following table serves as a starting point for review.
 
-| Thay đổi | Mức rủi ro thường gặp | Điều kiện cần kiểm tra |
+| Change | Typical Risk Level | Conditions to Check |
 | --- | --- | --- |
-| Thêm field tùy chọn vào response | Thường thấp | Client có bỏ qua field không biết hay dùng parser strict? Có làm tăng payload đáng kể không? |
-| Thêm field tùy chọn vào request | Thường thấp với provider cũ nếu provider bỏ qua field lạ | Gateway/schema validator có từ chối field chưa khai báo không? |
-| Thêm endpoint mới | Thường thấp | Gateway, auth, rate limit, routing và tài liệu đã cập nhật chưa? |
-| Thêm giá trị enum vào response | Có thể cao | Client cũ có nhánh fallback cho giá trị không biết không? |
-| Thêm giá trị enum vào request | Có thể cao | Provider cũ có từ chối giá trị mới không? |
-| Đổi tên hoặc xóa field | Cao | Cần giai đoạn song song, deprecation và migration client |
-| Đổi kiểu dữ liệu hoặc format | Cao | Kiểu cũ/new parser, độ chính xác, nullability và serialization |
-| Đổi ý nghĩa của field nhưng giữ nguyên tên | Rất cao | Có thể gây sai nghiệp vụ mà không tạo lỗi parse |
-| Đổi mã HTTP hoặc cấu trúc lỗi | Trung bình đến cao | Client có phụ thuộc status/error shape cũ không? |
-| Làm field tùy chọn thành bắt buộc | Cao | Client cũ có gửi field đó không? |
-| Thay đổi pagination/sort/filter semantics | Có thể cao | Client có dựa vào thứ tự, cursor hoặc cách tính page không? |
-| Thay đổi auth scope hoặc token claims | Cao | Token đang tồn tại và client cũ có còn được chấp nhận không? |
+| Add optional response field | Usually low | Do clients ignore unknown fields or use a strict parser? Does it noticeably inflate payload size? |
+| Add optional request field | Usually low for old providers if they ignore unknown fields | Does the gateway/schema validator reject undeclared fields? |
+| Add new endpoint | Usually low | Are gateway, auth, rate limits, routing, and documentation updated? |
+| Add enum value to response | Can be high | Do old clients have a fallback branch for unknown values? |
+| Add enum value to request | Can be high | Will old providers reject the new value? |
+| Rename or remove field | High | Requires a parallel phase, deprecation, and client migration |
+| Change data type or format | High | Old/new parser types, precision, nullability, and serialization |
+| Change field meaning while keeping the same name | Very high | Can cause silent business errors without triggering parse errors |
+| Change HTTP status code or error structure | Medium to high | Do clients depend on the old status/error shape? |
+| Make optional field required | High | Do old clients send that field? |
+| Change pagination/sort/filter semantics | Can be high | Do clients rely on ordering, cursors, or page calculation? |
+| Change auth scopes or token claims | High | Are existing tokens and old clients still accepted? |
 
-Điểm nguy hiểm nhất đôi khi không phải thay đổi schema mà là thay đổi ngữ nghĩa. Ví dụ, trường `amount` trước đây tính bằng đồng nhưng phiên bản mới hiểu là đơn vị xu; cả hai phía vẫn parse được số nguyên nhưng kết quả nghiệp vụ sai nghiêm trọng. Hợp đồng cần mô tả đơn vị, phạm vi, timezone, rounding, null semantics và quy tắc nghiệp vụ.
+The most dangerous issue is sometimes not a schema change but a semantic change. For example, an `amount` field previously measured in VND (đồng) is interpreted by the new version in minor units (cents); both sides still parse an integer, yet the business result is severely wrong. Contracts must specify units, bounds, timezones, rounding, null semantics, and business rules.
 
-## 4. Thiết kế thay đổi theo hướng additive trước, destructive sau
+## 4. Designing Changes Additive-First, Destructive-Last
 
-Một nguyên tắc thực tế là **mở rộng hợp đồng trước, chuyển consumer sau, loại bỏ hợp đồng cũ cuối cùng**. Đây là cách áp dụng expand–migrate–contract ở tầng API.
+A practical rule is **expand the contract first, migrate consumers next, and remove the old contract last**. This is expand–migrate–contract applied at the API layer.
 
-Ví dụ muốn đổi `shipping_address` thành `delivery_address`:
+For example, to rename `shipping_address` to `delivery_address`:
 
-### Giai đoạn 1 — Expand
+### Phase 1 — Expand
 
-Provider chấp nhận cả field cũ và mới. Response có thể trả cả hai trong giai đoạn chuyển tiếp nếu cần. Nếu client gửi cả hai, hợp đồng phải xác định rõ field nào được ưu tiên và cách xử lý khi hai giá trị khác nhau.
+The provider accepts both old and new fields. Responses can return both during the transition period if needed. If a client sends both, the contract must specify which field takes precedence and how to handle differing values.
 
 ```json
 {
@@ -95,29 +95,29 @@ Provider chấp nhận cả field cũ và mới. Response có thể trả cả h
 }
 ```
 
-Không nên duy trì hai nguồn giá trị độc lập mà không có quy tắc đồng bộ. Ứng dụng cần một giá trị chuẩn trong domain model, sau đó serialize ra các tên field cần hỗ trợ.
+Avoid maintaining two independent value sources without a synchronization rule. The application should keep one canonical value in the domain model and serialize it into the supported field names.
 
-### Giai đoạn 2 — Migrate
+### Phase 2 — Migrate
 
-Phát hành client mới để đọc `delivery_address`, nhưng vẫn có thể fallback sang `shipping_address` trong thời gian chuyển tiếp. Provider ghi nhận telemetry để biết còn bao nhiêu consumer gửi/đọc field cũ.
+Release new clients that read `delivery_address`, while still falling back to `shipping_address` during the transition. The provider records telemetry to see how many consumers still send/read the old field.
 
-### Giai đoạn 3 — Contract
+### Phase 3 — Contract
 
-Chỉ loại bỏ field cũ khi:
+Remove the old field only when:
 
-- Các client được hỗ trợ đã nâng cấp hoặc đã hết thời hạn hỗ trợ.
-- Partner integration đã xác nhận chuyển đổi.
-- Gateway và service nội bộ không còn tham chiếu field cũ.
-- Metric/log cho thấy không còn request sử dụng field cũ trong cửa sổ quan sát đủ dài.
-- Có thông báo deprecation, thời hạn và phương án hỗ trợ phù hợp.
+- Supported clients have upgraded or reached end of support.
+- Partner integrations have confirmed migration.
+- Gateways and internal services no longer reference the old field.
+- Metrics/logs show zero requests using the old field over a sufficiently long observation window.
+- Deprecation notices, deadlines, and support options have been provided.
 
-Với mobile app, việc người dùng chưa cập nhật có thể kéo dài nhiều tháng. Có thể cần duy trì API cũ lâu hơn hoặc đặt chính sách minimum supported version rõ ràng. Không xóa field chỉ vì client mới đã được phát hành.
+For mobile apps, un-updated users can linger for months. You may need to keep old APIs longer or enforce a clear minimum supported version policy. Never delete a field merely because the new client has been released.
 
-## 5. Quản lý request và response schema
+## 5. Managing Request and Response Schemas
 
-Schema API cần mô tả không chỉ tên và kiểu dữ liệu mà cả yêu cầu bắt buộc, nullability, giá trị mặc định, giới hạn, enum và semantics.
+An API schema must specify not only field names and data types, but also requiredness, nullability, default values, bounds, enums, and semantics.
 
-Ví dụ response JSON:
+Example JSON response:
 
 ```json
 {
@@ -129,22 +129,22 @@ Ví dụ response JSON:
 }
 ```
 
-Hợp đồng cần nói rõ `total_amount` là đơn vị nhỏ nhất hay đơn vị hiển thị, `currency` theo chuẩn nào, `estimated_delivery_at` có thể null không và timestamp dùng UTC hay offset địa phương. Nếu thêm trạng thái mới, client cần xử lý giá trị chưa biết bằng fallback an toàn thay vì giả định chỉ có các giá trị đã biết.
+The contract must state whether `total_amount` is in minor units or display units, which standard `currency` follows, whether `estimated_delivery_at` can be null, and whether timestamps use UTC or a local offset. If new statuses are added, clients must handle unknown values with a safe fallback instead of assuming only known values exist.
 
-### Các quy tắc schema nên thống nhất
+### Schema Rules to Standardize
 
-- Phân biệt field **missing** và field có giá trị `null`; chúng có thể mang ý nghĩa khác nhau.
-- Không đổi kiểu số nguyên sang số thực hoặc string nếu consumer cũ không hỗ trợ.
-- Xác định rõ enum có thể mở rộng; client nên có nhánh `unknown/default`.
-- Định nghĩa độ dài tối đa, pattern, range và quy tắc chuẩn hóa.
-- Mô tả pagination cursor có ổn định qua lần gọi không và cursor có được gắn với filter/sort không.
-- Giữ nguyên semantics của status code, error code và retryability.
-- Quy định idempotency cho request ghi để retry không tạo giao dịch trùng.
-- Xác định timeout, rate limit và kích thước payload tối đa.
+- Distinguish between a **missing** field and a field with value `null`; they can carry different meanings.
+- Do not change integer types to floats or strings if old consumers do not support them.
+- Explicitly mark extensible enums; clients should have an `unknown/default` branch.
+- Define maximum lengths, patterns, ranges, and normalization rules.
+- Document whether pagination cursors are stable across calls and bound to filters/sorts.
+- Keep semantics of status codes, error codes, and retryability intact.
+- Specify idempotency for write requests so retries do not create duplicate transactions.
+- Define timeouts, rate limits, and maximum payload sizes.
 
-### Ví dụ xử lý enum mở rộng
+### Example of Handling Extensible Enums
 
-Client nên tránh giả định enum chỉ chứa những giá trị được biết tại thời điểm build:
+Clients should avoid assuming an enum contains only values known at build time:
 
 ```typescript
 type OrderStatus = "pending" | "confirmed" | "cancelled";
@@ -163,33 +163,33 @@ function renderOrderStatus(status: string): string {
 }
 ```
 
-Ví dụ dùng `string` ở ranh giới parse để cho phép fallback. Trong code domain, có thể chuyển sang kiểu đã kiểm tra và giữ nguyên raw value nếu cần hiển thị hoặc log. Không nên tự động coi trạng thái chưa biết là `confirmed` hoặc trạng thái thành công khác.
+The example uses `string` at the parsing boundary to allow fallback. Inside domain code, you can convert to a validated type while retaining the raw value for display or logging if needed. Never automatically treat an unknown status as `confirmed` or another success state.
 
-## 6. Chọn chiến lược versioning API
+## 6. Choosing an API Versioning Strategy
 
-Versioning giúp nhiều hợp đồng có thể cùng tồn tại khi thay đổi không thể giữ tương thích. Không phải thay đổi nào cũng cần tăng major version; thêm endpoint hoặc field tùy chọn thường có thể phát hành trong cùng version nếu contract policy cho phép.
+Versioning allows multiple contracts to coexist when changes cannot remain compatible. Not every change requires incrementing the major version; adding endpoints or optional fields can often ship within the same version if contract policy permits.
 
-| Cách versioning | Ví dụ | Ưu điểm | Đánh đổi |
+| Versioning Approach | Example | Pros | Trade-offs |
 | --- | --- | --- | --- |
-| URI/path | `/api/v1/orders`, `/api/v2/orders` | Dễ nhìn, dễ định tuyến, log và cache theo path | Có thể nhân đôi route; client phải thay URL |
-| Header | `X-API-Version: 2` | URL ổn định, version là metadata request | Khó quan sát hơn nếu log không ghi header; cache cần vary đúng |
-| Media type / content negotiation | `Accept: application/vnd.example.order-v2+json` | Version gắn với representation | Phức tạp hơn với client, gateway và tooling |
-| Query parameter | `/orders?api-version=2` | Dễ thử nghiệm và tương thích một số nền tảng | Cache, signature và routing cần xử lý cẩn thận |
-| Endpoint theo capability | `/orders` cùng response/feature negotiation | Có thể tránh nhân đôi API version khi thay đổi nhỏ | Cần thiết kế rõ capability và fallback |
+| URI/path | `/api/v1/orders`, `/api/v2/orders` | Visible, easy to route, log, and cache by path | Can duplicate routes; clients must change URLs |
+| Header | `X-API-Version: 2` | Stable URLs, version is request metadata | Harder to observe if logs omit headers; caches must vary properly |
+| Media type / content negotiation | `Accept: application/vnd.example.order-v2+json` | Version bound to representation | More complex for clients, gateways, and tooling |
+| Query parameter | `/orders?api-version=2` | Easy to test and compatible with some platforms | Caches, signatures, and routing require careful handling |
+| Capability-based endpoint | `/orders` with response/feature negotiation | Avoids duplicating API versions for small changes | Requires clear capability and fallback design |
 
-Chọn một quy ước nhất quán cho API public và internal. Tránh trộn nhiều cơ chế versioning mà không có precedence rõ ràng. Nếu request vừa có path `/v1` vừa có header `X-API-Version: 2`, gateway cần từ chối hoặc xác định quy tắc ưu tiên; không để từng service tự diễn giải khác nhau.
+Pick one consistent convention for public and internal APIs. Avoid mixing multiple versioning mechanisms without clear precedence. If a request has both path `/v1` and header `X-API-Version: 2`, the gateway should reject it or enforce a defined precedence rule rather than letting each service interpret it differently.
 
-### Khi nào cần version mới?
+### When Is a New Version Needed?
 
-Thường cân nhắc major version mới khi thay đổi phá vỡ contract và không thể duy trì hành vi cũ hợp lý, chẳng hạn xóa field bắt buộc, đổi semantics hoặc thay authentication model. Với thay đổi additive, có thể giữ version hiện tại và phát hành theo chính sách tương thích đã công bố.
+A new major version is typically considered when a change breaks the contract and old behavior cannot reasonably be preserved—such as removing required fields, changing semantics, or altering the authentication model. For additive changes, you can keep the current version and release under the published compatibility policy.
 
-Version trong URL không phải phiên bản image hoặc release của service. `API v1` có thể được phục vụ bởi nhiều release nội bộ khác nhau; một release `checkout-api:v2.8.1` có thể tiếp tục phục vụ contract `/api/v1` và `/api/v2` cùng lúc.
+The version in the URL is not the service's image or release version. `API v1` may be served by multiple internal releases; a single release `checkout-api:v2.8.1` can serve both `/api/v1` and `/api/v2` contracts simultaneously.
 
-## 7. Client capability và negotiation
+## 7. Client Capabilities and Negotiation
 
-Không phải lúc nào client cũng cần gửi version tường minh. Với một số API, gateway/provider có thể suy ra capability từ path, media type, header hoặc version của client. Điều quan trọng là negotiation phải xác định được hợp đồng thực sự được hỗ trợ.
+Clients do not always need to send an explicit version. For some APIs, the gateway/provider can infer capabilities from path, media type, headers, or client version. What matters is that negotiation determines the actual supported contract.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /api/v2/orders/ord_123 HTTP/1.1
@@ -200,9 +200,9 @@ X-API-Capabilities: order-delivery-window,refund-reason
 Authorization: Bearer <access-token>
 ```
 
-`X-Client-Version` mô tả bản client; `X-API-Capabilities` là ví dụ header nội bộ/public do hệ thống định nghĩa để trao đổi capability. Đây không phải header chuẩn HTTP. Không nên tin capability do client tự khai báo để cấp quyền; nó chỉ nên giúp chọn representation/hành vi đã được xác thực và hỗ trợ.
+`X-Client-Version` describes the client build; `X-API-Capabilities` is an example custom internal/public header defined by the system to exchange capabilities. It is not a standard HTTP header. Never trust self-declared client capabilities for authorization; use them only to choose an already authenticated and supported representation or behavior.
 
-Một cách đơn giản hơn là server trả capability metadata hoặc version trong response:
+A simpler approach is for the server to return capability metadata or version in the response:
 
 ```json
 {
@@ -214,37 +214,37 @@ Một cách đơn giản hơn là server trả capability metadata hoặc versio
 }
 ```
 
-Client chỉ sử dụng capability khi server xác nhận hỗ trợ. Khi capability không có, client cần fallback theo hợp đồng. Không nên yêu cầu mọi client gửi một danh sách capability dài nếu API có thể duy trì tương thích bằng cách thêm field tùy chọn.
+The client uses a capability only when the server confirms support. When a capability is absent, the client falls back per the contract. Avoid requiring every client to send a long list of capabilities if the API can preserve compatibility by adding optional fields.
 
-## 8. Vai trò của API gateway trong tương thích phiên bản
+## 8. Role of the API Gateway in Version Compatibility
 
-Gateway là điểm phù hợp để thực hiện một số chính sách chung, nhưng không nên biến gateway thành nơi che giấu mọi khác biệt nghiệp vụ.
+The gateway is a good place to enforce shared policies, but it should not become a layer that hides all business differences.
 
-Gateway có thể:
+A gateway can:
 
-- Định tuyến path/header/media type tới backend hỗ trợ version tương ứng.
-- Xác thực token, scope, client identity và áp dụng rate limit theo client/version.
-- Kiểm tra schema ở mức cơ bản và từ chối request không hợp lệ.
-- Ghi telemetry theo API version, client version, backend release và route.
-- Thêm hoặc chuẩn hóa header correlation ID, trace context và deprecation metadata.
-- Áp dụng adapter đơn giản giữa format cũ/mới khi mapping rõ ràng và đã kiểm thử.
-- Duy trì route cũ trong thời hạn deprecation và điều phối shutdown có kiểm soát.
+- Route paths/headers/media types to backends supporting the corresponding version.
+- Validate tokens, scopes, and client identities, and apply rate limits by client/version.
+- Perform basic schema validation and reject invalid requests.
+- Emit telemetry by API version, client version, backend release, and route.
+- Inject or normalize correlation IDs, trace context, and deprecation metadata headers.
+- Apply simple adapters between old/new formats when mappings are unambiguous and tested.
+- Maintain old routes during the deprecation window and coordinate controlled shutdown.
 
-Gateway không nên:
+A gateway should not:
 
-- Tự đoán ý nghĩa nghiệp vụ của field hoặc tự điền giá trị có thể làm thay đổi kết quả.
-- Chuyển đổi kiểu dữ liệu gây mất độ chính xác mà không có quy tắc rõ.
-- Biến lỗi từ service thành response thành công để che giấu vấn đề.
-- Làm mất header idempotency, authorization, trace hoặc metadata cần thiết.
-- Duy trì vô thời hạn quá nhiều adapter khiến không ai biết contract nào là chuẩn.
+- Guess the business meaning of fields or auto-fill values that alter outcomes.
+- Perform lossy data type conversions without explicit rules.
+- Turn service errors into success responses to mask issues.
+- Drop idempotency, authorization, trace headers, or required metadata.
+- Maintain too many adapters indefinitely until no one knows which contract is canonical.
 
-Nếu cần adapter, đặt tên, version, owner và thời hạn. Ưu tiên giữ canonical domain model ở service; gateway chỉ xử lý việc chuyển đổi ở ranh giới giao tiếp.
+If an adapter is needed, give it a name, version, owner, and expiration date. Prefer keeping a canonical domain model in the service; the gateway should only handle translation at the communication boundary.
 
-## 9. Định tuyến nhiều API version tới nhiều backend
+## 9. Routing Multiple API Versions to Multiple Backends
 
-Gateway có thể route `/api/v1` tới backend tương thích cũ và `/api/v2` tới backend mới. Cũng có thể cả hai route đi tới cùng một service release nếu service hỗ trợ song song hai contract.
+A gateway can route `/api/v1` to an old-compatible backend and `/api/v2` to a new backend. Both routes can also point to the same service release if that service supports both contracts in parallel.
 
-Ví dụ `HTTPRoute` Gateway API:
+Example Gateway API `HTTPRoute`:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -274,35 +274,35 @@ spec:
           port: 8080
 ```
 
-Đây là cấu hình minh họa. Gateway, listener, controller và hai Service phải tồn tại; controller phải hỗ trợ Gateway API version và các rule đã khai báo. Cần xác minh trạng thái route được chấp nhận, backend healthy và request thực tới đúng service.
+This configuration is illustrative. The Gateway, listener, controller, and both Services must exist; the controller must support the declared Gateway API version and rules. Verify that the route status is accepted, backends are healthy, and real requests reach the intended service.
 
-Nếu route theo header thay vì path, cần ghi header version vào access log và bảo đảm cache key phân biệt representation. Với HTTP caching, khi response phụ thuộc vào header như `Accept` hoặc `X-API-Version`, cấu hình `Vary` phù hợp; nếu không, cache có thể trả response của version này cho client version khác.
+If routing by header rather than path, log the version header in access logs and ensure cache keys differentiate representations. With HTTP caching, when responses vary by headers such as `Accept` or `X-API-Version`, configure `Vary` properly; otherwise a cache may serve one version's response to a client of another version.
 
-### Không route chỉ theo client version nếu không cần
+### Avoid Routing Solely by Client Version When Unnecessary
 
-Client version có thể hữu ích để quan sát hoặc áp dụng policy, nhưng không nên giả định mọi bản client cùng hỗ trợ một contract. Một ứng dụng mobile có thể giữ nguyên app version nhưng thay đổi capability qua remote config; một web client có thể được cập nhật ngay khi tải lại trang. Hãy ưu tiên API contract/capability thực tế và chính sách hỗ trợ được công bố.
+Client version is useful for observability or policy enforcement, but do not assume every instance of a client build supports the exact same contract. A mobile app may keep the same app version while toggling capabilities via remote config; a web client can update as soon as the page reloads. Prioritize actual API contracts/capabilities and published support policies.
 
-## 10. Tương thích giữa gateway và service nội bộ
+## 10. Compatibility Between Gateways and Internal Services
 
-Gateway không phải ranh giới duy nhất. Các service nội bộ cũng có consumer và provider độc lập. Ví dụ `checkout-api` gọi `pricing-service`; khi pricing thay response, checkout có thể lỗi dù public API không đổi.
+The gateway is not the only boundary. Internal services also have independent consumers and providers. For example, `checkout-api` calls `pricing-service`; when pricing changes its response, checkout can break even though the public API did not change.
 
-Áp dụng cùng nguyên tắc cho internal API:
+Apply the same principles to internal APIs:
 
-- Xác định consumer/provider owner và danh sách caller.
-- Thay đổi additive trước, loại bỏ field cũ sau khi consumer đã chuyển.
-- Không giả định service nội bộ có thể deploy đồng thời.
-- Giữ contract test giữa service consumer và provider.
-- Định nghĩa timeout, retry, circuit breaker và idempotency theo semantics.
-- Version hóa event/message schema nếu giao tiếp qua queue hoặc stream.
-- Theo dõi request theo service release và contract version.
+- Identify consumer/provider owners and the caller list.
+- Make additive changes first and remove old fields only after consumers have migrated.
+- Never assume internal services can be deployed simultaneously.
+- Maintain contract tests between service consumers and providers.
+- Define timeouts, retries, circuit breakers, and idempotency based on semantics.
+- Version event/message schemas when communicating over queues or streams.
+- Track requests by service release and contract version.
 
-Với service-to-service, một header `X-API-Version` không thay thế service identity, mTLS hoặc authorization. Không cho phép consumer chọn một version backend mà nó không được cấp quyền sử dụng.
+For service-to-service traffic, an `X-API-Version` header does not replace service identity, mTLS, or authorization. Do not allow a consumer to select a backend version it is not authorized to use.
 
-## 11. Lỗi API và semantics cần giữ ổn định
+## 11. Keeping API Errors and Semantics Stable
 
-Client thường phụ thuộc vào status code và error body để quyết định hiển thị thông báo, retry hoặc yêu cầu người dùng đăng nhập lại. Thay đổi lỗi có thể phá vỡ client dù response thành công không đổi.
+Clients often rely on status codes and error bodies to decide whether to show a message, retry, or prompt the user to re-authenticate. Changing errors can break clients even when success responses stay identical.
 
-Ví dụ error format:
+Example error format:
 
 ```json
 {
@@ -315,54 +315,54 @@ Ví dụ error format:
 }
 ```
 
-Đây là ví dụ định dạng lỗi theo phong cách Problem Details có mở rộng field `code` và `request_id`. Hợp đồng cần giữ ổn định mã lỗi máy đọc được; `detail` có thể thay đổi câu chữ và không nên được client dùng làm điều kiện logic.
+This is a Problem Details–style error example extended with `code` and `request_id`. The contract must keep machine-readable error codes stable; `detail` wording may change and should not be used by clients for conditional logic.
 
-Một số quy tắc:
+Several rules:
 
-- Dùng status code nhất quán với semantics HTTP và mô tả trong API contract.
-- Có error code ổn định để client xử lý, không parse câu chữ thông báo.
-- Phân biệt lỗi có thể retry và lỗi không thể retry.
-- Không retry request ghi nếu không có idempotency hoặc cơ chế bảo đảm an toàn.
-- Không đổi `401` thành `403` hoặc ngược lại tùy tiện nếu client có hành vi khác nhau cho hai trạng thái.
-- Giữ correlation/request ID để hỗ trợ điều tra.
-- Không trả stack trace, SQL, secret hoặc thông tin nội bộ trong error body.
+- Use status codes consistent with HTTP semantics and the API contract.
+- Provide stable error codes for programmatic client handling instead of parsing human-readable messages.
+- Distinguish retryable errors from non-retryable errors.
+- Do not retry write requests without idempotency or safety guarantees.
+- Do not arbitrarily change `401` to `403` or vice versa if clients behave differently for those statuses.
+- Preserve correlation/request IDs for investigation.
+- Never return stack traces, SQL, secrets, or internal details in error bodies.
 
-## 12. Contract testing và kiểm thử ma trận phiên bản
+## 12. Contract Testing and Version Matrix Verification
 
-Unit test của provider có thể pass nhưng client thực tế vẫn lỗi do parser, header, gateway policy hoặc cách serialize. Contract testing giúp xác minh hai phía đồng ý về request/response và semantics.
+Provider unit tests may pass while real clients still fail due to parsers, headers, gateway policies, or serialization differences. Contract testing verifies that both sides agree on requests, responses, and semantics.
 
-Các dạng kiểm thử hữu ích:
+Useful test types:
 
-| Kiểm thử | Nội dung | Phát hiện |
+| Test | Content | What It Catches |
 | --- | --- | --- |
-| Schema validation | Request/response tuân theo OpenAPI/JSON Schema/Protobuf contract | Field thiếu, kiểu sai, enum hoặc format không hợp lệ |
-| Consumer-driven contract | Consumer mô tả interaction cần thiết; provider xác minh đáp ứng | Provider mới phá vỡ nhu cầu của client/service đang tồn tại |
-| Provider compatibility | Provider mới chạy với contract của các consumer được hỗ trợ | Thay đổi backend phá vỡ client cũ |
-| Consumer compatibility | Client mới chạy với response/provider cũ | Client giả định field hoặc capability mới luôn có |
-| Gateway integration | Route, auth, header, transform và cache | Gateway làm mất hoặc thay đổi contract |
-| End-to-end workflow | Hoàn tất hành trình thực tế qua nhiều service | Sai semantics giữa nhiều thành phần |
-| Rollback test | Quay về phiên bản cũ sau khi version mới đã xử lý dữ liệu | Dữ liệu hoặc event không còn tương thích |
+| Schema validation | Requests/responses conform to OpenAPI/JSON Schema/Protobuf contract | Missing fields, wrong types, invalid enums or formats |
+| Consumer-driven contract | Consumer describes required interactions; provider verifies compliance | New provider breaks existing client/service needs |
+| Provider compatibility | New provider tested against contracts of supported consumers | Backend changes break old clients |
+| Consumer compatibility | New client tested against old responses/providers | Client assumes new fields or capabilities are always present |
+| Gateway integration | Routes, auth, headers, transforms, and caching | Gateway drops or alters contract elements |
+| End-to-end workflow | Complete real user journeys across multiple services | Semantic mismatches across components |
+| Rollback test | Revert to old version after new version has processed data | Data or events are no longer compatible |
 
-### Ma trận phiên bản cần kiểm tra
+### Version Matrix to Test
 
-Không nhất thiết chạy mọi tổ hợp có thể tồn tại. Hãy xác định các tổ hợp theo cửa sổ rollout và chính sách hỗ trợ:
+You do not necessarily have to run every conceivable combination. Select combinations based on your rollout window and support policy:
 
-| Client | Gateway | Service | Kết quả cần xác nhận |
+| Client | Gateway | Service | Result to Verify |
 | --- | --- | --- | --- |
-| Cũ | Cũ | Cũ | Baseline hiện tại |
-| Cũ | Mới | Mới | Client cũ vẫn dùng được khi backend đã nâng cấp |
-| Mới | Mới | Cũ | Client mới có fallback khi service chưa nâng cấp không? |
-| Cũ | Mới | Cũ | Gateway mới không làm hỏng contract cũ |
-| Mới | Cũ | Mới | Gateway cũ có chuyển tiếp đúng request/header không? |
-| Partner cũ | Mới | Mới | Tích hợp bên ngoài còn được hỗ trợ không? |
+| Old | Old | Old | Current baseline |
+| Old | New | New | Old clients still work when backend upgrades |
+| New | New | Old | New clients fall back when service has not upgraded yet |
+| Old | New | Old | New gateway does not break old contract |
+| New | Old | New | Old gateway forwards new requests/headers properly |
+| Old partner | New | New | External integrations remain supported |
 
-Kiểm thử cần bao gồm trường hợp field missing/null, enum chưa biết, token cũ, pagination, retry, timeout, request body lớn và lỗi dependency. Với mobile client, giữ lại ít nhất các phiên bản đang nằm trong chính sách hỗ trợ thực tế.
+Tests should cover missing/null fields, unknown enums, old tokens, pagination, retries, timeouts, large request bodies, and dependency errors. For mobile clients, retain at least the versions still covered by the actual support policy.
 
-## 13. Consumer-driven contract và OpenAPI
+## 13. Consumer-Driven Contracts and OpenAPI
 
-OpenAPI giúp mô tả endpoint, schema, authentication và response. Tuy nhiên, file OpenAPI chỉ có giá trị khi được cập nhật và dùng trong pipeline. Consumer-driven contract bổ sung góc nhìn của client: consumer thực sự cần những interaction nào và provider có còn đáp ứng chúng không.
+OpenAPI helps describe endpoints, schemas, authentication, and responses. However, an OpenAPI file is valuable only when kept up to date and enforced in pipelines. Consumer-driven contracts add the client's perspective: which interactions consumers actually rely on and whether the provider still satisfies them.
 
-Ví dụ một phần OpenAPI rút gọn:
+Example condensed OpenAPI snippet:
 
 ```yaml
 openapi: 3.1.0
@@ -404,32 +404,32 @@ components:
           type: [string, "null"]
 ```
 
-Ví dụ chỉ minh họa cách mô tả một endpoint và field tùy chọn có thể null. Trong API thật cần mô tả thêm currency/unit, enum, format, error response, security scheme, pagination, rate limit và semantics nghiệp vụ. Không dựa vào `info.version` để thay thế version của từng schema nếu nhiều contract được phục vụ song song.
+This example only illustrates describing an endpoint and a nullable optional field. Real APIs must also document currency/units, enums, formats, error responses, security schemes, pagination, rate limits, and business semantics. Do not rely on `info.version` to replace individual schema versions when multiple contracts are served concurrently.
 
-Pipeline có thể:
+A pipeline can:
 
-1. Lint và validate OpenAPI/schema.
-2. So sánh contract mới với bản đã phát hành để phát hiện breaking change.
-3. Chạy consumer-driven contract tests cho các consumer đang được hỗ trợ.
-4. Chạy provider tests với dữ liệu và request mẫu.
-5. Deploy lên staging và chạy integration test qua gateway.
-6. Chỉ cho phép promote khi các contract quan trọng đạt.
+1. Lint and validate OpenAPI/schemas.
+2. Diff the new contract against the released contract to detect breaking changes.
+3. Run consumer-driven contract tests for supported consumers.
+4. Run provider tests with sample data and requests.
+5. Deploy to staging and run integration tests through the gateway.
+6. Allow promotion only when critical contracts pass.
 
-## 14. Deprecation và sunset API cũ
+## 14. Deprecation and Sunsetting Old APIs
 
-Khi cần loại bỏ API version hoặc field cũ, hãy thực hiện deprecation có kế hoạch. Deprecation nghĩa là thông báo một API/field không còn được khuyến nghị và sẽ bị loại bỏ theo lịch; sunset là thời điểm dự kiến ngừng cung cấp.
+When retiring an old API version or field, execute a planned deprecation. Deprecation means announcing that an API/field is no longer recommended and is scheduled for removal; sunset is the planned date when service stops.
 
-Một quy trình deprecation nên có:
+A deprecation process should include:
 
-1. Xác định endpoint/field/client bị ảnh hưởng và lý do thay đổi.
-2. Công bố API thay thế, hướng dẫn migration và thời hạn hỗ trợ.
-3. Đo request theo client/API version để biết ai còn sử dụng.
-4. Thông báo trực tiếp cho partner/tenant quan trọng theo quy trình hỗ trợ.
-5. Có thể thêm response header deprecation/sunset nếu phù hợp với chính sách và nền tảng.
-6. Theo dõi usage và lỗi sau khi client chuyển đổi.
-7. Ngừng API cũ khi hết thời hạn và các consumer quan trọng đã được xử lý.
+1. Identifying affected endpoints/fields/clients and the reason for change.
+2. Publishing the replacement API, migration guide, and support deadline.
+3. Measuring requests by client/API version to see who still uses it.
+4. Directly notifying key partners/tenants per support procedures.
+5. Optionally adding deprecation/sunset response headers when aligned with policy and platform.
+6. Monitoring usage and errors as clients migrate.
+7. Decommissioning the old API once the deadline passes and critical consumers have been handled.
 
-Ví dụ response header minh họa:
+Illustrative response headers:
 
 ```http
 Deprecation: @1798761600
@@ -437,105 +437,105 @@ Sunset: Tue, 31 Mar 2027 00:00:00 GMT
 Link: <https://developer.example.com/migrations/orders-v1-to-v2>; rel="deprecation"
 ```
 
-Giá trị ngày trong ví dụ chỉ minh họa một thời điểm; khi triển khai cần dùng đúng cú pháp và chính sách header theo tiêu chuẩn/implementation hiện hành. Header không thay thế thông báo chủ động, tài liệu migration hoặc theo dõi consumer.
+The date values in the example merely illustrate a point in time; in implementation, follow current header syntax and policy standards. Headers do not replace proactive outreach, migration documentation, or consumer tracking.
 
-Với client không thể ép cập nhật, có thể cần duy trì version cũ lâu hơn, giới hạn tính năng mới hoặc áp dụng minimum supported client version có thông báo và lộ trình rõ ràng. Việc chặn client cũ cần được xem xét theo tác động người dùng và cam kết dịch vụ.
+For clients that cannot be forced to update, you may need to keep old versions longer, restrict new features, or enforce a minimum supported client version with clear notice and roadmap. Blocking old clients must be weighed against user impact and service commitments.
 
-## 15. Quan sát tương thích API trong production
+## 15. Observing API Compatibility in Production
 
-Để biết contract cũ còn được sử dụng hay không, telemetry cần phân biệt API version, client version, gateway release và backend release.
+To know whether an old contract is still in use, telemetry must distinguish API version, client version, gateway release, and backend release.
 
-Các metric/log hữu ích:
+Useful metrics and logs:
 
-- Request count theo API version, route, method và client type.
-- Tỷ lệ 4xx/5xx, timeout và lỗi schema theo version.
-- Số request còn gửi field cũ hoặc thiếu field mới.
-- Tỷ lệ client gửi enum/capability không nhận diện.
-- Request latency và response size theo version.
-- Tỷ lệ retry, idempotency conflict và lỗi auth/token.
-- Consumer/service nào còn gọi endpoint cũ.
-- Thời điểm request cuối cùng của từng client/version.
+- Request count by API version, route, method, and client type.
+- 4xx/5xx rates, timeouts, and schema errors by version.
+- Count of requests still sending old fields or missing new fields.
+- Rate of clients sending unrecognized enums or capabilities.
+- Request latency and response size by version.
+- Retry rate, idempotency conflicts, and auth/token errors.
+- Which consumers/services are still calling old endpoints.
+- Timestamp of the last request from each client/version.
 
-Tránh đưa user ID, email, access token hoặc toàn bộ URL có dữ liệu nhạy cảm vào metric label. Dùng ID giả danh, sampling và log có kiểm soát để điều tra. Cardinality của label như `client_version` cần được giới hạn theo cách phù hợp.
+Avoid placing user IDs, emails, access tokens, or full URLs containing sensitive data into metric labels. Use pseudonymous IDs, sampling, and controlled logging for investigations. Label cardinality such as `client_version` must be bounded appropriately.
 
-Khi theo dõi deprecation, không chỉ nhìn tổng request. Một partner có ít request nhưng quy trình kinh doanh quan trọng có thể vẫn phụ thuộc API cũ. Cần kết hợp usage telemetry với danh sách consumer owner và xác nhận chuyển đổi.
+When monitoring deprecation, do not look only at total requests. A partner with low request volume may still depend on the old API for a critical business flow. Combine usage telemetry with a consumer owner inventory and migration sign-offs.
 
-## 16. Quy trình phát hành API tương thích
+## 16. Compatible API Release Process
 
-Một quy trình tham khảo khi thay đổi API:
+A reference workflow for API changes:
 
-1. **Inventory:** liệt kê client, gateway, service và partner đang dùng contract hiện tại.
-2. **Classify:** phân loại thay đổi additive hay breaking; đánh giá backward/forward compatibility.
-3. **Design:** chọn cách versioning, schema, fallback, deprecation và thời hạn hỗ trợ.
-4. **Test:** chạy schema diff, contract tests, compatibility matrix và end-to-end workflow.
-5. **Expand provider:** triển khai provider/gateway có thể phục vụ cả contract cũ và mới.
-6. **Migrate consumers:** nâng client/service theo nhóm; quan sát usage và lỗi theo version.
-7. **Promote:** mở rộng traffic hoặc capability khi các gate đạt.
-8. **Deprecate:** thông báo và ngừng khuyến nghị contract cũ sau khi consumer đã chuyển.
-9. **Contract:** loại bỏ route/field cũ khi hết cửa sổ hỗ trợ và có xác nhận.
+1. **Inventory:** list clients, gateways, services, and partners using the current contract.
+2. **Classify:** classify changes as additive or breaking; assess backward/forward compatibility.
+3. **Design:** choose versioning, schema, fallbacks, deprecation, and support window.
+4. **Test:** run schema diffs, contract tests, compatibility matrix, and end-to-end workflows.
+5. **Expand provider:** deploy providers/gateways capable of serving both old and new contracts.
+6. **Migrate consumers:** upgrade clients/services in waves; observe usage and errors by version.
+7. **Promote:** expand traffic or capabilities when gates pass.
+8. **Deprecate:** announce and discourage use of the old contract after consumers migrate.
+9. **Contract:** remove old routes/fields after the support window closes and sign-off is obtained.
 
-Với Rolling Update, provider mới có thể cùng chạy với provider cũ; cần giữ contract tương thích giữa các replica và schema. Với Blue-Green, Green phải hỗ trợ các client hiện có ngay khi nhận traffic. Với Canary, cả stable và candidate cần hiểu request/response mà router có thể gửi tới. Với multi-region, các region có thể cập nhật khác thời điểm nên contract phải hỗ trợ version skew trong thời gian dài hơn.
+With Rolling Update, new providers may run alongside old providers; keep contracts compatible across replicas and schemas. With Blue-Green, Green must support existing clients immediately upon receiving traffic. With Canary, both stable and candidate must understand requests/responses the router may send them. In multi-region setups, regions may update at different times, so contracts must tolerate version skew over longer windows.
 
-## 17. Thực hành: nâng cấp Orders API từ v1 lên v2
+## 17. Practice Exercise: Upgrading Orders API from v1 to v2
 
-**Bối cảnh:** một hệ thống thương mại điện tử có web client, mobile client, API gateway và `orders-service`. API v1 dùng field `shipping_address`; nhóm muốn bổ sung `delivery_address` và endpoint mới để hiển thị khoảng thời gian giao hàng. Mobile client cũ có thể chưa cập nhật trong nhiều tuần.
+**Context:** an e-commerce system has a web client, mobile client, API gateway, and `orders-service`. API v1 uses `shipping_address`; the team wants to add `delivery_address` and a new endpoint to display delivery time windows. Legacy mobile clients may go un-updated for weeks.
 
-### Phần A — Lập inventory và compatibility matrix
+### Part A — Build Inventory and Compatibility Matrix
 
-1. Liệt kê web/mobile/partner client, gateway và service consumer.
-2. Ghi API version và các field/status mà mỗi consumer đang dùng.
-3. Xác định tổ hợp cũ/mới có thể tồn tại trong rollout.
-4. Phân loại field mới là optional; xác định các thay đổi nào sẽ là breaking.
+1. List web/mobile/partner clients, gateways, and service consumers.
+2. Record the API version and fields/statuses used by each consumer.
+3. Identify old/new combinations that can exist during rollout.
+4. Classify the new field as optional; identify which changes would be breaking.
 
-### Phần B — Expand provider
+### Part B — Expand Provider
 
-1. Cập nhật `orders-service` để chấp nhận `shipping_address` và `delivery_address`.
-2. Xác định quy tắc ưu tiên nếu request có cả hai field và cách xử lý nếu giá trị khác nhau.
-3. Trả response có field mới theo chính sách tương thích; giữ field cũ trong giai đoạn chuyển tiếp.
-4. Cập nhật gateway để chuyển tiếp field/header và ghi telemetry theo API/client version.
-5. Chạy contract tests với client cũ và service consumer cũ.
+1. Update `orders-service` to accept both `shipping_address` and `delivery_address`.
+2. Define the precedence rule if a request includes both fields and how to handle differing values.
+3. Return responses with the new field per compatibility policy; retain the old field during transition.
+4. Update the gateway to forward fields/headers and record telemetry by API/client version.
+5. Run contract tests against old clients and old service consumers.
 
-### Phần C — Migrate consumer
+### Part C — Migrate Consumers
 
-1. Phát hành web client mới đọc `delivery_address` và fallback khi field chưa có.
-2. Phát hành mobile client mới theo lịch; giữ hỗ trợ phiên bản cũ theo chính sách.
-3. Cập nhật partner/service consumer và theo dõi request còn dùng field cũ.
-4. Kiểm tra endpoint mới qua gateway, auth, rate limit, cache và error handling.
+1. Release the new web client reading `delivery_address` with fallback when the field is absent.
+2. Release the new mobile client on schedule; keep supporting old versions per policy.
+3. Update partner/service consumers and monitor requests still using the old field.
+4. Verify the new endpoint through the gateway, auth, rate limiting, caching, and error handling.
 
-### Phần D — Deprecate và contract
+### Part D — Deprecate and Contract
 
-1. Công bố thời hạn deprecation và tài liệu chuyển đổi.
-2. Theo dõi usage của field/endpoint cũ trong cửa sổ đủ dài.
-3. Xác nhận các consumer quan trọng đã chuyển hoặc có kế hoạch hỗ trợ.
-4. Chỉ loại bỏ field cũ khi hết thời hạn hỗ trợ và có phê duyệt.
-5. Kiểm tra rollback: service cũ có đọc được dữ liệu được tạo bởi client/provider mới không?
+1. Publish the deprecation deadline and migration guide.
+2. Monitor usage of the old field/endpoint over a sufficiently long window.
+3. Confirm key consumers have migrated or have a support plan.
+4. Remove the old field only after the support deadline passes and approval is granted.
+5. Check rollback: can the old service read data created by new clients/providers?
 
-### Phiếu ghi kết quả
+### Results Record Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to Retain |
 | --- | --- |
-| Consumer inventory | Client, partner, gateway và service owner |
-| Contract | OpenAPI/schema version, request/response và error semantics |
-| Compatibility matrix | Các tổ hợp client/gateway/service cũ-mới đã kiểm thử |
+| Consumer inventory | Clients, partners, gateway, and service owners |
+| Contract | OpenAPI/schema version, request/response, and error semantics |
+| Compatibility matrix | Tested old/new client/gateway/service combinations |
 | Change classification | Additive/breaking, backward/forward compatibility |
-| Versioning | URI/header/media type/capability và quy tắc precedence |
-| Gateway | Route, auth, transform, cache/Vary và telemetry |
-| Contract tests | Schema diff, consumer/provider tests và E2E result |
-| Deprecation | Thông báo, deadline, usage còn lại và xác nhận consumer |
-| Rollback | Khả năng tương thích dữ liệu và thời gian quay về contract cũ |
+| Versioning | URI/header/media type/capability and precedence rules |
+| Gateway | Routes, auth, transforms, cache/Vary, and telemetry |
+| Contract tests | Schema diff, consumer/provider tests, and E2E results |
+| Deprecation | Notices, deadlines, remaining usage, and consumer sign-offs |
+| Rollback | Data compatibility and time to revert to the old contract |
 
-## 18. Tiêu chí hoàn thành bài thực hành
+## 18. Exercise Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Giải thích vì sao client, gateway và service có thể chạy các phiên bản khác nhau cùng lúc.
-2. Phân biệt backward compatibility và forward compatibility theo đúng consumer/provider.
-3. Nhận diện thay đổi API additive và breaking ở request, response, enum, error và semantics.
-4. Áp dụng expand–migrate–contract để đổi field mà không yêu cầu mọi client cập nhật cùng lúc.
-5. Chọn chiến lược versioning API và quy tắc negotiation rõ ràng.
-6. Xác định vai trò và giới hạn của gateway trong routing, validation, transformation và observability.
-7. Thiết kế contract test và ma trận phiên bản cho client/gateway/service.
-8. Lập kế hoạch deprecation/sunset dựa trên usage thực tế và chính sách hỗ trợ.
-9. Phát hành và rollback API mà không làm mất tương thích dữ liệu hoặc phá vỡ consumer đang được hỗ trợ.
+1. Explain why clients, gateways, and services can run different versions concurrently.
+2. Distinguish backward compatibility and forward compatibility with respect to consumer and provider.
+3. Identify additive and breaking API changes in requests, responses, enums, errors, and semantics.
+4. Apply expand–migrate–contract to change a field without forcing all clients to update simultaneously.
+5. Choose an API versioning strategy and clear negotiation rules.
+6. Define the role and limits of a gateway in routing, validation, transformation, and observability.
+7. Design contract tests and a version matrix for clients, gateways, and services.
+8. Plan deprecation/sunset based on actual usage and support policies.
+9. Release and roll back an API without losing data compatibility or breaking supported consumers.
 
-Giữ tương thích API là quản lý một hợp đồng qua nhiều nhịp phát hành. Khi provider mở rộng trước, consumer chuyển đổi có kiểm soát, gateway định tuyến minh bạch và contract cũ chỉ được loại bỏ sau khi có bằng chứng sử dụng, các thành phần có thể nâng cấp độc lập mà vẫn duy trì hoạt động của toàn hệ thống.
+Maintaining API compatibility means managing a contract across multiple release cadences. When providers expand first, consumers migrate in a controlled manner, gateways route transparently, and old contracts are retired only with usage evidence, components can upgrade independently while keeping the whole system operational.

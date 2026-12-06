@@ -1,189 +1,189 @@
-# Dừng publisher an toàn và chờ các lần gửi đang dở hoàn tất
+# Shutting Down Publishers Safely and Draining In-Flight Publishes
 
-Một publisher RabbitMQ thường chạy trong API server, worker, scheduled job hoặc dịch vụ phát sự kiện sau khi ghi dữ liệu. Khi ứng dụng được triển khai phiên bản mới, bị yêu cầu dừng, nhận tín hiệu `SIGTERM` hoặc gặp sự cố phải đóng kết nối, câu hỏi không chỉ là **“đã gọi `basicPublish()` chưa?”** mà còn là **“những message đã được nhận, đang chờ gửi và đang chờ broker xác nhận sẽ được xử lý ra sao?”**.
+A RabbitMQ publisher typically runs inside an API server, worker, scheduled job, or event-emitting service after writing data. When the application deploys a new version, is asked to stop, receives `SIGTERM`, or encounters an error requiring connection shutdown, the question is not just **"has `basicPublish()` been called?"** but also **"what happens to messages already accepted, queued to send, and awaiting broker confirmation?"**.
 
-Nếu đóng AMQP connection quá sớm, ứng dụng có thể mất message còn trong bộ đệm nội bộ hoặc không biết những message đang chờ **publisher confirm** đã được broker chấp nhận chưa. Ngược lại, chờ vô hạn khiến shutdown vượt thời hạn orchestration, hệ điều hành buộc kết thúc tiến trình và trạng thái gửi càng khó kiểm soát.
+If an AMQP connection closes too early, the app can lose messages sitting in internal buffers or remain ignorant of whether messages awaiting **publisher confirms** were accepted by the broker. Conversely, waiting indefinitely pushes shutdown past orchestration deadlines, forcing the OS to kill the process and making send states even harder to recover.
 
-Bài thuộc chương **Gửi thông điệp** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, trong bối cảnh xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, publisher confirms, consumer acknowledgements, retry/dead-letter, giới hạn tải, bảo mật và cluster RabbitMQ. Trọng tâm là **graceful shutdown của publisher**: dừng nhận việc mới, gửi hết phần việc đã được chấp nhận, chờ kết quả của những publish đang dở, xử lý quá hạn và đóng tài nguyên theo thứ tự.
+This lesson belongs to the **Message Publishing** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, within the context of building asynchronous messaging systems with exchanges, queues, bindings, publisher confirms, consumer acknowledgements, retries/dead-lettering, load limits, security, and RabbitMQ clusters. The focus is **graceful shutdown of publishers**: stop accepting new work, finish sending accepted work, wait for outcomes of in-flight publishes, handle timeouts, and close resources in order.
 
-> **Nguyên tắc cốt lõi:** graceful shutdown chỉ đạt mục tiêu khi ứng dụng có **ranh giới nhận việc**, **theo dõi message chưa có kết quả**, **thời hạn drain** và **cách khôi phục trường hợp chưa rõ trạng thái**. Publisher confirms cải thiện độ tin cậy nhưng **không tự tạo exactly-once** và không thay thế một nguồn lưu công việc bền vững nếu nghiệp vụ không được phép mất message.
+> **Core principle:** graceful shutdown succeeds only when the app enforces an **intake boundary**, **tracks unresolved messages**, honors a **drain deadline**, and **recovers uncertain states**. Publisher confirms improve reliability yet **do not create exactly-once by themselves** and cannot replace durable work storage when business rules forbid message loss.
 
-## 1. Vì sao `basicPublish()` trả về chưa đủ để đóng connection?
+## 1. Why is `basicPublish()` returning not enough before closing the connection?
 
-Với AMQP 0-9-1, publisher gửi message tới **exchange** kèm **routing key**, sau đó RabbitMQ tìm các queue đích thông qua binding. `Channel.basicPublish(...)` trong Java client chủ yếu thực hiện việc gửi frame qua client/channel; việc method hoàn tất **không đồng nghĩa** broker đã nhận, định tuyến và lưu message theo yêu cầu độ bền.
+In AMQP 0-9-1, publishers send messages to an **exchange** with a **routing key**, and RabbitMQ finds destination queues via bindings. `Channel.basicPublish(...)` in the Java client mainly emits frames onto the client/channel; the method finishing **does not mean** the broker received, routed, and persisted the message per durability requirements.
 
-Các mốc cần phân biệt:
+Milestones to distinguish:
 
-| Mốc | Điều đã biết | Điều **chưa** thể kết luận |
+| Milestone | What is known | What **cannot** yet be concluded |
 | --- | --- | --- |
-| API nhận yêu cầu và ghi nhận vào bộ đệm ứng dụng | Công việc đang nằm ở publisher | Message đã được gửi tới broker |
-| `basicPublish()` trả về bình thường | Client đã thực hiện thao tác gửi mà không báo lỗi tức thời | Broker chắc chắn chấp nhận message |
-| Nhận **publisher confirm ACK** | Broker xác nhận publish theo cơ chế confirm và queue đích liên quan | Consumer đã xử lý nghiệp vụ |
-| Nhận **publisher confirm NACK** | Broker không thể xác nhận publish thành công | Mọi hiệu ứng khác đều được rollback ở tất cả hệ thống |
-| Nhận **`basic.return`** với `mandatory=true` | Message không được route tới queue theo ngữ nghĩa return/alternate exchange | Tự động có queue lưu dự phòng |
-| Consumer gửi **`basic.ack`** | Một delivery đã được consumer xác nhận theo chính sách ứng dụng | Publisher có thể dùng nó thay publisher confirm |
+| API accepts request and writes to app buffer | Work sits inside the publisher | Message was sent to broker |
+| `basicPublish()` returns normally | Client ran send without immediate error | Broker definitely accepted message |
+| Received **publisher confirm ACK** | Broker confirmed publish per confirm semantics and relevant queues | Consumer finished business logic |
+| Received **publisher confirm NACK** | Broker could not confirm publish success | All side effects rolled back across all systems |
+| Received **`basic.return`** with `mandatory=true` | Message failed to route to a queue per return/alternate-exchange semantics | A fallback queue automatically saved it |
+| Consumer sent **`basic.ack`** | A delivery was acknowledged by consumer per app policy | Publisher can substitute it for publisher confirm |
 
-Đặc biệt, publisher confirm có thể ACK **một message không được route tới queue nào**: khi `mandatory=false`, message unroutable có thể bị loại; với `mandatory=true`, broker có thể gửi `basic.return` **trước** confirm ACK. Vì vậy, yêu cầu “gửi thành công tới queue mong muốn” phải xét **cả routing và confirm**, không chỉ ACK.
+Notably, publisher confirm can ACK **a message routed to no queue**: when `mandatory=false`, unroutable messages can be dropped; when `mandatory=true`, the broker can send `basic.return` **before** confirm ACK. Therefore, "successfully delivered to target queue" requires checking **both routing and confirms**, not ACK alone.
 
-### Tình huống ngừng ứng dụng giữa chừng
+### Stopping the application mid-flight
 
 ```mermaid
 sequenceDiagram
     participant API as HTTP API / Job Scheduler
-    participant Pub as Publisher Java/Spring
+    participant Pub as Java/Spring Publisher
     participant MQ as RabbitMQ
     participant Q as Queue
-    API->>Pub: Tạo message A
+    API->>Pub: Create message A
     Pub->>MQ: basic.publish(A)
-    API->>Pub: Tạo message B
-    Note over Pub: B đang ở bộ đệm chưa gửi
+    API->>Pub: Create message B
+    Note over Pub: B is in buffer, not yet sent
     MQ->>Q: Route A
-    Note over Pub: Nhận SIGTERM
-    Pub-->>API: Ngừng nhận việc mới
+    Note over Pub: Receives SIGTERM
+    Pub-->>API: Stop accepting new work
     Pub->>MQ: basic.publish(B)
     MQ-->>Pub: Publisher confirm A
     MQ-->>Pub: Publisher confirm B
-    Pub->>MQ: Đóng channel, connection
-    Note over Pub: Kết thúc tiến trình
+    Pub->>MQ: Close channel, connection
+    Note over Pub: Process exits
 ```
 
-Thứ tự đúng là **ngừng đầu vào → hoàn tất gửi → đợi xác nhận → đóng connection**. Nếu đóng connection ngay khi nhận `SIGTERM`, B có thể chưa được gửi, còn kết quả của A có thể không rõ nếu confirm chưa tới publisher.
+The right sequence is **stop intake → finish sending → await confirms → close connection**. Closing the connection immediately on `SIGTERM` risks never sending B and leaving A's outcome uncertain if its confirm has not arrived yet.
 
-## 2. Định nghĩa “đang dở” và trạng thái phải theo dõi
+## 2. Defining "in-flight" and the states to track
 
-Một publisher hiện đại thường có nhiều tầng bất đồng bộ: request thread, event/outbox relay, bộ đệm trong RAM, luồng thực hiện publish, TCP buffer và queue ở broker. Khi shutdown, không thể chỉ gọi `Thread.sleep(...)` hoặc chờ `queue.isEmpty()` rồi tuyên bố đã hoàn tất.
+A modern publisher often spans multiple asynchronous layers: request threads, event/outbox relays, in-RAM buffers, publisher dispatch threads, TCP buffers, and broker queues. At shutdown, you cannot simply call `Thread.sleep(...)` or wait for `queue.isEmpty()` and declare everything done.
 
-Gợi ý state machine cho **một đơn vị công việc**:
+Suggested state machine for **a unit of work**:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACCEPTED: Đã nhận yêu cầu
-    ACCEPTED --> QUEUED: Lưu vào bộ đệm/outbox
-    QUEUED --> SENDING: Chọn gửi lên RabbitMQ
-    SENDING --> PENDING_CONFIRM: Đã gọi basicPublish
-    PENDING_CONFIRM --> CONFIRMED: Publisher ACK, routing đạt hợp đồng
-    PENDING_CONFIRM --> REJECTED: Publisher NACK / returned / lỗi biết chắc
-    PENDING_CONFIRM --> UNKNOWN: Timeout / connection mất / tiến trình dừng
-    REJECTED --> RETRY_SCHEDULED: Chính sách retry
-    UNKNOWN --> RECONCILE: Đối soát, retry idempotent
+    [*] --> ACCEPTED: Request received
+    ACCEPTED --> QUEUED: Stored in buffer/outbox
+    QUEUED --> SENDING: Picked up to send to RabbitMQ
+    SENDING --> PENDING_CONFIRM: basicPublish called
+    PENDING_CONFIRM --> CONFIRMED: Publisher ACK, routing meets contract
+    PENDING_CONFIRM --> REJECTED: Publisher NACK / returned / definite failure
+    PENDING_CONFIRM --> UNKNOWN: Timeout / connection lost / process stopped
+    REJECTED --> RETRY_SCHEDULED: Retry policy
+    UNKNOWN --> RECONCILE: Reconcile, idempotent retry
     CONFIRMED --> [*]
 ```
 
-Sơ đồ diễn giải trạng thái ứng dụng, **không phải** các trạng thái AMQP RabbitMQ tự lưu. Riêng `PENDING_CONFIRM` có thể tồn tại trước khi frame thực sự rời khỏi client; nếu connection bị cắt, việc message đã đến broker hay chưa đôi khi **không thể biết chỉ từ phía publisher**.
+The diagram describes application states, **not** AMQP states stored by RabbitMQ. Notably, `PENDING_CONFIRM` can exist before frames even leave the client; if the connection is severed, whether the message reached the broker sometimes **cannot be known from the publisher side alone**.
 
-Để dừng an toàn, cần trả lời:
+To stop safely, answer:
 
-1. **Admission:** còn request mới nào được phép trở thành một công việc cần gửi không?
-2. **Pending nội bộ:** còn bao nhiêu message đã chấp nhận nhưng chưa gọi publish?
-3. **In-flight:** còn bao nhiêu publish đã gửi mà chưa có confirm/return hoặc kết quả cuối cùng?
-4. **Failure/unknown:** các item gặp lỗi hoặc quá hạn đã được ghi vào nơi nào để retry/đối soát?
-5. **Deadline:** bao lâu nữa orchestrator có thể buộc giết process?
+1. **Admission:** can any new requests still enter as publish work?
+2. **Internal pending:** how many accepted messages have not yet called publish?
+3. **In-flight:** how many sent publishes still await confirms/returns or final outcomes?
+4. **Failures/unknown:** where are failed or timed-out items persisted for retry/reconciliation?
+5. **Deadline:** how long until the orchestrator forcefully kills the process?
 
-**Queue rỗng không đồng nghĩa đã nhận đủ confirms**. Tương tự, **không còn pending confirm không đồng nghĩa bộ đệm ứng dụng đã được gửi hết**. Phải kiểm tra đồng thời các lớp liên quan.
+**An empty queue does not mean all confirms arrived**. Likewise, **zero pending confirms does not mean the application buffer drained completely**. Verify all relevant layers together.
 
-## 3. Quy trình graceful shutdown theo thứ tự
+## 3. Ordered graceful shutdown procedure
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu dừng / SIGTERM] --> B[Đổi trạng thái publisher sang DRAINING]
-    B --> C[Ngừng chấp nhận publish mới]
-    C --> D[Ngừng tạo thêm job, bảo toàn yêu cầu đã nhận]
-    D --> E[Drain bộ đệm outbound có giới hạn]
-    E --> F[Chờ tất cả publisher confirms liên quan]
-    F --> G{Có NACK, return hoặc timeout?}
-    G -->|Có| H[Lưu lỗi/chưa rõ kết quả để retry hoặc đối soát]
-    G -->|Không| I[Đánh dấu hoàn tất phần gửi của phiên]
-    H --> J[Đóng channel và connection có kiểm soát]
+    A[Receive stop request / SIGTERM] --> B[Switch publisher state to DRAINING]
+    B --> C[Stop accepting new publishes]
+    C --> D[Stop creating new jobs, preserve accepted requests]
+    D --> E[Drain outbound buffer within cap]
+    E --> F[Await all relevant publisher confirms]
+    F --> G{Any NACK, return, or timeout?}
+    G -->|Yes| H[Persist failures/uncertain outcomes for retry or reconciliation]
+    G -->|No| I[Mark session send portion complete]
+    H --> J[Close channel and connection safely]
     I --> J
-    J --> K[Đóng nguồn lực, kết thúc tiến trình]
+    J --> K[Release resources, exit process]
 ```
 
-### Bước 1 — Chặn công việc gửi mới
+### Step 1 — Close new publish intake
 
-Đổi publisher thành trạng thái `DRAINING`. Từ thời điểm đó, mọi đường gọi publish phải:
+Switch the publisher to `DRAINING`. From that instant, every publish entry point must either:
 
-- **Từ chối yêu cầu mới** với thông báo thích hợp, ví dụ HTTP `503` hoặc ngừng lấy thêm job từ scheduler; hoặc
-- **Ghi yêu cầu vào nơi lưu bền vững** (outbox/DB) để phiên khác tiếp tục gửi, rồi chỉ xác nhận API theo hợp đồng sau khi ghi thành công.
+- **Reject new requests** with a suitable error, e.g., HTTP `503` or stopping scheduler job intake; or
+- **Persist requests to durable storage** (outbox/DB) for another instance to publish later, returning API success per contract only after durable write succeeds.
 
-Không chỉ đặt biến `stopping=true` bên ngoài và hy vọng mọi luồng cùng nhìn thấy ngay. Nếu một luồng kiểm tra biến rồi **đưa message vào buffer sau khi luồng shutdown đã đếm xong**, công việc có thể bị bỏ sót. Admission và thao tác enqueue cần một **ranh giới đồng bộ rõ ràng** (lock, closed queue contract, coordinator hoặc transaction/outbox).
+Do not merely flip an unsynchronized `stopping=true` flag and hope all threads see it immediately. If a thread checks the flag and **pushes a message into the buffer after the shutdown thread already finished counting**, work gets skipped. Admission and enqueueing need a **clear synchronization boundary** (lock, closed-queue contract, coordinator, or transaction/outbox).
 
-### Bước 2 — Drain bộ đệm outbound
+### Step 2 — Drain the outbound buffer
 
-Worker publish tiếp tục lấy những message đã được chấp nhận từ bộ đệm **có dung lượng giới hạn** và gửi lên RabbitMQ. Nên dùng một hoặc một số channel được quản lý đúng vòng đời; RabbitMQ Java client `Channel` **không nên chia sẻ tùy tiện giữa các luồng** vì có thể làm sai thứ tự frame/confirm.
+The publisher worker keeps pulling accepted messages from its **bounded** buffer and sending them to RabbitMQ. Use one or a managed pool of channels with proper lifecycles; RabbitMQ Java client `Channel` instances **must not be shared arbitrarily across threads** as that corrupts frame/confirm ordering.
 
-Nếu buffer là RAM, việc drain không thành công trước deadline có thể khiến dữ liệu mất. Khi công việc quan trọng, nguồn sự thật nên là **bảng outbox, job store hoặc cơ chế lưu bền vững khác**, thay vì chỉ một `BlockingQueue` trong heap.
+If the buffer lives in RAM, failing to drain before deadline loses data. For critical workloads, the source of truth should be an **outbox table, job store, or other durable storage**, rather than solely a heap `BlockingQueue`.
 
-### Bước 3 — Chờ publisher confirms
+### Step 3 — Wait for publisher confirms
 
-Sau khi không còn message được đưa thêm vào channel, đợi ACK/NACK cho tất cả publish **đã đăng ký cần theo dõi**. Dùng deadline **hữu hạn**, có metric số outstanding và biết chính xác item nào chưa được xác nhận.
+Once no more messages can enter the channel, await ACK/NACK for all **tracked** publishes. Use a **finite** deadline, emit an outstanding count metric, and know exactly which items remain unconfirmed.
 
-- ACK: đánh dấu publish được xác nhận **theo bảo đảm của broker**.
-- NACK hoặc return: xử lý theo hợp đồng routing/độ tin cậy.
-- Timeout, channel/connection mất: ghi nhận **kết quả chưa xác định**, không tự đánh dấu “chắc chắn thất bại”.
+- ACK: mark publish confirmed **per broker guarantees**.
+- NACK or return: handle per routing/reliability contract.
+- Timeout, lost channel/connection: record **uncertain outcome**, never automatically mark "definitely failed."
 
-Khi còn message mới đang tiếp tục publish trên cùng channel, một lời gọi chờ confirms tại thời điểm bất kỳ có thể **không đại diện cho toàn bộ lượng công việc đã nhận sau đó**. Đóng cửa admission và điều phối worker phải hoàn tất trước khi coi kết quả chờ là một rào chắn cuối phiên.
+While new messages continue publishing on the same channel, waiting for confirms at an arbitrary moment **does not cover work accepted afterward**. Closing admission and coordinating workers must complete before treating confirm waiting as a session barrier.
 
-### Bước 4 — Đóng theo thứ tự và đúng deadline
+### Step 4 — Close in order and within deadline
 
-Chỉ sau khi đã quyết định kết quả cho các item liên quan mới đóng **publisher channel → physical connection → ứng dụng** (hoặc để framework quản lý đúng vòng đời). Nếu deadline vượt quá, cần có phương án **ngừng có kiểm soát và khôi phục từ nguồn bền vững**, không chờ vô hạn.
+Only after settling outcomes for relevant items should you close **publisher channel → physical connection → application** (or let the framework manage lifecycles cleanly). If the deadline expires, **halt cleanly and recover from durable storage** instead of waiting forever.
 
-Đừng đóng connection khi luồng publish vẫn đang sử dụng channel; cũng không nên dùng `connection.abort()` như bước đầu tiên của graceful shutdown. Abort/cắt socket là hành động **bất đắc dĩ** khi đã hết khả năng drain hoặc cần khôi phục nhanh, với hậu quả có thể có publish kết quả chưa rõ.
+Never close a connection while publishing threads still actively use its channels; nor should you use `connection.abort()` as the first step of graceful shutdown. Aborting/severing sockets is a **last resort** when draining fails or rapid exit is forced, leaving uncertain-outcome publishes behind.
 
-## 4. Publisher confirms: “đợi hết” nghĩa là gì?
+## 4. Publisher confirms: what does "wait for all" mean?
 
-Ở AMQP 0-9-1, publisher bật confirm mode trên **channel** bằng `confirmSelect()`. Mỗi lần publish trên channel có **sequence number** do client theo dõi; broker có thể gửi ACK/NACK cho một sequence hoặc **nhiều sequence** với cờ `multiple`.
+In AMQP 0-9-1, publishers enable confirm mode on a **channel** with `confirmSelect()`. Each publish on the channel gets a client-tracked **sequence number**; the broker can send ACK/NACK for a single sequence or **multiple sequences** via the `multiple` flag.
 
-### 4.1. Ba phương án theo dõi confirms
+### 4.1. Three ways to track confirms
 
-| Phương án | Cách hoạt động | Ưu điểm | Nhược điểm |
+| Approach | How it works | Pros | Cons |
 | --- | --- | --- | --- |
-| `waitForConfirmsOrDie(timeout)` | Chờ confirm của các publish đã được phát trên channel theo phạm vi lệnh chờ | Đơn giản với publisher **một luồng**, batch hữu hạn | Chặn luồng; không tự cung cấp trạng thái bền vững cho từng event |
-| Confirm listener + map sequence | Lưu `sequenceNo → eventId`, xóa theo ACK/NACK (xét cả `multiple`) | Hiệu quả với nhiều message in-flight | Cần giới hạn map, xử lý race, timeout, callback và reconnect |
-| Spring AMQP `CorrelationData` future/callback | Theo dõi kết quả theo ID message ở `RabbitTemplate` | Phù hợp với framework và luồng bất đồng bộ | Phải quản lý tập future còn mở và quan hệ với returns/đóng context |
+| `waitForConfirmsOrDie(timeout)` | Waits for confirms of publishes already issued on the channel in scope | Simple for **single-thread** publishers, finite batches | Blocks thread; does not maintain durable per-event status |
+| Confirm listener + sequence map | Stores `sequenceNo → eventId`, clears on ACK/NACK (handling `multiple`) | Efficient with many in-flight messages | Requires bounding map, handling races, timeouts, callbacks, reconnects |
+| Spring AMQP `CorrelationData` futures/callbacks | Tracks outcomes by message ID on `RabbitTemplate` | Fits framework and async flows | Must manage open futures and interaction with returns/context close |
 
-### 4.2. Chờ confirm không thay thế kiểm tra routing
+### 4.2. Waiting for confirms does not replace routing checks
 
-Ví dụ:
+Example:
 
 ```text
-Publisher gửi order.paid
+Publisher sends order.paid
       |
-      +-- Exchange tồn tại, nhưng không có binding phù hợp
+      +-- Exchange exists, yet no matching binding
       |      |
-      |      +-- mandatory=false: có thể bị loại bỏ và vẫn ACK
-      |      +-- mandatory=true: broker có thể basic.return trước ACK
+      |      +-- mandatory=false: may be dropped and still ACKed
+      |      +-- mandatory=true: broker can send basic.return before ACK
       |
-      +-- Exchange route tới queue phù hợp
+      +-- Exchange routes to matching queue
              |
-             +-- Publisher confirm ACK khi broker chấp nhận theo semantics
-             +-- Consumer ACK là một sự kiện khác, xảy ra sau đó
+             +-- Publisher confirm ACK when broker accepts per semantics
+             +-- Consumer ACK is a separate event occurring later
 ```
 
-**Lưu ý:** `mandatory=true` phát hiện message không được route tới **bất kỳ queue nào** khi áp dụng ngữ nghĩa tương ứng. Nó **không chứng minh rằng tất cả queue mong đợi** đã được bind. Cần kiểm định topology và luồng tiêu thụ riêng.
+**Note:** `mandatory=true` detects messages routed to **no queue** under applicable semantics. It **does not prove every expected queue** is bound. Verify topology and consumption flows separately.
 
-### 4.3. Chờ lâu và kết quả chưa xác định
+### 4.3. Long waits and uncertain outcomes
 
-Publisher gửi message `evt-42`, connection đứt trước khi confirm đến. Hai lịch sử đều có thể tạo cùng triệu chứng:
+A publisher sends `evt-42`, and the connection drops before confirm arrives. Two histories produce the same symptom:
 
-- Broker **chưa nhận** message: không có bản sao nào trong queue.
-- Broker **đã nhận và lưu** message, nhưng confirm chưa tới client: queue đã có message.
+- Broker **never received** the message: zero copies in the queue.
+- Broker **received and persisted** the message, yet confirm never reached the client: message is already in the queue.
 
-Do đó, **confirm timeout ≠ message chưa được gửi**. Retry sau timeout có thể sinh message trùng. Với nghiệp vụ quan trọng, dùng `eventId` ổn định, **idempotent consumer**, transactional outbox và đối soát trạng thái để đạt độ tin cậy thực tế.
+Therefore, **confirm timeout ≠ message not sent**. Retrying after timeout can produce duplicate messages. For critical business flows, use a stable `eventId`, **idempotent consumers**, transactional outbox, and state reconciliation for practical reliability.
 
-## 5. Ví dụ Java client: publisher một luồng với bộ đệm có giới hạn
+## 5. Java client example: single-thread publisher with a bounded buffer
 
-Ví dụ dưới đây cho thấy cách kết hợp **admission gate**, buffer có giới hạn, một luồng dùng channel, publisher confirms và lệnh dừng có deadline. Để mã tập trung vào lifecycle, nó **không** triển khai outbox hoặc persistence cho bộ đệm RAM; ở hệ thống quan trọng, cần thêm nguồn dữ liệu bền vững để khôi phục message không rõ trạng thái.
+The example below combines an **admission gate**, bounded buffer, single-thread channel owner, publisher confirms, and deadline-bounded stop. To keep focus on lifecycle, it **does not** implement an outbox or persist the RAM buffer; in critical systems, add durable storage to recover unknown-state messages.
 
-### 5.1. Phương pháp thiết kế
+### 5.1. Design approach
 
-Một đối tượng `DrainingPublisher` giữ:
+A `DrainingPublisher` holds:
 
-- `ArrayBlockingQueue`: chỉ nhận một số lượng công việc nhất định.
-- `gate`: khóa bảo vệ **cùng lúc** thao tác kiểm tra `accepting` và `queue.offer(...)`.
-- `Thread sender`: **luồng duy nhất** gọi `basicPublish` trên channel.
-- `channel.confirmSelect()`: bật publisher confirms trước khi publish.
-- `waitForConfirmsOrDie(...)`: đợi toàn bộ batch đã gửi trước khi kết thúc luồng.
-- `stopGracefully(deadline)`: dừng intake, chờ sender, sau đó đóng tài nguyên hoặc xử lý timeout.
+- `ArrayBlockingQueue`: accepts only a bounded number of jobs.
+- `gate`: lock protecting checking `accepting` and calling `queue.offer(...)` **atomically together**.
+- `Thread sender`: the **sole thread** calling `basicPublish` on the channel.
+- `channel.confirmSelect()`: enables publisher confirms before publishing.
+- `waitForConfirmsOrDie(...)`: waits for the entire sent batch before thread exit.
+- `stopGracefully(deadline)`: stops intake, awaits sender, then closes resources or handles timeout.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -216,7 +216,7 @@ public final class DrainingPublisher {
         channel = connection.createChannel();
         channel.confirmSelect();
 
-        // Message hoàn toàn unroutable có thể được trả về trước confirm ACK.
+        // Completely unroutable messages may be returned before confirm ACK.
         channel.addReturnListener(
                 (code, reason, exchange, routingKey, properties, body) -> {
                     returnedIds.add(properties.getMessageId());
@@ -226,7 +226,7 @@ public final class DrainingPublisher {
         sender.start();
     }
 
-    // false: hệ thống đang dừng hoặc buffer đã đầy.
+    // false: system is stopping or buffer is full.
     public boolean tryPublish(Event event) {
         synchronized (gate) {
             return accepting && buffer.offer(event);
@@ -253,7 +253,7 @@ public final class DrainingPublisher {
                     break;
                 }
             }
-            // Không có luồng khác publish vào channel này.
+            // No other thread publishes to this channel.
             channel.waitForConfirmsOrDie(15_000);
         } catch (Exception failure) {
             sendFailure = failure;
@@ -265,13 +265,13 @@ public final class DrainingPublisher {
         if (deadline.isNegative() || deadline.isZero()) {
             throw new IllegalArgumentException("Deadline must be positive");
         }
-        // Khóa này ngăn race giữa enqueue và quyết định dừng intake.
+        // Lock prevents race between enqueueing and closing intake.
         synchronized (gate) {
             accepting = false;
         }
 
         try {
-            // join(0) của Java nghĩa là đợi vô hạn, nên phải tránh!
+            // Java's join(0) means wait forever, so avoid it!
             sender.join(Math.max(1, deadline.toMillis()));
         } catch (InterruptedException interrupted) {
             connection.abort();
@@ -280,7 +280,7 @@ public final class DrainingPublisher {
             throw interrupted;
         }
         if (sender.isAlive()) {
-            // Deadline đã hết: không còn bảo đảm trạng thái các publish.
+            // Deadline expired: publish states are no longer guaranteed.
             connection.abort();
             sender.interrupt();
             return StopStatus.TIMED_OUT;
@@ -289,11 +289,11 @@ public final class DrainingPublisher {
         StopStatus status = sendFailure == null && returnedIds.isEmpty()
                 ? StopStatus.CONFIRMED
                 : StopStatus.NEEDS_RECONCILIATION;
-        // Chỉ đóng sau khi sender đã ngừng dùng channel.
+        // Close only after sender stopped using the channel.
         try {
             channel.close();
         } catch (Exception closingFailure) {
-            // Dù confirms đã nhận, vẫn ghi log/metric việc đóng bị lỗi.
+            // Even if confirms arrived, log/meter close errors.
             System.err.println("RabbitMQ channel close: " + closingFailure);
         }
         try {
@@ -307,7 +307,7 @@ public final class DrainingPublisher {
 }
 ```
 
-Ví dụ cách dùng (giả định topology đã được tạo và có quyền publish):
+Usage example (assumes topology already exists with publish permissions):
 
 ```java
 ConnectionFactory factory = new ConnectionFactory();
@@ -323,35 +323,35 @@ boolean accepted = publisher.tryPublish(
                         java.nio.charset.StandardCharsets.UTF_8)));
 
 if (!accepted) {
-    // Không trả "đã nhận việc" nếu chưa lưu bền vững ở nơi khác.
+    // Do not return "accepted" unless persisted durably elsewhere.
     throw new IllegalStateException("Publisher draining or buffer full");
 }
 
-// Ví dụ: được gọi từ bước điều phối dừng ứng dụng, không phải mỗi request.
+// Example: invoked from app shutdown orchestrator, not per request.
 DrainingPublisher.StopStatus status =
         publisher.stopGracefully(Duration.ofSeconds(20));
 System.out.println("Publisher shutdown result: " + status);
 ```
 
-### 5.2. Đọc đúng các giới hạn của ví dụ
+### 5.2. Reading the example's limitations accurately
 
-**Mẫu trên chứng minh thứ tự shutdown, không phải một publisher production hoàn chỉnh.**
+**The sample proves shutdown ordering, not a complete production publisher.**
 
-1. **Buffer RAM không bền vững:** JVM crash hoặc `SIGKILL` làm mất những item chưa được persist; trả về `tryPublish() == true` chưa đủ để cam kết “công việc đã được giữ chắc chắn”. Nếu hợp đồng API cần cam kết ấy, lưu outbox/job vào DB trước khi trả success.
-2. **Batch confirm, chưa đối soát từng event:** `waitForConfirmsOrDie` báo thành công hoặc lỗi cho batch trên channel; khi lỗi/timeout, cần biết từng `eventId` còn pending từ một nguồn bền vững. Một `Set` return trong heap không đủ để khôi phục sau restart.
-3. **Return không đồng nghĩa NACK:** `mandatory=true` và callback trả về là tình huống routing không phù hợp; ACK có thể vẫn xuất hiện. Ví dụ đánh dấu toàn bộ phiên `NEEDS_RECONCILIATION` nếu có return, thay vì khẳng định từng item đều thành công.
-4. **Deadline phải bao trùm nhiều giai đoạn:** `join` trong ví dụ giới hạn luồng sender; đóng channel/connection sau đó có thể còn tốn thời gian. Hệ thống thật nên dành ngân sách thời gian cho từng bước và theo dõi deadline tổng.
-5. **Channel thuộc một luồng:** chỉ `sender` gọi publish và wait-for-confirms, tránh hai request thread publish đồng thời lên cùng channel. Listener phản hồi chạy trong cơ chế callback của client, chỉ cập nhật tập ID an toàn luồng.
-6. **Khi force-abort:** `connection.abort()` ở nhánh timeout không phải graceful close. Những message chưa confirm có thể đã được broker tiếp nhận; ứng dụng phải đối soát và retry idempotent.
-7. **Khả năng kết nối:** cần xử lý lỗi khởi tạo connection, reconnect/automatic recovery, telemetry, timeout mạng và tình huống API callback không đến. Các lỗi này không được suy ra chỉ từ trạng thái buffer.
+1. **RAM buffer is non-durable:** a JVM crash or `SIGKILL` loses unpersisted items; returning `tryPublish() == true` is insufficient to promise "work is safely stored." If API contracts require that guarantee, write to a DB outbox/job store before returning success.
+2. **Batch confirm, not per-event reconciliation:** `waitForConfirmsOrDie` reports pass or fail for the channel batch; on error/timeout, you need to know each pending `eventId` from a durable source. An in-heap `Set` of returns cannot survive restarts.
+3. **Return does not mean NACK:** `mandatory=true` triggering a return callback indicates unrouted routing; ACK may still occur. The example flags the whole session `NEEDS_RECONCILIATION` on any return rather than claiming every item succeeded.
+4. **Deadlines must span multiple stages:** `join` in the example bounds only the sender thread; closing channels/connections afterward still takes time. Real systems allocate budgets per phase and track an overall deadline.
+5. **Channel belongs to one thread:** only `sender` calls publish and wait-for-confirms, preventing request threads from publishing concurrently onto the same channel. The return listener runs in client callback context, updating only a thread-safe ID set.
+6. **On force-abort:** `connection.abort()` in the timeout branch is not a graceful close. Unconfirmed messages may already have been accepted by the broker; the app must reconcile and retry idempotently.
+7. **Connectivity edge cases:** handle connection initialization failures, reconnect/automatic recovery, telemetry, network timeouts, and missing callbacks. These failures cannot be inferred solely from buffer state.
 
-Nếu dùng **nhiều publishing channel**, cần theo dõi outstanding confirms và rào chắn drain **trên từng channel**; một lệnh `waitForConfirmsOrDie()` trên channel A không chứng minh channel B đã xong.
+If using **multiple publishing channels**, track outstanding confirms and drain barriers **per channel**; `waitForConfirmsOrDie()` on channel A proves nothing about channel B.
 
-## 6. Theo dõi từng publish bất đồng bộ bằng sequence number
+## 6. Tracking asynchronous publishes individually by sequence number
 
-Trong publisher throughput cao, chờ đồng bộ một batch có thể kém hiệu quả. Một mô hình phổ biến là giữ map `sequenceNo → eventId` cho tất cả publish chưa xác nhận, rồi xử lý callback khi broker gửi ACK/NACK.
+In high-throughput publishers, waiting synchronously on a batch can be inefficient. A common pattern maintains a `sequenceNo → eventId` map for all unconfirmed publishes and handles callbacks as the broker emits ACK/NACK.
 
-Ví dụ khung ý tưởng với RabbitMQ Java client:
+Conceptual skeleton with the RabbitMQ Java client:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -365,14 +365,14 @@ channel.confirmSelect();
 channel.addConfirmListener(
         (deliveryTag, multiple) -> {
             if (multiple) {
-                // ACK toàn bộ sequence <= deliveryTag đã outstanding.
+                // ACK all outstanding sequences <= deliveryTag.
                 outstanding.headMap(deliveryTag, true).clear();
             } else {
                 outstanding.remove(deliveryTag);
             }
         },
         (deliveryTag, multiple) -> {
-            // Trước khi xóa, đưa các event bị NACK vào hệ thống retry/alert.
+            // Before removing, push NACKed events to retry/alert system.
             if (multiple) {
                 var failed = new java.util.ArrayList<>(
                         outstanding.headMap(deliveryTag, true).values());
@@ -384,30 +384,30 @@ channel.addConfirmListener(
             }
         });
 
-// Phải chạy đoạn lấy seq + ghi map + publish trên luồng độc quyền channel:
+// Must run seq fetch + map put + publish on the channel-owning thread:
 long sequence = channel.getNextPublishSeqNo();
 outstanding.put(sequence, eventId);
 channel.basicPublish(exchange, routingKey, true, properties, body);
 ```
 
-`recordPublishFailure(...)` và `recordPublishFailures(...)` trong đoạn khung là **các hàm nghiệp vụ cần tự cài đặt**; đây không phải chương trình chạy độc lập. Khi xây dựng sản phẩm thật:
+`recordPublishFailure(...)` and `recordPublishFailures(...)` in the skeleton are **business hooks you must implement yourself**; this is not a standalone runnable program. For production:
 
-- Không làm I/O nặng hay gọi DB đồng bộ trong callback confirm: enqueue công việc hoàn tất/đối soát vào executor được quản lý.
-- **Không tự giả định `headMap().clear()` là transaction giữa memory map và DB.** Khi crash ở giữa callback và cập nhật outbox, hệ thống vẫn cần reconcile/retry.
-- Phải kiểm soát race giữa luồng publish, callback và thời điểm đóng map; xác định đúng sequence thuộc **một channel/session**.
-- Cần giới hạn số message **in-flight**, chặn admission hoặc backpressure khi map chạm ngưỡng.
-- Khi connection/channel reconnect, sequence numbers và thế hệ channel thay đổi; không đem sequence của channel cũ gán cho một message trên channel mới. Dùng `eventId` bền vững để đối soát qua các phiên.
-- Nếu `basicPublish` ném lỗi hoặc timeout, **không đơn giản xóa event khỏi nguồn lưu bền vững và coi là chưa gửi**; có thể đã tồn tại trạng thái không rõ.
+- Avoid heavy I/O or synchronous DB calls inside confirm callbacks: enqueue completion/reconciliation work to a managed executor.
+- **Never treat `headMap().clear()` as a transaction between the memory map and DB.** If a crash strikes between the callback and updating the outbox, the system still needs reconciliation/retries.
+- Control races between the publishing thread, callbacks, and map teardown; bind sequences strictly to **a single channel/session**.
+- Bound **in-flight** message counts, rejecting admission or applying backpressure when the map nears its cap.
+- When a connection/channel reconnects, sequence numbers and channel generations change; never carry an old channel's sequence numbers onto a new channel. Use durable `eventId`s to reconcile across sessions.
+- If `basicPublish` throws or times out, **never simply delete the event from durable storage as "unsent"**; an unknown state may exist.
 
-Một bước graceful shutdown cho mô hình này: **dừng người phát mới → để publish loop hoàn tất → đợi map outstanding trở về rỗng hoặc deadline → persist mọi item chưa quyết định → đóng channel/connection**. Không dùng `outstanding.isEmpty()` đơn lẻ nếu vẫn có luồng khác có thể publish thêm.
+A graceful shutdown sequence for this model: **stop new emitters → finish publish loop → wait for outstanding map to empty or hit deadline → persist any undecided items → close channel/connection**. Never rely solely on `outstanding.isEmpty()` while other threads can still publish more items.
 
-## 7. Spring AMQP: `RabbitTemplate`, confirms và lifecycle
+## 7. Spring AMQP: `RabbitTemplate`, confirms, and lifecycle
 
-Trong Spring Boot, `RabbitTemplate` thường publish qua `CachingConnectionFactory`. Channel có thể được cache và tái sử dụng. Vì vậy, đóng `ApplicationContext` hay gọi `CachingConnectionFactory.destroy()` **trước** khi chờ các confirms liên quan có thể khiến ứng dụng không còn cơ hội nhận kết quả đã gửi.
+In Spring Boot, `RabbitTemplate` usually publishes through `CachingConnectionFactory`. Channels may be cached and reused. Therefore, closing `ApplicationContext` or calling `CachingConnectionFactory.destroy()` **before** waiting for relevant confirms can strip the app of its chance to receive send results.
 
-### 7.1. Bật publisher confirms và returns
+### 7.1. Enabling publisher confirms and returns
 
-Với Spring Boot/Spring AMQP hỗ trợ cấu hình này, ví dụ:
+With Spring Boot/Spring AMQP supporting these settings, e.g.:
 
 ```yaml
 spring:
@@ -419,9 +419,9 @@ spring:
       mandatory: true
 ```
 
-Các tham số trên cần được xác nhận với **phiên bản thư viện và cách tạo ConnectionFactory** của dự án. Nếu ứng dụng tự tạo nhiều `CachingConnectionFactory`, không nên mặc định rằng mọi thuộc tính auto-configuration sẽ được tự áp dụng lên từng factory. `mandatory` và returns phát hiện unroutable; confirms xác nhận publish; chúng giải quyết hai yêu cầu khác nhau.
+Verify these properties against your **library version and how `ConnectionFactory` is constructed**. If the app manually instantiates multiple `CachingConnectionFactory` beans, do not assume auto-configuration properties apply automatically to every factory. `mandatory` and returns detect unroutables; confirms acknowledge publishing; they solve two different requirements.
 
-### 7.2. Lưu `CorrelationData` khi publish
+### 7.2. Tracking `CorrelationData` on publish
 
 ```java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -441,7 +441,7 @@ public class ConfirmTrackingPublisher {
         this.template = template;
     }
 
-    // Chỉ gọi sau khi lớp admission đã xác nhận hệ thống còn nhận việc.
+    // Call only after admission layer confirmed system still accepts work.
     public void send(String eventId, Object event) {
         CorrelationData correlation = new CorrelationData(eventId);
         inFlight.put(eventId, correlation.getFuture());
@@ -453,7 +453,7 @@ public class ConfirmTrackingPublisher {
                     event,
                     correlation);
         } catch (RuntimeException error) {
-            // Ghi outcome chưa rõ vào outbox/job store trước khi xử lý tiếp.
+            // Persist unknown outcome to outbox/job store before continuing.
             inFlight.remove(eventId);
             throw error;
         }
@@ -473,29 +473,29 @@ public class ConfirmTrackingPublisher {
     }
 
     private void markConfirmed(String eventId) {
-        // Cần cài đặt cập nhật outbox/job store bền vững.
+        // Must implement durable outbox/job store update.
     }
 
     private void recordForReconciliation(String eventId, Throwable error) {
-        // Cần cài đặt retry/alert và xử lý kết quả chưa xác định.
+        // Must implement retry/alert and handle uncertain outcomes.
     }
 }
 ```
 
-Mã minh họa phần **tracking** bằng `CorrelationData` theo Spring AMQP hỗ trợ `getFuture()` và `getReturned()`. Để trở thành publisher production, phải bổ sung:
+The code demonstrates **tracking** via `CorrelationData` in Spring AMQP supporting `getFuture()` and `getReturned()`. To become a production publisher, add:
 
-- **Admission gate** dùng chung với coordinator shutdown, tránh enqueue sau khi chụp tập future đang chờ.
-- **Bảo đảm không trùng `eventId`** đang in-flight; nếu put đè cùng ID sẽ làm mất handle của publish trước đó.
-- **Persist trạng thái trước khi trả thành công**, tránh callback ghi DB thất bại mà hệ thống vẫn coi message hoàn tất.
-- **Timeout cho từng future**, xử lý future lỗi và lưu kết quả chưa rõ.
-- **Giới hạn in-flight** và tài nguyên callback; không tạo map hoặc executor vô hạn.
-- **Message converter và schema** được quản lý: một object Java không tự đồng nghĩa có JSON contract đúng nếu chưa cấu hình converter.
+- **An admission gate** shared with the shutdown coordinator, preventing enqueueing after snapshotting pending futures.
+- **Uniqueness of in-flight `eventId`s**; overwriting with the same ID drops the handle to the prior publish.
+- **Persist state before reporting success**, preventing DB callback failures from leaving the system thinking the message finished.
+- **Per-future timeouts**, handling failed futures and persisting uncertain outcomes.
+- **In-flight and callback resource bounds**; avoid unbounded maps or executors.
+- **Managed message converters and schemas**: a Java object does not guarantee a valid JSON contract without a configured converter.
 
-**Đặc biệt:** `inFlight.remove()` nghĩa là không còn theo dõi trong RAM, **không phải** chứng cứ outbox đã được đánh dấu confirmed thành công. Nếu callback thất bại khi ghi DB, phải còn cơ chế khôi phục từ bản ghi bền vững. Mẫu trên để trống các hàm nghiệp vụ một cách có chủ đích.
+**Specifically:** `inFlight.remove()` only means no longer tracked in RAM, **not** proof the outbox was marked confirmed successfully. If the callback fails writing to the DB, recovery from durable records must still exist. The sample intentionally leaves business persistence methods empty.
 
-### 7.3. Chờ các future trước khi Spring đóng tài nguyên
+### 7.3. Waiting for futures before Spring tears down resources
 
-Một coordinator có thể thực hiện, sau khi **đóng admission gate và đợi các luồng publish đang hoạt động rút hết**:
+A coordinator can execute, after **closing the admission gate and waiting for active publishing threads to drain**:
 
 ```java
 import java.time.Duration;
@@ -512,23 +512,23 @@ void awaitPendingConfirms(
 }
 ```
 
-Đây là **hàm phụ nhận snapshot đã được coordinator tạo đúng thời điểm**. Chỉ gọi `allOf` trên một snapshot khi request threads vẫn có thể thêm future **không** bảo đảm drain đầy đủ. Sau khi chờ, cần kiểm tra từng `Confirm.isAck()`, returned message và trạng thái lưu bền vững; `CompletableFuture` hoàn tất **không đồng nghĩa confirm ACK**.
+This is a **helper taking a snapshot captured at the right moment by the coordinator**. Calling `allOf` on a snapshot while request threads can still add futures **does not** ensure full draining. After waiting, inspect each `Confirm.isAck()`, returned messages, and durable persistence; `CompletableFuture` completing **does not equal confirm ACK**.
 
-Trình tự tích hợp Spring nên là:
+The Spring shutdown order should be:
 
-1. Đổi readiness/admission để không nhận việc publish mới.
-2. Chờ các request/producer đang xử lý hoặc persist chúng vào outbox.
-3. Ngừng scheduled publish relay sau khi phần việc đang chạy được kết thúc có kiểm soát.
-4. Chờ confirm futures và xử lý kết quả ACK/NACK/return/timeout.
-5. **Sau đó** để Spring hủy `RabbitTemplate`, `CachingConnectionFactory` và ApplicationContext theo lifecycle.
+1. Flip readiness/admission so no new publish work is accepted.
+2. Wait for active requests/producers or persist them to outbox.
+3. Stop scheduled publish relays after in-progress work concludes cleanly.
+4. Wait for confirm futures and handle ACK/NACK/return/timeout outcomes.
+5. **Afterward** let Spring destroy `RabbitTemplate`, `CachingConnectionFactory`, and `ApplicationContext` per lifecycle.
 
-`@PreDestroy` có thể dùng như lớp phòng thủ cuối, nhưng một callback đơn lẻ **không bảo đảm** web server, scheduler và những bean còn lại đã dừng nhận công việc đúng thứ tự. Với hệ thống phức tạp, dùng coordinator/lifecycle explicit (ví dụ `SmartLifecycle` có phase và quan hệ phụ thuộc được kiểm thử) để đóng cửa admission trước khi RabbitMQ connection bị hủy.
+`@PreDestroy` can serve as a final line of defense, yet a single callback **does not guarantee** the web server, schedulers, and remaining beans stopped accepting work in the right order. For complex systems, use an explicit coordinator/lifecycle (e.g., `SmartLifecycle` with tested phases and dependencies) to shut admission before RabbitMQ connections close.
 
-## 8. Tại sao outbox là nền tảng để shutdown thực sự đáng tin cậy?
+## 8. Why is an outbox the foundation for truly reliable shutdown?
 
-Giả sử HTTP API nhận yêu cầu cập nhật đơn hàng, commit dữ liệu DB rồi gọi publisher để phát `order.paid`. Nếu message chỉ được lưu trong RAM của publisher, tiến trình có thể bị tắt ngay sau commit DB nhưng trước khi message tới RabbitMQ. Kể cả thiết kế graceful shutdown tốt, sự cố điện, OOM, `SIGKILL` hoặc node bị hủy vẫn có thể bỏ qua các hook dừng bình thường.
+Suppose an HTTP API receives an order update, commits to DB, and calls the publisher to emit `order.paid`. If the message sits only in publisher RAM, the process can be killed right after DB commit yet before the message reaches RabbitMQ. Even with a great graceful shutdown design, power loss, OOM, `SIGKILL`, or node termination can bypass normal stop hooks.
 
-**Transactional outbox** xử lý khoảng trống này: ứng dụng ghi **dữ liệu nghiệp vụ và ý định phát sự kiện** vào cùng transaction DB, rồi một relay riêng đọc các bản ghi chưa gửi để publish tới RabbitMQ.
+**Transactional outbox** closes this gap: the app writes **business data and event emission intent** in the same DB transaction, and a separate relay reads unsent records to publish to RabbitMQ.
 
 ```mermaid
 sequenceDiagram
@@ -538,87 +538,87 @@ sequenceDiagram
     participant MQ as RabbitMQ
     participant C as Consumer
     Req->>DB: Transaction: update order + insert outbox(evt-42)
-    DB-->>Req: Commit thành công
-    Req-->>Req: Trả kết quả nhận/ghi bền vững
-    Relay->>DB: Lấy outbox PENDING
+    DB-->>Req: Commit succeeded
+    Req-->>Req: Return durable acceptance response
+    Relay->>DB: Fetch PENDING outbox
     Relay->>MQ: basic.publish(evt-42)
     MQ-->>Relay: publisher confirm ACK
-    Relay->>DB: Đánh dấu evt-42 đã được xác nhận
-    MQ->>C: Delivery evt-42
-    C->>C: Xử lý idempotent
+    Relay->>DB: Mark evt-42 confirmed
+    MQ->>C: Deliver evt-42
+    C->>C: Idempotent processing
     C->>MQ: consumer basic.ack
 ```
 
-Nếu relay bị dừng:
+If the relay is stopped:
 
-- Các outbox record chưa gửi **vẫn còn trong DB** để relay phiên sau tiếp tục.
-- Các event đã publish nhưng chưa kịp đánh dấu confirmed có thể được gửi lại, vì relay không biết lần gửi trước đã thành công hay chưa.
-- Consumer cần dựa trên `eventId`/business key và ràng buộc bền vững để **chống hiệu ứng trùng**, thay vì trông chờ RabbitMQ loại mọi lần gửi lặp.
+- Unsent outbox records **stay in the DB** for the next relay session to pick up.
+- Events published yet not marked confirmed may be resent, because the relay cannot tell whether the previous attempt succeeded.
+- Consumers must use `eventId`/business keys and durable constraints to **prevent duplicate effects**, instead of expecting RabbitMQ to filter every resend.
 
-### State outbox đề xuất
+### Suggested outbox states
 
-| State | Ý nghĩa | Khi shutdown |
+| State | Meaning | During shutdown |
 | --- | --- | --- |
-| `PENDING` | Có record chưa bắt đầu publish | Để nguyên cho relay phiên sau |
-| `SENDING` / leased | Đã được worker nhận để publish | Đợi confirm trong thời hạn; lease phải hết hạn/được thu hồi nếu worker chết |
-| `CONFIRMED` | Publisher confirm ACK và routing đạt điều kiện cần thiết | Không cần gửi lại theo chính sách |
-| `RETRYABLE` | Đã biết cần thử lại, có backoff | Đợi lịch retry |
-| `UNKNOWN` | Timeout/mất kết nối, không rõ broker nhận hay chưa | Đối soát hoặc thử lại idempotent |
-| `FAILED_FINAL` | Không thể gửi do lỗi hợp đồng/routing/validation | Cảnh báo và xử lý thủ công, không retry nóng |
+| `PENDING` | Record not yet started publishing | Left for next relay session |
+| `SENDING` / leased | Claimed by worker for publishing | Wait for confirm within deadline; lease must expire/reclaim if worker dies |
+| `CONFIRMED` | Publisher confirm ACK and routing met requirements | No resend needed per policy |
+| `RETRYABLE` | Known to need retry, with backoff | Await retry schedule |
+| `UNKNOWN` | Timeout/disconnect, uncertain if broker received | Reconcile or retry idempotently |
+| `FAILED_FINAL` | Unsendable due to contract/routing/validation bug | Alert and handle manually, no tight retries |
 
-Trạng thái là **thiết kế ứng dụng**, không phải field RabbitMQ tự tạo. Nếu dùng lease để nhiều replica cùng chạy relay, phải bảo đảm **mỗi record chỉ được một worker claim tại thời điểm hợp lệ**, lease có expiry, và worker cũ không được tùy tiện cập nhật lại sau khi đã mất quyền xử lý.
+States are an **application design**, not fields RabbitMQ generates. If using leases across multiple relay replicas, guarantee **at most one worker claims each record at any valid moment**, leases expire, and stale workers cannot overwrite status after losing ownership.
 
-### Phân biệt “ack RabbitMQ” với “commit DB”
+### Distinguish "RabbitMQ ACK" from "DB commit"
 
-Outbox không biến RabbitMQ và database thành một transaction phân tán nguyên tử:
+An outbox does not turn RabbitMQ and the database into a single atomic distributed transaction:
 
-1. Broker có thể ACK.
-2. Relay crash trước khi cập nhật outbox thành `CONFIRMED`.
-3. Relay mới thấy record còn pending và publish lại.
+1. The broker can ACK.
+2. The relay crashes before updating the outbox to `CONFIRMED`.
+3. A new relay sees the record still pending and republishes.
 
-Đây là lý do **at-least-once + idempotency** thường là mục tiêu triển khai thực tế. Trong bài toán thanh toán, yêu cầu “không trừ tiền hai lần” phải được bảo vệ bởi **idempotency key và ràng buộc dữ liệu nghiệp vụ**, không chỉ bởi việc graceful shutdown publisher.
+That is why **at-least-once + idempotency** is usually the practical implementation goal. In payments, "never charge twice" must be protected by **idempotency keys and business data constraints**, not solely by graceful publisher shutdown.
 
-## 9. Deadline, SIGTERM và Kubernetes
+## 9. Deadlines, `SIGTERM`, and Kubernetes
 
-Orchestrator không chờ vô hạn. Trong Kubernetes, khi Pod cần chấm dứt, quá trình termination có **grace period**; hook `preStop` (nếu có) và các bước kết thúc container tiêu tốn **cùng ngân sách thời gian**. Sau khi hết ngân sách, tiến trình có thể bị buộc kết thúc, khiến callback Java không thể chạy tiếp.
+Orchestrators do not wait forever. In Kubernetes, when a Pod terminates, termination has a **grace period**; `preStop` hooks (if any) and container teardown draw from **the same time budget**. Once the budget expires, the process can be forcefully killed, cutting off remaining Java callbacks.
 
-Một kế hoạch điển hình:
+Typical plan:
 
 ```text
 Pod termination requested
     |
-    +-- Rút Pod khỏi đường nhận traffic / readiness fail
+    +-- Remove Pod from traffic / fail readiness
     |
-    +-- Ngừng nhận công việc publish mới
+    +-- Stop accepting new publish work
     |
-    +-- Đợi những request đã nhận và outbox relay đang chạy
+    +-- Wait for in-flight accepted requests and running outbox relay
     |
-    +-- Đợi publisher confirms tới deadline nội bộ
+    +-- Wait for publisher confirms up to internal deadline
     |
-    +-- Đóng channel/connection, ghi metric, thoát
+    +-- Close channel/connection, flush metrics, exit
     |
-    +-- Hết grace period? Runtime có thể cưỡng bức dừng
+    +-- Grace period expired? Runtime may force-kill
 ```
 
-### 9.1. Phân bổ thời gian, không dùng toàn bộ grace period cho confirms
+### 9.1. Partition time budgets; do not spend the entire grace period waiting on confirms
 
-Giả sử Pod có `terminationGracePeriodSeconds: 45`. Đó là **ngân sách tổng cho shutdown**, không phải lời hứa Java publisher có đúng 45 giây chỉ để chờ confirm. Phải trừ thời gian:
+Suppose a Pod has `terminationGracePeriodSeconds: 45`. That is the **total shutdown budget**, not a promise the Java publisher gets 45 full seconds solely to wait for confirms. Subtract time for:
 
-| Giai đoạn | Ngân sách minh họa |
+| Phase | Illustrative budget |
 | --- | ---: |
-| Đóng admission/readiness, dừng nhận traffic mới | 5 giây |
-| Cho HTTP request, job executor và outbox relay đang chạy kết thúc | 15 giây |
-| Đợi các confirms còn outstanding | 15 giây |
-| Close connection, xuất telemetry và buffer an toàn | 5 giây |
-| Khoảng dự phòng | 5 giây |
-| **Tổng** | **45 giây** |
+| Close admission/readiness, stop new traffic | 5 seconds |
+| Let in-flight HTTP requests, job executors, and outbox relay finish | 15 seconds |
+| Wait for remaining outstanding confirms | 15 seconds |
+| Close connection, export telemetry, and flush buffers safely | 5 seconds |
+| Safety margin | 5 seconds |
+| **Total** | **45 seconds** |
 
-Các con số chỉ để minh họa. Đo latency thực, thời gian publish/confirm của quorum queue, tải cao và các tình huống network chậm trước khi chọn deadline.
+Numbers are illustrative only. Measure real latency, quorum queue publish/confirm times, peak load, and slow network scenarios before selecting deadlines.
 
-### 9.2. Cấu hình triển khai liên quan
+### 9.2. Related deployment configuration
 
 ```yaml
-# Trích đoạn PodSpec/Deployment, không phải manifest Kubernetes đầy đủ.
+# PodSpec/Deployment excerpt, not a complete Kubernetes manifest.
 spec:
   template:
     spec:
@@ -633,93 +633,93 @@ spec:
             periodSeconds: 5
 ```
 
-Khi ứng dụng chuyển sang `DRAINING`, endpoint `/ready` nên trả trạng thái **không sẵn sàng nhận request mới** theo thiết kế ingress/service. Nhưng readiness thay đổi **không đồng nghĩa mọi kết nối/request cũ đã rời Pod ngay lập tức**; phải phối hợp với HTTP server shutdown, load balancer, ingress và admission gate trong ứng dụng.
+When switching to `DRAINING`, `/ready` should report **not ready for new requests** per ingress/service design. Yet changing readiness **does not mean all old connections/requests have left the Pod immediately**; coordinate with HTTP server shutdown, load balancers, ingress, and the in-app admission gate.
 
-Nếu có `preStop` hook, đừng dùng sleep tùy tiện quá dài: thời gian hook **cũng tiêu tốn grace period**, khiến Java còn ít thời gian xử lý. Với scheduled job hoặc consumer đồng thời publish, cần ngừng nhận delivery/job mới theo thứ tự phù hợp với publisher đang drain.
+If using a `preStop` hook, avoid arbitrarily long sleeps: hook duration **also consumes the grace period**, leaving Java less time to work. With scheduled jobs or consumers that also publish, stop receiving new deliveries/jobs in an order coordinated with publisher draining.
 
-### 9.3. Cẩn thận khi ứng dụng có cả consumer và publisher
+### 9.3. Be careful when an application has both consumers and publishers
 
-Một consumer có thể xử lý message đầu vào rồi **publish event tiếp theo**:
+A consumer might process an input message and then **publish the next event**:
 
 ```text
 RabbitMQ input queue --> Consumer handler --> Database --> Publisher --> RabbitMQ output exchange
 ```
 
-Nếu publisher đóng admission **trước** khi ngừng nhận message đầu vào và chờ handler đang chạy, một handler có thể xử lý xong DB nhưng thất bại khi phát sự kiện đầu ra. Đây là lỗi thứ tự lifecycle.
+If the publisher closes admission **before** stopping input deliveries and waiting for active handlers, a handler can finish its DB write yet fail emitting the output event. That is a lifecycle ordering bug.
 
-Quy trình an toàn hơn cho chuỗi này:
+Safer sequence for this pipeline:
 
-1. Ngừng nhận **delivery/job mới** ở consumer hoặc scheduler.
-2. Cho các handler đang xử lý hoàn tất hoặc đảm bảo giao dịch nghiệp vụ + outbox đã được commit; ACK input delivery đúng hợp đồng.
-3. Ngừng outbox relay nhận thêm batch mới.
-4. Drain các publish output đang dở và chờ confirms.
-5. Cuối cùng mới đóng RabbitMQ publisher connection và các bean liên quan.
+1. Stop accepting **new deliveries/jobs** at the consumer or scheduler.
+2. Let active handlers complete or ensure business transaction + outbox committed; ACK input deliveries per contract.
+3. Stop the outbox relay from taking new batches.
+4. Drain remaining output publishes and wait for confirms.
+5. Finally close the RabbitMQ publisher connection and related beans.
 
-Nếu dùng chung **một physical connection** cho consume và publish, hãy kiểm thử kỹ thứ tự close. Trong hệ thống tải cao, tách connection publish/consume có thể giúp tránh việc publisher bị block do resource alarm làm consumer khó ACK và shutdown khó kiểm soát.
+If sharing **one physical connection** for consuming and publishing, test close order thoroughly. In high-load systems, separating publish and consume connections helps prevent publisher blocking from resource alarms from hindering consumer ACKs and complicating shutdown.
 
-## 10. Khi nào nên chờ tiếp, retry hay kết thúc với trạng thái chưa rõ?
+## 10. When to keep waiting, retry, or exit with uncertain state?
 
-Shutdown có thể bị chặn bởi network partition, node RabbitMQ không sẵn sàng, quorum queue thiếu đa số replica hoặc resource alarm khiến publisher blocked. Một cơ chế dừng tốt phải **có deadline và chính sách xử lý thay thế**.
+Shutdown can stall due to network partitions, unavailable RabbitMQ nodes, quorum queues lacking a replica majority, or resource alarms blocking publishers. A sound stop mechanism needs **a deadline and fallback handling**.
 
-| Sự kiện khi đang drain | Có thể kết luận gì? | Hành động phù hợp |
+| Event during drain | What can be concluded? | Appropriate action |
 | --- | --- | --- |
-| Tất cả message đã gửi, confirm ACK và không có return ngoài ý muốn | Phần publish của batch được broker xác nhận theo hợp đồng | Đánh dấu confirmed bền vững và đóng kết nối |
-| Có publisher confirm NACK | Broker từ chối xác nhận publish liên quan | Ghi retry/failure theo eventId, không coi thành công |
-| Có `basic.return` với `mandatory=true` | Message không được route theo ngữ nghĩa return | Kiểm tra exchange/bindings/AE; không chỉ đợi thêm |
-| Confirm future hoàn tất lỗi | Không có xác nhận thành công | Ghi kết quả chưa rõ hoặc retry theo loại lỗi |
-| Confirm timeout | Broker **có thể** đã nhận message | Ghi `UNKNOWN`, retry idempotent hoặc đối soát |
-| Channel/connection đóng giữa batch | Có message chưa xác nhận và có thể còn buffer | Khôi phục từ outbox; không coi toàn bộ batch là chắc chắn thất bại |
-| `connection.blocked` vì memory/disk alarm | Broker đang điều tiết publishers | Giảm inflow, không reconnect dồn dập; giới hạn thời gian chờ |
-| Quorum queue không đạt quorum | Không thể xác nhận publish như bình thường | Kiểm tra member/leader/quorum và outbox |
-| Hết thời hạn Pod shutdown | Hook có thể bị cưỡng bức kết thúc | Bảo toàn job/outbox, ghi metric chưa hoàn tất, thoát có kiểm soát |
+| All messages sent, confirm ACKed, no unexpected returns | Batch publish portion confirmed by broker per contract | Persist confirmed state and close connection |
+| Publisher confirm NACK occurred | Broker rejected confirming the publish | Record retry/failure by `eventId`, never treat as success |
+| `basic.return` with `mandatory=true` | Message unrouted per return semantics | Inspect exchange/bindings/AE; do not merely wait longer |
+| Confirm future completed exceptionally | No successful confirmation | Persist uncertain outcome or retry by error type |
+| Confirm timeout | Broker **may** have received message | Persist `UNKNOWN`, idempotent retry or reconcile |
+| Channel/connection closed mid-batch | Unconfirmed messages and possibly buffered items remain | Recover from outbox; never assume entire batch definitely failed |
+| `connection.blocked` due to memory/disk alarm | Broker is throttling publishers | Reduce inflow, avoid reconnect storms; bound wait time |
+| Quorum queue lacks quorum | Cannot confirm publishes normally | Inspect members/leader/quorum and outbox |
+| Pod shutdown deadline expired | Hook may be force-killed | Preserve jobs/outbox, emit incomplete metric, exit cleanly |
 
-### Tình trạng `connection.blocked` khác disconnect
+### `connection.blocked` differs from disconnect
 
-RabbitMQ có thể tạm chặn publishing connection khi node/cluster gặp **memory hoặc disk alarm**. Khi đó socket có thể vẫn còn nhưng publish/confirm chậm hoặc không tiến triển. Phản ứng nên là **giảm lượng gửi, chờ resource alarm được giải tỏa, bảo toàn outbox**; mở liên tục các connection mới vào node khác **không tự giải quyết** alarm lan trong cluster.
+RabbitMQ can temporarily block publishing connections when a node/cluster hits a **memory or disk alarm**. Sockets may remain open while publishes/confirms stall or make no progress. Respond by **throttling sends, waiting for alarms to clear, and preserving the outbox**; repeatedly opening new connections to other nodes **will not clear** cluster-wide alarms.
 
-Nếu việc chờ blocked có thể vượt deadline, kết thúc phiên với các event chưa confirmed ở trạng thái `UNKNOWN`/`RETRYABLE` trong nguồn bền vững. Đừng biến shutdown thành vòng lặp retry nóng khiến broker đang thiếu tài nguyên càng chịu tải.
+If waiting while blocked threatens the deadline, end the session with unconfirmed events left in `UNKNOWN`/`RETRYABLE` inside durable storage. Never turn shutdown into a tight retry loop that adds even more load to a resource-starved broker.
 
-## 11. Backpressure và giới hạn in-flight để shutdown dự đoán được
+## 11. Backpressure and bounding in-flight messages for predictable shutdown
 
-Một publisher có 200.000 message đang chờ confirms sẽ khó dừng trong một khoảng ngắn. Thiết kế giới hạn tải ngay trong trạng thái **RUNNING** giúp shutdown có thời hạn dự đoán được hơn.
+A publisher holding 200,000 messages awaiting confirms cannot stop quickly. Enforcing load limits during normal **RUNNING** state makes shutdown durations predictable.
 
-Các giới hạn cần cân nhắc:
+Limits to consider:
 
-- **Bounded inbound queue:** giới hạn số công việc đã được chấp nhận vào RAM nhưng chưa publish.
-- **Maximum in-flight confirms:** không gửi thêm khi outstanding đạt ngưỡng.
-- **Batch size:** điều chỉnh số message publish trước khi đợi confirms, phù hợp throughput và latency.
-- **Publisher concurrency:** dùng channel đúng cách; không tăng thread/connection vô hạn.
-- **Max message size:** với tệp lớn, cân nhắc gửi **tham chiếu object storage** thay vì payload quá lớn.
-- **Timeout đa tầng:** request admission, publish, confirm, cleanup và deadline tổng.
-- **SLO:** tuổi tối đa của một outbox record, thời gian drain trung bình/p95/p99, số item chưa xác nhận khi Pod dừng.
+- **Bounded inbound queue:** cap accepted work in RAM awaiting publish.
+- **Maximum in-flight confirms:** stop sending more when outstanding hits threshold.
+- **Batch size:** tune how many messages publish before waiting on confirms, balancing throughput and latency.
+- **Publisher concurrency:** manage channels properly; avoid unbounded threads/connections.
+- **Max message size:** for large files, consider sending an **object storage reference** instead of oversized payloads.
+- **Multi-layer timeouts:** request admission, publish, confirm, cleanup, and overall deadline.
+- **SLO:** max age of an outbox record, average/p95/p99 drain duration, unconfirmed items at Pod stop.
 
-Một ước lượng minh họa:
+Illustrative estimate:
 
-- Bộ đệm còn **300 message**.
-- Publisher có khả năng đưa vào broker ổn định **100 message/giây**.
-- Sau đó broker cần thêm thời gian để confirm các message đang in-flight.
+- Buffer holds **300 messages**.
+- Publisher reliably pushes **100 messages/second** to broker.
+- Broker then needs extra time to confirm in-flight messages.
 
-Riêng việc gửi hết buffer có thể cần khoảng **3 giây** khi tốc độ ổn định, **chưa** tính network, confirms, resource alarms, cluster failover hoặc retry. Nếu chỉ có 2 giây grace period, kế hoạch dừng không thực tế. Nếu giảm buffer và duy trì outbox bền vững, publisher có thể ngừng sớm hơn mà không phải mất công việc chưa hoàn tất.
+Draining the buffer alone needs about **3 seconds** at steady speed, **before** counting network, confirms, resource alarms, cluster failovers, or retries. With only a 2-second grace period, the stop plan is unrealistic. Shrinking RAM buffers and keeping a durable outbox lets publishers stop sooner without losing unfinished work.
 
-Không lấy throughput khi hệ thống bình thường làm lời hứa cứng cho shutdown: thời điểm deploy thường trùng burst tải, connection recovery hoặc rolling upgrade của node broker.
+Never take normal-state throughput as a hard shutdown guarantee: deployments often coincide with traffic bursts, connection recoveries, or rolling broker upgrades.
 
-## 12. Giám sát: làm sao biết publisher đã dừng sạch?
+## 12. Monitoring: how do you know the publisher stopped cleanly?
 
-Một thông báo log `RabbitMQ connection closed` không cho biết các message đã được xác nhận hết. Cần quan sát **đầu vào đã nhận, đầu ra đã gửi, các kết quả chưa quyết định và độ trễ drain**.
+A log line `RabbitMQ connection closed` does not tell you all messages were confirmed. Observe **accepted input, sent output, unresolved outcomes, and drain latency**.
 
-| Nhóm tín hiệu | Metric/log nên có | Ý nghĩa khi dừng |
+| Signal group | Suggested metrics/logs | Meaning during shutdown |
 | --- | --- | --- |
-| Admission | `publisher_accepting`, số request bị từ chối khi `DRAINING` | Xác minh không tiếp nhận thêm công việc sau thời điểm dừng |
-| Buffer | `publisher_buffer_depth`, oldest message age | Còn message đã nhận nhưng chưa gửi hay không |
-| In-flight | `publisher_unconfirmed_count`, oldest unconfirmed age | Còn publish đang chờ confirm không |
-| Confirms | ACK/NACK count, confirm latency p95/p99 | Broker có phản hồi ổn định không |
-| Routing | `basic.return` count, exchange/routingKey | Có message đi sai hoặc không có binding không |
-| Outbox | `pending`, `sending`, `confirmed`, `unknown`, relay lag | Sau shutdown còn gì cần phục hồi |
-| Connection | blocked/unblocked, disconnect/reconnect | Phân biệt broker backpressure với lỗi mạng |
-| Shutdown | `drain_started_at`, `drain_duration`, outcome, deadline exceeded | Đánh giá có đủ grace period không |
-| Nghiệp vụ | Event chưa giao, job chưa hoàn tất, DLQ depth | Thấy tác động end-to-end thay vì chỉ trạng thái TCP |
+| Admission | `publisher_accepting`, rejected requests while `DRAINING` | Verifies no new work entered after stop time |
+| Buffer | `publisher_buffer_depth`, oldest message age | Shows if accepted messages remain unsent |
+| In-flight | `publisher_unconfirmed_count`, oldest unconfirmed age | Shows if sent publishes still await confirms |
+| Confirms | ACK/NACK counts, confirm latency p95/p99 | Shows if broker responds steadily |
+| Routing | `basic.return` count, exchange/routingKey | Shows misrouted or unbound messages |
+| Outbox | `pending`, `sending`, `confirmed`, `unknown`, relay lag | Shows what needs recovery after shutdown |
+| Connection | blocked/unblocked, disconnect/reconnect | Separates broker backpressure from network faults |
+| Shutdown | `drain_started_at`, `drain_duration`, outcome, deadline exceeded | Evaluates whether grace period suffices |
+| Business | Undelivered events, unfinished jobs, DLQ depth | Shows end-to-end impact beyond TCP state |
 
-Ví dụ log **không chứa payload nhạy cảm**:
+Example log **without sensitive payloads**:
 
 ```text
 INFO publisher-shutdown-start service=orders-api instance=orders-7df
@@ -730,223 +730,223 @@ WARN publisher-shutdown-outcome status=UNKNOWN pendingOutbox=4
 INFO publisher-connection-closed service=orders-api instance=orders-7df
 ```
 
-Các số liệu trên là minh họa. Trạng thái `UNKNOWN pendingOutbox=4` cần được giữ ở **DB/outbox** chứ không chỉ trong log. Tránh đưa password, token, dữ liệu cá nhân, payload đầy đủ hoặc presigned URL vào log; giới hạn độ phân mảnh/cardinality của metric theo `eventId`.
+Numbers are illustrative. `UNKNOWN pendingOutbox=4` must reside in **DB/outbox**, not solely in logs. Avoid putting passwords, tokens, PII, full payloads, or presigned URLs into logs; bound metric cardinality by not tagging per `eventId`.
 
-### Tín hiệu thành công của một phiên dừng
+### Success signals of a shutdown session
 
-Một kết quả **confirmed-drain thành công** nên có các điều kiện:
+A **successful confirmed-drain** outcome should satisfy:
 
-1. Không còn thread/job nào có thể tiếp nhận thêm work vào phiên publisher đó.
-2. Buffer nội bộ đã xử lý hết hoặc còn work đã được giữ bền vững cho phiên sau.
-3. Mỗi publish cần gửi đã có confirm/routing outcome phù hợp, hoặc được lưu là chưa rõ để khôi phục.
-4. Không còn hoạt động publish qua channel chuẩn bị đóng.
-5. Connection được đóng sau khi các bước trước hoàn tất.
+1. No thread/job can admit more work into that publisher session.
+2. Internal buffers emptied or remaining work is durably saved for a later session.
+3. Every message needing emission received its confirm/routing outcome or was persisted as unknown for recovery.
+4. No publish activity remains on channels about to close.
+5. Connections closed after completing the prior steps.
 
-**Số `publisher_unconfirmed_count=0` là cần thiết nhưng chưa đủ**: nó có thể bằng 0 vì channel bị đóng và ứng dụng xóa map pending, trong khi các event chưa hề được đối soát. Cần xem **số liệu trạng thái cuối cùng trong nguồn bền vững**.
+**`publisher_unconfirmed_count=0` is necessary yet insufficient**: it can hit 0 simply because a channel closed and the app wiped its pending map while events went unreconciled. Inspect **final state counts in durable storage**.
 
-## 13. Runbook khi triển khai và khi shutdown không sạch
+## 13. Runbook for deployments and unclean shutdowns
 
-### 13.1. Chuẩn bị trước rollout
+### 13.1. Pre-rollout checks
 
-Kiểm tra:
+Verify:
 
-- Các publisher đã bật **publisher confirms**, và `mandatory`/returns nếu hợp đồng routing cần.
-- Có cơ chế xác định message **đã được ứng dụng chấp nhận nhưng chưa confirmed**.
-- Có một admission gate áp dụng cho mọi đường gửi: HTTP handlers, scheduled jobs, background tasks và relay.
-- Buffer/in-flight được giới hạn; không có producer âm thầm publish qua channel khác ngoài coordinator.
-- Orchestrator có grace period đủ dài, endpoint readiness phản ánh trạng thái `DRAINING` và đã kiểm thử thời gian dừng trong tình huống tải cao.
-- Các lần gửi chưa rõ trạng thái có thể **replay an toàn**, nhờ outbox/event ID/idempotent consumer.
-- Các queue/cluster, quyền truy cập vhost và trạng thái broker phù hợp; không deploy đúng lúc có resource alarm mà không có kế hoạch.
+- Publishers enabled **publisher confirms**, plus `mandatory`/returns where routing contracts require them.
+- A mechanism identifies messages **accepted by the app yet unconfirmed**.
+- One admission gate covers all send paths: HTTP handlers, scheduled jobs, background tasks, and relays.
+- Buffers/in-flight are bounded; no producer bypasses the coordinator on a rogue channel.
+- Orchestrator grace period is long enough, readiness reflects `DRAINING`, and shutdown duration was tested under high load.
+- Uncertain-outcome sends can **replay safely** via outbox/event ID/idempotent consumers.
+- Queues/cluster, vhost permissions, and broker health look good; avoid deploying mid-resource-alarm without a plan.
 
-### 13.2. Khi nhận yêu cầu dừng
+### 13.2. On receiving a stop request
 
 ```text
-T0    Ghi shutdown started + deadline cuối
-T1    Đổi readiness / chặn mọi publish admission mới
-T2    Dừng nhận delivery/job mới; bảo đảm handler đang chạy có hướng kết thúc
-T3    Cho sender/relay gửi hết batch đã nhận hoặc để lại outbox PENDING
-T4    Chờ confirms/returns trong thời gian còn lại
-T5    Ghi ACK, NACK, RETURN, UNKNOWN theo eventId vào store bền vững
-T6    Ngừng sender, đóng channel rồi connection
-T7    Xuất metrics/exit status và kết thúc tiến trình
+T0    Log shutdown started + final deadline
+T1    Flip readiness / block all new publish admissions
+T2    Stop taking new deliveries/jobs; let active handlers reach clean completion
+T3    Let sender/relay flush accepted batch or leave outbox PENDING
+T4    Wait for confirms/returns within remaining time
+T5    Persist ACK, NACK, RETURN, UNKNOWN by eventId in durable store
+T6    Stop sender, close channel then connection
+T7    Flush metrics/exit status and terminate process
 ```
 
-Các bước T3–T5 có thể được triển khai bằng callbacks và chạy song song khi thiết kế; timeline thể hiện **điều kiện phải được đáp ứng trước khi tuyên bố dừng sạch**, không đòi hỏi mọi thao tác diễn ra hoàn toàn tuần tự.
+Steps T3–T5 can run concurrently via callbacks by design; the timeline lists **conditions to satisfy before claiming a clean stop**, not strictly sequential blocking steps.
 
-### 13.3. Nếu deadline hết mà vẫn còn outstanding
+### 13.3. If the deadline expires with outstanding items left
 
-Thực hiện tối thiểu:
+At minimum:
 
-1. Ghi nhận số pending và các ID/outbox record cần khôi phục.
-2. **Không đánh dấu chúng `CONFIRMED`** khi chưa có kết quả xác thực.
-3. Đảm bảo một phiên/replica khác sẽ claim được chúng sau khi lease hết hạn hoặc qua cơ chế reconciliation.
-4. Đóng/abort kết nối theo deadline còn lại, chuẩn bị cho orchestrator kết thúc process.
-5. Sau khởi động lại, replay có backoff và idempotency; kiểm tra message trùng và trạng thái nghiệp vụ.
-6. Phân tích nguyên nhân: thiếu quorum, memory/disk alarm, network partition, publisher batch quá lớn, confirm latency hay logic drain bị kẹt.
+1. Record pending count and IDs/outbox records needing recovery.
+2. **Never mark them `CONFIRMED`** without verified confirmation.
+3. Ensure another session/replica can claim them after lease expiry or via reconciliation.
+4. Close/abort connections within remaining budget, preparing for orchestrator process kill.
+5. After restart, replay with backoff and idempotency; monitor duplicates and business state.
+6. Analyze root cause: missing quorum, memory/disk alarm, network partition, oversized publisher batch, confirm latency, or stuck drain logic.
 
-**Không được bịa ra một ACK để làm đẹp dashboard.** “Kết thúc an toàn” có thể có nghĩa là **dừng phiên publisher với một tập outbox cần phục hồi đã được ghi nhận bền vững**, không bắt buộc mọi message phải được xác nhận trước khi JVM thoát.
+**Never fabricate an ACK just to make dashboards look clean.** "Safe exit" can mean **stopping the publisher session with a durably recorded set of outbox rows needing recovery**, rather than forcing every message to confirm before the JVM exits.
 
-## 14. Kiểm thử graceful shutdown trong môi trường thử nghiệm
+## 14. Testing graceful shutdown in a test environment
 
-Một bộ kiểm thử nên dùng RabbitMQ **development/test**, vhost riêng, không tác động tới message nghiệp vụ. Phân biệt **kết quả drain có xác nhận** và **độ tin cậy sau crash**.
+Test suites should target a **development/test** RabbitMQ, dedicated vhost, without touching business messages. Distinguish **confirmed-drain outcomes** from **crash resilience**.
 
-### Trường hợp A — Dừng khi còn buffer
+### Case A — Stopping with items in buffer
 
-1. Tạo publisher có buffer bounded và gửi một batch nhiều message với `eventId` duy nhất.
-2. Phát yêu cầu shutdown khi buffer vẫn có message.
-3. Ngay sau khi gate đóng, thử submit message mới: kết quả phải là **từ chối**, không xuất hiện thêm event được chấp nhận âm thầm.
-4. Chờ drain theo deadline; kiểm tra các ID đã nhận được publish/confirm hoặc còn trong outbox.
-5. Kiểm tra không có event được đánh dấu confirmed khi thực tế chưa nhận ACK.
+1. Create a publisher with a bounded buffer and send a multi-message batch with unique `eventId`s.
+2. Trigger shutdown while the buffer still holds messages.
+3. Immediately after closing the gate, try submitting a new message: it must be **rejected**, with no event silently accepted.
+4. Wait for drain up to deadline; verify IDs were published/confirmed or stayed in the outbox.
+5. Verify no event was marked confirmed without actually receiving an ACK.
 
-**Kỳ vọng:** worker không bỏ công việc đã nhận giữa chừng chỉ vì app chuyển `DRAINING`; queue RAM phải rỗng hoặc có outbox bảo toàn dữ liệu chưa được gửi.
+**Expected:** the worker never drops already-accepted work just because the app switched to `DRAINING`; the RAM queue drains empty or the outbox preserves unsent data.
 
-### Trường hợp B — Publisher confirm chậm
+### Case B — Slow publisher confirms
 
-1. Trong lab, tạo tải kiểm soát hoặc dùng cơ chế giả lập để confirm xuất hiện muộn.
-2. Quan sát số `unconfirmed` trong lúc shutdown.
-3. Xác nhận publisher **không đóng connection ngay khi buffer rỗng**.
-4. Khi confirm đến trong deadline, trạng thái chuyển thành confirmed.
-5. Nếu quá deadline, những item chưa có kết quả được ghi `UNKNOWN` để xử lý sau, không bị coi là chắc chắn đã thất bại.
+1. In a lab, create controlled load or simulation causing late confirms.
+2. Watch `unconfirmed` count during shutdown.
+3. Verify the publisher **does not close the connection as soon as the buffer empties**.
+4. When confirms arrive within deadline, status transitions to confirmed.
+5. Past deadline, unsettled items are recorded `UNKNOWN` for later handling, not marked definitely failed.
 
-**Kỳ vọng:** luôn có **timeout hữu hạn** và outcome phù hợp cả trường hợp ACK, NACK lẫn UNKNOWN.
+**Expected:** always enforces a **finite timeout** and produces accurate outcomes for ACK, NACK, and `UNKNOWN`.
 
-### Trường hợp C — Exchange không có tuyến phù hợp
+### Case C — Exchange with no matching route
 
-1. Tạo một exchange test nhưng không có binding cho routing key thử.
-2. Publish với `mandatory=true` và bật confirms.
-3. Quan sát `basic.return` và kết quả confirm.
-4. Xác nhận publisher không coi “confirm ACK” là chứng cứ message đã đến queue nghiệp vụ.
+1. Create a test exchange with no binding for the test routing key.
+2. Publish with `mandatory=true` and confirms enabled.
+3. Observe `basic.return` and confirm result.
+4. Verify the publisher does not treat "confirm ACK" as proof the message reached the business queue.
 
-**Kỳ vọng:** returned message được ghi nhận và xử lý bằng cấu hình routing/retry hợp lý.
+**Expected:** returned messages are recorded and handled per appropriate routing/retry config.
 
-### Trường hợp D — Mất connection khi message chưa confirm
+### Case D — Connection lost while messages are unconfirmed
 
-1. Trên môi trường thử cô lập, tạo message outbox và bắt đầu publish.
-2. Mô phỏng connection bị cắt ở thời điểm kết quả chưa rõ (không làm trên cluster sản xuất).
-3. Kiểm tra record outbox không bị đánh dấu confirmed tùy tiện.
-4. Khởi động lại relay, cho phép gửi lại với **cùng `eventId`**.
-5. Xác minh consumer idempotent không thực hiện hiệu ứng nghiệp vụ hai lần.
+1. In an isolated test environment, create outbox messages and start publishing.
+2. Simulate severing the connection while outcomes remain undetermined (never on a production cluster).
+3. Verify outbox records are not arbitrarily marked confirmed.
+4. Restart the relay, allow resending with the **same `eventId`**.
+5. Verify the idempotent consumer does not execute business effects twice.
 
-**Kỳ vọng:** không mất sự kiện đã được lưu bền vững và không tạo hiệu ứng lặp không kiểm soát.
+**Expected:** zero loss of durably persisted events and no uncontrolled duplicate effects.
 
-### Trường hợp E — Rolling deployment có cả consumer và publisher
+### Case E — Rolling deployment with both consumer and publisher
 
-1. Consumer xử lý một delivery và phát sự kiện đầu ra.
-2. Dừng Pod khi handler vẫn đang chạy.
-3. Kiểm tra thứ tự stop: **ngừng nhận thêm delivery → handler hoàn thành/ghi outbox → drain publisher**.
-4. Xác nhận không xảy ra “handler đã ACK input nhưng mất event output”.
+1. Consumer processes a delivery and emits an output event.
+2. Stop the Pod while the handler is still running.
+3. Verify stop order: **stop taking new deliveries → handler finishes/writes outbox → drain publisher**.
+4. Verify "handler ACKed input yet lost output event" never occurs.
 
-**Kỳ vọng:** consumer ACK phải tuân theo hợp đồng nghiệp vụ; nếu dùng DB+outbox, có thể commit tác vụ/output intent trước khi ACK input để phục hồi sau restart.
+**Expected:** consumer ACKs follow the business contract; with DB+outbox, commit work/output intent before ACKing input to recover across restarts.
 
-### Trường hợp F — Hết `terminationGracePeriodSeconds`
+### Case F — `terminationGracePeriodSeconds` expires
 
-1. Đặt một deadline test có chủ ý **ngắn hơn** thời gian drain dự kiến.
-2. Xác minh ứng dụng trả outcome `TIMED_OUT`/`UNKNOWN` thay vì chờ vô hạn.
-3. Mô phỏng cưỡng bức kết thúc trong môi trường cô lập.
-4. Sau restart, kiểm tra outbox được replay và không thất lạc công việc đã nhận bền vững.
+1. Set a test deadline intentionally **shorter** than expected drain time.
+2. Verify the app returns `TIMED_OUT`/`UNKNOWN` instead of hanging forever.
+3. Simulate force-kill in an isolated environment.
+4. After restart, verify the outbox replays and durably accepted work is not lost.
 
-**Kỳ vọng:** graceful shutdown được tối ưu để giảm công việc dở, **không phải** bảo đảm process luôn có cơ hội chạy toàn bộ hook.
+**Expected:** graceful shutdown is tuned to minimize unfinished work, **not** a guarantee the process always gets to finish every hook.
 
-### Trường hợp G — Cluster có resource alarm
+### Case G — Cluster under resource alarm
 
-Khi dùng broker test, mô phỏng memory/disk alarm **có kiểm soát** và với hạn mức an toàn, hoặc dùng mock/cấu hình gây slow confirm; không lấp đầy volume chung. Kiểm tra publisher giảm inflow, không mở kết nối liên tục, giữ outbox và dừng đúng deadline.
+On a test broker, simulate a memory/disk alarm in a **controlled** way within safe limits, or use mocks/configs causing slow confirms; never fill a shared volume. Verify the publisher throttles inflow, avoids reconnect storms, preserves the outbox, and stops within deadline.
 
-**Kỳ vọng:** không biến sự cố broker thành vòng lặp retry/reconnect gây tải bổ sung.
+**Expected:** never turns a broker incident into a retry/reconnect loop piling on additional load.
 
-## 15. Những lỗi triển khai thường gặp
+## 15. Common implementation mistakes
 
-| Cách làm sai | Vấn đề | Cách thay thế |
+| Anti-pattern | Problem | Alternative |
 | --- | --- | --- |
-| Gọi `connection.close()` ngay khi nhận SIGTERM | Mất cơ hội gửi buffer/nhận confirms | Đóng intake, drain rồi close |
-| Chỉ đợi `buffer.isEmpty()` | Message đã gửi có thể còn chờ confirm | Theo dõi **cả buffer lẫn in-flight** |
-| Chỉ đợi `unconfirmed == 0` | Item còn trong queue nội bộ chưa publish; hoặc map đã bị xóa do lỗi | Kiểm tra toàn bộ pipeline và kết quả bền vững |
-| `Thread.sleep(5000)` rồi shutdown | Không phụ thuộc tình trạng thực tế, có thể vừa thừa vừa thiếu | Dùng signal, future, latch, deadline và metrics |
-| Chờ confirms vô hạn | Pod bị kill khi hết grace period | Timeout hữu hạn, outbox/reconcile |
-| Mỗi request tạo một connection mới rồi close | Handshake/IO cao, confirm không được quản lý đúng | Tái sử dụng connection/channel có vòng đời |
-| Retry ngay mọi timeout | Có thể publish trùng, đặc biệt khi broker đã nhận message | Giữ `eventId`, backoff, consumer idempotent |
-| Coi `basic.return` là một confirm NACK | Nhầm routing với khả năng broker chấp nhận publish | Theo dõi returns và confirms riêng |
-| Quên ngừng scheduler hoặc HTTP intake | Message mới vẫn vào sau khi chụp snapshot pending | Một admission gate phối hợp mọi nguồn |
-| Dừng publisher trước consumer đang xử lý và publish tiếp | Mất event đầu ra của handler | Ngừng lấy input, drain handler/outbox, rồi publisher |
-| Dựa vào `@PreDestroy` mà không kiểm thứ tự bean | ConnectionFactory có thể bị đóng trước hoặc khi còn request | Lifecycle coordinator và integration tests |
-| Map pending chỉ nằm trong RAM nhưng trả API success | JVM chết có thể mất job chưa được broker nhận | DB outbox hoặc durable job store |
-| Không giám sát return/NACK/UNKNOWN | Báo cáo 100% “thành công” giả | Gắn outcome theo event ID và alerts |
-| Shutdown cưỡng bức ngay khi thấy connection blocked | Không xử lý tài nguyên gốc hoặc dữ liệu chưa rõ | Backpressure, timeout và bảo toàn outbox |
+| Calling `connection.close()` right on SIGTERM | Loses chance to send buffer/receive confirms | Close intake, drain, then close |
+| Waiting only for `buffer.isEmpty()` | Already-sent messages may still await confirms | Track **both buffer and in-flight** |
+| Waiting only for `unconfirmed == 0` | Items remain in internal queue un-published; or map cleared on error | Check whole pipeline and durable outcomes |
+| `Thread.sleep(5000)` then shutdown | Independent of actual state; can be either excessive or too short | Use signals, futures, latches, deadlines, metrics |
+| Waiting for confirms forever | Pod killed at grace period | Finite timeout, outbox/reconcile |
+| Opening and closing a connection per request | High handshake/I/O, confirms unmanaged | Reuse lifecycle-managed connections/channels |
+| Immediately retrying every timeout | Can duplicate publishes, especially if broker accepted | Keep `eventId`, backoff, idempotent consumer |
+| Treating `basic.return` as confirm NACK | Confuses routing with broker publish acceptance | Track returns and confirms separately |
+| Forgetting to stop schedulers or HTTP intake | New messages sneak in after pending snapshot | Single admission gate coordinating all sources |
+| Stopping publisher before consumers finish publishing | Handler's output event is lost | Stop input intake, drain handlers/outbox, then publisher |
+| Relying on `@PreDestroy` without bean order control | ConnectionFactory may close early or mid-request | Lifecycle coordinator and integration tests |
+| RAM-only pending map yet API returns success | JVM crash loses jobs broker never received | DB outbox or durable job store |
+| Not monitoring returns/NACKs/UNKNOWN | False 100% "success" reporting | Track outcomes by event ID and alert |
+| Force-aborting immediately on connection blocked | Ignores root resource issue and leaves undecided data | Backpressure, timeouts, and outbox preservation |
 
-### “Chờ xong” còn phụ thuộc hợp đồng API
+### "Done waiting" also depends on the API contract
 
-Giả sử endpoint `POST /orders` trả HTTP `200` ngay sau khi gọi `tryPublish`, trong khi buffer chỉ ở RAM. Nếu process bị kill trước khi sender đưa message tới broker, client đã được báo thành công nhưng message mất. Có hai mô hình hợp đồng cần chọn rõ:
+Suppose `POST /orders` returns HTTP `200` right after `tryPublish` while the buffer lives only in RAM. If the process is killed before the sender delivers the message to the broker, the client saw success yet the message vanished. Two explicit contract models exist:
 
-- **Đã tiếp nhận công việc bền vững:** API chỉ trả thành công sau khi commit DB/outbox hoặc một durable job store; publisher có thể phát event sau.
-- **Đã phát event với confirm:** API có thể đợi RabbitMQ confirm trước khi trả kết quả, với timeout; nếu timeout cần trả outcome chính xác hoặc dùng trạng thái `PENDING` cho client tra cứu.
+- **Durably accepted work:** the API returns success only after committing DB/outbox or a durable job store; the publisher can emit the event afterward.
+- **Emitted with confirm:** the API can wait for RabbitMQ confirm before returning, with a timeout; on timeout, return an accurate outcome or `PENDING` status for client polling.
 
-Mỗi mô hình có đánh đổi latency và độ tin cậy. Không sửa vấn đề chỉ bằng cách kéo dài `terminationGracePeriodSeconds` trong khi API đang hứa nhiều hơn những gì bộ đệm RAM đảm bảo.
+Each model trades off latency and reliability. Do not try to fix the gap merely by extending `terminationGracePeriodSeconds` while the API promises more than a RAM buffer can guarantee.
 
-## 16. Bài tập và câu hỏi ôn tập
+## 16. Exercises and review questions
 
-### Bài 1 — Phân biệt ba trạng thái
+### Exercise 1 — Distinguish three states
 
-Một publisher đã chấp nhận 100 sự kiện: 20 trong buffer, 15 đã gọi `basicPublish` nhưng chưa confirm, 65 đã nhận confirm ACK. Nếu nhận `SIGTERM`, có thể đóng connection ngay không? Hãy đề xuất thứ tự dừng và điều kiện để biết 35 event còn lại đã có kết quả.
+A publisher accepted 100 events: 20 in buffer, 15 called `basicPublish` yet unconfirmed, 65 received confirm ACK. Upon receiving `SIGTERM`, can it close the connection right away? Propose a stop order and criteria to confirm the remaining 35 events reached known outcomes.
 
-### Bài 2 — Confirm timeout
+### Exercise 2 — Confirm timeout
 
-Sự kiện `evt-42` có record outbox. Publisher gửi event và mất connection trước khi nhận confirm. Hãy giải thích vì sao **không thể kết luận broker chưa nhận**, và thiết kế `eventId`/consumer idempotency để retry không tạo hiệu ứng lặp.
+Event `evt-42` has an outbox record. The publisher sends the event and loses connection before receiving confirm. Explain why you **cannot conclude the broker never received it**, and design `eventId`/consumer idempotency so retries cause no duplicate effects.
 
-### Bài 3 — Callback ACK nhiều sequence
+### Exercise 3 — Multi-sequence ACK callback
 
-Một channel có outstanding sequence `{101, 102, 103, 104}`. Broker gửi ACK với `deliveryTag=103, multiple=true`. Map còn những sequence nào? Nếu tiếp theo NACK `104, multiple=false`, application cần lưu và retry event nào?
+A channel has outstanding sequences `{101, 102, 103, 104}`. The broker sends ACK with `deliveryTag=103, multiple=true`. Which sequences remain in the map? If NACK `104, multiple=false` arrives next, which event must the app persist and retry?
 
-### Bài 4 — Mandatory return
+### Exercise 4 — Mandatory return
 
-Publisher gửi `order.shipped` tới exchange có tồn tại nhưng không queue nào bind key đó. Publisher nhận `basic.return` rồi confirm ACK. Chuyến gửi có đáp ứng yêu cầu “event phải tới queue Shipping” không? Vì sao không?
+A publisher sends `order.shipped` to an existing exchange with no queue bound to that key. It receives `basic.return` and then confirm ACK. Did the publish satisfy "event must reach the Shipping queue"? Why not?
 
-### Bài 5 — Spring lifecycle
+### Exercise 5 — Spring lifecycle
 
-Một `@Scheduled` method vẫn gọi `RabbitTemplate.convertAndSend`, trong khi `@PreDestroy` của một bean khác đã bắt đầu chờ `CorrelationData` futures. Hãy chỉ ra race condition và cách dùng admission gate cùng cơ chế dừng scheduler để giải quyết.
+A `@Scheduled` method is still calling `RabbitTemplate.convertAndSend` while another bean's `@PreDestroy` already started awaiting `CorrelationData` futures. Point out the race condition and how an admission gate plus scheduler shutdown resolves it.
 
-### Bài 6 — Kubernetes grace period
+### Exercise 6 — Kubernetes grace period
 
-Một Pod có `terminationGracePeriodSeconds=30`; endpoint cần 6 giây để drain HTTP requests, relay cần 15 giây để publish buffer và confirms có thể mất 12 giây. Vì sao deadline tổng **không đủ** trong trường hợp xấu? Đề xuất cải tiến kiến trúc, không chỉ tăng grace period.
+A Pod has `terminationGracePeriodSeconds=30`; the endpoint takes 6 seconds to drain HTTP requests, the relay takes 15 seconds to publish its buffer, and confirms can take 12 seconds. Why is the total deadline **insufficient** in the worst case? Propose architectural improvements rather than just raising the grace period.
 
-### Bài 7 — Consumer đồng thời publish
+### Exercise 7 — Consumer that also publishes
 
-Một handler đã cập nhật DB và ACK message input nhưng publisher bị đóng nên không thể phát event output. Thiết kế nào giúp khôi phục tình huống này khi process bị kill? Hãy trình bày thứ tự commit outbox, ACK input và drain output.
+A handler updated the DB and ACKed the input message, yet the publisher was already closed and could not emit the output event. What design makes this recoverable when the process is killed? Detail the order of outbox commit, input ACK, and output drain.
 
-### Bài 8 — Kiểm tra thực nghiệm
+### Exercise 8 — Empirical verification
 
-Xây dựng test trên một RabbitMQ broker cô lập: gửi 500 event có ID riêng qua buffer giới hạn, ra lệnh stop giữa lúc gửi, đo số accepted/rejected/confirmed/unknown và kiểm tra các event được nhận bền vững không bị bỏ quên. Thử lại với confirms chậm và deadline ngắn.
+Build a test against an isolated RabbitMQ broker: send 500 uniquely ID'd events through a bounded buffer, issue stop mid-send, measure accepted/rejected/confirmed/unknown counts, and verify durably accepted events are never forgotten. Repeat with slow confirms and a short deadline.
 
-**Gợi ý trọng tâm:** (1) drain buffer và 15 in-flight; (2) unknown + idempotent retry; (3) còn 104 rồi xử lý NACK của 104; (4) return nghĩa không route được; (5) đóng cửa admission trước khi snapshot future; (6) tổng 33 giây, cần giảm outstanding và dùng outbox; (7) commit DB+outbox trước ACK input; (8) không tuyên bố PASS nếu chỉ thấy số buffer bằng 0.
+**Key hints:** (1) drain buffer and 15 in-flight; (2) unknown + idempotent retry; (3) 104 remains, then handle NACK for 104; (4) return means unroutable; (5) close admission before snapshotting futures; (6) totals 33s, reduce outstanding and use outbox; (7) commit DB+outbox before ACKing input; (8) never declare PASS just from buffer size hitting 0.
 
-## 17. Checklist trước khi đưa publisher vào production
+## 17. Pre-production publisher checklist
 
-| Câu hỏi | Tiêu chí tối thiểu |
+| Question | Minimum criterion |
 | --- | --- |
-| Có trạng thái `RUNNING/DRAINING/STOPPED` và gate chặn publish mới? | Có, mọi entry point dùng chung |
-| Đã định nghĩa request được coi là accepted khi nào? | Sau điểm lưu bền vững hoặc cam kết rõ ràng |
-| Có bounded buffer/in-flight và backpressure? | Có, phù hợp bộ nhớ và throughput |
-| Publisher confirms đã bật trên channel thực? | Có, kiểm ACK/NACK và timeout |
-| Có dùng `mandatory`/returns khi cần kiểm routing? | Có, phân biệt return với confirm |
-| Có theo dõi IDs của item đang chờ? | Có, từ nguồn bền vững nếu dữ liệu quan trọng |
-| Có kế hoạch khi confirm timeout/connection mất? | Có, đánh dấu UNKNOWN, retry idempotent |
-| Có thứ tự ngừng HTTP, scheduler, consumer và relay rõ ràng? | Có, được kiểm thử race |
-| Có giới hạn thời gian shutdown và grace period đủ? | Có, gồm thời gian close/telemetry và dự phòng |
-| Có phương án khi force-kill/`SIGKILL`? | Có outbox/job store, lease expiry/recovery |
-| Có giám sát queue, quorum, resource alarms, confirm latency? | Có cảnh báo và runbook |
-| Có kiểm thử dừng giữa batch và rolling deployment? | Có trên môi trường cô lập |
-| Có xử lý sự kiện trùng xuyên restart/retry? | Có idempotent consumer theo nghiệp vụ |
+| Are `RUNNING/DRAINING/STOPPED` states and a gate blocking new publishes implemented? | Yes, shared across all entry points |
+| Is it defined when a request counts as accepted? | After durable write or explicit contract commitment |
+| Are bounded buffers/in-flight and backpressure in place? | Yes, matched to memory and throughput |
+| Are publisher confirms enabled on the actual channel? | Yes, checking ACK/NACK and timeouts |
+| Are `mandatory`/returns used when routing must be checked? | Yes, separating returns from confirms |
+| Are IDs of waiting items tracked? | Yes, from durable storage for critical data |
+| Is there a plan for confirm timeout/connection loss? | Yes, mark `UNKNOWN`, idempotent retry |
+| Is stop ordering clear across HTTP, schedulers, consumers, and relays? | Yes, tested against races |
+| Are shutdown timeouts and grace periods sufficient? | Yes, including close/telemetry time and margin |
+| Is there a plan for force-kill/`SIGKILL`? | Yes, outbox/job store, lease expiry/recovery |
+| Are queues, quorum, resource alarms, and confirm latency monitored? | Yes, with alerts and runbooks |
+| Are mid-batch stops and rolling deployments tested? | Yes, in an isolated environment |
+| Are duplicate events handled across restarts/retries? | Yes, via business-level idempotent consumers |
 
-## 18. Tổng kết
+## 18. Summary
 
-**Dừng publisher an toàn không phải chỉ là đóng AMQP connection.** Một phiên dừng đúng thứ tự cần **ngừng nhận công việc mới, drain các item đã được chấp nhận, chờ publisher confirms/returns trong deadline hữu hạn, xử lý NACK/timeout/UNKNOWN và chỉ sau đó đóng channel/connection**. Với Java client có thể dùng `waitForConfirmsOrDie` cho batch hữu hạn hoặc confirm listeners để theo dõi từng sequence; với Spring AMQP có thể dùng `CorrelationData` futures/callbacks và một lifecycle coordinator.
+**Shutting down a publisher safely is more than just closing the AMQP connection.** An ordered stop must **stop accepting new work, drain accepted items, await publisher confirms/returns within a finite deadline, handle NACK/timeout/`UNKNOWN`, and only then close channels/connections**. With the Java client, use `waitForConfirmsOrDie` for finite batches or confirm listeners to track per-sequence; with Spring AMQP, use `CorrelationData` futures/callbacks and a lifecycle coordinator.
 
-Ngay cả graceful shutdown hoàn chỉnh **không chống được mọi crash**. Nếu event không được phép mất, hãy giữ ý định publish trong transactional outbox/job store, replay với cùng `eventId` và bảo vệ consumer bằng idempotency. Đặt giới hạn tải và thiết kế deadline ngay từ lúc hệ thống hoạt động bình thường; khi Pod kết thúc hoặc RabbitMQ bị blocked/mất quorum, những event chưa rõ kết quả vẫn phải có đường khôi phục an toàn.
+Even a flawless graceful shutdown **cannot protect against every crash**. If events cannot be lost, keep publish intent in a transactional outbox/job store, replay with the same `eventId`, and protect consumers with idempotency. Enforce load limits and design deadlines from normal operations; when Pods terminate or RabbitMQ gets blocked/loses quorum, unresolved events still have a safe path to recovery.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ – Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm ACK/NACK, delivery tags và consumer acknowledgement.
-- [RabbitMQ – Publishers](https://www.rabbitmq.com/docs/publishers): publish, unroutable messages và publisher behavior.
-- [RabbitMQ – Reliability Guide](https://www.rabbitmq.com/docs/reliability): các tình huống lỗi kết nối và khôi phục.
-- [RabbitMQ – Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): publishing connections bị block khi có resource alarm.
-- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): channel, confirm listeners, publish và recovery.
-- [Spring AMQP – RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): tham khảo publisher confirms/returns, `CorrelationData` và cấu hình template theo phiên bản Spring AMQP đang sử dụng.
-- [Kubernetes – Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): Pod termination và grace period.
+- [RabbitMQ – Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm ACK/NACK, delivery tags, and consumer acknowledgement.
+- [RabbitMQ – Publishers](https://www.rabbitmq.com/docs/publishers): publishing, unroutable messages, and publisher behavior.
+- [RabbitMQ – Reliability Guide](https://www.rabbitmq.com/docs/reliability): connection failure scenarios and recovery.
+- [RabbitMQ – Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): publishing connections blocked during resource alarms.
+- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): channels, confirm listeners, publishing, and recovery.
+- [Spring AMQP – RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): consult publisher confirms/returns, `CorrelationData`, and template configuration for your Spring AMQP version.
+- [Kubernetes – Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): Pod termination and grace periods.

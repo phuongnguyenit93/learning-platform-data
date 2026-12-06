@@ -1,45 +1,45 @@
-# Tumbling window, hopping window, sliding window và session window
+# Tumbling Windows, Hopping Windows, Sliding Windows, and Session Windows
 
-Kafka Streams xử lý event liên tục, nhưng nhiều bài toán nghiệp vụ cần tổng hợp dữ liệu theo một khoảng thời gian: số đơn hàng trong mỗi 5 phút, doanh thu theo các khoảng 10 phút cập nhật mỗi phút, số thao tác trong 30 phút gần nhất hoặc một phiên hoạt động của người dùng kết thúc khi họ không phát sinh event trong một khoảng thời gian.
+Kafka Streams processes events continuously, yet many business problems require aggregating data over a time range: orders per 5-minute interval, revenue over 10-minute intervals updated every minute, action counts over the last 30 minutes, or a user activity session that ends after a period of inactivity.
 
-Windowing chia luồng event thành các cửa sổ thời gian để Kafka Streams có thể nhóm, đếm, cộng, join hoặc lưu trạng thái theo key và khoảng thời gian. Bốn loại cửa sổ thường gặp là tumbling, hopping, sliding và session. Chúng khác nhau ở cách xác định ranh giới, mức độ chồng lấn và cách xử lý khi event đến muộn.
+Windowing splits an event stream into time windows so Kafka Streams can group, count, sum, join, or store state by key and time interval. The four common window types are tumbling, hopping, sliding, and session. They differ in how boundaries are defined, whether they overlap, and how they handle late-arriving events.
 
-## 1. Windowing giải quyết bài toán gì?
+## 1. What Problem Does Windowing Solve?
 
-Giả sử topic orders.events chứa event tạo đơn hàng. Nếu chỉ gọi count() trên KGroupedStream, kết quả là tổng số event theo key trong toàn bộ vòng đời state store. Nếu cần số đơn hàng theo từng khoảng 5 phút, phải nhóm theo key và cửa sổ thời gian.
+Suppose topic `orders.events` contains order creation events. Calling `count()` directly on a `KGroupedStream` produces the total event count per key across the entire lifetime of the state store. To get order counts per 5-minute interval, events must be grouped by key and time window.
 
-Ví dụ đầu ra:
+Example output:
 
-| Cửa sổ | Số đơn hàng |
+| Window | Order Count |
 |---|---:|
 | 10:00–10:05 | 42 |
 | 10:05–10:10 | 57 |
 | 10:10–10:15 | 39 |
 
-Window không chỉ là bộ lọc theo thời gian. Nó là một phần của key trạng thái: kết quả aggregate được xác định bởi business key và ranh giới window. Một key có thể có nhiều kết quả tương ứng với nhiều window.
+A window is not just a time filter. It is part of the state key: an aggregate result is identified by both the business key and the window boundaries. A single key can have multiple results corresponding to multiple windows.
 
-Các use case phổ biến:
+Common use cases:
 
-- Đếm số đơn hàng, thanh toán hoặc request theo phút/giờ.
-- Tính doanh thu, số lượng hoặc trung bình trong một khoảng thời gian.
-- Phát hiện burst traffic và hành vi bất thường.
-- Gom các thao tác gần nhau thành một session của user/device.
-- Join hai luồng event có timestamp gần nhau.
-- Tạo báo cáo cập nhật liên tục hoặc chỉ phát kết quả khi window đóng.
+- Counting orders, payments, or requests per minute/hour.
+- Computing revenue, quantities, or averages over a time interval.
+- Detecting traffic bursts and anomalous behavior.
+- Grouping nearby actions into a user/device session.
+- Joining two event streams with close timestamps.
+- Producing continuously updated reports or emitting results only when windows close.
 
-## 2. Event time, processing time và stream time
+## 2. Event Time, Processing Time, and Stream Time
 
-Trước khi chọn window, cần phân biệt ba khái niệm thời gian.
+Before selecting a window, distinguish three time concepts.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Event time | Thời điểm nghiệp vụ thực sự xảy ra, thường nằm trong payload | Người dùng đặt hàng lúc 10:03 |
-| Processing time | Thời điểm ứng dụng xử lý record | Kafka Streams xử lý record lúc 10:07 |
-| Stream time | Mốc thời gian tiến triển theo timestamp của record mà task đã quan sát | Task đã xử lý event có timestamp lớn nhất là 10:07 |
+| Event time | When the business event actually occurred, usually inside the payload | User placed an order at 10:03 |
+| Processing time | When the application processes the record | Kafka Streams processed record at 10:07 |
+| Stream time | Time progression based on record timestamps observed by a task | Task has processed an event with max timestamp 10:07 |
 
-Kafka Streams windowing thông thường dựa trên timestamp của record, tức event time nếu producer/extractor cung cấp đúng timestamp nghiệp vụ. Nó không tự dùng đồng hồ máy chủ tại thời điểm xử lý.
+Kafka Streams windowing normally relies on the record's timestamp—meaning event time if the producer/extractor supplies the true business timestamp. It does not automatically use the server's clock at processing time.
 
-Ví dụ model được dùng trong các phần tiếp theo:
+Example model used in the sections below:
 
 ~~~java
 public record OrderEvent(
@@ -51,16 +51,16 @@ public record OrderEvent(
 ) {}
 ~~~
 
-Một event xảy ra lúc 10:03 nhưng tới Kafka lúc 10:07 vẫn có timestamp event time là 10:03. Event có thể được tính vào window 10:00–10:05 nếu window chưa đóng theo stream time và grace period.
+An event occurring at 10:03 that reaches Kafka at 10:07 still has an event-time timestamp of 10:03. It can still be counted into window 10:00–10:05 if the window has not closed according to stream time and the grace period.
 
-### Timestamp của Kafka record đến từ đâu?
+### Where Do Kafka Record Timestamps Come From?
 
-Kafka record có timestamp. Tùy topic/broker configuration, timestamp có thể là:
+Every Kafka record has a timestamp. Depending on topic/broker configuration, the timestamp can be:
 
-- CreateTime: timestamp do producer gắn vào record; thường được dùng làm event time.
-- LogAppendTime: timestamp broker gắn khi append record; gần với thời điểm broker nhận record hơn.
+- `CreateTime`: timestamp attached to the record by the producer; commonly used as event time.
+- `LogAppendTime`: timestamp attached by the broker upon appending the record; closer to when the broker received the record.
 
-Kafka Streams sử dụng TimestampExtractor để lấy timestamp cho từng record. Mặc định, extractor dùng timestamp của Kafka record. Nếu muốn dùng field occurredAt trong payload, cần cấu hình custom TimestampExtractor.
+Kafka Streams uses `TimestampExtractor` to obtain the timestamp for each record. By default, the extractor uses the Kafka record timestamp. To use the `occurredAt` field in the payload, configure a custom `TimestampExtractor`.
 
 ~~~java
 public class OrderEventTimestampExtractor implements TimestampExtractor {
@@ -80,57 +80,57 @@ public class OrderEventTimestampExtractor implements TimestampExtractor {
 }
 ~~~
 
-Ví dụ giả định OrderEvent có field occurredAt kiểu Instant. Timestamp âm hoặc timestamp không hợp lệ cần được xử lý theo invalid timestamp policy của Kafka Streams; không nên âm thầm thay bằng thời gian hiện tại vì điều đó làm sai event-time semantics.
+This example assumes `OrderEvent` has an `Instant` field named `occurredAt`. Negative or invalid timestamps must be handled per Kafka Streams' invalid timestamp policy; never silently replace them with current time as that breaks event-time semantics.
 
-Cấu hình extractor:
+Configuring the extractor:
 
 ~~~properties
 default.timestamp.extractor=com.example.streams.OrderEventTimestampExtractor
 ~~~
 
-Nếu dùng WallclockTimestampExtractor, timestamp dựa trên thời gian xử lý thay vì timestamp nghiệp vụ. Cách này có thể phù hợp với một số bài toán processing-time, nhưng event đến trễ sẽ được xếp theo lúc xử lý và kết quả window có thể khác với báo cáo theo thời điểm thực tế.
+If using `WallclockTimestampExtractor`, timestamps are based on processing time rather than business time. This may suit certain processing-time workloads, but late-arriving events are bucketed by processing time and window results may differ from reports based on actual occurrence time.
 
-### Stream time không phải wall clock
+### Stream Time Is Not Wall Clock
 
-Stream time tiến triển khi task xử lý record có timestamp mới. Một task có thể không tăng stream time nếu không có record mới, dù đồng hồ hệ thống vẫn chạy. Ngược lại, một record có timestamp tương lai bất thường có thể đẩy stream time tiến nhanh và khiến các window cũ đóng sớm.
+Stream time advances as a task processes records with newer timestamps. A task will not advance stream time if no new records arrive, even though the system clock continues running. Conversely, a single record with an abnormally far-future timestamp can jump stream time ahead and close older windows prematurely.
 
-Vì vậy:
+Therefore:
 
-- Timestamp extractor phải nhất quán giữa các producer.
-- Tránh timestamp tương lai hoặc sai timezone.
-- Chuẩn hóa event time, thường dùng UTC.
-- Theo dõi timestamp skew và out-of-order events.
-- Không dùng grace period để che lỗi timestamp của producer.
+- Timestamp extractors must be consistent across producers.
+- Avoid future timestamps or wrong timezones.
+- Standardize event times, typically in UTC.
+- Monitor timestamp skew and out-of-order events.
+- Do not use grace periods to mask producer timestamp bugs.
 
-## 3. Tổng quan bốn loại window
+## 3. Overview of the Four Window Types
 
 ~~~mermaid
 flowchart TD
-    A[Event stream] --> B{Chọn window}
+    A[Event stream] --> B{Choose window}
     B --> C[Tumbling]
     B --> D[Hopping]
     B --> E[Sliding]
     B --> F[Session]
-    C --> G[Khoảng cố định, không chồng lấn]
-    D --> H[Khoảng cố định, có thể chồng lấn]
-    E --> I[Cửa sổ trượt theo timestamp của record]
-    F --> J[Gom hoạt động theo inactivity gap]
+    C --> G[Fixed intervals, non-overlapping]
+    D --> H[Fixed intervals, can overlap]
+    E --> I[Sliding windows based on record timestamps]
+    F --> J[Group activity by inactivity gap]
 ~~~
 
-| Loại | Cách xác định ranh giới | Chồng lấn? | Ví dụ phù hợp |
+| Type | How Boundaries Are Defined | Overlaps? | Suitable Example |
 |---|---|---|---|
-| Tumbling | Kích thước cố định, bước dịch bằng kích thước | Không | Doanh thu mỗi 5 phút |
-| Hopping | Kích thước cố định, bước dịch nhỏ hơn hoặc bằng kích thước | Có thể | Tổng request 10 phút, cập nhật mỗi phút |
-| Sliding | Dựa trên chênh lệch timestamp giữa các record | Có | Phát hiện hai hành động gần nhau trong 5 phút |
-| Session | Kết thúc khi cùng key không có event trong inactivity gap | Không theo lưới cố định; có thể gộp session | Phiên hoạt động của user/device |
+| Tumbling | Fixed size, advance equals size | No | Revenue every 5 minutes |
+| Hopping | Fixed size, advance smaller than or equal to size | Possible | Total requests over 10 minutes, updated every minute |
+| Sliding | Based on timestamp difference between records | Yes | Detect two actions within 5 minutes of each other |
+| Session | Ends when the same key has no events within an inactivity gap | Not on a fixed grid; sessions can merge | User/device activity sessions |
 
-Tumbling và hopping là time windows có ranh giới cố định theo timeline. Sliding windows tạo các cửa sổ chồng lấn theo event timestamp. Session windows có ranh giới động, phụ thuộc hoạt động của từng key.
+Tumbling and hopping are time windows with fixed boundaries on the timeline. Sliding windows create overlapping windows driven by event timestamps. Session windows have dynamic boundaries depending on each key's activity.
 
-## 4. Tumbling window: khoảng cố định không chồng lấn
+## 4. Tumbling Windows: Fixed Non-Overlapping Intervals
 
-Tumbling window chia timeline thành các khoảng có cùng kích thước và không chồng lên nhau. Ví dụ window 5 phút:
+Tumbling windows divide the timeline into equal-sized intervals that do not overlap. Example 5-minute window:
 
-Có thể hiểu mỗi time window là một khoảng đóng ở đầu và mở ở cuối: timestamp bằng start được tính vào window; timestamp bằng end thuộc window kế tiếp.
+Each time window can be viewed as a half-open interval (closed at start, open at end): a timestamp equal to start belongs to the window; a timestamp equal to end belongs to the next window.
 
 ~~~text
 10:00 ├──────── 10:05
@@ -139,22 +139,22 @@ Có thể hiểu mỗi time window là một khoảng đóng ở đầu và mở
 10:15 ├──────── 10:20
 ~~~
 
-Một event thuộc đúng một tumbling window dựa trên timestamp của nó. Với cửa sổ 5 phút:
+An event belongs to exactly one tumbling window based on its timestamp. With a 5-minute window:
 
-- Event lúc 10:02 thuộc window 10:00–10:05.
-- Event lúc 10:04:59 thuộc window 10:00–10:05.
-- Event lúc 10:05:00 thuộc window tiếp theo 10:05–10:10.
+- An event at 10:02 belongs to window 10:00–10:05.
+- An event at 10:04:59 belongs to window 10:00–10:05.
+- An event at 10:05:00 belongs to the next window 10:05–10:10.
 
-Các time window được căn theo timeline epoch và kích thước/advance đã cấu hình, không bắt đầu lại theo thời điểm ứng dụng được deploy.
+Time windows are aligned to the Unix epoch timeline and configured size/advance—they do not restart based on when the application was deployed.
 
-### Khi nào dùng tumbling?
+### When to Use Tumbling?
 
-- Tổng đơn hàng mỗi 5 phút.
-- Tổng doanh thu mỗi giờ.
-- Số lỗi theo từng phút.
-- Báo cáo theo bucket thời gian không chồng lấn.
+- Total orders every 5 minutes.
+- Total revenue per hour.
+- Error counts per minute.
+- Reports grouped into non-overlapping time buckets.
 
-### Ví dụ Kafka Streams
+### Kafka Streams Example
 
 ~~~java
 KGroupedStream<String, OrderEvent> ordersByCustomer =
@@ -176,15 +176,15 @@ KTable<Windowed<String>, Long> orderCountByFiveMinutes =
         );
 ~~~
 
-Ví dụ nhóm theo customerId và đếm số event trong mỗi window 5 phút. Grace period 1 phút cho phép event đến trễ trong giới hạn window chưa đóng. KTable kết quả được cập nhật khi aggregate thay đổi.
+This example groups by `customerId` and counts events per 5-minute window. A 1-minute grace period permits late-arriving events while the window has not closed. The resulting `KTable` updates whenever the aggregate changes.
 
-Nếu key của input đã là customerId, có thể dùng groupByKey() thay vì groupBy(). Nếu phải đổi key bằng groupBy(), Kafka Streams có thể cần repartition topic để đưa các record cùng key về cùng task.
+If the input key is already `customerId`, you can use `groupByKey()` instead of `groupBy()`. If `groupBy()` changes the key, Kafka Streams may require a repartition topic to route records with the same key to the same task.
 
-## 5. Hopping window: khoảng cố định có bước dịch
+## 5. Hopping Windows: Fixed Intervals with an Advance Step
 
-Hopping window cũng có kích thước cố định nhưng dịch theo một bước advance. Khi advance nhỏ hơn window size, các cửa sổ chồng lấn.
+Hopping windows also have a fixed size, but shift forward by an advance step. When the advance is smaller than the window size, windows overlap.
 
-Ví dụ window size 10 phút, advance 5 phút:
+Example window size 10 minutes, advance 5 minutes:
 
 ~~~text
 10:00 ├────────────────── 10:10
@@ -193,18 +193,18 @@ Ví dụ window size 10 phút, advance 5 phút:
                                        10:15 ├────────────────── 10:25
 ~~~
 
-Một event lúc 10:07 có thể thuộc cả window 10:00–10:10 và 10:05–10:15. Với size 10 phút và advance 5 phút, một event thông thường thuộc khoảng hai window. Nói chung, số window mà một event có thể tham gia phụ thuộc tỷ lệ window size/advance.
+An event at 10:07 can belong to both window 10:00–10:10 and window 10:05–10:15. With a 10-minute size and 5-minute advance, an event typically falls into two windows. In general, the number of windows an event participates in depends on the ratio of window size to advance.
 
-Nếu advance bằng window size, hopping không chồng lấn và hành vi tương đương tumbling. Nếu advance lớn hơn window size, có khoảng thời gian không nằm trong window nào; thường cần cân nhắc kỹ vì một số event có thể không được aggregate.
+If advance equals window size, hopping does not overlap and behaves identically to tumbling. If advance exceeds window size, gaps exist that belong to no window; evaluate carefully because some events may not be aggregated at all.
 
-### Khi nào dùng hopping?
+### When to Use Hopping?
 
-- Tổng request 10 phút gần nhất, cập nhật mỗi phút.
-- Doanh thu trong 30 phút, cập nhật mỗi 5 phút.
-- Theo dõi tải hệ thống với các bucket chồng lấn để dashboard cập nhật thường xuyên.
-- Phát hiện xu hướng ngắn hạn mà không đợi hết bucket lớn.
+- Total requests over the last 10 minutes, updated every minute.
+- Revenue over 30 minutes, updated every 5 minutes.
+- Monitoring system load with overlapping buckets so dashboards refresh frequently.
+- Detecting short-term trends without waiting for a large bucket to finish.
 
-### Ví dụ Kafka Streams
+### Kafka Streams Example
 
 ~~~java
 KTable<Windowed<String>, Long> ordersPerTenMinutesEveryFive =
@@ -220,39 +220,39 @@ KTable<Windowed<String>, Long> ordersPerTenMinutesEveryFive =
         );
 ~~~
 
-API advanceBy() định nghĩa bước dịch của hopping window. Tên API hiện đại dùng TimeWindows.ofSizeAndGrace(); hãy kiểm tra version Kafka Streams trong dự án vì các API window cũ có thể đã deprecated.
+The `advanceBy()` API defines the hopping window's advance interval. Modern APIs use `TimeWindows.ofSizeAndGrace()`; check your project's Kafka Streams version as older window APIs may be deprecated.
 
-### Hopping có thể nhân số kết quả
+### Hopping Can Multiply Output Volume
 
-Do một record thuộc nhiều window, aggregate có thể được cập nhật ở nhiều key window. Nếu ghi output ra topic, số record update có thể lớn hơn số input record. Cần tính chi phí state store, changelog và downstream throughput.
+Because a single record belongs to multiple windows, aggregates may update across multiple window keys. When writing output to a topic, the number of update records can exceed the input record count. Account for state store, changelog, and downstream throughput costs.
 
-Không cộng các kết quả hopping như thể chúng là các bucket độc lập không chồng lấn; cùng một event có thể xuất hiện trong nhiều bucket.
+Do not sum hopping window results as though they were independent non-overlapping buckets; the same event can appear across multiple buckets.
 
-## 6. Sliding window: cửa sổ trượt theo timestamp record
+## 6. Sliding Windows: Windows Sliding by Record Timestamps
 
-Sliding window được xác định bởi khoảng chênh lệch timestamp giữa các record, không phải lưới bucket cố định như tumbling/hopping. Khi record mới xuất hiện, Kafka Streams tạo hoặc mở rộng các cửa sổ có chứa record đó và các record gần nó trong khoảng thời gian cấu hình.
+Sliding windows are defined by the timestamp difference between records rather than a fixed bucket grid like tumbling/hopping. When a new record arrives, Kafka Streams creates or updates windows containing that record and nearby records within the configured time difference.
 
-Ví dụ time difference 5 phút:
+Example 5-minute time difference:
 
 ~~~text
 Event A: 10:00
 Event B: 10:03
 Event C: 10:09
 
-A và B có thể nằm trong cùng sliding window vì chênh lệch 3 phút.
-C cách B 6 phút nên không thuộc cùng cửa sổ 5 phút với B.
+A and B can fall in the same sliding window because the difference is 3 minutes.
+C is 6 minutes after B, so it does not belong in the same 5-minute window with B.
 ~~~
 
-Một record có thể tham gia nhiều sliding window khác nhau khi có các record lân cận. Cửa sổ không bắt đầu tại các mốc 10:00, 10:05, 10:10 cố định như hopping; ranh giới phát sinh từ timestamp của các record.
+A record can belong to multiple sliding windows when neighboring records exist. Windows do not start at fixed marks like 10:00, 10:05, 10:10 as in hopping; boundaries emerge from record timestamps.
 
-### Khi nào dùng sliding?
+### When to Use Sliding?
 
-- Phát hiện hai lần đăng nhập/thao tác gần nhau.
-- Đếm hoạt động của một key trong khoảng chênh lệch timestamp.
-- Phân tích các sự kiện xảy ra gần nhau mà không cần bucket cố định.
-- Windowed join khi cần ghép record có timestamp gần nhau.
+- Detecting two logins/actions occurring close together.
+- Counting activity for a key within a timestamp difference.
+- Analyzing events happening near each other without fixed buckets.
+- Windowed joins pairing records with close timestamps.
 
-### Ví dụ Kafka Streams
+### Kafka Streams Example
 
 ~~~java
 KTable<Windowed<String>, Long> slidingOrderCounts =
@@ -268,25 +268,25 @@ KTable<Windowed<String>, Long> slidingOrderCounts =
         );
 ~~~
 
-ofTimeDifferenceAndGrace() nhận time difference và grace period. Time difference là khoảng cách tối đa để các record được xét trong cùng sliding window; không phải advance interval như hopping.
+`ofTimeDifferenceAndGrace()` accepts a time difference and grace period. Time difference is the maximum span for records to be grouped into the same sliding window; it is not an advance interval like hopping.
 
-### Sliding và hopping khác nhau
+### Sliding vs. Hopping
 
-| Tiêu chí | Hopping | Sliding |
+| Criterion | Hopping | Sliding |
 |---|---|---|
-| Ranh giới | Các mốc cố định theo size/advance | Phát sinh theo timestamp record |
-| Bước dịch | Advance interval được cấu hình | Không có advance interval cố định |
-| Event thuộc nhiều window | Theo vị trí trong các bucket cố định | Theo quan hệ timestamp với các record khác |
-| Kết quả | Các bucket có thể chồng lấn | Các window động có thể chồng lấn |
-| Use case | Dashboard theo bucket cập nhật thường xuyên | Phân tích sự kiện gần nhau theo thời gian |
+| Boundaries | Fixed marks by size/advance | Generated from record timestamps |
+| Step | Configured advance interval | No fixed advance interval |
+| Event in multiple windows | Based on position in fixed buckets | Based on timestamp relationship with other records |
+| Output | Potentially overlapping buckets | Dynamic potentially overlapping windows |
+| Use case | Bucketed dashboards updating regularly | Analyzing temporally close events |
 
-Không thay hopping bằng sliding chỉ vì cả hai đều có chồng lấn. Hãy chọn dựa trên định nghĩa nghiệp vụ của window.
+Do not replace hopping with sliding merely because both overlap. Choose based on the business definition of the window.
 
-## 7. Session window: gom hoạt động theo khoảng im lặng
+## 7. Session Windows: Grouping Activity by Inactivity Gaps
 
-Session window không chia timeline thành các bucket có độ dài cố định. Nó gom các record cùng key thành một session nếu khoảng cách giữa các hoạt động không vượt inactivity gap.
+Session windows do not slice the timeline into fixed-length buckets. They group records with the same key into a session as long as gaps between activities do not exceed an inactivity gap.
 
-Ví dụ inactivity gap 30 phút:
+Example 30-minute inactivity gap:
 
 ~~~text
 User A:
@@ -295,28 +295,28 @@ User A:
                          gap > 30m
 ~~~
 
-Các event lúc 09:00, 09:10 và 09:25 thuộc cùng session vì các khoảng cách giữa hoạt động không vượt 30 phút. Nếu event tiếp theo đến lúc 10:20, session mới được tạo vì khoảng im lặng từ 09:25 đã vượt gap.
+Events at 09:00, 09:10, and 09:25 belong to the same session because gaps between activities do not exceed 30 minutes. When the next event arrives at 10:20, a new session starts because the inactivity gap since 09:25 exceeded 30 minutes.
 
-### Session có thể được mở rộng hoặc hợp nhất
+### Sessions Can Be Extended or Merged
 
-Giả sử cùng một user có hai session tạm thời:
+Suppose the same user has two temporary sessions:
 
-- Session A có event cuối lúc 10:00.
-- Session B có event đầu lúc 10:50.
-- Inactivity gap là 30 phút.
+- Session A has its last event at 10:00.
+- Session B has its first event at 10:50.
+- Inactivity gap is 30 minutes.
 
-Một event mới lúc 10:25 có thể nối hai session vì nó cách event cuối của A 25 phút và cách event đầu của B 25 phút. Kafka Streams có thể hợp nhất các session thành một window dài hơn.
+A new event at 10:25 can bridge both sessions because it is 25 minutes after A's end and 25 minutes before B's start. Kafka Streams can merge the sessions into one longer window.
 
-Đây là điểm khác biệt quan trọng: session boundary có thể thay đổi khi record mới đến. Aggregate cần có logic merger để kết hợp state của hai session khi chúng được nối.
+This is a critical distinction: session boundaries can change as new records arrive. Custom aggregations require a merger function to combine state from two sessions when bridged.
 
-### Khi nào dùng session?
+### When to Use Session?
 
-- Session truy cập website/app của user.
-- Phiên hoạt động của thiết bị IoT.
-- Gom các thao tác của một account cho tới khi không có hoạt động trong N phút.
-- Phát hiện burst event theo key với khoảng nghỉ linh hoạt.
+- User web/app browsing sessions.
+- IoT device activity sessions.
+- Grouping account actions until there is no activity for N minutes.
+- Detecting per-key event bursts with flexible idle periods.
 
-### Ví dụ Kafka Streams
+### Kafka Streams Example
 
 ~~~java
 KTable<Windowed<String>, Long> userSessions =
@@ -333,15 +333,15 @@ KTable<Windowed<String>, Long> userSessions =
         );
 ~~~
 
-Inactivity gap 30 phút xác định khoảng không hoạt động để kết thúc session; grace 5 phút cho phép event đến muộn theo stream-time policy. Một record muộn có thể mở rộng hoặc hợp nhất session nếu window vẫn còn trong thời gian được chấp nhận.
+A 30-minute inactivity gap defines the idle period closing a session; a 5-minute grace period permits late events per stream-time policy. A late record can extend or merge sessions if the window remains within the acceptance period.
 
-### Session aggregate cần merger
+### Session Aggregations Need a Merger
 
-Với count(), Kafka Streams cung cấp phép cộng số lượng khi session được hợp nhất. Với aggregate tùy chỉnh, cần định nghĩa:
+With `count()`, Kafka Streams automatically sums counts when sessions merge. For custom `aggregate()`, you must define:
 
-- Initializer: tạo state ban đầu.
-- Aggregator: cập nhật state bằng record mới.
-- Merger: hợp nhất state của hai session khi một record nối chúng.
+- Initializer: creates initial state.
+- Aggregator: updates state with a new record.
+- Merger: merges state of two sessions when a record bridges them.
 
 ~~~java
 KTable<Windowed<String>, SessionSummary> summaries =
@@ -361,93 +361,93 @@ KTable<Windowed<String>, SessionSummary> summaries =
         );
 ~~~
 
-SessionSummary là kiểu dữ liệu do ứng dụng định nghĩa. merge() phải kết hợp đúng số event, tổng amount, earliest/latest timestamp và các thuộc tính khác; không chỉ chọn tùy tiện một state.
+`SessionSummary` is an application-defined data type. `merge()` must properly combine event counts, total amounts, earliest/latest timestamps, and any other fields—never arbitrarily pick only one state.
 
-## 8. So sánh bốn loại window bằng một bài toán
+## 8. Comparing the Four Window Types on One Problem
 
-Giả sử cần phân tích hoạt động của từng customer:
+Suppose we need to analyze each customer's activity:
 
-| Yêu cầu | Window nên cân nhắc | Lý do |
+| Requirement | Window to Consider | Reason |
 |---|---|---|
-| Đếm đơn hàng theo từng 5 phút, không trùng bucket | Tumbling | Mỗi event chỉ thuộc một khoảng cố định |
-| Tính số đơn trong 15 phút gần nhất, cập nhật mỗi phút | Hopping | Bucket 15 phút trượt theo bước 1 phút |
-| Xác định các thao tác cách nhau không quá 2 phút | Sliding | Ranh giới dựa trên chênh lệch timestamp record |
-| Xác định phiên mua sắm kết thúc sau 30 phút không hoạt động | Session | Gap phụ thuộc chuỗi event của từng customer |
+| Count orders per 5-minute interval, no overlapping buckets | Tumbling | Each event belongs to a single fixed interval |
+| Calculate orders over the last 15 minutes, updated every minute | Hopping | 15-minute bucket advancing by 1-minute steps |
+| Identify actions within 2 minutes of each other | Sliding | Boundaries driven by record timestamp differences |
+| Identify shopping sessions ending after 30 minutes of inactivity | Session | Gap depends on each customer's event sequence |
 
-| Đặc điểm | Tumbling | Hopping | Sliding | Session |
+| Characteristic | Tumbling | Hopping | Sliding | Session |
 |---|---|---|---|---|
-| Độ dài | Cố định | Cố định | Time difference cố định | Động |
-| Bước dịch | Bằng window size | Advance được cấu hình | Không có bước cố định | Theo event |
-| Chồng lấn | Không | Có nếu advance nhỏ hơn size | Có | Session cùng key có thể hợp nhất |
-| Phụ thuộc key | Aggregate có key | Aggregate có key | Aggregate có key | Rất quan trọng; gap tính theo key |
-| Kết thúc window | Theo ranh giới và grace | Theo ranh giới và grace | Theo window end và grace | Theo inactivity gap và grace |
-| Chi phí state | Thường thấp hơn với cùng size | Tăng theo số window chồng lấn | Có thể tăng theo số window động | Phụ thuộc số session và hoạt động key |
+| Length | Fixed | Fixed | Fixed time difference | Dynamic |
+| Advance step | Equals window size | Configured advance | No fixed step | Event-driven |
+| Overlap | No | Yes if advance < size | Yes | Same-key sessions can merge |
+| Key dependency | Keyed aggregation | Keyed aggregation | Keyed aggregation | Crucial; gap computed per key |
+| Window closure | By boundaries and grace | By boundaries and grace | By window end and grace | By inactivity gap and grace |
+| State cost | Usually lower for same size | Scales with overlapping windows | Can grow with dynamic windows | Depends on session count and key activity |
 
-## 9. Grace period và late-arriving events
+## 9. Grace Periods and Late-Arriving Events
 
-Trong hệ thống phân tán, event có thể đến không theo thứ tự timestamp. Ví dụ event xảy ra lúc 10:02 nhưng do mạng hoặc retry, chỉ tới Kafka Streams sau event lúc 10:07.
+In distributed systems, events can arrive out of timestamp order. For example, an event occurs at 10:02, yet due to network issues or retries, reaches Kafka Streams after an event at 10:07.
 
-Grace period là khoảng thời gian cho phép record đến muộn được cập nhật window sau khi event-time window end đã qua theo stream-time. Khi stream time vượt quá window end cộng grace, window được xem là đóng; record quá muộn không còn được đưa vào aggregate của window đó.
+The grace period is the extra time during which late-arriving records can update a window after the event-time window end has passed in stream-time. Once stream time exceeds `windowEnd + grace`, the window is considered closed; overly late records no longer update that window's aggregate.
 
-Ví dụ tumbling window 10:00–10:05, grace 2 phút:
+Example 10:00–10:05 tumbling window, 2-minute grace:
 
 ~~~text
 Window end:       10:05
 Grace period:     10:05 -> 10:07
-Window closes:    sau khi stream-time vượt ngưỡng end + grace
+Window closes:    after stream-time passes end + grace
 
-Event timestamp 10:04, đến khi stream-time là 10:06:
-  Có thể được chấp nhận trong grace.
+Event timestamp 10:04, arriving when stream-time is 10:06:
+  Can be accepted within grace.
 
-Event timestamp 10:04, đến khi stream-time đã vượt 10:07:
-  Quá muộn, không cập nhật window đã đóng.
+Event timestamp 10:04, arriving when stream-time has passed 10:07:
+  Too late; does not update closed window.
 ~~~
 
-Grace không phải thời gian chờ tính từ lúc record đầu tiên tới. Nó gắn với ranh giới window và stream-time. Nó cũng không có nghĩa Kafka Streams sẽ giữ window mở theo wall clock nếu không có record mới.
+Grace is not a wait duration measured from when the first record arrives. It is tied to window boundaries and stream-time. Nor does it mean Kafka Streams holds windows open by wall clock when no new records arrive.
 
-### Chọn grace period
+### Choosing a Grace Period
 
-Grace nên dựa trên độ trễ thực tế của nguồn:
+Grace should reflect actual source lateness:
 
-- Độ trễ mạng và retry của producer.
-- Thời gian queueing ở broker.
-- Độ trễ xử lý và rebalance.
-- Mức out-of-order của source partition.
-- Yêu cầu độ chính xác của báo cáo.
+- Network delays and producer retries.
+- Broker queueing time.
+- Processing latency and rebalances.
+- Out-of-order skew across source partitions.
+- Report accuracy requirements.
 
-Grace quá nhỏ làm rơi nhiều event đến trễ. Grace quá lớn giữ state lâu hơn, làm tăng storage và trì hoãn thời điểm có thể phát kết quả cuối cùng.
+Too small a grace drops many delayed events. Too large a grace retains state longer, increases storage, and delays final result emission.
 
-Không đặt grace vô hạn để tránh mất event. Nếu event đến trễ nhiều giờ/ngày, cân nhắc late-event topic, correction stream hoặc job backfill riêng.
+Do not set infinite grace to avoid losing events. If events arrive hours or days late, consider a late-event topic, correction stream, or separate backfill job.
 
-## 10. Stream time và việc đóng window
+## 10. Stream Time and Window Closure
 
-Window đóng dựa trên stream time của task, không đơn giản dựa vào thời gian thực của máy. Khi task xử lý record có timestamp mới, stream time tiến triển; các window cũ có thể đi qua end + grace và được đóng.
+Windows close based on the task's stream time, not simply the machine's real-world time. As a task processes records with newer timestamps, stream time advances; older windows pass `end + grace` and close.
 
-Hệ quả:
+Consequences:
 
-- Nếu input ngừng hoàn toàn, stream time có thể không tiến và window chưa đóng dù wall clock đã qua lâu.
-- Một record có timestamp rất xa trong tương lai có thể làm stream time nhảy nhanh và khiến window cũ đóng.
-- Các partition của cùng task có thể ảnh hưởng tiến độ stream time và việc quan sát record muộn.
-- Khi dùng nhiều input cho join, cần hiểu cách task đồng bộ partition/input và stream time.
+- If input stops completely, stream time may stall and windows will not close even as wall clock passes.
+- A record with a far-future timestamp can jump stream time forward and close older windows.
+- Partitions within the same task can affect stream-time progression and observation of late records.
+- When joining multiple inputs, understand how tasks synchronize partitions/inputs and stream time.
 
-Timestamp extractor cần kiểm tra timezone, clock skew và timestamp bất thường. Với event-time analytics, không thay timestamp thiếu bằng System.currentTimeMillis() một cách tùy tiện.
+Timestamp extractors must check timezones, clock skew, and anomalous timestamps. For event-time analytics, do not arbitrarily substitute missing timestamps with `System.currentTimeMillis()`.
 
-## 11. Window retention và state store
+## 11. Window Retention and State Stores
 
-Kafka Streams lưu aggregate theo key và window trong state store. State store có thể dùng RocksDB hoặc store implementation khác, đồng thời có changelog topic để phục hồi state khi task chuyển instance hoặc ứng dụng restart.
+Kafka Streams persists aggregates by key and window in state stores. State stores can use RocksDB or other implementations, backed by changelog topics to recover state when tasks move instances or applications restart.
 
-Retention xác định thời gian state của window được giữ lại. Nó khác grace period:
+Retention determines how long window state is kept. It differs from the grace period:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| Window size/time difference | Xác định phạm vi thời gian của cửa sổ |
-| Inactivity gap | Xác định khoảng im lặng kết thúc session |
-| Grace period | Xác định mức trễ được chấp nhận trước khi window đóng |
-| Retention | Xác định state store giữ dữ liệu window trong bao lâu |
+| Window size / time difference | Defines the time span of the window |
+| Inactivity gap | Defines the idle span closing a session |
+| Grace period | Defines accepted lateness before window closure |
+| Retention | Defines how long the state store keeps window data |
 
-Với time window, retention phải đủ ít nhất để bao phủ window size cộng grace period. Với session window, retention cần bao phủ inactivity gap và grace theo yêu cầu của store/DSL. Có thể cần retention dài hơn nếu ứng dụng cần truy vấn lại state hoặc phục vụ interactive query.
+For time windows, retention must at least cover window size plus grace period. For session windows, retention must cover inactivity gap and grace per store/DSL requirements. Longer retention may be needed if the application must re-query older state or serve interactive queries.
 
-Ví dụ materialize store:
+Example materializing a store:
 
 ~~~java
 Materialized<String, Long, WindowStore<Bytes, byte[]>> store =
@@ -459,19 +459,19 @@ Materialized<String, Long, WindowStore<Bytes, byte[]>> store =
     .withRetention(Duration.ofDays(1));
 ~~~
 
-Ví dụ trên minh họa cấu hình store cho windowed aggregation. Retention một ngày chỉ là giá trị ví dụ; phải lớn hơn mức tối thiểu do window/grace yêu cầu và phù hợp dung lượng disk. Không đặt retention nhỏ hơn window + grace.
+This snippet illustrates configuring a store for windowed aggregation. One-day retention is just an example value; it must exceed the minimum required by window/grace and fit disk capacity. Never set retention smaller than `window + grace`.
 
-### Changelog và phục hồi
+### Changelog and Recovery
 
-Khi state store thay đổi, Kafka Streams có thể ghi changelog topic để tái tạo state. Nếu task chuyển sang instance khác, instance mới khôi phục store từ changelog và tiếp tục xử lý từ offset tương ứng.
+When the state store changes, Kafka Streams can write to a changelog topic to recreate state. If a task moves to another instance, the new instance restores the store from the changelog and resumes from the corresponding offset.
 
-Không xóa changelog/repartition topics khi application ID còn sử dụng. Các internal topics này là một phần của state recovery. Thay application ID có thể tạo bộ internal resources mới và làm ứng dụng bắt đầu một tiến trình state khác.
+Do not delete changelog/repartition topics while the application ID is still active. These internal topics are part of state recovery. Changing the application ID creates a new set of internal resources and starts a fresh state lifecycle.
 
-## 12. Aggregate và kết quả cập nhật liên tục
+## 12. Aggregations and Continuous Updates
 
-Windowed aggregation thường trả về KTable<Windowed<K>, V>. KTable phát các thay đổi của aggregate khi record mới đến; nó không nhất thiết chỉ phát một kết quả duy nhất khi window đóng.
+Windowed aggregations typically return `KTable<Windowed<K>, V>`. A `KTable` emits aggregate changes as new records arrive; it does not inherently emit only a single result upon window closure.
 
-Ví dụ count:
+Count example:
 
 ~~~java
 KTable<Windowed<String>, Long> counts =
@@ -495,13 +495,13 @@ counts.toStream().foreach((windowedKey, count) -> {
 });
 ~~~
 
-Mỗi lần aggregate thay đổi, KTable có thể phát update cho cùng windowed key. Consumer downstream cần hiểu đó là cập nhật trạng thái hiện tại của window, không phải một event delta để cộng thêm lần nữa.
+Each time the aggregate changes, the `KTable` can emit an update for the same windowed key. Downstream consumers must treat this as an update to the window's current state, not a delta event to be added again.
 
-Nếu ghi KTable changelog-style sang Kafka topic, hãy xác định key/window serde và semantics upsert. Nếu downstream cần lịch sử từng lần update, thiết kế event output riêng có event ID/version.
+If writing a `KTable` changelog-style stream to a Kafka topic, specify key/window Serdes and upsert semantics. If downstream needs the history of every individual update, design a separate output event with an event ID/version.
 
-## 13. Chỉ phát kết quả cuối cùng khi window đóng
+## 13. Emitting Only Final Results When a Window Closes
 
-Một số use case muốn nhận kết quả sau khi grace period kết thúc thay vì nhận mọi update trung gian. Kafka Streams có Suppressed.untilWindowCloses() để buffer update và chỉ emit kết quả cuối khi window đóng.
+Some use cases want results only after the grace period finishes rather than receiving intermediate updates. Kafka Streams provides `Suppressed.untilWindowCloses()` to buffer updates and emit only the final result once the window closes.
 
 ~~~java
 KTable<Windowed<String>, Long> finalCounts =
@@ -520,15 +520,15 @@ KTable<Windowed<String>, Long> finalCounts =
         );
 ~~~
 
-BufferConfig.unbounded() minh họa semantics final-only, nhưng buffer không giới hạn có thể tiêu thụ nhiều bộ nhớ khi có nhiều key/window hoặc stream time không tiến triển. Production nên chọn giới hạn buffer, theo dõi buffer pressure và quyết định rõ hành vi khi đầy. Cấu hình emit-early khi buffer đầy sẽ thay đổi semantics từ chỉ phát kết quả cuối sang có thể phát update sớm.
+`BufferConfig.unbounded()` illustrates final-only semantics, yet an unbounded buffer can consume heavy memory when many keys/windows are open or stream time stalls. Production deployments should configure buffer limits, monitor buffer pressure, and explicitly decide full-buffer behavior. Configuring emit-early when full shifts semantics from final-only to potentially emitting early updates.
 
-Suppress không thay thế retention hoặc grace. Window vẫn cần state và thời gian chờ late record theo cấu hình. Nếu stream time không tiến, window có thể chưa đóng và kết quả final chưa được emit.
+Suppression does not replace retention or grace. Windows still need state and waiting time for late records as configured. If stream time does not advance, windows may remain open and final results will not yet be emitted.
 
-## 14. Ghi kết quả windowed ra topic
+## 14. Writing Windowed Results to a Topic
 
-Windowed key gồm business key và metadata window. Khi ghi ra Kafka, cần Serde hiểu kiểu Windowed<K>.
+A windowed key consists of a business key and window metadata. Writing it to Kafka requires a Serde that understands `Windowed<K>`.
 
-Với time windows:
+For time windows:
 
 ~~~java
 finalCounts.toStream().to(
@@ -540,7 +540,7 @@ finalCounts.toStream().to(
 );
 ~~~
 
-Với session windows, dùng session window serde tương ứng:
+For session windows, use the corresponding session window Serde:
 
 ~~~java
 userSessions.toStream().to(
@@ -552,13 +552,13 @@ userSessions.toStream().to(
 );
 ~~~
 
-Consumer cần giải mã windowed key để biết key gốc và ranh giới window. Một cách khác là map Windowed<K> thành business key và value envelope chứa windowStart/windowEnd/aggregate, nhưng khi đó phải thiết kế output schema rõ ràng và cân nhắc compaction key.
+Consumers must decode the windowed key to extract the original key and window boundaries. An alternative is mapping `Windowed<K>` into a business key and value envelope containing `windowStart`, `windowEnd`, and `aggregate`, though you must then design an explicit output schema and consider compaction keys.
 
-Không dùng Serdes.String() trực tiếp cho Windowed<String>; serialized key có thêm metadata window và cần serde đúng định dạng.
+Do not use `Serdes.String()` directly for `Windowed<String>`; the serialized key contains window metadata and requires the proper Serde format.
 
-## 15. Spring Boot cấu hình Kafka Streams
+## 15. Spring Boot Kafka Streams Configuration
 
-Ví dụ cấu hình Spring Boot:
+Spring Boot configuration example:
 
 ~~~yaml
 spring:
@@ -572,11 +572,11 @@ spring:
         state.dir: /var/lib/order-window-analytics
 ~~~
 
-Application ID xác định logical Kafka Streams application và được dùng cho consumer group/internal resources. Các instance của cùng ứng dụng phải dùng cùng application ID; ứng dụng topology độc lập cần ID riêng.
+`application-id` identifies the logical Kafka Streams application and serves for the consumer group and internal resources. All instances of the same application must share the same `application-id`; independent topologies require distinct IDs.
 
-Khi chạy nhiều instance, state.dir phải là thư mục local phù hợp cho mỗi process, có đủ disk và quyền ghi. Không dùng chung một thư mục RocksDB giữa nhiều instance.
+When running multiple instances, `state.dir` must be an appropriate local directory per process with sufficient disk and write permissions. Never share a single RocksDB directory across multiple instances.
 
-### Tạo windowed topology bằng Spring Kafka Streams
+### Building a Windowed Topology with Spring Kafka Streams
 
 ~~~java
 @Configuration
@@ -624,72 +624,72 @@ public class OrderWindowConfiguration {
 }
 ~~~
 
-Ví dụ minh họa tumbling count theo customer. Cần khai báo bean Serde phù hợp với event schema và dependency kafka-streams tương thích với Spring Kafka version đang dùng.
+This example demonstrates a tumbling count per customer. You must declare a `Serde` bean matching your event schema and use a `kafka-streams` dependency compatible with your Spring Kafka version.
 
-## 16. Windowed join và yêu cầu thời gian
+## 16. Windowed Joins and Time Requirements
 
-Windowing cũng được dùng cho stream-stream join. Khi join hai KStream, Kafka Streams cần biết hai record có timestamp đủ gần nhau để ghép hay không. SlidingWindows có thể định nghĩa time difference cho join; các loại join có semantics riêng về unmatched record và grace.
+Windowing is also used for stream-stream joins. When joining two `KStream`s, Kafka Streams must determine whether two records have close enough timestamps to pair. `SlidingWindows` can define the time difference for joins; different join types have distinct semantics regarding unmatched records and grace.
 
-Không nhầm aggregate window với join window:
+Do not confuse aggregate windows with join windows:
 
-- Windowed aggregation nhóm record theo key và time window để tính count/sum/aggregate.
-- KStream-KStream join ghép record từ hai stream theo key và thời gian.
-- Session window có thể dùng trong join để ghép các event thuộc cùng phiên hoạt động.
+- Windowed aggregations group records by key and time window to calculate count/sum/aggregates.
+- `KStream-KStream` joins pair records from two streams by key and time.
+- Session windows can be used in joins to pair events belonging to the same activity session.
 
-Nếu hai input stream không cùng key partitioning, cần repartition để bảo đảm record cùng key đến cùng task. Window không tự sửa sai khác partitioning.
+If the two input streams do not share key partitioning, repartitioning is required so records with the same key reach the same task. Windows do not automatically fix partitioning mismatches.
 
-## 17. Late events và chiến lược correction
+## 17. Late Events and Correction Strategies
 
-Grace period chỉ xử lý late record trong giới hạn đã chọn. Nếu event đến sau khi window đóng, có một số hướng:
+Grace periods only handle late records within the chosen bound. If events arrive after the window closes, several approaches exist:
 
-1. Ghi nhận late event vào topic riêng để điều tra.
-2. Tạo correction event cho báo cáo downstream.
-3. Chạy batch backfill từ nguồn lưu trữ dài hạn.
-4. Tạo topology rebuild state với application ID mới.
-5. Điều chỉnh grace cho các window tương lai sau khi hiểu nguyên nhân trễ.
+1. Log/route late events to a separate topic for investigation.
+2. Emit correction events for downstream reports.
+3. Run batch backfills from long-term storage.
+4. Build a state-rebuilding topology with a new application ID.
+5. Adjust grace for future windows after understanding the root cause of delays.
 
-Không âm thầm bỏ qua late record quan trọng. Theo dõi số lượng record bị drop do late arrival và so sánh với SLO dữ liệu.
+Do not silently drop important late records. Track late-arrival drop counts and compare against data SLOs.
 
-Nếu tăng grace, cần đánh giá state retention, thời gian phát final result và dung lượng store. Nếu giảm grace, cần chấp nhận tỷ lệ late event bị loại hoặc có correction path.
+Increasing grace requires evaluating state retention, final result emission delay, and store size. Reducing grace requires accepting dropped late events or establishing a correction path.
 
-## 18. Key và partition ảnh hưởng window như thế nào?
+## 18. How Keys and Partitions Affect Windows
 
-Kafka Streams thực hiện windowed aggregation theo key. Tất cả record cần aggregate cùng key phải được xử lý trên cùng task/state partition.
+Kafka Streams performs windowed aggregations by key. All records aggregated under the same key must be processed on the same task/state partition.
 
-Ví dụ:
+Examples:
 
-- Đếm theo customerId: key phải là customerId trước aggregation.
-- Đếm theo deviceId: key phải là deviceId.
-- Session theo user: key phải là userId để inactivity gap áp dụng riêng từng user.
+- Counting by `customerId`: the key must be `customerId` prior to aggregation.
+- Counting by `deviceId`: the key must be `deviceId`.
+- User sessions: the key must be `userId` so the inactivity gap applies per user.
 
-Nếu key nguồn là orderId nhưng aggregate theo customerId, dùng groupBy() để đổi key. Operation có thể tạo repartition topic. Repartition giúp phân phối record theo key mới nhưng tăng network, disk và serialization cost.
+If the source key is `orderId` while aggregating by `customerId`, use `groupBy()` to rekey. This operation can create a repartition topic. Repartitioning distributes records under the new key, but adds network, disk, and serialization costs.
 
-Không dùng timestamp làm key chỉ để tạo window. Timestamp thuộc window metadata; business key xác định entity được aggregate.
+Do not use timestamps as keys just to create windows. Timestamps belong to window metadata; business keys identify the entity being aggregated.
 
-Partition count ảnh hưởng mức song song. Tăng partition có thể đổi key-to-partition mapping cho record mới; với stateful application, cần hiểu tác động đến ordering, task assignment và state restoration.
+Partition count determines parallelism. Increasing partitions can alter key-to-partition mappings for new records; in stateful applications, evaluate impacts on ordering, task assignment, and state restoration.
 
-## 19. Monitoring windowed application
+## 19. Monitoring Windowed Applications
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Input throughput theo partition | Nguồn có đều hay có partition nóng |
-| Stream time và record timestamp lag | Task đang xử lý event time cách xa thời điểm thực tế bao nhiêu |
-| Late record/drop count | Grace period có đủ cho độ trễ nguồn không |
-| Window update/final emit rate | Aggregate có cập nhật và đóng window đúng kỳ vọng không |
-| State store size/disk | Retention và số lượng key/window có vượt capacity không |
-| Changelog/repartition throughput | Chi phí phục hồi và phân phối state |
-| Suppression buffer size | Buffer final-only có tăng quá nhanh không |
-| Task/stream thread state | Có task bị lỗi hoặc thread chết không |
-| Consumer lag | Ứng dụng có theo kịp input topic không |
-| Timestamp skew | Producer có phát timestamp tương lai/quá cũ không |
+| Input throughput per partition | Whether traffic is balanced or skewed toward hot partitions |
+| Stream time and record timestamp lag | How far behind real time a task's event time is running |
+| Late record/drop count | Whether the grace period accommodates source delays |
+| Window update/final emit rate | Whether aggregates update and close windows as expected |
+| State store size/disk | Whether retention and key/window counts exceed capacity |
+| Changelog/repartition throughput | Cost of state recovery and redistribution |
+| Suppression buffer size | Whether final-only buffers are growing too rapidly |
+| Task/stream thread state | Whether tasks are failing or threads have died |
+| Consumer lag | Whether the application is keeping up with input topics |
+| Timestamp skew | Whether producers emit future or overly stale timestamps |
 
-Các chỉ số late event và timestamp skew đặc biệt quan trọng. Consumer lag thấp không chứng minh window đúng nếu timestamp producer sai hoặc event bị drop do grace.
+Late-event and timestamp-skew metrics are especially important. Low consumer lag does not prove windows are accurate if producer timestamps are wrong or events are dropped by grace.
 
-## 20. Kiểm thử window với TopologyTestDriver
+## 20. Testing Windows with `TopologyTestDriver`
 
-TopologyTestDriver cho phép đưa record có timestamp xác định vào topology và đọc kết quả mà không cần broker thật. Điều này giúp kiểm tra ranh giới window, late record và grace period.
+`TopologyTestDriver` allows feeding records with deterministic timestamps into a topology and reading outputs without a real broker. This verifies window boundaries, late records, and grace periods.
 
-Ví dụ khung test:
+Example test skeleton:
 
 ~~~java
 Properties props = new Properties();
@@ -739,75 +739,75 @@ try (TopologyTestDriver driver =
         Instant.parse("2026-11-20T10:02:00Z").toEpochMilli()
     );
 
-    // Đọc output topic và kiểm tra Windowed key / aggregate.
+    // Read output topic and assert Windowed key / aggregate.
 }
 ~~~
 
-Các test cần có:
+Tests should cover:
 
-- Record ngay trước, đúng tại và ngay sau window boundary.
-- Tumbling không chồng lấn.
-- Hopping một record xuất hiện trong đúng số window dự kiến.
-- Sliding record gần nhau và record cách nhau quá time difference.
-- Session mở rộng và hợp nhất khi có record nối hai session.
-- Late record trong grace được chấp nhận.
-- Late record sau grace bị drop theo policy.
-- Timestamp bất thường và null/tombstone.
-- Windowed key serde và output schema.
-- State recovery sau restart bằng integration test với broker.
+- Records just before, exactly on, and just after window boundaries.
+- Tumbling windows not overlapping.
+- Hopping windows where one record appears in the expected number of windows.
+- Sliding windows with close records and records separated by more than the time difference.
+- Session windows extending and merging when a bridging record arrives.
+- Late records within grace accepted.
+- Late records past grace dropped per policy.
+- Anomalous timestamps and null/tombstone records.
+- Windowed key Serde and output schema.
+- State recovery after restart via broker integration tests.
 
-TopologyTestDriver kiểm tra logic trong process; vẫn cần integration test để kiểm tra broker, changelog topic, transaction, ACL, rebalance và disk state store.
+`TopologyTestDriver` tests in-process logic; integration tests are still needed to verify brokers, changelog topics, transactions, ACLs, rebalances, and disk-backed state stores.
 
-## 21. Bài thực hành: so sánh bốn loại window
+## 21. Hands-On Exercise: Comparing the Four Window Types
 
-Tạo topic orders.events với key orderId và event chứa customerId, amount, occurredAt. Xây dựng topology aggregate theo customerId.
+Create topic `orders.events` keyed by `orderId` with events containing `customerId`, `amount`, and `occurredAt`. Build a topology aggregating by `customerId`.
 
-1. Tạo tumbling window 5 phút, đếm số order theo customer.
-2. Gửi event tại 10:00:01, 10:04:59 và 10:05:00 để kiểm tra ranh giới.
-3. Tạo hopping window size 10 phút, advance 5 phút; gửi event 10:07 và xác minh nó cập nhật các bucket chồng lấn.
-4. Tạo sliding window time difference 5 phút; gửi event cách nhau 3 phút rồi 7 phút để so sánh nhóm.
-5. Tạo session window gap 30 phút; gửi nhiều event cùng user và quan sát session được mở rộng.
-6. Gửi event ở khoảng giữa hai session để kiểm tra merge session.
-7. Thêm grace 1 phút và gửi late event trong/ngoài grace.
-8. Cấu hình custom TimestampExtractor dùng occurredAt; so sánh với timestamp do broker gắn.
-9. Materialize state store và quan sát changelog/retention.
-10. Dùng Suppressed.untilWindowCloses() để so sánh update liên tục với final result.
-11. Restart Streams application và xác minh state được phục hồi.
-12. Theo dõi late record, stream time, state store size và consumer lag.
+1. Create a 5-minute tumbling window counting orders per customer.
+2. Send events at 10:00:01, 10:04:59, and 10:05:00 to verify boundaries.
+3. Create a hopping window of size 10 minutes, advance 5 minutes; send an event at 10:07 and verify it updates overlapping buckets.
+4. Create a sliding window with a 5-minute time difference; send events 3 minutes apart, then 7 minutes apart, to compare grouping.
+5. Create a session window with a 30-minute gap; send multiple events for the same user and observe session extension.
+6. Send an event between two sessions to test session merging.
+7. Add a 1-minute grace period and send late events inside and outside grace.
+8. Configure a custom `TimestampExtractor` using `occurredAt`; compare against broker-assigned timestamps.
+9. Materialize the state store and inspect changelog/retention.
+10. Use `Suppressed.untilWindowCloses()` to compare continuous updates against final results.
+11. Restart the Streams application and verify state recovers.
+12. Monitor late records, stream time, state store size, and consumer lag.
 
-Chỉ thực hiện trên môi trường lab. Không thay timestamp extractor hoặc retention của topology production mà chưa đánh giá lại kết quả lịch sử.
+Perform this only in a lab environment. Never change timestamp extractors or retention on a production topology without re-evaluating historical results.
 
-## 22. Checklist chọn và triển khai window
+## 22. Checklist for Choosing and Deploying Windows
 
-- Xác định nghiệp vụ cần bucket cố định hay session động.
-- Chọn tumbling nếu các bucket không được chồng lấn.
-- Chọn hopping nếu cần bucket chồng lấn và bước cập nhật cố định.
-- Chọn sliding nếu quan hệ được định nghĩa bằng timestamp difference giữa record.
-- Chọn session nếu khoảng im lặng theo key quyết định ranh giới.
-- Chọn timestamp extractor phản ánh đúng event time.
-- Chuẩn hóa timezone và kiểm tra timestamp tương lai/quá cũ.
-- Đặt grace theo độ trễ và mức out-of-order thực tế.
-- Đặt retention ít nhất đủ cho window/gap cộng grace.
-- Giữ key nhất quán trước aggregation và repartition khi đổi key.
-- Hiểu KTable phát update liên tục; dùng suppression nếu chỉ cần final result.
-- Giới hạn suppression buffer và theo dõi state store/disk.
-- Dùng Windowed Serde đúng loại time/session window khi ghi output.
-- Test ranh giới, late record, session merge và recovery.
-- Theo dõi late event, stream time, lag, state size và final emit.
+- Determine whether business logic requires fixed buckets or dynamic sessions.
+- Choose tumbling when buckets must not overlap.
+- Choose hopping when overlapping buckets and fixed update steps are needed.
+- Choose sliding when relationships are defined by timestamp differences between records.
+- Choose session when per-key inactivity gaps define boundaries.
+- Select a timestamp extractor reflecting true event time.
+- Standardize timezones and validate future/overly old timestamps.
+- Set grace based on real delays and out-of-order skew.
+- Set retention at least large enough for window/gap plus grace.
+- Keep keys consistent prior to aggregation and repartition when rekeying.
+- Understand that `KTable` emits continuous updates; use suppression if only final results are needed.
+- Bound suppression buffers and monitor state stores/disk.
+- Use the appropriate `Windowed` Serde for time/session windows when writing output.
+- Test boundaries, late records, session merges, and recovery.
+- Monitor late events, stream time, lag, state size, and final emissions.
 
-## 23. Những nhầm lẫn thường gặp
+## 23. Common Misconceptions
 
-- **Tumbling và hopping giống nhau:** tumbling không chồng lấn; hopping có advance nhỏ hơn size nên một event có thể thuộc nhiều window.
-- **Sliding chỉ là hopping với advance rất nhỏ:** sliding window được xác định theo timestamp difference giữa record, không theo lưới advance cố định.
-- **Session có độ dài cố định:** session kết thúc theo inactivity gap và có thể được mở rộng/hợp nhất khi event mới tới.
-- **Window đóng theo đồng hồ máy:** Kafka Streams dùng stream time cho event-time window lifecycle.
-- **Grace là thời gian giữ state:** grace điều khiển late arrival; retention điều khiển thời gian state store giữ dữ liệu.
-- **Event đến sau wall-clock end luôn bị loại:** event có thể được chấp nhận trong grace nếu stream time chưa vượt ngưỡng đóng.
-- **Tăng grace không có chi phí:** grace lớn làm state và thời gian chờ final result tăng.
-- **KTable chỉ phát một kết quả cuối:** aggregate thường phát update liên tục; suppression mới giới hạn output tới lúc window đóng.
-- **Merge session chỉ cộng count:** custom aggregate cần merger kết hợp state đúng nghiệp vụ.
-- **Window tự sửa key sai:** record cùng entity phải được group/repartition theo key phù hợp.
-- **Exactly-once loại bỏ late event:** processing guarantee không thay thế timestamp, grace hoặc correction policy.
-- **Consumer lag thấp nghĩa là window chính xác:** timestamp sai hoặc late event drop vẫn có thể làm kết quả sai.
+- **Tumbling and hopping are the same:** tumbling does not overlap; hopping with advance smaller than size places a single event into multiple windows.
+- **Sliding is just hopping with a tiny advance:** sliding windows are defined by timestamp differences between records, not a fixed advance grid.
+- **Sessions have fixed length:** sessions end via inactivity gaps and can extend/merge when new events arrive.
+- **Windows close by server wall clock:** Kafka Streams uses stream time for event-time window lifecycles.
+- **Grace is state retention duration:** grace governs late arrivals; retention governs how long the state store retains data.
+- **Events arriving after wall-clock end are always dropped:** events can still be accepted within grace if stream time has not passed the closure mark.
+- **Increasing grace is free:** large grace increases state size and delays final results.
+- **`KTable` emits only one final result:** aggregations normally emit continuous updates; suppression restricts output until window closure.
+- **Merging sessions only adds counts:** custom aggregations require a merger combining business state properly.
+- **Windows automatically fix wrong keys:** records for the same entity must be grouped/repartitioned by the appropriate key.
+- **Exactly-once eliminates late events:** processing guarantees do not replace timestamps, grace, or correction policies.
+- **Low consumer lag means accurate windows:** bad timestamps or late-event drops can still corrupt results.
 
-Tumbling, hopping, sliding và session windows giải quyết bốn cách chia thời gian khác nhau. Tumbling phù hợp bucket cố định không chồng lấn; hopping phù hợp bucket cố định cập nhật theo bước; sliding phù hợp quan hệ gần nhau theo timestamp; session phù hợp chuỗi hoạt động có khoảng nghỉ. Để kết quả đúng, cần xác định event time, hiểu stream time và grace, giữ key/partition nhất quán, đặt retention phù hợp và kiểm thử cả event đúng hạn lẫn event đến muộn.
+Tumbling, hopping, sliding, and session windows solve four distinct ways of slicing time. Tumbling fits fixed non-overlapping buckets; hopping fits fixed buckets updating in steps; sliding fits temporally close events; session fits activity sequences separated by idle gaps. To achieve accurate results, define event time clearly, understand stream time and grace, keep keys/partitions consistent, set appropriate retention, and test both on-time and late-arriving events.

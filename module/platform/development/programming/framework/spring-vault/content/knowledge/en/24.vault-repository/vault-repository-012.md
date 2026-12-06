@@ -1,18 +1,18 @@
-# Kiểm thử ánh xạ và tránh giả định tính năng của cơ sở dữ liệu quan hệ
+# Testing Mapping and Avoiding Relational Database Assumptions
 
-> **Phạm vi:** Spring Vault — chương **Vault Repository**. Bài này tập trung vào cách kiểm chứng dữ liệu Java được lưu và đọc lại qua Vault Repository, đồng thời xác định rõ những hành vi **không nên suy diễn** từ Spring Data/JPA sang HashiCorp Vault. Các ví dụ dành cho KV secrets engine, đặc biệt là KV v2.
+> **Scope:** Spring Vault — **Vault Repository** chapter. This lesson focuses on verifying how Java data is stored and read back via Vault Repository, while clarifying behaviors you **must not extrapolate** from Spring Data/JPA onto HashiCorp Vault. Examples target the KV secrets engine, especially KV v2.
 
-## 1. Vì sao phải kiểm thử khác với Repository của cơ sở dữ liệu quan hệ?
+## 1. Why Must Testing Differ from Relational Database Repositories?
 
-Spring Vault cung cấp **Vault Repository** dựa trên các abstraction quen thuộc của Spring Data như `CrudRepository`. Khi lập trình, ta có thể gọi `save`, `findById`, `findAll`, `count`, `deleteById`, khai báo entity với `@Secret` và `@Id`, hoặc định nghĩa một số query method. Điều này làm giao diện trông giống JPA Repository, nhưng cơ chế lưu trữ phía sau hoàn toàn khác:
+Spring Vault provides **Vault Repository** built on familiar Spring Data abstractions such as `CrudRepository`. In code, you can call `save`, `findById`, `findAll`, `count`, `deleteById`, annotate entities with `@Secret` and `@Id`, and define derived query methods. That makes the interface look like a JPA Repository, yet the storage mechanics underneath are completely different:
 
-- **Vault KV lưu secret theo đường dẫn.** Một repository lưu một object thành dữ liệu key/value dưới đường dẫn gắn với keyspace và ID, ví dụ mount `secret`, keyspace `client-secrets`, ID `client-a`.
-- **Nội dung object được ánh xạ thành tài liệu JSON**, không thành các dòng và cột của bảng SQL. `VaultConverter` chuyển giữa kiểu Java và `SecretDocument`.
-- **Vault KV không có query engine cho thuộc tính nghiệp vụ.** Query derivation của Vault Repository giới hạn điều kiện tìm kiếm theo thuộc tính ID. Việc liệt kê ID, phân trang và sắp xếp có thể kéo theo truy xuất dữ liệu và xử lý phía client.
-- **Không có quan hệ bảng, foreign key, JOIN hay giao dịch ACID trên nhiều entity** chỉ vì repository kế thừa `CrudRepository`. Mỗi đường dẫn secret là một phạm vi dữ liệu độc lập.
-- **KV v2 có phiên bản và CAS**, nhưng phiên bản secret không biến Vault thành một cơ sở dữ liệu quan hệ. Xóa qua repository trên KV v2 không đồng nghĩa với hủy vĩnh viễn mọi phiên bản của secret.
+- **Vault KV stores secrets by path.** A repository saves an object as key/value data under a path derived from its keyspace and ID, e.g., mount `secret`, keyspace `client-secrets`, ID `client-a`.
+- **Object contents map to JSON documents**, not rows and columns of SQL tables. `VaultConverter` translates between Java types and `SecretDocument`.
+- **Vault KV has no query engine over business attributes.** Vault Repository query derivation restricts search predicates to the ID property. Listing IDs, paging, and sorting may require fetching data and processing on the client side.
+- **There are no table relationships, foreign keys, JOINs, or multi-entity ACID transactions** just because a repository extends `CrudRepository`. Every secret path is an independent data scope.
+- **KV v2 has versions and CAS**, yet secret versioning does not turn Vault into a relational database. Deleting via a repository on KV v2 does not permanently destroy all secret versions.
 
-Sơ đồ tư duy khi kiểm thử:
+Mental model when testing:
 
 ```mermaid
 flowchart LR
@@ -21,14 +21,14 @@ flowchart LR
     C --> D["Vault Repository"]
     D --> E["Vault KV mount + keyspace + ID"]
     E --> F["Vault KV v1/v2"]
-    F --> G["Đọc JSON và ánh xạ ngược"]
+    F --> G["Read JSON and map back"]
 ```
 
-**Mục tiêu sau bài học:** thiết kế được bài kiểm thử round-trip Java → Vault → Java; kiểm tra field lồng nhau, collection, đường dẫn và phiên bản; phân biệt query theo ID với query theo cột SQL; và phát hiện những kiểm thử “xanh giả” do mock, quyền Vault quá rộng hoặc dữ liệu thử bị rò sang môi trường khác.
+**Learning goal:** design Java → Vault → Java round-trip tests; verify nested fields, collections, paths, and versions; distinguish ID queries from SQL column queries; and catch "false-green" tests caused by mocks, overly broad Vault permissions, or test data leaking across environments.
 
-## 2. Hợp đồng ánh xạ thực sự của Vault Repository
+## 2. The Actual Mapping Contract of Vault Repository
 
-Một mẫu domain tối giản:
+A minimal domain sample:
 
 ```java
 import java.util.List;
@@ -61,17 +61,17 @@ public class ConnectionInfo {
 public interface ClientSecretRepository
         extends CrudRepository<ClientSecret, String> {
 
-    // Hợp lệ: predicate đặt trên thuộc tính ID.
+    // Valid: predicate targets the ID property.
     List<ClientSecret> findByIdStartsWith(String prefix);
 
-    // Pageable được xử lý theo semantics của Vault Repository.
+    // Pageable is handled per Vault Repository semantics.
     List<ClientSecret> findByIdStartsWith(String prefix, Pageable page);
 }
 ```
 
-Trong dự án Java thực tế, đặt các type `public` trên vào **các file .java riêng**; ví dụ gom chúng ở đây để trình bày hợp đồng ánh xạ. `@Secret.value` chọn keyspace, `@Secret.backend` chọn mount Vault (ví dụ mount `secret`), `@Id` chọn khóa của entity và có kiểu `String`. Đường dẫn logic của ví dụ là `secret/client-secrets/<id>`; đối với **KV v2**, Vault API sử dụng các route kỹ thuật `/data/` và `/metadata/` bên trong mount. Không tự thêm `data/` vào `@Secret.value`.
+In a real Java project, place these `public` types into **separate `.java` files**; they are grouped here solely to illustrate the mapping contract. `@Secret.value` selects the keyspace, `@Secret.backend` selects the Vault mount (e.g., `secret`), and `@Id` marks the entity key of type `String`. The logical path here is `secret/client-secrets/<id>`; for **KV v2**, Vault APIs use technical routes `/data/` and `/metadata/` inside the mount. Never add `data/` into `@Secret.value`.
 
-Một tài liệu được tạo ra có dạng **minh họa** như sau (thông tin kỹ thuật bổ sung và định dạng thực tế có thể thay đổi theo converter/phiên bản):
+A created document looks **illustratively** like this (additional technical metadata and exact layout can vary by converter/version):
 
 ```json
 {
@@ -85,33 +85,33 @@ Một tài liệu được tạo ra có dạng **minh họa** như sau (thông t
 }
 ```
 
-Các điểm cần xác minh:
+Key behaviors to verify:
 
-1. **Đường dẫn dựa trên ID.** ID là `String` xác định secret, không nên giả định hệ thống tự cấp auto-increment như SQL. Kiểm tra việc đọc lại đúng ID từ path. Nên giới hạn ID thành một path segment an toàn (ví dụ UUID hoặc slug đã kiểm tra), tránh chuỗi có dấu `/` hoặc thành phần điều hướng path.
-2. **Field đơn giản và collection.** Chuỗi, boolean, danh sách và map cần được khôi phục đúng giá trị, đúng phần tử và đúng cấu trúc. Không chỉ kiểm tra `findById().isPresent()`.
-3. **Object lồng nhau.** `ConnectionInfo` được lưu dưới dạng tài liệu lồng nhau; không có bảng con, khóa ngoại hay JOIN ngầm.
-4. **Thông tin kiểu.** Mapping mặc định có thể ghi trường `_class` để nhận diện kiểu khi đọc, đặc biệt ở root hoặc kiểu đa hình. Việc đổi tên package/class phải được xem như thay đổi tương thích dữ liệu; đừng kiểm thử bằng cách phụ thuộc cứng vào mọi chi tiết nội bộ của JSON nếu không có hợp đồng rõ ràng.
-5. **Trường không được map.** `save` ghi lại toàn bộ tài liệu. Khi ghi đè bằng object thiếu những trường có sẵn trong secret, nội dung không được ánh xạ có thể bị mất. Đây không phải thao tác `UPDATE table SET one_column=...` của SQL.
-6. **Kiểu đặc biệt.** Nếu dùng kiểu domain như value object, enum, ngày giờ hoặc định dạng riêng, phải kiểm tra round-trip thực tế. Với trường hợp mặc định không đủ, dùng `VaultCustomConversions` và kiểm thử converter đi/về trên dữ liệu thật.
+1. **Path derived from ID.** ID is a `String` identifying the secret; never assume SQL-style auto-increment generation. Verify reading back the exact ID from the path. Restrict IDs to a single safe path segment (such as UUIDs or validated slugs), rejecting `/` or path-traversal sequences.
+2. **Scalar fields and collections.** Strings, booleans, lists, and maps must restore their exact values, elements, and structure. Never stop at checking `findById().isPresent()`.
+3. **Nested objects.** `ConnectionInfo` is stored as a nested document; there are no child tables, foreign keys, or implicit JOINs.
+4. **Type metadata.** Default mapping may write a `_class` field to identify types on read, especially at root or polymorphic types. Treat package/class renames as data-compatibility changes; avoid brittle tests asserting internal JSON formatting details unless governed by an explicit contract.
+5. **Unmapped fields.** `save` rewrites the whole document. Overwriting with an object missing fields that previously existed in the secret can drop those unmapped fields. This is not SQL `UPDATE table SET one_column=...`.
+6. **Custom types.** If using domain types such as value objects, enums, dates/times, or custom formats, test real round-trips. When defaults fall short, configure `VaultCustomConversions` and test bidirectional conversion on real data.
 
-**Nguyên tắc:** kiểm tra cả giá trị Java sau khi đọc *và* cấu trúc lưu trữ cần bảo đảm tương thích. Tránh so sánh nguyên JSON chỉ vì thứ tự key, hoặc chỉ kiểm tra repository mock trả về object do chính test gán.
+**Principle:** assert both the restored Java values *and* structural storage compatibility. Avoid brittle full-JSON string comparisons sensitive to key order, or tests where a mocked repository merely returns the same object the test passed in.
 
-## 3. Chuẩn bị môi trường kiểm thử tích hợp
+## 3. Preparing an Integration Test Environment
 
-Kiểm thử unit có thể xác minh logic gọi repository và chuyển đổi object, nhưng **không chứng minh** được mount, ACL, KV v1/v2, đường dẫn, `LIST`, CAS và cách Spring Vault giao tiếp với Vault thật. Với những hợp đồng đó, hãy chạy integration test trên **Vault chỉ dành cho kiểm thử**, có thể là Vault dev container hoặc máy Vault thử nghiệm độc lập.
+Unit tests can verify repository-calling logic and object transformations, yet **cannot prove** mounts, ACLs, KV v1/v2 behavior, paths, `LIST`, CAS, or how Spring Vault communicates with a real Vault. For those contracts, run integration tests against a **test-only Vault**, such as a Vault dev container or isolated test Vault server.
 
-### Điều kiện trước khi chạy
+### Pre-flight checklist
 
-| Thành phần | Chuẩn bị | Điều cần kiểm tra |
+| Component | Preparation | What to Verify |
 |---|---|---|
-| Vault | Instance thử nghiệm, địa chỉ và chứng chỉ TLS phù hợp | Container/instance đã `unsealed` và sẵn sàng nhận yêu cầu |
-| KV mount | Mount KV v1 hoặc KV v2 theo test; ghi rõ phiên bản | Repository nhận diện đúng mount và engine version |
-| Token/workload identity | Token thử nghiệm theo policy tối thiểu hoặc auth method dành cho CI | Token còn hiệu lực, có quyền đúng path |
-| Dữ liệu | Keyspace riêng, ID có tiền tố `it-` hoặc UUID | Không đè secret của bài test khác |
-| Thư viện | `spring-vault-core`, `spring-data-commons`, `spring-data-keyvalue`, JUnit 5 | Phiên bản Spring Data phù hợp Spring Vault; repository scanning đã bật |
-| Vòng đời test | Setup và cleanup có kiểm soát | Không để lại secret sau test; không ghi token vào log |
+| Vault | Test instance, address, and matching TLS certificates | Container/instance is `unsealed` and ready to serve requests |
+| KV mount | KV v1 or KV v2 mount per test; document exact version | Repository detects the mount and engine version accurately |
+| Token/workload identity | Least-privilege test token or CI auth method | Token is valid and authorized on the exact paths |
+| Test data | Dedicated keyspace, IDs prefixed with `it-` or UUID | Does not overwrite secrets from other tests |
+| Libraries | `spring-vault-core`, `spring-data-commons`, `spring-data-keyvalue`, JUnit 5 | Spring Data version aligns with Spring Vault; repository scanning enabled |
+| Test lifecycle | Controlled setup and cleanup | No leftover secrets post-test; never log tokens |
 
-Ví dụ cách bật repository trong Spring Context khi dự án đã có bean `VaultTemplate`:
+Example enabling repositories in a Spring context that already has a `VaultTemplate` bean:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -120,28 +120,28 @@ import org.springframework.vault.repository.configuration.EnableVaultRepositorie
 @Configuration
 @EnableVaultRepositories(basePackageClasses = ClientSecretRepository.class)
 class VaultRepositoryConfiguration {
-    // VaultTemplate được tạo trong cấu hình kết nối Vault của ứng dụng.
+    // VaultTemplate is configured in the application's Vault client configuration.
 }
 ```
 
-Trong dự án Spring Boot, kết nối và xác thực Vault được cấu hình ở lớp hạ tầng; mẫu trên chỉ kích hoạt scan repository. Nếu `VaultTemplate` chưa tồn tại, cần cung cấp bean kết nối Vault hợp lệ theo phiên bản Spring Vault đang dùng. **Không hard-code root token** trong test hoặc trong mã nguồn.
+In Spring Boot projects, Vault connectivity and authentication live in the infrastructure configuration layer; the snippet above only enables repository scanning. If `VaultTemplate` does not exist yet, supply a valid Vault connection bean matching your Spring Vault version. **Never hardcode root tokens** in tests or source code.
 
-Để tạo mount KV v2 thử nghiệm, khi đã có Vault CLI được trỏ tới **Vault dev/test**:
+To create a test KV v2 mount using the Vault CLI pointed at a **dev/test Vault**:
 
 ```bash
 export VAULT_ADDR=http://127.0.0.1:8200
 export VAULT_TOKEN="<test-token>"
 
-# Chạy một lần nếu mount repo-it chưa tồn tại.
+# Run once if the repo-it mount does not exist yet.
 vault secrets enable -path=repo-it -version=2 kv
 vault secrets list -detailed
 ```
 
-Khi đó đặt `backend = "repo-it"` trong entity dùng cho test. Nếu instance dev đã có mount `secret/` là KV v2, có thể sử dụng nó nhưng nên chọn keyspace chỉ dành cho test. Lệnh ví dụ là thao tác **trên môi trường thử nghiệm**; không chạy trên Vault đang chứa secret thật.
+Then set `backend = "repo-it"` on the test entity. If your dev instance already has a KV v2 `secret/` mount, you can use it with a test-only keyspace. Example commands are **strictly for test environments**; never run them against a Vault storing real secrets.
 
-### Quyền Vault ảnh hưởng trực tiếp đến kết quả test
+### Vault permissions directly impact test outcomes
 
-Với KV v2, thao tác đọc/ghi và thao tác liệt kê key dùng những route ACL khác nhau: `secret/data/...` và `secret/metadata/...`. Ví dụ policy minh họa khi mount là `repo-it`, keyspace là `client-secrets`:
+On KV v2, data reads/writes and key listings use distinct ACL routes: `secret/data/...` and `secret/metadata/...`. Illustrative policy when mount is `repo-it` and keyspace is `client-secrets`:
 
 ```hcl
 path "repo-it/data/client-secrets/*" {
@@ -156,18 +156,18 @@ path "repo-it/metadata/client-secrets/*" {
   capabilities = ["read", "list"]
 }
 
-# Repository khám phá thông tin mount qua endpoint nội bộ này.
-# Kiểm tra policy thực tế theo phiên bản Vault và cấu trúc mount.
+# Repositories discover mount info via this internal endpoint.
+# Verify actual policies against your Vault version and mount layout.
 path "sys/internal/ui/mounts/repo-it" {
   capabilities = ["read"]
 }
 ```
 
-Đây là **khung tham khảo**, không phải policy tối thiểu đã được xác nhận cho mọi topology. Việc `findById` thành công **không** chứng minh `findAll`, `count` hoặc query ID sẽ chạy: các thao tác tập hợp có thể cần `list` trên metadata. Một lỗi `403 permission denied` cần được phân biệt với `404` do path/secret không tồn tại, lỗi chọn sai KV version và lỗi chuyển đổi dữ liệu.
+This is a **reference template**, not a verified universal minimal policy for every topology. `findById` succeeding **does not** prove `findAll`, `count`, or ID queries will work: collection operations may need `list` on metadata. Always distinguish `403 permission denied` from `404` missing path/secret, KV version mismatches, and data conversion errors.
 
-## 4. Kiểm thử round-trip: Java → Vault → Java
+## 4. Round-Trip Testing: Java → Vault → Java
 
-Mục đích của test đầu tiên là bảo đảm entity đi qua bộ chuyển đổi, request HTTP và engine thực tế. Giả định `ClientSecretRepository` đã được inject từ cấu hình test trỏ đến Vault **chỉ dành cho kiểm thử**.
+The first test ensures the entity travels through the converter, HTTP requests, and real KV engine. Assume `ClientSecretRepository` is injected from a test configuration pointing to a **test-only Vault**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -212,88 +212,88 @@ class ClientSecretRepositoryIT {
 }
 ```
 
-Đây là test ở mức repository trong một ứng dụng đã cấu hình kết nối Vault; phần import và bootstrap của dự án phải tương thích với phiên bản Spring Boot/Spring Vault thực tế. Các điểm giúp test có giá trị:
+This is a repository-level test in an application configured to reach Vault; project imports and bootstrap must match your actual Spring Boot/Spring Vault versions. Key traits that make this test valuable:
 
-- **ID ngẫu nhiên** giảm va chạm khi chạy song song; keyspace/mount dành riêng cho CI giới hạn phạm vi cleanup.
-- `findById` được gọi **sau khi `save`**, qua Vault thật; test không chấp nhận kết quả lấy từ mock hay object Java chưa từng được serialize.
-- So sánh **giá trị bên trong** object lồng nhau và collection, thay vì chỉ so sánh số lượng record hoặc `assertNotNull`.
-- `finally` dọn đúng ID tạo ra. Nếu cleanup lỗi, điều tra riêng để tránh test sau bị ảnh hưởng; không gọi `deleteAll` trên keyspace dùng chung.
-- Có thể bổ sung bước đọc secret bằng Vault CLI/API để kiểm tra path và định dạng JSON khi đang điều tra sai lệch. Không in password/token thật ra báo cáo kiểm thử.
+- **Random IDs** avoid collisions in parallel runs; a CI-dedicated keyspace/mount bounds cleanup scope.
+- `findById` runs **after `save`** against real Vault; the test never accepts mocked results or unserialized Java instances.
+- Compares **inner values** of nested objects and collections rather than merely checking counts or `assertNotNull`.
+- `finally` cleans up only the created ID. If cleanup fails, investigate separately rather than polluting later tests; never run `deleteAll` on a shared keyspace.
+- You can inspect secrets via the Vault CLI/API while debugging path or JSON discrepancies. Never print real passwords/tokens into test reports.
 
-### Những trường hợp âm cần thêm
+### Essential negative test cases to add
 
-| Kịch bản | Thao tác | Kết quả cần chứng minh |
+| Scenario | Action | What Must Be Proven |
 |---|---|---|
-| ID không tồn tại | `findById("it-missing-...")` | Trả về `Optional.empty()` khi path không có secret, không tự tạo object |
-| ID không hợp lệ với quy ước path | Kiểm tra ở service trước khi gọi repository | Từ chối `/`, chuỗi rỗng hoặc ký tự ngoài chính sách đặt ID của hệ thống |
-| Object lồng nhau bị thiếu | Đọc dữ liệu cũ chưa có `connection` | Domain xử lý null/default có chủ đích, không mặc định sẽ tự migrate schema |
-| Danh sách rỗng, null, trường thêm mới | Round-trip từng trường hợp | Phân biệt “trống”, “không hiện diện” theo hợp đồng converter của dự án |
-| Kiểu tùy chỉnh | Lưu, đọc với `VaultCustomConversions` | Hai chiều chuyển đổi bảo toàn giá trị và lỗi được báo rõ |
-| Bản ghi cũ có trường ngoài model | Đọc rồi `save` lại, kiểm tra raw secret | Ghi lại toàn tài liệu có thể làm mất trường không map |
-| Token hết hạn/thiếu quyền | Chạy bằng identity test bị giới hạn | Trả lỗi xác thực/phân quyền; không biến lỗi thành “secret không tồn tại” |
-| Sai mount hoặc sai phiên bản KV | Trỏ test vào mount không tương thích | Lỗi rõ ràng, không diễn giải như dữ liệu rỗng |
+| Non-existent ID | `findById("it-missing-...")` | Returns `Optional.empty()` when path has no secret; does not fabricate an object |
+| ID violates path rules | Validate in service before calling repository | Rejects `/`, empty strings, or disallowed characters per system ID policy |
+| Missing nested object | Read legacy record lacking `connection` | Domain handles null/defaults intentionally rather than assuming auto schema migration |
+| Empty lists, nulls, newly added fields | Round-trip each case | Distinguishes "empty" vs. "absent" per the project's converter contract |
+| Custom types | Save and read with `VaultCustomConversions` | Bidirectional conversion preserves values and reports errors clearly |
+| Legacy record has unmapped fields | Read then `save`, inspect raw secret | Whole-document overwrite can drop unmapped fields |
+| Expired token / insufficient permissions | Run with a restricted test identity | Surfaces auth/permission error; never collapses failure into "secret not found" |
+| Wrong mount or wrong KV version | Point test at incompatible mount | Fails clearly instead of silently returning empty data |
 
-Đừng biến các test này thành một phương thức chạy tất cả bằng một token quản trị. Nên có **một nhóm test thành công** và **một nhóm test truy cập bị từ chối** với identity có scope giới hạn.
+Do not collapse all these tests into one suite running under an admin token. Separate **a positive functional suite** from **a permission-denial suite** using scoped identities.
 
-## 5. Query derivation: nơi dễ nhầm với SQL nhất
+## 5. Query Derivation: Where SQL Misconceptions Happen Most
 
-Spring Data cho phép tạo query từ tên method. Đối với Vault Repository, phần **predicate được hỗ trợ chỉ áp dụng cho thuộc tính ID**:
+Spring Data derives queries from method names. For Vault Repository, **supported predicates apply strictly to the ID property**:
 
 ```java
 interface ClientSecretRepository
         extends CrudRepository<ClientSecret, String> {
 
-    // Có ý nghĩa: lọc ID có tiền tố.
+    // Meaningful: filters IDs by prefix.
     List<ClientSecret> findByIdStartsWith(String prefix);
 
-    // KHÔNG được coi như WHERE owner = ? của SQL.
+    // Must NOT be treated like SQL WHERE owner = ?.
     // List<ClientSecret> findByOwner(String owner);
 }
 ```
 
-Vault KV không lập index thứ cấp trên `owner`, `region`, `scopes` như một database. Hành vi query có thể cần `LIST` các ID dưới context path, lọc các ID đó rồi tải tài liệu phù hợp. Vì vậy cần kiểm thử bằng dữ liệu có tính phân biệt:
+Vault KV maintains no secondary indexes on `owner`, `region`, or `scopes` like a database. Query execution may have to `LIST` IDs under the context path, filter those IDs, and then load matching documents. Test with discriminating data:
 
-1. Tạo `it-alpha-1` có `owner="billing"`.
-2. Tạo `it-alpha-2` có `owner="shipping"`.
-3. Tạo `it-beta-1` có `owner="billing"`.
-4. Gọi `findByIdStartsWith("it-alpha-")` và so sánh **tập ID** nhận về với đúng hai ID alpha.
-5. Chứng minh `owner` không phải tiêu chí query được Vault xử lý: nếu ứng dụng cần truy vấn theo owner, hãy thiết kế chỉ mục/nguồn truy vấn riêng (ví dụ cơ sở dữ liệu chuyên dụng) hoặc chủ động quét trong phạm vi nhỏ và tính chi phí.
-6. Xóa chính xác ba ID của test, không xóa các ID bên ngoài tiền tố.
+1. Create `it-alpha-1` with `owner="billing"`.
+2. Create `it-alpha-2` with `owner="shipping"`.
+3. Create `it-beta-1` with `owner="billing"`.
+4. Call `findByIdStartsWith("it-alpha-")` and assert the **ID set** returned matches the two alpha IDs exactly.
+5. Verify `owner` is not a query criterion handled by Vault: if the application needs lookups by owner, build a dedicated index/query source (e.g., an appropriate database) or deliberately scan a small bounded set with accounted cost.
+6. Delete the exact three test IDs without touching IDs outside the prefix.
 
-Với kết quả từ `LIST`, **không dựa vào thứ tự tự nhiên** của Vault. Trong test chỉ kiểm tra thứ tự khi method thực sự khai báo sorting.
+For results from `LIST`, **never rely on Vault's natural ordering**. Assert ordering in tests only when the method explicitly declares sorting.
 
-### Phân trang và sắp xếp không tương đương `LIMIT/OFFSET` của SQL
+### Paging and sorting are not equivalent to SQL `LIMIT/OFFSET`
 
-Query method có thể hỗ trợ `Pageable` và `Sort`, nhưng Spring Vault mô tả cơ chế liệt kê ID và xử lý phân trang/sắp xếp **ở phía client**. Để trả kết quả đúng thứ tự, ứng dụng có thể phải đọc nhiều secret hơn số phần tử trên trang. Điều này có ảnh hưởng đến:
+Query methods can accept `Pageable` and `Sort`, yet Spring Vault describes listing IDs and applying paging/sorting **client-side**. To return ordered pages accurately, the application may have to read more secrets than fit on a single page. This impacts:
 
-- **Chi phí I/O:** mỗi lần lấy danh sách lớn có thể đi kèm nhiều request đọc secret.
-- **Độ trễ:** sắp xếp theo thuộc tính dữ liệu yêu cầu tải các object liên quan.
-- **Tính ổn định:** ghi/xóa đồng thời giữa hai lần đọc trang có thể làm thay đổi tập dữ liệu.
-- **Bảo mật:** quyền `LIST` và quyền đọc secret phải được tính đến riêng.
+- **I/O cost:** fetching a large listing can trigger many secret-read requests.
+- **Latency:** sorting by payload attributes requires loading candidate objects.
+- **Consistency:** concurrent writes or deletes between page reads can shift the dataset.
+- **Security:** `LIST` permissions and secret-read permissions must be evaluated separately.
 
-Để kiểm thử, tạo tối thiểu 10 secret có ID khác nhau, yêu cầu page size nhỏ, rồi xác minh **tập kết quả, tổng số, thứ tự khi có `Sort` và hành vi sau cập nhật/xóa đồng thời**. Có thể đo số request hoặc thời gian ở môi trường test. Không dùng một test với 2 bản ghi để kết luận giải pháp scale như cơ sở dữ liệu có index.
+To test properly, seed at least 10 secrets with distinct IDs, request a small page size, and verify **result sets, totals, ordering under `Sort`, and behavior during concurrent updates/deletes**. Measure request counts or timings in the test environment. Never run a 2-record test and conclude the solution scales like an indexed database.
 
-## 6. Bảng giả định dễ sai khi chuyển từ JPA sang Vault Repository
+## 6. Common Misconceptions When Moving from JPA to Vault Repository
 
-| Giả định từ SQL/JPA | Thực tế cần hiểu về Vault Repository | Bằng chứng nên thu qua test |
+| Assumption from SQL/JPA | Reality in Vault Repository | Evidence to Gather via Tests |
 |---|---|---|
-| `save` tương tự `UPDATE` một vài cột | Repository ghi toàn bộ document; dữ liệu không map có nguy cơ bị thay thế | Chèn trường ngoài model, save lại và kiểm tra dữ liệu gốc |
-| `findByOwner` tạo `WHERE owner = ?` | Query predicate chỉ hỗ trợ ID; không có secondary index cho field nghiệp vụ | Kiểm thử `findByIdStartsWith`; không triển khai tìm kiếm owner bằng method name giả định |
-| `findAll` là SQL `SELECT` hiệu quả ở mọi quy mô | Cần liệt kê khóa/đọc qua Vault API; phụ thuộc quyền `LIST` | Chạy với policy hạn chế, quan sát số request/độ trễ |
-| `Pageable` tương đương `LIMIT` ở máy chủ | Phân trang/sắp xếp có thể xử lý trong bộ nhớ client | So sánh thời gian, request count ở tập lớn |
-| Entity có nested object nên có quan hệ bảng | Nested data là JSON, không có FK/JOIN/cascade qua bảng | Đọc raw JSON, kiểm tra dữ liệu lồng nhau |
-| `@Id` tự tạo khóa số như database | ID thuộc tính `String` dùng trong đường dẫn secret | Test ID rõ ràng và quy tắc kiểm tra path |
-| `@Transactional` đảm bảo atomic nhiều secret | Không có giao dịch quan hệ nhiều bản ghi chỉ từ repository | Mô phỏng lỗi khi ghi hai path và kiểm tra phương án phục hồi |
-| `deleteById` xóa sạch mọi vết dữ liệu | Trên KV v2, `DELETE` không `destroy` toàn bộ history | Kiểm tra metadata/version và chính sách giữ/xóa phiên bản |
-| Ghi cùng lúc luôn “last write wins” là đủ | KV v2 có `@Version` và CAS để phát hiện xung đột | Test hai bản sao cập nhật cùng một secret |
-| Entity mới tự động tương thích dữ liệu cũ | JSON không có schema migration JPA tự động | Test dữ liệu legacy thiếu/đổi tên field |
-| Đọc được bằng ID nghĩa là mọi query đều được cấp quyền | Query tập hợp cần quyền `LIST` và khám phá mount cần API nội bộ | Test riêng `findById`, `findAll`, `count`, query ID |
+| `save` works like updating a few columns | Repository rewrites the entire document; unmapped data risks being lost | Insert an unmapped field, re-save, and inspect raw stored data |
+| `findByOwner` generates `WHERE owner = ?` | Query predicates support ID only; no secondary indexes on business fields | Test `findByIdStartsWith`; never assume method names search owner |
+| `findAll` is an efficient SQL `SELECT` at any scale | Must list keys/read via Vault API; depends on `LIST` permissions | Run under scoped policies and observe request counts/latency |
+| `Pageable` equals server-side `LIMIT` | Paging/sorting may happen in client memory | Compare timings and request counts on larger datasets |
+| Nested objects imply relational tables | Nested data is JSON with no FKs, JOINs, or table cascades | Inspect raw JSON and verify nested payloads |
+| `@Id` auto-generates numeric keys like a DB | `String` ID property maps directly into the secret path | Test explicit IDs and path-validation rules |
+| `@Transactional` makes multi-secret writes atomic | Repositories provide no multi-record relational transactions | Simulate failure mid-write across two paths and test recovery |
+| `deleteById` erases all traces of data | On KV v2, `DELETE` does not `destroy` full history | Inspect metadata/versions and retention/destruction policies |
+| Concurrent writes are fine with "last write wins" | KV v2 provides `@Version` and CAS to detect conflicts | Test two independent copies updating the same secret |
+| New entities automatically stay compatible with old data | JSON has no automatic JPA schema migration | Test legacy payloads with missing or renamed fields |
+| Reading by ID means every query is authorized | Collection queries need `LIST` and mount discovery uses internal APIs | Test `findById`, `findAll`, `count`, and ID queries separately |
 
-Khi đọc stack trace chứa `DataAccessException` hoặc exception Spring Data, vẫn phải điều tra **HTTP operation, Vault path, KV version và policy**. Tên abstraction Java không làm Vault API biến thành SQL.
+When reading stack traces showing `DataAccessException` or Spring Data exceptions, always inspect **the HTTP operation, Vault path, KV version, and policy**. Java abstraction names never turn the Vault API into SQL.
 
-## 7. KV v2, `@Version` và kiểm thử cạnh tranh ghi
+## 7. KV v2, `@Version`, and Concurrent Write Testing
 
-KV v2 giữ các phiên bản secret. Spring Vault hỗ trợ optimistic locking qua thuộc tính có `@Version` với kiểu số (ví dụ `int` hoặc `long`). Khi cập nhật, repository đưa kỳ vọng phiên bản vào yêu cầu CAS. Nếu secret đã bị thay đổi bởi một luồng khác, cập nhật của phiên bản cũ phải thất bại thay vì âm thầm ghi đè.
+KV v2 retains secret versions. Spring Vault supports optimistic locking through a numeric `@Version` property (such as `int` or `long`). On updates, the repository attaches the expected version to the CAS request. If another thread modified the secret in the meantime, the stale-version update fails instead of silently overwriting.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -315,87 +315,87 @@ public class VersionedSecret {
 }
 ```
 
-**Test tối thiểu trên KV v2** (với repository của `VersionedSecret`):
+**Minimal KV v2 test** (using a repository for `VersionedSecret`):
 
-1. Tạo một bản ghi mới và đọc nó thành **hai instance độc lập** A, B.
-2. Thay đổi `A.value` rồi gọi `save(A)`. Xác minh cập nhật thành công.
-3. Thay đổi `B.value` rồi gọi `save(B)` với phiên bản cũ.
-4. Kỳ vọng `OptimisticLockingFailureException`; đọc lại từ Vault để xác nhận giá trị của A vẫn được giữ.
-5. Dọn đúng ID đã tạo. Không tái sử dụng cùng object A làm B, vì như vậy không mô phỏng bản sao stale.
+1. Create a record and read it into **two independent instances**, A and B.
+2. Modify `A.value` and call `save(A)`. Verify the update succeeds.
+3. Modify `B.value` and call `save(B)` with the stale version.
+4. Expect `OptimisticLockingFailureException`; read back from Vault to confirm A's value remains intact.
+5. Clean up the exact created ID. Never reuse instance A as B, or you fail to simulate a stale copy.
 
-Một test chỉ assert “lần ghi cuối cùng thắng” không kiểm thử được hành vi CAS. Với KV v1, **không mặc định** áp dụng cùng test phiên bản vì engine không duy trì version theo cách KV v2.
+A test asserting only "last write wins" does not test CAS behavior. On KV v1, **do not assume** the same version test applies, because v1 does not track versions like KV v2.
 
-Việc `deleteById` trên KV v2 tác động theo semantics của delete trong KV engine: khả năng truy cập phiên bản hiện tại thay đổi, nhưng dữ liệu lịch sử chưa chắc bị **destroy**. Nếu yêu cầu tuân thủ bắt buộc xóa vĩnh viễn, phải dùng API/operation quản trị phù hợp, được phân quyền và kiểm tra độc lập. Đừng viết test chỉ kiểm `findById().isEmpty()` rồi tuyên bố mọi version đã bị xóa vật lý.
+Calling `deleteById` on KV v2 follows the KV engine's delete semantics: access to the current version changes, yet historical data is not automatically **destroyed**. If compliance mandates permanent erasure, invoke dedicated, authorized administrative APIs/operations and verify them independently. Never write a test checking only `findById().isEmpty()` and claim every version was physically purged.
 
-## 8. Thiết kế bộ test đủ mạnh, chi phí hợp lý
+## 8. Designing a Strong, Cost-Effective Test Suite
 
-Nên chia ba lớp test theo **thứ chúng thực sự chứng minh**:
+Divide tests into three layers by **what they genuinely prove**:
 
-| Lớp | Mục đích | Ví dụ assertion đáng tin |
+| Layer | Purpose | Reliable Example Assertions |
 |---|---|---|
-| Unit test domain/service | Kiểm tra quy tắc đặt ID, xử lý null, cách service phản ứng với lỗi repository | ID chứa `/` bị từ chối trước khi gọi Vault; service không lộ secret vào log |
-| Mapping test | Kiểm tra converter hoặc serializer với type đặc biệt, legacy JSON, nested structures | Java object → `SecretDocument` → object, đủ fields và custom conversion |
-| Integration test với Vault | Kiểm tra đường dẫn thật, auth, ACL, KV v2, CRUD, `LIST`, paging/sorting, CAS, delete semantics | Lưu/đọc đúng secret; token thiếu `list` thất bại có chủ đích; stale version bị từ chối |
+| Domain/service unit tests | Verify ID rules, null handling, and service reaction to repository errors | ID containing `/` is rejected before touching Vault; service never leaks secrets into logs |
+| Mapping tests | Verify converters/serializers with custom types, legacy JSON, nested structures | Java object → `SecretDocument` → object preserves all fields and custom conversions |
+| Vault integration tests | Verify real paths, auth, ACLs, KV v2, CRUD, `LIST`, paging/sorting, CAS, delete semantics | Saves/reads exact secret; token lacking `list` fails intentionally; stale version is rejected |
 
-Ma trận các tình huống nên có cho **module Vault Repository**:
+Recommended scenario matrix for the **Vault Repository module**:
 
-| Mã | Bài test | Điều kiện đầu vào | Kết quả kỳ vọng |
+| Code | Test Case | Input Condition | Expected Outcome |
 |---|---|---|---|
-| M01 | Round-trip cơ bản | ID string + 2 scalar fields | Đọc lại đúng field, đúng ID |
-| M02 | Nested object/collection | Object con, List, Map | Giữ nguyên giá trị/cấu trúc |
-| M03 | Schema evolution | Raw secret thiếu field mới | Đọc được hoặc lỗi có xử lý rõ ràng theo contract |
-| M04 | Overwrite | Secret có field ngoài entity | Nhận diện việc ghi toàn tài liệu làm mất field |
-| Q01 | ID query | 3 ID, 2 chung prefix | Kết quả đúng hai ID |
-| Q02 | Sorting/paging | Nhiều ID, dữ liệu khác nhau | Thứ tự/page đúng; ghi nhận chi phí client |
-| Q03 | Limited ACL | Token có `read` nhưng thiếu `list` | `findById` có thể được; truy vấn tập hợp bị từ chối |
-| V01 | KV v2 CAS | Hai object cùng version ban đầu | Lần ghi thứ hai từ object stale bị từ chối |
-| V02 | Delete/version history | KV v2 đã có vài version | Delete không bị nhầm với destroy mọi version |
-| S01 | Mount discovery | Policy thiếu quyền khám phá mount | Lỗi repository được nhận diện; sửa đúng policy |
-| E01 | Token expired/revoked | Identity thử nghiệm hết hạn | Báo lỗi xác thực; không trả null secret như success |
+| M01 | Basic round-trip | String ID + 2 scalar fields | Exact fields and ID restored on read |
+| M02 | Nested object/collection | Child object, List, Map | Values and structures preserved |
+| M03 | Schema evolution | Raw secret missing new field | Reads cleanly or fails per explicit contract |
+| M04 | Overwrite | Secret holds unmapped field | Demonstrates whole-document write drops unmapped fields |
+| Q01 | ID query | 3 IDs, 2 sharing prefix | Returns exact two matching IDs |
+| Q02 | Sorting/paging | Multiple IDs, varied payloads | Accurate ordering/page; client cost noted |
+| Q03 | Limited ACL | Token has `read`, lacks `list` | `findById` succeeds; collection queries denied |
+| V01 | KV v2 CAS | Two objects sharing initial version | Second save from stale object rejected |
+| V02 | Delete/version history | KV v2 with multiple versions | Delete is not confused with destroying all versions |
+| S01 | Mount discovery | Policy lacks mount-discovery permission | Repository error surfaced clearly; fixed with proper policy |
+| E01 | Token expired/revoked | Expired test identity | Auth error surfaced; never returns null secret as success |
 
-**Chiến lược test data:** tạo tên mount/keyspace test rõ ràng và UUID riêng cho mỗi test. Tránh chạy test phá dữ liệu trong keyspace dùng chung. Nếu cần dọn toàn bộ, chỉ làm trong **fixture được test sở hữu trọn vẹn**, không gọi `deleteAll` để dọn một mount nghiệp vụ.
+**Test data strategy:** use clear test mount/keyspace names and unique UUIDs per test. Avoid destructive tests in shared keyspaces. If full cleanup is needed, run it only on **fixtures wholly owned by the test**; never call `deleteAll` against a business mount.
 
-### Chống “xanh giả” trong CI
+### Preventing "false-green" CI runs
 
-1. Không gọi `repository.save` trên một mock rồi lấy chính object đã mock trả về để chứng minh ánh xạ.
-2. Không dùng token root để kiểm thử quyền thông thường: root bỏ qua các giới hạn mà policy ứng dụng thật phải tuân theo.
-3. Không chỉ dựa vào kiểm thử happy path với một bản ghi: cần tập dữ liệu phân biệt ID/owner, object nested và trường không được map.
-4. Không thay đổi cấu hình mount giữa các test đang chạy song song; CI nên tạo môi trường/container riêng hoặc một không gian test cô lập.
-5. Khi test thất bại, lưu **mã HTTP, operation, đường dẫn đã che thông tin nhạy cảm, kiểu ngoại lệ và request correlation ID**. Không ghi token, mật khẩu hoặc toàn bộ payload secret vào log.
+1. Never call `repository.save` on a mock and assert against the mocked return value to claim mapping works.
+2. Never use a root token to test normal permissions: root bypasses limits real application policies must obey.
+3. Never rely solely on single-record happy-path tests: include datasets distinguishing IDs/owners, nested objects, and unmapped fields.
+4. Never mutate mount configs mid-run across parallel tests; CI should provision isolated containers/environments or dedicated test spaces.
+5. When tests fail, log **HTTP status, operation, sanitized path, exception type, and request correlation ID**. Never write tokens, passwords, or raw secret payloads into logs.
 
-## 9. Tình huống thực tế: secret của một dịch vụ thanh toán
+## 9. Real-World Scenario: Secrets for a Payment Service
 
-Giả sử service Java cần lưu cấu hình kết nối nhạy cảm với các trường `clientId`, `clientSecret`, `region`, `allowedScopes`. Nhóm phát triển muốn sử dụng:
+Suppose a Java service stores sensitive connection settings with `clientId`, `clientSecret`, `region`, and `allowedScopes`. The team wants to write:
 
 ```java
-// Mong muốn SQL/JPA nhưng không phải hợp đồng query của Vault:
+// SQL/JPA expectation, NOT a Vault query contract:
 // List<ClientSecret> findByRegionAndOwner(String region, String owner);
 ```
 
-Vấn đề không nằm ở cú pháp Java; Vault KV không cung cấp truy vấn có chỉ mục theo `region` và `owner`. Một quyết định có cơ sở:
+The issue is not Java syntax; Vault KV simply provides no indexed query over `region` and `owner`. A well-grounded design:
 
-- **Đọc bí mật theo ID đã biết** từ Vault, ví dụ `findById("payment-client-001")`. Dùng Vault để bảo vệ credential, rotation và kiểm soát truy cập.
-- **Tìm theo thuộc tính nghiệp vụ** (`region`, `owner`, trạng thái sản phẩm) ở một hệ lưu metadata phù hợp cho truy vấn, hoặc duy trì index ngoài Vault với kiểm soát nhất quán.
-- **Kiểm thử ánh xạ** các field nhạy cảm, nested value và fallback cho bản ghi cũ; **kiểm thử phân quyền** cho từng workload.
-- **Không trả raw secret ra API hoặc log** chỉ vì entity được Spring Data ánh xạ thành POJO.
+- **Read secrets by known ID** from Vault, e.g., `findById("payment-client-001")`. Use Vault to protect credentials, handle rotation, and enforce access control.
+- **Query by business attributes** (`region`, `owner`, product state) in a metadata store suited for queries, or maintain an external index with controlled consistency.
+- **Test mapping** of sensitive fields, nested values, and legacy fallbacks; **test authorization** per workload.
+- **Never expose raw secrets in APIs or logs** simply because Spring Data maps entities into POJOs.
 
-Nếu có tiến trình rotate secret song song, thêm `@Version` khi dùng KV v2 và test CAS; thiết kế chiến lược retry dựa trên việc **đọc lại version mới nhất và tính lại thay đổi**, chứ không retry vô điều kiện với object stale.
+If secrets rotate concurrently, add `@Version` on KV v2 and test CAS; design retry logic around **re-reading the latest version and recomputing changes**, never retrying blindly with a stale object.
 
-### Bài tập tự kiểm tra
+### Self-check exercises
 
-1. Với 50.000 secret, vì sao `findByIdStartsWith("it-", PageRequest.of(0, 10))` không thể được mặc định coi là truy vấn SQL `LIMIT 10`? Nêu ít nhất hai chi phí.
-2. `findById("client-001")` hoạt động nhưng `count()` trả `403`. Bạn sẽ kiểm tra route và capability nào trước?
-3. Domain Java thêm field `region`, trong khi secret cũ thiếu nó. Bạn sẽ viết test gì để phát hiện lỗi compatibility?
-4. Hai worker cùng sửa một secret KV v2. Một worker đọc version cũ. Test nào chứng minh không có silent lost update?
-5. Sau khi `deleteById`, `findById` trả trống. Điều đó đã chứng minh nội dung bí mật bị xóa vĩnh viễn chưa? Vì sao?
+1. With 50,000 secrets, why can't `findByIdStartsWith("it-", PageRequest.of(0, 10))` be assumed to perform like SQL `LIMIT 10`? Name at least two costs.
+2. `findById("client-001")` works while `count()` returns `403`. Which route and capability will you check first?
+3. The Java domain adds a `region` field while legacy secrets lack it. What tests will you write to catch compatibility issues?
+4. Two workers edit the same KV v2 secret while one holds an older version. Which test proves no silent lost update occurs?
+5. After `deleteById`, `findById` returns empty. Does that prove the secret payload was permanently erased? Why or why not?
 
-**Gợi ý đáp án:** (1) có chi phí `LIST`/fetch và xử lý sort/page phía client; (2) quyền `list` trên KV v2 metadata và quyền khám phá mount; (3) fixture legacy, mapping/null/default và raw document; (4) stale-write/CAS với `@Version`; (5) chưa, vì KV v2 phân biệt delete với destroy lịch sử.
+**Answer hints:** (1) `LIST`/fetch overhead plus client-side sorting/paging; (2) `list` on KV v2 metadata and mount-discovery permissions; (3) legacy fixtures, null/default mapping, and raw document checks; (4) stale-write/CAS test with `@Version`; (5) no, because KV v2 distinguishes soft delete from history destruction.
 
-## 10. Tài liệu tra cứu chính thức
+## 10. Official Reference Documentation
 
-- [Spring Vault — Vault Repositories](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html): cách dùng `@Secret` và `CrudRepository`, ánh xạ JSON, giới hạn query ID, phân trang/sắp xếp, `@Version`, Revision Repository và semantics của delete.
-- [Spring Vault — Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): lớp API VaultOperations/VaultTemplate để xử lý trường hợp cần điều khiển Vault trực tiếp.
-- [Spring Vault Javadoc — `@Secret`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/mapping/Secret.html): ý nghĩa keyspace và mount.
-- [Spring Vault Javadoc — `@EnableVaultRepositories`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/configuration/EnableVaultRepositories.html): cấu hình quét repository và tham chiếu bean Vault.
+- [Spring Vault — Vault Repositories](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html): using `@Secret` and `CrudRepository`, JSON mapping, ID query limits, paging/sorting, `@Version`, Revision Repository, and delete semantics.
+- [Spring Vault — Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): `VaultOperations`/`VaultTemplate` API layer for direct Vault control.
+- [Spring Vault Javadoc — `@Secret`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/mapping/Secret.html): keyspace and mount semantics.
+- [Spring Vault Javadoc — `@EnableVaultRepositories`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/configuration/EnableVaultRepositories.html): repository scanning and Vault bean references.
 
-**Điểm cần giữ khi review:** test thành công phải chứng minh đúng hợp đồng **Spring Vault Repository + Vault KV**, đặc biệt là ánh xạ dữ liệu và kiểm soát phiên bản; tuyệt đối không suy ra khả năng SQL/JPA chỉ từ hình dạng của `CrudRepository`.
+**Key review takeaway:** passing tests must prove the **Spring Vault Repository + Vault KV** contract—especially object mapping and version control—and never infer SQL/JPA semantics from `CrudRepository`'s interface shape alone.

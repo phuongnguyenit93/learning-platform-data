@@ -1,45 +1,45 @@
-# EXPOSE mô tả cổng nhưng không tự công bố cổng ra máy chủ
+# EXPOSE Documents Ports Without Publishing Them to the Host
 
-Khi đóng gói một ứng dụng HTTP trong Dockerfile, ta thường thấy `EXPOSE 80` hoặc `EXPOSE 8080`. Người mới học dễ hiểu nhầm rằng chỉ thị đó làm ứng dụng có thể truy cập ngay từ máy chủ bằng `http://localhost:8080`. **Thực tế, `EXPOSE` chỉ công bố thông tin về cổng mà image dự kiến sử dụng; nó không tạo ánh xạ cổng từ container ra host**. Để truy cập ứng dụng qua cổng của host, cần cấu hình **publish port** khi chạy container, ví dụ `docker run -p 8080:8000`, hoặc thuộc tính `ports` trong Docker Compose.
+When packaging an HTTP application in a Dockerfile, we often see `EXPOSE 80` or `EXPOSE 8080`. Beginners often mistakenly assume that instruction makes the application immediately reachable from the host at `http://localhost:8080`. **In reality, `EXPOSE` only publishes metadata about the port the image intends to use; it creates no port mapping from the container to the host**. To reach the application through a host port, you must configure **port publishing** when running the container, such as `docker run -p 8080:8000`, or the `ports` attribute in Docker Compose.
 
-Bài thuộc chương **Dockerfile** của module Docker, liên hệ trực tiếp với kiến trúc Docker Engine, network namespace, image metadata, Docker Compose và vận hành dịch vụ an toàn. Hiểu đúng EXPOSE giúp đọc Dockerfile, kiểm tra container không truy cập được, thiết kế mạng nội bộ và tránh vô tình đưa một service quản trị ra Internet.
+This lesson belongs to the **Dockerfile** chapter of the Docker module, connecting directly to Docker Engine architecture, network namespaces, image metadata, Docker Compose, and secure service operations. Understanding EXPOSE accurately helps you read Dockerfiles, troubleshoot unreachable containers, design internal networks, and avoid accidentally exposing an administrative service to the Internet.
 
-> **Phạm vi:** Các ví dụ xây dựng một HTTP server nhỏ trong **Linux container** với Docker Engine hoặc Docker Desktop. Người học thực hành trên máy được phép sử dụng Docker, dùng cổng host còn trống và không đưa dịch vụ thử nghiệm ra mạng công cộng.
+> **Scope:** Examples build a small HTTP server in a **Linux container** using Docker Engine or Docker Desktop. Practice on a machine where you are permitted to use Docker, pick unused host ports, and do not expose test services to public networks.
 
-## 1. Kết quả cần nắm vững
+## 1. Key learning outcomes
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `EXPOSE` được lưu ở đâu và **không** thực hiện những việc gì.
-2. Phân biệt **cổng lắng nghe trong container**, **cổng host được publish** và **cổng được khai báo trong image**.
-3. Dùng `docker run -p` và `docker run -P` đúng ngữ nghĩa, kể cả TCP/UDP và IP được bind.
-4. Chứng minh container trong cùng Docker network có thể kết nối qua cổng nội bộ **không cần publish** và thậm chí không cần EXPOSE.
-5. Kiểm tra bằng `docker ps`, `docker port`, `docker inspect` và xử lý các lỗi mạng phổ biến.
-6. Phân biệt `EXPOSE` với `expose` / `ports` của Docker Compose, gắn với yêu cầu bảo mật khi triển khai.
+1. Explain where `EXPOSE` is stored and what it **does not** do.
+2. Distinguish **container listening port**, **published host port**, and **image-declared port**.
+3. Use `docker run -p` and `docker run -P` accurately, including TCP/UDP and bind IP addresses.
+4. Prove that containers on the same Docker network can connect over internal ports **without publishing** and even without EXPOSE.
+5. Inspect with `docker ps`, `docker port`, `docker inspect`, and resolve common networking errors.
+6. Distinguish Dockerfile `EXPOSE` from Docker Compose `expose` / `ports`, tied to deployment security requirements.
 
-## 2. Ba khái niệm phải phân biệt
+## 2. Three concepts you must distinguish
 
-Một ứng dụng chạy trong container thuộc **network namespace** của container. Nó có thể mở socket lắng nghe trên một địa chỉ IP và cổng của namespace đó. Docker có thể tạo ánh xạ từ địa chỉ/cổng của **host** sang địa chỉ/cổng của container thông qua cấu hình mạng.
+An application running inside a container belongs to that container's **network namespace**. It can open a listening socket on an IP address and port inside that namespace. Docker can create mappings from a **host** IP/port to the container's IP/port via network configuration.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Ứng dụng lắng nghe** | HTTP server bind `0.0.0.0:8000` *bên trong container* | Có tiến trình thực sự mở socket tại cổng 8000 |
-| **Dockerfile EXPOSE** | `EXPOSE 8000/tcp` | Ghi metadata: image dự kiến dùng cổng 8000 qua TCP |
-| **Publish port** | `docker run -p 127.0.0.1:8080:8000` | Yêu cầu Docker chuyển lưu lượng từ **host loopback 8080** đến **cổng 8000 của container** |
+| **Application listening** | HTTP server binds `0.0.0.0:8000` *inside the container* | An actual process has opened a socket on port 8000 |
+| **Dockerfile EXPOSE** | `EXPOSE 8000/tcp` | Records metadata: image expects to use port 8000 over TCP |
+| **Publish port** | `docker run -p 127.0.0.1:8080:8000` | Instructs Docker to forward traffic from **host loopback 8080** to **container port 8000** |
 
 ```mermaid
 flowchart LR
-    B["Trình duyệt trên host<br/>127.0.0.1:8080"] -->|"Publish bằng -p"| H["Host port 8080"]
-    H -->|"Docker port forwarding"| C["Container port 8000<br/>HTTP server đang lắng nghe"]
-    E["Dockerfile<br/>EXPOSE 8000/tcp"] -.->|"Chỉ lưu metadata<br/>không tạo đường kết nối"| C
-    P["Container khác<br/>cùng Docker network"] -->|"Gọi trực tiếp :8000<br/>không cần -p"| C
+    B["Browser on host<br/>127.0.0.1:8080"] -->|"Published via -p"| H["Host port 8080"]
+    H -->|"Docker port forwarding"| C["Container port 8000<br/>HTTP server listening"]
+    E["Dockerfile<br/>EXPOSE 8000/tcp"] -.->|"Metadata only<br/>creates no connection path"| C
+    P["Another container<br/>same Docker network"] -->|"Calls :8000 directly<br/>no -p needed"| C
 ```
 
-**Hai điều độc lập:** Có `EXPOSE` nhưng không có server lắng nghe thì không có dịch vụ hoạt động. Có server lắng nghe nhưng không có `EXPOSE` vẫn có thể truy cập qua mạng Docker hoặc qua cổng được publish đúng cách.
+**Two independent facts:** Having `EXPOSE` with no listening server gives no active service. Having a listening server without `EXPOSE` is still reachable over Docker networks or properly published host ports.
 
-## 3. EXPOSE thực sự làm gì?
+## 3. What does EXPOSE actually do?
 
-Cú pháp Dockerfile:
+Dockerfile syntax:
 
 ```dockerfile
 EXPOSE 8000
@@ -48,30 +48,30 @@ EXPOSE 5353/udp
 EXPOSE 53/tcp 53/udp
 ```
 
-- `EXPOSE 8000` mặc định chỉ định giao thức **TCP**, tương đương `EXPOSE 8000/tcp`.
-- Để mô tả dịch vụ dùng UDP, viết tường minh `/udp`. Có thể khai báo cùng số cổng với hai giao thức, chẳng hạn `53/tcp` và `53/udp`.
-- Có thể khai báo nhiều cổng trong Dockerfile, theo từng dòng hoặc trong cùng chỉ thị.
-- EXPOSE là **metadata của image**, có thể đọc qua `docker image inspect` ở trường `.Config.ExposedPorts`.
-- EXPOSE không tạo listener, không sửa chương trình `CMD`/`ENTRYPOINT`, không mở firewall của host, không cấp quyền mạng và **không tự thêm ánh xạ host → container**.
-- Tùy chọn `docker run -P` có thể sử dụng danh sách cổng đã EXPOSE để quyết định những cổng nào được tự publish; do đó EXPOSE vẫn có tác dụng như một **mô tả hợp đồng giao diện mạng** của image.
+- `EXPOSE 8000` defaults to **TCP**, equivalent to `EXPOSE 8000/tcp`.
+- To document a UDP service, write `/udp` explicitly. You can declare the same port number for both protocols, e.g., `53/tcp` and `53/udp`.
+- Multiple ports can be declared in a Dockerfile, on separate lines or within one instruction.
+- EXPOSE is **image metadata**, readable via `docker image inspect` in `.Config.ExposedPorts`.
+- EXPOSE creates no listener, alters no `CMD`/`ENTRYPOINT`, opens no host firewall, grants no network privileges, and **never adds a host → container port mapping automatically**.
+- The `docker run -P` option can use the list of EXPOSEd ports to decide which ports to publish automatically; thus EXPOSE acts as a **network interface contract description** for the image.
 
-**Không viết `EXPOSE 8080:8000` trong Dockerfile:** cú pháp `HOST_PORT:CONTAINER_PORT` thuộc lệnh `docker run -p` hoặc cấu hình `ports`, không thuộc EXPOSE. Trong Dockerfile chỉ khai báo cổng dự kiến **bên trong container**.
+**Never write `EXPOSE 8080:8000` in a Dockerfile:** the `HOST_PORT:CONTAINER_PORT` syntax belongs to `docker run -p` or `ports`, not EXPOSE. A Dockerfile only declares ports expected **inside the container**.
 
-### 3.1. Vì sao cần EXPOSE nếu nó không mở cổng?
+### 3.1. Why use EXPOSE if it doesn't open ports?
 
-EXPOSE giúp người đọc Dockerfile biết dịch vụ dự kiến dùng giao thức/cổng nào; công cụ và quy trình đóng gói có thể dùng metadata đó để lập tài liệu, kiểm tra hoặc hỗ trợ `-P`. Khi image có nhiều port (HTTP, metrics, debug), cách khai báo tường minh cũng giúp tránh nhầm cổng ứng dụng.
+EXPOSE tells readers of the Dockerfile which ports/protocols the service expects to use; tooling and packaging pipelines can inspect that metadata for documentation, validation, or `-P` support. When an image uses multiple ports (HTTP, metrics, debug), explicit declarations also prevent mixing up application ports.
 
-Tuy vậy, đây chỉ là **lời mô tả**, không phải một cơ chế kiểm chứng tự động. Docker không ngăn ứng dụng chạy trên cổng khác số được EXPOSE, cũng không bảo đảm một cổng EXPOSE có tiến trình lắng nghe. Metadata sai có thể làm `-P` publish nhầm cổng.
+However, it is strictly **descriptive**, not an enforced check. Docker does not stop an app from listening on a port other than the EXPOSEd one, nor does it guarantee a process is listening on an EXPOSEd port. Wrong metadata can cause `-P` to publish the wrong port.
 
-### 3.2. EXPOSE không có nghĩa “các container khác mới được kết nối”
+### 3.2. EXPOSE does not mean "only then can other containers connect"
 
-Trên mạng bridge do người dùng tạo, các container cùng mạng thường có thể kết nối đến các cổng mà tiến trình ở container đích **thực sự lắng nghe trên địa chỉ có thể truy cập**, bất kể Dockerfile có EXPOSE hay không. Docker network kiểm soát khả năng kết nối ở mức mạng; EXPOSE **không phải quy tắc firewall hay danh sách cho phép**.
+On a user-defined bridge network, containers on the same network can generally connect to any port where a target container process is **actually listening on a reachable address**, regardless of whether the Dockerfile declared EXPOSE. Docker networks control connectivity at the network layer; EXPOSE is **not a firewall rule or allowlist**.
 
-Kết nối từ container A tới B cũng không cần publish cổng B ra host. Vì vậy, cổng dùng để service nội bộ giao tiếp với nhau và cổng mở cho host/người dùng bên ngoài là hai quyết định khác nhau.
+Connections from container A to B do not require publishing B's port to the host either. Therefore, ports used for internal service-to-service communication and ports published to the host/external users are two separate decisions.
 
-## 4. Thực hành 1 — EXPOSE nhưng chưa publish ra host
+## 4. Lab 1 — EXPOSE without publishing to the host
 
-Thực hành tạo một HTTP server có nội dung cố định để dễ quan sát. Trong **thư mục riêng, trống** trên máy đang chạy Docker CLI, tạo file `Dockerfile` như sau:
+Let's create an HTTP server with static output for easy observation. In a **dedicated empty directory** on the machine running the Docker CLI, create `Dockerfile`:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -79,27 +79,27 @@ FROM python:3.12-alpine
 WORKDIR /site
 RUN printf 'Hello from EXPOSE demo\n' > index.html
 
-# Cổng ứng dụng dự kiến sử dụng (TCP)
+# Port the application expects to use (TCP)
 EXPOSE 8000/tcp
 
-# HTTP server lắng nghe trên mọi interface TRONG container
+# HTTP server listening on all interfaces INSIDE the container
 CMD ["python", "-m", "http.server", "8000", "--bind", "0.0.0.0"]
 ```
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t expose-lab:1 .
 docker image inspect --format '{{json .Config.ExposedPorts}}' expose-lab:1
 ```
 
-Đầu ra về `ExposedPorts` thường tương tự:
+Output for `ExposedPorts` typically looks like:
 
 ```json
 {"8000/tcp":{}}
 ```
 
-Tiếp theo, chạy **không có `-p`**:
+Next, run **without `-p`**:
 
 ```bash
 docker run -d --name expose-lab-unpublished expose-lab:1
@@ -107,22 +107,22 @@ docker ps --filter name=expose-lab-unpublished
 docker port expose-lab-unpublished
 ```
 
-`docker ps` có thể hiển thị cột `PORTS` là `8000/tcp`, cho biết cổng được khai báo nhưng **chưa có ánh xạ ra host**. `docker port expose-lab-unpublished` sẽ không liệt kê ánh xạ host nào (một số phiên bản CLI có thể in thông báo hoặc mã thoát khác khi không có cổng được publish).
+`docker ps` may show `8000/tcp` in the `PORTS` column, indicating the port is declared in metadata but **has no host mapping**. `docker port expose-lab-unpublished` lists no host mappings (some CLI versions print nothing or return a different exit code when no ports are published).
 
-Quan sát cấu hình container:
+Inspect the container configuration:
 
 ```bash
 docker inspect --format '{{json .Config.ExposedPorts}}' expose-lab-unpublished
 docker inspect --format '{{json .NetworkSettings.Ports}}' expose-lab-unpublished
 ```
 
-Trong `NetworkSettings.Ports`, một port chưa được publish có thể có giá trị `null` hoặc không có entry ánh xạ host. Điều này khác với `Config.ExposedPorts` vốn chỉ thể hiện cổng được khai báo.
+In `NetworkSettings.Ports`, an unpublished port may have value `null` or no host-mapping entry. This differs from `Config.ExposedPorts`, which only shows declared ports.
 
-**Kết luận thí nghiệm:** image có EXPOSE và container có HTTP server chạy, nhưng chưa có đường ánh xạ cổng từ host. Nếu trên host tình cờ đã có dịch vụ khác lắng nghe cổng 8000, `curl localhost:8000` có thể trả kết quả của **dịch vụ khác**, không chứng minh Docker đã publish cổng.
+**Experimental conclusion:** the image has EXPOSE and the container runs an HTTP server, yet no host port mapping exists. If another service on the host happens to listen on port 8000, `curl localhost:8000` might hit **that other service**, rather than proving Docker published the container port.
 
-## 5. Thực hành 2 — Publish cổng bằng -p
+## 5. Lab 2 — Publishing a port with -p
 
-Tạo một container khác, lần này yêu cầu Docker publish cổng host 8080 tới cổng container 8000:
+Create another container, this time instructing Docker to publish host port 8080 to container port 8000:
 
 ```bash
 docker run -d --name expose-lab-published \
@@ -134,15 +134,15 @@ docker port expose-lab-published
 curl http://127.0.0.1:8080/
 ```
 
-Kết quả HTTP dự kiến:
+Expected HTTP response:
 
 ```text
 Hello from EXPOSE demo
 ```
 
-Lệnh `docker port` sẽ chỉ ra liên kết giữa host IP/port và container port, ví dụ `8000/tcp -> 127.0.0.1:8080`. Đây mới là bằng chứng **publish port**, khác với dòng `8000/tcp` đơn thuần ở cột PORTS.
+`docker port` shows the binding between host IP/port and container port, such as `8000/tcp -> 127.0.0.1:8080`. This is proof of **port publishing**, unlike a bare `8000/tcp` entry in the PORTS column.
 
-### 5.1. Đọc đúng cú pháp -p
+### 5.1. Reading -p syntax accurately
 
 ```text
 -p HOST_PORT:CONTAINER_PORT
@@ -150,42 +150,42 @@ Lệnh `docker port` sẽ chỉ ra liên kết giữa host IP/port và container
 -p HOST_IP:HOST_PORT:CONTAINER_PORT/PROTOCOL
 ```
 
-| Lệnh minh họa | Ý nghĩa |
+| Example flag | Meaning |
 | --- | --- |
-| `-p 8080:8000` | Publish TCP 8000 của container ra host 8080, dùng địa chỉ bind mặc định của Docker |
-| `-p 127.0.0.1:8080:8000` | Chỉ publish trên loopback IPv4 của host (cấu hình thường phù hợp cho bài lab local) |
-| `-p 192.0.2.10:8080:8000` | Bind vào một IP host cụ thể, chỉ khi IP thực sự thuộc host và được Docker/network hỗ trợ |
-| `-p 5353:53/udp` | Publish UDP 53 của container ra UDP 5353 của host |
-| `-p 5353:53/tcp` | Publish TCP 53 của container ra TCP 5353 của host |
+| `-p 8080:8000` | Publishes container TCP 8000 to host 8080 on Docker's default bind address |
+| `-p 127.0.0.1:8080:8000` | Publishes only on host IPv4 loopback (usually suitable for local labs) |
+| `-p 192.0.2.10:8080:8000` | Binds to a specific host IP, only when that IP exists on the host and is supported by Docker/network |
+| `-p 5353:53/udp` | Publishes container UDP 53 to host UDP 5353 |
+| `-p 5353:53/tcp` | Publishes container TCP 53 to host TCP 5353 |
 
-`-p 8080:8000` thường bind tới **các địa chỉ host** theo mặc định daemon/network (thường bao gồm `0.0.0.0`, và có thể cả IPv6). Điều này có thể khiến cổng truy cập được từ máy khác, tùy firewall, routing, Docker Desktop và cấu hình mạng. **Không dùng dạng bind mọi interface cho một service nội bộ khi chưa có chủ đích công bố nó.**
+`-p 8080:8000` normally binds to **all host addresses** per daemon/network defaults (often `0.0.0.0`, and possibly IPv6). This can make the port reachable from other machines, depending on firewalls, routing, Docker Desktop, and network settings. **Never bind all interfaces for an internal service when exposure isn't intended.**
 
-`127.0.0.1` ở **phía host** khác với `127.0.0.1` mà tiến trình bind **bên trong container**. Trong ví dụ, HTTP server bind `0.0.0.0:8000` trong container để có thể nhận lưu lượng chuyển tiếp từ Docker.
+`127.0.0.1` on the **host side** differs from `127.0.0.1` bound **inside the container**. Here, the HTTP server binds `0.0.0.0:8000` inside the container so it can receive traffic forwarded by Docker.
 
-### 5.2. Không cần EXPOSE để dùng -p
+### 5.2. EXPOSE is not required to use -p
 
-Lệnh `docker run -p` có thể publish một cổng **ngay cả khi image không có EXPOSE tương ứng**. Điều kiện thực tế là tiến trình bên trong container phải lắng nghe đúng địa chỉ/cổng/giao thức và quy tắc mạng, firewall cho phép.
+`docker run -p` can publish a port **even if the image has no matching EXPOSE**. The real prerequisites are that the process inside the container listens on the right address/port/protocol and network/firewall rules permit traffic.
 
-Ngược lại, `EXPOSE 8000` vẫn không thể khiến một ứng dụng chỉ lắng nghe `127.0.0.1:8000` trong container tự nhiên trở nên truy cập được qua mạng bridge. Docker có thể tạo ánh xạ đúng nhưng kết nối đến địa chỉ mạng của container vẫn không gặp socket đang lắng nghe trên loopback nội bộ. Khi gặp lỗi, hãy kiểm tra **địa chỉ bind của ứng dụng**, không chỉ kiểm tra EXPOSE và -p.
+Conversely, `EXPOSE 8000` cannot make an app listening only on `127.0.0.1:8000` inside the container reachable across a bridge network. Docker can create the mapping cleanly, yet connections arriving at the container's network interface find no listening socket because it bound internal loopback. When troubleshooting, inspect the **application's bind address**, not just EXPOSE and `-p`.
 
-### 5.3. Host port trùng không phải do EXPOSE
+### 5.3. Host port collisions are not caused by EXPOSE
 
-Nhiều container có thể dùng cùng **cổng 8000 bên trong container** vì mỗi container có network namespace riêng. Nhưng hai container không thể đồng thời publish cùng **host IP + host port + giao thức** theo một kiểu ánh xạ xung đột.
+Multiple containers can share the same **port 8000 inside their containers** because each container has its own network namespace. However, two containers cannot simultaneously publish the same conflicting **host IP + host port + protocol** mapping.
 
-Ví dụ, nếu đã có container dùng `127.0.0.1:8080/tcp`, việc tạo thêm ánh xạ y hệt có thể thất bại với thông báo kiểu `port is already allocated`. Thử host port khác như `8081`, hoặc dừng đúng service đang chiếm cổng sau khi xác nhận được quyền.
+For example, if a container already uses `127.0.0.1:8080/tcp`, trying to create an identical mapping fails with a message like `port is already allocated`. Pick another host port like `8081`, or stop the service holding the port once authorized.
 
-## 6. -P: Tự publish các cổng đã EXPOSE
+## 6. -P: Auto-publishing EXPOSEd ports
 
-Docker CLI phân biệt **`-p` (chữ thường)** và **`-P` (chữ hoa)**:
+The Docker CLI distinguishes **`-p` (lowercase)** from **`-P` (uppercase)**:
 
-| Tùy chọn | Cơ chế | Khi phù hợp |
+| Option | Mechanism | When suitable |
 | --- | --- | --- |
-| `-p 8080:8000` | Ánh xạ host port đã chọn tới cổng container | Cần port host dự đoán được |
-| `-p 127.0.0.1:8080:8000` | Như trên nhưng hạn chế địa chỉ host được bind | Thực hành hoặc dịch vụ local |
-| `-P` / `--publish-all` | Tự chọn host port cho các cổng image khai báo bằng EXPOSE và các cổng được chỉ định bằng `--expose` | Khởi chạy nhanh khi không cần chọn trước host port |
-| Không có `-p/-P` | Không yêu cầu Docker publish cổng từ container ra host | Service nội bộ trên Docker network |
+| `-p 8080:8000` | Maps chosen host port to container port | When a predictable host port is needed |
+| `-p 127.0.0.1:8080:8000` | Same, while restricting host bind IP | Local practice or local-only services |
+| `-P` / `--publish-all` | Auto-picks host ports for image EXPOSE ports and `--expose` runtime ports | Quick launches when specific host ports aren't required |
+| Neither `-p` nor `-P` | No container-to-host port publishing requested | Internal services on Docker networks |
 
-Thực hành:
+Hands-on:
 
 ```bash
 docker run -d --name expose-lab-auto -P expose-lab:1
@@ -193,62 +193,62 @@ docker port expose-lab-auto
 docker port expose-lab-auto 8000/tcp
 ```
 
-Đầu ra ví dụ (port thực tế do Docker chọn):
+Example output (actual port picked by Docker):
 
 ```text
 0.0.0.0:49183
 ```
 
-Tùy phiên bản Docker, `docker port` có thể liệt kê một hoặc nhiều địa chỉ IPv4/IPv6. **Không hardcode 49183**: Docker chọn cổng khả dụng cho từng lần tạo container, có thể đổi khi xóa/tạo lại.
+Depending on Docker version, `docker port` may list one or more IPv4/IPv6 addresses. **Never hardcode `49183`**: Docker picks an available ephemeral port per container creation, which can change on delete/recreate.
 
-Điểm quan trọng: **`-P` mới dùng metadata EXPOSE để quyết định cổng tự publish**; bản thân chỉ thị EXPOSE không tạo mapping. Nếu image không có khai báo cổng nào và không có `--expose` khi chạy, `-P` không có cổng tương ứng để publish.
+Key point: **`-P` is what uses EXPOSE metadata to pick ports to auto-publish**; the EXPOSE instruction itself creates no mapping. If an image declares no exposed ports and `--expose` isn't passed at run time, `-P` has no ports to publish.
 
-Trong môi trường cần giới hạn người truy cập, sử dụng `-P` có thể không phù hợp vì Docker sẽ bind port theo mặc định mạng/daemon. Ưu tiên `-p 127.0.0.1:HOST:CONTAINER` cho ví dụ truy cập local, hoặc cấu hình network/gateway theo chính sách triển khai.
+In environments requiring restricted access, `-P` may be unsuitable because Docker binds ports using default network/daemon addresses. Prefer `-p 127.0.0.1:HOST:CONTAINER` for local access labs, or configure networks/gateways per deployment policy.
 
-## 7. Container-to-container: không cần publish cổng
+## 7. Container-to-container: no port publishing needed
 
-Để kiểm tra đường mạng **nội bộ**, kết nối container không publish từ mục 4 vào một user-defined bridge network:
+To test **internal** networking, attach the unpublished container from section 4 to a user-defined bridge network:
 
 ```bash
 docker network create expose-lab-net
 docker network connect expose-lab-net expose-lab-unpublished
 ```
 
-Trên cùng mạng `expose-lab-net`, tạo một container công cụ BusyBox tạm thời:
+On the same `expose-lab-net` network, run a temporary BusyBox utility container:
 
 ```bash
 docker run --rm --network expose-lab-net busybox:1.36 \
   wget -qO- http://expose-lab-unpublished:8000/
 ```
 
-Kết quả dự kiến vẫn là `Hello from EXPOSE demo`. Điều này **không mâu thuẫn** với việc host chưa có publish port:
+Expected output is still `Hello from EXPOSE demo`. There is **no contradiction** with having no published host port:
 
-- Container gọi đến tên `expose-lab-unpublished` thông qua DNS tích hợp trên **user-defined Docker network**.
-- HTTP server ở container đích thực sự lắng nghe cổng 8000 của network namespace.
-- Kết nối đi trong Docker network; không cần có host port `8080`.
-- EXPOSE không phải quy tắc allowlist. Nếu xóa `EXPOSE 8000` khỏi Dockerfile, build lại image và chạy cùng cấu hình mạng, kết nối service-to-service vẫn có thể hoạt động.
+- The client resolves `expose-lab-unpublished` via built-in DNS on the **user-defined Docker network**.
+- The HTTP server in the target container is actively listening on port 8000 in its network namespace.
+- Traffic stays inside the Docker network; no host port `8080` is needed.
+- EXPOSE is not an allowlist. Even if you delete `EXPOSE 8000` from the Dockerfile, rebuild, and run with the same network setup, service-to-service connections still work.
 
 ```mermaid
 flowchart TD
-    A["Host bên ngoài Docker network"] -->|"Muốn vào qua host: cần publish, route hoặc giải pháp mạng được cấu hình"| B["Host / Docker networking"]
+    A["Host outside Docker network"] -->|"To enter via host: needs publish, route, or configured networking"| B["Host / Docker networking"]
     B -.-> C["Container web:8000"]
-    D["Container client cùng bridge network"] -->|"http://web:8000<br/>không cần -p"| C
-    E["EXPOSE 8000"] -.->|"Chỉ ghi metadata"| C
+    D["Client container on same bridge network"] -->|"http://web:8000<br/>no -p needed"| C
+    E["EXPOSE 8000"] -.->|"Metadata only"| C
 ```
 
-Không suy rằng mọi container trên mọi network đều kết nối được: khác network, chính sách cô lập, firewall, runtime rootless hoặc overlay/driver khác có thể hạn chế truy cập. Với Docker Compose, các service trong cùng network mặc định có thể dùng **tên service** để kết nối với nhau.
+Do not assume every container on every network can connect: separate networks, isolation policies, firewalls, rootless runtimes, or overlay/custom drivers can restrict access. With Docker Compose, services on the default network can connect to each other using **service names**.
 
-## 8. Docker Compose: expose khác ports
+## 8. Docker Compose: expose vs. ports
 
-Docker Compose có hai thuộc tính trông gần giống nhau nhưng vai trò khác nhau:
+Docker Compose has two similarly named attributes with distinct roles:
 
-| Trong `compose.yaml` | Ý nghĩa | Tạo host port? |
+| In `compose.yaml` | Meaning | Creates host port? |
 | --- | --- | --- |
-| `expose: ["8000"]` | Mô tả cổng dành cho kết nối nội bộ của service; không publish ra host | **Không** |
-| `ports: ["8080:8000"]` | Publish host port 8080 tới container port 8000 | **Có** |
-| `ports: ["127.0.0.1:8080:8000"]` | Publish trên loopback host | **Có, với IP bind đã chỉ định** |
+| `expose: ["8000"]` | Documents ports for internal service connectivity; does not publish to host | **No** |
+| `ports: ["8080:8000"]` | Publishes host port 8080 to container port 8000 | **Yes** |
+| `ports: ["127.0.0.1:8080:8000"]` | Publishes on host loopback | **Yes, with specified bind IP** |
 
-Một ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 services:
@@ -260,7 +260,7 @@ services:
       - "127.0.0.1:8080:8000"
 ```
 
-Thư mục Compose cần chứa Dockerfile Python ở mục 4. Có thể dùng:
+The Compose directory must contain the Python Dockerfile from section 4. You can run:
 
 ```bash
 docker compose up -d --build
@@ -269,102 +269,102 @@ curl http://127.0.0.1:8080/
 docker compose down
 ```
 
-Trong ví dụ trên, `ports` mới là nơi khai báo host port; `expose` chỉ mô tả cổng nội bộ. Trên mạng mặc định do Compose tạo, container service khác có thể gọi `http://web:8000` ngay cả khi xóa `expose`; điều kiện là ứng dụng đang lắng nghe và chúng thuộc mạng cho phép kết nối.
+Here, `ports` declares the host port; `expose` only documents the internal port. On Compose's default network, another service container can call `http://web:8000` even if `expose` is removed, provided the app is listening and both share an allowed network.
 
-**Phân biệt Dockerfile và Compose:** Dockerfile `EXPOSE 8000` nói image dự kiến dùng cổng nào; Compose `expose` mô tả cổng nội bộ ở mức service; còn Compose `ports` mới yêu cầu publish cổng. Nếu đã có `ports`, không bắt buộc phải thêm EXPOSE để publishing hoạt động.
+**Distinguish Dockerfile and Compose:** Dockerfile `EXPOSE 8000` states which port the image expects to use; Compose `expose` documents internal ports at the service level; Compose `ports` actually requests port publishing. Once `ports` is configured, adding EXPOSE is not required for publishing to work.
 
-## 9. Kiểm tra từ metadata đến kết nối thực tế
+## 9. Verifying from metadata down to live connectivity
 
-Một quy trình xử lý sự cố hiệu quả cần kiểm tra **theo từng lớp**, không chỉ thấy EXPOSE trong Dockerfile:
+Effective troubleshooting checks **layer by layer**, rather than stopping after seeing EXPOSE in a Dockerfile:
 
 ```mermaid
 flowchart TD
-    A["Không truy cập được dịch vụ"] --> B{"Ứng dụng đang chạy và lắng nghe đúng cổng?"}
-    B -->|"Không"| C["Kiểm tra container logs, command, bind address và lỗi app"]
-    B -->|"Có"| D{"Client và server ở cùng Docker network?"}
-    D -->|"Có"| E["Kiểm tra DNS service name, IP/port và policy network"]
-    D -->|"Client qua host"| F{"Có publish port?"}
-    F -->|"Không"| G["Thêm -p hoặc Compose ports rồi tạo lại container"]
-    F -->|"Có"| H["Kiểm tra host IP:port, firewall, Docker Desktop và route"]
+    A["Service unreachable"] --> B{"App running and listening on target port?"}
+    B -->|"No"| C["Check container logs, command, bind address, and app errors"]
+    B -->|"Yes"| D{"Client and server on same Docker network?"}
+    D -->|"Yes"| E["Check service-name DNS, IP/port, and network policy"]
+    D -->|"Client via host"| F{"Port published?"}
+    F -->|"No"| G["Add -p or Compose ports and recreate container"]
+    F -->|"Yes"| H["Check host IP:port, firewall, Docker Desktop, and routing"]
 ```
 
-### 9.1. Những lệnh đọc trạng thái hữu ích
+### 9.1. Useful inspection commands
 
 ```bash
-# Metadata trên image: cổng mà image công bố
+# Image metadata: ports declared by image
 docker image inspect --format '{{json .Config.ExposedPorts}}' expose-lab:1
 
-# Xem container, trạng thái và ánh xạ cổng
+# List containers, status, and port mappings
 docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
 
-# Xem mapping cụ thể của một container
+# View specific mappings of a container
 docker port expose-lab-published
 docker inspect --format '{{json .NetworkSettings.Ports}}' expose-lab-published
 
-# Xem nhật ký của HTTP server
+# Read HTTP server logs
 docker logs --tail 30 expose-lab-published
 
-# Xem network mà container đã kết nối
+# View networks connected to the container
 docker inspect --format '{{json .NetworkSettings.Networks}}' expose-lab-published
 ```
 
-**Đọc kết quả đúng cách:**
+**Reading outputs accurately:**
 
-- `.Config.ExposedPorts` hiện `8000/tcp` chỉ xác nhận metadata.
-- `.NetworkSettings.Ports` có `HostIp` và `HostPort` mới phản ánh mapping Docker đang có.
-- `docker ps` hiển thị `8000/tcp` không đủ để kết luận đã publish. Cột có dạng `127.0.0.1:8080->8000/tcp` mới nói về mapping host.
-- `docker logs` giúp thấy ứng dụng đã khởi động hay crash; `docker port` không chứng minh tiến trình có listener và không chứng minh ứng dụng đã sẵn sàng.
+- `.Config.ExposedPorts` showing `8000/tcp` confirms metadata only.
+- `.NetworkSettings.Ports` containing `HostIp` and `HostPort` reflects active Docker mappings.
+- `docker ps` displaying `8000/tcp` does not mean published. Entries formatted like `127.0.0.1:8080->8000/tcp` indicate host mappings.
+- `docker logs` shows whether the app started or crashed; `docker port` neither proves a process is listening nor proves readiness.
 
-### 9.2. Bảng sự cố điển hình
+### 9.2. Typical troubleshooting table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Có `EXPOSE 8000` nhưng `localhost:8000` không truy cập được | Không publish port, hoặc host không dùng cổng 8000 | `docker port`, `docker ps` |
-| `docker ps` chỉ hiển thị `8000/tcp` | Container có metadata EXPOSE nhưng không có host mapping | Dùng `-p` hoặc Compose `ports` khi thật sự cần |
-| Có `-p 8080:8000` nhưng kết nối thất bại | Server không chạy, bind `127.0.0.1` trong container, hoặc service chạy cổng khác | Kiểm tra log, cấu hình ứng dụng, listener và `NetworkSettings.Ports` |
-| Lỗi `port is already allocated` | Host IP/port/protocol đã được dùng | Chọn host port khác hoặc xử lý xung đột đã xác định |
-| Kết nối từ host được nhưng từ máy khác thất bại | Bind loopback, firewall, routing hoặc Docker Desktop/network policy | Kiểm tra `HostIp`, firewall, đường mạng và quy tắc truy cập |
-| Dùng `-P` nhưng không biết cổng host | Docker tự chọn host port | Dùng `docker port CONTAINER` để tra cứu |
-| Dùng `-P` nhưng publish sai cổng | EXPOSE không trùng cổng ứng dụng đang nghe | Kiểm tra `Config.ExposedPorts` và cấu hình server |
-| Container A không gọi được container B bằng tên | Hai container không ở chung user-defined network hoặc dùng sai tên DNS | `docker network inspect`, kiểm tra network, tên service/container |
-| UDP không hoạt động dù đã `EXPOSE 53/udp` | Chưa publish `/udp`, firewall UDP hoặc chương trình không nghe UDP | Kiểm tra mapping `-p .../udp`, giao thức và listener |
-| Thêm `-p` trong Dockerfile nhưng build lỗi | Nhầm CLI runtime flag với Dockerfile instruction | Dùng EXPOSE trong Dockerfile, `-p` khi `docker run` hoặc Compose `ports` |
+| `EXPOSE 8000` exists yet `localhost:8000` fails | Port not published, or host doesn't map port 8000 | `docker port`, `docker ps` |
+| `docker ps` shows only `8000/tcp` | Container has EXPOSE metadata without host mapping | Add `-p` or Compose `ports` if host access is genuinely needed |
+| `-p 8080:8000` set yet connections fail | Server crashed, bound `127.0.0.1` inside container, or runs on another port | Check logs, app config, listener, and `NetworkSettings.Ports` |
+| `port is already allocated` error | Host IP/port/protocol already taken | Pick another host port or resolve confirmed conflict |
+| Works from host yet fails from another machine | Bound to loopback, firewall, routing, or Docker Desktop/network policy | Check `HostIp`, firewall, network path, and access rules |
+| Used `-P` and don't know the host port | Docker picked an ephemeral host port | Run `docker port CONTAINER` to look it up |
+| Used `-P` and wrong port got published | EXPOSE mismatches actual listening port | Compare `Config.ExposedPorts` and server config |
+| Container A cannot reach container B by name | Not on same user-defined network or wrong DNS name | `docker network inspect`, check network and service/container names |
+| UDP fails despite `EXPOSE 53/udp` | `/udp` not published, UDP firewall, or app not listening UDP | Check `-p .../udp` mapping, protocol, and listener |
+| Added `-p` in Dockerfile and build fails | Confused runtime CLI flag with Dockerfile instruction | Use EXPOSE in Dockerfile; `-p` in `docker run` or `ports` in Compose |
 
-### 9.3. Vì sao thay đổi -p thường cần tạo lại container?
+### 9.3. Why does changing -p normally require recreating the container?
 
-Mapping port là một phần cấu hình networking **khi tạo container**. Nếu container đã được tạo không có publish port, `docker restart` thường vẫn dùng cấu hình cũ. Cách tiêu chuẩn là **xóa và tạo lại container với `-p` thích hợp** (hoặc thay đổi `ports` trong Compose và để Compose tạo lại service).
+Port mappings are part of **container-creation** networking config. If a container was created without published ports, `docker restart` keeps its old configuration. Standard practice is to **remove and recreate the container with the desired `-p` flags** (or update `ports` in Compose and let Compose recreate the service).
 
-Khi thay thế container có dữ liệu quan trọng, hãy lưu dữ liệu trên volume/bind mount phù hợp và lập kế hoạch dừng có kiểm soát. Không xóa container production chỉ để thử cổng mà chưa kiểm tra khả năng sao lưu, rollback và ảnh hưởng tới người dùng.
+When replacing a container holding important data, store data on appropriate volumes/bind mounts and plan controlled downtime. Never delete production containers hastily just to test ports without checking backups, rollbacks, and user impact.
 
-## 10. Bảo mật khi publish cổng
+## 10. Security when publishing ports
 
-**EXPOSE không phải tường lửa.** Việc *không* viết EXPOSE cũng không ngăn một container khác cùng network truy cập socket đang nghe; ngược lại, chỉ viết EXPOSE không mở mạng ngoài. Chính sách bảo mật cần quyết định **ai được truy cập thông qua network, địa chỉ bind, firewall, reverse proxy và cơ chế xác thực của ứng dụng**.
+**EXPOSE is not a firewall.** *Omitting* EXPOSE does not stop another container on the same network from connecting to a listening socket; conversely, writing EXPOSE opens no external network access. Security policy must govern **who can connect via networks, bind addresses, firewalls, reverse proxies, and application authentication**.
 
-Một số thực hành khuyến nghị:
+Recommended practices:
 
-- Với bài lab, ưu tiên `-p 127.0.0.1:8080:8000`, không publish mọi interface nếu không cần. Cần chú ý đặc tính cấu hình/version Docker Engine và network; loopback binding không thay thế toàn bộ kiểm soát firewall.
-- Với database, queue admin UI hoặc metrics endpoint chỉ dành cho service nội bộ, thường **không cần publish ra host**; đặt chúng trong network riêng và cấu hình policy truy cập giữa các service.
-- Khi thực sự cần nhận lưu lượng từ bên ngoài, đặt reverse proxy/gateway có TLS, xác thực và kiểm soát truy cập trước dịch vụ; không coi việc dùng cổng khó đoán là bảo mật.
-- Đặt cấu hình port trong Compose hoặc manifest có quản lý phiên bản để môi trường staging/production nhất quán. Không dựa vào `-P` nếu deploy cần host port ổn định.
-- Kiểm tra cả IPv4/IPv6 và Docker Desktop/network host thực tế. Trên một số cấu hình, publish port có thể làm thay đổi đường đi của lưu lượng khác so với giả định của firewall trên host.
-- Khi cần cô lập nhiều tenant hoặc workload không tin cậy, kết hợp network policy/segmentation và cơ chế runtime phù hợp; EXPOSE không ngăn được giao tiếp giữa các container có đường mạng tới nhau.
+- For labs, prefer `-p 127.0.0.1:8080:8000` instead of binding all interfaces unnecessarily. Mind Docker Engine/network version specifics; loopback binding does not replace full firewall controls.
+- For databases, queue admin UIs, or internal metrics endpoints, **avoid publishing to the host**; place them on private networks and enforce inter-service access policies.
+- When external traffic is genuinely required, place a reverse proxy/gateway with TLS, authentication, and access controls in front of the service; obscurity of port numbers is not security.
+- Store port configurations in version-controlled Compose files or manifests so staging/production stay consistent. Do not rely on `-P` when deployments require stable host ports.
+- Verify both IPv4/IPv6 and actual Docker Desktop/host networking behavior. In some setups, port publishing can interact with host firewalls differently than assumed.
+- When isolating multi-tenant or untrusted workloads, combine network policies/segmentation and runtime hardening; EXPOSE never blocks communication between containers that have network reachability.
 
-## 11. Checklist thực hành và dọn tài nguyên
+## 11. Practice checklist and resource cleanup
 
-### 11.1. Checklist xác nhận cổng
+### 11.1. Port verification checklist
 
-| Bước | Cách kiểm tra | Tiêu chí đúng |
+| Step | How to check | Pass criterion |
 | --- | --- | --- |
-| 1. Image | `docker image inspect ...Config.ExposedPorts` | Biết image khai báo cổng/giao thức nào |
-| 2. Tiến trình | `docker logs` và kiểm thử trong container/network | Ứng dụng đã chạy và lắng nghe đúng IP/port |
-| 3. Mạng nội bộ | `docker network inspect` và gọi từ container cùng network | Các service nội bộ kết nối được khi chính sách cho phép |
-| 4. Host mapping | `docker port`, `NetworkSettings.Ports` | Có mapping host IP/port nếu yêu cầu truy cập từ host |
-| 5. Truy cập từ host | `curl http://127.0.0.1:8080/` | Đúng ứng dụng và nội dung mong đợi |
-| 6. Bảo mật | Kiểm tra địa chỉ bind, firewall và quyền truy cập | Không vô tình công bố service nội bộ ra mạng ngoài |
+| 1. Image | `docker image inspect ...Config.ExposedPorts` | Know which ports/protocols the image declares |
+| 2. Process | `docker logs` and in-container/network checks | App is running and listening on expected IP/port |
+| 3. Internal network | `docker network inspect` and call from same-network container | Internal services connect where policy allows |
+| 4. Host mapping | `docker port`, `NetworkSettings.Ports` | Host IP/port mapping exists if host access is required |
+| 5. Host access | `curl http://127.0.0.1:8080/` | Expected application and response |
+| 6. Security | Check bind addresses, firewall, and access rules | No accidental public exposure of internal services |
 
-### 11.2. Dọn các đối tượng của bài lab
+### 11.2. Clean up lab objects
 
-Sau khi hoàn thành các bước và xác nhận đây chỉ là những đối tượng **do chính bài tập tạo ra**, dừng/xóa container rồi xóa network:
+After finishing the steps and confirming these are only objects **created by this exercise**, stop/remove containers and remove the network:
 
 ```bash
 docker rm -f expose-lab-unpublished expose-lab-published expose-lab-auto
@@ -372,29 +372,29 @@ docker network rm expose-lab-net
 docker image rm expose-lab:1
 ```
 
-Nếu một container không được tạo vì đã bỏ qua thí nghiệm, `docker rm` có thể báo “No such container”; hãy chỉ liệt kê các container hiện có của bài tập. Nếu bạn vừa chạy Docker Compose với tên project khác, hãy dùng `docker compose down` trong đúng thư mục dự án để dọn service của Compose trước khi xóa image. Không dùng `docker system prune` trên host dùng chung để dọn bài này.
+If any container was skipped during experiments, `docker rm` will say "No such container"; list only the containers you created. If you ran Docker Compose under a different project name, run `docker compose down` inside the project directory before removing the image. Never use `docker system prune` on a shared host to clean up this exercise.
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-assessment questions
 
-1. Vì sao `EXPOSE 8000` trong Dockerfile **không** khiến trình duyệt trên host truy cập được `http://localhost:8000`?
-2. Phân biệt `EXPOSE 8000/tcp`, `-p 8080:8000` và việc HTTP server lắng nghe `0.0.0.0:8000` bên trong container.
-3. Nếu image không có EXPOSE, bạn có thể chạy `docker run -p 8080:8000 IMAGE` hay không? Điều kiện còn lại để request thành công là gì?
-4. Vì sao hai container cùng user-defined bridge có thể giao tiếp qua `web:8000` mà không cần publish ra host?
-5. Khác nhau giữa `docker run -p` và `docker run -P` là gì? Cách nào được dùng khi cần host port ổn định?
-6. Một ứng dụng bind `127.0.0.1:8000` bên trong container. Vì sao host mapping có thể đúng nhưng kết nối qua bridge vẫn thất bại?
-7. Khi triển khai qua Compose, tại sao `expose` không thay thế được `ports` nếu muốn trình duyệt trên host truy cập?
-8. Dùng `-p 8080:8000` trên một máy chủ công cộng có thể mang lại rủi ro gì so với `-p 127.0.0.1:8080:8000`?
-9. Có thể kết luận `docker ps` hiển thị `8000/tcp` tức cổng đã publish không? Cần thêm bằng chứng nào?
-10. Vì sao thay đổi EXPOSE rồi build lại image không tự đổi mapping của container đã được tạo trước đó?
+1. Why does `EXPOSE 8000` in a Dockerfile **not** allow a host browser to access `http://localhost:8000`?
+2. Distinguish `EXPOSE 8000/tcp`, `-p 8080:8000`, and an HTTP server listening on `0.0.0.0:8000` inside a container.
+3. If an image lacks EXPOSE, can you run `docker run -p 8080:8000 IMAGE`? What remaining condition is required for requests to succeed?
+4. Why can two containers on the same user-defined bridge communicate via `web:8000` without publishing ports to the host?
+5. What is the difference between `docker run -p` and `docker run -P`? Which is used when stable host ports are required?
+6. An application binds `127.0.0.1:8000` inside a container. Why can host port mapping look valid while bridge connections still fail?
+7. In Compose, why doesn't `expose` replace `ports` when host browsers need access?
+8. What risk does `-p 8080:8000` introduce on a public server compared to `-p 127.0.0.1:8080:8000`?
+9. If `docker ps` displays `8000/tcp`, can you conclude the port is published? What additional evidence is required?
+10. Why does editing EXPOSE and rebuilding the image not automatically update port mappings of an existing container?
 
-**Bài tập mở rộng:** Sửa Dockerfile ở mục 4 thành `EXPOSE 9000/tcp` **nhưng giữ server chạy ở cổng 8000**. Build một image mới và thử hai cách: `-p 127.0.0.1:8081:8000` và `-P`. Dự đoán cách nào có thể truy cập HTTP server, cách nào publish sai cổng do metadata không khớp. Giải thích bằng `docker port` và log ứng dụng.
+**Extension exercise:** Change the Dockerfile in section 4 to `EXPOSE 9000/tcp` **while keeping the server listening on port 8000**. Build a new image and test both `-p 127.0.0.1:8081:8000` and `-P`. Predict which approach reaches the HTTP server and which publishes the wrong port due to mismatched metadata. Explain using `docker port` and application logs.
 
-## Tài liệu tham khảo
+## References
 
-- [Dockerfile reference — EXPOSE](https://docs.docker.com/reference/dockerfile/#expose): EXPOSE là metadata, TCP/UDP và khác biệt với publish.
-- [Docker CLI — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `-p`, `-P` / `--publish-all` và `--expose`.
-- [Docker CLI — docker container port](https://docs.docker.com/reference/cli/docker/container/port/): kiểm tra cổng thực sự đã được publish.
-- [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): trường `Config.ExposedPorts`, `NetworkSettings.Ports`.
-- [Docker Docs — Publishing and exposing ports](https://docs.docker.com/get-started/docker-concepts/running-containers/publishing-ports/): phân biệt exposing và publishing với ví dụ mạng.
-- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): đường mạng nội bộ và port publishing.
-- [Docker Compose file reference — services](https://docs.docker.com/reference/compose-file/services/): `expose` và `ports` trong Compose.
+- [Dockerfile reference — EXPOSE](https://docs.docker.com/reference/dockerfile/#expose): EXPOSE as metadata, TCP/UDP, and difference from publishing.
+- [Docker CLI — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `-p`, `-P` / `--publish-all`, and `--expose`.
+- [Docker CLI — docker container port](https://docs.docker.com/reference/cli/docker/container/port/): inspecting actually published ports.
+- [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): `Config.ExposedPorts`, `NetworkSettings.Ports`.
+- [Docker Docs — Publishing and exposing ports](https://docs.docker.com/get-started/docker-concepts/running-containers/publishing-ports/): exposing vs. publishing with network examples.
+- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): internal networking and port publishing.
+- [Docker Compose file reference — services](https://docs.docker.com/reference/compose-file/services/): `expose` and `ports` in Compose.

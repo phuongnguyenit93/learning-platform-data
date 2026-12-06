@@ -1,133 +1,133 @@
-# Các topic nội bộ lưu cấu hình, offset và trạng thái
+# Internal Topics Storing Configs, Offsets, and Status
 
-## Kafka Connect Distributed cần lưu trạng thái ở Kafka
+## Kafka Connect Distributed needs to store state in Kafka
 
-Kafka Connect có hai chế độ chạy phổ biến: **standalone** và **distributed**. Standalone worker thường lưu cấu hình/offset theo cơ chế file và phù hợp với tác vụ đơn giản hoặc thử nghiệm. Distributed worker phối hợp thành một cluster, có thể chạy trên nhiều máy và tự phân công connector/task khi worker tham gia hoặc rời đi.
+Kafka Connect has two common execution modes: **standalone** and **distributed**. Standalone workers typically store configurations/offsets using files and fit simple jobs or testing. Distributed workers coordinate into a cluster, can run across multiple machines, and automatically assign connectors/tasks when workers join or leave.
 
-Để nhiều worker cùng khôi phục và quản lý một cluster, Kafka Connect Distributed lưu metadata vận hành trong ba topic nội bộ:
+So that multiple workers can recover and manage a cluster together, Kafka Connect Distributed stores operational metadata in three internal topics:
 
-- **Config topic** (`config.storage.topic`): lưu cấu hình connector và task.
-- **Offset topic** (`offset.storage.topic`): lưu source offset do source connector ghi nhận.
-- **Status topic** (`status.storage.topic`): lưu trạng thái connector, task và worker.
+- **Config topic** (`config.storage.topic`): stores connector and task configurations.
+- **Offset topic** (`offset.storage.topic`): stores source offsets recorded by source connectors.
+- **Status topic** (`status.storage.topic`): stores connector, task, and worker statuses.
 
-Ba topic này không phải topic event nghiệp vụ. Chúng là nền tảng để cluster Connect khôi phục cấu hình, tiếp tục source connector từ vị trí đã lưu và theo dõi trạng thái sau khi worker restart. Cấu hình sai partition, replication hoặc cleanup policy có thể khiến cluster không khởi động đúng, mất khả năng phục hồi hoặc làm connector chạy lại từ vị trí không mong muốn.
+These three topics are not business event topics. They are the foundation that lets the Connect cluster recover configurations, resume source connectors from saved positions, and track status after worker restarts. Misconfiguring partitions, replication, or cleanup policies can prevent the cluster from starting properly, break recovery, or cause connectors to restart from an unwanted position.
 
-## 1. Vai trò của ba topic nội bộ
+## 1. Roles of the three internal topics
 
-### 1.1 Config topic: cấu hình connector và task
+### 1.1 Config topic: connector and task configurations
 
-Config topic được khai báo bằng `config.storage.topic`. Kafka Connect lưu cấu hình connector và cấu hình task vào đây để mọi worker trong cùng cluster có thể đọc cùng một trạng thái cấu hình.
+The config topic is declared by `config.storage.topic`. Kafka Connect writes connector and task configurations here so every worker in the same cluster can read the same configuration state.
 
-Config topic phải có **đúng một partition**. Thứ tự cập nhật cấu hình là quan trọng: các worker cần nhìn thấy cùng một chuỗi thay đổi cấu hình theo thứ tự nhất quán. Vì vậy, không tăng partition count của config topic và không dùng topic này cho dữ liệu nghiệp vụ.
+The config topic must have **exactly one partition**. Configuration update order matters: workers must observe the same sequence of configuration changes in a consistent order. Therefore, do not increase the partition count of the config topic and do not use this topic for business data.
 
-Topic này cần bật log compaction. Khi cấu hình connector được cập nhật, giá trị mới thay thế trạng thái cũ theo key; compaction giữ lại giá trị mới nhất cho mỗi key và dọn các phiên bản cũ theo chu kỳ.
+This topic must have log compaction enabled. When a connector configuration is updated, the new value replaces the old state by key; compaction retains the latest value per key and periodically cleans up older versions.
 
-### 1.2 Offset topic: vị trí đọc của source connector
+### 1.2 Offset topic: reading position of source connectors
 
-Offset topic được khai báo bằng `offset.storage.topic`. Nó lưu offset do **source connector** ghi nhận khi đọc dữ liệu từ hệ thống bên ngoài rồi publish record vào Kafka.
+The offset topic is declared by `offset.storage.topic`. It stores offsets recorded by **source connectors** as they read data from external systems and publish records to Kafka.
 
-Ví dụ source connector đọc bảng `orders` từ database. Sau khi phát các thay đổi tương ứng vào Kafka, connector lưu vị trí đã đọc như log sequence, binlog position, timestamp hoặc khóa phân vùng nguồn tùy connector. Khi task được khởi động lại hoặc chuyển sang worker khác, Connect có thể lấy source offset từ topic này để tiếp tục.
+For example, a source connector reads the `orders` table from a database. After emitting corresponding changes into Kafka, the connector records the read position such as log sequence, binlog position, timestamp, or source partition key depending on the connector. When a task restarts or moves to another worker, Connect can retrieve the source offset from this topic to resume.
 
-Offset topic có nhiều partition để phân tán các key offset của nhiều connector/source partition. Topic này cũng cần log compaction để giữ trạng thái offset mới nhất cho mỗi key.
+The offset topic has multiple partitions to distribute offset keys across many connectors/source partitions. This topic also needs log compaction to retain the latest offset state per key.
 
-**Lưu ý về sink connector:** sink connector đọc dữ liệu từ Kafka topic. Tiến độ consumer của sink connector được quản lý như Kafka consumer group và lưu trong `__consumer_offsets` theo `group.id`; `offset.storage.topic` chủ yếu lưu source offset của source connector. Không nhầm hai loại offset này.
+**Note on sink connectors:** sink connectors read data from Kafka topics. Sink connector consumer progress is managed as a Kafka consumer group and stored in `__consumer_offsets` by `group.id`; `offset.storage.topic` primarily stores source offsets of source connectors. Do not confuse these two offset types.
 
-### 1.3 Status topic: trạng thái connector và task
+### 1.3 Status topic: connector and task statuses
 
-Status topic được khai báo bằng `status.storage.topic`. Nó lưu trạng thái vận hành như connector đang chạy, bị pause, task được khởi tạo, task thất bại hoặc worker sở hữu task.
+The status topic is declared by `status.storage.topic`. It stores operational state such as whether a connector is running or paused, tasks are initialized, tasks have failed, or which worker owns a task.
 
-Các worker sử dụng trạng thái này để quan sát và phối hợp quản lý connector/task trong cluster. Status topic thường có nhiều partition để phân phối dữ liệu và cũng cần log compaction để giữ trạng thái mới nhất theo key.
+Workers use this state to observe and coordinate connector/task management in the cluster. The status topic typically has multiple partitions to distribute data and also requires log compaction to retain the latest status per key.
 
-Status topic giúp Connect khôi phục trạng thái điều phối, nhưng không thay thế hệ thống monitoring. Vẫn cần theo dõi REST API, log worker, metric task, lỗi connector và trạng thái partition/replica của topic nội bộ.
+The status topic helps Connect recover coordination state, but it does not replace a monitoring system. You still need to monitor the REST API, worker logs, task metrics, connector errors, and partition/replica health of internal topics.
 
-### 1.4 Bảng so sánh
+### 1.4 Comparison table
 
-| Topic | Worker property | Dữ liệu lưu | Partition | Cleanup policy |
+| Topic | Worker property | Stored data | Partitions | Cleanup policy |
 |---|---|---|---:|---|
-| Config | `config.storage.topic` | Cấu hình connector/task | Chính xác 1 | `compact` |
-| Offset | `offset.storage.topic` | Source offset của connector | Nhiều partition | `compact` |
-| Status | `status.storage.topic` | Trạng thái connector/task/worker | Nhiều partition | `compact` |
+| Config | `config.storage.topic` | Connector/task configurations | Exactly 1 | `compact` |
+| Offset | `offset.storage.topic` | Connector source offsets | Multiple partitions | `compact` |
+| Status | `status.storage.topic` | Connector/task/worker statuses | Multiple partitions | `compact` |
 
-Cả ba topic nên được replication đủ mạnh để chịu lỗi broker. Môi trường production thường dùng replication factor 3 khi cluster có đủ broker, đồng thời cân nhắc `min.insync.replicas` phù hợp với chính sách durability.
+All three topics should have strong enough replication to tolerate broker failures. Production environments commonly use replication factor 3 when the cluster has enough brokers, while also considering an appropriate `min.insync.replicas` matching durability policies.
 
-## 2. Vì sao các topic nội bộ phải dùng log compaction?
+## 2. Why must internal topics use log compaction?
 
-### 2.1 Chúng lưu trạng thái mới nhất, không phải lịch sử event
+### 2.1 They store latest state, not event history
 
-Config, source offset và status là dữ liệu dạng key-value thể hiện trạng thái hiện tại. Ví dụ một connector có thể được cập nhật cấu hình nhiều lần; Connect cần giá trị cấu hình mới nhất để khôi phục, không cần phát lại mọi phiên bản cũ như một event stream nghiệp vụ.
+Configs, source offsets, and statuses are key-value data representing current state. For example, a connector's config may be updated many times; Connect needs the latest configuration value to recover, not a replay of every old version like a business event stream.
 
-Log compaction giữ lại record mới nhất theo key sau khi compaction chạy. Các record cũ có thể còn tồn tại tạm thời cho đến khi cleaner xử lý segment. Vì vậy, compaction không xóa record ngay lập tức và cũng không bảo đảm log chỉ có đúng một record cho mỗi key tại mọi thời điểm.
+Log compaction retains the latest record per key after compaction runs. Older records may remain temporarily until the cleaner processes segments. Thus, compaction does not delete records immediately and does not guarantee the log holds strictly one record per key at every instant.
 
-### 2.2 Tombstone biểu thị việc xóa key
+### 2.2 Tombstones represent key deletion
 
-Trong compacted topic, record có key và value `null` được gọi là tombstone. Tombstone đánh dấu key đã bị xóa và được giữ trong một khoảng thời gian theo `delete.retention.ms`, sau đó có thể bị loại bỏ khi compaction dọn log.
+In a compacted topic, a record with a key and a `null` value is called a tombstone. A tombstone marks a key as deleted and is retained for a period according to `delete.retention.ms`, after which it can be removed during log compaction.
 
-Kafka Connect dùng semantics key-value và tombstone để quản lý việc cập nhật/xóa trạng thái. Không tự gửi record vào topic nội bộ hoặc xóa tombstone thủ công; việc đó có thể làm worker khôi phục trạng thái sai.
+Kafka Connect uses key-value and tombstone semantics to manage state updates and deletions. Do not manually send records to internal topics or delete tombstones; doing so can cause workers to recover incorrect state.
 
-### 2.3 Không dùng `delete` làm cleanup policy duy nhất
+### 2.3 Do not use `delete` as the sole cleanup policy
 
-Nếu config/offset/status topic chỉ dùng `cleanup.policy=delete`, Kafka có thể xóa các segment cũ theo retention mà không giữ lại đầy đủ trạng thái mới nhất của key. Worker mới khởi động có thể không khôi phục được cấu hình hoặc offset cần thiết.
+If config/offset/status topics only use `cleanup.policy=delete`, Kafka can purge old segments based on retention without keeping the full latest state per key. Newly started workers might fail to recover required configurations or offsets.
 
-Đối với các topic nội bộ này, cleanup policy phải có `compact`. Thông thường dùng `cleanup.policy=compact`; không tự thêm `delete` nếu chưa hiểu rõ tác động đến dữ liệu trạng thái và yêu cầu của phiên bản Connect.
+For these internal topics, the cleanup policy must include `compact`. Typically `cleanup.policy=compact` is used; do not arbitrarily add `delete` without understanding its impact on state data and Connect version requirements.
 
-## 3. Partition count và replication factor
+## 3. Partition count and replication factor
 
-### 3.1 Config topic chỉ có một partition
+### 3.1 Config topic has only one partition
 
-Config topic phải có một partition để giữ thứ tự cập nhật cấu hình. Nếu topic đã được tạo với nhiều partition, không chỉ đơn giản sửa `config.storage.topic` trong worker để tiếp tục sử dụng; cần tạo một cluster/topic nội bộ đúng chuẩn và thực hiện migration theo quy trình hỗ trợ.
+The config topic must have one partition to preserve the ordering of configuration updates. If the topic was created with multiple partitions, simply changing `config.storage.topic` in the worker is not enough to keep using it; you must create a properly configured cluster/internal topic set and migrate following supported procedures.
 
-Không tăng partition count của config topic sau khi đã sử dụng. Đây là yêu cầu cấu trúc, không phải tham số tuning thông thường.
+Do not increase the partition count of the config topic after it is in use. This is a structural requirement, not an ordinary tuning parameter.
 
-### 3.2 Offset topic có nhiều partition
+### 3.2 Offset topic has multiple partitions
 
-Offset topic cần nhiều partition để phân phối offset của các source connector. Số partition được cấu hình bằng `offset.storage.partitions` khi worker tự tạo topic hoặc được đặt trước khi khởi động cluster.
+The offset topic needs multiple partitions to distribute source connector offsets. The partition count is configured via `offset.storage.partitions` when workers auto-create the topic, or set beforehand prior to starting the cluster.
 
-Hãy chọn số partition dựa trên số lượng connector/source partition, throughput cập nhật offset và khả năng broker. Quan trọng hơn, **không thay đổi partition count của offset topic sau khi đã có dữ liệu**. Kafka phân phối key vào partition dựa trên hash và số partition; khi số partition thay đổi, key có thể ánh xạ sang partition khác, khiến Connect không tìm thấy offset cũ và có thể khởi động source connector từ vị trí sai hoặc mặc định.
+Choose the partition count based on the number of connectors/source partitions, offset update throughput, and broker capacity. More importantly, **do not change the partition count of the offset topic once it contains data**. Kafka distributes keys to partitions based on hashing and partition count; when the partition count changes, keys can map to different partitions, causing Connect to miss old offsets and potentially start source connectors from the wrong or default position.
 
-Nếu cần tăng capacity, hãy đánh giá quy trình migration sang một bộ internal topic mới theo hướng dẫn của phiên bản Kafka Connect, sao lưu/đối chiếu source offsets và thử nghiệm phục hồi trước khi chuyển production.
+If you need more capacity, evaluate a migration procedure to a new set of internal topics per your Kafka Connect version's documentation, back up/reconcile source offsets, and test recovery before switching production.
 
-### 3.3 Status topic cũng có nhiều partition
+### 3.3 Status topic also has multiple partitions
 
-Status topic có nhiều partition để phân phối trạng thái của connector/task. Số partition được cấu hình bằng `status.storage.partitions`. Chọn số partition phù hợp với quy mô cluster và số lượng task; không dùng nó thay thế config topic một partition.
+The status topic has multiple partitions to distribute connector/task status. Partition count is configured via `status.storage.partitions`. Choose a partition count suited to cluster scale and task count; do not use it as a substitute for the single-partition config topic.
 
-Tránh thay đổi partition count của bất kỳ internal topic nào tùy tiện sau khi Connect đã hoạt động. Với status topic, hãy kiểm tra yêu cầu và hành vi của phiên bản đang chạy trước khi thay đổi; ưu tiên lập kế hoạch từ lúc tạo cluster.
+Avoid arbitrarily changing the partition count of any internal topic after Connect is active. For the status topic, check your running version's requirements and behavior before changing it; prefer planning from cluster creation.
 
 ### 3.4 Replication factor
 
-Mỗi topic nội bộ nên có replication factor đủ để chịu lỗi broker. Một cấu hình phổ biến trong production là RF=3 nếu cluster có ít nhất ba broker. Có thể đặt `min.insync.replicas=2` khi RF=3 để yêu cầu tối thiểu hai replica trong ISR cho các ghi cần `acks=all`.
+Each internal topic should have a replication factor sufficient to tolerate broker failures. A common production setup is RF=3 if the cluster has at least three brokers. You can set `min.insync.replicas=2` when RF=3 to require at least two replicas in ISR for writes requiring `acks=all`.
 
-Replication factor không được lớn hơn số broker có thể nhận replica. Nếu cluster chỉ có hai broker mà cấu hình RF=3, việc tạo topic có thể thất bại hoặc topic không đạt trạng thái mong muốn. Không nên dùng RF=1 cho dữ liệu trạng thái quan trọng trong production nếu cần khả năng chịu lỗi broker.
+The replication factor must not exceed the number of brokers capable of hosting replicas. If a cluster has only two brokers and is configured with RF=3, topic creation can fail or the topic will not reach the desired state. Avoid using RF=1 for critical state data in production if broker fault tolerance is needed.
 
-## 4. Cấu hình worker Distributed
+## 4. Distributed worker configuration
 
-### 4.1 Ba topic nội bộ phải thống nhất giữa các worker
+### 4.1 Three internal topics must be uniform across workers
 
-Các worker thuộc cùng một Connect cluster phải dùng cùng:
+Workers belonging to the same Connect cluster must use the same:
 
 - `group.id`
 - `config.storage.topic`
 - `offset.storage.topic`
 - `status.storage.topic`
 
-Ví dụ cấu hình worker:
+Example worker configuration:
 
 ```properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
 
-# Tất cả worker trong cùng Connect cluster dùng chung group ID
+# All workers in the same Connect cluster share the same group ID
 group.id=connect-prod-a
 
-# Ba topic nội bộ của cluster này
+# Three internal topics for this cluster
 config.storage.topic=connect-prod-a-configs
 offset.storage.topic=connect-prod-a-offsets
 status.storage.topic=connect-prod-a-status
 
-# Replication cho các topic nội bộ
+# Replication for internal topics
 config.storage.replication.factor=3
 offset.storage.replication.factor=3
 status.storage.replication.factor=3
 
-# Partition count cho offset và status topic
+# Partition counts for offset and status topics
 offset.storage.partitions=25
 status.storage.partitions=5
 
@@ -138,13 +138,13 @@ value.converter.schemas.enable=false
 plugin.path=/opt/kafka/plugins
 ```
 
-Các giá trị `25` và `5` là ví dụ cấu hình, không phải yêu cầu cố định cho mọi cluster. Hãy chọn số partition theo quy mô và phiên bản triển khai. Mọi worker trong cùng cluster phải dùng bộ giá trị giống nhau.
+The values `25` and `5` are configuration examples, not fixed requirements for every cluster. Choose partition counts based on scale and deployment version. Every worker in the same cluster must use the exact same set of values.
 
-### 4.2 Không chia sẻ internal topics giữa các Connect cluster
+### 4.2 Do not share internal topics between Connect clusters
 
-Hai Connect cluster độc lập không được dùng chung config/offset/status topic. Nếu dùng chung, trạng thái connector/task và source offset có thể xung đột hoặc worker ở cluster này đọc trạng thái của cluster kia.
+Two independent Connect clusters must never share config/offset/status topics. Sharing them can cause connector/task states and source offsets to collide, or workers in one cluster to read state belonging to the other cluster.
 
-Mỗi cluster nên có group ID và ba topic nội bộ riêng, ví dụ:
+Each cluster should have its own group ID and three dedicated internal topics, for example:
 
 | Cluster | `group.id` | Config topic | Offset topic | Status topic |
 |---|---|---|---|---|
@@ -152,36 +152,36 @@ Mỗi cluster nên có group ID và ba topic nội bộ riêng, ví dụ:
 | Production B | `connect-prod-b` | `connect-prod-b-configs` | `connect-prod-b-offsets` | `connect-prod-b-status` |
 | Staging | `connect-staging` | `connect-staging-configs` | `connect-staging-offsets` | `connect-staging-status` |
 
-Không chỉ đổi `group.id` mà vẫn giữ nguyên ba topic. Bộ internal topic là một phần identity và trạng thái bền vững của Connect cluster.
+Do not just change `group.id` while keeping the same three topics. The set of internal topics is part of the Connect cluster's identity and durable state.
 
-### 4.3 Mọi worker phải tương thích cấu hình
+### 4.3 Every worker must have compatible configurations
 
-Khi thêm worker mới, kiểm tra bootstrap servers, group ID, tên internal topic, converter, plugin path và các thuộc tính bảo mật. Nếu một worker dùng topic khác hoặc cấu hình converter/plugin không tương thích, connector có thể không được khôi phục đúng hoặc task có thể fail khi được chuyển sang worker đó.
+When adding a new worker, verify bootstrap servers, group ID, internal topic names, converters, plugin path, and security properties. If one worker uses different topics or incompatible converter/plugin settings, connectors may fail to recover properly or tasks may fail when moved to that worker.
 
-Đường dẫn `plugin.path` cần chứa cùng bộ plugin/connector version phù hợp trên mọi worker. Internal topics lưu cấu hình connector, nhưng không lưu binary plugin; worker mới vẫn phải cài plugin tương ứng.
+`plugin.path` must contain the same compatible set of plugins/connector versions on every worker. Internal topics store connector configurations, not plugin binaries; new workers must still have the corresponding plugins installed.
 
-## 5. Tạo trước các internal topic
+## 5. Pre-creating internal topics
 
-Trong production, nên tạo trước ba topic để kiểm soát partition count, replication factor và cleanup policy. Cách này giúp phát hiện sai cấu hình trước khi worker khởi động.
+In production, pre-create the three topics to control partition counts, replication factors, and cleanup policies. This helps catch misconfigurations before workers start.
 
-Ví dụ cluster có ít nhất ba broker, RF=3, min ISR=2:
+Example for a cluster with at least three brokers, RF=3, min ISR=2:
 
 ```bash
-# Config topic: bắt buộc đúng một partition
+# Config topic: must have exactly one partition
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --create --topic connect-prod-a-configs \
   --partitions 1 --replication-factor 3 \
   --config cleanup.policy=compact \
   --config min.insync.replicas=2
 
-# Offset topic: nhiều partition, compacted
+# Offset topic: multiple partitions, compacted
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --create --topic connect-prod-a-offsets \
   --partitions 25 --replication-factor 3 \
   --config cleanup.policy=compact \
   --config min.insync.replicas=2
 
-# Status topic: nhiều partition, compacted
+# Status topic: multiple partitions, compacted
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --create --topic connect-prod-a-status \
   --partitions 5 --replication-factor 3 \
@@ -189,11 +189,11 @@ kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --config min.insync.replicas=2
 ```
 
-Tên topic và số partition phải khớp với worker properties. Nếu đã tạo trước topic, replication factor và partition count thực tế của topic mới là cấu hình có hiệu lực; các thuộc tính `*.replication.factor` chủ yếu được dùng khi worker tự tạo internal topic.
+Topic names and partition counts must match worker properties. If topics are pre-created, the actual replication factor and partition count of the topic take effect; `*.replication.factor` properties are primarily used when workers auto-create internal topics.
 
-Nếu cluster không đủ broker, hãy điều chỉnh RF và min ISR theo chính sách durability thực tế. Không sao chép nguyên RF=3 vào môi trường một broker.
+If the cluster does not have enough brokers, adjust RF and min ISR according to actual durability policies. Do not copy RF=3 verbatim into a single-broker environment.
 
-### 5.1 Kiểm tra topic sau khi tạo
+### 5.1 Verifying topics after creation
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
@@ -206,80 +206,80 @@ kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --describe --topic connect-prod-a-status
 ```
 
-Kiểm tra:
+Verify:
 
-- Config topic có đúng một partition.
-- Offset/status topic có đúng số partition đã định cấu hình.
-- Replication factor đúng với mục tiêu.
-- Mỗi partition có leader và đủ replica trong ISR.
-- Không có offline partition hoặc under-replicated partition kéo dài.
+- Config topic has exactly one partition.
+- Offset/status topics have the exact configured partition counts.
+- Replication factor matches the target.
+- Every partition has a leader and enough replicas in ISR.
+- There are no offline partitions or prolonged under-replicated partitions.
 
-Kiểm tra cleanup policy bằng config describe:
+Check cleanup policy using config describe:
 
 ```bash
 kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --entity-type topics --entity-name connect-prod-a-configs --describe
 ```
 
-Lặp lại cho offset và status topic. Cả ba phải có `cleanup.policy=compact`.
+Repeat for offset and status topics. All three must have `cleanup.policy=compact`.
 
-## 6. Cách Connect sử dụng internal topics khi vận hành
+## 6. How Connect uses internal topics in operations
 
-### 6.1 Khi tạo hoặc cập nhật connector
+### 6.1 When creating or updating a connector
 
-Khi operator tạo connector qua REST API, Connect worker xác thực cấu hình, lưu cấu hình vào config topic và phối hợp với các worker khác để tạo/reconfigure task. Các worker theo dõi thay đổi cấu hình để hội tụ về trạng thái cluster.
+When an operator creates a connector via the REST API, the Connect worker validates the config, writes it to the config topic, and coordinates with other workers to create/reconfigure tasks. Workers watch config changes to converge on the cluster state.
 
-Nếu config topic không khả dụng hoặc không thể ghi, thao tác tạo/cập nhật connector có thể thất bại. Nếu config topic bị mất hoặc cleanup policy sai, cluster có thể không khôi phục đúng cấu hình sau restart.
+If the config topic is unavailable or unwritable, creating/updating connectors can fail. If the config topic is lost or has the wrong cleanup policy, the cluster may fail to recover the right configs after a restart.
 
-### 6.2 Khi source connector đọc hệ thống ngoài
+### 6.2 When a source connector reads an external system
 
-Source connector đọc dữ liệu từ hệ thống nguồn và tạo Kafka record. Connector lưu source offset để lần chạy sau tiếp tục từ vị trí đã xử lý. Offset được ghi vào offset topic theo key đại diện cho connector và source partition.
+A source connector reads data from a source system and creates Kafka records. The connector stores source offsets so subsequent runs continue from the processed position. Offsets are written to the offset topic under a key representing the connector and source partition.
 
-Nếu offset topic bị mất, bị xóa dữ liệu hoặc thay đổi partition count làm key ánh xạ sang partition khác, source connector có thể không tìm được checkpoint cũ. Hành vi tiếp theo tùy connector: có thể đọc lại nhiều dữ liệu, bắt đầu từ vị trí mặc định hoặc cần cấu hình lại offset. Vì vậy, bảo vệ offset topic là yêu cầu quan trọng để tránh duplicate hoặc bỏ sót dữ liệu nguồn.
+If the offset topic is lost, loses data, or changes partition count so keys map to different partitions, the source connector may fail to find its old checkpoint. Subsequent behavior depends on the connector: it might re-read large amounts of data, start from a default position, or require manual offset reconfiguration. Protecting the offset topic is therefore essential to avoid duplicating or missing source data.
 
-### 6.3 Khi sink connector ghi ra hệ thống đích
+### 6.3 When a sink connector writes to a destination system
 
-Sink connector đọc Kafka topic và ghi sang database, object store hoặc API. Kafka consumer group lưu tiến độ đọc sink trong `__consumer_offsets`, không phải `offset.storage.topic` của Connect source.
+A sink connector reads Kafka topics and writes to a database, object store, or API. The Kafka consumer group stores sink reading progress in `__consumer_offsets`, not Connect's source `offset.storage.topic`.
 
-Nếu sink task chuyển worker hoặc restart, nó tiếp tục theo consumer group offset. Side effect ở hệ thống đích vẫn cần idempotency hoặc cơ chế upsert/deduplication vì có thể có record được đọc lại tùy thời điểm commit và lỗi.
+If a sink task moves workers or restarts, it continues from the consumer group offset. Side effects in the destination system still require idempotency or upsert/deduplication mechanisms because records may be re-read depending on commit timing and errors.
 
-### 6.4 Khi worker restart hoặc rời cluster
+### 6.4 When a worker restarts or leaves the cluster
 
-Các worker trong cùng group chia sẻ trạng thái qua internal topics. Khi một worker dừng, task có thể được phân công lại cho worker khác. Worker mới đọc config và status để biết connector/task cần khôi phục, rồi source connector đọc source offset đã lưu để tiếp tục.
+Workers in the same group share state via internal topics. When a worker stops, tasks can be reassigned to another worker. The new worker reads config and status to know which connectors/tasks to restore, and source connectors read saved source offsets to resume.
 
-Khả năng phục hồi chỉ tốt khi ba topic nội bộ có replication, ISR và retention/compaction đúng. Nếu broker chứa replica duy nhất của một partition nội bộ bị mất, Connect có thể không truy cập được trạng thái tương ứng.
+Recovery is only as reliable as the replication, ISR, and retention/compaction of the three internal topics. If the broker holding the sole replica of an internal partition is lost, Connect may be unable to access the corresponding state.
 
-## 7. Bảo mật và ACL cho internal topics
+## 7. Security and ACLs for internal topics
 
-Connect worker cần quyền đọc/ghi các topic nội bộ và quyền tham gia consumer group. Nếu worker tự tạo topic, nó còn cần quyền tạo topic theo policy cluster. Trong môi trường production, có thể pre-create topic bằng quy trình platform rồi chỉ cấp quyền sử dụng cần thiết cho Connect worker.
+Connect workers need permission to read/write internal topics and join consumer groups. If workers auto-create topics, they also need topic creation permissions per cluster policy. In production environments, you can pre-create topics via a platform workflow and grant only the necessary usage permissions to Connect workers.
 
-Các quyền thường cần xem xét:
+Permissions typically needing review:
 
-- `READ`, `WRITE` và `DESCRIBE` trên config, offset và status topic theo hoạt động của worker.
-- `READ`/`WRITE` trên topic nghiệp vụ tùy source/sink connector.
-- Quyền group phù hợp với `group.id` của Connect worker và sink connector.
-- `CREATE` nếu worker được phép tự tạo internal topic hoặc connector topic.
+- `READ`, `WRITE`, and `DESCRIBE` on config, offset, and status topics as needed by worker operations.
+- `READ`/`WRITE` on business topics depending on source/sink connectors.
+- Group permissions matching the Connect worker `group.id` and sink connector consumer groups.
+- `CREATE` if workers are allowed to auto-create internal topics or connector topics.
 
-Quyền cụ thể phụ thuộc authorizer, connector và cách triển khai. Dùng ACL tối thiểu, tách principal cho Connect worker với ứng dụng nghiệp vụ, bật TLS/SASL và không cấp superuser cho worker nếu không cần.
+Exact permissions depend on the authorizer, connector, and deployment model. Apply least-privilege ACLs, separate principals for Connect workers from business applications, enable TLS/SASL, and avoid granting superuser to workers unless necessary.
 
-## 8. Monitoring các topic nội bộ
+## 8. Monitoring internal topics
 
 ### 8.1 Kafka-level health
 
-Theo dõi cho cả ba topic:
+Monitor for all three topics:
 
-- Partition có leader hay không.
-- ISR count và under-replicated partition.
-- Offline partition.
-- Bytes in/out và log size.
-- Request latency, disk usage và broker availability.
-- Lỗi authorization hoặc lỗi produce/fetch từ worker.
+- Whether partitions have leaders.
+- ISR count and under-replicated partitions.
+- Offline partitions.
+- Bytes in/out and log size.
+- Request latency, disk usage, and broker availability.
+- Authorization errors or worker produce/fetch errors.
 
-Offset topic có thể có throughput ghi đều do source connector cập nhật checkpoint. Config topic thường có tốc độ ghi thấp hơn nhưng rất quan trọng khi cập nhật connector. Status topic có thể thay đổi khi task restart, rebalance hoặc chuyển trạng thái.
+The offset topic can see steady write throughput as source connectors update checkpoints. The config topic usually has lower write rates but is critical during connector updates. The status topic fluctuates when tasks restart, rebalance, or change state.
 
 ### 8.2 Connect-level health
 
-Theo dõi REST API của Connect để kiểm tra trạng thái connector/task:
+Monitor Connect's REST API to check connector/task statuses:
 
 ```bash
 curl http://connect-1:8083/connectors
@@ -287,60 +287,60 @@ curl http://connect-1:8083/connectors
 curl http://connect-1:8083/connectors/orders-source/status
 ```
 
-REST API cho biết connector/task đang `RUNNING`, `PAUSED`, `FAILED` hoặc trạng thái tương ứng theo phiên bản. Kết hợp với worker log và metric để phân biệt lỗi connector, lỗi task, lỗi internal topic và lỗi downstream.
+The REST API reports whether connectors/tasks are `RUNNING`, `PAUSED`, `FAILED`, or version-specific states. Combine this with worker logs and metrics to distinguish connector errors, task errors, internal topic errors, and downstream errors.
 
-### 8.3 Không xóa internal topic để “reset” connector
+### 8.3 Do not delete internal topics to "reset" a connector
 
-Xóa config topic, offset topic hoặc status topic không phải cách thông thường để restart connector. Việc này có thể làm mất cấu hình, checkpoint và trạng thái cluster. Muốn reset source offset, dùng cơ chế offset management được connector hỗ trợ hoặc quy trình quản trị cụ thể; muốn xóa connector, dùng REST API hoặc công cụ quản trị Connect.
+Deleting the config topic, offset topic, or status topic is not a normal way to restart a connector. Doing so can wipe cluster configurations, checkpoints, and state. To reset source offsets, use an offset management mechanism supported by the connector or a specific administrative procedure; to remove a connector, use the REST API or Connect administration tools.
 
-## 9. Các lỗi cấu hình thường gặp
+## 9. Common configuration mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Config topic có nhiều hơn một partition | Vi phạm yêu cầu ordering cấu hình của Connect | Tạo config topic mới với đúng một partition và migrate theo quy trình |
-| Internal topic không bật compaction | Trạng thái mới nhất có thể bị xóa theo retention | Đặt `cleanup.policy=compact` |
-| Offset topic quá ít partition | Tăng tải lên một số partition, giảm khả năng mở rộng | Chọn partition count phù hợp ngay từ đầu |
-| Tăng partition count offset topic sau khi đã dùng | Key có thể ánh xạ sang partition khác, Connect không tìm thấy offset cũ | Không resize trực tiếp; lập kế hoạch migration |
-| RF lớn hơn số broker | Topic không tạo được hoặc không đạt replica assignment mong muốn | Chọn RF phù hợp số broker và durability |
-| Worker cùng cluster dùng topic/group khác nhau | Worker không chia sẻ trạng thái đúng cách | Đồng bộ group ID và ba topic trên mọi worker |
-| Hai Connect cluster dùng chung internal topic | Trạng thái và offset có thể xung đột | Dùng bộ topic riêng cho từng cluster |
-| Xóa internal topic để reset | Mất cấu hình, offset hoặc trạng thái | Dùng REST/API offset management phù hợp |
-| Sink offset bị nhầm với source offset | Reset sai topic, khó phục hồi consumer | Sink dùng `__consumer_offsets`; source dùng offset storage topic |
-| Worker mới thiếu plugin | Task fail khi được chuyển sang worker mới | Đồng bộ plugin/version trên mọi worker |
+| Config topic has more than one partition | Violates Connect's config ordering requirement | Create a new config topic with exactly one partition and migrate via procedure |
+| Internal topic lacks compaction | Latest state may be deleted by retention | Set `cleanup.policy=compact` |
+| Offset topic has too few partitions | Increases load on a few partitions, limits scaling | Pick an appropriate partition count from the start |
+| Increasing offset topic partition count after use | Keys may map to different partitions; Connect cannot find old offsets | Do not resize directly; plan a migration |
+| RF larger than broker count | Topic fails to create or fails to reach desired replica assignment | Choose RF matching broker count and durability |
+| Workers in same cluster use different topics/groups | Workers fail to share state properly | Synchronize group ID and all three topics across every worker |
+| Two Connect clusters share internal topics | States and offsets can collide | Use dedicated topic sets per cluster |
+| Deleting internal topics to reset | Loss of configs, offsets, or state | Use REST/API offset management appropriately |
+| Confusing sink offsets with source offsets | Resetting the wrong topic, hard consumer recovery | Sinks use `__consumer_offsets`; sources use the offset storage topic |
+| New worker missing plugins | Tasks fail when moved to the new worker | Synchronize plugins/versions across every worker |
 
-## 10. Quy trình triển khai cluster Connect mới
+## 10. Deploying a new Connect cluster
 
-1. Xác định một cluster Connect độc lập và cấp `group.id` riêng.
-2. Đặt tên riêng cho config, offset và status topic của cluster.
-3. Chọn partition count: config đúng 1; offset/status theo quy mô và workload.
-4. Chọn replication factor theo số broker và durability target.
-5. Tạo trước ba topic với `cleanup.policy=compact` và min ISR phù hợp.
-6. Describe topic để xác minh partition, replica, ISR và cleanup policy.
-7. Cấu hình mọi worker dùng cùng group ID và ba topic.
-8. Đồng bộ plugin, converter, TLS/SASL và ACL trên tất cả worker.
-9. Khởi động worker, kiểm tra REST API và log để xác nhận cluster hình thành.
-10. Tạo connector thử nghiệm, restart một worker và xác minh connector/task phục hồi.
-11. Kiểm tra source offset tiếp tục đúng vị trí; kiểm tra sink consumer group offset riêng.
-12. Thiết lập alert cho internal topic health và connector/task failure.
+1. Define an independent Connect cluster and assign a dedicated `group.id`.
+2. Choose distinct names for the cluster's config, offset, and status topics.
+3. Choose partition counts: config strictly 1; offset/status based on scale and workload.
+4. Choose replication factor based on broker count and durability target.
+5. Pre-create the three topics with `cleanup.policy=compact` and appropriate min ISR.
+6. Describe topics to verify partitions, replicas, ISR, and cleanup policy.
+7. Configure all workers to use the same group ID and three topics.
+8. Synchronize plugins, converters, TLS/SASL, and ACLs across all workers.
+9. Start workers, check the REST API and logs to confirm cluster formation.
+10. Create a test connector, restart one worker, and verify connector/task recovery.
+11. Verify source offsets resume at the right position; check sink consumer group offsets separately.
+12. Set up alerts for internal topic health and connector/task failures.
 
-## 11. Checklist production
+## 11. Production checklist
 
-- Mỗi Connect cluster có `group.id` và ba internal topic riêng.
-- Config topic có đúng một partition.
-- Offset/status topic có partition count phù hợp và được chốt trước khi chạy production.
-- Cả ba topic dùng `cleanup.policy=compact`.
-- Replication factor và `min.insync.replicas` đáp ứng mục tiêu chịu lỗi.
-- Mọi partition có leader và ISR khỏe mạnh.
-- Worker properties nhất quán trên mọi worker.
-- Không thay đổi partition count của config/offset topic sau khi đã có dữ liệu.
-- Plugin và converter tương thích trên tất cả worker.
-- ACL tối thiểu cho internal topic, group và topic nghiệp vụ.
-- Source offset được bảo vệ; sink group offset được giám sát trong `__consumer_offsets`.
-- Có backup/quy trình phục hồi cấu hình connector và source offset phù hợp.
-- Đã thử nghiệm worker restart, broker failover và task reassignment.
+- Each Connect cluster has its own `group.id` and three dedicated internal topics.
+- Config topic has exactly one partition.
+- Offset/status topics have appropriate partition counts finalized before production.
+- All three topics use `cleanup.policy=compact`.
+- Replication factor and `min.insync.replicas` meet fault-tolerance targets.
+- Every partition has a leader and healthy ISR.
+- Worker properties are consistent across all workers.
+- Never alter partition counts of config/offset topics once populated with data.
+- Plugins and converters are compatible across all workers.
+- Least-privilege ACLs for internal topics, groups, and business topics.
+- Source offsets are protected; sink group offsets are monitored in `__consumer_offsets`.
+- Backups/recovery procedures exist for connector configs and source offsets.
+- Worker restarts, broker failovers, and task reassignments have been tested.
 
-## Kết luận
+## Conclusion
 
-Kafka Connect Distributed dùng ba topic nội bộ để chia sẻ trạng thái giữa các worker: config topic lưu cấu hình connector/task, offset topic lưu source offset và status topic lưu trạng thái connector/task/worker. Cả ba cần log compaction và replication phù hợp. Config topic phải có đúng một partition; offset topic có nhiều partition nhưng không nên thay đổi partition count sau khi đã sử dụng vì key offset có thể ánh xạ sang partition khác.
+Kafka Connect Distributed uses three internal topics to share state among workers: the config topic stores connector/task configurations, the offset topic stores source offsets, and the status topic stores connector/task/worker statuses. All three require log compaction and appropriate replication. The config topic must have exactly one partition; the offset topic has multiple partitions, but its partition count should not be changed once used because offset keys may map to different partitions.
 
-Khi triển khai KAFKA Connect, hãy tạo bộ internal topic riêng cho từng cluster, chốt partition/replication từ đầu, đồng bộ worker properties, kiểm tra ACL và giám sát ISR. Cần phân biệt source offset trong Connect offset topic với sink consumer offset trong `__consumer_offsets`. Bảo vệ đúng ba topic nội bộ là điều kiện để cluster khôi phục cấu hình, tiếp tục source connector và điều phối task ổn định sau restart hoặc broker failure.
+When deploying Kafka Connect, create a dedicated set of internal topics for each cluster, finalize partitions/replication upfront, synchronize worker properties, check ACLs, and monitor ISR. Always distinguish source offsets in the Connect offset topic from sink consumer offsets in `__consumer_offsets`. Properly protecting these three internal topics is essential for the cluster to recover configurations, resume source connectors, and coordinate tasks reliably after restarts or broker failures.

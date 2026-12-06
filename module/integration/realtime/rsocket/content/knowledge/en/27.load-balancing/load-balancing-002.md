@@ -1,31 +1,31 @@
-# Cân bằng kết nối ở tầng mạng và cân bằng yêu cầu ở phía gọi
+# Network-Layer Connection Balancing and Client-Side Request Balancing
 
-RSocket có thể giữ một kết nối TCP hoặc WebSocket trong thời gian dài và multiplex nhiều interaction trên cùng kết nối. Đặc điểm này ảnh hưởng trực tiếp đến cách cân bằng tải. Load balancer ở tầng mạng thường chọn backend khi một kết nối mới được thiết lập; sau đó toàn bộ các request-response, request-stream hoặc request-channel trên kết nối đó tiếp tục đi tới cùng backend. Trong khi đó, cân bằng yêu cầu ở phía gọi cho phép client chọn một instance cho từng interaction mới, miễn là client có các kết nối tới nhiều instance.
+RSocket can hold a TCP or WebSocket connection open for a long time and multiplex many interactions over the same connection. This characteristic directly affects how load balancing works. A network-layer load balancer typically selects a backend when a new connection is established; afterward, all request-response, request-stream, or request-channel interactions on that connection continue going to the same backend. By contrast, client-side request balancing allows the client to pick an instance for each new interaction, provided the client maintains connections to multiple instances.
 
-Hai cách tiếp cận giải quyết hai cấp khác nhau. Cân bằng kết nối phân phối socket và bảo vệ hạ tầng mạng; cân bằng yêu cầu phân phối công việc nghiệp vụ giữa các instance. Một hệ thống RSocket có thể dùng cả hai, nhưng cần hiểu nơi quyết định backend, thời điểm quyết định và phạm vi của một interaction.
+The two approaches solve problems at two different levels. Connection balancing distributes sockets and protects network infrastructure; request balancing distributes business work across instances. An RSocket system can use both, provided you understand where the backend is chosen, when the decision happens, and the scope of an interaction.
 
-Bài học này phân tích load balancing ở tầng L4/L7, cách RSocket multiplex các interaction, lựa chọn instance ở phía gọi, connection pool, service discovery, health check, affinity, retry và graceful draining.
+This lesson analyzes L4/L7 load balancing, how RSocket multiplexes interactions, client-side instance selection, connection pools, service discovery, health checks, affinity, retries, and graceful draining.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cân bằng kết nối với cân bằng từng request/interaction.
-- Giải thích vì sao một RSocket connection dài hạn có thể làm tải lệch dù số connection được chia đều.
-- Hiểu giới hạn của L4 load balancer và HTTP/WebSocket L7 proxy.
-- Thiết kế client-side load balancing dựa trên service discovery và connection pool.
-- Chọn round-robin, weighted, least-loaded hoặc consistent-hash theo workload.
-- Xử lý health, timeout, reconnect, retry và session affinity.
-- Chọn đúng ranh giới cân bằng cho request-response, request-stream và request-channel.
-- Thiết kế graceful shutdown/draining khi scale hoặc triển khai phiên bản mới.
-- Kiểm thử phân phối tải và quan sát hiệu quả theo instance.
+- Distinguish connection balancing from per-request/interaction balancing.
+- Explain why a long-lived RSocket connection can skew load even when connection counts are balanced evenly.
+- Understand the limitations of L4 load balancers and HTTP/WebSocket L7 proxies.
+- Design client-side load balancing based on service discovery and connection pools.
+- Choose round-robin, weighted, least-loaded, or consistent-hash policies based on workload.
+- Handle health, timeouts, reconnects, retries, and session affinity.
+- Select the proper balancing boundary for request-response, request-stream, and request-channel.
+- Design graceful shutdown/draining when scaling or deploying new versions.
+- Test load distribution and observe effectiveness per instance.
 
-## 1. Hai cấp độ cân bằng tải
+## 1. Two Levels of Load Balancing
 
-Giả sử Inventory Service có ba instance chạy độc lập. Order Service cần gọi route inventory.check qua RSocket.
+Suppose Inventory Service runs three independent instances. Order Service needs to call the `inventory.check` route over RSocket.
 
-Có hai nơi có thể chọn instance:
+There are two places where an instance can be chosen:
 
-1. Network load balancer nhận kết nối mới và chọn một backend.
-2. Client-side load balancer chọn instance trước khi gửi một interaction.
+1. A network load balancer accepts a new connection and chooses a backend.
+2. A client-side load balancer chooses an instance before sending an interaction.
 
 ~~~mermaid
 flowchart TD
@@ -39,20 +39,20 @@ flowchart TD
     P --> I3
 ~~~
 
-| Tiêu chí | Network-side balancing | Client-side request balancing |
+| Criterion | Network-side balancing | Client-side request balancing |
 |---|---|---|
-| Nơi chọn backend | Load balancer/proxy | Client gọi dịch vụ |
-| Đơn vị phân phối | Thường là TCP/WebSocket connection | Interaction mới hoặc request mới |
-| Client có biết instance? | Không cần | Có danh sách instance hoặc resolver |
-| Yêu cầu hạ tầng | LB, proxy, health check | Discovery, connection pool, selection policy |
-| Thích hợp | Che giấu topology, kiểm soát ingress | Phân phối công việc chi tiết, giảm hop |
-| Hạn chế chính | Một connection dài có thể giữ tải lâu ở một backend | Client phải quản lý discovery, connection và health |
+| Where backend is chosen | Load balancer/proxy | Calling client |
+| Distribution unit | Usually TCP/WebSocket connection | New interaction or new request |
+| Does client know instances? | Not required | Has instance list or resolver |
+| Infrastructure requirements | LB, proxy, health checks | Discovery, connection pool, selection policy |
+| Best suited for | Hiding topology, ingress control | Fine-grained work distribution, fewer hops |
+| Main limitation | One long connection can pin load to one backend for a long time | Client must manage discovery, connections, and health |
 
-Network balancing và client balancing không loại trừ nhau. Ví dụ browser kết nối qua WebSocket gateway được cân bằng ở tầng mạng; backend Java service lại dùng client-side balancing để chọn một trong nhiều RSocket server nội bộ.
+Network balancing and client balancing are not mutually exclusive. For example, browsers connect through a WebSocket gateway balanced at the network layer; backend Java services use client-side balancing to select among multiple internal RSocket servers.
 
-## 2. RSocket connection là đơn vị multiplex
+## 2. An RSocket Connection Is the Multiplexing Unit
 
-Một RSocket connection có thể mang nhiều interaction đồng thời. Sau khi SETUP thành công, requester và responder trao đổi frame trên cùng transport connection. Các interaction được phân biệt bằng stream ID và có thể chạy song song.
+A single RSocket connection can carry multiple concurrent interactions. After `SETUP` succeeds, requester and responder exchange frames over the same transport connection. Interactions are distinguished by stream ID and can run in parallel.
 
 ~~~mermaid
 flowchart LR
@@ -69,28 +69,28 @@ flowchart LR
     S --- R4
 ~~~
 
-Nếu client mở một connection tới instance A và gửi 10.000 request qua connection đó, tất cả interaction vẫn được xử lý bởi instance A. Một L4 load balancer không nhìn thấy mỗi request-response như một TCP connection mới để chia lại cho instance B hoặc C.
+If a client opens one connection to instance A and sends 10,000 requests over that connection, all interactions are still handled by instance A. An L4 load balancer does not see each request-response as a new TCP connection to redistribute to instance B or C.
 
-Điều này khác với mô hình HTTP stateless trong đó client có thể tạo nhiều request độc lập và một proxy có thể chọn backend cho từng HTTP request. Với WebSocket, sau HTTP upgrade, kết nối trở thành một đường truyền hai chiều tồn tại lâu dài. RSocket frame tiếp tục đi trên đường truyền đó.
+This differs from the stateless HTTP model where a client can create many independent requests and a proxy can pick a backend per HTTP request. With WebSocket, after the HTTP upgrade, the connection becomes a long-lived bidirectional channel. RSocket frames continue flowing over that channel.
 
-Vì vậy, cần phân biệt:
+Therefore, you must distinguish:
 
-- **Connection distribution**: phân phối số socket hoặc phiên transport.
-- **Interaction distribution**: chọn instance cho từng request hoặc stream mới.
-- **Workload distribution**: phân phối theo chi phí xử lý, số request đang chạy, độ trễ hoặc tài nguyên thực tế.
+- **Connection distribution**: distributing socket counts or transport sessions.
+- **Interaction distribution**: selecting an instance for each new request or stream.
+- **Workload distribution**: distributing by processing cost, in-flight request count, latency, or actual resources.
 
-Một hệ thống có số connection bằng nhau chưa chắc có lượng công việc bằng nhau. Một connection có thể chỉ mang vài heartbeat; connection khác có thể mang hàng nghìn stream và request.
+A system with equal connection counts does not necessarily have equal work. One connection may carry only a few heartbeats; another may carry thousands of streams and requests.
 
-## 3. Cân bằng tải ở tầng L4
+## 3. Load Balancing at L4
 
-L4 load balancer hoạt động ở tầng transport, thường dựa trên thông tin IP và TCP/UDP như địa chỉ nguồn, địa chỉ đích và port. Với RSocket TCP, load balancer chọn backend khi client mở TCP connection.
+An L4 load balancer operates at the transport layer, typically using IP and TCP/UDP information such as source address, destination address, and port. With RSocket over TCP, the load balancer selects a backend when the client opens the TCP connection.
 
-Một số thuật toán phổ biến:
+Common algorithms include:
 
-- Round robin: lần lượt phân phối connection mới cho các backend.
-- Least connections: ưu tiên backend đang có ít connection hơn.
-- Source hashing: giữ một source IP hoặc tuple ở cùng backend.
-- Weighted distribution: backend có trọng số cao nhận nhiều connection mới hơn.
+- Round robin: distributes new connections sequentially across backends.
+- Least connections: prefers the backend currently holding fewer connections.
+- Source hashing: keeps a source IP or tuple on the same backend.
+- Weighted distribution: backends with higher weights receive more new connections.
 
 ~~~mermaid
 flowchart TD
@@ -104,29 +104,29 @@ flowchart TD
     F --> I[Many RSocket interactions]
 ~~~
 
-Sau khi TCP connection được gán cho một backend, các frame RSocket trên connection đó tiếp tục tới backend đó. L4 load balancer không thể chuyển một nửa interaction trên connection sang instance khác mà vẫn giữ nguyên RSocket session.
+Once a TCP connection is assigned to a backend, RSocket frames on that connection continue going to that backend. An L4 load balancer cannot move half the interactions on a connection to another instance while preserving the RSocket session.
 
-### Khi nào L4 phù hợp?
+### When Is L4 Appropriate?
 
-L4 phù hợp khi:
+L4 is appropriate when:
 
-- Muốn có một địa chỉ kết nối ổn định cho nhiều RSocket client.
-- Muốn che giấu danh sách instance phía sau.
-- Muốn kiểm soát kết nối TCP, giới hạn connection và health backend.
-- Client không cần biết topology nội bộ.
-- Có đủ số lượng connection và workload phân bố tương đối đồng đều.
+- You want a stable connection address for many RSocket clients.
+- You want to hide the backend instance list.
+- You want to control TCP connections, connection caps, and backend health.
+- Clients do not need to know internal topology.
+- There are enough connections and workloads are fairly uniform.
 
-### Điểm yếu với kết nối dài hạn
+### Weakness with Long-Lived Connections
 
-Nếu chỉ có một vài client mở connection lâu dài, round robin theo connection có thể tạo phân phối lệch. Ví dụ 9 connection được chia đều cho 3 backend, nhưng một connection tạo ra 90% request. Số connection nhìn cân bằng nhưng CPU và request rate lại lệch mạnh.
+If only a few clients open long-lived connections, connection-based round robin can create skewed distribution. For instance, 9 connections split evenly across 3 backends where one connection generates 90% of requests results in balanced socket counts but heavily skewed CPU and request rates.
 
-Least connections cũng không giải quyết hoàn toàn vấn đề này vì một connection nhàn rỗi và một connection đang mang nhiều stream đều được tính là một connection. Một số LB hỗ trợ metric hoặc thuật toán nâng cao, nhưng L4 vẫn không có ngữ nghĩa nghiệp vụ của từng RSocket interaction.
+Least connections does not fully solve this either because an idle connection and a connection carrying many streams both count as one connection. Some load balancers support advanced metrics or algorithms, but L4 still lacks business semantics for individual RSocket interactions.
 
-## 4. Cân bằng tải ở tầng L7 với WebSocket
+## 4. Load Balancing at L7 with WebSocket
 
-Browser thường kết nối RSocket qua WebSocket hoặc WSS. L7 proxy có thể nhìn thấy HTTP request bắt tay WebSocket trước khi upgrade, ví dụ host, path và một số header được phép. Nó có thể chọn backend dựa trên các thông tin đó.
+Browsers typically connect to RSocket over WebSocket or WSS. An L7 proxy sees the HTTP WebSocket handshake request before the upgrade—such as host, path, and permitted headers—and can choose a backend based on that information.
 
-Sau khi upgrade thành công, proxy chuyển tiếp dữ liệu WebSocket hai chiều. RSocket route như inventory.check nằm trong RSocket metadata của frame nhị phân, không nằm trong HTTP path của từng interaction.
+After the upgrade succeeds, the proxy forwards WebSocket data bidirectionally. An RSocket route like `inventory.check` lives inside the RSocket metadata of binary frames, not in the HTTP path of each interaction.
 
 ~~~mermaid
 sequenceDiagram
@@ -143,36 +143,36 @@ sequenceDiagram
     P->>S: Forward frame on same WebSocket
 ~~~
 
-Một HTTP L7 proxy thông thường không tự chọn backend mới cho từng RSocket route bên trong WebSocket. Nó thường giữ kết nối đã upgrade tới backend đã chọn. Chỉ một proxy hiểu RSocket protocol mới có thể đưa ra quyết định dựa trên metadata/route của từng interaction; đây là năng lực riêng, không nên giả định ở mọi ingress controller hoặc reverse proxy.
+A standard HTTP L7 proxy does not re-select a backend for each RSocket route inside a WebSocket. It typically keeps the upgraded connection pinned to the selected backend. Only an RSocket-protocol-aware proxy can make decisions based on per-interaction metadata/routes; this is a specialized capability and should not be assumed of every ingress controller or reverse proxy.
 
-### L7 có thể cân bằng theo điều gì?
+### What Can L7 Balance On?
 
-Trước WebSocket upgrade, proxy có thể chọn backend theo:
+Before the WebSocket upgrade, a proxy can choose a backend based on:
 
-- Host hoặc domain.
-- Path endpoint như /rsocket.
-- Cookie hoặc thông tin handshake được phép.
-- TLS SNI khi proxy kết thúc TLS.
-- Trọng số backend và health status.
+- Host or domain.
+- Endpoint path such as `/rsocket`.
+- Permitted cookies or handshake headers.
+- TLS SNI when the proxy terminates TLS.
+- Backend weight and health status.
 
-Không nên đặt token hoặc dữ liệu nhạy cảm trong URL query để làm khóa routing. URL có thể xuất hiện trong access log, browser history hoặc hệ thống quan sát.
+Do not put tokens or sensitive data in URL query parameters as routing keys. URLs may appear in access logs, browser history, or observability tools.
 
-### Sticky session
+### Sticky Sessions
 
-Nếu trạng thái session RSocket chỉ nằm trong memory của một backend, client có thể cần quay lại đúng backend khi reconnect hoặc resume. Sticky session có thể dùng cookie, source affinity hoặc routing key.
+If RSocket session state resides only in one backend's memory, a client may need to return to the same backend when reconnecting or resuming. Sticky sessions can use cookies, source affinity, or routing keys.
 
-Sticky session có giới hạn:
+Sticky sessions have limitations:
 
-- Backend đã chọn có thể quá tải trong khi backend khác còn rảnh.
-- Backend restart hoặc bị loại bỏ thì affinity không còn hữu ích.
-- Source IP hashing có thể gom nhiều client sau cùng NAT vào một backend.
-- Sticky session không thay thế việc lưu trạng thái bền vững hoặc chia sẻ state khi cần HA.
+- The chosen backend may become overloaded while others sit idle.
+- If the backend restarts or is removed, affinity is no longer useful.
+- Source IP hashing can funnel many clients behind the same NAT onto a single backend.
+- Sticky sessions do not replace durable storage or shared state when HA is needed.
 
-Chỉ bật affinity khi session/resume hoặc stateful workflow thực sự cần nó. Với service stateless, phân phối linh hoạt thường dễ scale hơn.
+Enable affinity only when session/resume or stateful workflows genuinely require it. With stateless services, flexible distribution usually scales better.
 
-## 5. Vì sao RSocket thường cần client-side request balancing?
+## 5. Why RSocket Often Needs Client-Side Request Balancing
 
-Một client có thể duy trì một pool gồm các RSocket connection tới nhiều instance. Khi có interaction mới, client chọn một instance theo chính sách rồi gửi request qua connection tương ứng.
+A client can maintain a pool of RSocket connections to multiple instances. For each new interaction, the client picks an instance according to a policy and sends the request over the corresponding connection.
 
 ~~~mermaid
 flowchart TD
@@ -185,64 +185,64 @@ flowchart TD
     E --> H[RSocket connection to C]
 ~~~
 
-Ví dụ:
+For example:
 
-- Request 1 chọn instance A.
-- Request 2 chọn instance B.
-- Request 3 chọn instance C.
-- Request 4 chọn instance A.
+- Request 1 picks instance A.
+- Request 2 picks instance B.
+- Request 3 picks instance C.
+- Request 4 picks instance A.
 
-Mỗi request vẫn dùng một RSocket connection đã thiết lập tới instance được chọn. Client không cần tạo TCP handshake mới cho từng request; nó tái sử dụng connection pool.
+Each request still uses an established RSocket connection to the selected instance. The client does not need a new TCP handshake per request; it reuses the connection pool.
 
-### Cân bằng ở ranh giới interaction
+### Balancing at Interaction Boundaries
 
-Request-response có thể chọn instance tại lúc bắt đầu request. Request-stream cũng chọn một instance khi stream được mở; toàn bộ response item của stream đó đến từ responder đã chọn. Request-channel cũng gắn với một responder trong suốt interaction hai chiều.
+Request-response can select an instance when the request begins. Request-stream also picks an instance when the stream is opened; all response items of that stream come from the selected responder. Request-channel is likewise bound to a single responder for the duration of the bidirectional interaction.
 
-Không chia từng frame của một stream cho nhiều backend. Việc đó phá vỡ ngữ nghĩa interaction, thứ tự và state cục bộ của responder.
+Never split individual frames of one stream across multiple backends. Doing so breaks interaction semantics, ordering, and responder local state.
 
-## 6. Service discovery và danh sách instance
+## 6. Service Discovery and Instance Lists
 
-Client-side balancing cần biết những instance nào có thể nhận request. Nguồn danh sách có thể là:
+Client-side balancing needs to know which instances can accept requests. List sources can be:
 
-- Service registry như Consul, Eureka hoặc Kubernetes service discovery.
-- DNS có nhiều A/AAAA records.
-- Kubernetes EndpointSlice hoặc headless service.
-- Cấu hình tĩnh trong môi trường nhỏ.
-- Một discovery API của nền tảng.
+- A service registry such as Consul, Eureka, or Kubernetes service discovery.
+- DNS with multiple A/AAAA records.
+- Kubernetes EndpointSlice or headless service.
+- Static configuration in small environments.
+- A platform discovery API.
 
-Danh sách instance nên có các trường cần thiết:
+An instance list should include the necessary fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| instanceId | Định danh ổn định của instance |
-| host | Hostname hoặc IP |
-| port | TCP port |
-| transport | TCP hoặc WebSocket |
-| zone/region | Lựa chọn gần client hoặc giới hạn vùng |
-| weight/capacity | Trọng số hoặc năng lực tương đối |
-| health/readiness | Instance có nhận workload mới không |
-| version | Phiên bản service nếu cần routing theo compatibility |
+| `instanceId` | Stable identifier of the instance |
+| `host` | Hostname or IP |
+| `port` | TCP port |
+| `transport` | TCP or WebSocket |
+| `zone/region` | Proximity selection or zone isolation |
+| `weight/capacity` | Relative weight or capacity |
+| `health/readiness` | Whether the instance accepts new workload |
+| `version` | Service version if compatibility routing is needed |
 
-Discovery phải cập nhật khi instance scale lên/xuống hoặc bị loại bỏ. Không nên resolve danh sách một lần khi application start rồi giữ vĩnh viễn.
+Discovery must update as instances scale up/down or are removed. Do not resolve the list once at application startup and keep it forever.
 
-### DNS và cache
+### DNS and Caching
 
-DNS có thể trả nhiều địa chỉ, nhưng JVM, OS và thư viện client có thể cache kết quả theo TTL khác nhau. DNS round robin không đồng nghĩa mỗi request được chọn một IP mới. Nếu client giữ một connection lâu dài, mọi request trên connection đó vẫn đi tới cùng instance.
+DNS can return multiple addresses, but the JVM, OS, and client libraries may cache results with different TTLs. DNS round robin does not mean each request selects a new IP. If a client keeps a long-lived connection, every request on that connection still goes to the same instance.
 
-Với hệ thống cần cân bằng rõ ràng, hãy xác định TTL, refresh strategy, xử lý địa chỉ lỗi và cách loại bỏ connection cũ khi endpoint biến mất.
+For systems needing predictable balancing, define TTLs, refresh strategies, failed-address handling, and how old connections are removed when endpoints disappear.
 
-## 7. Connection pool theo từng instance
+## 7. Per-Instance Connection Pools
 
-Client-side load balancer nên tái sử dụng connection tới từng instance. Mở connection mới cho mỗi request sẽ gây nhiều handshake, socket, keepalive và allocation; nó cũng làm tải cân bằng bị nhiễu bởi chi phí kết nối.
+A client-side load balancer should reuse connections to each instance. Opening a new connection per request causes excessive handshakes, sockets, keepalives, and allocations; it also pollutes load balancing with connection setup cost.
 
-Một pool có thể lưu:
+A pool can store:
 
-- RSocketRequester hoặc RSocket session theo instance.
-- Trạng thái kết nối và thời điểm kết nối.
-- Số interaction đang chạy hoặc metric tải ước lượng.
-- Trạng thái health/circuit breaker.
-- Thời điểm last-used và deadline drain.
-- Giới hạn connection/session theo instance.
+- `RSocketRequester` or RSocket session per instance.
+- Connection state and connect timestamp.
+- Active interaction count or estimated load metrics.
+- Health/circuit breaker state.
+- Last-used timestamp and drain deadline.
+- Connection/session limits per instance.
 
 ~~~mermaid
 flowchart LR
@@ -255,11 +255,11 @@ flowchart LR
     E --> H[Channels and streams]
 ~~~
 
-Một connection có thể multiplex nhiều interaction, vì vậy không nhất thiết cần một socket cho mỗi request. Số connection cần thiết phụ thuộc vào giới hạn concurrency, throughput, memory, transport và khả năng của server.
+One connection can multiplex many interactions, so one socket per request is unnecessary. The number of connections needed depends on concurrency limits, throughput, memory, transport, and server capacity.
 
-### Ví dụ tạo requester cho một instance
+### Example Creating a Requester for an Instance
 
-Trong Spring, có thể tạo một RSocketRequester gắn với từng địa chỉ instance và giữ nó trong pool:
+In Spring, you can create an `RSocketRequester` bound to each instance address and keep it in a pool:
 
 ~~~java
 Mono<RSocketRequester> connectTo(
@@ -274,25 +274,25 @@ Mono<RSocketRequester> connectTo(
 }
 ~~~
 
-Đây là bước mở một connection tới một instance cụ thể. Pool chịu trách nhiệm cache requester, tránh tạo lại liên tục, kiểm tra connection lifecycle và dispose requester khi instance bị loại khỏi discovery.
+This opens a connection to a specific instance. The pool is responsible for caching the requester, avoiding repeated recreation, tracking connection lifecycle, and disposing the requester when the instance is removed from discovery.
 
-Đối với browser hoặc endpoint WebSocket, dùng phương thức kết nối WebSocket tương ứng của Spring RSocketRequester; backend TCP và browser WSS có thể dùng cùng contract payload nhưng khác transport.
+For browsers or WebSocket endpoints, use the corresponding WebSocket connection method on Spring `RSocketRequester`; backend TCP and browser WSS can share the same payload contract over different transports.
 
-## 8. Chọn thuật toán ở phía gọi
+## 8. Choosing Client-Side Algorithms
 
-Không có thuật toán tốt nhất cho mọi workload. Cần chọn theo độ đồng đều của request cost, khả năng của instance và yêu cầu affinity.
+No algorithm is best for all workloads. Choose based on request cost uniformity, instance capacity, and affinity requirements.
 
-| Thuật toán | Cách hoạt động | Phù hợp |
+| Algorithm | How It Works | Best For |
 |---|---|---|
-| Round robin | Lần lượt chọn từng instance | Instance đồng cấu hình, request cost tương đối đều |
-| Weighted round robin | Instance có weight cao nhận nhiều request hơn | Backend khác capacity |
-| Random | Chọn ngẫu nhiên | Đơn giản, phân phối tốt khi số request lớn |
-| Least outstanding | Chọn instance có ít interaction đang chạy | Request có thời gian xử lý khác nhau |
-| Least latency | Ưu tiên instance có latency thấp | Cần phản ứng theo chất lượng gần đây |
-| Consistent hashing | Cùng key thường về cùng instance | Cache locality hoặc state affinity |
-| Zone-aware | Ưu tiên instance cùng zone | Giảm network latency/cost |
+| Round robin | Selects each instance in turn | Homogeneous instances, relatively uniform request cost |
+| Weighted round robin | Higher-weight instances receive more requests | Backends with differing capacities |
+| Random | Picks randomly | Simplicity, good distribution at high request volumes |
+| Least outstanding | Picks the instance with fewest active interactions | Requests with varying processing times |
+| Least latency | Prefers instances with lower latency | Reacting to recent service quality |
+| Consistent hashing | Same key typically maps to same instance | Cache locality or state affinity |
+| Zone-aware | Prefers instances in the same zone | Reducing network latency/cost |
 
-### Round robin
+### Round Robin
 
 ~~~java
 final class RoundRobinSelector {
@@ -319,23 +319,23 @@ final class RoundRobinSelector {
 }
 ~~~
 
-Đây là ví dụ đơn giản. Trong production, danh sách instance phải được cập nhật an toàn khi discovery thay đổi; selector không nên giữ một snapshot cũ mãi mãi.
+This is a simple example. In production, the instance list must be updated safely when discovery changes; a selector should not hold a stale snapshot forever.
 
-### Weighted selection
+### Weighted Selection
 
-Giả sử instance A có capacity gấp đôi B và C. Có thể gán weight A=2, B=1, C=1. Trong một chu kỳ bốn lượt, A được chọn hai lần còn B/C mỗi instance một lần.
+Suppose instance A has twice the capacity of B and C. You can assign weights A=2, B=1, C=1. Over a four-turn cycle, A is picked twice while B and C are each picked once.
 
-Weight nên dựa trên capacity đo được hoặc cấu hình vận hành có chủ đích. Không tăng weight chỉ vì instance đang có ít connection; một instance ít connection vẫn có thể đang chạy tác vụ rất nặng.
+Weights should be based on measured capacity or intentional operational configuration. Do not raise weight simply because an instance currently has fewer connections; an instance with fewer connections might still be running very heavy tasks.
 
-### Least outstanding interactions
+### Least Outstanding Interactions
 
-Nếu request có thời gian xử lý khác nhau, số interaction đang chạy có thể phản ánh tải tốt hơn số connection. Cần cập nhật counter khi interaction bắt đầu và khi complete/error/cancel.
+If requests vary in processing time, in-flight interaction count can reflect load better than connection count. Update counters when an interaction starts and when it completes, errors, or cancels.
 
-Với request-stream dài hạn, một stream có thể tồn tại nhiều phút. Đếm mỗi stream là một interaction giúp nhận biết chi phí giữ tài nguyên, nhưng không phản ánh số byte hoặc CPU chính xác. Có thể kết hợp số interaction, latency, throughput và metric server.
+With long-lived request-streams, a stream may live for many minutes. Counting each stream as one interaction captures resource holding cost, though it does not accurately reflect byte rate or CPU. You can combine interaction count, latency, throughput, and server metrics.
 
-## 9. Ví dụ chọn instance cho từng request
+## 9. Example Selecting an Instance per Request
 
-Một abstraction có thể tách discovery, selector và connection pool:
+An abstraction can separate discovery, selector, and connection pool:
 
 ~~~java
 public interface RSocketRequesterPool {
@@ -376,80 +376,80 @@ public class InventoryClient {
 }
 ~~~
 
-Đây là skeleton minh họa ranh giới trách nhiệm:
+This skeleton illustrates responsibility boundaries:
 
-- InstanceSelector chọn một instance khỏe cho interaction mới.
-- RSocketRequesterPool trả requester đã kết nối hoặc tạo connection khi cần.
-- InventoryClient thực hiện route qua requester đã chọn.
+- `InstanceSelector` chooses a healthy instance for a new interaction.
+- `RSocketRequesterPool` returns a connected requester or creates a connection as needed.
+- `InventoryClient` executes the route through the selected requester.
 
-Trong triển khai thật, selector và pool cần phối hợp để không chọn instance đã bị drain, xử lý race giữa discovery refresh và connection creation, giới hạn connection attempt và loại bỏ connection lỗi.
+In a real implementation, the selector and pool must coordinate to avoid picking draining instances, handle races between discovery refresh and connection creation, cap connection attempts, and evict broken connections.
 
-Nếu dùng Spring Cloud LoadBalancer, có thể tái sử dụng các abstraction discovery/selection của Spring Cloud Commons, nhưng không nên giả định RSocketRequester tự động được cân bằng giống WebClient. Cần adapter hoặc lớp gọi chủ động lấy ServiceInstance rồi dùng requester/connection tương ứng.
+If using Spring Cloud LoadBalancer, you can reuse Spring Cloud Commons discovery/selection abstractions, but do not assume `RSocketRequester` is automatically load balanced like `WebClient`. You need an adapter or calling layer that actively resolves a `ServiceInstance` and uses the matching requester/connection.
 
-## 10. Cân bằng theo interaction, không theo từng frame
+## 10. Balancing by Interaction, Not by Individual Frame
 
-Một điểm quan trọng là đơn vị lựa chọn khác nhau theo interaction:
+An important point is that the selection unit differs by interaction model:
 
-| Interaction | Thời điểm chọn instance | Phạm vi gắn với instance |
+| Interaction | When Instance Is Selected | Scope Bound to Instance |
 |---|---|---|
-| Request-response | Khi bắt đầu request | Một request |
-| Fire-and-forget | Khi gửi interaction | Một interaction, không có response |
-| Request-stream | Khi mở stream | Toàn bộ stream cho tới terminal/cancel |
-| Request-channel | Khi mở channel | Toàn bộ interaction hai chiều |
+| Request-response | When the request starts | One request |
+| Fire-and-forget | When sending the interaction | One interaction, no response |
+| Request-stream | When opening the stream | Entire stream until terminal/cancel |
+| Request-channel | When opening the channel | Entire bidirectional interaction |
 
-Với request-stream, nếu chọn backend A rồi A phát 10.000 item, client-side balancer không chọn lại backend cho từng item. Muốn chuyển sang instance khác, cần kết thúc stream và mở một stream mới theo giao thức ứng dụng, thường kèm cursor hoặc sequence để tiếp tục từ vị trí đã nhận.
+For request-stream, if backend A is picked and A emits 10,000 items, the client-side balancer does not re-select a backend per item. To switch to another instance, the stream must terminate and a new stream must be opened per application protocol, usually with a cursor or sequence to resume from the last received position.
 
-Với request-channel, request và response hai chiều gắn với cùng interaction. Không thể gửi nửa input stream tới A và nửa còn lại tới B trừ khi ứng dụng tự chia dữ liệu thành các interaction độc lập có ID và thứ tự rõ ràng.
+For request-channel, bidirectional requests and responses belong to the same interaction. You cannot send half of an input stream to A and the other half to B unless the application splits data into independent interactions with explicit IDs and ordering.
 
-## 11. Affinity, state và RSocket resume
+## 11. Affinity, State, and RSocket Resume
 
-Một số dịch vụ giữ state trong memory của connection hoặc session. Nếu client reconnect tới instance khác, state cục bộ đó có thể không tồn tại.
+Some services hold state in connection or session memory. If a client reconnects to another instance, that local state may not exist there.
 
-Các trường hợp cần cân nhắc affinity:
+Cases where affinity should be considered:
 
-- RSocket resume yêu cầu peer có thể khôi phục session/resume state.
-- Một workflow gắn với state cục bộ của một instance.
-- Cache local có giá trị lớn và muốn giữ locality.
-- Stream cần tiếp tục từ cursor gắn với một backend cụ thể.
+- RSocket resume requires the peer to restore session/resume state.
+- A workflow is tied to an instance's local state.
+- Local caches are high-value and locality is desired.
+- Streams must continue from a cursor bound to a specific backend.
 
-Có ba hướng:
+There are three approaches:
 
-1. Sticky routing để reconnect quay lại cùng instance.
-2. Lưu session/workflow state ở kho dùng chung hoặc có replication.
-3. Thiết kế reconnect ở cấp ứng dụng: mở interaction mới tới instance bất kỳ và tiếp tục bằng cursor/sequence bền vững.
+1. Sticky routing so reconnects return to the same instance.
+2. Storing session/workflow state in a shared or replicated store.
+3. Designing application-level reconnect: open a new interaction to any instance and continue using a durable cursor/sequence.
 
-RSocket resume và application-level replay là hai cơ chế khác nhau. Resume khôi phục một RSocket session theo khả năng protocol và cấu hình; cursor ứng dụng khôi phục vị trí dữ liệu nghiệp vụ. Nếu không có state/resume buffer ở peer mới, chỉ đổi backend không tự phục hồi session.
+RSocket resume and application-level replay are two different mechanisms. Resume restores an RSocket session according to protocol capabilities and configuration; an application cursor restores the business data position. Without state/resume buffers on the new peer, merely switching backends will not restore the session.
 
-Affinity cũng có thể làm giảm hiệu quả phân phối tải. Chỉ sử dụng khi yêu cầu session thực sự cần nó và có chính sách khi instance bị mất hoàn toàn.
+Affinity can also reduce load distribution effectiveness. Use it only when session requirements genuinely demand it and have a plan for complete instance loss.
 
-## 12. Health check và loại bỏ instance lỗi
+## 12. Health Checks and Removing Failed Instances
 
-Service discovery có thể trả instance tồn tại trong registry nhưng instance đó không còn phục vụ được. Cần kết hợp:
+Service discovery may return instances present in the registry that can no longer serve requests. Combine:
 
-- Readiness: instance có nhận request mới không?
-- Liveness: process còn hoạt động không?
-- Active health check: client hoặc LB kiểm tra định kỳ.
-- Passive health: ghi nhận connect failure, timeout và protocol error.
-- Circuit breaker: tạm ngừng chọn instance có lỗi liên tục.
-- Recovery probe: thử lại có giới hạn để đưa instance trở lại pool.
+- Readiness: should the instance accept new requests?
+- Liveness: is the process still running?
+- Active health checks: periodic checks by client or LB.
+- Passive health: tracking connect failures, timeouts, and protocol errors.
+- Circuit breaker: temporarily stopping selection of consistently failing instances.
+- Recovery probes: bounded retries to bring an instance back into the pool.
 
-Không nên coi TCP port mở là đủ để kết luận ứng dụng sẵn sàng. RSocket server có thể chưa hoàn tất startup hoặc dependency quan trọng đang unavailable.
+Do not treat an open TCP port as sufficient proof that the application is ready. An RSocket server may not have finished initializing codecs, security, dependencies, or handlers.
 
-Client-side balancer nên ngừng chọn instance khi readiness chuyển false hoặc failure rate vượt ngưỡng. Tuy nhiên, cần phân biệt lỗi của một request với lỗi toàn instance. Validation error hoặc business rejection không nên làm instance bị đánh dấu unhealthy.
+A client-side balancer should stop selecting an instance when readiness turns false or failure rates cross a threshold. However, distinguish single-request errors from whole-instance failures. Validation errors or business rejections should not mark an instance unhealthy.
 
-## 13. Retry và circuit breaker
+## 13. Retries and Circuit Breakers
 
-Nếu connect hoặc interaction thất bại, client có thể thử instance khác. Nhưng retry có thể tạo side effect trùng lặp nếu server đã xử lý request trước khi response bị mất.
+If connecting or an interaction fails, the client can try another instance. However, retries can produce duplicate side effects if the server already processed the request before the response was lost.
 
-Quy tắc:
+Rules:
 
-- Lỗi kết nối trước khi gửi payload thường có thể retry an toàn hơn.
-- Timeout sau khi gửi request là kết quả không xác định; server có thể đã commit.
-- Command ghi dữ liệu cần idempotency key ổn định qua các lần retry.
-- Chỉ retry lỗi tạm thời; không retry validation, authentication hoặc business conflict.
-- Dùng exponential backoff và jitter để tránh nhiều client cùng reconnect đồng thời.
-- Giới hạn số lần thử và deadline tổng.
-- Circuit breaker ngăn client tiếp tục dồn tải vào instance đang lỗi.
+- Connection failures before sending payload are usually safer to retry.
+- Timeouts after sending a request have an unknown outcome; the server may have committed.
+- Write commands need stable idempotency keys across retries.
+- Retry only transient errors; do not retry validation, authentication, or business conflicts.
+- Use exponential backoff and jitter to avoid simultaneous client reconnects.
+- Limit retry attempts and total deadline.
+- Circuit breakers prevent clients from continuing to pile load onto failing instances.
 
 ~~~java
 Mono<InventoryResult> checkWithRetry(
@@ -464,23 +464,23 @@ Mono<InventoryResult> checkWithRetry(
 }
 ~~~
 
-Đoạn code chỉ minh họa retry theo policy. Để retry sang instance khác, mỗi lần attempt cần chọn lại từ danh sách instance còn khỏe; nếu chỉ resubscribe vào một Mono đã capture cùng requester thì có thể vẫn gọi lại đúng backend lỗi.
+This snippet only illustrates retry policy. To retry on a different instance, each attempt must re-select from healthy instances; simply resubscribing to a `Mono` that already captured the same requester may keep calling the same failing backend.
 
-Với request-stream đang chạy, không tự động chuyển giữa các instance sau khi stream phát một phần dữ liệu. Cần cursor/sequence và quy tắc replay để không mất hoặc lặp event.
+For an active request-stream, do not automatically switch instances after partial data emission. You need a cursor/sequence and replay rules to avoid missing or duplicating events.
 
-## 14. Graceful draining khi scale hoặc deploy
+## 14. Graceful Draining During Scaling or Deployment
 
-Khi một instance chuẩn bị shutdown, cần ngừng nhận interaction mới nhưng cho các connection/stream đang chạy có thời gian hoàn tất.
+When an instance is about to shut down, it must stop accepting new interactions while giving in-flight connections/streams time to finish.
 
-Quy trình draining điển hình:
+Typical draining flow:
 
-1. Đánh dấu instance không còn ready để discovery/LB ngừng chọn mới.
-2. Client-side balancer loại instance khỏi danh sách lựa chọn.
-3. Giữ các connection hiện tại trong một khoảng drain window.
-4. Cho request-response ngắn hoàn tất.
-5. Cho stream hoàn tất tự nhiên hoặc kết thúc theo deadline/cursor policy.
-6. Sau deadline, đóng connection và để client reconnect có jitter.
-7. Dispose resource và dừng process.
+1. Mark the instance unready so discovery/LB stops selecting it for new connections.
+2. Client-side balancers remove the instance from selection lists.
+3. Keep existing connections open during a drain window.
+4. Allow short request-responses to complete.
+5. Let streams finish naturally or terminate under a deadline/cursor policy.
+6. After the deadline, close remaining connections and let clients reconnect with jitter.
+7. Dispose resources and stop the process.
 
 ~~~mermaid
 stateDiagram-v2
@@ -494,61 +494,61 @@ stateDiagram-v2
     Closed --> [*]
 ~~~
 
-Nếu load balancer chỉ bỏ backend khỏi danh sách nhưng connection hiện tại vẫn tồn tại, nó không tự chuyển các stream đang chạy. Việc đóng connection phải phối hợp với client reconnect, resume hoặc application cursor.
+If a load balancer simply removes a backend from its list while existing connections stay open, it does not automatically migrate running streams. Closing connections must be coordinated with client reconnect, resume, or application cursors.
 
-## 15. Cân bằng tải theo loại workload
+## 15. Load Balancing by Workload Type
 
-| Workload | Cách cân bằng gợi ý | Lưu ý |
+| Workload | Suggested Balancing Approach | Notes |
 |---|---|---|
-| Request-response ngắn, stateless | Client-side round robin hoặc weighted | Có thể chọn instance cho từng request |
-| Request-response có chi phí khác nhau | Least outstanding/latency-aware | Cần metric và giới hạn counter |
-| Fire-and-forget telemetry | L4 hoặc client-side pool | Xác định rõ khi không có ACK |
-| Request-stream dài | Chọn instance khi mở stream | Cần affinity hoặc cursor khi reconnect |
-| Request-channel | Chọn instance khi mở channel | Một interaction gắn với một responder |
-| Session stateful | Sticky/session-aware routing | Có kế hoạch khi node mất |
-| Event cần bền vững | Broker/outbox kết hợp RSocket API | Không dựa vào connection LB để bảo đảm delivery |
+| Short, stateless request-response | Client-side round robin or weighted | Can pick an instance per request |
+| Variable-cost request-response | Least outstanding/latency-aware | Requires metrics and counter bounds |
+| Fire-and-forget telemetry | L4 or client-side pool | Clarify lack of ACK |
+| Long request-stream | Pick instance when opening stream | Needs affinity or cursor on reconnect |
+| Request-channel | Pick instance when opening channel | One interaction bound to one responder |
+| Stateful session | Sticky/session-aware routing | Have a plan for node loss |
+| Durable events | Broker/outbox combined with RSocket API | Do not rely on connection LB to guarantee delivery |
 
-Một số hệ thống dùng network LB ở ingress cho browser và client-side balancing ở backend. Đây là cách kết hợp hợp lý: ingress đơn giản hóa truy cập bên ngoài; backend client có thông tin service discovery và có thể cân bằng theo từng interaction.
+Some systems use a network LB at ingress for browsers and client-side balancing in the backend. This is a sensible combination: ingress simplifies external access; backend clients have service discovery visibility and can balance per interaction.
 
-## 16. Quan sát hiệu quả cân bằng tải
+## 16. Observing Load Balancing Effectiveness
 
-Không chỉ quan sát số connection. Hãy đo theo từng instance:
+Do not monitor connection counts alone. Measure per instance:
 
-- Số connection RSocket đang mở.
-- Số interaction đang chạy theo loại.
-- Request rate và stream count.
-- Số payload/byte vào-ra.
-- CPU, heap, direct memory và event-loop utilization.
-- Latency p50/p95/p99.
-- Connect failure, timeout, protocol error và reconnect.
-- Circuit breaker open/close.
-- Số request bị retry và số request chuyển sang instance khác.
-- Số stream bị đóng khi draining.
+- Open RSocket connections.
+- Active interactions by type.
+- Request rate and stream count.
+- Inbound/outbound payload/byte volume.
+- CPU, heap, direct memory, and event-loop utilization.
+- p50/p95/p99 latency.
+- Connect failures, timeouts, protocol errors, and reconnects.
+- Circuit breaker open/close events.
+- Retried requests and requests failed over to other instances.
+- Streams closed during draining.
 
-Một dashboard hữu ích nên đặt cạnh nhau connection count, active interaction count, throughput và latency. Nếu connection count đồng đều nhưng throughput lệch mạnh, có thể client đang multiplex quá nhiều workload trên một số ít connection.
+A useful dashboard places connection count, active interaction count, throughput, and latency side by side. If connection counts are even while throughput is heavily skewed, clients may be multiplexing too much workload onto a few connections.
 
-Không gắn requestId hoặc userId duy nhất vào metric label vì cardinality tăng nhanh. Có thể dùng instanceId, serviceId, zone, interaction type và outcome làm dimension có kiểm soát.
+Do not attach unique `requestId` or `userId` values to metric labels because cardinality explodes quickly. Use `instanceId`, `serviceId`, `zone`, `interaction type`, and `outcome` as bounded dimensions.
 
-## 17. Kiểm thử cân bằng tải
+## 17. Testing Load Balancing
 
-Cần kiểm thử cả thuật toán chọn instance và hành vi transport thực.
+Test both the instance selection algorithm and actual transport behavior.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Nhiều request-response | Phân phối theo policy đã chọn |
-| Một connection mang nhiều request | Tất cả interaction trên connection vẫn tới cùng backend |
-| Nhiều client connection qua L4 | Connection được phân phối theo thuật toán LB |
-| Browser WebSocket qua L7 | Backend được chọn ở handshake và giữ cho connection |
-| Thêm instance mới | Discovery refresh đưa instance vào lựa chọn |
-| Instance readiness=false | Request mới không chọn instance đó |
-| Instance mất đột ngột | Circuit breaker/health loại node và client reconnect |
-| Timeout sau server commit | Retry cùng idempotency key không tạo duplicate |
-| Stream dài khi drain | Stream hoàn tất hoặc reconnect theo cursor policy |
-| Một instance chậm | Least outstanding/latency policy phản ứng đúng |
-| Affinity được bật | Reconnect quay về node phù hợp hoặc có fallback rõ |
-| Pool quá nhiều connection | Giới hạn pool ngăn socket/resource tăng vô hạn |
+| Multiple request-responses | Distributed according to selected policy |
+| One connection carrying many requests | All interactions on the connection still hit the same backend |
+| Multiple client connections through L4 | Connections are distributed per LB algorithm |
+| Browser WebSocket through L7 | Backend is selected at handshake and kept for the connection |
+| Adding a new instance | Discovery refresh brings the instance into selection |
+| Instance `readiness=false` | New requests do not pick that instance |
+| Sudden instance loss | Circuit breaker/health removes node and clients reconnect |
+| Timeout after server commit | Retry with same idempotency key does not create duplicates |
+| Long stream during drain | Stream completes or reconnects per cursor policy |
+| One slow instance | Least outstanding/latency policy reacts properly |
+| Affinity enabled | Reconnect returns to appropriate node or has clear fallback |
+| Too many pooled connections | Pool limits prevent unbounded socket/resource growth |
 
-### Kiểm thử selection policy
+### Testing Selection Policy
 
 ~~~java
 @Test
@@ -569,62 +569,62 @@ void roundRobinDistributesAcrossHealthyInstances() {
 }
 ~~~
 
-### Kiểm thử connection affinity
+### Testing Connection Affinity
 
-Tạo ba server với instance ID riêng. Client mở một RSocket connection tới LB và gửi nhiều request trên cùng requester; xác nhận các request được xử lý bởi backend đã nhận connection. Sau đó mở nhiều connection mới và quan sát phân phối của L4.
+Start three servers with distinct instance IDs. Have a client open one RSocket connection to the LB and send multiple requests on the same requester; verify all requests are handled by the backend that accepted the connection. Then open multiple new connections and observe L4 distribution.
 
-Test riêng client-side balancing bằng cách gửi mỗi request qua requester pool đã chọn; xác nhận request mới có thể tới các instance khác nhau theo selector.
+Test client-side balancing separately by sending each request through the selected requester pool; verify new requests can reach different instances according to the selector.
 
-## 18. Các nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| L4 round robin chia từng RSocket request | Nó thường chia connection mới; interaction trên connection giữ nguyên backend |
-| WebSocket L7 proxy chọn lại backend cho từng RSocket route | Proxy thông thường chọn ở handshake rồi giữ tunnel |
-| Một connection bằng một request | Một RSocket connection multiplex nhiều interaction |
-| Chỉ cần số connection đồng đều | Cần quan sát interaction, throughput, latency và tài nguyên |
-| Mở connection mới cho mỗi request | Tạo handshake/socket overhead; nên dùng pool |
-| Có DNS round robin là cân bằng từng request | DNS cache và connection reuse có thể giữ client ở một endpoint |
-| Có thể chuyển một stream đang chạy sang node khác | Stream gắn với responder; cần resume hoặc mở stream mới bằng cursor |
-| Retry timeout luôn an toàn | Server có thể đã commit; cần idempotency key |
-| Sticky session luôn tốt | Affinity có thể tạo hotspot và giảm khả năng failover |
-| Bỏ node khỏi registry là đủ để drain | Connection cũ vẫn tồn tại; cần drain và close policy |
-| Spring Cloud LoadBalancer tự cân bằng RSocketRequester | Cần tích hợp/adapter để chọn ServiceInstance và connection tương ứng |
+| L4 round robin splits individual RSocket requests | It usually splits new connections; interactions on a connection stay on the same backend |
+| WebSocket L7 proxy re-selects backends per RSocket route | Standard proxies select at handshake and keep the tunnel |
+| One connection equals one request | One RSocket connection multiplexes many interactions |
+| Even connection counts are enough | Must observe interactions, throughput, latency, and resources |
+| Open a new connection for every request | Creates handshake/socket overhead; use a pool |
+| DNS round robin balances per request | DNS caching and connection reuse can pin a client to one endpoint |
+| A running stream can be moved to another node | Streams bind to a responder; must resume or open a new stream via cursor |
+| Retrying timeouts is always safe | Server may have committed; idempotency keys are needed |
+| Sticky sessions are always good | Affinity can create hotspots and hurt failover |
+| Removing a node from the registry is enough to drain | Existing connections persist; drain and close policies are needed |
+| Spring Cloud LoadBalancer automatically balances `RSocketRequester` | Requires an integration/adapter to select `ServiceInstance` and its matching connection |
 
-## 19. Quy trình thiết kế cân bằng tải cho RSocket
+## 19. Load Balancing Design Process for RSocket
 
-Khi triển khai một RSocket service có nhiều instance, hãy thực hiện theo thứ tự:
+When deploying a multi-instance RSocket service, follow this order:
 
-1. Xác định client kết nối qua TCP, WebSocket hay gateway.
-2. Xác định LB đang phân phối connection hay interaction.
-3. Xác định connection RSocket có multiplex nhiều request/stream hay không.
-4. Chọn network LB, client-side LB hoặc kết hợp cả hai.
-5. Thiết kế service discovery, readiness và health policy.
-6. Tạo connection pool theo instance và giới hạn tài nguyên.
-7. Chọn thuật toán theo capacity và workload.
-8. Xác định interaction nào cần affinity hoặc state sharing.
-9. Định nghĩa retry, idempotency, circuit breaker và reconnect.
-10. Thiết kế draining cho request và stream dài hạn.
-11. Đo connection, interaction, throughput, latency và failure theo instance.
-12. Kiểm thử phân phối, node failure, timeout, stream cancellation và rolling deploy.
+1. Identify whether clients connect over TCP, WebSocket, or a gateway.
+2. Identify whether the LB distributes connections or interactions.
+3. Determine whether RSocket connections multiplex many requests/streams.
+4. Choose network LB, client-side LB, or a combination of both.
+5. Design service discovery, readiness, and health policies.
+6. Build per-instance connection pools and set resource limits.
+7. Pick an algorithm matching capacity and workload.
+8. Determine which interactions need affinity or state sharing.
+9. Define retries, idempotency, circuit breakers, and reconnects.
+10. Design draining for short requests and long-lived streams.
+11. Measure connections, interactions, throughput, latency, and failures per instance.
+12. Test distribution, node failure, timeouts, stream cancellation, and rolling deployments.
 
-Cân bằng kết nối ở tầng mạng giúp phân phối socket và đơn giản hóa điểm truy cập. Cân bằng yêu cầu ở phía gọi giúp chọn instance cho từng interaction mới. Với RSocket, hai cấp này cần được phân biệt vì một connection dài hạn có thể mang nhiều request và stream. Chọn đúng ranh giới, quản lý connection pool và thiết kế retry/affinity theo lifecycle interaction sẽ giúp hệ thống phân phối tải tốt mà vẫn giữ đúng ngữ nghĩa realtime.
+Network-layer connection balancing distributes sockets and simplifies access endpoints. Client-side request balancing selects an instance for each new interaction. For RSocket, these two levels must be distinguished because a single long-lived connection can carry many requests and streams. Choosing the right boundary, managing connection pools, and designing retries/affinity around the interaction lifecycle enables effective load distribution while preserving realtime semantics.
 
-## Ghi nhớ
+## Key Takeaways
 
-- L4 load balancer thường chọn backend cho một TCP connection mới.
-- L7 proxy chọn backend khi xử lý HTTP/WebSocket handshake; tunnel đã upgrade thường giữ nguyên backend.
-- Một RSocket connection multiplex nhiều interaction và không tự cân bằng lại từng request ở tầng mạng.
-- Client-side balancing chọn instance cho interaction mới qua connection pool.
-- Request-stream và request-channel gắn với một responder trong suốt interaction.
-- Service discovery phải cập nhật instance, health và readiness.
-- Round robin phù hợp khi capacity tương tự; weighted/least-outstanding phù hợp workload không đồng đều.
-- Affinity cần thiết khi session state yêu cầu nhưng có thể tạo hotspot.
-- Retry timeout phải tính tới kết quả không xác định và idempotency.
-- Draining cần ngừng request mới, chờ stream cũ và phối hợp reconnect.
-- Đo cả connection, active interaction, throughput, latency và lỗi theo instance.
+- L4 load balancers typically select a backend for a new TCP connection.
+- L7 proxies select a backend during the HTTP/WebSocket handshake; upgraded tunnels usually keep the same backend.
+- An RSocket connection multiplexes many interactions and does not automatically rebalance individual requests at the network layer.
+- Client-side balancing selects an instance for new interactions via a connection pool.
+- Request-stream and request-channel bind to one responder for the duration of the interaction.
+- Service discovery must keep instances, health, and readiness up to date.
+- Round robin fits uniform capacities; weighted/least-outstanding fits uneven workloads.
+- Affinity is required when session state demands it, but can create hotspots.
+- Retrying timeouts must account for unknown outcomes and idempotency.
+- Draining must stop new requests, wait for existing streams, and coordinate reconnects.
+- Measure connections, active interactions, throughput, latency, and errors per instance.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
@@ -632,4 +632,3 @@ Cân bằng kết nối ở tầng mạng giúp phân phối socket và đơn gi
 - [Spring Cloud Commons — Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html)
 - [NGINX — TCP and UDP Load Balancing](https://docs.nginx.com/nginx/admin-guide/load-balancer/tcp-udp-load-balancer/)
 - [HAProxy — Configuration Manual](https://docs.haproxy.org/)
-

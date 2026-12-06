@@ -1,58 +1,58 @@
-# Phân biệt đồng bộ toàn Application và selective sync
+# Distinguishing full-Application sync from selective sync
 
-## 1. Cùng một revision, phạm vi triển khai có thể khác nhau
+## 1. With the same revision, deployment scope can still differ
 
-Một commit có thể đồng thời thay đổi Deployment, Service và ConfigMap của ứng dụng. Khi Argo CD phát hiện các khác biệt này, người vận hành có thể yêu cầu đồng bộ toàn Application hoặc chỉ chọn một số resource. Hai lựa chọn tạo ra phạm vi operation khác nhau, dù đều sử dụng cùng một revision nguồn.
+A single commit can simultaneously modify an application's Deployment, Service, and ConfigMap. When Argo CD detects these differences, an operator can request syncing the entire Application or select only specific resources. Those two choices create different operation scopes, even though both use the same source revision.
 
-Giả sử commit B đổi cả ConfigMap `frontend-settings` và `backend-settings`. Nếu chỉ đồng bộ `frontend-settings`, cluster có thể ở trạng thái kết hợp: frontend đã theo B, backend vẫn theo A. Operation chọn lọc có thể thành công trong phạm vi của nó, còn Application vẫn `OutOfSync` vì backend chưa được cập nhật.
+Suppose commit B changes both ConfigMaps `frontend-settings` and `backend-settings`. If only `frontend-settings` is synced, the cluster can end up in a mixed state: frontend follows B while backend still follows A. The selective operation can succeed within its scope, while the Application remains `OutOfSync` because backend has not been updated.
 
-Đây là điểm cần nắm trước khi dùng selective sync: kết quả operation và mức độ đồng bộ toàn ứng dụng trả lời hai câu hỏi khác nhau. Một operation hoàn thành không tự chứng minh toàn bộ manifest của commit đã được triển khai.
+This is the key point to grasp before using selective sync: operation outcome and application-wide sync completeness answer two different questions. A completed operation does not prove all manifests from that commit have been deployed.
 
-Sau bài học, bạn cần biết cách chọn phạm vi phù hợp, đọc trạng thái sau operation, phân biệt resource selection với `ApplyOutOfSyncOnly`, và đưa Application trở lại trạng thái nhất quán sau một lần đồng bộ có giới hạn.
+After this lesson, you should know how to choose the right scope, read post-operation status, distinguish resource selection from `ApplyOutOfSyncOnly`, and bring an Application back to a consistent state after a limited sync.
 
-## 2. “Toàn Application” được hiểu trong phạm vi nào?
+## 2. What scope does “full Application” cover?
 
-Đồng bộ toàn Application nghĩa là yêu cầu xử lý tập trạng thái đích của Application mà không tự giới hạn operation vào một danh sách resource được chọn. Mặc định, Argo CD áp dụng các object thuộc ứng dụng; sync options, hooks và chính sách prune tiếp tục ảnh hưởng tới cách operation diễn ra.
+Syncing the full Application means requesting Argo CD to process the Application's target state set without restricting the operation to a selected list of resources. By default, Argo CD applies the objects belonging to the application; sync options, hooks, and prune policies continue to affect how the operation runs.
 
-Phạm vi này không phải toàn cluster hoặc toàn namespace. Nó cũng không mặc nhiên bao gồm mọi object do Kubernetes controller tạo ra. Ví dụ, nếu manifest đích chứa Deployment thì ReplicaSet và Pod do Deployment controller tạo thường là các tài nguyên liên quan trong cây quan sát, không phải những manifest độc lập được người vận hành chọn triển khai từ Git.
+This scope is not the entire cluster or the entire namespace. Nor does it inherently include every object created by Kubernetes controllers. For example, if target manifests contain a Deployment, the ReplicaSets and Pods created by the Deployment controller are related resources in the observation tree, not standalone manifests selected by the operator to deploy from Git.
 
-| Cấp phạm vi | Ví dụ | Điều cần phân biệt |
+| Scope level | Example | Distinction to keep in mind |
 |---|---|---|
-| Argo CD server | Nơi quản lý nhiều Application | Một lần sync theo tên không tự đồng bộ tất cả Application |
-| Application | `shop-lab` | Là ranh giới operation đang thảo luận |
-| Resource trực tiếp trong tập đích | Deployment, ConfigMap, Service | Có thể được chọn cho selective sync |
-| Resource do controller sinh ra | Pod của Deployment | Việc chọn một Pod trong cây không tương đương chọn manifest Deployment |
-| Application con | Một Application được Application cha quản lý | Áp dụng object Application con không đồng nghĩa workload bên trong đã đồng bộ xong |
+| Argo CD server | Where many Applications are managed | Syncing one Application by name does not sync all Applications |
+| Application | `shop-lab` | This is the operation boundary under discussion |
+| Direct resources in target set | Deployment, ConfigMap, Service | Can be selected for selective sync |
+| Controller-generated resources | Pods of a Deployment | Selecting a Pod in the tree is not equivalent to selecting the Deployment manifest |
+| Child Application | An Application managed by a parent Application | Applying the child Application object does not mean its inner workloads finished syncing |
 
-Nếu Application có nhiều source, tập đích được tạo từ các nguồn đó theo cấu hình của Application. “Toàn Application” không có nghĩa là chỉ một repository. Ngược lại, chọn resource không trở thành một cơ chế triển khai riêng cho từng source; phải xem resource cuối cùng được render và danh tính thực tế của nó.
+If an Application has multiple sources, the target set is generated from those sources according to the Application's configuration. “Full Application” does not mean only a single repository. Conversely, selecting resources does not become a per-source deployment mechanism; you must inspect the final rendered resources and their actual identities.
 
-Đồng bộ đầy đủ cũng không mang nghĩa bắt mọi Pod khởi động lại. Những field thực sự thay đổi và hành vi của Kubernetes controller quyết định tác động lên workload.
+A full sync also does not mean forcing every Pod to restart. Which fields actually change and how Kubernetes controllers behave determine the impact on workloads.
 
-## 3. Selective sync là chọn resource cho một operation
+## 3. Selective sync selects resources for a single operation
 
-Selective sync cho phép người vận hành chọn một phần resource bằng UI hoặc CLI. Các resource không được chọn có thể tiếp tục khác với trạng thái mong muốn, dù cùng thuộc một commit.
+Selective sync lets an operator pick a subset of resources via the UI or CLI. Unselected resources may continue differing from desired state, even though they belong to the same commit.
 
-Hai đặc điểm quan trọng được tài liệu chính thức nêu rõ: hooks không chạy trong selective sync, và lần sync đó không được ghi thành bản ghi deployment history để rollback về chính trạng thái chọn lọc ấy. Xem [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
+Two important characteristics are stated explicitly in the official documentation: hooks do not run during selective sync, and that sync is not recorded as a deployment history entry to roll back to that exact partial state. See [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
 
-Không nên diễn giải việc thiếu deployment history thành không có bất kỳ dấu vết nào. Operation hiện tại/gần nhất, kết quả resource và log hoặc audit theo cấu hình vẫn là những nguồn quan sát khác. Deployment history có mục đích riêng; nó không phải bản sao đầy đủ của mọi hoạt động vận hành.
+Do not interpret the absence of a deployment history entry as meaning there is no trace at all. Current/most recent operation state, resource results, and logs or audits per configuration remain other observation sources. Deployment history serves its own purpose; it is not a complete copy of every operational action.
 
-Lựa chọn resource không sửa commit, không xóa resource khỏi Application và không đổi đích mong muốn lâu dài. Khi đối soát tiếp theo diễn ra, Argo CD vẫn xem xét tập manifest đầy đủ theo cấu hình nguồn. Nếu resource chưa chọn còn khác biệt, Application có thể vẫn cần đồng bộ.
+Resource selection does not edit commits, remove resources from the Application, or change the long-term desired target. When subsequent reconciliation runs, Argo CD still evaluates the full manifest set from the source configuration. If unselected resources still differ, the Application may still require syncing.
 
-Do đó, selective sync phù hợp với một tác vụ có phạm vi và lý do rõ ràng, kèm kế hoạch xử lý phần còn lại. Nó không tự chia một release lớn thành nhiều release độc lập đã được kiểm chứng.
+Therefore, selective sync fits a task with a clear scope and rationale, accompanied by a plan to handle the remainder. It does not turn a large release into multiple independently verified releases.
 
-## 4. Ba cơ chế dễ bị gọi chung là “chỉ sync một phần”
+## 4. Three mechanisms often lumped together as “syncing only part”
 
-Cần tách ba câu hỏi: operation nhắm tới Application nào, người vận hành có chọn resource cụ thể không, và Argo CD có bỏ qua object vốn đã đồng bộ không?
+Separate three questions: which Application does the operation target, did the operator select specific resources, and does Argo CD skip objects that are already in sync?
 
-| Cách thực hiện | Cách xác định phạm vi resource | Hooks và deployment history |
+| Approach | How resource scope is determined | Hooks and deployment history |
 |---|---|---|
-| Sync toàn Application theo luồng thông thường | Không truyền danh sách resource để giới hạn operation | Sử dụng luồng sync thông thường theo cấu hình; có thể ghi history khi thành công |
-| Selective sync theo resource | Người vận hành chọn resource cụ thể | Có giới hạn riêng đã nêu ở phần selective sync |
-| Toàn Application với `ApplyOutOfSyncOnly=true` | Argo CD bỏ qua việc áp dụng lại object đã đồng bộ theo kết quả so sánh | Theo tài liệu hiện hành, hooks vẫn chạy và sync vẫn được ghi history |
+| Normal full-Application sync | No resource list passed to restrict the operation | Uses normal configured sync flow; can record history on success |
+| Resource-based selective sync | Operator selects specific resources | Subject to the selective sync limitations noted earlier |
+| Full Application with `ApplyOutOfSyncOnly=true` | Argo CD skips re-applying objects already in sync per comparison result | Per current documentation, hooks still run and sync is still recorded in history |
 
-`ApplyOutOfSyncOnly` dùng kết quả so sánh để giảm số object phải áp dụng, hữu ích khi Application lớn. Nó không phải danh sách resource do người vận hành tự chọn. Tài liệu [Apply Resources OutOfSync Only](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#apply-resources-outofsync-only) phân biệt rõ hành vi này với selective sync.
+`ApplyOutOfSyncOnly` uses comparison results to reduce how many objects must be applied, which helps with large Applications. It is not an operator-picked resource list. The [Apply Resources OutOfSync Only](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#apply-resources-outofsync-only) documentation clearly distinguishes this behavior from selective sync.
 
-Ví dụ khai báo tùy chọn ở Application:
+Example configuration on an Application:
 
 ```yaml
 spec:
@@ -61,102 +61,102 @@ spec:
       - ApplyOutOfSyncOnly=true
 ```
 
-Đây là một phần cấu hình Application, không phải manifest đầy đủ. Khi sử dụng, phải giữ các field hiện có và cập nhật qua nơi thực sự quản lý Application. Nếu Application được sinh bởi ApplicationSet hoặc được một Application cha quản lý, sửa trực tiếp object sinh ra có thể bị bộ quản lý đó ghi lại.
+This is a fragment of Application configuration, not a full manifest. When using it, preserve existing fields and update through whatever actually manages the Application. If the Application is generated by an ApplicationSet or managed by a parent Application, editing the generated object directly may be overwritten by its manager.
 
-Bật tùy chọn này không có nghĩa bật automated sync. “Khi nào bắt đầu operation” và “operation áp dụng những object nào” là hai quyết định khác nhau. Cấu hình automated sync được mô tả riêng trong [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Enabling this option does not mean enabling automated sync. “When to start an operation” and “which objects the operation applies” are two separate decisions. Automated sync configuration is described separately in [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Trong CLI hiện hành, cũng có thể yêu cầu áp dụng riêng những resource đang khác biệt cho một lần sync:
+In the current CLI, you can also request applying only out-of-sync resources for a single sync:
 
 ```sh
 argocd app sync shop-lab --argocd-context lab-argocd --apply-out-of-sync-only
 ```
 
-Nếu đồng thời thêm bộ lọc resource, đừng lấy thuộc tính của `ApplyOutOfSyncOnly` để kết luận operation đó đã trở thành sync toàn Application. Kiểm tra yêu cầu thực tế và thử nghiệm đúng phiên bản đang vận hành.
+If you also add resource filters at the same time, do not use `ApplyOutOfSyncOnly`'s properties to conclude that the operation became a full-Application sync. Check the actual request and test against the exact version you operate.
 
-## 5. Đồng bộ toàn Application bằng CLI và UI
+## 5. Syncing the full Application via CLI and UI
 
-Ví dụ tối thiểu cho một Application:
+Minimal example for an Application:
 
 ```sh
 argocd app sync shop-lab --argocd-context lab-argocd
 ```
 
-Trước lệnh này, phải kiểm tra server, Application, destination, revision, diff và sync options. `lab-argocd` là tên context minh họa đã đăng nhập; nó chọn Argo CD server cho CLI thông thường, không phải namespace đích.
+Before this command, verify the server, Application, destination, revision, diff, and sync options. `lab-argocd` is an illustrative logged-in context name; it selects the Argo CD server for normal CLI mode, not the destination namespace.
 
-Trong UI, mở đúng Application, xem diff rồi mở bảng Sync. Kiểm tra tập resource được đưa vào operation. Muốn thực hiện luồng toàn Application, hãy bảo đảm không còn một bộ chọn giới hạn từ thao tác trước đó. Tên và vị trí checkbox có thể khác giữa phiên bản, nên đọc danh sách resource và tùy chọn thay vì chỉ nhớ vị trí nút.
+In the UI, open the right Application, inspect the diff, then open the Sync panel. Check the resource set included in the operation. To perform a full-Application flow, ensure no leftover selection filter from a previous action remains active. Checkbox names and positions can differ across versions, so read the resource list and options rather than relying on button placement memory.
 
-Prune là một quyết định riêng. Lệnh tối thiểu không thể hiện yêu cầu cho phép prune bằng cờ `--prune`. Tuy nhiên, cần đọc cả cấu hình Application và annotation resource để hiểu hành vi operation; không suy luận chỉ từ độ dài dòng lệnh.
+Prune is a separate decision. The minimal command does not pass a `--prune` flag to allow pruning. However, read both Application configuration and resource annotations to understand operation behavior; do not infer from command length alone.
 
-Trong luồng thông thường, hooks có thể điều phối kiểm tra trước triển khai, thao tác chính và kiểm tra sau triển khai. Ví dụ, PreSync thất bại có thể chặn việc tiếp tục áp dụng manifest chính; PostSync có thể thực hiện một bài kiểm tra sau khi điều kiện yêu cầu đã đạt. Các phase và wave được mô tả trong [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+In the normal flow, hooks can coordinate pre-deployment checks, main actions, and post-deployment checks. For instance, a failing PreSync can block applying main manifests; a PostSync can run a test once required conditions are met. Phases and waves are described in [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Full sync vẫn không phải một giao dịch nguyên tử. Nếu một phần đã thay đổi rồi phần khác lỗi, cần xác định trạng thái thực tế của những resource đã xử lý. Không mặc định mọi thứ đã tự hoàn tác.
+A full sync is still not an atomic transaction. If part applied and another part failed, determine the actual state of processed resources. Do not assume everything reverted automatically.
 
-## 6. Chọn chính xác resource bằng CLI
+## 6. Selecting exact resources with the CLI
 
-Cờ `--resource` nhận định dạng `GROUP:KIND:NAME`. Với core API group, phần group để trống nhưng giữ dấu hai chấm đầu. Namespace có thể được đưa vào phần tên khi cần phân biệt các resource trùng tên ở nhiều namespace.
+The `--resource` flag accepts the format `GROUP:KIND:NAME`. For the core API group, leave the group empty while keeping the leading colon. Namespace can be included in the name portion when needed to distinguish resources with the same name across namespaces.
 
 ```sh
 argocd app sync shop-lab --argocd-context lab-argocd --resource :ConfigMap:frontend-settings
 ```
 
-Ví dụ chọn hai resource:
+Example selecting two resources:
 
 ```sh
 argocd app sync shop-lab --argocd-context lab-argocd --resource :ConfigMap:frontend-settings --resource apps:Deployment:frontend
 ```
 
-Ví dụ chỉ rõ namespace của resource:
+Example specifying the resource's namespace:
 
 ```sh
 argocd app sync shop-lab --argocd-context lab-argocd --resource :ConfigMap:shop-lab/frontend-settings
 ```
 
-`apps` trong ví dụ Deployment là API group, không phải `apps/v1`. Kind cần đúng với resource. Hãy lấy danh tính từ manifest đã render và trạng thái Application thay vì đoán từ tên file trong Git. Cách viết bộ lọc và ví dụ namespace có trong [tham chiếu `argocd app sync`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+`apps` in the Deployment example is the API group, not `apps/v1`. Kind must match the resource. Take identities from the rendered manifests and Application state rather than guessing from Git filenames. Filter syntax and namespace examples are in the [`argocd app sync` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
-CLI còn hỗ trợ ký tự đại diện, biểu thức loại trừ và bộ lọc theo label của resource. Các cách đó có thể mở rộng hoặc thu hẹp tập chọn nhiều hơn dự kiến. Khi chưa cần, dùng tên cụ thể giúp việc xem xét operation dễ hơn.
+The CLI also supports wildcards, exclusion expressions, and resource label filters. Those can broaden or narrow the selection more than expected. When not needed, using explicit names makes operation review easier.
 
-Đừng nhầm `-l/--selector`, dùng để chọn các Application theo label, với `--label`, dùng để lọc resource trong lệnh sync. Một sai khác nhỏ ở đây có thể biến thao tác trên một resource thành thao tác trên nhiều Application.
+Do not confuse `-l/--selector`, which selects Applications by label, with `--label`, which filters resources inside a sync command. A small slip here can turn an action on one resource into an action across multiple Applications.
 
-Nếu Application nằm ngoài namespace Argo CD mặc định, dùng `--app-namespace` theo cấu hình hệ thống để chỉ ra namespace chứa đối tượng Application. Cờ đó không thay thế phần namespace của resource và không đổi `spec.destination.namespace`.
+If the Application resides outside the default Argo CD namespace, use `--app-namespace` per system configuration to specify the namespace containing the Application object. That flag does not replace the resource namespace and does not alter `spec.destination.namespace`.
 
-## 7. Đọc kỹ cả trường hợp “đã chọn đủ tất cả”
+## 7. Look closely even when “all resources were selected”
 
-Không chỉ đếm số resource được chọn rồi kết luận operation tương đương sync thông thường. Cách yêu cầu được gửi cũng có thể ảnh hưởng tới hành vi.
+Do not simply count selected resources and conclude the operation is equivalent to a normal sync. How the request is represented can also affect behavior.
 
-Trong mã nguồn Argo CD v3.6.3, một sync request có danh sách resource không rỗng khiến luồng xử lý bỏ qua hooks; điều kiện ghi revision history của operation thành công cũng yêu cầu danh sách đó rỗng. Vì vậy, một lệnh CLI truyền tường minh bộ lọc để khớp toàn bộ resource hiện tại vẫn cần được xem xét như yêu cầu có lựa chọn resource, thay vì suy luận từ số resource trùng khớp. Xem [controller/sync.go tại v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/controller/sync.go).
+In the Argo CD v3.6.3 source code, a sync request with a non-empty resource list causes the execution flow to skip hooks; recording revision history for a successful operation also requires that list to be empty. Therefore, a CLI command that explicitly passes filters matching every current resource must still be treated as a request with resource selection rather than inferring equivalence from the matched count. See [controller/sync.go at v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/controller/sync.go).
 
-Chi tiết này không phải hướng dẫn dựa vào phần triển khai nội bộ để vận hành thường ngày. Nó giải thích vì sao cần dùng đúng luồng thao tác cho mục tiêu mong muốn. Nếu cần sync toàn Application với hooks, hãy dùng luồng sync toàn Application và kiểm tra sync strategy cùng các tùy chọn đang có.
+This detail is not guidance to rely on internal implementation details for daily operations. It explains why you should use the proper workflow for your intended goal. When you need a full-Application sync with hooks, use the full-Application sync flow and check the active sync strategy and options.
 
-Với UI, không suy đoán payload chỉ từ chữ “Select all”. Một phiên bản giao diện có thể tối ưu cách gửi yêu cầu. Khi quy trình phụ thuộc vào hành vi hooks/history, xác nhận bằng tài liệu và kiểm thử trên phiên bản thật của hệ thống, cùng kết quả operation quan sát được.
+With the UI, do not guess the payload solely from the words “Select all”. A UI version may optimize how the request is sent. When a workflow depends on hooks/history behavior, verify against documentation and testing on your actual system version, along with observed operation results.
 
-## 8. Tác động tới phụ thuộc và tính nhất quán của release
+## 8. Impact on dependencies and release consistency
 
-Giả sử một release gồm ba thay đổi có quan hệ:
+Suppose a release consists of three related changes:
 
-- ConfigMap bổ sung field cấu hình phiên bản mới.
-- Deployment sử dụng image mới cần field đó.
-- Service đổi cổng để phù hợp với image mới.
+- ConfigMap adds a new-version configuration field.
+- Deployment uses a new image that requires that field.
+- Service changes its port to match the new image.
 
-Nếu chỉ triển khai Deployment, Pod có thể chạy mã mới trong khi cấu hình và đường truy cập vẫn ở trạng thái cũ. Nếu chỉ triển khai Service, traffic có thể được định tuyến theo giả định chưa phù hợp với workload đang chạy. Đây là quan hệ do ứng dụng thiết kế; việc cùng nằm trong một commit không tự tạo một giao dịch đồng bộ cho chúng.
+If only the Deployment is deployed, Pods may run new code while configuration and traffic routing remain in the old state. If only the Service is deployed, traffic may be routed under assumptions not yet valid for the running workload. These are dependencies by application design; being in the same commit does not create a synchronized transaction across them.
 
-Waves chỉ có thể điều phối những gì thực sự nằm trong phạm vi operation, theo cơ chế của Argo CD. Một resource bị bỏ khỏi lựa chọn không tự được thêm lại chỉ vì resource khác cần nó. Vì vậy, trước selective sync, viết rõ tập resource phụ thuộc cần đồng bộ cùng nhau và cách xác minh tính tương thích với phần chưa thay đổi.
+Waves can only coordinate what is actually inside the operation's scope, per Argo CD's mechanism. A resource omitted from selection is not automatically added back just because another resource depends on it. Therefore, before selective sync, write down the dependent resources that must be synced together and how compatibility with unchanged parts will be verified.
 
-Cũng cần phân biệt tài nguyên tồn tại với tác động lên ứng dụng. Một ConfigMap mới trong API không bảo đảm mọi tiến trình đang chạy đã sử dụng cấu hình mới. Cách ứng dụng đọc cấu hình là một phần cần kiểm chứng riêng.
+Also distinguish a resource existing from its effect on the application. A new ConfigMap in the API does not guarantee all running processes have picked up the new configuration. How the application reads configuration requires separate verification.
 
-Nếu đội thường xuyên phải chọn cùng một nhóm resource để triển khai độc lập, hãy xem lại ranh giới Application và vòng đời phát hành. Một Application quá rộng có thể buộc người vận hành dùng bộ lọc như một quy trình phát hành cố định nhưng thiếu mức truy vết và kiểm soát cần thiết.
+If a team routinely has to pick the same subset of resources to deploy independently, re-evaluate Application boundaries and release lifecycles. An overly broad Application can force operators into using filters as a recurring release process without the traceability and controls required.
 
-## 9. Operation thành công, Application vẫn OutOfSync
+## 9. Operation succeeded, Application still OutOfSync
 
-Sau selective sync, đọc trạng thái ở hai phạm vi:
+After selective sync, read state at two levels:
 
-| Câu hỏi | Nguồn quan sát |
+| Question | Observation source |
 |---|---|
-| Những resource được chọn đã xử lý thành công chưa? | Operation details và kết quả từng resource |
-| Còn resource nào khác với tập đích không? | So sánh và sync status của toàn Application |
-| Workload có đạt điều kiện health không? | Resource health và trạng thái controller |
-| Chức năng người dùng có đúng không? | Kiểm tra chức năng, log, metric và dữ liệu liên quan |
+| Were the selected resources processed successfully? | Operation details and per-resource results |
+| Do any resources still differ from the target set? | Comparison and sync status of the whole Application |
+| Do workloads meet health conditions? | Resource health and controller statuses |
+| Does user functionality work properly? | Functional checks, logs, metrics, and related data |
 
-Các lệnh quan sát cơ bản:
+Basic observation commands:
 
 ```sh
 argocd app get shop-lab --argocd-context lab-argocd --show-operation
@@ -164,53 +164,53 @@ argocd app get shop-lab --argocd-context lab-argocd --refresh
 argocd app diff shop-lab --argocd-context lab-argocd
 ```
 
-Lệnh đầu cho biết operation gần đây. Refresh cập nhật dữ liệu quan sát; nó không có nghĩa gửi một selective sync mới. Các cờ xem operation và refresh được mô tả trong [tham chiếu `argocd app get`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+The first shows the recent operation. Refresh updates observation data; it does not submit another selective sync. Flags for inspecting operations and refreshing are described in the [`argocd app get` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-Không dùng một trạng thái `Healthy` để phủ nhận phần `OutOfSync`. Các resource đang chạy có thể còn khỏe theo tiêu chí health nhưng chưa đúng release mong muốn. Ngược lại, một ứng dụng có thể đồng bộ manifest xong nhưng workload chưa khỏe.
+Do not use a `Healthy` status to dismiss an `OutOfSync` state. Running resources may be healthy under health checks yet still not match the desired release. Conversely, an application may have synced manifests while workloads are not yet healthy.
 
-Nếu chạy `app wait --sync` cho toàn Application sau khi cố ý để một resource chưa đồng bộ, điều kiện chờ có thể chưa đạt. Đó là kết quả phù hợp với trạng thái một phần, không phải lý do tự động thử lại operation cũ. Cần kiểm tra phần còn lại trước khi quyết định bước kế tiếp. Tham khảo [các điều kiện của `argocd app wait`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/).
+If you run `app wait --sync` for the whole Application after intentionally leaving a resource unsynced, the wait condition may not be satisfied. That outcome accurately reflects partial state, not a reason to automatically retry the old operation. Check the remaining parts before deciding the next step. Refer to [`argocd app wait` conditions](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/).
 
-## 10. History và kế hoạch khôi phục
+## 10. History and recovery planning
 
-Deployment history nên được đọc cùng revision và thời điểm của những operation tương ứng:
+Deployment history should be read alongside the revisions and timestamps of corresponding operations:
 
 ```sh
 argocd app history shop-lab --argocd-context lab-argocd
 ```
 
-Lệnh này hiển thị lịch sử triển khai Application, theo [tham chiếu `argocd app history`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_history/). Không xem nó như bản chụp toàn bộ cluster hoặc cơ sở dữ liệu.
+This command shows Application deployment history, per the [`argocd app history` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_history/). Do not treat it as a snapshot of the entire cluster or database.
 
-Giả sử lần full sync gần nhất ở commit A, còn một selective sync vừa đưa riêng ConfigMap sang B. Không được ghi nhận rằng toàn Application đã triển khai B chỉ vì operation chọn lọc có trạng thái thành công. Trạng thái kết hợp cần được mô tả trực tiếp trong biên bản.
+Suppose the last full sync was at commit A, while a selective sync just moved only the ConfigMap to B. You must not record that the entire Application deployed B simply because the selective operation succeeded. The mixed state must be described directly in the record.
 
-Nếu cần khôi phục sau selective sync, có thể phải cập nhật Git để mô tả lại trạng thái muốn đạt hoặc dùng quy trình triển khai lại phù hợp. Một bản ghi full sync cũ vẫn có ý nghĩa theo phạm vi của nó, nhưng không có nghĩa có bản ghi rollback riêng cho trạng thái hỗn hợp vừa tạo.
+If recovery is needed after a selective sync, you may need to update Git to re-declare the desired state or use an appropriate redeployment process. An old full-sync entry remains meaningful for its own scope, but that does not mean a separate rollback entry exists for the mixed state just created.
 
-Trước mọi hành động khôi phục, đọc trạng thái hiện tại, xác định resource đã thay đổi và đánh giá tác động dữ liệu. Triển khai lại YAML cũ không tự đảo ngược migration, tác động ra hệ thống bên ngoài hoặc dữ liệu đã được ứng dụng ghi.
+Before any recovery action, read current state, identify which resources changed, and evaluate data impact. Redeploying old YAML does not automatically reverse migrations, effects on external systems, or data written by the application.
 
-Mục tiêu là đưa hệ thống tới một trạng thái mong muốn được hiểu và truy vết được, đồng thời xử lý nguyên nhân phải triển khai một phần. Không chỉ tìm cách làm nhãn tổng hợp chuyển màu.
+The goal is to bring the system to an understood, traceable desired state while addressing why a partial deployment was needed—not merely turning an aggregate status indicator green.
 
-## 11. Selective sync không thay thế chính sách prune và quyền
+## 11. Selective sync does not replace prune policy or permissions
 
-Việc không chọn một resource trong operation hiện tại không phải chính sách giữ lại resource lâu dài. Những lần sync sau, automation hoặc thao tác xóa Application vẫn tuân theo cấu hình và quyền tương ứng.
+Omitting a resource from the current operation is not a long-term retention policy for that resource. Subsequent syncs, automation, or deleting the Application still follow their respective configurations and permissions.
 
-Tương tự, chọn một resource không mặc nhiên cho phép xóa nó. Prune cần được xem xét riêng, cùng vòng đời, quyền sở hữu và các tùy chọn như `Prune=false` hoặc yêu cầu xác nhận. Đừng gộp `--prune` vào một lệnh selective sync chỉ để xử lý một phần chênh lệch không liên quan.
+Similarly, selecting a resource does not implicitly authorize deleting it. Prune must be evaluated separately along with lifecycle, ownership, and options like `Prune=false` or confirmation requirements. Do not bundle `--prune` into a selective sync command just to clean up an unrelated discrepancy.
 
-Bộ lọc resource cũng không phải ranh giới phân quyền. Nó thể hiện ý định của operation được yêu cầu, không tự làm giảm quyền tài khoản hoặc quyền Argo CD có ở destination cluster. Những giới hạn truy cập cần được thể hiện trong RBAC, AppProject và Kubernetes authorization phù hợp.
+Resource filtering is also not an authorization boundary. It expresses the intent of the requested operation, without reducing the user's or Argo CD's permissions on the destination cluster. Access restrictions must be enforced through RBAC, AppProject, and appropriate Kubernetes authorization.
 
-Nếu automated sync đang bật, các resource cố ý chưa chọn có thể được operation tự động sau đó đưa về tập đích. Muốn quan sát trạng thái một phần trong lab, phải dùng Application có chính sách thủ công và không có automation khác triển khai thay đổi. Không tắt automation của hệ thống dùng chung chỉ để thử bài học.
+If automated sync is enabled, resources intentionally left unselected may be reconciled to the target set by a later automatic operation. To observe partial state in a lab, use an Application with a manual policy and no other automation deploying changes. Do not turn off automation on a shared system just to try out the lesson.
 
-## 12. Bài thực hành: hai ConfigMap và một lần sync có giới hạn
+## 12. Practice lab: two ConfigMaps and one scoped sync
 
-### Chuẩn bị môi trường
+### Environment setup
 
-Dùng Application lab tên `selective-sync-lab`, trỏ tới thư mục Git `labs/selective-sync`, với destination namespace `selective-sync-lab`. Namespace và Application đã được tạo trước. Application dùng đồng bộ thủ công, không có hooks, không bật `ApplyOutOfSyncOnly`, không có bộ quản lý khác liên tục áp dụng các ConfigMap này.
+Use a lab Application named `selective-sync-lab`, pointing to Git directory `labs/selective-sync`, with destination namespace `selective-sync-lab`. The namespace and Application have been pre-created. The Application uses manual sync, has no hooks, does not enable `ApplyOutOfSyncOnly`, and has no other controller continuously applying these ConfigMaps.
 
-Tài khoản đã đăng nhập đúng Argo CD context `lab-argocd`; Kubernetes context `lab-cluster` trỏ tới destination cluster để đọc kết quả. Thay hai tên context minh họa bằng giá trị thật của lab. Các lệnh Sync dưới đây sẽ ghi lên cluster khi bạn chạy; chỉ thực hiện ở phạm vi lab đã xác nhận.
+Your account is logged into Argo CD context `lab-argocd`; Kubernetes context `lab-cluster` points to the destination cluster for checking results. Replace both illustrative context names with real lab values. The Sync commands below write to the cluster when run; only execute within a confirmed lab scope.
 
-Bài không cần Deployment, image hay dữ liệu bí mật. Hai ConfigMap độc lập giúp nhìn rõ phạm vi operation. Chúng không dùng để chứng minh hooks có chạy hay không; hành vi hooks phải được kiểm chứng riêng nếu quy trình triển khai thật dựa vào hooks.
+This exercise needs no Deployments, images, or secrets. Two independent ConfigMaps make operation scope easy to see. They are not used to demonstrate whether hooks run; hook behavior must be verified separately if real deployment workflows rely on hooks.
 
-### Bước 1: triển khai trạng thái A đầy đủ
+### Step 1: deploy full state A
 
-Tạo file `frontend.yaml` trong thư mục nguồn:
+Create `frontend.yaml` in the source directory:
 
 ```yaml
 apiVersion: v1
@@ -221,7 +221,7 @@ data:
   release: release-a
 ```
 
-Tạo file `backend.yaml`:
+Create `backend.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -232,9 +232,9 @@ data:
   release: release-a
 ```
 
-Manifest không đặt namespace; Application phải đưa chúng vào destination namespace đã chuẩn bị. Commit và push trạng thái này, ghi lại commit A. Sau khi refresh, kiểm tra manifest đã render và tập resource đúng hai ConfigMap.
+The manifests omit namespaces; the Application must place them into the prepared destination namespace. Commit and push this state, and record commit A. After refreshing, check the rendered manifests and confirm the resource set contains exactly these two ConfigMaps.
 
-Thực hiện full sync ban đầu:
+Run the initial full sync:
 
 ```sh
 argocd app get selective-sync-lab --argocd-context lab-argocd --refresh
@@ -242,7 +242,7 @@ argocd app diff selective-sync-lab --argocd-context lab-argocd
 argocd app sync selective-sync-lab --argocd-context lab-argocd
 ```
 
-Đọc operation và cả hai ConfigMap:
+Inspect the operation and both ConfigMaps:
 
 ```sh
 argocd app get selective-sync-lab --argocd-context lab-argocd --show-operation
@@ -250,11 +250,11 @@ kubectl --context lab-cluster -n selective-sync-lab get configmap frontend-setti
 argocd app history selective-sync-lab --argocd-context lab-argocd
 ```
 
-Cả hai ConfigMap phải có `release-a`. Ghi lại history ban đầu nếu hệ thống lưu deployment history; cấu hình giới hạn lịch sử có thể làm bản ghi cũ không được giữ. Không phụ thuộc vào một số ID cố định.
+Both ConfigMaps should have `release-a`. Record the initial history if the system retains deployment history; history limit settings may prevent older entries from being kept. Do not depend on a fixed ID number.
 
-### Bước 2: thay đổi cả hai ConfigMap trong Git
+### Step 2: change both ConfigMaps in Git
 
-Đổi `data.release` của cả hai file thành `release-b`, commit và push. Ghi lại commit B. Không đổi tên, namespace hoặc loại resource. Refresh Application, xem diff và đọc live ConfigMap:
+Change `data.release` in both files to `release-b`, commit, and push. Record commit B. Do not change names, namespaces, or resource kinds. Refresh the Application, check the diff, and read the live ConfigMaps:
 
 ```sh
 argocd app get selective-sync-lab --argocd-context lab-argocd --refresh
@@ -262,19 +262,19 @@ argocd app diff selective-sync-lab --argocd-context lab-argocd
 kubectl --context lab-cluster -n selective-sync-lab get configmap frontend-settings backend-settings -o yaml
 ```
 
-Kỳ vọng target của cả hai đã là B, live của cả hai vẫn A. Nếu live đã đổi, kiểm tra chính sách sync và tác nhân khác trước khi tiếp tục. Giữ branch không có commit mới trong lúc thực hành để tránh so sánh hai operation sử dụng các revision khác nhau.
+Expect both targets to be B while both live values remain A. If live has changed, check sync policy and other actors before continuing. Keep the branch free of new commits during practice to avoid comparing two operations using different revisions.
 
-### Bước 3: chỉ đồng bộ frontend
+### Step 3: sync only frontend
 
-Kiểm tra Application, revision và diff một lần nữa rồi gửi yêu cầu chọn đúng ConfigMap:
+Check the Application, revision, and diff once more, then submit a request selecting only that ConfigMap:
 
 ```sh
 argocd app sync selective-sync-lab --argocd-context lab-argocd --resource :ConfigMap:selective-sync-lab/frontend-settings
 ```
 
-Trong UI, thao tác tương đương là chọn đúng `frontend-settings` cho operation và kiểm tra không đưa `backend-settings` vào tập chọn. Chỉ dùng một đường đi UI hoặc CLI cho bước này.
+In the UI, the equivalent action is selecting only `frontend-settings` for the operation and verifying `backend-settings` is not in the selection. Use only one path—UI or CLI—for this step.
 
-Sau đó đọc lại:
+Read back afterward:
 
 ```sh
 argocd app get selective-sync-lab --argocd-context lab-argocd --show-operation
@@ -283,25 +283,25 @@ kubectl --context lab-cluster -n selective-sync-lab get configmap frontend-setti
 argocd app history selective-sync-lab --argocd-context lab-argocd
 ```
 
-Quan sát từng kết quả thay vì giả định lệnh thành công là đủ. Kỳ vọng frontend đã có `release-b`, backend vẫn `release-a`, và phần khác biệt của backend vẫn tồn tại khi so sánh toàn Application.
+Observe each output rather than assuming command success is enough. Expect frontend to have `release-b`, backend still `release-a`, and backend's difference to persist when comparing the whole Application.
 
-### Bước 4: giải thích trạng thái trung gian
+### Step 4: explain the intermediate state
 
-| Resource hoặc chỉ báo | Sau trạng thái A | Sau selective sync frontend tại B |
+| Resource or indicator | After state A | After selective sync of frontend at B |
 |---|---|---|
 | Target frontend | `release-a` | `release-b` |
 | Live frontend | `release-a` | `release-b` |
 | Target backend | `release-a` | `release-b` |
 | Live backend | `release-a` | `release-a` |
-| Toàn Application | Đã khớp A sau reconcile | Còn khác biệt ở backend |
+| Whole Application | Matched A after reconcile | Still differs on backend |
 
-Trong biên bản, ghi “đã đồng bộ frontend tới B; backend còn A”. Không ghi “đã triển khai release B đầy đủ”. Nếu một chức năng cần cả hai giá trị cùng B thì phải kiểm tra tính tương thích trước khi tạo trạng thái trung gian như vậy ở hệ thống thật.
+In the record, write “synced frontend to B; backend remains at A”. Do not write “fully deployed release B”. If a feature requires both values to be B together, compatibility must be verified before creating such an intermediate state in a real system.
 
-Việc không xuất hiện một bản ghi deployment mới cho trạng thái chọn lọc phù hợp với cơ chế đã học. Đừng dùng thiếu bản ghi đó để kết luận operation chưa chạy; live resource và operation details cho biết phần thay đổi đã xảy ra.
+No new deployment history entry appearing for the partial state matches the mechanism learned. Do not use the missing entry to conclude the operation did not run; live resources and operation details show the change occurred.
 
-### Bước 5: đồng bộ toàn Application tới B
+### Step 5: sync the full Application to B
 
-Xác nhận revision nguồn vẫn là commit B, sau đó bỏ bộ lọc resource:
+Verify the source revision is still commit B, then drop the resource filter:
 
 ```sh
 argocd app diff selective-sync-lab --argocd-context lab-argocd
@@ -312,46 +312,46 @@ kubectl --context lab-cluster -n selective-sync-lab get configmap frontend-setti
 argocd app history selective-sync-lab --argocd-context lab-argocd
 ```
 
-Kỳ vọng cả hai live ConfigMap đều có `release-b` và không còn chênh lệch dữ liệu lab sau khi reconcile cập nhật. Kiểm tra revision operation thực tế cùng kết quả từng resource. Nếu lịch sử được lưu, đối chiếu bản ghi triển khai đầy đủ B với trạng thái trung gian ở bước trước.
+Expect both live ConfigMaps to have `release-b` and no lab data differences remaining after reconciliation updates. Check the actual operation revision and per-resource results. If history is retained, compare the full deployment entry for B against the intermediate state from the previous step.
 
-Bài không yêu cầu xóa namespace hoặc Application. Dọn môi trường theo quy trình vòng đời lab đã chọn và hiểu rõ chính sách xóa/prune trước khi thực hiện.
+This lesson does not require deleting the namespace or Application. Clean up the environment per your chosen lab lifecycle process and understand deletion/prune policies before doing so.
 
-## 13. Chọn cơ chế theo mục đích
+## 13. Choosing the mechanism by purpose
 
-| Mục đích | Hướng lựa chọn |
+| Purpose | Direction to choose |
 |---|---|
-| Phát hành một thay đổi có nhiều resource phụ thuộc nhau | Xem toàn bộ diff và dùng luồng sync đầy đủ cùng các bước kiểm chứng đã thiết kế |
-| Giảm áp lực API của Application rất lớn | Đánh giá `ApplyOutOfSyncOnly` và tác động thực tế, đo lường trên môi trường phù hợp |
-| Cần xử lý riêng một resource trong tình huống đã hiểu | Selective sync có thể phù hợp nếu đã xác định phụ thuộc, truy vết và kế hoạch đưa phần còn lại về trạng thái mong muốn |
-| Muốn bỏ qua một hook đang thất bại | Điều tra nguyên nhân và hợp đồng của hook trước khi thay đổi quy trình |
-| Một nhóm resource phải phát hành độc lập thường xuyên | Xem lại ranh giới Application và cấu trúc release |
+| Releasing a change with multiple interdependent resources | Inspect the entire diff and use the full sync flow with designed verification steps |
+| Reducing API load on a very large Application | Evaluate `ApplyOutOfSyncOnly` and actual impact, measuring in a suitable environment |
+| Handling a single resource separately in a well-understood situation | Selective sync may fit if dependencies, traceability, and a plan to reconcile the rest are established |
+| Wanting to bypass a failing hook | Investigate the root cause and contract of the hook before altering the workflow |
+| A group of resources must release independently on a regular basis | Revisit Application boundaries and release structure |
 
-Không có số lượng resource tối thiểu khiến selective sync tự an toàn. Một ConfigMap duy nhất cũng có thể là cấu hình chung của nhiều workload. Ngược lại, một Application chỉ chứa các object lab độc lập giúp thử cơ chế mà không tạo quan hệ dữ liệu khó đánh giá.
+There is no minimum resource count that makes selective sync automatically safe. Even a single ConfigMap can be shared configuration for multiple workloads. Conversely, an Application containing only independent lab objects lets you test the mechanism without introducing hard-to-assess data coupling.
 
-Trước selective sync, cần có câu trả lời cụ thể cho: vì sao chỉ chọn tập này, tập còn lại đang ở trạng thái nào, thành công được kiểm tra bằng gì và khi nào ứng dụng trở về một trạng thái được mô tả đầy đủ trong nguồn.
+Before selective sync, have concrete answers to: why select only this subset, what state is the rest in, how will success be verified, and when will the application return to a state fully described in the source.
 
-## 14. Những cách hiểu sai cần sửa
+## 14. Misconceptions to correct
 
-**“Operation succeeded nghĩa là toàn bộ release đã được triển khai.”** Kết luận phải gắn với phạm vi operation. Hãy kiểm tra trạng thái toàn Application và live resource còn lại.
+**“Operation succeeded means the entire release was deployed.”** Conclusions must be tied to operation scope. Check whole-Application status and the remaining live resources.
 
-**“Chọn hết resource bằng nhiều cờ thì chắc chắn giống lệnh không có bộ lọc.”** Cần xem cách request được biểu diễn và hành vi phiên bản. Dùng đúng luồng thao tác cho mục tiêu triển khai đầy đủ.
+**“Selecting all resources via multiple flags is definitely identical to the unfiltered command.”** Check how the request is represented and version behavior. Use the proper workflow for full-deployment goals.
 
-**“Chỉ áp dụng object OutOfSync cũng luôn bỏ qua mọi bước trước/sau.”** Không suy ra điều đó từ số lượng object. Cần phân biệt tối ưu theo kết quả so sánh với resource selection.
+**“Applying only OutOfSync objects also always skips pre/post steps.”** Do not infer that from object count. Distinguish comparison-based optimization from resource selection.
 
-**“Không chọn resource đồng nghĩa bảo vệ resource khỏi mọi thay đổi sau này.”** Bộ chọn hiện tại không thay thế cấu hình vòng đời, quyền hoặc chính sách của operation sau.
+**“Not selecting a resource means protecting it from all future changes.”** The current selector does not replace lifecycle configuration, permissions, or policies of later operations.
 
-**“Không có bản ghi history nghĩa là resource chưa thay đổi.”** Hãy đọc live state và operation details, không chỉ một nguồn quan sát.
+**“No history entry means the resource did not change.”** Read live state and operation details, not just a single observation source.
 
-**“Selective sync là cách sửa lâu dài cho Application quá lớn.”** Nếu dùng lặp lại như quy trình release thường xuyên, cần thiết kế lại phạm vi và cách truy vết thay đổi.
+**“Selective sync is a long-term fix for an oversized Application.”** If used repeatedly as a routine release workflow, redesign scope and change traceability.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Git đổi hai ConfigMap nhưng operation chỉ chọn một. Có thể operation thành công trong khi Application vẫn `OutOfSync` không? Hãy mô tả giá trị target/live của từng ConfigMap.
-2. Tại sao cần phân biệt danh sách resource trong request với số object được áp dụng thành công?
-3. `--selector` chọn Application khác gì `--resource` chọn manifest trong Application?
-4. `ApplyOutOfSyncOnly` giải quyết mục đích nào, và vì sao không nên dùng tên “selective” một cách chung chung cho cả hai cơ chế?
-5. Nếu một Deployment mới cần ConfigMap mới nhưng chỉ Deployment được chọn, bạn phải kiểm tra hợp đồng nào của ứng dụng?
-6. Sau selective sync, cần ghi nhận gì để người trực ca tiếp theo hiểu trạng thái hiện tại?
-7. Khi một nhóm resource thường xuyên phải triển khai độc lập, quyết định kiến trúc nào đáng xem lại?
+1. Git modifies two ConfigMaps, but the operation selects only one. Can the operation succeed while the Application stays `OutOfSync`? Describe the target/live values of each ConfigMap.
+2. Why must you distinguish the resource list in the request from the count of objects applied successfully?
+3. How does `--selector` selecting Applications differ from `--resource` selecting manifests inside an Application?
+4. What purpose does `ApplyOutOfSyncOnly` address, and why should the word “selective” not be used loosely for both mechanisms?
+5. If a new Deployment requires a new ConfigMap yet only the Deployment is selected, which application contract must you verify?
+6. After a selective sync, what should be recorded so the next on-call operator understands the current state?
+7. When a subset of resources frequently needs independent releases, which architectural decision should be revisited?
 
-Một câu trả lời tốt phải chỉ ra được phạm vi operation, phần chưa đồng bộ, các đầu vào revision thực tế và kế hoạch hoàn tất hoặc khôi phục. Việc dùng đúng nút hoặc đúng cú pháp chỉ là một phần của thao tác triển khai có thể kiểm chứng.
+A good answer states the operation scope, the unsynced portion, the actual revision inputs, and the plan to complete or recover. Using the right button or syntax is only one part of a verifiable deployment action.

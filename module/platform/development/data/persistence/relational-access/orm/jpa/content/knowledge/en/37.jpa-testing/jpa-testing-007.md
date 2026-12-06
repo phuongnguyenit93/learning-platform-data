@@ -1,59 +1,59 @@
-# Kiểm thử JPQL, Criteria, DTO và native SQL
+# Testing JPQL, Criteria, DTOs, and Native SQL
 
-Khi sử dụng JPA, một câu truy vấn **chạy được** chưa chắc đã **đúng**. Nó có thể trả thiếu bản ghi, nhân đôi Order vì `JOIN` tới collection, đếm sai khi phân trang, đổi thứ tự khi nhiều rows có cùng ngày tạo, chỉ hoạt động trên H2 nhưng lỗi trên PostgreSQL, hoặc trả DTO có những trường không đúng như hợp đồng API.
+With JPA, a query that **runs** is not necessarily **correct**. It might return missing records, duplicate an Order due to a `JOIN` on a collection, miscount during pagination, change ordering when rows share the same creation date, work on H2 yet fail on PostgreSQL, or return a DTO with fields violating the API contract.
 
-Bốn kiểu truy vấn thường xuất hiện trong một hệ thống Java persistence là:
+Four query styles commonly appear in a Java persistence system:
 
-- **JPQL**: truy vấn bằng tên entity, property và quan hệ của mô hình đối tượng.
-- **Criteria API**: dựng cấu trúc truy vấn bằng Java objects, thường dùng cho filter/sort động.
-- **DTO projection**: chỉ lấy dữ liệu cần thiết và chuyển sang một kiểu trả về chuyên dụng.
-- **Native SQL**: truy vấn trực tiếp bảng, cột, cú pháp và tính năng của database.
+- **JPQL**: querying via entity names, properties, and relationships of the object model.
+- **Criteria API**: constructing query structures programmatically with Java objects, often for dynamic filtering/sorting.
+- **DTO projection**: selecting only needed columns and mapping them directly into a dedicated return type.
+- **Native SQL**: querying tables, columns, syntax, and database-specific features directly.
 
-Bài **“Kiểm thử JPQL, Criteria, DTO và native SQL”** thuộc chương **Kiểm thử JPA**, module **Data Persistence Relational Access ORM JPA**. Mục tiêu là xây dựng một quy trình kiểm thử đủ sâu để bảo đảm **đúng dữ liệu, đúng cardinality, đúng quyền truy cập, đúng transaction boundary và đúng database dialect**.
+The lesson **"Testing JPQL, Criteria, DTOs, and Native SQL"** belongs to the **JPA Testing** chapter of the **Data Persistence Relational Access ORM JPA** module. The goal is building a sufficiently thorough testing workflow to guarantee **accurate data, accurate cardinality, proper authorization, clear transaction boundaries, and target database dialect compatibility**.
 
-> **Nguyên tắc:** Đừng chỉ assert câu query không ném exception hoặc trả một list không rỗng. Hãy kiểm **bản ghi nào xuất hiện, bản ghi nào bắt buộc không xuất hiện, số lượng, giá trị, thứ tự, kiểu projection, hành vi sau flush/clear và kết quả khi chạy trên database mục tiêu**.
+> **Principle:** Never assert merely that a query throws no exception or returns a non-empty list. Verify **which records appear, which records must not appear, exact counts, values, ordering, projection types, behavior after flush/clear, and execution against the target database**.
 
 ---
 
-## 1. Vì sao cần kiểm thử truy vấn JPA?
+## 1. Why Test JPA Queries?
 
-Một repository method:
+A repository method:
 
 ```java
 List<PurchaseOrder> findPaidOrders();
 ```
 
-có thể hoạt động bình thường với ba rows đơn giản, nhưng vẫn sai khi:
+may work fine on three simple rows yet still break when:
 
-- Có hai tenants cùng dùng database.
-- Một Order có nhiều OrderLines.
-- Customer bị soft delete.
-- `status` là enum chứ không phải string tùy ý.
-- `totalAmount` là `BigDecimal` với precision lớn.
-- Date boundaries là nửa khoảng [from, to).
-- Dữ liệu được thay ở persistence context nhưng chưa flush.
-- Query được cache hoặc dùng một EntityManager đã managed state cũ.
-- Database thực khác H2 ở chức năng/dialect/collation.
-- Một sort field không unique làm pagination không ổn định.
+- Two tenants share the database.
+- An Order has multiple OrderLines.
+- A Customer is soft-deleted.
+- `status` is an enum rather than an arbitrary string.
+- `totalAmount` is a high-precision `BigDecimal`.
+- Date boundaries are half-open intervals `[from, to)`.
+- Data was modified in the persistence context without flushing.
+- Queries hit a cache or an EntityManager holding stale managed state.
+- The real database differs from H2 in functions, dialect, or collation.
+- A non-unique sort field causes unstable pagination.
 
-Test phải xây **dataset phản ví dụ**: có những rows mà một câu query viết sai sẽ trả nhầm, chứ không chỉ dataset khiến mọi query đều pass.
+Tests must construct **counterexample datasets**: including rows that a buggy query would wrongly return, rather than datasets where every query trivially passes.
 
-## 2. Bốn tầng điều cần xác nhận
+## 2. Four Layers to Verify
 
-| Tầng | Câu hỏi |
+| Layer | Question |
 |---|---|
-| **Syntax và mapping** | JPQL/Criteria có đúng entity/property, native SQL đúng bảng/cột và dialect? |
-| **Semantics** | Filter, join, grouping, null, distinct, sorting và paging đúng không? |
-| **Persistence** | Flush, transaction isolation, managed entity, dirty checking và projection có được hiểu đúng? |
-| **Bảo mật/vận hành** | Tenant guard, field authorization, query cost, SQL statement count và schema migrations có đúng? |
+| **Syntax and mapping** | Do JPQL/Criteria use valid entities/properties, and does native SQL match tables/columns and dialect? |
+| **Semantics** | Are filtering, joins, grouping, nulls, distinctness, sorting, and paging accurate? |
+| **Persistence** | Are flushing, transaction isolation, managed entities, dirty checking, and projections handled properly? |
+| **Security/operations** | Are tenant guards, field authorization, query cost, SQL statement counts, and schema migrations verified? |
 
-Một unit test mock `EntityManager` có thể xác minh orchestration, nhưng **không chứng minh JPQL thực thi đúng trên database**.
+A unit test mocking `EntityManager` can check orchestration, yet **cannot prove JPQL executes accurately on the database**.
 
-## 3. Test pyramid cho data access
+## 3. Data Access Test Pyramid
 
 ```mermaid
 flowchart TB
-    A[Đơn vị thuần Java: parser, filter rules, DTO mapping]
+    A[Pure Java unit tests: parsers, filter rules, DTO mapping]
     B[Repository integration: EntityManager + DB]
     C[Database dialect tests: native SQL, constraints, indexes]
     D[Service/API integration: transaction + authorization]
@@ -62,30 +62,30 @@ flowchart TB
     C --> D
 ```
 
-Các mức bổ trợ nhau:
+Each layer complements the others:
 
-- **Unit tests:** validate input, map sort/filter names, transform domain objects, không cần DB.
-- **JPA integration tests:** chạy query thật qua EntityManager/provider/database.
-- **Dialect tests:** chạy với cùng loại DBMS và migration schema như production.
-- **End-to-end tests:** bảo đảm HTTP/service + security policy + DTO không bị bypass.
+- **Unit tests:** validate inputs, map sort/filter names, transform domain objects without a DB.
+- **JPA integration tests:** run real queries through EntityManager/provider/database.
+- **Dialect tests:** execute against the same DBMS and migrated schema as production.
+- **End-to-end tests:** confirm HTTP/service + security policies + DTOs cannot be bypassed.
 
-Một bài kiểm thử JPQL cần **ít nhất một môi trường chạy JPA query thật**.
+Testing JPQL requires **at least an environment capable of running real JPA queries**.
 
-## 4. So sánh mục tiêu của bốn loại truy vấn
+## 4. Comparing Testing Goals Across the Four Query Styles
 
-| Loại | Assertions đặc trưng | Rủi ro nổi bật |
+| Style | Characteristic assertions | Notable risks |
 |---|---|---|
-| JPQL | Entity/property path, join, aggregation, filter, sort | Join nhân bản rows; null; constructor grammar |
-| Criteria | Predicate tree, AND/OR grouping, dynamic sort, count | Nhầm root, sai grouping, expression type |
-| DTO projection | Field order/type/alias, null và precision, không lộ dữ liệu thừa | Constructor mismatch; mapping sai vị trí |
-| Native SQL | Column names, aliases, result mapping, dialect, CTE/window | Khác DBMS; scalar types; cache/L1; SQL injection |
-| Cả bốn | Tenant, pagination, transaction, concurrency, performance | Dữ liệu sai dù query chạy thành công |
+| JPQL | Entity/property paths, joins, aggregations, filters, sorting | Joins duplicating rows; nulls; constructor grammar |
+| Criteria | Predicate trees, AND/OR grouping, dynamic sorting, counts | Wrong root, broken grouping, expression types |
+| DTO projection | Field order/types/aliases, nulls and precision, no leaked fields | Constructor mismatches; swapped positions |
+| Native SQL | Column names, aliases, result mappings, dialect, CTE/windows | DBMS differences; scalar types; cache/L1; SQL injection |
+| All four | Tenancy, pagination, transactions, concurrency, performance | Wrong data despite query succeeding |
 
 ---
 
-## 5. Dùng một domain mẫu xuyên suốt
+## 5. A Consistent Domain Model Throughout
 
-Giả sử hệ thống có:
+Suppose the system contains:
 
 ```text
 Tenant
@@ -95,21 +95,21 @@ Tenant
         └── OrderLine (one-to-many)
 ```
 
-Mỗi Order có:
+Each Order has:
 
-- `id`: định danh.
+- `id`: identifier.
 - `tenantId`: owner tenant.
 - `status`: NEW, PAID, CANCELLED.
 - `totalAmount`: BigDecimal.
 - `createdAt`: Instant.
-- `deletedAt`: soft-delete timestamp hoặc NULL.
+- `deletedAt`: soft-delete timestamp or NULL.
 - `customer`: association.
 - `lines`: collection.
 - `version`: optimistic locking.
 
-Chúng ta sẽ kiểm thử cùng ý nghĩa dữ liệu bằng JPQL, Criteria, DTO projection và native SQL.
+We will test identical data semantics using JPQL, Criteria, DTO projections, and native SQL.
 
-## 6. Entity Customer
+## 6. Customer Entity
 
 ```java
 import jakarta.persistence.*;
@@ -141,9 +141,9 @@ public class Customer {
 }
 ```
 
-Ở production, cần database constraints để bảo đảm association tenant alignment. Những đoạn mapping dưới đây tập trung vào query testing, không đại diện toàn bộ security/schema design.
+In production, database constraints are required to guarantee association tenant alignment. The mappings below focus on query testing rather than representing complete security/schema designs.
 
-## 7. Entity PurchaseOrder
+## 7. PurchaseOrder Entity
 
 ```java
 import jakarta.persistence.*;
@@ -219,7 +219,7 @@ public class PurchaseOrder {
 }
 ```
 
-## 8. Entity OrderLine và enum
+## 8. OrderLine Entity and Enum
 
 ```java
 @Entity
@@ -265,11 +265,11 @@ public enum OrderStatus {
 }
 ```
 
-Trong shared-table production, cột `tenant_id` ở `OrderLine` phải tương thích với owner tenant của parent Order; có thể dùng composite foreign key trong migration để enforce. Chỉ có `@JoinColumn(order_id)` như ví dụ không tạo bảo đảm đó.
+In shared-table production systems, `OrderLine.tenant_id` must align with its parent Order's tenant; composite foreign keys in migrations can enforce this. `@JoinColumn(order_id)` alone as shown here does not provide that guarantee.
 
-## 9. Dataset tối thiểu phải phân biệt được query đúng và sai
+## 9. Minimal Dataset That Distinguishes Right Queries from Wrong Ones
 
-Thiết kế fixture:
+Fixture design:
 
 | ID | Tenant | Customer | Status | Total | CreatedAt | Lines |
 |---|---|---|---|---:|---|---:|
@@ -279,20 +279,20 @@ Thiết kế fixture:
 | 104 | ACME | Bob | CANCELLED | 50.00 | 2026-01-03T10:00Z | 1 |
 | 201 | BETA | Carol | PAID | 900.00 | 2026-01-02T10:00Z | 1 |
 
-Đặc điểm có chủ đích:
+Deliberate characteristics:
 
-- Có row tenant BETA đáp ứng filter PAID: phát hiện thiếu tenant predicate.
-- Có hai Orders cùng `createdAt`: phát hiện sort tie-breaker sai.
-- Có Order 0 Lines, 1 Line, 2 Lines: phát hiện join nhân bản.
-- Có nhiều khách hàng và trạng thái: kiểm grouping, associations.
-- Có `BigDecimal` gồm số có phần thập phân.
-- Có thể thêm một Order `deletedAt != null` để kiểm soft delete.
+- Includes a BETA tenant row matching the PAID filter: catches missing tenant predicates.
+- Includes two Orders with identical `createdAt`: catches broken sort tie-breakers.
+- Includes Orders with 0, 1, and 2 Lines: catches join duplication.
+- Includes multiple customers and statuses: verifies grouping and associations.
+- Includes `BigDecimal` values with fractional cents.
+- Supports adding an Order with `deletedAt != null` to verify soft deletes.
 
-Không chỉ seed đúng một row cho mỗi truy vấn; như vậy nhiều bugs vẫn trả một row đúng tình cờ.
+Never seed just a single row per query; many bugs still accidentally return one expected row.
 
-## 10. Tạo fixtures deterministically
+## 10. Seeding Fixtures Deterministically
 
-Một helper setup có thể tạo Customer trước Order rồi OrderLine:
+A setup helper creates Customers before Orders and then OrderLines:
 
 ```java
 void seed(EntityManager em) {
@@ -362,41 +362,41 @@ void seed(EntityManager em) {
 }
 ```
 
-Thêm imports `java.util.List`, `java.math.BigDecimal`, `java.time.Instant` khi dùng. Test nào cần soft-delete có thể gọi `o104.markDeleted(...)` trước flush hoặc bổ sung fixture chuyên biệt.
+Add imports for `java.util.List`, `java.math.BigDecimal`, and `java.time.Instant` when compiling. Tests needing soft deletes can call `o104.markDeleted(...)` prior to flush or add dedicated fixtures.
 
-**Fixture sử dụng IDs cố định** giúp test dễ hiểu, nhưng cần database state được reset giữa tests để tránh xung đột primary key.
+**Fixtures with fixed IDs** keep tests clear, yet require resetting database state between tests to avoid primary key conflicts.
 
 ---
 
-## 11. Chọn môi trường kiểm thử
+## 11. Selecting the Test Environment
 
-Các lựa chọn phổ biến:
+Common choices:
 
-1. **JPA test với DB embedded:** nhanh, tiện cho query portable và mapping cơ bản.
-2. **Testcontainers với DBMS mục tiêu:** tốt cho PostgreSQL/MySQL-specific SQL, constraints, transaction behavior, data types.
-3. **Integration environment đã migrate schema:** kiểm version migration, indexes, privileges, RLS, triggers và stored procedures.
-4. **Full application/API test:** kiểm authorization, endpoint DTO, transaction boundaries và serialization.
+1. **JPA tests with an embedded DB:** fast and convenient for portable queries and basic mappings.
+2. **Testcontainers with target DBMS:** ideal for PostgreSQL/MySQL-specific SQL, constraints, transaction behaviors, and data types.
+3. **Migration-applied integration environment:** tests schema versions, indexes, privileges, RLS, triggers, and stored procedures.
+4. **Full application/API tests:** verifies authorization, endpoint DTOs, transaction boundaries, and serialization.
 
-Không bắt buộc mọi unit test phải chạy Docker. Nhưng các native SQL features hoặc behaviors nhạy cảm dialect **cần được thử trên database tương ứng**.
+Docker is unnecessary for every unit test. Still, native SQL features or dialect-sensitive behaviors **must be tested on the corresponding database**.
 
-## 12. Vì sao H2 không thay thế hoàn toàn PostgreSQL?
+## 12. Why H2 Cannot Fully Replace PostgreSQL
 
-Một test có thể pass trên H2 nhưng sai trên PostgreSQL vì:
+A test can pass on H2 yet fail on PostgreSQL because of differences in:
 
-- SQL grammar khác.
-- UUID/JSONB/ARRAY types khác.
-- `ILIKE`, `DISTINCT ON`, window hoặc CTE semantics khác.
-- Collation/NULL ordering khác.
-- Date/time precision và timezone khác.
-- Transaction isolation, locking, deadlock và error states khác.
-- Aggregate result type khác trong native queries.
-- Indexes, query planner, RLS và function behavior khác.
+- SQL grammar.
+- UUID/JSONB/ARRAY types.
+- `ILIKE`, `DISTINCT ON`, window, or CTE semantics.
+- Collation and NULL ordering.
+- Date/time precision and timezones.
+- Transaction isolation, locking, deadlocks, and error states.
+- Aggregate return types in native queries.
+- Indexes, query planner, RLS, and function behavior.
 
-H2 phù hợp cho test nhanh ở phạm vi phù hợp, không chứng minh native PostgreSQL query dùng đúng production semantics.
+H2 is suited for fast, tightly scoped tests, not proving native PostgreSQL queries uphold production semantics.
 
 ## 13. Spring Boot @DataJpaTest
 
-Với Spring Boot, repository slice test có thể dùng:
+With Spring Boot, repository slice tests can use:
 
 ```java
 @DataJpaTest
@@ -412,19 +412,19 @@ class OrderRepositoryTest {
 }
 ```
 
-`@DataJpaTest` thường:
+`@DataJpaTest` normally:
 
-- Cấu hình subset JPA/repositories/components cần cho data-layer test.
-- Mặc định chạy transactional test và rollback sau mỗi test.
-- Có thể tự thay datasource bằng embedded DB nếu cấu hình/phụ thuộc phù hợp.
-- Không mặc định nạp mọi service/controller bean.
-- Có thể kết hợp Testcontainers và migration configuration.
+- Configures the subset of JPA/repositories/components needed for data-layer testing.
+- Runs transactional tests by default and rolls back after each test.
+- May automatically replace the datasource with an embedded DB depending on configuration/dependencies.
+- Does not load all service/controller beans by default.
+- Can combine with Testcontainers and migration configurations.
 
-Phải biết rõ **database nào thật sự được test dùng**, không dựa vào tên annotation.
+Always confirm **which database is actually used by the test**, rather than relying on the annotation name.
 
-## 14. Testcontainers với PostgreSQL
+## 14. Testcontainers with PostgreSQL
 
-Ví dụ Spring Boot/JUnit 5:
+Spring Boot / JUnit 5 example:
 
 ```java
 @Testcontainers
@@ -471,60 +471,60 @@ class OrderJpaPostgresTest {
 }
 ```
 
-Đây là skeleton; cần dependencies và imports tương ứng JUnit 5, Spring Boot Test, Spring Testcontainers integration nếu dùng, Testcontainers PostgreSQL và JDBC driver. Image tag chỉ minh họa một version PostgreSQL; tốt nhất pin version phù hợp production và cập nhật theo quy trình dự án.
+This is a skeleton; include matching dependencies and imports for JUnit 5, Spring Boot Test, Spring Testcontainers integration if used, Testcontainers PostgreSQL, and JDBC drivers. The image tag illustrates a PostgreSQL version; ideally pin the version matching production and update via project processes.
 
-Container phải thực sự start trong môi trường test. Nếu không có Docker/runtime tương thích, test cần báo environment dependency thay vì silently chuyển DB.
+The container must genuinely start in the test environment. If Docker / a compatible runtime is missing, tests should report an environment dependency rather than silently switching DBs.
 
-## 15. Tạo schema bằng migrations hay Hibernate DDL?
+## 15. Creating Schemas via Migrations vs. Hibernate DDL
 
-Có hai mục tiêu khác nhau.
+These serve two different purposes.
 
-**Test nhanh mapping/query:**
+**Quick mapping/query tests:**
 
 ```properties
 spring.jpa.hibernate.ddl-auto=create-drop
 ```
 
-có thể tiện trong test đặc biệt, nhưng không chứng minh schema migration production.
+is convenient for ad-hoc tests, yet does not verify production schema migrations.
 
-**Test physical schema và native SQL:**
+**Physical schema and native SQL tests:**
 
-- Chạy Flyway/Liquibase migrations như production.
-- Dùng `ddl-auto=validate` hoặc cấu hình tương đương để kiểm ORM mapping khớp schema.
-- Không cho Hibernate tự tạo một schema “dễ tính” khác migration thật.
-- Kiểm indexes, constraints, views, triggers/RLS nếu có.
+- Execute Flyway/Liquibase migrations identically to production.
+- Use `ddl-auto=validate` or equivalent to verify ORM mappings match the schema.
+- Never let Hibernate auto-generate a "permissive" schema differing from real migrations.
+- Verify indexes, constraints, views, triggers, and RLS if applicable.
 
-Mô hình trên là lựa chọn; không bật đồng thời create-drop và migration theo cách khiến một bên xóa schema của bên kia.
+Choose one owner; do not enable `create-drop` and migrations simultaneously such that one overwrites the other's schema.
 
-## 16. Không share trạng thái giữa tests
+## 16. Never Share State Across Tests
 
-Nếu mỗi test seed IDs cố định, database phải sạch.
+If every test seeds fixed IDs, the database must start clean.
 
-Các cách:
+Approaches:
 
 - Spring transactional rollback per test.
-- SQL cleanup theo dependency order.
-- Database/schema riêng cho test suite.
-- Testcontainers isolated instance.
-- Test fixtures transactionally inserted and removed.
+- Dependency-ordered SQL cleanup.
+- Dedicated database/schema per test suite.
+- Isolated Testcontainers instance.
+- Transactionally inserted and cleaned test fixtures.
 
-Không để test A phụ thuộc vào thứ tự chạy trước test B. Dùng `@TestMethodOrder` để làm tests pass do shared state thường che lỗi isolation.
+Never let test A depend on running before test B. Using `@TestMethodOrder` to pass tests via shared state hides isolation bugs.
 
-## 17. EntityManager không thread-safe
+## 17. EntityManager Is Not Thread-Safe
 
-Đừng dùng cùng `EntityManager` instance cho hai threads chạy test concurrent. Với concurrent/locking tests, tạo EntityManager/transaction riêng cho mỗi thread hoặc dùng service proxied với transaction management phù hợp.
+Never share one `EntityManager` instance across concurrent worker threads. For concurrency/locking tests, allocate a separate EntityManager/transaction per thread or call proxied services with proper transaction management.
 
-Một test với hai readers/writers chỉ có ý nghĩa nếu thực sự có **hai persistence contexts** và transaction boundaries được điều phối.
+A test with two readers/writers is meaningful only when **two persistence contexts** and coordinated transaction boundaries truly exist.
 
 ---
 
-## 18. Vì sao cần flush() và clear()?
+## 18. Why Use flush() and clear()?
 
-`em.persist(order)` đưa entity vào persistence context, nhưng SQL INSERT có thể chưa thực thi ngay.
+`em.persist(order)` puts the entity into the persistence context, yet SQL INSERT might not run immediately.
 
-`em.flush()` yêu cầu đồng bộ pending changes với database trong transaction hiện tại.
+`em.flush()` forces synchronization of pending changes to the database within the current transaction.
 
-`em.clear()` detach mọi managed entities, giúp truy vấn sau phải hydrate từ database/provider/cache phù hợp thay vì trả lại đúng object managed cũ.
+`em.clear()` detaches all managed entities, forcing subsequent queries to hydrate from the database/provider/cache rather than returning the exact managed object from L1.
 
 Pattern:
 
@@ -536,16 +536,16 @@ em.clear();
 List<PurchaseOrder> rows = queryOrders(em);
 ```
 
-Cần hiểu:
+Keep in mind:
 
-- **Flush không phải commit**; transaction có thể rollback sau đó.
-- **Clear không flush**; nếu có pending changes chưa flush, chúng có thể bị mất.
-- **Clear không xóa L2/query cache**.
-- **Clear không đổi transaction isolation**; không tự nhìn thấy commit bên ngoài nếu transaction snapshot không cho phép.
+- **Flush is not commit**; the transaction can still roll back.
+- **Clear does not flush**; unflushed pending changes may be lost.
+- **Clear does not evict L2/query caches**.
+- **Clear does not alter transaction isolation**; external commits remain invisible if snapshot isolation disallows them.
 
-## 19. Một test không clear có thể dương tính giả
+## 19. Tests Without clear Can Produce False Positives
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = em.find(
@@ -565,9 +565,9 @@ assertEquals(
 );
 ```
 
-Test này chỉ chứng minh managed object có value mới, **không chứng minh SQL UPDATE đã chạy hoặc DB lưu đúng**.
+This test only proves the managed object holds the new value, **not that SQL UPDATE ran or the DB stored it**.
 
-Muốn kiểm DB state:
+To verify DB state:
 
 ```java
 em.flush();
@@ -584,9 +584,9 @@ assertEquals(
 );
 ```
 
-Với assertion về **commit thực sự**, còn phải kết thúc transaction rồi đọc bằng transaction mới.
+For assertions regarding **actual commits**, finish the transaction and read in a fresh transaction.
 
-## 20. Test transactional rollback che commit-time bugs
+## 20. Transactional Rollback Tests Mask Commit-Time Bugs
 
 Spring test:
 
@@ -596,39 +596,39 @@ Spring test:
 class MyJpaTest { ... }
 ```
 
-thường rollback sau test. Một lỗi chỉ lộ khi database commit hoặc interceptor kết thúc có thể không được quan sát nếu test không tạo transaction commit thật.
+normally rolls back after the test. Bugs surfacing only at database commit or interceptor completion remain unseen unless the test executes a genuine commit.
 
-Với những yêu cầu như deferred constraints, `UnexpectedRollbackException`, after-commit events hay transaction completion:
+For requirements like deferred constraints, `UnexpectedRollbackException`, after-commit events, or transaction completion:
 
-- Test bằng service entrypoint có transaction boundary thật.
-- Để test method không nằm trong outer test transaction, hoặc điều khiển transaction explicitly.
-- Nếu dùng Spring Test `TestTransaction`, hiểu rõ start/end/flagForCommit.
-- Đọc DB ở transaction mới.
-- Không coi `flush()` tương đương `commit()`.
+- Test through a service entrypoint owning a real transaction boundary.
+- Omit the outer test transaction on the test method, or manage transactions explicitly.
+- When using Spring `TestTransaction`, understand `start`/`end`/`flagForCommit`.
+- Read the DB in a fresh transaction.
+- Never equate `flush()` with `commit()`.
 
-## 21. Seed data nên đặt ở đâu?
+## 21. Where Should Seed Data Live?
 
-Có thể dùng:
+Options include:
 
 - `@BeforeEach` + EntityManager.
-- `@Sql` với SQL script.
+- `@Sql` with SQL scripts.
 - Reusable fixture builders.
 - Repository methods.
 - Test-specific factory helpers.
 
-Quy tắc thực dụng:
+Pragmatic rule:
 
-- Khi test **JPA mapping/query**, seed qua JPA giúp fixtures dễ đọc.
-- Khi test **database constraints/native SQL/migrations**, seed bằng SQL độc lập có thể phát hiện thiếu mapping/constraint.
-- Khi test **migration compatibility**, chạy migration rồi seed các dữ liệu legacy/new variants.
+- When testing **JPA mappings/queries**, seeding via JPA keeps fixtures readable.
+- When testing **database constraints/native SQL/migrations**, seeding via independent SQL catches missing mappings/constraints.
+- When testing **migration compatibility**, run migrations and seed legacy/new data variants.
 
-Không để fixture builder tự động sửa dữ liệu xấu mà test cần giữ để kiểm tra negative cases.
+Do not let fixture builders auto-correct malformed data that negative tests intentionally preserve.
 
 ---
 
-# Phần I — Kiểm thử JPQL
+# Part I — Testing JPQL
 
-## 22. JPQL dùng entity/property, không phải table/column
+## 22. JPQL Uses Entities and Properties, Not Tables and Columns
 
 JPQL:
 
@@ -640,7 +640,7 @@ where o.tenantId = :tenant
 order by o.createdAt desc, o.id asc
 ```
 
-Tương ứng SQL có thể dùng:
+Corresponding SQL might resemble:
 
 ```sql
 SELECT ...
@@ -650,9 +650,9 @@ WHERE tenant_id = ?
 ORDER BY created_at DESC, id ASC;
 ```
 
-Test có nhiệm vụ xác nhận generated SQL trả dữ liệu đúng, không nhất thiết assert SQL string chính xác từng byte vì Hibernate/provider có thể thay aliases và join order.
+Tests verify the generated SQL returns exact expected data, not necessarily matching every byte of the SQL string, since Hibernate/providers may alter aliases and join order.
 
-## 23. Test filter JPQL theo tenant và status
+## 23. Testing JPQL Filters by Tenant and Status
 
 ```java
 @Test
@@ -675,43 +675,43 @@ void jpqlFiltersPaidOrdersWithinTenant() {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `Order#201` thuộc BETA cũng PAID nên test sẽ fail nếu quên tenant filter.
-- `Order#101` NEW và `Order#104` CANCELLED không được xuất hiện.
-- Assert **exact IDs**, không chỉ list size bằng 2.
+- `Order#201` belongs to BETA and is also PAID, so forgetting the tenant filter fails the test.
+- `Order#101` NEW and `Order#104` CANCELLED must not appear.
+- Assert **exact IDs**, not merely `size == 2`.
 
-## 24. Negative assertion bảo vệ dữ liệu
+## 24. Negative Assertions Protect Data
 
-Ngoài expected list:
+In addition to the expected list:
 
 ```java
 assertFalse(ids.contains(201L));
 ```
 
-có thể làm test intent rõ hơn. Nhưng exact equality với list đã sorted đã bao phủ case này.
+makes test intent even clearer. Exact equality against a sorted list already covers this case.
 
-Với API security, test thêm actor BETA query Order#101 trả không được phép hoặc not found theo policy. Chỉ test repository query đúng không thay service authorization tests.
+For API security, also test that a BETA actor querying `Order#101` gets unauthorized or not-found per policy. Testing repository queries alone does not replace service authorization tests.
 
-## 25. Named parameters và type binding
+## 25. Named Parameters and Type Binding
 
 ```java
 .setParameter("status", OrderStatus.PAID)
 ```
 
-dùng enum, thay vì nối chuỗi:
+uses an enum rather than string concatenation:
 
 ```java
 "where o.status = '" + statusFromRequest + "'"
 ```
 
-Test nên có input chứa ký tự đặc biệt đối với text filters để chắc chắn values vẫn được bind.
+Tests for text filters should include inputs with special characters to confirm values bind safely.
 
-**Parameter binding bảo vệ giá trị**, nhưng không tự bảo vệ dynamic JPQL property names, sort direction hay arbitrary fragments. Các cấu trúc đó cần allowlist server.
+**Parameter binding protects values**, yet does not guard dynamic JPQL property names, sort directions, or arbitrary fragments. Those structures require a server-side allowlist.
 
-## 26. Test một khoảng thời gian nửa mở
+## 26. Testing Half-Open Time Intervals
 
-Tìm Orders tạo từ ngày 2/1 đến trước ngày 3/1:
+Find Orders created from Jan 2 up to before Jan 3:
 
 ```java
 Instant from = Instant.parse(
@@ -739,31 +739,31 @@ List<Long> ids = em.createQuery(
 assertEquals(List.of(102L, 103L), ids);
 ```
 
-**Nửa khoảng [from, before)** tránh rủi ro biểu diễn “cuối ngày” bằng `23:59:59.999` trong khi DB precision cao hơn milliseconds.
+**Half-open intervals `[from, before)`** avoid bugs from representing "end of day" as `23:59:59.999` when DB precision exceeds milliseconds.
 
-Test boundary cụ thể: đúng `from` có được bao gồm; đúng `before` phải bị loại.
+Test exact boundaries: timestamps equal to `from` must be included; timestamps equal to `before` must be excluded.
 
-## 27. Test null semantics
+## 27. Testing Null Semantics
 
-SQL/JPQL dùng ba giá trị logic với NULL.
+SQL/JPQL uses three-valued logic for NULL.
 
-Sai nếu muốn tìm Orders chưa soft-delete:
+Wrong when filtering non-soft-deleted Orders:
 
 ```jpql
 where o.deletedAt = :nothing
 ```
 
-và bind `null`; điều đó không tương đương một cách portable với `IS NULL`.
+and binding `null`; that is not portably equivalent to `IS NULL`.
 
-Đúng:
+Right:
 
 ```jpql
 where o.deletedAt is null
 ```
 
-Test nên có ít nhất một soft-deleted Order và một active Order cùng status/tenant, bảo đảm query không trả soft-deleted row.
+Tests should include at least one soft-deleted Order and one active Order sharing the same status/tenant to ensure soft-deleted rows never leak.
 
-## 28. Test JOIN many-to-one
+## 28. Testing Many-to-One JOINs
 
 ```java
 List<Long> ids = em.createQuery(
@@ -784,36 +784,36 @@ List<Long> ids = em.createQuery(
 assertEquals(List.of(101L, 102L), ids);
 ```
 
-Case cần thêm:
+Additional cases to test:
 
-- Order không có Customer nếu mapping cho phép.
-- INNER JOIN vs LEFT JOIN.
-- Customer name trùng giữa tenants.
-- Join tới association có ownership/soft-delete constraints.
+- Orders without a Customer if mapping permits.
+- INNER JOIN vs. LEFT JOIN.
+- Identical Customer names across tenants.
+- Joins to associations subject to ownership or soft-delete constraints.
 
-Một join đúng về JPA syntax chưa chắc an toàn nếu Customer association có thể liên kết chéo tenant trong database.
+A syntactically valid JPA join is still unsafe if a Customer association can link across tenants in the database.
 
-## 29. Test LEFT JOIN khác INNER JOIN
+## 29. Testing LEFT JOIN vs. INNER JOIN
 
-Nếu Order có `customer == null`, query:
+If an Order has `customer == null`, query:
 
 ```jpql
 select o from PurchaseOrder o left join o.customer c
 ```
 
-có thể giữ Order không có Customer. Ngược lại:
+preserves the Order without a Customer. Conversely:
 
 ```jpql
 join o.customer c
 ```
 
-loại Order đó.
+excludes that Order.
 
-Test cần seed row thực sự có NULL association để phân biệt. Nếu toàn bộ test fixtures đều luôn có Customer, LEFT và INNER có thể cho kết quả như nhau, không phát hiện bug.
+Tests must seed a row with a NULL association to tell them apart. If all fixtures always have a Customer, `LEFT` and `INNER` return identical results and miss the bug.
 
-## 30. JOIN to-many dễ nhân bản root
+## 30. To-Many JOINs Easily Duplicate Roots
 
-Order#101 có hai Lines.
+`Order#101` has two Lines.
 
 ```jpql
 select o.id
@@ -822,18 +822,18 @@ join o.lines l
 where o.id = 101
 ```
 
-có thể tạo hai kết quả ID 101 (tùy selection/distinct).
+can produce two rows with ID 101 (depending on selection/distinct).
 
-Kiểm thử phải nắm rõ:
+Tests must distinguish:
 
-- **Join rows**: mỗi OrderLine matching là một row.
-- **Root entities**: một PurchaseOrder logic là một entity.
-- `distinct` có semantics khác khi projection nhiều columns.
-- Query với pagination trên join có thể có rows trùng/lệch.
+- **Join rows**: each matching OrderLine yields a row.
+- **Root entities**: one logical PurchaseOrder is one entity.
+- `distinct` has different semantics when projecting multiple columns.
+- Paginated queries over joins can yield duplicate or misaligned pages.
 
-Nếu use case chỉ cần “Orders có ít nhất một Line phù hợp”, `EXISTS` thường cho semantics rõ.
+When a use case only needs "Orders having at least one matching Line," `EXISTS` usually expresses clearer semantics.
 
-## 31. EXISTS cho to-many filter
+## 31. EXISTS for To-Many Filtering
 
 ```java
 List<Long> ids = em.createQuery(
@@ -858,13 +858,13 @@ List<Long> ids = em.createQuery(
 assertEquals(List.of(101L), ids);
 ```
 
-Test thêm Order có **hai Lines cùng SKU** để chắc chắn Order chỉ xuất hiện một lần.
+Also test an Order with **two Lines sharing the same SKU** to confirm the Order appears only once.
 
-Không chỉ chuyển `JOIN` thành `DISTINCT` theo thói quen; xem query plan và semantics của business condition.
+Do not reflexively convert `JOIN` to `DISTINCT` by habit; check query plans and business condition semantics.
 
-## 32. Aggregate COUNT và COUNT DISTINCT
+## 32. Aggregate COUNT and COUNT DISTINCT
 
-Một query:
+A query:
 
 ```jpql
 select count(o)
@@ -873,9 +873,9 @@ join o.lines l
 where o.tenantId = :tenant
 ```
 
-đếm **join rows** theo semantics, không nhất thiết số Orders.
+counts **join rows** semantically, not necessarily Orders.
 
-Nếu cần số Orders có ít nhất một Line:
+To count Orders with at least one Line:
 
 ```jpql
 select count(distinct o.id)
@@ -886,20 +886,20 @@ where o.tenantId = :tenant
 
 Test dataset:
 
-- Order#101 có 2 Lines.
-- Order#102 có 1.
-- Order#103 có 0.
-- Order#104 có 1.
+- Order#101 has 2 Lines.
+- Order#102 has 1.
+- Order#103 has 0.
+- Order#104 has 1.
 
-Kỳ vọng:
+Expected:
 
-- COUNT join rows của ACME = 4.
-- COUNT DISTINCT Orders có Line = 3.
-- COUNT toàn Orders ACME = 4.
+- ACME join row COUNT = 4.
+- COUNT DISTINCT Orders with Lines = 3.
+- Total ACME Orders COUNT = 4.
 
-Ba số này **khác nhau** và không nên bị dùng nhầm.
+These three counts **differ** and must never be confused.
 
-## 33. SUM và kiểu BigDecimal
+## 33. SUM and BigDecimal Types
 
 ```java
 BigDecimal totalPaid = em.createQuery(
@@ -921,15 +921,15 @@ assertEquals(
 );
 ```
 
-Tổng `200.00 + 150.00 = 350.00`, không bao gồm BETA 900.
+Sum is `200.00 + 150.00 = 350.00`, excluding BETA's 900.
 
-Sử dụng `compareTo()` khi cần so giá trị Decimal mà không phụ thuộc scale (`350.0` và `350.00` có thể khác nhau theo `equals`). Nếu scale là phần contract, assert scale riêng.
+Use `compareTo()` when comparing Decimal values independently of scale (`350.0` and `350.00` differ under `equals`). If scale is part of the contract, assert scale separately.
 
-## 34. SUM trên tập rỗng có thể trả NULL
+## 34. SUM on an Empty Set Can Return NULL
 
-SQL aggregate `SUM` trên không có rows thường trả NULL; `COUNT` trả 0.
+SQL aggregate `SUM` over zero rows normally returns NULL; `COUNT` returns 0.
 
-Ví dụ:
+Example:
 
 ```jpql
 select sum(o.totalAmount)
@@ -938,14 +938,14 @@ where o.tenantId = :tenant
   and o.status = :status
 ```
 
-Nếu không có matching Orders:
+When no Orders match:
 
 ```java
 BigDecimal value = query.getSingleResult();
-// value có thể null.
+// value may be null.
 ```
 
-Có thể dùng `coalesce` với expression type tương thích:
+You can use `coalesce` with a compatible expression type:
 
 ```jpql
 select coalesce(sum(o.totalAmount), :zero)
@@ -953,11 +953,11 @@ from PurchaseOrder o
 where o.tenantId = :tenant
 ```
 
-Cần test empty dataset thay vì giả định mọi tenant luôn có Orders.
+Test empty datasets rather than assuming every tenant always has Orders.
 
-## 35. GROUP BY và HAVING
+## 35. GROUP BY and HAVING
 
-Ví dụ tính số Orders theo status:
+Counting Orders by status:
 
 ```jpql
 select o.status, count(o)
@@ -966,7 +966,7 @@ where o.tenantId = :tenant
 group by o.status
 ```
 
-Test expected map ACME:
+Expected ACME map:
 
 ```text
 NEW       → 1
@@ -974,22 +974,22 @@ PAID      → 2
 CANCELLED → 1
 ```
 
-Nếu dùng `HAVING count(o) >= 2`, chỉ PAID xuất hiện.
+With `HAVING count(o) >= 2`, only `PAID` appears.
 
-Không assert group result ordering khi query không có `ORDER BY`. Convert vào map hoặc thêm ORDER BY rõ.
+Never assert group result ordering without an `ORDER BY`. Convert results into a map or add explicit `ORDER BY`.
 
-## 36. LIKE và wildcard semantics
+## 36. LIKE and Wildcard Semantics
 
-Tìm Customer tên có chứa literal `%` hoặc `_`:
+Searching Customers whose names contain literal `%` or `_`:
 
-- `%` và `_` là LIKE wildcards, không phải ký tự bình thường.
-- Parameter binding tránh SQL injection nhưng **không tự escape wildcard semantics**.
-- Nếu API cung cấp literal substring search, phải escape pattern và chỉ định escape character phù hợp.
-- Test `%`, `_`, backslash, Unicode, empty string và keyword length.
+- `%` and `_` are LIKE wildcards, not ordinary characters.
+- Parameter binding prevents SQL injection yet **does not escape wildcard semantics**.
+- If the API provides literal substring search, escape the pattern and specify an escape character.
+- Test `%`, `_`, backslashes, Unicode, empty strings, and keyword lengths.
 
-Trên database khác nhau, case-insensitive match/collation có thể khác. Test tên tiếng Việt/accent trên DB mục tiêu khi product contract yêu cầu.
+Across databases, case-insensitive matching and collations vary. Test Vietnamese diacritics/accents on the target DB when required by product contracts.
 
-## 37. DISTINCT với entity và scalar projection
+## 37. DISTINCT with Entities vs. Scalar Projections
 
 ```jpql
 select distinct o
@@ -998,7 +998,7 @@ join o.lines l
 where o.tenantId = :tenant
 ```
 
-khác:
+differs from:
 
 ```jpql
 select distinct o.id, l.sku
@@ -1007,11 +1007,11 @@ join o.lines l
 where o.tenantId = :tenant
 ```
 
-Query thứ hai distinct theo **cặp (Order ID, SKU)** nên một Order vẫn có nhiều rows. Không coi DISTINCT tự trả một row per Order cho mọi projection.
+The second query deduplicates by **(Order ID, SKU)** pairs, so a single Order can still produce multiple rows. Never assume `DISTINCT` yields one row per Order across arbitrary projections.
 
-Test phải assert **cardinality của kiểu kết quả mà business thực sự mong muốn**.
+Tests must assert the **cardinality of the exact result structure expected by business rules**.
 
-## 38. JPQL ORDER BY và phân trang
+## 38. JPQL ORDER BY and Pagination
 
 ```java
 List<Long> ids = em.createQuery(
@@ -1031,39 +1031,39 @@ List<Long> ids = em.createQuery(
 assertEquals(List.of(104L, 102L), ids);
 ```
 
-Ở fixture:
+In the fixture:
 
-- Order#104 ngày 3/1 đứng đầu.
-- Orders #102/#103 cùng ngày 2/1, ID asc nên #102 trước #103.
+- Order#104 from Jan 3 comes first.
+- Orders #102/#103 share Jan 2; `id asc` puts #102 before #103.
 
-Thêm tie-breaker unique giúp test ổn định, nhưng không ngăn mọi vấn đề nếu rows thay đổi giữa các page requests.
+Adding a unique tie-breaker stabilizes tests, though it does not prevent drift if rows mutate between page requests.
 
-## 39. Test page 2 và count riêng
+## 39. Testing Page 2 and Count Separately
 
-Nếu dùng `pageSize=2` và order `createdAt desc, id asc`:
+With `pageSize=2` and order `createdAt desc, id asc`:
 
 ```text
 Page 0: [104, 102]
 Page 1: [103, 101]
 ```
 
-Assert cả hai pages và tổng count = 4.
+Assert both pages and total count = 4.
 
-Count query **không cần ORDER BY**, nhưng phải giữ cùng tenant/filter semantics. Với collection joins, phải cân nhắc `count(distinct o.id)` hoặc EXISTS.
+Count queries **do not need `ORDER BY`**, yet must enforce identical tenant/filter semantics. With collection joins, consider `count(distinct o.id)` or `EXISTS`.
 
-## 40. ORDER BY không có tie-breaker là không đủ
+## 40. ORDER BY Without a Tie-Breaker Is Insufficient
 
-Một test chỉ kiểm:
+A test checking only:
 
 ```text
 Sort createdAt DESC
 ```
 
-có thể pass ngẫu nhiên do DB trả ID tăng dần, nhưng SQL không hứa thứ tự giữa các rows cùng timestamp.
+may pass by accident if the DB returns rows in ascending ID order, yet SQL makes no ordering guarantees for rows sharing the same timestamp.
 
-Test nên seed **tối thiểu hai rows cùng sort key** và yêu cầu tie-breaker cố định, ví dụ `ORDER BY createdAt DESC, id ASC`.
+Tests should seed **at least two rows with identical sort keys** and require a deterministic tie-breaker such as `ORDER BY createdAt DESC, id ASC`.
 
-## 41. JPQL update/delete có semantics khác SELECT
+## 41. JPQL Update/Delete Has Different Semantics from SELECT
 
 Bulk JPQL:
 
@@ -1082,23 +1082,23 @@ int updated = em.createQuery(
 .executeUpdate();
 ```
 
-Test nên xác nhận:
+Tests should verify:
 
-- Affected rows đúng expected (ở fixture là 1).
-- BETA không thay đổi.
-- Managed entities đã loaded có thể stale.
-- Bulk DML không tự chạy per-entity callbacks và không tự tăng `@Version` theo managed lifecycle.
-- Nếu contract yêu cầu version/audit timestamp, phải set riêng hoặc đổi strategy.
+- Affected row count matches expectations (1 in the fixture).
+- BETA remains untouched.
+- Already-loaded managed entities can become stale.
+- Bulk DML skips per-entity callbacks and does not auto-increment `@Version` per managed lifecycle.
+- If contracts require version/audit timestamps, set them explicitly or switch strategies.
 
-Sau bulk DML test nên `flush` trước khi thao tác nếu có pending changes và `clear()`/mở context mới trước assert actual persisted state.
+Flush pending changes before bulk DML if needed, and `clear()` / open a fresh context before asserting persisted state.
 
 ---
 
-# Phần II — Kiểm thử Criteria API
+# Part II — Testing the Criteria API
 
-## 42. Criteria API giải quyết vấn đề nào?
+## 42. What Problem Does the Criteria API Solve?
 
-Criteria API hữu ích cho queries có nhiều optional filters mà không muốn nối JPQL string.
+The Criteria API helps build queries with many optional filters without concatenating JPQL strings.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1109,20 +1109,20 @@ Root<PurchaseOrder> root =
     cq.from(PurchaseOrder.class);
 ```
 
-Dù dùng Java objects, Criteria vẫn có thể sai:
+Even using Java objects, Criteria queries can still go wrong in:
 
 - AND/OR precedence.
-- Dùng sai field/property.
-- Root/Predicate từ query khác.
-- Sort trên field không được allowlist.
-- Join collection làm duplicate rows.
-- Count query sai.
-- Date/Decimal comparison type sai.
-- Missing tenant predicate.
+- Wrong field/property names.
+- Reusing Roots/Predicates from another query.
+- Sorting on un-allowlisted fields.
+- Collection joins duplicating rows.
+- Incorrect count queries.
+- Wrong Date/Decimal comparison types.
+- Missing tenant predicates.
 
-Do đó **Criteria cần integration tests về kết quả**, không chỉ unit tests kiểm method builder được gọi.
+Hence **Criteria requires integration tests verifying results**, not merely unit tests verifying builder methods were called.
 
-## 43. Test Criteria filter cơ bản
+## 43. Testing Basic Criteria Filters
 
 ```java
 @Test
@@ -1151,38 +1151,38 @@ void criteriaFiltersByTenantAndStatus() {
 }
 ```
 
-Ý nghĩa tương đương JPQL test ở phần trước. Có thể dùng **cùng expected IDs** để so semantics, nhưng test độc lập vẫn cần query code thật.
+Semantically identical to the earlier JPQL test. You can use the **same expected IDs** to compare semantics, while keeping real query code tested independently.
 
-## 44. Kiểu của Path trong Criteria
+## 44. Path Types in Criteria
 
-Khi so timestamp:
+When comparing timestamps:
 
 ```java
 Path<Instant> createdAt =
     root.get("createdAt");
 ```
 
-hoặc:
+or:
 
 ```java
 Path<Instant> createdAt =
     root.<Instant>get("createdAt");
 ```
 
-Điều này giúp method `greaterThanOrEqualTo` nhận Comparable type tương ứng.
+This lets `greaterThanOrEqualTo` accept the matching `Comparable` type.
 
-Nếu có generated static metamodel:
+With a generated static metamodel:
 
 ```java
 Path<Instant> createdAt =
     root.get(PurchaseOrder_.createdAt);
 ```
 
-có thể giảm string typos. Metamodel không tự validate quyền filter/sort từ client; allowlist vẫn cần.
+reduces string typos. Metamodels do not validate client filter/sort permissions; allowlists remain mandatory.
 
-## 45. Filter động bằng các values đã parse
+## 45. Dynamic Filtering with Typed Parsed Values
 
-Một request typed:
+A typed request:
 
 ```java
 public record OrderFilter(
@@ -1240,36 +1240,36 @@ static List<Predicate> predicates(
 }
 ```
 
-Test tổ hợp: không filter, chỉ status, from/before, minTotal, tất cả cùng lúc, và ranges rỗng.
+Test combinations: no filters, status only, from/before, minTotal, all combined, and empty ranges.
 
-## 46. Bộ test cho optional filters
+## 46. Test Suite for Optional Filters
 
-| Case | Filter | Expected IDs ACME |
+| Case | Filter | Expected ACME IDs |
 |---|---|---|
-| Không có filter thêm | none | 101,102,103,104 |
+| No extra filters | none | 101,102,103,104 |
 | status=PAID | status | 102,103 |
 | minTotal=150 | total | 102,103 |
-| createdAt ngày 2/1 | from/before | 102,103 |
-| status=PAID và minTotal=200 | kết hợp | 102 |
-| status=CANCELLED và minTotal=100 | kết hợp | Không có |
-| tenant=BETA, status=PAID | tenant khác | 201 |
+| createdAt Jan 2 | from/before | 102,103 |
+| status=PAID & minTotal=200 | combined | 102 |
+| status=CANCELLED & minTotal=100 | combined | None |
+| tenant=BETA, status=PAID | different tenant | 201 |
 
-Khi test có soft delete, expected IDs phải loại rows deleted theo policy.
+When testing soft deletes, expected IDs must exclude deleted rows per policy.
 
-Không để null/empty filter vô tình bỏ cả mandatory tenant predicate.
+Never allow null/empty filters to accidentally drop mandatory tenant predicates.
 
-## 47. AND/OR precedence và nguy cơ leak
+## 47. AND/OR Precedence and Leak Risks
 
-Sai về mặt logic:
+Logically wrong:
 
 ```sql
 WHERE tenant_id = 'ACME' AND status = 'NEW'
    OR status = 'PAID'
 ```
 
-do operator precedence, có thể trả Order#201 thuộc BETA.
+due to operator precedence, this can return BETA's Order#201.
 
-Trong Criteria, đúng:
+In Criteria, proper grouping:
 
 ```java
 Predicate requested = cb.or(
@@ -1286,44 +1286,44 @@ Predicate secure = cb.and(
 cq.where(secure);
 ```
 
-Test cần có BETA PAID row để phát hiện OR escape; fixture đã có Order#201.
+Tests must include a BETA PAID row to catch OR escapes; the fixture already includes Order#201.
 
-## 48. Test nested AND/OR bằng bảng chân trị
+## 48. Testing Nested AND/OR via Truth Tables
 
-Một predicate:
+A predicate:
 
 ```text
 tenant = ACME
 AND (status = PAID OR totalAmount >= 200)
 ```
 
-Với fixture:
+Against the fixture:
 
-- #101 NEW/100: không match.
-- #102 PAID/200: match.
-- #103 PAID/150: match.
-- #104 CANCELLED/50: không match.
-- #201 BETA/PAID/900: không match.
+- #101 NEW/100: does not match.
+- #102 PAID/200: matches.
+- #103 PAID/150: matches.
+- #104 CANCELLED/50: does not match.
+- #201 BETA/PAID/900: does not match.
 
 Expected IDs: `[102, 103]`.
 
-Test này phân biệt **logic nhóm đúng** với query bị thiếu ngoặc/tenant.
+This test separates **correct grouping logic** from queries missing parentheses or tenant filters.
 
-## 49. Criteria query root không thể dùng tùy tiện lại
+## 49. Criteria Query Roots Cannot Be Arbitrarily Reused
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 Predicate p = cb.equal(
     dataRoot.get("tenantId"), tenant
 );
 
-countQuery.where(p); // Predicate thuộc dataRoot khác.
+countQuery.where(p); // Predicate belongs to another dataRoot.
 ```
 
-`Predicate` gắn với root/query tree tương ứng; dùng lại với count query khác có thể gây lỗi hoặc generated query không hợp lệ.
+`Predicate` instances bind to their specific root/query tree; reusing them in a separate count query can throw errors or generate invalid SQL.
 
-Tốt hơn:
+Better:
 
 ```java
 Root<PurchaseOrder> countRoot =
@@ -1333,9 +1333,9 @@ List<Predicate> countPredicates =
     predicates(cb, countRoot, tenant, filter);
 ```
 
-Test data query và count query **độc lập** nhưng cùng filter contract.
+Test data queries and count queries **independently** while sharing the exact filter contract.
 
-## 50. Criteria count query
+## 50. Criteria Count Queries
 
 ```java
 CriteriaQuery<Long> countQuery =
@@ -1361,9 +1361,9 @@ Long total = em.createQuery(countQuery)
 assertEquals(2L, total);
 ```
 
-Nếu data query join to-many và trả distinct Orders, count query phải dùng compatible semantics; `count(root)` không luôn đủ.
+If the data query joins a to-many association and returns distinct Orders, the count query must apply compatible semantics; `count(root)` is not always sufficient.
 
-## 51. Criteria JOIN và DISTINCT
+## 51. Criteria JOIN and DISTINCT
 
 ```java
 CriteriaQuery<Long> cq =
@@ -1382,9 +1382,9 @@ cq.where(cb.equal(
 ));
 ```
 
-Test expected IDs có Lines: `[101, 102, 104]` sau ORDER BY ID. Nếu bỏ distinct, #101 có thể xuất hiện hai lần.
+Expected IDs having Lines: `[101, 102, 104]` ordered by ID. Omitting `distinct` lets #101 appear twice.
 
-Cần test tính đúng khi filter qua collection, không chỉ syntax của join.
+Test accuracy when filtering across collections, not just join syntax.
 
 ## 52. Criteria EXISTS
 
@@ -1418,19 +1418,19 @@ cq.where(
 
 Expected IDs: `[101]`.
 
-Test thêm case hai lines cùng SKU trong một Order để chứng minh EXISTS không nhân rows.
+Also test an Order with two lines sharing the same SKU to prove `EXISTS` does not multiply rows.
 
-## 53. Criteria sort động an toàn
+## 53. Safe Dynamic Sorting in Criteria
 
-Không viết:
+Never write:
 
 ```java
 root.get(request.sortField())
 ```
 
-vì request có thể chọn field không được phép hoặc association path quá phức tạp.
+as the request could specify unauthorized fields or overly deep association paths.
 
-Cho phép public enum:
+Expose a public enum:
 
 ```java
 public enum SortField {
@@ -1440,7 +1440,7 @@ public enum SortField {
 }
 ```
 
-Mapping cố định:
+Fixed mapping:
 
 ```java
 static Expression<?> sortExpression(
@@ -1455,11 +1455,11 @@ static Expression<?> sortExpression(
 }
 ```
 
-Test reject unknown field và sort ordering. Field-level authorization phải được kiểm ở API/service khi cần.
+Test rejecting unknown fields and sort ordering. Field-level authorization should also be enforced in the API/service layer when needed.
 
-## 54. Test sort nhiều trường
+## 54. Testing Multi-Field Sorting
 
-Ví dụ `createdAt DESC, id ASC` trong Criteria:
+For example `createdAt DESC, id ASC` in Criteria:
 
 ```java
 cq.orderBy(
@@ -1470,17 +1470,17 @@ cq.orderBy(
 
 Expected ACME IDs: `[104, 102, 103, 101]`.
 
-Test thêm:
+Also test:
 
-- Không cung cấp sort → default có tie-breaker.
-- Same timestamp → ID quyết định thứ tự.
-- Null sort value → xác định DB/policy.
-- Pagination page 0/page 1.
-- Trường không được phép → reject trước DB query.
+- No sort provided → default includes tie-breaker.
+- Same timestamp → ID determines order.
+- Null sort values → verify DB/policy ordering.
+- Pagination page 0 / page 1.
+- Unpermitted fields → rejected before DB query.
 
-## 55. Criteria multiselect và Tuple
+## 55. Criteria Multiselect and Tuple
 
-Criteria có thể trả:
+Criteria can return:
 
 ```java
 CriteriaQuery<Tuple> cq =
@@ -1504,23 +1504,23 @@ List<Tuple> rows = em.createQuery(cq)
 
 Test:
 
-- Alias có tên đúng.
-- Type của `orderId` là `Long`.
-- Type của `amount` là `BigDecimal`.
-- Không giả định iteration order nếu không có ORDER BY.
-- NULL values/aggregate types được xử lý.
+- Aliases have exact names.
+- Type of `orderId` is `Long`.
+- Type of `amount` is `BigDecimal`.
+- No assumed iteration order without `ORDER BY`.
+- NULL values and aggregate types are handled.
 
-Tuple hữu ích nhưng không tự bảo vệ kiểu API output; DTO vẫn cần mapping rõ.
+`Tuple` is handy yet does not strongly type API outputs; DTOs still need explicit mapping.
 
 ---
 
-# Phần III — Kiểm thử DTO projection
+# Part III — Testing DTO Projections
 
-## 56. Vì sao dùng DTO thay vì trả entity?
+## 56. Why Use DTOs Instead of Returning Entities?
 
-Entity thường có nhiều attributes/associations, một số nhạy cảm hoặc lazy.
+Entities often hold many attributes/associations, some sensitive or lazy.
 
-API list chỉ cần:
+A list API may only need:
 
 ```text
 orderId
@@ -1529,17 +1529,17 @@ total
 status
 ```
 
-DTO giúp:
+DTOs help:
 
-- Query chỉ select dữ liệu cần thiết.
-- Tránh serialize entity graph không chủ đích.
-- Giữ output contract ổn định.
-- Giảm nguy cơ LazyInitializationException nếu service trả DTO hoàn chỉnh.
-- Tách API model khỏi persistence model.
+- Query only necessary data.
+- Avoid unintended entity graph serialization.
+- Keep output contracts stable.
+- Reduce `LazyInitializationException` risks once services return complete DTOs.
+- Decouple API models from persistence models.
 
-Tuy nhiên **DTO projection không tự bảo đảm authorization**: WHERE tenant/ownership vẫn cần.
+However, **DTO projections do not enforce authorization automatically**: tenant/ownership `WHERE` clauses remain necessary.
 
-## 57. DTO record
+## 57. DTO Record
 
 ```java
 package com.example.orders.dto;
@@ -1553,16 +1553,16 @@ public record OrderRow(
 ) {}
 ```
 
-Cần test:
+Tests must verify:
 
-- Field order và constructor argument types.
-- Name/total đúng Order.
-- Decimal precision/scale theo contract.
-- Null Customer name theo join type.
-- BETA rows không xuất hiện.
-- DTO không chứa dữ liệu ngoài quyền.
+- Field order and constructor argument types.
+- Name/total match the Order.
+- Decimal precision/scale match the contract.
+- Null Customer name per join type.
+- BETA rows are absent.
+- DTO carries no unauthorized fields.
 
-## 58. JPQL constructor expression
+## 58. JPQL Constructor Expressions
 
 ```java
 List<OrderRow> rows = em.createQuery(
@@ -1583,11 +1583,11 @@ List<OrderRow> rows = em.createQuery(
 .getResultList();
 ```
 
-FQCN của DTO phải đúng package/class thực tế. JPA constructor expression cần constructor tương thích với selected arguments; record canonical constructor có thể phù hợp.
+The DTO's FQCN must match the exact package/class. JPA constructor expressions require a constructor compatible with selected arguments; a record's canonical constructor works well.
 
-Không dùng entity constructor hoặc DTO private constructor mà provider không truy cập được theo mapping.
+Do not use entity constructors or private DTO constructors inaccessible to the provider per mapping rules.
 
-## 59. Test DTO bằng exact values
+## 59. Testing DTOs with Exact Values
 
 ```java
 assertEquals(
@@ -1609,27 +1609,27 @@ assertEquals(
 );
 ```
 
-`record.equals()` dùng `BigDecimal.equals()`, có xét scale. Nếu provider/database trả scale khác, test này có thể fail dù giá trị số bằng nhau; cần quyết định DTO contract có đòi scale=2 không.
+`record.equals()` calls `BigDecimal.equals()`, which compares scale. If the provider/database returns a different scale, this test can fail even when numeric values match; decide whether the DTO contract mandates `scale=2`.
 
-Nếu chỉ quan tâm giá trị, assert từng amount bằng `compareTo() == 0`, còn scale là test riêng.
+If only numeric value matters, assert each amount via `compareTo() == 0`, testing scale separately.
 
-## 60. Type mismatch trong constructor projection
+## 60. Type Mismatches in Constructor Projections
 
-Ví dụ DTO constructor nhận:
+Suppose the DTO constructor accepts:
 
 ```java
 OrderRow(Long id, String name, double total)
 ```
 
-nhưng JPQL `o.totalAmount` là `BigDecimal`.
+while JPQL `o.totalAmount` is `BigDecimal`.
 
-Một provider có thể không tìm được constructor tương thích hoặc chuyển kiểu ngoài kỳ vọng.
+Providers may fail to resolve a matching constructor or perform unexpected type conversions.
 
-Test integration với **JPQL query thật** sẽ phát hiện lỗi khi query được parse/executed. Unit test tự `new OrderRow(...)` không phát hiện mismatch của JPQL expression.
+Integration tests running the **real JPQL query** catch errors when the query parses/executes. Unit tests instantiating `new OrderRow(...)` directly miss JPQL expression mismatches.
 
-## 61. Thứ tự constructor arguments là một phần contract
+## 61. Constructor Argument Order Is Part of the Contract
 
-Sai:
+Incorrect:
 
 ```jpql
 select new com.example.orders.dto.OrderRow(
@@ -1639,15 +1639,15 @@ select new com.example.orders.dto.OrderRow(
 )
 ```
 
-trong khi constructor nhận `(Long, String, BigDecimal)`.
+when the constructor takes `(Long, String, BigDecimal)`.
 
-Test phải thực thi query và assert fields; chỉ kiểm `rows.size()` không phát hiện mapping bị hoán vị trong các DTO có cùng kiểu.
+Tests must execute the query and assert field values; checking only `rows.size()` fails to catch swapped arguments on same-typed DTO fields.
 
-Một DTO có hai String fields (ví dụ customerName và statusLabel) đặc biệt dễ bị tráo mà vẫn compile.
+A DTO with two `String` fields (e.g., `customerName` and `statusLabel`) is especially prone to silent swaps that still compile.
 
-## 62. LEFT JOIN projection và nullable field
+## 62. LEFT JOIN Projections and Nullable Fields
 
-Nếu Order không có Customer:
+If an Order lacks a Customer:
 
 ```jpql
 select new com.example.orders.dto.OrderRow(
@@ -1659,18 +1659,18 @@ from PurchaseOrder o
 left join o.customer c
 ```
 
-thì `customerName` có thể NULL.
+then `customerName` can be NULL.
 
-Test cần seed Order không có Customer và xác nhận:
+Tests must seed an Order without a Customer and verify:
 
-- Row vẫn xuất hiện.
-- DTO field null đúng policy.
-- Không ném NPE khi mapper/serializer xử lý.
-- Nếu business contract không cho Customer null, validation/database constraint phải enforce thay vì âm thầm loại bằng INNER JOIN.
+- The row still appears.
+- The null DTO field complies with policy.
+- Mappers/serializers do not throw NPE.
+- If business contracts forbid null Customers, validation/database constraints enforce it rather than silently dropping rows with `INNER JOIN`.
 
-## 63. Interface-based projection trong Spring Data
+## 63. Interface-Based Projections in Spring Data
 
-Spring Data JPA có thể hỗ trợ interface projection:
+Spring Data JPA supports interface projections:
 
 ```java
 public interface OrderSummaryView {
@@ -1679,19 +1679,19 @@ public interface OrderSummaryView {
 }
 ```
 
-Repository method có thể trả projection thay vì entity.
+Repository methods can return projections instead of entities.
 
-Test nên xác nhận:
+Tests should verify:
 
-- Getter names tương ứng selected aliases/properties.
-- Nested projections có thể tạo joins và materialization khác dự tính.
-- Không có surprise lazy loads hoặc sensitive fields.
-- Result count/pagination chính xác.
-- Đường query được framework tạo có tenant guard.
+- Getter names match selected aliases/properties.
+- Nested projections do not trigger unexpected joins or materialization.
+- No surprise lazy loads or sensitive fields leak.
+- Result counts/pagination are accurate.
+- Framework-generated query paths enforce tenant guards.
 
-Projection interface là Spring Data feature, không phải constructor expression portable của JPA.
+Interface projections are a Spring Data feature, not a portable JPA constructor expression.
 
-## 64. Test Object[] projection cẩn thận
+## 64. Testing Object[] Projections Carefully
 
 JPQL:
 
@@ -1701,7 +1701,7 @@ from PurchaseOrder o
 where o.tenantId = :tenant
 ```
 
-có thể trả `Object[]` cho mỗi row.
+can return an `Object[]` per row.
 
 Mapper:
 
@@ -1711,16 +1711,16 @@ Long id = (Long) row[0];
 BigDecimal total = (BigDecimal) row[1];
 ```
 
-Rủi ro:
+Risks:
 
-- Sai index.
-- Sai type.
-- Select list bị refactor.
-- NULL và numeric conversions.
+- Wrong index.
+- Wrong type.
+- Select list refactored.
+- NULLs and numeric conversions.
 
-DTO constructor hoặc Tuple aliases có thể rõ nghĩa hơn. Nếu dùng Object[] vì performance/library constraint, test từng index/type.
+DTO constructors or Tuple aliases are usually clearer. When using `Object[]` for performance or library constraints, test every index and type.
 
-## 65. Criteria DTO projection bằng cb.construct()
+## 65. Criteria DTO Projections with cb.construct()
 
 ```java
 CriteriaQuery<OrderRow> cq =
@@ -1750,25 +1750,25 @@ List<OrderRow> rows = em
     .getResultList();
 ```
 
-So sánh `rows` với expected DTO list của JPQL test. Cả hai dùng cùng business semantics nhưng hai cách xây query khác nhau.
+Compare `rows` against the expected DTO list from the JPQL test. Both enforce identical business semantics using two distinct query-building APIs.
 
-## 66. Test DTO không phải managed entity
+## 66. Verifying DTOs Are Not Managed Entities
 
-Một constructor-projected DTO:
+A constructor-projected DTO:
 
 ```java
 OrderRow row = query.getSingleResult();
 ```
 
-không phải managed JPA entity.
+is not a managed JPA entity.
 
-Nếu code tạo một DTO mới và thay field, JPA không dirty-check DTO để cập nhật database. Test nên xác nhận logic API không dựa vào việc sửa projection rồi kỳ vọng automatic flush.
+If code instantiates a DTO or mutates its fields, JPA will not dirty-check the DTO to update the database. Tests should verify API logic does not rely on mutating projections expecting automatic flush.
 
-Entity projection và DTO projection có **lifecycle semantics khác nhau**, dù field names giống nhau.
+Entity projections and DTO projections have **different lifecycle semantics**, even when field names match.
 
-## 67. DTO giúp tránh N+1 nhưng phải test thật
+## 67. DTOs Help Avoid N+1 Yet Must Be Tested
 
-Ví dụ:
+Example:
 
 ```java
 List<PurchaseOrder> orders =
@@ -1779,7 +1779,7 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-nếu Customer LAZY, có thể phát sinh N+1 SQL queries.
+with LAZY `Customer`, can trigger N+1 SQL queries.
 
 DTO projection:
 
@@ -1792,28 +1792,28 @@ join o.customer c
 where o.tenantId = :tenant
 ```
 
-có thể lấy dữ liệu cần thiết với một logical query.
+retrieves the needed data in one logical query.
 
-Nhưng không khẳng định “chắc chắn một SQL statement” cho mọi provider/config/cache mà không đo. Test SQL statement count và query plan trên setup đại diện.
+Still, never claim "guaranteed single SQL statement" across all providers/configs/caches without measuring. Test SQL statement counts and query plans on a representative setup.
 
-## 68. Không dùng DTO như lớp authorization duy nhất
+## 68. Never Treat DTOs as the Sole Authorization Layer
 
-Ngay cả nếu DTO chỉ gồm ID/Total, query:
+Even if a DTO exposes only ID/Total, a query:
 
 ```jpql
 select new ...OrderRow(...)
 from PurchaseOrder o
 ```
 
-không có tenant WHERE vẫn có thể trả tổng/ID của tenant khác.
+without a tenant `WHERE` clause still returns totals/IDs from other tenants.
 
-Test DTO phải bao gồm cross-tenant row (như Order#201) và xác nhận bị loại.
+DTO tests must include cross-tenant rows (like Order#201) and verify their exclusion.
 
-Nếu DTO chứa trường theo role, kiểm user CUSTOMER/SUPPORT/ADMIN với data fixtures phù hợp; không để cache của admin projection bị dùng lại cho user ít quyền.
+If DTOs vary fields by role, test CUSTOMER/SUPPORT/ADMIN actors with realistic fixtures; never let cached admin projections be served to lower-privileged users.
 
-## 69. DTO với aggregate/grouping
+## 69. DTOs with Aggregates and Grouping
 
-Một DTO:
+A DTO:
 
 ```java
 public record StatusCount(
@@ -1833,7 +1833,7 @@ where o.tenantId = :tenant
 group by o.status
 ```
 
-Kỳ vọng ACME:
+Expected for ACME:
 
 ```text
 NEW       → 1
@@ -1841,13 +1841,13 @@ PAID      → 2
 CANCELLED → 1
 ```
 
-Không assert list order nếu không có ORDER BY. Convert `List<StatusCount>` thành Map hoặc thêm ORDER BY.
+Do not assert list order without `ORDER BY`. Convert `List<StatusCount>` to a Map or add an explicit `ORDER BY`.
 
 ---
 
-# Phần IV — Kiểm thử native SQL
+# Part IV — Testing Native SQL
 
-## 70. Native SQL khác JPQL ở đâu?
+## 70. How Does Native SQL Differ from JPQL?
 
 JPQL:
 
@@ -1864,17 +1864,17 @@ FROM purchase_orders
 WHERE tenant_id = :tenant
 ```
 
-Native SQL dùng **physical table/column names**:
+Native SQL uses **physical table/column names**:
 
-- `purchase_orders` thay vì `PurchaseOrder`.
-- `tenant_id` thay vì `tenantId`.
+- `purchase_orders` instead of `PurchaseOrder`.
+- `tenant_id` instead of `tenantId`.
 - DB-specific syntax/functions.
-- JDBC driver/native scalar types.
-- Result mapping phụ thuộc columns/aliases.
+- JDBC driver / native scalar types.
+- Result mapping dependent on columns/aliases.
 
-Do đó native SQL cần test trên **schema và DB dialect thật**.
+Hence native SQL must be tested against the **real schema and DB dialect**.
 
-## 71. Test native scalar IDs
+## 71. Testing Native Scalar IDs
 
 ```java
 @SuppressWarnings("unchecked")
@@ -1898,11 +1898,11 @@ List<Long> actual = ids.stream()
 assertEquals(List.of(102L, 103L), actual);
 ```
 
-Native scalar numeric result type phụ thuộc JPA provider, JDBC type và DBMS; không cast mù mọi giá trị sang `Long` khi provider có thể trả `BigInteger` hoặc kiểu khác.
+Native scalar numeric return types depend on JPA provider, JDBC types, and DBMS; avoid blindly casting values to `Long` when a provider might return `BigInteger` or another type.
 
-`Number.longValue()` cũng cần kiểm range nếu type có thể vượt Long.
+`Number.longValue()` also merits range checks if values can exceed `Long`.
 
-## 72. Native count không luôn là Long
+## 72. Native Count Is Not Always Long
 
 ```java
 Object raw = em.createNativeQuery(
@@ -1920,11 +1920,11 @@ long count = ((Number) raw).longValue();
 assertEquals(4L, count);
 ```
 
-Test xác nhận `raw` thật là `Number` trong provider/driver đang dùng; không hard-code `(Long) raw` nếu code cần hỗ trợ nhiều dialects.
+Tests verify `raw` is indeed a `Number` on the active provider/driver; avoid hardcoding `(Long) raw` if code targets multiple dialects.
 
-## 73. Native entity result mapping
+## 73. Native Entity Result Mapping
 
-JPA có thể map native result về entity:
+JPA can map native results back to entities:
 
 ```java
 List<PurchaseOrder> orders = em.createNativeQuery(
@@ -1940,17 +1940,17 @@ List<PurchaseOrder> orders = em.createNativeQuery(
 .getResultList();
 ```
 
-Nhưng:
+However:
 
-- Query phải trả đủ columns provider cần để hydrate entity.
-- Aliases/column names phải khớp mapping.
-- Association foreign keys/versions/discriminators có thể cần được include.
-- Managed instances đã có trong persistence context có thể được reuse và giữ stale state.
-- Entity lifecycle và lazy associations vẫn áp dụng.
+- The query must return every column the provider needs to hydrate the entity.
+- Aliases/column names must match mappings.
+- Association foreign keys, versions, and discriminators may need to be included.
+- Managed instances already in the persistence context may be reused with stale state.
+- Entity lifecycle and lazy associations still apply.
 
-**Native entity result không phải DTO**; nếu chỉ chọn `id,total_amount`, không nên tự mặc định mapping đủ cho `PurchaseOrder.class`.
+**Native entity results are not DTOs**; selecting only `id,total_amount` will not automatically satisfy `PurchaseOrder.class` hydration.
 
-## 74. Native Object[] projection
+## 74. Native Object[] Projections
 
 ```java
 List<Object[]> rows = em.createNativeQuery(
@@ -1981,13 +1981,13 @@ assertEquals(
 );
 ```
 
-Column type `DECIMAL/NUMERIC` thường được trả `BigDecimal` nhưng cần xác minh driver. Với computed expressions/casts hoặc aggregate trên dialect khác, type có thể đổi.
+`DECIMAL/NUMERIC` columns normally return `BigDecimal`, yet verify your driver. Computed expressions, casts, or aggregates on other dialects can alter return types.
 
-## 75. @SqlResultSetMapping cho native DTO
+## 75. @SqlResultSetMapping for Native DTOs
 
-JPA hỗ trợ khai báo result set mapping, chẳng hạn `@SqlResultSetMapping` và `@ConstructorResult`.
+JPA supports declarative result set mappings via `@SqlResultSetMapping` and `@ConstructorResult`.
 
-Ví dụ trên một entity được quản lý:
+Example placed on a managed entity:
 
 ```java
 @SqlResultSetMapping(
@@ -2027,50 +2027,50 @@ List<OrderRow> rows = em.createNativeQuery(
 .getResultList();
 ```
 
-Ví dụ này minh họa annotation nên được **gắn vào entity thật**, không định nghĩa trùng class. Test alias/type/constructor và kết quả chính xác. Với shared-table production, relationship join cần thỏa tenant ownership constraints; có thể phải join cả tenant_id và c.id hoặc dựa composite FK đã enforce.
+This example shows the annotation **attached to the real entity**, without duplicating the class definition. Test aliases, types, constructors, and exact results. In shared-table production systems, joins must satisfy tenant ownership constraints—either joining on `tenant_id` as well as `c.id` or enforcing composite FKs.
 
-## 76. Mapping alias là contract
+## 76. Mapping Aliases Are Contracts
 
-Nếu query đổi:
+If the query changes to:
 
 ```sql
 o.id AS orderId
 ```
 
-nhưng mapping vẫn tìm:
+while the mapping still looks for:
 
 ```text
 order_id
 ```
 
-thì có thể lỗi mapping hoặc giá trị thiếu.
+mapping fails or values come back missing.
 
-Test result set mapping bằng native query thật mới phát hiện:
+Testing result set mappings via real native queries catches:
 
-- Alias sai chính tả.
-- DB folding/case behavior.
-- Numeric type mismatch.
-- Column order/constructor mismatch.
+- Misspelled aliases.
+- DB identifier folding/casing behavior.
+- Numeric type mismatches.
+- Column order / constructor mismatches.
 - Null handling.
 
-Không chỉ unit-test DTO constructor độc lập.
+Do not unit-test the DTO constructor in isolation alone.
 
-## 77. @EntityResult/@FieldResult khi mapping phức tạp
+## 77. @EntityResult / @FieldResult for Complex Mappings
 
-JPA cũng có `@EntityResult` và `@FieldResult` để ánh xạ native result về entity khi aliases không trùng physical mappings.
+JPA also provides `@EntityResult` and `@FieldResult` to map native results into entities when aliases differ from physical column names.
 
-Cần test:
+Verify:
 
-- ID columns có đầy đủ.
+- All ID columns are included.
 - Embedded/composite identifiers.
-- Discriminator/inheritance mapping nếu có.
-- Version columns và generated state.
+- Discriminator/inheritance mappings if present.
+- Version columns and generated state.
 - Nullable associations.
-- Entity identity trong persistence context.
+- Entity identity within the persistence context.
 
-Nếu use case chỉ cần vài scalar fields, **DTO/constructor result** thường rõ hơn so với cố hydrate một entity bị thiếu columns.
+If a use case only needs a few scalar fields, **DTO/constructor results** are usually cleaner than hydrating a partially selected entity.
 
-## 78. Native SQL và database dialect
+## 78. Native SQL and Database Dialects
 
 PostgreSQL:
 
@@ -2082,21 +2082,21 @@ WHERE tenant_id = :tenant
 ORDER BY customer_id, created_at DESC, id DESC;
 ```
 
-`DISTINCT ON` không phải standard JPQL và không portable sang mọi DBMS.
+`DISTINCT ON` is not standard JPQL and is non-portable across DBMSs.
 
-Một native query dùng dialect feature phải có:
+Any native query relying on dialect features must have:
 
-- Integration test trên DBMS mục tiêu.
-- Kết quả với nhiều rows cùng customer/timestamp.
-- Empty dataset test.
-- Index/performance test khi cần.
-- Migration/schema compatibility.
+- Integration tests on the target DBMS.
+- Results covering multiple rows per customer/timestamp.
+- Empty dataset tests.
+- Index/performance tests where warranted.
+- Migration/schema compatibility checks.
 
-Không kỳ vọng H2 “PostgreSQL mode” chứng minh mọi PostgreSQL feature tương đương.
+Do not expect H2's "PostgreSQL mode" to prove equivalence for every PostgreSQL feature.
 
-## 79. Window functions
+## 79. Window Functions
 
-Ví dụ native SQL:
+Native SQL example:
 
 ```sql
 SELECT
@@ -2111,17 +2111,17 @@ FROM purchase_orders
 WHERE status = 'PAID';
 ```
 
-Bài kiểm thử cần xác nhận:
+Tests should verify:
 
-- Partition theo tenant.
-- BETA không lẫn với ACME trong ranking.
-- Ordering tie-breaker.
-- Scalar type của `ROW_NUMBER()` theo driver.
-- Nếu endpoint tenant-scoped, WHERE tenant từ **trusted context** vẫn cần, không lấy toàn platform result rồi lọc ở Java.
+- Partitioning by tenant.
+- BETA never mixes with ACME in rankings.
+- Tie-breaker ordering.
+- Driver scalar type for `ROW_NUMBER()`.
+- For tenant-scoped endpoints, `WHERE tenant` from a **trusted context** remains mandatory rather than fetching platform-wide results and filtering in Java.
 
-Window functions hữu ích nhưng phải kiểm logic partition/sort chứ không chỉ query chạy được.
+Window functions are powerful yet must be tested for partitioning and sorting logic, not merely whether the query executes.
 
-## 80. CTE và subquery
+## 80. CTEs and Subqueries
 
 Native SQL:
 
@@ -2137,15 +2137,15 @@ FROM paid_totals
 WHERE tenant_id = :tenant;
 ```
 
-Expected ACME = 350.00, BETA = 900.00.
+Expected: ACME = `350.00`, BETA = `900.00`.
 
-Test nên có tenant không có Paid Orders để xác định response `NULL`/0/empty row theo contract.
+Tests should include a tenant with zero Paid Orders to verify `NULL` / `0` / empty row responses per contract.
 
-Native SQL CTE semantics và query plan phụ thuộc DBMS/version; test behavior trên runtime mục tiêu.
+Native SQL CTE semantics and query plans vary by DBMS/version; verify behavior on the target runtime.
 
-## 81. SQL identifiers không bind bằng parameters
+## 81. SQL Identifiers Cannot Be Parameter-Bound
 
-An toàn:
+Safe:
 
 ```sql
 SELECT id
@@ -2153,7 +2153,7 @@ FROM purchase_orders
 WHERE tenant_id = :tenant;
 ```
 
-Nguy hiểm:
+Dangerous:
 
 ```java
 String sql =
@@ -2161,35 +2161,35 @@ String sql =
     + request.sortField();
 ```
 
-Bind parameter chỉ đại diện cho **giá trị**, không phải table/column/ORDER BY expression. Test allowlist dynamic sort names và direction trước khi build native SQL.
+Bind parameters only represent **values**, never table, column, or `ORDER BY` expressions. Test allowlisting dynamic sort names and directions before building native SQL.
 
-Nếu cần sort nhiều fields, map public enum sang **server-owned constant SQL fragments**, không gắn raw request text.
+When sorting across multiple fields, map public enums to **server-owned constant SQL fragments**, never concatenating raw request strings.
 
-## 82. Native LIKE, JSON và array parameters
+## 82. Native LIKE, JSON, and Array Parameters
 
-Các features như:
+Features such as:
 
 - PostgreSQL `ILIKE`.
 - JSONB operators.
 - `ANY(array)`.
-- Regex.
+- Regular expressions.
 - Interval arithmetic.
 
-có syntax và binding khác nhau theo driver/provider.
+have driver- and provider-specific syntax and parameter binding.
 
 Test:
 
-- Ký tự `%` và `_` trong LIKE.
+- Literal `%` and `_` in LIKE.
 - Unicode/collation.
-- JSON keys thiếu/null.
-- Empty arrays/IN lists.
+- Missing/null JSON keys.
+- Empty arrays / IN lists.
 - Type casts.
 - Typed binding.
-- Không concat raw values vào SQL.
+- Zero raw value concatenation into SQL.
 
-Một query dùng feature vendor-specific cần test against that vendor's DB.
+Queries using vendor-specific features must run against that vendor's DB.
 
-## 83. Native UPDATE bypass JPA dirty checking
+## 83. Native UPDATE Bypasses JPA Dirty Checking
 
 ```java
 int updated = em.createNativeQuery(
@@ -2210,14 +2210,14 @@ int updated = em.createNativeQuery(
 Test:
 
 - `updated == 1`.
-- Order#101 status đổi ở DB.
-- Order#201/BETA không đổi.
-- Version policy tăng đúng một lần.
-- `@PreUpdate`, Bean Validation không tự chạy per entity như managed updates.
-- Managed Order#101 đã loaded **có thể stale**.
-- Nếu trong cùng transaction có pending managed writes, phải quản lý flush/clear cẩn thận.
+- Order#101 status changed in the DB.
+- Order#201 / BETA unchanged.
+- Version increments accurately once.
+- `@PreUpdate` and Bean Validation do not automatically run per entity as with managed updates.
+- An already-loaded managed Order#101 **can become stale**.
+- If pending managed writes exist in the same transaction, handle flush/clear carefully.
 
-## 84. Test stale managed entity sau native UPDATE
+## 84. Testing Stale Managed Entities After Native UPDATE
 
 ```java
 PurchaseOrder order =
@@ -2237,7 +2237,7 @@ em.createNativeQuery(
 .setParameter("id", 101L)
 .executeUpdate();
 
-// 'order' có thể vẫn giữ giá trị cũ trong memory.
+// 'order' may still hold the old value in memory.
 em.clear();
 
 PurchaseOrder refreshed =
@@ -2251,9 +2251,9 @@ assertEquals(
 );
 ```
 
-Đây là test quan sát local persistence context, **không phải khuyến nghị production UPDATE bỏ qua @Version**. Trong hệ thống có concurrent JPA writers, native SQL phải tuân version/audit contract để tránh lost updates.
+This test demonstrates local persistence context behavior, **not a recommendation for production UPDATEs to ignore `@Version`**. In systems with concurrent JPA writers, native SQL must respect version/audit contracts to prevent lost updates.
 
-## 85. Native delete và foreign keys
+## 85. Native Delete and Foreign Keys
 
 ```sql
 DELETE FROM purchase_orders
@@ -2261,40 +2261,40 @@ WHERE tenant_id = :tenant
   AND id = :id;
 ```
 
-Nếu Order có OrderLines và FK không cascade, DELETE có thể bị DB từ chối. Native DELETE không tự gọi JPA cascade/orphanRemoval semantics theo từng entity.
+If an Order has OrderLines and FKs do not cascade, the DB rejects the DELETE. Native DELETE does not invoke JPA cascade or `orphanRemoval` per entity.
 
-Test nên xác minh:
+Tests should verify:
 
-- FK constraint thực.
-- Tenant scope.
+- Real FK constraints.
+- Tenant scoping.
 - Affected row count.
-- Parent/child state sau commit/rollback.
-- Cache/invalidation.
-- Không có orphan rows nếu requirement cấm.
+- Parent/child state after commit/rollback.
+- Cache invalidation.
+- No orphaned rows if forbidden by requirements.
 
-Nếu schema có DB `ON DELETE CASCADE`, test bằng migrations thật, không chỉ mapping annotations.
+If the schema defines DB `ON DELETE CASCADE`, verify via real migrations rather than mapping annotations alone.
 
-## 86. ResultSet type conversion cần được kiểm cụ thể
+## 86. ResultSet Type Conversions Must Be Explicitly Tested
 
-| SQL type/query | Java type có thể gặp | Điều cần kiểm |
+| SQL type/query | Potential Java types | What to verify |
 |---|---|---|
-| BIGINT/COUNT | `Long`, `BigInteger` hoặc `Number` | Range và conversion |
+| BIGINT/COUNT | `Long`, `BigInteger`, or `Number` | Range and conversion |
 | NUMERIC/DECIMAL | `BigDecimal` | Precision, scale |
-| TIMESTAMP WITH TIME ZONE | `Instant`/`OffsetDateTime` hoặc driver representation | Timezone, precision |
-| UUID | `UUID` hoặc driver-specific value | Mapping/cast |
+| TIMESTAMP WITH TIME ZONE | `Instant`/`OffsetDateTime` or driver representation | Timezone, precision |
+| UUID | `UUID` or driver-specific value | Mapping/cast |
 | JSONB | String/vendor object | Serialization/format |
-| BOOLEAN | `Boolean` hoặc numeric representation ở một số DBMS | Dialect |
-| Window rank | `Number` | Order và long conversion |
+| BOOLEAN | `Boolean` or numeric type on some DBMSs | Dialect |
+| Window rank | `Number` | Order and long conversion |
 
-Không dựa vào type của một in-memory DB để khẳng định native projection chạy trên production driver.
+Never assume types returned by an in-memory DB prove native projections will run on the production driver.
 
 ---
 
-# Phần V — Kiểm thử những semantics chung
+# Part V — Testing Shared Semantics
 
-## 87. So sánh kết quả JPQL và Criteria
+## 87. Comparing JPQL and Criteria Results
 
-Với cùng tenant/status/sort contract, có thể dựng hai implementations:
+Under identical tenant/status/sort contracts, two implementations can be compared:
 
 ```java
 List<OrderRow> jpqlRows =
@@ -2306,9 +2306,9 @@ List<OrderRow> criteriaRows =
 assertEquals(jpqlRows, criteriaRows);
 ```
 
-Đây là **differential test** hữu ích, nhưng không nên chỉ assert hai kết quả bằng nhau: cả hai implementations có thể cùng sai (ví dụ đều quên tenant).
+This is a useful **differential test**, yet never rely on equality alone: both implementations could share the exact same bug (e.g., forgetting the tenant filter).
 
-Cần một **oracle độc lập**:
+Include an **independent oracle**:
 
 ```java
 assertEquals(
@@ -2317,75 +2317,75 @@ assertEquals(
 );
 ```
 
-rồi mới so hai implementations.
+before comparing the two implementations.
 
-## 88. So sánh DTO và entity query
+## 88. Comparing DTO and Entity Queries
 
-Một entity query có thể trả Order, sau đó map bằng Java. Một DTO constructor query lấy trực tiếp projection.
-
-Test:
-
-- Hai cách cùng business values.
-- DTO query không thiếu fields/rows.
-- Entity mapping không serialize associations ngoài dự kiến.
-- Query statement count và performance khi có N+1.
-- Tenant/soft delete conditions giống nhau.
-
-Không coi kết quả bằng nhau trên 5 rows là benchmark production performance.
-
-## 89. Count query và data query phải tương thích
-
-Một `Page<OrderRow>` thường cần:
-
-1. Data query: WHERE + ORDER BY + LIMIT/OFFSET.
-2. Count query: cùng WHERE theo root semantics, không ORDER BY.
-
-Sai nếu data query filter `status=PAID` và count query chỉ filter tenant.
+An entity query returns Orders mapped in Java. A DTO constructor query fetches the projection directly.
 
 Test:
 
-- TotalElements=2 với ACME PAID.
-- Page contents là #102/#103 theo sort.
-- Last page/empty page.
-- To-many joins không làm count nhân bản.
+- Both yield identical business values.
+- DTO queries omit no fields or rows.
+- Entity mappings do not serialize unintended associations.
+- Statement counts and performance when N+1 applies.
+- Identical tenant and soft-delete predicates.
 
-Nếu product chỉ cần `hasNext`, có thể tránh exact count; test behavior theo API contract.
+Do not mistake equal results across 5 rows for a production performance benchmark.
 
-## 90. Flush/clear và implicit flush mode
+## 89. Count Queries and Data Queries Must Stay Aligned
 
-Trong transaction JPA, provider có thể flush tự động trước query tùy flush mode và context.
+A `Page<OrderRow>` usually requires:
 
-Không viết test phụ thuộc vô tình vào auto flush:
+1. Data query: `WHERE` + `ORDER BY` + `LIMIT`/`OFFSET`.
+2. Count query: identical `WHERE` with root semantics, no `ORDER BY`.
+
+Wrong if the data query filters `status=PAID` while the count query filters only by tenant.
+
+Test:
+
+- `TotalElements=2` for ACME PAID.
+- Page contents are #102/#103 in sort order.
+- Last page / empty page.
+- To-many joins do not inflate counts.
+
+If the product only needs `hasNext`, exact counts can be avoided; test behavior per the API contract.
+
+## 90. Flush/Clear and Implicit Flush Modes
+
+Within a JPA transaction, the provider may flush automatically before queries depending on flush mode and context.
+
+Never write tests accidentally relying on auto-flush:
 
 ```java
 em.persist(order);
 List<PurchaseOrder> rows = query();
 ```
 
-rồi coi đó chứng minh DB state.
+and treat it as proof of DB state.
 
-Test có chủ đích:
+Deliberate tests:
 
-- `em.flush()` để đồng bộ.
-- `em.clear()` để loại L1 managed objects.
-- Nếu kiểm `FlushModeType.COMMIT` vs AUTO, test riêng với expected provider semantics.
-- Nếu kiểm transaction commit, kết thúc transaction thật.
+- `em.flush()` to synchronize.
+- `em.clear()` to drop L1 managed objects.
+- If verifying `FlushModeType.COMMIT` vs. `AUTO`, test separately with expected provider semantics.
+- If verifying transaction commits, complete a real transaction.
 
-## 91. L1/L2 cache và stale data
+## 91. L1/L2 Caches and Stale Data
 
-Một query sau `clear()` có thể vẫn chịu second-level cache (nếu bật) hoặc query cache provider-specific.
+Queries after `clear()` can still hit the second-level cache (if enabled) or provider-specific query caches.
 
-Các test về external native/JDBC updates cần xét:
+Tests covering external native/JDBC updates must consider:
 
-- Existing managed entity trong L1.
-- Shared entity cache L2.
+- Existing managed entities in L1.
+- Shared L2 entity caches.
 - Query cache results.
-- Application cache/Redis.
-- Transaction isolation/replica lag.
+- Application caches / Redis.
+- Transaction isolation / replica lag.
 
-Nếu test chỉ quan tâm query semantics, có thể disable caches trong test profile cho tính ổn định; nếu test cache behavior thì cần cấu hình tương đương production.
+If tests solely verify query semantics, disable caches in the test profile for stability; if testing cache behavior, mirror production settings.
 
-## 92. LazyInitializationException khi trả entity
+## 92. LazyInitializationException When Returning Entities
 
 Anti-pattern:
 
@@ -2394,25 +2394,25 @@ Anti-pattern:
 public PurchaseOrder load(Long id) {
     return repository.findById(id).orElseThrow();
 }
-// Controller sau transaction gọi order.getLines().size()
+// Post-transaction controller calls order.getLines().size()
 ```
 
-nếu collection LAZY chưa initialized, có thể gặp `LazyInitializationException` với Hibernate.
+when a LAZY collection is uninitialized, Hibernate can throw `LazyInitializationException`.
 
 Test service/API integration:
 
-- Open Session in View on/off theo production.
+- Open Session in View on/off matching production.
 - Transaction scope.
-- DTO projection được tạo hoàn chỉnh trước boundary.
-- Không phụ thuộc implicit lazy loading từ serializer.
+- DTO projections materialized completely prior to boundaries.
+- Never rely on implicit lazy loading inside serializers.
 
-Không chỉ test khi `@Transactional` test method vẫn mở context rộng hơn production.
+Never test only inside `@Transactional` test methods that keep contexts open longer than production.
 
-## 93. N+1 queries cần test hoặc đo số SQL
+## 93. N+1 Queries Require Counting SQL Statements
 
-Một query Order list rồi lặp Customers/Lines có thể phát sinh nhiều SQL.
+Querying an Order list and iterating Customers/Lines can fire excessive SQL.
 
-Có thể dùng Hibernate statistics trong môi trường được cấu hình:
+Use Hibernate statistics in a configured test environment:
 
 ```java
 SessionFactory sf = emf.unwrap(SessionFactory.class);
@@ -2428,50 +2428,50 @@ long statements =
 assertTrue(statements <= expectedBudget);
 ```
 
-Cần enable statistics trong test profile. Đây là **Hibernate-specific**, không phải portable JPA API.
+Enable statistics in the test profile. This is **Hibernate-specific**, not a portable JPA API.
 
-Statement count có thể bị ảnh hưởng bởi fixture setup, session initialization và cache; reset counters **sau seed/flush/clear** và trước measured operation. Không assert một con số quá cứng nếu setup có legitimate additional queries; định nghĩa budget rõ.
+Statement counts can be skewed by fixture setup, session initialization, and caches; reset counters **after seed/flush/clear** and right before the measured operation. Avoid overly brittle single-number assertions if setup incurs legitimate extra queries; define clear budgets.
 
-## 94. Query plan khác query correctness
+## 94. Query Plans Differ from Query Correctness
 
-Một truy vấn trả đúng 5 rows có thể rất chậm ở 50 triệu rows.
+A query returning 5 exact rows can crawl across 50 million rows.
 
-Test/performance assessment có thể kiểm:
+Performance assessments should verify:
 
-- Indexes trên tenant/status/createdAt.
-- Avoid full table scan cho hot queries.
-- Query plan của native/JPQL-generated SQL.
+- Indexes on tenant/status/createdAt.
+- Avoiding full table scans on hot queries.
+- Query plans for native/JPQL-generated SQL.
 - Join cardinality.
-- Pagination cost.
-- Query timeout.
-- Aggregation size.
+- Pagination costs.
+- Query timeouts.
+- Aggregation sizes.
 
-Không cần chạy `EXPLAIN` trong mọi unit test; performance regression tests riêng với realistic data distribution thường phù hợp hơn.
+Do not run `EXPLAIN` in every unit test; dedicated performance regression tests with realistic data distributions are more appropriate.
 
-## 95. Security tenant phải dùng fixture chống lọt
+## 95. Tenant Security Requires Leak-Proof Fixtures
 
-Với tất cả query types:
+Across all query types:
 
-- JPQL, Criteria, DTO, native SQL, count, aggregate và export.
-- Seed tenant A và B có cùng status/date/amount pattern.
-- Authenticate actor A; verify không thấy B.
-- Check cả row IDs, counts, sums, result DTO fields.
-- Không nhận tenant từ request mà không xác thực membership.
-- Nếu RLS bật, test với production-equivalent DB role.
+- JPQL, Criteria, DTO, native SQL, count, aggregate, and export.
+- Seed tenants A and B with matching status/date/amount patterns.
+- Authenticate as actor A; verify zero visibility of B.
+- Verify row IDs, counts, sums, and result DTO fields.
+- Never trust tenant IDs supplied in requests without verifying membership.
+- If RLS is enabled, test under production-equivalent DB roles.
 
-**Có tenant predicate trong một query không chứng minh toàn bộ application có tenant isolation.** Cần test entrypoints và writers liên quan.
+**Having a tenant predicate in one query does not prove application-wide tenant isolation.** Test all related entrypoints and writers.
 
-## 96. SQL injection prevention cho queries động
+## 96. SQL Injection Prevention in Dynamic Queries
 
-JPQL/Criteria/native queries đều có thể có **dynamic values**, nhưng không cho input làm query structure chưa được allowlist.
+JPQL/Criteria/native queries all accept **dynamic values**, yet never let user input inject un-allowlisted query structure.
 
-Đúng:
+Safe:
 
 ```java
 query.setParameter("status", validatedStatus);
 ```
 
-Sai:
+Unsafe:
 
 ```java
 String jpql =
@@ -2479,24 +2479,24 @@ String jpql =
     request.getFilterField() + " = :value";
 ```
 
-Test unknown filter/sort names, malicious-looking strings, operator mismatch và role-sensitive fields.
+Test unknown filter/sort names, malicious-looking strings, operator mismatches, and role-sensitive fields.
 
-Một field thuộc entity nhưng không trong allowlist vẫn phải bị từ chối.
+Even a field that exists on the entity must be rejected if absent from the allowlist.
 
-## 97. BigDecimal: equality và rounding
+## 97. BigDecimal: Equality and Rounding
 
-Dữ liệu tiền thường dùng `BigDecimal`/DECIMAL.
+Monetary data typically uses `BigDecimal`/DECIMAL.
 
 Test:
 
-- Giá trị số: `compareTo() == 0`.
-- Scale khi API contract đòi 2 chữ số thập phân.
-- Precision/rounding khi SUM hoặc multiply.
+- Numeric value: `compareTo() == 0`.
+- Scale when API contracts demand 2 decimal digits.
+- Precision/rounding during SUM or multiplication.
 - Currency assumptions.
-- Không convert qua `double` nếu yêu cầu chính xác.
+- Never convert through `double` when precision matters.
 - Null aggregate behavior.
 
-Ví dụ:
+Example:
 
 ```java
 assertEquals(
@@ -2505,11 +2505,11 @@ assertEquals(
 );
 ```
 
-Nếu cần exact serialized JSON money string, thêm API serialization test riêng.
+If exact serialized JSON money strings are required, add dedicated API serialization tests.
 
-## 98. Instant, timezone và boundaries
+## 98. Instant, Timezones, and Boundaries
 
-Dùng UTC/offset-aware timestamps như:
+Use UTC/offset-aware timestamps like:
 
 ```text
 2026-01-02T10:00:00Z
@@ -2517,65 +2517,65 @@ Dùng UTC/offset-aware timestamps như:
 
 Test:
 
-- Query nhận `Instant`, không raw locale-dependent string.
+- Queries accept `Instant`, not locale-dependent raw strings.
 - Inclusive/exclusive boundaries.
-- Database column timezone type.
-- Precision microseconds/milliseconds.
-- Session timezone/driver conversion.
-- Daylight saving ở nơi sử dụng local dates.
-- Ordering khi timestamps giống nhau.
+- Database column timezone types.
+- Microsecond/millisecond precision.
+- Session timezone / driver conversions.
+- Daylight saving transitions where local dates apply.
+- Ordering when timestamps collide.
 
-Không dùng system clock hiện tại trong fixture khi không cần; fixed instants giúp test tái lập.
+Avoid reading the system clock in fixtures when unnecessary; fixed instants keep tests deterministic.
 
-## 99. Enum và legacy data
+## 99. Enums and Legacy Data
 
 ```java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ```
 
-Test query filter với enum value và persistence round-trip. Với legacy DB rows chứa status không còn có trong Java enum, hydration có thể fail.
+Test query filters with enum values and persistence round-trips. If legacy DB rows hold statuses removed from the Java enum, hydration can fail.
 
-Nếu migrations đổi enum labels, test dữ liệu cũ/mới theo rollout compatibility; không chỉ seed rows mới.
+When migrations rename enum labels, test old and new data for rollout compatibility rather than seeding only new rows.
 
-Không dùng ordinal enum mapping cho long-lived schema mà không đánh giá rủi ro khi enum order thay đổi.
+Avoid ordinal enum mappings on long-lived schemas without evaluating enum reordering risks.
 
-## 100. NULL ordering và collation
+## 100. NULL Ordering and Collation
 
-Sorting NULL values có thể khác giữa DBMS; JPQL/Criteria portable behavior có hạn chế nếu API yêu cầu NULL FIRST/LAST rõ.
+NULL sort ordering varies across DBMSs; portable JPQL/Criteria support is limited when APIs mandate explicit `NULLS FIRST`/`LAST`.
 
-Test trên DB mục tiêu:
+Test on the target DB:
 
-- NULL values đứng ở đâu.
+- Where NULL values sort.
 - Case/accent collation.
-- Stable tie-breaker.
-- Same-sort-key results.
-- Pagination across pages.
+- Stable tie-breakers.
+- Rows with matching sort keys.
+- Multi-page pagination.
 
-Nếu product cần deterministic ordering across DB migrations, viết explicit expressions/provider handling và regression tests.
+If deterministic ordering is required across DB migrations, write explicit expressions/provider handling with regression tests.
 
 ---
 
-# Phần VI — Kiểm thử lỗi, transaction và concurrency
+# Part VI — Testing Errors, Transactions, and Concurrency
 
-## 101. Query syntax error có thể xuất hiện muộn
+## 101. Query Syntax Errors May Surface Late
 
-Một JPQL string sai property:
+A JPQL string with a wrong property:
 
 ```jpql
 select o from PurchaseOrder o
 where o.total_amount > :min
 ```
 
-dùng column name thay vì property `totalAmount`.
+uses a column name instead of property `totalAmount`.
 
-Tùy provider, lỗi xuất hiện lúc `createQuery()`, query validation khi khởi tạo repository, hoặc khi execute. Test repository query thật ở startup/integration sẽ phát hiện.
+Depending on the provider, errors fire at `createQuery()`, repository startup validation, or execution. Testing real repository queries at startup/integration catches this.
 
-Không chỉ unit test build string rồi khẳng định có chứa `select`.
+Never unit-test query string construction merely checking whether it contains `select`.
 
-## 102. Assert exception đúng phạm vi
+## 102. Assert Exceptions with Proper Scope
 
-Nếu query dự kiến invalid, test:
+When a query is expected to be invalid, test:
 
 ```java
 assertThrows(
@@ -2586,47 +2586,47 @@ assertThrows(
 );
 ```
 
-Đây là ví dụ tổng quát; test production nên assert **loại lỗi cụ thể hợp lý cho provider/version** khi cần.
+This is a broad illustration; production tests should assert the **specific exception class appropriate for the provider/version** where needed.
 
-Tránh test dựa vào exact exception message hoặc SQL alias sinh tự động — chúng có thể thay khi upgrade Hibernate/JPA driver.
+Avoid coupling tests to exact exception messages or auto-generated SQL aliases—those can shift across Hibernate/JPA driver upgrades.
 
-## 103. Bean Validation khác database constraints
+## 103. Bean Validation Differs from Database Constraints
 
-Entity annotation:
+An entity annotation:
 
 ```java
 @Column(nullable = false)
 private String tenantId;
 ```
 
-không chứng minh production schema có physical NOT NULL.
+does not prove the production schema enforces physical `NOT NULL`.
 
-Với native SQL:
+With native SQL:
 
 ```sql
 INSERT INTO purchase_orders (..., tenant_id)
 VALUES (..., NULL);
 ```
 
-nếu DB cho phép, SQL có thể thành công bất chấp JPA mapping annotation.
+if the DB allows it, SQL succeeds despite the JPA mapping annotation.
 
-Khi cần bảo đảm data integrity trên mọi writers, test database constraints thật (NOT NULL, UNIQUE, FK, CHECK) sau migrations.
+When data integrity must hold across all writers, test real database constraints (`NOT NULL`, `UNIQUE`, `FK`, `CHECK`) after migrations.
 
-## 104. Transaction rollback sau persistence exception
+## 104. Transaction Rollback After Persistence Exceptions
 
-Nếu native/JPQL UPDATE hoặc flush gây constraint/lock exception:
+If a native/JPQL UPDATE or flush raises a constraint/lock exception:
 
-- Transaction có thể bị rollback-only.
-- Database có thể ở trạng thái aborted.
-- Managed context không còn an toàn để tiếp tục.
-- Không retry bên trong cùng transaction bị lỗi.
-- Rollback và tạo transaction/EntityManager mới cho attempt tiếp.
+- The transaction may be marked rollback-only.
+- The database may enter an aborted transaction state.
+- The managed context is no longer safe to continue using.
+- Never retry inside the same failed transaction.
+- Roll back and open a fresh transaction/`EntityManager` for the next attempt.
 
-Test recovery nên có transaction boundary thật. Không dùng `em.clear()` như cách reset rollback-only.
+Recovery tests need real transaction boundaries. Never use `em.clear()` to try resetting rollback-only state.
 
-## 105. Test optimistic concurrency
+## 105. Testing Optimistic Concurrency
 
-Hai transactions T1/T2:
+Two transactions T1/T2:
 
 ```text
 T1: load Order#101 version=7
@@ -2635,13 +2635,13 @@ T2: change total + commit version=8
 T1: change total + flush/commit
 ```
 
-Kỳ vọng provider phát hiện stale write theo `@Version` khi các writers tuân version policy.
+Expect the provider to detect the stale write via `@Version` when writers follow version policies.
 
-Test phải dùng hai EntityManagers/transactions độc lập, không dùng cùng persistence context. Sau conflict, rollback T1 rồi đọc committed state bằng transaction mới.
+Tests must use two independent EntityManagers/transactions, never the same persistence context. After conflict, roll back T1 and read committed state in a fresh transaction.
 
-## 106. Native bulk SQL và version policy
+## 106. Native Bulk SQL and Version Policies
 
-Một native update:
+A native update:
 
 ```sql
 UPDATE purchase_orders
@@ -2649,9 +2649,9 @@ SET total_amount = :newTotal
 WHERE id = :id;
 ```
 
-không tự tăng JPA `@Version`. Nếu test chỉ check total mới, có thể bỏ qua lost-update bug.
+does not increment JPA `@Version`. Tests checking only the updated total miss the lost-update bug.
 
-Khi external SQL thay state được version bảo vệ, contract có thể yêu cầu:
+When external SQL updates versioned state, contracts often require:
 
 ```sql
 UPDATE purchase_orders
@@ -2662,61 +2662,61 @@ WHERE id = :id
   AND version = :expectedVersion;
 ```
 
-Test affected rows và subsequent JPA optimistic conflict khi dùng version cũ.
+Test affected row counts and subsequent JPA optimistic conflicts using the stale version.
 
-## 107. Lock timeout và deadlock
+## 107. Lock Timeouts and Deadlocks
 
-Một test concurrent có thể:
+A concurrency test can:
 
-1. T1 khóa Order bằng `PESSIMISTIC_WRITE`.
-2. T2 cố lấy cùng lock.
-3. T2 gặp lock timeout hoặc chờ đến khi T1 kết thúc.
-4. Assert behavior đúng theo DB/provider config.
-5. Cleanup transactions và connections.
+1. T1 locks an Order using `PESSIMISTIC_WRITE`.
+2. T2 attempts to acquire the same lock.
+3. T2 hits a lock timeout or blocks until T1 finishes.
+4. Assert behavior matches DB/provider configuration.
+5. Clean up transactions and connections.
 
-Dùng barriers/latches và timeout rõ, không dựa duy nhất vào `Thread.sleep()`. Lock behavior khác DBMS, nên cần test trên database mục tiêu.
+Use barriers/latches and explicit timeouts rather than relying solely on `Thread.sleep()`. Lock behavior varies by DBMS, so test on the target database.
 
-## 108. Test commit-time failures
+## 108. Testing Commit-Time Failures
 
-Một số constraint hoặc trigger chỉ báo lỗi khi flush/commit.
+Some constraints or triggers only fail at flush/commit.
 
-Nếu test chỉ chạy `repository.save(...)` mà không flush/commit, nó có thể pass giả.
+Tests calling only `repository.save(...)` without flushing/committing can pass falsely.
 
-Tách test:
+Separate tests for:
 
 - Mapping/flush-time errors: `em.flush()`.
-- Commit-time behavior: kết thúc transaction thật.
-- After-commit event/outbox: kiểm committed state ở context mới.
-- Exception mapping: test service caller nhận gì sau interceptor.
+- Commit-time behavior: completing a real transaction.
+- After-commit events/outbox: checking committed state in a fresh context.
+- Exception mapping: verifying what the service caller receives post-interceptor.
 
-## 109. Rollback-only không biến mất khi catch exception
+## 109. Rollback-Only Does Not Vanish When Catching Exceptions
 
-Trong Spring `@Transactional`, một inner REQUIRED method ném RuntimeException có thể đánh dấu transaction chung rollback-only. Outer catch không tự cứu transaction; commit có thể ném `UnexpectedRollbackException`.
+In Spring `@Transactional`, an inner `REQUIRED` method throwing a `RuntimeException` can mark the shared transaction rollback-only. Catching it in an outer block does not rescue the transaction; commit may throw `UnexpectedRollbackException`.
 
-Test query/repository failure cùng transaction cần biết điều đó. Nếu mục tiêu là retry, coordinator nên nằm **ngoài transaction attempt**, và mỗi attempt dùng transaction mới.
+Tests handling query/repository failures within a transaction must account for this. If retries are intended, place the retry coordinator **outside the transaction attempt**, giving each attempt a fresh transaction.
 
-## 110. External JDBC writer và stale JPA state
+## 110. External JDBC Writers and Stale JPA State
 
-Một JDBC job hoặc native SQL query có thể update DB trong khi EntityManager đã load entity cũ.
+A JDBC job or native SQL query can update the DB while an `EntityManager` already holds an older entity.
 
 Test:
 
-1. EntityManager A load Order#101.
-2. JDBC/EntityManager B update và commit.
-3. A vẫn có managed object cũ.
-4. A `find()` cùng ID có thể trả object cũ.
-5. A `refresh()` hoặc tạo context mới dưới isolation thích hợp để thấy state mới.
-6. Kiểm version/optimistic conflict trước khi A ghi.
+1. `EntityManager` A loads Order#101.
+2. JDBC / `EntityManager` B updates and commits.
+3. A still holds the stale managed object.
+4. A calling `find()` for the same ID may still return the stale object.
+5. A calls `refresh()` or opens a fresh context under proper isolation to observe the new state.
+6. Verify version/optimistic conflict checks before A writes.
 
-Không coi việc gọi `find()` lần nữa tự refresh L1 state.
+Never expect a second `find()` call to auto-refresh L1 state.
 
 ---
 
-# Phần VII — Tổ chức test suite đáng tin cậy
+# Part VII — Organizing a Reliable Test Suite
 
-## 111. Đặt tên test theo behavior, không theo method call
+## 111. Name Tests After Behavior, Not Method Calls
 
-Tên tốt:
+Good names:
 
 ```text
 jpqlReturnsOnlyPaidOrdersBelongingToTenant
@@ -2727,7 +2727,7 @@ bulkUpdateDoesNotRefreshAlreadyManagedEntity
 paginationUsesStableIdTieBreaker
 ```
 
-Tên yếu:
+Weak names:
 
 ```text
 testQuery
@@ -2735,11 +2735,11 @@ testFindAll
 testDto
 ```
 
-Một test nên thể hiện **tiền điều kiện, hành vi, kết quả mong đợi**.
+A test name should express **precondition, behavior, and expected outcome**.
 
 ## 112. Arrange–Act–Assert
 
-Mẫu:
+Pattern:
 
 ```java
 @Test
@@ -2755,32 +2755,32 @@ void findsOnlyCurrentTenantPaidOrders() {
 }
 ```
 
-Arrange là một bộ dữ liệu **đủ phân biệt**. Assert exact IDs, không chỉ `assertFalse(actual.isEmpty())`.
+Arrange builds a **discriminating dataset**. Assert exact IDs, not just `assertFalse(actual.isEmpty())`.
 
-Không đặt quá nhiều hành vi không liên quan vào một test khiến failure khó chẩn đoán.
+Avoid packing unrelated behaviors into a single test that makes failures hard to diagnose.
 
-## 113. Test matrix gợi ý
+## 113. Recommended Test Matrix
 
 | Behavior | JPQL | Criteria | DTO | Native |
 |---|:---:|:---:|:---:|:---:|
 | Tenant/status filter | ✓ | ✓ | ✓ | ✓ |
 | Null/date/decimal | ✓ | ✓ | ✓ | ✓ |
-| Join many-to-one | ✓ | ✓ | ✓ | ✓ |
+| Many-to-one join | ✓ | ✓ | ✓ | ✓ |
 | To-many duplicates | ✓ | ✓ | ✓ | ✓ |
 | Count/group/having | ✓ | ✓ | ✓ | ✓ |
 | Sort/pagination stability | ✓ | ✓ | ✓ | ✓ |
 | Constructor/alias/type mapping | — | ✓ | ✓ | ✓ |
-| Query field allowlist | Có nếu động | ✓ | Có nếu động | ✓ |
-| DB-specific functions | Không áp dụng | Tùy extension | Tùy query | ✓ |
-| Bulk DML & stale L1 | ✓ | ✓ | Không áp dụng | ✓ |
-| Commit/constraint/concurrency | ✓ | ✓ | Theo use case | ✓ |
-| N+1/SQL count | ✓ | ✓ | ✓ | ✓ |
+| Query field allowlist | Yes if dynamic | ✓ | Yes if dynamic | ✓ |
+| DB-specific functions | N/A | Extension-dependent | Query-dependent | ✓ |
+| Bulk DML & stale L1 | ✓ | ✓ | N/A | ✓ |
+| Commit/constraint/concurrency | ✓ | ✓ | Per use case | ✓ |
+| N+1 / SQL count | ✓ | ✓ | ✓ | ✓ |
 
-Không bắt buộc tạo test trùng lặp máy móc cho mọi ô; chọn test theo actual production query paths và rủi ro.
+You do not need mechanical duplicate tests in every cell; prioritize based on actual production query paths and risk.
 
-## 114. Data builders giúp fixtures rõ nghĩa
+## 114. Data Builders Make Fixtures Clear
 
-Một helper builder có thể tạo Orders với defaults:
+A builder helper creates Orders with defaults:
 
 ```java
 PurchaseOrder order(
@@ -2797,15 +2797,15 @@ PurchaseOrder order(
 }
 ```
 
-Không giấu quá nhiều defaults trong fixtures: nếu một test cần soft-delete hoặc tenant mismatch, phải dễ nhìn ra.
+Do not hide too many defaults inside fixtures: when a test needs soft-delete or tenant mismatches, they should be immediately visible.
 
-Một default tenant=ACME ở builder có thể vô tình khiến toàn bộ tests thiếu BETA rows và bỏ lọt leak.
+A builder defaulting `tenant = "ACME"` everywhere could inadvertently omit BETA rows across the suite and miss leaks.
 
-## 115. Test data không nên phụ thuộc thứ tự database trả rows
+## 115. Tests Must Not Depend on Database Row Return Order
 
-Không có `ORDER BY`, SQL không hứa thứ tự.
+Without `ORDER BY`, SQL guarantees no order.
 
-Sai:
+Wrong:
 
 ```java
 assertEquals(
@@ -2814,329 +2814,329 @@ assertEquals(
 );
 ```
 
-Nếu thứ tự không phải requirement, dùng set hoặc sort in test trước assert. Nếu thứ tự là requirement, thêm `ORDER BY` vào query và test exact order.
+If ordering is not a requirement, compare sets or sort in the test before asserting. If ordering is a requirement, add `ORDER BY` to the query and test exact order.
 
-Đừng để test pass nhờ physical row insertion order của H2.
+Never rely on H2's physical row insertion order to make tests pass.
 
-## 116. Tách integration fixtures khỏi unit fixtures
+## 116. Separate Integration Fixtures from Unit Fixtures
 
-Unit tests có thể tạo DTO objects trong memory. Integration tests cần:
+Unit tests can build DTO objects in memory. Integration tests require:
 
-- Migrations/schema thật.
+- Real migrations/schemas.
 - Persisted rows.
 - `flush()/clear()`.
 - Database transactions.
 - Provider and dialect.
 - Real query execution.
 
-Không test “native SQL mapping” bằng cách tự tạo `new OrderRow(...)`: điều đó chỉ test Java constructor, không test ResultSet columns/types.
+Do not test "native SQL mapping" by calling `new OrderRow(...)` manually: that tests the Java constructor, not ResultSet columns and types.
 
-## 117. Kiểm SQL logging có chủ đích
+## 117. Inspect SQL Logging Purposefully
 
-Có thể bật logging generated SQL/bind params ở test profile để debug:
+Enable logging of generated SQL and bind parameters in test profiles to diagnose:
 
-- Missing tenant WHERE.
+- Missing tenant `WHERE`.
 - Extra joins.
 - N+1.
-- Unexpected Cartesian product.
-- Count query wrong.
+- Unexpected Cartesian products.
+- Broken count queries.
 - Native SQL aliases/types.
 
-Nhưng không để logging nhạy cảm ở production và không log PII/secrets trong CI artifacts công khai.
+Do not enable sensitive parameter logging in production or log PII/secrets into public CI artifacts.
 
-Test SQL structure bằng substring matching quá cứng có thể fail khi provider đổi formatting; assertions kết quả + optional statement-count/query-plan test thường bền hơn.
+Rigid substring matching against SQL text breaks easily when providers change formatting; behavioral assertions plus optional statement-count/query-plan tests are more durable.
 
-## 118. Testcontainers và parallel tests
+## 118. Testcontainers and Parallel Tests
 
-Khi test suite chạy song song:
+When suites run in parallel:
 
-- Không share một mutable schema mà test cleanup của A xóa rows B.
-- Dùng IDs/tenants unique theo test hoặc isolated transactions.
-- Nếu có committed tests, cân nhắc schema/database riêng.
-- Bảo đảm container lifecycle rõ ràng.
-- Không dùng static mutable EntityManager.
-- Không để một transaction mở vượt test timeout.
+- Never share a mutable schema where test A's cleanup deletes test B's rows.
+- Use per-test unique IDs/tenants or isolated transactions.
+- When tests commit, consider dedicated schemas/databases.
+- Keep container lifecycles clean.
+- Never use a static mutable `EntityManager`.
+- Never hold transactions open past test timeouts.
 
-Một suite ổn định phải pass khi chạy **một test**, cả class và toàn suite, không phụ thuộc execution order.
+A stable suite passes whether running **one test**, a class, or the full suite in any order.
 
-## 119. CI và version matrix
+## 119. CI and Version Matrices
 
-Trong CI, chia test phù hợp:
+In CI, organize tests appropriately:
 
-- Fast JPA tests trên mỗi PR.
-- Native dialect/migration tests trên PR có thay SQL/schema.
-- Concurrency/performance tests theo lịch hoặc pipeline phù hợp.
-- Compatibility tests khi nâng Hibernate/Jakarta Persistence/JDBC driver/DB major version.
+- Fast JPA tests on every PR.
+- Native dialect/migration tests on PRs modifying SQL/schemas.
+- Concurrency/performance tests on scheduled or dedicated pipelines.
+- Compatibility tests when upgrading Hibernate, Jakarta Persistence, JDBC drivers, or DB major versions.
 
-Không mặc định upgrade provider không ảnh hưởng constructor projection, native mappings, pagination behavior hoặc generated SQL. Các regression tests hiện có phải bắt được sự khác biệt thực sự của use case.
+Never assume a provider upgrade leaves constructor projections, native mappings, pagination behavior, or generated SQL untouched. Existing regression tests should catch behavioral shifts in real use cases.
 
-## 120. Khi database không khả dụng
+## 120. When the Database Is Unavailable
 
-Nếu Testcontainers không start do Docker/permission/resource limits, test phải **fail hoặc được phân loại rõ như infrastructure blocker** theo CI policy.
+If Testcontainers fails to start due to Docker/permissions/resource limits, tests must **fail or be flagged explicitly as infrastructure blockers** per CI policy.
 
-Không silently fallback sang H2 rồi vẫn công bố “PostgreSQL native SQL tests passed”.
+Never silently fall back to H2 and still report "PostgreSQL native SQL tests passed."
 
-Việc phân biệt environment failure với query defect giúp báo cáo chất lượng đáng tin cậy.
+Separating environment failures from query defects keeps quality reporting trustworthy.
 
 ---
 
-# Phần VIII — Bài tập thực hành
+# Part VIII — Practice Exercises
 
-## 121. Bài tập 1: JPQL tenant filter
+## 121. Exercise 1: JPQL Tenant Filter
 
-Dataset có ACME Paid Orders #102/#103 và BETA Paid Order #201.
+Dataset contains ACME Paid Orders #102/#103 and BETA Paid Order #201.
 
-**Yêu cầu:** Viết JPQL trả Paid Order IDs của ACME theo ID tăng dần.
+**Requirement:** Write JPQL returning ACME's Paid Order IDs in ascending ID order.
 
-**Kết quả cần assert:** `[102, 103]`, không có #201.
+**Assertions:** `[102, 103]`, excluding #201.
 
-## 122. Bài tập 2: thời gian nửa mở
+## 122. Exercise 2: Half-Open Time Ranges
 
-**Yêu cầu:** Lấy Orders ACME tạo trong [2026-01-02T00:00Z, 2026-01-03T00:00Z).
+**Requirement:** Fetch ACME Orders created within `[2026-01-02T00:00Z, 2026-01-03T00:00Z)`.
 
-**Kết quả:** `[102, 103]`. Thêm một Order đúng thời điểm before để kiểm bị loại.
+**Result:** `[102, 103]`. Add an Order exactly at the `before` timestamp to verify exclusion.
 
-## 123. Bài tập 3: to-many duplicate
+## 123. Exercise 3: To-Many Duplicates
 
-Order#101 có hai Lines.
+Order#101 has two Lines.
 
-**Yêu cầu:** Viết hai queries: đếm join rows và đếm unique Orders có Lines.
+**Requirement:** Write two queries: count join rows and count unique Orders having Lines.
 
-**Kết quả trên ACME:** join rows = 4, unique Orders with Lines = 3.
+**ACME results:** join rows = 4, unique Orders with Lines = 3.
 
-Giải thích tại sao `count(o)` và `count(distinct o.id)` khác nhau.
+Explain why `count(o)` and `count(distinct o.id)` differ.
 
-## 124. Bài tập 4: Criteria OR precedence
+## 124. Exercise 4: Criteria OR Precedence
 
-**Yêu cầu:** Filter Orders ACME có status NEW hoặc PAID.
+**Requirement:** Filter ACME Orders with status `NEW` or `PAID`.
 
-**Kết quả:** `[101, 102, 103]`. BETA #201 bị loại.
+**Result:** `[101, 102, 103]`. BETA #201 excluded.
 
-Viết negative test phát hiện `(tenant=ACME AND status=NEW) OR status=PAID`.
+Write a negative test catching `(tenant=ACME AND status=NEW) OR status=PAID`.
 
-## 125. Bài tập 5: Criteria count
+## 125. Exercise 5: Criteria Count
 
-**Yêu cầu:** Viết Criteria data query và Criteria count query cùng filter ACME/PAID.
+**Requirement:** Write a Criteria data query and Criteria count query sharing the ACME/PAID filter.
 
-**Kết quả:** data 2 rows; count 2. Count query phải dùng root/predicates riêng, không reuse tree nodes từ data query.
+**Result:** data = 2 rows; count = 2. Count query must build its own root/predicates without reusing tree nodes from the data query.
 
-## 126. Bài tập 6: DTO constructor
+## 126. Exercise 6: DTO Constructor
 
-**Yêu cầu:** Tạo `OrderRow(Long,String,BigDecimal)` và JPQL constructor expression.
+**Requirement:** Create `OrderRow(Long,String,BigDecimal)` and a JPQL constructor expression.
 
-**Kết quả:** Field names/amount của #101 đúng; test hoán vị constructor args phải bị phát hiện khi query chạy.
+**Result:** Field names/amounts for #101 match; test that swapped constructor arguments fail at query execution.
 
-## 127. Bài tập 7: Native COUNT type
+## 127. Exercise 7: Native COUNT Type
 
-**Yêu cầu:** Dùng native SQL đếm Orders ACME, code không phụ thuộc hard cast Long.
+**Requirement:** Use native SQL to count ACME Orders without hard-casting to `Long`.
 
-**Kết quả:** Giá trị 4; dùng `Number` và kiểm kiểu driver theo DB mục tiêu.
+**Result:** Value 4; use `Number` and verify driver return types on the target DB.
 
-## 128. Bài tập 8: PostgreSQL DISTINCT ON
+## 128. Exercise 8: PostgreSQL DISTINCT ON
 
-**Yêu cầu:** Lấy Order mới nhất theo Customer trong ACME bằng native `DISTINCT ON` với tie-breaker.
+**Requirement:** Fetch the latest Order per Customer in ACME using native `DISTINCT ON` with a tie-breaker.
 
-**Kết quả:** Alice→#102, Bob→#104. Test trên PostgreSQL; không dựa H2 làm oracle cho dialect-specific syntax.
+**Result:** Alice → #102, Bob → #104. Test on PostgreSQL; do not rely on H2 as an oracle for dialect-specific syntax.
 
-## 129. Bài tập 9: bulk UPDATE stale state
+## 129. Exercise 9: Bulk UPDATE Stale State
 
-**Yêu cầu:** Load Order#101 managed, chạy native UPDATE total từ 100→333 rồi đọc lại.
+**Requirement:** Load Order#101 managed, run a native UPDATE changing total from 100→333, and read back.
 
-**Kết quả:** Managed reference có thể cũ; sau clear/new context, DB value là 333. Giải thích `@Version` và audit implications.
+**Result:** The managed reference may hold stale data; after clear/fresh context, DB value is 333. Explain `@Version` and audit implications.
 
-## 130. Bài tập 10: pagination stable
+## 130. Exercise 10: Stable Pagination
 
-**Yêu cầu:** Sort ACME Orders `createdAt DESC, id ASC`, page size 2.
+**Requirement:** Sort ACME Orders `createdAt DESC, id ASC`, page size 2.
 
-**Kết quả:** Page 0 [104,102], page 1 [103,101]; count 4.
+**Result:** Page 0 `[104, 102]`, page 1 `[103, 101]`; count = 4.
 
-## 131. Bài tập 11: soft delete
+## 131. Exercise 11: Soft Delete
 
-**Yêu cầu:** Mark Order#104 deleted, chạy JPQL/Criteria/DTO/native active-only queries.
+**Requirement:** Mark Order#104 deleted, run active-only JPQL/Criteria/DTO/native queries.
 
-**Kết quả:** Các truy vấn phải loại #104; không quên predicate ở count/export. Phân biệt logic soft delete với physical DELETE.
+**Result:** All queries exclude #104; do not omit the predicate in count/export queries. Distinguish logical soft deletes from physical DELETEs.
 
-## 132. Bài tập 12: unknown filter/sort
+## 132. Exercise 12: Unknown Filter/Sort
 
-**Yêu cầu:** API nhận filter field `paymentRiskScore` dù không nằm trong allowlist, hoặc sort field `customer.account.secret`.
+**Requirement:** API receives filter field `paymentRiskScore` outside the allowlist, or sort field `customer.account.secret`.
 
-**Kết quả:** Từ chối trước khi build JPA path/native SQL. Parameter binding cho values không cho phép arbitrary identifiers.
+**Result:** Reject before constructing JPA paths or native SQL. Value parameter binding does not authorize arbitrary identifiers.
 
-## 133. Bài tập 13: commit thực sự
+## 133. Exercise 13: Real Commit
 
-**Yêu cầu:** Viết test một business transaction chỉ lỗi ở commit.
+**Requirement:** Write a test where a business transaction fails only at commit.
 
-**Kết quả:** Test method không vô tình giữ outer rollback-only test transaction; caller quan sát commit exception, DB được đọc lại bằng transaction mới.
+**Result:** Test method does not accidentally retain an outer rollback-only test transaction; caller observes the commit exception, and the DB is verified in a fresh transaction.
 
-## 134. Bài tập 14: concurrent @Version
+## 134. Exercise 14: Concurrent @Version
 
-**Yêu cầu:** Dùng hai EntityManagers/transactions, cập nhật cùng Order với version cũ.
+**Requirement:** Using two EntityManagers/transactions, update the same Order with a stale version.
 
-**Kết quả:** Một attempt thành công, attempt stale gặp optimistic conflict theo provider; retry cần transaction mới.
+**Result:** One attempt succeeds; the stale attempt hits an optimistic conflict per provider; retries require a fresh transaction.
 
-## 135. Bài tập 15: n+1 và DTO
+## 135. Exercise 15: N+1 and DTOs
 
-**Yêu cầu:** So sánh SQL statement count của entity list + lazy Customer access với DTO projection query.
+**Requirement:** Compare SQL statement counts between entity list + lazy Customer access and a DTO projection query.
 
-**Kết quả:** Ghi số statements trên setup xác định; xem SQL logs, tránh đo cả fixture inserts; không kết luận performance chỉ từ list size.
-
----
-
-# Phần IX — Checklist tổng hợp
-
-## 136. Checklist thiết kế fixture
-
-- Có ít nhất hai tenants thật sự khác nhau?
-- Có rows đúng/sai status để bắt thiếu predicate?
-- Có một row soft deleted?
-- Có association NULL nếu use case cho phép?
-- Có root 0/1/nhiều children?
-- Có cùng sort key để kiểm tie-breaker?
-- Có BigDecimal với scale, Instant boundary, Unicode?
-- Có data lớn/legacy edge cases khi cần?
-- Fixture được reset độc lập giữa tests?
-- Có negative cases cố ý tạo dữ liệu dễ gây bug?
-
-## 137. Checklist JPQL
-
-- Query dùng entity/property names đúng?
-- Typed parameters, enum, Instant, BigDecimal đúng?
-- AND/OR grouping có test?
-- INNER/LEFT JOIN semantics rõ?
-- To-many join có tránh duplicate root khi cần?
-- COUNT, SUM, GROUP BY, HAVING đúng?
-- SUM empty set và NULL semantics rõ?
-- Sort/pagination deterministic?
-- Query result không cross tenant?
-- Bulk DML có kiểm affected rows, version/cache/callback caveats?
-
-## 138. Checklist Criteria
-
-- Dynamic fields/operators qua allowlist?
-- Query values được parse typed trước?
-- Mandatory tenant/visibility predicates không thể bị bỏ?
-- Không `root.get(untrustedPath)`?
-- Parentheses/AND/OR tree đúng?
-- Optional filters và empty lists được kiểm?
-- Join/subquery/cardinality đúng?
-- Count query dùng root mới?
-- Sort fields, direction và tie-breaker hợp lệ?
-- Generated SQL/result được test trên database thật?
-
-## 139. Checklist DTO
-
-- Constructor expression FQCN đúng?
-- Constructor argument order/types đúng?
-- Nullability được test?
-- BigDecimal precision/scale theo contract?
-- Projection không phát lộ field nhạy cảm?
-- Tenant/role query guard đúng?
-- DTO không bị giả định là managed entity?
-- Interface projection aliases/getters đúng?
-- Query tránh N+1 hoặc đã đo SQL statements?
-- Serialization/API output được test theo quyền?
-
-## 140. Checklist native SQL
-
-- Test trên đúng DB dialect/schema migration?
-- Table/column aliases đúng?
-- Scalar `Number`/DECIMAL/timestamps/UUID/JSON types đúng?
-- `@SqlResultSetMapping` có aliases/types/constructor?
-- Entity result có đầy đủ mapped columns?
-- No raw untrusted identifier/string concatenation?
-- Vendor functions, CTE/window/JSON operators được test?
-- Bulk SQL scope tenant/version/audit đúng?
-- Managed L1 stale sau native update được xử lý?
-- FK/constraints/triggers/RLS được kiểm bằng DB thật?
-
-## 141. Checklist transaction và CI
-
-- `flush()/clear()` được dùng có chủ đích?
-- Test commit-time behavior có transaction boundary thật?
-- Test isolation/concurrency dùng independent EntityManagers?
-- Không retry trong rollback-only transaction?
-- Không dùng EntityManager chung cho threads?
-- Không assert row order nếu query không ORDER BY?
-- Tests pass khi chạy độc lập và song song theo policy?
-- SQL logs/statement counts không chứa dữ liệu nhạy cảm?
-- Testcontainers failure không bị thay bằng DB khác âm thầm?
-- Có regression tests cho provider/driver/schema upgrade?
+**Result:** Measure statement counts in a controlled setup; inspect SQL logs without counting fixture inserts; do not judge performance solely by list size.
 
 ---
 
-## 142. Sơ đồ quyết định chọn kiểu kiểm thử
+# Part IX — Comprehensive Checklists
+
+## 136. Fixture Design Checklist
+
+- Are there at least two genuinely distinct tenants?
+- Are there rows with matching and non-matching statuses to catch missing predicates?
+- Is there a soft-deleted row?
+- Is there a NULL association when allowed by the use case?
+- Are there roots with 0, 1, and multiple children?
+- Are there rows with identical sort keys to test tie-breakers?
+- Are there `BigDecimal` values with scale, `Instant` boundaries, and Unicode?
+- Are large/legacy edge cases included where needed?
+- Are fixtures reset independently between tests?
+- Are negative cases deliberately crafted to trigger likely bugs?
+
+## 137. JPQL Checklist
+
+- Does the query use accurate entity/property names?
+- Are typed parameters, enums, `Instant`, and `BigDecimal` bound properly?
+- Is AND/OR grouping tested?
+- Are INNER/LEFT JOIN semantics explicit?
+- Do to-many joins avoid duplicating roots when needed?
+- Are COUNT, SUM, GROUP BY, and HAVING accurate?
+- Are empty-set SUM and NULL semantics handled?
+- Are sorting and pagination deterministic?
+- Do results prevent cross-tenant leaks?
+- Do bulk DML tests verify affected rows, version/cache/callback caveats?
+
+## 138. Criteria Checklist
+
+- Are dynamic fields and operators allowlisted?
+- Are query values parsed as typed inputs upfront?
+- Are mandatory tenant/visibility predicates impossible to skip?
+- Is `root.get(untrustedPath)` avoided?
+- Is the parentheses / AND / OR tree accurate?
+- Are optional filters and empty lists tested?
+- Are joins, subqueries, and cardinalities accurate?
+- Does the count query construct a fresh root?
+- Are sort fields, directions, and tie-breakers valid?
+- Are generated SQL and results verified on a real database?
+
+## 139. DTO Checklist
+
+- Is the constructor expression FQCN exact?
+- Are constructor argument order and types exact?
+- Is nullability tested?
+- Do `BigDecimal` precision/scale match the contract?
+- Does the projection avoid exposing sensitive fields?
+- Are tenant/role query guards intact?
+- Are DTOs never treated as managed entities?
+- Do interface projection aliases/getters align?
+- Does the query avoid N+1 or stay within measured SQL budgets?
+- Are serialization/API outputs tested per authorization rules?
+
+## 140. Native SQL Checklist
+
+- Tested against the real DB dialect and migrated schema?
+- Are table/column aliases accurate?
+- Are scalar `Number`, DECIMAL, timestamps, UUID, and JSON types accurate?
+- Does `@SqlResultSetMapping` match aliases, types, and constructors?
+- Do entity results select all mapped columns?
+- Zero raw untrusted identifier/string concatenation?
+- Are vendor functions, CTEs, windows, and JSON operators tested?
+- Does bulk SQL enforce tenant/version/audit scopes?
+- Is stale L1 state after native updates handled?
+- Are FKs, constraints, triggers, and RLS verified on the real DB?
+
+## 141. Transaction and CI Checklist
+
+- Are `flush()/clear()` used intentionally?
+- Do commit-time tests have real transaction boundaries?
+- Do isolation/concurrency tests use independent EntityManagers?
+- Are retries avoided inside rollback-only transactions?
+- Are EntityManagers never shared across threads?
+- Do assertions avoid assuming row order without `ORDER BY`?
+- Do tests pass standalone and in parallel per policy?
+- Are SQL logs / statement counts free of sensitive data?
+- Are Testcontainers failures never silently swapped for another DB?
+- Do regression tests cover provider/driver/schema upgrades?
+
+---
+
+## 142. Decision Flowchart for Choosing Query Test Types
 
 ```mermaid
 flowchart TD
-    A[Truy vấn JPA cần kiểm thử] --> B{Dùng native DB syntax?}
-    B -->|Có| C[Testcontainers/DB mục tiêu + migrations]
-    B -->|Không| D{Query động hay fixed?}
+    A[JPA query to test] --> B{Uses native DB syntax?}
+    B -->|Yes| C[Testcontainers/target DB + migrations]
+    B -->|No| D{Dynamic or fixed query?}
     D -->|Fixed JPQL| E[JPQL integration test]
     D -->|Dynamic Criteria| F[Predicate/sort matrix + integration test]
-    E --> G{Có DTO projection?}
+    E --> G{DTO projection?}
     F --> G
     C --> G
-    G -->|Có| H[Assert DTO aliases/types/fields/null]
-    G -->|Không| I[Assert exact entities/IDs]
+    G -->|Yes| H[Assert DTO aliases/types/fields/nulls]
+    G -->|No| I[Assert exact entities/IDs]
     H --> J[Assert tenant/filter/cardinality/order]
     I --> J
-    J --> K[Flush/clear và transaction boundaries]
+    J --> K[Flush/clear and transaction boundaries]
     K --> L[Count/pagination/security/performance tests]
-    L --> M[Regression trên DB/provider mục tiêu]
+    L --> M[Regression on target DB/provider]
 ```
 
-Một query có thể vừa là Criteria vừa là DTO projection; một native SQL query cũng có thể trả DTO. Sơ đồ chỉ giúp **lựa chọn assertions và môi trường**, không chia các loại thành bốn thế giới tách rời.
+A single query can use both Criteria and DTO projections; a native SQL query can also return DTOs. This chart guides **selecting assertions and environments**, not splitting query styles into four isolated silos.
 
-## 143. Các lỗi thường gặp
+## 143. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Hướng kiểm thử/sửa |
+| Symptom | Cause | Testing/fixing approach |
 |---|---|---|
-| JPQL trả mọi tenants | Thiếu tenant guard | Seed BETA row matching + exact IDs |
-| Test pass dù query không ghi DB | Chỉ xem managed state | Flush/clear/new context |
-| H2 pass, PostgreSQL fail | Dialect/schema khác | Testcontainers DB mục tiêu |
-| JOIN làm Order lặp | To-many cardinality | EXISTS/distinct và exact count |
-| Count quá cao | Count joined rows | Count distinct root/EXISTS |
-| Page lặp hoặc thiếu rows | Sort không unique | Stable tie-breaker |
-| Query theo ngày thiếu row | Boundary/timezone sai | Half-open range tests |
-| SUM trả null gây NPE | Empty aggregate | Test empty set/coalesce |
-| DTO constructor không chạy | Sai FQCN/type/args | Execute actual projection |
-| DTO field bị hoán đổi | Cùng type nhưng index sai | Assert field-level values |
-| Native COUNT ClassCastException | Numeric result type khác | Assert Number/conversion |
-| Native entity thiếu cột | Projection không đủ mapping | Full columns hoặc DTO |
-| Alias mapping lỗi | @ColumnResult alias không khớp | Integration mapping test |
-| Native UPDATE hiện DB mới nhưng entity cũ | L1 stale | Clear/refresh/new context |
-| Bulk DML không tăng @Version | Bypass managed lifecycle | Test explicit version contract |
-| OR filter lộ tenant khác | Parentheses sai | Security fixture + grouping test |
-| LIKE query match quá rộng | Wildcards chưa escape | Literal wildcard cases |
-| Spring test bỏ sót commit error | Mặc định rollback test | Real transaction completion test |
-| Test assert SQL text quá cứng | Provider aliases khác | Assert behavior/statement budget |
-| N+1 không bị phát hiện | Chỉ assert result list | SQL statement count |
-| Query test phụ thuộc thứ tự chạy | Shared mutable DB fixtures | Isolate/reset state |
-| Parser field dynamic lộ dữ liệu | Không allowlist | Reject unknown/sensitive fields |
-| Query chậm trên production | Dataset quá nhỏ, thiếu indexes | Plan/performance tests |
-| Native CTE/window chạy sai | Dialect/partition/sort khác | Real DB tests |
-| Cache trả DTO tenant khác | Cache key/scope sai | Multi-tenant cache test |
+| JPQL returns all tenants | Missing tenant guard | Seed matching BETA row + assert exact IDs |
+| Test passes even though query skipped DB write | Inspecting managed state only | Flush/clear/new context |
+| H2 passes, PostgreSQL fails | Different dialect/schema | Testcontainers target DB |
+| JOIN duplicates Orders | To-many cardinality | EXISTS/distinct and exact counts |
+| Count too high | Counting joined rows | Count distinct root / EXISTS |
+| Duplicate or skipped pages | Non-unique sort | Stable tie-breaker |
+| Date query misses rows | Wrong boundary/timezone | Half-open range tests |
+| SUM returns null causing NPE | Empty aggregate | Test empty set / coalesce |
+| DTO constructor fails | Wrong FQCN/types/args | Execute real projection |
+| DTO fields swapped | Same type, wrong position | Assert field-level values |
+| Native COUNT ClassCastException | Different numeric return type | Assert Number/conversion |
+| Native entity missing columns | Incomplete projection | Full columns or DTO |
+| Alias mapping error | `@ColumnResult` alias mismatch | Integration mapping test |
+| Native UPDATE shows new DB value yet stale entity | L1 stale | Clear/refresh/new context |
+| Bulk DML skips `@Version` | Bypasses managed lifecycle | Test explicit version contract |
+| OR filter leaks another tenant | Missing parentheses | Security fixture + grouping test |
+| LIKE query matches too broadly | Unescaped wildcards | Literal wildcard test cases |
+| Spring test misses commit failure | Default test rollback | Real transaction completion test |
+| Test asserts brittle SQL text | Provider aliases vary | Assert behavior / statement budget |
+| N+1 goes undetected | Asserting only result list | Count SQL statements |
+| Query test depends on run order | Shared mutable DB fixtures | Isolate/reset state |
+| Dynamic field parser leaks data | Missing allowlist | Reject unknown/sensitive fields |
+| Slow query in production | Tiny test dataset, missing indexes | Plan/performance tests |
+| Native CTE/window behaves wrongly | Dialect/partition/sort differences | Real DB tests |
+| Cache returns another tenant's DTO | Wrong cache key/scope | Multi-tenant cache test |
 
-## 144. Tổng kết
+## 144. Summary
 
-**Kiểm thử truy vấn JPA là kiểm thử hành vi của dữ liệu và ranh giới persistence**, không phải chỉ xem code có compile hoặc query có trả một row hay không.
+**Testing JPA queries means testing data semantics and persistence boundaries**, not merely checking whether code compiles or a query returns a row.
 
-Các điểm cần ghi nhớ:
+Key points to remember:
 
-1. **JPQL cần kiểm tên entity/property, join semantics, null, aggregate và exact expected IDs**.
-2. **Criteria cần kiểm tổ hợp predicates, AND/OR grouping, dynamic allowlists, root/count query và sort**.
-3. **DTO projection cần kiểm constructor/alias/type/order/null và quyền truy cập**, không chỉ list size.
-4. **Native SQL cần chạy trên database dialect và migration schema thật**, nhất là scalar conversion, vendor functions, mapping và bulk writes.
-5. **Fixture phải có phản ví dụ**, gồm multi-tenant rows, 0/nhiều children, same sort key, null, soft delete và boundary values.
-6. **Flush đồng bộ SQL nhưng không commit; clear bỏ L1 managed state nhưng không bỏ L2 cache hay rollback-only marker**.
-7. **Spring transactional tests có thể che commit-time failures**, cần kiểm transaction boundary thực ở những use cases tương ứng.
-8. **COUNT của join rows khác COUNT distinct root**, và pagination cần stable ordering.
-9. **SUM/BigDecimal/Instant/enum/NULL có type và boundary semantics cần được assert cụ thể**.
-10. **Native/bulk SQL không tự cập nhật managed state hoặc bảo đảm @Version/callbacks như managed updates**.
-11. **Tenant và authorization assertions phải có trong cả JPQL, Criteria, DTO, native, count, export và cache**.
-12. **Statement count/query plan tests giúp phát hiện N+1/slow query**, nhưng tách chúng khỏi correctness assertions và dùng realistic setup.
-13. **Không share EntityManager giữa threads; concurrency tests cần independent transactions và deterministic coordination**.
-14. **CI phải phân biệt lỗi query với lỗi test infrastructure và provider/dialect incompatibility**.
-15. **Một regression test tốt mô tả dữ liệu nào bắt buộc phải có và dữ liệu nào bắt buộc không được có**, khiến query sai thất bại một cách rõ ràng.
+1. **JPQL tests verify entity/property names, join semantics, nulls, aggregates, and exact expected IDs.**
+2. **Criteria tests verify predicate combinations, AND/OR grouping, dynamic allowlists, separate root/count queries, and sorting.**
+3. **DTO projection tests verify constructor/alias/type/order/nulls and authorization**, not merely list size.
+4. **Native SQL must execute against the real database dialect and migrated schema**, especially for scalar conversions, vendor functions, mappings, and bulk writes.
+5. **Fixtures need counterexamples**, including multi-tenant rows, 0/many children, matching sort keys, nulls, soft deletes, and boundary values.
+6. **Flush synchronizes SQL without committing; clear drops L1 managed state without clearing L2 caches or rollback-only markers.**
+7. **Spring transactional tests can hide commit-time failures**, requiring real transaction boundaries for those cases.
+8. **COUNT of join rows differs from COUNT of distinct roots**, and pagination requires deterministic ordering.
+9. **SUM/BigDecimal/Instant/enum/NULL have type and boundary semantics that must be explicitly asserted.**
+10. **Native/bulk SQL does not auto-refresh managed state or enforce `@Version`/callbacks like managed updates.**
+11. **Tenant and authorization assertions belong in JPQL, Criteria, DTO, native, count, export, and cache tests.**
+12. **Statement count / query plan tests catch N+1 and slow queries**, yet keep them separate from correctness assertions using realistic setups.
+13. **Never share an EntityManager across threads; concurrency tests need independent transactions and deterministic coordination.**
+14. **CI must separate query bugs from test infrastructure failures and provider/dialect incompatibilities.**
+15. **A strong regression test specifies which records must appear and which records must be absent**, making broken queries fail unmistakably.
 
-Khi kiểm thử cùng một dataset có chủ đích qua **JPQL, Criteria, DTO projection và native SQL**, developer có thể phát hiện khác biệt từ query semantics, JPA persistence context, mapping types và database dialect trước khi chúng trở thành lỗi dữ liệu hoặc lỗ hổng bảo mật ở production.
+When deliberately testing the same dataset across **JPQL, Criteria, DTO projections, and native SQL**, developers catch discrepancies across query semantics, JPA persistence contexts, mapping types, and database dialects long before they become production data bugs or security vulnerabilities.

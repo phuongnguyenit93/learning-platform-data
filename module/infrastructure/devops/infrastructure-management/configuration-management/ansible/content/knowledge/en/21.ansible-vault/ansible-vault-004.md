@@ -1,159 +1,159 @@
-# Cấp mật khẩu giải mã qua lời nhắc hoặc password client
+# Providing Decryption Passwords via Prompt or Password Client
 
-Khi dùng Ansible Vault, bạn có thể lưu biến nhạy cảm trong file được mã hóa và vẫn quản lý playbook, inventory, roles hoặc collections như bình thường. Nhưng Ansible phải có **mật khẩu Vault phù hợp tại thời điểm cần giải mã**. Mật khẩu này có thể do người vận hành nhập vào lời nhắc, đọc từ một file được bảo vệ, hoặc do một **vault password client** lấy từ hệ thống quản lý bí mật.
+When using Ansible Vault, you can store sensitive variables in encrypted files while managing playbooks, inventories, roles, or collections as usual. However, Ansible must have the **appropriate Vault password at the moment decryption is needed**. This password can be entered by an operator at a prompt, read from a protected file, or fetched by a **vault password client** from a secret management system.
 
-Trong chương **Ansible Vault** của lộ trình tự động hóa cấu hình hạ tầng, đây là kiến thức quan trọng để chuyển từ thao tác thủ công sang vận hành nhất quán nhiều máy và chạy pipeline CI/CD. Bài học tập trung vào **cách cấp nguồn mật khẩu giải mã**, đặc biệt là hai phương án lời nhắc tương tác và password client; đồng thời làm rõ cách phối hợp với `--vault-id`, các lỗi thường gặp và giới hạn bảo mật cần hiểu.
+In the **Ansible Vault** chapter of the infrastructure configuration automation path, this is essential knowledge for moving from manual operations to consistent multi-machine operations and CI/CD pipelines. This lesson focuses on **how to supply decryption password sources**, specifically the two approaches of interactive prompts and password clients; it also clarifies how they work with `--vault-id`, common errors, and security limits to understand.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **mật khẩu Vault** với mật khẩu SSH, mật khẩu `become` và các bí mật ứng dụng nằm trong nội dung đã mã hóa.
-- Dùng `--ask-vault-pass` hoặc `--vault-id dev@prompt` để nhập mật khẩu tương tác.
-- Giải thích cấu trúc `--vault-id label@source` và cách dùng nhiều nguồn mật khẩu.
-- Hiểu giao diện của một **vault password client**: nhận nhãn Vault khi cần, đọc bí mật từ nguồn tin cậy, ghi duy nhất mật khẩu ra **stdout**.
-- Biết khi nào sử dụng `--vault-password-file`, password client và các tùy chọn cấu hình mặc định.
-- Xác minh việc giải mã qua ví dụ có thể thực hành trên `localhost` mà không làm lộ giá trị bí mật.
+- Distinguish the **Vault password** from SSH passwords, `become` passwords, and application secrets stored inside encrypted content.
+- Use `--ask-vault-pass` or `--vault-id dev@prompt` to enter passwords interactively.
+- Explain the `--vault-id label@source` syntax and how to use multiple password sources.
+- Understand the interface of a **vault password client**: receiving the Vault label when needed, reading the secret from a trusted source, and writing only the password to **stdout**.
+- Know when to use `--vault-password-file`, a password client, and default configuration options.
+- Verify decryption through an example you can practice on `localhost` without exposing secret values.
 
-## 2. Mật khẩu Vault dùng để làm gì?
+## 2. What Is a Vault Password Used For?
 
-Ansible Vault mã hóa **nội dung file** hoặc **giá trị biến**. Khi chạy playbook cần dữ liệu đó, Ansible phải lấy được khóa giải mã từ mật khẩu Vault mà người dùng cung cấp. Nếu mật khẩu không khớp, dữ liệu đã mã hóa sẽ không đọc được.
+Ansible Vault encrypts **file contents** or **variable values**. When running a playbook that needs that data, Ansible must derive the decryption key from the Vault password provided by the user. If the password does not match, the encrypted data cannot be read.
 
-Phân biệt bốn loại thông tin dễ nhầm:
+Distinguish four easily confused types of information:
 
-| Loại thông tin | Mục đích | Cách cung cấp điển hình |
+| Information Type | Purpose | Typical Provisioning Method |
 | --- | --- | --- |
-| **Mật khẩu Vault** | Giải mã nội dung được Ansible Vault bảo vệ | `--ask-vault-pass`, `--vault-id`, `--vault-password-file` |
-| **Mật khẩu SSH** | Đăng nhập vào máy được quản lý nếu không dùng phương thức khác | `--ask-pass` hoặc cơ chế xác thực SSH |
-| **Mật khẩu privilege escalation** | Chuyển quyền qua `become`/sudo | `--ask-become-pass` |
-| **Secret của ứng dụng** | Token API, mật khẩu cơ sở dữ liệu, khóa ứng dụng được playbook sử dụng | Biến/tệp đã mã hóa, secret manager hoặc nguồn khác |
+| **Vault password** | Decrypts content protected by Ansible Vault | `--ask-vault-pass`, `--vault-id`, `--vault-password-file` |
+| **SSH password** | Logs into managed machines if no other method is used | `--ask-pass` or SSH authentication mechanisms |
+| **Privilege escalation password** | Switches privileges via `become`/sudo | `--ask-become-pass` |
+| **Application secret** | API tokens, database passwords, application keys used by the playbook | Encrypted variables/files, secret manager, or other sources |
 
-Ví dụ: file `secrets.yml` chứa `database_password` được mã hóa bằng Ansible Vault. Khi chạy playbook, bạn nhập **mật khẩu Vault** để Ansible đọc được biến `database_password`. Hai giá trị này có thể khác nhau và thường **nên khác nhau**. Việc biết mật khẩu Vault cũng không tự cấp quyền SSH, quyền sudo hay quyền truy cập dịch vụ.
+For example: `secrets.yml` contains `database_password` encrypted with Ansible Vault. When running the playbook, you enter the **Vault password** so Ansible can read the `database_password` variable. These two values can differ and usually **should differ**. Knowing the Vault password also does not automatically grant SSH access, sudo privileges, or service access.
 
-**Giới hạn bảo mật:** Vault bảo vệ dữ liệu **khi được lưu trữ**. Sau khi giải mã trong phiên chạy, task hoặc template vẫn có thể vô tình in bí mật ra log, output hoặc file đích. Cần quản lý quyền truy cập và dùng `no_log: true` cho task có khả năng làm lộ thông tin.
+**Security limitation:** Vault protects data **at rest**. Once decrypted during an execution session, tasks or templates can still accidentally print secrets to logs, output, or destination files. You must manage access permissions and use `no_log: true` on tasks that could expose information.
 
-## 3. Phương án 1: nhập mật khẩu tại lời nhắc
+## 3. Option 1: Entering the Password at a Prompt
 
-Cách đơn giản nhất để giải mã nội dung trong playbook có một mật khẩu Vault là:
+The simplest way to decrypt content in a playbook with a single Vault password is:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --ask-vault-pass
 ```
 
-Ansible sẽ hiển thị lời nhắc trong terminal để nhập mật khẩu. Với `ansible-vault`, cùng lựa chọn đó dùng được cho các tác vụ như xem, sửa hoặc tạo nội dung mã hóa:
+Ansible displays a terminal prompt to enter the password. With `ansible-vault`, the same option works for operations like viewing, editing, or creating encrypted content:
 
 ```bash
-# Xem file đã mã hóa; nội dung được giải mã sẽ hiện trên màn hình.
+# View an encrypted file; decrypted content is displayed on screen.
 ansible-vault view --ask-vault-pass secrets.yml
 
-# Mở nội dung file đã mã hóa trong trình soạn thảo.
+# Open encrypted file content in an editor.
 ansible-vault edit --ask-vault-pass secrets.yml
 
-# Tạo file được mã hóa bằng mật khẩu nhập tại lời nhắc.
+# Create an encrypted file using a password entered at the prompt.
 ansible-vault create --ask-vault-pass secrets.yml
 ```
 
-Lưu ý: lệnh `view` **hiển thị nội dung rõ** trong terminal/pager; chỉ dùng trên môi trường phù hợp, tránh terminal được chia sẻ, ghi màn hình hoặc thu log.
+Note: the `view` command **displays plaintext content** in the terminal/pager; only use it in an appropriate environment, avoiding shared terminals, screen recordings, or log capture.
 
-### Dùng lời nhắc có nhãn với `--vault-id`
+### Using Labeled Prompts with `--vault-id`
 
-Khi làm việc với nhiều môi trường, dùng nhãn giúp dễ biết đang nhập mật khẩu nào:
+When working across multiple environments, using labels helps clarify which password is being entered:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --vault-id dev@prompt
 ansible-vault view secrets-dev.yml --vault-id dev@prompt
 ```
 
-Cú pháp tổng quát:
+General syntax:
 
 ```text
---vault-id <nhãn>@<nguồn>
+--vault-id <label>@<source>
 
-Ví dụ:
+Example:
 --vault-id dev@prompt
-           │    └── nguồn mật khẩu: hỏi người dùng qua terminal
-           └─────── nhãn Vault: dev
+           │    └── password source: prompt the user via terminal
+           └─────── Vault label: dev
 ```
 
-`dev` chỉ là nhãn do nhóm tự đặt, có thể là `staging`, `prod` hoặc `database`. Khi mã hóa bằng một nhãn, header của dữ liệu Vault có thể chứa nhãn đó ở dạng **văn bản rõ**, ví dụ:
+`dev` is just a team-chosen label, such as `staging`, `prod`, or `database`. When encrypted with a label, the Vault data header can include that label in **plaintext**, for example:
 
 ```text
 $ANSIBLE_VAULT;1.2;AES256;dev
 ```
 
-Nhãn là metadata phục vụ nhận diện và chọn nguồn mật khẩu; **không phải mật khẩu**, cũng không phải cơ chế phân quyền.
+The label is metadata used for identification and password-source selection; it is **not a password** and not an authorization mechanism.
 
-### `--ask-vault-pass` và `--vault-id @prompt`
+### `--ask-vault-pass` and `--vault-id @prompt`
 
-Ba cách dưới đây đều có thể dùng để yêu cầu nhập một mật khẩu, nhưng độ rõ ràng về nhãn khác nhau:
+All three options below can be used to prompt for a password, with differing label clarity:
 
-| Lệnh | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `--ask-vault-pass` | Hỏi một mật khẩu Vault theo cơ chế truyền thống. |
-| `--vault-id @prompt` | Hỏi một mật khẩu qua cú pháp `--vault-id` nhưng không ghi nhãn cụ thể. |
-| `--vault-id dev@prompt` | Hỏi mật khẩu qua terminal và gắn nguồn này với nhãn `dev`. |
+| `--ask-vault-pass` | Prompts for a Vault password using the traditional mechanism. |
+| `--vault-id @prompt` | Prompts for a password via `--vault-id` syntax without specifying a label. |
+| `--vault-id dev@prompt` | Prompts for a password via terminal and associates this source with the `dev` label. |
 
-**Khi nên dùng:** lời nhắc phù hợp cho thao tác thủ công, xử lý sự cố hoặc khi người có quyền cần trực tiếp nhập bí mật. Nó thường **không phù hợp** với pipeline không có terminal tương tác, vì tiến trình có thể lỗi hoặc chờ đầu vào mà không nhận được.
+**When to use:** prompts suit manual operations, troubleshooting, or situations where an authorized person must enter the secret directly. They are generally **unsuitable** for pipelines without an interactive terminal, as the process may fail or hang waiting for input that never arrives.
 
-## 4. Phương án trung gian: file chứa mật khẩu Vault
+## 4. Intermediate Option: Vault Password File
 
-Ansible có thể đọc mật khẩu từ một file văn bản:
+Ansible can read a password from a text file:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml \
-  --vault-password-file /duong-dan-an-toan/vault-password
+  --vault-password-file /secure-path/vault-password
 
 ansible-playbook -i inventory.ini site.yml \
-  --vault-id dev@/duong-dan-an-toan/dev-password
+  --vault-id dev@/secure-path/dev-password
 ```
 
-File mật khẩu thường chứa **một dòng** với mật khẩu Vault. Đây là **file nguồn mật khẩu**, khác với file dữ liệu đã mã hóa như `secrets.yml`.
+A password file typically contains **one line** with the Vault password. This is a **password source file**, distinct from an encrypted data file like `secrets.yml`.
 
-Ưu điểm là không cần nhập lại khi chạy. Tuy nhiên, file mật khẩu bản thân nó chứa **bí mật rõ** và phải được bảo vệ:
+The advantage is not having to re-enter the password on each run. However, the password file itself contains a **plaintext secret** and must be protected:
 
-- Không commit file mật khẩu vào Git; không chép nó vào artifact, image hoặc thư mục chia sẻ.
-- Chỉ cấp quyền đọc cho tài khoản cần chạy Ansible; trên Linux/Unix có thể đặt quyền phù hợp như `chmod 600` cho file.
-- Không đưa mật khẩu thật vào đối số dòng lệnh, shell history, ví dụ tài liệu hoặc pipeline logs.
-- Nếu file bị lộ, cần thay mật khẩu Vault theo quy trình quản trị; việc xóa dòng Git mới nhất không xóa thông tin khỏi lịch sử repository.
+- Do not commit the password file to Git; do not copy it into artifacts, images, or shared folders.
+- Grant read permission only to the account that needs to run Ansible; on Linux/Unix, set restrictive permissions such as `chmod 600` on the file.
+- Do not put real passwords in command-line arguments, shell history, documentation examples, or pipeline logs.
+- If the file is exposed, rotate the Vault password following governance procedures; deleting it in the latest Git commit does not remove it from repository history.
 
-Để chọn giữa file và client đúng cách, hãy nhớ: `--vault-password-file` **có thể nhận đường dẫn một file văn bản hoặc một script thực thi**. Khi đường dẫn là script thực thi, Ansible có thể chạy script và dùng chuỗi từ stdout làm mật khẩu. Phần tiếp theo trình bày cách xây dựng script theo quy ước chuyên dụng.
+To choose cleanly between a file and a client, remember: `--vault-password-file` **can accept the path to a text file or an executable script**. When the path is an executable script, Ansible can run the script and use its stdout string as the password. The next section explains how to build a script following the dedicated convention.
 
-## 5. Phương án 2: vault password client
+## 5. Option 2: Vault Password Client
 
-**Vault password client** là một chương trình nhỏ do Ansible gọi để **lấy mật khẩu Vault từ nguồn bên ngoài**. Nguồn đó có thể là secret manager của tổ chức, keyring hệ điều hành hoặc một kho mật khẩu đã được cấu hình quyền truy cập. Mục tiêu là để mật khẩu không phải lưu trực tiếp cạnh playbook.
+A **vault password client** is a small program invoked by Ansible to **fetch a Vault password from an external source**. That source may be an organization's secret manager, an OS keyring, or a password store configured with access permissions. The goal is to avoid storing the password directly alongside the playbook.
 
-Luồng hoạt động:
+Execution flow:
 
 ```mermaid
 flowchart LR
-    A["ansible-playbook<br/>--vault-id dev@./vault-pass-client.py"] --> B["Ansible chạy password client"]
-    B --> C["Client chọn bí mật theo Vault ID"]
+    A["ansible-playbook<br/>--vault-id dev@./vault-pass-client.py"] --> B["Ansible runs password client"]
+    B --> C["Client selects secret by Vault ID"]
     C --> D["Keyring / Secret manager"]
-    D --> E["Client ghi mật khẩu vào stdout"]
-    E --> F["Ansible thử giải mã nội dung Vault"]
-    F --> G["Task dùng biến đã giải mã"]
+    D --> E["Client writes password to stdout"]
+    E --> F["Ansible attempts to decrypt Vault content"]
+    F --> G["Task uses decrypted variable"]
 ```
 
-### Giao diện mà Ansible mong đợi
+### The Interface Ansible Expects
 
-Theo quy ước được Ansible hỗ trợ:
+By convention supported by Ansible:
 
-1. Script có tên kết thúc bằng `-client` hoặc `-client.EXTENSION`, chẳng hạn `vault-pass-client.py`.
-2. File có quyền **thực thi** trong môi trường chạy.
-3. Script ghi **đúng giá trị mật khẩu** thành một dòng ra **stdout**, không ghi log, banner, nhãn hay văn bản mô tả vào stdout.
-4. Script chấp nhận đối số `--vault-id <nhãn>`. Khi gọi `--vault-id dev@./vault-pass-client.py`, Ansible có thể chạy tương đương `./vault-pass-client.py --vault-id dev`.
-5. Nếu phải hỏi thông tin từ người dùng, lời nhắc của client nên sử dụng **TTY**. Không dùng stdout để in lời nhắc vì Ansible đọc stdout như mật khẩu.
-6. Khi thất bại, client cần trả mã lỗi khác 0 và chỉ ghi thông báo chẩn đoán **không chứa bí mật** ra stderr.
+1. The script name ends with `-client` or `-client.EXTENSION`, such as `vault-pass-client.py`.
+2. The file has **executable** permissions in the runtime environment.
+3. The script writes **the exact password value** as a single line to **stdout**, without writing logs, banners, labels, or descriptive text to stdout.
+4. The script accepts the `--vault-id <label>` argument. When invoked with `--vault-id dev@./vault-pass-client.py`, Ansible can run the equivalent of `./vault-pass-client.py --vault-id dev`.
+5. If user input is required, the client's prompt should use **TTY**. Do not use stdout to print prompts because Ansible reads stdout as the password.
+6. On failure, the client must return a non-zero exit code and write only diagnostic messages **containing no secrets** to stderr.
 
-### Ví dụ client lấy mật khẩu từ `pass`
+### Example Client Fetching Passwords from `pass`
 
-Ví dụ sau dành cho máy điều khiển **Linux/macOS có Python 3 và password-store (`pass`)** đã được cài, cấu hình GPG và cấp quyền hợp lệ. Nó minh họa việc tích hợp với kho mật khẩu; trong thực tế có thể thay `pass` bằng API của secret manager nội bộ.
+The following example is for a **Linux/macOS control node with Python 3 and password-store (`pass`)** installed, GPG configured, and valid access granted. It illustrates integration with a password store; in practice, `pass` can be replaced with an internal secret manager API.
 
-Giả sử kho `pass` có hai mục `infra/ansible/vault/dev` và `infra/ansible/vault/prod`, mỗi mục lưu mật khẩu Vault của môi trường tương ứng ở **dòng đầu tiên**. Tạo script `scripts/vault-pass-client.py`:
+Suppose the `pass` store has two entries `infra/ansible/vault/dev` and `infra/ansible/vault/prod`, each storing the respective environment's Vault password on its **first line**. Create `scripts/vault-pass-client.py`:
 
 ```python
 #!/usr/bin/env python3
-"""Cung cấp mật khẩu Ansible Vault từ pass (password-store)."""
+"""Provide Ansible Vault passwords from pass (password-store)."""
 
 import argparse
 import subprocess
@@ -166,11 +166,11 @@ def main() -> int:
         "--vault-id",
         choices=("dev", "prod"),
         required=True,
-        help="Nhãn Vault cần lấy mật khẩu",
+        help="Vault label whose password is requested",
     )
     args = parser.parse_args()
 
-    # Không nối đầu vào tùy ý thành lệnh shell.
+    # Do not concatenate arbitrary input into a shell command.
     secret_path = f"infra/ansible/vault/{args.vault_id}"
     try:
         result = subprocess.run(
@@ -181,13 +181,13 @@ def main() -> int:
         )
         password = result.stdout.splitlines()[0]
         if not password:
-            raise ValueError("Mật khẩu trống")
+            raise ValueError("Empty password")
     except (FileNotFoundError, subprocess.CalledProcessError,
             IndexError, ValueError):
-        print("Không đọc được mật khẩu Vault từ password-store", file=sys.stderr)
+        print("Failed to read Vault password from password-store", file=sys.stderr)
         return 1
 
-    # stdout chỉ chứa mật khẩu, kèm newline kết thúc.
+    # stdout contains only the password, with a trailing newline.
     print(password)
     return 0
 
@@ -196,100 +196,100 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-Cấp quyền thực thi (Linux/macOS):
+Grant executable permissions (Linux/macOS):
 
 ```bash
 chmod 700 scripts/vault-pass-client.py
 ```
 
-Sau khi người vận hành đã cấu hình `pass` và lưu mật khẩu vào kho, sử dụng client:
+Once the operator has configured `pass` and stored the passwords in the store, use the client:
 
 ```bash
-# Ansible gọi script với đối số --vault-id dev.
+# Ansible invokes the script with the --vault-id dev argument.
 ansible-vault view secrets-dev.yml \
   --vault-id dev@./scripts/vault-pass-client.py
 
-# Mật khẩu cho hai nhãn được lấy từ hai mục khác nhau trong kho.
+# Passwords for two labels are fetched from two different entries in the store.
 ansible-playbook -i inventory.ini site.yml \
   --vault-id dev@./scripts/vault-pass-client.py \
   --vault-id prod@./scripts/vault-pass-client.py
 ```
 
-Ví dụ này **không tự tạo mật khẩu trong `pass`**. Bạn phải có secret thực, cấu hình GPG/keyring và quyền truy cập từ trước; nếu chưa có, client sẽ báo lỗi. Khi áp dụng cho CI/CD, cần chuẩn bị định danh, chính sách truy cập và khả năng xác thực **không tương tác** của secret backend.
+This example **does not create passwords inside `pass` automatically**. You must have real secrets, GPG/keyring configuration, and access permissions prepared beforehand; otherwise, the client will fail. When applying to CI/CD, prepare identity, access policies, and **non-interactive** authentication for the secret backend.
 
-Script được thiết kế để yêu cầu `--vault-id` rõ ràng và từ chối các nhãn không được khai báo. Nếu muốn gọi script bằng `--vault-password-file` trong chế độ **không gắn nhãn**, cần thiết kế script chấp nhận cách gọi không có `--vault-id` rồi chọn nguồn mật khẩu mặc định một cách có chủ đích.
+The script is designed to require an explicit `--vault-id` and reject undeclared labels. If you want to invoke the script via `--vault-password-file` in **unlabeled** mode, design the script to accept calls without `--vault-id` and intentionally select a default password source.
 
-### Client và password file: điểm khác biệt
+### Client vs. Password File: Key Differences
 
-| Đặc điểm | File mật khẩu rõ | Password client |
+| Characteristic | Plaintext Password File | Password Client |
 | --- | --- | --- |
-| Nguồn bí mật | Chuỗi mật khẩu trong file trên đĩa | Keyring/secret manager hoặc hệ thống được client tích hợp |
-| Cách Ansible lấy | Đọc nội dung file | Chạy executable, lấy stdout |
-| Tương tác | Không cần nếu file đọc được | Tùy backend và cơ chế xác thực |
-| Quản lý truy cập | Quyền đọc file | Quyền chạy client **và** quyền truy cập secret backend |
-| Tổ chức nhiều môi trường | Nhiều file riêng | Client có thể chọn bí mật theo `--vault-id` |
-| Rủi ro nổi bật | Lộ file mật khẩu rõ | Client hoặc log/backend cấu hình sai làm lộ bí mật |
+| Secret source | Password string in a file on disk | Keyring/secret manager or system integrated by the client |
+| How Ansible obtains it | Reads file contents | Runs executable, reads stdout |
+| Interaction | Not needed if file is readable | Depends on backend and auth mechanism |
+| Access management | File read permissions | Client execute permissions **and** secret backend access |
+| Multi-environment organization | Multiple separate files | Client can select secrets by `--vault-id` |
+| Prominent risk | Exposure of plaintext password file | Misconfigured client or logs/backend exposing secrets |
 
-**Lưu ý:** sử dụng password client không tự biến quá trình thành an toàn tuyệt đối. Script vẫn phải nhận được bí mật và đưa mật khẩu vào tiến trình Ansible. Quyền thực thi, quyền truy cập secret manager, audit, xử lý lỗi và output đều cần được kiểm soát.
+**Note:** using a password client does not automatically make the process completely secure. The script still receives the secret and passes the password into the Ansible process. Execute permissions, secret manager access, auditing, error handling, and output must all be controlled.
 
-## 6. Nhiều Vault ID trong cùng một playbook
+## 6. Multiple Vault IDs in the Same Playbook
 
-Một hệ thống có thể tách bí mật theo môi trường hoặc mục đích. Khi đó, có thể cung cấp **nhiều** `--vault-id`:
+A system may split secrets by environment or purpose. In that case, **multiple** `--vault-id` flags can be supplied:
 
 ```bash
-# Lấy mật khẩu dev từ client, hỏi mật khẩu prod tại terminal.
+# Fetch dev password from client, prompt for prod password in terminal.
 ansible-playbook -i inventory.ini site.yml \
   --vault-id dev@./scripts/vault-pass-client.py \
   --vault-id prod@prompt
 ```
 
-Điểm quan trọng về hành vi giải mã:
+Key points about decryption behavior:
 
-- Mỗi `--vault-id` có **nhãn** và **nguồn mật khẩu**.
-- Khi nội dung mã hóa có nhãn khớp một nguồn, Ansible ưu tiên thử mật khẩu của nhãn tương ứng.
-- **Theo mặc định**, nhãn chỉ là **gợi ý**: nếu cách thử ưu tiên thất bại, Ansible vẫn có thể thử các mật khẩu khác đã cung cấp.
-- Nếu nội dung không có nhãn hoặc không có nhãn nào khớp, Ansible thường thử các nguồn mật khẩu theo thứ tự khai báo.
-- Nhãn giống nhau **không bảo đảm** hai file đã được mã hóa bằng cùng một mật khẩu; nếu quản lý không nhất quán, chúng vẫn có thể cần nguồn mật khẩu khác nhau.
+- Each `--vault-id` has a **label** and a **password source**.
+- When encrypted content has a label matching a source, Ansible prioritizes trying the password for that matching label.
+- **By default**, the label is only a **hint**: if the prioritized attempt fails, Ansible can still try other supplied passwords.
+- If the content has no label or no label matches, Ansible generally tries password sources in the order declared.
+- Having the same label **does not guarantee** two files were encrypted with the same password; if managed inconsistently, they may still require different password sources.
 
-Ví dụ trong file cấu hình `ansible.cfg`:
+Example in `ansible.cfg`:
 
 ```ini
 [defaults]
 vault_id_match = True
 ```
 
-Tùy chọn `vault_id_match = True` (tương ứng `DEFAULT_VAULT_ID_MATCH` hoặc `ANSIBLE_VAULT_ID_MATCH`) giới hạn việc thử mật khẩu chỉ với nội dung mang Vault ID phù hợp. Nó giúp hành vi rõ ràng hơn khi nhiều mật khẩu được cung cấp, nhưng có thể làm các file Vault **không có nhãn** hoặc mang nhãn không đúng bị lỗi giải mã. Cần kiểm tra cách mã hóa hiện tại trước khi bật.
+The `vault_id_match = True` option (corresponding to `DEFAULT_VAULT_ID_MATCH` or `ANSIBLE_VAULT_ID_MATCH`) restricts password attempts strictly to content carrying a matching Vault ID. It makes behavior clearer when multiple passwords are supplied, though it can cause decryption errors for **unlabeled** Vault files or files with mismatched labels. Audit current encryption usage before enabling it.
 
-**Đừng hiểu Vault ID là phân quyền:** người có đúng mật khẩu vẫn có thể giải mã dữ liệu tương ứng bằng công cụ phù hợp; cơ chế ghép nhãn không thay thế secret manager, IAM hay việc tách môi trường.
+**Do not mistake Vault ID for authorization:** anyone with the right password can decrypt the corresponding data using suitable tools; label matching does not replace a secret manager, IAM, or environment isolation.
 
-## 7. Thực hành có kiểm soát: giải mã qua prompt và client
+## 7. Controlled Practice: Decrypting via Prompt and Client
 
-Ví dụ này chỉ dùng `localhost` và `ansible.builtin.assert`/`ansible.builtin.debug`, không thay đổi máy đích. Bạn cần cài `ansible-core` và có terminal tương tác cho phần dùng `prompt`.
+This example uses only `localhost` and `ansible.builtin.assert`/`ansible.builtin.debug`, making no changes to target machines. You need `ansible-core` installed and an interactive terminal for the `prompt` portion.
 
-### Bước 1 — Tạo nội dung demo và mã hóa
+### Step 1 — Create Demo Content and Encrypt It
 
-Trong một thư mục thực hành mới, tạo file Vault bằng lệnh:
+In a new practice directory, create a Vault file with:
 
 ```bash
 ansible-vault create --vault-id dev@prompt secrets.yml
 ```
 
-Ansible sẽ yêu cầu mật khẩu Vault cho nhãn `dev`, sau đó mở trình soạn thảo để bạn điền nội dung YAML minh họa:
+Ansible prompts for a Vault password for the `dev` label, then opens an editor for you to enter illustrative YAML content:
 
 ```yaml
 ---
-demo_api_token: "token-gia-lap-khong-dung-trong-he-thong-that"
+demo_api_token: "simulated-token-not-used-in-real-systems"
 ```
 
-Lưu và đóng trình soạn thảo. File `secrets.yml` trên đĩa lúc này chứa văn bản đã mã hóa thay vì YAML rõ. Giá trị `demo_api_token` là **bí mật ứng dụng giả lập**; mật khẩu Vault bạn vừa nhập là bí mật **riêng** dùng để mã hóa/giải mã file này.
+Save and close the editor. On disk, `secrets.yml` now contains encrypted text instead of plain YAML. The `demo_api_token` value is a **simulated application secret**; the Vault password you just entered is a **separate** secret used to encrypt/decrypt this file.
 
-### Bước 2 — Viết playbook sử dụng biến đã mã hóa
+### Step 2 — Write a Playbook Using the Encrypted Variable
 
-Tạo `site.yml` cạnh file `secrets.yml`:
+Create `site.yml` alongside `secrets.yml`:
 
 ```yaml
 ---
-- name: Kiểm tra cấp mật khẩu Vault
+- name: Verify Vault password provisioning
   hosts: localhost
   connection: local
   gather_facts: false
@@ -297,146 +297,146 @@ Tạo `site.yml` cạnh file `secrets.yml`:
     - secrets.yml
 
   tasks:
-    - name: Xác nhận biến đã được giải mã và nạp
+    - name: Confirm variable has been decrypted and loaded
       ansible.builtin.assert:
         that:
           - demo_api_token is defined
           - demo_api_token | length > 0
       no_log: true
 
-    - name: In thông báo không chứa token
+    - name: Print message without the token
       ansible.builtin.debug:
-        msg: "Đọc biến Vault thành công."
+        msg: "Successfully read Vault variable."
 ```
 
-Lệnh đầu tiên để chạy:
+First command to run:
 
 ```bash
 ansible-playbook -i localhost, site.yml --vault-id dev@prompt
 ```
 
-Kết quả kỳ vọng: Ansible hỏi mật khẩu, sau đó chạy hai task thành công nếu bạn nhập đúng. Output không in `demo_api_token`.
+Expected outcome: Ansible prompts for the password, then runs both tasks successfully if you enter the right one. Output does not print `demo_api_token`.
 
-Bạn cũng có thể thử:
+You can also try:
 
 ```bash
 ansible-playbook -i localhost, site.yml --ask-vault-pass
 ```
 
-Trong cấu hình mặc định, một mật khẩu Vault đúng vẫn có thể giải mã file mang nhãn `dev` vì nhãn chỉ là gợi ý. Nếu bạn đã bật `vault_id_match = True`, cách gọi không cung cấp đúng nhãn có thể không phù hợp với file này; hãy dùng `--vault-id dev@prompt`.
+Under default configuration, a correct Vault password can still decrypt a file labeled `dev` because the label is only a hint. If you enabled `vault_id_match = True`, an invocation without the matching label may not match this file; use `--vault-id dev@prompt`.
 
-### Bước 3 — Chạy bằng password client
+### Step 3 — Run Using a Password Client
 
-Giả sử đã lưu **cùng mật khẩu Vault** của `secrets.yml` vào mục `infra/ansible/vault/dev` trong `pass`, đồng thời có script `scripts/vault-pass-client.py` theo mục 5:
+Assuming you stored **the same Vault password** for `secrets.yml` under `infra/ansible/vault/dev` in `pass`, and have `scripts/vault-pass-client.py` from section 5:
 
 ```bash
 ansible-playbook -i localhost, site.yml \
   --vault-id dev@./scripts/vault-pass-client.py
 ```
 
-Kết quả kỳ vọng: playbook thành công mà Ansible không tự hỏi mật khẩu Vault trong terminal; client truy vấn password-store. Nếu password-store cần mở khóa GPG, backend vẫn có thể hỏi người dùng qua cơ chế riêng. Với môi trường CI/CD, phải tổ chức xác thực backend phù hợp để tiến trình không cần tương tác.
+Expected outcome: the playbook succeeds without Ansible prompting for the Vault password in the terminal; the client queries password-store. If password-store needs GPG unlocking, the backend may still prompt the user via its own mechanism. In CI/CD environments, appropriate backend authentication must be set up so the process requires no interaction.
 
-Nếu client trả mật khẩu **khác** mật khẩu dùng khi tạo `secrets.yml`, Ansible không thể giải mã file và playbook thất bại. Lỗi không được khắc phục bằng cách đổi nhãn `dev` thành tên khác khi nội dung vẫn dùng mật khẩu cũ.
+If the client returns a password **different** from the one used when creating `secrets.yml`, Ansible cannot decrypt the file and the playbook fails. The error is not fixed by renaming the `dev` label while the content still uses the old password.
 
-### Bước 4 — Kiểm tra bằng `ansible-vault` trước khi chạy nhiều máy
+### Step 4 — Verify with `ansible-vault` Before Running Across Multiple Machines
 
 ```bash
-# Kiểm tra nguồn mật khẩu prompt; chỉ xem dữ liệu demo.
+# Test prompt password source; view demo data only.
 ansible-vault view --vault-id dev@prompt secrets.yml
 
-# Hoặc xác minh client cung cấp đúng mật khẩu.
+# Or verify the client provides the right password.
 ansible-vault view --vault-id dev@./scripts/vault-pass-client.py secrets.yml
 ```
 
-Chỉ xem file bí mật thật ở nơi cho phép hiển thị nội dung; tránh chụp màn hình, sao chép output vào issue hoặc gửi vào hệ thống log.
+Only view real secret files where displaying content is permitted; avoid taking screenshots, copying output into issues, or sending it to logging systems.
 
-## 8. Mặc định hóa nguồn mật khẩu mà không nhúng secret vào playbook
+## 8. Setting Default Password Sources Without Embedding Secrets in Playbooks
 
-Nếu môi trường luôn dùng một nguồn mật khẩu, bạn có thể cấu hình đường dẫn tới **client** (hoặc file mật khẩu) trong `ansible.cfg`:
+If an environment always uses one password source, you can configure the path to the **client** (or password file) in `ansible.cfg`:
 
 ```ini
 [defaults]
 vault_password_file = ./scripts/vault-pass-client.py
 ```
 
-Tuy nhiên, client mẫu ở mục 5 **yêu cầu nhãn bắt buộc**, nên **không dùng trực tiếp** cấu hình này với script mẫu. Cấu hình trên chỉ phù hợp nếu bạn triển khai một client chấp nhận lời gọi không có `--vault-id` và xác định an toàn nguồn mật khẩu mặc định. Với script mẫu, ưu tiên truyền `--vault-id dev@./scripts/vault-pass-client.py` một cách tường minh.
+However, the sample client in section 5 **requires a mandatory label**, so **do not use this setting directly** with the sample script. That setting only works if you implement a client that accepts calls without `--vault-id` and safely determines a default password source. For the sample script, prefer passing `--vault-id dev@./scripts/vault-pass-client.py` explicitly.
 
-Có thể cấu hình nguồn theo nhãn trong `ansible.cfg`:
+Labeled sources can be configured in `ansible.cfg`:
 
 ```ini
 [defaults]
 vault_identity_list = dev@./scripts/vault-pass-client.py, prod@./scripts/vault-pass-client.py
 ```
 
-Tùy chọn `vault_identity_list` tương đương việc cung cấp nhiều `--vault-id` mặc định. Bạn cũng có thể cấu hình qua biến môi trường `ANSIBLE_VAULT_IDENTITY_LIST` theo quy ước của Ansible. Đường dẫn và khả năng xác thực backend phải phù hợp với **working directory**, runtime và danh tính chạy trong máy điều khiển/pipeline.
+The `vault_identity_list` option is equivalent to supplying multiple default `--vault-id` arguments. You can also configure it via the `ANSIBLE_VAULT_IDENTITY_LIST` environment variable per Ansible conventions. Paths and backend authentication must align with the **working directory**, runtime, and execution identity on the control node/pipeline.
 
-Các giá trị cấu hình trên chỉ là **đường dẫn hoặc tham chiếu tới nguồn mật khẩu**; không phải nội dung mật khẩu. Không đưa mật khẩu rõ vào `ansible.cfg`, image container, output CI hay biến môi trường được log công khai.
+These configuration values are only **paths or references to password sources**; they are not the password content itself. Never place plaintext passwords in `ansible.cfg`, container images, CI output, or publicly logged environment variables.
 
-## 9. Xử lý lỗi thường gặp
+## 9. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Checks to Run |
 | --- | --- | --- |
-| Playbook thông báo không tìm được Vault secret | Chưa cung cấp nguồn mật khẩu, cấu hình sai hoặc không thể đọc/thi hành client | Kiểm tra `--ask-vault-pass`/`--vault-id` và quyền truy cập nguồn |
-| Đã nhập mật khẩu nhưng giải mã thất bại | Mật khẩu không khớp, file được mã hóa bằng mật khẩu khác, nhãn không phù hợp khi bật `vault_id_match` | Kiểm tra nhãn, nguồn và thử `ansible-vault view` trên dữ liệu demo |
-| Client báo thiếu `--vault-id` | Dùng client yêu cầu nhãn với `--vault-password-file` hoặc không truyền nhãn | Chuyển sang `--vault-id dev@path/to/client` hoặc thiết kế default an toàn |
-| Client bị từ chối thực thi | Thiếu quyền executable/shebang, thiếu Python hoặc phụ thuộc backend | Kiểm tra quyền file, runtime và secret store |
-| Client có stdout nhưng giải mã vẫn thất bại | Stdout chứa log/banners, trả nhầm secret, bí mật trống hoặc sai mật khẩu | Đảm bảo stdout chỉ có một dòng mật khẩu; chuyển chẩn đoán sang stderr, không in secret |
-| Chạy thủ công thành công, CI thất bại | Thiếu TTY, sai working directory, CI chưa được cấp quyền secret manager hoặc backend đòi tương tác | Dùng credential của runner, xác minh đường dẫn và phương thức xác thực không tương tác |
-| Có cả mật khẩu `dev` và `prod` nhưng vẫn sai | Cấp thiếu nguồn, nhãn trùng, hoặc giả định nhãn là ràng buộc bắt buộc | Đối chiếu nhãn và mật khẩu được dùng khi mã hóa, xem `vault_id_match` |
-| Dữ liệu bị lộ sau khi giải mã thành công | Task debug/template/log/diff xuất bí mật | Xem lại task, `no_log` và chính sách thu thập log |
+| Playbook reports no Vault secret found | Password source not supplied, misconfigured, or client cannot be read/executed | Check `--ask-vault-pass`/`--vault-id` and source permissions |
+| Password entered, but decryption fails | Password mismatch, file encrypted with another password, or label mismatch when `vault_id_match` is enabled | Check label, source, and test `ansible-vault view` on demo data |
+| Client reports missing `--vault-id` | Using a client that requires a label with `--vault-password-file` or without passing a label | Switch to `--vault-id dev@path/to/client` or design a safe default |
+| Client execution denied | Missing executable permission/shebang, missing Python, or missing backend dependencies | Check file permissions, runtime, and secret store |
+| Client produces stdout, yet decryption still fails | Stdout contains logs/banners, returned wrong secret, empty secret, or wrong password | Ensure stdout has only one password line; send diagnostics to stderr without printing secrets |
+| Manual run works, CI fails | Missing TTY, wrong working directory, CI not granted secret manager access, or backend demands interaction | Use runner credentials, verify paths, and use non-interactive authentication |
+| Both `dev` and `prod` passwords supplied, yet still fails | Missing source, duplicate labels, or assuming labels are strict bindings | Cross-check labels and passwords used during encryption; inspect `vault_id_match` |
+| Data exposed after successful decryption | Debug/template/log/diff task printed secret | Review tasks, `no_log`, and log collection policies |
 
-Khi chẩn đoán lỗi, không dùng cách `echo` mật khẩu ra terminal, gửi mật khẩu vào chat/ticket hoặc bật log chi tiết rồi lưu bí mật vào artifact. Nếu cần xác minh client, kiểm tra mã thoát, quyền truy cập và dùng một file Vault thử nghiệm thay cho secret thực.
+When troubleshooting, never `echo` passwords to the terminal, send passwords in chat/tickets, or turn on verbose logging that saves secrets into artifacts. To verify a client, check its exit code, permissions, and use a test Vault file instead of real secrets.
 
-## 10. Thực hành tốt trong vận hành nhiều máy
+## 10. Best Practices in Multi-Machine Operations
 
-1. **Đặt ranh giới bí mật rõ ràng.** Mật khẩu Vault giải mã dữ liệu ở máy điều khiển; quyền SSH, sudo và truy cập ứng dụng vẫn được quản trị độc lập.
-2. **Ưu tiên prompt cho tác vụ có người giám sát.** `--vault-id env@prompt` rõ nhãn và không cần lưu mật khẩu Vault rõ trên đĩa để chạy một lần.
-3. **Ưu tiên password client cho tự động hóa.** Cho CI/CD lấy đúng secret theo danh tính runner và nhãn môi trường; phân quyền tối thiểu, ghi audit trên backend, xử lý rotation theo quy trình.
-4. **Quản lý nhiều môi trường tách bạch.** Cấp `dev`/`prod` từ nguồn phù hợp, xem xét `vault_id_match = True` nếu dữ liệu có nhãn nhất quán.
-5. **Không để client làm lộ bí mật.** Mật khẩu chỉ được truyền qua stdout cho Ansible; log, traceback, stderr và output của pipeline không được chứa secret.
-6. **Hạn chế hiển thị sau giải mã.** Dùng `no_log: true` với task có secret; rà soát `--diff`, template, thông báo lỗi và artifact. `--check`/`--diff` là công cụ kiểm tra thay đổi, không phải cơ chế che giấu bí mật.
-7. **Thử với inventory nhỏ trước.** Dùng `--syntax-check`, thử trên staging và `--limit` khi chạy playbook triển khai thật. Không đưa secret thật vào ví dụ hoặc repository.
-8. **Chuẩn bị kế hoạch rotation.** Khi thay mật khẩu Vault, cần mã hóa lại nội dung liên quan (chẳng hạn bằng `ansible-vault rekey`), cập nhật nguồn mà client đọc và kiểm tra playbook tiêu thụ bí mật.
+1. **Establish clear secret boundaries.** Vault passwords decrypt data on the control node; SSH, sudo, and application access are still administered independently.
+2. **Prefer prompts for attended tasks.** `--vault-id env@prompt` makes labels explicit and avoids saving plaintext Vault passwords on disk for one-off runs.
+3. **Prefer password clients for automation.** Let CI/CD fetch the exact secret based on runner identity and environment label; apply least privilege, enable backend auditing, and handle rotation procedurally.
+4. **Keep multiple environments separated.** Supply `dev`/`prod` from appropriate sources, and consider `vault_id_match = True` if data is consistently labeled.
+5. **Prevent the client from leaking secrets.** Passwords must only be passed via stdout to Ansible; logs, tracebacks, stderr, and pipeline output must not contain secrets.
+6. **Limit post-decryption exposure.** Use `no_log: true` on tasks with secrets; review `--diff`, templates, error messages, and artifacts. `--check`/`--diff` are change-inspection tools, not secret-hiding mechanisms.
+7. **Test against a small inventory first.** Use `--syntax-check`, test on staging, and use `--limit` during actual deployment playbooks. Do not put real secrets in examples or repositories.
+8. **Prepare a rotation plan.** When changing a Vault password, re-encrypt affected content (such as with `ansible-vault rekey`), update the source the client reads from, and verify playbooks that consume the secrets.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Lệnh nào yêu cầu nhập tương tác mật khẩu cho nội dung gắn nhãn `prod`?
+**Question 1.** Which command prompts interactively for the password of content labeled `prod`?
 
 A. `ansible-playbook site.yml --ask-become-pass`  
 B. `ansible-playbook site.yml --vault-id prod@prompt`  
 C. `ansible-playbook site.yml --tags prod`
 
-**Đáp án:** B. `--vault-id prod@prompt` gắn nguồn mật khẩu từ lời nhắc với nhãn `prod`. `--ask-become-pass` dùng cho nâng quyền; tags dùng lọc task.
+**Answer:** B. `--vault-id prod@prompt` attaches a prompt password source with the `prod` label. `--ask-become-pass` is for privilege escalation; tags filter tasks.
 
-**Câu 2.** Khi Ansible chạy `--vault-id dev@./scripts/vault-pass-client.py`, client nhận thông tin nào để chọn secret?
+**Question 2.** When Ansible runs `--vault-id dev@./scripts/vault-pass-client.py`, what information does the client receive to select the secret?
 
-**Đáp án:** Với client tuân theo quy ước `-client.py`, Ansible truyền tùy chọn `--vault-id dev`; client dùng nhãn để lấy mật khẩu tương ứng và in duy nhất mật khẩu ra stdout.
+**Answer:** For a client following the `-client.py` convention, Ansible passes the `--vault-id dev` option; the client uses the label to fetch the corresponding password and prints only the password to stdout.
 
-**Câu 3.** Vì sao script in `"Vault password: abc"` ra stdout thường không dùng được?
+**Question 3.** Why is a script that prints `"Vault password: abc"` to stdout usually unusable?
 
-**Đáp án:** Ansible đọc stdout làm giá trị mật khẩu. Văn bản mô tả trở thành một phần của chuỗi nên sai mật khẩu. Các thông báo chẩn đoán phải sang stderr và không được chứa mật khẩu.
+**Answer:** Ansible reads stdout as the password value. Descriptive text becomes part of the string, making the password wrong. Diagnostic messages must go to stderr and must not contain the password.
 
-**Câu 4.** Nếu file Vault có nhãn `dev` nhưng bạn chỉ cung cấp đúng mật khẩu dưới nhãn `other`, Ansible có luôn từ chối không?
+**Question 4.** If a Vault file carries the `dev` label but you supply the right password under the `other` label, will Ansible always reject it?
 
-**Đáp án:** Không nhất thiết. Mặc định nhãn là gợi ý; Ansible có thể thử các mật khẩu được cấp. Khi bật `vault_id_match = True`, chỉ nguồn có nhãn phù hợp mới được dùng cho dữ liệu đã gắn nhãn.
+**Answer:** Not necessarily. By default, labels are hints; Ansible may try supplied passwords. When `vault_id_match = True` is enabled, only a source with a matching label is used for labeled data.
 
-**Câu 5.** Nếu pipeline không có TTY và cần giải mã file Vault của môi trường production, nên làm gì?
+**Question 5.** If a pipeline has no TTY and needs to decrypt a production Vault file, what should you do?
 
-**Đáp án:** Thiết lập password client hoặc nguồn bí mật khác hoạt động không tương tác, được cấp quyền theo danh tính runner; dùng `--vault-id prod@...` và kiểm soát secret backend, logs và môi trường chạy. Không thêm mật khẩu thật trực tiếp vào file playbook hay dòng lệnh.
+**Answer:** Set up a password client or another secret source that works non-interactively, authorized by the runner's identity; use `--vault-id prod@...` and control the secret backend, logs, and runtime environment. Do not add real passwords directly into playbook files or command lines.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **`--ask-vault-pass`:** nhập mật khẩu Vault trực tiếp khi Ansible hỏi.
-- **`--vault-id dev@prompt`:** cũng nhập tương tác nhưng gắn nguồn với nhãn `dev`.
-- **`--vault-password-file <file>`:** đọc mật khẩu từ file hoặc từ script executable phù hợp; file rõ cần được bảo vệ.
-- **`--vault-id dev@<password-client>`:** Ansible gọi client, client có thể nhận `--vault-id dev`, truy xuất secret và trả **một dòng mật khẩu qua stdout**.
-- **Vault ID mặc định là gợi ý**, có thể dùng `vault_id_match = True` khi đã chuẩn hóa nhãn.
-- **Mã hóa ở trạng thái lưu trữ không thay thế việc bảo vệ dữ liệu khi chạy**: quản lý quyền truy cập và tránh để task/log làm lộ secret.
+- **`--ask-vault-pass`:** enter the Vault password directly when Ansible prompts.
+- **`--vault-id dev@prompt`:** also interactive entry, but associates the source with the `dev` label.
+- **`--vault-password-file <file>`:** reads the password from a file or a compatible executable script; plaintext files must be protected.
+- **`--vault-id dev@<password-client>`:** Ansible invokes the client, which can receive `--vault-id dev`, retrieve the secret, and return **a single line containing the password via stdout**.
+- **Vault IDs are hints by default**; `vault_id_match = True` can be used once labels are standardized.
+- **Encryption at rest does not replace runtime data protection**: manage access permissions and prevent tasks/logs from exposing secrets.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible Documentation — Using encrypted variables and files](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault_using_encrypted_content.html): `--ask-vault-pass`, `--vault-id`, nhiều mật khẩu và cấu hình mặc định.
-- [Ansible Documentation — Managing vault passwords](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault_managing_passwords.html): client script, labels, lưu trữ nguồn mật khẩu, `vault_id_match`.
-- [Ansible Documentation — Encrypting content with Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault_encrypting_content.html): phân biệt file được mã hóa và biến được mã hóa.
+- [Ansible Documentation — Using encrypted variables and files](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault_using_encrypted_content.html): `--ask-vault-pass`, `--vault-id`, multiple passwords, and default configuration.
+- [Ansible Documentation — Managing vault passwords](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault_managing_passwords.html): client scripts, labels, storing password sources, `vault_id_match`.
+- [Ansible Documentation — Encrypting content with Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault_encrypting_content.html): distinguishing encrypted files and encrypted variables.
 - [Ansible Documentation — Configuration Settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): `vault_password_file`, `vault_identity_list`, `vault_id_match`.
-- [Ansible Documentation — ansible-vault CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-vault.html): `create`, `view`, `edit` và `rekey`.
+- [Ansible Documentation — ansible-vault CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-vault.html): `create`, `view`, `edit`, and `rekey`.

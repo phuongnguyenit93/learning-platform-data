@@ -1,118 +1,118 @@
-# Chi phí của hợp đồng mơ hồ và kỳ vọng ngầm giữa các hệ thống
+# The Cost of Ambiguous Contracts and Implicit Assumptions Between Systems
 
-Trong học phần **INTEGRATION_API_FUNDAMENTALS**, API được nhìn nhận như **hợp đồng giao tiếp giữa các hệ thống**: một hệ thống gửi yêu cầu, hệ thống khác tiếp nhận, xử lý và trả kết quả theo những quy tắc có thể hiểu và kiểm chứng. Chương **API như hợp đồng giao tiếp giữa các hệ thống** bắt đầu từ một vấn đề thường bị xem nhẹ: điều gì xảy ra khi hai bên tưởng rằng họ đã thống nhất, nhưng thực ra mỗi bên đang hiểu giao diện theo một cách khác?
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**: one system sends a request, and another receives, processes, and returns results according to understandable, verifiable rules. The chapter **APIs as Communication Contracts Between Systems** begins with an often-underestimated problem: what happens when two sides believe they agree, yet each side actually interprets the interface differently?
 
-Chẳng hạn, tài liệu ghi “`POST /orders` tạo đơn hàng”. Nhóm tích hợp có thể hiểu rằng nếu không nhận phản hồi, họ cứ gửi lại request. Nhóm cung cấp API có thể hiểu rằng mỗi request `POST` hợp lệ đều tạo một đơn mới. Cả hai cách hiểu đều có vẻ hợp lý khi hợp đồng không nói rõ việc thử lại, nhưng kết quả có thể là **tạo đơn trùng, trừ tiền nhiều lần hoặc phải đối soát thủ công**.
+For instance, documentation states "`POST /orders` creates an order." The integrating team assumes that if they receive no response, they simply resend the request. The API provider team assumes every valid `POST` request creates a new order. Both interpretations seem reasonable when the contract says nothing about retries, yet the outcome can be **duplicate orders, multiple charges, or manual reconciliation**.
 
-Một API có endpoint hoạt động, JSON đúng cú pháp và mã HTTP hợp lệ **chưa đủ để trở thành một hợp đồng rõ ràng**. Hợp đồng phải quy định được ý nghĩa dữ liệu, trạng thái, lỗi, thời gian, quyền, thử lại và cách thay đổi giao diện mà không phá vỡ bên sử dụng.
+An API with working endpoints, syntactically valid JSON, and valid HTTP status codes **is not yet a clear contract**. The contract must specify data semantics, states, errors, timing, permissions, retries, and how the interface evolves without breaking consumers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **hợp đồng mơ hồ** với **kỳ vọng ngầm** và nhận diện các vị trí dễ phát sinh hiểu sai.
-- Giải thích chi phí của mơ hồ qua toàn bộ vòng đời tích hợp: xây dựng, kiểm thử, vận hành, thay đổi và xử lý sự cố.
-- Phân tích một chuỗi nguyên nhân từ thiếu đặc tả đến lỗi sản xuất và xác định chỗ cần làm rõ.
-- Viết điều khoản hợp đồng có thể kiểm tra cho dữ liệu, HTTP, lỗi, thử lại, phiên bản và bảo mật.
-- Đề xuất quy trình cộng tác giữa bên cung cấp API và bên tích hợp nhằm giảm sai lệch kỳ vọng.
+- Distinguish **ambiguous contracts** from **implicit assumptions** and spot where misunderstandings commonly arise.
+- Explain the cost of ambiguity across the full integration lifecycle: build, testing, operations, change, and incident response.
+- Trace a causal chain from missing specification to production incidents and pinpoint what needs clarification.
+- Write testable contract clauses for data, HTTP, errors, retries, versioning, and security.
+- Propose a collaboration workflow between API providers and integrators to reduce expectation drift.
 
-## 1. Hợp đồng mơ hồ và kỳ vọng ngầm là gì?
+## 1. What Are Ambiguous Contracts and Implicit Assumptions?
 
-**Hợp đồng API** là tập các cam kết mà *provider* (bên cung cấp) công bố và *consumer* (bên sử dụng) có thể dựa vào khi tích hợp. Tài liệu này thường gồm:
+An **API contract** is the set of commitments a *provider* publishes and a *consumer* can rely on when integrating. This documentation typically includes:
 
-- Địa chỉ endpoint và phương thức HTTP.
-- Cấu trúc request/response, kiểu dữ liệu, trường bắt buộc, trường tùy chọn, giá trị mặc định.
-- Ngữ nghĩa nghiệp vụ của từng thao tác và từng trạng thái.
-- Xác thực, phân quyền, bảo mật, giới hạn và hành vi vận hành.
-- Mã lỗi, điều kiện thử lại, bảo đảm nhất quán dữ liệu.
-- Quy tắc thay đổi phiên bản và khả năng tương thích.
+- Endpoint addresses and HTTP methods.
+- Request/response structure, data types, required fields, optional fields, and default values.
+- Business semantics of each operation and state.
+- Authentication, authorization, security, limits, and operational behavior.
+- Error codes, retry conditions, and data consistency guarantees.
+- Versioning rules and compatibility guarantees.
 
-**Mơ hồ** xuất hiện khi một mô tả cho phép nhiều cách hiểu hợp lý. Ví dụ “giá trị thời gian là ISO 8601” nhưng không chỉ rõ cần offset, có nhận giờ địa phương không, hoặc trường biểu diễn **ngày theo lịch** hay **một thời điểm tuyệt đối**.
+**Ambiguity** occurs when a description permits multiple reasonable interpretations. For example, "time values are ISO 8601" without stating whether offsets are required, whether local times are accepted, or whether a field represents a **calendar date** or an **absolute instant**.
 
-**Kỳ vọng ngầm** là một giả định được một bên mang vào tích hợp nhưng không được xác nhận trong hợp đồng. Ví dụ:
+An **implicit assumption** is an unstated premise one side brings into an integration without confirmation in the contract. Examples:
 
-- Consumer giả định API luôn trả thứ tự mới nhất trước; provider chưa hề cam kết thứ tự.
-- Provider giả định client sẽ bỏ qua field JSON mới; client thực tế từ chối mọi field ngoài schema cũ.
-- Consumer giả định `POST` có thể thử lại an toàn sau timeout; provider xử lý mỗi lần gửi như một yêu cầu mới.
-- Provider giả định mã `200` đủ biểu thị thành công; consumer chỉ coi thành công khi body có `success: true`.
+- The consumer assumes the API always returns newest-first order; the provider never committed to any sort order.
+- The provider assumes clients ignore new JSON fields; an actual client rejects any field outside the old schema.
+- The consumer assumes `POST` can be retried safely after a timeout; the provider treats every call as a fresh request.
+- The provider assumes HTTP `200` suffices to indicate success; the consumer treats a call as successful only when the body contains `success: true`.
 
-Kỳ vọng ngầm không nhất thiết là lỗi của một bên. Nó có thể hình thành từ framework mặc định, kinh nghiệm với API khác, tài liệu cũ, mã ví dụ hoặc trao đổi miệng. **Vấn đề là mỗi bên lập trình theo một quy tắc khác nhau mà không có cơ sở chung để kiểm chứng.**
+Implicit assumptions are not necessarily one party's fault. They can arise from framework defaults, habits from other APIs, outdated docs, sample code, or verbal chats. **The problem is that each party codes to different rules with no shared baseline to verify against.**
 
-### Ba mức độ rõ ràng
+### Three Levels of Clarity
 
-| Mức | Ví dụ mô tả | Rủi ro |
+| Level | Example Description | Risk |
 | --- | --- | --- |
-| **Mơ hồ** | “API trả danh sách đơn hàng đã thanh toán.” | Không biết thế nào là “đã thanh toán”, thứ tự và phân trang ra sao |
-| **Rõ nhưng chưa đủ** | “`GET /orders?status=paid` trả mảng JSON, tối đa 100 phần tử.” | Chưa nói giá trị mặc định, thứ tự, tổng số, phân trang, quyền truy cập |
-| **Có thể kiểm chứng** | “`status=paid` chỉ gồm các đơn có trạng thái thanh toán `PAID`; `limit` mặc định 20, tối đa 100; sắp xếp theo `createdAt` giảm dần, sau đó theo `id`; cursor dựa trên thứ tự này.” | Có thể viết test tự động và xác định hành vi khi dữ liệu thay đổi |
+| **Ambiguous** | "The API returns a list of paid orders." | Unclear what "paid" means, what order items appear in, or how pagination works |
+| **Clear but incomplete** | "`GET /orders?status=paid` returns a JSON array, up to 100 items." | Omits default limit, sort order, total count, pagination, and access permissions |
+| **Verifiable** | "`status=paid` includes only orders with payment status `PAID`; `limit` defaults to 20, max 100; sorted by `createdAt` descending then `id`; cursor relies on this ordering." | Automated tests can be written and behavior during mutations is defined |
 
-Mục tiêu không phải viết mọi chi tiết nội bộ thành tài liệu, mà là **cam kết rõ những hành vi mà bên tích hợp cần dựa vào**.
+The goal is not documenting every internal detail, but **explicitly committing to the behaviors integrators need to depend on**.
 
-## 2. Vì sao chi phí không dừng ở một lỗi lập trình?
+## 2. Why Does the Cost Go Beyond a Single Coding Bug?
 
-Một điều khoản thiếu rõ ràng có thể tạo ra nhiều loại chi phí đồng thời.
+A single unclear clause can generate multiple costs at once.
 
-| Giai đoạn | Chi phí dễ thấy | Chi phí khó thấy |
+| Phase | Visible Costs | Hidden Costs |
 | --- | --- | --- |
-| **Thiết kế** | Họp hỏi đáp, đổi tên field, viết lại mẫu JSON | Các nhóm quyết định theo giả định riêng, khó tái sử dụng |
-| **Phát triển** | Sửa client/server, viết bộ chuyển đổi đặc thù | Logic phòng thủ, nhánh ngoại lệ và nợ kỹ thuật tích lũy |
-| **Kiểm thử tích hợp** | Debug dữ liệu, chỉnh test, chạy lại môi trường | Lịch phát hành chậm, phụ thuộc nhóm khác |
-| **Vận hành** | Ticket, cảnh báo sai, hỗ trợ đối tác | Mất niềm tin vào API, nhiều can thiệp thủ công |
-| **Sự cố** | Đơn trùng, mất cập nhật, số tiền sai, downtime | Ảnh hưởng khách hàng, đối soát, kiểm toán và khôi phục dữ liệu |
-| **Thay đổi** | Tái tích hợp, sửa SDK, rollback | Khó nâng phiên bản và giữ tương thích với nhiều consumer |
+| **Design** | Clarification meetings, renaming fields, rewriting JSON samples | Teams make decisions on divergent assumptions, limiting reuse |
+| **Development** | Patching client/server, writing custom adapters | Defensive logic, special-case branches, accumulating tech debt |
+| **Integration testing** | Debugging test data, rewriting tests, environment reruns | Delayed releases, cross-team blocking |
+| **Operations** | Tickets, false alerts, partner support | Eroded trust in the API, frequent manual intervention |
+| **Incidents** | Duplicate orders, lost updates, wrong amounts, downtime | Customer impact, reconciliation, audits, and data recovery |
+| **Evolution** | Re-integration, SDK patches, rollbacks | Harder version upgrades and compatibility across many consumers |
 
-Một sai khác nhỏ có thể đi qua chuỗi:
+A small mismatch can cascade through this chain:
 
 ```mermaid
 flowchart TD
-    A["Quy tắc không được ghi rõ"] --> B["Provider và consumer hiểu khác nhau"]
-    B --> C["Kiểm thử chỉ dựa vào giả định riêng"]
-    C --> D["Tình huống thực tế xảy ra ở production"]
-    D --> E["Dữ liệu lệch, request lỗi hoặc trải nghiệm sai"]
-    E --> F["Điều tra liên nhóm và sửa nóng"]
-    F --> G["Bổ sung đặc tả, test hồi quy và thay đổi tích hợp"]
+    A["Rule not stated explicitly"] --> B["Provider and consumer interpret differently"]
+    B --> C["Tests rely solely on separate assumptions"]
+    C --> D["Real-world scenario hits production"]
+    D --> E["Data drift, failed requests, or broken UX"]
+    E --> F["Cross-team investigation and hotfixes"]
+    F --> G["Add specs, regression tests, and integration fixes"]
 ```
 
-Chi phí tăng lên khi **số lượng consumer, số phiên bản, số môi trường hoặc số lớp trung gian** tăng. Một API có mười ứng dụng tích hợp có thể cần mười thay đổi client cho một quyết định ngữ nghĩa bị sửa muộn. Không thể lấy số lượng consumer làm hệ số nhân chính xác cho mọi lỗi, nhưng rõ ràng diện ảnh hưởng cần được tính đến ngay từ đầu.
+Costs escalate as the **number of consumers, versions, environments, or intermediary layers** grows. An API with ten integrated apps may require ten client updates for a single semantic choice corrected late. You cannot use consumer count as an exact multiplier for every defect, yet blast radius clearly must be weighed upfront.
 
-### Chi phí trực tiếp và chi phí cơ hội
+### Direct Costs and Opportunity Costs
 
-Giả sử một tình huống **minh họa, không phải số liệu thực tế**:
+Consider an **illustrative scenario, not empirical telemetry**:
 
-- Hai nhóm dành trung bình 3 giờ/người/tuần để điều tra cách diễn giải một số trạng thái API.
-- Mỗi nhóm có 2 người thường tham gia.
-- Vấn đề kéo dài 5 tuần trước khi hợp đồng được làm rõ.
+- Two teams spend an average of 3 hours/person/week investigating how to interpret several API states.
+- Each team has 2 engineers regularly involved.
+- The issue drags on for 5 weeks before the contract is clarified.
 
-Riêng thời gian điều tra là:
+Investigation time alone is:
 
 ```text
-2 nhóm × 2 người/nhóm × 3 giờ/người/tuần × 5 tuần = 60 giờ công
+2 teams × 2 people/team × 3 hours/person/week × 5 weeks = 60 engineering hours
 ```
 
-Con số 60 giờ **chưa bao gồm** sửa mã, viết lại kiểm thử, trì hoãn bản phát hành, hỗ trợ khách hàng và xử lý dữ liệu. Khi ước tính chi phí, cần tránh cộng hai lần cùng một khoảng thời gian vào nhiều hạng mục. Một cách thực tế là theo dõi riêng giờ xử lý sự cố, giờ sửa tích hợp, số lần triển khai lại, số bản ghi cần đối soát và thời gian chậm phát hành.
+Those 60 hours **exclude** rewriting code, updating tests, delaying releases, customer support, and data cleanup. When estimating costs, avoid double-counting the same hours across multiple categories. A practical approach tracks incident hours, integration fix hours, redeployments, records requiring reconciliation, and release delays separately.
 
-## 3. Các nguồn mơ hồ thường gặp trong API
+## 3. Common Sources of Ambiguity in APIs
 
-Không phải mơ hồ nào cũng nằm ở schema JSON. Nhiều sai lệch nguy hiểm nhất đến từ **ngữ nghĩa** và **hành vi vận hành**.
+Not all ambiguity lives in JSON Schemas. Many of the riskiest discrepancies stem from **semantics** and **operational behavior**.
 
-| Điểm mơ hồ | Hai cách hiểu có thể xảy ra | Hệ quả |
+| Ambiguous Point | Two Plausible Interpretations | Consequence |
 | --- | --- | --- |
-| Trường `price` không có đơn vị | 150000 VND hoặc 150000 đơn vị nhỏ nhất của loại tiền khác | Sai lệch số tiền |
-| `createdAt` không có múi giờ | Thời gian UTC hoặc thời gian địa phương của server | Báo cáo, đối soát lệch ngày |
-| `status=paid` | Đã ghi nhận thanh toán hoặc đã đối soát thành công | Các hệ thống thống kê không khớp |
-| `null` và thiếu field | Cả hai là “không thay đổi” hoặc `null` là “xóa giá trị” | Xóa nhầm dữ liệu khi `PATCH` |
-| Response danh sách | Có thứ tự mặc định hoặc thứ tự không được bảo đảm | Phân trang trùng/thiếu phần tử |
-| Timeout khi `POST` | Chưa xử lý hoặc đã xử lý nhưng phản hồi bị mất | Tạo trùng đơn hàng |
-| Lỗi nghiệp vụ | HTTP `200` cùng cờ lỗi trong body hoặc HTTP `4xx` | Client đánh dấu sai trạng thái xử lý |
-| `404` cho tài nguyên không truy cập được | Tài nguyên không tồn tại hoặc bị ẩn vì quyền | Client hiển thị thông tin gây hiểu nhầm |
-| Giá trị enum mới | Consumer có nhánh dự phòng hoặc chỉ hỗ trợ danh sách đóng | Client lỗi sau khi server mở rộng |
-| Field mới trong response | Client bỏ qua field lạ hoặc dùng parser nghiêm ngặt | Thay đổi tưởng tương thích gây lỗi |
-| Giới hạn yêu cầu | Không giới hạn hoặc rate limit theo tenant/token/IP | Bị chặn bất ngờ, retry dồn dập |
-| “Thành công” | Request được nhận hoặc giao dịch đã hoàn tất | Consumer hành động trước khi dữ liệu sẵn sàng |
+| `price` field has no unit | 150000 VND or 150000 minor units of another currency | Incorrect monetary amounts |
+| `createdAt` lacks timezone | UTC time or server local time | Reports and reconciliations off by days |
+| `status=paid` | Payment captured or settlement reconciled | Statistical reports disagree across systems |
+| `null` vs. omitted field | Both mean "no change" or `null` means "clear value" | Accidental data deletion during `PATCH` |
+| List responses | Default ordering exists or ordering is unguaranteed | Duplicate/skipped items across pages |
+| Timeout on `POST` | Not processed or processed with lost response | Duplicate order creation |
+| Business errors | HTTP `200` with error flag in body or HTTP `4xx` | Client misclassifies processing outcome |
+| `404` on inaccessible resources | Resource does not exist or hidden due to permissions | Client displays misleading messaging |
+| New enum values | Consumer has a fallback branch or only accepts a closed list | Client crashes after server extends enum |
+| New response fields | Consumer ignores unknown fields or uses strict parsing | Seemingly compatible change causes failures |
+| Request limits | Unlimited or rate-limited per tenant/token/IP | Unexpected throttling, retry storms |
+| "Success" | Request accepted or transaction completed | Consumer acts before data is ready |
 
-Một API có thể **đúng theo code hiện tại** nhưng vẫn là một hợp đồng yếu: hành vi chỉ nằm trong mã nguồn, provider không cam kết duy trì, consumer không có cách biết rằng giả định của mình đúng.
+An API can be **accurate to its current code** yet remain a weak contract: behavior lives only in source code, the provider makes no commitment to keep it, and consumers have no way to verify their assumptions.
 
-## 4. Tình huống 1: timeout và đơn hàng bị tạo trùng
+## 4. Scenario 1: Timeouts and Duplicate Orders
 
-Một ứng dụng bán hàng gọi:
+A sales app calls:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -128,31 +128,31 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ đã ghi đơn `o_701` vào cơ sở dữ liệu và chuẩn bị trả `201 Created`, nhưng kết nối bị ngắt trước khi ứng dụng nhận phản hồi. Ứng dụng thấy **timeout**, tự gửi lại cùng body. Nếu mỗi lần `POST` tạo một đơn mới, máy chủ tiếp tục tạo `o_702`.
+The server writes order `o_701` to the database and prepares to return `201 Created`, but the connection drops before the app receives the response. Seeing a **timeout**, the app automatically resends the exact same body. Because every `POST` creates a new order, the server creates `o_702`.
 
 ```mermaid
 sequenceDiagram
-    participant C as Ứng dụng bán hàng
-    participant S as API đơn hàng
-    participant DB as CSDL
-    C->>S: POST /orders (lần 1)
-    S->>DB: Tạo o_701
-    DB-->>S: Thành công
-    Note over S,C: Phản hồi bị mất trên đường truyền
-    C->>S: POST /orders (gửi lại)
-    S->>DB: Tạo o_702
+    participant C as Sales app
+    participant S as Orders API
+    participant DB as Database
+    C->>S: POST /orders (attempt 1)
+    S->>DB: Create o_701
+    DB-->>S: Success
+    Note over S,C: Response lost in transit
+    C->>S: POST /orders (retry)
+    S->>DB: Create o_702
     S-->>C: 201 Created / o_702
-    Note over C,DB: Hai đơn cho cùng một ý định mua hàng
+    Note over C,DB: Two orders for one purchase intent
 ```
 
-**Nguyên nhân gốc** không chỉ là mạng chập chờn. Hợp đồng thiếu câu trả lời cho các câu hỏi:
+The **root cause** is not merely flaky networking. The contract failed to answer:
 
-1. Khi client không nhận phản hồi, có được thử lại không?
-2. Làm thế nào server biết hai request cùng đại diện cho một **ý định nghiệp vụ**?
-3. Nếu cùng một yêu cầu được nhận lần thứ hai, server trả kết quả nào?
-4. Giới hạn thời gian lưu dấu yêu cầu và phạm vi khóa chống trùng là gì?
+1. When a client receives no response, may it retry?
+2. How does the server tell that two requests represent one **business intent**?
+3. If the same request arrives a second time, what result does the server return?
+4. What are the retention duration and scope of the deduplication key?
 
-Một thiết kế có thể dùng **Idempotency-Key** khi API đã hỗ trợ cơ chế đó:
+One design can use an **Idempotency-Key** when the API supports it:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -169,22 +169,22 @@ Idempotency-Key: 6e9a2c0b-5e90-4c9b-9712-f7e15e1f65c3
 }
 ```
 
-Hợp đồng phải nói rõ:
+The contract must specify:
 
-- Một khóa được gắn với một ý định tạo đơn trong phạm vi nào: tenant, account hay toàn hệ thống.
-- Cùng khóa và **cùng nội dung có ý nghĩa** sẽ trả lại kết quả đã lưu hay phản hồi trạng thái của lần xử lý trước.
-- Cùng khóa nhưng payload khác sẽ bị từ chối theo quy tắc nào, ví dụ lỗi xung đột.
-- Khóa được lưu bao lâu, cơ chế làm sạch và hành vi sau khi hết thời hạn.
-- Request đồng thời cùng khóa được giải quyết an toàn ra sao.
-- Consumer chỉ thử lại những lỗi nào, với backoff/jitter và giới hạn số lần như thế nào.
+- Within what scope a key ties to one order-creation intent: tenant, account, or system-wide.
+- Whether the same key with **meaningfully identical content** returns the stored result or a prior-processing status.
+- Under what rule the same key with a different payload is rejected, e.g., a conflict error.
+- How long keys are stored, cleanup mechanics, and behavior after expiration.
+- How concurrent requests bearing the same key are safely resolved.
+- Which errors consumers should retry, with what backoff/jitter and attempt limits.
 
-**Chỉ thêm header `Idempotency-Key` không bảo đảm xử lý idempotent.** Server phải triển khai lưu và đối chiếu khóa với kết quả một cách nhất quán. Nếu nghiệp vụ có thao tác trừ tiền, gửi email hoặc phát sự kiện, cần làm rõ các hiệu ứng đi kèm khi request được phát lại.
+**Adding an `Idempotency-Key` header alone does not guarantee idempotent processing.** The server must consistently persist and match keys against results. If the business flow charges money, sends emails, or emits events, side effects during replays must also be clarified.
 
-Ở đây, điều khoản rõ ràng giúp giảm chi phí **xử lý đơn trùng, hoàn tiền, đối soát và điều tra nhiều hệ thống**. Nó cũng giúp consumer xử lý timeout như một trạng thái chưa biết kết quả, thay vì suy đoán thất bại.
+Here, an explicit clause cuts the cost of **duplicate orders, refunds, reconciliation, and cross-system investigations**. It also teaches consumers to treat timeouts as an unknown outcome rather than assuming failure.
 
-## 5. Tình huống 2: thiếu, rỗng và null khi cập nhật
+## 5. Scenario 2: Missing, Empty, and Null During Updates
 
-Giả sử API hồ sơ khách hàng hỗ trợ:
+Suppose a customer profile API supports:
 
 ```http
 PATCH /v1/customers/c_100 HTTP/1.1
@@ -198,45 +198,45 @@ Content-Type: application/merge-patch+json
 }
 ```
 
-Nếu hợp đồng không mô tả cách xử lý `null`, consumer có thể kỳ vọng “không cập nhật số điện thoại”, trong khi server theo **JSON Merge Patch** hiểu `null` là **xóa thuộc tính**. Một hệ thống khác dùng JSON object tùy chỉnh có thể hiểu `null` là gán giá trị rỗng. Kết quả là khách hàng mất số điện thoại hoặc dữ liệu không nhất quán giữa các hệ thống.
+If the contract does not explain how `null` is handled, a consumer might assume "leave phone number unchanged," whereas a server following **JSON Merge Patch** interprets `null` as **delete the property**. Another system using a custom JSON object might treat `null` as setting an empty value. Either customers lose phone numbers or data drifts across systems.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Đầu vào | JSON Merge Patch | Với một hợp đồng cập nhật tùy chỉnh |
+| Input | JSON Merge Patch | Custom Update Contract |
 | --- | --- | --- |
-| Không gửi `phoneNumber` | Giữ nguyên | Phải mô tả rõ |
-| `"phoneNumber": null` | Xóa thuộc tính theo semantics của Merge Patch | Có thể xóa, gán null hoặc từ chối theo schema |
-| `"phoneNumber": ""` | Đặt giá trị chuỗi rỗng nếu hợp lệ với dữ liệu đích | Có thể chấp nhận hoặc từ chối |
-| `"phoneNumber": "0901234567"` | Thay giá trị mới | Thay giá trị sau khi kiểm tra |
+| `phoneNumber` omitted | Leave unchanged | Must be stated explicitly |
+| `"phoneNumber": null` | Delete property per Merge Patch semantics | May delete, assign null, or reject per schema |
+| `"phoneNumber": ""` | Set empty string if valid for target data | May accept or reject |
+| `"phoneNumber": "0901234567"` | Replace with new value | Replace after validation |
 
-Nếu muốn dùng JSON Patch (`application/json-patch+json`), body lại có dạng danh sách thao tác `add`, `remove`, `replace`, v.v. Không thể chỉ viết “hỗ trợ PATCH với JSON” rồi cho rằng các bên sẽ tự hiểu đúng.
+If using JSON Patch (`application/json-patch+json`), the body becomes an array of operations such as `add`, `remove`, `replace`, etc. You cannot merely state "supports PATCH with JSON" and assume everyone interprets it identically.
 
-Ngoài semantics của body, hợp đồng cập nhật cần xác định **các trường cho phép ghi**, điều kiện quyền, tính nguyên tử và xung đột đồng thời. Một consumer gửi yêu cầu đúng cú pháp nhưng sửa trường chỉ đọc như `createdAt` vẫn phải bị từ chối theo quy tắc đã công bố.
+Beyond body semantics, an update contract must specify **writable fields**, permission checks, atomicity, and concurrency conflicts. A syntactically valid request trying to edit a read-only field like `createdAt` must still be rejected per published rules.
 
-## 6. Tình huống 3: “trả danh sách” nhưng không có quy tắc sắp xếp
+## 6. Scenario 3: "Returns a List" Without Ordering Rules
 
-Consumer đọc:
+A consumer calls:
 
 ```http
 GET /v1/orders?limit=20&offset=0 HTTP/1.1
 Accept: application/json
 ```
 
-Tài liệu chỉ nói “trả tối đa 20 đơn hàng”. Consumer mặc định server sắp xếp theo `createdAt` giảm dần. Server lại truy vấn cơ sở dữ liệu mà **không có `ORDER BY`**. Khi dữ liệu tăng hoặc kế hoạch truy vấn thay đổi, thứ tự có thể khác; trang thứ hai có thể trùng hoặc bỏ sót bản ghi so với trang đầu.
+The documentation says only "returns up to 20 orders." The consumer assumes the server sorts by `createdAt` descending. Instead, the server queries the database **without an `ORDER BY`**. As data grows or query plans shift, ordering changes; page two may duplicate or miss records compared to page one.
 
-Ngay cả khi server đã sắp xếp theo `createdAt`, nhiều bản ghi cùng timestamp vẫn cần **tie-breaker** ổn định, như `id`. Với offset pagination, tập dữ liệu thay đổi trong lúc lật trang vẫn có thể gây dịch vị trí; cursor pagination theo thứ tự ổn định có thể phù hợp hơn trong nhiều trường hợp.
+Even when the server sorts by `createdAt`, multiple records sharing a timestamp still require a deterministic **tie-breaker**, such as `id`. With offset pagination, dataset mutations while paging still shift positions; cursor pagination along a stable sort order is often preferable.
 
-Một điều khoản rõ có thể nói:
+A clear clause might state:
 
-> `GET /v1/orders` trả danh sách sắp theo `createdAt DESC, id DESC`. Mặc định `limit=20`, tối đa 100. Khi dùng `nextCursor`, client phải giữ nguyên các bộ lọc và thứ tự. Cursor chỉ có hiệu lực trong thời hạn đã công bố.
+> `GET /v1/orders` returns items sorted by `createdAt DESC, id DESC`. Defaults to `limit=20`, max 100. When using `nextCursor`, clients must keep filters and sort order unchanged. Cursors remain valid only for the published window.
 
-Thứ tự, ràng buộc cursor và ngữ nghĩa dữ liệu trong lúc phân trang là **hành vi hợp đồng**, không thể suy ra từ cấu trúc JSON response.
+Ordering, cursor constraints, and data semantics during pagination are **contract behavior**, not inferable from JSON response structure alone.
 
-## 7. Mơ hồ dữ liệu: đúng cú pháp nhưng sai ý nghĩa
+## 7. Data Ambiguity: Valid Syntax, Wrong Meaning
 
-Schema có thể ghi `price` là số, `createdAt` là chuỗi và `status` là enum, nhưng vẫn chưa giải quyết những câu hỏi cần thiết.
+A schema can state `price` is a number, `createdAt` is a string, and `status` is an enum, while still leaving critical questions unanswered.
 
-### 7.1. Đơn vị, độ chính xác và cách làm tròn
+### 7.1. Units, Precision, and Rounding
 
 ```json
 {
@@ -245,11 +245,11 @@ Schema có thể ghi `price` là số, `createdAt` là chuỗi và `status` là 
 }
 ```
 
-`amount` là VND nguyên, phần trăm, số tiền đã thuế hay chưa thuế? Nếu có chiết khấu, trường biểu diễn giá trước hay sau chiết khấu? Một số tích hợp tài chính dùng **đơn vị nhỏ nhất** của đồng tiền, nhưng đơn vị nhỏ nhất khác nhau theo loại tiền. Đừng dựa vào tên trường `amount` để suy luận.
+Is `amount` whole VND, a percentage, tax-inclusive, or tax-exclusive? If discounts apply, is it pre- or post-discount? Some financial integrations use the currency's **minor unit**, which varies by currency. Never rely on the field name `amount` to guess.
 
-Hợp đồng nên xác định đơn vị, precision, dấu âm, cách làm tròn, quy tắc tính thuế/phí và kiểu dữ liệu để tránh sai số số thực. Với dữ liệu cần chính xác, số nguyên theo đơn vị đã quy định hoặc decimal phù hợp có thể tốt hơn tính toán trực tiếp bằng floating point.
+The contract should specify unit, precision, negative signs, rounding rules, tax/fee calculations, and data types to avoid floating-point errors. For data requiring exactness, integers in a defined unit or appropriate decimals are often better than direct floating-point arithmetic.
 
-### 7.2. Ngày theo lịch và thời điểm tuyệt đối
+### 7.2. Calendar Dates vs. Absolute Instants
 
 ```json
 {
@@ -258,98 +258,98 @@ Hợp đồng nên xác định đơn vị, precision, dấu âm, cách làm tr�
 }
 ```
 
-`deliveryDate` biểu diễn **ngày theo lịch**, không nên tự chuyển nó thành một timestamp UTC rồi cộng trừ múi giờ khiến ngày đổi. `createdAt` biểu diễn **thời điểm**, nên cần quy tắc offset/timezone (ví dụ RFC 3339) và cách xử lý trường hợp thiếu offset.
+`deliveryDate` represents a **calendar date**; it should not be converted into a UTC timestamp and shifted by timezone offsets, which can flip the day. `createdAt` represents an **instant**, requiring offset/timezone rules (such as RFC 3339) and rules for handling missing offsets.
 
-Nếu một hệ thống gom báo cáo theo UTC và hệ thống khác gom theo múi giờ kinh doanh, tổng số đơn theo ngày có thể khác nhau mà không hệ thống nào gặp lỗi cú pháp. Hợp đồng phải nêu cách xác định ngày thống kê.
+If one system aggregates reports in UTC and another in business local time, daily order totals can differ without either system throwing a syntax error. The contract must clarify how reporting dates are determined.
 
-### 7.3. Giá trị trạng thái và vòng đời
+### 7.3. Status Values and Lifecycle
 
-Ví dụ `status: "paid"` chưa cho biết:
+For instance, `status: "paid"` does not tell you:
 
-- Tiền đã được ủy quyền thanh toán, thu thành công hay đã đối soát?
-- Hoàn tiền một phần có giữ trạng thái `paid` hay chuyển `partially_refunded`?
-- Có được chuyển ngược trạng thái không?
-- Giá trị mới có thể được thêm trong tương lai không?
+- Was payment authorized, captured, or settled/reconciled?
+- Does a partial refund keep `paid` or transition to `partially_refunded`?
+- Can statuses move backward?
+- Might new values be added in the future?
 
-Định nghĩa enum cần có **ý nghĩa nghiệp vụ**, quy tắc chuyển trạng thái và chiến lược xử lý giá trị tương lai. Với consumer nghiêm ngặt, thêm enum mới vào response có thể là thay đổi phá vỡ; cần đánh giá thực tế thay vì mặc định “chỉ thêm thì luôn an toàn”.
+Enum definitions require **business meaning**, state transition rules, and a strategy for handling future values. For strict consumers, adding a new enum value in responses can be a breaking change; evaluate real clients rather than assuming "additive changes are always safe."
 
-## 8. Mơ hồ về HTTP: thành công, lỗi và thử lại
+## 8. HTTP Ambiguity: Success, Errors, and Retries
 
-HTTP status là một phần của hợp đồng. Nếu mọi kết quả đều trả `200 OK`, client buộc phải đoán ý nghĩa từ body, có thể khiến thư viện HTTP, gateway hoặc hệ thống giám sát đánh dấu sai trạng thái.
+HTTP status codes are part of the contract. Returning `200 OK` for every outcome forces clients to guess meaning from the body, causing HTTP libraries, gateways, and monitoring tools to misclassify results.
 
-Bảng ví dụ cho một API tạo đơn hàng:
+Example table for an order-creation API:
 
-| Tình huống | Phản hồi có thể quy ước | Consumer nên hiểu |
+| Scenario | Possible Conventional Response | How Consumers Should Interpret |
 | --- | --- | --- |
-| Tạo thành công tài nguyên mới | `201 Created`, có `Location` nếu có URI tài nguyên | Tài nguyên đã được tạo và có thể truy xuất theo hợp đồng |
-| Đã nhận yêu cầu xử lý bất đồng bộ | `202 Accepted` kèm cách theo dõi trạng thái | Chưa đồng nghĩa tác vụ đã hoàn thành |
-| Body sai kiểu hoặc vi phạm ràng buộc | `400` hoặc `422` theo chính sách công bố | Sửa dữ liệu, không thử lại y nguyên |
-| Chưa được xác thực | `401 Unauthorized` | Xử lý lại xác thực theo cơ chế cho phép |
-| Không có quyền | `403 Forbidden` | Không cố thử lại vô hạn |
-| Xung đột trạng thái | `409 Conflict` | Xem lại trạng thái, có thể cần quyết định của nghiệp vụ |
-| Không thỏa `If-Match` | `412 Precondition Failed` | Đọc lại phiên bản tài nguyên trước khi cập nhật |
-| Quá giới hạn | `429 Too Many Requests` | Tôn trọng `Retry-After` nếu có, giới hạn tốc độ và backoff |
-| Hệ thống phụ trợ lỗi tạm thời | `5xx` thích hợp | Chỉ thử lại khi thao tác có semantics an toàn cho retry |
+| New resource created successfully | `201 Created`, with `Location` if resource has a URI | Resource created and retrievable per contract |
+| Request accepted for async processing | `202 Accepted` with status-tracking mechanism | Does not mean processing has finished |
+| Wrong body types or constraint violations | `400` or `422` per published policy | Fix input; do not retry verbatim |
+| Unauthenticated | `401 Unauthorized` | Re-authenticate via supported mechanism |
+| Unauthorized | `403 Forbidden` | Do not retry infinitely |
+| State conflict | `409 Conflict` | Review state; may require a business decision |
+| Failed `If-Match` | `412 Precondition Failed` | Refetch resource version before updating |
+| Rate limited | `429 Too Many Requests` | Honor `Retry-After` if present, throttle and back off |
+| Temporary downstream outage | Appropriate `5xx` | Retry only if operation has retry-safe semantics |
 
-Các mã này là ví dụ về cách thiết kế theo HTTP; lựa chọn cuối cùng phải phù hợp ngữ nghĩa endpoint và được công bố. `429` có thể kèm `Retry-After`; sự có mặt của header này cần được diễn giải đúng theo HTTP.
+These codes illustrate HTTP-aligned design; final choices must fit endpoint semantics and be published. `429` may carry `Retry-After`; the presence of that header must be interpreted per HTTP rules.
 
-Một số câu hỏi bắt buộc để loại bỏ kỳ vọng ngầm:
+Mandatory questions to eliminate implicit assumptions:
 
-1. Timeout là “request chắc chắn không chạy” hay “chưa biết kết quả”? Về phía consumer, thường phải xem là **chưa biết**.
-2. `202` là “đã nhận xử lý” hay “đã hoàn tất”? Theo HTTP, `202 Accepted` **không cam kết xử lý đã hoàn thành**.
-3. `GET` có an toàn (*safe*) không? Có thể bị dùng để thay đổi trạng thái nghiệp vụ không? Hợp đồng cần tôn trọng ngữ nghĩa HTTP.
-4. `POST` có hỗ trợ chống lặp không? Nếu có, cơ chế nào và điều kiện ra sao?
-5. Server có cam kết độ trễ, giới hạn kích thước request, rate limit và chính sách thử lại không?
+1. Does a timeout mean "request definitely did not run" or "outcome unknown"? From the consumer side, treat it as **unknown**.
+2. Does `202` mean "accepted for processing" or "completed"? Under HTTP, `202 Accepted` **does not commit that processing completed**.
+3. Is `GET` *safe*? Could it ever mutate business state? The contract must honor HTTP semantics.
+4. Does `POST` support deduplication? If so, via what mechanism and under what conditions?
+5. Does the server commit to latency targets, request size caps, rate limits, and retry policies?
 
-**Không đồng nhất lỗi mạng với lỗi nghiệp vụ.** Một kết nối thất bại có thể xảy ra sau khi server hoàn tất thao tác. Vì vậy, client cần thiết kế truy vấn trạng thái hoặc cơ chế idempotency phù hợp thay vì tự suy ra request thất bại.
+**Do not equate network errors with business failures.** A connection drop can happen after the server finishes the operation. Consequently, clients need status lookup or suitable idempotency rather than inferring the request failed.
 
-## 9. Hợp đồng rõ ràng cần ghi nhận những gì?
+## 9. What Must a Clear Contract Record?
 
-Một hợp đồng dễ tích hợp nên được mô tả theo **những điều client cần biết để hành động đúng**:
+An easy-to-integrate contract should be documented around **what clients must know to act correctly**:
 
-| Nhóm cam kết | Câu hỏi cần trả lời |
+| Commitment Area | Questions to Answer |
 | --- | --- |
-| **Tài nguyên và thao tác** | Method, path, resource identity và hiệu ứng nghiệp vụ là gì? |
-| **Request** | Trường nào ở path/query/header/body; kiểu, bắt buộc, default, ví dụ? |
-| **Dữ liệu** | Đơn vị, độ chính xác, timezone, missing/null, enum, field chỉ đọc? |
-| **Response** | Mã HTTP, header, shape, thứ tự danh sách, phân trang, trạng thái? |
-| **Lỗi** | Điều kiện phát sinh, mã lỗi ổn định, vị trí field lỗi, hành động của consumer? |
-| **Bảo mật** | Cơ chế xác thực, scope, quyền theo tài nguyên, dữ liệu nhạy cảm? |
-| **Độ tin cậy** | Timeout, retry, idempotency, nhất quán, cập nhật đồng thời? |
-| **Hiệu năng** | Giới hạn request, rate limit, kích thước trang, SLO nếu có cam kết? |
-| **Tiến hóa** | Quy tắc thêm/bỏ field, enum, versioning, deprecated và thời hạn chuyển đổi? |
+| **Resources & operations** | What are the methods, paths, resource identities, and business effects? |
+| **Requests** | Which fields in path/query/header/body; types, requiredness, defaults, examples? |
+| **Data** | Units, precision, timezones, missing/null, enums, read-only fields? |
+| **Responses** | HTTP codes, headers, shape, list sorting, pagination, statuses? |
+| **Errors** | Trigger conditions, stable error codes, error field paths, consumer actions? |
+| **Security** | Auth mechanism, scopes, per-resource permissions, sensitive data? |
+| **Reliability** | Timeouts, retries, idempotency, consistency, concurrent updates? |
+| **Performance** | Request caps, rate limits, page sizes, SLOs if committed? |
+| **Evolution** | Field add/remove rules, enums, versioning, deprecation, and transition windows? |
 
-**Điểm mấu chốt:** không nhất thiết phải mô tả cấu trúc cơ sở dữ liệu, thuật toán nội bộ hoặc mọi chi tiết triển khai. Cần mô tả **hành vi quan sát được và bảo đảm mà hệ thống khác sẽ dựa vào**.
+**Key point:** you do not need to document database schemas, internal algorithms, or every implementation detail. You must document **observable behavior and guarantees other systems depend on**.
 
-### Ví dụ: từ mô tả mơ hồ sang điều khoản kiểm chứng được
+### Example: From Ambiguous Statement to Verifiable Clause
 
-Mô tả mơ hồ:
+Ambiguous statement:
 
-> “Gửi đơn hàng qua `POST /v1/orders`. Hệ thống sẽ trả đơn hàng đã tạo. Khi lỗi, thử lại.”
+> "Submit orders via `POST /v1/orders`. The system returns the created order. On error, retry."
 
-Mô tả tốt hơn, dùng các lựa chọn **minh họa**:
+Better statement, using **illustrative** choices:
 
-| Khía cạnh | Cam kết được viết rõ |
+| Aspect | Clearly Written Commitment |
 | --- | --- |
 | Method, endpoint | `POST /v1/orders`, `Content-Type: application/json` |
-| Đầu vào | `customerId` là chuỗi; `items` là mảng không rỗng; mỗi `quantity` là số nguyên từ 1 đến 100 |
-| Trường server quản lý | `id`, `createdAt` và `totalAmount` chỉ đọc, không nhận ghi từ client |
-| Thành công | `201 Created`, body có `id`; `Location: /v1/orders/{id}` |
-| Xác thực | Bearer token hợp lệ, có quyền tạo đơn cho `customerId` |
-| Trùng yêu cầu | Hỗ trợ `Idempotency-Key`; cùng khóa/cùng nội dung trong phạm vi và thời gian công bố không tạo đơn thứ hai |
-| Khóa khác nội dung | Trả lỗi xung đột theo mã đã công bố |
-| Trạng thái lỗi | Lỗi cú pháp, schema, quyền, xung đột và lỗi tạm thời có status/response riêng |
-| Retry | Consumer thử lại timeout theo chính sách backoff, giữ cùng khóa khi ý định nghiệp vụ không đổi |
+| Input | `customerId` is a string; `items` is a non-empty array; each `quantity` is an integer from 1 to 100 |
+| Server-managed fields | `id`, `createdAt`, and `totalAmount` are read-only, rejected if written by client |
+| Success | `201 Created`, body includes `id`; `Location: /v1/orders/{id}` |
+| Auth | Valid Bearer token with permission to create orders for `customerId` |
+| Duplicate requests | Supports `Idempotency-Key`; same key and same content within published scope and window do not create a second order |
+| Key mismatch | Returns published conflict error code |
+| Error states | Distinct statuses/responses for syntax, schema, auth, conflict, and transient errors |
+| Retries | Consumer retries timeouts with backoff, preserving the same key while business intent is unchanged |
 
-Để test được, từng câu phải chuyển thành một ca kiểm tra. Ví dụ: gửi hai `POST` với cùng khóa và cùng body; xác nhận chỉ một đơn được tạo. Gửi cùng khóa với body khác; xác nhận hành vi xung đột. Gửi `quantity: "2"`; xác nhận bị từ chối theo schema nếu hợp đồng yêu cầu số nguyên JSON.
+To be testable, each clause must translate into a test case. For example: send two `POST`s with the same key and same body; verify only one order is created. Send the same key with a different body; verify conflict behavior. Send `quantity: "2"`; verify schema rejection if the contract requires a JSON integer.
 
-## 10. Biến hợp đồng thành tiêu chí kiểm tra có thể thực thi
+## 10. Turning Contracts into Executable Verification Criteria
 
-Một tài liệu dài vẫn có thể mơ hồ nếu không thể quyết định “đúng hay sai” cho một request cụ thể. Hãy chuyển các cam kết thành **ví dụ, schema và kiểm thử**.
+Even a long document remains ambiguous if you cannot determine "pass or fail" for a concrete request. Turn commitments into **examples, schemas, and tests**.
 
-### 10.1. Dùng OpenAPI để chốt phần hình thức
+### 10.1. Using OpenAPI to Lock Down Formal Structure
 
-OpenAPI có thể mô tả method, endpoint, parameter, schema request/response và mã trạng thái. Một ví dụ rút gọn:
+OpenAPI can describe methods, endpoints, parameters, request/response schemas, and status codes. A condensed example:
 
 ```yaml
 openapi: 3.1.0
@@ -410,11 +410,11 @@ paths:
           description: Input rejected by validation
 ```
 
-Đoạn này cố ý chỉ mô tả **một phần hợp đồng**: nó chưa đặc tả `Authorization`, `Idempotency-Key`, quy tắc truy cập, ngữ nghĩa tổng tiền, timeout hoặc chính sách retry. Đây là minh họa rằng **schema hợp lệ không tự động trả lời mọi câu hỏi nghiệp vụ và vận hành**; những cam kết còn lại cần mô tả và kiểm thử bổ sung.
+This snippet intentionally describes **only part of the contract**: it omits `Authorization`, `Idempotency-Key`, access rules, total-amount semantics, timeouts, and retry policies. This illustrates that **valid schemas do not automatically answer all business and operational questions**; remaining commitments need supplementary documentation and testing.
 
-### 10.2. Dùng ví dụ phản hồi lỗi nhất quán
+### 10.2. Using Consistent Error Response Examples
 
-Có thể dùng **Problem Details for HTTP APIs**, với kiểu nội dung `application/problem+json`:
+You can adopt **Problem Details for HTTP APIs**, with media type `application/problem+json`:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -436,129 +436,129 @@ Content-Type: application/problem+json
 }
 ```
 
-Ở ví dụ này, `errors` là **trường mở rộng do API định nghĩa**, không phải trường bắt buộc của chuẩn Problem Details. Consumer cần dựa vào **mã lỗi ổn định** thay vì phân tích văn bản thông báo `message` có thể đổi hoặc được bản địa hóa.
+In this example, `errors` is an **API-defined extension field**, not a required field of Problem Details. Consumers must rely on **stable error codes** rather than parsing `message` text that may change or be localized.
 
-### 10.3. Phân loại test theo loại cam kết
+### 10.3. Categorizing Tests by Commitment Type
 
-| Loại test | Điều xác nhận | Ví dụ |
+| Test Type | What It Verifies | Example |
 | --- | --- | --- |
-| **Schema/contract test** | Kiểu, trường bắt buộc, mã HTTP, ví dụ response | `quantity` là số nguyên; không nhận chuỗi `"2"` |
-| **Consumer-driven contract test** | Provider vẫn đáp ứng những kỳ vọng có căn cứ của consumer đã được đồng thuận | Response có `id` và `createdAt` theo định dạng được công bố |
-| **Integration test** | Kết quả qua HTTP, gateway, xác thực và lưu trữ thực tế | Tạo đơn thành công và truy vấn lại |
-| **Business test** | Bất biến và chuyển trạng thái nghiệp vụ | Không cập nhật đơn đã giao |
-| **Failure/retry test** | Hành vi khi timeout, lặp request, xung đột | Gửi cùng Idempotency-Key không tạo bản ghi thứ hai |
-| **Compatibility test** | Consumer cũ xử lý thay đổi mới theo cam kết | Thêm field tùy chọn không làm client hợp lệ bị lỗi |
+| **Schema/contract test** | Types, required fields, HTTP codes, response samples | `quantity` is an integer; rejects string `"2"` |
+| **Consumer-driven contract test** | Provider still meets agreed consumer expectations | Response carries `id` and `createdAt` in published format |
+| **Integration test** | Outcomes across real HTTP, gateway, auth, and persistence | Create order successfully and fetch it back |
+| **Business test** | Business invariants and state transitions | Cannot update a delivered order |
+| **Failure/retry test** | Behavior under timeouts, retries, conflicts | Resending same Idempotency-Key does not create a second record |
+| **Compatibility test** | Older consumers handle new changes per commitment | Adding an optional field does not break compliant clients |
 
-**Contract test không thay thế toàn bộ integration test.** Một mock cho response đúng schema có thể không phát hiện race condition, dữ liệu phân trang thiếu ổn định, quyền truy cập sai hoặc sự cố khi thử lại qua mạng. Phải kiểm tra đúng loại bảo đảm mà hợp đồng tuyên bố.
+**Contract tests do not replace all integration tests.** A mock returning schema-valid responses cannot expose race conditions, unstable pagination, broken authorization, or network retry bugs. Test the exact guarantees the contract claims.
 
-## 11. Kỳ vọng ngầm trong phiên bản và khả năng tương thích
+## 11. Implicit Assumptions in Versioning and Compatibility
 
-Khi một API phát triển, nhà cung cấp thường cho rằng “thay đổi nhỏ” không ảnh hưởng đến consumer. Nhưng mức độ tương thích phụ thuộc **cách client thực tế đọc và sử dụng dữ liệu**.
+As an API evolves, providers often assume a "minor change" will not affect consumers. Yet compatibility depends on **how real clients actually read and use the data**.
 
-| Thay đổi | Rủi ro điển hình | Cần cân nhắc |
+| Change | Typical Risk | What to Weigh |
 | --- | --- | --- |
-| Thêm field tùy chọn vào response | Client dùng parser nghiêm ngặt từ chối field lạ | Hợp đồng về field mở rộng và kiểm thử client |
-| Thêm enum response | Client không có nhánh xử lý giá trị mới | Dự phòng enum chưa biết, chính sách tiến hóa |
-| Bỏ field hoặc đổi tên | Client mất dữ liệu cần dùng | Migration, versioning và giai đoạn hỗ trợ |
-| Đổi `number` thành `string` | Hỏng deserialize và tính toán | Thường là thay đổi phá vỡ hợp đồng |
-| Đổi default `limit` | Tải hệ thống và số lượng dữ liệu phản hồi thay đổi | Cân nhắc rủi ro hiệu năng, tính tương thích |
-| Đổi `null` thành thiếu field | Client xử lý cập nhật hoặc hiển thị khác | Quy tắc missing/null công khai |
-| Đổi ý nghĩa `status=paid` | Cùng kiểu/schema nhưng báo cáo nghiệp vụ sai | Đánh giá như thay đổi ngữ nghĩa nghiêm trọng |
-| Thay đổi timeout hoặc rate limit | Client retry sai hoặc bị chặn | Công bố giới hạn, hướng dẫn chuyển đổi |
+| Add optional field to response | Strict-parser clients reject unknown fields | Contract on extensible fields and client tests |
+| Add response enum value | Clients lack a branch for the new value | Unknown-enum fallback, evolution policy |
+| Remove or rename field | Clients lose required data | Migration, versioning, and support window |
+| Change `number` to `string` | Breaks deserialization and math | Typically a contract-breaking change |
+| Change default `limit` | System load and returned record count change | Performance and compatibility risks |
+| Change `null` to omitted field | Clients handle updates or UI differently | Published missing/null rules |
+| Change meaning of `status=paid` | Same type/schema yet wrong business reports | Treat as a severe semantic change |
+| Change timeout or rate limit | Clients retry wrongly or get throttled | Publish limits and transition guidance |
 
-**Tương thích cú pháp không bảo đảm tương thích ngữ nghĩa.** Một trường vẫn là `string` nhưng đổi từ “thanh toán thành công” sang “đã tiếp nhận thanh toán” có thể nguy hiểm hơn cả việc đổi tên field, vì hệ thống tiếp tục chạy và tạo báo cáo sai.
+**Syntactic compatibility does not guarantee semantic compatibility.** A field remaining a `string` while shifting from "payment succeeded" to "payment initiated" can be more dangerous than renaming a field, because systems keep running and quietly produce wrong reports.
 
-Quản lý thay đổi nên bao gồm:
+Change management should include:
 
-1. **Danh mục consumer đang dùng** và những phần hợp đồng họ dựa vào.
-2. **Thông báo thay đổi**: thay đổi gì, từ ngày nào, ảnh hưởng đến hành vi nào.
-3. **Thử tương thích** với dữ liệu và trường hợp biên, không chỉ happy path.
-4. **Chiến lược chuyển đổi**: thêm endpoint/version mới, hỗ trợ song song, cảnh báo deprecated, mốc ngừng hỗ trợ.
-5. **Khả năng quan sát sau triển khai** để phát hiện consumer chưa cập nhật.
+1. **Inventory of active consumers** and which parts of the contract they rely on.
+2. **Change notices**: what changes, effective date, and affected behavior.
+3. **Compatibility testing** with realistic data and edge cases, not just happy paths.
+4. **Transition strategy**: adding new endpoints/versions, parallel support, deprecation warnings, end-of-support milestones.
+5. **Post-deployment observability** to spot unupgraded consumers.
 
-Version trong đường dẫn như `/v1` hoặc trong media type có thể hữu ích, nhưng **chỉ gắn version không tự giải quyết mơ hồ**. Cùng một version vẫn cần tài liệu về ngữ nghĩa và chính sách thay đổi.
+Path versions like `/v1` or media types help, yet **versioning alone does not resolve ambiguity**. Within the same version, semantics and change policies must still be documented.
 
-## 12. Bảo mật và quyền truy cập cũng là hợp đồng
+## 12. Security and Access Control Are Also Contracts
 
-Sự không rõ ràng về quyền có thể gây hậu quả vượt quá lỗi dữ liệu:
+Ambiguity around permissions causes consequences worse than data bugs:
 
-- Endpoint cho phép lấy `/v1/customers/{id}`, nhưng tài liệu không nói người gọi chỉ được xem khách hàng thuộc tenant nào.
-- Provider coi `X-User-Id` do client gửi là danh tính đáng tin cậy, trong khi consumer giả định đã có kiểm tra token ở gateway.
-- API trả đủ thông tin nhạy cảm trong lỗi validation và consumer vô tình ghi lỗi đó vào log bên thứ ba.
-- Access token được gửi qua query vì mẫu code cũ, làm URL có thể xuất hiện trong log và lịch sử.
+- An endpoint exposes `/v1/customers/{id}`, yet docs fail to state callers may only view customers within their tenant.
+- The provider trusts a client-sent `X-User-Id` header, while the consumer assumes token checks already run at the gateway.
+- The API returns sensitive data in validation errors, and the consumer logs those errors to third-party logs.
+- Access tokens are passed in query strings due to old sample code, exposing URLs in logs and history.
 
-Hợp đồng phải nêu **cơ chế xác thực**, phạm vi ủy quyền, nguyên tắc kiểm tra quyền trên tài nguyên, chính sách dữ liệu nhạy cảm, cách ghi log và mã lỗi phù hợp. Hợp đồng không cần lộ cơ chế bảo vệ nội bộ; cần rõ bên sử dụng phải cung cấp gì và **được phép dựa vào điều gì**.
+The contract must state the **authentication scheme**, authorization scopes, per-resource permission rules, sensitive-data policies, logging practices, and appropriate error codes. It need not expose internal defenses; it must clarify what consumers supply and **what they may rely on**.
 
-Không có quyền truy cập là trường hợp khác với ID không hợp lệ. Tuy nhiên, trong một số chính sách bảo mật, provider có thể cố ý trả `404` để tránh lộ sự tồn tại của tài nguyên. Điều này phải là quyết định có chủ đích, nhất quán và được mô tả đủ để consumer xử lý.
+Unauthorized access differs from an invalid ID. However, under some security policies, providers intentionally return `404` to hide resource existence. That must be an intentional, consistent decision documented well enough for consumers to handle.
 
-## 13. Hợp tác để loại bỏ giả định trước khi thành sự cố
+## 13. Collaborating to Eliminate Assumptions Before Incidents Happen
 
-Một quy trình thực tế giữa provider và consumer có thể thực hiện theo các bước sau:
+A practical workflow between provider and consumer follows these steps:
 
-1. **Liệt kê hành vi consumer phụ thuộc**: đâu là field quan trọng, thao tác có tiền/đơn hàng, chỗ có retry và phân trang, trường hợp thiếu dữ liệu.
-2. **Ghi rõ câu hỏi còn mở**: ví dụ “`status=paid` có bao gồm hoàn tiền một phần không?” thay vì ghi “xác nhận status”.
-3. **Phân biệt cam kết và chi tiết triển khai**: provider chỉ cam kết hành vi có thể duy trì; consumer không dựa vào thứ tự tình cờ trong cơ sở dữ liệu.
-4. **Chốt quyết định bằng artifact chung**: OpenAPI/schema, bảng lỗi, quy tắc trạng thái và ví dụ request/response có phiên bản.
-5. **Dịch quyết định thành test**: trường hợp đúng, không hợp lệ, trùng request, timeout, không đủ quyền, cập nhật đồng thời.
-6. **Đánh giá thay đổi trước khi triển khai**: kiểm tra compatibility với consumer và có hướng dẫn chuyển đổi nếu thay đổi phá vỡ.
-7. **Quan sát thực tế và sửa hợp đồng**: log đã lọc dữ liệu nhạy cảm, metric theo mã lỗi, phản hồi từ consumer và hồ sơ sự cố.
+1. **List behaviors consumers depend on**: critical fields, money/order mutations, retries and pagination, missing-data cases.
+2. **Write down open questions explicitly**: e.g., "does `status=paid` include partial refunds?" instead of "confirm status."
+3. **Separate commitments from implementation details**: providers commit only to sustainable behavior; consumers do not rely on accidental DB ordering.
+4. **Lock decisions in shared artifacts**: versioned OpenAPI/schemas, error tables, state rules, and request/response samples.
+5. **Translate decisions into tests**: valid inputs, invalid inputs, duplicate requests, timeouts, insufficient permissions, concurrent updates.
+6. **Review changes before rollout**: check consumer compatibility and provide migration guides for breaking changes.
+7. **Observe production and refine contracts**: scrubbed logs, metrics by error code, consumer feedback, and incident records.
 
-Một phiên thảo luận hợp đồng nên kết thúc bằng **quyết định cụ thể có thể kiểm tra**. Ví dụ: “với mọi request tạo đơn có cùng khóa và cùng payload trong phạm vi tenant và trong cửa sổ lưu khóa, server trả lại kết quả đã lưu và không tạo đơn thứ hai”. Câu này cho cả hai nhóm một tiêu chí viết mã và kiểm thử.
+A contract review should conclude with **specific testable decisions**. For example: "for any order creation request with the same key and same payload within a tenant during the key retention window, the server returns the stored outcome and does not create a second order." That gives both teams a shared criterion for coding and testing.
 
-### Câu hỏi nên hỏi sớm
+### Questions to Ask Early
 
-- Nếu field không có, `null` hoặc rỗng thì API làm gì?
-- Đơn vị, timezone, precision, enum và chuyển trạng thái có rõ chưa?
-- Client có thể gửi lại sau timeout không? Làm sao chống lặp?
-- Có thứ tự, giới hạn và quy tắc phân trang được cam kết không?
-- Lỗi nào cần sửa request, lỗi nào cần cấp lại quyền, lỗi nào có thể thử lại?
-- Hành vi nào được phép thay đổi mà không tăng version?
-- Có ví dụ hay test nào đủ để chứng minh hai bên hiểu giống nhau không?
+- What does the API do when a field is omitted, `null`, or empty?
+- Are units, timezones, precision, enums, and state transitions clear?
+- Can clients resend after a timeout? How are duplicates prevented?
+- Are ordering, limits, and pagination rules committed?
+- Which errors require fixing the request, re-authenticating, or retrying?
+- Which behaviors may change without bumping the version?
+- Are there examples or tests sufficient to prove both sides share the same understanding?
 
-## 14. Ưu tiên hóa rủi ro và đo hiệu quả của việc làm rõ hợp đồng
+## 14. Prioritizing Risk and Measuring the Impact of Contract Clarity
 
-Không phải điều khoản nào cũng cần cùng mức độ đầu tư. Hãy ưu tiên nơi **hậu quả lớn, tần suất cao hoặc dễ hiểu khác nhau**.
+Not every clause warrants equal investment. Prioritize areas with **high impact, high frequency, or high likelihood of differing interpretation**.
 
-| Mức ưu tiên | Ví dụ | Lý do |
+| Priority | Examples | Rationale |
 | --- | --- | --- |
-| **Rất cao** | Thanh toán, tạo đơn, cập nhật tồn kho, xóa dữ liệu, phân quyền | Sai lệch có thể tạo mất tiền, mất dữ liệu hoặc lộ thông tin |
-| **Cao** | Retry, timeout, cập nhật đồng thời, trạng thái bất đồng bộ | Có thể gây lỗi khó tái hiện và khó khôi phục |
-| **Trung bình** | Phân trang, định dạng ngày, đơn vị, default | Dữ liệu sai âm thầm và lỗi khi tăng quy mô |
-| **Theo bối cảnh** | Thứ tự field JSON, format khoảng trắng của thông báo lỗi | Thường ít ý nghĩa nếu client tuân theo hợp đồng, nhưng có thể quan trọng với một consumer cụ thể |
+| **Very high** | Payments, order creation, inventory updates, deletions, authorization | Discrepancies can cause financial loss, data loss, or data leaks |
+| **High** | Retries, timeouts, concurrent updates, async states | Causes hard-to-reproduce and hard-to-recover bugs |
+| **Medium** | Pagination, date formats, units, defaults | Silent data errors and failures at scale |
+| **Contextual** | JSON key ordering, error message whitespace formatting | Usually irrelevant if clients follow the contract, though vital for specific consumers |
 
-Để đo cải thiện, có thể theo dõi:
+To measure improvement, track:
 
-- Thời gian từ lần gọi tích hợp đầu tiên tới khi consumer chạy ổn định.
-- Số câu hỏi chưa có quyết định trong quá trình review hợp đồng.
-- Số lỗi tích hợp xuất phát từ khác biệt diễn giải.
-- Số incident cần điều tra liên nhóm, giờ công và thời gian khôi phục.
-- Tỷ lệ test hợp đồng chạy trước khi phát hành và số lỗi compatibility phát hiện sớm.
-- Số thao tác đối soát hoặc sửa dữ liệu thủ công sau những lần thử lại.
+- Time from initial integration call to stable consumer operation.
+- Number of unresolved questions remaining during contract reviews.
+- Integration bugs caused by differing interpretations.
+- Cross-team incidents, engineering hours spent, and recovery time.
+- Rate of contract tests run pre-release and compatibility issues caught early.
+- Manual reconciliations or data fixes triggered by retries.
 
-Các chỉ số này cần đặt trong bối cảnh quy mô và lưu lượng. Không nên kết luận “hợp đồng tốt hơn” chỉ vì số ticket thấp hơn khi lưu lượng hoặc số lượng consumer cũng giảm.
+Interpret metrics in context of scale and traffic. Never claim "better contracts" solely because ticket counts dropped when traffic or consumer count also fell.
 
-**Chi phí của việc làm rõ hợp đồng** cũng tồn tại: phải thảo luận, viết schema, test và duy trì tài liệu. Nhưng với các hành vi quan trọng, chi phí này thường dễ dự đoán và dễ kiểm soát hơn nhiều so với việc để từng consumer suy đoán rồi xử lý sai lệch khi hệ thống đã vận hành.
+**Clarifying contracts has a cost too**: discussions, writing schemas, testing, and maintaining documentation. Yet for critical behaviors, that cost is far more predictable and controllable than letting every consumer guess and fixing data corruption in production.
 
-## 15. Bài tập tình huống
+## 15. Scenario Exercises
 
-### Tình huống A: hai hệ thống đếm đơn không giống nhau
+### Scenario A: Two Systems Count Orders Differently
 
-API công bố:
+The API publishes:
 
 ```http
 GET /v1/orders?status=paid HTTP/1.1
 Accept: application/json
 ```
 
-Đội báo cáo đếm đơn đã thanh toán, đội tài chính chỉ đếm đơn đã đối soát. Hai đội đều dùng chữ “paid”. Cuối tháng, hai báo cáo có kết quả khác nhau.
+The reporting team counts captured-payment orders; the finance team counts only settled/reconciled orders. Both say "paid." At month-end, the two reports disagree.
 
-**Câu hỏi:** Vấn đề là ở kiểu dữ liệu, ở cú pháp HTTP hay ở ý nghĩa nghiệp vụ? Hợp đồng cần bổ sung điều gì?
+**Question:** Is the issue in data types, HTTP syntax, or business semantics? What must the contract add?
 
-**Gợi ý:** Đây chủ yếu là **mơ hồ ngữ nghĩa**. Cần định nghĩa chính xác `paid`, phân biệt trạng thái thu tiền/đối soát/hoàn tiền, quy tắc chuyển trạng thái và thời điểm chốt dữ liệu. Khi cần, tách trạng thái thanh toán và trạng thái đối soát thành các field riêng, có test cho từng trường hợp.
+**Hint:** This is primarily **semantic ambiguity**. Define `paid` precisely, distinguish capture/settlement/refund states, transition rules, and cutoff timestamps. Where needed, separate payment status and settlement status into distinct fields with tests for each.
 
-### Tình huống B: cập nhật làm mất dữ liệu
+### Scenario B: Update Deletes Data
 
-Client gửi:
+A client sends:
 
 ```http
 PATCH /v1/customers/c_100 HTTP/1.1
@@ -569,39 +569,38 @@ Content-Type: application/merge-patch+json
 }
 ```
 
-Client muốn “không thay đổi số điện thoại”, nhưng server xóa trường này.
+The client intends "leave phone number unchanged," yet the server deletes it.
 
-**Câu hỏi:** Hai phía đang dựa vào những kỳ vọng nào? Cần sửa gì?
+**Question:** What assumptions are the two sides making? What needs fixing?
 
-**Gợi ý:** Với Merge Patch, `null` có ý nghĩa xóa; client đang diễn giải theo một hợp đồng khác. Nêu rõ media type, quy tắc missing/null, giới hạn field được phép cập nhật và bổ sung test tương thích. Client muốn giữ nguyên nên **bỏ field khỏi patch** thay vì gửi `null`.
+**Hint:** Under Merge Patch, `null` means delete; the client is assuming a different contract. Clarify the media type, missing/null rules, writable fields, and add compatibility tests. A client wanting no change must **omit the field from the patch** rather than sending `null`.
 
-### Tình huống C: thử lại sau mất kết nối
+### Scenario C: Retrying After Connection Drop
 
-Một lần tạo đơn thành công trên server nhưng client timeout, rồi tự gửi lại `POST`. Hai đơn xuất hiện.
+Order creation succeeds on the server, the client times out, and it resends `POST`. Two orders appear.
 
-**Câu hỏi:** Sửa mỗi client để “không retry” có đủ không?
+**Question:** Is changing the client alone to "never retry" sufficient?
 
-**Gợi ý:** Không nhất thiết. Bỏ retry có thể khiến client không xác nhận được kết quả khi mạng lỗi. Cần thống nhất trạng thái chưa biết, cơ chế idempotency hoặc định danh ý định nghiệp vụ, cách truy vấn trạng thái, giới hạn và điều kiện thử lại; đồng thời bảo đảm server xử lý đồng thời an toàn.
+**Hint:** Not necessarily. Removing retries may prevent clients from confirming outcomes during network glitches. Align on unknown-outcome handling, idempotency or business-intent identifiers, status lookup, retry limits, and conditions; also ensure server-side concurrency safety.
 
-### Tình huống D: thêm enum tưởng như vô hại
+### Scenario D: Adding a Seemingly Harmless Enum Value
 
-Provider bổ sung `"partially_refunded"` vào field `paymentStatus`. Consumer cũ có xử lý kiểu “chỉ chấp nhận paid/unpaid”, và bắt đầu lỗi khi gặp giá trị mới.
+The provider adds `"partially_refunded"` to `paymentStatus`. An older consumer coded "only accept paid/unpaid" starts failing on the new value.
 
-**Câu hỏi:** Vì sao chỉ thêm một giá trị vẫn có thể phá vỡ tích hợp?
+**Question:** Why can adding one value still break an integration?
 
-**Gợi ý:** Vì consumer có thể xem enum như tập đóng. Cần công bố chính sách tiến hóa, cách consumer xử lý giá trị chưa biết, kế hoạch phát hành và bài test compatibility.
+**Hint:** Because the consumer treats the enum as a closed set. Publish an evolution policy, how consumers should handle unknown values, a release plan, and compatibility tests.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Chi phí lớn nhất của hợp đồng API mơ hồ nằm ở việc mỗi hệ thống tự lấp chỗ trống bằng giả định của mình.** Những giả định đó có thể tồn tại lâu vì happy path vẫn chạy được; lỗi chỉ lộ diện khi mất kết nối, dữ liệu ở biên, phát sinh enum mới, tăng tải hoặc có cập nhật đồng thời.
+**The greatest cost of ambiguous API contracts lies in each system filling the gaps with its own assumptions.** Those assumptions can survive for a long time because happy paths still work; bugs surface only on dropped connections, boundary data, new enum values, high load, or concurrent updates.
 
-Một hợp đồng tốt cần trả lời được **gửi gì, nghĩa là gì, khi nào thành công, khi nào thất bại, nên làm gì tiếp theo và điều gì được phép thay đổi**. Đưa các câu trả lời này vào đặc tả, ví dụ và test giúp chuyển việc “đoán ý nhau” thành khả năng kiểm chứng, giảm chi phí tích hợp và bảo vệ độ tin cậy, bảo mật, hiệu năng lẫn khả năng tương thích của các hệ thống.
+A solid contract answers **what to send, what it means, when it succeeds, when it fails, what to do next, and what may change**. Capturing those answers in specifications, examples, and tests turns "guessing each other's intent" into verifiable guarantees, cutting integration costs and safeguarding reliability, security, performance, and compatibility across systems.
 
-### Chuẩn và tài liệu tham khảo
+### Standards and References
 
-- **RFC 9110 — HTTP Semantics:** ngữ nghĩa phương thức, header, mã trạng thái, tiền điều kiện và hành vi HTTP.
-- **RFC 9111 — HTTP Caching:** lưu cache và những trường hợp cần cân nhắc sự khác biệt giữa response.
-- **RFC 9457 — Problem Details for HTTP APIs:** cấu trúc phản hồi lỗi có thể được client xử lý.
-- **RFC 7396 — JSON Merge Patch:** ngữ nghĩa cập nhật một phần và xử lý `null`.
-- **RFC 6902 — JSON Patch:** thao tác thay đổi theo danh sách patch.
-- **OpenAPI Specification 3.1:** mô tả giao diện HTTP API, tham số và schema ở định dạng có cấu trúc.
+- **RFC 9110 — HTTP Semantics:** method semantics, headers, status codes, preconditions, and HTTP behavior.
+- **RFC 9457 — Problem Details for HTTP APIs:** structured error responses for programmatic client handling.
+- **RFC 7396 — JSON Merge Patch:** partial-update semantics and `null` handling.
+- **RFC 6902 — JSON Patch:** list-based patch operations.
+- **OpenAPI Specification 3.1:** structured description of HTTP API interfaces, parameters, and schemas.

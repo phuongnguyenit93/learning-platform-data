@@ -1,50 +1,50 @@
-# Tập hợp lớn và dấu hiệu cần mô hình hóa thành thực thể riêng
+# Large Collections and Signs to Model Elements as Separate Entities
 
-## 1. Vì sao một collection nhỏ có thể trở thành vấn đề kiến trúc?
+## 1. Why can a small collection become an architectural problem?
 
-Trong Hibernate ORM, một entity có thể chứa collection để biểu diễn các giá trị hoặc các entity liên quan. Ví dụ, `Customer` có vài số điện thoại, `Book` có một số thể loại, `Order` có nhiều dòng hàng và `Article` có các bình luận. Khi tập hợp chỉ gồm vài phần tử và thường được dùng cùng entity cha, việc truy cập qua `customer.getPhoneNumbers()` hoặc `order.getLines()` có vẻ tự nhiên.
+In Hibernate ORM, an entity can hold collections to represent related values or entities. For example, `Customer` has a few phone numbers, `Book` has several genres, `Order` has multiple line items, and `Article` has comments. When a collection holds only a handful of elements and is usually used alongside its parent entity, accessing `customer.getPhoneNumbers()` or `order.getLines()` feels natural.
 
-Vấn đề xuất hiện khi collection tăng lên vài nghìn, vài trăm nghìn hoặc hàng triệu phần tử; nhất là khi nghiệp vụ chỉ cần **một phần rất nhỏ**:
+Problems emerge when the collection grows to thousands, hundreds of thousands, or millions of elements—especially when business logic only needs **a very small slice**:
 
-- Màn hình cần hiển thị 20 bình luận mới nhất nhưng gọi `article.getComments()` để lấy tất cả rồi cắt trang trong Java.
-- Chức năng chỉ cần kiểm tra “đơn hàng có dòng SKU X không?” nhưng tải toàn bộ `order.getLines()` vào persistence context.
-- Sửa một phần tử của `@ElementCollection` gây SQL cập nhật/xóa và tạo lại nhiều hàng tùy kiểu collection và mapping.
-- Một aggregate có hàng vạn phần tử được cascade khi persist/merge/remove, làm transaction dài và tốn bộ nhớ.
-- Tầng JSON serialization vô tình duyệt một collection lazy và kích hoạt rất nhiều truy vấn hoặc `LazyInitializationException`.
+- A screen needs to show the 20 latest comments yet calls `article.getComments()` to load everything and slice in Java.
+- A feature only needs to check "does the order contain SKU X?" yet loads all of `order.getLines()` into the persistence context.
+- Editing one element of an `@ElementCollection` triggers SQL updating/deleting and recreating many rows depending on collection type and mapping.
+- An aggregate with tens of thousands of elements is cascaded during persist/merge/remove, causing long transactions and heavy memory use.
+- The JSON serialization layer accidentally traverses a lazy collection, triggering massive queries or `LazyInitializationException`.
 
-**Câu hỏi chính của bài:** khi nào một collection vẫn nên là tập hợp các giá trị thuộc entity cha, và khi nào từng phần tử cần trở thành một entity có định danh, vòng đời và thao tác riêng?
+**Core question of this lesson:** when should a collection remain a set of values belonging to the parent entity, and when should each element become an entity with its own identity, lifecycle, and operations?
 
-Đây là quyết định mô hình hóa, không phải chỉ đổi annotation để tối ưu SQL. Số phần tử lớn là một tín hiệu, nhưng **không có ngưỡng cố định** như “trên 100 phần tử phải dùng entity”. Cần xem cả ngữ nghĩa nghiệp vụ, truy cập, cập nhật, tính nhất quán và cách dữ liệu tăng trưởng.
+This is a modeling decision, not just an annotation tweak to optimize SQL. Large element count is a signal, yet **there is no fixed threshold** like "over 100 elements must be an entity." You must weigh business semantics, access patterns, updates, consistency, and data growth.
 
-## 2. Ba cách biểu diễn thường gặp
+## 2. Three common ways to model collections
 
-| Mô hình | Hibernate/JPA mapping phổ biến | Danh tính của từng phần tử | Vòng đời và cập nhật |
+| Model | Common Hibernate/JPA mapping | Identity of each element | Lifecycle and updates |
 |---|---|---|---|
-| Tập hợp kiểu cơ bản | `@ElementCollection Set<String>`, `List<Integer>` | Phần tử là giá trị; không có entity ID riêng | Gắn chặt với entity sở hữu; Hibernate đồng bộ qua collection |
-| Tập hợp value object | `@ElementCollection List<@Embeddable>` (chú thích trên kiểu phần tử tùy mapping) | Phân biệt bằng các thuộc tính giá trị/vị trí, không có identity của entity độc lập | Được sở hữu bởi entity cha; thường sửa hoặc thay giá trị trong tập |
-| Quan hệ tới entity | `@OneToMany`, `@ManyToMany` hoặc chỉ `@ManyToOne` phía con | Mỗi entity có `@Id` hoặc composite ID | Có thể truy vấn, cập nhật, phân trang và kiểm soát trạng thái từng entity |
+| Basic-type collection | `@ElementCollection Set<String>`, `List<Integer>` | Element is a value; no separate entity ID | Tightly bound to owning entity; Hibernate syncs via collection |
+| Value-object collection | `@ElementCollection List<@Embeddable>` (annotated on element type per mapping) | Distinguished by value attributes/position, no independent entity identity | Owned by parent entity; typically edited or replaced within set |
+| Relationship to entity | `@OneToMany`, `@ManyToMany`, or `@ManyToOne` on child side only | Each entity has `@Id` or composite ID | Can be queried, updated, paginated, and state-controlled per entity |
 
-Ví dụ ở cấp mô hình:
+At the model level:
 
 ```text
 Customer
-  └─ phoneNumbers: Set<String>        → giá trị thuộc Customer
+  └─ phoneNumbers: Set<String>        → values belonging to Customer
 
 Order
   └─ shippingAddresses: List<Address> → @Embeddable value objects
 
 Order
-  └─ OrderLine(id, orderId, sku, ...)  → entity riêng có identity
+  └─ OrderLine(id, orderId, sku, ...)  → separate entity with identity
 
 Article
-  └─ Comment(id, articleId, ...)       → entity riêng, truy vấn theo articleId
+  └─ Comment(id, articleId, ...)       → separate entity, queried by articleId
 ```
 
-Một bảng riêng trong database **không có nghĩa** từng hàng của bảng đó phải là entity. `@ElementCollection` cũng có thể dùng collection table. Khác biệt nằm ở việc hàng đó có **identity và lifecycle độc lập trong domain/ORM** hay chỉ là một giá trị thuộc entity khác.
+A separate table in the database **does not mean** each row in that table must be an entity. `@ElementCollection` can also use a collection table. The difference lies in whether the row has **independent identity and lifecycle in the domain/ORM** or is simply a value belonging to another entity.
 
-## 3. Value collection: sở hữu bởi entity cha
+## 3. Value collections: owned by the parent entity
 
-Một tập hợp nhỏ các nhãn gắn với bài viết có thể biểu diễn đơn giản:
+A small set of labels attached to an article can be represented simply:
 
 ```java
 import jakarta.persistence.CollectionTable;
@@ -88,7 +88,7 @@ public class Article {
 
     public void addLabel(String label) {
         if (label == null || label.isBlank()) {
-            throw new IllegalArgumentException("Label không hợp lệ");
+            throw new IllegalArgumentException("Invalid label");
         }
         labels.add(label.trim());
     }
@@ -99,7 +99,7 @@ public class Article {
 }
 ```
 
-DDL minh họa:
+Illustrative DDL:
 
 ```sql
 CREATE TABLE articles (
@@ -116,15 +116,15 @@ CREATE TABLE article_labels (
 );
 ```
 
-Từng `label` không có `@Id` riêng và không thể gọi `entityManager.find(String.class, labelId)`. Trong mô hình này, giá trị “Hibernate” thuộc bài viết số 10 khác với giá trị “Hibernate” thuộc bài viết số 20 dù chuỗi giống nhau.
+Each `label` has no separate `@Id` and cannot be fetched via `entityManager.find(String.class, labelId)`. In this model, the value `"Hibernate"` belonging to article #10 is distinct from `"Hibernate"` belonging to article #20 even though the strings match.
 
-`Set<String>` diễn đạt ý nghĩa không trùng giá trị trong collection Java, và composite primary key `(article_id, label)` bảo vệ uniqueness tương ứng ở database. Với kiểu dữ liệu có collation hoặc quy tắc chuẩn hóa khác nhau giữa Java và database, vẫn cần thiết kế normalization để tránh hai tầng có cách hiểu khác nhau về “trùng”.
+`Set<String>` expresses non-duplication in the Java collection, and composite primary key `(article_id, label)` protects corresponding uniqueness in the database. For data types where collation or normalization rules differ between Java and the database, still design normalization so both layers agree on what counts as "duplicate".
 
-Ở mức vài nhãn mỗi bài viết, `@ElementCollection` thường đủ. Nhưng nếu phần tử cần có tác giả thêm nhãn, thời điểm tạo, trạng thái duyệt, quyền sửa hoặc lịch sử riêng, nó đã có các đặc điểm của một entity/association entity.
+At a few labels per article, `@ElementCollection` is usually enough. Yet if an element needs an author who added the label, creation timestamp, review status, edit permissions, or its own history, it has taken on the traits of an entity or association entity.
 
-### 3.1. Một value object nhúng trong collection
+### 3.1. An embedded value object in a collection
 
-`@ElementCollection` cũng có thể chứa `@Embeddable`:
+`@ElementCollection` can also hold `@Embeddable`:
 
 ```java
 import jakarta.persistence.Column;
@@ -158,97 +158,97 @@ public class ContactNumber {
 private List<ContactNumber> contacts = new ArrayList<>();
 ```
 
-Các trường của `ContactNumber` được lưu trong collection table; object đó không có ID entity. Khi thiết kế `Set<ContactNumber>`, cần cài `equals()/hashCode()` theo giá trị và bảo đảm những thành phần ảnh hưởng tới hash không bị thay đổi khi đang nằm trong Set. Với `List` không có index mapping rõ ràng, cũng phải hiểu semantics của bag/list trong Hibernate.
+Fields of `ContactNumber` are stored in the collection table; the object has no entity ID. When designing `Set<ContactNumber>`, implement `equals()/hashCode()` by value and ensure hash-participating components are not mutated while inside the Set. With a `List` lacking an explicit index mapping, also understand bag/list semantics in Hibernate.
 
-**Không bắt buộc biến mọi value object thành entity.** Địa chỉ giao hàng cố định tại thời điểm đặt hàng vẫn có thể là value object rất phù hợp, kể cả khi có vài bản ghi lịch sử. Điều cần quan sát là cách đọc/sửa/lọc từng phần tử và yêu cầu identity độc lập.
+**You do not have to turn every value object into an entity.** A shipping address frozen at order placement can still be a very fitting value object, even if several historical records exist. What matters is how individual elements are read/edited/filtered and whether independent identity is required.
 
-## 4. “Tập hợp lớn” có những loại chi phí nào?
+## 4. What kinds of costs do "large collections" incur?
 
-Khi gọi `order.getLines().size()` hoặc duyệt `order.getLines()`, hành vi thực tế phụ thuộc trạng thái khởi tạo collection, mapping và Hibernate version. Với collection lazy thông thường chưa khởi tạo, Hibernate có thể phải tải nhiều hàng về memory trước khi thao tác Java hoàn thành. Một số cơ chế riêng như extra-lazy có thể tối ưu vài thao tác, nhưng **không nên dựa vào collection API chung để giả định chỉ phát một query `COUNT(*)`**.
+When calling `order.getLines().size()` or iterating `order.getLines()`, actual behavior depends on collection initialization state, mapping, and Hibernate version. With a regular uninitialized lazy collection, Hibernate may have to load many rows into memory before the Java operation completes. Specialized features like extra-lazy can optimize a few operations, yet **do not rely on generic collection APIs assuming they will only emit a `COUNT(*)` query**.
 
-Có thể nhóm chi phí thành năm loại:
+Costs fall into five categories:
 
-| Loại chi phí | Triệu chứng | Vì sao tăng |
+| Cost category | Symptom | Why it grows |
 |---|---|---|
-| Số hàng trả về | Query mất nhiều thời gian, truyền dữ liệu lớn | Collection tải hàng nghìn/hàng triệu row dù UI chỉ cần vài row |
-| Bộ nhớ JVM | Heap/GC tăng; request chậm dần | Entity, wrapper collection, snapshot/tracking và giá trị được materialize |
-| Dirty checking/flush | Commit chậm, SQL nhiều | Hibernate cần quản lý collection snapshot và thao tác thêm/xóa/thay đổi |
-| Nhiều query nhỏ | N+1, round trip lớn | Truy cập lazy collection trên từng entity cha |
-| Contention/transaction | Lock lâu, deadlock, stale update | Một transaction sửa quá nhiều phần tử hoặc nhiều worker cùng sửa một aggregate |
+| Returned row volume | Slow queries, large data transfer | Collection loads thousands/millions of rows when UI needs only a few |
+| JVM memory | Heap/GC pressure; requests slow down | Entities, collection wrappers, snapshots/tracking, and values materialized |
+| Dirty checking / flush | Slow commits, high SQL volume | Hibernate must manage collection snapshots and add/remove/update diffs |
+| Many small queries | N+1, high round trips | Accessing lazy collection on each parent entity |
+| Contention / transactions | Long locks, deadlocks, stale updates | One transaction edits too many elements or many workers edit one aggregate |
 
-Ví dụ 100 đơn hàng, mỗi đơn có 2.000 dòng. Nếu fetch tất cả:
+For example, 100 orders, each with 2,000 lines. If fetching everything:
 
 ```text
-100 orders × 2.000 lines = 200.000 OrderLine entities
+100 orders × 2,000 lines = 200,000 OrderLine entities
 
-Tầng UI chỉ cần: số lượng dòng và 10 dòng gần nhất của mỗi đơn
+UI layer only needs: line count and 10 most recent lines per order
          ↓
-Tải 200.000 entity để tính và cắt trang trong Java
+Loads 200,000 entities to count and slice in Java
          ↓
-Lãng phí SQL traffic, heap và persistence context
+Wastes SQL traffic, heap, and persistence context
 ```
 
-Các con số trên chỉ minh họa quy mô; chi phí thực tế phụ thuộc số cột, kiểu dữ liệu, fetch plan, index, JDBC driver và heap. Vấn đề không phải là `List` hay `Set` “chậm” tự thân, mà là **biên dữ liệu của một aggregate đang lớn hơn biên dữ liệu mà use case cần**.
+These numbers only illustrate scale; actual cost depends on column count, data types, fetch plan, indexes, JDBC driver, and heap. The issue is not that `List` or `Set` is inherently "slow", but that **the aggregate's data boundary is larger than the data boundary the use case needs**.
 
-### 4.1. Lazy loading chỉ dời chi phí, không xóa chi phí
+### 4.1. Lazy loading only defers cost; it does not eliminate it
 
-`fetch = LAZY` giúp trì hoãn việc tải collection đến khi có code cần. Nó không làm `order.getLines()` tự động trở thành collection phân trang. Khi code thực sự duyệt toàn bộ, số lượng row phải tải vẫn rất lớn.
+`fetch = LAZY` defers loading the collection until code accesses it. It does not automatically turn `order.getLines()` into a paginated collection. When code actually iterates over it, the full row count must still be loaded.
 
 ```java
 Order order = entityManager.find(Order.class, orderId);
-// Chưa chắc collection đã được tải tại đây.
+// Collection is not necessarily loaded here.
 
 for (OrderLine line : order.getLines()) {
-    // Có thể kích hoạt việc tải toàn bộ collection.
+    // May trigger loading the entire collection.
     process(line);
 }
 ```
 
-Không nên sửa bằng cách đổi hết collection sang `EAGER`. Eager fetching khiến những thao tác chỉ cần entity cha cũng có nguy cơ kéo theo tập dữ liệu lớn.
+Do not try to fix this by switching all collections to `EAGER`. Eager fetching risks dragging large datasets along even for operations that only need the parent entity.
 
-### 4.2. Join fetch cũng có giới hạn
+### 4.2. Join fetch also has limits
 
-`JOIN FETCH` có thể giải quyết N+1 cho quan hệ cần tải trọn, nhưng fetch collection lớn làm tăng số row của câu SQL và nhân bản các cột từ entity cha trên mỗi row. Nếu join fetch đồng thời nhiều collection, số row có thể tăng theo tích số phần tử của các collection; Hibernate cũng có những giới hạn như fetch nhiều bag.
+`JOIN FETCH` can solve N+1 for associations that must be loaded in full, yet fetching a large collection increases SQL row counts and duplicates parent columns on every row. Simultaneously join-fetching multiple collections multiplies row counts by the product of collection sizes; Hibernate also enforces restrictions such as fetching multiple bags.
 
-Ví dụ hai collection mỗi collection 100 phần tử có thể tạo khoảng 10.000 tổ hợp row SQL cho một entity cha nếu join đồng thời, tùy join và dữ liệu. Dùng `distinct` không làm chi phí truyền/đọc hàng nghìn row thừa biến mất.
+For instance, two collections of 100 elements each can produce roughly 10,000 SQL row combinations for a single parent entity when joined together, depending on joins and data. Using `distinct` does not eliminate the network transfer and read cost of thousands of extra rows.
 
-Đặc biệt thận trọng khi dùng `setMaxResults()` hoặc `Pageable` cùng collection fetch join: việc phân trang có thể phải thực hiện trong memory hoặc bị Hibernate cảnh báo/từ chối theo cấu hình, dẫn tới kết quả và hiệu năng không mong muốn. Với collection lớn, hãy phân trang **trực tiếp entity con** hoặc dùng truy vấn hai bước phù hợp.
+Be especially cautious when combining `setMaxResults()` or `Pageable` with collection fetch joins: pagination may be forced into memory or warned/rejected by Hibernate depending on configuration, producing unintended results and performance. For large collections, paginate **the child entity directly** or use an appropriate two-step query.
 
-## 5. Dấu hiệu cần tách phần tử thành entity riêng
+## 5. Signs that elements should be split into separate entities
 
-Có thể đặt một chuỗi câu hỏi cho mỗi collection:
+Ask a series of questions for each collection:
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hướng thiết kế nên xem xét |
+| Question | If the answer is "yes" | Design direction to consider |
 |---|---|---|
-| Một phần tử cần được truy cập/cập nhật/xóa theo ID riêng? | Có identity nghiệp vụ hoặc ID kỹ thuật ổn định | Entity riêng với `@Id` |
-| UI/API cần lọc, sắp xếp, phân trang phần tử? | Không phù hợp tải tất cả qua cha | Query trực tiếp bảng/entity con |
-| Số phần tử tăng không giới hạn theo thời gian? | Aggregate có thể phình lớn | Tách repository/query boundary của phần tử |
-| Phần tử có trạng thái và chuyển trạng thái riêng? | Có vòng đời nghiệp vụ riêng | Entity có method và transaction phù hợp |
-| Phần tử cần `createdAt`, `updatedBy`, moderation, soft delete? | Dữ liệu có lịch sử/metadata riêng | Entity hoặc association entity |
-| Phần tử được tham chiếu bởi entity khác? | Cần identity ổn định và FK | Entity độc lập |
-| Nhiều transaction cùng sửa các phần tử khác nhau? | Có nhu cầu giảm tranh chấp ở cha | Entity riêng, khóa/version theo phần tử |
-| Phải query theo thuộc tính phần tử mà không cần cha? | Có use case độc lập | Entity con và index phù hợp |
-| Xóa một phần tử cần audit/retry/quyền riêng? | Lifecycle độc lập | Entity/service riêng |
-| Phần tử chỉ là vài giá trị nhỏ, thay trọn cùng cha? | Không nhất thiết có identity riêng | Giữ `@ElementCollection`/`@Embeddable` |
+| Must an element be accessed/updated/deleted by its own ID? | Has stable domain or technical identity | Separate entity with `@Id` |
+| Does the UI/API need to filter, sort, or paginate elements? | Unsuitable to load all through parent | Query child table/entity directly |
+| Does element count grow unboundedly over time? | Aggregate can bloat endlessly | Separate child repository/query boundary |
+| Does the element have its own state and state transitions? | Has its own business lifecycle | Entity with appropriate methods and transactions |
+| Does the element need `createdAt`, `updatedBy`, moderation, soft delete? | Data has its own history/metadata | Entity or association entity |
+| Is the element referenced by other entities? | Needs stable identity and FK | Independent entity |
+| Do multiple transactions concurrently edit different elements? | Need to reduce parent contention | Separate entity, per-element locking/versioning |
+| Must queries filter by element attributes without the parent? | Has independent use cases | Child entity and suitable indexes |
+| Does deleting an element need separate auditing/retry/authorization? | Independent lifecycle | Separate entity/service |
+| Are elements just a few small values replaced with parent? | No independent identity required | Keep `@ElementCollection`/`@Embeddable` |
 
-**Không nhất thiết phải có tất cả dấu hiệu.** Chỉ riêng việc phải phân trang hàng trăm nghìn bình luận và phân quyền xóa từng bình luận thường đã đủ lý do làm `Comment` thành entity. Ngược lại, vài mã vùng bất biến của một profile có thể là value collection dù được lưu trong bảng riêng.
+**You do not need all signs to be present.** Simply needing to paginate hundreds of thousands of comments and authorize per-comment deletion is usually reason enough to make `Comment` an entity. Conversely, a few immutable region codes on a profile can stay a value collection even though they live in a separate table.
 
-### 5.1. Identity quan trọng hơn cú pháp annotation
+### 5.1. Identity matters more than annotation syntax
 
-Giả sử hai địa chỉ có nội dung giống hệt nhau:
+Suppose two addresses have identical text:
 
 ```text
 "12 Nguyen Hue, District 1"
 "12 Nguyen Hue, District 1"
 ```
 
-Nếu đây chỉ là **giá trị địa chỉ giao hàng**, hai giá trị có thể tương đương nhau theo dữ liệu. Nếu đây là **hai yêu cầu giao hàng** khác nhau, chúng có ID, trạng thái, thời gian và người nhận riêng; dù địa chỉ trùng, hai yêu cầu không phải một thực thể.
+If these are only **shipping address values**, both can be equivalent by data. If these are **two different delivery requests**, they have distinct IDs, statuses, timestamps, and recipients; even if the address text matches, the two requests are not the same entity.
 
-Tách entity vì “số phần tử lớn” có thể là quyết định hợp lý về hiệu năng, nhưng mô hình domain phải trả lời rõ: **điều gì làm một phần tử là chính nó, khác với các phần tử khác?**
+Splitting out an entity due to "large element counts" can be a sound performance decision, yet the domain model must clearly answer: **what makes one element itself, distinct from other elements?**
 
-## 6. Case study: đơn hàng có rất nhiều dòng
+## 6. Case study: an order with very many line items
 
-Một thiết kế ban đầu có thể trông như sau:
+An initial design might look like:
 
 ```java
 @Entity
@@ -268,18 +268,18 @@ public class Order {
 }
 ```
 
-Đây **đã là quan hệ tới entity riêng** nếu `OrderLine` có `@Entity` và `@Id`. Tuy nhiên, việc giữ collection lớn trên entity cha và để mọi nghiệp vụ truy cập bằng `order.getLines()` vẫn tạo rủi ro load toàn bộ.
+This is **already a relationship to a separate entity** if `OrderLine` has `@Entity` and `@Id`. However, keeping a large collection on the parent entity and letting every business operation go through `order.getLines()` still creates the risk of loading everything.
 
-Vì thế có **hai quyết định tách biệt**:
+Thus there are **two separate decisions**:
 
-1. **Value hay entity?** `OrderLine` có ID và vòng đời riêng hay chỉ là một value object thuộc `Order`?
-2. **Có cần collection navigation từ cha không?** Ngay cả khi `OrderLine` là entity, `Order` không bắt buộc phải khai báo `List<OrderLine> lines`. Có thể chỉ ánh xạ `OrderLine.order` và truy vấn theo `orderId`.
+1. **Value or entity?** Does `OrderLine` have its own ID and lifecycle, or is it merely a value object belonging to `Order`?
+2. **Is collection navigation from the parent needed?** Even when `OrderLine` is an entity, `Order` does not have to declare `List<OrderLine> lines`. You can map only `OrderLine.order` and query by `orderId`.
 
-Với đơn hàng có hàng chục nghìn dòng, hướng thiết kế thứ hai thường cho khả năng kiểm soát truy vấn tốt hơn.
+For orders with tens of thousands of lines, the second design usually gives much better query control.
 
-### 6.1. Thiết kế bảng
+### 6.1. Table design
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE orders (
@@ -311,11 +311,11 @@ CREATE INDEX idx_order_lines_order_sku
     ON order_lines (order_id, sku);
 ```
 
-Ở đây mỗi dòng có `id` riêng để tra cứu/cập nhật; `order_id` là FK; `(order_id, line_number)` là unique key bảo vệ số thứ tự dòng không trùng trong một đơn. Index `(order_id, id)` hỗ trợ liệt kê và phân trang theo ID của các dòng thuộc một đơn; index `(order_id, sku)` hỗ trợ tìm dòng theo mã sản phẩm. Có cần cả hai index hay không phụ thuộc tần suất truy vấn và workload ghi.
+Here each line has its own `id` for lookup/updates; `order_id` is the FK; `(order_id, line_number)` is a unique key preventing duplicate line numbers within an order. Index `(order_id, id)` supports listing and ID-based pagination of lines for an order; index `(order_id, sku)` supports searching lines by product SKU. Whether both indexes are needed depends on query frequency and write workload.
 
-Nếu mỗi SKU chỉ được xuất hiện một lần trong một đơn, phải có thêm unique constraint phù hợp trên `(order_id, sku)`; index thường không mặc nhiên cưỡng chế uniqueness. Nếu một SKU có thể xuất hiện ở nhiều dòng với giá/khuyến mãi khác nhau thì không thêm constraint đó.
+If each SKU may appear at most once per order, add an appropriate unique constraint on `(order_id, sku)`; a plain index does not enforce uniqueness. If an SKU can appear on multiple lines with different prices/promotions, do not add that constraint.
 
-### 6.2. Entity cha gọn
+### 6.2. Lean parent entity
 
 ```java
 package com.example.orders.domain;
@@ -358,16 +358,16 @@ public class Order {
     public void markSubmitted() {
         if (!"DRAFT".equals(status)) {
             throw new IllegalStateException(
-                    "Chỉ đơn nháp mới được gửi");
+                    "Only draft orders can be submitted");
         }
         status = "SUBMITTED";
     }
 }
 ```
 
-Entity `Order` **không khai báo `List<OrderLine>`**. Điều này hoàn toàn hợp lệ: JPA/Hibernate không bắt buộc quan hệ phải được ánh xạ hai chiều. Ứng dụng có thể tìm mọi dòng qua repository/query theo `order.id`.
+The `Order` entity **does not declare `List<OrderLine>`**. This is completely valid: JPA/Hibernate does not require relationships to be mapped bidirectionally. The application can look up lines via repositories/queries by `order.id`.
 
-### 6.3. Entity con có identity và hành vi riêng
+### 6.3. Child entity with independent identity and behavior
 
 ```java
 package com.example.orders.domain;
@@ -417,7 +417,7 @@ public class OrderLine {
         if (order == null || sku == null || sku.isBlank()
                 || quantity <= 0 || unitPrice == null
                 || unitPrice.signum() < 0) {
-            throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order line");
         }
         this.order = order;
         this.lineNumber = lineNumber;
@@ -435,34 +435,34 @@ public class OrderLine {
 
     public void changeQuantity(int newQuantity) {
         if (newQuantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
         this.quantity = newQuantity;
     }
 }
 ```
 
-`OrderLine.order` là phía sở hữu FK. `@ManyToOne(fetch = LAZY)` tránh eager load cha mỗi lần tải một dòng nếu chưa cần; khi truy cập dữ liệu cha, Hibernate vẫn có thể query. ID của dòng cho phép cập nhật riêng trong transaction, không cần đọc và giữ toàn bộ `Order.lines`.
+`OrderLine.order` is the FK-owning side. `@ManyToOne(fetch = LAZY)` avoids eagerly loading the parent every time a line is loaded when unnecessary; when parent data is accessed, Hibernate can still query it. The line's ID allows updating it directly inside a transaction without reading and holding all of `Order.lines`.
 
-**Lưu ý về invariant:** mô hình trên cho phép lưu/cập nhật dòng độc lập ở cấp ORM nhưng nghiệp vụ vẫn có thể cấm sửa dòng nếu `Order.status != DRAFT`. Việc bỏ collection khỏi entity cha không tự loại bỏ quy tắc aggregate; tầng service phải kiểm tra trạng thái và dùng transaction/locking phù hợp.
+**Note on invariants:** the model above allows saving/updating lines independently at the ORM level, yet business rules may still forbid modifying lines when `Order.status != DRAFT`. Removing the collection from the parent entity does not remove aggregate rules; the service layer must check state and use suitable transactions/locking.
 
-## 7. Đọc tập hợp lớn bằng query có giới hạn
+## 7. Reading large collections with bounded queries
 
-Một use case “xem 30 dòng của đơn hàng” cần truy vấn chính những dòng đó, sắp xếp ổn định và giới hạn số bản ghi. Không làm:
+A use case like "view 30 lines of an order" needs to query just those lines, sort stably, and limit row count. Do not do:
 
 ```java
-// Không nên dùng cho collection không giới hạn:
+// Avoid this for unbounded collections:
 List<OrderLine> firstPage = order.getLines().stream()
         .sorted(Comparator.comparing(OrderLine::getId))
         .limit(30)
         .toList();
 ```
 
-Với collection Hibernate chưa được khởi tạo, dòng trên có thể khiến toàn bộ tập hợp phải được load về trước khi Java `stream()`, `sorted()` và `limit()` được áp dụng. Giới hạn trong Java không đồng nghĩa `LIMIT` trong SQL.
+With an uninitialized Hibernate collection, the code above can force the entire collection to load before Java `stream()`, `sorted()`, and `limit()` execute. Limiting in Java does not equal `LIMIT` in SQL.
 
-### 7.1. DTO projection cho trang danh sách
+### 7.1. DTO projection for list screens
 
-Nếu UI chỉ cần ID, vị trí, SKU, số lượng và đơn giá, không cần quản lý toàn bộ entity `OrderLine`:
+If the UI only needs ID, line number, SKU, quantity, and unit price, there is no need to manage full `OrderLine` entities:
 
 ```java
 package com.example.orders.readmodel;
@@ -477,7 +477,7 @@ public record OrderLineRow(
         BigDecimal unitPrice) {}
 ```
 
-Truy vấn:
+Query:
 
 ```java
 import com.example.orders.readmodel.OrderLineRow;
@@ -501,11 +501,11 @@ public List<OrderLineRow> readFirstPage(
 }
 ```
 
-Vì constructor projection chỉ chọn các scalar values, Hibernate không cần tạo managed entity `OrderLine` cho từng phần tử của kết quả, miễn query thật sự chọn các scalar expression đó. Pagination thực hiện ở database, kết quả đã là DTO sẵn sàng cho response.
+Because constructor projection selects only scalar values, Hibernate does not need to instantiate managed `OrderLine` entities for every result item, provided the query truly selects only those scalar expressions. Pagination happens in the database, and the result is already a DTO ready for the response.
 
 ### 7.2. Offset pagination
 
-Với số trang nhỏ:
+For small page numbers:
 
 ```java
 List<OrderLineRow> page = em.createQuery(
@@ -520,11 +520,11 @@ List<OrderLineRow> page = em.createQuery(
         .getResultList();
 ```
 
-Phải kiểm tra `pageNumber >= 0`, `pageSize` trong giới hạn cho phép và tránh tràn số nguyên khi tính offset. Với offset rất sâu, database có thể phải duyệt/bỏ qua nhiều row, nên độ trễ tăng dù chỉ trả một trang nhỏ. Khi dữ liệu thay đổi giữa các lần lấy trang, offset cũng có thể tạo trùng hoặc bỏ sót row nếu không có snapshot/điều kiện truy vấn thích hợp.
+Validate `pageNumber >= 0`, keep `pageSize` within allowed bounds, and avoid integer overflow when computing offsets. At very deep offsets, the database may have to scan and skip many rows, increasing latency even for a small page. When data changes between page requests, offset pagination can also produce duplicate or skipped rows without appropriate snapshots or query conditions.
 
 ### 7.3. Keyset/cursor pagination
 
-Nếu sắp xếp bằng ID tăng dần và client lưu ID cuối của trang trước:
+If sorting by ascending ID and the client keeps the last ID of the previous page:
 
 ```java
 public List<OrderLineRow> readAfter(
@@ -545,15 +545,15 @@ public List<OrderLineRow> readAfter(
 }
 ```
 
-Ở ví dụ tổng quát này, `afterId == null` biểu diễn trang đầu; trên một số dialect, dùng một parameter `null` trong biểu thức `:afterId is null` có thể cần khai báo kiểu tường minh. Cách dễ kiểm soát hơn trong code thực tế là tạo **hai query tĩnh**: một query không có điều kiện cursor cho trang đầu, một query có `l.id > :afterId` cho các trang tiếp theo.
+In this general example, `afterId == null` represents the first page; on some dialects, using a `null` parameter in `:afterId is null` may require explicit typing. A cleaner approach in production code is writing **two static queries**: one without the cursor condition for the first page, and one with `l.id > :afterId` for subsequent pages.
 
-Keyset hỗ trợ index `(order_id, id)` và thường tốt hơn deep offset khi duyệt nhiều trang liên tiếp. Nhưng nó có điều kiện: phải có thứ tự ổn định, cursor mang đầy đủ khóa sắp xếp (nếu sort theo `createdAt` thì cần thêm `id` làm tie-breaker), và client chấp nhận semantics khi có row mới/chỉnh sửa/xóa giữa các trang.
+Keyset pagination leverages the `(order_id, id)` index and usually outperforms deep offsets when paging sequentially. However, it has requirements: a stable sort order, a cursor carrying all sort-key components (if sorting by `createdAt`, include `id` as a tie-breaker), and client acceptance of semantics when rows are inserted, edited, or deleted between pages.
 
-**Không sort bằng thuộc tính không duy nhất mà thiếu tie-breaker.** Ví dụ chỉ `order by createdAt` có thể trả row cùng timestamp theo thứ tự thay đổi giữa các trang.
+**Never sort by a non-unique attribute without a tie-breaker.** For instance, `order by createdAt` alone can return rows with identical timestamps in shifting order across pages.
 
-## 8. Truy vấn count, exists và aggregate mà không tải collection
+## 8. Count, exists, and aggregate queries without loading the collection
 
-Để hiển thị “đơn có 12.450 dòng” không cần nạp 12.450 `OrderLine`:
+To display "order has 12,450 lines" without loading 12,450 `OrderLine`s:
 
 ```java
 Long count = em.createQuery(
@@ -564,7 +564,7 @@ Long count = em.createQuery(
         .getSingleResult();
 ```
 
-Để kiểm tra SKU đã có:
+To check if an SKU is already present:
 
 ```java
 Long matches = em.createQuery(
@@ -578,7 +578,7 @@ Long matches = em.createQuery(
 boolean exists = matches > 0;
 ```
 
-Nếu chỉ cần biết có ít nhất một row, truy vấn giới hạn một ID hoặc database `EXISTS` có thể tối ưu hơn đếm hết tập hợp tùy database, index và optimizer. Ở Hibernate/JPA, cũng có thể dùng projection chỉ chọn ID và `setMaxResults(1)`:
+If you only need to know whether at least one row exists, a query limited to one ID or a database `EXISTS` check can outperform counting the whole set depending on database, indexes, and optimizer. In Hibernate/JPA, you can also project just the ID with `setMaxResults(1)`:
 
 ```java
 boolean hasSku = !em.createQuery(
@@ -592,7 +592,7 @@ boolean hasSku = !em.createQuery(
         .isEmpty();
 ```
 
-Để tính tổng số lượng hoặc giá trị, có thể dùng `SUM` thay vì lấy từng dòng rồi lặp:
+To compute total quantity or amount, use `SUM` instead of loading every line and looping:
 
 ```java
 Long totalQuantity = em.createQuery(
@@ -603,17 +603,17 @@ Long totalQuantity = em.createQuery(
         .getSingleResult();
 ```
 
-Với giá trị tiền tệ, có thể dùng `BigDecimal` và biểu thức nhân ở tầng database theo mapping/dialect, đồng thời kiểm soát rounding/precision. Không chuyển `BigDecimal` sang `double` chỉ để tính nhanh tổng tiền. Aggregate SQL vẫn có chi phí quét/index tương ứng, nhưng thường tiết kiệm đáng kể network và memory so với materialize mọi entity.
+For monetary amounts, use `BigDecimal` and database-level multiplication expressions per mapping/dialect while controlling rounding and precision. Never convert `BigDecimal` to `double` just to sum prices quickly. SQL aggregates still have scan/index costs, yet usually save substantial network and memory overhead compared to materializing every entity.
 
-### 8.1. Count có thể tốn chi phí ở quy mô cực lớn
+### 8.1. Counting can be expensive at very large scale
 
-Tách thành query `COUNT(*)` không có nghĩa truy vấn luôn O(1). Với điều kiện lọc phức tạp, isolation, phân vùng và dữ liệu lớn, database vẫn phải đọc nhiều index entry/row. Nếu UI cần số lượng hiển thị thường xuyên, có thể cân nhắc denormalized counter hoặc read model riêng, nhưng khi đó phải có chiến lược duy trì tính đúng đắn.
+Splitting into a `COUNT(*)` query does not mean the query is always O(1). With complex filter predicates, isolation levels, partitioning, and large data volumes, the database still has to scan many index entries or rows. If the UI needs displayed counts frequently, consider a denormalized counter or dedicated read model, though you must then maintain its accuracy.
 
-Ví dụ `orders.line_count` là counter được cập nhật trong cùng transaction với việc thêm/xóa dòng; dưới concurrent updates cần câu SQL cập nhật nguyên tử, optimistic/pessimistic locking hoặc cơ chế phù hợp. Một counter cache eventual consistency không nên dùng để cưỡng chế invariant tuyệt đối nếu chấp nhận dữ liệu trễ.
+For example, `orders.line_count` as a counter updated in the same transaction when adding/removing lines; under concurrent updates, atomic SQL updates, optimistic/pessimistic locking, or an equivalent mechanism is needed. An eventually consistent counter cache should not be used to enforce strict invariants if stale counts are unacceptable.
 
-## 9. Ghi và xóa một phần tử mà không materialize toàn bộ tập hợp
+## 9. Writing and deleting a single element without materializing the whole set
 
-Giả sử cần thay số lượng của dòng 9001:
+Suppose we need to change the quantity of line 9001:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -633,25 +633,25 @@ public class OrderLineCommandService {
         if (line == null
                 || !line.getOrder().getId().equals(orderId)) {
             throw new IllegalArgumentException(
-                    "Không tìm thấy dòng thuộc đơn hàng");
+                    "Order line not found for order");
         }
 
         Order order = em.find(Order.class, orderId);
         if (!"DRAFT".equals(order.getStatus())) {
             throw new IllegalStateException(
-                    "Không thể sửa đơn đã gửi");
+                    "Cannot modify a submitted order");
         }
         line.changeQuantity(newQuantity);
-        // Hibernate dirty checking và flush trong transaction.
+        // Hibernate dirty checks and flushes in the transaction.
     }
 }
 ```
 
-Ở đây chỉ cần tải **một OrderLine** và **một Order**, không tải `Order.lines`. Việc truy cập ID của proxy `line.getOrder()` thường không cần nạp đầy đủ cha với Hibernate; tuy nhiên không nên dựa vào chi tiết proxy này ở mọi provider/version. Có thể thay bằng query lọc trực tiếp `where l.id = :lineId and l.order.id = :orderId` nếu muốn ownership check được thực hiện ngay trong SQL.
+Here only **one OrderLine** and **one Order** are loaded, not `Order.lines`. Accessing the ID of the `line.getOrder()` proxy typically does not require loading the full parent in Hibernate; however, do not depend on that proxy detail across every provider/version. You can replace it with a query filtering directly `where l.id = :lineId and l.order.id = :orderId` if you want the ownership check enforced right in SQL.
 
-**Cạnh tranh:** việc kiểm tra `Order.status == DRAFT` rồi sửa dòng chỉ đúng theo chính sách transaction/isolation/locking. Một transaction khác có thể chuyển Order sang SUBMITTED đồng thời. Nếu đó là invariant nghiêm ngặt, cần khóa Order bằng `PESSIMISTIC_WRITE`, dùng protocol optimistic version được áp dụng thống nhất hoặc câu cập nhật có điều kiện; không mặc định `@Version` trên Order sẽ tự tăng khi chỉ cập nhật một OrderLine.
+**Concurrency:** checking `Order.status == DRAFT` and then editing a line is only as safe as your transaction/isolation/locking policy. Another transaction could transition `Order` to SUBMITTED concurrently. If that invariant is strict, lock the `Order` with `PESSIMISTIC_WRITE`, use a consistently applied optimistic version protocol, or use conditional updates; do not assume `@Version` on `Order` automatically increments when only an `OrderLine` is updated.
 
-### 9.1. Xóa entity con
+### 9.1. Deleting a child entity
 
 ```java
 @Transactional
@@ -665,18 +665,18 @@ public void removeLine(Long orderId, Long lineId) {
             .getResultStream()
             .findFirst()
             .orElseThrow(() -> new IllegalArgumentException(
-                    "Không tìm thấy dòng hàng"));
+                    "Order line not found"));
 
-    // Kiểm tra invariant của Order và quyền thao tác ở đây.
+    // Verify Order invariants and permissions here.
     em.remove(line);
 }
 ```
 
-Khi dùng entity con độc lập, `remove(line)` chỉ đánh dấu xóa entity ấy trong persistence context; SQL `DELETE` được thực thi theo flush/transaction. Không cần đưa nó ra khỏi một `List<OrderLine>` lớn trên cha. Nếu vẫn giữ collection hai chiều đã được load trong cùng session, cần đồng bộ hai phía của quan hệ trong memory để tránh một aggregate object graph không nhất quán; đó là một lý do khác để cân nhắc không mapping collection không giới hạn ở phía cha.
+When using an independent child entity, `remove(line)` simply marks that entity for removal in the persistence context; the SQL `DELETE` runs per flush/transaction. There is no need to remove it from a huge `List<OrderLine>` on the parent. If a bidirectional collection is still kept and already loaded in the same session, synchronize both sides of the relationship in memory to avoid an inconsistent aggregate graph—another reason to consider omitting unbounded collections on the parent.
 
-### 9.2. Bulk update/delete có đánh đổi
+### 9.2. Bulk updates/deletes have trade-offs
 
-JPQL bulk DML có thể sửa/xóa nhiều row mà không load entity:
+JPQL bulk DML can update/delete many rows without loading entities:
 
 ```java
 int updated = em.createQuery(
@@ -688,36 +688,36 @@ int updated = em.createQuery(
         .executeUpdate();
 ```
 
-Bulk DML đi vòng qua lifecycle bình thường của managed entities: thường không chạy dirty checking trên từng entity, không gọi các entity callbacks theo cách `em.find()` rồi sửa field, không tự đồng bộ mọi object đã được load vào persistence context, và optimistic version cần được xử lý chủ động theo thiết kế.
+Bulk DML bypasses the normal lifecycle of managed entities: it generally does not run dirty checking per entity, does not fire entity callbacks the way `em.find()` + field edit does, does not automatically update objects already loaded in the persistence context, and optimistic versioning must be handled explicitly by design.
 
-Sau bulk DML, các managed entity tương ứng trong session có thể mang state cũ; có thể cần `clear()`, `refresh()` hoặc sử dụng persistence context khác phù hợp. Không chọn bulk update cho mọi thao tác chỉ để nhanh hơn, đặc biệt khi phần tử có domain rules, audit hoặc callbacks cần thực thi.
+After bulk DML, corresponding managed entities in the session may hold stale state; you may need `clear()`, `refresh()`, or a separate persistence context. Do not choose bulk updates for every operation just for speed, especially when elements have domain rules, auditing, or callbacks that must execute.
 
-## 10. Tại sao @ElementCollection lớn khó cập nhật từng phần tử?
+## 10. Why are large `@ElementCollection`s hard to update per element?
 
-Với `@ElementCollection`, Hibernate quản lý các row như **giá trị thuộc entity sở hữu**, không có entity identity riêng. Cơ chế đồng bộ collection phụ thuộc loại collection và mapping:
+With `@ElementCollection`, Hibernate manages rows as **values belonging to the owning entity**, without separate entity identity. Collection sync mechanics depend on collection type and mapping:
 
-- `Set` các giá trị có equality phù hợp và đủ cột phân biệt phần tử có thể cho phép SQL xóa/chèn từng phần tử khi Hibernate xác định được thay đổi.
-- Một **bag** không có khóa hàng riêng có thể buộc Hibernate xóa nhiều row của owner rồi chèn lại những giá trị còn lại trong một số kịch bản cập nhật.
-- `List` có `@OrderColumn` duy trì vị trí trong database; chèn hoặc xóa giữa danh sách có thể cập nhật index của nhiều row phía sau.
-- `Map` cần hiểu khóa của phần tử và column mapping; key mutable hoặc không duy nhất dễ tạo vấn đề.
+- A `Set` of values with proper equality and enough columns to distinguish elements can allow per-element SQL deletes/inserts when Hibernate identifies diffs.
+- A **bag** lacking a dedicated row key may force Hibernate to delete many owner rows and reinsert the remaining values in certain update scenarios.
+- A `List` with `@OrderColumn` maintains positions in the database; inserting or removing mid-list can update indexes across many trailing rows.
+- A `Map` requires careful attention to key identity and column mapping; mutable or non-unique keys easily cause issues.
 
-Không thể kết luận “Hibernate luôn xóa và insert lại toàn bộ `@ElementCollection`”; SQL thực tế thay đổi theo loại collection, collection identifier/index, version Hibernate và thao tác. Nhưng khi giá trị trong collection có **tần suất cập nhật cao hoặc cần sửa riêng từng hàng**, mô hình entity với PK rõ ràng thường dễ dự đoán và kiểm soát hơn.
+You cannot assert that "Hibernate always deletes and reinserts the entire `@ElementCollection`"; actual SQL varies with collection type, collection identifier/index, Hibernate version, and operation. Yet when values in a collection have **high update frequency or need per-row updates**, an entity model with explicit PKs is usually far more predictable and controllable.
 
-### 10.1. Bag, Set và List không giống nhau
+### 10.1. Bag, Set, and List are not alike
 
-| Java collection / mapping | Đặc tính quan trọng | Rủi ro khi lớn |
+| Java collection / mapping | Key characteristic | Risk when large |
 |---|---|---|
-| `Set<T>` | Không trùng theo `equals()/hashCode()` của phần tử | Hash không ổn định với mutable element; load quá nhiều khi duyệt |
-| `List<T>` không `@OrderColumn` | Thường là bag semantics đối với nhiều mapping Hibernate | Thiếu định danh vị trí hàng, một số cập nhật/xóa khó xác định row |
-| `List<T>` + `@OrderColumn` | Lưu thứ tự theo cột vị trí | Insert/remove giữa danh sách có thể phải đổi hàng loạt index |
-| `Map<K,V>` | Truy cập theo key; ánh xạ `@MapKey...` tùy model | Key mutable, key uniqueness, load tất cả để dùng Java map |
-| `@OneToMany Set<Child>` | Phần tử là entity có PK riêng | Vẫn có thể tốn heap khi fetch trọn; equality/entity proxy cần cẩn trọng |
+| `Set<T>` | No duplicates per element `equals()/hashCode()` | Unstable hashes on mutable elements; loading too much when iterating |
+| `List<T>` without `@OrderColumn` | Often bag semantics in many Hibernate mappings | Lacks row position identifier; some updates/deletes struggle to pinpoint rows |
+| `List<T>` + `@OrderColumn` | Stores order in a position column | Mid-list insert/remove may shift huge batches of indexes |
+| `Map<K,V>` | Keyed access; `@MapKey...` mapping per model | Mutable keys, key uniqueness, loading all entries to use Java Map |
+| `@OneToMany Set<Child>` | Elements are entities with own PKs | Can still consume heap if fetched whole; entity equality/proxies need care |
 
-Nếu yêu cầu “trang 20 bình luận tiếp theo”, `@OrderColumn` trên `List<Comment>` không tự cung cấp API database pagination. Hãy truy vấn `Comment` theo `postId` với `ORDER BY createdAt, id` và giới hạn.
+If the requirement is "next page of 20 comments", `@OrderColumn` on `List<Comment>` does not give you a database pagination API. Query `Comment` by `postId` with `ORDER BY createdAt, id` and limits instead.
 
-## 11. Many-to-many lớn và association entity
+## 11. Large many-to-many and association entities
 
-Quan hệ nhiều-nhiều không có thuộc tính riêng thường được ánh xạ trực tiếp bằng `@ManyToMany`:
+A many-to-many relationship without its own attributes is commonly mapped directly with `@ManyToMany`:
 
 ```java
 @ManyToMany
@@ -728,9 +728,9 @@ Quan hệ nhiều-nhiều không có thuộc tính riêng thường được án
 private Set<Tag> tags = new HashSet<>();
 ```
 
-Nhưng khi một việc **gắn nhãn** cần thông tin riêng như `createdAt`, `assignedBy`, `source`, `rank`, `status` hoặc quyền duyệt, row trong join table đã có đời sống nghiệp vụ. Khi số lượng liên kết lớn, nhu cầu phân trang và xóa riêng từng liên kết càng rõ.
+Yet as soon as **tagging** needs its own data such as `createdAt`, `assignedBy`, `source`, `rank`, `status`, or approval permissions, rows in the join table take on a business life of their own. When link counts grow large, the need to paginate and delete individual links becomes even clearer.
 
-Thay vì xem join table là chi tiết ẩn, có thể tạo entity:
+Instead of treating the join table as a hidden detail, create an entity:
 
 ```text
 Article (id)
@@ -759,13 +759,13 @@ CREATE INDEX idx_article_tag_assignments_article_id_id
     ON article_tag_assignments(article_id, id);
 ```
 
-Entity association có `@ManyToOne(fetch = LAZY)` tới `Article` và `Tag`, các thuộc tính `assignedAt`/`assignedBy` cùng logic nghiệp vụ. Một liên kết được truy cập theo ID riêng; uniqueness của `(article_id, tag_id)` được ràng buộc ở database.
+The association entity has `@ManyToOne(fetch = LAZY)` to `Article` and `Tag`, attributes `assignedAt`/`assignedBy`, and domain logic. Each link can be accessed by its own ID; uniqueness of `(article_id, tag_id)` is enforced at the database level.
 
-Không phải mọi many-to-many phải được thay bằng association entity. Nếu liên kết rất ít và không có thuộc tính riêng, `@ManyToMany` vẫn có thể phù hợp. Tín hiệu cần chuyển rõ nhất là **liên kết đã trở thành một thực thể nghiệp vụ** hoặc phải đọc/cập nhật từng liên kết với query riêng.
+Not every many-to-many must be replaced by an association entity. If links are very few and have no separate attributes, `@ManyToMany` can still fit. The clearest signal to switch is when **the link itself becomes a business entity** or individual links must be read/updated with dedicated queries.
 
-## 12. Cascade và orphanRemoval khi tập hợp tăng rất lớn
+## 12. Cascade and `orphanRemoval` when collections grow very large
 
-Trong một aggregate nhỏ, cascade giúp code tự nhiên:
+In a small aggregate, cascading keeps code natural:
 
 ```java
 @OneToMany(mappedBy = "order",
@@ -774,73 +774,73 @@ Trong một aggregate nhỏ, cascade giúp code tự nhiên:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Với mapping trên:
+With the mapping above:
 
-- `cascade = ALL` gồm các thao tác persist, merge, remove, refresh, detach. Nó không có nghĩa Hibernate “chỉ cascade khi user bấm lưu”.
-- `orphanRemoval = true` nghĩa là khi entity con bị gỡ khỏi association thuộc owner theo mapping, nó có thể được xóa theo vòng đời ORM.
-- Thao tác cascade qua một object graph lớn có thể duyệt và đồng bộ nhiều entity; xóa một Order với hàng trăm nghìn OrderLine có thể kéo theo rất nhiều thao tác.
+- `cascade = ALL` includes persist, merge, remove, refresh, and detach operations. It does not mean Hibernate "only cascades when the user clicks save".
+- `orphanRemoval = true` means when a child entity is removed from the owner's association per the mapping, it can be deleted under ORM lifecycle rules.
+- Cascading across a large object graph can traverse and synchronize many entities; deleting an Order with hundreds of thousands of OrderLines can trigger massive operations.
 
-Khi collection không bị giới hạn về kích thước, **không nhất thiết phải đặt `cascade = ALL` và `orphanRemoval = true` chỉ vì quan hệ là một-nhiều**. Có thể quản lý lifecycle của `OrderLine` bằng service riêng, query/command riêng và database FK. Nếu nghiệp vụ yêu cầu xóa tất cả khi xóa cha, cần chủ động lựa chọn:
+When a collection is unbounded in size, **you do not have to set `cascade = ALL` and `orphanRemoval = true` just because the relationship is one-to-many**. You can manage `OrderLine`'s lifecycle via dedicated services, queries/commands, and database FKs. If the business requires deleting everything when the parent is deleted, choose deliberately:
 
-1. Xóa con theo chunk/transaction phù hợp, rồi xóa cha.
-2. Dùng database `ON DELETE CASCADE` khi chấp nhận semantics đó và đã kiểm soát side effect.
-3. Thiết kế soft delete/archive/retention khi dữ liệu con có lịch sử hoặc audit bắt buộc.
+1. Delete children in suitable chunks/transactions, then delete the parent.
+2. Use database `ON DELETE CASCADE` when those semantics are acceptable and side effects are controlled.
+3. Design soft delete/archiving/retention when child data has mandatory history or audit requirements.
 
-Database cascade không thực thi entity callbacks của Hibernate cho từng child như đường xóa entity ORM. Ngoài ra, nếu trong persistence context đã có child được load, việc xóa bằng bulk SQL hoặc database cascade có thể để lại object state cũ đến khi clear/refresh. Cần quyết định ở cấp kiến trúc, không trộn tùy tiện nhiều cơ chế.
+Database cascades do not execute Hibernate entity callbacks for each child the way ORM entity removal does. Furthermore, if children are already loaded in the persistence context, deleting via bulk SQL or database cascade can leave stale object state until `clear`/`refresh`. Decide at the architecture level rather than mixing mechanisms arbitrarily.
 
-**Cảnh báo domain:** một Order đã gửi có thể không được phép xóa dòng dù Hibernate vẫn hỗ trợ `remove()`. Cách phân quyền/kiểm tra trạng thái tại service/transaction quan trọng hơn annotation cascade.
+**Domain warning:** a submitted Order may not be allowed to have lines deleted even though Hibernate still supports `remove()`. Authorization/state checks in services/transactions matter more than cascade annotations.
 
-## 13. Ranh giới aggregate và ranh giới transaction
+## 13. Aggregate boundaries and transaction boundaries
 
-Trong Domain-Driven Design, một aggregate thường là biên bảo vệ các invariant cần nhất quán mạnh, với aggregate root làm điểm vào cho thay đổi. Nhưng **aggregate không đồng nghĩa một `@OneToMany` graph luôn được load hết vào memory**.
+In Domain-Driven Design, an aggregate is typically a boundary protecting invariants that require strong consistency, with the aggregate root serving as the entry point for changes. However, **an aggregate does not mean an entire `@OneToMany` graph must always be loaded into memory**.
 
-Ví dụ đơn hàng có 100.000 dòng:
+Suppose an order has 100,000 lines:
 
-- Invariant: “đơn đã SUBMITTED thì không được sửa dòng”.
-- Invariant: “mỗi `lineNumber` chỉ xuất hiện một lần trong một Order”.
-- Invariant: “tổng giá trị không vượt hạn mức tín dụng”.
+- Invariant: "a SUBMITTED order cannot have lines edited."
+- Invariant: "each `lineNumber` appears only once per Order."
+- Invariant: "total amount does not exceed the credit limit."
 
-Đối với invariant đầu tiên, cần một protocol transaction kiểm tra/khóa trạng thái `Order` khi sửa dòng. Đối với uniqueness, database unique constraint `(order_id, line_number)` rất hữu ích. Đối với tổng giá trị, có thể dùng aggregate SQL, maintained summary hoặc transaction update có điều kiện.
+For the first invariant, use a transaction protocol that checks/locks `Order` status when editing a line. For uniqueness, a database unique constraint `(order_id, line_number)` works well. For the total amount, use SQL aggregates, a maintained summary, or conditional transactional updates.
 
-Những invariant đó **không bắt buộc** code phải tải đủ 100.000 `OrderLine` mới được phép thực hiện. Thậm chí việc load toàn bộ làm tăng thời gian giữ lock, khiến tính nhất quán khó đạt hơn trong hệ thống cạnh tranh cao.
+None of those invariants **require** code to load all 100,000 `OrderLine`s first. In fact, loading everything increases lock hold times, making consistency harder to achieve under high concurrency.
 
-Mô hình có thể được tách ở hai cấp:
+The model can be separated at two levels:
 
-1. **Mapping/navigation:** `OrderLine` là entity, nhưng `Order` không chứa collection lớn.
-2. **Aggregate nghiệp vụ:** nếu một phần tử có vòng đời và invariant độc lập rõ ràng, có thể xem nó là aggregate riêng hoặc dùng service có ranh giới transaction riêng; quyết định này phụ thuộc domain, không chỉ mapping.
+1. **Mapping/navigation:** `OrderLine` is an entity, yet `Order` holds no large collection.
+2. **Business aggregate:** if an element clearly has an independent lifecycle and invariants, it can be treated as its own aggregate or managed by a service with separate transaction boundaries; this decision depends on the domain, not just mapping.
 
-Tách entity không tự động cho phép cập nhật chúng độc lập mà không kiểm tra parent state. Cần quy tắc concurrency nhất quán nếu nhiều request thay đổi các phần tử của cùng một parent.
+Splitting out entities does not automatically allow updating them independently without checking parent state. Establish consistent concurrency rules if multiple requests modify elements of the same parent.
 
-### 13.1. Khi optimistic locking ở cha không đủ
+### 13.1. When optimistic locking on the parent is not enough
 
-`Order` có `@Version`. Nếu transaction A chỉ sửa `OrderLine.quantity`, Hibernate thường cập nhật version của **OrderLine nếu có `@Version` trên OrderLine**, còn `Order.version` không nhất thiết tăng vì không có field của Order thay đổi.
+Suppose `Order` has `@Version`. If transaction A only edits `OrderLine.quantity`, Hibernate normally updates the version of **`OrderLine` if `OrderLine` has `@Version`**, whereas `Order.version` does not necessarily increment because no field on `Order` changed.
 
-Do đó, nếu một transaction B đang chuyển `Order.status` sang SUBMITTED, không nên cho rằng `@Version` ở cha sẽ tự phát hiện mọi sửa đổi của child. Có thể:
+Consequently, if transaction B is concurrently transitioning `Order.status` to SUBMITTED, do not assume `@Version` on the parent will automatically detect every child edit. You can:
 
-- Khóa cha `PESSIMISTIC_WRITE` trong cả thao tác sửa dòng và submit.
-- Chủ động tăng version ở cha theo một protocol thống nhất (ví dụ explicit optimistic force increment khi thích hợp).
-- Đưa một số invariant vào conditional SQL hoặc constraint/database lock.
-- Thiết kế state transition có hàng đợi/serialization theo order ID nếu đặc thù workload cần.
+- Lock the parent with `PESSIMISTIC_WRITE` during both line edits and submission.
+- Proactively increment the parent's version under a unified protocol (e.g., explicit optimistic force increment where appropriate).
+- Move certain invariants into conditional SQL or constraints/database locks.
+- Design state transitions with queuing/serialization by order ID if workload characteristics require it.
 
-Lựa chọn phụ thuộc tần suất cập nhật, isolation và mức tranh chấp, nhưng mọi đường ghi phải tuân theo cùng một protocol.
+The choice depends on update frequency, isolation, and contention, yet every write path must follow the same protocol.
 
-## 14. Batch xử lý tập hợp lớn: từng chunk, không giữ Session vô hạn
+## 14. Batch processing large collections: chunk by chunk, never hold Sessions indefinitely
 
-Trong chức năng import hoặc xử lý lại hàng triệu dòng, query phân trang và transaction theo chunk giúp giới hạn bộ nhớ:
+In imports or reprocessing millions of rows, paginated queries and chunked transactions bound memory usage:
 
 ```text
-Đọc 500 IDs cần xử lý
+Read 500 IDs to process
       ↓
-Mở transaction
+Open transaction
       ↓
-Tải/cập nhật 500 entity
+Load/update 500 entities
       ↓
-Flush, commit và đóng Session
+Flush, commit, and close Session
       ↓
-Chuyển sang chunk tiếp theo
+Move to next chunk
 ```
 
-Với code Hibernate tự quản lý:
+With directly managed Hibernate code:
 
 ```java
 import org.hibernate.Session;
@@ -860,8 +860,8 @@ public void processLineIds(
                     OrderLine line =
                             session.get(OrderLine.class, lineIds.get(i));
                     if (line != null) {
-                        // Thực hiện domain operation được cho phép.
-                        // Ví dụ chỉ đọc/đánh dấu xử lý theo nghiệp vụ.
+                        // Perform allowed domain operation.
+                        // E.g. read/mark processed per business rules.
                     }
                 }
                 tx.commit();
@@ -880,13 +880,13 @@ public void processLineIds(
 }
 ```
 
-Ví dụ chỉ minh họa cấu trúc transaction theo chunk; việc đọc trước `lineIds` thành một danh sách hàng triệu ID cũng có thể chiếm memory, vì thế hệ thống lớn nên lấy tiếp các ID theo trang/cursor hoặc stream phù hợp thay vì gom tất cả vào một `List<Long>`.
+This example only illustrates chunked transaction structure; pre-loading `lineIds` into a list of millions of IDs can itself consume lots of memory, so large systems should fetch IDs via pages/cursors or suitable streams instead of collecting all into a `List<Long>`.
 
-Mỗi chunk commit độc lập có nghĩa công việc có thể **thành công một phần** nếu chunk sau lỗi. Quy trình import phải định nghĩa retry/idempotency/checkpoint đúng để không tạo dữ liệu trùng. Nếu nghiệp vụ bắt buộc tất cả cùng commit/rollback, chia transaction thành nhiều chunk không còn tương đương; cần thiết kế lại hoặc giới hạn khối lượng trong một transaction.
+Each chunk committing independently means work can **partially succeed** if a later chunk fails. Import pipelines must define retry/idempotency/checkpointing properly to avoid duplicate data. If business rules require everything to commit or roll back atomically, splitting into multiple chunk transactions is no longer equivalent; redesign or bound volume within a single transaction.
 
-### 14.1. Flush/clear trong một transaction lớn
+### 14.1. `flush`/`clear` inside a large transaction
 
-Nếu một transaction buộc xử lý nhiều entity, có thể `session.flush()` và `session.clear()` sau một số lượng nhất định để tránh persistence context phình vô hạn:
+If a single transaction must process many entities, you can call `session.flush()` and `session.clear()` after a fixed batch count to prevent unbounded persistence context growth:
 
 ```java
 for (int i = 0; i < batch.size(); i++) {
@@ -898,23 +898,23 @@ for (int i = 0; i < batch.size(); i++) {
 }
 ```
 
-`clear()` làm entity đã được quản lý trở thành detached; `flush()` chỉ đồng bộ SQL, **không commit**. Một transaction khổng lồ vẫn có thể giữ lock và gây rollback lớn dù thường xuyên clear memory. Với `IDENTITY` generator, JDBC insert batching có thể bị hạn chế; sequence/generator phù hợp giúp tối ưu một số trường hợp.
+`clear()` detaches already-managed entities; `flush()` only syncs SQL and **does not commit**. A giant transaction can still hold locks and cause a huge rollback even when memory is cleared frequently. With the `IDENTITY` generator, JDBC insert batching may be limited; an appropriate sequence/generator helps optimize certain cases.
 
-## 15. Index và database layout phải đi cùng mô hình truy vấn
+## 15. Indexes and database layout must match query patterns
 
-Sau khi tách `Comment` hoặc `OrderLine` thành entity, index nên dựa trên query thực tế:
+After splitting `Comment` or `OrderLine` into an entity, base indexes on actual queries:
 
 ```sql
--- Duyệt dòng thuộc một Order theo ID:
+-- Browse lines belonging to an Order by ID:
 CREATE INDEX idx_lines_order_id_id
     ON order_lines(order_id, id);
 
--- Nếu UI lọc theo SKU trong một Order:
+-- If UI filters by SKU within an Order:
 CREATE INDEX idx_lines_order_sku
     ON order_lines(order_id, sku);
 ```
 
-Đối với bình luận:
+For comments:
 
 ```sql
 CREATE TABLE comments (
@@ -929,7 +929,7 @@ CREATE INDEX idx_comments_article_created_id
     ON comments(article_id, created_at DESC, id DESC);
 ```
 
-Query liệt kê bình luận mới nhất:
+Query listing the latest comments:
 
 ```java
 List<CommentPreview> rows = em.createQuery(
@@ -944,7 +944,7 @@ List<CommentPreview> rows = em.createQuery(
         .getResultList();
 ```
 
-Ví dụ giả định entity `Comment` có mapping `article`, `authorId`, `createdAt`, `body` và record `com.example.read.CommentPreview` có constructor khớp. Cột `created_at` có thể trùng giữa các row, nên cần `id` làm tie-breaker để phân trang ổn định. Với cursor ghép `(createdAt, id)`, điều kiện trang kế tiếp phải tương ứng thứ tự DESC:
+This example assumes the `Comment` entity has mappings `article`, `authorId`, `createdAt`, `body` and record `com.example.read.CommentPreview` has a matching constructor. `created_at` can repeat across rows, so `id` is needed as a tie-breaker for stable pagination. With composite cursor `(createdAt, id)`, the next-page predicate must match DESC order:
 
 ```sql
 SELECT id, author_id, created_at, body
@@ -958,24 +958,24 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25;
 ```
 
-Một index có thể phù hợp query này nhưng cũng tăng chi phí insert/update và dung lượng lưu trữ. Không tạo mọi index có thể nghĩ ra; lựa chọn dựa trên truy vấn quan trọng, cardinality và kế hoạch thực thi của database.
+An index can serve this query well, yet also adds insert/update cost and storage space. Do not create every imaginable index; choose based on critical queries, cardinality, and database execution plans.
 
-### 15.1. Tách entity không tự giải quyết bài toán dữ liệu quá lớn
+### 15.1. Splitting out an entity does not solve hyper-scale data alone
 
-Nếu tất cả bình luận được lưu một bảng duy nhất lên hàng tỷ row, còn có thể cần retention, partitioning theo thời gian/tenant, archived tables, search index hoặc read model. Những quyết định đó nằm ở tầng storage/data architecture. Nhưng tách `Comment` thành entity giúp tạo một ranh giới rõ ràng để triển khai truy vấn, index và lifecycle mà không buộc `Article` chứa toàn bộ bình luận trong object graph.
+If all comments are stored in a single table growing to billions of rows, you may also need retention policies, time/tenant partitioning, archive tables, search indexes, or read models. Those decisions sit at the storage/data architecture layer. Still, splitting `Comment` into an entity establishes a clean boundary for implementing queries, indexes, and lifecycles without forcing `Article` to hold all comments in its object graph.
 
-## 16. Tránh N+1 khi đọc nhiều entity cha
+## 16. Avoiding N+1 when reading multiple parent entities
 
-Giả sử có 50 bài viết và cần số lượng bình luận mỗi bài. Cách sau thường không hợp lý:
+Suppose there are 50 articles and we need the comment count for each. The following is usually a poor approach:
 
 ```java
 for (Article article : articles) {
     int numberOfComments = article.getComments().size();
-    // Có thể kích hoạt một query (hoặc tải collection) cho mỗi article.
+    // Can trigger a query (or collection load) per article.
 }
 ```
 
-Thay bằng group aggregate:
+Replace with a grouped aggregate:
 
 ```java
 List<Object[]> counts = em.createQuery(
@@ -988,7 +988,7 @@ List<Object[]> counts = em.createQuery(
         .getResultList();
 ```
 
-Code gọi cần chuyển kết quả thành map `articleId → count`; những bài không có comment sẽ không có row trong kết quả và nên nhận mặc định 0. Nếu cần một DTO typed, có thể dùng constructor projection:
+Calling code converts the results into an `articleId → count` map; articles with zero comments have no row in the result and should default to 0. If a typed DTO is preferred, use constructor projection:
 
 ```java
 public record ArticleCommentCount(Long articleId, Long count) {}
@@ -1006,26 +1006,26 @@ List<ArticleCommentCount> counts = em.createQuery(
         .getResultList();
 ```
 
-Các đoạn ví dụ giả định entity `Comment` tồn tại và tên package DTO đúng với project. Khi `articleIds` rỗng, nên xử lý bằng kết quả rỗng ở Java thay vì tạo câu `IN ()` có thể không portable. Với danh sách ID quá lớn, có thể chia batch theo giới hạn database/dialect.
+These examples assume the `Comment` entity exists and the DTO package matches the project. When `articleIds` is empty, return an empty result in Java instead of generating an `IN ()` clause that may not be portable. For very large ID lists, chunk into batches within database/dialect limits.
 
-`@BatchSize` hoặc `hibernate.default_batch_fetch_size` có thể giúp giảm số round trip khi nạp nhiều association lazy, nhưng không thay thế việc chọn đúng dữ liệu: nếu 50 cha có tổng 100.000 con thì batch loading vẫn có thể tải 100.000 đối tượng. Hãy tối ưu *kết quả cần lấy*, rồi mới tối ưu *cách fetch*.
+`@BatchSize` or `hibernate.default_batch_fetch_size` can reduce round trips when loading many lazy associations, yet does not replace selecting the right data: if 50 parents have 100,000 children total, batch loading can still load 100,000 objects. Optimize *what results are fetched* before optimizing *how they are fetched*.
 
-## 17. API response không nên vô tình xuất toàn bộ graph
+## 17. API responses should not accidentally serialize the entire graph
 
-Nếu controller trả trực tiếp một entity:
+If a controller returns an entity directly:
 
 ```java
-return article; // Nếu serializer truy cập comments, có thể load toàn bộ.
+return article; // If the serializer accesses comments, it may load everything.
 ```
 
-Hệ quả có thể là:
+Consequences can include:
 
-- Tải collection lớn ngoài dự kiến hoặc `LazyInitializationException` khi session đã đóng.
-- N+1 query trong lúc serialize.
-- Vòng tham chiếu `Article → Comment → Article` gây recursive serialization.
-- Response quá lớn, lộ trường nội bộ và thay đổi API theo mapping persistence.
+- Unexpectedly loading huge collections or throwing `LazyInitializationException` once the session closes.
+- N+1 queries during serialization.
+- Circular references `Article → Comment → Article` causing recursive serialization.
+- Oversized responses, leaking internal fields, and coupling API contracts to persistence mappings.
 
-Thay vào đó, xác định DTO cho endpoint:
+Instead, define DTOs per endpoint:
 
 ```java
 public record ArticleDetails(
@@ -1039,30 +1039,30 @@ public record CommentPage(
         String nextCursor) {}
 ```
 
-Endpoint chi tiết chỉ trả metadata/tổng số bình luận; endpoint bình luận riêng trả một trang có cursor. Không cần chuyển `List<Comment>` từ Hibernate thành JSON để client tự phân trang.
+The details endpoint returns only metadata/total comment count; a separate comments endpoint returns a cursor-paginated page. Do not serialize Hibernate's `List<Comment>` directly to JSON for the client to paginate.
 
-Việc dùng DTO/record làm response cũng giúp tách data model và public contract. Record chỉ giữ giá trị tại thời điểm query, không bị Hibernate quản lý như entity. Nếu response có field đòi hỏi tính nhất quán đặc biệt với nội dung trang, chọn transaction isolation/snapshot hoặc read model tương ứng.
+Using DTOs/records for responses also decouples the data model from the public API contract. Records hold values at query time and are not managed by Hibernate like entities. If a response requires strict consistency between fields and page items, select appropriate transaction isolation/snapshots or read models.
 
-## 18. Những cách tối ưu chưa giải quyết bản chất vấn đề
+## 18. Optimizations that do not solve the root problem
 
-| Biện pháp | Có ích khi nào | Giới hạn quan trọng |
+| Measure | When helpful | Key limitation |
 |---|---|---|
-| Đổi `EAGER` thành `LAZY` | Không phải use case nào cũng cần collection | Khi truy cập, collection vẫn có thể tải toàn bộ |
-| `JOIN FETCH` | Tải trọn một association nhỏ để tránh N+1 | Collection lớn, multiple collections và pagination có thể rất tốn |
-| `@BatchSize` | Nhiều lazy association nhỏ/cỡ vừa cần load | Chỉ giảm round trip; không giảm tổng số entity cần materialize |
-| `@Fetch(SUBSELECT)` | Một số trường hợp cần tải collections của tập cha | Có thể kéo quá nhiều hàng; semantics phụ thuộc Hibernate |
-| Second-level cache | Dữ liệu ít đổi và nhiều lượt đọc lặp | Giữ cache entry lớn, invalidation khó, không thay paging |
-| Extra-lazy collection | Một số thao tác collection được tối ưu theo provider/version | Không thay API query rõ ràng, không bảo đảm mọi method đều không load toàn bộ |
-| `session.clear()` | Giảm footprint khi batch | Làm detached entity, không giảm dữ liệu đã truyền từ SQL hoặc commit sớm |
-| Tăng heap | Giảm nguy cơ OOM tạm thời | Che khuất query/fetch plan không giới hạn |
-| Stream kết quả JDBC/Hibernate | Xử lý tuần tự nhiều row không gom hết | Cần đóng resource đúng, cursor/transaction có thể mở lâu |
-| Tách entity con và repository query | Cần thao tác/phân trang/tìm kiếm từng phần tử | Phải thiết kế FK, transaction và invariant rõ ràng |
+| Switching `EAGER` to `LAZY` | Not every use case needs the collection | Once accessed, the collection can still load in full |
+| `JOIN FETCH` | Loading a small association completely to avoid N+1 | Large collections, multiple collections, and pagination can be very expensive |
+| `@BatchSize` | Many small/medium lazy associations needing load | Only reduces round trips; does not reduce total entities materialized |
+| `@Fetch(SUBSELECT)` | Some cases needing collections for a set of parents | Can pull too many rows; semantics depend on Hibernate |
+| Second-level cache | Rarely changing data with heavy repeat reads | Holds large cache entries, hard invalidation, no substitute for paging |
+| Extra-lazy collection | Certain collection ops optimized per provider/version | Does not replace explicit query APIs, no guarantee all methods avoid full load |
+| `session.clear()` | Reduces memory footprint during batching | Detaches entities; does not reduce SQL data transferred or commit early |
+| Increasing heap | Temporarily reduces OOM risk | Masks unbounded queries/fetch plans |
+| Streaming JDBC/Hibernate results | Sequentially processing many rows without buffering all | Must close resources properly; cursors/transactions stay open longer |
+| Splitting child entity and repository queries | Need to operate on/paginate/search individual elements | Requires explicit FK, transaction, and invariant design |
 
-Một hệ thống có thể dùng nhiều biện pháp cùng lúc. Nhưng thứ tự thường có ích là: **mô hình truy cập đúng → SQL trả vừa đủ → index phù hợp → batch/fetch/cache khi cần đo được hiệu quả**.
+A system can combine several measures at once. Yet the most useful order is usually: **right access model → SQL returning just enough → appropriate indexes → batching/fetching/caching where measurably effective**.
 
-## 19. Di chuyển từ @ElementCollection sang entity riêng
+## 19. Migrating from `@ElementCollection` to a separate entity
 
-Giả sử ứng dụng đang có:
+Suppose the application currently has:
 
 ```java
 @ElementCollection
@@ -1072,13 +1072,13 @@ Giả sử ứng dụng đang có:
 private Set<String> labels;
 ```
 
-Sau này mỗi lần gắn nhãn cần thời điểm, người tạo và trạng thái duyệt. Ta muốn chuyển thành entity `ArticleLabel`:
+Later, each tagging needs a timestamp, creator, and review status. We want to turn it into an `ArticleLabel` entity:
 
 ```text
-TRƯỚC:
+BEFORE:
 article_labels(article_id, label)
 
-SAU:
+AFTER:
 article_labels(
     id PRIMARY KEY,
     article_id FOREIGN KEY,
@@ -1089,109 +1089,109 @@ article_labels(
 )
 ```
 
-Một quá trình migration có kiểm soát:
+A controlled migration process:
 
-1. **Chốt semantics:** mỗi cặp `article_id + label` có được trùng không, ID có ổn định không, ai có quyền sửa/xóa, soft delete hay hard delete?
-2. **Thêm schema:** tạo PK hoặc một bảng mới, các cột metadata và unique/FK/index phù hợp. Dùng migration có phiên bản.
-3. **Backfill:** chuyển mỗi giá trị cũ thành một hàng entity mới; quyết định giá trị mặc định cho metadata chưa từng tồn tại (không bịa người tạo lịch sử).
-4. **Chuyển đường ghi:** code nghiệp vụ persist/update/remove `ArticleLabel` qua repository/EntityManager; cân nhắc thời gian chuyển đổi tương thích nếu rolling deployment.
-5. **Chuyển đường đọc:** query/pagination trực tiếp `ArticleLabel`, sửa DTO/API và fetch plan.
-6. **Kiểm tra điều kiện cutover:** đối chiếu số hàng, uniqueness, FK, logic ghi đồng thời và quyền truy cập trước khi bỏ mapping cũ.
-7. **Dọn cấu hình cũ:** bỏ `@ElementCollection`/đường ghi cũ khi deployment đã chuyển hoàn toàn, tránh hai mapping cùng quản lý một bảng gây ghi đè bất ngờ.
+1. **Lock down semantics:** can `(article_id, label)` repeat, is ID stable, who can edit/delete, soft delete or hard delete?
+2. **Add schema:** create a PK or a new table, metadata columns, and appropriate unique/FK/indexes. Use versioned migrations.
+3. **Backfill:** turn each legacy value into a new entity row; decide defaults for metadata that never existed (do not fabricate historical authors).
+4. **Switch write paths:** business code persists/updates/removes `ArticleLabel` via repository/EntityManager; plan compatibility during rolling deployments.
+5. **Switch read paths:** query/paginate `ArticleLabel` directly, update DTOs/APIs and fetch plans.
+6. **Verify cutover criteria:** reconcile row counts, uniqueness, FKs, concurrent write logic, and permissions before removing old mappings.
+7. **Clean up legacy config:** remove `@ElementCollection`/old write paths once deployment has fully shifted, avoiding two mappings managing the same table and causing unexpected overwrites.
 
-Migration phải tính đến downtime/online schema changes, các instance phiên bản cũ còn chạy, dữ liệu lỗi có từ trước, backfill theo batch và cơ chế rollback. Nếu chỉ đổi annotation `@ElementCollection` thành `@OneToMany` trên cùng bảng mà không bổ sung ID và quan hệ đúng, Hibernate có thể không ánh xạ hoặc tạo SQL theo kỳ vọng.
+Migrations must account for downtime/online schema changes, older running instances, pre-existing bad data, batched backfills, and rollback plans. Merely changing `@ElementCollection` to `@OneToMany` on the same table without adding an ID and proper relationships may fail Hibernate mapping or emit unexpected SQL.
 
-### 19.1. Chuyển từ @OneToMany graph lớn sang query entity con
+### 19.1. Moving from a large `@OneToMany` graph to child-entity queries
 
-Nếu `OrderLine` vốn đã là entity có PK, migration có thể đơn giản hơn nhiều: **không cần di chuyển dữ liệu**. Có thể bỏ collection `Order.lines` khỏi mapping nếu ứng dụng không cần điều hướng hai chiều, rồi thêm query theo `order.id`, giới hạn page size và xây service command cho child.
+If `OrderLine` is already an entity with a PK, migration can be much simpler: **no data migration is needed**. You can remove the `Order.lines` collection from the mapping if the application does not need bidirectional navigation, then add queries by `order.id`, enforce page-size limits, and build service commands for children.
 
-Tuy nhiên phải rà soát những hành vi đang dựa vào `cascade=ALL`, `orphanRemoval` hoặc việc gọi `order.getLines().add(...)`. Khi bỏ collection, cần thay thế logic persist/xóa child và quy tắc transaction; nếu không, dữ liệu có thể không được ghi hoặc không được dọn khi xóa parent.
+However, review behaviors that relied on `cascade=ALL`, `orphanRemoval`, or calling `order.getLines().add(...)`. When removing the collection, replace child persist/delete logic and transaction rules; otherwise, data may fail to save or fail to clean up when the parent is deleted.
 
-## 20. Bốn tình huống để lựa chọn thực tế
+## 20. Four realistic scenarios for choosing an approach
 
-### Tình huống A: khách hàng có 2–5 số điện thoại
+### Scenario A: a customer has 2–5 phone numbers
 
-Số điện thoại chỉ là giá trị liên hệ, thường hiển thị/chỉnh sửa cùng customer. Nếu không cần lịch sử/xác thực từng số, `@ElementCollection Set<String>` hoặc collection embeddable có thể hợp lý. Không cần entity riêng chỉ vì ORM hỗ trợ.
+Phone numbers are contact values, typically displayed and edited alongside the customer. If per-number history or verification is unnecessary, `@ElementCollection Set<String>` or an embeddable collection can fit well. No separate entity is needed just because the ORM supports it.
 
-Nếu từng số có xác minh OTP, thời gian hiệu lực, trạng thái chính/phụ, quyền sử dụng và kiểm toán, `CustomerPhone` entity trở nên hợp lý dù chỉ có vài phần tử. **Identity/lifecycle** có thể quan trọng hơn cardinality.
+If each number has OTP verification, validity windows, primary/secondary status, usage permissions, and auditing, a `CustomerPhone` entity makes sense even with only a few elements. **Identity/lifecycle** can outweigh cardinality.
 
-### Tình huống B: một bài viết có 300.000 bình luận
+### Scenario B: an article has 300,000 comments
 
-Mỗi bình luận có ID, tác giả, nội dung, thời điểm, duyệt/xóa riêng; API cần phân trang và tìm kiếm. Dùng `Comment @Entity` với `@ManyToOne(fetch = LAZY) Article article`, query trực tiếp theo `article.id`, index `(article_id, created_at, id)` phù hợp. Không duyệt `article.getComments()` để trả trang bình luận.
+Each comment has an ID, author, body, timestamp, and independent moderation/deletion; the API needs pagination and search. Use `Comment @Entity` with `@ManyToOne(fetch = LAZY) Article article`, query directly by `article.id`, and index `(article_id, created_at, id)` appropriately. Never iterate `article.getComments()` to return a page of comments.
 
-Có thể tránh khai báo collection `Article.comments`. Tổng bình luận nên lấy bằng aggregate hoặc read model/counter có chính sách nhất quán được xác định.
+You can omit the `Article.comments` collection altogether. Total comment counts should be fetched via aggregates or a read model/counter with an explicit consistency policy.
 
-### Tình huống C: đơn hàng có 20 dòng, nhưng trạng thái phải nguyên tử
+### Scenario C: an order has 20 lines, yet state transitions must be atomic
 
-Với số dòng nhỏ, aggregate `Order` có `@OneToMany` và các domain method thêm/xóa dòng có thể thuận tiện để giữ invariant trong một transaction. Nếu mỗi Order thực tế chỉ có vài chục dòng và nghiệp vụ luôn cần tất cả, không phải tách navigation bằng mọi giá.
+With small line counts, an `Order` aggregate with `@OneToMany` and domain methods adding/removing lines can be convenient to enforce invariants in one transaction. If each Order practically holds only a few dozen lines and business logic always needs all of them, you do not have to remove navigation at all costs.
 
-Tuy nhiên `OrderLine` vẫn có thể là entity riêng nếu dòng cần ID, version hoặc FK riêng. Phân biệt **entity riêng** và **bỏ collection khỏi cha** là hai quyết định độc lập.
+Even so, `OrderLine` can still be a separate entity if lines need IDs, versions, or separate FKs. Distinguishing **separate entity** from **removing the collection from the parent** are two independent decisions.
 
-### Tình huống D: một bài viết có hàng triệu reaction
+### Scenario D: an article has millions of reactions
 
-Mỗi reaction có thể được xác định bằng `(articleId, userId, reactionType)` hoặc surrogate ID, tùy nghiệp vụ cho phép một người có bao nhiêu reaction. API cần kiểm tra user đã react chưa, thêm/xóa riêng và hiển thị aggregate count. Tải toàn bộ `article.reactions` vào Java là không phù hợp.
+Each reaction can be identified by `(articleId, userId, reactionType)` or a surrogate ID, depending on how many reactions one user can leave. The API needs to check whether a user reacted, add/remove individually, and display aggregate counts. Loading all of `article.reactions` into Java is unsuitable.
 
-Thiết kế bảng `article_reactions` với unique constraint thích hợp, index lookup theo article/user, và query/count/tổng hợp độc lập. Nếu reaction chỉ là một relation membership không cần domain entity có ID riêng, cũng có thể thao tác qua bảng bằng SQL/DAO chuyên dụng; **không nhất thiết phải làm mọi hàng thành Hibernate entity**. Điều quan trọng là tránh collection không giới hạn và bảo vệ uniqueness/concurrency ở database.
+Design an `article_reactions` table with an appropriate unique constraint, lookup indexes by article/user, and independent queries/counts/aggregations. If a reaction is merely a membership link needing no domain entity with a separate ID, it can also be manipulated via dedicated SQL/DAO; **not every row in the database has to be a Hibernate entity**. What matters is avoiding unbounded collections and protecting uniqueness/concurrency in the database.
 
-## 21. Một quy trình đánh giá nhanh khi review mapping
+## 21. A quick evaluation workflow during mapping reviews
 
-Đặt câu hỏi theo thứ tự:
+Ask in order:
 
-**Thứ nhất, phần tử là giá trị hay thực thể?** Nếu hai phần tử có thuộc tính giống nhau nhưng vẫn phải phân biệt theo identity, thường cần entity. Nếu giá trị chỉ có ý nghĩa trong phạm vi owner, `@ElementCollection` vẫn là ứng viên.
+**First, is the element a value or an entity?** If two elements have identical attributes yet must still be distinguished by identity, an entity is usually needed. If values only carry meaning within the owner's scope, `@ElementCollection` remains a candidate.
 
-**Thứ hai, collection có tăng không giới hạn không?** Những thứ như lịch sử sự kiện, comments, notifications, audit entries, order operations thường tăng theo thời gian. Với collection loại này, tránh API bắt buộc materialize toàn bộ.
+**Second, can the collection grow without bound?** Things like event histories, comments, notifications, audit entries, and order operations usually grow over time. For such collections, avoid APIs that force materializing everything.
 
-**Thứ ba, use case đọc dữ liệu như thế nào?** Nếu cần lọc/trang/tổng hợp từng phần tử, tạo query riêng trả về projection vừa đủ, có điều kiện và index phù hợp.
+**Third, what do read use cases look like?** If individual elements need filtering, pagination, or aggregation, write dedicated queries returning lean projections with appropriate predicates and indexes.
 
-**Thứ tư, use case ghi có phải sửa một phần tử độc lập không?** Nếu có, thiết kế entity key, service/transaction, concurrency protocol và permissions. Không để việc sửa một dòng phải khởi tạo hàng vạn phần tử.
+**Fourth, do write use cases edit single elements independently?** If so, design entity keys, services/transactions, concurrency protocols, and permissions. Do not make editing one line initialize tens of thousands of elements.
 
-**Thứ năm, trạng thái của cha ràng buộc các con ra sao?** Tách entity không làm mất invariant của aggregate. Cần thiết kế cách khóa, version hoặc update có điều kiện để kiểm soát thay đổi đồng thời.
+**Fifth, how does parent state constrain children?** Splitting out an entity does not erase aggregate invariants. Design locking, versioning, or conditional updates to control concurrent mutations.
 
-**Thứ sáu, lifecycle xóa/retention của dữ liệu con như thế nào?** Với dữ liệu lớn, cascade remove và orphan removal có thể tạo transaction nặng. Cần chọn xóa theo chunk, FK cascade hoặc archive/soft delete theo yêu cầu domain.
+**Sixth, what is the deletion/retention lifecycle of child data?** At scale, cascade remove and orphan removal can create heavy transactions. Choose chunked deletes, FK cascades, or archiving/soft deletes per domain rules.
 
-**Thứ bảy, dữ liệu đang có cần migration ra sao?** Nếu đã là child entity, có thể chỉ thay navigation/query. Nếu là `@ElementCollection`, cần thiết kế khóa, backfill metadata và chuyển đường ghi an toàn.
+**Seventh, how must existing data be migrated?** If already a child entity, changing navigation/queries alone may suffice. If `@ElementCollection`, plan keys, metadata backfills, and safe write-path cutovers.
 
-## 22. Sơ đồ lựa chọn
+## 22. Decision diagram
 
 ```text
-                  Collection của entity cha
-                              │
-                Mỗi phần tử có identity riêng?
-                       ┌──────┴──────┐
-                       │             │
-                      CÓ           KHÔNG
-                       │             │
-                       ▼             ▼
-                  @Entity con    Value collection
-                       │        @ElementCollection /
-                       │        @Embeddable
-                       │             │
-                       │      Cần phân trang hoặc
-                       │      thao tác từng hàng lớn?
-                       │             │
-                       │       ┌─────┴─────┐
-                       │      CÓ          KHÔNG
-                       │       │            │
-                       │       ▼            ▼
-                       │   Cân nhắc       Giữ value
-                       │   entity hoặc    collection
-                       │   DAO/query      nhỏ/gọn
-                       │   chuyên dụng
+                Parent entity's collection
+                            │
+             Does each element have its own identity?
+                     ┌──────┴──────┐
+                     │             │
+                    YES            NO
+                     │             │
+                     ▼             ▼
+                Child @Entity   Value collection
+                     │          @ElementCollection /
+                     │          @Embeddable
+                     │             │
+                     │       Needs pagination or
+                     │       large per-row operations?
+                     │             │
+                     │       ┌─────┴─────┐
+                     │      YES          NO
+                     │       │            │
+                     │       ▼            ▼
+                     │   Consider      Keep compact
+                     │   entity or     value
+                     │   dedicated     collection
+                     │   DAO/query
+                     ▼
+        Is collection navigation from parent
+                actually needed?
+                ┌──────┴──────┐
+               YES            NO
+                │             │
+                ▼             ▼
+         @OneToMany if    Only @ManyToOne
+         bounded and      on child entity,
+         used whole       query by FK
+                │             │
+                └──────┬──────┘
                        ▼
-          Collection navigation từ cha
-               có thực sự cần không?
-                  ┌──────┴──────┐
-                 CÓ           KHÔNG
-                  │             │
-                  ▼             ▼
-           @OneToMany nếu    Chỉ @ManyToOne
-           tập hợp bounded   ở entity con,
-           và dùng trọn      query theo FK
-                  │             │
-                  └──────┬──────┘
-                         ▼
-                Query, index, transaction,
-                cascade và concurrency rõ ràng
+              Explicit queries, indexes,
+              transactions, cascades, and concurrency
 ```
 
-Điểm quan trọng là **quan hệ một-nhiều trong database không bắt buộc được biểu diễn bằng một collection Java lớn trên entity cha**. Khi phần tử có ID, vòng đời hoặc hành vi độc lập, hãy cân nhắc entity riêng; khi tập hợp có cardinality lớn, hãy truy vấn, phân trang và cập nhật phần tử theo phạm vi thực sự cần. Cách mô hình hóa này giữ cho Hibernate persistence context nhỏ, SQL dễ dự đoán và các transaction phù hợp với nhu cầu nhất quán của nghiệp vụ.
+The key point is that **a one-to-many database relationship does not have to be represented by a large Java collection on the parent entity**. When elements have independent IDs, lifecycles, or behaviors, consider separate entities; when collections have high cardinality, query, paginate, and update elements only within the scope actually needed. This modeling approach keeps the Hibernate persistence context small, SQL predictable, and transactions aligned with business consistency requirements.

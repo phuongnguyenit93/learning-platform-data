@@ -1,16 +1,16 @@
-# Chẩn đoán các lỗi container thường gặp
+# Common Container Troubleshooting
 
-## Lỗi entrypoint do shebang, quyền thực thi hoặc ký tự xuống dòng CRLF
+## Entrypoint Failures Due to Shebang, Execute Permissions, or CRLF Line Endings
 
-Một container có thể được tạo thành công nhưng thoát ngay khi khởi động vì Docker không thực thi được script entrypoint. Những nguyên nhân thường gặp gồm shebang chỉ tới interpreter không tồn tại, file không có quyền thực thi, thư mục trên đường dẫn không cho phép truy cập, filesystem được mount với tùy chọn noexec, hoặc script được lưu bằng kiểu xuống dòng CRLF của Windows. Các lỗi thường xuất hiện dưới dạng **exec format error**, **permission denied**, **no such file or directory**, **bad interpreter** hoặc thông báo có ký tự **^M**.
+A container may be created successfully yet exit immediately on startup because Docker cannot execute its entrypoint script. Common causes include a shebang pointing to a missing interpreter, a file lacking execute permission, parent directories blocking traversal, a filesystem mounted with `noexec`, or a script saved with Windows CRLF line endings. Typical error messages include **exec format error**, **permission denied**, **no such file or directory**, **bad interpreter**, or messages containing **^M**.
 
-Thông báo lỗi đôi khi gây hiểu nhầm. File /app/entrypoint.sh có thể tồn tại nhưng kernel vẫn trả no such file or directory vì interpreter trong shebang, chẳng hạn /bin/bash, không có trong image. Tương tự, script có vẻ executable trên máy phát triển nhưng bị mất bit execute trong build context hoặc image. Cách chẩn đoán hiệu quả là kiểm tra nội dung byte đầu file, interpreter path, line ending, mode/owner, quyền thư mục cha, mount option và cấu hình ENTRYPOINT/CMD thực tế.
+Error messages can be misleading. The file `/app/entrypoint.sh` may exist on disk, yet the kernel still returns `no such file or directory` because the shebang interpreter—such as `/bin/bash`—is missing from the image. Similarly, a script may appear executable on a developer workstation yet lose its execute bit inside the build context or image. Effective diagnosis requires inspecting the file's leading bytes, interpreter path, line endings, mode/owner, parent directory permissions, mount options, and effective `ENTRYPOINT`/`CMD` configuration.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Lỗi entrypoint là ví dụ trực tiếp về cách image filesystem, quyền Linux và runtime phối hợp khi tạo tiến trình đầu tiên của container.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. Entrypoint failures illustrate directly how image filesystems, Linux permissions, and runtimes interact when launching a container's initial process.
 
-### 1. Entry point được thực thi như thế nào?
+### 1. How Is an Entrypoint Executed?
 
-Khi Docker khởi động container, runtime tạo process từ cấu hình image và các tùy chọn lúc chạy. Image có thể khai báo ENTRYPOINT và CMD; hai trường này kết hợp thành executable cùng argument cho process chính của container.
+When Docker starts a container, the runtime creates a process from the image configuration and runtime options. An image can declare `ENTRYPOINT` and `CMD`; both fields combine to form the executable and arguments for the container's main process.
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -19,7 +19,7 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["serve"]
 ~~~
 
-Runtime yêu cầu kernel thực thi file /usr/local/bin/entrypoint.sh với argument serve. Nếu file là script văn bản, kernel đọc dòng đầu bắt đầu bằng #! để tìm interpreter:
+The runtime asks the kernel to execute `/usr/local/bin/entrypoint.sh` with the argument `serve`. If the file is a text script, the kernel reads the first line starting with `#!` to locate the interpreter:
 
 ~~~sh
 #!/bin/sh
@@ -27,117 +27,117 @@ echo "Starting application"
 exec /app/server "$@"
 ~~~
 
-Trong ví dụ, interpreter là /bin/sh. Kernel khởi chạy interpreter và truyền script cùng argument theo quy tắc shebang. Nếu interpreter không tồn tại, không executable hoặc không thể truy cập, việc tạo process thất bại trước khi phần thân script chạy.
+In this example, the interpreter is `/bin/sh`. The kernel starts the interpreter and passes the script and arguments according to shebang rules. If the interpreter does not exist, is not executable, or cannot be accessed, process creation fails before the script body ever runs.
 
-Với ENTRYPOINT dạng exec, Docker yêu cầu thực thi file trực tiếp; script cần shebang hợp lệ và bit execute:
+With exec-form `ENTRYPOINT`, Docker executes the file directly, so the script needs a valid shebang and the execute bit:
 
 ~~~dockerfile
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 ~~~
 
-Với shell form, Docker dùng shell mặc định của image để chạy command, thường là /bin/sh -c trên Linux:
+With shell form, Docker invokes the image's default shell to run the command, usually `/bin/sh -c` on Linux:
 
 ~~~dockerfile
 ENTRYPOINT /usr/local/bin/entrypoint.sh
 ~~~
 
-Cách này phụ thuộc shell tồn tại trong image và có thể làm thay đổi cách truyền tín hiệu/argument. Với image tối giản hoặc distroless không có shell, shell form thường không phù hợp.
+This depends on a shell existing inside the image and alters how signals and arguments are passed. For minimal or `distroless` images without a shell, shell form is generally unsuitable.
 
-### 2. Nhận diện các thông báo lỗi thường gặp
+### 2. Recognizing Common Error Messages
 
-| Thông báo | Nguyên nhân có thể có | Kiểm tra đầu tiên |
+| Message | Possible Cause | Check First |
 |---|---|---|
-| exec format error | Script thiếu shebang, shebang sai định dạng, BOM trước #!, file không phải executable format phù hợp hoặc sai kiến trúc binary | Kiểm tra byte đầu file, shebang và loại file |
-| permission denied | Thiếu bit execute, thiếu quyền traverse thư mục cha, mount noexec, ACL/LSM từ chối hoặc user không có quyền | Kiểm tra mode, owner, quyền thư mục và mount |
-| no such file or directory dù script tồn tại | Interpreter trong shebang không tồn tại, đường dẫn sai hoặc CRLF làm thêm ký tự CR | Kiểm tra interpreter path và line ending |
-| /bin/sh^M: bad interpreter | Dòng shebang kết thúc bằng CRLF; ký tự carriage return bị hiểu là một phần tên interpreter | Chuyển file sang LF |
-| /usr/bin/env báo không tìm thấy bash kèm CR | Shebang dùng env nhưng tên interpreter có ký tự CR ở cuối | Chuyển file sang LF và xác nhận bash có trong image |
-| bad interpreter: Permission denied | Interpreter tồn tại nhưng không thể thực thi hoặc đường dẫn bị chặn | Kiểm tra interpreter mode, thư mục cha, mount và policy |
-| Container chạy rồi thoát ngay | Script thực thi được nhưng command bên trong lỗi, không dùng exec, hoặc process foreground kết thúc | Đọc exit code và log sau khi loại trừ lỗi exec |
+| `exec format error` | Script missing shebang, malformed shebang, BOM before `#!`, invalid executable format, or wrong binary architecture | Check leading bytes, shebang, and file type |
+| `permission denied` | Missing execute bit, missing parent directory traverse permission, `noexec` mount, ACL/LSM denial, or insufficient user privileges | Check mode, owner, directory permissions, and mounts |
+| `no such file or directory` even though script exists | Interpreter in shebang missing, wrong path, or CRLF adds a CR character | Check interpreter path and line endings |
+| `/bin/sh^M: bad interpreter` | Shebang line ends with CRLF; carriage return treated as part of interpreter name | Convert file to LF |
+| `/usr/bin/env` cannot find `bash` with CR | Shebang uses `env` but interpreter name has trailing CR | Convert file to LF and confirm `bash` is in the image |
+| `bad interpreter: Permission denied` | Interpreter exists yet cannot be executed or path is blocked | Check interpreter mode, parent directories, mounts, and policy |
+| Container starts then immediately exits | Script executed but inner command failed, `exec` omitted, or foreground process ended | Read exit code and logs after ruling out exec errors |
 
-Một thông báo không luôn chỉ có một nguyên nhân. Permission denied có thể xuất phát từ quyền file, quyền thư mục, noexec, SELinux/AppArmor hoặc chính sách runtime. Cần thu thập bằng chứng trước khi thay đổi permission rộng.
+A single message does not always have one cause. `Permission denied` may stem from file permissions, directory permissions, `noexec`, SELinux/AppArmor, or runtime policies. Gather evidence before broadly loosening permissions.
 
-### 3. Shebang là gì?
+### 3. What Is a Shebang?
 
-Shebang là hai byte #! ở đầu file, theo sau là đường dẫn interpreter và có thể có một argument:
+A shebang consists of the two bytes `#!` at the start of a file, followed by an interpreter path and optionally a single argument:
 
 ~~~sh
 #!/bin/sh
 ~~~
 
-hoặc:
+or:
 
 ~~~sh
 #!/usr/bin/env bash
 ~~~
 
-Các điểm cần bảo đảm:
+Requirements to verify:
 
-- Hai ký tự #! phải nằm ở byte đầu tiên của file; không có dòng trống, khoảng trắng hay BOM UTF-8 đứng trước.
-- Interpreter path phải là đường dẫn tuyệt đối và tồn tại trong filesystem container.
-- Interpreter phải executable và mọi thư mục cha trên đường dẫn phải cho phép truy cập.
-- Nếu dùng /usr/bin/env bash, image phải có /usr/bin/env và chương trình bash phải có trong PATH.
-- Không giả định mọi image Linux đều có Bash; Alpine thường dùng BusyBox sh theo mặc định, còn distroless có thể không có shell.
+- The two characters `#!` must occupy the very first bytes of the file; no blank lines, spaces, or UTF-8 BOM may precede them.
+- The interpreter path must be an absolute path that exists in the container filesystem.
+- The interpreter must be executable, and every parent directory along its path must allow access.
+- When using `/usr/bin/env bash`, the image must include `/usr/bin/env` and `bash` must reside in `PATH`.
+- Never assume every Linux image includes Bash; Alpine defaults to BusyBox `sh`, while `distroless` may include no shell at all.
 
-Shebang chỉ định interpreter để kernel dùng khi thực thi script. Nó không tự cài interpreter vào image. Script có shebang /bin/bash vẫn không chạy được trên image chỉ có /bin/sh.
+The shebang instructs the kernel which interpreter to invoke when executing the script. It does not install the interpreter into the image. A script with `#!/bin/bash` will not run on an image containing only `/bin/sh`.
 
-### 4. Chọn interpreter phù hợp với base image
+### 4. Choosing an Interpreter Matching the Base Image
 
-| Base image hoặc môi trường | Interpreter thường có | Shebang phù hợp |
+| Base Image or Environment | Commonly Available Interpreters | Appropriate Shebang |
 |---|---|---|
-| Debian/Ubuntu đầy đủ | /bin/sh, thường có Bash nếu package đã cài | #!/bin/sh hoặc #!/bin/bash khi đã xác nhận Bash |
-| Alpine mặc định | /bin/sh (BusyBox ash) | #!/bin/sh |
-| Image chỉ cài BusyBox | /bin/sh | #!/bin/sh |
-| Image có Python tại /usr/local/bin/python | Python ở path đó | #!/usr/local/bin/python |
-| Distroless | Thường không có shell | Không dùng shell entrypoint; chạy binary trực tiếp hoặc chọn image có interpreter cần thiết |
+| Full Debian/Ubuntu | `/bin/sh`, often Bash if installed | `#!/bin/sh` or `#!/bin/bash` once Bash is confirmed |
+| Default Alpine | `/bin/sh` (BusyBox `ash`) | `#!/bin/sh` |
+| BusyBox-only image | `/bin/sh` | `#!/bin/sh` |
+| Image with Python at `/usr/local/bin/python` | Python at that path | `#!/usr/local/bin/python` |
+| Distroless | Usually no shell | Avoid shell entrypoints; run binary directly or pick an image with the needed interpreter |
 
-Không nên đổi shebang từ Bash sang sh một cách máy móc. Script dùng cú pháp Bash như array, [[ ... ]], process substitution hoặc một số toán tử mở rộng có thể không chạy bằng POSIX sh. Có hai hướng sửa: cài interpreter mà script yêu cầu vào image, hoặc viết lại script theo cú pháp POSIX và dùng /bin/sh.
+Do not blindly switch a shebang from Bash to `sh`. Scripts using Bash features such as arrays, `[[ ... ]]`, process substitution, or Bash parameter expansions may fail under POSIX `sh`. Two valid fixes exist: install the required interpreter into the image, or rewrite the script in POSIX syntax and use `/bin/sh`.
 
-Kiểm tra interpreter trong image nếu image có shell:
+Check available interpreters inside an image if it contains a shell:
 
 ~~~bash
 docker run --rm --entrypoint /bin/sh my-app:debug -c 'command -v sh; command -v bash; command -v env'
 ~~~
 
-Với image distroless, không giả định có thể chạy shell bên trong image. Dùng docker create và docker cp để kiểm tra file hoặc dùng quy trình debug image có cùng filesystem/application layer.
+For `distroless` images, do not assume you can run a shell inside the image. Use `docker create` and `docker cp` to inspect files, or use a debug image workflow sharing the same filesystem/application layer.
 
-### 5. Lỗi shebang khi dùng /usr/bin/env
+### 5. Shebang Pitfalls When Using `/usr/bin/env`
 
-Shebang:
+The shebang:
 
 ~~~sh
 #!/usr/bin/env bash
 ~~~
 
-cho kernel chạy /usr/bin/env, sau đó env tìm bash theo PATH. Cách này hữu ích khi vị trí interpreter thay đổi giữa các môi trường, nhưng có thêm phụ thuộc:
+tells the kernel to run `/usr/bin/env`, which then searches `PATH` for `bash`. While helpful when interpreter paths vary across systems, it adds dependencies:
 
-1. /usr/bin/env phải tồn tại và executable.
-2. PATH lúc process khởi chạy phải chứa thư mục có Bash.
-3. Bash phải được cài trong image.
-4. Dòng shebang phải kết thúc bằng LF, không phải CRLF.
+1. `/usr/bin/env` must exist and be executable.
+2. `PATH` at process startup must include the directory containing Bash.
+3. Bash must be installed inside the image.
+4. The shebang line must end with LF, not CRLF.
 
-Nếu /usr/bin/env không tồn tại, kernel có thể báo no such file or directory. Nếu env tồn tại nhưng Bash không có trong PATH, env báo không tìm được chương trình bash. Với CRLF, env có thể tìm tên bash kèm ký tự CR thay vì bash.
+If `/usr/bin/env` is missing, the kernel reports `no such file or directory`. If `env` exists yet Bash is absent from `PATH`, `env` reports it cannot find `bash`. With CRLF, `env` looks for a binary named `bash` with a trailing carriage return.
 
-Một số hệ thống hỗ trợ cú pháp env -S để phân tách nhiều argument trong shebang, nhưng hỗ trợ phụ thuộc phiên bản env và kernel. Tránh dựa vào cú pháp mở rộng nếu image đích không bảo đảm phiên bản tương thích.
+Some systems support `env -S` to split multiple shebang arguments, though support varies by `env` and kernel versions. Avoid relying on extended syntax unless the target image guarantees compatibility.
 
-### 6. CRLF và LF khác nhau như thế nào?
+### 6. How CRLF and LF Differ
 
-Windows thường dùng CRLF (\r\n) làm ký tự kết thúc dòng. Linux/Unix thường dùng LF (\n). Trong script shell, ký tự \r ở cuối dòng shebang có thể trở thành một phần của tên interpreter.
+Windows typically uses CRLF (`\r\n`) for line endings, whereas Linux/Unix uses LF (`\n`). In shell scripts, a `\r` at the end of the shebang line can be parsed as part of the interpreter name.
 
-Ví dụ file có CRLF:
+Example file with CRLF:
 
 ~~~text
 #!/bin/sh\r\n
 echo "hello"\r\n
 ~~~
 
-Kernel có thể tìm interpreter tên /bin/sh kèm ký tự carriage return, một đường dẫn không tồn tại. Kết quả thường là lỗi bad interpreter hoặc no such file or directory, mặc dù /bin/sh thực sự có mặt.
+The kernel tries to execute an interpreter named `/bin/sh` with a trailing carriage return, which does not exist. The result is `bad interpreter` or `no such file or directory`, even though `/bin/sh` is present.
 
-CRLF cũng có thể ảnh hưởng các dòng lệnh phía sau. Shell có thể coi \r là ký tự thuộc token hoặc argument, khiến lệnh, biến hoặc đường dẫn có giá trị không như mong đợi. Vì vậy, cần chuyển toàn bộ script sang LF, không chỉ sửa dòng đầu.
+CRLF also breaks subsequent lines. The shell may treat `\r` as part of tokens, arguments, variable values, or paths. Therefore, convert the entire script to LF, not merely the first line.
 
-### 7. Phát hiện CRLF, BOM và ký tự ẩn
+### 7. Detecting CRLF, BOM, and Hidden Characters
 
-Có thể kiểm tra file trên Linux:
+Inspect the file on Linux:
 
 ~~~bash
 file entrypoint.sh
@@ -145,85 +145,85 @@ sed -n '1,5l' entrypoint.sh
 od -An -t x1 -N 32 entrypoint.sh
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- file thường nhận diện loại line ending hoặc script text.
-- sed -n 'l' hiển thị ký tự cuối dòng; CR có thể hiện thành \r hoặc \r$.
-- od hiển thị byte đầu file. Shebang hợp lệ bắt đầu bằng 23 21 (hex cho # và !).
-- UTF-8 BOM thường bắt đầu bằng ef bb bf; nếu ba byte này đứng trước #!, kernel không nhận diện shebang ở byte đầu.
+- `file` identifies line-ending styles and script types.
+- `sed -n 'l'` reveals line-ending characters; CR appears as `\r` or `\r$`.
+- `od` dumps the file's leading bytes. A valid shebang starts with `23 21` (hex for `#` and `!`).
+- A UTF-8 BOM begins with `ef bb bf`; if those three bytes precede `#!`, the kernel will not recognize the shebang at byte zero.
 
-Ví dụ byte đầu:
+Example leading bytes:
 
 ~~~text
 23 21 2f 62 69 6e 2f 73 68 0a
 ~~~
 
-Đây là #!/bin/sh kết thúc bằng LF. Nếu thấy:
+This is `#!/bin/sh` terminated by LF. If instead you see:
 
 ~~~text
 ef bb bf 23 21 2f 62 69 6e 2f 73 68
 ~~~
 
-file có UTF-8 BOM trước shebang. Hãy lưu lại dưới dạng UTF-8 không BOM.
+the file has a UTF-8 BOM before the shebang. Save it as UTF-8 without BOM.
 
-### 8. Chuyển script từ CRLF sang LF
+### 8. Converting Scripts from CRLF to LF
 
-Nếu có dos2unix:
+Using `dos2unix`:
 
 ~~~bash
 dos2unix entrypoint.sh
 ~~~
 
-Hoặc dùng sed trên Linux:
+Or using `sed` on Linux:
 
 ~~~bash
 sed -i 's/\r$//' entrypoint.sh
 ~~~
 
-Trong quy trình build thông thường nên sửa line ending ngay trong repository để mọi máy build nhận cùng nội dung. Sau khi chuyển, kiểm tra lại bằng file, sed -n 'l' hoặc od.
+In standard build workflows, fix line endings directly in the repository so every build host gets identical content. After converting, verify again with `file`, `sed -n 'l'`, or `od`.
 
-Không nên chỉ xóa byte CR ở một dòng rồi bỏ qua các dòng còn lại. Hãy bảo đảm tất cả dòng trong script dùng LF và file không còn BOM trước shebang.
+Do not strip CR from a single line while leaving the rest untouched. Ensure every line uses LF and no BOM precedes the shebang.
 
-### 9. Ngăn CRLF tái xuất hiện bằng Git
+### 9. Preventing CRLF Recurrence with Git
 
-Trong repository, có thể dùng .gitattributes để quy định shell script luôn được checkout với LF:
+In repositories, use `.gitattributes` to enforce LF checkout for shell scripts:
 
 ~~~gitattributes
 *.sh text eol=lf
 Dockerfile text eol=lf
 ~~~
 
-Sau khi thêm rule, chuẩn hóa các file hiện có theo quy trình của repository và kiểm tra diff. core.autocrlf trên máy developer có thể ảnh hưởng cách Git chuyển line ending khi checkout; .gitattributes giúp đặt quy tắc rõ ràng theo loại file.
+After adding the rule, renormalize existing files per repository conventions and inspect the diff. Developer `core.autocrlf` settings can affect checkout line endings; `.gitattributes` establishes explicit per-file rules.
 
-Một quy trình an toàn:
+Safe workflow:
 
-1. Thêm rule LF cho script và file cấu hình cần thiết.
-2. Chuyển các script hiện có sang LF.
-3. Kiểm tra diff để tránh thay đổi nội dung ngoài ý muốn.
-4. Commit file và .gitattributes.
-5. Build image từ checkout sạch trong CI.
-6. Kiểm tra byte đầu và line ending trong image build artifact.
+1. Add LF rules for scripts and required config files.
+2. Convert existing scripts to LF.
+3. Inspect the diff to avoid unintended content edits.
+4. Commit the files and `.gitattributes`.
+5. Build the image from a clean checkout in CI.
+6. Verify leading bytes and line endings inside the built image artifact.
 
-Không dựa vào việc editor trên máy cá nhân hiển thị file trông bình thường; ký tự CR có thể không dễ nhận ra khi mở bằng editor không hiển thị whitespace.
+Do not trust how an editor on a local workstation displays a file; CR characters are often invisible unless whitespace rendering is enabled.
 
-### 10. Kiểm tra quyền thực thi của script
+### 10. Checking Script Execute Permissions
 
-Để kernel thực thi trực tiếp script có shebang, file cần có bit execute đối với user chạy process. Kiểm tra:
+For the kernel to execute a shebang script directly, the file must have the execute bit for the process user. Check:
 
 ~~~bash
 ls -l entrypoint.sh
 stat -c '%A %a %U:%G %n' entrypoint.sh
 ~~~
 
-Ví dụ quyền:
+Example permissions:
 
 ~~~text
 -rwxr-xr-x 755 app app entrypoint.sh
 ~~~
 
-Bit x cho phép thực thi theo owner/group/other tùy mode và danh tính process. Nếu script chỉ có -rw-r--r-- (0644), việc gọi trực tiếp script thường bị từ chối dù nội dung và shebang đúng.
+The `x` bit allows execution for owner/group/other depending on mode and process identity. If the script is `-rw-r--r--` (`0644`), direct invocation fails even with valid content and shebang.
 
-Có thể sửa quyền trong build:
+Fix permissions during build:
 
 ~~~dockerfile
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -231,7 +231,7 @@ RUN chmod 0755 /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 ~~~
 
-Hoặc dùng COPY --chmod:
+Or use `COPY --chmod`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -240,56 +240,56 @@ COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 ~~~
 
-COPY --chmod giúp đặt mode ngay trong instruction copy, tránh thêm một layer chỉ để chmod. Hỗ trợ cú pháp phụ thuộc Dockerfile frontend/BuildKit; dùng syntax directive phù hợp với môi trường build.
+`COPY --chmod` sets the mode right inside the copy instruction, avoiding an extra `chmod` layer. Syntax support depends on the Dockerfile frontend/BuildKit; specify an appropriate syntax directive for your build environment.
 
-### 11. Quyền thực thi không chỉ nằm ở file
+### 11. Execution Permissions Depend on More Than Just the File
 
-Để thực thi file, process còn cần quyền truy cập các thành phần của đường dẫn:
+To execute a file, a process also needs permission across every component of the path:
 
-- Mọi thư mục cha cần quyền x (traverse) đối với user/group phù hợp.
-- File cần quyền execute nếu được gọi trực tiếp qua exec.
-- Interpreter phải tồn tại, executable và có thể truy cập.
-- Nếu script nằm trên bind mount hoặc volume, mode/owner thực tế của mount cần được kiểm tra.
-- ACL, SELinux, AppArmor hoặc chính sách bảo mật khác có thể từ chối thao tác dù mode hiển thị có vẻ đúng.
+- Every parent directory requires `x` (traverse) permission for the user/group.
+- The file requires execute permission if invoked directly via `exec`.
+- The interpreter must exist, be executable, and be reachable.
+- If the script lives on a bind mount or volume, check the mount's actual mode/owner.
+- ACLs, SELinux, AppArmor, or other security policies can deny access even when mode bits look right.
 
-Ví dụ file có mode 0755 nhưng thư mục /opt/app chỉ cho owner khác traverse, process vẫn có thể nhận permission denied. Kiểm tra từng thành phần:
+For instance, a file with mode `0755` inside `/opt/app` where only a different owner can traverse `/opt/app` still yields `permission denied`. Inspect every path segment:
 
 ~~~bash
 namei -l /opt/app/entrypoint.sh
 ~~~
 
-Nếu image không có namei, kiểm tra lần lượt bằng stat hoặc ls -ld trên từng thư mục. Không dùng chmod -R 777 để sửa nhanh; cách đó cấp quyền ghi rộng và làm suy yếu bảo mật.
+If the image lacks `namei`, check each directory sequentially using `stat` or `ls -ld`. Never run `chmod -R 777` as a quick fix; that grants overly broad write permissions and weakens security.
 
-### 12. Mount noexec và quyền thực thi
+### 12. `noexec` Mounts and Execute Permissions
 
-Filesystem có thể được mount với tùy chọn noexec, khiến kernel từ chối thực thi file trực tiếp từ filesystem đó dù file có bit execute. Kiểm tra mount:
+A filesystem mounted with `noexec` prevents the kernel from executing files directly from that mount even if the execute bit is set. Inspect the mount:
 
 ~~~bash
 findmnt -T /opt/app/entrypoint.sh -o TARGET,FSTYPE,OPTIONS
 ~~~
 
-Nếu noexec xuất hiện, kiểm tra chính sách mount và nơi đặt script. Một số thư mục tạm hoặc volume bảo mật được cố ý mount noexec. Có thể đặt executable trong image filesystem phù hợp, thường là /usr/local/bin, thay vì nới mount option một cách không cần thiết.
+If `noexec` appears, review mount policy and script placement. Some temporary directories or hardened volumes intentionally enforce `noexec`. Place executables inside a suitable image filesystem path—such as `/usr/local/bin`—rather than weakening mount options unnecessarily.
 
-noexec chặn thực thi file trực tiếp từ mount, nhưng một interpreter executable khác vẫn có thể đọc script như dữ liệu nếu quyền đọc cho phép, ví dụ /bin/sh /mounted/script.sh. Không nên coi việc gọi qua interpreter là cách vượt chính sách; hãy tôn trọng mục đích bảo mật của mount và đặt script đúng vị trí.
+`noexec` blocks direct execution from the mount, though an interpreter binary elsewhere may still read a script as data if readable, e.g. `/bin/sh /mounted/script.sh`. Do not treat calling via an interpreter as a way to bypass security policy; respect the mount's intent and place scripts properly.
 
-### 13. Kiểm tra owner và user runtime
+### 13. Checking Owner and Runtime User
 
-Một script có thể executable với root nhưng không executable với user khác. Docker có thể chạy process bằng user khai báo trong Dockerfile hoặc override bằng --user/Compose user.
+A script may be executable by `root` yet not by another user. Docker runs processes under the user declared in the Dockerfile or overridden via `--user`/Compose `user`.
 
-Kiểm tra user:
+Check user:
 
 ~~~bash
 docker inspect --format 'ConfiguredUser={{.Config.User}}' app
 docker exec app id
 ~~~
 
-Kiểm tra mode và owner trong container nếu có shell:
+Check file mode and owner inside the container if a shell exists:
 
 ~~~bash
 docker exec app ls -l /usr/local/bin/entrypoint.sh
 ~~~
 
-Nếu container không start được nên không thể dùng docker exec, tạo container chưa chạy rồi copy file ra để kiểm tra:
+If the container fails to start and `docker exec` cannot run, create an unstarted container and copy the file out for inspection:
 
 ~~~bash
 docker create --name inspect-entrypoint my-app:debug
@@ -297,29 +297,29 @@ docker cp inspect-entrypoint:/usr/local/bin/entrypoint.sh ./entrypoint.from-imag
 docker rm inspect-entrypoint
 ~~~
 
-Sau đó kiểm tra mode/nội dung file được copy và đối chiếu với Dockerfile/build context. docker cp có thể tạo file ở host với metadata không hoàn toàn giống mọi khía cạnh runtime; inspect filesystem trong image vẫn là căn cứ về nội dung và mode được lưu.
+Inspect the copied file's permissions/contents and cross-check against the Dockerfile and build context. Note that `docker cp` may create the host file with metadata that differs in some runtime respects; inspecting the image filesystem remains authoritative for stored contents and modes.
 
-### 14. File mode trong Git và Docker build context
+### 14. File Modes in Git and the Docker Build Context
 
-Git lưu bit executable của file trong index. Có thể kiểm tra:
+Git tracks a file's executable bit in its index. Inspect it:
 
 ~~~bash
 git ls-files --stage entrypoint.sh
 ~~~
 
-Mode 100755 biểu thị executable; 100644 biểu thị file thông thường không executable. Nếu cần đặt bit execute:
+Mode `100755` denotes executable; `100644` denotes a regular non-executable file. Set the execute bit if missing:
 
 ~~~bash
 git update-index --chmod=+x entrypoint.sh
 ~~~
 
-Sau đó kiểm tra staged diff và commit. Trên Windows, filesystem và công cụ checkout có thể không thể hiện permission giống Linux, vì vậy việc lưu executable bit trong Git và đặt mode rõ ràng trong Dockerfile giúp build nhất quán hơn.
+Verify staged diff and commit. On Windows, filesystems and checkout tools do not represent POSIX execute bits identically to Linux, so tracking the execute bit in Git and setting modes explicitly in the Dockerfile produces consistent builds.
 
-Docker build lấy file từ build context. Nếu .dockerignore loại script ra khỏi context, instruction COPY có thể thất bại hoặc copy nhầm file khác. Nếu build từ thư mục sai, script trong image có thể không phải bản vừa sửa. Kiểm tra build context, COPY source path và image digest khi điều tra.
+Docker builds pull files from the build context. If `.dockerignore` excludes the script, `COPY` fails or misses updates. If built from the wrong directory, the image may contain a stale copy. Verify build context, `COPY` source paths, and image digests when investigating.
 
-### 15. Lỗi do interpreter không có trong image
+### 15. Errors Caused by a Missing Interpreter in the Image
 
-Một trường hợp phổ biến:
+A common scenario:
 
 ~~~sh
 #!/bin/bash
@@ -327,11 +327,11 @@ set -e
 echo "starting"
 ~~~
 
-Script được copy vào Alpine mặc định nhưng Bash chưa được cài. File có thể tồn tại và mode 0755, song kernel không tìm thấy /bin/bash, dẫn tới lỗi dạng no such file or directory.
+The script is copied into default Alpine, where Bash is not installed. The file exists with mode `0755`, yet the kernel cannot find `/bin/bash` and reports `no such file or directory`.
 
-Có hai hướng sửa:
+Two ways to fix:
 
-**Hướng 1: cài Bash nếu script thật sự cần Bash.**
+**Option 1: Install Bash if the script genuinely needs Bash.**
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -340,7 +340,7 @@ COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 ~~~
 
-**Hướng 2: viết lại script theo POSIX sh nếu không cần tính năng Bash.**
+**Option 2: Rewrite the script for POSIX `sh` if Bash-specific features are unnecessary.**
 
 ~~~sh
 #!/bin/sh
@@ -349,39 +349,39 @@ echo "starting"
 exec /app/server
 ~~~
 
-Không thay #!/bin/bash thành #!/bin/sh nếu script còn cú pháp riêng của Bash. Hãy kiểm tra cú pháp và thử trên đúng base image.
+Never change `#!/bin/bash` to `#!/bin/sh` if the script still uses Bash-only syntax. Verify syntax and test on the actual base image.
 
-### 16. Lỗi do thiếu shebang hoặc BOM
+### 16. Errors Due to Missing Shebang or BOM
 
-Một file bắt đầu bằng lệnh shell nhưng không có shebang có thể chạy được khi người dùng gọi rõ interpreter:
+A script starting directly with shell commands without a shebang may work when invoked via an explicit interpreter:
 
 ~~~bash
 /bin/sh entrypoint.sh
 ~~~
 
-Nhưng nếu Docker gọi trực tiếp:
+Yet when Docker invokes it directly:
 
 ~~~bash
 ./entrypoint.sh
 ~~~
 
-kernel cần nhận diện executable format. File text không có shebang có thể gây exec format error hoặc hành vi phụ thuộc cách gọi. Luôn thêm shebang rõ ràng cho script được gọi trực tiếp.
+the kernel must recognize an executable format. Plain text lacking a shebang triggers `exec format error` or invocation-dependent failures. Always include a valid shebang on scripts executed directly.
 
-UTF-8 BOM trước #! khiến hai byte đầu file không còn là #!. Lưu script dưới dạng UTF-8 không BOM. Không chèn dòng trống, comment hoặc whitespace trước shebang.
+A UTF-8 BOM before `#!` prevents the first two bytes from being `#!`. Save scripts as UTF-8 without BOM, with no blank lines, comments, or whitespace before the shebang.
 
-### 17. Phân biệt lỗi exec với lỗi bên trong script
+### 17. Distinguishing `exec` Errors from Errors Inside the Script
 
-Nếu kernel không thể khởi chạy script hoặc interpreter, phần thân script chưa chạy. Nếu interpreter đã chạy, script có thể tiếp tục và sau đó thất bại vì lệnh bên trong.
+If the kernel cannot launch the script or interpreter, the script body never executes. Once the interpreter starts, the script runs and may subsequently fail on an inner command.
 
-| Dấu hiệu | Giai đoạn lỗi có khả năng |
+| Symptom | Likely Failure Stage |
 |---|---|
-| exec format error ngay khi tạo process | Kernel không nhận diện được executable/shebang phù hợp |
-| no such file or directory khi đường dẫn script có thật | Interpreter hoặc một thành phần đường dẫn không tồn tại; có thể CRLF |
-| permission denied trước khi có log từ script | Quyền thực thi/traverse, mount hoặc security policy |
-| Log đầu script xuất hiện rồi mới exit non-zero | Interpreter đã chạy; lỗi nằm trong logic hoặc command của script |
-| Container chạy rồi dừng với exit code của ứng dụng | Process đã được tạo; cần đọc log và exit code để chẩn đoán phần thân |
+| `exec format error` immediately on process creation | Kernel could not recognize a valid executable/shebang |
+| `no such file or directory` while script path exists | Interpreter or path component missing; possibly CRLF |
+| `permission denied` before any script logs appear | Execute/traverse permissions, mount options, or security policy |
+| Initial script log appears, then non-zero exit | Interpreter launched; failure is inside script logic or commands |
+| Container runs then stops with app exit code | Process was created; read logs and exit code to debug the body |
 
-Có thể thêm một thông báo startup không nhạy cảm ở đầu script để xác nhận interpreter đã chạy:
+You can place a non-sensitive startup log line at the top of the script to confirm the interpreter started:
 
 ~~~sh
 #!/bin/sh
@@ -390,11 +390,11 @@ echo "entrypoint: interpreter started"
 exec /app/server
 ~~~
 
-Không ghi secret hoặc toàn bộ environment vào log để chẩn đoán. Khi lỗi xảy ra trước dòng log đầu tiên, tập trung vào shebang, interpreter, mode và đường dẫn.
+Never log secrets or the entire environment for debugging. When failure occurs before that first log line, focus on shebang, interpreter, mode, and path.
 
-### 18. Dùng docker run --entrypoint để cô lập lỗi
+### 18. Using `docker run --entrypoint` to Isolate Errors
 
-Nếu image có shell, có thể override entrypoint để mở một shell debug:
+If the image includes a shell, override the entrypoint to open a diagnostic shell:
 
 ~~~bash
 docker run --rm --entrypoint /bin/sh my-app:debug -c '
@@ -406,19 +406,19 @@ docker run --rm --entrypoint /bin/sh my-app:debug -c '
 '
 ~~~
 
-Lệnh này bỏ qua entrypoint gốc và chạy shell thay thế. Nó hữu ích để kiểm tra file, nhưng chỉ hoạt động nếu /bin/sh có trong image. Với image distroless, dùng docker create + docker cp hoặc quy trình debug image có cùng filesystem/application layer.
+This bypasses the original entrypoint and runs the shell instead. It helps inspect files, though it only works if `/bin/sh` exists in the image. For `distroless` images, use `docker create` + `docker cp` or a debug image sharing the same filesystem/application layer.
 
-Sau khi xác định nguyên nhân, thử lại entrypoint gốc:
+Once the cause is clear, test the original entrypoint again:
 
 ~~~bash
 docker run --rm my-app:debug
 ~~~
 
-Không để cấu hình debug override entrypoint lọt vào deployment production.
+Never let debug entrypoint overrides slip into production deployments.
 
-### 19. Kiểm tra cấu hình ENTRYPOINT và CMD trong image
+### 19. Inspecting ENTRYPOINT and CMD Configuration in the Image
 
-Đọc cấu hình image:
+Read image configuration:
 
 ~~~bash
 docker image inspect --format \
@@ -426,7 +426,7 @@ docker image inspect --format \
   my-app:debug
 ~~~
 
-Đọc cấu hình container đã tạo:
+Read created container configuration:
 
 ~~~bash
 docker inspect --format \
@@ -434,11 +434,11 @@ docker inspect --format \
   my-app-container
 ~~~
 
-Config.Entrypoint và Config.Cmd cho biết cấu hình image/container; Path và Args cho biết executable/argument mà Docker đã chuẩn bị cho container. Chúng giúp phát hiện việc override command, nhưng không chứng minh file executable tồn tại hoặc có quyền đúng trong filesystem.
+`Config.Entrypoint` and `Config.Cmd` show image/container declarations; `Path` and `Args` show the executable/arguments Docker prepared for the container. They reveal command overrides, though they do not prove the executable exists or has proper filesystem permissions.
 
-### 20. Viết entrypoint an toàn và dễ chẩn đoán
+### 20. Writing Safe, Easy-to-Diagnose Entrypoints
 
-Một entrypoint shell nên ngắn, rõ interpreter, xử lý lỗi và dùng exec để chuyển process thành tiến trình chính:
+A shell entrypoint should be concise, declare its interpreter clearly, handle errors, and use `exec` to replace the shell with the main process:
 
 ~~~sh
 #!/bin/sh
@@ -452,9 +452,9 @@ fi
 exec /app/server "$@"
 ~~~
 
-set -e làm shell dừng khi một lệnh thất bại trong các trường hợp áp dụng; set -u báo lỗi khi tham chiếu biến chưa được đặt. Cần hiểu quy tắc ngoại lệ của shell khi dùng trong conditional, pipeline hoặc function; không coi set -e là cơ chế xử lý lỗi đầy đủ.
+`set -e` causes the shell to exit on failing commands in applicable contexts; `set -u` errors on unset variables. Understand shell edge cases in conditionals, pipelines, and functions; do not treat `set -e` as complete error handling.
 
-exec thay thế shell bằng ứng dụng, giúp process chính nhận tín hiệu stop trực tiếp. Khi script cần chạy command mặc định hoặc argument từ CMD:
+`exec` replaces the shell with the application so the main process receives stop signals directly. When a script falls back to a default command or forwards `CMD` arguments:
 
 ~~~sh
 #!/bin/sh
@@ -467,9 +467,9 @@ fi
 exec "$@"
 ~~~
 
-Không dùng eval để ghép command từ chuỗi không tin cậy. Giữ argument thành các phần tử riêng để tránh lỗi quoting và injection.
+Never use `eval` to construct commands from untrusted strings. Keep arguments as distinct elements to avoid quoting bugs and injection risks.
 
-### 21. Mẫu Dockerfile đặt quyền rõ ràng
+### 21. Dockerfile Template with Explicit Permissions
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -484,58 +484,58 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["serve"]
 ~~~
 
-Trước khi build, bảo đảm entrypoint.sh dùng LF và interpreter /bin/sh tồn tại trong base image. User 10001 phải có quyền đọc script, traverse thư mục chứa script và thực thi binary. Nếu script hoặc binary cần file cấu hình/volume, đặt ownership và permission cụ thể thay vì mở rộng quyền cho mọi user.
+Before building, verify `entrypoint.sh` uses LF and `/bin/sh` exists in the base image. User `10001` must be able to read the script, traverse its parent directories, and execute the binary. If the script or binary accesses config files or volumes, set explicit ownership and permissions rather than opening permissions globally.
 
-Nếu dùng image distroless, cân nhắc chạy binary trực tiếp bằng ENTRYPOINT dạng exec thay vì thêm shell script:
+For `distroless` images, consider running the binary directly with exec-form `ENTRYPOINT` instead of adding a shell script:
 
 ~~~dockerfile
 ENTRYPOINT ["/app/server"]
 CMD ["serve"]
 ~~~
 
-### 22. Chẩn đoán theo thứ tự để tránh sửa sai
+### 22. Ordered Diagnosis to Avoid Misguided Fixes
 
-Khi container báo lỗi entrypoint, đi theo thứ tự:
+When an entrypoint fails, follow this order:
 
-1. **Xác nhận đúng image và command:** kiểm tra image ID/digest, ENTRYPOINT, CMD và override lúc chạy.
-2. **Xác nhận file tồn tại:** kiểm tra đường dẫn tuyệt đối trong image, không chỉ trên host.
-3. **Kiểm tra byte đầu file:** #! phải là hai byte đầu, không có BOM.
-4. **Kiểm tra interpreter:** path tồn tại, executable và đúng với base image.
-5. **Kiểm tra line ending:** chuyển CRLF thành LF.
-6. **Kiểm tra mode:** file có bit execute nếu được gọi trực tiếp.
-7. **Kiểm tra quyền đường dẫn:** thư mục cha có quyền traverse; user runtime có quyền cần thiết.
-8. **Kiểm tra mount:** file không nằm trên filesystem noexec ngoài ý muốn.
-9. **Kiểm tra policy:** xem ACL, SELinux/AppArmor hoặc runtime policy nếu mode/path đều đúng.
-10. **Phân biệt lỗi bên trong script:** nếu đã có log startup, đọc log và exit code của command tiếp theo.
+1. **Confirm the right image and command:** verify image ID/digest, `ENTRYPOINT`, `CMD`, and runtime overrides.
+2. **Confirm the file exists:** check the absolute path inside the image, not just on the host.
+3. **Check leading bytes:** `#!` must be the first two bytes, with no BOM.
+4. **Check the interpreter:** verify the path exists, is executable, and matches the base image.
+5. **Check line endings:** convert CRLF to LF.
+6. **Check file mode:** verify the execute bit if invoked directly.
+7. **Check path permissions:** ensure parent directories allow traverse and the runtime user has required access.
+8. **Check mounts:** confirm the file is not sitting on an unintended `noexec` filesystem.
+9. **Check policies:** check ACLs, SELinux/AppArmor, or runtime policies if mode and path look right.
+10. **Separate inner script failures:** if startup logs appeared, inspect subsequent command logs and exit codes.
 
-Sửa một nguyên nhân tại một thời điểm và rebuild image. Không dùng chmod -R 777, chạy mọi container bằng root hoặc bật privileged như cách xử lý mặc định.
+Fix one root cause at a time and rebuild the image. Never default to `chmod -R 777`, running everything as `root`, or enabling `privileged`.
 
-### 23. Bảng chẩn đoán nhanh
+### 23. Quick Diagnostic Reference Table
 
-| Triệu chứng | Lệnh kiểm tra | Cách khắc phục thường gặp |
+| Symptom | Diagnostic Command | Common Fix |
 |---|---|---|
-| exec format error | od -An -t x1 -N 16 entrypoint.sh; kiểm tra shebang | Thêm shebang hợp lệ, bỏ BOM, xác nhận đúng loại executable |
-| bad interpreter có ^M | file entrypoint.sh; sed -n '1l' entrypoint.sh | Chuyển CRLF sang LF |
-| no such file or directory dù script tồn tại | Kiểm tra interpreter bằng test -x /bin/sh; đọc byte shebang | Sửa path hoặc cài interpreter cần thiết |
-| permission denied | stat, namei -l, findmnt -T | Sửa mode/owner/path hoặc đặt file trên mount cho phép execute |
-| Chạy bằng root được nhưng non-root lỗi | id, stat, kiểm tra parent directory và UID/GID | Cấp quyền đọc/traverse/execute chính xác cho user runtime |
-| Chạy trên host được nhưng image lỗi | docker image inspect, docker create, docker cp | Kiểm tra file thực sự được COPY, mode, interpreter và line ending trong image |
-| Entrypoint chạy nhưng ứng dụng thoát | docker logs, docker inspect .State.ExitCode | Điều tra command, biến cấu hình, dependency và logic script |
+| `exec format error` | `od -An -t x1 -N 16 entrypoint.sh`; check shebang | Add valid shebang, remove BOM, verify executable format |
+| `bad interpreter` with `^M` | `file entrypoint.sh`; `sed -n '1l' entrypoint.sh` | Convert CRLF to LF |
+| `no such file or directory` while script exists | Test interpreter via `test -x /bin/sh`; inspect shebang bytes | Fix path or install required interpreter |
+| `permission denied` | `stat`, `namei -l`, `findmnt -T` | Fix mode/owner/path or move file off `noexec` mount |
+| Works as root, fails as non-root | `id`, `stat`, check parent directories and UID/GID | Grant precise read/traverse/execute permissions to runtime user |
+| Works on host, fails in image | `docker image inspect`, `docker create`, `docker cp` | Verify copied file, mode, interpreter, and line endings in image |
+| Entrypoint starts then app exits | `docker logs`, `docker inspect .State.ExitCode` | Investigate command, env vars, dependencies, and script logic |
 
-### 24. Checklist phòng tránh
+### 24. Prevention Checklist
 
-- [ ] Script có shebang ở đúng byte đầu file, không có BOM.
-- [ ] Shebang trỏ tới interpreter tồn tại trong base image.
-- [ ] Script dùng cú pháp tương thích với interpreter đã chọn.
-- [ ] Tất cả shell script được lưu với line ending LF.
-- [ ] Repository có .gitattributes quy định LF cho shell script.
-- [ ] Bit execute được lưu trong Git hoặc đặt rõ bằng COPY --chmod.
-- [ ] User runtime có quyền đọc script và traverse các thư mục cha.
-- [ ] Interpreter và executable đều có quyền thực thi.
-- [ ] Mount chứa entrypoint không bị noexec ngoài dự kiến.
-- [ ] Không dùng chmod -R 777 hoặc chạy root chỉ để né permission.
-- [ ] ENTRYPOINT/CMD dùng dạng exec khi cần kiểm soát process và tín hiệu.
-- [ ] Image đã build được kiểm tra bằng đúng digest sẽ triển khai.
-- [ ] Log startup chỉ chứa thông tin không nhạy cảm.
+- [ ] Script has a shebang at byte zero, with no BOM.
+- [ ] Shebang points to an interpreter present in the base image.
+- [ ] Script syntax matches the chosen interpreter.
+- [ ] All shell scripts are saved with LF line endings.
+- [ ] Repository includes `.gitattributes` enforcing LF on shell scripts.
+- [ ] Execute bit is tracked in Git or set explicitly with `COPY --chmod`.
+- [ ] Runtime user has read access to the script and traverse access to parent directories.
+- [ ] Both interpreter and executable have execute permissions.
+- [ ] Mount containing the entrypoint is not unexpectedly `noexec`.
+- [ ] Never use `chmod -R 777` or run as `root` just to bypass permissions.
+- [ ] `ENTRYPOINT`/`CMD` use exec form for clean process and signal handling.
+- [ ] Built images are tested using the exact digest intended for deployment.
+- [ ] Startup logs contain only non-sensitive diagnostic information.
 
-Lỗi entrypoint thường nằm ở ranh giới giữa file trong image, interpreter và quyền mà runtime sử dụng. Shebang phải bắt đầu ngay tại byte đầu và trỏ tới interpreter có thật; script cần line ending LF và quyền execute phù hợp; mọi thư mục cha và mount cũng phải cho phép truy cập. Kiểm tra byte file, mode, UID/GID, mount option và ENTRYPOINT/CMD trong image giúp phân biệt lỗi exec format error, no such file or directory và permission denied, từ đó sửa đúng build artifact thay vì nới quyền container một cách thiếu kiểm soát.
+Entrypoint failures occur at the boundary between image files, interpreters, and runtime permissions. The shebang must begin at byte zero and reference a real interpreter; scripts need LF line endings and proper execute bits; and all parent directories and mounts must allow access. Inspecting leading file bytes, modes, UID/GIDs, mount options, and image `ENTRYPOINT`/`CMD` distinguishes `exec format error`, `no such file or directory`, and `permission denied`, allowing targeted fixes to the build artifact instead of weakening container security.

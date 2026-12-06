@@ -1,95 +1,95 @@
-# Tạo commit hoặc pull request cập nhật phiên bản triển khai
+# Creating Commits or Pull Requests to Update Deployment Versions
 
-Một job CI hoàn tất build chưa có nghĩa môi trường đã chọn artifact mới. Bước tiếp theo trong GitOps là tạo thay đổi có thể truy vết vào nguồn cấu hình: commit trực tiếp theo chính sách cho phép, hoặc branch và pull request để review trước merge. Argo CD sau đó đọc nguồn chính thức và đối soát cluster.
+A CI job finishing a build does not mean the environment has selected the new artifact. The next step in GitOps is making a traceable change to the configuration source: either a direct commit where policy allows, or a branch and pull request for pre-merge review. Argo CD then reads the official source and reconciles the cluster.
 
-Bài này tập trung vào cách xây bước cập nhật cấu hình đáng tin cậy: nhận đầu vào đã kiểm tra, sửa đúng trường, nhận diện không có thay đổi, tạo commit/PR và xử lý các lần chạy lại hoặc thay đổi đồng thời. Phần triển khai được kiểm chứng riêng, không suy từ việc push thành công.
+This lesson focuses on building a reliable configuration update step: accepting validated inputs, modifying the exact field, detecting no-ops, creating commits/PRs, and handling re-runs or concurrent changes. Deployment itself is verified separately and is not inferred from a successful push.
 
-## 1. Chọn đầu ra của job theo chính sách môi trường
+## 1. Choosing Job Output Based on Environment Policy
 
-| Cách ghi cấu hình | Khi có thể phù hợp | Điều kiện quan trọng |
+| Configuration Write Method | When It Fits | Key Conditions |
 | --- | --- | --- |
-| Commit trực tiếp vào branch được theo dõi | Môi trường đã cho phép automation cập nhật trong phạm vi rõ | Quyền/validation và lịch sử đủ để đánh giá tác động ngay khi branch đổi |
-| Branch + PR | Cần review, required checks hoặc tách đề xuất khỏi chấp nhận | Job phải tạo/cập nhật được PR, không chỉ push branch rồi coi là xong |
-| Chỉ tạo artifact đề xuất để hệ thống khác nhận | Có bộ điều phối phát hành riêng | Giao kèo chuyển giao và trạng thái hoàn tất phải rõ |
+| Direct commit to tracked branch | Environments where automation is permitted to update within clear scope | Permissions/validation and history suffice to assess impact as soon as the branch moves |
+| Branch + PR | Needs review, required checks, or separation of proposal from approval | Job must create/update the PR, not just push a branch and consider itself done |
+| Emit proposal artifact for another system | Dedicated release orchestrator exists | Handoff contract and completion states must be explicit |
 
-Commit và PR đều cần nội dung cấu hình đúng. PR không tự an toàn nếu bot được bypass merge hoặc validation bị tác giả thay đổi. Ngược lại, một luồng commit trực tiếp được cho phép vẫn cần giới hạn quyền, kiểm tra và khả năng phục hồi.
+Both commits and PRs require valid configuration contents. A PR is not automatically safe if the bot can bypass merges or if authors can alter validation. Conversely, an authorized direct-commit workflow still needs permission limits, checks, and recovery mechanisms.
 
-Argo CD mô tả luồng CI công bố image, cập nhật manifest rồi đẩy thay đổi vào Git; việc gọi sync từ CI là tùy chọn theo kiến trúc. Xem [Automation from CI Pipelines](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/).
+Argo CD outlines the flow where CI publishes an image, updates manifests, and pushes changes to Git; calling sync from CI is optional depending on architecture. See [Automation from CI Pipelines](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/).
 
-## 2. Giao kèo đầu vào và đầu ra
+## 2. Input and Output Contract
 
-### 2.1. Đầu vào phải đủ để chọn đúng mục tiêu
+### 2.1. Inputs Must Suffice to Select the Exact Target
 
-| Trường | Ví dụ ý nghĩa | Kiểm tra cần có |
+| Field | Example Meaning | Required Validation |
 | --- | --- | --- |
-| Ứng dụng | `demo-web` | Thuộc tập ứng dụng job được phép cập nhật |
-| Môi trường | `staging` | Ánh xạ tới path/branch đã quy định, không nhận path tùy ý |
-| Artifact | Image repository + digest hoặc version hợp lệ | Có trên registry, đúng nguồn build và platform |
-| Source commit | Mã đã build/test | Lấy từ job/bằng chứng tin cậy |
-| Build identifier | Mã job phát hành | Hợp lệ để dùng trong metadata, không phải chuỗi shell tùy ý |
-| Config repository/base branch | Nguồn desired state | Được allow-list và đúng policy môi trường |
-| Chế độ | Commit hoặc PR | Được cấu hình bởi chính sách, không tự chọn để vượt review |
+| Application | `demo-web` | Belongs to the set of apps the job is allowed to update |
+| Environment | `staging` | Maps to an explicitly defined path/branch; never accept arbitrary paths |
+| Artifact | Valid image repository + digest or version | Exists in registry, matches build source and platform |
+| Source commit | Code built/tested | Taken from trusted job/evidence |
+| Build identifier | Release job ID | Valid for metadata usage, not an arbitrary shell string |
+| Config repository / base branch | Desired state source | Allow-listed and compliant with environment policy |
+| Mode | Commit or PR | Configured by policy, not self-selected to bypass review |
 
-Không lấy một image reference tùy ý trong bình luận PR không tin cậy rồi đưa thẳng vào cấu hình production. Xác minh nguồn phát hành của payload và giới hạn giá trị job được sử dụng.
+Never grab an arbitrary image reference from an untrusted PR comment and feed it straight into production configuration. Verify the provenance of the payload and constrain the values the job may use.
 
-### 2.2. Phân biệt trạng thái hoàn tất
+### 2.2. Distinguishing Completion States
 
-Một bộ trạng thái tham khảo:
+A reference set of states:
 
 ```text
-NO_CHANGE            artifact đã là giá trị mong muốn trên base được kiểm tra
-COMMITTED            đã tạo commit local, chưa chứng minh push thành công
-PUSHED               commit/branch đã có trên remote
-PROPOSAL_OPEN        PR mở cho thay đổi cụ thể, chưa merge
-ALREADY_PROPOSED     đã xác minh có đề xuất tương ứng
-MERGED               thay đổi đã vào nguồn chính thức
-DEPLOYED_VERIFIED    đã kiểm chứng revision/resource/runtime theo tiêu chí riêng
-FAILED_OR_BLOCKED    lỗi thao tác hoặc không đủ điều kiện quyết định
+NO_CHANGE            artifact already matches desired value on checked base
+COMMITTED            local commit created, remote push not yet proven
+PUSHED               commit/branch exists on remote
+PROPOSAL_OPEN        PR open for specific change, not yet merged
+ALREADY_PROPOSED     verified matching proposal already exists
+MERGED               change entered official source
+DEPLOYED_VERIFIED    revision/resource/runtime verified per separate criteria
+FAILED_OR_BLOCKED    operation error or decision criteria not met
 ```
 
-Đừng dùng một nhãn “success” cho cả push branch, mở PR và triển khai. Hệ thống theo dõi cần biết pipeline đã hoàn thành trách nhiệm của nó ở bước nào.
+Do not use a single "success" label for pushing a branch, opening a PR, and deploying. Tracking systems need to know at which step the pipeline fulfilled its responsibility.
 
-`NO_CHANGE` cũng không có nghĩa workload live đã đúng. Nó chỉ nói artifact trong nguồn cấu hình được kiểm tra đã trùng giá trị đầu vào; Argo CD vẫn có thể chưa sync hoặc runtime đang lỗi.
+`NO_CHANGE` also does not mean the live workload is correct. It only states that the checked configuration source already contains the input artifact; Argo CD might still be unsynced or the runtime might be unhealthy.
 
-## 3. Chỉ có một nơi sở hữu phiên bản hiệu lực
+## 3. Single Source of Truth for Effective Version
 
-| Dạng nguồn | Nơi thường cập nhật | Rủi ro cần kiểm tra |
+| Source Format | Typical Update Location | Risks to Verify |
 | --- | --- | --- |
-| Plain manifest | Image của đúng kind/name/container | Đổi nhầm sidecar/init container hoặc môi trường khác |
-| Kustomize | `images` tại overlay được chọn | Override khác ở Application/base làm file sửa không có hiệu lực |
-| Helm | Values/parameter theo giao diện chart | Khóa không được chart dùng hoặc lớp override khác ghi đè |
-| Helm repository chart | Chart version trong Application/source được quản trị | Thay chart có thể đổi nhiều thứ ngoài image |
-| ApplicationSet/App of Apps | Nguồn sinh Application hoặc catalog/pin | Sửa live Application con có thể bị đối soát lại |
+| Plain manifest | Image of the exact kind/name/container | Accidentally editing sidecar/init containers or another environment |
+| Kustomize | `images` in the selected overlay | Other overrides in Application/base nullify the edited file |
+| Helm | Values/parameters per chart interface | Key unused by chart or overridden by higher-precedence layer |
+| Helm repository chart | Chart version in managed Application/source | Changing chart version may alter many things beyond image |
+| ApplicationSet / App of Apps | Application-generating source or catalog/pin | Editing a live child Application may be reconciled back |
 
-Kiểm tra manifest sau render, không chỉ so giá trị trong một file. Nếu app đang ghim config SHA cũ, commit mới lên branch chưa làm nó đổi revision. Nếu app theo branch, một commit mới được phát hiện có thể làm desired state thay đổi. Xem [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+Inspect rendered manifests, not just values inside a single file. If an app is pinned to an old config SHA, a new commit to the branch will not change its revision. If an app tracks a branch, detecting a new commit can alter desired state. See [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-## 4. Lab và các điều kiện thực hành
+## 4. Lab and Prerequisites
 
-Lab minh họa một job cập nhật image của Deployment staging trong config repository. Manifest Deployment dùng JSON để PowerShell có thể xử lý cấu trúc bằng công cụ sẵn có, không cần thay chuỗi trên toàn file. Argo CD directory source có thể đọc manifest JSON.
+The lab demonstrates a job updating the image of a staging Deployment in a config repository. The Deployment manifest uses JSON so PowerShell can manipulate its structure using built-in tools without whole-file text replacement. Argo CD directory sources can read JSON manifests.
 
-Cần chuẩn bị:
+Prerequisites:
 
-- Config repository lab có branch `main`, credential Git được cấp ngoài source và policy commit/PR đã xác định.
-- PowerShell 7, Git; thêm GitHub CLI nếu thực hành phần PR trên GitHub.
-- Hai image đã công bố của ứng dụng HTTP lab, gọi digest là D1 và D2.
-- Nếu chạy phần deploy: Argo CD và cluster lab hoạt động, node pull được image, ứng dụng phục vụ `GET /` ở cổng 8080, đúng platform và tài nguyên lab.
-- CI chỉ nhận quyền cần thiết cho Git/PR; phần seed/quan sát cluster dùng danh tính quản trị riêng.
+- A lab config repository with branch `main`, Git credentials provisioned outside source, and defined commit/PR policies.
+- PowerShell 7 and Git; plus GitHub CLI if practicing the GitHub PR path.
+- Two published images of the lab HTTP app, with digests called D1 and D2.
+- If running the deployment section: working Argo CD and lab cluster, nodes able to pull the images, app serving `GET /` on port 8080, matching platform and lab resources.
+- CI receives only Git/PR permissions; cluster seeding and observation use a separate admin identity.
 
-Bài không build ứng dụng hoặc tạo registry credential. Không nhập digest giả đủ 64 ký tự để thử rollout; dùng giá trị thực từ kết quả publish đã kiểm chứng. Với bài chỉ thực hành Git/PR, có thể dừng trước phần triển khai, nhưng chưa được gọi đó là deploy thành công.
+This lesson does not build applications or provision registry credentials. Do not fabricate a fake 64-character digest to test rollout; use real values from verified publish results. If practicing only the Git/PR portion, you may stop before deployment, but do not call that a successful deploy.
 
-Giá trị minh họa:
+Illustrative values:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
 | Config repository | `https://git.example.com/team/deployment-version-demo.git` |
 | Image repository | `registry.example.com/team/demo-web` |
 | Target path | `apps/demo/staging/deployment.json` |
 | Kubernetes context | `gitops-lab` |
-| Namespace workload | `ci-version-staging` |
+| Workload namespace | `ci-version-staging` |
 | Argo CD CLI context | `lab-control` |
-| Application/project | `ci-version-staging` |
+| Application / project | `ci-version-staging` |
 
-Cấu trúc:
+Structure:
 
 ```text
 deployment-version-demo/
@@ -101,11 +101,11 @@ deployment-version-demo/
     └── application.yaml
 ```
 
-Phần control thuộc quyền quản trị và cần policy riêng. Bot không cần quyền sửa project/destination chỉ để thay image.
+The control folder belongs to administrators and needs its own policy. The bot does not need permission to edit projects or destinations just to update an image.
 
-## 5. Manifest ban đầu và nguồn Argo CD
+## 5. Initial Manifest and Argo CD Source
 
-### 5.1. Deployment dùng D1
+### 5.1. Deployment Using D1
 
 `apps/demo/staging/deployment.json`:
 
@@ -169,7 +169,7 @@ Phần control thuộc quyền quản trị và cần policy riêng. Bot không 
 }
 ```
 
-Thay toàn bộ image bằng repository và digest D1 thật. Điều chỉnh yêu cầu tài nguyên/probe cho ứng dụng lab trước khi tạo đường cơ sở nếu cần. Registry private phải có cơ chế pull credential đã chuẩn bị theo nền tảng; không gộp việc cấp credential vào lần nâng image sau đó.
+Replace the entire image string with the real repository and D1 digest. Adjust resource/probe settings for your lab app before establishing the baseline if needed. Private registries must have pull credentials prepared by the platform beforehand; do not bundle credential provisioning into a subsequent image bump.
 
 `apps/demo/staging/service.yaml`:
 
@@ -187,7 +187,7 @@ spec:
       targetPort: http
 ```
 
-### 5.2. Control seed cho lab
+### 5.2. Control Seed for Lab
 
 `control/project.yaml`:
 
@@ -235,9 +235,9 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Thay Git URL thật. Lab dùng manual sync để quan sát sau khi thay đổi vào `main`. `https://kubernetes.default.svc` chọn cluster cài Argo CD. Nếu app đã do một nguồn cha/set quản lý, đưa manifest vào luồng đó thay vì tạo hai chủ sở hữu.
+Use your real Git URL. The lab uses manual sync so you can observe after changes land on `main`. `https://kubernetes.default.svc` targets the cluster where Argo CD is installed. If the app is already managed by a parent source/set, put the manifest there rather than creating dual ownership.
 
-Review/merge nguồn ban đầu. Nếu thực hành deploy, quản trị viên xác nhận context/ownership rồi tạo namespace và seed:
+Review and merge the initial source. If practicing deployment, the admin verifies context/ownership, creates the namespace, and seeds:
 
 ```powershell
 kubectl --context gitops-lab create namespace ci-version-staging
@@ -248,15 +248,15 @@ argocd app manifests ci-version-staging --argocd-context lab-control
 argocd app diff ci-version-staging --argocd-context lab-control
 ```
 
-Nếu namespace đã có, kiểm tra thay vì xóa để chạy lại lệnh. Output phải đúng Deployment/Service, image D1 và destination lab. Sync cấu hình đã duyệt và xác nhận đường cơ sở hoạt động trước khi nâng D2.
+If the namespace already exists, inspect it rather than deleting it to re-run commands. Outputs must show the Deployment/Service, image D1, and lab destination. Sync the approved config and confirm the baseline works before bumping to D2.
 
-## 6. Chuẩn bị workspace của job một cách rõ ràng
+## 6. Preparing the Job Workspace Explicitly
 
-### 6.1. Kiểm tra exit code của chương trình native
+### 6.1. Checking Native Command Exit Codes
 
-Trong PowerShell, đừng chỉ đặt `$ErrorActionPreference = 'Stop'` rồi mặc định mọi lỗi `git` sẽ làm job dừng ở mọi cấu hình runtime. Kiểm tra exit code trực tiếp cho các lệnh native cần thành công.
+In PowerShell, do not simply set `$ErrorActionPreference = 'Stop'` and assume every `git` error will halt the job across all runtime configurations. Check exit codes directly for native commands that must succeed.
 
-Hàm nhỏ dùng cho các thao tác Git thông thường trong các bước tiếp theo:
+A small helper for ordinary Git commands in the following steps:
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -272,11 +272,11 @@ function Invoke-GitChecked {
 }
 ```
 
-Lệnh có exit code đặc biệt như `git diff --quiet` được xử lý riêng ở phần sau. Không gộp mọi mã khác 0 thành cùng một ý nghĩa.
+Commands with special exit codes like `git diff --quiet` are handled separately below. Do not lump every non-zero exit code under a single meaning.
 
-### 6.2. Checkout sạch từ base đã biết
+### 6.2. Clean Checkout from a Known Base
 
-Ví dụ CI đã checkout config repository vào thư mục `deployment-version-demo`:
+Example where CI has checked out the config repository into `deployment-version-demo`:
 
 ```powershell
 $repoDir = (Resolve-Path 'deployment-version-demo').Path
@@ -300,13 +300,13 @@ $baseCommit = Invoke-GitChecked -GitArguments @('-C', $repoDir, 'rev-parse', 'or
 Invoke-GitChecked -GitArguments @('-C', $repoDir, 'switch', '--detach', $baseCommit)
 ```
 
-Thay giá trị thật trước khi chạy. Repository/image/môi trường/path trong ví dụ là cấu hình được allow-list của job, không phải chuỗi tùy ý truyền từ PR không tin cậy.
+Substitute real values before running. The repository, image, environment, and path in the example come from allow-listed job configs, not arbitrary strings passed from untrusted PRs.
 
-Không reset/xóa thay đổi của người dùng để làm checkout sạch. Workspace job dùng riêng và trạng thái đã biết giúp tránh commit nhầm file tồn dư. Detached base chưa phải lỗi; job sẽ tạo branch đề xuất sau khi biết có thay đổi.
+Do not reset or wipe user modifications to force a clean checkout. Dedicated job workspaces starting from a known state prevent accidentally committing leftover files. A detached base is not an error; the job creates a proposal branch only after confirming there is a change.
 
-## 7. Cập nhật đúng trường và phát hiện NO_CHANGE
+## 7. Updating the Target Field and Detecting NO_CHANGE
 
-### 7.1. Kiểm tra mục tiêu trước khi viết
+### 7.1. Inspecting Target Before Writing
 
 ```powershell
 $targetPath = Join-Path $repoDir $targetRel
@@ -327,11 +327,11 @@ if ($oldImage -ceq $newImage) {
 }
 ```
 
-Khối này dành cho một script job độc lập; `exit 0` kết thúc job cập nhật vì không có diff cần tạo. Nếu ghép vào hàm/library, trả trạng thái tương ứng theo giao kèo của hệ thống thay vì đóng cả host ngoài ý muốn.
+This block is designed for a standalone job script; `exit 0` ends the update job because no diff needs to be created. If wrapping into a function/library, return the corresponding status per system contract rather than terminating the host unexpectedly.
 
-Không tạo commit rỗng để kích hoạt deployment. Nếu image trong Git đã là D2 nhưng runtime sai, xử lý ở vòng đối soát/rollout; tạo thêm commit cùng nội dung không thay thế điều tra nguyên nhân.
+Do not create empty commits just to trigger deployments. If Git already specifies D2 while runtime is wrong, resolve that in the reconciliation/rollout layer; creating another identical commit does not substitute for investigating the root cause.
 
-### 7.2. Xác nhận chỉ image thay đổi về mặt cấu trúc
+### 7.2. Verifying Only the Image Changed Structurally
 
 ```powershell
 $beforeCanonical = ($beforeText | ConvertFrom-Json) | ConvertTo-Json -Depth 100
@@ -356,15 +356,15 @@ if ($restoredCanonical -cne $beforeCanonical) {
 )
 ```
 
-Đây là kiểm tra phạm vi cho manifest JSON có schema lab đã biết. Nó không thay thế validation Kubernetes, kiểm tra duplicate keys/schema tổng quát hoặc runtime. Serializer có thể đổi định dạng; nên dùng cùng phiên bản/cách format từ đường cơ sở và đọc diff văn bản để giữ PR dễ review.
+This is a scope check tailored to a JSON manifest with a known lab schema. It does not replace Kubernetes validation, duplicate-key/general schema checks, or runtime checks. Serializers may alter formatting; use the same version/formatter as the baseline and inspect the text diff to keep PRs easy to review.
 
-`ConvertTo-Json` cần depth đủ cho cấu trúc manifest để tránh mất nội dung do giới hạn depth; xem [ConvertTo-Json](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/convertto-json).
+`ConvertTo-Json` needs sufficient depth for the manifest structure to avoid truncating content; see [ConvertTo-Json](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/convertto-json).
 
-## 8. Kiểm tra diff rồi tạo commit
+## 8. Checking the Diff and Creating a Commit
 
-### 8.1. Chỉ cho phép file mục tiêu
+### 8.1. Allowing Only the Target File
 
-Tiếp tục trong workspace của job:
+Continuing in the job workspace:
 
 ```powershell
 $changedFiles = @(Invoke-GitChecked -GitArguments @('-C', $repoDir, 'diff', '--name-only'))
@@ -377,15 +377,15 @@ Invoke-GitChecked -GitArguments @('-C', $repoDir, 'diff', '--check')
 Invoke-GitChecked -GitArguments @('-C', $repoDir, 'diff', '--', $targetRel)
 ```
 
-Không dùng `git add .` chỉ vì job có workspace riêng. Stage đúng file giúp tránh đưa log, output render, credential hoặc file phát sinh ngoài ý định vào commit.
+Do not use `git add .` just because the job has its own workspace. Staging explicitly by path prevents accidentally committing logs, render outputs, credentials, or unexpected generated files.
 
-Nếu chạy validation/render tạo file, để output ở vùng tạm không thuộc nguồn Application, rồi kiểm tra lại tập file sẽ stage. Với JSON lab, có thể dùng validation của nền tảng; nếu gọi Kubernetes server-side dry-run cần credential, hãy thiết kế một job kiểm tra riêng có quyền phù hợp thay vì đưa kubeconfig quản trị vào job đề xuất.
+If running validation/rendering produces files, write outputs to a temporary location outside the Application source, then re-verify the set of files to be staged. With the JSON lab, you can use platform validation; if calling Kubernetes server-side dry-run requires credentials, design a separate validation job with scoped permissions instead of giving admin kubeconfigs to the proposal job.
 
-### 8.2. Phân biệt diff với lỗi công cụ
+### 8.2. Distinguishing Diffs from Tool Errors
 
-`git diff --quiet` dùng exit code 0 khi không có khác biệt, 1 khi có khác biệt. Các mã lỗi khác cần được xử lý như lỗi. Xem [git diff](https://git-scm.com/docs/git-diff).
+`git diff --quiet` returns exit code 0 when there is no difference and 1 when differences exist. Other exit codes must be treated as errors. See [git diff](https://git-scm.com/docs/git-diff).
 
-Ví dụ nếu dùng nó làm một guard bổ sung:
+Example if used as an extra guard:
 
 ```powershell
 & git -C $repoDir diff --quiet -- $targetRel
@@ -397,24 +397,24 @@ if ($diffExit -eq 0) {
 if ($diffExit -ne 1) { throw 'git diff failed' }
 ```
 
-Khối này không gọi `Invoke-GitChecked`, vì mã 1 có ý nghĩa hợp lệ. Nếu runner cấu hình tự biến native exit code khác 0 thành exception, cần cho phép/xử lý mã dự kiến trong wrapper của CI. Không dùng `|| true` chung cho mọi lỗi rồi tiếp tục commit.
+This block avoids calling `Invoke-GitChecked` because code 1 has a valid meaning. If a runner is configured to convert any non-zero native exit code into an exception, allow/handle expected codes in your CI wrapper. Never apply `|| true` indiscriminately to all errors and proceed to commit.
 
-### 8.3. Tạo branch đề xuất có khóa nhận diện
+### 8.3. Creating a Proposal Branch with an Identifying Key
 
-Một branch xác định theo môi trường/ứng dụng/digest giúp phát hiện chạy lại cùng đề xuất:
+A branch named deterministically by environment/application/digest helps detect re-runs of the same proposal:
 
 ```powershell
 $proposalBranch = 'promote/staging-demo-' + $newDigest.Substring(7)
 Invoke-GitChecked -GitArguments @('-C', $repoDir, 'switch', '-c', $proposalBranch)
 ```
 
-Ví dụ này dành cho một đề xuất mới trong workspace sạch. Nếu local/remote branch hoặc PR tương ứng đã tồn tại, không tự ghi đè/xóa nó; đi theo luồng kiểm tra đề xuất có sẵn ở phần sau. Digest đầy đủ trong khóa tránh xem hai digest cùng prefix ngắn là cùng một release.
+This example is for a new proposal in a clean workspace. If the corresponding local/remote branch or PR already exists, do not blindly overwrite/delete it; follow the existing-proposal check flow described later. Including the full digest in the key prevents treating two digests sharing a short prefix as the same release.
 
-Git hỗ trợ tạo branch khi switch; xem [git switch](https://git-scm.com/docs/git-switch). Không dùng cờ reset branch chỉ để làm mẫu chạy lại thành công.
+Git supports creating a branch during switch; see [git switch](https://git-scm.com/docs/git-switch). Do not use branch-reset flags merely to make re-runs appear successful.
 
-### 8.4. Stage và commit đúng phạm vi
+### 8.4. Staging and Committing Strictly Within Scope
 
-Cấu hình tác giả commit cho bot theo tổ chức trong workspace job, không sửa Git global của máy dùng chung:
+Configure the bot's commit author per your organization inside the job workspace without altering global Git config on shared machines:
 
 ```powershell
 Invoke-GitChecked -GitArguments @('-C', $repoDir, 'config', '--local', 'user.name', 'Config Promotion Bot')
@@ -429,28 +429,28 @@ Invoke-GitChecked -GitArguments @('-C', $repoDir, 'commit', '-m', "Promote demo 
 $configProposalCommit = Invoke-GitChecked -GitArguments @('-C', $repoDir, 'rev-parse', 'HEAD')
 ```
 
-Thay email/tên theo danh tính bot của bạn. Tác giả commit không thay thế xác thực: Git server audit và credential actor mới cho biết ai có quyền push.
+Replace name/email with your bot identity. Commit authorship is not authentication: Git server audits and the credential actor identify who actually had push permission.
 
-Tới đây mới đạt `COMMITTED`. Chưa có bằng chứng commit đã lên remote, PR đã mở hoặc môi trường đã đổi.
+At this point, only `COMMITTED` has been reached. There is no proof yet that the commit is on the remote, a PR is open, or the environment has changed.
 
-## 9. Đường PR: push branch rồi mở đề xuất
+## 9. PR Path: Push Branch and Open Proposal
 
-### 9.1. Push ref cụ thể
+### 9.1. Pushing a Specific Ref
 
 ```powershell
 $proposalRefspec = 'HEAD:refs/heads/' + $proposalBranch
 Invoke-GitChecked -GitArguments @('-C', $repoDir, 'push', '--set-upstream', 'origin', $proposalRefspec)
 ```
 
-Refspec tường minh giúp tránh đẩy nhầm ref theo cấu hình push mặc định của runner. Push thành công nghĩa branch/commit có trên remote, không phải đã vào `main`.
+An explicit refspec prevents pushing unintended refs due to runner default push configs. A successful push means the branch/commit is on the remote, not that it has entered `main`.
 
-Không nhúng token trong URL hoặc in credential ra log để debug. CI cung cấp credential Git qua cơ chế đã chọn; API token tạo PR và credential Git có thể có phạm vi/xác thực khác nhau.
+Never embed tokens in URLs or print credentials to logs for debugging. CI provides Git credentials through the chosen mechanism; API tokens for creating PRs and Git credentials may have different scopes or authentication methods.
 
-### 9.2. Ví dụ mở PR bằng GitHub CLI
+### 9.2. Example Opening a PR with GitHub CLI
 
-Nếu dùng GitHub/GitHub Enterprise hỗ trợ công cụ này, chuẩn bị `gh` và xác thực automation ngoài source. Thay repository/host bằng giá trị thật. Với GitLab/Bitbucket, dùng API/công cụ tương đương theo cùng giao kèo.
+If using GitHub or GitHub Enterprise supporting this tool, prepare `gh` and automation auth outside source. Substitute real repository/host values. With GitLab or Bitbucket, use equivalent APIs/tools under the same contract.
 
-Nội dung PR nên được tạo từ các giá trị đã kiểm tra và lưu vào file tạm ngoài Git checkout:
+PR body content should be built from verified values and written to a temporary file outside the Git checkout:
 
 ```powershell
 $githubRepo = 'example/deployment-version-demo'
@@ -458,7 +458,7 @@ $sourceCommit = 'REPLACE_WITH_VERIFIED_SOURCE_COMMIT'
 $buildUrl = 'https://ci.example.test/builds/build-1042'
 $bodyPath = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 $body = @"
-Nâng image container web của demo staging từ artifact hiện tại sang artifact đã kiểm tra.
+Bump demo staging web container image from current artifact to verified artifact.
 
 Application: ci-version-staging
 Path: apps/demo/staging/deployment.json
@@ -469,10 +469,10 @@ New image: $newImage
 Source commit: $sourceCommit
 Build evidence: $buildUrl
 
-Phạm vi: chỉ image của container web; không đổi identity, Service hoặc destination.
-Validation: kiểm tra cấu trúc và phạm vi diff; bổ sung kết quả kiểm thử thực tế tại đây.
-Deploy: Application theo main, manual sync trong lab sau merge.
-Recovery: đề xuất commit/PR mới trở lại artifact đã được chấp nhận khi đủ điều kiện.
+Scope: web container image only; no changes to identity, Service, or destination.
+Validation: structural and diff-scope checks; attach actual test results here.
+Deploy: Application tracks main, manual sync in lab after merge.
+Recovery: propose a new commit/PR reverting to an approved artifact if eligible.
 
 Promotion-Key: staging/demo/$newDigest
 "@
@@ -482,15 +482,15 @@ $prTitle = "Promote demo staging to $buildId"
 if ($LASTEXITCODE -ne 0) { throw 'PR creation failed; inspect remote state before retry' }
 ```
 
-Thay source commit/build URL bằng bằng chứng thật trước khi tạo PR. File tạm và nội dung ví dụ là artifact của job, không phải file cần commit vào manifest path. Đọc lại body để bảo đảm không vô tình gắn nhãn validation chưa được chạy.
+Substitute real source commit and build URL evidence before creating the PR. The temp file and body text are job artifacts, not files to commit into the manifest path. Review the body text to ensure you do not accidentally claim validations that have not run.
 
-`--body-file` giữ nội dung nhiều dòng rõ ràng, không cần ghép newline/escaping thành một lệnh dài. GitHub CLI mô tả các tham số tại [gh pr create](https://cli.github.com/manual/gh_pr_create).
+`--body-file` keeps multiline content clean without escaping newlines into one long command. GitHub CLI documents its flags in [gh pr create](https://cli.github.com/manual/gh_pr_create).
 
-Sau khi tạo, job nên ghi nhận PR number/URL, head SHA và promotion key theo output API của nền tảng. Không chỉ ghi một dòng “pushed” khi trách nhiệm của job là mở PR.
+After creation, the job should record the PR number/URL, head SHA, and promotion key from the platform's API output. Do not log merely "pushed" when the job's responsibility is opening a PR.
 
-### 9.3. Xử lý PR đã có
+### 9.3. Handling Existing PRs
 
-Có thể tìm PR mở theo base/head bằng truy vấn đọc:
+You can query open PRs by base/head using a read command:
 
 ```powershell
 $openPrJson = & gh pr list --repo $githubRepo --base main --head $proposalBranch --state open --json number,url,headRefName
@@ -499,97 +499,97 @@ $openPrs = @($openPrJson | ConvertFrom-Json)
 $openPrs | Select-Object number, url, headRefName
 ```
 
-Xem [gh pr list](https://cli.github.com/manual/gh_pr_list). Trước khi trả `ALREADY_PROPOSED`, cần xác nhận PR thực sự đề xuất cùng app/môi trường/digest và không có sửa thêm ngoài phạm vi. Tên branch hoặc marker trong body là khóa tìm kiếm, không phải bằng chứng nội dung đã được kiểm tra.
+See [gh pr list](https://cli.github.com/manual/gh_pr_list). Before returning `ALREADY_PROPOSED`, verify that the PR actually proposes the same app/environment/digest and contains no out-of-scope edits. Branch names or body markers are search keys, not proof that the contents were already checked.
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Trạng thái remote | Cách xử lý |
+| Remote State | Handling |
 | --- | --- |
-| Không có branch/PR | Tạo đề xuất mới từ base đã kiểm tra |
-| Có branch và PR đúng nội dung | Tái sử dụng, ghi nhận PR thay vì mở thêm |
-| Có branch đúng commit nhưng chưa có PR | Sau khi kiểm chứng, có thể hoàn tất bước mở PR còn thiếu |
-| Có branch/PR cùng tên nhưng nội dung khác | Dừng để điều phối/review, không ghi đè mù |
-| PR đã merge và main đã có artifact | Kết quả có thể là NO_CHANGE sau khi đọc lại main |
-| PR đã đóng không merge | Áp dụng chính sách mở lại/tạo đề xuất mới, không tự coi như đã được chấp nhận |
+| No branch/PR | Create new proposal from checked base |
+| Branch and PR exist with matching contents | Reuse and record PR rather than opening another |
+| Branch exists with right commit but no PR | After verification, complete the missing PR creation step |
+| Branch/PR with same name but different contents | Halt for coordination/review; do not overwrite blindly |
+| PR merged and `main` already has artifact | Result may be `NO_CHANGE` after re-reading `main` |
+| PR closed without merging | Apply reopen/new-proposal policy; never treat as approved |
 
-Nếu lệnh tạo PR timeout, PR có thể đã tồn tại trên server. Truy vấn trạng thái trước khi retry; lỗi mạng không tự chứng minh thao tác phía server chưa diễn ra.
+If the PR creation command times out, the PR may already exist on the server. Query remote state before retrying; a network error does not prove the server-side operation did not occur.
 
-## 10. Đường commit trực tiếp khi chính sách cho phép
+## 10. Direct Commit Path When Policy Allows
 
-Nếu môi trường cho phép bot ghi thẳng branch được theo dõi, bỏ bước tạo PR nhưng vẫn thực hiện validation, stage đúng file, commit và ghi nhận artifact/base/config SHA.
+If an environment allows the bot to write directly to the tracked branch, skip PR creation while still running validation, path-specific staging, committing, and recording artifact/base/config SHAs.
 
-Sau khi commit được tạo từ base phù hợp:
+Once the commit is created from an appropriate base:
 
 ```powershell
 Invoke-GitChecked -GitArguments @('-C', $repoDir, 'push', 'origin', 'HEAD:refs/heads/main')
 ```
 
-Lệnh chỉ thành công khi Git server/policy cho phép và cập nhật đáp ứng quy tắc của ref. Nếu branch đã tiến lên, push có thể bị non-fast-forward. Git mặc định từ chối cập nhật branch làm mất lịch sử; xem [git push](https://git-scm.com/docs/git-push).
+This command succeeds only when the Git server/policy permits it and the update satisfies ref rules. If the branch has moved ahead, the push may be rejected as non-fast-forward. Git rejects branch updates that drop history by default; see [git push](https://git-scm.com/docs/git-push).
 
-Không thêm `--force` hoặc đổi sang credential có bypass chỉ để làm job xanh. Một direct push được chấp nhận có thể trở thành desired state ngay khi Argo CD làm mới; quyền ghi branch chính là một phần của quyền phát hành gián tiếp.
+Do not add `--force` or switch to a bypass credential just to make the job pass. An accepted direct push can become desired state as soon as Argo CD refreshes; write access to the main branch is part of indirect release authority.
 
-Đừng để job tự đổi từ PR sang direct push sau khi PR creation bị lỗi. Chế độ ghi là quyết định chính sách, không phải phương án fallback cho lỗi quyền/API.
+Never let a job fall back automatically from PR creation to a direct push after PR creation fails. Write mode is a policy decision, not a fallback for permission or API errors.
 
-## 11. Branch tiến lên và các lần chạy đồng thời
+## 11. Advancing Branches and Concurrent Runs
 
-### 11.1. Cập nhật từ base mới, không giữ checkout cũ bằng mọi giá
+### 11.1. Updating from the New Base Instead of Clinging to the Old Checkout
 
-Hai job có thể cùng đọc base A. Job thứ nhất tạo thay đổi B, người khác tạo C trên main. Job thứ hai không được xóa C để đẩy một nhánh dựa trên A vào main.
+Two jobs may both read base A. Job 1 creates change B, while someone else lands C on `main`. Job 2 must not wipe out C to force a branch based on A onto `main`.
 
-Trình tự xử lý phù hợp là:
+The proper sequence is:
 
-1. Fetch trạng thái mới và xác định artifact hiện được chọn.
-2. Áp dụng chính sách release: còn cần đề xuất artifact đầu vào không?
-3. Nếu vẫn cần, tạo lại thay đổi cấu trúc từ base mới hoặc tích hợp conflict có kiểm soát.
-4. Chạy lại validation/diff vì ngữ cảnh đã đổi.
-5. Push/mở/cập nhật PR theo chính sách, với giới hạn retry hữu hạn.
+1. Fetch fresh state and identify the currently selected artifact.
+2. Apply release policy: does the input artifact still need to be proposed?
+3. If still needed, re-apply the structural change on top of the new base or perform controlled conflict integration.
+4. Re-run validation/diff since context has changed.
+5. Push/open/update PR per policy, with bounded retries.
 
-Mẫu code trong bài cố ý không reset/force-push branch đã có và không tự giải quyết conflict. Nó là lõi tạo đề xuất mới; hệ thống production cần bao quanh bằng bước điều phối trạng thái remote, chọn release và kiểm tra lại. Khi không đủ dữ kiện, dừng với thông tin cụ thể tốt hơn ghi đè thay đổi khác.
+The code samples in this lesson intentionally do not reset/force-push existing branches or auto-resolve conflicts. They represent the core for creating new proposals; production systems wrap this with remote state orchestration, release selection, and re-validation. When facts are insufficient, halting with clear diagnostics is better than overwriting another change.
 
-### 11.2. Hoàn tất build ngược thứ tự
+### 11.2. Out-of-Order Build Completions
 
-Build 1041 có thể chậm hơn build 1042. Nếu chỉ lấy “job vừa xong” làm phiên bản mới nhất, bot có thể đề xuất quay lại artifact cũ ngoài ý muốn.
+Build 1041 might finish slower than build 1042. If the bot simply treats "whichever job finished last" as the latest version, it may unintentionally propose reverting to an older artifact.
 
-Cần một chính sách thứ tự rõ: source lineage, release identifier do hệ thống phát hành quản lý hoặc một lựa chọn được phê duyệt. Không so sánh ngẫu nhiên chuỗi digest để biết phiên bản nào mới hơn; digest nhận diện nội dung, không mã hóa thứ tự phát hành.
+You need an explicit ordering policy: source lineage, a release identifier managed by the release system, or an approved selection. Do not arbitrarily compare digest strings to decide which version is newer; digests identify content, not release order.
 
-### 11.3. Khóa và concurrency theo đúng miền
+### 11.3. Locking and Concurrency at the Right Scope
 
-Có thể serialize các job đề xuất cho cùng app/môi trường, nhưng không mặc định cần khóa toàn bộ repository cho mọi ứng dụng. PR khác app có thể cùng tồn tại nếu thay đổi độc lập, trong khi sửa base dùng chung cần xét ảnh hưởng rộng hơn.
+You can serialize proposal jobs per app/environment without locking the entire repository for all applications. PRs for different apps can coexist if changes are independent, whereas edits to shared bases require wider impact analysis.
 
-Một khóa CI chỉ bảo vệ các job tuân thủ nó, không chặn người hoặc hệ thống khác push/merge. Vẫn phải xử lý branch đã đổi và kiểm tra trạng thái remote ở thời điểm thao tác.
+A CI lock protects only jobs that participate in it; it does not stop humans or external systems from pushing or merging. You must still handle advancing branches and inspect remote state at operation time.
 
-## 12. Kiểm tra PR và tránh vòng lặp pipeline
+## 12. PR Validation and Avoiding Pipeline Loops
 
-Một quy trình CI có thể tách:
+A CI workflow can separate concerns as follows:
 
 ```mermaid
 flowchart LR
-    S[Source được chấp nhận] --> B[Build và publish artifact]
-    B --> U[Job cập nhật cấu hình]
-    U --> P[Commit hoặc PR]
-    P --> V[Validation cấu hình]
-    V --> M[Thay đổi vào nguồn chính thức]
+    S[Accepted source] --> B[Build and publish artifact]
+    B --> U[Config update job]
+    U --> P[Commit or PR]
+    P --> V[Config validation]
+    V --> M[Change enters official source]
     M --> A[Argo CD]
 ```
 
-Validation cấu hình không nên mặc định build lại source rồi lại ghi một commit cấu hình mới. Chỉ cần một vòng phản hồi sai là bot có thể tạo liên tục commit/build/PR không có giá trị.
+Config validation should not rebuild source by default and then write another config commit. A single misconfigured feedback loop can make bots generate endless useless commits, builds, and PRs.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Trigger build và trigger config khác nhau theo trách nhiệm.
-- Job cập nhật trả NO_CHANGE khi artifact đã đúng.
-- PR cùng promotion key được kiểm tra/tái sử dụng.
-- Workflow/credential tạo PR có thật sự kích hoạt required checks theo hành vi nền tảng không?
-- Việc bỏ qua CI có làm required checks không bao giờ hoàn tất không?
-- Job có được phép chạy workflow/script do nội dung không tin cậy sửa không?
+- Build triggers and config triggers differ by responsibility.
+- The update job returns `NO_CHANGE` when the artifact already matches.
+- PRs with the same promotion key are queried and reused.
+- Does the workflow/credential creating the PR actually trigger required checks under platform behavior?
+- Could skipping CI prevent required checks from ever completing?
+- Is the job allowed to run workflows/scripts edited by untrusted content?
 
-Không dùng `[skip ci]` như cách sửa chung cho mọi vòng lặp. Cần thiết kế trigger và job graph đúng, đồng thời hiểu chính sách checks của nhà cung cấp. GitHub mô tả workflow/trigger như các thành phần cấu hình riêng; xem [Workflows](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflows).
+Do not use `[skip ci]` as a universal fix for every loop. Design triggers and job graphs properly while understanding your provider's check policies. GitHub models workflows and triggers as distinct configuration elements; see [Workflows](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflows).
 
-## 13. Sau merge/push: Argo CD có thực sự nhận phiên bản mới?
+## 13. Post-Merge/Push: Did Argo CD Actually Receive the New Version?
 
-### 13.1. Đọc đúng config commit chính thức
+### 13.1. Reading the Official Config Commit
 
-Sau PR merge, head SHA của PR có thể khác merge/squash SHA. Sau direct push, remote main có thể tiếp tục tiến lên. Đối chiếu commit thực tế đã được chấp nhận và nội dung file tại commit đó.
+After a PR merge, the PR head SHA can differ from the merge/squash SHA. After a direct push, remote `main` might continue advancing. Verify the actual accepted commit and file contents at that commit.
 
 ```powershell
 Invoke-GitChecked -GitArguments @('-C', $repoDir, 'fetch', 'origin')
@@ -597,11 +597,11 @@ $officialConfigCommit = Invoke-GitChecked -GitArguments @('-C', $repoDir, 'rev-p
 Invoke-GitChecked -GitArguments @('-C', $repoDir, 'show', "${officialConfigCommit}:apps/demo/staging/deployment.json")
 ```
 
-Đừng gắn mọi kết quả của đầu `main` hiện tại với riêng PR của bạn nếu có commit khác đồng thời. Nêu rõ revision được phép deploy và kiểm tra nội dung của snapshot ấy.
+Do not attribute everything currently at the tip of `main` solely to your PR if concurrent commits landed. Specify the exact authorized revision and inspect that snapshot's contents.
 
-### 13.2. Quan sát bằng danh tính phù hợp
+### 13.2. Observing with an Appropriate Identity
 
-Trong phiên quản trị/quan sát cluster riêng của lab:
+In the lab's separate cluster admin/observation session:
 
 ```powershell
 argocd app get ci-version-staging --refresh --argocd-context lab-control
@@ -609,9 +609,9 @@ argocd app manifests ci-version-staging --argocd-context lab-control
 argocd app diff ci-version-staging --argocd-context lab-control
 ```
 
-Desired manifest phải dùng image D2 và chỉ đổi phạm vi đã kiểm tra. Nếu app ghim SHA cũ hoặc có override khác, commit mới chưa đủ để nó chọn D2. Sửa đúng nguồn đang sở hữu Application/parameter, không ép live Deployment để che lỗi source.
+The desired manifest must specify image D2 and modify only the checked scope. If the app pins an old SHA or has another override, a new commit alone will not select D2. Fix the source owning the Application/parameter rather than patching the live Deployment to mask a source issue.
 
-Lab đang manual sync. Sau khi xác nhận đúng snapshot và giữ nguồn ổn định, sync revision đã chấp nhận:
+The lab uses manual sync. After confirming the exact snapshot and verifying the source is stable, sync the approved revision:
 
 ```powershell
 argocd app sync ci-version-staging --revision $officialConfigCommit --argocd-context lab-control
@@ -619,47 +619,47 @@ argocd app wait ci-version-staging --sync --health --timeout 240 --argocd-contex
 kubectl --context gitops-lab -n ci-version-staging rollout status deployment/version-update-demo --timeout=240s
 ```
 
-`--revision` chọn snapshot cho operation, không tự đổi việc Application theo main. Nếu main đã có thay đổi mới, đọc lại desired revision và phạm vi trước khi kết luận Synced. Với auto-sync được thiết kế ở hệ thống khác, không cần thêm một lệnh sync từ job đề xuất; xem [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+`--revision` picks the snapshot for that operation without changing the fact that the Application tracks `main`. If `main` has already received newer changes, re-read the desired revision and scope before concluding Synced. In systems configured with auto-sync, there is no need to add a sync command from the proposal job; see [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-### 13.3. Xác minh workload thay vì chỉ nhìn PR
+### 13.3. Verifying the Workload Instead of Just Watching the PR
 
 ```powershell
 kubectl --context gitops-lab -n ci-version-staging get deployment version-update-demo -o jsonpath='{.spec.template.spec.containers[?(@.name=="web")].image}'
 kubectl --context gitops-lab -n ci-version-staging get pods -l app=version-update-demo
 ```
 
-Image desired phải là D2; các Pod active cần thuộc rollout mới và đáp ứng readiness. Khi kiểm tra imageID đa kiến trúc, đối chiếu index/manifest/platform thay vì buộc mọi runtime báo cùng chuỗi digest index.
+The desired image must be D2; active Pods must belong to the new rollout and pass readiness. When checking multi-architecture `imageID` values, reconcile index/manifest/platform rather than forcing every runtime to report the exact index digest string.
 
-Có thể port-forward Service và kiểm tra `GET /` theo giao kèo lab. Với hệ thống thật, bổ sung tiêu chí nghiệp vụ/quan sát của dịch vụ. Push/merge/Synced đều không tự chứng minh mọi tiêu chí runtime đã đạt.
+You can port-forward the Service and test `GET /` per the lab contract. For real systems, add service-level business/observability criteria. Pushing, merging, or reaching Synced does not automatically prove runtime requirements are met.
 
-## 14. Phục hồi bằng thay đổi mới có thể truy vết
+## 14. Recovering via a New Traceable Change
 
-Nếu artifact mới không đạt, đánh giá khả năng quay về artifact trước đó. Tạo commit/PR mới trả đúng image về digest đã biết hoạt động, giữ các cấu hình khác cần giữ, rồi đi lại chuỗi validation/merge/sync/quan sát.
+If the new artifact fails criteria, evaluate rolling back to the prior artifact. Open a new commit/PR restoring the exact image to a known-working digest while preserving other needed config changes, then follow the full validation/merge/sync/observation chain again.
 
-Không reset branch chính hoặc gắn lại tag cũ để lịch sử trông như chưa có lần phát hành. Giữ artifact cũ còn pull được theo thời gian phục hồi yêu cầu. Build lại cùng source để “tái tạo bản cũ” không bảo đảm tạo cùng nội dung.
+Do not reset the main branch or re-tag an old image to make history look as if the release never happened. Keep older artifacts pullable for the required recovery window. Rebuilding the same source to "recreate the old version" is not guaranteed to yield identical contents.
 
-Nếu push/PR lỗi nửa chừng, trước hết xác định đã có gì ở local/remote: commit, branch, PR hoặc merge. Sau đó tiếp tục từ bước thiếu với kiểm tra trạng thái, không chạy lại mọi mutation một cách mù quáng.
+If a push/PR fails partway, first check what exists locally and remotely: commit, branch, PR, or merge. Then resume from the missing step after checking state rather than blindly re-running every mutation.
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Hiện tượng | Nguyên nhân cần xét | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Commit báo nothing to commit | Artifact đã đúng hoặc bộ sửa không tác động đúng chỗ | Trả NO_CHANGE nếu đã xác minh, nếu không thì sửa logic mục tiêu |
-| PR có nhiều file ngoài dự kiến | Workspace bẩn, add toàn bộ, output render lẫn source | Dừng, stage đúng file và quản lý output tạm riêng |
-| File đổi nhưng rendered image không đổi | Override khác hoặc sai key/container/path | Kiểm tra giá trị hiệu lực và schema nguồn |
-| Git lỗi nhưng job vẫn xanh | Không kiểm tra native exit code hoặc nuốt mọi mã lỗi | Phân biệt mã hợp lệ và lỗi, dừng đúng bước |
-| Push non-fast-forward | Branch đích đã có thay đổi mới | Fetch, đánh giá release/base và tạo lại/integrate có kiểm tra |
-| Push xong nhưng không có PR | Bước API thiếu quyền hoặc timeout | Query trạng thái rồi hoàn tất bước mở PR nếu cần |
-| Rerun tạo nhiều PR giống nhau | Không có khóa đề xuất và kiểm tra remote | Dùng app/môi trường/artifact làm khóa, xác minh trước tái sử dụng |
-| Build cũ làm hạ phiên bản | Dùng thứ tự job hoàn tất làm thứ tự release | Áp dụng chính sách release/source rõ ràng |
-| PR merged nhưng app vẫn cũ | App theo nguồn/pin/path khác hoặc chưa sync | Đối chiếu Application live và revision nguồn |
-| Workflow chạy vô hạn | Config update lại kích hoạt build/update cùng chuỗi | Tách trigger/trách nhiệm và xử lý no-op |
-| Job đề xuất cần cluster-admin | Luồng đề xuất và deploy bị trộn quyền | Tách credential/job, chỉ cấp API deploy khi có nhu cầu riêng |
+| Commit says "nothing to commit" | Artifact already matches or edit missed target | Return `NO_CHANGE` if verified; otherwise fix target logic |
+| PR contains unexpected extra files | Dirty workspace, `add .`, render outputs mixed into source | Stop, stage exact files, store temporary outputs separately |
+| File changed but rendered image unchanged | Higher override or wrong key/container/path | Check effective values and source schema |
+| Git failed yet job stayed green | Native exit codes unchecked or errors swallowed | Distinguish valid codes from errors and halt at the right step |
+| Non-fast-forward push rejected | Target branch received newer changes | Fetch, re-evaluate release/base, and recreate/integrate cleanly |
+| Pushed branch yet no PR exists | API step lacked permissions or timed out | Query state, then complete PR creation if needed |
+| Re-run opens duplicate PRs | Missing proposal key and remote lookup | Key on app/environment/artifact and verify before reusing |
+| Older build downgrades version | Using job completion time as release order | Enforce explicit release/source ordering policy |
+| PR merged yet app stays on old version | App tracks different source/pin/path or hasn't synced | Inspect live Application and source revision |
+| Workflow loops infinitely | Config update triggers build/update in same loop | Separate triggers/responsibilities and handle no-ops |
+| Proposal job asks for cluster-admin | Proposal and deploy flows mixed permissions | Separate credentials/jobs; grant deploy API only if specifically required |
 
-## 16. Tiêu chí hoàn thành và dọn lab
+## 16. Lab Completion Criteria and Cleanup
 
-Bài đạt mục tiêu khi bạn có thể chứng minh job chọn đúng mục tiêu, cập nhật duy nhất image về mặt cấu trúc, trả NO_CHANGE đúng lúc và chỉ stage file được phép. Với đường PR, cần có đề xuất remote thực tế và trạng thái rõ; với direct commit, cần biết chính sách nào cho phép push và config SHA nào đã vào nguồn chính thức.
+This lesson succeeds when you can demonstrate that the job selects the exact target, structurally updates only the image, returns `NO_CHANGE` when appropriate, and stages only the allowed file. For the PR path, there must be a real remote proposal and clear status tracking; for direct commit, you must know which policy allows pushing and which config SHA entered the official source.
 
-Cần giải thích được cách xử lý branch tiến lên, PR đã có, lỗi mạng không rõ kết quả và build hoàn tất ngược thứ tự. Kết quả Git/PR được báo riêng với kết quả Argo CD/runtime.
+You should be able to explain how to handle advancing branches, existing PRs, network timeouts with unknown outcomes, and out-of-order build completions. Git/PR outcomes must be reported separately from Argo CD/runtime outcomes.
 
-Nếu thực hành deploy và dọn lab, dừng port-forward, kiểm tra nguồn sở hữu Application để tránh tự tạo lại, chọn rõ giữ hay xóa Deployment/Service và đọc finalizer/cascade thực tế. Chỉ dọn namespace/tài nguyên lab đã xác nhận ownership; không xóa credential dùng chung hoặc artifact vẫn cần cho rollback. Nhánh/PR lab chỉ đóng/dọn theo trạng thái đã xác minh, không xóa branch của đề xuất còn đang được người khác review.
+If practicing deployment and cleaning up the lab, stop port-forwarding, check which source owns the Application to prevent recreation, explicitly decide whether to keep or delete the Deployment/Service, and check actual finalizers/cascade behavior. Clean up only lab namespaces/resources with confirmed ownership; never delete shared credentials or artifacts still needed for rollback. Close/delete lab branches/PRs only according to verified state, and never delete branches of proposals still under review by others.

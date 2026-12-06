@@ -1,44 +1,44 @@
-# Sử dụng Helm repository hoặc registry OCI làm nguồn
+# Using a Helm Repository or OCI Registry as a Source
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể nhận diện ba cách lấy gói triển khai: Helm repository qua HTTP(S), Helm chart trong OCI registry và OCI artifact được dùng trực tiếp làm source. Bạn sẽ đọc đúng `repoURL`, `chart`, `path`, `targetRevision`, chọn cơ chế credential tương ứng và kiểm tra manifest trước khi đồng bộ.
+After this lesson, you can recognize three ways to retrieve deployment packages: HTTP(S) Helm repositories, Helm charts in an OCI registry, and OCI artifacts used directly as a source. You will read `repoURL`, `chart`, `path`, and `targetRevision` accurately, select the matching credential mechanism, and inspect manifests before syncing.
 
-Bài thuộc chương **Nguồn triển khai** của module `DEVOPS_ARGO_CD`. Các domain `charts.example.com`, `registry.example.com` và chart `catalog` bên dưới là ví dụ thiết kế, không phải dịch vụ có sẵn để chạy. Cần thay bằng nguồn, chart và version thực sự tồn tại trong môi trường thực hành.
+This lesson belongs to the **Deployment Sources** chapter of the `DEVOPS_ARGO_CD` module. Domains `charts.example.com`, `registry.example.com`, and chart `catalog` below are design examples, not live services ready to run. Replace them with sources, charts, and versions that actually exist in your practice environment.
 
-## 1. Gói triển khai vẫn cần một nguồn khai báo mong muốn
+## 1. Deployment Packages Still Need a Declarative Source of Desired State
 
-Git có thể lưu Application, values và quyết định chọn phiên bản, trong khi chart hoặc manifest đóng gói được phân phối qua repository/registry. Đây là một mô hình phù hợp khi đội nền tảng phát hành gói có version và đội ứng dụng chọn gói đó cho từng môi trường.
+Git can store Applications, values, and version selections, while packaged charts or manifests are distributed via repositories/registries. This model fits when a platform team publishes versioned packages and application teams select those packages for each environment.
 
 ```mermaid
 flowchart LR
-    G[Git: Application và lựa chọn phiên bản] --> A[Argo CD]
-    R[Repository hoặc registry: gói triển khai] --> A
-    A --> M[Render manifest mong muốn]
-    M --> C[So sánh và đồng bộ tới cluster]
+    G[Git: Application and version selection] --> A[Argo CD]
+    R[Repository or registry: deployment package] --> A
+    A --> M[Render desired manifests]
+    M --> C[Compare and sync to cluster]
 ```
 
-Ví dụ, Git ghi rằng production dùng chart `catalog` phiên bản `1.4.2` cùng một tập values. Registry cung cấp gói tương ứng. Review thay đổi trong Git có thể chuyển lựa chọn sang `1.4.3`; đó là quyết định triển khai có thể truy vết.
+For example, Git records that production uses chart `catalog` version `1.4.2` with a set of values. The registry provides the corresponding package. Reviewing a change in Git can shift the selection to `1.4.3`; that is a traceable deployment decision.
 
-Registry không thay thế mọi phần của quy trình GitOps. Vẫn cần biết ai được đổi Application, ai được phát hành gói và làm sao chứng minh gói được triển khai là gói đã được chấp thuận.
+A registry does not replace every part of the GitOps workflow. You still need to know who may update the Application, who publishes packages, and how to prove the deployed package is the approved one.
 
-## 2. Phân biệt ba dạng source trước khi điền YAML
+## 2. Distinguish the Three Source Forms Before Writing YAML
 
-| Dạng nguồn | repoURL minh họa | Field chọn gói | targetRevision | path |
+| Source type | Illustrative repoURL | Package selection field | targetRevision | path |
 | --- | --- | --- | --- | --- |
-| Helm repository HTTP(S) | `https://charts.example.com/platform` | `chart: catalog` | Version chart | Không dùng để chọn chart |
-| Helm source lấy chart qua OCI | `registry.example.com/platform` | `chart: catalog` | Version chart | Không dùng thay chart |
-| OCI artifact trực tiếp | `oci://registry.example.com/platform/catalog-bundle` | Artifact đã nằm trong repoURL | Tag hoặc digest artifact | Đường dẫn trong artifact đã giải nén |
+| HTTP(S) Helm repository | `https://charts.example.com/platform` | `chart: catalog` | Chart version | Not used to select chart |
+| Helm source fetching chart via OCI | `registry.example.com/platform` | `chart: catalog` | Chart version | Not used instead of chart |
+| Direct OCI artifact | `oci://registry.example.com/platform/catalog-bundle` | Artifact is already in `repoURL` | Artifact tag or digest | Path inside extracted artifact |
 
-Hai dòng OCI không có cùng quy ước cấu hình. Với Helm source dùng OCI, ví dụ chính thức bỏ `oci://` và dùng `chart`. Với OCI source trực tiếp, `oci://` là dấu hiệu của nguồn và `path` chọn nội dung bên trong. [Ví dụ Helm của Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/), [nguồn OCI trực tiếp](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/).
+The two OCI rows do not share the same configuration convention. For a Helm source using OCI, official examples omit `oci://` and use `chart`. For a direct OCI source, `oci://` signals the source and `path` selects content inside. [Argo CD Helm examples](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/), [direct OCI source](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/).
 
-Đừng ghép một nửa cấu hình từ mỗi cách. Trước tiên trả lời: “Tôi đang yêu cầu Argo CD lấy một Helm chart theo cơ chế Helm, hay lấy một OCI artifact rồi xử lý nội dung của artifact đó?”
+Do not mix half a configuration from each approach. First answer: “Am I asking Argo CD to fetch a Helm chart via Helm's mechanism, or fetch an OCI artifact and process that artifact's contents?”
 
-## 3. Helm repository HTTP(S) có index và các chart được đóng gói
+## 3. HTTP(S) Helm Repositories Have an Index and Packaged Charts
 
-Một Helm repository truyền thống cung cấp `index.yaml` mô tả chart và phiên bản, cùng các vị trí tải gói. Nó không phải repository Git chỉ vì URL có chữ repository. [Helm Chart Repository Guide](https://helm.sh/docs/topics/chart_repository/).
+A traditional Helm repository serves an `index.yaml` describing charts and versions along with package download locations. It is not a Git repository simply because its URL contains the word repository. [Helm Chart Repository Guide](https://helm.sh/docs/topics/chart_repository/).
 
-Application minh họa:
+Illustrative Application:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -57,21 +57,21 @@ spec:
     namespace: catalog-lab
 ```
 
-Đọc cấu hình theo thứ tự:
+Read the configuration in order:
 
-1. Tìm repository tại URL được khai báo.
-2. Chọn chart có tên `catalog` trong repository đó.
-3. Chọn version chart `1.4.2`.
-4. Render thành Kubernetes manifest.
-5. So sánh manifest với đích được chỉ định.
+1. Locate the repository at the declared URL.
+2. Select the chart named `catalog` in that repository.
+3. Select chart version `1.4.2`.
+4. Render into Kubernetes manifests.
+5. Compare manifests against the specified destination.
 
-Ví dụ giả định AppProject `platform-lab` đã tồn tại và cho phép nguồn/đích, namespace đích đã được chuẩn bị, Argo CD đã có quyền cần thiết. Không có automated sync trong ví dụ; người học kiểm tra trạng thái và diff trước khi yêu cầu sync.
+The example assumes AppProject `platform-lab` already exists and allows the source/destination, the target namespace is prepared, and Argo CD has the required permissions. Automated sync is absent in the example; learners check status and diff before requesting a sync.
 
-Một URL trỏ thẳng tới trang web giới thiệu chart hoặc tới `index.yaml` không tự có cùng ý nghĩa với URL gốc repository mà cấu hình đang cần. Khi gặp lỗi tải index, hãy đối chiếu hướng dẫn của nhà cung cấp nguồn.
+A URL pointing directly to a chart landing web page or to `index.yaml` does not automatically carry the same meaning as the base repository URL the configuration expects. When encountering index download errors, check the source provider's guidance.
 
-## 4. Chart trong Git và chart trong repository dùng cách định vị khác
+## 4. Charts in Git vs. Charts in Repositories Use Different Locators
 
-Chart nằm trong Git thường được định vị bằng Git revision và đường dẫn:
+A chart stored in Git is usually located by Git revision and path:
 
 ```yaml
 source:
@@ -80,7 +80,7 @@ source:
   path: charts/catalog
 ```
 
-Chart đã được phát hành vào Helm repository được định vị bằng tên chart và version:
+A chart published to a Helm repository is located by chart name and version:
 
 ```yaml
 source:
@@ -89,15 +89,15 @@ source:
   targetRevision: 1.4.2
 ```
 
-Vì vậy, không chuyển một Application từ Git sang Helm repository bằng cách chỉ đổi URL và giữ nguyên suy nghĩ rằng `path: charts/catalog` vẫn chọn chart. Field có ý nghĩa theo dạng source. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+Therefore, do not migrate an Application from Git to a Helm repository by merely changing the URL while assuming `path: charts/catalog` still picks the chart. Fields carry meaning according to source type. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Đây cũng là lý do một Git SHA không phải version phù hợp cho mọi `targetRevision`. Cùng tên field nhưng đối tượng được chọn có thể là commit, chart version hoặc OCI artifact reference.
+This is also why a Git SHA is not a suitable version for every `targetRevision`. The same field name selects a commit, a chart version, or an OCI artifact reference depending on the source.
 
-## 5. Dùng Helm chart từ OCI registry theo cơ chế Helm
+## 5. Using a Helm Chart from an OCI Registry via Helm Mechanism
 
-OCI registry có thể phân phối Helm chart đóng gói. Helm sử dụng khả năng lưu trữ artifact của registry; đây không đòi hỏi chart phải được phục vụ qua một `index.yaml` HTTP truyền thống. [Helm và OCI registries](https://helm.sh/docs/topics/registries/).
+An OCI registry can distribute packaged Helm charts. Helm leverages the registry's artifact storage capabilities; this does not require serving charts through a traditional HTTP `index.yaml`. [Helm and OCI registries](https://helm.sh/docs/topics/registries/).
 
-Với dạng Helm source phổ biến của Argo CD:
+With Argo CD's common Helm source form:
 
 ```yaml
 source:
@@ -106,20 +106,20 @@ source:
   targetRevision: 1.4.2
 ```
 
-Ở đây:
+Here:
 
-- Repository URL không có tiền tố `oci://`.
-- `chart` mang tên chart cần lấy.
-- `targetRevision` chọn version chart.
-- Credential của repository Helm OCI cần bật khả năng OCI tương ứng.
+- The repository URL omits the `oci://` prefix.
+- `chart` carries the name of the chart to fetch.
+- `targetRevision` selects the chart version.
+- The Helm OCI repository credential must enable the corresponding OCI capability.
 
-Chỉ xóa hoặc thêm scheme vào một URL mà không đổi đúng dạng source và credential thường dẫn tới lỗi khó hiểu. Ví dụ, HTTP Helm repository cố đọc index từ một địa chỉ chỉ phục vụ OCI API sẽ không trở thành OCI source vì cùng sử dụng HTTPS ở tầng truyền tải.
+Simply stripping or adding a scheme on a URL without fixing the source type and credentials often leads to confusing errors. For example, an HTTP Helm repository trying to fetch an index from an address serving only the OCI API will not become an OCI source just because both use HTTPS at the transport layer.
 
-Khi dùng CLI Helm để thử tải, cú pháp URL có thể khác field Application. Lệnh Helm CLI dùng `oci://.../catalog` không có nghĩa phải sao chép nguyên chuỗi đó vào `repoURL` của dạng Helm source có `chart` ở trên.
+When testing downloads with the Helm CLI, URL syntax may differ from Application fields. That a Helm CLI command uses `oci://.../catalog` does not mean you should copy that exact string into `repoURL` of the Helm source form using `chart` above.
 
-## 6. OCI artifact trực tiếp: định vị toàn bộ artifact trong repoURL
+## 6. Direct OCI Artifacts: Locating the Entire Artifact in repoURL
 
-Argo CD còn hỗ trợ OCI source trực tiếp. Ví dụ một bundle chứa manifest:
+Argo CD also supports direct OCI sources. Example of a bundle containing manifests:
 
 ```yaml
 source:
@@ -128,57 +128,57 @@ source:
   path: .
 ```
 
-`path: .` chọn gốc nội dung sau khi giải nén. Nếu bundle có thư mục con phù hợp, path có thể chọn thư mục đó. Với artifact là OCI Helm chart theo media type Helm, hướng dẫn Argo CD yêu cầu `path: .`.
+`path: .` selects the root of the extracted content. If the bundle has a suitable subdirectory, `path` can select that directory. For an artifact that is an OCI Helm chart per Helm media type, Argo CD guidance requires `path: .`.
 
-Có thể dùng tag hoặc digest thật đã xác minh làm `targetRevision` của OCI source trực tiếp. Digest phải là danh tính artifact mà registry thực sự cung cấp; không dùng một chuỗi ngẫu nhiên để làm cấu hình chạy thật.
+A verified real tag or digest can be used as `targetRevision` for a direct OCI source. The digest must be the artifact identity actually provided by the registry; do not use a random string as a live configuration.
 
-Không phải mọi container image đều là gói manifest phù hợp. Theo hướng dẫn hiện hành, OCI source có yêu cầu về một layer và media type được repo-server chấp nhận. Các dạng mặc định gồm layer tar+gzip của OCI và nội dung chart Helm. Nếu gặp artifact không tương thích, cần kiểm tra cách đóng gói thay vì chỉ thay tên file. [Quy tắc OCI source](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/).
+Not every container image is a valid manifest package. Under current guidance, OCI sources require a single layer and an accepted media type on the repo-server. Defaults include OCI tar+gzip layers and Helm chart contents. If you encounter an incompatible artifact, inspect how it was packaged rather than merely renaming files. [OCI source rules](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/).
 
-Khả năng OCI source trực tiếp phụ thuộc phiên bản Argo CD đang vận hành. Kiểm tra tài liệu đúng phiên bản trước khi áp dụng vào hệ thống cũ; đừng suy rằng mọi bản từng hỗ trợ Helm OCI đều đã hỗ trợ mọi dạng OCI artifact trực tiếp.
+Direct OCI source support depends on the Argo CD version in operation. Check the documentation for your exact version before applying it to older systems; do not assume every release that supported Helm OCI also supported every form of direct OCI artifact.
 
-## 7. Argo CD dùng Helm để render, rồi quản lý vòng đời tài nguyên
+## 7. Argo CD Uses Helm to Render, Then Manages Resource Lifecycles
 
-Khi dùng Helm source, Argo CD sử dụng Helm để tạo manifest. Vòng đời ứng dụng do Argo CD quản lý. Vì vậy, một Application Helm được sync không có nghĩa bạn đã thực hiện một lệnh `helm install` độc lập và có thể điều hành song song bằng một Helm release khác. [Cách tích hợp Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
+When using a Helm source, Argo CD invokes Helm to generate manifests. The application lifecycle is managed by Argo CD. Thus, syncing a Helm Application does not mean you ran an independent `helm install` and can operate it in parallel with a separate Helm release. [How Helm integrates](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
 
-Hệ quả thực hành: khi muốn biết desired state hoặc lịch sử đồng bộ, hãy đọc Application, manifest, diff và operation của Argo CD. Không dùng việc `helm list` trên máy cá nhân không hiển thị release làm bằng chứng rằng workload chưa được triển khai.
+Practical consequence: to check desired state or sync history, read Argo CD's Application, manifests, diff, and operations. Do not treat `helm list` on a personal machine showing no release as proof that the workload has not been deployed.
 
-Tránh để hai cơ chế cùng thay đổi một tập tài nguyên. Nếu một deployment đang được quản lý bằng quy trình Helm riêng và bạn muốn chuyển sang Argo CD, cần kế hoạch chuyển quyền quản lý, kiểm tra định danh tài nguyên và chính sách xóa phù hợp.
+Avoid having two mechanisms modify the same set of resources. If a deployment is currently managed by a separate Helm workflow and you want to move it to Argo CD, plan the ownership handover, resource identities, and deletion policies appropriately.
 
-## 8. Chọn version gói khác với chọn version ứng dụng
+## 8. Selecting a Package Version Is Different from Selecting an Application Version
 
-Một chart có thể có:
-
-```text
-Chart version:       1.4.2
-appVersion khai báo:  3.8.0
-Image trong manifest: registry.example.com/apps/catalog:3.8.1
-```
-
-Ba thông tin có thể khác nhau theo thiết kế. `targetRevision: 1.4.2` trong Helm source chọn chart version, không tự ép mọi image thành `1.4.2` và cũng không chứng minh image đúng bằng appVersion.
-
-Hãy kiểm tra manifest sau render để biết image thực tế và những giá trị môi trường đã ghi đè. Một bản chart mới có thể chỉ sửa template hoặc giá trị mặc định; một thay đổi values cũng có thể đổi workload mà chart version giữ nguyên.
-
-Để lần triển khai dễ truy vết, nên ghi nhận một bộ thông tin:
+A chart can have:
 
 ```text
-Nguồn gói + version/digest gói
-+ revision của cấu hình Application/values
-+ đầu vào render liên quan
-+ danh tính image/artifact ứng dụng
-+ kết quả operation và kiểm chứng workload
+Chart version:          1.4.2
+Declared appVersion:    3.8.0
+Image in manifest:      registry.example.com/apps/catalog:3.8.1
 ```
 
-Đây là cách thiết kế hồ sơ phát hành, không phải một field duy nhất có sẵn bảo đảm mọi điều trên. Khi registry cho phép ghi đè một tag, tên tag tự nó chưa đủ để chứng minh nội dung bất biến.
+These three values can differ by design. `targetRevision: 1.4.2` in a Helm source selects the chart version; it does not force every image to `1.4.2` and does not prove the active image equals `appVersion`.
 
-## 9. Values cần được đặt đúng nơi và đúng schema của chart
+Inspect the rendered manifests to see the actual image and environment overrides. A new chart release might only fix templates or defaults; a values change can alter the workload while the chart version stays unchanged.
 
-Bạn có thể cung cấp cấu hình qua `source.helm`, chẳng hạn `valuesObject`. Các key phải được chart thực tế hỗ trợ. Không có quy tắc chung rằng mọi chart đều nhận `replicaCount`, `image.tag` hay `service.type` theo cùng một cấu trúc.
+To keep deployments traceable, record a complete set of information:
 
-Một thiết kế dễ review là lưu giá trị môi trường cùng Application hoặc ở một repository cấu hình được chọn rõ revision. Nếu có nhiều cơ chế override, cần biết giá trị nào thắng và đọc manifest cuối cùng; chỉ nhìn file mặc định của chart có thể bỏ sót thay đổi.
+```text
+Package source + package version/digest
++ revision of Application/values config
++ relevant render inputs
++ application image/artifact identity
++ operation result and workload verification
+```
 
-Với chart lấy từ Helm repository, một `valueFiles` thông thường không tự đọc file bất kỳ trên laptop hoặc repository Git khác. Để kết hợp chart bên ngoài với values trong Git, Argo CD cung cấp multiple sources và reference cho value files. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+This is how you design a release record, not a built-in single field guaranteeing all of the above. When a registry permits overwriting a tag, a tag name alone is insufficient to prove immutable content.
 
-Ví dụ cấu trúc riêng của `spec`:
+## 9. Values Must Be Placed in the Right Spot and Match the Chart Schema
+
+You can supply configuration via `source.helm`, such as `valuesObject`. Keys must be supported by the actual chart. There is no universal rule that every chart accepts `replicaCount`, `image.tag`, or `service.type` with the exact same structure.
+
+A review-friendly design stores environment values alongside the Application or in a configuration repository at an explicit revision. When multiple override layers exist, know which value wins and inspect the final manifest; looking only at the chart's default values file can miss changes.
+
+For a chart fetched from a Helm repository, an ordinary `valueFiles` entry does not automatically read an arbitrary file on your laptop or another Git repository. To combine an external chart with values in Git, Argo CD provides multiple sources and value file references. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+
+Example `spec` snippet:
 
 ```yaml
 project: platform-lab
@@ -197,19 +197,19 @@ destination:
   namespace: catalog-lab
 ```
 
-`$values` bắt nguồn từ `ref: values`; đường dẫn theo sau được tính từ root repository Git đó. Source Git ở ví dụ chỉ cung cấp values vì không khai báo path để sinh manifest. Với multiple sources, dùng `sources`; không dựa vào một `source` cũ song song. Trong môi trường cần cố định đầu vào, chọn revision Git phù hợp thay vì giữ nhánh di động theo thói quen.
+`$values` originates from `ref: values`; the following path is relative to that Git repository's root. The Git source in the example only provides values because it declares no `path` to generate manifests. With multiple sources, use `sources`; do not rely on a legacy `source` alongside it. In environments requiring pinned inputs, select an appropriate Git revision instead of leaving a moving branch out of habit.
 
-## 10. Credential phải khớp loại nguồn đang dùng
+## 10. Credentials Must Match the Active Source Type
 
-Ba dạng nguồn có cách đăng ký tương ứng:
+The three source forms have corresponding registration types:
 
-| Nguồn | Loại đăng ký credential | Điểm cần khớp |
+| Source | Credential registration type | What must match |
 | --- | --- | --- |
-| HTTP(S) Helm repository | `helm` | URL repository và cơ chế xác thực HTTP |
-| Helm OCI | `helm`, bật OCI | URL theo quy ước Helm OCI, không có scheme OCI |
-| OCI source trực tiếp | `oci` | URL OCI tương ứng artifact/source |
+| HTTP(S) Helm repository | `helm` | Repository URL and HTTP auth mechanism |
+| Helm OCI | `helm`, OCI enabled | URL per Helm OCI convention, no OCI scheme |
+| Direct OCI source | `oci` | OCI URL matching the artifact/source |
 
-Với repository Helm OCI riêng tư, cấu trúc Secret minh họa:
+For a private Helm OCI repository, illustrative Secret structure:
 
 ```yaml
 apiVersion: v1
@@ -229,54 +229,54 @@ stringData:
   password: REPLACE_WITH_REGISTRY_TOKEN
 ```
 
-Đây là khuôn cấu hình, không phải Secret sẵn sàng để apply. Cung cấp token thật qua cơ chế quản lý bí mật của tổ chức. Chỉ cấp quyền đọc/pull cần thiết cho nguồn triển khai và không commit credential rõ vào Git.
+This is a configuration template, not a Secret ready to apply. Supply the real token through your organization's secret management mechanism. Grant only the read/pull permissions needed for deployment sources and do not commit plaintext credentials to Git.
 
-Tài liệu repository riêng tư hướng dẫn Helm OCI với `enableOCI`; tài liệu OCI có kiểu repository `oci` cho source trực tiếp. Không dùng việc “đã thêm một registry có cùng hostname” làm bằng chứng rằng mọi dạng source và mọi repository con đều đã được xác thực đúng. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/), [OCI credentials](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/).
+The private repositories doc covers Helm OCI with `enableOCI`; the OCI doc covers repository type `oci` for direct sources. Do not treat “already added a registry with the same hostname” as proof that every source type and every sub-repository is properly authenticated. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/), [OCI credentials](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/).
 
-Mạng, CA/TLS, quyền token và quyền đọc repository là những lớp kiểm tra khác nhau. Đừng đổi sang bỏ xác minh TLS để xử lý một token thiếu quyền. Với CA nội bộ, cấu hình trust phù hợp cho Argo CD theo chính sách hệ thống.
+Networking, CA/TLS, token permissions, and repository read permissions are distinct check layers. Do not switch to skipping TLS verification to deal with an under-permissioned token. For internal CAs, configure appropriate trust for Argo CD per system policy.
 
-## 11. Credential tải chart và credential kéo image phục vụ hai bên khác nhau
+## 11. Chart Pull Credentials and Image Pull Credentials Serve Two Different Sides
 
-Giả sử repo-server tải chart từ `registry.example.com/platform/catalog`. Sau render, Deployment yêu cầu image `registry.example.com/apps/catalog`.
+Suppose repo-server pulls a chart from `registry.example.com/platform/catalog`. After rendering, the Deployment requests image `registry.example.com/apps/catalog`.
 
 ```text
-repo-server → đọc chart/artifact nguồn
-kubelet trên node → kéo container image để chạy Pod
+repo-server → reads source chart/artifact
+kubelet on node → pulls container image to run Pod
 ```
 
-Đăng ký repository trong Argo CD không tự cung cấp image pull credential cho Pod. Nếu Application render thành công nhưng Pod có `ImagePullBackOff`, hãy kiểm tra image reference, quyền registry của workload/node và cấu hình pull secret/identity tương ứng.
+Registering a repository in Argo CD does not automatically provide image pull credentials for Pods. If the Application renders successfully yet Pods show `ImagePullBackOff`, check the image reference, workload/node registry permissions, and the corresponding pull secret/identity configuration.
 
-Ngược lại, Pod hiện tại vẫn chạy được không chứng minh repo-server có quyền tải chart phiên bản tiếp theo. Tách hai luồng này khi điều tra giúp tránh xoay nhầm token hoặc sửa nhầm service account.
+Conversely, that the current Pod is still running does not prove repo-server has permission to fetch the next chart version. Separating these two flows during investigations helps avoid rotating the wrong token or editing the wrong service account.
 
-## 12. AppProject vẫn kiểm soát nguồn và đích được phép
+## 12. AppProject Still Controls Allowed Sources and Destinations
 
-Credential trả lời “Argo CD có thể truy cập nguồn này không?”. AppProject còn kiểm soát những nguồn, đích và loại tài nguyên mà Application được phép sử dụng. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+Credentials answer “can Argo CD access this source?”. AppProject still controls which sources, destinations, and resource kinds an Application is allowed to use. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Một repository có trạng thái kết nối thành công vẫn có thể bị từ chối ở Application vì project không cho phép source URL hoặc destination tương ứng. Với multiple sources, xem xét cả nguồn chart và nguồn values.
+A repository with a successful connection status can still be rejected in an Application because the project does not allow the corresponding source URL or destination. With multiple sources, check both the chart source and the values source.
 
-Quy trình chuẩn bị hợp lý:
+Sensible preparation workflow:
 
-1. Xác định nguồn cụ thể và quyền đọc cần cấp.
-2. Đăng ký credential đúng loại và đúng URL khi nguồn yêu cầu.
-3. Khai báo phạm vi source/destination cần thiết trong project.
-4. Xác nhận quyền loại tài nguyên mà chart sinh ra, đặc biệt tài nguyên cấp cluster.
-5. Kiểm tra render và diff trong Application trước sync.
+1. Identify specific sources and read permissions to grant.
+2. Register credentials of the right type and URL when required by the source.
+3. Declare needed source/destination scopes in the project.
+4. Confirm permissions for resource kinds generated by the chart, especially cluster-scoped resources.
+5. Verify render and diff in the Application before syncing.
 
-Không mở toàn bộ nguồn/đích chỉ để làm mất thông báo lỗi. Hãy sửa điều kiện đang từ chối theo phạm vi ứng dụng thực sự cần.
+Do not open up all sources/destinations merely to silence an error message. Fix the rejecting condition according to what the application genuinely needs.
 
-## 13. Thực hành theo các cổng kiểm tra có thể quan sát
+## 13. Practicing with Observable Verification Gates
 
-### Chuẩn bị
+### Preparation
 
-Cần có Argo CD hoạt động, quyền xem/quản lý Application lab, AppProject và namespace đích phù hợp. Chọn một chart có sẵn trong môi trường được phép sử dụng; ghi lại URL, tên, version thật, schema values và danh sách tài nguyên dự kiến.
+You need a working Argo CD instance, permissions to view/manage the lab Application, an appropriate AppProject, and a destination namespace. Pick an existing chart in an allowed environment; record the URL, name, real version, values schema, and expected resource list.
 
-Nếu muốn thử cả HTTP và OCI, dùng các tên Application/namespace hoặc lượt thực hành tách biệt để tránh hai Application cùng quản lý một tài nguyên. Bài không yêu cầu tự phát hành một gói vào registry.
+If you want to test both HTTP and OCI, use separate Application/namespace names or separate practice runs to avoid two Applications managing the same resources. The lesson does not require publishing a package into a registry yourself.
 
-### Tạo cấu hình được review
+### Create a Reviewed Configuration
 
-Chọn đúng một dạng source, thay các địa chỉ ví dụ, khai báo version rõ ràng và lưu Application ở nguồn quản lý của bạn. Chuẩn bị credential bằng kênh bí mật thích hợp nếu cần. Đưa cấu hình vào Argo CD theo quy trình lab đang có.
+Pick exactly one source type, replace example addresses, declare an explicit version, and save the Application in your authoritative source. Prepare credentials via an appropriate secret channel if needed. Apply the configuration into Argo CD following your lab workflow.
 
-### Quan sát trước sync
+### Observe Before Syncing
 
 ```bash
 argocd repo list
@@ -285,53 +285,53 @@ argocd app manifests catalog-helm-lab
 argocd app diff catalog-helm-lab
 ```
 
-Tên Application cần khớp bản thực hành. Kiểm tra source đã resolve, không có lỗi render, namespace/tài nguyên và image đúng dự kiến. Đặc biệt xem chart có tạo CRD, ClusterRole hoặc tài nguyên ngoài phạm vi lab không.
+The Application name must match your practice instance. Check that the source resolved, there are no render errors, and namespaces/resources/images match expectations. In particular, check whether the chart creates CRDs, ClusterRoles, or resources outside the lab scope.
 
-### Đồng bộ và kiểm chứng
+### Sync and Verify
 
-Khi diff đã được chấp thuận, sync theo quy trình lab rồi quan sát operation và workload. Kết nối repository thành công chỉ xác nhận một phần; cần kết quả render, sync, health và kiểm tra chức năng phù hợp để đánh giá lần triển khai.
+Once the diff is approved, sync per lab workflow and observe the operation and workload. A passing repository connection confirms only part of the path; you need render, sync, health, and appropriate functional checks to assess a deployment.
 
-### Thử thay một đầu vào
+### Try Changing One Input
 
-Chọn một version chart khác đã được chuẩn bị hoặc sửa một values hợp lệ. Review thay đổi ở nguồn sở hữu Application/values rồi xem diff mới. Ghi rõ thay đổi đến từ gói hay cấu hình, không đánh đồng cả hai.
+Select another prepared chart version or edit one valid value. Review the change at the Application/values owner and inspect the new diff. Clearly distinguish whether the change came from the package or the configuration rather than conflating both.
 
-## 14. Điều tra lỗi theo bước đang thất bại
+## 14. Investigating Errors by Failing Step
 
-| Dấu hiệu | Kiểm tra ưu tiên |
+| Symptom | Priority check |
 | --- | --- |
-| Tải index thất bại | Nguồn có phải HTTP Helm repository; URL gốc, mạng và TLS |
-| Không tìm thấy chart/version | Tên chart, version đã phát hành và quyền đọc đúng repository |
-| OCI bị đọc như Helm HTTP | Dạng source, loại credential và cấu hình enable OCI |
-| Unauthorized/denied | Identity, quyền pull, token hết hạn và đường dẫn repository |
-| Artifact không giải nén/đọc được | Đóng gói, layer, media type và path |
-| Không tìm thấy values file | Source chứa file, reference và đường dẫn từ root tương ứng |
-| Manifest render lỗi | Schema values, dependency và công cụ render thực tế |
-| Project từ chối nguồn/đích | Điều kiện AppProject thay vì chỉ kiểm tra credential |
-| Sync bị từ chối tài nguyên | Quyền Kubernetes, project và loại tài nguyên chart sinh ra |
-| Render được nhưng Pod không kéo image | Luồng pull image của workload/node |
+| Failed to load index | Is the source an HTTP Helm repository; base URL, network, and TLS |
+| Chart/version not found | Chart name, published version, and read permissions on the right repository |
+| OCI read as HTTP Helm | Source form, credential type, and `enableOCI` configuration |
+| Unauthorized/denied | Identity, pull permissions, expired token, and repository path |
+| Artifact cannot be extracted/read | Packaging, layers, media type, and path |
+| Values file not found | Source containing the file, reference, and path from the corresponding root |
+| Manifest render error | Values schema, dependencies, and actual renderer tool |
+| Project rejects source/destination | AppProject rules rather than only checking credentials |
+| Sync rejected for resource | Kubernetes permissions, project, and resource kinds generated by the chart |
+| Renders fine yet Pod fails to pull image | Workload/node image pull flow |
 
-Đọc thông báo lỗi và operation cụ thể trước khi thay cấu hình. Hard refresh có thể hữu ích khi cần bỏ cache manifest, nhưng không tạo ra version chưa được phát hành, không cấp quyền còn thiếu và không biến artifact sai định dạng thành hợp lệ.
+Read the exact error message and operation status before editing configuration. A hard refresh can help when clearing manifest cache, but does not create an unpublished version, does not grant missing permissions, and does not turn a malformed artifact into a valid one.
 
-## 15. Nâng cấp và khôi phục cần kiểm soát cả gói lẫn values
+## 15. Upgrades and Rollbacks Require Controlling Both Package and Values
 
-Trước khi đổi chart version, xem thay đổi template, giá trị mặc định, API Kubernetes, dependency và hướng dẫn migration của gói. Một bước tăng version nhỏ về tên chưa chứng minh diff tài nguyên nhỏ.
+Before changing a chart version, review template changes, defaults, Kubernetes APIs, dependencies, and the package's migration notes. A small version number bump does not guarantee a small resource diff.
 
-Nếu cần khôi phục, nguồn quản lý phải thể hiện lại tổ hợp gói/values đã chọn. Quay chart về version cũ nhưng giữ values theo schema mới có thể vẫn render sai hoặc tạo desired state khác bản trước.
+If rolling back, the authoritative source must reflect the previously chosen package/values combination again. Reverting the chart to an older version while keeping values formatted for a new schema can still mis-render or produce a different desired state than before.
 
-Cũng cần xem trạng thái dữ liệu. Helm chart cũ hoặc manifest cũ không tự hoàn tác migration database, dữ liệu đã ghi hay thay đổi tài nguyên lưu trữ. Lựa chọn revision là một phần của kế hoạch khôi phục; kết quả vận hành cần được kiểm chứng riêng.
+Also consider data state. An older Helm chart or manifest does not automatically undo database migrations, written data, or storage resource changes. Selecting a revision is one part of a rollback plan; operational outcomes must be verified separately.
 
-Với môi trường cần truy vết cao, ghi lại nội dung artifact được resolve, nguồn phát hành và bộ values. Áp dụng chính sách phát hành bất biến và xác minh nguồn gốc phù hợp với hệ thống, đồng thời kiểm tra tính năng thực sự được Argo CD/registry của bạn hỗ trợ.
+For high-traceability environments, record the resolved artifact content, publishing source, and values set. Apply immutability policies and provenance verification fitting your system, and check which features are actually supported by your Argo CD/registry.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Một đội khai báo `repoURL: oci://registry.example.com/platform/catalog`, đồng thời giữ `chart: catalog` từ một ví dụ Helm source cũ. Repository đã được đăng ký loại Helm nhưng chưa bật OCI. Pod của bản hiện tại vẫn chạy.
+A team declares `repoURL: oci://registry.example.com/platform/catalog` while keeping `chart: catalog` from an old Helm source example. The repository was registered as type Helm without OCI enabled. Pods of the current release are still running.
 
-Hãy giải thích:
+Explain:
 
-1. Hai kiểu cấu hình nào đang bị trộn?
-2. Nếu dùng Helm OCI source, repoURL và field chọn chart sẽ ra sao?
-3. Nếu dùng OCI source trực tiếp, artifact URL, path và loại credential cần xem xét gì?
-4. Vì sao Pod đang chạy không chứng minh repo-server có thể tải gói mới?
-5. Khi đổi chart version, bạn cần ghi nhận values và image như thế nào?
+1. Which two configuration styles are being mixed?
+2. If using a Helm OCI source, what should `repoURL` and the chart-selection field look like?
+3. If using a direct OCI source, what must be checked for artifact URL, `path`, and credential type?
+4. Why does a running Pod not prove the repo-server can pull the new package?
+5. When changing chart version, how should you record values and images?
 
-Hoàn thành bài khi bạn xác định được **gói nào được lấy từ đâu, Argo CD dùng cơ chế nào để lấy nó và manifest cuối cùng được tạo từ những đầu vào nào**. Sau đó việc review, nâng cấp và điều tra lỗi có thể dựa trên dữ kiện cụ thể.
+You have completed the lesson when you can identify **which package is fetched from where, which mechanism Argo CD uses to fetch it, and which inputs produce the final manifests**. Review, upgrades, and troubleshooting can then rest on concrete evidence.

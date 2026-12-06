@@ -1,46 +1,46 @@
-# Kiểm thử tích hợp Spring Boot với cổng động và RSocketRequester
+# Spring Boot Integration Testing with Dynamic Ports and RSocketRequester
 
-## Bối cảnh: kiểm thử phải đi qua kết nối RSocket thật
+## Context: Tests Must Traverse a Real RSocket Connection
 
-Một unit test có thể kiểm tra service hoặc handler riêng lẻ, nhưng không chứng minh client và server thực sự giao tiếp được qua RSocket. Những lỗi như route metadata không đúng, codec không tương thích, cấu hình transport sai, responder chưa được khởi động hoặc interaction model không khớp chỉ xuất hiện khi hai phía trao đổi payload.
+A unit test can verify a service or handler in isolation, but it cannot prove that a client and server actually communicate over RSocket. Bugs such as incorrect route metadata, incompatible codecs, misconfigured transports, an unstarted responder, or mismatched interaction models surface only when both sides exchange payloads.
 
-Kiểm thử tích hợp Spring Boot có thể khởi động ApplicationContext thật, dựng RSocket server và dùng RSocketRequester làm client trong test. Thay vì cố định một cổng như 7000 hoặc 9898, hãy yêu cầu hệ điều hành cấp cổng chưa sử dụng bằng cách cấu hình:
+Spring Boot integration tests can boot a real ApplicationContext, start an RSocket server, and use `RSocketRequester` as the test client. Instead of hardcoding a port like 7000 or 9898, ask the operating system for an unused port by configuring:
 
 ~~~properties
 spring.rsocket.server.port=0
 ~~~
 
-Sau khi RSocket server bind thành công, Spring Boot công bố cổng thực qua thuộc tính local.rsocket.server.port. Test lấy giá trị đó bằng @LocalRSocketServerPort rồi tạo RSocketRequester kết nối tới localhost.
+Once the RSocket server binds successfully, Spring Boot publishes the actual port via the `local.rsocket.server.port` property. Tests retrieve that value with `@LocalRSocketServerPort` and create an `RSocketRequester` connected to `localhost`.
 
-Cách làm này giúp test chạy song song trên CI mà không tranh chấp cổng cố định. Bài học này trình bày cách khởi động server, lấy cổng động, tạo và đóng requester, kiểm thử request-response và request-stream, xác minh lỗi, kiểm soát lifecycle và phân biệt cổng TCP độc lập với RSocket chạy trên WebSocket.
+This approach lets tests run in parallel on CI without fixed-port contention. This lesson covers starting the server, retrieving the dynamic port, creating and closing the requester, testing request-response and request-stream, asserting errors, managing lifecycle, and distinguishing standalone TCP ports from RSocket over WebSocket.
 
-## 1. Phân biệt kiểm thử unit, slice test và integration test
+## 1. Distinguishing Unit Tests, Slice Tests, and Integration Tests
 
-Mỗi loại test xác minh một phạm vi khác nhau:
+Each test category verifies a different scope:
 
-| Loại test | Thành phần được chạy | Điều được xác minh |
+| Test Type | Components Run | What Is Verified |
 |---|---|---|
-| Unit test | Service, mapper hoặc handler với dependency giả | Logic nghiệp vụ và nhánh xử lý |
-| Spring context/slice test | Một phần ApplicationContext | Wiring, bean và cấu hình giới hạn |
-| RSocket integration test | Spring Boot context, RSocket server, requester và transport thật | Route, codec, metadata, interaction và lifecycle |
-| End-to-end test | Nhiều service và dependency thật | Hành vi của toàn hệ thống trong môi trường gần production |
+| Unit test | Service, mapper, or handler with fake dependencies | Business logic and processing branches |
+| Spring context/slice test | Partial ApplicationContext | Wiring, beans, and limited configuration |
+| RSocket integration test | Spring Boot context, RSocket server, requester, and real transport | Routing, codecs, metadata, interactions, and lifecycle |
+| End-to-end test | Multiple services and real dependencies | System-wide behavior in a production-like environment |
 
-Với mục tiêu kiểm tra Spring Boot và RSocketRequester, test nên đi qua transport thật. Không chỉ gọi trực tiếp method của controller hoặc gọi service bean rồi kết luận route RSocket hoạt động.
+When testing Spring Boot and `RSocketRequester`, tests should traverse a real transport. Do not call controller methods or service beans directly and assume RSocket routing works.
 
-Một integration test cơ bản cần xác minh:
+A basic integration test should verify:
 
-1. Spring Boot tạo được RSocket server.
-2. Server bind thành công vào cổng động.
-3. Test lấy đúng cổng thực tế sau khi server sẵn sàng.
-4. RSocketRequester kết nối được tới server.
-5. Route được định tuyến tới đúng @MessageMapping handler.
-6. Payload được encode/decode đúng.
-7. Response hoặc lỗi có semantics đúng.
-8. Requester và tài nguyên test được đóng sau khi test kết thúc.
+1. Spring Boot creates the RSocket server.
+2. The server binds to a dynamic port.
+3. The test obtains the actual assigned port once the server is ready.
+4. `RSocketRequester` connects to the server.
+5. Routes dispatch to the right `@MessageMapping` handler.
+6. Payloads encode and decode properly.
+7. Responses or errors follow the right semantics.
+8. The requester and test resources are closed after the test ends.
 
-### Dependency cần thiết
+### Required Dependencies
 
-Với Gradle và Spring Boot dependency management, các dependency thường dùng là:
+With Gradle and Spring Boot dependency management, common dependencies are:
 
 ~~~kotlin
 dependencies {
@@ -51,11 +51,11 @@ dependencies {
 }
 ~~~
 
-Nếu kiểm thử RSocket được map lên HTTP WebSocket bằng WebFlux, ứng dụng cần thêm spring-boot-starter-webflux. Để dependency management của Spring Boot chọn phiên bản tương thích; không tự ghim phiên bản Reactor khác với BOM nếu không có lý do cụ thể.
+If testing RSocket mapped over HTTP WebSocket with WebFlux, the application also needs `spring-boot-starter-webflux`. Let Spring Boot dependency management choose compatible versions; do not pin Reactor to a version different from the BOM without a specific reason.
 
-## 2. Khởi động RSocket TCP server trên cổng động
+## 2. Starting an RSocket TCP Server on a Dynamic Port
 
-Nếu ứng dụng mở RSocket TCP server độc lập, cấu hình cổng bằng 0:
+When the application exposes a standalone RSocket TCP server, set the port to 0:
 
 ~~~yaml
 spring:
@@ -65,18 +65,18 @@ spring:
       port: 0
 ~~~
 
-Giá trị 0 yêu cầu hệ điều hành chọn một cổng khả dụng tại thời điểm bind. Không cần tự dò cổng trống bằng cách mở rồi đóng ServerSocket trong test.
+Setting `0` asks the operating system to select an available port at bind time. You do not need to probe for a free port manually by opening and closing a `ServerSocket` in tests.
 
-Cách dò thủ công có race condition:
+Manual port probing introduces a race condition:
 
-1. Test tìm một cổng đang trống.
-2. Test đóng socket dùng để dò.
-3. Một process khác có thể chiếm cổng đó.
-4. RSocket server bắt đầu bind và gặp lỗi Address already in use.
+1. The test finds a free port.
+2. The test closes the probing socket.
+3. Another process claims that port.
+4. The RSocket server attempts to bind and fails with `Address already in use`.
 
-Cho server bind trực tiếp vào port 0 giúp hệ điều hành chọn cổng trong cùng thao tác bind, loại bỏ khoảng thời gian tranh chấp này.
+Letting the server bind directly to port 0 lets the OS assign a port atomically during bind, eliminating that race window.
 
-Có thể đặt thuộc tính ngay trên test:
+You can set these properties directly on the test:
 
 ~~~java
 @SpringBootTest(properties = {
@@ -88,21 +88,21 @@ class DeviceRSocketIntegrationTest {
 }
 ~~~
 
-Hoặc đặt trong file cấu hình dành cho profile test nếu nhiều lớp test dùng chung thiết lập. Với ví dụ này, thuộc tính trên annotation giúp người đọc thấy rõ test đang khởi động một RSocket TCP server độc lập.
+Or place them in a test-profile configuration file if multiple test classes share the setup. In this example, declaring properties on the annotation makes it clear that the test starts a standalone RSocket TCP server.
 
-### Không nhầm cổng RSocket với cổng HTTP
+### Do Not Confuse the RSocket Port with the HTTP Port
 
-@SpringBootTest(webEnvironment = RANDOM_PORT) điều khiển cổng của embedded HTTP server. Nó không tự động biến cổng HTTP thành cổng RSocket TCP độc lập.
+`@SpringBootTest(webEnvironment = RANDOM_PORT)` controls the embedded HTTP server's port. It does not automatically turn the HTTP port into a standalone RSocket TCP port.
 
-Khi ứng dụng dùng RSocket TCP server riêng, thuộc tính cần đặt là spring.rsocket.server.port=0 và cổng thực cần lấy là local.rsocket.server.port.
+When the application runs a separate RSocket TCP server, set `spring.rsocket.server.port=0` and read `local.rsocket.server.port`.
 
-Không inject spring.rsocket.server.port rồi dùng giá trị 0 để kết nối. Giá trị cấu hình vẫn là 0; client phải dùng cổng thực được cấp sau khi server bind.
+Do not inject `spring.rsocket.server.port` and connect to `0`. That property still holds `0`; the client must use the actual assigned port after the server binds.
 
-## 3. Lấy cổng RSocket thực tế bằng @LocalRSocketServerPort
+## 3. Retrieving the Actual RSocket Port with @LocalRSocketServerPort
 
-Spring Boot cung cấp annotation @LocalRSocketServerPort để inject cổng mà RSocket server đã bind.
+Spring Boot provides `@LocalRSocketServerPort` to inject the port bound by the RSocket server.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -116,9 +116,9 @@ class DeviceRSocketIntegrationTest {
 }
 ~~~
 
-Annotation này đọc thuộc tính local.rsocket.server.port. Spring Boot chỉ có thể cung cấp giá trị thực sau khi RSocket server khởi động và phát sự kiện RSocketServerInitializedEvent.
+This annotation reads the `local.rsocket.server.port` property. Spring Boot can supply the actual value only after the RSocket server starts and publishes `RSocketServerInitializedEvent`.
 
-Nếu cần đọc trực tiếp qua Environment, có thể lấy thuộc tính local.rsocket.server.port sau khi ApplicationContext đã hoàn tất khởi động:
+To read it directly from `Environment`, query `local.rsocket.server.port` after the ApplicationContext finishes starting:
 
 ~~~java
 int port = environment.getRequiredProperty(
@@ -127,26 +127,26 @@ int port = environment.getRequiredProperty(
 );
 ~~~
 
-Không đọc giá trị này quá sớm trong constructor của bean ứng dụng. Cổng chỉ được biết sau khi server đã bind. Trong test, inject vào field hoặc phương thức test sau khi context sẵn sàng là cách đơn giản hơn.
+Do not read this value too early inside an application bean constructor. The port is known only after the server binds. In tests, injecting it into a field or test method once the context is ready is much simpler.
 
-### Khác biệt package theo phiên bản Spring Boot
+### Package Differences Across Spring Boot Versions
 
-Package của annotation đã thay đổi theo các phiên bản:
+The annotation's package changed across versions:
 
-| Phiên bản Spring Boot | Annotation |
+| Spring Boot Version | Annotation |
 |---|---|
-| 2.2 đến 2.6 | org.springframework.boot.rsocket.context.LocalRSocketServerPort |
-| 2.7 trở lên | org.springframework.boot.test.rsocket.server.LocalRSocketServerPort |
+| 2.2 to 2.6 | `org.springframework.boot.rsocket.context.LocalRSocketServerPort` |
+| 2.7 and newer | `org.springframework.boot.test.rsocket.server.LocalRSocketServerPort` |
 
-Ở Spring Boot 2.7, package cũ được thay thế bằng annotation trong test package. Hãy dùng package phù hợp với phiên bản Boot do dự án quản lý.
+In Spring Boot 2.7, the older package was replaced by the annotation under the test package. Use the package matching the Boot version managed by your project.
 
-Nếu phiên bản dự án chưa có annotation thuận tiện này, có thể inject thuộc tính local.rsocket.server.port bằng @Value hoặc đọc qua Environment, miễn là RSocketPortInfoApplicationContextInitializer được đăng ký theo cách phù hợp với phiên bản đó.
+If your project version lacks this convenience annotation, you can inject `local.rsocket.server.port` via `@Value` or read it from `Environment`, provided `RSocketPortInfoApplicationContextInitializer` is registered as appropriate for that version.
 
-## 4. Tạo RSocketRequester từ builder do Spring Boot cung cấp
+## 4. Creating RSocketRequester from Spring Boot's Builder
 
-Spring Boot auto-configure RSocketRequester.Builder cùng các codec và RSocketStrategies của ứng dụng. Dùng builder này giúp test đi qua cùng cấu hình encode/decode mà ứng dụng sử dụng.
+Spring Boot auto-configures `RSocketRequester.Builder` with the application's codecs and `RSocketStrategies`. Using this builder ensures tests exercise the same encode/decode configuration as the application.
 
-Ví dụ khởi tạo requester:
+Creating a requester:
 
 ~~~java
 RSocketRequester requester = requesterBuilder.tcp(
@@ -155,13 +155,13 @@ RSocketRequester requester = requesterBuilder.tcp(
 );
 ~~~
 
-Lời gọi tcp(...) tạo requester cho endpoint TCP. Kết nối thực tế thường được thiết lập khi interaction đầu tiên được subscribe, vì requester sử dụng kết nối dùng chung và có thể khởi tạo theo nhu cầu.
+Calling `tcp(...)` creates a requester for the TCP endpoint. The actual connection is typically established when the first interaction is subscribed to, since the requester uses a shared connection that can be initialized lazily.
 
-### Builder là prototype bean
+### Builder Is a Prototype Bean
 
-RSocketRequester.Builder có trạng thái cấu hình. Spring Boot cung cấp builder theo scope prototype để mỗi lần inject hoặc yêu cầu bean có thể nhận một instance riêng.
+`RSocketRequester.Builder` holds mutable configuration state. Spring Boot registers the builder with prototype scope so each injection or lookup can receive a separate instance.
 
-Nếu cần một builder mới cho từng test, có thể inject ObjectProvider:
+If you need a fresh builder per test, inject `ObjectProvider`:
 
 ~~~java
 @Autowired
@@ -173,13 +173,13 @@ private RSocketRequester newRequester(int port) {
 }
 ~~~
 
-ObjectProvider.getObject() yêu cầu Spring cấp một instance builder mới. Điều này hữu ích khi mỗi test dùng setup data, metadata, MIME type hoặc responder khác nhau.
+`ObjectProvider.getObject()` asks Spring for a fresh builder instance. This is useful when each test uses different setup data, metadata, MIME types, or responders.
 
-Không tái sử dụng một builder đã cấu hình cho nhiều requester với các setup khác nhau nếu không hiểu rõ trạng thái nội bộ của builder. Tạo builder mới giúp test độc lập và dễ đọc hơn.
+Do not reuse a configured builder across multiple requesters with different setups unless you understand its internal state. Creating a fresh builder keeps tests independent and readable.
 
-## 5. Viết responder Spring để kiểm thử
+## 5. Writing a Spring Responder for Testing
 
-Một integration test cần route thực sự được đăng ký trong Spring context. Ví dụ controller:
+An integration test needs real routes registered in the Spring context. Example controller:
 
 ~~~java
 package com.example.device;
@@ -206,15 +206,15 @@ class DeviceRSocketController {
 }
 ~~~
 
-Route device.greeting nhận một payload và trả một response. Route device.samples nhận một request chứa số lượng phần tử và trả một Flux.
+The `device.greeting` route takes one payload and returns one response. The `device.samples` route takes an item count and returns a `Flux`.
 
-Spring Messaging dùng @MessageMapping để ánh xạ route metadata tới method handler. Kiểu trả về Mono biểu diễn một response; Flux biểu diễn nhiều response.
+Spring Messaging uses `@MessageMapping` to map route metadata to handler methods. A `Mono` return type represents a single response; `Flux` represents multiple responses.
 
-Trong test, nên gọi đúng route và payload như một client thực tế. Không gọi trực tiếp greeting(...) hoặc samples(...) vì cách đó bỏ qua route matching, transport và codec.
+In tests, invoke the actual routes and payloads just like a real client. Do not call `greeting(...)` or `samples(...)` directly, as that bypasses route matching, transport, and codecs.
 
-## 6. Integration test hoàn chỉnh cho TCP và cổng động
+## 6. Complete Integration Test for TCP and Dynamic Ports
 
-Một lớp test có thể dùng RSocketRequester.Builder và cổng đã được cấp:
+A test class can use `RSocketRequester.Builder` and the dynamically assigned port:
 
 ~~~java
 package com.example.device;
@@ -291,31 +291,31 @@ class DeviceRSocketIntegrationTest {
 }
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- @SpringBootTest tải cấu hình ứng dụng và khởi động RSocket server.
-- spring.rsocket.server.port=0 yêu cầu cổng động.
-- @LocalRSocketServerPort nhận cổng RSocket thực tế.
-- ObjectProvider cấp builder mới cho mỗi test.
-- requesterBuilder.tcp(...) tạo requester kết nối localhost và cổng đã bind.
-- StepVerifier subscribe vào publisher và xác minh response.
-- verify(Duration) giới hạn thời gian chờ để test không treo vô hạn.
-- requester.rsocket().dispose() đóng kết nối sau test.
+- `@SpringBootTest` loads the application configuration and starts the RSocket server.
+- `spring.rsocket.server.port=0` requests a dynamic port.
+- `@LocalRSocketServerPort` receives the actual RSocket port.
+- `ObjectProvider` supplies a fresh builder for each test.
+- `requesterBuilder.tcp(...)` creates a requester connecting to `localhost` and the bound port.
+- `StepVerifier` subscribes to the publisher and verifies responses.
+- `verify(Duration)` bounds wait time so tests do not hang forever.
+- `requester.rsocket().dispose()` closes the connection after each test.
 
-Ví dụ trên giả định dự án dùng Spring Boot 2.7 trở lên với package annotation hiện hành. Nếu dùng Boot cũ hơn, thay import @LocalRSocketServerPort bằng package tương ứng đã nêu ở phần trước.
+This example assumes Spring Boot 2.7 or newer with the current annotation package. On older Boot versions, change the `@LocalRSocketServerPort` import to the matching package noted earlier.
 
-## 7. Vì sao nên dùng StepVerifier?
+## 7. Why Use StepVerifier?
 
-RSocketRequester trả về Mono hoặc Flux. Đây là Publisher reactive, nên test cần subscribe để interaction thực sự diễn ra.
+`RSocketRequester` returns a `Mono` or `Flux`. Because these are reactive publishers, tests must subscribe for the interaction to execute.
 
-StepVerifier cho phép kiểm tra lần lượt các tín hiệu:
+`StepVerifier` lets you verify signals sequentially:
 
-- onNext: response payload.
-- onComplete: interaction hoàn tất bình thường.
-- onError: interaction kết thúc bằng lỗi.
-- Cancellation: test chủ động hủy stream.
+- `onNext`: response payload.
+- `onComplete`: normal interaction completion.
+- `onError`: interaction terminated with error.
+- Cancellation: test actively cancels the stream.
 
-Ví dụ request-response:
+Request-response example:
 
 ~~~java
 Mono<String> result = requester.route("device.greeting")
@@ -327,7 +327,7 @@ StepVerifier.create(result)
     .verify(Duration.ofSeconds(5));
 ~~~
 
-Ví dụ request-stream:
+Request-stream example:
 
 ~~~java
 Flux<Integer> result = requester.route("device.samples")
@@ -339,7 +339,7 @@ StepVerifier.create(result)
 .verify(Duration.ofSeconds(5));
 ~~~
 
-Nếu route có thể chờ lâu hoặc phụ thuộc external service, luôn đặt timeout:
+If a route can take longer or depends on external services, always set a timeout:
 
 ~~~java
 StepVerifier.create(result)
@@ -347,13 +347,13 @@ StepVerifier.create(result)
     .verify(Duration.ofSeconds(10));
 ~~~
 
-Tránh gọi block() trong mọi test chỉ vì nó ngắn hơn. StepVerifier thể hiện rõ số response, thứ tự, complete, error và cancellation. block() vẫn có thể dùng khi test rất đơn giản, nhưng cần timeout và phải hiểu rằng nó chặn thread test.
+Avoid calling `block()` in every test merely for brevity. `StepVerifier` explicitly expresses response counts, ordering, completion, errors, and cancellation. `block()` can still be used in very simple tests, but requires a timeout and blocks the test thread.
 
-## 8. Kiểm thử request-stream với cancellation
+## 8. Testing Request-Stream with Cancellation
 
-Một stream có thể phát liên tục. Test cần xác minh client hủy subscription thì server nhận cancellation và dọn resource tương ứng.
+A stream can emit continuously. Tests must verify that when the client cancels its subscription, the server receives cancellation and cleans up associated resources.
 
-Ví dụ responder:
+Example responder:
 
 ~~~java
 @MessageMapping("device.live")
@@ -363,7 +363,7 @@ Flux<Long> liveSamples() {
 }
 ~~~
 
-Test chỉ nhận một vài phần tử rồi cancel:
+Test consuming a few items and then cancelling:
 
 ~~~java
 StepVerifier.create(
@@ -375,15 +375,15 @@ StepVerifier.create(
 .verify(Duration.ofSeconds(5));
 ~~~
 
-Nếu cần xác nhận cleanup ở server, dùng latch, counter hoặc test probe để đợi tín hiệu cancellation trong giới hạn thời gian. Không dùng Thread.sleep dài vì test sẽ chậm và dễ flaky.
+When you need to confirm server-side cleanup, use a latch, counter, or test probe to wait for the cancellation signal within a bounded time. Do not use long `Thread.sleep` calls, which make tests slow and flaky.
 
-Khi server mở database cursor, listener hoặc broker subscription cho mỗi request-stream, cancellation phải được truyền tới nguồn và resource cần được đóng. Integration test có thể phát hiện listener bị rò rỉ hoặc publisher tiếp tục chạy sau khi client dừng.
+When the server opens a database cursor, listener, or broker subscription per request-stream, cancellation must propagate to the source and close the resource. Integration tests can catch leaked listeners or publishers that keep running after the client stops.
 
-## 9. Kiểm thử lỗi và route không tồn tại
+## 9. Testing Errors and Non-Existent Routes
 
-Test thành công chỉ xác minh một đường đi. Cần kiểm tra cả route sai, payload không hợp lệ và lỗi từ service.
+Happy-path tests verify only one execution path. You must also test wrong routes, invalid payloads, and service errors.
 
-Ví dụ gọi route không tồn tại:
+Calling a non-existent route:
 
 ~~~java
 @Test
@@ -398,9 +398,9 @@ void unknownRouteReturnsError() {
 }
 ~~~
 
-Không nên phụ thuộc vào chuỗi message lỗi nội bộ nếu message có thể thay đổi giữa các phiên bản Spring. Chỉ assert loại lỗi hoặc nội dung ổn định mà ứng dụng đã định nghĩa.
+Avoid coupling tests to internal error message strings if those messages can change across Spring versions. Assert on error types or stable application-defined error details.
 
-Nếu service ném lỗi miền, có thể kiểm tra mapping lỗi:
+If a service throws a domain error, test the error mapping:
 
 ~~~java
 @Test
@@ -418,13 +418,13 @@ void invalidDeviceReturnsDomainError() {
 }
 ~~~
 
-Trong hệ thống thực tế, nên kiểm tra cả lỗi xác thực, phân quyền, codec và lỗi dependency. Đừng chỉ kiểm tra rằng client nhận được một lỗi chung; hãy xác nhận handler không thực thi tác dụng phụ nếu request phải bị từ chối ở tầng security.
+In real systems, also test authentication, authorization, codec, and dependency failures. Do not assert merely that the client received a generic error; verify the handler executes no side effects when a request is rejected at the security layer.
 
-## 10. Kiểm thử DTO và codec
+## 10. Testing DTOs and Codecs
 
-Khi gửi DTO thay vì String hoặc Integer, test cần xác nhận encoder và decoder đã được cấu hình đúng.
+When sending DTOs instead of `String` or `Integer`, tests need to verify that encoders and decoders are configured properly.
 
-Ví dụ DTO:
+Example DTOs:
 
 ~~~java
 public record DeviceQuery(String deviceId) {}
@@ -464,13 +464,13 @@ void encodesAndDecodesDtoPayload() {
 }
 ~~~
 
-Spring Boot auto-configure RSocketStrategies và các codec theo dependency có trên classpath. Nếu ứng dụng dùng JSON, CBOR hoặc codec riêng, test nên sử dụng chính RSocketRequester.Builder do Boot cung cấp để kiểm tra đúng cấu hình đó.
+Spring Boot auto-configures `RSocketStrategies` and codecs based on dependencies on the classpath. If the application uses JSON, CBOR, or custom codecs, tests should use the `RSocketRequester.Builder` provided by Boot so the exact same configuration is tested.
 
-Nếu client và server dùng cấu hình codec khác nhau, lỗi có thể xuất hiện ở bước decode dù route đã được gọi. Hãy xác nhận data MIME type, metadata MIME type và encoder/decoder của cả hai phía.
+If client and server use mismatched codec configurations, errors can appear during decoding even when the route is invoked. Verify data MIME types, metadata MIME types, and encoders/decoders on both sides.
 
-## 11. Kiểm thử metadata và SETUP
+## 11. Testing Metadata and SETUP
 
-RSocket có metadata ở cấp connection và metadata theo từng request. Nếu ứng dụng dùng authentication trong SETUP, test có thể tạo requester với setup metadata:
+RSocket carries connection-level metadata and per-request metadata. When the application authenticates during SETUP, tests can build a requester with setup metadata:
 
 ~~~java
 RSocketRequester requester = requesterBuilders.getObject()
@@ -481,7 +481,7 @@ RSocketRequester requester = requesterBuilders.getObject()
     .tcp("localhost", rsocketPort);
 ~~~
 
-Nếu metadata được gửi theo từng request:
+When metadata is sent per request:
 
 ~~~java
 Mono<DeviceStatus> result = requester
@@ -491,21 +491,21 @@ Mono<DeviceStatus> result = requester
     .retrieveMono(DeviceStatus.class);
 ~~~
 
-Test nên xác minh:
+Tests should verify:
 
-- Server nhận được metadata đúng MIME type.
-- Principal hoặc tenant context được tạo đúng.
-- Request thiếu metadata bị từ chối khi route yêu cầu xác thực.
-- Metadata sai định dạng tạo lỗi có thể quan sát.
-- Request có quyền chỉ truy cập đúng phạm vi dữ liệu.
+- The server receives metadata with the expected MIME type.
+- The principal or tenant context is resolved properly.
+- Requests missing required metadata are rejected when routes require authentication.
+- Malformed metadata yields an observable error.
+- Authorized requests can access only their permitted data scope.
 
-Không chia sẻ token hoặc credential thật trong test. Dùng test key, test identity hoặc mock identity provider dành riêng cho môi trường kiểm thử.
+Never include real production tokens or credentials in tests. Use test keys, test identities, or a mock identity provider dedicated to the test environment.
 
-## 12. Kiểm thử RSocket qua WebSocket với cổng HTTP động
+## 12. Testing RSocket Over WebSocket with a Dynamic HTTP Port
 
-Một ứng dụng WebFlux có thể gắn RSocket vào HTTP server qua WebSocket. Cấu hình này khác với RSocket TCP server độc lập.
+A WebFlux application can expose RSocket on an HTTP server over WebSocket. This setup differs from a standalone RSocket TCP server.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -518,7 +518,7 @@ server:
   port: 0
 ~~~
 
-Test dùng cổng HTTP ngẫu nhiên:
+Test using a random HTTP port:
 
 ~~~java
 import java.net.URI;
@@ -573,58 +573,58 @@ class DeviceRSocketWebSocketIntegrationTest {
 }
 ~~~
 
-Trong trường hợp này:
+In this setup:
 
-- RSocket được gắn vào WebFlux HTTP server.
-- server.port=0 yêu cầu HTTP server lấy cổng động.
-- @LocalServerPort nhận cổng HTTP thực tế.
-- RSocketRequester.Builder.websocket(...) kết nối tới đường dẫn mapping của RSocket.
-- URL dùng ws:// cho kết nối không TLS hoặc wss:// khi dùng TLS.
+- RSocket is mounted on the WebFlux HTTP server.
+- `server.port=0` asks the HTTP server to pick a dynamic port.
+- `@LocalServerPort` receives the actual HTTP port.
+- `RSocketRequester.Builder.websocket(...)` connects to the RSocket mapping path.
+- The URL uses `ws://` for non-TLS connections or `wss://` when TLS is enabled.
 
-WebSocket mapping cần môi trường WebFlux với Reactor Netty theo hỗ trợ của Spring Boot. Nếu ứng dụng có cả Spring MVC và WebFlux trên classpath, Spring Boot có thể chọn MVC; khi cần chạy reactive web application, hãy cấu hình spring.main.web-application-type=reactive trong test hoặc cấu hình ứng dụng phù hợp.
+WebSocket mapping requires a WebFlux environment with Reactor Netty as supported by Spring Boot. If both Spring MVC and WebFlux are on the classpath, Spring Boot may choose MVC; when you need to run as a reactive web application, configure `spring.main.web-application-type=reactive` in the test or appropriate application configuration.
 
-Không dùng @LocalRSocketServerPort cho trường hợp RSocket đã được gắn vào HTTP WebSocket endpoint. Cổng cần lấy lúc này là cổng HTTP thông qua @LocalServerPort.
+Do not use `@LocalRSocketServerPort` when RSocket is mounted on an HTTP WebSocket endpoint. In that case, the port to inject is the HTTP port via `@LocalServerPort`.
 
-## 13. Phân biệt hai kiểu cấu hình cổng động
+## 13. Distinguishing the Two Dynamic Port Configurations
 
-Hai trường hợp thường bị nhầm:
+These two setups are frequently confused:
 
-| Mô hình | Cấu hình cổng động | Annotation lấy cổng | Cách kết nối |
+| Model | Dynamic Port Property | Port Annotation | How to Connect |
 |---|---|---|---|
-| RSocket TCP server độc lập | spring.rsocket.server.port=0 | @LocalRSocketServerPort | builder.tcp("localhost", port) |
-| RSocket WebSocket gắn vào WebFlux HTTP server | server.port=0 | @LocalServerPort | builder.websocket(uri) |
+| Standalone RSocket TCP server | `spring.rsocket.server.port=0` | `@LocalRSocketServerPort` | `builder.tcp("localhost", port)` |
+| RSocket WebSocket mounted on WebFlux HTTP server | `server.port=0` | `@LocalServerPort` | `builder.websocket(uri)` |
 
-RSocket TCP độc lập không cần HTTP server. Vì vậy @SpringBootTest mặc định với webEnvironment MOCK vẫn có thể chạy RSocket server độc lập khi cấu hình spring.rsocket.server.port.
+Standalone RSocket TCP does not require an HTTP server. Consequently, default `@SpringBootTest` with `webEnvironment = MOCK` can still start a standalone RSocket server when `spring.rsocket.server.port` is configured.
 
-Ngược lại, WebSocket mapping dùng HTTP server. Test phải khởi động embedded web server bằng RANDOM_PORT và kết nối tới URL WebSocket.
+Conversely, WebSocket mapping uses the HTTP server. The test must start an embedded web server with `RANDOM_PORT` and connect to the WebSocket URL.
 
-Chọn đúng mô hình trước khi viết test. Nếu dùng nhầm annotation lấy cổng, test có thể kết nối sai endpoint hoặc nhận giá trị không tồn tại.
+Choose the right model before writing the test. Using the wrong port annotation can make the test connect to the wrong endpoint or read an unset value.
 
-## 14. Quản lý lifecycle của requester và test context
+## 14. Managing Requester and Test Context Lifecycle
 
-Spring Test có thể cache ApplicationContext giữa các lớp test có cấu hình giống nhau. Điều này giúp giảm thời gian khởi động server. Tuy nhiên, mỗi requester và connection vẫn cần được quản lý rõ ràng.
+Spring Test can cache `ApplicationContext` instances across test classes with identical configurations, reducing server startup time. Even so, each requester and connection must be managed explicitly.
 
-Các nguyên tắc nên áp dụng:
+Guidelines to follow:
 
-- Tạo requester trong @BeforeEach nếu mỗi test cần connection riêng.
-- Hoặc dùng một requester dùng chung cho cả lớp nếu test không thay đổi SETUP và không có trạng thái tương tác gây ảnh hưởng lẫn nhau.
-- Gọi requester.rsocket().dispose() sau khi test kết thúc.
-- Không giữ requester trỏ tới server của context đã bị đóng.
-- Không để stream vô hạn chạy qua nhiều test.
-- Đóng subscription và resource trong finally hoặc lifecycle callback.
-- Dùng timeout cho StepVerifier để phát hiện test bị treo.
+- Create a requester in `@BeforeEach` when each test needs an isolated connection.
+- Or share one requester across the class if tests do not alter SETUP and have no mutually interfering interaction state.
+- Call `requester.rsocket().dispose()` after tests finish.
+- Never keep a requester pointing to a server whose context has already closed.
+- Never leave infinite streams running across tests.
+- Close subscriptions and resources in `finally` or lifecycle callbacks.
+- Set timeouts on `StepVerifier` to catch hanging tests.
 
-Nếu tạo requester một lần trong @BeforeAll, cần đảm bảo requester vẫn hợp lệ trong toàn bộ vòng đời test class và được đóng ở @AfterAll. Nếu test chạy song song, không để nhiều test cùng sửa trạng thái mutable của một responder hoặc dùng chung dữ liệu test không cô lập.
+If creating a requester once in `@BeforeAll`, verify that the requester stays valid throughout the class lifecycle and is closed in `@AfterAll`. If tests run in parallel, do not let multiple tests mutate shared responder state or share unisolated test data.
 
-### Builder prototype và requester lifecycle là hai việc riêng
+### Prototype Builder vs. Requester Lifecycle Are Separate
 
-Builder là đối tượng tạo requester. Requester đại diện cho kết nối RSocket và các interaction trên kết nối đó. Lấy builder mới không có nghĩa requester cũ đã đóng; test vẫn phải dispose requester khi hoàn tất.
+The builder is a factory for creating requesters. A requester represents an RSocket connection and interactions over it. Obtaining a fresh builder does not close earlier requesters; tests must still dispose requesters when done.
 
-Không tạo một requester mới cho mọi payload trong cùng stream. Tái sử dụng connection cho nhiều interaction là một phần của mô hình RSocket multiplexing và giúp test phản ánh cách ứng dụng thực tế vận hành.
+Do not create a new requester for every payload in the same stream. Reusing a connection across multiple interactions is part of RSocket's multiplexing model and makes tests reflect real application behavior.
 
-### Khác biệt API giữa Spring Framework 5.2 và 5.3 trở lên
+### API Differences Between Spring Framework 5.2 and 5.3+
 
-Ví dụ chính trong bài dùng API builder từ Spring Framework 5.3 trở lên: tcp(...) trả về RSocketRequester và kết nối được khởi tạo khi interaction đầu tiên được subscribe. Trong Spring Framework 5.2, API là connectTcp(...), trả về Mono<RSocketRequester>; test cần chờ kết quả kết nối trước khi dùng requester:
+The main examples in this article use the builder API from Spring Framework 5.3 onward: `tcp(...)` returns an `RSocketRequester` and establishes the connection when the first interaction is subscribed to. In Spring Framework 5.2, the API is `connectTcp(...)`, which returns `Mono<RSocketRequester>`; tests must wait for the connection before using the requester:
 
 ~~~java
 RSocketRequester requester = requesterBuilders.getObject()
@@ -632,103 +632,103 @@ RSocketRequester requester = requesterBuilders.getObject()
     .block(Duration.ofSeconds(5));
 ~~~
 
-Tương tự, WebSocket builder ở Spring Framework 5.2 dùng connectWebSocket(URI) và trả về Mono<RSocketRequester>, còn từ Spring Framework 5.3 dùng websocket(URI) trả về requester. Các phương thức connectTcp và connectWebSocket vẫn tồn tại nhưng đã deprecated từ 5.3. Hãy kiểm tra Javadoc của phiên bản Spring Framework được Spring Boot BOM quản lý trước khi chọn lời gọi.
+Similarly, the WebSocket builder in Spring Framework 5.2 uses `connectWebSocket(URI)` returning `Mono<RSocketRequester>`, whereas 5.3+ uses `websocket(URI)` returning `RSocketRequester`. `connectTcp` and `connectWebSocket` still exist but have been deprecated since 5.3. Check the Javadoc of the Spring Framework version managed by your Spring Boot BOM before choosing a method.
 
-## 15. Test song song và tránh tranh chấp cổng
+## 15. Parallel Tests and Avoiding Port Contention
 
-Cổng động giúp nhiều test context có thể khởi động server cùng lúc mà không cần phân công cổng tĩnh.
+Dynamic ports let multiple test contexts start servers simultaneously without static port assignments.
 
-Một số lưu ý:
+Important precautions:
 
-- Mỗi server phải bind trực tiếp vào port 0.
-- Không tự chọn cổng bằng cách kiểm tra trước rồi mới bind.
-- Lấy cổng từ thuộc tính local sau khi server đã sẵn sàng.
-- Không ghi cứng localhost port vào test.
-- Không để test phụ thuộc vào thứ tự chạy.
-- Dữ liệu dùng chung phải được reset hoặc có định danh riêng.
-- Nếu context cache được dùng chung, không đóng server context từ một test khi test khác còn sử dụng.
+- Have every server bind directly to port `0`.
+- Do not probe for a free port first and bind afterward.
+- Read the port from the local property only after the server is ready.
+- Never hardcode `localhost` ports in tests.
+- Do not depend on test execution order.
+- Reset shared data or give every test distinct identifiers.
+- When context caching is shared, never close a server context from one test while another test still uses it.
 
-Test song song vẫn có thể tranh chấp ở database, message broker hoặc dữ liệu fixture. Cổng động chỉ giải quyết xung đột socket; nó không tự cô lập dependency và dữ liệu nghiệp vụ.
+Parallel tests can still collide on databases, message brokers, or fixture data. Dynamic ports solve socket contention; they do not automatically isolate external dependencies or business data.
 
-## 16. Transaction và dữ liệu test
+## 16. Transactions and Test Data
 
-Một test có thể được đánh dấu @Transactional để rollback thao tác database sau khi test hoàn tất. Nhưng với integration test RSocket, test client và server xử lý request trên các thread và transaction riêng.
+Tests are often annotated with `@Transactional` to roll back database writes after completion. With RSocket integration tests, however, the test client and server process requests on separate threads and transactions.
 
-Transaction mở ở test thread không tự bao quanh transaction trong handler server. Vì vậy, dữ liệu do RSocket handler ghi vào database có thể không bị rollback bởi transaction của test method.
+A transaction opened on the test thread does not wrap transactions inside server handlers. Consequently, data written to the database by an RSocket handler will likely not be rolled back by the test method's transaction.
 
-Các cách quản lý dữ liệu phù hợp:
+Appropriate data management approaches:
 
-- Tạo dữ liệu fixture có ID riêng cho từng test.
-- Xóa dữ liệu trong @AfterEach bằng repository hoặc test cleanup service.
-- Dùng schema/database riêng cho test suite.
-- Dùng Testcontainers nếu cần database thật trong integration test.
-- Tránh dựa vào thứ tự chạy test để dữ liệu còn lại từ test trước.
+- Create fixture data with unique IDs per test.
+- Clean up data in `@AfterEach` via repositories or a test cleanup service.
+- Use a dedicated schema or database for the test suite.
+- Use Testcontainers when a real database is needed in integration tests.
+- Avoid relying on test order or leftover data from previous tests.
 
-Nếu test xác minh transaction nghiệp vụ, hãy kiểm tra kết quả đã commit bằng một truy vấn độc lập sau khi interaction hoàn tất.
+When verifying business transactions, query the committed result independently after the interaction completes.
 
-## 17. Kiểm thử timeout, reconnect và nhiều interaction
+## 17. Testing Timeouts, Reconnects, and Multiple Interactions
 
-Ngoài request-response và request-stream cơ bản, có thể bổ sung test cho các trường hợp thực tế:
+Beyond basic request-response and request-stream, add tests for realistic edge cases:
 
-| Tình huống | Kiểm tra |
+| Scenario | What to Verify |
 |---|---|
-| Server phản hồi chậm | Client timeout đúng chính sách |
-| Handler phát lỗi | Client nhận lỗi và resource được đóng |
-| Client cancel stream | Server dừng nguồn dữ liệu |
-| Nhiều request trên một requester | Các interaction multiplex độc lập |
-| Requester kết nối lại | Connection mới có thể thực hiện route |
-| Metadata thiếu hoặc sai | Security policy từ chối |
-| Payload sai schema | Codec trả lỗi có thể quan sát |
-| Server context đóng | Request đang chạy kết thúc theo hành vi dự kiến |
-| Stream dài hạn | Keepalive và cancellation được kiểm tra |
+| Slow server response | Client times out per policy |
+| Handler emits error | Client receives error and resources close |
+| Client cancels stream | Server stops the data source |
+| Multiple requests on one requester | Interactions multiplex independently |
+| Requester reconnects | New connection can invoke routes |
+| Missing or invalid metadata | Security policy rejects request |
+| Malformed payload schema | Codec returns an observable error |
+| Server context closes | In-flight requests terminate as expected |
+| Long-lived streams | Keepalive and cancellation are verified |
 
-Không nên đưa mọi kịch bản vào một test lớn. Chia test theo mục đích giúp xác định nhanh lớp lỗi: cấu hình server, route, codec, security hay lifecycle.
+Avoid cramming every scenario into one giant test. Splitting tests by purpose makes it fast to pinpoint the failing layer: server config, routing, codecs, security, or lifecycle.
 
-Với reconnect và Resume, cần test riêng vì hành vi đó phụ thuộc cấu hình Resume, session state và transport. Một test chỉ dispose requester rồi tạo requester mới là test kết nối mới, không phải test Resume session cũ.
+For reconnect and Resume, write dedicated tests because that behavior depends on Resume configuration, session state, and transport. A test that merely disposes a requester and creates a new one tests a fresh connection, not Resume of an old session.
 
-## 18. Cấu trúc test suite đề xuất
+## 18. Recommended Test Suite Structure
 
-Một bộ test vừa đủ có thể chia như sau:
+A well-proportioned test suite can be organized as follows:
 
-| Lớp test | Mục tiêu | Ví dụ |
+| Test Class | Focus | Examples |
 |---|---|---|
-| DeviceServiceTest | Logic nghiệp vụ | Tra cứu trạng thái, validation |
-| DeviceRSocketIntegrationTest | TCP và route | Request-response, request-stream |
-| DeviceRSocketCodecTest | Serialization | DTO, nested type, MIME |
-| DeviceRSocketSecurityTest | Authentication/authorization | SETUP metadata, request metadata |
-| DeviceRSocketLifecycleTest | Resource lifecycle | Cancel, dispose, timeout |
-| DeviceRSocketWebSocketTest | WebSocket transport | Mapping path và HTTP dynamic port |
+| `DeviceServiceTest` | Business logic | Status lookup, validation |
+| `DeviceRSocketIntegrationTest` | TCP and routing | Request-response, request-stream |
+| `DeviceRSocketCodecTest` | Serialization | DTOs, nested types, MIME types |
+| `DeviceRSocketSecurityTest` | Authentication/authorization | SETUP metadata, request metadata |
+| `DeviceRSocketLifecycleTest` | Resource lifecycle | Cancel, dispose, timeout |
+| `DeviceRSocketWebSocketTest` | WebSocket transport | Mapping path and dynamic HTTP port |
 
-Cấu trúc này tránh việc mọi thay đổi đều phải chạy một test suite end-to-end rất lớn, đồng thời vẫn giữ một lớp integration test đi qua transport thật.
+This structure avoids running a huge end-to-end suite for every change while retaining an integration test layer over a real transport.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Dùng cổng TCP cố định | Test song song có thể bind trùng cổng | Dùng spring.rsocket.server.port=0 |
-| Dùng @LocalServerPort cho RSocket TCP độc lập | Lấy nhầm cổng HTTP hoặc không có HTTP server | Dùng @LocalRSocketServerPort |
-| Dùng @LocalRSocketServerPort cho WebSocket mapping | Kết nối sai cổng | Dùng @LocalServerPort của HTTP server |
-| Inject spring.rsocket.server.port sau khi đặt 0 | Client cố kết nối tới port 0 | Lấy local.rsocket.server.port |
-| Tự dò cổng trống trước khi server bind | Có race condition | Để server bind port 0 trực tiếp |
-| Gọi controller method trực tiếp | Bỏ qua transport, route và codec | Gửi request qua RSocketRequester |
-| Không subscribe Mono/Flux trong test | Interaction không thực sự chạy | Dùng StepVerifier hoặc block có timeout |
-| Không đặt timeout | Test có thể treo lâu | Dùng verify(Duration) |
-| Dùng một builder mutable cho nhiều setup | Cấu hình test có thể ảnh hưởng lẫn nhau | Lấy builder prototype mới |
-| Không dispose requester | Connection và resource còn mở | Dispose trong @AfterEach/@AfterAll |
-| Cho rằng @Transactional rollback server request | Dữ liệu server đã commit vẫn còn | Cleanup dữ liệu riêng |
-| Dùng HTTP WebTestClient để kiểm tra route RSocket | Không kiểm tra RSocket interaction | Dùng RSocketRequester |
-| Không kiểm tra codec | Route có thể chạy nhưng DTO decode sai | Test payload DTO qua requester |
-| Chỉ test happy path | Bỏ sót lỗi route, timeout và security | Bổ sung test lỗi và lifecycle |
+| Using fixed TCP ports | Parallel tests collide binding ports | Use `spring.rsocket.server.port=0` |
+| Using `@LocalServerPort` for standalone RSocket TCP | Reads wrong HTTP port or no HTTP server exists | Use `@LocalRSocketServerPort` |
+| Using `@LocalRSocketServerPort` for WebSocket mapping | Connects to wrong port | Use `@LocalServerPort` of the HTTP server |
+| Injecting `spring.rsocket.server.port` after setting 0 | Client tries connecting to port 0 | Read `local.rsocket.server.port` |
+| Probing for a free port before server bind | Creates a race condition | Let the server bind port 0 directly |
+| Calling controller methods directly | Bypasses transport, routing, and codecs | Send requests via `RSocketRequester` |
+| Not subscribing to `Mono`/`Flux` in tests | Interaction never executes | Use `StepVerifier` or `block` with timeout |
+| Omitting timeouts | Tests can hang for a long time | Use `verify(Duration)` |
+| Sharing one mutable builder across setups | Test configurations bleed into each other | Obtain a fresh prototype builder |
+| Not disposing the requester | Connections and resources stay open | Dispose in `@AfterEach`/`@AfterAll` |
+| Assuming `@Transactional` rolls back server requests | Server-committed data remains | Clean up data explicitly |
+| Using HTTP `WebTestClient` to test RSocket routes | Does not test RSocket interactions | Use `RSocketRequester` |
+| Not testing codecs | Route might work while DTO decoding fails | Test DTO payloads through the requester |
+| Testing only happy paths | Misses route, timeout, and security bugs | Add error and lifecycle tests |
 
-## Kết luận
+## Conclusion
 
-Kiểm thử tích hợp RSocket với Spring Boot cần một server thật, một cổng được cấp động và một requester gửi request qua transport. Với RSocket TCP độc lập, đặt spring.rsocket.server.port=0 rồi lấy cổng thực bằng @LocalRSocketServerPort. Tạo RSocketRequester từ builder do Spring Boot cung cấp và dùng StepVerifier để kiểm tra response, stream, lỗi và cancellation.
+RSocket integration testing with Spring Boot requires a real server, a dynamically assigned port, and a requester sending requests over the transport. For standalone RSocket TCP, set `spring.rsocket.server.port=0` and inject the actual port with `@LocalRSocketServerPort`. Build `RSocketRequester` from Spring Boot's provided builder and use `StepVerifier` to verify responses, streams, errors, and cancellation.
 
-Nếu RSocket được gắn vào WebFlux HTTP server qua WebSocket, hãy dùng server.port=0, @SpringBootTest với RANDOM_PORT và @LocalServerPort để tạo URL WebSocket. Hai kiểu cổng có vòng đời khác nhau nên phải chọn đúng annotation và transport.
+When RSocket is mounted on a WebFlux HTTP server via WebSocket, use `server.port=0`, `@SpringBootTest` with `RANDOM_PORT`, and `@LocalServerPort` to build the WebSocket URL. The two port styles have distinct lifecycles, so pick the right annotation and transport.
 
-Hãy tạo builder mới khi cần setup độc lập, dispose requester sau test, đặt timeout, cô lập dữ liệu database và kiểm tra cả codec lẫn lifecycle. Những nguyên tắc này giúp integration test chạy ổn định trên máy phát triển và CI, đồng thời phát hiện lỗi mà unit test không thể nhìn thấy.
+Obtain a fresh builder for independent setups, dispose requesters after tests, set timeouts, isolate database data, and test both codecs and lifecycle. These practices keep integration tests reliable locally and in CI while catching defects that unit tests cannot see.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)
 - [Spring Boot — RSocket Messaging](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)

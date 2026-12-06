@@ -1,26 +1,26 @@
-# So khớp payload, namespace, header và action của lời gọi
+# Matching Payload, Namespace, Headers, and Call Actions
 
-## 1. Vì sao phải kiểm tra SOAP request thực sự được gửi đi?
+## 1. Why Must We Verify the Actual Outbound SOAP Request?
 
-Trong module **SPRING_WEB_SERVICES**, SOAP client được xây dựng theo hướng contract-first. XSD xác định payload; WSDL mô tả operations, messages, bindings và endpoint; JAXB ánh xạ Java object sang XML; Spring-WS dùng WebServiceTemplate, message factory, marshaller, sender và interceptors để gửi request.
+In the **SPRING_WEB_SERVICES** module, SOAP clients are built contract-first. XSD defines the payload; WSDL describes operations, messages, bindings, and endpoints; JAXB maps Java objects to XML; Spring-WS uses `WebServiceTemplate`, a message factory, a marshaller, a sender, and interceptors to send requests.
 
-Một method Java có thể nhận object hợp lệ nhưng XML trên wire vẫn sai contract vì namespace, QName, element order, SOAP version, SOAPAction, WS-Addressing Action hoặc security headers không khớp. Hai XML elements có cùng local name nhưng namespace URI khác nhau là hai QName khác nhau. SOAPAction HTTP header và WS-Addressing Action header cũng là hai cơ chế riêng.
+A Java method can accept a valid object yet produce wire XML that violates the contract due to mismatched namespaces, QNames, element ordering, SOAP version, `SOAPAction`, WS-Addressing Action, or security headers. Two XML elements with the same local name but different namespace URIs are two distinct QNames. The `SOAPAction` HTTP header and the WS-Addressing `Action` header are also two separate mechanisms.
 
-Kiểm thử client cần chứng minh request cuối cùng sau marshal/interceptors có đúng Envelope, Body, QName, schema structure, headers, action, SOAP version và security metadata. Đồng thời phải xác minh client phân loại đúng SOAP Fault, HTTP error, timeout và transport failure.
+Client testing must prove that the final request after marshalling and interceptors has the right Envelope, Body, QName, schema structure, headers, action, SOAP version, and security metadata. It must also verify that the client properly classifies SOAP Faults, HTTP errors, timeouts, and transport failures.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Phân biệt Java type, XML element QName và XSD type.
-2. Kiểm tra namespace URI, prefix, local name và schema imports.
-3. So khớp payload, element order, attributes, cardinality, nil và absent.
-4. Phân biệt SOAP 1.1/1.2, Content-Type, SOAPAction và WS-Addressing Action.
-5. Kiểm tra SOAP headers, correlation và mustUnderstand.
-6. Dùng MockWebServiceServer xác minh request từ WebServiceTemplate.
-7. Kiểm tra marshalling, interceptors, WS-Security và message factory.
-8. Thiết kế positive/negative fixtures, schema assertions và transport tests.
-9. Tách request expectation tests khỏi TLS/interoperability tests.
+1. Distinguish Java types, XML element QNames, and XSD types.
+2. Verify namespace URIs, prefixes, local names, and schema imports.
+3. Match payloads, element order, attributes, cardinality, `nil`, and absent elements.
+4. Distinguish SOAP 1.1/1.2, `Content-Type`, `SOAPAction`, and WS-Addressing Action.
+5. Verify SOAP headers, correlation, and `mustUnderstand`.
+6. Use `MockWebServiceServer` to verify requests from `WebServiceTemplate`.
+7. Test marshalling, interceptors, WS-Security, and the message factory.
+8. Design positive/negative fixtures, schema assertions, and transport tests.
+9. Separate request expectation tests from TLS/interoperability tests.
 
-## 2. Từ Java object đến SOAP wire message
+## 2. From Java Object to SOAP Wire Message
 
 ~~~mermaid
 flowchart TD
@@ -34,29 +34,29 @@ flowchart TD
     H --> I["Remote SOAP provider"]
 ~~~
 
-Đây là phân rã khái niệm. Interceptor có thể thay đổi message trước khi gửi hoặc kiểm tra response sau khi nhận. Message factory quyết định SOAP envelope version; marshaller tạo payload; sender thực hiện transport.
+This is a conceptual breakdown. Interceptors can modify the message before sending or inspect the response upon receipt. The message factory determines the SOAP envelope version; the marshaller creates the payload; the sender handles transport.
 
-### 2.1. Object đúng chưa chắc payload đúng
+### 2.1. A Valid Object Does Not Guarantee a Valid Payload
 
 ~~~java
 public record GetOrderRequest(String orderId) {}
 ~~~
 
-DTO không tự chứa đủ thông tin XML contract. JAXB mapping có thể tạo element sai namespace, sai tên local, wrapper khác hoặc thiếu root element nếu schema/code generation không cung cấp global element mapping như mong muốn.
+A DTO does not inherently carry full XML contract metadata. JAXB mapping can generate elements with the wrong namespace, wrong local name, different wrapper, or missing root element if schema/code generation did not produce the desired global element mapping.
 
-Không chỉ assert Java property:
+Do not assert only Java properties:
 
 ~~~java
 assertEquals("ORD-100", request.orderId());
 ~~~
 
-Hãy assert XML sau marshal có đúng root QName và child structure.
+Assert that the XML after marshalling has the exact root QName and child structure.
 
-### 2.2. Contract identity
+### 2.2. Contract Identity
 
-Một request cần được xác định bởi namespace URI, local element name, declared XSD type, SOAP Envelope namespace, operation/action binding và required headers. Prefix như ord, o hay ns2 chỉ là alias. Prefix thay đổi nhưng namespace URI/local name giữ nguyên thì QName không đổi; URI thay đổi thì QName đổi.
+A request is identified by its namespace URI, local element name, declared XSD type, SOAP Envelope namespace, operation/action binding, and required headers. Prefixes such as `ord`, `o`, or `ns2` are merely aliases. If a prefix changes while the namespace URI and local name remain unchanged, the QName does not change; if the URI changes, the QName changes.
 
-## 3. QName và namespace
+## 3. QName and Namespace
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -64,13 +64,13 @@ Một request cần được xác định bởi namespace URI, local element nam
 </ord:GetOrderRequest>
 ~~~
 
-QName root:
+Root QName:
 
 ~~~text
 {urn:example:orders:v1}GetOrderRequest
 ~~~
 
-### 3.1. Prefix không phải contract identity
+### 3.1. A Prefix Is Not Contract Identity
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1"/>
@@ -80,9 +80,9 @@ QName root:
 <o:GetOrderRequest xmlns:o="urn:example:orders:v1"/>
 ~~~
 
-Hai documents có root QName tương đương. Một test bắt buộc prefix ord có thể fail dù XML hợp lệ. Dùng namespace-aware XML matcher, QName assertion hoặc XPath có namespace mapping.
+The two documents have equivalent root QNames. A test that enforces the `ord` prefix can fail even when the XML is valid. Use namespace-aware XML matchers, QName assertions, or XPath with namespace mappings.
 
-### 3.2. Namespace URI khác là request khác
+### 3.2. Different Namespace URIs Mean Different Requests
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1"/>
@@ -92,9 +92,9 @@ Hai documents có root QName tương đương. Một test bắt buộc prefix or
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v2"/>
 ~~~
 
-Local name giống nhau nhưng QName khác; server dispatch theo v1 có thể reject v2.
+The local name is identical, but the QNames differ; a server dispatching on v1 may reject v2.
 
-### 3.3. Default namespace và attributes
+### 3.3. Default Namespace and Attributes
 
 ~~~xml
 <GetOrderRequest xmlns="urn:example:orders:v1">
@@ -102,9 +102,9 @@ Local name giống nhau nhưng QName khác; server dispatch theo v1 có thể re
 </GetOrderRequest>
 ~~~
 
-Default namespace áp dụng cho unprefixed elements trong scope. Unprefixed attributes không tự động thuộc default namespace. Test element QName và attribute QName riêng.
+The default namespace applies to unprefixed elements in scope. Unprefixed attributes do not automatically belong to the default namespace. Test element QNames and attribute QNames separately.
 
-### 3.4. Element không namespace
+### 3.4. Unnamespaced Elements
 
 ~~~xml
 <GetOrderRequest>
@@ -112,9 +112,9 @@ Default namespace áp dụng cho unprefixed elements trong scope. Unprefixed att
 </GetOrderRequest>
 ~~~
 
-Nếu XSD yêu cầu target namespace, payload này không tương đương. Prefix thiếu tự nó không phải lỗi; namespace URI của mỗi element mới quyết định QName.
+If the XSD requires a target namespace, this payload is not equivalent. A missing prefix by itself is not an error; each element's namespace URI determines its QName.
 
-## 4. XSD global element, type và wrapper
+## 4. XSD Global Elements, Types, and Wrappers
 
 ~~~xml
 <xs:schema
@@ -134,32 +134,32 @@ Nếu XSD yêu cầu target namespace, payload này không tương đương. Pre
 </xs:schema>
 ~~~
 
-GetOrderRequestType là type; GetOrderRequest là global element. JAXB có thể generate class cho type cùng ObjectFactory method tạo JAXBElement cho global element tùy generation settings.
+`GetOrderRequestType` is a type; `GetOrderRequest` is a global element. JAXB may generate a class for the type along with an `ObjectFactory` method returning a `JAXBElement` for the global element depending on generation settings.
 
-### 4.1. Test global element
+### 4.1. Testing the Global Element
 
-Không chỉ kiểm Java class; kiểm root QName sau marshal. Spring-WS endpoint mapping thường dispatch theo root QName.
+Do not inspect only the Java class; verify the root QName after marshalling. Spring-WS endpoint mappings commonly dispatch by root QName.
 
 ### 4.2. elementFormDefault
 
-- qualified: local elements được qualify theo target namespace.
-- unqualified: local elements có thể không namespace.
-- form trên declaration có thể override default.
+- `qualified`: local elements are qualified with the target namespace.
+- `unqualified`: local elements can be unnamespaced.
+- `form` on individual declarations can override the default.
 
-Prefix ở root không đảm bảo child có namespace đúng. Test nhiều child levels và attributes.
+Having a prefix on the root does not guarantee child elements have the right namespace. Test multiple child levels and attributes.
 
-### 4.3. JAXBElement và ObjectFactory
+### 4.3. JAXBElement and ObjectFactory
 
 ~~~java
 JAXBElement<GetOrderRequestType> element =
     objectFactory.createGetOrderRequest(requestType);
 ~~~
 
-Tùy schema generation, truyền type object trực tiếp có thể không cung cấp root element metadata như mong muốn. Test code generation artifacts và XML root QName thực tế.
+Depending on schema generation, passing the type object directly might not supply the expected root element metadata. Test the generated artifacts and actual XML root QName.
 
-## 5. Payload structure, order và cardinality
+## 5. Payload Structure, Order, and Cardinality
 
-XSD xs:sequence yêu cầu thứ tự element theo declaration. xs:choice và xs:all có semantics khác; không sắp xếp XML theo alphabet nếu schema khai sequence.
+XSD `xs:sequence` requires elements to appear in the declared order. `xs:choice` and `xs:all` have different semantics; never sort XML alphabetically if the schema declares a sequence.
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -171,18 +171,18 @@ XSD xs:sequence yêu cầu thứ tự element theo declaration. xs:choice và xs
 
 ### 5.1. Occurrence
 
-- minOccurs=0: element có thể vắng.
-- minOccurs=1: element phải có ít nhất một lần.
-- maxOccurs=1: tối đa một occurrence.
-- maxOccurs=unbounded: nhiều occurrence.
+- `minOccurs=0`: element may be absent.
+- `minOccurs=1`: element must appear at least once.
+- `maxOccurs=1`: at most one occurrence.
+- `maxOccurs=unbounded`: multiple occurrences.
 
-Test zero, one, boundary và multiple values. Java List rỗng và null có thể marshal khác nhau.
+Test zero, one, boundary, and multiple values. An empty Java `List` and `null` may marshal differently.
 
 ### 5.2. Attributes
 
-XSD attribute có use=required/optional, qualification, default và fixed rules riêng. Assert presence, namespace và lexical value.
+XSD attributes have their own `use=required/optional`, qualification, `default`, and `fixed` rules. Assert presence, namespace, and lexical value.
 
-### 5.3. Absent, empty và value
+### 5.3. Absent, Empty, and Value
 
 ~~~xml
 <!-- Absent -->
@@ -199,16 +199,16 @@ XSD attribute có use=required/optional, qualification, default và fixed rules 
 </ord:Request>
 ~~~
 
-Empty string có thể hợp xs:string nhưng fail minLength/pattern; absent có thể fail minOccurs=1.
+An empty string may be valid for `xs:string` yet fail `minLength`/`pattern`; an absent element may fail `minOccurs=1`.
 
-## 6. Optional, nillable và defaults
+## 6. Optional, Nillable, and Defaults
 
-| XSD rule | XML form | Ý nghĩa |
+| XSD rule | XML form | Meaning |
 |---|---|---|
-| minOccurs=0 | Element absent | Không cung cấp |
-| nillable=true | xsi:nil=true | Element có mặt nhưng nil |
-| default=X | Element vắng hoặc schema default xử lý theo rules | Giá trị default |
-| fixed=X | Giá trị theo fixed constraint | Không tùy biến |
+| `minOccurs=0` | Element absent | Not provided |
+| `nillable=true` | `xsi:nil=true` | Element present but nil |
+| `default=X` | Absent element or schema default handled per rules | Default value |
+| `fixed=X` | Value per fixed constraint | Non-customizable |
 
 ~~~xml
 <ord:middleName
@@ -217,34 +217,34 @@ Empty string có thể hợp xs:string nhưng fail minLength/pattern; absent có
     xsi:nil="true"/>
 ~~~
 
-### 6.1. JAXB null có thể tạo absent hoặc nil
+### 6.1. JAXB Null May Produce Absent or Nil
 
-Behavior phụ thuộc generated annotations, JAXBElement, nillable, wrapper và marshaller implementation. Java null không phải lúc nào cũng serialize thành xsi:nil; có thể element bị bỏ qua.
+Behavior depends on generated annotations, `JAXBElement`, `nillable`, wrappers, and the marshaller implementation. Java `null` does not always serialize to `xsi:nil`; the element may simply be omitted.
 
-### 6.2. Test riêng từng case
+### 6.2. Test Each Case Separately
 
-1. Java property null.
-2. Element omitted.
-3. xsi:nil=true.
+1. Null Java property.
+2. Omitted element.
+3. `xsi:nil=true`.
 4. Empty element.
-5. Value bình thường.
-6. Value vi phạm pattern/min/max.
+5. Normal value.
+6. Value violating `pattern`/`min`/`max`.
 
-Các trường hợp này quan trọng khi business phân biệt unknown, not applicable và empty.
+These cases matter when business logic distinguishes between unknown, not applicable, and empty.
 
-### 6.3. Decimal, date và timezone
+### 6.3. Decimal, Date, and Timezone
 
-Kiểm lexical XML:
+Verify XML lexical forms:
 
-- xs:decimal dùng dấu chấm, không dùng locale comma.
-- xs:date và xs:dateTime phải theo lexical format XSD.
-- Z/offset có thể thay đổi semantics.
-- Precision, scale, rounding và boundary cần test.
-- Không dựa default JVM locale/timezone khi serialize.
+- `xs:decimal` uses a dot, not a locale comma.
+- `xs:date` and `xs:dateTime` must follow XSD lexical formats.
+- `Z`/offsets can change semantics.
+- Precision, scale, rounding, and boundaries must be tested.
+- Do not rely on the default JVM locale or timezone when serializing.
 
-## 7. XSD validation phía client
+## 7. Client-Side XSD Validation
 
-Marshaller không phải lúc nào cũng tự validate payload theo XSD. Có thể cấu hình schema trên JAXB/Spring marshaller hoặc validate fixture bằng schema-aware tooling.
+A marshaller does not always validate payloads against XSD automatically. You can configure schemas on the JAXB/Spring marshaller or validate fixtures with schema-aware tooling.
 
 ~~~java
 marshaller.setSchema(
@@ -254,38 +254,38 @@ marshaller.setSchema(
 );
 ~~~
 
-API cụ thể phụ thuộc Jaxb2Marshaller/JAXB RI và Spring version.
+Exact APIs depend on `Jaxb2Marshaller`/JAXB RI and Spring version.
 
-### 7.1. Schema dependency closure
+### 7.1. Schema Dependency Closure
 
-WSDL có thể import nhiều XSD; include/import dùng relative path và target namespace. Test phải resolve toàn bộ dependency closure, không chỉ root schema.
+A WSDL may import multiple XSDs; `include`/`import` use relative paths and target namespaces. Tests must resolve the entire dependency closure, not just the root schema.
 
-### 7.2. Invalid fixtures
+### 7.2. Invalid Fixtures
 
-Chuẩn bị cases thiếu required element, sai namespace, order sai, type/lexical sai, facet violation, enum unknown, nil không được phép, duplicate singleton và unknown element theo policy. Xác định lỗi phát sinh tại marshal/schema validation hay remote provider.
+Prepare cases for missing required elements, wrong namespaces, wrong order, invalid types/lexical forms, facet violations, unknown enums, disallowed `nil`, duplicate singletons, and unknown elements per policy. Determine whether errors are raised at marshalling/schema validation or by the remote provider.
 
-## 8. SOAP 1.1 và SOAP 1.2
+## 8. SOAP 1.1 and SOAP 1.2
 
-| Thuộc tính | SOAP 1.1 | SOAP 1.2 |
+| Property | SOAP 1.1 | SOAP 1.2 |
 |---|---|---|
-| Envelope namespace | http://schemas.xmlsoap.org/soap/envelope/ | http://www.w3.org/2003/05/soap-envelope |
-| HTTP Content-Type thường dùng | text/xml | application/soap+xml |
-| Action | Thường qua SOAPAction header | Action parameter/WS-A tùy binding |
-| Fault | faultcode/faultstring/detail | Code/Reason/Detail |
+| Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
+| Typical HTTP `Content-Type` | `text/xml` | `application/soap+xml` |
+| Action | Typically via `SOAPAction` header | `action` parameter / WS-A depending on binding |
+| Fault | `faultcode`/`faultstring`/`detail` | `Code`/`Reason`/`Detail` |
 
-### 8.1. Message factory
+### 8.1. Message Factory
 
-WebServiceTemplate phải dùng message factory tương ứng WSDL binding. Không dùng SOAP 1.1 factory chỉ vì fixture test được viết theo SOAP 1.1 khi service yêu cầu SOAP 1.2.
+`WebServiceTemplate` must use the message factory matching the WSDL binding. Do not use a SOAP 1.1 factory simply because test fixtures were written in SOAP 1.1 when the service requires SOAP 1.2.
 
-### 8.2. Test Envelope và Content-Type
+### 8.2. Testing Envelope and Content-Type
 
-Assert Envelope QName, Header/Body placement, HTTP content type và binding trong transport integration tests. Mock payload test đơn thuần không chứng minh HTTP metadata thực.
+Assert Envelope QName, Header/Body placement, HTTP `Content-Type`, and binding in transport integration tests. Mock payload tests alone do not prove actual HTTP metadata.
 
-## 9. SOAPAction và WS-Addressing Action khác nhau
+## 9. SOAPAction and WS-Addressing Action Are Different
 
 ### 9.1. SOAPAction
 
-Trong SOAP 1.1 HTTP binding, SOAPAction thường là HTTP request header. WSDL binding có thể định nghĩa action URI cho operation.
+In SOAP 1.1 HTTP binding, `SOAPAction` is normally an HTTP request header. The WSDL binding may define an action URI per operation.
 
 ### 9.2. WS-Addressing Action
 
@@ -296,15 +296,15 @@ Trong SOAP 1.1 HTTP binding, SOAPAction thường là HTTP request header. WSDL 
 </wsa:Action>
 ~~~
 
-Đây là SOAP Header element, không phải HTTP SOAPAction. WS-Addressing Action có thể được ký nếu security policy yêu cầu.
+This is a SOAP Header element, not the HTTP `SOAPAction`. WS-Addressing `Action` can be signed if the security policy requires it.
 
-### 9.3. Action consistency tests
+### 9.3. Action Consistency Tests
 
-Với mỗi operation, kiểm SOAPAction theo WSDL; WS-A Action khi binding dùng; Action khớp operation/Body QName; To/ReplyTo/MessageID đúng policy; không gửi Action operation khác; signed Action có trong signature references khi bắt buộc. Một giá trị không tự điền cả hai cơ chế.
+For each operation, verify: `SOAPAction` per WSDL; WS-A `Action` when the binding uses it; Action matches operation/Body QName; `To`/`ReplyTo`/`MessageID` comply with policy; no Action from another operation is sent; and signed `Action` appears in signature references when required. Setting one value does not automatically populate both mechanisms.
 
-## 10. SOAP headers
+## 10. SOAP Headers
 
-Headers có thể mang routing, correlation, authentication, transaction context hoặc partner metadata; chúng cũng thuộc contract.
+Headers can carry routing, correlation, authentication, transaction context, or partner metadata; they are also part of the contract.
 
 ~~~xml
 <ord:ClientContext
@@ -314,13 +314,13 @@ Headers có thể mang routing, correlation, authentication, transaction context
 </ord:ClientContext>
 ~~~
 
-Test header QName, namespace, cardinality, đúng vị trí Header chứ không nằm trong Body, không duplicate, correlation propagation và không ghi đè security-managed fields.
+Test header QName, namespace, cardinality, placement inside Header rather than Body, absence of duplicates, correlation propagation, and that security-managed fields are not overwritten.
 
 ### 10.1. mustUnderstand
 
-SOAP header có thể đánh dấu mustUnderstand. Receiver phải xử lý theo SOAP version semantics; nếu không hiểu required header, có thể trả Fault. Client chỉ gửi header khi contract/server hỗ trợ.
+SOAP headers can be marked `mustUnderstand`. The receiver must handle them per SOAP version semantics; if it does not understand a required header, it may return a Fault. The client should only send headers supported by the contract/server.
 
-## 11. WebServiceTemplate pipeline
+## 11. WebServiceTemplate Pipeline
 
 ~~~java
 @Bean
@@ -338,27 +338,27 @@ public WebServiceTemplate ordersWebServiceTemplate(
 }
 ~~~
 
-Đây là skeleton; endpoint URI, message factory, SOAP version, timeout, error resolver và credentials cần cấu hình riêng.
+This is a skeleton; endpoint URI, message factory, SOAP version, timeouts, error resolver, and credentials must be configured separately.
 
 ### 11.1. Marshalling
 
-Test object-to-XML, root QName, field names, attributes, namespace qualification, dates/decimals và nil behavior.
+Test object-to-XML conversion, root QName, field names, attributes, namespace qualification, dates/decimals, and nil behavior.
 
-### 11.2. Client interceptors
+### 11.2. Client Interceptors
 
-ClientInterceptor có thể thêm/check SOAP headers, log metadata, ký/mã hóa message hoặc xử lý response/Fault. Kiểm thứ tự chain và output cuối sau toàn bộ interceptors.
+`ClientInterceptor` can add/inspect SOAP headers, log metadata, sign/encrypt messages, or handle responses/Faults. Verify chain ordering and final output after all interceptors run.
 
-### 11.3. Message callback
+### 11.3. Message Callback
 
-WebServiceMessageCallback có thể thiết lập SOAPAction/header bổ sung. Test callback output sau marshal; không ghi đè header do security policy quản lý.
+`WebServiceMessageCallback` can set `SOAPAction` or additional headers. Test callback output after marshalling; do not overwrite headers managed by security policies.
 
 ### 11.4. Sender
 
-Sender chịu trách nhiệm transport. Mock request test không chứng minh timeout, TLS, mTLS, hostname verification, proxy hoặc HTTP header behavior. Cần transport integration tests.
+The sender handles transport. Mock request tests do not prove timeouts, TLS, mTLS, hostname verification, proxies, or HTTP header behavior. Transport integration tests are required.
 
 ## 12. MockWebServiceServer
 
-MockWebServiceServer thuộc Spring-WS client testing support. Nó gắn expectations vào WebServiceTemplate, kiểm request gửi ra và trả response giả lập.
+`MockWebServiceServer` belongs to Spring-WS client testing support. It attaches expectations to `WebServiceTemplate`, checks outbound requests, and returns mock responses.
 
 ~~~java
 @ExtendWith(SpringExtension.class)
@@ -400,23 +400,23 @@ class OrdersClientTest {
 }
 ~~~
 
-Skeleton minh họa; imports, matchers, client và configuration phụ thuộc Spring-WS version.
+This is an illustrative skeleton; imports, matchers, client, and configuration depend on your Spring-WS version.
 
-### 12.1. Expectations và verify
+### 12.1. Expectations and Verify
 
-Khai báo expectations, thực hiện operation rồi gọi verify() để bảo đảm request thực sự được gửi. Nếu method không gọi template, test không verify có thể pass giả.
+Declare expectations, execute the operation, and call `verify()` to ensure the request was actually sent. If a method skips calling the template, a test without `verify()` can falsely pass.
 
-### 12.2. Exact XML hay XML-aware matcher?
+### 12.2. Exact XML or XML-Aware Matcher?
 
-Exact string comparison có thể fail vì whitespace/prefix. Ưu tiên XML matchers, XPath có namespace mapping hoặc custom RequestMatcher. Giữ exact fixture khi serialization detail thực sự là một phần contract.
+Exact string comparison can fail over whitespace or prefixes. Prefer XML matchers, XPath with namespace mappings, or custom `RequestMatcher`s. Keep exact fixtures only when serialization details are truly part of the contract.
 
-### 12.3. Headers và HTTP metadata
+### 12.3. Headers and HTTP Metadata
 
-Custom matcher có thể inspect SOAP message/header mà harness cung cấp. HTTP headers thực tế cần HTTP/transport integration; không suy mọi HTTP metadata đều nằm trong SOAP object.
+Custom matchers can inspect the SOAP message/headers exposed by the harness. Real HTTP headers require HTTP/transport integration; do not assume all HTTP metadata resides inside the SOAP object.
 
-## 13. Namespace-aware assertions
+## 13. Namespace-Aware Assertions
 
-XPath test cần prefix-to-URI mapping rõ ràng:
+XPath tests need explicit prefix-to-URI mappings:
 
 ~~~java
 Map<String, String> namespaces = Map.of(
@@ -424,9 +424,9 @@ Map<String, String> namespaces = Map.of(
 );
 ~~~
 
-Prefix trong XPath có thể khác request; điều quan trọng là namespace URI.
+Prefixes in XPath can differ from the request; what matters is the namespace URI.
 
-### 13.1. Cardinality và value
+### 13.1. Cardinality and Value
 
 ~~~text
 count(/ord:GetOrderRequest/ord:orderId) = 1
@@ -434,105 +434,105 @@ count(/ord:GetOrderRequest/ord:tenantId) = 0
 string(/ord:GetOrderRequest/ord:orderId) = 'ORD-100'
 ~~~
 
-XPath engine phải được cấu hình NamespaceContext.
+The XPath engine must be configured with a `NamespaceContext`.
 
-### 13.2. Order và attributes
+### 13.2. Order and Attributes
 
-Đọc DOM child element QNames và assert sequence theo XSD. Không dựa index text nodes/whitespace. Assert attribute namespace URI riêng vì unprefixed attributes không thuộc default namespace.
+Read DOM child element QNames and assert sequence against the XSD. Do not rely on indices of text nodes or whitespace. Assert attribute namespace URIs separately since unprefixed attributes do not belong to the default namespace.
 
-## 14. SOAPAction và transport metadata tests
+## 14. SOAPAction and Transport Metadata Tests
 
-| Test | SOAP version | Action/header | Kỳ vọng |
+| Test | SOAP version | Action/header | Expectation |
 |---|---|---|---|
-| S1 | SOAP 1.1 | SOAPAction đúng | Định tuyến đúng |
-| S2 | SOAP 1.1 | SOAPAction thiếu/sai | Binding/provider behavior |
-| S3 | SOAP 1.2 | Content-Type đúng | SOAP 1.2 binding |
-| S4 | SOAP 1.2 | Action parameter sai | Reject/dispatch Fault |
-| S5 | Theo policy | WS-A Action đúng | Dispatch đúng |
-| S6 | Theo policy | WS-A Action khác Body | Reject nếu contract yêu cầu |
-| S7 | WS-A enabled | To/ReplyTo sai | Addressing Fault/policy reject |
-| S8 | Signed headers | Action đổi sau ký | Signature validation fail |
+| S1 | SOAP 1.1 | Correct `SOAPAction` | Routes properly |
+| S2 | SOAP 1.1 | Missing/wrong `SOAPAction` | Binding/provider behavior |
+| S3 | SOAP 1.2 | Correct `Content-Type` | SOAP 1.2 binding |
+| S4 | SOAP 1.2 | Wrong `action` parameter | Reject/dispatch Fault |
+| S5 | Per policy | Correct WS-A `Action` | Dispatches properly |
+| S6 | Per policy | WS-A `Action` differs from Body | Rejects if contract requires |
+| S7 | WS-A enabled | Wrong `To`/`ReplyTo` | Addressing Fault/policy reject |
+| S8 | Signed headers | `Action` modified after signing | Signature validation fails |
 
-MockWebServiceServer có thể kiểm message-level data; HTTP header thật cần transport-level integration.
+`MockWebServiceServer` can inspect message-level data; real HTTP headers require transport-level integration.
 
-## 15. WS-Security trong outbound request tests
+## 15. WS-Security in Outbound Request Tests
 
-Không chỉ assert Security header có ds:Signature. Kiểm:
+Do not just assert that the Security header contains `ds:Signature`. Check:
 
-- Timestamp tồn tại, TTL đúng.
-- Signature references đúng SOAP Body và required headers.
-- Signer certificate/key identifier đúng.
-- Encryption target/recipient đúng.
-- Protection order và algorithms theo policy.
-- Không có credentials bị ghi đè.
-- Securement failure không phát request không bảo vệ.
+- Timestamp exists with correct TTL.
+- Signature references the right SOAP Body and required headers.
+- Signer certificate/key identifier is correct.
+- Encryption target/recipient is correct.
+- Protection order and algorithms follow policy.
+- No credentials are overwritten.
+- Securement failure does not send an unprotected request.
 
-Dùng WSS4J test fixtures để thực sự verify signature/decrypt với test truststore/key material độc lập. Không dùng trust-all hoặc chỉ compare SignatureValue XML string. Logs/test reports không được in passwords, private keys hoặc plaintext nhạy cảm.
+Use WSS4J test fixtures to actually verify signatures and decrypt with an independent test truststore/key material. Never use trust-all or just compare `SignatureValue` XML strings. Logs and test reports must never print passwords, private keys, or sensitive plaintext.
 
-## 16. Response, Fault và lỗi transport
+## 16. Responses, Faults, and Transport Errors
 
-Kiểm normal SOAP response, Fault Detail, HTTP 4xx/5xx, malformed response, unexpected SOAP version/content type, timeout và connection reset.
+Test normal SOAP responses, Fault Details, HTTP 4xx/5xx, malformed responses, unexpected SOAP versions/content types, timeouts, and connection resets.
 
-### 16.1. Fault fixture
+### 16.1. Fault Fixtures
 
-Tạo fixture SOAP 1.1 hoặc SOAP 1.2 theo binding. Assert error code/detail và business exception mapping bằng XML-aware assertions để tránh brittle prefix/format comparison.
+Create SOAP 1.1 or SOAP 1.2 fixtures matching the binding. Assert error codes/details and business exception mapping using XML-aware assertions to avoid brittle prefix/format comparisons.
 
-### 16.2. Retry classification
+### 16.2. Retry Classification
 
-Chỉ retry transient failure đã định nghĩa. Validation Fault, authentication failure và business rejection thường không retry vô hạn. Side-effecting operation cần idempotency key.
+Only retry well-defined transient failures. Validation Faults, authentication failures, and business rejections generally should not retry indefinitely. Side-effecting operations need an idempotency key.
 
-### 16.3. No Body response
+### 16.3. No-Body Responses
 
-Một số binding/operation có response patterns đặc thù. Không coi mọi response thiếu JAXB payload là success nếu contract không quy định.
+Some bindings/operations have specific response patterns. Do not treat every response lacking a JAXB payload as success unless specified by the contract.
 
-## 17. Negative request tests
+## 17. Negative Request Tests
 
-| ID | Điều kiện | Kỳ vọng |
+| ID | Condition | Expectation |
 |---|---|---|
-| C01 | Required field null/absent | Local validation/marshal fail nếu schema yêu cầu |
-| C02 | Namespace URI sai | Matcher/schema test fail |
-| C03 | Root QName sai | Contract test bắt mismatch |
-| C04 | Element order sai | XSD validation fail |
-| C05 | Enum/lexical value invalid | Fail trước send nếu validation bật |
-| C06 | SOAP version sai | Message factory/binding fail |
-| C07 | SOAPAction sai | Request matcher fail |
-| C08 | WS-A Action không khớp | Header/contract test fail |
-| C09 | Required SOAP header thiếu | Local test fail |
-| C10 | Signing alias thiếu | Securement fail, không gửi plaintext |
-| C11 | Signature thiếu required parts | Crypto verification fail |
-| C12 | Recipient certificate sai | Receiver interoperability test fail |
-| C13 | Timeout | Exception/retry policy đúng |
-| C14 | SOAP Fault | Exception mapping đúng |
-| C15 | Malformed response XML | Unmarshal failure, không trả object giả |
+| C01 | Required field null/absent | Local validation/marshalling fails if schema requires |
+| C02 | Wrong namespace URI | Matcher/schema test fails |
+| C03 | Wrong root QName | Contract test catches mismatch |
+| C04 | Wrong element order | XSD validation fails |
+| C05 | Invalid enum/lexical value | Fails before send if validation is enabled |
+| C06 | Wrong SOAP version | Message factory/binding fails |
+| C07 | Wrong `SOAPAction` | Request matcher fails |
+| C08 | Mismatched WS-A `Action` | Header/contract test fails |
+| C09 | Missing required SOAP header | Local test fails |
+| C10 | Missing signing alias | Securement fails, does not send plaintext |
+| C11 | Signature missing required parts | Crypto verification fails |
+| C12 | Wrong recipient certificate | Receiver interoperability test fails |
+| C13 | Timeout | Proper exception/retry policy |
+| C14 | SOAP Fault | Proper exception mapping |
+| C15 | Malformed response XML | Unmarshal failure, does not return fake object |
 
-Một số mismatch chỉ provider phát hiện. Khi đó integration test cần chứng minh provider reject đúng.
+Some mismatches are only caught by the provider. In those cases, integration tests must prove the provider rejects them properly.
 
-## 18. Marshalling edge cases
+## 18. Marshalling Edge Cases
 
 | Data | Fixtures |
 |---|---|
-| String | Empty, whitespace, maxLength, Unicode, pattern |
+| String | Empty, whitespace, `maxLength`, Unicode, pattern |
 | Decimal | Min/max, precision, scale, negative/zero |
 | Integer | Min/max, overflow |
 | Date | Leap day, boundaries, invalid date |
 | DateTime | UTC, offset, fractional seconds, timezone |
-| Boolean | XML lexical true/false |
+| Boolean | XML lexical `true`/`false` |
 | Enumeration | All supported values, unknown value |
 | Binary/base64 | Empty, small, size limit |
 | Collection | Empty, one, max, repeated |
 | Optional/nillable | Absent, nil, empty, value |
 
-### 18.1. Locale independence
+### 18.1. Locale Independence
 
-Serialize decimal/date không phụ thuộc default locale. Chạy fixtures dưới locale khác để phát hiện formatter mặc định thay XML lexical mapping.
+Serialize decimals and dates independently of the default locale. Run fixtures under different locales to catch default formatters overriding XML lexical mapping.
 
-### 18.2. Deterministic time
+### 18.2. Deterministic Time
 
-Nếu request chứa Timestamp/date, inject Clock/time provider khi phù hợp. Test TTL/clock skew không phụ thuộc thời điểm chạy.
+If requests include a Timestamp or date, inject a `Clock`/time provider where appropriate. Test TTL and clock skew without depending on execution time.
 
-## 19. Custom callback, interceptor order và concurrency
+## 19. Custom Callbacks, Interceptor Order, and Concurrency
 
-Ví dụ thiết lập SOAPAction:
+Example setting `SOAPAction`:
 
 ~~~java
 webServiceTemplate.marshalSendAndReceive(
@@ -546,53 +546,53 @@ webServiceTemplate.marshalSendAndReceive(
 );
 ~~~
 
-Ví dụ này đặt SOAPAction; WS-Addressing Action cần integration thích hợp riêng.
+This example sets `SOAPAction`; WS-Addressing Action requires its own appropriate integration.
 
-### 19.1. Test callback
+### 19.1. Testing Callbacks
 
-Xác minh callback được gọi và header đúng; không duplicate security header, sai namespace hoặc ghi đè mustUnderstand ngoài ý muốn.
+Verify the callback was invoked and headers are accurate; ensure no duplicate security headers, wrong namespaces, or accidental `mustUnderstand` overrides occur.
 
-### 19.2. Interceptor order
+### 19.2. Interceptor Order
 
-Nếu interceptor thêm custom header rồi interceptor khác ký message, signature phải chạy sau khi parts cần bảo vệ đã có. Verify final outbound XML/signature thực, không chỉ test mỗi interceptor độc lập.
+If one interceptor adds a custom header and another signs the message, the signature must run after all protected parts are present. Verify the actual final outbound XML/signature, not just each interceptor in isolation.
 
-### 19.3. Thread safety
+### 19.3. Thread Safety
 
-Không lưu per-request mutable state dùng chung trong callback/interceptor. Chạy concurrent calls và kiểm headers/correlation không bị leak giữa requests.
+Do not store shared per-request mutable state inside callbacks or interceptors. Run concurrent calls and verify headers/correlation data do not leak across requests.
 
-## 20. Chẩn đoán request mismatch
+## 20. Diagnosing Request Mismatches
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 |---|---|---|
-| Unknown operation | Root QName/Action sai | URI, local name, dispatch |
-| XSD validation fail | Type/order/cardinality sai | Sequence/facets |
-| Child không được nhận | elementFormDefault/namespace | QName từng child |
-| JAXB không marshal root | Thiếu global element/JAXBElement | ObjectFactory/annotations |
-| Nil biến thành absent | Mapping nillable/null | Generated metadata |
-| SOAP 1.2 endpoint reject | Envelope/content type 1.1 | MessageFactory/sender |
-| Wrong action | SOAPAction và WS-A khác nhau | WSDL binding/headers |
-| WS-Security reject | Signature parts/cert/key ID | WSS4J fixtures |
-| Fault unmarshal fail | Fault QName/schema mismatch | SOAP version/detail |
-| Chỉ production fail | Proxy/header/TLS khác mock | Transport tests |
+| Unknown operation | Wrong root QName/Action | URI, local name, dispatch |
+| XSD validation fails | Wrong type/order/cardinality | Sequence/facets |
+| Child unrecognized | `elementFormDefault`/namespace | QName of each child |
+| JAXB fails to marshal root | Missing global element/`JAXBElement` | `ObjectFactory`/annotations |
+| `nil` becomes absent | `nillable`/null mapping | Generated metadata |
+| SOAP 1.2 endpoint rejects | 1.1 Envelope/content type | `MessageFactory`/sender |
+| Wrong action | `SOAPAction` vs. WS-A mismatch | WSDL binding/headers |
+| WS-Security rejects | Signature parts/cert/key ID | WSS4J fixtures |
+| Fault unmarshal fails | Fault QName/schema mismatch | SOAP version/detail |
+| Fails only in production | Proxy/headers/TLS differ from mock | Transport tests |
 
-### 20.1. Quy trình debug
+### 20.1. Debugging Workflow
 
-1. Xác nhận endpoint URI và SOAP version.
-2. Capture sanitized request ở test environment.
-3. Kiểm Envelope namespace.
-4. Kiểm Body root QName.
-5. Kiểm child/attribute QNames và order.
-6. Validate với đúng XSD closure.
-7. Kiểm SOAPAction và WS-Addressing Action.
-8. Kiểm required headers/mustUnderstand.
-9. Verify WS-Security bằng test keys.
-10. Kiểm HTTP Content-Type/headers và sender.
-11. Đối chiếu provider Fault.
-12. Lưu regression fixture.
+1. Confirm endpoint URI and SOAP version.
+2. Capture sanitized request in a test environment.
+3. Check Envelope namespace.
+4. Check Body root QName.
+5. Check child/attribute QNames and order.
+6. Validate against the full XSD closure.
+7. Check `SOAPAction` and WS-Addressing `Action`.
+8. Check required headers/`mustUnderstand`.
+9. Verify WS-Security using test keys.
+10. Check HTTP `Content-Type`/headers and sender.
+11. Inspect provider Fault.
+12. Save regression fixture.
 
-Không log Authorization headers, UsernameToken, private keys, decrypted payload hoặc production data.
+Never log `Authorization` headers, `UsernameToken`, private keys, decrypted payloads, or production data.
 
-## 21. Contract fixtures và version control
+## 21. Contract Fixtures and Version Control
 
 ~~~text
 src/test/resources/contracts/orders/v1/
@@ -605,136 +605,135 @@ src/test/resources/contracts/orders/v1/
   security/signed-get-order.xml
 ~~~
 
-Đây là convention minh họa. Fixture thay đổi phải review cùng contract version; không update expected request chỉ để test pass khi chưa xác định contract change.
+This is an illustrative convention. Fixture changes must be reviewed alongside the contract version; never update expected requests just to pass tests without confirming an intentional contract change.
 
-### 21.1. Schema closure
+### 21.1. Schema Closure
 
-Lưu toàn bộ WSDL import/XSD include dependencies hoặc XML catalog. Build không phụ thuộc schema URL mutable ngoài kiểm soát.
+Store all WSDL import/XSD include dependencies or an XML catalog. Builds must not depend on mutable external schema URLs.
 
-### 21.2. Secret hygiene
+### 21.2. Secret Hygiene
 
-Fixtures dùng synthetic IDs/certificates. Không commit production credentials/private keys. Test key material chỉ ở nơi được phép và có owner/rotation policy.
+Fixtures should use synthetic IDs and certificates. Never commit production credentials or private keys. Keep test key material only in approved locations with ownership and rotation policies.
 
-### 21.3. Signed XML canonicalization
+### 21.3. Signed XML Canonicalization
 
-Không normalize XML làm đổi signature semantics. Với signed XML, dùng XML Signature-aware verification/canonicalization thay regex strip whitespace/prefix.
+Do not normalize XML in ways that alter signature semantics. For signed XML, use XML Signature-aware verification/canonicalization instead of regex stripping whitespace or prefixes.
 
-## 22. Interoperability với SOAP stack khác
+## 22. Interoperability with Other SOAP Stacks
 
-MockWebServiceServer xác minh Spring-WS client integration, không thay provider thực. Khác biệt có thể đến từ JAXB RI/MOXy, .NET/WCF, SOAP 1.1/1.2, WS-Addressing version, WS-Security profile/algorithms, canonicalization, MTOM, charset, Fault detail, proxy và HTTP content type.
+`MockWebServiceServer` verifies Spring-WS client integration, not a real provider. Differences can arise from JAXB RI/MOXy, .NET/WCF, SOAP 1.1/1.2, WS-Addressing versions, WS-Security profiles/algorithms, canonicalization, MTOM, charsets, Fault details, proxies, and HTTP content types.
 
-### 22.1. Partner certification
+### 22.1. Partner Certification
 
-Tạo positive/negative fixtures được partner chấp nhận và test staging với test certificates/identities.
+Create partner-accepted positive/negative fixtures and test against staging using test certificates and identities.
 
-### 22.2. Consumer compatibility
+### 22.2. Consumer Compatibility
 
-Khi provider thay WSDL/XSD, regenerate/test client và so request wire-level. Build pass không chứng minh runtime dispatch/security pass.
+When a provider updates WSDL/XSD, regenerate/test the client and compare wire-level requests. A passing build does not prove runtime dispatch/security passes.
 
-### 22.3. Production-like environment
+### 22.3. Production-Like Environment
 
-Dùng SOAP version, message factory, TLS, WS-Security, proxy và sender settings gần deployment. Dùng secrets test riêng.
+Use SOAP version, message factory, TLS, WS-Security, proxy, and sender settings close to deployment. Use dedicated test secrets.
 
-## 23. CI strategy và release gates
+## 23. CI Strategy and Release Gates
 
 | Stage | Tests |
 |---|---|
-| Unit | DTO mapping, QName metadata, callback |
-| Component | Marshalling, WebServiceTemplate request, headers/actions |
+| Unit | DTO mapping, QName metadata, callbacks |
+| Component | Marshalling, `WebServiceTemplate` requests, headers/actions |
 | Contract | XSD/WSDL, fixtures, bindings |
 | Security | WS-Security signatures/parts, redaction |
-| Transport | HTTP headers, Content-Type, TLS/mTLS, timeout |
+| Transport | HTTP headers, `Content-Type`, TLS/mTLS, timeouts |
 | Integration | Provider endpoint, Fault mapping, partner fixtures |
-| Compatibility | Generated clients với contract release pin |
+| Compatibility | Generated clients pinned to contract release |
 
-Fail build khi root QName sai, required element thiếu, order invalid, SOAP version/action sai, required header thiếu/duplicate, signature thiếu parts, securement failure vẫn gửi request, Fault mapping sai, secrets lọt logs hoặc imports không resolve.
+Fail the build when: root QName is wrong, required elements are missing, ordering is invalid, SOAP version/action is wrong, required headers are missing/duplicated, signatures omit required parts, securement failure still sends a request, Fault mapping is wrong, secrets leak into logs, or imports fail to resolve.
 
-Khi fail, lưu sanitized request/response, contract version/checksum, SOAP version, operation QName, matcher path và interceptor phase. Không lưu credentials/raw sensitive production message.
+On failure, capture sanitized request/response, contract version/checksum, SOAP version, operation QName, matcher path, and interceptor phase. Never store credentials or raw sensitive production messages.
 
-## 24. Bài thực hành: kiểm thử Orders SOAP client
+## 24. Hands-On Exercise: Testing an Orders SOAP Client
 
-Xây client dùng WSDL/XSD namespace urn:example:orders:v1 với WebServiceTemplate.
+Build a client using WSDL/XSD namespace `urn:example:orders:v1` with `WebServiceTemplate`.
 
-### Nhiệm vụ
+### Tasks
 
-1. Pin WSDL/XSD và toàn bộ imports/includes.
-2. Generate JAXB classes từ schema.
-3. Xây GetOrder và SubmitOrder requests.
-4. Cấu hình Jaxb2Marshaller, message factory và WebServiceTemplate.
-5. Dùng MockWebServiceServer kiểm payload.
-6. Assert root QName/namespace URI, không phụ thuộc prefix.
-7. Assert child QNames và sequence theo XSD.
-8. Test optional/required/nillable/empty.
+1. Pin the WSDL/XSD and all imports/includes.
+2. Generate JAXB classes from the schema.
+3. Build `GetOrder` and `SubmitOrder` requests.
+4. Configure `Jaxb2Marshaller`, message factory, and `WebServiceTemplate`.
+5. Use `MockWebServiceServer` to verify payloads.
+6. Assert root QName/namespace URI independently of prefixes.
+7. Assert child QNames and sequence per XSD.
+8. Test optional/required/nillable/empty cases.
 9. Test decimal/date/timezone/enum boundaries.
-10. Assert SOAP 1.1/1.2 Envelope đúng WSDL.
-11. Kiểm SOAPAction riêng WS-Addressing Action.
-12. Kiểm custom headers và correlation ID.
-13. Kiểm interceptor order và final outbound message.
-14. Verify signature/required parts bằng WSS4J fixture nếu có WS-Security.
-15. Test SOAP Fault, HTTP error, timeout và malformed response.
-16. Test HTTP Content-Type/headers/TLS bằng transport integration nếu cần.
-17. Chạy interoperability với provider/partner stack.
-18. Lưu sanitized fixtures và contract release identity.
+10. Assert SOAP 1.1/1.2 Envelope matches the WSDL.
+11. Verify `SOAPAction` separately from WS-Addressing `Action`.
+12. Verify custom headers and correlation IDs.
+13. Verify interceptor order and the final outbound message.
+14. Verify signatures/required parts using WSS4J fixtures if WS-Security is enabled.
+15. Test SOAP Faults, HTTP errors, timeouts, and malformed responses.
+16. Test HTTP `Content-Type`/headers/TLS with transport integration if needed.
+17. Run interoperability tests against the provider/partner stack.
+18. Save sanitized fixtures and the contract release identity.
 
-**Tiêu chí đạt:** Client gửi đúng QName, payload, headers, action, SOAP version; invalid values được bắt theo validation policy; security parts đúng; Fault/transport errors không bị nhầm business success.
+**Acceptance criteria:** Client sends the right QName, payload, headers, action, and SOAP version; invalid values are caught per validation policy; security parts are accurate; Faults/transport errors are not mistaken for business success.
 
-### 24.1. Tình huống tự kiểm
+### 24.1. Self-Check Scenarios
 
-**A:** Test string fail vì prefix đổi ord sang ns2, namespace URI/local name giống nhau. Có phải contract bị phá? Assertion nào phù hợp?
+**A:** A string test fails because the prefix changed from `ord` to `ns2`, while namespace URI and local name remain the same. Was the contract broken? Which assertion fits better?
 
-**B:** SOAPAction đúng nhưng WS-Addressing Action sai. Vì sao không thể coi hai giá trị là một?
+**B:** `SOAPAction` is correct, but WS-Addressing `Action` is wrong. Why can't the two values be treated as one?
 
-**C:** JAXB null tạo absent, trong khi XSD cho phép xsi:nil=true. Làm sao test phân biệt?
+**C:** JAXB `null` produces an absent element, while the XSD allows `xsi:nil=true`. How do you test the distinction?
 
-**D:** MockWebServiceServer pass nhưng partner reject Content-Type và TLS profile. Cần thêm test loại nào?
+**D:** `MockWebServiceServer` passes, yet the partner rejects `Content-Type` and the TLS profile. What test type needs to be added?
 
-## 25. Checklist trước khi release SOAP client
+## 25. Pre-Release Checklist for SOAP Clients
 
-- [ ] WSDL/XSD version và imports/includes được pin.
-- [ ] Root QName đúng namespace/local name.
-- [ ] Child elements/attributes có namespace đúng.
-- [ ] Element order/cardinality/facets hợp XSD.
-- [ ] Absent/nil/empty/default được test riêng.
-- [ ] Decimal/date/timezone/enum lexical values đúng.
-- [ ] SOAP 1.1/1.2 Envelope/message factory đúng.
-- [ ] HTTP Content-Type/SOAPAction đúng binding.
-- [ ] WS-Addressing Action/To/ReplyTo/MessageID đúng policy.
-- [ ] Custom headers/correlation/mustUnderstand đúng.
-- [ ] Client interceptors/callback chạy đúng order.
-- [ ] WS-Security bảo vệ đúng parts.
-- [ ] MockWebServiceServer expectations được verify.
-- [ ] SOAP Fault/HTTP error/timeout/malformed response được phân loại.
-- [ ] TLS/mTLS/HTTP headers được integration test khi cần.
-- [ ] Test không phụ thuộc prefix/whitespace vô nghĩa.
-- [ ] Fixtures sanitized và version hóa.
-- [ ] Không có credentials/private keys trong logs/artifacts.
-- [ ] Có interoperability evidence khi cần.
+- [ ] WSDL/XSD version and imports/includes are pinned.
+- [ ] Root QName has the right namespace/local name.
+- [ ] Child elements/attributes have the right namespaces.
+- [ ] Element order/cardinality/facets comply with XSD.
+- [ ] Absent/nil/empty/default cases are tested separately.
+- [ ] Decimal/date/timezone/enum lexical values are accurate.
+- [ ] SOAP 1.1/1.2 Envelope/message factory are correct.
+- [ ] HTTP `Content-Type`/`SOAPAction` match the binding.
+- [ ] WS-Addressing `Action`/`To`/`ReplyTo`/`MessageID` follow policy.
+- [ ] Custom headers/correlation/`mustUnderstand` are correct.
+- [ ] Client interceptors/callbacks run in the right order.
+- [ ] WS-Security protects the right parts.
+- [ ] `MockWebServiceServer` expectations are verified.
+- [ ] SOAP Faults/HTTP errors/timeouts/malformed responses are classified.
+- [ ] TLS/mTLS/HTTP headers are integration-tested when needed.
+- [ ] Tests do not rely on meaningless prefixes or whitespace.
+- [ ] Fixtures are sanitized and versioned.
+- [ ] No credentials/private keys appear in logs or artifacts.
+- [ ] Interoperability evidence exists when needed.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-- **Java object đúng chưa chứng minh XML request đúng.** Kiểm payload sau marshal.
-- **QName = namespace URI + local name; prefix chỉ là alias.**
-- **XSD type khác global element;** JAXB có thể cần ObjectFactory/JAXBElement.
-- **Absent, empty và xsi:nil khác nhau.** Test riêng.
-- **Element order/cardinality/facets** phải đúng schema.
-- **SOAP 1.1 và SOAP 1.2** khác Envelope namespace, Content-Type và Fault.
-- **SOAPAction khác WS-Addressing Action.** Kiểm cả hai theo binding/policy.
-- **MockWebServiceServer** test WebServiceTemplate request, không thay TLS/HTTP/interoperability.
-- **Chỉ thấy ds:Signature chưa đủ.** Verify signer, references và required parts.
-- **Wire fixtures và transport tests** bắt lỗi mà DTO unit tests không thấy.
+- **A valid Java object does not prove a valid XML request.** Verify payloads after marshalling.
+- **QName = namespace URI + local name; prefixes are only aliases.**
+- **XSD types differ from global elements;** JAXB may need `ObjectFactory`/`JAXBElement`.
+- **Absent, empty, and `xsi:nil` are distinct.** Test them separately.
+- **Element order/cardinality/facets** must match the schema.
+- **SOAP 1.1 and SOAP 1.2** differ in Envelope namespace, `Content-Type`, and Faults.
+- **`SOAPAction` differs from WS-Addressing `Action`.** Verify both per binding/policy.
+- **`MockWebServiceServer`** tests `WebServiceTemplate` requests, not TLS/HTTP/interoperability.
+- **Seeing `ds:Signature` alone is not enough.** Verify the signer, references, and required parts.
+- **Wire fixtures and transport tests** catch bugs that DTO unit tests miss.
 
-**Câu hỏi tự kiểm tra:** Spring-WS client marshal đúng object GetOrder nhưng server báo unknown operation. Body root có local name GetOrderRequest, prefix ord và SOAPAction đúng, nhưng namespace URI là urn:example:orders:v2 trong khi WSDL dùng v1; WS-Addressing Action cũng trỏ v2. Hãy giải thích QName mismatch, phân biệt hai action, đề xuất MockWebServiceServer assertions và các transport/interoperability tests cần thiết.
+**Self-check question:** A Spring-WS client marshals a valid `GetOrder` object, yet the server reports an unknown operation. The Body root has local name `GetOrderRequest`, prefix `ord`, and the right `SOAPAction`, but the namespace URI is `urn:example:orders:v2` while the WSDL uses `v1`; WS-Addressing `Action` also points to `v2`. Explain the QName mismatch, distinguish the two actions, propose `MockWebServiceServer` assertions, and list the necessary transport/interoperability tests.
 
-## 27. Tài liệu tham khảo để đối chiếu
+## 27. Reference Materials
 
-- Spring Web Services Reference: WebServiceTemplate, marshalling, client interceptors, client testing, SOAP message factories.
-- Spring Framework Reference: OXM/JAXB support và schema resources.
-- Jakarta XML Binding API/specification: global elements, JAXBElement, namespaces và marshalling.
-- W3C XML Namespaces/XML Schema: QName, targetNamespace, elementFormDefault, occurrence/facets.
-- W3C SOAP 1.1/1.2 và WSDL 1.1: envelope, HTTP binding, SOAPAction và Fault.
-- OASIS WS-Addressing/WS-Security: Action/header semantics, signature và token profiles.
-- Apache WSS4J documentation: outbound actions, signature parts, Crypto và validation.
-- Provider/partner contract: SOAP binding, headers, certificates và interoperability.
+- Spring Web Services Reference: `WebServiceTemplate`, marshalling, client interceptors, client testing, SOAP message factories.
+- Spring Framework Reference: OXM/JAXB support and schema resources.
+- Jakarta XML Binding API/specification: global elements, `JAXBElement`, namespaces, and marshalling.
+- W3C XML Namespaces/XML Schema: QName, `targetNamespace`, `elementFormDefault`, occurrence/facets.
+- W3C SOAP 1.1/1.2 and WSDL 1.1: envelope, HTTP binding, `SOAPAction`, and Faults.
+- OASIS WS-Addressing/WS-Security: Action/header semantics, signatures, and token profiles.
+- Apache WSS4J documentation: outbound actions, signature parts, `Crypto`, and validation.
+- Provider/partner contract: SOAP binding, headers, certificates, and interoperability.
 
-API names, matchers, default SOAP version và security behavior khác theo Spring-WS/JAXB/WSS4J version. Pin dependencies, kiểm đúng WSDL/XSD release và xác minh bằng fixtures cùng transport integration trên stack thực tế.
-
+API names, matchers, default SOAP versions, and security behavior vary across Spring-WS/JAXB/WSS4J versions. Pin dependencies, verify the exact WSDL/XSD release, and validate using fixtures plus transport integration on the real stack.

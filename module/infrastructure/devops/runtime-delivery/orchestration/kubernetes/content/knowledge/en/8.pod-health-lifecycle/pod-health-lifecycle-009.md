@@ -1,147 +1,147 @@
-# Xử lý SIGTERM, thời gian kết thúc và terminationGracePeriodSeconds
+# Handling SIGTERM, Termination Timing, and terminationGracePeriodSeconds
 
-Giả sử một API đang xử lý yêu cầu thanh toán mất 10 giây. Đúng lúc đó, bạn triển khai phiên bản mới bằng Deployment. Kubernetes cần dừng Pod phiên bản cũ để nhường chỗ cho Pod mới. Nếu tiến trình bị dừng ngay lập tức, yêu cầu đang xử lý có thể đứt giữa chừng, kết nối bị cắt và tác vụ chưa kịp xác nhận kết quả. Nếu Pod cứ chờ vô thời hạn, quá trình cập nhật lại không thể hoàn thành.
+Suppose an API is processing a payment request that takes 10 seconds. Right then, you roll out a new version via a Deployment. Kubernetes needs to stop the old-version Pod to make room for the new Pod. If the process stops immediately, the in-flight request can abort mid-way, connections drop, and the task fails to record its outcome. If the Pod waits forever, the rollout can never complete.
 
-**Graceful shutdown** giải quyết sự cân bằng đó: ứng dụng nhận thông báo sắp kết thúc, ngừng nhận công việc mới, hoàn thành hoặc bàn giao công việc đang chạy, giải phóng tài nguyên, rồi thoát trong thời hạn cho phép. Trong Kubernetes trên Linux, cơ chế phổ biến là gửi tín hiệu **`SIGTERM`** trước khi cưỡng bức dừng bằng **`SIGKILL`** khi hết thời gian chờ.
+**Graceful shutdown** solves that trade-off: the application receives notice of impending termination, stops accepting new work, finishes or hands off active work, releases resources, and exits within the allowed window. In Kubernetes on Linux, the standard mechanism is sending **`SIGTERM`** before force-killing with **`SIGKILL`** when the timeout expires.
 
-Bài học thuộc chương **Sức khỏe và vòng đời**, kết nối cơ chế Pod/Container với Deployment rollout, Service networking, scheduling, lưu trữ, giám sát và vận hành workload theo **trạng thái mong muốn**. Trọng tâm là hiểu chính xác **ai gửi tín hiệu, lúc nào, còn bao nhiêu thời gian và ứng dụng phải làm gì**.
+This lesson belongs to the **Health and Lifecycle** chapter, connecting Pod/Container mechanics to Deployment rollouts, Service networking, scheduling, storage, monitoring, and workload operations under **desired state**. The focus is understanding precisely **who sends the signal, when, how much time remains, and what the application must do**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa `SIGTERM`, `SIGKILL`, exit code và trạng thái Pod `Terminating`.
-- Mô tả luồng kết thúc Pod: yêu cầu xóa, endpoint ngừng nhận kết nối mới, `preStop`, tín hiệu dừng, hết grace period và cưỡng bức kết thúc.
-- Đọc và chọn `terminationGracePeriodSeconds` theo thời gian xử lý yêu cầu, hook và dọn tài nguyên.
-- Thiết kế handler SIGTERM để drain request, đóng kết nối và bàn giao công việc mà không làm mất dữ liệu.
-- Thực hành quan sát tín hiệu với một Pod BusyBox, đối chiếu log trước/sau khi xóa Pod.
-- Phân biệt lỗi shutdown của ứng dụng với lỗi kubelet, readiness, endpoint propagation, rollout hay node mất kết nối.
+- Explain the differences among `SIGTERM`, `SIGKILL`, exit codes, and Pod `Terminating` status.
+- Describe the Pod termination flow: deletion request, endpoint removal from new traffic, `preStop`, stop signal, grace period expiration, and forced termination.
+- Read and size `terminationGracePeriodSeconds` according to request latency, hooks, and cleanup time.
+- Design a SIGTERM handler to drain requests, close connections, and hand off work without data loss.
+- Practice observing signals using a BusyBox Pod, comparing logs before and after Pod deletion.
+- Distinguish application shutdown bugs from kubelet, readiness, endpoint propagation, rollout, or node disconnect issues.
 
-## 1. SIGTERM và SIGKILL là gì?
+## 1. What Are SIGTERM and SIGKILL?
 
-Trên hệ điều hành Linux, **signal** là cơ chế thông báo một sự kiện tới tiến trình. Hai tín hiệu quan trọng khi Kubernetes kết thúc container:
+On Linux operating systems, a **signal** notifies a process of an event. Two signals matter when Kubernetes terminates a container:
 
-| Tín hiệu | Giá trị phổ biến trên Linux | Ý nghĩa | Tiến trình có xử lý được không? |
+| Signal | Common Value on Linux | Meaning | Can the Process Handle It? |
 | --- | --- | --- | --- |
-| `SIGTERM` | 15 | Đề nghị tiến trình kết thúc có kiểm soát | **Có**: ứng dụng có thể đăng ký handler, dọn dẹp rồi tự thoát |
-| `SIGKILL` | 9 | Hệ điều hành buộc tiến trình ngừng ngay | **Không**: không thể bắt, bỏ qua hoặc trì hoãn bằng signal handler |
+| `SIGTERM` | 15 | Requests controlled process termination | **Yes**: the app can register a handler, clean up, and exit cleanly |
+| `SIGKILL` | 9 | OS forces immediate process termination | **No**: cannot be caught, ignored, or delayed by a signal handler |
 
-Ví dụ, ứng dụng có thể nhận `SIGTERM` và thực hiện lần lượt:
+For example, upon receiving `SIGTERM`, an application may execute in order:
 
-1. Đánh dấu **đang shutdown**.
-2. Ngừng chấp nhận yêu cầu hoặc công việc mới.
-3. Chờ các yêu cầu đang xử lý kết thúc trong giới hạn thời gian.
-4. Flush buffer, commit/rollback giao dịch phù hợp, đóng connection pool và giải phóng tài nguyên.
-5. Thoát với trạng thái phù hợp trước khi bị buộc dừng.
+1. Mark itself as **shutting down**.
+2. Stop accepting new requests or tasks.
+3. Wait for in-flight requests to finish within a bounded timeout.
+4. Flush buffers, commit/roll back transactions appropriately, close connection pools, and release resources.
+5. Exit with an appropriate status before being force-killed.
 
-Kubernetes **không tự biết nghiệp vụ nào đã hoàn tất**. Kubelet có thể gửi tín hiệu và chờ; logic graceful shutdown thực sự phải được ứng dụng hoặc runtime ứng dụng hiện thực.
+Kubernetes **does not know which business tasks have finished**. The kubelet sends signals and waits; actual graceful shutdown logic must be implemented by the application or its runtime.
 
-### 1.1. Tín hiệu được gửi tới tiến trình nào?
+### 1.1. Which Process Receives the Signal?
 
-Thông thường container runtime gửi tín hiệu dừng tới **tiến trình chính của container**, thường là **PID 1 bên trong PID namespace của container**. Vì vậy cách viết entrypoint rất quan trọng:
+Normally the container runtime sends the stop signal to the **container's main process**, usually **PID 1 inside the container's PID namespace**. How you write your entrypoint therefore matters greatly:
 
 ~~~dockerfile
-# Dạng exec: ứng dụng là tiến trình chính
+# Exec form: the application is the main process
 ENTRYPOINT ["/app/server"]
 ~~~
 
-Với dạng shell:
+With shell form:
 
 ~~~dockerfile
-# Cần hiểu shell có chuyển tiếp tín hiệu hay không
+# Verify whether the shell forwards signals
 ENTRYPOINT /app/server
 ~~~
 
-Nếu shell đứng làm PID 1 rồi khởi chạy ứng dụng như tiến trình con nhưng không chuyển tiếp signal, ứng dụng có thể **không nhận SIGTERM trực tiếp**. Khi cần wrapper shell chỉ để chuẩn bị môi trường, thường nên dùng `exec`:
+If a shell stands as PID 1 and launches the app as a child process without forwarding signals, the app may **never receive SIGTERM directly**. When a shell wrapper is needed solely to prepare environment setup, typically use `exec`:
 
 ~~~sh
 #!/bin/sh
 set -e
-# Chuẩn bị biến môi trường/cấu hình nếu cần.
+# Prepare environment variables or config if needed.
 exec /app/server
 ~~~
 
-`exec` thay thế shell bằng tiến trình ứng dụng để ứng dụng trở thành PID 1 và nhận tín hiệu trực tiếp. Nếu wrapper cần xử lý shutdown riêng, phải triển khai trap/forward signal và `wait` đúng, đồng thời quản lý tiến trình con. Trên Linux, PID 1 còn có đặc điểm xử lý tín hiệu mặc định khác tiến trình bình thường, nên **không** nên giả định ứng dụng không có handler sẽ luôn kết thúc như ý muốn.
+`exec` replaces the shell process with the application so the app becomes PID 1 and receives signals directly. If a wrapper must run custom shutdown steps, implement signal trapping/forwarding and `wait` properly while managing child processes. On Linux, PID 1 also has special default signal-handling rules compared to normal processes, so **never** assume an app without an explicit handler will always exit as expected.
 
-**Phạm vi:** mô tả trong bài dùng Linux container và luồng tín hiệu thông thường. Image có thể định nghĩa tín hiệu dừng riêng bằng `STOPSIGNAL`, còn một số phiên bản Kubernetes hỗ trợ tùy chọn tín hiệu dừng theo cấu hình vòng đời. Cần kiểm tra image, runtime và phiên bản cluster nếu phụ thuộc vào một tín hiệu cụ thể. Container Windows có cơ chế kết thúc khác, không nên áp nguyên văn quy tắc signal POSIX.
+**Scope:** descriptions here assume Linux containers and standard signal flows. Images may override the stop signal via `STOPSIGNAL`, and some Kubernetes versions support configurable stop signals via lifecycle settings. Check your image, runtime, and cluster version if relying on a specific signal. Windows containers use different termination mechanics and should not be assumed to follow POSIX signal rules verbatim.
 
-### 1.2. SIGTERM khác lỗi crash và OOM
+### 1.2. SIGTERM vs. Crashes and OOM
 
-Container có thể kết thúc vì nhiều lý do:
+Containers can exit for many reasons:
 
-| Hiện tượng | Có thể xảy ra gì? | Cần kiểm chứng |
+| Phenomenon | What May Be Happening? | What to Verify |
 | --- | --- | --- |
-| Pod được xóa có grace period | Kubelet yêu cầu container kết thúc bằng tín hiệu dừng | `deletionTimestamp`, Events, log ứng dụng |
-| Ứng dụng tự crash | Tiến trình thoát với exit code lỗi | Log, `lastState.terminated`, stack trace |
-| Memory vượt hạn mức | Container có thể bị OOM kill | Reason `OOMKilled`, usage/limit, Events |
-| Grace period hết | Runtime có thể buộc tiến trình dừng bằng SIGKILL | Thời điểm TERM/KILL, giới hạn grace, log dọn dẹp bị ngắt |
-| Container được restart trong Pod | Kubelet tạo lại container instance tùy restart policy | Pod UID giữ nguyên, `restartCount` tăng |
+| Pod deleted with grace period | Kubelet asks container to stop via stop signal | `deletionTimestamp`, Events, app logs |
+| App crashes on its own | Process exits with error exit code | Logs, `lastState.terminated`, stack traces |
+| Memory exceeds limit | Container may be OOM killed | Reason `OOMKilled`, usage/limits, Events |
+| Grace period expires | Runtime may force-kill process with SIGKILL | TERM/KILL timing, grace cap, interrupted cleanup logs |
+| Container restarted in Pod | Kubelet recreates container instance per restart policy | Pod UID stays same, `restartCount` increments |
 
-Exit code **143** thường tương ứng quy ước `128 + SIGTERM (15)` khi tiến trình bị kết thúc bởi TERM mà không tự chọn mã khác; **137** thường liên quan SIGKILL (9), nhưng cũng có thể gặp ở OOM. Các con số chỉ là **dấu hiệu**, không đủ để xác định nguyên nhân nếu thiếu `Reason`, Events và log.
+Exit code **143** commonly reflects the `128 + SIGTERM (15)` convention when a process is terminated by TERM without choosing another exit code; **137** commonly relates to SIGKILL (9), though it can also appear on OOM. Numbers alone are **clues**, insufficient to confirm root cause without `Reason`, Events, and logs.
 
-Ứng dụng tự xử lý SIGTERM rồi thoát với mã `0` hoàn toàn có thể là **shutdown thành công**; không bắt buộc phải trả 143.
+An app that catches SIGTERM and exits with code `0` can be a **completely valid successful shutdown**; returning 143 is not required.
 
-## 2. Điều gì xảy ra khi Kubernetes kết thúc một Pod?
+## 2. What Happens When Kubernetes Terminates a Pod?
 
-Pod do Deployment/ReplicaSet điều khiển có thể bị kết thúc vì rollout, scale down, drain node hoặc thao tác xóa có chủ đích. Với trường hợp kết thúc bình thường, cần hiểu các hoạt động **xảy ra gần đồng thời, nhưng không có đồng hồ chung đảm bảo mọi thành phần cập nhật tức thì**.
+Pods managed by a Deployment/ReplicaSet can be terminated during rollouts, scale-downs, node drains, or manual deletions. During normal termination, actions **occur roughly concurrently with no shared clock guaranteeing instantaneous updates across all components**.
 
-### 2.1. Sơ đồ luồng kết thúc bình thường
+### 2.1. Normal Termination Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu xóa Pod / controller quyết định thay thế"] --> B["API ghi deletionTimestamp và grace period"]
-    B --> C["EndpointSlice/controller cập nhật trạng thái endpoint"]
-    B --> D["Kubelet bắt đầu kết thúc Pod tại node"]
-    D --> E{"Container có preStop<br/>và grace > 0?"}
-    E -->|Có| F["Thực thi preStop hook"]
-    E -->|Không| G["Runtime gửi tín hiệu dừng, thường SIGTERM"]
+    A["Pod delete request / controller replacement"] --> B["API records deletionTimestamp and grace period"]
+    B --> C["EndpointSlice/controller updates endpoint state"]
+    B --> D["Kubelet begins Pod termination on node"]
+    D --> E{"Container has preStop<br/>and grace > 0?"}
+    E -->|Yes| F["Execute preStop hook"]
+    E -->|No| G["Runtime sends stop signal, usually SIGTERM"]
     F --> G
-    G --> H{"Tiến trình thoát trước hạn?"}
-    H -->|Có| I["Dừng container, thu dọn Pod"]
-    H -->|Không| J["Hết thời gian → SIGKILL"]
+    G --> H{"Process exits before deadline?"}
+    H -->|Yes| I["Stop container, clean up Pod"]
+    H -->|No| J["Timeout expired → SIGKILL"]
     J --> I
-    C --> K["Endpoint thường không còn được chọn cho kết nối mới"]
+    C --> K["Endpoint generally excluded from new connections"]
 ~~~
 
-Trình tự thực tế có các bước chính:
+Main sequence in practice:
 
-1. **API server ghi nhận xóa Pod.** Pod có `metadata.deletionTimestamp` và thời gian grace tương ứng. `kubectl get pods` thường hiển thị `Terminating`, dù đây **không phải một giá trị Pod phase riêng** trong API.
-2. **Endpoint của Pod bắt đầu được cập nhật.** Nếu Pod là backend của Service, EndpointSlice thường đánh dấu endpoint đang kết thúc và `ready: false` để tránh nhận lưu lượng mới qua tuyến thông thường. Việc cập nhật và lan truyền đến data plane không diễn ra tức thời.
-3. **Kubelet trên node bắt đầu local shutdown.** Thời gian chờ grace được tính cho quá trình này; nếu container có `preStop` và grace lớn hơn 0, hook được thực thi trước tín hiệu dừng.
-4. **Kubelet yêu cầu runtime gửi tín hiệu dừng** (phổ biến là SIGTERM). Ứng dụng có cơ hội shutdown có kiểm soát.
-5. **Kubelet chờ tới giới hạn.** Nếu tiến trình chưa dừng, runtime sẽ kết thúc cưỡng bức khi hết thời gian grace. Sau đó tài nguyên Pod được thu dọn.
+1. **API server records Pod deletion.** The Pod receives `metadata.deletionTimestamp` and a corresponding grace period. `kubectl get pods` usually displays `Terminating`, though this is **not a distinct Pod phase value** in the API.
+2. **Pod endpoints begin updating.** If the Pod backs a Service, EndpointSlice typically marks the endpoint terminating and `ready: false` to stop new traffic along standard routes. Updates and dataplane propagation are not instantaneous.
+3. **Node kubelet starts local shutdown.** The grace countdown applies here; if a container defines `preStop` and grace > 0, the hook executes before the stop signal.
+4. **Kubelet instructs runtime to send stop signal** (commonly SIGTERM). The application gets its window for controlled shutdown.
+5. **Kubelet waits up to the limit.** If the process has not exited, the runtime force-kills it when grace expires. Pod resources are then cleaned up.
 
-Các công việc như endpoint update và shutdown tại node được thực hiện bởi những thành phần khác nhau. **Không có bảo đảm** mọi load balancer, DNS cache, ingress controller hoặc client đang giữ kết nối đều nhận thấy việc rút endpoint trước khi SIGTERM được gửi.
+Tasks like endpoint updates and node-side shutdown run across different components. **There is no guarantee** every load balancer, DNS cache, ingress controller, or persistent client sees endpoint removal before SIGTERM arrives.
 
-### 2.2. Điều gì diễn ra với Service và EndpointSlice?
+### 2.2. What Happens to Services and EndpointSlices?
 
-Khi Pod kết thúc:
+When a Pod terminates:
 
-- EndpointSlice có thể đánh dấu endpoint bằng điều kiện `terminating: true` và `ready: false`. Trong một số trường hợp trường `serving` vẫn phản ánh khả năng phục vụ của endpoint đang drain.
-- Các đường đi Service thông thường không tiếp tục chọn endpoint đang terminating cho kết nối mới theo chính sách data plane tương ứng.
-- Kết nối **đã thiết lập**, keep-alive, yêu cầu HTTP dài, WebSocket/gRPC stream hoặc load balancer bên ngoài có thể tiếp tục tương tác trong một khoảng thời gian.
-- Việc Service loại endpoint **không** giúp ứng dụng tự hoàn thành request đang chạy; ứng dụng vẫn cần xử lý signal và đóng listener, connection/worker một cách có trật tự.
+- EndpointSlice may mark the endpoint with `terminating: true` and `ready: false`. In some scenarios, `serving` continues reflecting whether the draining endpoint can still serve.
+- Standard Service routes stop selecting terminating endpoints for new connections per dataplane policy.
+- **Already-established** connections, keep-alives, long HTTP requests, WebSocket/gRPC streams, or external load balancers may keep sending traffic briefly.
+- Service endpoint removal **does not** automatically finish in-flight requests inside the app; the app still needs signal handling to close listeners, connections, and workers orderly.
 
-Do đó cần phân biệt hai khái niệm:
+Therefore distinguish two concepts:
 
-**Ngừng định tuyến kết nối mới** thuộc cơ chế readiness, EndpointSlice, Service và proxy/load balancer. **Hoàn tất công việc đã nhận** thuộc logic shutdown của ứng dụng. Một hệ thống đáng tin cậy cần phối hợp cả hai.
+**Stopping new connection routing** belongs to readiness, EndpointSlices, Services, and proxies/load balancers. **Finishing accepted work** belongs to application shutdown logic. Reliable systems coordinate both.
 
-### 2.3. Pod Terminating không đồng nghĩa container đã chết
+### 2.3. Pod Terminating Does Not Mean the Container Is Dead
 
-Sau khi gửi `kubectl delete pod`, bạn có thể thấy Pod ở trạng thái hiển thị `Terminating` trong vài giây. Trong lúc này container **có thể vẫn đang chạy và xử lý request**. Nếu tồn tại finalizer, node mất kết nối hoặc quá trình thu dọn gặp vấn đề, việc đối tượng Pod tồn tại trong API còn có thể kéo dài hơn thời gian mà ứng dụng được phép shutdown.
+After running `kubectl delete pod`, the Pod may display `Terminating` for several seconds. Meanwhile, the container **may still be running and processing requests**. If finalizers exist, the node disconnects, or cleanup stalls, the API Pod object can persist even longer than the app's shutdown window.
 
-Khi điều tra, hãy tách:
+When investigating, separate:
 
-1. **Đối tượng Pod trong API đã được đánh dấu xóa chưa?**
-2. **Kubelet có nhận và xử lý yêu cầu kết thúc không?**
-3. **Tiến trình có nhận tín hiệu và thoát không?**
-4. **Đối tượng và tài nguyên liên quan có bị finalizer hoặc thao tác dọn dẹp giữ lại không?**
+1. **Has the Pod API object been marked for deletion?**
+2. **Did the kubelet receive and process the termination request?**
+3. **Did the process receive the signal and exit?**
+4. **Is the object or resource held by a finalizer or cleanup step?**
 
-Không dùng riêng cột `STATUS` để trả lời cả bốn câu hỏi.
+Never try to answer all four from the `STATUS` column alone.
 
-## 3. terminationGracePeriodSeconds: ngân sách thời gian của Pod
+## 3. terminationGracePeriodSeconds: The Pod's Time Budget
 
-`terminationGracePeriodSeconds` là trường trong **`Pod.spec`**, xác định thời gian chờ để các container kết thúc có kiểm soát trong quá trình dừng Pod. Giá trị thường dùng là số giây không âm; **mặc định là 30 giây** khi không chỉ định.
+`terminationGracePeriodSeconds` lives in **`Pod.spec`**, specifying how long containers get to terminate gracefully during Pod shutdown. It takes a non-negative integer in seconds; **the default is 30 seconds** if omitted.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -155,64 +155,64 @@ spec:
       image: example.invalid/company/app:1.0
 ~~~
 
-Đây chỉ là **mẫu minh họa** vì image `example.invalid` không phải image thật. Điểm chính là `terminationGracePeriodSeconds: 45` được đặt **ở cấp Pod**, không nằm dưới từng container.
+This is an **illustrative example** because `example.invalid` is not a real image. Note that `terminationGracePeriodSeconds: 45` sits **at the Pod level**, not under individual containers.
 
-### 3.1. Một ngân sách chung, không phải mỗi container một đồng hồ
+### 3.1. One Shared Budget, Not One Timer Per Container
 
-Với Pod có nhiều container thông thường, kubelet quản lý thời hạn kết thúc của **toàn Pod**. Không được tính `45 giây cho container A cộng `45 giây cho container B` để mong có 90 giây. Trong trường hợp nhiều container, thứ tự dừng container thông thường không được bảo đảm; nếu cần thứ tự phụ thuộc, cần thiết kế giao thức phối hợp, hoặc dùng cơ chế sidecar được Kubernetes hỗ trợ thích hợp với phiên bản cluster.
+For Pods with multiple regular containers, the kubelet enforces the **Pod-wide** deadline. Never calculate `45s for container A + 45s for container B` expecting 90 seconds. Stop ordering across standard containers is also not guaranteed; if dependency ordering is needed, design a coordination protocol or use native sidecar support appropriate to your cluster version.
 
-**`preStop` cũng tiêu tốn thời gian của cùng ngân sách grace period.** Thời gian đếm bắt đầu khi kubelet xử lý quá trình kết thúc, **trước** khi chạy hook. Không được coi preStop là một giai đoạn miễn phí rồi mới bắt đầu đếm 30 giây sau khi gửi SIGTERM.
+**`preStop` consumes time from the same grace period budget.** The timer starts when kubelet initiates termination, **before** running the hook. Do not treat `preStop` as free time followed by a separate 30-second countdown after SIGTERM.
 
-### 3.2. Lập ngân sách theo ứng dụng
+### 3.2. Budgeting by Application Needs
 
-Giả sử ứng dụng cần:
+Suppose an app needs:
 
-- Khoảng **4 giây** để proxy/load balancer cập nhật tuyến và preStop thực hiện chờ ngắn.
-- Tối đa **12 giây** để hoàn thành request thông thường đang chạy.
-- Tối đa **5 giây** để flush và đóng tài nguyên.
-- **5 giây dự phòng** cho độ trễ và sai số.
+- ~**4 seconds** for proxies/load balancers to update routes and a brief `preStop` pause.
+- Up to **12 seconds** to finish active normal requests.
+- Up to **5 seconds** to flush and close resources.
+- **5 seconds of margin** for latency and jitter.
 
-Có thể chọn ví dụ:
+An illustrative budget:
 
 \[
 G \ge T_{\text{preStop}} + T_{\text{drain}} + T_{\text{cleanup}} + T_{\text{margin}}
 \]
 
 \[
-G \ge 4 + 12 + 5 + 5 = 26\ \text{giây}
+G \ge 4 + 12 + 5 + 5 = 26\ \text{seconds}
 \]
 
-Lựa chọn `terminationGracePeriodSeconds: 30` có thể phù hợp cho giả thiết này. Nhưng đây là **mô hình ngân sách**, không phải công thức bảo đảm trên mọi môi trường. Nếu có request kéo dài 2 phút, stream không kết thúc hoặc công việc background bất định, cần thiết kế timeout/handoff và đo thực tế trước khi chọn grace period.
+Choosing `terminationGracePeriodSeconds: 30` fits these assumptions. However, this is a **budgeting model**, not a universal guarantee. If 2-minute requests, long-lived streams, or unbounded background jobs exist, design timeouts/handoffs and measure real runs before setting grace periods.
 
-### 3.3. Giá trị 0 và việc xóa cưỡng bức
+### 3.3. Zero Value and Force Deletion
 
-Với grace period bằng 0, Kubernetes không dành thời gian cho tiến trình dọn dẹp bình thường; `preStop` có thể không chạy và quá trình kết thúc có thể diễn ra cưỡng bức. Một lệnh đặc biệt nguy hiểm trong vận hành là:
+With a grace period of 0, Kubernetes grants no normal cleanup window; `preStop` may be skipped and termination can be forceful. A particularly dangerous operational command is:
 
 ~~~bash
-# CHỈ MINH HỌA CÚ PHÁP - không dùng trên workload thật để thử tốc độ xóa
+# SYNTAX ILLUSTRATION ONLY - do not use on live workloads just to delete faster
 kubectl delete pod POD_NAME --grace-period=0 --force
 ~~~
 
-Lệnh xóa cưỡng bức có thể loại đối tượng Pod khỏi API **trước khi xác nhận tiến trình đã dừng trên node**. Nếu node đang không liên lạc được, tiến trình hoặc thao tác ghi của workload cũ có thể còn tồn tại trong một khoảng thời gian. Với hệ thống stateful hoặc dùng chung volume, việc bỏ qua grace có thể gây rủi ro nhất quán dữ liệu hay hai instance cùng hoạt động.
+Force deletion can remove the Pod object from the API **before confirming the process stopped on the node**. If the node is unreachable, the old workload process or writes may keep running for a time. For stateful apps or shared volumes, skipping grace risks data corruption or split-brain dual instances.
 
-Chỉ xử lý force deletion khi hiểu rõ hệ quả, đúng quy trình ứng cứu và đã đánh giá an toàn dữ liệu. Không dùng cách này làm phương án mặc định cho Pod `Terminating` lâu.
+Use force deletion only when consequences are fully understood, per incident runbook, after assessing data safety. Never use it as a routine fix for slow-terminating Pods.
 
-### 3.4. Kubernetes có luôn cho đúng số giây không?
+### 3.4. Does Kubernetes Always Grant the Exact Number of Seconds?
 
-Không nên coi giá trị grace là “hợp đồng thời gian chính xác đến mili giây”. Runtime, kubelet, scheduler, network, quá trình shutdown node và tình trạng API đều ảnh hưởng quan sát. Khi `preStop` còn chạy lúc hết grace, kubelet có thể có phần gia hạn ngắn theo hành vi triển khai; **không được dựa vào phần gia hạn đó để bảo đảm shutdown**.
+Do not treat the grace value as a "millisecond-exact timing contract." Runtime, kubelet, scheduler, networking, node shutdown, and API state all affect observed timing. If `preStop` is still running when grace expires, the kubelet may grant a small extension in some implementations; **never depend on that extension for safe shutdown**.
 
-Grace period điều khiển **cơ hội kết thúc tại node**, không cam kết:
+Grace period governs the **node termination window**—it does not guarantee:
 
-- API object sẽ biến mất đúng sau số giây đó khi còn finalizer hoặc node lỗi.
-- Mọi proxy bên ngoài đều ngừng gửi traffic trước khi ứng dụng dừng.
-- Dữ liệu đã commit/replicate thành công.
-- Pod thay thế lập tức `Ready` hoặc được xếp sang node khác.
+- The API object vanishes in exactly that many seconds if finalizers or node errors exist.
+- All external proxies stop sending traffic before the app exits.
+- Data is committed or replicated successfully.
+- A replacement Pod immediately becomes Ready or lands on another node.
 
-## 4. preStop hook: làm gì trước khi gửi SIGTERM?
+## 4. preStop Hook: What to Do Before Sending SIGTERM?
 
-`lifecycle.preStop` là hook tùy chọn chạy **trước tín hiệu dừng** trong quá trình kết thúc container, khi grace period lớn hơn 0. Hook có thể dùng thao tác `exec` hoặc cơ chế khác được phiên bản Kubernetes hỗ trợ.
+`lifecycle.preStop` is an optional hook executed **before the stop signal** during container termination when grace > 0. Handlers can use `exec` or another mechanism supported by your Kubernetes version.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~yaml
 spec:
@@ -226,73 +226,73 @@ spec:
             command: ["/bin/sh", "-c", "sleep 4"]
 ~~~
 
-Đây là **đoạn cấu hình**, không phải manifest triển khai hoàn chỉnh. Lệnh `sleep 4` tiêu tốn khoảng bốn giây của **30 giây** grace, sau đó kubelet mới yêu cầu tiến trình chính kết thúc. Nó **không thay thế** SIGTERM handler và không bảo đảm mọi proxy đã cập nhật trong đúng bốn giây.
+This is a **configuration snippet**, not a full deployment manifest. `sleep 4` uses ~4 seconds of the **30-second** grace budget before kubelet sends the stop signal to the main process. It **does not replace** a SIGTERM handler and does not guarantee every proxy converged within 4 seconds.
 
-### 4.1. Khi nào preStop hữu ích?
+### 4.1. When Is preStop Useful?
 
-- Gọi cơ chế **drain nội bộ** khi ứng dụng cần chuẩn bị trước khi nhận signal.
-- Giảm khoảng trùng lặp giữa việc rút endpoint và việc ứng dụng đóng listener ngay.
-- Thực hiện một thao tác cleanup bắt buộc mà không thể đặt trong handler của ứng dụng, với hiểu biết về giới hạn của hook.
+- Calling an **internal drain** mechanism when an app needs prep work prior to receiving the signal.
+- Reducing overlap between endpoint removal and the app closing its listener immediately.
+- Performing mandatory cleanup impossible inside the app's own handler, knowing hook limits.
 
-Nhưng nếu ứng dụng đã xử lý SIGTERM tốt và hệ thống phân phối traffic đã phối hợp đúng, **không nhất thiết phải dùng preStop**. Một `sleep` dài không có đo đạc sẽ kéo dài rollout/scale down và làm giảm thời gian thực tế còn lại để xử lý request.
+However, if the app already handles SIGTERM properly and traffic routing coordinates cleanly, **`preStop` is not strictly required**. Unmeasured long `sleep` hooks slow rollouts/scale-downs and steal time from request draining.
 
-### 4.2. preStop khác SIGTERM handler thế nào?
+### 4.2. How preStop Differs From an App SIGTERM Handler
 
-| Tiêu chí | preStop hook | SIGTERM handler trong ứng dụng |
+| Criterion | preStop Hook | In-App SIGTERM Handler |
 | --- | --- | --- |
-| Vị trí cấu hình | `lifecycle.preStop` trong manifest Pod | Code hoặc runtime của tiến trình chính |
-| Thời điểm | Thường trước khi tín hiệu dừng được gửi | Khi tiến trình nhận được signal |
-| Chạy như thế nào | Kubelet thực thi hook, ví dụ `exec` chạy lệnh trong container | Tiến trình chính nhận signal và chạy logic của nó |
-| Mục đích | Chuẩn bị/drain hoặc trì hoãn có kiểm soát | Ngừng nhận việc mới, hoàn thành việc đang xử lý, đóng tài nguyên |
-| Ngân sách | Tiêu thụ grace period | Sử dụng **phần thời gian còn lại** sau hook |
-| Điều kiện giới hạn | Có thể không chạy nếu grace bằng 0, node mất liên lạc hoặc container không thể thực thi | Không chạy được nếu tiến trình không nhận signal hoặc đã bị kill/crash |
+| Configuration site | `lifecycle.preStop` in Pod manifest | Main process code or runtime |
+| Timing | Normally before stop signal is sent | When process receives the signal |
+| How it runs | Kubelet invokes hook (e.g., `exec` command in container) | Main process catches signal and executes logic |
+| Purpose | Prep/draining or controlled pause | Stop new work, finish active work, close resources |
+| Budget | Consumes grace period | Uses **remaining time** left after hook |
+| Limiting cases | Skipped if grace=0, node unreachable, or container cannot exec | Fails to run if process misses signal or already crashed/killed |
 
-**preStop không được bảo đảm thực hiện đúng một lần trong mọi tình huống lỗi.** Nếu hook chứa một thao tác nghiệp vụ có tác động ngoài hệ thống, cần thiết kế idempotent và có cơ chế xử lý việc thực thi lặp hoặc dang dở.
+**`preStop` is not guaranteed to run exactly once across every failure mode.** If a hook mutates external state, make it idempotent and resilient to duplicate or partial execution.
 
-### 4.3. Hook không sửa được ứng dụng không biết dừng
+### 4.3. Hooks Cannot Fix an App That Does Not Know How to Stop
 
-Nếu preStop chỉ `sleep 10` nhưng ứng dụng vẫn tiếp nhận và khởi chạy request dài ngay trước SIGTERM, có thể vẫn xuất hiện request chưa hoàn tất khi grace hết. Hook và ứng dụng phải thống nhất về trạng thái **draining**.
+If `preStop` merely runs `sleep 10` while the app keeps accepting and starting long requests right up until SIGTERM, requests may still be cut off when grace expires. Hook and application must agree on **draining** state.
 
-Mẫu phối hợp tốt thường là:
+A sound coordination pattern looks like:
 
-1. Ứng dụng hoặc cơ chế điều khiển thông báo “draining”.
-2. Readiness không còn cho phép chọn backend cho request mới; endpoint cập nhật và lan truyền.
-3. Ứng dụng ngừng nhận việc mới, chờ những việc đã nhận.
-4. Ứng dụng đóng tài nguyên rồi thoát trước hạn.
+1. App or controller sets "draining" state.
+2. Readiness stops allowing the backend for new requests; endpoints update and propagate.
+3. App stops accepting new work and waits for accepted work.
+4. App closes resources and exits before the deadline.
 
-Thứ tự chính xác giữa readiness/endpoints, preStop và SIGTERM không được đồng bộ tuyệt đối trên toàn bộ các proxy, nên phía client cũng cần timeout, retry có kiểm soát và cơ chế idempotency cho thao tác nghiệp vụ quan trọng.
+Exact ordering across readiness/endpoints, preStop, and SIGTERM is not globally synchronized across all proxies, so clients also need sensible timeouts, bounded retries, and idempotency for critical operations.
 
-## 5. Thiết kế graceful shutdown cho HTTP API
+## 5. Designing Graceful Shutdown for an HTTP API
 
-Một web API thường có ít nhất hai loại sức khỏe:
+A web API usually exposes at least two health concepts:
 
-- **Liveness:** tiến trình còn đủ khỏe để tiếp tục chạy hay cần restart.
-- **Readiness:** tiến trình **hiện có nên nhận thêm yêu cầu mới** hay không.
+- **Liveness:** whether the process is healthy enough to keep running or needs restarting.
+- **Readiness:** whether the process **should receive additional new requests right now**.
 
-Khi SIGTERM đến, ứng dụng nên đổi trạng thái nội bộ sang **draining** và làm readiness trả **không sẵn sàng** (ví dụ HTTP 503), đồng thời ngừng nhận việc mới. Sau đó mới chờ những request đang xử lý kết thúc trong ngân sách.
+When SIGTERM arrives, the app should switch internal state to **draining**, make readiness return **unready** (e.g., HTTP 503), and stop accepting new work. Only then should it wait for active requests to finish within budget.
 
-Lưu ý Kubernetes sẽ chủ động thay đổi tình trạng endpoint khi Pod đang terminating; cập nhật readiness trong ứng dụng vẫn hữu ích cho logic nội bộ, đường truy cập ngoài Service chuẩn và hành vi quan sát. Nó không loại bỏ độ trễ lan truyền của proxy hoặc những kết nối đã mở.
+Note that Kubernetes actively updates endpoint state while a Pod is terminating; updating in-app readiness remains helpful for internal logic, non-standard access paths, and observability. It does not eliminate proxy propagation lag or already-open connections.
 
-### 5.1. Sơ đồ yêu cầu đang xử lý
+### 5.1. In-Flight Request Diagram
 
 ~~~text
-Trước khi terminate:
+Before termination:
   Client → Service → Pod A (ready)
-                     Pod A nhận request R1 (xử lý 8 giây)
+                     Pod A accepts request R1 (8-second processing)
 
-Kubernetes yêu cầu kết thúc Pod A:
-  Pod A/endpoint bắt đầu terminating, readiness ngừng nhận mới
-  Hook preStop chạy nếu có; sau đó tiến trình nhận SIGTERM
-  Pod A ngừng nhận request mới, cố hoàn tất R1
-  Pod A đóng kết nối và kết thúc trước khi hết grace
+Kubernetes initiates Pod A termination:
+  Pod A/endpoint enters terminating, readiness stops new traffic
+  preStop hook runs if present; then process receives SIGTERM
+  Pod A stops taking new requests, works to complete R1
+  Pod A closes connections and exits before grace expires
 
-Nếu R1 chưa xong khi grace hết:
-  Runtime có thể SIGKILL → R1 có nguy cơ bị ngắt
+If R1 isn't done when grace expires:
+  Runtime may SIGKILL → R1 risks interruption
 ~~~
 
-Ứng dụng có long polling, stream, WebSocket, gRPC hoặc job chạy nhiều phút phải có chiến lược riêng: thông báo client reconnect, kết thúc stream đúng protocol, lưu checkpoint hoặc bàn giao công việc. Không thể giả định grace period luôn đủ để chờ mọi tác vụ vô thời hạn.
+Apps using long polling, streams, WebSockets, gRPC, or multi-minute jobs need tailored strategies: signaling clients to reconnect, closing streams cleanly per protocol, checkpointing, or handing off work. Never assume grace periods can wait indefinitely for every job.
 
-### 5.2. Pseudocode cho HTTP server
+### 5.2. HTTP Server Pseudocode
 
 ~~~text
 draining = false
@@ -301,20 +301,20 @@ GET /readyz:
     if draining: return 503
     else: return 200
 
-Khi nhận SIGTERM:
+On SIGTERM:
     draining = true
-    ngừng nhận kết nối và công việc mới
-    chờ request đang chạy trong giới hạn T_drain
-    flush/commit/rollback theo chính sách dữ liệu
-    đóng worker, queue consumer, connection pool
-    thoát trước khi hết terminationGracePeriodSeconds
+    stop accepting new connections and tasks
+    wait for active requests up to T_drain
+    flush/commit/rollback per data policy
+    close workers, queue consumers, connection pools
+    exit before terminationGracePeriodSeconds expires
 ~~~
 
-Đây là **mô hình xử lý**, không phải code có thể chạy nguyên văn. Mỗi framework có API shutdown riêng như `http.Server.Shutdown` của Go, graceful shutdown của JVM/Spring, `server.close` trong Node.js hoặc lifecycle hooks của ASGI server. Hãy chọn cách đúng với framework, tránh tự viết vòng lặp busy-wait và tránh giữ signal handler bị treo vô thời hạn.
+This is a **processing pattern**, not copy-paste code. Each framework provides its own shutdown API—Go's `http.Server.Shutdown`, JVM/Spring graceful shutdown, Node.js `server.close`, or ASGI lifecycle hooks. Use your framework's idiomatic mechanism, avoid busy-wait loops, and never leave signal handlers hanging indefinitely.
 
-### 5.3. Ví dụ Go: nhận signal và drain HTTP
+### 5.3. Go Example: Catching Signals and Draining HTTP
 
-Ví dụ sau thể hiện một server Go tối giản dùng `http.Server.Shutdown`. Để chạy, cần môi trường Go và tạo file `main.go`; lệnh chạy/đóng gói ứng dụng không thuộc bài lab Kubernetes phía dưới.
+This example shows a minimal Go server using `http.Server.Shutdown`. Running it requires a Go environment and `main.go`; building/running app binaries is separate from the Kubernetes lab below.
 
 ~~~go
 package main
@@ -345,7 +345,7 @@ func main() {
     })
 
     mux.HandleFunc("/work", func(w http.ResponseWriter, r *http.Request) {
-        // Giả lập một request đang xử lý.
+        // Simulate an in-flight request.
         select {
         case <-time.After(8 * time.Second):
             _, _ = w.Write([]byte("done"))
@@ -378,7 +378,7 @@ func main() {
         log.Fatal(err)
     }
 
-    // Chờ goroutine shutdown kết thúc trước khi tiến trình main thoát.
+    // Wait for shutdown goroutine to finish before main exits.
     if draining.Load() {
         <-shutdownDone
     }
@@ -386,21 +386,21 @@ func main() {
 }
 ~~~
 
-Những điểm đáng chú ý:
+Key highlights:
 
-1. `signal.Notify` nhận `SIGTERM`, `SIGINT`. Bộ điều khiển shutdown chạy ngoài goroutine xử lý HTTP.
-2. `draining.Store(true)` khiến `/readyz` trả 503 nếu còn yêu cầu đến endpoint này.
-3. `server.Shutdown` ngừng nhận kết nối mới và đợi các kết nối HTTP hoạt động kết thúc đến khi hết context.
-4. `shutdownDone` giúp hàm `main` **không thoát sớm** ngay khi `ListenAndServe` trả `http.ErrServerClosed`.
-5. Mốc 20 giây của ứng dụng cần **nhỏ hơn thời gian còn lại** sau `preStop` trong Pod grace, với một khoảng dự phòng.
+1. `signal.Notify` listens for `SIGTERM` and `SIGINT`. Shutdown runs off the HTTP handler goroutine.
+2. `draining.Store(true)` makes `/readyz` return 503 if any check hits it.
+3. `server.Shutdown` stops accepting new connections and waits for active HTTP connections until context timeout.
+4. `shutdownDone` keeps `main` **from exiting early** as soon as `ListenAndServe` returns `http.ErrServerClosed`.
+5. The app's 20-second deadline must be **shorter than the time remaining** after `preStop` inside the Pod grace period, with headroom.
 
-Ví dụ chỉ xử lý kết nối HTTP thông thường. Kết nối được hijack, WebSocket, stream đặc biệt và công việc background đòi hỏi xử lý riêng; `Shutdown` không tự dừng mọi queue consumer hoặc bảo đảm giao dịch được commit. Trong hệ thống thanh toán, request retry phải đi kèm idempotency key/trạng thái giao dịch phù hợp.
+This covers standard HTTP connections only. Hijacked connections, WebSockets, special streams, and background tasks need extra handling; `Shutdown` does not automatically stop queue consumers or guarantee transaction commits. In payment systems, request retries must pair with idempotency keys and proper transaction state tracking.
 
-## 6. Thực hành quan sát SIGTERM bằng một Pod thử nghiệm
+## 6. Hands-On Practice: Observing SIGTERM With a Test Pod
 
-Để tránh phụ thuộc vào ứng dụng bên ngoài, bài lab dùng `busybox:1.36` với một shell làm tiến trình chính. Shell đăng ký `trap` cho SIGTERM, ghi log, chờ 8 giây giả lập cleanup, rồi thoát. `preStop` chờ thêm 4 giây. Tổng thời gian dự kiến khoảng **12 giây**, thấp hơn `terminationGracePeriodSeconds: 20`.
+To avoid external app dependencies, this lab uses `busybox:1.36` with a shell as the main process. The shell registers a `trap` for SIGTERM, logs, waits 8 seconds simulating cleanup, and exits. `preStop` pauses another 4 seconds. Total expected time is ~**12 seconds**, below `terminationGracePeriodSeconds: 20`.
 
-### 6.1. Chuẩn bị và xác định phạm vi
+### 6.1. Prepare and Verify Scope
 
 ~~~bash
 kubectl config current-context
@@ -408,7 +408,7 @@ kubectl get nodes -o wide
 kubectl get namespace shutdown-lab
 ~~~
 
-Lệnh cuối có thể trả `NotFound`; đây là điều mong đợi nếu chưa có namespace thử nghiệm. Chỉ tiếp tục khi context trỏ tới cluster **được phép thử** và tên namespace không thuộc về người khác:
+The last command may return `NotFound`; that is expected if no test namespace exists yet. Proceed only when context points to a cluster **you are authorized to test on** and the namespace does not belong to someone else:
 
 ~~~bash
 kubectl create namespace shutdown-lab
@@ -417,11 +417,11 @@ kubectl auth can-i delete pods -n shutdown-lab
 kubectl auth can-i create pods/exec -n shutdown-lab
 ~~~
 
-Nếu thiếu RBAC, hãy dùng namespace thử nghiệm được cấp sẵn và thay tên tương ứng trong lệnh. Không nâng quyền hoặc xóa namespace đang có dữ liệu chỉ để chạy lab.
+If lacking RBAC permissions, use your assigned test namespace and substitute its name in commands. Never escalate privileges or delete populated namespaces just to run a lab.
 
-### 6.2. Manifest có SIGTERM handler và preStop
+### 6.2. Manifest With SIGTERM Handler and preStop
 
-Tạo file `sigterm-demo.yaml`:
+Create `sigterm-demo.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -472,20 +472,20 @@ spec:
           memory: 64Mi
 ~~~
 
-Giải thích:
+Explanation:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 | --- | --- |
-| `restartPolicy: Always` | Nếu container kết thúc khi Pod vẫn cần chạy, kubelet có thể restart container. Khi **Pod đang bị xóa**, restart policy không yêu cầu giữ lại một Pod đang terminating mãi mãi. |
-| `terminationGracePeriodSeconds: 20` | Cả hook và xử lý SIGTERM phải kết thúc trong ngân sách grace của Pod. |
-| `trap 'terminate' TERM` | Shell bắt tín hiệu SIGTERM, in log và chạy thao tác cleanup giả lập. |
-| `sleep 8` trong handler | Thời gian xử lý đang chạy/cleanup giả lập, **không** phải cách shutdown production. |
-| `preStop ... sleep 4` | Kubelet chờ khoảng 4 giây trước khi gửi tín hiệu dừng, sử dụng cùng ngân sách grace. |
-| `readinessProbe` | Xác nhận file `/tmp/ready` do ứng dụng tạo; khi handler bắt đầu, ứng dụng xóa file này để biểu thị không còn sẵn sàng. |
+| `restartPolicy: Always` | If the container exits while the Pod should stay running, kubelet may restart the container. When the **Pod is being deleted**, restartPolicy does not keep a terminating Pod alive forever. |
+| `terminationGracePeriodSeconds: 20` | Both hook and SIGTERM handling must complete within the Pod grace budget. |
+| `trap 'terminate' TERM` | Shell traps SIGTERM, logs, and runs simulated cleanup. |
+| `sleep 8` in handler | Simulated in-flight work/cleanup time, **not** a production shutdown pattern. |
+| `preStop ... sleep 4` | Kubelet waits ~4 seconds before sending the stop signal, using the same grace budget. |
+| `readinessProbe` | Checks `/tmp/ready` created by the app; once the handler starts, it deletes this file to signal unready. |
 
-Shell trong lab tự đăng ký trap nên có thể xử lý tín hiệu dù là PID 1. Các câu lệnh viết cho môi trường `/bin/sh` **bên trong image BusyBox**; lệnh `kubectl` ở bên ngoài có thể chạy từ terminal Unix hoặc PowerShell.
+The shell in this lab registers its own trap, so it handles the signal even as PID 1. Commands inside `args` run in `/bin/sh` **inside the BusyBox image**; external `kubectl` commands run from Unix shells or PowerShell.
 
-### 6.3. Khởi tạo và chờ Pod sẵn sàng
+### 6.3. Deploy and Wait for Pod Readiness
 
 ~~~bash
 kubectl -n shutdown-lab apply -f sigterm-demo.yaml
@@ -494,17 +494,17 @@ kubectl -n shutdown-lab get pod sigterm-demo -o wide
 kubectl -n shutdown-lab logs pod/sigterm-demo -c worker
 ~~~
 
-Kỳ vọng Pod `Running` và `Ready 1/1`, log có một dòng chứa `START pid=1` hoặc PID tiến trình chính mà shell đang chạy. Nếu `Pending` hoặc `ImagePullBackOff`, xử lý scheduling/registry trước khi thực hành termination; chưa có container chạy thì chưa thể kiểm chứng SIGTERM.
+Expect Pod `Running` and `Ready 1/1`, with logs showing `START pid=1` or the shell's main PID. If `Pending` or `ImagePullBackOff`, fix scheduling/registry issues before testing termination; without a running container, you cannot test SIGTERM.
 
-### 6.4. Mở hai terminal để quan sát
+### 6.4. Open Two Terminals to Observe
 
-**Terminal A**: mở log streaming **trước khi xóa Pod**:
+**Terminal A**: start streaming logs **before deleting the Pod**:
 
 ~~~bash
 kubectl -n shutdown-lab logs -f pod/sigterm-demo -c worker --timestamps
 ~~~
 
-**Terminal B**: xem Pod UID và trạng thái rồi gửi yêu cầu xóa:
+**Terminal B**: record the Pod UID and status, then request deletion:
 
 ~~~bash
 kubectl -n shutdown-lab get pod sigterm-demo -o jsonpath='{.metadata.uid}{"\n"}'
@@ -512,9 +512,9 @@ kubectl -n shutdown-lab delete pod sigterm-demo --wait=false
 kubectl -n shutdown-lab get pod sigterm-demo -w
 ~~~
 
-Lệnh `--wait=false` trả quyền điều khiển về terminal sau khi gửi yêu cầu xóa, thuận tiện quan sát trạng thái. Nó **không** yêu cầu xóa cưỡng bức. Lệnh `get -w` có thể báo `NotFound` nếu Pod đã bị xóa trước khi bắt đầu theo dõi; đó không phải thất bại của lab. Nhấn `Ctrl+C` để dừng watch khi cần.
+`--wait=false` returns prompt control immediately after submitting the delete request so you can watch transitions. It does **not** trigger force deletion. `get -w` may report `NotFound` if the Pod finishes deleting before watching begins; that is not a lab failure. Press `Ctrl+C` to stop watching when done.
 
-Quan sát log ở Terminal A, về mặt logic sẽ thấy:
+In Terminal A logs, logically you will see:
 
 ~~~text
 ... START pid=1
@@ -522,13 +522,13 @@ Quan sát log ở Terminal A, về mặt logic sẽ thấy:
 ... cleanup finished; exiting 0
 ~~~
 
-Vì `preStop` chờ khoảng 4 giây, dòng `SIGTERM received` thường xuất hiện **sau thời điểm xóa Pod khoảng vài giây**, không phải ngay lập tức. Sau đó handler chờ khoảng 8 giây rồi hoàn tất. Thời gian thực có thể khác do kubelet, runtime, đồng hồ và độ trễ khi quan sát.
+Because `preStop` waits ~4 seconds, `SIGTERM received` typically appears **several seconds after the delete request**, not instantaneously. Then the handler waits ~8 seconds and exits. Exact timing varies with kubelet, runtime, clocks, and observation lag.
 
-**PASS:** log có dấu hiệu nhận SIGTERM và hoàn thành cleanup; Pod biến mất sau đó mà không cần `--force`. Nếu Pod đã biến mất quá nhanh và `logs -f` kết thúc trước khi lấy hết log, đừng kết luận handler không chạy; có thể phải dùng logging tập trung hoặc chạy lại trong namespace lab để quan sát.
+**PASS:** logs confirm SIGTERM arrival and cleanup completion; the Pod vanishes afterward without `--force`. If the Pod disappears too quickly and `logs -f` disconnects before printing the last lines, do not assume the handler failed to run; centralized logging or repeating in the lab namespace may be needed to capture them.
 
-### 6.5. Dùng Events và trạng thái để bổ trợ log
+### 6.5. Supplement Logs With Events and Status
 
-Nếu Pod còn hiện diện ở thời điểm kiểm tra:
+While the Pod still exists at inspection time:
 
 ~~~bash
 kubectl -n shutdown-lab describe pod sigterm-demo
@@ -536,13 +536,13 @@ kubectl -n shutdown-lab get pod sigterm-demo -o yaml
 kubectl -n shutdown-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Tìm `metadata.deletionTimestamp` và `metadata.deletionGracePeriodSeconds` nếu Pod đang terminating, cùng Events liên quan đến stopping/killing container. Sau khi đối tượng đã bị xóa, `describe` hoặc `get pod` sẽ trả `NotFound`; điều đó là bình thường.
+Look for `metadata.deletionTimestamp` and `metadata.deletionGracePeriodSeconds` while terminating, plus Events about stopping/killing containers. Once the object is removed, `describe` and `get pod` return `NotFound`; that is normal.
 
-Không nên dựa hoàn toàn vào Events vì thời gian lưu của Events hữu hạn và việc ghi/lấy sự kiện không bảo đảm chứa mọi bước. Dùng kết hợp ứng dụng log, metrics, Pod condition và trạng thái từ kubelet.
+Never rely solely on Events, as event retention is limited and emission/collection does not guarantee capturing every step. Combine app logs, metrics, Pod conditions, and kubelet status.
 
-### 6.6. Thử so sánh với restart container (tùy chọn)
+### 6.6. Optional Comparison With Container Restart
 
-Nếu muốn phân biệt **kubelet restart container trong Pod** và **Pod bị xóa**, có thể tạo lại Pod sau khi lab kết thúc:
+To distinguish **kubelet restarting a container within a Pod** from **Pod deletion**, recreate the Pod after the lab finishes:
 
 ~~~bash
 kubectl -n shutdown-lab apply -f sigterm-demo.yaml
@@ -550,13 +550,13 @@ kubectl -n shutdown-lab wait --for=condition=Ready pod/sigterm-demo --timeout=12
 kubectl -n shutdown-lab get pod sigterm-demo -o jsonpath='{.metadata.uid}{"\n"}'
 ~~~
 
-Sau đó, **chỉ trên Pod lab**, gửi SIGTERM tới PID 1 từ bên trong container:
+Then, **only on this lab Pod**, send SIGTERM to PID 1 from inside the container:
 
 ~~~bash
 kubectl -n shutdown-lab exec pod/sigterm-demo -c worker -- kill -TERM 1
 ~~~
 
-Đây **không phải** yêu cầu xóa Pod và **không tự kích hoạt preStop**. Shell chạy handler, thoát sau khoảng 8 giây; vì `restartPolicy: Always` và Pod vẫn được mong muốn tồn tại, kubelet thường khởi chạy lại container. Đối chiếu:
+This is **not** a Pod deletion request and **does not invoke `preStop`**. The shell runs its handler and exits after ~8 seconds; because `restartPolicy: Always` and the Pod is still desired, the kubelet typically restarts the container. Compare:
 
 ~~~bash
 kubectl -n shutdown-lab get pod sigterm-demo
@@ -564,15 +564,15 @@ kubectl -n shutdown-lab describe pod sigterm-demo
 kubectl -n shutdown-lab logs pod/sigterm-demo -c worker --previous
 ~~~
 
-Kỳ vọng Pod **giữ UID**, nhưng `restartCount` của container có thể tăng và log container trước đó được lưu nếu runtime chưa dọn. Lệnh `exec` có thể kết thúc với thông báo mất kết nối vì tiến trình chính của container đang dừng; đó là điều có thể xảy ra trong thí nghiệm.
+Expected: the Pod **keeps its UID**, while the container's `restartCount` can increment and previous logs remain readable unless pruned by the runtime. The `exec` command may exit with a disconnect error because the main container process stopped; that is expected here.
 
-**Phân biệt quan trọng:** restart container không xóa Pod, còn `kubectl delete pod` khởi động **quy trình kết thúc cả Pod**; khi Pod thuộc Deployment, controller có thể tạo Pod **mới** để duy trì số replica mong muốn.
+**Key distinction:** restarting a container does not delete the Pod, whereas `kubectl delete pod` initiates **Pod-wide termination**; if managed by a Deployment, the controller creates a **new** Pod to maintain desired replicas.
 
-## 7. Tích hợp với Deployment và rolling update
+## 7. Integrating With Deployments and Rolling Updates
 
-Trong hệ thống thật, Pod thường do Deployment quản lý. Khi đổi image, Deployment dần tạo Pod phiên bản mới và kết thúc Pod cũ theo chiến lược rollout. **Graceful termination của từng Pod** phối hợp với **readiness/Service** và số replica còn phục vụ để giảm gián đoạn.
+In real systems, Pods are usually managed by a Deployment. Updating an image gradually creates new-version Pods and terminates old Pods per rollout strategy. **Per-Pod graceful termination** works alongside **readiness/Services** and remaining serving replicas to minimize disruption.
 
-Ví dụ đoạn manifest Deployment sau dùng image ứng dụng **giả định** đã có các endpoint `/readyz` và `/healthz` cùng SIGTERM handler:
+Illustrative Deployment manifest snippet assuming an app image exposing `/readyz` and `/healthz` with a SIGTERM handler:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -622,224 +622,224 @@ spec:
               memory: 512Mi
 ~~~
 
-Không áp dụng nguyên văn mẫu này: image `example.invalid` không tồn tại và ứng dụng của bạn có thể không hỗ trợ hai endpoint trên. Đặc biệt, container phải có `/bin/sh` nếu muốn dùng `preStop.exec` trong ví dụ; image distroless có thể không có shell.
+Do not apply this verbatim: `example.invalid` does not exist and your app may not implement those endpoints. Notably, the container must include `/bin/sh` to use `preStop.exec` as shown; distroless images may lack a shell.
 
-### 7.1. Liên hệ giữa rollout và shutdown
+### 7.1. Relationship Between Rollouts and Shutdown
 
-- `replicas: 3` yêu cầu duy trì ba bản sao ứng dụng.
-- `maxSurge: 1` cho phép tạo tối đa một Pod vượt số replica mong muốn trong lúc rollout.
-- `maxUnavailable: 0` yêu cầu không làm giảm số Pod khả dụng dưới mức mong muốn do chiến lược rollout, khi điều kiện cho phép. Điều này **không cam kết** toàn bộ service không bao giờ gián đoạn vì lỗi ngoài dự kiến.
-- Pod mới phải sẵn sàng theo readiness probe trước khi được tính vào khả năng phục vụ theo các điều kiện rollout.
-- Pod cũ khi được kết thúc có thời gian tối đa theo `terminationGracePeriodSeconds` để dọn công việc đang chạy.
-- Số Pod **đang terminating** có thể tạm thời tiêu thụ CPU/memory trong lúc rollout, ngoài số Pod đang hoạt động được controller duy trì. Cần dự phòng năng lực node.
+- `replicas: 3` requests maintaining three app replicas.
+- `maxSurge: 1` allows creating up to one extra Pod above desired replicas during a rollout.
+- `maxUnavailable: 0` instructs not reducing available Pods below desired count per rollout strategy, when conditions permit. This **does not promise** zero service disruption from unforeseen faults.
+- New Pods must pass readiness probes before counting as available serving capacity under rollout rules.
+- Terminating old Pods receive up to `terminationGracePeriodSeconds` to finish active work.
+- **Terminating** Pods can temporarily keep consuming CPU/memory during rollouts alongside active replicas. Ensure node capacity headroom.
 
-### 7.2. Theo dõi rollout
+### 7.2. Monitoring Rollouts
 
 ~~~bash
-kubectl -n TEN_NAMESPACE rollout status deployment/payment-api
-kubectl -n TEN_NAMESPACE get deployment payment-api
-kubectl -n TEN_NAMESPACE get pods -l app=payment-api -o wide
-kubectl -n TEN_NAMESPACE describe deployment payment-api
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
+kubectl -n NAMESPACE rollout status deployment/payment-api
+kubectl -n NAMESPACE get deployment payment-api
+kubectl -n NAMESPACE get pods -l app=payment-api -o wide
+kubectl -n NAMESPACE describe deployment payment-api
+kubectl -n NAMESPACE get events --sort-by=.lastTimestamp
 ~~~
 
-Các lệnh này là **mẫu cú pháp**: thay `TEN_NAMESPACE` và tên workload bằng tài nguyên thật. Không chạy `rollout restart` hoặc thay image trong production chỉ để thử termination khi chưa có kế hoạch cập nhật.
+These are **syntax templates**: replace `NAMESPACE` and workload names with real resources. Never run `rollout restart` or swap images in production merely to observe termination without an approved change plan.
 
-Nếu rollout chậm, hãy kiểm tra cả hai phía:
+If a rollout stalls, check both sides:
 
-1. Pod **mới** đã được scheduler xếp node, kéo image, qua startup/readiness và trở thành available chưa?
-2. Pod **cũ** có bị kẹt preStop, SIGTERM handler, volume unmount hoặc finalizer không?
+1. Have **new** Pods been scheduled, pulled images, cleared startup/readiness, and become available?
+2. Are **old** Pods stuck in `preStop`, SIGTERM handlers, volume unmounts, or finalizers?
 
-Đừng mặc định mọi rollout chậm là do `terminationGracePeriodSeconds` quá dài. Thiếu tài nguyên cho `maxSurge`, readiness sai, image pull lỗi hoặc admission policy cũng có thể giữ rollout.
+Do not assume every slow rollout is caused by a long `terminationGracePeriodSeconds`. Insufficient capacity for `maxSurge`, failing readiness, image pull errors, or admission policies can also block rollouts.
 
-### 7.3. PodDisruptionBudget có giải quyết mọi lần xóa Pod không?
+### 7.3. Does PodDisruptionBudget Solve Every Pod Deletion?
 
-**PodDisruptionBudget (PDB)** giúp giới hạn một số **gián đoạn có chủ đích** đi qua Eviction API, như drain node đúng quy trình. Nhưng PDB **không chặn mọi thao tác xóa Pod trực tiếp, không ngăn node chết bất ngờ** và không thay thế chiến lược rollout của Deployment.
+**PodDisruptionBudget (PDB)** restricts certain **voluntary disruptions** sent through the Eviction API, such as orderly node drains. However, PDB **does not block direct Pod deletions, prevent sudden node failures**, or replace Deployment rollout strategies.
 
-Các cơ chế có trách nhiệm khác nhau:
+Each mechanism owns a distinct layer:
 
-| Cơ chế | Mục tiêu |
+| Mechanism | Goal |
 | --- | --- |
-| `terminationGracePeriodSeconds` | Cho từng Pod thời gian kết thúc có kiểm soát |
-| SIGTERM handler | Ứng dụng dừng công việc và đóng tài nguyên đúng cách |
-| Readiness + EndpointSlice | Hạn chế chọn Pod chưa sẵn sàng/đang terminating làm backend mới |
-| RollingUpdate `maxSurge` / `maxUnavailable` | Kiểm soát số Pod mới/cũ trong quá trình cập nhật Deployment |
-| PDB | Bảo vệ số Pod khỏe trước một số gián đoạn tự nguyện qua Eviction API |
-| HPA | Điều chỉnh số replica theo metrics, không tự bảo đảm shutdown đúng |
+| `terminationGracePeriodSeconds` | Gives each Pod time for controlled termination |
+| SIGTERM handler | App stops work and closes resources cleanly |
+| Readiness + EndpointSlice | Limits selecting unready/terminating Pods as new backends |
+| RollingUpdate `maxSurge` / `maxUnavailable` | Controls new/old Pod counts during Deployment updates |
+| PDB | Protects healthy Pod counts against voluntary Eviction API disruptions |
+| HPA | Adjusts replica counts from metrics; does not guarantee clean shutdown |
 
-## 8. Ứng dụng nhiều container, sidecar và thứ tự shutdown
+## 8. Multi-Container Pods, Sidecars, and Shutdown Ordering
 
-Đối với Pod có **nhiều container ứng dụng thông thường**, không nên giả định kubelet luôn gửi SIGTERM theo thứ tự từ container A tới container B. Mỗi container cần xử lý việc kết thúc của mình và tránh phụ thuộc cứng vào việc container khác còn chạy trong toàn bộ thời gian grace.
+For Pods with **multiple regular app containers**, never assume the kubelet sends SIGTERM sequentially from container A to container B. Each container must handle its own termination and avoid hard-depending on another container staying alive throughout the entire grace period.
 
-Ví dụ một Pod có:
+Example Pod layout:
 
 ~~~text
 Pod
-├── app: xử lý HTTP
-└── helper: thu thập hoặc đẩy dữ liệu phụ trợ
+├── app: serves HTTP
+└── helper: collects or ships auxiliary data
 ~~~
 
-Nếu `app` cần `helper` tiếp tục hoạt động để flush dữ liệu, dừng helper quá sớm sẽ gây lỗi. Cần dùng kiến trúc và cơ chế shutdown phù hợp, chẳng hạn ứng dụng bàn giao công việc qua mạng, dùng hàng đợi bên ngoài hoặc **native sidecar container** khi được phiên bản Kubernetes hỗ trợ.
+If `app` needs `helper` running to flush telemetry, stopping `helper` prematurely causes errors. Use proper coordination designs—such as network handoffs, external queues, or **native sidecar containers** where supported by your Kubernetes version.
 
-### 8.1. Native sidecar có quy tắc riêng
+### 8.1. Native Sidecars Have Dedicated Rules
 
-Với cơ chế native sidecar sử dụng **init container có `restartPolicy: Always`** trên phiên bản hỗ trợ, kubelet có thể duy trì sidecar trong khi container ứng dụng chính kết thúc, sau đó dừng sidecar theo thứ tự ngược so với khai báo sidecar. Cơ chế này giúp tránh helper bị dừng trước khi app hoàn tất công việc.
+With native sidecars declared as **init containers with `restartPolicy: Always`** on supported versions, the kubelet keeps sidecars alive while main app containers terminate, then stops sidecars in reverse declaration order. This prevents helpers from exiting before the app finishes flushing.
 
-Tuy vậy:
+Still:
 
-- Toàn bộ Pod vẫn chịu **ngân sách grace period chung**.
-- Nếu ứng dụng chính hoặc hook dùng gần hết thời gian, sidecar có thể không còn đủ thời gian dọn dẹp.
-- Không áp dụng giả định này cho **hai container thông thường** chỉ vì container thứ hai được gọi tên “sidecar”.
-- Cần kiểm tra hỗ trợ và hành vi thực tế của phiên bản Kubernetes đang vận hành.
+- The entire Pod shares **one common grace period budget**.
+- If the main app or hooks consume nearly the whole budget, sidecars may be left with inadequate cleanup time.
+- Do not assume these ordering rules apply to **two regular containers** merely because one is named "sidecar".
+- Verify actual support and behavior on your target Kubernetes version.
 
-### 8.2. Worker xử lý queue: dừng lấy việc mới trước khi kết thúc
+### 8.2. Queue Workers: Stop Fetching New Work Before Exiting
 
-Đối với consumer đọc message từ queue, graceful shutdown không chỉ là chờ HTTP request. Trình tự thường là:
+For queue consumers, graceful shutdown goes beyond HTTP requests. Typical order:
 
-1. Nhận SIGTERM, đặt trạng thái **draining**.
-2. Dừng polling hoặc nhận message mới.
-3. Hoàn thành công việc hiện tại, ghi checkpoint/ack **đúng thời điểm**.
-4. Nếu không kịp, đưa công việc về trạng thái cho phép retry an toàn hoặc bàn giao theo cơ chế queue.
-5. Đóng kết nối rồi thoát trước giới hạn.
+1. Catch SIGTERM and enter **draining** state.
+2. Stop polling or pulling new messages.
+3. Finish current work and record checkpoints/acks **at the right time**.
+4. If unable to finish in time, return work for safe retry or handoff per queue semantics.
+5. Close connections and exit before the deadline.
 
-**Không ack trước khi kết quả nghiệp vụ được lưu an toàn** nếu như vậy có thể làm mất tác vụ. Ngược lại, việc message được xử lý xong nhưng chưa ack trước khi Pod chết có thể khiến queue giao lại message. Vì thế cần thiết kế idempotency hoặc xử lý trùng lặp, không chỉ tăng grace period.
+**Never ack before business results are durably saved** if doing so risks losing tasks. Conversely, finishing a message without acking before Pod death causes redelivery. Therefore pair graceful shutdown with idempotency or deduplication rather than relying solely on longer grace periods.
 
-### 8.3. Stateful workload và volume
+### 8.3. Stateful Workloads and Volumes
 
-Một Pod dùng PVC có thể cần flush dữ liệu khi kết thúc; tuy nhiên **PVC không tự biến shutdown thành một giao dịch nhất quán**. Với cơ sở dữ liệu, cần cơ chế WAL/checkpoint, replication, fencing, leader election và quy trình failover phù hợp. Nếu node chết bất ngờ, SIGTERM không được gửi nên mọi bảo đảm quan trọng phải dựa trên kiến trúc chịu lỗi, không chỉ vào handler.
+A Pod using a PVC may need to flush data on exit; however, **a PVC does not automatically make shutdown a consistent transaction**. Databases need WAL/checkpointing, replication, fencing, leader election, and proper failover procedures. If a node loses power abruptly, SIGTERM is never sent, so durability guarantees must rest on fault-tolerant architecture rather than signal handlers alone.
 
-## 9. Những tình huống không thể trông cậy vào SIGTERM
+## 9. Scenarios Where You Cannot Rely on SIGTERM
 
-| Tình huống | Vì sao khác shutdown bình thường? | Hướng thiết kế |
+| Scenario | Why Different From Normal Shutdown? | Architectural Mitigation |
 | --- | --- | --- |
-| Node mất điện hoặc kernel panic | Kubelet/runtime không còn cơ hội gửi signal | Replication, idempotency, durable storage, recovery và backup |
-| Container bị OOM kill | Tiến trình có thể bị SIGKILL mà không được drain | Đo memory, requests/limits, giảm dùng bộ nhớ, xử lý retry |
-| Pod bị xóa cưỡng bức | Không có đủ ngân sách graceful shutdown; đối tượng API có thể biến mất trước tiến trình | Chỉ dùng trong tình huống kiểm soát được dữ liệu/rủi ro |
-| Ứng dụng không nhận SIGTERM | PID 1 hoặc shell wrapper không forward, process đã treo | Sửa entrypoint và handler; kiểm tra bằng lab |
-| preStop bị lỗi hoặc không chạy | Hook không có command, image thiếu shell, node không phản hồi hoặc grace=0 | Xem Events/log kubelet, kiểm tra image và cấu hình hook |
-| Grace period quá ngắn | In-flight request còn chạy khi kubelet buộc kill | Đo latency thực tế, cấu hình timeout/handoff và tăng grace hợp lý |
-| Proxy vẫn gửi request muộn | Endpoint propagation, keep-alive hoặc cấu hình ingress/LB | Drain ở app, kiểm soát keep-alive, retry và timeout client |
+| Node power loss or kernel panic | Kubelet/runtime has no chance to send signals | Replication, idempotency, durable storage, recovery, backups |
+| Container OOM killed | Process may receive SIGKILL without draining | Measure memory, size requests/limits, lower footprint, handle retries |
+| Pod force-deleted | Insufficient graceful shutdown budget; API object may vanish before process stops | Use only when data/risk impacts are understood |
+| App misses SIGTERM | PID 1 or shell wrapper fails to forward, or process hung | Fix entrypoint and handlers; verify via lab |
+| `preStop` fails or skipped | Missing command, no shell in image, unresponsive node, or grace=0 | Check Events/kubelet logs, inspect image and hook config |
+| Grace period too short | In-flight requests still running when kubelet force-kills | Measure latency, enforce timeouts/handoffs, size grace reasonably |
+| Proxies still send late requests | Endpoint propagation, keep-alive, or ingress/LB config | Drain in app, manage keep-alive, client retries and timeouts |
 
-Điều quan trọng: **graceful shutdown là cơ chế giảm rủi ro khi kết thúc có chủ đích**, không phải giải pháp duy nhất để bảo đảm không mất dữ liệu trong mọi kiểu sự cố.
+Key principle: **graceful shutdown mitigates disruption during planned terminations**, yet cannot alone prevent data loss across every failure mode such as sudden node crashes, OOM kills, or unexpected disconnects.
 
-## 10. Khắc phục sự cố Pod kết thúc chậm hoặc mất request
+## 10. Troubleshooting Slow-Terminating Pods or Dropped Requests
 
-Khi một Pod kẹt `Terminating` hoặc request đang chạy bị hủy trong rollout, nên bắt đầu bằng dữ liệu quan sát:
+When a Pod sticks in `Terminating` or active requests drop during rollouts, start from observed evidence:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pod POD_NAME -o wide
-kubectl -n TEN_NAMESPACE describe pod POD_NAME
-kubectl -n TEN_NAMESPACE get pod POD_NAME -o yaml
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
+kubectl -n NAMESPACE get pod POD_NAME -o wide
+kubectl -n NAMESPACE describe pod POD_NAME
+kubectl -n NAMESPACE get pod POD_NAME -o yaml
+kubectl -n NAMESPACE get events --sort-by=.lastTimestamp
 ~~~
 
-Chỉ thay `TEN_NAMESPACE`, `POD_NAME` bằng giá trị đã kiểm chứng. Nếu Pod đã bị xóa, hai lệnh đọc Pod sẽ báo `NotFound`; cần dùng log/metrics tập trung và lịch sử rollout tương ứng.
+Substitute verified `NAMESPACE` and `POD_NAME` values. Once a Pod is gone, Pod-read commands return `NotFound`; rely on centralized logs/metrics and rollout history instead.
 
-### 10.1. Ma trận dấu hiệu và nguyên nhân
+### 10.1. Symptom and Cause Matrix
 
-| Dấu hiệu | Câu hỏi chẩn đoán | Bước kiểm tra |
+| Symptom | Diagnostic Question | Next Check |
 | --- | --- | --- |
-| Pod `Terminating` lâu hơn dự kiến | Có finalizer? Node còn liên lạc? Kubelet đang dọn container/volume? | `metadata.deletionTimestamp`, `metadata.finalizers`, Node Conditions, Events |
-| Ứng dụng không ghi log nhận SIGTERM | PID 1 là gì? Shell có forward không? Hook đang chặn TERM? | Dockerfile/entrypoint, `kubectl exec ... ps` nếu có, thời gian preStop, log |
-| preStop chạy quá lâu | Hook có deadline riêng không, hay dùng gần hết grace? | Manifest, kubelet Events, thời gian log |
-| SIGTERM đã nhận nhưng không thấy log cleanup xong | Thời gian xử lý vượt grace hoặc ứng dụng treo? | Log có timestamp, request latency, shutdown timeout |
-| Exit code 137 | OOMKilled hay SIGKILL sau grace? | `lastState.terminated.reason`, memory metrics, Events |
-| Rollout chậm dù Pod cũ thoát nhanh | Pod mới chưa Ready/Available? Thiếu chỗ cho maxSurge? | `rollout status`, describe Deployment/Pod, scheduler Events |
-| Client nhận 502/503 lúc rollout | Đường traffic cập nhật chậm, Pod đóng listener quá sớm, không đủ backend khỏe? | EndpointSlice, ingress/LB logs, readiness, request tracing |
-| Xóa Pod rồi Pod mới xuất hiện | Có Deployment/ReplicaSet điều khiển không? | OwnerReferences, `get rs` và `get deployment` |
-| Pod biến mất nhưng tài nguyên lưu trữ chưa sẵn sàng cho Pod mới | Volume attach/detach hoặc topology có vấn đề? | PVC/PV, Events, CSI, node cũ/mới |
+| Pod stays `Terminating` longer than expected | Finalizers present? Node reachable? Kubelet cleaning containers/volumes? | `metadata.deletionTimestamp`, `metadata.finalizers`, Node Conditions, Events |
+| App logs show no SIGTERM received | What is PID 1? Does shell forward signals? Is hook blocking TERM? | Dockerfile/entrypoint, `kubectl exec ... ps` if allowed, preStop duration, logs |
+| `preStop` runs too long | Does hook have its own deadline, or consume nearly all grace? | Manifest, kubelet Events, log timestamps |
+| SIGTERM received yet cleanup-finished log missing | Processing exceeded grace or app hung? | Timestamped logs, request latency, shutdown timeout |
+| Exit code 137 | OOMKilled or post-grace SIGKILL? | `lastState.terminated.reason`, memory metrics, Events |
+| Slow rollout despite old Pods exiting fast | New Pods not Ready/Available? Lacking surge capacity? | `rollout status`, describe Deployment/Pod, scheduler Events |
+| Clients see 502/503 during rollout | Traffic propagation lag, app closed listeners too early, too few healthy backends? | EndpointSlice, ingress/LB logs, readiness, request tracing |
+| Deleting Pod spawns a new Pod | Owned by Deployment/ReplicaSet? | OwnerReferences, `get rs`, `get deployment` |
+| Old Pod gone yet storage unready for new Pod | Volume attach/detach or topology conflict? | PVC/PV, Events, CSI, old/new nodes |
 
-### 10.2. Những trường API nên kiểm tra
-
-~~~bash
-kubectl -n TEN_NAMESPACE get pod POD_NAME -o jsonpath='{.metadata.deletionTimestamp}{"\n"}'
-kubectl -n TEN_NAMESPACE get pod POD_NAME -o jsonpath='{.metadata.deletionGracePeriodSeconds}{"\n"}'
-kubectl -n TEN_NAMESPACE get pod POD_NAME -o jsonpath='{.spec.terminationGracePeriodSeconds}{"\n"}'
-kubectl -n TEN_NAMESPACE get pod POD_NAME -o jsonpath='{.metadata.finalizers}{"\n"}'
-~~~
-
-- `spec.terminationGracePeriodSeconds` là cấu hình vòng đời Pod; nếu trống vì không đặt, mặc định thường là 30 giây.
-- `metadata.deletionTimestamp` cho biết đã có yêu cầu xóa được ghi vào API.
-- `metadata.deletionGracePeriodSeconds` có thể phản ánh grace period tại yêu cầu xóa.
-- `metadata.finalizers` có thể giải thích vì sao API object còn tồn tại sau khi các bước khác đã hoàn tất.
-
-Các giá trị không hiện diện/không đọc được cần được diễn giải theo trạng thái tài nguyên và quyền RBAC. Không sửa `finalizers` thủ công trước khi xác định controller sở hữu và hậu quả cleanup.
-
-### 10.3. Kiểm tra Service và endpoint khi mất kết nối
+### 10.2. API Fields Worth Checking
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get service SERVICE_NAME
-kubectl -n TEN_NAMESPACE get endpointslices -l kubernetes.io/service-name=SERVICE_NAME
-kubectl -n TEN_NAMESPACE get pods -l app=APP_LABEL -o wide
+kubectl -n NAMESPACE get pod POD_NAME -o jsonpath='{.metadata.deletionTimestamp}{"\n"}'
+kubectl -n NAMESPACE get pod POD_NAME -o jsonpath='{.metadata.deletionGracePeriodSeconds}{"\n"}'
+kubectl -n NAMESPACE get pod POD_NAME -o jsonpath='{.spec.terminationGracePeriodSeconds}{"\n"}'
+kubectl -n NAMESPACE get pod POD_NAME -o jsonpath='{.metadata.finalizers}{"\n"}'
 ~~~
 
-Đối chiếu Pod labels với Service selector; xem endpoint ready/terminating và dữ liệu từ ingress/load balancer nếu có. Khi Pod đang kết thúc, endpoint có thể chuyển `ready: false`, nhưng các request trong kết nối cũ vẫn có thể cần thời gian xử lý.
+- `spec.terminationGracePeriodSeconds` is the Pod lifecycle setting; if empty because unset, default is usually 30 seconds.
+- `metadata.deletionTimestamp` shows a deletion request was recorded in the API.
+- `metadata.deletionGracePeriodSeconds` can reflect the grace period requested at deletion.
+- `metadata.finalizers` can explain why an API object lingers after other steps finish.
 
-Nếu chỉ đọc `kubectl logs` của Pod **mới**, bạn có thể bỏ sót log Pod cũ đã bị xóa. Nên đính kèm Pod UID, version, node, trace ID và timestamp trong logging tập trung để lần theo thời điểm chuyển đổi.
+Interpret missing or unreadable values against actual resource state and RBAC permissions. Never manually strip `finalizers` without confirming the owning controller and cleanup consequences.
 
-### 10.4. Lỗi hay gặp khi thiết kế readiness/liveness
+### 10.3. Checking Services and Endpoints on Connection Drops
 
-- Readiness probe trả 200 cho tới tận khi process exit: proxy có thể tiếp tục chọn backend quá lâu trong một số đường kết nối.
-- Liveness probe coi “đang drain” là “đã chết”: có thể khiến kubelet restart một container đang cố hoàn tất request. Liveness cần kiểm tra tình trạng **cần restart**, còn readiness kiểm tra khả năng nhận yêu cầu mới.
-- preStop ngủ lâu hơn ngân sách: ứng dụng không còn đủ thời gian nhận TERM và dọn dẹp.
-- Kết thúc application server nhưng **job background** vẫn chạy: một số tác vụ bị ngắt khi process thoát.
-- Chỉ đóng listener mà không quản lý keep-alive, WebSocket, consumer hoặc transaction đang thực hiện.
+~~~bash
+kubectl -n NAMESPACE get service SERVICE_NAME
+kubectl -n NAMESPACE get endpointslices -l kubernetes.io/service-name=SERVICE_NAME
+kubectl -n NAMESPACE get pods -l app=APP_LABEL -o wide
+~~~
 
-## 11. Bài tập vận dụng
+Match Pod labels against Service selectors; inspect ready/terminating endpoints and ingress/load balancer logs if present. When a Pod terminates, endpoints may flip `ready: false` while existing connections still need time to finish.
 
-1. **Phân biệt signal:** vì sao SIGTERM cho ứng dụng cơ hội dọn dẹp còn SIGKILL thì không? Nếu log kết thúc không đầy đủ, bạn có thể kết luận chắc chắn Pod bị OOM không?
-2. **Ngân sách:** Pod có `terminationGracePeriodSeconds: 25`, `preStop` mất 8 giây, request dài nhất 12 giây, cleanup mất 7 giây. Theo mô hình tuần tự đơn giản, tổng thời gian cần bao nhiêu? Có an toàn với 25 giây không?
-3. **Dòng thời gian:** diễn giải khi nào EndpointSlice có thể đánh dấu `ready: false` so với lúc kubelet chạy preStop. Vì sao một client dùng kết nối cũ vẫn có thể gửi request?
-4. **PID 1:** container chạy qua shell wrapper không dùng `exec` và không forward signal. Vì sao handler SIGTERM của ứng dụng có thể không được gọi?
-5. **Lab:** chạy manifest `sigterm-demo.yaml`, ghi lại thời điểm delete Pod, thời điểm log `SIGTERM received` và `cleanup finished`. Sự khác nhau giữa các mốc được giải thích bởi những thành phần nào?
-6. **Restart hay xóa Pod:** gửi `kill -TERM 1` từ `kubectl exec` vào container lab và xóa Pod bằng `kubectl delete pod` khác nhau thế nào về `preStop`, Pod UID và `restartCount`?
-7. **Rollout:** Deployment có `replicas: 3`, `maxSurge: 1`, `maxUnavailable: 0`. Nếu cluster không còn tài nguyên để chạy Pod thứ tư, rollout có thể bị ảnh hưởng thế nào?
-8. **Sidecar:** vì sao không thể luôn dựa vào thứ tự dừng của hai container thông thường? Native sidecar giúp được gì, và còn giới hạn nào?
-9. **Queue:** nếu consumer nhận SIGTERM đúng lúc xử lý message, vì sao chỉ tăng grace period không giải quyết triệt để khả năng nhận lại message sau crash?
-10. **Kẹt Terminating:** hãy nêu tối thiểu bốn nguồn dữ liệu cần kiểm tra trước khi dùng `--force --grace-period=0`.
+Reading `kubectl logs` only on **new** Pods misses logs from deleted old Pods. Include Pod UID, version, node, trace ID, and timestamps in centralized logs to trace cutover windows.
 
-### Gợi ý đối chiếu
+### 10.4. Common Mistakes in Readiness/Liveness Design
 
-- **Câu 1:** SIGTERM có thể được handler bắt và xử lý; SIGKILL thì không. Exit code 137 có thể do kill sau grace hoặc OOM, phải kiểm tra `Reason` và Events.
-- **Câu 2:** `8 + 12 + 7 = 27 giây`, chưa tính dự phòng; 25 giây không đủ trong mô hình tuần tự đó.
-- **Câu 3:** API/EndpointSlice và kubelet xử lý bất đồng bộ; load balancer/cache và kết nối đang mở có thể vẫn gửi traffic.
-- **Câu 4:** signal tới PID 1 là shell, ứng dụng con không tự nhận được nếu shell không chuyển tiếp.
-- **Câu 5:** thời gian hook, trễ gửi signal, handler cleanup, kubelet/runtime và độ trễ quan sát.
-- **Câu 6:** TERM bên trong container là sự kiện tiến trình và có thể dẫn tới restart theo policy; xóa Pod kích hoạt preStop và kết thúc cả Pod. Pod UID giữ nguyên ở trường hợp restart.
-- **Câu 7:** thiếu chỗ cho Pod surge có thể giữ Pod mới `Pending`, khiến rollout bị chặn/chậm dù Pod cũ không có lỗi.
-- **Câu 8:** container thông thường không có thứ tự shutdown bảo đảm; native sidecar hỗ trợ giữ helper tới khi app kết thúc, nhưng vẫn chia sẻ grace của Pod.
-- **Câu 9:** cần checkpoint/ack đúng thời điểm, idempotency và retry/handoff khi crash đột ngột không có SIGTERM.
-- **Câu 10:** deletionTimestamp, finalizer, trạng thái node/kubelet, Events, app/preStop logs, volume/CSI và dữ liệu từ controller.
+- Readiness returning 200 right up until process exit: proxies may continue picking the backend too long on some paths.
+- Liveness treating "draining" as "dead": causes kubelet to restart a container actively trying to finish requests. Liveness checks **restart-worthy hangs**, while readiness governs new request intake.
+- `preStop` sleeping longer than the budget: leaves the app insufficient time to catch TERM and clean up.
+- Stopping the HTTP server while **background jobs** continue running: tasks get aborted mid-way when the process exits.
+- Closing listeners without handling keep-alive, WebSockets, consumers, or active transactions.
 
-## 12. Checklist trước khi đưa graceful shutdown lên production
+## 11. Applied Exercises
 
-| Kiểm tra | Bằng chứng mong muốn |
+1. **Signal distinction:** why does SIGTERM give an app a chance to clean up while SIGKILL does not? With incomplete exit logs, can you conclude for sure the Pod hit OOM?
+2. **Budgeting:** a Pod has `terminationGracePeriodSeconds: 25`, `preStop` takes 8 seconds, longest request is 12 seconds, cleanup takes 7 seconds. In a simple sequential model, what total time is needed? Is 25 seconds safe?
+3. **Timeline:** describe when EndpointSlice can mark `ready: false` relative to when kubelet runs `preStop`. Why can a client on an existing connection still send requests?
+4. **PID 1:** a container runs through a shell wrapper without `exec` and without forwarding signals. Why might the app's SIGTERM handler never fire?
+5. **Lab:** run `sigterm-demo.yaml`, record deletion time, `SIGTERM received` log time, and `cleanup finished` time. Which components account for gaps between those timestamps?
+6. **Restart vs. Pod delete:** how do running `kill -TERM 1` via `kubectl exec` in the lab container and `kubectl delete pod` differ regarding `preStop`, Pod UID, and `restartCount`?
+7. **Rollout:** a Deployment has `replicas: 3`, `maxSurge: 1`, `maxUnavailable: 0`. If the cluster lacks capacity to schedule a fourth Pod, how is the rollout affected?
+8. **Sidecars:** why can't you always rely on stop ordering between two regular containers? What do native sidecars help with, and what limits remain?
+9. **Queues:** if a consumer receives SIGTERM mid-message, why doesn't simply raising the grace period fully eliminate duplicate/requeued messages after crashes?
+10. **Stuck Terminating:** list at least four data sources to check before considering `--force --grace-period=0`.
+
+### Reference Answers
+
+- **Q1:** SIGTERM can be caught and handled; SIGKILL cannot. Exit code 137 can stem from post-grace kill or OOM—verify `Reason` and Events.
+- **Q2:** `8 + 12 + 7 = 27 seconds` before margin; 25 seconds is insufficient in that sequential model.
+- **Q3:** API/EndpointSlice and kubelet operate asynchronously; load balancers/caches and open connections can continue sending traffic.
+- **Q4:** Signals hit PID 1 (the shell); child apps won't receive them unless forwarded.
+- **Q5:** Hook duration, signal dispatch delay, cleanup handler, kubelet/runtime work, and observation lag.
+- **Q6:** In-container TERM is a process event that may restart the container per policy; deleting the Pod runs `preStop` and ends the entire Pod. Pod UID persists on restart.
+- **Q7:** Lack of room for surge Pods leaves the new Pod `Pending`, stalling/slowing the rollout even though old Pods are healthy.
+- **Q8:** Regular containers lack guaranteed shutdown order; native sidecars keep helpers alive until the app exits, yet still share the Pod's grace budget.
+- **Q9:** Proper checkpointing/acking, idempotency, and retry/handoff are needed when abrupt crashes skip SIGTERM.
+- **Q10:** `deletionTimestamp`, finalizers, node/kubelet health, Events, app/preStop logs, volumes/CSI, and controller state.
+
+## 12. Checklist Before Taking Graceful Shutdown to Production
+
+| Check | Expected Evidence |
 | --- | --- |
-| Ứng dụng nhận tín hiệu dừng đúng | Log hoặc metric cho thấy SIGTERM tới tiến trình chính |
-| PID 1 và entrypoint đúng | Không có wrapper làm mất tín hiệu; hoặc wrapper chuyển tiếp đúng |
-| Readiness phản ánh trạng thái drain | Endpoint rút khỏi luồng mới; kiểm tra qua Service/EndpointSlice và LB |
-| Grace period đủ theo đo đạc | Có phân phối latency, timeout, thời gian hook, cleanup và margin |
-| preStop không chiếm hết ngân sách | Hook có thời gian tối đa rõ ràng, chạy được trên image, không bị treo |
-| Request in-flight có chính sách kết thúc | Hoàn tất, trả lỗi có kiểm soát hoặc retry an toàn |
-| Background job/queue có cơ chế bàn giao | Dừng poll, ack/checkpoint đúng, xử lý trùng lặp |
-| Pod đa container có chiến lược phối hợp | Không giả định shutdown order; sidecar tương thích phiên bản |
-| Rollout có đủ khả năng phục vụ | Readiness, số replica, maxSurge/maxUnavailable, năng lực node phù hợp |
-| Giám sát và truy vết đầy đủ | Có log thời điểm TERM, completion, exit reason, request error, trace ID |
-| Có kịch bản lỗi không SIGTERM | OOM, node crash, mất mạng và force deletion được xử lý ở cấp kiến trúc |
-| Có quy trình ứng cứu | Không dùng force delete khi chưa đánh giá finalizer, storage và tính nhất quán |
+| App receives stop signal properly | Logs or metrics confirm SIGTERM reaches the main process |
+| PID 1 and entrypoint are clean | No wrapper swallowing signals, or wrapper forwards properly |
+| Readiness reflects draining state | Endpoints leave new traffic path; verified via Service/EndpointSlice and LB |
+| Grace period matches measurements | Backed by latency distribution, timeouts, hook duration, cleanup, and margin |
+| `preStop` does not exhaust budget | Hook has clear max runtime, works in image, never hangs |
+| In-flight requests have exit policy | Finish cleanly, fail controlled, or retry safely |
+| Background jobs/queues hand off cleanly | Stop polling, checkpoint/ack accurately, handle duplicates |
+| Multi-container Pods coordinate properly | Do not assume stop order; sidecar support verified against version |
+| Rollouts preserve serving capacity | Adequate readiness, replicas, maxSurge/maxUnavailable, node capacity |
+| Monitoring and tracing are complete | Logs capture TERM arrival, completion, exit reason, request errors, trace IDs |
+| Non-SIGTERM failures handled | OOM, node crashes, network loss, and force deletion handled architecturally |
+| Incident runbook exists | Never force-delete before assessing finalizers, storage, and consistency |
 
-**Một phép kiểm thử có giá trị:** thử rolling update dưới tải có kiểm soát trong staging; đo tỷ lệ request lỗi, thời gian shutdown, số endpoint ready và số Pod available. Đánh giá cả trường hợp request dài, slow client, WebSocket/stream hoặc queue consumer nếu ứng dụng có các chức năng đó. Thử nghiệm một Pod BusyBox có log SIGTERM **chưa đủ** để xác nhận hệ thống nghiệp vụ không gián đoạn.
+**A high-value test:** run a rolling update under controlled load in staging; measure request error rate, shutdown duration, ready endpoints, and available Pods. Also test long requests, slow clients, WebSockets/streams, or queue consumers if applicable. Seeing SIGTERM logged in a BusyBox lab Pod **is not enough** to certify zero disruption for real business systems.
 
-## 13. Dọn dẹp bài lab
+## 13. Cleaning Up the Lab
 
-Nếu sau thí nghiệm còn Pod `sigterm-demo` trong namespace thử nghiệm:
+If `sigterm-demo` still exists in your test namespace after the exercises:
 
 ~~~bash
 kubectl -n shutdown-lab get pods
 kubectl -n shutdown-lab delete pod sigterm-demo --ignore-not-found
 ~~~
 
-Khi chắc chắn `shutdown-lab` là namespace **do bạn tạo và chỉ chứa tài nguyên thử nghiệm**, có thể xóa:
+Once certain `shutdown-lab` was **created by you and holds only lab resources**, you may delete it:
 
 ~~~bash
 kubectl -n shutdown-lab get all
@@ -847,8 +847,8 @@ kubectl -n shutdown-lab get pvc
 kubectl delete namespace shutdown-lab
 ~~~
 
-`kubectl get all` không liệt kê mọi loại đối tượng, nên trước khi xóa namespace cần xác nhận quyền sở hữu và dữ liệu. Không dùng thao tác dọn dẹp này với namespace dùng chung; đặc biệt, xóa namespace chứa PVC có thể kéo theo xóa volume vật lý theo chính sách lưu trữ.
+`kubectl get all` does not list every resource type, so verify ownership and data before deleting a namespace. Never run this cleanup on shared namespaces; notably, deleting a namespace containing PVCs can trigger deletion of underlying physical volumes per storage reclaim policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-Khi Kubernetes cần kết thúc Pod có kiểm soát, **API đánh dấu Pod đang xóa, endpoint bắt đầu rút khỏi luồng Service, kubelet chạy preStop (nếu có) rồi yêu cầu tiến trình dừng, thường bằng SIGTERM**. Ứng dụng phải tự ngừng nhận công việc mới, hoàn thành hoặc bàn giao việc đang chạy và đóng tài nguyên. `terminationGracePeriodSeconds` là **ngân sách thời gian chung của Pod**, mặc định thường là **30 giây**; preStop sử dụng một phần ngân sách đó. Nếu hết hạn, runtime có thể **SIGKILL**, vì vậy grace period cần được chọn dựa trên đo đạc, timeout và khả năng retry của ứng dụng. Readiness, EndpointSlice, rolling update, PDB và handler SIGTERM giải quyết những lớp khác nhau của bài toán; không cơ chế nào đơn lẻ bảo đảm không mất request hoặc dữ liệu khi node crash, OOM hay mất kết nối bất ngờ.
+When Kubernetes terminates a Pod gracefully, **the API marks the Pod for deletion, endpoints drain from Service routing, the kubelet runs `preStop` (if configured), and then requests process termination—typically via SIGTERM**. Applications must stop taking new work, finish or hand off active tasks, and close resources. `terminationGracePeriodSeconds` is a **Pod-wide shared budget**, commonly **30 seconds** by default; `preStop` consumes part of that budget. If it expires, the runtime can send **`SIGKILL`**, so size grace periods from real latency measurements, timeouts, and retry tolerance. Readiness, EndpointSlices, rolling updates, PDBs, and SIGTERM handlers solve different layers of the problem; no single mechanism alone prevents lost requests or data during abrupt node crashes, OOMs, or network failures.

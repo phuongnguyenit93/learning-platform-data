@@ -1,28 +1,28 @@
-# Thiết kế dữ liệu mẫu và kiểm thử hợp đồng giữa bên gửi và bên nhận
+# Designing Sample Data and Testing Contracts Between Senders and Receivers
 
-Trong một hệ thống dùng JSON, bên gửi và bên nhận thường được phát triển ở những module, service hoặc thời điểm khác nhau. Bên gửi có thể serialize một DTO thành JSON rồi gửi qua HTTP, message broker hoặc file; bên nhận parse JSON đó thành DTO khác để xử lý. Hai phía chỉ phối hợp đúng khi chúng hiểu cùng một hợp đồng dữ liệu.
+In a JSON-based system, senders and receivers are often developed in different modules, services, or timeframes. A sender may serialize a DTO to JSON and send it over HTTP, a message broker, or a file; the receiver parses that JSON into a different DTO for processing. Both sides coordinate correctly only when they share the same data contract.
 
-Một bài test chỉ serialize object rồi deserialize lại bằng cùng một ObjectMapper chưa đủ để chứng minh hợp đồng tương thích. Serializer và deserializer có thể cùng mắc một giả định sai nhưng vẫn round-trip thành công. Cần có dữ liệu mẫu độc lập, đại diện cho payload thực tế, và test riêng hành vi của bên gửi lẫn bên nhận.
+A test that merely serializes an object and deserializes it back using the same ObjectMapper is not enough to prove contract compatibility. The serializer and deserializer can share the same mistaken assumption and still round-trip cleanly. You need independent sample data representing realistic payloads, and separate tests for both the sender's and receiver's behavior.
 
-Trong Jackson, có thể dùng ObjectWriter để kiểm tra JSON mà producer phát ra, ObjectReader/ObjectMapper để kiểm tra JSON mà consumer tiếp nhận, và JsonNode để so sánh cấu trúc JSON theo ý nghĩa thay vì phụ thuộc khoảng trắng hoặc thứ tự property.
+In Jackson, you can use ObjectWriter to test the JSON a producer emits, ObjectReader/ObjectMapper to test the JSON a consumer accepts, and JsonNode to compare JSON structures semantically rather than depending on whitespace or property order.
 
-Mục tiêu là tạo một bộ dữ liệu mẫu có chủ đích, xác định rõ field, kiểu, nullability, format và semantics, rồi dùng bộ dữ liệu đó để kiểm tra hai chiều: **bên gửi phát đúng hợp đồng; bên nhận hiểu đúng hợp đồng; thay đổi ở một phía không âm thầm phá phía còn lại.**
+The goal is to build an intentional sample data suite specifying fields, types, nullability, formats, and semantics, then use it to verify both sides: **the sender emits according to contract; the receiver interprets according to contract; changes on one side do not silently break the other.**
 
-## 1. Hợp đồng dữ liệu giữa sender và receiver là gì?
+## 1. What Is the Data Contract Between Sender and Receiver?
 
-Hợp đồng dữ liệu (data contract) mô tả cách hai thành phần trao đổi dữ liệu. Với JSON, hợp đồng thường xác định:
+A data contract describes how two components exchange data. For JSON, a contract typically specifies:
 
-- Tên property và cách viết tên.
-- Kiểu JSON của từng property: object, array, string, number, boolean hoặc null.
-- Field bắt buộc và field tùy chọn.
-- Ý nghĩa của field bị thiếu, field explicit null và giá trị rỗng.
-- Định dạng ngày giờ, timezone, enum và identifier.
-- Miền giá trị, precision và scale của số.
-- Cấu trúc subtype/discriminator nếu payload đa hình.
-- Chính sách với property không biết hoặc giá trị chưa hỗ trợ.
-- Quy tắc versioning và tương thích ngược.
+- Property names and exact spelling.
+- JSON type of each property: object, array, string, number, boolean, or null.
+- Required vs. optional fields.
+- Meanings of missing fields, explicit null fields, and empty values.
+- Date-time formats, timezones, enums, and identifiers.
+- Numeric ranges, precision, and scale.
+- Subtype/discriminator structure if payloads are polymorphic.
+- Policy for unrecognized properties or unsupported values.
+- Versioning and backward-compatibility rules.
 
-Ví dụ, một service gửi thông tin đơn hàng:
+For example, a service emits order details:
 
 ~~~json
 {
@@ -43,7 +43,7 @@ Ví dụ, một service gửi thông tin đơn hàng:
 }
 ~~~
 
-Sender có thể dùng record OrderCreatedEvent để tạo JSON. Receiver có thể dùng một DTO khác, chẳng hạn IncomingOrderEvent, để đọc payload. Hai class không cần giống nhau, nhưng JSON representation và ý nghĩa field phải thống nhất.
+The sender may use an OrderCreatedEvent record to generate JSON. The receiver may use a different DTO, such as IncomingOrderEvent, to read the payload. The two classes do not need to be identical, yet their JSON representation and field semantics must align.
 
 ~~~text
 Producer DTO
@@ -52,7 +52,7 @@ Producer DTO
 ObjectWriter / ObjectMapper
      |
      v
-JSON payload  <---- HỢP ĐỒNG ---->
+JSON payload  <---- CONTRACT ---->
      |
      v
 ObjectReader / ObjectMapper
@@ -61,16 +61,16 @@ ObjectReader / ObjectMapper
 Consumer DTO
      |
      v
-Validation và xử lý nghiệp vụ
+Validation and business processing
 ~~~
 
-Hợp đồng nằm ở payload và semantics trao đổi, không nằm ở việc hai service có dùng chung một class Java hay không.
+The contract lives in the exchanged payload and semantics, not in whether two services share the same Java class.
 
-## 2. Vì sao cần dữ liệu mẫu độc lập?
+## 2. Why Are Independent Fixtures Necessary?
 
-Dữ liệu mẫu (contract fixture) là payload JSON được lưu hoặc tạo có chủ đích để đại diện cho một trường hợp trao đổi cụ thể. Fixture có thể là file trong test resources hoặc một hằng số JSON trong test.
+Sample data (contract fixtures) are JSON payloads stored or constructed deliberately to represent specific exchange scenarios. A fixture can be a file in test resources or a JSON constant in tests.
 
-Ví dụ:
+Example:
 
 ~~~text
 src/test/resources/contracts/
@@ -81,75 +81,75 @@ src/test/resources/contracts/
     order-created-unknown-field-v1.json
 ~~~
 
-Fixture độc lập giúp:
+Independent fixtures help:
 
-- Producer test được JSON output có đúng shape.
-- Consumer test được khả năng đọc payload không phụ thuộc producer implementation.
-- Hai service khác ngôn ngữ vẫn dùng chung bộ ví dụ.
-- Regression test phát hiện thay đổi schema ngoài ý muốn.
-- Review thay đổi hợp đồng dễ dàng qua diff của file JSON.
-- Có thể giữ payload đại diện cho phiên bản API/message cũ.
+- Producers verify their JSON output has the expected shape.
+- Consumers verify they can read payloads without depending on producer implementations.
+- Services written in different languages share the same example set.
+- Regression tests catch unintended schema changes.
+- Contract changes are easy to review via diffs on JSON files.
+- Payloads representing older API/message versions can be preserved.
 
-Nếu chỉ tạo payload bằng chính DTO producer trong test rồi đưa ngay vào DTO consumer, test có thể bỏ sót lỗi vì cả hai phía cùng được cập nhật theo một thay đổi. Fixture JSON cố định đóng vai trò ví dụ độc lập của hợp đồng.
+If a test builds a payload using the producer DTO and feeds it directly into the consumer DTO, it can miss bugs because both sides get updated together by a change. Fixed JSON fixtures serve as an independent expression of the contract.
 
-### 2.1. Fixture không phải dữ liệu production tùy tiện
+### 2.1. Fixtures are not arbitrary production dumps
 
-Không sao chép payload thật chứa thông tin cá nhân, token, địa chỉ hoặc bí mật vào repository. Hãy tạo dữ liệu tổng hợp (synthetic data) có hình dạng và biên giá trị giống dữ liệu thật nhưng không nhận diện được người dùng thật.
+Never copy real payloads containing personal info, tokens, addresses, or secrets into a repository. Create synthetic data matching real shapes and boundary values without identifying actual users.
 
-Fixture nên:
+Fixtures should be:
 
-- Nhỏ, tập trung vào một hành vi.
-- Có tên mô tả trường hợp.
-- Có giá trị dễ đọc và dễ hiểu.
-- Không chứa dữ liệu nhạy cảm.
-- Có version hoặc metadata nếu cần.
-- Được cập nhật cùng thay đổi hợp đồng có chủ đích.
+- Small, focused on a single behavior.
+- Named descriptively after the scenario.
+- Easy to read and understand.
+- Free of sensitive data.
+- Versioned or annotated with metadata when useful.
+- Updated alongside intentional contract changes.
 
-Không tạo một file JSON khổng lồ cho mọi tình huống. Nhiều fixture nhỏ giúp biết chính xác test nào đang bảo vệ quy tắc nào.
+Do not stuff every scenario into one giant JSON file. Multiple small fixtures tell you precisely which rule each test guards.
 
-## 3. Thiết kế bộ dữ liệu mẫu theo trường hợp
+## 3. Designing Sample Data by Scenario
 
-Một bộ fixture tốt bao phủ cả trường hợp bình thường, biên và lỗi. Không cần nhân bản mọi tổ hợp field; hãy chọn trường hợp đại diện cho từng quy tắc có ý nghĩa.
+A solid fixture suite covers normal, boundary, and failure cases. You do not need every combination of fields; pick representative examples for every meaningful rule.
 
-| Nhóm | Dữ liệu mẫu | Mục đích |
+| Group | Sample Data | Purpose |
 |---|---|---|
-| Happy path | Payload đầy đủ, hợp lệ | Xác nhận luồng cơ bản |
-| Optional field | Bỏ field tùy chọn | Kiểm tra default và missing semantics |
-| Explicit null | Field có giá trị null | Phân biệt null với missing |
-| Empty value | "", [], {} | Kiểm tra giá trị rỗng |
-| Boundary | Min/max, số lớn, chuỗi dài hợp lệ | Bảo vệ miền giá trị |
-| Format | Timestamp, enum, decimal | Bảo vệ representation |
-| Nested data | Object/array nhiều cấp | Kiểm tra binding lồng nhau |
-| Polymorphism | Nhiều subtype | Kiểm tra discriminator |
-| Unknown field | Property mới chưa biết | Kiểm tra chính sách schema evolution |
-| Invalid shape | String thay number, object thay array | Kiểm tra lỗi đầu vào |
-| Truncated/malformed | JSON thiếu dấu đóng hoặc sai cú pháp | Kiểm tra parser error |
+| Happy path | Complete, valid payload | Verifies baseline flow |
+| Optional field | Optional field omitted | Checks defaults and missing semantics |
+| Explicit null | Field set to null | Distinguishes null from missing |
+| Empty value | "", [], {} | Checks empty values |
+| Boundary | Min/max, large numbers, max valid string lengths | Guards value domains |
+| Format | Timestamps, enums, decimals | Guards representations |
+| Nested data | Multi-level objects/arrays | Checks nested binding |
+| Polymorphism | Multiple subtypes | Checks discriminators |
+| Unknown field | Unrecognized new property | Checks schema evolution policy |
+| Invalid shape | String instead of number, object instead of array | Checks input error handling |
+| Truncated/malformed | Unclosed JSON braces or syntax errors | Checks parser errors |
 
-### 3.1. Mỗi fixture nên có một mục tiêu rõ
+### 3.1. Each fixture should have one clear purpose
 
-Ví dụ:
+Examples:
 
-- order-created-v1.json: payload hợp lệ đầy đủ.
-- order-created-no-note-v1.json: note không xuất hiện.
-- order-created-null-note-v1.json: note xuất hiện với null.
-- order-created-empty-items-v1.json: items là array rỗng.
-- order-created-max-total-v1.json: total ở biên nghiệp vụ.
-- order-created-unknown-field-v1.json: có field mới để kiểm tra consumer tolerant.
-- order-created-invalid-quantity-v1.json: quantity có kiểu hoặc giá trị sai.
+- order-created-v1.json: full valid payload.
+- order-created-no-note-v1.json: note omitted.
+- order-created-null-note-v1.json: note present as null.
+- order-created-empty-items-v1.json: items is an empty array.
+- order-created-max-total-v1.json: total at the business boundary.
+- order-created-unknown-field-v1.json: includes a new field to test tolerant consumers.
+- order-created-invalid-quantity-v1.json: quantity has wrong type or invalid value.
 
-Tên file nên diễn đạt tình huống, không chỉ là sample1.json hoặc test-data-final.json.
+Filenames should describe the scenario, not just sample1.json or test-data-final.json.
 
-### 3.2. Không cần mọi fixture đều là happy path
+### 3.2. Not every fixture has to be a happy path
 
-Payload lỗi có giá trị vì chúng xác định ranh giới hợp đồng. Nếu consumer cần từ chối quantity dạng string, hãy có fixture thể hiện trường hợp đó và test xác nhận lỗi. Nếu field optional được phép null, cần một fixture riêng cho explicit null.
+Negative fixtures are valuable because they define contract boundaries. If a consumer must reject string quantities, keep a fixture for that case and test that it errors. If an optional field may be null, keep a dedicated fixture for explicit null.
 
-Một bộ fixture tốt không chỉ nói "dữ liệu hợp lệ trông như thế nào", mà còn xác định "dữ liệu nào phải bị từ chối hoặc được diễn giải khác".
+A good fixture suite does not just show "what valid data looks like"; it also defines "what data must be rejected or interpreted differently".
 
-## 4. Tạo DTO hai phía và giữ ranh giới hợp đồng
+## 4. Creating Two-Sided DTOs and Protecting Contract Boundaries
 
-Trong ví dụ, producer và consumer có thể dùng các class khác nhau.
+In the example, producer and consumer can use different classes.
 
-DTO phía sender:
+Sender-side DTOs:
 
 ~~~java
 public record OutgoingOrderCreated(
@@ -172,7 +172,7 @@ public record OutgoingOrderItem(
 ) {}
 ~~~
 
-DTO phía receiver:
+Receiver-side DTOs:
 
 ~~~java
 public record IncomingOrderCreated(
@@ -195,13 +195,13 @@ public record IncomingOrderItem(
 ) {}
 ~~~
 
-Khác biệt như int và Integer có thể là quyết định nội bộ. Điều cần bảo đảm là sender không gửi quantity null nếu hợp đồng quy định integer bắt buộc, và receiver không vô tình biến null thành 0.
+Differences like int vs. Integer can be internal choices. What matters is ensuring the sender never emits null quantity if the contract mandates an integer, and the receiver does not accidentally convert null into 0.
 
-Nếu cả hai phía dùng chung một DTO library, vẫn cần contract fixture và test JSON. Dùng chung class không bảo đảm mapper configuration, module, naming strategy hoặc version dependency giống nhau.
+Even if both sides share a DTO library, contract fixtures and JSON tests are still necessary. Sharing classes does not guarantee matching mapper configs, modules, naming strategies, or dependency versions.
 
-### 4.1. DTO nội bộ không nhất thiết là schema công khai
+### 4.1. Internal DTOs are not necessarily the public schema
 
-Không nên để thay đổi cấu trúc domain model tự động thay đổi JSON contract. Có thể dùng DTO riêng ở ranh giới service:
+Do not let domain model structural changes alter the JSON contract automatically. Use dedicated DTOs at service boundaries:
 
 ~~~text
 Domain model
@@ -219,13 +219,13 @@ Jackson ObjectWriter
 JSON
 ~~~
 
-Cách này giúp refactor domain mà vẫn giữ payload ổn định. Nó cũng cho phép hai service dùng ngôn ngữ và mô hình nội bộ khác nhau.
+This lets you refactor the domain while keeping payloads stable. It also lets two services use different languages and internal models.
 
-## 5. Cấu hình Jackson giống môi trường thật
+## 5. Configuring Jackson Like Production
 
-Contract test phải dùng cấu hình Jackson mà ứng dụng thực sự sử dụng. Nếu production có JavaTimeModule, naming strategy, custom serializer, mix-in hoặc coercion policy, test tạo một ObjectMapper mặc định có thể cho kết quả khác.
+Contract tests must use the Jackson configuration the application actually runs. If production configures JavaTimeModule, naming strategies, custom serializers, mix-ins, or coercion policies, a test creating a default ObjectMapper can behave differently.
 
-Ví dụ cấu hình chung:
+Example shared setup:
 
 ~~~java
 public final class ContractJackson {
@@ -243,13 +243,13 @@ public final class ContractJackson {
 }
 ~~~
 
-Cấu hình trên là ví dụ. Dự án có thể cần thêm module hoặc feature khác. Điều quan trọng là contract test lấy mapper từ cùng cấu hình production, hoặc tái sử dụng factory cấu hình chung được production và test cùng gọi.
+This setup is illustrative; projects may need additional modules or features. What matters is obtaining the test mapper from the production configuration, or reusing a shared factory called by both production and tests.
 
-Không nên tạo mapper riêng trong từng test với một tập feature tùy ý. Điều đó làm test không còn đại diện cho ứng dụng.
+Never spin up a custom mapper inside each test with arbitrary features. Doing so makes tests unrepresentative of the real application.
 
-### 5.1. Dùng ObjectWriter và ObjectReader
+### 5.1. Using ObjectWriter and ObjectReader
 
-Sau khi cấu hình mapper, có thể tạo writer/reader theo kiểu contract:
+After configuring the mapper, create typed writers and readers per contract:
 
 ~~~java
 ObjectWriter orderWriter =
@@ -259,15 +259,15 @@ ObjectReader orderReader =
     mapper.readerFor(IncomingOrderCreated.class);
 ~~~
 
-ObjectWriter và ObjectReader là đối tượng cấu hình bất biến phù hợp để tái sử dụng. Chúng giúp test thể hiện rõ kiểu nguồn hoặc đích mà hợp đồng đang kiểm tra.
+ObjectWriter and ObjectReader are immutable, reusable configuration objects. They make explicit which source or target type the contract test verifies.
 
-Nếu production sử dụng writer/reader riêng cho từng message type, hãy dùng đúng những đối tượng đó trong contract test.
+If production uses distinct writers/readers per message type, use those exact instances in contract tests.
 
-## 6. Kiểm thử bên gửi: JSON output phải đúng hợp đồng
+## 6. Testing the Sender: JSON Output Must Match the Contract
 
-Test phía sender cần xác nhận object Java được serialize thành JSON có đúng property, type và semantics đã công bố.
+Sender tests verify that Java objects serialize into JSON with the published properties, types, and semantics.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -306,19 +306,19 @@ void senderProducesOrderCreatedContract() throws Exception {
 }
 ~~~
 
-Test này xác nhận các tên property sau naming strategy, timestamp format và decimal value. Nếu hợp đồng yêu cầu một field không được xuất hiện, hãy assert nó không có mặt.
+This test verifies property names after the naming strategy, timestamp formatting, and decimal value. If the contract forbids a field from appearing, assert its absence.
 
-### 6.1. So sánh JsonNode thay vì so sánh JSON String nguyên văn
+### 6.1. Comparing JsonNode instead of literal JSON strings
 
-Không nên luôn dùng:
+Avoid always writing:
 
 ~~~java
 assertEquals(expectedJson, actualJson);
 ~~~
 
-JSON object không phụ thuộc thứ tự property và whitespace. Hai chuỗi có thể khác nhau nhưng cùng cấu trúc và giá trị.
+JSON objects are insensitive to property order and whitespace. Two strings can differ textually yet share identical structure and values.
 
-Cách tốt hơn là parse cả expected và actual thành JsonNode:
+A better approach is parsing both expected and actual into JsonNode:
 
 ~~~java
 JsonNode expected = mapper.readTree(expectedJson);
@@ -327,13 +327,13 @@ JsonNode actual = mapper.readTree(actualJson);
 assertEquals(expected, actual);
 ~~~
 
-JsonNode equality kiểm tra cấu trúc và giá trị theo mô hình Jackson. Với JSON object, thứ tự property không cần giống nhau; với array, thứ tự phần tử vẫn có ý nghĩa.
+JsonNode equality checks structure and values under Jackson's model. For JSON objects, key order does not have to match; for arrays, element order remains significant.
 
-So sánh chuỗi chỉ phù hợp khi byte-level representation là một phần hợp đồng, ví dụ chữ ký số trên raw JSON, canonical JSON hoặc payload phải khớp chính xác định dạng đã công bố.
+String comparison fits only when byte-level representation is part of the contract—for instance, digital signatures over raw JSON, canonical JSON, or payloads required to match an exact published formatting.
 
-### 6.2. Assert các field bắt buộc và field không được phát ra
+### 6.2. Asserting required fields and forbidden fields
 
-Ngoài so sánh toàn tree, có thể kiểm tra trực tiếp:
+Beyond comparing the whole tree, assert directly:
 
 ~~~java
 assertTrue(actual.has("event_id"));
@@ -341,13 +341,13 @@ assertFalse(actual.has("internal_note"));
 assertTrue(actual.path("order").path("items").isArray());
 ~~~
 
-Điều này hữu ích khi test muốn diễn đạt rõ một quy tắc bảo mật hoặc schema. Không nên chỉ assert một vài field rồi bỏ qua toàn bộ cấu trúc nếu payload có nhiều field quan trọng.
+This makes security or schema rules explicit in tests. Do not assert just one or two fields and ignore the rest of the structure if the payload has many critical fields.
 
-## 7. Kiểm thử bên nhận: fixture độc lập phải deserialize đúng
+## 7. Testing the Receiver: Independent Fixtures Must Deserialize Correctly
 
-Consumer test nên đọc fixture JSON độc lập, không tạo JSON bằng DTO sender trong cùng test.
+Consumer tests should read independent JSON fixtures rather than generating JSON from sender DTOs inside the same test.
 
-Ví dụ file fixture:
+Example fixture file:
 
 ~~~json
 {
@@ -389,17 +389,17 @@ void receiverReadsPublishedOrderCreatedFixture() throws Exception {
 }
 ~~~
 
-Fixture có thể được tạo từ tài liệu hợp đồng hoặc ví dụ producer đã phát hành, sau đó được giữ cố định trong repository consumer. Nhờ vậy, test không phụ thuộc vào class Java hoặc serializer implementation của sender.
+Fixtures can come from contract specifications or previously published producer samples and be kept fixed in the consumer repository. Thus, tests do not depend on the sender's Java classes or serializer implementation.
 
-### 7.1. Fixture nên phản ánh payload trên wire
+### 7.1. Fixtures should reflect payloads on the wire
 
-Nếu message broker thêm envelope, header hoặc metadata ngoài JSON body, cần quyết định test đang kiểm tra body hay toàn bộ message. Không trộn metadata vận chuyển vào fixture body nếu receiver không nhận các field đó.
+If a message broker adds envelopes, headers, or metadata outside the JSON body, decide whether the test covers the body or the full message. Do not mix transport metadata into body fixtures if the receiver never sees those fields.
 
-Tương tự, nếu HTTP có content type hoặc version header, có thể kiểm tra chúng trong integration/contract test riêng. JSON fixture chỉ xác nhận phần body.
+Similarly, if HTTP carries content-type or version headers, verify them in separate integration/contract tests. JSON fixtures verify only the body.
 
-## 8. Round-trip test có ích nhưng không đủ
+## 8. Round-Trip Tests Are Useful but Insufficient
 
-Round-trip test thường có dạng:
+A round-trip test usually looks like:
 
 ~~~java
 OutgoingOrderCreated source = sampleEvent();
@@ -412,27 +412,27 @@ IncomingOrderCreated restored =
 assertEquals(expected, restored);
 ~~~
 
-Test này có thể hữu ích, nhưng có giới hạn:
+While useful, this test has blind spots:
 
-- Sender và receiver có thể dùng cùng naming strategy sai.
-- Serializer và deserializer có thể cùng hiểu nhầm một field.
-- Cả hai phía có thể cùng thay đổi theo một schema mới không tương thích với consumer cũ.
-- Một field bị bỏ khỏi output và cũng không được kiểm tra ở input.
-- JSON thực tế mà service khác gửi có thể khác payload do test tạo.
+- Sender and receiver can share the same wrong naming strategy.
+- Serializer and deserializer can share the same misunderstanding of a field.
+- Both sides can change together to a new schema incompatible with older consumers.
+- A field might be dropped on output and never checked on input.
+- Real JSON sent by another service can differ from test-generated payloads.
 
-Vì vậy, hãy dùng ba lớp test:
+Therefore, use three test layers:
 
-1. Sender test: DTO sender → JSON → assert hợp đồng.
-2. Receiver test: fixture JSON độc lập → DTO receiver → assert semantics.
-3. Compatibility test: JSON do phiên bản producer đã phát hành tạo ra → consumer phiên bản hiện tại đọc được.
+1. Sender test: sender DTO → JSON → assert contract.
+2. Receiver test: independent JSON fixture → receiver DTO → assert semantics.
+3. Compatibility test: JSON produced by released producer versions → current consumer reads it.
 
-Round-trip có thể bổ sung để kiểm tra các mapping hai chiều, nhưng không thay thế fixture và test độc lập.
+Round-trips can supplement two-way mapping checks, yet never replace independent fixtures and tests.
 
-## 9. Thiết kế fixture cho missing, null và empty
+## 9. Designing Fixtures for Missing, Null, and Empty
 
-Một trong những nguồn lỗi phổ biến là nhầm field không xuất hiện với field có null hoặc giá trị rỗng.
+A common source of bugs is confusing absent fields with null or empty values.
 
-Giả sử payload có field note tùy chọn:
+Suppose a payload has an optional note field:
 
 ~~~json
 {
@@ -442,19 +442,19 @@ Giả sử payload có field note tùy chọn:
 }
 ~~~
 
-Các trạng thái khác nhau:
+Different states:
 
-| JSON | Ý nghĩa có thể có |
+| JSON | Possible Meaning |
 |---|---|
-| Không có note | Producer không cung cấp note |
-| "note": null | Producer cung cấp explicit null |
-| "note": "" | Note là chuỗi rỗng |
-| "tags": [] | Có danh sách tags nhưng không có phần tử |
-| "metadata": {} | Có object metadata rỗng |
+| No note | Producer did not supply note |
+| "note": null | Producer supplied explicit null |
+| "note": "" | Note is an empty string |
+| "tags": [] | Tag list exists with zero elements |
+| "metadata": {} | Empty metadata object exists |
 
-Tùy hợp đồng, missing và null có thể mang semantics khác nhau, đặc biệt với PATCH hoặc event update.
+Depending on the contract, missing and null can carry distinct semantics, especially in PATCH requests or update events.
 
-Tạo fixture riêng:
+Create separate fixtures:
 
 ~~~text
 order-no-note-v1.json
@@ -463,7 +463,7 @@ order-empty-note-v1.json
 order-empty-tags-v1.json
 ~~~
 
-Test receiver:
+Receiver test:
 
 ~~~java
 @Test
@@ -482,13 +482,13 @@ void distinguishesMissingAndExplicitNull() throws Exception {
 }
 ~~~
 
-Nếu DTO Java không giữ được sự khác biệt này, hãy dùng JsonNode, presence wrapper hoặc custom deserializer theo yêu cầu. Test cần xác nhận semantics mà service thực sự sử dụng, không chỉ xác nhận deserialize thành công.
+If the Java DTO cannot preserve this distinction, use JsonNode, a presence wrapper, or a custom deserializer as required. Tests must verify the semantics the service actually uses, not just that deserialization succeeds.
 
-## 10. Dữ liệu mẫu cho số và precision
+## 10. Sample Data for Numbers and Precision
 
-Các field số cần fixture boundary thay vì chỉ dùng số tròn dễ dàng.
+Numeric fields need boundary fixtures rather than only simple round numbers.
 
-Ví dụ amount:
+Example amount:
 
 ~~~json
 {
@@ -497,39 +497,39 @@ Ví dụ amount:
 }
 ~~~
 
-Các trường hợp cần test:
+Cases to test:
 
-- Số nguyên ở min/max của target type.
-- Giá trị ngay ngoài range.
-- Decimal có trailing zero như 0.10.
-- Decimal vượt scale được phép.
-- Exponent notation nếu hợp đồng cho phép.
-- Số nguyên lớn hơn 2^53 - 1 nếu client JavaScript tham gia.
-- Số âm nếu domain cho phép.
-- Zero và negative zero nếu có ý nghĩa với hệ thống.
+- Integers at target type min/max.
+- Values just outside range.
+- Decimals with trailing zeros such as 0.10.
+- Decimals exceeding allowed scale.
+- Exponent notation if allowed by contract.
+- Integers larger than 2^53 - 1 if JavaScript clients participate.
+- Negative numbers if allowed by domain.
+- Zero and negative zero if meaningful to the system.
 
-Dùng BigDecimal trong DTO khi cần giữ decimal chính xác:
+Use BigDecimal in DTOs when exact decimal preservation is required:
 
 ~~~java
 public record PaymentAmount(BigDecimal amount) {}
 ~~~
 
-Đừng dùng double cho tiền chỉ vì JSON number có thể đọc vào double. Fixture nên assert decimal value và scale nếu scale là một phần của contract.
+Do not use double for money just because JSON numbers can bind to double. Fixtures should assert decimal value and scale if scale is part of the contract.
 
-Với integer field, test cả JSON number và string chứa số nếu policy phải từ chối string coercion. Một test chỉ có giá trị hợp lệ không chứng minh consumer từ chối payload sai kiểu.
+For integer fields, test both JSON numbers and numeric strings if policy requires rejecting string coercion. A test with only valid numbers does not prove the consumer rejects mistyped payloads.
 
-## 11. Dữ liệu mẫu cho ngày giờ và timezone
+## 11. Sample Data for Dates, Times, and Timezones
 
-Ngày giờ thường bị lệch do format và timezone. Hợp đồng phải quy định:
+Dates and times frequently drift due to formats and timezones. Contracts must specify:
 
-- Field là date hay timestamp.
-- Timestamp có offset/timezone hay không.
-- Có chuẩn hóa về UTC hay giữ offset gốc.
-- Precision đến giây, mili giây hay nano giây.
-- Có chấp nhận timestamp dạng number không.
-- Có chấp nhận local date-time không có timezone không.
+- Whether the field is a date or timestamp.
+- Whether timestamps carry offsets/timezones.
+- Whether timestamps normalize to UTC or retain original offsets.
+- Precision to seconds, milliseconds, or nanoseconds.
+- Whether numeric timestamps are accepted.
+- Whether timezone-less local date-times are accepted.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -538,14 +538,14 @@ Ví dụ:
 }
 ~~~
 
-Fixture nên có ít nhất:
+Fixtures should include at least:
 
-- UTC timestamp.
-- Timestamp có offset khác UTC nếu contract cho phép.
-- Ngày ở ranh giới tháng/năm.
-- Leap day nếu field là date.
-- Giá trị sai format.
-- Timestamp thiếu timezone nếu hợp đồng yêu cầu offset.
+- A UTC timestamp.
+- A timestamp with a non-UTC offset if permitted by contract.
+- Month/year boundary dates.
+- A leap day if the field is a date.
+- Malformed formats.
+- A timestamp lacking timezone if the contract requires offsets.
 
 Test:
 
@@ -556,11 +556,11 @@ assertEquals(
 );
 ~~~
 
-Dùng Instant cho thời điểm tuyệt đối, OffsetDateTime nếu cần giữ offset, LocalDate cho ngày lịch không gắn thời điểm. Không chuyển local date thành Instant nếu hợp đồng chưa định nghĩa timezone.
+Use Instant for absolute points in time, OffsetDateTime when offsets must be preserved, and LocalDate for calendar dates without times. Never convert a local date into an Instant without a contract-defined timezone.
 
-## 12. Enum và giá trị chưa biết
+## 12. Enums and Unknown Values
 
-Enum Java thường có danh sách giá trị hữu hạn:
+Java enums usually represent a finite value list:
 
 ~~~java
 public enum OrderStatus {
@@ -570,7 +570,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Fixture hợp lệ:
+Valid fixture:
 
 ~~~json
 {
@@ -578,16 +578,16 @@ Fixture hợp lệ:
 }
 ~~~
 
-Khi producer thêm trạng thái REFUNDED, consumer cũ có thể không deserialize được nếu enum strict. Hãy chọn chính sách:
+When a producer adds REFUNDED, an older consumer may fail deserialization if enums are strict. Choose a policy:
 
-- Từ chối enum chưa biết.
-- Map về UNKNOWN nếu domain có giá trị fallback.
-- Giữ raw string để forward hoặc log có kiểm soát.
-- Dùng custom deserializer nếu có alias hoặc mã legacy.
+- Reject unknown enums.
+- Map to UNKNOWN if the domain defines a fallback value.
+- Retain the raw string for forwarding or controlled logging.
+- Use a custom deserializer when aliases or legacy codes exist.
 
-Nếu dùng @JsonValue để enum xuất mã riêng, fixture phải chứa mã JSON thực tế, không nhất thiết là tên constant Java.
+If using @JsonValue so enums emit custom codes, fixtures must contain the actual JSON wire code, not necessarily the Java constant name.
 
-Test cần có cả giá trị đã biết và chưa biết:
+Tests should cover both known and unknown values:
 
 ~~~java
 @Test
@@ -601,11 +601,11 @@ void rejectsUnknownStatusWhenContractIsStrict() {
 }
 ~~~
 
-Nếu contract cho phép UNKNOWN, test phải xác nhận fallback đúng và service không thực hiện hành động nguy hiểm do một trạng thái chưa hiểu.
+If the contract permits UNKNOWN, tests must verify proper fallback and ensure the service performs no risky actions on an unrecognized status.
 
-## 13. Polymorphism và discriminator trong fixture
+## 13. Polymorphism and Discriminators in Fixtures
 
-Nếu cùng một field có nhiều subtype, fixture phải có một payload cho từng loại.
+If one field can hold multiple subtypes, fixtures must include a sample payload for each variant.
 
 ~~~json
 {
@@ -624,7 +624,7 @@ Nếu cùng một field có nhiều subtype, fixture phải có một payload ch
 }
 ~~~
 
-Test receiver:
+Receiver test:
 
 ~~~java
 OrderEvent event = mapper.readValue(json, OrderEvent.class);
@@ -632,22 +632,22 @@ OrderEvent event = mapper.readValue(json, OrderEvent.class);
 assertInstanceOf(OrderCreatedEvent.class, event);
 ~~~
 
-Và test riêng cho từng subtype. Bổ sung fixture cho:
+Test each subtype individually. Add fixtures for:
 
-- Discriminator bị thiếu.
-- Discriminator null.
-- Discriminator không biết.
-- Discriminator có kiểu sai.
-- Payload thiếu field bắt buộc của subtype.
-- Field riêng của subtype có kiểu sai.
+- Missing discriminator.
+- Null discriminator.
+- Unknown discriminator.
+- Discriminator with wrong type.
+- Payload missing a subtype-required field.
+- Subtype-specific field with wrong type.
 
-Dùng logical type id ổn định như order-created thay vì tên package/class Java. Fixture giúp bảo vệ mã type id như một phần hợp đồng công khai.
+Use stable logical type IDs like order-created rather than Java package/class names. Fixtures protect those type IDs as part of the public contract.
 
-## 14. Unknown property và schema evolution
+## 14. Unknown Properties and Schema Evolution
 
-Khi producer thêm field mới, consumer cũ có thể gặp property chưa biết. Chính sách phụ thuộc cấu hình Jackson và yêu cầu tích hợp.
+When producers add new fields, older consumers may encounter unrecognized properties. Policy depends on Jackson configuration and integration needs.
 
-Nếu consumer cần tolerant với field bổ sung, có thể cấu hình:
+If consumers should tolerate extra fields, configure:
 
 ~~~java
 ObjectMapper tolerantMapper = JsonMapper.builder()
@@ -655,27 +655,27 @@ ObjectMapper tolerantMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Nếu consumer cần strict để phát hiện producer gửi sai schema, giữ chế độ fail hoặc dùng schema validation riêng.
+If consumers must be strict to catch producer schema errors, keep failure enabled or run dedicated schema validation.
 
-Không có một chính sách đúng cho mọi service:
+No single policy fits every service:
 
-| Tình huống | Chính sách có thể phù hợp |
+| Scenario | Suitable Policy |
 |---|---|
-| Event forward-compatible, field mới không ảnh hưởng | Tolerant với unknown field |
-| Lệnh tài chính hoặc workflow action | Strict hơn để tránh bỏ sót semantics |
-| Consumer lưu và forward payload | Giữ unknown fields bằng JsonNode/extension map |
-| DTO nội bộ có schema cố định | Strict để phát hiện drift |
-| Public API có version rõ | Tùy version và quy tắc compatibility |
+| Forward-compatible events where new fields have no effect | Tolerant of unknown fields |
+| Financial commands or workflow actions | Stricter to avoid ignoring semantics |
+| Consumers storing and forwarding payloads | Preserve unknown fields via JsonNode/extension map |
+| Internal DTOs with fixed schemas | Strict to catch drift |
+| Explicitly versioned public APIs | Per version and compatibility rules |
 
-Fixture unknown-field nên xác nhận hành vi mong muốn. Nếu consumer bỏ qua field mới, test cần chứng minh field cũ vẫn đọc đúng. Nếu consumer giữ extension data, test cần assert dữ liệu không bị mất.
+Unknown-field fixtures should assert desired behavior. If consumers ignore new fields, tests must prove known fields still read cleanly. If consumers preserve extension data, tests must assert no data is lost.
 
-Đừng tắt FAIL_ON_UNKNOWN_PROPERTIES toàn cục chỉ để một fixture qua test. Hãy cấu hình theo ranh giới contract và lý do tương thích.
+Do not disable FAIL_ON_UNKNOWN_PROPERTIES globally just to make one fixture pass. Configure it according to contract boundaries and compatibility rationale.
 
-## 15. Kiểm tra cấu trúc bằng JsonNode
+## 15. Checking Structure with JsonNode
 
-JsonNode phù hợp để assert JSON contract mà không phụ thuộc DTO implementation.
+JsonNode works well for asserting JSON contracts without coupling to DTO implementations.
 
-Ví dụ helper đọc fixture:
+Example fixture helper:
 
 ~~~java
 static JsonNode readJson(ObjectMapper mapper, String json)
@@ -684,7 +684,7 @@ static JsonNode readJson(ObjectMapper mapper, String json)
 }
 ~~~
 
-So sánh toàn cấu trúc:
+Full structural comparison:
 
 ~~~java
 JsonNode expected = mapper.readTree(expectedJson);
@@ -693,7 +693,7 @@ JsonNode actual = mapper.readTree(actualJson);
 assertEquals(expected, actual);
 ~~~
 
-Kiểm tra field:
+Field checks:
 
 ~~~java
 assertTrue(actual.path("order").isObject());
@@ -701,14 +701,14 @@ assertTrue(actual.path("order").path("items").isArray());
 assertTrue(actual.path("order").path("total").isNumber());
 ~~~
 
-Kiểm tra field không được phát ra:
+Checking forbidden fields:
 
 ~~~java
 assertFalse(actual.has("password"));
 assertFalse(actual.path("order").has("internal_cost"));
 ~~~
 
-Kiểm tra missing và null:
+Checking missing and null:
 
 ~~~java
 assertFalse(actual.has("note"));
@@ -716,11 +716,11 @@ assertTrue(actual.has("optional_code"));
 assertTrue(actual.path("optional_code").isNull());
 ~~~
 
-JsonNode assertion giúp test tập trung vào JSON contract, còn assertion trên DTO giúp test semantics mà receiver sử dụng. Hai kiểu kiểm tra bổ sung cho nhau.
+JsonNode assertions focus tests on the JSON contract, while DTO assertions test the semantics the receiver relies on. Both complement each other.
 
-## 16. Kiểm tra lỗi bằng fixture không hợp lệ
+## 16. Testing Errors with Invalid Fixtures
 
-Fixture lỗi giúp xác định payload nào phải bị từ chối. Có thể lưu riêng:
+Negative fixtures establish which payloads must be rejected. Store them separately:
 
 ~~~text
 contracts/invalid/
@@ -731,7 +731,7 @@ contracts/invalid/
     malformed-json.json
 ~~~
 
-Ví dụ test sai kiểu:
+Example type-mismatch test:
 
 ~~~java
 @Test
@@ -748,7 +748,7 @@ void rejectsStringQuantityWhenIntegerTokenIsRequired() {
 }
 ~~~
 
-Test overflow:
+Overflow test:
 
 ~~~java
 @Test
@@ -765,7 +765,7 @@ void rejectsQuantityOutsideIntegerRange() {
 }
 ~~~
 
-Test malformed JSON:
+Malformed JSON test:
 
 ~~~java
 @Test
@@ -783,11 +783,11 @@ void rejectsTruncatedPayload() {
 }
 ~~~
 
-Không cần assert exact message của Jackson nếu message có thể thay đổi theo version. Assert exception category hoặc map lỗi thành application error ổn định.
+Do not assert Jackson's exact error message strings if wording can change across versions. Assert the exception category or map errors into stable application errors.
 
-## 17. Cấu trúc thư mục fixture và test
+## 17. Directory Layout for Fixtures and Tests
 
-Một cách tổ chức:
+One way to organize:
 
 ~~~text
 src/test/
@@ -812,9 +812,9 @@ src/test/
           unknown-event-type.json
 ~~~
 
-Trong repository có nhiều producer/consumer, có thể đặt fixture ở một thư mục hợp đồng dùng chung hoặc một module contract artifact. Tuy nhiên, consumer test vẫn nên lấy fixture như một tài liệu độc lập, không generate fixture trong lúc test từ chính DTO producer đang được kiểm tra.
+In repositories with multiple producers/consumers, fixtures can live in a shared contracts directory or a dedicated contract artifact module. Even then, consumer tests should load fixtures as independent artifacts rather than generating fixtures at test time from the producer DTO under test.
 
-### 17.1. Helper đọc fixture
+### 17.1. Fixture-reading helper
 
 ~~~java
 static String readFixture(String resourcePath) throws IOException {
@@ -832,40 +832,40 @@ static String readFixture(String resourcePath) throws IOException {
 }
 ~~~
 
-Với Java version chưa có InputStream.readAllBytes(), dùng ByteArrayOutputStream hoặc thư viện phù hợp. Helper nên báo rõ tên fixture khi không tìm thấy.
+On Java versions lacking InputStream.readAllBytes(), use ByteArrayOutputStream or a suitable utility. Helpers should report the exact fixture name when not found.
 
-### 17.2. Tránh helper che giấu mục tiêu test
+### 17.2. Avoid helpers that obscure test intent
 
-Helper có thể giảm boilerplate, nhưng tên test vẫn cần thể hiện contract nào đang được bảo vệ. Không nên tạo một framework test quá phức tạp khiến người đọc không biết fixture nào được deserialize và assertion nào được thực hiện.
+Helpers reduce boilerplate, yet test names must still make clear which contract is protected. Avoid building an overly complex test framework where readers cannot tell which fixture is being deserialized or what assertions are performed.
 
-## 18. Consumer-driven contract và provider verification
+## 18. Consumer-Driven Contracts and Provider Verification
 
-Với hệ thống nhiều service, consumer-driven contract testing có thể bổ sung cho fixture test Jackson.
+In multi-service architectures, consumer-driven contract testing can complement Jackson fixture tests.
 
-Ý tưởng:
+Concept:
 
-1. Consumer mô tả request/response hoặc message mà nó cần.
-2. Provider xác minh rằng implementation thực tế đáp ứng các expectation đó.
-3. Contract được version hóa và chạy trong CI trước khi deploy.
+1. Consumers describe the requests/responses or messages they require.
+2. Providers verify that their actual implementation meets those expectations.
+3. Contracts are versioned and run in CI before deployment.
 
-Công cụ như Pact có thể quản lý contract giữa consumer và provider qua HTTP hoặc message interaction. Jackson fixture test vẫn hữu ích để kiểm tra serialization/deserialization ở cấp JSON; contract testing ở cấp service còn xác nhận endpoint, status code, header, routing hoặc message envelope.
+Tools like Pact manage contracts between consumers and providers over HTTP or message interactions. Jackson fixture tests remain valuable for verifying JSON-level serialization/deserialization; service-level contract testing also verifies endpoints, status codes, headers, routing, or message envelopes.
 
-Hai lớp không thay thế nhau:
+The two layers do not replace each other:
 
-| Loại test | Điều nó xác nhận |
+| Test Type | What It Verifies |
 |---|---|
-| Jackson serialization test | DTO sender tạo đúng JSON |
-| Jackson deserialization test | DTO receiver đọc đúng JSON |
-| Fixture compatibility test | Payload phiên bản trước vẫn được hiểu |
-| JSON Schema validation | Payload phù hợp schema đã công bố |
-| Consumer-driven contract | Provider đáp ứng nhu cầu thực tế của consumer |
-| End-to-end integration test | Các thành phần phối hợp qua hạ tầng thật hoặc gần thật |
+| Jackson serialization test | Sender DTO produces exact JSON |
+| Jackson deserialization test | Receiver DTO reads exact JSON |
+| Fixture compatibility test | Previous-version payloads remain understood |
+| JSON Schema validation | Payloads conform to published schema |
+| Consumer-driven contract | Provider satisfies actual consumer expectations |
+| End-to-end integration test | Components interact over real or near-real infrastructure |
 
-Không cần đưa Pact vào mọi module. Nếu chỉ có một service và một contract nhỏ, fixture test có thể đủ. Khi nhiều team phát hành độc lập, contract verification giúp phát hiện breaking change sớm hơn.
+You do not need Pact in every module. For a single service with a small contract, fixture tests may suffice. When multiple teams release independently, contract verification catches breaking changes earlier.
 
-## 19. JSON Schema và kiểm thử hợp đồng
+## 19. JSON Schema and Contract Testing
 
-JSON Schema có thể mô tả cấu trúc JSON độc lập với Java:
+JSON Schema can describe JSON structure independently of Java:
 
 ~~~json
 {
@@ -907,52 +907,52 @@ JSON Schema có thể mô tả cấu trúc JSON độc lập với Java:
 }
 ~~~
 
-Schema có thể được dùng để validate cả output sender và input fixture. Tuy nhiên, JSON Schema format/date-time validation phụ thuộc validator và cấu hình; không phải mọi validator đều tự động kiểm tra format nếu chưa bật format assertion.
+Schemas can validate both sender output and input fixtures. However, JSON Schema format/date-time validation depends on the validator and its configuration; not every validator checks formats automatically unless format assertions are enabled.
 
-Schema cũng không thay thế test semantics Java. Ví dụ, schema có thể xác nhận total là number, nhưng không biết service có dùng BigDecimal thay double để giữ chính xác hay không.
+Schemas also do not replace Java semantics tests. For instance, a schema confirms total is a number, yet cannot tell whether a service uses BigDecimal instead of double to preserve precision.
 
-Nếu dùng schema:
+When using schemas:
 
-- Lưu schema theo version.
-- Validate fixture và producer output.
-- Xác định additionalProperties true/false.
-- Quy định required, nullable và default rõ ràng.
-- Test các ràng buộc nghiệp vụ mà schema không thể diễn tả.
-- Đồng bộ schema với DTO/mapper bằng test thay vì giả định chúng luôn khớp.
+- Store schemas by version.
+- Validate fixtures and producer outputs.
+- Specify additionalProperties true/false.
+- Define required, nullable, and defaults explicitly.
+- Test business constraints that schemas cannot express.
+- Keep schemas synchronized with DTOs/mappers via tests rather than assuming they match.
 
-## 20. Compatibility matrix giữa phiên bản producer và consumer
+## 20. Compatibility Matrix Across Producer and Consumer Versions
 
-Khi service phát hành độc lập, cần biết phiên bản nào phải tương thích với phiên bản nào.
+When services release independently, track which versions must remain compatible with one another.
 
-Ví dụ:
+Example:
 
-| Producer payload | Consumer v1 | Consumer v2 |
+| Producer Payload | Consumer v1 | Consumer v2 |
 |---|---|---|
-| Producer v1 | Phải đọc được | Phải đọc được nếu hỗ trợ lịch sử |
-| Producer v2 | Tùy chính sách backward compatibility | Phải đọc được |
-| Producer v3 | Có thể cần version mới | Theo chính sách hỗ trợ |
+| Producer v1 | Must read | Must read if history is supported |
+| Producer v2 | Depends on backward-compatibility policy | Must read |
+| Producer v3 | May require a new version | Per support policy |
 
-Một thay đổi có thể được phân loại:
+Changes can be categorized:
 
-| Thay đổi JSON | Rủi ro thường gặp |
+| JSON Change | Common Risk |
 |---|---|
-| Thêm optional field | Thường tương thích nếu consumer bỏ qua unknown field |
-| Thêm required field | Có thể phá producer/consumer cũ |
-| Đổi tên field | Breaking change nếu không giữ alias |
-| Đổi number thành string | Thay đổi JSON type, thường breaking |
-| Đổi enum code | Consumer cũ có thể từ chối |
-| Đổi timestamp format/timezone semantics | Có thể thay đổi thời điểm được hiểu |
-| Xóa field | Consumer đang phụ thuộc field sẽ lỗi |
-| Đổi discriminator | Consumer có thể không nhận subtype |
-| Thay null bằng missing | Có thể thay đổi PATCH/event semantics |
+| Adding optional field | Usually compatible if consumers ignore unknown fields |
+| Adding required field | Can break older producers/consumers |
+| Renaming field | Breaking change unless aliases are kept |
+| Changing number to string | Changes JSON type, usually breaking |
+| Changing enum code | Older consumers may reject |
+| Changing timestamp format/timezone semantics | Can shift interpreted instant |
+| Removing field | Consumers relying on it will fail |
+| Changing discriminator | Consumers may fail to resolve subtype |
+| Replacing null with missing | Can change PATCH/event semantics |
 
-Không đánh giá compatibility chỉ dựa vào việc DTO compile. Hãy kiểm tra payload fixture của phiên bản cũ với consumer mới và payload producer mới với consumer đang được hỗ trợ.
+Do not judge compatibility solely by whether DTOs compile. Test old-version fixture payloads with new consumers and new producer payloads with supported consumers.
 
-### 20.1. Giữ fixture cũ như regression contract
+### 20.1. Retaining old fixtures as regression contracts
 
-Khi v2 được phát hành, không nên xóa fixture v1 nếu consumer vẫn cần đọc message cũ trong queue hoặc archive.
+When v2 is released, do not delete v1 fixtures if consumers still need to read old messages from queues or archives.
 
-Ví dụ:
+Example:
 
 ~~~text
 contracts/
@@ -963,13 +963,13 @@ contracts/
       order-created.json
 ~~~
 
-Consumer có thể test cả hai fixture. Nếu ngừng hỗ trợ v1, hãy xóa theo quyết định versioning có chủ đích và cập nhật danh sách phiên bản được hỗ trợ.
+Consumers can test against both fixtures. When discontinuing v1 support, delete them as an explicit versioning decision and update the supported versions list.
 
-## 21. Alias tên property và migration
+## 21. Property Aliases and Migration
 
-Khi đổi tên property, có thể cần hỗ trợ tên cũ trong giai đoạn chuyển đổi.
+When renaming a property, you may need to accept the old name during transition.
 
-Ví dụ receiver:
+Example receiver:
 
 ~~~java
 public record IncomingOrder(
@@ -978,9 +978,9 @@ public record IncomingOrder(
 ) {}
 ~~~
 
-JsonAlias cho phép nhận thêm tên cũ khi deserialize; tên serialize vẫn theo property chính, ví dụ orderId hoặc tên sau naming strategy.
+JsonAlias accepts the old name during deserialization; serialized names still follow the primary property—e.g. orderId or the naming-strategy result.
 
-Có thể test cả hai fixture:
+You can test both fixtures:
 
 ~~~java
 @Test
@@ -994,25 +994,25 @@ void acceptsLegacyPropertyName() throws Exception {
 }
 ~~~
 
-Alias là công cụ migration. Không nên giữ vô hạn nhiều alias không còn dùng; chúng làm schema khó hiểu và có thể che giấu producer chưa nâng cấp.
+Aliases are a migration tool. Do not retain unused aliases indefinitely; they clutter schemas and can hide un-upgraded producers.
 
-Nếu cần gửi cả tên cũ và mới trong một giai đoạn, hãy quy định rõ phía nào phát tên nào và thời điểm loại bỏ alias.
+If both old and new names must be sent during a transition phase, define explicitly which side emits which name and when aliases will be removed.
 
-## 22. Test tại ranh giới HTTP hoặc message broker
+## 22. Testing at HTTP or Message Broker Boundaries
 
-Jackson unit test xác nhận body mapping. Nhưng khi payload được gửi qua HTTP hoặc broker, còn có metadata vận chuyển:
+Jackson unit tests verify body mapping. When payloads travel over HTTP or brokers, transport metadata also exists:
 
-- Content-Type và charset.
-- HTTP status code.
-- Header version hoặc correlation ID.
-- Message key và partition.
+- Content-Type and charset.
+- HTTP status codes.
+- Version headers or correlation IDs.
+- Message keys and partitions.
 - Content encoding.
 - Retry/dead-letter behavior.
-- Envelope và routing key.
+- Envelopes and routing keys.
 
-Ví dụ với Spring MVC, có thể dùng MockMvc để gửi JSON fixture tới endpoint và xác nhận status/body. Với WebClient hoặc message listener, có thể kiểm tra adapter ở mức integration.
+For example, with Spring MVC, use MockMvc to submit JSON fixtures to endpoints and assert status/body. With WebClient or message listeners, test adapters at the integration level.
 
-Không đưa mọi vấn đề vận chuyển vào Jackson unit test. Giữ test theo từng lớp:
+Do not cram transport concerns into Jackson unit tests. Layer your tests:
 
 ~~~text
 Jackson unit test
@@ -1033,56 +1033,56 @@ Integration test
     - end-to-end flow
 ~~~
 
-Nếu receiver dùng @RequestBody, hãy test đúng ObjectMapper/HttpMessageConverter mà Spring cấu hình. Nếu test trực tiếp mapper nhưng production converter dùng cấu hình khác, có thể bỏ sót khác biệt.
+If a receiver uses @RequestBody, test with the actual ObjectMapper/HttpMessageConverter configured by Spring. Testing a raw mapper when production converters use different settings can miss discrepancies.
 
-## 23. Kiểm thử producer và consumer trong hai repository
+## 23. Testing Producers and Consumers Across Two Repositories
 
-Khi producer và consumer nằm ở hai repository khác nhau, có thể chia sẻ contract fixtures qua một trong các cách:
+When producer and consumer reside in separate repositories, share contract fixtures via one of these approaches:
 
-- Một repository contract riêng chứa JSON fixtures và schema.
-- Một package/module versioned được publish nội bộ.
-- Git submodule hoặc cơ chế đồng bộ có kiểm soát.
-- Copy fixture có nguồn/version rõ ràng vào repository consumer.
+- A dedicated contract repository holding JSON fixtures and schemas.
+- An internally published versioned package/module.
+- A Git submodule or controlled synchronization mechanism.
+- Copying fixtures with explicit source/version tracking into the consumer repository.
 
-Không nên để consumer tự generate fixture bằng producer library ở thời điểm chạy test nếu mục tiêu là kiểm tra độc lập. Khi producer library thay đổi, fixture sẽ thay đổi theo và có thể che mất breaking change.
+Never let consumers auto-generate fixtures from the producer library during test execution when the goal is independent verification. If the producer library changes, fixtures change with it and can hide breaking changes.
 
-Một quy trình phù hợp:
+A sound workflow:
 
-1. Producer thay đổi DTO/serializer.
-2. Sender contract test tạo JSON output và so với fixture/schema.
-3. Fixture mới được review như thay đổi hợp đồng.
-4. Consumer chạy test với fixture mới và fixture cũ còn được hỗ trợ.
-5. CI kiểm tra compatibility trước khi phát hành.
-6. Khi deploy, theo dõi lỗi deserialize và version thực tế của payload.
+1. Producer updates DTO/serializer.
+2. Sender contract test generates JSON output and compares against fixtures/schemas.
+3. New fixtures are reviewed as contract changes.
+4. Consumers run tests against both new fixtures and still-supported legacy fixtures.
+5. CI checks compatibility before release.
+6. After deployment, monitor deserialization errors and actual payload versions.
 
-Nếu có nhiều consumer, cần xác định ai chịu trách nhiệm duyệt thay đổi schema và ai xác nhận backward compatibility.
+When multiple consumers exist, clarify who approves schema changes and who signs off on backward compatibility.
 
-## 24. Đặt tên và quản lý dữ liệu mẫu
+## 24. Naming and Managing Sample Data
 
-Một fixture nên có tên và ngữ cảnh đủ rõ để người khác biết tại sao nó tồn tại.
+A fixture should have a clear enough name and context for anyone to see why it exists.
 
-Ví dụ:
+Example:
 
-| Tên fixture | Ý nghĩa |
+| Fixture Name | Meaning |
 |---|---|
-| order-created-v1.json | Payload hợp lệ chuẩn của v1 |
-| order-created-no-note-v1.json | Optional note bị thiếu |
+| order-created-v1.json | Standard valid v1 payload |
+| order-created-no-note-v1.json | Optional note omitted |
 | order-created-null-note-v1.json | Note explicit null |
-| order-created-empty-items-v1.json | Danh sách items rỗng |
-| order-created-large-total-v1.json | Decimal ở biên lớn |
-| order-created-unknown-field-v1.json | Consumer nhận field mới |
-| order-cancelled-v1.json | Subtype cancelled |
-| invalid-quantity-string.json | Sai JSON type |
-| invalid-quantity-overflow.json | Vượt miền int |
-| invalid-timestamp.json | Sai date-time format |
+| order-created-empty-items-v1.json | Empty items list |
+| order-created-large-total-v1.json | Decimal at large boundary |
+| order-created-unknown-field-v1.json | Consumer receives a new field |
+| order-cancelled-v1.json | Cancelled subtype |
+| invalid-quantity-string.json | Wrong JSON type |
+| invalid-quantity-overflow.json | Exceeds int range |
+| invalid-timestamp.json | Invalid date-time format |
 
-Có thể thêm file README nhỏ trong thư mục contracts giải thích version, owner và nguồn gốc fixture. Tuy nhiên, fixture JSON nên tự chứa và không phụ thuộc file khác để parse.
+You can add a short README inside the contracts directory explaining versions, owners, and fixture provenance. However, JSON fixtures should be self-contained and require no external files to parse.
 
-Không đặt tên fixture theo implementation như mapper-test-3.json. Tên nên mô tả hành vi hợp đồng.
+Do not name fixtures after implementations such as mapper-test-3.json. Names should describe contract behavior.
 
-## 25. Bộ test mẫu tổng hợp
+## 25. Comprehensive Example Test Suite
 
-Một lớp test có thể tách rõ sender và receiver:
+A test class can cleanly separate sender and receiver:
 
 ~~~java
 class OrderContractTest {
@@ -1141,41 +1141,41 @@ class OrderContractTest {
 }
 ~~~
 
-Trong dự án thực tế, sender và receiver có thể nằm ở hai module riêng nên không cần đặt cả hai test trong cùng class. Ví dụ trên chỉ thể hiện cách tổ chức logic.
+In real projects, sender and receiver often live in separate modules so both tests do not need to sit in the same class. The example merely illustrates the logical structure.
 
-### 25.1. Test fixture không bị vô tình ghi đè
+### 25.1. Preventing accidental overwrites of test fixtures
 
-Nếu test tạo expected JSON từ cùng object đang serialize, nó không còn là fixture độc lập. Giữ expected payload dưới dạng file hoặc literal được review và chỉ cập nhật khi hợp đồng thay đổi có chủ đích.
+If a test generates expected JSON from the same object it is serializing, it is no longer an independent fixture. Keep expected payloads as reviewed files or literals and update them only when the contract changes intentionally.
 
-Không tự động ghi đè fixture expected khi test fail. Hãy đọc diff, xác định thay đổi có phải breaking change không, rồi mới cập nhật.
+Never automatically overwrite expected fixtures when tests fail. Read the diff, determine whether the change is breaking, and only then update them.
 
-## 26. Kiểm thử với cấu hình mapper production
+## 26. Testing with Production Mapper Configuration
 
-Một lỗi thường gặp là test tạo ObjectMapper mới:
+A common pitfall is creating a fresh ObjectMapper in tests:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 ~~~
 
-trong khi production dùng mapper đã đăng ký JavaTimeModule, custom serializer, naming strategy hoặc coercion policy.
+while production uses a mapper with JavaTimeModule, custom serializers, naming strategies, or coercion policies registered.
 
-Khi đó:
+When that happens:
 
-- Test có thể fail dù production chạy được.
-- Test có thể pass nhưng production fail.
-- Timestamp và enum representation có thể khác.
-- Unknown property và null handling có thể khác.
-- Custom module không được kích hoạt trong test.
+- Tests may fail even though production works.
+- Tests may pass while production fails.
+- Timestamps and enum representations may differ.
+- Unknown property and null handling may differ.
+- Custom modules are never activated in tests.
 
-Hãy dùng cùng một factory/configuration method hoặc inject ObjectMapper/ObjectReader/ObjectWriter được cấu hình bởi ứng dụng.
+Use the same factory/configuration method or inject the ObjectMapper/ObjectReader/ObjectWriter configured by the application.
 
-Nếu sender và receiver có mapper policy khác nhau, đó là điều bình thường; mỗi phía phải test bằng cấu hình thực tế của chính nó. Không ép hai mapper giống hệt nhau nếu hợp đồng chỉ yêu cầu JSON tương thích.
+If sender and receiver have different mapper policies, that is completely normal; each side must test with its own real configuration. Do not force both mappers to be identical when the contract only requires compatible JSON.
 
-## 27. Tách schema test khỏi business validation test
+## 27. Separating Schema Tests from Business Validation Tests
 
-Một payload có thể hợp lệ về JSON schema nhưng sai nghiệp vụ.
+A payload can be valid JSON schema yet fail business rules.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -1185,72 +1185,71 @@ Ví dụ:
 }
 ~~~
 
-Tất cả field có thể đúng kiểu và nằm trong range, nhưng total không bằng quantity nhân unit_price.
+Every field has the right type and lies within range, yet total does not equal quantity times unit_price.
 
-Nên tách:
+Separate:
 
-- Serialization contract: sender phát đúng tên/kiểu/shape.
-- Deserialization contract: receiver bind đúng field.
-- Structural validation: required, type, format, range.
-- Business validation: tổng tiền, trạng thái chuyển tiếp, quyền sở hữu.
-- Integration behavior: transaction, retry, persistence.
+- Serialization contract: sender emits right names/types/shape.
+- Deserialization contract: receiver binds fields accurately.
+- Structural validation: requiredness, types, formats, ranges.
+- Business validation: totals, state transitions, ownership.
+- Integration behavior: transactions, retries, persistence.
 
-Nếu gộp tất cả vào một test lớn, lỗi khó xác định đến từ JSON mapping hay nghiệp vụ.
+Lumping everything into one large test makes it hard to see whether a failure came from JSON mapping or business logic.
 
-## 28. Những lỗi thường gặp khi thiết kế contract test
+## 28. Common Pitfalls When Designing Contract Tests
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Chỉ test round-trip cùng mapper | Serializer/deserializer cùng sai vẫn pass | Test sender và receiver độc lập |
-| Generate fixture từ DTO producer trong mỗi test | Fixture thay đổi theo implementation | Giữ JSON fixture cố định và review |
-| So sánh JSON String nguyên văn | Fail vì whitespace/property order | Parse thành JsonNode rồi so sánh |
-| Chỉ dùng một happy-path fixture | Không phát hiện null, missing, boundary và invalid shape | Tạo fixture theo từng semantics |
-| Dùng mapper mặc định trong test | Khác production configuration | Tái sử dụng mapper factory production |
-| Chia sẻ DTO Java giữa mọi service | Refactor nội bộ có thể kéo theo contract | Tách contract DTO hoặc kiểm tra wire JSON |
-| Bỏ qua unknown property policy | Producer thêm field có thể phá consumer | Test tolerant/strict policy có chủ đích |
-| Không giữ fixture cũ | Mất kiểm tra backward compatibility | Giữ payload theo version còn hỗ trợ |
-| Assert chỉ vài field | Field nhạy cảm hoặc sai shape lọt qua | So sánh toàn tree và assert field cấm |
-| Dùng dữ liệu production trong fixture | Rò rỉ PII hoặc bí mật | Dùng synthetic data |
-| Không test kiểu số và ngày giờ | Mất precision hoặc lệch timezone | Fixture boundary và format |
-| Không test subtype | Discriminator mới làm consumer lỗi | Một fixture cho mỗi subtype và unknown type |
-| Tự cập nhật expected khi test fail | Breaking change bị hợp thức hóa | Review diff và quyết định versioning |
-| Chỉ test mapper, không test adapter | Sai header/envelope/routing không được phát hiện | Thêm adapter contract test |
+| Testing only round-trips with one mapper | Both serializer and deserializer can share bugs and still pass | Test sender and receiver independently |
+| Generating fixtures from producer DTO per test | Fixtures shift alongside implementation | Keep fixed, reviewed JSON fixtures |
+| Comparing raw JSON strings verbatim | Fails on whitespace/key ordering differences | Parse to JsonNode and compare |
+| Using only one happy-path fixture | Misses null, missing, boundary, and invalid shapes | Create fixtures per semantic case |
+| Using default mapper in tests | Diverges from production configuration | Reuse the production mapper factory |
+| Sharing Java DTOs across every service | Internal refactors drag contracts along | Separate contract DTOs or verify wire JSON |
+| Ignoring unknown-property policies | Producers adding fields can break consumers | Test tolerant/strict policies intentionally |
+| Dropping old fixtures | Loses backward-compatibility checks | Retain payloads for supported versions |
+| Asserting only a few fields | Sensitive fields or structural defects slip through | Compare whole trees and assert forbidden fields |
+| Putting production data in fixtures | Leaks PII or secrets | Use synthetic data |
+| Skipping numeric and date-time tests | Precision loss or timezone drift | Include boundary and format fixtures |
+| Skipping subtype tests | New discriminators break consumers | Include fixtures per subtype and unknown types |
+| Blindly updating expected files on failures | Legitimizes breaking changes | Review diffs and decide versioning |
+| Testing only mappers, not adapters | Header/envelope/routing bugs go undetected | Add adapter contract tests |
 
-## 29. Quy trình xây dựng và duy trì bộ contract test
+## 29. Workflow for Building and Maintaining Contract Tests
 
-1. Xác định producer, consumer, transport và JSON body nào thuộc hợp đồng.
-2. Liệt kê field, JSON type, required/optional, nullability, format và range.
-3. Tạo DTO contract riêng nếu domain model thay đổi độc lập với wire schema.
-4. Tạo fixture synthetic cho happy path, optional/null/empty, boundary, subtype và lỗi.
-5. Lưu fixture theo tên mô tả và version.
-6. Dùng đúng ObjectMapper/ObjectWriter của sender để test JSON output.
-7. So sánh output với fixture/schema bằng JsonNode hoặc validator phù hợp.
-8. Dùng fixture độc lập với ObjectReader/mapper của receiver.
-9. Assert cả DTO semantics và các field quan trọng trong JSON.
-10. Test coercion, unknown property, enum, date/time, number precision và polymorphism.
-11. Giữ fixture phiên bản cũ trong khi consumer còn hỗ trợ.
-12. Chạy compatibility test trong CI khi DTO, annotation, mapper config hoặc schema thay đổi.
-13. Review mọi diff fixture như một thay đổi API/message contract.
-14. Bổ sung adapter/integration test cho HTTP header, broker envelope và routing khi cần.
-15. Không cập nhật fixture chỉ để làm test xanh; phải xác định thay đổi có được chấp thuận hay không.
+1. Identify the producer, consumer, transport, and which JSON bodies belong to the contract.
+2. List fields, JSON types, required/optional status, nullability, formats, and ranges.
+3. Create dedicated contract DTOs if the domain model evolves independently of the wire schema.
+4. Create synthetic fixtures for happy path, optional/null/empty, boundaries, subtypes, and errors.
+5. Save fixtures with descriptive, versioned names.
+6. Use the sender's actual ObjectMapper/ObjectWriter to test JSON output.
+7. Compare output against fixtures/schemas using JsonNode or an appropriate validator.
+8. Run independent fixtures through the receiver's ObjectReader/mapper.
+9. Assert both DTO semantics and critical JSON fields.
+10. Test coercion, unknown properties, enums, date/time, numeric precision, and polymorphism.
+11. Keep older-version fixtures as long as consumers still support them.
+12. Run compatibility tests in CI whenever DTOs, annotations, mapper configs, or schemas change.
+13. Review every fixture diff like an API/message contract change.
+14. Add adapter/integration tests for HTTP headers, broker envelopes, and routing as needed.
+15. Never update fixtures merely to make tests green; confirm whether the change is approved.
 
-## 30. Nguyên tắc nên giữ
+## 30. Principles to Maintain
 
-- Hợp đồng nằm ở JSON payload và semantics, không nhất thiết ở class Java dùng chung.
-- Dữ liệu mẫu phải độc lập với implementation đang được kiểm tra.
-- Mỗi fixture nên bảo vệ một tình huống cụ thể.
-- Dùng dữ liệu tổng hợp, không đưa PII hoặc secret vào repository.
-- Test sender output và receiver input riêng biệt.
-- Round-trip chỉ là test bổ sung, không thay thế fixture độc lập.
-- So sánh JsonNode để tránh phụ thuộc whitespace và thứ tự object property.
-- Dùng mapper configuration giống production ở từng phía.
-- Test missing, explicit null, empty, boundary và invalid shape.
-- Giữ fixture theo version để bảo vệ backward compatibility.
-- Quy định rõ unknown property, enum và subtype mới.
-- Phân biệt JSON binding với schema validation và business validation.
-- Kiểm tra cả transport metadata khi nó là một phần hợp đồng.
-- Review fixture diff như review thay đổi API.
-- Không tự động cập nhật expected payload khi test fail.
+- The contract lives in JSON payloads and semantics, not necessarily in shared Java classes.
+- Sample data must be independent of the implementation under test.
+- Each fixture should guard one concrete scenario.
+- Use synthetic data; never commit PII or secrets to repositories.
+- Test sender output and receiver input separately.
+- Round-trips are supplementary tests, not substitutes for independent fixtures.
+- Compare JsonNode trees to avoid depending on whitespace and object key order.
+- Use production-equivalent mapper configurations on each side.
+- Test missing, explicit null, empty, boundaries, and invalid shapes.
+- Keep versioned fixtures to protect backward compatibility.
+- Define clear rules for unknown properties, enums, and new subtypes.
+- Distinguish JSON binding from schema validation and business validation.
+- Verify transport metadata when it forms part of the contract.
+- Review fixture diffs just like API reviews.
+- Never auto-update expected payloads when tests fail.
 
-Thiết kế dữ liệu mẫu và kiểm thử hợp đồng giúp sender và receiver phối hợp ổn định dù chúng có DTO, mapper hoặc ngôn ngữ khác nhau. Fixture JSON độc lập cho biết payload thực sự phải trông như thế nào; sender test xác nhận output; receiver test xác nhận input; compatibility test bảo vệ các phiên bản đang được hỗ trợ. Khi dữ liệu mẫu bao phủ cả happy path, missing/null, boundary, format và lỗi, thay đổi trong Jackson configuration hoặc DTO sẽ được phát hiện trước khi đi vào môi trường tích hợp.
-
+Designing sample data and contract tests keeps senders and receivers working reliably together even when they use different DTOs, mappers, or languages. Independent JSON fixtures define what payloads should actually look like; sender tests verify output; receiver tests verify input; compatibility tests guard supported versions. When sample data covers happy paths, missing/null cases, boundaries, formats, and errors, changes in Jackson configuration or DTOs are caught before reaching integration environments.

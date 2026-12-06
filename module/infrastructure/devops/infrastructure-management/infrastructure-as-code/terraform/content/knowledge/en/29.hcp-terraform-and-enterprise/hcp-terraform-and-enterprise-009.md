@@ -1,70 +1,70 @@
-# Tích hợp kiểm tra chính sách, run tasks và đánh giá chi phí khi được hỗ trợ
+# Integrating Policy Checks, Run Tasks, and Cost Estimation When Supported
 
-HCP Terraform có thể bổ sung các bước kiểm soát vào quy trình plan/apply: policy checks đánh giá thay đổi theo chính sách tổ chức, Run Tasks gọi hệ thống bên ngoài để kiểm tra hoặc cập nhật quy trình, còn cost estimation ước tính chi phí của cấu hình dự kiến. Các cơ chế này hỗ trợ nhau nhưng không thay thế nhau.
+HCP Terraform can add control steps into the plan/apply workflow: policy checks evaluate changes against organizational policies, Run Tasks call external systems to inspect or update workflows, and cost estimation estimates the cost of the planned configuration. These mechanisms complement rather than replace one another.
 
-Policy checks thường đánh giá plan trước khi apply. Run Tasks có thể chạy ở những giai đoạn khác nhau của run và kết nối với công cụ bảo mật, quản lý thay đổi hoặc CMDB. Cost estimation cung cấp tín hiệu tài chính dựa trên các resource và thuộc tính mà nền tảng hỗ trợ. Việc tích hợp cần được thiết kế theo rủi ro, quyền truy cập và khả năng của từng workspace/gói dịch vụ.
+Policy checks usually evaluate plans before apply. Run Tasks can execute at different stages of a run and connect with security, change management, or CMDB tools. Cost estimation provides financial signals based on supported resources and attributes. Integration must be designed around risk, access permissions, and the capabilities of each workspace/service plan.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của policy checks, Run Tasks và cost estimation trong HCP Terraform.
-- Phân biệt policy as code với validation trong module và kiểm tra của hệ thống bên ngoài.
-- Hiểu policy sets, phạm vi áp dụng và các mức enforcement.
-- Phân biệt advisory, soft-mandatory và hard-mandatory trong workflow hỗ trợ các mức này.
-- Xác định các giai đoạn Run Tasks có thể tham gia và ý nghĩa của từng giai đoạn.
-- Phân biệt Run Task mandatory và advisory, đồng thời hiểu giới hạn của post-apply task.
-- Thiết kế tích hợp ngoài với xác thực, quyền tối thiểu, timeout và audit.
-- Giải thích cost estimation tạo ước tính từ plan và những yếu tố có thể làm sai lệch con số.
-- Kết hợp chi phí, policy và Run Tasks vào quy trình review trước apply.
-- Thiết kế CI/CD có thể truy vết quyết định, cảnh báo và ngoại lệ.
+- Explain the roles of policy checks, Run Tasks, and cost estimation in HCP Terraform.
+- Distinguish policy as code from in-module validation and external system checks.
+- Understand policy sets, application scopes, and enforcement levels.
+- Distinguish advisory, soft-mandatory, and hard-mandatory in workflows supporting these levels.
+- Identify the stages Run Tasks can participate in and the meaning of each stage.
+- Distinguish mandatory and advisory Run Tasks, while understanding the limits of post-apply tasks.
+- Design external integrations with authentication, least privilege, timeouts, and auditing.
+- Explain how cost estimation generates estimates from plans and which factors can skew numbers.
+- Combine cost, policy, and Run Tasks into the pre-apply review workflow.
+- Design CI/CD that traces decisions, warnings, and exceptions.
 
-## 2. Ba cơ chế kiểm soát trong một run
+## 2. Three control mechanisms in a run
 
 ### 2.1. Policy checks
 
-Policy checks đánh giá cấu hình hoặc plan theo các quy tắc tổ chức. Ví dụ:
+Policy checks evaluate configurations or plans against organizational rules. For example:
 
-- Chỉ triển khai vào region được phê duyệt.
-- Storage phải bật encryption và public access block.
-- Security group không được mở cổng quản trị ra toàn Internet.
-- Database production phải bật backup hoặc deletion protection.
-- Chỉ dùng instance type hoặc image thuộc danh sách được phép.
-- Mọi resource cần có owner, environment và cost-center tags.
+- Deploy only into approved regions.
+- Storage must enable encryption and public access blocks.
+- Security groups cannot open management ports to the entire Internet.
+- Production databases must enable backups or deletion protection.
+- Use only instance types or images on an allowlist.
+- Every resource must include owner, environment, and cost-center tags.
 
-Policy giúp áp dụng cùng một chuẩn trên nhiều workspace và repository. Nó không cần được sao chép vào từng module, nhưng vẫn cần phối hợp với validation/precondition để module tự bảo vệ contract của mình.
+Policies enforce the same standard across multiple workspaces and repositories. They do not need to be copied into every module, yet still work alongside validations/preconditions so modules protect their own contracts.
 
 ### 2.2. Run Tasks
 
-Run Tasks kết nối HCP Terraform với một dịch vụ bên ngoài. Dịch vụ đó nhận thông tin về run ở một giai đoạn xác định, thực hiện kiểm tra hoặc tác vụ, rồi trả kết quả về nền tảng.
+Run Tasks connect HCP Terraform to an external service. That service receives information about a run at a designated stage, performs a check or task, and returns the result to the platform.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Gửi plan đến công cụ security/compliance để phân tích.
-- Kiểm tra ticket hoặc change request trước apply.
-- Xác minh CMDB, ownership hoặc trạng thái phê duyệt.
-- Gửi thông tin resource dự kiến tới công cụ FinOps.
-- Ghi nhận kết quả sau apply vào hệ thống inventory.
+- Send plans to a security/compliance tool for analysis.
+- Verify a ticket or change request before apply.
+- Verify CMDB records, ownership, or approval status.
+- Send planned resource information to a FinOps tool.
+- Record post-apply results in an inventory system.
 
-Run Task không tự thay thế policy engine. Nó phù hợp khi quy tắc hoặc quy trình nằm trong một hệ thống tích hợp khác.
+Run Tasks do not replace a policy engine on their own. They fit when rules or workflows reside inside another integrated system.
 
 ### 2.3. Cost estimation
 
-Cost estimation ước tính chi phí của các resource trong plan dựa trên dữ liệu giá và thuộc tính mà HCP Terraform hỗ trợ. Kết quả có thể cho thấy chi phí dự kiến theo tháng, tổng chi phí và thay đổi so với cấu hình trước đó.
+Cost estimation estimates the cost of resources in a plan using pricing data and attributes supported by HCP Terraform. Results can show projected monthly cost, total cost, and the delta compared to the previous configuration.
 
-Ước tính hữu ích để reviewer nhận ra thay đổi tài chính đáng kể trước apply. Nó không phải hóa đơn, không bảo đảm bao phủ mọi resource và không thay thế hệ thống billing/FinOps của cloud provider.
+Estimates are useful so reviewers spot significant financial changes before apply. They are not an invoice, do not guarantee coverage for every resource, and do not replace cloud provider billing/FinOps systems.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison table
 
-| Cơ chế | Câu hỏi chính | Nguồn dữ liệu | Tác động điển hình |
+| Mechanism | Primary question | Data source | Typical impact |
 |---|---|---|---|
-| Policy checks | Thay đổi có tuân thủ quy tắc tổ chức không? | Plan/configuration và dữ liệu policy engine hỗ trợ | Pass, cảnh báo hoặc chặn run theo enforcement |
-| Run Tasks | Hệ thống bên ngoài có chấp thuận hoặc hoàn tất kiểm tra không? | Run metadata và dữ liệu được integration cung cấp | Advisory hoặc chặn run tùy cấu hình/stage |
-| Cost estimation | Thay đổi có thể làm chi phí tăng/giảm bao nhiêu? | Resource plan và pricing data được hỗ trợ | Cung cấp thông tin để review; policy riêng mới quyết định chặn |
+| Policy checks | Does the change comply with organizational rules? | Plan/configuration and data supported by the policy engine | Pass, warn, or block the run per enforcement |
+| Run Tasks | Does an external system approve or complete its check? | Run metadata and data supplied to the integration | Advisory or blocks the run depending on config/stage |
+| Cost estimation | How much might the change increase/decrease cost? | Resource plan and supported pricing data | Surfaces information for review; separate policies decide blocking |
 
-## 3. Vị trí trong run lifecycle
+## 3. Placement in the run lifecycle
 
-Một workflow thường có các bước:
+A workflow typically includes these steps:
 
 ```text
 Configuration / commit / variables
@@ -95,500 +95,500 @@ Configuration / commit / variables
      State version + audit
 ```
 
-Sơ đồ thể hiện các nhóm bước thường gặp, không phải cam kết về thứ tự tuyệt đối giữa mọi integration. Thứ tự thực tế phụ thuộc loại run, execution mode, cấu hình workspace, policy và tính năng được bật.
+The diagram shows common step groupings, not a guarantee of absolute ordering across every integration. Exact ordering depends on run type, execution mode, workspace settings, policies, and enabled features.
 
-### 3.1. Trước plan
+### 3.1. Before plan
 
-Pre-plan Run Task có thể xác minh điều kiện cần trước khi Terraform tạo plan, ví dụ ticket thay đổi đã tồn tại hoặc một hệ thống bên ngoài cho phép bắt đầu run.
+A pre-plan Run Task can verify prerequisites before Terraform generates a plan—for example, confirming a change ticket exists or an external system permits starting the run.
 
-Ở thời điểm này chưa có plan mới để phân tích. Nếu integration cần xem resource changes, dùng giai đoạn sau plan phù hợp.
+At this point, no new plan exists to analyze. If an integration needs to inspect resource changes, use an appropriate post-plan stage.
 
-### 3.2. Sau plan và trước apply
+### 3.2. After plan and before apply
 
-Đây là giai đoạn quan trọng để review tác động:
+This is a critical stage for reviewing impact:
 
-- Cost estimation hiển thị ước tính chi phí nếu workspace và resource được hỗ trợ.
-- Policy checks đánh giá các quy tắc trên plan.
-- Post-plan Run Tasks gửi thông tin plan đến hệ thống bên ngoài.
-- Reviewer xem diff, policy results, task results và cost delta.
+- Cost estimation displays cost estimates when the workspace and resources are supported.
+- Policy checks evaluate rules against the plan.
+- Post-plan Run Tasks send plan information to external systems.
+- Reviewers examine the diff, policy results, task results, and cost delta.
 
-Run có thể cần approval trước khi apply. Một kết quả pass không thay thế việc đọc plan; reviewer vẫn phải xác minh các hành động create, update, replace và destroy.
+The run may require approval before apply. A passing result does not replace reading the plan; reviewers must still verify create, update, replace, and destroy actions.
 
-### 3.3. Trước apply
+### 3.3. Before apply
 
-Pre-apply Run Task có thể kiểm tra điều kiện cuối cùng trước khi Terraform thay đổi hạ tầng, chẳng hạn change window hoặc trạng thái phê duyệt trong hệ thống change management.
+A pre-apply Run Task can check final conditions right before Terraform mutates infrastructure, such as active change windows or approval status in a change management system.
 
-Nếu task mandatory thất bại ở giai đoạn chặn trước apply, run có thể không được tiếp tục cho đến khi điều kiện được xử lý hoặc ngoại lệ hợp lệ được phê duyệt.
+If a mandatory task fails at a blocking pre-apply stage, the run cannot proceed until the condition is resolved or a valid exception is approved.
 
-### 3.4. Sau apply
+### 3.4. After apply
 
-Post-apply Run Task phù hợp để cập nhật CMDB, gửi sự kiện, đồng bộ inventory hoặc ghi nhận kết quả triển khai.
+A post-apply Run Task fits updating a CMDB, emitting events, syncing inventory, or recording deployment outcomes.
 
-Vì apply đã diễn ra trước giai đoạn này, post-apply task không thể ngăn thay đổi vừa được thực hiện. Nếu post-apply integration thất bại, cần retry hoặc xử lý reconciliation; không được hiểu thất bại đó là Terraform đã rollback hạ tầng.
+Because apply has already happened before this stage, a post-apply task cannot prevent changes just executed. If a post-apply integration fails, retry or reconcile; do not interpret that failure as Terraform rolling back infrastructure.
 
-## 4. Policy as code trong HCP Terraform
+## 4. Policy as code in HCP Terraform
 
-### 4.1. Policy đánh giá điều gì?
+### 4.1. What do policies evaluate?
 
-Policy engine có thể nhận dữ liệu về plan và cấu hình để kiểm tra các thuộc tính như:
+The policy engine can receive data about plans and configurations to check attributes such as:
 
-- Loại resource và provider.
-- Region, account/project hoặc workspace metadata.
-- Planned values và action của resource.
-- Tags, encryption, network exposure và các thuộc tính bảo mật.
-- Chi phí ước tính nếu dữ liệu cost được cung cấp cho policy engine/tính năng tương ứng.
+- Resource types and providers.
+- Region, account/project, or workspace metadata.
+- Planned values and resource actions.
+- Tags, encryption, network exposure, and security attributes.
+- Estimated costs if cost data is exposed to the corresponding policy engine/feature.
 
-Phạm vi dữ liệu chính xác phụ thuộc engine, import/API và phiên bản. Không giả định policy luôn nhìn thấy mọi secret, mọi runtime metric hoặc toàn bộ trạng thái cloud.
+Exact data availability depends on the engine, imports/APIs, and version. Never assume policies always see every secret, every runtime metric, or full cloud state.
 
-### 4.2. Sentinel và Open Policy Agent
+### 4.2. Sentinel and Open Policy Agent
 
-HCP Terraform hỗ trợ các cách triển khai policy as code như Sentinel và Open Policy Agent (OPA), tùy sản phẩm, gói dịch vụ và cấu hình tổ chức.
+HCP Terraform supports policy-as-code implementations such as Sentinel and Open Policy Agent (OPA), depending on product, service plan, and organization setup.
 
-Sentinel là ngôn ngữ policy của HashiCorp, có thể dùng các import liên quan đến Terraform plan, configuration, state hoặc run khi được hỗ trợ. OPA đánh giá dữ liệu đầu vào theo policy viết bằng Rego.
+Sentinel is HashiCorp's policy language and can use imports related to Terraform plans, configurations, state, or runs where supported. OPA evaluates input data using policies written in Rego.
 
-Không nên sao chép cùng một chính sách vào nhiều engine nếu không có lý do. Chọn engine mà tổ chức có thể version, test, review và vận hành nhất quán.
+Avoid duplicating the exact same policy across multiple engines without reason. Pick an engine the organization can version, test, review, and operate consistently.
 
 ### 4.3. Policy sets
 
-Policy set là nhóm policy được quản lý và áp dụng tới một hoặc nhiều workspace. Phạm vi có thể được cấu hình theo organization, project hoặc workspace tùy tính năng và cách tổ chức policy.
+A policy set is a managed group of policies applied to one or more workspaces. Scope can be configured by organization, project, or workspace depending on features and policy setup.
 
-Ví dụ:
+Example:
 
-- Policy nền tảng áp dụng cho mọi production workspace.
-- Policy network áp dụng cho các workspace quản lý VPC, subnet và firewall.
-- Policy dữ liệu áp dụng cho database và storage workspace.
-- Policy sandbox áp dụng cho môi trường thử nghiệm với giới hạn riêng.
+- Baseline policies applied to all production workspaces.
+- Network policies applied to workspaces managing VPCs, subnets, and firewalls.
+- Data policies applied to database and storage workspaces.
+- Sandbox policies applied to experimental environments with distinct limits.
 
-Policy set giúp tránh định nghĩa lại cùng quy tắc ở từng workspace. Khi mở rộng scope, cần xem trước workspace nào sẽ nhận policy và đánh giá tác động trước khi bật enforcement bắt buộc.
+Policy sets avoid redefining the same rules in each workspace. When expanding scope, preview which workspaces will receive the policy and assess impact before turning on mandatory enforcement.
 
-### 4.4. Nguồn policy và versioning
+### 4.4. Policy sources and versioning
 
-Policy có thể được quản lý trong VCS hoặc qua workflow/API mà nền tảng hỗ trợ. Nên version policy cùng review process:
+Policies can be managed in VCS or via platform-supported workflows/APIs. Version policies with a review process:
 
-- Pull request có người review.
-- Policy tests chạy với các plan fixtures đại diện.
-- Thay đổi enforcement được tách rõ khỏi thay đổi logic.
-- Có release note khi policy ảnh hưởng nhiều workspace.
-- Có quy trình rollback policy nếu tạo false positive.
+- Peer-reviewed pull requests.
+- Policy tests run against representative plan fixtures.
+- Enforcement changes separated clearly from logic changes.
+- Release notes when policies impact many workspaces.
+- A policy rollback procedure if false positives occur.
 
-Không chỉnh trực tiếp policy production mà không có audit và kiểm thử.
+Never edit production policies directly without auditing and testing.
 
 ## 5. Enforcement levels
 
 ### 5.1. Advisory
 
-Advisory policy thông báo vi phạm nhưng không ngăn run tiếp tục. Dùng khi tổ chức đang triển khai policy mới, cần đo tỷ lệ vi phạm hoặc muốn cung cấp khuyến nghị.
+An advisory policy reports violations without stopping the run from continuing. Use it when rolling out a new policy, measuring violation rates, or providing guidance.
 
-Advisory không có nghĩa vi phạm không quan trọng. Kết quả vẫn cần được theo dõi và có owner xử lý.
+Advisory does not mean violations are unimportant. Results still need tracking and an owner to remediate.
 
 ### 5.2. Soft-mandatory
 
-Soft-mandatory yêu cầu policy phải đạt để run tiếp tục theo quy trình thông thường, nhưng người có quyền phù hợp có thể override khi có lý do và quy trình phê duyệt.
+Soft-mandatory requires a policy to pass for the run to proceed normally, yet authorized users can override it when justified and approved per process.
 
-Override cần ghi lại ai thực hiện, vì sao, ticket/exception liên quan và phạm vi ảnh hưởng. Không dùng override như cách bỏ qua policy thường xuyên.
+Overrides must record who performed them, why, related tickets/exceptions, and affected scope. Never use overrides as a routine way to ignore policies.
 
 ### 5.3. Hard-mandatory
 
-Hard-mandatory chặn run khi policy không đạt và không cho phép override thông thường qua workflow run. Muốn tiếp tục, cần sửa cấu hình hoặc policy theo quy trình được quản trị.
+Hard-mandatory blocks the run when a policy fails and does not permit normal overrides through the run workflow. To proceed, fix the configuration or update the policy through a governed workflow.
 
-Đây là mức phù hợp với invariant bảo mật hoặc tuân thủ bắt buộc mà không được phép ngoại lệ tại thời điểm apply.
+This level fits mandatory security or compliance invariants where exceptions at apply time are forbidden.
 
-### 5.4. Lưu ý theo policy engine
+### 5.4. Notes by policy engine
 
-Ba mức advisory, soft-mandatory và hard-mandatory là mô hình enforcement phổ biến của Sentinel trong HCP Terraform. Các engine và tính năng khác có thể hỗ trợ tập mức hoặc cách override khác nhau. Kiểm tra khả năng cụ thể của engine trước khi thiết kế workflow.
+The three levels—advisory, soft-mandatory, and hard-mandatory—are the standard Sentinel enforcement model in HCP Terraform. Other engines and features may support different sets of levels or override mechanics. Verify engine-specific capabilities before designing workflows.
 
-### 5.5. Chọn enforcement theo mức rủi ro
+### 5.5. Choosing enforcement by risk level
 
-| Quy tắc | Enforcement thường cân nhắc |
+| Rule | Enforcement to consider |
 |---|---|
-| Khuyến nghị naming hoặc tag chưa bắt buộc | Advisory |
-| Chuẩn vận hành cần có quy trình exception | Soft-mandatory |
-| Cấm public exposure hoặc vi phạm compliance không được phép | Hard-mandatory |
+| Naming recommendations or optional tags | Advisory |
+| Operational standards needing an exception workflow | Soft-mandatory |
+| Prohibiting public exposure or disallowed compliance violations | Hard-mandatory |
 
-Không đưa mọi quy tắc lên hard-mandatory ngay từ đầu. Kiểm thử false positive, chuẩn bị hướng dẫn sửa và thông báo cho owner trước khi áp dụng diện rộng.
+Do not jump straight to hard-mandatory for every rule. Test for false positives, prepare remediation guides, and notify owners before broad enforcement.
 
-## 6. Thiết kế policy có thể hành động
+## 6. Designing actionable policies
 
-### 6.1. Viết rule theo invariant
+### 6.1. Write rules around invariants
 
-Policy nên mô tả kết quả cần đạt, không buộc implementation phải dùng một resource label nội bộ nếu label đó không phải contract.
+Policies should describe the desired outcome rather than forcing implementations to use a specific internal resource label when that label is not part of a contract.
 
-Ví dụ yêu cầu:
+Example requirements:
 
-- Mọi bucket dữ liệu phải bật encryption.
-- Mọi resource production phải có tag `Owner`.
-- Security group không được mở SSH tới `0.0.0.0/0`.
-- Resource production không được dùng loại instance ngoài allowlist.
+- Every data bucket must enable encryption.
+- Every production resource must carry an `Owner` tag.
+- Security groups cannot open SSH to `0.0.0.0/0`.
+- Production resources cannot use instance types outside an allowlist.
 
-Rule theo invariant bền vững hơn rule kiểm tra tên block như `aws_s3_bucket.main`.
+Invariant-based rules are more resilient than rules checking block names like `aws_s3_bucket.main`.
 
-### 6.2. Thông báo phải chỉ ra cách sửa
+### 6.2. Messages must explain how to fix
 
-Thông báo vi phạm nên chứa:
+Violation messages should include:
 
-- Resource address hoặc resource type liên quan.
-- Thuộc tính vi phạm.
-- Giá trị/điều kiện được yêu cầu, trong phạm vi không lộ secret.
-- Hướng khắc phục hoặc tài liệu nội bộ.
-- Owner hoặc nhóm có thể hỗ trợ.
+- Relevant resource address or resource type.
+- Violating attribute.
+- Required value/condition, without exposing secrets.
+- Remediation guidance or internal documentation links.
+- Owner or team available to help.
 
-Tránh thông báo chung như “policy failed” mà không cho biết lý do.
+Avoid generic messages like "policy failed" without explaining why.
 
-### 6.3. Xử lý resource chưa được hỗ trợ
+### 6.3. Handling unsupported resources
 
-Plan có thể chứa resource hoặc thuộc tính mà policy không đọc được theo schema hiện tại. Xác định rõ cách xử lý:
+A plan may contain resources or attributes that policies cannot read under the current schema. Define how to handle them clearly:
 
-- Bỏ qua có chủ đích nếu không nằm trong phạm vi.
-- Cảnh báo để nhóm cập nhật policy.
-- Fail closed nếu resource thuộc nhóm rủi ro cao và phải được kiểm tra.
+- Intentionally skip if out of scope.
+- Warn so the team updates the policy.
+- Fail closed if the resource falls into a high-risk category that must be inspected.
 
-Không để thiếu dữ liệu được hiểu nhầm là đã đạt policy.
+Never let missing data be interpreted as passing a policy.
 
-### 6.4. Phân biệt module validation và organization policy
+### 6.4. Distinguishing module validation from organization policy
 
-Variable validation, precondition và postcondition bảo vệ contract của module. Policy set bảo vệ chuẩn xuyên nhiều module/workspace. Hai lớp nên bổ sung nhau.
+Variable validations, preconditions, and postconditions protect a module's contract. Policy sets protect standards across many modules/workspaces. These two layers should complement each other.
 
-Ví dụ module có thể kiểm tra `environment` hợp lệ, còn policy tổ chức yêu cầu mọi production resource phải nằm trong region được phê duyệt.
+For example, a module can validate that `environment` is valid, while an organizational policy requires all production resources to reside in approved regions.
 
-## 7. Run Tasks là gì?
+## 7. What are Run Tasks?
 
-### 7.1. Kết nối với hệ thống bên ngoài
+### 7.1. Connecting to external systems
 
-Run Task là integration giữa HCP Terraform và một dịch vụ bên ngoài. Workspace được cấu hình sử dụng task; khi run tới stage tương ứng, nền tảng gửi request đến endpoint integration và chờ kết quả theo giao thức hỗ trợ.
+A Run Task is an integration between HCP Terraform and an external service. Workspaces are configured to use the task; when a run reaches the corresponding stage, the platform sends a request to the integration endpoint and waits for a result per the supported protocol.
 
-Run Task hữu ích khi kiểm tra phụ thuộc vào hệ thống mà policy engine không trực tiếp quản lý, chẳng hạn:
+Run Tasks are useful when checks depend on systems the policy engine does not manage directly, such as:
 
 - Change management/ticketing.
-- Security posture scanner.
-- CMDB hoặc asset inventory.
-- FinOps hoặc cost governance.
-- Kiểm tra license, ownership hoặc release readiness.
+- Security posture scanners.
+- CMDB or asset inventory.
+- FinOps or cost governance.
+- License, ownership, or release-readiness checks.
 
-### 7.2. Các stage phổ biến
+### 7.2. Common stages
 
-| Stage | Thời điểm | Ví dụ |
+| Stage | Timing | Examples |
 |---|---|---|
-| Pre-plan | Trước khi tạo plan | Kiểm tra change ticket hoặc quyền bắt đầu run |
-| Post-plan | Sau khi có plan | Quét plan, kiểm tra resource changes, đánh giá rủi ro |
-| Pre-apply | Trước khi apply | Xác nhận approval/change window cuối cùng |
-| Post-apply | Sau khi apply | Cập nhật CMDB, inventory hoặc deployment record |
+| Pre-plan | Before generating a plan | Verify change ticket or permission to start run |
+| Post-plan | After plan exists | Scan plan, inspect resource changes, assess risk |
+| Pre-apply | Before applying | Confirm final approval/change window |
+| Post-apply | After apply finishes | Update CMDB, inventory, or deployment records |
 
-Stage có sẵn và điều kiện sử dụng phụ thuộc khả năng của phiên bản/nền tảng. Chọn stage theo dữ liệu mà task cần và thời điểm kết quả còn có thể tác động đến run.
+Available stages and usage terms depend on platform/version capabilities. Pick the stage based on the data the task needs and when results can still influence the run.
 
-### 7.3. Payload và dữ liệu được gửi
+### 7.3. Payloads and transmitted data
 
-Run Task request có thể chứa run metadata, workspace information, task configuration và dữ liệu plan tùy stage/integration. Dữ liệu plan có thể tiết lộ topology, tên resource, thuộc tính cấu hình và thông tin nhạy cảm.
+Run Task requests can include run metadata, workspace information, task configuration, and plan data depending on stage/integration. Plan data can reveal topology, resource names, configuration attributes, and sensitive details.
 
-Trước khi kết nối, xác định chính xác payload nào được gửi, endpoint nào nhận và hệ thống bên ngoài lưu dữ liệu trong bao lâu. Chỉ gửi trường dữ liệu thực sự cần.
+Before connecting, determine the exact payload sent, which endpoint receives it, and how long the external system retains data. Send only fields truly required.
 
-### 7.4. Kết quả task
+### 7.4. Task results
 
-Integration trả trạng thái theo giao thức Run Tasks. Các kết quả thường được thể hiện dưới dạng thành công, advisory hoặc thất bại; nền tảng hiển thị thông tin và thông điệp để người vận hành xử lý.
+Integrations return statuses per the Run Tasks protocol. Outcomes are typically surfaced as passed, advisory, or failed; the platform displays details and messages for operators to act on.
 
-Không coi HTTP request thành công là task đã pass. Hãy kiểm tra trạng thái kết quả mà integration trả về và cách HCP Terraform diễn giải trạng thái đó.
+Do not treat a successful HTTP request as the task passing. Check the outcome status returned by the integration and how HCP Terraform interprets that status.
 
-## 8. Mandatory và advisory Run Tasks
+## 8. Mandatory and advisory Run Tasks
 
-### 8.1. Advisory task
+### 8.1. Advisory tasks
 
-Advisory task cung cấp thông tin hoặc cảnh báo. Nếu task không đạt, run vẫn có thể tiếp tục theo cấu hình.
+Advisory tasks provide information or warnings. If the task fails, the run can still proceed per configuration.
 
-Phù hợp với:
+Suitable for:
 
-- Đánh giá thử nghiệm một hệ thống mới.
-- Kiểm tra khuyến nghị FinOps.
-- Gửi thông tin cho CMDB mà chưa muốn block deployment.
-- Theo dõi chất lượng dữ liệu trong giai đoạn rollout.
+- Evaluating a new external system in trial mode.
+- Checking FinOps recommendations.
+- Sending data to a CMDB without blocking deployments yet.
+- Monitoring data quality during rollout.
 
-### 8.2. Mandatory task
+### 8.2. Mandatory tasks
 
-Mandatory task có thể chặn run nếu task thất bại hoặc không thể hoàn tất theo quy tắc của nền tảng. Dùng khi kết quả ngoài là điều kiện bắt buộc trước một giai đoạn tiếp theo.
+Mandatory tasks can block a run if the task fails or cannot complete according to platform rules. Use them when an external outcome is a required prerequisite before the next stage.
 
-Ví dụ: pre-apply task xác minh change ticket phải ở trạng thái Approved trước khi apply production.
+For example, a pre-apply task verifying that a change ticket is Approved before production apply.
 
-### 8.3. Chọn đúng stage và mức enforcement
+### 8.3. Choosing the right stage and enforcement level
 
-Một task mandatory ở post-apply không thể ngăn apply vừa hoàn tất. Nếu cần gate trước thay đổi, đặt kiểm tra ở pre-apply hoặc post-plan phù hợp.
+A mandatory task at post-apply cannot stop an apply that already completed. To gate prior to changes, place checks at pre-apply or post-plan as appropriate.
 
-Không dùng mandatory cho integration không ổn định nếu chưa có timeout, retry, ownership và quy trình xử lý outage. Nếu endpoint ngoài mất kết nối, deployment có thể bị chặn.
+Do not use mandatory enforcement for unstable integrations without timeouts, retries, ownership, and outage procedures. If an external endpoint goes down, deployments can be blocked.
 
-### 8.4. Retry và tính lặp an toàn
+### 8.4. Retries and idempotency
 
-Integration có thể nhận lại request khi timeout hoặc retry. Thiết kế endpoint theo hướng idempotent:
+Integrations may receive duplicate requests on timeouts or retries. Design endpoints to be idempotent:
 
-- Dùng run ID/task result ID làm correlation key.
-- Không tạo nhiều change ticket cho cùng một run khi retry.
-- Lưu trạng thái xử lý để nhận biết request đã hoàn tất.
-- Xử lý request đến trễ hoặc lặp.
-- Có timeout và thông điệp lỗi có thể hành động.
+- Use the run ID/task result ID as a correlation key.
+- Do not open multiple change tickets for the same run on retry.
+- Persist processing state to recognize already-completed requests.
+- Handle delayed or duplicate requests.
+- Enforce timeouts and return actionable error messages.
 
-Không giả định request chỉ đến một lần hoặc thứ tự giữa các event luôn giống nhau.
+Never assume a request arrives only once or that events always arrive in order.
 
-## 9. Bảo mật khi tích hợp Run Tasks
+## 9. Security when integrating Run Tasks
 
-### 9.1. Xác thực endpoint
+### 9.1. Endpoint authentication
 
-Run Task endpoint cần xác thực request đến từ HCP Terraform theo cơ chế tích hợp được hỗ trợ. Bảo vệ secret/token dùng cho integration, giới hạn audience/scope và luân chuyển theo policy.
+Run Task endpoints must authenticate incoming requests from HCP Terraform using the supported integration mechanism. Protect integration secrets/tokens, restrict audience/scope, and rotate per policy.
 
-Không để endpoint chấp nhận mọi request chỉ vì URL khó đoán.
+Never leave an endpoint open to arbitrary requests merely because its URL is obscure.
 
-### 9.2. TLS và network
+### 9.2. TLS and networking
 
-Dùng HTTPS/TLS và chứng chỉ hợp lệ. Nếu endpoint chỉ truy cập qua private network, xác định execution/network requirements của HCP Terraform và cấu hình integration/agent theo khả năng hỗ trợ.
+Use HTTPS/TLS and valid certificates. If an endpoint is reachable only over a private network, check HCP Terraform's execution/network requirements and configure integrations/agents as supported.
 
-Không mở endpoint nội bộ rộng ra Internet chỉ để kết nối task nếu có phương án private hoặc allowlist phù hợp.
+Do not expose an internal endpoint broadly to the Internet just to wire up a task when private options or allowlists are available.
 
-### 9.3. Bảo vệ plan data
+### 9.3. Protecting plan data
 
-Plan data có thể chứa sensitive values hoặc metadata nội bộ. Tối thiểu hóa dữ liệu gửi, giới hạn người có quyền xem task logs, mã hóa nơi lưu và đặt retention phù hợp.
+Plan data can contain sensitive values or internal metadata. Minimize transmitted data, restrict who can view task logs, encrypt storage, and set appropriate retention.
 
-Không log toàn bộ request payload nếu không cần. Khi debug, mask secret và chỉ giữ trường liên quan.
+Do not log entire request payloads unnecessarily. During debugging, mask secrets and keep only relevant fields.
 
-### 9.4. Least privilege cho integration
+### 9.4. Least privilege for integrations
 
-Run Task chỉ nên có quyền cần thiết trong hệ thống đích. Ví dụ task tạo change request không cần quyền quản trị toàn bộ ticketing system; task ghi CMDB chỉ cần cập nhật record thuộc service được giao.
+A Run Task should have only needed permissions in the target system. For instance, a task creating change requests does not need admin rights over the whole ticketing platform; a task updating a CMDB only needs to update records for assigned services.
 
-### 9.5. Audit và ownership
+### 9.5. Auditing and ownership
 
-Ghi lại:
+Record:
 
-- Workspace và run ID.
-- Task name, stage và thời điểm.
-- Trạng thái trả về và correlation ID.
-- Identity/service account đã xử lý.
-- Ticket hoặc record liên quan.
-- Lý do override nếu workflow cho phép.
+- Workspace and run ID.
+- Task name, stage, and timestamp.
+- Returned status and correlation ID.
+- Identity/service account that handled it.
+- Related ticket or record.
+- Override reason if the workflow permits overrides.
 
-Xác định nhóm sở hữu endpoint và SLA xử lý khi task không khả dụng.
+Define the owning team for the endpoint and an SLA for handling task unavailability.
 
-## 10. Cost estimation trong HCP Terraform
+## 10. Cost estimation in HCP Terraform
 
-### 10.1. Cost estimation làm gì?
+### 10.1. What does cost estimation do?
 
-Cost estimation phân tích các resource changes trong plan và dữ liệu giá mà nền tảng hỗ trợ để đưa ra ước tính chi phí, thường biểu diễn theo tháng. Reviewer có thể xem tổng chi phí dự kiến hoặc chênh lệch so với cấu hình hiện tại nếu dữ liệu tương ứng có sẵn.
+Cost estimation analyzes resource changes in a plan alongside platform-supported pricing data to produce a cost estimate, typically expressed monthly. Reviewers can view total projected cost or the delta compared to the current configuration when data is available.
 
-Nó giúp trả lời câu hỏi: thay đổi này có thể làm chi phí hạ tầng tăng đáng kể không?
+It helps answer: could this change significantly increase infrastructure spending?
 
-### 10.2. Khả năng hỗ trợ có giới hạn
+### 10.2. Support coverage has limits
 
-Cost estimation không tính được mọi provider, resource hoặc thuộc tính. Một số resource có thể không được hỗ trợ, thiếu giá hoặc không có đủ dữ liệu để ước tính.
+Cost estimation cannot price every provider, resource, or attribute. Some resources may be unsupported, lack pricing data, or lack sufficient input data to estimate.
 
-Feature availability còn phụ thuộc HCP Terraform edition/plan, workspace settings và khả năng tích hợp hiện hành. Xác minh entitlement và danh sách resource được hỗ trợ trước khi dùng nó làm gate vận hành.
+Feature availability also depends on HCP Terraform edition/plan, workspace settings, and current integration capabilities. Verify entitlements and supported resource lists before relying on it as an operational gate.
 
-### 10.3. Ước tính không phải hóa đơn
+### 10.3. Estimates are not invoices
 
-Cost estimate thường dựa trên resource configuration và pricing assumptions. Nó có thể không phản ánh đầy đủ:
+Cost estimates usually rely on resource configuration and pricing assumptions. They may not fully capture:
 
-- Mức sử dụng thực tế theo thời gian.
-- Traffic, data transfer hoặc request volume.
-- Savings Plans, Reserved Instances, committed use discounts hoặc hợp đồng riêng.
-- Credits, thuế, support plan và chiết khấu tổ chức.
-- Autoscaling, burst capacity hoặc biến động tải.
-- Storage growth, backup, snapshots và retention thực tế.
-- Chi phí dịch vụ liên quan không được thể hiện trong plan.
+- Actual usage over time.
+- Traffic, data transfer, or request volume.
+- Savings Plans, Reserved Instances, committed use discounts, or custom contracts.
+- Credits, taxes, support plans, and organizational discounts.
+- Autoscaling, burst capacity, or load fluctuations.
+- Actual storage growth, backups, snapshots, and retention.
+- Related service costs not represented in the plan.
 
-Vì vậy, dùng estimate để so sánh và phát hiện thay đổi lớn, sau đó đối chiếu cloud billing/FinOps để có số liệu thực tế.
+Therefore, use estimates to compare options and catch major shifts, then reconcile with cloud billing/FinOps for real numbers.
 
-### 10.4. Resource không có estimate
+### 10.4. Resources without estimates
 
-Nếu resource không được hỗ trợ hoặc thiếu dữ liệu giá, estimate có thể không bao gồm chi phí của resource đó. Không diễn giải “không có cost” thành “resource miễn phí”.
+If a resource is unsupported or lacks pricing data, the estimate may exclude that resource's cost. Never interpret "no cost shown" as "free resource."
 
-Trong review, ghi nhận phần coverage và các resource chưa được định giá. Nếu chi phí của chúng quan trọng, dùng công cụ FinOps hoặc báo giá của provider để bổ sung.
+During review, note coverage gaps and unpriced resources. If their cost matters, supplement with FinOps tools or provider pricing calculators.
 
-### 10.5. So sánh cost delta
+### 10.5. Comparing cost deltas
 
-Giá trị thay đổi so với baseline giúp reviewer tập trung vào tác động của pull request:
+The delta compared to baseline helps reviewers focus on a pull request's impact:
 
-- Tổng monthly estimate tăng hay giảm.
-- Resource nào đóng góp phần tăng lớn nhất.
-- Thay đổi nào là nguyên nhân: instance size, database tier, storage, region hoặc số lượng.
-- Có resource bị thay thế tạm thời làm estimate tăng trong giai đoạn chuyển đổi không.
+- Does the total monthly estimate go up or down?
+- Which resource contributes the largest increase?
+- Which change drives it: instance size, database tier, storage, region, or count?
+- Are resources temporarily replaced, inflating estimates during transition?
 
-Không chỉ xem tổng số. Một estimate tổng thể ổn định vẫn có thể che một resource tăng chi phí và một resource khác giảm chi phí.
+Do not look only at the grand total. A flat overall estimate can mask one resource rising sharply while another drops.
 
-## 11. Đưa chi phí vào policy và quy trình phê duyệt
+## 11. Incorporating cost into policies and approvals
 
-### 11.1. Estimate tự nó không phải budget gate
+### 11.1. Estimates alone are not budget gates
 
-Cost estimation cung cấp dữ liệu để review. Để tự động chặn một thay đổi vượt ngưỡng, cần policy hoặc integration được cấu hình và hỗ trợ dữ liệu chi phí tương ứng.
+Cost estimation provides data for review. Automatically blocking changes above a threshold requires configured policies or integrations supporting the corresponding cost data.
 
-Không giả định mọi HCP Terraform workspace đều tự động chặn apply khi monthly estimate vượt một con số.
+Do not assume every HCP Terraform workspace automatically blocks applies when the monthly estimate crosses a dollar amount.
 
-### 11.2. Ngưỡng chi phí
+### 11.2. Cost thresholds
 
-Ví dụ tổ chức muốn review bổ sung khi một run làm monthly estimate tăng hơn 500 USD hoặc vượt ngân sách của service. Ngưỡng nên được xác định theo:
+For example, an organization wants extra review when a run raises the monthly estimate by more than $500 USD or exceeds a service budget. Thresholds should be defined by:
 
-- Environment và service owner.
-- Baseline hiện tại.
-- Chi phí tuyệt đối và phần tăng thêm.
-- Thời gian áp dụng và chi phí tạm thời khi replacement.
-- Phạm vi resource được cost estimation hỗ trợ.
+- Environment and service owner.
+- Current baseline.
+- Absolute cost and incremental delta.
+- Duration and temporary costs during replacements.
+- Resource coverage supported by cost estimation.
 
-Ngưỡng có thể dẫn đến advisory, approval bổ sung hoặc mandatory gate tùy policy.
+Thresholds can trigger advisory warnings, extra approvals, or mandatory gates depending on policy.
 
-### 11.3. Tránh ngưỡng chung cho mọi workspace
+### 11.3. Avoid one-size-fits-all thresholds across workspaces
 
-Dev, staging và production có mục đích, tải và ngân sách khác nhau. Dùng một ngưỡng duy nhất có thể tạo false positive cho workload lớn hoặc bỏ lọt thay đổi nguy hiểm ở workload nhỏ.
+Dev, staging, and production have different purposes, loads, and budgets. A single threshold can trigger false positives for large workloads or miss dangerous jumps in small workloads.
 
-Phân loại theo project, service, environment hoặc cost center; chỉ áp dụng policy khi dữ liệu đầu vào đủ tin cậy.
+Segment by project, service, environment, or cost center; enforce policies only when input data is reliable enough.
 
-### 11.4. Cost estimate và Run Task FinOps
+### 11.4. Cost estimates and FinOps Run Tasks
 
-Run Task có thể gửi thông tin plan hoặc cost-related metadata tới hệ thống FinOps bên ngoài nếu integration hỗ trợ. Hệ thống đó có thể kết hợp ngân sách, hợp đồng, usage forecast và ownership để đưa ra quyết định.
+Run Tasks can send plan details or cost-related metadata to external FinOps systems when integrations support it. Those systems can combine budgets, contracts, usage forecasts, and ownership to make decisions.
 
-Giữ rõ trách nhiệm: HCP Terraform tạo run/plan và estimate theo khả năng hỗ trợ; FinOps system có thể bổ sung dữ liệu billing và ngân sách; policy/workflow quyết định có chặn hay yêu cầu approval.
+Keep responsibilities clear: HCP Terraform generates runs/plans and estimates per supported capabilities; FinOps systems supplement billing and budget data; policies/workflows decide whether to block or require approval.
 
-## 12. Kết hợp policy, Run Tasks và cost estimation
+## 12. Combining policies, Run Tasks, and cost estimation
 
-### 12.1. Mỗi cơ chế có một câu hỏi riêng
+### 12.1. Each mechanism answers a distinct question
 
-Ví dụ một pull request tăng database tier ở production:
+Consider a pull request upgrading a production database tier:
 
-1. Cost estimation cho biết monthly estimate tăng bao nhiêu theo pricing model hỗ trợ.
-2. Policy check xác minh database tier và backup/encryption đáp ứng chuẩn tổ chức.
-3. Post-plan Run Task gửi plan tới change management hoặc FinOps để kiểm tra ticket và ngân sách.
-4. Reviewer đánh giá plan, cost delta, policy results và task results.
-5. Pre-apply Run Task xác nhận change window còn hiệu lực.
-6. Apply chạy sau khi các điều kiện bắt buộc đạt.
-7. Post-apply task cập nhật CMDB hoặc release record.
+1. Cost estimation shows how much the monthly estimate increases under supported pricing models.
+2. Policy checks verify the database tier, backups, and encryption meet organizational standards.
+3. A post-plan Run Task sends the plan to change management or FinOps to check tickets and budgets.
+4. Reviewers evaluate the plan, cost delta, policy results, and task results.
+5. A pre-apply Run Task confirms the change window is still open.
+6. Apply executes after mandatory conditions pass.
+7. A post-apply task updates the CMDB or release record.
 
-### 12.2. Không kiểm tra cùng một điều kiện ở mọi nơi
+### 12.2. Do not check the same condition everywhere
 
-Tránh lặp cùng một rule:
+Avoid duplicating the same rule:
 
-- Variable validation kiểm tra input format/range.
-- Policy kiểm tra invariant tổ chức xuyên nhiều workspace.
-- Run Task kiểm tra hệ thống ngoài như ticket approval.
-- Cost estimation cung cấp thông tin tài chính.
+- Variable validations check input formats/ranges.
+- Policies check organizational invariants across multiple workspaces.
+- Run Tasks check external systems such as ticket approvals.
+- Cost estimation provides financial signals.
 
-Nếu cùng một rule được triển khai ở nhiều nơi, xác định một nguồn chuẩn và vai trò của các lớp còn lại. Ví dụ policy có thể enforce encryption, trong khi module test kiểm tra contract và Run Task gửi kết quả tới hệ thống compliance.
+If the same rule exists in multiple places, establish one authoritative source and define each remaining layer's role. For example, policies can enforce encryption while module tests validate contracts and Run Tasks send results to compliance systems.
 
-### 12.3. Phân loại lỗi và phản ứng
+### 12.3. Classifying outcomes and responses
 
-| Kết quả | Ý nghĩa | Phản ứng phù hợp |
+| Result | Meaning | Appropriate response |
 |---|---|---|
-| Policy pass | Plan đạt quy tắc đã đánh giá | Tiếp tục các bước review khác |
-| Policy advisory violation | Có vi phạm khuyến nghị | Ghi nhận owner và kế hoạch khắc phục |
-| Soft-mandatory violation | Vi phạm cần xử lý hoặc override được phép | Sửa plan hoặc thực hiện exception có audit |
-| Hard-mandatory violation | Vi phạm bắt buộc | Sửa cấu hình/policy theo quy trình; không bypass run thông thường |
-| Run Task advisory | Integration cảnh báo hoặc không đạt advisory | Hiển thị và theo dõi, run có thể tiếp tục |
-| Mandatory Run Task failed | Điều kiện tích hợp không đạt | Dừng ở stage có khả năng chặn; điều tra endpoint/điều kiện |
-| Cost estimate tăng | Tín hiệu tài chính | Review delta, budget và business justification |
-| Cost estimate unavailable | Không đủ coverage/dữ liệu | Bổ sung nguồn FinOps; không coi là zero cost |
+| Policy pass | Plan satisfies evaluated rules | Continue remaining review steps |
+| Policy advisory violation | Advisory rule violated | Record owner and remediation plan |
+| Soft-mandatory violation | Violation requiring fix or permitted override | Fix plan or execute audited exception |
+| Hard-mandatory violation | Mandatory violation | Fix configuration/policy per process; do not bypass standard runs |
+| Run Task advisory | Integration warns or fails advisory | Surface and monitor; run may continue |
+| Mandatory Run Task failed | Integration prerequisite unmet | Halt at blocking stage; investigate endpoint/condition |
+| Cost estimate increased | Financial signal | Review delta, budget, and business justification |
+| Cost estimate unavailable | Insufficient coverage/data | Supplement with FinOps sources; never treat as zero cost |
 
-## 13. Thiết kế CI/CD và quản trị ngoại lệ
+## 13. Designing CI/CD and exception governance
 
-### 13.1. Pull request
+### 13.1. Pull requests
 
-Trong pull request:
+In pull requests:
 
-- Tạo speculative plan.
-- Chạy policy checks trên plan.
-- Hiển thị cost estimate khi được hỗ trợ.
-- Chạy post-plan Run Tasks cần thiết.
-- Lưu liên kết tới run, policy result và task result.
-- Yêu cầu reviewer xem create/update/replace/destroy và cost delta.
+- Generate a speculative plan.
+- Run policy checks on the plan.
+- Display cost estimates when supported.
+- Run necessary post-plan Run Tasks.
+- Link to the run, policy results, and task results.
+- Require reviewers to inspect creates/updates/replaces/destroys and cost deltas.
 
 ### 13.2. Apply
 
-Trước apply:
+Before apply:
 
-- Xác nhận plan thuộc đúng commit và workspace.
-- Xác nhận policy bắt buộc đã đạt.
-- Xác nhận Run Tasks mandatory đã hoàn tất.
-- Xác nhận approval và change window.
-- Dùng provider identity có quyền tối thiểu.
+- Confirm the plan belongs to the right commit and workspace.
+- Confirm mandatory policies passed.
+- Confirm mandatory Run Tasks completed.
+- Confirm approval and change window.
+- Use a least-privilege provider identity.
 
-Sau apply, ghi lại state version, run ID và kết quả task hậu kiểm.
+After apply, record the state version, run ID, and post-apply task outcomes.
 
 ### 13.3. Exception workflow
 
-Nếu policy hoặc task có cơ chế override:
+If policies or tasks support overrides:
 
-1. Yêu cầu lý do cụ thể.
-2. Gắn ticket/incident hoặc business approval.
-3. Xác định resource và thời hạn exception.
-4. Ghi lại người phê duyệt và người thực hiện.
-5. Theo dõi remediation deadline.
-6. Đóng exception sau khi cấu hình đáp ứng policy.
+1. Require a concrete justification.
+2. Link a ticket/incident or business approval.
+3. Specify the affected resources and exception expiration.
+4. Record the approver and executor.
+5. Track the remediation deadline.
+6. Close the exception once configuration satisfies the policy.
 
-Không dùng một exception vĩnh viễn để che vi phạm lặp lại.
+Never use a permanent exception to mask recurring violations.
 
-### 13.4. Không để integration outage làm mất kiểm soát
+### 13.4. Do not lose control during integration outages
 
-Nếu Run Task endpoint không khả dụng, xác định task đang ở advisory hay mandatory. Với mandatory gate, dừng apply cho đến khi endpoint phục hồi hoặc exception được phê duyệt theo policy. Không tự đổi task thành advisory chỉ để giải phóng deployment.
+If a Run Task endpoint is unavailable, check whether the task is advisory or mandatory. For mandatory gates, pause applies until the endpoint recovers or a policy-compliant exception is approved. Never downgrade a task to advisory solely to push a deployment through.
 
-Với policy service hoặc cost estimation không khả dụng, theo dõi trạng thái run và xử lý theo behavior của nền tảng; không suy đoán rằng kiểm tra đã pass.
+If policy services or cost estimation are unavailable, monitor run status and follow platform behavior; never assume checks passed.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Policy set không chạy trên workspace | Scope/assignment không khớp | Kiểm tra policy set scope và workspace membership |
-| Policy fail ở resource không liên quan | Rule quá rộng hoặc xử lý resource type chưa đúng | Giới hạn theo type/mode và kiểm thử plan fixtures |
-| Soft-mandatory bị chặn | Người chạy không có quyền override hoặc policy có hard enforcement | Kiểm tra enforcement level và quyền; không bypass bằng credential khác |
-| Run Task không được gọi | Stage/workspace association sai hoặc run không đi qua stage đó | Kiểm tra task assignment và run lifecycle |
-| Run Task timeout/unreachable | Endpoint, TLS, auth hoặc network lỗi | Kiểm tra health, auth, timeout và log đã mask |
-| Mandatory task block run | Điều kiện ngoài chưa đạt hoặc integration lỗi | Xem task message, sửa điều kiện hoặc xử lý outage có audit |
-| Post-apply task fail | Hệ thống đích không nhận cập nhật sau apply | Retry idempotent và reconciliation; không coi là rollback |
-| Cost estimate trống | Workspace/plan/resource không được hỗ trợ hoặc thiếu dữ liệu | Kiểm tra coverage và bổ sung FinOps source |
-| Estimate thấp hơn billing | Usage, discount, traffic hoặc resource ngoài coverage | Đối chiếu cloud billing và assumptions |
-| Estimate tăng bất thường | Region, size, count hoặc replacement thay đổi | So sánh từng resource và cost delta |
+| Policy set does not run on workspace | Scope/assignment mismatch | Check policy set scope and workspace membership |
+| Policy fails on unrelated resources | Rule too broad or wrong resource type handling | Filter by type/mode and test with plan fixtures |
+| Soft-mandatory blocked | Runner lacks override rights or policy uses hard enforcement | Check enforcement level and permissions; do not bypass via other credentials |
+| Run Task never invoked | Wrong stage/workspace association or run skipped that stage | Check task assignment and run lifecycle |
+| Run Task timeout/unreachable | Endpoint, TLS, auth, or network error | Check health, auth, timeout, and masked logs |
+| Mandatory task blocks run | External prerequisite unmet or integration error | Inspect task message, fix condition, or handle outage with audit |
+| Post-apply task fails | Target system missed post-apply update | Perform idempotent retry and reconciliation; do not treat as rollback |
+| Cost estimate blank | Workspace/plan/resource unsupported or missing data | Check coverage and supplement with FinOps sources |
+| Estimate lower than billing | Usage, discounts, traffic, or out-of-coverage resources | Reconcile against cloud billing and assumptions |
+| Estimate spikes unexpectedly | Region, size, count, or replacement changed | Compare per-resource breakdown and cost delta |
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
 ### Policy checks
 
-- [ ] Policy set có owner, source và version rõ ràng.
-- [ ] Scope policy đúng organization/project/workspace.
-- [ ] Rule kiểm tra invariant, không khóa implementation nội bộ không cần thiết.
-- [ ] Enforcement level phù hợp với mức rủi ro.
-- [ ] Advisory/soft-mandatory/hard-mandatory được hiểu đúng theo engine.
-- [ ] Policy có test fixtures và thông báo sửa lỗi cụ thể.
-- [ ] Exception/override có approval và audit.
+- [ ] Policy sets have clear owners, sources, and versions.
+- [ ] Policy scope targets the right organization/project/workspace.
+- [ ] Rules enforce invariants without locking unnecessary internal implementations.
+- [ ] Enforcement levels align with risk.
+- [ ] Advisory/soft-mandatory/hard-mandatory behaviors are understood per engine.
+- [ ] Policies include test fixtures and actionable error messages.
+- [ ] Exceptions/overrides require approval and auditing.
 
 ### Run Tasks
 
-- [ ] Task được gắn vào đúng workspace và stage.
-- [ ] Mandatory/advisory mode phù hợp với hậu quả khi integration lỗi.
-- [ ] Endpoint có xác thực và TLS.
-- [ ] Payload được tối thiểu hóa và bảo vệ.
-- [ ] Task xử lý retry/idempotency và timeout.
-- [ ] Owner/SLA và quy trình outage đã xác định.
-- [ ] Post-apply task được hiểu là hậu kiểm, không phải gate trước apply.
+- [ ] Tasks are bound to the right workspaces and stages.
+- [ ] Mandatory/advisory modes reflect the impact of integration outages.
+- [ ] Endpoints enforce authentication and TLS.
+- [ ] Payloads are minimized and protected.
+- [ ] Tasks handle retries/idempotency and timeouts.
+- [ ] Owners/SLAs and outage procedures are defined.
+- [ ] Post-apply tasks are treated as post-checks, not pre-apply gates.
 
 ### Cost estimation
 
-- [ ] Feature được hỗ trợ trong plan/edition và workspace hiện tại.
-- [ ] Resource coverage và pricing assumptions đã được hiểu.
-- [ ] Estimate được coi là ước tính, không phải hóa đơn.
-- [ ] Resource không được hỗ trợ không bị coi là zero cost.
-- [ ] Cost delta được review theo resource và environment.
-- [ ] Budget gate dùng policy/integration riêng khi cần.
-- [ ] Billing thực tế được đối chiếu với hệ thống FinOps.
+- [ ] Feature is supported in the current plan/edition and workspace.
+- [ ] Resource coverage and pricing assumptions are understood.
+- [ ] Estimates are treated as approximations, not invoices.
+- [ ] Unsupported resources are never assumed to be zero cost.
+- [ ] Cost deltas are reviewed per resource and environment.
+- [ ] Budget gates use separate policies/integrations when needed.
+- [ ] Actual billing is reconciled in FinOps systems.
 
 ### Run workflow
 
-- [ ] Plan, policy, task và cost results có liên kết với cùng run/commit.
-- [ ] Apply chỉ diễn ra sau approval và các mandatory checks.
-- [ ] Provider identity và integration credentials có quyền tối thiểu.
-- [ ] Logs, plan data và task payload không làm lộ secret.
-- [ ] Exception có owner, thời hạn và audit trail.
-- [ ] Sau apply có state version, result và reconciliation record.
+- [ ] Plan, policy, task, and cost results link to the same run/commit.
+- [ ] Apply proceeds only after approvals and mandatory checks.
+- [ ] Provider identities and integration credentials hold least privilege.
+- [ ] Logs, plan data, and task payloads never expose secrets.
+- [ ] Exceptions have owners, expirations, and audit trails.
+- [ ] Post-apply records include state versions, results, and reconciliation logs.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-assessment questions
 
-1. Policy checks, Run Tasks và cost estimation trả lời những câu hỏi khác nhau nào?
-2. Vì sao policy set nên được quản lý và version hóa tập trung?
-3. Advisory, soft-mandatory và hard-mandatory khác nhau ra sao?
-4. Vì sao cần xác minh enforcement behavior theo policy engine?
-5. Pre-plan, post-plan, pre-apply và post-apply Run Tasks khác nhau ở thời điểm nào?
-6. Vì sao post-apply task không thể ngăn apply đã hoàn tất?
-7. Mandatory Run Task có thể ảnh hưởng availability của deployment như thế nào?
-8. Vì sao Run Task endpoint cần idempotency, TLS và xác thực?
-9. Cost estimation dựa trên loại dữ liệu nào và có những giới hạn gì?
-10. Vì sao resource không có estimate không đồng nghĩa miễn phí?
-11. Cost estimation tự động chặn apply khi vượt budget không?
-12. Làm thế nào kết hợp policy, Run Tasks và cost estimation mà không lặp kiểm tra?
+1. What different questions do policy checks, Run Tasks, and cost estimation answer?
+2. Why should policy sets be centrally managed and versioned?
+3. How do advisory, soft-mandatory, and hard-mandatory differ?
+4. Why is it necessary to verify enforcement behavior per policy engine?
+5. How do pre-plan, post-plan, pre-apply, and post-apply Run Tasks differ in timing?
+6. Why can a post-apply task not prevent an apply that already finished?
+7. How can a mandatory Run Task affect deployment availability?
+8. Why do Run Task endpoints require idempotency, TLS, and authentication?
+9. What data does cost estimation rely on and what are its limitations?
+10. Why does an unestimated resource not mean it is free?
+11. Does cost estimation automatically block applies when a budget is exceeded?
+12. How do you combine policies, Run Tasks, and cost estimation without duplicating checks?
 
-Người học sẵn sàng tích hợp các cơ chế kiểm soát trong HCP Terraform khi có thể chọn đúng lớp cho từng yêu cầu, đặt gate ở đúng giai đoạn run, bảo vệ dữ liệu gửi tới integration và diễn giải cost estimate theo đúng phạm vi hỗ trợ.
+Learners are ready to integrate control mechanisms in HCP Terraform when they can select the right layer for each requirement, place gates at the right run stage, protect data sent to integrations, and interpret cost estimates within their supported scope.

@@ -1,21 +1,21 @@
-# Subscription không bền vững và hành vi khi consumer ngoại tuyến
+# Non-Durable Subscriptions and Offline Consumer Behavior
 
-## 1. Quy tắc cốt lõi: non-durable subscriber chỉ nhận khi subscription còn hoạt động
+## 1. Core Rule: A Non-Durable Subscriber Receives Only While the Subscription Is Active
 
-Trong mô hình **publish/subscribe** của JMS, một **non-durable subscription** (subscription không bền vững) trên **topic** dành cho luồng thông điệp mà ứng dụng chỉ cần nhận khi đang tham gia. Broker không có nghĩa vụ giữ các thông điệp đã xuất bản trong khoảng thời gian subscription đó **không tồn tại** để phát lại cho lần kết nối sau.
+In the JMS **publish/subscribe** model, a **non-durable subscription** on a **topic** is intended for message streams that an application only needs while actively participating. The broker is not obligated to retain messages published while that subscription **did not exist** to replay upon a later connection.
 
-Giả sử hệ thống cập nhật vị trí xe theo thời gian thực:
+Suppose a system broadcasts real-time vehicle positions:
 
-- 10:00:00 — ứng dụng giám sát A mở non-durable subscription vào topic **fleet.positions**.
-- 10:00:01 — producer gửi vị trí **P1**; A có thể nhận P1.
-- 10:00:02 — A đóng consumer và ngắt kết nối; subscription của A kết thúc.
-- 10:00:03 — producer gửi **P2**, nhưng A không còn subscription hoạt động.
-- 10:00:04 — A kết nối lại và tạo một **non-durable subscription mới**.
-- 10:00:05 — producer gửi **P3**; A có thể nhận P3.
+- 10:00:00 — monitoring application A opens a non-durable subscription on the topic **fleet.positions**.
+- 10:00:01 — producer sends position **P1**; A can receive P1.
+- 10:00:02 — A closes its consumer and disconnects; A's subscription ends.
+- 10:00:03 — producer sends **P2**, while A no longer has an active subscription.
+- 10:00:04 — A reconnects and creates a **new non-durable subscription**.
+- 10:00:05 — producer sends **P3**; A can receive P3.
 
-**A không được phát bù P2 chỉ vì đã từng subscribe cùng tên topic.** Đây là hành vi cần nhớ trong phần **Queue và Topic** của module ActiveMQ Classic/Artemis. Tên topic giống nhau qua các lần kết nối không biến non-durable subscription thành subscription có lịch sử.
+**A does not receive a replay of P2 merely because it previously subscribed to the same topic name.** This is an essential behavior in the **Queues and Topics** section for ActiveMQ Classic/Artemis. Using the same topic name across connections does not turn a non-durable subscription into one with history.
 
-> **Phạm vi quan trọng:** Quy tắc nói về **subscriber cụ thể**. Nếu B vẫn đang subscribe topic khi P2 được gửi, B vẫn có thể nhận P2. Message không nhất thiết “biến mất khỏi toàn bộ broker”; nó chỉ không được lưu để trả cho A sau khi A đăng ký lại.
+> **Important scope:** The rule applies to the **specific subscriber**. If B remained subscribed to the topic when P2 was sent, B can still receive P2. The message does not necessarily "disappear from the entire broker"; it simply is not saved to deliver to A after A re-subscribes.
 
 ~~~mermaid
 sequenceDiagram
@@ -33,80 +33,80 @@ sequenceDiagram
     A->>T: Close consumer / disconnect
     P->>T: Publish P2
     T-->>B: P2
-    Note over A,T: A không có subscription để nhận P2
-    A->>T: Subscribe lại (subscription mới)
+    Note over A,T: A has no subscription to receive P2
+    A->>T: Re-subscribe (new subscription)
     P->>T: Publish P3
     T-->>A: P3
     T-->>B: P3
 ~~~
 
-**Producer gửi thành công không chứng minh mọi consumer từng quan tâm đã nhận message.** Thành công ở phía producer xác nhận thao tác gửi theo hợp đồng JMS/broker; nó không cam kết có subscriber hoạt động hoặc mỗi subscriber đã xử lý nghiệp vụ.
+**A successful producer send does not prove every interested consumer received the message.** Producer-side success confirms the send operation under the JMS/broker contract; it does not promise that any subscriber is active or that every subscriber completed business processing.
 
-## 2. “Ngoại tuyến” cần được định nghĩa chính xác
+## 2. "Offline" Must Be Defined Precisely
 
-Không phải mọi trường hợp ứng dụng **chưa xử lý** message đều đồng nghĩa với non-durable subscription đã kết thúc.
+Not every situation where an application **has not yet processed** a message means its non-durable subscription has ended.
 
-| Trạng thái của ứng dụng A | Subscription còn tồn tại? | Điều gì có thể xảy ra với message mới? |
+| State of application A | Does the subscription still exist? | What can happen to new messages? |
 | --- | --- | --- |
-| A chưa từng tạo consumer trên topic | Không | Không có bản sao dành riêng cho A để nhận về sau |
-| A tạo consumer và đang nhận bình thường | Có | Message phù hợp có thể được dispatch/đệm cho A |
-| A vẫn giữ kết nối và consumer nhưng xử lý chậm | Thường còn | Message có thể chờ trong buffer/queue của subscription, chịu giới hạn tài nguyên và chính sách broker |
-| A gọi **consumer.close()**, hoặc đóng session/context/connection | Non-durable subscription tương ứng kết thúc khi broker xử lý việc đóng | Message phát sau thời điểm đó không được giữ cho A |
-| Mạng đứt đột ngột nhưng broker chưa phát hiện | Trạng thái chuyển tiếp, chưa chắc chắn | Một số message có thể đang in-flight hoặc được route trước khi broker thu hồi subscription; không được dựa vào chúng để replay |
-| A kết nối lại và gọi **createConsumer(topic)** | Một subscription mới | Nhận các message đủ điều kiện kể từ khi subscription mới được thiết lập, không tự nhận lịch sử của subscription cũ |
-| Broker restart làm kết nối non-durable cũ mất hiệu lực | Không còn subscription cũ | Client reconnect phải subscribe lại; không có bảo đảm bù message cho khoảng offline |
+| A has never created a consumer on the topic | No | No copy is reserved for A to receive later |
+| A created a consumer and is receiving normally | Yes | Matching messages can be dispatched/buffered for A |
+| A keeps the connection and consumer open but processes slowly | Usually yes | Messages can wait in the subscription's buffer/queue, subject to resource limits and broker policies |
+| A calls **consumer.close()**, or closes the session/context/connection | The corresponding non-durable subscription ends once the broker processes the close | Messages published after that point are not kept for A |
+| Network drops abruptly before the broker detects it | Transitional state, uncertain | Some messages may be in-flight or routed before the broker cleans up the subscription; do not rely on them for replay |
+| A reconnects and calls **createConsumer(topic)** | A new subscription | Receives eligible messages from when the new subscription is established; does not automatically get old subscription history |
+| Broker restart invalidates old non-durable connections | Old subscription no longer exists | Reconnecting clients must re-subscribe; no catch-up guarantee for the offline window |
 
-Các thời điểm **đóng TCP ở client**, **broker phát hiện connection chết**, **consumer được đăng ký ở broker** và **ứng dụng bắt đầu gọi receive()** có thể lệch nhau. Vì thế không nên viết quy tắc đơn giản kiểu “process vừa mất mạng đúng 1 ms thì chắc chắn message P2 bị xóa ngay”. Điều được bảo đảm ở cấp mô hình là: **non-durable subscription không cung cấp cơ chế lưu các message phát trong khoảng subscription không hoạt động để phát bù sau khi tạo lại**.
+The timestamps for **closing TCP on the client**, **the broker detecting a dead connection**, **consumer registration at the broker**, and **the application calling receive()** can differ. Therefore, do not write overly simplistic rules like "the exact millisecond the process loses network, P2 is guaranteed deleted immediately." What the model guarantees is: **a non-durable subscription provides no mechanism to retain messages published while the subscription is inactive and replay them after recreation**.
 
-### Sự khác nhau giữa “chưa xử lý” và “không có subscription”
+### Difference Between "Not Yet Processed" and "No Subscription"
 
-Khi A đang subscribe nhưng callback xử lý bị nghẽn, broker có thể đang giữ message trong vùng đệm hoặc queue liên kết với subscription. Việc còn subscription hoạt động cho phép message được phân phối và có thể redeliver theo quy tắc acknowledgment. Ngược lại, khi A đóng non-durable consumer, **quyền nhận message của subscription đó kết thúc**; một message mới phát lúc này không nằm trong backlog dành cho A.
+When A is subscribed but its processing callback stalls, the broker may hold messages in the buffer or queue associated with the subscription. Having an active subscription allows messages to be delivered and potentially redelivered per acknowledgment rules. Conversely, when A closes a non-durable consumer, **that subscription's eligibility to receive messages ends**; a new message published then does not enter a backlog for A.
 
-Đây cũng là lý do không thể kết luận “topic làm mất message” chỉ từ việc một consumer nhận ít event hơn producer gửi: phải quan sát **thời gian subscription hoạt động**, bộ lọc selector, TTL, kết nối, ack và tình trạng broker.
+This is also why you cannot conclude "the topic lost messages" solely because a consumer received fewer events than the producer sent: you must inspect **subscription active intervals**, selectors, TTL, connectivity, ACKs, and broker health.
 
-## 3. Hành vi theo thời điểm publish và số lượng subscriber
+## 3. Behavior by Publish Timing and Number of Subscribers
 
-Xét topic **orders.events** với hai non-durable subscriber A và B độc lập.
+Consider topic **orders.events** with two independent non-durable subscribers A and B.
 
-| Thời điểm | A | B | Message publish | Kết quả mong đợi |
+| Time | A | B | Published message | Expected outcome |
 | --- | --- | --- | --- | --- |
-| t0 | Chưa subscribe | Chưa subscribe | M0 | Không có bản sao lưu cho A/B |
-| t1 | Online | Online | M1 | A và B mỗi bên có thể nhận một bản phân phối |
-| t2 | Offline, subscription đã kết thúc | Online | M2 | B vẫn nhận; A không được phát bù M2 |
-| t3 | Subscribe lại | Online | M3 | A và B nhận được M3 |
-| t4 | Offline | Offline | M4 | Không có non-durable subscriber nào để phân phối |
-| t5 | A subscribe lại | Offline | Không publish | A không tự nhận M4 |
+| t0 | Not subscribed | Not subscribed | M0 | No copy stored for A/B |
+| t1 | Online | Online | M1 | Both A and B can receive a delivery |
+| t2 | Offline, subscription ended | Online | M2 | B still receives; A does not receive a replay of M2 |
+| t3 | Re-subscribed | Online | M3 | Both A and B receive M3 |
+| t4 | Offline | Offline | M4 | No non-durable subscriber to deliver to |
+| t5 | A re-subscribes | Offline | Nothing published | A does not automatically receive M4 |
 
-Trong JMS topic thông thường, hai subscription độc lập là **hai đối tượng nhận**: M1 được phân phối cho cả A lẫn B, không theo kiểu mỗi message chỉ có một người thắng. Một topic cũng có thể có **durable subscriptions** bên cạnh những non-durable subscription; message M2 có thể được giữ cho durable subscriber đã đăng ký trước, dù A bỏ lỡ.
+In a standard JMS topic, two independent subscriptions are **two receivers**: M1 is delivered to both A and B, not winner-take-all per message. A topic may also have **durable subscriptions** alongside non-durable ones; M2 can be retained for a pre-registered durable subscriber even though A missed it.
 
-### PERSISTENT không làm non-durable subscription trở nên durable
+### PERSISTENT Does Not Make a Non-Durable Subscription Durable
 
-Đặt producer gửi bằng **DeliveryMode.PERSISTENT** không có nghĩa broker sẽ lưu message cho mọi người có thể subscribe trong tương lai. Delivery mode quy định độ bền của các bản phân phối mà broker **có trách nhiệm giữ** theo kiểu destination và subscription hiện có. Khi không có non-durable subscription của A lúc gửi, không hình thành cam kết lưu một bản sao cho A.
+Configuring the producer with **DeliveryMode.PERSISTENT** does not instruct the broker to store messages for anyone who might subscribe in the future. Delivery mode specifies the durability of deliveries that the broker **is responsible for keeping** given the existing destination and subscription types. When A has no non-durable subscription at send time, no commitment is created to retain a copy for A.
 
-Tương tự, tăng **message TTL**, tăng kích thước journal hoặc bật persistence không tạo ra “lịch sử topic” dành cho non-durable consumer mới. Nếu muốn A bắt kịp message phát lúc ngoại tuyến, cần một thiết kế giữ backlog như **durable subscription** hoặc event store/replay phù hợp.
+Likewise, increasing **message TTL**, expanding journal size, or enabling persistence does not create a "topic history" for new non-durable consumers. If A must catch up on messages sent while offline, use a backlog-retaining design such as a **durable subscription** or an appropriate event store/replay mechanism.
 
-### Subscription selector ảnh hưởng đến những gì được nhận
+### Subscription Selectors Affect What Is Received
 
-Một consumer được tạo với selector, ví dụ **eventType = 'OrderPlaced'**, chỉ được phát các message đáp ứng selector. Message **OrderCancelled** không đến consumer đó ngay cả khi subscription đang hoạt động. Khi điều tra khoảng trống dữ liệu, cần phân biệt **offline**, **selector loại bỏ message**, **TTL hết hạn** và **message đã được dispatch nhưng chưa được xử lý**.
+A consumer created with a selector, such as **eventType = 'OrderPlaced'**, receives only messages matching the selector. An **OrderCancelled** message will not reach that consumer even while its subscription is active. When investigating data gaps, distinguish **offline**, **filtered out by selector**, **expired by TTL**, and **dispatched but not yet processed**.
 
-## 4. ActiveMQ Classic và Artemis thực hiện non-durable topic ra sao?
+## 4. How ActiveMQ Classic and Artemis Implement Non-Durable Topics
 
-Hai sản phẩm đều có API JMS cho **Topic** và **MessageConsumer**, nhưng cách biểu diễn routing bên trong không hoàn toàn giống nhau.
+Both products provide the JMS API for **Topic** and **MessageConsumer**, though internal routing representations differ slightly.
 
-| Vấn đề | ActiveMQ Classic | ActiveMQ Artemis |
+| Aspect | ActiveMQ Classic | ActiveMQ Artemis |
 | --- | --- | --- |
-| Khái niệm phía Java | **Topic** và non-durable **MessageConsumer** | **Topic** và non-durable **JMSConsumer/MessageConsumer** |
-| Đường phân phối | Broker phát message đến subscription/consumer đang hoạt động | Topic JMS thường ánh xạ tới **MULTICAST address** và các **subscription queues** liên kết |
-| Khi đăng ký | Consumer trở thành điểm nhận topic | Broker/client tạo liên kết subscription, thường có queue không bền dành cho subscriber |
-| Khi đóng subscription | Broker thôi phân phối và không giữ backlog mới cho consumer đó | Subscription queue không bền được giải phóng/xóa theo lifecycle và chính sách tương ứng |
-| Khi mở consumer mới | Không tự khôi phục message bỏ lỡ | Một subscription/queue không bền mới được thiết lập; không tự phát lại backlog cũ |
-| Cấu hình cần kiểm tra | Chính sách topic, prefetch, advisory, plugin hoặc **retroactive consumer** nếu được bật | Routing type **MULTICAST**, auto-create/auto-delete, quyền tạo queue không bền và policy address |
+| Java-side concept | **Topic** and non-durable **MessageConsumer** | **Topic** and non-durable **JMSConsumer/MessageConsumer** |
+| Delivery path | Broker dispatches messages to active subscriptions/consumers | A JMS topic typically maps to a **MULTICAST address** and associated **subscription queues** |
+| Upon subscribing | Consumer becomes a topic receiver | Broker/client creates a subscription binding, typically with a non-durable queue for the subscriber |
+| Upon closing subscription | Broker stops delivering and retains no new backlog for that consumer | The non-durable subscription queue is released/deleted according to lifecycle and corresponding policies |
+| Upon opening a new consumer | Does not automatically recover missed messages | A new non-durable subscription/queue is created; old backlog is not replayed |
+| Configuration to inspect | Topic policies, prefetch, advisories, plugins, or **retroactive consumer** if enabled | **MULTICAST** routing type, auto-create/auto-delete, permissions to create non-durable queues, and address policies |
 
-Trong Artemis, cần phân biệt **address còn tồn tại** với **queue của subscription còn tồn tại**. Address topic có thể tồn tại nhiều năm; điều đó không có nghĩa mọi client đã ngắt kết nối đều có queue bền vững ở phía dưới. Ngay cả khi queue không bền còn hiển thị ngắn hạn do chính sách xóa trễ, **không được dựa vào nó** để bảo đảm lịch sử cho lần subscribe mới.
+In Artemis, distinguish **the address still existing** from **the subscription queue still existing**. A topic address can exist for years; that does not mean every disconnected client has a durable queue underneath. Even if a non-durable queue remains briefly visible due to delayed-delete policies, **do not rely on it** to guarantee history for a fresh subscription.
 
-### Cấu hình routing Artemis minh họa
+### Illustrative Artemis Routing Configuration
 
-Nếu broker Artemis không cho tự tạo address, administrator có thể khai báo **MULTICAST address** trong phần **addresses** của **broker.xml**:
+If an Artemis broker disables address auto-creation, an administrator can declare a **MULTICAST address** in the **addresses** section of **broker.xml**:
 
 ~~~xml
 <address name="lab.events.nonDurable">
@@ -114,9 +114,9 @@ Nếu broker Artemis không cho tự tạo address, administrator có thể khai
 </address>
 ~~~
 
-Đây là **đoạn bên trong cấu hình addresses hiện có**, không phải file broker.xml độc lập. **Không tạo một queue cố định duy nhất** dưới address rồi coi nó là non-durable subscription của mọi client: một queue cố định có thể biến các consumer thành nhóm tranh nhau message hoặc vô tình giữ backlog với lifecycle khác JMS topic.
+This is a **snippet inside an existing addresses configuration**, not a standalone `broker.xml` file. **Do not create a single static queue** under the address and treat it as every client's non-durable subscription: a static queue can turn consumers into competing receivers or unintentionally retain backlog with a lifecycle different from a JMS topic.
 
-Nếu broker dùng phân quyền theo role, một chính sách minh họa trong **security-settings** có thể cấp cho ứng dụng quyền publish và tạo/tiêu thụ subscription queue không bền:
+If the broker enforces role-based permissions, an illustrative policy in **security-settings** can grant the application rights to publish and create/consume non-durable subscription queues:
 
 ~~~xml
 <security-setting match="lab.events.nonDurable">
@@ -127,32 +127,32 @@ Nếu broker dùng phân quyền theo role, một chính sách minh họa trong 
 </security-setting>
 ~~~
 
-Các **role** phải thực sự được gắn với người dùng ở cấu hình security của instance. Phải ghép các đoạn XML vào đúng phần tử hiện có, xét thêm các security-setting có thể đang áp dụng và kiểm tra cấu hình trên release triển khai. Nếu bạn chỉ thử broker local theo cấu hình auto-create mặc định, không nhất thiết phải sửa broker.xml.
+The **roles** must actually be assigned to users in the instance's security configuration. Merge XML snippets into the proper existing elements, account for any other active `security-setting` blocks, and verify settings on your deployed release. If you are only testing a local broker with default auto-create settings, editing `broker.xml` is not strictly required.
 
-**ActiveMQ Classic** có các cơ chế mở rộng như **retroactive consumer** và recovery policy cho phép subscriber mới nhận một số thông điệp trước đó trong những cấu hình đặc biệt. Đây **không phải hành vi JMS non-durable mặc định**. Khi quan sát message cũ xuất hiện sau reconnect, cần kiểm tra đã bật tính năng này, plugin hoặc retained/replay riêng chưa; không dùng kết quả một broker cấu hình đặc biệt làm kỳ vọng chung cho toàn bộ ActiveMQ.
+**ActiveMQ Classic** has extensions such as **retroactive consumer** and recovery policies that let new subscribers receive some prior messages under specific configurations. That is **not default JMS non-durable behavior**. If old messages appear after reconnecting, check whether such features, plugins, or custom retained/replay mechanisms are enabled; do not extrapolate a specially configured broker's behavior as a general ActiveMQ rule.
 
-## 5. Thí nghiệm Java/JMS: hai subscriber, một bên ngoại tuyến
+## 5. Java/JMS Experiment: Two Subscribers, One Goes Offline
 
-Thí nghiệm sau trên **ActiveMQ Artemis** dùng **Jakarta Messaging (jakarta.jms)**. Một producer gửi bốn message **M1–M4**:
+The following experiment runs on **ActiveMQ Artemis** using **Jakarta Messaging (jakarta.jms)**. One producer sends four messages **M1–M4**:
 
-- M1: A và B đang online, **cả hai nhận**.
-- M2: A đã đóng consumer, B vẫn online, **chỉ B nhận**.
-- A subscribe lại: gọi **receive** trước khi gửi tiếp để xác nhận **không nhận bù M2**.
-- M3: A và B online, **cả hai nhận**.
-- M4: cả A và B đã đóng consumer; một subscriber mới tạo sau đó **không được nhận bù M4**.
+- M1: A and B are online, **both receive**.
+- M2: A has closed its consumer, B remains online, **only B receives**.
+- A re-subscribes: calls **receive** before sending the next message to confirm **it does not catch up on M2**.
+- M3: A and B are online, **both receive**.
+- M4: both A and B have closed their consumers; a new subscriber created afterward **does not receive M4**.
 
-Để tránh nhận nhầm message của lần chạy khác trên cùng topic, mẫu đặt property **labRun** là UUID cho mọi message và sử dụng JMS selector tương ứng. Mẫu dùng **PERSISTENT** cố ý, nhằm chứng minh rằng delivery mode này vẫn không làm phát sinh backlog cho non-durable consumer ngoại tuyến.
+To avoid accidentally reading messages from other runs on the same topic, the sample sets a UUID **labRun** property on every message and uses a matching JMS selector. The sample deliberately uses **PERSISTENT** to prove that this delivery mode still creates no backlog for an offline non-durable consumer.
 
-### Chuẩn bị
+### Setup
 
-Cần JDK 17+, Maven và broker Artemis đang sẵn sàng. Trong ví dụ:
+JDK 17+, Maven, and a running Artemis broker are required. In this example:
 
-- **BROKER_URL** là URL đến cổng JMS của Artemis, mặc định **tcp://127.0.0.1:61616** nếu chạy một broker đơn lẻ.
-- Nếu chạy lab song song Classic và Artemis với Artemis được publish lên cổng host **61617**, đặt **BROKER_URL=tcp://127.0.0.1:61617**.
-- **BROKER_USER**, **BROKER_PASSWORD** là credential thực tế của Artemis; user phải có quyền **send**, **consume** và tạo non-durable subscription queue khi broker hạn chế quyền.
-- Topic tên **lab.events.nonDurable**; nếu broker tắt tự tạo address, cấu hình MULTICAST như mục 4.
+- **BROKER_URL** is the URL to Artemis's JMS port, defaulting to **tcp://127.0.0.1:61616** when running a single broker.
+- If running Classic and Artemis side by side with Artemis exposed on host port **61617**, set **BROKER_URL=tcp://127.0.0.1:61617**.
+- **BROKER_USER** and **BROKER_PASSWORD** are actual Artemis credentials; the user needs **send**, **consume**, and non-durable subscription queue creation permissions when the broker restricts access.
+- Topic name **lab.events.nonDurable**; if the broker disables address auto-creation, configure MULTICAST as in Section 4.
 
-Ví dụ Maven **pom.xml** tối thiểu (phiên bản chỉ để tái hiện mã mẫu; trong dự án cần đối chiếu compatibility của broker/client ở release sử dụng):
+Minimal Maven **pom.xml** example (versions are only for reproducing the sample; in real projects check broker/client compatibility for your release):
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -191,7 +191,7 @@ Ví dụ Maven **pom.xml** tối thiểu (phiên bản chỉ để tái hiện m
 </project>
 ~~~
 
-Tạo **src/main/java/NonDurableTopicLab.java**:
+Create **src/main/java/NonDurableTopicLab.java**:
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -217,7 +217,7 @@ public final class NonDurableTopicLab {
                 System.getenv("BROKER_PASSWORD"), "Missing BROKER_PASSWORD");
 
         String runId = UUID.randomUUID().toString();
-        // UUID chỉ có chữ số, chữ và dấu gạch nối: an toàn trong literal selector này.
+        // UUID contains only digits, letters, and hyphens: safe in this selector literal.
         String selector = "labRun = '" + runId + "'";
 
         ActiveMQConnectionFactory factory =
@@ -227,12 +227,12 @@ public final class NonDurableTopicLab {
                 user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
             Topic topic = publisher.createTopic("lab.events.nonDurable");
 
-            // B online xuyên suốt M1, M2 và M3.
+            // B remains online across M1, M2, and M3.
             try (JMSContext subscriberB = factory.createContext(
                     user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
                 JMSConsumer b = subscriberB.createConsumer(topic, selector);
 
-                // A online khi M1 xuất hiện.
+                // A is online when M1 is published.
                 try (JMSContext subscriberA1 = factory.createContext(
                         user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
                     JMSConsumer a1 =
@@ -241,13 +241,13 @@ public final class NonDurableTopicLab {
                     publish(publisher, topic, runId, "M1");
                     expect(a1, "M1", "A");
                     expect(b, "M1", "B");
-                } // Đóng A1: non-durable subscription của A kết thúc.
+                } // Closing A1 ends A's non-durable subscription.
 
-                // A offline. B vẫn có subscription đang hoạt động.
+                // A is offline. B still has an active subscription.
                 publish(publisher, topic, runId, "M2");
                 expect(b, "M2", "B");
 
-                // Tạo lại consumer A => subscription mới.
+                // Recreate consumer A => new subscription.
                 try (JMSContext subscriberA2 = factory.createContext(
                         user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
                     JMSConsumer a2 =
@@ -258,9 +258,9 @@ public final class NonDurableTopicLab {
                     expect(a2, "M3", "A reconnect");
                     expect(b, "M3", "B");
                 }
-            } // Lúc này A và B đều offline.
+            } // Now both A and B are offline.
 
-            // Không có subscription nào thuộc lượt chạy này đang hoạt động.
+            // No subscription for this run is active.
             publish(publisher, topic, runId, "M4");
 
             try (JMSContext subscriberA3 = factory.createContext(
@@ -271,8 +271,8 @@ public final class NonDurableTopicLab {
             }
         }
 
-        System.out.println("PASS: non-durable subscription không phát bù"
-                + " message trong khoảng offline");
+        System.out.println("PASS: non-durable subscription does not replay"
+                + " messages missed while offline");
     }
 
     private static void publish(
@@ -315,7 +315,7 @@ public final class NonDurableTopicLab {
 }
 ~~~
 
-Cách chạy trên **PowerShell**, với password do bạn đã đặt trên broker:
+How to run in **PowerShell**, using the password configured on your broker:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61617"
@@ -325,11 +325,11 @@ $env:BROKER_PASSWORD = "<your-artemis-password>"
 mvn -q compile exec:java "-Dexec.mainClass=NonDurableTopicLab"
 ~~~
 
-Nếu Artemis chạy trên cổng host 61616 thì sửa **BROKER_URL** tương ứng. Trong PowerShell, đừng sao chép literal **<your-artemis-password>** làm mật khẩu thật. Khi chạy Maven với lệnh trên, terminal Java dùng chính environment variables của terminal đó; Docker Compose **.env** không tự động nạp chúng vào tiến trình Maven.
+If Artemis listens on host port 61616, adjust **BROKER_URL** accordingly. In PowerShell, do not copy literal **<your-artemis-password>** as the real password. When running Maven with this command, the Java process inherits environment variables from that terminal; a Docker Compose **.env** file is not automatically loaded into the Maven process.
 
-### Đọc kết quả
+### Reading the Output
 
-Đầu ra hợp lệ (thứ tự các dòng **PUBLISH/RECEIVED** theo luồng chương trình):
+Valid output (the order of **PUBLISH/RECEIVED** lines follows program flow):
 
 ~~~text
 PUBLISH M1
@@ -343,18 +343,18 @@ A reconnect RECEIVED M3
 B RECEIVED M3
 PUBLISH M4
 A after both offline MISSED M4 (expected)
-PASS: non-durable subscription không phát bù message trong khoảng offline
+PASS: non-durable subscription does not replay messages missed while offline
 ~~~
 
-Nếu **A reconnect** nhận M2, đừng lập tức kết luận tiêu chuẩn JMS tự lưu cho non-durable subscriber. Hãy kiểm tra có sử dụng nhầm **durable subscription**, plugin **retroactive/recovery**, subscription queue được cấu hình bền vững, selector/endpoint sai hoặc còn phiên subscriber cũ chưa thực sự đóng hay không. Nếu A không nhận được M1/M3 dù đang online, xem quyền tạo subscription queue, routing **MULTICAST**, selector, trạng thái connection và broker logs.
+If **A reconnect** receives M2, do not immediately conclude that standard JMS automatically retains messages for non-durable subscribers. Check whether a **durable subscription**, a **retroactive/recovery** plugin, a persistently configured subscription queue, a wrong selector/endpoint, or an unclosed previous subscriber session was involved. If A fails to receive M1/M3 while online, check subscription queue creation permissions, **MULTICAST** routing, selector, connection state, and broker logs.
 
-Bài thử dùng **AUTO_ACKNOWLEDGE** và **receive() đồng bộ**, vì trọng tâm là **subscription hiện diện tại thời điểm publish**. Nó không giả lập transaction database hay đảm bảo end-to-end exactly-once.
+The test uses **AUTO_ACKNOWLEDGE** and **synchronous receive()** because the focus is **subscription presence at publish time**. It does not simulate database transactions or guarantee end-to-end exactly-once delivery.
 
-## 6. Áp dụng cùng hành vi với ActiveMQ Classic
+## 6. Applying the Same Behavior in ActiveMQ Classic
 
-ActiveMQ Classic hỗ trợ cùng mô hình JMS non-durable topic, nhưng client API/package có thể khác Artemis. Với dòng client Classic sử dụng **javax.jms**, cách tạo consumer non-durable là **Session.createConsumer(topic)** hoặc **Session.createConsumer(topic, selector)**, không cần đăng ký **clientID + durable subscription name**.
+ActiveMQ Classic supports the same JMS non-durable topic model, though the client API/package may differ from Artemis. With Classic clients using **javax.jms**, creating a non-durable consumer uses **Session.createConsumer(topic)** or **Session.createConsumer(topic, selector)** without registering a **clientID + durable subscription name**.
 
-Ví dụ rút gọn phía Classic:
+Condensed Classic example:
 
 ~~~java
 import javax.jms.Connection;
@@ -366,8 +366,8 @@ import javax.jms.TextMessage;
 import javax.jms.Topic;
 import org.apache.activemq.ActiveMQConnectionFactory;
 
-// Đặt đoạn này trong phương thức throws Exception.
-// user/password/url lấy từ cấu hình ứng dụng, không hardcode.
+// Place inside a method that throws Exception.
+// Load user/password/url from app configuration, do not hardcode.
 ActiveMQConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://127.0.0.1:61616");
 Connection publisherConnection = factory.createConnection(user, password);
@@ -394,7 +394,7 @@ try {
     }
     System.out.println("Received: " + online.getText());
 
-    subscriber.close(); // Kết thúc non-durable subscription hiện tại.
+    subscriber.close(); // Ends the current non-durable subscription.
     producer.send(publisherSession.createTextMessage("OFFLINE"));
 
     MessageConsumer freshSubscriber = subscriberSession.createConsumer(topic);
@@ -418,20 +418,20 @@ try {
 }
 ~~~
 
-Sử dụng dependency **org.apache.activemq:activemq-client** tương thích với dòng Classic đang chạy. Đây là **đoạn logic mẫu** đặt trong phương thức Java có biến **user/password** và xử lý exception thích hợp; ví dụ Artemis ở mục 5 là chương trình chạy độc lập đầy đủ. Không trộn package **javax.jms** của ví dụ Classic với **jakarta.jms** của Artemis vào cùng file Java. Một số dòng/release Classic có biến thể client và mức hỗ trợ JMS API khác nhau; cần chọn dependency theo release thực tế.
+Use the **org.apache.activemq:activemq-client** dependency compatible with your running Classic release. This is a **sample logic snippet** to place inside a Java method with **user/password** variables and proper exception handling; the Artemis example in Section 5 is a full standalone program. Do not mix the **javax.jms** package from the Classic example with **jakarta.jms** from Artemis in the same Java file. Different Classic branches/releases have different client variants and JMS API support levels; pick the dependency matching your actual release.
 
-Điểm giống nhau không nằm ở tên lớp factory mà ở hành vi: **createConsumer** tạo non-durable subscription đang hoạt động; **close** kết thúc nó; **createConsumer** một lần nữa không đòi broker trả lại message publish ở khoảng trống.
+The commonality is not the factory class name, but the behavior: **createConsumer** creates an active non-durable subscription; **close** terminates it; calling **createConsumer** again does not ask the broker to return messages published during the gap.
 
-## 7. Điều gì xảy ra với message đã được dispatch nhưng chưa ACK?
+## 7. What Happens to Messages Dispatched but Not Yet ACKed?
 
-Không nên trộn hai câu hỏi:
+Do not conflate two questions:
 
-1. **Broker có subscription đang hoạt động để định tuyến message lúc publish không?**
-2. **Message đã được định tuyến đó được ACK/commit thành công chưa?**
+1. **Did the broker have an active subscription to route the message at publish time?**
+2. **Was that routed message successfully ACKed/committed?**
 
-Câu đầu quyết định liệu message có khả năng được giao đến A theo subscription hiện tại. Câu sau quyết định việc broker có thể redeliver một message đã giao **khi subscription và phiên xử lý còn phù hợp**.
+The first question determines whether the message could be delivered to A under the active subscription. The second determines whether the broker can redeliver an already-delivered message **while the subscription and processing session remain eligible**.
 
-Ví dụ, A tạo non-durable consumer và nhận P1 bằng **SESSION_TRANSACTED**:
+For example, A creates a non-durable consumer and receives P1 using **SESSION_TRANSACTED**:
 
 ~~~java
 try (JMSContext context = factory.createContext(
@@ -442,144 +442,144 @@ try (JMSContext context = factory.createContext(
     Message message = consumer.receive(5000);
     if (message != null) {
         try {
-            handleBusinessLogic(message); // Hàm của ứng dụng
-            context.commit();             // ACK các receive trong transaction JMS
+            handleBusinessLogic(message); // Application function
+            context.commit();             // ACKs receives in the JMS transaction
         } catch (Exception error) {
-            context.rollback();           // Có thể được redeliver theo policy
+            context.rollback();           // Can be redelivered per policy
             throw error;
         }
     }
 }
 ~~~
 
-Đoạn này minh họa **thứ tự xử lý/commit**, giả sử **factory**, **user**, **password** và **handleBusinessLogic** đã được cung cấp. Nếu rollback khi consumer/session vẫn đang hoạt động, message có thể được giao lại theo policy. Nhưng nếu client hoặc broker làm kết thúc **toàn bộ non-durable subscription**, ứng dụng không được giả định message chưa ACK sẽ tồn tại để cấp lại sau khi tạo subscription khác. Đây là một ranh giới độ tin cậy quan trọng: non-durable phù hợp với dữ liệu có thể bỏ qua, không phù hợp với nghiệp vụ buộc xử lý đủ mọi event.
+This snippet illustrates **processing/commit ordering**, assuming **factory**, **user**, **password**, and **handleBusinessLogic** are provided. If you roll back while the consumer/session is still active, the message can be redelivered per policy. However, if the client or broker terminates **the entire non-durable subscription**, the application must not assume unACKed messages remain available for a newly created subscription. This is an important reliability boundary: non-durable fits data where omissions are tolerable, not workflows where every event must be processed.
 
-### Các trường hợp thường bị nhầm
+### Commonly Misunderstood Cases
 
-- **AUTO_ACKNOWLEDGE:** nếu listener xử lý xong và trả bình thường hoặc lời gọi receive đồng bộ hoàn tất theo quy tắc JMS, provider có thể coi message đã được ACK; đừng đẩy side effect sang thread nền rồi trả callback quá sớm.
-- **CLIENT_ACKNOWLEDGE:** ứng dụng gọi **acknowledge()**; trong JMS, lời gọi này có thể ACK toàn bộ message đã tiêu thụ trong cùng session. Nó **không** làm subscriber thành durable.
-- **SESSION_TRANSACTED:** **commit()** xác nhận các receive trong transaction; **rollback()** cho phép redelivery khi còn subscription phù hợp. JMS transaction không tự bao trùm database riêng.
-- **JMSRedelivered/JMSXDeliveryCount:** giúp xem delivery lặp khi provider hỗ trợ nhưng không phải bằng chứng broker sẽ giữ thông điệp qua lúc non-durable subscription đã chấm dứt.
-- **DLQ:** một message được giao rồi thất bại nhiều lần có thể chịu redelivery/DLQ policy; message bị bỏ lỡ vì **không có non-durable subscription tại lúc publish** thường không thể “lấy lại từ DLQ” chỉ bằng việc reconnect.
+- **AUTO_ACKNOWLEDGE:** once a listener returns normally or a synchronous receive call finishes per JMS rules, the provider may treat the message as ACKed; do not offload side effects to a background thread and return from the callback prematurely.
+- **CLIENT_ACKNOWLEDGE:** the application calls **acknowledge()**; in JMS, this call can ACK all messages consumed within the same session. It does **not** make the subscriber durable.
+- **SESSION_TRANSACTED:** **commit()** confirms receives in the transaction; **rollback()** enables redelivery while a suitable subscription still exists. A JMS transaction does not automatically cover an external database.
+- **JMSRedelivered/JMSXDeliveryCount:** helps inspect redeliveries when supported by the provider, but is not proof that the broker retains messages after a non-durable subscription has ended.
+- **DLQ:** a message that is delivered and repeatedly fails may be governed by redelivery/DLQ policies; a message missed because **no non-durable subscription existed at publish time** usually cannot be "recovered from the DLQ" simply by reconnecting.
 
-## 8. Một subscriber offline khác với tất cả subscriber offline
+## 8. One Subscriber Offline vs. All Subscribers Offline
 
-Nếu hai consumer A và B subscribe cùng topic bằng **hai non-durable subscriptions độc lập**, mỗi consumer có một đường nhận của riêng mình. B vẫn online có thể nhận message M2 khi A offline. Sau khi A quay lại, A không được hưởng backlog của B.
+If two consumers A and B subscribe to the same topic using **two independent non-durable subscriptions**, each consumer has its own delivery path. B, remaining online, can receive M2 while A is offline. When A returns, A does not inherit B's backlog.
 
 ~~~mermaid
 flowchart TD
-    P[Producer publish M2] --> T[Topic]
-    T --> SA{Subscription A đang hoạt động?}
-    T --> SB{Subscription B đang hoạt động?}
-    SA -- Không --> MISS[A bỏ lỡ M2]
-    SB -- Có --> DELIVER[B nhận M2]
-    MISS --> NEW[A subscribe lại]
-    NEW --> FUTURE[A chỉ nhận message mới phù hợp]
+    P[Producer publishes M2] --> T[Topic]
+    T --> SA{Is Subscription A active?}
+    T --> SB{Is Subscription B active?}
+    SA -- No --> MISS[A misses M2]
+    SB -- Yes --> DELIVER[B receives M2]
+    MISS --> NEW[A re-subscribes]
+    NEW --> FUTURE[A receives only new matching messages]
 ~~~
 
-### Shared non-durable subscription là trường hợp khác
+### Shared Non-Durable Subscriptions Are a Different Case
 
-JMS có khái niệm **shared non-durable subscription**: nhiều consumer cùng chia sẻ **một subscription logic** thay vì mỗi consumer có bản phân phối riêng. Khi đó:
+JMS includes the concept of a **shared non-durable subscription**: multiple consumers share **one logical subscription** rather than each consumer receiving its own delivery stream. In that case:
 
-- Nếu A đóng nhưng **B vẫn đang tiêu thụ cùng shared subscription**, subscription vẫn còn hoạt động; message có thể tiếp tục được phân phối qua B.
-- Nếu **consumer cuối cùng** của shared non-durable subscription đóng và subscription kết thúc, message phát sau đó không được tích lũy để phát bù lần kết nối mới.
-- Các consumer chia sẻ một subscription thường **chia công việc** trong subscription đó; không phải mọi consumer đều nhận một bản sao của mỗi message.
+- If A closes while **B is still consuming from the same shared subscription**, the subscription remains active; messages can continue being delivered through B.
+- If **the last consumer** of the shared non-durable subscription closes and the subscription terminates, messages published afterward are not accumulated to replay on a new connection.
+- Consumers sharing a subscription normally **split work** within that subscription; not every consumer receives a copy of every message.
 
-Trên Classic và Artemis, **khả năng hỗ trợ và API shared subscription phụ thuộc phiên bản JMS/client và broker**. Khi học hành vi offline, phải xác định bạn đang dùng **mỗi client một subscription riêng** hay **nhiều client chia sẻ một subscription**, nếu không phép đo số lượng message nhận sẽ gây hiểu nhầm.
+Across Classic and Artemis, **shared subscription support and APIs depend on the JMS/client and broker versions**. When studying offline behavior, verify whether you are using **one dedicated subscription per client** or **multiple clients sharing one subscription**, otherwise received message counts will be misleading.
 
-## 9. Khi nào phải chuyển sang durable subscription hoặc thiết kế khác?
+## 9. When Should You Switch to a Durable Subscription or Another Design?
 
-**Non-durable** phù hợp khi giá trị của thông điệp giảm nhanh và ứng dụng có thể hoạt động đúng dù bỏ lỡ một số bản cập nhật, ví dụ màn hình thống kê trực tiếp, trạng thái online, thay đổi vị trí gửi liên tục. Khi reconnect, ứng dụng có thể gọi API lấy **snapshot mới nhất** rồi tiếp tục nhận live events.
+**Non-durable** works well when message value decays quickly and the application remains correct even if some updates are skipped—for example, live metrics dashboards, online presence, or continuous location feeds. On reconnect, the application can call an API to fetch the **latest snapshot** and resume receiving live events.
 
-Nếu mọi event phải được xử lý, lựa chọn sẽ khác:
+If every event must be processed, the choice changes:
 
-| Nhu cầu | Non-durable topic | Lựa chọn phù hợp hơn |
+| Requirement | Non-durable topic | Better choice |
 | --- | --- | --- |
-| Chỉ cần cập nhật trực tiếp, bỏ lỡ trong lúc offline được | Phù hợp | Giữ non-durable + nạp snapshot lúc reconnect |
-| Mỗi dịch vụ cần nhận đầy đủ event kể cả khi ngừng bảo trì | Không phù hợp | **Durable topic subscription** có định danh ổn định |
-| Một công việc chỉ giao cho một worker trong nhóm | Không phải mô hình thích hợp | **Queue** với competing consumers |
-| Cần phát lại từ ngày/offset tùy ý hoặc tái dựng state | Không đáp ứng | Event log/event store có retention và replay |
-| Cần mỗi dịch vụ xử lý đủ và không lặp side effect | Không đủ | Durable subscription/queue + idempotency tại database |
-| Chỉ cần trạng thái hiện tại sau khi reconnect | Có thể dùng | Snapshot từ nguồn sự thật + non-durable live updates |
+| Live updates only; missing updates while offline is fine | Suitable | Keep non-durable + fetch snapshot on reconnect |
+| Each service must receive every event even across maintenance downtime | Not suitable | **Durable topic subscription** with a stable identity |
+| Each job should go to only one worker in a pool | Not the right model | **Queue** with competing consumers |
+| Must replay from arbitrary dates/offsets or rebuild state | Does not meet need | Event log / event store with retention and replay |
+| Each service must process completely without duplicate side effects | Not sufficient | Durable subscription/queue + database-level idempotency |
+| Need only current state after reconnect | Can be used | Snapshot from source of truth + non-durable live updates |
 
-Một **durable subscription** được đăng ký đúng theo JMS có thể giữ những message publish lúc subscriber tạm ngừng kết nối, phụ thuộc TTL, storage, quota, broker policy và điều kiện subscription tồn tại. Nhưng **durable** vẫn không đồng nghĩa exactly-once business processing: consumer phải xử lý redelivery, transaction và idempotency.
+A properly registered JMS **durable subscription** can retain messages published while a subscriber is temporarily disconnected, subject to TTL, storage, quotas, broker policies, and subscription existence. Yet **durable** still does not mean exactly-once business processing: consumers must handle redelivery, transactions, and idempotency.
 
-Ví dụ so sánh ngắn với **Jakarta JMS**: khi cần durable, ứng dụng tạo **durable consumer** có tên subscription ổn định (và client identity phù hợp với quy tắc JMS/provider), chứ không chỉ gọi lại **createConsumer(topic)**:
+Brief comparison with **Jakarta JMS**: when durability is required, the application creates a **durable consumer** with a stable subscription name (and client identity per JMS/provider rules), rather than simply calling **createConsumer(topic)** again:
 
 ~~~java
 JMSContext context = factory.createContext(
         user, password, JMSContext.AUTO_ACKNOWLEDGE);
-context.setClientID("inventory-service-01"); // Trước khi tạo consumer/start
+context.setClientID("inventory-service-01"); // Before creating consumer/starting
 Topic topic = context.createTopic("orders.events");
 JMSConsumer consumer =
         context.createDurableConsumer(topic, "inventory-orders-v1");
 ~~~
 
-Đây là **đoạn minh họa API**, chưa phải mã đầy đủ cho vòng đời durable subscription. Cần quản lý ổn định **clientID**, **subscriptionName**, quyền tạo durable queue và lifecycle unsubscribe theo đúng broker; với durable subscription không chia sẻ, không cho nhiều client đồng thời dùng cùng định danh theo cách xung đột. Non-durable thì không lưu lại một định danh như vậy chỉ bằng việc dùng chung tên topic.
+This is an **API illustration**, not complete code for durable subscription lifecycle management. You must stably manage **clientID**, **subscriptionName**, permissions to create durable queues, and unsubscribe lifecycles per broker rules; for unshared durable subscriptions, do not let multiple concurrent clients use the same identity in a conflicting manner. Non-durable subscriptions do not persist any such identity merely by reusing a topic name.
 
-### Thiết kế “snapshot + live” tránh khoảng trống khi khởi động
+### "Snapshot + Live" Design to Avoid Startup Gaps
 
-Nếu ứng dụng cần **trạng thái hiện tại** rồi theo dõi live updates, hãy định nghĩa rõ race giữa lúc lấy snapshot và lúc subscribe:
+If an application needs **current state** and then tracks live updates, handle the race between taking the snapshot and subscribing:
 
-1. Đăng ký live subscription.
-2. Lấy snapshot có **version/timestamp** từ nguồn dữ liệu chuẩn.
-3. Áp dụng các event có version mới hơn snapshot theo cơ chế buffer/reconcile.
-4. Nếu phát hiện thiếu version hoặc mất kết nối, lấy snapshot lại.
+1. Register the live subscription.
+2. Fetch a snapshot tagged with a **version/timestamp** from the canonical data source.
+3. Apply events with versions newer than the snapshot via buffering/reconciliation.
+4. If missing versions or connection loss are detected, re-fetch the snapshot.
 
-Đơn thuần **lấy snapshot trước rồi mới subscribe** có thể bỏ lỡ một cập nhật xảy ra giữa hai thao tác. Ngược lại, subscribe rồi lấy snapshot nhưng không có version/reconcile có thể áp dụng event cũ đè lên snapshot mới. Với dữ liệu quan trọng yêu cầu mọi thay đổi, durable subscription hoặc log có offset vẫn là thiết kế dễ kiểm chứng hơn.
+Simply **fetching the snapshot first and subscribing afterward** can miss an update occurring between the two steps. Conversely, subscribing first and fetching the snapshot without version reconciliation can apply older events over a newer snapshot. For critical data requiring every state change, durable subscriptions or offset-based logs remain easier to verify.
 
-## 10. Chẩn đoán hiện tượng “producer gửi 100 message, consumer nhận 73”
+## 10. Diagnosing "Producer Sent 100 Messages, Consumer Received 73"
 
-Một log kiểu **producer sent=100** và **subscriber received=73** chưa đủ để suy ra ActiveMQ lỗi. Kiểm tra theo trình tự:
+A log reading **producer sent=100** and **subscriber received=73** is not enough to conclude ActiveMQ has a bug. Check in order:
 
-1. **Khoảng online thực tế:** thời điểm consumer/connection được broker đăng ký, thời điểm đóng, restart và khoảng mất mạng.
-2. **Loại subscription:** non-durable, durable, shared non-durable hay queue; kiểm tra cả số consumer cùng nhận.
-3. **Destination và selector:** cùng topic/address/routing type không, selector loại bỏ bao nhiêu message, publisher có gửi sai topic không?
-4. **Cách ACK và lỗi callback:** message đang in-flight, rollback/recovery, listener ném exception hoặc đóng context quá sớm?
-5. **TTL/expiration:** message có hết hạn trước khi được dispatch/nhận không?
-6. **Policy đặc biệt:** Artemis auto-create/auto-delete, Classic retroactive/recovery, quota, paging/prefetch, broker restart.
-7. **Chứng cứ theo từng eventId:** producer log eventId, timestamp, JMS destination; subscriber log eventId khi nhận và sau khi xử lý hoàn tất.
+1. **Actual online intervals:** when the broker registered the consumer/connection, close times, restarts, and network drops.
+2. **Subscription type:** non-durable, durable, shared non-durable, or queue; also check how many consumers are receiving.
+3. **Destination and selector:** same topic/address/routing type? How many messages did the selector filter out? Did the publisher send to the wrong topic?
+4. **ACK mode and callback errors:** are messages stuck in-flight, rolled back/recovered, or did the listener throw an exception or close its context early?
+5. **TTL/expiration:** did messages expire before dispatch/receipt?
+6. **Special policies:** Artemis auto-create/auto-delete, Classic retroactive/recovery, quotas, paging/prefetch, broker restarts.
+7. **Per-eventId evidence:** producer logs `eventId`, timestamp, and JMS destination; subscriber logs `eventId` on receipt and after processing completes.
 
-| Triệu chứng | Diễn giải có khả năng | Hướng kiểm tra |
+| Symptom | Likely explanation | Investigation direction |
 | --- | --- | --- |
-| Consumer khởi động sau producer và không nhận message cũ | Đúng hành vi non-durable | Gửi event mới sau khi consumer đã subscribe |
-| B nhận M2, A offline không nhận; A reconnect vẫn thiếu M2 | Đúng hành vi subscription độc lập | Xác nhận A đã đóng subscription trước M2 |
-| A vẫn ở trạng thái “online” nhưng không gọi receive() | Có thể là nghẽn xử lý hoặc prefetch, chưa chắc offline | Xem connection, subscription queue, in-flight và exception |
-| Sau reconnect xuất hiện message cũ | Có thể đang dùng durable, shared subscription còn consumer, retroactive/recovery hoặc phiên cũ chưa kết thúc | Kiểm tra subscription type và config |
-| Producer dùng PERSISTENT mà subscriber vẫn mất event | PERSISTENT không tạo offline backlog cho non-durable | Đối chiếu timeline publish/subscribe |
-| Queue size broker bằng 0 nhưng ứng dụng thiếu sự kiện | Không có backlog dành cho non-durable offline | Đối soát eventId với event store/outbox, không suy từ queue size |
-| Chỉ một số loại event mất | Selector, routing hoặc schema filter | So sánh properties, selector và topic thực tế |
+| Consumer starts after producer and misses old messages | Expected non-durable behavior | Send a new event after the consumer subscribes |
+| B gets M2, offline A misses it; after reconnect A still lacks M2 | Expected independent subscription behavior | Confirm A closed its subscription before M2 |
+| A appears "online" but does not call `receive()` | Possible processing stall or prefetch, not necessarily offline | Check connection, subscription queue, in-flight count, and exceptions |
+| Old messages appear after reconnect | May be using durable, a shared subscription with remaining consumers, retroactive/recovery, or an unclosed previous session | Check subscription type and configuration |
+| Producer uses PERSISTENT yet subscriber still misses events | PERSISTENT does not create offline backlog for non-durable | Correlate publish/subscribe timelines |
+| Broker queue size is 0 yet app is missing events | No backlog kept for offline non-durable | Reconcile `eventId` against event store/outbox, not queue size |
+| Only certain event types are missing | Selector, routing, or schema filter | Compare properties, selector, and actual topic |
 
-**Quan sát broker:** ActiveMQ Artemis có thể thể hiện MULTICAST address và các subscription queues; ActiveMQ Classic có thống kê topic/consumer. Các metric quan trọng là **active consumer/subscription count**, **enqueue/dispatch**, **in-flight**, **redelivery**, **expiry** và trạng thái kết nối. Mỗi release expose tên metric khác nhau. Đặc biệt, **queue depth = 0** ở một non-durable subscription đã bị hủy không nói lên rằng mọi message trước đó đã được consumer xử lý.
+**Broker observation:** ActiveMQ Artemis can show MULTICAST addresses and subscription queues; ActiveMQ Classic exposes topic/consumer statistics. Key metrics are **active consumer/subscription count**, **enqueue/dispatch**, **in-flight**, **redelivery**, **expiry**, and connection status. Different releases expose different metric names. Notably, **queue depth = 0** on a destroyed non-durable subscription does not imply all earlier messages were processed by the consumer.
 
-### Giới hạn của DLQ khi subscriber không tồn tại
+### Limits of DLQ When No Subscriber Existed
 
-DLQ thường phục vụ message **đã có đường phân phối nhưng liên tục không xử lý được** (tùy policy), chứ không phải kho lưu mặc định của mọi event publish vào topic khi không ai subscribe. Nếu không có durable subscription hoặc một consumer/archive service nhận event, thường không có bản sao dành cho A để tìm trong DLQ. Muốn replay cần **nguồn lịch sử độc lập** hoặc đăng ký bền vững từ trước thời điểm event phát sinh.
+A DLQ typically handles messages that **had a delivery path but repeatedly failed processing** (per policy), not a default archive of every event published to a topic when no one was subscribed. Without a durable subscription or an active consumer/archive service receiving the events, there is usually no copy for A to find in the DLQ. Replay requires an **independent historical source** or durable registration prior to event emission.
 
-## 11. Bài thực hành mở rộng và câu hỏi kiểm chứng
+## 11. Extended Labs and Verification Questions
 
-### Thực hành A — Đảo thứ tự khởi động
+### Lab A — Reverse Startup Order
 
-Chạy publisher trước khi tạo consumer, publish **BEFORE_SUBSCRIBE**, rồi tạo non-durable consumer. Kiểm tra receive timeout. Publish tiếp **AFTER_SUBSCRIBE** khi consumer đã mở; xác minh chỉ nhận event sau. Lặp lại với **DeliveryMode.PERSISTENT** và **NON_PERSISTENT** để giải thích vì sao delivery mode không tạo offline backlog trong cả hai trường hợp.
+Run the publisher before creating a consumer, publish **BEFORE_SUBSCRIBE**, then create a non-durable consumer. Verify `receive` times out. Publish **AFTER_SUBSCRIBE** while the consumer is open; verify only the later event arrives. Repeat with both **DeliveryMode.PERSISTENT** and **NON_PERSISTENT** to explain why delivery mode creates no offline backlog in either case.
 
-### Thực hành B — Bảo đảm “chỉ một A offline”
+### Lab B — Ensure "Only A Is Offline"
 
-Giữ B online, đóng A, phát 10 event và đếm số event B nhận. Mở lại A rồi phát 3 event mới; xác minh A chỉ nhận 3 event sau khi subscribe lại. Tránh dùng hai consumer **shared** trong bài này, vì mục tiêu là so sánh **hai subscriptions độc lập**.
+Keep B online, close A, publish 10 events, and count how many B receives. Reopen A and publish 3 new events; verify A receives only the 3 events sent after re-subscribing. Avoid using two **shared** consumers in this exercise, as the objective is comparing **two independent subscriptions**.
 
-### Thực hành C — Phân biệt offline với xử lý chậm
+### Lab C — Distinguish Offline from Slow Processing
 
-Giữ consumer kết nối và subscription hoạt động, làm callback xử lý chậm có kiểm soát. Quan sát số message đang chờ/in-flight (nếu broker expose). Sau đó đóng subscription hoàn toàn và publish các event mới. Giải thích vì sao hai trạng thái có hậu quả khác nhau. Không chạy test vô hạn khiến broker đầy memory/disk.
+Keep the consumer connected and subscription active while deliberately slowing the processing callback. Observe pending/in-flight message counts (if exposed by the broker). Then close the subscription completely and publish new events. Explain why the two states have different consequences. Do not run unbounded tests that fill broker memory/disk.
 
-### Thực hành D — Chọn đúng cơ chế cho nghiệp vụ
+### Lab D — Choose the Right Mechanism for Business Needs
 
-Một hệ thống có ba consumer: dashboard nhiệt độ (mất bản đo cũ được), dịch vụ xuất hóa đơn (không được bỏ lỡ), và bộ tổng hợp báo cáo ngày (cần replay quá khứ). Hãy chọn riêng cho từng consumer giữa **non-durable topic**, **durable topic subscription**, **queue** hoặc **event log**; giải thích retention, khôi phục khi offline và xử lý trùng.
+A system has three consumers: a temperature dashboard (can tolerate missing old readings), an invoicing service (cannot miss events), and a daily report aggregator (needs historical replay). Choose individually for each consumer among **non-durable topic**, **durable topic subscription**, **queue**, or **event log**; explain retention, offline recovery, and duplicate handling.
 
-### Các kết luận cần tự chứng minh
+### Key Takeaways to Verify
 
-- **Một non-durable subscription không giữ các message được xuất bản khi subscription đó không hoạt động.**
-- **Hai non-durable subscriptions độc lập cùng online có thể nhận cùng một event topic; một subscriber offline không ngăn subscriber kia nhận.**
-- **PERSISTENT, TTL dài hoặc một topic address tồn tại sẵn không tự cấp lịch sử cho subscriber mới.**
-- **ACK, rollback và redelivery là vấn đề của message đã có subscription để giao; chúng không thay thế durable subscription.**
-- **Nếu bỏ lỡ event là không chấp nhận được, cần thiết kế giữ backlog hoặc replay được và xử lý side effect idempotent.**
+- **A non-durable subscription does not retain messages published while that subscription is inactive.**
+- **Two independent online non-durable subscriptions can both receive the same topic event; one offline subscriber does not block the other.**
+- **PERSISTENT, long TTLs, or a pre-existing topic address do not automatically provide history to a new subscriber.**
+- **ACK, rollback, and redelivery apply to messages that already had a subscription to deliver to; they do not replace durable subscriptions.**
+- **If missing events is unacceptable, design for backlog retention or replayability and handle side effects idempotently.**
 
-Bài học trọng tâm là xác định **subscription có tồn tại tại thời điểm publish hay không**. Từ ranh giới đó, bạn có thể dự đoán chính xác hành vi khi consumer ngắt kết nối, lựa chọn giữa non-durable và durable, và tránh coi một lần gửi JMS thành công là bảo đảm mọi subscriber đã nhận đầy đủ.
+The core lesson is determining **whether the subscription existed at publish time**. From that boundary, you can accurately predict consumer disconnect behavior, choose between non-durable and durable, and avoid treating a successful JMS send as a guarantee that all subscribers received everything.

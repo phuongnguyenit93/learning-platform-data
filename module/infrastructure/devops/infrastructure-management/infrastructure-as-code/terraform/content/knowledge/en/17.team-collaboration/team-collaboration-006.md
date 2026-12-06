@@ -1,107 +1,107 @@
-# Quản lý quyền đọc state và quyền thay đổi tài nguyên độc lập
+# Managing State Read Permissions and Resource Modification Permissions Independently
 
-## 1. Vì sao phải tách quyền state và quyền tài nguyên?
+## 1. Why Separate State Permissions and Resource Permissions?
 
-Khi nhiều người cùng làm việc với Terraform, họ cần các quyền khác nhau tùy nhiệm vụ. Một người có thể cần xem kế hoạch triển khai để review, một pipeline cần đọc state và tạo hạ tầng, còn một nhóm vận hành có thể chỉ cần điều tra trạng thái mà không được phép thay đổi tài nguyên.
+When multiple people work with Terraform, they need different permissions depending on their tasks. One person may need to view a deployment plan to review it, a pipeline needs to read state and create infrastructure, and an operations team might only need to investigate state without being permitted to modify resources.
 
-Terraform làm việc với hai vùng quyền riêng biệt:
+Terraform operates across two distinct permission domains:
 
-- **Quyền backend/state:** cho phép truy cập nơi lưu Terraform state, đọc hoặc ghi state và thực hiện thao tác khóa nếu backend hỗ trợ.
-- **Quyền provider/tài nguyên:** cho phép gọi API của nền tảng để đọc, tạo, cập nhật hoặc xóa tài nguyên.
+- **Backend/state permissions:** grant access to where Terraform state is stored, to read or write state, and to perform locking operations if the backend supports them.
+- **Provider/resource permissions:** allow calling platform APIs to read, create, update, or delete resources.
 
-Hai nhóm quyền này không tự động đồng nhất. Người có quyền đọc state không nhất thiết cần quyền tạo EC2, VPC hay database. Ngược lại, một danh tính có quyền đọc thông tin cloud qua provider không mặc nhiên được phép đọc state của workspace.
+These two permission groups are not automatically equivalent. Someone authorized to read state does not necessarily need permission to create EC2 instances, VPCs, or databases. Conversely, an identity with permission to read cloud information via a provider is not implicitly authorized to read a workspace's state.
 
-Tách quyền giúp nhóm:
+Separating permissions enables teams to:
 
-- Cho phép reviewer xem thay đổi mà không cấp quyền triển khai.
-- Cho phép nhóm điều tra đọc state mà không cấp quyền thay đổi hạ tầng.
-- Giới hạn phạm vi ảnh hưởng nếu credential bị lộ.
-- Phân định trách nhiệm giữa nhóm quản lý state và nhóm quản lý tài nguyên.
-- Kiểm toán được ai truy cập state và ai gọi API thay đổi tài nguyên.
-- Thiết kế pipeline plan/apply theo quyền tối thiểu.
+- Allow reviewers to inspect changes without granting deployment privileges.
+- Allow investigators to read state without granting infrastructure modification privileges.
+- Limit blast radius if credentials leak.
+- Divide responsibility between state administrators and resource administrators.
+- Audit who accessed state and who called APIs to modify resources.
+- Design plan/apply pipelines following least privilege.
 
-Đây là nguyên tắc quan trọng trong quản lý hạ tầng bằng Terraform và HCL. Backend bảo vệ dữ liệu quản lý của Terraform; provider thực hiện các thao tác trên nền tảng đích. Quyền cần được cấp riêng cho từng vai trò.
+This is a foundational principle in managing infrastructure with Terraform and HCL. The backend protects Terraform's management data; the provider executes operations on the target platform. Permissions must be granted separately per role.
 
-## 2. Backend và provider là hai ranh giới phân quyền
+## 2. Backend and Provider Are Two Access Control Boundaries
 
-Backend là nơi Terraform lưu state và phối hợp các thao tác trên state. Với remote backend, quyền thường được kiểm soát bởi IAM, RBAC, token hoặc cơ chế xác thực của dịch vụ lưu trữ.
+The backend is where Terraform stores state and coordinates operations on state. With remote backends, permissions are typically controlled by IAM, RBAC, tokens, or the storage service's authentication mechanism.
 
-Provider là plugin gọi API của cloud hoặc dịch vụ đích. Quyền provider được kiểm soát bởi danh tính mà provider sử dụng, ví dụ IAM role, service principal, managed identity hoặc API token.
+The provider is a plugin calling APIs of the target cloud or service. Provider permissions are controlled by the identity used by the provider, such as an IAM role, service principal, managed identity, or API token.
 
-| Nội dung | Backend/state | Provider/tài nguyên |
+| Aspect | Backend/state | Provider/resources |
 |---|---|---|
-| Đối tượng được bảo vệ | State object, workspace, state key, lock record | VPC, máy ảo, database, bucket, policy và dịch vụ |
-| Thao tác đọc | Đọc state và metadata liên quan | Đọc tài nguyên, truy vấn data source, refresh |
-| Thao tác ghi | Ghi state sau apply, cập nhật lock khi cần | Tạo, cập nhật, thay thế hoặc xóa tài nguyên |
-| Cơ chế phân quyền | IAM/RBAC của backend, quyền workspace hoặc token | IAM/RBAC/API permission của nền tảng |
-| Rủi ro khi cấp quá rộng | Lộ state, secrets, thông tin hạ tầng | Thay đổi hoặc xóa tài nguyên ngoài phạm vi |
-| Ví dụ danh tính | `terraform-state-reader`, `terraform-state-writer` | `infrastructure-readonly`, `infrastructure-deployer` |
+| Protected objects | State objects, workspaces, state keys, lock records | VPCs, VMs, databases, buckets, policies, and services |
+| Read operations | Reading state and related metadata | Reading resources, querying data sources, refreshing |
+| Write operations | Writing state after apply, updating locks when needed | Creating, updating, replacing, or deleting resources |
+| Authorization mechanism | Backend IAM/RBAC, workspace permissions, or tokens | Target platform IAM/RBAC/API permissions |
+| Risk when over-privileged | Exposing state, secrets, infrastructure details | Modifying or deleting out-of-scope resources |
+| Example identities | `terraform-state-reader`, `terraform-state-writer` | `infrastructure-readonly`, `infrastructure-deployer` |
 
-Một người có thể có nhiều vai trò trong các tình huống khác nhau, nhưng không nên mặc định cấp toàn bộ quyền cho mọi thành viên. Nên cấp danh tính theo nhiệm vụ, môi trường và thời gian cần thiết.
+One person may hold different roles across different contexts, yet broad permissions should not be granted to all members by default. Issue identities scoped by task, environment, and required duration.
 
-## 3. Hiểu các quyền theo giai đoạn plan và apply
+## 3. Understanding Permissions Across Plan and Apply Stages
 
-Terraform cần quyền khác nhau ở từng giai đoạn. Ma trận dưới đây là mô hình tham khảo; quyền cụ thể còn tùy backend, provider, resource và quy trình của tổ chức.
+Terraform requires different permissions at each stage. The matrix below is a reference model; exact permissions depend on the backend, provider, resources, and organizational workflows.
 
-| Giai đoạn | Backend/state | Provider/tài nguyên |
+| Stage | Backend/state | Provider/resources |
 |---|---|---|
-| `terraform init` | Truy cập backend, workspace hoặc state location khi cần | Cài provider; chưa nhất thiết cần quyền tạo tài nguyên |
-| `terraform plan` | Đọc state và dùng locking nếu backend hỗ trợ | Thường cần quyền đọc/refresh tài nguyên và truy vấn data source |
-| Review plan | Có thể chỉ cần đọc plan artifact đã được bảo vệ | Không nhất thiết cần credential provider nếu chỉ review artifact |
-| `terraform apply` | Đọc state, khóa và ghi state mới | Cần quyền API để thực hiện các thao tác đã được duyệt |
-| Điều tra state | Quyền đọc state phù hợp với phạm vi cần điều tra | Có thể không cần quyền thay đổi tài nguyên |
-| Kiểm toán cloud độc lập | Không nhất thiết cần đọc state | Có thể dùng quyền đọc cloud API riêng |
+| `terraform init` | Access backend, workspace, or state location as needed | Install providers; does not yet require resource creation permissions |
+| `terraform plan` | Read state and use locking if supported by backend | Usually needs read/refresh resource permissions and data source query permissions |
+| Plan review | May only need access to read protected plan artifacts | Does not necessarily need provider credentials if reviewing only artifacts |
+| `terraform apply` | Read state, lock, and write new state | Needs API permissions to perform approved operations |
+| State investigation | Read state permissions matching the investigation scope | May not need resource modification permissions |
+| Independent cloud audit | Does not necessarily need to read state | Can use separate cloud API read permissions |
 
-Plan thường gọi provider để refresh resource và đọc data source. Do đó, một job plan có thể cần quyền đọc API dù không được phép tạo hoặc xóa tài nguyên. Một số provider hoặc data source có yêu cầu quyền đặc thù; hãy kiểm tra theo cấu hình thực tế.
+Plan typically invokes providers to refresh resources and read data sources. Hence, a plan job may need API read permissions even if it is not allowed to create or delete resources. Some providers or data sources have specific permission requirements; verify against actual configuration.
 
-Apply có thể thực hiện create, update, delete hoặc replace. Danh tính provider của job apply cần các quyền tương ứng với hành động được phép. Backend cũng cần quyền ghi state và thao tác lock để lưu kết quả.
+Apply can perform creates, updates, deletes, or replacements. The apply job's provider identity needs permissions matching authorized actions. The backend also needs state write and locking permissions to persist results.
 
-Không nên đánh đồng “chạy được plan” với “được phép apply”. Cũng không nên cho rằng một người chỉ xem được plan thì cần đọc toàn bộ state backend.
+Do not equate “can run plan” with “authorized to apply.” Nor assume someone reviewing a plan needs access to read the entire backend state.
 
-## 4. State là dữ liệu nhạy cảm
+## 4. State Is Sensitive Data
 
-Terraform state có thể chứa nhiều thông tin hơn những gì người dùng nhìn thấy trong HCL. Provider có thể lưu thuộc tính được trả về từ API, bao gồm password, token, connection string, endpoint nội bộ, địa chỉ mạng, ID tài nguyên và dữ liệu nhạy cảm khác.
+Terraform state can contain far more information than what is visible in HCL. Providers can store attributes returned by APIs, including passwords, tokens, connection strings, internal endpoints, network addresses, resource IDs, and other sensitive data.
 
-Đánh dấu biến hoặc output bằng `sensitive = true` giúp Terraform che giá trị trong một số giao diện và đầu ra, nhưng không có nghĩa giá trị không được lưu trong state. Người có quyền đọc state có thể có khả năng xem dữ liệu nhạy cảm được lưu ở đó.
+Marking a variable or output with `sensitive = true` causes Terraform to redact values in certain UIs and outputs, but it does not prevent the values from being stored in state. Anyone authorized to read state may be able to view sensitive data stored there.
 
-Vì vậy, quyền đọc state cần được coi là quyền truy cập dữ liệu quan trọng, không phải quyền xem mã nguồn thông thường.
+Therefore, state read access must be treated as access to sensitive data, not ordinary source code read access.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ cấp quyền đọc state cho người và tiến trình thực sự cần.
-- Giới hạn quyền theo workspace, bucket, container, object key hoặc prefix khi backend hỗ trợ.
-- Mã hóa state khi lưu và khi truyền.
-- Không đưa state hoặc bản sao state vào repository.
-- Không in toàn bộ state ra CI log hoặc ticket.
-- Bảo vệ saved plan và JSON plan như artifact nhạy cảm.
-- Theo dõi hoạt động đọc, ghi và tải state theo khả năng audit của backend.
-- Có quy trình thu hồi quyền khi thành viên chuyển nhóm hoặc kết thúc nhiệm vụ.
+- Grant state read permissions only to people and processes that genuinely need them.
+- Scope permissions by workspace, bucket, container, object key, or prefix when supported by the backend.
+- Encrypt state at rest and in transit.
+- Never place state or state copies in a repository.
+- Never print entire state contents to CI logs or tickets.
+- Protect saved plans and JSON plans as sensitive artifacts.
+- Monitor read, write, and download activities using backend auditing capabilities.
+- Maintain a process to revoke access when members switch teams or leave an assignment.
 
-## 5. Thiết kế vai trò nhóm
+## 5. Designing Team Roles
 
-Một nhóm Terraform có thể chia vai trò theo trách nhiệm:
+A Terraform team can divide roles by responsibility:
 
-| Vai trò | Nhiệm vụ | Quyền phù hợp |
+| Role | Duties | Appropriate permissions |
 |---|---|---|
-| Developer | Đề xuất thay đổi HCL và chạy kiểm tra ở môi trường phát triển | Quyền đọc state dev và quyền provider dev theo phạm vi |
-| Plan runner | Tạo plan tự động | Quyền đọc state/lock và quyền đọc provider cần cho refresh |
-| Reviewer | Đánh giá plan và policy result | Quyền đọc plan artifact; không cần quyền apply |
-| Apply runner | Thực hiện plan đã phê duyệt | Quyền backend đọc/ghi/lock và provider deploy theo môi trường |
-| State operator | Điều tra hoặc thực hiện migration state | Quyền state có phạm vi hẹp và quy trình phê duyệt |
-| Cloud auditor | Kiểm tra tài nguyên thực tế | Quyền đọc cloud API; không mặc định có quyền đọc state |
+| Developer | Propose HCL changes and run checks in dev environments | Dev state read and scoped dev provider permissions |
+| Plan runner | Generate automated plans | State read/lock and provider read permissions needed for refresh |
+| Reviewer | Evaluate plans and policy results | Plan artifact read access; no apply permissions needed |
+| Apply runner | Execute approved plans | Backend read/write/lock and environment-scoped deploy permissions |
+| State operator | Investigate or perform state migrations | Narrowly scoped state permissions and approval workflow |
+| Cloud auditor | Inspect live resources | Cloud API read permissions; no state read access by default |
 
-Không nhất thiết mỗi vai trò phải là một tài khoản người dùng tĩnh. Có thể dùng nhóm IAM/RBAC, role ngắn hạn, workload identity hoặc OIDC federation để cấp danh tính theo pipeline.
+Roles do not have to be static user accounts. You can use IAM/RBAC groups, short-lived roles, workload identity, or OIDC federation to assign identities per pipeline.
 
-Điều quan trọng là quyền được xác định theo hành động và phạm vi, thay vì chỉ dựa vào tên nhóm hoặc chức danh.
+What matters is defining permissions by action and scope rather than relying solely on group names or job titles.
 
-## 6. Ví dụ tách quyền với AWS S3 backend và AWS provider
+## 6. Example: Separating Permissions with AWS S3 Backend and AWS Provider
 
-Giả sử một root module dùng S3 để lưu state và AWS provider để tạo tài nguyên mạng. Có thể dùng hai role:
+Suppose a root module uses S3 for state storage and the AWS provider to create network resources. Two roles can be used:
 
-- `TerraformStateAccess`: truy cập đúng bucket/prefix chứa state và lock file nếu được dùng.
-- `InfrastructureDeployer`: đọc và thay đổi các resource AWS mà module quản lý.
+- `TerraformStateAccess`: accesses only the bucket/prefix holding state and lock files, if used.
+- `InfrastructureDeployer`: reads and modifies the AWS resources managed by the module.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```hcl
 terraform {
@@ -127,59 +127,59 @@ provider "aws" {
 }
 ```
 
-Backend profile và provider profile là hai cấu hình riêng. Chúng có thể ánh xạ đến hai role khác nhau. Role backend cần quyền truy cập state object và lock file theo cơ chế backend; role provider cần quyền quản lý VPC, subnet hoặc các resource khác.
+The backend profile and provider profile are separate configurations. They can map to two different roles. The backend role needs permissions to access state objects and lock files per the backend mechanism; the provider role needs permissions to manage VPCs, subnets, or other resources.
 
-Ví dụ này giả định backend S3 và phiên bản Terraform hỗ trợ S3 lock file. Nếu dùng cơ chế locking khác, quyền cần cấp cũng khác. Cần đối chiếu tài liệu backend và chính sách IAM thực tế.
+This example assumes an S3 backend and a Terraform version supporting S3 lock files. If another locking mechanism is used, required permissions differ. Consult backend documentation and actual IAM policies.
 
-Không nên cấp quyền toàn bucket hoặc quyền quản trị AWS chỉ để Terraform đọc/ghi một state key. Hãy giới hạn quyền theo prefix và các thao tác thực sự cần thiết.
+Do not grant full bucket permissions or AWS admin rights just for Terraform to read/write a single state key. Scope permissions by prefix and only the operations genuinely needed.
 
-## 7. Quyền đọc và ghi state nên được phân biệt
+## 7. State Read and Write Permissions Should Be Distinguished
 
-Một số backend cho phép phân biệt quyền đọc state với quyền ghi state ở mức object hoặc workspace. Khi thiết kế chính sách, cần cân nhắc các loại thao tác:
+Some backends distinguish state read permissions from state write permissions at the object or workspace level. When designing policies, consider operation types:
 
-- Đọc state object hiện tại.
-- Đọc metadata hoặc version của object.
-- Ghi state mới.
-- Tạo, đọc và xóa lock record.
-- Liệt kê workspace hoặc key nếu backend cần.
-- Đọc bản backup hoặc version cũ khi điều tra.
+- Reading the current state object.
+- Reading object metadata or versions.
+- Writing new state.
+- Creating, reading, and deleting lock records.
+- Listing workspaces or keys if required by the backend.
+- Reading backups or older versions during investigations.
 
-Không phải backend nào cũng hỗ trợ phân quyền chi tiết đến từng thao tác. Một số dịch vụ cung cấp quyền ở mức workspace hoặc project; một số object storage có thể giới hạn theo bucket/prefix. Hãy dùng mức phân quyền nhỏ nhất mà backend thực tế hỗ trợ.
+Not every backend supports granular per-operation permissions. Some services enforce permissions at the workspace or project level; some object stores restrict by bucket/prefix. Apply the finest-grained permissions the backend actually supports.
 
-### Ví dụ phân tách vai trò
+### Example Role Separation
 
-| Vai trò backend | Quyền dự kiến |
+| Backend role | Intended permissions |
 |---|---|
-| State reader | Đọc state và metadata cần thiết; không ghi state |
-| Plan runner | Đọc state và dùng lock theo yêu cầu của backend |
-| Apply runner | Đọc/ghi state và dùng lock |
-| State migration operator | Đọc state nguồn, ghi state đích và thực hiện thao tác migration đã duyệt |
-| Backup operator | Đọc hoặc khôi phục bản backup theo quy trình riêng |
+| State reader | Read required state and metadata; cannot write state |
+| Plan runner | Read state and use locks as required by the backend |
+| Apply runner | Read/write state and use locks |
+| State migration operator | Read source state, write target state, and execute approved migration actions |
+| Backup operator | Read or restore backups under a separate procedure |
 
-Plan runner có thể cần quyền thao tác lock dù không được phép ghi state cuối cùng. Locking là cơ chế đồng bộ thao tác, không đồng nghĩa với quyền thay đổi tài nguyên cloud.
+A plan runner may need lock manipulation permissions even when not permitted to write final state. Locking is an operation synchronization mechanism; it does not equate to permission to alter cloud resources.
 
-Cũng cần kiểm tra cách backend thực hiện lock. Ví dụ S3 lock file có các thao tác object riêng; backend dùng DynamoDB hoặc dịch vụ khác có yêu cầu quyền khác. Không sao chép một policy IAM cho mọi backend.
+Also verify how the backend implements locks. For example, S3 lock files use object operations; backends using DynamoDB or other services have different permission requirements. Never copy one IAM policy blindly across backends.
 
-## 8. Quyền provider chỉ nên bao gồm API cần thiết
+## 8. Provider Permissions Should Cover Only Necessary APIs
 
-Danh tính provider cần quyền đọc để refresh tài nguyên và quyền ghi tương ứng với các hành động triển khai được cho phép.
+The provider identity needs read permissions to refresh resources and write permissions matching authorized deployment actions.
 
-Ví dụ, một module chỉ quản lý VPC và subnet có thể không cần quyền quản trị IAM, database hoặc EC2. Nếu provider role được cấp quyền quản trị toàn tài khoản, một lỗi cấu hình hoặc credential bị lộ có thể tác động đến tài nguyên ngoài phạm vi module.
+For instance, a module managing only VPCs and subnets likely does not need IAM, database, or EC2 administrative privileges. If a provider role has account-wide admin permissions, a configuration mistake or leaked credential can affect resources outside the module's scope.
 
-Hãy xác định quyền theo:
+Determine permissions based on:
 
-- Resource type mà module quản lý.
-- Data source mà module truy vấn.
-- Các thao tác read cần cho plan.
-- Các thao tác create/update/delete cần cho apply.
-- Các API phụ trợ mà provider gọi để kiểm tra trạng thái hoặc chờ hoàn tất.
-- Môi trường và tài khoản cloud tương ứng.
+- Resource types managed by the module.
+- Data sources queried by the module.
+- Read operations required during plan.
+- Create/update/delete operations required during apply.
+- Auxiliary APIs called by the provider to check status or wait for completion.
+- Corresponding cloud environment and account.
 
-Quyền provider không nên chỉ được xác định từ những argument HCL xuất hiện trong resource block. Provider có thể gọi thêm API để refresh, đọc metadata, tìm resource hoặc thực hiện các thao tác hỗ trợ. Cần dựa vào tài liệu provider và log audit trong môi trường thử nghiệm để xác định phạm vi thực tế.
+Provider permissions should not be inferred solely from HCL arguments appearing in resource blocks. Providers may call extra APIs to refresh, read metadata, look up resources, or execute supporting steps. Rely on provider documentation and audit logs in non-production testing to determine actual required scope.
 
-### Provider alias không thay thế phân quyền backend
+### Provider Aliases Do Not Replace Backend Access Control
 
-Provider alias cho phép cấu hình nhiều danh tính hoặc vùng kết nối provider trong cùng root module:
+Provider aliases allow configuring multiple identities or regions within the same root module:
 
 ```hcl
 provider "aws" {
@@ -194,7 +194,7 @@ provider "aws" {
 }
 ```
 
-Resource có thể chọn alias phù hợp:
+Resources can select the appropriate alias:
 
 ```hcl
 data "aws_caller_identity" "audit" {
@@ -202,36 +202,36 @@ data "aws_caller_identity" "audit" {
 }
 ```
 
-Provider alias ảnh hưởng đến cách resource/data source gọi API. Nó không tạo backend riêng và không cấp quyền đọc state. Backend vẫn được cấu hình độc lập trong block `terraform`.
+Provider aliases affect how resources/data sources call APIs. They do not create separate backends and do not grant state read permissions. The backend remains configured independently inside the `terraform` block.
 
-## 9. Quyền reviewer: đọc plan không đồng nghĩa đọc state
+## 9. Reviewer Permissions: Reading Plans Is Not Reading State
 
-Reviewer thường cần biết:
+Reviewers typically need to know:
 
-- Resource nào được tạo, cập nhật, thay thế hoặc xóa.
-- Thuộc tính nào thay đổi.
-- Thay đổi có ảnh hưởng production hay không.
-- Policy checks có đạt không.
-- Có giá trị unknown hoặc cảnh báo nào cần xem xét không.
+- Which resources are created, updated, replaced, or destroyed.
+- Which attributes change.
+- Whether the change affects production.
+- Whether policy checks pass.
+- Whether there are unknown values or warnings to review.
 
-Những thông tin này có thể được cung cấp qua saved plan, báo cáo đã làm sạch hoặc giao diện của hệ thống CI/CD. Reviewer không nhất thiết phải có quyền đọc trực tiếp state backend.
+This information can be delivered via saved plans, sanitized reports, or CI/CD system interfaces. Reviewers do not necessarily need permission to read the backend state directly.
 
-Tuy nhiên, saved plan và JSON plan có thể chứa dữ liệu nhạy cảm. Việc cấp quyền tải artifact cần được bảo vệ tương tự state:
+However, saved plans and JSON plans can still contain sensitive data. Access to download artifacts must be protected similarly to state:
 
-- Chỉ reviewer được chỉ định mới truy cập.
-- Không đính kèm plan vào issue hoặc pull request công khai.
-- Không in toàn bộ JSON vào log.
-- Làm sạch báo cáo để loại bỏ giá trị secret.
-- Đặt thời hạn lưu giữ artifact.
-- Gắn artifact với đúng commit, workspace và lần chạy pipeline.
+- Only designated reviewers can access them.
+- Do not attach plans to public issues or pull requests.
+- Do not print full JSON into logs.
+- Sanitize reports to strip secret values.
+- Set artifact retention limits.
+- Bind artifacts to the exact commit, workspace, and pipeline run.
 
-Một báo cáo tóm tắt có thể hiển thị địa chỉ resource, loại hành động và rule policy mà không sao chép toàn bộ giá trị trước/sau. Khi cần xem chi tiết, reviewer có thể dùng giao diện được bảo vệ theo quyền.
+A summary report can display resource addresses, action types, and policy rules without copying full before/after values. When detailed inspection is required, reviewers can use an access-controlled interface.
 
-## 10. Phân biệt state access, remote state và output chia sẻ
+## 10. Distinguishing State Access, Remote State, and Shared Outputs
 
-Một module có thể đọc output của state khác thông qua data source `terraform_remote_state`. Cách này giúp các root module chia sẻ dữ liệu như VPC ID hoặc subnet ID.
+A module can read another state's outputs via the `terraform_remote_state` data source. This lets root modules share data such as VPC IDs or subnet IDs.
 
-Ví dụ:
+Example:
 
 ```hcl
 data "terraform_remote_state" "network" {
@@ -249,55 +249,55 @@ locals {
 }
 ```
 
-Dù cấu hình chỉ sử dụng output `vpc_id`, credential truy cập backend nguồn có thể cần quyền đọc toàn bộ state snapshot. Không nên mặc định rằng người dùng chỉ có thể đọc đúng một output vì HCL chỉ tham chiếu output đó.
+Even though the configuration reads only the `vpc_id` output, the credential accessing the source backend may require permission to read the entire state snapshot. Do not assume a user can read only one output merely because HCL references only that output.
 
-Nếu cần chia sẻ một giá trị ít nhạy cảm, hãy cân nhắc một cơ chế công bố riêng có quyền truy cập phù hợp, chẳng hạn parameter store hoặc dịch vụ cấu hình nội bộ. Chỉ chia sẻ dữ liệu thực sự cần thiết và giới hạn quyền đọc theo nhóm tiêu thụ.
+If you need to share low-sensitivity values, consider a dedicated publishing mechanism with appropriate access controls, such as a parameter store or internal configuration service. Share only truly necessary data and restrict read access by consuming team.
 
-Không dùng remote state để chia sẻ secrets rộng rãi. State nguồn có thể chứa nhiều thuộc tính khác ngoài output được module tiêu thụ.
+Do not use remote state to distribute secrets broadly. The source state may contain many other attributes beyond the outputs consumed by the calling module.
 
-## 11. State locking không phải cơ chế phân quyền
+## 11. State Locking Is Not an Authorization Mechanism
 
-State locking ngăn các thao tác Terraform đồng thời gây xung đột trên cùng state khi backend hỗ trợ. Locking giúp điều phối việc ai đang thực hiện thao tác, nhưng không xác định người đó có quyền đọc state hoặc thay đổi tài nguyên hay không.
+State locking prevents concurrent Terraform operations from colliding on the same state when supported by the backend. Locking coordinates who is currently operating, but it does not determine whether that actor is authorized to read state or modify resources.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Authentication:** xác định danh tính người hoặc tiến trình.
-- **Authorization:** quyết định danh tính đó được phép đọc/ghi state hoặc gọi API nào.
-- **Locking:** điều phối thao tác đồng thời trên state.
-- **Review/approval:** xác nhận thay đổi được phép triển khai theo quy trình của tổ chức.
+- **Authentication:** verifying the identity of a person or process.
+- **Authorization:** deciding which states that identity may read/write or which APIs it may call.
+- **Locking:** coordinating concurrent operations on state.
+- **Review/approval:** confirming the change is authorized for deployment under organizational workflows.
 
-Một người có credential hợp lệ nhưng không có quyền đọc object state vẫn không thể lấy state. Một pipeline có quyền provider nhưng không có quyền backend phù hợp vẫn không thể hoàn tất quy trình state. Một lock được giữ không có nghĩa thao tác đó đã được reviewer phê duyệt.
+Someone with valid credentials who lacks permission to read a state object still cannot fetch state. A pipeline with provider permissions but improper backend permissions still cannot complete the state workflow. A held lock does not mean the operation was approved by reviewers.
 
-Không tắt locking để giải quyết lỗi phân quyền. Hãy sửa đúng quyền backend hoặc xử lý lock theo quy trình vận hành.
+Do not disable locking to fix authorization errors. Fix the backend permissions or handle the lock via operational procedures.
 
-## 12. Phân quyền theo môi trường và workspace
+## 12. Scoping Permissions by Environment and Workspace
 
-State của dev, staging và production nên được cô lập để tránh một nhóm hoặc pipeline vô tình tác động đến môi trường khác.
+Dev, staging, and production states should be isolated to prevent one team or pipeline from accidentally impacting another environment.
 
-Có thể tách theo:
+Separation options include:
 
-- Workspace riêng.
-- Backend key hoặc prefix riêng.
-- Bucket/container riêng.
-- Tài khoản hoặc subscription cloud riêng.
-- IAM role hoặc service principal riêng.
-- Policy approval khác nhau theo môi trường.
+- Dedicated workspaces.
+- Dedicated backend keys or prefixes.
+- Dedicated buckets/containers.
+- Dedicated cloud accounts or subscriptions.
+- Dedicated IAM roles or service principals.
+- Different approval policies per environment.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Môi trường | State access | Provider read | Provider change |
+| Environment | State access | Provider read | Provider change |
 |---|---|---|---|
-| Development | Developer và CI dev | Developer/CI dev | CI dev hoặc nhóm được cấp |
-| Staging | CI staging và operator | CI staging, reviewer phù hợp | Apply runner staging |
-| Production | Apply runner và state operator được chỉ định | Plan runner/auditor | Apply runner production sau approval |
+| Development | Developers and dev CI | Developers/dev CI | Dev CI or authorized group |
+| Staging | Staging CI and operators | Staging CI, appropriate reviewers | Staging apply runner |
+| Production | Designated apply runners and state operators | Plan runner/auditor | Production apply runner after approval |
 
-Không nên dựa vào tên workspace như một ranh giới bảo mật duy nhất nếu backend hoặc hệ thống quản lý không áp dụng quyền theo workspace. Cần xác nhận cách phân quyền thực tế của backend.
+Do not rely on workspace names as the sole security boundary if the backend or management system does not enforce per-workspace permissions. Verify how the backend actually enforces authorization.
 
-Với môi trường production, nên giới hạn danh tính có thể ghi state và danh tính có thể thay đổi cloud. Các quyền nhạy cảm cần được audit và cấp thông qua quy trình phê duyệt.
+For production environments, restrict identities able to write state and identities able to modify cloud resources. Sensitive permissions must be audited and granted through an approval process.
 
-## 13. Thiết kế CI/CD với quyền plan và apply riêng
+## 13. Designing CI/CD with Separate Plan and Apply Permissions
 
-Một pipeline có thể sử dụng các danh tính khác nhau cho từng giai đoạn:
+A pipeline can use different identities for each stage:
 
 ```mermaid
 flowchart TD
@@ -312,105 +312,105 @@ flowchart TD
     I --> J["Apply approved plan"]
 ```
 
-### Plan job
+### Plan Job
 
-Plan job cần:
+The plan job needs to:
 
-- Đọc state và dùng locking theo backend.
-- Đọc tài nguyên qua provider để refresh.
-- Truy vấn data source.
-- Tạo saved plan và báo cáo.
-- Không có quyền thay đổi cloud nếu quy trình yêu cầu plan chỉ đọc.
+- Read state and use backend locking.
+- Read resources via the provider to refresh.
+- Query data sources.
+- Generate the saved plan and report.
+- Have no cloud modification permissions if policy mandates read-only plans.
 
-Không phải mọi provider đều có thể lập plan với một role read-only thuần túy. Một số data source hoặc API kiểm tra có thể cần quyền bổ sung. Hãy thử nghiệm quyền trên môi trường không production và bổ sung chính xác các API đọc còn thiếu.
+Not every provider can plan using a purely read-only role. Some data sources or validation APIs may need additional permissions. Test permissions in a non-production environment and add only the exact missing read APIs.
 
-### Apply job
+### Apply Job
 
-Apply job cần:
+The apply job needs to:
 
-- Truy cập đúng backend/workspace/state.
-- Dùng lock và ghi state sau khi triển khai.
-- Có quyền provider cho các thao tác trong plan đã duyệt.
-- Nhận đúng saved plan từ plan job.
-- Dùng credential ngắn hạn và được cấp đúng lúc.
+- Access the exact backend/workspace/state.
+- Use locks and write state after deployment.
+- Hold provider permissions for operations in the approved plan.
+- Receive the exact saved plan from the plan job.
+- Use short-lived, just-in-time credentials.
 
-Nếu plan và apply chạy ở hai job, phải bảo đảm cấu hình, provider version, backend và saved plan gắn với cùng lần chạy. Nếu state thay đổi khiến saved plan không còn hợp lệ, cần tạo plan mới, chạy lại policy và approval.
+If plan and apply run in separate jobs, ensure configuration, provider versions, backend, and saved plan are bound to the same run. If state changes and invalidates the saved plan, generate a new plan and re-run policy checks and approvals.
 
-### Không truyền secret qua artifact
+### Never Pass Secrets Through Artifacts
 
-Artifact nên chứa saved plan và báo cáo được bảo vệ theo chính sách. Không đưa access key, token hoặc file credential vào artifact. Apply job cần tự nhận credential từ secret manager hoặc workload identity.
+Artifacts should contain saved plans and reports protected by policy. Never include access keys, tokens, or credential files in artifacts. The apply job must obtain its own credentials from a secret manager or workload identity.
 
-## 14. Quy trình cộng tác và phê duyệt
+## 14. Collaboration and Approval Workflow
 
-Một quy trình nhóm rõ ràng có thể gồm:
+A clear team workflow may include:
 
-1. Developer tạo branch và thay đổi HCL.
-2. Pull request kích hoạt validate và plan.
-3. Plan runner dùng quyền đọc state và provider.
-4. Policy checks phân tích thay đổi và tạo báo cáo.
-5. Reviewer đánh giá resource actions, rủi ro và tác động.
-6. Người có thẩm quyền phê duyệt production.
-7. Apply runner nhận credential riêng và áp dụng saved plan.
-8. Backend ghi state và giải phóng lock.
-9. Pipeline ghi audit record về commit, người phê duyệt, danh tính chạy và kết quả.
-10. Nhóm kiểm tra trạng thái sau triển khai theo quy trình vận hành.
+1. Developer creates a branch and modifies HCL.
+2. Pull request triggers validation and plan.
+3. Plan runner uses state read and provider read permissions.
+4. Policy checks analyze changes and produce a report.
+5. Reviewer evaluates resource actions, risks, and impact.
+6. Authorized approver approves production.
+7. Apply runner obtains its own credentials and applies the saved plan.
+8. Backend writes state and releases the lock.
+9. Pipeline writes an audit record capturing commit, approver, executing identity, and result.
+10. Team verifies post-deployment status per operational procedures.
 
-Không nên cho developer tùy ý dùng credential production của apply runner trên máy cá nhân. Nếu cần thao tác khẩn cấp, hãy dùng quy trình break-glass có thời hạn, ghi nhận lý do, giới hạn quyền và review sau sự cố.
+Developers should not casually use production apply runner credentials on personal machines. When emergency action is required, use a time-bound break-glass procedure with logged justification, scoped permissions, and post-incident review.
 
-## 15. Audit và thu hồi quyền
+## 15. Auditing and Revoking Access
 
-Phân quyền chỉ hiệu quả khi được rà soát thường xuyên. Khi một người chuyển nhóm, nghỉ việc hoặc kết thúc nhiệm vụ, cần thu hồi các quyền state và provider không còn cần thiết.
+Access control is only effective when reviewed regularly. When someone switches teams, leaves the organization, or finishes an assignment, revoke state and provider permissions that are no longer needed.
 
-Nên theo dõi:
+Monitor:
 
-- Ai đọc hoặc tải state.
-- Ai tạo, cập nhật hoặc xóa state.
-- Ai thực hiện lock/unlock.
-- Danh tính nào gọi API cloud để thay đổi tài nguyên.
-- Pipeline, commit và saved plan nào được dùng cho apply.
-- Ai phê duyệt thay đổi.
-- Quyền nào được cấp tạm thời và thời điểm hết hạn.
+- Who read or downloaded state.
+- Who created, updated, or deleted state.
+- Who performed lock/unlock operations.
+- Which identity called cloud APIs to modify resources.
+- Which pipeline, commit, and saved plan were used for an apply.
+- Who approved changes.
+- Which permissions were granted temporarily and when they expire.
 
-Log backend và log cloud provider thường nằm ở hệ thống khác nhau. Kết hợp chúng với mã pipeline, commit SHA và workspace giúp điều tra một thay đổi từ lúc review đến khi state được cập nhật.
+Backend logs and cloud provider logs often live in different systems. Correlating them with pipeline IDs, commit SHAs, and workspaces lets you trace a change from review to state update.
 
-Không lưu token hoặc secret vào audit record. Chỉ lưu principal/role, thời gian, resource address, action và mã sự kiện cần thiết.
+Never store tokens or secrets inside audit records. Record only the principal/role, timestamp, resource address, action, and necessary event IDs.
 
-## 16. Các lỗi phân quyền thường gặp
+## 16. Common Access Control Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| `terraform init` bị AccessDenied | Backend identity thiếu quyền đọc state hoặc workspace | Kiểm tra backend credential và policy |
-| Plan không đọc được resource | Provider identity thiếu quyền API đọc/refresh | Xác định API bị từ chối và bổ sung quyền đọc cần thiết |
-| Plan chạy được nhưng apply thất bại | Provider role chỉ có quyền đọc | Cấp quyền thay đổi cho apply runner theo phạm vi plan |
-| Apply tạo resource được nhưng không ghi state | Backend thiếu quyền ghi hoặc lock | Kiểm tra backend writer và lock permissions |
-| Reviewer không xem được plan artifact | Quyền artifact chưa được cấp | Cấp quyền review riêng, không nhất thiết cấp quyền state |
-| Reviewer đọc được state ngoài nhu cầu | Backend policy quá rộng | Giới hạn workspace, key, prefix hoặc nhóm |
-| Remote state consumer có thể đọc dữ liệu nhạy cảm | Credential truy cập toàn bộ state nguồn | Dùng cơ chế chia sẻ output ít nhạy cảm hơn |
-| Job dev tác động production | Dùng chung credential hoặc backend scope | Tách workspace, state key, role và approval |
-| Lock bị từ chối | Thiếu quyền thao tác lock hoặc có lock đang tồn tại | Phân biệt lỗi authorization với lock contention |
+| `terraform init` fails with AccessDenied | Backend identity lacks state or workspace read permissions | Check backend credentials and policy |
+| Plan fails to read resources | Provider identity lacks API read/refresh permissions | Identify denied API and grant required read permission |
+| Plan succeeds, but apply fails | Provider role has read-only permissions | Grant modification permissions to apply runner scoped to the plan |
+| Apply creates resources, fails to write state | Backend lacks write or lock permissions | Check backend writer and lock permissions |
+| Reviewer cannot view plan artifact | Artifact permissions not granted | Grant dedicated review permissions without necessarily granting state access |
+| Reviewer can read state unnecessarily | Backend policy is overly broad | Restrict by workspace, key, prefix, or group |
+| Remote state consumer can read sensitive data | Credential accesses the entire source state | Use a narrower output-sharing mechanism for less sensitive data |
+| Dev job affects production | Shared credentials or backend scope | Separate workspaces, state keys, roles, and approvals |
+| Lock denied | Missing lock operation permissions or active lock exists | Distinguish authorization failures from lock contention |
 
-Khi gặp lỗi, xác định thành phần bị từ chối trước: backend, provider, artifact store hay hệ thống approval. Tránh cấp quyền quản trị rộng để giải quyết một lỗi chưa được phân loại.
+When encountering an error, identify which component rejected the request first: backend, provider, artifact store, or approval system. Avoid granting broad administrative permissions to resolve an uncategorized error.
 
-## 17. Checklist thiết kế quyền độc lập
+## 17. Checklist for Designing Independent Permissions
 
-Trước khi đưa module vào cộng tác nhóm, hãy xác nhận:
+Before bringing a module into team collaboration, confirm:
 
-- Backend và provider có danh tính riêng hoặc cơ chế quyền được tách rõ.
-- Người chỉ review không có quyền apply production.
-- Plan runner có quyền đọc state, lock và đọc provider cần thiết.
-- Apply runner có quyền ghi state và thay đổi resource theo phạm vi.
-- State reader được giới hạn theo workspace/key/prefix nếu backend hỗ trợ.
-- Quyền đọc state được coi là quyền truy cập dữ liệu nhạy cảm.
-- Provider role chỉ có quyền API cần thiết.
-- Remote state không vô tình mở rộng quyền đọc secrets.
-- State locking được bật và không bị dùng thay authorization.
-- Saved plan và log được bảo vệ.
-- Credential được cấp ngắn hạn, không commit vào Git.
-- Có audit và quy trình thu hồi quyền.
-- Production có approval và quy trình break-glass được kiểm soát.
+- Backend and provider have separate identities or clearly separated permission mechanisms.
+- Review-only users lack production apply permissions.
+- Plan runner has state read, lock, and required provider read permissions.
+- Apply runner has state write and scoped resource modification permissions.
+- State readers are restricted by workspace/key/prefix where supported by the backend.
+- State read access is treated as sensitive data access.
+- Provider roles have only necessary API permissions.
+- Remote state does not inadvertently broaden read access to secrets.
+- State locking is enabled and not used as a substitute for authorization.
+- Saved plans and logs are protected.
+- Credentials are short-lived and never committed to Git.
+- Auditing and access revocation processes exist.
+- Production has approvals and a controlled break-glass procedure.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Quyền đọc Terraform state và quyền thay đổi tài nguyên qua provider là hai ranh giới phân quyền riêng. Backend identity kiểm soát việc truy cập state, workspace và lock; provider identity kiểm soát các API đọc hoặc thay đổi hạ tầng. Plan thường cần quyền đọc state và provider, còn apply cần thêm quyền ghi state và quyền thực hiện các hành động được duyệt.
+Permissions to read Terraform state and permissions to modify resources via providers are two separate authorization boundaries. Backend identity controls access to state, workspaces, and locks; provider identity controls APIs that read or modify infrastructure. Plan typically requires state and provider read access, while apply additionally requires state write access and permissions for approved actions.
 
-Hãy cấp quyền theo vai trò, môi trường và nhiệm vụ; giới hạn state reader, plan runner, reviewer và apply runner theo nhu cầu. State và saved plan có thể chứa dữ liệu nhạy cảm, nên quyền đọc cũng cần được bảo vệ nghiêm túc. Kết hợp IAM/RBAC, state locking, policy checks, approval, audit và credential ngắn hạn giúp nhóm cộng tác an toàn mà vẫn giữ được quy trình triển khai có thể truy vết.
+Grant permissions by role, environment, and task; scope state readers, plan runners, reviewers, and apply runners to what they need. Because state and saved plans can contain sensitive data, read access must also be strictly protected. Combining IAM/RBAC, state locking, policy checks, approvals, auditing, and short-lived credentials lets teams collaborate safely while keeping deployment workflows traceable.

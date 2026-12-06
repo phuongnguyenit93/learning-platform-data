@@ -1,111 +1,111 @@
-# Phân biệt startup, readiness, liveness và smoke test sau triển khai
+# Distinguishing Startup, Readiness, Liveness, and Post-Deployment Smoke Tests
 
-> **Chương:** Kiểm tra sức khỏe  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** phân biệt các tín hiệu kiểm tra vòng đời ứng dụng; cấu hình startup, readiness và liveness probe trên Kubernetes; thiết kế smoke test sau deploy qua đường truy cập thực tế; dùng kết quả health check làm điều kiện rollout, promotion và rollback.
+> **Chapter:** Health Checks  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
+> **Scope:** Distinguishing application lifecycle check signals; configuring startup, readiness, and liveness probes in Kubernetes; designing post-deploy smoke tests over the real traffic path; using health check results as conditions for rollout, promotion, and rollback.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt mục đích của startup probe, readiness probe, liveness probe và smoke test.
-2. Chọn endpoint và điều kiện kiểm tra phù hợp với từng probe.
-3. Tính ngân sách thời gian khởi động và cấu hình period, timeout, failure threshold hợp lý.
-4. Tránh restart storm, traffic gửi vào Pod chưa sẵn sàng và rollout bị treo do probe sai.
-5. Thiết kế kiểm tra dependency mà không làm một sự cố dùng chung khiến toàn bộ workload bị restart.
-6. Thực hiện smoke test sau deploy qua Ingress/Gateway với dữ liệu thử nghiệm an toàn.
-7. Kết hợp health check với Rolling Update, Canary, Blue-Green và quyết định rollback.
+1. Distinguish the purposes of startup probes, readiness probes, liveness probes, and smoke tests.
+2. Choose endpoints and check conditions appropriate for each probe.
+3. Calculate startup time budgets and configure reasonable period, timeout, and failure thresholds.
+4. Avoid restart storms, traffic sent to unready Pods, and stalled rollouts caused by misconfigured probes.
+5. Design dependency checks without letting a shared incident restart the entire workload.
+6. Perform post-deploy smoke tests through Ingress/Gateway using safe test data.
+7. Combine health checks with Rolling Update, Canary, Blue-Green, and rollback decisions.
 
-## 2. Bốn loại kiểm tra trả lời bốn câu hỏi khác nhau
+## 2. Four Check Types Answer Four Different Questions
 
-Một ứng dụng vừa được deploy có thể đang ở nhiều trạng thái: process đã chạy nhưng còn warm-up; process hoạt động nhưng chưa thể nhận request; process nhận traffic được nhưng có lỗi nội bộ cần restart; hoặc Pod đã Ready nhưng đường truy cập từ người dùng vẫn bị lỗi ở Gateway, DNS hay dependency.
+A newly deployed application can be in several states: the process is running but still warming up; the process is active but cannot yet accept requests; the process can receive traffic but has an internal error requiring a restart; or the Pod is Ready yet user traffic still fails at the Gateway, DNS, or a dependency.
 
-Không nên dùng một endpoint duy nhất cho mọi mục đích. Mỗi loại kiểm tra có tác động vận hành khác nhau.
+You should not use a single endpoint for every purpose. Each type of check has a different operational impact.
 
-| Cơ chế | Câu hỏi cần trả lời | Hành động khi thất bại |
+| Mechanism | Question to Answer | Action on Failure |
 |---|---|---|
-| **Startup probe** | Ứng dụng đã hoàn tất khởi tạo và có thể bắt đầu được giám sát bình thường chưa? | Container bị restart nếu startup không thành công trong ngân sách cho phép |
-| **Readiness probe** | Pod có thể nhận thêm request ngay lúc này không? | Pod bị đánh dấu NotReady và không được chọn làm endpoint phục vụ thông thường |
-| **Liveness probe** | Process còn sống và có khả năng tự tiếp tục hoạt động không? | Container bị restart sau số lần kiểm tra thất bại được cấu hình |
-| **Smoke test** | Bản phát hành có hoạt động đúng qua đường truy cập và luồng nghiệp vụ quan trọng không? | Pipeline giữ promotion, dừng rollout hoặc yêu cầu rollback/điều tra |
+| **Startup probe** | Has the application finished initializing and can normal monitoring begin? | Container is restarted if startup does not succeed within the allowed budget |
+| **Readiness probe** | Can the Pod accept additional requests right now? | Pod is marked NotReady and is not selected as a normal serving endpoint |
+| **Liveness probe** | Is the process still alive and able to continue operating on its own? | Container is restarted after the configured number of failed checks |
+| **Smoke test** | Does the release work properly over the real access path and critical business flows? | Pipeline holds promotion, stops rollout, or requires rollback/investigation |
 
-Có thể nhớ bằng bốn câu ngắn:
+You can remember them with four short questions:
 
-- Startup: **đã khởi động xong chưa?**
-- Readiness: **có nhận traffic được ngay bây giờ không?**
-- Liveness: **có cần restart process không?**
-- Smoke test: **người dùng có thực hiện được luồng quan trọng sau deploy không?**
+- Startup: **has it finished starting up?**
+- Readiness: **can it accept traffic right now?**
+- Liveness: **does the process need to be restarted?**
+- Smoke test: **can users complete critical flows after deployment?**
 
-Startup, readiness và liveness là các probe được kubelet thực hiện định kỳ trên container. Smoke test thường do pipeline, test runner hoặc hệ thống synthetic monitoring chạy sau khi workload được triển khai. Smoke test không thay thế probe, và probe cũng không chứng minh toàn bộ nghiệp vụ hoạt động đúng.
+Startup, readiness, and liveness are probes executed periodically on the container by kubelet. Smoke tests are typically run by a pipeline, test runner, or synthetic monitoring system after the workload is deployed. Smoke tests do not replace probes, and probes do not prove that the entire business logic works correctly.
 
-## 3. Vòng đời Pod và cách probe ảnh hưởng đến traffic
+## 3. Pod Lifecycle and How Probes Affect Traffic
 
-Một vòng đời triển khai điển hình:
+A typical deployment lifecycle:
 
 ```text
-Pod được tạo
+Pod is created
     |
     v
-Container bắt đầu chạy
+Container starts running
     |
     v
-Startup probe kiểm tra khởi tạo
+Startup probe checks initialization
     |
-    +---- thất bại quá ngưỡng ----> Restart container
-    |
-    v
-Startup thành công
-    |
-    +---- Readiness probe --------> Pod Ready / NotReady
-    |
-    +---- Liveness probe ---------> Giữ process / Restart container
+    +---- fails beyond threshold ----> Restart container
     |
     v
-Pod Ready và được đưa vào Service endpoints
+Startup succeeds
+    |
+    +---- Readiness probe ----------> Pod Ready / NotReady
+    |
+    +---- Liveness probe -----------> Keep process / Restart container
     |
     v
-Smoke test qua Gateway/Ingress
+Pod Ready and added to Service endpoints
     |
-    +---- PASS -------------------> Có thể tiếp tục promotion
+    v
+Smoke test via Gateway/Ingress
     |
-    +---- FAIL/INCONCLUSIVE ------> Giữ rollout, điều tra hoặc rollback
+    +---- PASS ---------------------> Can proceed with promotion
+    |
+    +---- FAIL/INCONCLUSIVE --------> Hold rollout, investigate, or rollback
 ```
 
-Khi có startup probe, Kubernetes chưa chạy liveness và readiness probe cho tới khi startup probe thành công. Điều này cho ứng dụng thời gian khởi tạo dài mà không bị liveness probe restart quá sớm.
+When a startup probe is configured, Kubernetes does not run liveness and readiness probes until the startup probe succeeds. This gives the application a long initialization window without being restarted prematurely by the liveness probe.
 
-Readiness và liveness tiếp tục chạy song song sau khi startup thành công. Readiness thất bại không tự restart container. Liveness thất bại đủ số lần liên tiếp sẽ khiến kubelet restart container. Startup probe thất bại đủ số lần cũng khiến container bị restart.
+Readiness and liveness continue running in parallel after startup succeeds. Readiness failure does not automatically restart the container. Liveness failing for the configured number of consecutive checks causes kubelet to restart the container. Startup probe failing for the configured number of checks also causes the container to be restarted.
 
-Khi readiness chuyển sang false, Pod không còn được coi là endpoint Ready cho Service thông thường. Điều này giúp ngừng gửi request mới tới Pod đang khởi động hoặc quá tải, nhưng không tự giải quyết request đang chạy, connection hiện có hay traffic đi ngoài Service đó.
+When readiness turns false, the Pod is no longer considered a Ready endpoint for a normal Service. This stops sending new requests to a Pod that is starting up or overloaded, but does not automatically resolve in-flight requests, existing connections, or traffic arriving outside that Service.
 
-## 4. Startup probe: xác nhận quá trình khởi tạo hoàn tất
+## 4. Startup Probe: Confirming Initialization Is Complete
 
-Startup probe dành cho ứng dụng có thời gian khởi động dài hoặc cần hoàn thành các bước initialization trước khi nhận traffic, ví dụ:
+A startup probe is meant for applications with long startup times or that must complete initialization steps before accepting traffic, for example:
 
-- Nạp cấu hình và secret.
-- Khởi tạo runtime, framework hoặc dependency injection container.
-- Load model, cache cục bộ hoặc dữ liệu tham chiếu.
-- Mở connection pool.
-- Khởi tạo module/plugin.
-- Kiểm tra schema version và chuẩn bị tài nguyên nội bộ.
-- Warm-up JIT hoặc compile template.
+- Loading configuration and secrets.
+- Initializing the runtime, framework, or dependency injection container.
+- Loading models, local caches, or reference data.
+- Opening connection pools.
+- Initializing modules/plugins.
+- Checking schema versions and preparing internal resources.
+- Warming up JIT or compiling templates.
 
-Startup probe không nên chờ toàn bộ dữ liệu production được cache nếu ứng dụng có thể phục vụ an toàn trước khi warm-up hoàn tất. Endpoint nên phản ánh điều kiện bắt buộc để process bắt đầu phục vụ.
+The startup probe should not wait for all production data to be cached if the application can serve safely before warm-up completes. The endpoint should reflect the mandatory conditions required for the process to begin serving.
 
-### 4.1. Ngân sách thời gian khởi động
+### 4.1. Startup Time Budget
 
-Khi startup probe được cấu hình, ngân sách thất bại gần đúng:
+When a startup probe is configured, the approximate failure budget is:
 
 ```text
 startup_budget ≈ failureThreshold × periodSeconds
 ```
 
-Ví dụ `failureThreshold: 30` và `periodSeconds: 5` cho phép khoảng 150 giây kiểm tra thất bại trước khi kubelet restart container. Đây là cách ước tính; thời gian thực tế còn phụ thuộc initial delay, timeout, thời điểm probe được gọi và lịch thực thi.
+For example, `failureThreshold: 30` and `periodSeconds: 5` allows roughly 150 seconds of failed checks before kubelet restarts the container. This is an estimate; actual time also depends on initial delay, timeout, when the probe is invoked, and scheduling.
 
-Không đặt ngân sách vừa khít với thời gian khởi động trung bình. Hãy đo p95/p99 startup trong điều kiện tải, cold start, node chậm và cache rỗng; sau đó cộng headroom hợp lý.
+Do not set the budget tightly to the average startup time. Measure p95/p99 startup under load, cold start, slow nodes, and empty cache; then add reasonable headroom.
 
-### 4.2. Ví dụ startup endpoint
+### 4.2. Startup Endpoint Example
 
-Một endpoint startup có thể trả HTTP 200 khi các bước bắt buộc đã hoàn tất và ứng dụng có thể chuyển sang giai đoạn health check bình thường:
+A startup endpoint can return HTTP 200 once mandatory steps have completed and the application can transition to normal health checking:
 
 ```javascript
 let initialized = false;
@@ -126,125 +126,125 @@ app.get("/health/startup", (req, res) => {
 });
 ```
 
-Đây là pseudocode minh họa. `initialized` phải được cập nhật sau khi các bước bắt buộc hoàn tất và có xử lý lỗi khởi tạo. Không trả 200 ngay khi HTTP server vừa mở port nếu ứng dụng chưa thể xử lý request.
+This is illustrative pseudocode. `initialized` must be updated after mandatory steps complete and with initialization error handling. Do not return 200 as soon as the HTTP server opens its port if the application cannot yet handle requests.
 
-### 4.3. Khi startup thất bại
+### 4.3. When Startup Fails
 
-Nếu startup probe không thành công trong ngân sách:
+If the startup probe does not succeed within the budget:
 
-- Container bị restart theo chính sách của Pod.
-- Kiểm tra log khởi động, exit code và Pod events.
-- Kiểm tra secret/config, image, quyền, dependency và resource limit.
-- Xác định startup chậm thật hay initialization bị treo.
-- Tăng budget chỉ khi có bằng chứng thời gian khởi động hợp lệ; không che giấu deadlock bằng threshold quá lớn.
+- The container is restarted according to the Pod's restart policy.
+- Check startup logs, exit code, and Pod events.
+- Check secrets/config, image, permissions, dependencies, and resource limits.
+- Determine whether startup is genuinely slow or initialization is hung.
+- Increase the budget only when there is evidence of valid startup duration; do not hide deadlocks with an overly large threshold.
 
-## 5. Readiness probe: quyết định Pod có nhận traffic hay không
+## 5. Readiness Probe: Deciding Whether the Pod Receives Traffic
 
-Readiness probe trả lời liệu container có thể phục vụ request mới ở thời điểm hiện tại. Đây là tín hiệu trực tiếp để Service và các thành phần routing biết endpoint có sẵn sàng hay không.
+The readiness probe answers whether the container can serve new requests at the current moment. It is the direct signal telling the Service and routing components whether an endpoint is ready.
 
-Các lý do hợp lệ khiến Pod NotReady:
+Valid reasons for a Pod to be NotReady:
 
-- Ứng dụng chưa hoàn tất warm-up cần thiết.
-- Connection pool tới dependency bắt buộc chưa được thiết lập.
-- API chưa nạp xong cấu hình cần cho request.
-- Ứng dụng đang quá tải và chủ động ngừng nhận request mới.
-- Một dependency quan trọng cho luồng request này không khả dụng và ứng dụng không có fallback.
-- Ứng dụng đang drain để shutdown hoặc rời khỏi routing.
+- The application has not finished required warm-up.
+- Connection pools to mandatory dependencies have not been established.
+- The API has not finished loading configuration needed for requests.
+- The application is overloaded and proactively stops accepting new requests.
+- A critical dependency for this request flow is unavailable and the application has no fallback.
+- The application is draining for shutdown or leaving routing.
 
-### 5.1. Readiness không có nghĩa mọi dependency đều phải khỏe
+### 5.1. Readiness Does Not Mean Every Dependency Must Be Healthy
 
-Cần phân loại dependency:
+Dependencies must be classified:
 
-- **Bắt buộc để phục vụ request:** nếu không có, request không thể hoàn thành đúng.
-- **Có fallback/degraded mode:** ứng dụng vẫn phục vụ một phần chức năng.
-- **Không liên quan tới request hiện tại:** không nên làm Pod NotReady chỉ vì dependency này lỗi.
+- **Mandatory to serve requests:** without it, requests cannot complete properly.
+- **Has fallback/degraded mode:** the application can still serve partial functionality.
+- **Unrelated to current requests:** should not make the Pod NotReady just because this dependency fails.
 
-Ví dụ, nếu một service có thể trả dữ liệu từ cache khi reporting service tạm thời lỗi, readiness không nhất thiết phải fail chỉ vì reporting service không phản hồi. Ngược lại, nếu checkout không thể xác nhận tồn kho và không có fallback an toàn, readiness có thể phản ánh trạng thái không thể nhận request checkout mới.
+For example, if a service can return data from cache when the reporting service temporarily fails, readiness does not necessarily have to fail just because the reporting service is unresponsive. Conversely, if checkout cannot verify inventory and has no safe fallback, readiness can reflect the inability to accept new checkout requests.
 
-Cẩn thận khi readiness kiểm tra một database dùng chung. Nếu database gặp sự cố, tất cả Pod có thể cùng NotReady. Điều đó ngừng gửi traffic tới các Pod nhưng không khôi phục database; đồng thời có thể làm mất khả năng phục vụ những request có thể dùng fallback. Thiết kế readiness theo khả năng phục vụ thực tế và có chiến lược degraded mode.
+Be careful when readiness checks a shared database. If the database experiences an outage, all Pods may become NotReady together. That stops sending traffic to Pods but does not recover the database; at the same time, it may remove the ability to serve requests that could use a fallback. Design readiness around actual serving capability and have a degraded-mode strategy.
 
-### 5.2. Readiness endpoint phải nhẹ
+### 5.2. Readiness Endpoints Must Be Lightweight
 
-Không nên chạy truy vấn phức tạp, gọi nhiều API bên ngoài hoặc tạo giao dịch thật mỗi vài giây trong readiness endpoint. Probe được gọi liên tục trên từng Pod; nếu mỗi lần kiểm tra lại tạo tải lớn, health check có thể làm hệ thống quá tải hơn.
+Do not run complex queries, call multiple external APIs, or create real transactions every few seconds in a readiness endpoint. Probes are called continuously on each Pod; if each check generates heavy load, health checks can overload the system further.
 
-Một endpoint thường chỉ đọc trạng thái nội bộ đã được cập nhật bởi background health monitor hoặc kiểm tra một dependency rất nhẹ. Nếu cần kiểm tra sâu nhiều dependency, thực hiện bằng synthetic test/monitoring có chu kỳ riêng.
+An endpoint typically only reads internal state updated by a background health monitor or checks one very lightweight dependency. If deep multi-dependency checks are needed, perform them via synthetic tests/monitoring on a separate schedule.
 
-### 5.3. Readiness và traffic đang tồn tại
+### 5.3. Readiness and Existing Traffic
 
-Khi Pod chuyển NotReady:
+When a Pod transitions to NotReady:
 
-- Endpoint Ready thường bị loại khỏi tập endpoint phục vụ Service.
-- Request mới qua Service không nên được gửi tới endpoint đó.
-- Connection keep-alive, request đang chạy hoặc traffic tới Pod qua đường khác có thể vẫn tồn tại.
-- Với shutdown, cần phối hợp readiness false, ngừng nhận request, drain connection và thời gian termination grace.
+- The Ready endpoint is normally removed from the Service's serving endpoint set.
+- New requests through the Service should no longer be routed to that endpoint.
+- Keep-alive connections, in-flight requests, or traffic reaching the Pod via another path may still exist.
+- For shutdown, coordinate readiness false, stopping new requests, connection draining, and termination grace period.
 
-Readiness không phải cơ chế chấm dứt ngay mọi connection. Ứng dụng vẫn cần xử lý graceful shutdown.
+Readiness is not a mechanism to immediately terminate all connections. The application still needs to handle graceful shutdown.
 
-## 6. Liveness probe: xác định khi nào cần restart
+## 6. Liveness Probe: Determining When to Restart
 
-Liveness probe trả lời liệu process còn có thể tiếp tục hoạt động hay đã rơi vào trạng thái cần restart. Nó phù hợp để phát hiện các trạng thái treo hoặc deadlock mà process không tự phục hồi.
+The liveness probe answers whether the process can continue operating or has entered a state that requires a restart. It is suited for detecting hung or deadlocked states from which the process cannot recover on its own.
 
-Ví dụ:
+Examples:
 
-- Event loop bị block và không phản hồi endpoint health.
-- Worker thread pool bị deadlock.
-- Internal state machine bị kẹt vĩnh viễn.
-- Process vẫn tồn tại nhưng không còn xử lý request.
-- Một tài nguyên nội bộ thiết yếu bị hỏng và ứng dụng không thể tự phục hồi.
+- Event loop is blocked and does not respond to the health endpoint.
+- Worker thread pool is deadlocked.
+- Internal state machine is permanently stuck.
+- Process still exists but no longer processes requests.
+- An essential internal resource is corrupted and the application cannot self-recover.
 
-### 6.1. Không đưa mọi dependency vào liveness
+### 6.1. Do Not Put Every Dependency into Liveness
 
-Đây là lỗi cấu hình phổ biến. Nếu liveness gọi database, cache, payment hoặc API bên ngoài, một sự cố dependency dùng chung có thể khiến mọi Pod fail liveness và restart liên tục.
+This is a common misconfiguration. If liveness calls the database, cache, payment, or external APIs, a shared dependency outage can cause every Pod to fail liveness and restart repeatedly.
 
-Ví dụ database tạm mất kết nối:
+Example when the database temporarily loses connectivity:
 
-1. Liveness của tất cả Pod gọi database và thất bại.
-2. Kubelet restart các container.
-3. Các Pod cùng khởi động lại và tạo connection burst.
-4. Database vừa phục hồi lại nhận thêm tải khởi tạo.
-5. Ứng dụng có thể tiếp tục restart dù process vẫn có khả năng phục hồi bằng retry.
+1. Liveness on all Pods calls the database and fails.
+2. Kubelet restarts the containers.
+3. Pods restart together and create a connection burst.
+4. The recovering database receives extra initialization load.
+5. Applications may keep restarting even though the process could have recovered via retry.
 
-Liveness nên kiểm tra khả năng sống của process và các thành phần nội bộ thiết yếu. Dependency health thường thuộc readiness, degraded-mode logic hoặc external monitoring. Chỉ đưa dependency vào liveness nếu thiết kế chứng minh restart container thực sự có thể khắc phục trạng thái đó.
+Liveness should check the liveness of the process and essential internal components. Dependency health normally belongs to readiness, degraded-mode logic, or external monitoring. Only include a dependency in liveness if the design proves that restarting the container actually fixes that state.
 
-### 6.2. Liveness không nên phụ thuộc vào request nghiệp vụ
+### 6.2. Liveness Should Not Depend on Business Requests
 
-Không dùng liveness endpoint thực hiện query nặng, gọi payment, gửi notification hoặc kiểm tra mọi API. Một request nghiệp vụ chậm không chứng minh process bị treo.
+Do not use the liveness endpoint to run heavy queries, call payment, send notifications, or check every API. A slow business request does not prove the process is hung.
 
-Endpoint liveness nên trả lời nhanh và độc lập nhất có thể. Nếu ứng dụng có background deadlock, có thể dùng watchdog nội bộ cập nhật heartbeat; liveness chỉ kiểm tra heartbeat có còn tiến triển trong ngưỡng hay không.
+The liveness endpoint should respond as quickly and independently as possible. If the application can suffer background deadlocks, an internal watchdog can update a heartbeat; liveness simply checks whether the heartbeat has progressed within the threshold.
 
-### 6.3. Failure threshold và restart
+### 6.3. Failure Threshold and Restarts
 
-Ví dụ `periodSeconds: 10`, `timeoutSeconds: 2`, `failureThreshold: 3` cho phép ba lần kiểm tra liên tiếp thất bại trước khi restart. Đây không phải SLA chính xác là 30 giây vì thời điểm probe, timeout và scheduling có thể làm thời gian thực tế khác.
+For example, `periodSeconds: 10`, `timeoutSeconds: 2`, `failureThreshold: 3` allows three consecutive failed checks before restarting. This is not an exact 30-second SLA because probe timing, timeouts, and scheduling can cause actual duration to differ.
 
-Chọn threshold để tránh restart vì một spike ngắn, nhưng đủ nhanh để xử lý process thực sự treo. Liveness quá nhạy có thể tạo restart loop; quá lỏng có thể giữ process hỏng quá lâu.
+Choose thresholds to avoid restarting on a brief spike, while acting quickly enough on a genuinely hung process. Overly sensitive liveness can cause restart loops; overly loose liveness keeps broken processes around too long.
 
-## 7. Các kiểu probe Kubernetes
+## 7. Kubernetes Probe Types
 
-Kubernetes hỗ trợ nhiều cách kiểm tra:
+Kubernetes supports multiple check mechanisms:
 
-| Kiểu | Cách hoạt động | Phù hợp |
+| Type | How It Works | Best Suited For |
 |---|---|---|
-| HTTP GET | Gọi path trên container port; status code thành công trong dải được Kubernetes chấp nhận | Ứng dụng HTTP/REST |
-| TCP Socket | Thử mở kết nối TCP tới port | Service chỉ cần xác nhận port đang listen |
-| Exec | Chạy command trong container và đánh giá exit code | Kiểm tra local state không có HTTP endpoint |
-| gRPC | Gọi gRPC Health Checking Protocol | Ứng dụng triển khai gRPC health service |
+| HTTP GET | Calls a path on the container port; status codes within Kubernetes' accepted success range | HTTP/REST applications |
+| TCP Socket | Attempts to open a TCP connection to the port | Services that only need to confirm the port is listening |
+| Exec | Runs a command inside the container and evaluates the exit code | Checking local state without an HTTP endpoint |
+| gRPC | Calls the gRPC Health Checking Protocol | Applications implementing the gRPC health service |
 
-HTTP probe mặc định coi status code từ 200 đến 399 là thành công. Cần tránh endpoint redirect sang login hoặc trang khác không phản ánh health thực. HTTP probe chạy từ kubelet tới Pod IP; không cần expose endpoint health ra public Ingress.
+HTTP probes treat status codes from 200 to 399 as successful by default. Avoid endpoints that redirect to a login page or another page that does not reflect actual health. HTTP probes run from kubelet to the Pod IP; there is no need to expose health endpoints on a public Ingress.
 
-TCP probe chỉ xác nhận có thể mở kết nối tới port, không chứng minh ứng dụng đã xử lý request đúng. Exec probe có thể tiêu thụ tài nguyên và phụ thuộc binary trong image; tránh chạy shell script nặng ở chu kỳ ngắn. gRPC probe cần ứng dụng thực sự triển khai health service tương thích.
+A TCP probe only confirms a connection can be opened to the port; it does not prove the application handles requests properly. Exec probes can consume resources and depend on binaries in the image; avoid running heavy shell scripts at short intervals. gRPC probes require the application to actually implement a compatible health service.
 
-### 7.1. Chọn probe type theo tín hiệu
+### 7.1. Choosing Probe Type by Signal
 
-- HTTP phù hợp khi ứng dụng có endpoint health rõ ràng.
-- TCP hữu ích cho service không có HTTP health endpoint, nhưng tín hiệu rất nông.
-- Exec dùng khi cần kiểm tra trạng thái local mà không mở endpoint.
-- gRPC phù hợp với service gRPC có health protocol.
+- HTTP fits when the application has clear health endpoints.
+- TCP is useful for services without an HTTP health endpoint, though the signal is very shallow.
+- Exec is used when checking local state without opening an endpoint.
+- gRPC fits gRPC services with a health protocol.
 
-Không chọn TCP chỉ vì dễ cấu hình nếu port vẫn mở trong lúc ứng dụng chưa thể phục vụ. Startup/readiness endpoint chuyên biệt thường diễn đạt ý nghĩa rõ hơn.
+Do not choose TCP just because it is easy to configure if the port remains open while the application cannot serve yet. Dedicated startup/readiness endpoints usually express intent much better.
 
-## 8. Cấu hình ba probe trong Kubernetes
+## 8. Configuring Three Probes in Kubernetes
 
-Ví dụ Deployment dưới đây minh họa một HTTP API có startup chậm, readiness kiểm tra khả năng phục vụ và liveness kiểm tra process:
+The Deployment example below illustrates an HTTP API with slow startup, readiness checking serving capability, and liveness checking the process:
 
 ```yaml
 apiVersion: apps/v1
@@ -307,114 +307,114 @@ spec:
               memory: 1Gi
 ```
 
-Các con số chỉ là ví dụ. Với startup probe có `failureThreshold: 30` và `periodSeconds: 5`, ngân sách startup xấp xỉ 150 giây. Readiness được kiểm tra thường xuyên hơn để đưa Pod vào/ra Service nhanh. Liveness có chu kỳ dài hơn để tránh restart vì một lỗi thoáng qua.
+These numbers are examples only. With a startup probe having `failureThreshold: 30` and `periodSeconds: 5`, the startup budget is roughly 150 seconds. Readiness is checked more frequently to add/remove Pods from the Service quickly. Liveness has a longer period to avoid restarting on a transient error.
 
-`minReadySeconds` yêu cầu Pod phải duy trì Ready liên tục trong khoảng thời gian cấu hình trước khi Deployment xem replica là Available. `progressDeadlineSeconds` giới hạn thời gian Deployment được phép không tiến triển; nó giúp báo rollout stalled nhưng không tự sửa nguyên nhân. Các trường này không thay thế probe.
+`minReadySeconds` requires a Pod to remain continuously Ready for the configured duration before the Deployment considers the replica Available. `progressDeadlineSeconds` limits how long a Deployment is allowed to make no progress; it helps report a stalled rollout but does not fix the underlying cause. These fields do not replace probes.
 
-### 8.1. Endpoint mẫu
+### 8.1. Sample Endpoints
 
-Có thể tách ba endpoint để tránh một phép kiểm tra mang nhiều ý nghĩa:
+You can separate three endpoints to prevent a single check from carrying multiple meanings:
 
 ```text
 GET /health/startup
-  200: initialization bắt buộc hoàn tất
-  503: vẫn đang khởi tạo
+  200: mandatory initialization completed
+  503: still initializing
 
 GET /health/ready
-  200: có thể nhận request mới
-  503: tạm thời không nhận request mới
+  200: can accept new requests
+  503: temporarily not accepting new requests
 
 GET /health/live
-  200: process còn hoạt động và không bị kẹt
-  503: process ở trạng thái cần restart
+  200: process is active and not stuck
+  503: process is in a state requiring restart
 ```
 
-Không nhất thiết dùng chính xác status 503 cho mọi framework, nhưng endpoint phải trả kết quả thành công/thất bại rõ ràng cho kubelet. Tránh đưa thông tin secret, connection string hoặc stack trace vào response.
+You do not strictly have to use status 503 in every framework, but endpoints must return clear success/failure codes to kubelet. Avoid putting secrets, connection strings, or stack traces in the response.
 
-### 8.2. Bảo vệ endpoint health
+### 8.2. Protecting Health Endpoints
 
-- Không yêu cầu đăng nhập tương tác hoặc redirect tới trang login.
-- Không trả dữ liệu nhạy cảm.
-- Chỉ expose trong network path cần thiết.
-- Nếu dùng HTTP headers/token, bảo đảm kubelet có thể gửi đúng header và không làm lộ credential.
-- Giới hạn quyền truy cập từ bên ngoài.
-- Không cho client công khai tự gọi endpoint liveness để gây hiểu nhầm hoặc kích hoạt hành vi vận hành.
+- Do not require interactive login or redirect to a login page.
+- Do not return sensitive data.
+- Expose only on required network paths.
+- If using HTTP headers/tokens, ensure kubelet can send the proper header without leaking credentials.
+- Restrict access from outside.
+- Do not allow public clients to call liveness endpoints directly to cause confusion or trigger operational behavior.
 
-## 9. Tính thời gian và ngưỡng probe
+## 9. Calculating Probe Timing and Thresholds
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| initialDelaySeconds | Thời gian chờ trước lần probe đầu tiên; với startup probe cần cân nhắc riêng |
-| periodSeconds | Khoảng thời gian giữa các lần probe |
-| timeoutSeconds | Thời gian tối đa chờ một lần kiểm tra |
-| failureThreshold | Số lần thất bại liên tiếp trước khi áp dụng hành động |
-| successThreshold | Số lần thành công liên tiếp cần thiết để chuyển sang trạng thái thành công; readiness có thể dùng giá trị lớn hơn 1 |
-| terminationGracePeriodSeconds | Thời gian Pod/container được phép shutdown graceful trước khi bị kill |
+| initialDelaySeconds | Wait time before the first probe; requires special consideration alongside startup probes |
+| periodSeconds | Interval between probes |
+| timeoutSeconds | Maximum wait time for a single check |
+| failureThreshold | Number of consecutive failures before applying the action |
+| successThreshold | Number of consecutive successes required to transition to healthy; readiness may use a value greater than 1 |
+| terminationGracePeriodSeconds | Time allowed for Pod/container graceful shutdown before being killed |
 
-### 9.1. Tránh timeout quá thấp
+### 9.1. Avoid Too-Low Timeouts
 
-Nếu endpoint health cần 300 ms ở p99 nhưng timeout chỉ 100 ms, Pod có thể chập chờn NotReady hoặc restart. Probe endpoint nên nhẹ, nhưng timeout vẫn cần bao phủ độ trễ thực tế trên node có tải.
+If a health endpoint takes 300 ms at p99 but the timeout is only 100 ms, the Pod may flap NotReady or restart. Probe endpoints should be lightweight, yet timeouts still need to cover real latency on loaded nodes.
 
-### 9.2. Tránh period quá dày
+### 9.2. Avoid Overly Frequent Periods
 
-Nếu có hàng trăm Pod và probe chạy mỗi giây, health endpoint có thể tạo tải đáng kể. Chọn chu kỳ phù hợp với thời gian cần phát hiện lỗi và quy mô fleet. Với readiness cần phản ứng nhanh hơn liveness trong nhiều hệ thống, nhưng không nhất thiết phải kiểm tra mỗi giây.
+If there are hundreds of Pods and probes run every second, health endpoints can generate substantial load. Pick an interval suited to required failure detection time and fleet scale. Readiness often needs faster reaction than liveness in many systems, though it does not necessarily have to run every second.
 
-### 9.3. Tránh failure threshold quá thấp
+### 9.3. Avoid Too-Low Failure Thresholds
 
-Một lần timeout có thể do CPU throttling, network jitter hoặc node pressure. Threshold cho phép phân biệt lỗi ngắn với trạng thái kéo dài. Với lỗi nghiêm trọng cần dừng traffic ngay, readiness có thể nhạy hơn; liveness nên thận trọng vì hành động restart có chi phí cao.
+A single timeout can happen due to CPU throttling, network jitter, or node pressure. Thresholds distinguish brief glitches from sustained states. For severe faults needing immediate traffic stop, readiness can be more sensitive; liveness should be conservative because restarts carry high cost.
 
-### 9.4. Ngân sách startup và liveness
+### 9.4. Startup and Liveness Budgets
 
-Nếu không có startup probe, initial delay và liveness threshold phải đủ dài cho thời gian khởi động xấu nhất. Startup probe tách rõ giai đoạn initialization và tránh phải đặt liveness delay quá dài cho mọi giai đoạn hoạt động.
+Without a startup probe, initial delay and liveness thresholds must be long enough for worst-case startup time. A startup probe cleanly isolates the initialization phase and avoids setting overly long liveness delays for all runtime phases.
 
-## 10. Readiness trong quá trình shutdown và rollout
+## 10. Readiness During Shutdown and Rollout
 
-Khi Pod bị xóa trong Rolling Update hoặc scale down, Kubernetes gửi tín hiệu termination. Ứng dụng nên có quy trình graceful shutdown:
+When a Pod is deleted during a Rolling Update or scale-down, Kubernetes sends a termination signal. Applications should follow a graceful shutdown procedure:
 
-1. Nhận SIGTERM.
-2. Chuyển readiness sang false hoặc bắt đầu shutdown state để ngừng nhận traffic mới.
-3. Ngừng nhận job/message mới.
-4. Chờ request đang chạy và connection drain trong giới hạn.
-5. Commit hoặc checkpoint công việc an toàn.
-6. Đóng connection, flush telemetry và thoát.
-7. Nếu vượt termination grace period, container có thể bị kill.
+1. Receive SIGTERM.
+2. Transition readiness to false or enter shutdown state to stop accepting new traffic.
+3. Stop picking up new jobs/messages.
+4. Wait for in-flight requests and connections to drain within limits.
+5. Commit or checkpoint work safely.
+6. Close connections, flush telemetry, and exit.
+7. If the termination grace period is exceeded, the container may be killed.
 
-`preStop` hook có thể được dùng để phối hợp drain, nhưng hook tiêu tốn thời gian trong termination grace period. Không đặt sleep tùy tiện nếu không gắn với cơ chế routing/drain thực tế.
+A `preStop` hook can be used to coordinate draining, though the hook consumes time from the termination grace period. Do not insert arbitrary sleeps unless tied to actual routing/draining mechanisms.
 
-Readiness false không bảo đảm mọi load balancer bên ngoài đã ngừng gửi request ngay lập tức. Với Ingress, service mesh hoặc cloud load balancer, cần hiểu thời gian propagation, endpoint removal, connection draining và keep-alive.
+Readiness false does not guarantee every external load balancer has immediately stopped sending requests. With Ingress, service mesh, or cloud load balancers, understand propagation delay, endpoint removal, connection draining, and keep-alive behavior.
 
-### 10.1. maxUnavailable và maxSurge không thay readiness
+### 10.1. maxUnavailable and maxSurge Do Not Replace Readiness
 
-- `maxSurge` cho phép tạo thêm Pod trong lúc rollout.
-- `maxUnavailable` giới hạn số replica không Available theo chiến lược Deployment.
-- Readiness xác định Pod có được xem là sẵn sàng hay không.
-- `minReadySeconds` giúp tránh đánh dấu Available ngay sau một lần Ready ngắn.
-- `progressDeadlineSeconds` báo rollout không tiến triển trong thời gian cho phép.
+- `maxSurge` allows creating extra Pods during rollout.
+- `maxUnavailable` limits the number of unavailable replicas per Deployment strategy.
+- Readiness determines whether a Pod is considered ready.
+- `minReadySeconds` helps avoid marking a Pod Available immediately after a brief Ready blip.
+- `progressDeadlineSeconds` reports when a rollout stops making progress within the allowed window.
 
-Nếu readiness endpoint luôn trả 200 quá sớm, Deployment có thể loại Pod cũ trước khi Pod mới thực sự phục vụ đúng. Nếu readiness quá nghiêm, không Pod nào Ready và rollout có thể bị chặn.
+If the readiness endpoint always returns 200 too early, the Deployment may remove old Pods before new Pods actually serve properly. If readiness is too strict, no Pod becomes Ready and the rollout may stall.
 
-## 11. Smoke test sau triển khai
+## 11. Post-Deployment Smoke Tests
 
-Smoke test là tập kiểm tra nhỏ, nhanh và có giá trị cao để xác nhận release vừa deploy hoạt động qua đường truy cập thực tế. Smoke test thường chạy sau khi Pod Ready và trước khi promotion sang traffic lớn hơn.
+A smoke test is a small, fast, high-value suite of checks confirming that a newly deployed release works over the real access path. Smoke tests typically run after Pods are Ready and before promoting to higher traffic.
 
-Một smoke test tốt kiểm tra một số luồng quan trọng nhất:
+A good smoke test verifies the most critical flows:
 
-- DNS/Gateway/Ingress tới đúng service.
-- TLS/certificate và routing hoạt động.
-- Authentication và authorization cơ bản.
-- API health/version trả về release mong đợi.
-- Một luồng đọc quan trọng.
-- Một luồng ghi thử nghiệm an toàn nếu cần xác minh end-to-end.
-- Kết nối dependency quan trọng.
-- Event/queue được phát và xử lý đúng nếu thay đổi liên quan.
+- DNS/Gateway/Ingress reaches the right service.
+- TLS/certificates and routing work.
+- Basic authentication and authorization.
+- API health/version returns the expected release.
+- One critical read flow.
+- One safe test write flow if end-to-end verification is needed.
+- Connectivity to critical dependencies.
+- Events/queues are emitted and processed properly if relevant to the change.
 
-Smoke test không phải full regression test. Nó không cần kiểm tra mọi edge case; mục tiêu là phát hiện nhanh lỗi cấu hình, route, dependency và luồng cốt lõi sau deploy.
+A smoke test is not a full regression test. It does not need to cover every edge case; the goal is to quickly catch configuration, routing, dependency, and core flow errors after deploy.
 
-### 11.1. Chạy smoke test qua đường người dùng
+### 11.1. Running Smoke Tests Over the User Path
 
-Không chỉ gọi Pod IP hoặc ClusterIP. Một bài test qua đường thực tế nên đi qua:
+Do not call only the Pod IP or ClusterIP. A test over the real path should traverse:
 
 ```text
 Test runner / CI
@@ -432,35 +432,35 @@ Ingress / Gateway / Service Mesh
 Kubernetes Service
        |
        v
-Pod version vừa triển khai
+Newly deployed Pod version
        |
        v
 Critical dependency / datastore
 ```
 
-Nếu chỉ gọi trực tiếp Pod, test có thể bỏ qua lỗi DNS, certificate, route, auth, WAF hoặc load balancer. Có thể chạy cả smoke test nội bộ lẫn external synthetic test, nhưng phải biết mỗi test bao phủ phần nào.
+If you only call Pods directly, tests can miss DNS, certificate, route, auth, WAF, or load balancer errors. You can run both internal smoke tests and external synthetic tests, as long as you know what each test covers.
 
-### 11.2. Dùng dữ liệu thử nghiệm an toàn
+### 11.2. Using Safe Test Data
 
-Smoke test ghi dữ liệu cần có quy ước rõ:
+Write-path smoke tests need clear conventions:
 
-- Dùng tenant/test account riêng.
-- Dùng resource ID có tiền tố hoặc namespace test.
-- Dùng idempotency key ổn định để chạy lại không tạo bản ghi trùng.
-- Không charge payment thật, gửi email/SMS/push thật hoặc gọi webhook đối tác thật.
-- Có cleanup/TTL hoặc quy trình reset dữ liệu.
-- Không dùng dữ liệu cá nhân thật nếu không cần.
-- Kiểm tra side effect qua sink/sandbox.
+- Use dedicated test tenants/accounts.
+- Use prefixed resource IDs or a test namespace.
+- Use stable idempotency keys so reruns do not create duplicate records.
+- Never charge real payments, send real emails/SMS/push notifications, or trigger real partner webhooks.
+- Have cleanup/TTL or data reset procedures.
+- Avoid real personal data unless strictly necessary.
+- Verify side effects via sinks/sandboxes.
 
-Nếu chỉ cần xác nhận API đọc, không tạo giao dịch ghi thật. Nếu cần kiểm tra write path, dùng test resource và dependency sandbox.
+If you only need to verify a read API, do not create real write transactions. If you need to verify the write path, use test resources and dependency sandboxes.
 
-### 11.3. Smoke test phải xác định release đích
+### 11.3. Smoke Tests Must Identify the Target Release
 
-Có thể expose endpoint version/build metadata chỉ trong network nội bộ hoặc header response đã kiểm soát để test runner xác nhận request tới đúng release. Tránh public thông tin chi tiết về commit, secret hoặc topology.
+You can expose a version/build metadata endpoint only on the internal network or via controlled response headers so the test runner confirms requests hit the right release. Avoid exposing commit details, secrets, or topology publicly.
 
-Trong Canary/Blue-Green, test runner cần biết đang kiểm tra track nào. Nếu route ngẫu nhiên qua Stable và Canary, một smoke test thành công có thể chỉ đi tới Stable. Dùng route/host/header nội bộ đã bảo vệ hoặc kiểm tra metric/trace để chứng minh test thực sự chạm phiên bản mới.
+In Canary/Blue-Green, the test runner must know which track it is testing. If traffic routes randomly across Stable and Canary, a passing smoke test might only have hit Stable. Use protected internal routes/hosts/headers or inspect metrics/traces to prove the test actually reached the new version.
 
-### 11.4. Ví dụ smoke test bằng curl
+### 11.4. Smoke Test Example with curl
 
 ```bash
 set -euo pipefail
@@ -481,52 +481,52 @@ curl --fail --silent --show-error \
   "$BASE_URL/api/test-catalog"
 ```
 
-Ví dụ chỉ kiểm tra readiness, version và một API đọc. Token phải lấy từ secret manager/CI secret, không ghi vào repository hoặc log. Endpoint và cách xác thực cần điều chỉnh theo hệ thống.
+This example only checks readiness, version, and a read API. Tokens must come from a secret manager/CI secret, never committed to a repository or logged. Endpoints and authentication must be tailored to the system.
 
-Một smoke test ghi có thể gửi request tới endpoint sandbox với idempotency key cố định, sau đó đọc lại trạng thái và dọn dữ liệu thử nghiệm. Không thực hiện giao dịch tiền thật chỉ để chứng minh write path hoạt động.
+A write smoke test can send a request to a sandbox endpoint with a fixed idempotency key, then read back the state and clean up test data. Never execute real financial transactions just to prove the write path works.
 
-## 12. Smoke test khác probe ở đâu?
+## 12. How Smoke Tests Differ from Probes
 
-| Tiêu chí | Probe | Smoke test |
+| Criterion | Probe | Smoke Test |
 |---|---|---|
-| Người chạy | Kubelet/container platform | CI/CD, test runner, synthetic monitor |
-| Tần suất | Liên tục theo chu kỳ | Theo deploy, promotion hoặc lịch synthetic |
-| Phạm vi | Trạng thái container/Pod | Đường truy cập và luồng nghiệp vụ |
-| Tác động | Readiness ảnh hưởng routing; liveness/startup có thể restart | Thường ảnh hưởng quyết định pipeline/promotion |
-| Dependency | Thường kiểm tra ngắn, có chọn lọc | Có thể đi qua nhiều dependency |
-| Dữ liệu | Nên không tạo side effect | Có thể dùng test data được cô lập |
-| Mục tiêu | Giữ workload ở trạng thái phục vụ phù hợp | Xác minh bản phát hành hoạt động đúng |
+| Runner | Kubelet/container platform | CI/CD, test runner, synthetic monitor |
+| Frequency | Continuous on a schedule | Per deploy, promotion, or synthetic schedule |
+| Scope | Container/Pod state | Access path and business flows |
+| Impact | Readiness affects routing; liveness/startup can restart | Usually affects pipeline/promotion decisions |
+| Dependencies | Usually short, selective checks | Can traverse multiple dependencies |
+| Data | Should produce no side effects | Can use isolated test data |
+| Goal | Keep workload in a suitable serving state | Verify the release functions properly |
 
-Không đặt toàn bộ smoke test vào readiness endpoint. Nếu readiness gọi payment sandbox, gửi message hoặc chạy nhiều query, mỗi Pod có thể tạo side effect lặp và probe có thể làm quá tải dependency.
+Do not put an entire smoke test inside the readiness endpoint. If readiness calls payment sandboxes, sends messages, or runs many queries, every Pod can generate repeated side effects and probes can overload dependencies.
 
-## 13. Dùng health check làm promotion gate
+## 13. Using Health Checks as Promotion Gates
 
-Trong progressive delivery, health check cung cấp bằng chứng về trạng thái Pod; smoke test cung cấp bằng chứng về đường truy cập và nghiệp vụ. Promotion cần kết hợp cả hai.
+In progressive delivery, health checks provide evidence of Pod state; smoke tests provide evidence of the access path and business flows. Promotion needs to combine both.
 
-### 13.1. Gate tối thiểu sau deploy
+### 13.1. Minimum Post-Deploy Gate
 
-Một pipeline có thể yêu cầu:
+A pipeline may require:
 
-1. Deployment/ReplicaSet đã tạo đúng image digest.
-2. Tất cả replica mục tiêu đạt Ready/Available.
-3. Pod không restart bất thường.
-4. Readiness ổn định qua `minReadySeconds`.
-5. Smoke test qua Gateway đạt.
-6. Error rate và latency không vượt ngưỡng.
-7. Dependency và business metric quan trọng không regression.
-8. Đã có phương án rollback về version trước.
+1. Deployment/ReplicaSet created with the exact image digest.
+2. All target replicas reach Ready/Available.
+3. No abnormal Pod restarts.
+4. Readiness remains stable across `minReadySeconds`.
+5. Smoke tests via Gateway pass.
+6. Error rate and latency stay within thresholds.
+7. Critical dependencies and business metrics show no regression.
+8. A rollback plan to the previous version is ready.
 
-### 13.2. Ba kết quả đánh giá
+### 13.2. Three Evaluation Outcomes
 
-- **PASS:** probe ổn định, smoke test thành công, metric đủ mẫu và không vi phạm hard gate; có thể promotion theo policy.
-- **FAIL:** probe liên tục thất bại, smoke test xác nhận lỗi hoặc có regression nghiêm trọng; dừng promotion và rollback/điều tra.
-- **INCONCLUSIVE:** chưa đủ mẫu, test runner không truy cập được, metric chưa cập nhật hoặc route chưa chứng minh được đang chạm phiên bản mới; giữ rollout và thu thập thêm bằng chứng.
+- **PASS:** probes are stable, smoke tests succeed, metrics have sufficient samples and violate no hard gates; promotion can proceed per policy.
+- **FAIL:** probes fail continuously, smoke tests confirm errors, or serious regression occurs; stop promotion and rollback/investigate.
+- **INCONCLUSIVE:** insufficient samples, test runner unreachable, metrics not yet updated, or routing has not proven it hit the new version; hold rollout and gather more evidence.
 
-Không coi smoke test timeout do CI runner mất kết nối là bằng chứng chắc chắn ứng dụng lỗi. Cần phân biệt lỗi test infrastructure với lỗi service. Tuy nhiên, kết quả INCONCLUSIVE cũng không phải lý do để tự động promotion.
+Do not treat a smoke test timeout caused by a disconnected CI runner as definitive proof of an application bug. Distinguish test infrastructure faults from service faults. However, an INCONCLUSIVE outcome is also not a reason to auto-promote.
 
-### 13.3. Rollout status và smoke test là hai kiểm tra khác nhau
+### 13.3. Rollout Status and Smoke Tests Are Two Separate Checks
 
-Các lệnh:
+Commands such as:
 
 ```bash
 kubectl rollout status deployment/checkout-api -n production --timeout=10m
@@ -534,185 +534,185 @@ kubectl get pods -n production -l app=checkout-api -o wide
 kubectl describe deployment checkout-api -n production
 ```
 
-có thể cho biết Deployment đã tiến triển và Pod đạt trạng thái mong đợi. Chúng không chứng minh endpoint public, auth, business workflow hoặc dependency end-to-end hoạt động. Smoke test phải được chạy riêng sau khi workload Ready.
+can tell you that the Deployment progressed and Pods reached expected states. They do not prove public endpoints, auth, business workflows, or end-to-end dependencies work. Smoke tests must run separately after the workload is Ready.
 
-## 14. Health check theo chiến lược triển khai
+## 14. Health Checks Across Deployment Strategies
 
 ### 14.1. Recreate
 
-Với Recreate, phiên bản cũ bị dừng trước khi phiên bản mới được tạo. Readiness giúp xác định khi nào phiên bản mới có thể nhận traffic. Startup probe bảo vệ ứng dụng khởi động chậm. Smoke test cần hoàn tất trước khi thông báo dịch vụ đã phục hồi.
+With Recreate, the old version stops before the new version is created. Readiness helps determine when the new version can accept traffic. Startup probes protect slow-starting apps. Smoke tests should finish before announcing the service has recovered.
 
-Vì có khoảng gián đoạn, cần chuẩn bị maintenance/degraded response và kiểm tra dependency/dữ liệu trước khi dừng phiên bản cũ.
+Because there is a downtime window, prepare maintenance/degraded responses and verify dependencies/data before stopping the old version.
 
 ### 14.2. Rolling Update
 
-Trong Rolling Update, readiness là điều kiện quan trọng để Deployment đánh dấu replica mới Available và tiếp tục thay replica cũ. Readiness quá lỏng có thể làm traffic vào Pod lỗi; quá nghiêm có thể khiến rollout không tiến triển.
+In a Rolling Update, readiness is a critical condition for the Deployment to mark new replicas Available and continue replacing old replicas. Overly loose readiness lets traffic hit broken Pods; overly strict readiness stalls the rollout.
 
-Liveness không nên restart Pod chỉ vì dependency chung đang chậm. `maxUnavailable`, `maxSurge`, `minReadySeconds` và probe phải được thiết kế cùng nhau.
+Liveness should not restart Pods solely because a shared dependency is slow. `maxUnavailable`, `maxSurge`, `minReadySeconds`, and probes must be designed together.
 
 ### 14.3. Blue-Green
 
-Blue và Green có thể cùng tồn tại. Trước cutover:
+Blue and Green can coexist. Before cutover:
 
-- Xác nhận Green startup thành công và Ready.
-- Chạy smoke test trực tiếp tới Green qua route test được bảo vệ.
-- Kiểm tra contract/schema tương thích với dữ liệu dùng chung.
-- Chuyển traffic sau khi có approval/gate.
-- Tiếp tục quan sát sau cutover và giữ khả năng route về Blue.
+- Confirm Green startup succeeds and is Ready.
+- Run smoke tests directly against Green over a protected test route.
+- Verify contract/schema compatibility with shared data.
+- Shift traffic after approval/gates pass.
+- Continue observing after cutover and preserve the ability to route back to Blue.
 
-Pod Green Ready không tự chứng minh Global LB/DNS đã chuyển đúng hoặc toàn bộ request đi tới Green.
+Green Pods being Ready does not automatically prove Global LB/DNS switched properly or that all requests reach Green.
 
 ### 14.4. Canary
 
-Canary cần readiness của cả Stable và Canary, smoke test nhắm đúng Canary và metric phân biệt hai track. Không dùng tổng error rate toàn hệ thống nếu Stable chiếm phần lớn traffic vì nó có thể che regression ở Canary.
+Canary requires readiness on both Stable and Canary, smoke tests targeting Canary specifically, and metrics separated by track. Do not use overall system error rate if Stable holds most traffic, as it can mask Canary regressions.
 
-Sau mỗi bước tăng traffic, chạy hoặc xác nhận smoke/synthetic test phù hợp, chờ đủ mẫu và đánh giá error rate, latency, business metric. Khi FAIL, giảm weight/abort theo cơ chế controller và kiểm tra side effect đã phát sinh.
+After each traffic increase step, run or verify appropriate smoke/synthetic tests, wait for sufficient samples, and evaluate error rate, latency, and business metrics. On FAIL, reduce weight/abort via controller mechanisms and inspect any side effects produced.
 
-## 15. Các lỗi cấu hình phổ biến
+## 15. Common Configuration Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng cùng endpoint cho startup/readiness/liveness nhưng semantics khác nhau | Khởi động chậm bị restart hoặc dependency lỗi làm restart storm | Tách endpoint theo mục đích |
-| Liveness gọi database/payment/API bên ngoài | Sự cố dependency làm mọi Pod restart | Liveness chỉ kiểm tra process; dependency chọn lọc ở readiness/monitoring |
-| Readiness luôn trả 200 | Pod lỗi vẫn nhận traffic và rollout tiếp tục | Kiểm tra khả năng phục vụ thực tế |
-| Readiness quá sâu và gọi nhiều dependency | Probe tự tạo tải và làm Pod NotReady hàng loạt | Dùng trạng thái cache/health monitor nhẹ |
-| Startup threshold quá thấp | Ứng dụng khởi động chậm bị restart lặp | Đo p95/p99 startup và tăng budget hợp lý |
-| Timeout quá ngắn | Probe flapping dưới tải | Đo latency endpoint và chọn timeout phù hợp |
-| Smoke test chỉ gọi Pod IP | Bỏ sót lỗi DNS/TLS/Gateway/auth | Test qua đường người dùng |
-| Smoke test route ngẫu nhiên | Có thể chỉ chạm Stable, không kiểm tra Canary | Route test có kiểm soát tới track cần xác minh |
-| Smoke test tạo giao dịch thật | Charge/gửi thông báo hoặc tạo dữ liệu trùng | Dùng tenant và dependency sandbox |
-| Xem rollout status là đủ | Pod Ready nhưng nghiệp vụ vẫn lỗi | Chạy smoke test và theo dõi business metric |
-| Không phối hợp shutdown/readiness | Request bị ngắt khi Pod terminate | Drain, SIGTERM và grace period |
+| Using the same endpoint for startup/readiness/liveness despite different semantics | Slow startup gets restarted or dependency errors cause restart storms | Separate endpoints by purpose |
+| Liveness calls database/payment/external APIs | Dependency outage restarts all Pods | Liveness checks process only; selective dependencies go in readiness/monitoring |
+| Readiness always returns 200 | Broken Pods still get traffic and rollout continues | Check actual serving capability |
+| Readiness is too deep and calls many dependencies | Probes generate load and mark Pods NotReady en masse | Use cached state/lightweight health monitor |
+| Startup threshold too low | Slow-starting apps enter restart loops | Measure p95/p99 startup and add reasonable budget |
+| Timeout too short | Probes flap under load | Measure endpoint latency and choose an appropriate timeout |
+| Smoke test only calls Pod IP | Misses DNS/TLS/Gateway/auth failures | Test over the real user path |
+| Smoke test routes randomly | May only hit Stable and miss Canary | Route tests deterministically to the target track |
+| Smoke test creates real transactions | Charges users, sends real notifications, or creates duplicate data | Use test tenants and dependency sandboxes |
+| Treating rollout status as sufficient | Pods are Ready while business logic fails | Run smoke tests and monitor business metrics |
+| Not coordinating shutdown/readiness | Requests drop when Pods terminate | Coordinate drain, SIGTERM, and grace period |
 
-## 16. Runbook: Pod mới Ready nhưng smoke test thất bại
+## 16. Runbook: New Pods Are Ready but Smoke Test Fails
 
-**Bối cảnh:** Deployment checkout-api v2 đã có đủ replica Ready. Tuy nhiên, smoke test qua Gateway trả HTTP 503 ở endpoint tạo đơn thử nghiệm.
+**Scenario:** Deployment `checkout-api` v2 has all replicas Ready. However, the smoke test through the Gateway returns HTTP 503 on the test order-creation endpoint.
 
-### Bước 1 — Giữ rollout
+### Step 1 — Hold Rollout
 
-- Dừng promotion hoặc traffic increase.
-- Không xóa Pod/Deployment trước khi thu thập bằng chứng.
-- Ghi release ID, image digest, config version và thời điểm.
+- Stop promotion or traffic increases.
+- Do not delete Pods/Deployments before collecting evidence.
+- Record release ID, image digest, config version, and timestamp.
 
-### Bước 2 — Xác định phạm vi
+### Step 2 — Identify Scope
 
-- Test runner có gọi đúng host, path và credential không?
-- Request có tới Gateway/Ingress đúng không?
-- Trace cho biết request chạm v1 hay v2?
-- 503 đến từ Gateway, Service hay application?
-- Chỉ endpoint ghi lỗi hay toàn bộ API lỗi?
+- Is the test runner calling the right host, path, and credentials?
+- Are requests reaching the right Gateway/Ingress?
+- Do traces show requests hitting v1 or v2?
+- Is the 503 coming from Gateway, Service, or application?
+- Is only the write endpoint failing or the entire API?
 
-### Bước 3 — Đối chiếu probe và endpoint
+### Step 3 — Cross-Check Probes and Endpoints
 
-- `kubectl describe pod` xem probe result và events.
-- Kiểm tra `/health/ready` có quá nông hoặc trả 200 sai không.
-- Kiểm tra readiness có xác nhận dependency cần cho create-order không.
-- Kiểm tra EndpointSlice có endpoint đúng và Ready.
-- Kiểm tra application log/trace và downstream error.
+- Run `kubectl describe pod` to inspect probe results and events.
+- Check whether `/health/ready` is too shallow or falsely returning 200.
+- Check whether readiness verifies dependencies needed for create-order.
+- Check whether EndpointSlice lists the right Ready endpoints.
+- Check application logs/traces and downstream errors.
 
-### Bước 4 — Chọn hành động
+### Step 4 — Choose Action
 
-- Nếu lỗi config/secret/route: sửa cấu hình theo quy trình và chạy lại smoke test.
-- Nếu startup hoặc readiness sai: sửa endpoint/probe, không tăng threshold mù quáng.
-- Nếu v2 có regression: abort Canary hoặc route về Stable/Blue.
-- Nếu smoke test runner lỗi: khắc phục test infrastructure rồi chạy lại; giữ trạng thái INCONCLUSIVE cho tới khi có bằng chứng.
+- If config/secret/route error: fix configuration following change process and rerun smoke test.
+- If startup or readiness is wrong: fix endpoint/probe rather than blindly raising thresholds.
+- If v2 has a regression: abort Canary or route back to Stable/Blue.
+- If the smoke test runner failed: fix test infrastructure and rerun; keep status INCONCLUSIVE until evidence exists.
 
-### Bước 5 — Xác minh phục hồi
+### Step 5 — Verify Recovery
 
-- Smoke test qua Gateway đạt và xác nhận đúng release.
-- Error rate/latency trở lại ngưỡng.
-- Không có side effect từ test thất bại.
-- Rollout/promotion chỉ tiếp tục sau quyết định có audit.
+- Smoke test through Gateway passes and confirms the intended release.
+- Error rate/latency return within thresholds.
+- No lingering side effects from failed tests.
+- Rollout/promotion resumes only after an audited decision.
 
-## 17. Bài thực hành: cấu hình probe và smoke test cho checkout-api
+## 17. Lab Exercise: Configuring Probes and Smoke Tests for checkout-api
 
-**Bối cảnh:** checkout-api chạy trên Kubernetes với ba replica. Startup mất 40–100 giây tùy node. Khi database chậm, ứng dụng vẫn có thể phục vụ endpoint catalog từ cache nhưng không thể tạo đơn mới. Release v2 thay đổi logic tạo đơn và được triển khai bằng Rolling Update, sau đó mở Canary.
+**Scenario:** `checkout-api` runs on Kubernetes with three replicas. Startup takes 40–100 seconds depending on the node. When the database is slow, the application can still serve the catalog endpoint from cache but cannot create new orders. Release v2 changes order-creation logic and deploys via Rolling Update, then opens Canary.
 
-### Nhiệm vụ
+### Tasks
 
-1. Thiết kế ba endpoint `/health/startup`, `/health/ready` và `/health/live`.
-2. Quyết định readiness phản ánh khả năng phục vụ catalog và create-order như thế nào khi database chậm.
-3. Giải thích vì sao liveness không gọi database trực tiếp.
-4. Chọn startup budget bao phủ thời gian khởi động p99 và có headroom.
-5. Cấu hình startup/readiness/liveness trong Deployment.
-6. Thiết kế `minReadySeconds`, `maxSurge`, `maxUnavailable` và `progressDeadlineSeconds`.
-7. Chạy thử với startup chậm, dependency timeout, process deadlock và Pod shutdown.
-8. Tạo smoke test qua Gateway, xác nhận request tới đúng image v2.
-9. Dùng test tenant, idempotency key và payment sandbox cho write path.
-10. Mô phỏng Pod Ready nhưng Gateway route sai; xác định test nào phát hiện.
-11. Mô phỏng Canary có error rate cao; giữ promotion và abort/rollback.
-12. Thu thập event, probe metrics, trace và smoke result làm bằng chứng.
+1. Design three endpoints: `/health/startup`, `/health/ready`, and `/health/live`.
+2. Decide how readiness reflects serving capability for catalog and create-order when the database is slow.
+3. Explain why liveness does not call the database directly.
+4. Choose a startup budget covering p99 startup time with headroom.
+5. Configure startup/readiness/liveness in the Deployment.
+6. Design `minReadySeconds`, `maxSurge`, `maxUnavailable`, and `progressDeadlineSeconds`.
+7. Test with slow startup, dependency timeout, process deadlock, and Pod shutdown.
+8. Build a smoke test through the Gateway confirming requests hit image v2.
+9. Use a test tenant, idempotency key, and payment sandbox for the write path.
+10. Simulate Ready Pods with a misconfigured Gateway route; identify which test catches it.
+11. Simulate Canary with a high error rate; hold promotion and abort/rollback.
+12. Collect events, probe metrics, traces, and smoke results as evidence.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tình huống | Startup | Readiness | Liveness | Smoke test |
+| Scenario | Startup | Readiness | Liveness | Smoke Test |
 |---|---|---|---|---|
-| Ứng dụng đang warm-up | Chưa đạt | Chưa chạy khi startup probe chưa thành công | Chưa chạy khi startup probe chưa thành công | Chưa chạy |
-| Khởi tạo xong, phục vụ được | PASS | PASS | PASS | PASS |
-| Database tạm lỗi, catalog có cache fallback | PASS | Có thể PASS theo degraded capability | PASS | Catalog PASS; create-order theo policy |
-| Database bắt buộc cho mọi request bị lỗi | PASS | NotReady nếu không thể phục vụ an toàn | Thường vẫn PASS nếu process sống | FAIL ở luồng phụ thuộc DB |
-| Process deadlock | Có thể đã PASS | Có thể fail | FAIL sau threshold, container restart | FAIL/timeout |
-| Gateway route sai | PASS | PASS | PASS | FAIL |
-| Pod shutdown | Không liên quan sau startup | Chuyển NotReady/drain | Không dùng để điều khiển shutdown | Có thể fail nếu test chạy đúng lúc cutover |
+| App warming up | Not yet passed | Not running while startup probe hasn't succeeded | Not running while startup probe hasn't succeeded | Not yet run |
+| Initialization complete, serving | PASS | PASS | PASS | PASS |
+| Database temporarily failing, catalog has cache fallback | PASS | Can PASS per degraded capability | PASS | Catalog PASS; create-order per policy |
+| Mandatory database for all requests failing | PASS | NotReady if unable to serve safely | Usually still PASS if process is alive | FAIL on DB-dependent flows |
+| Process deadlock | May have PASSed | May fail | FAIL after threshold, container restarts | FAIL/timeout |
+| Misconfigured Gateway route | PASS | PASS | PASS | FAIL |
+| Pod shutdown | Irrelevant after startup | Turns NotReady/drains | Not used to control shutdown | May fail if test runs right at cutover |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Startup probe thất bại đủ ngưỡng thì điều gì xảy ra?**  
-   *Kubelet restart container; liveness và readiness chưa bắt đầu cho tới khi startup thành công.*
+1. **What happens if the startup probe fails beyond its threshold?**  
+   *Kubelet restarts the container; liveness and readiness do not start until startup succeeds.*
 
-2. **Readiness thất bại có restart container không?**  
-   *Không. Pod bị đánh dấu NotReady để ngừng nhận traffic mới qua Service thông thường.*
+2. **Does a readiness failure restart the container?**  
+   *No. The Pod is marked NotReady to stop receiving new traffic via normal Services.*
 
-3. **Vì sao không kiểm tra database trong liveness?**  
-   *Database dùng chung lỗi có thể khiến mọi Pod restart đồng loạt, tạo restart storm mà không sửa được database.*
+3. **Why shouldn't the database be checked in liveness?**  
+   *A shared database outage can restart all Pods simultaneously, creating a restart storm without fixing the database.*
 
-4. **Pod Ready có chứng minh người dùng truy cập được qua DNS/Gateway không?**  
-   *Không. Smoke test qua đường truy cập thực tế mới kiểm tra routing, TLS, auth và luồng nghiệp vụ.*
+4. **Does a Ready Pod prove users can access it via DNS/Gateway?**  
+   *No. Smoke tests over the real access path verify routing, TLS, auth, and business flows.*
 
-5. **Smoke test có nên tạo payment thật không?**  
-   *Không. Dùng sandbox/stub và test identity có idempotency để tránh side effect thật.*
+5. **Should smoke tests create real payments?**  
+   *No. Use sandboxes/stubs and test identities with idempotency to avoid real side effects.*
 
-6. **Smoke test thất bại nhưng probe đều PASS thì có promotion không?**  
-   *Không. Giữ rollout, xác định lỗi route/dependency/logic hoặc test infrastructure; chỉ tiếp tục khi có kết quả PASS đáng tin cậy.*
+6. **If the smoke test fails while all probes PASS, should you promote?**  
+   *No. Hold the rollout, identify route/dependency/logic or test infrastructure faults; only proceed once reliable PASS evidence exists.*
 
-## 18. Checklist trước và sau triển khai
+## 18. Pre- and Post-Deployment Checklist
 
-**Thiết kế probe**
+**Probe Design**
 
-- [ ] Startup, readiness và liveness có semantics riêng.
-- [ ] Startup budget dựa trên số đo khởi động thực tế.
-- [ ] Readiness kiểm tra khả năng nhận traffic hiện tại.
-- [ ] Liveness tập trung vào trạng thái process có thể phục hồi bằng restart.
-- [ ] Dependency được phân loại theo criticality và fallback.
-- [ ] Probe endpoint nhẹ, nhanh, không tạo side effect.
-- [ ] Timeout, period và failure threshold được kiểm tra dưới tải.
+- [ ] Startup, readiness, and liveness have distinct semantics.
+- [ ] Startup budget is based on measured startup timings.
+- [ ] Readiness checks current ability to accept traffic.
+- [ ] Liveness focuses on process states recoverable via restart.
+- [ ] Dependencies are classified by criticality and fallback.
+- [ ] Probe endpoints are lightweight, fast, and side-effect-free.
+- [ ] Timeout, period, and failure threshold are tested under load.
 
-**Kubernetes rollout**
+**Kubernetes Rollout**
 
-- [ ] Deployment dùng image digest/version rõ ràng.
-- [ ] `minReadySeconds` và `progressDeadlineSeconds` phù hợp.
-- [ ] `maxSurge`/`maxUnavailable` bảo đảm capacity.
-- [ ] Pod mới Ready trước khi Pod cũ bị thay thế theo policy.
-- [ ] SIGTERM, readiness false và graceful drain phối hợp đúng.
-- [ ] EndpointSlice và routing thực tế được xác minh.
+- [ ] Deployment uses clear image digests/versions.
+- [ ] `minReadySeconds` and `progressDeadlineSeconds` are appropriate.
+- [ ] `maxSurge`/`maxUnavailable` ensure sufficient capacity.
+- [ ] New Pods become Ready before old Pods are replaced per policy.
+- [ ] SIGTERM, readiness false, and graceful drain coordinate properly.
+- [ ] EndpointSlice and actual routing are verified.
 
-**Smoke test và promotion**
+**Smoke Tests and Promotion**
 
-- [ ] Test chạy qua DNS/TLS/Gateway/Ingress cần thiết.
-- [ ] Test xác nhận đúng release/track.
-- [ ] Test có luồng đọc và nghiệp vụ quan trọng.
-- [ ] Write test dùng tenant/resource thử nghiệm và idempotency key.
-- [ ] Payment, notification và webhook dùng sandbox/sink.
-- [ ] Test không ghi token hoặc dữ liệu nhạy cảm vào log.
-- [ ] Có phân loại PASS/FAIL/INCONCLUSIVE.
-- [ ] Smoke test PASS và metric đủ tin cậy trước promotion.
+- [ ] Tests run through required DNS/TLS/Gateway/Ingress paths.
+- [ ] Tests confirm the target release/track.
+- [ ] Tests cover read flows and critical business operations.
+- [ ] Write tests use test tenants/resources and idempotency keys.
+- [ ] Payment, notifications, and webhooks use sandboxes/sinks.
+- [ ] Tests do not log tokens or sensitive data.
+- [ ] Results are classified as PASS/FAIL/INCONCLUSIVE.
+- [ ] Smoke tests PASS and metrics are statistically reliable before promotion.
 
-**Rollback và hậu kiểm**
+**Rollback and Post-Verification**
 
-- [ ] Có thể abort Canary hoặc route về Stable/Blue.
-- [ ] Đã xác định side effect của smoke test và cách cleanup.
-- [ ] Sau rollback xác minh probe, Gateway và business flow.
-- [ ] Lưu release ID, probe events, smoke result và quyết định promotion.
-- [ ] Theo dõi sau deploy đủ lâu cho các lỗi xuất hiện trễ.
+- [ ] Can abort Canary or route back to Stable/Blue.
+- [ ] Smoke test side effects and cleanup steps are identified.
+- [ ] After rollback, verify probes, Gateway, and business flows.
+- [ ] Record release ID, probe events, smoke results, and promotion decision.
+- [ ] Monitor long enough post-deploy for delayed errors.
 
-**Kết luận:** startup, readiness và liveness phục vụ ba quyết định khác nhau trong vòng đời container; smoke test xác nhận bản phát hành qua đường truy cập và luồng nghiệp vụ thực tế. Startup bảo vệ ứng dụng khởi tạo chậm, readiness kiểm soát Pod có nhận traffic hay không, còn liveness chỉ nên yêu cầu restart khi process thực sự cần được khởi động lại. Kết hợp các probe nhẹ với smoke test an toàn, metric theo release và promotion gate rõ ràng giúp rollout phát hiện lỗi sớm mà không tự tạo restart storm hoặc side effect ngoài ý muốn.
+**Conclusion:** startup, readiness, and liveness serve three distinct decisions in the container lifecycle; smoke tests verify the release across the real access path and business flows. Startup protects slow-initializing apps, readiness controls whether a Pod receives traffic, and liveness should only request a restart when the process truly needs restarting. Combining lightweight probes with safe smoke tests, per-release metrics, and clear promotion gates enables rollouts to catch faults early without causing restart storms or unintended side effects.

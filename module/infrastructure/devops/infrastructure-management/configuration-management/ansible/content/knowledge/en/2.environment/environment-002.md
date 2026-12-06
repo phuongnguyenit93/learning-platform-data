@@ -1,101 +1,101 @@
-# Cài đặt Ansible trong môi trường Python được cô lập
+# Installing Ansible in an Isolated Python Environment
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi dùng Ansible để quản lý cấu hình nhiều máy, môi trường trên **máy điều khiển** (control node) cần ổn định và có thể tái tạo. Bài học này hướng dẫn cài Ansible bằng `pip` bên trong **Python virtual environment (`venv`)**, kiểm tra bộ cài bằng một playbook chạy cục bộ và quản lý phiên bản để những người cùng dự án có thể sử dụng nhất quán.
+When using Ansible to manage the configuration of multiple machines, the environment on the **control node** needs to be stable and reproducible. This lesson walks through installing Ansible with `pip` inside a **Python virtual environment (`venv`)**, verifying the installation with a locally executed playbook, and managing versions so teammates on the same project can work consistently.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Python và các gói Ansible trên máy điều khiển với Python trên máy được quản lý.
-- Tạo, kích hoạt, xác minh và thoát môi trường `venv`; cài đúng gói `ansible-core` hoặc `ansible`.
-- Kiểm tra Ansible bằng lệnh CLI và playbook, lưu phụ thuộc, nhận biết lỗi cài đặt thường gặp.
+- Distinguish Python and Ansible packages on the control node from Python on managed nodes.
+- Create, activate, verify, and exit a `venv` environment; install the right `ansible-core` or `ansible` package.
+- Verify Ansible via CLI commands and a playbook, save dependencies, and recognize common installation errors.
 
-## 1. Vì sao cần cô lập môi trường Ansible?
+## 1. Why Isolate the Ansible Environment?
 
-Ansible là công cụ tự động hóa cấu hình hạ tầng. Người vận hành chạy lệnh `ansible` hoặc `ansible-playbook` trên **máy điều khiển**; Ansible kết nối tới máy đích qua SSH, WinRM hoặc cơ chế tương ứng rồi thực thi tác vụ. Bộ điều khiển sử dụng Python, các thư viện Python và các tệp cấu hình của dự án.
+Ansible is an infrastructure configuration automation tool. Operators run `ansible` or `ansible-playbook` on the **control node**; Ansible connects to target machines via SSH, WinRM, or an appropriate mechanism and executes tasks. The controller uses Python, Python libraries, and project configuration files.
 
-Nếu cài Ansible trực tiếp vào Python hệ thống, những dự án khác nhau có thể yêu cầu phiên bản `ansible-core`, Jinja2, PyYAML hoặc plugin khác nhau. Cập nhật gói cho dự án này có thể ảnh hưởng dự án kia. Một số bản phân phối Linux còn hạn chế `pip` ghi vào Python do hệ điều hành quản lý.
+If Ansible is installed directly into system Python, different projects may require different versions of `ansible-core`, Jinja2, PyYAML, or plugins. Updating packages for one project can break another. Some Linux distributions also restrict `pip` from writing into OS-managed Python.
 
-`venv` tạo thư mục chứa Python và khu vực cài gói riêng cho từng dự án. Ví dụ, `project-a/.venv` có thể dùng một phiên bản `ansible-core` khác với `project-b/.venv`, miễn là từng phiên bản tương thích với Python của môi trường đó.
+`venv` creates a directory containing Python and a dedicated package installation area per project. For example, `project-a/.venv` can use a different `ansible-core` version from `project-b/.venv`, provided each version is compatible with that environment's Python.
 
-| Thành phần | Đặt ở đâu? | Vai trò |
+| Component | Where It Lives | Role |
 | --- | --- | --- |
-| Python của máy điều khiển | Hệ điều hành hoặc bản Python do nhóm chọn | Dùng để tạo môi trường ảo |
-| `.venv/` | Trong thư mục dự án (hoặc vị trí riêng do nhóm quy định) | Chứa Python và các gói cài bằng `pip` cho bộ điều khiển |
-| Ansible CLI và `ansible-core` | Bên trong `.venv` đã kích hoạt | Đọc inventory, playbook; điều phối tác vụ |
-| Inventory, playbook, `ansible.cfg` | Trong mã nguồn dự án | Mô tả máy đích, tác vụ và cấu hình chạy |
-| Python trên máy Linux đích | Trên chính máy đích, khi module yêu cầu | Thực thi phần lớn module Python từ Ansible |
+| Control node Python | Operating system or Python build chosen by the team | Used to create the virtual environment |
+| `.venv/` | Inside the project directory (or a team-defined location) | Contains Python and `pip`-installed packages for the controller |
+| Ansible CLI and `ansible-core` | Inside the activated `.venv` | Reads inventory and playbooks; orchestrates tasks |
+| Inventory, playbooks, `ansible.cfg` | In the project source code | Describes target hosts, tasks, and runtime configuration |
+| Python on target Linux hosts | On the target host itself, when modules require it | Executes most Python-based Ansible modules |
 
-**Giới hạn cần nhớ:** `venv` cô lập các gói Python trên máy điều khiển; nó **không** tạo máy ảo hoặc container, không cô lập SSH, kết nối mạng, biến môi trường, file bí mật hay tự động cài Python trên máy đích. Các Ansible collections/roles cũng có đường dẫn cài đặt riêng, cần quản lý bổ sung nếu muốn dự án tái tạo đầy đủ.
+**Limitations to remember:** `venv` isolates Python packages on the control node; it does **not** create a VM or container, and it does not isolate SSH, network connectivity, environment variables, secret files, or automatically install Python on target machines. Ansible collections/roles also have their own installation paths and require separate management if you want full project reproducibility.
 
-## 2. Chuẩn bị máy điều khiển
+## 2. Preparing the Control Node
 
-Ví dụ thực hành bên dưới dùng **Bash trên Linux, macOS hoặc Windows Subsystem for Linux (WSL)**. Với Windows, nên chạy Ansible control node trong WSL hoặc một môi trường Linux phù hợp; đừng giả định các lệnh Bash hoạt động trực tiếp trong PowerShell.
+The hands-on examples below use **Bash on Linux, macOS, or Windows Subsystem for Linux (WSL)**. On Windows, run the Ansible control node in WSL or an appropriate Linux environment; do not assume Bash commands work directly in PowerShell.
 
-Điều kiện cần:
+Prerequisites:
 
-1. Máy có Python 3, module `venv` và khả năng chạy `pip` trong môi trường ảo.
-2. Phiên bản Python **được phiên bản Ansible định cài hỗ trợ**. Yêu cầu thay đổi giữa các phiên bản `ansible-core`, nên kiểm tra tài liệu hỗ trợ Python trước khi chốt phiên bản cho dự án.
-3. Có quyền cài gói Python trong thư mục dự án và có kết nối tới kho gói được nhóm cho phép.
+1. A machine with Python 3, the `venv` module, and the ability to run `pip` inside a virtual environment.
+2. A Python version **supported by the Ansible version you plan to install**. Requirements change across `ansible-core` releases, so check the Python support documentation before locking a version for your project.
+3. Permission to install Python packages in the project directory and access to an approved package repository.
 
-Kiểm tra Python:
+Check Python:
 
 ```bash
 python3 --version
 python3 -m venv --help
 ```
 
-Nếu Ubuntu/Debian báo thiếu `venv` hoặc `ensurepip`, hãy cài gói dành cho môi trường ảo bằng trình quản lý gói của hệ điều hành, chẳng hạn:
+If Ubuntu/Debian reports missing `venv` or `ensurepip`, install the virtual environment package using your OS package manager, for example:
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y python3-venv
 ```
 
-Trên macOS, hãy dùng một bản Python 3 có hỗ trợ `venv` (ví dụ Python do Homebrew cung cấp). Tránh dùng `sudo pip install` hoặc ép `pip` sửa môi trường Python hệ thống.
+On macOS, use a Python 3 build with `venv` support (such as Python provided by Homebrew). Avoid `sudo pip install` or forcing `pip` to modify the system Python environment.
 
-## 3. Tạo môi trường ảo và cài Ansible
+## 3. Creating a Virtual Environment and Installing Ansible
 
-Trong một thư mục thực hành mới, chạy các lệnh sau:
+In a new practice directory, run the following commands:
 
 ```bash
 mkdir ansible-lab
 cd ansible-lab
 
-# Tạo môi trường Python riêng cho dự án
+# Create a dedicated Python environment for the project
 python3 -m venv .venv
 
-# Kích hoạt trong Bash hoặc Zsh
+# Activate in Bash or Zsh
 source .venv/bin/activate
 
-# Xác minh python và pip đang thuộc môi trường vừa tạo
+# Verify python and pip belong to the newly created environment
 command -v python
 python -c 'import sys; print(sys.executable)'
 python -m pip --version
 
-# Cài engine Ansible và công cụ dòng lệnh
+# Install the Ansible engine and CLI tools
 python -m pip install --upgrade pip
 python -m pip install ansible-core
 ```
 
-Sau khi kích hoạt, `command -v python` thông thường trỏ tới `ansible-lab/.venv/bin/python`. Dùng cú pháp `python -m pip` giúp lệnh cài gói đi theo đúng Python đang hoạt động, tránh nhầm với `pip` nằm ngoài môi trường ảo.
+After activation, `command -v python` normally points to `ansible-lab/.venv/bin/python`. Using `python -m pip` ensures the install command targets the active Python, avoiding accidental use of a `pip` outside the virtual environment.
 
-### Chọn `ansible-core` hay `ansible`
+### Choosing `ansible-core` vs. `ansible`
 
-| Gói cài qua `pip` | Bao gồm | Khi nào dùng |
+| Package Installed via `pip` | Includes | When to Use |
 | --- | --- | --- |
-| `ansible-core` | Engine, CLI và các plugin/module lõi như `ansible.builtin` | Muốn quản lý rõ các collections bổ sung, phù hợp nhiều dự án tự động hóa hạ tầng |
-| `ansible` | `ansible-core` cùng bộ sưu tập các Ansible community collections được đóng gói theo bản phát hành | Muốn có sẵn nhiều collections phổ biến để học hoặc dùng thử |
+| `ansible-core` | Engine, CLI, and core plugins/modules such as `ansible.builtin` | When you want explicit management of extra collections, suitable for many infrastructure automation projects |
+| `ansible` | `ansible-core` plus a curated bundle of Ansible community collections per release | When you want many popular collections available out of the box for learning or experimentation |
 
-Nếu dự án yêu cầu gói cộng đồng đầy đủ, trên môi trường mới hãy dùng:
+If your project requires the full community package, in a fresh environment use:
 
 ```bash
 python -m pip install ansible
 ```
 
-Trong bài thực hành này, **`ansible-core` là đủ** cho playbook kiểm tra. Không cần cài cả hai lệnh cài ở trên chỉ để hoàn thành bài học: gói `ansible` đã có `ansible-core` như một phụ thuộc. Khi chuyển sang dự án thật, nhóm nên thống nhất gói và phiên bản sẽ sử dụng.
+In this lab, **`ansible-core` is sufficient** for the verification playbook. There is no need to run both install commands above just to complete the lesson: the `ansible` package already includes `ansible-core` as a dependency. When moving to a real project, the team should agree on the package and version to use.
 
-### Xác minh Ansible đã được cài vào đúng môi trường
+### Verifying Ansible Is Installed in the Right Environment
 
 ```bash
 ansible --version
@@ -105,57 +105,57 @@ python -m pip show ansible-core
 python -m pip check
 ```
 
-Quan sát thông tin đường dẫn chương trình, phiên bản Ansible và đường dẫn Python trong kết quả `ansible --version`. Chúng cần phù hợp với `.venv` hiện tại. Lệnh `python -m pip check` xác định các phụ thuộc Python có xung đột phiên bản đã khai báo hay không.
+Inspect the executable path, Ansible version, and Python path in the `ansible --version` output. They should match your current `.venv`. The `python -m pip check` command verifies whether any installed Python dependencies have conflicting version requirements.
 
-Nếu `ansible` vẫn trỏ tới bản cài toàn hệ thống, hãy kiểm tra bạn đã kích hoạt đúng môi trường và thứ tự `PATH`. Trên Bash, có thể chạy `type -a ansible` để thấy các bản thực thi đang được tìm thấy.
+If `ansible` still points to a system-wide installation, verify that you activated the right environment and check your `PATH` order. In Bash, you can run `type -a ansible` to see all discovered executables.
 
-## 4. Chạy thử một playbook cục bộ
+## 4. Running a Local Test Playbook
 
-Tạo tệp `smoke.yml` ngay trong `ansible-lab` với nội dung:
+Create `smoke.yml` directly inside `ansible-lab` with the following contents:
 
 ```yaml
 ---
-- name: Xác minh môi trường Ansible trên máy điều khiển
+- name: Verify Ansible environment on the control node
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Hiển thị Python đang chạy ansible-playbook
+    - name: Display Python running ansible-playbook
       ansible.builtin.debug:
         var: ansible_playbook_python
 
-    - name: Kiểm tra thực thi module Python ở localhost
+    - name: Test Python module execution on localhost
       ansible.builtin.ping:
 ```
 
-Thực thi:
+Execute:
 
 ```bash
 ansible-playbook --syntax-check smoke.yml
 ansible-playbook smoke.yml
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- Kiểm tra cú pháp hoàn tất mà không báo lỗi.
-- Biến `ansible_playbook_python` trỏ tới Python trong `.venv` đang dùng để chạy bộ điều khiển.
-- Tác vụ `ansible.builtin.ping` trả về `pong` và play recap không có tác vụ thất bại.
+- Syntax check completes with no errors.
+- `ansible_playbook_python` points to the Python inside `.venv` used to run the controller.
+- The `ansible.builtin.ping` task returns `pong`, and the play recap reports zero failed tasks.
 
-`ansible.builtin.ping` **không phải ICMP ping** như lệnh mạng `ping` của hệ điều hành. Đây là module thử khả năng thực thi Ansible và sử dụng Python trong môi trường đích. Vì playbook dùng `hosts: localhost` với `connection: local`, bài thử không cần máy chủ từ xa hoặc khóa SSH.
+`ansible.builtin.ping` **is not an ICMP ping** like the OS `ping` command. It is a module that tests Ansible's ability to execute and use Python in the target environment. Because the playbook uses `hosts: localhost` with `connection: local`, this test requires no remote servers or SSH keys.
 
-> Nếu playbook chạy trên máy điều khiển thành công nhưng kết nối tới một máy Linux khác thất bại, hãy tách việc chẩn đoán: lỗi mạng/SSH, quyền đăng nhập hoặc Python trên máy đích không đồng nghĩa với lỗi cài đặt `venv` trên máy điều khiển.
+> If the playbook succeeds on the control node but connecting to another Linux machine fails, separate your diagnosis: network/SSH errors, login permissions, or Python on the target machine do not mean the `venv` installation on the control node is broken.
 
-## 5. Cố định phiên bản và tái tạo môi trường
+## 5. Pinning Versions and Reproducing the Environment
 
-Để các thành viên trong nhóm hoặc pipeline CI dùng các phiên bản phụ thuộc nhất quán, hãy lưu danh sách gói từ môi trường đã kiểm thử:
+So teammates or CI pipelines use consistent dependency versions, save the package list from a tested environment:
 
 ```bash
 python -m pip freeze > requirements-controller.txt
 python -m pip check
 ```
 
-Tệp `requirements-controller.txt` chứa các gói Python cùng phiên bản đang cài, bao gồm cả phụ thuộc gián tiếp. Sau khi lấy lại mã nguồn trên máy khác, với phiên bản Python tương thích, tạo một `venv` mới và cài lại:
+`requirements-controller.txt` contains currently installed Python packages and versions, including transitive dependencies. After checking out the source code on another machine with a compatible Python version, create a new `venv` and reinstall:
 
 ```bash
 python3 -m venv .venv
@@ -166,15 +166,15 @@ ansible --version
 python -m pip check
 ```
 
-Đưa `requirements-controller.txt` vào hệ thống quản lý phiên bản. **Không commit thư mục `.venv/`**: nó có đường dẫn và các file thực thi phụ thuộc vào máy tạo ra. Thêm `.venv/` vào `.gitignore` của dự án.
+Commit `requirements-controller.txt` to version control. **Do not commit the `.venv/` directory**: it contains machine-specific paths and binaries. Add `.venv/` to your project's `.gitignore`.
 
-Cần hiểu giới hạn tái tạo: `pip freeze` mô tả trạng thái các gói Python hiện tại; trên hệ điều hành, kiến trúc hoặc phiên bản Python khác, một số gói có thể không cài được hoặc hoạt động khác. Với môi trường sản xuất, nhóm cần kiểm tra khả năng tương thích, kiểm thử bản nâng cấp và duy trì cơ chế khóa phụ thuộc phù hợp.
+Understand the limits of reproducibility: `pip freeze` captures the current Python package state; on another OS, architecture, or Python version, some packages may fail to install or behave differently. For production environments, teams should verify compatibility, test upgrades, and maintain appropriate dependency-locking mechanisms.
 
-### Collections và roles cần quản lý riêng
+### Collections and Roles Require Separate Management
 
-Các module trong `ansible.builtin` đi cùng `ansible-core`. Tuy nhiên, nhiều tác vụ hạ tầng cần collections bổ sung, chẳng hạn để cấu hình mạng, cloud hoặc một nền tảng quản trị. Những collections được cài bằng `ansible-galaxy` **không mặc nhiên nằm trong `.venv`**; chúng có đường dẫn tìm kiếm và cơ chế phiên bản riêng.
+Modules in `ansible.builtin` ship with `ansible-core`. However, many infrastructure tasks need additional collections—for example, to configure networking, cloud providers, or management platforms. Collections installed with `ansible-galaxy` **do not automatically live inside `.venv`**; they have their own search paths and versioning mechanisms.
 
-Với dự án thực tế, hãy khai báo collection cùng phiên bản đã được kiểm thử trong tệp requirements dành cho Ansible Galaxy, sau đó cài theo đường dẫn dự án. Ví dụ, nếu dự án có tệp `requirements-collections.yml` hợp lệ:
+For real projects, declare collections and their tested versions in an Ansible Galaxy requirements file, then install them into a project path. For example, if the project has a valid `requirements-collections.yml` file:
 
 ```bash
 ansible-galaxy collection install -r requirements-collections.yml -p ./collections
@@ -182,25 +182,25 @@ export ANSIBLE_COLLECTIONS_PATH="$PWD/collections"
 ansible-galaxy collection list -p ./collections
 ```
 
-Biến `ANSIBLE_COLLECTIONS_PATH` trong ví dụ này chỉ áp dụng cho phiên shell hiện tại; khi chạy CI, phải thiết lập lại qua cấu hình pipeline hoặc `ansible.cfg` phù hợp. Vai trò (roles) cũng có cơ chế cài đặt/đường dẫn riêng. Vì vậy, danh sách gói `pip` là một phần của khả năng tái tạo môi trường Ansible, chưa phải toàn bộ.
+The `ANSIBLE_COLLECTIONS_PATH` variable in this example applies only to the current shell session; in CI, set it via pipeline configuration or an appropriate `ansible.cfg`. Roles also have their own installation mechanisms and paths. Therefore, the `pip` package list is only part of Ansible environment reproducibility, not all of it.
 
-## 6. Sử dụng môi trường ảo trong công việc hằng ngày
+## 6. Using the Virtual Environment in Daily Work
 
-Mỗi khi mở terminal mới để làm việc với dự án:
+Each time you open a new terminal to work on the project:
 
 ```bash
 cd ansible-lab
 source .venv/bin/activate
 
 ansible --version
-# Chạy lệnh Ansible của dự án tại đây
+# Run project Ansible commands here
 
 deactivate
 ```
 
-`deactivate` chỉ thoát khỏi môi trường ảo trong terminal hiện tại, **không gỡ gói** và không xóa `.venv`.
+`deactivate` only exits the virtual environment in the current terminal; it **does not uninstall packages** and does not delete `.venv`.
 
-Khi mở rộng từ bài thử cục bộ sang inventory và playbook thật, dùng quy trình kiểm tra trước khi thay đổi hạ tầng. Ví dụ, **sau khi dự án đã có** `inventory.ini` và `site.yml`:
+When scaling from the local test to real inventories and playbooks, use a verification workflow before modifying infrastructure. For example, **once the project has** `inventory.ini` and `site.yml`:
 
 ```bash
 ansible-inventory -i inventory.ini --list
@@ -208,35 +208,35 @@ ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml --check --diff
 ```
 
-`--check` mô phỏng thay đổi khi module hỗ trợ check mode; `--diff` cho biết khác biệt nếu module hỗ trợ. Hai tùy chọn này không bảo đảm mọi tác vụ đều mô phỏng hoàn toàn. Hãy xem kết quả và kiểm thử trong môi trường phù hợp trước khi áp dụng lên nhiều máy.
+`--check` simulates changes when modules support check mode; `--diff` shows differences if modules support it. These two options do not guarantee every task is fully simulated. Review the output and test in an appropriate environment before applying to many machines.
 
-Không đưa mật khẩu, private key hoặc khóa Vault vào mã nguồn hay tệp `requirements`. Môi trường ảo không phải nơi lưu bí mật an toàn; hãy dùng Ansible Vault hoặc giải pháp quản lý bí mật được tổ chức phê duyệt.
+Do not place passwords, private keys, or Vault passwords in source code or `requirements` files. A virtual environment is not a secure secret store; use Ansible Vault or an organization-approved secret management solution.
 
-## 7. Xử lý sự cố thường gặp
+## 7. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra và xử lý |
+| Symptom | Common Cause | Check and Resolution |
 | --- | --- | --- |
-| `python3 -m venv .venv` báo thiếu `ensurepip` | Chưa cài thành phần `venv` của bản Python hệ thống | Cài gói `python3-venv` tương ứng rồi tạo lại môi trường |
-| `pip` báo `externally-managed-environment` | Đang cài vào Python do hệ điều hành quản lý | Kích hoạt `.venv`, kiểm tra `python -m pip --version` rồi cài trong môi trường đó |
-| `ansible: command not found` | Chưa kích hoạt môi trường hoặc chưa cài gói | Chạy `source .venv/bin/activate`, `python -m pip show ansible-core` và `command -v ansible` |
-| Ansible chạy nhưng dùng Python ngoài `.venv` | Sai `PATH` hoặc dùng nhầm terminal | Kiểm tra `ansible --version`, `command -v python`, `command -v ansible`; mở terminal mới và kích hoạt lại |
-| `pip install` báo gói/phiên bản không tương thích | Phiên bản Python không được bản Ansible chọn hỗ trợ, hoặc ràng buộc phụ thuộc xung đột | Chọn cặp Python–Ansible tương thích theo tài liệu chính thức, sau đó tạo `venv` mới và cài lại |
-| Playbook chạy local được nhưng máy từ xa thất bại | SSH, quyền truy cập, mạng hoặc Python trên managed node | Kiểm tra inventory, kết nối và phiên bản Python **trên máy đích**; đừng chỉ sửa `venv` của controller |
-| Không tìm thấy module thuộc collection bên ngoài | Chưa cài collection hoặc sai đường dẫn tìm kiếm | Kiểm tra `ansible-galaxy collection list`, tệp requirements của Galaxy và đường dẫn collections được cấu hình |
+| `python3 -m venv .venv` reports missing `ensurepip` | System Python's `venv` component is not installed | Install the corresponding `python3-venv` package and recreate the environment |
+| `pip` reports `externally-managed-environment` | Installing into OS-managed Python | Activate `.venv`, verify `python -m pip --version`, then install inside that environment |
+| `ansible: command not found` | Environment not activated or package not installed | Run `source .venv/bin/activate`, `python -m pip show ansible-core`, and `command -v ansible` |
+| Ansible runs but uses Python outside `.venv` | Wrong `PATH` or wrong terminal session | Check `ansible --version`, `command -v python`, `command -v ansible`; open a new terminal and reactivate |
+| `pip install` reports incompatible package/version | Python version is unsupported by the chosen Ansible release, or dependency constraints conflict | Pick a compatible Python–Ansible pair from official docs, create a new `venv`, and reinstall |
+| Local playbook works, remote host fails | SSH, permissions, network, or Python on the managed node | Check inventory, connectivity, and Python version **on the target host**; do not only tweak the controller's `venv` |
+| Module from external collection not found | Collection not installed or wrong search path | Check `ansible-galaxy collection list`, Galaxy requirements file, and configured collections path |
 
-## 8. Bài thực hành tự kiểm tra
+## 8. Self-Check Practice Exercise
 
-Hãy thực hiện lại bài trên một thư mục mới và tự trả lời:
+Repeat the lesson in a fresh directory and answer for yourself:
 
-1. Khi kích hoạt `.venv`, kết quả `command -v python` và phần Python trong `ansible --version` thay đổi thế nào?
-2. Sau khi chạy `deactivate`, terminal còn tìm thấy lệnh `ansible` không? Vì sao kết quả phụ thuộc vào các bản cài bên ngoài `.venv`?
-3. Một thành viên khác có thể tạo lại môi trường chỉ bằng `requirements-controller.txt` hay cần biết thêm phiên bản Python, các collections và cấu hình dự án?
-4. Nếu `smoke.yml` thành công nhưng `ansible.builtin.ping` tới server Linux thất bại, nên kiểm tra những thành phần nào trước?
+1. When activating `.venv`, how do `command -v python` and the Python section in `ansible --version` change?
+2. After running `deactivate`, can the terminal still find `ansible`? Why does the answer depend on installations outside `.venv`?
+3. Can a teammate recreate the environment using only `requirements-controller.txt`, or do they also need the Python version, collections, and project configuration?
+4. If `smoke.yml` succeeds but `ansible.builtin.ping` against a Linux server fails, which components should you check first?
 
-**Tiêu chí hoàn thành:** môi trường `.venv` hoạt động, `ansible --version` dùng Python dự kiến, `python -m pip check` không báo xung đột và `ansible-playbook smoke.yml` chạy thành công. Bạn cũng biết cách lưu phụ thuộc Python và phân biệt vấn đề ở máy điều khiển với vấn đề ở máy đích.
+**Completion criteria:** the `.venv` environment works, `ansible --version` uses the expected Python, `python -m pip check` reports no conflicts, and `ansible-playbook smoke.yml` succeeds. You also know how to save Python dependencies and distinguish control node issues from target node issues.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — Installing Ansible](https://docs.ansible.com/ansible/latest/installation_guide/intro_installation.html): phương thức cài đặt và yêu cầu nền tảng.
-- [Python — `venv`](https://docs.python.org/3/library/venv.html): cách tạo và sử dụng môi trường ảo.
-- [Ansible — Using collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_using.html): cài đặt và tìm kiếm collections.
+- [Ansible — Installing Ansible](https://docs.ansible.com/ansible/latest/installation_guide/intro_installation.html): installation methods and platform requirements.
+- [Python — `venv`](https://docs.python.org/3/library/venv.html): creating and using virtual environments.
+- [Ansible — Using collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_using.html): installing and locating collections.

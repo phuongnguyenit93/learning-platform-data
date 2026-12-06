@@ -1,92 +1,92 @@
-# Cách chọn node bằng label, affinity và toleration
+# Selecting Nodes with Labels, Affinity, and Tolerations
 
-> **Chương: DaemonSet.** Bài học thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: hiểu cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn. Trọng tâm ở đây là xác định **node nào đủ điều kiện chạy Pod của DaemonSet** bằng nhãn node, `nodeSelector`, `nodeAffinity` và `tolerations`.
+> **Chapter: DaemonSet.** This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module: understanding Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; practicing deploying, updating, monitoring, and troubleshooting workloads based on **desired state** and safe operational principles. The focus here is determining **which nodes are eligible to run a DaemonSet Pod** using node labels, `nodeSelector`, `nodeAffinity`, and `tolerations`.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao DaemonSet duy trì Pod **theo node đủ điều kiện**, chứ không khai báo số replica cố định như Deployment.
-2. Sử dụng nhãn node và `nodeSelector` để lựa chọn tập node chạy DaemonSet.
-3. Viết `nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution` với `matchExpressions`, phân biệt điều kiện **bắt buộc** và **ưu tiên**.
-4. Phân biệt **taint trên node** với **toleration trên Pod**; hiểu tác động của `NoSchedule`, `PreferNoSchedule` và `NoExecute`.
-5. Phân tích cách Kubernetes kết hợp nodeSelector, node affinity, taint/toleration và những ràng buộc khác khi đặt Pod.
-6. Tạo DaemonSet thực hành an toàn, kiểm tra `DESIRED/CURRENT/READY` và chẩn đoán các node không có Pod như mong đợi.
+1. Explain why a DaemonSet maintains Pods **per eligible node**, rather than declaring a fixed replica count like a Deployment.
+2. Use node labels and `nodeSelector` to select the set of nodes running a DaemonSet.
+3. Write `nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution` with `matchExpressions`, distinguishing **required** from **preferred** rules.
+4. Distinguish **taints on a node** from **tolerations on a Pod**; understand the effects of `NoSchedule`, `PreferNoSchedule`, and `NoExecute`.
+5. Analyze how Kubernetes combines `nodeSelector`, node affinity, taints/tolerations, and other constraints when placing Pods.
+6. Create a safe hands-on DaemonSet, inspect `DESIRED/CURRENT/READY`, and diagnose nodes missing expected Pods.
 
-## 1. DaemonSet chọn node theo cách nào?
+## 1. How Does a DaemonSet Select Nodes?
 
-**DaemonSet** là Kubernetes controller bảo đảm rằng **mỗi node đủ điều kiện** có một Pod tương ứng với DaemonSet, tùy trạng thái điều phối thực tế. Ví dụ, một agent thu thập log có thể cần chạy trên mọi worker node Linux, còn agent GPU chỉ cần chạy trên những node có phần cứng GPU.
+A **DaemonSet** is a Kubernetes controller that ensures **each eligible node** has a corresponding DaemonSet Pod, subject to actual scheduling state. For example, a log-collecting agent may need to run on every Linux worker node, while a GPU agent only needs to run on nodes with GPU hardware.
 
-Khác Deployment:
+Unlike a Deployment:
 
-| Đặc điểm | Deployment | DaemonSet |
+| Characteristic | Deployment | DaemonSet |
 |---|---|---|
-| Mục tiêu số lượng | Thông thường dựa trên `spec.replicas` hoặc HPA. | Tính từ **tập node đủ điều kiện**, không dùng `spec.replicas`. |
-| Phân bố Pod | Scheduler có thể đặt nhiều replica trên một node. | Controller hướng đến **một Pod của DaemonSet trên mỗi node phù hợp**. |
-| Node mới xuất hiện | Không mặc nhiên tạo thêm replica. | DaemonSet xét node mới và tạo Pod nếu node đủ điều kiện. |
-| Node bị loại khỏi phạm vi | Replica Deployment có thể được schedule ở node khác. | DaemonSet đối soát và loại bỏ Pod không còn phù hợp theo quy tắc controller. |
-| Ví dụ | API web, worker xử lý hàng đợi. | Log collector, node exporter, CNI/CSI node agent. |
+| Count target | Typically based on `spec.replicas` or HPA. | Derived from the **set of eligible nodes**, without `spec.replicas`. |
+| Pod distribution | The scheduler may place multiple replicas on one node. | The controller aims for **one DaemonSet Pod per eligible node**. |
+| New node joins | Does not automatically create additional replicas. | The DaemonSet evaluates the new node and creates a Pod if eligible. |
+| Node leaves scope | Deployment replicas may be scheduled on other nodes. | The DaemonSet reconciles and removes Pods that are no longer eligible per controller rules. |
+| Examples | Web APIs, queue workers. | Log collectors, node exporters, CNI/CSI node agents. |
 
-**“Mọi node” không có nghĩa tất cả node trong cluster vô điều kiện.** DaemonSet kiểm tra nhãn, affinity và các ràng buộc tương ứng để xác định tập node thích hợp. Taint/toleration, khả năng chạy trên node, yêu cầu tài nguyên và các cơ chế admission/scheduling cũng ảnh hưởng Pod có thể chạy thật hay không.
+**“Every node” does not mean every node in the cluster unconditionally.** The DaemonSet checks labels, affinity, and corresponding constraints to determine the appropriate node set. Taints/tolerations, node runnability, resource requirements, and admission/scheduling mechanisms also determine whether a Pod can actually run.
 
 ```mermaid
 flowchart TD
-    DS["DaemonSet: agent của từng node"] --> N["Liệt kê node trong cluster"]
-    N --> L{"Node thỏa nodeSelector và required affinity?"}
-    L -->|Không| X["Không tạo Pod cho node đó"]
-    L -->|Có| T{"Các taint có được dung thứ?"}
-    T -->|Không| X2["Node chưa phù hợp cho Pod theo các ràng buộc đó"]
-    T -->|Có| E["Node nằm trong tập đủ điều kiện"]
-    E --> S["Controller tạo Pod nhắm node cụ thể"]
-    S --> K["Scheduler / kubelet / runtime xử lý"]
-    K --> R{"Pod chạy và Ready?"}
-    R -->|Có| OK["Một Pod DaemonSet sẵn sàng trên node"]
-    R -->|Không| P["Kiểm tra capacity, image, policy, probes và events"]
+    DS["DaemonSet: per-node agent"] --> N["List nodes in cluster"]
+    N --> L{"Node satisfies nodeSelector and required affinity?"}
+    L -->|No| X["Do not create Pod for that node"]
+    L -->|Yes| T{"Taints tolerated?"}
+    T -->|No| X2["Node not yet suitable for Pod under those constraints"]
+    T -->|Yes| E["Node is in eligible set"]
+    E --> S["Controller creates Pod targeting specific node"]
+    S --> K["Scheduler / kubelet / runtime process Pod"]
+    K --> R{"Pod running and Ready?"}
+    R -->|Yes| OK["One DaemonSet Pod ready on node"]
+    R -->|No| P["Check capacity, image, policy, probes, and events"]
 ```
 
-Sơ đồ diễn đạt luồng logic tổng quát; cơ chế thực tế có nhiều vòng đối soát và có thể bất đồng bộ. **Một node đủ điều kiện không bảo đảm Pod trên node đó đã Ready.**
+The diagram illustrates the general logical flow; the actual mechanism involves multiple reconciliation loops and can be asynchronous. **An eligible node does not guarantee the Pod on that node is Ready.**
 
-## 2. Hiểu đúng ba thành phần: label, affinity và toleration
+## 2. Understanding the Three Components: Label, Affinity, and Toleration
 
-Trước khi viết YAML, phân biệt **thuộc tính node**, **mong muốn Pod** và **rào cản của node**:
+Before writing YAML, distinguish **node attributes**, **Pod preferences/requirements**, and **node barriers**:
 
-| Cơ chế | Đặt ở đâu? | Câu hỏi nó giải quyết | Bắt buộc/ưu tiên |
+| Mechanism | Where Placed? | Question It Answers | Required / Preferred |
 |---|---|---|---|
-| **Node label** | `Node.metadata.labels` | Node thuộc nhóm nào? Hệ điều hành, pool, vùng, vai trò? | Nhãn tự nó không cho phép hay cấm Pod. |
-| **nodeSelector** | `PodSpec.nodeSelector` | Pod chỉ chạy trên node có **đúng những nhãn** này? | Bộ lọc **bắt buộc**; các cặp key/value nối bằng AND. |
-| **Required node affinity** | `PodSpec.affinity.nodeAffinity` | Chọn node qua điều kiện nhãn/field phức tạp hơn? | Bộ lọc **bắt buộc**. |
-| **nodeAffinity.preferred...`** | `PodSpec.affinity.nodeAffinity` | Ưu tiên node nào nếu có lựa chọn? | Ràng buộc **mềm** ở bước scoring. |
-| **Node taint** | `Node.spec.taints` | Node yêu cầu Pod phải chấp nhận một điều kiện để được đặt/ở lại? | Tùy effect của taint. |
-| **Pod toleration** | `PodSpec.tolerations` | Pod có chấp nhận taint tương ứng không? | **Cho phép vượt rào cản taint**, không chủ động kéo Pod tới node đó. |
+| **Node label** | `Node.metadata.labels` | Which group does the node belong to? OS, pool, zone, role? | Labels alone neither allow nor forbid Pods. |
+| **nodeSelector** | `PodSpec.nodeSelector` | Should the Pod only run on nodes with **these exact labels**? | **Required** filter; key/value pairs joined by AND. |
+| **Required node affinity** | `PodSpec.affinity.nodeAffinity` | Select nodes via more complex label/field conditions? | **Required** filter. |
+| **nodeAffinity.preferred...** | `PodSpec.affinity.nodeAffinity` | Which nodes to prefer if choices exist? | **Soft** constraint during scoring. |
+| **Node taint** | `Node.spec.taints` | Does the node require Pods to accept a condition to be placed/remain? | Depends on the taint effect. |
+| **Pod toleration** | `PodSpec.tolerations` | Does the Pod accept the matching taint? | **Allows bypassing a taint barrier**; does not actively attract Pods to that node. |
 
-Một câu ngắn dễ nhớ:
+A short rule of thumb:
 
-> **Label/affinity nói “Tôi muốn node nào”; taint/toleration nói “Node này cho phép Pod nào”.**
+> **Labels/affinity say “Which nodes do I want”; taints/tolerations say “Which Pods does this node allow”.**
 
-Các lớp kiểm tra có quan hệ **đồng thời**, không thay thế nhau. Một Pod có toleration cho node GPU vẫn không có lý do tự chọn node GPU nếu thiếu nodeSelector/required nodeAffinity; ngược lại, Pod chọn node GPU qua label vẫn có thể không chạy ở đó nếu node đang có taint mà Pod không dung thứ.
+These inspection layers apply **simultaneously**, not as substitutes for one another. A Pod with a toleration for GPU nodes still has no reason to choose GPU nodes if it lacks a `nodeSelector`/`required nodeAffinity`; conversely, a Pod selecting GPU nodes by label still may not run there if the node has a taint the Pod does not tolerate.
 
-## 3. Node label và cách chọn bằng `nodeSelector`
+## 3. Node Labels and Selection with `nodeSelector`
 
-### 3.1 Quan sát nhãn node trước khi chọn
+### 3.1 Inspecting Node Labels Before Selecting
 
-Kubernetes thường gắn một số nhãn node như:
+Kubernetes commonly attaches node labels such as:
 
-- `kubernetes.io/os=linux` hoặc `kubernetes.io/os=windows`;
-- `kubernetes.io/arch=amd64`, `arm64`...;
-- `topology.kubernetes.io/zone` và `topology.kubernetes.io/region` khi môi trường cung cấp;
-- các nhãn do nền tảng/nhóm quản trị định nghĩa, ví dụ `lab.example.com/pool=telemetry`.
+- `kubernetes.io/os=linux` or `kubernetes.io/os=windows`;
+- `kubernetes.io/arch=amd64`, `arm64`, etc.;
+- `topology.kubernetes.io/zone` and `topology.kubernetes.io/region` when provided by the environment;
+- labels defined by the platform/admin team, such as `lab.example.com/pool=telemetry`.
 
-Các nhãn cụ thể **khác nhau theo cluster và nhà cung cấp**. Đừng dựa vào tên node hoặc giả định mọi node đều có nhãn zone.
+Specific labels **vary by cluster and provider**. Do not rely on node names or assume every node has a zone label.
 
 ```bash
-# Chỉ đọc, kiểm tra context trước:
+# Read-only, verify context first:
 kubectl config current-context
 kubectl get nodes --show-labels
 kubectl get nodes -L kubernetes.io/os,lab.example.com/pool -o wide
-kubectl describe node <ten-node>
+kubectl describe node <node-name>
 ```
 
-Ví dụ ở một cluster lab đã được thiết lập nhãn:
+Example in a lab cluster with preconfigured labels:
 
 ```text
 NAME           OS      POOL
@@ -96,18 +96,18 @@ lab-worker-c   linux   frontend
 lab-worker-d   windows telemetry
 ```
 
-`POOL` trong bảng là **cột minh họa cho nhãn** `lab.example.com/pool`, không phải một field chuẩn tên `POOL`.
+`POOL` in the table is an **illustrative column for the label** `lab.example.com/pool`, not a standard field named `POOL`.
 
-### 3.2 Bộ chọn đơn giản bằng nodeSelector
+### 3.2 Simple Selection with nodeSelector
 
-Đặt trong `spec.template.spec` của DaemonSet:
+Placed in `spec.template.spec` of the DaemonSet:
 
 ```yaml
 nodeSelector:
   lab.example.com/pool: telemetry
 ```
 
-Bộ chọn này yêu cầu node có nhãn **đúng** `lab.example.com/pool=telemetry`. Nếu khai báo thêm:
+This selector requires the node to have the **exact** label `lab.example.com/pool=telemetry`. If you add another pair:
 
 ```yaml
 nodeSelector:
@@ -115,13 +115,13 @@ nodeSelector:
   kubernetes.io/os: linux
 ```
 
-thì node phải khớp **cả hai** điều kiện. Không dùng `nodeSelector` để viết “telemetry **hoặc** observability” trên cùng một key; nó chỉ hỗ trợ cặp key/value chính xác. Với danh sách giá trị hoặc logic phức tạp hơn, dùng `nodeAffinity`.
+then the node must match **both** conditions. You cannot use `nodeSelector` to express “telemetry **or** observability” on the same key; it only supports exact key/value pairs. For lists of values or more complex logic, use `nodeAffinity`.
 
-**Lưu ý về scope:** node label có phạm vi **toàn cluster**, còn DaemonSet là đối tượng **namespaced**. Namespace của DaemonSet không biến nhãn node thành nhãn của namespace và không tự giới hạn Pod ở một pool node. Mỗi Deployment/DaemonSet cũng cần selector riêng để chọn Pod, khác với nodeSelector chọn **Node**.
+**Note on scope:** node labels are **cluster-scoped**, whereas a DaemonSet is **namespaced**. A DaemonSet's namespace does not turn node labels into namespace labels and does not automatically restrict Pods to a node pool. Each Deployment/DaemonSet also needs its own selector to match Pods, which is different from `nodeSelector` selecting **Nodes**.
 
-### 3.3 Gắn nhãn node trên môi trường lab
+### 3.3 Labeling Nodes in a Lab Environment
 
-Lệnh sau **thay đổi metadata node trên cluster**, đòi hỏi quyền tương ứng. Chỉ chạy trên node lab do bạn quản trị, sau khi xác nhận nhãn chưa bị hệ thống hoặc nhóm khác sử dụng:
+The following commands **modify node metadata in the cluster** and require appropriate permissions. Run them only on lab nodes you administer, after confirming the label is not already used by the system or another team:
 
 ```bash
 kubectl label node <lab-node-a> lab.example.com/pool=telemetry
@@ -129,19 +129,19 @@ kubectl label node <lab-node-b> lab.example.com/pool=telemetry
 kubectl get nodes -l lab.example.com/pool=telemetry
 ```
 
-Không dùng `--overwrite` tùy tiện: đổi nhãn đang được scheduler, autoscaler hoặc các workload khác sử dụng có thể làm thay đổi vị trí chạy ứng dụng. Tương tự, việc xóa label trên node không nên dùng như một “nút tắt an toàn” nếu chưa biết các DaemonSet/Deployment đang phụ thuộc nó.
+Do not use `--overwrite` carelessly: changing labels currently used by the scheduler, autoscaler, or other workloads can alter where applications run. Likewise, deleting a label on a node should not be used as a “safe off switch” without knowing which DaemonSets/Deployments depend on it.
 
-### 3.4 Nhãn phục vụ bảo mật cần nguồn đáng tin
+### 3.4 Security-Sensitive Labels Need a Trusted Source
 
-Không coi mọi nhãn node đều là một khẳng định tin cậy về tính tuân thủ. Trong một số cấu hình, kubelet/node có thể sửa các nhãn mà nó được phép quản lý. Nếu node isolation dựa vào nhãn, nền tảng cần xem **Node authorizer**, **NodeRestriction admission** và cách dùng nhãn có prefix được bảo vệ; đồng thời kiểm soát ai được gắn nhãn/taint. Nhãn `lab.example.com/pool` trong bài chỉ là **metadata phục vụ bài lab**, không phải nhãn chứng minh tuân thủ hoặc biên giới bảo mật.
+Do not treat every node label as a trustworthy assertion of compliance. In some configurations, kubelet/nodes can modify labels they are permitted to manage. If node isolation relies on labels, the platform must consider **Node authorizer**, **NodeRestriction admission**, and protected label prefixes, as well as controlling who may attach labels/taints. The `lab.example.com/pool` label in this lesson is only **lab metadata**, not a compliance attestation or security boundary.
 
-## 4. Node affinity: điều kiện phức tạp và mức độ ưu tiên
+## 4. Node Affinity: Complex Conditions and Preferences
 
-Node affinity thuộc cấu hình `affinity.nodeAffinity` của Pod template. Nó mạnh hơn nodeSelector về cách viết tập nhãn, nhưng vẫn chỉ là **một trong các điều kiện scheduling**.
+Node affinity belongs under `affinity.nodeAffinity` in the Pod template. It is more expressive than `nodeSelector` for label sets, yet remains only **one of the scheduling conditions**.
 
-### 4.1 Required node affinity: điều kiện bắt buộc
+### 4.1 Required Node Affinity: Mandatory Conditions
 
-Ví dụ chỉ chọn **node Linux** thuộc pool telemetry:
+Example selecting only **Linux nodes** in the telemetry pool:
 
 ```yaml
 affinity:
@@ -159,7 +159,7 @@ affinity:
                 - telemetry
 ```
 
-Trong **một** `nodeSelectorTerm`, các `matchExpressions` được nối bằng **AND**. Nếu có **nhiều** `nodeSelectorTerms`, các term nối bằng **OR**. Vì vậy có thể viết “Linux ở pool telemetry **hoặc** Linux ở pool audit” như sau:
+Within **one** `nodeSelectorTerm`, `matchExpressions` are joined by **AND**. If there are **multiple** `nodeSelectorTerms`, the terms are joined by **OR**. Thus you can write “Linux in telemetry pool **or** Linux in audit pool” as follows:
 
 ```yaml
 requiredDuringSchedulingIgnoredDuringExecution:
@@ -180,23 +180,23 @@ requiredDuringSchedulingIgnoredDuringExecution:
           values: [linux]
 ```
 
-Thực tế có thể gộp hai pool bằng `In: [telemetry, audit]`. Ví dụ hai term nhằm minh họa quy tắc OR. Nếu cấu hình **cả `nodeSelector` lẫn required nodeAffinity**, node phải đồng thời thỏa **nodeSelector AND required affinity**.
+In practice, you can combine both pools using `In: [telemetry, audit]`. The two-term example illustrates the OR rule. If **both `nodeSelector` and required nodeAffinity** are configured, a node must satisfy **nodeSelector AND required affinity**.
 
-Các toán tử phổ biến của `matchExpressions`:
+Common `matchExpressions` operators:
 
-| Toán tử | Ý nghĩa |
+| Operator | Meaning |
 |---|---|
-| `In` | Key tồn tại và value thuộc danh sách. |
-| `NotIn` | Key không tồn tại **hoặc** value không thuộc danh sách. |
-| `Exists` | Key tồn tại; không cần `values`. |
-| `DoesNotExist` | Key không tồn tại; không cần `values`. |
-| `Gt`, `Lt` | So sánh giá trị nhãn được diễn giải là số nguyên; cần chú ý dữ liệu nhãn hợp lệ. |
+| `In` | Key exists and value is in the list. |
+| `NotIn` | Key does not exist **or** value is not in the list. |
+| `Exists` | Key exists; `values` not required. |
+| `DoesNotExist` | Key does not exist; `values` not required. |
+| `Gt`, `Lt` | Compares label values interpreted as integers; ensure valid label data. |
 
-**Đặt sai quy tắc AND/OR** có thể khiến DaemonSet chọn nhiều node không mong muốn hoặc không chọn node nào. Chỉ định `nodeSelectorTerms: []` rỗng trong required affinity không phải cách viết “chọn mọi node”; nó có thể tạo điều kiện **không khớp node nào**.
+**Misconfiguring AND/OR rules** can cause a DaemonSet to select unintended nodes or no nodes at all. Specifying an empty `nodeSelectorTerms: []` in required affinity does not mean “select all nodes”; it can create a condition that **matches no nodes**.
 
-### 4.2 Preferred node affinity: chỉ là ưu tiên
+### 4.2 Preferred Node Affinity: Only a Preference
 
-Ví dụ cú pháp ưu tiên node có nhãn `lab.example.com/hardware=fast`:
+Syntax example preferring nodes labeled `lab.example.com/hardware=fast`:
 
 ```yaml
 affinity:
@@ -210,37 +210,37 @@ affinity:
               values: [fast]
 ```
 
-Trọng số `weight` có giá trị từ `1` đến `100`. Scheduler có thể sử dụng ưu tiên khi **chấm điểm những node còn phù hợp**. Tuy nhiên, với DaemonSet, controller đã chọn **từng node đủ điều kiện** để tạo Pod; do đó preferred affinity **không phải công cụ chuẩn để giảm số node mà DaemonSet chạy**. Nếu chỉ muốn DaemonSet trên một nhóm node cụ thể, hãy dùng `nodeSelector` hoặc `requiredDuringSchedulingIgnoredDuringExecution`.
+`weight` ranges from `1` to `100`. The scheduler can use preferences when **scoring eligible nodes**. However, for a DaemonSet, the controller already targets **each eligible node** to create a Pod; therefore, preferred affinity is **not the right tool to reduce how many nodes a DaemonSet runs on**. If you only want a DaemonSet on a specific group of nodes, use `nodeSelector` or `requiredDuringSchedulingIgnoredDuringExecution`.
 
-Đặc biệt, đừng suy rằng “ưu tiên zone A” sẽ làm DaemonSet chỉ chạy trên zone A. Nó vẫn hướng tới một Pod trên **mỗi node đủ điều kiện** nếu không có bộ lọc bắt buộc khác.
+Specifically, do not assume “prefer zone A” will make a DaemonSet run only in zone A. It still aims for one Pod on **every eligible node** unless another mandatory filter exists.
 
-### 4.3 Ý nghĩa của `IgnoredDuringExecution`
+### 4.3 Meaning of `IgnoredDuringExecution`
 
-`requiredDuringSchedulingIgnoredDuringExecution` nghĩa là điều kiện được dùng lúc xác định/schedule Pod; riêng scheduler không lập tức đuổi một Pod đang chạy chỉ vì nhãn node thay đổi sau đó. Tuy nhiên **DaemonSet controller vẫn liên tục đối soát tập node đủ điều kiện** và có thể xóa/điều chỉnh Pod khi node không còn đáp ứng selector/affinity của DaemonSet.
+`requiredDuringSchedulingIgnoredDuringExecution` means the rule is evaluated when determining/scheduling the Pod; the scheduler alone does not immediately evict an already-running Pod just because node labels change later. However, the **DaemonSet controller continuously reconciles the set of eligible nodes** and can delete/adjust Pods when a node no longer matches the DaemonSet's selector/affinity.
 
-Vì vậy không hứa rằng Pod sẽ tiếp tục tồn tại mãi trên node có nhãn mới. Khi đổi nhãn node, phải quan sát cả **DaemonSet desiredNumberScheduled, numberMisscheduled, Pod lifecycle** và sự thay đổi thực tế.
+Therefore, never assume a Pod will remain forever on a node whose labels changed. When changing node labels, observe **DaemonSet desiredNumberScheduled, numberMisscheduled, Pod lifecycle**, and actual cluster behavior.
 
-## 5. Taint và toleration: node chủ động hạn chế workload
+## 5. Taints and Tolerations: Nodes Actively Restricting Workloads
 
-Một **taint** thuộc `Node.spec.taints`, biểu thị điều kiện mà Pod phải chấp nhận. Ví dụ:
+A **taint** belongs to `Node.spec.taints` and expresses a condition a Pod must accept. For example:
 
 ```text
 lab.example.com/reserved=telemetry:NoSchedule
 ```
 
-Cấu trúc là **`key=value:effect`**. Node có taint này không muốn nhận Pod mới **không có toleration tương ứng**; nó không tự thu hút những Pod có toleration.
+The structure is **`key=value:effect`**. A node with this taint rejects new Pods **lacking a matching toleration**; it does not attract Pods that have the toleration.
 
-### 5.1 Ba effect chính
+### 5.1 Three Main Effects
 
-| Effect | Với Pod không dung thứ taint | Ý nghĩa vận hành |
+| Effect | For Pods Not Tolerating the Taint | Operational Meaning |
 |---|---|---|
-| `NoSchedule` | Scheduler không đặt Pod mới vào node. | Bảo vệ node dành cho nhóm workload nhất định. |
-| `PreferNoSchedule` | Scheduler **cố gắng tránh** node, không phải lệnh cấm tuyệt đối. | Ưu tiên mềm, khi thiếu node phù hợp vẫn có thể chọn node này. |
-| `NoExecute` | Không nên đặt Pod không dung thứ vào node và có thể **evict** Pod đang chạy nếu không dung thứ. | Tác động cả lịch placement lẫn Pod hiện hữu. |
+| `NoSchedule` | Scheduler does not place new Pods on the node. | Protects nodes reserved for a specific workload group. |
+| `PreferNoSchedule` | Scheduler **tries to avoid** the node, but not a strict prohibition. | Soft preference; may still use the node if eligible nodes are scarce. |
+| `NoExecute` | Untolerated Pods should not be placed on the node and running Pods can be **evicted** if untolerated. | Affects both placement and existing Pods. |
 
-Không đánh đồng `NoSchedule` với firewall hoặc quyền truy cập vào node. Taint là cơ chế scheduling/eviction, **không phải kiểm soát mạng, RBAC hoặc ranh giới an ninh độc lập**.
+Do not equate `NoSchedule` with a firewall or node access control. Taints are a scheduling/eviction mechanism, **not network control, RBAC, or a standalone security boundary**.
 
-### 5.2 Toleration tương ứng đặt ở Pod template
+### 5.2 Matching Toleration in the Pod Template
 
 ```yaml
 tolerations:
@@ -250,9 +250,9 @@ tolerations:
     effect: NoSchedule
 ```
 
-Toleration này cho phép Pod chấp nhận taint `lab.example.com/reserved=telemetry:NoSchedule`. Nó **không** buộc Pod chạy trên node bị taint. Nếu muốn chỉ chạy trên các node dành cho telemetry, phải bổ sung **nhãn + nodeSelector/required affinity** như phần trước.
+This toleration allows the Pod to accept the taint `lab.example.com/reserved=telemetry:NoSchedule`. It **does not** force the Pod to run on tainted nodes. If you want it to run only on telemetry-dedicated nodes, you must add **labels + nodeSelector/required affinity** as shown earlier.
 
-Một kiểu khác là `operator: Exists`:
+Another form uses `operator: Exists`:
 
 ```yaml
 tolerations:
@@ -261,74 +261,74 @@ tolerations:
     effect: NoSchedule
 ```
 
-Kiểu này dung thứ mọi **giá trị** của cùng key/effect, nên phạm vi rộng hơn `Equal`. Với `operator: Exists` và **không có key**, toleration có thể khớp mọi key trong phạm vi effect được chọn; đây là cấu hình rất rộng. Không sao chép `operator: Exists` một cách vô điều kiện chỉ để Pod chạy được.
+This form tolerates any **value** for the same key/effect, making its scope broader than `Equal`. With `operator: Exists` and **no key**, a toleration can match every key for the chosen effect; this is a very broad configuration. Do not copy `operator: Exists` indiscriminately just to make a Pod run.
 
-Nếu bỏ `effect` trong toleration, nó có thể khớp **mọi effect** của taint có key/value tương ứng. Với `NoExecute`, có thể dùng `tolerationSeconds` để giới hạn thời gian Pod được ở lại sau khi taint xuất hiện; nếu dung thứ `NoExecute` mà không đặt giới hạn thời gian thì thường được dung thứ **không thời hạn** đối với taint khớp.
+Omitting `effect` in a toleration allows matching **any effect** of a taint with the corresponding key/value. With `NoExecute`, `tolerationSeconds` can limit how long a Pod stays after the taint appears; tolerating `NoExecute` without a time limit generally tolerates matching taints **indefinitely**.
 
-### 5.3 DaemonSet đã được thêm những toleration nào?
+### 5.3 Which Tolerations Are Automatically Added to DaemonSets?
 
-Pod do DaemonSet tạo có các **toleration tự động** giúp các agent chạy ở các tình huống trạng thái node đặc biệt. Trong các phiên bản Kubernetes hiện đại, những toleration thường gặp gồm:
+DaemonSet-created Pods receive **automatic tolerations** so agents can operate under special node states. In modern Kubernetes versions, common ones include:
 
-| Taint của node | Effect | Hành vi thường gặp của DaemonSet Pod |
+| Node Taint | Effect | Typical DaemonSet Pod Behavior |
 |---|---|---|
-| `node.kubernetes.io/not-ready` | `NoExecute` | Tự động dung thứ **không giới hạn thời gian**. |
-| `node.kubernetes.io/unreachable` | `NoExecute` | Tự động dung thứ **không giới hạn thời gian**. |
-| `node.kubernetes.io/disk-pressure` | `NoSchedule` | Được tự động dung thứ. |
-| `node.kubernetes.io/memory-pressure` | `NoSchedule` | Được tự động dung thứ. |
-| `node.kubernetes.io/pid-pressure` | `NoSchedule` | Được tự động dung thứ. |
-| `node.kubernetes.io/unschedulable` | `NoSchedule` | Được tự động dung thứ. |
-| `node.kubernetes.io/network-unavailable` | `NoSchedule` | Được tự động dung thứ **khi DaemonSet Pod dùng `hostNetwork: true`**. |
+| `node.kubernetes.io/not-ready` | `NoExecute` | Automatically tolerated **indefinitely**. |
+| `node.kubernetes.io/unreachable` | `NoExecute` | Automatically tolerated **indefinitely**. |
+| `node.kubernetes.io/disk-pressure` | `NoSchedule` | Automatically tolerated. |
+| `node.kubernetes.io/memory-pressure` | `NoSchedule` | Automatically tolerated. |
+| `node.kubernetes.io/pid-pressure` | `NoSchedule` | Automatically tolerated. |
+| `node.kubernetes.io/unschedulable` | `NoSchedule` | Automatically tolerated. |
+| `node.kubernetes.io/network-unavailable` | `NoSchedule` | Automatically tolerated **when the DaemonSet Pod uses `hostNetwork: true`**. |
 
-Các toleration này tồn tại vì nhiều DaemonSet mang tính hạ tầng như log/network agent. **Không** có nghĩa Pod chắc chắn sẽ chạy khỏe khi node bị pressure, bị unreachable hay thiếu tài nguyên. DaemonSet cũng không mặc nhiên dung thứ **mọi taint do tổ chức tự tạo**.
+These tolerations exist because many DaemonSets are infrastructure agents such as log/network agents. That does **not** mean a Pod is guaranteed to run healthily when a node is under pressure, unreachable, or out of resources. Nor does a DaemonSet automatically tolerate **custom taints created by your organization**.
 
-Ví dụ node control plane thường có taint `node-role.kubernetes.io/control-plane:NoSchedule` (cluster cũ có thể dùng `node-role.kubernetes.io/master:NoSchedule`). Nếu muốn DaemonSet chạy trên control plane, cần **đánh giá có thực sự cần** và xác định toleration/phân quyền phù hợp; không mặc nhiên thêm toleration rộng cho mọi control-plane taint. Nhiều cluster managed không cho phép hoặc không hiển thị control plane như worker node thông thường.
+For example, control-plane nodes often carry `node-role.kubernetes.io/control-plane:NoSchedule` (older clusters may use `node-role.kubernetes.io/master:NoSchedule`). If you want a DaemonSet to run on the control plane, **evaluate whether it is truly needed** and define appropriate tolerations/permissions; do not add broad tolerations for all control-plane taints by default. Many managed clusters do not allow or expose control-plane nodes as regular worker nodes.
 
-### 5.4 Tại sao toleration chưa đủ?
+### 5.4 Why a Toleration Is Not Enough
 
-Xét node có:
+Consider a node with:
 
 ```text
 Labels: lab.example.com/pool=frontend, kubernetes.io/os=linux
 Taint:  lab.example.com/reserved=telemetry:NoSchedule
 ```
 
-Pod có toleration `lab.example.com/reserved=telemetry:NoSchedule` nhưng `nodeSelector` yêu cầu `lab.example.com/pool=telemetry` thì **vẫn không đủ điều kiện** chạy trên node này. Toleration chỉ giải quyết **một rào cản taint**, không hủy bộ lọc nhãn.
+A Pod with the toleration `lab.example.com/reserved=telemetry:NoSchedule` whose `nodeSelector` requires `lab.example.com/pool=telemetry` is **still ineligible** to run on this node. A toleration only clears **a taint barrier**; it does not override label filters.
 
-Ngoài ra, nếu một node có **nhiều taint**, mọi taint gây cản trở phải được dung thứ tương ứng theo effect, hoặc Pod vẫn có thể bị chặn/evict. Toleration của một key không “cấp vé” cho mọi taint khác.
+Furthermore, if a node has **multiple taints**, every blocking taint must be tolerated according to its effect, or the Pod may still be blocked/evicted. Tolerating one key does not “grant a pass” for other taints.
 
-## 6. Tổng hợp logic chọn node với ví dụ cụ thể
+## 6. Putting Node Selection Logic Together with a Concrete Example
 
-Giả sử DaemonSet được khai báo:
+Suppose a DaemonSet is declared with:
 
 - `nodeSelector: lab.example.com/pool=telemetry`;
 - required node affinity: `kubernetes.io/os In [linux]`;
 - toleration: `lab.example.com/reserved=telemetry:NoSchedule`.
 
-Đối chiếu các node:
+Evaluating nodes:
 
-| Node | Labels | Taints liên quan | Kết luận |
+| Node | Labels | Relevant Taints | Conclusion |
 |---|---|---|---|
-| `lab-a` | `pool=telemetry`, `os=linux` | Không có. | **Phù hợp**, nếu các điều kiện scheduling khác cho phép. |
-| `lab-b` | `pool=telemetry`, `os=linux` | `reserved=telemetry:NoSchedule` | **Phù hợp**, nhờ toleration tương ứng. |
-| `lab-c` | `pool=frontend`, `os=linux` | Không có. | **Không phù hợp**, sai `nodeSelector`. |
-| `lab-d` | `pool=telemetry`, `os=windows` | Không có. | **Không phù hợp**, sai required node affinity. |
-| `lab-e` | `pool=telemetry`, `os=linux` | `lab.example.com/special=finance:NoSchedule` | **Không phù hợp**, thiếu toleration cho taint riêng. |
+| `lab-a` | `pool=telemetry`, `os=linux` | None. | **Eligible**, if other scheduling conditions allow. |
+| `lab-b` | `pool=telemetry`, `os=linux` | `reserved=telemetry:NoSchedule` | **Eligible**, thanks to the matching toleration. |
+| `lab-c` | `pool=frontend`, `os=linux` | None. | **Ineligible**, fails `nodeSelector`. |
+| `lab-d` | `pool=telemetry`, `os=windows` | None. | **Ineligible**, fails required node affinity. |
+| `lab-e` | `pool=telemetry`, `os=linux` | `lab.example.com/special=finance:NoSchedule` | **Ineligible**, lacks toleration for custom taint. |
 
-Trong bảng, `pool` viết tắt `lab.example.com/pool`; `os` viết tắt `kubernetes.io/os`; `reserved` viết tắt `lab.example.com/reserved`. Đây là **dữ liệu minh họa**, không phải kết quả đọc cluster thật.
+In the table, `pool` abbreviates `lab.example.com/pool`; `os` abbreviates `kubernetes.io/os`; `reserved` abbreviates `lab.example.com/reserved`. This is **illustrative data**, not output from a real cluster.
 
-Phân tích thêm:
+Further analysis:
 
-1. Nếu thêm Pod vào một namespace khác nhưng giữ DaemonSet cùng selector/affinity, **namespace không thay đổi điều kiện node**.
-2. Nếu một node mới `lab-f` xuất hiện với nhãn Linux và telemetry, DaemonSet có thể tạo Pod cho nó **không cần tăng replica thủ công**.
-3. Nếu `lab-a` mất nhãn pool, DaemonSet có thể điều chỉnh/xóa Pod không còn đúng tập node; đừng dựa vào `IgnoredDuringExecution` để bỏ qua DaemonSet reconciliation.
-4. Nếu `lab-b` bị thiếu tài nguyên, Pod vẫn có thể `Pending` hoặc `NotReady` dù tập điều kiện nhãn/taint đã thỏa.
-5. Nếu `lab-b` có thêm taint không được dung thứ với effect `NoSchedule`, việc scheduling Pod mới lên node này có thể bị chặn.
+1. Putting the DaemonSet in a different namespace while keeping the same selector/affinity **does not change node eligibility**.
+2. If a new node `lab-f` appears with Linux and telemetry labels, the DaemonSet can create a Pod for it **without manually increasing replicas**.
+3. If `lab-a` loses the pool label, the DaemonSet can adjust/delete the Pod that no longer fits the node set; do not rely on `IgnoredDuringExecution` to skip DaemonSet reconciliation.
+4. If `lab-b` runs low on resources, the Pod may still be `Pending` or `NotReady` even though label/taint conditions are satisfied.
+5. If `lab-b` gains another untolerated `NoSchedule` taint, scheduling a new Pod onto this node may be blocked.
 
-## 7. Ví dụ manifest DaemonSet hoàn chỉnh, không đặc quyền
+## 7. Complete, Non-Privileged DaemonSet Manifest Example
 
-Ví dụ minh họa một agent in log nhẹ trên các node Linux được dán nhãn `lab.example.com/pool=telemetry`. Nó **không** đọc log host, không mount `hostPath`, không dùng `hostNetwork` và không chạy privileged; do đó thích hợp hơn cho bài lab về scheduling thay vì sao chép một agent hệ thống nhạy cảm.
+This example illustrates a lightweight log-printing agent on Linux nodes labeled `lab.example.com/pool=telemetry`. It **does not** read host logs, mount `hostPath`, use `hostNetwork`, or run privileged; thus it is better suited for a scheduling lab than copying a sensitive system agent.
 
-Lưu tệp `node-observer.yaml` sau, thay namespace/nhãn theo lab nếu cần:
+Save the following as `node-observer.yaml`, adjusting namespace/labels for your lab if needed:
 
 ```yaml
 apiVersion: apps/v1
@@ -395,33 +395,33 @@ spec:
               type: RuntimeDefault
 ```
 
-### 7.1 Đọc từng khối trong manifest
+### 7.1 Reading Each Block in the Manifest
 
-| Khối | Tác dụng |
+| Block | Purpose |
 |---|---|
-| `spec.selector.matchLabels.app: node-observer` | Chọn **Pod** do DaemonSet quản lý; phải khớp `spec.template.metadata.labels`. |
-| `spec.template.spec.nodeSelector` | Giới hạn node ở pool telemetry. |
-| `requiredDuringSchedulingIgnoredDuringExecution` | Chỉ chọn node có nhãn OS Linux. |
-| `tolerations` | Cho phép Pod qua taint riêng `reserved=telemetry:NoSchedule` nếu node có taint đó. |
-| `updateStrategy: RollingUpdate` | Điều khiển cập nhật DaemonSet Pod khi **Pod template** thay đổi, không phải bộ lọc node. |
-| `resources.requests` | Nêu ngân sách CPU/memory để scheduler đánh giá khả năng đặt Pod. |
-| `securityContext` | Hạn chế đặc quyền trong container demo; không thay thế policy toàn cluster. |
+| `spec.selector.matchLabels.app: node-observer` | Selects **Pods** managed by the DaemonSet; must match `spec.template.metadata.labels`. |
+| `spec.template.spec.nodeSelector` | Restricts nodes to the telemetry pool. |
+| `requiredDuringSchedulingIgnoredDuringExecution` | Selects only nodes with the Linux OS label. |
+| `tolerations` | Allows Pods past the custom taint `reserved=telemetry:NoSchedule` if present on the node. |
+| `updateStrategy: RollingUpdate` | Controls DaemonSet Pod updates when the **Pod template** changes, not node filtering. |
+| `resources.requests` | States CPU/memory budget so the scheduler can evaluate Pod placement. |
+| `securityContext` | Restricts privileges in the demo container; does not replace cluster-wide policies. |
 
-**Chú ý:** Image `busybox:1.36` là lựa chọn minh họa; phiên bản image, mirror/registry, kiến trúc CPU, Pod Security Admission, chính sách signature và runtime support cần được xác minh trong môi trường thật. Pod có thể không chạy nếu registry bị chặn, image không tương thích architecture hoặc policy cluster yêu cầu khác. Trong production nên pin image digest và áp dụng policy bảo mật đã được tổ chức chuẩn hóa.
+**Note:** Image `busybox:1.36` is an illustrative choice; image version, mirror/registry, CPU architecture, Pod Security Admission, signature policies, and runtime support must be verified in a real environment. Pods may fail to run if registries are blocked, the image is incompatible with node architecture, or cluster policy requires otherwise. In production, pin image digests and apply organization-standardized security policies.
 
-Không có trường `spec.replicas` trong DaemonSet. Nếu chỉ **hai node** phù hợp, controller hướng đến hai Pod; nếu có **năm node** phù hợp, nó hướng đến năm Pod.
+There is no `spec.replicas` field in a DaemonSet. If only **two nodes** are eligible, the controller aims for two Pods; if **five nodes** are eligible, it aims for five Pods.
 
-### 7.2 Những trường hợp không dùng ngay manifest này
+### 7.2 Cases Where This Manifest Cannot Be Used Directly
 
-Agent CNI, CSI hoặc thu thập log host thực tế đôi khi cần mount hostPath, namespace mạng host, service account đặc quyền hoặc quyền kernel. **Không** tự thêm `privileged: true`, `hostPID` hay `hostPath: /` chỉ để pod chạy khi gặp lỗi scheduling. Mỗi quyền phải được đánh giá theo use case, security policy và tài liệu của agent.
+Real CNI, CSI, or host log-collection agents sometimes require `hostPath` mounts, the host network namespace, privileged service accounts, or kernel permissions. **Do not** arbitrarily add `privileged: true`, `hostPID`, or `hostPath: /` just to make a Pod run when hitting scheduling errors. Every permission must be evaluated against the use case, security policy, and agent documentation.
 
-Manifest demo không có Service vì mục tiêu chỉ là quan sát Pod trên các node. Nếu agent cung cấp endpoint scrape, cần thiết kế cách khám phá từng Pod/node, Service, NetworkPolicy và phân quyền phù hợp; DaemonSet không tự cung cấp ClusterIP.
+The demo manifest has no Service because its goal is merely observing Pods across nodes. If an agent exposes a scrape endpoint, you must design per-Pod/node discovery, Services, NetworkPolicies, and appropriate permissions; a DaemonSet does not provide a ClusterIP automatically.
 
-## 8. Thực hành trên cluster lab
+## 8. Hands-On Lab on a Cluster
 
-> Các lệnh `create`, `label`, `taint`, `apply` và `delete` **ghi thay đổi lên cluster**. Chỉ chạy trong lab với node chuyên dùng, đúng quyền và được phép tác động. Đặc biệt, gắn taint lên node đang chứa workload khác có thể ảnh hưởng khả năng schedule Pod mới.
+> `create`, `label`, `taint`, `apply`, and `delete` commands **write changes to the cluster**. Run them only in a lab with dedicated nodes, proper permissions, and authorization to make changes. In particular, tainting a node running other workloads can affect scheduling of new Pods.
 
-### Bước 1 — Kiểm tra context và tình trạng node (chỉ đọc)
+### Step 1 — Check Context and Node Status (Read-Only)
 
 ```bash
 kubectl config current-context
@@ -430,17 +430,17 @@ kubectl get namespaces
 kubectl get namespace telemetry-lab
 ```
 
-Nếu namespace chưa có và được phép tạo trên lab:
+If the namespace does not exist and you are allowed to create it in the lab:
 
 ```bash
 kubectl create namespace telemetry-lab
 ```
 
-Nếu không có quyền tạo namespace, sử dụng namespace lab đã được cấp và sửa `metadata.namespace` của DaemonSet tương ứng. DaemonSet là đối tượng **namespaced**, còn Node là đối tượng cấp cluster.
+If you lack permission to create a namespace, use your assigned lab namespace and update the DaemonSet's `metadata.namespace` accordingly. A DaemonSet is **namespaced**, whereas a Node is cluster-scoped.
 
-### Bước 2 — Gắn nhãn hai node Linux dành cho lab
+### Step 2 — Label Two Dedicated Lab Linux Nodes
 
-Kiểm tra `kubectl describe node <lab-node-a>` và `<lab-node-b>` trước. Thay placeholder bằng **tên node lab thật**, không sửa node đang phục vụ workload production:
+Inspect `kubectl describe node <lab-node-a>` and `<lab-node-b>` first. Replace placeholders with **actual lab node names**; do not modify nodes serving production workloads:
 
 ```bash
 kubectl label node <lab-node-a> lab.example.com/pool=telemetry
@@ -449,24 +449,24 @@ kubectl label node <lab-node-b> lab.example.com/pool=telemetry
 kubectl get nodes -l lab.example.com/pool=telemetry -o wide
 ```
 
-Nếu node đã có nhãn này, không cần ghi lại. Nếu label cùng key có giá trị khác, không dùng `--overwrite` khi chưa hiểu ảnh hưởng. Nếu thiếu quyền `update nodes`, hãy yêu cầu quản trị viên thiết lập nhãn hoặc dùng node/pool lab có nhãn sẵn.
+If a node already has this label, do not rewrite it. If the same key has a different value, do not use `--overwrite` without understanding the impact. If you lack `update nodes` permission, ask an administrator to set the labels or use pre-labeled lab nodes/pools.
 
-### Bước 3 — Thử taint riêng trên một node (tùy chọn)
+### Step 3 — Test a Custom Taint on One Node (Optional)
 
-Chỉ khi `<lab-node-b>` **không có** taint trùng key do hệ thống khác quản lý và là node dành riêng cho bài thực hành:
+Only if `<lab-node-b>` **does not have** a taint with the same key managed by another system and is dedicated to this exercise:
 
 ```bash
 kubectl taint node <lab-node-b> lab.example.com/reserved=telemetry:NoSchedule
 kubectl describe node <lab-node-b>
 ```
 
-Taint này sẽ **chặn Pod mới thiếu toleration** tương ứng lên node B. Pod của ví dụ có toleration `Equal` cho chính key/value/effect đó nên về mặt taint riêng này nó được phép đặt vào node; nó vẫn phải thỏa nodeSelector, affinity, tài nguyên và các điều kiện khác.
+This taint will **block new Pods lacking a matching toleration** on node B. The example Pod has an `Equal` toleration for that exact key/value/effect, so regarding this specific taint it is permitted on the node; it must still satisfy `nodeSelector`, affinity, resources, and other conditions.
 
-Nếu không được phép taint node, **bỏ bước này**. Bạn vẫn có thể học nodeSelector/affinity với manifest. Không thử `NoExecute` trên node chia sẻ để quan sát eviction vì có thể ảnh hưởng Pod hiện hữu.
+If you are not permitted to taint nodes, **skip this step**. You can still learn `nodeSelector`/affinity with the manifest. Do not test `NoExecute` on shared nodes to observe eviction, as it may affect existing Pods.
 
-### Bước 4 — Kiểm tra manifest trước khi triển khai
+### Step 4 — Validate the Manifest Before Deploying
 
-Lưu file `node-observer.yaml` từ phần 7, sau đó kiểm tra:
+Save `node-observer.yaml` from Section 7, then check:
 
 ```bash
 kubectl explain daemonset.spec.template.spec.nodeSelector
@@ -478,15 +478,15 @@ kubectl apply --dry-run=server -f node-observer.yaml
 kubectl diff -f node-observer.yaml
 ```
 
-Server-side dry-run cần namespace tồn tại, kết nối tới API server, RBAC và webhook tương thích. `kubectl diff` có thể trả exit code `1` do **khác biệt dự kiến**, không nhất thiết là lỗi. Dry-run thành công không chứng minh node có tài nguyên đủ hoặc Pod sẽ Ready.
+Server-side dry-run requires the namespace to exist, connectivity to the API server, RBAC, and compatible webhooks. `kubectl diff` may return exit code `1` due to **expected differences**, not necessarily an error. A successful dry-run does not prove nodes have sufficient resources or that Pods will become Ready.
 
-### Bước 5 — Triển khai và quan sát Pod theo node
+### Step 5 — Deploy and Observe Pods per Node
 
 ```bash
-# Lệnh ghi; chỉ chạy khi đã xác nhận đúng cluster lab.
+# Write command; run only after confirming the right lab cluster.
 kubectl apply -f node-observer.yaml
 
-# Các lệnh quan sát:
+# Observation commands:
 kubectl get daemonsets -n telemetry-lab
 kubectl describe daemonset node-observer -n telemetry-lab
 kubectl get pods -n telemetry-lab -l app=node-observer -o wide
@@ -494,155 +494,155 @@ kubectl rollout status daemonset/node-observer -n telemetry-lab --timeout=120s
 kubectl get events -n telemetry-lab --sort-by=.metadata.creationTimestamp
 ```
 
-Các cột thường dùng của `kubectl get ds`:
+Common columns of `kubectl get ds`:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `DESIRED` / `status.desiredNumberScheduled` | Số node controller đánh giá nên chạy DaemonSet Pod. |
-| `CURRENT` / `status.currentNumberScheduled` | Số node hiện có ít nhất một Pod của DaemonSet theo trạng thái controller. |
-| `READY` / `status.numberReady` | Số node có Pod DaemonSet Ready theo controller. |
-| `UP-TO-DATE` / `status.updatedNumberScheduled` | Số node có Pod đúng revision/template cập nhật. |
-| `AVAILABLE` / `status.numberAvailable` | Số node có Pod đủ điều kiện Available; có thể khác Ready do thời gian và rollout. |
-| `MISSCHEDULED` / `status.numberMisscheduled` | Pod được đặt trên những node mà DaemonSet hiện đánh giá không nên có. |
+| `DESIRED` / `status.desiredNumberScheduled` | Number of nodes the controller determines should run a DaemonSet Pod. |
+| `CURRENT` / `status.currentNumberScheduled` | Number of nodes currently having at least one DaemonSet Pod per controller state. |
+| `READY` / `status.numberReady` | Number of nodes with a Ready DaemonSet Pod per controller state. |
+| `UP-TO-DATE` / `status.updatedNumberScheduled` | Number of nodes having a Pod matching the updated revision/template. |
+| `AVAILABLE` / `status.numberAvailable` | Number of nodes with an Available Pod; may differ from Ready due to timing and rollout. |
+| `MISSCHEDULED` / `status.numberMisscheduled` | Pods placed on nodes the DaemonSet currently evaluates as ineligible. |
 
-Các số này **không phải** các chỉ số giống `DESIRED/CURRENT/READY` của Deployment/ReplicaSet dù tên cột gần nhau: DaemonSet đếm **node đủ điều kiện và node có Pod**, không chỉ số bản sao cố định.
+These numbers **are not** the same metrics as `DESIRED/CURRENT/READY` on a Deployment/ReplicaSet despite similar column names: DaemonSet counts **eligible nodes and nodes with Pods**, not a fixed replica count.
 
-Quan sát trường chi tiết:
+Inspect detailed fields:
 
 ```bash
 kubectl get daemonset node-observer -n telemetry-lab -o yaml
 kubectl get pods -n telemetry-lab -l app=node-observer -o wide
 ```
 
-Nếu `DESIRED=2`, `CURRENT=2`, `READY=1`, có thể một Pod đang `Pending`, bị chặn vì image policy hoặc gặp lỗi runtime. Không tăng replica vì DaemonSet **không có** `spec.replicas`.
+If `DESIRED=2`, `CURRENT=2`, `READY=1`, one Pod might be `Pending`, blocked by image policy, or hitting a runtime error. Do not increase replicas, because DaemonSet **has no** `spec.replicas`.
 
-### Bước 6 — Kiểm tra điều kiện lên Pod thực tế
+### Step 6 — Inspect Conditions on the Actual Pod
 
-Chọn một Pod từ danh sách, rồi đọc:
+Pick a Pod from the list, then inspect:
 
 ```bash
-kubectl get pod -n telemetry-lab <ten-pod> -o yaml
-kubectl describe pod -n telemetry-lab <ten-pod>
-kubectl logs -n telemetry-lab <ten-pod> -c observer
+kubectl get pod -n telemetry-lab <pod-name> -o yaml
+kubectl describe pod -n telemetry-lab <pod-name>
+kubectl logs -n telemetry-lab <pod-name> -c observer
 ```
 
-**Chi tiết triển khai đáng biết:** Với cách triển khai DaemonSet hiện đại, DaemonSet controller xác định node phù hợp, rồi **thay node affinity gốc trên Pod được tạo** bằng điều kiện nhắm **tên node cụ thể** (ví dụ `metadata.name` qua `matchFields`) để scheduler đặt Pod đúng node. Vì vậy khi xem `Pod.spec.affinity.nodeAffinity` thực tế, bạn có thể thấy khác với `DaemonSet.spec.template.spec.affinity.nodeAffinity`. Đây là hành vi dự kiến của DaemonSet controller, **không nhất thiết là ai đó sửa nhầm manifest**.
+**Important implementation detail:** In modern DaemonSet implementations, the DaemonSet controller determines eligible nodes, then **replaces the original node affinity on the created Pod** with a rule targeting a **specific node name** (e.g., `metadata.name` via `matchFields`) so the scheduler places the Pod on the exact node. Thus, when viewing the actual `Pod.spec.affinity.nodeAffinity`, you may see something different from `DaemonSet.spec.template.spec.affinity.nodeAffinity`. This is expected DaemonSet controller behavior, **not necessarily someone mis-editing the manifest**.
 
-Hãy kiểm tra cả **DaemonSet template**, **Pod.spec.nodeName**, **Node labels/taints** và **Pod events** thay vì chỉ so sánh một trường affinity.
+Check the **DaemonSet template**, **Pod.spec.nodeName**, **Node labels/taints**, and **Pod events** rather than comparing only a single affinity field.
 
-### Bước 7 — Dọn tài nguyên lab và phục hồi node
+### Step 7 — Clean Up Lab Resources and Restore Nodes
 
-Chỉ khi đã xác nhận không còn nhóm khác phụ thuộc DaemonSet/nhãn/taint trong bài thử:
+Only after confirming no other team depends on the DaemonSet/labels/taint from this exercise:
 
 ```bash
-# Xóa đúng DaemonSet lab, không xóa namespace chia sẻ:
+# Delete only the lab DaemonSet, do not delete a shared namespace:
 kubectl delete daemonset node-observer -n telemetry-lab
 
-# Nếu chính bạn đã thêm taint ở bước 3, gỡ đúng taint đó:
+# If you added the taint in Step 3, remove that exact taint:
 kubectl taint node <lab-node-b> lab.example.com/reserved:NoSchedule-
 
-# Nếu chính bạn đã thêm nhãn và không workload khác dùng, mới gỡ:
+# Only remove labels if you added them and no other workload uses them:
 kubectl label node <lab-node-a> lab.example.com/pool-
 kubectl label node <lab-node-b> lab.example.com/pool-
 ```
 
-Không mặc định xóa namespace `telemetry-lab` sau bài thử: namespace có thể chứa workload của người khác. Gỡ taint/label trên node đang vận hành có thể mở rộng khả năng đặt Pod mới và thay đổi tập node được DaemonSet khác chọn; trước khi dọn phải rà soát quyền sở hữu và tác động.
+Do not blindly delete the `telemetry-lab` namespace after the exercise: it may contain other users' workloads. Removing taints/labels on active nodes can expand where new Pods may be placed and change which nodes other DaemonSets select; review ownership and impact before cleaning up.
 
-## 9. Chẩn đoán DaemonSet không chạy ở node mong muốn
+## 9. Diagnosing Why a DaemonSet Is Not Running on Expected Nodes
 
-Đi theo thứ tự: **node labels → required constraints → taints/tolerations → Pod events → runtime/ready**.
+Follow this order: **node labels → required constraints → taints/tolerations → Pod events → runtime/ready**.
 
-| Triệu chứng | Khả năng thường gặp | Cách kiểm tra |
+| Symptom | Common Possibilities | How to Check |
 |---|---|---|
-| `DESIRED=0` dù cluster có node | Không node nào thỏa `nodeSelector`/required affinity; có thể thêm ràng buộc taint hoặc config. | `kubectl get nodes --show-labels`; `kubectl describe ds`; so chính xác key/value và taints. |
-| Pod chỉ chạy ở worker A, không ở worker B | B thiếu nhãn pool, khác OS/architecture hoặc taint chưa được dung thứ. | So `kubectl describe node A/B` với Pod template. |
-| Đã có toleration nhưng vẫn không chạy trên node | Toleration không thay nodeSelector/affinity; còn taint khác hoặc thiếu tài nguyên. | Đối chiếu **toàn bộ** điều kiện; đọc Pod events nếu có Pod. |
-| `Pod Pending` / `FailedScheduling` | Node không đủ CPU/memory, volume constraints, thiếu toleration hoặc scheduling rule. | `kubectl describe pod` và events; kiểm tra requests/quota/topology. |
-| Pod được tạo nhưng `ImagePullBackOff` | Image/registry/credentials/architecture không phù hợp. | Pod events, imagePullSecret, policy và platform node. |
-| `CURRENT=DESIRED` nhưng `READY` thấp | Pod tồn tại nhưng container chưa Ready, bị crash hoặc probe lỗi. | Pod status, logs, readiness probe, resource pressure. |
-| Thêm node mới nhưng chưa thấy Pod | Chưa có nhãn, controller chưa đối soát, scheduling hoặc admission gặp lỗi. | Node labels/taints, DaemonSet status/events và API/controller health. |
-| Pod DaemonSet vẫn có mặt sau khi node đổi nhãn | Có độ trễ reconciliation, `IgnoredDuringExecution` không phải eviction của scheduler. | So node hiện tại với DaemonSet template, quan sát controller và MISSCHEDULED. |
-| Pod xuất hiện trên node cordon | DaemonSet thường tự dung thứ taint unschedulable. | Xem các toleration được inject, `Node.spec.unschedulable` và nhu cầu agent hạ tầng. |
-| DaemonSet không chạy trên control plane | Node có taint dành cho control plane, selector không phù hợp hoặc provider hạn chế. | Kiểm tra Node labels/taints và chính sách; chỉ thêm toleration khi có lý do. |
-| `kubectl get pod -o yaml` có node affinity chỉ tên node | Controller DaemonSet thay affinity gốc trên Pod để nhắm node đã chọn. | So `DaemonSet.spec.template` với `Pod.spec.affinity`; đây có thể là hành vi đúng. |
-| Tăng số node làm tăng tải hệ thống | Mỗi node đủ điều kiện có thêm Pod và requests/limits riêng. | Theo dõi capacity, node pressure, memory/CPU per-node và observability agent. |
+| `DESIRED=0` despite cluster having nodes | No node matches `nodeSelector`/required affinity; or taint/config constraints | `kubectl get nodes --show-labels`; `kubectl describe ds`; compare exact keys/values and taints. |
+| Pod runs on worker A, not worker B | B lacks the pool label, has a different OS/architecture, or has an untolerated taint | Compare `kubectl describe node A/B` against the Pod template. |
+| Toleration added yet still not running on node | Toleration does not replace `nodeSelector`/affinity; another taint or resource shortage exists | Cross-check **all** constraints; read Pod events if a Pod exists. |
+| `Pod Pending` / `FailedScheduling` | Node lacks CPU/memory, volume constraints, missing toleration, or scheduling rule | `kubectl describe pod` and events; check requests/quotas/topology. |
+| Pod created but `ImagePullBackOff` | Incompatible image/registry/credentials/architecture | Pod events, `imagePullSecret`, policy, and node platform. |
+| `CURRENT=DESIRED` but `READY` is low | Pod exists but container is not Ready, crashing, or failing probe | Pod status, logs, readiness probe, resource pressure. |
+| New node added but no Pod appears | Missing label, controller has not reconciled yet, scheduling or admission error | Node labels/taints, DaemonSet status/events, and API/controller health. |
+| DaemonSet Pod remains after node label changes | Reconciliation delay; `IgnoredDuringExecution` is not scheduler eviction | Compare current node against DaemonSet template; watch controller and `MISSCHEDULED`. |
+| Pod appears on a cordoned node | DaemonSet usually auto-tolerates the unschedulable taint | Inspect injected tolerations, `Node.spec.unschedulable`, and infra agent needs. |
+| DaemonSet not running on control plane | Node has control-plane taint, selector mismatch, or provider restriction | Check Node labels/taints and policies; add tolerations only with justification. |
+| `kubectl get pod -o yaml` shows node affinity naming a node | DaemonSet controller replaced original affinity on Pod to target the chosen node | Compare `DaemonSet.spec.template` with `Pod.spec.affinity`; this can be expected behavior. |
+| Increasing node count increases system load | Each eligible node adds a Pod with its own requests/limits | Monitor capacity, node pressure, per-node CPU/memory, and observability agents. |
 
-### 9.1 Quy trình tìm nguyên nhân khi `DESIRED` khác kỳ vọng
+### 9.1 Root-Cause Workflow When `DESIRED` Differs from Expectations
 
-1. **Đúng cluster/namespace chưa?** Đọc `kubectl config current-context` và tên DaemonSet.
-2. **Đúng node nào cần chạy?** Liệt kê node, nhãn OS/pool, trạng thái Ready, taints.
-3. **Có điều kiện bắt buộc nào loại node?** `nodeSelector`, `required nodeAffinity`, giới hạn OS/architecture.
-4. **Có taint chưa được dung thứ?** Xem mọi `key/value/effect`; chú ý `NoExecute`, taint control plane và các toleration mặc định của DaemonSet.
-5. **Controller đã tạo Pod chưa?** Kiểm tra `DESIRED/CURRENT/MISSCHEDULED`, Pod ownership và events.
-6. **Pod đã được scheduler gán node chưa?** Đọc `spec.nodeName`, `FailedScheduling` và requests/capacity.
-7. **Pod chạy được và Ready chưa?** Xem pull image, admission, PSP/Pod Security policy áp dụng, init container, readiness/liveness, logs.
-8. **Agent có hoạt động đúng chức năng?** Ví dụ log collector phải thực sự đọc và gửi log; `Ready` của Pod chỉ là một tín hiệu, không phải bảo đảm nghiệp vụ end-to-end.
+1. **Right cluster/namespace?** Check `kubectl config current-context` and DaemonSet name.
+2. **Which nodes should run it?** List nodes, OS/pool labels, Ready status, and taints.
+3. **Any mandatory condition excluding nodes?** `nodeSelector`, `required nodeAffinity`, OS/architecture limits.
+4. **Any untolerated taints?** Inspect all `key/value/effect` tuples; watch for `NoExecute`, control-plane taints, and DaemonSet default tolerations.
+5. **Has the controller created Pods?** Check `DESIRED/CURRENT/MISSCHEDULED`, Pod ownership, and events.
+6. **Has the scheduler assigned the Pod to a node?** Inspect `spec.nodeName`, `FailedScheduling`, and requests/capacity.
+7. **Can the Pod run and become Ready?** Check image pull, admission, applicable PSP/Pod Security policy, init containers, readiness/liveness, and logs.
+8. **Is the agent functioning properly?** For instance, a log collector must actually read and ship logs; Pod `Ready` is only one signal, not an end-to-end business guarantee.
 
-Nếu DaemonSet cần can thiệp vùng hạ tầng, tránh thay đồng loạt toleration/privilege trên production. Xác định nguyên nhân, kiểm thử trên pool nhỏ, đo tác động và triển khai dần.
+If a DaemonSet touches infrastructure layers, avoid changing tolerations/privileges across production all at once. Identify the root cause, test on a small pool, measure impact, and roll out gradually.
 
-## 10. Thiết kế vận hành và bảo mật khi dùng node selection
+## 10. Operational and Security Design for Node Selection
 
-### 10.1 Mỗi node thêm một Pod là một ngân sách tài nguyên
+### 10.1 Every Node Adding a Pod Is a Resource Budget
 
-Một DaemonSet log collector dùng `50m CPU` và `100Mi memory` request trên mỗi node. Nếu tập node đủ điều kiện tăng từ 10 lên 100, tổng request tương ứng tăng gấp 10. Nhưng điều đó không có nghĩa CPU/memory thật luôn bằng request, cũng không đảm bảo agent sống khi node bị memory pressure.
+A DaemonSet log collector requests `50m CPU` and `100Mi memory` per node. If eligible nodes grow from 10 to 100, total requests increase 10x. Yet that does not mean actual CPU/memory usage always equals requests, nor does it guarantee the agent survives node memory pressure.
 
-Nên khai báo `requests/limits` hợp lý, giám sát DaemonSet Pod theo node, kiểm tra sự tương thích image với architecture và đảm bảo số lượng node phù hợp kế hoạch capacity. Không nên đưa quá nhiều daemon phụ trợ lên các node nhỏ chỉ vì “mọi node đều phải có agent”.
+Declare sensible `requests/limits`, monitor DaemonSet Pods per node, verify image compatibility with architectures, and ensure node counts fit capacity plans. Avoid piling too many auxiliary daemons onto small nodes just because “every node must have an agent”.
 
-### 10.2 Taint/toleration không thay phân quyền
+### 10.2 Taints/Tolerations Do Not Replace Authorization
 
-Dung thứ taint không cấp quyền đọc log hệ thống, mount ổ đĩa host hay truy cập Kubernetes API. Những quyền đó đến từ ServiceAccount/RBAC, securityContext, hostPath, admission policies và quyền hệ điều hành/host. Nếu agent yêu cầu quyền mạnh, cần chính sách tối thiểu, audit, kiểm thử image và giám sát đặc biệt.
+Tolerating a taint does not grant permission to read system logs, mount host disks, or access the Kubernetes API. Those permissions come from ServiceAccount/RBAC, `securityContext`, `hostPath`, admission policies, and OS/host permissions. If an agent requires high privileges, enforce least-privilege policies, auditing, image testing, and dedicated monitoring.
 
-### 10.3 Node OS, architecture và phiên bản image
+### 10.3 Node OS, Architecture, and Image Versions
 
-Chọn `kubernetes.io/os=linux` là ràng buộc hợp lý nếu container image và agent chỉ hỗ trợ Linux. Nếu chỉ một số architecture được hỗ trợ, có thể thêm `kubernetes.io/arch In [amd64]` hoặc cung cấp image đa kiến trúc đúng chuẩn. **Không** gắn nhãn giả mạo OS/architecture để ép Pod chạy: điều đó có thể làm runtime không chạy được image và khiến node/agent mất ổn định.
+Selecting `kubernetes.io/os=linux` is a reasonable constraint if the container image and agent only support Linux. If only certain architectures are supported, add `kubernetes.io/arch In [amd64]` or provide proper multi-architecture images. **Never** fake OS/architecture labels to force Pods to run: the runtime may fail to execute the image and destabilize the node/agent.
 
-### 10.4 DaemonSet trên control plane hay node đặc biệt
+### 10.4 DaemonSets on Control-Plane or Specialized Nodes
 
-Nhiều DaemonSet hệ thống cần bao phủ nhiều node (network, monitoring), nhưng ứng dụng tùy biến không nên tự động chạy trên control plane. Nếu có node GPU, storage hoặc control plane chuyên dụng, phải phối hợp với đội nền tảng trước khi thêm nhãn/toleration và đánh giá tài nguyên, blast radius, quyền host. Sử dụng **label đủ đặc thù + required affinity + toleration tối thiểu**, không thêm toleration với `operator: Exists` cho mọi taint chỉ vì muốn “chạy ở khắp nơi”.
+Many system DaemonSets need broad coverage (networking, monitoring), but custom applications should not automatically run on the control plane. For GPU, storage, or dedicated control-plane nodes, coordinate with the platform team before adding labels/tolerations and evaluate resources, blast radius, and host privileges. Use **sufficiently specific labels + required affinity + minimal tolerations**—never add a blanket `operator: Exists` toleration just to “run everywhere”.
 
-## 11. Tình huống áp dụng
+## 11. Applied Scenario
 
-**Bối cảnh:** Cluster lab có bốn worker node: hai node Linux dành cho telemetry, một node Linux cho frontend và một node Windows phục vụ job khác. Node telemetry thứ hai được taint `lab.example.com/reserved=telemetry:NoSchedule`. Nhóm muốn chạy một log agent trên **đúng hai node Linux telemetry**.
+**Context:** A lab cluster has four worker nodes: two Linux nodes dedicated to telemetry, one Linux node for frontend, and one Windows node for other jobs. The second telemetry node is tainted `lab.example.com/reserved=telemetry:NoSchedule`. The team wants to run a log agent on **strictly the two telemetry Linux nodes**.
 
-1. Đặt quy ước label node: `lab.example.com/pool=telemetry` cho hai node đích. Node Linux frontend giữ `pool=frontend`, Windows giữ hệ điều hành Windows.
-2. Chọn `nodeSelector` để chỉ pool telemetry.
-3. Chọn `required nodeAffinity` để bảo đảm `kubernetes.io/os In [linux]`.
-4. Thêm toleration **cụ thể** cho taint `reserved=telemetry:NoSchedule`.
-5. Giải thích vì sao **chỉ** thêm toleration sẽ không khiến agent chạy đúng hai node.
-6. Triển khai trên lab, quan sát `DESIRED` dự kiến bằng hai; nếu `CURRENT=2, READY=1`, xác định bước debug phù hợp.
-7. Thêm một node Linux telemetry thứ ba. Dự đoán sự thay đổi số Pod mong muốn, không sửa `spec.replicas`.
-8. Sau thử nghiệm, dọn DaemonSet và khôi phục đúng những nhãn/taint do bạn đã tạo; xác minh không ảnh hưởng workload khác.
+1. Establish node label convention: `lab.example.com/pool=telemetry` on the two target nodes. The frontend Linux node keeps `pool=frontend`, and Windows keeps the Windows OS label.
+2. Set `nodeSelector` to target only the telemetry pool.
+3. Set `required nodeAffinity` to ensure `kubernetes.io/os In [linux]`.
+4. Add a **specific** toleration for `reserved=telemetry:NoSchedule`.
+5. Explain why adding **only** the toleration will not make the agent run strictly on those two nodes.
+6. Deploy in the lab, observe `DESIRED` expected to be two; if `CURRENT=2, READY=1`, determine the appropriate debugging steps.
+7. Add a third telemetry Linux node. Predict the change in desired Pod count without editing `spec.replicas`.
+8. After testing, clean up the DaemonSet and revert only the labels/taints you created; verify other workloads are unaffected.
 
-**Gợi ý kết quả:** Các điều kiện nhãn và required affinity lọc đúng hai node; toleration cho phép Pod chạy trên node thứ hai dù có taint đã chỉ định. `CURRENT=2, READY=1` cho biết Pod trên một node chưa sẵn sàng, cần xem logs/events/probe/resource, không phải cứ thêm toleration. Khi có node Linux telemetry thứ ba phù hợp và đủ tài nguyên, `DESIRED` sẽ tăng tương ứng.
+**Suggested outcome:** Label and required affinity conditions filter to strictly the two nodes; the toleration allows the Pod on the second node despite its specified taint. `CURRENT=2, READY=1` indicates the Pod on one node is not yet ready, requiring inspection of logs/events/probes/resources rather than adding more tolerations. When a third eligible telemetry Linux node with sufficient resources joins, `DESIRED` will increase accordingly.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. DaemonSet khác Deployment như thế nào về số lượng Pod mong muốn?
-2. `nodeSelector` và `spec.selector.matchLabels` trên DaemonSet khác nhau ra sao?
-3. Vì sao một Pod có toleration cho taint GPU không nhất thiết chạy trên node GPU?
-4. Điều kiện trong một `nodeSelectorTerm` được kết hợp AND hay OR? Nhiều term kết hợp thế nào?
-5. `nodeSelector` và required nodeAffinity có thể dùng đồng thời không? Nếu có, node phải thỏa điều kiện nào?
-6. `preferredDuringSchedulingIgnoredDuringExecution` có đảm bảo chỉ chạy DaemonSet trên một pool hay không?
-7. Khác biệt giữa `NoSchedule`, `PreferNoSchedule` và `NoExecute`?
-8. Nếu DaemonSet Pod thiếu một toleration cho taint `NoSchedule`, chuyện gì có thể xảy ra?
-9. Vì sao DaemonSet Pod có thể có các toleration `not-ready/unreachable` dù bạn không khai báo?
-10. Tại sao khi xem Pod thực tế có thể thấy node affinity chỉ rõ tên node thay vì affinity gốc trong template DaemonSet?
-11. `DESIRED=4, CURRENT=4, READY=2` có chứng minh DaemonSet cần thêm hai Pod hay không?
-12. Node được gắn lại label trong lúc Pod chạy: `IgnoredDuringExecution` có đảm bảo DaemonSet không xóa Pod không?
-13. Những rủi ro nào xuất hiện khi thêm `tolerations: [{operator: Exists}]` quá rộng cho agent tự phát triển?
-14. Khi nào nên thêm điều kiện OS/arch cùng với node pool label?
-15. Vì sao phải kiểm tra quyền/giám sát nếu DaemonSet dùng `hostPath` hoặc `hostNetwork`?
+1. How does a DaemonSet differ from a Deployment regarding desired Pod count?
+2. How do `nodeSelector` and `spec.selector.matchLabels` differ on a DaemonSet?
+3. Why might a Pod with a toleration for a GPU taint not necessarily run on GPU nodes?
+4. Are conditions inside one `nodeSelectorTerm` combined with AND or OR? How are multiple terms combined?
+5. Can `nodeSelector` and required `nodeAffinity` be used together? If so, what conditions must a node satisfy?
+6. Does `preferredDuringSchedulingIgnoredDuringExecution` guarantee running a DaemonSet only on one pool?
+7. What are the differences among `NoSchedule`, `PreferNoSchedule`, and `NoExecute`?
+8. If a DaemonSet Pod lacks a toleration for a `NoSchedule` taint, what can happen?
+9. Why might a DaemonSet Pod have `not-ready/unreachable` tolerations even when you did not declare them?
+10. Why might inspecting an actual Pod show node affinity specifying the node name instead of the original affinity in the DaemonSet template?
+11. Does `DESIRED=4, CURRENT=4, READY=2` prove the DaemonSet needs two more Pods?
+12. A node is relabeled while a Pod is running: does `IgnoredDuringExecution` guarantee the DaemonSet will not delete the Pod?
+13. What risks arise when adding an overly broad `tolerations: [{operator: Exists}]` to an in-house agent?
+14. When should OS/arch constraints be added alongside a node pool label?
+15. Why must permissions/monitoring be reviewed if a DaemonSet uses `hostPath` or `hostNetwork`?
 
-**Đáp án ngắn:** (1) DaemonSet hướng đến một Pod trên mỗi node đủ điều kiện, không `spec.replicas`. (2) `nodeSelector` chọn **Node**; `spec.selector` chọn **Pod** của controller. (3) Toleration chỉ cho phép chứ không thu hút. (4) AND trong term, OR giữa các term. (5) Có; node phải thỏa cả hai. (6) Không, chỉ ưu tiên mềm và không xác định tập eligible node. (7) Cấm schedule mới, cố gắng tránh, và có thể evict Pod đang chạy. (8) Pod mới không được đặt vào node bởi taint đó, trừ các cơ chế ngoại lệ được hỗ trợ. (9) DaemonSet tự được bổ sung các toleration hệ thống cho tác vụ node-level. (10) Controller DaemonSet tạo Pod nhắm node cụ thể để scheduler gán. (11) Không; hai Pod chưa Ready cần chẩn đoán. (12) Không, controller vẫn đối soát eligibility. (13) Có thể chạy ngoài pool dự định và tăng blast radius/rủi ro vận hành. (14) Khi image hoặc agent phụ thuộc hệ điều hành/kiến trúc. (15) Quyền host mở rộng phạm vi ảnh hưởng, không tự an toàn chỉ vì dùng DaemonSet.
+**Brief answers:** (1) DaemonSet targets one Pod per eligible node, with no `spec.replicas`. (2) `nodeSelector` selects **Nodes**; `spec.selector` selects the controller's **Pods**. (3) Tolerations allow but do not attract. (4) AND within a term, OR across terms. (5) Yes; a node must satisfy both. (6) No, it is only a soft preference and does not define the eligible node set. (7) Forbids new scheduling, tries to avoid, and may evict running Pods. (8) New Pods are blocked from the node by that taint, barring supported exceptions. (9) DaemonSets automatically receive system tolerations for node-level tasks. (10) The DaemonSet controller creates Pods targeting specific nodes for the scheduler to bind. (11) No; two Pods are NotReady and require diagnosis. (12) No, the controller still reconciles eligibility. (13) It may run outside the intended pool and increase blast radius/operational risk. (14) When the image or agent depends on OS/architecture. (15) Host permissions expand impact scope; using DaemonSet does not make them automatically safe.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: DaemonSet](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/) — cơ chế chọn node, scheduling, automatic tolerations, cập nhật DaemonSet.
+- [Kubernetes: DaemonSet](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/) — node selection, scheduling, automatic tolerations, DaemonSet updates.
 - [Kubernetes: Assign Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) — `nodeSelector`, node affinity, required/preferred rules.
-- [Kubernetes: Taints and Tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/) — các taint effect, toán tử và dung thứ.
-- [Kubernetes: Well-Known Labels, Annotations and Taints](https://kubernetes.io/docs/reference/labels-annotations-taints/) — những nhãn/taint thông dụng của node.
-- [Kubernetes: Node Isolation/Restriction](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#node-isolation-restriction) — sử dụng nhãn bảo vệ cho mục tiêu tách workload cần tin cậy.
+- [Kubernetes: Taints and Tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/) — taint effects, operators, and tolerations.
+- [Kubernetes: Well-Known Labels, Annotations and Taints](https://kubernetes.io/docs/reference/labels-annotations-taints/) — common node labels and taints.
+- [Kubernetes: Node Isolation/Restriction](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#node-isolation-restriction) — using protected labels for trustworthy workload isolation.
 
-## Kết luận
+## Conclusion
 
-**Node label** mô tả node; **nodeSelector** và **required nodeAffinity** xác định **node bắt buộc phải phù hợp**; **toleration** cho phép Pod vượt qua **taint** tương ứng nhưng không chọn node thay cho các bộ lọc nhãn. DaemonSet dựa vào những điều kiện đó để duy trì Pod trên **mỗi node đủ điều kiện**, không dùng một con số replica cố định. Khi số Pod chưa như kỳ vọng, kiểm tra lần lượt labels, affinity, taints/tolerations, DaemonSet status, scheduler events, tài nguyên và readiness. Để vận hành an toàn, hãy giới hạn phạm vi node và quyền host, kiểm tra rủi ro node đặc biệt, dùng cấu hình khai báo có kiểm soát và theo dõi hành vi thực trên cluster.
+**Node labels** describe nodes; **nodeSelector** and **required nodeAffinity** define **mandatory node eligibility**; **tolerations** allow Pods to pass matching **taints** but do not select nodes in place of label filters. A DaemonSet relies on those rules to maintain Pods on **each eligible node**, without a fixed replica count. When Pod counts differ from expectations, check labels, affinity, taints/tolerations, DaemonSet status, scheduler events, resources, and readiness in order. To operate safely, restrict node scope and host privileges, review specialized-node risks, use controlled declarative configuration, and verify actual behavior on the cluster.

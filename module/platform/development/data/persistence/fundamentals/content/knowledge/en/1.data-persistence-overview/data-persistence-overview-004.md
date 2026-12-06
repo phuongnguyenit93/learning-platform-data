@@ -1,113 +1,113 @@
-# Nguồn dữ liệu chuẩn và trách nhiệm sở hữu dữ liệu
+# Source of Truth and Data Ownership Responsibilities
 
-Trong mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, việc chọn cơ sở dữ liệu, thiết kế lược đồ, truy vấn, chỉ mục, giao dịch và cơ chế đồng thời chỉ có ý nghĩa khi ứng dụng biết rõ **dữ liệu nào có thẩm quyền** và **thành phần nào được phép thay đổi dữ liệu đó**. Hai quyết định này tạo nền cho ranh giới persistence của ứng dụng Java, đồng thời chi phối cách xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng.
+Within the **DATA_PERSISTENCE_FUNDAMENTALS** module, choosing a database, designing schemas, queries, indexes, transactions, and concurrency mechanisms only makes sense when the application clearly knows **which data is authoritative** and **which component is permitted to modify it**. These two decisions form the foundation of a Java application's persistence boundary while also governing connection failure handling, schema evolution, security, backups, and performance optimization.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt nguồn dữ liệu chuẩn (source of truth) với bản sao, cache, mô hình đọc và dữ liệu tổng hợp.
-- Chỉ định chủ sở hữu cho từng nhóm dữ liệu, quy tắc nghiệp vụ và thao tác ghi.
-- Thiết kế luồng đọc/ghi qua ranh giới sở hữu, kể cả khi nhiều dịch vụ cùng tham gia một quy trình.
-- Nhận diện rủi ro ghi trùng, cập nhật cạnh tranh, dữ liệu chậm đồng bộ và khôi phục sau sự cố.
+- Distinguish a source of truth from replicas, caches, read models, and aggregated data.
+- Assign ownership for each data group, business rule, and write operation.
+- Design read/write flows across ownership boundaries, including when multiple services participate in one workflow.
+- Identify risks from duplicate writes, concurrent updates, replication lag, and incident recovery.
 
-## 1. Nguồn dữ liệu chuẩn là gì?
+## 1. What is a Source of Truth?
 
-**Nguồn dữ liệu chuẩn** là nơi có thẩm quyền xác nhận giá trị đúng của **một sự kiện hoặc thuộc tính nghiệp vụ cụ thể**, tại một thời điểm và trong một phạm vi đã xác định. Khi hai bản sao không nhất quán, hệ thống phải biết tham chiếu nguồn nào để đối soát và sửa bản còn lại.
+A **source of truth** is the authoritative location that establishes the valid value of **a specific business fact or attribute**, at a given point in time and within a defined scope. When two copies disagree, the system must know which source to consult for reconciliation and to fix the other copy.
 
-Ví dụ, một nền tảng bán hàng có thể lưu thông tin khách hàng trong nhiều nơi:
+For example, a sales platform may store customer information in several places:
 
-- Dịch vụ hồ sơ khách hàng quản lý **email liên hệ hiện tại**.
-- Đơn hàng lưu **email nhận thông báo tại thời điểm đặt hàng** để giữ nguyên lịch sử giao dịch.
-- Hệ thống tìm kiếm lưu một bản sao email nhằm hiển thị nhanh.
-- Kho dữ liệu phân tích lưu lịch sử thay đổi để tạo báo cáo.
+- The customer profile service manages the **current contact email**.
+- An order stores the **notification email at the time the order was placed** to preserve transaction history.
+- The search system keeps a copy of the email for fast display.
+- The analytics warehouse stores change history for reporting.
 
-Các giá trị khác nhau chưa chắc là sai. Email hiện tại và email tại thời điểm đặt hàng là **hai sự kiện nghiệp vụ khác nhau**, có thể có hai chủ sở hữu khác nhau. Vì vậy, không thể chỉ hỏi “database nào là nguồn chuẩn?”; phải hỏi **“nguồn chuẩn cho trường dữ liệu nào, ở thời điểm nào, phục vụ quyết định nào?”**.
+Different values are not necessarily bugs. Current email and email at order placement are **two distinct business facts** that can have two distinct owners. Therefore, you cannot simply ask “which database is the source of truth?”; you must ask **“source of truth for which data field, at what point in time, serving which decision?”**.
 
-### 1.1. Phân biệt các loại nơi lưu dữ liệu
+### 1.1. Distinguishing Types of Data Stores
 
-| Loại | Vai trò | Có được tự quyết định giá trị nghiệp vụ không? |
+| Type | Role | Can it independently decide business values? |
 | --- | --- | --- |
-| **Nguồn chuẩn** | Duy trì trạng thái có thẩm quyền và các bất biến nghiệp vụ | Có, theo quyền ghi và quy tắc đã công bố |
-| **Bản sao đọc (read replica)** | Phục vụ truy vấn, giảm tải cho nơi ghi | Không; có thể trễ so với bản chính |
-| **Cache** | Giảm độ trễ và số lần truy vấn | Không; có thời hạn hoặc cơ chế vô hiệu hóa |
-| **Mô hình đọc / materialized view** | Tổng hợp dữ liệu để tìm kiếm, hiển thị, báo cáo | Không; phải có cách tạo lại từ nguồn |
-| **Kho phân tích** | Phục vụ số liệu tổng hợp và lịch sử | Có thể là nguồn chuẩn cho *chỉ số đã định nghĩa*, nhưng không mặc nhiên là nguồn chuẩn cho trạng thái giao dịch |
-| **Hệ thống bên ngoài** | Nắm giữ một sự kiện nằm ngoài quyền kiểm soát của ứng dụng | Có thể là nguồn chuẩn cho sự kiện đó, ví dụ kết quả thanh toán tại nhà cung cấp |
+| **Source of truth** | Maintains authoritative state and business invariants | Yes, subject to write permissions and published rules |
+| **Read replica** | Serves queries and offloads read traffic from the writer | No; can lag behind the primary |
+| **Cache** | Reduces latency and query frequency | No; governed by expiration or invalidation policies |
+| **Read model / materialized view** | Aggregates data for search, display, or reporting | No; must be rebuildable from the source |
+| **Analytics warehouse** | Serves aggregated metrics and historical analysis | Can be authoritative for *defined metrics*, but not implicitly authoritative for live transaction state |
+| **External system** | Holds a fact outside the application's control | Can be authoritative for that fact, such as a payment provider's transaction outcome |
 
-Trong hệ thống dùng **event sourcing**, nhật ký sự kiện bất biến có thể là nguồn chuẩn và trạng thái hiện tại là kết quả dựng lại từ các sự kiện. Trong hệ thống CRUD thông thường, trạng thái được lưu trong các bảng giao dịch có thể là nguồn chuẩn; log hay thông điệp sự kiện không tự động thay thế vai trò đó.
+In an **event-sourced** system, an immutable event log can serve as the source of truth while current state is reconstructed from those events. In a conventional CRUD system, state stored in transactional tables typically serves as the source of truth; logs or event messages do not automatically take over that role.
 
-**Nguồn chuẩn là một cam kết về quyền quyết định dữ liệu, không đồng nghĩa với việc toàn hệ thống chỉ có một máy chủ, một database hoặc một bản sao duy nhất.** Có thể triển khai replication, backup và cache mà vẫn duy trì một đường ghi có thẩm quyền rõ ràng.
+**A source of truth is a commitment regarding data authority, not a requirement that the entire system have only one server, one database, or one physical copy.** You can deploy replication, backups, and caches while still maintaining a single clear authoritative write path.
 
-## 2. Trách nhiệm sở hữu dữ liệu
+## 2. Data Ownership Responsibilities
 
-**Chủ sở hữu dữ liệu (data owner)** chịu trách nhiệm định nghĩa ý nghĩa, các quy tắc hợp lệ, quyền thay đổi, vòng đời và chất lượng của một nhóm dữ liệu. Trong thiết kế phần mềm, trách nhiệm đó thường gắn với một **ngữ cảnh nghiệp vụ (bounded context)** hoặc một module có ranh giới rõ. Người vận hành cơ sở dữ liệu có thể quản trị hạ tầng nhưng không vì thế có quyền tự thay đổi quy tắc nghiệp vụ của mọi bảng.
+A **data owner** is responsible for defining the meaning, validation rules, mutation permissions, lifecycle, and quality of a group of data. In software design, that responsibility usually aligns with a **bounded context** or a well-bounded module. A database administrator may operate infrastructure without thereby having authority to alter business rules across every table.
 
-Nên phân biệt ba trách nhiệm liên quan:
+Three related responsibilities should be separated:
 
-| Trách nhiệm | Quyết định chính |
+| Responsibility | Primary decisions |
 | --- | --- |
-| **Nghiệp vụ** | Trường dữ liệu có nghĩa gì; trạng thái nào hợp lệ; khi nào được sửa hoặc xóa |
-| **Ứng dụng / kỹ thuật** | API hoặc command nào được ghi; giao dịch, kiểm tra, khóa và migration được thực thi ra sao |
-| **Vận hành / quản trị** | Ai được truy cập; sao lưu, khôi phục, theo dõi, xử lý sự cố và kiểm toán như thế nào |
+| **Business** | What a field means; which states are valid; when records may be edited or deleted |
+| **Application / technical** | Which API or command performs writes; how transactions, validations, locks, and migrations execute |
+| **Operations / administration** | Who gets access; how backups, recovery, monitoring, incident handling, and auditing work |
 
-Trong một đội nhỏ, cùng một nhóm có thể đảm nhiệm cả ba vai trò; điều quan trọng là **trách nhiệm phải được nêu rõ và kiểm chứng được**.
+On a small team, the same people may hold all three roles; what matters is that **each responsibility is explicit and verifiable**.
 
-### 2.1. Ví dụ phân định quyền sở hữu
+### 2.1. Example Ownership Assignment
 
-| Dữ liệu / sự kiện | Thành phần có thẩm quyền | Quy tắc quan trọng | Thành phần khác tiếp cận ra sao |
+| Data / fact | Authoritative component | Key rule | How other components access it |
 | --- | --- | --- | --- |
-| Hồ sơ khách hàng hiện tại | Customer | Email liên hệ phải hợp lệ; quản lý thay đổi thông tin | Truy vấn API hoặc nhận sự kiện cập nhật |
-| Giá và điều kiện bán đang có hiệu lực | Catalog / Pricing | Giá áp dụng theo thời gian và chính sách | Đọc hợp đồng công bố giá; đơn hàng lưu giá đã chốt |
-| Đơn hàng và trạng thái xử lý | Order | Chỉ cho phép các bước chuyển trạng thái hợp lệ | Truy vấn Order API, nhận sự kiện đơn hàng |
-| Số lượng hàng khả dụng và phiếu giữ hàng | Inventory | Không giữ vượt số lượng khả dụng | Gửi lệnh giữ/hoàn hàng; không ghi trực tiếp bảng tồn kho |
-| Kết quả giao dịch tại cổng thanh toán | Nhà cung cấp thanh toán | Mã giao dịch và kết quả được xác nhận từ nhà cung cấp | Payment xác minh webhook/API và đối soát |
-| Trạng thái xử lý thanh toán nội bộ | Payment | Ghi nhận đúng một lần theo mã giao dịch, quản lý hoàn tiền | Order nhận kết quả nghiệp vụ đã xác minh |
+| Current customer profile | Customer | Contact email must be valid; manages profile updates | Query API or subscribe to update events |
+| Currently active prices and sales terms | Catalog / Pricing | Prices apply by time window and policy | Read pricing contract; orders store locked-in prices |
+| Order and fulfillment status | Order | Permits only valid state transitions | Query Order API, consume order events |
+| Available stock and stock reservations | Inventory | Never reserve more than available quantity | Send reserve/release commands; never write stock tables directly |
+| Payment gateway transaction outcome | Payment provider | Transaction ID and outcome confirmed by provider | Payment verifies webhook/API and reconciles |
+| Internal payment processing status | Payment | Record once per transaction ID; manage refunds | Order receives verified business outcome |
 
-Hai trường tưởng như giống nhau vẫn có thể có chủ sở hữu riêng: **giá niêm yết hiện tại** thuộc Pricing, còn **giá từng dòng đơn hàng đã xác nhận** thuộc Order. Đơn hàng không nên thay đổi lịch sử chỉ vì bảng giá hiện tại thay đổi.
+Even two fields that look similar can have separate owners: **current list price** belongs to Pricing, whereas **line-item price on a confirmed order** belongs to Order. Orders must not mutate their historical prices merely because the current price catalog changed.
 
-### 2.2. Các câu hỏi cần trả lời khi giao quyền sở hữu
+### 2.2. Questions to Answer When Assigning Ownership
 
-Với mỗi loại dữ liệu quan trọng, hãy xác định:
+For each important data group, establish:
 
-1. **Ý nghĩa và định danh:** bản ghi đại diện cho sự kiện nào, khóa duy nhất là gì, phiên bản hoặc mốc thời gian nào có ý nghĩa?
-2. **Quyền tạo/sửa/xóa:** module nào kiểm tra và thực hiện thao tác; quyền nào dành cho tác vụ quản trị hoặc sửa dữ liệu?
-3. **Bất biến nghiệp vụ:** điều kiện nào luôn phải đúng, chẳng hạn tồn kho không âm hoặc đơn hàng không được xác nhận hai lần?
-4. **Hợp đồng truy cập:** bên khác đọc qua API, sự kiện, truy vấn được cấp quyền hay mô hình đọc nào?
-5. **Mức nhất quán:** bên đọc cần kết quả mới nhất ngay lập tức hay chấp nhận trễ vài giây?
-6. **Vòng đời và trách nhiệm khôi phục:** lưu bao lâu, ai giải quyết sai lệch, dữ liệu nào có thể dựng lại?
+1. **Meaning and identity:** which fact does a record represent, what is its unique key, and which version or timestamp matters?
+2. **Create/update/delete rights:** which module validates and executes mutations; what rights apply to administrative or data-fix tasks?
+3. **Business invariants:** what must always hold true, such as non-negative stock or an order never being confirmed twice?
+4. **Access contract:** do other parties read via API, events, granted queries, or a specific read model?
+5. **Consistency level:** do readers need the absolute latest value immediately, or is a few seconds of lag acceptable?
+6. **Lifecycle and recovery responsibility:** how long is it kept, who resolves discrepancies, and which data can be rebuilt?
 
-Nếu những câu hỏi này chưa có câu trả lời, việc chọn SQL hay NoSQL, thêm cache hoặc tách microservice sẽ khó giải quyết tận gốc xung đột dữ liệu.
+Without answers to these questions, choosing SQL vs. NoSQL, adding caches, or splitting into microservices will not resolve data conflicts at their root.
 
-## 3. Ranh giới persistence trong ứng dụng Java
+## 3. Persistence Boundaries in a Java Application
 
-Ranh giới sở hữu nên được thể hiện bằng **đường ghi có kiểm soát**. Dù chạy trong một monolith hay nhiều service, mã của module Order không được âm thầm sửa trạng thái Inventory bằng một truy vấn SQL trực tiếp chỉ vì hai module dùng chung hệ quản trị cơ sở dữ liệu.
+Ownership boundaries should be enforced through **controlled write paths**. Whether running in a monolith or across multiple services, code in the Order module must not quietly mutate Inventory state via a direct SQL query just because both modules share a DBMS.
 
-Một cách tổ chức đơn giản:
+A straightforward way to organize this:
 
-- **Domain / application service** nhận command, kiểm tra quyền và điều phối quy tắc nghiệp vụ.
-- **Repository** của module sở hữu chịu trách nhiệm đọc/ghi các bảng thuộc module đó.
-- **Cơ sở dữ liệu giao dịch** duy trì khóa, ràng buộc, tính nguyên tử và cơ chế đồng thời.
-- **API hoặc sự kiện** là hợp đồng để module khác yêu cầu hành động hay nhận thông tin.
+- **Domain / application service** receives commands, checks permissions, and coordinates business rules.
+- **The owning module's repository** reads/writes the tables owned by that module.
+- **The transactional database** maintains locks, constraints, atomicity, and concurrency mechanisms.
+- **APIs or events** serve as contracts for other modules to request actions or receive updates.
 
-Sơ đồ dưới đây mô tả quyền thay đổi theo từng miền dữ liệu:
+The diagram below depicts mutation authority per data domain:
 
 ~~~mermaid
 flowchart LR
-    UI["Ứng dụng / API"] --> O["Order"]
-    O -->|"Yêu cầu giữ hàng"| I["Inventory"]
-    O -->|"Yêu cầu thanh toán"| P["Payment"]
+    UI["Application / API"] --> O["Order"]
+    O -->|"Reserve stock request"| I["Inventory"]
+    O -->|"Payment request"| P["Payment"]
     I -->|"StockReserved"| O
     P -->|"PaymentConfirmed"| O
     O --> OD[("Order store")]
     I --> ID[("Inventory store")]
     P --> PD[("Payment store")]
-    O -->|"Phát sự kiện"| RM["Mô hình đọc / báo cáo"]
+    O -->|"Publish event"| RM["Read model / reporting"]
 ~~~
 
-Mỗi store trong sơ đồ tượng trưng cho **phạm vi dữ liệu sở hữu**, không bắt buộc là một máy chủ vật lý riêng. Trong monolith, có thể dùng cùng database với schema, repository, quyền truy cập và quy tắc thay đổi tách biệt. Khi triển khai thành các dịch vụ độc lập, không nên để dịch vụ này tự cập nhật bảng nội bộ của dịch vụ kia.
+Each store in the diagram represents an **owned data scope**, not necessarily a separate physical server. In a monolith, modules can share a database with separated schemas, repositories, access permissions, and change rules. When deployed as independent services, one service must not directly update another service's internal tables.
 
-### 3.1. Bất biến phải được bảo vệ tại nơi sở hữu
+### 3.1. Invariants Must Be Protected at the Owner
 
-Giả sử Inventory quản lý lượng hàng còn có thể giữ. Điều kiện “không giữ quá tồn kho khả dụng” phải được bảo vệ ngay tại nơi ghi, ngay cả khi hai yêu cầu đặt hàng đến đồng thời:
+Suppose Inventory manages reservable stock. The invariant “never reserve beyond available stock” must be protected right at the write site, even when two order requests arrive concurrently:
 
 ~~~sql
 CREATE TABLE inventory_stock (
@@ -123,9 +123,9 @@ WHERE sku = ?
   AND available >= ?;
 ~~~
 
-Ứng dụng truyền cùng một số lượng dương vào tham số thứ nhất và thứ ba. Nếu số dòng cập nhật bằng **1**, thao tác giảm tồn kho thành công; nếu bằng **0**, mã hàng không tồn tại hoặc số lượng không đủ. Câu lệnh cập nhật có điều kiện giúp kiểm tra và thay đổi trạng thái trong **một thao tác nguyên tử** tại cơ sở dữ liệu, thay vì “đọc số lượng rồi mới quyết định ghi” dựa trên giá trị có thể đã cũ.
+The application passes the same positive quantity for the first and third parameters. If the updated row count is **1**, the stock deduction succeeded; if **0**, the SKU does not exist or stock is insufficient. The conditional update checks and modifies state in **one atomic database operation**, instead of “reading the quantity and then deciding to write” based on a potentially stale value.
 
-Ví dụ với JDBC, lớp truy cập dữ liệu có thể đưa thao tác vào một giao dịch:
+In JDBC, the data access layer can wrap the operation in a transaction:
 
 ~~~java
 import java.sql.Connection;
@@ -178,37 +178,37 @@ public final class InventoryRepository {
 }
 ~~~
 
-Đoạn mã minh họa cách chủ sở hữu bảo vệ **một lần cập nhật cục bộ**. Nó **chưa cung cấp tính idempotent cho yêu cầu nghiệp vụ**: nếu client gửi lại cùng một lệnh sau khi mất kết nối, số lượng có thể bị trừ lần nữa. Trong hệ thống thật, cần bổ sung định danh yêu cầu và bản ghi giữ hàng như phần tiếp theo.
+This snippet illustrates how an owner protects a **single local update**. It **does not yet provide idempotency for the business request**: if the client resends the same command after a dropped connection, the quantity could be deducted again. In a real system, add a request identifier and a reservation record as shown next.
 
-Một số hệ quản trị có cú pháp, hỗ trợ ràng buộc hoặc hành vi khóa khác nhau; cần kiểm chứng theo loại database và mức cô lập giao dịch đang dùng. Không nên thay câu lệnh có điều kiện bằng chuỗi đọc rồi ghi mà không có cơ chế khóa hoặc kiểm tra phiên bản phù hợp.
+Database engines differ in syntax, constraint enforcement, and locking behavior; verify against the specific database type and isolation level in use. Do not replace a conditional statement with a read-then-write sequence lacking proper locking or version checks.
 
-## 4. Nhiều thành phần cùng tham gia: ai là nơi xác nhận?
+## 4. When Multiple Components Participate: Who Confirms What?
 
-Quy trình đặt hàng thường đi qua Order, Inventory và Payment. **Mỗi module chỉ xác nhận sự kiện thuộc trách nhiệm của mình**:
+An order workflow typically crosses Order, Inventory, and Payment. **Each module confirms only facts within its own responsibility**:
 
-1. Order tạo đơn ở trạng thái đang xử lý, lưu mã đơn duy nhất.
-2. Order gửi yêu cầu giữ hàng đến Inventory, kèm một **request ID** ổn định.
-3. Inventory kiểm tra tồn kho và lưu phiếu giữ hàng; chỉ Inventory được xác nhận kết quả giữ hàng.
-4. Payment thực hiện hoặc xác minh giao dịch với nhà cung cấp; chỉ Payment công bố kết quả đã được xác minh.
-5. Order nhận các kết quả cần thiết và chuyển trạng thái đơn theo quy tắc của Order.
+1. Order creates an order in a pending/processing state with a unique order ID.
+2. Order sends a reservation request to Inventory, accompanied by a stable **request ID**.
+3. Inventory checks stock and stores a reservation record; only Inventory confirms the reservation result.
+4. Payment executes or verifies the transaction with the payment provider; only Payment publishes the verified outcome.
+5. Order receives the necessary outcomes and transitions order state per Order's rules.
 
-Nếu giao dịch thanh toán thành công nhưng sự kiện gửi về Order bị trễ, Payment có thể đã ghi nhận thanh toán trong khi Order vẫn hiển thị “đang xử lý”. Đây là **độ trễ nhất quán giữa các nguồn có thẩm quyền**, không phải lý do để Order tự sửa bản ghi của Payment.
+If payment succeeds yet the event sent to Order is delayed, Payment may have recorded the payment while Order still displays “processing”. This is **consistency lag between authoritative sources**, not a reason for Order to modify Payment's records directly.
 
-### 4.1. Nhất quán mạnh trong một phạm vi, đồng bộ có kiểm soát giữa các phạm vi
+### 4.1. Strong Consistency Within One Boundary, Controlled Coordination Across Boundaries
 
-**Trong một giao dịch cục bộ**, nên đảm bảo dữ liệu và bất biến cần đi cùng nhau được cập nhật nguyên tử. Ví dụ, Inventory có thể ghi cả lượng hàng còn lại và phiếu giữ hàng trong cùng giao dịch.
+**Within a local transaction**, ensure data and invariants that belong together update atomically. For example, Inventory can write both remaining stock and the reservation record in the same transaction.
 
-**Giữa các module hoặc dịch vụ độc lập**, không nên giả định có một giao dịch database chung. Quy trình thường cần trạng thái trung gian, sự kiện, retry, timeout và hành động bù (compensation) khi bước tiếp theo thất bại. Nếu giữ hàng thành công nhưng thanh toán không thành công, Order có thể yêu cầu Inventory giải phóng phiếu giữ; Inventory vẫn là chủ thể thực hiện thay đổi đó.
+**Across independent modules or services**, do not assume a shared database transaction. Workflows often need intermediate states, events, retries, timeouts, and compensation actions if a later step fails. If reservation succeeds yet payment fails, Order can ask Inventory to release the reservation; Inventory remains the actor performing that change.
 
-Ba kỹ thuật thường cần phối hợp:
+Three techniques often work together:
 
-| Kỹ thuật | Mục đích | Điểm cần lưu ý |
+| Technique | Purpose | Points to watch |
 | --- | --- | --- |
-| **Idempotency key** | Gửi lại cùng yêu cầu mà không lặp tác động nghiệp vụ | Khóa duy nhất gắn với kết quả và nội dung yêu cầu; phải xử lý cả trường hợp hai lần gửi đến đồng thời |
-| **Transactional outbox** | Ghi thay đổi nghiệp vụ và ý định phát sự kiện trong cùng giao dịch | Bộ phát có thể gửi lặp; bên nhận vẫn phải chống xử lý trùng |
-| **Đối soát (reconciliation)** | Phát hiện và xử lý thông tin lệch hoặc sự kiện thất lạc | Quy tắc phân xử phải dựa trên nguồn có thẩm quyền và nhật ký kiểm toán |
+| **Idempotency key** | Resend the same request without repeating business side effects | Unique key tied to outcome and request payload; must handle two identical submissions arriving concurrently |
+| **Transactional outbox** | Persist business change and intent to publish an event in the same transaction | Publisher may emit duplicates; consumers must still deduplicate |
+| **Reconciliation** | Detect and resolve mismatched state or missing events | Arbitration rules must rely on the authoritative source and audit logs |
 
-Ví dụ, phiếu giữ hàng có thể dùng khóa duy nhất theo yêu cầu:
+For example, reservation records can enforce uniqueness per request:
 
 ~~~sql
 CREATE TABLE inventory_reservation (
@@ -218,93 +218,93 @@ CREATE TABLE inventory_reservation (
 );
 ~~~
 
-Trong **cùng giao dịch**, Inventory kiểm tra xem request ID đã được xử lý chưa, cập nhật tồn kho có điều kiện, ghi phiếu giữ và ghi thông tin cần phát vào outbox. Nếu hai giao dịch cùng dùng một request ID, ràng buộc khóa duy nhất ngăn ghi hai phiếu; giao dịch thua phải rollback các thay đổi liên quan, rồi đọc kết quả đã lưu để trả lời nhất quán. Một request ID tái sử dụng với SKU hoặc số lượng khác phải bị từ chối như lỗi xung đột. Nếu giao dịch commit thành công nhưng kết nối đứt trước khi client nhận phản hồi, client có thể tra cứu kết quả theo request ID thay vì tạo một tác động mới.
+Within the **same transaction**, Inventory checks whether the request ID has already been processed, conditionally updates stock, inserts the reservation record, and writes the outbound event to an outbox. If two transactions submit the same request ID simultaneously, the unique key constraint prevents inserting two reservations; the losing transaction rolls back its changes and reads the committed outcome to respond consistently. Reusing a request ID with a different SKU or quantity must be rejected as a conflict. If the transaction commits successfully yet the connection drops before the client gets the response, the client can query the outcome by request ID instead of triggering a new deduction.
 
-Không nên thiết kế thao tác ghi dữ liệu rồi gọi broker như hai bước độc lập mà thiếu cơ chế phục hồi: nếu database đã commit nhưng publish thất bại, các bên đọc có thể không bao giờ biết bản ghi đã đổi. Với outbox, tiến trình gửi sự kiện đọc dữ liệu đã commit, gửi lại khi cần, và chỉ đánh dấu đã gửi theo cơ chế đáng tin cậy.
+Do not design writes followed by broker calls as two uncoordinated steps without recovery: if the database commits yet publishing fails, readers may never learn the record changed. With an outbox, an event relay reads committed entries, retries as needed, and marks them sent reliably.
 
-### 4.2. Độ mới của dữ liệu phải được nói rõ
+### 4.2. Data Freshness Must Be Stated Explicitly
 
-Một màn hình có thể đọc từ cache hoặc mô hình đọc đã được cập nhật bằng sự kiện. Khi đó, kết quả **có thể trễ**, dù nguồn chuẩn vẫn đúng. Hợp đồng đọc nên mô tả mức trễ chấp nhận được, ví dụ “danh sách đơn hàng có thể cập nhật chậm vài giây”, và xác định thao tác nào cần đọc trực tiếp nguồn có thẩm quyền.
+A screen might read from a cache or a read model updated asynchronously by events. In that case, results **may lag**, even while the source of truth is accurate. Read contracts should state acceptable staleness—for instance, “order list may lag by a few seconds”—and clarify which operations must read directly from the authoritative source.
 
-Không được dùng bản sao chậm để ra quyết định đòi hỏi trạng thái mới nhất, chẳng hạn kiểm tra còn đủ hàng để trừ kho, trừ khi có cơ chế đồng thời bảo đảm tính đúng đắn tại nơi ghi. Phân biệt rõ:
+Never use a lagging copy for decisions requiring the latest state—such as checking stock availability to deduct inventory—unless concurrency controls guarantee correctness at the write site. Distinguish clearly:
 
-- **Đọc để hiển thị:** có thể chấp nhận dữ liệu trễ theo mục tiêu sản phẩm.
-- **Ghi để quyết định:** phải được chủ sở hữu xác nhận theo dữ liệu và ràng buộc có thẩm quyền.
+- **Reading for display:** may tolerate staleness per product goals.
+- **Writing for decisions:** must be validated by the owner against authoritative data and constraints.
 
-## 5. Hợp đồng dữ liệu và thay đổi schema
+## 5. Data Contracts and Schema Changes
 
-Chỉ định “Customer sở hữu khách hàng” là chưa đủ. Một **hợp đồng dữ liệu** cần nói rõ các bên khác được hiểu và sử dụng dữ liệu đó thế nào. Ví dụ cho tồn kho:
+Declaring “Customer owns customers” is not enough. A **data contract** must specify how other parties interpret and interact with that data. Example for inventory:
 
-| Thuộc tính hợp đồng | Quy định minh họa |
+| Contract attribute | Illustrative specification |
 | --- | --- |
-| Dữ liệu | Số lượng còn khả dụng theo SKU, không phải tổng lượng đã nhập |
-| Chủ sở hữu | Inventory |
-| Nguồn chuẩn | Bảng tồn kho và phiếu giữ trong kho giao dịch của Inventory |
-| Định danh | SKU, request ID duy nhất cho lệnh giữ hàng |
-| Ghi | Lệnh giữ/giải phóng hàng qua giao diện Inventory |
-| Đọc | API tồn kho; sự kiện để dựng mô hình đọc |
-| Bất biến | Không giữ số lượng âm; không xử lý một request ID hai lần |
-| Độ mới | Quyết định giữ hàng kiểm tra nguồn ghi; màn hình có thể sử dụng dữ liệu trễ |
-| Khôi phục | Đối soát phiếu giữ, tồn kho và sự kiện; có log kiểm toán |
+| Data | Available reservable quantity per SKU, not total received stock |
+| Owner | Inventory |
+| Source of truth | Stock and reservation tables in Inventory's transactional store |
+| Identifiers | SKU; unique request ID for reservation commands |
+| Writes | Reserve/release commands via Inventory's interface |
+| Reads | Inventory API; events to build read models |
+| Invariants | No negative reservations; never process the same request ID twice |
+| Freshness | Reservation decisions check the write store; UI screens may use lagging copies |
+| Recovery | Reconcile reservations, stock, and events; maintain audit logs |
 
-Chủ sở hữu còn chịu trách nhiệm **tiến hóa schema** mà không làm hỏng bên đọc. Một quy trình an toàn thường là:
+The owner is also responsible for **evolving the schema** without breaking consumers. A safe workflow typically follows:
 
-1. **Mở rộng:** thêm trường/bảng/API phiên bản mới theo cách tương thích với bản đang chạy.
-2. **Chuyển đổi:** cập nhật mã ghi, di chuyển hoặc backfill dữ liệu, xác minh cả giá trị cũ và mới.
-3. **Thu hẹp:** chỉ xóa trường hay đường đọc cũ sau khi tất cả bên sử dụng đã chuyển xong.
+1. **Expand:** add new fields/tables/API versions in a way compatible with currently running versions.
+2. **Migrate:** update writers, move or backfill data, and verify both old and new values.
+3. **Contract:** remove legacy fields or read paths only after all consumers have migrated.
 
-Hợp đồng sự kiện cũng cần quản lý phiên bản, ý nghĩa field và khả năng xử lý event cũ. Tránh để nhiều module cùng phụ thuộc vào cấu trúc bảng nội bộ của module chủ sở hữu: một lần đổi schema nếu không sẽ trở thành thay đổi bắt buộc trên toàn hệ thống.
+Event contracts also require versioning, clear field semantics, and handling of older events. Avoid letting multiple modules depend directly on the owning module's internal table layout: otherwise, one schema change turns into a forced system-wide deployment.
 
-## 6. Bảo mật, vận hành và khôi phục thuộc trách nhiệm ai?
+## 6. Who Owns Security, Operations, and Recovery?
 
-Quyền sở hữu dữ liệu bao gồm cả trách nhiệm khi có sự cố. Mỗi nhóm dữ liệu quan trọng nên có người phụ trách các công việc sau:
+Data ownership includes responsibility during incidents. Each important data group should have designated owners for:
 
-- **Phân quyền:** chỉ tài khoản dịch vụ hoặc người vận hành được ủy quyền mới có quyền ghi; cấp quyền tối thiểu. Các hệ thống phân tích hoặc báo cáo ưu tiên đường đọc phù hợp.
-- **Bảo vệ dữ liệu nhạy cảm:** phân loại trường dữ liệu, kiểm soát truy cập, mã hóa khi truyền và lưu trữ khi cần, che thông tin nhạy cảm trong log, xác định thời gian lưu và quy trình xóa theo yêu cầu áp dụng.
-- **Giám sát chất lượng:** phát hiện giá trị không hợp lệ, thao tác ghi thất bại, số lần retry, độ trễ bản sao/sự kiện, số bản ghi cần đối soát.
-- **Kiểm toán:** lưu dấu vết ai hoặc hệ thống nào thay đổi dữ liệu, nguyên nhân nghiệp vụ, request ID và thời điểm; tránh cho phép chỉnh sửa thủ công không có kiểm soát.
-- **Sao lưu và phục hồi:** xác định **RPO** (mức mất dữ liệu tối đa có thể chấp nhận) và **RTO** (thời gian khôi phục tối đa), thử khôi phục định kỳ và xác minh tính toàn vẹn sau phục hồi.
+- **Authorization:** only authorized service accounts or operators may write; enforce least privilege. Analytics and reporting systems should use dedicated read paths.
+- **Sensitive data protection:** classify fields, control access, encrypt in transit and at rest when needed, mask sensitive data in logs, and define retention and deletion workflows per applicable rules.
+- **Quality monitoring:** detect invalid values, failed writes, retry counts, replica/event lag, and records awaiting reconciliation.
+- **Auditing:** log who or which system changed data, business reason, request ID, and timestamp; avoid uncontrolled manual edits.
+- **Backup and recovery:** define **RPO** (maximum acceptable data loss) and **RTO** (maximum recovery time), run periodic restore drills, and verify integrity after restoration.
 
-Replication giúp tăng sẵn sàng và khả năng đọc nhưng **không thay thế backup**: xóa nhầm hay dữ liệu hỏng vẫn có thể lan sang bản sao. Cache và mô hình đọc thường có thể tái dựng từ nguồn chuẩn, nhưng nếu không có pipeline, sự kiện hoặc bản ghi gốc đủ đầy thì việc tái dựng có thể thất bại.
+Replication improves availability and read throughput, yet **does not replace backups**: accidental deletions or corrupted data can propagate to replicas. Caches and read models can generally be rebuilt from the source of truth, provided the pipeline, events, or source records remain intact.
 
-Sau lỗi kết nối, cần phân biệt **lệnh chắc chắn thất bại** với **lệnh đã commit nhưng phản hồi bị mất**. Với trường hợp chưa biết kết quả, ưu tiên truy vấn theo định danh nghiệp vụ/idempotency key rồi mới quyết định retry. Không được tùy tiện chạy lại một phép trừ tiền hoặc trừ tồn kho không idempotent.
+After a connection failure, distinguish **commands guaranteed to have failed** from **commands that may have committed before the response was lost**. When the outcome is unknown, query by business identifier/idempotency key before deciding to retry. Never blindly re-run non-idempotent balance or inventory deductions.
 
-## 7. Những cách thiết kế dễ gây sai lệch
+## 7. Design Patterns That Cause Drift
 
-| Dấu hiệu | Hậu quả | Cách xử lý |
+| Symptom | Consequence | Remedy |
 | --- | --- | --- |
-| Hai module cùng ghi một trường trạng thái | “Ghi cuối thắng”, khó xác định ai đúng | Chọn một chủ sở hữu; bên còn lại gửi command hoặc đề nghị thay đổi |
-| Giao diện sửa trực tiếp cache khi bản chính không đổi | Dữ liệu mất hoặc bị ghi đè khi cache làm mới | Thực hiện ghi tại nguồn chuẩn, sau đó cập nhật/vô hiệu hóa cache |
-| Đọc tồn kho rồi ghi mà không khóa/kiểm tra đồng thời | Bán vượt tồn kho khi nhiều yêu cầu đến | Dùng cập nhật có điều kiện, ràng buộc database và giao dịch phù hợp |
-| Ghi database và phát sự kiện không có cơ chế phục hồi | Mô hình đọc bỏ lỡ thay đổi | Dùng outbox, retry có kiểm soát và consumer idempotent |
-| Nhận webhook thanh toán rồi tin ngay vào trạng thái đơn hàng | Dễ cập nhật sai hoặc xử lý lặp | Xác minh tính xác thực, định danh giao dịch, đối soát nguồn thanh toán |
-| Cấp quyền ghi bảng nội bộ cho nhiều dịch vụ | Migration gây hỏng phụ thuộc, mất quyền kiểm soát | Giới hạn quyền và công bố hợp đồng truy cập ổn định |
-| Xem bản sao hoặc backup là nguồn chuẩn thay thế vô điều kiện | Nguy cơ ghi vào dữ liệu trễ hoặc phục hồi sai | Có chính sách failover, đồng bộ và đối soát rõ ràng |
+| Two modules write to the same status field | “Last write wins”, hard to determine who is right | Pick one owner; have the other send commands or propose state changes |
+| UI updates cache directly without updating primary | Data lost or overwritten when cache refreshes | Write at the source of truth, then update/invalidate the cache |
+| Read stock then write without locking/concurrency check | Overselling when concurrent requests arrive | Use conditional updates, database constraints, and proper transactions |
+| Write DB and publish event without recovery | Read models miss updates | Use transactional outbox, controlled retries, and idempotent consumers |
+| Receive payment webhook and blindly trust order state | Erroneous updates or duplicate processing | Verify authenticity, deduplicate by transaction ID, reconcile with payment source |
+| Grant internal table write rights to multiple services | Migrations break dependents, loss of control | Restrict permissions and publish stable access contracts |
+| Treat replicas or backups unconditionally as primary | Risk writing to lagging data or restoring stale state | Define explicit failover, synchronization, and reconciliation policies |
 
-## 8. Tình huống thực hành: hai con số tồn kho khác nhau
+## 8. Practical Scenario: Two Different Stock Counts
 
-Một khách hàng thấy “còn 5 sản phẩm” trên trang tìm kiếm nhưng khi đặt hàng, Inventory trả về “không đủ hàng”. Cách đánh giá đúng:
+A customer sees “5 in stock” on the search page, yet when placing an order, Inventory returns “insufficient stock”. Proper diagnosis:
 
-1. **Xác định ý nghĩa dữ liệu:** “còn 5” là số lượng tìm kiếm lưu từ lần đồng bộ trước; “không đủ hàng” là kết quả kiểm tra tại thời điểm giữ hàng.
-2. **Xác định nguồn chuẩn:** Inventory sở hữu số lượng khả dụng; hệ thống tìm kiếm chỉ giữ mô hình đọc.
-3. **Giữ quyết định đúng tại nơi ghi:** không thay kết quả giữ hàng bằng con số đang hiển thị. Nếu chưa đủ hàng, trả thông báo phù hợp cho người dùng.
-4. **Tìm nguyên nhân trễ:** kiểm tra outbox, consumer, độ trễ xử lý sự kiện, cache TTL và mã SKU.
-5. **Sửa bản sao:** phát lại sự kiện hợp lệ hoặc tái dựng mô hình đọc từ Inventory; không cập nhật ngược số “5” vào bảng Inventory.
-6. **Ngăn tái diễn:** theo dõi thời gian trễ tối đa và hiển thị mức độ cập nhật; khi cần, trang chi tiết có thể hỏi Inventory để có giá trị mới hơn.
+1. **Clarify data meaning:** “5 in stock” is the search index figure from an earlier sync; “insufficient stock” is the check at reservation time.
+2. **Identify source of truth:** Inventory owns available quantity; search holds only a read model.
+3. **Keep the decision at the write site:** do not override the reservation outcome with the displayed number. If stock is insufficient, show an appropriate message to the user.
+4. **Find the cause of lag:** check outbox backlog, consumers, event processing latency, cache TTL, and SKU matching.
+5. **Repair the copy:** replay valid events or rebuild the search read model from Inventory; never push “5” back into Inventory's table.
+6. **Prevent recurrence:** monitor maximum sync lag and surface freshness expectations; when needed, the detail page can query Inventory directly for fresher values.
 
-Nếu chính Inventory sai, cần kiểm tra phiếu giữ, phiếu hoàn, giao dịch rollback, lịch sử thay đổi và đối soát nguồn nhập/xuất hàng trước khi điều chỉnh. Mọi lệnh sửa dữ liệu phải đi qua quy trình có kiểm toán của chủ sở hữu.
+If Inventory itself appears wrong, inspect reservations, releases, rolled-back transactions, change logs, and inbound/outbound stock records before adjusting anything. Every manual data correction must follow an audited owner workflow.
 
-## 9. Checklist khi thiết kế một nhóm dữ liệu mới
+## 9. Checklist When Designing a New Data Group
 
-Trước khi triển khai bảng, repository hoặc service mới, kiểm tra:
+Before implementing a new table, repository, or service, verify:
 
-- [ ] Đã mô tả chính xác sự kiện/thuộc tính và thời điểm mà dữ liệu biểu diễn.
-- [ ] Có một chủ sở hữu xác nhận quy tắc và quyết định ghi cho mỗi sự kiện/thuộc tính.
-- [ ] Có khóa định danh, ràng buộc dữ liệu và bất biến được bảo vệ tại nơi ghi.
-- [ ] Đã xác định ranh giới transaction, mức cô lập và cách chống cập nhật cạnh tranh.
-- [ ] Các bên đọc biết nguồn, hợp đồng truy cập và độ trễ dữ liệu được phép.
-- [ ] Retry, idempotency, xuất sự kiện và đối soát được thiết kế cho lỗi từng phần.
-- [ ] Có quy trình migration, phân quyền, kiểm toán, sao lưu và thử khôi phục.
-- [ ] Có khả năng dựng lại cache/mô hình đọc mà không biến chúng thành nguồn ghi thứ hai.
+- [ ] Clearly described the fact/attribute and point in time the data represents.
+- [ ] Assigned a single owner validating rules and write decisions for each fact/attribute.
+- [ ] Put identifying keys, data constraints, and write-site invariants in place.
+- [ ] Defined transaction boundaries, isolation levels, and concurrent-update protections.
+- [ ] Consumers know the source, access contract, and permissible staleness.
+- [ ] Retries, idempotency, event publishing, and reconciliation account for partial failures.
+- [ ] Processes exist for migrations, authorization, auditing, backups, and restore testing.
+- [ ] Caches and read models can be rebuilt without turning into a second write source.
 
-**Ghi nhớ:** Thiết kế persistence tốt bắt đầu từ việc xác định *ai có quyền nói điều gì là đúng*. Database, transaction, index, cache và kiến trúc dịch vụ là các công cụ để hiện thực hóa cam kết đó. Khi phạm vi sở hữu rõ ràng, hệ thống Java dễ duy trì tính đúng đắn, xử lý lỗi và tiến hóa mà không tạo ra nhiều phiên bản “sự thật” cạnh tranh nhau.
+**Key takeaway:** Good persistence design starts with deciding *who has the authority to declare what is true*. Databases, transactions, indexes, caches, and service architectures are tools to uphold that commitment. When ownership boundaries are clear, Java systems remain easy to keep accurate, recover from failures, and evolve without competing versions of “truth”.

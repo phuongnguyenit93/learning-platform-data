@@ -1,102 +1,102 @@
-# Hoàn thiện kiểm thử cho nhiều tab và xác nhận gửi lặp
+# Completing Tests for Multi-Tab Usage and Duplicate Confirmations
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objective
 
-Một flow chạy đúng khi chỉ có một tab chưa chắc giữ đúng dữ liệu khi người dùng mở thêm tab. Một nút xác nhận bị vô hiệu hóa sau click cũng chưa chứng minh hệ thống không tạo hai hồ sơ khi request bị gửi lại, người dùng dùng trang cũ hoặc phản hồi bị mất sau khi server đã commit.
+A flow that works in a single tab does not automatically preserve data isolation when the user opens additional tabs. A confirmation button disabled after one click also does not prove the system avoids creating duplicate submissions when requests are replayed, when users submit from stale pages, or when responses drop after server commit.
 
-Trong **SPRING_WEB_FLOW**, bài thực hành này kết hợp scope, execution key, snapshot, form binding, validation, transition, tích hợp MVC và quy tắc ghi dữ liệu để kiểm tra một hành trình gửi hồ sơ nhiều bước.
+In **SPRING_WEB_FLOW**, this exercise combines scopes, execution keys, snapshots, form binding, validation, transitions, MVC integration, and persistence rules to test a multi-step application-submission journey.
 
-Sau khi hoàn thành, bạn cần chứng minh được hai điều độc lập:
+Upon completion, you must prove two independent properties:
 
-1. Dữ liệu và điều hướng của các hành trình không bị lẫn giữa tab hoặc giữa người dùng.
-2. Cùng một thao tác gửi hồ sơ không tạo trùng kết quả nghiệp vụ khi được xác nhận lại.
+1. Data and navigation across journeys never bleed between tabs or users.
+2. The same submission operation never creates duplicate business outcomes when re-confirmed.
 
-Ví dụ API dùng Spring Web Flow 3.0.0 làm mốc. Ví dụ trình duyệt dùng Playwright Test với TypeScript; SQL minh họa dành cho PostgreSQL 17. Các tên service, bảng và test ID do bài thực hành định nghĩa, không phải thành phần có sẵn của Web Flow. Bài cung cấp đặc tả và mã để áp dụng trong dự án thử nghiệm; không có bộ kiểm thử ứng dụng thật được chạy trong quá trình soạn bài.
+API examples target Spring Web Flow 3.0.0 as a baseline. Browser examples use Playwright Test with TypeScript; illustrative SQL targets PostgreSQL 17. Service names, tables, and test IDs are exercise-defined rather than built-in Web Flow components. This guide supplies specifications and code to apply inside a test project; no live application test suite was run while authoring this guide.
 
-## 2. Phân biệt các tình huống nhiều tab
+## 2. Distinguishing Multi-Tab Scenarios
 
-| Tình huống | Session | Execution | Draft nghiệp vụ | Rủi ro chính |
+| Scenario | Session | Execution | Business Draft | Primary Risk |
 |---|---|---|---|---|
-| Hai tab mở hai flow mới | Chung | Khác | Khác | Form hoặc điều hướng bị dùng chung sai scope |
-| Hai tab mở cùng execution URL | Chung | Cùng cuộc hội thoại, có thể ở snapshot khác | Cùng | Event từ trang cũ, dữ liệu cũ hoặc execution đã kết thúc |
-| Hai flow cùng mở một draft | Chung hoặc khác | Khác | Cùng | Ghi đè revision hoặc gửi cùng draft hai lần |
-| Hai người dùng | Khác | Khác | Theo quyền truy cập | Lộ hoặc sửa dữ liệu không thuộc mình |
-| Một tab gửi lại request | Chung | Cũ hoặc đã hết hiệu lực | Cùng | Tác vụ nghiệp vụ lặp |
+| Two tabs start two new flows | Shared | Distinct | Distinct | Form or navigation uses the wrong shared scope |
+| Two tabs open the same execution URL | Shared | Same conversation, possibly different snapshots | Same | Events from stale page, stale data, or ended execution |
+| Two flows open the same draft | Shared or distinct | Distinct | Same | Revision overwrite or submitting the same draft twice |
+| Two users | Distinct | Distinct | Scoped by access permissions | Viewing or modifying someone else's data |
+| One tab replays a request | Shared | Stale or expired | Same | Duplicate business operation |
 
-Không tạo hai browser context rồi coi đó là hai tab dùng chung session. Với Playwright, nhiều `Page` trong cùng `BrowserContext` mô phỏng các tab cùng ngữ cảnh trình duyệt; các context khác nhau dùng để cô lập phiên người dùng. Xem [Playwright: Pages](https://playwright.dev/docs/pages) và [BrowserContext](https://playwright.dev/docs/api/class-browsercontext).
+Never create two separate browser contexts and treat them as two tabs sharing a session. In Playwright, multiple `Page` instances inside one `BrowserContext` simulate tabs sharing a browser session; separate contexts isolate user sessions. See [Playwright: Pages](https://playwright.dev/docs/pages) and [BrowserContext](https://playwright.dev/docs/api/class-browsercontext).
 
-Cũng không lấy việc draft ID giống nhau làm bằng chứng hai tab đang dùng cùng execution. Một ứng dụng có thể cho phép hai execution khác nhau cùng nạp một draft đã lưu; khi đó phải kiểm tra cả quyền, revision và quy tắc cập nhật ở tầng nghiệp vụ.
+Nor should you treat matching draft IDs as proof that two tabs share an execution. An application may allow two separate executions to open the same saved draft; in that case, enforce permissions, revisions, and update rules at the business layer.
 
-## 3. Đề bài và hợp đồng chấp nhận
+## 3. Problem Statement and Acceptance Contract
 
-### 3.1. Hành trình gửi hồ sơ
+### 3.1. Application Submission Journey
 
 ```mermaid
 flowchart LR
-    A[enterDetails] -->|next: hợp lệ, lưu draft| B[review]
+    A[enterDetails] -->|next: valid, save draft| B[review]
     B -->|edit| A
     B -->|confirm| C[submit]
-    C -->|thành công hoặc nhận lại kết quả cũ| D[done]
-    C -->|revision cũ| E[staleDraft]
-    C -->|operation bị dùng với dữ liệu khác| F[operationConflict]
+    C -->|success or prior receipt returned| D[done]
+    C -->|stale revision| E[staleDraft]
+    C -->|operation reused with different data| F[operationConflict]
 ```
 
-Model của một hành trình gồm:
+The journey's model includes:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `draftId` | Định danh hồ sơ nháp |
-| `title`, `contactEmail` | Dữ liệu người dùng nhập |
-| `revision` | Phiên bản dữ liệu mà người dùng đã xem lại |
-| `operationId` | Định danh ổn định của thao tác xác nhận đã chuẩn bị |
-| `submissionId` | Mã kết quả sau khi gửi thành công |
+| `draftId` | Draft application identifier |
+| `title`, `contactEmail` | User-entered data |
+| `revision` | Data version reviewed by the user |
+| `operationId` | Stable identifier of the prepared confirmation command |
+| `submissionId` | Outcome ID after successful submission |
 
-`operationId` được tạo hoặc cấp phát ở server theo vòng đời thao tác và giữ ổn định khi thử lại cùng lệnh. Nếu người dùng chỉnh sửa nội dung làm thay đổi revision, ứng dụng phải xác định lại lệnh xác nhận phù hợp; không tái sử dụng cùng key cho một payload khác mà vẫn coi là retry tương đương.
+`operationId` is generated or issued server-side per command lifecycle and stays stable when retrying that exact command. If the user edits content and advances the revision, the application must issue an updated confirmation command; never reuse the same key for a different payload while treating it as an equivalent retry.
 
-### 3.2. Những điều bắt buộc phải đúng
+### 3.2. Mandatory Invariants
 
-- Hai flow mới trong cùng session có draft độc lập, sửa tab A không đổi model của tab B.
-- Validation sai không được gọi dịch vụ xác nhận gửi.
-- Mỗi draft của ví dụ chỉ có tối đa một kết quả gửi cuối cùng.
-- Cùng owner, operation ID và nội dung tương đương trả lại kết quả đã tạo nếu dịch vụ nhận được retry.
-- Cùng operation ID nhưng nội dung khác bị từ chối theo hợp đồng, không âm thầm ghi đè.
-- Revision cũ không được dùng để gửi một nội dung khác với nội dung người dùng vừa xem lại.
-- Request mang key của execution đã kết thúc được xử lý rõ ràng; không âm thầm mở hồ sơ mới như thể đã xác nhận lại.
-- Mất phản hồi sau commit không khiến lần thử lại tạo thêm hồ sơ hoặc thêm ý định gửi thông báo.
+- Two new flows in the same session maintain isolated drafts; editing Tab A never alters Tab B's model.
+- Failed validation never calls the submission confirmation service.
+- Each draft in this example produces at most one final submission outcome.
+- Same owner, `operationId`, and equivalent content return the already-created outcome if the service receives a retry.
+- Same `operationId` with different content is rejected per contract rather than silently overwritten.
+- A stale revision can never submit content different from what the user just reviewed.
+- Requests carrying an ended execution key are handled explicitly; never silently open a new application as though it were re-confirmed.
+- Lost responses after commit never cause retries to create another submission or another notification intent.
 
-Các quy tắc trên là hợp đồng bài thực hành. Nếu sản phẩm cho phép gửi lại một draft nhiều lần với những lần nộp độc lập, cần định nghĩa “lần gửi” rõ ràng rồi đổi ràng buộc và test tương ứng.
+These rules form the exercise's contract. If your product lets a draft be submitted multiple times as separate filings, define "submission attempt" explicitly and adjust constraints and tests accordingly.
 
-## 4. Ba lớp bảo vệ có trách nhiệm khác nhau
+## 4. Three Defensive Layers with Distinct Responsibilities
 
-| Lớp | Ví dụ | Bảo vệ được | Chưa bảo đảm |
+| Layer | Examples | What It Protects | What It Does Not Guarantee |
 |---|---|---|---|
-| Giao diện | Disable nút, hiển thị đang xử lý | Giảm thao tác vô tình | Request phát lại, tab khác, mất phản hồi |
-| Web Flow/repository | Key, snapshot, khóa execution, kết thúc flow | Điều phối và vòng đời execution | Mọi lệnh nghiệp vụ từ execution khác hoặc node khác |
-| Dịch vụ/database | Revision, khóa nghiệp vụ, transaction và uniqueness | Quy tắc ghi dữ liệu dưới cạnh tranh | Tự động hiển thị kết quả phục hồi đúng cho người dùng |
+| UI | Disable button, show spinner | Reduces accidental double-clicks | Replayed requests, other tabs, lost responses |
+| Web Flow/repository | Keys, snapshots, execution locks, flow completion | Orchestration and execution lifecycle | Concurrent commands from another execution or another node |
+| Service/database | Revisions, business keys, transactions, uniqueness | Write invariants under concurrency | Automatically rendering the right recovery UI to the user |
 
-`DefaultFlowExecutionRepository` có cơ chế vô hiệu hóa execution và snapshot khi hoàn tất. Đây là lớp bảo vệ quan trọng của vòng đời flow; xem [Javadoc DefaultFlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html).
+`DefaultFlowExecutionRepository` invalidates executions and snapshots upon completion. That is a vital lifecycle protection; see [DefaultFlowExecutionRepository Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html).
 
-Tuy nhiên, tác vụ có thể đã commit trước khi response hoàn tất hoặc trước khi trạng thái kết thúc được lưu xong. Hai execution khác nhau cũng có thể cùng gọi service. Vì vậy, test không được dừng ở kết luận “flow đã end nên chắc chắn không trùng”.
+However, an operation may commit before the response finishes or before end-state persistence completes. Two separate executions can also call the service concurrently. Therefore, tests must never stop at "the flow ended, so duplicates are impossible".
 
-Tương tự, `JdkConcurrentConversationLock` dựa trên `ReentrantLock`; khóa trong một JVM không mặc nhiên điều phối hai bản sao execution trên hai JVM. Xem [Javadoc JdkConcurrentConversationLock](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/conversation/impl/JdkConcurrentConversationLock.html).
+Similarly, `JdkConcurrentConversationLock` uses `ReentrantLock`; an in-JVM lock does not automatically coordinate two execution copies across two JVMs. See [JdkConcurrentConversationLock Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/conversation/impl/JdkConcurrentConversationLock.html).
 
-## 5. Chuẩn bị flow và model đúng phạm vi
+## 5. Scoping the Flow and Model Properly
 
-### 5.1. Không dùng session làm chỗ giữ form hiện hành chung
+### 5.1. Do Not Use Session as a Shared Holder for the Active Form
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```text
-session.currentDraft = draft của tab vừa mở gần nhất
+session.currentDraft = draft of whichever tab opened most recently
 ```
 
-Khi tab A submit, action đọc `session.currentDraft` nên có thể gửi draft của tab B. Cách tổ chức đúng cho bài là mỗi execution giữ model của nó trong flow scope và service kiểm tra draft bền vững theo danh tính hiện tại.
+When Tab A submits, the action reads `session.currentDraft` and can accidentally submit Tab B's draft. The right structure here is for each execution to hold its model in flow scope while the service validates the durable draft against the current user identity.
 
-Conversation scope chỉ được dùng khi thật sự cần chia sẻ dữ liệu giữa root flow và subflow của cùng hành trình. Nó không phải biến chung cho mọi tab trong session. Các vòng đời scope được mô tả trong [Spring Web Flow: Variable Scopes](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/).
+Use conversation scope only when sharing data between a root flow and its subflows within the same journey. It is not a shared variable across every tab in the session. Scope lifecycles are described in [Spring Web Flow: Variable Scopes](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/).
 
-### 5.2. Phần flow minh họa
+### 5.2. Illustrative Flow Excerpt
 
-Đoạn dưới là phần trích trong một flow đã có view factory, service và lớp model tương thích. `draftService.openDraft()` lấy danh tính từ ngữ cảnh xác thực và tạo draft riêng cho execution mới. `saveForReview()` lưu dữ liệu đã hợp lệ và chuẩn bị revision/operation ID của lệnh xác nhận.
+The excerpt below assumes a flow already wired with a compatible view factory, services, and model classes. `draftService.openDraft()` resolves identity from the authentication context and creates an isolated draft for the new execution. `saveForReview()` persists valid input and prepares the revision/`operationId` for confirmation.
 
 ```xml
 <on-start>
@@ -138,23 +138,23 @@ Conversation scope chỉ được dùng khi thật sự cần chia sẻ dữ li�
 </end-state>
 ```
 
-Các tên exception là kiểu do ứng dụng thử nghiệm định nghĩa. Nhánh phục hồi cần có nội dung và thao tác tiếp theo phù hợp; đoạn trích chưa cung cấp toàn bộ UI hay mọi trường hợp lỗi kỹ thuật.
+Exception names are application-defined test types. Recovery branches need appropriate UI copy and follow-up actions; the excerpt omits full views and technical-error paths.
 
-Form binding chỉ cho phép trường người dùng được sửa. Không bind tự do `ownerId`, trạng thái gửi hoặc metadata xác nhận từ request. Service vẫn phải kiểm tra quyền sở hữu, revision và lệnh chuẩn bị ở server, kể cả khi các giá trị đó đang nằm trong flow scope.
+Form binding allows only user-editable fields. Never permit binding `ownerId`, submission status, or confirmation metadata from requests. The service must still verify ownership, revision, and the prepared command server-side even when those values reside in flow scope.
 
-Cần cấu hình validation của model/validator để `next` chỉ tiếp tục khi title và email hợp lệ. Có model trong XML chưa tự sinh toàn bộ các quy tắc validation của bài.
+Configure model/validator validation so `next` advances only when title and email are valid. Declaring a model in XML alone does not automatically generate all business validation rules.
 
-### 5.3. Form phải gửi tới execution của chính nó
+### 5.3. Forms Must Submit to Their Own Execution
 
-Với view MVC, form cần dùng URL tiếp tục flow do tích hợp cung cấp, thường thông qua `flowExecutionUrl`, và phát event theo quy ước đang dùng. Không đặt mọi form về một URL khởi tạo flow chung rồi dựa vào `currentDraft` trong session để đoán tab nào gửi.
+In MVC views, forms must use the continuation URL provided by the integration—typically `flowExecutionUrl`—and emit events per convention. Never point every form at a shared flow-start URL and rely on `currentDraft` in session to guess which tab submitted.
 
-Với Faces, giữ cơ chế postback, ViewState và client ID của runtime. Không thay request Faces bằng một form `_eventId` tự chế rồi coi đã kiểm tra cả Faces lifecycle.
+In Faces, preserve the runtime's postback, `ViewState`, and client ID mechanisms. Never replace a Faces request with a hand-rolled `_eventId` form and assume you tested the full Faces lifecycle.
 
-## 6. Hợp đồng xác nhận ở tầng dữ liệu
+## 6. Confirmation Contract at the Data Layer
 
-### 6.1. Hai loại uniqueness
+### 6.1. Two Kinds of Uniqueness
 
-Một lược đồ PostgreSQL minh họa cho kết quả gửi:
+Illustrative PostgreSQL schema for submission records:
 
 ```sql
 CREATE TABLE application_submission (
@@ -170,102 +170,102 @@ CREATE TABLE application_submission (
 );
 ```
 
-Đây là phần schema tối thiểu để minh họa ràng buộc, chưa bao gồm bảng draft, foreign key, audit hoặc toàn bộ trạng thái nghiệp vụ.
+This is a minimal schema snippet to illustrate constraints; it omits the draft table, foreign keys, audit columns, and full domain states.
 
-Hai ràng buộc giải quyết hai vấn đề khác nhau:
+The two constraints solve two distinct problems:
 
-- `owner_id + operation_id` nhận diện việc gửi lại cùng một lệnh trong phạm vi người dùng.
-- `owner_id + draft_id` bảo vệ quy tắc một draft chỉ được gửi cuối cùng một lần, kể cả khi có lệnh khác.
+- `owner_id + operation_id` detects replays of the exact same command within a user's scope.
+- `owner_id + draft_id` enforces that a draft can be finally submitted at most once, even across different commands.
 
-Unique constraint là ràng buộc do database thực thi; xem [PostgreSQL 17: Constraints](https://www.postgresql.org/docs/17/ddl-constraints.html). Không thay nó bằng quy trình “SELECT chưa thấy thì INSERT” không có bảo vệ cạnh tranh.
+Unique constraints are enforced by the database; see [PostgreSQL 17: Constraints](https://www.postgresql.org/docs/17/ddl-constraints.html). Never replace them with an unprotected "SELECT if missing then INSERT" pattern.
 
-### 6.2. Quy trình transaction tham khảo
+### 6.2. Reference Transaction Flow
 
-Mã giả sau mô tả hợp đồng, không phải một implementation JDBC/JPA hoàn chỉnh:
+The pseudocode below describes the contract, not a complete JDBC/JPA implementation:
 
 ```text
 confirm(authenticatedUser, draftId, expectedRevision, operationId):
-    bắt đầu transaction
-    xác định owner từ authenticatedUser
-    khóa draft thuộc owner bằng cơ chế phù hợp
-    nếu không tồn tại hoặc không có quyền: từ chối
+    begin transaction
+    resolve owner from authenticatedUser
+    lock owner's draft with appropriate locking
+    if missing or unauthorized: reject
 
-    tìm kết quả đã lưu của operationId trong phạm vi owner
-    nếu có:
-        đối chiếu draft, source revision và payload fingerprint
-        nếu tương đương: trả receipt cũ
-        nếu khác: từ chối xung đột operation
+    look up existing submission by operationId within owner scope
+    if found:
+        compare draft, source revision, and payload fingerprint
+        if equivalent: return existing receipt
+        if different: reject with operation conflict
 
-    nếu draft đã gửi:
-        xử lý theo chính sách kết quả đã có/xung đột
-        không tạo kết quả mới
+    if draft already submitted:
+        handle per existing-result / conflict policy
+        do not create a new result
 
-    nếu draft.revision khác expectedRevision: từ chối stale draft
-    kiểm tra operationId là lệnh đã chuẩn bị cho revision này
-    chạy validation và kiểm tra quyền hiện tại
-    tạo submission và cập nhật draft thành submitted
-    ghi ý định thông báo/outbox nếu có
+    if draft.revision differs from expectedRevision: reject stale draft
+    verify operationId matches the command prepared for this revision
+    run validation and current permission checks
+    insert submission and mark draft submitted
+    write notification/outbox intent if applicable
     commit
-    trả receipt
+    return receipt
 ```
 
-Với PostgreSQL, khóa dòng như `SELECT ... FOR UPDATE` có thể là một phần của thiết kế; cần kiểm thử transaction và isolation thực tế. Xem [PostgreSQL 17: Explicit Locking](https://www.postgresql.org/docs/17/explicit-locking.html).
+In PostgreSQL, row locking via `SELECT ... FOR UPDATE` can form part of the design; test real transactions and isolation levels. See [PostgreSQL 17: Explicit Locking](https://www.postgresql.org/docs/17/explicit-locking.html).
 
-Fingerprint phải do server tính từ dữ liệu được chuẩn hóa và những thành phần quan trọng của lệnh. Không nhận một hash từ client rồi coi như bằng chứng nội dung giống nhau. Khi đối chiếu retry, dùng fingerprint của lệnh đã chuẩn bị/kết quả đã lưu; không băm lại tùy ý một draft đã thay đổi rồi nhầm là cùng lệnh.
+The fingerprint must be computed server-side from normalized data and key command fields. Never accept a client-sent hash as proof of identical content. When comparing retries, use the prepared command's/stored result's fingerprint; never re-hash a mutated draft and mistake it for the same command.
 
-Các lỗi uniqueness còn có thể xuất hiện dưới cạnh tranh; service cần ánh xạ đúng trường hợp để tìm kết quả tương đương hoặc trả xung đột. Không bắt mọi lỗi database rồi báo thành công. Với stack có transaction bị đánh dấu rollback sau lỗi, xử lý đọc lại phải tuân theo ranh giới transaction phù hợp.
+Uniqueness errors can also surface under concurrency; the service must map those cases properly to look up an equivalent outcome or return a conflict. Never catch all database errors and report success. On stacks where a transaction is marked rollback-only after failure, subsequent reads must run outside the failed transaction boundary.
 
-### 6.3. Thông báo và hệ thống ngoài
+### 6.3. Notifications and External Systems
 
-Một submission không trùng chưa bảo đảm email hoặc message không trùng. Nếu dùng outbox, kiểm tra số ý định nghiệp vụ được ghi cho submission. Một outbox record vẫn có thể được giao nhiều lần; consumer hoặc nhà cung cấp ngoài cần cơ chế xử lý lặp phù hợp.
+A deduplicated submission does not guarantee deduplicated emails or messages. If using an outbox, assert the number of business intents recorded per submission. An outbox record can still be delivered more than once; consumers or external providers need appropriate idempotent handling.
 
-Phân biệt “một ý định gửi thông báo” với “chỉ có đúng một lần gọi qua mạng”. Không tuyên bố xử lý đúng một lần ở mọi hệ thống ngoài chỉ vì bảng submission có unique constraint.
+Distinguish "one notification intent" from "exactly one network call". Never claim end-to-end exactly-once external delivery merely because the submission table has a unique constraint.
 
-## 7. Lập ma trận kiểm thử
+## 7. Building the Test Matrix
 
-| Mã | Kịch bản | Assertion chính |
+| Code | Scenario | Primary Assertion |
 |---|---|---|
-| MT-01 | Hai tab khởi tạo hai execution | Draft và nội dung riêng biệt |
-| MT-02 | Hai tab cùng execution, cùng draft | Không đổi nhầm draft; trang cũ được xử lý đúng |
-| MT-03 | Hai execution cùng draft, revision khác | Revision cũ bị từ chối, không ghi đè |
-| DS-01 | Click hai lần trên cùng nút | Quan sát request thực tế và không có kết quả trùng |
-| DS-02 | Tab cũ confirm sau khi tab kia đã hoàn tất | Không mở mới âm thầm, không ghi thêm |
-| DS-03 | Hai lệnh confirm đồng thời ở service | Một submission, kết quả theo hợp đồng |
-| DS-04 | Commit xong nhưng mất phản hồi | Retry nhận lại kết quả hoặc đường tra cứu an toàn |
-| DS-05 | Cùng operation ID, nội dung khác | Từ chối xung đột, không đổi kết quả cũ |
-| DS-06 | Operation khác nhưng cùng draft đã gửi | Không tạo submission thứ hai |
-| SEC-01 | Người dùng khác dùng draft/key không thuộc mình | Không đọc hoặc gửi trái quyền |
-| VAL-01 | Dữ liệu chưa hợp lệ | Không gọi service confirm, không có submission |
-| HIST-01 | Back/snapshot cũ sau sửa dữ liệu | Không bỏ qua kiểm tra revision hoặc validation |
-| LIMIT-01 | Mở vượt giới hạn execution | Xử lý hết hiệu lực đúng, không chuyển sang draft khác |
+| MT-01 | Two tabs launch two executions | Drafts and inputs remain isolated |
+| MT-02 | Two tabs share one execution and draft | No cross-draft corruption; stale tab handled properly |
+| MT-03 | Two executions on same draft, different revisions | Stale revision rejected without overwriting |
+| DS-01 | Double-click same button | Inspect actual requests and verify zero duplicate outcomes |
+| DS-02 | Stale tab confirms after other tab completed | Does not silently start a new draft or double-write |
+| DS-03 | Two concurrent confirm calls at service | Single submission, response matches contract |
+| DS-04 | Commit succeeds, response lost | Retry retrieves existing receipt or safe lookup path |
+| DS-05 | Same `operationId`, different content | Rejected as conflict without altering prior result |
+| DS-06 | Different operation on already-submitted draft | Second submission not created |
+| SEC-01 | Different user supplies someone else's draft/key | Cannot read or submit across users |
+| VAL-01 | Invalid input data | Confirm service not called; zero submissions |
+| HIST-01 | Back/old snapshot after editing | Never bypasses revision or validation checks |
+| LIMIT-01 | Opening beyond execution limit | Evicted execution handled cleanly without switching drafts |
 
-Giới hạn execution/snapshot có thể khiến tab cũ mất khả năng tiếp tục. Test phải phân biệt trường hợp bị loại theo chính sách với lỗi dữ liệu bị lẫn. Không mở số tab vượt giới hạn đã cấu hình rồi kết luận ngay rằng scope bị sai.
+Execution/snapshot limits can cause older tabs to lose continuation capability. Tests must distinguish policy eviction from leaked/mixed data. Never open more tabs than the configured limit and immediately blame broken scoping.
 
-## 8. Kiểm thử trình duyệt cho hai flow độc lập
+## 8. Browser Testing Two Independent Flows
 
-### 8.1. Hợp đồng fixture giao diện
+### 8.1. UI Test Fixture Contract
 
-Ứng dụng thử nghiệm cần có:
+The test application must expose:
 
-- `/spring/application` là điểm bắt đầu một execution mới khi không có key.
-- Form với label `Tiêu đề`, `Email liên hệ`, nút `Xem lại` và `Sửa`.
-- Heading `Xem lại hồ sơ` ở bước review.
-- Marker `data-testid="draft-reference"` cho mã draft người dùng đang làm việc.
-- Marker `review-title` và `review-email` cho nội dung xem lại.
+- `/spring/application` starts a new execution when no key is passed.
+- Form with labels `Title`, `Contact Email`, and buttons `Review` and `Edit`.
+- Heading `Review Application` on the review step.
+- Marker `data-testid="draft-reference"` for the active draft ID.
+- Markers `review-title` and `review-email` for reviewed values.
 
-Test ID chỉ là thuộc tính phục vụ định vị; không cần hiển thị execution key hoặc thông tin nội bộ trên màn hình sản phẩm. Nếu ứng dụng cần đăng nhập, fixture đăng nhập phải hoàn tất trước các thao tác bên dưới.
+Test IDs are solely locator attributes; production screens do not need to expose execution keys or internal IDs. If the application requires login, the login fixture must complete before the actions below.
 
-### 8.2. Ví dụ Playwright
+### 8.2. Playwright Example
 
 ```ts
 import { test, expect, type Page } from '@playwright/test';
 
 async function fillAndReview(page: Page, title: string, email: string) {
-  await page.getByLabel('Tiêu đề', { exact: true }).fill(title);
-  await page.getByLabel('Email liên hệ', { exact: true }).fill(email);
-  await page.getByRole('button', { name: 'Xem lại', exact: true }).click();
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.getByLabel('Contact Email', { exact: true }).fill(email);
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
   await expect(page.getByRole('heading', {
-    name: 'Xem lại hồ sơ', exact: true,
+    name: 'Review Application', exact: true,
   })).toBeVisible();
 }
 
@@ -274,7 +274,7 @@ test('two tabs keep separate drafts in one browser context',
     const tabA = await context.newPage();
     const tabB = await context.newPage();
 
-    // Mở A trước để session đã được thiết lập rồi mới mở B.
+    // Open A first so the session is established before opening B.
     await tabA.goto('/spring/application');
     const draftA = (await tabA.getByTestId('draft-reference').innerText()).trim();
     expect(draftA).not.toBe('');
@@ -284,68 +284,68 @@ test('two tabs keep separate drafts in one browser context',
     expect(draftB).not.toBe('');
     expect(draftB).not.toBe(draftA);
 
-    await fillAndReview(tabA, 'Hồ sơ A', 'a@example.test');
-    await fillAndReview(tabB, 'Hồ sơ B', 'b@example.test');
+    await fillAndReview(tabA, 'Application A', 'a@example.test');
+    await fillAndReview(tabB, 'Application B', 'b@example.test');
 
-    await expect(tabA.getByTestId('review-title')).toHaveText('Hồ sơ A');
+    await expect(tabA.getByTestId('review-title')).toHaveText('Application A');
     await expect(tabA.getByTestId('review-email')).toHaveText('a@example.test');
-    await expect(tabB.getByTestId('review-title')).toHaveText('Hồ sơ B');
+    await expect(tabB.getByTestId('review-title')).toHaveText('Application B');
     await expect(tabB.getByTestId('review-email')).toHaveText('b@example.test');
 
-    await tabA.getByRole('button', { name: 'Sửa', exact: true }).click();
-    await fillAndReview(tabA, 'Hồ sơ A đã sửa', 'a@example.test');
+    await tabA.getByRole('button', { name: 'Edit', exact: true }).click();
+    await fillAndReview(tabA, 'Application A Edited', 'a@example.test');
 
-    await expect(tabB.getByTestId('review-title')).toHaveText('Hồ sơ B');
+    await expect(tabB.getByTestId('review-title')).toHaveText('Application B');
     await expect(tabB.getByTestId('draft-reference')).toHaveText(draftB);
   });
 ```
 
-`baseURL`, đăng nhập, dữ liệu riêng cho mỗi lần chạy và cleanup là phần cấu hình của bộ test. Test không dùng hai context vì mục tiêu ở đây là dữ liệu của hai execution trong cùng phiên không bị trộn.
+`baseURL`, authentication, per-run test data, and cleanup are part of test suite configuration. This test avoids two separate contexts because the goal is proving two executions in the same session do not mix.
 
-Việc mở A trước B còn tránh một tình huống khác: hai request đầu cùng chạy trước khi cookie phiên được thiết lập có thể tạo hai session khác nhau, làm phép thử vô tình mất điều kiện “cùng session”.
+Opening A before B also avoids a subtle artifact: two concurrent first requests before a session cookie is established could create two separate sessions, accidentally invalidating the "same session" precondition.
 
-Assertion DOM cần được bổ sung bằng kiểm tra model hoặc dữ liệu bền vững khi mục tiêu bao gồm lưu draft. Một tab đang giữ HTML cũ đúng nội dung chưa chứng minh dữ liệu server chưa bị ghi đè.
+DOM assertions should be backed by model or durable-data assertions when verifying draft persistence. One tab still displaying old HTML does not by itself prove server-side data was not overwritten.
 
-## 9. Tab cũ xác nhận sau khi execution đã kết thúc
+## 9. Stale Tab Confirming After Execution Ended
 
-### 9.1. Chuẩn bị khác với mở flow mới
+### 9.1. Different Setup from Launching a New Flow
 
-Để mô phỏng cùng execution trong cấu hình MVC mẫu:
+To simulate a shared execution in the sample MVC setup:
 
-1. Mở tab A, nhập dữ liệu và tới review.
-2. Lấy URL tiếp tục execution mà trình duyệt đang dùng.
-3. Mở tab B bằng URL đó trong cùng browser context.
-4. Xác nhận cả hai đang xem cùng draft và cùng nội dung đã chuẩn bị.
-5. Cho A confirm thành công.
-6. Cho B gửi lại từ trang cũ và kiểm tra kết quả đã quy định.
+1. Open Tab A, enter data, and reach review.
+2. Copy the continuation URL active in the browser.
+3. Open Tab B at that URL inside the same browser context.
+4. Verify both tabs show the same draft and prepared content.
+5. Let A confirm successfully.
+6. Have B submit from its stale page and assert the specified outcome.
 
-Việc GET cùng URL có thể tạo checkpoint hoặc render lại theo cơ chế repository. Hai tab không bắt buộc giữ cùng chuỗi key mãi mãi; cần xác nhận cùng cuộc hội thoại/draft bằng phép quan sát phù hợp.
+A GET to the same URL may create a new snapshot or re-render per repository behavior. Both tabs do not have to keep the exact same key string forever; verify they share the conversation/draft through proper observations.
 
-### 9.2. Đặc tả cho ứng dụng thử nghiệm
+### 9.2. Specification for the Test Application
 
 ```text
 Given:
-  A và B đang giữ trang review của cùng hành trình gửi draft D.
+  A and B both hold the review page of the same journey submitting draft D.
 When:
-  A confirm và nhận receipt R.
+  A confirms and receives receipt R.
 Then:
-  D có một submission, receipt là R.
+  D has one submission, with receipt R.
 When:
-  B gửi event confirm từ trang đã mở trước đó.
+  B submits the confirm event from its previously opened page.
 Then:
-  B nhận kết quả "Hành trình này đã kết thúc" theo handler đã cấu hình.
-  Không tự tạo một draft mới để coi như gửi lại thành công.
-  Database vẫn có một submission của D.
-  Không thêm ý định thông báo mới.
+  B receives "This journey has already ended" per the configured handler.
+  Does not auto-create a new draft to pretend resubmission succeeded.
+  Database still has exactly one submission for D.
+  No additional notification intent is recorded.
 ```
 
-Đây là chính sách UI do bài chọn, không phải thông điệp mặc định của Web Flow. Nếu sản phẩm có đường tra cứu lại receipt đã được kiểm tra quyền, có thể hiển thị R cho tab B; khi đó test phải kiểm tra đúng receipt và quyền sở hữu.
+This is a UI policy chosen for the exercise, not Web Flow's default message. If your product offers an authorized receipt lookup path, you can display R to Tab B; in that case, tests must verify the exact receipt and ownership.
 
-Không bắt mọi exception của B rồi cho test đạt. Timeout do trang treo, 500 ngoài dự kiến và thông báo execution đã kết thúc là các kết quả khác nhau.
+Never swallow every exception from B and pass the test. A hung-page timeout, an unexpected HTTP 500, and an execution-ended notice are distinct outcomes.
 
-### 9.3. Quan sát dữ liệu bằng adapter kiểm thử
+### 9.3. Inspecting Data via a Test Adapter
 
-Bộ test nên có một adapter đọc database/audit, được giới hạn trong môi trường test, với các khả năng như:
+The test suite should have a database/audit read adapter, restricted to test environments, supporting operations like:
 
 ```text
 countSubmissions(owner, draftId)
@@ -354,171 +354,171 @@ countNotificationIntents(submissionId)
 countRootStarts(testRunId)
 ```
 
-Các hàm trên là hợp đồng hỗ trợ do dự án cần triển khai, không phải endpoint sẵn có của framework. Không tạo một API production công khai chỉ để đếm submission từ test.
+These functions are a project-implemented test-support contract, not built-in framework endpoints. Never expose a public production API just to count submissions from tests.
 
-Assertion `countRootStarts` giúp phát hiện lỗi fallback tự mở execution mới sau khi key cũ hết hiệu lực, ngay cả khi database vẫn chưa có submission thứ hai.
+Asserting `countRootStarts` catches bugs where a fallback silently starts a fresh execution after an old key expires, even when the database does not yet show a second submission.
 
-## 10. Kiểm thử cạnh tranh thật tại service
+## 10. Testing True Concurrency at the Service Layer
 
-### 10.1. Vì sao click hai lần chưa đủ?
+### 10.1. Why Double-Clicking Is Insufficient
 
-`dblclick()` có thể chỉ làm server nhận một request vì nút bị disable hoặc thư viện đã chặn lần sau. Hai click được phát gần nhau cũng có thể bị flow lock xếp tuần tự trước khi tới service.
+`dblclick()` may deliver only a single request to the server if the button disables or a client library debounces clicks. Two closely spaced clicks can also be serialized by the flow lock before ever reaching the service.
 
-Do đó, cần một test integration ở service để hai transaction có thể tới điểm cạnh tranh cần kiểm tra, ngoài bài test trình duyệt về hành vi người dùng.
+Therefore, alongside browser behavior tests, write a service integration test where two transactions collide directly at the contested lock point.
 
-### 10.2. Mã giả cho bộ kiểm thử có barrier
+### 10.2. Pseudocode for a Barrier-Based Test Suite
 
 ```text
 Given:
-  Database có draft D của user U, revision V.
-  Operation O đã được chuẩn bị cho D và V.
-  Chưa có submission của D hoặc O.
+  Database contains draft D owned by user U, revision V.
+  Operation O is prepared for D and V.
+  No submission exists yet for D or O.
 
 Arrange:
-  Tạo hai worker, mỗi worker có transaction độc lập.
-  Cả hai đều gọi service confirm(U, D, V, O).
-  Test hook cho cả hai dừng ngay trước khi lấy khóa draft.
-  Chờ đủ hai worker với timeout hữu hạn.
+  Spawn two workers, each with an independent transaction.
+  Both invoke confirm(U, D, V, O).
+  Test hook pauses both right before acquiring the draft lock.
+  Wait for both workers with a bounded timeout.
 
 Act:
-  Mở barrier cho cả hai tiếp tục.
-  Chờ cả hai hoàn thành hoặc trả lỗi theo hợp đồng.
+  Release the barrier so both proceed.
+  Await both completing or returning contract errors.
 
 Assert:
-  Có một submission của D.
-  Có một kết quả cho O.
-  Hai lời gọi tương đương nhận cùng submissionId theo hợp đồng service.
-  Chỉ có một ý định thông báo cho submission đó.
-  Draft đã ở trạng thái submitted và revision đúng.
+  Exactly one submission exists for D.
+  Exactly one outcome exists for O.
+  Both equivalent calls receive the same submissionId per service contract.
+  Only one notification intent exists for that submission.
+  Draft is in submitted status with expected revision.
 ```
 
-Đặt barrier trước khi lấy khóa, không đặt một barrier cần hai worker cùng vượt qua sau khi worker thứ nhất đã giữ khóa độc quyền. Cách đặt sai có thể tự tạo deadlock trong test.
+Place the barrier before lock acquisition—never place a barrier requiring both workers to cross after the first worker already holds an exclusive lock, which deadlocks the test itself.
 
-Dùng database cùng loại và isolation đại diện cho triển khai. Không để một transaction bao ngoài của test giữ dữ liệu chưa commit rồi mong các worker ở connection khác nhìn thấy nó. Setup dữ liệu, transaction của từng worker và cleanup cần được tách rõ.
+Use a database engine and isolation level representative of production. Never wrap the test in an outer transaction holding uncommitted setup data and expect other connections' workers to see it. Keep data setup, worker transactions, and cleanup strictly separate.
 
-Nếu hợp đồng service chọn trả xung đột cho request thứ hai thay vì receipt cũ, assertion phải phản ánh lựa chọn đó. Trong bài, retry cùng lệnh tương đương được yêu cầu nhận lại cùng receipt; các xung đột nội dung hoặc revision mới được từ chối.
+If your service contract returns a conflict on the second concurrent call instead of the existing receipt, update assertions accordingly. In this exercise, retrying the equivalent command returns the same receipt, while payload or revision conflicts are rejected.
 
-### 10.3. Các biến thể bắt buộc
+### 10.3. Mandatory Variants
 
-- Cùng D, V, O và cùng fingerprint: nhận lại cùng kết quả.
-- Cùng O nhưng draft hoặc fingerprint khác: từ chối xung đột, không đổi kết quả cũ.
-- Operation mới nhưng D đã gửi: không tạo submission thứ hai.
-- V cũ so với draft hiện tại: từ chối stale, không dùng model cũ để ghi đè.
-- User khác dùng D/O: không tiết lộ receipt hoặc gửi hồ sơ trái quyền.
+- Same D, V, O, and same fingerprint: returns the same outcome.
+- Same O with different draft or fingerprint: rejects conflict without altering prior result.
+- New operation when D is already submitted: never creates a second submission.
+- Stale V compared to current draft: rejects as stale without overwriting.
+- Different user passing D/O: never leaks receipts or submits across accounts.
 
-Không dùng số lần gọi phương thức `confirm()` làm assertion chính cho chống trùng. Dưới retry, phương thức có thể được gọi nhiều lần một cách hợp lệ; điều phải giữ là một kết quả nghiệp vụ và những tác dụng phụ được phép.
+Do not use the `confirm()` method invocation count as the primary deduplication assertion. Under retries, the method may legitimately be invoked multiple times; what must hold is a single business outcome and permitted side effects.
 
-## 11. Kiểm thử mất phản hồi sau commit
+## 11. Testing Lost Responses After Commit
 
-Lỗi trước khi database ghi và lỗi sau commit là hai kịch bản khác nhau:
+Failure before database write and failure after commit are two distinct scenarios:
 
 ```text
-Trường hợp A:
-  service lỗi trước commit → chưa có submission → retry thực hiện thao tác mới.
+Case A:
+  service fails before commit → no submission exists → retry executes a new attempt.
 
-Trường hợp B:
-  commit thành công → phản hồi mất → client không biết kết quả
-  → retry hoặc tra cứu phải tìm lại submission đã có.
+Case B:
+  commit succeeds → response lost → client does not know outcome
+  → retry or status lookup must locate the existing submission.
 ```
 
-Phép thử B cần một điểm tiêm lỗi sau commit hoặc một cơ chế cắt phản hồi khi đã có bằng chứng transaction hoàn tất. Ngắt request trước khi server nhận được nó không đại diện cho “commit xong nhưng mất phản hồi”.
+Test Case B requires a post-commit fault injection point or response-drop hook once transaction completion is confirmed. Dropping a request before the server receives it does not represent "committed but response lost".
 
-Sau lỗi, xác nhận database đã có receipt R, sau đó thử lại cùng operation ID qua service hoặc đường phục hồi được ứng dụng cung cấp. Nếu execution cũ đã kết thúc, request HTTP cũ có thể bị repository từ chối trước khi service chạy; vì thế cần kiểm tra cả đường xử lý key cũ lẫn hợp đồng idempotency của service.
+After the fault, verify the database contains receipt R, then retry the same `operationId` via the service or application recovery path. If the old execution already ended, an old HTTP request may be rejected by the repository before the service runs; therefore, test both stale-key handling and the service idempotency contract.
 
-Không sinh operation ID mới cho mỗi lần retry. Nếu client không còn key hợp lệ, ứng dụng cần đường kiểm tra kết quả theo draft/lệnh đã được xác thực, thay vì bảo người dùng gửi một hồ sơ mới để đoán thao tác trước có thành công hay chưa.
+Never generate a fresh `operationId` on each retry. If the client no longer holds a valid key, the application needs an authenticated lookup by draft/command rather than telling the user to submit a brand-new application to guess whether the prior one succeeded.
 
-## 12. Back, sửa form và snapshot cũ
+## 12. Back, Form Edits, and Stale Snapshots
 
-Một kịch bản quan trọng:
+An important scenario:
 
 ```text
-A xem lại draft D ở revision 7.
-B sửa cùng draft D và lưu revision 8.
-A confirm từ trang revision 7.
+A reviews draft D at revision 7.
+B edits the same draft D and saves revision 8.
+A confirms from the revision 7 page.
 ```
 
-Theo hợp đồng bài, A phải nhận thông báo dữ liệu đã thay đổi và đường nạp lại nội dung phù hợp. Không tự động gửi revision 8 khi người dùng chỉ xem lại revision 7; cũng không ghi revision 7 đè lên revision 8.
+Under this exercise's contract, A must receive a notice that data changed along with a path to reload current content. Never silently submit revision 8 when the user only reviewed revision 7, and never overwrite revision 8 with revision 7.
 
-Tương tự, browser back có thể đưa người dùng về một snapshot cũ của flow. Snapshot tái hiện trạng thái điều phối ở một thời điểm, không hoàn tác database hoặc tác vụ ngoài đã commit sau đó.
+Similarly, browser Back can return the user to an older flow snapshot. Snapshots restore orchestration state at a past moment; they do not roll back database records or external side effects committed afterward.
 
-Cần kiểm tra những snapshot đại diện thay vì chỉ URL mới nhất. Nếu lịch sử bị giới hạn và snapshot đã bị loại, kết quả phải là đường hết hiệu lực/khôi phục theo chính sách, không chuyển sang một draft khác đang nằm trong session.
+Test representative snapshots rather than only the latest URL. When history is bounded and a snapshot has been evicted, the outcome must follow your expiration/recovery policy rather than switching to another draft in the session.
 
-## 13. Validation và các giới hạn không được nhầm
+## 13. Validation and Boundaries That Must Not Be Conflated
 
-### 13.1. Validation trước xác nhận
+### 13.1. Validation Before Confirmation
 
-Thêm test gửi title rỗng hoặc email không hợp lệ:
+Add tests submitting blank titles or invalid emails:
 
-- Người dùng ở lại bước nhập với lỗi có nghĩa.
-- Không vào bước review hợp lệ.
-- Service confirm chưa được gọi.
-- Không có submission hoặc ý định thông báo.
+- The user stays on the input step with meaningful error messages.
+- Does not advance into a valid review step.
+- The confirm service is never invoked.
+- Zero submissions or notification intents are created.
 
-Vẫn cần validation ở service cho request cũ, dữ liệu thay đổi hoặc lời gọi ngoài đường UI. Validation tại form giúp trải nghiệm người dùng, không thay thế invariant khi commit.
+Service-layer validation is still required for stale requests, changed data, or non-UI calls. Form validation improves UX; it does not replace commit-time invariants.
 
-### 13.2. CSRF và operation ID
+### 13.2. CSRF and Operation ID
 
-CSRF token và operation ID có mục đích khác nhau. CSRF bảo vệ nguồn gốc request theo cơ chế xác thực; operation ID nhận diện lệnh nghiệp vụ và retry. Không sử dụng một cơ chế như bằng chứng rằng cơ chế kia đã được thực hiện.
+CSRF tokens and operation IDs serve different purposes. CSRF guards request origin tied to authentication; `operationId` identifies a business command and retries. Never treat one mechanism as proof that the other was enforced.
 
-Khi kiểm thử replay, giữ request hợp lệ về quyền và CSRF nếu mục tiêu là chống trùng nghiệp vụ. Một request bị filter chặn trước service chưa chứng minh service chịu được gửi lặp.
+When testing replays, keep auth and CSRF valid if your goal is verifying business deduplication. A request blocked by a filter before reaching the service does not prove the service withstands duplicate requests.
 
-### 13.3. Nhiều execution và giới hạn repository
+### 13.3. Multiple Executions and Repository Limits
 
-Giữ số flow trong kịch bản cô lập nhỏ hơn giới hạn nếu đang kiểm tra scope. Viết một kịch bản khác cố ý vượt giới hạn để kiểm tra phản hồi của tab bị loại. Hai mục tiêu này không nên gộp thành một test khó xác định nguyên nhân thất bại.
+Keep active flow counts below repository limits when testing isolation. Write a separate test intentionally exceeding limits to verify how evicted tabs respond. Never combine both goals into one test where failure causes are ambiguous.
 
-Với cụm nhiều node, bổ sung test hai node cùng xác nhận nếu kiến trúc cho phép request tới cả hai. Bài test một JVM không chứng minh cơ chế khóa phân tán hoặc session replication đã đúng.
+In multi-node clusters, add tests where two nodes confirm concurrently if your architecture routes requests across nodes. A single-JVM test does not prove distributed locking or session replication works.
 
-## 14. Cách làm bộ kiểm thử ổn định và dễ đọc
+## 14. Making the Test Suite Reliable and Readable
 
-### 14.1. Chờ theo kết quả
+### 14.1. Wait on Observable Outcomes
 
-Dùng assertion chờ heading, receipt, thông báo hoặc dữ liệu đã commit thay vì sleep cố định. Khi cần kiểm tra Ajax, chờ đúng request của nút tương ứng và kiểm tra DOM sau response. Với background outbox, chờ điều kiện có timeout và đối chiếu loại kết quả đang đo.
+Use assertions waiting for headings, receipts, messages, or committed database rows instead of fixed sleeps. When testing Ajax, wait for the corresponding button's request and assert DOM changes after the response. For background outbox processing, poll with a bounded timeout and verify the target outcome type.
 
-`Promise.all()` chỉ phát nhiều công việc từ test gần nhau; nó không tự tạo một điểm cạnh tranh xác định ở server. Khi mục tiêu là race condition, cần barrier hoặc test hook ở vị trí đã được thiết kế.
+`Promise.all()` merely dispatches operations closely in time from the test client; it does not create a deterministic race point on the server. When testing race conditions, use barriers or deliberate test hooks.
 
-### 14.2. Cô lập và cleanup
+### 14.2. Isolation and Cleanup
 
-Mỗi test có mã chạy, draft, operation và dữ liệu riêng. Hai tab trong cùng test cố ý dùng chung browser context; hai test độc lập không nên chia sẻ session hoặc cờ lỗi static.
+Give each test its own run ID, draft, operation, and fixtures. Two tabs within one test intentionally share a browser context; two independent tests must never share sessions or static error flags.
 
-Cleanup phải dựa trên dữ liệu của test và đợi worker kết thúc. Không xóa toàn bộ bảng hoặc session store đang dùng chung để làm test sau xanh. Khi lỗi xảy ra, lưu trace và bằng chứng trước khi thu dọn fixture.
+Scope cleanup to each test's data and wait for background workers to finish. Never truncate shared tables or wipe shared session stores just to make subsequent tests pass. On failure, capture traces and evidence before cleaning up fixtures.
 
-### 14.3. Bằng chứng cần có khi thất bại
+### 14.3. Evidence Needed When Tests Fail
 
-| Bằng chứng | Giúp phân biệt |
+| Evidence | Helps Distinguish |
 |---|---|
-| URL/action và event của từng tab | Nhầm execution hay khởi tạo flow mới |
-| Flow/state và mã tương quan | Event đi sai nhánh hay lỗi render |
-| Draft ID, revision, operation ID đã được bảo vệ | Nhầm draft, stale hay retry cùng lệnh |
-| Receipt và số bản ghi bền vững | Gửi trùng thật hay chỉ hiển thị lặp |
-| Số ý định outbox và kết quả consumer | Trùng ghi nghiệp vụ hay trùng giao message |
-| Loại lỗi/response ở tab cũ | Hết execution theo chính sách hay lỗi ngoài dự kiến |
+| Per-tab URL/action and events | Mixed executions vs. unintended new flow start |
+| Flow/state and correlation ID | Wrong transition branch vs. render error |
+| Protected draft ID, revision, `operationId` | Wrong draft, stale revision, vs. command retry |
+| Receipt and durable row count | True duplicate write vs. duplicate UI display |
+| Outbox intent count and consumer results | Duplicate business write vs. duplicate message delivery |
+| Error/response type on stale tab | Policy-driven execution eviction vs. unexpected failure |
 
-Không dùng raw execution key, cookie hoặc dữ liệu form nhạy cảm làm nhãn metrics. Trong log và artifact chia sẻ, giữ những thông tin cần chẩn đoán với mức che phù hợp.
+Never use raw execution keys, cookies, or sensitive form inputs as metric labels. In shared logs and artifacts, keep diagnostic fields appropriately masked.
 
-## 15. Trình tự hoàn thiện bài thực hành
+## 15. Sequence for Completing the Practice Exercise
 
-1. Chốt hợp đồng về một draft được gửi bao nhiêu lần, khi nào operation ID được tạo lại và revision nào được xác nhận.
-2. Kiểm tra scope và form action để mỗi execution thao tác đúng model của nó.
-3. Bổ sung validation và các nhánh stale/conflict có thông báo rõ.
-4. Đặt ràng buộc, transaction và cách nhận lại receipt ở tầng service/database.
-5. Viết test hai tab dùng execution riêng trong cùng phiên.
-6. Viết test tab cũ gửi lại sau khi execution đã kết thúc.
-7. Viết test service cạnh tranh bằng hai transaction và điểm đồng bộ xác định.
-8. Tiêm lỗi sau commit để kiểm tra retry hoặc tra cứu kết quả.
-9. Bổ sung snapshot cũ, user khác và giới hạn execution.
-10. Chạy kiểm thử HTTP/trình duyệt phù hợp công nghệ thực tế; ghi rõ phần Faces, Ajax hoặc nhiều node chưa được bao phủ.
+1. Finalize the contract on how many times a draft can be submitted, when `operationId` rotates, and which revision is confirmed.
+2. Verify scopes and form actions so each execution mutates only its own model.
+3. Add validation and stale/conflict branches with clear messages.
+4. Implement constraints, transactions, and receipt retrieval at the service/database layer.
+5. Write a test with two tabs running separate executions in the same session.
+6. Write a test with a stale tab resubmitting after execution completion.
+7. Write a service concurrency test with two transactions and an explicit synchronization point.
+8. Inject a post-commit failure to verify retries or result lookup.
+9. Add stale snapshot, cross-user, and execution-limit tests.
+10. Run HTTP/browser tests matching your real technology stack; explicitly note any Faces, Ajax, or multi-node gaps not yet covered.
 
-Tiêu chí chấp nhận cuối cùng:
+Final acceptance criteria:
 
-- Có đủ tình huống khác execution, cùng execution và cùng draft.
-- Hai tab cùng phiên không bị hiểu nhầm thành hai phiên độc lập.
-- Kết quả được đối chiếu với dữ liệu đã commit, không chỉ số click hoặc HTTP 200.
-- Cùng lệnh tương đương nhận lại receipt theo hợp đồng; lệnh xung đột bị từ chối.
-- Một draft không phát sinh hai submission hoặc hai ý định nghiệp vụ ngoài dự kiến.
-- Request từ trang cũ không tự khởi tạo công việc mới âm thầm.
-- Revision, quyền và validation vẫn được thực thi tại điểm ghi dữ liệu.
-- Test race có đồng bộ, timeout và transaction độc lập rõ ràng.
-- Trường hợp mất phản hồi được phân biệt với lỗi trước commit.
-- Báo cáo mô tả đúng phạm vi đã chứng minh ở UI, flow, service, database và hạ tầng.
+- Coverage includes distinct executions, shared execution, and shared draft scenarios.
+- Two tabs in one session are never mistaken for two independent sessions.
+- Outcomes are verified against committed database rows rather than click counts or HTTP 200 alone.
+- Equivalent retries receive the receipt per contract; conflicting commands are rejected.
+- One draft never produces two submissions or unintended duplicate business intents.
+- Requests from stale pages never silently start fresh work.
+- Revisions, permissions, and validation remain enforced at the write boundary.
+- Race tests use explicit synchronization, bounded timeouts, and independent transactions.
+- Lost-response cases are clearly separated from pre-commit failures.
+- Test reporting accurately states what was proven across UI, flow, service, database, and infrastructure.
 
-Một hành trình nhiều bước được kiểm thử đầy đủ khi người dùng có thể mở nhiều tab, quay lại trang cũ và thử lại sau lỗi mà hệ thống vẫn gắn đúng dữ liệu với đúng công việc. Spring Web Flow giữ cấu trúc điều phối; các hợp đồng và kiểm thử ở ranh giới ghi dữ liệu bảo đảm việc xác nhận không biến thành những tác vụ nghiệp vụ bị lặp.
+A multi-step journey is thoroughly tested when users can open multiple tabs, revisit stale pages, and retry after failures while the system still binds the right data to the right work. Spring Web Flow provides orchestration structure; contracts and tests at the write boundary guarantee confirmations never turn into duplicated business operations.

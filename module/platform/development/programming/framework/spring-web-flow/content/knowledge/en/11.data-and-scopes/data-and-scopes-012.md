@@ -1,46 +1,46 @@
-# Serializable, tham chiếu transient và dữ liệu cần khôi phục
+# `Serializable`, `transient` References, and Recoverable Data
 
-Trong chương **Dữ liệu và scope**, bài này giải thích cách chuẩn bị dữ liệu để một flow Spring Web Flow có thể được lưu snapshot, tiếp tục ở request sau hoặc được khôi phục sau khi phiên làm việc bị gián đoạn. Với module **SPRING_WEB_FLOW**, việc mô hình hóa hành trình nhiều bước bằng state, event, transition và subflow chỉ đáng tin cậy khi dữ liệu đi cùng flow có vòng đời rõ ràng. Form binding, validation và các scope giúp tổ chức dữ liệu; khả năng tuần tự hóa và cơ chế khôi phục quyết định dữ liệu nào còn dùng được khi execution được phục hồi.
+In the **Data and Scopes** chapter, this lesson explains how to prepare data so a Spring Web Flow execution can be snapshotted, continued on later requests, or recovered after a session interruption. For the **SPRING_WEB_FLOW** module, modeling multi-step journeys with states, events, transitions, and subflows is only reliable when data traveling with the flow has a clear lifecycle. Form binding, validation, and scopes organize data; serializability and recovery mechanisms decide which data remains usable when an execution is restored.
 
-Vấn đề thường xuất hiện khi flow giữ một đối tượng nghiệp vụ quá lớn hoặc chứa tham chiếu tới service, proxy ORM, stream hay tài nguyên chỉ tồn tại trong request hiện tại. Đối tượng có thể hoạt động bình thường khi flow đang chạy trong bộ nhớ, nhưng lỗi khi repository cần tạo snapshot hoặc khi session được passivate, replicate hay khôi phục ở một tiến trình khác.
+Problems typically appear when a flow holds a bulky business object or references to services, ORM proxies, streams, or single-request resources. The object may behave fine while the flow runs in memory, yet fail once the repository creates a snapshot or when sessions are passivated, replicated, or restored in another process.
 
-## Vì sao flow cần dữ liệu có thể khôi phục?
+## Why Does a Flow Need Recoverable Data?
 
-Một hành trình nhiều bước thường trải qua nhiều HTTP request. Sau khi render một view, ứng dụng cần giữ lại thông tin như mã giỏ hàng, địa chỉ đã chọn, lựa chọn giao hàng và bước nghiệp vụ đang chờ. Ở request tiếp theo, Web Flow tiếp tục execution tương ứng và dùng dữ liệu đã lưu để xử lý event mới.
+A multi-step journey typically spans multiple HTTP requests. After rendering a view, the application must retain info such as cart ID, chosen address, shipping option, and pending business step. On the next request, Web Flow resumes the matching execution and uses stored data to process the new event.
 
-Tùy cấu hình, repository của flow có thể lưu trạng thái thực thi bằng snapshot trong session hoặc một cơ chế lưu trữ khác. Một số môi trường còn cần tuần tự hóa dữ liệu khi session passivation, sao chép session giữa các node hoặc chuyển dữ liệu qua ranh giới tiến trình. Vì vậy, yêu cầu chính xác phụ thuộc repository, snapshot implementation, session store và cấu hình triển khai của ứng dụng.
+Depending on configuration, the flow repository may save execution state as snapshots in the session or another storage backend. Some environments also serialize data during session passivation, cross-node session replication, or inter-process transfer. Thus exact requirements depend on your repository, snapshot implementation, session store, and deployment setup.
 
-Không nên kết luận rằng mọi đối tượng trong mọi scope luôn được serialize theo cùng một cách. Hãy xác định cơ chế lưu execution thực tế đang dùng. Tuy nhiên, nếu đường đi lưu trữ có tuần tự hóa object graph, mọi đối tượng cần lưu trong graph phải đáp ứng quy tắc của cơ chế đó.
+Do not assume every object in every scope is always serialized the same way. Identify the actual execution storage mechanism in use. Whenever the persistence path serializes the object graph, every object retained in that graph must satisfy that mechanism's rules.
 
 ~~~mermaid
 flowchart TD
-    A["Request xử lý flow"] --> B["FlowExecution và dữ liệu trong scope"]
-    B --> C["Repository tạo snapshot / lưu execution"]
-    C --> D{"Cơ chế lưu trữ có serialize?"}
-    D -->|"Có"| E["Serialize object graph"]
-    D -->|"Không"| F["Lưu theo cơ chế repository tương ứng"]
-    E --> G["Lưu snapshot / session"]
+    A["Flow processing request"] --> B["FlowExecution and scoped data"]
+    B --> C["Repository snapshots / saves execution"]
+    C --> D{"Does storage serialize?"}
+    D -->|"Yes"| E["Serialize object graph"]
+    D -->|"No"| F["Save via matching repository mechanism"]
+    E --> G["Save snapshot / session"]
     F --> G
-    G --> H["Request tiếp theo hoặc phiên được khôi phục"]
-    H --> I["Repository tìm execution"]
-    I --> J["Khôi phục trạng thái và dữ liệu"]
-    J --> K["Flow xử lý event tiếp theo"]
-    K --> L["Khôi phục dữ liệu dẫn xuất khi cần"]
+    G --> H["Next request or session restored"]
+    H --> I["Repository locates execution"]
+    I --> J["Restore state and data"]
+    J --> K["Flow processes next event"]
+    K --> L["Rehydrate derived data when needed"]
 ~~~
 
-Cần phân biệt ba việc:
+Distinguish three distinct tasks:
 
-- **Giữ dữ liệu giữa các request:** flow scope hoặc conversation scope có thể giữ dữ liệu trong vòng đời flow theo cơ chế Web Flow.
-- **Lưu snapshot:** repository ghi nhận trạng thái execution theo cấu hình.
-- **Khôi phục dữ liệu nghiệp vụ:** ứng dụng nạp lại hoặc tính lại thông tin từ nguồn dữ liệu có thẩm quyền, chẳng hạn cơ sở dữ liệu hoặc dịch vụ nghiệp vụ.
+- **Retaining data between requests:** `flowScope` or `conversationScope` holds data across the flow lifecycle per Web Flow rules.
+- **Saving snapshots:** the repository records execution state according to configuration.
+- **Recovering business data:** the application reloads or recomputes information from authoritative sources, such as a database or business service.
 
-Một snapshot không thay thế cơ sở dữ liệu nghiệp vụ và cũng không tự bảo đảm rằng một đơn hàng, khoản thanh toán hay quyền truy cập vẫn hợp lệ ở thời điểm tiếp tục.
+A snapshot neither replaces the business database nor automatically guarantees that an order, payment, or access permission is still valid when resuming.
 
-## Serializable trong Java có ý nghĩa gì?
+## What Does `Serializable` Mean in Java?
 
-Trong Java, một lớp có thể tham gia cơ chế tuần tự hóa mặc định khi triển khai giao diện đánh dấu **Serializable**. Khi serialize một đối tượng, Java ghi trạng thái của đối tượng cùng các tham chiếu không bị loại khỏi quá trình tuần tự hóa. Quá trình này đi theo object graph: các trường tham chiếu tới đối tượng khác cũng phải tuần tự hóa được, trừ trường hợp được xử lý riêng.
+In Java, a class participates in default serialization by implementing the marker interface **`Serializable`**. When serializing an object, Java writes the object's state together with any references not excluded from serialization. This traverses the object graph: fields referencing other objects must also be serializable unless handled separately.
 
-Ví dụ một DTO nhỏ có thể dùng làm dữ liệu lưu trong flow:
+Example of a compact DTO suitable for flow state:
 
 ~~~java
 import java.io.Serializable;
@@ -90,31 +90,31 @@ public final class CheckoutSnapshot implements Serializable {
 }
 ~~~
 
-DTO này chỉ giữ các định danh và dữ liệu nhỏ cần để tiếp tục hành trình. Các trường như **String** và **Instant** đều có thể tuần tự hóa. Nếu thêm một trường **List**, **Map** hoặc một lớp tự định nghĩa, cần kiểm tra cả các phần tử, khóa và giá trị bên trong collection; việc kiểu khai báo là collection không làm cho toàn bộ object graph tự động an toàn.
+This DTO stores only identifiers and compact fields needed to continue the journey. Fields like **`String`** and **`Instant`** are serializable. If you add a **`List`**, **`Map`**, or custom class field, check every element, key, and value inside the collection too; merely having a collection field type does not make the whole object graph safe.
 
-**serialVersionUID** định danh phiên bản cấu trúc tuần tự hóa của lớp. Khai báo giá trị tường minh giúp ứng dụng kiểm soát tương thích khi class thay đổi. Nếu snapshot cũ được đọc bởi phiên bản class mới nhưng cấu trúc không tương thích, quá trình khôi phục có thể thất bại với lỗi như **InvalidClassException**. Một giá trị UID cố định không tự làm cho mọi thay đổi tương thích; nhóm vẫn phải quản lý thay đổi field và chiến lược triển khai phiên bản.
+**`serialVersionUID`** identifies the serialization version of the class structure. Declaring an explicit value helps control compatibility when a class changes. If an old snapshot is read by a new class version with an incompatible layout, restoration can fail with **`InvalidClassException`**. A constant UID alone does not make every change compatible; teams must still manage field changes and version rollout strategies.
 
-### Kiểm tra toàn bộ object graph
+### Inspecting the Entire Object Graph
 
-Giả sử đối tượng flow giữ một **CheckoutSnapshot**, trong đó có danh sách mặt hàng. Để snapshot có thể serialize, các phần tử trong danh sách cũng phải tuần tự hóa được. Nếu một phần tử giữ một **EntityManager**, **InputStream** hoặc một proxy không hỗ trợ serialization, toàn bộ thao tác có thể thất bại.
+Suppose a flow object holds a **`CheckoutSnapshot`** containing a list of line items. For the snapshot to serialize, elements inside that list must also be serializable. If one element holds an **`EntityManager`**, **`InputStream`**, or non-serializable proxy, the entire operation can fail.
 
-| Dữ liệu trong graph | Cần kiểm tra |
+| Data in graph | What to check |
 |---|---|
-| Trường nguyên thủy và wrapper | Có giá trị phù hợp và không chứa dữ liệu ngoài ý muốn |
-| String, enum, kiểu ngày giờ chuẩn | Kiểm tra kiểu cụ thể và phiên bản Java đang dùng |
-| Collection và Map | Cả collection, khóa, giá trị và từng phần tử có serialize được không |
-| DTO tự định nghĩa | Triển khai Serializable, có UID phù hợp và quản lý thay đổi cấu trúc |
-| Entity hoặc proxy ORM | Có thể mang lazy proxy, quan hệ vòng hoặc tham chiếu persistence context |
-| Service, repository, client kết nối | Là thành phần của Spring container, không phải dữ liệu phiên |
-| Request, response, stream, socket | Thường gắn với tài nguyên hoặc vòng đời request, không phù hợp để lưu trong flow |
+| Primitive fields and wrappers | Valid values and no unintended payload |
+| `String`, enums, standard date/time types | Verify exact types and Java version in use |
+| Collections and Maps | Are the collection, keys, values, and every element serializable? |
+| Custom DTOs | Implements `Serializable`, has explicit UID, and tracks structural changes |
+| ORM entities or proxies | May carry lazy proxies, cyclic graphs, or persistence context references |
+| Services, repositories, connection clients | Spring container components, not session data |
+| Requests, responses, streams, sockets | Usually resource- or request-bound; unfit for flow state |
 
-Không nên chỉ thêm **implements Serializable** vào lớp ngoài cùng rồi coi như xong. Cần kiểm tra mọi trường tham chiếu, kể cả những trường ít được sử dụng trong màn hình hiện tại.
+Never simply slap **`implements Serializable`** on the outer class and consider it done. Inspect every referenced field, even fields rarely touched on the current screen.
 
-## Tham chiếu transient và giới hạn của nó
+## `transient` References and Their Limits
 
-Từ khóa **transient** yêu cầu cơ chế tuần tự hóa mặc định bỏ qua trường instance đó. Khi đối tượng được deserialize, trường transient thường nhận giá trị mặc định của kiểu: **null** với tham chiếu, **false** với boolean và **0** với kiểu số nguyên thủy.
+The **`transient`** keyword tells default serialization to skip that instance field. When the object is deserialized, transient fields normally receive their type's default value: **`null`** for references, **`false`** for `boolean`, and **`0`** for numeric primitives.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.io.Serializable;
@@ -136,44 +136,44 @@ public class LegacyCheckoutData implements Serializable {
 }
 ~~~
 
-Sau khi đối tượng được khôi phục từ snapshot, **orderService** không tự động được Spring inject trở lại. Đoạn code gọi **getOrderService()** có thể gặp **NullPointerException**. **transient** chỉ loại tham chiếu khỏi trạng thái được serialize; nó không phải cơ chế dependency injection, không tự tìm lại bean và cũng không tái tạo tài nguyên.
+After restoring the object from a snapshot, **`orderService`** is not automatically re-injected by Spring. Code calling **`getOrderService()`** can throw a **`NullPointerException`**. **`transient`** merely excludes the reference from serialized state; it is not dependency injection, does not look up beans, and does not recreate resources.
 
-Vì vậy, không nên đặt service hoặc repository trong đối tượng dữ liệu của flow rồi dựa vào **transient** để làm cho object graph hợp lệ. Service nên do Spring quản lý và được gọi từ action hoặc component quản lý bởi application context. Đối tượng nằm trong scope chỉ giữ dữ liệu cần thiết để service xử lý.
+Therefore, never place services or repositories inside flow data objects and rely on **`transient`** to make the object graph pass serialization. Services belong in the Spring container and should be invoked from actions or application-context-managed components. Objects kept in scopes hold only data needed by services to execute.
 
-Một trường transient có thể phù hợp với cache có thể tính lại, dữ liệu dẫn xuất hoặc tham chiếu kỹ thuật có cách tái tạo rõ ràng. Nếu thật sự cần khôi phục trường đó, ứng dụng phải có bước khởi tạo lại sau khi deserialize, chẳng hạn dùng custom serialization hook hoặc một bước rehydration được quản lý rõ ràng. Custom **readObject** có thể khôi phục trạng thái nội bộ của lớp, nhưng không nên dùng nó để tự tìm Spring bean qua static application context hoặc tạo kết nối ngoài ngoài vòng đời quản lý.
+A transient field can fit a recomputable cache, derived data, or a technical reference with a well-defined reconstruction path. If that field genuinely needs restoration, the app must re-initialize it after deserialization—for example via a custom serialization hook or a managed rehydration step. Custom **`readObject`** can restore internal class state, yet should never look up Spring beans from a static application context or open unmanaged external connections.
 
-## Chọn dữ liệu nào cần lưu, dữ liệu nào cần nạp lại?
+## Deciding Which Data to Save vs. Which Data to Reload
 
-Mục tiêu là lưu đủ để tiếp tục đúng nghiệp vụ, nhưng giữ object graph nhỏ và ổn định. Có thể chia dữ liệu thành ba nhóm:
+The goal is saving enough to continue business steps accurately while keeping the object graph small and stable. Data falls into these categories:
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Category | Examples | How to handle |
 |---|---|---|
-| Dữ liệu người dùng đã nhập và cần giữ | Địa chỉ giao hàng, lựa chọn gói dịch vụ, nội dung biểu mẫu chưa gửi | Lưu DTO hoặc giá trị đơn giản trong scope phù hợp để người dùng không phải nhập lại |
-| Định danh của dữ liệu nghiệp vụ | **orderId**, **customerId**, **paymentAttemptId** | Lưu ID; truy vấn lại đối tượng mới nhất từ dịch vụ khi tiếp tục |
-| Dữ liệu dẫn xuất hoặc tạm thời | Tổng tiền hiển thị, phí ước tính, danh sách gợi ý, cache | Tính lại từ nguồn dữ liệu có thẩm quyền khi cần |
-| Tài nguyên và thành phần runtime | Service, repository, EntityManager, socket, stream | Không lưu trong flow data; lấy từ Spring bean hoặc mở lại trong đúng vòng đời |
-| Trạng thái nghiệp vụ có tính quyết định | Đơn đã xác nhận, thanh toán đã được chấp thuận | Đọc trạng thái mới nhất từ hệ thống nghiệp vụ; không tin snapshot cũ như nguồn chân lý |
+| User-entered data that must persist | Shipping address, service plan choice, unsubmitted form inputs | Store compact DTOs or simple values in the right scope so users do not re-type |
+| Business record identifiers | **`orderId`**, **`customerId`**, **`paymentAttemptId`** | Store IDs; query fresh objects from services upon continuation |
+| Derived or temporary data | Displayed totals, estimated fees, suggestion lists, caches | Recompute from authoritative sources when needed |
+| Runtime resources and components | Services, repositories, `EntityManager`, sockets, streams | Never store in flow data; obtain from Spring beans or open per lifecycle |
+| Authoritative business status | Confirmed order, approved payment | Read latest status from business systems; never treat stale snapshots as truth |
 
-Ví dụ, flow đặt hàng có thể lưu mã đơn và mã địa chỉ đã chọn. Khi người dùng quay lại sau một khoảng thời gian, ứng dụng tải đơn hiện tại, kiểm tra địa chỉ còn hợp lệ và tính lại phí giao hàng. Nếu giá hoặc tồn kho đã thay đổi, flow phải áp dụng quy tắc nghiệp vụ tương ứng thay vì sử dụng kết quả tính toán cũ một cách mù quáng.
+For instance, an order flow can store the order ID and selected address ID. When the user returns later, the app loads the current order, checks whether the address is still valid, and recalculates shipping fees. If prices or inventory changed, the flow must apply current business rules rather than blindly reusing old calculations.
 
-### Chọn scope theo vòng đời
+### Choosing Scopes by Lifecycle
 
-Serializable không thay thế việc chọn scope đúng. Dữ liệu đặt trong scope dài hơn sẽ tồn tại lâu hơn trong hành trình và có thể được đưa vào snapshot nhiều lần tùy cơ chế repository.
+`Serializable` does not replace picking the right scope. Data kept in longer scopes survives further across the journey and may enter multiple snapshots depending on the repository.
 
-| Scope | Phạm vi sử dụng | Gợi ý dữ liệu |
+| Scope | Usage reach | Suggested data |
 |---|---|---|
-| **requestScope** | Một request đang xử lý | Kết quả tạm chỉ dùng trong request hiện tại |
-| **viewScope** | Trong một view-state | Dữ liệu phụ trợ riêng cho màn hình |
-| **flowScope** | Một flow execution | DTO và ID cần dùng xuyên suốt các state |
-| **conversationScope** | Conversation của flow gốc và các subflow liên quan | Dữ liệu thực sự cần chia sẻ trong cùng conversation |
+| **`requestScope`** | One active request | Temporary results used only in the current request |
+| **`viewScope`** | Within one view-state | Auxiliary data private to one screen |
+| **`flowScope`** | One flow execution | DTOs and IDs needed across states |
+| **`conversationScope`** | Root flow's conversation and related subflows | Data genuinely shared within the same conversation |
 
-Không đưa mọi dữ liệu vào **conversationScope** chỉ vì muốn giữ chúng lâu hơn. Scope dài hơn có thể làm snapshot lớn, giữ dữ liệu nhạy cảm lâu hơn và khiến dữ liệu cũ khó được làm mới. Chọn scope theo nhu cầu sử dụng thực tế, đồng thời xác định lúc nào dữ liệu phải được xóa hoặc thay thế.
+Do not dump everything into **`conversationScope`** just to keep it around longer. Broader scopes bloat snapshots, retain sensitive data longer, and make stale data harder to refresh. Pick scopes based on actual usage and plan when data must be cleared or replaced.
 
-## Mẫu khôi phục dữ liệu bằng Spring bean
+## Data Recovery Pattern Using a Spring Bean
 
-Một mẫu dễ bảo trì là lưu snapshot DTO trong flow scope, sau đó gọi một Spring bean để nạp lại dữ liệu nghiệp vụ khi flow cần tiếp tục. Service được inject vào bean do Spring quản lý; nó không nằm trong DTO và không cần serialize.
+A maintainable pattern stores a snapshot DTO in flow scope and invokes a Spring bean to reload business data whenever the flow resumes. Services are injected into the Spring-managed bean; they never sit inside the DTO and never need serialization.
 
-Ví dụ component khôi phục:
+Example recovery component:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -201,9 +201,9 @@ public class CheckoutRecoveryService {
 }
 ~~~
 
-**CheckoutRecoveryService** là bean do Spring quản lý. Khi gọi **rebuildSummary**, bean truy vấn trạng thái mới nhất và tạo dữ liệu trình bày mới. **OrderSummary** cũng cần phù hợp với cơ chế lưu trữ nếu nó được đặt vào scope và snapshot sau đó; hoặc chỉ giữ nó trong phạm vi ngắn nếu chỉ dùng để render một request.
+**`CheckoutRecoveryService`** is a Spring-managed bean. When **`rebuildSummary`** runs, it queries fresh state and constructs new presentation data. **`OrderSummary`** must also fit storage rules if kept in scope for subsequent snapshots, or stay in a short-lived scope if used only to render one request.
 
-Flow có thể gọi bean trong một action-state tại điểm khôi phục đã thiết kế:
+The flow can call this bean in an action-state at the designed recovery point:
 
 ~~~xml
 <action-state id="rebuildOrderSummary">
@@ -213,42 +213,42 @@ Flow có thể gọi bean trong một action-state tại điểm khôi phục đ
 </action-state>
 ~~~
 
-Trong cấu hình này, **flowScope.checkout** là DTO đã được lưu; **checkoutRecoveryService** là bean có trong application context. Hãy thiết kế đường đi để action khôi phục được gọi trước khi view hoặc action sau đó sử dụng dữ liệu dẫn xuất. Việc một snapshot được deserialize không tự động gọi action này. Nếu flow có thể tiếp tục trực tiếp ở nhiều state, cần xác định điểm kiểm tra và khôi phục phù hợp cho từng đường đi, thay vì giả định mọi lần resume đều đi qua một action-state duy nhất.
+In this configuration, **`flowScope.checkout`** is the saved DTO and **`checkoutRecoveryService`** is a bean in the application context. Design navigation paths so the recovery action executes before any downstream view or action consumes derived data. Deserializing a snapshot does not automatically invoke this action. If a flow can resume directly at several states, define recovery/verification points for every entry path instead of assuming all resumes pass through one single action-state.
 
-Phương thức khôi phục cũng cần xử lý trường hợp dữ liệu gốc không còn tồn tại, người dùng mất quyền truy cập, đơn đã bị hủy hoặc trạng thái thanh toán đã thay đổi. Khi đó flow nên phát sinh nhánh nghiệp vụ thích hợp: thông báo, quay lại bước chỉnh sửa, khởi động lại một phần hoặc kết thúc với outcome phù hợp.
+The recovery method must also handle deleted underlying records, revoked user access, cancelled orders, or changed payment status. In those cases, the flow should follow an intentional business branch: notify the user, return to editing, partially restart, or exit with an appropriate outcome.
 
-## Xử lý dữ liệu cũ và thay đổi phiên bản
+## Handling Stale Data and Version Changes
 
-Một flow execution có thể tồn tại lâu hơn một lần deploy ứng dụng. Nếu class của DTO thay đổi giữa lúc snapshot được tạo và lúc nó được đọc lại, ứng dụng cần có chiến lược tương thích.
+A flow execution can outlive an application deployment. If a DTO class changes between snapshot creation and deserialization, the app needs a compatibility strategy.
 
-Các nguyên tắc cần xem xét:
+Guidelines to consider:
 
-- Duy trì **serialVersionUID** có chủ đích cho các lớp snapshot.
-- Thêm field mới với giá trị mặc định hoặc bước migration rõ ràng; không giả định mọi thay đổi đều tương thích.
-- Tránh đổi kiểu hoặc đổi ý nghĩa field khi snapshot cũ vẫn có thể tồn tại.
-- Nếu không thể hỗ trợ snapshot cũ, có kế hoạch hết hạn execution, thông báo người dùng và khởi động lại hành trình an toàn.
-- Khi chạy nhiều phiên bản ứng dụng đồng thời, kiểm tra khả năng đọc snapshot giữa các phiên bản trước khi triển khai rolling update.
-- Dùng version field trong DTO nếu nghiệp vụ cần chuyển đổi dữ liệu cũ sang cấu trúc mới.
+- Maintain **`serialVersionUID`** intentionally on snapshot classes.
+- Add new fields with defaults or explicit migration steps; never assume every edit stays compatible.
+- Avoid changing field types or semantics while old snapshots may still exist.
+- If old snapshots cannot be supported, plan execution expiration, user notification, and safe journey restarts.
+- When running multiple app versions side by side, test cross-version snapshot compatibility before rolling updates.
+- Include a version field in the DTO if business logic must migrate legacy data to a new layout.
 
-Ví dụ, snapshot cũ có thể chỉ lưu **shippingAddressId**, trong khi phiên bản mới cần thêm **deliveryMethod**. Khi khôi phục, ứng dụng có thể xác định version và chọn phương án mặc định phù hợp, hoặc yêu cầu người dùng xác nhận lại lựa chọn giao hàng. Không nên tự suy ra lựa chọn mới nếu điều đó có thể làm thay đổi chi phí hoặc cam kết dịch vụ.
+For example, an old snapshot may hold only **`shippingAddressId`**, while the new release adds **`deliveryMethod`**. Upon restoration, the app can inspect the version and apply a safe default or prompt the user to re-confirm delivery selection. Never silently infer a new option if doing so alters charges or service commitments.
 
-## Những lỗi thường gặp khi khôi phục
+## Common Errors During Recovery
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| **NotSerializableException** | Một đối tượng trong object graph không serialize được | Xác định lớp được nêu trong exception; thay bằng DTO/ID hoặc loại tham chiếu runtime khỏi graph |
-| **InvalidClassException** | UID hoặc cấu trúc class không tương thích với snapshot cũ | Kiểm tra phiên bản class, UID và chiến lược tương thích/migration |
-| Trường transient là null sau resume | Trường bị bỏ qua khi serialize và chưa có bước khởi tạo lại | Tái tạo dữ liệu qua Spring bean hoặc bỏ tham chiếu đó khỏi flow data |
-| Lazy loading thất bại | Entity/proxy được dùng sau khi persistence context đã đóng | Lưu ID hoặc DTO; truy vấn lại qua service trong transaction phù hợp |
-| Dữ liệu hiển thị đã lỗi thời | Snapshot chứa giá trị dẫn xuất cũ | Tính lại từ nguồn dữ liệu hiện tại và kiểm tra điều kiện nghiệp vụ |
-| Snapshot quá lớn | Lưu entity graph, file, collection hoặc dữ liệu không cần thiết | Thu nhỏ DTO, chỉ giữ dữ liệu cần tiếp tục và đặt scope ngắn hơn |
-| Resume thất bại sau deploy | Snapshot cũ không tương thích với phiên bản mới | Kiểm thử tương thích, version hóa hoặc cho execution hết hạn có kiểm soát |
+| **`NotSerializableException`** | An object in the graph is not serializable | Locate the class named in the exception; replace with DTO/ID or remove runtime reference from graph |
+| **`InvalidClassException`** | UID or class structure incompatible with old snapshot | Check class version, UID, and compatibility/migration strategy |
+| `transient` field is `null` after resume | Field skipped during serialization with no re-initialization step | Rehydrate via a Spring bean or remove reference from flow data |
+| Lazy loading failure | Entity/proxy accessed after persistence context closed | Store IDs or DTOs; re-query via service inside an active transaction |
+| Displayed data is stale | Snapshot holds old derived values | Recompute from current data sources and check business preconditions |
+| Snapshot too large | Storing entity graphs, files, collections, or unneeded data | Shrink DTO, retain only continuation data, and narrow scope |
+| Resume fails after deploy | Old snapshot incompatible with new release | Test compatibility, version DTOs, or expire executions cleanly |
 
-Khi điều tra, hãy đọc exception gốc và xác định object graph tại thời điểm repository lưu snapshot. Đừng chỉ bắt **NotSerializableException** rồi bỏ qua; việc bỏ qua có thể khiến flow tiếp tục mà thiếu dữ liệu cần thiết.
+When investigating, read the root exception and inspect the object graph at the moment the repository saves the snapshot. Never catch and swallow **`NotSerializableException`**; ignoring it can let the flow continue missing critical state.
 
-## Kiểm thử khả năng serialize và khôi phục
+## Testing Serializability and Recovery
 
-Một bài kiểm thử đơn vị có thể kiểm tra DTO bằng cách serialize rồi deserialize trong cùng phiên bản class:
+A unit test can validate a DTO by serializing and deserializing it within the same class version:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -294,40 +294,39 @@ class CheckoutSnapshotTest {
 }
 ~~~
 
-Kiểm thử trên chỉ chứng minh DTO và object graph hiện tại có thể đi qua cơ chế Java serialization. Nó không chứng minh repository Web Flow, session store, cluster replication hoặc quy trình khôi phục nghiệp vụ hoạt động đúng.
+This test proves only that the DTO and its current object graph survive Java serialization. It does not prove Web Flow's repository, session store, cluster replication, or business recovery workflow works properly.
 
-Ở mức tích hợp, cần kiểm tra thêm:
+At integration level, verify further:
 
-1. Khởi chạy flow, nhập dữ liệu và lưu những giá trị cần giữ trong scope.
-2. Tạo một request tiếp theo để repository thực hiện quy trình lưu execution theo cấu hình.
-3. Tiếp tục flow bằng execution key và xác nhận dữ liệu người dùng đã nhập vẫn còn.
-4. Kiểm tra trường transient không được giả định là đã tự khôi phục.
-5. Chạy action khôi phục và xác nhận dữ liệu dẫn xuất được nạp lại từ service.
-6. Thay đổi hoặc xóa dữ liệu nghiệp vụ gốc trước khi resume; xác nhận flow xử lý trạng thái mới đúng quy tắc.
-7. Nếu triển khai hỗ trợ session passivation, replication hoặc nhiều phiên bản ứng dụng, kiểm thử các tình huống đó trong môi trường tương ứng.
+1. Start the flow, enter data, and save required values in scope.
+2. Issue a subsequent request so the repository executes its configured persistence flow.
+3. Resume the flow using the execution key and confirm user-entered data remains intact.
+4. Verify `transient` fields are not assumed to recover automatically.
+5. Run the recovery action and confirm derived data reloads from services.
+6. Modify or delete underlying business records before resuming; verify the flow handles the updated state per business rules.
+7. If deployment uses session passivation, replication, or mixed app versions, test those scenarios in a matching environment.
 
-Với các flow quan trọng, nên kiểm thử cả trường hợp snapshot hỏng, execution hết hạn và người dùng không còn quyền truy cập. Hành trình phải có cách phục hồi rõ ràng, không để dữ liệu cũ khiến thao tác nghiệp vụ được thực hiện hai lần hoặc trái với trạng thái hiện tại.
+For critical flows, also test corrupted snapshots, expired executions, and revoked permissions. The journey must recover cleanly without letting stale data trigger duplicate operations or violate current state.
 
-## Checklist thiết kế dữ liệu có thể khôi phục
+## Checklist for Designing Recoverable Data
 
-Trước khi đưa một đối tượng vào flow scope hoặc conversation scope, hãy rà soát:
+Before placing an object into flow scope or conversation scope, review:
 
-- [ ] Đã xác định repository và cơ chế lưu execution thực tế.
-- [ ] Đã kiểm tra object graph nếu đường đi lưu trữ có serialization.
-- [ ] DTO chỉ chứa dữ liệu cần thiết, không giữ service hoặc tài nguyên runtime.
-- [ ] Các collection và phần tử bên trong đều phù hợp với cơ chế lưu trữ.
-- [ ] Trường **transient** có kế hoạch khởi tạo lại nếu ứng dụng cần dùng sau resume.
-- [ ] ID của dữ liệu nghiệp vụ được dùng để truy vấn trạng thái mới nhất khi cần.
-- [ ] Dữ liệu dẫn xuất được tính lại thay vì tin snapshot đã lỗi thời.
-- [ ] Có chiến lược tương thích khi class thay đổi hoặc snapshot cũ còn tồn tại.
-- [ ] Có kiểm thử serialize/deserialize và kiểm thử tích hợp resume flow.
-- [ ] Có xử lý cho execution hết hạn, dữ liệu không còn tồn tại và lỗi khôi phục.
+- [ ] Identified the real repository and execution persistence mechanism.
+- [ ] Audited the full object graph if persistence uses serialization.
+- [ ] DTO holds only essential data—no services or runtime resources.
+- [ ] All collections and nested elements comply with the storage mechanism.
+- [ ] Any **`transient`** fields have a rehydration plan if needed after resume.
+- [ ] Business IDs are used to query fresh state when required.
+- [ ] Derived values are recomputed instead of trusting stale snapshots.
+- [ ] Compatibility strategy exists when classes change or old snapshots remain.
+- [ ] Unit serialize/deserialize tests and flow resume integration tests exist.
+- [ ] Handling exists for expired executions, missing records, and recovery errors.
 
-## Ghi nhớ
+## Takeaways
 
-- **Serializable** là điều kiện tham gia Java serialization; toàn bộ object graph liên quan cũng phải đáp ứng cơ chế lưu trữ đang dùng.
-- **transient** bỏ qua một trường trong serialization mặc định. Trường tham chiếu thường trở thành **null** sau khi deserialize và không được Spring tự inject lại.
-- Lưu DTO nhỏ cùng ID nghiệp vụ; lấy service từ Spring container và nạp lại dữ liệu có thẩm quyền qua một bước khôi phục rõ ràng.
-- Chọn scope theo vòng đời dữ liệu. Scope dài hơn không đồng nghĩa dữ liệu đã bền vững hoặc còn đúng với trạng thái nghiệp vụ hiện tại.
-- Kiểm thử cả khả năng serialize, resume execution, khôi phục dữ liệu, tương thích phiên bản và các nhánh lỗi trước khi dựa vào flow snapshot trong môi trường triển khai.
-
+- **`Serializable`** enables participation in Java serialization; the entire referenced object graph must also match the active storage mechanism.
+- **`transient`** skips a field during default serialization. Reference fields become **`null`** after deserialization and are never automatically re-injected by Spring.
+- Store compact DTOs alongside business IDs; obtain services from the Spring container and reload authoritative data through an explicit recovery step.
+- Choose scopes by data lifecycle. Longer scopes do not guarantee data durability or consistency with current business state.
+- Test serialization, execution resumption, data recovery, version compatibility, and error branches before relying on flow snapshots in production.

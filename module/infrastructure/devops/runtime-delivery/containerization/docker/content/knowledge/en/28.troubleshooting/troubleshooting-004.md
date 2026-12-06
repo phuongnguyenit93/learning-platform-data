@@ -1,8 +1,8 @@
-# Build thất bại do ngữ cảnh, đường dẫn và quyền truy cập tệp
+# Build Failures Caused by Context, Paths, and File Permissions
 
-## 1. Vì sao Docker build thất bại dù tệp đang tồn tại trên máy?
+## 1. Why Does a Docker Build Fail Even When the File Exists on Disk?
 
-Một nhóm lỗi rất phổ biến khi đóng gói ứng dụng bằng Dockerfile hoặc BuildKit là:
+A very common group of errors when packaging applications with Dockerfile or BuildKit looks like:
 
 ```text
 failed to compute cache key: failed to calculate checksum ...
@@ -15,50 +15,50 @@ failed to solve: ... no such file or directory
 permission denied
 ```
 
-Người mới thường kiểm tra bằng mắt: “Tôi thấy tệp này trong IDE, tại sao Docker không nhìn thấy?”. Vấn đề thường không phải Docker “quên” tệp, mà là **builder có một ranh giới đầu vào và filesystem riêng**. Một path có thể tồn tại trên laptop nhưng nằm **ngoài build context**, bị `.dockerignore` loại bỏ, sai chữ hoa–chữ thường, chưa được tạo ở đúng build stage, hoặc bị chính quyền truy cập tệp ngăn cản.
+Beginners often check visually: "I can see this file in my IDE—why can't Docker see it?" Usually Docker has not "forgotten" the file; rather, **the builder operates with its own input boundary and filesystem**. A path may exist on your laptop yet sit **outside the build context**, be excluded by `.dockerignore`, differ in letter case, not yet exist in the target build stage, or be blocked by file permissions.
 
-Cần phân biệt năm lớp:
+Five distinct layers must be separated:
 
-1. **Máy/client khởi chạy build:** shell đang ở thư mục nào, chọn Docker context nào, build command có đúng positional context không?
-2. **Build context:** tập file đầu vào mà builder được phép truy cập sau các ignore rules; có thể là thư mục local, Git context, tar hoặc named context.
-3. **Dockerfile và build stages:** `COPY`/`ADD` lấy source từ context hoặc stage nào; `WORKDIR`, `RUN` và `COPY --from` dùng những path khác nhau ra sao?
-4. **Quyền truy cập:** file source có đọc được không; user nào chạy `RUN`; UID/GID/mode bits, symlink, rootless/user namespace, bind/secret mounts được áp dụng thế nào?
-5. **Builder/host:** Docker Engine, BuildKit, Buildx builder driver, Docker Desktop hoặc remote builder có thể dùng filesystem và môi trường khác máy đang gõ lệnh.
+1. **Client/machine launching the build:** which directory is the shell in, which Docker context is active, and what positional context argument was passed to the build command?
+2. **Build context:** the set of input files the builder is allowed to read after ignore rules; this may be a local directory, Git context, tar stream, or named context.
+3. **Dockerfile and build stages:** where `COPY`/`ADD` read sources from (context vs. stage), and how `WORKDIR`, `RUN`, and `COPY --from` interpret paths.
+4. **Permissions:** can the source file be read; which user executes `RUN`; how do UID/GID/mode bits, symlinks, rootless/user namespaces, and bind/secret mounts apply?
+5. **Builder/host:** Docker Engine, BuildKit, Buildx builder drivers, Docker Desktop, or remote builders can have a different filesystem and environment from the machine running the CLI.
 
 ```mermaid
 flowchart TD
-    Shell["Thư mục làm việc / CLI args"] --> Context["Chọn build context\nthư mục / Git / tar"]
-    Context --> Filter[".dockerignore và ignore rules"]
-    Filter --> Builder["BuildKit / Docker builder\nnhận inputs có hiệu lực"]
+    Shell["Working directory / CLI args"] --> Context["Select build context\ndirectory / Git / tar"]
+    Context --> Filter[".dockerignore and ignore rules"]
+    Filter --> Builder["BuildKit / Docker builder\nreceives effective inputs"]
     Dockerfile["Dockerfile\nCOPY / ADD / RUN / --from"] --> Builder
-    Builder --> Stage["Filesystem từng build stage\nWORKDIR / USER / mounts"]
-    Stage --> Result{"Build thành công?"}
-    Result -->|Không| Diagnose["Phân loại nguồn lỗi:\ncontext / ignore / path / permission / command"]
-    Result -->|Có| Artifact["Image được tạo\nxác minh artifact và test"]
+    Builder --> Stage["Per-stage filesystem\nWORKDIR / USER / mounts"]
+    Stage --> Result{"Build succeeded?"}
+    Result -->|No| Diagnose["Classify failure source:\ncontext / ignore / path / permission / command"]
+    Result -->|Yes| Artifact["Image created\nverify artifact and test"]
 ```
 
-Bài thuộc chương **Sự cố và chẩn đoán** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Chủ đề giúp ứng dụng kiến thức Docker Engine, image/layers, Dockerfile, BuildKit, Compose và kiểm soát bảo mật chuỗi cung ứng vào một quy trình có thể lặp lại: **đọc lỗi → xác định phạm vi path → kiểm tra quyền → sửa tối thiểu → xây lại và xác minh**.
+This lesson belongs to the **Troubleshooting and Diagnostics** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. It applies knowledge of Docker Engine, images/layers, Dockerfile, BuildKit, Compose, and supply-chain security controls into a repeatable workflow: **read error → scope path → inspect permissions → apply minimal fix → rebuild and verify**.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích chính xác **build context**, Dockerfile path, current working directory và stage filesystem.
-- Xác định nguồn của `COPY` và `ADD`, sự khác nhau giữa `COPY src dest` và `COPY --from=build src dest`.
-- Chẩn đoán thông báo `failed to compute cache key`, `not found`, `lstat`, `no such file or directory` và `permission denied` mà không nhầm lỗi ở những tầng khác nhau.
-- Kiểm tra `.dockerignore`, Dockerfile-specific ignore file, đường dẫn tương đối, chữ hoa–thường và symlinks.
-- Phân biệt lỗi nguồn trên **máy host** với lỗi chạy `RUN` dưới `USER` không có quyền trong **build stage**.
-- Dùng `docker build --progress=plain`, `docker compose config`, `docker inspect` và lệnh kiểm tra filesystem để thu bằng chứng.
-- Thực hiện lab tái hiện lỗi context và ignore rule, sau đó sửa đúng thay vì dùng `--no-cache` hay `--privileged` để thử may rủi.
-- Thiết kế workflow build an toàn, có `.dockerignore` hạn chế secrets, dependencies được khóa, build reproducibility và kiểm tra artifact.
+- Explain **build context**, Dockerfile path, current working directory, and stage filesystem accurately.
+- Identify the source of `COPY` and `ADD`, and distinguish `COPY src dest` from `COPY --from=build src dest`.
+- Diagnose `failed to compute cache key`, `not found`, `lstat`, `no such file or directory`, and `permission denied` without confusing layers.
+- Check `.dockerignore`, Dockerfile-specific ignore files, relative paths, case sensitivity, and symlinks.
+- Separate **host input** errors from errors where `RUN` executes under an unprivileged `USER` inside a **build stage**.
+- Use `docker build --progress=plain`, `docker compose config`, `docker inspect`, and filesystem inspection commands to gather evidence.
+- Run a lab reproducing context and ignore-rule failures and fix them properly instead of guessing with `--no-cache` or `--privileged`.
+- Design a secure build workflow with `.dockerignore` excluding secrets, locked dependencies, build reproducibility, and artifact verification.
 
-> **Giới hạn:** Các ví dụ được trình bày cho Docker Engine/BuildKit và Compose v2, shell POSIX trên host, Linux image. Docker Desktop, Windows/PowerShell, Git context và remote Buildx drivers có thể khác cách xử lý path/permissions. Lệnh lab chỉ dùng thư mục riêng được phép và image Alpine công khai. Không thực thi Docker build trên host khi soạn tài liệu; không sửa hoặc đọc file ngoài cặp bài được giao.
+> **Scope note:** Examples target Docker Engine/BuildKit and Compose v2 on a POSIX host shell with Linux images. Docker Desktop, Windows/PowerShell, Git contexts, and remote Buildx drivers may differ in path/permission handling. Lab commands use only a dedicated authorized directory and public Alpine images.
 
-## 2. Bốn vị trí path thường bị nhầm
+## 2. Four Path Contexts Commonly Confused
 
-### 2.1. Current working directory của shell
+### 2.1. Current Working Directory of the Shell
 
-Giả sử cấu trúc repository:
+Suppose a repository has this layout:
 
 ```text
 store-api/
@@ -70,43 +70,43 @@ store-api/
         └── ...
 ```
 
-Đứng trong `store-api/` và chạy:
+Standing in `store-api/` and running:
 
 ```bash
 pwd
 docker build -t local/store-api:dev .
 ```
 
-Dấu `.` cuối câu lệnh là **build context directory**; ở ví dụ này nó tương ứng `store-api/`. Dấu chấm không phải “lấy file Dockerfile” hay “lấy đường dẫn container”; nó là một đối số có tác động tới các source mà builder có quyền đọc.
+The trailing `.` is the **build context directory**; here it corresponds to `store-api/`. The dot does not mean "pick the Dockerfile" or "use container directory"; it is an argument governing which source files the builder can read.
 
-Nếu đứng ở thư mục cha:
+If standing in the parent directory:
 
 ```bash
 docker build -t local/store-api:dev ./store-api
 ```
 
-thì context vẫn là `store-api/`. Đừng bỏ qua đối số context khi sao chép lệnh từ tài liệu vào CI/CD vì working directory trong pipeline có thể khác máy phát triển.
+the context is still `store-api/`. Never omit the context argument when copying commands from docs into CI/CD, as pipeline working directories often differ from local development machines.
 
-### 2.2. `-f` chọn Dockerfile, không chọn context
+### 2.2. `-f` Selects the Dockerfile, Not the Context
 
 ```bash
-# Đứng ở root repository:
+# Run from repository root:
 docker build \
   -f docker/Dockerfile \
   -t local/store-api:dev \
   .
 ```
 
-- `-f docker/Dockerfile` chỉ định **Dockerfile được đọc**.
-- `.` là **build context root**, ở đây vẫn là repository root.
-- Nếu Dockerfile nằm trong thư mục `docker/`, `COPY src/ /app/src/` vẫn lấy `src/` từ **context root**, không phải tự tìm `docker/src/`.
-- Nếu thay đối số cuối thành `./docker`, context chuyển sang `docker/`; khi đó `COPY src/` có thể thất bại vì `src/` không nằm trong context mới.
+- `-f docker/Dockerfile` specifies **which Dockerfile to read**.
+- `.` is the **build context root**, here still the repository root.
+- Even though the Dockerfile lives in `docker/`, `COPY src/ /app/src/` reads `src/` from the **context root**, not `docker/src/`.
+- If you change the last argument to `./docker`, the context switches to `docker/`; `COPY src/` will then fail because `src/` is not inside the new context.
 
-Tách hai câu hỏi: **Dockerfile nào chạy?** và **Dockerfile được phép nhìn những file nào?**
+Separate two questions: **Which Dockerfile runs?** and **Which files is the Dockerfile allowed to see?**
 
-### 2.3. `WORKDIR` nằm bên trong filesystem của build stage
+### 2.3. `WORKDIR` Lives Inside the Build Stage Filesystem
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -115,15 +115,15 @@ COPY src/config.txt ./config.txt
 RUN cat ./config.txt
 ```
 
-Khi context có `src/config.txt`:
+When the context contains `src/config.txt`:
 
-- Source `src/config.txt` của `COPY` được giải quyết từ **build context root**.
-- Destination `./config.txt` được giải quyết trong container stage theo `WORKDIR /opt/app` → `/opt/app/config.txt`.
-- `RUN cat ./config.txt` là lệnh shell/executable chạy **bên trong build stage**, nên đọc file vừa copy ở `/opt/app/config.txt`.
+- Source `src/config.txt` in `COPY` resolves relative to the **build context root**.
+- Destination `./config.txt` resolves inside the container stage relative to `WORKDIR /opt/app` → `/opt/app/config.txt`.
+- `RUN cat ./config.txt` is a shell/executable command running **inside the build stage**, so it reads the copied file at `/opt/app/config.txt`.
 
-**WORKDIR không đổi chỗ Docker tìm COPY source.** Đây là gốc của nhiều lỗi “Tôi đặt WORKDIR rồi, sao COPY không thấy file?”
+**`WORKDIR` does not change where Docker looks for `COPY` sources.** That misconception is behind many "I set `WORKDIR`, why can't `COPY` find the file?" errors.
 
-### 2.4. `COPY --from` lấy file trong stage/image khác
+### 2.4. `COPY --from` Reads from Another Stage or Image
 
 ```dockerfile
 FROM alpine:3.21 AS builder
@@ -136,24 +136,24 @@ COPY --from=builder /work/out/message.txt /app/message.txt
 CMD ["cat", "/app/message.txt"]
 ```
 
-Ở đây `/work/out/message.txt` là path **trong filesystem của stage builder**, không phải file `/work/out/message.txt` của host. Nếu stage đầu tiên không tạo file đó, BuildKit có thể báo `not found`/`failed to calculate checksum` dù trong repository có một file cùng tên.
+Here `/work/out/message.txt` is a path **in the `builder` stage's filesystem**, not `/work/out/message.txt` on the host. If the first stage fails to create that file, BuildKit reports `not found`/`failed to calculate checksum` even if a file with the same name exists in your repository.
 
-**Nhớ nhanh:**
+**Quick reference:**
 
-| Vị trí path | Ví dụ | Cách giải quyết |
+| Path context | Example | How it resolves |
 | --- | --- | --- |
-| Shell filesystem | `./src` trong lệnh `docker build ... .` | Relative với working directory của client |
-| Build context root | Source `src/config.txt` trong `COPY` | Relative với context root và sau ignore rules |
-| Dockerfile location | `docker/Dockerfile` qua `-f` | Chọn recipe; không đổi context root |
-| Stage destination | `./config.txt` sau `WORKDIR /opt/app` | Relative với WORKDIR/stage filesystem |
-| `RUN` source | `cat /opt/app/config.txt` | Tệp tồn tại trong filesystem của stage tại thời điểm RUN |
-| `COPY --from=build` | `/out/app.jar` | Path ở filesystem của stage/image/context được chọn bởi --from |
+| Shell filesystem | `./src` in `docker build ... .` | Relative to client working directory |
+| Build context root | Source `src/config.txt` in `COPY` | Relative to context root after ignore rules |
+| Dockerfile location | `docker/Dockerfile` via `-f` | Selects recipe; does not move context root |
+| Stage destination | `./config.txt` after `WORKDIR /opt/app` | Relative to `WORKDIR`/stage filesystem |
+| `RUN` source | `cat /opt/app/config.txt` | File existing in stage filesystem when `RUN` executes |
+| `COPY --from=build` | `/out/app.jar` | Path in filesystem of stage/image/context named by `--from` |
 
-## 3. Build context: ranh giới được phép truy cập của builder
+## 3. Build Context: The Builder's Permitted Input Boundary
 
-### 3.1. `COPY` không đọc tùy ý mọi đường dẫn trên host
+### 3.1. `COPY` Cannot Read Arbitrary Host Paths
 
-Ví dụ:
+Example:
 
 ```text
 workspace/
@@ -165,7 +165,7 @@ workspace/
         └── App.java
 ```
 
-Đứng ở `service/` và chạy:
+Standing in `service/` and running:
 
 ```bash
 docker build -f Dockerfile -t local/service:dev .
@@ -178,42 +178,42 @@ FROM alpine:3.21
 COPY ../shared-config/app.properties /app/app.properties
 ```
 
-Lệnh này **không phải cách đáng tin cậy để đọc file bên ngoài context**. Docker/BuildKit xử lý đường dẫn `COPY` theo ranh giới context và quy tắc chuẩn hóa path; nó không cho phép Dockerfile tự thoát ra thư mục cha để lấy một file tùy ý. Vì thế, việc file `../shared-config/app.properties` có thật trên host không chứng minh builder có thể COPY nó.
+This is **not a reliable way to read files outside the context**. Docker/BuildKit evaluates `COPY` paths within the context boundary and path-normalization rules; it does not let a Dockerfile escape into parent directories to grab arbitrary host files. Thus `../shared-config/app.properties` existing on the host does not mean the builder can `COPY` it.
 
-Giải pháp đúng là thiết kế **context phù hợp** với các file cần build:
+The proper solution is choosing an **appropriate context** containing all needed build files:
 
 ```bash
-# Chạy từ thư mục workspace; cho root workspace làm context.
+# Run from workspace; use workspace root as context.
 docker build \
   -f service/Dockerfile \
   -t local/service:dev \
   .
 ```
 
-Trong Dockerfile được dùng với context root `workspace/`:
+In the Dockerfile used with context root `workspace/`:
 
 ```dockerfile
 COPY shared-config/app.properties /app/app.properties
 COPY service/src/ /app/src/
 ```
 
-**Cẩn trọng:** Mở rộng context từ `service/` lên `workspace/` cũng làm tăng phạm vi file có thể được gửi tới builder. Cần `.dockerignore` tại context root và rà soát secrets/PII trước khi build; **không mở rộng context lên cả home directory** chỉ để COPY một file.
+**Caution:** Expanding the context from `service/` to `workspace/` also widens what files can be sent to the builder. Ensure `.dockerignore` sits at the context root and audit for secrets/PII before building; **never expand the context to your entire home directory** just to `COPY` one file.
 
-### 3.2. Build context có thể không phải thư mục local
+### 3.2. Build Contexts Are Not Always Local Directories
 
-Những dạng build inputs có thể bao gồm:
+Build input types include:
 
-- **Local directory context:** `docker build .`; file set chịu ảnh hưởng `.dockerignore`.
-- **Git context:** BuildKit/Buildx có thể lấy source trực tiếp từ Git repository/tag/ref theo quyền phù hợp; filesystem “được nhìn thấy” theo snapshot Git, submodules và builder capabilities, **không mặc nhiên giống working tree chưa commit trên laptop**.
-- **Tar context:** Nội dung tar/tar stream được dùng làm context tùy cú pháp.
-- **Empty/text context:** Dockerfile được cấp qua stdin mà **không có filesystem context**; `COPY` source local có thể không dùng được.
-- **Named build contexts:** `--build-context name=...` giúp BuildKit lấy file từ context bổ sung có tên, dùng qua cú pháp hỗ trợ như `COPY --from=name` hoặc build mount.
+- **Local directory context:** `docker build .`; file set filtered by `.dockerignore`.
+- **Git context:** BuildKit/Buildx can fetch sources directly from a Git repo/tag/ref with appropriate auth; visible files follow the Git snapshot, submodules, and builder capabilities, **not uncommitted files in your local working tree**.
+- **Tar context:** A tar archive or stream serves as context depending on syntax.
+- **Empty/text context:** Dockerfile supplied via stdin with **no filesystem context**; local `COPY` sources are unavailable.
+- **Named build contexts:** `--build-context name=...` supplies extra named contexts usable via `COPY --from=name` or build mounts.
 
-Đừng giải thích mọi lỗi `COPY` bằng “chạy Docker ở sai thư mục”; trước tiên phải nhận diện **loại context** builder đang dùng.
+Do not blame every `COPY` failure on "running Docker from the wrong directory"; identify **which context type** the builder is using first.
 
-### 3.3. Lệnh dùng Dockerfile từ stdin: hai trường hợp khác nhau
+### 3.3. Dockerfile via Stdin: Two Very Different Forms
 
-Dạng có **context từ thư mục hiện tại**:
+Form **with current directory context**:
 
 ```bash
 docker build -f - . <<'DOCKERFILE'
@@ -222,9 +222,9 @@ COPY src/ /app/src/
 DOCKERFILE
 ```
 
-Ở đây dấu `.` vẫn là local context; Dockerfile đến từ stdin qua `-f -`. Dù Dockerfile không nằm trong thư mục, `COPY src/` có thể hoạt động nếu context chứa `src/`.
+Here `.` provides the local context while `-f -` reads the Dockerfile from stdin. Even though the Dockerfile is not on disk in that folder, `COPY src/` works if the context contains `src/`.
 
-Dạng **Dockerfile qua stdin mà không truyền filesystem context**:
+Form **with Dockerfile via stdin and no filesystem context**:
 
 ```bash
 docker build - <<'DOCKERFILE'
@@ -233,11 +233,11 @@ COPY src/ /app/src/
 DOCKERFILE
 ```
 
-Dạng này sử dụng input Dockerfile text/no filesystem build context; source `src/` local không được cung cấp, nên `COPY` sẽ thất bại. **Một dấu chấm trong command có thể quyết định builder có file đầu vào hay không.**
+This form passes only Dockerfile text with no filesystem build context; local `src/` is absent, so `COPY` fails. **A single dot in the command can determine whether the builder receives any input files.**
 
-### 3.4. Đoạn log “transferring context” không chứng minh tất cả file đã có
+### 3.4. "Transferring Context" Logs Do Not Prove All Files Are Included
 
-Với BuildKit:
+With BuildKit:
 
 ```bash
 docker build \
@@ -247,7 +247,7 @@ docker build \
   .
 ```
 
-Bạn có thể thấy:
+You may see:
 
 ```text
 [internal] load build context
@@ -255,26 +255,26 @@ Bạn có thể thấy:
 [internal] load build definition from Dockerfile
 ```
 
-BuildKit có thể gửi file theo nhu cầu, tận dụng cache hoặc tối ưu truyền dữ liệu. **Context transfer size nhỏ không tự chứng minh file đã bị ignore**, và context transfer size lớn không chứng minh file cần `COPY` có tồn tại đúng path. Luôn đối chiếu path thật, ignore rules và instruction bị lỗi.
+BuildKit transfers files on demand, leverages caching, and optimizes data transfer. **A small context transfer size does not prove a file was ignored**, and a large transfer size does not prove the file needed by `COPY` sits at the right path. Always check actual paths, ignore rules, and the failing instruction.
 
-### 3.5. Docker Engine remote khác remote Git context và Buildx driver
+### 3.5. Remote Docker Engine vs. Remote Git Context vs. Buildx Driver
 
-Một số vị trí hay bị đánh đồng:
+Common points of confusion:
 
-- Khi CLI dùng **local directory context**, Docker client/BuildKit frontend chuyển các input cần thiết từ client side theo cơ chế build. Việc builder chạy trên remote host **không có nghĩa** mọi file host remote tự thành context.
-- Khi dùng **runtime bind mount**, path thường được giải quyết ở **Docker daemon host**, không tương đương build context packaging.
-- Khi dùng **remote Git context**, builder lấy Git snapshot qua URL/credentials tại môi trường build và có thể không thấy uncommitted files trên client.
-- Khi dùng **Buildx docker-container/remote builder**, builder có file system/cache/credential boundary riêng. Cần xác minh driver và build context mà pipeline thực sự chỉ định.
+- When CLI uses a **local directory context**, the Docker client/BuildKit frontend streams required inputs from the client side per build mechanics. Running the builder on a remote host **does not turn arbitrary files on that remote host into build context**.
+- With a **runtime bind mount**, paths normally resolve on the **Docker daemon host**, unlike build context packaging.
+- With a **remote Git context**, the builder fetches a Git snapshot via URL/credentials in the build environment and does not see uncommitted files on the client.
+- With a **Buildx `docker-container`/remote builder**, the builder has its own filesystem/cache/credential boundary. Verify which driver and build context the pipeline actually specifies.
 
-Vì thế, một bản build local thành công nhưng CI thất bại có thể do Git snapshot không có file mới, case-sensitive filesystem, quyền hoặc path/context khác chứ không phải do Docker Engine “đổi cách đọc Dockerfile”.
+That is why a local build can succeed while CI fails due to an uncommitted file, a case-sensitive filesystem, permissions, or a different context—not because Docker Engine "changed how it reads Dockerfiles."
 
-## 4. `.dockerignore`: file hiện diện nhưng bị loại trước `COPY`
+## 4. `.dockerignore`: File Exists on Disk Yet Is Excluded Before `COPY`
 
-### 4.1. `.dockerignore` được áp dụng ở đâu?
+### 4.1. Where Does `.dockerignore` Apply?
 
-Docker tìm ignore file ở **build context root** đối với local directory context trong workflow thông thường. File này dùng để loại các path khỏi context hiệu lực gửi đến builder, nhằm giảm dữ liệu không cần thiết và tránh chuyển secrets/cache lên builder.
+Docker looks for an ignore file at the **build context root** for local directory contexts in standard workflows. It filters paths out of the effective context sent to the builder, reducing unnecessary transfers and keeping secrets/caches from reaching the builder.
 
-Ví dụ:
+Example:
 
 ```text
 app/
@@ -296,35 +296,35 @@ coverage
 *.key
 ```
 
-Khi Dockerfile có:
+When the Dockerfile has:
 
 ```dockerfile
 COPY package.json package-lock.json ./
 COPY src/ ./src/
 ```
 
-builder có thể đọc hai files package và `src/` nếu chúng thực sự nằm trong context. Thư mục `node_modules` bị loại là **có chủ đích**; dependencies nên được cài trong build stage từ lockfile.
+the builder can read the two package files and `src/` if present in the context. `node_modules` is **intentionally** excluded; dependencies should be installed inside the build stage from the lockfile.
 
-**Lưu ý bảo mật:** `.dockerignore` làm giảm context được gửi, nhưng không thay thế secrets manager và không xóa secret đã từng được đưa vào một image layer trước đó. Nếu build cần credentials, dùng BuildKit secret mounts/SSH forwarding theo quyền được cấp thay vì `COPY .env`/`ARG TOKEN`.
+**Security note:** `.dockerignore` shrinks the sent context, yet it does not replace a secrets manager and cannot erase secrets already baked into an earlier image layer. If a build needs credentials, use BuildKit secret mounts or authorized SSH forwarding instead of `COPY .env`/`ARG TOKEN`.
 
-### 4.2. Pattern ignore có thể vô tình loại đúng file cần COPY
+### 4.2. Ignore Patterns Can Accidentally Exclude Required Files
 
-Ví dụ:
+Example:
 
 ```dockerignore
 *.json
 node_modules
 ```
 
-Nhưng Dockerfile:
+Yet the Dockerfile has:
 
 ```dockerfile
 COPY package.json package-lock.json ./
 ```
 
-Cả hai file `*.json` có thể bị loại, làm `COPY` thất bại dù nằm ngay trên host.
+Both `.json` files get excluded, causing `COPY` to fail despite existing on the host.
 
-Sửa bằng cách **thu hẹp pattern**:
+Fix by **narrowing patterns**:
 
 ```dockerignore
 node_modules
@@ -332,7 +332,7 @@ coverage
 .git
 ```
 
-hoặc sử dụng exception có kiểm chứng:
+or using targeted exceptions:
 
 ```dockerignore
 *.json
@@ -340,11 +340,11 @@ hoặc sử dụng exception có kiểm chứng:
 !package-lock.json
 ```
 
-Docker ignore rules có cú pháp khác `.gitignore` ở một số chi tiết và hỗ trợ negation `!`; thứ tự pattern là quan trọng. Khi nhiều rule khớp cùng path, rule khớp cuối có thể quyết định kết quả. Đừng sửa thành một pattern quá rộng để file “lọt qua” rồi vô ý chuyển secret/config vào image.
+Docker ignore rules differ from `.gitignore` in certain details and support `!` negation; pattern order matters. When multiple rules match a path, the last matching rule typically wins. Never fix by writing an overly broad exception that lets secrets/configs slip into the image.
 
-### 4.3. Dockerfile-specific ignore file
+### 4.3. Dockerfile-Specific Ignore Files
 
-Một số Docker/BuildKit workflows hỗ trợ file ignore đặt cạnh Dockerfile có tên dạng `<Dockerfile-name>.dockerignore`, ví dụ:
+Some Docker/BuildKit workflows support an ignore file next to the Dockerfile named `<Dockerfile-name>.dockerignore`, for example:
 
 ```text
 repository/
@@ -355,17 +355,17 @@ repository/
     └── build.Dockerfile.dockerignore
 ```
 
-Lệnh:
+Command:
 
 ```bash
 docker build -f docker/build.Dockerfile .
 ```
 
-Dockerfile-specific ignore file có thể có **ưu tiên so với** `.dockerignore` ở context root theo cơ chế Docker hỗ trợ; phải kiểm tra cả hai thay vì chỉ xem root `.dockerignore` rồi cho rằng một file có mặt trong context. Khi debugging, xem đúng Dockerfile mà CLI/Compose chọn và ignore file có hiệu lực theo builder version.
+A Dockerfile-specific ignore file can take **precedence over** the root `.dockerignore` per Docker's supported behavior; inspect both rather than assuming root `.dockerignore` tells the whole story. When debugging, check which Dockerfile CLI/Compose picks and which ignore file applies for that builder version.
 
-### 4.4. `.dockerignore` không tự bảo vệ runtime bind mounts
+### 4.4. `.dockerignore` Does Not Protect Runtime Bind Mounts
 
-Một Compose dev service:
+A Compose dev service:
 
 ```yaml
 services:
@@ -375,40 +375,40 @@ services:
       - "./src:/app/src:ro"
 ```
 
-`.dockerignore` được thiết kế cho **build context**, không quyết định thư mục `./src` có được gắn vào container lúc runtime hay không. Tương tự, việc một file bị ignore bởi Git không nhất thiết loại khỏi local Docker build context, và ngược lại.
+`.dockerignore` governs the **build context**; it does not control whether `./src` gets mounted into the container at runtime. Likewise, a file ignored by Git is not automatically excluded from a local Docker build context, and vice versa.
 
-**Bốn ignore/visibility layers khác nhau:**
+**Four distinct ignore/visibility layers:**
 
-| Nơi | Cơ chế | Mục đích |
+| Location | Mechanism | Purpose |
 | --- | --- | --- |
-| Git repository | `.gitignore`, tracked/untracked | Kiểm soát version control |
-| Docker local build context | `.dockerignore` | Giảm context/input gửi builder |
-| Build stage filesystem | `COPY`/`RUN`/mounts | Các file có trong image layer/stage |
-| Runtime container filesystem | Bind/named volumes, tmpfs | File nào được process đọc sau tạo container |
+| Git repository | `.gitignore`, tracked/untracked | Version control |
+| Docker local build context | `.dockerignore` | Filters context/inputs sent to builder |
+| Build stage filesystem | `COPY`/`RUN`/mounts | Files present in image layers/stages |
+| Runtime container filesystem | Bind/named volumes, tmpfs | Files readable by the process after container creation |
 
-Không được kết luận “Git có file” nghĩa là Docker có file, hoặc “Docker runtime container nhìn thấy file” nghĩa là `COPY` có thể đưa file đó vào image.
+Never conclude "Git has the file" means Docker has it, or "the running container sees the file" means `COPY` will package it into the image.
 
-## 5. Cách đọc lỗi: phân biệt context, path và quyền
+## 5. Reading Errors: Distinguishing Context, Path, and Permissions
 
-### 5.1. Những nhóm lỗi thường gặp
+### 5.1. Common Error Patterns
 
-| Mảnh thông báo | Nguồn lỗi thường gặp | Câu hỏi đầu tiên |
-| --- | --- | --- |
-| `failed to calculate checksum ... not found` | BuildKit không tìm được source trong context/stage được chọn | Context root nào? Có bị ignore? Stage nào? |
-| `failed to compute cache key` | BuildKit không có input cần để tính cache key, thường do file thiếu/ignore/path | Instruction COPY/RUN mount nào đang đọc nguồn nào? |
-| `COPY failed: file not found in build context or excluded by .dockerignore` | Source `COPY` không được gửi | File có tồn tại **trong context hiệu lực** không? |
-| `lstat ... no such file or directory` | Path không tồn tại ở nơi đang truy cập | Đây là host path, stage path hay mount path? |
-| `COPY --from=build ... not found` | Artifact không xuất hiện ở build stage được tham chiếu | Build stage tạo output ở đâu, target gì? |
-| `/bin/sh: ...: not found` trong `RUN` | Command/binary không có hoặc working directory sai | Có thật executable bên trong stage? |
-| `Permission denied` trong `RUN` | User của build stage không thể đọc/ghi/thực thi | `USER` hiện tại, UID/GID, mode bits, dir traversal? |
-| `failed to read ... permission denied` khi gửi context | Client/builder không thể đọc input file hoặc thư mục | Host filesystem ACL/permissions, file sharing, builder mode? |
-| `operation not permitted` | Capability, LSM, seccomp, mount/FS policy hoặc userns giới hạn | Quyền nào thật sự được yêu cầu và ở tầng nào? |
-| `no space left on device` | Builder/daemon filesystem hoặc inodes/quota hết | Docker Root Dir/builder disk nào đầy? |
-| `invalid reference format` | Sai cú pháp image reference | Lỗi có xảy ra trước bước COPY không? |
+| Message fragment | Typical error source | First question |
+|---|---|---|
+| `failed to calculate checksum ... not found` | BuildKit cannot find source in chosen context/stage | Which context root? Ignored? Which stage? |
+| `failed to compute cache key` | BuildKit lacks input needed for cache key (missing/ignored/wrong path) | Which `COPY`/`RUN --mount` instruction reads which source? |
+| `COPY failed: file not found in build context or excluded by .dockerignore` | `COPY` source was not sent | Does the file exist **in the effective context**? |
+| `lstat ... no such file or directory` | Path missing where accessed | Is this a host path, stage path, or mount path? |
+| `COPY --from=build ... not found` | Artifact missing in referenced build stage | Where did the build stage write its output, and which target? |
+| `/bin/sh: ...: not found` in `RUN` | Command/binary missing or wrong working dir | Does the executable actually exist in the stage? |
+| `Permission denied` in `RUN` | Build stage user lacks read/write/exec | Current `USER`, UID/GID, mode bits, dir traversal? |
+| `failed to read ... permission denied` sending context | Client/builder cannot read input file/dir | Host filesystem ACL/permissions, file sharing, builder mode? |
+| `operation not permitted` | Capability, LSM, seccomp, mount/FS policy, or userns restriction | Which privilege is needed and at what layer? |
+| `no space left on device` | Builder/daemon filesystem, inodes, or quota full | Which Docker Root Dir/builder disk is full? |
+| `invalid reference format` | Malformed image reference syntax | Did the error occur before `COPY`? |
 
-Thông báo cụ thể thay đổi giữa Docker Engine, BuildKit, frontend và platform. **Không suy nguyên nhân duy nhất từ một chuỗi lỗi**: cần xác định **instruction đang FAIL** và filesystem/actor tương ứng.
+Exact messages vary across Docker Engine, BuildKit, frontends, and platforms. **Do not deduce a single cause from one error string**: identify the **failing instruction** and the corresponding filesystem/actor.
 
-### 5.2. Quy trình đọc BuildKit log theo bước
+### 5.2. Step-by-Step BuildKit Log Reading
 
 ```bash
 docker build \
@@ -419,31 +419,31 @@ docker build \
   .
 ```
 
-`--pull=false` trong ví dụ chỉ biểu thị không chủ động ép kiểm tra base image mới ở lệnh này, **không đảm bảo builder không cần mạng** khi image/dependencies chưa sẵn hoặc Dockerfile tải thứ khác. Trong security-sensitive environments, base image digest và registry policy phải được quản trị.
+`--pull=false` here only means not forcing a fresh check for newer base images on this command; **it does not guarantee an offline build** if base images are missing or the Dockerfile fetches external dependencies. In security-sensitive environments, base image digests and registry policies must still be governed.
 
-Nhìn thứ tự:
+Check in order:
 
-1. `load build definition from Dockerfile` có thất bại vì path Dockerfile?
-2. `load .dockerignore` có đang dùng rules nào?
-3. `load build context` có thành công?
-4. Step `COPY` hoặc `RUN --mount` nào đang báo `not found`?
-5. Nếu `RUN` fail, lệnh bên trong stage đang chạy với `USER` nào?
-6. Nếu lỗi ở remote source/registry/SSH, có phải vấn đề credentials/transport chứ không phải file local?
-7. Có output logs bị trộn từ nhiều stages chạy song song không? `--progress=plain` giúp đọc nhưng vẫn cần nhận diện đúng step.
+1. Did `load build definition from Dockerfile` fail due to the Dockerfile path?
+2. Which rules did `load .dockerignore` apply?
+3. Did `load build context` succeed?
+4. Which `COPY` or `RUN --mount` step reported `not found`?
+5. If `RUN` failed, which `USER` is running inside that stage?
+6. If the failure is on a remote source/registry/SSH, is it a credentials/transport issue rather than a local file?
+7. Are log lines interleaved from parallel stages? `--progress=plain` helps readability, yet you still must match the exact step.
 
-Không bật `--no-cache` như bước đầu tiên cho tất cả lỗi. Cache không thể làm một file bị `.dockerignore` loại bỏ tự xuất hiện trở lại trong context.
+Never treat `--no-cache` as a universal first step. Disabling cache cannot make a file excluded by `.dockerignore` reappear in the context.
 
-### 5.3. Ba chữ “not found” có ba nơi khác nhau
+### 5.3. Three "Not Found" Errors in Three Different Places
 
-**Case A — source thiếu khỏi context:**
+**Case A — Source missing from context:**
 
 ```dockerfile
 COPY settings.yaml /app/settings.yaml
 ```
 
-Nếu `settings.yaml` không nằm trong context hoặc bị ignore, builder thất bại trước khi có artifact đích.
+If `settings.yaml` is outside the context or ignored, the builder fails before reaching the destination path.
 
-**Case B — file thiếu trong stage:**
+**Case B — File missing inside stage:**
 
 ```dockerfile
 FROM alpine:3.21
@@ -451,9 +451,9 @@ WORKDIR /work
 RUN cat settings.yaml
 ```
 
-Dù context có `settings.yaml`, file đó **chưa được COPY** vào `/work`, nên `RUN cat` thất bại.
+Even if the context has `settings.yaml`, it **has not been copied** into `/work`, so `RUN cat` fails.
 
-**Case C — artifact không có ở stage trước:**
+**Case C — Artifact missing in previous stage:**
 
 ```dockerfile
 FROM alpine:3.21 AS build
@@ -463,24 +463,24 @@ FROM alpine:3.21
 COPY --from=build /out/app.bin /app/app.bin
 ```
 
-Stage trước tạo `server.bin`, không tạo `app.bin`; sửa đúng output path hoặc lệnh tạo artifact, **không sửa .dockerignore** nếu source đang lấy từ stage chứ không lấy từ context.
+The prior stage produced `server.bin`, not `app.bin`; fix the output path or generator command, **not `.dockerignore`**, since the source comes from a stage rather than the context.
 
-### 5.4. Bảo mật: log lỗi có thể chứa path/metadata nhạy cảm
+### 5.4. Security: Error Logs Can Leak Sensitive Paths and Metadata
 
-Build logs có thể hiện tên private registry, source path, dependency URLs và đôi khi vô tình in biến môi trường hoặc token từ scripts. Khi chia sẻ lỗi:
+Build logs may expose private registry names, source paths, dependency URLs, and sometimes accidental environment variables or tokens from scripts. When sharing errors:
 
-- Chỉ lấy bước lỗi và đoạn log cần thiết, che token/credential.
-- Ghi Dockerfile instruction, context path, builder driver và phiên bản.
-- Không paste full `docker build --build-arg SECRET=...` nếu từng dùng secret sai cách.
-- Nếu có dấu hiệu secret bị COPY/bake vào image, ưu tiên incident response/rotation theo policy, không chỉ thêm một dòng .dockerignore rồi coi là đã hết rủi ro.
+- Include only the failing step and relevant snippet, redacting tokens/credentials.
+- Record the Dockerfile instruction, context path, builder driver, and versions.
+- Never paste a full `docker build --build-arg SECRET=...` if secrets were passed improperly.
+- If there are signs a secret was copied/baked into an image, prioritize incident response/rotation per policy—simply adding a line to `.dockerignore` afterward does not undo exposure.
 
-Một build thành công **không** tự chứng minh image không mang secrets hoặc path độc hại. Cần review build context, Dockerfile và artifact provenance.
+A passing build **does not** prove the image is free of secrets or unintended paths. Review build context, Dockerfile, and artifact provenance.
 
-## 6. Đường dẫn thực tế: chữ hoa–thường, ký tự đặc biệt và symbolic links
+## 6. Practical Path Issues: Case Sensitivity, Special Characters, and Symlinks
 
-### 6.1. Linux phân biệt chữ hoa–thường
+### 6.1. Linux Is Case-Sensitive
 
-Một repository có:
+A repository contains:
 
 ```text
 project/
@@ -489,25 +489,25 @@ project/
     └── settings.yaml
 ```
 
-Nhưng Dockerfile ghi:
+Yet the Dockerfile states:
 
 ```dockerfile
 FROM alpine:3.21
 COPY config/settings.yaml /app/settings.yaml
 ```
 
-Trên Linux container/builder dùng filesystem phân biệt chữ hoa–thường, `Config` khác `config`. Một số máy phát triển Windows/macOS có filesystem không phân biệt chữ hoa–thường mặc định, dễ khiến lỗi chỉ xuất hiện trong CI Linux.
+In a Linux container/builder with a case-sensitive filesystem, `Config` differs from `config`. Windows/macOS developer machines often default to case-insensitive filesystems, causing errors that only surface on Linux CI.
 
-Cách khắc phục đáng tin cậy:
+Reliable fixes:
 
-- Kiểm tra tên **chính xác** theo Git repository/CI checkout, không chỉ nhìn tab tên IDE.
-- Thống nhất quy ước tên thư mục/file lowercase khi dự án cho phép.
-- Sửa `COPY` hoặc tên file sao cho khớp tuyệt đối, gồm cả extension và ký tự Unicode.
-- Khi đổi tên chỉ khác chữ hoa trên filesystem không phân biệt case, dùng thao tác Git rename có kiểm soát (có thể qua tên trung gian), rồi xác minh commit chứa tên đúng. Đừng chỉ gõ lại tên trong Dockerfile nếu repository history vẫn lưu case cũ.
+- Check **exact** names in the Git repo/CI checkout, not just IDE tab labels.
+- Standardize on lowercase file/folder names where the project permits.
+- Align `COPY` and filenames identically, including extensions and Unicode characters.
+- When renaming only letter case on a case-insensitive filesystem, use a controlled Git rename (e.g., via an intermediate name) and verify the commit holds the target case. Do not just edit the Dockerfile if repo history still stores the old case.
 
-### 6.2. Dấu cách và ký tự đặc biệt trong paths
+### 6.2. Spaces and Special Characters in Paths
 
-Trong Dockerfile có nhiều dạng `COPY`. Dạng JSON array giúp biểu diễn paths chứa khoảng trắng rõ hơn:
+Dockerfiles support JSON-array syntax for `COPY`, which represents paths with spaces cleanly:
 
 ```dockerfile
 FROM alpine:3.21
@@ -515,13 +515,13 @@ WORKDIR /app
 COPY ["my files/message.txt", "/app/message.txt"]
 ```
 
-Source `my files/message.txt` vẫn tương đối với **context root**. Dạng JSON không mở rộng phạm vi context hoặc cấp thêm quyền; nó chỉ tránh một số nhập nhằng khi parser tách các tokens có dấu cách.
+Source `my files/message.txt` remains relative to the **context root**. JSON syntax neither expands the context nor grants permissions; it merely avoids tokenization ambiguity on spaces.
 
-Hãy cẩn thận với Unicode normalization, dấu slash kiểu Windows và tên có dấu cách khi chuyển script giữa PowerShell, Bash, CI runner. Các path sau `WORKDIR` dùng convention của filesystem image; trên Linux container thường dùng `/`. Không nhét một host path absolute kiểu `C:\Users\...` vào `COPY` với kỳ vọng builder sẽ đọc file ngoài context.
+Watch out for Unicode normalization, Windows backslashes, and spaces when moving scripts between PowerShell, Bash, and CI runners. Destination paths after `WORKDIR` follow image filesystem conventions (`/` on Linux containers). Never put an absolute host path like `C:\Users\...` into `COPY` expecting the builder to fetch files outside context.
 
-### 6.3. Symbolic link không phải đường tắt qua build context
+### 6.3. Symlinks Are Not a Shortcut Past the Build Context
 
-Ví dụ:
+Example:
 
 ```text
 project/
@@ -529,18 +529,18 @@ project/
 └── external -> ../outside-secrets
 ```
 
-Một symlink trong context có thể trỏ tới nội dung bên ngoài context. Đừng dựa vào symlink đó để lách giới hạn BuildKit hoặc copy secrets từ parent directory. Việc builder xử lý symlink, follow hay bảo vệ traversal phụ thuộc instruction, context type và implementation, nhưng **ranh giới context không được thiết kế để tùy ý vượt ra host filesystem**.
+A symlink inside the context may point outside the context. Never rely on symlinks to bypass BuildKit boundaries or copy secrets from parent folders. How builders resolve, follow, or block traversal on symlinks depends on the instruction, context type, and implementation, but **context boundaries are not designed for arbitrary host filesystem traversal**.
 
-Giải pháp đúng:
+Proper solutions:
 
-1. Nếu file thực sự phải là build input, đưa nó vào **một context được quản trị** hoặc dùng named context.
-2. Nếu file là secret dùng tạm trong `RUN`, dùng BuildKit `--mount=type=secret` hoặc SSH mount theo policy, không `COPY` nó vào image.
-3. Nếu file được sinh ở build stage trước, dùng `COPY --from` với đường dẫn stage rõ ràng.
-4. Nếu app cần file lúc runtime, dùng config/secret mount có quyền tối thiểu, không nhầm với build artifact.
+1. If the file truly belongs in the build, place it inside a **governed context** or use a named context.
+2. If it is a temporary build-time secret for `RUN`, use BuildKit `--mount=type=secret` or SSH mounts per policy—never `COPY` it into the image.
+3. If generated in a prior build stage, use `COPY --from` with explicit stage paths.
+4. If needed only at runtime, supply it via a least-privilege config/secret mount instead of baking it into the build artifact.
 
-### 6.4. Script shell có executable bit và line endings
+### 6.4. Shell Scripts: Executable Bit and Line Endings
 
-Một lỗi khác không phải thiếu context:
+Another error unrelated to missing context:
 
 ```dockerfile
 FROM alpine:3.21
@@ -548,9 +548,9 @@ COPY scripts/start.sh /usr/local/bin/start.sh
 RUN /usr/local/bin/start.sh
 ```
 
-Nếu `start.sh` được COPY thành file không có executable bit, `RUN` có thể báo `Permission denied`. Nếu script có shebang `#!/bin/sh` nhưng line endings CRLF, Linux có thể cố tìm interpreter kèm ký tự CR (`/bin/sh^M`), dẫn tới thông báo “not found” dù file script có mặt. Nếu script gọi `bash` trong image chỉ có `/bin/sh`, cũng có thể “not found” vì interpreter không tồn tại.
+If `start.sh` lacks the executable bit after `COPY`, `RUN` can fail with `Permission denied`. If it starts with `#!/bin/sh` yet uses CRLF endings, Linux may try to execute `/bin/sh^M`, producing "not found" even though the script file is present. If it calls `bash` in an image that only ships `/bin/sh`, it also fails "not found" because the interpreter is missing.
 
-Cách xử lý từng nguyên nhân:
+Targeted fixes:
 
 ```dockerfile
 FROM alpine:3.21
@@ -558,13 +558,13 @@ COPY --chmod=0755 scripts/start.sh /usr/local/bin/start.sh
 RUN /usr/local/bin/start.sh
 ```
 
-`COPY --chmod` được hỗ trợ cho Linux containers trong Dockerfile/BuildKit frontends tương ứng; có thể dùng `RUN chmod 0755 ...` khi file đã được COPY và user có quyền. Dùng `0755` chỉ khi file **được thiết kế để thực thi**; secrets không nên có quyền executable. Với CRLF, cấu hình repository/editor dùng LF cho shell scripts và kiểm tra shebang/binary có trong image.
+`COPY --chmod` is supported for Linux containers in compatible Dockerfile/BuildKit frontends; alternatively use `RUN chmod 0755 ...` once copied if the user has permissions. Use `0755` only on files **meant to be executed**; secrets should never be executable. For CRLF, configure your repo/editor to use LF on shell scripts and verify the shebang/interpreter exists in the image.
 
-**Đừng chữa script lỗi bằng `chmod -R 777 /app`:** điều đó mở quá rộng quyền đọc/ghi và không xử lý được CRLF, interpreter thiếu hoặc context sai.
+**Never fix a broken script with `chmod -R 777 /app`:** that grants overly broad read/write/exec rights and cannot fix CRLF, missing interpreters, or wrong context.
 
-### 6.5. Dockerfile path có thể đúng nhưng build context vẫn sai
+### 6.5. Dockerfile Path May Be Right While Context Is Wrong
 
-Ví dụ:
+Example:
 
 ```text
 repo/
@@ -574,37 +574,37 @@ repo/
     └── Dockerfile
 ```
 
-Từ root repo:
+From repo root:
 
 ```bash
 # Context = repo, Dockerfile = repo/build/Dockerfile
 docker build -f build/Dockerfile -t local/demo:ok .
 
-# Context = repo/build, không chứa src/ ở repo root
+# Context = repo/build, lacks repo root's src/
 docker build -f build/Dockerfile -t local/demo:bad ./build
 ```
 
-Trong ví dụ thứ hai, `COPY src/ ...` thất bại nếu source chỉ ở `repo/src`. Cả hai câu lệnh có thể đọc **cùng một Dockerfile**; chỉ positional context khác. Điều này giải thích vì sao Dockerfile có vẻ y hệt nhưng build result khác giữa local và CI.
+In the second command, `COPY src/ ...` fails if sources live in `repo/src`. Both commands read the **exact same Dockerfile**; only the positional context differs. This explains why seemingly identical Dockerfiles behave differently between local runs and CI.
 
-## 7. Quyền truy cập: lỗi ở host input hay bên trong build stage?
+## 7. Permissions: Host Input Error vs. In-Stage Build Error?
 
-### 7.1. Phải xác định ai đang thực hiện thao tác
+### 7.1. Identify Who Is Performing the Action
 
-Một dòng `Permission denied` có thể do:
+A `Permission denied` line can stem from:
 
-- **Client/build context reader** không có quyền đọc file/directory đầu vào ở host.
-- **Builder** bị giới hạn sandbox, rootless/user namespaces, shared folder permission hoặc source mount.
-- **Process trong `RUN`** chạy dưới `USER` không có quyền đọc/ghi/exe trên filesystem stage.
-- **BuildKit secret/SSH mount** được cấp với UID/GID/mode không phù hợp.
-- **Destination stage filesystem** có owner/mode hoặc read-only mount constraints.
-- **LSM/capability/seccomp policy** chặn một thao tác trong sandbox.
-- **Remote Git/registry** trả unauthorized/permission error; đây không phải Linux chmod trên source local.
+- **Client/build context reader** lacking read permission on host input files/directories.
+- **Builder** constrained by sandbox, rootless/user namespaces, shared-folder permissions, or source mounts.
+- **Process in `RUN`** executing as a `USER` lacking read/write/exec on the stage filesystem.
+- **BuildKit secret/SSH mount** provisioned with incompatible UID/GID/mode.
+- **Destination stage filesystem** ownership/mode or read-only mount constraints.
+- **LSM/capability/seccomp policy** blocking an operation inside the sandbox.
+- **Remote Git/registry** returning unauthorized/permission error (not a local Linux `chmod` issue).
 
-Chẩn đoán phải chỉ ra **đúng actor và path**. Việc `chmod` trên host không chữa được lỗi `RUN` do user trong build stage không thể ghi `/usr/local/lib`; ngược lại, `RUN chmod` trong Dockerfile không khiến một file bị từ chối ngay khi gửi context trở nên đọc được.
+Diagnostics must pinpoint the **right actor and path**. Host `chmod` cannot fix a `RUN` failure where a build-stage user cannot write `/usr/local/lib`; conversely, `RUN chmod` inside the Dockerfile cannot make a file readable if sending the context already failed on the host.
 
-### 7.2. Kiểm tra quyền đọc source trên host (chỉ metadata)
+### 7.2. Check Source Read Permissions on Host (Metadata Only)
 
-Ở POSIX shell **trong thư mục context đúng**:
+In a POSIX shell **in the right context directory**:
 
 ```bash
 pwd
@@ -612,18 +612,18 @@ ls -ld .
 ls -ld src
 ls -l src/config.yaml
 
-# Chỉ là phép kiểm tra quyền của chính user hiện tại:
+# Checks only the current user's permissions:
 test -r src/config.yaml && echo readable || echo not-readable
 ```
 
-- Directory cần quyền traverse/search ở các thành phần path, không chỉ file mode read.
-- `test -r` phản ánh user **đang chạy lệnh**, có thể khác user/daemon/builder agent trên CI.
-- File ACL, SELinux/AppArmor, Docker Desktop file sharing hoặc network filesystem có thể chặn dù mode bits nhìn đúng.
-- Nếu không có `src/config.yaml`, lỗi là path/context; đừng nhảy ngay sang chmod.
+- Directories require traverse/search (`x`) permissions across path components, not just read bits on the file.
+- `test -r` reflects the **current shell user**, which may differ from a CI runner or builder agent.
+- File ACLs, SELinux/AppArmor, Docker Desktop file sharing, or network filesystems can deny access even when mode bits look permissive.
+- If `src/config.yaml` is missing altogether, it is a path/context issue; do not jump straight to `chmod`.
 
-Nếu CI checkout chạy dưới user khác máy dev, cần lấy metadata trong **đúng CI workspace/runner**, không suy từ máy cá nhân. Không in nội dung secrets để “chứng minh có file”.
+If CI checkouts run under a different user than dev laptops, inspect metadata in the **actual CI workspace/runner** rather than guessing from your laptop. Never print secret contents just to "prove the file exists."
 
-### 7.3. `USER` trong Dockerfile ảnh hưởng `RUN`, không giống `COPY`
+### 7.3. `USER` in a Dockerfile Affects `RUN`, Not `COPY` the Same Way
 
 ```dockerfile
 FROM alpine:3.21
@@ -638,9 +638,9 @@ USER 10001:10001
 RUN cat /app/message.txt
 ```
 
-Trong Linux image, `COPY` thường tạo file với owner root mặc định trừ khi có `--chown`. Một file `0644` vẫn thường đọc được bởi user 10001; nhưng nếu file mode `0600` và owner 0, `RUN cat` có thể thất bại do DAC, dù `COPY` trước đó thành công.
+In Linux images, `COPY` creates files owned by root by default unless `--chown` is passed. A `0644` file is normally readable by UID 10001; yet if the file mode is `0600` owned by UID 0, `RUN cat` fails DAC checks even though `COPY` succeeded.
 
-Cách sửa theo nhu cầu thực:
+Fix as needed:
 
 ```dockerfile
 FROM alpine:3.21
@@ -650,13 +650,13 @@ USER 10001:10001
 RUN cat /app/message.txt
 ```
 
-`COPY --chown` thay ownership của **file đích trong image** khi build, không thay owner source trên host, không làm source bị `.dockerignore` loại bỏ xuất hiện lại và không tự cấp quyền ghi đến mọi path. Dockerfile-specific `COPY --chmod` có thể dùng để đặt mode file đích phù hợp.
+`COPY --chown` sets ownership on the **destination file inside the image** at build time; it does not modify host sources, does not resurrect `.dockerignore`-excluded files, and does not automatically grant write access everywhere. `COPY --chmod` can set destination file modes as needed.
 
-### 7.4. Directory permission cũng quan trọng
+### 7.4. Directory Permissions Also Matter
 
-Giả sử file `/restricted/settings.txt` có mode `0644`, nhưng directory `/restricted` có mode `0700` và owner root. User non-root vẫn không thể traverse directory để đọc file. Điều này dễ xảy ra khi ứng dụng COPY file vào một đường dẫn mà `RUN` hoặc runtime process cần truy cập, nhưng không chuẩn bị quyền cho parent directory.
+Suppose `/restricted/settings.txt` has mode `0644`, yet directory `/restricted` has mode `0700` owned by root. A non-root user still cannot traverse the directory to open the file. This frequently happens when files are copied into paths that `RUN` or runtime processes access without preparing parent directory permissions.
 
-Một hướng khắc phục:
+One remediation pattern:
 
 ```dockerfile
 FROM alpine:3.21
@@ -667,11 +667,11 @@ USER 10001:10001
 RUN touch /app/data/check
 ```
 
-Chỉ `chown` đúng path app cần, không `chown -R /` hay `chmod -R 777`. Tên UID/GID bằng số không đòi user/group name resolution từ `/etc/passwd`, nhưng applications có thể cần một user entry hợp lệ để chạy bình thường.
+Only `chown` the exact paths the app needs—never `chown -R /` or `chmod -R 777`. Numeric UIDs/GIDs do not require user/group entries in `/etc/passwd` for kernel checks, though some applications still expect valid passwd entries to run properly.
 
-### 7.5. `RUN --mount=type=bind` và `RUN --mount=type=secret`
+### 7.5. `RUN --mount=type=bind` and `RUN --mount=type=secret`
 
-BuildKit có thể cung cấp mounts **chỉ trong một RUN step**:
+BuildKit can supply mounts **scoped to a single `RUN` step**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -681,9 +681,9 @@ RUN --mount=type=bind,source=assets,target=/mnt/assets,ro \
     ls -la /mnt/assets
 ```
 
-`source=assets` của build-context bind mount tham chiếu thư mục trong build context được phép, không tùy ý lấy `/home/user/secrets` trên host. Bind mount trong RUN mặc định có semantics read-only phù hợp với tính năng; dữ liệu mount **không tự trở thành image layer** sau khi RUN hoàn thành. Nếu source bị ignore/thiếu, lệnh có thể lỗi ở bước mount/solver.
+`source=assets` in a build-context bind mount refers to an allowed directory inside the build context, not arbitrary host paths like `/home/user/secrets`. Bind mounts in `RUN` follow read-only semantics by default per feature design; mounted data **does not persist into the image layer** after `RUN` completes. If the source is ignored or missing, the step fails at mount/solver time.
 
-Khi build cần secret dùng tạm:
+When a build temporarily needs a secret:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -693,35 +693,35 @@ RUN --mount=type=secret,id=example_key,target=/run/secrets/example_key \
     test -r /run/secrets/example_key
 ```
 
-Và CLI minh họa:
+And illustrative CLI:
 
 ```bash
-# Chỉ dùng dummy key trong lab có quyền, không ghi secret thật vào logs.
+# Use only a dummy key in an authorized lab; never record real secrets in logs.
 docker build \
   --secret id=example_key,src=./lab-key.txt \
   -t local/secret-read-check \
   .
 ```
 
-`lab-key.txt` là placeholder file nguồn phải tồn tại nếu thực hành. Secret mount mặc định có ownership/mode theo frontend/engine settings, thường dành cho root trong RUN; nếu `RUN` chạy non-root, cần cấu hình `uid`/`gid`/`mode` trên secret mount (nếu được hỗ trợ) cho phù hợp, **không chmod 777 tệp secret**. Không in secret content hoặc bake vào layer/logs. Nếu BuildKit secret mount báo permission denied, đây là **quyền trong RUN sandbox**, không đồng nghĩa source của `COPY` thiếu.
+`lab-key.txt` is a placeholder file that must exist if practicing. Secret mounts default to ownership/modes set by the frontend/engine (often root-readable during `RUN`); if `RUN` executes non-root, configure `uid`/`gid`/`mode` on the secret mount where supported—**never `chmod 777` the secret file**. Never print secret contents or bake them into layers/logs. If a BuildKit secret mount returns permission denied, it is a **permission issue inside the `RUN` sandbox**, not a missing `COPY` source.
 
-### 7.6. Rootless Docker, user namespace và file sharing
+### 7.6. Rootless Docker, User Namespaces, and File Sharing
 
-Nếu builder chạy dưới rootless/user namespace hoặc Docker Desktop file sharing, UID/GID mapping và filesystem translation có thể khác:
+When the builder runs under rootless/user namespaces or Docker Desktop file sharing, UID/GID mappings and filesystem translation may behave differently:
 
-- Docker rootless daemon không mặc nhiên có quyền đọc file host ngoài quyền của tài khoản chạy daemon.
-- User namespace mapping có thể làm owner IDs hiện khác giữa container và host.
-- Buildx `docker-container`/remote driver dùng builder filesystem/cache riêng.
-- CI runner có workspace ownership/ACL khác dev.
-- NFS/SMB mounts, SELinux labels hoặc antivirus/file lock có thể gây đọc lỗi trên một số nền tảng.
+- A rootless Docker daemon cannot read host files beyond the daemon user's privileges.
+- User namespace mapping can display different owner IDs between container and host.
+- Buildx `docker-container`/remote drivers maintain their own builder filesystem/cache.
+- CI runners have different workspace ownership/ACLs from developer laptops.
+- NFS/SMB mounts, SELinux labels, or antivirus/file locks can cause read errors on some platforms.
 
-**Không** tắt rootless, LSM, seccomp hoặc chạy builder privileged để “xác nhận quyền” khi không có phê duyệt. Đọc đúng error path, owner/mode, policy và context identity, rồi cấp quyền **tối thiểu**.
+**Never** disable rootless mode, LSMs, seccomp, or run builders privileged just to "verify permissions" without authorization. Inspect the exact error path, owner/mode, policy, and context identity, then grant **minimal** permissions.
 
-## 8. Docker Compose: `build.context` và `dockerfile` dễ chỉ sai thư mục
+## 8. Docker Compose: `build.context` and `dockerfile` Easily Point to the Wrong Folder
 
-### 8.1. Compose file nằm đâu không đồng nghĩa Dockerfile nằm đâu
+### 8.1. Where the Compose File Lives Is Not Necessarily the Dockerfile Location
 
-Giả sử:
+Suppose:
 
 ```text
 repo/
@@ -747,15 +747,15 @@ services:
     image: local/api:dev
 ```
 
-Ở đây:
+Here:
 
-- `build.context` chọn `repo/services/api` làm context (đường dẫn tương đối được Compose giải quyết theo quy tắc project/Compose file base).
-- `build.dockerfile` được giải quyết tương đối với **build context**, nên trỏ `repo/services/api/Dockerfile` trong ví dụ này.
-- `COPY src/ /app/src/` tìm `repo/services/api/src/`.
-- `COPY shared/config.yml ...` không thấy `repo/shared/config.yml` vì file nằm ngoài context.
-- `.dockerignore` thuộc root của context `repo/services/api`.
+- `build.context` sets `repo/services/api` as the context (relative paths resolve per Compose project/file base rules).
+- `build.dockerfile` resolves relative to the **build context**, pointing to `repo/services/api/Dockerfile` here.
+- `COPY src/ /app/src/` locates `repo/services/api/src/`.
+- `COPY shared/config.yml ...` cannot see `repo/shared/config.yml` because it lies outside the context.
+- `.dockerignore` belongs at the root of context `repo/services/api`.
 
-Khi muốn đưa `shared/config.yml` vào build, thay context một cách có chủ đích rồi sửa `COPY` tương ứng:
+To include `shared/config.yml` in the build, intentionally change the context and adjust `COPY` accordingly:
 
 ```yaml
 services:
@@ -773,9 +773,9 @@ COPY services/api/src/ /app/src/
 COPY shared/config.yml /app/shared/config.yml
 ```
 
-**Hệ quả:** Context giờ là repository root. Hãy review `repo/.dockerignore`, vì context rộng hơn có thể bao gồm files không cần hoặc secrets.
+**Consequence:** The context is now the repository root. Review `repo/.dockerignore`, as a wider context can pull in unwanted files or secrets.
 
-### 8.2. `docker compose config` là bước xác minh đầu tiên
+### 8.2. `docker compose config` Is the First Verification Step
 
 ```bash
 docker compose config
@@ -783,14 +783,14 @@ docker compose config --services
 docker compose build api
 ```
 
-- `config` giúp xác định Compose file được parse và các path/context được chuẩn hóa theo môi trường hỗ trợ.
-- `config --services` xác nhận service names.
-- `compose build api` bắt đầu build **service api** theo config hiện tại.
-- Nếu `config` pass không có nghĩa build context đã có mọi file hoặc app runtime hoạt động.
+- `config` confirms how the Compose file parses and normalizes paths/contexts under the active environment.
+- `config --services` confirms service names.
+- `compose build api` builds the **`api` service** per current config.
+- Passing `config` does not guarantee the build context holds every file or that the runtime app works.
 
-**Bảo mật:** Output `docker compose config` có thể chứa environment variables/secrets đã nội suy. Không paste nguyên output vào ticket công khai; dùng redaction hoặc giới hạn việc đọc key không nhạy cảm.
+**Security:** `docker compose config` output can show interpolated environment variables/secrets. Never paste full output into public tickets; redact or inspect non-sensitive keys only.
 
-### 8.3. Merge nhiều Compose files làm context khó nhận ra
+### 8.3. Merging Multiple Compose Files Obscures the Context
 
 ```bash
 docker compose \
@@ -799,22 +799,22 @@ docker compose \
   config
 ```
 
-Trong các workflow Compose, đường dẫn tương đối thường được giải quyết theo **base Compose file/project directory** (mặc định file `-f` đầu tiên; có các option làm thay đổi base). Khi merge, các field có thể override/merge theo semantics của Compose spec.
+In Compose workflows, relative paths usually resolve against the **base Compose file/project directory** (the first `-f` file by default; certain options can alter the base). Merged fields follow Compose specification override/merge semantics.
 
-Vì thế:
+Therefore:
 
-- Đọc **output đã merge** để biết `build.context` và `dockerfile` thực tế.
-- Không tự giả định một file override sẽ chuyển tất cả paths tương đối sang vị trí file override.
-- Trong CI, ghi rõ `-f`, `--project-directory` (nếu dùng), working dir và service.
-- Không chạy lệnh ở folder khác rồi suy rằng Compose chọn cùng project/build context.
+- Inspect the **merged output** to confirm the effective `build.context` and `dockerfile`.
+- Do not assume an override file shifts all relative paths to that override file's directory.
+- In CI, explicitly record `-f`, `--project-directory` (if used), working dir, and service.
+- Do not run commands from another directory assuming Compose selects the same project/build context.
 
-### 8.4. Dockerfile ở ngoài context vẫn có thể được chọn
+### 8.4. A Dockerfile Outside Context Can Still Be Selected
 
-`docker build -f path/to/Dockerfile context_dir` có thể dùng Dockerfile nằm ngoài context theo CLI/features hỗ trợ; nhưng **đường dẫn source của `COPY` vẫn chịu context boundary**. Compose `build.dockerfile` cũng có quy tắc riêng theo context. Đừng sửa lỗi thiếu `COPY` bằng cách di chuyển Dockerfile ngẫu nhiên mà chưa kiểm tra context.
+`docker build -f path/to/Dockerfile context_dir` can use a Dockerfile located outside the context where CLI/features permit; however, **`COPY` source paths remain bounded by the context**. Compose `build.dockerfile` follows its own context resolution rules. Never fix a missing `COPY` by randomly moving the Dockerfile without checking the context.
 
-### 8.5. Buildx builders và multi-platform targets
+### 8.5. Buildx Builders and Multi-Platform Targets
 
-Khi pipeline dùng:
+When pipelines run:
 
 ```bash
 docker buildx ls
@@ -825,21 +825,21 @@ docker buildx build \
   .
 ```
 
-Bản thân `--platform` không đổi source context root, nhưng có thể thay:
+`--platform` itself does not move the source context root, yet it can change:
 
-- Base image platform và binaries được dùng trong `RUN`.
-- Lệnh có yêu cầu native architecture hoặc emulator.
-- File artifacts được tạo bởi compiler, có thể nằm ở path khác.
-- UID/GID/permissions hoặc mount semantics theo builder/OS.
+- Base image platform and binaries used during `RUN`.
+- Whether commands require native architecture or an emulator.
+- Output artifacts produced by compilers, potentially landing in different paths.
+- UID/GID/permissions or mount semantics per builder/OS.
 - Cache/driver/remote builder identity.
 
-Một lỗi `COPY --from=build /out/app` trên ARM nhưng không xuất hiện trên AMD64 có thể đến từ **bước build tạo output khác** chứ không phải context root thay đổi. Cần so stage logs và artifact paths theo từng platform.
+A `COPY --from=build /out/app` failure on ARM that passes on AMD64 may stem from a **build step producing a different output path**, not a shifted context root. Compare stage logs and artifact paths per platform.
 
-## 9. Lab tái hiện ba lỗi: context sai, ignore file và permission trong RUN
+## 9. Lab Reproducing Three Failures: Wrong Context, Ignore File, and `RUN` Permission
 
-### 9.1. Cấu trúc lab và điều kiện an toàn
+### 9.1. Lab Layout and Safety Constraints
 
-Dùng thư mục **mới** được phép, không phải repository có secrets hoặc dữ liệu thật:
+Use a **new** authorized directory, never a repository holding real secrets or data:
 
 ```text
 context-troubleshooting-lab/
@@ -850,15 +850,15 @@ context-troubleshooting-lab/
 └── Dockerfile.permission
 ```
 
-Điều kiện:
+Prerequisites:
 
-- Docker Engine/BuildKit hỗ trợ Linux images, có thể pull `alpine:3.21` qua registry được duyệt.
-- Shell POSIX; với PowerShell cần thay cú pháp redirection/heredoc, không copy nguyên.
-- Tên image local `local/context-troubleshooting:ok` được dùng riêng; nếu đang có tên đó, chọn tên khác để không ghi đè tag.
-- Tất cả lỗi là **cố ý tạo trong lab**; không thay permissions trên files thật hoặc dùng `chmod 000` trên repository chung.
-- Không chạy `docker system prune`, `--privileged`, tắt LSM/SELinux hoặc mount Docker socket để hoàn thành lab.
+- Docker Engine/BuildKit supporting Linux images, able to pull `alpine:3.21` via an approved registry.
+- POSIX shell; on PowerShell, convert redirection/heredoc syntax rather than copying verbatim.
+- Local image name `local/context-troubleshooting:ok` is dedicated to this lab; if already taken, choose another name so you do not overwrite existing tags.
+- All errors are **intentionally induced in the lab**; never alter permissions on real files or run `chmod 000` in shared repositories.
+- Do not run `docker system prune`, `--privileged`, disable LSM/SELinux, or mount the Docker socket to complete the lab.
 
-Từ shell POSIX:
+From a POSIX shell:
 
 ```bash
 mkdir -p context-troubleshooting-lab/app
@@ -868,11 +868,11 @@ printf 'Hello from build context\n' > app/message.txt
 printf '# Only lab files\n' > .dockerignore
 ```
 
-Nếu thư mục đã tồn tại, chọn tên mới, không chạy hai dòng `printf` để ghi đè file của người khác.
+If the directory already exists, choose a new name rather than overwriting someone else's files.
 
-### 9.2. Dockerfile chuẩn: COPY tệp từ đúng context
+### 9.2. Standard Dockerfile: `COPY` File from the Right Context
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 FROM alpine:3.21
@@ -884,9 +884,9 @@ USER 10001:10001
 CMD ["cat", "/app/message.txt"]
 ```
 
-Ở lab, numeric UID 10001 dùng để test đọc file; không yêu cầu có username tương ứng trong `/etc/passwd` cho lệnh `cat`. File được COPY vào image tại build time, và command khi run chỉ đọc một thông điệp công khai.
+In this lab, numeric UID 10001 tests reading the file; `cat` does not require a matching username entry in `/etc/passwd`. The file is copied into the image at build time, and the runtime command reads only a public message.
 
-Build/run đúng:
+Build and run cleanly:
 
 ```bash
 docker build \
@@ -898,17 +898,17 @@ docker build \
 docker run --rm local/context-troubleshooting:ok
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 Hello from build context
 ```
 
-**Cần hiểu:** Source `app/message.txt` được tìm từ context `.` của thư mục lab. `WORKDIR /app` quyết định destination `./message.txt`, không đổi source resolution.
+**Key takeaway:** Source `app/message.txt` resolves from the lab directory context `.`. `WORKDIR /app` determines destination `./message.txt`, not source resolution.
 
-### 9.3. Lỗi A: context chỉ gồm thư mục `app`, Dockerfile vẫn mong root lab
+### 9.3. Failure A: Context Limited to `app/`, Dockerfile Still Expects Lab Root
 
-Để minh họa rõ mà không di chuyển file hoặc ghi đè Dockerfile, dùng Dockerfile từ stdin với context `./app`:
+To demonstrate clearly without moving files or overwriting `Dockerfile`, pass a Dockerfile via stdin with context `./app`:
 
 ```bash
 docker build \
@@ -922,24 +922,24 @@ CMD ["cat", "/app/message.txt"]
 DOCKERFILE
 ```
 
-**Kỳ vọng build thất bại** ở `COPY app/message.txt`: Context root là `lab/app`, bên trong context chỉ có `message.txt`, không có `app/message.txt`.
+**Expected build failure** on `COPY app/message.txt`: the context root is `lab/app`, which only contains `message.txt`, not `app/message.txt`.
 
-Sửa có hai cách độc lập:
+Two independent fixes exist:
 
-- Giữ context `./app`, đổi Dockerfile thành `COPY message.txt /app/message.txt`.
-- Giữ `COPY app/message.txt ...`, đổi context thành `.` của **lab root**.
+- Keep context `./app`, change Dockerfile to `COPY message.txt /app/message.txt`.
+- Keep `COPY app/message.txt ...`, change context to `.` at the **lab root**.
 
-**Không** sửa bằng `COPY ../app/message.txt` để cố thoát khỏi context.
+**Never** attempt `COPY ../app/message.txt` to escape the context.
 
-### 9.4. Lỗi B: `.dockerignore` loại đúng file cần COPY
+### 9.4. Failure B: `.dockerignore` Excludes the Needed `COPY` File
 
-Vì đang ở **thư mục lab mới**, thay nội dung `.dockerignore` thành:
+Inside this **new lab directory**, replace `.dockerignore` with:
 
 ```dockerignore
 app/message.txt
 ```
 
-Build lại bằng Dockerfile chuẩn:
+Rebuild using the standard `Dockerfile`:
 
 ```bash
 docker build \
@@ -949,9 +949,9 @@ docker build \
   .
 ```
 
-**Kỳ vọng thất bại**: file vẫn tồn tại trên host nhưng đã bị ignore khỏi context hiệu lực. Tùy BuildKit version, có thể thấy checksum/cache-key/not-found error.
+**Expected failure:** the file still exists on the host yet was stripped from the effective context. Depending on BuildKit version, expect a checksum/cache-key/not-found error.
 
-Sửa `.dockerignore` thành chỉ các path thực sự cần bỏ, ví dụ:
+Fix `.dockerignore` to exclude only unintended paths, e.g.:
 
 ```dockerignore
 .git
@@ -961,7 +961,7 @@ node_modules
 *.key
 ```
 
-Và build lại:
+And rebuild:
 
 ```bash
 docker build \
@@ -971,11 +971,11 @@ docker build \
   .
 ```
 
-Không cần `--no-cache` để một file bị ignore “được nhận lại”; cần sửa ignore rules. Chỉ dùng dummy file `app/message.txt`, không thêm .env thật vào build để test.
+`--no-cache` will not bring back an ignored file; you must fix the ignore rules. Use only dummy `app/message.txt`, never real `.env` files for testing.
 
-### 9.5. Lỗi C: `RUN` bị từ chối vì build-stage USER
+### 9.5. Failure C: `RUN` Denied Due to Build-Stage `USER`
 
-Tạo file `Dockerfile.permission`:
+Create `Dockerfile.permission`:
 
 ```dockerfile
 FROM alpine:3.21
@@ -989,7 +989,7 @@ USER 10001:10001
 RUN cat /restricted/info.txt
 ```
 
-Sau khi đã sửa `.dockerignore`, chạy:
+After restoring `.dockerignore`, run:
 
 ```bash
 docker build \
@@ -999,9 +999,9 @@ docker build \
   .
 ```
 
-**Kỳ vọng `RUN cat` thất bại** với permission denied: file `/restricted/info.txt` **có tồn tại trong image stage**, nhưng directory `/restricted` chỉ cho owner root traverse. Lỗi này không liên quan `COPY`, build context hay `.dockerignore`.
+**Expected `RUN cat` failure** with permission denied: `/restricted/info.txt` **exists inside the image stage**, yet directory `/restricted` only allows owner `root` to traverse. This fault has nothing to do with `COPY`, build context, or `.dockerignore`.
 
-Sửa Dockerfile.permission theo hướng **cấp đúng ownership trước USER**, ví dụ:
+Fix `Dockerfile.permission` by **granting appropriate ownership before switching `USER`**, for example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -1016,7 +1016,7 @@ USER 10001:10001
 RUN cat /restricted/info.txt
 ```
 
-Build lại:
+Rebuild:
 
 ```bash
 docker build \
@@ -1026,30 +1026,30 @@ docker build \
   .
 ```
 
-Khi owner 10001 có quyền traverse/read, `RUN cat` thành công. Lệnh không yêu cầu root khi chạy app runtime; root dùng trong **build phase** để chuẩn bị file ownership.
+Once owner 10001 has traverse and read rights, `RUN cat` succeeds. The runtime app does not need root; root is used solely in the **build phase** to prepare file ownership.
 
-### 9.6. Bảng kết luận từ ba phép thử
+### 9.6. Summary Table Across the Three Tests
 
-| Bài thử | Tệp có tồn tại trên host? | Tệp có trong build context/stage cần đọc? | Nguyên nhân | Cách sửa |
+| Test | File exists on host? | File in target context/stage? | Cause | Fix |
 | --- | --- | --- | --- | --- |
-| Baseline | Có | Có trong context → COPY vào stage | Không có lỗi | Giữ context/ignore đúng |
-| Wrong context | Có | Không nằm ở path `app/message.txt` của context mới | Chọn context root sai | Sửa context hoặc COPY source |
-| Ignore rule | Có | Bị `.dockerignore` loại khỏi context hiệu lực | Ignore pattern quá rộng | Thu hẹp ignore/exception đúng |
-| RUN permission | Không cần host source | Có trong stage nhưng owner/permissions không cho user đọc | `USER`, directory DAC | `chown`/mode tối thiểu trước `USER` |
+| Baseline | Yes | In context → copied to stage | No error | Keep context/ignore clean |
+| Wrong context | Yes | Not at `app/message.txt` in new context | Wrong context root | Fix context or `COPY` source |
+| Ignore rule | Yes | Excluded from effective context by `.dockerignore` | Overly broad ignore pattern | Narrow ignore/add proper exception |
+| `RUN` permission | Host source not needed | In stage, but owner/perms block user | `USER`, directory DAC | Minimal `chown`/mode before `USER` |
 
-**Điểm rút ra:** Ba lỗi đều có thể được mô tả ngắn là “không đọc được file”, nhưng chỉ một trong ba là vấn đề **filesystem permissions trong RUN**. Quy trình xử lý phải tìm đúng ranh giới.
+**Takeaway:** All three errors could casually be described as "cannot read file," yet only one is a **`RUN` filesystem permissions** issue. Troubleshooting must locate the exact boundary.
 
-### 9.7. Dọn lab không xóa rộng
+### 9.7. Targeted Cleanup Without Broad Pruning
 
-Các image được tạo có thể chỉ là kết quả lab. Nếu sau đó muốn giải phóng disk, chỉ gỡ đúng các image tags lab **sau khi kiểm tra có container nào còn dùng**; không dùng lệnh prune rộng hoặc xóa image Alpine shared chỉ vì nó xuất hiện ở lab. Các files trong `context-troubleshooting-lab` là bài tập của người học và không tự bị xóa bởi `docker run --rm`.
+The created images are lab outputs. If you want to reclaim disk space later, remove only the specific lab tags **after confirming no containers still use them**; never run broad prune commands or delete shared Alpine images just because they appeared in the lab. Files in `context-troubleshooting-lab` are learner exercises and are not removed by `docker run --rm`.
 
-Bài lab không tạo named volumes. Nếu builder giữ build cache, việc bảo trì cache thuộc policy của Docker host/Buildx builder, **không phải điều kiện bắt buộc để hoàn thành bài học**.
+This lab creates no named volumes. Builder cache maintenance follows the Docker host/Buildx builder policy and is **not required to complete the lesson**.
 
-## 10. Multi-stage build: artifact nằm ở stage nào và path nào?
+## 10. Multi-Stage Builds: Which Stage and Path Holds the Artifact?
 
-### 10.1. Mỗi `FROM` tạo một filesystem riêng
+### 10.1. Every `FROM` Starts a Separate Filesystem
 
-Ví dụ ứng dụng Java dùng multi-stage:
+Example Java multi-stage build:
 
 ```dockerfile
 FROM eclipse-temurin:21-jdk AS build
@@ -1063,9 +1063,9 @@ COPY --from=build /src/build/libs/app.jar ./app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-**Đây là mẫu định hướng, chưa chắc chạy nguyên văn:** Repository cần `gradlew`, Gradle wrapper files, source phù hợp, và output `app.jar` có thể mang tên `myapp-0.0.1-SNAPSHOT.jar` theo project. Nếu `COPY --from=build /src/build/libs/app.jar` báo not found, trước tiên phải xác minh **lệnh build có tạo đúng tên tệp này hay không**, thay vì thêm `app.jar` vào build context local.
+**This is an illustrative template, not guaranteed to run verbatim:** the repo needs `gradlew`, Gradle wrapper files, valid source, and the output JAR might be named `myapp-0.0.1-SNAPSHOT.jar` per project config. If `COPY --from=build /src/build/libs/app.jar` reports not found, first verify **whether the build command actually produces that filename** rather than placing `app.jar` into the local build context.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
@@ -1075,24 +1075,24 @@ flowchart LR
     Runtime --> Test["java -jar /app/app.jar"]
 ```
 
-Lưu ý:
+Notes:
 
-- `COPY . .` trong stage build đọc **context đã lọc**, có thể thiếu wrapper script vì `.dockerignore`.
-- `RUN ./gradlew` cần wrapper có mặt, executable bit/shell đúng, dependency access và đủ memory/disk.
-- `COPY --from=build` dùng **path trong stage build**. File build output chưa được tạo, đặt tên khác hoặc nằm ở directory khác sẽ không tìm thấy.
-- Một lỗi permission khi chạy `./gradlew` không tự giải quyết bằng `COPY --from`; phải sửa executable bit/user/dependencies ở stage đầu tiên.
+- `COPY . .` in the `build` stage reads the **filtered context**, which might miss the wrapper script due to `.dockerignore`.
+- `RUN ./gradlew` requires the wrapper to exist with proper executable bit/shell, dependency access, and adequate memory/disk.
+- `COPY --from=build` reads **paths inside the `build` stage**. Missing, differently named, or differently located build outputs will not be found.
+- A permission error executing `./gradlew` cannot be fixed via `COPY --from`; fix the executable bit/user/dependencies in the first stage.
 
-### 10.2. Xác minh artifact trong build stage có kiểm soát
+### 10.2. Controlled Artifact Inspection in the Build Stage
 
-Trong quá trình chẩn đoán, có thể thêm một bước tạm thời **ở build stage** để chỉ liệt kê tệp output:
+While diagnosing, you can add a temporary step **inside the build stage** to list output filenames only:
 
 ```dockerfile
 RUN find /src/build/libs -maxdepth 1 -type f -print
 ```
 
-Hoặc nếu project có lệnh build tương ứng, log output của build task. Không in nội dung file cấu hình hoặc thư mục có secrets. Thay đổi diagnostic nên được loại bỏ hoặc review trước release nếu làm tăng log volume/rò thông tin.
+Or rely on build task logs if available. Never print contents of config files or secret directories. Remove or review temporary diagnostic lines before release to avoid noisy logs or metadata leakage.
 
-Trong Dockerfile multi-stage được thiết kế hỗ trợ target:
+In multi-stage Dockerfiles supporting target selection:
 
 ```bash
 docker build \
@@ -1103,118 +1103,118 @@ docker build \
   .
 ```
 
-`--target build` chỉ build tới stage `build` được đặt tên, có thể giúp tách lỗi build stage khỏi runtime stage. Nó **không tự chứng minh** runtime stage COPY đúng file; bước đó vẫn cần build image cuối và chạy smoke test.
+`--target build` stops at the named `build` stage, isolating build-stage failures from runtime-stage failures. It **does not prove** the runtime stage copies the right file; you still need to build the final image and run smoke tests.
 
-### 10.3. `ARG`/`ENV` và điều kiện tạo output
+### 10.3. `ARG`/`ENV` Affecting Output Paths
 
-Nếu build script quyết định output path theo build arg hoặc environment variable, sự khác biệt giữa CI và local có thể làm artifact xuất hiện ở thư mục khác.
+If a build script chooses output paths from build args or environment variables, differences between CI and local machines can put artifacts in unexpected directories.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```dockerfile
 ARG BUILD_PROFILE=release
 RUN echo "Build profile: $BUILD_PROFILE"
 ```
 
-Đây chỉ là minh họa biến, không phải tác vụ compile. Cần kiểm tra Dockerfile `ARG` scope theo từng `FROM`, build scripts, target stage và CI build arguments. **Không** truyền secrets qua `ARG` rồi in logs để điều tra; dùng BuildKit secrets theo policy.
+This only illustrates variable behavior, not an actual compile step. Inspect Dockerfile `ARG` scoping across `FROM` boundaries, build scripts, target stages, and CI build arguments. **Never** pass secrets in `ARG` and print logs to debug; use BuildKit secrets per policy.
 
-### 10.4. `COPY --from` có thể tham chiếu image hoặc named context
+### 10.4. `COPY --from` Can Reference Images or Named Contexts
 
-Với Dockerfile frontend hỗ trợ, `COPY --from=name` có thể lấy file từ:
+With supporting Dockerfile frontends, `COPY --from=name` can copy from:
 
-- Một build stage đặt tên bằng `FROM ... AS name`.
-- Một image được tham chiếu.
-- Một named context do BuildKit/Buildx cung cấp.
+- A build stage named via `FROM ... AS name`.
+- A referenced image.
+- A named build context supplied by BuildKit/Buildx.
 
-Vì vậy `COPY --from=assets /something /out` chỉ hợp lệ nếu `assets` thực sự được định nghĩa trong graph build và `/something` có ở **nguồn ấy**. Không nhìn mỗi local repository rồi kết luận file source đã có.
+Therefore `COPY --from=assets /something /out` only works if `assets` is defined in the build graph and `/something` exists in **that source**. Do not check only the local repository and assume the file exists.
 
-### 10.5. Lỗi “không tồn tại” vì build task khác giữa các platform
+### 10.5. "Not Found" Due to Platform-Specific Build Outputs
 
-Một build đa nền tảng có thể chọn binary artifact theo `TARGETARCH`, compiler output subdirectory hoặc logic khác. Ví dụ:
+A multi-platform build may write binaries under paths keyed by `TARGETARCH`, compiler subdirectories, or conditional logic. For example:
 
 ```dockerfile
 ARG TARGETARCH
 RUN echo "Target architecture: $TARGETARCH"
 ```
 
-Nếu pipeline chọn `linux/amd64` và `linux/arm64`, một nhánh script có thể tạo `/out/app-amd64` nhưng runtime stage cố `COPY /out/app`. Kiểm tra cả hai platform build logs, output paths, QEMU emulation/cross-compilation và stage selection.
+When targeting `linux/amd64` and `linux/arm64`, a script branch might emit `/out/app-amd64` while the runtime stage attempts `COPY /out/app`. Inspect build logs, output paths, QEMU emulation/cross-compilation, and stage selection for both platforms.
 
-**Không** ép `--platform=linux/amd64` lên production ARM chỉ để vượt lỗi path nếu ứng dụng cần hỗ trợ architecture thực. Phải sửa artifact naming/target selection và kiểm thử platform đúng.
+**Never** force `--platform=linux/amd64` on ARM production just to bypass a path mismatch when the app must run natively on ARM. Fix artifact naming/target selection and test on the target platform.
 
-## 11. Khi local build thành công nhưng CI hoặc Docker Desktop thất bại
+## 11. When Local Builds Succeed Yet CI or Docker Desktop Fails
 
-### 11.1. Các khác biệt môi trường cần đối chiếu
+### 11.1. Environment Differences to Compare
 
-| Yếu tố | Local developer | CI / remote builder | Lỗi có thể xảy ra |
+| Factor | Local developer | CI / remote builder | Potential failure |
 | --- | --- | --- | --- |
-| Working directory | Repository root theo thói quen | Workspace subdirectory hoặc job cwd | Context cuối lệnh khác |
-| Dockerfile path | `Dockerfile` | `docker/Dockerfile.release` | Chọn recipe khác |
-| Git snapshot | Có untracked/uncommitted files | Clean checkout từ commit | `COPY` không có source |
-| Git submodules/LFS | Files đã checkout thủ công | Chưa fetch/init/LFS materialize | Missing source/assets |
-| Filename case | Host không phân biệt case | Linux phân biệt case | `COPY Config` vs `config` |
-| File permissions | Mode/ACL local phù hợp | Runner/builder user khác | Permission denied |
-| Executable bit | File chạy được trên local | Git index không lưu execute bit như mong đợi | `RUN ./gradlew` lỗi |
-| Line endings | LF được IDE sửa | CRLF do checkout policy | Shebang/interpreter not found |
-| Ignore rules | Chỉ root `.dockerignore` | Dockerfile-specific ignore khác | Source bị loại |
-| Docker version | Engine/BuildKit/Compose A | Engine/BuildKit/Compose B | Frontend/flag support khác |
-| Builder driver | `docker` local | `docker-container`/remote | Cache, secret mounts, filesystem khác |
-| Platform | `linux/amd64` | `linux/arm64` | Native binaries/paths khác |
-| Secrets/SSH | Dev có login private registry | CI thiếu secret mount/SSH agent | Unauthorized/permission failure |
-| Time/disk | Ít pressure | Shared runner disk/inodes đầy | Failed extraction/write/cache |
-| Network | Dev proxy/DNS có sẵn | Locked-down egress | Dependency fetch failures |
-| Context type | Local filesystem | Git context theo ref | Working tree khác checkout |
+| Working directory | Repo root out of habit | Workspace subdirectory or job cwd | Trailing context argument differs |
+| Dockerfile path | `Dockerfile` | `docker/Dockerfile.release` | Different recipe selected |
+| Git snapshot | Has untracked/uncommitted files | Clean checkout of commit | `COPY` misses source |
+| Git submodules/LFS | Files checked out manually | Not fetched/initialized/LFS materialized | Missing sources/assets |
+| Filename case | Case-insensitive host | Case-sensitive Linux | `COPY Config` vs. `config` |
+| File permissions | Local mode/ACL works | Different runner/builder user | Permission denied |
+| Executable bit | Executable locally | Git index lacks expected mode bit | `RUN ./gradlew` fails |
+| Line endings | LF fixed by IDE | CRLF from checkout policy | Shebang/interpreter not found |
+| Ignore rules | Only root `.dockerignore` | Different Dockerfile-specific ignore | Source excluded |
+| Docker version | Engine/BuildKit/Compose A | Engine/BuildKit/Compose B | Frontend/flag support differs |
+| Builder driver | Local `docker` | `docker-container`/remote | Different cache, secret mounts, filesystem |
+| Platform | `linux/amd64` | `linux/arm64` | Native binaries/paths differ |
+| Secrets/SSH | Dev logged into private registry | CI missing secret mount/SSH agent | Unauthorized/permission failure |
+| Time/disk | Low pressure | Shared runner disk/inodes full | Failed extraction/write/cache |
+| Network | Dev proxy/DNS present | Locked-down egress | Dependency fetch failures |
+| Context type | Local filesystem | Git context by ref | Working tree differs from checkout |
 
-Một lỗi pipeline cần được điều tra **trên inputs của pipeline**, không được tự suy từ máy local rằng source luôn tồn tại/đọc được ở runner.
+Pipeline failures must be diagnosed **against pipeline inputs**, never assuming local files exist or are readable on the runner.
 
-### 11.2. Clean checkout và untracked files
+### 11.2. Clean Checkouts and Untracked Files
 
-Giả sử local Dockerfile:
+Suppose a local Dockerfile states:
 
 ```dockerfile
 COPY generated/schema.json /app/schema.json
 ```
 
-Trên laptop, `generated/schema.json` tồn tại vì dev chạy một script mà không commit output. CI clone commit sạch nên không có file, `COPY` thất bại.
+On the laptop, `generated/schema.json` exists because a developer ran a script locally without committing the output. CI clones a clean commit lacking the file, so `COPY` fails.
 
-Hướng sửa:
+Fixes:
 
-1. Nếu artifact phải được version control, đưa vào source theo policy và commit.
-2. Nếu là generated artifact, chạy bước generate **trước Docker build** hoặc tạo trực tiếp **bên trong Dockerfile build stage**.
-3. Nếu artifact là output từ stage trước, dùng `COPY --from`.
-4. Đừng đưa secrets vào Git/context chỉ để khiến build pass.
-5. Xác minh các files cần thiết có trong clean checkout thông qua `git status`/build inputs được phê duyệt, không dựa vào local untracked state.
+1. If the artifact belongs under version control, track and commit it per policy.
+2. If it is a generated artifact, generate it **before Docker build** or directly **inside a Dockerfile build stage**.
+3. If produced by an earlier stage, use `COPY --from`.
+4. Never commit secrets into Git/context just to make a build pass.
+5. Verify required files exist in a clean checkout via `git status`/approved build inputs rather than local untracked state.
 
-### 11.3. Git LFS hoặc submodules
+### 11.3. Git LFS or Submodules
 
-Khi Dockerfile tham chiếu:
+When a Dockerfile references:
 
 ```dockerfile
 COPY assets/model.bin /app/model.bin
 ```
 
-mà CI chưa checkout Git LFS hoặc submodules, có hai kiểu lỗi:
+and CI has not checked out Git LFS or submodules, two failure modes arise:
 
-- File không có trong context vì thư mục/submodule chưa materialize.
-- File chỉ là LFS pointer text, `COPY` **thành công** nhưng runtime tool đọc binary lỗi.
+- The file is missing from context because the directory/submodule was never materialized.
+- The file is just a small LFS pointer text file, so `COPY` **succeeds**, yet the runtime tool fails trying to parse the binary.
 
-Đó là lý do sau khi sửa missing file, vẫn phải **kiểm tra artifact nội dung/size/checksum theo nguồn tin cậy** và chạy smoke test. Chỉ kiểm tra Docker build exit code không đủ bảo đảm chất lượng image.
+That is why after fixing a missing file, you must still **verify artifact contents/size/checksum against a trusted source** and run smoke tests. A passing `docker build` exit code is never enough to guarantee image quality.
 
-### 11.4. Docker Desktop vs Linux host
+### 11.4. Docker Desktop vs. Linux Host
 
-Trên Windows/macOS với Docker Desktop:
+On Windows/macOS with Docker Desktop:
 
-- Filesystem file sharing đi qua VM layer; quyền và mount semantics có thể khác native Linux.
-- Host Windows path như `C:\...` là path của client/host, không phải Linux build stage path.
-- Permission bits trong Git, `COPY --chmod` và thư mục owner cần được thử trên Linux image.
-- Filename case-sensitive differences có thể bị che trên máy dev.
-- Powershell không dùng cú pháp heredoc POSIX `<<'EOF'` như Bash; phải chuyển lệnh lab sang cú pháp shell phù hợp.
-- Runtime bind mount có thể thấy file từ host nhưng Docker build context still phụ thuộc context/ignore rules.
+- File sharing passes through a VM layer; permissions and mount semantics can differ from native Linux.
+- Windows host paths like `C:\...` are client/host paths, not Linux build stage paths.
+- Git permission bits, `COPY --chmod`, and directory owners should be verified inside Linux images.
+- Filename case mismatches can stay hidden on developer machines.
+- PowerShell does not use POSIX heredoc `<<'EOF'` like Bash; translate lab commands to your shell's syntax.
+- Runtime bind mounts may expose host files, whereas Docker build context still obeys context/ignore rules.
 
-Đừng xử lý bằng việc chạy Docker Desktop/CI runner Administrator hoặc root trước khi phân loại chính xác lỗi.
+Never work around issues by running Docker Desktop or CI runners as Administrator/root before accurately classifying the error.
 
-### 11.5. Remote Buildx builder và credentials
+### 11.5. Remote Buildx Builders and Credentials
 
-Buildx dùng builder driver khác nhau:
+Buildx supports multiple builder drivers:
 
 ```bash
 docker context show
@@ -1222,54 +1222,54 @@ docker buildx ls
 docker buildx inspect
 ```
 
-Các lệnh giúp nhận diện builder được chọn (và đôi khi capabilities/platforms). Nếu build dùng private Git/SSH dependencies, BuildKit có thể yêu cầu SSH forwarding hoặc secret mounts đúng quy trình. **Không** copy private SSH keys vào image để “chữa Permission denied”. Hãy xác minh:
+These commands identify the selected builder (and sometimes capabilities/platforms). If a build accesses private Git/SSH dependencies, BuildKit may require proper SSH forwarding or secret mounts. **Never** copy private SSH keys into an image to "fix Permission denied." Verify:
 
-- URL/host của nguồn private, chính sách mạng và CA/proxy nếu có.
-- Identity/permissions của CI job và builder.
-- Secret mount id được khai báo khớp với build invocation.
-- Secret file nằm ở đâu và user trong `RUN` có quyền đọc mount không.
-- Cache có che bước auth ở local nhưng CI phải chạy lại trên runner mới không.
-- Có log nào vô tình chứa credential hay không; nếu có cần xử lý theo chính sách bảo mật.
+- Private source URL/host, network policy, and CA/proxy if applicable.
+- CI job and builder identities/permissions.
+- Secret mount ID matching between Dockerfile and build invocation.
+- Where the secret file resides and whether the `RUN` user can read the mount.
+- Whether local caching masked an auth step that CI must execute fresh on a new runner.
+- Whether logs inadvertently printed credentials; if so, handle per security policy.
 
-### 11.6. Đừng dùng cache cũ để kết luận build reproducible
+### 11.6. Never Use Stale Cache to Claim a Build Is Reproducible
 
-Nếu `docker build` trên máy dev đã cache một bước từ hôm trước, còn CI cold build thất bại, không mặc định “CI bị lỗi Docker”. Có thể build recipe chưa mô tả đủ inputs hoặc cài phụ thuộc từ nguồn không còn truy cập được.
+If `docker build` on a developer laptop cached a step yesterday while CI's cold build fails today, do not assume "CI's Docker is broken." The build recipe may omit declared inputs or fetch unpinned dependencies from a source no longer reachable.
 
-Có thể dùng `--no-cache` **trong một lượt chẩn đoán có kiểm soát**, nhưng chỉ sau khi ghi context và xác định lỗi; nó có thể tăng thời gian/network/disk và không sửa file đã ignore. Một build thực sự reproducible cần source revision, lockfile, base digests, build args và dependency sources được quản trị, cùng smoke tests ở target platform.
+You may use `--no-cache` **during controlled diagnostics**, only after recording context and isolating the error; it increases build time/network/disk and will not fix ignored files. Truly reproducible builds require governed source revisions, lockfiles, base digests, build args, dependency sources, and smoke tests on the target platform.
 
-## 12. Runbook xử lý lỗi build theo trình tự có thể lặp lại
+## 12. Repeatable Runbook for Build Failures
 
-### 12.1. Bước 1 — Chụp lệnh build nguyên nghĩa và điểm lỗi
+### 12.1. Step 1 — Capture the Exact Build Command and Failure Point
 
-Ghi lại thông tin **không chứa credentials**:
+Record **credential-free** details:
 
-- Build command và **positional context cuối cùng** (ví dụ `.` hay `./app`).
+- Full build command and **trailing positional context** (e.g., `.` vs. `./app`).
 - Current working directory, Dockerfile `-f`, Compose file/build fields.
 - Docker context, Engine/Buildx builder identity/driver.
-- Mã commit/build input revision và platform.
-- BuildKit step đang fail: `COPY`, `RUN` hay `COPY --from`.
-- Error text đầy đủ trong **phạm vi log liên quan**; redact token, private path, environment secrets.
-- Có Dockerfile-specific ignore file không?
-- Mốc thời gian và điều kiện CI/local/remote.
+- Commit SHA/build input revision and platform.
+- Failing BuildKit step: `COPY`, `RUN`, or `COPY --from`.
+- Full error text within the **relevant log slice**; redact tokens, private paths, and environment secrets.
+- Presence of any Dockerfile-specific ignore file.
+- Timestamp and CI/local/remote conditions.
 
-Không cần gửi toàn bộ source repo, secrets, API keys hoặc output `env` để chứng minh lỗi một file.
+You never need to attach the entire source repo, secrets, API keys, or `env` dumps just to prove a file error.
 
-### 12.2. Bước 2 — Kiểm tra đúng context, Dockerfile và ignore
+### 12.2. Step 2 — Verify Context, Dockerfile, and Ignore Rules
 
 ```bash
 pwd
 docker context show
 docker buildx ls
 
-# Trong root context thật, chỉ đọc thông tin filename/mode:
+# In the actual context root, inspect only filenames/modes:
 ls -la
 ls -la app
 
-# Chọn file build đúng; chạy build với log dễ đọc:
+# Target the right Dockerfile; run build with readable logs:
 docker build --progress=plain -f Dockerfile -t local/debug-build .
 ```
 
-Nếu build được gọi qua Compose:
+If invoked via Compose:
 
 ```bash
 docker compose config
@@ -1277,51 +1277,51 @@ docker compose config --services
 docker compose build api
 ```
 
-Không paste `compose config` chưa redact vào nơi không có quyền xem secrets. Sau khi có context đúng, kiểm tra `.dockerignore` và Dockerfile-specific ignore rules tương ứng. Nếu `COPY` source là `a/b.txt`, **phải có `a/b.txt` trong context hiệu lực**, không chỉ trong parent folder.
+Never paste unredacted `compose config` into places lacking secret access. Once context is confirmed, inspect `.dockerignore` and any Dockerfile-specific ignore rules. If `COPY` requests `a/b.txt`, **`a/b.txt` must exist inside the effective context**, not merely in a parent folder.
 
-### 12.3. Bước 3 — Chỉ rõ actor đang đọc file
+### 12.3. Step 3 — Pinpoint the Actor Reading the File
 
-Hỏi: “Lỗi xảy ra trước khi builder có file source, hay sau khi nó đã được COPY vào stage?”
+Ask: "Did it fail before the builder received the source file, or after it was copied into the stage?"
 
 ```mermaid
 flowchart TD
-    Err["Build failed: path or permission"] --> Step{"Instruction nào?"}
-    Step -->|COPY/ADD source| Ctx["Kiểm tra context root,\nignore, filename, symlink"]
-    Step -->|RUN| Stage["Kiểm tra stage filesystem,\nWORKDIR, USER, owner/mode"]
-    Step -->|COPY --from| From["Kiểm tra source stage/image,\noutput path và target"]
-    Step -->|Secret/SSH/Git| Secret["Kiểm tra mount/auth/agent,\nnetwork, UID/mode"]
-    Ctx --> Fix["Sửa nguyên nhân nhỏ nhất"]
+    Err["Build failed: path or permission"] --> Step{"Which instruction?"}
+    Step -->|COPY/ADD source| Ctx["Check context root,\nignore, filename, symlink"]
+    Step -->|RUN| Stage["Check stage filesystem,\nWORKDIR, USER, owner/mode"]
+    Step -->|COPY --from| From["Check source stage/image,\noutput path, and target"]
+    Step -->|Secret/SSH/Git| Secret["Check mount/auth/agent,\nnetwork, UID/mode"]
+    Ctx --> Fix["Apply smallest fix"]
     Stage --> Fix
     From --> Fix
     Secret --> Fix
-    Fix --> Build["Build lại đúng config"]
+    Fix --> Build["Rebuild with right config"]
     Build --> Verify["Inspect artifacts + smoke test"]
 ```
 
-Một dòng `permission denied` thuộc `RUN` cần kiểm tra user/owner/capabilities trong stage; một dòng `failed to compute cache key` ở `COPY` cần kiểm tra context/ignore/path. Đừng chữa cả hai bằng `chmod -R 777`.
+A `permission denied` inside `RUN` calls for checking stage user/owner/capabilities; `failed to compute cache key` on `COPY` calls for checking context/ignore/path. Never "fix" both with `chmod -R 777`.
 
-### 12.4. Bước 4 — Thử một giả thuyết tại một thời điểm
+### 12.4. Step 4 — Test One Hypothesis at a Time
 
-| Giả thuyết | Phép thử an toàn | Điều chỉnh phù hợp |
+| Hypothesis | Safe test | Appropriate adjustment |
 | --- | --- | --- |
-| Sai context root | In working dir/build command, đối chiếu source relative paths | Sửa positional context hoặc `build.context` |
-| Dockerfile khác dự kiến | In `-f` hoặc `build.dockerfile` đã resolve | Chọn đúng Dockerfile |
-| Ignore file loại source | Review patterns và exceptions | Sửa ignore rule ít nhất |
-| Tên file case khác | Đối chiếu tên thật/Git checkout | Sửa tên/path thống nhất |
-| File thiếu ở clean checkout | So source revision, generated steps | Commit/generate đúng nguồn |
-| File có trong context nhưng chưa COPY | Xem stage filesystem/instruction order | COPY vào đúng stage trước RUN |
-| RUN user không có quyền | Kiểm tra `USER`, owner/mode/parent directory | Chown/chmod tối thiểu hoặc đổi output path |
-| Shell script thiếu exec bit/CRLF | Xem mode/shebang/line endings trên file test | COPY --chmod / normalize LF |
-| `--from` path sai | Log artifact generation & list output path | Sửa stage name/output reference |
-| Secret mount không đọc được | Kiểm tra mount id, UID/mode mà không in secret | Cấp quyền cho UID có nhu cầu |
-| Remote builder thiếu auth | Xem builder identity/network/credentials policy | Fix auth/SSH forwarding được duyệt |
-| Builder disk/inodes đầy | Monitoring filesystem của builder thực | Mở rộng/GC theo owner policy |
+| Wrong context root | Print working dir/build command, verify relative source paths | Fix positional context or `build.context` |
+| Unexpected Dockerfile | Print resolved `-f` or `build.dockerfile` | Select the right Dockerfile |
+| Ignore file excludes source | Review patterns and exceptions | Narrow ignore rule minimally |
+| Filename case mismatch | Compare exact Git checkout names | Standardize names/paths consistently |
+| Missing in clean checkout | Check source revision, generation steps | Commit or generate properly |
+| In context yet not copied | Check stage filesystem/instruction order | `COPY` into stage before `RUN` |
+| `RUN` user lacks permission | Inspect `USER`, owner/mode/parent directory | Minimal `chown`/`chmod` or change output path |
+| Script lacks exec bit/CRLF | Inspect mode/shebang/line endings on test file | `COPY --chmod` / normalize LF |
+| Wrong `--from` path | Log artifact generation & list output path | Fix stage name/output reference |
+| Unreadable secret mount | Check mount ID, UID/mode without printing secret | Grant access to target UID |
+| Remote builder lacks auth | Inspect builder identity/network/credential policy | Fix approved auth/SSH forwarding |
+| Builder disk/inodes full | Check metrics on the actual builder filesystem | Expand capacity or GC per owner policy |
 
-Một phép thử giải quyết giả thuyết là **bằng chứng**, không chỉ kết quả build “tình cờ thành công”. Sau mỗi chỉnh sửa, build lại với context và image tag riêng, ghi bước fail đã biến mất; đừng để các chỉnh sửa không liên quan trộn lẫn.
+A test resolving a hypothesis is **evidence**, unlike a build that "happened to pass." After each edit, rebuild with the right context and a dedicated image tag, verify the failing step cleared, and avoid mixing unrelated edits.
 
-### 12.5. Bước 5 — Xác minh image artifact, không chỉ exit code
+### 12.5. Step 5 — Verify the Image Artifact, Not Only Exit Code 0
 
-Sau build thành công:
+After a successful build:
 
 ```bash
 docker image inspect --format \
@@ -1331,11 +1331,11 @@ docker image inspect --format \
 docker run --rm local/context-troubleshooting:ok
 ```
 
-Với app thật, thay bằng startup smoke test, health endpoint, kiểm tra output artifacts không chứa secrets, đúng OS/arch, dependencies và runtime permissions. Nếu Buildx build image cho nhiều platforms nhưng chỉ push vào registry, local `docker image inspect` có thể không có image vừa build; dùng digest/provenance từ build/push/registry theo workflow của mình.
+For real apps, run startup smoke tests, check health endpoints, verify output artifacts contain no secrets, and confirm OS/arch, dependencies, and runtime permissions. If Buildx builds multi-platform and pushes straight to a registry, local `docker image inspect` may not have the image; check digest/provenance from build/push/registry per workflow.
 
-### 12.6. Bước 6 — Ghi kết quả tái lập và phòng ngừa
+### 12.6. Step 6 — Record Reproduction and Prevention
 
-Một bản ghi vấn đề tốt:
+A clear problem record:
 
 ```text
 Service: api
@@ -1350,28 +1350,28 @@ Verification: plain build PASS, artifact file checked, startup PASS
 Preventive action: CI clean-checkout build + ignore rule review
 ```
 
-Thông tin trên là **mẫu minh họa**, không phải incident thực tế. Nêu rõ bối cảnh/giới hạn và scrub private identifiers nếu chia sẻ ra ngoài nhóm có quyền. Không tự suy lỗi đã hết chỉ vì sửa một đường dẫn mà chưa thực hiện image startup check.
+This is an **illustrative template**, not a real incident record. State context/limitations clearly and scrub private identifiers before sharing outside authorized teams. Never assume a fix is complete solely because a path edit compiled without running an image startup check.
 
-## 13. An toàn bảo mật: sửa build lỗi mà không phá ranh giới tin cậy
+## 13. Security: Fixing Build Errors Without Breaking Trust Boundaries
 
-### 13.1. Build context rộng có thể làm lộ dữ liệu trước cả khi `COPY`
+### 13.1. Broad Build Contexts Expose Data Before `COPY` Even Runs
 
-Một ngộ nhận phổ biến là “Nếu Dockerfile không `COPY .env` thì secrets trên host tuyệt đối không đến builder”. Khi xây image với context rộng, build tool có thể thu thập/gửi context inputs đến builder dựa trên cấu hình `.dockerignore` và cơ chế BuildKit. Với remote builder hoặc CI không cùng trust boundary, **việc đưa dữ liệu nhạy cảm vào context không được kiểm soát đã là rủi ro**, dù image cuối không chứa file đó.
+A common misconception is: "If the Dockerfile doesn't `COPY .env`, host secrets never reach the builder." With a broad context, the build tool collects/sends context inputs to the builder per `.dockerignore` and BuildKit mechanics. With remote builders or CI outside the same trust boundary, **putting sensitive data into an uncontrolled context is itself a risk**, even if omitted from the final image.
 
-Bảo vệ đầu vào:
+Protect inputs:
 
-1. Chọn **context nhỏ nhất đáp ứng build**.
-2. Dùng `.dockerignore` loại `.env`, private keys, credentials, runtime data, local caches và các backups không cần.
-3. Review Dockerfile-specific ignore rules và build contexts phụ được khai báo.
-4. Không dùng `COPY . .` vô điều kiện trong dự án chứa secrets nếu chưa biết context filter.
-5. Tách secrets khỏi source repository và build context, dùng secret manager/BuildKit mounts đúng quy trình.
-6. Scan final artifacts, image layers, logs và build provenance theo chính sách supply chain.
+1. Pick the **smallest context** that satisfies the build.
+2. Use `.dockerignore` to exclude `.env`, private keys, credentials, runtime data, local caches, and unneeded backups.
+3. Review Dockerfile-specific ignore files and any named build contexts.
+4. Avoid blind `COPY . .` in projects holding secrets without knowing context filters.
+5. Keep secrets out of source repos and build contexts; use a secret manager / BuildKit secret mounts.
+6. Scan final artifacts, image layers, logs, and build provenance per supply-chain policy.
 
-**Cẩn trọng:** `.dockerignore` không phải access-control boundary tuyệt đối chống chính người có quyền thay Dockerfile/ignore/context và không thay cơ chế secrets manager. Nó là kiểm soát đầu vào hữu ích cần đi kèm quyền repo, build pipeline và review.
+**Caution:** `.dockerignore` is not an absolute access-control boundary against someone authorized to edit the Dockerfile/ignore/context, nor does it replace a secrets manager. It is a helpful input control paired with repo permissions, build pipeline governance, and code review.
 
-### 13.2. Không đưa secrets vào `ARG`, `ENV` hoặc RUN logs
+### 13.2. Never Put Secrets in `ARG`, `ENV`, or `RUN` Logs
 
-Ví dụ **không nên dùng**:
+Example **not to use**:
 
 ```dockerfile
 FROM alpine:3.21
@@ -1379,78 +1379,78 @@ ARG TOKEN
 RUN echo "$TOKEN"
 ```
 
-Build arg có thể xuất hiện trong history, provenance hoặc logs, tùy pipeline/frontend; in token còn lộ thẳng ra build output. Tránh cả cách:
+Build args can appear in image history, provenance, or logs depending on pipeline/frontend; echoing tokens leaks them directly into build output. Also avoid:
 
 ```dockerfile
 COPY private-key.pem /root/private-key.pem
 RUN rm /root/private-key.pem
 ```
 
-Bước `RUN rm` chỉ xóa file khỏi layer mới, **không bảo đảm xóa bí mật khỏi các layers trước** hoặc build caches. Nếu credential đã bị bake vào image, cần ứng phó sự cố/rotation, sửa build pipeline và tái phát hành image mới; không chỉ thêm `RUN rm` rồi gọi là an toàn.
+`RUN rm` only deletes the file from a newer layer; **it does not remove the secret from prior layers** or build caches. If a credential was baked into an image, run incident response/rotation, fix the build pipeline, and rebuild cleanly—do not add `RUN rm` and call it safe.
 
-Đúng hơn, dùng BuildKit secret mounts/SSH mount theo quyền được phê duyệt và đảm bảo command trong `RUN` không copy secret vào artifact/log. User chạy `RUN` vẫn phải có quyền đọc mount phù hợp, nhưng quyền đó nên được **cấp hẹp cho đúng step**.
+Instead, use approved BuildKit secret mounts/SSH mounts and ensure `RUN` commands never copy secrets into artifacts or logs. The `RUN` user still needs read permission on the mount, **scoped strictly to that step**.
 
-### 13.3. Không dùng `--privileged` hoặc tắt sandbox khi thiếu quyền
+### 13.3. Never Use `--privileged` or Disable Sandboxes for Missing Permissions
 
-Các “cách sửa nhanh” rủi ro:
+Risky "quick fixes":
 
-- Chạy Docker daemon/builder dưới quyền cao hơn không cần thiết.
-- Thêm `privileged: true` cho builder/container dù lỗi chỉ là file mode.
-- Tắt SELinux/AppArmor/seccomp hoặc rootless policy mà không biết control nào chặn.
-- `chmod -R 777` trên thư mục source, build context hay volume shared.
-- Mount `/var/run/docker.sock` vào build container để “debug”.
-- Mở rộng context tới toàn `/home/user` để `COPY ../config` chạy được.
-- Copy secrets vào Dockerfile/image rồi xóa ở bước sau.
-- Gọi `docker system prune -a --volumes` để “refresh cache” khi gặp `COPY not found`.
-- Tắt `.dockerignore` hoàn toàn để bypass một pattern và kéo theo credentials/logs.
+- Running the Docker daemon/builder with unnecessary elevated privileges.
+- Adding `privileged: true` to builders/containers for a simple file mode error.
+- Disabling SELinux/AppArmor/seccomp or rootless policy without identifying what blocked it.
+- Running `chmod -R 777` on source trees, build contexts, or shared volumes.
+- Mounting `/var/run/docker.sock` into a build container to "debug."
+- Expanding context to `/home/user` so `COPY ../config` works.
+- Copying secrets into the Dockerfile/image and deleting them later.
+- Running `docker system prune -a --volumes` to "refresh cache" on a `COPY not found`.
+- Removing `.dockerignore` entirely to bypass one pattern and pulling in credentials/logs.
 
-Những hành động này có thể làm build “qua bước lỗi” nhưng tạo lỗ hổng bảo mật hoặc mất dữ liệu. **Sửa đúng path/permissions/ignore rules** thường là thay đổi nhỏ và tái lập hơn.
+These actions might get past the error message while introducing security holes or data loss. **Fixing the exact path, permissions, or ignore rules** is smaller and reproducible.
 
-### 13.4. Quyền đọc source host khác quyền file trong final image
+### 13.4. Host Source Read Rights Differ from Final Image File Permissions
 
-| Quyền | Ai cần | Kiểm chứng |
+| Permission | Who needs it | Verification |
 | --- | --- | --- |
-| Đọc source trong local context | Client/builder theo build mode | Source có trong context và actor đọc được |
-| COPY vào image | Build frontend/layer creation | Lệnh COPY thành công; file đích có đúng path |
-| Đọc artifact trong `RUN` | User/process của stage đó | `USER`, owner, mode, parent permissions |
-| Thực thi script ở `RUN` | Process stage và executable/interpreter | Execute bit, shebang, LF, binary arch |
-| Đọc BuildKit secret mount | RUN process được phép | Secret ID + mount uid/gid/mode, không in content |
-| Đọc file khi container chạy | Runtime user, mounts, LSM | Container inspect, filesystem permissions và app smoke test |
+| Read source in local context | Client/builder per build mode | Source is in context and actor can read it |
+| `COPY` into image | Build frontend/layer creation | `COPY` succeeds; target file sits at expected path |
+| Read artifact in `RUN` | Stage user/process | `USER`, owner, mode, parent traversal |
+| Execute script in `RUN` | Stage process and executable/interpreter | Execute bit, shebang, LF, binary arch |
+| Read BuildKit secret mount | Authorized `RUN` process | Secret ID + mount uid/gid/mode, never print content |
+| Read file at container runtime | Runtime user, mounts, LSM | Container inspect, filesystem perms, app smoke test |
 
-**Không đánh đồng** quyền file nguồn host với quyền của artifact trong final image. `COPY --chown=10001:10001` chủ yếu điều chỉnh owner ở **đích image**, không chữa một filesystem source hoàn toàn nằm ngoài context hoặc bị ACL host chặn trước COPY.
+**Do not equate** host source permissions with permissions inside the final image. `COPY --chown=10001:10001` sets ownership at the **image destination**; it cannot fix a source completely outside the context or blocked by host ACLs prior to `COPY`.
 
-### 13.5. Fail-fast trước khi build giảm rủi ro và chi phí
+### 13.5. Pre-Build Fail-Fast Checks Save Risk and Cost
 
-Một pipeline có thể kiểm tra các điều kiện rõ ràng **trước** khi gọi BuildKit:
+Pipelines can validate explicit preconditions **before** invoking BuildKit:
 
-- Bước generate artifacts đã chạy xong và output có tên/đường dẫn dự kiến.
-- Repository/commit checkout đầy đủ, Git submodules/LFS được materialize khi dùng.
-- `Dockerfile` và `.dockerignore` đúng nơi, không có ignore rule loại input bắt buộc.
-- Context không chứa credentials được biết cần loại trừ.
-- Đường dẫn source có đúng case và file modes quan trọng được giữ khi checkout.
-- Build args/target/platform đã được xác định, secret mounts được cấp qua cơ chế bảo mật.
-- Builder có đủ disk/inodes/quota, quyền đọc nguồn và network policy nếu cần tải dependencies.
+- Artifact-generation steps completed with expected names/paths.
+- Repository/commit checked out cleanly, with Git submodules/LFS materialized if used.
+- `Dockerfile` and `.dockerignore` are present and no rule excludes mandatory inputs.
+- Context excludes known credential patterns.
+- Source paths have exact case and critical file modes preserved on checkout.
+- Build args/target/platform are explicit, and secret mounts use secure delivery.
+- Builder has sufficient disk/inodes/quota, read permissions, and network access for dependencies.
 
-Không đưa secrets vào file tạm public hoặc lưu một bản context tar chứa dữ liệu nhạy cảm chỉ để chẩn đoán. Có thể in tên và existence của **file không nhạy cảm**; không in nội dung keys/tokens.
+Never dump secrets into public temp files or archive unredacted context tarballs for diagnostics. You may log existence/names of **non-sensitive files**; never log keys or tokens.
 
-### 13.6. Kiểm tra sau khi “sửa” có thể phát hiện lỗi ẩn
+### 13.6. Post-"Fix" Checks That Catch Hidden Bugs
 
-Sau khi build pass, đôi khi vẫn còn lỗi:
+Even after a build succeeds, subtle bugs can remain:
 
-- `COPY . .` tình cờ bao gồm file generated từ host local nên CI không tái lập.
-- File executable bit sai khiến container fail runtime dù build stage không chạy script.
-- `.dockerignore` loại test fixtures khiến image thiếu runtime templates.
-- `USER` non-root không đọc được config đã COPY với mode 0600.
-- Image được build cho architecture không tương thích.
-- Build đã dùng stale/untrusted dependency cache hoặc file không từ đúng commit.
-- Secret vô tình nằm trong một layer hoặc output artifact dù log không hiện.
-- Compose `build.context` đã được sửa nhưng deployment lại dùng image tag cũ thay vì artifact vừa build.
+- `COPY . .` accidentally captured locally generated files, making CI non-reproducible.
+- Wrong executable bit causes runtime failure even though build stages never ran the script.
+- `.dockerignore` stripped runtime fixtures/templates needed at runtime.
+- Non-root `USER` cannot read config copied with mode `0600`.
+- Image built for an incompatible architecture.
+- Build reused stale/untrusted dependency cache or files from the wrong commit.
+- A secret landed in a layer or output artifact despite silent logs.
+- Compose `build.context` was fixed yet deployment still references an old image tag.
 
-Vì vậy yêu cầu acceptance nên có **build → kiểm tra artifact → chạy smoke/integration test → scan/provenance → deploy bằng digest → monitor**. Build exit code chỉ là một mắt xích.
+Acceptance should require **build → artifact check → smoke/integration test → scan/provenance → deploy by digest → monitor**. Build exit code 0 is just one link in the chain.
 
-## 14. Những tình huống cần tự phân tích
+## 14. Practice Scenarios to Analyze
 
-### 14.1. A — `COPY package.json` thất bại trong CI
+### 14.1. A — `COPY package.json` Fails in CI
 
 Repository:
 
@@ -1461,174 +1461,172 @@ repo/
 └── .dockerignore
 ```
 
-`.dockerignore` chứa `*.json`. Dockerfile dùng `COPY package.json ./`.
+`.dockerignore` has `*.json`. Dockerfile runs `COPY package.json ./`.
 
-**Chẩn đoán:** File tồn tại ở context root nhưng bị loại bởi ignore rule. Cần thu hẹp rule hoặc exception `!package.json`. Không sửa bằng `RUN cat package.json`, `chmod 777` hay `--no-cache`.
+**Diagnosis:** The file exists at context root yet is excluded by the ignore rule. Narrow the rule or add `!package.json`. Do not attempt `RUN cat package.json`, `chmod 777`, or `--no-cache`.
 
-### 14.2. B — Dockerfile ở thư mục con và context cũng bị đổi theo
+### 14.2. B — Dockerfile in Subdirectory Causes Context Mistake
 
-`docker build -f docker/Dockerfile ./docker` thất bại `COPY src/ /app/src/` dù source ở `repo/src/`.
+`docker build -f docker/Dockerfile ./docker` fails `COPY src/ /app/src/` even though source is in `repo/src/`.
 
-**Chẩn đoán:** Dockerfile path và context là hai đối số độc lập; `./docker` không chứa `src/` của repo. Giữ `-f docker/Dockerfile` nhưng dùng context `.` tại repo root, đồng thời kiểm tra .dockerignore root. Đừng kỳ vọng `WORKDIR` giải quyết source path.
+**Diagnosis:** Dockerfile path and context are independent arguments; `./docker` lacks `repo/src/`. Keep `-f docker/Dockerfile` while passing `.` at repo root as context, and check root `.dockerignore`. Do not expect `WORKDIR` to fix source paths.
 
-### 14.3. C — Local thành công, CI không thấy generated file
+### 14.3. C — Passes Locally, CI Misses Generated File
 
-Local có `generated/client.py` vì IDE đã generate; CI clone commit sạch, `COPY generated/client.py` báo missing.
+Local disk has `generated/client.py` generated by the IDE; CI clones a clean commit and `COPY generated/client.py` fails missing.
 
-**Chẩn đoán:** Source không có trong clean checkout. Thêm bước generate được version hóa hoặc tạo artifact trong build stage. Không commit credentials hoặc copy toàn bộ local workspace vào CI.
+**Diagnosis:** Source is absent from clean checkout. Add a versioned generation step or generate inside the build stage. Do not commit credentials or dump the local workspace into CI.
 
-### 14.4. D — Multi-stage `COPY --from` không thấy JAR
+### 14.4. D — Multi-Stage `COPY --from` Misses JAR
 
-Stage `build` tạo `/src/build/libs/api-2.0.jar` nhưng final stage dùng:
+Stage `build` creates `/src/build/libs/api-2.0.jar`, yet the final stage runs:
 
 ```dockerfile
 COPY --from=build /src/build/libs/app.jar /app/app.jar
 ```
 
-**Chẩn đoán:** Output filename khác; không liên quan host build context. Xem build task/artifact path, sửa path hoặc làm output naming ổn định; kiểm tra lại release artifact và chạy ứng dụng.
+**Diagnosis:** Output filename mismatch; unrelated to host build context. Inspect build task/artifact path, fix the path or stabilize output naming, verify the release artifact, and test running the app.
 
-### 14.5. E — File script có nhưng `RUN` nói permission denied
+### 14.5. E — Script Exists Yet `RUN` Reports Permission Denied
 
-`COPY scripts/build.sh /usr/local/bin/build.sh` thành công nhưng `RUN /usr/local/bin/build.sh` thất bại.
+`COPY scripts/build.sh /usr/local/bin/build.sh` succeeds, then `RUN /usr/local/bin/build.sh` fails.
 
-**Chẩn đoán:** Kiểm tra file mode, shebang, interpreter và current `USER`. Dùng `COPY --chmod=0755` hoặc `RUN chmod` với quyền phù hợp nếu thiếu execute bit. Nếu dùng CRLF, normalize LF; không mở quyền toàn thư mục cho mọi người.
+**Diagnosis:** Check file mode, shebang, interpreter, and active `USER`. Use `COPY --chmod=0755` or `RUN chmod` appropriately if missing the execute bit. If CRLF, normalize to LF; never open permissions across the whole directory.
 
-### 14.6. F — Image có `USER 10001` và `RUN npm ci` thất bại
+### 14.6. F — Image Sets `USER 10001` and `RUN npm ci` Fails
 
-Một image đặt `USER 10001:10001` trước khi `RUN npm ci`, nhưng working directory hoặc cache/home directory thuộc root.
+An image sets `USER 10001:10001` before `RUN npm ci`, yet the working directory or cache/home directory is owned by root.
 
-**Chẩn đoán:** File/dir ownership trong **build stage** không cho UID 10001 ghi. Tạo/`chown` đúng path trước `USER` hoặc dùng install stage có quyền phù hợp rồi drop runtime privileges. Không chạy production process root chỉ vì một bước build cần ghi cache.
+**Diagnosis:** File/directory ownership inside the **build stage** prevents UID 10001 from writing. Create/`chown` the exact paths before `USER`, or install in a suitably privileged stage before dropping privileges for runtime. Never run production as root just because a build step wrote a cache.
 
-### 14.7. G — Docker Desktop build được, Linux CI báo `Config` not found
+### 14.7. G — Builds on Docker Desktop, Linux CI Reports `Config` Not Found
 
-Source thư mục thật có tên `Config/`, Dockerfile `COPY config/ ...`.
+Actual directory is named `Config/`, Dockerfile runs `COPY config/ ...`.
 
-**Chẩn đoán:** Filename case mismatch bị che bởi filesystem dev không phân biệt chữ hoa–thường. Sửa tên/path trong Git và Dockerfile cho nhất quán; kiểm tra trên clean Linux checkout.
+**Diagnosis:** Filename case mismatch hidden by a case-insensitive dev filesystem. Align names/paths in Git and Dockerfile; verify on a clean Linux checkout.
 
-### 14.8. H — BuildKit secret mount không đọc được
+### 14.8. H — BuildKit Secret Mount Unreadable
 
-Dockerfile dùng `RUN --mount=type=secret,id=private_npm ...` dưới UID 10001; secret mount mặc định có mode/owner mà user không đọc được.
+Dockerfile uses `RUN --mount=type=secret,id=private_npm ...` under UID 10001; the secret mount defaults to owner/mode unreadable by that user.
 
-**Chẩn đoán:** Kiểm tra đúng secret ID, mount target và UID/GID/mode của RUN secret. Dùng option mount phù hợp khi được hỗ trợ, không in token và không `COPY` secret vào image. Đọc log **đã redact** để tách lỗi thiếu secret, sai permission và lỗi network registry.
+**Diagnosis:** Check secret ID, mount target, and `RUN` secret UID/GID/mode. Use supported mount options, never print tokens, and never `COPY` secrets into the image. Read **redacted** logs to separate missing secret, bad permissions, and registry network errors.
 
-### 14.9. I — Docker build thành công nhưng app không thấy config runtime
+### 14.9. I — Build Succeeds Yet App Misses Config at Runtime
 
-Dockerfile đã `COPY config.yaml /app/config.yaml`, nhưng Compose runtime gắn bind mount `./config:/app:ro`, che `/app/config.yaml` của image.
+Dockerfile ran `COPY config.yaml /app/config.yaml`, yet Compose mounts `./config:/app:ro`, obscuring the image's `/app/config.yaml`.
 
-**Chẩn đoán:** Đây là lỗi **runtime mount**, không phải build context. Kiểm tra `docker inspect .Mounts` và Compose config. Không chạy build lại vô hạn nếu runtime file view bị mount che.
+**Diagnosis:** This is a **runtime mount** issue, not build context. Inspect `docker inspect .Mounts` and Compose config. Do not rebuild endlessly when runtime mounts mask image files.
 
-### 14.10. J — Buildx remote Git context không thấy sửa đổi chưa commit
+### 14.10. J — Buildx Remote Git Context Misses Uncommitted Edits
 
-Developer sửa `src/app.js` local nhưng build bằng remote Git URL trỏ commit trước đó.
+A developer edits `src/app.js` locally, yet builds via a remote Git URL pointing to an older commit.
 
-**Chẩn đoán:** Builder dùng Git snapshot, không dùng working tree local. Commit/push và pin đúng ref theo quy trình hoặc chọn local context có chủ đích; không truyền source bí mật qua URL không được phê duyệt.
+**Diagnosis:** The builder uses the Git snapshot, not the local working tree. Commit/push and pin the right ref per workflow, or intentionally use a local context; never pass private sources over unapproved URLs.
 
-### 14.11. K — Docker image build lỗi `no space left on device`
+### 14.11. K — Build Fails with `no space left on device`
 
-`docker system df` cho thấy Build Cache tăng mạnh; CI builder dùng driver `docker-container` và filesystem của builder gần đầy.
+`docker system df` shows Build Cache growing rapidly; CI builder uses the `docker-container` driver whose filesystem is nearly full.
 
-**Chẩn đoán:** Không phải lỗi source path; xem builder identity, cache/GC/disk/inode metrics đúng host. Mở rộng dung lượng hoặc cleanup builder theo owner policy, không dùng `docker volume prune` toàn daemon như giải pháp đầu tiên.
+**Diagnosis:** Not a source path bug; inspect builder identity, cache/GC/disk/inode metrics on the actual host. Expand disk or run builder cleanup per owner policy—never reach for daemon-wide `docker volume prune` first.
 
-### 14.12. L — Build thành công nhưng image chứa file LFS pointer
+### 14.12. L — Build Succeeds Yet Image Contains an LFS Pointer File
 
-Pipeline thiếu Git LFS download; `COPY assets/model.bin` vẫn thành công vì trong Git checkout có pointer text nhỏ.
+The pipeline skipped Git LFS download; `COPY assets/model.bin` succeeded because Git checkout held a small pointer text file.
 
-**Chẩn đoán:** Kiểm tra file content checksum/size theo nguồn được duyệt; cấu hình LFS materialization đúng bước. Bổ sung smoke test để phát hiện artifact sai ngay khi build chứ không đợi runtime.
+**Diagnosis:** Verify artifact checksum/size against a trusted source; configure LFS materialization at the proper step. Add smoke tests to catch bad artifacts at build time rather than waiting for runtime.
 
-## 15. Câu hỏi ôn tập và checklist trước khi chấp nhận bản sửa lỗi
+## 15. Review Questions and Acceptance Checklists
 
-### 15.1. Câu hỏi tự kiểm tra
+### 15.1. Self-Check Questions
 
-1. Dấu `.` cuối lệnh `docker build -f docker/Dockerfile .` có ý nghĩa gì?
-2. `-f` thay Dockerfile hay thay build context?
-3. `WORKDIR` ảnh hưởng `COPY` source path hay destination path?
-4. Trong `COPY app/config.yaml /app/config.yaml`, source được lấy từ đâu?
-5. Vì sao `COPY ../secret` không phải cách hợp lệ để lấy file ngoài context?
-6. Lỗi `failed to calculate checksum ... not found` thường cần kiểm tra những lớp nào?
-7. Một file có mặt trên host nhưng bị `.dockerignore` loại sẽ ảnh hưởng build ra sao?
-8. Thứ tự các rule `!` trong `.dockerignore` có vai trò gì?
-9. Dockerfile-specific ignore file có thể được đặt ở đâu?
-10. `.gitignore` có luôn tác động như `.dockerignore` không?
-11. `COPY --from=build` lấy source từ host hay từ filesystem của build stage?
-12. Khi build stage tạo `server.jar` mà final stage COPY `app.jar`, nên kiểm tra gì?
-13. Vì sao một `RUN cat file` có thể thất bại dù `COPY file` trước đó thành công?
-14. `COPY --chown` thay quyền host source hay image destination?
-15. Khi file script không chạy, cần phân biệt execute bit, shebang, CRLF và interpreter thế nào?
-16. `COPY --chmod` có áp dụng cho tất cả Dockerfile frontends/OS không?
-17. Vì sao `chmod -R 777` là cách sửa kém an toàn?
-18. BuildKit secret mount khác `COPY secret` thế nào về vòng đời?
-19. Một `Permission denied` lúc gửi context khác lúc `RUN` ở đâu?
-20. Vì sao Docker Desktop/local và Linux CI có thể khác filename case?
-21. Clean Git checkout khác working tree local về generated/untracked files thế nào?
-22. Với Git LFS chưa materialize, lỗi chỉ xảy ra ở `COPY` hay có thể ở runtime?
-23. `docker compose build.context` và `build.dockerfile` được giải quyết như thế nào?
-24. Khi merge nhiều Compose files, phải kiểm tra cấu hình cuối bằng lệnh nào?
-25. Buildx `docker-container`/remote driver ảnh hưởng diagnostics về filesystem/cache ra sao?
-26. Tại sao `docker build --no-cache` không chữa file bị ignore?
-27. Trong những trường hợp nào disk/inodes/quota làm builder báo lỗi?
-28. Khi runtime bind mount che file image, có nhất thiết cần build lại không?
-29. Vì sao cần chạy smoke test sau khi lỗi COPY đã được sửa?
-30. Những metadata nào cần ghi để nhóm khác có thể tái hiện lỗi và kết quả sửa?
+1. What does the trailing `.` mean in `docker build -f docker/Dockerfile .`?
+2. Does `-f` change the Dockerfile or the build context?
+3. Does `WORKDIR` affect `COPY` source paths or destination paths?
+4. In `COPY app/config.yaml /app/config.yaml`, where is the source taken from?
+5. Why is `COPY ../secret` not a valid way to grab files outside the context?
+6. What layers should you inspect for `failed to calculate checksum ... not found`?
+7. How does a file present on the host yet excluded by `.dockerignore` affect the build?
+8. What role does the order of `!` rules play in `.dockerignore`?
+9. Where can a Dockerfile-specific ignore file be placed?
+10. Does `.gitignore` always behave identically to `.dockerignore`?
+11. Does `COPY --from=build` read from the host or from the build stage's filesystem?
+12. When a build stage outputs `server.jar` while the final stage runs `COPY ... app.jar`, what should you check?
+13. Why can `RUN cat file` fail even when `COPY file` just succeeded?
+14. Does `COPY --chown` modify host source permissions or image destination permissions?
+15. When a script fails to run, how do you distinguish execute bit, shebang, CRLF, and interpreter?
+16. Does `COPY --chmod` apply identically across all Dockerfile frontends and OSes?
+17. Why is `chmod -R 777` an insecure remediation?
+18. How does a BuildKit secret mount differ from `COPY secret` in lifecycle?
+19. How does `Permission denied` while sending context differ from `Permission denied` in `RUN`?
+20. Why can local Docker Desktop and Linux CI behave differently regarding filename case?
+21. How does a clean Git checkout differ from a local working tree for generated/untracked files?
+22. With unmaterialized Git LFS, does the error only happen at `COPY` or can it surface at runtime?
+23. How do `build.context` and `build.dockerfile` resolve in Docker Compose?
+24. Which command inspects final configuration when merging multiple Compose files?
+25. How does the Buildx `docker-container`/remote driver affect filesystem/cache diagnostics?
+26. Why doesn't `docker build --no-cache` fix ignored files?
+27. Under what conditions do disk/inodes/quotas cause builder errors?
+28. When a runtime bind mount masks an image file, is rebuilding the image guaranteed to fix it?
+29. Why should you run a smoke test after fixing a `COPY` error?
+30. Which metadata should be recorded so another team can reproduce the failure and verify the fix?
 
-### 15.2. Checklist preflight trước khi thử sửa
+### 15.2. Preflight Checklist Before Attempting a Fix
 
-- [ ] Xác định đúng repository revision, shell working directory và Docker context.
-- [ ] Ghi đúng build command; nhìn **context argument cuối**.
-- [ ] Xác định file `-f`/Dockerfile path thực đang sử dụng.
-- [ ] Nếu Compose, xác định `build.context`, `build.dockerfile` và kết quả merge cuối.
-- [ ] Phân biệt local directory, Git, tar, stdin/empty hay named build context.
-- [ ] Đọc `.dockerignore` và Dockerfile-specific ignore file đúng builder.
-- [ ] Kiểm tra source path/case/spaces/symlink trong context hiệu lực.
-- [ ] Kiểm tra source có trong clean checkout và file generated đã được tạo.
-- [ ] Với multi-stage, xác định chính xác tên stage và đường dẫn artifact.
-- [ ] Với file script, kiểm tra execute bits, LF/shebang/interpreter.
-- [ ] Với lỗi quyền, xác định actor: client, builder, `RUN` process, secret/SSH mount.
-- [ ] Kiểm tra UID/GID/owner/ACL/parent directory traversal, rootless/userns khi liên quan.
-- [ ] Ghi log BuildKit bằng `--progress=plain` và chỉ trích đoạn được phép chia sẻ.
+- [ ] Confirmed exact repository revision, shell working directory, and Docker context.
+- [ ] Recorded exact build command; checked the **trailing context argument**.
+- [ ] Identified the actual `-f`/Dockerfile path in use.
+- [ ] If using Compose, identified `build.context`, `build.dockerfile`, and final merged output.
+- [ ] Distinguished local directory, Git, tar, stdin/empty, or named build context.
+- [ ] Read `.dockerignore` and any Dockerfile-specific ignore file on the right builder.
+- [ ] Verified source path/case/spaces/symlinks inside the effective context.
+- [ ] Checked source presence in a clean checkout and ensured generated files were built.
+- [ ] For multi-stage builds, verified exact stage names and artifact paths.
+- [ ] For scripts, verified execute bits, LF/shebang/interpreter.
+- [ ] For permission errors, identified the actor: client, builder, `RUN` process, secret/SSH mount.
+- [ ] Checked UID/GID/owner/ACL/parent directory traversal, plus rootless/userns if applicable.
+- [ ] Captured BuildKit logs with `--progress=plain` and shared only authorized excerpts.
 
-### 15.3. Checklist sửa lỗi tối thiểu và an toàn
+### 15.3. Minimal Safe Fix Checklist
 
-- [ ] Chỉ thay context, `COPY` source hoặc ignore rule **đúng nguyên nhân**.
-- [ ] Không mở rộng context tới thư mục có secrets không cần thiết.
-- [ ] Không loại bỏ toàn bộ `.dockerignore` chỉ để build qua.
-- [ ] Không dùng `chmod -R 777` hoặc đặc quyền cao hơn khi chỉ cần `chown` một thư mục.
-- [ ] Không thêm `privileged`, Docker socket, tắt LSM/seccomp/rootless tùy tiện.
-- [ ] Secrets đưa vào BuildKit mount, không COPY/ENV/ARG chứa credentials.
-- [ ] Build script phải có đúng quyền thực thi và interpreter trong image.
-- [ ] Generated artifacts được tạo đúng step, đúng tên, đúng target platform.
-- [ ] Dockerfile stage `USER` được bố trí hợp lý: cấp ownership tối thiểu trước non-root `RUN`.
-- [ ] Xác minh thay đổi không vô tình bao gồm private files hoặc cache lớn.
-- [ ] Không dùng `--no-cache` làm “phương thuốc” cho mọi lỗi.
-- [ ] Không thực hiện prune hoặc xóa volumes để chữa lỗi đường dẫn.
+- [ ] Changed only the context, `COPY` source, or ignore rule **matching the root cause**.
+- [ ] Did not expand context to directories containing unneeded secrets.
+- [ ] Did not delete `.dockerignore` wholesale just to force a build through.
+- [ ] Did not use `chmod -R 777` or broad privileges where `chown` on a single directory suffices.
+- [ ] Did not arbitrarily add `privileged`, Docker socket, or disable LSM/seccomp/rootless.
+- [ ] Delivered secrets via BuildKit mounts rather than `COPY`/`ENV`/`ARG`.
+- [ ] Ensured build scripts have proper execute rights and interpreters inside the image.
+- [ ] Produced generated artifacts at the right step, name, and target platform.
+- [ ] Ordered Dockerfile `USER` cleanly: minimal ownership assigned before non-root `RUN`.
+- [ ] Verified changes do not accidentally include private files or huge caches.
 
-### 15.4. Checklist xác minh sau khi build PASS
+### 15.4. Post-Build Verification Checklist (After Build Passes)
 
-- [ ] Build hoàn thành với đúng context, Dockerfile, target, platform và revision.
-- [ ] Artifact thực sự chứa file/output cần thiết ở đúng path, đúng case/mode.
-- [ ] Multi-stage copy đúng artifact từ stage trước và không lộ build secrets.
-- [ ] Runtime container đọc được file bằng **user thực tế**.
-- [ ] Image không phụ thuộc file untracked trên laptop/runner.
-- [ ] Có startup/health/application smoke test và metrics/logs phù hợp.
-- [ ] Build reproducible ở clean checkout hoặc trong CI environment được phê duyệt.
-- [ ] Image scan, dependency/supply-chain checks và artifact digest theo policy.
-- [ ] Không có context mở rộng bất thường hoặc credential leakage trong layers/logs.
-- [ ] CI ghi commit, build command, environment, image digest và test results.
-- [ ] Có rollback/incident record nếu lỗi đã ảnh hưởng deployment.
-- [ ] Không chuyển sang STEP khác hoặc tuyên bố học thuật đã QA nếu mới hoàn thành viết nội dung.
+- [ ] Build completed with the right context, Dockerfile, target, platform, and revision.
+- [ ] Artifact actually contains required files/outputs at the exact path, case, and mode.
+- [ ] Multi-stage copies the right artifact from prior stage without leaking build secrets.
+- [ ] Runtime container can read files under the **actual runtime user**.
+- [ ] Image does not depend on untracked files from a laptop/runner.
+- [ ] Executed startup/health/application smoke tests with matching metrics/logs.
+- [ ] Build is reproducible from a clean checkout or approved CI environment.
+- [ ] Image scan, dependency/supply-chain checks, and artifact digest comply with policy.
+- [ ] No unexpected context expansion or credential leakage in layers/logs.
+- [ ] CI recorded commit, build command, environment, image digest, and test results.
+- [ ] Rollback/incident record created if the failure impacted a deployment.
+- [ ] Do not move to another STEP or claim academic QA completion when only content authoring finished.
 
-### 15.5. Bảng quyết định cuối
+### 15.5. Final Decision Matrix
 
-| Bước gây lỗi | Ưu tiên kiểm tra | Không nên sửa bằng |
+| Failing step | Check first | Do NOT fix by |
 | --- | --- | --- |
-| `COPY` source từ context | Context root, `.dockerignore`, source path/case | `RUN chmod`, `--no-cache` |
-| `COPY --from` | Stage output, stage name, target build/platform | Mở rộng host context bừa bãi |
-| `RUN file not found` | File đã COPY/generated chưa, `WORKDIR`, PATH | Ignore exceptions không liên quan |
+| `COPY` source from context | Context root, `.dockerignore`, source path/case | `RUN chmod`, `--no-cache` |
+| `COPY --from` | Stage output, stage name, target build/platform | Expanding host context recklessly |
+| `RUN file not found` | File copied/generated yet, `WORKDIR`, `PATH` | Unrelated ignore exceptions |
 | `RUN permission denied` | `USER`, owner/mode, parent dir, mounts | `chmod -R 777`, `privileged` |
-| Shell script execute failed | Exec bit, shebang, LF, interpreter | Copy secret/đổi context vô căn cứ |
-| Compose build thiếu file | Resolved `build.context`/`dockerfile`, merge | Di chuyển Dockerfile mà không kiểm tra context |
-| Git/CI context khác local | Git ref, commit, submodules/LFS/generated assets | Đưa toàn bộ laptop workspace vào builder |
-| Secret/private source fails | ID/mount UID/mode/SSH auth/network | Bake credential vào image |
-| Builder storage exhausted | Builder driver, disk/inodes/quota, GC owner | Xóa volumes dữ liệu toàn host |
-| Runtime thiếu file dù build PASS | Bind mounts che image, runtime user/config | Rebuild vô hạn không xem `.Mounts` |
+| Shell script execute failed | Exec bit, shebang, LF, interpreter | Copying secrets/changing context blindly |
+| Compose build missing file | Resolved `build.context`/`dockerfile`, merge | Moving Dockerfile without checking context |
+| Git/CI context differs from local | Git ref, commit, submodules/LFS/generated assets | Dumping full laptop workspace into builder |
+| Secret/private source fails | ID/mount UID/mode/SSH auth/network | Baking credentials into image |
+| Builder storage exhausted | Builder driver, disk/inodes/quota, GC owner | Deleting data volumes host-wide |
+| Runtime missing file despite PASS | Bind mounts masking image, runtime user/config | Rebuilding endlessly without checking `.Mounts` |
 
-**Ghi nhớ:** Khi Docker build thất bại vì file, phải xác định **file được tìm ở filesystem nào**: local/Git **build context**, một **build stage**, hay một **RUN process** với quyền riêng. `-f` chọn Dockerfile nhưng **context argument quyết định nguồn `COPY`**; `WORKDIR` đổi vị trí bên trong stage chứ không mở rộng context; `.dockerignore` có thể loại file tồn tại trên host; và `USER`/mode/ACL quyết định một `RUN` có đọc/ghi được file đã copy hay không. Hãy dùng `--progress=plain`, so context/ignore/path, sửa nguyên nhân ít quyền nhất, rồi kiểm thử **image đã build và ứng dụng runtime** thay vì chỉ tin rằng lệnh build đã thoát với mã 0.
+**Remember:** When a Docker build fails over a file, determine **which filesystem the file is being looked up in**: local/Git **build context**, a **build stage**, or a **`RUN` process** with its own permissions. `-f` chooses the Dockerfile, while the **context argument governs `COPY` sources**; `WORKDIR` moves inside the stage without expanding the context; `.dockerignore` can filter out files present on disk; and `USER`/mode/ACLs control whether `RUN` can read/write already-copied files. Use `--progress=plain`, compare context/ignore/paths, fix the least-privileged root cause, and test **the built image and runtime application** rather than trusting exit code 0 alone.

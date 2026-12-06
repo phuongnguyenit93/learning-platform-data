@@ -1,37 +1,37 @@
-# Quan sát listener, truyền ngữ cảnh và kiểm thử tích hợp Spring
+# Listener Observability, Context Propagation, and Spring Integration Testing
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một ứng dụng Spring Kafka có thể nhận record thành công nhưng vẫn khó vận hành nếu không biết listener nào đang chạy, đang xử lý topic/partition nào, mất bao lâu để xử lý, lỗi xảy ra ở đâu hoặc một request nghiệp vụ đã đi qua những dịch vụ nào. Observability giúp nối log, metrics và distributed tracing để giải thích hành vi của listener trong môi trường thật.
+A Spring Kafka application may receive records successfully yet remain hard to operate if you cannot tell which listener is running, which topics/partitions it owns, how long processing takes, where errors occur, or which services a business request traversed. Observability connects logs, metrics, and distributed tracing to explain listener behavior in real environments.
 
-Khi xử lý bất đồng bộ, context của request như trace ID, correlation ID và thông tin tenant cũng cần được truyền qua Kafka headers hoặc qua executor. Nếu chỉ dựa vào ThreadLocal/MDC, context có thể mất khi chuyển thread. Integration test cần chạy producer, broker và listener cùng nhau để xác minh serialization, headers, acknowledgment, retry và luồng xử lý thực tế.
+When processing asynchronously, request context such as trace ID, correlation ID, and tenant metadata must also propagate across Kafka headers or executors. Relying purely on ThreadLocal/MDC risks losing context across thread switches. Integration tests need producers, brokers, and listeners running together to verify serialization, headers, acknowledgments, retries, and real execution flows.
 
-Bài học hướng dẫn cấu hình quan sát listener bằng Micrometer Observation, theo dõi container và consumer metrics, truyền trace/correlation context, viết integration test với Embedded Kafka và kiểm tra các tình huống lỗi. Các ví dụ dùng Spring Kafka hiện đại; một số API phụ thuộc phiên bản Spring Kafka, Spring Boot và Micrometer của dự án.
+This lesson explains how to configure listener observability with Micrometer Observation, monitor container and consumer metrics, propagate trace/correlation context, write integration tests with Embedded Kafka, and test failure scenarios. Examples use modern Spring Kafka; certain APIs depend on your project's Spring Kafka, Spring Boot, and Micrometer versions.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Theo dõi vòng đời listener container và trạng thái partition assignment.
-- Bật Micrometer Observation cho listener container và KafkaTemplate.
-- Phân biệt metrics, logs, traces và business correlation ID.
-- Truyền trace context qua Kafka headers và context qua executor.
-- Ghi log có cấu trúc mà không làm lộ payload hoặc dữ liệu nhạy cảm.
-- Viết integration test cho producer và @KafkaListener bằng Embedded Kafka.
-- Kiểm tra retry, dead-letter topic, headers, commit và rebalance trong test.
-- Chọn khi nào cần Embedded Kafka và khi nào cần Testcontainers.
+- Monitor listener container lifecycles and partition assignment state.
+- Enable Micrometer Observation for listener containers and KafkaTemplate.
+- Distinguish metrics, logs, traces, and business correlation IDs.
+- Propagate trace context via Kafka headers and across executors.
+- Write structured logs without exposing payloads or sensitive data.
+- Write integration tests for producers and @KafkaListener using Embedded Kafka.
+- Verify retries, dead-letter topics, headers, commits, and rebalances in tests.
+- Choose when to use Embedded Kafka versus Testcontainers.
 
-## 1. Observability trong Spring Kafka
+## 1. Observability in Spring Kafka
 
-Observability là khả năng suy luận trạng thái bên trong hệ thống từ tín hiệu mà ứng dụng phát ra. Với Kafka listener, cần quan sát cả hoạt động của client, container, broker và xử lý nghiệp vụ.
+Observability is the ability to infer internal system state from the signals an application emits. For Kafka listeners, observe client activity, containers, brokers, and business processing together.
 
-Ba tín hiệu chính:
+Three primary signals:
 
-| Tín hiệu | Câu hỏi trả lời | Ví dụ |
+| Signal | Question Answered | Example |
 |---|---|---|
-| Metrics | Hệ thống đang hoạt động nhanh/chậm và có xu hướng gì? | Listener duration, consumer lag, rebalance count |
-| Logs | Một lần xử lý cụ thể đã xảy ra điều gì? | Event ID, topic, partition, offset, exception |
-| Traces | Một request đi qua các dịch vụ và Kafka như thế nào? | HTTP request → publish Kafka → consume → database |
+| Metrics | How fast/slow is the system running and what are the trends? | Listener duration, consumer lag, rebalance count |
+| Logs | What happened during a specific execution? | Event ID, topic, partition, offset, exception |
+| Traces | How did a request flow across services and Kafka? | HTTP request → publish Kafka → consume → database |
 
-Không tín hiệu nào thay thế hoàn toàn hai tín hiệu còn lại. Metrics cho thấy xu hướng, logs giải thích chi tiết một sự kiện và traces cho thấy quan hệ nhân quả qua nhiều thành phần.
+None of the three signals fully replaces the other two. Metrics reveal trends, logs explain details of an individual event, and traces show causal relationships across components.
 
 ~~~mermaid
 flowchart LR
@@ -46,24 +46,24 @@ flowchart LR
     F -.-> G
 ~~~
 
-Mục tiêu là có thể tìm một event theo ID, xác định producer đã gửi đến topic/partition nào, consumer nào nhận, listener xử lý mất bao lâu và lỗi phát sinh ở bước nào.
+The goal is locating any event by ID, seeing which topic/partition the producer wrote to, which consumer received it, how long listener processing took, and which step failed.
 
-## 2. Theo dõi listener container
+## 2. Monitoring Listener Containers
 
-Spring Kafka quản lý listener thông qua listener container. Với @KafkaListener, Spring đăng ký endpoint và tạo container để quản lý KafkaConsumer, vòng poll, listener invocation, acknowledgment, error handler và lifecycle.
+Spring Kafka manages listeners via listener containers. With @KafkaListener, Spring registers an endpoint and creates a container to manage KafkaConsumer, the poll loop, listener invocations, acknowledgments, error handlers, and lifecycle.
 
-Các trạng thái cần quan sát:
+States to monitor:
 
-- Container đã start hay chưa.
-- Consumer đã join group và được gán partition nào.
-- Container đang chạy, pause hay stop.
-- Listener có liên tục bị lỗi hoặc retry không.
-- Rebalance có xảy ra thường xuyên không.
-- Consumer lag có tăng liên tục không.
+- Whether the container has started.
+- Whether the consumer joined the group and which partitions are assigned.
+- Whether the container is running, paused, or stopped.
+- Whether the listener is repeatedly failing or retrying.
+- Whether rebalances happen frequently.
+- Whether consumer lag is steadily growing.
 
-### 2.1. Đặt ID cho listener
+### 2.1. Naming Listeners with IDs
 
-Đặt ID ổn định cho từng listener giúp tra cứu container và log dễ hơn:
+Giving each listener a stable ID makes looking up containers and logs easier:
 
 ~~~java
 @KafkaListener(
@@ -76,11 +76,11 @@ public void consume(String payload) {
 }
 ~~~
 
-ID listener là định danh endpoint trong Spring application. Nó không thay thế group ID, client ID hoặc Kafka transactional ID.
+Listener ID is an endpoint identifier inside the Spring application. It does not replace group ID, client ID, or Kafka transactional ID.
 
-### 2.2. Quan sát qua KafkaListenerEndpointRegistry
+### 2.2. Inspecting via KafkaListenerEndpointRegistry
 
-Spring cung cấp KafkaListenerEndpointRegistry để truy cập các listener container được đăng ký bởi @KafkaListener:
+Spring provides KafkaListenerEndpointRegistry to access listener containers registered from @KafkaListener:
 
 ~~~java
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
@@ -115,28 +115,28 @@ public class ListenerStatusReporter {
 }
 ~~~
 
-getAssignedPartitions() có thể trả về null khi container chưa được gán partition hoặc chưa khởi động. Đây là thông tin trạng thái runtime; không nên coi null là lỗi ứng dụng nếu listener chưa join group.
+getAssignedPartitions() can return null before the container receives assignments or starts. This is runtime state; do not treat null as an application error if the listener has not joined the group yet.
 
-Container registry cũng hỗ trợ start/stop/pause/resume trong các tình huống vận hành. Các thao tác này cần được kiểm soát bằng quyền quản trị và audit log; không nên phơi bày endpoint công khai cho phép người dùng tùy ý dừng consumer.
+The container registry also supports operational start/stop/pause/resume. Protect those operations with administrative authorization and audit logs; never expose public endpoints letting unprivileged users stop consumers.
 
-### 2.3. Phân biệt container và consumer
+### 2.3. Distinguishing Containers and Consumers
 
-Một ConcurrentMessageListenerContainer có thể quản lý nhiều child KafkaMessageListenerContainer theo concurrency. Mỗi child thường có một KafkaConsumer riêng. Vì vậy:
+A ConcurrentMessageListenerContainer can manage multiple child KafkaMessageListenerContainer instances based on concurrency. Each child normally owns its own KafkaConsumer. Thus:
 
-- Container chính biểu diễn listener endpoint.
-- Child container đại diện các consumer thread.
-- Một partition tại một thời điểm chỉ được gán cho một consumer trong cùng group.
-- Concurrency cao hơn số partition có thể tạo thread consumer không được gán partition.
+- The main container represents the listener endpoint.
+- Child containers represent consumer threads.
+- Each partition is assigned to at most one consumer in the same group at a time.
+- Concurrency higher than partition count leaves extra consumer threads unassigned.
 
-Khi quan sát assignment, cần xem cả listener ID, group ID, client ID và partition để tránh nhầm container với một KafkaConsumer đơn lẻ.
+When inspecting assignments, view listener ID, group ID, client ID, and partitions together to avoid confusing a container with a single KafkaConsumer.
 
-## 3. Bật Micrometer Observation
+## 3. Enabling Micrometer Observation
 
-Spring Kafka hỗ trợ Micrometer Observation cho producer và listener container. Observation có thể tạo timer/metrics và span tracing khi ứng dụng có ObservationRegistry cùng tracing bridge phù hợp.
+Spring Kafka supports Micrometer Observation for producers and listener containers. Observation produces timers/metrics and tracing spans when the application has an ObservationRegistry and a matching tracing bridge.
 
-Observation API cho Kafka listener và KafkaTemplate có trong các phiên bản Spring Kafka hiện đại (3.x). Với Spring Kafka 2.x, cơ chế Micrometer metrics cũ và API cấu hình có thể khác; không sao chép nguyên các setter Observation vào dự án 2.x. Hãy kiểm tra phiên bản dependency được Spring Boot quản lý.
+The Observation API for Kafka listeners and KafkaTemplate is available in modern Spring Kafka versions (3.x). In Spring Kafka 2.x, older Micrometer metrics and configuration APIs differ; do not copy Observation setters straight into a 2.x project. Verify the dependency version managed by Spring Boot.
 
-Các dependency thường dùng trong Spring Boot:
+Common dependencies in Spring Boot:
 
 ~~~xml
 <dependency>
@@ -157,11 +157,11 @@ Các dependency thường dùng trong Spring Boot:
 </dependency>
 ~~~
 
-Có thể chọn tracing bridge khác nếu nền tảng sử dụng Brave. Không cần thêm đồng thời nhiều tracing bridge cho cùng một ứng dụng.
+You can choose another tracing bridge if your platform uses Brave. Do not include multiple tracing bridges simultaneously in the same application.
 
-### 3.1. Bật observation trên listener container
+### 3.1. Enabling Observation on Listener Containers
 
-Với factory tự cấu hình:
+With a manually configured factory:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -191,7 +191,7 @@ public class KafkaListenerConfiguration {
 }
 ~~~
 
-Gắn factory vào listener:
+Attach the factory to the listener:
 
 ~~~java
 @KafkaListener(
@@ -204,11 +204,11 @@ public void consume(String payload) {
 }
 ~~~
 
-Nếu dùng Spring Boot auto-configuration, có thể tùy biến factory được Boot tạo thay vì khai báo factory mới. Tránh vô tình bỏ các cấu hình mặc định như error handler, converter, transaction manager hoặc common properties khi tự tạo factory.
+If using Spring Boot auto-configuration, customize the Boot-created factory rather than declaring a brand-new factory. Avoid accidentally dropping defaults such as error handlers, converters, transaction managers, or common properties when defining custom factories.
 
-### 3.2. Bật observation cho KafkaTemplate
+### 3.2. Enabling Observation on KafkaTemplate
 
-Producer observation giúp theo dõi lần gửi từ ứng dụng:
+Producer observation tracks sends emitted by the application:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -228,21 +228,21 @@ public class KafkaProducerObservationConfiguration {
 }
 ~~~
 
-Khi observation được bật và tracing bridge được cấu hình, producer/consumer instrumentation có thể tạo span và truyền trace context qua Kafka headers. Tên observation, convention và tags có thể khác theo phiên bản Spring Kafka; hãy xác nhận trên dependency đang dùng.
+With observation enabled and a tracing bridge configured, producer/consumer instrumentation creates spans and propagates trace context via Kafka headers. Exact observation names, conventions, and tags vary by Spring Kafka version; verify against your runtime dependencies.
 
-### 3.3. Không bật observation nhưng thiếu registry/exporter
+### 3.3. Enabling Observation Without a Registry/Exporter
 
-Observation tạo tín hiệu trong ứng dụng, nhưng để xem dashboard hoặc trace ở hệ thống tập trung còn cần:
+Observation generates signals inside the application, yet viewing centralized dashboards or traces also requires:
 
-- ObservationRegistry được cấu hình.
-- MeterRegistry/exporter cho metrics.
-- Tracing bridge và exporter cho spans nếu cần distributed tracing.
-- Collector/backend như Prometheus, OTLP collector hoặc tracing backend.
-- Sampling policy phù hợp để kiểm soát chi phí.
+- A configured ObservationRegistry.
+- A MeterRegistry/exporter for metrics.
+- A tracing bridge and span exporter if distributed tracing is needed.
+- Collectors/backends such as Prometheus, an OTLP collector, or a tracing backend.
+- An appropriate sampling policy to control cost.
 
-Nếu chỉ bật observation mà chưa cấu hình exporter, dữ liệu có thể không xuất hiện ở dashboard hoặc tracing backend.
+If you enable observation without configuring exporters, telemetry will not reach dashboards or tracing backends.
 
-Với Spring Boot có hỗ trợ các thuộc tính này, có thể bật observation bằng YAML thay vì gọi setter thủ công:
+In Spring Boot versions supporting these properties, observation can be enabled via YAML instead of manual setters:
 
 ~~~yaml
 spring:
@@ -253,70 +253,70 @@ spring:
       observation-enabled: true
 ~~~
 
-Chọn một nơi cấu hình làm nguồn chính để tránh khó xác định giá trị cuối cùng khi vừa dùng YAML vừa tùy biến bean. Khi observation được bật, Spring Kafka dùng observation để quản lý timer và không duy trì các Micrometer timer listener riêng như chế độ metrics cũ. Nếu cần metric listener, hãy xem timer được tạo từ observation và convention đang áp dụng.
+Pick one primary source of configuration so final effective settings do not become ambiguous between YAML and bean customization. When observation is enabled, Spring Kafka uses observation to manage timers and stops maintaining separate legacy Micrometer listener timers. If listener metrics are needed, inspect the timers produced by observation and the active convention.
 
-## 4. Metrics cần theo dõi
+## 4. Metrics to Monitor
 
-### 4.1. Listener metrics
+### 4.1. Listener Metrics
 
-Theo dõi các chỉ số tổng quát:
+Monitor high-level indicators:
 
-| Metric/nhóm metric | Ý nghĩa | Khi nào cần chú ý |
+| Metric / Metric Group | Meaning | When to Investigate |
 |---|---|---|
-| Listener duration | Thời gian xử lý listener | p95/p99 tăng bất thường |
-| Listener success/error count | Số lần xử lý thành công/thất bại | Error rate tăng |
-| Retry/recovery count | Số lần retry và recover | Retry tăng liên tục hoặc DLT tăng |
-| Container running/paused | Trạng thái container | Container dừng ngoài kế hoạch |
-| Assigned partitions | Số partition đang được gán | Assignment bằng 0 ngoài dự kiến |
-| Rebalance count/latency | Số lần và thời gian rebalance | Rebalance xảy ra liên tục |
+| Listener duration | Listener processing time | Abnormal p95/p99 spikes |
+| Listener success/error count | Successful/failed invocations | Rising error rate |
+| Retry/recovery count | Retries and recoveries | Sustained retry growth or rising DLT |
+| Container running/paused | Container state | Unplanned container stops |
+| Assigned partitions | Number of assigned partitions | Assignment drops to 0 unexpectedly |
+| Rebalance count/latency | Frequency and duration of rebalances | Repeated rebalances |
 
-Tên metric cụ thể phụ thuộc Spring Kafka, Micrometer và cấu hình observation. Không hard-code tên metric trước khi kiểm tra endpoint /actuator/metrics hoặc registry đang export.
+Exact metric names depend on Spring Kafka, Micrometer, and observation configuration. Never hardcode metric names before checking `/actuator/metrics` or the active registry output.
 
-Với observation mặc định của Spring Kafka 3.x, các timer thường có tên spring.kafka.listener cho listener container và spring.kafka.template cho KafkaTemplate. Tag mặc định gồm thông tin định danh listener hoặc bean template; custom convention có thể bổ sung tag. Hãy kiểm tra tên và tag thực tế ở phiên bản dự án.
+With Spring Kafka 3.x default observation, timers are typically named spring.kafka.listener for listener containers and spring.kafka.template for KafkaTemplate. Default tags identify the listener or template bean; custom conventions can add tags. Check actual names and tags in your project version.
 
-### 4.2. Kafka consumer metrics
+### 4.2. Kafka Consumer Metrics
 
-Kafka client cung cấp các metric về fetch, heartbeat, commit, records và lag. Các metric đáng quan sát:
+The Kafka client exposes metrics for fetching, heartbeats, commits, records, and lag. Key metrics to watch:
 
-- records-consumed-rate và records-consumed-total.
-- records-lag-max hoặc metric lag do exporter/monitoring stack tổng hợp.
-- heartbeat-rate và heartbeat-response-time-max.
-- commit-latency-avg và commit-latency-max.
-- fetch-latency-avg, fetch-rate và bytes-consumed-rate.
-- request-latency-avg và network request errors.
+- records-consumed-rate and records-consumed-total.
+- records-lag-max or lag metrics aggregated by exporters/monitoring stacks.
+- heartbeat-rate and heartbeat-response-time-max.
+- commit-latency-avg and commit-latency-max.
+- fetch-latency-avg, fetch-rate, and bytes-consumed-rate.
+- request-latency-avg and network request errors.
 
-Tên chính xác và cách export có thể khác giữa Kafka client version và JMX exporter. Hãy xác minh MBean/metric thực tế thay vì giả định mọi metric đều được export tự động.
+Exact names and export formats vary across Kafka client versions and JMX exporters. Verify actual MBeans/metrics rather than assuming every metric exports automatically.
 
-### 4.3. Alert có ý nghĩa vận hành
+### 4.3. Actionable Alerts
 
-Một số alert hữu ích:
+Useful alerts include:
 
-- Listener error rate vượt ngưỡng trong một khoảng thời gian.
-- Consumer lag tăng liên tục hoặc vượt SLA.
-- Listener container dừng ngoài kế hoạch.
-- Rebalance rate tăng đột biến.
-- Heartbeat response chậm hoặc session timeout.
-- Retry/DLT rate tăng.
-- p95/p99 listener duration vượt ngân sách xử lý.
-- Consumer không có partition assignment dù group cần xử lý dữ liệu.
+- Listener error rate exceeds threshold over a time window.
+- Consumer lag grows continuously or breaches SLA.
+- Listener container stops unexpectedly.
+- Rebalance rate spikes abruptly.
+- Slow heartbeat responses or session timeouts.
+- Rising retry/DLT rates.
+- p95/p99 listener duration exceeds processing budget.
+- Consumers hold zero partition assignments despite active group traffic.
 
-Không tạo alert chỉ dựa trên một lần lỗi đơn lẻ. Dùng cửa sổ thời gian, rate và ngưỡng phù hợp workload để giảm cảnh báo giả.
+Avoid alerting on a single isolated error. Use time windows, rates, and workload-appropriate thresholds to minimize false positives.
 
-### 4.4. Tránh metric cardinality cao
+### 4.4. Avoiding High-Cardinality Metrics
 
-Không đưa orderId, customerId, email, requestId hoặc eventId vào metric tag. Mỗi giá trị riêng có thể tạo một time series mới, làm tăng bộ nhớ và chi phí của metrics backend.
+Never attach orderId, customerId, email, requestId, or eventId as metric tags. Each distinct value creates a new time series, inflating memory and metrics backend cost.
 
-Hãy dùng:
+Instead, use:
 
-- Metric tags có cardinality thấp như topic, listener ID, result hoặc exception type đã chuẩn hóa.
-- Trace/span để tìm một request cụ thể.
-- Log có cấu trúc để ghi event ID và correlation ID.
+- Low-cardinality metric tags such as topic, listener ID, outcome, or normalized exception type.
+- Traces/spans to locate a specific request.
+- Structured logs to record event IDs and correlation IDs.
 
-Không gắn payload hoặc thông tin định danh cá nhân vào metric, log hay trace baggage nếu không có lý do và chính sách bảo mật rõ ràng.
+Do not attach payloads or personally identifiable information to metrics, logs, or trace baggage without clear justification and security controls.
 
-## 5. Log có cấu trúc cho listener
+## 5. Structured Logging for Listeners
 
-Log nên chứa đủ thông tin để định vị record mà không phải ghi toàn bộ payload:
+Logs should contain enough metadata to locate a record without printing full payloads:
 
 ~~~java
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -356,11 +356,11 @@ public class OrderEventListener {
 }
 ~~~
 
-Ở production, cân nhắc che hoặc hash key nếu key chứa thông tin nhạy cảm. Log offset cùng topic và partition để định vị record; chỉ offset riêng lẻ không đủ.
+In production, mask or hash keys if keys contain sensitive values. Log offset alongside topic and partition to uniquely pinpoint a record; offset alone is insufficient.
 
-### 5.1. Phân biệt log nhận record và log xử lý thành công
+### 5.1. Distinguishing Record-Received Logs from Processing-Success Logs
 
-Một log trước khi gọi service chỉ chứng minh listener đã nhận record. Nó không chứng minh nghiệp vụ đã commit thành công. Nên ghi event xử lý hoàn tất sau khi service trả về thành công:
+A log before calling the service only proves the listener received the record—not that business work committed successfully. Emit completion logs after the service returns normally:
 
 ~~~java
 orderService.process(record.value());
@@ -373,13 +373,13 @@ log.info(
 );
 ~~~
 
-Nếu service ném exception, log thành công không được phát ra. Error handler có thể retry listener invocation; vì vậy log nhận record có thể xuất hiện nhiều lần cho cùng offset.
+If the service throws an exception, the success log is skipped. The error handler may retry the listener invocation, so the received log may appear multiple times for the same offset.
 
-## 6. Truyền correlation ID qua Kafka headers
+## 6. Propagating Correlation IDs via Kafka Headers
 
-Correlation ID giúp nối log của producer và consumer cho cùng một luồng nghiệp vụ. Đây thường là ID do ứng dụng tạo hoặc nhận từ HTTP request; nó khác trace ID do tracing system quản lý.
+Correlation IDs connect producer and consumer logs across a business flow. This is typically an application-generated ID or an ID received from an HTTP request; it is distinct from trace IDs managed by the tracing system.
 
-### 6.1. Gắn correlation ID khi publish
+### 6.1. Attaching a Correlation ID on Publish
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -411,9 +411,9 @@ public class OrderPublisher {
 }
 ~~~
 
-Nếu correlation ID đến từ HTTP request, nên tạo một ID mới khi không có giá trị hợp lệ. Không tin cậy header từ client bên ngoài nếu nó có thể chứa dữ liệu quá dài hoặc ký tự điều khiển.
+If correlation IDs originate from HTTP requests, generate a new ID when none is valid. Never blindly trust external client headers that could carry oversized strings or control characters.
 
-### 6.2. Đọc correlation ID trong listener
+### 6.2. Reading the Correlation ID in a Listener
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -442,15 +442,15 @@ public class CorrelatedOrderListener {
 }
 ~~~
 
-MDC là ThreadLocal gắn với thread hiện tại. Dùng putCloseable hoặc finally để xóa giá trị sau xử lý; nếu không, thread consumer được tái sử dụng có thể mang correlation ID của record trước sang record tiếp theo.
+MDC is a ThreadLocal bound to the current thread. Use putCloseable or a finally block to clear the value after processing; otherwise, a reused consumer thread can leak the previous record's correlation ID into subsequent records.
 
-Correlation ID phục vụ tìm kiếm log. Không nên dùng nó làm metric tag vì mỗi request thường có giá trị khác nhau.
+Correlation IDs aid log search. Never use them as metric tags because each request usually has a distinct value.
 
-## 7. Truyền distributed tracing context
+## 7. Propagating Distributed Tracing Context
 
-Trace context mô tả quan hệ giữa các span qua nhiều dịch vụ. Với Micrometer Tracing và Spring Kafka observation được bật, producer observation có thể inject trace context vào Kafka headers; listener observation có thể extract context khi consumer nhận record.
+Trace context captures parent-child span relationships across services. With Micrometer Tracing and Spring Kafka observation enabled, producer observation injects trace context into Kafka headers and listener observation extracts it when consuming records.
 
-Luồng ví dụ:
+Example flow:
 
 ~~~mermaid
 flowchart LR
@@ -461,28 +461,28 @@ flowchart LR
     E --> F[Database span]
 ~~~
 
-Trace context thường dùng W3C Trace Context như traceparent và tracestate. Cấu hình cụ thể phụ thuộc tracing bridge và instrumentation đang dùng.
+Trace context commonly uses W3C Trace Context headers such as traceparent and tracestate. Exact configuration depends on the tracing bridge and instrumentation in use.
 
-### 7.1. Không tự tạo trace ID thay cho tracing system
+### 7.1. Do Not Fabricate Trace IDs Manually Instead of Using the Tracing System
 
-Nếu ứng dụng đã dùng Micrometer Tracing, không tự tạo header traceparent theo format riêng và không ghi đè header tracing do instrumentation quản lý. Hãy để producer/consumer observation thực hiện inject/extract context.
+If the application already uses Micrometer Tracing, do not invent custom traceparent headers or overwrite tracing headers managed by instrumentation. Let producer/consumer observation inject and extract context.
 
-Correlation ID có thể được truyền song song như business header riêng. Trace ID và correlation ID có mục đích khác nhau:
+Correlation IDs can travel alongside as separate business headers. Trace ID and correlation ID serve different purposes:
 
-| ID | Mục đích |
+| ID | Purpose |
 |---|---|
-| Trace ID | Nối span trong distributed trace |
-| Span ID | Định danh một thao tác cụ thể trong trace |
-| Correlation ID | Nối log/sự kiện theo nghiệp vụ hoặc request |
-| Event ID | Định danh một event cụ thể, ổn định qua retry |
+| Trace ID | Links spans within a distributed trace |
+| Span ID | Identifies a specific operation within a trace |
+| Correlation ID | Links logs/events for a business flow or request |
+| Event ID | Identifies a specific event, stable across retries |
 
-Không gộp các ID này thành một trường nếu hệ thống cần phân biệt request, event và trace.
+Do not merge these IDs into a single field if the system needs to distinguish requests, events, and traces.
 
-### 7.2. Context qua executor bất đồng bộ
+### 7.2. Context Across Asynchronous Executors
 
-ThreadLocal/MDC không tự động truyền sang thread khác. Nếu listener chuyển công việc sang executor, trace context hoặc MDC có thể biến mất nếu executor không propagate context.
+ThreadLocal/MDC does not automatically transfer across threads. If a listener dispatches work to an executor, trace context or MDC can be lost unless the executor propagates context.
 
-Với Spring Framework 6.1 trở lên, có thể dùng ContextPropagatingTaskDecorator cùng Micrometer Context Propagation:
+With Spring Framework 6.1 or newer, use ContextPropagatingTaskDecorator together with Micrometer Context Propagation:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -506,40 +506,40 @@ public class AsyncConfiguration {
 }
 ~~~
 
-ContextPropagatingTaskDecorator truyền các context accessor đã đăng ký trong Micrometer Context Propagation. Nó không tự động biến mọi custom ThreadLocal thành context có thể propagate; cần đăng ký accessor phù hợp nếu ứng dụng có context riêng.
+ContextPropagatingTaskDecorator propagates context accessors registered in Micrometer Context Propagation. It does not automatically propagate arbitrary custom ThreadLocals; register custom accessors if the application maintains custom context.
 
-Nếu chỉ cần truyền MDC thuần túy, có thể viết TaskDecorator sao chép MDC map khi submit và khôi phục/xóa map trong finally. Không dùng MDC copy như giải pháp thay thế distributed tracing context.
+If only plain MDC propagation is needed, write a TaskDecorator that copies the MDC map on submit and restores/clears it in finally. Never treat MDC copying as a substitute for distributed tracing context propagation.
 
-### 7.3. Xử lý bất đồng bộ cần quản lý offset
+### 7.3. Asynchronous Processing Must Still Manage Offsets
 
-Không gửi record sang executor rồi để listener trả về thành công ngay nếu công việc nghiệp vụ chưa hoàn tất mà container có thể commit offset. Khi chuyển xử lý bất đồng bộ, cần thiết kế acknowledgment, retry, ordering và shutdown để offset chỉ tiến sau khi xử lý được xác nhận.
+Never submit a record to an executor and let the listener return normally before business work finishes if the container could commit the offset. When moving processing asynchronously, design acknowledgment, retries, ordering, and shutdown so offsets advance only once processing is confirmed.
 
-Các lựa chọn gồm:
+Options include:
 
-- Xử lý đồng bộ trong listener nếu thời gian xử lý nằm trong poll interval.
-- Dùng pause/resume container để điều tiết khi worker queue đầy.
-- Dùng manual acknowledgment sau khi công việc hoàn tất, với giới hạn concurrency và thứ tự rõ ràng.
-- Dùng mô hình worker riêng với checkpoint bền vững và idempotency.
+- Process synchronously on the listener thread if processing fits within poll intervals.
+- Use container pause/resume to apply backpressure when worker queues fill.
+- Use manual acknowledgment after work finishes, with bounded concurrency and clear ordering.
+- Use a dedicated worker model with durable checkpoints and idempotency.
 
-Context propagation không giải quyết vấn đề commit offset. Đây là hai trách nhiệm riêng.
+Context propagation does not solve offset commits. Those are two separate responsibilities.
 
-## 8. Truyền headers khi chuyển tiếp hoặc retry record
+## 8. Propagating Headers When Forwarding or Retrying Records
 
-Khi ứng dụng consume rồi publish record mới, hãy quyết định header nào cần được giữ:
+When an application consumes and publishes new records, decide explicitly which headers to keep:
 
-- Correlation ID để tiếp tục liên kết nghiệp vụ.
-- Event ID nếu đây là cùng event được chuyển tiếp theo semantics của hệ thống.
-- Trace context nên được instrumentation tạo span mới và inject theo quan hệ trace.
-- Header version/schema metadata nếu serializer hoặc integration cần.
-- Retry/DLT metadata như original topic, partition, offset và exception headers do framework quản lý.
+- Correlation ID to maintain business linkage.
+- Event ID if the same event is forwarded under system semantics.
+- Trace context should be managed by instrumentation creating a new child span and injecting trace headers.
+- Schema/version metadata headers if required by serializers or integrations.
+- Retry/DLT metadata such as original topic, partition, offset, and exception headers managed by the framework.
 
-Không sao chép mù quáng toàn bộ headers giữa các topic. Có header chỉ hợp lệ cho một lần publish hoặc một lần retry cụ thể; duplicate tracing headers hoặc exception headers cũ có thể gây khó hiểu khi debug.
+Never blindly copy all headers across topics. Certain headers apply only to a single publish or retry attempt; stale exception headers or duplicate tracing headers create confusion during debugging.
 
-## 9. Cấu hình error handler để quan sát retry và DLT
+## 9. Configuring Error Handlers to Observe Retries and DLT
 
-Observability cần ghi nhận cả lần xử lý lỗi, retry và recovery. Spring Kafka cung cấp DefaultErrorHandler và DeadLetterPublishingRecoverer để cấu hình retry có giới hạn và gửi record không xử lý được sang dead-letter topic.
+Observability must also record failures, retries, and recovery. Spring Kafka provides DefaultErrorHandler and DeadLetterPublishingRecoverer for bounded retries and sending unprocessable records to a dead-letter topic.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -567,36 +567,36 @@ public class KafkaErrorHandlerConfiguration {
 }
 ~~~
 
-Trong ví dụ, FixedBackOff có khoảng chờ một giây và hai lần retry sau lần xử lý đầu tiên. Hãy xác nhận retry semantics theo loại exception và phiên bản Spring Kafka. Một số lỗi có thể được phân loại là fatal/non-retryable hoặc cần cấu hình addNotRetryableExceptions.
+Here FixedBackOff uses a one-second wait and two retries after the initial attempt. Verify retry semantics per exception type and Spring Kafka version. Certain exceptions may be classified as fatal/non-retryable by default or require addNotRetryableExceptions.
 
-Gắn error handler vào factory:
+Attach the error handler to the factory:
 
 ~~~java
 factory.setCommonErrorHandler(kafkaErrorHandler);
 ~~~
 
-Khi dùng Spring Boot auto-configured factory, có thể cấu hình qua factory customizer hoặc khai báo factory riêng. Đừng tạo một factory khác mà vô tình bỏ cấu hình observation hoặc transaction hiện có.
+When using a Spring Boot auto-configured factory, configure via a factory customizer or a dedicated factory bean. Never declare a new factory that unintentionally omits existing observation or transaction configurations.
 
-### 9.1. Quan sát DLT
+### 9.1. Observing the DLT
 
-Theo dõi:
+Track:
 
-- Số record được retry.
-- Số record được recover.
-- Số record publish sang DLT.
-- Topic gốc, partition, offset và exception class.
-- Tuổi của record trong DLT.
-- Tỷ lệ xử lý thành công sau retry.
+- Number of retried records.
+- Number of recovered records.
+- Number of records published to the DLT.
+- Original topic, partition, offset, and exception class.
+- Age of records sitting in the DLT.
+- Success rate after retries.
 
-Không ghi stack trace đầy đủ hoặc payload nhạy cảm vào metric tags. Log exception có kiểm soát và bảo đảm DLT có retention, ACL, owner và quy trình replay.
+Never put full stack traces or sensitive payloads into metric tags. Log exceptions in a controlled way and ensure the DLT has retention, ACLs, an owner, and a replay workflow.
 
-## 10. Integration test với Embedded Kafka
+## 10. Integration Testing with Embedded Kafka
 
-Unit test có thể mock KafkaTemplate hoặc service, nhưng không kiểm tra được serialization, broker protocol, listener container, consumer group và header thực tế. Integration test dùng broker thật trong môi trường test giúp xác minh các thành phần phối hợp.
+Unit tests can mock KafkaTemplate or services, yet cannot verify serialization, broker protocol, listener containers, consumer groups, or actual headers. Integration tests running a real test broker validate how components interact.
 
-Spring Kafka cung cấp spring-kafka-test với @EmbeddedKafka để chạy broker embedded cho test.
+Spring Kafka provides spring-kafka-test with @EmbeddedKafka to run an embedded broker for tests.
 
-Dependency Maven:
+Maven dependency:
 
 ~~~xml
 <dependency>
@@ -606,11 +606,11 @@ Dependency Maven:
 </dependency>
 ~~~
 
-Phiên bản spring-kafka-test nên khớp với Spring Kafka mà ứng dụng đang dùng. Spring Boot dependency management thường giúp đồng bộ version.
+The spring-kafka-test version should match the Spring Kafka version used by the application. Spring Boot dependency management keeps versions aligned.
 
-### 10.1. Tạo listener probe cho test
+### 10.1. Creating a Test Listener Probe
 
-Probe dùng queue để test thread có thể chờ kết quả listener:
+The probe uses a queue so the test thread can wait for listener outcomes:
 
 ~~~java
 import java.util.concurrent.BlockingQueue;
@@ -642,9 +642,9 @@ public class OrderEventProbe {
 }
 ~~~
 
-Trong ứng dụng thực tế, listener gọi service nghiệp vụ. Probe chỉ là test fixture để quan sát listener đã nhận message.
+In production applications, listeners call business services. A probe is purely a test fixture observing received messages.
 
-### 10.2. Integration test gửi và nhận record
+### 10.2. Integration Test Sending and Receiving Records
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -705,13 +705,13 @@ class OrderKafkaIntegrationTest {
 }
 ~~~
 
-spring.kafka.bootstrap-servers được trỏ tới broker embedded qua thuộc tính annotation. Tên thuộc tính và hỗ trợ annotation có thể khác theo Spring Kafka version; kiểm tra API của spring-kafka-test nếu dự án dùng phiên bản cũ.
+spring.kafka.bootstrap-servers is pointed to the embedded broker via the annotation attribute. Exact property names and annotation options vary by Spring Kafka version; check the spring-kafka-test API if working with an older release.
 
-Test dùng timeout hữu hạn thay cho Thread.sleep cố định. Nếu listener chưa nhận record, test thất bại với timeout rõ ràng thay vì phụ thuộc timing của máy.
+Tests use bounded timeouts instead of fixed Thread.sleep calls. If a listener fails to receive the record, the test fails clearly on timeout rather than depending on machine timing.
 
-### 10.3. Kiểm thử correlation header
+### 10.3. Testing Correlation Headers
 
-Gửi ProducerRecord có header:
+Sending a ProducerRecord with headers:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -729,155 +729,155 @@ record.headers().add(
 kafkaTemplate.send(record).get(10, TimeUnit.SECONDS);
 ~~~
 
-Probe có thể đưa cả payload và correlation ID vào queue hoặc một test result object. Test xác nhận consumer đọc đúng header và ứng dụng đưa ID vào log context.
+The probe can place both payload and correlation ID into a queue or test result object. The test verifies the consumer reads the header accurately and puts the ID into the logging context.
 
-## 11. Kiểm thử retry, lỗi và dead-letter topic
+## 11. Testing Retries, Errors, and Dead-Letter Topics
 
-Một integration test cho error handler nên xác minh:
+An integration test for an error handler should verify:
 
-1. Listener nhận record.
-2. Lần xử lý đầu ném exception có thể retry.
-3. Error handler thực hiện số lần retry đã cấu hình.
-4. Sau khi hết retry, recoverer publish record sang DLT.
-5. DLT record có thông tin nguồn gốc và exception header phù hợp.
-6. Consumer group tiếp tục tiến offset theo acknowledgment/recovery semantics.
+1. The listener receives the record.
+2. The initial attempt throws a retryable exception.
+3. The error handler performs the configured number of retries.
+4. Once retries are exhausted, the recoverer publishes the record to the DLT.
+5. The DLT record contains the expected source metadata and exception headers.
+6. The consumer group advances offsets per acknowledgment/recovery semantics.
 
-Không chỉ kiểm tra số lần gọi mock. Cần xác minh record thực tế xuất hiện trên DLT topic bằng consumer test riêng hoặc test probe.
+Do not check only mock invocation counts. Verify the actual record lands on the DLT topic using a dedicated test consumer or test probe.
 
-### 11.1. Tránh test phụ thuộc thứ tự chạy
+### 11.1. Avoiding Execution-Order Dependencies Across Tests
 
-Mỗi test nên có:
+Each test should have:
 
-- Topic riêng hoặc topic được reset rõ ràng.
-- Group ID riêng nếu test song song.
-- Consumer auto offset reset phù hợp.
-- Timeout hữu hạn cho send và receive.
-- Queue/latch được làm sạch giữa các test.
-- Lifecycle broker và Spring context được quản lý nhất quán.
+- Dedicated topics or cleanly reset topics.
+- Dedicated group IDs if tests run in parallel.
+- Appropriate consumer auto-offset-reset settings.
+- Bounded timeouts for send and receive.
+- Queues/latches cleared between tests.
+- Consistent broker and Spring context lifecycle management.
 
-Không để hai test cùng dùng group ID và topic rồi cùng chờ một record; consumer group sẽ chia partition và chỉ một test có thể nhận record đó.
+Never let two tests share the same group ID and topic while each awaits a record; the consumer group will split partitions and only one test may receive it.
 
-## 12. Embedded Kafka hay Testcontainers?
+## 12. Embedded Kafka vs. Testcontainers
 
-| Tiêu chí | Embedded Kafka | Testcontainers Kafka |
+| Criterion | Embedded Kafka | Testcontainers Kafka |
 |---|---|---|
-| Khởi tạo | Nhanh, tích hợp trực tiếp với Spring Kafka test | Khởi chạy container Docker |
-| Môi trường | Broker embedded trong JVM test | Broker chạy trong container |
-| Phù hợp | Kiểm tra listener, producer, serialization, group và retry | Kiểm tra gần môi trường triển khai hơn, networking và cấu hình broker |
-| Yêu cầu | Dependency spring-kafka-test | Docker và Testcontainers |
-| Giới hạn | Không mô phỏng đầy đủ topology production hoặc nhiều broker | Chậm hơn và phụ thuộc môi trường Docker |
+| Startup | Fast, integrated directly with Spring Kafka test | Launches Docker containers |
+| Environment | Embedded broker inside the test JVM | Broker running inside a container |
+| Best suited for | Testing listeners, producers, serialization, groups, and retries | Testing closer to deployment environment, networking, and broker config |
+| Requirements | spring-kafka-test dependency | Docker and Testcontainers |
+| Limitations | Does not fully replicate production topology or multi-broker clusters | Slower and depends on a Docker runtime |
 
-Chọn Embedded Kafka cho phần lớn integration test nhanh ở cấp ứng dụng. Dùng Testcontainers hoặc môi trường Kafka test riêng khi cần kiểm tra nhiều broker, KRaft, TLS/SASL, rack placement hoặc cấu hình gần production.
+Choose Embedded Kafka for most fast application-level integration tests. Use Testcontainers or a dedicated Kafka test environment when testing multi-broker clusters, KRaft, TLS/SASL, rack placement, or production-like configs.
 
-Embedded Kafka không chứng minh ứng dụng hoạt động đúng với mọi cluster production. Cần có thêm smoke test hoặc staging validation cho cấu hình hạ tầng thực tế.
+Embedded Kafka does not prove an application works against every production cluster. Pair it with smoke tests or staging validation against real infrastructure configs.
 
-## 13. Kiểm thử observability
+## 13. Testing Observability
 
-Ngoài kiểm tra payload, integration test có thể xác minh:
+Beyond verifying payloads, integration tests can verify:
 
-- Listener observation được tạo khi message được xử lý.
-- Producer và consumer trace có chung trace ID theo cấu hình tracing.
-- Correlation ID được giữ trong header.
-- Listener error được ghi nhận và retry counter tăng.
-- DLT record chứa metadata nguồn gốc.
-- Metric tags không chứa event ID hoặc customer ID.
+- Listener observations are recorded when messages are processed.
+- Producer and consumer spans share the same trace ID per tracing setup.
+- Correlation IDs are preserved in headers.
+- Listener errors are recorded and retry counters increment.
+- DLT records contain original source metadata.
+- Metric tags exclude event IDs and customer IDs.
 
-Không nên assert tên metric nội bộ quá chặt nếu tên có thể đổi theo Micrometer/Spring Kafka version. Có thể kiểm tra observation được ghi nhận qua test ObservationRegistry hoặc kiểm tra metric theo convention mà dự án đã chuẩn hóa.
+Avoid asserting fragile internal metric names if they vary across Micrometer/Spring Kafka versions. Assert observations recorded via a test ObservationRegistry or verify metrics following your project's standardized conventions.
 
-Một kiểm thử trace propagation cần cấu hình tracing bridge và test exporter/in-memory span reporter phù hợp. Chỉ bật observation không đồng nghĩa đã có backend nhận trace.
+Testing trace propagation requires configuring a tracing bridge and an appropriate test exporter/in-memory span reporter. Enabling observation alone does not mean a backend is receiving spans.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Diagnosing Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Listener chạy nhưng không thấy metric | Observation chưa bật hoặc registry/exporter chưa cấu hình | Kiểm tra ContainerProperties, ObservationRegistry và Actuator |
-| Producer trace không nối với consumer trace | Tracing bridge thiếu hoặc header propagation bị thay đổi | Kiểm tra producer/consumer observation và Kafka headers |
-| MDC có correlation ID sai | ThreadLocal không được dọn sau xử lý | Dùng putCloseable/finally và kiểm tra thread reuse |
-| Context mất khi chạy executor | ThreadLocal không được propagate | Dùng ContextPropagatingTaskDecorator hoặc context accessor |
-| Integration test timeout | Listener chưa start, sai bootstrap server/topic/group hoặc deserialize lỗi | Kiểm tra broker embedded, listener log và test properties |
-| Test nhận record cũ | Topic/group được dùng lại giữa test | Dùng topic/group riêng hoặc dọn fixture |
-| Hai test cạnh tranh record | Dùng cùng group ID trên cùng topic | Cô lập group hoặc chạy test tuần tự |
-| DLT không có record | Error handler chưa gắn vào container factory hoặc exception không retry/recover như dự kiến | Kiểm tra factory, exception classification và recoverer |
-| Metric cardinality tăng liên tục | Gắn event ID hoặc business key vào tag | Chuyển giá trị đó sang log/trace |
-| Listener container dừng sau exception | Fatal error, deserialization failure hoặc lifecycle config | Kiểm tra error handler, container state và logs |
+| Listener runs yet no metrics appear | Observation not enabled or registry/exporter unconfigured | Check ContainerProperties, ObservationRegistry, and Actuator |
+| Producer trace does not link to consumer trace | Missing tracing bridge or header propagation altered | Inspect producer/consumer observation and Kafka headers |
+| MDC holds wrong correlation ID | ThreadLocal not cleared after processing | Use putCloseable/finally and check thread reuse |
+| Context lost when running on an executor | ThreadLocal not propagated | Use ContextPropagatingTaskDecorator or context accessors |
+| Integration test times out | Listener not started, wrong bootstrap server/topic/group, or deserialization error | Check embedded broker, listener logs, and test properties |
+| Test receives stale records | Topic/group reused across tests | Use separate topics/groups or clean fixtures |
+| Two tests compete for records | Sharing the same group ID on the same topic | Isolate groups or run tests sequentially |
+| DLT has no records | Error handler not attached to container factory or exception classification differs | Check factory, exception classification, and recoverer |
+| Metric cardinality keeps growing | Event IDs or business keys attached as tags | Move those values to logs/traces |
+| Listener container stops after exception | Fatal error, deserialization failure, or lifecycle config | Check error handler, container state, and logs |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-Trước khi đưa listener vào production, kiểm tra:
+Before deploying a listener to production, verify:
 
-- Listener có ID và group ID rõ ràng.
-- Observation được bật và registry/exporter đã hoạt động.
-- Metrics có listener latency, error, retry, lag và rebalance.
-- Logs có topic, partition, offset và event/correlation ID phù hợp.
-- Trace context được truyền qua Kafka headers.
-- Context được propagate đúng nếu listener chuyển sang executor.
-- MDC được dọn sau mỗi lần xử lý.
-- Không đưa dữ liệu nhạy cảm hoặc high-cardinality ID vào metric tags.
-- Error handler có retry/backoff/recovery policy rõ ràng.
-- DLT có ACL, retention, monitoring và quy trình replay.
-- Integration test xác minh send, consume, headers và lỗi.
-- Test cô lập topic/group và không phụ thuộc Thread.sleep.
-- Staging/smoke test xác minh cấu hình cluster production-like.
+- The listener has explicit ID and group ID.
+- Observation is enabled and registry/exporters are active.
+- Metrics cover listener latency, errors, retries, lag, and rebalances.
+- Logs include topic, partition, offset, and appropriate event/correlation IDs.
+- Trace context propagates across Kafka headers.
+- Context propagates cleanly if the listener hands off to executors.
+- MDC is cleared after every invocation.
+- No sensitive data or high-cardinality IDs appear in metric tags.
+- The error handler defines clear retry/backoff/recovery policies.
+- The DLT has ACLs, retention, monitoring, and a replay procedure.
+- Integration tests verify sending, consuming, headers, and failure paths.
+- Tests isolate topics/groups and do not depend on Thread.sleep.
+- Staging/smoke tests validate production-like cluster settings.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-### Bài tập 1: Quan sát listener container
+### Exercise 1: Observing the Listener Container
 
-1. Tạo một @KafkaListener có ID ordersListener.
-2. Dùng KafkaListenerEndpointRegistry lấy container.
-3. In running state và assigned partitions.
-4. Dừng/restart listener trong môi trường lab.
-5. Quan sát thay đổi assignment và consumer group.
+1. Create a @KafkaListener with ID ordersListener.
+2. Use KafkaListenerEndpointRegistry to fetch the container.
+3. Print its running state and assigned partitions.
+4. Stop/restart the listener in a lab environment.
+5. Observe assignment and consumer group changes.
 
-### Bài tập 2: Bật Micrometer Observation
+### Exercise 2: Enabling Micrometer Observation
 
-1. Thêm Actuator và tracing bridge.
-2. Bật observation cho listener container và KafkaTemplate.
-3. Gửi một record và kiểm tra metrics.
-4. Kiểm tra trace producer và consumer.
-5. Tắt observation rồi so sánh tín hiệu quan sát.
+1. Add Actuator and a tracing bridge.
+2. Enable observation for listener containers and KafkaTemplate.
+3. Send a record and inspect metrics.
+4. Inspect producer and consumer traces.
+5. Disable observation and compare emitted telemetry.
 
-### Bài tập 3: Truyền correlation ID
+### Exercise 3: Propagating Correlation IDs
 
-1. Gửi ProducerRecord có header correlation-id.
-2. Đọc header trong listener.
-3. Đưa ID vào MDC trong phạm vi xử lý.
-4. Ghi log nhận và xử lý thành công.
-5. Gửi hai record liên tiếp và xác nhận MDC không bị giữ nhầm giữa các record.
+1. Send a ProducerRecord with a correlation-id header.
+2. Read the header in the listener.
+3. Put the ID into MDC for the scope of processing.
+4. Log receipt and successful processing.
+5. Send two consecutive records and verify MDC does not leak between records.
 
-### Bài tập 4: Context qua executor
+### Exercise 4: Context Across Executors
 
-1. Tạo ThreadPoolTaskExecutor có ContextPropagatingTaskDecorator.
-2. Gửi công việc từ listener sang executor.
-3. Kiểm tra trace/log context ở worker thread.
-4. So sánh khi bỏ task decorator.
-5. Bảo đảm acknowledgment chỉ hoàn tất sau khi nghiệp vụ được xác nhận.
+1. Create a ThreadPoolTaskExecutor with ContextPropagatingTaskDecorator.
+2. Dispatch work from the listener to the executor.
+3. Verify trace/log context on the worker thread.
+4. Compare behavior when removing the task decorator.
+5. Ensure acknowledgment completes only after business work finishes.
 
-### Bài tập 5: Integration test
+### Exercise 5: Integration Testing
 
-1. Thêm spring-kafka-test.
-2. Tạo topic bằng @EmbeddedKafka.
-3. Viết listener probe dùng BlockingQueue.
-4. Gửi record bằng KafkaTemplate.
-5. Chờ listener nhận bằng timeout hữu hạn.
-6. Kiểm tra payload, key và correlation header.
-7. Tạo test lỗi để xác minh retry và DLT.
+1. Add spring-kafka-test.
+2. Create a topic with @EmbeddedKafka.
+3. Write a listener probe backed by BlockingQueue.
+4. Send a record with KafkaTemplate.
+5. Wait for listener receipt with a bounded timeout.
+6. Assert payload, key, and correlation header.
+7. Add an error test to verify retries and DLT.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Metrics, logs và traces khác nhau ở điểm nào?
-2. KafkaListenerEndpointRegistry dùng để làm gì?
-3. Vì sao listener ID không giống group ID?
-4. ObservationRegistry và tracing exporter có vai trò gì?
-5. Producer/consumer observation truyền trace context qua Kafka bằng cách nào?
-6. Vì sao không đưa event ID vào metric tag?
-7. Correlation ID khác trace ID và event ID thế nào?
-8. Vì sao MDC phải được dọn sau mỗi listener invocation?
-9. ContextPropagatingTaskDecorator giải quyết vấn đề gì và cần điều kiện nào?
-10. Vì sao chuyển xử lý sang executor có thể gây lỗi commit offset?
-11. Embedded Kafka kiểm thử được những thành phần nào?
-12. Vì sao Testcontainers phù hợp hơn khi cần mô phỏng môi trường nhiều broker?
-13. Làm sao kiểm thử retry và dead-letter topic mà không phụ thuộc Thread.sleep?
-14. Vì sao hai integration test không nên chia sẻ cùng group ID và topic khi chạy song song?
+1. How do metrics, logs, and traces differ?
+2. What is KafkaListenerEndpointRegistry used for?
+3. Why is a listener ID not the same as a group ID?
+4. What roles do ObservationRegistry and tracing exporters play?
+5. How do producer/consumer observations propagate trace context across Kafka?
+6. Why should event IDs not be added as metric tags?
+7. How does a correlation ID differ from a trace ID and an event ID?
+8. Why must MDC be cleared after every listener invocation?
+9. What problem does ContextPropagatingTaskDecorator solve and what prerequisites does it have?
+10. Why can offloading work to an executor cause offset commit bugs?
+11. Which components can Embedded Kafka verify?
+12. Why is Testcontainers better suited for simulating multi-broker setups?
+13. How do you test retries and dead-letter topics without relying on Thread.sleep?
+14. Why should two parallel integration tests not share the same group ID and topic?
 
-Quan sát listener, truyền context và integration test cần được thiết kế cùng nhau. Khi metrics cho thấy xu hướng, trace nối producer với consumer, log định vị record và test xác minh hành vi thực tế, nhóm phát triển có thể phát hiện lỗi sớm và vận hành Spring Kafka đáng tin cậy hơn.
+Listener observability, context propagation, and integration testing must be designed together. When metrics show trends, traces connect producers to consumers, logs pinpoint records, and tests verify real behavior, teams can catch bugs early and operate Spring Kafka more reliably.

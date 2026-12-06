@@ -1,38 +1,38 @@
-# Phân biệt refresh và hard refresh
+# Distinguishing Refresh and Hard Refresh
 
-Refresh yêu cầu Argo CD đối chiếu lại Application. Hard refresh bổ sung yêu cầu làm mới các cache liên quan, đặc biệt là cache manifests dùng để tạo desired state. Hai thao tác giúp có dữ liệu so sánh mới; sync mới là thao tác đưa desired state vào cluster theo chính sách triển khai.
+Refresh asks Argo CD to reconcile an Application again. Hard refresh adds a request to refresh related caches, especially the manifest cache used to generate desired state. Both operations provide updated comparison data; sync is the operation that applies desired state to the cluster according to deployment policy.
 
-Điểm cần nhớ trong vận hành: refresh có thể phát hiện một diff mới. Nếu Application đang bật auto-sync, controller có thể tiếp tục triển khai theo chính sách đó. Vì vậy, cần hiểu cả loại refresh lẫn chính sách của Application trước khi dùng để điều tra.
+An important operational point: a refresh can detect a new diff. If the Application has auto-sync enabled, the controller may proceed to deploy under that policy. Therefore, understand both the refresh type and the Application's policy before using it for investigation.
 
-Bài học hướng dẫn chọn thao tác phù hợp, đọc bằng chứng sau refresh và thực hành bằng ConfigMap trong môi trường lab.
+This lesson guides you in choosing the right operation, reading post-refresh evidence, and practicing with a ConfigMap in a lab environment.
 
-## 1. Tách dữ liệu nguồn, desired và live
+## 1. Separating Source Data, Desired State, and Live State
 
-Một lần so sánh liên quan ba lớp:
+A comparison involves three layers:
 
-| Lớp | Ví dụ | Câu hỏi cần kiểm tra |
+| Layer | Example | Question to Check |
 | --- | --- | --- |
-| Nguồn được khai báo | Repository, revision, path, chart, values | Argo CD đang được yêu cầu đọc gì? |
-| Desired manifests | ConfigMap được tạo từ nguồn | Kết quả render mong muốn hiện là gì? |
-| Live resources | ConfigMap đang có trong Kubernetes | Cluster hiện có cấu hình nào? |
+| Declared source | Repository, revision, path, chart, values | What is Argo CD being asked to read? |
+| Desired manifests | ConfigMap generated from the source | What is the current desired render output? |
+| Live resources | ConfigMap currently in Kubernetes | What configuration is currently in the cluster? |
 
-Argo CD dùng cache để giảm chi phí tải nguồn, tạo manifests và quan sát cluster. Không phải mỗi lần mở trang Application đều tải và render lại toàn bộ mọi thứ từ đầu.
+Argo CD uses caches to reduce the cost of fetching sources, generating manifests, and observing the cluster. Not every open of the Application page re-fetches and re-renders everything from scratch.
 
-Có thể hình dung:
+You can picture it as:
 
 ~~~mermaid
 flowchart LR
-    A["Source và revision"] --> B["Render hoặc lấy manifests cache"]
+    A["Source and revision"] --> B["Render or fetch manifests cache"]
     B --> C["Desired manifests"]
-    D["Cluster và cache quan sát live"] --> E["Compare"]
+    D["Cluster and live observation cache"] --> E["Compare"]
     C --> E
     E --> F["Sync status, health, conditions"]
-    F --> G["Sync nếu có yêu cầu/chính sách phù hợp"]
+    F --> G["Sync if requested/permitted by policy"]
 ~~~
 
-Khi thông tin hiển thị có vẻ cũ, cần xác định lớp nào chưa đúng. Sửa cache không thay thế việc sửa URL nguồn, revision, quyền truy cập hay lỗi workload.
+When displayed information looks stale, identify which layer is wrong. Clearing cache does not replace fixing source URLs, revisions, access permissions, or workload errors.
 
-## 2. Refresh thông thường làm gì?
+## 2. What Does Normal Refresh Do?
 
 CLI:
 
@@ -40,22 +40,22 @@ CLI:
 argocd app get orders-dev --refresh
 ~~~
 
-`--refresh` yêu cầu làm mới dữ liệu Application khi lấy thông tin. Controller thực hiện quá trình reconcile/compare liên quan; các cache còn hợp lệ vẫn có thể được sử dụng.
+`--refresh` requests refreshing Application data when retrieving info. The controller runs the associated reconcile/compare process; caches that are still valid may still be reused.
 
-Vì vậy, refresh thông thường phù hợp khi muốn Argo CD kiểm tra lại nguồn và trạng thái mà không chủ động yêu cầu bỏ cache manifests hợp lệ của lần render trước.
+Thus, normal refresh is appropriate when you want Argo CD to re-check source and state without actively asking to discard valid manifest cache from the previous render.
 
-Một commit mới trên branch đang theo dõi thường cung cấp revision mới để tạo hoặc chọn desired manifests tương ứng. Không cần dùng hard refresh như nghi thức bắt buộc cho mọi commit.
+A new commit on a tracked branch typically provides a new revision to generate or select corresponding desired manifests. You do not need to run hard refresh as a mandatory ritual for every commit.
 
-Tuy nhiên, refresh không hứa rằng:
+However, refresh does not promise that:
 
-- Revision được pin sẽ tự chuyển sang branch mới nhất.
-- Tất cả dependency bên ngoài được tải lại theo cách bạn kỳ vọng.
-- Lỗi auth hoặc lỗi template sẽ được sửa.
-- Live resources sẽ được cập nhật ngay lập tức.
+- A pinned revision will automatically switch to the latest branch commit.
+- All external dependencies will be re-downloaded the way you expect.
+- Auth errors or template errors will be fixed.
+- Live resources will be updated immediately.
 
-Ý nghĩa chính thức của các flag được mô tả trong [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+Official flag semantics are described in [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-## 3. Hard refresh khác ở cache nào?
+## 3. Which Cache Does Hard Refresh Affect?
 
 CLI:
 
@@ -63,119 +63,119 @@ CLI:
 argocd app get orders-dev --hard-refresh
 ~~~
 
-CLI mô tả hard refresh là làm mới dữ liệu Application cùng target manifests cache. Tài liệu annotation hiện tại mô tả giá trị `hard` yêu cầu invalidation manifest cache và target cluster state cache trước khi refresh. Xem [annotation refresh](https://argo-cd.readthedocs.io/en/stable/user-guide/annotations-and-labels/#refresh).
+The CLI describes hard refresh as refreshing Application data along with the target manifests cache. Current annotation docs state that the `hard` value requests invalidation of the manifest cache and target cluster state cache before refreshing. See [refresh annotation](https://argo-cd.readthedocs.io/en/stable/user-guide/annotations-and-labels/#refresh).
 
-Có thể đọc khác biệt như sau:
+The differences can be read as follows:
 
-| Điểm | Refresh | Hard refresh |
+| Aspect | Refresh | Hard refresh |
 | --- | --- | --- |
-| Yêu cầu đối chiếu lại Application | Có | Có |
-| Có thể tái sử dụng manifests cache còn hợp lệ | Có | Yêu cầu làm mới cache manifests liên quan |
-| Hữu ích khi nghi kết quả render/cache không phản ánh đầu vào hiện tại | Bước kiểm tra ban đầu | Bước kiểm tra có chủ đích |
-| Tự thay đổi targetRevision trong spec | Không | Không |
-| Là lệnh yêu cầu sync thủ công | Không | Không |
-| Có thể dẫn đến auto-sync theo chính sách hiện có | Có | Có |
+| Requests re-reconciling Application | Yes | Yes |
+| May reuse still-valid manifests cache | Yes | Requests refreshing related manifests cache |
+| Useful when suspecting render/cache output does not reflect current inputs | Initial check step | Intentional diagnostic check |
+| Automatically changes targetRevision in spec | No | No |
+| Is a manual sync command | No | No |
+| May lead to auto-sync under existing policy | Yes | Yes |
 
-Hard refresh không phải lệnh xóa toàn bộ Redis, restart repo-server hoặc clone lại mọi repository trên hệ thống. Nó gửi yêu cầu cho Application được chọn; cách làm mới dữ liệu bên dưới do controller và cơ chế cache của phiên bản triển khai xử lý.
+Hard refresh is not a command to flush all of Redis, restart repo-server, or re-clone every repository on the system. It sends a request for the selected Application; how underlying data is refreshed is handled by the controller and the deployed version's caching mechanism.
 
-Tương tự, không coi hard refresh là bảo đảm mọi plugin, credential helper hoặc dịch vụ ngoài đều bỏ cache riêng. Nếu có tooling tùy biến, cần hiểu cả hành vi cache của tooling đó.
+Similarly, do not treat hard refresh as a guarantee that every plugin, credential helper, or external service discards its own cache. If custom tooling is involved, understand its caching behavior as well.
 
-## 4. Vì sao có cache manifests?
+## 4. Why Does a Manifests Cache Exist?
 
-Sinh manifests có thể cần clone Git, tải chart, đọc dependencies, chạy Helm, Kustomize hoặc plugin. Nếu đầu vào không đổi, tái sử dụng kết quả giúp giảm tải đáng kể.
+Generating manifests may require cloning Git, downloading charts, reading dependencies, or running Helm, Kustomize, or plugins. If inputs have not changed, reusing results reduces load significantly.
 
-Argo CD giả định manifests thường thay đổi theo nguồn và những đầu vào đã biết. Tài liệu vận hành nêu remote base Kustomize hoặc chart bị thay nội dung mà không tăng version có thể khiến nội dung mong muốn đổi trong khi revision/version ở nguồn chính không đổi. Xem [High Availability — repo-server](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#argocd-repo-server).
+Argo CD assumes manifests generally change with the source and known inputs. Operational documentation notes that a remote Kustomize base or a chart whose contents changed without bumping the version can cause desired content to change while the primary source revision/version stays unchanged. See [High Availability — repo-server](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#argocd-repo-server).
 
-Điều này giải thích một trường hợp dùng hard refresh:
+This explains one case for using hard refresh:
 
 ~~~text
-Revision ứng dụng chính: không đổi
-Remote base mà ứng dụng tham chiếu: đã đổi
-Kết quả render được cache: có thể vẫn là bản trước
-Hard refresh: yêu cầu tính lại theo cơ chế làm mới cache
+Primary application revision: unchanged
+Remote base referenced by application: changed
+Cached render output: may still be the previous version
+Hard refresh: requests recalculation via cache-refresh mechanism
 ~~~
 
-Cache có thời gian sống và điều kiện invalidation; chu kỳ kiểm tra nguồn không đồng nghĩa thời gian sống manifests cache. Không suy ra rằng controller chỉ có thể thấy commit mới sau khi toàn bộ cache hết hạn.
+Caches have TTLs and invalidation conditions; the source polling interval does not equal the manifests cache lifetime. Do not infer that the controller can only see a new commit after the entire cache expires.
 
-Nếu phải hard refresh thường xuyên vì dependency thay đổi sau cùng một revision, nên đánh giá tính bất biến của đầu vào. Pin remote base, giữ chart version đúng nội dung và quản lý dependency giúp kết quả dễ tái tạo hơn.
+If you have to hard refresh frequently because dependencies change under the same revision, evaluate the immutability of your inputs. Pinning remote bases, keeping chart versions aligned with content, and managing dependencies make results more reproducible.
 
-## 5. Refresh khác sync như thế nào?
+## 5. How Does Refresh Differ from Sync?
 
-Giả sử Git mong muốn:
+Suppose Git desires:
 
 ~~~yaml
 data:
   MESSAGE: from-git-v2
 ~~~
 
-Live ConfigMap vẫn là:
+The live ConfigMap is still:
 
 ~~~yaml
 data:
   MESSAGE: from-git-v1
 ~~~
 
-Refresh có thể cập nhật kết quả so sánh thành `OutOfSync`. Nó chưa phải yêu cầu sync thủ công để đổi ConfigMap live sang v2.
+Refresh can update the comparison result to `OutOfSync`. It is not yet a manual sync request to change the live ConfigMap to v2.
 
-Lệnh sync là thao tác khác:
+The sync command is a separate operation:
 
 ~~~powershell
 argocd app sync orders-dev
 ~~~
 
-Lệnh này thay đổi cluster theo phạm vi, lựa chọn và chính sách tương ứng. Không chạy chỉ để xem trạng thái nếu mục tiêu hiện tại là điều tra.
+This command modifies the cluster according to the corresponding scope, options, and policy. Do not run it just to inspect status if your current goal is investigation.
 
-Tuy vậy, khi auto-sync bật, quy trình có thể tiếp tục:
+However, when auto-sync is enabled, the workflow can continue:
 
 ~~~text
-Refresh → phát hiện desired/live khác nhau → controller xét auto-sync → sync
+Refresh → detects desired/live difference → controller evaluates auto-sync → sync
 ~~~
 
-Vì vậy, cách nói chính xác là refresh không phải nút apply thủ công, nhưng không có bảo đảm “refresh luôn không thể dẫn đến thay đổi workload”. Cần kiểm tra auto-sync, sync windows và các chủ thể quản lý Application.
+Therefore, the accurate phrasing is that refresh is not a manual apply button, yet there is no guarantee that "refresh can never lead to workload changes." Inspect auto-sync, sync windows, and the actors managing the Application.
 
-Chính sách tự động và self-heal được mô tả tại [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Automated policies and self-heal are documented at [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-## 6. So sánh với các thao tác dễ nhầm
+## 6. Comparison with Easily Confused Operations
 
-| Thao tác | Phạm vi chính |
+| Operation | Primary Scope |
 | --- | --- |
-| Tải lại trang trình duyệt | Làm mới giao diện và các yêu cầu đọc của trình duyệt |
-| Application refresh | Yêu cầu Argo CD đối chiếu lại Application |
-| Application hard refresh | Đối chiếu lại cùng yêu cầu làm mới cache liên quan |
-| Application sync | Triển khai desired manifests vào cluster |
-| Restart Deployment workload | Tạo hoạt động rollout của workload |
-| Restart repo-server/controller | Tác động tiến trình dịch vụ Argo CD |
-| Refresh ApplicationSet | Yêu cầu controller ApplicationSet cập nhật việc sinh Application |
+| Reload browser page | Refreshes the UI and browser read requests |
+| Application refresh | Requests Argo CD to reconcile the Application again |
+| Application hard refresh | Reconciles again while requesting refresh of related caches |
+| Application sync | Deploys desired manifests to the cluster |
+| Restart Deployment workload | Triggers a workload rollout |
+| Restart repo-server/controller | Affects Argo CD service processes |
+| Refresh ApplicationSet | Requests the ApplicationSet controller to update Application generation |
 
-F5 trong trình duyệt không tương đương annotation `refresh: hard` trên Application. Ngược lại, hard refresh không restart Pod ứng dụng như một rollout restart.
+Pressing F5 in the browser is not equivalent to the `refresh: hard` annotation on an Application. Conversely, hard refresh does not restart application Pods like a rollout restart.
 
-Refresh Application không tự làm ApplicationSet thay template hoặc chọn lại danh sách cluster. Nếu source hoặc policy của Application bị ApplicationSet ghi lại, cần xử lý ở nguồn tạo Application.
+Refreshing an Application does not make an ApplicationSet change its template or re-select its cluster list. If an Application's source or policy is overwritten by an ApplicationSet, fix it at the source generating the Application.
 
-Không dùng restart dịch vụ Argo CD như bước tiếp theo mặc định sau khi một refresh chưa cho kết quả mong đợi. Trước hết đọc conditions, revision và lỗi xử lý để xác định vấn đề.
+Do not use restarting Argo CD services as the default next step when a refresh does not give the expected result. Read conditions, revision, and processing errors first to pinpoint the issue.
 
-## 7. Dùng CLI theo một chuỗi quan sát ngắn
+## 7. Using the CLI in a Short Observation Sequence
 
-Bắt đầu bằng trạng thái hiện có:
+Start with current state:
 
 ~~~powershell
 argocd app get orders-dev
 argocd app get orders-dev --show-operation
 ~~~
 
-Nếu cần dữ liệu comparison mới:
+If fresh comparison data is needed:
 
 ~~~powershell
 argocd app get orders-dev --refresh
 ~~~
 
-Sau đó đọc desired manifests và diff:
+Then inspect desired manifests and diff:
 
 ~~~powershell
 argocd app manifests orders-dev
 argocd app diff orders-dev
 ~~~
 
-Nếu bằng chứng cho thấy cần làm mới cache render:
+If evidence indicates the render cache needs refreshing:
 
 ~~~powershell
 argocd app get orders-dev --hard-refresh
@@ -183,19 +183,19 @@ argocd app manifests orders-dev
 argocd app diff orders-dev
 ~~~
 
-Thay `orders-dev` bằng Application cần kiểm tra. Với Applications ngoài namespace control plane, chọn đúng namespace bằng tùy chọn CLI phù hợp, ví dụ:
+Replace `orders-dev` with the Application under inspection. For Applications outside the control-plane namespace, specify the right namespace using the appropriate CLI flag, for example:
 
 ~~~powershell
 argocd app get orders-dev --app-namespace team-orders --refresh
 ~~~
 
-Không cần truyền cả `--refresh` và `--hard-refresh` cho cùng một yêu cầu. Chọn rõ mục tiêu của lần kiểm tra và ghi loại refresh đã thực hiện.
+You do not need to pass both `--refresh` and `--hard-refresh` in the same request. Clearly choose the goal of the check and record which refresh type was performed.
 
-Lệnh có thể chờ xử lý hoặc gặp timeout. Một lỗi timeout khi lấy kết quả refresh không đồng nghĩa một operation sync đã thất bại; cần xem controller, conditions và trạng thái operation thật.
+The command may wait for processing or time out. A timeout error when retrieving refresh results does not mean a sync operation failed; inspect the controller, conditions, and actual operation state.
 
-## 8. Dùng annotation khi thao tác qua Kubernetes API
+## 8. Using Annotations When Operating via the Kubernetes API
 
-Refresh thông thường:
+Normal refresh:
 
 ~~~powershell
 kubectl -n argocd annotate application orders-dev argocd.argoproj.io/refresh=normal --overwrite
@@ -207,35 +207,35 @@ Hard refresh:
 kubectl -n argocd annotate application orders-dev argocd.argoproj.io/refresh=hard --overwrite
 ~~~
 
-Các lệnh sửa metadata Application để gửi yêu cầu cho controller; namespace phải là nơi Application tồn tại, không nhất thiết là namespace workload.
+These commands modify Application metadata to send a request to the controller; the namespace must be where the Application resides, not necessarily the workload namespace.
 
-Controller gỡ annotation sau khi xử lý theo cơ chế refresh. Tài liệu còn mô tả annotation timestamp đi kèm cho việc nhận diện yêu cầu; không cần tự đặt một timestamp tùy ý để sử dụng hai lệnh mẫu. Xem [Annotations and Labels](https://argo-cd.readthedocs.io/en/stable/user-guide/annotations-and-labels/).
+The controller removes the annotation after processing according to the refresh mechanism. Documentation also mentions an accompanying timestamp annotation for request identification; you do not need to set an arbitrary timestamp manually to use the two example commands. See [Annotations and Labels](https://argo-cd.readthedocs.io/en/stable/user-guide/annotations-and-labels/).
 
-Không đưa annotation `refresh: hard` vào template Git duy trì lâu dài như một cấu hình thường trực. Một nguồn quản lý liên tục thêm lại annotation sau khi controller gỡ có thể tạo nhiều yêu cầu không cần thiết.
+Do not put the `refresh: hard` annotation into long-lived Git templates as a permanent setting. A management source that continuously re-adds the annotation after the controller removes it can generate many unnecessary requests.
 
-Việc annotation biến mất không chứng minh ứng dụng Healthy hoặc sync thành công. Cần kiểm tra kết quả comparison và conditions. Một yêu cầu đã được xử lý vẫn có thể kết thúc bằng lỗi sinh manifests.
+The annotation disappearing does not prove the app is Healthy or that sync succeeded. Check comparison results and conditions. A processed request can still end with a manifest-generation error.
 
-Nếu Application đang bị skip reconcile hoặc controller không xử lý được hàng đợi, chỉ thêm annotation chưa bảo đảm yêu cầu sẽ được hoàn tất.
+If the Application has reconcile skipping enabled or the controller cannot process its queue, adding the annotation alone does not guarantee the request will complete.
 
-## 9. Dùng UI và hiểu dữ liệu đang hiển thị
+## 9. Using the UI and Understanding Displayed Data
 
-Trong màn hình chi tiết Application, giao diện thường có thao tác Refresh và lựa chọn Hard Refresh trong khu vực tương ứng. Vị trí có thể khác theo phiên bản, nên kiểm tra đúng tên thao tác trước khi chọn.
+On the Application details screen, the UI typically provides a Refresh action and a Hard Refresh option in the corresponding menu. Placement can vary by version, so verify the exact action name before selecting it.
 
-Sau khi yêu cầu:
+After requesting:
 
-1. Xác nhận không còn trạng thái đang xử lý yêu cầu, nếu UI có hiển thị.
-2. Kiểm tra source/revision mà Application đang quan sát.
-3. Đọc sync status, health và conditions.
-4. Xem diff và manifests của những resource liên quan.
-5. Nếu có operation, đối chiếu thời điểm với lần refresh.
+1. Confirm there is no longer an in-progress request indicator, if shown by the UI.
+2. Check the source/revision the Application is observing.
+3. Read sync status, health, and conditions.
+4. Inspect the diff and manifests of relevant resources.
+5. If an operation ran, correlate its timestamp with the refresh.
 
-Không kết luận refresh lỗi chỉ vì nhãn vẫn là `OutOfSync`. Nếu desired và live thật sự khác nhau, giữ trạng thái đó là kết quả đúng.
+Do not conclude refresh failed simply because the label still says `OutOfSync`. If desired and live actually differ, keeping that status is the correct result.
 
-Tương tự, một Application có thể tiếp tục `Degraded` sau hard refresh vì Pod vẫn lỗi. Refresh giúp đánh giá lại tình trạng; nó không sửa image, cấu hình ứng dụng hay kết nối cơ sở dữ liệu.
+Similarly, an Application can remain `Degraded` after a hard refresh because Pods are still failing. Refresh re-evaluates status; it does not fix images, app configuration, or database connectivity.
 
-## 10. Đọc bằng chứng sau refresh
+## 10. Reading Evidence After Refresh
 
-Có thể xem một snapshot chọn lọc:
+You can inspect a filtered snapshot:
 
 ~~~powershell
 $appState = kubectl -n argocd get application orders-dev -o json | ConvertFrom-Json
@@ -253,68 +253,68 @@ $appState = kubectl -n argocd get application orders-dev -o json | ConvertFrom-J
 $appState.status.conditions | Select-Object type, message
 ~~~
 
-Với multi-source, kiểm tra `status.sync.revisions` cùng `status.sync.comparedTo.sources` thay cho chỉ một revision. Một source Git values hoặc dependency thay đổi có thể ảnh hưởng desired state dù source đầu tiên không đổi.
+For multi-source setups, inspect `status.sync.revisions` along with `status.sync.comparedTo.sources` instead of a single revision. A change in a values Git source or dependency can affect desired state even if the first source did not change.
 
-`operationState` có thể là operation trước đó. Không dùng một phase `Succeeded` cũ để chứng minh lần refresh hiện tại đã render đúng hoặc đã triển khai một revision mới.
+`operationState` may belong to a previous operation. Do not use an old `Succeeded` phase to prove the current refresh rendered properly or deployed a new revision.
 
-`reconciledAt` là dấu mốc tham khảo của quá trình reconcile, không phải một bảng kiểm độc lập cho mọi loại lỗi. Đối chiếu cùng revision, conditions và nội dung manifests. Hành vi cập nhật status chi tiết có thể khác theo phiên bản và cấu hình.
+`reconciledAt` is a reference timestamp for the reconciliation process, not an independent checklist for every failure type. Cross-check it with revisions, conditions, and manifest contents. Detailed status update behavior can vary by version and configuration.
 
-Khi thông tin live có vẻ không đúng, kiểm tra resource trực tiếp bằng đúng kube context và namespace. Việc nhìn nhầm cluster hoặc resource trùng tên không được sửa bằng hard refresh.
+When live information looks wrong, inspect the resource directly using the right kube context and namespace. Looking at the wrong cluster or an identically named resource is not fixed by a hard refresh.
 
-## 11. Khi nào nên dùng hard refresh?
+## 11. When Should Hard Refresh Be Used?
 
-Một số trường hợp có lý do rõ ràng:
+Several cases have clear justification:
 
-**Nghi cache manifests đang phản ánh đầu vào trước.** Ví dụ source chính giữ revision nhưng dependency mutable đã đổi. Hard refresh giúp kiểm tra lại kết quả render.
+**Suspecting manifests cache reflects earlier inputs.** For example, the main source kept its revision while a mutable dependency changed. Hard refresh helps re-check the rendered output.
 
-**Đã sửa nguyên nhân lỗi sinh manifests và cần kiểm tra lại.** Chẳng hạn credential hoặc môi trường render được sửa nhưng kết quả cũ còn xuất hiện. Hard refresh có thể yêu cầu lại bước tạo manifests; nó không thay thế việc sửa auth/trust thật.
+**Fixed the root cause of a manifest-generation error and need to verify.** For example, credentials or the render environment were fixed, yet stale errors still appear. Hard refresh can re-trigger manifest generation; it does not replace actually fixing auth or trust.
 
-**So sánh local và Argo CD không khớp sau khi đã xác nhận cùng đầu vào.** Kiểm tra revision, path, values, phiên bản công cụ và override trước. Nếu vẫn nghi cache, hard refresh là một phép kiểm tra có chủ đích.
+**Local comparison and Argo CD do not match after confirming identical inputs.** Check revision, path, values, tool versions, and overrides first. If cache is still suspected, hard refresh is an intentional check.
 
-**Nghi dữ liệu quan sát target không còn phù hợp.** Hard refresh được mô tả có yêu cầu làm mới target cluster state cache. Nhưng nếu watch, quyền hoặc mạng cluster đang hỏng, cần sửa nguyên nhân đó thay vì liên tục refresh.
+**Suspecting target observation data is stale.** Hard refresh is documented to request refreshing the target cluster state cache. However, if watches, permissions, or cluster networking are broken, fix that root cause instead of refreshing repeatedly.
 
-Không cần hard refresh chỉ vì muốn chuyển trạng thái sang màu xanh. Kết quả đúng có thể là OutOfSync, Unknown hoặc một condition lỗi cần được điều tra.
+Do not run hard refresh just because you want the status to turn green. The accurate result may be OutOfSync, Unknown, or an error condition needing investigation.
 
-## 12. Những trường hợp hard refresh không giải quyết
+## 12. Cases That Hard Refresh Does Not Solve
 
-| Trường hợp | Vì sao refresh không đủ? |
+| Case | Why Refresh Is Not Enough |
 | --- | --- |
-| Application pin commit A nhưng người dùng muốn commit B | Cần cập nhật source revision có thẩm quyền |
-| File values bị parameter ghi đè | Phải sửa hoặc bỏ override đúng chỗ |
-| AppProject không cho phép source/destination | Cần sửa chính sách hoặc chọn nguồn/đích phù hợp |
-| Git token không có quyền đọc | Cần credential và scope đúng |
-| Image không tồn tại hoặc node thiếu quyền kéo | Cần xử lý image/workload |
-| Live drift đang bị ignore trong diff | Refresh vẫn áp dụng quy tắc so sánh hiện có |
-| ApplicationSet ghi lại spec cũ | Cần cập nhật template hoặc generator có thẩm quyền |
-| Cluster watch hoặc API không truy cập được | Cần xử lý kết nối, quyền và cache observer |
-| Template sinh dữ liệu ngẫu nhiên | Cần đầu vào render ổn định |
-| Operation đang lỗi apply hoặc hook | Cần đọc lỗi operation, không chỉ làm mới comparison |
+| Application pins commit A, but user wants commit B | Authoritative source revision must be updated |
+| Values file is overridden by parameters | Overrides must be fixed or removed in the right place |
+| AppProject disallows source/destination | Policy must be updated or an allowed source/destination chosen |
+| Git token lacks read access | Correct credentials and scope are required |
+| Image does not exist or node lacks pull permission | Image/workload issue must be resolved |
+| Live drift is ignored in diff | Refresh still applies existing comparison rules |
+| ApplicationSet overwrites with old spec | Authoritative template or generator must be updated |
+| Cluster watch or API is unreachable | Connectivity, permissions, and observer cache must be fixed |
+| Template generates random data | Stable render inputs are needed |
+| Operation fails on apply or hook | Operation error must be read, not just comparison refreshed |
 
-Argo CD có cấu hình bỏ qua một số khác biệt hoặc giảm những update kích hoạt reconcile. Hard refresh không tự xóa các quy tắc đó. Tham khảo [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/) và [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/).
+Argo CD supports ignoring certain differences or reducing which updates trigger reconciliation. Hard refresh does not automatically erase those rules. Refer to [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/) and [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/).
 
-Một raw object lấy từ Kubernetes chứa nhiều status và metadata hệ thống. Không phải mọi khác biệt so với file Git đều được Argo CD coi là drift. Đọc phép so sánh và cấu hình ignore trước khi kết luận cache sai.
+A raw object fetched from Kubernetes contains many system statuses and metadata fields. Not every difference relative to a Git file is treated by Argo CD as drift. Read the comparison logic and ignore configuration before concluding the cache is wrong.
 
-## 13. Polling, webhook và cache có vai trò khác nhau
+## 13. Polling, Webhooks, and Caches Have Distinct Roles
 
-Refresh có thể xuất phát từ nhiều nguyên nhân: kiểm tra định kỳ, sự kiện resource, thay đổi Application, webhook hoặc yêu cầu thủ công.
+A refresh can stem from multiple triggers: periodic polling, resource events, Application changes, webhooks, or manual requests.
 
-Webhook giúp thông báo có sự kiện nguồn để Argo CD xử lý sớm hơn so với chỉ đợi chu kỳ kiểm tra. Nó không phải lệnh sync trực tiếp và không mặc định biến mọi yêu cầu thành hard refresh. Tham khảo [Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/).
+Webhooks notify Argo CD of source events so it processes them sooner rather than waiting for the polling interval. They are not direct sync commands and do not turn every request into a hard refresh by default. Refer to [Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/).
 
-Nếu commit mới chỉ được nhận sau khi người dùng bấm refresh, cần kiểm tra:
+If new commits are only picked up after a user clicks refresh, check:
 
-- Application có theo đúng branch và path không.
-- Webhook có tới đúng endpoint và khớp repository không.
-- Có cấu hình giới hạn path làm sự kiện bị bỏ qua không.
-- Chu kỳ reconcile và hàng đợi có phù hợp không.
-- Controller hoặc repo-server có lỗi không.
+- Whether the Application tracks the right branch and path.
+- Whether webhooks reach the right endpoint and match the repository.
+- Whether path-filtering settings are skipping the event.
+- Whether reconcile intervals and queues are appropriate.
+- Whether the controller or repo-server has errors.
 
-Đừng lập lịch hard refresh tất cả Application mỗi vài giây chỉ để che lỗi webhook hoặc dependency không bất biến. Sinh lại manifests và làm mới quan sát cluster có chi phí CPU, mạng, API và thời gian xử lý.
+Do not schedule hard refreshes across all Applications every few seconds just to mask broken webhooks or mutable dependencies. Regenerating manifests and refreshing cluster observation incur CPU, network, API, and processing-time costs.
 
-Trong sự cố ảnh hưởng nhiều Application, thu thập dữ liệu rồi xác định phạm vi trước khi tạo một đợt hard refresh đồng loạt. Một Application nhỏ build nhanh không đại diện cho chi phí của repository lớn hay plugin nặng.
+In an incident affecting multiple Applications, gather data and scope the impact before triggering a mass hard refresh. A small, fast-building Application does not represent the cost of a large repository or heavy plugin.
 
-## 14. Bài thực hành: refresh phát hiện khác biệt nhưng chưa sync
+## 14. Lab: Refresh Detects Differences Without Syncing
 
-Repository lab:
+Lab repository:
 
 ~~~text
 runtime-config/
@@ -322,7 +322,7 @@ runtime-config/
     └── configmap.yaml
 ~~~
 
-`configmap.yaml` ban đầu:
+Initial `configmap.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -352,18 +352,18 @@ spec:
     namespace: refresh-lab
 ~~~
 
-Thay URL, chuẩn bị project, kết nối repo và namespace đích. Application mẫu chưa bật auto-sync.
+Replace the URL, prepare the project, connect the repository, and create the target namespace. The example Application does not have auto-sync enabled.
 
-Các bước:
+Steps:
 
-1. Tạo Application và kiểm tra desired ConfigMap v1.
-2. Sync lần đầu trong môi trường lab để có baseline live v1.
-3. Đổi Git thành `MESSAGE: from-git-v2`, commit và push.
-4. Chạy refresh thông thường.
-5. Xem desired manifests, diff và live ConfigMap.
-6. Chỉ sync sau khi đã quan sát sự khác biệt.
+1. Create the Application and inspect the desired ConfigMap v1.
+2. Perform the initial sync in the lab environment to establish the live v1 baseline.
+3. Change Git to `MESSAGE: from-git-v2`, commit, and push.
+4. Run a normal refresh.
+5. Inspect desired manifests, diff, and the live ConfigMap.
+6. Sync only after observing the difference.
 
-Các lệnh quan sát:
+Observation commands:
 
 ~~~powershell
 argocd app get refresh-lab --refresh
@@ -372,49 +372,49 @@ argocd app diff refresh-lab
 kubectl -n refresh-lab get configmap refresh-demo -o yaml
 ~~~
 
-Kết quả cần giải thích: desired có thể là v2 trong khi live vẫn là v1 và Application OutOfSync. Sau đó hard refresh có thể tiếp tục cho cùng kết quả, vì cache không phải nguyên nhân giữ live ở v1.
+Result to explain: desired can be v2 while live remains v1 and the Application is OutOfSync. Running hard refresh afterward can continue yielding the same result because cache was not what kept live at v1.
 
-Nếu một cơ chế tự động đã sync, kiểm tra policy thật của Application và nguồn quản lý nó. Đừng sửa mô tả quan sát thành “refresh tự apply” khi thực tế là auto-sync.
+If an automated mechanism synced it, inspect the Application's actual policy and whatever source manages it. Do not rewrite your observation as "refresh auto-applied" when auto-sync was actually responsible.
 
-## 15. Bài thực hành bổ sung: drift và đầu vào ngoài revision
+## 15. Additional Lab: Drift and Out-of-Revision Inputs
 
-**Thử drift live.** Sau khi baseline được xác nhận và auto-sync vẫn tắt, sửa `data.MESSAGE` của ConfigMap lab thành `live-only` bằng công cụ quản lý Kubernetes, ví dụ:
+**Test live drift.** Once the baseline is confirmed and auto-sync remains off, edit `data.MESSAGE` of the lab ConfigMap to `live-only` using a Kubernetes management tool, for example:
 
 ~~~powershell
 kubectl -n refresh-lab edit configmap refresh-demo
 ~~~
 
-Chạy refresh rồi đọc diff. Desired cần tiếp tục đến từ Git, live thể hiện thay đổi trực tiếp. Hard refresh không chuyển `live-only` thành trạng thái mới trong Git.
+Run refresh and read the diff. Desired must continue coming from Git, while live reflects the direct change. Hard refresh does not turn `live-only` into the new state in Git.
 
-**Thử dependency mutable trong một lab riêng.** Một Kustomization có thể tham chiếu remote base theo branch:
+**Test a mutable dependency in a separate lab.** A Kustomization can reference a remote base by branch:
 
 ~~~yaml
 resources:
   - 'https://git.example.com/labs/shared-base.git//config?ref=lab-moving-base'
 ~~~
 
-Giữ nguyên commit source chính, thay nội dung branch base rồi so sánh refresh thông thường và hard refresh. Tùy cache hiện tại, refresh thông thường có thể đã thấy nội dung mới hoặc còn dùng kết quả trước; không có yêu cầu rằng hai thao tác luôn phải cho output khác nhau.
+Keep the primary source commit unchanged, modify the base branch contents, and compare normal refresh with hard refresh. Depending on the current cache, normal refresh may already see the new content or still use the previous result; there is no requirement that the two operations must always produce different output.
 
-Mục tiêu là xác định hard refresh có làm tính lại desired manifests trong điều kiện đang điều tra và ghi lại dependency đã dùng. Sau bài thử, chọn ref bất biến phù hợp nếu cần tái lập cấu hình.
+The goal is to determine whether hard refresh recalculates desired manifests under the conditions being investigated and record which dependency was used. After the test, switch to an immutable ref if reproducibility is needed.
 
-Không retag chart hoặc đổi dependency dùng chung của môi trường thật chỉ để tạo tình huống cache. Các thử nghiệm phải dùng nguồn dành riêng cho lab.
+Do not retag charts or modify shared dependencies of real environments just to stage a cache scenario. Experiments must use dedicated lab sources.
 
-## 16. Quy trình lựa chọn trong vận hành
+## 16. Operational Selection Workflow
 
-Có thể dùng chuỗi quyết định:
+You can use this decision flow:
 
 ~~~text
-Dữ liệu trông cũ?
-  → Xác nhận đúng Application, cluster, namespace và source revision
-  → Kiểm tra policy tự động và operation
-  → Refresh thông thường
-  → Đọc conditions, desired manifests và live state
-  → Nếu có lý do nghi cache render/target: hard refresh
-  → So sánh bằng chứng trước/sau
-  → Sửa nguồn, quyền hoặc workload theo nguyên nhân thực tế
+Data looks stale?
+  → Confirm correct Application, cluster, namespace, and source revision
+  → Check automated policy and operations
+  → Normal refresh
+  → Read conditions, desired manifests, and live state
+  → If there is reason to suspect render/target cache: hard refresh
+  → Compare before/after evidence
+  → Fix source, permissions, or workload according to actual root cause
 ~~~
 
-Bằng chứng tối thiểu nên gồm:
+Minimum evidence should include:
 
 ~~~text
 Application and namespace:
@@ -431,4 +431,4 @@ Reason hard refresh was used:
 Observed result:
 ~~~
 
-Bài học hoàn thành khi bạn chọn được refresh phù hợp với giả thuyết đang kiểm tra, phân biệt được việc làm mới comparison với triển khai và giải thích kết quả bằng revision, manifests, live state cùng chính sách của Application.
+This lesson is complete when you can choose the refresh type suited to the hypothesis being tested, distinguish refreshing comparison from deploying, and explain outcomes using revisions, manifests, live state, and Application policy.

@@ -1,106 +1,106 @@
-# Luồng xử lý từ thay đổi đối tượng đến câu SQL và giao dịch trong JPA
+# Execution Flow from Object Changes to SQL Statements and Transactions in JPA
 
-Khi làm việc với JPA, lập trình viên thường thao tác trên **đối tượng Java**: lấy một entity, gọi setter hoặc phương thức nghiệp vụ, rồi kết thúc phương thức `@Transactional`. Trong nhiều trường hợp, không có dòng code `UPDATE` nào, nhưng cơ sở dữ liệu vẫn được cập nhật. Để hiểu hành vi này, cần phân biệt bốn thời điểm: **đối tượng thay đổi trong bộ nhớ**, **JPA phát hiện thay đổi**, **SQL được gửi tới cơ sở dữ liệu**, và **giao dịch được commit hoặc rollback**.
+When working with JPA, developers typically manipulate **Java objects**: fetching an entity, calling setters or business methods, and finishing a `@Transactional` method. In many cases, there is no `UPDATE` line in the code, yet the database still gets updated. To understand this behavior, you need to distinguish four moments in time: **an object mutating in memory**, **JPA detecting changes**, **SQL being sent to the database**, and **a transaction committing or rolling back**.
 
-> Ý tưởng trung tâm: **thay đổi một managed entity không đồng nghĩa với thực thi SQL ngay lập tức; thực thi SQL (`flush`) cũng không đồng nghĩa với commit giao dịch.**
+> Core idea: **mutating a managed entity does not mean immediate SQL execution; executing SQL (`flush`) also does not mean committing the transaction.**
 
-Tài liệu sử dụng **Jakarta Persistence (JPA)** làm chuẩn API, **Hibernate** làm ví dụ về nhà cung cấp JPA và **Spring `@Transactional`** để minh họa cách quản lý giao dịch thường gặp trong ứng dụng Java. Các chi tiết về thời điểm gửi SQL, thứ tự câu lệnh và tối ưu hóa có thể khác nhau giữa các nhà cung cấp, cấu hình và chiến lược sinh khóa.
+This document uses **Jakarta Persistence (JPA)** as the API standard, **Hibernate** as an example JPA provider, and **Spring `@Transactional`** to illustrate common transaction management in Java applications. Specific details regarding SQL dispatch timing, statement ordering, and optimizations may vary across providers, configurations, and key generation strategies.
 
-## 1. Bức tranh toàn cảnh: từ entity tới database
+## 1. The Big Picture: From Entity to Database
 
-JPA là tầng ánh xạ đối tượng–quan hệ (*Object–Relational Mapping*, ORM): một entity Java có thể tương ứng với một hàng trong bảng; thuộc tính tương ứng với cột; quan hệ đối tượng tương ứng với khóa ngoại và phép nối. JPA quy định API và ngữ nghĩa quản lý entity; Hibernate, EclipseLink hoặc nhà cung cấp khác đảm nhiệm phần triển khai, bao gồm việc tạo và thực thi SQL.
+JPA is an Object–Relational Mapping (ORM) layer: a Java entity can correspond to a table row; attributes correspond to columns; object relationships correspond to foreign keys and joins. JPA defines the API and entity management semantics; Hibernate, EclipseLink, or another provider supplies the implementation, including generating and executing SQL.
 
 ```mermaid
 flowchart TD
-    A[Service bắt đầu giao dịch] --> B[EntityManager lấy hoặc quản lý entity]
-    B --> C[Code Java thay đổi thuộc tính]
-    C --> D[Persistence context giữ trạng thái entity]
-    D --> E{Đến thời điểm flush?}
-    E -->|Chưa| C
-    E -->|Có| F[Dirty checking và lập danh sách thao tác]
-    F --> G[Sinh và thực thi INSERT / UPDATE / DELETE qua JDBC]
-    G --> H{Giao dịch kết thúc thế nào?}
-    H -->|Commit thành công| I[Thay đổi trở thành dữ liệu đã commit]
-    H -->|Rollback| J[Cơ sở dữ liệu hủy thay đổi chưa commit]
+    A[Service starts a transaction] --> B[EntityManager loads or manages entity]
+    B --> C[Java code modifies attributes]
+    C --> D[Persistence context holds entity state]
+    D --> E{Time to flush?}
+    E -->|Not yet| C
+    E -->|Yes| F[Dirty checking and scheduling operations]
+    F --> G[Generate and execute INSERT / UPDATE / DELETE via JDBC]
+    G --> H{How does the transaction end?}
+    H -->|Commit succeeds| I[Changes become committed data]
+    H -->|Rollback| J[Database discards uncommitted changes]
 ```
 
-Hai tầng quan trọng cần phân biệt:
+Two important layers to distinguish:
 
-- **Persistence context (ngữ cảnh lưu trữ)** theo dõi tập entity đang được quản lý, thường được truy cập qua `EntityManager`. Đây là nơi JPA duy trì danh tính đối tượng và trạng thái cần thiết để đồng bộ thay đổi.
-- **Database transaction (giao dịch cơ sở dữ liệu)** xác định các thao tác SQL nào được commit cùng nhau hoặc rollback cùng nhau. Trong Spring, `@Transactional` thường xác định ranh giới giao dịch ở tầng service.
+- **Persistence context** tracks the set of currently managed entities, typically accessed via `EntityManager`. This is where JPA maintains object identity and the state required to synchronize changes.
+- **Database transaction** defines which SQL operations commit together or roll back together. In Spring, `@Transactional` typically defines transaction boundaries at the service layer.
 
-Một persistence context không phải là giao dịch cơ sở dữ liệu. Chúng thường hoạt động cùng nhau trong ứng dụng Spring, nhưng có vòng đời và trách nhiệm khác nhau.
+A persistence context is not a database transaction. They commonly work together in Spring applications, yet they have distinct lifecycles and responsibilities.
 
-## 2. Những thành phần tham gia vào luồng xử lý
+## 2. Components Participating in the Flow
 
-| Thành phần | Vai trò | Điểm cần nhớ |
+| Component | Role | Key Point to Remember |
 |---|---|---|
-| Entity (`@Entity`) | Biểu diễn dữ liệu và hành vi nghiệp vụ trong Java | Thay đổi field là thao tác trong bộ nhớ trước tiên. |
-| `EntityManager` | API JPA để `find`, `persist`, `merge`, `remove`, `flush`, `clear`... | Quản lý entity thông qua persistence context. |
-| Persistence context | Duy trì identity map và trạng thái managed entity | Trong cùng context, cùng một định danh entity thường tương ứng với cùng một object instance. |
-| Dirty checking | Phát hiện field có thay đổi so với trạng thái được theo dõi | Là cơ sở để tạo `UPDATE` cho managed entity. |
-| Flush | Đồng bộ thao tác đang chờ từ persistence context xuống database | Có thể gửi SQL trước khi giao dịch commit. |
-| JDBC / connection | Thực thi SQL do provider tạo | Database kiểm tra ràng buộc, khóa và quy tắc giao dịch. |
-| Transaction manager | Bắt đầu, commit hoặc rollback giao dịch | Trong Spring thường thông qua `JpaTransactionManager` hoặc cơ chế phù hợp với môi trường. |
-| Database | Lưu dữ liệu, điều khiển đồng thời và bảo đảm tính nguyên tử | Trạng thái đã flush vẫn có thể bị rollback. |
+| Entity (`@Entity`) | Represents data and business behavior in Java | Changing a field is an in-memory operation first. |
+| `EntityManager` | JPA API for `find`, `persist`, `merge`, `remove`, `flush`, `clear`... | Manages entities via a persistence context. |
+| Persistence context | Maintains the identity map and managed entity state | Within the same context, the same entity identifier normally maps to the same object instance. |
+| Dirty checking | Detects fields that changed relative to tracked state | Basis for generating `UPDATE` statements for managed entities. |
+| Flush | Synchronizes pending operations from the persistence context to the database | Can send SQL before the transaction commits. |
+| JDBC / connection | Executes SQL generated by the provider | Database enforces constraints, locks, and transaction rules. |
+| Transaction manager | Begins, commits, or rolls back transactions | In Spring, typically via `JpaTransactionManager` or an environment-appropriate mechanism. |
+| Database | Stores data, controls concurrency, and guarantees atomicity | Flushed state can still be rolled back. |
 
-### Persistence context và first-level cache
+### Persistence Context and First-Level Cache
 
-Khi gọi:
+When calling:
 
 ```java
 Wallet first = entityManager.find(Wallet.class, 101L);
 Wallet second = entityManager.find(Wallet.class, 101L);
 
-System.out.println(first == second); // true, trong cùng persistence context
+System.out.println(first == second); // true, within the same persistence context
 ```
 
-Lần `find` thứ hai thường không cần thêm `SELECT` vì entity đã có trong **first-level cache** của persistence context. Cơ chế này duy trì một bản thể Java đại diện cho một cặp `(kiểu entity, khóa chính)` trong cùng context, giúp JPA theo dõi thay đổi nhất quán.
+The second `find` usually does not need another `SELECT` because the entity is already in the persistence context's **first-level cache**. This mechanism maintains one Java instance representing a given `(entity type, primary key)` pair within the same context, helping JPA track changes consistently.
 
-Điều này **không** có nghĩa mọi truy vấn đều bỏ qua database: JPQL, Criteria hoặc truy vấn native vẫn có quy tắc thực thi riêng, và lazy loading có thể phát sinh `SELECT` bổ sung.
+This does **not** mean every query bypasses the database: JPQL, Criteria, or native queries still follow their own execution rules, and lazy loading can trigger additional `SELECT`s.
 
-## 3. Vòng đời entity quyết định thay đổi có được theo dõi không
+## 3. Entity Lifecycle Determines Whether Changes Are Tracked
 
-| Trạng thái | Ý nghĩa | Điều gì xảy ra nếu sửa thuộc tính? |
+| State | Meaning | What Happens If Attributes Are Modified? |
 |---|---|---|
-| **New / transient** | Đối tượng mới tạo, chưa được context quản lý | Chỉ đổi bộ nhớ; chưa có `INSERT` cho tới khi được `persist` hoặc xử lý qua cascade thích hợp. |
-| **Managed / persistent** | Đối tượng đang nằm trong persistence context | JPA theo dõi để đồng bộ khi flush. |
-| **Detached** | Đối tượng từng được quản lý nhưng đã tách khỏi context | Thay đổi không tự động được ghi xuống database. |
-| **Removed** | Managed entity đã được đánh dấu xóa | JPA lên lịch `DELETE`, thường thực thi lúc flush. |
+| **New / transient** | Newly created object, not yet managed by a context | Only changes memory; no `INSERT` until `persist` or an appropriate cascade occurs. |
+| **Managed / persistent** | Object currently inside a persistence context | JPA tracks it to synchronize at flush time. |
+| **Detached** | Object was previously managed but is now separated from the context | Changes are not automatically written to the database. |
+| **Removed** | Managed entity marked for deletion | JPA schedules a `DELETE`, typically executed at flush time. |
 
 ```mermaid
 stateDiagram-v2
     [*] --> New: new Entity(...)
     New --> Managed: persist(entity)
     Managed --> Detached: detach / clear / close
-    Detached --> Managed: merge trả về bản managed
+    Detached --> Managed: merge returns managed instance
     Managed --> Removed: remove(entity)
-    Removed --> [*]: flush + commit xóa hàng
-    Managed --> [*]: context kết thúc
+    Removed --> [*]: flush + commit deletes row
+    Managed --> [*]: context ends
 ```
 
-Sơ đồ là mô hình khái quát. `merge` **không làm chính đối tượng detached trở thành managed**: nó trả về một đối tượng managed chứa trạng thái đã được sao chép. Entity ở trạng thái removed có thêm các quy tắc riêng về `persist` và `merge` theo chuẩn JPA.
+The diagram is a general model. `merge` **does not make the detached object itself managed**: it returns a managed instance containing the copied state. Entities in the removed state follow additional specific rules for `persist` and `merge` per the JPA specification.
 
-Ví dụ sự khác biệt:
+Example showing the difference:
 
 ```java
 Wallet wallet = entityManager.find(Wallet.class, 101L); // managed
-wallet.credit(new BigDecimal("50.00"));                 // được theo dõi
+wallet.credit(new BigDecimal("50.00"));                 // tracked
 
 entityManager.detach(wallet);                            // detached
-wallet.credit(new BigDecimal("20.00"));                 // không tự ghi DB
+wallet.credit(new BigDecimal("20.00"));                 // not auto-saved to DB
 
-Wallet managedAgain = entityManager.merge(wallet);       // trả về managed instance
-managedAgain.credit(new BigDecimal("10.00"));           // được theo dõi
+Wallet managedAgain = entityManager.merge(wallet);       // returns managed instance
+managedAgain.credit(new BigDecimal("10.00"));           // tracked
 ```
 
-Trong thực tế cần một giao dịch phù hợp cho các thao tác ghi; ví dụ trên chỉ tập trung mô tả trạng thái. Không nên coi `merge` là cách bắt buộc để lưu mọi thay đổi: với entity đã managed, dirty checking thường đã đủ.
+In practice, an appropriate transaction is required for write operations; the snippet above focuses solely on illustrating states. Do not treat `merge` as mandatory for saving every change: for entities already managed, dirty checking usually suffices.
 
-## 4. Một ví dụ xuyên suốt: chuyển tiền giữa hai ví
+## 4. An End-to-End Example: Transferring Money Between Two Wallets
 
-Giả sử ứng dụng có bảng `wallets(id, balance, version)` và `transfer_records(id, from_wallet_id, to_wallet_id, amount)`. Nghiệp vụ chuyển tiền cần thực hiện ba thay đổi **trong cùng một giao dịch**: trừ tiền ví nguồn, cộng tiền ví đích và thêm bản ghi lịch sử.
+Suppose an application has tables `wallets(id, balance, version)` and `transfer_records(id, from_wallet_id, to_wallet_id, amount)`. The money transfer use case must perform three changes **in the same transaction**: debit the source wallet, credit the target wallet, and insert a history record.
 
-### 4.1. Entity ví: dữ liệu cùng hành vi
+### 4.1. Wallet Entity: Data Together with Behavior
 
 ```java
 // Wallet.java
@@ -119,7 +119,7 @@ public class Wallet {
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal balance;
 
-    protected Wallet() {} // JPA cần constructor không tham số
+    protected Wallet() {} // JPA requires a no-arg constructor
 
     public void debit(BigDecimal amount) {
         if (balance.compareTo(amount) < 0) {
@@ -134,9 +134,9 @@ public class Wallet {
 }
 ```
 
-Trường `version` có `@Version` giúp phát hiện cập nhật đồng thời theo cơ chế **optimistic locking**. Ví dụ giả định các hàng ví đã tồn tại, nên `id` không sử dụng chiến lược sinh khóa.
+The `version` field annotated with `@Version` helps detect concurrent updates via **optimistic locking**. The example assumes wallet rows already exist, so `id` does not use a key generation strategy.
 
-### 4.2. Entity lịch sử: thao tác thêm mới
+### 4.2. History Entity: Insert Operation
 
 ```java
 // TransferRecord.java
@@ -178,9 +178,9 @@ public class TransferRecord {
 }
 ```
 
-`SEQUENCE` được minh họa với hệ quản trị hỗ trợ sequence như PostgreSQL hoặc Oracle. Sequence `transfer_record_seq` phải được tạo và cấu hình phù hợp trên database, chẳng hạn qua công cụ migration. Việc lấy giá trị sequence có thể xảy ra trước lúc flush; **lấy ID không có nghĩa hàng lịch sử đã được insert và commit**.
+`SEQUENCE` is illustrated with a DBMS supporting sequences such as PostgreSQL or Oracle. The `transfer_record_seq` sequence must be created and configured appropriately on the database, for example via a migration tool. Fetching a sequence value may occur before flush; **obtaining an ID does not mean the history row has been inserted and committed**.
 
-### 4.3. Service: một ranh giới giao dịch
+### 4.3. Service: One Transaction Boundary
 
 ```java
 // WalletTransferService.java
@@ -210,44 +210,44 @@ public class WalletTransferService {
             throw new IllegalArgumentException("Wallet not found");
         }
 
-        from.debit(amount); // sửa managed entity
-        to.credit(amount);  // sửa managed entity
+        from.debit(amount); // mutate managed entity
+        to.credit(amount);  // mutate managed entity
 
         entityManager.persist(new TransferRecord(fromId, toId, amount));
-        // Không cần entityManager.merge(from/to) hoặc gọi UPDATE thủ công.
-        // Không cần flush/commit thủ công trong flow @Transactional thông thường.
+        // No need for entityManager.merge(from/to) or manual UPDATE calls.
+        // No need for manual flush/commit in a standard @Transactional flow.
     }
 }
 ```
 
-Ví dụ sử dụng proxy transaction của Spring với lời gọi đến `transfer` từ một bean khác. Mô hình ví tiền ở đây phục vụ việc giải thích JPA; hệ thống tài chính thực tế còn cần thiết kế xử lý idempotency, đối soát và chính sách cạnh tranh phù hợp.
+This example uses Spring's transaction proxy when `transfer` is called from another bean. The wallet model here serves to explain JPA; real financial systems also need idempotency handling, reconciliation, and appropriate concurrency policies.
 
-### 4.4. Timeline thực tế
+### 4.4. Actual Timeline
 
-Giả sử ví 101 có `balance = 500.00, version = 3`, ví 202 có `balance = 200.00, version = 7`. Khi gọi `transfer(101L, 202L, 80.00)`:
+Suppose wallet 101 has `balance = 500.00, version = 3`, and wallet 202 has `balance = 200.00, version = 7`. Calling `transfer(101L, 202L, 80.00)`:
 
-| Bước | Tầng xử lý | Diễn biến |
+| Step | Layer | What Happens |
 |---|---|---|
-| 1 | Spring transaction interceptor | Mở hoặc tham gia transaction theo `@Transactional`. |
-| 2 | JPA / JDBC | `find` tải ví 101 và 202 bằng `SELECT`, trừ khi entity đã có trong context. |
-| 3 | Java / persistence context | `debit` đổi số dư ví 101 thành `420.00`; `credit` đổi ví 202 thành `280.00`. |
-| 4 | JPA | `persist` đưa `TransferRecord` mới vào context; provider có thể lấy ID từ sequence. |
-| 5 | Spring / JPA | Phương thức service trả về bình thường; transaction manager tiến hành commit, thường yêu cầu flush trước. |
-| 6 | Hibernate / JDBC | Dirty checking xác định hai ví thay đổi; SQL `UPDATE` và `INSERT` được gửi xuống database. |
-| 7 | Database | Kiểm tra constraint, phiên bản optimistic lock và các quy tắc giao dịch. |
-| 8 | Transaction manager / database | Commit thành công: cả ba thao tác cùng trở thành dữ liệu đã commit. Nếu có lỗi: transaction rollback. |
+| 1 | Spring transaction interceptor | Begins or joins a transaction per `@Transactional`. |
+| 2 | JPA / JDBC | `find` loads wallets 101 and 202 via `SELECT`, unless already in the context. |
+| 3 | Java / persistence context | `debit` sets wallet 101 balance to `420.00`; `credit` sets wallet 202 to `280.00`. |
+| 4 | JPA | `persist` places the new `TransferRecord` into the context; provider may fetch an ID from the sequence. |
+| 5 | Spring / JPA | Service method returns normally; transaction manager initiates commit, typically requesting a flush first. |
+| 6 | Hibernate / JDBC | Dirty checking identifies the two modified wallets; SQL `UPDATE` and `INSERT` are sent to the database. |
+| 7 | Database | Checks constraints, optimistic lock version, and transaction rules. |
+| 8 | Transaction manager / database | Commit succeeds: all three changes become committed data together. On error: transaction rolls back. |
 
-SQL có thể có hình dạng **tương đương** như sau; thứ tự `INSERT`/`UPDATE`, danh sách cột, thời điểm cấp connection và cú pháp lấy sequence không phải hợp đồng chung của JPA:
+The SQL may take an **equivalent** form such as the following; statement order of `INSERT`/`UPDATE`, column lists, connection acquisition timing, and sequence syntax are not part of a universal JPA contract:
 
 ```sql
--- Trong transaction: các truy vấn đọc
+-- Inside transaction: read queries
 SELECT id, balance, version FROM wallets WHERE id = 101;
 SELECT id, balance, version FROM wallets WHERE id = 202;
 
--- Có thể xảy ra khi persist() để cấp khóa chính
+-- May occur on persist() to allocate primary key
 SELECT nextval('transfer_record_seq');
 
--- Thường xảy ra trong một lần flush trước commit
+-- Typically occurs during a flush before commit
 INSERT INTO transfer_records
     (id, from_wallet_id, to_wallet_id, amount)
 VALUES (?, 101, 202, 80.00);
@@ -260,17 +260,17 @@ UPDATE wallets
 SET balance = 280.00, version = 8
 WHERE id = 202 AND version = 7;
 
--- Commit transaction bằng cơ chế transaction của JDBC/database.
+-- Commit transaction via JDBC/database transaction mechanism.
 ```
 
-JPA không yêu cầu ứng dụng tự gửi `BEGIN` hay `COMMIT` thành câu SQL literal trong flow này. Transaction manager và JDBC driver có thể quản lý bắt đầu/kết thúc giao dịch bằng API connection. Phần minh họa dùng giá trị cụ thể cho dễ đọc; câu SQL thật thường sử dụng bind parameters.
+JPA does not require the application to send `BEGIN` or `COMMIT` as literal SQL statements in this flow. The transaction manager and JDBC driver manage transaction demarcation via connection APIs. Literal values are shown for readability; real SQL statements typically use bind parameters.
 
-## 5. Dirty checking diễn ra như thế nào?
+## 5. How Does Dirty Checking Work?
 
-Sau khi `find`, provider giữ đủ thông tin để biết trạng thái entity nào cần đồng bộ. Hibernate thường có **snapshot** trạng thái khi tải entity và so sánh với trạng thái hiện tại lúc flush; trong một số cấu hình có thể sử dụng **bytecode enhancement** để theo dõi thay đổi hiệu quả hơn.
+After `find`, the provider retains enough information to know which entity state needs synchronization. Hibernate commonly keeps a **snapshot** of state when loading the entity and compares it against current state at flush time; in some configurations, **bytecode enhancement** can be used to track changes more efficiently.
 
 ```text
-Sau SELECT                      Sau gọi phương thức Java
+After SELECT                      After calling Java method
 ┌──────────────────────┐         ┌──────────────────────┐
 │ snapshot: balance=500 │         │ object: balance=420  │
 │ snapshot: version=3   │         │ object: version=3    │
@@ -278,35 +278,35 @@ Sau SELECT                      Sau gọi phương thức Java
               └──────── flush / dirty checking ────────┘
                               │
                               ▼
-                   Phát hiện balance thay đổi
+                  Detect that balance changed
                               │
                               ▼
-               Tạo UPDATE với điều kiện version
+               Generate UPDATE with version condition
 ```
 
-Đó là lý do đoạn code này có thể cập nhật database dù không gọi `save`:
+That is why this code can update the database without calling `save`:
 
 ```java
 @Transactional
 public void rename(Long id, String newName) {
     Customer customer = entityManager.find(Customer.class, id);
-    customer.setName(newName); // managed: có thể thành UPDATE khi flush
+    customer.setName(newName); // managed: can become UPDATE at flush
 }
 ```
 
-Đoạn trên giả định entity `Customer` hợp lệ và đã tồn tại. Nếu tên mới bằng tên cũ, provider thường không cần tạo `UPDATE`. Tuy vậy, cần phân biệt *phát hiện entity dirty* với *những cột được đưa vào UPDATE*: Hibernate mặc định có thể tạo câu `UPDATE` chứa nhiều cột có thể cập nhật, trừ khi có cơ chế như `@DynamicUpdate`; chi tiết phụ thuộc mapping và provider.
+The snippet assumes `Customer` is valid and exists. If the new name equals the old name, the provider usually does not need to generate an `UPDATE`. Still, distinguish *detecting a dirty entity* from *which columns are included in the UPDATE*: Hibernate by default may generate an `UPDATE` containing multiple updatable columns unless a mechanism like `@DynamicUpdate` is used; details depend on mapping and provider.
 
-Các giới hạn đáng chú ý:
+Notable limitations:
 
-- Chỉ **managed entity** đang được theo dõi mới tự động tham gia dirty checking.
-- Trường `@Transient` hoặc mapping không cập nhật (`updatable = false`) không tạo cập nhật cột tương ứng theo cách thông thường.
-- Dirty checking không đồng nghĩa với lắng nghe mọi setter ngay lúc chúng được gọi; SQL thường được lập ở thời điểm flush.
-- Thay đổi quan hệ `@OneToMany`, `@ManyToOne` hoặc collection có thể phát sinh thêm `UPDATE` khóa ngoại, `INSERT`/`DELETE` ở bảng liên kết hoặc orphan removal, tùy mapping.
-- `@PreUpdate` và các callback JPA có thời điểm gắn với sự kiện đồng bộ entity, không nên giả định được gọi mỗi khi một setter chạy.
+- Only **managed entities** being tracked automatically participate in dirty checking.
+- `@Transient` fields or non-updatable mappings (`updatable = false`) do not trigger updates to corresponding columns under normal operation.
+- Dirty checking does not mean listening to every setter immediately when invoked; SQL is usually prepared at flush time.
+- Modifying `@OneToMany`, `@ManyToOne`, or collection relationships can emit extra foreign key `UPDATE`s, join-table `INSERT`/`DELETE`s, or orphan removals, depending on the mapping.
+- `@PreUpdate` and JPA callbacks are tied to entity synchronization events; do not assume they run every time a setter executes.
 
-## 6. Flush: ranh giới giữa thay đổi trong bộ nhớ và SQL
+## 6. Flush: The Boundary Between In-Memory Changes and SQL
 
-`entityManager.flush()` yêu cầu provider **đồng bộ các thay đổi đang chờ xuống database trong transaction hiện tại**. Nó có thể gây `INSERT`, `UPDATE`, `DELETE`, phát hiện xung đột phiên bản hoặc ném lỗi ràng buộc. Nhưng dữ liệu đó vẫn thuộc transaction chưa commit.
+`entityManager.flush()` tells the provider to **synchronize pending changes to the database within the current transaction**. It can trigger `INSERT`, `UPDATE`, `DELETE`, detect version conflicts, or throw constraint errors. Yet that data still belongs to an uncommitted transaction.
 
 ```java
 @Transactional
@@ -314,24 +314,24 @@ public void example(Long id) {
     Wallet wallet = entityManager.find(Wallet.class, id);
     wallet.credit(new BigDecimal("10.00"));
 
-    entityManager.flush(); // UPDATE có thể đã được gửi tới DB
+    entityManager.flush(); // UPDATE may already have been sent to DB
 
-    // Transaction vẫn đang mở; code phía dưới còn có thể thất bại.
+    // Transaction is still open; code below can still fail.
 }
 ```
 
-### Khi nào JPA có thể flush?
+### When Can JPA Flush?
 
-| Tình huống | Hành vi cần hiểu |
+| Situation | Behavior to Understand |
 |---|---|
-| `entityManager.flush()` | Yêu cầu flush tường minh, cần transaction thích hợp cho việc ghi. |
-| Trước commit transaction | Provider thường tự flush để đồng bộ thay đổi trước khi commit. |
-| Trước một số truy vấn với `FlushModeType.AUTO` | Provider phải bảo đảm ngữ nghĩa kết quả truy vấn có tính đến các thay đổi liên quan; có thể flush trước query. Quy tắc tối ưu cụ thể tùy provider. |
-| `FlushModeType.COMMIT` | Flush chủ yếu gắn với commit; tác động của thay đổi chưa flush đối với truy vấn trước commit không được bảo đảm giống `AUTO`. |
-| `saveAndFlush` / `flush` của Spring Data JPA | Yêu cầu đồng bộ SQL sớm; **không phải lệnh commit transaction**. |
-| Dùng `GenerationType.IDENTITY` | Provider thường phải thực hiện `INSERT` sớm để nhận ID do database sinh; không nên suy ra mọi `INSERT` đều đợi đến commit. |
+| `entityManager.flush()` | Explicit flush request; requires an appropriate transaction for writes. |
+| Before transaction commit | Provider normally auto-flushes to synchronize changes prior to commit. |
+| Before certain queries with `FlushModeType.AUTO` | Provider must ensure query semantics account for relevant pending changes; may flush before the query. Specific optimizations vary by provider. |
+| `FlushModeType.COMMIT` | Flush is mainly tied to commit; visibility of unflushed changes to pre-commit queries is not guaranteed as in `AUTO`. |
+| Spring Data JPA `saveAndFlush` / `flush` | Requests early SQL synchronization; **not a transaction commit command**. |
+| Using `GenerationType.IDENTITY` | Provider typically must run `INSERT` early to retrieve the database-generated ID; do not assume all `INSERT`s wait until commit. |
 
-Ví dụ: một query có thể quan sát dữ liệu mà code vừa thay đổi khi dùng chế độ `AUTO`:
+Example: a query can observe data just modified in code when using `AUTO` mode:
 
 ```java
 @Transactional
@@ -346,9 +346,9 @@ public long updateThenCount() {
 }
 ```
 
-Nếu cập nhật của `Product` có thể ảnh hưởng kết quả, provider phải đáp ứng ngữ nghĩa của `AUTO` theo chuẩn JPA; Hibernate thường flush trước các query liên quan. Không nên dựa vào một thứ tự câu SQL cố định giữa tất cả loại truy vấn hoặc giữa các provider. Với `COMMIT`, kết quả của query trước commit có thể không phản ánh cập nhật chưa flush.
+If updating `Product` could affect the result, the provider must satisfy `AUTO` semantics per the JPA standard; Hibernate typically flushes before relevant queries. Do not depend on a fixed SQL statement order across all query types or across providers. With `COMMIT`, pre-commit query results might not reflect unflushed updates.
 
-### Flush không phải commit
+### Flush Is Not Commit
 
 ```java
 @Transactional
@@ -361,11 +361,11 @@ public void flushThenFail(Long id) {
 }
 ```
 
-Với cấu hình rollback mặc định của Spring, `IllegalStateException` khiến transaction rollback. Mặc dù `UPDATE` đã gửi đến database, thay đổi số dư **không được commit**. Ngược lại, database có thể đã tiêu thụ một giá trị sequence; sequence tại nhiều hệ quản trị không hoàn tác số đã cấp khi rollback, nên ID bị khuyết là chuyện bình thường.
+Under Spring's default rollback rules, `IllegalStateException` causes the transaction to roll back. Even though the `UPDATE` was sent to the database, the balance change is **not committed**. Conversely, the database may already have consumed a sequence value; sequences in many DBMSs do not roll back issued numbers on transaction rollback, so gaps in IDs are normal.
 
-Flush sớm hữu ích khi cần phát hiện lỗi database trước một bước nghiệp vụ tiếp theo, hoặc cần SQL được thực thi trước một thao tác khác trong cùng transaction. Tuy nhiên flush quá thường xuyên tạo thêm round trip, giảm cơ hội batching và làm phức tạp luồng xử lý.
+Early flushing is useful when you need to catch database errors before a subsequent business step, or need SQL executed before another operation in the same transaction. However, flushing too frequently adds round trips, reduces batching opportunities, and complicates execution flow.
 
-### `clear` và `detach` không lưu thay đổi thay bạn
+### `clear` and `detach` Do Not Save Changes for You
 
 ```java
 @Transactional
@@ -373,23 +373,23 @@ public void riskyClear(Long id) {
     Wallet wallet = entityManager.find(Wallet.class, id);
     wallet.credit(new BigDecimal("100.00"));
 
-    entityManager.clear(); // tất cả entity tách khỏi context
-    // Nếu chưa flush, thay đổi chỉ nằm trong bộ nhớ có thể bị mất.
+    entityManager.clear(); // all entities become detached from the context
+    // If not flushed yet, changes remaining only in memory may be lost.
 }
 ```
 
-`clear()` làm rỗng persistence context; `detach(entity)` tách một entity. Khi cần đồng bộ dữ liệu trước khi tách, thường phải flush một cách có chủ đích, nhưng vẫn phải xử lý transaction đúng cách. `refresh(entity)` có chiều ngược lại: nạp lại trạng thái từ database và có thể ghi đè các thay đổi chưa flush trên entity được refresh.
+`clear()` empties the persistence context; `detach(entity)` detaches a single entity. When you need to synchronize data before detaching, you typically must flush intentionally, while still managing the transaction properly. `refresh(entity)` works in the opposite direction: it reloads state from the database and can overwrite unflushed changes on the refreshed entity.
 
-## 7. Commit và rollback: ranh giới bảo đảm tính nguyên tử
+## 7. Commit and Rollback: The Boundary Guaranteeing Atomicity
 
-Transaction bao bọc một nhóm hoạt động để database xử lý theo các thuộc tính ACID. Ở mức thực dụng với JPA:
+A transaction wraps a group of operations so the database processes them with ACID properties. Practically with JPA:
 
-1. **Begin / join**: Spring transaction interceptor bắt đầu hoặc tham gia giao dịch trước khi service thực hiện logic (theo cấu hình propagation).
-2. **Work**: JPA đọc entity, ghi nhận thay đổi và có thể thực thi SQL qua flush.
-3. **Commit**: khi code trả về thành công và transaction manager thực sự sở hữu ranh giới commit, provider đồng bộ dữ liệu còn chờ rồi database commit.
-4. **Rollback**: khi transaction phải hủy, database hoàn tác các thay đổi SQL chưa commit thuộc transaction đó.
+1. **Begin / join**: Spring's transaction interceptor begins or joins a transaction before the service runs its logic (per propagation settings).
+2. **Work**: JPA reads entities, records changes, and may execute SQL via flush.
+3. **Commit**: when code returns normally and the transaction manager owns the commit boundary, the provider synchronizes remaining pending changes and the database commits.
+4. **Rollback**: when the transaction must abort, the database undoes uncommitted SQL changes belonging to that transaction.
 
-Với ví dụ chuyển tiền, nếu `INSERT transfer_records` hoặc một `UPDATE wallets` bị lỗi, toàn bộ thay đổi database trong **cùng transaction** cần được rollback, tránh tình trạng chỉ trừ tiền mà chưa cộng tiền. Đó là lý do ranh giới transaction nên đặt ở **một đơn vị nghiệp vụ** như `transfer`, thay vì giao dịch riêng lẻ cho từng câu SQL.
+In the transfer example, if `INSERT transfer_records` or one `UPDATE wallets` fails, all database changes in **the same transaction** must roll back, avoiding a state where money is debited without being credited. That is why transaction boundaries should wrap **one coherent business unit** like `transfer`, rather than separate transactions per SQL statement.
 
 ```mermaid
 sequenceDiagram
@@ -398,70 +398,70 @@ sequenceDiagram
     participant Service
     participant PC as JPA Persistence Context
     participant DB as Database
-    Caller->>Tx: gọi transfer(...)
-    Tx->>DB: bắt đầu hoặc tham gia transaction
-    Tx->>Service: thực thi service
-    Service->>PC: find() hai Wallet
-    PC->>DB: SELECT khi cần
+    Caller->>Tx: call transfer(...)
+    Tx->>DB: begin or join transaction
+    Tx->>Service: execute service
+    Service->>PC: find() two Wallets
+    PC->>DB: SELECT when needed
     Service->>PC: debit(), credit(), persist(record)
-    Service-->>Tx: trả về
-    Tx->>PC: flush trước commit
+    Service-->>Tx: return
+    Tx->>PC: flush before commit
     PC->>DB: INSERT / UPDATE
-    alt Tất cả thành công
+    alt All succeed
         Tx->>DB: commit
-        Tx-->>Caller: hoàn tất
-    else Lỗi hoặc transaction bị đánh dấu rollback-only
+        Tx-->>Caller: complete
+    else Error or transaction marked rollback-only
         Tx->>DB: rollback
-        Tx-->>Caller: báo lỗi
+        Tx-->>Caller: throw error
     end
 ```
 
-**Cần phân biệt** ba mốc thời gian:
+**Distinguish** three points in time:
 
-| Mốc | Thay đổi trong Java | Trên database | Có thể rollback? |
+| Point in Time | Change in Java | On Database | Can It Roll Back? |
 |---|---|---|---|
-| Sau `wallet.debit()` | Object đã đổi | Có thể chưa có `UPDATE` | Có, nếu giao dịch bị hủy; object trong bộ nhớ không tự quay về giá trị cũ. |
-| Sau `flush()` | Object đã đổi | SQL có thể đã chạy, dữ liệu chưa commit | Có, bằng database rollback. |
-| Sau commit thành công | Object phản ánh trạng thái đã xử lý | Thay đổi đã commit | Không thể dùng rollback của transaction đã kết thúc; cần nghiệp vụ bù trừ nếu muốn đảo tác động. |
+| After `wallet.debit()` | Object mutated | May not have an `UPDATE` yet | Yes, if the transaction is aborted; the in-memory object does not auto-revert to its old value. |
+| After `flush()` | Object mutated | SQL may have run, data uncommitted | Yes, via database rollback. |
+| After successful commit | Object reflects processed state | Changes are committed | Cannot roll back a completed transaction; compensating business action is needed to reverse the effect. |
 
-Sau rollback, **không nên tiếp tục sử dụng persistence context hoặc entity đang giữ như thể chúng phản ánh trạng thái database**; có thể cần transaction mới và đọc lại. Rollback là thao tác ở database, không phải cơ chế tự động hoàn nguyên mọi đối tượng Java hoặc tác dụng phụ như gửi email, gọi HTTP và ghi file.
+After a rollback, **do not keep using the persistence context or held entities as if they reflected database state**; you may need a fresh transaction and to reload data. Rollback is a database operation, not a mechanism that automatically reverts every Java object or external side effect such as sending emails, HTTP calls, or file writes.
 
-### Chú ý với Spring `@Transactional`
+### Notes on Spring `@Transactional`
 
-- Theo cấu hình mặc định của Spring, `RuntimeException` và `Error` làm transaction rollback; **checked exception** không tự động gây rollback, trừ khi cấu hình `rollbackFor` hoặc có quy tắc khác.
-- `@Transactional` thường hoạt động thông qua **Spring proxy**. Một lời gọi từ phương thức này sang phương thức khác bằng `this.method()` trong cùng bean có thể bỏ qua proxy, nên annotation trên phương thức được gọi không tạo ranh giới transaction như mong đợi.
-- `Propagation.REQUIRED` (mặc định) tham gia transaction sẵn có; chỉ transaction ở ranh giới ngoài cùng thực sự commit. `REQUIRES_NEW` tạo transaction độc lập, nên kết quả commit của nó không tự động bị rollback cùng transaction bên ngoài.
-- `@Transactional(readOnly = true)` là gợi ý tối ưu hóa và có thể ảnh hưởng flush/configuration; **không phải một hàng rào ghi dữ liệu thống nhất** trên mọi database và provider.
-- Không nên bắt và nuốt một exception làm transaction đã bị đánh dấu *rollback-only* rồi mặc nhiên kỳ vọng commit sẽ thành công; Spring có thể báo `UnexpectedRollbackException` tại ranh giới ngoài.
+- Under Spring's default configuration, `RuntimeException` and `Error` trigger rollback; **checked exceptions** do not automatically roll back unless `rollbackFor` or another rule is configured.
+- `@Transactional` normally operates through a **Spring proxy**. A call from one method to another via `this.method()` inside the same bean can bypass the proxy, so the annotation on the called method does not create the expected transaction boundary.
+- `Propagation.REQUIRED` (default) joins an existing transaction; only the outermost transaction boundary actually commits. `REQUIRES_NEW` starts an independent transaction, so its committed result does not automatically roll back along with the outer transaction.
+- `@Transactional(readOnly = true)` is an optimization hint and can affect flush/configuration; **it is not a uniform write barrier** across all databases and providers.
+- Do not catch and swallow an exception that has already marked the transaction *rollback-only* and expect commit to succeed; Spring may throw `UnexpectedRollbackException` at the outer boundary.
 
-Các điều trên là đặc điểm của cách Spring quản lý transaction, tách biệt với API và các bảo đảm do chuẩn JPA quy định.
+These points are characteristics of Spring's transaction management, distinct from the API and guarantees specified by the JPA standard.
 
-## 8. `persist`, `merge`, `remove`, `save`: chúng đặt công việc nào vào luồng SQL?
+## 8. `persist`, `merge`, `remove`, `save`: What Work Do They Put into the SQL Flow?
 
-| API / thao tác | Tác động lên persistence context | SQL thường có thể xuất hiện |
+| API / Operation | Effect on Persistence Context | SQL That May Appear |
 |---|---|---|
-| `entityManager.persist(newEntity)` | Đưa entity mới vào trạng thái managed | `INSERT` khi flush; có ngoại lệ thời điểm sớm do sinh khóa. |
-| Sửa field trên managed entity | Thay đổi trạng thái được theo dõi | `UPDATE` nếu có thay đổi được ánh xạ cần ghi. |
-| `entityManager.merge(detached)` | Sao chép trạng thái vào managed instance và trả lại instance đó | Có thể `SELECT` để lấy trạng thái hiện có, rồi `UPDATE`/`INSERT` tùy tình huống. |
-| `entityManager.remove(managed)` | Đánh dấu entity để xóa | `DELETE` khi flush, tùy cascade và quan hệ. |
-| Spring Data `repository.save(entity)` | Với entity mới thường gọi `persist`; entity được xem là đã tồn tại thường dùng `merge`, phụ thuộc cách nhận diện entity mới | Không hứa SQL hay commit xảy ra ngay khi `save` trả về. |
-| Spring Data `repository.saveAndFlush(entity)` | `save` rồi yêu cầu `flush` | Gửi thao tác chờ xuống DB sớm, chưa đồng nghĩa commit. |
+| `entityManager.persist(newEntity)` | Moves new entity to managed state | `INSERT` at flush; early timing exceptions exist for ID generation. |
+| Mutating fields on a managed entity | Changes tracked state | `UPDATE` if mapped changes need writing. |
+| `entityManager.merge(detached)` | Copies state into a managed instance and returns that instance | May `SELECT` existing state, then `UPDATE`/`INSERT` depending on the situation. |
+| `entityManager.remove(managed)` | Marks entity for deletion | `DELETE` at flush, depending on cascade and relationships. |
+| Spring Data `repository.save(entity)` | For new entities usually calls `persist`; for existing ones usually calls `merge`, depending on new-entity detection | Does not promise SQL or commit happens as soon as `save` returns. |
+| Spring Data `repository.saveAndFlush(entity)` | `save` followed by `flush` | Sends pending operations to DB early; still not synonymous with commit. |
 
-Ví dụ một lỗi thường gặp khi dùng `merge`:
+Example of a common mistake when using `merge`:
 
 ```java
 @Transactional
 public void wrongMergePattern(Customer detached) {
     Customer managed = entityManager.merge(detached);
 
-    detached.setName("A"); // vẫn sửa object detached, không được theo dõi
-    managed.setName("B");  // sửa managed object, có thể được UPDATE
+    detached.setName("A"); // still mutating the detached object, untracked
+    managed.setName("B");  // mutating the managed object, can trigger UPDATE
 }
 ```
 
-Khi giao dịch đang mở và `Customer` được đọc trực tiếp từ repository / `EntityManager`, `save` thường không cần thiết chỉ để ghi nhận thay đổi field của đối tượng managed. Nhưng `save` vẫn có vai trò phù hợp với entity mới, API repository và các entity đang detached.
+When a transaction is open and `Customer` was read directly from a repository / `EntityManager`, `save` is usually unnecessary merely to record field changes on a managed object. However, `save` still has an appropriate role for new entities, repository APIs, and detached entities.
 
-### Bulk JPQL update/delete là một luồng khác
+### Bulk JPQL Update/Delete Is a Different Flow
 
 ```java
 int count = entityManager.createQuery(
@@ -469,78 +469,78 @@ int count = entityManager.createQuery(
 ).executeUpdate();
 ```
 
-Bulk JPQL `UPDATE`/`DELETE` thực thi trực tiếp ở database và **bỏ qua việc cập nhật trạng thái các managed entity đang nằm trong persistence context**. Nó cũng không áp dụng các callback/lifecycle và cơ chế kiểm tra `@Version` theo từng entity giống cập nhật entity thông thường, trừ khi query chủ động xử lý. Vì vậy sau bulk DML, entity đã load có thể **stale**.
+Bulk JPQL `UPDATE`/`DELETE` executes directly against the database and **skips updating the state of managed entities currently sitting in the persistence context**. It also bypasses lifecycle callbacks and per-entity `@Version` checks used by normal entity updates unless the query explicitly handles them. Consequently, after bulk DML, already-loaded entities can become **stale**.
 
 ```java
-entityManager.flush(); // đồng bộ các thay đổi managed trước bulk DML
+entityManager.flush(); // synchronize managed changes before bulk DML
 entityManager.createQuery(
     "update Product p set p.active = false where p.expired = true"
 ).executeUpdate();
-entityManager.clear(); // bỏ các managed instance có thể đã cũ
+entityManager.clear(); // discard managed instances that may be stale
 ```
 
-Việc `clear` sẽ tách mọi entity và có thể bỏ các thay đổi chưa flush; không nên áp dụng máy móc. Tương tự, native SQL do ứng dụng thực thi có thể làm dữ liệu trong database lệch khỏi các object đang được JPA quản lý.
+`clear` detaches all entities and can discard unflushed changes; do not apply it blindly. Similarly, native SQL executed by the application can cause database data to diverge from objects currently managed by JPA.
 
-## 9. Thứ tự SQL, khóa chính và ràng buộc: vì sao log có thể gây bất ngờ?
+## 9. SQL Order, Primary Keys, and Constraints: Why Logs Can Surprise You
 
-### Không đồng nhất thứ tự gọi Java với thứ tự câu SQL
+### Do Not Equate Java Call Order with SQL Statement Order
 
-Trong cùng một transaction, bạn có thể gọi `persist(A)`, sửa `B`, rồi `remove(C)`. Hibernate thường xếp các thao tác trong hàng đợi nội bộ và có thể sắp thứ tự thực thi để xử lý phụ thuộc quan hệ, tối ưu batching và ràng buộc. Vì thế **không được mặc định** SQL sẽ chạy chính xác theo thứ tự câu lệnh Java.
+Within a single transaction, you might call `persist(A)`, modify `B`, then `remove(C)`. Hibernate typically queues operations internally and may reorder execution to satisfy relationship dependencies, optimize batching, and respect constraints. Hence **never assume** SQL will run in the exact order of Java statements.
 
-Với các ràng buộc `UNIQUE`, khóa ngoại hoặc thứ tự xóa/phát sinh, đôi khi cần điều chỉnh nghiệp vụ, mapping hoặc flush có chủ đích. Cần kiểm tra hành vi thực tế của database/provider, thay vì xây dựng quy tắc nghiệp vụ dựa vào một thứ tự flush ngẫu nhiên.
+With `UNIQUE` constraints, foreign keys, or delete/insert ordering, you may sometimes need to adjust business logic, mappings, or flush intentionally. Verify actual database/provider behavior rather than building business rules on an accidental flush order.
 
-### Chiến lược sinh khóa có thể thay đổi thời điểm INSERT
+### Key Generation Strategies Can Change `INSERT` Timing
 
-| Chiến lược | Điểm khác biệt thường thấy |
+| Strategy | Commonly Observed Difference |
 |---|---|
-| `GenerationType.SEQUENCE` | Có thể lấy ID từ database sequence trước khi gửi `INSERT`; provider có thể cấp phát theo lô. |
-| `GenerationType.IDENTITY` | Thường cần `INSERT` sớm để nhận ID do database tạo ra; có thể hạn chế một số kiểu batch insert. |
-| `GenerationType.TABLE` | Dùng bảng hỗ trợ sinh khóa, có thêm thao tác database và đặc điểm cạnh tranh riêng. |
-| UUID / khóa do ứng dụng tạo | Có thể có ID trước khi gửi SQL, nhưng ID tồn tại không chứng minh dữ liệu đã commit. |
+| `GenerationType.SEQUENCE` | Can obtain IDs from a database sequence before sending `INSERT`; provider may allocate in batches. |
+| `GenerationType.IDENTITY` | Often needs an early `INSERT` to receive the database-generated ID; can restrict certain batch insert styles. |
+| `GenerationType.TABLE` | Uses a helper table for key generation, incurring extra DB operations and its own contention characteristics. |
+| UUID / application-assigned key | Can have an ID before sending SQL, though having an ID does not prove data is committed. |
 
-`GenerationType.AUTO` cho phép provider chọn chiến lược phù hợp theo database và cấu hình; không nên tự suy ra SQL chi tiết từ annotation này.
+`GenerationType.AUTO` lets the provider pick a strategy based on database and configuration; do not infer detailed SQL directly from this annotation.
 
-### Constraint có thể lỗi khi flush hoặc commit
+### Constraints Can Fail at Flush or Commit
 
-Ví dụ vi phạm `NOT NULL`, `UNIQUE`, foreign key hoặc deadlock có thể được báo khi câu SQL được gửi, nhưng ràng buộc **deferrable** ở một số database có thể chỉ được kiểm tra tại commit. Vì vậy:
+For example, `NOT NULL`, `UNIQUE`, foreign key violations, or deadlocks may be reported when SQL is sent, whereas **deferrable** constraints in some databases may only be checked at commit. Therefore:
 
 ```java
 entityManager.persist(entity);
-// Chưa phát sinh lỗi không có nghĩa dữ liệu chắc chắn hợp lệ.
+// No error yet does not mean the data is guaranteed valid.
 entityManager.flush();
-// Flush thành công vẫn không bảo đảm transaction sẽ commit thành công.
+// A successful flush still does not guarantee the transaction will commit.
 ```
 
-Ngoài lỗi ràng buộc, commit còn có thể thất bại do xung đột đồng thời, mất kết nối hoặc quy tắc của hệ quản trị.
+Besides constraint violations, commit can also fail due to concurrency conflicts, connection loss, or DBMS rules.
 
-### Batching và hiệu năng
+### Batching and Performance
 
-Với nhiều entity, Hibernate có thể gom các thao tác tương thích thành JDBC batches nếu cấu hình cho phép. Gọi flush liên tục sau từng vòng lặp thường phá cơ hội gom batch. Ngược lại, khi ghi số lượng cực lớn, có thể cân nhắc xử lý theo đợt `flush()` rồi `clear()` để hạn chế bộ nhớ persistence context; cách làm này cần tính đến thứ tự quan hệ, transaction và dữ liệu còn đang managed.
+With many entities, Hibernate can group compatible operations into JDBC batches if configured to allow it. Calling flush repeatedly after every loop iteration destroys batching opportunities. Conversely, when writing extremely large volumes, you can consider processing in chunks with `flush()` followed by `clear()` to bound persistence context memory; this approach must account for relationship ordering, transactions, and still-managed data.
 
-## 10. Đồng thời: khi hai transaction cùng thay đổi một hàng
+## 10. Concurrency: When Two Transactions Modify the Same Row
 
-Giả sử hai yêu cầu cùng tải ví 101 tại `version = 3`:
+Suppose two requests both load wallet 101 at `version = 3`:
 
 ```text
 Transaction T1                         Transaction T2
 -------------------------------        -------------------------------
-SELECT ví 101, version = 3             SELECT ví 101, version = 3
+SELECT wallet 101, version = 3         SELECT wallet 101, version = 3
 balance 500 -> 420                     balance 500 -> 450
 UPDATE ... WHERE id=101                UPDATE ... WHERE id=101
-AND version=3                           AND version=3
-=> thành công, version thành 4          => không còn khớp version=3
-COMMIT                                  => lỗi optimistic locking / rollback
+AND version=3                          AND version=3
+=> succeeds, version becomes 4         => no longer matches version=3
+COMMIT                                 => optimistic lock error / rollback
 ```
 
-Với `@Version`, provider đưa phiên bản vào điều kiện cập nhật và tăng phiên bản theo cơ chế optimistic locking. Khi không còn hàng nào khớp version mong đợi, provider phát hiện xung đột và ném ngoại lệ tương ứng (thường `OptimisticLockException` theo JPA hoặc ngoại lệ do Spring chuyển đổi). Thời điểm phát hiện thường ở flush/commit.
+With `@Version`, the provider includes the version in the update condition and increments it per optimistic locking rules. When zero rows match the expected version, the provider detects a conflict and throws an appropriate exception (typically `OptimisticLockException` per JPA or a Spring-translated exception). Detection usually occurs at flush/commit.
 
-`@Version` ngăn một số trường hợp **lost update**, nhưng không tự xử lý mọi bài toán đồng thời. Các quyết định như retry cả nghiệp vụ, dùng khóa bi quan (`LockModeType.PESSIMISTIC_WRITE`), isolation thích hợp, unique constraint hoặc cập nhật có điều kiện phải phù hợp với invariants nghiệp vụ. Nếu retry sau optimistic lock failure, thường cần **transaction và persistence context mới**, đồng thời tránh lặp lại tác dụng phụ bên ngoài database.
+`@Version` prevents certain **lost update** cases, but does not automatically solve all concurrency problems. Decisions such as retrying the whole operation, using pessimistic locks (`LockModeType.PESSIMISTIC_WRITE`), appropriate isolation levels, unique constraints, or conditional updates must align with business invariants. If retrying after an optimistic lock failure, you normally need a **fresh transaction and persistence context**, while avoiding repeating external side effects outside the database.
 
-Isolation của database (`READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`...) quyết định các hiện tượng đồng thời mà transaction có thể thấy. Persistence context và first-level cache **không thay thế isolation của database**: nó chỉ duy trì identity và trạng thái object trong context hiện tại. Một entity đã managed có thể giữ giá trị cũ dù transaction khác đã commit, cho tới khi có thao tác refresh, lock thích hợp hoặc context mới.
+Database isolation (`READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`...) governs which concurrency anomalies a transaction can observe. The persistence context and first-level cache **do not replace database isolation**: they only maintain object identity and state within the current context. An already-managed entity can retain stale values even after another transaction commits, until a refresh, appropriate lock, or new context is used.
 
-## 11. Quan hệ entity cũng góp phần sinh SQL
+## 11. Entity Relationships Also Contribute to SQL Generation
 
-Ví dụ `Order` có nhiều `OrderLine`:
+Example: `Order` has many `OrderLine` items:
 
 ```java
 @OneToMany(mappedBy = "order", cascade = CascadeType.PERSIST,
@@ -548,20 +548,20 @@ Ví dụ `Order` có nhiều `OrderLine`:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi `persist(order)`, `CascadeType.PERSIST` có thể làm các `OrderLine` được persist theo; `orphanRemoval = true` có thể tạo `DELETE` khi một line bị loại khỏi quan hệ một cách phù hợp. Việc thêm/xóa quan hệ có sinh `UPDATE` foreign key, thao tác bảng liên kết hay xóa hàng hay không phụ thuộc **owning side**, loại quan hệ và cách mapping. Với quan hệ hai chiều, code nên đồng bộ cả hai phía của mô hình đối tượng để tránh trạng thái gây hiểu lầm.
+When calling `persist(order)`, `CascadeType.PERSIST` can cause `OrderLine` instances to be persisted as well; `orphanRemoval = true` can issue a `DELETE` when a line is properly removed from the relationship. Whether adding/removing an association generates foreign key `UPDATE`s, join-table operations, or row deletions depends on the **owning side**, relationship type, and mapping. For bidirectional relationships, code should keep both sides of the object model synchronized to avoid misleading states.
 
-Đọc quan hệ cũng có thể tạo SQL ngoài dự kiến:
+Reading relationships can also generate unexpected SQL:
 
 ```java
 Order order = entityManager.find(Order.class, orderId);
-order.getLines().size(); // với LAZY, có thể phát sinh SELECT khi truy cập
+order.getLines().size(); // with LAZY, can trigger SELECT upon access
 ```
 
-Nếu truy cập collection lazy sau khi persistence context đã đóng, provider có thể không tải được dữ liệu. Truy vấn nhiều parent rồi lần lượt truy cập collection còn có thể tạo tình huống **N+1 SELECT**. Đây là SQL do **đọc dữ liệu/lazy loading**, không phải SQL do dirty checking; cần phân biệt chúng khi xem log.
+Accessing a lazy collection after the persistence context closes may fail to load data. Querying multiple parents and iterating over their collections one by one can also cause an **N+1 SELECT** situation. This is SQL from **data reading/lazy loading**, not SQL from dirty checking; distinguish them when inspecting logs.
 
-## 12. Cách quan sát luồng trong ứng dụng
+## 12. How to Observe the Flow in an Application
 
-Để nhìn rõ thời điểm SQL, có thể bật logging SQL và bind parameters của Hibernate ở môi trường phát triển, ví dụ với Spring Boot và Hibernate 6:
+To see SQL timing clearly, you can enable Hibernate SQL and bind parameter logging in development, for example with Spring Boot and Hibernate 6:
 
 ```yaml
 logging:
@@ -570,62 +570,62 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Các khóa cấu hình logger có thể khác theo phiên bản provider. Log SQL cho thấy **câu SQL đã được gửi hoặc chuẩn bị để thực thi**, nhưng không tự chứng minh transaction đã commit. Cần quan sát cả transaction boundary, ngoại lệ và trạng thái database sau transaction nếu muốn hiểu kết quả cuối cùng. Log bind values có thể chứa thông tin nhạy cảm nên chỉ bật khi phù hợp và kiểm soát nơi lưu log.
+Logger configuration keys may vary across provider versions. SQL logs show **which SQL statements were sent or prepared for execution**, not proof that the transaction committed. You must also inspect transaction boundaries, exceptions, and post-transaction database state to understand the final outcome. Bind value logs can contain sensitive data, so only enable them when appropriate and control where logs are stored.
 
-Khi chẩn đoán một câu hỏi như “Tại sao đã gọi setter mà database không đổi?”, có thể lần theo chuỗi nguyên nhân:
+When diagnosing a question such as "Why did calling a setter not change the database?", trace the causal chain:
 
 ```mermaid
 flowchart TD
-    A[Đã sửa thuộc tính entity] --> B{Entity đang managed?}
-    B -->|Không| C[Kiểm tra detached/new, persist hoặc merge đúng cách]
-    B -->|Có| D{Có transaction ghi phù hợp?}
-    D -->|Không| E[Kiểm tra @Transactional, proxy và transaction boundary]
-    D -->|Có| F{Có flush trước kết thúc transaction?}
-    F -->|Không / chưa| G[SQL có thể vẫn đang chờ]
-    F -->|Có| H{Transaction commit thành công?}
-    H -->|Không| I[Rollback; xem exception, constraint, lock]
-    H -->|Có| J[Kiểm tra mapping, SQL thực tế, DB và giá trị thay đổi]
+    A[Modified entity attribute] --> B{Is entity managed?}
+    B -->|No| C[Check detached/new, persist or merge properly]
+    B -->|Yes| D{Is there an appropriate write transaction?}
+    D -->|No| E[Check @Transactional, proxy, and transaction boundary]
+    D -->|Yes| F{Did flush run before transaction ended?}
+    F -->|No / not yet| G[SQL may still be pending]
+    F -->|Yes| H{Did transaction commit succeed?}
+    H -->|No| I[Rolled back; check exception, constraint, lock]
+    H -->|Yes| J[Check mapping, actual SQL, DB, and changed values]
 ```
 
-Một số tình huống thường gặp:
+Common symptoms:
 
-| Triệu chứng | Giải thích khả dĩ | Hướng tìm hiểu |
+| Symptom | Possible Explanation | Where to Investigate |
 |---|---|---|
-| Gọi setter nhưng không thấy `UPDATE` | Entity detached, không có thay đổi thực, field không được map để update, chưa flush hoặc transaction không đúng | Kiểm tra trạng thái managed (`contains`), mapping và boundary. |
-| Thấy `UPDATE` trên log nhưng DB không giữ giá trị | Transaction rollback hoặc commit thất bại | Xem exception và transaction completion. |
-| `persist` đã có ID nhưng chưa thấy `INSERT` | ID được cấp từ sequence/ứng dụng, thao tác insert còn chờ | Kiểm tra chiến lược ID và thời điểm flush. |
-| `INSERT` xuất hiện ngay khi `persist` | Có thể dùng `IDENTITY` hoặc provider cần thực thi sớm | Kiểm tra generator và provider. |
-| Query chạy thì bất ngờ xuất hiện `UPDATE` | `AUTO` flush để đáp ứng ngữ nghĩa query | Xem flush mode và quan hệ giữa dữ liệu dirty với query. |
-| Đã gọi `saveAndFlush` nhưng bên ngoài chưa thấy dữ liệu | SQL đã flush nhưng transaction chưa commit; isolation quyết định khả năng quan sát | Kiểm tra ranh giới transaction. |
-| Dữ liệu bị “quay lại” giá trị cũ khi xử lý | Refresh, rollback, clear/detach, bulk DML hoặc context giữ trạng thái cũ | Phân biệt object Java và trạng thái database. |
-| Cập nhật đồng thời báo lỗi version | Optimistic locking ngăn ghi đè bản cập nhật khác | Retry toàn bộ nghiệp vụ trong transaction mới nếu phù hợp. |
+| Setter called, no `UPDATE` seen | Entity detached, no actual change, field not mapped as updatable, not flushed, or wrong transaction | Check managed status (`contains`), mapping, and boundaries. |
+| `UPDATE` appears in logs, DB does not keep value | Transaction rolled back or commit failed | Check exceptions and transaction completion. |
+| `persist` already has an ID, no `INSERT` yet | ID came from sequence/application, insert is still queued | Check ID strategy and flush timing. |
+| `INSERT` appears immediately on `persist` | May be using `IDENTITY` or provider needed early execution | Check generator and provider. |
+| Running a query unexpectedly triggers `UPDATE` | `AUTO` flush to satisfy query semantics | Check flush mode and relation between dirty data and query. |
+| Called `saveAndFlush`, outside still cannot see data | SQL flushed but transaction uncommitted; isolation governs visibility | Check transaction boundaries. |
+| Data "reverts" to old value during processing | Refresh, rollback, clear/detach, bulk DML, or context holding stale state | Distinguish Java objects from database state. |
+| Concurrent update reports version error | Optimistic locking prevented overwriting another update | Retry the full business operation in a new transaction if appropriate. |
 
-## 13. Ghép các khái niệm vào một quy tắc làm việc
+## 13. Combining Concepts into a Working Rule of Thumb
 
-Trong một ứng dụng JPA thông thường, hãy đặt `@Transactional` quanh **đơn vị nghiệp vụ cần nhất quán**; lấy entity qua `EntityManager` hoặc repository; thao tác trên managed entity bằng phương thức nghiệp vụ; dùng `persist` cho entity mới; và để provider thực hiện dirty checking, flush và đồng bộ SQL theo ranh giới transaction. Sử dụng `flush` tường minh khi có lý do rõ ràng về thứ tự hoặc thời điểm phát hiện lỗi, đồng thời hiểu rằng commit vẫn là bước riêng.
+In a typical JPA application, place `@Transactional` around the **business unit requiring consistency**; retrieve entities via `EntityManager` or a repository; operate on managed entities through business methods; use `persist` for new entities; and let the provider handle dirty checking, flushing, and SQL synchronization along transaction boundaries. Use explicit `flush` when there is a clear reason regarding ordering or early error detection, while remembering that commit remains a separate step.
 
-Chuỗi cần ghi nhớ là:
+The chain to remember:
 
 ```text
-@Transactional bắt đầu
+@Transactional begins
         ↓
-find()/query() → managed entity trong persistence context
+find()/query() → managed entity in persistence context
         ↓
-Thay đổi object Java / persist() / remove()
+Mutate Java object / persist() / remove()
         ↓
-Dirty checking + action scheduling tại flush
+Dirty checking + action scheduling at flush
         ↓
-SQL đi qua JDBC đến database, trong transaction hiện tại
+SQL travels via JDBC to database, within current transaction
         ↓
-COMMIT  → dữ liệu được xác nhận
-   hoặc
-ROLLBACK → hủy thay đổi database chưa commit
+COMMIT   → data is confirmed
+   or
+ROLLBACK → discards uncommitted database changes
 ```
 
-Ba câu phân biệt cuối cùng rất hữu ích khi đọc code JPA:
+Three final distinguishing questions are very helpful when reading JPA code:
 
-1. **Đối tượng đã đổi?** Đây là trạng thái của Java và persistence context.
-2. **SQL đã chạy?** Đây là câu hỏi về flush, generator, query và provider.
-3. **Dữ liệu đã được xác nhận?** Đây là câu hỏi về transaction commit thành công.
+1. **Did the object change?** This is a question about Java state and the persistence context.
+2. **Did the SQL run?** This is a question about flush, generators, queries, and the provider.
+3. **Was the data confirmed?** This is a question about a successful transaction commit.
 
-Chỉ khi tách rõ ba lớp này, ta mới giải thích chính xác vì sao JPA có thể cập nhật database mà không có lệnh `UPDATE` trong source code, vì sao thấy SQL nhưng dữ liệu vẫn bị rollback, và vì sao trạng thái entity đang nhìn thấy chưa chắc là trạng thái đã commit trong database.
+Only by keeping these three layers distinct can you accurately explain why JPA updates the database without an `UPDATE` statement in source code, why SQL appears in logs yet data still rolls back, and why entity state currently visible in memory is not necessarily committed state in the database.

@@ -1,70 +1,70 @@
-# Xử lý lỗi YAML, thụt dòng, dấu nháy và kiểu dữ liệu khi viết Ansible
+# Handling YAML, Indentation, Quoting, and Data Type Errors in Ansible
 
-Một playbook Ansible có thể thất bại ngay từ lúc tải file, trước khi SSH tới máy đích. Chẳng hạn, thông báo `mapping values are not allowed in this context` xuất hiện vì một giá trị chứa dấu hai chấm và dấu cách; `did not find expected key` có thể do thụt dòng không nhất quán; hoặc playbook phân tích cú pháp thành công nhưng một biến `"false"` lại là **chuỗi**, không phải boolean. Những lỗi này nhìn nhỏ nhưng trong tự động hóa hạ tầng có thể làm task chạy sai điều kiện, đặt sai quyền tệp hoặc triển khai nhầm cấu hình lên nhiều máy.
+An Ansible playbook can fail as soon as the file is loaded, before SSH ever connects to a target machine. For instance, `mapping values are not allowed in this context` appears because a value contains a colon followed by a space; `did not find expected key` can stem from inconsistent indentation; or the playbook parses successfully, yet a `"false"` variable is a **string** rather than a boolean. These errors look minor, but in infrastructure automation they can cause tasks to evaluate conditions incorrectly, set wrong file permissions, or deploy misconfigurations across many machines.
 
-Bài học thuộc chương **Chẩn đoán** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Chúng ta sẽ xử lý có hệ thống các lỗi YAML, thụt dòng, dấu nháy và kiểu dữ liệu trong bối cảnh inventory, kết nối, playbook, module, biến Jinja2, roles, collections, Ansible Vault và quy trình kiểm tra thay đổi trước khi chạy.
+This lesson belongs to the **Diagnostics** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. We will systematically handle YAML, indentation, quoting, and data type errors across inventory, connections, playbooks, modules, Jinja2 variables, roles, collections, Ansible Vault, and pre-run change verification workflows.
 
-**Nguyên tắc:** phân biệt ba tầng lỗi: **(1) YAML có parse được không; (2) Ansible có hiểu cấu trúc playbook và module không; (3) giá trị sau khi được diễn giải có đúng kiểu và đúng ý nghĩa vận hành không**. Chỉ sửa đúng dòng mà parser chỉ ra chưa chắc đã xử lý được nguyên nhân gốc.
+**Principle:** distinguish three error layers: **(1) whether YAML can parse the file; (2) whether Ansible understands the playbook and module structure; (3) whether the interpreted values have the right types and operational meaning**. Fixing only the line the parser points to does not always resolve the root cause.
 
-> Phạm vi ví dụ là Ansible trên Linux/POSIX, kèm một số trường hợp Windows. Các snippet lỗi được đánh dấu **SAI — chỉ để đọc**, không phải playbook nên chạy. Dùng máy lab và dữ liệu giả trước khi thử với hạ tầng thật.
+> Example scope is Ansible on Linux/POSIX, alongside some Windows cases. Erroneous snippets are marked **WRONG — read only**, not playbooks to run. Use lab machines and synthetic data before testing against real infrastructure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc thông báo lỗi YAML và khoanh vùng theo dòng, cột, mapping, sequence và scalar.
-2. Viết đúng thụt dòng cho `plays`, `tasks`, `module arguments`, `vars`, `loop` và `when`.
-3. Biết khi nào cần dấu nháy đơn, nháy kép hoặc block scalar `|`/`>`.
-4. Xử lý đúng các chuỗi chứa `: `, ` #`, ký tự đặc biệt, dấu gạch chéo ngược và biểu thức Jinja2 `{{ ... }}`.
-5. Phân biệt string, integer, float, boolean, null, list và dictionary; nhận biết cách YAML loader diễn giải các scalar có thể gây bất ngờ.
-6. Hiểu lý do nên quote `mode: "0644"` và vì sao `-e key=value` thường cho giá trị dạng string.
-7. Phân biệt lỗi parser YAML, lỗi schema của Ansible, lỗi template/undefined variable và lỗi module runtime.
-8. Dùng `ansible-playbook --syntax-check`, `ansible-lint`, `yamllint` và assertions theo đúng khả năng từng công cụ.
-9. Sửa một playbook có nhiều lỗi theo quy trình an toàn, không cần chạy thay đổi production.
-10. Thiết kế checklist kiểm tra trước khi đưa YAML vào CI/CD.
+1. Read YAML error messages and isolate issues by line, column, mapping, sequence, and scalar.
+2. Write correct indentation for `plays`, `tasks`, `module arguments`, `vars`, `loop`, and `when`.
+3. Know when to use single quotes, double quotes, or `|`/`>` block scalars.
+4. Properly handle strings containing `: `, ` #`, special characters, backslashes, and Jinja2 expressions `{{ ... }}`.
+5. Distinguish string, integer, float, boolean, null, list, and dictionary; recognize how YAML loaders interpret scalars in surprising ways.
+6. Understand why `mode: "0644"` should be quoted and why `-e key=value` typically produces string values.
+7. Distinguish YAML parser errors, Ansible schema errors, template/undefined variable errors, and module runtime errors.
+8. Use `ansible-playbook --syntax-check`, `ansible-lint`, `yamllint`, and assertions within each tool's actual capabilities.
+9. Fix a playbook with multiple errors safely without running changes against production.
+10. Design a checklist before submitting YAML to CI/CD.
 
-## 2. Ba lớp kiểm tra: đừng nhầm thông báo lỗi
+## 2. Three Verification Layers: Don't Misread Error Messages
 
 ~~~mermaid
 flowchart TD
-    A["Đọc file .yml/.yaml"] --> B{"YAML parser có hiểu không?"}
-    B -- Không --> C["Sai thụt dòng / dấu nháy / : / # / cấu trúc YAML"]
-    B -- Có --> D{"Ansible hiểu playbook & module?"}
-    D -- Không --> E["Sai tên khóa / sai kiểu argument / thiếu collection / cú pháp Jinja"]
-    D -- Có --> F{"Dữ liệu & hành vi đúng kỳ vọng?"}
-    F -- Không --> G["String vs boolean / số / list / mode / biến undefined / môi trường"]
-    F -- Có --> H["Thử check/diff, staging và postconditions"]
+    A["Read .yml/.yaml file"] --> B{"Can YAML parser understand it?"}
+    B -- No --> C["Bad indentation / quotes / : / # / YAML structure"]
+    B -- Yes --> D{"Does Ansible understand playbook & modules?"}
+    D -- No --> E["Wrong key name / wrong argument type / missing collection / Jinja syntax"]
+    D -- Yes --> F{"Do data & behavior match expectations?"}
+    F -- No --> G["String vs boolean / numbers / lists / mode / undefined vars / environment"]
+    F -- Yes --> H["Test check/diff, staging, and postconditions"]
 ~~~
 
-| Tầng | Dấu hiệu | Ví dụ nguyên nhân | Công cụ giúp phát hiện |
+| Layer | Symptom | Example Causes | Tools That Help Detect |
 |---|---|---|---|
-| **YAML parser** | `mapping values are not allowed here`, `expected <block end>` | Thiếu dấu nháy, sai thụt dòng, tab | `yamllint`, parser, `--syntax-check` |
-| **Ansible structure** | `not a valid attribute for a Play`, `conflicting action statements` | Task đặt sai mức, tên module sai, arguments sai chỗ | `ansible-playbook --syntax-check`, `ansible-lint` |
-| **Variable/template** | `undefined variable`, `unsupported operand type` | Jinja2 sai, biến sai kiểu, inventory ghi đè | `assert`, `debug` có kiểm soát, staging |
-| **Module/runtime** | `Invalid value for ...`, permission denied, command failed | Giá trị YAML hợp lệ nhưng không phù hợp môi trường đích | Module docs, `--check` nếu hỗ trợ, lab |
-| **Semantics** | Không báo lỗi nhưng cấu hình sai | `"false"` được dùng như truthy string, mode bị diễn giải khác | Type checks, hậu kiểm, review |
+| **YAML parser** | `mapping values are not allowed here`, `expected <block end>` | Missing quotes, bad indentation, tabs | `yamllint`, parser, `--syntax-check` |
+| **Ansible structure** | `not a valid attribute for a Play`, `conflicting action statements` | Task at wrong level, wrong module name, misplaced arguments | `ansible-playbook --syntax-check`, `ansible-lint` |
+| **Variable/template** | `undefined variable`, `unsupported operand type` | Bad Jinja2, wrong var type, inventory override | `assert`, controlled `debug`, staging |
+| **Module/runtime** | `Invalid value for ...`, permission denied, command failed | Valid YAML value unsuitable for target environment | Module docs, `--check` if supported, lab |
+| **Semantics** | No error reported, yet misconfigured | `"false"` evaluated as truthy string, mode interpreted differently | Type checks, post-checks, review |
 
-Ví dụ `mode: 644` là **YAML hợp lệ** nhưng không mô tả chuỗi quyền POSIX như người viết thường nghĩ; lỗi có thể chỉ lộ khi module áp dụng. Tương tự, `when: app_enabled` có thể chạy khác kỳ vọng nếu `app_enabled` là chuỗi thay vì boolean.
+For example, `mode: 644` is **valid YAML** but does not express the POSIX permission string people usually intend; the issue may only surface when the module applies it. Likewise, `when: app_enabled` can run unexpectedly if `app_enabled` is a string instead of a boolean.
 
-### Khi parser chỉ sai một dòng
+### When the Parser Points to the Wrong Line
 
-Dòng được báo thường là **nơi parser nhận ra sự mâu thuẫn**, không nhất thiết là nơi bắt đầu sai. Với một dấu nháy chưa đóng, parser có thể báo lỗi ở vài dòng sau. Hãy xem **5–10 dòng trước** và toàn bộ block gần nhất; kiểm tra dấu `-`, dấu `:`, dấu mở/đóng và mức thụt dòng.
+The reported line is usually **where the parser detects a contradiction**, not necessarily where the mistake began. With an unclosed quote, the parser may report an error several lines later. Inspect **5–10 lines above** and the nearest enclosing block; check `-` markers, `:` colons, opening/closing quotes, and indentation levels.
 
-## 3. YAML nền tảng: mapping, sequence và scalar
+## 3. YAML Fundamentals: Mappings, Sequences, and Scalars
 
-YAML chủ yếu kết hợp ba loại cấu trúc:
+YAML primarily combines three construct types:
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| **Mapping** (dictionary) | Cặp `key: value` | `name: web01` |
-| **Sequence** (list) | Danh sách các phần tử bắt đầu `- ` | `- web01` |
-| **Scalar** | Một giá trị như string, số, boolean, null | `"nginx"`, `8080`, `true` |
+| **Mapping** (dictionary) | `key: value` pairs | `name: web01` |
+| **Sequence** (list) | List of items starting with `- ` | `- web01` |
+| **Scalar** | A single value such as string, number, boolean, null | `"nginx"`, `8080`, `true` |
 
-Một playbook Ansible thông thường là **sequence các plays**, mỗi play là một mapping; `tasks` lại chứa sequence các task mappings.
+A typical Ansible playbook is a **sequence of plays**, where each play is a mapping; `tasks` in turn contains a sequence of task mappings.
 
 ~~~yaml
 ---
-- name: Triển khai cấu hình đơn giản
+- name: Deploy simple configuration
   hosts: app_servers
   become: true
 
@@ -75,12 +75,12 @@ Một playbook Ansible thông thường là **sequence các plays**, mỗi play 
       - curl
 
   tasks:
-    - name: Cài các gói được khai báo
+    - name: Install declared packages
       ansible.builtin.package:
         name: "{{ app_packages }}"
         state: present
 
-    - name: Ghi giá trị cổng vào file minh họa
+    - name: Write port value to example file
       ansible.builtin.copy:
         content: "port={{ app_port }}\n"
         dest: /etc/example-app-port
@@ -89,54 +89,54 @@ Một playbook Ansible thông thường là **sequence các plays**, mỗi play 
         mode: "0644"
 ~~~
 
-Hãy chú ý **các mức thụt dòng**:
+Pay attention to **indentation levels**:
 
-- `- name: Triển khai...` mở một play.
-- `hosts`, `become`, `vars` và `tasks` là các khóa **cùng cấp** trong play.
-- `app_port` và `app_packages` nằm **bên trong `vars`**.
-- `- name: Cài...` mở một task trong sequence `tasks`.
-- `ansible.builtin.package` nằm cùng cấp với `name` của task.
-- `name` và `state` là arguments của module `package` nên thụt sâu hơn tên module.
+- `- name: Deploy...` opens a play.
+- `hosts`, `become`, `vars`, and `tasks` are keys at the **same level** inside the play.
+- `app_port` and `app_packages` sit **inside `vars`**.
+- `- name: Install...` opens a task inside the `tasks` sequence.
+- `ansible.builtin.package` sits at the same level as the task's `name`.
+- `name` and `state` are arguments to the `package` module, so they are indented deeper than the module name.
 
-Dòng `---` bắt đầu một YAML document; thường nên dùng để các file rõ ràng, dù không phải file Ansible nào cũng bắt buộc có nó. `...` có thể đánh dấu kết thúc document. Không dùng `---` giữa hai task trong cùng playbook để “ngăn cách cho đẹp”: đó là bắt đầu một document mới và có thể không tương thích với ngữ cảnh loader dự kiến.
+`---` marks the start of a YAML document; it is good practice for clarity, though not every Ansible file strictly requires it. `...` can mark the end of a document. Do not place `---` between two tasks in the same playbook as a "visual separator": it starts a new document and may break what the loader expects.
 
-## 4. Thụt dòng: dùng khoảng trắng, không dùng TAB
+## 4. Indentation: Use Spaces, Never TABs
 
-YAML diễn giải **cấu trúc từ khoảng trắng đầu dòng**. Tab không được dùng để thụt đầu dòng trong indentation của YAML. Quy ước nhất quán thông dụng là **2 spaces mỗi cấp**.
+YAML derives **structure from leading spaces**. Tabs must not be used for YAML indentation. A common, consistent convention is **2 spaces per level**.
 
-### Ví dụ sai và đúng
+### Wrong and Right Examples
 
-**SAI — module bị đặt sai cấp:**
+**WRONG — module placed at the wrong level:**
 
 ~~~yaml
 ---
 - hosts: app_servers
   tasks:
-  - name: Cài Nginx
+  - name: Install Nginx
   ansible.builtin.package:
     name: nginx
     state: present
 ~~~
 
-Ở đây `ansible.builtin.package` không nằm bên trong mapping của task. Tùy parser và chính xác mức indent, file có thể không parse được hoặc Ansible báo action/module không đúng chỗ.
+Here `ansible.builtin.package` is not inside the task mapping. Depending on the parser and exact indentation, the file may fail to parse or Ansible will report a misplaced action/module.
 
-**ĐÚNG — rõ ràng từng cấp:**
+**RIGHT — clear hierarchy at each level:**
 
 ~~~yaml
 ---
-- name: Cấu hình web servers
+- name: Configure web servers
   hosts: app_servers
 
   tasks:
-    - name: Cài Nginx
+    - name: Install Nginx
       ansible.builtin.package:
         name: nginx
         state: present
 ~~~
 
-### Dấu gạch đầu dòng `-` phải nằm đúng vị trí
+### The Hyphen `-` Must Be in the Right Position
 
-**SAI — các phần tử list không cùng cấp:**
+**WRONG — list items not aligned:**
 
 ~~~yaml
 app_packages:
@@ -144,7 +144,7 @@ app_packages:
     - curl
 ~~~
 
-**ĐÚNG:**
+**RIGHT:**
 
 ~~~yaml
 app_packages:
@@ -152,7 +152,7 @@ app_packages:
   - curl
 ~~~
 
-Dấu `-` mở một phần tử list; nếu phần tử là mapping, các khóa bổ sung của mapping phải nằm đúng mức:
+The `-` opens a list item; if the item is a mapping, additional keys of that mapping must align properly:
 
 ~~~yaml
 users:
@@ -164,163 +164,163 @@ users:
     shell: /bin/bash
 ~~~
 
-### Mẹo kiểm tra indent khi diff
+### Tips for Checking Indentation During Diffs
 
-- Hiển thị whitespace trong editor để thấy Tab và spaces.
-- Khi copy từ tài liệu/chat, kiểm tra dấu Tab đầu dòng đã bị chèn hay chưa.
-- Không “sửa” bằng cách thụt toàn bộ file lên/xuống một mức; YAML không có một số indent cố định cho mọi cấu trúc.
-- Xem **thứ bậc key**: `tasks` phải chứa list, còn `ansible.builtin.file` phải chứa một mapping arguments.
-- Phân biệt space **đầu dòng** (cấu trúc YAML) với space trong chuỗi được quote hoặc trong `|` block (dữ liệu).
+- Enable whitespace rendering in your editor to spot tabs and spaces.
+- When copying from docs or chat, check whether leading tabs were inserted.
+- Do not "fix" indentation by shifting an entire file up or down uniformly; YAML does not have one fixed space count for every construct.
+- Check **key hierarchy**: `tasks` must contain a list, while `ansible.builtin.file` must contain an argument mapping.
+- Distinguish **leading spaces** (YAML structure) from spaces inside quoted strings or `|` blocks (data).
 
-## 5. Dấu hai chấm và dấu thăng: các ký tự có ý nghĩa đặc biệt
+## 5. Colons and Hashes: Characters with Special Meaning
 
-Trong **plain scalar** (chuỗi không quote), YAML có một số ký tự/phối hợp ký tự đặc biệt:
+In **plain scalars** (unquoted strings), certain characters and combinations have special YAML meaning:
 
-- `: ` (dấu hai chấm sau đó là khoảng trắng) thường biểu thị ranh giới mapping.
-- ` #` (khoảng trắng rồi `#`) bắt đầu comment.
-- Một số ký tự đầu chuỗi như `[`, `{`, `*`, `&`, `!`, `%`, `#`, `@` hoặc dấu backtick có ý nghĩa đặc biệt/được dành riêng.
+- `: ` (a colon followed by a space) typically denotes a mapping boundary.
+- ` #` (a space followed by `#`) begins a comment.
+- Certain leading characters such as `[`, `{`, `*`, `&`, `!`, `%`, `#`, `@`, or backticks have special or reserved meaning.
 
-### Trường hợp chứa `: `
+### Cases Containing `: `
 
-**SAI:**
+**WRONG:**
 
 ~~~yaml
-- name: Ghi trạng thái
+- name: Log status
   ansible.builtin.debug:
-    msg: Kết quả: thành công
+    msg: Result: succeeded
 ~~~
 
-Parser có thể hiểu `Kết quả: thành công` như một cặp key/value lồng bên trong, thay vì text.
+The parser may interpret `Result: succeeded` as a nested key/value pair instead of plain text.
 
-**ĐÚNG:**
+**RIGHT:**
 
 ~~~yaml
-- name: Ghi trạng thái
+- name: Log status
   ansible.builtin.debug:
-    msg: "Kết quả: thành công"
+    msg: "Result: succeeded"
 ~~~
 
-Dấu hai chấm không phải lúc nào cũng cần quote: `url: https://example.invalid/api` thường là plain scalar hợp lệ vì dấu `:` trong `https://` không theo sau bởi khoảng trắng. Nhưng để dễ review và nhất quán, nên quote các giá trị phức tạp, nhất là câu có `: ` hoặc trailing `:`.
+Colons do not always need quotes: `url: https://example.invalid/api` is usually a valid plain scalar because `:` in `https://` is not followed by a space. Still, for readability and consistency, quote complex values—especially sentences with `: ` or a trailing `:`.
 
-### Trường hợp chứa ` #`
+### Cases Containing ` #`
 
 ~~~yaml
-# SAI NGỮ NGHĨA: chỉ lưu "Release", phần sau là comment
+# SEMANTICALLY WRONG: stores only "Release", the rest is a comment
 release_label: Release #12
 
-# ĐÚNG: giữ nguyên cả dấu # và số bản phát hành
+# RIGHT: preserves both # and the release number
 release_label: "Release #12"
 ~~~
 
-Khi `#` nằm trong chuỗi quote, nó không mở comment. Với chuỗi không quote, `abc#12` có thể vẫn được giữ là text vì không có khoảng trắng trước `#`, nhưng đừng dựa vào hình thức dễ gây nhầm này.
+When `#` is inside a quoted string, it does not start a comment. In unquoted strings, `abc#12` might remain text because there is no space before `#`, but do not rely on such fragile formatting.
 
-### Giá trị bắt đầu bằng ký tự đặc biệt
+### Values Starting with Special Characters
 
 ~~~yaml
-# SAI: có thể bị xem như token YAML đặc biệt
+# WRONG: may be treated as a special YAML token
 pattern: [A-Z]+
 
-# ĐÚNG: pattern là string literal
+# RIGHT: pattern is a string literal
 pattern: '[A-Z]+'
 ~~~
 
-Một tên chứa ký tự `*` ở đầu có thể bị diễn giải thành **YAML alias**; `&` có thể khai báo anchor; `!` là dấu tag. Nếu ý định là string, hãy quote toàn giá trị.
+A value starting with `*` may be parsed as a **YAML alias**; `&` can declare an anchor; `!` is a tag indicator. If a string is intended, quote the entire value.
 
-## 6. Dấu nháy đơn, nháy kép và chuỗi không quote
+## 6. Single Quotes, Double Quotes, and Unquoted Strings
 
-| Cách viết | Hành vi | Nên dùng khi |
+| Style | Behavior | When to Use |
 |---|---|---|
-| `name: nginx` | Plain scalar, có khả năng suy luận kiểu | Chuỗi đơn giản không có ký tự nhập nhằng |
-| `name: 'nginx'` | Chuỗi, backslash được giữ nguyên | Windows paths, regex, chuỗi cần tránh escape |
-| `name: "nginx"` | Chuỗi, **hiểu YAML escape sequences** như `\n`, `\t` | Muốn xuống dòng/tab hoặc escape `"` |
-| `name: \|` | Chuỗi đa dòng giữ xuống dòng | Script, thông báo, nội dung file |
-| `name: >` | Chuỗi đa dòng gộp phần lớn newline thành space | Mô tả dài hoặc biểu thức có thể ngắt dòng |
+| `name: nginx` | Plain scalar, subject to type inference | Simple strings with no ambiguous characters |
+| `name: 'nginx'` | String, backslashes preserved literally | Windows paths, regex, strings avoiding escapes |
+| `name: "nginx"` | String, **interprets YAML escape sequences** like `\n`, `\t` | When newlines/tabs or `"` escapes are needed |
+| `name: \|` | Multi-line string preserving newlines | Scripts, messages, file contents |
+| `name: >` | Multi-line string folding most newlines into spaces | Long descriptions or breakable expressions |
 
-### Nháy đơn: không dùng backslash để escape dấu nháy đơn
+### Single Quotes: Do Not Use Backslash to Escape a Single Quote
 
-**SAI:**
+**WRONG:**
 
 ~~~yaml
 message: 'it's ready'
 ~~~
 
-**ĐÚNG:**
+**RIGHT:**
 
 ~~~yaml
 message: 'it''s ready'
 ~~~
 
-Trong YAML single-quoted scalar, hai dấu nháy đơn liên tiếp `''` biểu diễn một dấu nháy đơn trong dữ liệu. Backslash thường được giữ là ký tự bình thường.
+In a YAML single-quoted scalar, two consecutive single quotes `''` represent a literal single quote in the data. Backslashes are treated as ordinary characters.
 
-### Nháy kép: backslash là escape
+### Double Quotes: Backslash Is an Escape Character
 
 ~~~yaml
-# Sau khi parse: chứa ký tự xuống dòng giữa hello và world
+# After parsing: contains a newline between hello and world
 message: "hello\nworld"
 
-# Giữ literal hai ký tự backslash và n
+# Preserves literal backslash and n characters
 message_literal: "hello\\nworld"
 ~~~
 
-**SAI** khi cố escape dấu nháy đơn theo thói quen nhiều ngôn ngữ:
+**WRONG** when trying to escape a single quote out of habit from other languages:
 
 ~~~yaml
-# YAML không định nghĩa \' là escape hợp lệ bên trong nháy kép
+# YAML does not define \' as a valid escape inside double quotes
 message: "it's \' ready"
 ~~~
 
-Trong chuỗi nháy kép, muốn đưa dấu nháy kép thật thì dùng `\"`. Trên Windows, chuỗi nháy kép phải escape backslash nếu parser có thể hiểu nó thành sequence.
+Inside double quotes, use `\"` for a literal double quote. For Windows paths in double-quoted strings, backslashes must be escaped if the parser could interpret them as escape sequences.
 
-### Cẩn trọng với Windows path
+### Watch Out for Windows Paths
 
 ~~~yaml
-# ĐÚNG: single quotes giữ dấu \ nguyên vẹn
+# RIGHT: single quotes keep \ intact
 win_path: 'C:\Temp\new\config.ini'
 
-# ĐÚNG: escape backslash nếu dùng nháy kép
+# RIGHT: escape backslashes if using double quotes
 win_path_escaped: "C:\\Temp\\new\\config.ini"
 
-# RỦI RO: \n trong double quotes có thể thành newline
+# RISKY: \n inside double quotes can become a newline
 win_path_bad: "C:\new\config.ini"
 ~~~
 
-Windows path trong một chuỗi YAML có thể **parse được nhưng mang giá trị khác** nếu chứa escape hợp lệ, hoặc báo lỗi escape không hợp lệ. Kiểm tra giá trị thực tế sau parse, không chỉ xem có lỗi syntax hay không.
+A Windows path in YAML can **parse without error yet carry a corrupted value** if it forms a valid escape sequence, or fail on an invalid escape. Verify the parsed value, not just syntax validity.
 
-### Quote toàn biểu thức Jinja2 khi bắt đầu giá trị
+### Quote the Entire Jinja2 Expression When Starting a Value
 
-**SAI:**
+**WRONG:**
 
 ~~~yaml
 vars:
   app_dest: {{ install_root }}/app.conf
 ~~~
 
-YAML thấy dấu `{` ở đầu và có thể xem đây là cú pháp flow mapping.
+YAML sees `{` at the start and may interpret it as flow mapping syntax.
 
-**ĐÚNG:**
+**RIGHT:**
 
 ~~~yaml
 vars:
   app_dest: "{{ install_root }}/app.conf"
 ~~~
 
-Đừng quote **chỉ một phần** của giá trị. Toàn bộ scalar cần được quote, ví dụ `"{{ install_root }}/app.conf"`.
+Do not quote **only part** of the value. The entire scalar must be quoted, e.g., `"{{ install_root }}/app.conf"`.
 
-**Lưu ý về kiểu dữ liệu:** dấu nháy trong YAML khiến giá trị gốc được parser nhận là quoted scalar; sau đó Ansible có thể tiếp tục đánh giá Jinja2 và trong một số ngữ cảnh giữ hoặc chuyển kiểu native của kết quả. Do đó, đừng suy luận mọi `"{{ some_var }}"` cuối cùng đều là chuỗi; khi cần kiểu xác định, hãy kiểm tra dữ liệu đã được render và schema module.
+**Note on data types:** quotes in YAML make the parser treat the raw value as a quoted scalar; afterward, Ansible evaluates Jinja2 and in some contexts preserves or converts the native type of the result. Therefore, do not assume every `"{{ some_var }}"` ends up as a string; when a specific type is required, check the rendered data and module schema.
 
-## 7. YAML block scalars: `|`, `>` và ký tự xuống dòng
+## 7. YAML Block Scalars: `|`, `>`, and Newlines
 
-Các task như `shell` hoặc `copy.content` thường chứa văn bản nhiều dòng. YAML có hai style quan trọng:
+Tasks such as `shell` or `copy.content` often contain multi-line text. YAML has two key styles:
 
-- `|` (*literal*): giữ lại dấu xuống dòng giữa các dòng.
-- `>` (*folded*): phần lớn các dấu xuống dòng đơn được gộp thành space (các dòng trống vẫn có ý nghĩa).
-- `|-` hoặc `>-`: bỏ trailing newline cuối chuỗi.
-- `|+` hoặc `>+`: giữ các newline ở cuối.
+- `|` (*literal*): preserves newlines between lines.
+- `>` (*folded*): folds most single newlines into spaces (blank lines remain significant).
+- `|-` or `>-`: strips the trailing newline at the end of the string.
+- `|+` or `>+`: preserves trailing newlines at the end.
 
-### Dùng `|` cho script có nhiều lệnh
+### Use `|` for Multi-Command Scripts
 
 ~~~yaml
-- name: Chạy script nhiều dòng trong lab
+- name: Run multi-line script in lab
   ansible.builtin.shell: |
     set -eu
     echo "First"
@@ -328,27 +328,27 @@ Các task như `shell` hoặc `copy.content` thường chứa văn bản nhiều
   changed_when: false
 ~~~
 
-Với `shell: |`, mỗi dòng giữ vai trò của nó trong script. Nhưng `shell` có nguy cơ từ dữ liệu không tin cậy: không nối input PR/extra-vars vào script một cách tùy tiện, và nếu không cần shell nên dùng module chuyên dụng hoặc `command.argv`.
+With `shell: |`, each line keeps its role in the script. However, `shell` carries risk with untrusted input: never concatenate PR inputs or extra-vars into shell scripts carelessly, and prefer dedicated modules or `command.argv` when shell features aren't needed.
 
-### Dùng `>` khi muốn gộp thành một dòng dài
+### Use `>` When Folding into a Long Single Line
 
 ~~~yaml
-- name: Ghi một thông báo
+- name: Log a message
   ansible.builtin.debug:
     msg: >-
-      Kết nối SSH chưa sẵn sàng;
-      kiểm tra DNS, firewall và thông tin xác thực
-      trước khi chạy lại.
+      SSH connection is not ready;
+      check DNS, firewall, and credentials
+      before retrying.
 ~~~
 
-Giá trị thực tế trở thành một chuỗi trên một dòng, với spaces giữa các đoạn. `>-` không thêm newline cuối.
+The resulting value becomes a single-line string with spaces between segments. `>-` omits the trailing newline.
 
-**Không dùng `>` cho những chỗ thứ tự newline có ý nghĩa**, ví dụ nhiều lệnh shell riêng biệt hoặc định dạng config yêu cầu mỗi directive một dòng. Nếu dùng `copy.content` để tạo file, lựa chọn `|` và `|-` có thể làm checksum khác nhau chỉ vì **có hoặc không có ký tự xuống dòng cuối file**.
+**Do not use `>` where newline boundaries matter**, such as separate shell commands or config formats requiring one directive per line. When using `copy.content` to create files, choosing `|` vs `|-` can change the file checksum solely because of **whether a trailing newline is present**.
 
-### Thụt dòng trong block scalar là một phần của dữ liệu
+### Indentation Inside a Block Scalar Is Part of the Data
 
 ~~~yaml
-- name: Viết file cấu hình demo
+- name: Write demo config file
   ansible.builtin.copy:
     dest: /tmp/example-app.conf
     content: |
@@ -357,11 +357,11 @@ Giá trị thực tế trở thành một chuỗi trên một dòng, với space
     mode: "0644"
 ~~~
 
-Các dòng `port=...` và `enabled=...` phải được thụt sâu hơn `content: |`. Phần thụt chung dùng để xác định block được loại khỏi dữ liệu; khoảng trắng **bổ sung** bên trong block có thể vẫn được giữ.
+The `port=...` and `enabled=...` lines must be indented deeper than `content: |`. The shared block indentation is stripped from the data; **extra** leading spaces inside the block are preserved.
 
-## 8. Kiểu dữ liệu: string, integer, float, boolean, null, list và mapping
+## 8. Data Types: String, Integer, Float, Boolean, Null, List, and Mapping
 
-Một YAML parser có thể tự diễn giải scalar **không quote** thành kiểu không phải chuỗi. Bên cạnh đó, Ansible còn xử lý Jinja2 và chuyển kiểu theo từng module. Vì vậy lỗi kiểu dữ liệu có thể xảy ra **dù YAML parse thành công**.
+A YAML parser can automatically interpret **unquoted** scalars as non-string types. On top of that, Ansible processes Jinja2 and performs module-specific type conversions. As a result, type errors can occur **even when YAML parses cleanly**.
 
 ~~~yaml
 ---
@@ -370,7 +370,7 @@ service_name: nginx
 service_name_quoted: "nginx"
 version_label: "01.20"
 
-# Integer và float
+# Integer and float
 service_port: 8080
 timeout_seconds: 2.5
 
@@ -392,67 +392,67 @@ connection:
   port: 22
 ~~~
 
-| Giá trị | Kiểu mong muốn | Sai lầm hay gặp |
+| Value | Expected Type | Common Mistake |
 |---|---|---|
-| `8080` | Integer | Ghi `"8080"` rồi so với số mà không kiểm tra |
-| `"8080"` | String | Tưởng YAML tự hiểu là integer |
-| `true` | Boolean | Nhầm `"true"` là boolean |
-| `false` | Boolean | Dùng `"false"` trong `when` như thể false |
-| `null` hoặc `~` | Null | Xem `is defined` là đủ để kết luận có giá trị |
-| `[]` | List rỗng | Nhầm với chuỗi `"[]"` |
-| `{}` | Mapping rỗng | Nhầm với chuỗi `"{}"` |
-| `"01"` | String | Bỏ quote dẫn đến kiểu/giá trị số ngoài dự kiến |
-| `"1.10"` | String phiên bản | Viết `1.10` khiến bị coi là số, mất ý nghĩa version |
+| `8080` | Integer | Writing `"8080"` and comparing numerically without checking |
+| `"8080"` | String | Assuming YAML auto-converts it to an integer |
+| `true` | Boolean | Confusing `"true"` with a boolean |
+| `false` | Boolean | Using `"false"` in `when` as if it were false |
+| `null` or `~` | Null | Treating `is defined` as proof of a usable value |
+| `[]` | Empty list | Confusing with string `"[]"` |
+| `{}` | Empty mapping | Confusing with string `"{}"` |
+| `"01"` | String | Leaving unquoted, causing unexpected numeric value/type |
+| `"1.10"` | Version string | Writing `1.10` so it becomes a float, losing version meaning |
 
-### Không dùng boolean dạng nhập nhằng trong YAML
+### Avoid Ambiguous Booleans in YAML
 
-Ansible sử dụng loader dựa trên YAML/PyYAML và nhiều ngữ cảnh có **quy tắc tương thích YAML 1.1**. Các từ như `yes`, `no`, `on`, `off` có thể bị suy luận thành boolean khi không quote. Các parser YAML 1.2 hoặc công cụ khác có thể xử lý khác.
+Ansible uses a YAML/PyYAML-based loader and in many contexts follows **YAML 1.1 compatibility rules**. Words like `yes`, `no`, `on`, `off` can be inferred as booleans when unquoted. YAML 1.2 parsers or other tools may handle them differently.
 
 ~~~yaml
-# TRÁNH làm label người dùng với ý định chuỗi nếu không quote
+# AVOID as unquoted user labels intended as strings
 release_state: on
 backup_policy: off
 
-# ĐÚNG cho chuỗi / nhãn
+# RIGHT for strings / labels
 release_state: "on"
 backup_policy: "off"
 
-# ĐÚNG cho boolean nghiệp vụ
+# RIGHT for operational booleans
 backup_enabled: false
 feature_enabled: true
 ~~~
 
-Để nhất quán và tương thích lint, hãy dùng `true` và `false` viết thường cho boolean; quote các từ `"yes"`, `"on"` nếu thật sự muốn string.
+For consistency and lint compliance, use lowercase `true` and `false` for booleans; quote `"yes"` or `"on"` if you genuinely want strings.
 
-**Key cũng có thể bị suy luận kiểu.** Ví dụ một mapping dùng key `on:` có thể được một YAML 1.1 loader hiểu khác kỳ vọng. Trong các file workflow của nền tảng khác, quy tắc parser có thể khác; không sao chép kết luận về YAML loader của Ansible sang mọi sản phẩm.
+**Mapping keys can also be type-inferred.** For instance, a mapping key `on:` may be interpreted unexpectedly by a YAML 1.1 loader. Other platforms' workflow files may use different parser rules; do not transfer conclusions about Ansible's YAML loader to every product.
 
-### Phân biệt biến undefined và null
+### Distinguishing `undefined` vs `null` Variables
 
 ~~~yaml
-# Key đã tồn tại nhưng giá trị null
+# Key exists but value is null
 api_token: null
 ~~~
 
-- `api_token is defined`: đúng, vì biến **được khai báo**.
-- `api_token is none`: đúng, vì giá trị là null.
-- `api_token | length > 0`: có thể lỗi với null.
+- `api_token is defined`: true, because the variable **is declared**.
+- `api_token is none`: true, because the value is null.
+- `api_token | length > 0`: may fail on null.
 
-Nếu secret là bắt buộc, nên kiểm tra **cả việc được định nghĩa và có giá trị dùng được**, đồng thời tránh in secret ra log.
+If a secret is required, verify **both that it is defined and has a usable value**, while avoiding printing the secret to logs.
 
-## 9. Quyền file dạng bát phân: luôn quote `mode`
+## 9. Octal File Permissions: Always Quote `mode`
 
-Một lỗi vận hành có hậu quả bảo mật là đặt mode sai do nhầm **số nguyên thập phân** và **quyền POSIX dạng bát phân**.
+An operational bug with security consequences is setting the wrong mode by confusing **decimal integers** with **octal POSIX permissions**.
 
 ~~~yaml
-# NÊN DÙNG: mode là string mô tả quyền octal
-- name: Đặt quyền file config
+# RECOMMENDED: mode as a string representing octal permissions
+- name: Set config file permissions
   ansible.builtin.file:
     path: /etc/example-app/app.conf
     owner: root
     group: root
     mode: "0644"
 
-- name: Đặt quyền thư mục
+- name: Set directory permissions
   ansible.builtin.file:
     path: /etc/example-app
     state: directory
@@ -461,35 +461,35 @@ Một lỗi vận hành có hậu quả bảo mật là đặt mode sai do nhầ
     mode: "0755"
 ~~~
 
-**Tại sao không dùng `mode: 644`?** Giá trị không quote `644` là integer theo cách parse thông thường; module có thể diễn giải integer ấy khác ý định octal. `mode: 0644` cũng phụ thuộc vào quy tắc octal của loader/kiểu dữ liệu và dễ không nhất quán, nhất là khi chuyển YAML sang JSON hoặc khi giá trị đi qua biến.
+**Why not `mode: 644`?** An unquoted `644` is parsed as an integer; the module may interpret that integer differently from octal intent. `mode: 0644` also depends on loader octal rules and data types and is error-prone, especially when converting YAML to JSON or passing values through variables.
 
-Ansible và ansible-lint đều khuyến nghị quote octal values để giá trị rõ ràng hơn. Đối với secret, ví dụ thường là `"0600"`; với directory chỉ owner được truy cập, `"0700"`. **Không chọn mode quá rộng chỉ để làm task chạy thành công.**
+Both Ansible and ansible-lint recommend quoting octal values so they remain unambiguous. For secrets, `"0600"` is common; for owner-only directories, `"0700"`. **Never choose overly broad permissions just to make a task succeed.**
 
-### Quyền file không chỉ là cú pháp
+### File Permissions Are Not Just Syntax
 
-Nếu file chứa private key hoặc token, `"0644"` có thể vẫn **quá rộng** dù parser và module hoàn toàn thành công. Cần đánh giá owner/group/mode theo mục đích, chứ không chỉ kiểm tra file YAML hợp lệ.
+If a file holds a private key or token, `"0644"` may still be **too permissive** even when the parser and module succeed completely. Evaluate owner/group/mode based on purpose, not just YAML validity.
 
-## 10. `-e key=value` và kiểu của extra-vars
+## 10. `-e key=value` and Extra-Vars Types
 
-Đây là nguồn lỗi khó thấy khi chạy playbook từ terminal hoặc CI:
+This is a subtle source of errors when running playbooks from a terminal or CI:
 
 ~~~bash
-# Giá trị extra-vars dạng key=value thường được nhận là string
+# key=value extra-vars are typically parsed as strings
 ansible-playbook -i inventory.ini playbooks/site.yml \
   -e 'app_port=8080 feature_enabled=false'
 ~~~
 
-Trong tình huống này, `app_port` và `feature_enabled` có thể là **strings**, không nhất thiết có kiểu integer/boolean như khai báo trong YAML.
+Here, `app_port` and `feature_enabled` may be **strings**, not necessarily integer/boolean as they would be in YAML.
 
-Cách cấp extra-vars có kiểu rõ ràng:
+Ways to pass typed extra-vars explicitly:
 
 ~~~bash
-# JSON object giữ kiểu số và boolean
+# JSON object preserves numeric and boolean types
 ansible-playbook -i inventory.ini playbooks/site.yml \
   -e '{"app_port":8080,"feature_enabled":false}'
 ~~~
 
-Hoặc file `site-vars.yml`:
+Or a `site-vars.yml` file:
 
 ~~~yaml
 ---
@@ -500,136 +500,136 @@ allowed_hosts:
   - app02
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ansible-playbook -i inventory.ini playbooks/site.yml -e @site-vars.yml
 ~~~
 
-**Không truyền credential literal trong `-e` trên command line.** Password có thể lộ qua shell history, process list hoặc log pipeline. Hãy dùng Vault/secret manager với quyền phù hợp, và không in dữ liệu đã giải mã.
+**Do not pass literal credentials in `-e` on the command line.** Passwords can leak via shell history, process listings, or pipeline logs. Use Vault/a secret manager with appropriate permissions, and never print decrypted data.
 
-### Vì sao không nên ép kiểu bừa bãi?
+### Why Avoid Blind Type Casting?
 
 ~~~yaml
-# Có thể che giấu input sai nếu người viết dùng int với default ngầm
+# Can hide bad input if default conversion masks invalid strings
 port: "{{ input_port | int }}"
 ~~~
 
-Nếu `input_port` là chữ không hợp lệ, filter chuyển kiểu có thể cho ra giá trị mặc định ngoài ý muốn, thay vì báo lỗi rõ. Khi cần chấp nhận số dạng string, kiểm tra regex/chính sách **trước khi chuyển** và dùng `assert` sau chuyển đổi. Nếu schema yêu cầu số nguyên, tốt hơn yêu cầu input là integer ngay từ nguồn.
+If `input_port` is invalid text, the conversion filter can yield an unintended default rather than failing clearly. When accepting numeric strings, validate with regex/policy **before casting** and use `assert` afterward. If the schema requires an integer, prefer requiring an integer at the source.
 
-## 11. Jinja2: YAML hợp lệ chưa chắc biểu thức hợp lệ
+## 11. Jinja2: Valid YAML Does Not Mean Valid Expressions
 
-YAML quyết định cấu trúc trước; Ansible/Jinja2 xử lý template theo ngữ cảnh thực thi. Hai lớp có thể báo lỗi rất khác nhau.
+YAML defines structure first; Ansible/Jinja2 evaluates templates in runtime context. The two layers can report very different errors.
 
-### Ví dụ 1 — Biến bắt đầu một scalar
+### Example 1 — Variable Starting a Scalar
 
 ~~~yaml
-# SAI YAML
+# INVALID YAML
 dest: {{ config_root }}/app.ini
 
-# ĐÚNG YAML
+# VALID YAML
 dest: "{{ config_root }}/app.ini"
 ~~~
 
-### Ví dụ 2 — Điều kiện `when` không cần `{{ ... }}`
+### Example 2 — `when` Conditions Do Not Need `{{ ... }}`
 
 ~~~yaml
-# KHÔNG NÊN: tạo conditional warning
+# AVOID: triggers conditional warning
 when: "{{ feature_enabled }}"
 
-# ĐÚNG nếu feature_enabled thật sự là boolean
+# RIGHT if feature_enabled is truly a boolean
 when: feature_enabled
 
-# Khi dữ liệu đến từ chuỗi và chủ động chấp nhận chuyển đổi
+# When input arrives as a string and conversion is explicitly intended
 when: feature_enabled | bool
 ~~~
 
-Với `when`, `failed_when`, `changed_when`, `until` và `assert.that`, Ansible đã đánh giá biểu thức điều kiện; không chèn `{{ ... }}` như khi dựng nội dung file.
+For `when`, `failed_when`, `changed_when`, `until`, and `assert.that`, Ansible already evaluates them as conditional expressions; do not wrap them in `{{ ... }}` as when templating file contents.
 
-**Đừng dùng `| bool` như phép thay thế cho schema của một API nghiêm ngặt.** Nếu caller phải truyền boolean thực, assert `is boolean` để nhận biết dữ liệu sai kiểu thay vì âm thầm nhận chuỗi.
+**Do not use `| bool` as a substitute for a strict API schema.** If callers must pass a real boolean, assert `is boolean` to catch bad input types instead of silently accepting strings.
 
-### Ví dụ 3 — Biến chưa được định nghĩa
+### Example 3 — Undefined Variables
 
 ~~~yaml
-- name: Kiểm tra biến bắt buộc trước khi sử dụng
+- name: Verify required variable before use
   ansible.builtin.assert:
     that:
       - config_root is defined
-    fail_msg: "Thiếu config_root; kiểm tra inventory và vars_files."
+    fail_msg: "Missing config_root; check inventory and vars_files."
 
-- name: Tạo thư mục cấu hình
+- name: Create config directory
   ansible.builtin.file:
     path: "{{ config_root }}"
     state: directory
     mode: "0755"
 ~~~
 
-`default()` phù hợp với **giá trị tùy chọn** có fallback đã duyệt. Không nên dùng `default('/etc/production')` để che thiếu biến môi trường quan trọng rồi tình cờ ghi vào production path.
+`default()` fits **optional values** with an approved fallback. Do not use `default('/etc/production')` to mask a missing critical environment variable and accidentally write to a production path.
 
-### Ví dụ 4 — Chuỗi chứa dấu Jinja2 thực sự là dữ liệu
+### Example 4 — Strings Containing Literal `{{ ... }}` as Data
 
-Nếu secret hoặc config literal chứa `{{ ... }}`, Ansible có thể cố evaluate ở một số ngữ cảnh. Với dữ liệu đã xác định phải được giữ nguyên, có thể dùng YAML tag `!unsafe`:
+If a secret or literal config contains `{{ ... }}`, Ansible may try to evaluate it in some contexts. For data that must stay literal, you can use the YAML tag `!unsafe`:
 
 ~~~yaml
 literal_template_text: !unsafe '{{ should_remain_literal }}'
 ~~~
 
-`!unsafe` tránh việc template lại chuỗi đó; nó **không** bảo vệ khi chuỗi sau này bị đưa vào shell hoặc nơi có ngữ pháp khác. Không dùng `!unsafe` thay cho kiểm soát secret, biến và quyền thực thi.
+`!unsafe` prevents re-templating that string; it **does not** protect if the string is later passed into a shell or another syntax. Do not use `!unsafe` as a substitute for secret, variable, and execution controls.
 
-## 12. Dữ liệu collection, role và inventory có cấu trúc riêng
+## 12. Collection, Role, and Inventory Files Have Distinct Schemas
 
-**Không phải mọi file YAML trong một dự án Ansible đều có schema giống playbook.**
+**Not every YAML file in an Ansible project shares the playbook schema.**
 
-| File | Root structure thường gặp | Lỗi hay gặp |
+| File | Typical Root Structure | Common Mistakes |
 |---|---|---|
-| `playbooks/site.yml` | Sequence các plays | Bỏ `-` trước play, `tasks` bị viết thành mapping |
-| `roles/myrole/tasks/main.yml` | Sequence các tasks | Thêm `hosts`/`tasks` vào role task file |
-| `roles/myrole/defaults/main.yml` | Mapping biến | Viết dạng list task |
-| `group_vars/all.yml` | Mapping biến | Bọc `vars:` không đúng mục đích |
-| `requirements.yml` cho Galaxy | Mapping chứa `collections`/`roles` dạng list | Viết sai tên key hoặc phiên bản không hợp lệ |
-| YAML inventory | Mapping `all/children/hosts/vars` | Đặt host ở sai cấp hoặc thiếu mapping |
-| `meta/argument_specs.yml` | Mapping theo argument specs schema | Sai loại field hoặc nhầm task structure |
+| `playbooks/site.yml` | Sequence of plays | Omitting `-` before play, writing `tasks` as a mapping |
+| `roles/myrole/tasks/main.yml` | Sequence of tasks | Adding `hosts`/`tasks` into a role task file |
+| `roles/myrole/defaults/main.yml` | Variable mapping | Writing as a task list |
+| `group_vars/all.yml` | Variable mapping | Wrapping inside an unintended `vars:` key |
+| Galaxy `requirements.yml` | Mapping with `collections`/`roles` lists | Misspelling keys or invalid version specs |
+| YAML inventory | `all/children/hosts/vars` mapping | Placing hosts at wrong level or omitting mappings |
+| `meta/argument_specs.yml` | Mapping following argument specs schema | Wrong field types or task-like structure |
 
-### Ví dụ role tasks bị bao sai
+### Example of Mis-Wrapped Role Tasks
 
-**SAI** trong `roles/nginx/tasks/main.yml`:
+**WRONG** in `roles/nginx/tasks/main.yml`:
 
 ~~~yaml
 ---
 - hosts: app_servers
   tasks:
-    - name: Cài Nginx
+    - name: Install Nginx
       ansible.builtin.package:
         name: nginx
         state: present
 ~~~
 
-Role task file phải chứa **sequence task**, không phải sequence play có `hosts`.
+A role task file must contain a **sequence of tasks**, not a play sequence with `hosts`.
 
-**ĐÚNG** trong role:
+**RIGHT** in a role:
 
 ~~~yaml
 ---
-- name: Cài Nginx
+- name: Install Nginx
   ansible.builtin.package:
     name: nginx
     state: present
 ~~~
 
-Playbook gọi role:
+Playbook calling the role:
 
 ~~~yaml
 ---
-- name: Cấu hình app servers
+- name: Configure app servers
   hosts: app_servers
   become: true
   roles:
     - nginx
 ~~~
 
-Đây là lỗi **schema Ansible**, không hẳn là lỗi cú pháp YAML. Parser có thể chấp nhận cả hai ví dụ, nhưng chỉ một cấu trúc phù hợp với loại file mà Ansible đang tải.
+This is an **Ansible schema** error, not strictly a YAML syntax error. The parser may accept both examples, yet only one structure matches the file type Ansible is loading.
 
-### Inventory YAML phải đúng cấu trúc
+### YAML Inventory Must Follow Proper Structure
 
 ~~~yaml
 ---
@@ -645,52 +645,52 @@ all:
         ansible_user: deploy
 ~~~
 
-Các địa chỉ trong `192.0.2.0/24` là địa chỉ tài liệu, không phải máy thật. Thực tế phải bảo vệ inventory và tránh in `ansible_password` trong log CI. Nếu inventory dynamic, lỗi YAML có thể chỉ là một phần; còn có thể có lỗi plugin hoặc nguồn dữ liệu bên ngoài.
+Addresses in `192.0.2.0/24` are documentation addresses, not real machines. In practice, protect inventory files and avoid printing `ansible_password` in CI logs. With dynamic inventory, YAML errors may only be part of the picture; plugins or external data sources can also fail.
 
-## 13. Đọc lỗi thực tế: quy trình từng bước
+## 13. Reading Real Errors: Step-by-Step Workflow
 
-Đừng sửa ngẫu nhiên nhiều dòng cho đến khi `--syntax-check` hết báo lỗi. Áp dụng trình tự:
+Do not randomly edit lines until `--syntax-check` stops complaining. Follow this sequence:
 
-1. **Sao lưu/truy vết bản đang sửa trong Git.** Biết thay đổi nào vừa gây lỗi.
-2. **Đọc trọn phần đầu và cuối thông báo lỗi**, ghi lại file, dòng/cột và nội dung message. Không chỉ copy dòng cuối.
-3. **Xác định lớp lỗi:** YAML parse, Ansible schema, Jinja/undefined, module/runtime.
-4. **Xem block quanh vị trí báo lỗi**: mức thụt dòng, dấu gạch, quote, `: `, ` #`, scalar đa dòng.
-5. **Sửa nhỏ nhất có thể**, không thay nhiều nhóm cấu hình không liên quan.
-6. **Chạy lại kiểm tra tĩnh** trên đúng playbook/inventory/collection.
-7. **Đối chiếu kiểu biến và context**: source của extra-vars, group_vars, host_vars, Vault, Jinja.
-8. **Thử trên lab/staging**, sau đó kiểm tra `--check --diff` trong phạm vi module hỗ trợ.
-9. **Xác minh postconditions** sau khi chạy thật, rồi mới triển khai nhiều máy.
+1. **Back up or track edits in Git.** Know which change introduced the error.
+2. **Read both the start and end of the error message**, noting file, line/column, and message text. Do not copy only the last line.
+3. **Identify the error layer:** YAML parse, Ansible schema, Jinja/undefined, or module/runtime.
+4. **Inspect the block around the reported location:** indentation, dashes, quotes, `: `, ` #`, multi-line scalars.
+5. **Make the minimal fix** without altering unrelated configuration blocks.
+6. **Re-run static checks** against the exact playbook/inventory/collections.
+7. **Check variable types and context:** sources of extra-vars, `group_vars`, `host_vars`, Vault, Jinja.
+8. **Test in lab/staging**, then `--check --diff` within supported module capabilities.
+9. **Verify postconditions** after a real run before rolling out to many machines.
 
-### Các thông báo điển hình và câu hỏi cần hỏi
+### Typical Error Messages and Diagnostic Questions
 
-| Thông báo / dấu hiệu | Chẩn đoán ban đầu | Câu hỏi tiếp theo |
+| Message / Symptom | Initial Diagnosis | Follow-Up Question |
 |---|---|---|
-| `mapping values are not allowed in this context` | Plain scalar có `: ` hoặc mapping sai cấp | Có quên quote `msg`, `name`, URL/text? |
-| `could not find expected ':'` | Mapping key/value chưa hoàn chỉnh | Dấu hai chấm ở dòng trước, quote chưa đóng? |
-| `did not find expected key` | Thụt dòng, dấu quote hoặc block scope | Dòng báo lỗi có nằm dưới đúng `tasks`/module? |
-| `found character '\\t' that cannot start any token` | Tab indent | Editor có tabs ở đầu dòng? |
-| `expected <block end>, but found '-'` | Dấu list ở cấp không hợp lệ | `- name` đang thuộc list nào? |
-| `conflicting action statements` | Một task có nhiều action keys sai cấp | Module có nằm cùng cấp với module khác? |
-| `not a valid attribute for a Play` | Key task bị đặt ở play level | Có quên `tasks:` hoặc thụt sai? |
-| `couldn't resolve module/action` | Module FQCN sai, thiếu collection, import | Đã cài collection tương thích chưa? |
-| `'foo' is undefined` | Biến chưa có tại thời điểm evaluate | Đúng inventory/vars precedence? |
-| `unsupported operand type(s)` | Kiểu biến sai hoặc biểu thức dùng sai toán tử | Có string từ `-e` thay vì integer không? |
-| File quyền khác mong đợi | Octal mode bị parse không rõ | `mode` đã là `"0644"` chưa? |
-| Task chạy dù biến là `"false"` | String vs boolean, conditional coercion | Nguồn biến và schema thực tế? |
+| `mapping values are not allowed in this context` | Plain scalar with `: ` or misplaced mapping | Did you forget to quote `msg`, `name`, URL/text? |
+| `could not find expected ':'` | Incomplete mapping key/value | Missing colon on prior line, unclosed quote? |
+| `did not find expected key` | Indentation, quotes, or block scope | Is the error line directly under `tasks`/module? |
+| `found character '\\t' that cannot start any token` | Tab indentation | Does the editor have leading tabs? |
+| `expected <block end>, but found '-'` | List marker at invalid level | Which list does `- name` belong to? |
+| `conflicting action statements` | Task has multiple action keys at wrong level | Is a module at the same level as another module? |
+| `not a valid attribute for a Play` | Task key placed at play level | Missing `tasks:` or wrong indentation? |
+| `couldn't resolve module/action` | Wrong module FQCN, missing collection, import | Is the compatible collection installed? |
+| `'foo' is undefined` | Variable unavailable at evaluation time | Correct inventory/vars precedence? |
+| `unsupported operand type(s)` | Wrong variable type or invalid operator | Did a string come from `-e` instead of an integer? |
+| File permissions differ from expected | Ambiguous octal mode parsing | Is `mode` quoted like `"0644"`? |
+| Task runs even when var is `"false"` | String vs boolean, conditional coercion | What are the variable source and actual schema? |
 
-Thông điệp cụ thể có thể khác theo `ansible-core`, parser, plugin và phiên bản Python; bảng trên là dấu hiệu định hướng, không phải ánh xạ tuyệt đối.
+Exact messages vary across `ansible-core`, parsers, plugins, and Python versions; this table is a diagnostic guide, not a one-to-one mapping.
 
-## 14. Công cụ kiểm tra: chạy theo mức độ rủi ro tăng dần
+## 14. Verification Tools: Run in Increasing Order of Risk
 
-### 14.1. `yamllint`: cấu trúc YAML và style
+### 14.1. `yamllint`: YAML Structure and Style
 
 ~~~bash
-# Chạy trong thư mục dự án có yamllint được cài
+# Run in a project directory where yamllint is installed
 yamllint playbooks/site.yml
 yamllint group_vars/all.yml
 ~~~
 
-`yamllint` giúp tìm lỗi indentation, trailing spaces, duplicate keys, cú pháp YAML và một số phong cách. Nhưng **YAML hợp lệ không có nghĩa Ansible playbook hợp lệ**. Một số file chứa YAML có cú pháp/kiểu được Ansible chấp nhận nhưng bị lint policy cảnh báo; hãy hiểu cảnh báo và cập nhật policy có kiểm soát.
+`yamllint` catches indentation errors, trailing spaces, duplicate keys, YAML syntax, and style issues. However, **valid YAML does not guarantee a valid Ansible playbook**. Some YAML syntax/types accepted by Ansible trigger lint warnings; understand each warning and update policies deliberately.
 
 ### 14.2. `ansible-playbook --syntax-check`
 
@@ -701,7 +701,7 @@ ansible-playbook \
   --syntax-check
 ~~~
 
-Kiểm tra cấu trúc playbook, module/action ở mức Ansible có thể xác minh và khả năng tải một số dependency. Nó **không thực sự áp dụng trạng thái đích**, không bảo đảm host SSH thành công và không chứng minh mọi template runtime đã được render đúng.
+Checks playbook structure, module/action resolution as far as Ansible can verify statically, and loading of certain dependencies. It **does not apply target state**, does not guarantee SSH will succeed, and does not prove all runtime templates render cleanly.
 
 ### 14.3. `ansible-lint`
 
@@ -709,9 +709,9 @@ Kiểm tra cấu trúc playbook, module/action ở mức Ansible có thể xác 
 ansible-lint playbooks/site.yml
 ~~~
 
-`ansible-lint` kết hợp kiểm tra cú pháp với nhiều quy tắc Ansible/YAML, như FQCN, risky file permissions, lỗi kiểu phổ biến và cấu trúc role. Nó có thể cần collections/inventory/phụ thuộc được cài đủ để load playbook. Lỗi `syntax-check` thường chặn các rule tiếp theo; **sửa parse/load trước rồi mới xử lý style**.
+`ansible-lint` combines syntax checking with Ansible/YAML rules such as FQCN usage, risky file permissions, common type errors, and role structure. It may require collections, inventory, and dependencies to be installed to load the playbook. `syntax-check` failures typically block further rules; **fix parsing/loading first before addressing style**.
 
-### 14.4. Kiểm tra inventory có kiểm soát
+### 14.4. Controlled Inventory Inspection
 
 ~~~bash
 ansible-inventory -i inventories/lab/hosts.yml --graph
@@ -721,38 +721,38 @@ ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/site.yml --list-tasks
 ~~~
 
-Những lệnh này hữu ích để xem scope thực thi. **Tránh xuất `ansible-inventory --list` không giới hạn ra log công khai** vì biến trong inventory có thể chứa credential hoặc thông tin hạ tầng nhạy cảm. Dynamic inventory hoặc plugin vẫn có thể cần thực thi logic trên control node khi đọc inventory; job PR phải chạy trong runner cô lập.
+These commands are useful for inspecting execution scope. **Avoid printing unrestricted `ansible-inventory --list` to public logs**, because inventory variables can hold credentials or sensitive infrastructure data. Dynamic inventory or plugins may still execute logic on the control node when reading inventory; PR jobs must run in isolated runners.
 
-### 14.5. `--check --diff` và staging
+### 14.5. `--check --diff` and Staging
 
 ~~~bash
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/site.yml --check --diff --limit app01
 ~~~
 
-`--check` chỉ mô phỏng ở các module có hỗ trợ; `--diff` có thể chứa dữ liệu bí mật nếu task render file nhạy cảm. Sau khi pass, vẫn cần **chạy thật trên lab/staging** để xác minh mode, checksum, service và hành vi.
+`--check` only simulates modules that support it; `--diff` can expose sensitive data if tasks render secret files. Even after passing, you must **run for real in lab/staging** to verify mode, checksum, services, and behavior.
 
-### Thứ tự hợp lý
+### Logical Order
 
 ~~~mermaid
 flowchart LR
-    A["Review whitespace + quote"] --> B["yamllint"]
+    A["Review whitespace + quotes"] --> B["yamllint"]
     B --> C["syntax-check"]
     C --> D["ansible-lint"]
-    D --> E["Kiểm tra inventory, vars, module docs"]
-    E --> F["check/diff trên lab"]
+    D --> E["Check inventory, vars, module docs"]
+    E --> F["check/diff in lab"]
     F --> G["Apply staging + postconditions"]
 ~~~
 
-Đừng kích hoạt deploy production chỉ vì `syntax-check` thành công. Cần kiểm soát quyền, inventory, secret, network và quy trình phê duyệt tương ứng.
+Never trigger production deployments solely because `syntax-check` passed. Enforce appropriate permissions, inventory, secrets, network, and approval controls.
 
-## 15. Assertions cho kiểu dữ liệu trước khi cấu hình
+## 15. Type Assertions Before Configuration
 
-Để chuyển lỗi từ “task sau này thất bại mơ hồ” thành thông báo rõ ràng, dùng `ansible.builtin.assert` ngay trước thay đổi:
+To turn vague downstream task failures into clear messages, use `ansible.builtin.assert` right before making changes:
 
 ~~~yaml
 ---
-- name: Kiểm tra dữ liệu đầu vào cho ứng dụng mẫu
+- name: Validate input data for sample application
   hosts: app_servers
   gather_facts: false
 
@@ -766,7 +766,7 @@ flowchart LR
       log_level: info
 
   tasks:
-    - name: Xác minh kiểu và phạm vi biến
+    - name: Verify variable types and ranges
       ansible.builtin.assert:
         that:
           - app_port is integer
@@ -778,42 +778,42 @@ flowchart LR
           - app_allowed_hosts is not mapping
           - app_config is mapping
           - app_config.log_level in ['debug', 'info', 'warn', 'error']
-        fail_msg: "Biến đầu vào sai kiểu hoặc ngoài phạm vi hợp lệ."
+        fail_msg: "Input variable has invalid type or is out of range."
         quiet: true
 ~~~
 
-**Điểm quan trọng:**
+**Key points:**
 
-- `app_port is integer` phân biệt số `8080` với chuỗi `"8080"`.
-- `app_enabled is boolean` phân biệt `true` với `"true"`.
-- `sequence` có thể phù hợp với chuỗi trong một số kiểm tra Jinja, nên bổ sung `is not string` và `is not mapping` khi muốn list thực sự.
-- `app_config is mapping` kiểm tra cấu trúc dictionary trước khi truy cập key của nó.
+- `app_port is integer` distinguishes integer `8080` from string `"8080"`.
+- `app_enabled is boolean` distinguishes `true` from `"true"`.
+- `sequence` can match strings in some Jinja tests, so add `is not string` and `is not mapping` when requiring an actual list.
+- `app_config is mapping` checks dictionary structure before accessing its keys.
 
-Với biến có thể chưa khai báo, hãy thêm một assertion `is defined` riêng trước khi dùng giá trị, ví dụ:
+For variables that might be undeclared, add a separate `is defined` assertion before using their values, for example:
 
 ~~~yaml
-- name: Bắt buộc biến env_name phải tồn tại
+- name: Require env_name variable to exist
   ansible.builtin.assert:
     that:
       - env_name is defined
-    fail_msg: "Thiếu env_name."
+    fail_msg: "Missing env_name."
 
-- name: Chỉ cho phép các môi trường đã duyệt
+- name: Allow only approved environments
   ansible.builtin.assert:
     that:
       - env_name in ['lab', 'staging', 'production']
 ~~~
 
-Không in giá trị token/password trong `fail_msg`, `debug` hoặc `register`. Với secret có thể cân nhắc `no_log: true`; nó che output Ansible thông thường, không có nghĩa plaintext không từng xuất hiện trong bộ nhớ.
+Do not print token/password values in `fail_msg`, `debug`, or `register`. For secrets, consider `no_log: true`; it suppresses normal Ansible output, though it does not mean plaintext never existed in memory.
 
-## 16. Case study: sửa một playbook lỗi từng lớp
+## 16. Case Study: Fixing a Multi-Layer Broken Playbook
 
-Ta xét một playbook triển khai file cấu hình ứng dụng mẫu. **Không chạy phiên bản lỗi**.
+Consider a playbook deploying a sample application config file. **Do not run the broken version**.
 
-### 16.1. Bản lỗi — ba lớp trộn lẫn
+### 16.1. Broken Version — Three Layers Mixed Together
 
 ~~~yaml
-# SAI: chỉ đọc để chẩn đoán
+# WRONG: read only for diagnostics
 - name: Deploy demo
   hosts: app_servers
   vars:
@@ -833,25 +833,25 @@ Ta xét một playbook triển khai file cấu hình ứng dụng mẫu. **Khôn
       when: app_enabled
 ~~~
 
-Các vấn đề:
+The issues:
 
-1. `dest_root: {{ config_root }}` bắt đầu scalar bằng `{` nhưng không quote → **lỗi YAML parse**.
-2. `- name: Write config: service` chứa `: ` và không quote cả giá trị → có thể **lỗi YAML parse**.
-3. `content` thụt không đủ so với `ansible.builtin.copy` → **sai cấu trúc mapping/module arguments**.
-4. `app_port: "8080"` là string trong YAML, không phải integer.
-5. `app_enabled: "false"` là string; dùng trực tiếp trong `when` là **sai kiểu/ngữ nghĩa** so với dự định boolean.
-6. `mode: 644` không phải cách ghi rõ quyền bát phân `0644`.
-7. `config_root` chưa chắc được định nghĩa.
-8. Không có kiểm tra file/permission sau copy, cũng không xác minh `demo-app` thật sự tồn tại.
-9. Task restart service có thể không phù hợp lab; không nên tự restart dịch vụ chưa cài.
+1. `dest_root: {{ config_root }}` starts a scalar with `{` without quotes → **YAML parse error**.
+2. `- name: Write config: service` contains `: ` without quoting the value → potential **YAML parse error**.
+3. `content` is under-indented relative to `ansible.builtin.copy` → **invalid mapping/module arguments structure**.
+4. `app_port: "8080"` is a YAML string, not an integer.
+5. `app_enabled: "false"` is a string; using it directly in `when` is a **type/semantic error** compared to the intended boolean.
+6. `mode: 644` does not unambiguously specify octal permission `0644`.
+7. `config_root` may be undefined.
+8. No file/permission check after copying, and no verification that `demo-app` actually exists.
+9. The service restart task may be inappropriate for a lab; do not restart an uninstalled service.
 
-### 16.2. Bản sửa — parse, schema, hành vi
+### 16.2. Fixed Version — Parse, Schema, Behavior
 
-Giả định các máy lab Linux họ Debian có Python và Ansible có thể `become`. Ví dụ cố ý **không restart service thật** để tránh phụ thuộc chưa được tạo.
+Assumes Debian-family Linux lab hosts with Python and working `become`. The example intentionally **omits restarting a real service** to avoid uncreated dependencies.
 
 ~~~yaml
 ---
-- name: Cấu hình file mẫu sau khi kiểm tra đầu vào
+- name: Configure sample file after input validation
   hosts: app_servers
   gather_facts: false
   become: true
@@ -864,7 +864,7 @@ Giả định các máy lab Linux họ Debian có Python và Ansible có thể `
     expected_content: "port={{ app_port }}\nenabled={{ app_enabled | lower }}\n"
 
   pre_tasks:
-    - name: Kiểm tra schema biến trước khi ghi file
+    - name: Validate variable schema before writing file
       ansible.builtin.assert:
         that:
           - config_root is string
@@ -873,25 +873,25 @@ Giả định các máy lab Linux họ Debian có Python và Ansible có thể `
           - app_port >= 1
           - app_port <= 65535
           - app_enabled is boolean
-        fail_msg: "Biến đầu vào chưa đúng kiểu hoặc phạm vi."
+        fail_msg: "Input variables have invalid type or range."
         quiet: true
 
-    - name: Kiểm tra kiểu đối tượng của thư mục đích
+    - name: Check object type of target directory
       ansible.builtin.stat:
         path: "{{ config_root }}"
         follow: false
       register: config_root_before
 
-    - name: Không thay một symlink hoặc file thường bằng thư mục
+    - name: Do not replace a symlink or regular file with a directory
       ansible.builtin.assert:
         that:
           - >
             not config_root_before.stat.exists or
             (config_root_before.stat.isdir | default(false))
-        fail_msg: "Đích /etc/example-diagnostics bị chiếm bởi đối tượng khác."
+        fail_msg: "Target /etc/example-diagnostics is occupied by another object type."
 
   tasks:
-    - name: Tạo thư mục cấu hình
+    - name: Create config directory
       ansible.builtin.file:
         path: "{{ config_root }}"
         state: directory
@@ -899,7 +899,7 @@ Giả định các máy lab Linux họ Debian có Python và Ansible có thể `
         group: root
         mode: "0755"
 
-    - name: Ghi file cấu hình mẫu
+    - name: Write sample config file
       ansible.builtin.copy:
         content: "{{ expected_content }}"
         dest: "{{ config_root }}/app.conf"
@@ -907,7 +907,7 @@ Giả định các máy lab Linux họ Debian có Python và Ansible có thể `
         group: root
         mode: "0644"
 
-    - name: Đọc file sau khi apply thật
+    - name: Read file after real apply
       ansible.builtin.stat:
         path: "{{ config_root }}/app.conf"
         checksum_algorithm: sha256
@@ -915,70 +915,70 @@ Giả định các máy lab Linux họ Debian có Python và Ansible có thể `
       register: config_after
       when: not ansible_check_mode
 
-    - name: Xác minh file và kiểu, quyền, checksum
+    - name: Verify file type, permissions, and checksum
       ansible.builtin.assert:
         that:
           - config_after.stat.isreg | default(false)
           - config_after.stat.mode | default('') == '0644'
           - config_after.stat.pw_name | default('') == 'root'
           - config_after.stat.checksum | default('') == (expected_content | hash('sha256'))
-        fail_msg: "File được ghi nhưng không đạt postconditions."
+        fail_msg: "File was written but failed postconditions."
       when: not ansible_check_mode
 ~~~
 
-**Tại sao bản sửa an toàn hơn?**
+**Why is the fixed version safer?**
 
-- `app_port` là số thật, `app_enabled` là boolean thật; assertions yêu cầu đúng kiểu trước khi tạo file.
-- `config_root` cố định dưới `/etc`, không nhận đường dẫn tùy ý từ người dùng.
-- `copy.content` được dựng từ dữ liệu có kiểm tra; Jinja2 render cổng và boolean theo cấu trúc mong muốn.
-- `mode` được quote theo octal notation.
-- `stat follow: false` xác minh đích thư mục không phải symlink trước khi ghi.
-- Postcondition so checksum SHA-256, loại file, mode và owner; không chỉ nhìn `changed`.
-- `when: not ansible_check_mode` tránh kết luận sai khi `--check` chưa tạo file thực.
-- `serial: 1` giúp áp dụng từng host. Đây là điều kiện giảm tác động, không thay thế kiểm thử dịch vụ hoặc rollback.
+- `app_port` is a real integer and `app_enabled` is a real boolean; assertions enforce types before file creation.
+- `config_root` is fixed under `/etc`, not accepting arbitrary user paths.
+- `copy.content` is built from validated data; Jinja2 renders port and boolean in the expected format.
+- `mode` is quoted using octal notation.
+- `stat follow: false` verifies the target directory is not a symlink before writing.
+- Postconditions verify SHA-256 checksum, file type, mode, and owner rather than relying solely on `changed`.
+- `when: not ansible_check_mode` avoids false conclusions when `--check` has not actually created the file.
+- `serial: 1` applies one host at a time. This reduces blast radius, though it does not replace service testing or rollback.
 
-**Giới hạn ví dụ:** Nếu `config_root` có thể bị một tiến trình khác thay đổi giữa `stat` và `file/copy`, vẫn có race; cần kiểm soát owner/quyền của thư mục cha, không chạy trên cây writable bởi user không tin cậy. Nội dung này là file cấu hình **không có secret**; với token/password cần mode hẹp hơn và `no_log`/`diff: false` phù hợp.
+**Example limitations:** If `config_root` can be modified by another process between `stat` and `file/copy`, a race still exists; control parent directory ownership/permissions and do not run under trees writable by untrusted users. This file contains **no secrets**; tokens/passwords require narrower modes and appropriate `no_log`/`diff: false`.
 
-### 16.3. Kiểm tra trước khi apply
+### 16.3. Checks Before Applying
 
-Giả sử file được lưu là `playbooks/diagnostics-demo.yml` và inventory lab là `inventory.ini`:
+Assume the file is saved as `playbooks/diagnostics-demo.yml` and the lab inventory is `inventory.ini`:
 
 ~~~bash
-# Kiểm tra YAML và chính sách style
+# Check YAML and style policy
 yamllint playbooks/diagnostics-demo.yml
 
-# Kiểm tra playbook/module load
+# Check playbook/module loading
 ansible-playbook -i inventory.ini \
   playbooks/diagnostics-demo.yml --syntax-check
 
-# Chạy linter Ansible
+# Run Ansible linter
 ansible-lint playbooks/diagnostics-demo.yml
 
-# Mô phỏng thay đổi ở một host lab
+# Simulate changes on one lab host
 ansible-playbook -i inventory.ini \
   playbooks/diagnostics-demo.yml --check --diff --limit app01
 
-# Sau khi đã kiểm tra môi trường lab, mới apply thật
+# Only apply for real after validating the lab environment
 ansible-playbook -i inventory.ini \
   playbooks/diagnostics-demo.yml --limit app01
 ~~~
 
-Lưu ý việc chạy `--check` không chứng minh file cuối đã có; hãy chạy postcondition sau lần áp dụng thật. `--diff` có thể hiện nội dung file nên không dùng bừa bãi với secret.
+Note that running `--check` does not prove the final file exists; run postconditions after the real apply. `--diff` can display file contents, so do not use it carelessly with secrets.
 
-## 17. Lỗi khó thấy khác: duplicate keys, anchors và merge
+## 17. Other Subtle Errors: Duplicate Keys, Anchors, and Merges
 
-### Duplicate mapping keys
+### Duplicate Mapping Keys
 
 ~~~yaml
-# SAI: cùng một key xuất hiện hai lần
+# WRONG: same key appears twice
 vars:
   app_port: 8080
   app_port: 9090
 ~~~
 
-Một số parser có thể chấp nhận và dùng giá trị sau cùng, hoặc cảnh báo/lỗi tùy cấu hình. Không dựa vào hành vi đó; **mỗi mapping key nên chỉ xuất hiện một lần**. `ansible-lint`/`yamllint` có thể giúp phát hiện duplicate keys, giảm nguy cơ biến bị ghi đè âm thầm.
+Some parsers accept this and use the last value, or warn/fail depending on configuration. Never rely on that behavior; **each mapping key should appear only once**. `ansible-lint`/`yamllint` help detect duplicate keys, reducing the risk of silent variable overrides.
 
-### YAML anchors và aliases
+### YAML Anchors and Aliases
 
 ~~~yaml
 ---
@@ -992,67 +992,67 @@ example_file:
   path: /etc/example-app/app.conf
 ~~~
 
-Đây là ví dụ YAML mapping có dùng anchor `&common_options`, alias `*common_options` và merge key `<<`. Khi được loader hỗ trợ, chúng có thể giảm trùng lặp dữ liệu. Tuy nhiên:
+This demonstrates a YAML mapping using anchor `&common_options`, alias `*common_options`, and merge key `<<`. When supported by the loader, they can reduce data duplication. However:
 
-- Anchor/alias có phạm vi tài liệu YAML; không dùng như cách tham chiếu biến Ansible giữa các file khác nhau.
-- Các file/tool khác YAML có thể áp dụng quy tắc loader khác nhau.
-- Khi debug, hãy xác định giá trị **sau merge**, không chỉ đọc block gốc.
-- Khi mô hình Ansible phức tạp, Jinja2 vars/defaults hoặc cấu trúc role rõ ràng thường dễ bảo trì hơn việc lạm dụng alias.
+- Anchors/aliases are scoped to a single YAML document; do not use them to reference Ansible variables across separate files.
+- Different YAML tools/files may apply different loader rules.
+- When debugging, inspect the **post-merge** value, not only the base block.
+- For complex Ansible models, clear Jinja2 vars/defaults or role structures are usually easier to maintain than overusing aliases.
 
-### Lists vs dictionaries ở vị trí cần list
+### Lists vs Dictionaries Where a List Is Required
 
 ~~~yaml
-# SAI về cấu trúc Ansible: tasks không phải list
+# INVALID Ansible structure: tasks is not a list
 tasks:
   name: Ping
   ansible.builtin.ping:
 
-# ĐÚNG
+# VALID
 tasks:
   - name: Ping
     ansible.builtin.ping:
 ~~~
 
-YAML có thể parse cả hai, nhưng Ansible yêu cầu `tasks` là sequence. Đây là ví dụ tiêu biểu về lý do **không dừng ở yamllint**.
+YAML can parse both, but Ansible requires `tasks` to be a sequence. This is a classic example of why you should **not stop at yamllint**.
 
-## 18. Những tình huống thực tế đáng lưu ý
+## 18. Notable Real-World Scenarios
 
-### Tình huống A — YAML có biến kiểu string và điều kiện “ngược”
+### Scenario A — YAML String Variable and "Inverted" Condition
 
 ~~~yaml
 vars:
   should_restart: "false"
 
 tasks:
-  - name: Restart service nếu được phép
+  - name: Restart service if allowed
     ansible.builtin.service:
       name: nginx
       state: restarted
     when: should_restart
 ~~~
 
-Biến `"false"` là string, không phải boolean. Các phiên bản Ansible có thể cảnh báo hoặc xử lý điều kiện không boolean khác nhau; **không dựa vào sự ép kiểu ngầm**. Sửa nguồn:
+`"false"` is a string, not a boolean. Different Ansible versions may warn or evaluate non-boolean conditions differently; **do not rely on implicit coercion**. Fix the source:
 
 ~~~yaml
 vars:
   should_restart: false
 ~~~
 
-Và nếu biến do CI cấp, validate `is boolean` hoặc quy ước chuyển đổi rõ ràng.
+And if CI supplies the variable, validate `is boolean` or apply explicit conversion conventions.
 
-### Tình huống B — Trailing whitespace không làm syntax fail nhưng làm lint fail
+### Scenario B — Trailing Whitespace Passes Syntax Check but Fails Lint
 
 ~~~yaml
-# Một file có khoảng trắng ở cuối dòng có thể vẫn parse được.
-# Editor có thể hiển thị trailing spaces khi bật "render whitespace".
+# A file with trailing spaces at end of lines can still parse.
+# Editors can display trailing spaces when "render whitespace" is enabled.
 ~~~
 
-Đây là lỗi style cần dọn cho nhất quán, không phải bằng chứng task sai. `yamllint` và quy tắc YAML của `ansible-lint` có thể giúp chặn chúng từ CI.
+This is a style issue to clean up for consistency, not evidence of a broken task. `yamllint` and `ansible-lint` YAML rules catch this in CI.
 
-### Tình huống C — YAML parser thành công nhưng module yêu cầu string/list
+### Scenario C — YAML Parser Succeeds, Yet Module Expects String/List
 
 ~~~yaml
-- name: Ví dụ kỳ vọng danh sách package
+- name: Example expecting a package list
   ansible.builtin.package:
     name:
       - nginx
@@ -1060,22 +1060,22 @@ Và nếu biến do CI cấp, validate `is boolean` hoặc quy ước chuyển �
     state: present
 ~~~
 
-Đa số module cho phép một số dạng input, nhưng từng argument có **schema của module riêng**. Xem `ansible-doc -t module ansible.builtin.package` hoặc tài liệu collection đang dùng. Không tự đoán vì YAML hợp lệ nên module chấp nhận mọi kiểu.
+Most modules accept multiple input forms, but each argument has **its own module schema**. Consult `ansible-doc -t module ansible.builtin.package` or your collection's documentation. Do not assume a module accepts any type simply because the YAML is valid.
 
-### Tình huống D — Ký tự đặc biệt trong SSH key hoặc mật khẩu Vault
+### Scenario D — Special Characters in SSH Keys or Vault Passwords
 
-Không paste secret vào YAML plaintext chỉ để vượt lỗi quote. Dùng Vault:
+Do not paste secrets into plaintext YAML just to work around quoting issues. Use Vault:
 
 ~~~bash
-# Cấp Vault password bằng prompt, không đưa plaintext secret vào history
+# Supply Vault password via prompt to avoid putting plaintext secrets in shell history
 ansible-vault create --vault-id prod@prompt group_vars/production/vault.yml
 ~~~
 
-Trước khi đặt dữ liệu bí mật vào vars, bảo đảm giá trị có format và kiểu đúng; secret có ký tự `#`, `:`, dấu quote hoặc `{{ ... }}` cần được xử lý đúng dưới dạng string literal. Không dùng `debug: var=ansible_password` hoặc gửi nội dung Vault đã giải mã lên log CI.
+Before storing secret data in vars, ensure the value has the right format and type; secrets containing `#`, `:`, quotes, or `{{ ... }}` must be handled properly as string literals. Never use `debug: var=ansible_password` or send decrypted Vault contents to CI logs.
 
-### Tình huống E — Lỗi đến từ collection/plugin chứ không phải YAML
+### Scenario E — Error Comes from Collection/Plugin Rather Than YAML
 
-Thông báo `couldn't resolve module/action 'vendor.collection.module'` không nhất thiết liên quan dấu nháy. Có thể collection chưa được cài, FQCN sai, version yêu cầu mới, dependency hoặc execution environment khác. Kiểm tra:
+`couldn't resolve module/action 'vendor.collection.module'` is not necessarily a quoting issue. The collection might not be installed, the FQCN may be wrong, a newer version may be required, or dependencies/execution environments may differ. Check:
 
 ~~~bash
 ansible --version
@@ -1083,74 +1083,74 @@ ansible-galaxy collection list
 ansible-doc -t module ansible.builtin.copy
 ~~~
 
-Không cài collection tùy ý lên production Controller để sửa một lỗi. Hãy cập nhật `requirements.yml` và EE image có kiểm soát, test trước khi phát hành.
+Do not install collections ad hoc onto a production Controller to fix an error. Update `requirements.yml` and the EE image in a controlled manner and test before releasing.
 
-### Tình huống F — Playbook chạy được từ laptop nhưng CI lỗi
+### Scenario F — Playbook Works on Laptop but Fails in CI
 
-Khác biệt thường gồm:
+Common differences include:
 
-- Phiên bản `ansible-core`, Jinja2, PyYAML hoặc collections.
-- File path tương đối, thư mục làm việc và `ansible.cfg` khác nhau.
-- CI truyền extra-vars bằng `key=value` thay vì JSON/YAML, dẫn đến sai kiểu.
-- Inventory/host_vars được tải khác nhau, hoặc có biến ưu tiên cao hơn.
-- Chứng chỉ/SSH key/WinRM credential hoặc network riêng.
-- Runner có policy lint chặt hơn cấu hình của laptop.
+- Versions of `ansible-core`, Jinja2, PyYAML, or collections.
+- Relative file paths, working directory, and different `ansible.cfg`.
+- CI passing extra-vars via `key=value` instead of JSON/YAML, causing wrong types.
+- Different inventory/`host_vars` loading or higher-precedence variables.
+- Certificates/SSH keys/WinRM credentials or isolated networks.
+- Runner enforcing stricter lint policies than the laptop setup.
 
-Để giảm sai khác, dùng **Execution Environment cố định theo image digest** trên laptop, CI và Controller, cùng project Git commit và manifest dependency đã được duyệt. Nhưng kể cả cùng EE, inventory, secret, network và target state vẫn cần kiểm tra.
+To minimize drift, use a **fixed Execution Environment pinned by image digest** across laptops, CI, and Controller, alongside approved Git commits and dependency manifests. Even with the same EE, inventory, secrets, network, and target state must still be verified.
 
-## 19. Checklist sửa YAML trước khi mở pull request
+## 19. YAML Pre-Pull-Request Checklist
 
-| Câu hỏi kiểm tra | Việc cần làm |
+| Check Question | Required Action |
 |---|---|
-| Indent chỉ dùng spaces và có một quy ước? | Bật whitespace, chạy yamllint |
-| Mỗi sequence có dấu `-` đúng cấp? | Kiểm tra plays, tasks, loops và values |
-| Có text chứa `: ` hoặc ` #` không? | Quote toàn scalar |
-| Giá trị bắt đầu `{{ ... }}` đã được quote? | Dùng `"{{ var }}"` hoặc `'{{ var }}'` hợp lệ |
-| Có đường dẫn Windows chứa backslash? | Dùng nháy đơn hoặc escape nháy kép |
-| `|`/`>` có đúng yêu cầu newline? | So nội dung output và checksum |
-| Boolean viết `true`/`false`, không phải `"false"`? | Kiểm tra schema type |
-| Số phiên bản, mã bắt đầu bằng 0 có được quote? | Tránh coercion không mong muốn |
-| Mode POSIX ở dạng `"0644"`/`"0755"`? | Đánh giá luôn quyền thực tế |
-| Mọi `tasks` là list, `vars` là mapping? | Phân biệt schema từng loại file |
-| Extra-vars từ CI có giữ kiểu? | Dùng JSON hoặc `-e @vars.yml` |
-| Có duplicate keys hoặc alias khó hiểu? | Bật rule lint và review |
-| `when`, `failed_when`, `assert.that` không chèn `{{ }}`? | Viết biểu thức Jinja trực tiếp |
-| Có biến bắt buộc bị undefined/null? | Preflight assertions, fallback có chủ đích |
-| `yamllint`, `--syntax-check`, `ansible-lint` pass? | Chặn merge khi lỗi |
-| Có thử trên lab và kiểm tra postconditions? | Không dừng ở kiểm tra syntax |
-| Output/diff/log có thể chứa secret? | Bật no_log/diff false phù hợp, bảo vệ CI |
+| Does indentation use spaces only with one convention? | Enable whitespace display, run yamllint |
+| Does every sequence have `-` at the right level? | Check plays, tasks, loops, and values |
+| Does any text contain `: ` or ` #`? | Quote the entire scalar |
+| Are values starting with `{{ ... }}` quoted? | Use valid `"{{ var }}"` or `'{{ var }}'` |
+| Are there Windows paths with backslashes? | Use single quotes or escape double quotes |
+| Do `|`/`>` blocks match newline requirements? | Compare rendered content and checksums |
+| Are booleans written `true`/`false`, not `"false"`? | Validate schema types |
+| Are version numbers or leading-zero codes quoted? | Avoid unwanted coercion |
+| Are POSIX modes formatted as `"0644"`/`"0755"`? | Also review actual permissions needed |
+| Are all `tasks` lists and all `vars` mappings? | Distinguish schemas per file type |
+| Do CI extra-vars preserve types? | Use JSON or `-e @vars.yml` |
+| Are there duplicate keys or confusing aliases? | Enable lint rules and review |
+| Are `when`, `failed_when`, `assert.that` free of `{{ }}`? | Write Jinja expressions directly |
+| Could required variables be undefined/null? | Preflight assertions, intentional fallbacks |
+| Do `yamllint`, `--syntax-check`, `ansible-lint` pass? | Block merge on failure |
+| Tested in lab with postconditions checked? | Do not stop at syntax checking |
+| Could output/diff/logs contain secrets? | Set `no_log`/`diff: false` appropriately, protect CI |
 
-## 20. Bài thực hành
+## 20. Practice Exercises
 
-### Bài 1 — Tìm lỗi thụt dòng
+### Exercise 1 — Find the Indentation Error
 
-Cho snippet:
+Given the snippet:
 
 ~~~yaml
 - name: Lab
   hosts: app_servers
   tasks:
-    - name: Tạo thư mục
+    - name: Create directory
     ansible.builtin.file:
       path: /tmp/demo
       state: directory
 ~~~
 
-Hãy sửa để `ansible.builtin.file` là action của task và arguments nằm dưới module. Giải thích mối quan hệ giữa `tasks`, `- name` và `path`.
+Fix it so `ansible.builtin.file` is the task action and its arguments sit under the module. Explain the relationship between `tasks`, `- name`, and `path`.
 
-### Bài 2 — Tìm lỗi quote và `: `
+### Exercise 2 — Find the Quoting and `: ` Error
 
 ~~~yaml
-- name: Báo trạng thái
+- name: Report status
   ansible.builtin.debug:
     msg: Result: config updated # ok
 ~~~
 
-Viết lại để output chứa nguyên văn `Result: config updated # ok` và không bị YAML hiểu thành mapping/comment.
+Rewrite it so the output contains the exact text `Result: config updated # ok` without YAML interpreting it as a mapping or comment.
 
-### Bài 3 — Dự đoán kiểu của YAML values
+### Exercise 3 — Predict Types of YAML Values
 
-Hãy phân loại các giá trị sau thành string, integer, boolean, float hoặc null theo kỳ vọng của loader Ansible, rồi chỉ rõ giá trị nào cần quote để giữ nguyên text:
+Classify the following values as string, integer, boolean, float, or null as expected by Ansible's loader, and indicate which values require quotes to stay text:
 
 ~~~yaml
 port: 8080
@@ -1162,7 +1162,7 @@ optional: null
 label: "on"
 ~~~
 
-### Bài 4 — Phân biệt lỗi parse và lỗi schema
+### Exercise 4 — Distinguish Parse Errors from Schema Errors
 
 ~~~yaml
 ---
@@ -1173,56 +1173,56 @@ label: "on"
     ansible.builtin.ping:
 ~~~
 
-YAML có thể parse không? Ansible có chấp nhận `tasks` là mapping không? Hãy sửa rồi kiểm tra bằng `--syntax-check`.
+Can YAML parse this? Does Ansible accept `tasks` as a mapping? Fix it and verify with `--syntax-check`.
 
-### Bài 5 — Kiểm tra kiểu extra-vars
+### Exercise 5 — Verify Extra-Vars Types
 
-Viết một playbook dùng `assert` yêu cầu `app_port is integer` và `app_enabled is boolean`. So sánh khi chạy bằng `-e 'app_port=8080 app_enabled=false'` với `-e '{"app_port":8080,"app_enabled":false}'`. Giải thích vì sao kết quả khác nhau.
+Write a playbook using `assert` requiring `app_port is integer` and `app_enabled is boolean`. Compare running with `-e 'app_port=8080 app_enabled=false'` versus `-e '{"app_port":8080,"app_enabled":false}'`. Explain why the results differ.
 
-### Bài 6 — Chẩn đoán mode file
+### Exercise 6 — Diagnose File Mode
 
-Một task dùng `mode: 644` cho file chứa token. Hãy nêu hai vấn đề riêng: **kiểu và cơ số** của giá trị YAML, và **quyền 0644 không phù hợp cho secret**. Viết lại với mode phù hợp, owner/group, Vault và output không lộ dữ liệu.
+A task uses `mode: 644` for a file containing a token. State two separate issues: **type and base** of the YAML value, and **why 0644 permissions are inappropriate for a secret**. Rewrite it with the proper mode, owner/group, Vault, and non-leaking output.
 
-### Bài 7 — Phân biệt `|` và `>`
+### Exercise 7 — Distinguish `|` and `>`
 
-Tạo hai task `copy.content`, một dùng `|` và một dùng `>-`, với hai dòng text. So sánh số ký tự xuống dòng trong file kết quả và checksum. Trả lời vì sao việc này quan trọng cho file cấu hình.
+Create two `copy.content` tasks, one using `|` and one using `>-`, with two lines of text. Compare the newline counts in the resulting files and their checksums. Explain why this matters for configuration files.
 
-### Bài 8 — Chẩn đoán playbook nhiều lỗi
+### Exercise 8 — Diagnose a Multi-Error Playbook
 
-Dùng bản lỗi ở mục 16, sửa tuần tự: YAML parse → thụt dòng → kiểu biến → mode → preflight → postcondition. Ghi rõ mỗi lần sửa giải quyết lỗi thuộc **tầng** nào.
+Using the broken version from Section 16, fix sequentially: YAML parse → indentation → variable types → mode → preflight → postconditions. Note which **layer** each fix resolves.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. YAML parser báo lỗi tại dòng N có chứng minh dòng N luôn là nguyên nhân gốc?
-2. Vì sao Tab không thể dùng làm YAML indentation?
-3. Khi nào nên quote một plain scalar chứa dấu hai chấm?
-4. `"false"` có phải boolean không?
-5. Vì sao `mode: "0644"` an toàn hơn `mode: 644`?
-6. Dùng `-e key=value` có giữ kiểu boolean nguyên vẹn như file YAML không?
-7. Khi giá trị bắt đầu bằng `{{ some_var }}`, cần làm gì?
-8. Vì sao `when` không cần cặp `{{ }}`?
-9. Khác nhau giữa `shell: |` và `shell: >` là gì?
-10. `yamllint` pass có đồng nghĩa Ansible module sẽ chạy đúng?
-11. `--syntax-check` có kiểm tra service đã hoạt động trên host không?
-12. Vì sao nên kiểm tra hậu điều kiện dù playbook đã có `changed: true`?
+1. Does a YAML parser reporting an error on line N prove line N is always the root cause?
+2. Why cannot Tab characters be used for YAML indentation?
+3. When should a plain scalar containing a colon be quoted?
+4. Is `"false"` a boolean?
+5. Why is `mode: "0644"` safer than `mode: 644`?
+6. Does `-e key=value` preserve boolean types the same way a YAML file does?
+7. What must be done when a value begins with `{{ some_var }}`?
+8. Why does `when` not need `{{ }}`?
+9. What is the difference between `shell: |` and `shell: >`?
+10. Does passing `yamllint` guarantee Ansible modules will run properly?
+11. Does `--syntax-check` check whether a service is running on a host?
+12. Why check postconditions even when a playbook reports `changed: true`?
 
-**Gợi ý trả lời:** (1) Không; (2) YAML dùng spaces cho indentation; (3) khi có `: ` hoặc dễ nhập nhằng; (4) không, là string; (5) tránh nhầm integer/octal và giữ cú pháp rõ; (6) thường không, giá trị dạng string; (7) quote toàn scalar; (8) điều kiện đã là biểu thức Jinja; (9) literal giữ dòng, folded gộp nhiều newline; (10) không; (11) không; (12) trạng thái báo của module không chứng minh kết quả vận hành thật.
+**Answer Key:** (1) No; (2) YAML uses spaces for indentation; (3) when `: ` is present or ambiguous; (4) no, it is a string; (5) avoids integer/octal confusion and keeps syntax explicit; (6) usually no, values become strings; (7) quote the entire scalar; (8) conditionals are already Jinja expressions; (9) literal preserves lines, folded collapses most newlines; (10) no; (11) no; (12) a module's reported status does not prove actual operational state.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Các lỗi YAML trong Ansible không chỉ là chuyện dấu cách hoặc dấu nháy. Một bản YAML có thể **parse thành công mà vẫn sai cấu trúc playbook**, và playbook có thể **qua syntax-check nhưng sai kiểu dữ liệu khi chạy**. Những lỗi như boolean bị biến thành string, file mode không được quote, thông số bị extra-vars ghi đè hoặc Jinja2 render sai có thể tạo hậu quả hạ tầng nghiêm trọng.
+YAML errors in Ansible are not merely about spaces or quotes. Valid YAML can **parse cleanly yet have an invalid playbook schema**, and a playbook can **pass syntax-check yet carry wrong data types at runtime**. Mistakes such as booleans becoming strings, unquoted file modes, variables overridden by extra-vars, or misrendered Jinja2 can cause serious infrastructure consequences.
 
-Hãy xử lý theo trình tự: **xác định tầng lỗi → xem block liên quan → sửa nhỏ nhất → lint → syntax-check → xác minh kiểu biến → check/diff có kiểm soát → thử lab/staging → hậu kiểm**. Kết hợp quy ước indentation, quoting, asserts, Vault và Execution Environment cố định để dự án Ansible dễ đọc, dễ kiểm thử và vận hành nhất quán trên nhiều máy.
+Handle them sequentially: **identify error layer → inspect surrounding block → minimal fix → lint → syntax-check → verify variable types → controlled check/diff → test in lab/staging → postconditions**. Combine consistent indentation, quoting, assertions, Vault, and a pinned Execution Environment so Ansible projects remain readable, testable, and reliable across many hosts.
 
-## Tài liệu chính thức để đọc thêm
+## Official Documentation for Further Reading
 
-- [Ansible — YAML Syntax](https://docs.ansible.com/projects/ansible/latest/reference_appendices/YAMLSyntax.html): mapping, sequence, dấu nháy, `: `, ` #`, block scalar và gotchas.
-- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): quote biến Jinja2, kiểu dữ liệu, nơi khai báo và precedence.
-- [Ansible — Advanced playbook syntax](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_advanced_syntax.html): `!unsafe` và cú pháp YAML nâng cao.
-- [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `failed_when`, `changed_when`, expressions và thông báo lỗi.
-- [Ansible — `ansible.builtin.assert`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): kiểm tra schema và điều kiện tiên quyết.
-- [Ansible — `ansible.builtin.stat`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html): xác minh file, mode, owner và checksum.
-- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): giới hạn kiểm tra trước khi thực thi.
-- [Ansible Lint — YAML rule](https://docs.ansible.com/projects/lint/rules/yaml/): quy tắc indentation, duplicate keys, octal values và truthy values.
-- [Ansible Lint — Syntax-check rule](https://docs.ansible.com/projects/lint/rules/syntax-check/): điều kiện tải playbook hợp lệ trước các bước lint tiếp theo.
-- [Ansible — Windows path formatting](https://docs.ansible.com/projects/ansible/latest/os_guide/windows_usage.html): xử lý dấu backslash và dấu nháy trong Windows YAML.
+- [Ansible — YAML Syntax](https://docs.ansible.com/projects/ansible/latest/reference_appendices/YAMLSyntax.html): mappings, sequences, quotes, `: `, ` #`, block scalars, and gotchas.
+- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): quoting Jinja2 variables, data types, variable locations, and precedence.
+- [Ansible — Advanced playbook syntax](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_advanced_syntax.html): `!unsafe` and advanced YAML syntax.
+- [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `failed_when`, `changed_when`, expressions, and error messages.
+- [Ansible — `ansible.builtin.assert`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): schema and precondition checks.
+- [Ansible — `ansible.builtin.stat`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html): verifying files, modes, owners, and checksums.
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): limits of pre-execution simulation.
+- [Ansible Lint — YAML rule](https://docs.ansible.com/projects/lint/rules/yaml/): indentation, duplicate keys, octal values, and truthy values rules.
+- [Ansible Lint — Syntax-check rule](https://docs.ansible.com/projects/lint/rules/syntax-check/): valid playbook loading prerequisites for further lint rules.
+- [Ansible — Windows path formatting](https://docs.ansible.com/projects/ansible/latest/os_guide/windows_usage.html): handling backslashes and quotes in Windows YAML.

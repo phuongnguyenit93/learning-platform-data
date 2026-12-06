@@ -1,45 +1,45 @@
-# Thiết lập USER, quyền tệp và COPY với tùy chọn chown
+# Setting USER, File Permissions, and COPY with the chown Option
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Dockerfile không chỉ đóng gói mã nguồn và dependency thành image. Nó còn xác định danh tính người dùng chạy ứng dụng và quyền sở hữu của các file trong filesystem. Hai nhóm chỉ thị quan trọng là **USER** và **COPY --chown**.
+A Dockerfile does more than package source code and dependencies into an image. It also defines the user identity that runs the application and the ownership of files in the filesystem. Two key directive groups here are **USER** and **COPY --chown**.
 
-USER xác định user và group mặc định cho các lệnh RUN tiếp theo trong quá trình build, đồng thời xác định danh tính mặc định của tiến trình khi container khởi chạy qua CMD hoặc ENTRYPOINT. COPY --chown đặt chủ sở hữu và nhóm sở hữu cho file hoặc thư mục được sao chép vào image. Kết hợp đúng hai chỉ thị này giúp ứng dụng chạy với quyền tối thiểu, đọc được file cần thiết và ghi dữ liệu vào đúng thư mục.
+USER sets the default user and group for subsequent RUN commands during the build, as well as the default process identity when the container starts via CMD or ENTRYPOINT. COPY --chown sets the owner and owning group for files or directories copied into the image. Properly combining these two directives enables the application to run with least privilege, read necessary files, and write data to the intended directories.
 
-Nếu chỉ chuyển sang user không đặc quyền mà không chuẩn bị quyền thư mục, ứng dụng có thể không đọc được cấu hình, không ghi được log hoặc không tạo được file tạm. Ngược lại, nếu để ứng dụng chạy bằng root hoặc cấp quyền ghi quá rộng, một lỗi trong ứng dụng có thể gây ảnh hưởng lớn hơn đến filesystem của container và các volume được mount.
+Switching to an unprivileged user without preparing directory permissions can prevent the application from reading configuration, writing logs, or creating temporary files. Conversely, leaving the application running as root or granting overly broad write permissions increases the potential impact on the container filesystem and mounted volumes if the application is compromised.
 
-Bài học thuộc chương **Viết Dockerfile và cấu hình khởi chạy ứng dụng** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Writing Dockerfiles and Startup Configuration** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích USER tác động đến các lệnh build và tiến trình chạy container như thế nào.
-- Phân biệt user/group bên trong image với tài khoản trên host.
-- Hiểu quyền sở hữu UID/GID và các quyền đọc, ghi, thực thi của filesystem Linux.
-- Dùng COPY --chown để đặt owner và group ngay khi sao chép file vào image.
-- Phân biệt tên user/group với UID/GID số trong tùy chọn chown.
-- Thiết kế Dockerfile tạo thư mục và cấp quyền cho ứng dụng chạy non-root.
-- Nhận biết lỗi permission thường gặp với file trong image và bind mount.
-- Áp dụng nguyên tắc least privilege cho image nhiều stage và môi trường triển khai.
+- Explain how USER affects build commands and running container processes.
+- Distinguish users/groups inside an image from accounts on the host.
+- Understand UID/GID ownership and Linux filesystem read, write, and execute permissions.
+- Use COPY --chown to set owner and group as files are copied into the image.
+- Distinguish user/group names from numeric UID/GID in the chown option.
+- Design a Dockerfile that creates directories and sets permissions for non-root application execution.
+- Identify common permission errors with image files and bind mounts.
+- Apply the least privilege principle across multi-stage images and deployment environments.
 
-## USER trong Dockerfile
+## USER in a Dockerfile
 
-### USER xác định danh tính thực thi
+### USER sets the execution identity
 
-Chỉ thị USER có dạng:
+The USER instruction takes the form:
 
     USER <user>[:<group>]
     USER <UID>[:<GID>]
 
-Ví dụ:
+Examples:
 
     USER app
     USER app:app
     USER 10001
     USER 10001:10001
 
-USER thiết lập user và group mặc định cho các lệnh RUN tiếp theo trong stage hiện tại, đồng thời là danh tính mặc định khi container chạy các lệnh CMD hoặc ENTRYPOINT. Nếu không có USER trong stage, mặc định thường là root.
+USER sets the default user and group for subsequent RUN instructions in the current stage, as well as the default identity when the container executes CMD or ENTRYPOINT. Without USER in a stage, the default is normally root.
 
-Ví dụ:
+Example:
 
     FROM alpine:3.20
 
@@ -48,15 +48,15 @@ Ví dụ:
 
     RUN id
 
-Lệnh RUN cuối được thực thi với danh tính app thay vì root. Khi container được tạo từ image này và không bị ghi đè user ở thời điểm chạy, tiến trình mặc định cũng chạy dưới user app.
+The final RUN command executes as `app` rather than `root`. When a container is created from this image without overriding the user at runtime, the default process also runs as user `app`.
 
-USER không tạo user. User hoặc group được tham chiếu phải tồn tại hoặc được runtime hỗ trợ theo cách phù hợp. Với cách dùng tên, thông tin user/group thường được tra cứu từ cơ sở dữ liệu tài khoản trong filesystem của image, chẳng hạn /etc/passwd và /etc/group. Với UID/GID số, không cần tra cứu tên trong các file này để xác định ID.
+USER does not create a user. The referenced user or group must already exist or be supported by the runtime appropriately. When using names, user/group information is typically looked up from the account database in the image filesystem, such as `/etc/passwd` and `/etc/group`. With numeric UID/GID, looking up names in those files is not required to resolve the IDs.
 
-### USER có phạm vi theo từng stage
+### USER is scoped per stage
 
-Trong Dockerfile nhiều stage, mỗi stage có trạng thái cấu hình riêng. USER được đặt trong stage build không tự động trở thành USER của stage cuối nếu stage cuối bắt đầu bằng một FROM khác.
+In a multi-stage Dockerfile, each stage maintains its own configuration state. USER set in a build stage does not automatically become the USER of the final stage if the final stage starts with a different FROM instruction.
 
-Ví dụ:
+Example:
 
     FROM golang:1.24 AS build
     WORKDIR /src
@@ -68,13 +68,13 @@ Ví dụ:
     USER 10001:10001
     ENTRYPOINT ["/usr/local/bin/server"]
 
-Stage cuối đặt USER riêng. Đây là nơi cần kiểm tra danh tính của tiến trình được triển khai. Không nên cho rằng việc builder chạy non-root tự động làm ứng dụng trong image cuối chạy non-root.
+The final stage sets its own USER. That is where you must verify the identity of the deployed process. Do not assume that running the builder as non-root automatically makes the application in the final image run as non-root.
 
-### USER không đổi quyền sở hữu file
+### USER does not change file ownership
 
-USER chỉ thay đổi danh tính thực thi. Nó không tự động chown file hiện có, không thay đổi mode của file và không cấp quyền ghi vào thư mục.
+USER only switches the execution identity. It does not automatically chown existing files, modify file modes, or grant write access to directories.
 
-Ví dụ:
+Example:
 
     FROM alpine:3.20
 
@@ -82,97 +82,97 @@ Ví dụ:
     COPY config.yaml /app/config.yaml
     USER app
 
-Nếu file được COPY mặc định thuộc root và thư mục không cho group/other đọc, user app có thể không đọc được file. Tương tự, nếu /app thuộc root và không có quyền ghi phù hợp, ứng dụng app không thể tạo file trong đó.
+If a file copied by default belongs to root and the directory or file does not grant read access to group/other, user `app` may fail to read it. Similarly, if `/app` belongs to root without suitable write permissions, the `app` application cannot create files inside it.
 
-Cần thiết kế ownership và mode cho từng đường dẫn mà ứng dụng sử dụng. Chuyển sang USER non-root là một bước; chuẩn bị quyền file và thư mục là bước cần thiết đi kèm.
+Design ownership and modes for each path the application uses. Switching to a non-root USER is one step; preparing file and directory permissions is the necessary accompanying step.
 
-## User, group, UID và GID trong Linux
+## Users, groups, UIDs, and GIDs in Linux
 
-### Danh tính được kernel sử dụng là UID/GID
+### The identity used by the kernel is UID/GID
 
-Linux dùng số định danh để kiểm tra quyền truy cập filesystem:
+Linux uses numeric identifiers to enforce filesystem access checks:
 
-- **UID (user ID):** định danh người dùng sở hữu tiến trình hoặc file.
-- **GID (group ID):** định danh nhóm chính hoặc nhóm bổ sung của tiến trình/file.
-- **Owner:** UID sở hữu inode.
-- **Group owner:** GID sở hữu inode.
+- **UID (user ID):** numeric identifier of the user owning a process or file.
+- **GID (group ID):** numeric identifier of the primary or supplementary group of a process/file.
+- **Owner:** UID owning the inode.
+- **Group owner:** GID owning the inode.
 
-Tên như app hoặc developers là nhãn dễ đọc được ánh xạ sang UID/GID thông qua cơ sở dữ liệu tài khoản. Kernel thực hiện kiểm tra quyền dựa trên ID số và các nhóm mà tiến trình đang mang.
+Names like `app` or `developers` are human-readable labels mapped to UID/GID via account databases. The kernel performs permission checks based on numeric IDs and the groups held by the process.
 
-Có thể xem danh tính của tiến trình trong container bằng:
+You can check process identity inside a container using:
 
     id
     id app
     cat /etc/passwd
     cat /etc/group
 
-Ví dụ đầu ra của id có thể cho biết:
+Sample `id` output may show:
 
     uid=10001(app) gid=10001(app) groups=10001(app)
 
-Số ID mới là giá trị kernel dùng để kiểm tra quyền. Tên user/group có thể khác nhau giữa các image dù ID số giống nhau.
+Numeric IDs are what the kernel uses for permission checks. User/group names may differ across images even when numeric IDs match.
 
-### Quyền rwx
+### rwx permissions
 
-Quyền cơ bản trên file và thư mục Linux thường được biểu diễn bằng ba nhóm:
+Basic permissions on Linux files and directories are normally represented in three groups:
 
-- Owner: quyền của UID sở hữu.
-- Group: quyền của GID sở hữu.
-- Other: quyền của các user/group còn lại.
+- Owner: permissions for the owning UID.
+- Group: permissions for the owning GID.
+- Other: permissions for remaining users/groups.
 
-Với file thông thường:
+For regular files:
 
-- r cho phép đọc nội dung.
-- w cho phép sửa nội dung.
-- x cho phép thực thi file, nếu định dạng và các điều kiện khác phù hợp.
+- `r` allows reading file contents.
+- `w` allows modifying file contents.
+- `x` allows executing the file, provided format and other conditions allow it.
 
-Với thư mục:
+For directories:
 
-- r cho phép liệt kê tên entry.
-- w cho phép tạo, xóa hoặc đổi tên entry khi các điều kiện quyền liên quan được đáp ứng.
-- x cho phép traverse/search thư mục, tức truy cập các entry bên trong khi biết tên.
+- `r` allows listing entry names.
+- `w` allows creating, deleting, or renaming entries when related permission conditions are met.
+- `x` allows traversing/searching the directory, meaning accessing entries inside when their names are known.
 
-Ví dụ:
+Example:
 
     drwxr-x---  app app  /app
     -rw-r-----  app app  /app/config.yaml
     -rwxr-x---  app app  /app/bin/start.sh
 
-User app có thể traverse và ghi vào /app, đọc config.yaml và thực thi start.sh. Thành viên group app có quyền đọc/traverse theo mode; user khác không có quyền truy cập tương ứng.
+User `app` can traverse and write into `/app`, read `config.yaml`, and execute `start.sh`. Members of group `app` have read/traverse access according to the mode; other users have no corresponding access.
 
-### Quyền trên file không giống quyền trên thư mục
+### File permissions are not the same as directory permissions
 
-Để đọc một file, tiến trình thường cần quyền traverse trên từng thư mục cha và quyền đọc trên file. Để tạo file mới, tiến trình cần quyền ghi và traverse trên thư mục chứa file. Chỉ cấp quyền ghi trên file hiện tại không đảm bảo ứng dụng có thể thay thế file bằng thao tác tạo file tạm rồi rename.
+To read a file, a process normally needs traverse (`x`) permission on every parent directory and read (`r`) permission on the file. To create a new file, the process needs write (`w`) and traverse (`x`) permissions on the containing directory. Granting write access only on an existing file does not guarantee an application can replace the file by writing a temporary file and renaming it.
 
-Ví dụ, ứng dụng ghi file /var/lib/app/state.db thường cần quyền ghi và traverse trên thư mục /var/lib/app. Nếu file đã tồn tại nhưng thư mục không cho phép tạo hoặc rename entry, một số kiểu cập nhật atomic có thể thất bại.
+For instance, an application writing `/var/lib/app/state.db` typically needs write and traverse access on `/var/lib/app`. If the file exists yet the directory denies creating or renaming entries, atomic update patterns will fail.
 
-Khi chẩn đoán permission denied, hãy kiểm tra toàn bộ đường dẫn, không chỉ file cuối:
+When diagnosing `permission denied`, inspect the entire path, not just the target file:
 
     namei -l /var/lib/app/state.db
     ls -ld /var /var/lib /var/lib/app
     ls -l /var/lib/app/state.db
 
-Không phải image nào cũng có sẵn namei. Có thể dùng ls và stat hoặc công cụ tương đương trong môi trường debug.
+Not every image ships `namei`. You can use `ls` and `stat` or equivalent tools in a debug environment.
 
 ## COPY --chown
 
-### Đặt ownership ngay khi sao chép
+### Setting ownership immediately when copying
 
-COPY có thể nhận tùy chọn --chown:
+COPY accepts the `--chown` option:
 
     COPY --chown=<user>:<group> <src> <dest>
 
-Ví dụ:
+Example:
 
     COPY --chown=app:app ./config/ /app/config/
 
-Các file và thư mục được sao chép vào đích sẽ có owner và group được chỉ định. Nếu không chỉ định --chown, nội dung được COPY vào image Linux thường có UID/GID là 0:0, tức root:root.
+Copied files and directories receive the specified owner and group at the destination. Without `--chown`, content copied into a Linux image typically receives UID/GID `0:0` (`root:root`).
 
-COPY --chown giúp tạo file với ownership đúng ngay trong bước sao chép. Cách này thường gọn hơn việc COPY file dưới quyền root rồi chạy thêm một lệnh chown -R ở layer sau.
+COPY --chown creates files with the desired ownership directly during the copy step. This is usually cleaner than copying files as root and running an extra `chown -R` command in a subsequent layer.
 
-### Dùng tên user/group
+### Using user/group names
 
-Ví dụ:
+Example:
 
     FROM alpine:3.20
 
@@ -181,33 +181,33 @@ Ví dụ:
     COPY --chown=app:app ./src/ /app/src/
     USER app
 
-Khi dùng tên user/group, builder cần tra cứu tên trong cơ sở dữ liệu tài khoản của filesystem đích, thường là /etc/passwd và /etc/group. Vì vậy, user và group cần được tạo trước bước COPY --chown nếu dùng tên.
+When using user/group names, the builder needs to resolve those names in the target filesystem's account database, typically `/etc/passwd` and `/etc/group`. Therefore, the user and group must be created before the `COPY --chown` step if names are used.
 
-Một lỗi thường gặp là đặt COPY --chown=app:app trước lệnh adduser/addgroup. Khi builder không tìm thấy tên được yêu cầu trong image stage, bước build có thể thất bại.
+A common mistake is placing `COPY --chown=app:app` before `adduser`/`addgroup`. When the builder cannot locate the requested names in the image stage, the build fails.
 
-### Dùng UID/GID số
+### Using numeric UID/GID
 
-Có thể chỉ định ID số:
+Numeric IDs can be specified:
 
     COPY --chown=10001:10001 ./src/ /app/src/
 
-Dạng số không cần tra cứu tên trong /etc/passwd hoặc /etc/group. Cách này hữu ích với image tối giản không có tiện ích quản lý user hoặc không chứa cơ sở dữ liệu tài khoản đầy đủ.
+Numeric form does not require name lookups in `/etc/passwd` or `/etc/group`. This is particularly useful for minimal images lacking user-management utilities or full account databases.
 
-Tuy nhiên, dùng ID số đòi hỏi người viết Dockerfile biết ID nào được dành cho ứng dụng và bảo đảm các file, thư mục liên quan được tạo với cùng ID. Nếu image có /etc/passwd, có thể thêm user tương ứng để công cụ trong ứng dụng hiển thị tên thân thiện.
+However, using numeric IDs requires the Dockerfile author to know which ID is reserved for the application and ensure related files and directories are created with the same ID. If the image includes `/etc/passwd`, adding the corresponding user lets in-container tools display a friendly name.
 
-Không nên trộn tên và số tùy tiện trong cùng một biểu thức. Hãy dùng nhất quán dạng user:group hoặc UID:GID để tránh lỗi phân giải và khó đọc.
+Avoid arbitrarily mixing names and numbers in the same expression. Consistently use `user:group` or `UID:GID` to avoid resolution errors and confusion.
 
-### Nếu bỏ group
+### When omitting the group
 
-Có thể chỉ định owner mà không nêu group:
+You can specify an owner without stating a group:
 
     COPY --chown=10001 ./app/ /app/
 
-Khi group bị bỏ qua, group được xác định theo quy tắc của Dockerfile builder và thông tin tài khoản tương ứng. Nếu cần kết quả có thể dự đoán, nên chỉ rõ cả UID và GID hoặc cả user và group.
+When the group is omitted, the group is determined according to Dockerfile builder rules and corresponding account info. When predictable results are desired, explicitly specify both UID and GID or both user and group.
 
-### COPY --from kết hợp --chown
+### Combining COPY --from with --chown
 
-COPY có thể lấy file từ stage khác:
+COPY can pull files from another stage:
 
     FROM golang:1.24 AS build
     WORKDIR /src
@@ -220,42 +220,42 @@ COPY có thể lấy file từ stage khác:
     USER 10001:10001
     ENTRYPOINT ["/usr/local/bin/server"]
 
-File được lấy từ stage build và được đặt owner/group theo giá trị chown tại stage đích. Ownership của file ở stage nguồn không tự động được giữ lại như một yêu cầu bảo đảm; chỉ thị --chown cho phép xác định ownership mong muốn trong image cuối.
+The file is fetched from the build stage and assigned owner/group according to the `--chown` value in the target stage. File ownership from the source stage is not guaranteed to be preserved automatically; `--chown` lets you enforce the desired ownership in the final image.
 
-Điều này đặc biệt hữu ích khi stage build chạy bằng root nhưng ứng dụng runtime cần chạy bằng UID không đặc quyền.
+This is especially helpful when the build stage runs as root while the runtime application must run under an unprivileged UID.
 
-## COPY --chown và RUN chown khác nhau thế nào?
+## How do COPY --chown and RUN chown differ?
 
-Có hai cách thường gặp để thay đổi ownership.
+There are two common ways to change ownership.
 
-Cách 1: đặt ownership ngay khi COPY:
+Approach 1: set ownership during COPY:
 
     COPY --chown=10001:10001 ./app/ /app/
 
-Cách 2: COPY trước rồi đổi ownership trong một bước RUN:
+Approach 2: COPY first, then change ownership in a RUN step:
 
     COPY ./app/ /app/
     RUN chown -R 10001:10001 /app/
 
-Cách thứ hai tạo thêm một bước build. Trong mô hình layer image, file ở layer COPY vẫn tồn tại trong layer trước; layer RUN tiếp theo ghi nhận thay đổi ownership trong filesystem của image. Với tập file lớn, cách này có thể làm tăng kích thước image hoặc dữ liệu phải lưu trong các layer, tùy builder và cách tối ưu.
+The second approach adds an extra build step. In the layered image model, files from the COPY layer remain in the earlier layer; the subsequent RUN layer records ownership metadata changes in the image filesystem. For large file sets, this can increase image size or duplicate data across layers depending on the builder and optimizations.
 
-COPY --chown thường là lựa chọn trực tiếp khi biết trước ownership đích. RUN chown vẫn cần thiết khi ownership được quyết định trong lúc build, phụ thuộc vào thao tác runtime build, hoặc khi cần thay đổi file đã được tạo bởi lệnh RUN.
+COPY --chown is usually the direct choice when target ownership is known upfront. RUN chown remains necessary when ownership is determined during the build, depends on build-time scripts, or modifies files generated by a RUN command.
 
-Không nên chạy chown -R trên toàn bộ filesystem một cách tùy tiện. Chỉ thay đổi quyền sở hữu ở những đường dẫn ứng dụng cần sử dụng.
+Avoid running `chown -R` across the entire filesystem indiscriminately. Only adjust ownership on paths the application needs to use.
 
-## Thiết kế Dockerfile chạy non-root
+## Designing a non-root Dockerfile
 
-Một mẫu Dockerfile có thể tổ chức theo các bước:
+A Dockerfile pattern can be organized into these steps:
 
-1. Chọn base image phù hợp.
-2. Tạo user/group với UID/GID đã xác định.
-3. Tạo các thư mục ứng dụng và thư mục dữ liệu.
-4. COPY file với owner/group phù hợp.
-5. Đặt mode cần thiết cho file thực thi và cấu hình.
-6. Chuyển USER sang user không đặc quyền.
-7. Khởi chạy ứng dụng bằng exec form.
+1. Select a suitable base image.
+2. Create the user/group with deterministic UID/GID.
+3. Create application and data directories.
+4. COPY files with appropriate owner/group.
+5. Set required modes for executables and config files.
+6. Switch USER to the unprivileged user.
+7. Launch the application using exec form.
 
-Ví dụ:
+Example:
 
     FROM alpine:3.20
 
@@ -273,57 +273,57 @@ Ví dụ:
 
     ENTRYPOINT ["/app/server"]
 
-Trong ví dụ:
+In this example:
 
-- User app có UID 10001 và group app có GID 10001.
-- /app và /var/lib/app thuộc app để ứng dụng có thể ghi dữ liệu cần thiết.
-- File cấu hình mặc định thuộc root:root; ứng dụng chỉ cần đọc.
-- USER chuyển tiến trình chạy sang UID/GID 10001.
-- ENTRYPOINT dùng exec form để ứng dụng trở thành tiến trình chính, nhận tín hiệu phù hợp hơn.
+- User `app` has UID 10001 and group `app` has GID 10001.
+- `/app` and `/var/lib/app` belong to `app` so the application can write required data.
+- The default config file belongs to `root:root`; the application only needs read access.
+- USER switches the running process to UID/GID 10001.
+- ENTRYPOINT uses exec form so the application becomes the main process and receives signals properly.
 
-Nếu ứng dụng cần ghi vào thư mục khác, hãy tạo và cấp quyền cho đúng thư mục đó. Tránh đặt toàn bộ root filesystem ở chế độ ghi cho mọi user.
+If the application needs to write to another directory, create and grant permissions specifically on that directory. Avoid making the entire root filesystem writable by every user.
 
-### Tách file chỉ đọc và thư mục cần ghi
+### Separating read-only files from writable directories
 
-Một image thường có nhiều loại nội dung:
+An image typically holds several kinds of content:
 
-| Nội dung | Quyền sở hữu/mode thường cân nhắc | Lý do |
+| Content | Commonly considered ownership/mode | Reason |
 |---|---|---|
-| Binary ứng dụng | root:root, 0755 hoặc mode tối thiểu phù hợp | User ứng dụng chỉ cần thực thi |
-| File cấu hình mặc định | root:root, 0644 hoặc chặt hơn | Ứng dụng chỉ cần đọc |
-| Script khởi chạy | root:root, 0755 nếu cần chạy | Tránh user ứng dụng sửa script thực thi |
-| Thư mục upload | app:app, quyền ghi giới hạn | Ứng dụng cần tạo file |
-| Thư mục dữ liệu runtime | app:app, quyền ghi giới hạn | Lưu trạng thái ứng dụng |
-| File secret | Quyền đọc giới hạn theo cơ chế secret | Không để user không liên quan đọc |
+| Application binary | `root:root`, `0755` or minimal suitable mode | Application user only needs to execute it |
+| Default config file | `root:root`, `0644` or stricter | Application only needs to read it |
+| Startup script | `root:root`, `0755` if execution needed | Prevents application user from modifying executable scripts |
+| Upload directory | `app:app`, restricted write access | Application needs to create files |
+| Runtime data directory | `app:app`, restricted write access | Stores application state |
+| Secret file | Restricted read access per secret mechanism | Prevents unrelated users from reading |
 
-Đây là ví dụ định hướng. Mode và ownership thực tế cần dựa trên yêu cầu của ứng dụng, cách mount volume và chính sách bảo mật của môi trường.
+These are guiding examples. Actual modes and ownership should reflect application requirements, volume mounts, and environment security policies.
 
-## COPY --chmod và quyền thực thi
+## COPY --chmod and execute permissions
 
-COPY có thể kết hợp --chmod để đặt mode file:
+COPY can combine `--chmod` to set file modes:
 
     COPY --chown=0:0 --chmod=755 ./entrypoint.sh /usr/local/bin/entrypoint.sh
 
-Trong ví dụ, file thuộc root:root và có mode 0755. User không đặc quyền có thể thực thi file nếu quyền traverse của các thư mục cha cho phép.
+In this example, the file belongs to `root:root` with mode `0755`. An unprivileged user can execute the file provided parent directories allow traversal.
 
-Với cấu hình chỉ cần đọc:
+For read-only configuration:
 
     COPY --chown=0:0 --chmod=640 ./config.yaml /etc/app/config.yaml
 
-Mode 0640 cho owner đọc/ghi và group đọc; other không có quyền. Nếu ứng dụng chạy bằng user app, group của tiến trình cần được cấu hình phù hợp để đọc được file. Nếu không, có thể chọn mode 0644 khi nội dung không nhạy cảm, hoặc dùng group/permission cụ thể.
+Mode `0640` allows owner read/write and group read; others have no access. If the application runs as user `app`, the process group must be configured appropriately to read the file. Otherwise, choose mode `0644` for non-sensitive content, or set a specific group/permission.
 
-COPY --chmod và COPY --chown giải quyết hai khía cạnh khác nhau:
+COPY --chmod and COPY --chown address two distinct aspects:
 
-- --chown đặt owner và group.
-- --chmod đặt permission bits.
+- `--chown` sets owner and group.
+- `--chmod` sets permission bits.
 
-Một file có owner đúng nhưng mode không cho phép truy cập vẫn có thể gây permission denied. Ngược lại, mode rộng không nhất thiết là lựa chọn an toàn chỉ vì ứng dụng cần đọc được file.
+A file with the right owner but restrictive mode bits can still trigger `permission denied`. Conversely, overly permissive modes are not a safe choice merely because the application needs to read the file.
 
-## Quyền sở hữu trong multi-stage build
+## Ownership in multi-stage builds
 
-Mỗi stage có filesystem và cấu hình riêng. Một stage có thể chạy build tool dưới root, tạo artifact trong /out, rồi stage runtime sao chép artifact sang image cuối với ownership và mode mong muốn.
+Each stage has its own filesystem and configuration. One stage can run build tools as root, produce artifacts in `/out`, and then the runtime stage copies artifacts into the final image with the desired ownership and mode.
 
-Ví dụ:
+Example:
 
     FROM golang:1.24 AS build
     WORKDIR /src
@@ -335,90 +335,90 @@ Ví dụ:
     USER 65532:65532
     ENTRYPOINT ["/api"]
 
-Image scratch không có shell hoặc cơ sở dữ liệu user truyền thống. UID/GID số vẫn có thể được dùng làm danh tính tiến trình, và COPY --chown dạng số không cần tra cứu tên user/group. Tuy nhiên, ứng dụng phải tự đáp ứng các yêu cầu runtime khác như chứng thư CA, timezone data hoặc thư mục có thể ghi nếu cần.
+A `scratch` image lacks a shell or traditional user database. Numeric UID/GID can still serve as the process identity, and numeric `COPY --chown` needs no user/group name lookup. However, the application must satisfy other runtime needs itself—such as CA certificates, timezone data, or writable directories if required.
 
-Nếu ứng dụng cần thư mục ghi, phải tạo hoặc cung cấp thư mục đó theo cách phù hợp. Trong image scratch, có thể tạo thư mục ở stage build rồi sao chép thư mục với ownership mong muốn, hoặc dùng volume/bind mount được chuẩn bị ở runtime.
+If the application needs a writable directory, create or provide it appropriately. In a `scratch` image, you can create the directory in the build stage and copy it with the desired ownership, or rely on a volume/bind mount prepared at runtime.
 
-## USER và quyền ghi trong container runtime
+## USER and write permissions in container runtime
 
-USER trong image là danh tính mặc định. Người vận hành có thể ghi đè danh tính lúc chạy, ví dụ:
+USER in the image sets the default identity. Operators can override the identity at runtime, for example:
 
     docker run --user 20000:20000 my-app:1.0
 
-Khi đó tiến trình có thể chạy với UID/GID 20000:20000 thay cho USER đã khai báo trong image. Nếu thư mục ứng dụng chỉ cấp quyền cho UID 10001, tiến trình mới có thể không đọc hoặc ghi được các đường dẫn đó.
+Then the process runs as UID/GID `20000:20000` instead of the USER declared in the image. If application directories only grant access to UID 10001, the new process may fail to read or write those paths.
 
-Cần kiểm tra cấu hình runtime như --user, user trong Compose hoặc security context của nền tảng điều phối. Không nên chỉ kiểm tra Dockerfile mà bỏ qua cấu hình triển khai.
+Verify runtime settings like `--user`, `user` in Compose, or the orchestrator's security context. Never inspect only the Dockerfile while ignoring deployment configuration.
 
-Trong Kubernetes, trường securityContext.runAsUser và runAsGroup có thể ghi đè danh tính mặc định của image. fsGroup có thể ảnh hưởng quyền truy cập volume theo loại volume và cách runtime/kubelet xử lý. Các trường này cần được thiết kế nhất quán với UID/GID và ownership đã tạo trong image.
+In Kubernetes, `securityContext.runAsUser` and `runAsGroup` can override the image's default identity. `fsGroup` can affect volume permissions depending on the volume type and how the runtime/kubelet handles it. These fields must align with the UID/GID and ownership created in the image.
 
-### USER không quyết định quyền của bind mount
+### USER does not control bind mount permissions
 
-Nếu mount thư mục host vào container:
+When mounting a host directory into a container:
 
     docker run --rm \
       --user 10001:10001 \
       -v "$PWD/data:/var/lib/app" \
       my-app:1.0
 
-quyền truy cập được kernel kiểm tra trên filesystem của host sau khi xét UID/GID mapping, user namespace, mode, ACL và các chính sách bảo mật liên quan. COPY --chown trong image không thay đổi ownership của thư mục host được bind mount lên đường dẫn đó.
+access is checked by the kernel against the host filesystem after accounting for UID/GID mappings, user namespaces, modes, ACLs, and relevant security policies. `COPY --chown` inside the image does not change the ownership of a host directory bind-mounted onto that path.
 
-Ví dụ, image có /var/lib/app thuộc UID 10001, nhưng thư mục data trên host thuộc UID 1000 và không cấp quyền ghi cho UID 10001. Ứng dụng vẫn có thể nhận permission denied. Cần chuẩn bị quyền thư mục host hoặc dùng volume được quản lý và cấu hình quyền phù hợp.
+For instance, the image may have `/var/lib/app` owned by UID 10001, while the host `data` directory belongs to UID 1000 and denies writes to UID 10001. The application will still encounter `permission denied`. Prepare host directory permissions appropriately or use managed volumes with suitable permissions.
 
-Rootless container và user namespace có thể ánh xạ UID/GID trong container sang ID khác trên host. Do đó, ID hiển thị bên trong container không phải lúc nào cũng bằng ID nhìn thấy từ host. Hãy kiểm tra mapping và quyền thực tế thay vì chỉ so sánh tên user.
+Rootless containers and user namespaces can map container UID/GID values to different host IDs. Thus, the ID seen inside the container is not always identical to the ID seen on the host. Verify actual mappings and effective permissions rather than merely comparing user names.
 
-## Các lỗi thường gặp và cách xử lý
+## Common errors and troubleshooting
 
-### Build thất bại vì không tìm thấy user/group
+### Build fails because user/group is not found
 
-Nguyên nhân thường là COPY --chown dùng tên trước khi user/group tồn tại trong stage đích.
+The cause is usually `COPY --chown` using names before the user/group exists in the target stage.
 
-Cách xử lý:
+Fixes:
 
-- Tạo user/group trước COPY --chown.
-- Hoặc dùng UID/GID số nếu đã xác định ID cần dùng.
-- Kiểm tra stage đích, đặc biệt khi COPY --from lấy artifact từ stage khác.
+- Create the user/group before `COPY --chown`.
+- Or use numeric UID/GID when the target IDs are known.
+- Verify the target stage, especially when `COPY --from` pulls artifacts from another stage.
 
-### Ứng dụng không đọc được file cấu hình
+### Application cannot read configuration files
 
-Kiểm tra owner, group, mode của file và quyền traverse trên thư mục cha:
+Check file owner, group, mode, and traverse permissions on parent directories:
 
     id
     ls -l /etc/app/default.yaml
     ls -ld /etc /etc/app
 
-Nếu ứng dụng chỉ cần đọc, cấp quyền đọc tối thiểu cho user hoặc group phù hợp. Không cần chown file cấu hình cho user ứng dụng nếu chính sách muốn giữ file thuộc root và chỉ cho phép đọc.
+If the application only needs read access, grant minimal read access to the appropriate user or group. There is no need to chown config files to the application user if policy keeps them owned by root and read-only.
 
-### Ứng dụng không tạo được file
+### Application cannot create files
 
-Kiểm tra thư mục chứa file có quyền ghi và traverse cho UID/GID đang chạy hay không. Nếu ứng dụng ghi file bằng cách tạo file tạm rồi rename, thư mục thường cần quyền ghi và traverse, không chỉ file đích có quyền ghi.
+Verify whether the containing directory grants write and traverse permissions to the running UID/GID. If the application writes files by creating a temporary file and renaming it, the directory itself generally needs write and traverse permissions, not merely write permission on the destination file.
 
-Tạo thư mục với ownership rõ ràng trong Dockerfile:
+Create the directory with explicit ownership in the Dockerfile:
 
     RUN install -d -o 10001 -g 10001 /var/lib/app
 
-### COPY --chown không giải quyết được lỗi volume
+### COPY --chown does not fix volume permission errors
 
-COPY --chown chỉ tác động file được sao chép vào image. Khi volume hoặc bind mount phủ lên cùng đường dẫn, nội dung và quyền truy cập của mount sẽ chi phối đường dẫn đó. Kiểm tra ownership, mode, ACL và user namespace của volume/host.
+`COPY --chown` only affects files copied into the image. When a volume or bind mount overlays the same path, the mount's contents and permissions govern that path. Check ownership, modes, ACLs, and user namespace mapping on the volume/host.
 
-### Tiến trình chạy root dù Dockerfile có USER
+### Process runs as root despite USER in Dockerfile
 
-Có thể cấu hình runtime đã ghi đè user, hoặc entrypoint/supervisor khởi chạy tiến trình con với danh tính khác nếu có quyền phù hợp. Kiểm tra:
+Runtime settings may have overridden the user, or an entrypoint/supervisor may spawn child processes under another identity if permitted. Check:
 
     docker inspect --format '{{.Config.User}}' my-app
     docker exec my-app id
     docker top my-app
 
-Config.User thể hiện cấu hình user của container; id cho biết danh tính của tiến trình trong phiên exec. Nếu entrypoint có cơ chế đổi user, cần kiểm tra process tree và cấu hình khởi chạy thực tế.
+`Config.User` shows the container's configured user; `id` reveals the identity of the exec session process. If the entrypoint switches users, inspect the process tree and actual startup configuration.
 
-### File executable nhưng vẫn không chạy được
+### File is executable yet fails to run
 
-Mode có bit x chưa đủ. Cần quyền traverse trên thư mục cha, interpreter tồn tại nếu là script, định dạng binary tương thích và filesystem không bị mount với tùy chọn cấm thực thi. Kiểm tra shebang, đường dẫn interpreter, kiến trúc binary và quyền thư mục.
+Having the `x` bit is not enough. You also need traverse permissions on parent directories, an existing interpreter if it is a script, a compatible binary format, and a filesystem not mounted with `noexec`. Check the shebang, interpreter path, binary architecture, and directory permissions.
 
-## Bài thực hành tổng hợp
+## Hands-on lab
 
-Mục tiêu là build image có user không đặc quyền, đặt ownership cho source và cấu hình, rồi kiểm tra quyền trong container.
+The goal is to build an image with an unprivileged user, set ownership for source and config, and verify permissions inside the container.
 
-### Bước 1: Tạo cấu trúc dự án
+### Step 1: Create project structure
 
     app/
       server.sh
@@ -426,7 +426,7 @@ Mục tiêu là build image có user không đặc quyền, đặt ownership cho
       app.conf
     Dockerfile
 
-Nội dung app/server.sh:
+Contents of `app/server.sh`:
 
     #!/bin/sh
     set -e
@@ -439,12 +439,12 @@ Nội dung app/server.sh:
     cat /var/lib/app/state.log
     exec sleep 3600
 
-Nội dung config/app.conf:
+Contents of `config/app.conf`:
 
     mode=lab
     message=hello-container
 
-### Bước 2: Viết Dockerfile
+### Step 2: Write the Dockerfile
 
     FROM alpine:3.20
 
@@ -461,58 +461,58 @@ Nội dung config/app.conf:
     WORKDIR /app
     ENTRYPOINT ["/app/server.sh"]
 
-Script thuộc UID 10001 và có quyền thực thi. File cấu hình thuộc root và group app, mode 0640 để user app đọc qua group. Thư mục /var/lib/app thuộc app để ứng dụng ghi state.log.
+The script belongs to UID 10001 and has execute permissions. The config file belongs to `root` and group `app` with mode `0640` so user `app` can read via group membership. `/var/lib/app` belongs to `app` so the application can write `state.log`.
 
-### Bước 3: Build và chạy
+### Step 3: Build and run
 
     docker build -t user-permission-lab:local .
     docker run -d --name user-permission-lab user-permission-lab:local
 
-Kiểm tra:
+Inspect:
 
     docker logs user-permission-lab
     docker exec user-permission-lab id
     docker exec user-permission-lab ls -l /app /etc/app /var/lib/app
 
-Ứng dụng cần chạy với UID/GID 10001, đọc được cấu hình và tạo state.log.
+The application should run with UID/GID 10001, read the config, and create `state.log`.
 
-### Bước 4: Thử ghi vào thư mục không có quyền
+### Step 4: Attempt writing to a restricted directory
 
     docker exec user-permission-lab sh -c 'touch /etc/app/should-fail'
 
-Lệnh có thể thất bại vì /etc/app thuộc root và user app không có quyền ghi. Đây là kết quả mong đợi của thiết kế quyền tối thiểu: ứng dụng chỉ đọc cấu hình và ghi dữ liệu vào /var/lib/app.
+The command should fail because `/etc/app` belongs to root and user `app` lacks write access. This is the expected outcome of least-privilege design: the application only reads config and writes data into `/var/lib/app`.
 
-### Bước 5: Ghi đè user lúc chạy
+### Step 5: Override user at runtime
 
     docker run --rm --user 20000:20000 user-permission-lab:local
 
-Tiến trình có thể không đọc được file cấu hình hoặc ghi được dữ liệu tùy mapping và quyền group. Quan sát thông báo lỗi và so sánh với lần chạy mặc định. Việc ghi đè USER cần đi kèm thiết kế ownership tương thích.
+The process may fail to read the config file or write data depending on mapping and group permissions. Observe the error message and compare it with the default run. Overriding USER must be paired with compatible ownership design.
 
-### Bước 6: Dọn dẹp
+### Step 6: Clean up
 
     docker rm -f user-permission-lab
 
-Image có thể được giữ lại để thực hành tiếp; xóa image chỉ khi không còn cần dùng.
+The image can be kept for further practice; remove the image only when no longer needed.
 
-## Checklist thiết kế quyền trong Dockerfile
+## Permission design checklist for Dockerfiles
 
-- Xác định user/group hoặc UID/GID cố định cho ứng dụng.
-- Tạo user/group trước khi COPY --chown bằng tên.
-- Dùng UID/GID số khi image tối giản không có /etc/passwd hoặc /etc/group.
-- Đặt USER ở stage runtime cuối, không giả định USER của stage build được kế thừa.
-- Tạo thư mục ghi với owner/group đúng trước khi chuyển sang USER non-root.
-- Dùng COPY --chown để đặt ownership ngay khi sao chép file.
-- Dùng COPY --chmod để đặt mode cần thiết, không cấp quyền rộng theo thói quen.
-- Giữ binary và cấu hình bất biến thuộc root nếu ứng dụng chỉ cần đọc/thực thi.
-- Đưa dữ liệu thay đổi thường xuyên vào volume hoặc bind mount có quyền phù hợp.
-- Kiểm tra cấu hình --user hoặc securityContext có ghi đè USER của image không.
-- Xem xét UID/GID mapping khi chạy rootless hoặc user namespace.
-- Kiểm tra quyền toàn bộ đường dẫn, gồm thư mục cha và mount point.
+- Determine a fixed user/group or UID/GID for the application.
+- Create the user/group before using names in `COPY --chown`.
+- Use numeric UID/GID when minimal images lack `/etc/passwd` or `/etc/group`.
+- Set USER in the final runtime stage; never assume the build stage's USER carries over.
+- Create writable directories with proper owner/group before switching to a non-root USER.
+- Use `COPY --chown` to assign ownership during file copy.
+- Use `COPY --chmod` to set needed modes rather than granting broad permissions out of habit.
+- Keep binaries and immutable configs owned by root if the application only needs read/execute access.
+- Place frequently changing data in volumes or bind mounts with suitable permissions.
+- Check whether `--user` or `securityContext` overrides the image's USER.
+- Account for UID/GID mapping when running rootless or with user namespaces.
+- Verify permissions along the entire path, including parent directories and mount points.
 
-## Ghi nhớ
+## Key takeaways
 
-USER xác định danh tính mặc định cho các lệnh RUN tiếp theo và tiến trình CMD/ENTRYPOINT trong stage hiện tại. USER không tạo tài khoản, không thay đổi ownership file và không cấp quyền truy cập. Vì vậy, khi chuyển ứng dụng sang non-root, cần tạo user/group, chuẩn bị thư mục và đặt quyền cho các file mà ứng dụng cần đọc, ghi hoặc thực thi.
+USER sets the default execution identity for subsequent RUN instructions and CMD/ENTRYPOINT processes in the current stage. USER does not create accounts, change file ownership, or grant access permissions. Therefore, when moving an application to non-root, you must create the user/group, prepare directories, and set permissions on the files the application needs to read, write, or execute.
 
-COPY --chown đặt owner và group của file được sao chép vào image. Dùng tên user/group yêu cầu thông tin tài khoản có trong filesystem đích; dùng UID/GID số không cần tra cứu tên. Kết hợp --chown với --chmod để xác định cả ownership và mode. Đặt quyền ngay lúc COPY thường gọn hơn COPY rồi chown -R ở layer sau.
+COPY --chown sets the owner and group of files copied into the image. Using user/group names requires account entries in the target filesystem; using numeric UID/GID requires no name lookup. Combine `--chown` with `--chmod` to define both ownership and mode. Setting permissions at COPY time is typically cleaner than copying first and running `chown -R` in a later layer.
 
-Quyền trong image không tự động quyết định quyền của bind mount hoặc volume. Runtime có thể ghi đè USER, còn rootless/user namespace có thể ánh xạ ID khác nhau giữa container và host. Hãy kiểm tra danh tính thực tế, ownership, mode, ACL và mount khi xử lý permission denied; chỉ cấp quyền tối thiểu cần thiết cho từng đường dẫn ứng dụng sử dụng.
+Permissions inside an image do not automatically dictate permissions on bind mounts or volumes. The runtime can override USER, and rootless/user namespaces can map IDs differently between container and host. Always inspect actual identities, ownership, modes, ACLs, and mounts when troubleshooting permission denied errors; grant only the minimum permissions needed for each path the application uses.

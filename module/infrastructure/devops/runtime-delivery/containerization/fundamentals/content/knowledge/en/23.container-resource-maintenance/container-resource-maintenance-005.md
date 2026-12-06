@@ -1,42 +1,42 @@
-# Dọn cache build và cân nhắc chi phí build lại
+# Cleaning Build Cache and Weighing Rebuild Costs
 
-## Bối cảnh và mục tiêu
+## Context and Goals
 
-Build image container thường lặp lại nhiều lần trong quá trình phát triển, kiểm thử và phát hành. Mỗi lần build có thể tải base image, cài package, biên dịch source, tạo layer và lưu kết quả trung gian. Build cache giúp tái sử dụng những bước có input chưa thay đổi để giảm thời gian, băng thông và tài nguyên CPU.
+Container image builds occur repeatedly during development, testing, and release. Each build can pull base images, install packages, compile source code, create layers, and store intermediate results. Build cache allows reusing steps whose inputs have not changed to reduce time, bandwidth, and CPU resources.
 
-Theo thời gian, cache có thể tăng dung lượng đáng kể. Nhiều branch, tag, builder, CI job và kiến trúc khác nhau tạo ra các cache record riêng. Cache cũ có thể không còn được dùng nhưng vẫn chiếm disk trên máy developer, Docker Desktop VM, CI runner hoặc builder dùng chung.
+Over time, cache can grow substantially. Multiple branches, tags, builders, CI jobs, and architectures each generate separate cache records. Old cache may no longer be used yet still occupy disk space on developer laptops, Docker Desktop VMs, CI runners, or shared builders.
 
-Dọn cache giúp thu hồi dung lượng, nhưng xóa cache quá thường xuyên khiến các lần build sau phải tải dependency và chạy lại những bước tốn kém. Trong môi trường CI, điều đó có thể làm tăng thời gian pipeline, số phút runner, chi phí registry/network và thời gian chờ của nhóm phát triển. Trong môi trường có builder dùng chung, dọn nhầm cache còn ảnh hưởng build của nhiều dự án.
+Cleaning cache reclaims disk space, but clearing cache too frequently forces subsequent builds to re-download dependencies and re-run expensive steps. In CI environments, that can increase pipeline duration, runner minutes, registry/network costs, and developer wait times. In environments with shared builders, wiping cache carelessly also impacts builds across multiple projects.
 
-Vì vậy, cần cân bằng ba mục tiêu:
+Therefore, three goals must be balanced:
 
-- **Ổn định dung lượng:** giữ cache trong ngân sách và tránh làm đầy filesystem.
-- **Hiệu quả build:** giữ lại cache còn giá trị để tái sử dụng.
-- **Tính đúng đắn và bảo mật:** không phụ thuộc cache không đáng tin, không để dữ liệu nhạy cảm tồn tại ngoài thời hạn cần thiết.
+- **Disk stability:** keep cache within budget and prevent filling filesystems.
+- **Build efficiency:** retain valuable cache for reuse.
+- **Correctness and security:** avoid relying on untrusted cache and prevent sensitive data from persisting beyond its required lifetime.
 
-Bài học thuộc chương **Bảo trì tài nguyên và giữ môi trường thực hành ổn định** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the chapter **Resource Maintenance and Keeping the Practice Environment Stable** of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups, while distinguishing containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt image layer, build cache record, cache mount và image runtime.
-- Hiểu vì sao cache tăng dung lượng và vì sao một số cache vẫn được giữ lại.
-- Đo dung lượng cache theo builder và trên Docker host.
-- Dùng docker builder prune hoặc docker buildx prune đúng phạm vi.
-- Phân biệt dọn build cache với dọn image, container, volume và registry artifact.
-- Chọn filter, keep-storage và lịch dọn phù hợp với workload.
-- Thiết kế Dockerfile để tận dụng cache có hiệu quả.
-- Dùng cache mount cho package manager và compiler.
-- Chia sẻ cache giữa CI jobs bằng cache import/export.
-- Đánh giá chi phí cold build so với chi phí giữ cache.
-- Xây dựng chính sách retention, cleanup và kiểm chứng sau dọn dẹp.
+- Distinguish image layers, build cache records, cache mounts, and runtime images.
+- Understand why cache grows and why some cache remains retained.
+- Measure cache usage per builder and on the Docker host.
+- Use `docker builder prune` or `docker buildx prune` with the right scope.
+- Distinguish cleaning build cache from cleaning images, containers, volumes, and registry artifacts.
+- Select filters, `keep-storage`, and cleanup schedules suited to workloads.
+- Design Dockerfiles to leverage cache effectively.
+- Use cache mounts for package managers and compilers.
+- Share cache across CI jobs via cache import/export.
+- Evaluate cold build costs versus cache retention costs.
+- Build retention, cleanup, and post-cleanup verification policies.
 
-## Build cache là gì?
+## What Is Build Cache?
 
-### Layer cache và cache record
+### Layer Cache and Cache Records
 
-Khi BuildKit xử lý Dockerfile, mỗi instruction và các input liên quan có thể tạo ra kết quả có thể tái sử dụng. Nếu input của một bước không thay đổi và cache record còn tồn tại, BuildKit có thể dùng lại kết quả thay vì thực thi bước đó lần nữa.
+When BuildKit processes a Dockerfile, each instruction and its associated inputs can produce a reusable result. If a step's inputs have not changed and a cache record still exists, BuildKit can reuse the result instead of executing that step again.
 
-Ví dụ:
+Example:
 
     FROM node:22
     WORKDIR /app
@@ -45,310 +45,310 @@ Ví dụ:
     COPY . .
     RUN npm run build
 
-Nếu chỉ source code thay đổi, các bước trước COPY . . có thể tiếp tục dùng cache. Bước copy source và các bước sau đó cần thực thi lại.
+If only source code changes, steps before `COPY . .` can continue using cache. The step copying source code and subsequent steps must execute again.
 
-Cache record không nhất thiết là một image hoàn chỉnh có thể chạy. Nó là dữ liệu build trung gian mà BuildKit dùng để tái sử dụng kết quả của một bước. Một số cache record tham chiếu layer snapshot; một số khác giữ metadata hoặc dữ liệu trung gian.
+A cache record is not necessarily a complete runnable image. It is intermediate build data BuildKit uses to reuse a step's outcome. Some cache records reference layer snapshots; others hold metadata or intermediate data.
 
-### Cache key và invalidation
+### Cache Keys and Invalidation
 
-BuildKit quyết định có thể tái sử dụng cache hay không dựa trên nội dung instruction, build context, mount, build arguments và các input liên quan.
+BuildKit determines whether cache can be reused based on instruction content, build context, mounts, build arguments, and related inputs.
 
-Các thay đổi thường làm cache bị invalidated:
+Changes that commonly invalidate cache:
 
-- Nội dung file được COPY hoặc ADD thay đổi.
-- Một instruction RUN thay đổi.
-- Build argument ảnh hưởng đến bước build thay đổi.
-- Base image hoặc stage dependency thay đổi.
-- File được dùng làm input cho một stage thay đổi.
-- Một stage trước đó không còn cache phù hợp.
+- Contents of files copied via `COPY` or `ADD` change.
+- A `RUN` instruction changes.
+- A build argument affecting a build step changes.
+- Base image or stage dependency changes.
+- Files used as inputs to a stage change.
+- An earlier stage no longer has matching cache.
 
-Khi một bước bị invalidated, những bước phụ thuộc phía sau thường phải chạy lại. Vì vậy, thứ tự instruction trong Dockerfile ảnh hưởng đáng kể đến tỷ lệ cache hit.
+When one step is invalidated, subsequent dependent steps typically must re-run. Thus, instruction ordering in a Dockerfile significantly affects cache hit rates.
 
-Không phải mọi thứ xuất hiện trong lệnh RUN đều tự động được theo dõi như input. Ví dụ, package repository ở bên ngoài có thể thay đổi theo thời gian dù Dockerfile không đổi. Nếu cần cập nhật package, cần có quy trình refresh có chủ đích thay vì giả định cache tự phát hiện mọi thay đổi từ internet.
+Not everything referenced inside a `RUN` command is automatically tracked as an input. For instance, external package repositories may change over time even if the Dockerfile does not. When package updates are needed, an intentional refresh workflow is required rather than assuming cache automatically detects internet changes.
 
-### Cache không phải dữ liệu runtime
+### Cache Is Not Runtime Data
 
-Cần phân biệt các loại dữ liệu:
+Distinguish these data types:
 
-| Thành phần | Mục đích | Có nên dọn bằng build cache prune? |
+| Component | Purpose | Should Be Cleaned via Build Cache Prune? |
 |---|---|---|
-| Build cache record/layer | Tái sử dụng kết quả các bước build | Có |
-| Cache mount | Giữ dữ liệu tạm cho package manager/compiler | Có thể được quản lý cùng cache builder; kiểm tra hành vi và scope |
-| Image runtime | Chạy container hoặc làm artifact phát hành | Không, trừ khi chủ động dọn image riêng |
-| Container | Instance đang chạy hoặc đã dừng | Không |
-| Volume | Dữ liệu ứng dụng cần giữ | Không |
-| Registry image/cache artifact | Phân phối image hoặc cache giữa builder | Không bị xóa chỉ bởi prune local builder |
-| CI cache backend | Chia sẻ cache giữa job | Có chính sách và lệnh riêng của backend |
+| Build cache record/layer | Reuse build step results | Yes |
+| Cache mount | Retain temporary data for package managers/compilers | Can be managed alongside builder cache; check behavior and scope |
+| Runtime image | Run containers or serve as release artifact | No, unless intentionally cleaning images separately |
+| Container | Running or stopped instance | No |
+| Volume | Application data to preserve | No |
+| Registry image/cache artifact | Distribute images or cache across builders | Not deleted solely by pruning local builder |
+| CI cache backend | Share cache across jobs | Has backend-specific policies and commands |
 
-Dọn build cache không đồng nghĩa xóa image đang chạy. Ngược lại, xóa image không nhất thiết xóa hết cache build. Cần xác định đúng loại dữ liệu trước khi chạy lệnh cleanup.
+Cleaning build cache does not delete running containers or images. Conversely, deleting images does not necessarily remove all build cache. Identify the right data type before running cleanup commands.
 
-## Vì sao cache tăng dung lượng?
+## Why Does Cache Grow?
 
-### Nhiều thay đổi tạo nhiều cache record
+### Frequent Changes Create Many Cache Records
 
-Một repository có nhiều branch và dependency khác nhau có thể tạo ra nhiều trạng thái build. Mỗi lần thay đổi base image, package lockfile, build argument hoặc source có thể tạo cache mới.
+A repository with multiple branches and varying dependencies generates many build states. Each change to a base image, package lockfile, build argument, or source code can create new cache.
 
-Cache cũ vẫn có thể được giữ lại vì BuildKit chưa cần giải phóng ngay hoặc record còn được xem là hữu ích. Cache không tự biến mất ngay sau khi branch bị xóa.
+Old cache may remain because BuildKit does not need to free it immediately or records are still deemed useful. Cache does not automatically disappear as soon as a branch is deleted.
 
-### Nhiều platform và builder
+### Multiple Platforms and Builders
 
-Build multi-platform có thể tạo cache riêng cho các stage và platform khác nhau. Builder docker-container, Kubernetes hoặc remote có cache storage riêng. Chuyển builder không nhất thiết dùng lại cache của builder trước đó.
+Multi-platform builds can create separate cache for different stages and platforms. Builders using `docker-container`, Kubernetes, or remote drivers maintain separate cache storage. Switching builders does not necessarily reuse the previous builder's cache.
 
-Một máy có nhiều Docker context hoặc nhiều builder có thể có nhiều vùng cache độc lập. Dọn cache của builder đang chọn không tự động dọn cache trên mọi endpoint khác.
+One machine with multiple Docker contexts or multiple builders can have several independent cache areas. Cleaning cache on the currently selected builder does not automatically clean cache on other endpoints.
 
-### Cache mount chứa dữ liệu lớn
+### Cache Mounts Holding Large Data
 
-Ví dụ:
+Example:
 
     RUN --mount=type=cache,target=/root/.cache/go-build \
         go build ./...
 
-Cache mount có thể giữ dữ liệu compiler hoặc package manager giữa các lần build. Với npm, pip, apt, cargo hoặc Go, thư mục cache có thể tăng theo số dependency và version đã tải.
+Cache mounts can persist compiler or package manager data between builds. With npm, pip, apt, cargo, or Go, cache directories can grow with downloaded dependencies and versions.
 
-Cache mount không được đưa vào filesystem cuối của image theo cách thông thường, nhưng vẫn tiêu thụ storage của builder. Nếu cache mount tích lũy dữ liệu không còn cần thiết, cần có chính sách cleanup phù hợp.
+Cache mounts are not committed into the final image filesystem in the usual way, yet they still consume builder storage. If cache mounts accumulate unneeded data, an appropriate cleanup policy is needed.
 
-### Build cache ở CI và registry
+### Build Cache in CI and Registries
 
-CI runner có thể export cache sang registry hoặc backend cache của CI. Dù local runner đã bị hủy, cache remote vẫn tồn tại và có thể chiếm quota hoặc dung lượng registry.
+CI runners may export cache to a registry or CI cache backend. Even after an ephemeral local runner is destroyed, remote cache continues to exist and can consume registry quotas or space.
 
-Cần theo dõi riêng:
+Track separately:
 
 - Local builder cache.
-- Registry cache reference.
-- CI cache key và retention.
-- Artifact image đã phát hành.
-- Cache trên builder dùng chung.
+- Registry cache references.
+- CI cache keys and retention.
+- Published image artifacts.
+- Cache on shared builders.
 
-Lệnh docker buildx prune chỉ xử lý cache của builder được chọn; nó không tự xóa cache artifact trong registry hoặc backend CI.
+`docker buildx prune` only processes cache for the selected builder; it does not automatically delete cache artifacts in a registry or CI backend.
 
-## Đo dung lượng trước khi dọn
+## Measuring Space Before Cleaning
 
-### Xem dung lượng Docker tổng thể
+### Checking Overall Docker Disk Usage
 
-Chạy:
+Run:
 
     docker system df
     docker system df -v
 
-Kết quả cho biết dung lượng image, container, volume và build cache. Dạng verbose cung cấp thêm thông tin theo resource.
+The output shows space for images, containers, volumes, and build cache. Verbose mode provides per-resource details.
 
-Đây là điểm bắt đầu để xác định build cache có phải nguồn chiếm disk lớn hay không. Nếu image hoặc volume chiếm phần lớn dung lượng, dọn build cache sẽ không giải quyết được vấn đề chính.
+This is the starting point for determining whether build cache is the primary disk consumer. If images or volumes consume most of the space, cleaning build cache will not resolve the root issue.
 
-### Xem dung lượng build cache của Buildx
+### Checking Buildx Build Cache Usage
 
-Có thể dùng:
+You can run:
 
     docker buildx du
     docker buildx du --verbose
 
-Lệnh hiển thị mức sử dụng cache của builder hiện tại hoặc builder được chỉ định theo khả năng phiên bản Buildx. Xem các record, dung lượng và trạng thái sử dụng để xác định cache nào chiếm nhiều.
+This shows cache usage for the current or specified builder as supported by the Buildx version. Inspect records, sizes, and usage status to see which cache consumes the most.
 
-Trước khi dọn builder cụ thể:
+Before cleaning a specific builder:
 
     docker buildx ls
     docker buildx inspect --bootstrap
 
-Ghi lại tên builder, driver, endpoint và node. Nếu builder dùng remote hoặc Kubernetes driver, dữ liệu cache có thể nằm trên hạ tầng khác máy local.
+Record builder name, driver, endpoint, and nodes. If a builder uses a remote or Kubernetes driver, cache data may reside on infrastructure separate from the local machine.
 
-### Xem cache theo builder
+### Viewing Cache per Builder
 
-Có thể chọn builder khi kiểm tra hoặc dọn cache bằng option builder tương ứng nếu phiên bản lệnh hỗ trợ. Tránh giả định cache của builder default là toàn bộ cache trong môi trường.
+You can target a builder when checking or cleaning cache using the corresponding builder flag if supported by your CLI version. Avoid assuming the `default` builder's cache represents all cache in the environment.
 
-Ví dụ:
+Example:
 
     docker buildx du --builder dev-builder
 
-Nếu lệnh không hỗ trợ option trong phiên bản đang cài, chọn builder bằng docker buildx use rồi kiểm tra lại. Trong CI, ghi rõ builder trong job để tránh thao tác nhầm scope.
+If the installed version does not support that option on the subcommand, switch builders with `docker buildx use` and check again. In CI, specify the builder explicitly in the job to avoid acting on the wrong scope.
 
-### Kiểm tra filesystem host
+### Checking Host Filesystems
 
-Trên Linux:
+On Linux:
 
     df -h
     df -i
     docker info --format '{{.DockerRootDir}}'
 
-Nếu cần xác định thư mục nào chiếm dung lượng, dùng công cụ host phù hợp:
+If you need to identify which directory consumes space, use appropriate host tools:
 
     sudo du -xhd1 /var/lib/docker
 
-Đường dẫn DockerRootDir có thể khác mặc định. Không giả định Docker data luôn nằm ở /var/lib/docker; rootless Docker, Docker Desktop và cấu hình custom có layout riêng.
+`DockerRootDir` may differ from the default. Do not assume Docker data always resides at `/var/lib/docker`; rootless Docker, Docker Desktop, and custom configurations have distinct layouts.
 
-Trên Docker Desktop, Docker data thường nằm trong virtual disk của môi trường Linux. Dọn cache có thể giải phóng dung lượng bên trong filesystem đó nhưng file virtual disk trên host không nhất thiết thu nhỏ ngay lập tức. Cách reclaim/compact phụ thuộc phiên bản Docker Desktop và nền tảng; hãy kiểm tra hướng dẫn của môi trường trước khi thao tác disk image.
+On Docker Desktop, Docker data typically resides in the Linux environment's virtual disk. Cleaning cache can free space inside that filesystem, yet the host virtual disk file does not necessarily shrink immediately. Reclaim/compaction mechanisms depend on Docker Desktop version and platform; check environment documentation before manipulating disk images.
 
-## Chọn lệnh dọn cache đúng phạm vi
+## Choosing Cache Cleanup Commands with the Right Scope
 
-### docker builder prune
+### `docker builder prune`
 
-Lệnh:
+The command:
 
     docker builder prune
 
-xóa build cache không còn được giữ theo chính sách builder hiện tại. Lệnh thường hỏi xác nhận trước khi thực hiện.
+deletes build cache no longer retained under the current builder's policy. It usually prompts for confirmation before running.
 
-Có thể buộc thực hiện không hỏi:
+You can run without prompting:
 
     docker builder prune --force
 
-Chỉ dùng --force trong script hoặc quy trình đã có scope rõ ràng. Không nên đưa prune rộng vào lịch chạy tự động nếu chưa đo tác động đến build tiếp theo.
+Use `--force` only in scripts or workflows with well-defined scope. Do not schedule broad pruning automatically without measuring its impact on subsequent builds.
 
-### Dọn cache không còn được tham chiếu
+### Cleaning Unreferenced Cache
 
-Có thể yêu cầu xóa toàn bộ cache không được sử dụng:
+You can request removal of all unused cache:
 
     docker builder prune --all
 
-Tùy phiên bản, --all mở rộng phạm vi cache được phép xóa, bao gồm cache không còn được tham chiếu bởi build hiện tại. Kiểm tra help của phiên bản đang dùng trước khi dựa vào chi tiết hành vi.
+Depending on version, `--all` expands the scope of deletable cache, including cache no longer referenced by recent builds. Check `--help` for your installed version before relying on exact behavior details.
 
-Lệnh này không phải thao tác xóa container, volume hoặc image runtime. Tuy nhiên, lần build sau có thể phải chạy lại nhiều bước hơn.
+This command does not delete containers, volumes, or runtime images. However, the next build may have to re-execute more steps.
 
-### docker buildx prune
+### `docker buildx prune`
 
-Buildx có lệnh riêng để dọn cache của builder:
+Buildx has its own command to clean builder cache:
 
     docker buildx prune
 
-Xem help:
+View help:
 
     docker buildx prune --help
 
-Một số option thường gặp tùy phiên bản:
+Common options depending on version:
 
-- --all: mở rộng tập cache được phép xóa.
-- --filter: giới hạn cache record theo điều kiện.
-- --keep-storage: đặt mục tiêu dung lượng cache cần giữ.
-- --force: không hỏi xác nhận.
+- `--all`: expands the set of cache eligible for deletion.
+- `--filter`: restricts cache records by condition.
+- `--keep-storage`: sets a target amount of cache storage to retain.
+- `--force`: skips confirmation prompt.
 
-Ví dụ chỉ xóa cache cũ hơn một khoảng thời gian:
+Example deleting only cache older than a duration:
 
     docker buildx prune --filter "until=168h"
 
-Ví dụ đặt mục tiêu giữ lại khoảng 10 GB cache:
+Example setting a goal to retain around 10 GB of cache:
 
     docker buildx prune --keep-storage 10GB
 
-Các filter và cách diễn giải keep-storage phụ thuộc phiên bản Buildx/BuildKit. Đọc docker buildx prune --help và xác nhận output dự kiến trước khi đưa vào automation.
+Filters and `keep-storage` interpretation depend on Buildx/BuildKit versions. Read `docker buildx prune --help` and verify expected output before automating.
 
-Có thể chỉ định builder:
+You can specify a builder:
 
     docker buildx prune --builder dev-builder
 
-Nếu đang dùng builder remote hoặc builder dùng chung, xác minh endpoint và quyền trước khi dọn.
+If using a remote or shared builder, verify the endpoint and permissions before cleaning.
 
-### Dọn cache của builder cụ thể
+### Cleaning Cache of a Specific Builder
 
-Một workflow có thể:
-1. Liệt kê builder bằng docker buildx ls.
-2. Inspect builder cần dọn.
-3. Xem dung lượng bằng docker buildx du.
-4. Chọn filter hoặc keep-storage.
-5. Chạy prune trên đúng builder.
-6. Đo lại dung lượng và chạy build thử.
+A workflow might:
+1. List builders with `docker buildx ls`.
+2. Inspect the builder to clean.
+3. View space with `docker buildx du`.
+4. Choose filters or `keep-storage`.
+5. Run prune on the right builder.
+6. Re-measure space and run a test build.
 
-Không dọn cache của builder dùng chung khi chưa thống nhất retention với nhóm sở hữu. Một job cleanup có thể làm mất cache nóng của nhiều dự án.
+Do not clean cache on a shared builder without aligning retention with the owning teams. One cleanup job can wipe warm cache for many projects.
 
-## Phân biệt build cache prune và system prune
+## Distinguishing Build Cache Prune from System Prune
 
-### docker system prune có phạm vi rộng hơn
+### `docker system prune` Has a Broader Scope
 
-Lệnh:
+The command:
 
     docker system prune
 
-có thể xóa:
-- Container đã dừng.
-- Network không được container nào sử dụng.
-- Image dangling.
-- Build cache không còn được sử dụng theo phạm vi mặc định.
+can delete:
+- Stopped containers.
+- Networks not used by any container.
+- Dangling images.
+- Unused build cache within default scope.
 
-Tùy chọn -a mở rộng việc xóa image không được container tham chiếu:
+The `-a` option expands deletion to images not referenced by containers:
 
     docker system prune -a
 
-Tùy chọn --volumes có thể xóa volume không được container sử dụng:
+The `--volumes` option can delete volumes not used by containers:
 
     docker system prune -a --volumes
 
-Đây là lệnh cleanup hệ thống Docker, không phải lệnh chỉ dọn build cache. Volume có thể chứa dữ liệu quan trọng dù hiện tại không có container gắn vào. Không dùng --volumes nếu chưa xác định volume nào có thể xóa.
+This is a Docker system cleanup command, not a build-cache-only cleanup command. Volumes may contain critical data even with no currently attached containers. Never use `--volumes` unless you have identified which volumes can be deleted.
 
-### Chọn lệnh theo mục tiêu
+### Choosing Commands by Objective
 
-| Mục tiêu | Lệnh phù hợp |
+| Objective | Suitable Command |
 |---|---|
-| Dọn build cache của builder hiện tại | docker builder prune |
-| Dọn cache theo builder Buildx cụ thể | docker buildx prune --builder ... |
-| Xem cache trước khi dọn | docker buildx du |
-| Xem dung lượng Docker theo loại resource | docker system df -v |
-| Dọn container đã dừng, network không dùng, image dangling và cache theo phạm vi system prune | docker system prune |
-| Dọn image không được container tham chiếu | Xem xét docker image prune -a hoặc system prune -a |
-| Dọn volume không còn được container sử dụng | Chỉ dùng volume prune/system prune --volumes sau khi kiểm kê và xác nhận |
+| Clean build cache of current builder | `docker builder prune` |
+| Clean cache for a specific Buildx builder | `docker buildx prune --builder ...` |
+| View cache before cleaning | `docker buildx du` |
+| View Docker space by resource type | `docker system df -v` |
+| Clean stopped containers, unused networks, dangling images, and default-scope cache | `docker system prune` |
+| Clean unreferenced images | Consider `docker image prune -a` or `system prune -a` |
+| Clean volumes no longer used by containers | Use `volume prune`/`system prune --volumes` only after inventory and confirmation |
 
-Không chọn system prune chỉ vì build cache tăng. Chọn lệnh hẹp nhất giải quyết đúng vấn đề.
+Do not choose `system prune` just because build cache grew. Pick the narrowest command that solves the actual problem.
 
-## Cache mount và layer cache
+## Cache Mounts and Layer Cache
 
-### Layer cache
+### Layer Cache
 
-Layer cache lưu kết quả của các bước build. Khi input của bước không đổi, BuildKit có thể dùng lại kết quả.
+Layer cache stores results of build steps. When a step's inputs remain unchanged, BuildKit can reuse the result.
 
-Ví dụ Dockerfile có thể sắp xếp dependency trước source:
+Example Dockerfile placing dependencies before source:
 
     COPY package.json package-lock.json ./
     RUN npm ci
     COPY . .
     RUN npm run build
 
-Nếu source thay đổi nhưng lockfile không đổi, bước npm ci có thể được cache. Nếu COPY . . được đặt trước npm ci, thay đổi source có thể làm invalidated bước cài dependency không cần thiết.
+If source code changes while the lockfile does not, the `npm ci` step can remain cached. If `COPY . .` is placed before `npm ci`, source changes unnecessarily invalidate dependency installation.
 
-### Cache mount
+### Cache Mounts
 
-Cache mount giữ dữ liệu mà một lệnh build có thể tái sử dụng giữa các lần chạy, ví dụ package download hoặc compiler cache:
+Cache mounts persist data a build command can reuse across runs, such as package downloads or compiler caches:
 
     RUN --mount=type=cache,target=/root/.npm \
         npm ci
 
-Hoặc Go:
+Or Go:
 
     RUN --mount=type=cache,target=/root/.cache/go-build \
         go build ./...
 
-Cache mount không được commit vào image layer theo cách thông thường. Nó tồn tại trong storage của builder và có thể được chia sẻ giữa các lần build theo cache ID và scope.
+Cache mounts are not committed into image layers in the standard way. They reside in builder storage and can be shared across builds by cache ID and scope.
 
-Cache mount có thể bị xóa khi builder prune hoặc khi storage được quản lý lại. Build phải hoạt động đúng ngay cả khi cache mount trống; cache chỉ là tối ưu hiệu năng, không được là dependency bắt buộc để tạo artifact đúng.
+Cache mounts can be deleted during builder pruning or storage management. Builds must still succeed cleanly when a cache mount is empty; cache is purely a performance optimization, never a mandatory dependency for producing a valid artifact.
 
-### Cache ID và scope
+### Cache ID and Scope
 
-Có thể đặt id riêng:
+You can assign a specific ID:
 
     RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
         go build ./...
 
-ID giúp phân tách cache giữa dự án hoặc loại build. Với package manager, có thể dùng sharing mode phù hợp nếu nhiều build cùng truy cập cache. Việc chia sẻ cần xét khả năng ghi đồng thời và tính nhất quán của công cụ.
+IDs separate cache between projects or build types. For package managers, appropriate sharing modes can be used if concurrent builds access the cache. Sharing must consider concurrent writes and tool consistency.
 
-Không dùng chung cache mount giữa những môi trường không tin cậy nếu dữ liệu cache có thể bị sửa để ảnh hưởng build khác.
+Do not share cache mounts across untrusted environments if cache contents could be altered to affect another build.
 
-### Cache mount không phải bí mật
+### Cache Mounts Are Not for Secrets
 
-Không lưu credential lâu dài trong cache mount. Cache có thể tồn tại lâu hơn một build và được tái sử dụng bởi build khác. Dùng BuildKit secret mount để cấp secret trong thời gian cần thiết:
+Do not store long-lived credentials in cache mounts. Cache can outlive a single build and be reused by another build. Use BuildKit secret mounts to provide secrets only when needed:
 
     RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
         npm ci
 
-Secret mount không được đưa vào image layer theo cách thông thường, nhưng lệnh build vẫn có thể vô tình in hoặc copy secret ra output. Không ghi secret vào cache, log hoặc artifact.
+Secret mounts are not committed to image layers in the standard way, though build commands could still accidentally print or copy secrets into output. Never write secrets into cache, logs, or artifacts.
 
-## Thiết kế Dockerfile để giảm chi phí build
+## Designing Dockerfiles to Reduce Rebuild Costs
 
-### Đặt input ít thay đổi trước
+### Place Rarely Changing Inputs First
 
-Một Dockerfile hiệu quả thường:
-1. Chọn base image.
-2. Copy manifest dependency.
-3. Cài dependency.
-4. Copy source.
-5. Build artifact.
-6. Copy artifact sang runtime stage tối giản.
+An effective Dockerfile usually:
+1. Selects a base image.
+2. Copies dependency manifests.
+3. Installs dependencies.
+4. Copies source code.
+5. Builds artifacts.
+6. Copies artifacts into a minimal runtime stage.
 
-Ví dụ:
+Example:
 
     FROM node:22 AS build
     WORKDIR /app
@@ -363,13 +363,13 @@ Ví dụ:
     COPY --from=build /app/package.json ./
     CMD ["node", "dist/server.js"]
 
-Khi chỉ source thay đổi, bước cài dependency có thể dùng cache. Khi package lockfile thay đổi, bước npm ci cần chạy lại.
+When only source changes, dependency installation remains cached. When the package lockfile changes, `npm ci` must re-run.
 
-### Dùng .dockerignore
+### Use `.dockerignore`
 
-Build context lớn làm tăng thời gian gửi context và có thể làm cache bị invalidated bởi file không liên quan.
+Large build contexts increase context transfer times and can cause cache invalidation due to unrelated files.
 
-Ví dụ:
+Example:
 
     .git
     node_modules
@@ -380,11 +380,11 @@ Ví dụ:
     tmp
     .cache
 
-Chỉ loại bỏ file không cần cho build. Nếu Dockerfile cần một file trong danh sách ignore, phải điều chỉnh quy tắc phù hợp. Không đưa secret vào build context nếu không cần.
+Exclude only files unnecessary for the build. If the Dockerfile needs a file in the ignore list, adjust the rules accordingly. Do not include secrets in the build context unless required.
 
-### Multi-stage build
+### Multi-Stage Builds
 
-Multi-stage build giúp tách compiler và công cụ build khỏi runtime image. Nó cũng làm rõ stage nào cần cache:
+Multi-stage builds separate compilers and build tools from runtime images. They also clarify which stages require caching:
 
     FROM golang:1.24 AS build
     WORKDIR /src
@@ -397,38 +397,38 @@ Multi-stage build giúp tách compiler và công cụ build khỏi runtime image
     COPY --from=build /out/api /api
     ENTRYPOINT ["/api"]
 
-Cache của build stage có thể lớn hơn runtime image rất nhiều. Dọn cache không làm thay đổi image đã push, nhưng build tiếp theo có thể phải tải compiler image và compile lại.
+Build-stage cache can be much larger than the runtime image. Cleaning cache does not alter pushed images, though the next build may need to pull the compiler image and recompile.
 
-### Không dùng --no-cache như lịch dọn dẹp
+### Do Not Use `--no-cache` as a Cleanup Schedule
 
-Lệnh:
+The command:
 
     docker build --no-cache .
 
-hoặc:
+or:
 
     docker buildx build --no-cache .
 
-yêu cầu bỏ qua việc tái sử dụng layer cache cho build đó. Nó không có nghĩa xóa toàn bộ cache storage hiện có. Nếu mục tiêu là thu hồi disk, dùng lệnh prune đúng builder.
+skips reusing layer cache for that build. It does not clear existing cache storage. If the goal is reclaiming disk space, use prune on the proper builder.
 
-Không chạy --no-cache mặc định cho mọi CI build nếu không có lý do. Nó làm mất lợi ích của cache và tăng thời gian/chi phí build.
+Do not run `--no-cache` by default on every CI build without reason. It discards cache benefits and increases build time and cost.
 
-### Phân biệt --pull và --no-cache
+### Distinguishing `--pull` and `--no-cache`
 
-- --pull yêu cầu kiểm tra/pull base image theo tham chiếu đã khai báo.
-- --no-cache bỏ qua cache của các bước build.
-- Prune xóa cache record theo scope builder.
-- Thay digest trong FROM thay đổi input base image đã pin.
+- `--pull` requests checking/pulling the base image per its declared reference.
+- `--no-cache` ignores cache for build steps.
+- Prune deletes cache records within builder scope.
+- Changing the digest in `FROM` changes the pinned base image input.
 
-Nếu Dockerfile dùng tag có thể di chuyển, --pull có thể nhận base image mới theo tag. Nếu FROM đã pin digest, --pull không tự chuyển sang digest mới. Cập nhật digest vẫn cần thay đổi Dockerfile.
+If a Dockerfile uses a mutable tag, `--pull` can fetch a newer base image under that tag. If `FROM` pins a digest, `--pull` does not automatically move to a new digest. Updating a digest still requires editing the Dockerfile.
 
-## Cache trong CI và registry
+## Cache in CI and Registries
 
-### Vì sao cần cache export/import?
+### Why Cache Export/Import Is Needed
 
-CI runner thường là môi trường tạm thời. Nếu mỗi job dùng một builder sạch, local cache của job trước có thể biến mất. Export cache cho phép job sau nhập cache từ registry hoặc backend được hỗ trợ.
+CI runners are often ephemeral environments. If each job starts with a clean builder, local cache from the previous job disappears. Cache export enables subsequent jobs to import cache from a registry or supported backend.
 
-Ví dụ dùng registry cache:
+Example using registry cache:
 
     docker buildx build \
       --cache-from type=registry,ref=registry.example.com/team/api:buildcache \
@@ -437,239 +437,239 @@ Ví dụ dùng registry cache:
       --push \
       .
 
-ref buildcache là cache artifact, không phải tag image runtime để deploy. Tách tên cache và image release để tránh nhầm lẫn.
+The `buildcache` ref is a cache artifact, not a runtime image tag for deployment. Separate cache names from release image names to avoid confusion.
 
-### Cache mode
+### Cache Modes
 
-Với registry cache, mode=min thường xuất cache phù hợp cho kết quả build cuối; mode=max có thể lưu thêm cache của các stage trung gian để tăng khả năng tái sử dụng trong multi-stage build. Cache nhiều hơn có thể tăng dung lượng registry và chi phí lưu trữ.
+With registry cache, `mode=min` generally exports cache suited to the final build result; `mode=max` can store additional cache for intermediate stages to boost reuse in multi-stage builds. More cache can increase registry usage and storage costs.
 
-Chọn mode dựa trên:
-- Thời gian build cold/warm.
-- Số stage và khả năng dùng lại stage.
-- Dung lượng cache export.
-- Số pipeline cùng dùng cache.
-- Retention của registry.
-- Thời gian và chi phí tải cache.
+Choose mode based on:
+- Cold vs. warm build times.
+- Number of stages and stage reusability.
+- Exported cache size.
+- Number of pipelines sharing cache.
+- Registry retention.
+- Cache download time and cost.
 
-### Cache backend khác
+### Other Cache Backends
 
-BuildKit có thể hỗ trợ nhiều cache backend tùy phiên bản và môi trường, chẳng hạn local directory, registry hoặc cache service của CI. Cú pháp và tính năng phụ thuộc Buildx/BuildKit và nền tảng CI.
+BuildKit can support multiple cache backends depending on version and environment, such as local directories, registries, or CI cache services. Exact syntax and features depend on Buildx/BuildKit and the CI platform.
 
-Trước khi dùng backend, kiểm tra:
-- Runner có quyền đọc/ghi cache.
-- Cache key không xung đột giữa project hoặc trust boundary.
-- Backend có quota và retention rõ ràng.
-- Cache có thể bị invalidated hoặc thay thế.
-- Pipeline vẫn build được khi cache không tồn tại.
+Before using a backend, check:
+- Runners have read/write cache permissions.
+- Cache keys do not collide across projects or trust boundaries.
+- The backend has clear quotas and retention.
+- Cache can be invalidated or replaced.
+- Pipelines still build successfully when cache is absent.
 
-### Cache và ranh giới tin cậy
+### Cache and Trust Boundaries
 
-Cache có thể chứa intermediate output, package đã tải hoặc artifact build. Chỉ chia sẻ cache giữa pipeline có nguồn code và quyền tin cậy phù hợp.
+Cache can hold intermediate outputs, downloaded packages, or build artifacts. Share cache only between pipelines with appropriate code provenance and trust permissions.
 
-Không cho pull request từ fork không tin cậy ghi đè cache mà pipeline phát hành production sẽ nhập lại. Phân quyền cache read/write, tách namespace/ref theo project và branch, và không lưu secret trong cache.
+Never allow pull requests from untrusted forks to overwrite cache that production release pipelines will import. Segregate cache read/write permissions, isolate namespaces/refs by project and branch, and never store secrets in cache.
 
-## Cân nhắc chi phí giữ cache và build lại
+## Weighing Cache Retention Costs Against Rebuild Costs
 
-### Chi phí giữ cache
+### Cost of Keeping Cache
 
-Cache tiêu thụ:
-- Disk trên workstation hoặc builder.
-- Storage của registry/CI cache backend.
-- Chi phí replication và backup.
-- Thời gian quản trị retention.
-- Rủi ro lưu intermediate artifact lâu hơn cần thiết.
+Cache consumes:
+- Disk on workstations or builders.
+- Storage in registries/CI cache backends.
+- Replication and backup overhead.
+- Administrative time managing retention.
+- Risk of storing intermediate artifacts longer than needed.
 
-Cache quá lớn có thể gây disk pressure, khiến builder không tạo được layer mới hoặc node khác thiếu dung lượng.
+Excessive cache can cause disk pressure, preventing builders from creating new layers or starving other nodes of space.
 
-### Chi phí build lại
+### Cost of Rebuilding
 
-Build cold có thể cần:
-- Pull base image và package.
-- Tải dependency từ registry/package repository.
-- Chạy compiler, bundler, test hoặc code generation.
-- Tạo layer và export image.
-- Push artifact mới.
-- Tiêu thụ CPU, memory, disk và thời gian CI runner.
+A cold build may need to:
+- Pull base images and packages.
+- Download dependencies from registries/package repositories.
+- Run compilers, bundlers, tests, or code generation.
+- Create layers and export images.
+- Push new artifacts.
+- Consume CPU, memory, disk, and CI runner time.
 
-Build lại nhiều lần có thể tăng thời gian pipeline và chi phí runner. Nếu package repository chậm hoặc giới hạn tốc độ, build cold còn dễ gặp lỗi mạng hơn.
+Frequent rebuilds increase pipeline duration and runner costs. If package repositories are slow or rate-limited, cold builds are also more prone to network errors.
 
-### So sánh theo tổng chi phí
+### Comparing Total Cost
 
-Một cách đơn giản để cân nhắc:
+A simple way to weigh the trade-off:
 
-    Tổng chi phí cache =
-      chi phí storage + chi phí quản trị + rủi ro lưu trữ
+    Total cache cost =
+      storage cost + management cost + retention risk
 
-    Tổng chi phí build lại =
-      CPU/runner time + network transfer + thời gian chờ
-      + chi phí cơ hội do pipeline chậm
+    Total rebuild cost =
+      CPU/runner time + network transfer + wait time
+      + opportunity cost of slow pipelines
 
-Không cần tính thành tiền chính xác cho mọi dự án. Có thể bắt đầu bằng thời gian build, cache size, cache hit rate, runner minutes và tần suất build.
+Exact monetary figures are unnecessary for every project. Start with build duration, cache size, cache hit rate, runner minutes, and build frequency.
 
-Ví dụ:
+Example:
 
-| Chỉ số | Có cache | Cold build |
+| Metric | With Cache | Cold Build |
 |---|---:|---:|
-| Thời gian build | 3 phút | 14 phút |
-| Dung lượng cache | 6 GB | 0 GB |
-| CI runner time mỗi lần | 3 phút | 14 phút |
-| Tần suất build | 40 lần/ngày | 40 lần/ngày |
+| Build time | 3 min | 14 min |
+| Cache size | 6 GB | 0 GB |
+| CI runner time per run | 3 min | 14 min |
+| Build frequency | 40 runs/day | 40 runs/day |
 
-Trong ví dụ, giữ 6 GB cache có thể tiết kiệm khoảng 440 phút runner mỗi ngày so với cold build. Đây chỉ là phép tính minh họa; số thực tế phụ thuộc cache hit, concurrency và kích thước build.
+In this example, keeping 6 GB of cache can save around 440 runner minutes per day compared to cold builds. These numbers are purely illustrative; actual savings depend on cache hits, concurrency, and build size.
 
-### Khi nào nên giữ cache lâu hơn?
+### When to Keep Cache Longer
 
-- Dự án build thường xuyên.
-- Compiler hoặc dependency tải về lớn.
-- Build multi-stage hoặc multi-platform tốn nhiều thời gian.
-- Builder dùng chung cho nhiều job.
-- Network đến package repository không ổn định.
-- Cache có tỷ lệ hit cao và dung lượng nằm trong ngân sách.
+- Projects build frequently.
+- Compilers or downloaded dependencies are large.
+- Multi-stage or multi-platform builds are time-consuming.
+- Builders are shared across multiple jobs.
+- Networks to package repositories are unstable.
+- Cache has a high hit rate and stays within storage budget.
 
-### Khi nào nên dọn cache sớm hơn?
+### When to Clean Cache Sooner
 
-- Builder sắp hết disk.
-- Cache thuộc branch hoặc release đã hết vòng đời.
-- Cache không còn được dùng hoặc hit rate rất thấp.
-- Cache chứa intermediate artifact cần retention ngắn.
-- Builder sắp được thay thế hoặc chuyển môi trường.
-- Cần giải phóng storage cho workload ưu tiên cao hơn.
+- Builders are running low on disk space.
+- Cache belongs to retired branches or end-of-life releases.
+- Cache is no longer used or has a very low hit rate.
+- Cache contains intermediate artifacts needing short retention.
+- A builder is about to be replaced or migrated.
+- Storage must be freed for higher-priority workloads.
 
-Không nên đặt chính sách "xóa cache mỗi đêm" mà không đo build cost. Lịch dọn cần phù hợp với tần suất build và ngân sách storage.
+Avoid adopting a "wipe cache nightly" policy without measuring build costs. Cleanup schedules should match build frequency and storage budgets.
 
-## Xây dựng chính sách cleanup
+## Building a Cleanup Policy
 
-### Phân loại cache theo giá trị
+### Classifying Cache by Value
 
-Có thể phân loại:
+You can classify cache as:
 
-| Loại cache | Giá trị tái sử dụng | Chính sách gợi ý |
+| Cache Type | Reuse Value | Suggested Policy |
 |---|---|---|
-| Cache nóng của main branch | Cao | Giữ trong ngân sách builder |
-| Cache của release branch đang hỗ trợ | Cao | Giữ theo thời hạn hỗ trợ |
-| Cache của feature branch đã merge | Thấp dần | Có thể expire sau một khoảng thời gian |
-| Cache của build thử nghiệm ngắn hạn | Thấp | Retention ngắn |
-| Cache multi-platform dùng chung | Có thể cao | Theo dõi theo builder/platform |
-| Cache CI remote | Phụ thuộc key và pipeline | Quản lý bằng retention/quota backend |
+| Warm cache for main branch | High | Keep within builder budget |
+| Cache for supported release branches | High | Keep for support duration |
+| Cache for merged feature branches | Diminishing | Can expire after a set interval |
+| Cache for short-term experimental builds | Low | Short retention |
+| Shared multi-platform cache | Potentially high | Monitor per builder/platform |
+| Remote CI cache | Depends on key and pipeline | Manage via backend retention/quotas |
 
-### Dùng filter thay vì xóa toàn bộ
+### Using Filters Instead of Deleting Everything
 
-Ví dụ xóa cache cũ hơn bảy ngày:
+Example deleting cache older than seven days:
 
     docker buildx prune --filter "until=168h"
 
-Ví dụ dọn cache không còn được sử dụng theo phạm vi rộng hơn:
+Example cleaning unused cache more broadly:
 
     docker buildx prune --all
 
-Nếu builder có keep-storage, đặt mục tiêu giữ cache trong ngân sách:
+If the builder supports `keep-storage`, aim to keep cache within budget:
 
     docker buildx prune --keep-storage 10GB
 
-Cú pháp chính xác và ngữ nghĩa filter cần được xác nhận bằng help của phiên bản đang cài. Chạy lần đầu thủ công và xem output trước khi đưa vào lịch tự động.
+Exact syntax and filter semantics must be verified via `--help` for your installed version. Run manually the first time and inspect output before automating on a schedule.
 
-### Lịch cleanup có kiểm soát
+### Controlled Cleanup Schedule
 
-Một quy trình định kỳ có thể:
-1. Đo dung lượng builder.
-2. Kiểm tra filesystem còn trống.
-3. So sánh cache usage với ngân sách.
-4. Xác định builder hoặc node có áp lực.
-5. Prune cache cũ hoặc không được sử dụng theo filter.
-6. Đo lại dung lượng.
-7. Chạy một build đại diện để xác nhận builder vẫn hoạt động.
-8. Theo dõi thời gian build sau cleanup.
+A periodic workflow might:
+1. Measure builder disk usage.
+2. Check free filesystem space.
+3. Compare cache usage against budget.
+4. Identify builders or nodes under pressure.
+5. Prune old or unused cache using filters.
+6. Re-measure space.
+7. Run a representative build to confirm the builder still works.
+8. Monitor build times after cleanup.
 
-Nếu builder vẫn còn nhiều dung lượng và cache hit cao, không cần dọn chỉ vì đã đến lịch. Lịch là thời điểm đánh giá; ngưỡng và giá trị cache mới quyết định hành động.
+If a builder still has ample free space and a high cache hit rate, there is no need to wipe it simply because a scheduled date arrived. Schedules trigger evaluation; thresholds and cache value determine action.
 
-### Ngưỡng dung lượng và headroom
+### Capacity Thresholds and Headroom
 
-Đặt cảnh báo trước khi filesystem đầy. Ví dụ:
-- Cảnh báo khi builder cache vượt ngân sách dự án.
-- Cảnh báo khi disk còn trống thấp hơn headroom vận hành.
-- Cảnh báo khi cache tăng nhanh hơn baseline.
-- Cảnh báo khi build thất bại do no space left on device.
-- Theo dõi cache export size và registry quota.
+Set alerts before filesystems fill up. For example:
+- Alert when builder cache exceeds project budget.
+- Alert when free disk falls below operational headroom.
+- Alert when cache grows faster than baseline.
+- Alert when builds fail with `no space left on device`.
+- Monitor cache export size and registry quotas.
 
-Headroom cần tính cả image layers, container writable layer, log, temporary files và cache mount. Không dùng toàn bộ dung lượng disk làm ngân sách cache.
+Headroom must account for image layers, container writable layers, logs, temporary files, and cache mounts. Never allocate 100% of disk capacity as cache budget.
 
-## Quy trình dọn cache an toàn
+## Safe Cache Cleanup Workflow
 
-### Bước 1: Xác định môi trường và builder
+### Step 1: Identify Environment and Builder
 
     docker context show
     docker buildx ls
     docker buildx inspect --bootstrap
 
-Xác định Docker context, builder hiện tại, driver, endpoint và node. Nếu dùng remote hoặc Kubernetes driver, xác minh đúng môi trường trước khi dọn.
+Confirm Docker context, current builder, driver, endpoint, and nodes. If using a remote or Kubernetes driver, verify the exact environment before cleaning.
 
-### Bước 2: Đo dung lượng và loại dữ liệu
+### Step 2: Measure Usage and Data Types
 
     docker system df -v
     docker buildx du --verbose
     df -h
 
-Phân biệt build cache với image, container, volume và registry cache. Nếu disk bị chiếm bởi volume hoặc log, buildx prune không giải quyết nguyên nhân.
+Distinguish build cache from images, containers, volumes, and registry cache. If disk space is consumed by volumes or logs, `buildx prune` will not fix the root cause.
 
-### Bước 3: Xác định cache có thể bỏ
+### Step 3: Identify Removable Cache
 
-Xem record cũ, dung lượng và builder ownership. Hỏi:
-- Cache thuộc dự án/branch nào?
-- Có pipeline nào đang dùng không?
-- Có thể tái tạo với chi phí bao nhiêu?
-- Có cache remote để import lại không?
-- Có retention hoặc yêu cầu forensic nào không?
+Review old records, sizes, and builder ownership. Ask:
+- Which project/branch does the cache belong to?
+- Are any pipelines using it?
+- What is the cost to rebuild it?
+- Is remote cache available for re-import?
+- Are there retention or forensic requirements?
 
-Không dọn builder dùng chung nếu chưa xác định owner và ảnh hưởng.
+Do not clean a shared builder without confirming owners and impact.
 
-### Bước 4: Chọn scope và filter
+### Step 4: Choose Scope and Filters
 
-Chọn builder cụ thể, filter theo thời gian hoặc keep-storage. Bắt đầu với phạm vi hẹp. Tránh system prune rộng khi mục tiêu chỉ là build cache.
+Select the specific builder, time filter, or `keep-storage`. Start with a narrow scope. Avoid broad `system prune` when the goal is only build cache.
 
-### Bước 5: Thực hiện prune
+### Step 5: Execute Prune
 
-Ví dụ:
+Example:
 
     docker buildx prune \
       --builder dev-builder \
       --filter "until=168h"
 
-Nếu phiên bản không hỗ trợ kết hợp option như ví dụ, đọc help và thực hiện theo cú pháp thực tế. Không dùng --force trong lần đầu nếu chưa xác minh scope.
+If your version does not support combining options as shown, consult `--help` and follow supported syntax. Do not use `--force` on the first run before verifying scope.
 
-### Bước 6: Xác minh sau cleanup
+### Step 6: Verify After Cleanup
 
     docker buildx du
     docker system df -v
     df -h
 
-Xác nhận dung lượng giảm và filesystem còn headroom. Sau đó chạy một build đại diện, đo thời gian và xem cache hit/miss để đánh giá chi phí thực tế.
+Confirm space decreased and filesystem headroom exists. Then run a representative build, time it, and observe cache hits/misses to evaluate actual cost.
 
-### Bước 7: Cập nhật chính sách
+### Step 7: Update Policies
 
-Nếu cache bị tăng lại nhanh, xem xét Dockerfile ordering, build context, cache mount, builder concurrency và cache export/import. Cleanup chỉ xử lý dung lượng hiện tại; tối ưu build giúp giảm tốc độ tăng và chi phí lâu dài.
+If cache grows back rapidly, review Dockerfile ordering, build context, cache mounts, builder concurrency, and cache export/import. Cleanup only addresses current usage; build optimization reduces growth rate and long-term cost.
 
-## Bài thực hành: đo và dọn cache Buildx
+## Hands-On Exercise: Measuring and Cleaning Buildx Cache
 
-Mục tiêu là quan sát dung lượng cache, thực hiện prune có giới hạn và so sánh chi phí build trước/sau.
+The goal is to observe cache usage, run bounded pruning, and compare build cost before and after.
 
-### Bước 1: Xem builder
+### Step 1: View Builders
 
     docker buildx ls
     docker buildx inspect --bootstrap
 
-Ghi tên builder và driver đang dùng.
+Record the active builder name and driver.
 
-### Bước 2: Đo cache và Docker storage
+### Step 2: Measure Cache and Docker Storage
 
     docker buildx du --verbose
     docker system df -v
     df -h
 
-Ghi cache usage, image size, container/volume usage và dung lượng filesystem còn trống.
+Record cache usage, image sizes, container/volume usage, and free filesystem space.
 
-### Bước 3: Tạo cache bằng một build lặp lại
+### Step 3: Create Cache with a Repeated Build
 
-Dùng project lab có Dockerfile ổn định:
+Using a lab project with a stable Dockerfile:
 
     docker buildx build \
       --builder default \
@@ -677,21 +677,21 @@ Dùng project lab có Dockerfile ổn định:
       --load \
       .
 
-Chạy lại cùng lệnh và ghi thời gian. Lần thứ hai thường có cơ hội dùng cache nếu input không đổi và builder còn giữ record.
+Run the exact same command again and record duration. The second run will typically leverage cache if inputs did not change and the builder retained records.
 
-### Bước 4: Thay đổi một input
+### Step 4: Modify One Input
 
-Sửa một file source hoặc build input rồi build lại. Quan sát stage nào được cache và stage nào phải chạy lại. Nếu thay đổi lockfile, bước cài dependency có thể bị invalidated; nếu chỉ thay source, dependency layer có thể được dùng lại.
+Edit one source file or build input and rebuild. Observe which stages remain cached and which must re-run. If you modify a lockfile, dependency installation may be invalidated; if only source changes, dependency layers can be reused.
 
-### Bước 5: Dọn cache cũ có giới hạn
+### Step 5: Clean Old Cache Within Limits
 
-Trong môi trường lab, xem help:
+In the lab environment, view help:
 
     docker buildx prune --help
 
-Sau đó thử filter theo thời gian hoặc keep-storage phù hợp. Không chạy system prune --volumes để làm bài lab này.
+Then try an appropriate time filter or `keep-storage`. Do not run `system prune --volumes` for this lab.
 
-### Bước 6: Đo lại và build lại
+### Step 6: Re-Measure and Rebuild
 
     docker buildx du --verbose
     docker buildx build \
@@ -700,42 +700,42 @@ Sau đó thử filter theo thời gian hoặc keep-storage phù hợp. Không ch
       --load \
       .
 
-Ghi thời gian build sau cleanup và so sánh với lần build có cache. Không kỳ vọng mọi stage đều cold nếu cache mount hoặc cache remote vẫn tồn tại.
+Record post-cleanup build time and compare with the cached build. Do not expect every stage to be cold if cache mounts or remote cache still exist.
 
-### Bước 7: Kết luận
+### Step 7: Conclude
 
-So sánh:
-- Dung lượng cache thu hồi.
-- Thời gian build trước và sau.
-- Lượng dependency phải tải lại.
+Compare:
+- Cache space reclaimed.
+- Build duration before and after.
+- Dependencies re-downloaded.
 - Cache hit rate.
-- Dung lượng disk còn trống.
+- Remaining free disk space.
 
-Từ kết quả, đề xuất ngân sách cache và retention phù hợp cho dự án.
+From the results, propose an appropriate cache budget and retention policy for the project.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Build cache là image runtime | Cache record là dữ liệu trung gian; image runtime là artifact riêng |
-| Dọn build cache xóa container đang chạy | Prune build cache không phải lệnh xóa container |
-| docker system prune chỉ dọn cache | Nó có thể xóa container dừng, network không dùng và image dangling |
-| --volumes là tùy chọn vô hại | Có thể xóa volume không được container sử dụng nhưng chứa dữ liệu cần giữ |
-| --no-cache giải phóng disk | Nó bỏ qua cache cho một lần build, không phải lệnh prune |
-| --pull tự cập nhật digest đã pin | Digest vẫn cố định; cần đổi digest để nhận nội dung mới |
-| Cache mount được đóng gói vào image | Cache mount là storage builder dùng trong build, không phải layer runtime thông thường |
-| Cache luôn phải giữ vô thời hạn | Cache cần ngân sách và retention |
-| Xóa cache càng thường xuyên càng tốt | Cold build có thể tăng thời gian, network và chi phí runner |
-| Prune một builder dọn mọi builder | Cache có scope theo builder/endpoint |
-| Local prune xóa cache registry | Cache remote có retention và lệnh quản lý riêng |
-| Cache hit chứng minh artifact an toàn | Vẫn cần scan, test và kiểm soát nguồn input |
-| Cache chia sẻ giữa mọi branch luôn an toàn | Cần phân tách trust boundary và quyền ghi cache |
-| Dung lượng Docker giảm nghĩa file virtual disk host nhỏ ngay | Docker Desktop virtual disk có thể cần cơ chế reclaim/compact riêng |
+| Build cache is a runtime image | Cache records are intermediate data; runtime images are separate artifacts |
+| Cleaning build cache deletes running containers | Pruning build cache is not a container deletion command |
+| `docker system prune` only cleans cache | It can delete stopped containers, unused networks, and dangling images |
+| `--volumes` is a harmless option | It can delete unreferenced volumes containing data that must be kept |
+| `--no-cache` frees disk space | It skips cache for a single build; it is not a prune command |
+| `--pull` updates pinned digests | Digests remain fixed; the digest itself must be changed to receive new content |
+| Cache mounts are packaged into the image | Cache mounts are builder storage used during builds, not ordinary runtime layers |
+| Cache must always be kept indefinitely | Cache needs a budget and retention policy |
+| Cleaning cache as often as possible is best | Cold builds increase build time, network usage, and runner costs |
+| Pruning one builder cleans all builders | Cache is scoped per builder/endpoint |
+| Local pruning deletes registry cache | Remote cache has separate retention and management commands |
+| A cache hit proves the artifact is secure | Scanning, testing, and input provenance controls are still required |
+| Sharing cache across all branches is always safe | Trust boundaries and cache write permissions must be separated |
+| Reduced Docker usage immediately shrinks the host virtual disk file | Docker Desktop virtual disks may require separate reclaim/compaction mechanisms |
 
-## Ghi nhớ
+## Key Takeaways
 
-Build cache giúp tái sử dụng kết quả các bước build, còn cache mount giữ dữ liệu package/compiler để giảm công việc lặp lại. Chúng khác image runtime, container, volume và cache artifact trên registry/CI. Dùng docker system df, docker buildx du và df để xác định dữ liệu nào đang chiếm dung lượng trước khi dọn.
+Build cache reuses build step results, while cache mounts retain package/compiler data to reduce repeated work. They are distinct from runtime images, containers, volumes, and cache artifacts in registries/CI. Use `docker system df`, `docker buildx du`, and `df` to identify what occupies space before cleaning.
 
-Dùng docker builder prune hoặc docker buildx prune cho build cache và xác minh builder scope. docker system prune có phạm vi rộng hơn; thêm --volumes có thể xóa dữ liệu volume không còn được container tham chiếu. Không dùng lệnh rộng khi mục tiêu chỉ là cache.
+Use `docker builder prune` or `docker buildx prune` for build cache and verify builder scope. `docker system prune` has a broader scope; adding `--volumes` can delete volume data no longer referenced by containers. Do not use a broad command when the target is strictly cache.
 
-Giữ cache có giá trị giúp giảm cold build, tải dependency và chi phí runner. Dọn cache giúp giữ headroom và kiểm soát storage. Đánh giá bằng cache hit rate, thời gian build, dung lượng cache, tần suất build và chi phí storage/network. Thiết kế Dockerfile để ổn định dependency layers, dùng cache mount đúng mục đích, export/import cache cho CI khi cần và đặt retention theo builder/project. Sau cleanup, đo lại dung lượng và chạy build đại diện để xác nhận môi trường vẫn hoạt động với chi phí chấp nhận được.
+Retaining valuable cache reduces cold builds, dependency downloads, and runner expenses. Cleaning cache preserves headroom and keeps storage under control. Evaluate using cache hit rates, build times, cache sizes, build frequencies, and storage/network costs. Design Dockerfiles to stabilize dependency layers, use cache mounts appropriately, export/import cache for CI when needed, and set retention per builder/project. After cleanup, re-measure space and run a representative build to confirm the environment remains functional at acceptable cost.

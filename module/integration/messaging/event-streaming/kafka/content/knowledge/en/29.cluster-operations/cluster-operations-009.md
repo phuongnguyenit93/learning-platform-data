@@ -1,80 +1,80 @@
-# Xử lý gần đầy đĩa và thay retention an toàn
+# Handling Near-Full Disks and Changing Retention Safely
 
-Kafka lưu log segment trên disk của broker. Khi một filesystem gần đầy, broker có thể không append được record, follower không bắt kịp leader, partition rời ISR và producer/consumer bắt đầu gặp timeout hoặc lỗi. Nếu xử lý vội bằng cách xóa file log thủ công hoặc thay retention trên toàn cluster, có thể làm mất dữ liệu, khiến replica không phục hồi được hoặc phá vỡ yêu cầu replay.
+Kafka stores log segments on broker disks. When a filesystem nears full capacity, brokers may fail to append records, followers fall behind leaders, partitions drop out of ISR, and producers/consumers start experiencing timeouts or errors. Rushing to delete log files manually or changing retention across the entire cluster can cause data loss, prevent replica recovery, or break replay requirements.
 
-Vận hành an toàn cần làm rõ ba câu hỏi:
+Safe operations require answering three questions clearly:
 
-1. Broker và log directory nào đang thiếu dung lượng?
-2. Dữ liệu nào đang chiếm dung lượng và có thể giải phóng theo chính sách?
-3. Thay retention sẽ ảnh hưởng đến thời gian replay, consumer lag, state store và nghĩa vụ lưu trữ như thế nào?
+1. Which broker and log directory is running out of space?
+2. Which data is consuming space and can be freed under policy?
+3. How will changing retention affect replay windows, consumer lag, state stores, and storage obligations?
 
-Bài này xây dựng runbook xử lý disk pressure và quy trình thay retention cho Kafka cluster dùng KRaft hoặc ZooKeeper. Các lệnh minh họa theo Kafka CLI; kiểm tra tùy chọn help của đúng phiên bản đang chạy trước khi đưa vào production.
+This lesson builds a disk-pressure runbook and a retention-change procedure for Kafka clusters using KRaft or ZooKeeper. Commands follow the Kafka CLI; verify `--help` options for your exact running version before applying in production.
 
-## 1. Vì sao disk pressure nguy hiểm?
+## 1. Why Disk Pressure Is Dangerous
 
-Kafka append record vào partition log. Mỗi partition có leader và có thể có follower replica trên broker khác. Broker cần dung lượng cho:
+Kafka appends records to partition logs. Each partition has a leader and potentially follower replicas on other brokers. Brokers need disk space for:
 
-- Segment đang ghi và các segment đã đóng.
-- Replica của topic nghiệp vụ.
-- Internal topics như consumer offsets, transaction state, Kafka Streams changelog/repartition và Connect config/status/offsets.
-- Index và metadata file.
-- Log compaction tạo file segment mới trong khi xử lý segment cũ.
-- Replica reassignment, recovery và catch-up.
-- Dung lượng dự phòng cho traffic burst và hoạt động vận hành.
+- Active segments being written and closed segments.
+- Business topic replicas.
+- Internal topics such as consumer offsets, transaction state, Kafka Streams changelogs/repartitions, and Connect config/status/offsets.
+- Index and metadata files.
+- Log compaction creating new segment files while compacting old segments.
+- Replica reassignment, recovery, and catch-up.
+- Reserve space for traffic bursts and operational activities.
 
-Khi disk gần đầy, hệ quả có thể lan rộng:
+When disks near full, consequences can cascade:
 
-- Produce request thất bại vì broker không thể ghi thêm dữ liệu.
-- Follower không thể ghi replica mới, dẫn đến ISR shrink và under-replicated partitions.
-- Leader election hoặc broker restart có thể làm tình trạng nghiêm trọng hơn nếu replica còn lại cũng thiếu dung lượng.
-- Log cleaner thiếu không gian hoặc không thể hoàn tất compaction.
-- Broker có thể mất log directory hoặc partition trên directory bị lỗi.
-- KRaft controller cần lưu metadata log; nếu metadata directory cùng filesystem bị đầy, khả năng điều khiển cluster cũng có thể bị ảnh hưởng.
+- Produce requests fail because brokers cannot write additional data.
+- Followers cannot write new replicas, causing ISR shrinks and under-replicated partitions.
+- Leader elections or broker restarts can worsen the situation if remaining replicas also lack space.
+- The log cleaner lacks space or cannot complete compaction.
+- Brokers may lose log directories or partitions on affected directories.
+- KRaft controllers must store metadata logs; if a shared metadata filesystem fills up, cluster control plane operations can also be impacted.
 
-Một broker có nhiều log.dirs có thể vẫn phục vụ các partition ở directory còn hoạt động khi một directory bị offline, nhưng các partition đặt trên directory lỗi sẽ không khả dụng. Không giả định broker còn online nghĩa là mọi partition đều khỏe.
+A broker with multiple `log.dirs` can keep serving partitions on healthy directories when one directory goes offline, but partitions located on the failing directory become unavailable. Do not assume an online broker means all partitions are healthy.
 
-## 2. Phân biệt filesystem, log directory và partition
+## 2. Distinguishing Filesystem, Log Directory, and Partition
 
-Một broker có thể có một hoặc nhiều thư mục log:
+A broker can configure one or more log directories:
 
 ~~~properties
 log.dirs=/data/kafka-1,/data/kafka-2
 ~~~
 
-Mỗi log directory có thể nằm trên filesystem hoặc volume riêng. Disk usage tổng host không cho biết directory nào đầy. Cần đối chiếu ba lớp:
+Each log directory can reside on a separate filesystem or volume. Host-wide disk usage does not tell you which directory is full. Cross-check three layers:
 
-| Lớp | Cần biết | Công cụ |
+| Layer | What to know | Tools |
 |---|---|---|
-| Filesystem/volume | Dung lượng còn lại, inode, mount và I/O | df, df -i, iostat, Performance Monitor |
-| Kafka log directory | Broker nào, directory nào, replica nào chiếm dung lượng | kafka-log-dirs.sh |
-| Topic/partition | Partition nào lớn, leader/replica/ISR ra sao | kafka-topics.sh, JMX, log-dir output |
+| Filesystem/volume | Remaining capacity, inodes, mounts, and I/O | `df`, `df -i`, `iostat`, Performance Monitor |
+| Kafka log directory | Which broker, directory, and replicas consume space | `kafka-log-dirs.sh` |
+| Topic/partition | Which partitions are large, and their leader/replica/ISR status | `kafka-topics.sh`, JMX, log-dir output |
 
-KRaft có thể dùng metadata.log.dir để đặt metadata log riêng. Nếu không cấu hình, metadata log được lưu trong log directory đầu tiên. Vì vậy không được xóa hoặc di chuyển file trong thư mục này theo suy đoán; xác định rõ broker config và vai trò của directory trước khi thao tác.
+KRaft can use `metadata.log.dir` to place the metadata log separately. If unconfigured, the metadata log is stored in the first log directory. Never delete or move files in this directory by guesswork; confirm the broker config and directory role before acting.
 
-## 3. Nhận diện sớm disk pressure
+## 3. Detecting Disk Pressure Early
 
-Không đợi filesystem đạt 100% mới hành động. Thiết lập cảnh báo theo headroom còn lại và tốc độ tăng dữ liệu.
+Do not wait until a filesystem hits 100% before acting. Configure alerts based on remaining headroom and growth rate.
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-- Disk used percentage và free bytes theo từng mount/log directory.
-- Tốc độ tăng dung lượng theo giờ/ngày.
-- Inode usage, nhất là khi có nhiều segment/index file.
-- Disk write/read latency, IOPS, throughput và queue depth.
-- Kích thước log directory theo broker.
-- Kích thước replica theo topic/partition.
-- Under-replicated partitions và ISR shrink.
+- Disk used percentage and free bytes per mount/log directory.
+- Hourly/daily storage growth rate.
+- Inode usage, especially when many segment/index files exist.
+- Disk read/write latency, IOPS, throughput, and queue depth.
+- Log directory size per broker.
+- Replica size per topic/partition.
+- Under-replicated partitions and ISR shrinks.
 - Offline log directory count.
-- Log cleaner backlog hoặc compaction throughput.
-- Produce error rate, request latency và consumer lag.
+- Log cleaner backlog or compaction throughput.
+- Produce error rate, request latency, and consumer lag.
 
-Ví dụ chính sách cảnh báo có thể dùng warning ở mức 70%, critical ở 85% và emergency ở 95%, nhưng đây chỉ là mốc tham khảo. Ngưỡng thật phải dựa trên tốc độ ingest, thời gian cần để mở rộng volume, kích thước replica lớn nhất và dung lượng cần cho recovery/reassignment.
+For example, an alerting policy might warn at 70%, trigger critical at 85%, and declare emergency at 95%, though these are reference points only. Real thresholds must account for ingest rate, time required to expand volumes, size of the largest replica, and space needed for recovery/reassignment.
 
-Một filesystem còn 15% có thể đã nguy hiểm nếu ingest tăng nhanh và chỉ còn vài phút trước khi đầy. Ngược lại, một volume archive tăng chậm có thể dùng ngưỡng khác.
+A filesystem with 15% free can already be critical if ingest spikes leave only minutes before exhaustion. Conversely, a slow-growing archive volume can use different thresholds.
 
-## 4. Runbook: xác định broker và directory đang đầy
+## 4. Runbook: Identifying the Filling Broker and Directory
 
-### 4.1. Kiểm tra filesystem trên từng broker
+### 4.1. Checking filesystems on each broker
 
 Linux:
 
@@ -84,16 +84,16 @@ df -i
 iostat -xz 1
 ~~~
 
-Kiểm tra mount của Kafka data directory và metadata directory. Khi cần tìm thư mục lớn, dùng du có giới hạn đúng filesystem; tránh quét toàn bộ storage đang quá tải nếu thao tác đó tạo thêm I/O đáng kể.
+Inspect mounts for Kafka data and metadata directories. When locating large directories, scope `du` to the exact filesystem; avoid scanning overloaded storage if doing so adds significant I/O.
 
-Windows broker có thể kiểm tra dung lượng volume bằng File Explorer hoặc PowerShell:
+Windows brokers can inspect volume space with File Explorer or PowerShell:
 
 ~~~powershell
 Get-Volume
 Get-PSDrive -PSProvider FileSystem
 ~~~
 
-### 4.2. Xem dung lượng replica qua Kafka CLI
+### 4.2. Viewing replica usage via Kafka CLI
 
 ~~~bash
 bin/kafka-log-dirs.sh \
@@ -102,9 +102,9 @@ bin/kafka-log-dirs.sh \
   --broker-list 1,2,3
 ~~~
 
-Lệnh trả về thông tin log directory và replica size theo broker. Dùng kết quả để xác định directory và partition nào chiếm nhiều dung lượng. Tùy phiên bản Kafka, định dạng JSON và tùy chọn CLI có thể khác.
+This returns log directory and replica sizes per broker. Use it to pinpoint which directories and partitions consume the most space. JSON formatting and CLI flags may differ by Kafka version.
 
-### 4.3. Kiểm tra topic, leader và ISR
+### 4.3. Checking topics, leaders, and ISR
 
 ~~~bash
 bin/kafka-topics.sh \
@@ -113,9 +113,9 @@ bin/kafka-topics.sh \
   --topic orders
 ~~~
 
-Xem partition leader, replicas và ISR. Với disk pressure, cần kiểm tra xem replica nào đã rời ISR và broker nào đang giữ leader của partition quan trọng.
+Inspect partition leaders, replicas, and ISR. Under disk pressure, verify whether any replicas have dropped out of ISR and which brokers lead critical partitions.
 
-### 4.4. Kiểm tra cấu hình retention hiệu lực
+### 4.4. Checking effective retention configuration
 
 ~~~bash
 bin/kafka-configs.sh \
@@ -125,97 +125,97 @@ bin/kafka-configs.sh \
   --describe
 ~~~
 
-Ghi lại các cấu hình cleanup.policy, retention.ms, retention.bytes, segment.bytes, segment.ms và các override khác. Cần phân biệt topic đang dùng cấu hình riêng hay đang kế thừa broker default.
+Record `cleanup.policy`, `retention.ms`, `retention.bytes`, `segment.bytes`, `segment.ms`, and other overrides. Distinguish whether a topic uses its own explicit config or inherits broker defaults.
 
-## 5. Xác định topic nào đang tiêu thụ dung lượng
+## 5. Identifying Which Topics Consume Space
 
-Dung lượng trên một broker không bằng dung lượng logical của topic. Mỗi partition có thể có nhiều replica; replica được phân bố trên các broker khác nhau. Một topic có replication factor 3 tạo khoảng ba bản lưu trữ cho mỗi byte logical, chưa tính overhead và phân bố không đồng đều.
+Usage on a single broker does not equal a topic's logical size. Each partition can have multiple replicas distributed across brokers. A topic with replication factor 3 creates roughly three storage copies per logical byte, excluding overhead and uneven placement.
 
-Phân tích theo thứ tự:
+Analyze in order:
 
-1. Liệt kê các topic và partition.
-2. Lấy replica size từ log directory của từng broker.
-3. Tổng hợp dung lượng theo topic và theo broker.
-4. So sánh với ingress rate và retention policy.
-5. Xác định topic tăng nhanh, topic có retention vô hạn hoặc topic có partition lệch tải.
-6. Kiểm tra internal topics và DLT/retry topics; chúng cũng có thể chiếm dung lượng đáng kể.
+1. List topics and partitions.
+2. Collect replica sizes from each broker's log directories.
+3. Aggregate storage by topic and by broker.
+4. Compare against ingress rates and retention policies.
+5. Identify fast-growing topics, unbounded-retention topics, or topics with skewed partitions.
+6. Check internal topics and DLT/retry topics; they can consume substantial space as well.
 
-Một số metric JMX hữu ích gồm kích thước log theo topic/partition, bytes in/out, replica traffic và trạng thái ISR. Tên metric cụ thể có thể thay đổi theo Kafka release và exporter; đối chiếu metric catalog của phiên bản đang chạy.
+Useful JMX metrics include log size per topic/partition, bytes in/out, replica traffic, and ISR status. Exact metric names vary by Kafka release and exporter; check the metric catalog for your version.
 
-Không kết luận topic nào gây đầy disk chỉ từ số lượng record. Record size, compression ratio, replication factor, partition distribution và retention đều ảnh hưởng đến dung lượng.
+Do not identify space-consuming topics solely by record count. Record size, compression ratio, replication factor, partition distribution, and retention all drive disk consumption.
 
-## 6. Ưu tiên xử lý khi disk gần đầy
+## 6. Action Priorities When Disks Near Full
 
-Runbook tổng quát:
+General runbook:
 
 ~~~mermaid
 flowchart TD
-    A["Cảnh báo disk pressure"] --> B["Xác định broker / filesystem / log dir"]
-    B --> C["Kiểm tra ISR, leaders và replica sizes"]
-    C --> D{"Còn đủ dung lượng an toàn?"}
-    D -->|Có| E["Phân tích topic và retention"]
-    D -->|Không| F["Giảm ingress hoặc tạm dừng producer không thiết yếu"]
-    F --> G["Mở rộng volume / thêm capacity"]
-    E --> H["Chọn topic có thể cleanup theo policy"]
-    H --> I["Thay retention có kiểm soát"]
-    G --> J["Theo dõi replica và ISR"]
+    A["Disk pressure alert"] --> B["Identify broker / filesystem / log dir"]
+    B --> C["Check ISR, leaders, and replica sizes"]
+    C --> D{"Safe capacity remaining?"}
+    D -->|Yes| E["Analyze topics and retention"]
+    D -->|No| F["Reduce ingress or pause non-essential producers"]
+    F --> G["Expand volume / add capacity"]
+    E --> H["Select topics eligible for policy cleanup"]
+    H --> I["Adjust retention in a controlled way"]
+    G --> J["Monitor replicas and ISR"]
     I --> J
-    J --> K["Xác minh disk headroom và consumer replay"]
+    J --> K["Verify disk headroom and consumer replay"]
 ~~~
 
-Thứ tự ưu tiên thực tế:
+Practical priority order:
 
-1. **Ổn định cluster:** kiểm tra broker health, ISR, leader và controller quorum.
-2. **Giảm tốc độ tăng:** throttle hoặc tạm dừng producer không thiết yếu theo quyết định của service owner.
-3. **Mở rộng capacity:** tăng dung lượng volume hoặc cung cấp storage mới nếu có thể.
-4. **Giải phóng dữ liệu theo policy:** thay retention cho topic được phép giảm thời gian lưu hoặc xóa topic đã hết vòng đời sau khi xác minh owner.
-5. **Cân bằng replica:** reassignment khi các broker đích còn đủ headroom.
-6. **Xác minh:** kiểm tra dung lượng, ISR, request error, consumer lag và khả năng replay.
+1. **Stabilize the cluster:** inspect broker health, ISR, leaders, and controller quorum.
+2. **Slow growth:** throttle or pause non-essential producers as approved by service owners.
+3. **Add capacity:** expand volume sizes or provision new storage if possible.
+4. **Free data per policy:** shorten retention on eligible topics or delete retired topics after owner confirmation.
+5. **Balance replicas:** reassign when destination brokers have ample headroom.
+6. **Verify:** check capacity, ISR, request errors, consumer lag, and replay capability.
 
-Nếu mọi broker đều gần đầy, reassignment giữa các broker trong cùng cluster không tạo thêm dung lượng tổng. Nó chỉ chuyển áp lực từ broker này sang broker khác và có thể làm tăng network/disk I/O.
+If every broker is nearly full, reassigning within the same cluster adds zero total capacity. It only shifts pressure between brokers while adding network/disk I/O.
 
-## 7. Các cách giải phóng hoặc bổ sung dung lượng
+## 7. Ways to Free or Add Capacity
 
-### 7.1. Giảm ingress trước khi disk đầy
+### 7.1. Reducing ingress before disks fill
 
-Khi tốc độ ingest cao hơn tốc độ cleanup, giảm ingress có thể mua thời gian để mở rộng storage:
+When ingest exceeds cleanup speed, reducing ingress buys time to expand storage:
 
-- Throttle producer theo tenant/topic nếu hệ thống hỗ trợ.
-- Tạm dừng luồng backfill hoặc replay không cấp thiết.
-- Dừng producer tạo duplicate hoặc retry storm.
-- Giảm payload không cần thiết ở upstream sau khi có thay đổi contract được kiểm soát.
+- Throttle producers per tenant/topic if supported.
+- Pause non-urgent backfill or replay streams.
+- Stop producers generating duplicates or retry storms.
+- Trim unnecessary payload fields upstream through a controlled contract change.
 
-Không tắt replication hoặc hạ min.insync.replicas chỉ để tiếp tục ghi khi disk đầy. Điều đó có thể biến một vấn đề capacity thành mất dữ liệu khi broker tiếp tục lỗi.
+Never disable replication or lower `min.insync.replicas` just to keep writing when disks are full. That can turn a capacity issue into data loss if another broker fails.
 
-### 7.2. Mở rộng volume hiện tại
+### 7.2. Expanding existing volumes
 
-Mở rộng volume thường là phương án ít tác động tới phân bố partition nhất nếu storage platform cho phép tăng dung lượng online. Cần xác minh:
+Volume expansion is usually the least disruptive option for partition distribution if the storage platform supports online resizing. Verify:
 
-- Volume/filesystem có hỗ trợ expand online không.
-- Filesystem đã được grow để nhận dung lượng mới chưa.
-- IOPS/throughput có tăng theo dung lượng hay vẫn giữ quota cũ.
-- Tất cả broker cần thiết có đủ capacity, không chỉ broker đang alert.
-- Có đủ thời gian và headroom để hoàn tất thao tác.
+- Whether the volume/filesystem supports online expansion.
+- Whether the filesystem was grown to recognize the new capacity.
+- Whether IOPS/throughput scale with size or remain capped at old quotas.
+- Whether all needed brokers have sufficient capacity, not only the alerting broker.
+- Whether sufficient time and headroom remain to complete expansion.
 
-Không coi việc tăng dung lượng volume là hoàn tất cho tới khi filesystem báo đúng free space và Kafka tiếp tục ghi/replicate ổn định.
+Do not mark volume expansion complete until the filesystem reports the added free space and Kafka continues writing/replicating stably.
 
-### 7.3. Thêm log directory hoặc volume mới
+### 7.3. Adding new log directories or volumes
 
-Broker có thể cấu hình nhiều log directory để lưu partition replica trên nhiều directory:
+Brokers can configure multiple log directories to store partition replicas across directories:
 
 ~~~properties
 log.dirs=/data/kafka-a,/data/kafka-b,/data/kafka-c
 ~~~
 
-Thêm directory mới có thể giúp Kafka đặt các partition mới hoặc replica được di chuyển vào storage mới theo cơ chế phân bổ của broker. Tuy nhiên, thêm log.dirs không tự động di chuyển toàn bộ partition hiện có sang volume mới.
+Adding a new directory lets Kafka place newly created partitions or moved replicas onto the new storage per broker allocation rules. However, adding `log.dirs` does not automatically move existing partitions to the new volume.
 
-Cần kiểm tra yêu cầu restart, mount permissions, ownership, filesystem và cấu hình theo Kafka version. Với KRaft, giữ riêng metadata directory nếu kiến trúc đã tách; không di chuyển metadata log bằng thao tác file thủ công.
+Verify restart requirements, mount permissions, ownership, filesystems, and configuration for your Kafka version. In KRaft, keep the metadata directory separate if already isolated; never move metadata logs via manual file operations.
 
-### 7.4. Reassign replica sang broker còn headroom
+### 7.4. Reassigning replicas to brokers with headroom
 
-Nếu broker A gần đầy nhưng broker B còn dung lượng, có thể di chuyển replica bằng partition reassignment. Reassignment tạo thêm network và disk I/O, nên cần throttle và theo dõi ISR.
+If broker A is nearly full while broker B has space, move replicas via partition reassignment. Reassignment adds network and disk I/O, so apply throttling and monitor ISR.
 
-Ví dụ lệnh thực thi với file reassignment đã được tạo, review và lưu:
+Example command using a generated, reviewed, and saved reassignment file:
 
 ~~~bash
 bin/kafka-reassign-partitions.sh \
@@ -225,7 +225,7 @@ bin/kafka-reassign-partitions.sh \
   --throttle 50000000
 ~~~
 
-Kiểm tra tiến độ:
+Check progress:
 
 ~~~bash
 bin/kafka-reassign-partitions.sh \
@@ -234,46 +234,46 @@ bin/kafka-reassign-partitions.sh \
   --verify
 ~~~
 
-Giá trị throttle trong ví dụ là byte/giây và chỉ mang tính minh họa. Tùy Kafka release, cú pháp hoặc cách sinh reassignment JSON có thể khác; xác minh bằng help của CLI.
+The throttle value in the example is in bytes/second and is illustrative only. Depending on Kafka release, syntax or reassignment JSON generation may vary; verify with CLI `--help`.
 
-Trước khi reassignment:
+Before reassignment:
 
-- Kiểm tra broker đích có đủ dung lượng sau khi cộng replica mới.
-- Giữ rack awareness và failure domain mong muốn.
-- Không chuyển mọi replica của cùng partition vào một broker/rack.
-- Chọn batch nhỏ và throttle để không làm replication traffic áp đảo client traffic.
-- Theo dõi ISR và disk utilization trong suốt quá trình.
+- Confirm target brokers have enough space after adding new replicas.
+- Preserve rack awareness and intended failure domains.
+- Never move all replicas of the same partition to one broker/rack.
+- Use small batches and throttling so replication traffic does not overwhelm client traffic.
+- Monitor ISR and disk utilization throughout.
 
-### 7.5. Xóa topic đã hết vòng đời
+### 7.5. Deleting retired topics
 
-Nếu topic không còn cần thiết, xác minh owner, retention obligation, consumer dependency và backup policy trước khi xóa. Topic deletion là thao tác ảnh hưởng toàn bộ dữ liệu topic, không phải cách dọn một vài record.
+If a topic is no longer needed, verify owner, retention obligations, consumer dependencies, and backup policies before deletion. Topic deletion removes the entire topic's data; it is not a tool for trimming a few records.
 
-Không xóa internal topics như __consumer_offsets, transaction state hoặc Kafka Streams changelog để giải phóng disk. Xóa các topic này có thể làm hỏng consumer group state, transaction hoặc state restoration.
+Never delete internal topics such as `__consumer_offsets`, transaction state, or Kafka Streams changelogs to free disk space. Deleting them can break consumer group state, transactions, or state restoration.
 
-### 7.6. Tuyệt đối không xóa segment bằng filesystem command
+### 7.6. Never delete segments with filesystem commands
 
-Không dùng rm, del hoặc thao tác file manager để xóa segment/index khỏi Kafka log directory đang hoạt động. Broker quản lý offset, index, checkpoint, replica state và metadata của các file này. Xóa thủ công có thể gây log corruption, replica failure hoặc mất dữ liệu không nhất quán.
+Never use `rm`, `del`, or file managers to delete segment/index files from an active Kafka log directory. Brokers manage offsets, indexes, checkpoints, replica state, and metadata for these files. Manual deletion can cause log corruption, replica failures, or inconsistent data loss.
 
-Dùng retention, DeleteRecords trong đúng tình huống, topic deletion hoặc reassignment theo API Kafka. DeleteRecords chỉ cắt prefix của partition tới offset được chỉ định; nó không xóa chọn lọc một event ở giữa log.
+Use retention, `DeleteRecords` in appropriate cases, topic deletion, or reassignment via Kafka APIs. `DeleteRecords` only trims the prefix of a partition up to a specified offset; it does not selectively delete an event in the middle of a log.
 
-## 8. Hiểu retention trước khi thay đổi
+## 8. Understanding Retention Before Changing It
 
-Với topic dùng cleanup.policy=delete, Kafka có thể xóa segment đã đủ điều kiện theo thời gian hoặc kích thước.
+For topics using `cleanup.policy=delete`, Kafka can delete eligible segments by age or size.
 
-Hai cấu hình chính:
+Two primary settings:
 
-- retention.ms: thời gian giữ log.
-- retention.bytes: giới hạn dung lượng log cho mỗi partition.
+- `retention.ms`: log retention duration.
+- `retention.bytes`: log size limit per partition.
 
-Nếu cả hai được đặt, điều kiện nào khiến segment đủ điều kiện trước có thể kích hoạt cleanup. retention.bytes là giới hạn theo partition, không phải tổng dung lượng toàn topic.
+When both are set, whichever condition makes a segment eligible first can trigger cleanup. `retention.bytes` is a per-partition limit, not a total limit across the whole topic.
 
-Giới hạn kích thước này thuộc cơ chế delete cleanup. Với topic chỉ dùng compact, không dựa vào retention.bytes để giới hạn số key hoặc dung lượng trạng thái đã compact; cần quản lý key cardinality, tombstone và nhu cầu lưu state riêng.
+This size limit belongs to the delete cleanup mechanism. For `compact`-only topics, do not rely on `retention.bytes` to cap key count or compacted state size; manage key cardinality, tombstones, and state storage requirements separately.
 
-Ví dụ topic có 12 partition và retention.bytes=10737418240 (10 GiB) có thể giữ tới khoảng 120 GiB logical log trước replication theo giới hạn kích thước, nếu mọi partition đều đạt mức đó. Dung lượng thực tế còn phụ thuộc retention time, segment, compression và phân bố dữ liệu.
+For example, a topic with 12 partitions and `retention.bytes=10737418240` (10 GiB) can hold up to roughly 120 GiB of logical log before replication under the size limit, if every partition reaches that cap. Actual usage also depends on retention time, segments, compression, and data skew.
 
-Các giá trị -1 thường biểu thị không giới hạn theo thuộc tính tương ứng. Không đặt retention.ms=-1 hoặc retention.bytes=-1 cho topic lớn nếu chưa có kế hoạch capacity rõ ràng.
+Values of `-1` generally signify unlimited for the respective setting. Do not set `retention.ms=-1` or `retention.bytes=-1` on large topics without a clear capacity plan.
 
-### 8.1. Ví dụ cấu hình delete retention
+### 8.1. Example delete retention configuration
 
 ~~~properties
 cleanup.policy=delete
@@ -283,45 +283,45 @@ segment.bytes=1073741824
 segment.ms=3600000
 ~~~
 
-Ví dụ giữ tối đa 7 ngày hoặc 10 GiB mỗi partition theo điều kiện cleanup, với segment mục tiêu 1 GiB hoặc 1 giờ. Đây là cấu hình minh họa; segment.ms và segment.bytes ảnh hưởng thời điểm log roll, không phải retention của record riêng lẻ.
+This example retains up to 7 days or 10 GiB per partition under cleanup conditions, targeting 1 GiB or 1-hour segments. It is illustrative; `segment.ms` and `segment.bytes` govern log rolling, not individual record retention.
 
-### 8.2. Retention không xóa ngay record khi vừa đổi config
+### 8.2. Retention does not delete records immediately upon config change
 
-Kafka cleanup theo segment, không xóa tùy ý từng record. Segment đang active thường cần được roll trước khi có thể bị xóa. Broker kiểm tra retention theo chu kỳ, vì vậy sau khi giảm retention.ms, disk không nhất thiết giảm ngay.
+Kafka cleans up by segment, not by arbitrarily deleting individual records. An active segment typically must roll before it becomes eligible for deletion. Brokers run retention checks periodically, so disk usage does not necessarily drop immediately after reducing `retention.ms`.
 
-Các yếu tố ảnh hưởng:
+Influencing factors:
 
-- segment.bytes và segment.ms.
-- log.retention.check.interval.ms.
-- Segment đã đóng hay còn active.
-- Cleanup policy của topic.
-- Log cleaner và tình trạng I/O.
-- Replica trên các broker khác.
-- Snapshot, backup và các bản sao downstream.
+- `segment.bytes` and `segment.ms`.
+- `log.retention.check.interval.ms`.
+- Whether segments are closed or still active.
+- Topic cleanup policy.
+- Log cleaner and I/O conditions.
+- Replicas on other brokers.
+- Snapshots, backups, and downstream copies.
 
-Không hứa một thời điểm giải phóng disk chính xác chỉ dựa trên giá trị retention mới.
+Never promise an exact moment when disk space will be freed based solely on a new retention value.
 
-## 9. Retention cho compacted topic khác delete topic
+## 9. Retention for Compacted Topics Differs from Delete Topics
 
-cleanup.policy có thể là delete, compact hoặc compact,delete.
+`cleanup.policy` can be `delete`, `compact`, or `compact,delete`.
 
-| Policy | Hành vi |
+| Policy | Behavior |
 |---|---|
-| delete | Xóa segment theo retention time/size |
-| compact | Giữ giá trị mới nhất theo key sau log compaction |
-| compact,delete | Kết hợp compaction và xóa segment theo retention |
+| `delete` | Deletes segments based on time/size retention |
+| `compact` | Retains the latest value per key via log compaction |
+| `compact,delete` | Combines compaction and retention-based segment deletion |
 
-Với topic chỉ dùng compact, không áp dụng suy luận rằng retention.ms sẽ xóa dữ liệu cũ như delete policy. Compaction giữ trạng thái mới nhất theo key và có thể vẫn giữ rất nhiều key.
+For `compact`-only topics, do not assume `retention.ms` deletes old data as in delete policy. Compaction retains the latest state per key and can still hold a large volume of keys.
 
-Tombstone (record có key và value null) biểu thị key đã bị xóa. delete.retention.ms quyết định thời gian tombstone được giữ để consumer có cơ hội quan sát delete; đây không phải thời gian retention thông thường của mọi record.
+Tombstones (records with a key and null value) signify deleted keys. `delete.retention.ms` governs how long tombstones are retained so consumers can observe deletions; it is not general record retention.
 
-Với compact,delete, cả compaction và delete cleanup cùng tác động. Thay đổi policy có thể làm mất lịch sử mà consumer hoặc state rebuild đang phụ thuộc. Phải kiểm tra semantics của topic và consumer trước khi chỉnh.
+With `compact,delete`, both compaction and delete cleanup apply. Changing policy can remove history that consumers or state rebuilds depend on. Verify topic and consumer semantics before adjusting.
 
-## 10. Thay retention an toàn ở cấp topic
+## 10. Safely Changing Retention at Topic Level
 
-Ưu tiên thay retention theo từng topic thay vì giảm broker-wide default trên toàn cluster.
+Prefer changing retention per topic rather than lowering cluster-wide broker defaults.
 
-### 10.1. Lưu lại cấu hình hiện tại
+### 10.1. Save current configuration
 
 ~~~bash
 bin/kafka-configs.sh \
@@ -331,25 +331,25 @@ bin/kafka-configs.sh \
   --describe
 ~~~
 
-Ghi lại cấu hình hiện tại và phân biệt explicit topic config với broker default. Xác định topic có dùng compact hay delete và có yêu cầu replay nào đang hoạt động không.
+Record current settings and distinguish explicit topic configs from broker defaults. Confirm whether the topic uses `compact` or `delete` and whether any replay requirements are active.
 
-### 10.2. Đánh giá tác động trước khi giảm retention
+### 10.2. Assess impact before shortening retention
 
-Trước khi giảm từ 14 ngày xuống 3 ngày, kiểm tra:
+Before reducing from 14 days to 3 days, check:
 
-- Consumer group nào có thể offline lâu hơn 3 ngày?
-- Có consumer cần reset offset để replay không?
-- Kafka Streams có cần input history để rebuild state không?
-- Có DLT/retry hoặc workflow điều tra cần dữ liệu lâu hơn không?
-- Có yêu cầu pháp lý, audit hoặc business retention không?
-- Có archive/sink độc lập lưu dữ liệu cần thiết không?
-- Disk đang đầy do topic này hay do topic khác?
+- Could any consumer group be offline longer than 3 days?
+- Do any consumers need to reset offsets to replay?
+- Does Kafka Streams need input history to rebuild state?
+- Do DLT/retry or investigation workflows require longer data history?
+- Are there legal, audit, or business retention requirements?
+- Does an independent archive/sink hold the required data?
+- Is disk pressure caused by this topic or another topic?
 
-Nếu consumer lag đã vượt retention mới, record mà consumer cần có thể bị xóa trước khi consumer xử lý. Consumer sau đó có thể gặp offset out of range và cần reset/recovery theo chính sách.
+If consumer lag already exceeds the new retention, records the consumer needs may be deleted before processing. Consumers may then hit offset-out-of-range errors and require offset resets/recovery per policy.
 
-### 10.3. Cập nhật retention topic
+### 10.3. Updating topic retention
 
-Ví dụ thay retention time:
+Example changing retention time:
 
 ~~~bash
 bin/kafka-configs.sh \
@@ -360,7 +360,7 @@ bin/kafka-configs.sh \
   --add-config retention.ms=259200000
 ~~~
 
-Ví dụ thay cả time và size limit:
+Example changing both time and size limits:
 
 ~~~bash
 bin/kafka-configs.sh \
@@ -371,11 +371,11 @@ bin/kafka-configs.sh \
   --add-config retention.ms=259200000,retention.bytes=10737418240
 ~~~
 
-Các lệnh trên thay đổi topic config. Kiểm tra cú pháp quoting/escaping của shell và Kafka version trước khi chạy. Không đưa credential hoặc password vào command history.
+These commands alter topic configs. Check shell quoting/escaping and Kafka version syntax before running. Never put credentials or passwords in command history.
 
-### 10.4. Rollback cấu hình
+### 10.4. Configuration rollback
 
-Nếu topic trước đó có explicit override, khôi phục đúng giá trị đã ghi nhận trước thay đổi. Nếu topic vốn kế thừa broker default, có thể bỏ override vừa thêm bằng lệnh:
+If the topic previously had an explicit override, restore the exact value recorded before the change. If the topic previously inherited the broker default, remove the added override with:
 
 ~~~bash
 bin/kafka-configs.sh \
@@ -386,9 +386,9 @@ bin/kafka-configs.sh \
   --delete-config retention.ms,retention.bytes
 ~~~
 
-Sau rollback, chạy lại lệnh describe để xác nhận topic đã kế thừa broker default mong muốn. Không dùng delete-config nếu topic đã có explicit value cần được giữ; hãy khôi phục giá trị cũ thay thế.
+After rollback, re-run `--describe` to confirm the topic inherits the expected broker default. Do not use `--delete-config` if the topic originally had an explicit value that must be kept; restore the old value instead.
 
-### 10.5. Xác minh sau thay đổi
+### 10.5. Post-change verification
 
 ~~~bash
 bin/kafka-configs.sh \
@@ -398,21 +398,21 @@ bin/kafka-configs.sh \
   --describe
 ~~~
 
-Sau đó theo dõi:
+Then monitor:
 
-- Disk usage từng broker/log directory.
-- Topic/partition size.
-- Log segment cleanup và log cleaner activity.
-- Consumer lag và offset out of range errors.
+- Disk usage per broker/log directory.
+- Topic/partition sizes.
+- Log segment cleanup and log cleaner activity.
+- Consumer lag and offset-out-of-range errors.
 - Under-replicated partitions/ISR.
-- Produce/fetch latency và error rate.
-- State restoration hoặc replay job nếu có.
+- Produce/fetch latency and error rates.
+- State restoration or replay jobs if applicable.
 
-Nếu disk không giảm ngay, kiểm tra segment roll và retention check interval trước khi tiếp tục giảm retention nhiều lần.
+If disk usage does not drop immediately, check segment rolling and the retention check interval before repeatedly lowering retention further.
 
-## 11. Thay broker default retention có phạm vi rộng
+## 11. Changing Broad Broker Default Retention
 
-Broker có default như:
+Brokers have defaults such as:
 
 ~~~properties
 log.retention.ms=604800000
@@ -421,131 +421,131 @@ log.retention.check.interval.ms=300000
 log.segment.bytes=1073741824
 ~~~
 
-Các default này áp dụng cho topic không override thuộc tính tương ứng. Thay broker default có thể ảnh hưởng nhiều topic cùng lúc; vì vậy cần inventory topic trước khi thay.
+These defaults apply to topics that do not override the respective property. Changing a broker default can affect many topics simultaneously; inventory topics before making changes.
 
-Quy trình:
+Procedure:
 
-1. Liệt kê topic và effective config.
-2. Xác định topic có explicit override.
-3. Tính dung lượng và replay impact của các topic kế thừa default.
-4. Thử thay trên một topic đại diện hoặc môi trường staging.
-5. Nếu thực sự cần broker-wide change, dùng quy trình config management/rolling procedure của cluster.
-6. Xác minh effective config và theo dõi disk/consumer/ISR sau rollout.
+1. List topics and effective configs.
+2. Identify topics with explicit overrides.
+3. Calculate storage and replay impacts for topics inheriting defaults.
+4. Test the change on a representative topic or staging environment.
+5. If a broker-wide change is truly needed, use the cluster's config management/rolling procedure.
+6. Verify effective configs and monitor disk/consumers/ISR after rollout.
 
-Không dùng thay broker default như biện pháp khẩn cấp nếu chưa biết topic nào kế thừa default. Topic quan trọng có thể mất replay window ngoài dự kiến.
+Do not change broker defaults as an emergency measure without knowing which topics inherit defaults. Critical topics could unexpectedly lose their replay window.
 
-## 12. Ước lượng dung lượng trước khi tăng retention
+## 12. Estimating Capacity Before Increasing Retention
 
-Ước lượng ban đầu cho topic dùng delete retention:
+Initial estimate for a topic using delete retention:
 
 ~~~text
 Logical storage ≈
-  ingress bytes/second sau compression
+  post-compression ingress bytes/second
   × retention seconds
 ~~~
 
-Dung lượng cluster có replication:
+Cluster capacity with replication:
 
 ~~~text
 Cluster storage ≈
-  tổng logical storage của các topic
-  × replication factor trung bình
+  sum of logical storage across topics
+  × average replication factor
   + internal topics
   + index/segment overhead
   + compaction/recovery headroom
 ~~~
 
-Ví dụ:
+Example:
 
-- Ingress sau compression: 5 MB/s.
-- Retention: 7 ngày = 604.800 giây.
+- Post-compression ingress: 5 MB/s.
+- Retention: 7 days = 604,800 seconds.
 - Replication factor: 3.
 
 ~~~text
-5 MB/s × 604.800 s = 3.024.000 MB ≈ 3,0 TB logical
-3,0 TB × 3 ≈ 9,1 TB trên cluster
+5 MB/s × 604,800 s = 3,024,000 MB ≈ 3.0 TB logical
+3.0 TB × 3 ≈ 9.1 TB across cluster
 ~~~
 
-Đây là ước lượng payload thô, chưa tính overhead, internal topics, phân bố replica, segment, compaction và headroom. Dung lượng theo broker có thể lệch nếu partition assignment hoặc traffic không đều.
+This is a raw payload estimate excluding overhead, internal topics, replica skew, segments, compaction, and headroom. Per-broker usage can deviate if partition assignments or traffic are uneven.
 
-Khi tăng retention, tính thêm dung lượng trên từng broker chứ không chỉ tổng cluster. Cluster phải còn chỗ cho replica catch-up, reassignment và broker failure trong suốt thời gian retention mới.
+When increasing retention, calculate added storage per broker rather than only cluster-wide. The cluster must retain room for replica catch-up, reassignment, and broker failures throughout the new retention window.
 
-## 13. Tình huống disk gần đầy: chọn hành động nào?
+## 13. Near-Full Disk Scenarios: Which Action to Choose?
 
-| Tình huống | Hành động phù hợp | Tránh |
+| Scenario | Appropriate action | Avoid |
 |---|---|---|
-| Một broker đầy, broker khác còn nhiều headroom | Xác định replica lớn và reassignment có throttle | Di chuyển quá nhiều replica cùng lúc |
-| Tất cả broker đều đầy | Giảm ingress, mở rộng volume/capacity, xem xét retention được phê duyệt | Reassign vòng quanh trong cùng cluster |
-| Một topic log tăng bất thường | Kiểm tra producer rate, record size, compression và topic retention | Giảm retention toàn cluster |
-| Consumer lag vượt replay window | Đánh giá xử lý lag, tăng consumer capacity hoặc mở rộng storage | Giảm retention khiến consumer mất dữ liệu cần đọc |
-| Compacted topic chiếm nhiều dung lượng | Kiểm tra key cardinality, update churn, cleaner backlog và tombstone | Đổi sang delete mà không kiểm tra semantics |
-| Disk đầy do retry/DLT | Xác định nguyên nhân lỗi và policy của topic phụ | Xóa DLT trước khi xác minh dữ liệu cần điều tra |
-| Log directory offline | Kiểm tra storage, mount, permissions và replica health | Xóa hoặc sửa file log thủ công |
-| Disk đầy trên metadata volume KRaft | Khôi phục capacity của metadata filesystem và bảo vệ quorum | Xóa metadata log hoặc file snapshot theo phỏng đoán |
+| One broker full, others have ample headroom | Identify large replicas and run throttled reassignment | Moving too many replicas simultaneously |
+| All brokers full | Reduce ingress, expand volumes/capacity, review approved retention | Reassigning in circles within the same cluster |
+| One topic log growing abnormally | Check producer rate, record size, compression, and topic retention | Lowering retention cluster-wide |
+| Consumer lag exceeds replay window | Address lag, scale consumer capacity, or expand storage | Lowering retention and causing consumers to lose unread data |
+| Compacted topic consuming lots of space | Check key cardinality, update churn, cleaner backlog, and tombstones | Switching to `delete` without checking semantics |
+| Disk full due to retry/DLT | Diagnose failure root cause and secondary topic policy | Deleting DLT before verifying investigation data |
+| Log directory offline | Check storage, mounts, permissions, and replica health | Deleting or editing log files manually |
+| Disk full on KRaft metadata volume | Restore metadata filesystem capacity and protect quorum | Deleting metadata logs or snapshots by guesswork |
 
-## 14. Sau khi giải phóng disk: xác minh cluster phục hồi
+## 14. After Freeing Disk Space: Verifying Cluster Recovery
 
-Không kết thúc runbook ngay khi df báo còn dung lượng. Cần xác minh Kafka hoạt động bình thường:
+Do not close the runbook as soon as `df` shows free space. Verify Kafka operates normally:
 
-- Tất cả log directories cần thiết online.
-- Controller quorum ổn định nếu dùng KRaft.
-- Under-replicated partitions trở về 0 hoặc mức kỳ vọng.
-- ISR không tiếp tục shrink.
-- Leader partition được phân bố hợp lý.
-- Produce và fetch request latency trở về mức bình thường.
-- Consumer lag giảm hoặc có kế hoạch xử lý.
-- Không có OffsetOutOfRange ngoài dự kiến.
-- Log cleaner có thể theo kịp workload.
-- Disk free bytes có xu hướng ổn định, không tiếp tục tăng nhanh.
-- Replica reassignment hoàn tất hoặc đã dừng an toàn.
-- Backup/retention policy và owner đã được ghi nhận.
+- All required log directories are online.
+- Controller quorum is stable if using KRaft.
+- Under-replicated partitions return to 0 or expected levels.
+- ISR is no longer shrinking.
+- Partition leaders are reasonably distributed.
+- Produce and fetch request latencies return to normal.
+- Consumer lag is decreasing or has a remediation plan.
+- No unexpected `OffsetOutOfRange` errors occur.
+- The log cleaner keeps up with the workload.
+- Free disk bytes stabilize rather than rapidly shrinking again.
+- Replica reassignments are complete or safely stopped.
+- Backup/retention policies and owners are recorded.
 
-Nếu đã giảm retention, cập nhật runbook và thông báo cho owner các consumer/replay job bị ảnh hưởng. Ghi lại config trước/sau, thời điểm thay đổi và dung lượng giải phóng thực tế.
+If retention was shortened, update runbooks and notify owners of affected consumers/replay jobs. Record before/after configs, change timestamps, and actual space freed.
 
-## 15. Bài lab: mô phỏng disk pressure và thay retention
+## 15. Lab Exercise: Simulating Disk Pressure and Changing Retention
 
-Dùng cluster test, không thực hiện trên production.
+Use a test cluster, never production.
 
-1. Tạo topic test có vài partition và replication factor phù hợp số broker.
-2. Produce dữ liệu có tốc độ ổn định trong một khoảng thời gian.
-3. Ghi nhận topic size và disk usage từng broker.
-4. Đặt retention time ngắn và segment nhỏ trong môi trường lab để quan sát cleanup nhanh hơn.
-5. Đổi retention time lớn hơn, tiếp tục produce và đo tốc độ tăng disk.
-6. Hạ retention về mức thấp hơn và theo dõi segment roll/cleanup.
-7. Tạo consumer cố ý lag để kiểm tra ảnh hưởng của retention tới replay.
-8. Kiểm tra topic describe, effective config, ISR và consumer offset.
-9. Thử reassignment một partition trong môi trường test và quan sát network/disk impact.
-10. Ghi lại thời gian từ lúc đổi config đến khi dung lượng thực sự giảm.
+1. Create a test topic with several partitions and a replication factor matching broker count.
+2. Produce data at a steady rate for a period of time.
+3. Record topic size and disk usage per broker.
+4. Set a short retention time and small segments in the lab to observe cleanup faster.
+5. Increase retention time, continue producing, and measure disk growth rate.
+6. Lower retention back down and watch segment rolling/cleanup.
+7. Intentionally lag a consumer to observe how retention affects replay.
+8. Inspect topic describe, effective config, ISR, and consumer offsets.
+9. Test reassigning one partition in the test environment and observe network/disk impact.
+10. Record the delay from changing config until disk usage actually drops.
 
-Bảng ghi kết quả:
+Results table:
 
-| Lần chạy | Retention | Segment | Ingress | Disk trước | Disk sau | Cleanup delay | Consumer lag |
+| Run | Retention | Segment | Ingress | Disk before | Disk after | Cleanup delay | Consumer lag |
 |---|---|---|---:|---:|---:|---:|---:|
-| A | 1 giờ | 64 MiB | | | | | |
-| B | 6 giờ | 64 MiB | | | | | |
-| C | 1 giờ | 16 MiB | | | | | |
+| A | 1 hour | 64 MiB | | | | | |
+| B | 6 hours | 64 MiB | | | | | |
+| C | 1 hour | 16 MiB | | | | | |
 
-Giữ record size, compression, partition count, replication factor và producer rate giống nhau để kết quả có thể so sánh. Segment nhỏ trong lab giúp quan sát cleanup, nhưng không mặc định phù hợp production vì tạo thêm file và metadata overhead.
+Keep record size, compression, partition count, replication factor, and producer rate identical so runs are comparable. Small segments help observe cleanup in a lab, but are not automatically appropriate for production due to extra file and metadata overhead.
 
-## 16. Checklist vận hành
+## 16. Operational Checklist
 
-- [ ] Có cảnh báo free bytes, disk usage và inode theo từng log directory.
-- [ ] Theo dõi tốc độ tăng dung lượng và thời gian còn lại trước khi đầy.
-- [ ] Biết vị trí log.dirs và metadata.log.dir của từng broker.
-- [ ] Có inventory topic, partition, replica size và retention config.
-- [ ] Kiểm tra ISR/leader/controller health trước khi thay đổi.
-- [ ] Có kế hoạch giảm ingress khi cần.
-- [ ] Volume expansion và thêm log directory có quy trình đã kiểm thử.
-- [ ] Reassignment được review, chia batch, throttle và verify.
-- [ ] Không xóa log segment/index thủ công.
-- [ ] Không xóa internal topics để giải phóng dung lượng.
-- [ ] Hiểu retention.ms và retention.bytes áp dụng theo partition.
-- [ ] Hiểu retention cleanup phụ thuộc segment roll và retention check interval.
-- [ ] Phân biệt delete, compact và compact,delete.
-- [ ] Kiểm tra consumer lag, replay, Streams state và DLT trước khi giảm retention.
-- [ ] Thay topic retention trước khi cân nhắc broker-wide default.
-- [ ] Tính capacity theo từng broker và giữ headroom cho recovery.
-- [ ] Xác minh disk, ISR, latency, consumer lag và log cleaner sau thay đổi.
-- [ ] Lưu lại cấu hình trước/sau, owner, lý do và kết quả.
+- [ ] Alerts configured for free bytes, disk usage, and inodes per log directory.
+- [ ] Storage growth rate and time-to-full monitored.
+- [ ] `log.dirs` and `metadata.log.dir` paths known for every broker.
+- [ ] Inventory maintained for topics, partitions, replica sizes, and retention configs.
+- [ ] ISR/leader/controller health checked before making changes.
+- [ ] Ingress reduction plan ready when needed.
+- [ ] Volume expansion and adding log directories follow tested procedures.
+- [ ] Reassignments are reviewed, batched, throttled, and verified.
+- [ ] Never delete log segments/indexes manually.
+- [ ] Never delete internal topics to free disk space.
+- [ ] Understand `retention.ms` and `retention.bytes` apply per partition.
+- [ ] Understand retention cleanup depends on segment rolling and retention check intervals.
+- [ ] Distinguish `delete`, `compact`, and `compact,delete`.
+- [ ] Check consumer lag, replay, Streams state, and DLTs before lowering retention.
+- [ ] Change topic retention before considering broker-wide defaults.
+- [ ] Calculate capacity per broker and keep recovery headroom.
+- [ ] Verify disk, ISR, latency, consumer lag, and log cleaner after changes.
+- [ ] Record before/after configs, owner, rationale, and outcome.
 
-Xử lý disk pressure an toàn bắt đầu bằng việc xác định đúng filesystem, log directory, replica và topic gây tăng dung lượng. Ưu tiên ổn định cluster, giảm ingress và bổ sung capacity; chỉ cleanup theo retention hoặc reassignment sau khi hiểu tác động đến ISR, consumer lag và replay. Retention là chính sách giữ log theo segment, không phải lệnh xóa record tức thời. Thay đổi theo từng topic, xác minh config hiệu lực và theo dõi đến khi disk, replication và consumer trở lại trạng thái ổn định.
+Handling disk pressure safely starts with identifying the exact filesystem, log directory, replicas, and topics driving growth. Prioritize stabilizing the cluster, reducing ingress, and adding capacity; clean up via retention or reassignment only after understanding impacts on ISR, consumer lag, and replay. Retention is a segment-level log policy, not an immediate record-deletion command. Apply changes per topic, verify effective configs, and monitor until disk, replication, and consumers stabilize.

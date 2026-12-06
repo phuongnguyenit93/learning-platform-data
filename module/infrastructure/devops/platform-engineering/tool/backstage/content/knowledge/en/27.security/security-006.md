@@ -1,102 +1,102 @@
-# Cô lập quyền của Scaffolder với khả năng tạo repository hoặc tài nguyên
+# Isolating Scaffolder Privileges for Repository and Resource Creation
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Backstage Software Templates cho phép developer tạo repository, đăng ký Component vào Software Catalog, khởi tạo pipeline và triển khai hạ tầng từ một quy trình tự phục vụ. Scaffolder thực thi các action ở backend, nơi có thể được cấu hình credential của GitHub, GitLab, cloud provider hoặc Kubernetes. Vì vậy, một người dùng chỉ có quyền truy cập giao diện Developer Portal vẫn có thể kích hoạt thao tác có tác động lớn nếu policy và credential của Scaffolder được cấp quá rộng.
+Backstage Software Templates let developers create repositories, register Components in the Software Catalog, initialize pipelines, and deploy infrastructure through a self-service workflow. Scaffolder executes actions on the backend, where credentials for GitHub, GitLab, cloud providers, or Kubernetes may be configured. As a result, a user with only Developer Portal UI access could trigger high-impact operations if Scaffolder policies and credentials are granted too broadly.
 
-Bảo vệ Scaffolder cần kiểm soát nhiều lớp độc lập:
+Protecting Scaffolder requires multiple independent layers of control:
 
-- Ai được phép tạo Scaffolder task.
-- Ai được phép xem tham số, step và log của task.
-- Ai được phép thực thi từng action cụ thể.
-- Action được phép chạy với input và target nào.
-- Credential của SCM/cloud/Kubernetes có thể thực hiện thao tác nào.
-- Ai được phép đưa Template vào Catalog và thay đổi nội dung Template.
-- Ai có thể xem, hủy hoặc retry task.
-- Các thao tác tạo, sửa, xóa tài nguyên được ghi audit và có thể truy vết.
+- Who is permitted to create Scaffolder tasks.
+- Who is permitted to view task parameters, steps, and logs.
+- Who is permitted to execute each specific action.
+- Which inputs and targets an action is permitted to run with.
+- Which operations SCM/cloud/Kubernetes credentials are capable of performing.
+- Who is permitted to ingest Templates into the Catalog and modify Template contents.
+- Who can view, cancel, or retry tasks.
+- Resource creation, modification, and deletion operations are audited and traceable.
 
-Bài học thuộc chương **Bảo mật** của module **DEVOPS_BACKSTAGE**. Module xây dựng cổng thông tin lập trình viên với Software Catalog, metadata sở hữu, Software Templates và TechDocs; các template giúp tạo service mới và tích hợp công cụ DevOps theo quy trình tự phục vụ. Sau bài này, bạn có thể:
+This lesson belongs to the **Security** chapter of the **DEVOPS_BACKSTAGE** module. The module builds a developer portal with the Software Catalog, ownership metadata, Software Templates, and TechDocs; templates help create new services and integrate DevOps tools through self-service workflows. After this lesson, you will be able to:
 
-- Mô tả ranh giới tin cậy của Scaffolder và các rủi ro khi action dùng credential có quyền cao.
-- Bật và cấu hình Permission Framework cho Scaffolder.
-- Phân biệt task permissions, action execution permissions và template parameter/step read permissions.
-- Hạn chế người dùng tạo task, xem task, hủy task và retry task.
-- Giới hạn action publish:github hoặc action tạo tài nguyên theo user, nhóm và input.
-- Dùng RepoUrlPicker với allowedHosts, allowedOwners, allowedRepos.
-- Dùng OAuth token của người chạy template thay cho integration token dùng chung khi phù hợp.
-- Giới hạn nguồn Template được ingest vào Catalog.
-- Tạo custom action kiểm tra allow-list cho project, namespace và môi trường.
-- Áp dụng least privilege cho GitHub App, cloud role và Kubernetes service account.
-- Kiểm thử policy, task, action và quyền ở hệ thống đích.
-- Theo dõi audit events, task logs và các thao tác tạo/xóa tài nguyên.
+- Describe Scaffolder trust boundaries and the risks when actions use highly privileged credentials.
+- Enable and configure the Permission Framework for Scaffolder.
+- Distinguish task permissions, action execution permissions, and template parameter/step read permissions.
+- Restrict users from creating, viewing, canceling, and retrying tasks.
+- Restrict `publish:github` or resource-provisioning actions by user, group, and input.
+- Use `RepoUrlPicker` with `allowedHosts`, `allowedOwners`, and `allowedRepos`.
+- Use the template runner's OAuth token instead of shared integration tokens when appropriate.
+- Restrict Template sources ingested into the Catalog.
+- Build custom actions enforcing allow-lists for projects, namespaces, and environments.
+- Apply least privilege to GitHub Apps, cloud roles, and Kubernetes service accounts.
+- Test policies, tasks, actions, and permissions on target systems.
+- Monitor audit events, task logs, and resource creation/deletion operations.
 
-## 2. Mô hình rủi ro của Scaffolder
+## 2. Scaffolder Risk Model
 
-### 2.1. Vì sao Scaffolder cần quyền riêng?
+### 2.1. Why Does Scaffolder Need Isolated Privileges?
 
-Scaffolder chạy template ở backend. Một template thường gồm các bước tải skeleton, render file, tạo repository, cấu hình branch protection, tạo pipeline, đăng ký entity hoặc triển khai tài nguyên. Những action này có thể sử dụng credential mà operator đã cấu hình trên backend.
+Scaffolder executes templates on the backend. A template typically consists of steps to fetch a skeleton, render files, create a repository, configure branch protection, create a pipeline, register an entity, or deploy resources. These actions may use credentials configured by operators on the backend.
 
-Ví dụ, publish:github có thể dùng GitHub App hoặc integration token được cấp quyền trên cả một organization. Nếu mọi developer đều được chạy mọi template với credential đó, họ có thể tạo repository ở những vị trí mà tài khoản cá nhân không được phép tạo, hoặc kích hoạt các thao tác ngoài phạm vi công việc của mình.
+For example, `publish:github` may use a GitHub App or integration token granted access across an entire organization. If every developer can run every template with that credential, they could create repositories in places their personal account is not permitted to, or trigger operations outside their scope of work.
 
-Các tình huống rủi ro thường gặp:
+Common risk scenarios:
 
-- Người dùng bình thường chạy template tạo repository trong organization production.
-- Template cho phép nhập project ID hoặc Kubernetes namespace tùy ý.
-- Một step có action xóa repository hoặc xóa cloud resource nhưng không có policy giới hạn.
-- Template lấy credential quyền cao từ integration cấu hình toàn cục.
-- Người dùng có thể đưa Template YAML tùy ý vào Catalog và khiến backend chạy action do họ kiểm soát.
-- Task logs hoặc output chứa token, secret hoặc thông tin triển khai.
-- Người dùng xem hoặc hủy task của người khác.
-- Template chạy lại step tạo tài nguyên sau khi retry, gây trùng hoặc tạo thêm tài nguyên.
+- An ordinary user runs a template creating a repository in a production organization.
+- A template permits entering arbitrary project IDs or Kubernetes namespaces.
+- A step includes a repository-deletion or cloud-resource-deletion action without a restrictive policy.
+- A template pulls high-privilege credentials from a global integration configuration.
+- A user injects arbitrary Template YAML into the Catalog and causes the backend to execute actions they control.
+- Task logs or outputs contain tokens, secrets, or deployment details.
+- Users view or cancel other users' tasks.
+- A template re-runs resource-creation steps after a retry, causing duplicates or extra resources.
 
-### 2.2. Các lớp kiểm soát
+### 2.2. Control Layers
 
-| Lớp | Câu hỏi cần trả lời | Cơ chế |
+| Layer | Question to answer | Mechanism |
 | --- | --- | --- |
-| Nguồn Template | Ai được phép định nghĩa code chạy trên backend? | Catalog locations, ingestion rules, review và ownership |
-| Tạo task | Ai được phép bắt đầu template? | taskCreatePermission |
-| Đọc tham số/step | Ai được phép xem nội dung hoặc step nhạy cảm? | templateParameterReadPermission, templateStepReadPermission và tags |
-| Thực thi action | Ai được chạy action nào? | actionExecutePermission và action conditions |
-| Input/target | Action được phép tác động lên repo/project/namespace nào? | Action conditions và server-side allow-list |
-| Credential | Action có quyền gì ở hệ thống đích? | User OAuth, GitHub App, cloud IAM, Kubernetes RBAC |
-| Task lifecycle | Ai được đọc, hủy hoặc retry task? | Task read/cancel/create permissions |
-| Audit | Ai tạo, hủy, retry hoặc thực thi task? | Scaffolder audit events và log/trace |
+| Template source | Who is allowed to define code running on the backend? | Catalog locations, ingestion rules, reviews, and ownership |
+| Task creation | Who is allowed to start a template? | `taskCreatePermission` |
+| Reading parameters/steps | Who is allowed to view sensitive contents or steps? | `templateParameterReadPermission`, `templateStepReadPermission`, and tags |
+| Action execution | Who is allowed to run which action? | `actionExecutePermission` and action conditions |
+| Input/target | Which repo/project/namespace may the action affect? | Action conditions and server-side allow-lists |
+| Credential | What permissions does the action hold on the target system? | User OAuth, GitHub App, cloud IAM, Kubernetes RBAC |
+| Task lifecycle | Who can read, cancel, or retry tasks? | Task read/cancel/create permissions |
+| Audit | Who created, canceled, retried, or executed tasks? | Scaffolder audit events and logs/traces |
 
-Không lớp nào thay thế hoàn toàn lớp khác. Ví dụ, policy cho phép chạy publish:github không có nghĩa GitHub sẽ cho phép tạo repository; token gửi tới GitHub vẫn phải có quyền phù hợp. Ngược lại, một GitHub App có quyền tạo repository không có nghĩa mọi người dùng Backstage nên được phép sử dụng nó.
+No single layer replaces the others. For example, a policy allowing `publish:github` does not mean GitHub will allow creating the repository; the token sent to GitHub must still carry appropriate permissions. Conversely, a GitHub App with repository creation rights does not mean every Backstage user should be allowed to use it.
 
-Luồng kiểm soát đi từ danh tính người dùng tới action, rồi mới tới credential và hệ thống đích:
+The control flow proceeds from user identity to action, and only then to credentials and the target system:
 
 ```mermaid
 flowchart TD
-    U[Người dùng Backstage] --> T[taskCreatePermission]
-    T --> S[Template từ nguồn tin cậy]
+    U[Backstage User] --> T[taskCreatePermission]
+    T --> S[Template from trusted source]
     S --> A[actionExecutePermission]
-    A --> I[Kiểm tra input và target allow-list]
-    I --> C[User OAuth hoặc service credential giới hạn quyền]
-    C --> X[GitHub, Cloud hoặc Kubernetes]
-    X --> L[Audit event và log]
+    A --> I[Input and target allow-list checks]
+    I --> C[User OAuth or least-privilege service credential]
+    C --> X[GitHub, Cloud, or Kubernetes]
+    X --> L[Audit events and logs]
 ```
 
-### 2.3. Ranh giới tin cậy
+### 2.3. Trust Boundaries
 
-Backstage xem người dùng nội bộ đã đăng nhập là người dùng có thể thao tác với dữ liệu và chức năng được cấp, nhưng không mặc định tin họ sẽ luôn bảo vệ tính bí mật và toàn vẹn dữ liệu. Operator chịu trách nhiệm bảo vệ cấu hình và secret; template author là người có thể đưa mã và action chạy trên backend.
+Backstage views authenticated internal users as people permitted to interact with granted data and features, but does not assume by default that they will always protect data confidentiality and integrity. Operators are responsible for protecting configuration and secrets; template authors are actors capable of introducing code and actions that run on the backend.
 
-Vì vậy:
+Therefore:
 
-- Template source phải được quản lý như code có khả năng kích hoạt thao tác backend.
-- Template cần review trước khi được ingest vào Catalog.
-- Plugin/action bên thứ ba phải được audit như dependency chạy trong backend.
-- Credential dùng cho Scaffolder phải được giới hạn quyền.
-- Không cho phép input người dùng điều khiển tùy ý URL, account, project, namespace hoặc thao tác xóa.
-- Các hành động nhạy cảm phải được kiểm tra ở backend và hệ thống đích.
+- Template sources must be managed like code capable of triggering backend operations.
+- Templates require review before ingestion into the Catalog.
+- Third-party plugins/actions must be audited like dependencies running in the backend.
+- Credentials used by Scaffolder must have tightly scoped permissions.
+- Never let user input arbitrarily control URLs, accounts, projects, namespaces, or deletion operations.
+- Sensitive operations must be verified on both the backend and the target system.
 
-## 3. Bật Permission Framework
+## 3. Enabling the Permission Framework
 
-### 3.1. Kiểm tra backend có permission plugin và policy
+### 3.1. Verify the Backend Has the Permission Plugin and a Policy
 
-Permission Framework nhận yêu cầu authorize từ plugin, chuyển yêu cầu đến policy của tổ chức và trả quyết định ALLOW, DENY hoặc CONDITIONAL. Plugin chịu trách nhiệm thực thi quyết định đó.
+The Permission Framework receives authorization requests from plugins, forwards them to the organization's policy, and returns an `ALLOW`, `DENY`, or `CONDITIONAL` decision. Plugins are responsible for enforcing that decision.
 
-Trong New Backend System, backend cần permission plugin và một permission policy module. Ví dụ khởi tạo:
+In the New Backend System, the backend requires the permission plugin and a permission policy module. Example initialization:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -113,85 +113,85 @@ backend.add(import('@backstage/plugin-scaffolder-backend'));
 backend.start();
 ```
 
-Tên package permission policy module là ví dụ của package nội bộ được scaffold trong dự án. Hãy dùng đúng package do workspace tạo ra và xác nhận nó được thêm vào backend instance.
+The permission policy module package name is an example of an internal package scaffolded in the project. Use the actual package created by your workspace and confirm it is added to the backend instance.
 
-Backstage có thể đi kèm allow-all policy trong một số cấu hình khởi tạo. Khi dùng policy riêng, cần bỏ module allow-all để policy tùy chỉnh thực sự được áp dụng.
+Backstage may ship with an allow-all policy in some starter configurations. When applying a custom policy, remove the allow-all module so the custom policy actually takes effect.
 
-### 3.2. Bật permission trong cấu hình
+### 3.2. Enable Permissions in Configuration
 
-Trong app-config.yaml:
+In `app-config.yaml`:
 
 ```yaml
 permission:
   enabled: true
 ```
 
-Sau khi bật, xác minh request đến các plugin thực sự được gửi qua Permission Framework. Không chỉ kiểm tra frontend có ẩn button hay không; hãy thử gọi trực tiếp API tương ứng với một user không được phép.
+Once enabled, verify that plugin requests actually route through the Permission Framework. Do not check only whether the frontend hides a button; try calling the corresponding API directly with an unauthorized user.
 
-### 3.3. Identity resolver và group membership
+### 3.3. Identity Resolvers and Group Membership
 
-Policy có thể dựa vào user entity reference hoặc nhóm sở hữu của user. Để policy theo nhóm hoạt động đúng, sign-in resolver phải ánh xạ danh tính tới User entity trong Catalog và cung cấp membership claims cần thiết.
+Policies may rely on user entity references or a user's ownership groups. For group-based policies to work properly, the sign-in resolver must map the identity to a User entity in the Catalog and supply required membership claims.
 
-Ví dụ các nhóm dùng trong bài:
+Example groups used in this lesson:
 
-- group:default/platform-engineering: nhóm có quyền tạo task cho các template nền tảng.
-- group:default/repository-creators: nhóm được phép tạo repository trong sandbox organization.
-- group:default/platform-operators: nhóm được phép thực hiện thao tác vận hành có tác động cao.
+- `group:default/platform-engineering`: group permitted to create tasks for platform templates.
+- `group:default/repository-creators`: group permitted to create repositories in the sandbox organization.
+- `group:default/platform-operators`: group permitted to perform high-impact operational tasks.
 
-Tên nhóm chỉ là ví dụ. Hãy dùng entity refs thực tế của tổ chức và bảo đảm dữ liệu User/Group được ingest từ nguồn đáng tin cậy.
+Group names are examples only. Use your organization's actual entity refs and ensure User/Group data is ingested from a trusted source.
 
-### 3.4. Không để policy vô tình cho phép mọi thứ
+### 3.4. Do Not Let the Policy Accidentally Allow Everything
 
-Một policy có nhánh xử lý riêng cho Scaffolder vẫn cần quyết định rõ cho các permission còn lại. Nếu policy trả ALLOW cho mọi request không khớp, các permission mới được thêm trong tương lai có thể tự động được cho phép.
+A policy with dedicated branches for Scaffolder still needs explicit decisions for all other permissions. If the policy returns `ALLOW` for unmatched requests, newly added permissions in the future could automatically be permitted.
 
-Có thể dùng policy hiện tại làm baseline, nhưng phải rà soát nhánh fallback và danh sách permission chưa xử lý. Với hệ thống yêu cầu deny-by-default, hãy trả DENY cho permission không được khai báo rõ và bổ sung các permission cần thiết của Catalog, TechDocs, Search, Auth và những plugin khác. Không sao chép một policy Scaffolder ngắn thành policy tổng của toàn Backstage mà không đánh giá tác động.
+You can use an existing policy as a baseline, but review fallback branches and unhandled permissions. For systems requiring deny-by-default, return `DENY` for undeclared permissions and explicitly add required permissions for Catalog, TechDocs, Search, Auth, and other plugins. Never copy a short Scaffolder policy snippet as the global Backstage policy without assessing the impact.
 
-## 4. Phân biệt các Scaffolder permissions
+## 4. Distinguishing Scaffolder Permissions
 
-### 4.1. Task create
+### 4.1. Task Create
 
-taskCreatePermission kiểm soát việc tạo Scaffolder task. Đây là điểm kiểm soát đầu tiên khi người dùng bấm Create hoặc gọi endpoint tạo task trực tiếp.
+`taskCreatePermission` controls creating Scaffolder tasks. It is the first checkpoint when a user clicks Create or calls the task creation endpoint directly.
 
-Task creation permission không quyết định action nào bên trong task được phép chạy. Một người dùng được tạo task vẫn có thể bị từ chối một action cụ thể bởi actionExecutePermission.
+Task creation permission does not decide which actions inside the task may run. A user allowed to create a task can still be denied a specific action by `actionExecutePermission`.
 
-### 4.2. Task read và task cancel
+### 4.2. Task Read and Task Cancel
 
-taskReadPermission kiểm soát quyền đọc task và dữ liệu liên quan như event/log. taskCancelPermission kiểm soát quyền hủy task đang chạy.
+`taskReadPermission` controls reading tasks and related data such as events/logs. `taskCancelPermission` controls canceling running tasks.
 
-Có thể cho phép user đọc task do chính họ tạo, trong khi operator được đọc mọi task. Quyền đọc và quyền hủy là hai permission riêng. Không cấp quyền hủy chỉ vì user được phép xem log.
+Users may be permitted to read tasks they created, while operators can read all tasks. Reading and canceling are two distinct permissions. Never grant cancel permission merely because a user is allowed to view logs.
 
-Trong các phiên bản Scaffolder hiện hành, task read/cancel được mô hình hóa như resource permissions với rule isTaskOwner. Các export và loại permission có thể thay đổi theo phiên bản plugin; hãy kiểm tra API của phiên bản Backstage đang cài.
+In current Scaffolder versions, task read/cancel are modeled as resource permissions with the `isTaskOwner` rule. Exports and permission types may change across plugin versions; check the API of the installed Backstage version.
 
-### 4.3. Task retry
+### 4.3. Task Retry
 
-Retry có thể thực thi lại các bước và tạo side effect mới. Ở các phiên bản Scaffolder mới, retry yêu cầu taskReadPermission và taskCreatePermission; trước đây có phiên bản dùng task cancel trong flow retry. Khi nâng cấp, kiểm tra release notes và policy của đúng phiên bản.
+Retrying can re-execute steps and produce new side effects. In newer Scaffolder versions, retry requires `taskReadPermission` and `taskCreatePermission`; older versions used task cancel in the retry flow. When upgrading, check release notes and policies for that exact version.
 
-Không cấp retry chỉ dựa vào quyền xem task. Với action tạo tài nguyên, hãy yêu cầu idempotency hoặc kiểm tra tài nguyên đã tồn tại trước khi thực thi lại.
+Never grant retry solely based on task view permission. For resource-creating actions, require idempotency or check whether the resource already exists before re-executing.
 
-### 4.4. Template parameter và step read
+### 4.4. Template Parameter and Step Read
 
-templateParameterReadPermission và templateStepReadPermission điều khiển người dùng có được xem parameter/step được đánh dấu hay không. Template có thể gắn tag vào một parameter hoặc step:
+`templateParameterReadPermission` and `templateStepReadPermission` control whether users can view tagged parameters/steps. Templates can attach tags to a parameter or step:
 
 ```yaml
 parameters:
-  - title: Thông tin cơ bản
+  - title: Basic information
     properties:
       name:
-        title: Tên service
+        title: Service name
         type: string
 
-  - title: Thông tin chỉ dành cho operator
+  - title: Operator-only information
     backstage:permissions:
       tags:
         - restricted
     properties:
       productionChangeReason:
-        title: Lý do thay đổi production
+        title: Production change reason
         type: string
 
 steps:
   - id: deployProduction
-    name: Triển khai production
+    name: Deploy to production
     action: deploy:production
     backstage:permissions:
       tags:
@@ -200,31 +200,31 @@ steps:
       serviceName: payments-api
 ```
 
-Policy dùng scaffolderTemplateConditions.hasTag để quyết định ai được đọc phần mang tag restricted. Quyền read này bảo vệ việc hiển thị thông tin template. Nó không thay thế quyền thực thi action. Muốn ngăn một user chạy deploy:production, cần giới hạn action bằng actionExecutePermission.
+Policies use `scaffolderTemplateConditions.hasTag` to decide who can read sections tagged `restricted`. These read permissions protect visibility of template details. They do not replace action execution permissions. To prevent a user from running `deploy:production`, restrict the action with `actionExecutePermission`.
 
-### 4.5. Action execute
+### 4.5. Action Execute
 
-actionExecutePermission kiểm soát việc thực thi action. Đây là lớp quan trọng khi template có action tạo repository, xóa repository, tạo cloud resource hoặc triển khai workload.
+`actionExecutePermission` controls executing actions. This is a critical layer when templates contain actions that create repositories, delete repositories, provision cloud resources, or deploy workloads.
 
-Điều kiện có thể kiểm tra:
+Conditions can check:
 
-- Action ID, ví dụ publish:github hoặc github:repo:delete.
-- Một thuộc tính trong input của action, ví dụ repoUrl, owner, projectId, namespace hoặc environment.
-- Kết hợp nhiều điều kiện bằng allOf, anyOf và not.
+- Action ID, such as `publish:github` or `github:repo:delete`.
+- Properties in the action's input, such as `repoUrl`, `owner`, `projectId`, `namespace`, or `environment`.
+- Combinations of conditions using `allOf`, `anyOf`, and `not`.
 
-Action permission được đánh giá ở backend. Người dùng không thể vượt qua policy chỉ bằng cách sửa form frontend hoặc gọi endpoint bằng một request tự tạo.
+Action permissions are evaluated on the backend. Users cannot bypass the policy by tampering with the frontend form or sending crafted API requests.
 
-### 4.6. Inline template dry run
+### 4.6. Inline Template Dry Run
 
-templateDryRunPermission kiểm soát ai được gửi inline template dry run. Direct dry-run request còn cần taskCreatePermission, và các action được chạy trong dry run vẫn cần actionExecutePermission.
+`templateDryRunPermission` controls who can submit inline template dry runs. Direct dry-run requests also require `taskCreatePermission`, and actions executed during dry runs still require `actionExecutePermission`.
 
-Dry run không phải vùng tin cậy riêng để bỏ qua action permissions. Action có khả năng tạo side effect phải tự hỗ trợ dry-run an toàn hoặc không thực hiện thao tác thật khi chạy ở chế độ dry-run.
+Dry runs are not a separate trust zone bypassing action permissions. Actions capable of producing side effects must support dry-run safely or skip real operations when running in dry-run mode.
 
-## 5. Giới hạn người được tạo, đọc và hủy task
+## 5. Restricting Who Can Create, Read, and Cancel Tasks
 
-### 5.1. Chỉ nhóm Platform Engineering được tạo task
+### 5.1. Restrict Task Creation to Platform Engineering
 
-Ví dụ policy fragment dùng UserInfoService để lấy ownershipEntityRefs của người dùng:
+Example policy fragment using `UserInfoService` to retrieve the user's `ownershipEntityRefs`:
 
 ```ts
 import { UserInfoService } from '@backstage/backend-plugin-api';
@@ -259,17 +259,17 @@ export class ScaffolderPolicy implements PermissionPolicy {
       };
     }
 
-    // Chuyển các permission khác cho policy tổng của tổ chức.
+    // Delegate other permissions to the organization's main policy.
     return { result: AuthorizeResult.DENY };
   }
 }
 ```
 
-Đây là policy fragment minh họa nhánh taskCreatePermission. Khi đưa vào policy thật, phải tích hợp các permission khác mà tổ chức cần, ví dụ Catalog read, task read/cancel, TechDocs và permission của plugin nội bộ. Không dùng fallback DENY này như policy tổng nếu chưa bổ sung các permission hợp lệ.
+This is a policy fragment illustrating the `taskCreatePermission` branch. When integrating into a real policy, include other permissions the organization needs, such as Catalog reads, task read/cancel, TechDocs, and internal plugin permissions. Never use this `DENY` fallback as the full policy without adding valid permissions.
 
-### 5.2. Chỉ cho phép đọc task do chính mình tạo
+### 5.2. Allow Reading Only Tasks Created by Oneself
 
-taskReadPermission là resource permission. Có thể dùng rule isTaskOwner để Scaffolder backend lọc task theo createdBy:
+`taskReadPermission` is a resource permission. The `isTaskOwner` rule lets the Scaffolder backend filter tasks by `createdBy`:
 
 ```ts
 import {
@@ -292,11 +292,11 @@ if (isPermission(request.permission, taskReadPermission)) {
 }
 ```
 
-Operator có thể được trả ALLOW trước nhánh điều kiện này để đọc mọi task. Khi policy trả conditional decision, plugin Scaffolder sẽ đánh giá điều kiện trên từng task thay vì policy tải tất cả task rồi lọc trong memory.
+Operators may receive `ALLOW` prior to this conditional branch to read all tasks. When a policy returns a conditional decision, the Scaffolder plugin evaluates the condition per task rather than the policy loading every task into memory to filter them.
 
-### 5.3. Chỉ cho phép hủy task của chính mình
+### 5.3. Allow Canceling Only One's Own Tasks
 
-Hủy task cũng cần rule owner riêng:
+Task cancellation also needs its own owner rule:
 
 ```ts
 import {
@@ -319,13 +319,13 @@ if (isPermission(request.permission, taskCancelPermission)) {
 }
 ```
 
-Có thể thêm nhánh operator được hủy task của mọi người. Hãy audit việc hủy vì task có thể đang tạo repository hoặc triển khai tài nguyên. Hủy task không đảm bảo tự động xóa side effect đã hoàn tất ở các step trước đó.
+An operator branch allowing cancellation of any user's tasks can be added. Audit cancellations because a task may be in the middle of creating a repository or deploying resources. Canceling a task does not automatically undo side effects already completed in previous steps.
 
-## 6. Giới hạn action tạo repository hoặc tài nguyên
+## 6. Restricting Repository and Resource Creation Actions
 
-### 6.1. Chặn action theo ID
+### 6.1. Blocking Actions by ID
 
-Ví dụ, user không thuộc nhóm repository creators không được thực thi publish:github:
+For instance, users outside the `repository-creators` group cannot execute `publish:github`:
 
 ```ts
 import { actionExecutePermission } from '@backstage/plugin-scaffolder-common/alpha';
@@ -356,13 +356,13 @@ if (isPermission(request.permission, actionExecutePermission)) {
 }
 ```
 
-Condition trên cho phép các action khác theo policy hiện có nhưng loại trừ publish:github đối với user không thuộc nhóm. Nếu tổ chức có nhiều action tạo/xóa tài nguyên, cần bổ sung từng action ID có rủi ro vào policy.
+This condition permits other actions per existing policy while excluding `publish:github` for users outside the group. If the organization has multiple resource-creation/deletion actions, add every risky action ID to the policy.
 
-Action IDs của built-in modules có thể gồm publish:github, publish:gitlab, publish:bitbucket, action quản lý repository hoặc action do tổ chức tự viết. Hãy lấy danh sách action đã đăng ký từ trang /create/actions và audit từng action trước khi cấp quyền.
+Built-in module action IDs may include `publish:github`, `publish:gitlab`, `publish:bitbucket`, repository management actions, or organization-written actions. Inspect the list of registered actions on `/create/actions` and audit each one before granting permissions.
 
-### 6.2. Giới hạn action theo input
+### 6.2. Restricting Actions by Input
 
-Chỉ cho phép repository được tạo tại một target cụ thể. Ví dụ policy cho phép publish:github khi repoUrl bằng địa chỉ sandbox đã duyệt:
+Permit repository creation only at a specific target. Example policy allowing `publish:github` when `repoUrl` equals an approved sandbox address:
 
 ```ts
 const allowedPublishCondition = {
@@ -387,49 +387,49 @@ return createScaffolderActionConditionalDecision(
 );
 ```
 
-Điều kiện này cho phép các action không phải publish:github; riêng publish:github chỉ được phép khi repoUrl khớp giá trị cụ thể. Đây là ví dụ exact match cho một repository. Nếu cần nhiều repository được phép, kết hợp nhiều condition theo anyOf hoặc tạo custom rule phù hợp với schema input của action.
+This condition allows non-`publish:github` actions; `publish:github` is permitted only when `repoUrl` matches the specific value. This is an exact-match example for a single repository. If multiple repositories must be permitted, combine exact conditions with `anyOf` or build a custom rule matching the action's input schema.
 
-Không nên giả định một chuỗi owner prefix là an toàn nếu policy chỉ so sánh giá trị chính xác. Nếu yêu cầu là cho phép mọi repository thuộc một organization, hãy tạo rule kiểm tra cấu trúc repoUrl sau khi parse và chuẩn hóa host/owner/repo, hoặc dùng custom action có server-side allow-list.
+Do not assume an owner prefix string is safe if the policy compares exact values. If the requirement is to allow all repositories within an organization, build a rule that parses and normalizes `repoUrl` host/owner/repo structure, or use a custom action with a server-side allow-list.
 
-### 6.3. Giới hạn action xóa hoặc cập nhật tài nguyên
+### 6.3. Restricting Deletion or Modification Actions
 
-Action tạo và action xóa cần được phân loại riêng. Ví dụ:
+Creation and deletion actions must be classified separately. Example:
 
-| Action | Rủi ro | Kiểm soát đề xuất |
+| Action | Risk | Recommended control |
 | --- | --- | --- |
-| publish:github | Tạo repository | Chỉ nhóm được phép và target owner allow-list |
-| github:repo:delete | Xóa repository | Operator hoặc approval riêng; giới hạn owner/repo |
-| publish:gitlab | Tạo project | Giới hạn group/project namespace |
-| deploy:development | Tạo deployment dev | Cho phép nhóm developer, namespace dev |
-| deploy:production | Thay đổi production | Nhóm release/operator, kiểm tra change/approval |
-| cloud:createResource | Tạo tài nguyên cloud | Project/account allow-list và IAM role giới hạn |
-| cloud:deleteResource | Xóa tài nguyên cloud | Từ chối mặc định hoặc yêu cầu quy trình break-glass |
+| `publish:github` | Create repository | Permitted group only and target owner allow-list |
+| `github:repo:delete` | Delete repository | Operator or separate approval; owner/repo restriction |
+| `publish:gitlab` | Create project | Group/project namespace restriction |
+| `deploy:development` | Create dev deployment | Allow developer group, dev namespace |
+| `deploy:production` | Modify production | Release/operator group, change/approval checks |
+| `cloud:createResource` | Provision cloud resource | Project/account allow-list and scoped IAM role |
+| `cloud:deleteResource` | Delete cloud resource | Deny by default or require break-glass process |
 
-Đừng dùng một action tổng quát như resource:manage cho cả create, update và delete nếu mỗi thao tác có mức rủi ro khác nhau. Tách action ID theo năng lực cụ thể giúp policy dễ kiểm tra và audit.
+Never use a generic action such as `resource:manage` for create, update, and delete when each operation carries different risk. Splitting action IDs by specific capability makes policies easier to verify and audit.
 
-### 6.4. Server-side allow-list trong custom action
+### 6.4. Server-Side Allow-Lists in Custom Actions
 
-Permission policy kiểm soát ai được gọi action. Custom action vẫn phải xác thực input trước khi gọi provider API:
+Permission policies control who can invoke an action. Custom actions must still validate inputs before calling provider APIs:
 
-- Parse và chuẩn hóa host, owner, repository hoặc resource ID.
-- Kiểm tra target thuộc allow-list cấu hình ở backend.
-- Không tin giá trị environment, project, account, subscription hoặc namespace do form gửi lên.
-- Từ chối wildcard hoặc URL ngoài host được phép.
-- Không cho phép input tùy ý chọn endpoint nội bộ.
-- Phân biệt thao tác create/update/delete.
-- Dùng idempotency key hoặc kiểm tra trạng thái trước khi retry.
+- Parse and normalize host, owner, repository, or resource ID.
+- Verify targets belong to a backend-configured allow-list.
+- Never trust `environment`, `project`, `account`, `subscription`, or `namespace` values sent from forms.
+- Reject wildcards or URLs outside permitted hosts.
+- Prevent inputs from selecting arbitrary internal endpoints.
+- Distinguish create/update/delete operations.
+- Use idempotency keys or check state prior to retries.
 
-Ví dụ, action triển khai Kubernetes chỉ chấp nhận namespace dev-* cho developer. Dù user sửa request thành namespace production, action phải từ chối ở backend trước khi gọi Kubernetes API.
+For example, a Kubernetes deploy action accepts only `dev-*` namespaces for developers. Even if a user alters the request to target a production namespace, the action must reject it on the backend before calling the Kubernetes API.
 
-## 7. Hạn chế quyền repository trong template
+## 7. Restricting Repository Permissions in Templates
 
-### 7.1. RepoUrlPicker giới hạn lựa chọn ở frontend
+### 7.1. `RepoUrlPicker` Restricts Frontend Selections
 
-Template có thể dùng RepoUrlPicker để giúp người dùng chọn host, owner và repository được chấp nhận:
+Templates can use `RepoUrlPicker` to help users choose accepted hosts, owners, and repositories:
 
 ```yaml
 parameters:
-  - title: Chọn repository
+  - title: Select repository
     required:
       - repoUrl
     properties:
@@ -446,15 +446,15 @@ parameters:
             - payments-api
 ```
 
-Các tùy chọn allowedHosts, allowedOwners và allowedRepos giúp form giới hạn lựa chọn và giảm lỗi nhập liệu. Chúng là cấu hình của field picker; không được dùng thay cho backend permission policy hoặc quyền GitHub.
+`allowedHosts`, `allowedOwners`, and `allowedRepos` constrain form choices and reduce input errors. They are field picker settings; never use them as a substitute for backend permission policies or GitHub permissions.
 
-### 7.2. Yêu cầu user OAuth token khi publish
+### 7.2. Requesting User OAuth Tokens When Publishing
 
-Một cách giảm quyền của Scaffolder là dùng OAuth token của người chạy template thay cho integration token dùng chung có quyền cao. RepoUrlPicker có thể yêu cầu user credentials và đưa token vào template secrets:
+One way to reduce Scaffolder privileges is using the template runner's OAuth token rather than a high-privilege shared integration token. `RepoUrlPicker` can request user credentials and inject the token into template secrets:
 
 ```yaml
 parameters:
-  - title: Chọn repository
+  - title: Select repository
     required:
       - repoUrl
     properties:
@@ -475,56 +475,56 @@ parameters:
 
 steps:
   - id: publish
-    name: Tạo repository
+    name: Create repository
     action: publish:github
     input:
       repoUrl: github.com?owner=platform-sandbox&repo=payments-api
-      description: Repository được tạo từ Developer Portal
+      description: Repository created from Developer Portal
       token: ${{ secrets.USER_OAUTH_TOKEN }}
 ```
 
-Cách này yêu cầu auth provider và ScmAuthApi tương ứng được cấu hình. Token được lưu trong template secrets theo secretsKey và được truyền cho action qua input token.
+This requires configuring the corresponding auth provider and `ScmAuthApi`. The token is stored in template secrets under `secretsKey` and passed to the action via the `token` input.
 
-Lợi ích là GitHub áp dụng quyền của chính người dùng đang đăng nhập. Nếu người dùng không có quyền tạo repository ở organization đích, action sẽ bị GitHub từ chối. Hãy yêu cầu scope bổ sung ở mức tối thiểu; ví dụ workflow chỉ cần khi template thực sự tạo hoặc cập nhật workflow.
+The benefit is that GitHub enforces the signed-in user's own permissions. If the user lacks repository creation rights in the target organization, GitHub rejects the action. Request minimal additional scopes; for example, `workflow` is needed only when the template actually creates or updates workflows.
 
-### 7.3. Khi nào dùng integration credential?
+### 7.3. When to Use Integration Credentials
 
-Có trường hợp template cần tạo repository tự động cho user không có quyền trực tiếp hoặc tổ chức muốn repository được sở hữu bởi một GitHub App. Khi đó có thể dùng integration credential ở backend, nhưng phải:
+Sometimes templates must create repositories automatically for users without direct access, or an organization wants repositories owned by a GitHub App. In those cases, backend integration credentials can be used, provided you:
 
-- Dùng GitHub App hoặc credential chuyên biệt có quyền tối thiểu.
-- Chỉ cấp quyền trên organization/repository cần thiết.
-- Không dùng token admin cá nhân làm credential dùng chung.
-- Giới hạn action bằng policy và target allow-list.
-- Theo dõi audit log của GitHub App và Backstage.
-- Tách credential cho sandbox và production.
-- Luân chuyển secret và rà soát quyền định kỳ.
+- Use a dedicated GitHub App or credential with least privilege.
+- Grant permissions strictly to required organizations/repositories.
+- Never use a personal admin token as a shared credential.
+- Constrain actions via policies and target allow-lists.
+- Monitor GitHub App and Backstage audit logs.
+- Separate sandbox and production credentials.
+- Rotate secrets and review permissions periodically.
 
-Một credential có quyền tạo repository trên toàn organization sẽ biến Scaffolder thành một dịch vụ có quyền tạo repository trên toàn organization. Hãy chọn phạm vi tích hợp theo nhu cầu thực tế của template.
+A credential with organization-wide repository creation rights turns Scaffolder into a service capable of creating repositories anywhere in the organization. Scope integrations to actual template needs.
 
-### 7.4. Không truyền credential qua parameter thường
+### 7.4. Never Pass Credentials via Regular Parameters
 
-Không yêu cầu người dùng nhập token vào trường text của form. Dùng template secrets hoặc cơ chế credential provider phù hợp. Không ghi token vào file được render, output của step, task log hoặc Catalog entity annotation.
+Do not ask users to type tokens into text form fields. Use template secrets or an appropriate credential provider mechanism. Never write tokens into rendered files, step outputs, task logs, or Catalog entity annotations.
 
-## 8. Hạn chế nguồn Template được đưa vào Catalog
+## 8. Restricting Template Sources Ingested into the Catalog
 
-### 8.1. Template là mã chạy ở backend
+### 8.1. Templates Are Code Executed on the Backend
 
-Template YAML chứa danh sách action và input được backend thực thi. Người có quyền thay đổi Template có thể thay đổi hành vi mà Scaffolder thực hiện. Vì vậy, quyền thêm/sửa Template cần được quản lý như quyền thay đổi code pipeline.
+Template YAML contains a list of actions and inputs executed by the backend. Anyone with permission to modify a Template can alter what Scaffolder executes. Therefore, permissions to add/edit Templates must be governed like pipeline code changes.
 
-Các nguồn Template nên được kiểm soát:
+Template sources should be controlled:
 
-- Repository template do Platform Engineering sở hữu.
-- Branch được bảo vệ và yêu cầu review.
-- CODEOWNERS hoặc quy trình approval cho thay đổi Template.
-- Static Catalog location hoặc provider chỉ đọc nguồn đáng tin.
-- Không cho người dùng tùy ý đăng ký Template từ repository cá nhân.
-- Không cho phép nguồn public hoặc branch không review cung cấp action production.
+- Template repositories owned by Platform Engineering.
+- Protected branches requiring code review.
+- `CODEOWNERS` or approval workflows for Template changes.
+- Static Catalog locations or providers reading only trusted sources.
+- Prevent users from arbitrarily registering Templates from personal repositories.
+- Never allow public sources or unreviewed branches to supply production actions.
 
-### 8.2. Giới hạn Catalog entity kinds
+### 8.2. Restricting Catalog Entity Kinds
 
-Catalog mặc định chỉ cho phép một số kind như Component, API và Location. Nếu thêm Template vào danh sách toàn cục, mọi location có thể đủ điều kiện ingest Template theo rules đó. Hãy giữ Template chỉ ở location đáng tin.
+By default, the Catalog permits only certain kinds such as `Component`, `API`, and `Location`. Adding `Template` to the global allowlist makes every location eligible to ingest Templates under those rules. Keep `Template` restricted strictly to trusted locations.
 
-Ví dụ cấu hình chỉ cho phép Template từ một URL được quản lý:
+Example configuration permitting Templates only from a managed URL:
 
 ```yaml
 catalog:
@@ -542,19 +542,19 @@ catalog:
             - Template
 ```
 
-Khi khai báo catalog.rules, danh sách này thay thế default rules; hãy giữ lại các kind mà hệ thống cần. Location rule ở ví dụ chỉ cấp quyền ingest Template cho nguồn được chỉ định. Hãy kiểm tra cả các discovery provider và location được tạo qua API để bảo đảm không có đường ingest không tin cậy khác.
+When `catalog.rules` is declared, it replaces the default rules; retain all kinds needed by the system. The location rule in the example grants `Template` ingestion permission only to that specified source. Also audit discovery providers and API-created locations to ensure no untrusted ingestion path exists.
 
-### 8.3. Giới hạn quyền thay đổi Catalog locations
+### 8.3. Restricting Changes to Catalog Locations
 
-Nếu tổ chức chỉ dùng nguồn Catalog được cấu hình tĩnh hoặc provider tin cậy, có thể cân nhắc catalog.readonly: true để tắt API đăng ký và xóa location. Cấu hình này có thể ảnh hưởng các plugin cần đăng ký entity/location qua Catalog API; kiểm tra luồng import và registration trước khi bật.
+If an organization relies solely on statically configured Catalog sources or trusted providers, consider `catalog.readonly: true` to disable location registration and deletion APIs. This setting can affect plugins that register entities/locations via the Catalog API; test import and registration flows before enabling it.
 
-Không cho phép đăng ký User hoặc Group tùy ý nếu Catalog đang là nguồn dữ liệu tổ chức. Template source và User/Group source nên được kiểm soát riêng.
+Never allow arbitrary registration of `User` or `Group` entities if the Catalog serves as the organizational data source. Template sources and User/Group sources should be governed independently.
 
-## 9. Tạo policy cho Scaffolder action và task
+## 9. Building Policies for Scaffolder Actions and Tasks
 
-### 9.1. Ví dụ policy action theo group
+### 9.1. Example Group-Based Action Policy
 
-Ví dụ sau cho thấy cách giới hạn publish:github cho nhóm repository creators và kiểm tra repoUrl. Đây là nhánh xử lý Scaffolder trong policy hiện có:
+The following example restricts `publish:github` to the `repository-creators` group and validates `repoUrl`. This is the Scaffolder branch within an existing policy:
 
 ```ts
 import { UserInfoService } from '@backstage/backend-plugin-api';
@@ -621,23 +621,23 @@ export class ScaffolderActionPolicy implements PermissionPolicy {
       );
     }
 
-    // Các permission khác do policy tổng của tổ chức xử lý.
+    // Other permissions are handled by the organization's main policy.
     return { result: AuthorizeResult.DENY };
   }
 }
 ```
 
-Policy trên là ví dụ tập trung vào action execution. Trong dự án thật, cần tích hợp nhánh này vào policy tổng và giữ quyết định rõ cho taskCreatePermission, taskReadPermission, taskCancelPermission, các plugin khác và mọi permission được bật. Fallback DENY trong ví dụ không thay thế một policy tổng đã cấu hình đầy đủ.
+This policy focuses on action execution. In a real project, integrate this branch into the main policy and keep explicit decisions for `taskCreatePermission`, `taskReadPermission`, `taskCancelPermission`, other plugins, and all enabled permissions. The `DENY` fallback in this example does not replace a complete configured main policy.
 
-### 9.2. Điều kiện action có thể kiểm tra input
+### 9.2. Action Conditions Can Inspect Inputs
 
-scaffolderActionConditions có thể kết hợp hasActionId với hasProperty. Ví dụ, một user chỉ được publish repository cụ thể. Với nhiều target được phép, có thể kết hợp các điều kiện chính xác bằng anyOf.
+`scaffolderActionConditions` can combine `hasActionId` with `hasProperty`. For example, a user may publish only a specific repository. For multiple allowed targets, exact conditions can be combined using `anyOf`.
 
-Không nên giả định một chuỗi owner prefix là an toàn nếu policy chỉ so sánh giá trị chính xác. Nếu yêu cầu là cho phép mọi repository thuộc một organization, hãy tạo rule kiểm tra cấu trúc repoUrl sau khi parse và chuẩn hóa host/owner/repo, hoặc dùng custom action có server-side allow-list.
+Do not assume an owner prefix string is safe if the policy compares exact values. If the requirement is to allow all repositories belonging to an organization, build a rule that checks `repoUrl` structure after parsing and normalizing host/owner/repo, or use a custom action with a server-side allow-list.
 
-### 9.3. Policy cho task read/cancel
+### 9.3. Policy for Task Read/Cancel
 
-Ví dụ user chỉ đọc và hủy task do chính mình tạo:
+Example allowing users to read and cancel only tasks they created:
 
 ```ts
 import {
@@ -664,11 +664,11 @@ if (
 }
 ```
 
-Operator có thể được xử lý bằng nhánh ALLOW riêng trước điều kiện owner. Không gộp task read và cancel thành một permission tự định nghĩa; dùng permission mà Scaffolder cung cấp để plugin thực thi đúng endpoint.
+Operators can be handled with a dedicated `ALLOW` branch before the owner condition. Never merge task read and cancel into a single custom permission; use Scaffolder-provided permissions so the plugin enforces them on the right endpoints.
 
-### 9.4. Policy cho template parameter/step tags
+### 9.4. Policy for Template Parameter/Step Tags
 
-Ví dụ ẩn parameter và step có tag restricted đối với user không thuộc nhóm operator:
+Example hiding parameters and steps tagged `restricted` from users outside the operator group:
 
 ```ts
 import {
@@ -705,246 +705,246 @@ if (
 }
 ```
 
-Đoạn này giới hạn khả năng đọc nội dung có tag. Vẫn phải có action permission riêng để ngăn step thực thi và backend action phải kiểm tra quyền ở hệ thống đích.
+This snippet restricts reading tagged content. Separate action permissions are still needed to prevent step execution, and backend actions must verify permissions on target systems.
 
-## 10. Bảo vệ cloud, Kubernetes và tài nguyên khác
+## 10. Protecting Cloud, Kubernetes, and Other Resources
 
-### 10.1. Cloud resources
+### 10.1. Cloud Resources
 
-Nếu template tạo cloud resource, không dùng credential có quyền Owner/Administrator trên toàn subscription hoặc organization. Tạo role/service account riêng cho Scaffolder theo từng môi trường:
+If templates provision cloud resources, never use credentials with Owner/Administrator rights across an entire subscription or organization. Create dedicated roles/service accounts for Scaffolder per environment:
 
-- Development: chỉ tạo tài nguyên trong development project/account.
-- Staging: chỉ triển khai vào staging project/account.
-- Production: action riêng, role riêng, policy riêng và approval theo quy trình release.
-- Delete: action riêng với quyền hẹp hơn nữa, có audit và cơ chế xác nhận.
+- Development: create resources only in the development project/account.
+- Staging: deploy only into the staging project/account.
+- Production: separate action, separate role, separate policy, and approval per release process.
+- Delete: separate action with even narrower permissions, auditing, and confirmation mechanisms.
 
-Không cho người dùng nhập tùy ý subscriptionId, projectId, accountId, region hoặc endpoint. Backend action phải kiểm tra allow-list và credential phải bị giới hạn ở cloud IAM.
+Never let users enter arbitrary `subscriptionId`, `projectId`, `accountId`, `region`, or `endpoint` values. Backend actions must check allow-lists, and credentials must be constrained in cloud IAM.
 
 ### 10.2. Kubernetes
 
-Với action deploy Kubernetes:
+For Kubernetes deploy actions:
 
-- Dùng service account riêng cho Scaffolder.
-- RBAC giới hạn namespace và verbs cần thiết.
-- Không cấp cluster-admin chỉ để triển khai workload thông thường.
-- Tách action deploy development và production.
-- Kiểm tra namespace, resource kind, name và manifest ở backend.
-- Giới hạn image registry và nguồn manifest.
-- Không cho template tùy ý tạo ClusterRole, RoleBinding hoặc Secret có quyền cao.
-- Theo dõi audit log của Kubernetes API server.
+- Use a dedicated service account for Scaffolder.
+- RBAC restricts namespaces and required verbs.
+- Never grant `cluster-admin` simply to deploy ordinary workloads.
+- Separate development and production deploy actions.
+- Validate namespace, resource kind, name, and manifest on the backend.
+- Restrict image registries and manifest sources.
+- Never let templates arbitrarily create `ClusterRole`, `RoleBinding`, or privileged `Secret` objects.
+- Monitor Kubernetes API server audit logs.
 
-Một policy cho phép action deploy:kubernetes không giới hạn namespace. Action cần xác thực namespace ở backend và Kubernetes RBAC cần từ chối thao tác ngoài phạm vi service account.
+A policy allowing `deploy:kubernetes` does not restrict namespaces. The action must validate namespaces on the backend, and Kubernetes RBAC must reject operations outside the service account's scope.
 
-### 10.3. Tài nguyên nội bộ
+### 10.3. Internal Resources
 
-Nếu custom action tạo tài nguyên trong hệ thống nội bộ, hãy xác định contract rõ:
+If a custom action provisions resources in internal systems, define a clear contract:
 
-- Resource owner là user, group hay service.
-- Người chạy template có quyền tạo resource đó không.
-- Resource được tạo trong project/environment nào.
-- Có cần approval hoặc change ticket không.
-- Cách rollback hoặc cleanup khi task thất bại.
-- Cách xử lý retry để không tạo duplicate resource.
-- Ai được phép xóa hoặc cập nhật sau khi tạo.
+- Whether the resource owner is a user, group, or service.
+- Whether the template runner has permission to create that resource.
+- Which project/environment the resource is created in.
+- Whether approval or a change ticket is required.
+- How to roll back or clean up when a task fails.
+- How to handle retries to avoid duplicate resources.
+- Who is allowed to delete or update the resource afterward.
 
-## 11. Quản lý secret, log và task output
+## 11. Managing Secrets, Logs, and Task Outputs
 
-### 11.1. Giữ secret trong template secrets
+### 11.1. Keep Secrets in Template Secrets
 
-Token lấy từ RepoUrlPicker hoặc credential provider nên được truyền qua secrets.NAME. Không đưa secret vào parameter thường, template output hoặc file source code.
+Tokens obtained from `RepoUrlPicker` or credential providers should be passed via `secrets.NAME`. Never place secrets in ordinary parameters, template outputs, or source files.
 
-### 11.2. Không ghi token vào log
+### 11.2. Never Write Tokens to Logs
 
-Custom action không được log toàn bộ input nếu input có token. Tránh serialize nguyên object ctx.input vào log. Chỉ log các trường đã được làm sạch như action ID, target host, owner, repo name và request ID.
+Custom actions must not log entire inputs when inputs contain tokens. Avoid serializing the whole `ctx.input` object into logs. Log only sanitized fields such as action ID, target host, owner, repo name, and request ID.
 
-### 11.3. Không xuất secret vào Catalog
+### 11.3. Never Export Secrets to the Catalog
 
-Không ghi token, private key, cloud credential, connection string hoặc thông tin đăng nhập vào catalog-info.yaml, entity annotation hay metadata. Catalog metadata thường được hiển thị rộng trong portal và có thể được index bởi Search.
+Never write tokens, private keys, cloud credentials, connection strings, or login details into `catalog-info.yaml`, entity annotations, or metadata. Catalog metadata is commonly visible widely across the portal and can be indexed by Search.
 
-### 11.4. Giới hạn task log
+### 11.4. Restrict Task Logs
 
-Task log có thể chứa output từ action, lệnh shell hoặc hệ thống ngoài. Giới hạn quyền đọc task theo owner, operator hoặc nhóm support. Không coi task log là nơi lưu trữ secret hoặc bằng chứng duy nhất của thao tác production.
+Task logs can contain outputs from actions, shell commands, or external systems. Restrict task read permissions to owners, operators, or support teams. Never treat task logs as secret storage or as the sole audit record of production operations.
 
-## 12. Audit và giám sát
+## 12. Auditing and Monitoring
 
-### 12.1. Scaffolder audit events
+### 12.1. Scaffolder Audit Events
 
-Scaffolder backend phát audit events cho các thao tác:
+The Scaffolder backend emits audit events for operations:
 
-| Nhóm | Event/actionType | Ý nghĩa |
+| Group | Event/actionType | Meaning |
 | --- | --- | --- |
-| Template | template-parameter-schema | Đọc parameter schema |
-| Action | action-fetch | Liệt kê action được cài |
-| Task | create | Tạo task |
-| Task | list, get | Đọc danh sách hoặc chi tiết task |
-| Task | cancel | Hủy task |
-| Task | retry | Retry task |
-| Task | stream, events | Đọc task logs/events |
-| Task | dry-run | Chạy template dry run |
-| Task | execute | Bắt đầu/kết thúc thực thi task thật |
+| Template | `template-parameter-schema` | Read parameter schema |
+| Action | `action-fetch` | List installed actions |
+| Task | `create` | Create task |
+| Task | `list`, `get` | Read task list or details |
+| Task | `cancel` | Cancel task |
+| Task | `retry` | Retry task |
+| Task | `stream`, `events` | Read task logs/events |
+| Task | `dry-run` | Run template dry run |
+| Task | `execute` | Start/complete real task execution |
 
-Dùng audit event để trả lời: ai tạo task, task nào chạy action nào, task có bị hủy hoặc retry không và thời điểm thực thi. Kết hợp với audit log của GitHub/cloud/Kubernetes để xác định tài nguyên thực tế đã được tạo hoặc thay đổi.
+Use audit events to answer: who created the task, which task ran which action, whether the task was canceled or retried, and when it ran. Correlate with GitHub/cloud/Kubernetes audit logs to identify actual resources created or modified.
 
-### 12.2. Log và metric cần theo dõi
+### 12.2. Logs and Metrics to Monitor
 
-Theo dõi:
+Monitor:
 
-- Tỷ lệ task thành công/thất bại theo template.
-- Action bị từ chối bởi permission policy.
-- Số task đang chạy và thời gian chạy.
-- Số lần retry/cancel.
-- Số lần action tạo repository hoặc resource.
-- Các target owner/project/namespace được sử dụng.
-- Credential provider hoặc integration bị từ chối.
-- Task chạy action production ngoài khung giờ hoặc quy trình thông thường.
+- Task success/failure rates by template.
+- Actions denied by permission policy.
+- Active task counts and run durations.
+- Retry/cancel counts.
+- Counts of repository or resource creation actions.
+- Target owners/projects/namespaces used.
+- Credential provider or integration denials.
+- Tasks running production actions outside normal windows or workflows.
 
-Không ghi access token hoặc nội dung secret vào metric label, log field hay audit metadata.
+Never write access tokens or secret contents into metric labels, log fields, or audit metadata.
 
-## 13. Kiểm thử policy và action
+## 13. Testing Policies and Actions
 
-### 13.1. Ma trận kiểm thử
+### 13.1. Test Matrix
 
-| Người dùng | Task create | publish:github | Task read | Task cancel |
+| User | Task create | `publish:github` | Task read | Task cancel |
 | --- | --- | --- | --- | --- |
-| Developer thông thường | Theo policy tổ chức | Deny hoặc chỉ sandbox | Task của mình | Task của mình |
-| Repository creator | Allow | Allow target sandbox được duyệt | Task của mình | Task của mình |
-| Platform operator | Allow | Theo policy operator | Tất cả task nếu được cấp | Theo policy operator |
-| User chưa đăng nhập | Deny | Deny | Deny | Deny |
+| Regular developer | Per organization policy | Deny or sandbox only | Own tasks | Own tasks |
+| Repository creator | Allow | Allow approved sandbox target | Own tasks | Own tasks |
+| Platform operator | Allow | Per operator policy | All tasks if granted | Per operator policy |
+| Unauthenticated user | Deny | Deny | Deny | Deny |
 
-Kiểm tra cả request từ frontend lẫn gọi trực tiếp backend API. Test một user có membership group hợp lệ và một user không có membership; test cả trường hợp user entity không tìm thấy hoặc ownership claims rỗng.
+Test both frontend requests and direct backend API calls. Test a user with valid group membership and a user without membership; also test cases where the user entity is missing or ownership claims are empty.
 
-### 13.2. Test action conditions
+### 13.2. Testing Action Conditions
 
-Với action permission, xác minh:
+For action permissions, verify:
 
-- Action ID không được phép bị từ chối.
-- Action ID được phép chạy đúng.
-- repoUrl đúng allow-list được chấp nhận.
-- repoUrl sai owner hoặc host bị từ chối.
-- Input projectId, namespace, environment ngoài allow-list bị từ chối.
-- Thay đổi input qua request trực tiếp không vượt policy.
-- Action delete không được phép dù action create được phép.
+- Disallowed action IDs are rejected.
+- Permitted action IDs execute properly.
+- `repoUrl` matching the allow-list is accepted.
+- `repoUrl` with wrong owner or host is rejected.
+- Input `projectId`, `namespace`, or `environment` outside the allow-list is rejected.
+- Tampering with inputs via direct requests cannot bypass policy.
+- Delete actions remain denied even when create actions are allowed.
 
-### 13.3. Test credential của hệ thống đích
+### 13.3. Testing Target System Credentials
 
-Không chỉ mock policy. Dùng test credential hoặc sandbox organization/project:
+Do not rely solely on mocked policies. Use test credentials or sandbox organizations/projects:
 
-- GitHub token không có quyền tạo repo phải bị GitHub từ chối.
-- User OAuth token chỉ tạo được repo trong phạm vi quyền của user.
-- GitHub App không có quyền delete phải không xóa được repo.
-- Kubernetes service account không có quyền ở namespace production phải nhận Forbidden.
-- Cloud role không có quyền ở project khác phải bị IAM từ chối.
+- A GitHub token lacking repo creation rights must be rejected by GitHub.
+- User OAuth tokens create repos only within the user's own permissions.
+- A GitHub App lacking delete permission cannot delete repositories.
+- A Kubernetes service account lacking permissions in production namespaces receives Forbidden.
+- A cloud role lacking permissions in another project is denied by IAM.
 
-### 13.4. Test task và dry run
+### 13.4. Testing Tasks and Dry Runs
 
-Kiểm tra:
+Verify:
 
-- User không được tạo task bị từ chối ở endpoint task create.
-- User không được chạy inline dry run bị từ chối bởi templateDryRunPermission.
-- Dry run không bypass actionExecutePermission.
-- User không đọc được task của người khác.
-- User không hủy được task của người khác.
-- Retry yêu cầu permission theo phiên bản Scaffolder đang dùng.
-- Task log không lộ token hoặc secret.
+- Users disallowed from creating tasks are rejected at the task create endpoint.
+- Users disallowed from inline dry runs are rejected by `templateDryRunPermission`.
+- Dry runs do not bypass `actionExecutePermission`.
+- Users cannot read others' tasks.
+- Users cannot cancel others' tasks.
+- Retries enforce permissions per the deployed Scaffolder version.
+- Task logs do not leak tokens or secrets.
 
-## 14. Bài thực hành: giới hạn tạo repository cho Platform Sandbox
+## 14. Hands-On Exercise: Restricting Repository Creation to Platform Sandbox
 
-### Bối cảnh
+### Context
 
-Nhóm Platform Engineering cung cấp template tạo service mới. Developer có thể nhập tên service và owner, sau đó Scaffolder tạo repository GitHub, đăng ký entity vào Catalog và tạo pipeline. GitHub App hiện có quyền trên nhiều organization, gồm cả production.
+The Platform Engineering team provides a template for creating new services. Developers enter the service name and owner, after which Scaffolder creates a GitHub repository, registers the entity in the Catalog, and creates a pipeline. Currently, the GitHub App holds permissions across multiple organizations, including production.
 
-Mục tiêu là cho phép nhóm repository-creators tạo repository trong platform-sandbox, trong khi developer khác có thể chạy các template không tạo repository và mọi người chỉ xem/hủy task theo quyền của mình.
+The goal is to let the `repository-creators` group create repositories in `platform-sandbox`, while other developers can run templates that do not create repositories, and everyone can view/cancel tasks strictly according to their permissions.
 
-### Các bước thực hiện
+### Steps to Execute
 
-1. Kiểm tra Scaffolder backend và permission plugin đã được cài.
-2. Bật permission.enabled.
-3. Thay allow-all policy bằng custom permission policy của tổ chức.
-4. Xác minh sign-in resolver ánh xạ user vào Catalog và group membership.
-5. Tạo hoặc xác minh nhóm platform-engineering, repository-creators và platform-operators từ nguồn tổ chức đáng tin cậy.
-6. Giới hạn nguồn Template trong Catalog bằng static location hoặc provider đã review.
-7. Không cho phép người dùng tùy ý ingest Template từ repository cá nhân.
-8. Tạo template service với RepoUrlPicker.
-9. Đặt allowedHosts: [github.com] và allowedOwners: [platform-sandbox].
-10. Cấu hình requestUserCredentials để nhận OAuth token của người dùng nếu mô hình SCM hỗ trợ.
-11. Truyền token qua template secrets vào publish:github.
-12. Cấu hình taskCreatePermission cho nhóm Platform Engineering.
-13. Cấu hình actionExecutePermission để chỉ repository-creators được chạy publish:github.
-14. Hạn chế repoUrl tới target được phép bằng action conditions hoặc custom server-side validation.
-15. Cấu hình task read/cancel để user chỉ truy cập task của mình, operator có quyền rộng hơn theo nhu cầu.
-16. Thêm tag restricted cho parameter/step cần giới hạn đọc.
-17. Tạo policy cho templateParameterReadPermission và templateStepReadPermission.
-18. Kiểm tra task dry run vẫn áp dụng action permissions.
-19. Thử chạy template bằng user thường, repository creator và operator.
-20. Thử sửa request body trực tiếp để đổi owner hoặc repository; xác minh backend policy từ chối.
-21. Thử dùng token không có quyền ở GitHub để xác minh SCM từ chối.
-22. Kiểm tra task log, audit event và GitHub audit log.
-23. Kiểm tra một template có action delete; xác minh chỉ nhóm được phê duyệt mới thực hiện được.
-24. Viết test policy cho allow/deny và test integration với sandbox repository.
-25. Ghi lại quyền GitHub App, user OAuth scopes, permission matrix và quy trình review template.
+1. Verify the Scaffolder backend and permission plugin are installed.
+2. Enable `permission.enabled`.
+3. Replace the allow-all policy with the organization's custom permission policy.
+4. Verify the sign-in resolver maps users into the Catalog with group membership.
+5. Create or verify `platform-engineering`, `repository-creators`, and `platform-operators` groups from a trusted organizational source.
+6. Restrict Template sources in the Catalog using static locations or reviewed providers.
+7. Prevent users from arbitrarily ingesting Templates from personal repositories.
+8. Create a service template with `RepoUrlPicker`.
+9. Set `allowedHosts: [github.com]` and `allowedOwners: [platform-sandbox]`.
+10. Configure `requestUserCredentials` to receive the user's OAuth token if supported by the SCM model.
+11. Pass the token through template secrets into `publish:github`.
+12. Configure `taskCreatePermission` for the Platform Engineering group.
+13. Configure `actionExecutePermission` so only `repository-creators` can run `publish:github`.
+14. Restrict `repoUrl` to approved targets using action conditions or custom server-side validation.
+15. Configure task read/cancel so users access only their own tasks, with broader operator access as needed.
+16. Add the `restricted` tag to parameters/steps requiring restricted visibility.
+17. Create policies for `templateParameterReadPermission` and `templateStepReadPermission`.
+18. Verify task dry runs still enforce action permissions.
+19. Test running the template as a regular user, repository creator, and operator.
+20. Test tampering directly with the request body to change owner or repository; confirm backend policy rejects it.
+21. Test using a token lacking GitHub permissions to verify SCM rejection.
+22. Inspect task logs, audit events, and GitHub audit logs.
+23. Test a template containing a delete action; confirm only approved groups can execute it.
+24. Write policy unit tests for allow/deny and integration tests against a sandbox repository.
+25. Document GitHub App permissions, user OAuth scopes, the permission matrix, and the template review process.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Permission Framework được bật và policy thực sự được áp dụng.
-- Chỉ nhóm được chỉ định có thể tạo task nhạy cảm.
-- publish:github bị giới hạn theo group và target.
-- RepoUrlPicker giúp người dùng chọn host/owner/repo hợp lệ.
-- Backend action/policy kiểm tra input độc lập với frontend.
-- GitHub token có quyền tối thiểu hoặc là user OAuth token phù hợp.
-- Template chỉ được ingest từ nguồn đáng tin.
-- Task read/cancel/retry có policy riêng.
-- Dry run không bypass action authorization.
-- Cloud/Kubernetes action có allow-list và IAM/RBAC riêng.
-- Secret không xuất hiện trong task log, output hoặc Catalog metadata.
-- Audit events có thể truy vết task và thao tác resource.
-- Unit/integration tests bao phủ cả allow và deny.
-- Có quy trình review, rollback và xử lý task thất bại.
+- Permission Framework is enabled and the policy is actively enforced.
+- Only designated groups can create sensitive tasks.
+- `publish:github` is restricted by group and target.
+- `RepoUrlPicker` guides users to valid host/owner/repo selections.
+- Backend actions/policies validate inputs independently of the frontend.
+- GitHub tokens hold least privilege or are appropriate user OAuth tokens.
+- Templates are ingested only from trusted sources.
+- Task read/cancel/retry have distinct policies.
+- Dry runs do not bypass action authorization.
+- Cloud/Kubernetes actions have allow-lists and dedicated IAM/RBAC.
+- Secrets do not appear in task logs, outputs, or Catalog metadata.
+- Audit events trace tasks and resource operations.
+- Unit/integration tests cover both allow and deny cases.
+- Review, rollback, and failed-task handling procedures are documented.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao người dùng đăng nhập Backstage không nên mặc định được chạy mọi Scaffolder action?
-2. taskCreatePermission khác actionExecutePermission như thế nào?
-3. Vì sao templateStepReadPermission không thay thế action execution permission?
-4. taskReadPermission và taskCancelPermission có thể có policy khác nhau như thế nào?
-5. Vì sao dry run vẫn phải áp dụng action permissions?
-6. RepoUrlPicker.allowedOwners có đủ để bảo vệ repository không?
-7. Khi nào nên dùng user OAuth token thay integration credential?
-8. Vì sao GitHub App token cần least privilege?
-9. Làm thế nào để hạn chế Template source được ingest vào Catalog?
-10. Vì sao action custom phải kiểm tra project/namespace ở backend?
-11. Vì sao quyền tạo resource và quyền xóa resource cần tách riêng?
-12. Audit events nào giúp truy vết task creation, retry và execution?
-13. Vì sao task log không nên chứa credential?
-14. Làm thế nào để test policy khi người dùng sửa request body trực tiếp?
+1. Why should signed-in Backstage users not be allowed to run every Scaffolder action by default?
+2. How does `taskCreatePermission` differ from `actionExecutePermission`?
+3. Why does `templateStepReadPermission` not replace action execution permissions?
+4. How can `taskReadPermission` and `taskCancelPermission` have different policies?
+5. Why must dry runs still enforce action permissions?
+6. Is `RepoUrlPicker.allowedOwners` sufficient to protect repositories?
+7. When should user OAuth tokens be preferred over integration credentials?
+8. Why do GitHub App tokens need least privilege?
+9. How do you restrict which Template sources can be ingested into the Catalog?
+10. Why must custom actions validate project/namespace on the backend?
+11. Why should resource creation and resource deletion permissions be separated?
+12. Which audit events trace task creation, retry, and execution?
+13. Why should task logs never contain credentials?
+14. How do you test policies against direct request body tampering?
 
-## 15. Nguyên tắc cô lập quyền của Scaffolder
+## 15. Principles of Scaffolder Privilege Isolation
 
-- Bật Permission Framework và thay allow-all policy bằng policy được kiểm soát.
-- Xác định rõ task create, task read, task cancel, task retry và action execution permissions.
-- Dùng actionExecutePermission để giới hạn action theo ID và input.
-- Dùng parameter/step tags để giới hạn việc đọc thông tin nhạy cảm.
-- Không xem UI filter hoặc RepoUrlPicker là ranh giới bảo mật.
-- Chỉ ingest Template từ nguồn được review và tin cậy.
-- Dùng user OAuth token khi cần áp dụng quyền thật của người tạo repository.
-- Nếu dùng integration credential, giới hạn organization/repository và scope.
-- Tách action create, update, delete và production deployment.
-- Kiểm tra project, account, namespace và environment ở backend action.
-- Dùng cloud IAM và Kubernetes RBAC để giới hạn quyền thực tế.
-- Giữ secret trong template secrets và secret manager; không log hoặc ghi vào Catalog.
-- Giới hạn task log, task cancellation và retry theo owner/role.
-- Ghi audit events và đối chiếu với audit log của hệ thống đích.
-- Kiểm thử cả permission policy, action input và credential của hệ thống đích.
+- Enable the Permission Framework and replace allow-all policies with controlled policies.
+- Explicitly define `taskCreate`, `taskRead`, `taskCancel`, `taskRetry`, and `actionExecute` permissions.
+- Use `actionExecutePermission` to restrict actions by ID and input.
+- Use parameter/step tags to limit reading sensitive details.
+- Never treat UI filters or `RepoUrlPicker` as security boundaries.
+- Ingest Templates only from reviewed, trusted sources.
+- Use user OAuth tokens when real permissions of the repository creator must apply.
+- When using integration credentials, restrict organizations/repositories and scopes.
+- Separate create, update, delete, and production deployment actions.
+- Validate projects, accounts, namespaces, and environments inside backend actions.
+- Use cloud IAM and Kubernetes RBAC to enforce real target privileges.
+- Keep secrets in template secrets and secret managers; never log or write them to the Catalog.
+- Restrict task logs, task cancellation, and retries by owner/role.
+- Record audit events and reconcile them against target system audit logs.
+- Test permission policies, action inputs, and target system credentials end-to-end.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): task, action, parameter và step permissions.
-- [Backstage — Threat Model](https://backstage.io/docs/next/overview/threat-model/): rủi ro Scaffolder có quyền cao, Template ingestion và delegated user credentials.
-- [Backstage — Permission Framework Getting Started](https://backstage.io/docs/permissions/getting-started/): bật permission và cài custom policy.
-- [Backstage — Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/): policy, user ownership refs và conditional decisions.
-- [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/): permission, policy, resource, rule và enforcement.
-- [Backstage — Writing Templates](https://backstage.io/docs/next/features/software-templates/writing-templates/): RepoUrlPicker, allowed hosts/owners và user OAuth token.
-- [Backstage — Adding Templates](https://backstage.io/docs/features/software-templates/adding-templates/): đưa Template vào Software Catalog.
-- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): Catalog rules, static locations và readonly mode.
-- [Backstage — Builtin Scaffolder Actions](https://backstage.io/docs/features/software-templates/builtin-actions/): action modules và publish actions.
-- [Backstage — Scaffolder Audit Events](https://backstage.io/docs/features/software-templates/audit-events/): task, action và execution audit events.
-- [Backstage — Software Templates API](https://backstage.io/docs/features/software-templates/api/scaffolder/): task API và Bearer authentication.
+- [Backstage — Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): task, action, parameter, and step permissions.
+- [Backstage — Threat Model](https://backstage.io/docs/next/overview/threat-model/): risks of highly privileged Scaffolder, Template ingestion, and delegated user credentials.
+- [Backstage — Permission Framework Getting Started](https://backstage.io/docs/permissions/getting-started/): enabling permissions and installing custom policies.
+- [Backstage — Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/): policies, user ownership refs, and conditional decisions.
+- [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/): permissions, policies, resources, rules, and enforcement.
+- [Backstage — Writing Templates](https://backstage.io/docs/next/features/software-templates/writing-templates/): `RepoUrlPicker`, allowed hosts/owners, and user OAuth tokens.
+- [Backstage — Adding Templates](https://backstage.io/docs/features/software-templates/adding-templates/): adding Templates to the Software Catalog.
+- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): Catalog rules, static locations, and readonly mode.
+- [Backstage — Builtin Scaffolder Actions](https://backstage.io/docs/features/software-templates/builtin-actions/): action modules and publish actions.
+- [Backstage — Scaffolder Audit Events](https://backstage.io/docs/features/software-templates/audit-events/): task, action, and execution audit events.
+- [Backstage — Software Templates API](https://backstage.io/docs/features/software-templates/api/scaffolder/): task API and Bearer authentication.

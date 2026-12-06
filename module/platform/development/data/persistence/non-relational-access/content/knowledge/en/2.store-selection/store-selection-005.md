@@ -1,31 +1,31 @@
-# Độ trễ, thông lượng, khả năng mở rộng và chi phí truy cập
+# Latency, Throughput, Scalability, and Access Cost
 
-## 1. Vì sao bốn tiêu chí này quyết định lựa chọn kho dữ liệu?
+## 1. Why Do These Four Criteria Determine Data Store Selection?
 
-Khi xây dựng ứng dụng Java, chọn kho lưu trữ phi quan hệ không chỉ là chọn giữa document, key–value, wide-column và graph. Một thiết kế có mô hình dữ liệu hợp lý vẫn có thể thất bại nếu mỗi lần đọc mất quá lâu, hệ thống không xử lý nổi lưu lượng giờ cao điểm, không mở rộng được khi dữ liệu tăng hoặc có chi phí vận hành vượt ngân sách.
+When building a Java application, choosing a non-relational data store is not just picking among document, key–value, wide-column, and graph models. A design with a reasonable data model can still fail if every read takes too long, the system cannot sustain peak-hour traffic, it fails to scale as data grows, or operational costs exceed budget.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, các lựa chọn thường được khảo sát qua **MongoDB, Redis, Cassandra và Neo4j**. Mỗi công nghệ có mô hình dữ liệu, driver, kiểu truy vấn, chỉ mục, bảo đảm nhất quán, giao dịch và cách mở rộng riêng. Bài này tập trung vào bốn đại lượng có liên quan nhưng không thay thế được nhau:
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, candidates are typically examined through **MongoDB, Redis, Cassandra, and Neo4j**. Each technology has its own data model, drivers, query styles, indexing, consistency guarantees, transactions, and scaling model. This lesson focuses on four related yet non-interchangeable metrics:
 
-- **Độ trễ (latency):** một thao tác mất bao lâu từ lúc bắt đầu đến khi có kết quả.
-- **Thông lượng (throughput):** bao nhiêu thao tác hữu ích được hoàn tất trong một đơn vị thời gian.
-- **Khả năng mở rộng (scalability):** hệ thống đáp ứng thế nào khi lưu lượng, dung lượng hoặc số lượng người dùng tăng.
-- **Chi phí truy cập (access cost):** tài nguyên và tiền phải trả để thực hiện, duy trì và bảo vệ đường đọc/ghi.
+- **Latency:** how long a single operation takes from start to result.
+- **Throughput:** how many useful operations are completed per unit of time.
+- **Scalability:** how the system responds as traffic, data volume, or user count grows.
+- **Access cost:** the resources and money paid to execute, maintain, and protect read/write paths.
 
-Mục tiêu là biết cách **mô tả workload, đo đúng chỉ số, giải thích nguyên nhân và đưa ra quyết định có điều kiện**, thay vì chọn cơ sở dữ liệu chỉ theo một con số benchmark.
+The goal is to know how to **describe a workload, measure the right metrics, explain root causes, and make conditional decisions**, rather than picking a database from a single benchmark number.
 
-## 2. Độ trễ: người dùng đang chờ điều gì?
+## 2. Latency: What Is the User Waiting For?
 
-### 2.1. Xác định chính xác điểm bắt đầu và điểm kết thúc
+### 2.1. Define Exact Start and End Points
 
-Giả sử API \`GET /orders/{id}\` gọi repository MongoDB. Có ít nhất ba phạm vi đo:
+Suppose the API \`GET /orders/{id}\` calls a MongoDB repository. There are at least three measurement scopes:
 
-| Phạm vi | Tính từ... đến... | Dùng để trả lời |
+| Scope | Measured From... To... | Used to Answer |
 |---|---|---|
-| **Database execution** | Máy chủ nhận và xử lý truy vấn | Truy vấn/index/đĩa trên server có hiệu quả không? |
-| **Repository call** | Java bắt đầu gọi driver đến khi ánh xạ dữ liệu xong | Một thao tác lưu trữ thật sự chiếm bao nhiêu thời gian đối với ứng dụng? |
-| **End-to-end request** | Client gửi yêu cầu đến khi nhận phản hồi | Người dùng hoặc dịch vụ gọi đang trải nghiệm điều gì? |
+| **Database execution** | Server receives and processes the query | Are the query/index/disk on the server efficient? |
+| **Repository call** | Java invokes the driver until data mapping completes | How much time does a storage operation actually cost the application? |
+| **End-to-end request** | Client sends request until receiving response | What is the user or calling service experiencing? |
 
-Độ trễ từ góc nhìn ứng dụng có thể được phân tích gần đúng thành:
+Latency from the application's perspective can be approximated as:
 
 \[
 L_{\text{repository}} \approx L_{\text{wait-for-connection}} +
@@ -33,158 +33,158 @@ L_{\text{network}} + L_{\text{server}} +
 L_{\text{transfer}} + L_{\text{decode/map}}
 \]
 
-Trong đó, mỗi thành phần có thể chịu ảnh hưởng của tải, topology, kích thước kết quả và cấu hình. Nếu use case gọi kho dữ liệu nhiều lần theo thứ tự, độ trễ của chúng có thể cộng dồn; nếu gọi song song, thời gian thường bị chi phối bởi nhánh chậm nhất cùng chi phí phối hợp.
+Here, each component can be affected by load, topology, result size, and configuration. If a use case calls the data store multiple times sequentially, their latencies add up; if called in parallel, duration is usually dominated by the slowest branch plus coordination overhead.
 
-Ví dụ minh họa: truy vấn máy chủ mất 4 ms nhưng chờ connection 8 ms, trao đổi qua mạng 6 ms và chuyển đổi dữ liệu 2 ms; repository mất khoảng **20 ms**. Việc chỉ xem chỉ số thời gian thực thi trên server rồi kết luận API “mất 4 ms” là thiếu căn cứ.
+Illustrative example: server query execution takes 4 ms, while waiting for a connection takes 8 ms, network round-trip takes 6 ms, and data conversion takes 2 ms; the repository call takes about **20 ms**. Looking only at server execution time and concluding the API "takes 4 ms" is unfounded.
 
-### 2.2. Trung bình không đủ: p50, p95, p99
+### 2.2. Averages Are Not Enough: p50, p95, p99
 
-Nếu sắp xếp 1.000 thời gian phản hồi từ thấp đến cao:
+If you sort 1,000 response times from lowest to highest:
 
-- **p50** (median): khoảng 50% mẫu không vượt mức này.
-- **p95:** khoảng 95% mẫu không vượt mức này; 5% còn lại có thể chậm hơn.
-- **p99:** khoảng 99% mẫu không vượt mức này; phản ánh một phần *tail latency*.
+- **p50** (median): about 50% of samples do not exceed this value.
+- **p95:** about 95% of samples do not exceed this value; the remaining 5% can be slower.
+- **p99:** about 99% of samples do not exceed this value; reflects part of *tail latency*.
 
-Ví dụ bộ đo có p50 = 12 ms, p95 = 45 ms, p99 = 150 ms. Một truy vấn trung bình có thể nhìn ổn nhưng 1% thao tác rất chậm. Với 10.000 thao tác, khoảng 100 thao tác nằm trong vùng chậm nhất theo phân vị p99; đây là mô tả phân bố quan sát được, không bảo đảm mỗi nhóm 100 thao tác tương lai có đúng một kết quả chậm.
+For example, a measurement set has p50 = 12 ms, p95 = 45 ms, and p99 = 150 ms. An average query may look fine while 1% of operations are very slow. Out of 10,000 operations, roughly 100 fall into the slowest p99 region; this describes the observed distribution and does not guarantee that every future batch of 100 operations has exactly one slow result.
 
-**Service Level Objective (SLO)** nên nói rõ: *“Trong cửa sổ đo 30 ngày, ít nhất 99% yêu cầu tra cứu giỏ hàng hoàn tất dưới 100 ms, tính từ API ingress đến phản hồi.”* Cần bổ sung yêu cầu về tính đúng, tỷ lệ thành công, độ mới của dữ liệu và tải tương ứng. SLO API và SLO repository là hai phạm vi khác nhau.
+A **Service Level Objective (SLO)** should state explicitly: *"Over a 30-day measurement window, at least 99% of cart lookup requests complete under 100 ms, measured from API ingress to response."* You must also add requirements for correctness, success rate, data freshness, and corresponding load. An API SLO and a repository SLO are two distinct scopes.
 
-### 2.3. Vì sao độ trễ tăng đột ngột khi tải cao?
+### 2.3. Why Does Latency Spike Under High Load?
 
-Khi tài nguyên như CPU, connection pool, disk I/O hoặc network tiến gần giới hạn, yêu cầu phải chờ trong hàng đợi. Độ trễ tăng do **queueing** ngay cả khi thời gian xử lý từng lệnh trên server không thay đổi nhiều. Các nguyên nhân điển hình:
+When resources such as CPU, connection pools, disk I/O, or network approach capacity, requests must wait in queues. Latency rises due to **queueing** even when server processing time per command changes very little. Typical causes:
 
-1. Truy vấn quét quá nhiều phần tử vì thiếu index hoặc điều kiện lọc không phù hợp.
-2. Một vài khóa hoặc phân vùng bị truy cập quá mức (*hot key/hot partition*).
-3. Nhiều tác vụ Java chờ connection, thread hoặc event loop bị chiếm dụng.
-4. Replica, node hoặc mạng đang bận; truy vấn đi qua nhiều node.
-5. Cache miss hoặc rebuild cache làm đường đọc đắt hơn.
-6. Phân trang sâu, payload lớn, chuyển đổi đối tượng phức tạp hoặc GC pause.
+1. Queries scan too many items due to missing indexes or mismatched filter conditions.
+2. A few keys or partitions receive excessive traffic (*hot key/hot partition*).
+3. Many Java tasks wait on occupied connections, threads, or event loops.
+4. Replicas, nodes, or networks are busy; queries span multiple nodes.
+5. Cache misses or cache rebuilds make the read path more expensive.
+6. Deep pagination, large payloads, complex object mapping, or GC pauses.
 
-**Độ trễ là kết quả của cả đường truy cập**, vì thế phải quan sát từ ứng dụng qua driver tới kho dữ liệu.
+**Latency is the outcome of the entire access path**, so it must be observed from the application through the driver to the data store.
 
-## 3. Thông lượng: bao nhiêu việc hữu ích được hoàn tất?
+## 3. Throughput: How Much Useful Work Is Completed?
 
-Thông lượng thường đo bằng:
+Throughput is typically measured in:
 
-- **Requests/second (RPS):** số request API hoàn tất mỗi giây.
-- **Operations/second (ops/s):** số thao tác database hoàn tất mỗi giây, cần chỉ rõ đọc, ghi, batch hay lệnh.
-- **Bytes/second:** tốc độ dữ liệu truyền qua mạng hoặc ghi/đọc ở tầng lưu trữ.
+- **Requests/second (RPS):** API requests completed per second.
+- **Operations/second (ops/s):** database operations completed per second, specifying reads, writes, batches, or commands.
+- **Bytes/second:** rate of data transferred over the network or written/read at the storage layer.
 
-**Một API request không nhất thiết bằng một database operation.** Ví dụ, để trả lời một request có thể đọc profile, đọc bảng quyền và ghi một sự kiện. Một thao tác batch có thể xử lý 200 tài liệu nhưng chỉ tạo một số lượt đi mạng; driver vẫn có thể phải gửi nhiều lệnh hoặc máy chủ thực hiện nhiều đơn vị công việc.
+**One API request does not necessarily equal one database operation.** For instance, serving a single request might read a profile, read a permissions table, and write an event. A batch operation might process 200 documents in a few network round-trips; the driver may still send multiple commands or the server may perform multiple units of work.
 
-Phải phân biệt **offered load** (lượng việc đưa vào) với **completed throughput** (lượng việc thực sự hoàn thành). Nếu generator gửi 20.000 request/s nhưng máy chủ chỉ hoàn tất 6.000 request/s và liên tục tăng queue, thông lượng bền vững không phải 20.000 request/s.
+Distinguish **offered load** (incoming work submitted) from **completed throughput** (work actually finished). If a load generator sends 20,000 requests/s while the server completes only 6,000 requests/s and queues grow continuously, sustainable throughput is not 20,000 requests/s.
 
-### 3.1. Công thức quy đổi workload
+### 3.1. Workload Conversion Formula
 
-Với các loại request \`i\`:
+For request types \`i\`:
 
 \[
 Q_{\mathrm{db}} \approx \sum_i R_i \times A_i
 \]
 
-Trong đó:
+Where:
 
-- \`R_i\`: request/giây của loại \`i\`.
-- \`A_i\`: số thao tác database trung bình trên mỗi request loại \`i\`.
-- \`Q_db\`: số thao tác database/giây ở mức xấp xỉ.
+- \`R_i\`: requests/second of type \`i\`.
+- \`A_i\`: average database operations per request of type \`i\`.
+- \`Q_db\`: approximate database operations/second.
 
-Nếu có cache, \`A_i\` phụ thuộc tỷ lệ hit/miss và hành vi refresh. Nếu thao tác chạm nhiều partition/nút, cùng số lệnh từ client cũng có thể tạo khối lượng công việc nội bộ rất khác nhau.
+With caching, \`A_i\` depends on hit/miss ratios and refresh behavior. If operations touch multiple partitions/nodes, the same number of client commands can generate vastly different internal workloads.
 
-**Ví dụ có số liệu giả định:** một dịch vụ chịu tải đỉnh **3.000 request/s**, gồm 70% đọc và 30% ghi:
+**Example with hypothetical figures:** a service handles a peak load of **3,000 requests/s**, split 70% reads and 30% writes:
 
-| Loại request | Số request/s | Database operations/request | Tổng operations/s |
+| Request Type | Requests/s | Database Operations/Request | Total Operations/s |
 |---|---:|---:|---:|
-| Đọc | 2.100 | 2 | 4.200 |
-| Ghi | 900 | 1 | 900 |
-| **Tổng** | **3.000** | — | **5.100** |
+| Read | 2,100 | 2 | 4,200 |
+| Write | 900 | 1 | 900 |
+| **Total** | **3,000** | — | **5,100** |
 
-Nếu mỗi thao tác database có kích thước kết quả trung bình 1,5 KiB thì riêng khối lượng dữ liệu phản hồi giả định đã khoảng \`5.100 × 1,5 = 7.650 KiB/s ≈ 7,47 MiB/s\`, **chưa tính** request payload, header, replica traffic và các dữ liệu khác. Phân tích mạng cần đo kích thước thực tế theo từng loại thao tác; không nên dùng một kích thước cho mọi lệnh nếu workload không đồng nhất.
+If each database operation returns an average payload of 1.5 KiB, the hypothetical response data volume alone is roughly \`5,100 × 1.5 = 7,650 KiB/s ≈ 7.47 MiB/s\`, **excluding** request payloads, headers, replica traffic, and other overhead. Network sizing must measure actual sizes per operation type; do not assume one uniform size across all commands in a heterogeneous workload.
 
-### 3.2. Quan hệ giữa thông lượng, độ trễ và concurrency
+### 3.2. Relationship Between Throughput, Latency, and Concurrency
 
-Với một hệ thống trong trạng thái ổn định, **định luật Little** cho biết:
+For a system in steady state, **Little's Law** states:
 
 \[
 N = \lambda \times W
 \]
 
-Trong đó \`N\` là số công việc trung bình đang ở trong hệ thống, \`\lambda\` là số công việc hoàn tất mỗi giây và \`W\` là thời gian trung bình mỗi công việc nằm trong hệ thống (tính cả chờ).
+Where \`N\` is the average number of work items in the system, \`\lambda\` is completed items per second, and \`W\` is the average time each item spends in the system (including queueing).
 
-Nếu API hoàn tất 3.000 request/s với thời gian trung bình 40 ms thì:
+If an API completes 3,000 requests/s with an average duration of 40 ms:
 
 \[
-N = 3.000 \times 0,040 = 120 \text{ request đồng thời trung bình}
+N = 3,000 \times 0.040 = 120 \text{ average concurrent requests}
 \]
 
-Đây là quan hệ của **giá trị trung bình** trong một hệ ổn định, không phải công thức dự đoán p99 hoặc số thread/connection cần cấp phát. Nếu thời gian phản hồi tăng lên 200 ms trong khi vẫn giữ 3.000 request/s, số request đang xử lý/chờ trung bình tăng lên khoảng 600. Trên thực tế, số lượng request có thể bị giới hạn bởi thread, queue, pool hoặc cơ chế backpressure, khiến thông lượng giảm và lỗi tăng.
+This is a relationship among **average values** in a steady-state system, not a formula to predict p99 or the exact thread/connection count to allocate. If response time climbs to 200 ms while holding 3,000 requests/s, average in-flight/queued requests rise to about 600. In practice, request concurrency may be capped by threads, queues, pools, or backpressure, causing throughput to drop and errors to rise.
 
-### 3.3. Batch và pipeline không miễn phí
+### 3.3. Batching and Pipelining Are Not Free
 
-Gom nhiều lệnh có thể giảm số lượt trao đổi mạng:
+Grouping commands can reduce network round-trips:
 
-- **Redis pipelining** gửi nhiều lệnh mà không đợi từng response; giảm ảnh hưởng round trip, nhưng vẫn tiêu thụ CPU, mạng và bộ nhớ queue. Pipelining **không** tự tạo tính nguyên tử cho cả nhóm lệnh.
-- **MongoDB bulk writes** có thể giảm overhead và tăng hiệu quả xử lý; cần phân biệt ordered/unordered, lỗi từng phần và tính idempotent.
-- **Cassandra prepared statements** giảm chi phí chuẩn bị truy vấn và ràng buộc kiểu tham số; batch trong Cassandra chủ yếu có ngữ nghĩa phối hợp ghi, không mặc định là tối ưu tăng thông lượng, đặc biệt khi gom nhiều partition không liên quan.
-- **Neo4j** nên tránh nhiều truy vấn nhỏ liên tiếp cho cùng một công việc duyệt đồ thị; gộp hợp lý vào một truy vấn Cypher có giới hạn giúp giảm số round trip, nhưng phải kiểm tra kế hoạch thực thi.
+- **Redis pipelining** sends multiple commands without waiting for individual responses; it reduces round-trip impact, yet still consumes CPU, network, and queue memory. Pipelining **does not** automatically make the group atomic.
+- **MongoDB bulk writes** can reduce overhead and improve processing efficiency; distinguish ordered vs. unordered execution, partial failures, and idempotency.
+- **Cassandra prepared statements** reduce query parsing overhead and bind parameter types; Cassandra batches primarily serve write-coordination semantics and are not a default throughput optimization, especially across unrelated partitions.
+- **Neo4j** should avoid many consecutive small queries for the same graph traversal; combining them appropriately into one bounded Cypher query reduces round-trips, though execution plans must be checked.
 
-Kỹ thuật tối ưu phải được đo theo **hoàn thành công việc nghiệp vụ**: batch nhanh hơn trên giấy nhưng có thể làm một lệnh cực lớn gây tăng p99 và nguy cơ hết bộ nhớ.
+Optimization techniques must be measured by **completed business work**: batching looks faster on paper, yet an oversized command can spike p99 latency and risk out-of-memory errors.
 
-## 4. Khả năng mở rộng: tăng cái gì, bằng cách nào?
+## 4. Scalability: Scaling What, and How?
 
-### 4.1. Ba trục cần phân biệt
+### 4.1. Three Axes to Distinguish
 
-| Trục mở rộng | Câu hỏi | Rủi ro thường gặp |
+| Scaling Axis | Question | Common Risks |
 |---|---|---|
-| **Lưu lượng** | Từ 2.000 lên 20.000 thao tác/s có giữ được SLO? | CPU, index, queue, hot keys, connection pool |
-| **Dung lượng** | Từ 100 GiB lên 20 TiB có còn truy vấn hiệu quả? | Index phình to, compaction, backup, phân vùng, migration |
-| **Độ phủ/topology** | Nhiều vùng địa lý hoặc chịu lỗi nút/zone thế nào? | Độ trễ liên vùng, replication, quorum, failover, chi phí mạng |
+| **Traffic** | Going from 2,000 to 20,000 ops/s, do SLOs still hold? | CPU, indexes, queues, hot keys, connection pools |
+| **Data volume** | Going from 100 GiB to 20 TiB, do queries remain efficient? | Index bloat, compaction, backups, partitioning, migrations |
+| **Footprint/topology** | How does it handle multiple regions or node/zone failures? | Cross-region latency, replication, quorums, failover, network costs |
 
-**Vertical scaling (scale up)** là tăng tài nguyên của một máy/nút: CPU, RAM, ổ đĩa và băng thông. Cách này có thể đơn giản nhưng chịu giới hạn máy và giá mỗi mức cấu hình.
+**Vertical scaling (scale up)** increases a single machine/node's resources: CPU, RAM, disk, and bandwidth. It can be simple but hits hardware ceilings and steep pricing tiers.
 
-**Horizontal scaling (scale out)** là thêm nút. Điều này chỉ cải thiện workload nếu dữ liệu và truy vấn có thể phân phối hiệu quả, hệ thống có cơ chế phân vùng/điều phối phù hợp và không bị khóa nóng hoặc một tài nguyên chung làm nghẽn.
+**Horizontal scaling (scale out)** adds nodes. This improves workload capacity only if data and queries distribute effectively, the system has suitable partitioning/coordination mechanisms, and no hot key or shared bottleneck stalls progress.
 
-### 4.2. Phân vùng và điểm nóng
+### 4.2. Partitioning and Hot Spots
 
-Với hệ phân tán, **partition key/shard key** quyết định dữ liệu và công việc được phân bổ như thế nào. Một khóa phân bố lệch khiến một nút chịu phần lớn lưu lượng dù tổng cụm còn dư tài nguyên.
+In distributed stores, the **partition key/shard key** dictates how data and work are distributed. A skewed key forces one node to absorb most traffic even when the rest of the cluster has spare capacity.
 
-Ví dụ lưu lịch sử lượt xem:
+Example storing view history:
 
 ~~~text
-Thiết kế dễ bị nóng:
-  partition_key = "all-events"  -> mọi lượt xem cùng một phân vùng
+Hot-spot-prone design:
+  partition_key = "all-events"  -> all views hit one partition
 
-Thiết kế có điều kiện:
+Conditional design:
   partition_key = (account_id, time_bucket)
   clustering_key = (event_time, event_id)
 ~~~
 
-Mẫu thứ hai có thể phù hợp nếu truy vấn phổ biến là “lấy sự kiện gần đây của một tài khoản”. Tuy vậy, tài khoản cực lớn vẫn có thể tạo hot partition và time bucket cần được chọn theo tần suất truy vấn, tổng kích thước phân vùng và retention. Đây là ý tưởng mô hình hóa, **không phải cấu trúc hợp lệ chung cho mọi cơ sở dữ liệu**.
+The second pattern may fit if the common query is "fetch recent events for an account". Still, huge accounts can create hot partitions, and the time bucket must be sized for query frequency, total partition size, and retention. This is a modeling idea, **not a universally valid schema across all databases**.
 
-### 4.3. Bản sao đọc không giải quyết mọi bài toán
+### 4.3. Read Replicas Do Not Solve Every Problem
 
-Read replicas có thể hỗ trợ phân phối một số lượt đọc, nhưng:
+Read replicas can help distribute certain reads, yet:
 
-- Tăng replica không luôn tăng năng lực ghi.
-- Đọc từ replica có thể có yêu cầu nhất quán/độ mới khác đọc từ primary hoặc từ quorum.
-- Mỗi bản sao tăng chi phí lưu trữ, đồng bộ và đôi khi chi phí chuyển dữ liệu.
-- Khi failover hoặc mất nút, đường truy cập và độ trễ có thể thay đổi.
+- Adding replicas does not always increase write capacity.
+- Reading from replicas may carry different consistency/freshness guarantees than reading from a primary or quorum.
+- Every replica adds storage, synchronization, and sometimes cross-zone/region transfer costs.
+- During failover or node loss, access paths and latency can shift.
 
-Đánh giá mở rộng luôn phải có **ngữ nghĩa đọc/ghi thực tế và kịch bản lỗi**, không chỉ kết quả benchmark khi cụm khỏe mạnh.
+Scalability evaluations must always include **real read/write semantics and failure scenarios**, not merely benchmarks on a healthy cluster.
 
-## 5. Mô hình lưu trữ ảnh hưởng hiệu năng và mở rộng như thế nào?
+## 5. How Does the Storage Model Affect Performance and Scaling?
 
-Các nhận định dưới đây là **xu hướng dựa trên cấu trúc truy cập**, không phải bảng xếp hạng tốc độ tuyệt đối.
+The observations below describe **tendencies based on access structures**, not an absolute speed leaderboard.
 
-| Kho dữ liệu | Đường truy cập thuận lợi | Khó khăn thường gặp | Điều cần kiểm chứng trước khi chọn |
+| Data Store | Favorable Access Paths | Common Challenges | What to Verify Before Choosing |
 |---|---|---|---|
-| **Redis — key–value và cấu trúc trong bộ nhớ** | Đọc/ghi theo khóa, TTL, đếm, trạng thái tạm | Dung lượng RAM, hot key, payload lớn, persistence/replication, cache invalidation | P99 của các lệnh thực tế, tỉ lệ hit, policy hết hạn/eviction, chi phí RAM và độ bền dữ liệu |
-| **MongoDB — document** | Lấy tài liệu theo ID, truy vấn trường có index, đọc dữ liệu lồng nhau cùng một tổng thể | Truy vấn thiếu index, document lớn, aggregation tốn tài nguyên, chọn shard key | Query plan, cardinality, index, working set, replica read concern, cách tăng trưởng dữ liệu |
-| **Cassandra — wide-column** | Đọc/ghi theo partition key, truy vấn đã biết trước, phân phối qua nhiều nút | Hot/wide partition, truy vấn lệch khóa phân vùng, tombstones, compaction, consistency level | Partition size, p99 read/write, write amplification, repair/compaction, hệ số replica |
-| **Neo4j — graph** | Tìm nút khởi đầu và duyệt quan hệ theo mẫu, đường đi hữu hạn | Duyệt đồ thị quá rộng, nút có bậc rất lớn, truy vấn Cypher chưa tối ưu | EXPLAIN/PROFILE, nhãn/index khởi đầu, độ sâu và số quan hệ duyệt, dung lượng/kiến trúc cụm |
+| **Redis — key–value and in-memory structures** | Key-based reads/writes, TTL, counters, ephemeral state | RAM capacity, hot keys, large payloads, persistence/replication, cache invalidation | P99 of actual commands, hit ratio, expiration/eviction policies, RAM cost, and data durability |
+| **MongoDB — document** | Fetching documents by ID, indexed field queries, reading nested aggregate data | Unindexed queries, oversized documents, resource-heavy aggregations, shard key choice | Query plans, cardinality, indexes, working set, replica read concern, data growth |
+| **Cassandra — wide-column** | Reads/writes by partition key, predetermined queries, scaling across nodes | Hot/wide partitions, queries off the partition key, tombstones, compaction, consistency levels | Partition size, read/write p99, write amplification, repair/compaction, replication factor |
+| **Neo4j — graph** | Finding start nodes and traversing relationship patterns, bounded paths | Overly broad traversals, supernodes with huge degree, unoptimized Cypher | EXPLAIN/PROFILE, starting labels/indexes, traversal depth and edge count, memory/cluster architecture |
 
-### 5.1. MongoDB: thời gian truy vấn phụ thuộc index và kích thước kết quả
+### 5.1. MongoDB: Query Time Depends on Indexes and Result Size
 
-Giả sử một trang cần **50 đơn mới nhất của khách hàng**. Với Java Sync Driver, phần truy vấn có thể trông như sau:
+Suppose a page needs a **customer's 50 most recent orders**. With the Java Sync Driver, the query portion might look like:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -200,7 +200,7 @@ import static com.mongodb.client.model.Sorts.descending;
 
 MongoCollection<Document> orders = database.getCollection("orders");
 
-// Thiết lập index qua migration/provisioning, tránh tạo lại ở mỗi request.
+// Create indexes via migration/provisioning; avoid recreating on every request.
 orders.createIndex(
     Indexes.compoundIndex(
         Indexes.ascending("customerId"),
@@ -216,49 +216,49 @@ List<Document> recent = orders
     .into(new ArrayList<>());
 ~~~
 
-Trong đó \`database\` là \`MongoDatabase\` đã được cấu hình, còn \`customerId\` là tham số đầu vào. Mã là đoạn minh họa nằm trong phương thức adapter; để chạy được cần đặt vào lớp/phương thức, khởi tạo các biến và thêm dependency driver.
+Here \`database\` is an already-configured \`MongoDatabase\`, and \`customerId\` is an input parameter. The snippet illustrates code inside an adapter method; to run it, place it inside a class/method, initialize variables, and add the driver dependency.
 
-Truy vấn có điều kiện bằng \`customerId\` và sắp xếp theo \`createdAt\`, \`_id\` để có thứ tự ổn định khi nhiều đơn cùng thời điểm. Index ghép nêu trên là **ứng viên cần kiểm tra**, không bảo đảm luôn tối ưu. Dùng \`explain\`, đo \`keysExamined\`, \`docsExamined\`, số tài liệu trả về và độ trễ trước khi kết luận. Dữ liệu trả về nhiều trường không cần thiết có thể khiến chi phí truyền và ánh xạ tăng; projection phù hợp có thể cải thiện.
+The query filters by \`customerId\` and sorts by \`createdAt\`, \`_id\` for deterministic ordering when multiple orders share a timestamp. The compound index above is **a candidate to verify**, not guaranteed optimal in all cases. Use \`explain\`, measure \`keysExamined\`, \`docsExamined\`, documents returned, and latency before concluding. Returning unnecessary fields inflates network transfer and mapping costs; an appropriate projection can improve this.
 
-Khi phân trang sâu, \`skip\` lớn thường tốn công bỏ qua nhiều kết quả. Phân trang theo **cursor/keyset** trên cặp \`(createdAt, _id)\` có thể giảm công việc, nhưng phải thiết kế đúng điều kiện so sánh, thứ tự và tình huống dữ liệu mới chèn vào giữa hai lượt đọc.
+For deep pagination, large \`skip\` values waste work discarding preceding results. **Cursor/keyset pagination** over \`(createdAt, _id)\` can reduce work, provided comparison conditions, sort order, and concurrent insertions between reads are handled properly.
 
-### 5.2. Redis: tránh đánh đổi sai giữa tốc độ và tính đúng
+### 5.2. Redis: Avoid Wrong Trade-offs Between Speed and Correctness
 
-Redis phù hợp với dữ liệu có key rõ ràng, ví dụ:
+Redis fits data with explicit keys, for example:
 
 ~~~text
 Key:   product:8421:summary
-Value: { "name": "Sổ tay", "stock": 27 }
-TTL:   60 giây
+Value: { "name": "Notebook", "stock": 27 }
+TTL:   60 seconds
 ~~~
 
-Đây có thể là **cache** của kho dữ liệu nguồn. Đo mức hiệu quả cần thêm:
+This can serve as a **cache** in front of a source-of-truth store. Measuring effectiveness also requires tracking:
 
-- **Cache hit ratio:** tỷ lệ lần đọc tìm thấy dữ liệu hợp lệ trong cache.
-- **Cache miss latency:** độ trễ phát sinh khi phải đọc nguồn và làm ấm cache.
-- **Staleness:** thời gian dữ liệu cache có thể cũ so với nguồn.
-- **Memory/eviction:** tỷ lệ loại bỏ khóa, tăng trưởng bộ nhớ và ảnh hưởng TTL.
+- **Cache hit ratio:** fraction of reads finding valid data in cache.
+- **Cache miss latency:** latency incurred when falling back to the source and warming the cache.
+- **Staleness:** how far cached data can lag behind the source.
+- **Memory/eviction:** key eviction rate, memory growth, and TTL behavior.
 
-Nếu hit rate 95% nhưng 5% miss trùng giờ cao điểm làm nguồn bị quá tải, p99 của API có thể xấu dù p50 của Redis rất thấp. Cần cân nhắc TTL có jitter, giới hạn tải khi cache miss và chiến lược invalidation theo nghiệp vụ.
+If the hit rate is 95% yet the 5% misses coincide at peak hours and overload the source store, API p99 can degrade severely despite Redis p50 being tiny. Consider TTL jitter, cache-miss stampede protection, and business-driven invalidation strategies.
 
-**Không coi Redis là database bền vững mặc định chỉ vì thao tác trả về thành công:** yêu cầu durability phụ thuộc cấu hình AOF/RDB, replication, cách triển khai và thời điểm lỗi.
+**Do not treat Redis as a durable database by default just because operations return success:** durability depends on AOF/RDB configuration, replication, deployment topology, and failure timing.
 
-### 5.3. Cassandra: thông lượng cao cần mô hình khóa và vận hành phù hợp
+### 5.3. Cassandra: High Throughput Requires Proper Key Modeling and Operations
 
-Cassandra tổ chức dữ liệu theo partition key; các hàng trong một partition có thể được sắp theo clustering columns. Nếu use case là “đọc 100 sự kiện mới nhất của một khách hàng trong một tháng”, khóa phân vùng \`(customer_id, month)\` và sắp xếp theo thời gian có thể là điểm khởi đầu. Nhưng truy vấn “tìm mọi sự kiện có cùng từ khóa ở tất cả khách hàng” không tự nhiên nếu chưa xây dựng mô hình phục vụ truy vấn đó.
+Cassandra organizes data by partition key; rows inside a partition are ordered by clustering columns. If the use case is "read the 100 latest events for a customer in a month", a \`(customer_id, month)\` partition key sorted by timestamp can be a starting point. However, querying "find all events containing the same keyword across all customers" does not fit naturally without building a dedicated model for that query.
 
-Tối ưu ở Cassandra cần xem xét thêm:
+Optimization in Cassandra also requires examining:
 
-- **Replication factor** và consistency level quyết định số bản sao và mức xác nhận cần thiết.
-- **Compaction/tombstones** tác động lên I/O, thời gian đọc và chi phí vận hành.
-- **Phân phối partition và kích thước partition** tác động lên khả năng tăng nút.
-- **Prepared statements, page size và backpressure** trong Java driver tác động lên tải thật khi truy vấn đồng thời.
+- **Replication factor** and consistency levels, which dictate replica count and required acknowledgements.
+- **Compaction/tombstones**, which impact I/O, read latency, and operational overhead.
+- **Partition distribution and partition sizes**, which govern horizontal scaling across nodes.
+- **Prepared statements, page size, and backpressure** in the Java driver under concurrent queries.
 
-Batch across partitions không nên được mặc định coi là cách tăng tốc ghi. Thực nghiệm phải so sánh write đơn lẻ bất đồng bộ có giới hạn concurrency với batch phù hợp ngữ nghĩa.
+Cross-partition batches should not be assumed by default to speed up writes. Experiments must compare bounded-concurrency asynchronous single writes against semantically appropriate batches.
 
-### 5.4. Neo4j: số nút không nói lên chi phí truy vấn đồ thị
+### 5.4. Neo4j: Node Count Alone Does Not Predict Graph Query Cost
 
-Trong graph database, một truy vấn tìm người dùng theo ID rồi duyệt các cạnh \`FOLLOWS\` hai bước khác hẳn một truy vấn mở rộng không giới hạn từ nút có hàng triệu quan hệ.
+In a graph database, looking up a user by ID and traversing \`FOLLOWS\` edges two hops is vastly different from an unbounded expansion starting at a node with millions of relationships.
 
 ~~~cypher
 MATCH (u:User {id: $userId})-[:FOLLOWS]->(v:User)
@@ -266,26 +266,26 @@ RETURN v.id AS followedUserId
 LIMIT 50
 ~~~
 
-Cần tạo và kiểm tra ràng buộc/index phù hợp cho \`User.id\`, theo dõi execution plan bằng \`EXPLAIN\` hoặc \`PROFILE\`, và giới hạn số kết quả. **LIMIT** hạn chế kết quả trả về nhưng không bảo đảm mọi kế hoạch thực thi đều chỉ duyệt 50 quan hệ; bộ tối ưu, bộ lọc và phép sắp xếp có thể cần nhiều công việc hơn. Trong Java, cần đo cả thời gian nhận và **consume** kết quả vì một số driver trả dữ liệu theo luồng.
+Create and verify appropriate constraints/indexes on \`User.id\`, inspect execution plans with \`EXPLAIN\` or \`PROFILE\`, and bound result counts. **LIMIT** caps returned results, yet it does not guarantee every execution plan only touches 50 relationships; planners, filters, and sorts may do much more work. In Java, measure both initial response and full result **consumption**, since drivers may stream records lazily.
 
-## 6. Chi phí truy cập: tính tổng chi phí, không chỉ giá máy chủ
+## 6. Access Cost: Calculate Total Cost, Not Just Server Price
 
-### 6.1. Các nhóm chi phí
+### 6.1. Cost Categories
 
-**Total Cost of Ownership (TCO)** cho đường truy cập dữ liệu có thể bao gồm:
+**Total Cost of Ownership (TCO)** for a data access path can include:
 
-| Nhóm chi phí | Thành phần cần tính | Ví dụ chi phí bị bỏ quên |
+| Cost Category | Components to Account For | Commonly Overlooked Costs |
 |---|---|---|
-| **Compute** | CPU, RAM, instance/node, autoscaling, coordinator | Overprovision để chịu p99 giờ cao điểm |
-| **Storage** | Dữ liệu gốc, index, bản sao, log, backup, snapshot | Index lớn hoặc replication factor 3 |
-| **I/O và truy vấn** | Read/write units hoặc ops, IOPS, băng thông đĩa | Query quét nhiều dữ liệu hơn số bản ghi trả về |
-| **Network** | Kết nối liên vùng, truyền dữ liệu ra ngoài, replication | Đọc cache ở vùng xa, sao chép đa vùng |
-| **Vận hành** | Giám sát, bảo trì, backup/restore, upgrade, trực sự cố | Cần quản lý nhiều kho dữ liệu khác nhau |
-| **Phát triển và rủi ro** | Migration, testing, kỹ năng đội ngũ, thời gian khắc phục lỗi | Trễ sản phẩm do đường đồng bộ phức tạp |
+| **Compute** | CPU, RAM, instances/nodes, autoscaling, coordinators | Overprovisioning to survive peak-hour p99 |
+| **Storage** | Primary data, indexes, replicas, logs, backups, snapshots | Large indexes or replication factor 3 |
+| **I/O and queries** | Read/write units or ops, IOPS, disk bandwidth | Queries scanning far more data than returned |
+| **Network** | Cross-region links, data egress, replication | Reading remote caches, multi-region replication |
+| **Operations** | Monitoring, maintenance, backup/restore, upgrades, on-call | Managing multiple distinct database engines |
+| **Development and risk** | Migrations, testing, team skills, incident recovery time | Product delays from complex sync pipelines |
 
-Đối với dịch vụ managed, nhà cung cấp có thể tính theo dung lượng, node, lưu lượng request, throughput được cấp hoặc tổ hợp các chỉ số. Đối với self-hosted, hóa đơn máy chủ không thể hiện đầy đủ công sức quản trị và xử lý sự cố.
+For managed services, providers may bill by storage, nodes, request volume, provisioned throughput, or combinations thereof. For self-hosted deployments, server bills omit administrative effort and incident response labor.
 
-Một mô hình ước lượng ở cấp cao:
+A high-level estimation model:
 
 \[
 C_{\text{month}} \approx C_{\text{compute}} +
@@ -294,98 +294,98 @@ C_{\text{I/O}} + C_{\text{network}} +
 C_{\text{operations}} + C_{\text{risk}}
 \]
 
-Đây là khung phân tích, không phải một biểu giá cố định. Thành phần rủi ro có thể ước lượng bằng chi phí sự cố kỳ vọng, nhưng cần ghi rõ giả định.
+This is an analytical framework, not a fixed pricing sheet. The risk component can be estimated via expected incident cost, provided assumptions are stated explicitly.
 
-### 6.2. Chi phí trên một công việc hữu ích
+### 6.2. Cost per Useful Operation
 
-Thay vì chỉ hỏi “bao nhiêu tiền cho một triệu command?”, hãy hỏi:
+Instead of asking only "how much per million commands?", ask:
 
 \[
 \text{Cost per useful operation} =
-\frac{\text{Tổng chi phí trong kỳ}}
-{\text{Số tác vụ nghiệp vụ hoàn tất đúng SLO trong kỳ}}
+\frac{\text{Total cost in period}}
+{\text{Business tasks completed within SLO in period}}
 \]
 
-Nếu truy vấn bị retry, phân trang sai, fanout sang nhiều partition hoặc thất bại nhiều lần, số database operations có thể tăng nhưng số tác vụ hữu ích không tăng tương ứng.
+If queries suffer retries, flawed pagination, cross-partition fan-out, or repeated failures, database operations rise without a corresponding rise in useful work.
 
-**Ví dụ giả định, không phải giá của nhà cung cấp nào:** hai phương án đều đáp ứng đúng nghiệp vụ:
+**Hypothetical example, not any provider's pricing:** two options both satisfy business correctness:
 
-| Chỉ số/tháng | Phương án A | Phương án B |
+| Metric / Month | Option A | Option B |
 |---|---:|---:|
-| Tổng chi phí (giả định) | 1.200 USD | 1.700 USD |
-| Tác vụ hoàn tất đúng SLO | 100 triệu | 160 triệu |
-| Chi phí trên 1 triệu tác vụ đạt SLO | 12 USD | 10,625 USD |
+| Total cost (hypothetical) | \$1,200 | \$1,700 |
+| Tasks completed within SLO | 100 million | 160 million |
+| Cost per 1M SLO-compliant tasks | \$12 | \$10.625 |
 
-Phương án B đắt hơn theo tổng hóa đơn nhưng rẻ hơn trên một đơn vị công việc đạt yêu cầu nếu nhu cầu thực sự sử dụng được dung lượng đó. Khi tải thực tế chỉ 50 triệu tác vụ/tháng và chi phí phần lớn cố định, kết luận có thể đảo chiều. Vì vậy cần tính theo **mức tải hiện tại, tải đỉnh và kịch bản tăng trưởng**.
+Option B has a higher total bill yet is cheaper per unit of compliant work if demand actually utilizes that capacity. When actual load is only 50 million tasks/month and costs are mostly fixed, the conclusion flips. Therefore, calculate across **current load, peak load, and growth scenarios**.
 
-### 6.3. Cẩn thận với “tối ưu giá” làm tăng chi phí khác
+### 6.3. Watch Out for "Cost Optimizations" That Shift Costs Elsewhere
 
-- Nén dữ liệu giảm network/storage nhưng tăng CPU để encode/decode.
-- Tăng số index làm đọc nhanh hơn một số truy vấn nhưng tốn dung lượng và công ghi index.
-- Tăng TTL cache giảm số lần đọc nguồn nhưng tăng độ cũ dữ liệu; tăng cache size làm tăng RAM.
-- Bổ sung replica có thể phục vụ đọc hoặc tăng khả năng chịu lỗi nhưng tăng chi phí đồng bộ.
-- Dùng nhiều database chuyên dụng có thể tối ưu từng truy vấn nhưng phát sinh chi phí tích hợp và đồng bộ.
+- Data compression saves network/storage at the expense of CPU for encode/decode.
+- Adding indexes speeds up specific reads while inflating storage and write maintenance cost.
+- Extending cache TTL cuts source reads at the expense of staleness; enlarging cache size costs RAM.
+- Adding replicas supports reads or fault tolerance while increasing synchronization overhead.
+- Using multiple specialized databases optimizes individual queries while introducing integration and sync overhead.
 
-Một lựa chọn tốt cần đáp ứng tính đúng và SLO, sau đó mới so tổng chi phí.
+A sound choice must satisfy correctness and SLOs first, then compare total cost.
 
-## 7. Quy trình chọn kho dữ liệu từ workload thực tế
+## 7. Store Selection Process from a Real Workload
 
-### Bước 1: mô tả các đường truy cập quan trọng
+### Step 1: Describe Critical Access Paths
 
-Với mỗi use case, ghi lại **khóa đầu vào**, điều kiện tìm, tỷ lệ đọc/ghi, kích thước dữ liệu, độ phức tạp truy vấn, độ mới cần thiết, tần suất và yêu cầu giao dịch. Ví dụ:
+For each use case, record **input keys**, search criteria, read/write ratio, data size, query complexity, required freshness, frequency, and transaction requirements. For example:
 
-| Use case | Truy vấn/ghi | Yêu cầu cần làm rõ |
+| Use Case | Read/Write | Requirements to Clarify |
 |---|---|---|
-| Xem chi tiết đơn hàng | Đọc theo \`orderId\` | p99, kích thước tài liệu, quyền truy cập, độ mới |
-| Xem danh sách đơn của khách | Theo \`customerId\`, thời gian, phân trang | Index, số dòng trả về, chiều sâu phân trang |
-| Truy cập phiên đăng nhập | Đọc/ghi theo \`sessionId\`, TTL | Độ trễ, chính sách hết hạn, bảo mật |
-| Lưu sự kiện hành vi | Ghi nhiều, đọc theo \`userId + thời gian\` | Tốc độ ghi đỉnh, partition, retention |
-| Gợi ý theo mạng quan hệ | Duyệt quan hệ nhiều bước | Độ sâu, fanout, giới hạn tài nguyên |
+| View order details | Read by \`orderId\` | p99, document size, access control, freshness |
+| View customer order list | By \`customerId\`, timestamp, pagination | Indexes, row count returned, pagination depth |
+| Access login session | Read/write by \`sessionId\`, TTL | Latency, expiration policy, security |
+| Store behavioral events | High-volume writes, read by \`userId + time\` | Peak write rate, partitions, retention |
+| Social/graph recommendations | Multi-hop relationship traversal | Depth, fan-out, resource bounds |
 
-### Bước 2: đặt ngưỡng không thể đánh đổi
+### Step 2: Set Non-Negotiable Thresholds
 
-Ví dụ (mọi số liệu dưới đây **giả định cho bài tập**):
+Example (all numbers below are **hypothetical for exercise purposes**):
 
-- Đọc chi tiết đơn: p99 end-to-end không vượt 120 ms ở đỉnh 3.000 RPS.
-- Ghi đơn: không được mất dữ liệu đã xác nhận theo cam kết độ bền được thống nhất.
-- Danh sách đơn: trả tối đa 50 bản ghi/trang với thứ tự ổn định.
-- Thời gian phục hồi sau sự cố và độ mới của cache được xác định thành chỉ tiêu cụ thể.
+- Order detail read: end-to-end p99 under 120 ms at 3,000 RPS peak.
+- Order write: zero loss of acknowledged data within the agreed durability commitment.
+- Order listing: return at most 50 records/page with deterministic order.
+- Incident recovery time and cache staleness defined as concrete targets.
 
-Cần đo cả tỷ lệ lỗi; một phương án trả lời rất nhanh do bỏ nhiều yêu cầu lỗi không phải phương án tốt.
+Track error rates as well; an option that responds very fast by dropping or failing requests is not acceptable.
 
-### Bước 3: lập phương án ứng viên theo access pattern
+### Step 3: Form Candidate Options by Access Pattern
 
-Một hướng đánh giá ban đầu:
+An initial evaluation direction:
 
-- **Redis** là ứng viên cho trạng thái truy cập theo key, TTL và cache.
-- **MongoDB** là ứng viên cho document được đọc/ghi theo tổng thể, truy vấn trường có index.
-- **Cassandra** là ứng viên cho dữ liệu ghi lớn và truy vấn dự kiến theo partition.
-- **Neo4j** là ứng viên khi phép duyệt quan hệ là thao tác chính.
+- **Redis** is a candidate for key-accessed state, TTLs, and caching.
+- **MongoDB** is a candidate for whole-document reads/writes and queries on indexed fields.
+- **Cassandra** is a candidate for high-write-volume data with predictable partition-based queries.
+- **Neo4j** is a candidate when relationship traversal is the primary operation.
 
-Không cần có mặt đủ bốn công nghệ. Cũng phải đưa cơ sở dữ liệu quan hệ hiện có vào tập phương án nếu nó đáp ứng nghiệp vụ với chi phí hợp lý. Chọn thêm kho mới chỉ khi lợi ích đủ bù cho độ phức tạp.
+All four technologies need not be present. Also include existing relational databases in the candidate set if they meet requirements at reasonable cost. Introduce a new store only when benefits clearly outweigh added complexity.
 
-### Bước 4: xây dựng thí nghiệm so sánh công bằng
+### Step 4: Build a Fair Comparative Experiment
 
-Giữ các điều kiện sau minh bạch: cùng tập dữ liệu có phân bố giống sản xuất, cùng tỷ lệ request, cùng quy tắc consistency/durability cần đáp ứng, cùng payload, cùng vị trí địa lý hoặc topology tương đương, và cùng cách tính tổng chi phí. Không so tốc độ của Redis chỉ lưu cache với Cassandra phải xác nhận bản sao bền vững rồi tuyên bố một hệ luôn nhanh hơn.
+Keep these conditions transparent: identical dataset with production-like skew, identical request ratios, identical required consistency/durability rules, identical payloads, equivalent geographic/network topology, and uniform total-cost accounting. Never compare an in-memory-only Redis cache against Cassandra configured for durable multi-replica writes and claim one engine is universally faster.
 
-Đo theo thứ tự:
+Measure in sequence:
 
-1. **Correctness trước:** dữ liệu trả về, điều kiện ghi, TTL, giao dịch và nhất quán đã đáp ứng yêu cầu chưa?
-2. **Warm-up:** driver connection, cache, JIT và index có ở trạng thái được công bố chưa? Đo cả cold-start nếu nó có ý nghĩa vận hành.
-3. **Tải cơ bản → tải đỉnh → burst:** tăng dần tải, ghi p50/p95/p99, completed throughput và error rate.
-4. **Tải tăng trưởng:** mở rộng kích thước dữ liệu, số partition, số concurrent client và số node; đo thay đổi.
-5. **Tình huống lỗi:** mất một node, timeout mạng, chuyển primary, cache miss hàng loạt hoặc compaction; quan sát chức năng và thời gian phục hồi.
-6. **Tính tổng chi phí:** node, RAM, disk, replica, I/O, network, vận hành và thời gian xử lý sự cố.
+1. **Correctness first:** do returned data, conditional writes, TTL, transactions, and consistency meet requirements?
+2. **Warm-up:** have driver connections, caches, JIT, and indexes reached the stated baseline? Measure cold-start separately if operationally relevant.
+3. **Baseline → peak → burst load:** ramp load gradually; log p50/p95/p99, completed throughput, and error rate.
+4. **Growth load:** scale data size, partition count, concurrent clients, and node count; measure shifts.
+5. **Failure scenarios:** node loss, network timeouts, primary failover, cache stampedes, or compaction; observe functionality and recovery time.
+6. **Total cost:** nodes, RAM, disk, replicas, I/O, network, operations, and incident response time.
 
-Tạo tải theo **mô hình arrival rate** phù hợp để không che mất tail latency khi server chậm. Nếu công cụ chỉ gửi request mới sau khi request cũ hoàn thành (closed-loop), kết quả có thể không phản ánh đúng tải đến thực tế và gây hiện tượng **coordinated omission**. Cần công bố rõ công cụ, cách sinh tải và cách tính percentile.
+Generate load using an **arrival-rate model** so tail latency is not masked when the server slows down. If a tool only sends the next request after the prior one finishes (closed-loop), results can misrepresent real incoming traffic and cause **coordinated omission**. State the load tool, generation model, and percentile calculation method explicitly.
 
-### Bước 5: ra quyết định có điều kiện
+### Step 5: Make a Conditional Decision
 
-Không nên cộng điểm một cách tùy tiện rồi cho phép “chi phí thấp” bù cho yêu cầu giao dịch bị vi phạm. Trước tiên loại các phương án **không đáp ứng điều kiện bắt buộc** về tính đúng, bảo mật, độ bền và SLO; sau đó mới so chi phí, độ phức tạp, khả năng vận hành và rủi ro mở rộng của các phương án còn lại.
+Do not sum arbitrary weighted scores that allow "low cost" to offset violated transaction guarantees. First eliminate options that **fail mandatory requirements** for correctness, security, durability, and SLOs; then compare cost, complexity, operability, and scaling risk among surviving candidates.
 
-## 8. Đo ngay tại lớp truy cập Java
+## 8. Measure Directly at the Java Access Layer
 
-Các công cụ điều hành database cung cấp metrics ở phía server, nhưng ứng dụng cần đo thời gian thực tế của **repository call**. Ví dụ dùng Micrometer với port \`OrderStore\`:
+Database administration tools expose server-side metrics, but the application must measure actual **repository call** durations. Example using Micrometer with an \`OrderStore\` port:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -403,7 +403,7 @@ final class TimedOrderStore implements OrderStore {
     TimedOrderStore(OrderStore delegate, MeterRegistry registry) {
         this.delegate = delegate;
         this.readTimer = Timer.builder("data.access.duration")
-            .description("Thoi gian doc danh sach don hang")
+            .description("Duration of reading customer order list")
             .tag("store", "orders")
             .tag("operation", "find_recent")
             .register(registry);
@@ -411,8 +411,8 @@ final class TimedOrderStore implements OrderStore {
 
     @Override
     public List<String> findRecentOrderIds(String customerId, int limit) {
-        // Timer.record đo cả thời gian chờ, truy vấn và ánh xạ trong delegate.
-        // Nếu delegate ném exception, Timer vẫn đo lời gọi đồng bộ này.
+        // Timer.record measures queueing, query execution, and mapping inside delegate.
+        // If delegate throws an exception, Timer still records this synchronous call.
         return readTimer.record(
             () -> delegate.findRecentOrderIds(customerId, limit)
         );
@@ -420,80 +420,80 @@ final class TimedOrderStore implements OrderStore {
 }
 ~~~
 
-Ví dụ chỉ mang tính minh họa cho **repository đồng bộ**; với reactive/non-blocking driver cần đo theo thời gian hoàn tất publisher/stream và kiểm soát ngữ cảnh truyền trace. Timer cần được cấu hình export/distribution phù hợp trong hệ quan sát để suy ra p95/p99; không phải mọi metrics backend đều tự cung cấp phân vị chính xác nếu chưa thiết lập histogram.
+This example illustrates a **synchronous repository**; for reactive/non-blocking drivers, measure publisher/stream completion time and propagate trace context carefully. The Timer must be configured with appropriate histogram/export settings in your observability backend to compute p95/p99; not all metrics backends provide accurate percentiles without histogram configuration.
 
-Các nguyên tắc khi gắn metrics:
+Metric instrumentation rules:
 
-- Tag các giá trị có tập hữu hạn như \`operation\`, \`database\`, \`result\` hoặc \`exception_category\`. **Không** tag \`customerId\`, \`orderId\` hoặc câu truy vấn động vì gây cardinality rất cao và có thể lộ dữ liệu.
-- Đo riêng **queue/connection acquisition**, server response và application mapping khi driver hỗ trợ.
-- Tách **success, not found, conflict, timeout, failure** khi tính error rate.
-- Đo số kết quả trả về, kích thước payload, số round trip và tỷ lệ retry.
-- Thêm tracing xuyên API → application → adapter để tìm thao tác chậm, nhưng che thông tin bí mật và dữ liệu nhạy cảm.
+- Tag bounded values such as \`operation\`, \`database\`, \`result\`, or \`exception_category\`. **Do not** tag \`customerId\`, \`orderId\`, or dynamic queries, which cause cardinality explosions and risk leaking sensitive data.
+- Measure **queue/connection acquisition**, server response, and application mapping separately when supported by the driver.
+- Separate **success, not found, conflict, timeout, and failure** when tracking error rates.
+- Track returned row counts, payload sizes, round-trip counts, and retry rates.
+- Add distributed tracing across API → application → adapter to pinpoint slow calls, while redacting secrets and sensitive data.
 
-Ví dụ \`Timer.record\` ở trên đo cả lời gọi lỗi, song không tự phân loại lỗi. Nếu muốn error metrics riêng, adapter hoặc decorator phải ghi trạng thái bằng nhãn hữu hạn khi exception xảy ra; quan trọng là giữ tính nhất quán của cách đo.
+The \`Timer.record\` example above measures failing calls too, yet does not classify error types automatically. For separate error metrics, the adapter or decorator should record status using bounded tags on exceptions; consistency of measurement is key.
 
-### Cấu hình driver là một phần của kết quả benchmark
+### Driver Configuration Is Part of the Benchmark Result
 
-Khi so MongoDB/Redis/Cassandra/Neo4j trong Java, cần ghi lại phiên bản driver, cách quản lý client, kích thước connection pool, timeout, retry policy, độ song song, TLS, serialization và việc consume kết quả. Một thiết lập pool quá nhỏ có thể tạo p99 xấu dù database còn dư tài nguyên; pool quá lớn có thể làm server quá tải hoặc tăng số connection không cần thiết.
+When comparing MongoDB/Redis/Cassandra/Neo4j in Java, record driver version, client lifecycle management, connection pool size, timeouts, retry policies, concurrency limits, TLS, serialization, and result consumption. An undersized pool can ruin p99 even when the database has plenty of headroom; an oversized pool can overload the server or waste connections.
 
-Đối với mã bất đồng bộ, phải giới hạn số thao tác in-flight bằng semaphore, bounded queue hoặc cơ chế backpressure phù hợp. Phát vô hạn \`CompletableFuture\`/reactive request chỉ chuyển áp lực sang driver và server, không tạo ra thông lượng bền vững.
+For asynchronous code, cap in-flight operations using semaphores, bounded queues, or proper backpressure. Launching unbounded \`CompletableFuture\`/reactive calls merely shifts pressure onto the driver and server without yielding sustainable throughput.
 
-## 9. Bài toán thực hành: thiết kế đường đọc sự kiện
+## 9. Practice Problem: Designing an Event Read Path
 
-**Bối cảnh:** Dịch vụ Java nhận 12.000 sự kiện/s vào giờ cao điểm. Mỗi sự kiện trung bình 700 byte ở dạng payload ứng dụng. Chức năng thường xuyên nhất là lấy 100 sự kiện mới nhất theo \`tenantId\` và khoảng thời gian; cần lưu dữ liệu 90 ngày. Thỉnh thoảng có yêu cầu lọc toàn cục theo nội dung, nhưng chưa xác định SLA.
+**Context:** A Java service receives 12,000 events/s during peak hours. Each event averages 700 bytes as an application payload. The most frequent query fetches the 100 latest events by \`tenantId\` and time range; data is retained for 90 days. Occasionally there is a request to filter globally by content, with no SLA defined yet.
 
-Hãy lập bản thiết kế sơ bộ:
+Draft a preliminary design:
 
-1. Tính lưu lượng payload đầu vào một giây và tổng dung lượng payload thô 90 ngày **nếu duy trì 12.000 sự kiện/s liên tục**.
-2. Đề xuất ít nhất hai ứng viên lưu trữ và cách chọn partition/shard key hoặc index cho thao tác “100 sự kiện mới nhất của tenant”.
-3. Nêu đường truy cập Java: API/service → port → adapter/driver → database; xác định chỗ đo latency và throughput.
-4. Xác định cần đo chỉ tiêu nào ở tải thực tế trước khi chốt công nghệ.
-5. Liệt kê những chi phí mà phép nhân số sự kiện với kích thước payload bỏ sót.
+1. Compute incoming payload bandwidth per second and total raw payload over 90 days **assuming 12,000 events/s is sustained continuously**.
+2. Propose at least two storage candidates and how to choose partition/shard keys or indexes for "100 latest events for a tenant".
+3. Outline the Java access path: API/service → port → adapter/driver → database; mark where latency and throughput are measured.
+4. Identify which metrics must be measured under realistic load before finalizing technology.
+5. List costs omitted by simply multiplying event count by payload size.
 
-**Hướng giải có kiểm tra số học:**
+**Solution guide with arithmetic check:**
 
-Lưu lượng payload vào:
-
-\[
-12.000 \times 700 = 8.400.000\text{ byte/s}
-\]
-
-Tức khoảng **8,4 MB/s** theo đơn vị thập phân, hay khoảng **8,01 MiB/s**. Nếu tải đó kéo dài không ngừng trong 90 ngày:
+Incoming payload bandwidth:
 
 \[
-8.400.000 \times 90 \times 24 \times 3600
-= 65.318.400.000.000\text{ byte}
+12,000 \times 700 = 8,400,000\text{ bytes/s}
 \]
 
-Tương đương khoảng **65,3 TB** dữ liệu payload thô (đơn vị thập phân), **chưa** tính index, metadata, replica, compaction, backup hoặc nén. Nếu 12.000 sự kiện/s chỉ là mức đỉnh kéo dài một phần nhỏ thời gian, dung lượng thực phải tính lại bằng đường tải theo giờ/ngày.
+That is roughly **8.4 MB/s** in decimal units, or about **8.01 MiB/s**. If that rate continues nonstop for 90 days:
 
-**Cassandra** có thể là một ứng viên nếu truy vấn chủ yếu theo tenant và time bucket, với mô hình partition và clustering key hỗ trợ trực tiếp thao tác đọc gần nhất. **MongoDB** cũng có thể là ứng viên nếu cần thêm lọc linh hoạt theo trường, nhưng phải kiểm tra index, thiết kế sharding và chi phí lưu trữ ở quy mô này. **Redis** có thể bổ sung cache kết quả mới nhất khi hợp lý, còn **Neo4j** chỉ có lý do được đưa vào nếu việc duyệt quan hệ giữa sự kiện thực sự là yêu cầu quan trọng.
+\[
+8,400,000 \times 90 \times 24 \times 3600
+= 65,318,400,000,000\text{ bytes}
+\]
 
-Yêu cầu lọc toàn cục theo nội dung phải được khảo sát riêng: có thể cần index hoặc một hệ tìm kiếm chuyên dụng; không mặc định rằng cấu trúc tối ưu cho đọc theo tenant cũng tối ưu cho quét văn bản toàn cục.
+Equivalent to roughly **65.3 TB** of raw payload data (decimal units), **before** indexes, metadata, replicas, compaction, backups, or compression. If 12,000 events/s is only a short-lived peak, actual capacity must be recalculated using the hourly/daily traffic profile.
 
-## 10. Các sai lầm thường làm lệch quyết định
+**Cassandra** can be a candidate if queries primarily filter by tenant and time bucket, with partition and clustering keys directly serving latest-record reads. **MongoDB** can also be a candidate if flexible field filtering is additionally needed, though indexes, sharding design, and storage cost at this scale must be checked. **Redis** can supplement by caching latest results when warranted, whereas **Neo4j** only belongs in the picture if traversing relationships among events is genuinely an important requirement.
 
-| Cách đánh giá sai | Cách làm có cơ sở |
+Global content filtering must be analyzed separately: it may require dedicated indexes or a specialized search engine; never assume a structure optimized for per-tenant reads is also optimal for global text scans.
+
+## 10. Mistakes That Commonly Skew Decisions
+
+| Flawed Evaluation | Grounded Approach |
 |---|---|
-| Chỉ so **độ trễ trung bình** | Đo p50/p95/p99 theo đúng cấp API và repository, kèm error rate |
-| Báo **lượng request gửi vào** như thông lượng | Đo lượng tác vụ hoàn tất có kết quả đúng, queue và giới hạn tải bền vững |
-| So workload cache với workload truy vấn disk bền vững | Đặt cùng yêu cầu tính đúng, consistency, durability và topology |
-| Coi thêm node là đủ để mở rộng | Kiểm tra partition key, hot key, coordinator, network và giới hạn thiết kế |
-| Dùng một bộ dữ liệu nhỏ toàn key ngẫu nhiên | Thử phân bố thực, key nóng, data growth, dữ liệu cũ/mới và cold cache |
-| Chỉ tính tiền máy chủ | Tính index, replica, backup, I/O, network, vận hành và xử lý sự cố |
-| Tăng concurrency cho tới khi RPS lớn nhất | Tìm ngưỡng vẫn đạt p99, tỷ lệ lỗi, backpressure và chi phí mục tiêu |
-| Dùng một lần benchmark làm lời hứa lâu dài | Theo dõi hiệu năng theo phiên bản, dữ liệu, lưu lượng và sự cố vận hành |
+| Comparing only **average latency** | Measure p50/p95/p99 at both API and repository levels, alongside error rates |
+| Reporting **submitted requests** as throughput | Measure correctly completed tasks, queueing, and sustainable load limits |
+| Comparing an in-memory cache workload against durable disk queries | Enforce identical correctness, consistency, durability, and topology requirements |
+| Assuming adding nodes automatically scales | Verify partition keys, hot keys, coordinators, network, and design limits |
+| Testing with a small, uniformly random key dataset | Test realistic distributions, hot keys, data growth, hot/cold data, and cold caches |
+| Counting only server compute bills | Account for indexes, replicas, backups, I/O, network, operations, and incident recovery |
+| Pushing concurrency until max RPS | Find the threshold that still meets p99, error rate, backpressure, and target cost |
+| Treating a one-time benchmark as a permanent promise | Track performance across versions, data growth, traffic shifts, and operational incidents |
 
-## 11. Checklist quyết định cho nhóm phát triển
+## 11. Decision Checklist for the Engineering Team
 
-Trước khi chọn một kho NoSQL để Java truy cập, nhóm nên trả lời được:
+Before selecting a NoSQL store for Java access, the team should be able to answer:
 
-- **Workload:** những thao tác đọc/ghi nào chiếm phần lớn lưu lượng, khóa đầu vào là gì và dữ liệu tăng nhanh thế nào?
-- **Latency:** p95/p99 ở API và repository phải đạt mức nào, trong điều kiện tải nào?
-- **Throughput:** năng lực hoàn tất hữu ích ở peak/burst là bao nhiêu, có giới hạn concurrency và retry không?
-- **Scale:** tăng dung lượng, số người dùng và số vùng địa lý ảnh hưởng partition/index/replica thế nào?
-- **Correctness:** yêu cầu về transaction, consistency, durability và xử lý timeout có được bảo đảm?
-- **Cost:** tổng chi phí theo tháng và chi phí trên tác vụ đạt SLO có chấp nhận được qua các kịch bản tăng trưởng?
-- **Evidence:** có kết quả kiểm tra truy vấn, metrics, benchmark và thử sự cố với workload đại diện chưa?
+- **Workload:** which read/write operations dominate traffic, what are the input keys, and how fast does data grow?
+- **Latency:** what p95/p99 must the API and repository meet, and under what load conditions?
+- **Throughput:** what useful completion capacity is needed at peak/burst, with concurrency limits and retries?
+- **Scale:** how do growing data volume, user count, and regions affect partitions/indexes/replicas?
+- **Correctness:** are transaction, consistency, durability, and timeout-handling requirements satisfied?
+- **Cost:** are monthly total cost and cost per SLO-compliant task acceptable across growth scenarios?
+- **Evidence:** do you have query plan checks, metrics, benchmarks, and fault-injection tests on a representative workload?
 
-Quyết định tốt nhất là **kho dữ liệu đáp ứng các thao tác thật, tính đúng, SLO và ngân sách trong điều kiện tăng trưởng dự kiến**. Hiệu năng cần được chứng minh bằng đường truy cập của ứng dụng Java và chi phí phải được tính theo công việc hữu ích, không theo các con số tốc độ hoặc giá cả đứng riêng lẻ.
+The best choice is **the data store that satisfies real operations, correctness, SLOs, and budget under projected growth**. Performance must be proven through the Java application's actual access path, and cost must be measured per unit of useful work rather than isolated speed or price numbers.

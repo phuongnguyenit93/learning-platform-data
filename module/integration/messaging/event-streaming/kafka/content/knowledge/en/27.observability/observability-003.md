@@ -1,62 +1,62 @@
-# Theo dõi request latency, error rate và throughput của broker
+# Tracking Broker Request Latency, Error Rate, and Throughput
 
-Một Kafka cluster có thể vẫn trả lời health check nhưng đang phục vụ request chậm, tăng lỗi hoặc không đạt throughput như kỳ vọng. Để nhận ra vấn đề trước khi producer timeout hay consumer lag tăng mạnh, cần quan sát ba nhóm tín hiệu chính: **request latency**, **error rate** và **throughput** của từng broker.
+A Kafka cluster can still pass health checks while serving requests slowly, experiencing rising errors, or failing to reach expected throughput. To spot issues before producer timeouts or consumer lag spike sharply, you need to observe three primary signal groups: **request latency**, **error rate**, and **throughput** for each broker.
 
-Ba nhóm này phải được đọc cùng nhau và theo từng loại request. Latency cao có thể do request queue bị nghẽn, xử lý local chậm, chờ replica hoặc network gửi response. Error rate cao có thể là lỗi xác thực, quota, leader change hoặc broker quá tải. Throughput thấp có thể do ít traffic, producer bị throttling, consumer không fetch hoặc một broker trở thành bottleneck. Một con số tổng hợp toàn cluster thường che khuất broker hoặc request type đang gặp vấn đề.
+These three groups must be read together and broken down by request type. High latency can stem from congested request queues, slow local processing, waiting on replicas, or network response sending. High error rates can stem from authentication errors, quotas, leader changes, or an overloaded broker. Low throughput can result from low traffic, producer throttling, idle consumers, or a single broker becoming a bottleneck. A single cluster-wide aggregate often hides the specific broker or request type in trouble.
 
-## 1. Phân biệt latency, error rate và throughput
+## 1. Distinguishing Latency, Error Rate, and Throughput
 
-| Chỉ số | Câu hỏi cần trả lời | Đơn vị thường dùng |
+| Metric | Question to Answer | Common Units |
 |---|---|---|
-| Request latency | Broker mất bao lâu để xử lý một request? | ms hoặc seconds |
-| Error rate | Bao nhiêu request thất bại trong một khoảng thời gian? | errors/s hoặc % |
-| Throughput | Broker nhận/gửi bao nhiêu dữ liệu và phục vụ bao nhiêu request? | bytes/s, records/s, requests/s |
+| Request latency | How long does the broker take to process a request? | ms or seconds |
+| Error rate | How many requests fail within a time interval? | errors/s or % |
+| Throughput | How much data does the broker receive/send and how many requests does it serve? | bytes/s, records/s, requests/s |
 
-Không nên gộp các khái niệm sau:
+Do not conflate the following concepts:
 
-- **Broker request latency** đo thời gian xử lý request trong broker, thường được phân tách theo API request type như Produce, FetchConsumer hoặc FetchFollower.
-- **Client request latency** đo thời gian client chờ phản hồi từ broker, có thể bao gồm network round trip, retry và các lần chuyển broker.
-- **End-to-end processing latency** đo thời gian từ lúc event được tạo đến khi consumer hoặc hệ thống đích xử lý xong.
+- **Broker request latency** measures request processing time inside the broker, typically broken down by API request type such as `Produce`, `FetchConsumer`, or `FetchFollower`.
+- **Client request latency** measures how long the client waits for a broker response, which may include network round-trips, retries, and broker switches.
+- **End-to-end processing latency** measures the time from when an event is created until the consumer or target system finishes processing it.
 
-Một broker có request latency thấp không đồng nghĩa ứng dụng có end-to-end latency thấp. Consumer có thể đang chờ xử lý backlog, producer có thể retry nhiều lần hoặc downstream database có thể chậm.
+Low broker request latency does not guarantee low end-to-end application latency. Consumers may be stuck behind a backlog, producers may be retrying repeatedly, or a downstream database may be slow.
 
-## 2. Theo dõi request latency theo từng request type
+## 2. Tracking Request Latency by Request Type
 
-Kafka broker xuất các metric trong nhóm `kafka.network:type=RequestMetrics`. Các metric thường được gắn với request type, ví dụ `Produce`, `FetchConsumer`, `FetchFollower`, `Metadata` hoặc request API khác.
+Kafka brokers emit metrics under `kafka.network:type=RequestMetrics`. Metrics are typically tagged by request type, such as `Produce`, `FetchConsumer`, `FetchFollower`, `Metadata`, or other request APIs.
 
-Các thành phần latency quan trọng:
+Key latency components:
 
-| Metric | Ý nghĩa | Khi tăng cao nên kiểm tra |
+| Metric | Meaning | When Elevated, Check |
 |---|---|---|
-| `RequestQueueTimeMs` | Thời gian request chờ trong queue trước khi được request handler xử lý | Request handler thiếu thread, CPU bận, burst traffic |
-| `LocalTimeMs` | Thời gian broker xử lý phần công việc local của request | Disk I/O, page cache, CPU, partition leader và workload local |
-| `RemoteTimeMs` | Thời gian request chờ công việc/response từ broker khác trong luồng xử lý có liên quan | Replication, follower chậm, network broker-to-broker |
-| `ResponseQueueTimeMs` | Thời gian response chờ được network processor gửi đi | Network processor bận hoặc response queue tăng |
-| `ResponseSendTimeMs` | Thời gian gửi response qua socket | Network congestion, client đọc chậm, socket buffer |
-| `TotalTimeMs` | Tổng thời gian request ở phía broker theo các giai đoạn đo của Kafka | Dùng làm chỉ báo tổng thể rồi drill-down vào từng thành phần |
+| `RequestQueueTimeMs` | Time a request waits in the queue before being picked up by a request handler | Request handler thread starvation, busy CPU, traffic bursts |
+| `LocalTimeMs` | Time the broker spends doing local request processing | Disk I/O, page cache, CPU, partition leaders, and local workload |
+| `RemoteTimeMs` | Time a request waits for work/responses from other brokers in the relevant flow | Replication, slow followers, broker-to-broker network |
+| `ResponseQueueTimeMs` | Time a response waits to be sent by a network processor | Busy network processors or growing response queues |
+| `ResponseSendTimeMs` | Time to send the response over the socket | Network congestion, slow-reading clients, socket buffers |
+| `TotalTimeMs` | Total broker-side request time across Kafka's measured stages | Use as an overall indicator, then drill down into each component |
 
-Tên metric và tập request type có thể thay đổi theo phiên bản Kafka. Khi triển khai dashboard, hãy kiểm tra MBean thực tế của phiên bản broker thay vì giả định mọi request type đều có đủ mọi metric.
+Metric names and the set of request types may vary across Kafka versions. When building dashboards, check the actual MBeans on your broker version rather than assuming every request type exposes all metrics.
 
-### Mean không đủ để đánh giá latency
+### Mean Is Insufficient for Evaluating Latency
 
-Mean latency có thể che giấu một nhóm request rất chậm. Ví dụ 99 request mất 5 ms và một request mất 2 giây thì trung bình vẫn có thể trông chấp nhận được, trong khi người dùng bị ảnh hưởng bởi tail latency.
+Mean latency can hide a subset of very slow requests. For instance, if 99 requests take 5 ms and one request takes 2 seconds, the average can still look acceptable while users suffer from tail latency.
 
-Nên quan sát ít nhất:
+Observe at least:
 
-- p50: latency của request ở giữa phân bố.
-- p95: 95% request có latency bằng hoặc thấp hơn mức này.
-- p99: tail latency ảnh hưởng đến các request chậm nhất.
-- Max: hữu ích để phát hiện spike, nhưng nhạy với một mẫu đơn lẻ.
+- p50: latency of the median request in the distribution.
+- p95: 95% of requests have latency at or below this level.
+- p99: tail latency affecting the slowest requests.
+- Max: useful for catching spikes, though sensitive to a single sample.
 
-Đối chiếu p50/p95/p99 theo broker và request type. Nếu p99 của Produce tăng ở một broker trong khi các broker khác ổn định, hãy kiểm tra leader partition, disk và request queue trên broker đó.
+Compare p50/p95/p99 across brokers and request types. If `Produce` p99 rises on one broker while other brokers remain steady, check leader partitions, disk, and the request queue on that broker.
 
-## 3. Các JMX MBean cần thu thập
+## 3. JMX MBeans to Collect
 
-Kafka broker công bố metric qua JMX. Hai nhóm thường dùng nhất để theo dõi request và traffic là `RequestMetrics` và `BrokerTopicMetrics`.
+Kafka brokers expose metrics via JMX. The two most commonly used groups for tracking requests and traffic are `RequestMetrics` and `BrokerTopicMetrics`.
 
 ### RequestMetrics
 
-Một số MBean tiêu biểu:
+Representative MBeans:
 
 ```text
 kafka.network:type=RequestMetrics,name=TotalTimeMs,request=Produce
@@ -69,100 +69,100 @@ kafka.network:type=RequestMetrics,name=RequestsPerSec,request=Produce
 kafka.network:type=RequestMetrics,name=ErrorsPerSec,request=Produce
 ```
 
-Với metric thời gian, JMX thường cung cấp các thuộc tính thống kê như `Mean`, `Max`, `50thPercentile`, `95thPercentile` và `99thPercentile` tùy metric/version. Với meter rate, các thuộc tính có thể gồm `Count`, `MeanRate`, `OneMinuteRate`, `FiveMinuteRate` và `FifteenMinuteRate`.
+For timing metrics, JMX usually provides statistical attributes such as `Mean`, `Max`, `50thPercentile`, `95thPercentile`, and `99thPercentile` depending on the metric/version. For meter rates, attributes may include `Count`, `MeanRate`, `OneMinuteRate`, `FiveMinuteRate`, and `FifteenMinuteRate`.
 
 ### BrokerTopicMetrics
 
-Nhóm `kafka.server:type=BrokerTopicMetrics` đo traffic của broker. Các metric phổ biến:
+The `kafka.server:type=BrokerTopicMetrics` group measures broker traffic. Common metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `BytesInPerSec` | Số byte broker nhận vào mỗi giây |
-| `BytesOutPerSec` | Số byte broker gửi ra mỗi giây |
-| `MessagesInPerSec` | Số message broker nhận vào mỗi giây |
-| `ReplicationBytesInPerSec` | Byte nhận từ các follower/replication traffic |
-| `ReplicationBytesOutPerSec` | Byte gửi cho follower/replication traffic |
-| `TotalProduceRequestsPerSec` | Tốc độ request Produce |
-| `TotalFetchRequestsPerSec` | Tốc độ request Fetch |
-| `FailedProduceRequestsPerSec` | Tốc độ request Produce thất bại |
-| `FailedFetchRequestsPerSec` | Tốc độ request Fetch thất bại |
+| `BytesInPerSec` | Bytes received by the broker per second |
+| `BytesOutPerSec` | Bytes sent by the broker per second |
+| `MessagesInPerSec` | Messages received by the broker per second |
+| `ReplicationBytesInPerSec` | Bytes received from follower/replication traffic |
+| `ReplicationBytesOutPerSec` | Bytes sent for follower/replication traffic |
+| `TotalProduceRequestsPerSec` | Produce request rate |
+| `TotalFetchRequestsPerSec` | Fetch request rate |
+| `FailedProduceRequestsPerSec` | Failed Produce request rate |
+| `FailedFetchRequestsPerSec` | Failed Fetch request rate |
 
-Một số metric có thể được xuất cả ở mức broker và mức topic. Cần kiểm tra tag `topic`/MBean thực tế trước khi cộng tổng để tránh đếm trùng broker-level với topic-level.
+Some metrics may be exposed at both broker level and topic level. Inspect actual `topic` tags/MBeans before summing to avoid double-counting broker-level and topic-level series.
 
-### Tài nguyên xử lý request
+### Request-Processing Resources
 
-Hai metric idle thường hữu ích khi latency tăng:
+Two idle metrics are often helpful when latency climbs:
 
 ```text
 kafka.server:type=KafkaRequestHandlerPool,name=RequestHandlerAvgIdlePercent
 kafka.network:type=SocketServer,name=NetworkProcessorAvgIdlePercent
 ```
 
-Giá trị idle giảm kéo dài cho thấy request handler hoặc network processor đang bận. Đây là tín hiệu bối cảnh, không phải kết luận duy nhất về bottleneck. Cần kết hợp queue time, CPU, network, disk và traffic để xác định nguyên nhân.
+A sustained drop in idle values shows that request handlers or network processors are busy. This is a contextual signal, not a standalone conclusion about the bottleneck. Combine with queue time, CPU, network, disk, and traffic to pinpoint the cause.
 
-## 4. Error rate: đo tỷ lệ request thất bại
+## 4. Error Rate: Measuring Failed Request Ratios
 
-Error rate cần được tính trên cùng một phạm vi thời gian và cùng loại request:
+Error rate must be calculated over the same time window and the same request type:
 
 \[
 \text{Error Rate (\%)} =
 \frac{\text{Failed Requests}}{\text{Total Requests}} \times 100
 \]
 
-Ví dụ trong 5 phút:
+Example over 5 minutes:
 
-- Broker xử lý 120.000 request Produce.
-- Có 240 request Produce thất bại.
-- Error rate là `240 / 120000 × 100 = 0,2%`.
+- Broker processes 120,000 Produce requests.
+- 240 Produce requests fail.
+- Error rate is `240 / 120000 × 100 = 0.2%`.
 
-Nên theo dõi cả số lỗi tuyệt đối và tỷ lệ lỗi. Khi traffic gần bằng 0, một vài lỗi có thể làm tỷ lệ phần trăm tăng rất cao; ngược lại, ở traffic lớn, tỷ lệ nhỏ vẫn có thể tương ứng hàng nghìn request lỗi.
+Track both absolute error counts and error percentages. When traffic is near zero, a few errors can push the percentage very high; conversely, at high traffic, a small percentage can still represent thousands of failed requests.
 
-### Phân biệt lỗi theo request và nguyên nhân
+### Distinguishing Errors by Request and Cause
 
-Metric `ErrorsPerSec` theo request type cho biết request có lỗi, nhưng chưa chắc giải thích đầy đủ nguyên nhân. Cần kết hợp broker log, client error, error code và các metric liên quan để phân loại:
+`ErrorsPerSec` by request type tells you requests are failing, but does not always explain the root cause. Combine with broker logs, client errors, error codes, and related metrics to classify:
 
-- `NOT_LEADER_OR_FOLLOWER`, `NOT_LEADER` hoặc lỗi leader epoch: metadata cũ, leader election hoặc partition chuyển leader.
-- `REQUEST_TIMED_OUT`: broker xử lý quá thời hạn hoặc client không nhận phản hồi kịp.
-- `NOT_ENOUGH_REPLICAS` và `NOT_ENOUGH_REPLICAS_AFTER_APPEND`: ISR không đáp ứng yêu cầu replication/acks.
-- `THROTTLING_QUOTA_EXCEEDED`: client bị quota throttle.
-- `SASL_AUTHENTICATION_FAILED` hoặc authorization failure: credential, mechanism hoặc ACL sai.
-- Network timeout/disconnect: route, firewall, TLS, broker quá tải hoặc client không đọc response kịp.
+- `NOT_LEADER_OR_FOLLOWER`, `NOT_LEADER`, or leader epoch errors: stale metadata, leader election, or partition leadership movement.
+- `REQUEST_TIMED_OUT`: broker exceeded processing deadline or client did not receive a response in time.
+- `NOT_ENOUGH_REPLICAS` and `NOT_ENOUGH_REPLICAS_AFTER_APPEND`: ISR cannot satisfy replication/`acks` requirements.
+- `THROTTLING_QUOTA_EXCEEDED`: client is throttled by quota.
+- `SASL_AUTHENTICATION_FAILED` or authorization failures: wrong credentials, mechanism, or ACLs.
+- Network timeout/disconnect: routing, firewall, TLS, overloaded broker, or slow-reading client.
 
-Không phải mọi lỗi trả về cho client đều là lỗi broker. Ví dụ lỗi authorization có thể phản ánh cấu hình quyền; lỗi invalid request có thể do client gửi request không hợp lệ. Dashboard nên phân biệt broker-side failure, client-side failure, throttling và lỗi do cấu hình.
+Not every error returned to a client is a broker fault. For example, authorization errors may reflect permission configuration; invalid request errors may come from malformed client requests. Dashboards should distinguish broker-side failures, client-side failures, throttling, and configuration errors.
 
-## 5. Throughput: đo cả byte, message và request
+## 5. Throughput: Measuring Bytes, Messages, and Requests
 
-Throughput có nhiều góc nhìn:
+Throughput has multiple perspectives:
 
-- **Bytes in/out per second:** dung lượng dữ liệu broker nhận và gửi.
-- **Messages in per second:** số record broker nhận.
-- **Produce/Fetch requests per second:** số request API được phục vụ.
-- **Replication bytes per second:** traffic sao chép giữa leader và follower.
+- **Bytes in/out per second:** volume of data the broker receives and sends.
+- **Messages in per second:** number of records the broker receives.
+- **Produce/Fetch requests per second:** number of API requests served.
+- **Replication bytes per second:** replication traffic between leaders and followers.
 
-Các chỉ số này không thể thay thế cho nhau. Một producer gửi batch lớn có thể tạo ít request nhưng nhiều message và byte. Một consumer fetch rỗng thường xuyên có thể tạo request rate cao trong khi bytes out thấp.
+These indicators are not interchangeable. A producer sending large batches may generate few requests but many messages and bytes. A consumer repeatedly performing empty fetches can generate a high request rate while bytes out remain low.
 
-Ví dụ:
+Examples:
 
-| Tình huống | Bytes/s | Messages/s | Requests/s | Diễn giải |
+| Scenario | Bytes/s | Messages/s | Requests/s | Interpretation |
 |---|---:|---:|---:|---|
-| Batch lớn | Cao | Cao | Trung bình | Batching giảm số request trên mỗi message |
-| Record nhỏ, gửi lẻ | Thấp | Trung bình | Cao | Overhead request có thể đáng kể |
-| Consumer fetch rỗng | Thấp | Thấp | Cao | Có thể do poll/fetch cadence hoặc không có dữ liệu |
-| Replication backlog | Replication bytes tăng/dao động | Không nhất thiết tăng | Không nhất thiết tăng | Cần kiểm tra follower và ISR |
+| Large batches | High | High | Moderate | Batching reduces requests per message |
+| Small, unbatched records | Low | Moderate | High | Request overhead can be significant |
+| Empty consumer fetches | Low | Low | High | Can be caused by poll/fetch cadence or lack of data |
+| Replication backlog | Replication bytes rise/fluctuate | Not necessarily rising | Not necessarily rising | Check followers and ISR |
 
-Nên hiển thị throughput theo broker, topic và hướng traffic. Tổng toàn cluster giúp nhìn quy mô, còn per-broker view giúp phát hiện một broker nhận nhiều leader partition hoặc traffic mất cân bằng.
+Display throughput by broker, topic, and traffic direction. Cluster totals show overall scale, while per-broker views catch a single broker hosting too many leader partitions or unbalanced traffic.
 
-## 6. Thu thập metric bằng JMX Exporter và Prometheus
+## 6. Collecting Metrics with JMX Exporter and Prometheus
 
-Kafka broker xuất JMX metric trong JVM. Một cách triển khai phổ biến là gắn Prometheus JMX Exporter Java agent vào từng broker, sau đó để Prometheus scrape endpoint HTTP của exporter.
+Kafka brokers emit JMX metrics inside the JVM. A common deployment pattern is attaching the Prometheus JMX Exporter Java agent to each broker and having Prometheus scrape the exporter's HTTP endpoint.
 
-Ví dụ khởi chạy broker với agent:
+Example launching a broker with the agent:
 
 ```bash
 KAFKA_OPTS="-javaagent:/opt/jmx/jmx_prometheus_javaagent.jar=9404:/etc/kafka/jmx-exporter.yml"
 ```
 
-Ví dụ cấu hình scrape Prometheus:
+Example Prometheus scrape config:
 
 ```yaml
 scrape_configs:
@@ -174,22 +174,22 @@ scrape_configs:
           - broker-3.internal:9404
 ```
 
-Tên metric Prometheus được tạo ra phụ thuộc rule của JMX Exporter và phiên bản exporter. Không giả định tên metric sau export luôn giống tên MBean. Nên chuẩn hóa naming, labels `cluster`, `broker`, `request` và `topic` trong exporter config; tránh đưa label có cardinality quá cao như client ID hoặc exception message vào mọi metric.
+Generated Prometheus metric names depend on JMX Exporter rules and exporter version. Do not assume exported metric names always match MBean names. Standardize naming and `cluster`, `broker`, `request`, and `topic` labels in the exporter config; avoid putting high-cardinality labels like client ID or exception messages on every metric.
 
-JMX Exporter có thể xuất các percentile JMX dưới dạng gauge riêng. Nếu chỉ có `95thPercentile` gauge, không dùng `histogram_quantile()` trực tiếp như thể đó là histogram. Muốn dùng `histogram_quantile()`, cần metric histogram có `_bucket`, `_sum`, `_count` được instrument/export đúng cách.
+JMX Exporter can export JMX percentiles as separate gauges. If you only have a `95thPercentile` gauge, do not pass it to `histogram_quantile()` as though it were a histogram. To use `histogram_quantile()`, you need properly instrumented/exported histogram metrics with `_bucket`, `_sum`, and `_count`.
 
-Nếu cluster đã có nền tảng metrics hoặc Kafka operator, có thể dùng cơ chế scrape tích hợp của nền tảng đó. Điều quan trọng là mỗi broker có identity ổn định và dashboard giữ được chiều phân tích theo broker/request type.
+If the cluster already has a metrics platform or Kafka operator, you can use its built-in scraping mechanism. What matters is that each broker has a stable identity and dashboards preserve dimensions by broker and request type.
 
-## 7. Ví dụ PromQL để tính rate và error percentage
+## 7. PromQL Examples for Rate and Error Percentage
 
-Các tên metric dưới đây là tên chuẩn hóa giả định trong JMX Exporter rules của hệ thống, không phải tên bắt buộc mà mọi exporter tự sinh. Ví dụ quy ước:
+The metric names below are assumed standardized names from a system's JMX Exporter rules, not mandatory names automatically generated by every exporter. Example convention:
 
-- `kafka_request_total{request="Produce"}` là counter tổng request theo loại.
-- `kafka_request_errors_total{request="Produce"}` là counter request lỗi.
-- `kafka_broker_bytes_in_total` và `kafka_broker_bytes_out_total` là counter byte.
-- `kafka_broker_messages_in_total` là counter message.
+- `kafka_request_total{request="Produce"}` is a counter of total requests by type.
+- `kafka_request_errors_total{request="Produce"}` is a counter of failed requests.
+- `kafka_broker_bytes_in_total` and `kafka_broker_bytes_out_total` are byte counters.
+- `kafka_broker_messages_in_total` is a message counter.
 
-Request rate theo broker và request type:
+Request rate by broker and request type:
 
 ```promql
 sum by (cluster, broker, request) (
@@ -197,7 +197,7 @@ sum by (cluster, broker, request) (
 )
 ```
 
-Error percentage theo request type:
+Error percentage by request type:
 
 ```promql
 100 *
@@ -225,118 +225,118 @@ Message throughput:
 sum by (cluster, broker) (rate(kafka_broker_messages_in_total[5m]))
 ```
 
-Nếu exporter xuất `ErrorsPerSec` dưới dạng meter rate thay vì counter, dùng trực tiếp rate được exporter cung cấp và không áp dụng `rate()` lần nữa. Cần hiểu loại metric (counter, gauge hay meter) trước khi viết query để tránh tính sai.
+If the exporter emits `ErrorsPerSec` as a meter rate instead of a counter, use the rate provided by the exporter directly and do not apply `rate()` again. Understand the metric type (counter, gauge, or meter) before writing queries to avoid miscalculations.
 
-## 8. Theo dõi latency phía client
+## 8. Tracking Client-Side Latency
 
-Broker metrics không thể cho biết đầy đủ thời gian client thực sự chờ. Producer và consumer cũng có các metric riêng.
+Broker metrics cannot tell the full story of how long clients actually wait. Producers and consumers also expose their own metrics.
 
-Producer client thường cung cấp các metric như:
+Producer clients typically provide metrics such as:
 
-- `request-latency-avg` và `request-latency-max`: thời gian request phía producer.
-- `request-rate`: tốc độ gửi request.
-- `record-send-rate`: tốc độ gửi record.
-- `record-error-rate`: tốc độ record gửi lỗi.
-- `record-retry-rate`: tốc độ retry record.
+- `request-latency-avg` and `request-latency-max`: producer-side request duration.
+- `request-rate`: request send rate.
+- `record-send-rate`: record send rate.
+- `record-error-rate`: failed record send rate.
+- `record-retry-rate`: record retry rate.
 
-Consumer client thường có:
+Consumer clients typically provide:
 
-- `fetch-latency-avg` và `fetch-rate`.
+- `fetch-latency-avg` and `fetch-rate`.
 - `records-consumed-rate`.
-- `records-lag-max` và các metric lag theo partition khi client cung cấp.
-- `commit-latency-avg` và `commit-rate`.
+- `records-lag-max` and per-partition lag metrics when provided by the client.
+- `commit-latency-avg` and `commit-rate`.
 
-Kết hợp client và broker metrics giúp khoanh vùng:
+Combining client and broker metrics helps isolate issues:
 
-- Broker `TotalTimeMs` tăng và producer `request-latency-avg` tăng: broker hoặc đường mạng có thể là nguyên nhân.
-- Producer request latency cao nhưng broker request latency thấp: kiểm tra network RTT, retry, metadata refresh, DNS và TLS.
-- Broker Fetch latency thấp nhưng consumer processing lag cao: kiểm tra logic xử lý, thread pool và downstream thay vì chỉ tăng broker capacity.
-- Record retry/error tăng nhưng broker error thấp: kiểm tra timeout/exception ở client, serialization hoặc logic gửi.
+- Broker `TotalTimeMs` rises and producer `request-latency-avg` rises: the broker or network path is likely the cause.
+- Producer request latency is high but broker request latency is low: check network RTT, retries, metadata refresh, DNS, and TLS.
+- Broker Fetch latency is low but consumer processing lag is high: check processing logic, thread pools, and downstream instead of simply adding broker capacity.
+- Record retries/errors rise while broker errors stay low: check client timeouts/exceptions, serialization, or sending logic.
 
-## 9. Xây dựng dashboard theo broker và request type
+## 9. Building Dashboards by Broker and Request Type
 
-Một dashboard vận hành nên có các hàng panel:
+An operational dashboard should include these panel rows:
 
-| Hàng dashboard | Panel nên có | Mục tiêu |
+| Dashboard Row | Recommended Panels | Objective |
 |---|---|---|
-| Request latency | p50/p95/p99 `TotalTimeMs` theo Produce/Fetch/Metadata và từng broker | Phát hiện tail latency và broker lệch |
-| Latency breakdown | RequestQueue, Local, Remote, ResponseQueue, ResponseSend | Xác định giai đoạn gây chậm |
-| Error | Request rate, ErrorsPerSec, error percentage theo request type | Phát hiện lỗi tăng và loại request bị ảnh hưởng |
-| Throughput | BytesIn/Out, MessagesIn, Produce/Fetch requests, replication bytes | Theo dõi traffic và mức sử dụng broker |
-| Saturation | RequestHandlerAvgIdlePercent, NetworkProcessorAvgIdlePercent, CPU, disk, network | Xác định broker gần giới hạn tài nguyên |
-| Replication | ISR, under-replicated partitions, replication bytes, follower lag | Phát hiện ảnh hưởng đến acks và độ bền |
-| Client view | Producer latency/retry/error, consumer fetch/lag | Nối metric broker với trải nghiệm ứng dụng |
+| Request latency | p50/p95/p99 `TotalTimeMs` by Produce/Fetch/Metadata and per broker | Spot tail latency and outlier brokers |
+| Latency breakdown | RequestQueue, Local, Remote, ResponseQueue, ResponseSend | Pinpoint the slow stage |
+| Error | Request rate, `ErrorsPerSec`, error percentage by request type | Spot rising errors and affected request types |
+| Throughput | BytesIn/Out, MessagesIn, Produce/Fetch requests, replication bytes | Monitor traffic and broker utilization |
+| Saturation | `RequestHandlerAvgIdlePercent`, `NetworkProcessorAvgIdlePercent`, CPU, disk, network | Identify brokers nearing resource limits |
+| Replication | ISR, under-replicated partitions, replication bytes, follower lag | Spot impact on `acks` and durability |
+| Client view | Producer latency/retry/error, consumer fetch/lag | Connect broker metrics with application experience |
 
-Mỗi panel nên cho phép lọc theo cluster, broker, request type và topic khi metric hỗ trợ. Dùng cùng time range để đối chiếu latency, error, throughput và saturation.
+Each panel should allow filtering by cluster, broker, request type, and topic when metrics support it. Use the same time range to correlate latency, errors, throughput, and saturation.
 
-## 10. Cảnh báo theo SLO và baseline
+## 10. SLO- and Baseline-Based Alerting
 
-Không có một ngưỡng latency hoặc throughput phù hợp với mọi Kafka cluster. Ngưỡng cần dựa trên SLO, tải bình thường, loại storage, số partition, replication factor và workload.
+No single latency or throughput threshold fits every Kafka cluster. Thresholds must reflect SLOs, normal load, storage type, partition count, replication factor, and workload.
 
-Một số điều kiện cảnh báo có giá trị:
+Valuable alert conditions:
 
-- p99 Produce hoặc Fetch latency vượt SLO trong nhiều cửa sổ liên tiếp.
-- Error percentage tăng đồng thời với request rate đáng kể.
-- `RequestQueueTimeMs` tăng và `RequestHandlerAvgIdlePercent` giảm kéo dài.
-- `NetworkProcessorAvgIdlePercent` giảm cùng response send time tăng.
-- BytesIn/BytesOut hoặc MessagesIn giảm đột ngột so với baseline trong khi ứng dụng vẫn dự kiến có traffic.
-- Một broker có throughput hoặc latency lệch rõ rệt so với các broker còn lại.
-- Replication throughput bất thường đi kèm ISR shrink hoặc under-replicated partitions.
+- p99 Produce or Fetch latency breaches the SLO over multiple consecutive windows.
+- Error percentage rises alongside meaningful request rate.
+- `RequestQueueTimeMs` rises and `RequestHandlerAvgIdlePercent` stays low.
+- `NetworkProcessorAvgIdlePercent` drops while response send time rises.
+- `BytesIn`/`BytesOut` or `MessagesIn` drops abruptly compared to baseline while applications are still expected to send traffic.
+- One broker shows markedly skewed throughput or latency compared to peers.
+- Abnormal replication throughput accompanies ISR shrinks or under-replicated partitions.
 
-Nên dùng alert có thời gian duy trì (for duration) và kết hợp điều kiện traffic tối thiểu. Ví dụ error percentage 100% khi request rate gần 0 không nên tự động tạo cùng mức độ ưu tiên như 100% lỗi ở hàng nghìn request/giây.
+Use alerts with a sustained duration (`for` duration) combined with a minimum traffic condition. For example, a 100% error percentage when request rate is near 0 should not automatically trigger the same priority as 100% errors at thousands of requests/second.
 
-## 11. Điều tra theo triệu chứng
+## 11. Investigating by Symptom
 
-| Triệu chứng | Metric đầu tiên cần xem | Hướng điều tra tiếp |
+| Symptom | First Metrics to Inspect | Next Investigation Direction |
 |---|---|---|
-| Produce latency tăng | Produce `TotalTimeMs`, `RequestQueueTimeMs`, `LocalTimeMs` | Disk, leader distribution, acks, ISR, replication và request handler idle |
-| Fetch latency tăng | FetchConsumer `TotalTimeMs`, `RemoteTimeMs`, `ResponseSendTimeMs` | Follower/leader, network, disk read, consumer fetch pattern |
-| Queue time tăng | `RequestQueueTimeMs`, request handler idle | CPU, handler thread pool, traffic burst và request size |
-| Remote time tăng | `RemoteTimeMs`, replication bytes, ISR | Broker-to-broker network, follower lag, replication fetcher |
-| Response send time tăng | `ResponseSendTimeMs`, network processor idle | Network egress, socket buffer và client đọc chậm |
-| Error rate tăng | ErrorsPerSec theo request, broker/client logs | Error code, quota, auth/ACL, leader election và timeout |
-| Throughput giảm trên một broker | BytesIn/Out, MessagesIn, request rate per broker | Partition leader imbalance, broker offline, client routing |
-| Throughput toàn cluster giảm | BytesIn/Out và client send/fetch rates | Producer traffic, consumer demand, upstream/downstream và quota |
+| Produce latency rises | Produce `TotalTimeMs`, `RequestQueueTimeMs`, `LocalTimeMs` | Disk, leader distribution, `acks`, ISR, replication, and request handler idle |
+| Fetch latency rises | FetchConsumer `TotalTimeMs`, `RemoteTimeMs`, `ResponseSendTimeMs` | Follower/leader, network, disk reads, consumer fetch patterns |
+| Queue time rises | `RequestQueueTimeMs`, request handler idle | CPU, handler thread pool, traffic bursts, and request size |
+| Remote time rises | `RemoteTimeMs`, replication bytes, ISR | Broker-to-broker network, follower lag, replication fetchers |
+| Response send time rises | `ResponseSendTimeMs`, network processor idle | Network egress, socket buffers, and slow-reading clients |
+| Error rate rises | `ErrorsPerSec` by request, broker/client logs | Error codes, quotas, auth/ACL, leader elections, and timeouts |
+| Throughput drops on one broker | BytesIn/Out, MessagesIn, per-broker request rate | Partition leader imbalance, offline broker, client routing |
+| Cluster-wide throughput drops | BytesIn/Out and client send/fetch rates | Producer traffic, consumer demand, upstream/downstream, and quotas |
 
-Không tăng thread hoặc quota ngay khi thấy latency cao. Trước tiên xác định latency nằm ở queue, local processing, remote wait hay response send. Tăng thread khi bottleneck là disk hoặc network có thể làm contention nặng hơn.
+Do not increase threads or quotas immediately when latency rises. First determine whether the latency sits in the queue, local processing, remote wait, or response send. Adding threads when disk or network is the bottleneck can worsen contention.
 
-## 12. Một quy trình kiểm tra thực tế
+## 12. Practical Investigation Workflow
 
-Khi nhận cảnh báo p99 Produce latency tăng:
+When receiving an alert for rising p99 Produce latency:
 
-1. Chọn broker và request type cụ thể; xác nhận cảnh báo có đủ request volume.
-2. So sánh p50/p95/p99 `TotalTimeMs` của Produce giữa các broker.
-3. Xem breakdown: queue time, local time, remote time, response queue và send time.
-4. Đối chiếu `RequestHandlerAvgIdlePercent`, `NetworkProcessorAvgIdlePercent`, CPU, disk latency và network.
-5. Kiểm tra `BytesInPerSec`, `MessagesInPerSec`, replication bytes, ISR và partition leader distribution.
-6. So sánh producer `request-latency-avg`, retry rate và record error rate để xác định vấn đề phía client hay broker.
-7. Xem broker log theo thời điểm xảy ra spike và tìm error code/leader change/quota event.
-8. Sau khi thay đổi, xác nhận p99, error rate và throughput trở lại baseline; tránh chỉ dựa vào việc alert tự hết.
+1. Select the specific broker and request type; confirm the alert has sufficient request volume.
+2. Compare Produce p50/p95/p99 `TotalTimeMs` across brokers.
+3. Inspect the breakdown: queue time, local time, remote time, response queue, and send time.
+4. Correlate `RequestHandlerAvgIdlePercent`, `NetworkProcessorAvgIdlePercent`, CPU, disk latency, and network.
+5. Check `BytesInPerSec`, `MessagesInPerSec`, replication bytes, ISR, and partition leader distribution.
+6. Compare producer `request-latency-avg`, retry rate, and record error rate to distinguish client vs. broker issues.
+7. Inspect broker logs around the spike timestamp for error codes/leader changes/quota events.
+8. After making changes, verify p99, error rate, and throughput return to baseline; do not rely solely on the alert clearing.
 
-## 13. Các lỗi khi đọc metric
+## 13. Common Metric-Reading Mistakes
 
-- **Chỉ xem cluster average:** có thể che giấu một broker nóng hoặc một request type chậm.
-- **Chỉ xem mean latency:** tail latency có thể gây timeout dù mean thấp.
-- **Nhầm throughput byte với message:** kích thước record và batch thay đổi làm hai metric lệch nhau.
-- **Nhầm request rate với record rate:** một request có thể mang nhiều record hoặc không có record.
-- **Cộng broker-level và topic-level metric:** có thể đếm cùng traffic hai lần.
-- **Dùng `rate()` trên gauge hoặc meter rate:** tạo kết quả sai vì không đúng loại metric.
-- **Dùng histogram query trên percentile gauge:** `histogram_quantile()` chỉ phù hợp với histogram bucket.
-- **Bỏ qua client metrics:** broker request latency không đại diện toàn bộ network/retry/end-to-end latency.
-- **Alert theo phần trăm mà không xét volume:** tạo cảnh báo nhiễu khi traffic thấp.
+- **Viewing only cluster averages:** can hide a hot broker or a slow request type.
+- **Viewing only mean latency:** tail latency can cause timeouts even with a low mean.
+- **Confusing byte throughput with message throughput:** varying record and batch sizes make these two metrics diverge.
+- **Confusing request rate with record rate:** a single request can carry many records or zero records.
+- **Summing broker-level and topic-level metrics:** can count the same traffic twice.
+- **Applying `rate()` to gauges or meter rates:** produces incorrect results because it mismatches the metric type.
+- **Running histogram queries on percentile gauges:** `histogram_quantile()` is only valid on histogram buckets.
+- **Ignoring client metrics:** broker request latency does not represent total network/retry/end-to-end latency.
+- **Alerting on percentages without considering volume:** generates noisy alerts during low traffic.
 
-## 14. Checklist observability cho Kafka broker
+## 14. Kafka Broker Observability Checklist
 
-- Thu thập `RequestMetrics` theo broker và request type.
-- Theo dõi p50/p95/p99 `TotalTimeMs` và breakdown từng giai đoạn.
-- Thu thập `RequestsPerSec`, `ErrorsPerSec` và tính error percentage đúng loại metric.
-- Theo dõi `BytesInPerSec`, `BytesOutPerSec`, `MessagesInPerSec` và replication throughput.
-- Theo dõi request handler idle và network processor idle.
-- Thu thập producer/consumer client metrics để đo trải nghiệm ứng dụng.
-- Giữ labels cluster, broker, request type và topic ở mức cardinality kiểm soát được.
-- Phân biệt counter, gauge, meter và histogram trước khi viết PromQL.
-- Thiết kế dashboard per-broker, per-request và so sánh giữa broker.
-- Đặt alert dựa trên SLO/baseline, request volume và thời gian duy trì.
-- Khi điều tra, kiểm tra latency breakdown trước khi tăng tài nguyên hoặc thay đổi cấu hình.
+- Collect `RequestMetrics` by broker and request type.
+- Monitor p50/p95/p99 `TotalTimeMs` and per-stage breakdowns.
+- Collect `RequestsPerSec`, `ErrorsPerSec`, and calculate error percentage matching metric types.
+- Monitor `BytesInPerSec`, `BytesOutPerSec`, `MessagesInPerSec`, and replication throughput.
+- Monitor request handler idle and network processor idle.
+- Collect producer/consumer client metrics to measure application experience.
+- Keep cluster, broker, request type, and topic labels at manageable cardinality.
+- Distinguish counters, gauges, meters, and histograms before writing PromQL.
+- Design per-broker and per-request dashboards and compare across brokers.
+- Base alerts on SLOs/baselines, request volume, and sustained duration.
+- When investigating, inspect the latency breakdown before scaling resources or changing configurations.
 
-Theo dõi request latency, error rate và throughput hiệu quả đòi hỏi nhìn đồng thời broker, request type và client. `RequestMetrics` giúp phân rã thời gian xử lý; `BrokerTopicMetrics` cho biết traffic byte/message/request; client metrics cho biết thời gian ứng dụng thực sự chờ. Khi kết hợp các tín hiệu này với tài nguyên và replication, đội vận hành có thể phát hiện broker lệch tải, định vị bottleneck và xử lý sự cố dựa trên bằng chứng thay vì chỉ nhìn một con số trung bình.
+Effective monitoring of request latency, error rate, and throughput requires examining brokers, request types, and clients together. `RequestMetrics` breaks down processing time; `BrokerTopicMetrics` reveals byte/message/request traffic; client metrics reveal how long applications actually wait. Combining these signals with host resources and replication lets operations teams detect skewed brokers, locate bottlenecks, and resolve incidents based on evidence rather than a single average.

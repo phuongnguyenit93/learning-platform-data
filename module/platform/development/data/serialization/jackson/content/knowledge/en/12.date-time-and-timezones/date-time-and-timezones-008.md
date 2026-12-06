@@ -1,32 +1,32 @@
-# Làm việc với Date và Calendar trong mô hình cũ
+# Working with Date and Calendar in Legacy Models
 
-Trong nhiều ứng dụng Java lâu năm, ngày giờ được biểu diễn bằng `java.util.Date` và `java.util.Calendar`. Những kiểu này vẫn xuất hiện trong entity, DTO, API cũ, thư viện bên thứ ba và hệ thống tích hợp. Jackson hỗ trợ đọc và ghi chúng, nhưng cần hiểu rõ ý nghĩa của từng kiểu, cách Jackson biểu diễn thời gian trong JSON và ảnh hưởng của múi giờ.
+In many long-lived Java applications, dates and times are represented using `java.util.Date` and `java.util.Calendar`. These types still appear in entities, DTOs, legacy APIs, third-party libraries, and integration systems. Jackson supports reading and writing them, yet it is necessary to understand the meaning of each type, how Jackson represents time in JSON, and the impact of timezones.
 
-`Date` chủ yếu biểu diễn một thời điểm trên dòng thời gian, tính bằng mili giây kể từ Unix epoch. `Calendar` cũng giữ một thời điểm, đồng thời cung cấp cách diễn giải thời điểm đó theo múi giờ, locale và các trường lịch như năm, tháng, ngày, giờ. Hai kiểu này thuộc mô hình ngày giờ cũ của Java; với code mới, `java.time` thường dễ diễn đạt ý nghĩa hơn. Tuy nhiên, khi phải làm việc với hệ thống hiện hữu, cần biết cách Jackson ánh xạ đúng `Date` và `Calendar` mà không làm sai thời điểm hoặc mất thông tin múi giờ cần thiết.
+`Date` primarily represents a point on the timeline, measured in milliseconds since the Unix epoch. `Calendar` also holds a point in time, while providing a way to interpret that point according to a timezone, locale, and calendar fields such as year, month, day, and hour. Both types belong to Java's legacy date-time model; for new code, `java.time` usually expresses semantics more clearly. However, when working with existing systems, you must know how to map `Date` and `Calendar` properly with Jackson without shifting points in time or losing required timezone information.
 
-## 1. Phân biệt Date và Calendar
+## 1. Distinguishing Date and Calendar
 
-### 1.1. Date biểu diễn một thời điểm
+### 1.1. Date Represents a Point in Time
 
-`java.util.Date` đại diện cho một instant: một điểm trên trục thời gian, được lưu dưới dạng số mili giây kể từ `1970-01-01T00:00:00Z`.
+`java.util.Date` represents an instant: a point on the timeline, stored as milliseconds since `1970-01-01T00:00:00Z`.
 
 ```java
 Date now = new Date();
 long epochMillis = now.getTime();
 ```
 
-Giá trị `epochMillis` không mang theo múi giờ. Cùng một `Date` có thể được hiển thị thành giờ địa phương khác nhau tùy múi giờ dùng khi format.
+The `epochMillis` value carries no timezone. The same `Date` can be displayed as different local times depending on the timezone used during formatting.
 
-Ví dụ, một instant có thể được biểu diễn là:
+For example, one instant can be represented as:
 
-- `2026-11-12T09:00:00Z` ở UTC.
-- `2026-11-12T16:00:00+07:00` tại múi giờ UTC+07:00.
+- `2026-11-12T09:00:00Z` in UTC.
+- `2026-11-12T16:00:00+07:00` in timezone UTC+07:00.
 
-Đây là cùng một thời điểm. `Date` không lưu thông tin rằng nó ban đầu được tạo từ múi giờ nào. Phương thức `Date.toString()` hiển thị theo múi giờ mặc định của môi trường, nên không nên dùng chuỗi này làm hợp đồng trao đổi dữ liệu.
+This is the same point in time. `Date` does not store information about which timezone it was originally created from. `Date.toString()` displays using the environment's default timezone, so that string should not be used as a data exchange contract.
 
-### 1.2. Calendar diễn giải thời điểm theo múi giờ
+### 1.2. Calendar Interprets a Point in Time by Timezone
 
-`Calendar` cung cấp các trường lịch và múi giờ để thao tác với thời gian:
+`Calendar` provides calendar fields and a timezone for working with time:
 
 ```java
 Calendar calendar = Calendar.getInstance(
@@ -37,29 +37,29 @@ calendar.set(2026, Calendar.NOVEMBER, 12, 16, 0, 0);
 calendar.set(Calendar.MILLISECOND, 0);
 ```
 
-Lưu ý `Calendar` dùng tháng bắt đầu từ 0: `Calendar.JANUARY` là tháng 0 và `Calendar.DECEMBER` là tháng 11. Vì vậy, khi dùng `calendar.set(year, month, day, ...)`, nên dùng hằng số `Calendar` thay vì truyền số tháng theo cách đánh số thông thường.
+Note that `Calendar` uses 0-based months: `Calendar.JANUARY` is month 0 and `Calendar.DECEMBER` is month 11. Therefore, when calling `calendar.set(year, month, day, ...)`, use `Calendar` constants instead of passing ordinary 1-based month numbers.
 
-`Calendar` giữ một instant cùng cách diễn giải theo múi giờ. Một `GregorianCalendar` được tạo với `Asia/Ho_Chi_Minh` có thể hiển thị cùng instant theo giờ địa phương của múi giờ đó. Nếu chuyển thành `Date` bằng `calendar.getTime()`, kết quả là instant tương ứng; đối tượng `Date` không giữ lại múi giờ của Calendar.
+`Calendar` holds an instant together with an interpretation in a timezone. A `GregorianCalendar` created with `Asia/Ho_Chi_Minh` can display the same instant in that timezone's local time. If converted to `Date` via `calendar.getTime()`, the result is the corresponding instant; the `Date` object does not retain the Calendar's timezone.
 
-### 1.3. So sánh nhanh
+### 1.3. Quick Comparison
 
-| Đặc điểm | `Date` | `Calendar` |
+| Characteristic | `Date` | `Calendar` |
 |---|---|---|
-| Bản chất | Instant theo epoch milliseconds | Instant cùng bộ trường lịch và múi giờ |
-| Lưu múi giờ riêng | Không | Có |
-| Lấy epoch milliseconds | `getTime()` | `getTimeInMillis()` |
-| Thay đổi giá trị | Mutable | Mutable |
-| Thao tác trường năm/tháng/ngày | Không thuận tiện | Có các trường `Calendar.YEAR`, `MONTH`, `DAY_OF_MONTH` |
-| Khởi tạo hiện tại | `new Date()` | `Calendar.getInstance()` |
-| Thường gặp trong | API/DTO/entity cũ | Lịch, ứng dụng cũ cần trường lịch hoặc múi giờ |
+| Nature | Instant in epoch milliseconds | Instant with calendar fields and timezone |
+| Stores dedicated timezone | No | Yes |
+| Get epoch milliseconds | `getTime()` | `getTimeInMillis()` |
+| Mutability | Mutable | Mutable |
+| Year/month/day field manipulation | Inconvenient | Has fields `Calendar.YEAR`, `MONTH`, `DAY_OF_MONTH` |
+| Current time creation | `new Date()` | `Calendar.getInstance()` |
+| Commonly seen in | Legacy APIs/DTOs/entities | Calendars, legacy apps needing calendar fields or timezones |
 
-Hai kiểu đều mutable. Nếu chia sẻ một instance giữa nhiều thành phần, một nơi có thể thay đổi giá trị mà nơi khác không mong đợi. Khi cần giữ trạng thái ổn định, hãy tạo bản sao hoặc chuyển sang kiểu immutable như `Instant`/`ZonedDateTime` ở ranh giới phù hợp.
+Both types are mutable. Sharing an instance across multiple components allows one place to mutate the value unexpectedly for another. When stable state is needed, make a copy or convert to immutable types like `Instant`/`ZonedDateTime` at an appropriate boundary.
 
-## 2. Jackson hỗ trợ Date và Calendar như thế nào?
+## 2. How Does Jackson Support Date and Calendar?
 
-Jackson Databind hỗ trợ sẵn `java.util.Date` và `java.util.Calendar` trong các kiểu dữ liệu ngày giờ cũ. Với các kiểu này, thông thường không cần đăng ký `JavaTimeModule` chỉ để đọc/ghi `Date` hoặc `Calendar`.
+Jackson Databind natively supports `java.util.Date` and `java.util.Calendar` among legacy date-time types. For these types, registering `JavaTimeModule` is not normally required just to read/write `Date` or `Calendar`.
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 import java.util.Calendar;
@@ -87,7 +87,7 @@ public class LegacyEvent {
 }
 ```
 
-Với cấu hình mặc định phổ biến của Jackson 2, `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS` được bật, nên `Date` và `Calendar` thường được ghi thành số timestamp mili giây. Ví dụ:
+Under Jackson 2's common default configuration, `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS` is enabled, so `Date` and `Calendar` are usually written as millisecond timestamp numbers. Example:
 
 ```json
 {
@@ -96,22 +96,22 @@ Với cấu hình mặc định phổ biến của Jackson 2, `SerializationFeat
 }
 ```
 
-Timestamp này là số mili giây tính từ Unix epoch, không phải số giây. Khi đọc JSON number vào `Date` hoặc `Calendar`, Jackson diễn giải theo đơn vị mili giây.
+This timestamp is milliseconds since the Unix epoch, not seconds. When reading a JSON number into `Date` or `Calendar`, Jackson interprets it in milliseconds.
 
-Không nên tự giả định mọi API dùng cùng đơn vị. Một hệ thống bên ngoài có thể quy ước Unix timestamp theo giây. Nếu nhận số giây nhưng truyền thẳng vào `Date(long)`, thời điểm sẽ nằm gần năm 1970 thay vì thời điểm mong muốn. Hợp đồng phải ghi rõ đơn vị; nếu cần, chuyển đổi rõ ràng bằng phép nhân 1000 có kiểm soát.
+Do not assume every API uses the same unit. An external system might specify Unix timestamps in seconds. Passing a seconds value directly into `Date(long)` yields a time near 1970 instead of the intended point in time. The contract must state the unit clearly; if needed, convert explicitly with a controlled multiplication by 1000.
 
-## 3. Ghi Date và Calendar thành chuỗi ISO-8601
+## 3. Writing Date and Calendar as ISO-8601 Strings
 
-Timestamp mili giây dễ xử lý bằng máy nhưng không dễ đọc trực tiếp. Nhiều API muốn biểu diễn thời gian thành chuỗi ISO-8601 có offset hoặc ký hiệu UTC.
+Millisecond timestamps are easy for machines to process but not easy to read directly. Many APIs prefer representing time as ISO-8601 strings with an offset or UTC marker.
 
-Có thể tắt `WRITE_DATES_AS_TIMESTAMPS`:
+You can disable `WRITE_DATES_AS_TIMESTAMPS`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Jackson sẽ dùng định dạng ngày giờ dạng chuỗi theo date format và timezone của mapper. Với `StdDateFormat`, chuỗi thường có dạng ISO-8601/RFC 3339 tương thích, ví dụ:
+Jackson will use string date-time formatting according to the mapper's date format and timezone. With `StdDateFormat`, the string typically follows an ISO-8601/RFC 3339 compatible format, for example:
 
 ```json
 {
@@ -119,11 +119,11 @@ Jackson sẽ dùng định dạng ngày giờ dạng chuỗi theo date format v�
 }
 ```
 
-Hình thức chính xác phụ thuộc date format, timezone và phiên bản/cấu hình Jackson. Nếu hợp đồng yêu cầu chính xác chuỗi UTC kết thúc bằng `Z`, hoặc yêu cầu số chữ số phần giây cố định, hãy cấu hình và kiểm thử định dạng thay vì dựa vào mặc định.
+The exact appearance depends on the date format, timezone, and Jackson version/configuration. If the contract specifically requires UTC strings ending in `Z`, or a fixed number of fractional second digits, configure and test the format instead of relying on defaults.
 
-## 4. Cấu hình timezone thống nhất cho ObjectMapper
+## 4. Configuring a Consistent Timezone on ObjectMapper
 
-Nếu API quy định tất cả giá trị ngày giờ được serialize và deserialize theo UTC, có thể đặt timezone cho mapper:
+If an API specifies that all date-time values are serialized and deserialized in UTC, you can set the timezone on the mapper:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -141,18 +141,18 @@ mapper.setDateFormat(
 );
 ```
 
-Đặt timezone toàn mapper hữu ích khi toàn bộ hợp đồng dùng cùng quy ước. Nếu một trường có yêu cầu riêng, có thể dùng `@JsonFormat` tại property đó.
+Setting a mapper-wide timezone is useful when the entire contract follows the same convention. If one field has a special requirement, you can use `@JsonFormat` on that property.
 
-Hãy nhớ:
+Remember:
 
-- `Date` vốn là instant, không chứa múi giờ. Timezone chỉ ảnh hưởng cách Jackson định dạng hoặc diễn giải chuỗi không có offset.
-- `Calendar` có timezone riêng. Khi serialize dạng timestamp, JSON chỉ giữ instant; timezone gốc của Calendar không được thể hiện trong số timestamp.
-- Khi serialize dạng chuỗi, timezone dùng để format có thể làm thay đổi phần giờ và offset hiển thị nhưng không nhất thiết thay đổi instant.
-- Chuỗi có `Z` hoặc offset như `+07:00` mô tả instant rõ ràng hơn chuỗi không có timezone.
+- `Date` is inherently an instant and carries no timezone. Timezone only affects how Jackson formats or interprets strings lacking an offset.
+- `Calendar` has its own timezone. When serialized as a timestamp, JSON retains only the instant; the Calendar's original timezone is not reflected in the timestamp number.
+- When serialized as a string, the timezone used for formatting can change the displayed hour and offset without necessarily changing the instant.
+- Strings with `Z` or an offset like `+07:00` describe an instant more unambiguously than strings without a timezone.
 
-## 5. Dùng JsonFormat cho từng thuộc tính
+## 5. Using JsonFormat Per Property
 
-Nếu một DTO chứa các trường có quy ước khác nhau, `@JsonFormat` cho phép khai báo format riêng.
+If a DTO contains fields with different conventions, `@JsonFormat` allows declaring individual formats.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -176,23 +176,23 @@ public class AuditRecord {
 }
 ```
 
-Pattern trên có các thành phần:
+The pattern above has these components:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| `yyyy` | Năm theo lịch |
-| `MM` | Tháng |
-| `dd` | Ngày trong tháng |
-| `HH` | Giờ theo hệ 24 giờ |
-| `mm` | Phút |
-| `ss` | Giây |
-| `SSS` | Mili giây |
-| `XXX` | Offset múi giờ dạng `Z` hoặc `+07:00` |
-| `'T'` | Ký tự T cố định phân cách ngày và giờ |
+| `yyyy` | Calendar year |
+| `MM` | Month |
+| `dd` | Day of month |
+| `HH` | Hour in 24-hour clock |
+| `mm` | Minute |
+| `ss` | Second |
+| `SSS` | Milliseconds |
+| `XXX` | Timezone offset formatted as `Z` or `+07:00` |
+| `'T'` | Fixed literal character T separating date and time |
 
-Không nhầm `MM` (tháng) với `mm` (phút). Cũng nên dùng `yyyy` thay vì `YYYY` nếu muốn năm theo lịch; `YYYY` là week-based year trong hệ pattern của `SimpleDateFormat` và có thể tạo kết quả bất ngờ gần ranh giới năm.
+Do not confuse `MM` (month) with `mm` (minute). Also use `yyyy` rather than `YYYY` when you want the calendar year; `YYYY` is week-based year in `SimpleDateFormat` patterns and can produce unexpected results near year boundaries.
 
-Nếu API muốn múi giờ Việt Nam:
+If the API wants Vietnam's timezone:
 
 ```java
 @JsonFormat(
@@ -203,15 +203,15 @@ Nếu API muốn múi giờ Việt Nam:
 private Date occurredAt;
 ```
 
-Với cùng một instant, chuỗi sẽ hiển thị giờ địa phương và offset tương ứng. Nếu API trao đổi giữa nhiều quốc gia, UTC hoặc offset tường minh thường dễ xử lý hơn việc gửi giờ địa phương không có offset.
+For the same instant, the string will show the corresponding local time and offset. If the API exchanges data across multiple countries, UTC or explicit offsets are usually easier to handle than sending local times without offsets.
 
-## 6. Làm việc với Calendar và timezone
+## 6. Working with Calendar and Timezone
 
-`Calendar` lưu timezone, nhưng cách Jackson serialize quyết định thông tin đó có được giữ trong JSON hay không.
+`Calendar` stores a timezone, but how Jackson serializes decides whether that information is retained in JSON.
 
-### 6.1. Timestamp không bảo toàn timezone gốc
+### 6.1. Timestamps Do Not Preserve the Original Timezone
 
-Ví dụ:
+Example:
 
 ```java
 Calendar calendar = Calendar.getInstance(
@@ -222,13 +222,13 @@ calendar.setTimeInMillis(1794474000000L);
 String json = mapper.writeValueAsString(calendar);
 ```
 
-Nếu mapper đang ghi timestamp, JSON chỉ chứa số mili giây. Khi deserialize số đó thành `Calendar`, Jackson phải tạo Calendar theo timezone mặc định hoặc timezone đã cấu hình cho mapper; timezone ban đầu của object không thể suy ra từ timestamp.
+If the mapper is writing timestamps, JSON contains only the millisecond number. When deserializing that number back into `Calendar`, Jackson must create the Calendar using the default timezone or the timezone configured on the mapper; the object's original timezone cannot be inferred from the timestamp.
 
-Nếu cần giữ cả instant và timezone như một phần của hợp đồng, hãy serialize thành chuỗi có offset hoặc gửi hai trường riêng (ví dụ instant UTC và zone ID). Offset như `+07:00` không đồng nhất với zone ID `Asia/Ho_Chi_Minh`: zone ID chứa quy tắc lịch sử và thay đổi theo thời gian, còn offset chỉ là độ lệch tại một thời điểm.
+If both the instant and the timezone must be preserved as part of the contract, serialize as a string with an offset or send two separate fields (e.g., UTC instant and zone ID). An offset like `+07:00` is not identical to the zone ID `Asia/Ho_Chi_Minh`: a zone ID contains historical rules and changes over time, while an offset is merely the difference at one point in time.
 
-### 6.2. Định dạng Calendar bằng chuỗi
+### 6.2. Formatting Calendar as a String
 
-Có thể đặt `@JsonFormat` cho Calendar:
+You can place `@JsonFormat` on Calendar:
 
 ```java
 public class Appointment {
@@ -249,11 +249,11 @@ public class Appointment {
 }
 ```
 
-Timezone trong annotation quy định cách format và parse property theo cấu hình đó. Nếu cần giữ nguyên zone ID tùy theo từng người dùng, chỉ có offset trong chuỗi không đủ để lưu toàn bộ quy tắc timezone. Hãy lưu zone ID riêng hoặc dùng kiểu `ZonedDateTime` ở mô hình mới.
+Timezone in the annotation governs how that property is formatted and parsed under that configuration. If you need to preserve arbitrary per-user zone IDs, having only an offset in the string is not enough to capture full timezone rules. Store the zone ID separately or migrate to `ZonedDateTime` in newer models.
 
-## 7. Chuỗi ngày giờ không có timezone rất dễ gây nhầm lẫn
+## 7. Date-Time Strings Without a Timezone Are Very Prone to Confusion
 
-Một chuỗi như:
+A string such as:
 
 ```json
 {
@@ -261,9 +261,9 @@ Một chuỗi như:
 }
 ```
 
-không cho biết 16:00 thuộc múi giờ nào. Nếu server ở UTC nhưng người dùng nhập giờ Việt Nam, cùng chuỗi đó có thể được hiểu thành hai instant khác nhau.
+does not state which timezone 16:00 belongs to. If the server is in UTC while the user entered Vietnam time, the exact same string can be interpreted as two different instants.
 
-Nếu buộc phải duy trì định dạng cũ không có offset, cần quy định timezone ở hợp đồng và cấu hình nhất quán:
+If you are forced to maintain a legacy format without an offset, specify the timezone in the contract and configure consistently:
 
 ```java
 @JsonFormat(
@@ -274,7 +274,7 @@ Nếu buộc phải duy trì định dạng cũ không có offset, cần quy đ�
 private Date scheduledAt;
 ```
 
-Định dạng này vẫn có rủi ro nếu producer và consumer không tuân theo cùng quy ước. Với API mới, ưu tiên ISO-8601 có `Z` hoặc offset:
+This format still carries risk if producer and consumer do not follow the exact same convention. For new APIs, prefer ISO-8601 with `Z` or an offset:
 
 ```json
 {
@@ -282,13 +282,13 @@ private Date scheduledAt;
 }
 ```
 
-Một chuỗi giờ địa phương không có offset có thể là yêu cầu hợp lệ nếu nó mô tả giờ trên lịch, ví dụ “cuộc hẹn lúc 9 giờ sáng theo giờ địa phương của chi nhánh”. Trong trường hợp đó, cần truyền cả zone ID hoặc xác định zone theo tài nguyên, thay vì tự coi nó là instant UTC.
+A local time string without an offset can be a valid requirement if it describes wall-clock time, such as "appointment at 9 AM in the branch's local time". In that case, pass the zone ID as well or determine the zone from the resource, rather than treating it as a UTC instant.
 
-## 8. Đơn vị timestamp: giây hay mili giây?
+## 8. Timestamp Units: Seconds or Milliseconds?
 
-`Date` và `Calendar` dùng mili giây từ epoch. Một số API khác gửi Unix timestamp theo giây.
+`Date` and `Calendar` use milliseconds since epoch. Some other APIs send Unix timestamps in seconds.
 
-Ví dụ:
+Example:
 
 ```java
 long epochSeconds = 1794474000L;
@@ -298,26 +298,26 @@ long epochMillis = 1794474000000L;
 Date fromMillis = new Date(epochMillis);
 ```
 
-`Math.multiplyExact` giúp phát hiện tràn số khi nhân giây với 1000. Không nên tự đoán đơn vị dựa trên số chữ số vì điều đó dễ sai ở dữ liệu lịch sử, tương lai hoặc timestamp có đơn vị khác. Hãy ghi rõ đơn vị trong schema, tên field hoặc hợp đồng.
+`Math.multiplyExact` helps detect arithmetic overflow when multiplying seconds by 1000. Do not guess the unit based on digit count because that easily fails on historical data, future dates, or timestamps with other units. State the unit clearly in the schema, field name, or contract.
 
-Nếu JSON number được ánh xạ thẳng vào `Date`, Jackson dùng mili giây. Nếu API gửi giây, hãy chuyển đổi ở adapter hoặc dùng custom deserializer có hợp đồng rõ ràng. Không thay đổi ý nghĩa timestamp toàn cục của mapper nếu chỉ một đối tác gửi đơn vị khác.
+If a JSON number maps directly into `Date`, Jackson uses milliseconds. If an API sends seconds, convert in an adapter or use a custom deserializer with a clear contract. Do not change the mapper's global timestamp semantics if only one partner sends a different unit.
 
-## 9. Calendar có tính mutable và lenient
+## 9. Calendar Is Mutable and Lenient
 
-`Calendar` có thể bị thay đổi sau khi được tạo:
+`Calendar` can be modified after creation:
 
 ```java
 Calendar calendar = Calendar.getInstance();
 calendar.add(Calendar.DAY_OF_MONTH, 1);
 ```
 
-Một reference dùng chung có thể bị thay đổi ngoài ý muốn. Khi lưu trữ giá trị trong domain object hoặc truyền giữa nhiều thành phần, cân nhắc copy:
+A shared reference can be mutated unexpectedly. When storing values in domain objects or passing across components, consider copying:
 
 ```java
 Calendar copy = (Calendar) original.clone();
 ```
 
-`Calendar` cũng mặc định có thể lenient. Ví dụ, một ngày vượt phạm vi tháng có thể được chuẩn hóa sang tháng kế tiếp thay vì bị từ chối ngay. Nếu đọc dữ liệu lịch cũ và cần kiểm tra chặt chẽ:
+`Calendar` can also be lenient by default. For example, a day exceeding the month's range may be normalized into the following month rather than rejected immediately. If reading legacy calendar data and strict validation is needed:
 
 ```java
 Calendar calendar = new GregorianCalendar(
@@ -326,43 +326,43 @@ Calendar calendar = new GregorianCalendar(
 calendar.setLenient(false);
 ```
 
-Jackson không tự bảo đảm mọi giá trị lịch hợp lệ theo quy tắc nghiệp vụ. Nếu format đầu vào cho phép ngày tháng, hãy kiểm tra ngày hợp lệ sau khi parse hoặc dùng kiểu `java.time` có API parse/validation rõ ràng hơn.
+Jackson does not automatically guarantee every calendar value is valid under business rules. If an input format allows calendar dates, validate dates after parsing or use `java.time` types which have clearer parsing and validation APIs.
 
-## 10. Các lỗi thường gặp khi dùng Jackson với Date và Calendar
+## 10. Common Mistakes When Using Jackson with Date and Calendar
 
-### 10.1. Nhầm timestamp mili giây với giây
+### 10.1. Confusing Millisecond Timestamps with Seconds
 
-Đưa timestamp giây vào `new Date(long)` sẽ tạo thời điểm sai rất xa. Xác định đơn vị trước khi chuyển đổi.
+Passing a seconds timestamp into `new Date(long)` creates a wildly wrong point in time. Identify the unit before converting.
 
-### 10.2. Dựa vào timezone mặc định của máy chủ
+### 10.2. Relying on the Server's Default Timezone
 
-Máy local có thể dùng UTC+07, trong khi container production dùng UTC. Nếu chuỗi không có offset, kết quả có thể khác nhau giữa môi trường. Hãy đặt timezone tường minh hoặc dùng chuỗi có offset.
+A local machine may use UTC+07, while a production container uses UTC. If strings lack an offset, results can differ across environments. Set timezone explicitly or use strings with offsets.
 
-### 10.3. Nghĩ rằng Date giữ timezone
+### 10.3. Thinking Date Stores a Timezone
 
-`Date` chỉ giữ instant. Gọi `toString()` có thể hiển thị timezone mặc định của máy nhưng đó không phải timezone được lưu trong Date.
+`Date` stores only an instant. Calling `toString()` may display the machine's default timezone, but that is not a timezone stored inside Date.
 
-### 10.4. Nghĩ timestamp bảo toàn Calendar timezone
+### 10.4. Thinking Timestamps Preserve Calendar Timezone
 
-Số epoch milliseconds chỉ giữ instant. Khi khôi phục thành Calendar, timezone được chọn từ cấu hình hoặc môi trường, không thể khôi phục zone ID ban đầu chỉ từ số đó.
+Epoch milliseconds retain only the instant. When restored as a Calendar, the timezone is chosen from configuration or environment; the original zone ID cannot be recovered from that number alone.
 
-### 10.5. Dùng pattern sai
+### 10.5. Using the Wrong Pattern
 
-`MM` là tháng, `mm` là phút; `HH` là giờ 24h, `hh` là giờ 12h; `XXX` biểu diễn offset. Pattern sai có thể parse được nhưng tạo thời gian không mong đợi.
+`MM` is month, `mm` is minute; `HH` is 24-hour clock, `hh` is 12-hour clock; `XXX` represents the offset. A wrong pattern may still parse yet produce unexpected times.
 
-### 10.6. Dùng chuỗi không offset cho nhiều múi giờ
+### 10.6. Using Offset-less Strings Across Multiple Timezones
 
-`2026-11-12 16:00:00` không xác định một instant nếu không biết timezone. Hãy đưa offset hoặc zone ID vào hợp đồng.
+`2026-11-12 16:00:00` does not identify an instant without knowing the timezone. Include an offset or zone ID in the contract.
 
-### 10.7. Serialize Calendar nhưng quên nhu cầu giữ zone ID
+### 10.7. Serializing Calendar While Forgetting the Need to Preserve Zone ID
 
-Nếu hệ thống cần hiển thị lại theo đúng vùng lịch ban đầu, timestamp đơn lẻ không đủ. Lưu zone ID riêng hoặc chuyển mô hình sang `ZonedDateTime`.
+If the system needs to redisplay in the original calendar region, a single timestamp is insufficient. Store the zone ID separately or migrate the model to `ZonedDateTime`.
 
-## 11. Kiểm thử Date và Calendar
+## 11. Testing Date and Calendar
 
-Nên kiểm thử giá trị epoch hoặc instant thay vì so sánh chuỗi `Date.toString()`, vì chuỗi đó phụ thuộc timezone mặc định của JVM.
+Test epoch or instant values rather than comparing `Date.toString()` strings, because that string depends on the JVM's default timezone.
 
-Ví dụ kiểm thử Date với timestamp:
+Example testing Date with timestamps:
 
 ```java
 class LegacyDateJacksonTest {
@@ -381,7 +381,7 @@ class LegacyDateJacksonTest {
 }
 ```
 
-Với Calendar, kiểm tra cả instant và timezone khi hợp đồng yêu cầu giữ timezone:
+For Calendar, check both the instant and the timezone when the contract requires preserving timezone:
 
 ```java
 Calendar calendar = mapper.readValue(json, Calendar.class);
@@ -390,32 +390,32 @@ assertEquals(expectedMillis, calendar.getTimeInMillis());
 assertEquals("UTC", calendar.getTimeZone().getID());
 ```
 
-Test timezone chỉ có ý nghĩa khi mapper/annotation thực sự quy định timezone mong muốn. Nếu JSON chỉ là timestamp, hãy xác nhận rằng test không kỳ vọng khôi phục zone ID ban đầu vốn không có trong dữ liệu.
+Timezone assertions are meaningful only when the mapper/annotation actually specifies the desired timezone. If the JSON is strictly a timestamp, ensure tests do not expect recovering an original zone ID that was never present in the data.
 
-Với định dạng chuỗi, hãy kiểm thử:
+For string formats, test:
 
-- JSON đầu vào có offset `Z`.
-- JSON đầu vào có offset `+07:00`.
-- Chuỗi không có offset nếu API cũ vẫn hỗ trợ.
-- Mili giây có đủ, thiếu hoặc khác số chữ số.
-- Giá trị ở gần thời điểm chuyển DST của các timezone có quy tắc DST.
-- Ngày không hợp lệ và timestamp ngoài miền nghiệp vụ.
-- Cùng payload chạy trong môi trường có timezone mặc định khác nhau.
+- Input JSON with offset `Z`.
+- Input JSON with offset `+07:00`.
+- Offset-less strings if legacy APIs still support them.
+- Milliseconds present, absent, or having varying digit counts.
+- Values near DST transitions in timezones with DST rules.
+- Invalid dates and out-of-range timestamps.
+- The same payload executed in environments with different default timezones.
 
-## 12. Khi nào nên chuyển sang java.time?
+## 12. When Should You Migrate to java.time?
 
-`Date` và `Calendar` vẫn cần thiết khi tích hợp code cũ, nhưng API `java.time` từ Java 8 trở lên mô tả ý nghĩa thời gian rõ ràng hơn:
+`Date` and `Calendar` remain necessary when integrating legacy code, but the `java.time` API from Java 8 onward expresses temporal semantics much more clearly:
 
-| Kiểu cũ | Kiểu java.time thường phù hợp | Ý nghĩa |
+| Legacy Type | Typically Appropriate java.time Type | Meaning |
 |---|---|---|
-| `Date` | `Instant` | Một thời điểm tuyệt đối trên dòng thời gian |
-| `Calendar` khi cần vùng thời gian | `ZonedDateTime` | Ngày giờ cùng zone ID và quy tắc timezone |
-| `Calendar` khi cần offset | `OffsetDateTime` | Ngày giờ cùng offset UTC |
-| Trường ngày không có giờ | `LocalDate` | Ngày lịch, không có timezone |
-| Trường giờ không có ngày | `LocalTime` | Giờ trong ngày, không có timezone |
-| Ngày giờ địa phương không xác định zone | `LocalDateTime` | Ngày giờ trên lịch, chưa xác định instant |
+| `Date` | `Instant` | An absolute point on the timeline |
+| `Calendar` when timezone region is needed | `ZonedDateTime` | Date and time with zone ID and timezone rules |
+| `Calendar` when offset is needed | `OffsetDateTime` | Date and time with UTC offset |
+| Date field without time | `LocalDate` | Calendar date, no timezone |
+| Time field without date | `LocalTime` | Time of day, no timezone |
+| Local date-time without known zone | `LocalDateTime` | Calendar date and time, instant not yet resolved |
 
-Jackson 2 cần module `jackson-datatype-jsr310` và `JavaTimeModule` để hỗ trợ tốt các kiểu `java.time`:
+Jackson 2 requires the `jackson-datatype-jsr310` module and `JavaTimeModule` to properly support `java.time` types:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -423,11 +423,11 @@ mapper.registerModule(new JavaTimeModule());
 mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Đăng ký module và kiểm thử format theo phiên bản Jackson đang dùng. Với ứng dụng Spring Boot, thường nên để framework quản lý module và tùy chỉnh qua builder/customizer phù hợp thay vì tạo mapper độc lập làm mất cấu hình tự động.
+Register the module and test formats against the Jackson version in use. In Spring Boot applications, usually let the framework manage the module and customize via the appropriate builder/customizer rather than creating a standalone mapper that drops auto-configuration.
 
-### 12.1. Chuyển đổi giữa Date và Instant
+### 12.1. Converting Between Date and Instant
 
-`Date` và `Instant` cùng biểu diễn một thời điểm, nên chuyển đổi trực tiếp:
+`Date` and `Instant` both represent a point in time, so conversion is direct:
 
 ```java
 Date legacyDate = new Date();
@@ -436,7 +436,7 @@ Instant instant = legacyDate.toInstant();
 Date restored = Date.from(instant);
 ```
 
-### 12.2. Chuyển đổi giữa Calendar và ZonedDateTime
+### 12.2. Converting Between Calendar and ZonedDateTime
 
 ```java
 Calendar legacyCalendar = Calendar.getInstance(
@@ -449,33 +449,33 @@ ZonedDateTime zoned = legacyCalendar.toInstant()
 GregorianCalendar restored = GregorianCalendar.from(zoned);
 ```
 
-Khi chuyển đổi, hãy xác định rõ muốn giữ instant hay giữ giờ trên lịch. Nếu chỉ giữ instant, timezone có thể được chọn lại khi hiển thị. Nếu cần giữ vùng lịch, phải giữ cả `ZoneId`.
+When converting, determine clearly whether you want to preserve the instant or preserve the calendar time. If preserving only the instant, the timezone can be chosen again on display. If preserving the calendar region, both `ZoneId` must be retained.
 
-## 13. Quy trình cấu hình cho hệ thống dùng mô hình cũ
+## 13. Configuration Workflow for Systems Using Legacy Models
 
-Khi tích hợp một API hoặc file cũ có `Date`/`Calendar`, hãy làm theo trình tự:
+When integrating a legacy API or file containing `Date`/`Calendar`, follow this sequence:
 
-1. Xác định field biểu diễn instant, ngày lịch hay giờ địa phương.
-2. Xác định JSON dùng timestamp hay chuỗi; nếu timestamp, ghi rõ giây hay mili giây.
-3. Nếu là chuỗi, yêu cầu ISO-8601 có offset khi có thể; nếu không, quy định timezone cụ thể.
-4. Cấu hình `ObjectMapper` ở một nơi, đặt timezone và date format trước khi dùng.
-5. Dùng `@JsonFormat` cho property có format riêng; tránh thay đổi mapper chung theo từng request.
-6. Kiểm tra nhu cầu giữ zone ID nếu DTO dùng `Calendar`; timestamp không lưu lại thông tin đó.
-7. Kiểm thử hai chiều serialize/deserialize và chạy test với timezone mặc định khác nhau.
-8. Với code mới, cân nhắc `Instant`, `OffsetDateTime`, `ZonedDateTime` hoặc `LocalDate` theo ý nghĩa dữ liệu.
+1. Determine whether the field represents an instant, a calendar date, or a local time.
+2. Determine whether JSON uses timestamps or strings; if timestamps, specify seconds or milliseconds.
+3. If strings, require ISO-8601 with offset whenever possible; otherwise, specify an explicit timezone.
+4. Configure `ObjectMapper` in one place, setting timezone and date format before use.
+5. Use `@JsonFormat` for properties with custom formats; avoid mutating a shared mapper per request.
+6. Verify whether zone ID preservation is required if DTOs use `Calendar`; timestamps do not store that information.
+7. Test both serialization and deserialization, and run tests under different default timezones.
+8. For new code, consider `Instant`, `OffsetDateTime`, `ZonedDateTime`, or `LocalDate` according to data semantics.
 
-## 14. Bảng ghi nhớ
+## 14. Quick Reference Table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Đọc/ghi `Date` và `Calendar` bằng Jackson | Dùng hỗ trợ có sẵn của Jackson Databind |
-| Ghi ngày giờ thành số epoch | Giữ `WRITE_DATES_AS_TIMESTAMPS` theo hợp đồng; đơn vị là mili giây |
-| Ghi thành chuỗi | Tắt `WRITE_DATES_AS_TIMESTAMPS` hoặc đặt `@JsonFormat(shape = STRING)` |
-| Dùng timezone chung | Cấu hình timezone và date format trên mapper trước khi dùng |
-| Dùng format riêng cho một field | `@JsonFormat(pattern = ..., timezone = ...)` |
-| Giữ instant | Dùng `Date`/`Instant` hoặc timestamp/chuỗi có offset |
-| Giữ vùng lịch | Giữ zone ID cùng thời gian; cân nhắc `ZonedDateTime` |
-| Nhận Unix timestamp theo giây | Chuyển đổi rõ ràng sang mili giây trước khi tạo `Date` |
-| Tránh phụ thuộc timezone môi trường | Dùng UTC/offset tường minh và test trên nhiều timezone |
+| Read/write `Date` and `Calendar` with Jackson | Use built-in Jackson Databind support |
+| Write dates and times as epoch numbers | Keep `WRITE_DATES_AS_TIMESTAMPS` per contract; unit is milliseconds |
+| Write as strings | Disable `WRITE_DATES_AS_TIMESTAMPS` or set `@JsonFormat(shape = STRING)` |
+| Use a common timezone | Configure timezone and date format on mapper before use |
+| Use a dedicated format for one field | `@JsonFormat(pattern = ..., timezone = ...)` |
+| Preserve instant | Use `Date`/`Instant` or timestamps/strings with offsets |
+| Preserve calendar region | Store zone ID alongside time; consider `ZonedDateTime` |
+| Receive Unix timestamps in seconds | Convert explicitly to milliseconds before creating `Date` |
+| Avoid environment timezone dependence | Use explicit UTC/offset and test across multiple timezones |
 
-`Date` và `Calendar` vẫn xuất hiện rộng rãi trong hệ thống Java cũ và được Jackson hỗ trợ trực tiếp. Để tránh sai lệch, hãy nhớ `Date` biểu diễn instant, `Calendar` bổ sung cách diễn giải theo timezone, còn timestamp JSON thông thường chỉ giữ mili giây từ epoch. Đặt timezone và định dạng tường minh, phân biệt giây với mili giây, kiểm thử cả hai chiều chuyển đổi và lưu zone ID riêng nếu hợp đồng cần giữ vùng lịch. Với phần phát triển mới, chọn kiểu `java.time` theo đúng ý nghĩa thời gian sẽ giúp mô hình rõ ràng và ít phụ thuộc vào trạng thái mutable của API cũ.
+`Date` and `Calendar` remain widespread in legacy Java systems and are directly supported by Jackson. To avoid discrepancies, remember that `Date` represents an instant, `Calendar` adds timezone-based interpretation, and standard JSON timestamps keep only milliseconds since epoch. Set timezones and formats explicitly, distinguish seconds from milliseconds, test both conversion directions, and store zone IDs separately if the contract needs to preserve the calendar region. For new development, choosing `java.time` types matching the temporal semantics makes models clearer and less reliant on the mutable state of legacy APIs.

@@ -1,69 +1,69 @@
-# Phân biệt mô tả API, thử gọi API và quyền truy cập dịch vụ thật
+# Distinguishing API Descriptions, Try It Out Testing, and Live Service Access Permissions
 
-> **Chương: API Catalog.** Trong **DEVOPS_BACKSTAGE**, API Catalog giúp developer khám phá hợp đồng API, biết service nào cung cấp hoặc sử dụng API, tìm owner và hiểu cách tích hợp. API Docs có thể hiển thị OpenAPI và cung cấp thao tác `Try It Out` để gửi request thật. Tuy nhiên, tài liệu mô tả một endpoint, nút thử gọi gửi một HTTP request, còn quyền truy cập được quyết định bởi hệ thống xác thực và authorization của API đích. Hiểu rõ ba lớp này giúp tránh nhầm rằng đăng ký API vào Catalog đồng nghĩa với việc người dùng đã được cấp quyền gọi dịch vụ.
+> **Chapter: API Catalog.** In **DEVOPS_BACKSTAGE**, the API Catalog helps developers discover API contracts, see which services provide or consume them, locate owners, and understand how to integrate. API Docs can display OpenAPI specs and offer a `Try It Out` action to send real requests. However, documentation describes an endpoint, the test button sends an HTTP request, and actual access is governed by the target API's authentication and authorization systems. Clearly distinguishing these three layers prevents assuming that registering an API in the Catalog grants users permission to call the service.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt API entity, API definition, API endpoint và API runtime.
-2. Khai báo API trong Software Catalog bằng `kind: API` và `spec.definition`.
-3. Liên kết Component cung cấp hoặc tiêu thụ API bằng `providesApis` và `consumesApis`.
-4. Hiểu API Docs plugin hiển thị OpenAPI, AsyncAPI và GraphQL như thế nào.
-5. Giải thích thao tác `Try It Out` tạo request thật tới server được mô tả trong OpenAPI.
-6. Kiểm tra điều kiện HTTPS, CORS, DNS, network và `servers` trước khi thử gọi.
-7. Phân biệt Backstage sign-in, API authentication và API authorization.
-8. Chọn gọi trực tiếp từ browser, đi qua Backstage proxy hoặc xây backend plugin.
-9. Giới hạn HTTP methods được phép dùng trong Swagger UI.
-10. Kiểm tra quyền, lỗi và audit ở service đích trước khi đưa API vào sử dụng.
+1. Distinguish an API entity, API definition, API endpoint, and API runtime.
+2. Declare an API in the Software Catalog using `kind: API` and `spec.definition`.
+3. Link Components providing or consuming an API via `providesApis` and `consumesApis`.
+4. Understand how the API Docs plugin renders OpenAPI, AsyncAPI, and GraphQL.
+5. Explain how `Try It Out` sends live requests to the server declared in OpenAPI.
+6. Verify HTTPS, CORS, DNS, network, and `servers` prerequisites before testing calls.
+7. Distinguish Backstage sign-in, API authentication, and API authorization.
+8. Choose between direct browser calls, going through the Backstage proxy, or building a backend plugin.
+9. Restrict allowed HTTP methods in Swagger UI.
+10. Verify permissions, errors, and auditing on the target service before putting an API into use.
 
-## 2. Ba lớp cần phân biệt
+## 2. Three Layers to Distinguish
 
-API Catalog, API Docs và API runtime có liên quan nhưng giải quyết các vấn đề khác nhau.
+The API Catalog, API Docs, and the API runtime are related, yet they address different problems.
 
-| Lớp | Câu hỏi chính | Backstage hoặc hệ thống nào chịu trách nhiệm? |
+| Layer | Core Question | Which Backstage Feature or System Is Responsible? |
 |---|---|---|
-| Mô tả API (contract) | API có endpoint nào, schema gì, request/response ra sao? | API entity, OpenAPI/AsyncAPI/GraphQL definition và API Docs |
-| Thử gọi API (Try It Out) | Request mẫu có gửi được tới server không, response là gì? | Swagger UI trong browser hoặc công cụ thử API |
-| Quyền truy cập dịch vụ thật | Ai được gọi endpoint nào, với dữ liệu và hành động nào? | API gateway, identity provider, service authentication và authorization |
+| API description (contract) | What endpoints, schemas, and request/response shapes does the API have? | API entity, OpenAPI/AsyncAPI/GraphQL definition, and API Docs |
+| Trying the API (Try It Out) | Can a sample request reach the server, and what is the response? | Swagger UI in the browser or an API testing tool |
+| Live service access permissions | Who is allowed to call which endpoints, with what data and actions? | API gateway, identity provider, service authentication, and authorization |
 
-Ví dụ: Catalog có thể hiển thị một API có endpoint `GET /payments` và `POST /payments`. Người dùng đọc được hợp đồng này không có nghĩa họ được phép tạo payment. `Try It Out` có thể gửi request GET thành công nhưng request POST vẫn bị service trả về `401 Unauthorized` hoặc `403 Forbidden`.
+Example: the Catalog can show an API with `GET /payments` and `POST /payments`. Being able to read this contract does not mean a user is allowed to create payments. `Try It Out` might send a GET request successfully while a POST request returns `401 Unauthorized` or `403 Forbidden` from the service.
 
-### 2.1 Những gì API Catalog cung cấp
+### 2.1 What the API Catalog Provides
 
-API entity trong Software Catalog mô tả một interface mà Component có thể cung cấp. Entity có thể lưu tên, mô tả, owner, system, loại definition, lifecycle, schema, operation, parameters, request/response và quan hệ giữa API với Component cung cấp hoặc tiêu thụ nó.
+An API entity in the Software Catalog describes an interface that a Component can expose. The entity stores a name, description, owner, system, definition type, lifecycle, schemas, operations, parameters, request/response structures, and relations between the API and its providing or consuming Components.
 
-API Catalog là danh mục metadata và hợp đồng. Nó không phải API gateway, không chạy service thay cho team sở hữu API và không tự cấp credential cho người xem.
+The API Catalog is a catalog of metadata and contracts. It is not an API gateway, does not run services on behalf of API-owning teams, and does not issue credentials to viewers.
 
-### 2.2 Những gì Try It Out thực hiện
+### 2.2 What Try It Out Does
 
-Với OpenAPI, API Docs sử dụng Swagger UI để hiển thị operation và cho phép người dùng điền parameter, request body, authentication rồi gửi request. Request được gửi tới server URL mà OpenAPI definition chỉ định.
+For OpenAPI, API Docs uses Swagger UI to render operations and allow users to fill in parameters, request bodies, and authentication before sending requests. Requests are sent to the server URL specified in the OpenAPI definition.
 
-Kết quả hiển thị là phản hồi của lần gọi tại thời điểm thử. Nó có thể giúp kiểm tra nhanh endpoint, nhưng không chứng minh API luôn hoạt động, có SLA, chịu được tải production hoặc người dùng khác cũng có quyền tương tự.
+The displayed result is the response of that single call at that moment. It can help quickly sanity-check an endpoint, yet it does not prove the API is always up, meets an SLA, handles production load, or grants the same permissions to other users.
 
-### 2.3 Những gì quyết định quyền truy cập
+### 2.3 What Determines Access Permissions
 
-Service thật phải xác thực request và quyết định principal có được phép thực hiện operation hay không. Quyết định này có thể dựa trên access token, API key, mTLS certificate, scope, role, permission, tenant, resource ownership, network boundary hoặc quy tắc nghiệp vụ.
+The live service must authenticate requests and decide whether the principal is allowed to perform the operation. Decisions may rely on access tokens, API keys, mTLS certificates, scopes, roles, permissions, tenants, resource ownership, network boundaries, or business rules.
 
-Trường `spec.owner` trong API entity cho biết team chịu trách nhiệm về API để người khác liên hệ. Nó không phải ACL và không tự cấp quyền runtime cho thành viên của team đó.
+The `spec.owner` field on an API entity identifies the team responsible for the API as a point of contact. It is not an ACL and does not automatically grant runtime permissions to members of that team.
 
-## 3. Khai báo API entity trong Software Catalog
+## 3. Declaring an API Entity in the Software Catalog
 
-API entity sử dụng `apiVersion: backstage.io/v1alpha1` và `kind: API`. Các field quan trọng:
+An API entity uses `apiVersion: backstage.io/v1alpha1` and `kind: API`. Key fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `metadata.name` | Tên định danh API entity trong Catalog |
-| `metadata.description` | Mô tả mục đích API |
-| `spec.type` | Định dạng definition, ví dụ `openapi`, `asyncapi`, `graphql`, `grpc` |
-| `spec.lifecycle` | Trạng thái vòng đời API |
-| `spec.owner` | Team hoặc user chịu trách nhiệm |
-| `spec.system` | System mà API thuộc về, nếu có |
-| `spec.definition` | Nội dung hợp đồng API theo format đã khai báo |
+| `metadata.name` | Identifying name of the API entity in the Catalog |
+| `metadata.description` | Description of the API's purpose |
+| `spec.type` | Definition format, e.g., `openapi`, `asyncapi`, `graphql`, `grpc` |
+| `spec.lifecycle` | Lifecycle state of the API |
+| `spec.owner` | Responsible team or user |
+| `spec.system` | System to which the API belongs, if any |
+| `spec.definition` | API contract content matching the declared format |
 
-`spec.lifecycle: production` biểu thị trạng thái vòng đời do owner công bố; nó không phải health check hay cam kết SLA. Tương tự, `info.version` trong OpenAPI là phiên bản của contract được mô tả, không tự chứng minh deployment nào đang chạy phiên bản đó.
+`spec.lifecycle: production` expresses the lifecycle state declared by the owner; it is neither a health check nor an SLA guarantee. Similarly, `info.version` in OpenAPI is the version of the described contract and does not prove which deployment is running that version.
 
-Ví dụ API entity cho Payments:
+Example API entity for Payments:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -71,7 +71,7 @@ kind: API
 metadata:
   namespace: default
   name: payments-api
-  description: API tạo và tra cứu giao dịch thanh toán
+  description: API for creating and querying payment transactions
   tags:
     - payments
     - rest
@@ -85,19 +85,19 @@ spec:
     info:
       title: Payments API
       version: 1.4.0
-      description: API quản lý giao dịch thanh toán
+      description: API for managing payment transactions
     servers:
       - url: https://api.example.com/payments/v1
     paths:
       /payments:
         get:
-          summary: Liệt kê payment mà caller được phép xem
+          summary: List payments the caller is authorized to view
           operationId: listPayments
           responses:
             '200':
-              description: Danh sách payment
+              description: Payment list
         post:
-          summary: Tạo payment mới
+          summary: Create a new payment
           operationId: createPayment
           requestBody:
             required: true
@@ -115,11 +115,11 @@ spec:
                       type: string
           responses:
             '201':
-              description: Payment đã được tạo
+              description: Payment created
             '401':
-              description: Chưa xác thực
+              description: Unauthenticated
             '403':
-              description: Không đủ quyền
+              description: Insufficient permissions
     components:
       securitySchemes:
         bearerAuth:
@@ -129,13 +129,13 @@ spec:
       - bearerAuth: []
 ```
 
-`spec.definition` phải chứa definition đúng format đã chọn. Với OpenAPI, `servers` xác định base URL cho các operation. Nếu thiếu `servers`, OpenAPI widget có thể dùng origin của trang Backstage làm base URL; khi đó `Try It Out` có thể gửi request nhầm về chính Backstage.
+`spec.definition` must contain a definition in the selected format. In OpenAPI, `servers` defines the base URL for operations. If `servers` is missing, the OpenAPI widget may use the Backstage page origin as the base URL, causing `Try It Out` to send requests to Backstage itself by mistake.
 
-### 3.1 Lưu definition trong descriptor hoặc tham chiếu file
+### 3.1 Storing the Definition Inline or Referencing a File
 
-Với API nhỏ, có thể viết definition trực tiếp trong `catalog-info.yaml`. Với API lớn, nên tách OpenAPI spec thành file riêng để dễ review, validate và tái sử dụng.
+For small APIs, you can write the definition inline inside `catalog-info.yaml`. For large APIs, extract the OpenAPI spec into a separate file for easier review, validation, and reuse.
 
-Ví dụ tham chiếu file cùng repository:
+Example referencing a file in the same repository:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -150,11 +150,11 @@ spec:
     $text: ./openapi/payments.yaml
 ```
 
-Catalog hỗ trợ các placeholder như `$text`, `$json` và `$yaml` để nạp nội dung từ file hoặc URL. Nếu lấy definition từ host ngoài các integration được cấu hình, backend cần allowlist host/path qua `backend.reading.allow`. Chỉ cho phép nguồn spec đáng tin cậy; tránh trỏ definition vào URL do người dùng tùy ý cung cấp.
+The Catalog supports placeholders like `$text`, `$json`, and `$yaml` to load content from files or URLs. If fetching a definition from a host outside configured integrations, the backend must allowlist the host/path via `backend.reading.allow`. Only permit trusted spec sources; avoid pointing definitions to user-controlled arbitrary URLs.
 
-### 3.2 Liên kết Component cung cấp và tiêu thụ API
+### 3.2 Linking Components Providing and Consuming APIs
 
-Component dùng `spec.providesApis` để khai báo API mà nó cung cấp và `spec.consumesApis` để khai báo API mà nó sử dụng.
+A Component uses `spec.providesApis` to declare APIs it exposes and `spec.consumesApis` to declare APIs it uses.
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -173,24 +173,24 @@ spec:
     - fraud-score-api
 ```
 
-Các quan hệ này giúp developer nhìn được service nào cung cấp API và service nào phụ thuộc vào API. Chúng là quan hệ Catalog để khám phá dependency; chúng không tạo network route, không đăng ký client và không cấp access token.
+These relationships help developers see which service provides an API and which services depend on it. They are Catalog relations for dependency discovery; they do not create network routes, register clients, or grant access tokens.
 
-## 4. API Docs plugin và các định dạng được hiển thị
+## 4. The API Docs Plugin and Rendered Formats
 
-`@backstage/plugin-api-docs` bổ sung API Explorer và nội dung API trên trang Catalog entity. Plugin có thể hiển thị API entity ở danh sách API độc lập và tab API/Definition của entity.
+`@backstage/plugin-api-docs` adds the API Explorer and API content on Catalog entity pages. The plugin displays API entities in a standalone API list and in entity API/Definition tabs.
 
-Theo tài liệu plugin hiện hành, renderer mặc định hỗ trợ:
+Per current plugin documentation, built-in renderers support:
 
-| Định dạng | Khả năng hiển thị |
+| Format | Rendering Capability |
 |---|---|
-| OpenAPI 2 và 3 | API operations, parameters, request/response và Swagger UI |
-| AsyncAPI 2 và 3 | Mô tả message-driven/event-driven API |
+| OpenAPI 2 and 3 | API operations, parameters, request/response, and Swagger UI |
+| AsyncAPI 2 and 3 | Description of message-driven/event-driven APIs |
 | GraphQL | GraphQL schema |
-| Định dạng khác | Hiển thị dạng plain text hoặc bổ sung renderer tùy chỉnh |
+| Other formats | Rendered as plain text or extended via custom renderer |
 
-Catalog model có thể nhận `spec.type: grpc`, nhưng điều đó không có nghĩa API Docs mặc định cung cấp đầy đủ interactive gRPC client. Nếu dùng định dạng chưa có renderer, cần plugin/custom widget phù hợp hoặc công cụ chuyên dụng.
+The Catalog model accepts `spec.type: grpc`, yet that does not mean API Docs provides a full interactive gRPC client by default. If using a format without a built-in renderer, use an appropriate plugin/custom widget or specialized tool.
 
-Trong new frontend system, có thể bật extension cho API definition và danh sách API bằng cấu hình app:
+In the new frontend system, you can enable extensions for API definitions and API lists in app config:
 
 ```yaml
 app:
@@ -207,20 +207,20 @@ app:
             kind: api
 ```
 
-Với old frontend system, plugin cần được gắn vào route/API entity page theo cách cấu hình của hệ thống cũ. Hãy dùng đúng hướng dẫn theo frontend system mà Backstage app đang chạy.
+In the old frontend system, the plugin must be wired into routes/API entity pages using the legacy configuration pattern. Follow instructions appropriate for the frontend system your Backstage app runs.
 
-## 5. Try It Out gửi request tới đâu?
+## 5. Where Does Try It Out Send Requests?
 
-`Try It Out` không chỉ đọc schema. Khi người dùng thực thi một operation, Swagger UI tạo HTTP request theo OpenAPI definition:
+`Try It Out` does more than read schemas. When a user executes an operation, Swagger UI constructs an HTTP request from the OpenAPI definition:
 
-1. Chọn operation, ví dụ `GET /payments`.
-2. Nhập path/query parameter hoặc request body nếu operation cần.
-3. Cung cấp authentication nếu API yêu cầu.
-4. Swagger UI ghép base URL trong `servers` với path của operation.
-5. Browser gửi request tới endpoint đó.
-6. Response status, headers và body được hiển thị trong widget.
+1. Select an operation, e.g., `GET /payments`.
+2. Enter path/query parameters or a request body if required by the operation.
+3. Supply authentication if required by the API.
+4. Swagger UI combines the base URL in `servers` with the operation path.
+5. The browser sends the request to that endpoint.
+6. Response status, headers, and body are displayed in the widget.
 
-Ví dụ:
+Example:
 
 ```yaml
 servers:
@@ -231,48 +231,48 @@ paths:
       operationId: listPayments
 ```
 
-Request sẽ hướng tới `https://api.example.com/payments/v1/payments`. Đường dẫn này là đích request, không phải nơi Backstage lưu definition.
+The request goes to `https://api.example.com/payments/v1/payments`. This path is the request target, not where Backstage stores the definition.
 
-### 5.1 Kiểm tra base URL
+### 5.1 Checking the Base URL
 
-OpenAPI 3 sử dụng `servers`. OpenAPI 2 sử dụng `host`, `basePath` và `schemes`. AsyncAPI có server definition riêng cho broker/protocol.
+OpenAPI 3 uses `servers`. OpenAPI 2 uses `host`, `basePath`, and `schemes`. AsyncAPI has its own server definitions for brokers/protocols.
 
-Không nên dùng URL placeholder hoặc URL production thật trong mọi môi trường. Có thể quản lý definition theo môi trường hoặc cấu hình server phù hợp để tránh gửi dữ liệu thử nghiệm vào production.
+Avoid using placeholder URLs or real production URLs across every environment. Manage definitions per environment or configure appropriate servers to prevent sending test payloads to production.
 
-Nếu widget gửi request về host của Backstage, hãy kiểm tra `servers` trước. Khi không có server URL, Swagger UI có thể fallback về `window.location.origin`.
+If the widget sends requests to the Backstage host, inspect `servers` first. When no server URL is present, Swagger UI may fall back to `window.location.origin`.
 
-### 5.2 Browser phải tiếp cận được endpoint
+### 5.2 The Browser Must Be Able to Reach the Endpoint
 
-Khi Swagger UI gửi request trực tiếp từ browser, máy của người dùng phải phân giải được DNS và có network route tới endpoint. API phải phục vụ HTTPS và cho phép CORS phù hợp với origin của Backstage.
+When Swagger UI sends requests directly from the browser, the user's machine must resolve DNS and have a network route to the endpoint. The API must serve HTTPS and allow CORS for the Backstage origin.
 
-Điều này thường cần kiểm tra:
+Common checks include:
 
-- Endpoint có reachable từ laptop/browser của developer không?
-- Developer có cần VPN hoặc private network không?
-- TLS certificate có hợp lệ và được browser tin cậy không?
-- API có trả CORS headers cho origin của Backstage không?
-- Preflight request `OPTIONS` có được gateway xử lý không?
-- HTTP method và request headers có được CORS policy cho phép không?
+- Is the endpoint reachable from the developer's laptop/browser?
+- Does the developer need a VPN or private network?
+- Is the TLS certificate valid and trusted by the browser?
+- Does the API return CORS headers for the Backstage origin?
+- Are `OPTIONS` preflight requests handled by the gateway?
+- Are the HTTP methods and request headers allowed by the CORS policy?
 
-API chỉ reachable từ cluster hoặc private subnet của Backstage backend chưa chắc reachable từ browser người dùng. Nếu endpoint không thể truy cập trực tiếp, xem xét dùng proxy hoặc backend plugin.
+An API reachable from the Backstage backend's cluster or private subnet is not necessarily reachable from a user's browser. If the endpoint cannot be accessed directly, consider using a proxy or backend plugin.
 
-## 6. Phân biệt Backstage sign-in, API authentication và authorization
+## 6. Distinguishing Backstage Sign-In, API Authentication, and Authorization
 
-Đây là phần quan trọng nhất khi cho phép thử gọi API.
+This is the most critical aspect when enabling live API calls.
 
-### 6.1 Backstage sign-in xác định người đang dùng portal
+### 6.1 Backstage Sign-In Identifies the Portal User
 
-Backstage authentication xác định danh tính user/service trong hệ sinh thái Backstage. Backstage token được dùng để gọi các Backstage backend API có yêu cầu credentials.
+Backstage authentication establishes the identity of a user/service within the Backstage ecosystem. Backstage tokens are used to call Backstage backend APIs that require credentials.
 
-Token này không tự động trở thành credential hợp lệ của Payments API. API đích phải biết và tin issuer/token đó, hoặc phải có cơ chế trao đổi token phù hợp.
+This token does not automatically become a valid credential for the Payments API. The target API must recognize and trust that issuer/token, or an appropriate token exchange mechanism must exist.
 
-Backstage có thể cấu hình nhiều auth provider: một provider dùng cho sign-in và provider khác dùng để ủy quyền truy cập third-party resources. Việc cấu hình provider không tự động thêm token vào mọi request của Swagger UI.
+Backstage can configure multiple auth providers: one for sign-in and others for authorizing access to third-party resources. Configuring a provider does not automatically attach tokens to every Swagger UI request.
 
-### 6.2 API authentication xác định caller của service
+### 6.2 API Authentication Identifies the Service Caller
 
-API thật có thể yêu cầu HTTP Basic hoặc Bearer token, OAuth 2.0/OIDC access token, API key, mutual TLS, service-to-service identity hoặc signed request.
+A real API may require HTTP Basic or Bearer tokens, OAuth 2.0/OIDC access tokens, API keys, mutual TLS, service-to-service identities, or signed requests.
 
-OpenAPI mô tả cơ chế này trong `components.securitySchemes` và `security`. Ví dụ Bearer token:
+OpenAPI describes this mechanism in `components.securitySchemes` and `security`. Bearer token example:
 
 ```yaml
 components:
@@ -284,7 +284,7 @@ security:
   - bearerAuth: []
 ```
 
-Ví dụ OAuth2 Authorization Code:
+OAuth2 Authorization Code example:
 
 ```yaml
 components:
@@ -296,66 +296,66 @@ components:
           authorizationUrl: https://identity.example.com/oauth2/authorize
           tokenUrl: https://identity.example.com/oauth2/token
           scopes:
-            payments.read: Đọc payment
-            payments.write: Tạo payment
+            payments.read: Read payments
+            payments.write: Create payments
 security:
   - paymentsOAuth:
       - payments.read
 ```
 
-Các khai báo này giúp Swagger UI biết API mong đợi kiểu credential và scope nào. Chúng không tạo OAuth client, không tự cấp scope cho user và không thay đổi policy của service.
+These declarations tell Swagger UI which credential type and scopes the API expects. They do not create an OAuth client, grant scopes to users, or alter service policies.
 
-Để bật OAuth2 Authorization Code flow trong Swagger UI, cần cấu hình OAuth client với redirect URI, grant type và scopes phù hợp. Plugin README cũng hướng dẫn đặt file `oauth2-redirect.html` trong `app/public` và điều chỉnh Content Security Policy theo yêu cầu triển khai. Phải đăng ký đúng redirect URI cho từng môi trường Backstage.
+To enable the OAuth2 Authorization Code flow in Swagger UI, configure an OAuth client with appropriate redirect URIs, grant types, and scopes. The plugin README also instructs placing `oauth2-redirect.html` in `app/public` and adjusting Content Security Policy per deployment needs. Register the exact redirect URI for each Backstage environment.
 
-### 6.3 Authorization quyết định caller được làm gì
+### 6.3 Authorization Decides What the Caller Can Do
 
-Sau khi request được xác thực, service hoặc API gateway vẫn phải kiểm tra quyền:
+Once a request is authenticated, the service or API gateway still checks permissions:
 
-- Caller có scope `payments.read` không?
-- Caller có quyền tạo payment không?
-- Caller có được truy cập payment thuộc tenant này không?
-- Caller có được gọi endpoint ở môi trường production không?
-- Operation có cần approval hoặc step-up authentication không?
+- Does the caller have the `payments.read` scope?
+- Does the caller have permission to create payments?
+- Is the caller authorized to access payments belonging to this tenant?
+- Is the caller permitted to hit the production endpoint?
+- Does the operation require approval or step-up authentication?
 
-`spec.owner`, `spec.lifecycle`, API tags và Catalog relation không thay thế các kiểm tra này. Một người có quyền xem API definition không mặc nhiên có quyền gọi API; người gọi được API cũng có thể chỉ được thực hiện một tập con operations.
+`spec.owner`, `spec.lifecycle`, API tags, and Catalog relations do not replace these checks. Someone permitted to view an API definition is not implicitly authorized to invoke it; an authorized caller may also be restricted to a subset of operations.
 
-### 6.4 Không nhúng secret vào Catalog hoặc frontend
+### 6.4 Never Embed Secrets in the Catalog or Frontend
 
-Không đặt API key, password, private key hoặc access token dài hạn trong:
+Never place API keys, passwords, private keys, or long-lived access tokens in:
 
-- `catalog-info.yaml` hoặc `spec.definition`.
-- OpenAPI example, default value hoặc example request.
-- File cấu hình frontend được build và phân phối cho browser.
-- `requestInterceptor` dùng chung một secret tĩnh cho mọi người dùng.
-- Query string hoặc URL có thể xuất hiện trong browser history/log.
+- `catalog-info.yaml` or `spec.definition`.
+- OpenAPI examples, default values, or example requests.
+- Frontend configuration files built and shipped to the browser.
+- A `requestInterceptor` sharing a static secret across all users.
+- Query strings or URLs that could appear in browser history/logs.
 
-OpenAPI nên mô tả security scheme và ví dụ giả. Credential thực cần được lấy qua OAuth flow, user delegation hoặc backend secret store theo thiết kế bảo mật của tổ chức.
+OpenAPI should describe security schemes and dummy examples. Real credentials must be obtained via OAuth flows, user delegation, or a backend secret store per your organization's security architecture.
 
-## 7. Chọn cách gọi API: trực tiếp, proxy hay backend plugin
+## 7. Choosing How to Call an API: Direct, Proxy, or Backend Plugin
 
-Có ba hướng phổ biến khi frontend Backstage cần gọi một API đang tồn tại. Quyết định dựa trên network, CORS, credential và logic authorization.
+There are three common patterns when the Backstage frontend needs to call an existing API. The choice depends on network reachability, CORS, credentials, and authorization logic.
 
-| Cách gọi | Request đi từ đâu? | Phù hợp khi | Điểm cần kiểm soát |
+| Method | Where Does the Request Travel? | Suitable When | What Must Be Controlled |
 |---|---|---|---|
-| Direct browser request | Browser của user tới API | API public/reachable, HTTPS, CORS đúng, không cần secret tĩnh | CORS, network của user, OAuth và token exposure |
-| Backstage proxy | Browser tới Backstage backend, backend proxy tới API | API nội bộ, không có CORS hoặc cần một ingress chung | Proxy auth, allowed methods/headers, target auth |
-| Custom backend plugin | Browser tới Backstage backend plugin, plugin gọi service | Cần token exchange, per-user authorization, mTLS, aggregation hoặc audit | Permission checks, validation, secret storage và logging |
+| Direct browser request | User's browser to API | Public/reachable API, HTTPS, proper CORS, no static secrets needed | CORS, user network, OAuth, and token exposure |
+| Backstage proxy | Browser to Backstage backend, backend proxies to API | Internal API, lacks CORS, or needs a common ingress | Proxy auth, allowed methods/headers, target auth |
+| Custom backend plugin | Browser to Backstage backend plugin, plugin calls service | Requires token exchange, per-user authorization, mTLS, aggregation, or auditing | Permission checks, validation, secret storage, and logging |
 
-### 7.1 Gọi trực tiếp từ browser
+### 7.1 Direct Calls from the Browser
 
-Đây là lựa chọn đơn giản khi API được thiết kế để browser gọi trực tiếp:
+This is the simplest option when the API is designed for direct browser calls:
 
-- API có HTTPS và CORS policy rõ ràng.
-- Endpoint reachable từ máy người dùng.
-- Không cần chia sẻ service secret giữa các user.
-- API tự xác thực và authorization từng request.
-- OAuth token có thể được browser lấy an toàn theo flow đã cấu hình.
+- The API serves HTTPS with a clear CORS policy.
+- The endpoint is reachable from users' machines.
+- No service secret needs to be shared among users.
+- The API authenticates and authorizes every request itself.
+- OAuth tokens can be safely obtained by the browser via the configured flow.
 
-Nếu browser báo CORS error, Backstage không thể bỏ qua chính sách bảo mật của browser bằng cách chỉ sửa OpenAPI definition.
+If the browser reports a CORS error, Backstage cannot bypass browser security policies merely by editing the OpenAPI definition.
 
-### 7.2 Dùng Backstage proxy cho API nội bộ
+### 7.2 Using the Backstage Proxy for Internal APIs
 
-Backstage backend có plugin proxy để frontend gọi downstream service qua một route dưới backend. Ví dụ cấu hình chỉ cho phép GET:
+The Backstage backend includes a proxy plugin allowing the frontend to call downstream services through a backend route. Example configuration permitting only GET:
 
 ```yaml
 proxy:
@@ -368,24 +368,24 @@ proxy:
         - GET
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Browser gọi endpoint proxy trên Backstage backend.
-- Proxy chuyển tiếp request tới Payments service.
-- `credentials: require` yêu cầu caller có Backstage user hoặc service credentials; các credentials này không tự được forward tới upstream.
-- `allowedMethods: [GET]` giới hạn proxy ở read-only HTTP method.
+- The browser calls the proxy endpoint on the Backstage backend.
+- The proxy forwards the request to the Payments service.
+- `credentials: require` requires the caller to hold Backstage user or service credentials; these credentials are not automatically forwarded upstream.
+- `allowedMethods: [GET]` restricts the proxy to read-only HTTP methods.
 
-Các chế độ credentials cần phân biệt:
+Credential modes to distinguish:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `require` | Caller phải có Backstage credentials; không forward chúng tới upstream |
-| `forward` | Caller phải có Backstage credentials và proxy forward chúng tới upstream |
-| `dangerously-allow-unauthenticated` | Proxy không yêu cầu Backstage credentials; upstream vẫn có thể tự xác thực |
+| `require` | Caller must present Backstage credentials; does not forward them upstream |
+| `forward` | Caller must present Backstage credentials and proxy forwards them upstream |
+| `dangerously-allow-unauthenticated` | Proxy does not require Backstage credentials; upstream may still authenticate itself |
 
-Nếu upstream cần Authorization header riêng, cần cấu hình rõ header được phép forward. Proxy mặc định chỉ chuyển tiếp một tập header an toàn; có thể dùng `allowedHeaders` để cho phép `Authorization` khi thật sự cần.
+If upstream needs a specific `Authorization` header, explicitly configure which headers may be forwarded. By default, the proxy forwards only a safe subset of headers; use `allowedHeaders` to permit `Authorization` when genuinely required.
 
-Ví dụ cấu hình một static upstream token:
+Example configuring a static upstream token:
 
 ```yaml
 proxy:
@@ -399,38 +399,38 @@ proxy:
         Authorization: Bearer ${PAYMENTS_READ_TOKEN}
 ```
 
-Đây là danh tính service dùng chung ở upstream. Mọi caller được phép dùng route có thể khiến proxy sử dụng token đó. Vì vậy chỉ dùng với scope tối thiểu, giới hạn method/path, giới hạn caller và không dùng cấu hình này để giả lập quyền riêng của từng user. Nếu cần phân quyền theo người gọi, hãy xác thực user và ủy quyền tại backend plugin hoặc để upstream nhận token delegated của user.
+This creates a shared service identity upstream. Any caller permitted to hit the route causes the proxy to use that token. Therefore, only use minimal scopes, restrict methods/paths, restrict callers, and never use this configuration to impersonate per-user privileges. If per-caller authorization is required, authenticate the user and authorize inside a backend plugin or have upstream accept delegated user tokens.
 
-`credentials: require` chỉ bảo vệ route proxy bằng Backstage credentials. Nó không tự kiểm tra người gọi có quyền đọc payment cụ thể ở upstream. Không bật `dangerously-allow-unauthenticated` chỉ để khắc phục lỗi 401/403.
+`credentials: require` only protects the proxy route with Backstage credentials. It does not verify that the caller is authorized to read specific payments upstream. Never enable `dangerously-allow-unauthenticated` just to work around 401/403 errors.
 
-### 7.3 Khi nào cần custom backend plugin?
+### 7.3 When Is a Custom Backend Plugin Needed?
 
-Dùng backend plugin khi integration cần logic vượt quá proxy tĩnh:
+Use a backend plugin when integration logic goes beyond static proxying:
 
-- Đổi Backstage user identity sang token của downstream service.
-- Gọi OAuth token exchange hoặc service-to-service authentication.
-- Giữ secret, certificate hoặc private key ở backend.
-- Kiểm tra Backstage permission trước khi thực hiện operation.
-- Áp dụng tenant/resource authorization theo user.
-- Validate request body, giới hạn endpoint hoặc lọc dữ liệu response.
-- Thêm audit, rate limit, caching, retry và circuit breaker.
-- Kết nối protocol hoặc network mà browser không thể truy cập.
+- Exchanging a Backstage user identity for a downstream service token.
+- Calling OAuth token exchange or service-to-service authentication.
+- Keeping secrets, certificates, or private keys on the backend.
+- Checking Backstage permissions before executing an operation.
+- Enforcing per-user tenant/resource authorization.
+- Validating request bodies, restricting endpoints, or filtering response data.
+- Adding auditing, rate limiting, caching, retries, and circuit breakers.
+- Connecting to protocols or networks inaccessible to browsers.
 
-Backend plugin cần xác thực caller và kiểm tra quyền ở từng operation. Không coi việc request đi qua backend là đủ an toàn nếu route không có permission policy.
+A backend plugin must authenticate callers and check permissions on every operation. Do not treat routing through the backend as sufficient security if routes lack permission policies.
 
-## 8. Giới hạn Try It Out theo mức rủi ro
+## 8. Restricting Try It Out by Risk Level
 
-Try It Out có thể thực thi GET, POST, PUT, PATCH hoặc DELETE nếu OpenAPI definition và Swagger UI cho phép. Một thao tác thử có thể tạo dữ liệu thật hoặc làm thay đổi trạng thái service.
+Try It Out can execute GET, POST, PUT, PATCH, or DELETE if permitted by the OpenAPI definition and Swagger UI. A test action can create real data or mutate service state.
 
-| Mức rủi ro | Ví dụ | Khuyến nghị |
+| Risk Level | Example | Recommendation |
 |---|---|---|
-| Read-only | GET danh sách hoặc chi tiết | Có thể cho phép với dữ liệu test phù hợp |
-| Tạo dữ liệu | POST tạo payment | Chỉ dùng sandbox/test tenant, payload giả |
-| Thay đổi dữ liệu | PUT/PATCH cập nhật payment | Cần scope hẹp và dữ liệu có thể khôi phục |
-| Xóa dữ liệu | DELETE payment | Tắt trong portal chung hoặc yêu cầu quy trình riêng |
-| Hành động tài chính/thực thi | Capture, refund, transfer | Không bật thử trên production; dùng sandbox và approval |
+| Read-only | GET list or details | May be allowed with suitable test data |
+| Data creation | POST create payment | Only use sandbox/test tenant and dummy payloads |
+| Data modification | PUT/PATCH update payment | Requires narrow scopes and recoverable data |
+| Data deletion | DELETE payment | Disable in shared portals or require separate process |
+| Financial/execution action | Capture, refund, transfer | Never enable testing against production; use sandbox and approvals |
 
-API Docs cho phép tùy chỉnh `supportedSubmitMethods` của OpenAPI widget. Có thể chỉ cho phép một số method:
+API Docs supports customizing `supportedSubmitMethods` on the OpenAPI widget. You can restrict it to specific methods:
 
 ```tsx
 const supportedSubmitMethods = ['get', 'head'];
@@ -452,162 +452,162 @@ const definitionWidgets = defaultDefinitionWidgets().map(widget => {
 });
 ```
 
-Đoạn code là phần cấu hình widget trong `apiDocsConfigRef` factory của app. Danh sách rỗng sẽ tắt `Try It Out` cho OpenAPI widget. Việc ẩn hoặc giới hạn method trong UI chỉ giảm khả năng thao tác nhầm; service vẫn phải enforce authorization ở server.
+This snippet belongs to the app's `apiDocsConfigRef` factory widget configuration. An empty array disables `Try It Out` on the OpenAPI widget. Hiding or restricting methods in the UI only reduces accidental actions; the service must still enforce server-side authorization.
 
-### 8.1 Thiết kế môi trường thử nghiệm
+### 8.1 Designing a Test Environment
 
-- Ưu tiên sandbox API và test tenant.
-- Dùng dữ liệu giả, tránh thông tin khách hàng thật.
-- Cấp OAuth scope chỉ đọc nếu bài tập chỉ cần GET.
-- Giới hạn rate và quota để tránh test gây tải.
-- Dùng idempotency key cho operation tạo dữ liệu nếu API hỗ trợ.
-- Có cơ chế reset/cleanup dữ liệu test.
-- Không cho phép browser lưu credential dùng chung hoặc secret dài hạn.
+- Prefer sandbox APIs and test tenants.
+- Use synthetic data; avoid real customer data.
+- Issue read-only OAuth scopes if exercises only require GET.
+- Enforce rate limits and quotas so tests do not cause load issues.
+- Use idempotency keys for creation operations if supported by the API.
+- Maintain mechanisms to reset/clean up test data.
+- Never allow browsers to store shared credentials or long-lived secrets.
 
-## 9. Phân biệt API entity với Catalog REST API
+## 9. Distinguishing API Entities from the Catalog REST API
 
-Có hai khái niệm dễ bị gọi chung là “Catalog API”:
+Two different things are often casually called "Catalog API":
 
-1. **API entity:** một entity có `kind: API` mô tả interface của một service, ví dụ Payments API.
-2. **Software Catalog REST API:** endpoint của Backstage backend để đọc/query entity metadata, ví dụ `/api/catalog/entities/by-query`.
+1. **API entity:** an entity with `kind: API` describing a service's interface, e.g., Payments API.
+2. **Software Catalog REST API:** Backstage backend endpoints for reading/querying entity metadata, e.g., `/api/catalog/entities/by-query`.
 
-Software Catalog REST API phục vụ việc tích hợp với Catalog metadata. Nó không phải endpoint của Payments service. Khi gọi Catalog REST API, client cần dùng Backstage backend URL và credentials theo policy của Backstage. Khi gọi Payments API, client cần dùng base URL và authentication do Payments service yêu cầu.
+The Software Catalog REST API is for integrating with Catalog metadata. It is not the Payments service endpoint. When calling the Catalog REST API, clients must use the Backstage backend URL and credentials per Backstage policies. When calling the Payments API, clients must use the base URL and authentication required by the Payments service.
 
-Ví dụ query Catalog entities:
+Example querying Catalog entities:
 
 ```http
 GET /api/catalog/entities/by-query?filter=kind=API
 Authorization: Bearer <BACKSTAGE_TOKEN>
 ```
 
-Đây là request tới Backstage Catalog backend. Trong khi:
+This is a request to the Backstage Catalog backend. In contrast:
 
 ```http
 GET https://api.example.com/payments/v1/payments
 Authorization: Bearer <PAYMENTS_API_ACCESS_TOKEN>
 ```
 
-là request tới Payments API thật. Hai token có thể có issuer, audience, scope và cách kiểm tra hoàn toàn khác nhau.
+is a request to the live Payments API. The two tokens may have completely different issuers, audiences, scopes, and validation logic.
 
-## 10. Quy trình kiểm tra trước khi bật Try It Out
+## 10. Checklist Before Enabling Try It Out
 
-Thực hiện theo trình tự sau để tìm lỗi đúng lớp:
+Follow this sequence to isolate failures to the right layer:
 
-1. **Catalog entity:** xác nhận API entity tồn tại, owner, lifecycle và definition đúng.
-2. **Definition:** validate OpenAPI; kiểm tra path, method, schema, response và security scheme.
-3. **Server URL:** xác nhận `servers` trỏ tới đúng môi trường.
-4. **Network:** kiểm tra browser có DNS, VPN, route và TLS tới host đó không.
-5. **CORS:** kiểm tra preflight và các header/method cần thiết.
-6. **Authentication:** lấy credential đúng loại, audience và scope.
-7. **Authorization:** dùng principal thử nghiệm để xác minh policy tại service.
-8. **Try It Out:** gửi request read-only hoặc sandbox trước.
-9. **Service logs:** đối chiếu request ID, principal, route, response status và audit.
-10. **Governance:** giới hạn method, environment và nhóm user được phép thử.
+1. **Catalog entity:** confirm the API entity exists with valid owner, lifecycle, and definition.
+2. **Definition:** validate OpenAPI; check paths, methods, schemas, responses, and security schemes.
+3. **Server URL:** confirm `servers` points to the right environment.
+4. **Network:** verify the browser has DNS, VPN, route, and TLS access to the host.
+5. **CORS:** check preflight requests and required headers/methods.
+6. **Authentication:** obtain credentials of the right type, audience, and scope.
+7. **Authorization:** use a test principal to verify service policies.
+8. **Try It Out:** test read-only or sandbox requests first.
+9. **Service logs:** correlate request ID, principal, route, response status, and audit logs.
+10. **Governance:** restrict methods, environments, and permitted user groups.
 
-Một lần thử thành công chỉ xác nhận request cụ thể đã được chấp nhận trong điều kiện cụ thể. Nó không chứng minh mọi operation, mọi user hoặc mọi môi trường đều được phép.
+A single successful test only proves that specific request was accepted under specific conditions. It does not prove every operation, every user, or every environment is permitted.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| API entity có trong Catalog nhưng không có Definition tab | API Docs extension chưa được bật hoặc entity không phải kind API | Kiểm tra plugin và entity page extensions |
-| API definition hiển thị dạng text | Format chưa có renderer mặc định | Dùng OpenAPI/AsyncAPI/GraphQL được hỗ trợ hoặc custom renderer |
-| Try It Out gọi nhầm host Backstage | OpenAPI thiếu `servers` | Khai báo đúng server base URL |
-| Browser báo CORS error | Upstream chưa cho phép origin/method/header | Cấu hình CORS tại API gateway/service hoặc dùng proxy |
-| Browser không resolve host | API chỉ có DNS/private route trong cluster | Dùng VPN, proxy hoặc backend plugin |
-| Lỗi certificate | TLS chain không được browser tin cậy hoặc hostname không khớp | Sửa certificate và hostname; không tắt kiểm tra TLS |
-| 401 Unauthorized | Thiếu token, token hết hạn, sai issuer/audience hoặc sai auth scheme | Kiểm tra security scheme và token flow |
-| 403 Forbidden | Caller đã xác thực nhưng thiếu scope/role/resource permission | Kiểm tra policy tại API gateway/service |
-| Backstage login rồi nhưng API vẫn 401 | Backstage token không được upstream chấp nhận | Cấu hình delegated OAuth hoặc backend token exchange |
-| Proxy trả 401 | Caller thiếu Backstage credentials hoặc proxy policy không phù hợp | Kiểm tra proxy credentials mode và backend auth |
-| Proxy trả 403 | Method bị chặn hoặc upstream từ chối quyền | Kiểm tra allowedMethods và service policy |
-| POST body bị mất qua proxy | Request body đã được middleware tiêu thụ trước proxy | Xem xét proxy.reviveConsumedRequestBodies và Content-Type |
-| GET được nhưng POST/DELETE bị chặn | supportedSubmitMethods hoặc allowedMethods chỉ cho read | Kiểm tra giới hạn ở UI và proxy; vẫn giữ server-side policy |
-| Definition lấy từ URL không load | Host chưa được allowlist trong backend reading | Kiểm tra backend.reading.allow và integration |
-| Response hiển thị dữ liệu khác user mong đợi | Dùng shared service token hoặc upstream không nhận user identity | Chuyển sang per-user delegated authorization |
-| API owner không được phép thao tác | Catalog owner chỉ là metadata trách nhiệm | Cấp quyền tại API gateway/service theo policy thực tế |
+| API entity in Catalog but missing Definition tab | API Docs extension not enabled or entity is not kind API | Check plugin and entity page extensions |
+| API definition renders as plain text | Format lacks a built-in renderer | Use supported OpenAPI/AsyncAPI/GraphQL or add a custom renderer |
+| Try It Out targets Backstage host | OpenAPI missing `servers` | Declare the correct server base URL |
+| Browser reports CORS error | Upstream does not allow origin/method/header | Configure CORS on API gateway/service or use proxy |
+| Browser cannot resolve host | API only has DNS/private route inside cluster | Use VPN, proxy, or backend plugin |
+| Certificate error | TLS chain untrusted by browser or hostname mismatch | Fix certificate and hostname; never disable TLS verification |
+| 401 Unauthorized | Missing token, expired token, wrong issuer/audience, or wrong auth scheme | Check security scheme and token flow |
+| 403 Forbidden | Caller authenticated but lacks scope/role/resource permission | Check policy on API gateway/service |
+| Logged into Backstage yet API returns 401 | Backstage token not accepted upstream | Configure delegated OAuth or backend token exchange |
+| Proxy returns 401 | Caller lacks Backstage credentials or proxy policy mismatch | Check proxy credentials mode and backend auth |
+| Proxy returns 403 | Method blocked or upstream denied permission | Check `allowedMethods` and service policy |
+| POST body lost through proxy | Request body consumed by middleware before proxy | Review `proxy.reviveConsumedRequestBodies` and `Content-Type` |
+| GET works but POST/DELETE blocked | `supportedSubmitMethods` or `allowedMethods` restricted to read | Check UI and proxy limits; keep server-side policy |
+| Definition from URL fails to load | Host not allowlisted in backend reading | Check `backend.reading.allow` and integrations |
+| Response shows data for unexpected user | Shared service token used or upstream ignores user identity | Switch to per-user delegated authorization |
+| API owner cannot execute operations | Catalog owner is only accountability metadata | Grant access at API gateway/service per actual policy |
 
-## 12. Bài thực hành: mô tả và thử gọi Payments API an toàn
+## 12. Practice Lab: Describing and Safely Testing Payments API
 
-### Bối cảnh
+### Context
 
-DEVOPS_BACKSTAGE quản lý Component `payments-service` và API entity `payments-api`. Team muốn developer xem hợp đồng API, thử endpoint GET trong sandbox và hiểu vì sao thao tác POST cần quyền riêng.
+DEVOPS_BACKSTAGE manages Component `payments-service` and API entity `payments-api`. The team wants developers to view the API contract, test the GET endpoint in a sandbox, and understand why POST operations require separate permissions.
 
-### Phần A — Tạo API entity
+### Part A — Create the API Entity
 
-1. Tạo API entity với `kind: API` và `spec.type: openapi`.
-2. Khai báo owner, lifecycle, system và definition.
-3. Khai báo `servers` trỏ tới sandbox URL.
-4. Thêm security scheme Bearer/OAuth2 theo yêu cầu sandbox.
-5. Liên kết Component bằng `providesApis`.
+1. Create an API entity with `kind: API` and `spec.type: openapi`.
+2. Declare owner, lifecycle, system, and definition.
+3. Declare `servers` pointing to the sandbox URL.
+4. Add Bearer/OAuth2 security schemes as required by the sandbox.
+5. Link the Component via `providesApis`.
 
-### Phần B — Hiển thị trong API Docs
+### Part B — Display in API Docs
 
-1. Bật API Definition extension cho API entity.
-2. Bật API list hoặc API explorer nếu app cần.
-3. Mở API entity trong Catalog và kiểm tra definition.
-4. Xác minh các operation và base URL được hiển thị đúng.
-5. Kiểm tra Try It Out chỉ cho phép GET/HEAD ở môi trường thực hành.
+1. Enable the API Definition extension for API entities.
+2. Enable the API list or API Explorer if needed by the app.
+3. Open the API entity in the Catalog and inspect the definition.
+4. Verify operations and base URL render accurately.
+5. Confirm Try It Out only permits GET/HEAD in the lab environment.
 
-### Phần C — Thử request
+### Part C — Test Requests
 
-1. Mở `GET /payments`.
-2. Cấp access token sandbox có scope `payments.read`.
-3. Gửi request với query parameter hợp lệ.
-4. Xác minh response status, body và request ID.
-5. Thử request khi không có token để quan sát 401.
-6. Thử token không có scope phù hợp để quan sát 403 nếu sandbox có policy tương ứng.
+1. Open `GET /payments`.
+2. Provide a sandbox access token with scope `payments.read`.
+3. Send a request with valid query parameters.
+4. Verify response status, body, and request ID.
+5. Test without a token to observe `401`.
+6. Test with a token lacking the appropriate scope to observe `403` if enforced by the sandbox.
 
-### Phần D — Kiểm tra POST
+### Part D — Verify POST
 
-1. Mô tả `POST /payments` trong OpenAPI.
-2. Giữ operation POST ở chế độ sandbox.
-3. Chỉ bật method này khi có test tenant và scope `payments.write`.
-4. Gửi payload giả theo schema.
-5. Xác minh service audit ghi đúng principal và kết quả.
-6. Xóa hoặc reset dữ liệu thử theo quy trình sandbox.
+1. Describe `POST /payments` in OpenAPI.
+2. Keep the POST operation restricted to sandbox mode.
+3. Enable this method only with a test tenant and scope `payments.write`.
+4. Send a dummy payload matching the schema.
+5. Verify service audit logs record the right principal and outcome.
+6. Delete or reset test data per sandbox procedures.
 
-### Phần E — So sánh direct request và proxy
+### Part E — Compare Direct Request vs. Proxy
 
-| Kiểm tra | Direct browser | Backstage proxy |
+| Check | Direct Browser | Backstage Proxy |
 |---|---|---|
-| Browser cần reach API host | Có | Không cần reach upstream trực tiếp |
-| CORS tại upstream | Cần cấu hình | Có thể xử lý tại proxy |
-| Backstage credentials | Không tự động trở thành API token | Có thể yêu cầu ở proxy route |
-| Secret upstream | Không nên đưa vào browser | Có thể giữ ở backend nhưng phải giới hạn route |
-| Authorization theo user | API cần nhận user token phù hợp | Cần forward/delegate hoặc backend plugin kiểm tra |
-| Network nội bộ | Browser phải có VPN/route | Backend cần có route tới upstream |
+| Browser needs to reach API host | Yes | Does not need to reach upstream directly |
+| Upstream CORS | Must be configured | Can be handled at proxy |
+| Backstage credentials | Do not automatically become API tokens | Can be required on proxy route |
+| Upstream secret | Never put in browser | Can stay on backend, though route must be restricted |
+| Per-user authorization | API must receive proper user token | Must forward/delegate or check in backend plugin |
+| Internal network | Browser needs VPN/route | Backend needs route to upstream |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Tạo được API entity với definition hợp lệ.
-- Liên kết Component cung cấp API đúng.
-- Hiểu API Catalog chỉ mô tả contract và quan hệ.
-- Biết Try It Out gửi request tới server được mô tả.
-- Kiểm tra được HTTPS, CORS, network và server URL.
-- Phân biệt Backstage sign-in với API authentication.
-- Giải thích được 401 và 403.
-- Không đặt secret vào Catalog hoặc frontend.
-- Giới hạn được methods thử gọi theo môi trường.
-- Biết khi nào cần proxy hoặc backend plugin.
-- Service thật vẫn enforce authorization ở server.
+- Successfully creates an API entity with a valid definition.
+- Properly links the providing Component.
+- Understands the API Catalog only describes contracts and relations.
+- Knows Try It Out sends requests to the described server.
+- Can verify HTTPS, CORS, network, and server URL.
+- Distinguishes Backstage sign-in from API authentication.
+- Can explain `401` and `403`.
+- Never places secrets in the Catalog or frontend.
+- Can restrict allowed test methods per environment.
+- Knows when a proxy or backend plugin is needed.
+- Live services still enforce server-side authorization.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. API entity khác API endpoint đang chạy như thế nào?
-2. `spec.definition` và `servers` có vai trò gì?
-3. `Try It Out` gửi request từ browser hay từ Catalog backend?
-4. Vì sao thiếu `servers` có thể khiến request đi về origin Backstage?
-5. Vì sao API definition có security scheme mà vẫn có thể trả 401?
-6. Khác biệt giữa authentication và authorization là gì?
-7. Vì sao `spec.owner` không tự cấp quyền gọi API?
-8. Khi nào cần dùng Backstage proxy?
-9. Vì sao `credentials: require` không có nghĩa upstream đã xác thực user?
-10. Cách nào để tắt Try It Out hoặc giới hạn HTTP methods?
-11. Vì sao không nên đưa API key dùng chung vào requestInterceptor?
-12. Catalog REST API khác Payments API thật ở đâu?
+1. How does an API entity differ from a running API endpoint?
+2. What roles do `spec.definition` and `servers` play?
+3. Does `Try It Out` send requests from the browser or from the Catalog backend?
+4. Why can omitting `servers` send requests to the Backstage origin?
+5. Why can an API definition with a security scheme still return `401`?
+6. What is the difference between authentication and authorization?
+7. Why does `spec.owner` not automatically grant API call permissions?
+8. When should you use the Backstage proxy?
+9. Why does `credentials: require` not mean the upstream has authenticated the user?
+10. How can you disable Try It Out or restrict HTTP methods?
+11. Why should a shared API key never be placed inside `requestInterceptor`?
+12. Where does the Catalog REST API differ from the live Payments API?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage — API Documentation plugin](https://github.com/backstage/backstage/tree/master/plugins/api-docs)
@@ -620,5 +620,4 @@ DEVOPS_BACKSTAGE quản lý Component `payments-service` và API entity `payment
 - [Swagger UI — Configuration](https://swagger.io/docs/open-source-tools/swagger-ui/usage/configuration/)
 - [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS)
 
-> **Lưu ý phiên bản:** API Docs extension, renderer, Swagger UI configuration và frontend wiring có thể khác giữa new frontend system, old frontend system và phiên bản plugin. Các ví dụ proxy là cấu hình backend tổng quát; cần kiểm tra target, credential mode, allowed headers/methods và policy của API gateway trong môi trường triển khai. Ví dụ chỉ mô tả request sandbox; không dùng Try It Out để thao tác dữ liệu production nếu chưa có kiểm soát phù hợp. Bài này tập trung vào phân biệt contract, thử gọi và quyền truy cập; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version Note:** API Docs extensions, renderers, Swagger UI configuration, and frontend wiring may differ across the new frontend system, old frontend system, and plugin versions. Proxy examples show generic backend configuration; check target, credential mode, allowed headers/methods, and API gateway policies in your deployment environment. Examples illustrate sandbox requests only; never use Try It Out to mutate production data without appropriate controls. This lesson focuses on distinguishing contracts, test calls, and access permissions; specialized Content QA review has not been performed yet.

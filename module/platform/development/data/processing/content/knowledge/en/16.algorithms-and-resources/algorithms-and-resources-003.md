@@ -1,65 +1,65 @@
-# Phân biệt xử lý một lượt với cần đọc lại dữ liệu
+# Distinguishing Single-Pass Processing from Re-Reading Data
 
-Trong pipeline **DATA_PROCESSING**, hai giải pháp có thể tạo ra **cùng một kết quả** nhưng dùng lượng bộ nhớ, I/O, CPU và thời gian rất khác nhau. Ví dụ, để tính tổng doanh thu, chương trình có thể vừa đọc từng giao dịch vừa cộng tiền. Ngược lại, để chuẩn hóa **từng** giao dịch theo trung bình của **toàn bộ** tập dữ liệu, chương trình phải biết trung bình cuối cùng trước khi xuất kết quả chính xác: hoặc lưu các giao dịch, hoặc đọc lại nguồn, hoặc chọn một giao thức phát kết quả có thể cập nhật.
+In **DATA_PROCESSING** pipelines, two solutions can produce **the exact same result** while consuming vastly different amounts of memory, I/O, CPU, and time. For instance, to compute total revenue, a program can add amounts as it reads each transaction. Conversely, to normalize **every** transaction against the mean of the **entire** dataset, the program must know the final mean before emitting accurate outputs: it must either buffer the transactions, re-read the source, or adopt an output protocol that allows provisional updates.
 
-Sự khác nhau đó là trọng tâm của bài **“Phân biệt xử lý một lượt với cần đọc lại dữ liệu”** trong chương **Thuật toán và tài nguyên**. Nó ảnh hưởng trực tiếp đến cách sử dụng Java Collections và Stream API, thiết kế batch/streaming/phân tán, giới hạn bộ nhớ, checkpoint, cửa sổ thời gian, backpressure, lỗi và khả năng kiểm chứng kết quả.
+That distinction is the focus of **"Distinguishing Single-Pass Processing from Re-Reading Data"** in the **Algorithms and Resources** chapter. It directly shapes how you use Java Collections and the Stream API, design batch/streaming/distributed pipelines, and manage memory limits, checkpoints, time windows, backpressure, errors, and result verification.
 
-Bài học sẽ phân biệt **số lượt quét dữ liệu** (*passes*), **số giai đoạn của pipeline** (*stages*), **lượng trạng thái giữ lại** (*state*) và **khả năng đọc lại nguồn** (*replayability*). Đây là các khía cạnh liên quan nhưng không thể dùng thay cho nhau.
+This lesson separates **source scans** (*passes*), **pipeline stages**, **retained state**, and **source replayability**. These are related dimensions, but they are not interchangeable.
 
-## 1. Một lượt và nhiều lượt: định nghĩa chính xác
+## 1. Single-Pass vs Multi-Pass: Precise Definitions
 
-Một **lượt đọc/quét** (*pass*) là quá trình đi qua các phần tử của một tập dữ liệu hoặc nguồn theo phạm vi xác định. Trong một thuật toán **one-pass**, mỗi phần tử thường chỉ cần được quan sát một lần để xây dựng trạng thái hoặc kết quả mong muốn.
+A **pass** is a traversal over the elements of a dataset or source within a defined scope. In a **one-pass** algorithm, each element typically needs to be observed only once to build the desired state or output.
 
 ~~~text
 One-pass:
 
-Nguồn:       e1 ─ e2 ─ e3 ─ e4 ─ e5 ─ ... ─ eN
+Source:      e1 ─ e2 ─ e3 ─ e4 ─ e5 ─ ... ─ eN
               │    │    │    │    │          │
               v    v    v    v    v          v
-          cập nhật accumulator / trạng thái
+           update accumulator / state
                           │
                           v
-                     Kết quả cuối
+                     Final result
 ~~~
 
-Một thuật toán **two-pass** có thể đọc dữ liệu lần thứ nhất để tính thống kê hoặc xây dựng metadata, rồi đọc lần thứ hai để áp dụng thống kê đó:
+A **two-pass** algorithm may read the data once to compute summary statistics or metadata, and then read it a second time to apply those statistics:
 
 ~~~text
 Two-pass:
 
-Lượt 1:   e1 → e2 → ... → eN  →  Tính global mean = μ
+Pass 1:   e1 → e2 → ... → eN  →  Compute global mean = μ
                                            │
-Lượt 2:   e1 → e2 → ... → eN  ─────────────┘
+Pass 2:   e1 → e2 → ... → eN  ─────────────┘
              │    │         │
              v    v         v
-          Xuất (x - μ) cho mỗi giá trị x
+          Emit (x - μ) for each value x
 ~~~
 
-Một thuật toán **multi-pass** có thể cần nhiều lượt hơn hai, ví dụ một phương pháp lặp đến hội tụ, quét nhiều vòng trên tập dữ liệu lớn hoặc thực hiện external sorting trên dữ liệu nằm trên đĩa.
+A **multi-pass** algorithm may require more than two passes—for instance, iterative convergence methods, multiple scans over large datasets, or external sorting on disk-resident data.
 
-Tuy nhiên, số lượt quét **không** tự quyết định lượng bộ nhớ:
+However, pass count **does not** automatically determine memory usage:
 
-- Một thuật toán **one-pass** có thể lưu **toàn bộ N phần tử** vào List/Map: vẫn là một lượt đọc nguồn nhưng bộ nhớ là O(N).
-- Một thuật toán **two-pass** có thể chỉ giữ vài giá trị thống kê: bộ nhớ làm việc O(1) nhưng I/O nguồn tăng gấp đôi.
-- Một thuật toán **one-pass** có thể kết hợp với state theo khóa, khiến bộ nhớ tăng theo **số khóa duy nhất**, số cửa sổ hoặc dữ liệu chưa ghép.
-- Một pipeline có 5 phép `map/filter` liên tiếp không nhất thiết quét nguồn 5 lần; Java Stream API có thể thực hiện nhiều bước trong **một lần duyệt**.
+- A **one-pass** algorithm can buffer **all N elements** in a List/Map: still one source pass, yet memory is O(N).
+- A **two-pass** algorithm might retain only a few statistics: O(1) working memory, yet double the source I/O.
+- A **one-pass** algorithm can combine with keyed state, causing memory to grow with **unique key count**, active windows, or unmatched join data.
+- A pipeline with five chained `map/filter` operations does not necessarily scan the source five times; the Java Stream API can fuse multiple steps into **a single traversal**.
 
-### Bảng phân biệt nhanh
+### Quick Comparison Table
 
-| Tiêu chí | Xử lý một lượt | Cần đọc lại hoặc nhiều lượt |
+| Criterion | Single-Pass Processing | Re-Reading or Multi-Pass |
 |---|---|---|
-| Nguồn được đọc | Thường một lượt trên phạm vi xác định | Hai hoặc nhiều lượt, hoặc dữ liệu đã được lưu để duyệt lại |
-| Trạng thái | Có thể O(1), O(K), O(số khóa), thậm chí O(N) | Tùy thuật toán; có thể rất nhỏ |
-| Thời gian | Thường phù hợp dữ liệu đến liên tục | Có thêm I/O/CPU và có thể trì hoãn đầu ra |
-| Nguồn không phát lại được | Thuận lợi hơn nếu state đủ | Phải lưu trung gian hoặc đổi thuật toán |
-| Snapshot nhất quán | Không nhất thiết cần scan lại | Rất quan trọng nếu lần 2 phải phản ánh **cùng tập dữ liệu** |
-| Ví dụ | Đếm, tổng, min/max, running average, top-K giới hạn | Xuất từng bản ghi sau khi biết thống kê toàn tập mà không giữ bản ghi; nhiều thuật toán lặp; external sort |
+| Source reads | Typically one pass over a defined scope | Two or more passes, or retained data re-traversed |
+| State | Can be O(1), O(K), O(keys), or even O(N) | Depends on algorithm; can be very small |
+| Timing | Usually suited to continuous incoming data | Extra I/O/CPU and may delay final output |
+| Non-replayable sources | More advantageous if state fits | Requires intermediate storage or algorithm change |
+| Consistent snapshot | Does not necessarily require a second scan | Critical so pass 2 sees the **exact same dataset** |
+| Examples | Count, sum, min/max, running average, bounded top-K | Emitting each record centered by global stats without buffering records; iterative algorithms; external sort |
 
-**Điểm cốt lõi:** lựa chọn “một lượt hay đọc lại” phải xuất phát từ **yêu cầu kết quả** và **ngân sách tài nguyên**, không phải từ việc có dùng `Stream` hay không.
+**Core insight:** choosing "single-pass or re-read" must come from **output requirements** and **resource budgets**, not from whether you use a `Stream`.
 
-## 2. Đừng nhầm “nhiều bước xử lý” với “nhiều lượt đọc nguồn”
+## 2. Do Not Confuse "Multiple Pipeline Steps" with "Multiple Source Passes"
 
-Trong Java Stream API:
+In the Java Stream API:
 
 ~~~java
 long answer = orders.stream()
@@ -70,9 +70,9 @@ long answer = orders.stream()
         .sum();
 ~~~
 
-Đoạn mã là **minh họa cấu trúc**: kiểu `orders`, `Order` và `Line` được giả định đã khai báo. Pipeline có các bước lọc, trải phẳng, lọc tiếp, ánh xạ và tổng hợp. Với stream tuần tự và nguồn hữu hạn, mỗi phần tử nguồn có thể đi qua chuỗi xử lý này theo một traversal duy nhất; `flatMap` tạo thêm phần tử con, nhưng không buộc đọc lại từng Order.
+This snippet is **structural illustration**: `orders`, `Order`, and `Line` are assumed to be defined. The pipeline has filtering, flattening, further filtering, mapping, and summation. With a sequential stream over a bounded source, each source element can pass through this chain in a single traversal; `flatMap` produces child elements without forcing a re-read of each Order.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 long count = orders.stream().count();
@@ -81,57 +81,57 @@ long total = orders.stream()
         .sum();
 ~~~
 
-Đoạn này **tạo hai stream mới từ cùng Collection**, có thể duyệt Collection hai lần. Kiểu `Order` ở ví dụ cần có phương thức `amountCents()`; đây cũng là mã minh họa API. Lưu ý riêng: trên một số nguồn và đặc tính `SIZED`, `count()` có thể được tối ưu để lấy kích thước mà không cần duyệt từng phần tử; vì vậy **đừng suy ra số lần đọc vật lý từ số terminal operation** nếu chưa hiểu nguồn và tối ưu của thư viện.
+This snippet **creates two fresh streams from the same Collection**, potentially traversing the Collection twice. The example assumes `Order` exposes `amountCents()`; this is also an API illustration. Note specifically: on some sources with the `SIZED` characteristic, `count()` can be optimized to read the size directly without traversing every element; thus, **do not deduce physical read counts solely from the number of terminal operations** without knowing the source and library optimizations.
 
-Một pipeline phân tán có ba stage (parse → groupByKey → aggregate) cũng **không đồng nghĩa** đã đọc lại nguồn ba lần. Các stage có thể được thực thi liên tục, shuffle hoặc lấy dữ liệu từ các bản trung gian. Chỉ khi thuật toán hoặc engine phải **quét lại dữ liệu đã lưu**, đó mới là một lượt đọc lại theo nghĩa vật lý phù hợp.
+A distributed pipeline with three stages (parse → groupByKey → aggregate) likewise **does not mean** the source was read three times. Stages can execute pipelined, shuffle across workers, or read intermediate artifacts. Only when an algorithm or engine must **rescan stored data** does it constitute a physical re-read pass.
 
-### Bốn trục đánh giá độc lập
+### Four Independent Evaluation Axes
 
-1. **Source passes**: nguồn gốc được đọc mấy lần?
-2. **Data traversals**: dữ liệu đã lưu trong bộ nhớ/đĩa được duyệt mấy lần?
-3. **State size**: bao nhiêu phần tử/khóa/window đang được giữ?
-4. **Output semantics**: kết quả tạm thời có được phép sửa, hay đầu ra phải đúng ngay khi phát?
+1. **Source passes:** how many times is the origin source read?
+2. **Data traversals:** how many times is data already in memory/disk traversed?
+3. **State size:** how many elements/keys/windows are retained?
+4. **Output semantics:** can provisional outputs be revised, or must every emitted output be final immediately?
 
-Việc phân biệt bốn trục giúp chọn kiến trúc chính xác hơn cách nói chung chung “dùng stream nên chỉ một lượt”.
+Separating these four axes leads to cleaner architectural decisions than vaguely saying "using streams means one pass."
 
-## 3. Những phép tính phù hợp với xử lý một lượt
+## 3. Computations Suited to Single-Pass Processing
 
-Các phép tổng hợp có thể cập nhật từ **trạng thái hiện tại và phần tử mới** thường phù hợp với xử lý một lượt.
+Aggregations that can be updated solely from **current state and the incoming element** are typically well suited to single-pass processing.
 
-| Yêu cầu | Trạng thái cần giữ (điển hình) | Một lượt được không? | Ghi chú |
+| Requirement | Typical Retained State | Single-Pass Feasible? | Notes |
 |---|---|---|---|
-| `count` | Bộ đếm | Có | Kiểm tra tràn bộ đếm trong dữ liệu cực lớn |
-| `sum` | Tổng tích lũy | Có | Dùng kiểu số và chính sách overflow phù hợp |
-| `min/max` | Giá trị cực trị và cờ đã có phần tử | Có | Không công bố sentinel nếu tập rỗng |
-| Trung bình của các giá trị hợp lệ | Tổng và số lượng, hoặc running mean | Có | Trên tập rỗng average không xác định |
-| Phương sai của các giá trị số | `count,mean,M2` với Welford | Có | Có sai số số thực cần kiểm soát |
-| Histogram có số ô cố định | Mỗi bucket một bộ đếm | Có | Bộ nhớ O(số bucket) |
-| Top-K lớn nhất/nhỏ nhất | Heap gồm tối đa K phần tử | Có | Bộ nhớ O(K), không cần sort toàn tập |
-| Đếm distinct chính xác | Set các khóa đã gặp | Có | Bộ nhớ O(số khóa khác nhau) |
-| Đếm distinct gần đúng | Cấu trúc sketch phù hợp | Có | Có sai số được công bố |
-| Lọc/ánh xạ từng phần tử | Không cần giữ phần tử khác | Có | Trừ khi predicate phụ thuộc thống kê toàn cục |
-| Tổng hợp theo key | Map key → accumulator | Có | Bộ nhớ theo số nhóm/cửa sổ |
-| Join streaming theo key và khoảng | State phía đối tác hoặc hai phía | Có thể | Bộ nhớ, thứ tự đến và watermark là yếu tố chính |
+| `count` | Counter | Yes | Watch for counter overflow at massive scale |
+| `sum` | Running total | Yes | Choose numeric type and overflow policy |
+| `min/max` | Extremum and non-empty flag | Yes | Do not emit sentinel values on empty input |
+| Mean of valid values | Sum and count, or running mean | Yes | Undefined on empty dataset |
+| Variance of numeric values | `count,mean,M2` via Welford | Yes | Watch floating-point precision |
+| Fixed-bucket histogram | One counter per bucket | Yes | Memory O(buckets) |
+| Top-K largest/smallest | Heap of at most K elements | Yes | Memory O(K), avoids full sort |
+| Exact distinct count | Set of seen keys | Yes | Memory O(distinct keys) |
+| Approximate distinct count | Suitable sketch structure | Yes | Published error bounds apply |
+| Per-element filter/map | No other elements needed | Yes | Unless predicate depends on global statistics |
+| Keyed aggregation | Map key → accumulator | Yes | Memory scales with group/window count |
+| Streaming join by key & interval | Partner state on one or both sides | Possibly | Memory, arrival order, and watermarks dominate |
 
-Đặc tính quan trọng là **có thể cập nhật trạng thái khi bản ghi đến**, không phải nhất thiết phải tạo một số kết quả ngay lập tức. Chẳng hạn tính tổng tiền một lượt có thể chờ đến cuối batch mới xuất tổng, dù không cần đọc lại dữ liệu.
+The defining trait is **updating state as records arrive**, not necessarily emitting final output immediately. For instance, a single-pass revenue sum may still wait until the end of a batch before emitting the total, even though it never re-reads the input.
 
-### Một lượt không có nghĩa là O(1) bộ nhớ
+### Single-Pass Does Not Mean O(1) Memory
 
-Nếu có 10 triệu khóa nhóm và mỗi khóa giữ một accumulator nhỏ, tổng state vẫn có thể chiếm lượng RAM lớn. Nếu cần nhận diện trùng lặp chính xác của 100 triệu ID trong một phạm vi rộng, một `HashSet` dùng bộ nhớ tăng theo số ID đã thấy. Do đó, “xử lý từng bản ghi một lần” không phải bằng chứng rằng pipeline đáp ứng ngân sách bộ nhớ.
+If there are 10 million group keys and each key holds a small accumulator, total state can still occupy massive RAM. If you must deduplicate 100 million IDs across a wide horizon, a `HashSet` grows with seen IDs. Thus, "touching each record once" is no proof that a pipeline fits its memory budget.
 
-## 4. Java 17: một lượt để tính trung bình và phương sai
+## 4. Java 17: Single-Pass Mean and Variance
 
-Một kỹ thuật hữu ích là **thuật toán Welford**, cho phép cập nhật trung bình và phương sai khi từng giá trị đi qua, không cần giữ toàn bộ danh sách hay quét lại nguồn.
+A useful technique is **Welford's algorithm**, which updates mean and variance incrementally as values stream past, without storing the full list or re-reading the source.
 
-Đặt:
+Let:
 
-- `n` là số giá trị hợp lệ đã xử lý.
-- `mean` là trung bình chạy.
-- `M2` là tổng bình phương độ lệch được cập nhật theo Welford.
-- Khi thêm `x`: tính `delta = x - mean_old`, `mean_new = mean_old + delta/n_new`, rồi `M2_new = M2_old + delta × (x - mean_new)`.
-- Phương sai tổng thể `variance = M2/n` khi `n > 0`; phương sai mẫu `M2/(n-1)` khi `n > 1`.
+- `n` be the number of valid values processed so far.
+- `mean` be the running mean.
+- `M2` be the running sum of squared deviations updated per Welford.
+- When adding `x`: compute `delta = x - mean_old`, `mean_new = mean_old + delta/n_new`, then `M2_new = M2_old + delta × (x - mean_new)`.
+- Population variance `variance = M2/n` when `n > 0`; sample variance `M2/(n-1)` when `n > 1`.
 
-Ví dụ Java 17 độc lập, đặt trong `OnePassStatistics.java`:
+Standalone Java 17 example in `OnePassStatistics.java`:
 
 ~~~java
 import java.util.List;
@@ -200,7 +200,7 @@ public final class OnePassStatistics {
 }
 ~~~
 
-Kết quả gần đúng (sai số hiển thị phụ thuộc biểu diễn `double`):
+Approximate output (display precision depends on `double` representation):
 
 ~~~text
 count=3
@@ -209,20 +209,20 @@ population variance=66.66666666666667
 sample variance=100.0
 ~~~
 
-**Đặc điểm tài nguyên:**
+**Resource characteristics:**
 
-- Thời gian cập nhật cho mỗi giá trị là O(1), tổng thời gian O(N).
-- Trạng thái chỉ có ba biến số, nên bộ nhớ làm việc O(1) đối với kiểu `double` và `long` có kích thước cố định.
-- Không cần giữ List trong thuật toán; List ở `main` chỉ là dữ liệu mẫu nhỏ.
-- Trên tập rỗng, `mean/variance` trả `OptionalDouble.empty()` thay vì số 0 không có ý nghĩa.
-- Ví dụ từ chối `NaN` và vô hạn; với dữ liệu sản xuất cần thêm chính sách xử lý giá trị thiếu, outlier và lỗi parse.
-- `m2` vẫn có thể chịu sai số hoặc overflow số thực với giá trị cực lớn; “một lượt” không có nghĩa “chính xác vô hạn”.
+- Per-value update time is O(1), total time O(N).
+- State consists of only three numeric fields, so working memory is O(1) for fixed-size `double` and `long`.
+- The algorithm requires no List; the List in `main` is just tiny sample input.
+- On empty input, `mean/variance` return `OptionalDouble.empty()` instead of a meaningless zero.
+- The example rejects `NaN` and infinities; production data also needs policies for missing values, outliers, and parse errors.
+- `m2` can still suffer floating-point rounding or overflow on extreme values; "single-pass" does not mean "infinite precision."
 
-Nếu chạy **song song**, không được để nhiều thread gọi `accept` trên cùng `Accumulator` mutable mà không đồng bộ. Cần các accumulator cục bộ và công thức ghép Welford đúng; chỉ cộng trực tiếp hai giá trị `mean` là **sai**.
+If running in **parallel**, do not let multiple threads call `accept` on the same mutable `Accumulator` unsynchronized. Use local accumulators and the proper Welford merge formula; simply averaging two `mean` values directly is **wrong**.
 
-## 5. Có thể ghép kết quả một lượt từ nhiều partition
+## 5. Merging Single-Pass Results Across Partitions
 
-Giả sử một pipeline phân tán đọc ba partition:
+Suppose a distributed pipeline reads three partitions:
 
 ~~~text
 Partition A: [10, 20]       → count=2, sum=30
@@ -230,10 +230,10 @@ Partition B: [30]           → count=1, sum=30
 Partition C: []             → count=0, sum=0
                                         |
                                         v
-Kết hợp: count=3, sum=60, average=20
+Merge: count=3, sum=60, average=20
 ~~~
 
-Chỉ cần mỗi worker đọc partition của mình **một lần**, sau đó ghép các accumulator. Nếu muốn tính average, phải ghép **sum và count**, không lấy trung bình không trọng số giữa các average cục bộ.
+Each worker reads its partition **once**, then accumulators are merged. To compute an average, merge **sum and count**—never take an unweighted mean of local averages.
 
 ~~~text
 globalSum   = sum(partialSum)
@@ -241,37 +241,37 @@ globalCount = sum(partialCount)
 globalAvg   = globalSum / globalCount
 ~~~
 
-với điều kiện `globalCount > 0`. Với Welford, có thể ghép hai trạng thái bằng công thức kết hợp theo count, mean và M2; không được tùy tiện cộng hai M2 mà bỏ qua chênh lệch giữa hai mean.
+provided `globalCount > 0`. For Welford, two states can be combined using the parallel merge formula over count, mean, and M2; never naively add two M2 values while ignoring the difference between their means.
 
-### Vì sao phép toán kết hợp được lại quan trọng?
+### Why Associative Merge Matters
 
-Một phép tổng hợp có thể ghép các accumulator giúp:
+An aggregation whose accumulators can be merged helps:
 
-- giảm lượng dữ liệu phải shuffle;
-- tính song song trên nhiều worker;
-- tránh gửi mọi bản ghi thô tới một máy;
-- cho phép worker xử lý local state theo một lượt;
-- giảm chi phí tái xử lý khi có checkpoint phù hợp.
+- reduce shuffled data volume;
+- parallelize across workers;
+- avoid shipping all raw records to one machine;
+- let workers compute local state in a single pass;
+- reduce reprocessing cost under proper checkpointing.
 
-Tuy nhiên, với `double`, phép cộng không có tính kết hợp tuyệt đối do làm tròn; thay thứ tự ghép có thể làm khác vài chữ số cuối. Với số tiền, cần kiểu số và quy tắc chính xác thích hợp, chẳng hạn `BigDecimal` hoặc số nguyên ở đơn vị tiền nhỏ nhất có kiểm tra tràn.
+However, with `double`, addition is not strictly associative due to rounding; changing merge order can shift trailing digits. For monetary values, use appropriate numeric types and precision rules, such as `BigDecimal` or integer minor units with overflow checks.
 
-## 6. Java Stream là một đối tượng tiêu thụ một lần
+## 6. Java Stream Is a Single-Use Object
 
-Một điểm dễ nhầm trong Java là **`Stream<T>` không phải một Collection có thể duyệt lại nhiều lần**.
+A common misconception in Java is that **`Stream<T>` is not a Collection that can be traversed repeatedly**.
 
 ~~~java
 import java.util.stream.Stream;
 
 Stream<Integer> stream = Stream.of(10, 20, 30);
 
-long count = stream.count();  // Terminal operation tiêu thụ stream.
+long count = stream.count();  // Terminal operation consumes the stream.
 
-// Không hợp lệ: cố sử dụng lại stream đã tiêu thụ.
+// Invalid: attempting to reuse a consumed stream.
 // int total = stream.mapToInt(Integer::intValue).sum();
-// Có thể ném IllegalStateException.
+// Will throw IllegalStateException.
 ~~~
 
-Sau terminal operation, phải tạo **stream mới từ một nguồn có thể truy cập lại**, hoặc gộp các thống kê vào một lần duyệt.
+After a terminal operation, you must obtain **a new stream from a re-traversable source**, or compute multiple statistics in a single traversal.
 
 ~~~java
 import java.util.List;
@@ -282,9 +282,9 @@ long count = values.stream().count();
 int total = values.stream().mapToInt(Integer::intValue).sum();
 ~~~
 
-Hai lời gọi `values.stream()` tạo hai stream khác nhau. Ở đây nguồn là `List` có thể duyệt lại; ví dụ nhằm giải thích sự khác biệt giữa **đối tượng Stream một lần dùng** và **nguồn Collection có thể được duyệt nhiều lần**.
+The two `values.stream()` calls create two distinct stream instances. Here the source is a re-traversable `List`; the example illustrates the difference between a **single-use Stream object** and a **re-traversable Collection source**.
 
-### Dùng một terminal collector để tính nhiều thống kê
+### Using One Terminal Collector for Multiple Statistics
 
 ~~~java
 import java.util.IntSummaryStatistics;
@@ -303,44 +303,44 @@ System.out.println(stats.getMin());     // 10
 System.out.println(stats.getMax());     // 30
 ~~~
 
-Đây là **một lượt duyệt logic** để thu `count/sum/avg/min/max`. Nhưng cần biết `IntSummaryStatistics` trên tập rỗng có min/max là sentinel kỹ thuật và average là `0.0`; phải kiểm tra `count>0` trước khi công bố average/min/max nghiệp vụ.
+This is **one logical pass** to gather `count/sum/avg/min/max`. Note that `IntSummaryStatistics` returns technical sentinels for min/max and `0.0` for average on an empty set; check `count>0` before publishing business averages/min/max.
 
-**Đừng tạo nhiều terminal operation chỉ vì API có các phương thức riêng biệt**, nếu tất cả có thể lấy từ cùng accumulator mà vẫn giữ đúng ngữ nghĩa.
+**Do not invoke multiple terminal operations merely because the API has separate convenience methods**, if all metrics can be collected in one accumulator with identical semantics.
 
-## 7. Khi nào yêu cầu đầu ra buộc phải giữ hoặc đọc lại dữ liệu?
+## 7. When Output Requirements Force Retaining or Re-Reading Data
 
-Có những bài toán mà **thông tin cuối cùng của cả tập dữ liệu** ảnh hưởng tới đầu ra của **từng bản ghi**. Ví dụ:
+Some problems require **final information from the entire dataset** to determine the output for **every single record**. For example:
 
-> Với N điểm đo, hãy xuất `centeredValue = value - globalMean` cho **mỗi** điểm, theo đúng global mean của toàn bộ tập dữ liệu.
+> Given N measurements, output `centeredValue = value - globalMean` for **each** point using the true global mean of the entire dataset.
 
-Nếu chưa đọc những điểm về sau, không biết trung bình cuối cùng. Do đó, không thể vừa đọc phần tử đầu tiên vừa phát **giá trị đã trừ global mean cuối cùng** một cách chính xác nếu không có giả định bổ sung.
+Until later points are read, the final mean is unknown. Therefore, you cannot read the first element and immediately emit **its value minus the final global mean** accurately without extra assumptions.
 
-Các lựa chọn:
+Options:
 
-1. **Hai lượt nguồn:** lượt 1 tính mean; lượt 2 đọc các điểm lần nữa để xuất `x-mean`.
-2. **Một lượt nguồn + lưu toàn bộ điểm:** lượt 1 đọc vào List hoặc file tạm đồng thời tính mean; sau đó duyệt lại dữ liệu đã lưu.
-3. **Phát kết quả tạm có khả năng sửa:** một stream phát provisional values rồi cập nhật/retract khi mean thay đổi; hợp đồng đầu ra đã khác yêu cầu “mỗi bản ghi xuất một lần và ngay lập tức”.
-4. **Chấp nhận xấp xỉ/ước lượng:** dùng mean của dữ liệu lịch sử hoặc cập nhật mean chạy; kết quả sẽ không đúng với mean cuối của tập hiện tại.
+1. **Two source passes:** pass 1 computes the mean; pass 2 re-reads the points to emit `x-mean`.
+2. **One source pass + buffer all points:** pass 1 reads into a List or temp file while computing the mean; then re-traverse the stored data.
+3. **Emit provisional results with corrections:** a stream emits provisional values and updates/retracts them as the mean shifts; this changes the output contract away from "emit each record once and immediately."
+4. **Accept an approximation:** use a historical mean or running mean; the result will not match the exact final mean of the current set.
 
-**Không có thuật toán ma thuật nào tạo ngay kết quả cuối phụ thuộc dữ liệu chưa quan sát mà không giữ thông tin, không đọc lại hoặc không cho phép sửa/xấp xỉ.** Tuy nhiên, vẫn có thể chỉ đọc nguồn **một lần** nếu sẵn sàng dùng O(N) bộ nhớ/đĩa để lưu dữ liệu trung gian.
+**No magic algorithm can immediately emit a final output that depends on unseen future data without buffering, re-reading, or allowing revisions/approximations.** Still, you can read the origin source **only once** if you are willing to spend O(N) memory or disk to stage the data.
 
-### Ví dụ minh họa
+### Illustration
 
 ~~~text
-Dữ liệu: [10, 20, 30]
+Data: [10, 20, 30]
 Global mean = 20
 
-Đầu ra mong muốn:
+Desired output:
 10 → -10
 20 →   0
 30 → +10
 ~~~
 
-Nếu nhìn thấy `10` đầu tiên, ta không thể biết rằng mean cuối sẽ là 20 chỉ từ giá trị đó. Trường hợp này khác **running mean**, vì running mean sau phần tử đầu tiên là 10, sau phần tử thứ hai là 15, và sau phần tử thứ ba là 20.
+When seeing `10` first, you cannot know from that value alone that the final mean will be 20. This differs from a **running mean**, which is 10 after the first element, 15 after the second, and 20 after the third.
 
-## 8. Java 17: đọc file hai lượt để chuẩn hóa theo global mean
+## 8. Java 17: Two-Pass File Reading to Center by Global Mean
 
-Ví dụ sau có thể đặt vào file `TwoPassCentering.java` và chạy với một tệp UTF-8 gồm mỗi dòng một số hữu hạn (cho phép dòng trống). Nó **không đọc toàn bộ file vào RAM**: lượt đầu tính thống kê, lượt sau xuất các giá trị đã trừ trung bình.
+The following example can be saved as `TwoPassCentering.java` and run on a UTF-8 file containing one finite number per line (blank lines permitted). It **does not load the whole file into RAM**: pass 1 computes statistics, and pass 2 prints mean-centered values.
 
 ~~~java
 import java.io.IOException;
@@ -370,7 +370,7 @@ public final class TwoPassCentering {
         Path input = Path.of(args[0]);
         final double mean;
 
-        // Lượt 1: tính thống kê từ toàn bộ file.
+        // Pass 1: compute statistics over the entire file.
         try (Stream<String> lines =
                      Files.lines(input, StandardCharsets.UTF_8)) {
 
@@ -386,7 +386,7 @@ public final class TwoPassCentering {
             mean = stats.getAverage();
         }
 
-        // Lượt 2: tạo Stream mới bằng cách mở file lại.
+        // Pass 2: open a fresh Stream by reopening the file.
         try (Stream<String> lines =
                      Files.lines(input, StandardCharsets.UTF_8)) {
 
@@ -399,7 +399,7 @@ public final class TwoPassCentering {
 }
 ~~~
 
-Nếu file chứa:
+If the file contains:
 
 ~~~text
 10
@@ -407,7 +407,7 @@ Nếu file chứa:
 30
 ~~~
 
-đầu ra của lượt 2 là:
+pass 2 outputs:
 
 ~~~text
 -10.0
@@ -415,55 +415,55 @@ Nếu file chứa:
 10.0
 ~~~
 
-Nhận xét kỹ thuật:
+Technical notes:
 
-- `Files.lines(...)` gắn với tài nguyên file nên ví dụ dùng **`try-with-resources`** ở từng lượt.
-- Phải gọi `Files.lines(...)` **hai lần**, không sử dụng lại stream của lượt 1.
-- `DoubleSummaryStatistics.getAverage()` trả `0.0` cho tập rỗng, nên kiểm tra `getCount()==0` trước khi dùng.
-- `forEachOrdered` giữ encounter order của stream có thứ tự; không bảo đảm tính nguyên tử của việc in kết quả khi chương trình bị ngắt giữa chừng.
-- Lọc dòng trống ở **cả hai lượt** theo cùng quy tắc; nếu chính sách parse khác nhau, số phần tử và thống kê sẽ không tương ứng.
-- Đây là minh họa xử lý dữ liệu hữu hạn bằng số `double`, không phải mẫu tính tiền chính xác.
+- `Files.lines(...)` backs onto an open file resource, so the example wraps each pass in **`try-with-resources`**.
+- `Files.lines(...)` must be called **twice**; you cannot reuse pass 1's stream.
+- `DoubleSummaryStatistics.getAverage()` returns `0.0` on empty input, so check `getCount()==0` before using it.
+- `forEachOrdered` preserves encounter order for ordered streams; it does not make printing atomic if the program is interrupted mid-run.
+- Blank lines are filtered in **both passes** using identical rules; if parsing policies diverge between passes, counts and statistics will not align.
+- This demonstrates finite-data processing with `double`, not exact financial arithmetic.
 
-**Giả định thiết yếu:** nội dung file **không thay đổi giữa hai lượt**. Trong hệ thống thật, nên đọc từ một snapshot bất biến, object có version/ETag đã khóa hoặc staging file được chốt. Kiểm tra riêng `lastModifiedTime`/kích thước không đủ để chứng minh hai lượt thấy cùng nội dung. Nếu nguồn thay đổi ở giữa, lượt 2 có thể xuất giá trị theo mean của **một tập khác**, tạo kết quả không còn đúng với tập dữ liệu nào.
+**Essential assumption:** the file contents **do not change between the two passes**. In production systems, read from an immutable snapshot, a locked version/ETag object, or a finalized staging file. Checking `lastModifiedTime` or file size alone is insufficient to prove both passes observed identical contents. If the source mutates mid-way, pass 2 may center a **different dataset** using pass 1's mean, yielding results invalid for either dataset.
 
-### Nếu nguồn là HTTP API hoặc database cursor?
+### What If the Source Is an HTTP API or Database Cursor?
 
-Một response stream HTTP, database cursor đang tiến hay consumer queue thường **không hỗ trợ tự tua lại**. Đọc thêm một lượt đòi hỏi:
+An HTTP response stream, a forward-only database cursor, or a queue consumer typically **does not support automatic rewinding**. Reading a second pass requires:
 
-- gọi lại API với snapshot/version thích hợp;
-- mở cursor/truy vấn mới và có cách giữ snapshot nhất quán;
-- hoặc **ghi dữ liệu vào kho tạm bền vững** trong lượt đầu rồi đọc lại kho đó.
+- re-calling the API with an appropriate snapshot/version token;
+- opening a new cursor/query with consistent snapshot isolation;
+- or **staging the data to durable temporary storage** on pass 1 and re-reading that staged copy.
 
-Không được giả định mọi đối tượng `InputStream` đều hỗ trợ `mark/reset` hoặc rằng `reset` có thể tua lại một tập dữ liệu lớn. Cơ chế `markSupported()`/`reset()` của stream byte chỉ có giá trị trong giới hạn cụ thể của implementation, không thay thế thiết kế snapshot/replay.
+Never assume every `InputStream` supports `mark/reset` or that `reset` can rewind an arbitrarily large dataset. Byte-stream `markSupported()`/`reset()` only operates within implementation-specific buffer bounds and cannot substitute for snapshot/replay design.
 
-## 9. Phân loại thuật toán theo số lượt và bộ nhớ
+## 9. Classifying Algorithms by Pass Count and Memory
 
-Một số bài toán không thể đánh giá chỉ bằng tên toán tử. Cần hiểu **điều kiện đầu ra và cách thực hiện**.
+Many problems cannot be evaluated from operator names alone. You must examine **output conditions and execution strategy**.
 
-| Bài toán | Triển khai khả thi | Source passes | Trạng thái/bộ nhớ điển hình |
+| Problem | Viable Implementation | Source Passes | Typical State/Memory |
 |---|---|---:|---|
-| Đếm/tổng/min/max | Accumulator | 1 | O(1) |
-| Trung bình/phương sai | Running mean/Welford | 1 | O(1) |
-| Top-K trên dữ liệu hữu hạn | Heap kích thước K | 1 | O(K) |
-| Distinct exact | Set khóa đã gặp | 1 | O(U) với U khóa duy nhất |
-| Distinct approximate | Sketch như HyperLogLog | 1 | Có giới hạn theo cấu hình và sai số |
-| Xuất tất cả bản ghi theo thứ tự tăng | In-memory sort | 1 từ nguồn, sau đó duyệt bộ nhớ | O(N) trong RAM |
-| Xuất tất cả bản ghi theo thứ tự tăng khi RAM thiếu | External merge sort | Có thể 1 lượt nguồn; nhiều lượt đĩa trung gian | Bộ nhớ có giới hạn, I/O đĩa lớn |
-| Xuất mỗi bản ghi sau khi biết global mean | Đọc 2 lần cùng snapshot | 2 | O(1) hoặc theo buffer |
-| Cùng yêu cầu, nguồn không replay | Ghi staging file rồi đọc staging | 1 lượt nguồn + lượt staging | Tốn đĩa theo N |
-| Median exact bất kỳ dữ liệu hữu hạn | Giữ dữ liệu rồi select/sort, hoặc thuật toán external | Có thể 1 lượt nguồn | Thường cần bộ nhớ/kho lưu theo N |
-| Median approximate | Quantile sketch thích hợp | 1 | Bộ nhớ giới hạn theo sai số |
-| Join theo key với bảng dimension nhỏ | Load dimension vào Map, quét fact | 1 lượt mỗi phía trong thiết kế này | O(kích thước dimension) |
-| Join hai stream vô hạn | Keyed/windowed state với TTL | 1 lượt liên tục mỗi nguồn | Theo số bản ghi còn trong thời hạn join |
-| Một thuật toán lặp đến hội tụ | Lặp qua state/dữ liệu nhiều vòng | Tùy kiến trúc | Phụ thuộc thuật toán và dữ liệu trung gian |
+| Count/sum/min/max | Accumulator | 1 | O(1) |
+| Mean/variance | Running mean/Welford | 1 | O(1) |
+| Top-K over finite data | Heap of size K | 1 | O(K) |
+| Exact distinct | Set of seen keys | 1 | O(U) for U unique keys |
+| Approximate distinct | Sketch such as HyperLogLog | 1 | Bounded by configuration and error tolerance |
+| Emit all records in ascending order | In-memory sort | 1 from source, then traverse memory | O(N) in RAM |
+| Emit all sorted when RAM is insufficient | External merge sort | Possibly 1 source pass; multiple intermediate disk passes | Bounded memory, heavy disk I/O |
+| Emit each record centered by global mean | Read same snapshot twice | 2 | O(1) plus buffers |
+| Same requirement, non-replayable source | Write staging file then read staging | 1 source pass + staging pass | Disk space proportional to N |
+| Exact median of arbitrary finite data | Retain data then select/sort, or external algorithm | Possibly 1 source pass | Typically requires memory/storage proportional to N |
+| Approximate median | Appropriate quantile sketch | 1 | Memory bounded by error tolerance |
+| Key join with small dimension table | Load dimension into Map, scan fact | 1 pass per side in this design | O(dimension size) |
+| Join two unbounded streams | Keyed/windowed state with TTL | 1 continuous pass per source | Scales with records within join window |
+| Iterative convergence algorithm | Loop over state/data multiple rounds | Architecture-dependent | Depends on algorithm and intermediate data |
 
-U là số khóa duy nhất, N là số bản ghi đầu vào, K là số kết quả muốn giữ.
+U is the number of unique keys, N is input record count, and K is the number of retained results.
 
-**Không khẳng định rằng tính median chính xác “bắt buộc hai lượt nguồn”.** Có thể chỉ đọc nguồn một lượt rồi **giữ toàn bộ dữ liệu**, sau đó chọn phần tử trung vị. Vấn đề là không thể nói chung rằng median chính xác trên dữ liệu tùy ý chỉ cần vài biến cố định như mean, trừ khi có giả định bổ sung về miền giá trị hoặc cấu trúc đầu vào.
+**Never claim that computing an exact median "requires two source passes."** You can read the source in one pass, **retain the data**, and then select the median. The issue is simply that an exact median over arbitrary values cannot be computed in fixed scalar variables like a mean without extra assumptions about the value domain or input structure.
 
-## 10. Top-K là ví dụ điển hình về một lượt nhưng không cần sắp xếp toàn bộ
+## 10. Top-K: Classic Single-Pass Without Full Sorting
 
-Giả sử cần **5 giá trị lớn nhất** trong một luồng hữu hạn có 100 triệu số. Cách đơn giản:
+Suppose you need the **5 largest values** from a finite stream of 100 million numbers. A naive way:
 
 ~~~java
 List<Integer> topFive = values.stream()
@@ -472,9 +472,9 @@ List<Integer> topFive = values.stream()
         .toList();
 ~~~
 
-Mẫu trên giả định `values` và `Comparator` đã được khai báo/import. `sorted()` là toán tử **stateful**: với một stream không có sẵn thứ tự phù hợp, nó thường phải giữ dữ liệu cần thiết để sắp xếp, không phải cách tiết kiệm bộ nhớ khi N rất lớn. Không được nghĩ rằng `limit(5)` sau `sorted()` khiến chương trình chỉ đọc 5 bản ghi.
+This snippet assumes `values` and `Comparator` are declared/imported. `sorted()` is a **stateful** operator: on a stream lacking an existing suitable order, it generally buffers elements as needed to sort, making it memory-heavy when N is huge. Never assume appending `limit(5)` after `sorted()` causes the program to read only 5 records.
 
-Trong khi đó, một **min-heap kích thước K** có thể giữ 5 số lớn nhất đã nhìn thấy sau mỗi bản ghi:
+Instead, a **min-heap of size K** tracks the 5 largest numbers seen so far as each record arrives:
 
 ~~~java
 import java.util.ArrayList;
@@ -522,416 +522,416 @@ public final class OnePassTopK {
 }
 ~~~
 
-**Đặc điểm:** quét đầu vào một lượt, O(N log K) thời gian điển hình và O(K) bộ nhớ. `PriorityQueue` không được duyệt theo thứ tự đã sắp, nên ví dụ sort danh sách kết quả cuối.
+**Characteristics:** single-pass over input, typical O(N log K) time and O(K) memory. `PriorityQueue` does not iterate in sorted order, so the final list is explicitly sorted.
 
-Lưu ý:
+Notes:
 
-- Có **hai số 20** và cả hai được giữ vì đây là top-K **giá trị theo từng lần xuất hiện**, không phải distinct top-K.
-- Nếu muốn K phần tử lớn nhất **phân biệt theo ID**, phải giữ khóa định danh/Comparator phù hợp.
-- Nếu muốn **tất cả phần tử đồng hạng ở vị trí K**, đầu ra có thể nhiều hơn K, cần chính sách khác.
-- Nếu các giá trị đã chọn bị sửa/xóa trong streaming, heap đơn giản không tự thu hồi một phần tử đang nằm trong heap; cần state phù hợp, retraction hoặc tính lại.
-- Khi K rất lớn, O(K) vẫn có thể vượt RAM.
+- There are **two 20s** and both are kept because this computes top-K **values by occurrence**, not distinct top-K.
+- If you want the K largest elements **distinct by ID**, maintain identity keys and an appropriate Comparator.
+- If you want **all elements tied at the K-th rank**, output size can exceed K and requires a different policy.
+- If selected values can be updated or deleted in streaming, a plain heap cannot automatically retract an element inside the heap; you need richer state, retractions, or recomputation.
+- When K is very large, O(K) can still exceed RAM.
 
-## 11. Một lượt đọc nhưng cần nhiều dữ liệu lưu trữ: sort, join và dedup
+## 11. One Source Pass Requiring Large Retained State: Sort, Join, and Dedup
 
-### Sắp xếp toàn bộ
+### Full Sorting
 
-Để **phát kết quả theo thứ tự tăng toàn cục**, không thể xuất ngay phần tử đầu tiên nếu không biết sẽ có phần tử nhỏ hơn xuất hiện về sau. Có thể chỉ đọc nguồn **một lượt**, giữ các phần tử vào bộ nhớ hoặc staging, sắp xếp rồi xuất. Vì thế “cần biết dữ liệu về sau” **không nhất thiết đồng nghĩa với “phải đọc lại nguồn”**.
+To **emit results in global ascending order**, you cannot emit the first element immediately without knowing whether a smaller element will arrive later. You can read the source in **one pass**, store elements in memory or staging, sort, and emit. Thus, "needing to know future data" **does not automatically mean "must re-read the origin source."**
 
-Nếu dữ liệu vượt RAM, external merge sort thường tạo các run đã sắp trên đĩa rồi merge theo nhiều lượt I/O. Khi đó có thể có nhiều pass **trên đĩa trung gian**, dù nguồn gốc chỉ được đọc một lần.
+When data exceeds RAM, external merge sort writes sorted runs to disk and merges them across multiple I/O passes. That entails multiple passes **over intermediate disk files**, even though the original source was read only once.
 
-### Join và làm giàu
+### Joins and Enrichment
 
-Một join theo key có thể:
+A keyed join can:
 
-- Nạp bảng dimension nhỏ vào `HashMap` rồi quét fact một lượt.
-- Dùng sort-merge join, cần sort hai phía nếu chúng chưa có thứ tự phù hợp.
-- Dùng streaming keyed join và giữ state đối tác tới khi xuất hiện bản ghi khớp.
-- Dùng indexed lookup từ DB/API theo từng fact, đổi chi phí RAM thành I/O/latency mạng.
+- Load a small dimension table into a `HashMap` and scan the fact table in one pass.
+- Use a sort-merge join, requiring both sides to be sorted if not already ordered.
+- Use a streaming keyed join holding partner state until matching records arrive.
+- Use indexed DB/API lookups per fact row, trading RAM for network I/O and latency.
 
-Việc cần nhiều state hoặc hai nguồn **không tự biến join thành thuật toán hai lượt trên cùng nguồn**. Phải mô tả số lượt **trên mỗi phía**, số lần lookup, số bản ghi giữ state và tính đúng của join.
+Requiring substantial state or two inputs **does not turn a join into a two-pass algorithm over the same source**. Describe the number of passes **per side**, lookup counts, retained join state, and join correctness.
 
-### Khử trùng lặp
+### Deduplication
 
-`HashSet.add(key)` có thể nhận diện khóa đã thấy trong **một lượt**, nhưng lưu tất cả khóa của stream vô hạn làm state tăng không giới hạn. TTL hoặc windowed dedup giảm state nhưng thay đổi phạm vi bảo đảm. Nếu phải chống trùng tuyệt đối qua nhiều tháng, có thể cần kho key bền vững hoặc unique constraint thay vì Set chỉ nằm trong RAM.
+`HashSet.add(key)` detects previously seen keys in **one pass**, yet keeping every key of an unbounded stream makes state grow without limit. TTL or windowed deduplication bounds state while narrowing the guarantee horizon. If exact deduplication is required across many months, use a durable key store or unique constraints instead of an in-memory-only Set.
 
-## 12. Chi phí tài nguyên: một ví dụ định lượng
+## 12. Resource Costs: A Quantitative Example
 
-Giả sử có N = **100 triệu bản ghi**, kích thước payload trung bình **200 byte** (chưa tính overhead object, index hay serialization). Tổng lượng dữ liệu thô là:
+Suppose N = **100 million records**, with an average payload size of **200 bytes** (excluding object headers, indexes, or serialization overhead). Total raw data volume is:
 
 ~~~text
-100.000.000 × 200 byte = 20.000.000.000 byte ≈ 20 GB
+100,000,000 × 200 bytes = 20,000,000,000 bytes ≈ 20 GB
 ~~~
 
-Các lựa chọn cho bài toán cần xuất lại từng bản ghi sau khi biết global mean:
+Options for emitting every record centered by the global mean:
 
-| Lựa chọn | Đọc nguồn | Bộ nhớ trung gian | I/O khác |
+| Option | Source Reads | Intermediate Memory | Other I/O |
 |---|---:|---|---|
-| Giữ toàn bộ trong RAM | 1 lượt ≈ 20 GB | Ít nhất tương ứng dữ liệu thô, thường **lớn hơn nhiều** do object overhead | Duyệt lại RAM |
-| Đọc cùng snapshot hai lượt | 2 lượt ≈ 40 GB dữ liệu từ nguồn | Nhỏ nếu xử lý streaming | Không phải lưu toàn bộ |
-| Ghi staging file rồi đọc | 1 lượt nguồn ≈ 20 GB | Có thể dùng RAM nhỏ | Ghi ≈ 20 GB + đọc staging ≈ 20 GB |
-| Phát running mean và kết quả tạm | 1 lượt | Nhỏ theo accumulator | Có thể phát **nhiều update/retraction**, không còn cùng ngữ nghĩa |
+| Hold everything in RAM | 1 pass ≈ 20 GB | At least raw size, typically **much larger** due to object overhead | Re-traverse RAM |
+| Read same snapshot twice | 2 passes ≈ 40 GB from source | Small if streamed | No full storage needed |
+| Write staging file then read | 1 source pass ≈ 20 GB | Can use small RAM | Write ≈ 20 GB + read staging ≈ 20 GB |
+| Emit running mean & provisional outputs | 1 pass | Small (accumulator) | May emit **many updates/retractions**, altering semantics |
 
-Các con số là **ước lượng dung lượng thô**, không phải RAM thực đo hoặc chi phí cloud chuẩn. Việc đọc lại một nguồn từ xa có thể tốn phí request, băng thông mạng và tải DB; staging trên ổ địa phương có thể ít đắt mạng nhưng tốn đĩa và công tác dọn; lưu RAM có thể dẫn tới `OutOfMemoryError` hoặc GC kéo dài.
+These figures are **raw capacity estimates**, not actual measured RAM or cloud billing costs. Re-reading a remote source can incur request fees, network bandwidth, and DB load; local disk staging may save network costs yet consume disk space and cleanup effort; holding everything in RAM risks `OutOfMemoryError` or prolonged GC.
 
-### CPU, latency và thông lượng
+### CPU, Latency, and Throughput
 
-- One-pass đơn giản có thể đạt độ trễ thấp và thực hiện biến đổi ngay khi đọc.
-- Multi-pass thường thêm thời gian chờ hoàn thành lượt đầu, rồi mới bắt đầu phát đầu ra cuối cùng.
-- Tuy nhiên **one-pass lưu cả dữ liệu để sort** vẫn phải chờ đủ N trước khi phát dữ liệu đã sắp, nên không hẳn có latency thấp.
-- Source I/O có thể là nút thắt: đọc cùng bảng DB hai lượt có thể gây tải lớn hơn tổng chi phí tính toán.
-- Cache giúp tránh I/O mạng lặp lại nhưng **không làm mất chi phí bộ nhớ/đĩa** và yêu cầu quản lý phiên bản.
+- Simple one-pass processing can achieve low latency and transform records as they arrive.
+- Multi-pass adds the wait time for pass 1 to finish before final outputs begin emitting.
+- However, **one-pass that buffers all data to sort** still waits for all N elements before emitting sorted output, so it does not automatically yield low latency.
+- Source I/O can be the bottleneck: scanning the same DB table twice may impose heavier load than all computation combined.
+- Caching avoids repeated network I/O, yet **does not eliminate memory/disk costs** and introduces version management.
 
-## 13. Khả năng đọc lại: Collection, file, database, broker và API
+## 13. Replayability: Collections, Files, Databases, Brokers, and APIs
 
-| Loại nguồn | Có thể đọc lại không? | Điều kiện cần kiểm tra |
+| Source Type | Re-Readable? | Conditions to Verify |
 |---|---|---|
-| `List` bất biến trong bộ nhớ | Có thể duyệt nhiều lần | Không bị thay đổi ngầm; đủ RAM |
-| `Stream<T>` đã dùng terminal operation | **Không** dùng lại chính stream | Tạo stream mới từ nguồn có thể dùng lại |
-| `Iterator`/`Spliterator` một lần | Thường không tua lại | Cần tạo iterator mới hoặc cache |
-| File bất biến | Có thể mở lại | Cùng version/checksum/snapshot, quản lý tài nguyên |
-| `InputStream` qua network | Thường một lần | Không suy ra có thể `reset()`; phải lưu hoặc yêu cầu lại |
-| Cursor/result set DB | Tùy loại, thường đọc tiến | Snapshot isolation, tuổi transaction, fetch size |
-| Truy vấn database chạy lại | Có thể thực hiện | **Chưa chắc cùng tập dữ liệu** khi bảng thay đổi |
-| API phân trang | Có thể request lại | Snapshot token, ETag/version, cursor hợp lệ và độ trễ cập nhật |
-| Broker/commit log | Có thể replay trong retention | Offset/partition, retention, compaction, ACL, checkpoint |
-| Live sensor/thiết bị | Có thể không replay | Lưu sự kiện trước khi áp dụng thuật toán cần đọc lại |
+| Immutable in-memory `List` | Traversable multiple times | Not mutated underneath; fits in RAM |
+| Consumed `Stream<T>` | **Cannot** reuse the same stream | Open a new stream from a reusable source |
+| Single-use `Iterator`/`Spliterator` | Usually cannot rewind | Must create a new iterator or cache |
+| Immutable file | Can reopen | Same version/checksum/snapshot; manage resources |
+| Network `InputStream` | Usually single-use | Do not assume `reset()` works; must buffer or re-request |
+| DB cursor / result set | Driver-dependent, usually forward-only | Snapshot isolation, transaction age, fetch size |
+| Re-executed DB query | Can re-run | **Not guaranteed same dataset** if table mutates |
+| Paginated API | Can re-request | Snapshot token, ETag/version, cursor validity, update lag |
+| Broker / commit log | Replayable within retention | Offsets/partitions, retention, compaction, ACLs, checkpoints |
+| Live sensor / device | May not replay | Persist events before running multi-pass logic |
 
-**Một nguồn hỗ trợ gọi lại không nhất thiết hỗ trợ đọc lại chính xác**. Nếu database thay đổi giữa hai lượt, lượt 1 có thể tính mean trên snapshot A còn lượt 2 xuất hàng của snapshot B. Kết quả lúc đó sai ngay cả khi code không lỗi.
+**A source that supports calling again does not necessarily support accurate re-reading.** If a database mutates between passes, pass 1 may compute the mean on snapshot A while pass 2 emits rows from snapshot B. The output is then wrong even if the code contains no bugs.
 
-### Thiết kế snapshot ổn định
+### Designing Stable Snapshots
 
-Để hai lượt trên cùng tập, cần một cơ chế như:
+For two passes to observe the exact same set, use a mechanism such as:
 
-- file/object bất biến với version hoặc checksum đã xác nhận;
-- transaction/snapshot đọc nhất quán phù hợp hệ quản trị và thời gian xử lý;
-- snapshot ID hoặc as-of version trên API;
-- staging dataset có manifest, số bản ghi và trạng thái hoàn tất;
-- vị trí log và quy trình handoff khi chuyển từ snapshot sang stream.
+- immutable files/objects with verified versions or checksums;
+- consistent read transactions/snapshots supported by the database over the job duration;
+- snapshot IDs or as-of versions on APIs;
+- staged datasets with a manifest, record count, and completion status;
+- log positions and a formal handoff protocol when transitioning from snapshot to stream.
 
-Không được mặc định `COUNT(*)`, `updated_at` hoặc thời gian chạy query là bằng chứng đủ rằng hai lượt thấy dữ liệu giống nhau.
+Never assume `COUNT(*)`, `updated_at`, or query execution time proves both passes saw identical data.
 
-## 14. Bounded batch và streaming vô hạn khác nhau ở mốc hoàn tất
+## 14. Bounded Batch vs Unbounded Stream Differ on Completion Boundaries
 
-### Batch hữu hạn
+### Bounded Batch
 
-Với file/snapshot đã chốt, thuật toán two-pass có mốc kết thúc rõ ràng. Lượt 1 có thể tính thống kê, xác minh tổng số bản ghi, ghi metadata; lượt 2 xử lý và ghi đầu ra sau khi thống kê đã cố định.
+With a finalized file or snapshot, two-pass algorithms have a clear endpoint. Pass 1 can compute statistics, verify total record counts, and record metadata; pass 2 transforms and writes output once statistics are fixed.
 
-Một quy trình đáng tin cậy:
+A reliable workflow:
 
 ~~~text
-[Chốt snapshot nguồn + version]
+[Lock source snapshot + version]
                |
                v
-[Lượt 1: parse/validate, thống kê]
+[Pass 1: parse/validate, statistics]
                |
                v
 [Commit metadata: count, mean, snapshotId]
                |
                v
-[Lượt 2: đọc cùng snapshotId]
+[Pass 2: read exact same snapshotId]
                |
                v
-[Transform + ghi sink idempotent]
+[Transform + write idempotent sink]
                |
                v
-[Đối soát và commit trạng thái COMPLETED]
+[Reconcile and commit COMPLETED status]
 ~~~
 
-Nếu ở lượt 1 phát hiện giá trị sai và loại khỏi tính mean, lượt 2 **phải áp dụng đúng cùng chính sách validation và lọc**, tránh có những phần tử được phát nhưng không tham gia thống kê hoặc ngược lại.
+If pass 1 detects invalid values and excludes them from the mean, pass 2 **must apply the exact same validation and filtering policy**, avoiding elements being emitted that never entered the statistics or vice versa.
 
-### Streaming vô hạn
+### Unbounded Streaming
 
-Một luồng sự kiện liên tục **không có giá trị global mean cuối cùng** trừ khi giới hạn phạm vi hoặc định nghĩa kết quả theo thời điểm. Các lựa chọn:
+A continuous event stream **has no final global mean** unless bounded in scope or defined relative to a point in time. Options:
 
-1. **Running statistics:** tính và công bố trung bình tích lũy tại mỗi thời điểm, là kết quả đúng cho **prefix** đã quan sát, không phải toàn bộ luồng tương lai.
-2. **Windowed statistics:** tính mean cho mỗi cửa sổ hữu hạn như `[10:00,10:05)`, sau đó công bố khi watermark/chính sách kết thúc cho phép.
-3. **Bản cập nhật kết quả:** phát kết quả tạm rồi upsert/retract khi dữ liệu mới đến.
-4. **Lưu state hoặc staging để đọc lại một cửa sổ:** phù hợp khi cần áp dụng thống kê cuối cùng lên từng event trong cửa sổ.
-5. **Ước lượng:** dùng sketch hoặc mô hình online với sai số và điều kiện hợp đồng.
+1. **Running statistics:** compute and publish cumulative averages at each point, which are exact for the observed **prefix**, not the unknown future stream.
+2. **Windowed statistics:** compute the mean for finite windows such as `[10:00,10:05)`, emitting when watermarks/closing policies permit.
+3. **Result updates:** emit provisional results and upsert/retract as new data arrives.
+4. **Buffer state or staging to re-read a window:** suitable when final window statistics must be applied back to every event in that window.
+5. **Approximation:** use sketches or online models within contractual error bounds.
 
-Không nói “streaming thì không thể đọc lại”: broker có thể replay theo offset nếu log còn lưu, còn window state có thể được duyệt lại. Nhưng **global result trên stream không có điểm kết thúc** khác về ngữ nghĩa với batch hữu hạn, và việc replay không giải quyết thiếu mốc final.
+Do not say "streaming cannot re-read": a broker can replay from offsets within retention, and window state can be re-traversed. Rather, **a global result over an endless stream** differs semantically from a bounded batch, and replaying does not create a nonexistent final endpoint.
 
-## 15. Event time, watermark và dữ liệu đến muộn
+## 15. Event Time, Watermarks, and Late Data
 
-Một cửa sổ `[10:00,10:05)` cần chuẩn hóa các giá trị theo mean của chính cửa sổ. Giả sử đã nhận 100 sự kiện và tính mean=20, sau đó nhận thêm một sự kiện có **event time 10:04:59** với giá trị 100 nhưng đến hệ thống lúc 10:10.
+A window `[10:00,10:05)` must normalize its values by that window's own mean. Suppose 100 events arrive yielding mean=20, and later an event with **event time 10:04:59** and value 100 arrives at processing time 10:10.
 
-Nếu cửa sổ cho phép nhận late event, mean có thể thay đổi. Khi đó:
+If the window allows late events, the mean can shift. Then:
 
-- Các giá trị đã chuẩn hóa theo mean=20 **không còn đúng** với mean mới.
-- Nếu đã phát bản ghi cuối chỉ một lần và sink không thể cập nhật, không thể sửa dữ liệu trước một cách đơn giản.
-- Có thể **giữ lại dữ liệu gốc trong window state** rồi tính lại và upsert.
-- Có thể **đọc lại log** trong phạm vi cửa sổ, nếu retention/snapshot đủ và replay idempotent.
-- Hoặc quy định thời điểm cửa sổ chốt và đưa late event ngoài thời hạn vào side output/backfill.
+- Values already normalized using mean=20 **no longer match** the updated mean.
+- If final records were emitted once to an append-only sink that cannot update, past outputs cannot be corrected simply.
+- You can **retain raw records in window state** to recompute and upsert.
+- You can **replay the log** over the window range, given sufficient retention/snapshots and idempotent replay.
+- Or define a cutoff where the window seals and route late events beyond it to side outputs/backfills.
 
-Watermark không tự tạo khả năng đọc lại; nó là cơ chế quản lý tiến độ event time theo quy tắc engine. **Allowed lateness**, state TTL và nguồn có thể replay phải được thiết kế cùng nhau nếu đầu ra phụ thuộc vào thống kê cuối của cửa sổ.
+Watermarks do not provide replayability; they track event-time progress per engine rules. **Allowed lateness**, state TTL, and replayable sources must be designed together if outputs depend on final window statistics.
 
-### Một pass nhưng phải sửa kết quả
+### Single-Pass Ingestion Yet Multi-Record Output Corrections
 
-Khi mỗi event mới đến, running mean có thể cập nhật một lượt. Tuy nhiên nếu hệ thống công bố một danh sách kết quả “normalized value” cho mọi event cũ, việc mean thay đổi đòi hỏi **cập nhật lại những kết quả đã công bố**. Phép tính mean là một lượt; yêu cầu đồng bộ hóa toàn bộ output lại là một công việc khác. Phải xác định rõ cái gì là một lượt: đọc nguồn, cập nhật state, hay viết/chỉnh sửa kết quả.
+As each event arrives, a running mean updates in one pass. However, if the system publishes a list of "normalized values" for all prior events, changing the mean requires **updating previously emitted outputs**. Updating the mean is single-pass; synchronizing all downstream outputs is a separate cost. Specify clearly what is single-pass: source reads, state updates, or output writes/revisions.
 
-## 16. Thuật toán lặp và những bài toán thật sự cần nhiều vòng
+## 16. Iterative Algorithms and Problems That Truly Need Multiple Rounds
 
-Không phải mọi phép tính khó đều cần nhiều lượt, nhưng một số bài toán có cấu trúc **lặp theo trạng thái**:
+Not every hard calculation requires multiple passes, yet some problems are inherently **state-iterative**:
 
-| Bài toán | Vì sao lặp? | Lưu ý tài nguyên |
+| Problem | Why Iterative? | Resource Considerations |
 |---|---|---|
-| K-means cổ điển | Gán mỗi điểm vào centroid, cập nhật centroid rồi lặp tới điều kiện dừng | Mỗi vòng thường quét toàn bộ tập điểm hoặc cache điểm |
-| PageRank lặp | Điểm hạng được cập nhật dựa trên hạng vòng trước | Nhiều vòng qua đồ thị/cạnh và trao đổi giữa worker |
-| Huấn luyện tối ưu qua epochs | Cập nhật tham số nhiều lần từ dữ liệu | Batch/mini-batch/streaming online có ngữ nghĩa khác |
-| Thuật toán fixpoint | Lặp tới khi không còn thay đổi | Cần điều kiện hội tụ hoặc giới hạn số vòng |
-| External merge sort | Hợp nhất các run theo nhiều lượt I/O | Không nhất thiết đọc nguồn gốc nhiều lần |
+| Classic K-means | Assign points to centroids, update centroids, repeat until stopping condition | Each round typically scans all points or cached points |
+| Iterative PageRank | Ranks update based on previous-round ranks | Multiple graph/edge passes and inter-worker communication |
+| Optimization training over epochs | Repeated parameter updates from data | Batch/mini-batch/online streaming carry different semantics |
+| Fixpoint algorithms | Loop until no state changes | Require convergence criteria or iteration caps |
+| External merge sort | Merge runs over multiple I/O passes | Does not necessarily re-read the origin source |
 
-Đây là **nhiều lượt theo thiết kế thuật toán**. Không thể thay toàn bộ bằng một lệnh `Stream.map(...)` mà không thay đổi phương pháp hoặc điều kiện hội tụ. Nhưng cũng không nên tuyên bố “K-means bắt buộc đọc dữ liệu từ DB sau mỗi vòng”: có thể cache/tạo staging, hoặc sử dụng một biến thể streaming/online với thuật toán và bảo đảm khác.
+These are **multi-pass by algorithmic design**. They cannot be replaced with a single `Stream.map(...)` without changing the method or convergence semantics. At the same time, do not claim "K-means must query the DB every round": you can cache or stage data, or use an online/streaming variant with different guarantees.
 
-### Có thể dừng sớm không?
+### Can It Stop Early?
 
-Một số phép tìm kiếm chỉ cần **một phần nguồn**:
+Some searches need only **part of the source**:
 
 ~~~java
 boolean anyInvalid = events.stream()
         .anyMatch(e -> !e.valid());
 ~~~
 
-`anyMatch` có thể short-circuit khi gặp phần tử thỏa điều kiện. Đây là một terminal operation, nhưng **không có nghĩa đã duyệt hết** tập dữ liệu. Nếu cần đồng thời ghi audit cho **mọi bản ghi**, không được dựa vào một phép kiểm tra dừng sớm.
+`anyMatch` can short-circuit as soon as a matching element is found. It is a terminal operation, yet **does not imply the entire dataset was traversed**. If you also need to write an audit log for **every record**, do not rely on a short-circuiting check.
 
-Tương tự, `findFirst`, `limit`, `takeWhile` có thể không duyệt hết tùy đặc tính nguồn và pipeline. Đo số bản ghi đã **nhìn thấy thực sự**, không suy từ việc đã gọi terminal operation.
+Similarly, `findFirst`, `limit`, and `takeWhile` may stop early depending on source and pipeline traits. Measure how many records were **actually observed**, rather than assuming a terminal operation implies full traversal.
 
-## 17. Xử lý phân tán: phân biệt scan, shuffle, spill và replay
+## 17. Distributed Processing: Distinguishing Scan, Shuffle, Spill, and Replay
 
-Trong môi trường phân tán, chi phí “một lượt” thường phức tạp hơn một vòng lặp Java.
+In distributed environments, the cost of "one pass" is typically more complex than a Java loop.
 
 ~~~mermaid
 flowchart TD
-    A[Nguồn: file, DB, log] --> B[Parse / filter / map]
-    B --> C[Local accumulator]
-    C --> D[Shuffle theo khóa]
-    D --> E[Merge partial / aggregate]
-    E --> F[Sink]
-    D -. Khi thiếu RAM .-> G[Spill trung gian xuống đĩa]
-    G -. Merge/read lại .-> E
-    F -. Khi retry .-> H[Khôi phục checkpoint]
-    H -. Có thể đọc lại .-> A
+    A["Source: file, DB, log"] --> B["Parse / filter / map"]
+    B --> C["Local accumulator"]
+    C --> D["Shuffle by key"]
+    D --> E["Merge partials / aggregate"]
+    E --> F["Sink"]
+    D -. "When RAM is insufficient" .-> G["Intermediate spill to disk"]
+    G -. "Merge / re-read" .-> E
+    F -. "On retry" .-> H["Restore checkpoint"]
+    H -. "May re-read" .-> A
 ~~~
 
-Sơ đồ mô tả các **loại I/O khác nhau**, không khẳng định framework cụ thể luôn thực hiện như vậy.
+This diagram illustrates **distinct I/O types**, not a claim that every framework executes in this exact sequence.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Source scan:** đọc dữ liệu gốc từ DB/file/log.
-- **Local scan:** duyệt một collection/cache tại worker.
-- **Shuffle:** truyền dữ liệu giữa worker theo key; có thể lưu trung gian.
-- **Spill/merge:** ghi/đọc đĩa khi bộ nhớ không đủ.
-- **Replay:** đọc lại do retry, lỗi hoặc phục hồi checkpoint.
-- **Iterative pass:** vòng tiếp theo do thuật toán cần cập nhật trạng thái.
+- **Source scan:** reading origin data from DB/files/logs.
+- **Local scan:** traversing an in-memory collection/cache on a worker.
+- **Shuffle:** transferring data across workers by key; may persist intermediates.
+- **Spill/merge:** writing/reading disk when memory is insufficient.
+- **Replay:** re-reading due to retries, failures, or checkpoint recovery.
+- **Iterative pass:** subsequent rounds required by an algorithm's state updates.
 
-Một job có một source scan nhưng shuffle nhiều TB hoặc spill nhiều vòng vẫn có thể chậm hơn job có hai source scans nhưng tính toán cục bộ, tùy hạ tầng. **Tối ưu số lượt đọc chỉ là một phần của tối ưu tổng chi phí**.
+A job with one source scan that shuffles terabytes or spills across multiple passes can still be slower than a job with two source scans running locally, depending on infrastructure. **Minimizing source scan count is only one piece of total cost optimization.**
 
-### Ghép partial và hot key
+### Partial Merging and Hot Keys
 
-Nếu mọi worker chỉ gửi một `(sum,count)` cho mỗi key, network thấp hơn việc gửi từng bản ghi. Nhưng một hot key có hàng triệu phần tử vẫn có thể trở thành nút thắt ở final aggregation hoặc state store.
+If each worker sends only `(sum,count)` per key, network traffic is lower than shipping raw records. Yet a hot key with millions of elements can still bottleneck final aggregation or state stores.
 
-Tối ưu có thể bao gồm local pre-aggregation, partition phụ khi phép toán kết hợp được, incremental combine và giới hạn buffer. Không được phân hoạch ngẫu nhiên theo key rồi bỏ qua những bản ghi phải ghép vào cùng kết quả cuối.
+Optimizations include local pre-aggregation, secondary sub-partitioning when operations are associative, incremental combining, and bounded buffers. Never partition keys arbitrarily while failing to combine them into the same final key output.
 
-## 18. Checkpoint, retry và bảo đảm sau khi đọc một lượt
+## 18. Checkpoints, Retries, and Guarantees After a Single Read
 
-Thuật toán đọc nguồn một lượt **không** đồng nghĩa mỗi event sẽ được xử lý và commit đúng một lần. Một lỗi sau khi ghi sink nhưng trước khi checkpoint có thể khiến nguồn bị đọc lại:
+Reading a source in one pass **does not** guarantee each event is processed and committed once. A failure after writing to the sink but before checkpointing can cause the source to be re-read:
 
 ~~~text
-Đọc E1 → cộng vào aggregate → ghi sink
-                                |
-                                v
-                         Crash trước checkpoint
-                                |
-                                v
-                    Replay E1 từ offset cũ
+Read E1 → add to aggregate → write sink
+                                 |
+                                 v
+                        Crash before checkpoint
+                                 |
+                                 v
+                     Replay E1 from old offset
 ~~~
 
-Nếu sink sử dụng thao tác `total += amount` không có cơ chế idempotency/retraction, replay có thể **nhân đôi** tổng. Ngược lại, nếu checkpoint tiến qua event trước khi sink thực sự ghi an toàn, lỗi có thể khiến **mất** kết quả.
+If the sink executes `total += amount` without idempotency or retraction, replay can **double** the total. Conversely, advancing the checkpoint past an event before the sink commits durably can **lose** results on failure.
 
-Vì vậy số lần thực tế nguồn được đọc sau retry có thể lớn hơn số lượt **thuật toán dự kiến**. Cần tách:
+Thus, physical source reads under retries can exceed **intended algorithmic passes**. Separate:
 
-- **Algorithmic passes:** số lượt theo logic khi không có lỗi.
-- **Physical read attempts:** số lần thực tế đọc vì retries, cache miss hoặc phục hồi.
-- **Processing semantics:** at-most-once, at-least-once hay exactly-once trong phạm vi được định nghĩa.
-- **Commit semantics:** khi nào kết quả được coi là ghi thành công và checkpoint hợp lệ.
+- **Algorithmic passes:** logical passes on the failure-free path.
+- **Physical read attempts:** actual reads including retries, cache misses, or recovery.
+- **Processing semantics:** at-most-once, at-least-once, or exactly-once within defined boundaries.
+- **Commit semantics:** when outputs are durably written and checkpoints become valid.
 
-### Multi-pass cần checkpoint những gì?
+### What Must Multi-Pass Jobs Checkpoint?
 
-Với two-pass centering:
+For two-pass centering:
 
-1. Lượt 1 phải gắn với **snapshot ID** và trạng thái thống kê cuối, ví dụ count/mean.
-2. Lượt 2 phải dùng đúng snapshot ID và cùng chính sách parse/filter.
-3. Khi lượt 2 bị ngắt, có thể chạy lại một phần hoặc toàn bộ với sink idempotent theo `(snapshotId,recordId,policyVersion)`.
-4. Nếu staging đã bị xóa trước khi retry hoàn tất, không thể bảo đảm phục hồi.
-5. Trạng thái **COMPLETED** chỉ được công bố khi sink đã commit, không chỉ vì đã tính được mean.
+1. Pass 1 must record the **snapshot ID** and final summary statistics, such as count and mean.
+2. Pass 2 must use that exact snapshot ID and identical parse/filter rules.
+3. If pass 2 is interrupted, it can resume partially or fully using an idempotent sink keyed by `(snapshotId,recordId,policyVersion)`.
+4. If staging data was deleted before retries finish, recovery cannot be guaranteed.
+5. **COMPLETED** status must only be published after the sink commits, not merely because the mean was computed.
 
-Với job iterative, còn phải giữ **iteration number** và state từng vòng; không được phục hồi giữa chừng bằng cách ghép trạng thái từ hai vòng khác nhau.
+For iterative jobs, also record **iteration number** and per-round state; never recover mid-way by mixing state from two different rounds.
 
-## 19. Một quyết định kiến trúc thực tế cho nguồn không thể replay
+## 19. Practical Architectural Decision for Non-Replayable Sources
 
-Giả sử nguồn là một thiết bị gửi dữ liệu qua kết nối trực tiếp, không lưu lịch sử. Báo cáo cuối ngày cần trả về **mỗi phép đo đã chuẩn hóa theo trung bình của ngày đó**.
+Suppose the source is a device streaming over a live connection with no history retention. The end-of-day report must return **each measurement centered by that day's final mean**.
 
-Có ba thiết kế khả dĩ:
+Three viable designs:
 
-| Thiết kế | Nguồn đọc lại được? | Cách đáp ứng |
+| Design | Source Replayable? | How It Meets the Contract |
 |---|---|---|
-| Lưu mọi event vào kho bền vững trước | Không cần nguồn tự replay | Tạo ngày/snapshot trong kho, tính mean rồi đọc staging để chuẩn hóa |
-| Xử lý streaming với running mean | Không cần lưu toàn bộ | Chỉ đáp ứng định nghĩa **mean của prefix**, không phải mean cuối ngày |
-| Phát provisional + correction | Không cần đọc nguồn lại nếu giữ đủ dữ liệu/metadata | Sink phải hỗ trợ cập nhật các kết quả trước; chi phí sửa có thể cao |
+| Persist all events to durable storage first | Does not require source replay | Build daily snapshot in storage, compute mean, then read staging to center |
+| Streaming with running mean | No full buffering needed | Meets **prefix mean** only, not end-of-day final mean |
+| Emit provisional + corrections | Avoids re-reading source if enough data/metadata is kept | Sink must support updating prior outputs; revision cost can be high |
 
-Nếu yêu cầu **đúng mean cuối** và **một lần phát mỗi event**, trong trường hợp nguồn không replay, phải **giữ các event/đủ thông tin để phát lại** ở phía pipeline. Nếu thiết bị chỉ gửi qua network mà không có kho bền vững, một lỗi trước khi lưu event còn có thể làm mất dữ liệu **trước khi thuật toán bắt đầu**.
+If **the exact final mean** and **single-emission per event** are required from a non-replayable source, the pipeline must **persist the events or sufficient data to re-emit** itself. If a device only pushes over the network with no durable ingestion buffer, a crash before persisting events can lose data **before the algorithm even starts**.
 
-Thiết kế data processing phải cân nhắc cả độ bền của ingest, không chỉ tối ưu vòng lặp.
+Data processing design must account for ingestion durability, not just loop optimization.
 
-## 20. Làm sao chọn giữa RAM, đĩa, I/O và xấp xỉ?
+## 20. Choosing Among RAM, Disk, I/O, and Approximation
 
-Một bảng lựa chọn nhanh:
+Quick selection table:
 
-| Ràng buộc ưu tiên | Lựa chọn nên cân nhắc | Điều cần kiểm chứng |
+| Priority Constraint | Option to Consider | What to Verify |
 |---|---|---|
-| RAM thấp, nguồn replay ổn định | Hai lượt nguồn, accumulator nhỏ | Băng thông/I/O, snapshot nhất quán |
-| Nguồn chỉ đọc một lần, có đĩa | Staging bền vững rồi xử lý nhiều lượt | Dung lượng đĩa, checksum, cleanup, retention |
-| Kết quả có thể xấp xỉ | Sketch, sampling, online algorithm | Sai số, confidence và giới hạn dữ liệu |
-| Cần độ trễ thấp theo thời gian thực | Running/windowed state, update/retraction | Event time, late data, sửa kết quả |
-| Nguồn lớn nhưng dimension nhỏ | Hash join với dimension cache | Dimension version, memory, cập nhật |
-| Cần top-K chính xác với K nhỏ | Heap O(K) một lượt | Tie-breaker và các bản cập nhật/xóa |
-| Cần sort toàn bộ dữ liệu vượt RAM | External sort, sort-merge | I/O trung gian, spill, shuffle |
-| Cần mọi change event | Change log/CDC hơn là polling snapshot | Retention, checkpoint và sink idempotent |
-| Cần chạy lặp đến hội tụ | Cached data, iterative framework | Số vòng, checkpoint và điều kiện dừng |
+| Low RAM, reliable replayable source | Two source passes, small accumulators | Bandwidth/I/O, consistent snapshots |
+| Single-read source, disk available | Durable staging then multi-pass | Disk capacity, checksums, cleanup, retention |
+| Approximate output acceptable | Sketch, sampling, online algorithm | Error bounds, confidence, data limits |
+| Low real-time latency required | Running/windowed state, updates/retractions | Event time, late data, output revisions |
+| Large source, small dimension | Hash join with cached dimension | Dimension versioning, memory, updates |
+| Exact top-K with small K | Single-pass O(K) heap | Tie-breaker and update/delete handling |
+| Full sort exceeding RAM | External sort, sort-merge | Intermediate I/O, spill, shuffle |
+| Every change event needed | Change log/CDC rather than snapshot polling | Retention, checkpoints, idempotent sinks |
+| Iterative convergence | Cached data, iterative framework | Round counts, checkpoints, stopping criteria |
 
-Không có lựa chọn thắng tuyệt đối. Hai lượt trên file NVMe cục bộ có thể nhanh và an toàn hơn một lượt trên nguồn mạng cộng hàng chục GB RAM. Ngược lại, một lượt ở sát nguồn với accumulator nhỏ có thể tiết kiệm đáng kể tài nguyên nếu kết quả chỉ cần sum/count.
+No option wins universally. Two passes over local NVMe can be faster and safer than one pass over a network source combined with tens of gigabytes of RAM. Conversely, a single-pass accumulator near the source can save immense resources when only sums/counts are needed.
 
-## 21. Kiểm chứng bằng bất biến và bài thử đo tài nguyên
+## 21. Verifying with Invariants and Resource Benchmarks
 
-Một thuật toán chạy nhanh nhưng tạo kết quả khác khi chia partition, retry hoặc đổi thứ tự input là chưa đạt. Cần kiểm tra **tính đúng** trước rồi mới đo hiệu năng.
+An algorithm that runs fast yet produces different outputs upon re-partitioning, retries, or input reordering fails correctness. Verify **correctness** before benchmarking performance.
 
-### Bất biến kết quả
+### Result Invariants
 
-Với cùng một snapshot hợp lệ và cùng chính sách:
+Given the same valid snapshot and policy:
 
 ~~~text
 one_pass_sum(input) = reference_sum(input)
 
-mean(input) = sum(input) / count(input)   khi count > 0
+mean(input) = sum(input) / count(input)   when count > 0
 
 two_pass_centering[i] = input[i] - globalMean(input)
 
 sum(partialCount) = totalCount
 
 topK_heap(input,K) = topK_sort_reference(input,K)
-  (khi cùng quy tắc tie và duplicate)
+  (under identical tie and duplicate rules)
 ~~~
 
-Các bất biến số thực nên kiểm tra với tolerance được định nghĩa theo miền dữ liệu và thuật toán; không dùng so sánh bit-for-bit nếu phép ghép thay đổi thứ tự cộng hoặc có sai số floating point hợp lệ. Với số tiền, dùng biểu diễn thập phân/chính xác theo hợp đồng.
+Floating-point invariants should be verified with domain- and algorithm-appropriate tolerances; avoid bit-for-bit equality checks when merges reorder additions or introduce valid floating-point drift. For currency, use contractual decimal or integer representations.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Ca thử | Dữ liệu/tình huống | Điều cần xác nhận |
+| Test Case | Data / Scenario | What to Confirm |
 |---|---|---|
-| Tập rỗng | Không có phần tử | Count=0; mean/variance không xác định |
-| Một phần tử | `[7]` | Mean=7; population variance=0; sample variance không xác định |
-| Giá trị bằng nhau | `[5,5,5]` | Variance=0; Top-K giữ đúng số lần xuất hiện |
-| Giá trị cực lớn | Double sát giới hạn, sum long lớn | Kiểm soát overflow và sai số |
-| `NaN`/vô hạn | Sensor phát dữ liệu bất thường | Validate hoặc route riêng, không đầu độc accumulator |
-| K=0 hoặc K>N | Top-K | Kết quả đúng, không truy cập heap rỗng |
-| Trùng giá trị ở biên K | Nhiều phần tử đồng điểm | Giữ đúng số lượng/tie-breaker |
-| Stream đã tiêu thụ | Gọi 2 terminal operations trên cùng stream | Bị từ chối; tạo stream mới đúng cách |
-| Một lượt từ Iterator | Iterator không tua lại | Không giả định có thể đọc lại |
-| Dữ liệu thay giữa hai lượt | File bị sửa, API có dữ liệu mới | Phát hiện/khóa snapshot, không công bố kết quả không nhất quán |
-| Lọc không nhất quán | Lượt 1 loại null, lượt 2 không loại | Bị phát hiện qua count/schema/checksum |
-| Source kết thúc sớm | Kết nối lỗi giữa lượt đọc | Không công bố kết quả hoàn tất |
-| Input khổng lồ | N rất lớn so với RAM | Thuật toán bounded-memory không materialize tất cả |
-| Khóa nhóm cực nhiều | `groupBy` trên nhiều ID | State tăng theo số nhóm và cảnh báo đúng |
-| Phân tán | Chia cùng input thành nhiều partition | Partial aggregate ghép ra kết quả tương đương |
-| Hot key | Một khóa nhận phần lớn dữ liệu | Backpressure/state không phá tính đúng |
-| Replay sau checkpoint | Event được đọc hai lần | Sink không cộng trùng ngoài hợp đồng |
-| Crash giữa lượt 1 và lượt 2 | Metadata đã lưu, staging còn | Phục hồi dùng đúng snapshot/mean |
-| Crash giữa lượt 2 | Một phần output đã commit | Retry idempotent, không lặp hay mất output |
-| Event đến muộn | Window mean thay đổi | Upsert/retraction/backfill theo policy |
-| Log hết retention | Không replay được window cũ | Báo lỗi rõ và có quy trình khôi phục |
-| Source không có dữ liệu nhưng chưa EOF | Streaming tạm idle | Không nhầm tạm rỗng với đã final |
-| Parallel Stream | Accumulator mutable chia sẻ | Không race; dùng collector/merge đúng hoặc chạy tuần tự |
+| Empty dataset | Zero elements | Count=0; mean/variance undefined |
+| Single element | `[7]` | Mean=7; population variance=0; sample variance undefined |
+| Identical values | `[5,5,5]` | Variance=0; Top-K keeps proper occurrence counts |
+| Extreme values | Doubles near limits, huge long sums | Overflow and precision controlled |
+| `NaN`/infinity | Anomalous sensor data | Validated or routed away, never poisons accumulators |
+| K=0 or K>N | Top-K | Accurate output, no empty-heap access |
+| Tied values at K boundary | Multiple tied elements | Retains exact count / deterministic tie-breaker |
+| Consumed stream | 2 terminal operations on same stream | Rejected; fresh stream opened properly |
+| Single-pass Iterator | Non-rewindable iterator | Never assumed re-readable |
+| Source mutates mid-way | File edited, API updated between passes | Snapshot locked or mismatch detected; no inconsistent output published |
+| Inconsistent filtering | Pass 1 drops nulls, pass 2 keeps them | Caught via count/schema/checksum |
+| Truncated source | Connection drops mid-pass | Does not publish COMPLETED status |
+| Massive input | N far exceeds RAM | Bounded-memory algorithm does not materialize all elements |
+| High key cardinality | `groupBy` over many IDs | State scales with groups and triggers alerts |
+| Distributed | Same input split into partitions | Partial aggregates merge to equivalent totals |
+| Hot key | One key receives most traffic | Backpressure/state preserves correctness |
+| Checkpoint replay | Event read twice | Sink does not double-count beyond contract |
+| Crash between pass 1 & 2 | Metadata saved, staging intact | Recovery reuses matching snapshot/mean |
+| Crash during pass 2 | Partial output committed | Idempotent retry without duplication or loss |
+| Late event | Window mean shifts | Upsert/retraction/backfill per policy |
+| Log retention expired | Old window unreplayable | Clear failure and recovery procedure |
+| Idle stream, not EOF | Streaming pause | Does not confuse temporary emptiness with finality |
+| Parallel Stream | Shared mutable accumulator | No races; uses proper collector/merge or sequential run |
 
-Các ca thử không chỉ đo đầu ra: cần quan sát **đã đọc bao nhiêu phần tử, đã thực hiện mấy lượt, bộ nhớ đỉnh, số byte spill, throughput, latency và trạng thái commit**.
+Tests must observe more than outputs: verify **elements actually read, physical passes executed, peak memory, spill bytes, throughput, latency, and commit status**.
 
-## 22. Đo đạc để biết thuật toán thật sự đọc bao nhiêu lần
+## 22. Instrumenting to Know How Many Passes Actually Occurred
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Metric | Điều theo dõi |
+| Metric | What It Tracks |
 |---|---|
-| `source_records_read_total` | Số bản ghi đọc thực tế, tính cả retry |
-| `source_bytes_read_total` | Dung lượng đọc từ nguồn |
-| `source_scan_passes_total` | Số lượt quét nguồn đã mở |
-| `intermediate_bytes_written_total` | Dữ liệu staging/spill đã ghi |
-| `intermediate_bytes_read_total` | Dữ liệu staging/spill đã đọc lại |
-| `records_emitted_total` | Đầu ra đã phát |
-| `working_set_bytes` / `heap_used_bytes` | Dùng RAM |
-| `group_state_entries` | Số accumulator theo key/window |
-| `state_checkpoint_bytes` | Dung lượng state cần lưu |
-| `pipeline_latency_seconds` | Độ trễ đầu-cuối |
-| `source_read_latency_seconds` | Độ trễ đọc nguồn |
-| `shuffle_bytes_total` | Dữ liệu truyền giữa worker |
-| `backpressure_time_seconds` | Thời gian xử lý bị điều tiết |
-| `retry_records_total` | Bản ghi đọc lại do lỗi |
-| `snapshot_mismatch_total` | Phát hiện hai lượt không cùng snapshot |
-| `sink_commit_failure_total` | Đầu ra chưa được ghi an toàn |
+| `source_records_read_total` | Actual records read, including retries |
+| `source_bytes_read_total` | Bytes read from source |
+| `source_scan_passes_total` | Number of source scan passes opened |
+| `intermediate_bytes_written_total` | Staging/spill bytes written |
+| `intermediate_bytes_read_total` | Staging/spill bytes re-read |
+| `records_emitted_total` | Outputs emitted |
+| `working_set_bytes` / `heap_used_bytes` | RAM usage |
+| `group_state_entries` | Accumulators per key/window |
+| `state_checkpoint_bytes` | State size persisted in checkpoints |
+| `pipeline_latency_seconds` | End-to-end latency |
+| `source_read_latency_seconds` | Source read latency |
+| `shuffle_bytes_total` | Data transferred between workers |
+| `backpressure_time_seconds` | Time spent throttled |
+| `retry_records_total` | Records re-read due to failures |
+| `snapshot_mismatch_total` | Detected mismatches between passes |
+| `sink_commit_failure_total` | Outputs failing durable commit |
 
-Không nên dùng `eventId` hoặc tên khách hàng làm metric labels vì cardinality cao. Khi cần điều tra một bản ghi cụ thể, dùng log/trace có kiểm soát, kèm source ID, snapshot ID, cursor và stage.
+Avoid high-cardinality labels like `eventId` or customer names in metrics. For investigating specific records, use controlled logging/tracing with source ID, snapshot ID, cursor, and stage.
 
-### Benchmark phải cùng điều kiện
+### Fair Benchmarking Conditions
 
-Muốn so một-pass và two-pass có ý nghĩa:
+To compare one-pass vs two-pass meaningfully:
 
-1. Dùng **cùng snapshot**, cùng chính sách validation và cùng output.
-2. Đo đủ **toàn bộ thời gian** từ đọc nguồn đến sink commit, không chỉ thời gian của một hàm.
-3. Đo RAM đỉnh, GC, bytes đọc/ghi, network, CPU, shuffle và spill.
-4. Chạy với dữ liệu có phân bố khóa và kích thước gần thực tế.
-5. Đảm bảo kết quả **tương đương về nghiệp vụ**; không so một-pass approximate với two-pass exact rồi chỉ kết luận cái nào nhanh.
-6. Đo cả trường hợp lỗi/retry và chi phí khôi phục, không chỉ đường thành công.
+1. Use **the same snapshot**, identical validation rules, and identical outputs.
+2. Measure **full end-to-end time** from source read to sink commit, not just one isolated method.
+3. Measure peak RAM, GC, bytes read/written, network, CPU, shuffle, and spill.
+4. Run against datasets with realistic key distributions and payload sizes.
+5. Ensure **business equivalence**; do not compare an approximate one-pass against an exact two-pass and merely declare one faster.
+6. Benchmark failure/retry and recovery costs, not just the happy path.
 
-Một benchmark rất nhỏ trong RAM có thể cho kết luận ngược hoàn toàn với một job xử lý 20 GB từ DB có giới hạn IOPS.
+A tiny in-memory microbenchmark can yield the exact opposite conclusion of a 20 GB IOPS-bound database job.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Mistakes
 
-1. **Cho rằng một pipeline có nhiều `map/filter` là multi-pass.** Nhiều bước có thể chạy trong cùng một traversal.
-2. **Dùng lại một `Stream` sau terminal operation.** Stream đã tiêu thụ không được tái sử dụng.
-3. **Nghĩ one-pass luôn O(1) RAM.** Set, Map, sort, buffering và join state có thể giữ O(N) dữ liệu.
-4. **Nghĩ cần sort thì bắt buộc đọc lại nguồn.** Có thể đọc một lần, lưu rồi sort; chi phí chuyển sang RAM/đĩa.
-5. **Nghĩ exact top-K cần sort toàn tập.** Heap O(K) có thể đọc một lượt nếu dữ liệu không có các cập nhật thu hồi phức tạp.
-6. **Nghĩ exact median chỉ cần vài biến như sum/count.** Trên dữ liệu tùy ý, thường cần lưu nhiều thông tin hoặc dùng external algorithm.
-7. **Tính mean từ các mean cục bộ không có trọng số.** Phải giữ count hoặc dùng quy tắc merge đúng.
-8. **Đọc file hai lần mà nguồn thay đổi.** Output không còn tương ứng với thống kê lượt 1.
-9. **Gọi lại HTTP/API rồi tưởng cùng snapshot.** Cần version/ETag/snapshot token phù hợp.
-10. **Coi replay là một lượt thuật toán bắt buộc.** Retry có thể tăng lượt vật lý do lỗi.
-11. **Bỏ qua `try-with-resources` khi đọc file stream.** Có thể rò tài nguyên.
-12. **Dùng `sorted().limit(K)` trên stream cực lớn mà không xét state.** Có thể giữ dữ liệu vượt RAM.
-13. **Dùng accumulator mutable không đồng bộ với `parallelStream()`.** Tính sai do race.
-14. **Tính global mean của stream vô hạn như thể đã có điểm cuối.** Cần cửa sổ/prefix/ước lượng.
-15. **Dùng watermark như cơ chế đọc lại dữ liệu.** Watermark không tái tạo sự kiện đã mất.
-16. **Đặt TTL quá ngắn để giảm RAM.** Có thể xóa dữ liệu cần để ghép hay sửa kết quả muộn.
-17. **Chỉ tối ưu số lượt nguồn mà bỏ qua shuffle/spill/checkpoint.** Tổng I/O có thể vẫn rất cao.
-18. **Đánh dấu batch COMPLETED sau lượt 1 dù lượt 2/sink chưa ghi.** Báo thành công sai trạng thái.
-19. **Bỏ qua null/NaN khi tính thống kê.** Mean bị sai hoặc accumulator bị nhiễm giá trị vô hạn.
-20. **Thay đổi chính sách parse/filter giữa các lượt.** Mean và output không còn cùng tập.
+1. **Assuming a pipeline with multiple `map/filter` steps is multi-pass.** Multiple steps often execute in one traversal.
+2. **Reusing a `Stream` after a terminal operation.** Consumed streams cannot be reused.
+3. **Thinking one-pass always means O(1) RAM.** Sets, Maps, sorts, buffers, and join state can still hold O(N) data.
+4. **Thinking sorting requires re-reading the source.** You can read once, store, and sort—shifting the cost to RAM/disk.
+5. **Thinking exact top-K requires sorting the entire set.** An O(K) heap works in one pass without complex retraction updates.
+6. **Thinking exact median only needs scalar variables like sum/count.** Over arbitrary inputs, it usually requires retaining more data or using external algorithms.
+7. **Computing mean from unweighted local means.** Always track counts or use proper merge formulas.
+8. **Reading a file twice while the source mutates.** Outputs will no longer correspond to pass 1 statistics.
+9. **Re-calling an HTTP/API endpoint assuming identical snapshots.** Require proper version/ETag/snapshot tokens.
+10. **Confusing retries with planned algorithmic passes.** Failures increase physical reads.
+11. **Omitting `try-with-resources` on file streams.** Causes resource leaks.
+12. **Calling `sorted().limit(K)` on huge streams without considering state.** Can buffer data past RAM limits.
+13. **Using unsynchronized mutable accumulators with `parallelStream()`.** Produces race conditions and wrong results.
+14. **Treating an unbounded stream as having a final global mean.** Use windows, prefixes, or approximations.
+15. **Treating watermarks as a data replay mechanism.** Watermarks do not regenerate lost events.
+16. **Setting TTL too short just to save RAM.** Can evict state needed for joins or late updates.
+17. **Optimizing source pass count while ignoring shuffle/spill/checkpoint costs.** Total I/O can stay high.
+18. **Marking a batch COMPLETED after pass 1 before pass 2/sink writes finish.** Reports false success.
+19. **Ignoring null/NaN when computing statistics.** Corrupts means or poisons accumulators.
+20. **Changing parse/filter rules between passes.** Means and outputs reflect mismatched datasets.
 
-## 24. Checklist quyết định one-pass hay multi-pass
+## 24. Checklist for Deciding One-Pass vs Multi-Pass
 
-- [ ] Đã mô tả **đầu ra cuối cùng**: tổng hợp, top-K, sort toàn tập, chuẩn hóa từng bản ghi, mô hình lặp hay join.
-- [ ] Đã phân biệt số **lượt đọc nguồn**, số lần duyệt dữ liệu lưu, số stage và số lần retry.
-- [ ] Đã xác định thuật toán có thể cập nhật accumulator khi mỗi event đến hay không.
-- [ ] Đã tính state theo số bản ghi, số khóa, K, số cửa sổ và retention.
-- [ ] Đã xác định đầu ra có cần dữ liệu **chưa quan sát** để tính chính xác cho từng bản ghi hay không.
-- [ ] Nếu cần đọc lại, nguồn hỗ trợ replay cùng snapshot hay phải tạo staging?
-- [ ] Nếu lưu trung gian, đã tính dung lượng RAM/đĩa, cleanup, TTL, checksum và chi phí đọc/ghi?
-- [ ] Với Java, đã kiểm soát vòng đời `Stream`, Iterator, file/DB cursor và tài nguyên.
-- [ ] Với batch, có snapshot/version, cùng chính sách parse ở mọi lượt, đối soát và checkpoint.
-- [ ] Với streaming, đã chọn prefix/window/final/provisional, watermark, late data và cơ chế correction?
-- [ ] Với phân tán, các partial aggregate kết hợp đúng, và chi phí shuffle/spill/hot key được đo?
-- [ ] Đã thiết kế sink idempotent hoặc transaction để replay không nhân đôi kết quả.
-- [ ] Có test tập rỗng, giá trị lỗi, K=0, tie, nguồn thay đổi giữa lượt, crash/restart và dữ liệu muộn.
-- [ ] Đã benchmark nguồn I/O, CPU, RAM đỉnh, network/shuffle, spill, backpressure và checkpoint.
-- [ ] Nếu dùng xấp xỉ thay cho exact, đã công bố sai số và điều kiện sử dụng.
+- [ ] Defined the **final output**: aggregation, top-K, full sort, per-record normalization, iterative model, or join.
+- [ ] Separated **source passes**, intermediate data traversals, pipeline stages, and retry attempts.
+- [ ] Determined whether the algorithm can update an accumulator incrementally as each event arrives.
+- [ ] Estimated state by record count, key count, K, active windows, and retention.
+- [ ] Determined whether outputs depend on **unseen future data** for exact per-record calculations.
+- [ ] If re-reading is needed, verified whether the source supports consistent snapshot replay or requires staging.
+- [ ] If staging intermediate data, accounted for RAM/disk capacity, cleanup, TTL, checksums, and read/write I/O.
+- [ ] In Java, managed `Stream`, Iterator, file/DB cursor, and resource lifecycles properly.
+- [ ] In batch, enforced snapshots/versions, identical parse policies across passes, reconciliation, and checkpoints.
+- [ ] In streaming, selected prefix/window/final/provisional semantics, watermarks, late data, and correction mechanisms.
+- [ ] In distributed execution, verified associative partial merges and measured shuffle/spill/hot-key costs.
+- [ ] Designed idempotent sinks or transactions so replays never duplicate results.
+- [ ] Tested empty sets, invalid values, K=0, ties, mid-run source mutations, crash/restart, and late data.
+- [ ] Benchmarked source I/O, CPU, peak RAM, network/shuffle, spill, backpressure, and checkpoints.
+- [ ] If using approximation over exactness, documented error bounds and usage conditions.
 
-**Ghi nhớ:** **Một lượt xử lý** nghĩa là thuật toán có thể nhận từng phần tử và cập nhật kết quả/trạng thái mà không buộc quét lại nguồn; nó **không** đồng nghĩa không dùng bộ nhớ hoặc phát kết quả ngay lập tức. **Nhiều lượt** có thể giảm RAM nhưng tăng I/O và đòi hỏi snapshot nhất quán. Trong **DATA_PROCESSING**, lựa chọn đúng phụ thuộc vào yêu cầu kết quả, đặc tính nguồn, số khóa và cửa sổ, khả năng replay, chi phí lưu trung gian, checkpoint và kiểm chứng tính đúng — từ Java Collections và Stream API tới batch, streaming và hệ xử lý phân tán.
+**Takeaway:** **Single-pass processing** means an algorithm can consume elements sequentially and update state/results without forcing another scan of the source; it does **not** imply zero memory or immediate output emission. **Multi-pass** can save RAM at the expense of I/O and requires consistent snapshots. In **DATA_PROCESSING**, the right choice depends on output requirements, source traits, key and window counts, replayability, intermediate storage costs, checkpointing, and correctness verification—from Java Collections and the Stream API through batch, streaming, and distributed processing systems.

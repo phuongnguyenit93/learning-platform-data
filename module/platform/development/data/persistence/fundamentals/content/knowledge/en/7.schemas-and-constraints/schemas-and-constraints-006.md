@@ -1,17 +1,17 @@
-# Phân biệt kiểm tra đầu vào với ràng buộc tại nơi lưu
+# Distinguishing Input Validation from Storage Constraints
 
-Một ứng dụng Java cho phép người dùng đăng ký một chỗ tại hội thảo. Giao diện kiểm tra rằng email hợp lệ, hội thảo đã được chọn và số lượng chỗ còn lại lớn hơn 0. Hai người đồng thời nhìn thấy “còn 1 chỗ” và cùng bấm đăng ký. Nếu hệ thống chỉ kiểm tra dữ liệu trước khi ghi, cả hai yêu cầu có thể cùng vượt qua bước kiểm tra và tạo ra **hai đăng ký cho một chỗ**.
+A Java application lets users register for a workshop seat. The UI checks that the email is valid, a workshop is selected, and remaining seats are greater than 0. Two people simultaneously see "1 seat remaining" and click register together. If the system only validates data before writing, both requests can pass the check and create **two registrations for one seat**.
 
-Tình huống này cho thấy cần phân biệt:
+This scenario illustrates the need to distinguish:
 
-- **Kiểm tra đầu vào (input validation)**: đánh giá dữ liệu hoặc yêu cầu trước khi thực hiện thao tác, để phát hiện lỗi sớm, diễn đạt lỗi dễ hiểu và hạn chế dữ liệu không hợp lệ đi sâu vào hệ thống.
-- **Ràng buộc tại nơi lưu (storage constraints)**: các điều kiện được kho dữ liệu bảo vệ trong quá trình ghi, nhằm duy trì tính toàn vẹn của trạng thái đã lưu ngay cả khi có nhiều luồng, nhiều ứng dụng hoặc nhiều tiến trình truy cập.
+- **Input validation:** evaluating data or requests before performing an operation to catch errors early, present clear error messages, and keep malformed data from traveling deep into the system.
+- **Storage constraints:** conditions enforced by the data store during writes to preserve the integrity of stored state even when multiple threads, applications, or processes access it concurrently.
 
-Bài học thuộc chương **Lược đồ và ràng buộc** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Ngoài việc chọn mô hình dữ liệu và lược đồ, người học cần thiết kế ranh giới persistence cho Java, bảo vệ bất biến nghiệp vụ trước cạnh tranh đồng thời, xử lý lỗi kết nối, tiến hóa schema và kiểm chứng tính nhất quán khi khôi phục dữ liệu. Ví dụ SQL dùng PostgreSQL; khi đổi hệ quản trị, phải kiểm tra cú pháp và khả năng bảo đảm tương ứng.
+This lesson belongs to the **Schemas and Constraints** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Beyond choosing data models and schemas, learners must design the Java persistence boundary, protect business invariants against concurrent contention, handle connection errors, evolve schemas, and verify consistency during data recovery. SQL examples use PostgreSQL; when switching DBMSs, verify corresponding syntax and enforcement capabilities.
 
-## 1. Hai lớp bảo vệ phục vụ hai mục đích
+## 1. Two Defense Layers Serving Two Purposes
 
-Xét yêu cầu tạo đăng ký:
+Consider a registration request:
 
 ~~~json
 {
@@ -20,51 +20,51 @@ Xét yêu cầu tạo đăng ký:
 }
 ~~~
 
-**Kiểm tra đầu vào** có thể xác nhận mã hội thảo đúng định dạng UUID, email không rỗng, độ dài hợp lý và thực hiện chuẩn hóa email theo quy tắc được công bố. Nó có thể trả thông báo cụ thể: “Email không đúng định dạng”, “Bạn chưa chọn hội thảo” hoặc “Email vượt quá độ dài cho phép”.
+**Input validation** can verify that the workshop ID is a valid UUID, the email is non-empty and within length limits, and normalize the email per published rules. It can return specific feedback: "Invalid email format", "Please select a workshop", or "Email exceeds maximum length."
 
-**Ràng buộc tại nơi lưu** sẽ bảo vệ các điều kiện như: không tồn tại hai đăng ký trùng khóa nghiệp vụ trong cùng hội thảo, đăng ký phải tham chiếu một hội thảo tồn tại, số chỗ không được âm và một giao dịch lỗi không thể để lại số chỗ đã trừ nhưng chưa có đăng ký.
+**Storage constraints** protect conditions such as: no two registrations share the same business key within a workshop, a registration must reference an existing workshop, remaining seats cannot go negative, and a failed transaction cannot leave seats decremented without a registration.
 
-Một cách ghi nhớ là đặt hai câu hỏi độc lập:
+A helpful mnemonic is to ask two independent questions:
 
-1. **Yêu cầu này có nên được chấp nhận và xử lý tiếp không?** Đây là vùng trách nhiệm của xác thực, phân quyền, kiểm tra dữ liệu đầu vào và quy tắc nghiệp vụ.
-2. **Trạng thái dữ liệu sau khi ghi có còn đúng với các điều kiện bắt buộc không?** Đây là vùng trách nhiệm của schema, constraint, thao tác ghi có điều kiện và transaction.
+1. **Should this request be accepted and processed further?** This is the responsibility of authentication, authorization, input validation, and business rules.
+2. **Will stored data still satisfy mandatory invariants after the write?** This is the responsibility of schemas, constraints, conditional writes, and transactions.
 
-Hai câu hỏi có phần giao nhau nhưng không trùng nhau. Ví dụ cùng một quy tắc “email đăng ký là duy nhất trong hội thảo” có thể được kiểm tra trước để hiện thông báo dễ hiểu, nhưng **chỉ kiểm tra trước không bảo đảm duy nhất khi có cạnh tranh**. Cơ sở dữ liệu vẫn cần ràng buộc duy nhất.
+The two questions overlap without being identical. For instance, the rule "registration email is unique per workshop" can be pre-checked for clear error messages, yet **pre-checking alone does not guarantee uniqueness under contention**. The database still needs a unique constraint.
 
 ~~~mermaid
 flowchart TD
-    A["Request từ client"] --> B["Xác thực và phân quyền"]
-    B --> C["Kiểm tra cú pháp, kiểu, độ dài"]
-    C --> D["Quy tắc nghiệp vụ trước ghi"]
-    D --> E["Giao dịch persistence"]
-    E --> F["Constraint / atomic write tại storage"]
-    F -->|Thành công| G["Commit và phản hồi"]
-    F -->|Vi phạm| H["Rollback và ánh xạ lỗi"]
-    H --> I["Thông báo có ý nghĩa cho client"]
+    A["Client request"] --> B["Authentication and authorization"]
+    B --> C["Syntax, type, length checks"]
+    C --> D["Pre-write business rules"]
+    D --> E["Persistence transaction"]
+    E --> F["Storage constraint / atomic write"]
+    F -->|Succeeds| G["Commit and respond"]
+    F -->|Violated| H["Rollback and error mapping"]
+    H --> I["Meaningful message to client"]
 ~~~
 
-Sơ đồ mô tả một luồng phổ biến, không bắt buộc mọi ứng dụng phải có từng tầng vật lý riêng. Quan trọng là **không đặt toàn bộ trách nhiệm bảo vệ dữ liệu vào một endpoint**: batch job, consumer của message queue, công cụ quản trị hoặc dịch vụ khác cũng có thể ghi vào cùng nơi lưu.
+This diagram depicts a common flow; not every application needs separate physical tiers for every box. What matters is **not placing all data protection responsibility on a single endpoint**: batch jobs, message queue consumers, admin tools, or other services may also write to the same store.
 
-## 2. Validation kiểm tra những gì?
+## 2. What Does Validation Check?
 
-Validation có nhiều cấp độ, vì không phải mọi dữ liệu sai đều là lỗi định dạng.
+Validation operates at multiple levels, because not all bad data is a formatting error.
 
-| Cấp độ | Ví dụ | Tầng thường thực hiện | Lưu ý |
+| Level | Examples | Typical Layer | Notes |
 |---|---|---|---|
-| **Cú pháp / kiểu** | UUID parse được, số lượng là số nguyên | API / parser / DTO | Phải xử lý cả field vắng mặt và giá trị null |
-| **Hình dạng dữ liệu** | Email không rỗng, mã dài tối đa 254 ký tự | DTO / Bean Validation | Có thể bổ sung CHECK và NOT NULL ở nơi lưu |
-| **Chuẩn hóa** | Cắt khoảng trắng, chuẩn hóa một mã không phân biệt hoa/thường | Biên ứng dụng / domain | Định nghĩa quy tắc trước khi áp UNIQUE |
-| **Quan hệ giữa trường** | endTime sau startTime | Domain; có thể thêm CHECK nếu cùng hàng | Không chỉ kiểm tra từng field riêng lẻ |
-| **Quy tắc nghiệp vụ động** | Hội thảo đã mở đăng ký, chưa bắt đầu | Domain và thao tác ghi có điều kiện | Giá trị có thể thay đổi giữa kiểm tra và ghi |
-| **Duy nhất / tham chiếu** | Không đăng ký email trùng; workshop tồn tại | DB UNIQUE / FK, kết hợp kiểm tra sớm | Phải chịu được concurrent requests |
-| **Quyền truy cập** | Người thuộc tenant T1 không sửa dữ liệu T2 | Authentication / authorization, có thể thêm RLS | Có dữ liệu hợp lệ vẫn có thể là yêu cầu trái phép |
-| **Tính toàn vẹn đa bản ghi** | Một chỗ được bán đúng một lần | Transaction, atomic update, lock hoặc isolation thích hợp | Một CHECK đơn hàng không đủ bảo vệ tổng liên hàng |
+| **Syntax / type** | Valid UUID parsing, quantity is an integer | API / parser / DTO | Must handle both absent fields and null values |
+| **Data shape** | Non-empty email, max 254 characters | DTO / Bean Validation | Can reinforce with DB CHECK and NOT NULL |
+| **Normalization** | Trim whitespace, normalize case-insensitive codes | App boundary / domain | Define rules before enforcing UNIQUE |
+| **Cross-field rules** | `endTime` after `startTime` | Domain; add CHECK if on same row | Do not validate each field only in isolation |
+| **Dynamic business rules** | Workshop open for registration, not yet started | Domain and conditional writes | Values can change between check and write |
+| **Uniqueness / references** | No duplicate email; workshop exists | DB UNIQUE / FK plus early check | Must withstand concurrent requests |
+| **Access permissions** | Tenant T1 user cannot edit T2 data | AuthN / AuthZ, optionally RLS | Valid data can still be an unauthorized request |
+| **Multi-record integrity** | A seat is sold at most once | Transactions, atomic updates, locks, or proper isolation | A single-row CHECK cannot protect cross-row totals |
 
-Các lỗi xảy ra ở **những thời điểm khác nhau**. Parser có thể từ chối chuỗi không phải UUID trước khi chạy bất kỳ truy vấn nào. Ngược lại, vi phạm UNIQUE chỉ được kết luận chắc chắn tại thời điểm ghi theo cơ chế đồng thời của DB.
+Errors surface at **different moments**. A parser can reject a non-UUID string before issuing any database query. Conversely, a UNIQUE violation can only be definitively resolved at write time under DB concurrency controls.
 
-### Chuẩn hóa trước validation hay sau validation?
+### Normalize Before or After Validation?
 
-Quy tắc chuẩn hóa nên được định nghĩa thành một bước tường minh, nhất quán. Ví dụ ứng dụng quy định email đăng ký là case-insensitive và bỏ khoảng trắng ngoài cùng. Khi đó:
+Normalization rules should be defined as an explicit, consistent step. Suppose the application defines registration emails as case-insensitive with surrounding whitespace trimmed. Then:
 
 ~~~text
 Input:       " An@Example.org "
@@ -72,56 +72,56 @@ Canonical:   "an@example.org"
 Stored:      "an@example.org"
 ~~~
 
-Đây là **chính sách của ứng dụng minh họa**, không có nghĩa mọi địa chỉ email trên Internet có thể tự ý chuyển toàn bộ sang chữ thường mà không có hệ quả. Cần định nghĩa nhất quán với nhà cung cấp định danh và yêu cầu nghiệp vụ. Mã số, tên người, địa chỉ và dữ liệu Unicode cũng có quy tắc chuẩn hóa riêng; không “sanitize” bằng cách lặng lẽ xóa các ký tự có ý nghĩa.
+This is an **illustrative application policy**, not a claim that arbitrary Internet email addresses can always be lowercased without consequence. Align with identity providers and business requirements. Identifiers, person names, addresses, and Unicode text also have dedicated normalization rules; never "sanitize" by silently stripping meaningful characters.
 
-Validation không thay thế thao tác **escape theo ngữ cảnh hiển thị**, truy vấn có tham số hoặc phân quyền. Dữ liệu có hình thức hợp lệ vẫn có thể độc hại nếu được ghép trực tiếp vào SQL hoặc HTML.
+Validation does not replace **context-aware output escaping**, parameterized queries, or authorization. Well-formed input can still be malicious if concatenated directly into SQL or HTML.
 
-## 3. Một quy tắc có thể được kiểm tra ở nhiều lớp
+## 3. One Rule Can Be Checked at Multiple Layers
 
-Ví dụ với trường **quantity**:
+Consider the **quantity** field:
 
-- Client hạn chế nhập số lượng từ 1 đến 10 để người dùng dễ thao tác.
-- Service kiểm tra số lượng theo sản phẩm, hạng vé, quyền lợi của người dùng và điều kiện kinh doanh hiện tại.
-- Cơ sở dữ liệu đặt **CHECK (quantity > 0)** để không thể lưu số lượng không hợp lệ.
-- Khi trừ tồn kho, DB phải bảo đảm tồn kho không âm bằng thao tác cập nhật nguyên tử hoặc cơ chế đồng thời phù hợp.
+- The client restricts input to 1–10 for usability.
+- The service checks quantity against product rules, ticket tier, user eligibility, and current promotions.
+- The database enforces **CHECK (quantity > 0)** so invalid quantities can never be stored.
+- When deducting inventory, the DB prevents negative stock via atomic updates or appropriate concurrency controls.
 
-Cần phân biệt **quy tắc cần ổn định lâu dài** với **chính sách có thể thay đổi theo thời gian**. Quy định “số lượng không âm” thường là bất biến dữ liệu. Quy định “khuyến mãi hôm nay chỉ cho mua tối đa 3 vé” có thể là chính sách động tại dịch vụ, khó hoặc không thích hợp nhúng cứng vào CHECK.
+Distinguish **long-lived stable rules** from **time-varying policies**. "Quantity is non-negative" is usually a data invariant. "Today's promotion caps purchases at 3 tickets" may be a dynamic service policy that is awkward or unsuitable to hardcode into a `CHECK`.
 
-Nếu chọn lặp một điều kiện ở API và DB, phải có **nguồn mô tả nghiệp vụ rõ ràng** và cách kiểm thử chúng thống nhất. Tránh tình trạng API cho phép mã dài 80 ký tự nhưng DB chỉ cho phép 40, hoặc hai nơi chuẩn hóa khác nhau khiến cùng một email được hiểu là hai khóa khác nhau.
+If you duplicate a condition across API and DB, maintain a **clear authoritative rule definition** and consistent tests. Avoid mismatches where the API allows 80-character codes while the DB allows 40, or two layers normalize differently so the same email produces two distinct keys.
 
-## 4. Các ràng buộc phổ biến tại nơi lưu
+## 4. Common Storage Constraints
 
-Ví dụ dưới đây tập trung vào cơ sở dữ liệu quan hệ:
+The following focuses on relational databases:
 
-| Ràng buộc | Điều được bảo vệ | Điều **không** tự bảo vệ |
+| Constraint | What It Protects | What It Does **Not** Protect |
 |---|---|---|
-| **NOT NULL** | Cột không được thiếu giá trị SQL NULL | Chuỗi rỗng, khoảng trắng, ngữ nghĩa dữ liệu |
-| **CHECK** | Biểu thức điều kiện trên hàng phù hợp phải thỏa | Bất biến phức tạp xuyên nhiều hàng/bảng |
-| **UNIQUE** | Không có hai hàng cùng giá trị trong phạm vi khóa unique theo ngữ nghĩa DB | Dữ liệu nhập đã chuẩn hóa đúng hay chưa |
-| **PRIMARY KEY** | Định danh duy nhất và không null cho hàng | Quyền đọc/ghi, tính duy nhất của các mã nghiệp vụ khác |
-| **FOREIGN KEY** | Giá trị tham chiếu có đích hợp lệ theo ràng buộc | Chính sách cấp quyền hoặc vòng đời nghiệp vụ |
-| **EXCLUDE** (PostgreSQL) | Cấm các cặp hàng thỏa điều kiện xung đột, ví dụ khoảng thời gian chồng lấn | Mọi bất biến liên bảng hoặc kiểm tra nghiệp vụ tùy ý |
-| **Transaction + điều kiện ghi** | Các thay đổi phối hợp commit/rollback; giữ điều kiện biến đổi đồng thời khi thiết kế đúng | Mọi race condition bất kể isolation hoặc mã lệnh |
+| **NOT NULL** | Column cannot omit SQL value (NULL) | Empty strings, whitespace, semantic correctness |
+| **CHECK** | Row conditional expression must hold | Complex invariants across multiple rows/tables |
+| **UNIQUE** | No two rows share values in unique key scope per DB semantics | Whether inputs were normalized properly |
+| **PRIMARY KEY** | Unique, non-null row identifier | Read/write permissions, uniqueness of other business codes |
+| **FOREIGN KEY** | Referenced value has a valid target per constraint | Authorization policies or business lifecycles |
+| **EXCLUDE** (PostgreSQL) | Forbids row pairs matching conflict conditions (e.g., overlapping intervals) | Arbitrary cross-table invariants or custom business checks |
+| **Transaction + conditional writes** | Coordinated changes commit/roll back together; protects concurrent mutations when designed properly | All race conditions regardless of isolation or SQL |
 
-Đặc biệt, trong PostgreSQL, **CHECK được xem là đạt khi biểu thức trả TRUE hoặc NULL**. Vì vậy:
+Notably, in PostgreSQL, **CHECK passes when its expression evaluates to TRUE or NULL**. Thus:
 
 ~~~sql
--- Một hàng có quantity=NULL có thể không bị CHECK này từ chối.
+-- A row with quantity=NULL is not rejected by this CHECK.
 CHECK (quantity > 0)
 
--- Cần kết hợp khi quantity là bắt buộc:
+-- Combine when quantity is required:
 quantity INTEGER NOT NULL CHECK (quantity > 0)
 ~~~
 
-Tương tự, một UNIQUE thông thường trong PostgreSQL cho phép nhiều giá trị NULL vì NULL được coi là khác nhau khi kiểm tra unique theo mặc định; có thể dùng NOT NULL hoặc những cơ chế unique khác tùy mục tiêu và phiên bản DB.
+Similarly, a standard UNIQUE constraint in PostgreSQL allows multiple NULLs because NULLs are treated as distinct by default; use NOT NULL or specialized unique options depending on goals and DB version.
 
-**Chỉ thêm điều kiện kiểm tra trong Java không tạo constraint cho DB.** Một tập lệnh nhập dữ liệu, migration hoặc dịch vụ thứ hai vẫn có thể ghi thẳng vào bảng nếu tài khoản được phép.
+**Adding checks in Java alone creates no DB constraints.** An import script, migration, or second service can still write directly to tables if permitted.
 
-## 5. Ví dụ lược đồ: đăng ký hội thảo nhiều tenant
+## 5. Schema Example: Multi-Tenant Workshop Registration
 
-Giả sử mỗi hội thảo có sức chứa cố định và số chỗ còn lại. Một email được phép đăng ký **tối đa một lần cho mỗi hội thảo** theo quy tắc nghiệp vụ hiện tại. Mỗi hội thảo và đăng ký đều thuộc một tenant.
+Suppose each workshop has a fixed capacity and remaining seats. An email can register **at most once per workshop** under current business rules. Each workshop and registration belongs to a tenant.
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE tenants (
@@ -165,26 +165,26 @@ CREATE INDEX idx_registrations_workshop
     ON registrations (tenant_id, workshop_id, registered_at);
 ~~~
 
-Cần đọc schema theo các **bất biến cụ thể**:
+Read the schema through its **specific invariants**:
 
-1. **PK ghép (tenant_id, id)** định danh hội thảo/đăng ký theo tenant.
-2. **FK ghép (tenant_id, workshop_id)** không cho một đăng ký thuộc T1 trỏ tới hội thảo T2. Chỉ có cột tenant_id trong bảng mà không gắn vào FK vẫn có thể bỏ lọt quan hệ sai tenant.
-3. **UNIQUE (tenant_id, workshop_id, attendee_email)** là giới hạn đăng ký trùng trong một hội thảo. Hai tenant hoặc hai hội thảo có thể dùng cùng email.
-4. **CHECK remaining_seats** chặn lưu số chỗ âm hoặc lớn hơn sức chứa vào một hàng.
-5. **CHECK email** bảo vệ dạng canonical tối thiểu theo chính sách minh họa; nó không chứng minh email thuộc về người đăng ký, tồn tại thực tế, hay hoàn toàn đúng theo mọi quy tắc cú pháp email.
-6. **Status** được giới hạn tập giá trị. Việc chuyển từ **draft** sang **open** hay **closed** có hợp lệ hay không là quy tắc chuyển trạng thái cần được xử lý thêm, không được giải quyết chỉ bằng CHECK.
+1. **Composite PK (tenant_id, id)** identifies workshops/registrations within a tenant.
+2. **Composite FK (tenant_id, workshop_id)** prevents a T1 registration from pointing to a T2 workshop. Merely having a `tenant_id` column without including it in the FK leaves cross-tenant references possible.
+3. **UNIQUE (tenant_id, workshop_id, attendee_email)** blocks duplicate registrations within a workshop. Different tenants or workshops may reuse the same email.
+4. **CHECK remaining_seats** forbids negative remaining seats or exceeding capacity on a row.
+5. **CHECK email** enforces minimal canonical form per the illustrative policy; it does not prove the email belongs to the registrant, actually exists, or satisfies all email syntax rules.
+6. **Status** is restricted to an allowed set. Whether transitioning **draft** to **open** or **closed** is valid is a state-transition rule needing additional handling beyond CHECK.
 
-**Sức chứa và số chỗ còn lại có thể liên quan đến nhiều đăng ký**, nhưng schema chỉ bảo vệ những điều đã được diễn đạt. Ví dụ, CHECK không tự bảo đảm tổng số đăng ký bằng **capacity - remaining_seats**; điều này phụ thuộc luồng ghi, transaction và các trường hợp hủy/chuyển chỗ. Khi nghiệp vụ mở rộng, cần thiết kế lại ranh giới bất biến và quy trình đối soát.
+**Capacity and remaining seats relate across multiple registrations**, yet the schema only enforces what is explicitly declared. For example, CHECK does not ensure total registrations equal **capacity - remaining_seats**; that relies on write flows, transactions, and cancellation/transfer handling. As requirements expand, revisit invariant boundaries and reconciliation workflows.
 
-### Ràng buộc và hiệu năng
+### Constraints and Performance
 
-PK, UNIQUE và FK có thể cần index phục vụ lookup; trong PostgreSQL, PK/UNIQUE tạo index tương ứng, còn cột ở **phía tham chiếu FK** không tự động có index chỉ vì nó là FK. Chỉ mục hỗ trợ query phải được lựa chọn theo đường truy cập và khối lượng dữ liệu. Thêm index quá nhiều sẽ tăng chi phí ghi, kích thước backup và thời gian migration.
+PK, UNIQUE, and FK operations may need indexes for lookups; in PostgreSQL, PK/UNIQUE create corresponding indexes, whereas **referencing FK columns** do not automatically receive indexes just for being FKs. Supporting query indexes should match access patterns and data volume. Too many indexes increase write costs, backup sizes, and migration durations.
 
-Schema trên dùng riêng **idx_registrations_workshop** cho truy vấn danh sách đăng ký theo workshop và thời gian; nếu workload khác, cần đo kế hoạch truy vấn trước khi thêm index.
+The schema above adds **idx_registrations_workshop** for listing registrations by workshop and timestamp; for different workloads, inspect query plans before adding indexes.
 
-## 6. Vì sao kiểm tra trước không ngăn được race condition?
+## 6. Why Pre-Checks Do Not Prevent Race Conditions
 
-Giả sử ứng dụng gọi:
+Suppose the application runs:
 
 ~~~sql
 SELECT 1
@@ -194,22 +194,22 @@ WHERE tenant_id = $1
   AND attendee_email = $3;
 ~~~
 
-Nếu không có kết quả, ứng dụng kết luận “email chưa đăng ký” và tiếp tục INSERT. Hai request có thể chạy:
+If no row returns, the app concludes "email not yet registered" and proceeds to INSERT. Two requests can interleave:
 
 ~~~text
-Thời điểm | Request A                    | Request B
-----------+------------------------------+------------------------------
-t1        | SELECT: chưa tồn tại         |
-t2        |                              | SELECT: chưa tồn tại
-t3        | INSERT email=X thành công    |
-t4        |                              | INSERT email=X: trùng!
+Time | Request A                    | Request B
+-----+------------------------------+------------------------------
+t1   | SELECT: not found            |
+t2   |                              | SELECT: not found
+t3   | INSERT email=X succeeds      |
+t4   |                              | INSERT email=X: duplicate!
 ~~~
 
-**Kiểm tra trước (check then act)** không tạo atomicity. Dù SELECT chạy rất nhanh, khoảng giữa hai câu lệnh vẫn đủ để dữ liệu thay đổi.
+**Check-then-act** provides no atomicity. No matter how fast SELECT runs, the window between statements is enough for state to change.
 
-Với UNIQUE constraint, DB xử lý cạnh tranh ở bước ghi: một transaction có thể phải chờ transaction khác hoàn tất, rồi bị từ chối nếu xung đột còn tồn tại. Ứng dụng chuyển lỗi đó thành thông báo “Email đã đăng ký hội thảo này”.
+With a UNIQUE constraint, the DB arbitrates contention at write time: one transaction may wait for the other to finish, then fail if the conflict persists. The application maps that error into "Email is already registered for this workshop."
 
-Tương tự, đọc số ghế trước rồi trừ bằng lệnh chỉ dùng giá trị cũ có thể gây lost update hoặc oversell. Cần kết hợp **cập nhật có điều kiện tại DB**:
+Similarly, reading seat counts first and subtracting with an unguarded write causes lost updates or overselling. Combine with a **conditional DB update**:
 
 ~~~sql
 UPDATE workshops
@@ -221,13 +221,13 @@ WHERE tenant_id = $1
   AND remaining_seats >= 1;
 ~~~
 
-Chỉ tiếp tục tạo đăng ký khi kết quả cập nhật là **1 hàng**. Nếu là 0 hàng, hội thảo có thể không tồn tại, không còn mở hoặc đã hết chỗ. Với PostgreSQL, các UPDATE đồng thời trên cùng hàng phải phối hợp qua row lock; điều kiện WHERE được kiểm tra theo quy tắc đồng thời của mức cô lập đang dùng. Nếu backend khác, cần xác minh thao tác này có bảo đảm tương đương.
+Proceed with creating the registration only when the updated row count is **1 row**. If 0 rows, the workshop may not exist, no longer be open, or be sold out. In PostgreSQL, concurrent UPDATEs on the same row coordinate via row locks; the WHERE predicate is re-evaluated per the active isolation level's concurrency rules. On other backends, verify equivalent guarantees.
 
-**CHECK (remaining_seats >= 0)** là phòng tuyến cuối để chặn trạng thái âm; chính câu UPDATE có điều kiện mới diễn đạt phép **“chỉ lấy chỗ nếu còn chỗ”**. CHECK đơn lẻ không tự quyết định ai được chỗ cuối cùng.
+**CHECK (remaining_seats >= 0)** is the final guardrail against negative counts; the conditional UPDATE is what actually expresses **"take a seat only if one remains."** CHECK alone cannot decide who gets the last seat.
 
-## 7. Transaction kết nối hai bất biến
+## 7. Transactions Connect Two Invariants
 
-Một lần đăng ký thay đổi **hai chỗ lưu**: giảm remaining_seats và tạo hàng registrations. Hai thao tác cần nằm trong **cùng transaction**.
+One registration modifies **two storage places**: decrementing `remaining_seats` and inserting into `registrations`. Both operations belong in the **same transaction**.
 
 ~~~mermaid
 sequenceDiagram
@@ -237,38 +237,38 @@ sequenceDiagram
     S->>D: UPDATE workshops ... remaining_seats >= 1
     D-->>S: 1 row changed
     S->>D: INSERT registrations (...)
-    alt INSERT thành công
+    alt INSERT succeeds
         S->>D: COMMIT
-        D-->>S: Đã lưu đăng ký và trừ chỗ
-    else INSERT vi phạm UNIQUE/FK/CHECK
+        D-->>S: Registration saved and seat deducted
+    else INSERT violates UNIQUE/FK/CHECK
         D-->>S: Constraint violation
         S->>D: ROLLBACK
-        D-->>S: Hoàn tác cả phần giảm chỗ
+        D-->>S: Reverts the seat deduction as well
     end
 ~~~
 
-Nếu email đã đăng ký nhưng vẫn còn chỗ, bước UPDATE có thể thành công trước, sau đó INSERT bị UNIQUE từ chối. **Rollback** phải khôi phục số chỗ. Ngược lại, nếu hai email khác nhau tranh chỗ cuối, chỉ request lấy được chỗ theo điều kiện cập nhật mới tiếp tục; request còn lại không được tự INSERT.
+If an email is already registered while seats remain, the UPDATE may succeed first, followed by INSERT failing on UNIQUE. **Rollback** restores the seat count. Conversely, if two distinct emails compete for the last seat, only the request winning the conditional update proceeds; the other must not INSERT.
 
-Một số vấn đề cần thiết kế rõ:
+Points requiring explicit design:
 
-- Nếu transaction gồm cả gọi HTTP sang hệ thanh toán, **DB rollback không tự hoàn tác** tác dụng ở hệ thống bên ngoài. Có thể cần outbox, state machine, idempotency và cơ chế bù trừ.
-- Nếu client timeout khi đang COMMIT, không thể mặc định kết luận đăng ký thất bại. Có thể giao dịch đã commit dù phản hồi bị mất; retry cần một **idempotency key** hoặc cách truy vấn kết quả đã ghi.
-- Nếu yêu cầu hủy đăng ký, phải định nghĩa giao dịch xóa/đổi trạng thái và hoàn chỗ tương ứng. Quy tắc hiện tại cho phép đăng ký một lần trọn đời trong mỗi hội thảo; nếu được phép hủy rồi đăng ký lại, mô hình unique và trạng thái phải được thiết kế lại có chủ đích.
+- If the transaction includes an HTTP call to a payment gateway, **DB rollback does not automatically undo** external side effects. You may need an outbox, state machine, idempotency, and compensation.
+- If a client times out during COMMIT, never assume the registration failed. The transaction may have committed with a lost response; retries need an **idempotency key** or a way to query recorded outcomes.
+- If cancellations are allowed, define the status/deletion transaction and seat restoration. Current rules allow one lifetime registration per workshop; if re-registration after cancellation is needed, redesign uniqueness and states deliberately.
 
-### Isolation và các bất biến phức tạp
+### Isolation and Complex Invariants
 
-Với bất biến **chỉ liên quan một hàng**, một UPDATE có điều kiện thường đủ nếu DB bảo đảm cập nhật nguyên tử. Bất biến **liên quan nhiều hàng hoặc phạm vi** (ví dụ “không có hai lịch cùng chiếm một phòng trong khoảng thời gian chồng nhau”) có thể cần:
+For invariants spanning **a single row**, a conditional UPDATE usually suffices if the DB guarantees atomic updates. Invariants spanning **multiple rows or ranges** (such as "no two bookings occupy a room during overlapping intervals") may require:
 
-- Constraint chuyên biệt, như **EXCLUDE** trên kiểu range của PostgreSQL nếu bài toán phù hợp.
-- Khóa các hàng/đơn vị đại diện cần bảo vệ bằng **SELECT ... FOR UPDATE** trong transaction.
-- **Serializable isolation** cùng cơ chế retry khi transaction bị từ chối, nếu backend hỗ trợ và application đã được thiết kế cho lỗi serialization.
-- Một mô hình dữ liệu khác biến bất biến liên hàng thành một phép cập nhật nguyên tử có thể bảo vệ tại nơi lưu.
+- Specialized constraints, such as **EXCLUDE** on PostgreSQL range types where suitable.
+- Locking rows/representative entities with **SELECT ... FOR UPDATE** inside a transaction.
+- **Serializable isolation** paired with safe retry logic on serialization aborts, if supported by the backend and designed into the application.
+- Restructuring the data model so the multi-row invariant becomes a single-row atomic update enforceable at storage.
 
-Không viết CHECK chứa truy vấn liên bảng rồi mặc định DB sẽ kiểm tra lại khi hàng khác thay đổi. Trong PostgreSQL, CHECK không được thiết kế để duy trì điều kiện tổng quát phụ thuộc các hàng khác.
+Never put cross-table subqueries inside CHECK expecting the DB to re-evaluate them when other rows change. In PostgreSQL, CHECK is not designed to maintain general conditions depending on other rows.
 
-## 8. Java: validation ở ranh giới API
+## 8. Java: Validation at the API Boundary
 
-Trong ứng dụng dùng **Jakarta Bean Validation**, có thể mô tả điều kiện hình dạng dữ liệu ngay trên DTO. Ví dụ Java 17:
+In applications using **Jakarta Bean Validation**, data-shape rules can be declared directly on DTOs. Java 17 example:
 
 ~~~java
 import jakarta.validation.constraints.Email;
@@ -283,9 +283,9 @@ public record RegisterRequest(
 ) {}
 ~~~
 
-Điều này yêu cầu thư viện Jakarta Validation và provider tương ứng (chẳng hạn trong framework có hỗ trợ). Annotation **@Email** hữu ích cho thông báo đầu vào; nó không chứng minh địa chỉ thuộc quyền kiểm soát của người dùng, không thay xác minh email và có thể khác cách DB chuẩn hóa.
+This requires the Jakarta Validation API and a provider (such as in a supporting framework). The **@Email** annotation helps with input feedback; it does not prove the user controls the address, does not replace email verification, and may differ from DB normalization.
 
-Service nên tiếp nhận **tenantId từ ngữ cảnh xác thực**, không tin một tenantId do client tự gửi. Có thể xây một command đã chuẩn hóa:
+The service should take **tenantId from authenticated context**, never trusting a client-supplied tenantId. A normalized command can look like:
 
 ~~~java
 import java.util.Locale;
@@ -308,32 +308,32 @@ public record RegistrationCommand(
 }
 ~~~
 
-Đoạn ví dụ này **chỉ chuẩn hóa và kiểm tra một phần**: điều kiện cú pháp email đã được API/validator kiểm tra; không dùng nó như thư viện email validation hoàn chỉnh. Chính sách chuyển email thành chữ thường phải thống nhất với miền nghiệp vụ. Sau chuẩn hóa, DB vẫn là nơi bảo vệ UNIQUE.
+This example **only partially normalizes and checks**: email syntax was checked at the API/validator; do not treat this as a complete email validation library. Lowercasing policy must align with business domain rules. Even after normalization, the DB remains the enforcer of UNIQUE.
 
-### Trình tự trách nhiệm
+### Responsibility Chain
 
 ~~~text
 Controller / API
-  parse JSON, dùng Bean Validation, xác thực người dùng
+  parse JSON, apply Bean Validation, authenticate user
       |
       v
 Service / Domain
-  lấy tenant tin cậy, chuẩn hóa, kiểm tra quyền và quy tắc nghiệp vụ
+  obtain trusted tenant, normalize, check permissions and business rules
       |
       v
 Repository / Adapter
-  câu SQL có tham số, transaction, atomic update, mapping lỗi
+  parameterized SQL, transaction, atomic update, error mapping
       |
       v
 Database
-  PK / FK / UNIQUE / CHECK / NOT NULL và cơ chế đồng thời
+  PK / FK / UNIQUE / CHECK / NOT NULL and concurrency control
 ~~~
 
-Không nên đặt logic nghiệp vụ quan trọng trong một **custom validator** gắn vào DTO nếu validator đó phải cập nhật dữ liệu hoặc mở transaction. Validation DTO nên nhẹ, có thể chạy nhiều lần mà không gây side effect; hành vi lấy chỗ phải thuộc command nghiệp vụ có transaction.
+Avoid putting heavy business logic inside a DTO **custom validator** if that validator updates data or opens transactions. DTO validation should stay lightweight, side-effect-free, and safe to rerun; claiming a seat belongs inside a transactional business command.
 
-## 9. Java JDBC: ghi an toàn khi nhiều yêu cầu cạnh tranh
+## 9. Java JDBC: Safe Writes Under Competing Requests
 
-Một adapter JDBC thuần có thể dùng **PreparedStatement** và một transaction để giữ thống nhất số chỗ và đăng ký.
+A plain JDBC adapter can use **PreparedStatement** and a single transaction to keep seat counts and registrations consistent.
 
 ~~~java
 import java.sql.Connection;
@@ -405,49 +405,49 @@ public final class JdbcRegistrationRepository {
 }
 ~~~
 
-Điểm quan trọng của đoạn mã:
+Key aspects of this code:
 
-- **Tham số hóa SQL** bảo vệ giá trị khỏi bị diễn giải như cú pháp SQL; không ghép chuỗi email, UUID hoặc tenantId vào câu lệnh.
-- **executeUpdate() == 1** cho biết đã trừ chỗ trên đúng một hàng phù hợp; còn 0 hàng thì từ chối thao tác.
-- **INSERT** sẽ bị DB từ chối nếu email trùng trong cùng hội thảo hoặc vi phạm constraint khác.
-- Nếu INSERT thất bại, **rollback** hoàn lại lần giảm chỗ trước đó.
-- **UUID** ở đây là ID lưu trữ, không phải bằng chứng rằng retry của cùng nghiệp vụ chỉ tạo một đăng ký; có thể cần khóa idempotency riêng.
+- **Parameterized SQL** prevents values from being interpreted as SQL syntax; never concatenate email, UUID, or tenantId into queries.
+- **executeUpdate() == 1** confirms a seat was deducted on exactly one matching row; 0 rows rejects the operation.
+- **INSERT** is rejected by the DB if the email duplicates within the workshop or violates another constraint.
+- If INSERT fails, **rollback** restores the deducted seat.
+- **UUID** here is a storage ID, not proof that a retry of the same business intent creates only one registration; a separate idempotency key may still be required.
 
-Đây là ví dụ minh họa về transaction và constraint, không phải tầng persistence production đầy đủ. Ứng dụng thực tế còn cần chính sách lỗi kết nối, kiểm soát timeout, đóng/khôi phục trạng thái connection pool, idempotency, giới hạn tài nguyên và ranh giới transaction cấp service. Nếu **setAutoCommit** hoặc **commit** lỗi do mất kết nối, trạng thái cuối có thể chưa xác định; client cần chiến lược kiểm tra hậu điều kiện trước khi lặp lại yêu cầu.
+This is an illustrative example of transactions and constraints, not a full production persistence layer. Real applications also need connection error policies, timeouts, pool state cleanup/restoration, idempotency, resource bounds, and service-level transaction boundaries. If **setAutoCommit** or **commit** fails due to connection loss, the final state may be uncertain; clients need a post-condition check strategy before retrying.
 
-### Ánh xạ lỗi lưu trữ thành lỗi nghiệp vụ
+### Mapping Storage Errors to Business Errors
 
-PostgreSQL dùng **SQLSTATE** để phân loại lỗi. Một số mã thường gặp:
+PostgreSQL uses **SQLSTATE** to classify errors. Common codes:
 
-| SQLSTATE | Ý nghĩa | Hướng xử lý tại ứng dụng |
+| SQLSTATE | Meaning | Application Handling |
 |---|---|---|
-| **23502** | not_null_violation | Dữ liệu không đáp ứng schema; xem lỗi validation hoặc bug mapper |
-| **23503** | foreign_key_violation | Tham chiếu không hợp lệ; có thể do dữ liệu thay đổi hoặc sai tenant |
-| **23505** | unique_violation | Conflict, ví dụ email đã đăng ký; kiểm tra constraint bị vi phạm |
-| **23514** | check_violation | Dữ liệu vượt bất biến định nghĩa trong CHECK |
-| **40001** | serialization_failure | Có thể retry **toàn bộ transaction** theo chính sách giới hạn |
-| **40P01** | deadlock_detected | Có thể retry transaction theo chính sách phù hợp |
-| **08xxx** | Nhóm lỗi kết nối | Phân loại trạng thái không xác định; tránh tự retry tác dụng nghiệp vụ |
+| **23502** | not_null_violation | Data does not satisfy schema; check validation or mapper bug |
+| **23503** | foreign_key_violation | Invalid reference; possibly stale data or wrong tenant |
+| **23505** | unique_violation | Conflict, e.g., duplicate email registration; inspect violated constraint |
+| **23514** | check_violation | Data violates invariant declared in CHECK |
+| **40001** | serialization_failure | Can retry **the whole transaction** under bounded policy |
+| **40P01** | deadlock_detected | Can retry transaction under appropriate policy |
+| **08xxx** | Connection error class | Unknown outcome; avoid blindly retrying business side effects |
 
-Với nhiều UNIQUE constraint, SQLSTATE **23505** không đủ để xác định tên lỗi dành cho người dùng; nên kiểm tra **constraint name** hoặc dùng API lỗi của driver phù hợp. Các đoạn mã thông báo chi tiết từ DB có thể chứa schema/table/key nhạy cảm; API nên ánh xạ sang lỗi domain có mã và thông điệp ổn định thay vì trả nguyên SQL exception.
+With multiple UNIQUE constraints, SQLSTATE **23505** alone does not identify which user-facing error occurred; inspect **constraint name** or driver error metadata. Detailed DB messages may expose sensitive schema/table/key details; APIs should map them to domain errors with stable codes and messages instead of returning raw SQL exceptions.
 
-Một quy tắc hữu ích là: **validation failure** được phản hồi sớm với chi tiết field; **constraint failure** trở thành lỗi nghiệp vụ hoặc cảnh báo lập trình phù hợp; **lỗi hạ tầng** không được diễn giải nhầm là “dữ liệu người dùng sai”.
+A useful rule: **validation failures** return early with field details; **constraint failures** become business conflicts or programming alerts; **infrastructure failures** are never misrepresented as "invalid user input."
 
-## 10. Validation vẫn cần thiết dù DB có constraint
+## 10. Validation Remains Necessary Even When the DB Has Constraints
 
-Nếu DB đã có UNIQUE, vì sao còn kiểm tra xem email đã đăng ký? Có ba lợi ích, miễn là hiểu đúng giới hạn:
+If the DB already enforces UNIQUE, why still check whether an email is registered? Three benefits exist, provided limits are understood:
 
-1. **Trải nghiệm sử dụng:** trả thông báo rõ ràng trước khi người dùng điền xong form, giảm thao tác không cần thiết.
-2. **Giảm tải:** loại yêu cầu chắc chắn sai kiểu, quá dài hoặc thiếu trường trước khi dùng kết nối DB.
-3. **Diễn đạt quy tắc domain:** ví dụ không cho đăng ký hội thảo đã hủy, cảnh báo giới hạn quyền lợi hoặc giải thích điều kiện đăng ký.
+1. **User experience:** show clear feedback before the user finishes a multi-step form, reducing wasted actions.
+2. **Load reduction:** reject obvious type errors, oversized strings, or missing fields before acquiring a DB connection.
+3. **Expressing domain rules:** e.g., blocking registration for cancelled workshops, warning about quota limits, or explaining eligibility.
 
-Tuy vậy, **kết quả của một SELECT trước INSERT chỉ là ảnh chụp tại thời điểm đọc**. Nó không cấp quyền độc quyền với dữ liệu. Chỉ transaction và constraint/atomic operation mới quyết định hành vi ghi cuối cùng.
+Nevertheless, **the result of a SELECT before INSERT is only a snapshot at read time**. It grants no exclusive lock on the data. Only transactions and constraints/atomic writes decide final write outcomes.
 
-Tương tự, nếu service có validation tốt, tại sao cần DB CHECK? Vì có thể tồn tại đường ghi khác, bug trong mapper, một phiên bản cũ của service hoặc job migration. Constraint bảo vệ **điều kiện bắt buộc của trạng thái lưu**, bất kể đường gọi nào.
+Similarly, if the service has solid validation, why keep DB CHECKs? Because other write paths, mapper bugs, older service versions, or migration scripts can exist. Constraints protect **required invariants of stored state**, regardless of caller.
 
-## 11. Cẩn thận với NULL, chuỗi rỗng và uniqueness
+## 11. Watch Out for NULL, Empty Strings, and Uniqueness
 
-Xét bảng khách hàng:
+Consider a customers table:
 
 ~~~sql
 CREATE TABLE customers (
@@ -460,133 +460,133 @@ CREATE TABLE customers (
 );
 ~~~
 
-Trong PostgreSQL với unique mặc định, **nhiều khách hàng trong cùng tenant có external_code = NULL** có thể tồn tại. Điều đó phù hợp khi mã chưa được cấp và “chưa biết mã” không được xem là trùng. Nếu nghiệp vụ bắt buộc mọi khách hàng có mã, thêm **NOT NULL**.
+In PostgreSQL with default uniqueness, **multiple customers in the same tenant with `external_code = NULL`** can coexist. That fits when codes are not yet assigned and "code unknown" is not considered a duplicate. If the business requires every customer to have a code, add **NOT NULL**.
 
-Ngược lại, chuỗi rỗng **''** không giống NULL. Unique có thể cho nhiều NULL nhưng không cho hai dòng có cùng chuỗi rỗng trong một tenant; còn CHECK như **length(display_name) > 0** vẫn cho phép chuỗi gồm khoảng trắng. Phải xác định rõ cách chuẩn hóa và biểu diễn dữ liệu thiếu.
+Conversely, empty string **''** is not NULL. Unique allows multiple NULLs but rejects two rows with the same empty string in one tenant; meanwhile, a CHECK like **length(display_name) > 0** still permits whitespace-only strings. Define normalization and missing-data representation explicitly.
 
-### Unique theo trạng thái
+### State-Based Uniqueness
 
-Giả sử một email được phép có nhiều đăng ký trong lịch sử nhưng chỉ **một đăng ký đang hoạt động**. Lúc này UNIQUE trên mọi hàng không còn diễn đạt đúng quy tắc. PostgreSQL cho phép **partial unique index**:
+Suppose an email may have multiple historical registrations but only **one active registration**. A global UNIQUE across all rows no longer fits. PostgreSQL supports **partial unique indexes**:
 
 ~~~sql
--- Minh họa khi bảng registrations có cột state phù hợp.
+-- Illustrative when registrations has an appropriate state column.
 CREATE UNIQUE INDEX uq_active_registration
 ON registrations (tenant_id, workshop_id, attendee_email)
 WHERE state = 'active';
 ~~~
 
-Nếu thay đổi từ schema hiện tại, phải **bỏ constraint unique cũ hoặc thay thiết kế**, thêm cột state, làm sạch dữ liệu và xác định chính sách khôi phục/hủy. Không thể chỉ thêm partial index mà giữ nguyên UNIQUE cũ rồi mong cho phép nhiều bản ghi lịch sử.
+When migrating from the earlier schema, you must **drop the old unique constraint or redesign**, add the state column, clean legacy data, and define cancellation/reactivation policies. Do not just add a partial index while keeping the old UNIQUE and expect multiple historical rows to work.
 
-Chú ý: partial unique index là cơ chế có tính năng riêng của PostgreSQL, không phải mọi DB đều hỗ trợ hoặc có cùng cú pháp. Nếu nhiều thao tác đồng thời chuyển trạng thái active/canceled, transaction và invariant vẫn phải được kiểm tra theo đúng ngữ nghĩa kinh doanh.
+Note: partial unique indexes are a PostgreSQL-specific feature; not every DB supports them or shares the same syntax. If concurrent operations toggle `active`/`canceled`, transactions and invariants must still follow business semantics.
 
-## 12. Những bất biến không thể giao hết cho một CHECK
+## 12. Invariants That Cannot Be Delegated to a Single CHECK
 
-Một CHECK trong bảng **orders** có thể bảo vệ **total_minor >= 0**, nhưng không thể tự xác minh tổng của mọi dòng đơn bằng đúng trường total ở đơn nếu các dòng nằm ở bảng khác. Tương tự:
+A CHECK on **orders** can enforce **total_minor >= 0**, yet cannot verify that the order total equals the sum of lines stored in another table. Similarly:
 
-- “Tổng số vé đã bán không vượt capacity” là bất biến nhiều hàng nếu vé lưu riêng.
-- “Một phòng chỉ có một cuộc họp ở mỗi thời điểm” là bất biến giữa các khoảng thời gian.
-- “Mỗi tài khoản chỉ có một yêu cầu rút tiền đang xử lý” là bất biến theo tập trạng thái.
-- “Số dư hai tài khoản sau chuyển khoản vẫn bảo toàn tổng” là bất biến xuyên bản ghi.
+- "Total tickets sold do not exceed capacity" is a multi-row invariant if tickets are stored individually.
+- "A room has at most one meeting at any moment" is an invariant across time intervals.
+- "Each account has at most one in-progress withdrawal" is a state-set invariant.
+- "The sum of two account balances remains conserved after a transfer" is a cross-record invariant.
 
-Có thể chọn:
+Options include:
 
-- **Thiết kế lại dữ liệu** để điều kiện được bảo vệ bởi UNIQUE, FK, EXCLUDE hoặc một hàng tổng hợp cập nhật nguyên tử.
-- **Transaction với khóa hoặc isolation phù hợp**, kiểm tra rồi cập nhật trong cùng phạm vi có bảo đảm.
-- **Trigger** khi thật sự cần, với hiểu biết về lock, thứ tự thao tác, kiểm thử và khả năng quan sát; trigger sai cũng có thể tạo race condition.
-- **Ràng buộc ở cấp domain cộng cơ chế đối soát**, khi hệ lưu trữ phân tán không có giao dịch bao trùm và nghiệp vụ cho phép nhất quán cuối cùng.
+- **Redesign data** so the rule is enforced by UNIQUE, FK, EXCLUDE, or an atomically updated aggregate row.
+- **Transactions with appropriate locking or isolation**, reading and updating within a guaranteed scope.
+- **Triggers** when genuinely warranted, accounting for locking, ordering, testing, and observability; poorly written triggers can still suffer race conditions.
+- **Domain constraints plus reconciliation**, when distributed stores lack spanning transactions and eventual consistency is acceptable.
 
-Không nên viết “đã có transaction” rồi mặc định tất cả các bất biến đều an toàn. Với isolation yếu, hai transaction có thể đọc cùng trạng thái và ghi hai hàng khác nhau dẫn đến **write skew** nếu không có constraint hoặc locking thích hợp.
+Never write "we used a transaction" and assume all invariants are safe. Under weak isolation, two transactions can read the same state and update different rows, causing **write skew** without proper constraints or locking.
 
-## 13. Schema evolution: thêm constraint cho dữ liệu đang chạy
+## 13. Schema Evolution: Adding Constraints to Live Data
 
-Thêm một quy tắc mới thường phải xử lý dữ liệu cũ. Ví dụ muốn yêu cầu mọi customer có mã không rỗng:
+Adding a new rule often requires handling legacy data. Suppose we want every customer to have a non-blank code:
 
 ~~~sql
--- Bước khảo sát trước khi thêm ràng buộc:
+-- Discovery step before adding the constraint:
 SELECT COUNT(*) AS invalid_rows
 FROM customers
 WHERE external_code IS NULL OR btrim(external_code) = '';
 ~~~
 
-Nếu có bản ghi cũ không đạt, áp constraint ngay có thể thất bại hoặc làm gián đoạn ghi. Một lộ trình migration an toàn thường gồm:
+If non-compliant legacy rows exist, applying the constraint immediately can fail or disrupt writes. A safe migration roadmap typically follows:
 
-1. **Định nghĩa chính xác quy tắc mới** và phạm vi áp dụng; phân biệt bản ghi lịch sử với bản ghi mới.
-2. **Triển khai code ghi mới phù hợp** và kiểm tra các đường ghi từ API, batch, consumer và công cụ quản trị.
-3. **Đo/kiểm kê dữ liệu cũ**, xác định cách làm sạch hoặc ngoại lệ hợp lệ, tránh sửa sai ngữ nghĩa.
-4. **Backfill theo lô** có khả năng chạy lại nếu bảng lớn; giám sát lock, I/O, replication lag và tiến độ.
-5. **Thêm và xác minh constraint** theo khả năng DB và chiến lược giảm lock tương ứng.
-6. **Cập nhật code đọc và loại bỏ tương thích cũ** khi dữ liệu và tất cả phiên bản ứng dụng đã sẵn sàng.
-7. **Kiểm thử rollback/restore**, đặc biệt khi có phiên bản ứng dụng cũ vẫn đang chạy.
+1. **Define the exact new rule** and scope; distinguish historical records from new records.
+2. **Deploy compliant write code** and check write paths from APIs, batches, consumers, and admin tools.
+3. **Measure/audit legacy data**, deciding cleanup rules or valid exceptions without corrupting meaning.
+4. **Backfill in idempotent batches** if the table is large; monitor locks, I/O, replication lag, and progress.
+5. **Add and validate constraints** using DB capabilities and lock-reduction strategies.
+6. **Update read code and remove compatibility fallbacks** once data and all app instances are ready.
+7. **Test rollback/restore**, especially when older application versions are still running.
 
-PostgreSQL có cơ chế **ADD CONSTRAINT ... NOT VALID** và **VALIDATE CONSTRAINT** cho một số loại constraint như CHECK và FOREIGN KEY, giúp tách việc áp điều kiện với quét dữ liệu cũ trong các tình huống phù hợp. Không áp dụng máy móc **NOT VALID** cho mọi constraint, ví dụ UNIQUE. Với yêu cầu unique trên bảng lớn, có thể cân nhắc tạo unique index concurrently rồi dùng index để thiết lập constraint, theo đúng cú pháp, điều kiện và quy trình vận hành của PostgreSQL. Phải xử lý dữ liệu trùng trước khi bảo đảm unique.
+PostgreSQL provides **ADD CONSTRAINT ... NOT VALID** and **VALIDATE CONSTRAINT** for certain constraints such as CHECK and FOREIGN KEY, separating enforcement on new writes from scanning legacy data where appropriate. Do not mechanically assume **NOT VALID** works for all constraints like UNIQUE. For uniqueness on large tables, consider building a unique index concurrently and attaching it to a constraint, following PostgreSQL's syntax, prerequisites, and runbooks. Resolve duplicate data before enforcing uniqueness.
 
-**Constraint là một phần của hợp đồng dữ liệu lâu dài.** Nếu triển khai code validation trước nhưng chưa deploy migration tương ứng, trong khoảng chuyển tiếp DB vẫn có thể nhận dữ liệu mà code mới cho là sai. Cần chủ động thiết kế thứ tự deploy và compatibility giữa phiên bản cũ/mới.
+**Constraints are part of a long-lived data contract.** If validation code deploys before the matching migration, the DB can still accept data the new code considers invalid during the gap. Coordinate deployment order and compatibility between old/new versions deliberately.
 
-## 14. Bảo mật và toàn vẹn dữ liệu là hai vấn đề liên quan
+## 14. Security and Data Integrity Are Related Concerns
 
-Một bản ghi thỏa NOT NULL, UNIQUE và FK vẫn có thể bị **đọc hoặc sửa trái phép**. Ví dụ một người dùng T1 biết đúng ID của hội thảo T2. Hệ thống không được cho phép đăng ký thay người của tenant khác chỉ vì FK tới T2 hợp lệ.
+A record passing NOT NULL, UNIQUE, and FK can still be **read or modified without authorization**. For instance, a T1 user knows a T2 workshop ID. The system must never let someone register on behalf of another tenant merely because the FK to T2 is valid.
 
-- **Authentication** xác định chủ thể gọi; **authorization** quyết định họ có quyền với tenant và thực thể đó không.
-- Chỉ nên nhận tenantId từ **ngữ cảnh tin cậy**, không cho client tùy ý lựa chọn rồi dùng luôn trong SQL.
-- Có thể dùng **Row-Level Security (RLS)** trên PostgreSQL khi kiến trúc phù hợp, nhưng phải cấu hình policy, vai trò truy cập và session context đúng cách; RLS không thay thế validation hoặc constraint.
-- Ràng buộc DB không chống **SQL injection** nếu lập trình viên vẫn ghép dữ liệu đầu vào vào câu SQL. Dùng tham số cho giá trị và danh sách cho phép với các phần không thể tham số hóa như tên cột.
-- Không đưa toàn bộ nội dung lỗi SQL hoặc giá trị nhạy cảm vào response/log. Ghi mã lỗi, request ID và thông tin đủ để chẩn đoán theo quyền truy cập.
+- **Authentication** establishes caller identity; **authorization** decides whether they have rights to that tenant and entity.
+- Take `tenantId` solely from **trusted context**, never letting clients pick arbitrary tenant IDs straight into SQL.
+- **Row-Level Security (RLS)** on PostgreSQL can add defense when architecturally suitable, provided policies, roles, and session contexts are configured correctly; RLS does not replace validation or constraints.
+- DB constraints do not prevent **SQL injection** if developers concatenate inputs into SQL strings. Parameterize values and allowlist non-parameterizable tokens like column names.
+- Keep full SQL errors and sensitive values out of responses/logs. Log error codes, request IDs, and diagnostic details scoped to authorized access.
 
-Một hệ thống bền vững cần cả **toàn vẹn dữ liệu**, **kiểm soát truy cập** và **khả năng phục hồi**. Sao lưu/khôi phục phải kiểm tra constraint còn hoạt động và không phát sinh tham chiếu mồ côi, bản ghi trùng hoặc dữ liệu chưa được backfill.
+A resilient system requires **data integrity**, **access control**, and **recoverability**. Backup/restore drills must confirm constraints remain active and no orphan references, duplicate records, or unbackfilled data appear.
 
-## 15. Kiểm chứng và quan sát trong vận hành
+## 15. Verification and Observability in Operations
 
-Chất lượng thiết kế được xác nhận bằng tình huống thực tế, đặc biệt là các trường hợp cạnh tranh. Một kế hoạch kiểm thử có ý nghĩa:
+Design quality is proven by real scenarios, especially concurrent ones. A meaningful test plan:
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected Outcome |
 |---|---|
-| Email trống, workshopId thiếu, dữ liệu sai kiểu | Bị từ chối trước khi dùng transaction |
-| Hai request cùng email/hội thảo gửi đồng thời | Chỉ tối đa một đăng ký được commit theo UNIQUE |
-| Hai email khác nhau tranh chỗ cuối | Chỉ một request trừ được chỗ và tạo đăng ký |
-| UPDATE trừ chỗ thành công nhưng INSERT trùng | Cả transaction rollback; số chỗ không đổi |
-| Đăng ký tham chiếu workshop tenant khác | FK ghép từ chối thao tác ghi |
-| Ghi email chưa chuẩn hóa qua đường import | CHECK hoặc quy tắc ingest thống nhất từ chối/chuẩn hóa đúng |
-| Client mất kết nối ngay lúc commit | Không tự kết luận “chưa ghi”; kiểm tra trạng thái/idempotency |
-| Dữ liệu cũ vi phạm constraint mới | Migration báo chính xác dòng lỗi và có phương án xử lý |
-| Restore backup trên môi trường kiểm tra | Dữ liệu, constraint, index và quan hệ được xác minh |
+| Blank email, missing workshopId, wrong types | Rejected before opening a transaction |
+| Two requests with same email/workshop sent concurrently | At most one registration commits per UNIQUE |
+| Two different emails competing for the last seat | Only one request deducts the seat and registers |
+| UPDATE deducts seat, then INSERT hits duplicate | Entire transaction rolls back; seat count unchanged |
+| Registration referencing another tenant's workshop | Composite FK rejects the write |
+| Unnormalized email written via import path | CHECK or unified ingest rule rejects/normalizes properly |
+| Client loses connection right at commit | Do not assume "not saved"; check status/idempotency |
+| Legacy data violates new constraint | Migration pinpoints invalid rows and has a resolution plan |
+| Restore backup in staging environment | Data, constraints, indexes, and relationships verified |
 
-Trong production, theo dõi **tỷ lệ validation error theo trường**, **UNIQUE/FK/CHECK violation**, **số transaction rollback**, **serialization/deadlock retry**, **timeout**, **p95/p99 latency của ghi**, **tỷ lệ conflict**, và **số bản ghi không đạt kiểm tra đối soát**. Phân biệt những lỗi do người dùng nhập sai với lỗi do code hoặc migration, tránh dùng một biểu đồ “database errors” duy nhất.
+In production, monitor **per-field validation error rates**, **UNIQUE/FK/CHECK violations**, **transaction rollbacks**, **serialization/deadlock retries**, **timeouts**, **write p95/p99 latency**, **conflict rates**, and **reconciliation failure counts**. Separate user-input errors from code or migration bugs instead of lumping everything into a single "database errors" chart.
 
-Không nên coi constraint violation luôn là sự cố hạ tầng: trùng email có thể là một conflict nghiệp vụ bình thường. Ngược lại, tăng đột biến FK violation sau deploy có thể chỉ ra bug nghiêm trọng về tenant hoặc thứ tự ghi.
+Do not assume constraint violations are always infrastructure incidents: a duplicate email can be a normal business conflict. Conversely, a sudden spike in FK violations after a release can signal a serious tenant or write-ordering bug.
 
-## 16. Bài thực hành: bảo vệ đăng ký trong hệ thống Java
+## 16. Hands-On Exercise: Protecting Registrations in a Java System
 
-Một hệ thống nhiều tenant có hội thảo với **capacity**, **remaining_seats** và danh sách đăng ký. Quy tắc:
+A multi-tenant system has workshops with **capacity**, **remaining_seats**, and a registrations list. Rules:
 
-- Email đăng ký phải đáp ứng định dạng và chính sách chuẩn hóa của ứng dụng.
-- Trong một hội thảo chỉ có tối đa một đăng ký cho mỗi email đã chuẩn hóa.
-- Mỗi đăng ký thuộc cùng tenant với hội thảo.
-- Hội thảo phải ở trạng thái mở, chưa bắt đầu và còn chỗ mới nhận đăng ký.
-- Khi tạo đăng ký lỗi, không được mất chỗ trong bảng workshops.
+- Registration emails must meet the app's formatting and normalization policy.
+- Within a workshop, there can be at most one registration per normalized email.
+- Each registration belongs to the same tenant as its workshop.
+- A workshop must be open, unstarted, and have seats remaining to accept registrations.
+- When registration creation fails, no seat may be lost in `workshops`.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chia các quy tắc trên thành **validation API**, **quy tắc domain** và **constraint/transaction nơi lưu**. Giải thích các quy tắc cần bảo vệ ở nhiều lớp.
-2. Viết DDL gồm **NOT NULL**, **CHECK**, **UNIQUE**, **PK** và **FK ghép tenant** thích hợp.
-3. Mô tả timeline hai request cùng đăng ký email và giải thích vì sao **SELECT trước INSERT** không bảo đảm kết quả.
-4. Viết câu UPDATE chỉ trừ chỗ khi còn chỗ; giải thích tại sao phải kiểm tra **affected rows**.
-5. Đưa UPDATE và INSERT vào cùng transaction; trình bày kết quả khi INSERT vi phạm UNIQUE.
-6. Đề xuất cách ánh xạ SQLSTATE **23505** và **23503** sang lỗi domain; không để lộ thông tin nhạy cảm.
-7. Đề xuất giải pháp retry khi commit timeout và cách tránh đăng ký trùng do yêu cầu gửi lại.
-8. Mô tả migration từ schema cũ không có UNIQUE theo email, bao gồm dọn dữ liệu trùng và chiến lược triển khai.
-9. Thiết kế một kiểm thử đồng thời cho chỗ cuối cùng, kiểm tra cả số đăng ký và remaining_seats sau khi hai request kết thúc.
+1. Partition the rules into **API validation**, **domain rules**, and **storage constraints/transactions**. Explain which rules need multi-layer protection.
+2. Write DDL with appropriate **NOT NULL**, **CHECK**, **UNIQUE**, **PK**, and **tenant-composite FK**.
+3. Draw a timeline of two concurrent requests registering the same email and explain why **SELECT before INSERT** fails to guarantee outcomes.
+4. Write the conditional UPDATE deducting a seat only when available; explain why **affected rows** must be checked.
+5. Combine UPDATE and INSERT in one transaction; describe what happens when INSERT violates UNIQUE.
+6. Propose how to map SQLSTATE **23505** and **23503** into domain errors without leaking sensitive details.
+7. Propose a retry strategy for commit timeouts that prevents duplicate registrations on resend.
+8. Describe a migration from an older schema lacking email uniqueness, including duplicate cleanup and rollout strategy.
+9. Design a concurrency test for the last seat, verifying both registration count and `remaining_seats` after both requests finish.
 
-**Gợi ý hướng giải:** API kiểm tra dạng UUID và email, service chuẩn hóa và lấy tenant từ auth, domain xác nhận người dùng đủ quyền. DB bảo vệ khóa và quan hệ bằng PK/FK/UNIQUE/CHECK. Luồng ghi dùng UPDATE có điều kiện **remaining_seats >= 1** và **INSERT registrations** trong cùng transaction; nếu INSERT thất bại, rollback trả lại chỗ. Để xử lý retry sau lỗi kết nối, cần lưu một định danh yêu cầu/idempotency key phù hợp và đọc lại kết quả trước khi thử lại tác dụng nghiệp vụ. Migration phải xử lý dữ liệu trùng hiện hữu trước khi thiết lập UNIQUE.
+**Solution hints:** The API validates UUID shape and email, the service normalizes and extracts tenant from auth, and the domain verifies caller authorization. The DB enforces keys and relationships with PK/FK/UNIQUE/CHECK. The write path runs a conditional UPDATE **remaining_seats >= 1** and **INSERT registrations** in the same transaction; if INSERT fails, rollback restores the seat. To handle retries after connection errors, store an appropriate request identifier/idempotency key and read outcomes before repeating business effects. Migrations must resolve existing duplicates before enforcing UNIQUE.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Nếu đã kiểm tra email chưa tồn tại bằng SELECT, vì sao vẫn có thể xảy ra đăng ký trùng?
-- Khi nào **CHECK (quantity > 0)** không chặn được một hàng có quantity thiếu?
-- Tại sao CHECK của một hàng không đủ để bảo vệ số chỗ dựa trên nhiều hàng đăng ký?
-- Transaction có thể rollback lệnh giảm chỗ trong trường hợp nào?
-- Vì sao không nên tự động retry mọi câu INSERT khi client báo timeout?
-- Khi triển khai constraint mới, vì sao cần khảo sát dữ liệu cũ và các đường ghi không đi qua API?
-- Trong một hệ thống nhiều tenant, UNIQUE theo email đơn lẻ khác gì UNIQUE theo tenant, workshop và email?
-- Validation, constraint và authorization phối hợp như thế nào, và mỗi lớp có giới hạn gì?
+- If you already checked with SELECT that an email does not exist, why can duplicate registrations still happen?
+- When does **CHECK (quantity > 0)** fail to block a row with a missing quantity?
+- Why is a single-row CHECK insufficient to protect remaining seats against registration rows?
+- When can a transaction roll back a seat-deduction command?
+- Why should you not automatically retry every INSERT on a client timeout?
+- When rolling out a new constraint, why survey legacy data and non-API write paths?
+- In a multi-tenant system, how does UNIQUE on email alone differ from UNIQUE on tenant, workshop, and email?
+- How do validation, constraints, and authorization cooperate, and what are each layer's limits?
 
-Sau bài học, người học cần phân biệt được **kiểm tra đầu vào để phản hồi yêu cầu** với **ràng buộc tại nơi lưu để bảo vệ trạng thái dữ liệu**, thiết kế schema và transaction tương ứng, triển khai xử lý lỗi persistence trong Java, và kiểm chứng rằng các bất biến vẫn được giữ khi nhiều tác vụ ghi đồng thời.
+After this lesson, learners should clearly separate **input validation for request feedback** from **storage constraints for protecting data state**, design matching schemas and transactions, implement persistence error handling in Java, and prove invariants hold under concurrent writes.

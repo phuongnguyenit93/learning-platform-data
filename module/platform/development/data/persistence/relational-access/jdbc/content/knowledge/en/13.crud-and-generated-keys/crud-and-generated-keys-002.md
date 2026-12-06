@@ -1,18 +1,18 @@
-# Kiểm tra số dòng bị ảnh hưởng để xác nhận điều kiện nghiệp vụ
+# Checking Affected Row Counts to Verify Business Conditions
 
-## 1. Vì sao số dòng bị ảnh hưởng quan trọng trong CRUD?
+## 1. Why Does the Affected Row Count Matter in CRUD?
 
-Trong ứng dụng Java truy cập cơ sở dữ liệu quan hệ bằng **JDBC**, một thao tác cập nhật không chỉ cần chạy câu SQL không phát sinh lỗi. Ứng dụng còn cần biết **có đúng bản ghi dự kiến được tác động hay không**. Ví dụ:
+In a Java application accessing a relational database with **JDBC**, an update operation does not just need to execute an SQL statement without throwing errors. The application also needs to know **whether the intended record was actually affected**. For example:
 
-- Người dùng phê duyệt đơn hàng: chỉ đơn hàng đang ở trạng thái `PENDING` mới được phê duyệt.
-- Khách hàng hủy đơn: chỉ chủ sở hữu đơn và đơn chưa giao mới có quyền hủy.
-- Kho xuất hàng: số lượng tồn phải đủ trước khi trừ.
-- Hệ thống sửa dữ liệu: một bản ghi đã bị người khác chỉnh sửa không được âm thầm ghi đè.
-- Chức năng xóa: có thực sự xóa đúng một bản ghi hay không?
+- A user approves an order: only an order currently in `PENDING` status may be approved.
+- A customer cancels an order: only the order owner and an unshipped order may be cancelled.
+- A warehouse dispatches stock: available quantity must be sufficient before deducting.
+- A system edits data: a record already modified by someone else must not be silently overwritten.
+- A delete feature: was exactly one record actually deleted?
 
-Với các lệnh thay đổi dữ liệu, JDBC cung cấp `PreparedStatement.executeUpdate()` để thực thi SQL và trả về **số dòng bị ảnh hưởng** (update count). Việc kết hợp điều kiện nghiệp vụ vào mệnh đề `WHERE` rồi kiểm tra kết quả này giúp ứng dụng đưa ra quyết định chính xác hơn.
+For data-modifying statements, JDBC provides `PreparedStatement.executeUpdate()` to execute SQL and return the **affected row count** (update count). Combining business conditions in the `WHERE` clause and checking this result enables the application to make more accurate decisions.
 
-Ví dụ:
+For example:
 
 ```sql
 UPDATE orders
@@ -21,40 +21,40 @@ WHERE id = ?
   AND status = 'PENDING';
 ```
 
-Nếu câu lệnh chỉ tác động **một dòng**, hệ thống có cơ sở kết luận rằng thao tác chuyển trạng thái đã được áp dụng cho một đơn hàng thỏa điều kiện SQL. Nếu tác động **không dòng nào**, có thể đơn hàng không tồn tại hoặc trạng thái không còn là `PENDING`. Không thể suy ra chính xác nguyên nhân chỉ từ số `0`.
+If the statement affects **one row**, the system has grounds to conclude that the status transition was applied to an order meeting the SQL condition. If it affects **zero rows**, either the order does not exist or its status is no longer `PENDING`. You cannot infer the exact cause from `0` alone.
 
-> Số dòng bị ảnh hưởng là bằng chứng về **kết quả thực thi câu SQL trên kết nối hiện tại**; nó không tự bảo đảm transaction đã commit, thông điệp đã gửi, hay mọi hệ thống bên ngoài đã hoàn tất.
+> The affected row count is evidence of **the SQL statement's execution result on the current connection**; it does not by itself guarantee that the transaction has committed, that messages were sent, or that all external systems have completed.
 
-Sau bài học, bạn có thể sử dụng `DataSource`, `PreparedStatement` và `executeUpdate()` để kiểm tra điều kiện nghiệp vụ khi thực hiện CRUD; phát hiện thao tác thất bại do trạng thái hoặc tranh chấp; phối hợp update count với transaction, optimistic locking và batching.
+After this lesson, you will be able to use `DataSource`, `PreparedStatement`, and `executeUpdate()` to verify business conditions during CRUD operations; detect failures caused by state or contention; and coordinate update counts with transactions, optimistic locking, and batching.
 
-## 2. `executeUpdate()` trả về gì?
+## 2. What Does `executeUpdate()` Return?
 
-API JDBC:
+JDBC API:
 
 ```java
 int affectedRows = preparedStatement.executeUpdate();
 ```
 
-`executeUpdate()` dùng cho các câu lệnh SQL thay đổi dữ liệu như `INSERT`, `UPDATE`, `DELETE` và một số câu lệnh SQL khác không trả về `ResultSet`. Với thao tác DML thông thường, kết quả là số hàng được câu lệnh báo đã tác động. `executeQuery()` dùng cho truy vấn trả `ResultSet`, chẳng hạn `SELECT`.
+`executeUpdate()` is used for data-modifying SQL statements such as `INSERT`, `UPDATE`, `DELETE`, and certain other SQL statements that do not return a `ResultSet`. For ordinary DML operations, the result is the number of rows reported as affected by the statement. `executeQuery()` is used for queries returning a `ResultSet`, such as `SELECT`.
 
-| Giá trị trả về | Diễn giải thường gặp đối với lệnh DML kỳ vọng đúng một hàng | Hành động nên cân nhắc |
+| Return Value | Common Interpretation for Single-Row DML | Action to Consider |
 |---|---|---|
-| `0` | Không có hàng đủ điều kiện; một số DB/driver có thể báo số hàng thực sự thay đổi thay vì số hàng khớp điều kiện. | Xem lại điều kiện, trạng thái hoặc quyết định thao tác không được áp dụng. |
-| `1` | Một hàng được báo đã tác động. | Có thể coi thành công ở cấp câu lệnh khi `WHERE` đã thể hiện đầy đủ điều kiện nghiệp vụ. |
-| `> 1` | Nhiều hàng được tác động. | Nếu chỉ được sửa một bản ghi, đây là lỗi cần phát hiện; rollback nếu thuộc transaction. |
+| `0` | No rows matched the condition; some DBs/drivers may report rows actually changed rather than rows matched. | Review the condition, state, or decide that the operation was not applied. |
+| `1` | One row was reported as affected. | Can be considered successful at the statement level when `WHERE` fully expresses the business conditions. |
+| `> 1` | Multiple rows were affected. | If only one record should be modified, this is an error to detect; roll back if inside a transaction. |
 
-Hai điểm dễ nhầm:
+Two common points of confusion:
 
-1. **Số hàng khớp và số hàng thực sự đổi giá trị** có thể khác nhau theo hệ quản trị, cách viết SQL và cấu hình driver. Ví dụ `UPDATE orders SET status = 'PAID' WHERE id = 10` khi hàng đó vốn đã là `PAID` có thể cho update count khác nhau giữa các môi trường. Không dựa vào cập nhật lặp lại cùng một giá trị để xác định thay đổi nghiệp vụ nếu chưa biết quy ước của hệ thống.
-2. `executeUpdate()` còn có thể trả `0` với câu lệnh không phải DML như một số lệnh định nghĩa dữ liệu. Chỉ diễn giải số `0` là “không tìm thấy bản ghi” khi đang xử lý DML tương ứng.
+1. **Matched rows versus actually modified rows** can differ depending on the DBMS, how SQL is written, and driver configuration. For example, `UPDATE orders SET status = 'PAID' WHERE id = 10` when that row is already `PAID` may return different update counts across environments. Do not rely on repeated updates with the same value to detect a business change unless you know your system's convention.
+2. `executeUpdate()` can also return `0` for non-DML statements such as certain DDL statements. Only interpret `0` as "record not found" when executing the corresponding DML.
 
-Đối với các thao tác thay đổi phiên bản hoặc số lượng bằng phép toán thực sự, chẳng hạn `version = version + 1` hoặc `stock = stock - ?` với lượng giảm dương, một hàng thỏa điều kiện sẽ có giá trị dữ liệu được thay đổi. Điều này tránh phần lớn sự mơ hồ của một lệnh `UPDATE` không làm đổi giá trị.
+For operations that genuinely mutate version or quantity values—such as `version = version + 1` or `stock = stock - ?` with a positive decrement—a qualifying row will have its data value changed. This avoids most of the ambiguity of an `UPDATE` that leaves values unchanged.
 
-Nếu một lệnh có thể tác động hơn `Integer.MAX_VALUE` hàng, JDBC còn có API `executeLargeUpdate()` trả về `long`; kiểm tra khả năng hỗ trợ của driver đang sử dụng. Với thao tác một bản ghi, `executeUpdate()` là lựa chọn thông thường.
+If a statement can affect more than `Integer.MAX_VALUE` rows, JDBC also provides `executeLargeUpdate()` returning `long`; check whether your driver supports it. For single-record operations, `executeUpdate()` is the usual choice.
 
-## 3. Mô hình dữ liệu minh họa
+## 3. Illustrative Data Model
 
-Giả sử hệ thống đặt hàng có bảng:
+Suppose an ordering system has these tables:
 
 ```sql
 CREATE TABLE orders (
@@ -73,7 +73,7 @@ CREATE TABLE inventory (
 );
 ```
 
-Ví dụ dữ liệu ban đầu:
+Sample initial data:
 
 | `id` | `tenant_id` | `product_id` | `quantity` | `status` | `version` |
 |---|---|---|---|---|---|
@@ -81,13 +81,13 @@ Ví dụ dữ liệu ban đầu:
 | 102 | 7 | 5001 | 1 | `APPROVED` | 1 |
 | 103 | 8 | 5002 | 4 | `PENDING` | 0 |
 
-Hệ thống có thể quy định: **mỗi lần phê duyệt chỉ cập nhật đúng một đơn hàng thuộc tenant của người gọi, đang `PENDING` và chưa bị chỉnh sửa kể từ lúc người dùng đọc dữ liệu**.
+The system may specify: **each approval updates only a single order belonging to the caller's tenant, currently in `PENDING` status, and unmodified since the user read the data**.
 
-Ở đây, `tenant_id` được lấy từ ngữ cảnh xác thực đáng tin cậy của ứng dụng, không tin giá trị tenant do người gọi tự chọn tùy ý. Cột `version` dùng cho optimistic locking; sẽ được giải thích ở mục sau.
+Here, `tenant_id` comes from the application's trusted authentication context, never trusting an arbitrary tenant value supplied by the caller. The `version` column is used for optimistic locking, explained in a later section.
 
-## 4. Kiểm tra đúng một dòng khi chuyển trạng thái
+## 4. Verifying Exactly One Row During a State Transition
 
-Thay vì truy vấn trạng thái, kiểm tra trong Java rồi cập nhật bằng điều kiện chỉ có `id`, hãy đưa điều kiện cần thiết trực tiếp vào SQL:
+Instead of querying the status, checking it in Java, and updating with only `id` in the condition, place the required conditions directly into the SQL:
 
 ```sql
 UPDATE orders
@@ -100,9 +100,9 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Đây là một câu lệnh DML có điều kiện: việc xác định hàng đủ điều kiện và cập nhật xảy ra trong cùng thao tác SQL, tránh khoảng trống giữa một lần đọc trạng thái và một lần ghi dựa trên trạng thái đã cũ.
+This is a conditional DML statement: identifying qualifying rows and updating occur in the same SQL operation, avoiding the gap between reading state and writing based on stale state.
 
-Repository JDBC có thể định nghĩa kết quả nghiệp vụ rõ ràng:
+The JDBC repository can define explicit business outcomes:
 
 ```java
 import java.sql.Connection;
@@ -158,23 +158,23 @@ public final class OrderRepository {
 }
 ```
 
-Đoạn mã sử dụng các API chuẩn của JDBC. `PreparedStatement` gắn tham số `?` bằng `setLong()`, tránh ghép dữ liệu người dùng vào SQL. `try-with-resources` đóng `PreparedStatement` và `Connection` cả khi ném ngoại lệ; với connection pool, `close()` thường trả kết nối về pool.
+This code uses standard JDBC APIs. `PreparedStatement` binds `?` parameters with `setLong()`, avoiding concatenating user data into SQL. `try-with-resources` closes `PreparedStatement` and `Connection` even when an exception is thrown; with a connection pool, `close()` typically returns the connection to the pool.
 
-Vì `id` là khóa chính, số hàng cập nhật kỳ vọng tối đa là `1`. Kiểm tra `affectedRows > 1` vẫn diễn đạt rõ bất biến của thao tác và có ích khi bảo trì câu SQL về sau.
+Since `id` is the primary key, at most `1` updated row is expected. Checking `affectedRows > 1` still clearly expresses the operation's invariant and helps during future SQL maintenance.
 
-**Điểm cần phân biệt:** Hàm trên trả `APPLIED` sau khi câu lệnh thực thi thành công. Nếu kết nối đang ở chế độ `autoCommit = false`, transaction vẫn cần được commit bởi tầng quản lý transaction. Trường hợp dùng `DataSource` có cấu hình quản lý transaction từ bên ngoài, repository cần tuân theo hợp đồng kết nối/transaction đó; ví dụ này chỉ minh họa một lệnh độc lập.
+**Distinction to note:** The method above returns `APPLIED` after the statement executes successfully. If the connection is in `autoCommit = false` mode, the transaction still needs to be committed by the transaction management layer. When using a `DataSource` configured with external transaction management, the repository must follow that connection/transaction contract; this example illustrates a standalone statement only.
 
-### Không dùng điều kiện `id` đơn lẻ khi nghiệp vụ yêu cầu thêm kiểm tra
+### Do Not Use a Bare `id` Condition When Business Rules Require Extra Checks
 
-So sánh:
+Compare:
 
 ```sql
--- Không đủ: có thể phê duyệt cả đơn đã hủy, đã duyệt hoặc sai tenant.
+-- Insufficient: could approve cancelled, already approved, or wrong-tenant orders.
 UPDATE orders
 SET status = 'APPROVED'
 WHERE id = ?;
 
--- Có điều kiện nghiệp vụ, phạm vi tenant và kiểm tra phiên bản.
+-- Includes business conditions, tenant scope, and version check.
 UPDATE orders
 SET status = 'APPROVED',
     version = version + 1
@@ -184,53 +184,53 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Một kết quả `1` từ câu lệnh thứ nhất chỉ cho biết đã tác động vào hàng mang ID đó; nó **không chứng minh** trạng thái chuyển đổi là hợp lệ. Sức mạnh của phép kiểm tra đến từ **điều kiện SQL đúng** kết hợp với **số dòng bị tác động**.
+A result of `1` from the first statement only indicates that the row with that ID was affected; it **does not prove** that the state transition was valid. The strength of the check comes from **the right SQL conditions** combined with **the affected row count**.
 
-## 5. Diễn giải giá trị `0` một cách thận trọng
+## 5. Interpreting `0` Carefully
 
-Khi `approveIfPending(101, 7, 3)` chạy trên dữ liệu mẫu và không có thay đổi cạnh tranh, kết quả kỳ vọng là `APPLIED`. Sau đó, nếu gọi lại với cùng phiên bản `3`, sẽ không có hàng thỏa `status = 'PENDING'` và `version = 3`.
+When `approveIfPending(101, 7, 3)` runs against the sample data with no concurrent changes, the expected result is `APPLIED`. Afterward, calling it again with the same version `3` finds no row matching `status = 'PENDING'` and `version = 3`.
 
-Một kết quả `0` có thể xuất hiện khi:
+A `0` result can occur when:
 
-- ID đơn hàng không tồn tại.
-- ID tồn tại nhưng không thuộc tenant được phép thao tác.
-- Đơn hàng đã được phê duyệt, hủy hoặc chuyển sang trạng thái khác.
-- `version` không còn khớp do tiến trình khác đã cập nhật đơn hàng.
-- Có thay đổi dữ liệu hoặc chính sách khác khiến điều kiện `WHERE` không thỏa.
+- The order ID does not exist.
+- The ID exists, but does not belong to the authorized tenant.
+- The order was already approved, cancelled, or moved to another status.
+- `version` no longer matches because another process updated the order.
+- Other data or policy changes caused the `WHERE` condition not to match.
 
-Do vậy, **không trả về thông báo “không tìm thấy” cho mọi trường hợp `0`** nếu ứng dụng cần phân biệt nguyên nhân. Hãy chọn phản hồi phù hợp mục tiêu: một kết quả trung tính `NOT_APPLIED`, lỗi xung đột trạng thái, hoặc bước kiểm tra tiếp theo có kiểm soát quyền truy cập.
+Therefore, **do not return a "not found" message for every `0` case** if the application needs to distinguish causes. Choose a response suited to your goal: a neutral `NOT_APPLIED` status, a state conflict error, or a follow-up check with proper access control.
 
-Ví dụ, ứng dụng có thể trả lỗi nghiệp vụ “Không thể phê duyệt đơn hàng ở trạng thái hiện tại” cho người gọi. Nếu muốn phân loại “không tồn tại” và “phiên bản đã thay đổi”, có thể truy vấn tiếp trạng thái của hàng trong **cùng transaction** với điều kiện tenant và mức cô lập phù hợp. Tuy nhiên, dữ liệu có thể thay đổi đồng thời; một truy vấn sau khi `UPDATE` trả `0` không luôn khẳng định được trạng thái tại thời điểm `UPDATE` vừa thực thi.
+For example, the application can return a business error "Cannot approve order in its current state" to the caller. If you want to classify "does not exist" versus "version changed," you can subsequently query the row's state within the **same transaction** using the tenant condition and an appropriate isolation level. However, data can change concurrently; a query after `UPDATE` returns `0` does not always establish the exact state at the moment the `UPDATE` ran.
 
-**Không tiết lộ sự tồn tại của bản ghi thuộc tenant khác** khi thực hiện kiểm tra hoặc đưa ra thông báo lỗi. Điều kiện `tenant_id` và chính sách phân quyền cần được áp dụng nhất quán.
+**Do not disclose the existence of records belonging to another tenant** when performing checks or crafting error messages. The `tenant_id` condition and authorization policy must be applied consistently.
 
-## 6. Kiểm soát tranh chấp với optimistic locking
+## 6. Controlling Contention with Optimistic Locking
 
-Xét hai người dùng cùng đọc đơn `101` ở `version = 3`:
+Consider two users both reading order `101` at `version = 3`:
 
 ```mermaid
 sequenceDiagram
-    participant A as Người dùng A
-    participant DB as Cơ sở dữ liệu
-    participant B as Người dùng B
-    A->>DB: Đọc đơn 101, version = 3
-    B->>DB: Đọc đơn 101, version = 3
+    participant A as User A
+    participant DB as Database
+    participant B as User B
+    A->>DB: Read order 101, version = 3
+    B->>DB: Read order 101, version = 3
     A->>DB: UPDATE ... WHERE version = 3
-    DB-->>A: affectedRows = 1, version thành 4
+    DB-->>A: affectedRows = 1, version becomes 4
     B->>DB: UPDATE ... WHERE version = 3
     DB-->>B: affectedRows = 0
 ```
 
-Với optimistic locking, ứng dụng:
+With optimistic locking, the application:
 
-1. Đọc phiên bản hiện tại khi tải đối tượng.
-2. Gửi phiên bản đã đọc vào mệnh đề `WHERE` của lệnh `UPDATE`.
-3. Tăng phiên bản bằng `version = version + 1` khi cập nhật.
-4. Chỉ xem việc cập nhật thành công khi số hàng bị tác động là `1`.
+1. Reads the current version when loading the object.
+2. Passes the read version into the `WHERE` clause of the `UPDATE` statement.
+3. Increments the version with `version = version + 1` on update.
+4. Considers the update successful only when the affected row count is `1`.
 
-Nếu người dùng B gửi dữ liệu cũ, `0` cho biết thao tác **không được áp dụng**. Ứng dụng có thể yêu cầu tải lại trạng thái mới và thực hiện lại quyết định nghiệp vụ. Không nên tự động lặp vô hạn câu lệnh với phiên bản mới; dữ liệu người dùng B muốn ghi có thể đã không còn hợp lệ.
+If user B submits stale data, `0` indicates the operation **was not applied**. The application can ask the user to reload the latest state and re-make the business decision. You should not automatically retry indefinitely with the new version; the data user B intends to write may no longer be valid.
 
-Optimistic locking có thể áp dụng cả khi cập nhật nhiều cột:
+Optimistic locking can also be applied when updating multiple columns:
 
 ```sql
 UPDATE orders
@@ -243,11 +243,11 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Điều kiện `status` bảo vệ quy tắc “chỉ sửa đơn chờ xử lý”; điều kiện `version` bảo vệ khỏi ghi đè một cập nhật cạnh tranh. Cả hai đều cần thiết nếu ứng dụng có cả hai yêu cầu.
+The `status` condition protects the rule "only modify pending orders"; the `version` condition protects against overwriting a concurrent update. Both are needed if the application has both requirements.
 
-## 7. Dùng số dòng cập nhật để bảo vệ số lượng tồn kho
+## 7. Using Updated Row Counts to Protect Inventory Quantities
 
-Một cách làm dễ sai là:
+An error-prone approach is:
 
 ```text
 SELECT available_qty FROM inventory WHERE product_id = 5001;
@@ -257,7 +257,7 @@ if (available_qty >= requestedQty) {
 }
 ```
 
-Nếu hai transaction cùng đọc một số lượng còn đủ trước khi một bên cập nhật, kết quả có thể không phản ánh đúng lượng hàng dành cho cả hai. Tốt hơn, đưa điều kiện tồn kho vào chính câu lệnh `UPDATE`:
+If two transactions both read sufficient stock before either updates, the outcome may not accurately reflect inventory allocated to both. Better yet, place the stock condition into the `UPDATE` statement itself:
 
 ```sql
 UPDATE inventory
@@ -266,7 +266,7 @@ WHERE product_id = ?
   AND available_qty >= ?;
 ```
 
-Sử dụng số lượng yêu cầu dương trong cả tham số trừ và tham số so sánh:
+Use the positive requested quantity for both the subtraction parameter and the comparison parameter:
 
 ```java
 public boolean reserveInventory(long productId, int requestedQty)
@@ -297,17 +297,17 @@ public boolean reserveInventory(long productId, int requestedQty)
 }
 ```
 
-Phương thức trên minh họa một phương thức thành viên của repository có trường `dataSource` như ví dụ `OrderRepository`. Với `product_id` là khóa chính, mỗi lần chỉ có tối đa một hàng thỏa điều kiện.
+This method illustrates a member method of a repository holding a `dataSource` field like the `OrderRepository` example. With `product_id` as the primary key, at most one row can satisfy the condition at a time.
 
-Khi `count == 1`, cơ sở dữ liệu đã áp dụng phép trừ cho một hàng đủ điều kiện. Khi `count == 0`, sản phẩm có thể không tồn tại hoặc số lượng tồn không đủ. Việc gói điều kiện và phép trừ trong cùng `UPDATE` giúp cơ sở dữ liệu kiểm soát các cập nhật đồng thời theo cơ chế khóa và transaction của hệ quản trị.
+When `count == 1`, the database applied the subtraction to one qualifying row. When `count == 0`, the product may not exist or available stock is insufficient. Packing the condition and subtraction into a single `UPDATE` lets the database control concurrent updates via the DBMS's locking and transaction mechanisms.
 
-Không thể suy ra “hết hàng” chỉ từ giá trị `0`. Muốn trả lý do cụ thể cần đọc dữ liệu bổ sung với chính sách nhất quán phù hợp.
+You cannot infer "out of stock" from `0` alone. Returning a specific reason requires reading additional data with an appropriate consistency policy.
 
-## 8. Phối hợp nhiều update count trong cùng transaction
+## 8. Coordinating Multiple Update Counts in the Same Transaction
 
-Một nghiệp vụ đôi khi cần **hai tác động cùng thành công**: chuyển đơn `PENDING` sang `APPROVED` và giữ chỗ số lượng hàng trong kho. Nếu đơn được duyệt nhưng kho không đủ, hai bảng sẽ bất nhất. Mỗi lệnh có thể trả `1` riêng lẻ, nhưng phải kiểm tra **tất cả** và chỉ commit khi toàn bộ điều kiện được đáp ứng.
+A business operation sometimes requires **two effects to succeed together**: transitioning an order from `PENDING` to `APPROVED` and reserving stock in inventory. If the order is approved while inventory is insufficient, the two tables become inconsistent. Each statement can return `1` individually, so **all** of them must be checked, committing only when every condition is met.
 
-Ví dụ sau minh họa một dịch vụ transaction độc lập, dùng một `Connection` chung cho cả hai lệnh:
+The following example illustrates a standalone transactional service using one shared `Connection` for both statements:
 
 ```java
 import java.sql.Connection;
@@ -354,7 +354,7 @@ public final class OrderApprovalService {
                   AND available_qty >= ?
                 """;
 
-        // Ví dụ giả định Connection mới không tham gia transaction bên ngoài.
+        // Example assumes a new Connection not participating in an outer transaction.
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
@@ -412,29 +412,29 @@ public final class OrderApprovalService {
 }
 ```
 
-Mã trên cố ý tách biệt việc kiểm tra hai kết quả:
+The code intentionally separates checking the two outcomes:
 
-- `orderCount == 0`: đơn không thỏa điều kiện và không có lý do để tiếp tục giữ hàng; rollback rồi trả `false`.
-- `orderCount == 1`, `inventoryCount == 0`: đơn đã được cập nhật **trong transaction**, nhưng rollback hoàn tác cập nhật đó vì kho không đáp ứng điều kiện.
-- Cả hai bằng `1`: gọi `commit()` để xác nhận hai thay đổi như một đơn vị.
-- Một lệnh ném `SQLException` hoặc số dòng bất thường: rollback trong nhánh ngoại lệ. Nếu rollback cũng lỗi, mã giữ ngoại lệ rollback ở dạng suppressed exception.
+- `orderCount == 0`: the order did not meet the conditions and there is no reason to proceed with reserving stock; roll back and return `false`.
+- `orderCount == 1`, `inventoryCount == 0`: the order was updated **inside the transaction**, but rollback undoes that update because inventory did not meet the condition.
+- Both equal `1`: call `commit()` to confirm both changes as a single unit.
+- A statement throws `SQLException` or produces an abnormal row count: roll back in the exception branch. If rollback also fails, the code preserves the rollback exception as a suppressed exception.
 
-Không mở hai kết nối độc lập rồi mong một lệnh `rollback()` hoàn tác cả hai. Nếu dự án dùng transaction manager hoặc `DataSource` được quản lý bởi container, hãy phối hợp với cơ chế đó thay vì tự thay đổi `autoCommit`. Khi tự quản lý kết nối có pool, cấu hình hoặc pool cần đảm bảo trạng thái kết nối được khôi phục trước khi tái sử dụng.
+Do not open two independent connections and expect one `rollback()` call to undo both. If the project uses a transaction manager or a container-managed `DataSource`, coordinate with that mechanism instead of manually changing `autoCommit`. When manually managing pooled connections, configuration or the pool must ensure connection state is reset before reuse.
 
-**Lưu ý về độ bền:** `executeUpdate() == 1` chỉ xác nhận cập nhật ở mức câu lệnh. Transaction vẫn có thể rollback hoặc `commit()` thất bại, nên không phát thông báo “đã phê duyệt” ra hệ thống khác chỉ dựa trên count trước commit. Các tác vụ ngoài database cần chiến lược phối hợp riêng (ví dụ ghi outbox trong cùng transaction nếu có yêu cầu).
+**Durability note:** `executeUpdate() == 1` only confirms the update at the statement level. The transaction can still roll back or `commit()` can fail, so do not emit an "approved" notification to external systems based solely on the count before commit. Actions outside the database require separate coordination strategies (such as writing an outbox record in the same transaction when required).
 
-## 9. Kiểm tra kết quả khi `INSERT` và `DELETE`
+## 9. Checking Results for `INSERT` and `DELETE`
 
-### 9.1. `INSERT` một dòng
+### 9.1. Single-Row `INSERT`
 
 ```sql
 INSERT INTO inventory (product_id, available_qty)
 VALUES (?, ?);
 ```
 
-Khi chèn một dòng theo cấu trúc `VALUES` đơn, ứng dụng thường kỳ vọng `executeUpdate() == 1`. Nếu ràng buộc khóa chính hoặc `UNIQUE` bị vi phạm, nhiều hệ cơ sở dữ liệu ném `SQLException` thay vì trả `0`. Vì vậy, hãy xử lý exception và update count như **hai kênh thông tin khác nhau**; không diễn giải mọi lỗi chèn thành “0 hàng”.
+When inserting a single row with a single `VALUES` clause, applications typically expect `executeUpdate() == 1`. If a primary key or `UNIQUE` constraint is violated, many database systems throw `SQLException` instead of returning `0`. Therefore, treat exceptions and update counts as **two distinct information channels**; do not interpret every insert error as "0 rows."
 
-Nếu bảng có khóa chính được cơ sở dữ liệu tự sinh, số dòng ảnh hưởng không phải giá trị khóa sinh. Để đọc khóa sinh, JDBC có cơ chế riêng:
+If the table has a database-generated primary key, the affected row count is not the generated key value. To read the generated key, JDBC provides a dedicated mechanism:
 
 ```java
 import java.sql.Connection;
@@ -443,7 +443,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
-// Ví dụ bảng notes(id tự sinh, text_value) đã được tạo trong DB.
+// Example table notes(auto-generated id, text_value) already created in the DB.
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(
              "INSERT INTO notes(text_value) VALUES (?)",
@@ -459,14 +459,14 @@ try (Connection connection = dataSource.getConnection();
             throw new SQLException("Database did not return a generated key");
         }
         long generatedId = keys.getLong(1);
-        // Sử dụng generatedId sau khi kiểm tra giao dịch thành công.
+        // Use generatedId after verifying the transaction succeeded.
     }
 }
 ```
 
-Khả năng trả khóa sinh và cách tạo cột tự tăng phụ thuộc cơ sở dữ liệu/driver. `inserted == 1` xác nhận số hàng chèn; `getGeneratedKeys()` cung cấp giá trị khóa mà ứng dụng cần để tham chiếu hàng mới.
+Support for returning generated keys and how auto-increment columns are defined depend on the database and driver. `inserted == 1` confirms the number of inserted rows; `getGeneratedKeys()` provides the key value the application needs to reference the new row.
 
-### 9.2. `DELETE` một dòng và tính lặp lại an toàn
+### 9.2. Single-Row `DELETE` and Safe Repeatability
 
 ```sql
 DELETE FROM orders
@@ -475,25 +475,25 @@ WHERE id = ?
   AND status = 'CANCELLED';
 ```
 
-Khi mục tiêu là “xóa một đơn đã hủy”, `1` có nghĩa một dòng thỏa điều kiện được báo đã xóa. `0` có thể là không tồn tại, sai tenant hoặc trạng thái chưa cho phép xóa. Nếu ID là khóa chính, số dòng kỳ vọng tối đa là một.
+When the goal is "delete a cancelled order," `1` means one qualifying row was reported deleted. `0` may mean it does not exist, belongs to the wrong tenant, or its status does not allow deletion. If ID is the primary key, at most one row is expected.
 
-Phân biệt **ý nghĩa nghiệp vụ** của xóa lặp:
+Distinguish the **business meaning** of repeated deletes:
 
-- Nếu API yêu cầu “xóa đúng bản ghi đang tồn tại”, kết quả `0` là dấu hiệu thao tác không áp dụng.
-- Nếu API muốn “bảo đảm bản ghi không còn”, một lệnh `DELETE` lặp trả `0` vẫn có thể được coi là kết quả chấp nhận được, sau khi xác định điều kiện quyền truy cập và phạm vi xóa.
-- Nếu bảng có khóa ngoại, lệnh xóa có thể bị từ chối bằng `SQLException`. Số dòng ảnh hưởng không thay thế việc kiểm tra ràng buộc tham chiếu.
+- If the API requires "delete an existing record," `0` indicates the operation was not applied.
+- If the API wants to "ensure the record no longer exists," a repeated `DELETE` returning `0` can still be treated as an acceptable outcome once access permissions and deletion scope are verified.
+- If the table has foreign keys, deletion may be rejected with a `SQLException`. Affected row counts do not replace referential constraint checks.
 
-Với **soft delete**, điều kiện thường dùng là `WHERE deleted_at IS NULL`; khi xóa thành công, có thể đặt `deleted_at = CURRENT_TIMESTAMP` và tăng `version`. Lần xóa lặp có thể trả `0` vì bản ghi không còn ở trạng thái active.
+With **soft delete**, the condition is typically `WHERE deleted_at IS NULL`; on a successful delete, `deleted_at = CURRENT_TIMESTAMP` can be set and `version` incremented. A repeated delete may return `0` because the record is no longer active.
 
-## 10. Cảnh giác với `UPDATE` tác động nhiều dòng
+## 10. Guarding Against Multi-Row `UPDATE`s
 
-Khi yêu cầu chỉ sửa **một** khách hàng, câu lệnh thiếu điều kiện có thể cập nhật nhiều hàng:
+When only **one** customer should be modified, a statement missing conditions can update many rows:
 
 ```sql
--- Nguy hiểm nếu yêu cầu chỉ sửa một khách hàng:
+-- Dangerous if the requirement is to modify only one customer:
 UPDATE customers SET email_verified = TRUE;
 
--- Ràng buộc mục tiêu và điều kiện nghiệp vụ:
+-- Constrain target and business conditions:
 UPDATE customers
 SET email_verified = TRUE
 WHERE id = ?
@@ -501,29 +501,29 @@ WHERE id = ?
   AND email_verified = FALSE;
 ```
 
-Nếu nghiệp vụ kỳ vọng duy nhất một hàng, hãy kiểm tra `affectedRows == 1`. Điều kiện `affectedRows > 0` không đủ, vì giá trị `2` hoặc `200` cũng bị coi là thành công dù có thể đã sửa nhầm.
+If business rules expect exactly one row, check `affectedRows == 1`. Checking `affectedRows > 0` is insufficient, because `2` or `200` would also be treated as success even though unintended rows were modified.
 
-**Quan trọng:** Nếu chạy với `autoCommit = true`, lúc mã Java phát hiện `affectedRows > 1` thì lệnh SQL có thể đã được commit. Việc ném exception sau đó **không tự hoàn tác dữ liệu**. Khi có nguy cơ cập nhật quá rộng và việc kiểm tra số hàng là yêu cầu an toàn, cần đặt thao tác trong transaction rồi rollback nếu count không đúng, đồng thời thiết kế `WHERE` và ràng buộc khóa đủ chặt từ đầu.
+**Important:** When running with `autoCommit = true`, by the time Java code detects `affectedRows > 1`, the SQL statement may already be committed. Throwing an exception afterward **does not automatically undo the data**. When overly broad updates are a risk and checking row counts is a safety requirement, run the operation inside a transaction and roll back if the count is wrong, while keeping `WHERE` clauses and key constraints tight from the start.
 
-Trường hợp nghiệp vụ thực sự yêu cầu cập nhật một tập hàng (ví dụ đóng tất cả phiên đăng nhập đã hết hạn), kết quả `> 1` có thể hoàn toàn đúng. Khi đó hãy xác định rõ số dòng tối thiểu, giới hạn, tiêu chí lựa chọn và chính sách xử lý số hàng bằng `0`.
+When business rules genuinely require updating a set of rows (e.g., closing all expired login sessions), a result `> 1` can be completely valid. In that case, clearly define minimum counts, upper bounds, selection criteria, and how `0` rows should be handled.
 
-## 11. Đếm số hàng trong batch JDBC
+## 11. Counting Rows in JDBC Batches
 
-Khi thực thi nhiều lệnh theo lô, kết quả không còn là một `int` đơn lẻ:
+When executing multiple statements in a batch, the result is no longer a single `int`:
 
 ```java
 int[] counts = statement.executeBatch();
 ```
 
-`executeBatch()` trả một mảng update count theo thứ tự các lệnh đã thêm qua `addBatch()`. Theo JDBC, ngoài các số không âm, có thể xuất hiện hằng:
+`executeBatch()` returns an array of update counts in the order statements were added via `addBatch()`. Per JDBC, in addition to non-negative integers, these constants may appear:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `0` hoặc số dương | Số hàng được driver báo đã tác động cho lệnh tương ứng. |
-| `Statement.SUCCESS_NO_INFO` (`-2`) | Lệnh thực thi thành công nhưng driver không cung cấp được số hàng tác động. |
-| `Statement.EXECUTE_FAILED` (`-3`) | Lệnh thất bại trong batch khi driver tiếp tục xử lý sau một lỗi. |
+| `0` or positive integer | Number of rows the driver reports as affected for the corresponding statement. |
+| `Statement.SUCCESS_NO_INFO` (`-2`) | The statement executed successfully, but the driver could not provide an affected row count. |
+| `Statement.EXECUTE_FAILED` (`-3`) | The statement failed in the batch while the driver continued processing after an error. |
 
-Vì vậy, kiểm tra batch theo kiểu `count == 1` cho tất cả phần tử có thể đánh dấu nhầm một lệnh **thành công nhưng không biết số hàng** là thất bại. Nếu nghiệp vụ bắt buộc biết *chính xác* một dòng được tác động, giá trị `SUCCESS_NO_INFO` **không đủ bằng chứng** để xác nhận bất biến. Có thể cần thực thi riêng từng câu lệnh, chọn driver/cơ chế có count đáng tin cậy hoặc thiết kế cách kiểm chứng khác.
+Consequently, checking a batch with `count == 1` for every element may mistakenly flag a statement that **succeeded without row count info** as a failure. If business rules strictly require knowing that *exactly* one row was affected, `SUCCESS_NO_INFO` is **not sufficient proof** to confirm that invariant. You may need to execute statements individually, select a driver/mechanism with reliable counts, or design an alternative verification method.
 
 ```java
 import java.sql.Statement;
@@ -531,57 +531,57 @@ import java.sql.Statement;
 for (int i = 0; i < counts.length; i++) {
     int count = counts[i];
     if (count == Statement.SUCCESS_NO_INFO) {
-        // Thành công ở mức thực thi, chưa xác nhận được đúng một hàng.
+        // Execution succeeded, exact single row not confirmed.
     } else if (count == Statement.EXECUTE_FAILED) {
-        // Driver báo thất bại cho lệnh tương ứng.
+        // Driver reported failure for the corresponding statement.
     } else if (count == 1) {
-        // Đúng một hàng được báo tác động.
+        // Exactly one row reported affected.
     } else {
-        // count == 0 hoặc count > 1: cần xem lại quy tắc nghiệp vụ.
+        // count == 0 or count > 1: review business rules.
     }
 }
 ```
 
-Khi một lệnh trong batch thất bại, JDBC có thể ném `BatchUpdateException`; `getUpdateCounts()` cung cấp các count mà driver đã ghi nhận, nhưng driver có thể dừng ở lệnh lỗi hoặc tiếp tục xử lý các lệnh còn lại. Không suy ra rằng mọi lệnh đều thành công chỉ vì một phần mảng chứa count dương. Với batch có yêu cầu tất cả cùng thành công, cần transaction và rollback nếu có lỗi hoặc kết quả không đáp ứng điều kiện.
+When a statement in a batch fails, JDBC may throw `BatchUpdateException`; `getUpdateCounts()` provides the counts recorded by the driver, though the driver may either stop at the failing command or continue processing remaining ones. Do not infer that all commands succeeded just because part of the array contains positive counts. For batches requiring all-or-nothing execution, use a transaction and roll back if an error occurs or results do not satisfy conditions.
 
-Với batch rất lớn, JDBC cung cấp `executeLargeBatch()` và `long[]` ở driver hỗ trợ; quy tắc diễn giải số âm vẫn tương tự.
+For very large batches, JDBC provides `executeLargeBatch()` returning `long[]` on supporting drivers; negative constant interpretation rules remain similar.
 
-## 12. Các lỗi suy luận cần tránh
+## 12. Reasoning Mistakes to Avoid
 
-| Suy luận sai | Vì sao sai | Cách làm đúng |
+| Misconception | Why It Is Wrong | Right Approach |
 |---|---|---|
-| “SQL không ném exception nên thao tác nghiệp vụ thành công.” | `UPDATE` có thể chạy hợp lệ nhưng không có hàng nào khớp `WHERE`. | Kiểm tra update count theo số hàng kỳ vọng. |
-| “`affectedRows > 0` là đủ khi sửa theo ID.” | Có thể đã sửa nhiều hàng do `WHERE` sai. | Yêu cầu `== 1` nếu nghiệp vụ chỉ cho phép một hàng. |
-| “`0` nghĩa là ID không tồn tại.” | Còn có điều kiện status, tenant, version hoặc quy ước đếm thay đổi của driver. | Trả trạng thái trung tính hoặc kiểm tra bổ sung có kiểm soát. |
-| “`1` có nghĩa mọi bước nghiệp vụ đã commit.” | Transaction vẫn có thể rollback, commit thất bại hoặc bước khác chưa chạy. | Chỉ xác nhận thành công sau khi hoàn tất transaction. |
-| “`UPDATE` cùng giá trị luôn trả `1`.” | Số hàng khớp và số hàng đổi giá trị không luôn được báo giống nhau. | Thiết kế thay đổi rõ ràng và kiểm chứng hành vi DB/driver. |
-| “`executeUpdate()` cho biết khóa mới sinh.” | Update count và generated key là hai kết quả khác nhau. | Dùng `getGeneratedKeys()` khi driver hỗ trợ. |
-| “Mọi phần tử batch đều là số hàng không âm.” | JDBC có `SUCCESS_NO_INFO` và `EXECUTE_FAILED`. | Phân nhánh xử lý theo các hằng chuẩn. |
-| “Ném exception khi thấy cập nhật nhiều hàng sẽ tự rollback.” | Trong auto-commit, dữ liệu có thể đã được commit. | Dùng transaction trước khi thực hiện thao tác cần kiểm tra. |
-| “`count = 1` chứng minh trigger/cascade chỉ tác động một hàng.” | Count của câu lệnh không nhất thiết phản ánh mọi tác động phụ. | Hiểu trigger, cascade và hợp đồng driver, kiểm tra các bất biến liên quan. |
+| "SQL didn't throw an exception, so the business operation succeeded." | `UPDATE` can run validly while matching zero rows in `WHERE`. | Check the update count against the expected row count. |
+| "`affectedRows > 0` is enough when updating by ID." | Multiple rows may have been modified due to a flawed `WHERE`. | Require `== 1` if business rules allow only one row. |
+| "`0` means the ID does not exist." | Could also be status, tenant, version conditions, or driver change-counting conventions. | Return a neutral status or run a controlled follow-up check. |
+| "`1` means all business steps have committed." | The transaction could still roll back, commit could fail, or other steps haven't run. | Confirm success only after the transaction finishes committing. |
+| "`UPDATE` with the same value always returns `1`." | Matched rows and value-changed rows are not always reported the same way. | Design explicit state changes and verify DB/driver behavior. |
+| "`executeUpdate()` tells you the newly generated key." | Update count and generated key are two separate results. | Use `getGeneratedKeys()` where supported by the driver. |
+| "Every batch element is a non-negative row count." | JDBC defines `SUCCESS_NO_INFO` and `EXECUTE_FAILED`. | Branch handling based on standard constants. |
+| "Throwing an exception upon seeing multiple updated rows automatically rolls back." | Under auto-commit, data may already be committed. | Use a transaction before executing operations that require count checks. |
+| "`count = 1` proves triggers/cascades affected only one row." | A statement's count does not necessarily reflect all side effects. | Understand triggers, cascades, and driver contracts, and check related invariants. |
 
-Một số hệ cơ sở dữ liệu còn có trigger hoặc cascade thực hiện các thao tác phụ. Update count phản ánh số dòng được driver báo cho **câu lệnh đã thực thi**, không phải phép đếm đầy đủ mọi thay đổi gián tiếp phát sinh. Nếu nghiệp vụ yêu cầu thống kê chính xác tác động trên nhiều bảng, cần thiết kế truy vấn, transaction và kiểm toán riêng.
+Some database systems also have triggers or cascades performing side-effect operations. The update count reflects the rows reported by the driver for the **executed statement**, not a full tally of all indirect changes. If business rules require exact impact accounting across multiple tables, design dedicated queries, transactions, and auditing.
 
-## 13. Bài thực hành tự kiểm chứng
+## 13. Self-Verification Lab
 
-Thực hiện trên cơ sở dữ liệu thử nghiệm có JDBC driver và `DataSource` được cấu hình:
+Perform these steps on a test database with a configured JDBC driver and `DataSource`:
 
-1. Chèn đơn hàng `101` ở trạng thái `PENDING`, `version = 3`. Gọi `approveIfPending(101, 7, 3)` và kiểm tra `affectedRows == 1`. Đọc lại để thấy trạng thái `APPROVED` và `version = 4`.
-2. Gọi phê duyệt đơn `101` lần nữa với `expectedVersion = 3`. Vì điều kiện không còn thỏa, kiểm tra phương thức trả `NOT_APPLIED` thay vì âm thầm coi là thành công.
-3. Gọi phê duyệt đơn không tồn tại hoặc khác tenant; xác nhận cùng nhận `NOT_APPLIED`, đồng thời tránh rò rỉ thông tin đơn thuộc tenant khác.
-4. Tạo tồn kho sản phẩm `5001` có `available_qty = 2`. Gọi `reserveInventory(5001, 2)`: cập nhật thành công; gọi lại với lượng `1`: không có hàng nào đủ điều kiện.
-5. Trong một transaction, thử phê duyệt đơn yêu cầu lượng hàng lớn hơn tồn kho bằng `approveAndReserve`. Xác nhận kết quả `false` và trạng thái đơn vẫn `PENDING` do rollback.
-6. Thử hai tiến trình đọc cùng một phiên bản đơn rồi lần lượt cập nhật bằng `WHERE version = ?`. Xác nhận chỉ bản cập nhật có phiên bản còn hợp lệ được áp dụng; quan sát kết quả phụ thuộc thứ tự transaction thực tế.
-7. Thực hiện batch đơn giản và in từng count để xem driver có trả số hàng cụ thể hay `SUCCESS_NO_INFO`. Không giả định một quy ước khi chưa thử với driver triển khai.
+1. Insert order `101` with status `PENDING`, `version = 3`. Call `approveIfPending(101, 7, 3)` and verify `affectedRows == 1`. Read it back to see status `APPROVED` and `version = 4`.
+2. Call approval on order `101` again with `expectedVersion = 3`. Because the condition no longer holds, verify the method returns `NOT_APPLIED` instead of silently treating it as success.
+3. Call approval on a nonexistent order or one belonging to a different tenant; verify both return `NOT_APPLIED` while avoiding leaking information about another tenant's order.
+4. Create inventory for product `5001` with `available_qty = 2`. Call `reserveInventory(5001, 2)`: update succeeds; call again with quantity `1`: no row qualifies.
+5. Within a transaction, try approving an order requesting more stock than available using `approveAndReserve`. Verify the result is `false` and the order status remains `PENDING` due to rollback.
+6. Have two processes read the same order version and sequentially attempt updates with `WHERE version = ?`. Verify only the update with the still-valid version is applied; observe that the outcome depends on actual transaction ordering.
+7. Run a simple batch and print each count to see whether the driver returns concrete row counts or `SUCCESS_NO_INFO`. Do not assume a convention without testing your deployment driver.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao một thao tác `UPDATE` trả `0` chưa đủ để kết luận rằng bản ghi không tồn tại?
-- Điều kiện nào cần xuất hiện trong `WHERE` khi chỉ cho phép chuyển `PENDING` sang `APPROVED`?
-- Tại sao `version = version + 1` và `WHERE version = ?` giúp phát hiện cập nhật cạnh tranh?
-- Nếu cập nhật đơn trả `1` nhưng giữ hàng trong kho trả `0`, bạn nên làm gì với transaction?
-- Có thể xác nhận “đúng một hàng” khi một mục batch trả `Statement.SUCCESS_NO_INFO` không?
+- Why is an `UPDATE` returning `0` insufficient to conclude that the record does not exist?
+- Which conditions must appear in `WHERE` when only `PENDING` to `APPROVED` transitions are allowed?
+- Why do `version = version + 1` and `WHERE version = ?` help detect concurrent updates?
+- If the order update returns `1` while reserving inventory returns `0`, what should you do with the transaction?
+- Can you confirm "exactly one row" when a batch item returns `Statement.SUCCESS_NO_INFO`?
 
-### Ghi nhớ
+### Takeaway
 
-Trong JDBC, **kiểm tra số dòng bị ảnh hưởng là một phần của xác nhận điều kiện nghiệp vụ**, đặc biệt với `UPDATE` và `DELETE` có điều kiện. Hãy đưa trạng thái, quyền sở hữu và phiên bản vào `WHERE`; kiểm tra `executeUpdate()` theo số dòng kỳ vọng; xử lý riêng trường hợp `0`, `1` và nhiều hơn `1`; và chỉ công bố kết quả hoàn tất khi transaction đã commit theo hợp đồng của ứng dụng. Số dòng bị ảnh hưởng có giá trị khi được diễn giải cùng SQL, trạng thái dữ liệu và cơ chế giao dịch, không phải một bằng chứng độc lập cho toàn bộ nghiệp vụ.
+In JDBC, **checking the affected row count is part of verifying business conditions**, especially with conditional `UPDATE` and `DELETE` statements. Put status, ownership, and version into `WHERE`; check `executeUpdate()` against expected row counts; handle `0`, `1`, and more than `1` distinctly; and only announce completion once the transaction has committed per the application's contract. Affected row counts are valuable when interpreted together with SQL, data state, and transaction mechanics—not as standalone proof for the entire business process.

@@ -1,51 +1,51 @@
-# Nhiều end-state cho hoàn thành, từ chối và hủy
+# Multiple `end-state`s for Completion, Rejection, and Cancellation
 
-## 1. Một flow có thể kết thúc theo nhiều kết quả nghiệp vụ
+## 1. A Flow Can Terminate with Multiple Business Outcomes
 
-Trong **Spring Web Flow**, một hành trình như đăng ký dịch vụ, xét duyệt hồ sơ hoặc đặt hàng thường có nhiều đường đi. Người dùng có thể gửi thông tin hợp lệ và hoàn tất, không đáp ứng điều kiện nghiệp vụ và bị từ chối, hoặc chủ động hủy trước khi xác nhận. Các đường đi này có thể dùng chung nhiều **state**, nhưng kết thúc bằng những kết quả khác nhau.
+In **Spring Web Flow**, a journey such as service registration, application review, or order placement often has multiple paths. A user may submit valid information and complete the process, fail to meet business rules and get rejected, or actively cancel before confirming. These paths can share many **states**, yet terminate with different outcomes.
 
-Ví dụ một quy trình xét duyệt:
+Example of a review workflow:
 
-- **Hoàn thành:** hồ sơ đủ điều kiện, hệ thống ghi nhận và cấp mã tham chiếu.
-- **Từ chối:** hồ sơ được đánh giá nhưng không đáp ứng điều kiện; hệ thống lưu lý do từ chối.
-- **Hủy:** người dùng chủ động dừng quy trình trước khi gửi hồ sơ.
+- **Completed:** the application is eligible; the system records it and issues a reference code.
+- **Rejected:** the application is evaluated but does not meet requirements; the system saves the rejection reason.
+- **Cancelled:** the user actively stops the process before submitting the application.
 
-Spring Web Flow biểu diễn các kết quả cuối bằng nhiều phần tử **`<end-state>`** trong cùng một flow. Mỗi end-state có một `id` riêng; khi execution đi vào end-state, flow kết thúc và ID đó trở thành **outcome** của flow.
+Spring Web Flow represents final outcomes using multiple **`<end-state>`** elements within the same flow. Each end-state has its own `id`; when execution enters an end-state, the flow ends and that ID becomes the flow's **outcome**.
 
 ```mermaid
 stateDiagram-v2
     [*] --> review
     review --> evaluate: submit
     review --> cancelled: cancel
-    evaluate --> complete: đủ điều kiện
-    evaluate --> rejected: không đủ điều kiện
+    evaluate --> complete: eligible
+    evaluate --> rejected: ineligible
     complete --> [*]
     rejected --> [*]
     cancelled --> [*]
 ```
 
-Điểm quan trọng là **hoàn thành, từ chối và hủy là ba kết quả nghiệp vụ khác nhau**. Chúng có thể cần thông báo, audit, điều hướng và xử lý tiếp theo khác nhau. Nếu mọi đường đi đều kết thúc ở một end-state chung, caller sẽ khó biết flow thực sự kết thúc theo cách nào.
+The key point is that **completion, rejection, and cancellation are three distinct business outcomes**. They may require different messages, auditing, navigation, and follow-up handling. If every path ends in a single generic end-state, callers have a hard time knowing how the flow actually ended.
 
-## 2. end-state và outcome có quan hệ như thế nào?
+## 2. How Do `end-state` and Outcome Relate?
 
-`<end-state>` là state kết thúc một flow session. Khi flow đi vào end-state:
+`<end-state>` is a state that terminates a flow session. When the flow enters an end-state:
 
-1. Flow session hiện tại kết thúc.
-2. ID của end-state được dùng làm **outcome ID**.
-3. Các output được khai báo trong end-state được đưa vào outcome output map.
-4. Nếu đây là root flow, toàn bộ flow execution kết thúc và hạ tầng bên ngoài xử lý response cuối.
-5. Nếu đây là subflow, flow cha được tiếp tục tại `<subflow-state>` và nhận outcome ID như event để chọn transition.
+1. The current flow session ends.
+2. The ID of the end-state is used as the **outcome ID**.
+3. Outputs declared in the end-state are placed into the outcome output map.
+4. If this is a root flow, the entire flow execution ends and external infrastructure handles the final response.
+5. If this is a subflow, the parent flow resumes at `<subflow-state>` and receives the outcome ID as an event to select a transition.
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Flow ID | `applicationReview` | Định danh flow definition trong registry |
-| State ID | `review`, `evaluate`, `complete` | Định danh state bên trong flow |
-| Event ID | `submit`, `cancel` | Sự kiện kích hoạt transition ở state hiện tại |
-| End-state ID | `completed`, `rejected`, `cancelled` | Định danh kết quả khi flow kết thúc |
-| Outcome ID | `completed` | ID được trả về khi flow kết thúc; mặc định trùng ID end-state |
-| Output attribute | `reference`, `reasonCode` | Dữ liệu được trả kèm một outcome cụ thể |
+| Flow ID | `applicationReview` | Identifies the flow definition in the registry |
+| State ID | `review`, `evaluate`, `complete` | Identifies a state inside the flow |
+| Event ID | `submit`, `cancel` | Event triggering a transition in the current state |
+| End-state ID | `completed`, `rejected`, `cancelled` | Identifies the outcome when the flow ends |
+| Outcome ID | `completed` | ID returned when the flow ends; defaults to the end-state ID |
+| Output attribute | `reference`, `reasonCode` | Data returned alongside a specific outcome |
 
-**End-state ID chính là outcome ID theo mặc định.** Ví dụ:
+**The end-state ID is the outcome ID by default.** Example:
 
 ```xml
 <end-state id="completed"/>
@@ -53,41 +53,41 @@ stateDiagram-v2
 <end-state id="cancelled"/>
 ```
 
-Khi flow kết thúc ở `rejected`, caller nhận outcome `rejected`; khi kết thúc ở `cancelled`, caller nhận outcome `cancelled`. Outcome không phải tên event vừa gửi, cũng không phải state trước khi kết thúc.
+When the flow ends at `rejected`, the caller receives outcome `rejected`; when it ends at `cancelled`, the caller receives outcome `cancelled`. The outcome is neither the name of the event just submitted nor the state prior to termination.
 
-### 2.1. Root flow và subflow xử lý outcome khác nhau
+### 2.1. Root Flows and Subflows Handle Outcomes Differently
 
-| Ngữ cảnh | Sau khi vào end-state |
+| Context | After Entering `end-state` |
 | --- | --- |
-| Root flow | Flow execution kết thúc; response cuối được chọn theo cấu hình end-state và tích hợp Spring MVC/FlowHandler |
-| Subflow | Subflow session kết thúc; parent flow resume tại subflow-state và dùng outcome ID để chọn transition |
+| Root flow | Flow execution ends; final response is chosen per end-state configuration and Spring MVC/`FlowHandler` integration |
+| Subflow | Subflow session ends; parent flow resumes at `subflow-state` and uses the outcome ID to select a transition |
 
-Một end-state có thể khai báo `view` để chọn view cuối khi nó kết thúc root flow. Khi kết thúc một subflow, trách nhiệm điều hướng tiếp thuộc parent flow; ID của end-state trở thành kết quả mà parent xử lý. Không nên giả định end-state của subflow sẽ render một trang độc lập như root flow.
+An `end-state` can declare `view` to select a final view when it ends a root flow. When ending a subflow, further navigation responsibility belongs to the parent flow; the end-state's ID becomes the result the parent handles. Do not assume a subflow's end-state will render a standalone page like a root flow does.
 
-## 3. Thiết kế ba kết quả: completed, rejected và cancelled
+## 3. Designing the Three Outcomes: `completed`, `rejected`, and `cancelled`
 
-Trước khi viết XML, cần xác định ý nghĩa của từng outcome:
+Before writing XML, define the meaning of each outcome:
 
-| Outcome | Điều kiện đi vào | Dữ liệu nên trả | Hành động thường gặp |
+| Outcome | Entry Condition | Data to Return | Typical Actions |
 | --- | --- | --- | --- |
-| `completed` | Nghiệp vụ hoàn tất thành công | Mã tham chiếu, ID hồ sơ, thời điểm xác nhận | Hiển thị xác nhận, gửi thông báo sau commit |
-| `rejected` | Đã đánh giá và quyết định hồ sơ không đủ điều kiện | Mã lý do, thông tin hướng dẫn được phép công bố | Hiển thị kết quả từ chối, lưu audit |
-| `cancelled` | Người dùng chủ động hủy hoặc chọn nhánh hủy đã định nghĩa | Có thể không cần output; đôi khi có mã nguồn hủy | Quay về danh sách, giải phóng dữ liệu nháp |
+| `completed` | Business process succeeded | Reference code, record ID, confirmation timestamp | Display confirmation, send notification after commit |
+| `rejected` | Evaluated and determined ineligible | Reason code, disclosable guidance info | Display rejection result, save audit |
+| `cancelled` | User actively cancelled or took a defined cancel branch | May need no output; sometimes a cancellation source code | Return to list, release draft data |
 
-Nên thống nhất cách đặt ID theo quy ước của module. Dùng các từ có ý nghĩa nghiệp vụ như `completed`, `rejected`, `cancelled`; tránh những ID mơ hồ như `end1`, `done2` hoặc `finish`.
+Standardize ID naming by module convention. Use business-meaningful words such as `completed`, `rejected`, `cancelled`; avoid vague IDs like `end1`, `done2`, or `finish`.
 
-### Từ chối không đồng nghĩa với validation error
+### Rejection Is Not the Same as a Validation Error
 
-- **Validation error:** người dùng nhập thiếu hoặc sai định dạng, ví dụ email không hợp lệ. Thông thường flow giữ người dùng ở view-state để sửa; chưa phải kết quả từ chối cuối cùng.
-- **Business rejection:** dữ liệu đã đủ để đánh giá nhưng quy tắc nghiệp vụ kết luận hồ sơ không đủ điều kiện. Đây có thể là outcome `rejected`.
-- **Technical failure:** database mất kết nối, service timeout hoặc lỗi lập trình. Đây là exception/failure cần được xử lý theo chính sách lỗi; không tự động biến thành `rejected`.
-- **Cancellation:** người dùng chủ động dừng quy trình. Đây là lựa chọn điều hướng, không phải lỗi validation hay exception.
+- **Validation error:** the user omits a field or enters an invalid format, e.g., an invalid email. Typically the flow keeps the user on the `view-state` to fix it; this is not a final rejection outcome.
+- **Business rejection:** data is complete enough to evaluate, yet business rules conclude the application is ineligible. This can be the `rejected` outcome.
+- **Technical failure:** database connection loss, service timeout, or programming bug. This is an exception/failure to handle per error policy; do not automatically turn it into `rejected`.
+- **Cancellation:** the user actively stops the process. This is a navigation choice, not a validation error or exception.
 
-Không dùng end-state `rejected` để thay thế message context của Web Flow. Nếu người dùng chỉ cần sửa một trường, hãy giữ flow ở view-state và hiển thị lỗi ngay tại form.
+Do not use end-state `rejected` as a substitute for Web Flow's message context. If the user simply needs to fix a field, keep the flow on the `view-state` and show the error right on the form.
 
-## 4. Ví dụ flow XML có ba end-state
+## 4. XML Flow Example with Three `end-state`s
 
-Giả sử flow `applicationReview` xét duyệt một hồ sơ. Người dùng xem lại thông tin ở state `review`, rồi gửi event `submit` hoặc `cancel`. Hệ thống đánh giá điều kiện; nếu đạt thì hoàn tất, nếu không đạt thì từ chối.
+Suppose the `applicationReview` flow reviews an application. The user reviews details in state `review`, then sends event `submit` or `cancel`. The system evaluates eligibility; if eligible, it completes; if not, it rejects.
 
 **`/WEB-INF/flows/application/application-review-flow.xml`:**
 
@@ -144,22 +144,22 @@ Giả sử flow `applicationReview` xét duyệt một hồ sơ. Người dùng 
 </flow>
 ```
 
-Ví dụ minh họa các trách nhiệm khác nhau:
+The example illustrates different responsibilities:
 
-1. `review` là view-state hiển thị dữ liệu để người dùng xem lại.
-2. Event `submit` chuyển đến `evaluateEligibility`.
-3. `decision-state` chọn state tiếp theo dựa trên kết quả đánh giá.
-4. `completeApplication` thực hiện nghiệp vụ hoàn tất; chỉ khi action trả event `success`, flow mới đi tới `completed`.
-5. `recordRejection` ghi nhận quyết định từ chối và mã lý do, sau đó đi tới `rejected`.
-6. Event `cancel` đi thẳng tới `cancelled`; `bind="false"` và `validate="false"` tránh binding/validation dữ liệu form khi hủy.
+1. `review` is a `view-state` displaying data for the user to review.
+2. Event `submit` transitions to `evaluateEligibility`.
+3. `decision-state` picks the next state based on the evaluation result.
+4. `completeApplication` performs completion business logic; only when the action returns event `success` does the flow proceed to `completed`.
+5. `recordRejection` records the rejection decision and reason code, then moves to `rejected`.
+6. Event `cancel` goes straight to `cancelled`; `bind="false"` and `validate="false"` prevent binding/validating form data upon cancellation.
 
-`ApplicationDraft`, `applicationService` và các method trong ví dụ là thành phần do ứng dụng định nghĩa. `eligible` cần được tính từ quy tắc nghiệp vụ phía server; không tin một hidden field hoặc parameter do trình duyệt gửi lên để quyết định hồ sơ được duyệt.
+`ApplicationDraft`, `applicationService`, and the methods in the example are application-defined components. `eligible` must be computed from server-side business rules; never trust a browser-submitted hidden field or parameter to decide whether an application is approved.
 
-### 4.1. Đầu ra chỉ được khai báo ở end-state tương ứng
+### 4.1. Outputs Declared Only on Their Corresponding `end-state`
 
-End-state `completed` trả `reference`; end-state `rejected` trả `reasonCode`; end-state `cancelled` không trả dữ liệu. Caller không nên giả định mọi outcome đều có cả hai thuộc tính.
+End-state `completed` returns `reference`; end-state `rejected` returns `reasonCode`; end-state `cancelled` returns no data. Callers must not assume every outcome carries both attributes.
 
-Có thể khai báo output mà không viết expression nếu biến cùng tên đã tồn tại trong flow scope:
+You can declare an output without writing an expression if a variable of the same name already exists in flow scope:
 
 ```xml
 <end-state id="completed">
@@ -167,7 +167,7 @@ Có thể khai báo output mà không viết expression nếu biến cùng tên 
 </end-state>
 ```
 
-Trong trường hợp này, Web Flow lấy giá trị `reference` từ flow scope. Nếu muốn chỉ rõ nguồn hoặc đổi tên, dùng thuộc tính `value`:
+In this case, Web Flow reads `reference` from flow scope. If you want to specify a source or rename it, use the `value` attribute:
 
 ```xml
 <end-state id="rejected">
@@ -175,11 +175,11 @@ Trong trường hợp này, Web Flow lấy giá trị `reference` từ flow scop
 </end-state>
 ```
 
-Output là **dữ liệu trả về có chủ đích**. Không xuất toàn bộ flow scope cho caller; chỉ trả các thuộc tính cần thiết để flow cha hoặc lớp tích hợp tiếp tục xử lý.
+Outputs are **intentional return values**. Do not export the entire flow scope to callers; return only the attributes needed for the parent flow or integration layer to continue processing.
 
-## 5. Điều hướng từ state đến đúng end-state
+## 5. Navigating from States to the Right `end-state`
 
-### 5.1. Người dùng chủ động hủy
+### 5.1. User Actively Cancels
 
 ```xml
 <view-state id="review" view="application/review">
@@ -189,15 +189,15 @@ Output là **dữ liệu trả về có chủ đích**. Không xuất toàn bộ
 <end-state id="cancelled"/>
 ```
 
-Nút hủy trong view phát event `cancel`:
+A cancel button in the view emits the `cancel` event:
 
 ```html
-<button type="submit" name="_eventId_cancel">Hủy hồ sơ</button>
+<button type="submit" name="_eventId_cancel">Cancel application</button>
 ```
 
-View phải gửi form tới `flowExecutionUrl` của execution hiện tại. Tên event `_eventId_cancel` khớp với `on="cancel"`; `to="cancelled"` trỏ đến ID end-state. Nút hủy không tự chứng minh flow đã hủy: chỉ khi transition được xử lý và execution thực sự vào end-state `cancelled`, outcome mới là `cancelled`.
+The view must submit the form to the current execution's `flowExecutionUrl`. Event name `_eventId_cancel` matches `on="cancel"`; `to="cancelled"` points to the end-state ID. A cancel button alone does not prove the flow was cancelled: only once the transition is processed and execution actually enters end-state `cancelled` is the outcome `cancelled`.
 
-### 5.2. Quyết định nghiệp vụ từ chối
+### 5.2. Business Rejection Decision
 
 ```xml
 <decision-state id="checkEligibility">
@@ -216,9 +216,9 @@ View phải gửi form tới `flowExecutionUrl` của execution hiện tại. T�
 </end-state>
 ```
 
-`decision-state` chỉ chọn nhánh. Phần ghi nhận lý do từ chối nằm trong action-state, để có thể áp dụng transaction, audit và kiểm thử riêng. Nếu việc ghi nhận từ chối thất bại do lỗi database, flow không nên giả vờ đã kết thúc với outcome `rejected`.
+`decision-state` only selects the branch. Recording the rejection reason lives inside `action-state`, allowing separate transactions, auditing, and testing. If recording the rejection fails due to a database error, the flow should not pretend it ended with outcome `rejected`.
 
-### 5.3. Hoàn thành sau khi hành động thành công
+### 5.3. Completing After an Action Succeeds
 
 ```xml
 <action-state id="complete">
@@ -232,13 +232,13 @@ View phải gửi form tới `flowExecutionUrl` của execution hiện tại. T�
 </end-state>
 ```
 
-Chỉ đi vào `completed` sau khi action thành công. Nếu service cần trả event nghiệp vụ khác nhau, hãy định nghĩa transition tương ứng và kiểm tra rõ hợp đồng trả về. Không gửi email hoặc gọi hệ thống ngoài như thể giao dịch đã hoàn tất trước khi transaction lưu kết quả thành công.
+Enter `completed` only after the action succeeds. If the service needs to return distinct business events, define matching transitions and thoroughly test the return contract. Do not send emails or invoke external systems as if the transaction succeeded before the database transaction successfully commits.
 
-## 6. Root flow: xử lý outcome sau khi execution kết thúc
+## 6. Root Flow: Handling Outcomes After Execution Ends
 
-Khi root flow kết thúc, Spring Web Flow tạo outcome chứa ID end-state và output map. Lớp tích hợp Spring MVC có thể dùng outcome để chọn response hoặc redirect.
+When a root flow ends, Spring Web Flow produces an outcome containing the end-state ID and output map. The Spring MVC integration layer can use the outcome to select a response or redirect.
 
-Một custom handler có thể phân biệt ba kết quả:
+A custom handler can distinguish the three outcomes:
 
 ```java
 package com.example.application.web;
@@ -283,7 +283,7 @@ public class ApplicationReviewFlowHandler extends AbstractFlowHandler {
 }
 ```
 
-Đăng ký handler dưới tên trùng flow ID:
+Register the handler under a bean name matching the flow ID:
 
 ```java
 @Bean(name = "applicationReview")
@@ -292,15 +292,15 @@ public ApplicationReviewFlowHandler applicationReviewFlowHandler() {
 }
 ```
 
-Đây là phần tích hợp tùy chọn; root flow vẫn có thể dùng view selection của end-state hoặc chính sách mặc định của ứng dụng. Nếu dùng redirect động, hãy validate và encode các output trước khi ghép URL; không dùng dữ liệu không tin cậy để tạo redirect tùy ý. Các controller đích phải kiểm tra quyền truy cập dữ liệu dựa trên principal hiện tại, không dựa vào việc người dùng biết reference.
+This is an optional integration piece; a root flow can still use end-state view selection or the application's default policy. When using dynamic redirects, validate and encode outputs before building URLs; never use untrusted data to construct arbitrary redirects. Target controllers must verify data access permissions based on the current principal, not merely on the user knowing the reference.
 
-**Lưu ý:** `handleExecutionOutcome(...)` chỉ chạy ở ranh giới xử lý outcome của root flow theo cấu hình MVC. Nếu flow đang là subflow, end-state trả outcome về parent; parent xử lý kết quả trong transition của `subflow-state`.
+**Note:** `handleExecutionOutcome(...)` runs only at the root flow outcome boundary per MVC configuration. If the flow is a subflow, `end-state` returns the outcome to the parent; the parent handles the result in a `subflow-state` transition.
 
-## 7. Subflow trả nhiều outcome cho flow cha
+## 7. Subflows Returning Multiple Outcomes to a Parent Flow
 
-Nhiều end-state đặc biệt hữu ích khi một flow được tái sử dụng như subflow. Ví dụ flow cha `onboarding` gọi subflow `applicationReview`. Subflow có thể hoàn thành, từ chối hoặc hủy; parent chọn một transition khác nhau cho từng kết quả.
+Multiple end-states are especially useful when a flow is reused as a subflow. For instance, a parent flow `onboarding` invokes subflow `applicationReview`. The subflow can complete, reject, or cancel; the parent chooses a different transition for each outcome.
 
-### 7.1. Flow con khai báo end-state và output
+### 7.1. Child Flow Declares `end-state`s and Outputs
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -327,9 +327,9 @@ Nhiều end-state đặc biệt hữu ích khi một flow được tái sử d�
 </flow>
 ```
 
-Đây là phần flow con minh họa; trong ứng dụng thực tế, quyết định và cập nhật trạng thái cần đi qua service phía server, không chỉ đọc thuộc tính do form binding cho phép sửa.
+This is an illustrative child flow excerpt; in a real application, decisions and status updates must pass through server-side services rather than merely reading properties editable via form binding.
 
-### 7.2. Flow cha nhận từng outcome
+### 7.2. Parent Flow Receives Each Outcome
 
 ```xml
 <subflow-state id="reviewApplication" subflow="applicationReview">
@@ -349,42 +349,42 @@ Nhiều end-state đặc biệt hữu ích khi một flow được tái sử d�
 <view-state id="applicationCancelled" view="onboarding/cancelled"/>
 ```
 
-Khi subflow kết thúc ở `completed`, parent nhận event `completed` cùng output `reference` trong `currentEvent.attributes`. Tương tự, outcome `rejected` trả `reasonCode`; outcome `cancelled` không có output bắt buộc.
+When the subflow ends at `completed`, the parent receives event `completed` along with output `reference` in `currentEvent.attributes`. Similarly, outcome `rejected` returns `reasonCode`; outcome `cancelled` has no required output.
 
-Không nên chỉ khai báo một transition chung nếu parent cần phản ứng khác nhau theo kết quả. Việc tách outcome làm hợp đồng giữa flow cha và flow con rõ ràng, đồng thời cho phép kiểm thử từng nhánh độc lập.
+Do not declare just one generic transition if the parent needs to react differently to each result. Separating outcomes clarifies the contract between parent and child flows and enables testing each branch independently.
 
-### 7.3. Phân biệt output của flow con với dữ liệu chia sẻ scope
+### 7.3. Distinguishing Subflow Outputs from Shared Scope Data
 
-| Cách trao đổi | Khi phù hợp | Lưu ý |
+| Exchange Mechanism | When Appropriate | Notes |
 | --- | --- | --- |
-| Subflow input | Parent truyền dữ liệu cần thiết lúc gọi subflow | Chỉ truyền dữ liệu con cần; không truyền toàn bộ flow scope |
-| End-state output | Subflow trả kết quả gắn với outcome cụ thể | Parent đọc qua `currentEvent.attributes` trong transition tương ứng |
-| Conversation scope | Cha và con thực sự cần chia sẻ một số dữ liệu theo conversation | Phải kiểm soát quyền sở hữu và thay đổi dữ liệu |
-| Database/service | Dữ liệu cần bền vững hoặc dùng ngoài vòng đời flow | Cần transaction và authorization rõ ràng |
+| Subflow input | Parent passes required data when invoking subflow | Pass only what the child needs; do not pass entire flow scope |
+| End-state output | Subflow returns results tied to a specific outcome | Parent reads via `currentEvent.attributes` in the matching transition |
+| Conversation scope | Parent and child genuinely need to share conversation-level data | Must control ownership and mutations |
+| Database / service | Data must persist or live beyond the flow lifecycle | Requires explicit transactions and authorization |
 
-Output map là hợp đồng rõ ràng nhất khi flow con cần báo kết quả về cho flow cha. Không dùng conversation scope như một cách truyền dữ liệu ngầm khiến caller phụ thuộc vào chi tiết nội bộ của subflow.
+An output map is the clearest contract when a child flow needs to report results back to its parent. Avoid using conversation scope as an implicit data channel that couples callers to internal subflow details.
 
-## 8. Xử lý transaction và side effect theo outcome
+## 8. Handling Transactions and Side Effects by Outcome
 
-Ba outcome không tự đảm bảo transaction. Chúng chỉ mô tả flow kết thúc theo kết quả nào; việc ghi database vẫn do service/transaction manager quyết định.
+The three outcomes do not guarantee transactions on their own. They only describe how the flow terminated; database writes are still governed by services/transaction managers.
 
-| Nhánh | Hành động trước end-state | Điều cần bảo đảm |
+| Branch | Action Before `end-state` | What to Ensure |
 | --- | --- | --- |
-| `completed` | Ghi nhận hồ sơ/đơn hàng và tạo reference | Chỉ trả outcome sau khi thao tác ghi thành công |
-| `rejected` | Lưu quyết định và reason code | Audit được lý do; không ghi trạng thái hoàn thành |
-| `cancelled` | Đóng bản nháp hoặc giải phóng reservation nếu cần | Hủy có tính idempotent; không xóa dữ liệu đã commit ngoài phạm vi |
+| `completed` | Record application/order and generate reference | Return outcome only after write succeeds |
+| `rejected` | Save decision and reason code | Audit the reason; do not record completed status |
+| `cancelled` | Close draft or release reservation if needed | Cancellation is idempotent; do not delete out-of-scope committed data |
 
-Nếu dùng flow-managed persistence, chỉ end-state được cấu hình commit mới thực hiện final commit theo cơ chế listener. Nếu dùng service-managed transaction, service quyết định transaction boundary. Không nhầm việc đi vào end-state với việc database tự commit mọi thay đổi.
+If using flow-managed persistence, only an `end-state` configured with commit performs the final commit via listener mechanisms. If using service-managed transactions, the service defines transaction boundaries. Never confuse entering an `end-state` with the database automatically committing all changes.
 
-Một số side effect như gửi email, phát message hoặc gọi payment gateway có thể không rollback được. Nên thực hiện sau commit hoặc dùng outbox/idempotency phù hợp. Nếu người dùng double-click Confirm, service phải có khóa idempotency hoặc cơ chế chống tạo hai hồ sơ/đơn hàng.
+Some side effects—such as sending emails, publishing messages, or calling payment gateways—cannot be rolled back. Perform them after commit or use an outbox/idempotency pattern appropriately. If a user double-clicks Confirm, the service must use an idempotency key or mechanism to prevent creating two applications/orders.
 
-### Hủy không phải rollback mọi thứ
+### Cancellation Does Not Roll Everything Back
 
-Nếu trước khi người dùng bấm Cancel, ứng dụng đã commit một reservation hoặc gửi thông báo bên ngoài, end-state `cancelled` không tự đảo ngược các hành động đó. Cần action hủy/compensation rõ ràng, ví dụ giải phóng reservation, và kiểm thử trường hợp compensation thất bại.
+If before the user clicked Cancel, the application already committed a reservation or sent an external notification, end-state `cancelled` does not automatically undo those actions. You need an explicit cancellation/compensation action, such as releasing the reservation, and tests for when compensation fails.
 
-## 9. Thiết kế mã lý do từ chối và thông báo
+## 9. Designing Rejection Reason Codes and Messages
 
-End-state `rejected` có thể trả mã lý do:
+End-state `rejected` can return a reason code:
 
 ```xml
 <end-state id="rejected">
@@ -392,40 +392,40 @@ End-state `rejected` có thể trả mã lý do:
 </end-state>
 ```
 
-Nên dùng mã ổn định như:
+Use stable codes such as:
 
-| Reason code | Ý nghĩa nội bộ | Thông báo có thể hiển thị |
+| Reason Code | Internal Meaning | Displayable Message |
 | --- | --- | --- |
-| `INELIGIBLE` | Không đáp ứng điều kiện chương trình | Hồ sơ chưa đáp ứng điều kiện hiện tại |
-| `LIMIT_EXCEEDED` | Vượt giới hạn nghiệp vụ | Yêu cầu vượt giới hạn cho phép |
-| `DOCUMENT_REQUIRED` | Thiếu giấy tờ bắt buộc sau khi đánh giá | Hồ sơ cần bổ sung giấy tờ theo hướng dẫn |
+| `INELIGIBLE` | Does not meet program criteria | Application does not currently meet eligibility criteria |
+| `LIMIT_EXCEEDED` | Exceeds business threshold | Request exceeds the permitted limit |
+| `DOCUMENT_REQUIRED` | Missing mandatory documents after evaluation | Application requires supporting documents per guidelines |
 
-Không trả stack trace, truy vấn SQL, thông tin bảo mật hoặc quy tắc phát hiện gian lận chi tiết cho client. Có thể ghi chi tiết nội bộ vào audit log có kiểm soát, còn output chỉ chứa mã công khai được phép.
+Never return stack traces, SQL queries, security details, or granular fraud-detection rules to the client. You can write internal details to a controlled audit log while keeping outputs limited to approved public codes.
 
-Nếu lý do từ chối có dữ liệu nhạy cảm, chỉ trả một mã tổng quát cho flow cha/controller. Controller đích vẫn phải kiểm tra authorization trước khi hiển thị thông tin chi tiết.
+If a rejection reason contains sensitive data, return only a generic code to the parent flow/controller. The target controller must still check authorization before displaying detailed information.
 
-## 10. Kiểm thử từng end-state
+## 10. Testing Each `end-state`
 
-Một flow có ba kết quả cần tối thiểu ba kịch bản kết thúc. Không chỉ kiểm thử đường thành công rồi giả định các nhánh khác cũng đúng.
+A flow with three outcomes requires at least three termination scenarios. Do not test only the happy path and assume the other branches work.
 
-| Test case | Điều kiện/Thao tác | Kỳ vọng |
+| Test Case | Condition / Operation | Expectation |
 | --- | --- | --- |
-| Hoàn thành | Hồ sơ đủ điều kiện, event `submit`, action complete thành công | Execution kết thúc, outcome `completed`, có output `reference` |
-| Từ chối | Hồ sơ không đủ điều kiện | Outcome `rejected`, có `reasonCode`, không có reference hoàn thành |
-| Hủy | Người dùng gửi event `cancel` tại state review | Outcome `cancelled`, không chạy action hoàn tất |
-| Validation lỗi | Form thiếu dữ liệu hoặc sai định dạng | Giữ view-state để sửa; không đi vào `rejected` |
-| Action thất bại | Service complete ném exception | Không trả outcome `completed` giả |
-| Output thiếu | End-state được vào nhưng biến output không tồn tại | Test phát hiện output null/thiếu trước khi caller dùng |
-| Subflow hoàn thành | Subflow trả `completed` | Parent chọn transition `completed` và nhận output |
-| Subflow từ chối | Subflow trả `rejected` | Parent đi nhánh từ chối, không nhầm với exception |
-| Subflow hủy | Subflow trả `cancelled` | Parent xử lý nhánh hủy đã định nghĩa |
-| Double submit | Hai request xác nhận cùng một hồ sơ | Service không tạo hai kết quả nghiệp vụ |
+| Completed | Eligible application, `submit` event, complete action succeeds | Execution ends, outcome `completed`, has output `reference` |
+| Rejected | Ineligible application | Outcome `rejected`, has `reasonCode`, no completion reference |
+| Cancelled | User sends `cancel` event on review state | Outcome `cancelled`, completion action does not run |
+| Validation error | Form missing data or malformed | Stays on `view-state` for editing; does not enter `rejected` |
+| Action fails | Complete service throws exception | Does not return fake `completed` outcome |
+| Missing output | Enters `end-state` but output variable does not exist | Test catches null/missing output before caller uses it |
+| Subflow completed | Subflow returns `completed` | Parent selects `completed` transition and receives output |
+| Subflow rejected | Subflow returns `rejected` | Parent follows rejection branch, not confused with exception |
+| Subflow cancelled | Subflow returns `cancelled` | Parent handles defined cancellation branch |
+| Double submit | Two confirm requests for the same application | Service does not create two business records |
 
-### Ví dụ test với AbstractXmlFlowExecutionTests
+### Test Example with `AbstractXmlFlowExecutionTests`
 
-Spring Web Flow cung cấp test support để chạy flow XML mà không cần trình duyệt. Ví dụ sau dùng phong cách JUnit 3 của `AbstractXmlFlowExecutionTests`; flow test có input `eligible` để kiểm tra hai nhánh quyết định.
+Spring Web Flow provides test support to run XML flows without a browser. The example below uses the JUnit 3 style of `AbstractXmlFlowExecutionTests`; the test flow takes input `eligible` to exercise both decision branches.
 
-**`outcome-test-flow.xml` trong test resources:**
+**`outcome-test-flow.xml` in test resources:**
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -508,62 +508,62 @@ public class ApplicationReviewFlowTests
 }
 ```
 
-Fixture kiểm thử khai báo input `eligible`; `startFlow(input, ...)` cung cấp giá trị cho flow và decision-state đọc từ flow scope. Fixture này cô lập hành vi phân nhánh để test cả ba outcome; flow production ở mục 4 vẫn lấy quyết định từ service phía server. Để kiểm tra output, bổ sung test cho flow result/parent transition hoặc kiểm tra kết quả tại adapter phù hợp với test harness của phiên bản đang dùng.
+The test fixture declares input `eligible`; `startFlow(input, ...)` supplies the value to the flow and `decision-state` reads it from flow scope. This fixture isolates branching behavior to test all three outcomes; the production flow in section 4 still obtains its decision from a server-side service. To verify outputs, add tests for the flow result/parent transition or inspect outcomes at the adapter appropriate for your version's test harness.
 
-Trong ứng dụng thực tế, không cho client quyết định `eligible`. Test input chỉ giúp mô phỏng hai nhánh; production phải lấy kết quả từ service tin cậy.
+In a real application, never let the client decide `eligible`. The test input simply simulates both branches; production must retrieve the result from a trusted service.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Flow luôn trả `completed` | Decision expression luôn true hoặc transition đi thẳng tới end-state thành công | Kiểm tra điều kiện và test cả nhánh false |
-| Nhấn Cancel nhưng vẫn lưu hồ sơ | Action ghi dữ liệu đã chạy trước nhánh hủy hoặc transition cancel không đúng | Đặt action ghi sau decision/confirm; kiểm tra transaction và side effect |
-| Outcome của subflow không khớp parent | Parent transition `on` không trùng end-state ID của child | Đối chiếu outcome ID và transition event |
-| Parent không đọc được output | End-state không khai báo output hoặc sai tên | Khai báo `<output>` và đọc đúng `currentEvent.attributes.*` |
-| Caller nghĩ validation error là rejected | Trộn lỗi nhập liệu với quyết định nghiệp vụ | Giữ form ở view-state cho validation; chỉ dùng rejected cho quyết định cuối |
-| Outcome completed nhưng thiếu reference | Service không trả ID hoặc output expression sai | Kiểm tra flowScope và output mapping |
-| Exception bị biến thành cancelled | Catch rộng và điều hướng mọi lỗi sang end-state hủy | Phân biệt cancellation có chủ đích với exception |
-| Gửi event sau khi flow đã kết thúc | Client dùng execution URL cũ | Hiển thị kết quả cuối và xử lý execution không còn tồn tại |
-| Có hai hồ sơ sau double-click | Action hoàn tất không idempotent | Dùng khóa idempotency/unique constraint và transaction |
-| Hủy subflow làm parent kết thúc luôn | Parent map outcome cancelled sang end-state thay vì state tiếp tục | Khai báo transition riêng và quyết định chính sách ở parent |
+| Flow always returns `completed` | Decision expression always true or transition points straight to success end-state | Check the condition and test the false branch too |
+| Clicking Cancel still saves the application | Write action ran before the cancel branch or wrong cancel transition | Place write action after decision/confirm; check transactions and side effects |
+| Subflow outcome does not match parent | Parent transition `on` does not match child end-state ID | Cross-check outcome ID and transition event |
+| Parent cannot read output | End-state omits `<output>` or wrong name | Declare `<output>` and read exact `currentEvent.attributes.*` |
+| Caller thinks validation error means `rejected` | Mixing input errors with business decisions | Keep form on `view-state` for validation; reserve `rejected` for final decisions |
+| Outcome is `completed` but missing `reference` | Service didn't return ID or wrong output expression | Check `flowScope` and output mapping |
+| Exception turns into `cancelled` | Overly broad catch routing all errors to cancel end-state | Distinguish intentional cancellation from exceptions |
+| Event sent after flow ended | Client uses an old execution URL | Display final result and handle nonexistent execution |
+| Two records created after double-click | Completion action is not idempotent | Use idempotency key/unique constraint and transaction |
+| Subflow cancellation ends parent too | Parent maps `cancelled` outcome to an end-state instead of a resume state | Declare separate transitions and decide policy in parent |
 
-Khi debug, kiểm tra theo thứ tự **event → transition → state/action → end-state → outcome ID → output map → caller**. Nếu flow là subflow, thêm bước kiểm tra transition trong parent.
+When debugging, inspect in order: **event → transition → state/action → end-state → outcome ID → output map → caller**. If the flow is a subflow, add checking the transition in the parent.
 
-## 12. Bài tập vận dụng
+## 12. Hands-on Exercise
 
-Thiết kế flow `loanApplication` có các kết quả:
+Design a `loanApplication` flow with these outcomes:
 
-1. `approved`: khoản vay được phê duyệt, trả `loanReference`.
-2. `rejected`: hồ sơ không đạt chính sách, trả `reasonCode`.
-3. `cancelled`: người dùng hủy trước khi xác nhận.
+1. `approved`: loan approved, returns `loanReference`.
+2. `rejected`: application fails policy, returns `reasonCode`.
+3. `cancelled`: user cancels before confirming.
 
-Yêu cầu:
+Requirements:
 
-- Tạo state nhập thông tin và state review.
-- Dùng decision-state hoặc action-state để gọi dịch vụ đánh giá từ server.
-- Chỉ chạy action tạo khoản vay sau khi điều kiện được chấp nhận.
-- Tạo ba end-state có ID khác nhau và output chỉ cho nhánh cần trả dữ liệu.
-- Gọi flow này từ parent `customerOnboarding`; parent xử lý ba outcome bằng ba transition riêng.
-- Viết test cho hoàn thành, từ chối, hủy, validation error và lỗi service.
-- Kiểm tra double submit và bảo đảm hủy không để lại side effect ngoài ý muốn.
+- Create an input state and a review state.
+- Use `decision-state` or `action-state` to call a server-side evaluation service.
+- Run the loan-creation action only after eligibility is accepted.
+- Create three end-states with distinct IDs and declare outputs only on branches that need to return data.
+- Call this flow from a parent `customerOnboarding` flow; the parent handles the three outcomes with three separate transitions.
+- Write tests for completion, rejection, cancellation, validation errors, and service errors.
+- Test double submission and verify cancellation leaves no unintended side effects.
 
-**Tiêu chí hoàn thành:** người học giải thích được vì sao một flow có nhiều end-state, ID end-state trở thành outcome, output chỉ được trả theo kết quả tương ứng và flow cha có thể phản ứng khác nhau với từng outcome.
+**Completion criteria:** the learner can explain why a flow has multiple end-states, how an end-state ID becomes an outcome, why outputs are returned only per matching outcome, and how a parent flow reacts differently to each outcome.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Một flow có thể có **nhiều `<end-state>`**, mỗi end-state biểu diễn một kết quả cuối khác nhau.
-- **ID của end-state là outcome ID** được trả khi flow kết thúc.
-- `completed`, `rejected` và `cancelled` nên có ý nghĩa nghiệp vụ rõ ràng, không dùng lẫn nhau.
-- Validation error thường giữ người dùng ở view-state; rejection là quyết định nghiệp vụ cuối; technical failure cần xử lý như exception.
-- `<output>` khai báo dữ liệu được trả cùng một outcome; caller không nên giả định mọi outcome đều có cùng output.
-- Root flow kết thúc toàn bộ execution; subflow kết thúc và trả outcome cho parent để parent chọn transition.
-- End-state không tự bảo đảm transaction commit hoặc rollback; action/service phải quản lý side effect và idempotency.
-- Kiểm thử từng outcome, output, nhánh subflow và trường hợp lỗi để tránh flow luôn đi vào nhánh thành công.
+- A flow can have **multiple `<end-state>` elements**, each representing a distinct final outcome.
+- **The ID of an `end-state` is the outcome ID** returned when the flow terminates.
+- `completed`, `rejected`, and `cancelled` should have clear business meanings and never be used interchangeably.
+- Validation errors typically keep the user on a `view-state`; rejection is a final business decision; technical failures must be handled as exceptions.
+- `<output>` declares data returned alongside an outcome; callers must not assume every outcome carries the same outputs.
+- A root flow terminates the entire execution; a subflow terminates and returns an outcome for the parent to pick a transition.
+- `end-state` does not guarantee transaction commit or rollback by itself; actions/services must manage side effects and idempotency.
+- Test every outcome, output, subflow branch, and error case to avoid flows always falling into the success branch.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0 Reference Guide – Defining Flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/): state, transition, end-state và outcome.
-- [Spring Web Flow 3.0 Reference Guide – Calling Sub-flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#calling-sub-flows): end-state ID được trả về parent như outcome event và cách đọc output.
-- [Spring Web Flow 3.0 Reference Guide – Flow Input and Output](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#flow-input-and-output): khai báo input/output và output theo end-state.
-- [EndState Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/EndState.html): vòng đời root flow và subflow khi vào end-state.
-- [SubflowState Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/SubflowState.html): gọi subflow, input/output mapping và transition theo kết quả.
+- [Spring Web Flow 3.0 Reference Guide – Defining Flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/): states, transitions, `end-state`, and outcomes.
+- [Spring Web Flow 3.0 Reference Guide – Calling Sub-flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#calling-sub-flows): end-state IDs returned to parent as outcome events and how to read outputs.
+- [Spring Web Flow 3.0 Reference Guide – Flow Input and Output](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#flow-input-and-output): declaring inputs/outputs and per-end-state outputs.
+- [EndState Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/EndState.html): root flow and subflow lifecycle upon entering an end-state.
+- [SubflowState Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/SubflowState.html): invoking subflows, input/output mapping, and outcome-based transitions.

@@ -1,61 +1,61 @@
-# Đọc báo cáo dung lượng bằng docker system df
+# Reading Disk Usage Reports with `docker system df`
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-Docker lưu trữ nhiều loại dữ liệu trong quá trình build và vận hành container: image, layer dùng chung, writable layer của container, volume và build cache. Khi dung lượng ổ đĩa giảm, người vận hành cần biết thành phần nào đang chiếm chỗ, phần nào còn được sử dụng và phần nào có thể thu hồi. Lệnh **docker system df** cung cấp báo cáo tổng quan về dung lượng mà Docker daemon đang quản lý.
+Docker stores multiple types of data while building and operating containers: images, shared layers, container writable layers, volumes, and build cache. When disk space decreases, operators need to know which components are occupying space, which parts are still in use, and which parts can be reclaimed. The **docker system df** command provides an overview report of the disk space managed by the Docker daemon.
 
-Đọc báo cáo đúng cách giúp tránh hai sai lầm phổ biến: cộng kích thước image như thể mọi layer đều độc lập, hoặc xóa volume/cache chỉ vì báo cáo cho thấy chúng chiếm nhiều dung lượng. Một image có thể chia sẻ nhiều layer với image khác; volume có thể chứa database hoặc file người dùng; build cache có thể giúp rút ngắn thời gian build. Con số reclaimable là ước lượng phần có thể thu hồi theo quan hệ tham chiếu hiện tại, không phải lời khuyên tự động xóa.
+Reading the report properly helps avoid two common mistakes: adding up image sizes as if every layer were independent, or deleting volumes/caches solely because the report shows they occupy significant space. An image may share many layers with other images; a volume may hold a database or user files; build cache may shorten build times. The reclaimable figure is an estimate of what can be reclaimed based on current reference relationships, not an automatic recommendation to delete.
 
-Bài học thuộc chương **Bảo trì tài nguyên và giữ môi trường thực hành ổn định** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Báo cáo dung lượng là một công cụ quan sát quan trọng để duy trì môi trường container ổn định và lập kế hoạch dọn dẹp có kiểm soát.
+This lesson belongs to the chapter **Resource Maintenance and Keeping the Practice Environment Stable** of the module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. The module helps learners understand how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. Disk usage reporting is an important observability tool for keeping the container environment stable and planning controlled cleanup.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chạy docker system df và diễn giải các cột TOTAL, ACTIVE, SIZE, RECLAIMABLE.
-- Đọc báo cáo chi tiết bằng docker system df -v.
-- Phân biệt image size, shared size, unique size và writable layer của container.
-- Hiểu cách Docker tính dung lượng volume và build cache.
-- Nhận diện vì sao tổng kích thước các image không bằng dung lượng thực tế trên ổ đĩa.
-- Phân biệt dung lượng Docker daemon quản lý với dung lượng toàn host.
-- Đối chiếu báo cáo với docker ps, docker image ls, docker volume ls, docker builder du và df.
-- Đánh giá rủi ro trước khi prune image, container, volume hoặc build cache.
-- Lập quy trình theo dõi và thu hồi dung lượng an toàn.
+- Run `docker system df` and interpret the `TOTAL`, `ACTIVE`, `SIZE`, and `RECLAIMABLE` columns.
+- Read detailed reports using `docker system df -v`.
+- Distinguish image size, shared size, unique size, and container writable layers.
+- Understand how Docker calculates volume and build cache space.
+- Identify why the sum of image sizes does not equal actual disk usage on disk.
+- Distinguish disk space managed by the Docker daemon from total host disk space.
+- Cross-reference reports with `docker ps`, `docker image ls`, `docker volume ls`, `docker builder du`, and `df`.
+- Assess risks before pruning images, containers, volumes, or build cache.
+- Establish a safe disk usage monitoring and space reclamation workflow.
 
-## 2. docker system df dùng để làm gì?
+## 2. What Is `docker system df` Used For?
 
-### 2.1. Báo cáo dung lượng do Docker quản lý
+### 2.1. Reporting Space Managed by Docker
 
-Chạy:
+Run:
 
 ~~~bash
 docker system df
 ~~~
 
-Lệnh hiển thị lượng dung lượng mà Docker daemon ghi nhận cho các nhóm đối tượng chính:
+The command displays the amount of space the Docker daemon accounts for across main object groups:
 
-- **Images:** các image và dữ liệu layer liên quan.
-- **Containers:** dữ liệu container, đặc biệt là writable layer.
-- **Local Volumes:** volume do Docker quản lý bằng volume driver local.
-- **Build Cache:** cache được tạo trong quá trình build image.
+- **Images:** images and associated layer data.
+- **Containers:** container data, especially the writable layer.
+- **Local Volumes:** volumes managed by Docker using the local volume driver.
+- **Build Cache:** cache created during image builds.
 
-Đây là báo cáo của Docker Engine mà CLI đang kết nối. Nếu Docker CLI dùng remote context, kết quả mô tả daemon từ xa chứ không phải máy đang chạy CLI. Trước khi phân tích, xác định đúng Docker context và daemon đích.
+This is a report from the Docker Engine that the CLI is currently connected to. If the Docker CLI uses a remote context, the output describes the remote daemon rather than the machine running the CLI. Before analyzing, confirm the target Docker context and daemon.
 
-### 2.2. Lệnh không phải công cụ đo toàn bộ ổ đĩa
+### 2.2. Not a Tool for Measuring the Entire Disk
 
-docker system df không thay thế df -h hoặc công cụ giám sát filesystem của host. Nó tập trung vào dữ liệu Docker quản lý và cách Docker phân loại các đối tượng.
+`docker system df` does not replace `df -h` or host filesystem monitoring tools. It focuses on Docker-managed data and how Docker classifies objects.
 
-Một số dữ liệu có thể nằm ngoài phạm vi báo cáo hoặc được quản lý theo cơ chế riêng:
+Some data may fall outside the report's scope or be managed through separate mechanisms:
 
-- Thư mục bind mount do người dùng chọn trên host.
-- Dữ liệu của storage backend bên ngoài Docker.
-- Dung lượng filesystem tổng thể, metadata và phần dự trữ của hệ điều hành.
-- File log hoặc dữ liệu phụ trợ tùy logging driver, cấu hình và phiên bản.
-- Dữ liệu nằm trong VM của Docker Desktop hoặc môi trường runtime riêng, tùy nền tảng.
+- User-selected bind mount directories on the host.
+- Data on external storage backends outside Docker.
+- Overall filesystem space, metadata, and OS-reserved space.
+- Log files or auxiliary data depending on the logging driver, configuration, and version.
+- Data residing inside a Docker Desktop VM or separate runtime environment, depending on the platform.
 
-Do đó, hãy dùng docker system df để hiểu tài nguyên Docker, rồi đối chiếu với tình trạng filesystem và storage của host.
+Therefore, use `docker system df` to understand Docker resources, then cross-reference it with the host's filesystem and storage status.
 
-### 2.3. Báo cáo phản ánh daemon hiện tại
+### 2.3. Reports Reflect the Current Daemon
 
-Nếu máy có nhiều Docker context, mỗi context có thể trỏ đến một daemon và vùng lưu trữ khác nhau. Kiểm tra:
+If a machine has multiple Docker contexts, each context may point to a different daemon and storage area. Check:
 
 ~~~bash
 docker context show
@@ -64,15 +64,15 @@ docker info --format '{{.DockerRootDir}}'
 docker version
 ~~~
 
-DockerRootDir cho biết thư mục dữ liệu của daemon trên host theo cấu hình. Với Docker Desktop, đường dẫn này có thể nằm trong môi trường Linux/VM do Desktop quản lý, không phải thư mục trực tiếp trên Windows hoặc macOS.
+`DockerRootDir` shows the daemon's configured data directory on the host. With Docker Desktop, this path may reside inside the Desktop-managed Linux/VM environment rather than directly on Windows or macOS.
 
-Không chuyển context sang daemon khác rồi so sánh số liệu như thể cùng một kho dữ liệu.
+Do not switch contexts to another daemon and compare numbers as if they belonged to the same data store.
 
-## 3. Đọc báo cáo tổng quan
+## 3. Reading the Summary Report
 
-### 3.1. Ví dụ đầu ra
+### 3.1. Example Output
 
-Một báo cáo minh họa có thể có dạng:
+An illustrative report might look like:
 
 ~~~text
 TYPE            TOTAL     ACTIVE    SIZE        RECLAIMABLE
@@ -82,95 +82,95 @@ Local Volumes   6         4         1.7GB       300MB (17%)
 Build Cache     18        0         2.4GB       2.4GB
 ~~~
 
-Số liệu trên chỉ để minh họa cách đọc, không phải kết quả từ một daemon thực tế. Tên cột và cách hiển thị có thể thay đổi theo phiên bản Docker CLI.
+The numbers above are only for illustrating how to read the report, not results from an actual daemon. Column names and display formatting may vary by Docker CLI version.
 
-### 3.2. Ý nghĩa các cột
+### 3.2. Column Meanings
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| TYPE | Nhóm đối tượng Docker đang thống kê |
-| TOTAL | Tổng số đối tượng được daemon ghi nhận trong nhóm |
-| ACTIVE | Số đối tượng đang được sử dụng hoặc tham chiếu theo quy tắc của nhóm |
-| SIZE | Dung lượng Docker tính cho nhóm đối tượng |
-| RECLAIMABLE | Phần dung lượng Docker ước tính có thể thu hồi nếu xóa đối tượng không còn cần thiết |
+| TYPE | Docker object group being summarized |
+| TOTAL | Total number of objects recorded by the daemon in the group |
+| ACTIVE | Number of objects currently in use or referenced according to the group's rules |
+| SIZE | Disk space Docker calculates for the object group |
+| RECLAIMABLE | Estimated space Docker could reclaim if unneeded objects are deleted |
 
-ACTIVE không có cùng ý nghĩa vận hành cho mọi nhóm. Với image, một image được container tham chiếu có thể được xem là active kể cả container đó đang dừng. Với volume, cần xem volume có container liên kết hay không. Với build cache, trạng thái sử dụng phụ thuộc cache record và builder.
+`ACTIVE` does not carry the same operational meaning for every group. For images, an image referenced by a container may be considered active even if that container is stopped. For volumes, check whether the volume has associated containers. For build cache, usage status depends on cache records and the builder.
 
-### 3.3. Cách đọc nhanh
+### 3.3. How to Read Quickly
 
-Đọc theo thứ tự:
+Read in order:
 
-1. Xác định nhóm có SIZE lớn nhất.
-2. So sánh ACTIVE với TOTAL để hiểu có bao nhiêu đối tượng đang được tham chiếu.
-3. Xem RECLAIMABLE để ước lượng phần có thể thu hồi.
-4. Mở báo cáo chi tiết bằng -v để biết đối tượng cụ thể.
-5. Đối chiếu với workload và chính sách lưu trữ trước khi xóa.
+1. Identify the group with the largest `SIZE`.
+2. Compare `ACTIVE` with `TOTAL` to understand how many objects are referenced.
+3. Review `RECLAIMABLE` to estimate how much can be reclaimed.
+4. Open the detailed report with `-v` to identify specific objects.
+5. Cross-reference with workloads and retention policies before deleting.
 
-Không nên chọn nhóm để xóa chỉ dựa trên SIZE. Một volume lớn có thể là database production; một image lớn có thể là image duy nhất đang chạy; một build cache lớn có thể giúp CI tiết kiệm nhiều thời gian.
+Do not choose a group to delete based solely on `SIZE`. A large volume may be a production database; a large image may be the only running image; a large build cache may save significant CI time.
 
-## 4. Xem báo cáo chi tiết bằng -v
+## 4. Viewing the Detailed Report with `-v`
 
-### 4.1. Cú pháp
+### 4.1. Syntax
 
 ~~~bash
 docker system df -v
 ~~~
 
-Tùy chọn -v hoặc --verbose hiển thị chi tiết hơn theo từng nhóm, thường bao gồm image, container, volume và build cache.
+The `-v` or `--verbose` option displays greater detail per group, typically covering images, containers, volumes, and build cache.
 
-Báo cáo chi tiết trả lời các câu hỏi:
+The detailed report answers questions such as:
 
-- Image repository/tag nào chiếm nhiều dung lượng?
-- Bao nhiêu dung lượng image được chia sẻ với image khác?
-- Container nào có writable layer lớn?
-- Volume nào đang được liên kết với container và có kích thước bao nhiêu?
-- Build cache nào lớn, được dùng gần đây hay đã lâu không dùng?
+- Which image repository/tag occupies the most space?
+- How much image space is shared with other images?
+- Which container has a large writable layer?
+- Which volume is linked to containers and what is its size?
+- Which build cache records are large, recently used, or unused for a long time?
 
-### 4.2. Dùng báo cáo chi tiết để tìm nguyên nhân
+### 4.2. Using the Detailed Report to Find Root Causes
 
-Nếu phần Images chiếm nhiều, kiểm tra shared/unique size và container đang tham chiếu. Nếu Containers chiếm nhiều, tìm writable layer tăng bất thường. Nếu Volumes chiếm nhiều, xác định chủ sở hữu dữ liệu và backup. Nếu Build Cache chiếm nhiều, xem cache thuộc builder nào và có cần giữ cho CI hay không.
+If Images occupies a lot of space, inspect shared/unique sizes and referencing containers. If Containers occupies a lot, look for abnormally growing writable layers. If Volumes occupies a lot, identify the data owner and backups. If Build Cache occupies a lot, check which builder owns the cache and whether it needs to be kept for CI.
 
-Một nhóm có SIZE lớn chưa chắc là nhóm có thể dọn an toàn. Báo cáo chi tiết là bước khoanh vùng; quyết định thu hồi cần dựa trên vai trò và vòng đời của dữ liệu.
+A group with a large `SIZE` is not necessarily safe to clean up. The detailed report is a scoping step; reclamation decisions must be based on the role and lifecycle of the data.
 
-## 5. Hiểu dung lượng image: SIZE, SHARED SIZE và UNIQUE SIZE
+## 5. Understanding Image Size: `SIZE`, `SHARED SIZE`, and `UNIQUE SIZE`
 
-### 5.1. Image gồm các layer
+### 5.1. Images Consist of Layers
 
-Image được tạo từ nhiều layer. Một image mới có thể dùng lại các layer đã tồn tại từ image base hoặc image khác. Docker lưu trữ layer theo nội dung và có thể chia sẻ cùng một layer giữa nhiều image.
+An image is composed of multiple layers. A new image can reuse existing layers from a base image or another image. Docker stores layers by content and can share the same layer across multiple images.
 
 ~~~mermaid
 flowchart TD
-    A["Image api:v2"] --> B["Layer ứng dụng api:v2"]
-    B --> C["Layer runtime dùng chung"]
-    D["Image worker:v1"] --> E["Layer ứng dụng worker:v1"]
+    A["Image api:v2"] --> B["Application layer api:v2"]
+    B --> C["Shared runtime layer"]
+    D["Image worker:v1"] --> E["Application layer worker:v1"]
     E --> C
-    F["Image nginx"] --> G["Layer nginx"]
-    G --> H["Layer Alpine dùng chung"]
+    F["Image nginx"] --> G["Nginx layer"]
+    G --> H["Shared Alpine layer"]
 ~~~
 
-Sơ đồ minh họa quan hệ chia sẻ layer. Trong thực tế, layer được chia sẻ khi nội dung và digest tương ứng trùng nhau; hai layer chỉ giống tên hoặc cùng base tag chưa chắc là cùng một layer.
+The diagram illustrates layer sharing relationships. In practice, layers are shared when their content and corresponding digests match; two layers that only share a name or base tag are not necessarily the same layer.
 
-### 5.2. SIZE
+### 5.2. `SIZE`
 
-Trong phần chi tiết Images, SIZE thường biểu thị kích thước image theo cách Docker báo cáo, có thể là kích thước ảo tổng hợp các layer của image. Nó không nhất thiết là số byte độc lập mà image đó đang chiếm thêm trên filesystem.
+In the Images detail section, `SIZE` typically represents the image size as reported by Docker, which can be the combined virtual size of the image's layers. It is not necessarily the independent number of additional bytes that image occupies on the filesystem.
 
-Nếu hai image cùng sử dụng một layer 500 MB, cộng SIZE của cả hai có thể tính layer đó hai lần. Vì vậy không dùng phép cộng cột SIZE của mọi image để suy ra dung lượng vật lý duy nhất.
+If two images share a 500 MB layer, adding the `SIZE` of both may count that layer twice. Therefore, do not sum the `SIZE` column across all images to infer unique physical disk usage.
 
-### 5.3. SHARED SIZE
+### 5.3. `SHARED SIZE`
 
-SHARED SIZE là phần dung lượng của image được chia sẻ với image khác trong kho Docker. Layer dùng chung vẫn cần được giữ nếu còn image khác tham chiếu.
+`SHARED SIZE` is the portion of the image's size shared with other images in the Docker store. Shared layers must still be retained if other images reference them.
 
-Một layer xuất hiện trong nhiều image không được nhân lên thành nhiều bản sao độc lập chỉ vì có nhiều tag. Việc xóa một tag hoặc image không nhất thiết thu hồi layer nếu image khác vẫn cần nó.
+A layer appearing in multiple images is not multiplied into independent copies just because there are multiple tags. Deleting a tag or image does not necessarily reclaim a layer if another image still needs it.
 
-### 5.4. UNIQUE SIZE
+### 5.4. `UNIQUE SIZE`
 
-UNIQUE SIZE là phần dung lượng riêng của image, không được chia sẻ với image khác theo cách Docker tính tại thời điểm báo cáo. Đây thường là phần giúp hiểu image đó bổ sung bao nhiêu dữ liệu riêng.
+`UNIQUE SIZE` is the portion of the image's size exclusive to that image and not shared with other images as calculated by Docker at reporting time. This helps show how much dedicated data that image adds.
 
-Tuy nhiên, unique size không đồng nghĩa toàn bộ số đó chắc chắn sẽ được thu hồi ngay khi xóa tag. Image có thể đang được container tham chiếu; layer cũng có thể còn được object khác sử dụng hoặc chịu ảnh hưởng bởi cơ chế storage và metadata.
+However, unique size does not mean that exact entire amount is guaranteed to be reclaimed immediately upon deleting the tag. The image may still be referenced by a container; layers may still be used by other objects or affected by storage mechanisms and metadata.
 
-### 5.5. Ví dụ tính phần dùng chung
+### 5.5. Example of Shared Size Calculation
 
-Giả sử:
+Suppose:
 
 | Image | SIZE | SHARED SIZE | UNIQUE SIZE |
 |---|---:|---:|---:|
@@ -178,149 +178,149 @@ Giả sử:
 | api:v2 | 1.3 GB | 800 MB | 500 MB |
 | worker:v1 | 950 MB | 600 MB | 350 MB |
 
-Không thể cộng 1.2 + 1.3 + 0.95 GB rồi kết luận daemon đang dùng 3.45 GB cho ba image này. Phần shared size được tham chiếu nhiều lần. Docker tính tổng dung lượng theo layer/object được lưu, không phải phép cộng SIZE độc lập của từng dòng.
+You cannot add 1.2 + 1.3 + 0.95 GB and conclude the daemon uses 3.45 GB for these three images. Shared sizes are referenced multiple times. Docker accounts for total space by stored layers/objects, not by independently summing `SIZE` across rows.
 
-### 5.6. Tag và image ID
+### 5.6. Tags and Image IDs
 
-Nhiều tag có thể trỏ đến cùng image ID. Một image có thể có nhiều tên repository:tag, nhưng việc thêm tag không tạo một bộ layer mới. Dùng:
+Multiple tags can point to the same image ID. One image can have multiple `repository:tag` names, but adding tags does not create a new set of layers. Use:
 
 ~~~bash
 docker image ls --digests
 docker image inspect api:v2
 ~~~
 
-để xem tag, digest và metadata. Khi phân tích, phân biệt tag, image ID, manifest digest và layer digest; chúng đại diện cho các cấp tham chiếu khác nhau.
+to view tags, digests, and metadata. When analyzing, distinguish tags, image IDs, manifest digests, and layer digests; they represent different reference levels.
 
-## 6. Hiểu dung lượng container
+## 6. Understanding Container Size
 
-### 6.1. Container có writable layer riêng
+### 6.1. Containers Have Their Own Writable Layer
 
-Khi tạo container từ image, Docker tạo writable layer cho container. File được tạo hoặc thay đổi trong filesystem container có thể làm lớp này tăng dung lượng.
+When creating a container from an image, Docker creates a writable layer for that container. Files created or modified inside the container filesystem can cause this layer to grow.
 
-Phần Containers trong docker system df -v thường liệt kê:
+The Containers section in `docker system df -v` typically lists:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| CONTAINER ID | ID container |
-| IMAGE | Image mà container được tạo từ |
-| COMMAND | Lệnh chính |
-| LOCAL VOLUMES | Số volume local liên quan theo báo cáo |
-| SIZE | Dung lượng writable layer của container |
-| CREATED | Thời điểm tạo |
-| STATUS | Trạng thái container |
-| NAMES | Tên container |
+| CONTAINER ID | Container ID |
+| IMAGE | Image the container was created from |
+| COMMAND | Main command |
+| LOCAL VOLUMES | Number of associated local volumes as reported |
+| SIZE | Size of the container's writable layer |
+| CREATED | Creation time |
+| STATUS | Container status |
+| NAMES | Container name |
 
-### 6.2. SIZE của container không phải tổng dữ liệu ứng dụng nhìn thấy
+### 6.2. Container `SIZE` Is Not Total Data Visible to the Application
 
-Container nhìn thấy filesystem hợp nhất từ image layers, writable layer và mount. Cột SIZE trong báo cáo container tập trung vào writable layer, không phải tổng dung lượng của image cộng volume.
+A container sees a unified filesystem from image layers, the writable layer, and mounts. The `SIZE` column in the container report focuses on the writable layer, not the sum of the image plus volumes.
 
-Nếu ứng dụng ghi vào named volume hoặc bind mount, dữ liệu đó không được tính như writable layer của container. Nếu ứng dụng ghi nhầm vào /var/lib/app không có mount, writable layer có thể tăng mạnh.
+If an application writes to a named volume or bind mount, that data is not counted as part of the container's writable layer. If an application mistakenly writes to `/var/lib/app` without a mount, the writable layer can grow rapidly.
 
-### 6.3. Đối chiếu với docker ps -s
+### 6.3. Cross-Referencing with `docker ps -s`
 
 ~~~bash
 docker ps -s
 ~~~
 
-Tùy phiên bản và trạng thái container, lệnh hiển thị kích thước writable layer và virtual size. Virtual size bao gồm dữ liệu image nền cộng writable layer theo cách Docker trình bày; nó không phải dung lượng vật lý độc lập phải cộng thêm lần nữa.
+Depending on the version and container state, this command displays the writable layer size and virtual size. Virtual size includes the base image data plus the writable layer as presented by Docker; it is not separate physical disk space to be added again.
 
-Có thể kiểm tra chi tiết một container:
+You can inspect a specific container in detail:
 
 ~~~bash
 docker inspect api
 docker diff api
 ~~~
 
-docker diff hiển thị file được thêm, thay đổi hoặc xóa trong writable layer. Đây là cách tìm ứng dụng ghi log, cache hoặc dữ liệu lớn vào filesystem container ngoài dự kiến.
+`docker diff` shows files added, changed, or deleted in the writable layer. This is a way to find applications unexpectedly writing logs, caches, or large data into the container filesystem.
 
-### 6.4. Writable layer lớn là tín hiệu cần điều tra
+### 6.4. A Large Writable Layer Is a Signal to Investigate
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- Ứng dụng ghi log vào file bên trong container thay vì stdout/stderr.
-- File upload hoặc dữ liệu nghiệp vụ không được gắn volume.
-- Cache không có giới hạn hoặc không được dọn theo TTL.
-- File tạm và artifact build còn sót lại.
-- Tiến trình ghi dump hoặc core file.
-- Ứng dụng tạo file mới ở mỗi lần chạy mà không xóa file cũ.
+- The application writes logs to files inside the container instead of stdout/stderr.
+- Uploaded files or business data are not mounted on a volume.
+- Unbounded caches or caches not cleaned up by TTL.
+- Leftover temporary files and build artifacts.
+- Processes writing dumps or core files.
+- The application creating new files on every run without deleting old ones.
 
-Không xóa container chỉ để giảm SIZE nếu chưa xác định dữ liệu trong writable layer có cần giữ hay không. Nếu dữ liệu cần tồn tại, hãy sao lưu và chuyển sang volume hoặc storage phù hợp trước khi recreate.
+Do not delete a container just to reduce `SIZE` before determining whether data in the writable layer needs to be kept. If the data needs to persist, back it up and move it to an appropriate volume or storage before recreating the container.
 
-## 7. Hiểu dung lượng volume
+## 7. Understanding Volume Size
 
-### 7.1. Volume có vòng đời độc lập với container
+### 7.1. Volumes Have a Lifecycle Independent of Containers
 
-Named volume do Docker quản lý và có thể tồn tại qua việc xóa rồi tạo lại container. Volume thường chứa database, file upload hoặc dữ liệu ứng dụng cần giữ.
+Named volumes are managed by Docker and can persist across container deletion and recreation. Volumes typically hold databases, uploaded files, or application data that must be retained.
 
-Trong báo cáo verbose, phần Local Volumes có thể hiển thị:
+In the verbose report, the Local Volumes section may display:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| VOLUME NAME | Tên volume |
-| LINKS | Số container đang liên kết volume theo báo cáo |
-| SIZE | Dung lượng volume Docker có thể xác định |
+| VOLUME NAME | Volume name |
+| LINKS | Number of containers currently linked to the volume as reported |
+| SIZE | Volume size Docker can determine |
 
-### 7.2. LINKS không phải số tiến trình đang ghi
+### 7.2. `LINKS` Is Not the Number of Writing Processes
 
-LINKS mô tả quan hệ volume với container, không cho biết có bao nhiêu process đang mở file hoặc ghi dữ liệu. Container có thể đã dừng nhưng vẫn được cấu hình gắn volume. Vì vậy hãy đối chiếu danh sách container và mount thực tế.
+`LINKS` describes the relationship between volumes and containers, not how many processes currently have files open or are writing data. A container may be stopped yet still configured with the volume attached. Therefore, cross-reference the container list and actual mounts.
 
-### 7.3. Volume size phụ thuộc driver và môi trường
+### 7.3. Volume Size Depends on Driver and Environment
 
-Báo cáo volume thường hữu ích nhất với local volume mà Docker có thể đo. Với plugin volume driver, network filesystem hoặc backend ngoài, dung lượng có thể không được báo cáo đầy đủ hoặc có cách tính riêng.
+Volume reporting is typically most useful for local volumes that Docker can measure. For volume driver plugins, network filesystems, or external backends, size may not be fully reported or may be calculated differently.
 
-Đối với bind mount, source là đường dẫn do người vận hành quản lý trên host. Nội dung bind mount không được xem như một local Docker volume để docker system df thống kê dung lượng theo cách tương tự. Dùng du, df hoặc công cụ của storage backend để kiểm tra source.
+For bind mounts, the source is a host path managed by the operator. Bind mount contents are not treated as a local Docker volume for `docker system df` to summarize in the same way. Use `du`, `df`, or storage backend tools to inspect the source.
 
-### 7.4. Volume lớn không có nghĩa là rác
+### 7.4. A Large Volume Does Not Mean Junk
 
-Volume có thể chứa database, backup, file upload, queue data hoặc dữ liệu cần lưu giữ. Trước khi xóa:
+A volume may contain databases, backups, uploads, queue data, or data required for retention. Before deleting:
 
-1. Xác định volume thuộc service/project nào.
-2. Xác nhận có container nào đang dùng hoặc sẽ dùng lại.
-3. Kiểm tra dữ liệu và chính sách retention.
-4. Xác nhận backup có thể restore.
-5. Chỉ xóa theo quy trình quản lý dữ liệu đã được phê duyệt.
+1. Identify which service/project owns the volume.
+2. Confirm whether any container uses or will reuse it.
+3. Review the data and retention policy.
+4. Confirm backups can be restored.
+5. Delete only according to an approved data management process.
 
-Không dùng docker volume prune như thao tác dọn dẹp định kỳ không kiểm tra. Volume không được container sử dụng tại thời điểm prune vẫn có thể chứa dữ liệu cần phục hồi sau này.
+Do not use `docker volume prune` as an unchecked periodic cleanup operation. A volume not attached to a container at the moment of pruning may still contain data needed for later recovery.
 
-## 8. Hiểu build cache
+## 8. Understanding Build Cache
 
-### 8.1. Cache giúp build nhanh hơn
+### 8.1. Cache Makes Builds Faster
 
-Docker BuildKit lưu kết quả các bước build để tái sử dụng khi input và cấu hình tương ứng không thay đổi. Cache có thể chứa:
+Docker BuildKit stores the results of build steps to reuse when the corresponding inputs and configuration have not changed. Cache may contain:
 
-- Kết quả của lệnh RUN.
-- Layer được tạo từ COPY hoặc ADD.
-- Cache mount của package manager hoặc compiler.
-- Kết quả build trung gian.
-- Cache record do builder quản lý.
+- Results of `RUN` commands.
+- Layers created from `COPY` or `ADD`.
+- Cache mounts for package managers or compilers.
+- Intermediate build results.
+- Cache records managed by the builder.
 
-Build cache có thể tăng theo thời gian, nhất là khi CI build nhiều branch, commit, platform hoặc target khác nhau.
+Build cache can grow over time, especially when CI builds many different branches, commits, platforms, or targets.
 
-### 8.2. Build cache không phải image đang chạy
+### 8.2. Build Cache Is Not a Running Image
 
-Cache phục vụ quá trình build, không nhất thiết là nội dung của image cuối. Xóa cache có thể làm build tiếp theo phải tải dependency hoặc thực hiện lại các bước tốn thời gian. Nó thường không xóa image đã push lên registry hoặc container đang chạy.
+Cache serves the build process and is not necessarily the content of the final image. Deleting cache can cause subsequent builds to re-download dependencies or re-run expensive steps. It normally does not delete images already pushed to a registry or running containers.
 
-### 8.3. Đọc build cache trong báo cáo
+### 8.3. Reading Build Cache in the Report
 
-Phần Build Cache tổng quan hiển thị tổng số record, số record đang được sử dụng theo cách builder tính, SIZE và RECLAIMABLE. Với báo cáo verbose, có thể thấy:
+The summary Build Cache section shows the total number of records, records in use as calculated by the builder, `SIZE`, and `RECLAIMABLE`. With the verbose report, you may see:
 
-- ID của cache record.
-- CACHE TYPE.
-- SIZE.
-- CREATED.
-- LAST USED.
-- USAGE.
-- SHARED.
+- Cache record ID.
+- `CACHE TYPE`.
+- `SIZE`.
+- `CREATED`.
+- `LAST USED`.
+- `USAGE`.
+- `SHARED`.
 
-Tên trường và chi tiết phụ thuộc BuildKit/builder version. Cache có thể được chia sẻ hoặc tham chiếu bởi nhiều build record; không cộng các dòng một cách máy móc nếu có quan hệ chia sẻ.
+Field names and details depend on the BuildKit/builder version. Cache may be shared or referenced by multiple build records; do not mechanically sum rows when sharing relationships exist.
 
-### 8.4. Xem dung lượng cache của builder
+### 8.4. Viewing Builder Cache Usage
 
 ~~~bash
 docker builder du
 ~~~
 
-Với Buildx builder cụ thể:
+For a specific Buildx builder:
 
 ~~~bash
 docker buildx du
@@ -328,63 +328,63 @@ docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-Các lệnh này giúp xem cache theo builder đang được chọn. Nếu tổ chức có nhiều builder hoặc remote builder, dung lượng và cache lifecycle có thể khác nhau. Xác định đúng builder trước khi prune.
+These commands let you inspect cache for the currently selected builder. If an organization has multiple builders or remote builders, usage and cache lifecycles may differ. Identify the right builder before pruning.
 
-## 9. Hiểu RECLAIMABLE
+## 9. Understanding `RECLAIMABLE`
 
-### 9.1. Reclaimable là ước lượng theo quan hệ tham chiếu
+### 9.1. Reclaimable Is an Estimate Based on Reference Relationships
 
-RECLAIMABLE biểu thị dung lượng Docker ước tính có thể thu hồi nếu xóa các đối tượng không còn cần thiết theo quy tắc tham chiếu. Con số này không phải cam kết rằng xóa một đối tượng cụ thể sẽ giải phóng đúng từng ấy byte ngay lập tức.
+`RECLAIMABLE` indicates the space Docker estimates can be reclaimed if objects no longer needed under reference rules are deleted. This figure is not a guarantee that deleting a specific object will immediately free that exact number of bytes.
 
-Layer dùng chung, container tham chiếu image, volume liên kết container và cache record được sử dụng đều ảnh hưởng đến khả năng thu hồi.
+Shared layers, containers referencing images, volumes linked to containers, and in-use cache records all affect reclaimability.
 
-### 9.2. Ví dụ với image dùng chung layer
+### 9.2. Example with Images Sharing Layers
 
-Giả sử hai image cùng tham chiếu một layer base. Xóa image thứ nhất không thể thu hồi layer base nếu image thứ hai vẫn cần nó. Chỉ phần dữ liệu không còn tham chiếu mới có thể được giải phóng.
+Suppose two images both reference a base layer. Deleting the first image cannot reclaim the base layer if the second image still needs it. Only unreferenced data can be freed.
 
-Điều này lý giải vì sao:
+This explains why:
 
-- docker image rm có thể xóa tag nhưng giải phóng rất ít dung lượng.
-- Xóa một image không làm SIZE của các image còn lại thay đổi theo cách đơn giản.
-- RECLAIMABLE trong báo cáo không nhất thiết bằng tổng UNIQUE SIZE của những dòng người dùng nhìn thấy.
-- Container đang tham chiếu image có thể ngăn image bị xóa.
+- `docker image rm` may remove a tag while freeing very little space.
+- Deleting one image does not change the `SIZE` of remaining images in a simple linear way.
+- `RECLAIMABLE` in the report does not necessarily equal the sum of `UNIQUE SIZE` values seen by the user.
+- A container referencing an image can prevent that image from being deleted.
 
-### 9.3. Reclaimable volume cần được xem thận trọng
+### 9.3. Reclaimable Volumes Must Be Reviewed Carefully
 
-Volume không còn container liên kết có thể được xem là có thể thu hồi, nhưng vẫn có thể chứa dữ liệu cần thiết. Docker không biết ý nghĩa nghiệp vụ của dữ liệu. Việc volume không có link chỉ mô tả quan hệ hiện tại, không chứng minh volume vô giá trị.
+A volume with no linked containers may be considered reclaimable, yet it may still contain essential data. Docker does not know the business meaning of the data. Having no links only describes the current relationship, not that the volume is worthless.
 
-### 9.4. Reclaimable cache phụ thuộc builder
+### 9.4. Reclaimable Cache Depends on the Builder
 
-Cache cũ có thể không còn được sử dụng trong build gần đây nhưng vẫn hữu ích khi quay lại branch, release hoặc target trước. Xóa cache có thể giảm dung lượng ngay nhưng tăng thời gian build và tải mạng ở lần chạy sau.
+Old cache may not have been used in recent builds yet still be helpful when returning to an earlier branch, release, or target. Deleting cache can reduce disk usage immediately while increasing build time and network downloads on the next run.
 
-Thiết lập retention cho cache dựa trên chu kỳ phát hành, dung lượng storage, chi phí build và khả năng tải dependency từ registry.
+Set cache retention based on release cycles, storage capacity, build cost, and the ability to fetch dependencies from registries.
 
-## 10. Phân biệt dung lượng Docker và dung lượng host
+## 10. Distinguishing Docker Space from Host Disk Space
 
-### 10.1. Đối chiếu với df
+### 10.1. Cross-Referencing with `df`
 
-Trên Linux host:
+On a Linux host:
 
 ~~~bash
 df -h
 df -h "$(docker info --format '{{.DockerRootDir}}')"
 ~~~
 
-Lệnh đầu cho biết dung lượng filesystem; lệnh sau kiểm tra filesystem chứa Docker root directory nếu đường dẫn có thể truy cập từ host. Với Docker Desktop hoặc remote daemon, đường dẫn daemon có thể không tồn tại trực tiếp trên máy client.
+The first command shows filesystem space; the second checks the filesystem containing the Docker root directory if the path is accessible from the host. With Docker Desktop or a remote daemon, the daemon path may not exist directly on the client machine.
 
-### 10.2. Kiểm tra thư mục Docker root
+### 10.2. Checking the Docker Root Directory
 
-Có thể xem:
+You can check:
 
 ~~~bash
 docker info --format '{{.DockerRootDir}}'
 ~~~
 
-Trên Linux, Docker root thường nằm dưới /var/lib/docker, nhưng có thể được cấu hình khác hoặc dùng storage layout mới. Không giả định đường dẫn cố định.
+On Linux, Docker root is commonly under `/var/lib/docker`, though it can be configured differently or use a newer storage layout. Do not assume a fixed path.
 
-### 10.3. Bind mount nằm ngoài phép đo volume
+### 10.3. Bind Mounts Fall Outside Volume Measurement
 
-Ví dụ container gắn thư mục:
+For example, a container mounting a directory:
 
 ~~~bash
 docker run -d \
@@ -393,26 +393,26 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Dữ liệu trong /srv/web-data nằm trên host. Để đo:
+Data in `/srv/web-data` resides on the host. To measure it:
 
 ~~~bash
 du -sh /srv/web-data
 df -h /srv/web-data
 ~~~
 
-Dung lượng source bind mount có thể chiếm phần lớn ổ đĩa dù phần Local Volumes của docker system df không thể hiện nó như volume Docker local.
+Bind mount source data can occupy most of a disk even though the Local Volumes section of `docker system df` does not show it as a local Docker volume.
 
-### 10.4. Log container và storage backend
+### 10.4. Container Logs and Storage Backends
 
-Log container phụ thuộc logging driver và cấu hình rotation. Một số driver lưu log local trên host; driver khác chuyển log đến hệ thống bên ngoài. Nếu host hết dung lượng nhưng docker system df không giải thích được toàn bộ mức sử dụng, kiểm tra log, journal, Docker Desktop disk image, containerd snapshotter và các storage backend liên quan.
+Container logs depend on the logging driver and rotation configuration. Some drivers store logs locally on the host; others forward logs to external systems. If the host runs out of disk space but `docker system df` does not explain the full usage, inspect logs, journals, the Docker Desktop disk image, containerd snapshotters, and related storage backends.
 
-Không tự xóa file trong Docker root hoặc thư mục overlay storage khi daemon đang chạy. Dùng Docker CLI, logging driver và công cụ quản lý storage phù hợp để tránh làm hỏng metadata hoặc filesystem container.
+Do not manually delete files inside the Docker root or overlay storage directories while the daemon is running. Use the Docker CLI, logging driver settings, and appropriate storage management tools to avoid corrupting metadata or container filesystems.
 
-## 11. Quy trình đọc báo cáo dung lượng
+## 11. Workflow for Reading Disk Usage Reports
 
-Có thể thực hiện theo thứ tự sau:
+You can follow this sequence:
 
-### Bước 1: xác nhận đúng daemon
+### Step 1: Confirm the Right Daemon
 
 ~~~bash
 docker context show
@@ -420,25 +420,25 @@ docker info --format '{{.Name}} {{.DockerRootDir}}'
 docker version
 ~~~
 
-Ghi nhận daemon đang kiểm tra, host và Docker root directory.
+Record the daemon being inspected, the host, and the Docker root directory.
 
-### Bước 2: lấy báo cáo tổng quan
+### Step 2: Obtain the Summary Report
 
 ~~~bash
 docker system df
 ~~~
 
-Ghi lại TOTAL, ACTIVE, SIZE và RECLAIMABLE của từng nhóm Images, Containers, Local Volumes và Build Cache. Nếu so sánh theo thời gian, lưu kết quả cùng thời điểm và context.
+Record `TOTAL`, `ACTIVE`, `SIZE`, and `RECLAIMABLE` for Images, Containers, Local Volumes, and Build Cache. When comparing over time, save results with the timestamp and context.
 
-### Bước 3: lấy báo cáo chi tiết
+### Step 3: Obtain the Detailed Report
 
 ~~~bash
 docker system df -v
 ~~~
 
-Tìm image có unique size lớn, container writable layer lớn, volume lớn và cache cũ. Không xóa gì trong bước này.
+Look for images with large unique size, containers with large writable layers, large volumes, and old cache. Do not delete anything in this step.
 
-### Bước 4: đối chiếu image
+### Step 4: Cross-Reference Images
 
 ~~~bash
 docker image ls
@@ -446,9 +446,9 @@ docker image ls --digests
 docker ps -a --size
 ~~~
 
-Xác định tag trùng, image không còn được dùng, container tham chiếu và writable layer bất thường.
+Identify duplicate tags, unused images, referencing containers, and abnormal writable layers.
 
-### Bước 5: đối chiếu volume
+### Step 5: Cross-Reference Volumes
 
 ~~~bash
 docker volume ls
@@ -456,9 +456,9 @@ docker volume inspect app-data
 docker inspect api --format '{{json .Mounts}}'
 ~~~
 
-Xác định volume thuộc workload nào, source/destination, dữ liệu có cần giữ và backup hiện trạng.
+Identify which workload owns each volume, source/destination, whether data must be retained, and current backup status.
 
-### Bước 6: đối chiếu build cache
+### Step 6: Cross-Reference Build Cache
 
 ~~~bash
 docker builder du
@@ -466,141 +466,141 @@ docker buildx ls
 docker buildx du
 ~~~
 
-Xác định builder đang sử dụng, cache record, thời điểm dùng gần nhất và ảnh hưởng nếu xóa.
+Identify the builder in use, cache records, last used time, and impact if deleted.
 
-### Bước 7: đối chiếu filesystem host
+### Step 7: Cross-Reference Host Filesystems
 
 ~~~bash
 df -h
 docker info --format '{{.DockerRootDir}}'
 ~~~
 
-Nếu Docker root có thể truy cập trực tiếp, kiểm tra filesystem tương ứng. Đo bind mount, log và storage bên ngoài bằng công cụ riêng.
+If the Docker root is directly accessible, check the corresponding filesystem. Measure bind mounts, logs, and external storage with separate tools.
 
-### Bước 8: lập kế hoạch thu hồi
+### Step 8: Plan Reclamation
 
-Phân loại từng đối tượng thành:
+Classify each object as:
 
-- Giữ vì đang được workload sử dụng.
-- Giữ theo retention hoặc rollback policy.
-- Có thể xóa sau khi xác nhận chủ sở hữu.
-- Cần backup/di chuyển trước khi xóa.
-- Cần điều tra thêm vì báo cáo không giải thích được dung lượng.
+- Keep because it is actively used by a workload.
+- Keep according to retention or rollback policy.
+- Eligible for deletion after owner confirmation.
+- Needs backup/migration before deletion.
+- Needs further investigation because the report does not account for the disk usage.
 
-## 12. Các lệnh prune và ảnh hưởng
+## 12. Prune Commands and Their Effects
 
-### 12.1. Image prune
+### 12.1. Image Prune
 
 ~~~bash
 docker image prune
 ~~~
 
-Mặc định lệnh này xóa dangling images theo định nghĩa của Docker. Để xóa mọi image không được container tham chiếu:
+By default, this command removes dangling images as defined by Docker. To remove all images not referenced by any container:
 
 ~~~bash
 docker image prune -a
 ~~~
 
-Tùy chọn -a có phạm vi rộng hơn và có thể xóa image cần cho rollback hoặc triển khai tiếp theo nếu không có container nào đang tham chiếu. Hãy kiểm tra tag/digest và registry trước.
+The `-a` option has a broader scope and may delete images needed for rollback or upcoming deployments if no container currently references them. Check tags/digests and the registry first.
 
-### 12.2. Container prune
+### 12.2. Container Prune
 
 ~~~bash
 docker container prune
 ~~~
 
-Lệnh này xóa container đã dừng. Writable layer của container bị xóa cùng container. Nếu có dữ liệu cần giữ trong layer đó, hãy sao lưu hoặc chuyển dữ liệu trước.
+This command deletes stopped containers. Each container's writable layer is deleted along with the container. If data inside that layer needs to be preserved, back it up or move it beforehand.
 
-### 12.3. Volume prune
+### 12.3. Volume Prune
 
 ~~~bash
 docker volume prune
 ~~~
 
-Lệnh xóa volume không được container sử dụng theo quy tắc prune của Docker. Một volume không được gắn tại thời điểm hiện tại vẫn có thể chứa backup hoặc dữ liệu của workload đã tạm dừng. Cần xác minh ownership và retention trước khi chạy.
+This command deletes volumes not used by containers according to Docker's prune rules. A volume not currently attached may still contain backups or data from a paused workload. Verify ownership and retention before running it.
 
-### 12.4. Build cache prune
+### 12.4. Build Cache Prune
 
 ~~~bash
 docker builder prune
 ~~~
 
-Có thể dùng bộ lọc tuổi hoặc tùy chọn phù hợp để giới hạn cache cần xóa. Với Buildx, chọn đúng builder trước khi dọn cache. Cache bị xóa có thể được tạo lại nhưng lần build tiếp theo có thể chậm hơn.
+You can use age filters or appropriate options to limit which cache is deleted. With Buildx, select the right builder before cleaning cache. Deleted cache can be rebuilt, though the next build may be slower.
 
-### 12.5. System prune
+### 12.5. System Prune
 
 ~~~bash
 docker system prune
 ~~~
 
-Lệnh tổng hợp này xóa các đối tượng không được sử dụng theo phạm vi mặc định của Docker, thường gồm stopped containers, unused networks, dangling images và build cache không còn cần. Tùy chọn -a mở rộng phạm vi image; --volumes có thể đưa volume không được sử dụng vào phạm vi xóa.
+This combined command removes unused objects within Docker's default scope, usually stopped containers, unused networks, dangling images, and unneeded build cache. The `-a` option expands image scope; `--volumes` can include unused volumes in deletion.
 
-Không chạy docker system prune -a --volumes như một thao tác định kỳ không kiểm tra. Lệnh có thể xóa image cần rollback, container dừng đang giữ dữ liệu trong writable layer, cache build và volume không được gắn hiện thời.
+Do not run `docker system prune -a --volumes` as an unchecked routine operation. It can delete rollback images, stopped containers holding writable layer data, build cache, and unattached volumes.
 
-## 13. Phân tích các tình huống thực tế
+## 13. Analyzing Practical Scenarios
 
-### 13.1. Images SIZE lớn nhưng RECLAIMABLE nhỏ
+### 13.1. Large Images `SIZE` but Small `RECLAIMABLE`
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Nhiều image đang được container tham chiếu.
-- Layer được chia sẻ giữa nhiều image.
-- Phần lớn dung lượng là layer còn cần thiết.
-- Chỉ có một lượng nhỏ object không còn tham chiếu.
+- Many images are referenced by containers.
+- Layers are shared across multiple images.
+- Most space belongs to layers still needed.
+- Only a small number of objects are unreferenced.
 
-Hướng xử lý: xem báo cáo verbose, xác định image cũ, container sử dụng và layer unique. Xóa tag không còn cần theo release policy; không cố xóa layer dùng chung.
+Action: view the verbose report, identify old images, referencing containers, and unique layers. Remove unneeded tags per release policy; do not try to manually delete shared layers.
 
-### 13.2. Containers SIZE tăng liên tục
+### 13.2. Containers `SIZE` Continuously Growing
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Ứng dụng ghi log vào file trong writable layer.
-- File upload không được gắn volume.
-- Cache hoặc file tạm không có retention.
-- Process tạo dump hoặc artifact lớn.
+- Application writing logs to files in the writable layer.
+- Uploaded files without a mounted volume.
+- Caches or temporary files without retention.
+- Processes generating large dumps or artifacts.
 
-Hướng xử lý: dùng docker ps -s, docker diff và log ứng dụng để xác định đường dẫn. Chuyển dữ liệu bền vững sang volume hoặc storage ngoài; cấu hình log rotation và chính sách dọn cache phù hợp.
+Action: use `docker ps -s`, `docker diff`, and application logs to locate the path. Move persistent data to volumes or external storage; configure log rotation and proper cache cleanup policies.
 
-### 13.3. Volumes chiếm nhiều dung lượng
+### 13.3. Volumes Occupying Significant Space
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Database tăng theo dữ liệu nghiệp vụ.
-- Backup cũ được lưu trong volume.
-- Upload không có retention.
-- Volume cũ không còn container liên kết.
-- Volume của môi trường test bị bỏ quên.
+- Database growing with business data.
+- Old backups stored inside the volume.
+- Uploads without retention.
+- Old volumes with no remaining linked containers.
+- Forgotten test environment volumes.
 
-Hướng xử lý: inspect volume, xác định owner, kiểm tra backup và retention. Có thể chuyển backup ra storage độc lập hoặc xóa dữ liệu hết hạn theo chính sách. Không xóa volume chỉ dựa trên LINKS bằng 0.
+Action: inspect the volume, identify the owner, and verify backups and retention. Move backups to independent storage or expire old data per policy. Do not delete volumes based solely on `LINKS` being 0.
 
-### 13.4. Build Cache tăng nhanh
+### 13.4. Build Cache Growing Rapidly
 
-Nguyên nhân có thể:
+Possible causes:
 
-- CI build mỗi commit hoặc mỗi branch.
-- Build nhiều architecture và target.
-- Cache không có retention.
-- Dockerfile làm cache invalidation thường xuyên.
-- Builder từ xa giữ cache lâu.
+- CI building on every commit or branch.
+- Building multiple architectures and targets.
+- Cache without retention.
+- Dockerfiles causing frequent cache invalidation.
+- Remote builders retaining cache for long periods.
 
-Hướng xử lý: xem docker builder du hoặc docker buildx du, đặt retention, tối ưu Dockerfile và cache mount, chỉ prune cache cũ theo builder cụ thể.
+Action: check `docker builder du` or `docker buildx du`, set retention, optimize Dockerfiles and cache mounts, and prune only old cache on the specific builder.
 
-### 13.5. df báo gần đầy nhưng docker system df không lớn
+### 13.5. `df` Reports Nearly Full, but `docker system df` Is Not Large
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Bind mount data lớn.
-- Log container hoặc system journal.
-- Dữ liệu của Docker Desktop VM.
+- Large bind mount data.
+- Container logs or system journals.
+- Docker Desktop VM data.
 - Storage driver/containerd metadata.
-- File đã xóa nhưng vẫn được process mở.
-- Ứng dụng ngoài Docker ghi vào cùng filesystem.
+- Deleted files still held open by processes.
+- Non-Docker applications writing to the same filesystem.
 
-Hướng xử lý: xác định filesystem đầy bằng df -h, tìm thư mục lớn bằng công cụ hệ điều hành phù hợp, kiểm tra logging driver và backend. Không suy luận rằng mọi dung lượng host đều được Docker system df thống kê.
+Action: identify the full filesystem with `df -h`, locate large directories with appropriate OS tools, and inspect logging drivers and backends. Do not assume `docker system df` accounts for all host disk usage.
 
-## 14. Ví dụ đọc một báo cáo verbose
+## 14. Example of Reading a Verbose Report
 
-Giả sử báo cáo giả định:
+Suppose a hypothetical report shows:
 
 ~~~text
 Images space usage:
@@ -630,69 +630,69 @@ cache-a     regular      1.2GB    10 days ago
 cache-b     source.local 400MB    2 hours ago
 ~~~
 
-Có thể rút ra các nhận định:
+Conclusions you can draw:
 
-- orders-api:1.9 không có container tham chiếu tại thời điểm báo cáo; cần xác nhận có cần cho rollback trước khi xóa.
-- orders-api:2.0 và orders-worker:2.0 chia sẻ một phần layer, nên không cộng SIZE để ước lượng dung lượng độc lập.
-- Container 111aaa có writable layer 120 MB; cần kiểm tra file nào được ghi trong layer.
-- orders_db-data và orders_uploads là volume lớn, đang được liên kết; không phải đối tượng dọn tự động.
-- old_test_data không có link nhưng vẫn cần xác nhận owner và retention trước khi xóa.
-- cache-a đã lâu không dùng; có thể đánh giá prune theo policy, còn cache-b đang được dùng gần đây.
+- `orders-api:1.9` has no referencing containers at report time; confirm whether it is needed for rollback before deleting.
+- `orders-api:2.0` and `orders-worker:2.0` share part of their layers, so do not sum `SIZE` to estimate independent space.
+- Container `111aaa` has a 120 MB writable layer; check which files were written into the layer.
+- `orders_db-data` and `orders_uploads` are large linked volumes; they are not candidates for automatic cleanup.
+- `old_test_data` has no links, yet still requires owner and retention confirmation before deletion.
+- `cache-a` has not been used for a while and can be evaluated for pruning per policy, whereas `cache-b` was used recently.
 
-Số liệu và tên trong ví dụ hoàn toàn giả định. Cấu trúc cột chi tiết có thể khác theo phiên bản Docker.
+Numbers and names in this example are completely hypothetical. Detailed column layouts may differ by Docker version.
 
-## 15. Lập kế hoạch quản lý dung lượng
+## 15. Planning Capacity Management
 
-### 15.1. Theo dõi theo xu hướng
+### 15.1. Tracking Trends Over Time
 
-Một lần chạy docker system df chỉ là snapshot. Để hiểu tốc độ tăng trưởng, thu thập định kỳ:
+A single `docker system df` run is just a snapshot. To understand growth rates, collect periodically:
 
-- Tổng dung lượng theo nhóm.
-- Dung lượng Docker root filesystem.
-- Số image/tag mới mỗi ngày.
-- Writable layer lớn nhất.
-- Volume tăng trưởng nhanh.
-- Build cache theo builder.
-- Dung lượng log và bind mount.
+- Total space by group.
+- Docker root filesystem usage.
+- Number of new images/tags per day.
+- Largest writable layers.
+- Rapidly growing volumes.
+- Build cache per builder.
+- Log and bind mount usage.
 
-So sánh theo cùng Docker context và cùng đơn vị. Ghi lại thời điểm lấy mẫu để nhận diện đợt tăng bất thường.
+Compare using the same Docker context and units. Record sample timestamps to identify abnormal spikes.
 
-### 15.2. Thiết lập ngưỡng cảnh báo
+### 15.2. Setting Alert Thresholds
 
-Có thể đặt ngưỡng theo filesystem host và theo nhóm dữ liệu:
+Thresholds can be set per host filesystem and per data group:
 
-- Cảnh báo khi Docker root filesystem vượt ngưỡng sử dụng.
-- Cảnh báo khi volume database tăng nhanh hơn dự kiến.
-- Cảnh báo container writable layer vượt mức bình thường.
-- Cảnh báo build cache vượt quota hoặc retention.
-- Cảnh báo log storage tăng liên tục.
+- Alert when the Docker root filesystem exceeds a utilization threshold.
+- Alert when a database volume grows faster than expected.
+- Alert when a container writable layer exceeds normal bounds.
+- Alert when build cache exceeds quota or retention.
+- Alert when log storage grows continuously.
 
-Ngưỡng cần dựa trên dung lượng thực tế, tốc độ tăng và thời gian cần để xử lý. Không dùng một ngưỡng SIZE chung cho mọi workload.
+Thresholds should be based on actual capacity, growth rate, and time needed to respond. Do not apply one uniform `SIZE` threshold to all workloads.
 
-### 15.3. Phân loại dữ liệu theo retention
+### 15.3. Classifying Data by Retention
 
-| Đối tượng | Chính sách gợi ý |
+| Object | Suggested Policy |
 |---|---|
-| Image production hiện tại | Giữ theo release và rollback policy |
-| Image release cũ | Giữ số phiên bản cần thiết |
-| Container dừng | Xác định lý do dừng và dữ liệu writable layer trước khi xóa |
-| Named volume | Quản lý theo owner, backup và retention dữ liệu |
-| Anonymous volume | Xác minh chủ sở hữu, gắn lại hoặc xóa theo quy trình |
-| Build cache | Giới hạn theo builder và tuổi cache |
-| Bind mount | Quản lý bằng chính sách filesystem/backup của host |
-| Log | Rotation, retention và chuyển đến hệ thống tập trung |
+| Current production image | Retain per release and rollback policy |
+| Old release image | Retain the required number of versions |
+| Stopped container | Determine stop reason and writable layer data before deleting |
+| Named volume | Manage by owner, backup, and data retention |
+| Anonymous volume | Verify owner, reattach, or delete per procedure |
+| Build cache | Limit by builder and cache age |
+| Bind mount | Manage with host filesystem/backup policies |
+| Logs | Rotate, retain, and forward to centralized logging |
 
-### 15.4. Tách trách nhiệm image, dữ liệu và cache
+### 15.4. Separating Images, Data, and Cache Responsibilities
 
-Image nên chứa ứng dụng và dependency cần thiết. Dữ liệu nghiệp vụ nằm ở volume hoặc storage service. Build cache phục vụ build pipeline. Log được chuyển qua logging driver hoặc stdout/stderr theo thiết kế.
+Images should contain the application and required dependencies. Business data belongs in volumes or storage services. Build cache serves build pipelines. Logs should be routed through logging drivers or stdout/stderr by design.
 
-Tách các nhóm này giúp đọc báo cáo rõ hơn và tránh xóa nhầm dữ liệu chỉ vì muốn giảm dung lượng image.
+Separating these groups makes reports easier to interpret and prevents accidentally deleting data just to shrink image space.
 
-## 16. Bài thực hành: đọc báo cáo dung lượng
+## 16. Hands-On Exercise: Reading Disk Usage Reports
 
-Bài thực hành sử dụng Docker Engine trong môi trường lab. Không chạy prune trên máy production hoặc daemon dùng chung.
+This lab uses Docker Engine in a lab environment. Do not run prune on a production machine or shared daemon.
 
-### Bước 1: ghi nhận trạng thái ban đầu
+### Step 1: Record Initial State
 
 ~~~bash
 docker context show
@@ -701,9 +701,9 @@ docker system df -v
 df -h
 ~~~
 
-Ghi lại SIZE và RECLAIMABLE của từng nhóm, cùng dung lượng filesystem host.
+Record `SIZE` and `RECLAIMABLE` for each group along with host filesystem capacity.
 
-### Bước 2: tạo image và container thử nghiệm
+### Step 2: Create a Test Image and Container
 
 ~~~bash
 docker pull alpine:3.21
@@ -711,9 +711,9 @@ docker run -d --name df-lab alpine:3.21 sleep 3600
 docker exec df-lab sh -c 'dd if=/dev/zero of=/tmp/sample.bin bs=1M count=20'
 ~~~
 
-Lệnh tạo file giả 20 MB trong writable layer của container. Không dùng dữ liệu thật.
+This creates a 20 MB dummy file in the container's writable layer. Do not use real data.
 
-### Bước 3: tạo named volume
+### Step 3: Create a Named Volume
 
 ~~~bash
 docker volume create df-lab-data
@@ -723,9 +723,9 @@ docker run --rm \
   sh -c 'dd if=/dev/zero of=/data/sample.bin bs=1M count=30'
 ~~~
 
-Dữ liệu volume được tách khỏi writable layer của container tạm.
+Volume data is kept separate from the temporary container's writable layer.
 
-### Bước 4: xem báo cáo sau khi tạo dữ liệu
+### Step 4: View Reports After Creating Data
 
 ~~~bash
 docker system df
@@ -734,54 +734,54 @@ docker ps -s
 docker volume inspect df-lab-data
 ~~~
 
-Quan sát writable layer của df-lab, volume df-lab-data và các image/layer liên quan. Kết quả có thể khác do image, storage driver và cách Docker đo dung lượng.
+Observe the writable layer of `df-lab`, the `df-lab-data` volume, and related images/layers. Results may differ depending on image, storage driver, and how Docker measures space.
 
-### Bước 5: xem thay đổi writable layer
+### Step 5: Inspect Writable Layer Changes
 
 ~~~bash
 docker diff df-lab
 ~~~
 
-Tìm đường dẫn /tmp/sample.bin trong kết quả. File này thuộc writable layer của container lab.
+Find `/tmp/sample.bin` in the output. This file belongs to the lab container's writable layer.
 
-### Bước 6: dọn tài nguyên lab có kiểm soát
+### Step 6: Clean Up Lab Resources in a Controlled Manner
 
 ~~~bash
 docker rm -f df-lab
 docker volume rm df-lab-data
 ~~~
 
-Chỉ xóa tài nguyên do bài thực hành tạo. Sau đó chạy lại:
+Delete only the resources created by this lab. Then run again:
 
 ~~~bash
 docker system df
 ~~~
 
-So sánh số liệu trước và sau. Có thể một số layer hoặc cache vẫn còn do được dùng chung hoặc được giữ bởi builder.
+Compare figures before and after. Some layers or cache may remain due to sharing or retention by the builder.
 
-## 17. Checklist trước khi thu hồi dung lượng
+## 17. Checklist Before Reclaiming Space
 
-Trước khi chạy bất kỳ lệnh prune hoặc remove nào, hãy xác nhận:
+Before running any prune or remove command, confirm:
 
-- Đang kết nối đúng Docker context và daemon.
-- Đã lưu báo cáo docker system df và docker system df -v.
-- Đã đối chiếu dung lượng Docker với filesystem host.
-- Đã phân biệt SIZE, SHARED SIZE và UNIQUE SIZE của image.
-- Đã kiểm tra container writable layer và dữ liệu cần giữ.
-- Đã xác định owner và mục đích của từng volume.
-- Volume quan trọng có backup và đã kiểm tra khả năng restore.
-- Bind mount và storage backend ngoài Docker đã được đo riêng.
-- Đã xác định builder và cache record trước khi prune.
-- Đã kiểm tra image cũ có cần cho rollback hay không.
-- Phạm vi lệnh prune đã được hiểu rõ.
-- Không xóa volume chỉ vì LINKS bằng 0.
-- Không xóa writable layer trước khi xác minh dữ liệu.
-- Đã ghi nhận dung lượng sau khi thu hồi để xác nhận kết quả.
+- Connected to the right Docker context and daemon.
+- Saved `docker system df` and `docker system df -v` reports.
+- Cross-referenced Docker space with host filesystems.
+- Distinguished image `SIZE`, `SHARED SIZE`, and `UNIQUE SIZE`.
+- Inspected container writable layers and data to preserve.
+- Identified owner and purpose of each volume.
+- Critical volumes have backups with verified restore capability.
+- Bind mounts and external storage backends were measured separately.
+- Identified builders and cache records before pruning.
+- Checked whether old images are needed for rollback.
+- Understood the scope of the prune command.
+- Not deleting volumes solely because `LINKS` equals 0.
+- Not deleting writable layers before verifying data.
+- Recorded post-reclamation usage to confirm results.
 
-## 18. Kết luận
+## 18. Conclusion
 
-docker system df cung cấp snapshot về dung lượng Docker daemon quản lý cho images, containers, local volumes và build cache. docker system df -v giúp đi sâu đến từng image, writable layer, volume và cache record. Khi đọc image, cần phân biệt SIZE, SHARED SIZE và UNIQUE SIZE vì nhiều image có thể dùng chung layer. Với container, SIZE chủ yếu phản ánh writable layer; dữ liệu trong volume hoặc bind mount có vòng đời và cách thống kê riêng.
+`docker system df` provides a snapshot of space managed by the Docker daemon across images, containers, local volumes, and build cache. `docker system df -v` drills down into individual images, writable layers, volumes, and cache records. When reading images, distinguish `SIZE`, `SHARED SIZE`, and `UNIQUE SIZE` because multiple images may share layers. For containers, `SIZE` primarily reflects the writable layer; data in volumes or bind mounts has its own lifecycle and accounting.
 
-RECLAIMABLE là ước lượng dựa trên khả năng xóa đối tượng và quan hệ tham chiếu. Nó không chứng minh dữ liệu vô giá trị hoặc có thể xóa an toàn. Volume không còn container liên kết vẫn có thể chứa dữ liệu cần giữ; image không được container tham chiếu có thể vẫn cần cho rollback; build cache cũ có thể giúp tiết kiệm thời gian ở lần build tiếp theo.
+`RECLAIMABLE` is an estimate based on object deletability and reference relationships. It does not prove data is worthless or safe to delete. A volume with no linked containers may still hold essential data; an image with no referencing containers may still be required for rollback; old build cache may save time on the next build.
 
-Hãy kết hợp báo cáo Docker với docker ps -s, docker diff, docker volume inspect, công cụ xem cache và df/du của host. Xác định đúng daemon, owner, retention và backup trước khi prune. Theo dõi xu hướng dung lượng, tách image khỏi dữ liệu nghiệp vụ và đặt chính sách cache/log rõ ràng sẽ giúp môi trường container ổn định mà không làm mất dữ liệu cần thiết.
+Combine Docker reports with `docker ps -s`, `docker diff`, `docker volume inspect`, cache inspection tools, and host `df`/`du`. Confirm the right daemon, owner, retention, and backups before pruning. Tracking space trends, separating images from business data, and setting clear cache/log policies will keep the container environment stable without losing critical data.

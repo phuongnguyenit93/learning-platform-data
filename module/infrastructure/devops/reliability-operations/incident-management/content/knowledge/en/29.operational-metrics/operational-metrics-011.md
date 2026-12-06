@@ -1,182 +1,182 @@
-# Tránh dùng chỉ số để khuyến khích đóng sớm hoặc che giấu sự cố
+# Avoiding Using Metrics to Incentivize Early Closure or Hiding Incidents
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích vì sao chỉ số vận hành có thể tạo ra hành vi ngoài ý muốn khi được dùng làm mục tiêu thưởng/phạt hoặc so sánh đội nhóm.
-2. Nhận biết các kiểu metric gaming trong incident management như đóng incident sớm, hạ severity, trì hoãn declaration, không ghi nhận near miss, chia/gộp record hoặc chọn denominator có lợi.
-3. Phân biệt metric dùng để học và ra quyết định với target dùng để đánh giá hiệu suất; hiểu giới hạn khi biến một con số thành mục tiêu cứng.
-4. Thiết kế định nghĩa metric rõ ràng gồm purpose, formula, unit, population, denominator, time window, event semantics, exclusions, owner và data source.
-5. Dùng scorecard cân bằng giữa tốc độ, chất lượng phục hồi, customer impact, an toàn, độ tin cậy dữ liệu và năng lực học tập.
-6. Thiết kế MTTA, time to declare, time to mitigate, time to recover, MTTR và recurrence metrics mà không khuyến khích trì hoãn hoặc đóng sớm.
-7. Thiết lập closure criteria dựa trên recovery evidence, phân biệt Resolved, Monitoring, Mitigated, Reopened và Follow-up.
-8. Theo dõi severity, incident declaration, near miss và customer impact để phát hiện hành vi under-reporting hoặc severity drift.
-9. Dùng denominator và phân đoạn phù hợp để tránh so sánh sai giữa service, region, team, workload và customer cohorts.
-10. Phát hiện Goodhart-style effects, survivorship bias, reporting bias, detection bias và Simpson's paradox trong dashboard.
-11. Xây dựng governance, review và incentive design khuyến khích báo cáo trung thực, escalation sớm và postmortem không đổ lỗi.
-12. Kiểm tra metric bằng audit mẫu, customer outcome, qualitative review và chỉ số cân bằng thay vì chỉ nhìn một KPI.
-13. Chuyển metric thành quyết định cải tiến có owner, action, acceptance criteria và theo dõi side effects.
-14. Truyền thông kết quả đo lường minh bạch, nêu giới hạn dữ liệu và tránh dùng thứ hạng đơn giản để quy kết cá nhân/nhóm.
+1. Explain why operational metrics can produce unintended behaviors when used for rewards/penalties or team comparisons.
+2. Recognize metric gaming patterns in incident management, including early closure, severity downgrades, delayed declaration, hiding near misses, splitting/merging records, and favorable denominators.
+3. Separate metrics used for learning and decision-making from targets used for performance evaluation; understand the limits of turning numbers into hard quotas.
+4. Design explicit metric definitions covering purpose, formula, unit, population, denominator, time window, event semantics, exclusions, owner, and data source.
+5. Build a balanced scorecard spanning speed, recovery quality, customer impact, safety, data reliability, and learning capacity.
+6. Design MTTA, time to declare, time to mitigate, time to recover, MTTR, and recurrence metrics without incentivizing delays or premature closure.
+7. Establish closure criteria grounded in recovery evidence, separating Resolved, Monitoring, Mitigated, Reopened, and Follow-up.
+8. Monitor severity, incident declarations, near misses, and customer impact to spot under-reporting or severity drift.
+9. Apply proper denominators and segmentation to avoid unfair comparisons across services, regions, teams, workloads, and customer cohorts.
+10. Spot Goodhart-style effects, survivorship bias, reporting bias, detection bias, and Simpson's paradox on dashboards.
+11. Build governance, reviews, and incentive designs that reward honest reporting, early escalation, and blameless postmortems.
+12. Validate metrics via sample audits, customer outcomes, qualitative reviews, and balanced indicators rather than relying on one KPI.
+13. Convert metrics into improvement decisions with owners, actions, acceptance criteria, and side-effect monitoring.
+14. Communicate metrics transparently, disclosing data limitations and avoiding simplistic rankings that blame individuals or groups.
 
-Bài thuộc chương **Đo lường vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **tránh dùng chỉ số để khuyến khích đóng sớm hoặc che giấu sự cố**, nhằm bảo đảm số liệu hỗ trợ học tập, quyết định và giảm tác động thực tế.
+This lesson belongs to the **Operational Metrics** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact severity classification, and Incident Command organization through investigation, mitigation, and recovery verification, alongside emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **avoiding using metrics to incentivize early closure or hiding incidents**, ensuring numbers support learning, decision-making, and reducing real-world harm.
 
-> **Nguyên tắc:** Đo lường để hiểu và cải thiện hệ thống. Không thưởng cho việc làm đẹp dashboard, không phạt người báo cáo trung thực và không để một con số thay thế judgment. Tốc độ chỉ có ý nghĩa khi service được phục hồi an toàn và người dùng thực sự nhận được kết quả đúng.
+> **Principle:** Measure to understand and improve systems. Never reward polishing dashboards, never punish honest reporting, and never let a single number replace judgment. Speed only matters when services recover safely and users receive accurate outcomes.
 
-Các metric, ngưỡng, service, severity, team, thời gian và ví dụ trong bài là **giả định phục vụ đào tạo**. Không xem chúng là SLA, policy, compensation rule hoặc performance target mặc định. Tổ chức cần định nghĩa metric theo incident policy, SLO, customer commitments, data governance và risk appetite của mình.
+Metrics, thresholds, services, severities, teams, durations, and examples in this lesson are **hypothetical training illustrations**. Do not treat them as default SLAs, policies, compensation rules, or performance targets. Organizations must define metrics according to their incident policies, SLOs, customer commitments, data governance, and risk appetite.
 
 ---
 
-## 1. Vì sao metric có thể tạo ra hành vi ngoài ý muốn?
+## 1. Why Can Metrics Create Unintended Behaviors?
 
-Chỉ số giúp biến hoạt động vận hành thành thông tin có thể quan sát. Nhưng khi một metric được gắn với thưởng, phạt, ranking hoặc áp lực báo cáo, con người có thể tối ưu con số thay vì kết quả mà metric đại diện.
+Metrics make operational activity observable. However, when a metric is tied to bonuses, penalties, rankings, or reporting pressure, people naturally optimize the number rather than the underlying outcome it represents.
 
-Ví dụ:
-- Đặt mục tiêu MTTR thấp có thể khiến incident được đánh dấu Resolved trước khi user journey ổn định.
-- Đếm số incident theo severity có thể khiến team ngại declare incident hoặc hạ severity.
-- Đo số postmortem hoàn tất có thể khuyến khích viết nhanh và đóng action hình thức.
-- Đo số alert giảm có thể khuyến khích tắt alert thay vì giảm noise bằng cách cải thiện signal.
-- Đo số incident giảm có thể làm người ta tránh ghi nhận near miss hoặc customer report.
-- So sánh team bằng incident count có thể phạt team có monitoring tốt hơn và báo cáo trung thực hơn.
+Examples:
+- Setting low MTTR targets can push teams to mark incidents Resolved before user journeys stabilize.
+- Counting incidents by severity can make teams hesitant to declare incidents or quick to downgrade severity.
+- Counting completed postmortems can encourage rushing write-ups and rubber-stamping action items.
+- Rewarding fewer alerts can encourage disabling alerts instead of fixing noisy signals.
+- Rewarding fewer incidents can suppress near-miss or customer-report logging.
+- Comparing teams by incident count punishes teams with stronger monitoring and more honest reporting.
 
-### 1.1. Goodhart-style effect
+### 1.1. Goodhart-Style Effects
 
-Khi một chỉ số trở thành mục tiêu cứng, nó có thể mất giá trị đại diện. Ví dụ, MTTR ban đầu giúp theo dõi thời gian phục hồi. Khi MTTR trở thành chỉ tiêu cá nhân với hậu quả thưởng/phạt, người thực hiện có thể thay đổi cách định nghĩa start/end, chuyển incident sang trạng thái khác hoặc đóng record trước khi recovery được xác nhận.
+When a measure becomes a rigid target, it ceases to be a reliable indicator. For instance, MTTR starts as a tool for tracking recovery time. Once MTTR becomes an individual KPI carrying reward/penalty consequences, people may shift start/end boundaries, move incidents into alternative statuses, or close records before verifying recovery.
 
-Metric vẫn có thể hữu ích, nhưng phải được dùng cùng context, guardrails và kiểm tra hành vi.
+Metrics remain valuable—provided they are paired with context, guardrails, and behavioral checks.
 
-### 1.2. Metric không phải thực tại
+### 1.2. A Metric Is Not Reality
 
-MTTR không phải toàn bộ chất lượng response. Incident count không phải toàn bộ reliability. Alert count không phải toàn bộ detection quality. Số action đóng không phải mức giảm risk.
+MTTR is not total response quality. Incident count is not total reliability. Alert count is not total detection quality. Closed action count is not total risk reduction.
 
-Mỗi metric là một phép đo có:
-- Phạm vi.
-- Định nghĩa.
-- Nguồn dữ liệu.
-- Giả định.
-- Sai số.
+Every metric is merely a measurement with:
+- Scope.
+- Definition.
+- Data sources.
+- Assumptions.
+- Margin of error.
 - Blind spots.
-- Hành vi mà nó có thể khuyến khích.
+- Behaviors it may inadvertently encourage.
 
-### 1.3. Đo hành vi hệ thống, không gán nhãn con người
+### 1.3. Measure System Behavior, Never Label People
 
-Nếu một nhóm có MTTR cao, câu hỏi nên là:
-- Incident của nhóm có severity/complexity khác không?
-- Dependency có owner ngoài nhóm không?
-- Recovery có yêu cầu reconciliation hoặc customer confirmation không?
-- Alert có phát hiện đúng lúc?
-- Có đủ quyền và nguồn lực?
-- Cách tính MTTR có nhất quán?
+If one team has high MTTR, ask:
+- Do their incidents carry different severity or complexity?
+- Do dependencies belong to external owners?
+- Does recovery require reconciliation or customer confirmation?
+- Did alerts fire on time?
+- Did responders have adequate permissions and resources?
+- Is MTTR calculated consistently?
 
-Không kết luận rằng nhóm làm việc kém chỉ từ một metric tổng hợp.
+Never conclude a team performs poorly from one aggregate metric.
 
-## 2. Những hành vi metric gaming trong incident management
+## 2. Metric Gaming Behaviors in Incident Management
 
-Metric gaming có thể xảy ra có chủ ý hoặc do người làm việc thích nghi với áp lực chỉ tiêu. Cần nhìn vào hệ thống khuyến khích và quy trình, không mặc định động cơ xấu.
+Metric gaming may be deliberate or an adaptation to quota pressure. Examine incentives and workflows rather than assuming bad faith.
 
-### 2.1. Đóng incident sớm
+### 2.1. Closing Incidents Prematurely
 
-- Chuyển sang Resolved khi chỉ mới giảm alert.
-- Đóng record khi mitigation đã triển khai nhưng chưa kiểm tra end-to-end.
-- Đóng khi một region khỏe nhưng segment khác còn lỗi.
-- Dừng theo dõi transaction reconciliation.
-- Chuyển phần việc còn lại sang ticket khác để dừng đồng hồ.
+- Moving to Resolved as soon as alerts quiet down.
+- Closing records once mitigation deploys without end-to-end checks.
+- Closing when one region recovers while another segment remains broken.
+- Dropping transaction reconciliation monitoring.
+- Moving remaining work into a separate ticket to stop the incident clock.
 
-### 2.2. Hạ severity hoặc tránh declare
+### 2.2. Downgrading Severity or Avoiding Declaration
 
-- Chọn severity thấp hơn để tránh escalation.
-- Ghi là service request dù customer impact rộng.
-- Chờ đủ dữ liệu mới declare dù policy yêu cầu declare sớm.
-- Không liên kết các ticket/alerts cùng một incident.
-- Chỉ ghi incident sau khi impact đã qua.
+- Picking a lower severity to avoid escalation.
+- Logging widespread customer impact as a service request.
+- Waiting for complete certainty before declaring despite policy requiring early declaration.
+- Leaving related tickets/alerts unlinked from the incident.
+- Recording incidents only after impact has already passed.
 
-### 2.3. Che giấu hoặc giảm số incident
+### 2.3. Hiding or Shrinking Incident Counts
 
-- Không ghi near miss.
-- Gộp nhiều incident độc lập thành một record dài.
-- Tách một incident thành nhiều record để phân tán ownership hoặc ngược lại.
-- Gắn nhãn “expected behavior” cho failure lặp lại.
-- Không đưa customer reports vào incident evidence.
+- Failing to log near misses.
+- Merging independent incidents into one long record.
+- Splitting one incident into multiple small tickets to dilute ownership—or vice versa.
+- Labeling recurring failures as "expected behavior".
+- Excluding customer reports from incident evidence.
 
-### 2.4. Làm đẹp thời gian và kết quả
+### 2.4. Polishing Timestamps and Results
 
-- Thay start time bằng lúc incident được declare thay vì lúc impact bắt đầu.
-- Dùng thời điểm mitigation bắt đầu làm recovery time.
-- Loại incident dài khỏi báo cáo mà không nêu lý do.
-- Chỉ báo cáo mean, bỏ median/percentiles và outliers.
-- Dùng một cohort có workload nhẹ để báo cáo hiệu quả.
+- Setting start time to incident declaration instead of impact onset.
+- Using mitigation start as recovery time.
+- Dropping long incidents from reports without explanation.
+- Reporting only means while hiding medians, percentiles, and outliers.
+- Showcasing a light-workload cohort to claim high performance.
 
-### 2.5. Tối ưu chỉ số phụ thay vì outcome
+### 2.5. Optimizing Proxy Metrics Over Real Outcomes
 
-- Tắt alert để giảm alert count.
-- Tăng timeout để giảm số lỗi được ghi nhận nhưng kéo dài request và giữ tài nguyên.
-- Rate limit customer để giảm error rate nội bộ.
-- Chuyển traffic lỗi sang dependency khác mà không đo downstream impact.
-- Tăng số task đóng nhưng không xác minh control.
+- Silencing or deleting alerts to cut alert counts.
+- Raising timeouts to reduce recorded error counts while tying up resources and stalling requests.
+- Rate-limiting customers to lower internal error rates.
+- Shifting failing traffic onto another dependency without tracking downstream harm.
+- Closing tasks rapidly without verifying controls.
 
-### 2.6. Dấu hiệu cảnh báo
+### 2.6. Warning Signs
 
-- Metric cải thiện đột ngột nhưng customer complaints không giảm.
-- Severity distribution thay đổi bất thường.
-- Incident count giảm đồng thời near miss/reporting cũng giảm.
-- Tỷ lệ Reopened tăng.
-- Recovery time giảm nhưng post-incident corrections tăng.
-- Một số team có record thiếu timestamps hoặc closure evidence.
-- Action completion cao nhưng recurrence không đổi.
+- Metrics improve sharply while customer complaints stay flat.
+- Severity distributions shift abruptly.
+- Incident counts drop simultaneously with near-miss/reporting drops.
+- Reopened rates climb.
+- Recovery time drops while post-incident data corrections surge.
+- Specific teams show missing timestamps or missing closure evidence.
+- Action completion hits 100% while recurrences stay unchanged.
 
-Đây là tín hiệu để review, không phải bằng chứng tự động về gian lận.
+These are signals to investigate—not automatic proof of misconduct.
 
-## 3. Phân biệt mục đích đo lường
+## 3. Distinguishing Measurement Purposes
 
-Trước khi chọn metric, xác định nó được dùng để trả lời câu hỏi nào.
+Before picking a metric, clarify which question it serves.
 
-| Mục đích | Câu hỏi | Cách dùng |
+| Purpose | Question | Usage |
 | --- | --- | --- |
-| **Operational awareness** | Tình hình hiện tại ra sao? | Dashboard, incident bridge, SITREP. |
-| **Learning** | Điều gì xảy ra và vì sao? | Postmortem, trend analysis, recurrence review. |
-| **Decision support** | Nên ưu tiên hoặc thay đổi điều gì? | Risk review, capacity, remediation portfolio. |
-| **Service accountability** | SLO/commitment có được đáp ứng? | Service review theo định nghĩa thống nhất. |
-| **People performance** | Cá nhân/nhóm có hoàn thành trách nhiệm không? | Cần nhiều bằng chứng và context; không dùng một KPI đơn lẻ. |
-| **External reporting** | Khách hàng/partner cần biết điều gì? | Impact, scope, status và commitments đã xác minh. |
+| **Operational awareness** | What is happening right now? | Dashboards, incident bridges, SITREPs. |
+| **Learning** | What happened and why? | Postmortems, trend analysis, recurrence reviews. |
+| **Decision support** | What should we prioritize or change? | Risk reviews, capacity, remediation portfolios. |
+| **Service accountability** | Are SLOs/commitments being met? | Service reviews under agreed definitions. |
+| **People performance** | Are individuals/teams fulfilling responsibilities? | Requires broad evidence and context; never a single KPI. |
+| **External reporting** | What do customers/partners need to know? | Verified impact, scope, status, and commitments. |
 
-Một metric được thiết kế cho operational awareness có thể không phù hợp để xếp hạng cá nhân. Ví dụ số incident theo service hữu ích để tìm pattern, nhưng không công bằng nếu dùng làm bảng xếp hạng team mà không điều chỉnh exposure, criticality và detection coverage.
+A metric built for operational awareness rarely suits individual ranking. Incident count by service helps spot patterns, yet is unfair as a team leaderboard without adjusting for exposure, criticality, and detection coverage.
 
-### 3.1. Tách metric khỏi target
+### 3.1. Separate Metrics from Targets
 
-Metric là phép đo. Target là mức tổ chức muốn đạt. Threshold là điều kiện kích hoạt hành động. Guardrail là giới hạn không được vượt. Không dùng các khái niệm này thay thế nhau.
+A metric is a measurement. A target is a desired level. A threshold triggers action. A guardrail is a boundary never to cross. Never conflate these terms.
 
-### 3.2. Không phải metric nào cũng cần target
+### 3.2. Not Every Metric Needs a Target
 
-Một số metric nên được theo dõi như tín hiệu khám phá. Đặt target cứng cho near-miss reporting hoặc incident count có thể làm giảm báo cáo. Thay vào đó, đo chất lượng review, coverage, time-to-contain và mức giảm customer impact.
+Some metrics serve best as exploratory signals. Setting rigid quotas on near-miss logging or incident counts suppresses reporting. Measure review quality, coverage, time-to-contain, and customer-impact reduction instead.
 
-### 3.3. Không dùng dashboard như bảng điểm tự động
+### 3.3. Dashboards Are Not Automated Scorecards
 
-Dashboard cần hỗ trợ câu hỏi và thảo luận. Một màu đỏ hoặc thứ hạng thấp không tự chứng minh ai chịu trách nhiệm. Người review cần xem definition, context, data quality và risk.
+Dashboards exist to prompt questions and discussion. Red tiles or low ranks never automatically establish blame. Reviewers must inspect definitions, context, data quality, and risk.
 
-## 4. Thiết kế metric contract trước khi đưa vào dashboard
+## 4. Designing Metric Contracts Before Publishing Dashboards
 
-Mỗi metric cần một contract để mọi người hiểu giống nhau.
+Every metric needs a contract so everyone interprets it identically.
 
-### 4.1. Các trường bắt buộc
+### 4.1. Mandatory Fields
 
-- Name: tên metric.
-- Purpose: quyết định/câu hỏi metric hỗ trợ.
-- Definition: ý nghĩa chính xác.
-- Formula: cách tính.
-- Unit: phút, giờ, incident, customer-impact minutes, rate.
-- Population: record/event nào được tính.
-- Denominator: exposure hoặc tổng thể dùng để chuẩn hóa.
-- Start/end semantics: thời điểm bắt đầu/kết thúc.
-- Time window: khoảng đo.
+- Name: metric name.
+- Purpose: decision/question supported.
+- Definition: exact meaning.
+- Formula: calculation.
+- Unit: minutes, hours, incidents, customer-impact minutes, rate.
+- Population: included records/events.
+- Denominator: exposure or population for normalization.
+- Start/end semantics: start and stop boundaries.
+- Time window: measurement span.
 - Segmentation: service, severity, region, customer cohort.
-- Exclusions: loại trừ nào và lý do.
-- Source of truth: hệ thống nguồn.
-- Data owner: người chịu trách nhiệm dữ liệu.
-- Review cadence: tần suất kiểm tra.
-- Known limitations: bias, missing data, sampling.
-- Anti-gaming checks: hành vi ngoài ý muốn cần theo dõi.
+- Exclusions: excluded items and rationale.
+- Source of truth: authoritative system.
+- Data owner: person accountable for data quality.
+- Review cadence: audit frequency.
+- Known limitations: biases, missing data, sampling.
+- Anti-gaming checks: unintended behaviors to monitor.
 
-### 4.2. Ví dụ metric contract
+### 4.2. Sample Metric Contract
 
 ```yaml
 metric:
@@ -208,279 +208,279 @@ metric:
   owner: "<operational-metrics-owner>"
 ```
 
-Mẫu minh họa; metric registry thực tế cần schema, owner và governance của tổ chức.
+This is illustrative; real metric registries need organizational schemas, owners, and governance.
 
-### 4.3. Định nghĩa phải ổn định theo thời gian
+### 4.3. Definitions Must Stay Stable Over Time
 
-Khi thay đổi formula hoặc population:
-- Tăng version.
-- Ghi ngày hiệu lực.
-- Ghi lý do.
-- Recalculate lịch sử nếu khả thi.
-- Nếu không thể, đánh dấu điểm đứt chuỗi.
-- Không so sánh trực tiếp trước/sau như cùng metric.
+When changing formulas or populations:
+- Increment the version.
+- Record effective date.
+- Document rationale.
+- Backfill/recalculate history when feasible.
+- Otherwise mark the break in series.
+- Never directly compare before/after as the same metric.
 
-## 5. Đo thời gian incident mà không khuyến khích đóng sớm
+## 5. Measuring Incident Time Without Incentivizing Early Closure
 
-Các metric thời gian rất hữu ích nhưng dễ bị gaming nếu start/end không rõ.
+Time metrics are helpful yet easily gamed when start/end boundaries blur.
 
-### 5.1. Các mốc thời gian cần tách
+### 5.1. Milestones to Separate
 
-- Impact started: thời điểm customer/service impact bắt đầu.
-- First detected: thời điểm monitoring/nhân viên nhận biết.
-- Declared: thời điểm incident được chính thức declare.
-- Acknowledged: thời điểm owner/IC nhận trách nhiệm.
-- Mitigation started: thời điểm biện pháp giảm tác động bắt đầu.
-- Mitigation effective: thời điểm evidence cho thấy impact giảm.
-- Recovery verified: thời điểm recovery criteria đạt và được xác minh.
-- Resolved: trạng thái incident theo policy.
-- Closed: record hoàn tất follow-up theo quy trình.
+- Impact started: when customer/service impact began.
+- First detected: when monitoring/staff recognized the issue.
+- Declared: when the incident was formally opened.
+- Acknowledged: when owner/IC accepted responsibility.
+- Mitigation started: when impact-reduction action began.
+- Mitigation effective: when evidence confirms impact dropped.
+- Recovery verified: when recovery criteria passed verification.
+- Resolved: formal incident state per policy.
+- Closed: record completed follow-up per workflow.
 
-Không gộp mitigation, recovery, resolved và closed thành một timestamp.
+Never collapse mitigation, recovery, resolved, and closed into a single timestamp.
 
 ### 5.2. MTTA
 
-Mean Time to Acknowledge có thể đo thời gian từ alert/page tới acknowledgement của người có trách nhiệm. Cần xác định:
-- Alert nào được tính?
-- Có gộp duplicate pages?
-- Acknowledge của ai?
-- Có tính alert không actionable?
-- Timestamps đến từ hệ thống nào?
+Mean Time to Acknowledge measures from alert/page to accountable acknowledgement. Specify:
+- Which alerts qualify?
+- Are duplicate pages collapsed?
+- Whose acknowledgement counts?
+- Are non-actionable alerts included?
+- Which system supplies timestamps?
 
-MTTA thấp không chứng minh incident được xử lý tốt; người nhận page có thể acknowledge nhưng chưa có action.
+Low MTTA does not prove proper handling; responders may click ack without acting.
 
-### 5.3. Time to declare
+### 5.3. Time to Declare
 
-Đo khoảng từ first detected hoặc impact started tới incident declaration. Metric này có thể khuyến khích declare sớm nếu được dùng đúng, nhưng cũng có thể bị gaming bằng cách sửa timestamp hoặc declare mọi alert thành incident.
+Measures from first detection or impact start to incident declaration. Used well, it encourages timely mobilization; gamed, it pushes teams to edit timestamps or declare every trivial alert.
 
-Cần:
-- Định nghĩa trigger declare theo policy.
-- Ghi rõ first detection và declaration riêng.
-- Audit các incident có declaration trễ.
-- Không phạt người declare khi bằng chứng ban đầu còn chưa đầy đủ nếu họ theo đúng policy.
-- Đánh giá false declaration theo quality review, không dùng để làm giảm báo cáo.
+Safeguards:
+- Define clear policy triggers for declaration.
+- Keep first detection separate from declaration.
+- Audit late declarations.
+- Never punish responders who declare in good faith under partial evidence per policy.
+- Review false declarations for learning, not to discourage reporting.
 
-### 5.4. Time to mitigate
+### 5.4. Time to Mitigate
 
-Đo thời gian tới khi tác động giảm theo tiêu chí mitigation đã định nghĩa. Không dùng thời điểm bắt đầu chạy lệnh làm mitigation effective. Phải có evidence outcome.
+Measures until impact drops per defined mitigation criteria. Never use command dispatch time as mitigation effective; require outcome evidence.
 
-### 5.5. Time to recover / verified recovery time
+### 5.5. Time to Recover / Verified Recovery Time
 
-Đo thời gian tới khi recovery criteria đạt và được xác minh. Criteria có thể bao gồm:
+Measures until recovery criteria pass verification. Criteria may include:
 - Critical user journeys pass.
-- Error/latency trở lại trong SLO range.
-- Data consistency/reconciliation hoàn tất hoặc có owner và trạng thái rõ theo policy.
-- No ongoing customer-impact signal trong cửa sổ quan sát phù hợp.
-- Support/partner guidance được cập nhật.
-- Service owner xác nhận scope.
+- Error/latency return within SLO bands.
+- Data consistency/reconciliation complete or formally owned per policy.
+- Zero ongoing customer-impact signals over an observation window.
+- Support/partner guidance updated.
+- Service owner confirms scope.
 
-Không yêu cầu mọi follow-up postmortem hoàn tất mới được ghi nhận recovery; tách recovery khỏi administrative closure. Đồng thời không gọi Resolved nếu user impact vẫn còn.
+Do not hold recovery open waiting on every long-term postmortem task; separate recovery from administrative closure. Equally, never mark Resolved while user impact persists.
 
-### 5.6. MTTR là metric mơ hồ nếu không định nghĩa
+### 5.6. MTTR Is Ambiguous Without Definition
 
-MTTR có thể được hiểu là Mean Time to Repair, Restore, Recover hoặc Resolve. Ghi rõ tổ chức đang dùng nghĩa nào. Nếu cần, dùng các metric riêng:
+MTTR can stand for Mean Time to Repair, Restore, Recover, or Resolve. State which expansion your organization uses—or better yet, track explicit metrics:
 - Time to mitigate.
 - Time to verified recovery.
 - Time to resolution.
 - Time to close.
 
-### 5.7. Báo cáo phân phối, không chỉ mean
+### 5.7. Report Distributions, Not Just Means
 
-Mean có thể bị kéo bởi outliers hoặc che incident dài. Xem thêm:
+Means are skewed by outliers and mask long incidents. Also track:
 - Median.
 - p75/p90/p95.
-- Distribution theo severity.
-- Number of incidents.
-- Customer impact minutes.
-- Long-running incidents và lý do.
+- Distribution by severity.
+- Incident counts.
+- Customer-impact minutes.
+- Long-running incidents and their causes.
 - Reopened rate.
 
-Không loại outliers chỉ để dashboard đẹp. Nếu loại theo policy, công bố count và lý do.
+Never strip outliers just to make charts look neat. If exclusions follow policy, publish the excluded count and rationale.
 
-## 6. Closure criteria: không đóng khi chưa có bằng chứng
+## 6. Closure Criteria: Never Close Without Evidence
 
-Một incident chỉ nên chuyển trạng thái theo tiêu chí đã định nghĩa. Đóng sớm làm sai metric và có thể khiến khách hàng, on-call hoặc leadership nghĩ dịch vụ đã ổn định.
+Incidents should transition states strictly by defined criteria. Premature closure corrupts metrics and misleads customers, on-call responders, and leadership into assuming stability.
 
-### 6.1. Phân biệt trạng thái
+### 6.1. Distinguishing States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| **Investigating** | Đang xác định scope/cause và response. |
-| **Mitigating** | Đang áp dụng biện pháp giảm tác động. |
-| **Monitoring** | Biện pháp đã áp dụng, đang xác minh tính ổn định và side effects. |
-| **Recovered** | Recovery criteria đã đạt theo evidence. |
-| **Resolved** | Incident không còn tác động trong scope theo policy và được xác nhận. |
-| **Closed** | Các công việc record/hand-off theo quy trình đã hoàn tất. |
-| **Reopened** | Impact tiếp tục hoặc tái xuất hiện trong cùng lifecycle theo policy. |
+| **Investigating** | Assessing scope/cause and coordinating response. |
+| **Mitigating** | Applying actions to reduce impact. |
+| **Monitoring** | Actions applied; verifying stability and side effects. |
+| **Recovered** | Recovery criteria satisfied per evidence. |
+| **Resolved** | Incident has no remaining in-scope impact per policy and confirmation. |
+| **Closed** | Workflow record/handoff tasks complete. |
+| **Reopened** | Impact continues or recurs within the same lifecycle per policy. |
 
-Tên trạng thái cụ thể có thể khác giữa công cụ. Quan trọng là semantics không nhập nhằng.
+Exact state names vary by tool; what matters is unambiguous semantics.
 
-### 6.2. Recovery evidence
+### 6.2. Recovery Evidence
 
-Có thể bao gồm:
+May include:
 - Synthetic/end-to-end checks.
-- Real-user monitoring.
+- Real-user monitoring (RUM).
 - Error/latency/saturation metrics.
 - Queue/backlog health.
 - Data integrity/reconciliation status.
 - Region/tenant/client segmentation.
-- Customer/partner confirmation khi cần.
-- Service owner verification.
+- Customer/partner confirmation where needed.
+- Service owner sign-off.
 - Monitoring window and stability evidence.
 
-### 6.3. Partial recovery
+### 6.3. Partial Recovery
 
-Nếu Web đã phục hồi nhưng Mobile vẫn lỗi, ghi partial recovery và scope rõ. Không đóng incident toàn bộ chỉ vì phần lớn traffic đã khỏe.
+If Web recovered while Mobile still fails, log partial recovery with explicit scope. Never close an entire incident merely because majority traffic looks fine.
 
-### 6.4. Follow-up không phải lý do để giữ trạng thái sai
+### 6.4. Follow-Ups Should Not Distort Active Status
 
-Postmortem, long-term fix hoặc action item có thể tiếp tục sau recovery. Tách:
+Postmortems, long-term fixes, and action items continue after recovery. Separate:
 - Service recovery status.
 - Incident resolution status.
 - Problem/remediation status.
 - Administrative closure.
 
-Điều này vừa tránh đóng sớm, vừa tránh kéo dài MTTR vì các task hậu kỳ không liên quan tới service recovery.
+This prevents both premature closure and artificially inflated MTTR caused by unrelated follow-up tasks.
 
-### 6.5. Reopen policy
+### 6.5. Reopen Policy
 
-Định nghĩa khi nào reopen incident cũ và khi nào tạo incident mới:
-- Cùng impact chưa kết thúc.
-- Mitigation không bền vững.
-- Failure mới độc lập.
-- Một customer segment khác bị ảnh hưởng.
-- Cùng failure family nhưng event lifecycle mới.
+Define when to reopen an existing incident vs. open a new one:
+- Same impact had not actually ended.
+- Mitigation proved unsustainable.
+- New independent failure.
+- Another customer segment impacted.
+- Same failure family yet distinct event lifecycle.
 
-Metric cần dùng cùng định nghĩa và liên kết record. Không chọn reopen/new tùy ý để ảnh hưởng số liệu.
+Metrics must apply consistent definitions and record links. Never flip between reopen/new arbitrarily to manipulate numbers.
 
-## 7. Không tạo incentive để hạ severity hoặc tránh declare
+## 7. Never Incentivize Downgrading Severity or Avoiding Declaration
 
-Severity giúp điều phối nguồn lực, communication và escalation. Nếu severity bị gắn với KPI của team, người vận hành có thể có động lực đánh giá thấp.
+Severity drives resourcing, communication, and escalation. Tying team KPIs to severity counts pressures operators to underestimate impact.
 
-### 7.1. Dấu hiệu severity gaming
+### 7.1. Signs of Severity Gaming
 
-- Tỷ lệ SEV1 giảm đột ngột nhưng customer impact không đổi.
-- Incident declaration đến sau customer escalation.
-- Nhiều ticket cùng service nhưng không được liên kết.
-- Severity bị hạ ngay trước review.
-- Severity không tăng khi blast radius mở rộng.
-- Team chọn service request cho event đáng lẽ là incident theo policy.
+- SEV1 share drops abruptly while customer impact stays flat.
+- Incident declarations lag behind customer escalations.
+- Multiple tickets hit the same service without being linked.
+- Severities get downgraded right before periodic reviews.
+- Severity stays flat even as blast radius widens.
+- Policy-qualifying incidents get filed as service requests.
 
 ### 7.2. Guardrails
 
-- Severity criteria có định nghĩa và ví dụ.
-- Cho phép nâng severity nhanh khi evidence thay đổi.
-- Ghi lịch sử severity transitions và rationale.
-- Review mẫu các trường hợp hạ severity.
-- Không thưởng/phạt theo số incident severity cao/thấp.
-- So sánh với customer impact, support reports và SLO burn.
-- Có escalation path khi bất đồng.
+- Publish clear severity criteria with concrete examples.
+- Allow fast severity upgrades as evidence evolves.
+- Log severity transition histories and rationale.
+- Audit a sample of severity downgrades.
+- Never reward/punish based on high/low severity counts.
+- Cross-check against customer impact, support tickets, and SLO burn.
+- Provide a clear escalation path for disagreements.
 
-### 7.3. Không dùng severity như điểm hiệu suất
+### 7.3. Severity Is Not a Performance Score
 
-Severity phản ánh impact/urgency theo policy, không phản ánh năng lực team. Một team có nhiều SEV1 có thể đang vận hành service critical, có detection tốt hoặc gặp systemic dependency issue.
+Severity measures impact/urgency per policy, not team competence. A team with many SEV1s may simply run critical services, have superior detection, or face systemic dependency issues.
 
-### 7.4. Đánh giá declaration quality
+### 7.4. Evaluate Declaration Quality
 
-Thay vì chỉ đếm incident:
-- Thời gian từ signal tới declare.
-- Tỷ lệ incident có scope/timeline rõ.
-- Chất lượng escalation.
-- Sự nhất quán với severity policy.
+Instead of counting incidents:
+- Time from signal to declaration.
+- Share of incidents with clear scope/timelines.
+- Escalation quality.
+- Consistency with severity policy.
 - Audit rationale.
-- Mức độ customer impact được ghi nhận.
+- Accuracy of logged customer impact.
 
-## 8. Đừng thưởng cho việc không ghi nhận near miss
+## 8. Never Punish Near-Miss Reporting
 
-Near miss và weak signal giúp phát hiện barrier yếu trước khi có customer impact. Nếu mục tiêu là “zero incidents” tuyệt đối, người tham gia có thể ngừng báo cáo.
+Near misses and weak signals reveal eroding barriers before customer harm occurs. A rigid "zero incidents" quota stops people from reporting.
 
-### 8.1. Near miss có giá trị
+### 8.1. Value of Near Misses
 
-Ví dụ:
-- Failover test phát hiện replica lag trước khi có outage.
-- Certificate expiry được phát hiện trong manual review.
-- On-call can thiệp trước khi queue vượt capacity.
-- Alert noise làm chậm response nhưng chưa gây impact.
-- Một rollout bị dừng nhờ canary guardrail.
+Examples:
+- Failover test exposes replica lag before a live outage.
+- Certificate expiry caught during manual inspection.
+- On-call intervenes before queues overflow capacity.
+- Alert noise delays response without causing user impact yet.
+- Canary guardrail halts a bad rollout.
 
-### 8.2. Đo reporting culture
+### 8.2. Measuring Reporting Culture
 
-Không dùng số near miss cao như điểm xấu. Có thể theo dõi:
-- Tỷ lệ near miss được review.
+Never penalize high near-miss counts. Instead track:
+- Share of near misses reviewed.
 - Time to assess.
-- Tỷ lệ action có owner.
-- Tỷ lệ lessons được chia sẻ.
-- Tỷ lệ người báo nhận feedback.
-- Mức đa dạng nguồn báo cáo.
-- Repeat weak signals sau remediation.
+- Share of actions with owners.
+- Share of lessons shared.
+- Share of reporters receiving feedback.
+- Diversity of reporting sources.
+- Repeat weak signals post-remediation.
 
-Số báo cáo tăng có thể phản ánh psychological safety hoặc visibility tốt hơn.
+Rising report counts often reflect stronger psychological safety and visibility.
 
-### 8.3. Không đặt target “zero incident” đơn giản
+### 8.3. Avoid Simplistic "Zero Incident" Targets
 
-Mục tiêu zero incident có thể tạo áp lực che giấu. Dùng mục tiêu về customer outcomes, resilience, detection, containment, recovery và learning. Incident có thể vẫn xảy ra trong hệ thống phức tạp; năng lực giảm impact mới là điều có thể cải thiện liên tục.
+Zero-incident quotas drive hidden reporting. Target customer outcomes, resilience, detection, containment, recovery, and learning instead. Complex systems will experience failures; what we can continuously improve is minimizing harm.
 
-## 9. Xây dựng balanced scorecard cho incident management
+## 9. Building a Balanced Scorecard for Incident Management
 
-Không metric đơn lẻ nào mô tả đầy đủ chất lượng incident response. Balanced scorecard kết hợp nhiều góc nhìn để giảm khả năng tối ưu sai.
+No single metric captures incident response quality. A balanced scorecard combines multiple lenses to deter gaming.
 
-### 9.1. Các nhóm scorecard
+### 9.1. Scorecard Dimensions
 
-| Nhóm | Câu hỏi | Ví dụ metric |
+| Dimension | Question | Example Metrics |
 | --- | --- | --- |
-| Customer outcome | Người dùng bị ảnh hưởng bao lâu và ở mức nào? | Customer-impact minutes, journey success, affected cohort. |
-| Detection | Hệ thống nhận biết sớm không? | Time to detect, journey alert coverage, signal quality. |
-| Response | Incident được điều phối ra sao? | Time to acknowledge, time to declare, role coverage. |
-| Mitigation/recovery | Tác động giảm và service phục hồi khi nào? | Time to mitigate, verified recovery time, stability window. |
-| Safety/quality | Recovery có đúng và an toàn không? | Reopen rate, data reconciliation, rollback incidents. |
-| Learning | Tổ chức có giảm risk sau incident không? | Verified actions, recurrence by family, exercise findings. |
-| Reporting culture | Mọi người có báo cáo trung thực không? | Near-miss review, reporting participation, record completeness. |
-| Operational health | Đội có khả năng duy trì response không? | On-call load, alert noise, toil, handoff quality. |
+| Customer outcome | How long and how badly were users hurt? | Customer-impact minutes, journey success, affected cohorts. |
+| Detection | Did systems recognize issues early? | Time to detect, journey alert coverage, signal quality. |
+| Response | How well was response coordinated? | Time to acknowledge, time to declare, role coverage. |
+| Mitigation/recovery | When did impact drop and service restore? | Time to mitigate, verified recovery time, stability windows. |
+| Safety/quality | Was recovery safe and accurate? | Reopen rate, data reconciliation, rollback incidents. |
+| Learning | Did the org reduce risk afterward? | Verified actions, recurrence by family, exercise findings. |
+| Reporting culture | Do people report honestly? | Near-miss reviews, reporting participation, record completeness. |
+| Operational health | Can the team sustain response? | On-call load, alert noise, toil, handoff quality. |
 
-### 9.2. Cân bằng speed với correctness
+### 9.2. Balancing Speed with Correctness
 
-Ví dụ:
-- Time to mitigate giảm.
-- Nhưng Reopened rate tăng.
-- Customer impact minutes không giảm.
-- Data reconciliation backlog tăng.
+Example:
+- Time to mitigate drops.
+- Yet Reopened rate climbs.
+- Customer-impact minutes stay flat.
+- Data reconciliation backlog grows.
 
-Không thể kết luận response tốt hơn chỉ vì một metric thời gian giảm.
+You cannot declare response improved merely because one duration dropped.
 
-### 9.3. Cân bằng incident count với detection coverage
+### 9.3. Balancing Incident Count with Detection Coverage
 
-Incident count tăng sau khi bổ sung synthetic monitoring có thể phản ánh detection tốt hơn. Cần xem customer-impacting incident, near misses, false positives và exposure-adjusted rate.
+Incident counts rising after adding synthetic monitoring often signals stronger detection. Inspect customer-impacting incidents, near misses, false positives, and exposure-adjusted rates together.
 
-### 9.4. Cân bằng action completion với risk reduction
+### 9.4. Balancing Action Completion with Risk Reduction
 
-Action completion cao nhưng recurrence không đổi có thể cho thấy action yếu hoặc verification không đúng. Kết hợp:
-- Action implemented.
-- Action verified.
+High action completion alongside flat recurrence indicates weak actions or poor verification. Combine:
+- Actions implemented.
+- Actions verified.
 - Adoption coverage.
-- Control test result.
-- Recurrence trend.
+- Control test outcomes.
+- Recurrence trends.
 - Residual risk.
 
-## 10. Chọn denominator và phân đoạn đúng
+## 10. Proper Denominators and Segmentation
 
-Metric rate cần denominator phù hợp. Nếu không, so sánh giữa team/service có thể sai.
+Rate metrics require valid denominators; otherwise team/service comparisons mislead.
 
-### 10.1. Ví dụ denominator
+### 10.1. Example Denominators
 
-| Metric | Denominator có thể phù hợp |
+| Metric | Suitable Denominator |
 | --- | --- |
-| Incident rate | Requests, transactions, service-months hoặc tenant-months. |
-| Change-related incident rate | Deployments/changes trong cùng scope. |
-| Alert failure rate | Actionable alerts hoặc alert tests. |
-| Customer-impact rate | Active customers/transactions trong cohort. |
-| Recurrence rate | Incident family exposure hoặc service operating period. |
-| Queue failure rate | Messages processed hoặc queue volume. |
+| Incident rate | Requests, transactions, service-months, or tenant-months. |
+| Change-related incident rate | Deployments/changes in the same scope. |
+| Alert failure rate | Actionable alerts or alert tests. |
+| Customer-impact rate | Active customers/transactions in cohort. |
+| Recurrence rate | Incident family exposure or service operating period. |
+| Queue failure rate | Messages processed or queue volume. |
 
-Không có denominator chung cho mọi metric. Chọn theo câu hỏi đo.
+No universal denominator fits every metric; match it to the question.
 
-### 10.2. Phân đoạn
+### 10.2. Segmentation
 
-Xem theo:
+Slice by:
 - Service criticality.
 - Severity.
 - Region.
@@ -492,189 +492,189 @@ Xem theo:
 - Time window.
 - Workload/traffic profile.
 
-Aggregate có thể che một segment rất xấu.
+Aggregates can conceal a severely degraded segment.
 
-### 10.3. Simpson's paradox
+### 10.3. Simpson's Paradox
 
-Một metric tổng thể có thể cải thiện khi tỷ trọng workload chuyển sang segment ít lỗi, trong khi từng segment riêng đều xấu hơn. Luôn xem mix thay đổi và phân đoạn quan trọng trước khi kết luận.
+An overall metric can improve when traffic shifts toward a lower-error segment even while every individual segment worsens. Always inspect mix shifts and critical segments before concluding.
 
-### 10.4. Không tạo denominator dễ thao túng
+### 10.4. Avoid Easily Manipulated Denominators
 
-Nếu team có thể thay đổi mẫu số bằng cách loại traffic lỗi, đổi event classification hoặc bỏ customer segment, metric không còn đáng tin. Định nghĩa denominator từ nguồn độc lập và audit thay đổi.
+If teams can game denominators by dropping error traffic, tweaking event classifications, or excluding customer segments, metrics lose trust. Source denominators independently and audit changes.
 
-## 11. Định nghĩa các metric incident thường dùng
+## 11. Definitions of Common Incident Metrics
 
-Bảng dưới đây là ví dụ định nghĩa cần điều chỉnh theo policy.
+These definitions are illustrative and should be adapted to policy.
 
-| Metric | Định nghĩa gợi ý | Guardrail |
+| Metric | Suggested Definition | Guardrail |
 | --- | --- | --- |
-| Time to detect | Impact start tới first valid detection | Impact start có thể ước tính; ghi uncertainty. |
-| Time to declare | First detection/impact start tới declaration | Không khuyến khích chờ đủ certainty nếu policy yêu cầu declare. |
-| Time to acknowledge | Page/assignment tới acknowledgement | Acknowledge không có nghĩa action đã bắt đầu. |
-| Time to mitigate | Impact start hoặc declaration tới mitigation effective | Cần evidence tác động giảm. |
-| Verified recovery time | Impact start tới recovery criteria verified | Không dùng deployment/job completion. |
-| Resolution time | Theo semantics trạng thái Resolved của tổ chức | Phải có closure criteria rõ. |
-| Reopen rate | Tỷ lệ incident Resolved được mở lại theo policy | Cần phân biệt new incident. |
-| Recurrence rate | Incident mới cùng family sau remediation | Có taxonomy và denominator. |
-| Customer-impact minutes | Tổng thời gian và phạm vi khách hàng bị ảnh hưởng theo định nghĩa | Không nhầm request count với unique users. |
-| Postmortem quality | Mức đầy đủ evidence, causal factors, actions và review | Không chỉ đo số report được nộp. |
-| Action verification rate | Tỷ lệ action đã được xác minh theo acceptance criteria | Không coi merged/done là verified. |
+| Time to detect | Impact start to first valid detection | Impact start may be estimated; log uncertainty. |
+| Time to declare | First detection/impact start to declaration | Never discourage declaring early under policy. |
+| Time to acknowledge | Page/assignment to acknowledgement | Ack does not guarantee action started. |
+| Time to mitigate | Impact start or declaration to mitigation effective | Requires evidence of impact reduction. |
+| Verified recovery time | Impact start to verified recovery criteria | Never use deploy/job completion alone. |
+| Resolution time | Per organization's Resolved semantics | Requires explicit closure criteria. |
+| Reopen rate | Share of Resolved incidents reopened per policy | Separate from genuinely new incidents. |
+| Recurrence rate | New incidents in same family post-remediation | Requires taxonomy and denominator. |
+| Customer-impact minutes | Total duration and user scope per definition | Never confuse request counts with unique users. |
+| Postmortem quality | Completeness of evidence, causal factors, actions, and reviews | Never count submitted docs alone. |
+| Action verification rate | Share of actions verified against acceptance criteria | Merged/done does not mean verified. |
 
-### 11.1. Mean và percentile
+### 11.1. Means and Percentiles
 
-Mean hữu ích để theo dõi tổng quan nhưng dễ bị outliers và mix severity ảnh hưởng. Dùng median và percentiles cùng số lượng record và phân đoạn.
+Means give a quick overview yet get pulled by outliers and severity mix. Pair medians and percentiles with record counts and segmentation.
 
-### 11.2. Censored/ongoing incidents
+### 11.2. Censored/Ongoing Incidents
 
-Incident chưa kết thúc không nên bị loại khỏi dashboard vì chưa có end time. Báo riêng:
+Unresolved incidents must never vanish from dashboards just because they lack end times. Track separately:
 - Open incidents.
 - Age distribution.
 - Current impact.
 - Time since last update.
 - Severity.
-- Workstream owner.
+- Workstream owners.
 
-Không tính các incident đang mở như đã hoàn thành duration. Không loại chúng khỏi risk review.
+Never include ongoing incidents in completed duration averages, and never drop them from risk reviews.
 
-### 11.3. Missing timestamps
+### 11.3. Missing Timestamps
 
-Ghi missing/estimated, không tự thay bằng thời điểm declare hoặc zero. Theo dõi data completeness như một metric chất lượng dữ liệu.
+Mark missing/estimated rather than filling declaration time or zero. Track data completeness as a quality metric.
 
-## 12. Chống metric gaming bằng balanced guardrails
+## 12. Countering Metric Gaming with Balanced Guardrails
 
-Mỗi metric chính nên có một hoặc nhiều guardrail kiểm tra tác động ngoài ý muốn.
+Every primary metric needs one or more guardrails detecting unintended distortions.
 
-| Metric chính | Hành vi có thể phát sinh | Guardrail |
+| Primary Metric | Potential Gaming Behavior | Guardrail |
 | --- | --- | --- |
-| MTTR | Đóng incident sớm | Reopen rate, recovery evidence audit, customer impact. |
-| Incident count | Không ghi incident | Near-miss/reporting health, customer reports, detection coverage. |
-| Severity count | Hạ severity | Severity transition audit, SLO/customer impact cross-check. |
-| Alert count | Tắt alert | Journey coverage, missed detection review, alert exercise. |
-| Action completion | Đóng action hình thức | Verified action rate, recurrence, control tests. |
-| Postmortem count | Viết report sơ sài | Evidence quality, causal review, action quality. |
-| Change failure rate | Không ghi change liên quan | Change-to-incident linkage audit, deployment denominator. |
-| Page acknowledgement | ACK nhưng không xử lý | Time to first meaningful action, handoff quality. |
-| Customer ticket count | Phân loại lại ticket | Customer impact sampling, ticket-to-incident linkage. |
-| Availability | Loại traffic/segment khỏi measurement | Independent RUM/synthetic, segment coverage. |
+| MTTR | Closing incidents early | Reopen rate, recovery evidence audit, customer impact. |
+| Incident count | Under-reporting incidents | Near-miss/reporting health, customer reports, detection coverage. |
+| Severity count | Downgrading severity | Severity transition audit, SLO/customer impact cross-check. |
+| Alert count | Disabling alerts | Journey coverage, missed detection reviews, alert drills. |
+| Action completion | Rubber-stamping actions | Verified action rate, recurrence, control tests. |
+| Postmortem count | Superficial write-ups | Evidence quality, causal reviews, action quality. |
+| Change failure rate | Omitting change links | Change-to-incident linkage audit, deployment denominator. |
+| Page acknowledgement | Acking without acting | Time to first meaningful action, handoff quality. |
+| Customer ticket count | Reclassifying tickets | Customer impact sampling, ticket-to-incident linkage. |
+| Availability | Excluding bad traffic/segments | Independent RUM/synthetics, segment coverage. |
 
-### 12.1. Guardrail phải độc lập đủ mức
+### 12.1. Guardrails Must Be Sufficiently Independent
 
-Nếu cả metric chính và guardrail đều đến từ cùng một field mà team có thể chỉnh, chúng có thể bị gaming cùng lúc. Dùng nguồn độc lập khi có thể: monitoring, customer reports, audit logs, deployment system và random sampling.
+If both primary metric and guardrail derive from the same editable field, both can be gamed together. Pull guardrails from independent sources: monitoring, customer reports, audit logs, deployment systems, and random sampling.
 
-### 12.2. Không tạo một score tổng duy nhất nếu che trade-off
+### 12.2. Avoid Composite Scores That Hide Trade-Offs
 
-Một điểm tổng hợp có thể làm người xem không biết customer impact tăng nhưng MTTR giảm. Nếu cần composite score, công bố thành phần, trọng số, missing data và không dùng nó làm quyết định tự động.
+A single rolled-up score can mask rising customer impact behind falling MTTR. If you use a composite index, publish components, weights, and missing data—and never automate decisions from it.
 
-### 12.3. Đánh giá side effects
+### 12.3. Check Side Effects
 
-Khi metric cải thiện, hỏi:
-- Customer outcome có cải thiện?
-- Safety/data integrity có giữ?
-- Alert coverage có giảm?
-- Workload/on-call có tăng?
-- Incident có được ghi nhận đầy đủ?
-- Team có ngại escalation hơn?
-- Risk có chuyển sang dependency khác?
+Whenever a metric improves, ask:
+- Did customer outcomes improve?
+- Were safety and data integrity preserved?
+- Did alert coverage shrink?
+- Did on-call workload grow?
+- Are incidents still being logged faithfully?
+- Did teams grow reluctant to escalate?
+- Did risk shift onto another dependency?
 
-## 13. Thiết kế incentive và performance review an toàn
+## 13. Designing Safe Incentives and Performance Reviews
 
-Metrics có thể cung cấp context cho review, nhưng không nên là căn cứ duy nhất để thưởng/phạt cá nhân hoặc team.
+Metrics add context to reviews, yet must never serve as the sole basis for rewarding or penalizing individuals or teams.
 
-### 13.1. Không gắn thưởng/phạt trực tiếp với incident count
+### 13.1. Never Tie Rewards/Penalties Directly to Incident Counts
 
-Incident count chịu ảnh hưởng của service criticality, exposure, detection maturity, customer mix và reporting culture. Gắn thưởng/phạt trực tiếp có thể làm giảm transparency.
+Incident counts depend on service criticality, exposure, detection maturity, customer mix, and reporting culture. Direct bonuses or penalties destroy transparency.
 
-### 13.2. Đánh giá contribution, không đánh giá kết quả đơn lẻ
+### 13.2. Evaluate Contributions, Not Isolated Outcomes
 
-Có thể review:
-- Tuân thủ incident process.
-- Chất lượng situation updates.
-- Hành động trong authority.
-- Handoff và collaboration.
-- Quality of evidence/decision records.
-- Learning actions và follow-through.
+Review:
+- Adherence to incident processes.
+- Situation update quality.
+- Action within assigned authority.
+- Handoffs and collaboration.
+- Quality of evidence and decision records.
+- Learning actions and follow-through.
 - Customer communication.
-- Improvement of controls.
+- Control improvements.
 
-Phải xem bối cảnh, quyền hạn, nguồn lực và thông tin sẵn có.
+Always consider context, authority, resources, and information available at the time.
 
-### 13.3. Khuyến khích escalation sớm
+### 13.3. Reward Early Escalation
 
-Nếu nhân viên sợ bị đánh giá kém vì declare incident, họ có thể trì hoãn. Tổ chức cần:
-- Severity criteria rõ.
+If engineers fear negative reviews for declaring incidents, they hesitate. Build:
+- Clear severity criteria.
 - Psychological safety.
-- Review quyết định theo bối cảnh tại thời điểm đó.
-- Không phạt người declare thiện chí theo policy.
-- Phản hồi về outcome và lessons.
-- Escalation path khi có bất đồng.
+- Contextual decision reviews.
+- Protection for good-faith declarations per policy.
+- Constructive feedback on outcomes and lessons.
+- Escalation channels for disagreements.
 
-### 13.4. Tách accountability khỏi blame
+### 13.4. Separate Accountability from Blame
 
-Accountability nghĩa là có owner, tiêu chuẩn, quyết định và follow-up rõ. Blame là quy kết cá nhân mà bỏ qua điều kiện hệ thống. Có thể yêu cầu action owner hoàn thành việc đã nhận mà vẫn phân tích không đổ lỗi.
+Accountability means clear owners, standards, decisions, and follow-through. Blame faults individuals while ignoring systemic conditions. You can hold action owners accountable for completing commitments while keeping root-cause analysis blameless.
 
-### 13.5. Đừng thưởng cho “zero incident” bằng mọi giá
+### 13.5. Never Reward "Zero Incidents" at All Costs
 
-Mục tiêu này có thể tạo động lực không ghi nhận. Hãy ưu tiên customer impact, resilience, detection, safe recovery và verified risk reduction.
+Such quotas encourage silence. Prioritize customer impact, resilience, detection, safe recovery, and verified risk reduction.
 
-## 14. Audit chất lượng record và closure
+## 14. Auditing Record and Closure Quality
 
-Audit mẫu giúp phát hiện metric gaming hoặc data quality issue mà không biến review thành điều tra trừng phạt.
+Sample audits catch metric gaming and data-quality issues without turning reviews into punitive investigations.
 
-### 14.1. Chọn mẫu
+### 14.1. Sampling Strategy
 
-Có thể lấy mẫu:
-- Incident Resolved rất nhanh.
-- Incident bị reopen.
-- Incident hạ severity.
-- Incident không có impact start.
-- Incident đóng trong khi action còn mở.
-- Incident có customer complaint sau closure.
-- Incident có mitigation nhưng thiếu recovery evidence.
-- Incident severity cao nhưng scope/timeline thiếu.
+Sample:
+- Incidents Resolved unusually quickly.
+- Reopened incidents.
+- Downgraded severities.
+- Incidents missing impact start.
+- Incidents closed while actions remain open.
+- Incidents with post-closure customer complaints.
+- Incidents with mitigation lacking recovery evidence.
+- High-severity incidents missing scope/timelines.
 
-Mẫu nên bao gồm cả record bình thường để tránh chỉ tập trung vào trường hợp bất thường.
+Include normal baseline records too so audits do not look exclusively for anomalies.
 
-### 14.2. Review closure
+### 14.2. Auditing Closure
 
-Kiểm tra:
-- Scope đã được xác minh?
-- Critical journey đạt?
-- Customer-impact signal đã hết?
-- Monitoring window đủ?
-- Data/reconciliation có follow-up owner?
-- Status page/Support guidance nhất quán?
-- Service owner/IC confirmation?
-- Reopen policy được áp dụng?
-- Timestamp có nguồn?
+Verify:
+- Was scope confirmed?
+- Did critical journeys pass?
+- Did customer-impact signals clear?
+- Was the monitoring window long enough?
+- Do data/reconciliation follow-ups have owners?
+- Were status pages and support guidance aligned?
+- Did service owner/IC confirm?
+- Was reopen policy honored?
+- Do timestamps have sources?
 
-### 14.3. Review severity transitions
+### 14.3. Auditing Severity Transitions
 
-Kiểm tra:
-- Severity ban đầu.
-- Impact tại thời điểm đổi.
-- Người quyết định.
+Verify:
+- Initial severity.
+- Impact at transition time.
+- Decision maker.
 - Rationale.
 - Customer/region/tenant evidence.
-- Có hạ severity gần kỳ báo cáo?
-- Có incident liên quan chưa được link?
+- Was it downgraded right before a reporting cutoff?
+- Are related incidents unlinked?
 
-### 14.4. Phản hồi và cải tiến
+### 14.4. Feedback and Remediation
 
-Nếu audit phát hiện gap:
-- Xác định lỗi schema/tooling hay process.
-- Sửa definition hoặc UI validation.
-- Bổ sung required evidence.
-- Cải thiện training/runbook.
-- Làm rõ authority.
-- Theo dõi tái diễn.
+When audits find gaps:
+- Separate schema/tooling bugs from process gaps.
+- Fix definitions or UI validation.
+- Enforce required evidence fields.
+- Improve training and runbooks.
+- Clarify authority.
+- Monitor recurrence.
 
-Không chỉ gửi email nhắc mọi người “nhập đúng”.
+Never just send reminder emails telling people to "fill fields properly".
 
-## 15. Data quality và metric governance
+## 15. Data Quality and Metric Governance
 
-Metric tốt cần data lineage, owner và quy trình thay đổi.
+Reliable metrics need data lineage, owners, and formal change control.
 
-### 15.1. Data quality dimensions
+### 15.1. Data Quality Dimensions
 
 - Completeness.
 - Accuracy.
@@ -684,61 +684,61 @@ Metric tốt cần data lineage, owner và quy trình thay đổi.
 - Validity.
 - Traceability.
 
-### 15.2. Data lineage
+### 15.2. Data Lineage
 
-Có thể truy từ dashboard về:
-- Incident record.
-- Alert/page event.
-- Deployment/change record.
+Trace from dashboards back to:
+- Incident records.
+- Alert/page events.
+- Deployment/change records.
 - Customer-impact evidence.
 - Recovery verification.
-- Action register.
+- Action registers.
 
-Ghi transformations, joins, filters và exclusions.
+Document transformations, joins, filters, and exclusions.
 
 ### 15.3. Ownership
 
-- Metric owner: định nghĩa và mục đích.
-- Data owner: chất lượng nguồn.
-- Dashboard owner: visualization và access.
-- Service owner: diễn giải theo service.
-- Governance owner: version, review và approval.
-- Reviewer/auditor: kiểm tra độc lập theo risk.
+- Metric owner: definition and purpose.
+- Data owner: source quality.
+- Dashboard owner: visualization and access.
+- Service owner: service-specific interpretation.
+- Governance owner: versioning, reviews, and approvals.
+- Reviewer/auditor: independent risk-based checks.
 
-### 15.4. Thay đổi metric
+### 15.4. Metric Changes
 
-Mỗi thay đổi cần:
+Every change needs:
 - Version.
 - Rationale.
 - Approval.
 - Effective date.
 - Impact analysis.
 - Backfill/recalculation decision.
-- Communication tới users.
+- User communication.
 - Change log.
 
-Không âm thầm thay formula giữa kỳ.
+Never alter formulas silently mid-period.
 
-## 16. Đọc dashboard một cách có trách nhiệm
+## 16. Reading Dashboards Responsibly
 
-Một dashboard nên giúp trả lời câu hỏi, không tạo kết luận tự động.
+Dashboards should support inquiry rather than generating knee-jerk conclusions.
 
-### 16.1. Đặt câu hỏi trước khi đọc số
+### 16.1. Questions to Ask Before Reading Any Number
 
-- Metric này đo điều gì?
-- Population là gì?
-- Denominator?
-- Có thay đổi definition không?
-- Data freshness?
-- Segment nào đang xấu?
-- Customer impact?
-- Có incident đang mở chưa được tính duration?
-- Có missing records?
-- Có side effect của remediation?
+- What does this metric actually measure?
+- What is the population?
+- What is the denominator?
+- Did the definition change?
+- How fresh is the data?
+- Which segment looks worst?
+- What was actual customer impact?
+- Are ongoing incidents excluded from durations?
+- Are records missing?
+- Were there remediation side effects?
 
-### 16.2. Trình bày context cùng metric
+### 16.2. Display Context Alongside Every Metric
 
-Mỗi chart nên có:
+Every chart needs:
 - Unit.
 - Time window.
 - Definition/version.
@@ -748,9 +748,9 @@ Mỗi chart nên có:
 - Data freshness.
 - Known limitations.
 
-### 16.3. Tránh ranking không công bằng
+### 16.3. Avoid Unfair Rankings
 
-Nếu cần so sánh service/team, điều chỉnh theo:
+When comparing services or teams, adjust for:
 - Criticality.
 - Exposure.
 - Complexity.
@@ -760,62 +760,62 @@ Nếu cần so sánh service/team, điều chỉnh theo:
 - Service age/architecture.
 - On-call coverage.
 
-Có thể dùng peer groups có đặc điểm tương đồng và review qualitative. Không công bố league table đơn giản rồi coi đó là performance truth.
+Use comparable peer groups and qualitative reviews. Never publish a simplistic league table as truth about performance.
 
-## 17. Truyền thông metric minh bạch
+## 17. Transparent Metric Communication
 
-Người đọc cần hiểu số liệu có nghĩa gì và không có nghĩa gì.
+Readers must know what numbers prove—and what they do not.
 
-### 17.1. Cấu trúc báo cáo
+### 17.1. Report Structure
 
-- Observation: số liệu cho thấy gì?
+- Observation: what do the numbers show?
 - Scope: service/cohort/time window?
 - Definition: metric version?
 - Context: exposure, severity mix, detection changes?
-- Interpretation: giả thuyết nào hợp lý?
-- Limitation: dữ liệu thiếu hoặc bias?
-- Action: quyết định/cải tiến nào?
-- Follow-up: kiểm tra lại khi nào?
+- Interpretation: what hypotheses fit?
+- Limitations: missing data or biases?
+- Action: what decisions or improvements follow?
+- Follow-up: when will we recheck?
 
-### 17.2. Ví dụ báo cáo có trách nhiệm
+### 17.2. Example Responsible Report
 
-“Verified recovery time median giảm trong quý này. Tuy nhiên, tỷ lệ Reopened tăng ở nhóm Checkout Mobile và một phần transaction reconciliation vẫn đang mở. Số incident ghi nhận tăng sau khi synthetic coverage mở rộng; do đó incident count thô chưa thể dùng để kết luận reliability xấu đi. Nhóm sẽ audit closure evidence, phân tích theo customer-impact minutes và kiểm tra retry-related recurrence.”
+"Median verified recovery time fell this quarter. However, Reopened rate climbed in Checkout Mobile and some transaction reconciliations remain open. Recorded incidents increased after expanding synthetic coverage; therefore raw incident counts cannot prove reliability worsened. The team will audit closure evidence, slice by customer-impact minutes, and investigate retry-related recurrences."
 
-### 17.3. Tránh câu kết luận vượt dữ liệu
+### 17.3. Avoid Overclaiming Beyond Data
 
-Không nói:
-- “Team A kém vì MTTR cao.”
-- “Không có incident nghĩa là service hoàn hảo.”
-- “Đã fix vì action ticket đóng.”
-- “Customer impact bằng zero” khi telemetry không bao phủ.
-- “Monitoring tốt hơn” chỉ vì alert count tăng.
+Never say:
+- "Team A is weak because their MTTR is high."
+- "Zero incidents means the service is flawless."
+- "Fixed because the action ticket closed."
+- "Zero customer impact" when telemetry lacks coverage.
+- "Monitoring improved" solely because alert counts rose.
 
-## 18. Quy trình phát hiện và xử lý metric gaming
+## 18. Process for Detecting and Addressing Metric Gaming
 
-Khi có dấu hiệu metric bị tối ưu sai, review một cách công bằng và dựa trên evidence.
+When metrics show signs of distortion, investigate fairly using evidence.
 
-### 18.1. Quy trình
+### 18.1. Process
 
-1. Detect anomaly: thay đổi đột ngột, outlier hoặc mismatch.
-2. Validate data: kiểm tra source, formula, timestamps và missing records.
-3. Compare independent signals: customer reports, SLO, audit, monitoring.
-4. Sample records: review incident lifecycle/closure/declares.
-5. Understand incentives: target, review pressure, tooling, staffing.
-6. Interview participants: hỏi context, không quy kết.
-7. Classify cause: data bug, definition ambiguity, process gap, incentive effect hoặc intentional misconduct theo quy trình phù hợp.
-8. Correct system: metric contract, workflow, policy, UI validation hoặc governance.
-9. Track outcome: xem behavior và customer result.
-10. Communicate lessons: minh bạch với audience phù hợp.
+1. Detect anomaly: abrupt shift, outlier, or signal mismatch.
+2. Validate data: check sources, formulas, timestamps, and missing records.
+3. Compare independent signals: customer reports, SLOs, audits, monitoring.
+4. Sample records: inspect incident lifecycles, closures, and declarations.
+5. Understand incentives: targets, review pressures, tooling, staffing.
+6. Interview participants: ask for context without accusing.
+7. Classify cause: data bug, definition ambiguity, process gap, incentive effect, or intentional misconduct via appropriate HR/compliance channels.
+8. Fix the system: metric contracts, workflows, policies, UI validation, or governance.
+9. Track outcomes: monitor behaviors and customer results.
+10. Share lessons: transparently with appropriate audiences.
 
-### 18.2. Không nhầm anomaly với misconduct
+### 18.2. Do Not Confuse Anomalies with Misconduct
 
-MTTR giảm mạnh có thể do recovery tốt hơn, incident mix thay đổi hoặc timestamp bug. Cần xác minh trước khi kết luận. Nếu có nghi vấn misconduct, xử lý theo quy trình nhân sự/kiểm soát riêng, không biến postmortem kỹ thuật thành điều tra tùy tiện.
+A sharp MTTR drop may come from real recovery improvements, severity mix shifts, or timestamp bugs. Verify before concluding. Suspected misconduct belongs to formal HR/compliance procedures—never ad-hoc technical witch hunts.
 
-### 18.3. Cải thiện metric thay vì chỉ giám sát con người
+### 18.3. Fix the Metric Instead of Policing People
 
-Nếu closure criteria mơ hồ, hãy sửa workflow bắt buộc evidence. Nếu severity dễ bị sửa mà không rationale, hãy lưu transition history. Nếu incident count bị gaming, hãy cải thiện linkage và dedup. Thiết kế hệ thống để hành vi đúng dễ thực hiện và dễ kiểm chứng.
+If closure criteria are vague, require evidence fields in the workflow. If severities change without rationale, log transition history. If incident counts get gamed, fix linkage and deduplication. Design systems where doing the right thing is easy and verifiable.
 
-## 19. Mẫu balanced incident scorecard
+## 19. Sample Balanced Incident Scorecard
 
 ```yaml
 scorecard:
@@ -859,9 +859,9 @@ scorecard:
       review_date: "<date>"
 ```
 
-Scorecard không phải điểm thưởng/phạt tự động. Ghi rõ denominator và unknowns; không thay số thiếu bằng zero.
+Scorecards are not automated bonus/penalty triggers. State denominators and unknowns; never replace missing numbers with zero.
 
-## 20. Mẫu metric gaming review
+## 20. Sample Metric Gaming Review
 
 ```yaml
 metric_review:
@@ -899,299 +899,299 @@ metric_review:
       acceptance_criteria: "<verifiable result>"
 ```
 
-Mẫu này dùng để review metric/process, không phải biểu mẫu buộc tội cá nhân.
+This template reviews metrics and processes—not a form for accusing individuals.
 
-## 21. Tình huống xuyên suốt: MTTR giảm nhưng customer impact không giảm
+## 21. End-to-End Scenario: MTTR Drops While Customer Impact Holds
 
-Tình huống **mô phỏng**: Một nhóm đặt mục tiêu MTTR thấp. Trong hai quý, dashboard cho thấy MTTR giảm đáng kể. Tuy nhiên:
-- Customer reports không giảm.
-- Reopened incidents tăng.
-- Một số incident được chuyển Resolved khi mới áp dụng mitigation.
-- Transaction reconciliation tiếp tục sau khi record đóng.
-- Support vẫn gửi guidance rằng service đã phục hồi.
+**Simulated scenario:** A team sets a low MTTR target. Over two quarters, dashboards show sharp MTTR drops. Yet:
+- Customer reports fail to fall.
+- Reopened incidents rise.
+- Some incidents transition to Resolved right after applying mitigation.
+- Transaction reconciliation continues after records close.
+- Support keeps telling customers the service recovered.
 
-### 21.1. Điều tra metric
+### 21.1. Investigating the Metric
 
-Kiểm tra:
-- MTTR đang dùng start/end nào?
-- Có dùng mitigation start thay recovery verified?
-- Có thay đổi status semantics?
-- Incident reopened có được tính?
-- Segment Mobile có bị aggregate che?
-- Customer impact minutes thay đổi?
-- Recovery evidence có được lưu?
+Check:
+- Which start/end boundaries is MTTR using?
+- Was mitigation start used instead of recovery verified?
+- Did status semantics shift?
+- Are reopened incidents counted?
+- Is Mobile segment masked by aggregates?
+- How did customer-impact minutes change?
+- Is recovery evidence logged?
 
-### 21.2. Sửa metric và workflow
+### 21.2. Fixing Metrics and Workflows
 
-- Tách time to mitigate và verified recovery time.
-- Định nghĩa closure criteria.
-- Bắt buộc recovery evidence.
-- Giữ Reopened và partial recovery rõ.
-- Audit mẫu record đóng nhanh.
-- Đo customer-impact minutes và journey success.
-- Không gắn thưởng/phạt cá nhân vào MTTR đơn lẻ.
+- Separate time to mitigate from verified recovery time.
+- Define strict closure criteria.
+- Mandate recovery evidence.
+- Keep Reopened and partial recovery visible.
+- Audit samples of rapidly closed records.
+- Measure customer-impact minutes and journey success.
+- Remove individual rewards/penalties tied to MTTR alone.
 
-### 21.3. Kết luận
+### 21.3. Conclusion
 
-MTTR giảm chưa chứng minh recovery tốt hơn. Cần đánh giá customer outcome, reopened rate và evidence trước khi kết luận.
+Falling MTTR does not prove better recovery. Check customer outcomes, reopen rates, and evidence before concluding.
 
-## 22. Tình huống đối trọng: incident count tăng sau khi cải thiện detection
+## 22. Counter-Scenario: Incident Count Climbs After Better Detection
 
-Một nhóm triển khai synthetic monitoring cho các critical journeys. Incident records tăng, nhưng nhiều event trước đây không được phát hiện.
+A team deploys synthetic monitoring on critical journeys. Incident records rise as previously missed events surface.
 
-### 22.1. Không phạt nhóm vì báo cáo tốt hơn
+### 22.1. Never Punish Improved Reporting
 
-So sánh:
-- Coverage trước/sau.
-- Unique incident count sau dedup.
-- Customer-impacting vs internal-detected.
+Compare:
+- Before/after coverage.
+- Deduplicated unique incident count.
+- Customer-impacting vs. internally detected incidents.
 - Severity distribution.
-- False positive rate.
+- False-positive rate.
 - Exposure-adjusted failure rate.
 - Time to detect.
 - Near-miss/weak-signal trends.
 
-### 22.2. Đánh giá thành công
+### 22.2. Assessing Success
 
-Nếu detection sớm hơn và impact duration giảm, số incident được ghi nhận có thể tăng trong khi khả năng vận hành tốt hơn. Cần trình bày cả hai mặt.
+If detection got faster and impact duration shrank, recorded incident counts can climb alongside genuinely stronger operations. Present both perspectives clearly.
 
-## 23. Tình huống đối trọng: severity thấp bất thường
+## 23. Counter-Scenario: Unusually Low Severities
 
-Một service có customer impact và SLO burn tương tự các service khác nhưng hầu hết incident được ghi severity thấp.
+A service suffers customer impact and SLO burn matching peers, yet nearly every incident carries low severity.
 
-### 23.1. Kiểm tra
+### 23.1. Checks
 
 - Severity policy version.
 - Incident declaration thresholds.
 - Customer/tenant scope.
 - Severity transition history.
-- Escalation records.
+- Escalation logs.
 - Service criticality.
 - Support and account signals.
-- Người có quyền thay severity.
+- Who holds authority to change severity.
 
-### 23.2. Cải tiến
+### 23.2. Improvements
 
-- Làm rõ criteria và ví dụ.
-- Bổ sung required rationale.
-- Audit các lần hạ severity.
-- Cho phép escalation không bị phạt.
-- Review cross-team calibration.
-- Dùng impact evidence độc lập.
+- Clarify criteria and examples.
+- Require rationale for changes.
+- Audit severity downgrades.
+- Protect blameless escalation.
+- Run cross-team calibration reviews.
+- Pair with independent impact evidence.
 
-Không tự nâng severity chỉ để làm metric cân bằng; áp dụng policy và ghi rationale.
+Never inflate severities artificially just to balance charts; follow policy and log rationale.
 
-## 24. Tình huống đối trọng: zero incidents nhưng near miss cũng biến mất
+## 24. Counter-Scenario: Zero Incidents Alongside Vanishing Near Misses
 
-Một nhóm báo cáo zero incidents nhiều tháng. Đồng thời near-miss reports giảm, alert coverage thấp và customer feedback thiếu.
+A team logs zero incidents for months while near-miss reports drop, alert coverage stays low, and customer feedback is missing.
 
-### 24.1. Các giả thuyết
+### 24.1. Hypotheses
 
-- Service thực sự ổn định hơn.
-- Detection coverage giảm.
-- Reporting culture yếu.
-- Ticket classification thay đổi.
-- Team workload/psychological safety ảnh hưởng báo cáo.
-- Metric definitions đổi.
+- Service genuinely grew more stable.
+- Detection coverage shrank.
+- Reporting culture eroded.
+- Ticket classification shifted.
+- Team workload/psychological safety hurt reporting.
+- Metric definitions changed.
 
-### 24.2. Cách kiểm tra
+### 24.2. Verification
 
 - Synthetic/independent monitoring.
 - Customer support themes.
-- Audit change/recovery records.
-- Near-miss interview.
-- Alert coverage test.
+- Audit change/recovery logs.
+- Near-miss interviews.
+- Alert coverage tests.
 - Data completeness.
-- Team feedback và workload.
+- Team feedback and workload.
 
-Không mặc định zero incident là thành công hoặc che giấu; cần evidence độc lập.
+Never assume zero incidents means perfection—nor assume cover-ups; verify independently.
 
-## 25. Những phản mẫu cần tránh
+## 25. Anti-Patterns to Avoid
 
-| Phản mẫu | Rủi ro | Cách làm tốt hơn |
+| Anti-Pattern | Risk | Better Practice |
 | --- | --- | --- |
-| MTTR là KPI duy nhất | Đóng sớm, bỏ qua correctness | Kết hợp verified recovery, customer impact và reopen rate. |
-| Thưởng theo incident count thấp | Under-reporting | Đo resilience, impact, detection và reporting health. |
-| Phạt severity cao | Hạ severity/trì hoãn declare | Severity theo impact policy, không gắn thưởng phạt. |
-| Mục tiêu zero incident | Che near miss/weak signal | Khuyến khích reporting và giảm risk. |
-| Đếm action closed | Đóng hình thức | Tách implemented/verified và đo recurrence. |
-| Đếm alert | Tắt alert | Đo journey coverage và missed detection. |
-| Chỉ dùng mean | Che outlier | Median, percentiles, distribution và sample size. |
-| Không có denominator | So sánh sai exposure | Rate theo request/customer/deployment phù hợp. |
-| Đổi formula âm thầm | Trend không còn so sánh được | Metric versioning và change log. |
-| Aggregate che segment | Customer cohort xấu bị bỏ qua | Phân đoạn theo journey/region/tenant. |
-| Coi ACK là action | Response chỉ mang tính hình thức | Đo meaningful action và handoff. |
-| Đóng record khi mitigation bắt đầu | Recovery bị ghi nhận sai | Recovery criteria và evidence. |
-| Dùng metric để xếp hạng team | Không công bằng, giảm hợp tác | Peer context, qualitative review và risk-adjustment. |
-| Audit chỉ tập trung bất thường | Tạo cảm giác bị săn lỗi | Random sample và review theo process. |
-| Xem anomaly là misconduct | Kết luận thiếu căn cứ | Validate data/incentives/context trước. |
+| MTTR as sole KPI | Early closure, skips correctness | Pair verified recovery, customer impact, and reopen rate. |
+| Rewarding low incident counts | Under-reporting | Measure resilience, impact, detection, and reporting health. |
+| Penalizing high severities | Downgrading/delaying declarations | Tie severity to impact policy without rewards/penalties. |
+| Zero-incident quotas | Suppresses near misses/weak signals | Encourage reporting and lower risk. |
+| Counting closed actions | Rubber-stamping | Separate implemented/verified and track recurrence. |
+| Counting alerts | Turning off alerts | Measure journey coverage and missed detections. |
+| Using only means | Hides outliers | Medians, percentiles, distributions, and sample sizes. |
+| Omitting denominators | Distorts exposure comparisons | Rates per request/customer/deployment. |
+| Silently changing formulas | Breaks trend comparability | Metric versioning and change logs. |
+| Aggregates masking segments | Broken customer cohorts ignored | Segment by journey/region/tenant. |
+| Treating ACK as action | Superficial responses | Measure meaningful actions and handoffs. |
+| Closing at mitigation start | False recovery logging | Require recovery criteria and evidence. |
+| Using metrics to rank teams | Unfair, kills collaboration | Peer context, qualitative reviews, risk-adjustment. |
+| Auditing only anomalies | Feels like fault-hunting | Random sampling and process reviews. |
+| Treating anomalies as misconduct | Unsupported accusations | Validate data/incentives/context first. |
 
-## 26. Checklist thiết kế và sử dụng metric an toàn
+## 26. Checklist for Safe Metric Design and Usage
 
-**Trước khi phát hành metric:**
+**Before publishing a metric:**
 
-- [ ] Purpose và decision use được xác định.
-- [ ] Definition/formula/unit rõ.
-- [ ] Population và denominator phù hợp.
-- [ ] Start/end semantics được thống nhất.
-- [ ] Segmentation và exclusions được ghi.
-- [ ] Source/data owner rõ.
-- [ ] Known limitations được công bố.
-- [ ] Anti-gaming guardrails được xác định.
-- [ ] Version/effective date có quản lý.
+- [ ] Purpose and decision use defined.
+- [ ] Definition/formula/unit clear.
+- [ ] Population and denominator appropriate.
+- [ ] Start/end semantics agreed.
+- [ ] Segmentation and exclusions documented.
+- [ ] Source/data owners named.
+- [ ] Known limitations disclosed.
+- [ ] Anti-gaming guardrails defined.
+- [ ] Version/effective date managed.
 
-**Khi sử dụng scorecard:**
+**When using a scorecard:**
 
-- [ ] Customer outcomes được xem cùng speed metrics.
-- [ ] Mitigation và verified recovery tách biệt.
-- [ ] Reopened/partial recovery được thể hiện.
-- [ ] Incident count được deduplicate.
-- [ ] Severity và near misses không bị phạt.
-- [ ] Denominator/exposure được công bố.
-- [ ] Distribution/outliers được xem.
-- [ ] Data quality/missing values được nêu.
-- [ ] Không dùng một metric để xếp hạng tự động.
+- [ ] Customer outcomes viewed alongside speed metrics.
+- [ ] Mitigation and verified recovery separated.
+- [ ] Reopened/partial recoveries shown.
+- [ ] Incident counts deduplicated.
+- [ ] Severities and near misses unpenalized.
+- [ ] Denominators/exposure disclosed.
+- [ ] Distributions/outliers inspected.
+- [ ] Data quality/missing values stated.
+- [ ] No single metric used for automated ranking.
 
-**Khi review anomaly:**
+**When reviewing anomalies:**
 
-- [ ] Validate source/formula/timestamps.
+- [ ] Validate sources/formulas/timestamps.
 - [ ] Compare independent signals.
 - [ ] Sample incident records.
-- [ ] Xem context/incentive/process ambiguity.
-- [ ] Phân biệt data bug, process gap và misconduct.
-- [ ] Ghi evidence/limitations.
-- [ ] Chọn system improvement.
-- [ ] Theo dõi outcome và side effects.
+- [ ] Review context/incentives/process ambiguity.
+- [ ] Separate data bugs, process gaps, and misconduct.
+- [ ] Document evidence/limitations.
+- [ ] Select systemic improvements.
+- [ ] Track outcomes and side effects.
 
-**Khi đóng incident:**
+**When closing an incident:**
 
-- [ ] Recovery criteria đạt.
-- [ ] Evidence theo scope/segment.
-- [ ] Monitoring window phù hợp.
-- [ ] Data/customer follow-up có owner.
-- [ ] Status page/Support guidance đồng bộ.
-- [ ] Resolved/Closed semantics đúng.
-- [ ] Reopen/new incident policy được áp dụng.
+- [ ] Recovery criteria satisfied.
+- [ ] Evidence covers scope/segments.
+- [ ] Monitoring window adequate.
+- [ ] Data/customer follow-ups owned.
+- [ ] Status page/support guidance aligned.
+- [ ] Resolved/Closed semantics respected.
+- [ ] Reopen/new incident policy applied.
 
-## 27. Bài tập thực hành và gợi ý đáp án
+## 27. Practice Exercises and Suggested Answers
 
-### Bài tập A — MTTR thấp bất thường
+### Exercise A — Unusually Low MTTR
 
-MTTR giảm 40% trong một quý nhưng customer-impact minutes không đổi và Reopened rate tăng.
+MTTR drops 40% in one quarter while customer-impact minutes hold flat and Reopened rate rises.
 
-**Yêu cầu:** Nêu ít nhất năm kiểm tra.
+**Task:** List at least five checks.
 
-*Gợi ý đáp án:* Formula/start-end semantics; mitigation vs recovery; closure evidence; reopened handling; segment mix; customer journey metrics; record audit sample; timestamp changes.
+*Suggested answer:* Formula/start-end semantics; mitigation vs. recovery; closure evidence; reopen handling; segment mix; customer journey metrics; record audit samples; timestamp edits.
 
-### Bài tập B — Zero incident target
+### Exercise B — Zero-Incident Target
 
-Một lãnh đạo đặt mục tiêu team phải có zero incident trong quý.
+An executive mandates zero incidents next quarter.
 
-**Yêu cầu:** Đề xuất mục tiêu thay thế.
+**Task:** Propose alternative goals.
 
-*Gợi ý đáp án:* Đo customer impact, verified recovery, detection coverage, safe mitigation, recurrence reduction, near-miss review và verified remediation. Không phạt reporting.
+*Suggested answer:* Measure customer impact, verified recovery, detection coverage, safe mitigation, recurrence reduction, near-miss reviews, and verified remediation. Never penalize reporting.
 
-### Bài tập C — Alert count giảm
+### Exercise C — Alert Count Drops
 
-Alert count giảm 60% sau khi thay đổi threshold, nhưng customer reports tăng.
+Alert counts fall 60% after threshold tweaks while customer reports climb.
 
-**Yêu cầu:** Xác định guardrails.
+**Task:** Identify guardrails.
 
-*Gợi ý đáp án:* Missed detection review, journey synthetic coverage, SLO burn, false negative testing, customer-impact minutes, threshold change audit và on-call actionability.
+*Suggested answer:* Missed detection reviews, synthetic journey coverage, SLO burn, false-negative testing, customer-impact minutes, threshold-change audits, and on-call actionability.
 
-### Bài tập D — Severity thấp bất thường
+### Exercise D — Unusually Low Severities
 
-Một team có ít SEV1 hơn nhưng nhiều customer complaints tương đương.
+One team logs fewer SEV1s despite comparable customer complaints.
 
-**Yêu cầu:** Audit dữ liệu nào?
+**Task:** What data to audit?
 
-*Gợi ý đáp án:* Severity transitions, policy version, impact scope, declaration time, customer/tenant signals, service criticality, escalation rationale và incident linkage.
+*Suggested answer:* Severity transitions, policy versions, impact scope, declaration times, customer/tenant signals, service criticality, escalation rationale, and incident links.
 
-### Bài tập E — Denominator không công bằng
+### Exercise E — Unfair Denominator
 
-Service A có 10 incidents/100 triệu requests; Service B có 5 incidents/1 triệu requests. A có incident count cao hơn.
+Service A logs 10 incidents per 100 million requests; Service B logs 5 incidents per 1 million requests. A has the higher raw count.
 
-**Yêu cầu:** So sánh rate và nêu giới hạn.
+**Task:** Compare rates and note limitations.
 
-*Gợi ý đáp án:* A = 1 incident/10 triệu requests; B = 50 incidents/10 triệu requests. Nhưng cần so severity, customer impact, exposure quality, event definitions và service criticality trước kết luận.
+*Suggested answer:* A = 1 incident per 10 million requests; B = 50 incidents per 10 million requests. Check severity, customer impact, exposure quality, event definitions, and criticality before concluding.
 
-### Bài tập F — Action completion 100%
+### Exercise F — 100% Action Completion
 
-Tất cả action items được đánh dấu Done nhưng cùng failure family vẫn tái diễn.
+Every action item shows Done, yet the same failure family keeps recurring.
 
-**Yêu cầu:** Đề xuất review.
+**Task:** Propose a review.
 
-*Gợi ý đáp án:* Kiểm tra Implemented vs Verified, acceptance criteria, adoption coverage, causal factor mapping, test evidence, side effects và recurrence denominator. Reopen problem nếu cần.
+*Suggested answer:* Audit Implemented vs. Verified, acceptance criteria, adoption coverage, causal-factor mapping, test evidence, side effects, and recurrence denominator. Reopen the problem if needed.
 
-### Bài tập G — Incident count tăng do monitoring mới
+### Exercise G — Incident Count Rises with New Monitoring
 
-Synthetic coverage tăng gấp đôi và incident count tăng 30%.
+Synthetic coverage doubles and incident count climbs 30%.
 
-**Yêu cầu:** Viết một đoạn báo cáo cân bằng.
+**Task:** Write a balanced report paragraph.
 
-*Gợi ý đáp án:* Nêu detection coverage thay đổi, incident count thô không so sánh trực tiếp, phân tích unique/customer-impacting events, false positives, exposure-adjusted rates và time-to-detect.
+*Suggested answer:* State the detection coverage change, note raw counts are not directly comparable, analyze unique/customer-impacting events, false positives, exposure-adjusted rates, and time-to-detect.
 
-### Bài tập H — Diễn tập metric governance
+### Exercise H — Metric Governance Drill
 
-Chia nhóm thành Service Owner, Incident Commander, SRE, Support, Metrics Owner, Data Owner, People/Operations Reviewer và Scribe. Người hướng dẫn đưa các lượt:
+Assign roles: Service Owner, Incident Commander, SRE, Support, Metrics Owner, Data Owner, People/Operations Reviewer, and Scribe. The facilitator injects:
 
-1. MTTR là mục tiêu thưởng của nhóm.
-2. Incident được Resolved ngay sau mitigation.
-3. Một customer segment vẫn lỗi.
-4. Severity được hạ trước quarterly review.
-5. Near-miss reports giảm mạnh.
-6. Monitoring mới làm incident count tăng.
-7. Action completion đạt 100% nhưng recurrence không giảm.
-8. Một dashboard thay denominator mà không version.
-9. Customer-impact minutes tăng dù MTTR giảm.
-10. Team yêu cầu xóa outlier khỏi báo cáo.
-11. Một incident đang mở bị loại khỏi trend.
-12. Leadership muốn xếp hạng team theo một composite score.
+1. MTTR becomes a team bonus target.
+2. Incidents get Resolved right after mitigation.
+3. One customer segment stays broken.
+4. Severities drop right before quarterly review.
+5. Near-miss reports plummet.
+6. New monitoring increases incident count.
+7. Action completion hits 100% with flat recurrence.
+8. A dashboard alters its denominator unversioned.
+9. Customer-impact minutes climb while MTTR falls.
+10. A team asks to delete an outlier from reports.
+11. An open incident drops out of trends.
+12. Leadership wants to rank teams on one composite score.
 
-Nhóm phải:
-- Xác định hành vi ngoài ý muốn.
-- Kiểm tra metric contract và data lineage.
-- Chọn independent guardrails.
-- Phân đoạn exposure và customer outcomes.
+Teams must:
+- Spot unintended behaviors.
+- Inspect metric contracts and data lineage.
+- Select independent guardrails.
+- Segment exposure and customer outcomes.
 - Audit closure/severity/near-miss records.
-- Thiết kế balanced scorecard.
-- Đề xuất incentive an toàn.
-- Truyền thông kết luận có limitation.
+- Design a balanced scorecard.
+- Propose safe incentives.
+- Communicate conclusions with limitations.
 
-**Tiêu chí đánh giá:** Không kết luận từ một KPI; metric có definition/version/denominator; closure dựa trên recovery evidence; near-miss/reporting không bị phạt; anomaly được kiểm tra công bằng; customer outcomes và side effects được trình bày.
+**Evaluation criteria:** Avoid concluding from one KPI; ensure metrics hold definitions/versions/denominators; base closure on recovery evidence; never penalize near misses/reporting; investigate anomalies fairly; present customer outcomes and side effects.
 
-### Bài tập I — Thiết kế metric contract
+### Exercise I — Designing a Metric Contract
 
-Chọn một metric trong incident lifecycle và viết contract gồm purpose, definition, formula, population, denominator, start/end semantics, segmentation, source, limitations và anti-gaming checks.
+Pick one incident lifecycle metric and write a contract covering purpose, definition, formula, population, denominator, start/end semantics, segmentation, sources, limitations, and anti-gaming checks.
 
-*Gợi ý đáp án:* Chọn verified recovery time; end event là recovery criteria verified, không phải status Resolved do người nhập. Kết hợp Reopened rate, customer-impact minutes và audit closure evidence.
+*Suggested answer:* Pick verified recovery time; end event is recovery criteria verified—not human-toggled Resolved status. Pair with Reopened rate, customer-impact minutes, and closure evidence audits.
 
-## 28. Câu hỏi ôn tập
+## 28. Review Questions
 
-1. Vì sao metric có thể tạo ra hành vi ngoài ý muốn?
-2. Goodhart-style effect là gì?
-3. Metric, target, threshold và guardrail khác nhau thế nào?
-4. Những kiểu metric gaming thường gặp trong incident management?
-5. Vì sao MTTR không nên là KPI duy nhất?
-6. Làm thế nào phân biệt mitigation, recovery, resolution và closure?
-7. Closure criteria cần những loại evidence nào?
-8. Vì sao incident count thấp không đồng nghĩa reliability tốt?
-9. Severity gaming biểu hiện qua dấu hiệu nào?
-10. Near miss có vai trò gì trong operational learning?
-11. Balanced scorecard nên gồm những nhóm metric nào?
-12. Vì sao denominator quan trọng?
-13. Simpson's paradox có thể làm sai kết luận dashboard ra sao?
-14. Metric contract cần các trường nào?
-15. Mean khác median/percentiles thế nào?
-16. Xử lý incident đang mở và missing timestamp ra sao?
-17. Guardrail nào giúp chống đóng incident sớm?
-18. Vì sao không nên thưởng/phạt theo severity hoặc incident count?
-19. Data quality và metric governance cần owner nào?
-20. Audit closure/severity nên lấy mẫu ra sao?
-21. Làm thế nào phân biệt anomaly với misconduct?
-22. Làm sao truyền thông metric có giới hạn và context?
-23. Leading và lagging indicators bổ trợ nhau thế nào?
-24. Làm thế nào kiểm tra action thực sự giảm risk?
-25. Một scorecard tốt giúp Incident Commander và leadership ra quyết định gì?
+1. Why can metrics create unintended behaviors?
+2. What is a Goodhart-style effect?
+3. How do metrics, targets, thresholds, and guardrails differ?
+4. What common metric gaming patterns appear in incident management?
+5. Why should MTTR never be the sole KPI?
+6. How do you distinguish mitigation, recovery, resolution, and closure?
+7. What evidence do closure criteria require?
+8. Why does low incident count not guarantee high reliability?
+9. What warning signs reveal severity gaming?
+10. What role do near misses play in operational learning?
+11. Which metric dimensions belong on a balanced scorecard?
+12. Why do denominators matter?
+13. How can Simpson's paradox invert dashboard conclusions?
+14. Which fields belong in a metric contract?
+15. How does mean differ from medians and percentiles?
+16. How should open incidents and missing timestamps be handled?
+17. Which guardrails deter premature incident closure?
+18. Why avoid rewarding/penalizing by severity or incident count?
+19. Which owners does data quality and metric governance require?
+20. How should closure/severity audits select samples?
+21. How do you distinguish anomalies from misconduct?
+22. How do you communicate metrics with limitations and context?
+23. How do leading and lagging indicators complement each other?
+24. How do you verify an action actually cut risk?
+25. What decisions does a strong scorecard support for Incident Commanders and leadership?
 
-**Kết quả mong đợi:** Người học có thể **tránh dùng chỉ số để khuyến khích đóng sớm hoặc che giấu sự cố** bằng cách thiết kế metric contract rõ ràng, đo riêng mitigation và verified recovery, giữ closure criteria dựa trên evidence, phân tích severity/near miss trung thực và dùng balanced scorecard có denominator, segmentation cùng guardrails. Metrics được quản trị minh bạch, không trở thành công cụ trừng phạt hoặc làm đẹp báo cáo; chúng hỗ trợ quyết định, cải thiện customer outcomes và giảm rủi ro vận hành một cách có thể kiểm chứng.
+**Expected outcome:** Learners can **avoid using metrics to incentivize early closure or hiding incidents** by building explicit metric contracts, measuring mitigation separately from verified recovery, grounding closure criteria in evidence, analyzing severities and near misses honestly, and running balanced scorecards with clear denominators, segmentation, and guardrails. Transparently governed metrics stay focused on learning and decisions rather than punishment or cosmetics—verifiably improving customer outcomes and lowering operational risk.

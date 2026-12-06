@@ -1,22 +1,22 @@
-# Quan hệ giữa port publishing, firewall của host và phạm vi truy cập
+# Relationship Between Port Publishing, Host Firewalls, and Access Scope
 
-Trong chương **Mạng container, DNS và công bố dịch vụ**, module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi một ứng dụng trong container cần được truy cập từ host hoặc mạng bên ngoài, Docker có thể publish cổng container lên một địa chỉ và cổng của host.
+In the **Container Networking, DNS, and Service Publishing** chapter, the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles. When an application inside a container needs to be reachable from the host or external networks, Docker can publish a container port to an address and port on the host.
 
-Port publishing quyết định điểm tiếp nhận kết nối trên host và cách chuyển tiếp lưu lượng tới container. Firewall của host quyết định lưu lượng nào được phép đi qua các interface và chain xử lý. Phạm vi truy cập cuối cùng còn phụ thuộc địa chỉ host được bind, route, firewall bên ngoài, nền tảng mạng và việc ứng dụng có thực sự lắng nghe trên cổng container hay không.
+Port publishing determines the entry point receiving connections on the host and how traffic is forwarded to the container. The host firewall determines which traffic is permitted across interfaces and processing chains. Final reachability also depends on the bound host address, routes, external firewalls, networking platform, and whether the application actually listens on the container port.
 
-Một cấu hình `-p 8080:80` thường làm cổng host 8080 có thể tiếp nhận kết nối trên các địa chỉ host phù hợp, trong khi `-p 127.0.0.1:8080:80` giới hạn điểm publish vào loopback host. Hiểu khác biệt này giúp tránh vô tình đưa dịch vụ nội bộ ra mạng công cộng.
+A `-p 8080:80` configuration typically allows host port 8080 to accept connections across applicable host addresses, whereas `-p 127.0.0.1:8080:80` limits publishing to host loopback. Understanding this distinction helps prevent accidentally exposing internal services to public networks.
 
-## 1. Port publishing là gì?
+## 1. What Is Port Publishing?
 
-Port publishing ánh xạ một cổng trên host tới một cổng trong container. Với Docker bridge networking trên Linux, Docker thường thiết lập rule DNAT và các rule forwarding cần thiết; tùy cấu hình, có thể có userland proxy tham gia.
+Port publishing maps a port on the host to a port inside a container. With Docker bridge networking on Linux, Docker typically configures DNAT rules and required forwarding rules; depending on configuration, a userland proxy may also participate.
 
-Cú pháp tổng quát:
+General syntax:
 
 ```bash
 docker run -p [HOST_IP:]HOST_PORT:CONTAINER_PORT[/PROTOCOL] IMAGE
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d \
@@ -25,58 +25,58 @@ docker run -d \
   nginx:alpine
 ```
 
-Lệnh trên yêu cầu Docker publish cổng TCP 80 của container tại địa chỉ loopback IPv4 của host, cổng 8080. Client trên host có thể truy cập `http://127.0.0.1:8080`; máy khác trong mạng không thể dùng địa chỉ loopback của host để truy cập dịch vụ.
+This command tells Docker to publish container TCP port 80 on the host's IPv4 loopback address, port 8080. Clients on the host can access `http://127.0.0.1:8080`; other machines on the network cannot use the host's loopback address to reach the service.
 
-Nếu bỏ `HOST_IP`:
+If `HOST_IP` is omitted:
 
 ```bash
 docker run -d --name web -p 8080:80 nginx:alpine
 ```
 
-Docker mặc định publish trên các địa chỉ host phù hợp, thường là `0.0.0.0` cho IPv4 và có thể cả `::` khi IPv6 được bật/cấu hình. Điều đó có thể làm dịch vụ tiếp cận được từ nhiều interface của host, bao gồm interface nối mạng LAN hoặc Internet, tùy route và firewall.
+Docker publishes by default on applicable host addresses, typically `0.0.0.0` for IPv4 and potentially `::` when IPv6 is enabled/configured. That can make the service reachable across multiple host interfaces, including interfaces connected to a LAN or the Internet, depending on routing and firewalls.
 
-### Các thành phần của port mapping
+### Components of a Port Mapping
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Host IP | `127.0.0.1` | Địa chỉ trên host nơi cổng được bind/publish |
-| Host port | `8080` | Cổng client kết nối vào host |
-| Container port | `80` | Cổng ứng dụng lắng nghe bên trong container |
-| Protocol | `tcp` hoặc `udp` | Loại lưu lượng được publish; mặc định thường là TCP |
-| Image/container | `nginx:alpine` | Image tạo container có ứng dụng nhận kết nối |
+| Host IP | `127.0.0.1` | Address on the host where the port is bound/published |
+| Host port | `8080` | Port clients connect to on the host |
+| Container port | `80` | Port the application listens on inside the container |
+| Protocol | `tcp` or `udp` | Type of traffic published; default is usually TCP |
+| Image/container | `nginx:alpine` | Image creating the container with the listening app |
 
-Host port và container port có thể khác nhau. Nhiều container có thể cùng lắng nghe cổng 80 trong network namespace riêng, nhưng không thể cùng bind một cặp địa chỉ/cổng/protocol trên cùng host IP nếu mapping bị xung đột.
+Host port and container port can differ. Multiple containers can each listen on port 80 within their own network namespaces, yet they cannot simultaneously bind the same address/port/protocol tuple on the same host IP if mappings conflict.
 
-## 2. Phạm vi truy cập bắt đầu từ địa chỉ bind trên host
+## 2. Access Scope Starts with the Host Bind Address
 
-Địa chỉ host trong `-p` là yếu tố quan trọng để giới hạn nơi client có thể kết nối. Một số dạng thường gặp:
+The host address in `-p` is a key factor in restricting where clients can connect from. Common forms:
 
-| Cấu hình | Phạm vi bind dự kiến | Trường hợp sử dụng |
+| Configuration | Expected bind scope | Use case |
 | --- | --- | --- |
-| `-p 127.0.0.1:8080:80` | Loopback IPv4 của host | Chỉ truy cập từ host, reverse proxy cục bộ hoặc lab |
-| `-p 192.0.2.10:8080:80` | Địa chỉ IPv4 cụ thể của host | Chỉ nhận trên interface mang địa chỉ đó |
-| `-p 0.0.0.0:8080:80` | Tất cả interface IPv4 của host | Dịch vụ cần nhận từ nhiều mạng; cần firewall phù hợp |
-| `-p '[::1]:8080:80'` | Loopback IPv6 của host | Chỉ truy cập cục bộ qua IPv6 |
-| `-p '[::]:8080:80'` | Tất cả interface IPv6 của host | Dịch vụ IPv6 rộng; cần kiểm soát firewall |
-| `-p 8080:80` | Mặc định của engine/nền tảng | Thuận tiện nhưng phải kiểm tra phạm vi thực tế |
+| `-p 127.0.0.1:8080:80` | Host IPv4 loopback | Host-only access, local reverse proxy, or lab |
+| `-p 192.0.2.10:8080:80` | Specific host IPv4 address | Receive only on the interface carrying that address |
+| `-p 0.0.0.0:8080:80` | All host IPv4 interfaces | Services needing multi-network access; needs proper firewall |
+| `-p '[::1]:8080:80'` | Host IPv6 loopback | Local access only via IPv6 |
+| `-p '[::]:8080:80'` | All host IPv6 interfaces | Broad IPv6 service; requires firewall control |
+| `-p 8080:80` | Engine/platform default | Convenient, but actual scope must be verified |
 
-Địa chỉ `192.0.2.10` trong bảng thuộc dải dành cho tài liệu, chỉ là ví dụ. Hãy thay bằng địa chỉ thật của interface host khi cấu hình.
+The address `192.0.2.10` in the table is from a documentation range and is an example only. Replace it with a real host interface address when configuring.
 
-### Loopback host và loopback container khác nhau
+### Host Loopback and Container Loopback Are Different
 
-`127.0.0.1` bên trong container là loopback của network namespace container. `127.0.0.1` trong lệnh `-p` là loopback của host. Hai địa chỉ này thuộc hai network namespace khác nhau.
+`127.0.0.1` inside the container is the loopback of the container's network namespace. `127.0.0.1` in the `-p` flag is the host's loopback. These two addresses belong to two different network namespaces.
 
-Ứng dụng bên trong container thường phải bind vào `0.0.0.0:80` hoặc IP interface container để nhận gói được chuyển tiếp từ bridge. Nếu ứng dụng chỉ bind `127.0.0.1:80` bên trong container, DNAT tới IP container không tự làm ứng dụng nhận được kết nối.
+The application inside the container usually must bind to `0.0.0.0:80` or the container interface IP to accept packets forwarded from the bridge. If the application binds only `127.0.0.1:80` inside the container, DNAT to the container IP will not enable the application to receive the connection.
 
-### Vì sao nên chỉ định host IP rõ ràng?
+### Why Specify the Host IP Explicitly?
 
-Nếu một service chỉ dành cho reverse proxy chạy trên cùng host, publish vào `127.0.0.1` giúp giới hạn điểm tiếp nhận. Nếu service cần được truy cập từ một mạng quản trị, có thể bind vào địa chỉ interface quản trị cụ thể và kết hợp firewall. Chỉ bind `0.0.0.0` khi thật sự cần nhận trên mọi interface IPv4 và đã có chính sách lọc phù hợp.
+If a service is intended only for a reverse proxy running on the same host, publishing on `127.0.0.1` limits the entry point. If a service must be accessed from a management network, bind to the specific management interface address and combine with firewall rules. Bind `0.0.0.0` only when truly needing to accept connections on all IPv4 interfaces with proper filtering policies in place.
 
-Không nên suy ra phạm vi truy cập chỉ từ việc lệnh `docker run` thành công. Hãy kiểm tra port mapping thực tế, địa chỉ interface host, route và firewall ở mọi lớp.
+Never infer access scope solely from `docker run` succeeding. Inspect actual port mappings, host interface addresses, routes, and firewalls at every layer.
 
-## 3. Luồng gói tin khi client truy cập cổng đã publish
+## 3. Packet Flow When a Client Accesses a Published Port
 
-Giả sử container web có IP `172.20.0.2`, ứng dụng lắng nghe TCP cổng 80. Host publish `127.0.0.1:8080` tới cổng 80 của container:
+Suppose a web container has IP `172.20.0.2` and the application listens on TCP port 80. The host publishes `127.0.0.1:8080` to container port 80:
 
 ```bash
 docker run -d \
@@ -86,44 +86,44 @@ docker run -d \
   nginx:alpine
 ```
 
-Client trên host gửi kết nối tới `127.0.0.1:8080`. Trong bridge networking trên Linux, luồng thường đi qua các bước:
+A client on the host sends a connection to `127.0.0.1:8080`. In Linux bridge networking, the flow typically proceeds as follows:
 
-1. Client tạo socket và gửi gói tới địa chỉ host `127.0.0.1`, cổng 8080.
-2. Cơ chế publish port nhận kết nối theo địa chỉ/cổng đã cấu hình.
-3. Rule DNAT hoặc userland proxy chuyển tiếp kết nối tới IP container `172.20.0.2`, cổng 80.
-4. Gói được chuyển qua bridge và veth tới network namespace container.
-5. Socket của ứng dụng trong container nhận kết nối nếu đang lắng nghe đúng địa chỉ, cổng và protocol.
-6. Gói phản hồi quay về theo trạng thái kết nối và cơ chế NAT/proxy tương ứng.
+1. Client creates a socket and sends packets to host address `127.0.0.1`, port 8080.
+2. The port-publishing mechanism receives the connection at the configured address/port.
+3. A DNAT rule or userland proxy forwards the connection to container IP `172.20.0.2`, port 80.
+4. Packets pass across the bridge and veth into the container's network namespace.
+5. The application socket inside the container receives the connection if listening on the right address, port, and protocol.
+6. Return packets travel back according to connection tracking state and the corresponding NAT/proxy mechanism.
 
 ```mermaid
 flowchart LR
     A[Client] --> B[Host IP:8080]
     B --> C[Port publishing]
-    C --> D[DNAT hoặc userland proxy]
+    C --> D[DNAT or userland proxy]
     D --> E[Host routing / firewall]
     E --> F[Bridge]
     F --> G[Veth]
     G --> H[Container IP:80]
-    H --> I[Socket ứng dụng]
+    H --> I[Application socket]
 ```
 
-Đường đi chi tiết phụ thuộc Docker Engine, backend firewall, userland proxy, IPv4/IPv6 và nền tảng. Với Docker Desktop, gói tin có thể đi qua Linux VM; với rootless networking, user-space network stack có thể thay đổi đường đi.
+Exact path details depend on Docker Engine, firewall backend, userland proxy, IPv4/IPv6, and platform. With Docker Desktop, packets may pass through a Linux VM; with rootless networking, a user-space network stack can alter the path.
 
-## 4. Firewall của host tham gia ở đâu?
+## 4. Where Does the Host Firewall Participate?
 
-Firewall kiểm soát lưu lượng theo interface, địa chỉ nguồn/đích, cổng, protocol và trạng thái kết nối. Cần phân biệt lưu lượng tới một dịch vụ chạy trực tiếp trên host với lưu lượng được publish tới container.
+A firewall filters traffic by interface, source/destination address, port, protocol, and connection state. Distinguish traffic destined for a service running directly on the host from traffic published to a container.
 
-- Kết nối tới daemon hoặc service chạy trên host thường được xử lý qua đường input của host firewall.
-- Kết nối được DNAT/forward tới container thường đi qua đường forward/routing của kernel, không đơn giản chỉ là một kết nối tới socket local của host.
-- Lưu lượng giữa các container cùng bridge có thể đi qua datapath bridge và chính sách forwarding tương ứng.
+- Connections to a daemon or service running directly on the host are usually processed through the host firewall's input path.
+- Connections DNATed/forwarded to a container typically pass through the kernel's forward/routing path rather than simply hitting a local host socket.
+- Traffic between containers on the same bridge may traverse the bridge datapath and corresponding forwarding policies.
 
-Vì port publishing có thể chuyển lưu lượng vào đường forward trước khi tới container, rule chỉ lọc chain INPUT có thể không kiểm soát được mọi cổng Docker đã publish. Cần hiểu cách firewall frontend và Docker backend được tích hợp trên host.
+Because port publishing can send traffic onto the forward path before reaching a container, rules filtering only the INPUT chain may fail to govern every Docker-published port. Understand how firewall frontends and Docker backends integrate on the host.
 
-### Docker và iptables
+### Docker and iptables
 
-Trên Linux, Docker Engine có thể tạo các chain và rule iptables phục vụ NAT, port publishing và forwarding. Với backend iptables, chain `DOCKER-USER` được cung cấp làm điểm để quản trị viên thêm chính sách lọc cho lưu lượng được chuyển tiếp tới container trước các rule chấp nhận do Docker quản lý.
+On Linux, Docker Engine can create iptables chains and rules for NAT, port publishing, and forwarding. With the iptables backend, the `DOCKER-USER` chain is provided as an extension point for administrators to add filtering policies for traffic forwarded to containers ahead of Docker-managed accept rules.
 
-Kiểm tra các chain liên quan:
+Inspect relevant chains:
 
 ```bash
 sudo iptables -S
@@ -132,80 +132,80 @@ sudo iptables -S DOCKER-USER
 sudo iptables -S FORWARD
 ```
 
-`DOCKER-USER` là điểm mở rộng dành cho chính sách người quản trị khi Docker dùng backend iptables. Không nên xóa hoặc flush các chain do Docker tạo để cố sửa một cổng; việc đó có thể làm hỏng port publishing hoặc kết nối của nhiều container.
+`DOCKER-USER` is the hook point for administrator policy when Docker uses the iptables backend. Do not delete or flush Docker-created chains to try fixing a single port; doing so can break port publishing or connectivity for many containers.
 
-Lưu ý rằng tại `DOCKER-USER`, gói đã trải qua DNAT trong đường đi thông thường. Vì vậy, rule có thể nhìn thấy địa chỉ IP và cổng container thay vì host port ban đầu. Nếu cần lọc theo host port gốc, phải dùng conntrack match phù hợp và xác minh thứ tự xử lý.
+Note that at `DOCKER-USER`, packets have already undergone DNAT on the standard path. Thus, rules see the container's IP address and port rather than the original host port. If filtering by the original host port is required, use appropriate conntrack matches and verify processing order.
 
-### Docker và nftables
+### Docker and nftables
 
-Một số phiên bản/cấu hình Docker có backend nftables. Trong trường hợp này, không nên giả định chain `DOCKER-USER` tồn tại. Cần xem ruleset thực tế:
+Some Docker versions or configurations use an nftables backend. In that case, do not assume the `DOCKER-USER` chain exists. Inspect the actual ruleset:
 
 ```bash
 sudo nft list ruleset
 ```
 
-Chính sách bổ sung nên được triển khai trong table/chain do quản trị viên sở hữu, với hook và priority được chọn có chủ đích để rule chạy đúng thời điểm trong packet path. Tránh tạo rule tùy tiện có cùng hook nhưng priority không rõ ràng; thứ tự giữa các base chain có thể ảnh hưởng kết quả lọc.
+Additional policies should be placed in administrator-owned tables/chains with deliberately chosen hooks and priorities so rules execute at the right stage in the packet path. Avoid creating arbitrary rules on the same hook with unclear priorities; ordering among base chains affects filtering outcomes.
 
-### UFW và các frontend firewall
+### UFW and Firewall Frontends
 
-UFW là frontend cấu hình firewall phổ biến trên Ubuntu. Tuy nhiên, với Docker trên Linux, rule DNAT và forwarding có thể khiến lưu lượng tới published port không đi qua đường INPUT mà UFW thường quản lý. Do đó, chỉ thêm `ufw deny 8080/tcp` không phải lúc nào cũng đủ để chặn cổng đã publish.
+UFW is a popular firewall frontend on Ubuntu. However, with Docker on Linux, DNAT and forwarding rules can route traffic to published ports outside the INPUT path that UFW primarily manages. Consequently, merely adding `ufw deny 8080/tcp` is not always enough to block a published port.
 
-Trước khi dựa vào UFW, firewalld hoặc công cụ tương tự, hãy xác minh rule thực tế trong iptables/nftables và kiểm tra từ một máy khác trong đúng phạm vi mạng. Dùng cơ chế tích hợp phù hợp với phiên bản Docker và firewall của host; không giả định frontend tự động hiểu mọi rule Docker tạo.
+Before relying on UFW, firewalld, or similar tools, inspect actual rules in iptables/nftables and test from another machine in the relevant network scope. Use integration methods supported by your Docker version and host firewall; do not assume frontends automatically understand all Docker-created rules.
 
-## 5. Giới hạn nguồn truy cập bằng firewall
+## 5. Restricting Source Access with a Firewall
 
-Giả sử một API chỉ được phép nhận kết nối từ subnet quản trị `192.0.2.0/24`. Cần xác định:
+Suppose an API should only accept connections from management subnet `192.0.2.0/24`. Identify:
 
-- Host interface nhận lưu lượng từ mạng quản trị.
-- Bridge/interface nối tới container.
-- Host port được publish và container port sau DNAT.
-- Backend firewall đang dùng là iptables hay nftables.
-- Có rule khác cho phép hoặc chặn gói trước/sau rule dự kiến hay không.
+- The host interface receiving traffic from the management network.
+- The bridge/interface connected to the container.
+- The published host port and post-DNAT container port.
+- Whether the active firewall backend is iptables or nftables.
+- Whether other rules allow or drop packets before/after the intended rule.
 
-Với Docker dùng backend iptables, có thể thêm chính sách trong `DOCKER-USER`. Ví dụ dưới đây minh họa ý tưởng: cho phép nguồn thuộc subnet quản trị tới container port 8080, sau đó chặn nguồn khác tới cùng dịch vụ. Thay interface, bridge, subnet và port bằng giá trị thực:
+With Docker using the iptables backend, policies can be added in `DOCKER-USER`. The example below illustrates the concept: allow sources from the management subnet to container port 8080, then drop other sources targeting the same service. Substitute real interfaces, bridges, subnets, and ports:
 
 ```bash
-# Cho phép subnet quản trị tới cổng ứng dụng trong container
+# Allow management subnet to reach application port inside container
 sudo iptables -I DOCKER-USER 1 \
   -i <wan-or-admin-interface> -o <docker-bridge> \
   -p tcp -s 192.0.2.0/24 --dport 8080 -j ACCEPT
 
-# Chặn các nguồn khác tới cùng cổng container qua đường forward này
+# Drop other sources targeting the same container port on this forward path
 sudo iptables -I DOCKER-USER 2 \
   -i <wan-or-admin-interface> -o <docker-bridge> \
   -p tcp --dport 8080 -j DROP
 ```
 
-Ví dụ chỉ mang tính minh họa cho backend iptables và thứ tự rule trong chain; cần xác nhận gói thực tế có đi qua interface/bridge đã chọn và destination port sau DNAT có đúng là 8080. Trong một hệ thống có nhiều dịch vụ hoặc nhiều đường mạng, nên giới hạn thêm địa chỉ đích container, interface, protocol và trạng thái kết nối để tránh ảnh hưởng workload khác. Thiết kế rule phải tính đến traffic đã established, các mạng nội bộ được phép và thứ tự với rule hiện có.
+This example illustrates the iptables backend and chain rule ordering only; confirm actual packets traverse the selected interface/bridge and that the post-DNAT destination port is indeed 8080. On a system with multiple services or network paths, also constrain container destination IP, interface, protocol, and connection state to avoid disrupting unrelated workloads. Rule design must account for established traffic, permitted internal networks, and ordering relative to existing rules.
 
-Nếu Docker dùng nftables backend, hãy tạo chính sách nftables theo kiến trúc hook/priority phù hợp thay vì cố dùng `DOCKER-USER`. Cần kiểm thử rule trong môi trường staging và lưu cấu hình firewall bền vững theo công cụ quản lý của host.
+If Docker uses the nftables backend, create nftables policies using proper hook/priority architecture rather than trying to use `DOCKER-USER`. Test rules in staging and persist firewall configuration using the host's management tooling.
 
-### Firewall có nhiều lớp
+### Firewalls Operate Across Multiple Layers
 
-Một dịch vụ có thể chịu tác động của nhiều lớp lọc:
+A service can be affected by multiple filtering layers:
 
-1. Firewall trên router hoặc network gateway.
-2. Cloud security group hoặc network ACL nếu host chạy trên cloud.
-3. Firewall của host Linux.
-4. Rule do Docker tạo cho bridge, NAT và forwarding.
-5. Firewall hoặc policy bên trong network namespace (nếu được cấu hình).
-6. Chính sách ở reverse proxy, service mesh hoặc ứng dụng.
+1. Firewalls on routers or network gateways.
+2. Cloud security groups or network ACLs if the host runs in the cloud.
+3. The Linux host firewall.
+4. Docker-created rules for bridges, NAT, and forwarding.
+5. Firewalls or policies inside the network namespace (if configured).
+6. Policies at reverse proxies, service meshes, or the application.
 
-Một rule cho phép ở một lớp không vượt qua được rule chặn ở lớp khác. Ngược lại, chỉ cấu hình firewall host không bảo đảm dịch vụ an toàn nếu security group hoặc router vẫn cho phép truy cập ngoài dự kiến qua đường khác.
+An allow rule at one layer cannot override a block at another layer. Conversely, configuring only the host firewall does not secure a service if a security group or router permits unexpected access via another path.
 
-## 6. `EXPOSE`, `-p`, `-P` và `ports` trong Compose
+## 6. `EXPOSE`, `-p`, `-P`, and `ports` in Compose
 
-Các cấu hình liên quan đến cổng có vai trò khác nhau:
+Port-related settings serve different roles:
 
-| Cấu hình | Tác dụng | Có publish host port không? |
+| Setting | Effect | Publishes host port? |
 | --- | --- | --- |
-| Dockerfile `EXPOSE 80` | Ghi metadata cổng ứng dụng dự kiến sử dụng | Không |
-| `docker run -p 8080:80` | Publish host 8080 tới container 80 | Có |
-| `docker run -P` | Publish các cổng được expose lên host port tự chọn | Có |
-| Compose `expose: ["80"]` | Mô tả cổng nội bộ cho service/network | Không publish ra host |
-| Compose `ports: ["8080:80"]` | Publish host port tới container port | Có |
+| Dockerfile `EXPOSE 80` | Records metadata for the port the app intends to use | No |
+| `docker run -p 8080:80` | Publishes host 8080 to container 80 | Yes |
+| `docker run -P` | Publishes exposed ports onto automatically selected host ports | Yes |
+| Compose `expose: ["80"]` | Documents internal port for services/networks | Does not publish to host |
+| Compose `ports: ["8080:80"]` | Publishes host port to container port | Yes |
 
-Ví dụ Compose chỉ cho service khác trong cùng project truy cập API:
+Compose example allowing only other services in the same project to reach the API:
 
 ```yaml
 services:
@@ -220,9 +220,9 @@ services:
       - "127.0.0.1:8080:80"
 ```
 
-Ở đây `api` không publish cổng ra host; `proxy` publish cổng 8080 chỉ trên loopback host. Proxy có thể kết nối tới `api:8080` qua network Compose. `expose` không phải firewall rule và không giới hạn truy cập giữa các container cùng network.
+Here `api` does not publish a port to the host; `proxy` publishes port 8080 only on host loopback. Proxy can connect to `api:8080` over the Compose network. `expose` is not a firewall rule and does not block access among containers on the same network.
 
-Ví dụ publish cổng API trên mọi interface IPv4:
+Example publishing the API port on all IPv4 interfaces:
 
 ```yaml
 services:
@@ -232,13 +232,13 @@ services:
       - "0.0.0.0:8080:8080/tcp"
 ```
 
-Với cấu hình này, cần firewall phù hợp để giới hạn nguồn truy cập. Nếu không cần public trực tiếp, hãy bind vào loopback hoặc interface riêng và để reverse proxy/gateway kiểm soát truy cập.
+With this setup, apply appropriate firewall rules to restrict source access. If direct public exposure is not needed, bind to loopback or a private interface and let a reverse proxy/gateway enforce access controls.
 
-## 7. Publish port trên IPv4 và IPv6
+## 7. Publishing Ports on IPv4 and IPv6
 
-IPv4 và IPv6 có địa chỉ bind và đường đi riêng. Một host có thể publish cùng một dịch vụ trên cả hai họ địa chỉ, nhưng phải kiểm tra Docker daemon, network, kernel và firewall đã bật IPv6 phù hợp.
+IPv4 and IPv6 have separate bind addresses and paths. A host can publish the same service on both address families, provided the Docker daemon, network, kernel, and firewall have IPv6 properly enabled.
 
-Ví dụ bind loopback IPv6:
+Example binding IPv6 loopback:
 
 ```bash
 docker run -d \
@@ -247,7 +247,7 @@ docker run -d \
   nginx:alpine
 ```
 
-Ví dụ bind tất cả interface IPv6:
+Example binding all IPv6 interfaces:
 
 ```bash
 docker run -d \
@@ -256,22 +256,22 @@ docker run -d \
   nginx:alpine
 ```
 
-Địa chỉ IPv6 trong cú pháp CLI cần đặt trong dấu ngoặc vuông để phân tách phần địa chỉ với dấu hai chấm của cổng. Bind vào `::` có thể mở dịch vụ trên nhiều interface IPv6; cần firewall IPv6 riêng, không giả định rule IPv4 tự bảo vệ IPv6.
+IPv6 addresses in CLI syntax must be wrapped in square brackets to separate the address from the port colon. Binding to `::` can open the service across multiple IPv6 interfaces; separate IPv6 firewall rules are required, and IPv4 rules must not be assumed to protect IPv6.
 
-Trong một số cấu hình, Docker có thể dùng IPv6 host address rồi chuyển tiếp tới IPv4 container thông qua cơ chế được hỗ trợ. Hành vi cụ thể phụ thuộc cấu hình daemon và network. Hãy kiểm tra `docker port`, `docker inspect`, `ip -6 address`, `ip -6 route` và ruleset IPv6 trên host.
+In some setups, Docker can accept connections on an IPv6 host address and forward them to an IPv4 container through supported mechanisms. Exact behavior depends on daemon and network configuration. Inspect `docker port`, `docker inspect`, `ip -6 address`, `ip -6 route`, and IPv6 rulesets on the host.
 
-## 8. Kiểm tra phạm vi publish thực tế
+## 8. Verifying Actual Published Scope
 
-Không nên chỉ dựa vào Dockerfile hoặc file Compose để kết luận dịch vụ đang mở ở đâu. Sau khi tạo container, kiểm tra trạng thái thực tế.
+Do not rely solely on a Dockerfile or Compose file to conclude where a service is exposed. After creating the container, inspect the live state.
 
-### Xem port mapping
+### View Port Mappings
 
 ```bash
 docker port web
 docker inspect web --format '{{json .NetworkSettings.Ports}}'
 ```
 
-Kết quả cho biết host IP, host port và container port mà Docker ghi nhận. Với Compose:
+Outputs show the host IP, host port, and container port recorded by Docker. With Compose:
 
 ```bash
 docker compose ps
@@ -279,18 +279,18 @@ docker compose port api 8080
 docker compose config
 ```
 
-`docker compose config` cho biết cấu hình sau khi nội suy biến và merge file. Tuy nhiên, để biết container đang chạy với mapping nào, vẫn cần kiểm tra container thực tế.
+`docker compose config` displays the configuration after variable interpolation and file merging. Still, inspect the actual running container to verify live mappings.
 
-### Xem địa chỉ bind trên host
+### View Bind Addresses on the Host
 
 ```bash
 ss -lntup
 ip -br address
 ```
 
-Với cấu hình NAT thuần, không phải lúc nào cũng có tiến trình proxy xuất hiện trong `ss` cho mọi published port; rule NAT có thể thực hiện chuyển tiếp ở kernel. Vì vậy, cần kết hợp `docker port`, `iptables`/`nftables` và thử kết nối từ đúng vị trí client.
+With pure NAT configurations, a proxy process will not always appear in `ss` for every published port; NAT rules can perform forwarding in the kernel. Therefore, combine `docker port`, `iptables`/`nftables`, and connection tests from the actual client location.
 
-### Xem firewall và forwarding
+### View Firewall and Forwarding Rules
 
 ```bash
 sudo iptables -t nat -S
@@ -299,28 +299,28 @@ sudo iptables -S DOCKER-USER
 sudo nft list ruleset
 ```
 
-Một số lệnh sẽ báo không tìm thấy chain nếu host dùng backend khác hoặc Docker chưa tạo chain tương ứng. Đó là lý do cần xác định backend đang hoạt động trước khi áp dụng hướng dẫn cụ thể.
+Some commands will report a missing chain if the host uses a different backend or Docker has not created that chain. That is why you should identify the active backend before following specific instructions.
 
-### Thử từ nhiều vị trí
+### Test from Multiple Locations
 
-Kiểm tra từ các điểm khác nhau để xác định phạm vi:
+Test from different vantage points to verify scope:
 
 ```bash
-# Trên chính host
+# On the host itself
 curl -v http://127.0.0.1:8080/
 
-# Từ một máy khác trong LAN, thay bằng IP host thật
+# From another machine on the LAN, substitute the real host IP
 curl -v http://<host-lan-ip>:8080/
 
-# Từ một máy ở mạng ngoài, chỉ thực hiện khi được phép kiểm thử
+# From an external machine, only perform when testing is authorized
 curl -v --connect-timeout 5 http://<public-host-ip>:8080/
 ```
 
-Nếu chỉ host truy cập được, có thể port đang bind loopback hoặc firewall chặn mạng khác. Nếu LAN truy cập được nhưng Internet không truy cập được, kiểm tra router, NAT gateway, cloud security group và firewall upstream. Nếu mọi nơi đều không truy cập được, kiểm tra ứng dụng, container port, mapping và firewall host.
+If only the host can reach it, the port may be bound to loopback or a firewall is blocking other networks. If the LAN can reach it while the Internet cannot, inspect routers, NAT gateways, cloud security groups, and upstream firewalls. If nowhere can reach it, check the application, container port, mapping, and host firewall.
 
-## 9. Giới hạn phạm vi bằng reverse proxy
+## 9. Limiting Scope with a Reverse Proxy
 
-Trong nhiều hệ thống, chỉ reverse proxy cần được publish ra host; các service backend chỉ cần tham gia user-defined bridge network. Ví dụ:
+In many systems, only the reverse proxy needs to be published to the host; backend services only need to join a user-defined bridge network. Example:
 
 ```yaml
 services:
@@ -349,53 +349,53 @@ networks:
   backend:
 ```
 
-Trong ví dụ lab, proxy chỉ publish trên loopback host. API và database không publish cổng host. Proxy truy cập API qua DNS service `api` trên network `backend`; API truy cập database qua service `db`.
+In this lab example, the proxy publishes only on host loopback. API and database do not publish host ports. The proxy reaches the API via DNS service `api` on network `backend`; the API reaches the database via service `db`.
 
-Trong production, có thể bind reverse proxy vào địa chỉ interface cần public và để load balancer hoặc firewall ngoài kiểm soát nguồn truy cập. Database thường không cần publish ra host nếu chỉ backend cần truy cập. Tách network theo vai trò giúp giảm bề mặt tiếp xúc, nhưng cần thiết kế policy mạng phù hợp vì các service cùng network vẫn có thể kết nối theo khả năng của chúng.
+In production, the reverse proxy can bind to the required public interface address while external load balancers or firewalls control source access. Databases normally do not need publishing to the host if only the backend needs access. Separating networks by role reduces exposure surface, though appropriate network policies remain necessary because services on the same network can still connect within their capabilities.
 
-## 10. Khác biệt theo network mode và nền tảng
+## 10. Differences by Network Mode and Platform
 
-Port publishing và firewall integration không giống nhau trong mọi network mode:
+Port publishing and firewall integration are not identical across all network modes:
 
-| Môi trường | Hành vi liên quan |
+| Environment | Related behavior |
 | --- | --- |
-| Linux bridge rootful | Docker thường tạo NAT/forward rules và tích hợp firewall host |
-| Host network trên Linux | Container dùng network namespace của host; không cần port mapping bridge thông thường và `-p` không có tác dụng như bridge mode |
-| None network | Không có kết nối mạng ngoài mặc định để publish theo cách bridge thông thường |
-| Rootless Docker | Có thể dùng user-space networking; mapping và firewall có thể không đi qua cùng rule datapath của rootful Docker |
-| Docker Desktop | Engine chạy trong Linux VM; host firewall và lớp chuyển tiếp Desktop cùng ảnh hưởng kết nối |
-| Overlay network | Lưu lượng có thể đi qua encapsulation và policy của nhiều host; published port có thể do ingress/routing mesh xử lý tùy hệ thống |
+| Rootful Linux bridge | Docker usually creates NAT/forward rules and integrates with host firewall |
+| Host network on Linux | Container shares host network namespace; standard bridge port mapping unnecessary and `-p` has no bridge-mode effect |
+| None network | No default external network connectivity for bridge-style publishing |
+| Rootless Docker | May use user-space networking; mappings and firewalls may bypass rootful Docker rule datapaths |
+| Docker Desktop | Engine runs inside a Linux VM; both host firewall and Desktop forwarding layer affect connections |
+| Overlay network | Traffic may traverse multi-host encapsulation and policies; published ports may be handled by ingress/routing mesh depending on system |
 
-Khi dùng `--network host` trên Linux, ứng dụng bind trực tiếp vào network namespace của host. Cổng có thể xung đột với service khác và firewall host xử lý như lưu lượng của host. Port publishing kiểu `-p` không tạo ánh xạ bridge thông thường trong host mode.
+When using `--network host` on Linux, the application binds directly inside the host's network namespace. Ports can collide with other services, and the host firewall treats it as host traffic. Bridge-style `-p` port publishing does not create mappings in host mode.
 
-Trên Docker Desktop, bind vào `127.0.0.1` hoặc `0.0.0.0` được xử lý qua lớp mạng của Desktop và Linux VM. Không nên suy luận mọi chi tiết iptables bên trong VM từ firewall trên Windows/macOS host. Hãy kiểm tra tài liệu và công cụ chẩn đoán của đúng nền tảng.
+On Docker Desktop, binding to `127.0.0.1` or `0.0.0.0` goes through Desktop's networking layer and Linux VM. Do not infer every iptables detail inside the VM from the Windows/macOS host firewall. Consult documentation and diagnostic tools for your specific platform.
 
-## 11. Một số rủi ro bảo mật khi publish port
+## 11. Security Risks When Publishing Ports
 
-Publish port có thể làm dịch vụ tiếp cận được từ mạng rộng hơn dự kiến. Những rủi ro thường gặp:
+Port publishing can make services reachable from broader networks than intended. Common risks include:
 
-- Publish mọi interface trong khi chỉ cần truy cập nội bộ.
-- Publish database hoặc dashboard quản trị trực tiếp ra Internet.
-- Chỉ cấu hình UFW INPUT nhưng không kiểm soát đường FORWARD/DNAT của Docker.
-- Chỉ lọc IPv4 nhưng bỏ quên IPv6.
-- Cho phép toàn bộ subnet không tin cậy tới cổng quản trị.
-- Dùng reverse proxy nhưng backend vẫn publish công khai song song.
-- Không kiểm tra firewall/router/cloud security group bên ngoài host.
+- Publishing on all interfaces when only internal access is required.
+- Publishing databases or admin dashboards directly to the Internet.
+- Configuring only UFW INPUT while leaving Docker's FORWARD/DNAT path uncontrolled.
+- Filtering only IPv4 while overlooking IPv6.
+- Allowing entire untrusted subnets to reach management ports.
+- Using a reverse proxy while leaving backend ports published publicly alongside it.
+- Failing to check firewalls, routers, or cloud security groups outside the host.
 
-Biện pháp giảm rủi ro:
+Risk mitigation measures:
 
-1. Chỉ publish các cổng cần thiết.
-2. Bind vào loopback hoặc địa chỉ interface cụ thể khi không cần public.
-3. Giữ backend và database trong network nội bộ, chỉ publish reverse proxy/gateway.
-4. Áp dụng firewall ở đúng hook/chain của backend Docker đang dùng.
-5. Kiểm tra cả IPv4 và IPv6.
-6. Giới hạn nguồn truy cập tới dashboard, API quản trị và endpoint nhạy cảm.
-7. Xác minh từ host, LAN và mạng ngoài theo phạm vi được phép.
-8. Theo dõi log firewall và log ứng dụng; định kỳ rà soát các published port không còn cần.
+1. Publish only necessary ports.
+2. Bind to loopback or specific interface addresses when public exposure is not required.
+3. Keep backends and databases on internal networks, publishing only the reverse proxy/gateway.
+4. Apply firewalls at the proper hook/chain for the active Docker backend.
+5. Check both IPv4 and IPv6.
+6. Restrict source access to dashboards, admin APIs, and sensitive endpoints.
+7. Verify from the host, LAN, and external networks within authorized scope.
+8. Monitor firewall and application logs; periodically audit and remove unneeded published ports.
 
-## 12. Ví dụ thực hành: chỉ cho phép truy cập từ host
+## 12. Hands-On Example: Allowing Access Only from the Host
 
-Tạo container web chỉ publish trên loopback host:
+Create a web container published only on host loopback:
 
 ```bash
 docker run -d \
@@ -404,27 +404,27 @@ docker run -d \
   nginx:alpine
 ```
 
-Kiểm tra trên host:
+Test on the host:
 
 ```bash
 curl -I http://127.0.0.1:8088/
 docker port web-local
 ```
 
-Từ một máy khác trong LAN, thử truy cập `http://<host-lan-ip>:8088`. Kết nối không nên tới được dịch vụ qua bind loopback host. Nếu có đường truy cập khác, hãy kiểm tra xem một container/service khác có publish cùng dịch vụ trên địa chỉ khác hay không, hoặc có reverse proxy đang chuyển tiếp.
+From another machine on the LAN, try accessing `http://<host-lan-ip>:8088`. Connections should not reach the service via the host loopback bind. If another access path succeeds, check whether a different container/service publishes the same service on another address, or whether a reverse proxy is forwarding it.
 
-Xóa container:
+Remove the container:
 
 ```bash
 docker rm -f web-local
 ```
 
-## 13. Ví dụ thực hành: publish cho LAN với firewall giới hạn nguồn
+## 13. Hands-On Example: Publishing for LAN with Source-Restricted Firewall
 
-Giả sử host có interface quản trị và API cần nhận kết nối từ subnet quản trị. Quy trình an toàn:
+Suppose the host has a management interface and an API must accept connections from a management subnet. Safe workflow:
 
-1. Xác định host IP của interface quản trị và bridge của container.
-2. Publish vào địa chỉ host cụ thể thay vì tất cả interface:
+1. Identify the host IP of the management interface and the container's bridge.
+2. Publish to the specific host address instead of all interfaces:
 
 ```bash
 docker run -d \
@@ -433,27 +433,27 @@ docker run -d \
   admin-api:1.0
 ```
 
-3. Cấu hình firewall host để chỉ cho subnet quản trị truy cập port được publish, dùng cơ chế tương thích với backend Docker.
-4. Nếu host chạy trên cloud, kiểm tra security group/network ACL để chỉ cho nguồn quản trị cần thiết.
-5. Kiểm thử từ một máy trong subnet được phép và một máy ngoài subnet.
-6. Kiểm tra rule IPv6 nếu host có publish IPv6 hoặc có đường IPv6 tới dịch vụ.
+3. Configure the host firewall so only the management subnet can reach the published port, using a mechanism compatible with the Docker backend.
+4. If the host runs in the cloud, check security groups/network ACLs to allow only required management sources.
+5. Test from one machine inside the permitted subnet and one outside the subnet.
+6. Check IPv6 rules if the host publishes IPv6 or has an IPv6 path to the service.
 
-Địa chỉ `192.0.2.10` và subnet quản trị trong ví dụ cần thay bằng địa chỉ thực. Nếu host IP không tồn tại trên máy, Docker có thể từ chối tạo mapping. Hãy xác nhận địa chỉ trước khi triển khai.
+Replace `192.0.2.10` and the example management subnet with real addresses. If the host IP does not exist on the machine, Docker may refuse to create the mapping. Verify addresses before deploying.
 
-## 14. Chẩn đoán lỗi truy cập
+## 14. Diagnosing Access Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Host truy cập được, máy khác không truy cập được | Bind loopback hoặc firewall chặn nguồn ngoài | `docker port`, host IP, firewall rules |
-| Không truy cập được từ host | App không lắng nghe, sai container port hoặc mapping | `ss` trong container, `docker inspect`, log app |
-| Publish port nhưng không thấy listener trong `ss` host | DNAT thực hiện trong kernel, không có proxy socket | Kiểm tra NAT rules và `docker port` |
-| UFW báo deny nhưng port vẫn truy cập được | Gói publish đi qua FORWARD/DNAT thay vì INPUT | Xác minh iptables/nftables và Docker integration |
-| IPv4 bị chặn nhưng IPv6 vẫn vào được | Firewall chỉ áp dụng cho IPv4 hoặc publish IPv6 riêng | `ip6tables`/`nft`, `ip -6 address`, port mapping |
-| LAN truy cập được nhưng Internet không vào được | Router NAT, cloud security group hoặc upstream firewall | Kiểm tra gateway và lớp firewall ngoài host |
-| Chỉ một số client kết nối được | ACL theo nguồn, route bất đối xứng hoặc policy upstream | Capture gói và đối chiếu source IP |
-| Port mapping lỗi khi khởi động | Host port đã được tiến trình/container khác sử dụng hoặc host IP sai | `ss -lntup`, `docker ps`, `ip address` |
+| Host can reach it, other machines cannot | Bound to loopback or firewall blocks external sources | `docker port`, host IP, firewall rules |
+| Unreachable from the host | App not listening, wrong container port, or wrong mapping | `ss` inside container, `docker inspect`, app logs |
+| Port published, no listener shown in host `ss` | DNAT executes in kernel with no proxy socket | Check NAT rules and `docker port` |
+| UFW reports deny, yet port remains reachable | Published packets go through FORWARD/DNAT instead of INPUT | Check iptables/nftables and Docker integration |
+| IPv4 blocked, IPv6 still reachable | Firewall covers only IPv4 or IPv6 published separately | `ip6tables`/`nft`, `ip -6 address`, port mappings |
+| LAN works, Internet cannot reach it | Router NAT, cloud security group, or upstream firewall | Check gateway and external firewall layers |
+| Only some clients can connect | Source ACL, asymmetric routing, or upstream policy | Capture packets and compare source IPs |
+| Port mapping fails at startup | Host port taken by another process/container or invalid host IP | `ss -lntup`, `docker ps`, `ip address` |
 
-Các bước kiểm tra tối thiểu:
+Minimum inspection steps:
 
 ```bash
 docker port admin-api
@@ -464,43 +464,43 @@ sudo iptables -S DOCKER-USER
 sudo nft list ruleset
 ```
 
-Chạy các lệnh phù hợp với backend thực tế. Nếu container image không có `ss`, dùng container chẩn đoán trong cùng network namespace hoặc `nsenter`. Không sửa firewall trong lúc chưa xác định đường đi gói tin; ghi lại ruleset trước khi thay đổi.
+Run commands matching the actual backend. If the container image lacks `ss`, use a diagnostic container in the same network namespace or `nsenter`. Do not alter firewalls before mapping the packet path; record the existing ruleset prior to making changes.
 
-## 15. Checklist trước khi công bố dịch vụ
+## 15. Pre-Publishing Service Checklist
 
-| Câu hỏi | Xác nhận |
+| Question | Confirmation |
 | --- | --- |
-| Dịch vụ có thật sự cần truy cập từ host/mạng ngoài không? | Chỉ publish khi có nhu cầu |
-| Host IP nào cần bind? | Loopback, interface quản trị hay mọi interface |
-| Container app lắng nghe trên địa chỉ/cổng nào? | Đúng protocol, port và bind address |
-| Host port có bị xung đột không? | Kiểm tra socket và mapping hiện tại |
-| Firewall backend nào đang dùng? | iptables, nftables hoặc tích hợp nền tảng |
-| Rule lọc nằm ở đúng đường đi chưa? | Phân biệt INPUT với FORWARD/DNAT |
-| Có giới hạn nguồn truy cập không? | CIDR, interface và protocol rõ ràng |
-| IPv6 có được publish không? | Kiểm tra mapping và firewall IPv6 |
-| Router/cloud firewall có cho phép không? | Đồng bộ policy ngoài host |
-| Có cần reverse proxy không? | Ưu tiên chỉ publish gateway cần thiết |
-| Đã thử từ nhiều vị trí chưa? | Host, LAN và mạng ngoài theo phạm vi cho phép |
-| Có thể gỡ publish khi không cần nữa không? | Có quy trình rà soát và dọn dẹp |
+| Does the service truly need access from the host/external network? | Publish only when needed |
+| Which host IP should be bound? | Loopback, management interface, or all interfaces |
+| Which address/port does the container app listen on? | Correct protocol, port, and bind address |
+| Is there a host port conflict? | Check existing sockets and mappings |
+| Which firewall backend is active? | iptables, nftables, or platform integration |
+| Are filtering rules on the right path? | Distinguish INPUT from FORWARD/DNAT |
+| Are source access restrictions defined? | Clear CIDR, interface, and protocol |
+| Is IPv6 published? | Check IPv6 mappings and firewalls |
+| Do router/cloud firewalls permit it? | Align off-host policies |
+| Should a reverse proxy be used? | Prefer publishing only the required gateway |
+| Tested from multiple locations? | Host, LAN, and external network within authorized scope |
+| Can publishing be removed when no longer needed? | Review and cleanup process exists |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“`-p 8080:80` chỉ mở cổng trên localhost.”** Khi không chỉ định host IP, Docker thường publish trên các địa chỉ host rộng hơn, không chỉ loopback. Hãy chỉ rõ `127.0.0.1` hoặc địa chỉ interface cần dùng khi muốn giới hạn.
+**“`-p 8080:80` opens the port only on localhost.”** When host IP is omitted, Docker typically publishes on broader host addresses, not just loopback. Explicitly specify `127.0.0.1` or a specific interface address when restriction is needed.
 
-**“`EXPOSE` mở firewall và publish cổng.”** `EXPOSE` chỉ là metadata image. Cần `-p` hoặc Compose `ports` để publish host port.
+**“`EXPOSE` opens the firewall and publishes ports.”** `EXPOSE` is image metadata only. `-p` or Compose `ports` is required to publish a host port.
 
-**“Chặn port trong UFW INPUT luôn chặn Docker published port.”** Lưu lượng publish thường được DNAT và chuyển tiếp qua đường FORWARD. Cần kiểm tra backend firewall và rule Docker thực tế.
+**“Blocking a port in UFW INPUT always blocks a Docker published port.”** Published traffic is typically DNATed and forwarded via the FORWARD path. Check the active firewall backend and actual Docker rules.
 
-**“`DOCKER-USER` luôn tồn tại.”** Chain này dành cho backend iptables. Với backend nftables hoặc network mode khác, cách tích hợp và điểm mở rộng có thể khác.
+**“`DOCKER-USER` always exists.”** That chain belongs to the iptables backend. With an nftables backend or other network modes, integration and extension points differ.
 
-**“Publish cổng nghĩa là mọi client đều kết nối được.”** Bind address, route, firewall, security group và ứng dụng đều có thể giới hạn hoặc chặn kết nối.
+**“Publishing a port means every client can connect.”** Bind addresses, routes, firewalls, security groups, and the application itself can all restrict or block connections.
 
-**“Firewall IPv4 bảo vệ luôn IPv6.”** IPv6 có ruleset và đường đi riêng. Cần kiểm tra cả hai họ địa chỉ.
+**“An IPv4 firewall automatically protects IPv6.”** IPv6 has its own ruleset and packet path. Inspect both address families.
 
-**“Ứng dụng bind `127.0.0.1` trong container vẫn nhận được DNAT tới IP container.”** Loopback container không phải interface `eth0`. Ứng dụng thường cần bind `0.0.0.0` hoặc IP container để nhận lưu lượng được chuyển tiếp.
+**“An app binding `127.0.0.1` inside a container still receives DNAT traffic to the container IP.”** Container loopback is not the `eth0` interface. Applications usually need to bind `0.0.0.0` or the container IP to accept forwarded traffic.
 
-## Kết luận
+## Conclusion
 
-Port publishing tạo điểm truy cập từ host tới cổng của container. Host IP trong mapping xác định interface/địa chỉ nhận kết nối; bỏ qua host IP thường làm dịch vụ được publish rộng hơn loopback. Firewall cần kiểm soát đúng đường đi của gói, đặc biệt vì lưu lượng Docker publish trên Linux thường đi qua DNAT và FORWARD thay vì chỉ qua INPUT. Backend iptables có `DOCKER-USER` để bổ sung chính sách; backend nftables cần cách tích hợp tương ứng.
+Port publishing creates an entry point from the host to a container's port. The host IP in the mapping determines which interface/address accepts connections; omitting the host IP usually publishes the service more broadly than loopback. Firewalls must control the right packet path, especially because Docker published traffic on Linux typically traverses DNAT and FORWARD rather than only INPUT. The iptables backend provides `DOCKER-USER` for adding policy; nftables backends require equivalent integration.
 
-Trước khi công bố dịch vụ, hãy xác định rõ client nào cần truy cập, bind cổng vào địa chỉ host phù hợp, kiểm tra ứng dụng lắng nghe đúng interface trong container, giới hạn nguồn bằng firewall ở host và các lớp mạng bên ngoài, rồi xác minh từ nhiều vị trí. Chỉ publish gateway cần thiết, giữ backend nội bộ và kiểm tra riêng IPv4/IPv6. Cách làm này giúp kiểm soát phạm vi truy cập thay vì vô tình biến mọi cổng ứng dụng thành dịch vụ công khai.
+Before publishing a service, identify exactly which clients need access, bind the port to an appropriate host address, verify the application listens on the right interface inside the container, restrict sources at the host firewall and external network layers, and verify from multiple vantage points. Publish only necessary gateways, keep backends internal, and inspect IPv4/IPv6 separately. This approach keeps access scope controlled rather than inadvertently turning every application port into a public service.
